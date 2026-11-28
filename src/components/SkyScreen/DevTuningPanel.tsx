@@ -134,7 +134,7 @@ const TuneSlider: React.FC<{
 const VolumetricPerfRow: React.FC = () => {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 500); return () => clearInterval(t); }, []);
-  const q = useCelestialStore(s => s.skySettings.volumetricQuality ?? 'low');
+  const q = useCelestialStore(s => s.skySettings.volumetricQuality ?? 'medium');
   const res = useCelestialStore(s => s.skySettings.volumetricRes ?? 0.5);
   const auto = useCelestialStore(s => s.skySettings.volumetricAutoRes ?? true);
   const flow = useCelestialStore(s => s.skySettings.volumetricFlow ?? true);
@@ -149,7 +149,7 @@ const VolumetricPerfRow: React.FC = () => {
   const lowShadow = useCelestialStore(s => s.skySettings.volumetricLowSunShadow ?? true);
   const farSun = useCelestialStore(s => s.skySettings.volumetricFarSun ?? true);
   const refine = useCelestialStore(s => s.skySettings.volumetricRefine ?? true);
-  const groundGrain = useCelestialStore(s => s.skySettings.volumetricGroundGrain ?? 0);
+  const groundGrain = useCelestialStore(s => s.skySettings.volumetricGroundGrain ?? 1);
   const cloudLife = useCelestialStore(s => s.skySettings.volumetricCloudLife ?? 1);
   const cloudSpeed = useCelestialStore(s => s.skySettings.volumetricCloudSpeed ?? 1);
   const expoMetered = useCelestialStore(s => (s.skySettings.volumetricExposureMode ?? 'metered') === 'metered');

@@ -258,7 +258,7 @@ export const DEFAULT_SKY_SETTINGS: SkySettings = {
   starMagLimit: 6.5,
   pixelArtRows: 0,
   volumetricSky: true,
-  volumetricQuality: 'low',
+  volumetricQuality: 'medium',
   volumetricRes: 0.5,
   volumetricAutoRes: true,
   // 대기 흐름 구름 모형과 층별 바람 드리프트/전단 기울임(flowUv)을 기본으로 켭니다. 개발 패널 FLOW/UV 칩으로 끌 수 있습니다.
@@ -276,6 +276,7 @@ export const DEFAULT_SKY_SETTINGS: SkySettings = {
   volumetricSheetDiffuse: true,
   volumetricClampInscatter: true,
   volumetricIrradianceLogMu: true,
+  volumetricGroundGrain: 1,
 };
 
 interface SkyScene3DProps {
@@ -1770,10 +1771,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const jumpOff = localOffsetM(vOrig, c.latitude, c.longitude);
         if (Math.hypot(jumpOff.eastM, jumpOff.northM) > 30_000) {
           volHasSceneRef.current = false;
-          volKeyRef.current = '';
-          volViewRef.current = '';
         }
       }
+      volKeyRef.current = '';
+      volViewRef.current = '';
+      lastVolContMinRef.current = null;
+      lastVolDateSyncRef.current.targetMs = null;
     }
     applyEye();
     lastAppliedTuningRef.current = null;
@@ -2133,27 +2136,36 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
   // ── 시뮬레이션 구름 탑다운 뷰 (하늘 시뮬레이션의 구름을 지도와 지구본 위에 투영) ───
   const [cloudRing, setCloudRing] = useState<CloudPathData[] | null>(null);
-  const cloudRingFetchRef = useRef<{ lat: number; lon: number; ms: number } | null>(null);
+  const cloudRingFetchRef = useRef<{ lat: number; lon: number; dayKey: string; ms: number } | null>(null);
   useEffect(() => {
     if (!isActive || zoomProgressState < P_MAP_MOUNT) return;
     const cLat = location?.coords?.latitude ?? 37.5;
     const cLon = location?.coords?.longitude ?? 127.0;
-    // 줌을 오르내릴 때마다 다시 받지 않습니다 — 같은 날씨 칸(0.02°)에서 10 분 안이면 그대로.
+    const targetDayDate = new Date(overlayMinute * 60000);
+    // 줌을 오르내릴 때마다 다시 받지 않습니다 — 같은 날씨 칸(0.02°)·같은 날짜에서 10 분 안이면 그대로.
     const last = cloudRingFetchRef.current;
-    if (last && sameBucket(last.lat, last.lon, cLat, cLon) && Date.now() - last.ms < 10 * 60 * 1000) return;
+    if (
+      last &&
+      sameBucket(last.lat, last.lon, cLat, cLon) &&
+      last.dayKey === overlayDayKey &&
+      Date.now() - last.ms < 10 * 60 * 1000
+    ) {
+      return;
+    }
     let alive = true;
-    fetchDayWeatherRing(cLat, cLon, new Date())
+    fetchDayWeatherRing(cLat, cLon, targetDayDate)
       .then((r) => {
         if (!alive) return;
-        cloudRingFetchRef.current = { lat: cLat, lon: cLon, ms: Date.now() };
+        cloudRingFetchRef.current = { lat: cLat, lon: cLon, dayKey: overlayDayKey, ms: Date.now() };
         setCloudRing(r);
       })
       .catch((err) => console.warn('지도 구름 탑다운 링 수신 실패:', err));
     return () => { alive = false; };
-  }, [isActive, zoomProgressState >= P_MAP_MOUNT]);
+  }, [isActive, zoomProgressState >= P_MAP_MOUNT, location?.coords?.latitude, location?.coords?.longitude, overlayDayKey]);
 
   // 고리 중심 — 위에서 본 구름을 그 자리의 해·달 고도로 칠합니다(밤엔 어둡게, 2026-11-18).
-  const cloudRingCenter = cloudRingFetchRef.current;
+  const cloudRingCenter = cloudRingFetchRef.current
+    ?? (location?.coords ? { lat: location.coords.latitude, lon: location.coords.longitude } : null);
   const topView = useCloudTopView(cloudRing, overlayMinute * 60000, zoomProgressState >= P_FADE_START - 0.08,
     cloudRingCenter ? { lat: cloudRingCenter.lat, lon: cloudRingCenter.lon } : null);
 
@@ -2625,8 +2637,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     }
 
     // 초기 2D 수역 마스크(해안선·만·반도·강·호수) 즉시 생성
-    const initLat = location?.coords?.latitude ?? 37.5;
-    const initLng = location?.coords?.longitude ?? 127.0;
+    const initLat = locationRef.current?.coords?.latitude ?? 37.5;
+    const initLng = locationRef.current?.coords?.longitude ?? 127.0;
     const initWaterHandle = createWaterMask2DTexture({
       latitude: initLat,
       longitude: initLng,
@@ -3136,7 +3148,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const szKey = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`;
         if (szKey !== volSizeRef.current) { vol.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight); volSizeRef.current = szKey; }
         const isLowSpec = (volSet.pixelArtRows ?? 0) > 0;
-        const q = volSet.volumetricQuality ?? 'low';
+        const q = volSet.volumetricQuality ?? 'medium';
         const effRes = isLowSpec ? Math.min(0.28, volSet.volumetricRes ?? 0.5) : (volSet.volumetricRes ?? 0.5);
         const effBillow = isLowSpec ? false : (volSet.volumetricBillow ?? true);
         const effCells = !isLowSpec;
@@ -3175,8 +3187,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           volQualityRef.current = qKey; volSettleRef.current = Math.max(volSettleRef.current, isLowSpec ? 8 : 18);
         }
 
-        const vLat = location?.coords?.latitude ?? 37.5, vLon = location?.coords?.longitude ?? 127.0;
-        const vElev = simRef.current?.terrain?.observerElevation ?? location?.coords?.altitude ?? 50;
+        const curLocCoords = locationRef.current?.coords;
+        const vLat = curLocCoords?.latitude ?? 37.5, vLon = curLocCoords?.longitude ?? 127.0;
+        const vElev = simRef.current?.terrain?.observerElevation ?? curLocCoords?.altitude ?? 50;
         const vDate = new Date(renderedTimeMsRef.current);
         const vPath: CloudPathData[] = simRef.current?.pathData ?? [];
         const vBucketMs = overrideStartBucketMsRef.current ?? (Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000);
@@ -3391,7 +3404,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             anyTerrainOn ? composerNow.terrainLit2Texture() : null);
 
           if (viewKey !== volViewRef.current) {
-            const volHere = volSceneOriginRef.current ?? location?.coords;
+            const volHere = volSceneOriginRef.current ?? locationRef.current?.coords;
             const rawEyeOff = curEyeForKey && volHere ? localOffsetM(volHere, curEyeForKey.latitude, curEyeForKey.longitude) : { eastM: 0, northM: 0 };
             const farFromOrigin = Math.hypot(rawEyeOff.eastM, rawEyeOff.northM) > 30_000;
             vol.setEyeOffset?.(farFromOrigin ? 0 : rawEyeOff.northM, farFromOrigin ? 0 : rawEyeOff.eastM);
@@ -3405,7 +3418,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const accumWant = volRefineRef.current > 0 && volSettleRef.current === 0 && !isInteractingNow && !isSlidingNow
             && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0;
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }
-          vol.setGroundGrain?.(skySettingsRef.current.volumetricGroundGrain ?? 0);
+          vol.setGroundGrain?.(skySettingsRef.current.volumetricGroundGrain ?? 1);
           vol.setExposureMode?.(
             skySettingsRef.current.sandboxManualExposure && zoomProgressRef.current <= P_FOV_END
               ? 'table'
@@ -3860,7 +3873,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     if (buildingFieldRef.current) {
       const bu = buildingFieldRef.current.material.uniforms;
       if (bu.uCityWallGain) bu.uCityWallGain.value = cityWallGain;
-      if (bu.uFlatFacade) bu.uFlatFacade.value = (skySettingsRef.current.volumetricGroundGrain ?? 0) > 0 ? 1 : 0;
+      if (bu.uFlatFacade) bu.uFlatFacade.value = (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0 ? 1 : 0;
       if (bu.uCityDirXZ?.value) (bu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
       if (bu.uObsElevM) bu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
       buildingFieldRef.current.setWindowLighting(

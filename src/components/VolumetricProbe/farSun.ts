@@ -121,13 +121,17 @@ export function buildFarSunMap(
   const schedules: { steps: RayStep[]; blocked: boolean }[] = [0, 1, 2, 3].map(k => {
     const steps: RayStep[] = [];
     let blocked = false;
-    for (let s = nearKm; s <= maxKm; s += stepKm) {
+    // 해가 지평선 아래(te < 0)일 때는 광선이 앞쪽 구간에서 더 낮은 고도(근지점)로 내려가 저층 구름대를 스치므로 stepKm 부터 시작해 누락을 막습니다.
+    const sStart = te < 0 ? Math.min(nearKm, stepKm) : nearKm;
+    const nearScale = te < 0 ? 0.5 : 1.0;
+    for (let s = sStart; s <= maxKm; s += stepKm) {
       const z = hs[k] + s * te + (s * s) / (2 * R);
       if (z < 0.2) { blocked = true; break; }
       if (z > 12) break;
-      const wL = z >= loL && z <= hiL ? kL : 0;
-      const wM = z >= loM && z <= hiM ? kM : 0;
-      const wH = z >= loH && z <= hiH ? kH : 0;
+      const wScale = s < nearKm ? nearScale : 1.0;
+      const wL = z >= loL && z <= hiL ? kL * wScale : 0;
+      const wM = z >= loM && z <= hiM ? kM * wScale : 0;
+      const wH = z >= loH && z <= hiH ? kH * wScale : 0;
       if (wL > 0 || wM > 0 || wH > 0) {
         steps.push({ sx: s * dx, sy: s * dy, wL, wM, wH });
       }

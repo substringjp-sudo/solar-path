@@ -206,12 +206,20 @@ void main(){
     float lat = uCenterLL.x - km.y / 6371.0;
     float lon = uCenterLL.y + km.x / (6371.0 * max(0.1, cos(uCenterLL.x)));
     vec3 n = vec3(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat));
-    float sinSun = dot(n, uSunDir);
+    float sinSun = clamp(dot(n, uSunDir), -1.0, 1.0);
     float sinMoon = dot(n, uMoonDir);
-    // 낮 몫: 해 −6° 에서 0, +3° 에서 1. 해 질 녘(−2°~+8°)은 윗면이 주황으로 물듦.
-    float day = smoothstep(-0.105, 0.052, sinSun);
-    float dusk = smoothstep(-0.035, 0.02, sinSun) * (1.0 - smoothstep(0.05, 0.14, sinSun));
-    vec3 dayCol = mix(vec3(1.0), vec3(1.0, 0.72, 0.52), 0.7 * dusk);
+    float sunAltDeg = asin(sinSun) * 57.2957795;
+    // 구름 꼭대기(약 6~8 km) 지평선 부각(+2.5°) + 대기 광학 두께(Kasten-Young 공기 질량):
+    // 지상 3D 하늘·3D 지구본(EarthGlobeGL)과 동일한 물리 곡선으로 해 15°→노랑, 5°→주황, 0°~-3.5°→진홍 노을빛이 이어집니다.
+    float hc = sunAltDeg + 2.5;
+    float hcAir = max(hc, 0.0);
+    float airM = 1.0 / (sin(radians(hcAir)) + 0.50572 * pow(hcAir + 6.07995, -1.6364));
+    vec3 tauRGB = vec3(0.07, 0.16, 0.32);
+    vec3 sunT = exp(-tauRGB * (airM - 1.0));
+    vec3 sunCol = (sunT / max(sunT.r, 1e-3)) * pow(sunT.r, 0.3);
+    float day = smoothstep(-1.2, 1.6, hc);
+    float cloudNdl = 0.68 + 0.32 * max(0.0, sin(radians(max(hc, 0.0))));
+    vec3 dayCol = sunCol * cloudNdl;
     // 밤: 달이 떠 있으면 밝은 비율만큼 푸른 회색으로, 아니면 거의 검게(별·대기광).
     float moonUp = smoothstep(-0.03, 0.12, sinMoon) * uMoonFrac;
     vec3 nightCol = vec3(0.55, 0.62, 0.78) * (0.05 + 0.24 * moonUp);

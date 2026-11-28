@@ -842,6 +842,11 @@ export async function createVolumetricScene(
   const clouds = new CloudsEffect(camera, undefined, atmosphereParams);
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
   clouds.qualityPreset = 'low';
+  // 물방울 구름 Mie 이중 Henyey-Greenstein 위상(전방 g1=0.85 비중 72%, 후방 g2=-0.32 비중 28%):
+  // 정면 반사 밝기(cosTheta≈-0.9)는 기존과 동일하게 유지하면서, 빛이 직접 닿는 얇은 외곽은 전방 산란만으로 자연스럽게 빛납니다.
+  clouds.scatterAnisotropy1 = 0.85;
+  clouds.scatterAnisotropy2 = -0.32;
+  clouds.scatterAnisotropyMix = 0.28;
   /** 품질 단계가 정한 accurateSunSkyLight — 해가 낮을 때 켰다가 되돌릴 값. */
   let baseAccurate = clouds.clouds.accurateSunSkyLight;
   let lastSunAltForLight = 90;
@@ -1084,6 +1089,24 @@ export async function createVolumetricScene(
       // 구름 아래 공기 그늘 길이(km): 지형·지평선 시선만 — 지형까지(앱 지형 거리 텍스처) 또는 100 km 상한 × 그늘 비율.
       'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float cloudSkyT;',
       'uniform float hazeOn;', 'uniform float cloudAirBaseKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
+      // 구면 지수 연무층(경계층 H=1.5km 72% + 하부 대류권 H=3.2km 28%, 굴절 유효 반지름 Re=7320km)의 태양 입사 경로 Chapman 투과율
+      'vec3 volSunHazeT(float hKm, float sinA, vec2 hp) {',
+      '  if (hp.x <= 0.005) return vec3(1.0);',
+      '  float h = max(0.0, hKm);',
+      '  float sa = abs(sinA);',
+      '  float ch1 = 1.0 / (sa + 0.0114 * exp(-2440.0 * sa * sa));',
+      '  float ch2 = 1.0 / (sa + 0.0165 * exp(-1145.0 * sa * sa));',
+      '  float m1 = exp(-h / 1.5) * ch1;',
+      '  float m2 = exp(-h / 3.2) * ch2;',
+      '  if (sinA < 0.0) {',
+      '    float hMin = h - 0.5 * 7320.0 * sinA * sinA;',
+      '    if (hMin < 0.02) return vec3(0.0);',
+      '    m1 = max(0.0, 2.0 * exp(-hMin / 1.5) * 87.7 - m1);',
+      '    m2 = max(0.0, 2.0 * exp(-hMin / 3.2) * 60.6 - m2);',
+      '  }',
+      '  vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));',
+      '  return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0)));',
+      '}',
       // 2D 원거리 구름 껍질·바다 구름 반사 공용: 구름 밑면 산란 + 구름까지 공중 산란(감쇠·채도 보정 포함).
       'vec3 volEvalCloudShell(vec3 startP, vec3 dir, float distKm, float block) {',
       '  vec3 hit = startP + dir * distKm;',
@@ -1171,6 +1194,7 @@ export async function createVolumetricScene(
       '  if (alpha <= 0.005) return;',
       '  vec3 skyE;',
       '  vec3 sunE = GetSunAndSkyIrradiance(hit, hitUp, sunDirection, skyE);',
+      '  if (hazeOn > 0.5) sunE *= volSunHazeT(length(hit) - 6360.0, dot(hitUp, sunDirection), hazeP.xy);',
       '  float sunLit = smoothstep(-0.062, 0.045, dot(hitUp, sunDirection));',
       '  float cosS = dot(rayDir, sunDirection);',
       '  float gP = isIce > 0.5 ? 0.65 : 0.45;',
@@ -1196,6 +1220,7 @@ export async function createVolumetricScene(
       '  vec3 unusedSky;',
       '  GetSunAndSkyIrradiance(pos, upDir, sunDir, outSkyE);',
       '  outSunE = GetSunAndSkyIrradiance(pos, sunDir, sunDir, unusedSky);',
+      '  if (hazeOn > 0.5) outSunE *= volSunHazeT(length(pos) - 6360.0, dot(upDir, sunDir), hazeP.xy);',
       '  float shade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '  outSunE *= 1.0 - shade;',
       '  outSkyE = mix(outSkyE, vec3(dot(outSkyE, vec3(0.2126, 0.7152, 0.0722))), 0.75 * shade) * mix(1.0, max(0.55, cloudSkyT), shade);',
@@ -1215,7 +1240,7 @@ export async function createVolumetricScene(
       '  vec3 safeA = mix(a, vec3(1e-4), step(abs(a), vec3(1e-4)));',
       '  vec3 intG = mix((exp(-a * endU) - exp(-a)) / safeA, vec3(1.0 - endU) * exp(-a * 0.5 * (1.0 + endU)), step(abs(a), vec3(1e-4)));',
       '  outT = exp(-tau0 / sinV * (1.0 - endU));',
-      '  vec3 skyL = skyE * mix(0.1591549, 0.3183099, 1.0 - exp(-hazeP.x * 2.0));',
+      '  vec3 skyL = skyE * mix(0.115, 0.175, 1.0 - exp(-hazeP.x * 1.8));',
       '  outL = hazeP.w * (sunE * ph * e0 * intG + skyL * (vec3(1.0) - outT));',
       '}',
       'float volCloudAirKm(vec3 rayDir, vec2 uv) {',
@@ -1594,12 +1619,14 @@ export async function createVolumetricScene(
       // 일몰 직전 낮은 태양 고도에서는 구름 꼭대기(cloudAirTopKm)가 앞쪽 연무층에 긴 그림자(cloudAirTopKm / sin(태양고도))를 드리우도록 확장합니다.
       '  float hCosS = dot(hRd, hNSun);',
       '  float hSinSun = max(0.025, dot(hUp, hNSun));',
-      `  float hShadowSpanKm = max(${(CLOUD_OWN_SHADOW_R_M / 1000).toFixed(2)} / sqrt(max(1e-4, 1.0 - hCosS * hCosS)), max(cloudAirTopKm, 1.5) / hSinSun * smoothstep(0.0, 0.75, hCosS));`,
+      '  float hShadowSpanKm = max(2.20 / sqrt(max(1e-4, 1.0 - hCosS * hCosS)), max(cloudAirTopKm, 1.5) / hSinSun * smoothstep(0.0, 0.75, hCosS));',
       '  float hOwnFrac = hCosS > 0.0 ? clamp(hShadowSpanKm / max(hClKm, 0.01), 0.0, 1.0) * hClCov : 0.0;',
-      '  volEvalHaze(hRd, hUp, hNSun, hSunE * (1.0 - hOwnFrac), hSkyE, hUCl, hTCl, hLCl);',
+      '  vec3 hSkyECl = hSkyE * mix(1.0, max(0.35, cloudSkyT * 0.75), 0.65 * hOwnFrac);',
+      '  volEvalHaze(hRd, hUp, hNSun, hSunE * (1.0 - hOwnFrac), hSkyECl, hUCl, hTCl, hLCl);',
       '  vec3 hBgPart = max(outputColor.rgb - hClPart, vec3(0.0));',
       '  float nDim = 1.0 - 0.72 * clamp(nightDark, 0.0, 1.0);',
-      '  outputColor.rgb = hBgPart * hTBg * nDim + hClPart * hTCl + ((1.0 - hClCov) * hLBg + hClCov * hLCl) * nDim;',
+      '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.55 * hOwnFrac, 0.0, 1.0);',
+      '  outputColor.rgb = hBgPart * hTBg * nDim + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl) * nDim;',
       '}',
     ].join('\n');
     fx.uniforms.set('hazeOn', new Uniform(0));
@@ -1715,9 +1742,15 @@ export async function createVolumetricScene(
   };
   const applyHaze = (h: HazeInput | undefined) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
+    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
     const on = !!h && h.aod > 0.005;
     au.get('hazeOn')!.value = on ? 1 : 0;
-    if (on && h) (au.get('hazeP')!.value as Vector4).set(h.aod, h.alpha, h.g, h.omega);
+    if (on && h) {
+      (au.get('hazeP')!.value as Vector4).set(h.aod, h.alpha, h.g, h.omega);
+      (cu.cloudHazeP?.value as Vector2 | undefined)?.set(h.aod, h.alpha);
+    } else {
+      (cu.cloudHazeP?.value as Vector2 | undefined)?.set(0, 1);
+    }
   };
   const setCloudAlphaOut = (on: boolean) => {
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('cloudAlphaOut')!.value = on ? 1 : 0;
@@ -1763,7 +1796,31 @@ export async function createVolumetricScene(
     if (!cm.fragmentShader.includes(hz) || !cm.fragmentShader.includes(hd)) throw new Error('volumetricScene: cloud haze anchor missing');
     const ap = '      applyAerialPerspective(cameraPosition, frontPosition, shadowLength, color);';
     if (!cm.fragmentShader.includes(ap)) throw new Error('volumetricScene: cloud aerial anchor missing');
-    cm.fragmentShader = cm.fragmentShader.replace(hd, 'uniform float cloudAirShadeC;\nuniform float cloudSkyTC;\n' + hd)
+    const sunHazeAnchor = '      vec3 sunIrradiance = getCloudsSunSkyIrradiance(position, height, skyIrradiance);';
+    if (!cm.fragmentShader.includes(sunHazeAnchor)) throw new Error('volumetricScene: cloud sunIrradiance anchor missing');
+    cm.fragmentShader = cm.fragmentShader.replace('vec4 getLayerDensity', [
+      'uniform vec2 cloudHazeP;',
+      'vec3 cloudSunHazeT(float hKm, float sinA, vec2 hp) {',
+      '  if (hp.x <= 0.005) return vec3(1.0);',
+      '  float h = max(0.0, hKm);',
+      '  float sa = abs(sinA);',
+      '  float ch1 = 1.0 / (sa + 0.0114 * exp(-2440.0 * sa * sa));',
+      '  float ch2 = 1.0 / (sa + 0.0165 * exp(-1145.0 * sa * sa));',
+      '  float m1 = exp(-h / 1.5) * ch1;',
+      '  float m2 = exp(-h / 3.2) * ch2;',
+      '  if (sinA < 0.0) {',
+      '    float hMin = h - 0.5 * 7320.0 * sinA * sinA;',
+      '    if (hMin < 0.02) return vec3(0.0);',
+      '    m1 = max(0.0, 2.0 * exp(-hMin / 1.5) * 87.7 - m1);',
+      '    m2 = max(0.0, 2.0 * exp(-hMin / 3.2) * 60.6 - m2);',
+      '  }',
+      '  vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));',
+      '  return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0)));',
+      '}',
+      'vec4 getLayerDensity',
+    ].join('\n'))
+      .replace(hd, 'uniform float cloudAirShadeC;\nuniform float cloudSkyTC;\n' + hd)
+      .replace(sunHazeAnchor, sunHazeAnchor + '\n      if (cloudHazeP.x > 0.005) sunIrradiance *= cloudSunHazeT(height * 0.001, dot(normalize(position), sunDirection), cloudHazeP);')
       .replace(hz, [
         '  float ownHazeShade = cosTheta > 0.0 ? clamp(1.0 - exp(-opticalDepth), 0.0, 1.0) * smoothstep(0.0, 0.7, cosTheta) : 0.0;',
         '  vec3 inscatter = sunIrradiance * (1.0 - max(cloudAirShadeC, ownHazeShade)) * phaseFunction(cosTheta) * shadowTransmittance;',
@@ -1782,7 +1839,7 @@ export async function createVolumetricScene(
         '        vec3 cUp = normalize(frontPosition);',
         '        float cSinSun = max(0.025, dot(cUp, sunDirection));',
         '        float cZClM = max(1500.0, length(frontPosition) - length(cameraPosition));',
-        `        float cSpanM = max(${CLOUD_OWN_SHADOW_R_M.toFixed(1)} / sqrt(max(1e-4, 1.0 - cCosS * cCosS)), (cZClM / cSinSun) * smoothstep(0.0, 0.75, cCosS));`,
+        '        float cSpanM = max(2200.0 / sqrt(max(1e-4, 1.0 - cCosS * cCosS)), (cZClM / cSinSun) * smoothstep(0.0, 0.75, cCosS));',
         '        float cOwn = cCosS > 0.0 ? min(cDistM, cSpanM) * color.a : 0.0;',
         '        float cEffShade = max(cloudAirShadeC, cDistM > 1.0 ? clamp(cOwn / cDistM, 0.0, 1.0) * smoothstep(0.0, 0.65, cCosS) : 0.0);',
         '        vec3 cIn = GetSkyRadianceToPoint(cameraPosition * METER_TO_LENGTH_UNIT, frontPosition * METER_TO_LENGTH_UNIT, max(shadowLength, cOwn) * METER_TO_LENGTH_UNIT, sunDirection, cT);',
@@ -1794,6 +1851,7 @@ export async function createVolumetricScene(
       ].join('\n'));
     cm.uniforms.cloudAirShadeC = { value: 0 };
     cm.uniforms.cloudSkyTC = { value: 1 };
+    cm.uniforms.cloudHazeP = { value: new Vector2(0, 1) };
     // 도시 불빛 구름 밑면(2026-11-13): 땅에서 올라온 빛이 구름 밑면을 비춤 — 밑면에서 가장 밝고 구름 속으로 e^(−(1−g)·τ_밑에서) 로 줄어듦,
     // 높을수록 퍼져 약해짐 e^(−(h − 1 km)/4 km). cityUp 은 1 km 두꺼운 밑면이 보일 휘도(렌더 단위).
     const fin = '      // Finally multiply by scattering.';
@@ -1846,11 +1904,16 @@ export async function createVolumetricScene(
       }
       return lo <= hi ? [lo, hi] : d;
     };
+    const obsCover: Partial<Record<'low' | 'mid' | 'high', number>> = { low: 0, mid: 0, high: 0 };
+    for (let i = 0; i < ls.length; i++) {
+      const x = ls[i];
+      if (x && x.band && (x.cover ?? 0) > (obsCover[x.band] ?? 0)) obsCover[x.band] = Math.min(1, Math.max(0, x.cover));
+    }
     const bands = { low: bandRange('low', [0.8, 2.5]), mid: bandRange('mid', [2.5, 6]), high: bandRange('high', [7, 11]) };
     const sl = sun.clone().transformDirection(curNue.clone().invert());   // 국소 북(x)·위(y)·동(z)
     const sunAz = ((Math.atan2(sl.z, sl.x) * 180) / Math.PI + 360) % 360;
     // 고리 운량 전체의 간단한 지문(점 순서·운량) — 첫 점만 보면 해 쪽만 다른 두 장면이 같은 지도를 썼음(1차 하네스).
-    let ringSig = 0;
+    let ringSig = Math.round((obsCover.low ?? 0) * 100) * 10007 + Math.round((obsCover.mid ?? 0) * 100) * 101 + Math.round((obsCover.high ?? 0) * 100);
     for (const b of ['low', 'mid', 'high'] as const) {
       const arr = p.macro[b];
       if (!arr) continue;
@@ -1867,11 +1930,11 @@ export async function createVolumetricScene(
       && Math.abs(farMap.altDeg - sunAltDeg) < 1.2 && Math.abs(farMap.azDeg - sunAz) < 2.5;
     if (!farMap || (farMap.key !== key && !reuseFullDuringDraft)) {
       if (!farCover || farCover.ringSig !== ringSig || (!draft && farCover.draft)) {
-        farCover = { ringSig, draft, grids: buildFarCoverGrids(p.macro, undefined, 300, 420, draft ? 40 : 96) };
+        farCover = { ringSig, draft, grids: buildFarCoverGrids(p.macro, obsCover, 300, 420, draft ? 40 : 96) };
       }
       farMap?.map.tex.dispose();
       const map = buildFarSunMap(
-        { ring: p.macro, bands, sunAzDeg: sunAz, sunAltDeg },
+        { ring: p.macro, bands, sunAzDeg: sunAz, sunAltDeg, obsCover },
         draft ? 24 : 32,
         300,
         FAR_NEAR_KM,
