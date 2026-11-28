@@ -126,7 +126,7 @@ export function patchFlowShader(mat: PatchableMaterial): void {
   // S4 층별 드리프트·기울임·결 warp fetch — 각 레인이 자기 방향(genusGrainDir)과 활성 고도에서만 자기 UV 를 밉니다(두 분기 뒤의 SHADOW 마스크 3행은 그대로).
   src = src.replace(gFetch, [
     '  vec2 gUv0 = uv * localWeatherRepeat + localWeatherOffset;',
-    '  float gFoot0 = genusTexelM * exp2(mipLevel);',
+    '  float gFoot0 = genusTexelM * exp2(mipLevel) * 0.32;',
     '  float gWispFade0 = 1.0 - smoothstep(3500.0, 15000.0, gFoot0);',
     '  vec4 gWW = genusWisp * genusFlow * gWispFade0 * step(minLayerHeights, vec4(height)) * step(vec4(height), maxLayerHeights);',
     '  vec2 gW0 = flowWispWarp(gUv0, genusGrainDir.x, height, gWW.x);',
@@ -208,8 +208,11 @@ export function patchFlowShader(mat: PatchableMaterial): void {
   // S7 평균 보존 침식 + 발자국 페이드(mipLevel 은 sampleMedia 의 매개변수).
   src = src.replace(gShape, [
     '  float gFoot = genusTexelM * exp2(mipLevel);',
-    // 찢긴 결 잡음은 늘인 능선이라 멀리서도 알갱이가 덜 생김 — wisp 만큼 침식 페이드를 3.5~14 km 로 늘려 지평선 쪽 구름도 상자가 아닌 찢어진 결로 유지합니다.
-    '  vec4 gErodeAmt = genusErode * mix(vec4(1.0 - smoothstep(250.0, 1200.0, gFoot)), vec4(1.0 - smoothstep(3500.0, 14000.0, gFoot)), clamp(genusWisp, vec4(0.0), vec4(1.0)));',
+    '  float gHighDeckW = smoothstep(1800.0, 3600.0, height);',
+    '  float gFarDeckW = max(gHighDeckW, smoothstep(450.0, 2200.0, gFoot));',
+    // 원거리 및 중고층(ac·as·ci·cs)에서도 침식이 죽어 매끈한 비누방울처럼 보이지 않도록 45 km 까지 최소 52% 침식을 유지합니다.
+    '  vec4 gErodeFade = max(mix(vec4(1.0 - smoothstep(400.0, 2200.0, gFoot)), vec4(1.0 - smoothstep(8000.0, 45000.0, gFoot)), clamp(genusWisp, vec4(0.0), vec4(1.0))), vec4(0.52 * (1.0 - smoothstep(12000.0, 65000.0, gFoot))));',
+    '  vec4 gErodeAmt = genusErode * gErodeFade;',
     // 활성 층 밀도 가중으로 각 레인의 바람 방향·결 배율·높이 비율을 합성(.x 고정 버그 제거).
     '  vec4 gDw = density / max(density.x + density.y + density.z + density.w, 1e-6);',
     '  vec2 gDirV = gDw.x * vec2(sin(genusGrainDir.x), cos(genusGrainDir.x)) + gDw.y * vec2(sin(genusGrainDir.y), cos(genusGrainDir.y)) + gDw.z * vec2(sin(genusGrainDir.z), cos(genusGrainDir.z)) + gDw.w * vec2(sin(genusGrainDir.w), cos(genusGrainDir.w));',
@@ -234,25 +237,38 @@ export function patchFlowShader(mat: PatchableMaterial): void {
     '    gShapeN = mix(gShapeN, vec4(gRidge), clamp(genusWisp, vec4(0.0), vec4(1.0)));',
     '  }',
     '  vec4 gMul = density * clamp(vec4(1.0) + gErodeAmt * (2.0 * gShapeN - 1.0), vec4(0.0), vec4(2.0));',
-    // 2026-11-13 구름 가장자리·상하단 찢기(genusCarve) + 바람결(genusGrain): 중원거리(12 km)까지 유효하게 유지하고,
-    // 구름 외곽과 상하단 경계에서 날카로운 능선 난류가 내부까지 깊숙이 파고들어 상자 윤곽을 찢어진 조각구름(Fractus/Wisps)으로 분해합니다.
-    '  vec4 gCarveAmt = genusCarve * (1.0 - smoothstep(2500.0, 12000.0, gFoot));',
+    // 2026-11-28 구름 가장자리·상하단 찢기(genusCarve) + 고고도/원거리 유사 지터(Pseudo-Jitter):
+    // 원거리(45 km) 및 중고층에서도 거시 스케일 카빙을 함께 섞어 외곽선이 매끈하게 남지 않게 하고,
+    // 광선 적분으로 평균화되어 사라지던 STBN 지터를 광선 일관(ray-coherent) 유사 지터로 복원해 전경 구름과 이질감을 없앱니다(추가 행진 0회).
+    '  float gCarveFade = max(1.0 - smoothstep(4500.0, 22000.0, gFoot), 0.55 * (1.0 - smoothstep(15000.0, 55000.0, gFoot)));',
+    '  vec4 gCarveAmt = max(genusCarve, vec4(0.38 * gHighDeckW)) * gCarveFade;',
     '  if (dot(gCarveAmt * gDw, genusFlow) > 0.0) {',
     '    vec2 gPm = uv * genusTileM;',
     '    float gAlong = dot(gPm, gWwActive) / max(1.0, gGrainActive), gAcross = dot(gPm, vec2(-gWwActive.y, gWwActive.x));',
     '    float gGrain = texture(shapeTexture, vec3(gAlong, gHfActive * 750.0, gAcross) * shapeRepeat * 3.8 + shapeOffset).r;',
+    '    float gGrainMacro = texture(shapeTexture, vec3(gAlong * 0.28, gHfActive * 260.0 + 91.0, gAcross * 0.28) * shapeRepeat * 2.2 + shapeOffset).r;',
     '    #ifdef SHAPE_DETAIL',
     '    float gFine = texture(shapeDetailTexture, vec3(gAlong, gHfActive * 750.0, gAcross) * shapeDetailRepeat * 0.65 + shapeDetailOffset).r;',
     '    #else',
     '    float gFine = texture(shapeTexture, vec3(gAlong, gHfActive * 750.0, gAcross) * shapeRepeat * 10.5 + shapeOffset).r;',
     '    #endif',
-    '    float gGrain0 = clamp(0.5 + (gGrain - 0.7906) / 0.22, 0.0, 1.0);',
+    '    float gGrain0 = clamp(0.5 + (mix(gGrain, gGrainMacro, 0.55 * gFarDeckW) - 0.7906) / 0.22, 0.0, 1.0);',
     '    float gFine0 = clamp(0.5 + (gFine - 0.7906) / 0.22, 0.0, 1.0);',
     '    float gFineRidge = pow(clamp(1.0 - abs(2.0 * gFine0 - 1.0), 0.0, 1.0), 1.3);',
     '    vec4 gN = mix(vec4(0.30 * gShapeZero + 0.40 * mix(gShapeZero, gGrain0, step(1.01, gGrainActive)) + 0.30 * gFineRidge), 0.65 * gShapeN + 0.35 * gFineRidge, clamp(genusWisp, vec4(0.0), vec4(1.0)));',
     '    float gVertEdge = smoothstep(0.18, 0.0, gHfActive) + smoothstep(0.55, 0.98, gHfActive) * 0.85;',
     '    vec4 gLo = gCarveAmt * (0.75 + 0.45 * gVertEdge) * pow(vec4(1.0) - gN, vec4(1.15));',
     '    gMul *= smoothstep(gLo * 0.38, gLo * 0.95 + vec4(1e-3), gMul);',
+    '  }',
+    '  if (gFarDeckW > 0.01) {',
+    '    float gDensSum = clamp(gMul.x + gMul.y + gMul.z + gMul.w, 0.0, 1.0);',
+    '    float gEdgeShell = 1.0 - smoothstep(0.08, 0.88, gDensSum);',
+    '    float gPseudoJit = (jitter - 0.5) * 2.0;',
+    '    float gSpatialCarrier = 2.0 * dot(gShapeN, gDw) - 1.0;',
+    '    float gStipple = 0.68 * gPseudoJit + 0.32 * gSpatialCarrier * sign(gPseudoJit + 1e-5);',
+    '    float gJitAmp = gFarDeckW * (0.36 + 0.58 * max(gEdgeShell, gHighDeckW * 0.65));',
+    '    gMul *= clamp(1.0 + gJitAmp * gStipple, 0.14, 1.92);',
+    '    gMul *= smoothstep(vec4(0.0), vec4(max(1e-4, 0.18 * gFarDeckW * (0.5 - jitter))), gMul);',
     '  }',
     '  density = mix(remapClamped(density, vec4(1.0 - shape) * shapeAmounts, vec4(1.0)), gMul, genusFlow);',
   ].join('\n'));

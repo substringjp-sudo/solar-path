@@ -245,9 +245,9 @@ export const GENUS_FLOW: Partial<Record<GenusKey, Partial<FlowLayerParams>>> = {
     flowWisp: 0.8 },
   // 2026-11-13 상·중층(ac·ci·cs)은 변위를 줄임(flowDisp) — 흐름 + high 에서 우유 거품처럼 소용돌이로 늘어지던 것. 덩어리 배치는 그대로.
   ac: { flow: 1, flowQ: 1.0, flowZ: 0.4, flowT: 0.45, flowLag: 0.8, flowDisp: 0.4, flowWave: 0.5, flowWaveKm: 3, flowAniso: 1.5, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 1.8, flowDensityScale: 0.04, flowErode: 0.7, flowTilt: 0.35,
-    flowShapeAmount: 0.25, flowShapeDetailAmount: 0.3,
-    flowCarve: 1.05, flowGrain: 3.2, flowWisp: 0.55 },
+    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 1.8, flowDensityScale: 0.04, flowErode: 0.82, flowTilt: 0.35,
+    flowShapeAmount: 0.35, flowShapeDetailAmount: 0.35,
+    flowCarve: 1.25, flowGrain: 3.4, flowWisp: 0.72 },
   cu: { flow: 1, flowQ: 0.5, flowZ: 0.2, flowT: 0.75, flowLag: 0.75, flowWave: 0, flowAniso: 0.65, flowTemplateRes: 128,
     flowMode: 2, flowTop: 2, densPow: 0.55, flowEdge: 1.15, flowDensityScale: 0.045, flowErode: 1.1, flowTilt: 0.35,
     flowCarve: 1.35, flowGrain: 3.2, flowWisp: 0.75 },
@@ -260,17 +260,17 @@ export const GENUS_FLOW: Partial<Record<GenusKey, Partial<FlowLayerParams>>> = {
   // 상층 권운: 저층 와류(flowCore)와 분리해 상층 바람·연직 시어·안정도(stratiformField/flowLaminar)로 생성.
   // 기울임 0.6(부드러운 낙하 경사 — 과도한 직선화 방지). 기본값은 liveScene 이 상층 습윤·운량·전단·DNI 로 연속 보간.
   ci: { flow: 1, flowLaminar: 1, flowVeil: 0.25, flowDPow: 1.4, flowQ: 0.6, flowZ: 0.2, flowT: 0.8, flowLag: 1.0, flowDisp: 0.3, flowWave: 0.2, flowWaveKm: 6, flowAniso: 3.0, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 1.35, densPow: 0.85, flowEdge: 1.4, flowErode: 0.28, flowTilt: 0.6 },
+    flowMode: 1, flowTop: 1.35, densPow: 0.85, flowEdge: 1.4, flowErode: 0.65, flowCarve: 0.82, flowGrain: 3.6, flowWisp: 0.78, flowTilt: 0.6 },
   cs: { flow: 1, flowLaminar: 1, flowQ: 1.0, flowZ: 0.2, flowT: 0.3, flowLag: 1.0, flowDisp: 0.35, flowWave: 0.2, flowWaveKm: 8, flowAniso: 2.0, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 3, flowErode: 0.1, flowTilt: 1.0, flowFloor: 0.18 },
+    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 3, flowErode: 0.48, flowCarve: 0.55, flowGrain: 3.2, flowWisp: 0.62, flowTilt: 1.0, flowFloor: 0.18 },
   // 시트(st/as/ns): topQuantile 0.5/0.7/0.8 → 0.997 로 0/255 마스크 소멸.
   // 판 구름도 변위를 줄임(2026-11-13): 밤 고층운이 크림처럼 휘감긴 골로 보였음 — 무늬는 바람 쪽으로 조금 길게 남음.
   st: { flow: 1, flowLaminar: 1, flowQ: 1.0, flowZ: 0.3, flowT: 0.2, flowLag: 1.0, flowDisp: 0.4, flowWave: 0.2, flowWaveKm: 8, flowAniso: 0.3, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 2, flowDensityScale: 0.05, flowErode: 0.45, flowTilt: 0.2, topQuantile: 0.997, flowFloor: 0.35 },
+    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 2, flowDensityScale: 0.05, flowErode: 0.58, flowCarve: 0.52, flowGrain: 2.8, flowWisp: 0.48, flowTilt: 0.2, topQuantile: 0.997, flowFloor: 0.35 },
   as: { flow: 1, flowLaminar: 1, flowQ: 1.0, flowZ: 0.3, flowT: 0.2, flowLag: 1.0, flowDisp: 0.3, flowWave: 0.2, flowWaveKm: 8, flowAniso: 0.3, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 2, flowDensityScale: 0.02, flowErode: 0.55, flowWisp: 0.35, flowCarve: 0.35, flowTilt: 0.2, topQuantile: 0.997, flowFloor: 0.28 },
+    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 2, flowDensityScale: 0.02, flowErode: 0.68, flowWisp: 0.58, flowCarve: 0.65, flowGrain: 3.0, flowTilt: 0.2, topQuantile: 0.997, flowFloor: 0.28 },
   ns: { flow: 1, flowLaminar: 1, flowQ: 1.0, flowZ: 0.3, flowT: 0.2, flowLag: 1.0, flowDisp: 0.4, flowWave: 0.2, flowWaveKm: 8, flowAniso: 0.3, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 2, flowDensityScale: 0.08, flowErode: 0.5, flowTilt: 0.2, topQuantile: 0.997, flowFloor: 0.42 },
+    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 2, flowDensityScale: 0.08, flowErode: 0.62, flowCarve: 0.55, flowGrain: 2.6, flowWisp: 0.52, flowTilt: 0.2, topQuantile: 0.997, flowFloor: 0.42 },
   // 모루: 흐름 끔(absolute 유지, 탑 위에 고정). 셰이더 쪽 값만.
   cbanvil: { flow: 0, flowDensityScale: 0.03, flowErode: 0.3, flowTilt: 0 },
 };
