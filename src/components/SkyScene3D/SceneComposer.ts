@@ -352,7 +352,7 @@ export interface SceneComposerHandle {
    * 행진). 그린 프레임에는 `render` 가 다시 그리지 않습니다. 지형 거리 판이 꺼져 있으면 아무것도 안 합니다.
    * `cacheKey` 가 직전 프레임과 같으면(시선·태양·지형이 안 바뀜) FBO 재렌더를 건너뛰고 기존 버퍼를 재사용합니다.
    */
-  prepareTerrainDistance: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, cacheKey?: string) => void;
+  prepareTerrainDistance: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, cacheKey?: string) => boolean;
   /** 카메라 드래그·슬라이더 조작 중 고비용 필터(9탭 양방향 디노이즈·캣멀롬·박명광선)를 잠시 우회합니다. */
   setInteracting?: (active: boolean) => void;
   /** 지형 거리 판의 텍스처(원해상도 — 구름 슬랩은 제 화소 가운데를 정규화 좌표로 읽습니다). */
@@ -958,8 +958,8 @@ export function createSceneComposer(
     scene: THREE.Scene,
     camera: THREE.Camera,
     cacheKey?: string,
-  ) => {
-    if (!terrainDistOn) return;
+  ): boolean => {
+    if (!terrainDistOn) return false;
     if (
       cacheKey &&
       cacheKey === lastTerrainPassKey &&
@@ -967,7 +967,7 @@ export function createSceneComposer(
       (terrainLitOn ? (rtLit.width === w && rtLit.height === h) : (rtDist.width === w && rtDist.height === h))
     ) {
       distPrepared = true;
-      return;
+      return false;
     }
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
@@ -979,6 +979,7 @@ export function createSceneComposer(
     camera.layers.mask = prevMask;
     renderer.autoClear = prevAutoClear;
     renderer.setRenderTarget(prevTarget);
+    return true;
   };
 
   const renderTo = (

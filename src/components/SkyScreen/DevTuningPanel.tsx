@@ -43,6 +43,13 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { belowHeader } from '../../utils/headerLayout';
 import { volumetricStats } from '../../utils/volumetricGovernor';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../VolumetricProbe/volumetricStatus';
+import {
+  getCameraPerfState,
+  subscribeCameraPerf,
+  setCameraPerfEnabled,
+  clearCameraPerfLogs,
+  flushCameraSession,
+} from '../../utils/cameraPerfTrace';
 // 볼륨 하늘 칩·상태 줄을 보입니다. 시험 화면(§123 VolumetricProbe, 가나자와·후쿠이 장면)은 2026-11-11 사용자 결정으로 패널에서 뺐습니다 — 앱 화면에서 위치를 바꿔 봅니다.
 const VOL_DEV = true;
 
@@ -267,6 +274,99 @@ const VolumetricPerfRow: React.FC = () => {
   );
 };
 
+/**
+ * 카메라 이동 연산 프로파일러 & 버벅임(Spike) 로그 뷰어.
+ * 카메라 회전·핀치 줌·조이스틱 이동·고도 슬라이더 조작 중 각 단계별 소요 시간(ms)과
+ * 스파이크 프레임을 콘솔(`[CamPerf]`) 및 화면에 실시간 기록합니다.
+ */
+const CameraPerfBox: React.FC = () => {
+  const [perf, setPerf] = useState(getCameraPerfState);
+  const [showLogs, setShowLogs] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeCameraPerf(() => setPerf(getCameraPerfState()));
+    const timer = setInterval(() => setPerf(getCameraPerfState()), 600);
+    return () => {
+      unsub();
+      clearInterval(timer);
+    };
+  }, []);
+
+  const sum = perf.lastSummary;
+  const st = sum?.stages;
+  const c = sum?.counts;
+
+  return (
+    <View style={styles.camPerfBox}>
+      <View style={styles.camPerfHead}>
+        <Text style={styles.camPerfTitle}>
+          {`카메라 이동 로그 ${perf.activeFrames > 0 ? `(기록중 ${perf.activeFrames}f)` : sum ? `(#${sum.sessionId} · ${sum.frames}f)` : '(대기)'}`}
+        </Text>
+        <View style={{ flex: 1 }} />
+        <TouchableOpacity
+          onPress={() => setCameraPerfEnabled(!perf.enabled)}
+          style={[styles.volChip, perf.enabled && styles.camPerfChipOn]}
+        >
+          <Text style={styles.volChipText}>{perf.enabled ? '기록 ON' : 'OFF'}</Text>
+        </TouchableOpacity>
+        {perf.activeFrames > 0 && (
+          <TouchableOpacity
+            onPress={() => flushCameraSession('manual')}
+            style={styles.volChip}
+          >
+            <Text style={styles.volChipText}>요약</Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity
+          onPress={() => setShowLogs(v => !v)}
+          style={[styles.volChip, showLogs && styles.volChipOn]}
+        >
+          <Text style={styles.volChipText}>로그</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => clearCameraPerfLogs()}
+          style={styles.volChip}
+        >
+          <Text style={styles.volChipText}>초기화</Text>
+        </TouchableOpacity>
+      </View>
+
+      {sum && st && c ? (
+        <>
+          <Text style={styles.camPerfSummary} selectable>
+            {`${sum.avgFps.toFixed(1)}fps (p95 ${sum.low1Fps.toFixed(1)}fps · max ${st.dt.max.toFixed(1)}ms) · 끊김(>33ms) ${sum.spikes33}회 / (>50ms) ${sum.spikes50}회`}
+          </Text>
+          <Text style={styles.camPerfStages} selectable>
+            {`평균/최대(ms): 공백(React·대기) ${st.jsGap.avg.toFixed(1)}/${st.jsGap.max.toFixed(1)} · CPU합 ${st.cpuTotal.avg.toFixed(1)}/${st.cpuTotal.max.toFixed(1)}\n` +
+             `지형MRT ${st.terrainMrt.avg.toFixed(1)}/${st.terrainMrt.max.toFixed(1)} · 볼륨구름 ${st.volRender.avg.toFixed(1)}/${st.volRender.max.toFixed(1)} · 합성 ${st.composer.avg.toFixed(1)}/${st.composer.max.toFixed(1)}\n` +
+             `씬갱신 ${st.updateScene.avg.toFixed(1)}/${st.updateScene.max.toFixed(1)} · 그림자굽기 ${st.bake.avg.toFixed(1)}/${st.bake.max.toFixed(1)} · GL제출 ${st.glFlush.avg.toFixed(1)}/${st.glFlush.max.toFixed(1)}`}
+          </Text>
+          <Text style={styles.camPerfCounts} selectable>
+            {`횟수: 지형MRT ${c.terrainMrtRendered}/${sum.frames} · 씬갱신 ${c.updateSceneRuns} · 능선굽기 ${c.ridgeBakes} · 3D가로등 ${c.lamp3DRebuilds} · React(방위 ${c.reactAzElSyncs}, 줌 ${c.reactFovZoomSyncs}, 라벨 ${c.reactLabelSyncs})`}
+          </Text>
+        </>
+      ) : (
+        <Text style={styles.camPerfHint}>
+          화면을 드래그·핀치 줌·조이스틱 이동하면 프레임별 계산 시간과 끊김 원인이 자동 기록됩니다.
+        </Text>
+      )}
+
+      {showLogs && perf.recentLogs.length > 0 && (
+        <ScrollView
+          style={styles.camPerfLogScroll}
+          nestedScrollEnabled
+          onScrollBeginDrag={() => useCelestialStore.getState().setGestureBlocked(true)}
+          onScrollEndDrag={() => useCelestialStore.getState().setGestureBlocked(false)}
+        >
+          <Text style={styles.camPerfLogText} selectable>
+            {perf.recentLogs.slice(-24).join('\n')}
+          </Text>
+        </ScrollView>
+      )}
+    </View>
+  );
+};
+
 export const DevTuningPanel: React.FC<{ visible: boolean; onClose: () => void }> = ({
   visible,
   onClose,
@@ -327,6 +427,7 @@ export const DevTuningPanel: React.FC<{ visible: boolean; onClose: () => void }>
         )}
 
         {VOL_DEV && volumetricSky && <VolumetricPerfRow />}
+        <CameraPerfBox />
 
         {/* 맞춘 값을 소스에 되돌리기 위한 출력.
             클립보드 의존성을 넣지 않고, 길게 눌러 선택 복사할 수 있게 둡니다. */}
@@ -398,6 +499,66 @@ const styles = StyleSheet.create({
   volChip: { paddingHorizontal: 4, paddingVertical: 2, borderRadius: 4, backgroundColor: 'rgba(148,163,184,0.18)' },
   volChipOn: { backgroundColor: 'rgba(52,211,153,0.45)' },
   volChipText: { fontSize: 9, fontWeight: '800', color: '#E2E8F0' },
+  camPerfBox: {
+    marginBottom: 6,
+    padding: 5,
+    borderRadius: 6,
+    backgroundColor: 'rgba(56, 189, 248, 0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.25)',
+  },
+  camPerfHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginBottom: 3,
+  },
+  camPerfTitle: {
+    fontSize: 9,
+    fontWeight: '900',
+    color: '#7DD3FC',
+    fontVariant: ['tabular-nums'],
+  },
+  camPerfChipOn: {
+    backgroundColor: 'rgba(56, 189, 248, 0.45)',
+  },
+  camPerfSummary: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    color: '#FDE68A',
+    fontVariant: ['tabular-nums'],
+    marginBottom: 2,
+  },
+  camPerfStages: {
+    fontSize: 8,
+    lineHeight: 11.5,
+    color: '#E2E8F0',
+    fontVariant: ['tabular-nums'],
+    marginBottom: 2,
+  },
+  camPerfCounts: {
+    fontSize: 8,
+    lineHeight: 11,
+    color: '#93C5FD',
+    fontVariant: ['tabular-nums'],
+  },
+  camPerfHint: {
+    fontSize: 8,
+    color: '#94A3B8',
+  },
+  camPerfLogScroll: {
+    maxHeight: 110,
+    marginTop: 4,
+    padding: 4,
+    borderRadius: 4,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  },
+  camPerfLogText: {
+    fontSize: 7.8,
+    lineHeight: 11,
+    color: '#BAE6FD',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
   badge: { fontSize: 9, fontWeight: '700', color: '#64748B' },
   iconBtn: { padding: 4 },
   volLine: { fontSize: 9, color: '#94A3B8', marginBottom: 6 },

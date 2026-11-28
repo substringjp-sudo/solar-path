@@ -46,6 +46,7 @@ import {
   EARTH_RADIUS_EFFECTIVE_M, FIELD_NEAR_M, FIELD_FAR_M,
   createConcentricGeometry, ringDistanceM,
 } from './groundProjection';
+import { markCameraEvent } from '../../utils/cameraPerfTrace';
 
 export { FIELD_NEAR_M, FIELD_FAR_M };
 
@@ -443,12 +444,14 @@ export function createTerrainField(opts: {
       const prevAuto = renderer.autoClear;
       renderer.autoClear = false;
       if (needRidge) {
+        markCameraEvent('ridgeBake');
         renderer.setRenderTarget(shadowRT);
         renderer.render(bakeScene, bakeCam);
         u.uSunShadowValid.value = 1;
         bakedKey = key;
       }
       if (needShadeMap) {
+        markCameraEvent('shadeBake');
         renderer.setRenderTarget(shadeMapRT);
         renderer.render(shadeMapScene, bakeCam);
         u.uBakedShadeValid.value = 1;

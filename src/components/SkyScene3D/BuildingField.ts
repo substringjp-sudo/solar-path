@@ -19,6 +19,7 @@ import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, TERRAIN_DIST_GLSL } from './Scen
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { createBuildingThreeGeometry, WINDOW_CELL_M, type BuildingMeshData } from '../../utils/buildingTiles';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
+import { markCameraEvent } from '../../utils/cameraPerfTrace';
 
 /**
  * 현지 시각(0~24h)에 따른 야간 창문 점등 비율 (0~1).
@@ -899,6 +900,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     if (!force && Number.isFinite(lastLampFilterEastM) && Math.hypot(eastM - lastLampFilterEastM, southM - lastLampFilterSouthM) < 25) {
       return;
     }
+    markCameraEvent('lamp3DRebuild');
     lastLampFilterEastM = eastM;
     lastLampFilterSouthM = southM;
 

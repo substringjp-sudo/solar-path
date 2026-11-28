@@ -95,6 +95,12 @@ import {
 import { createSun, updateSun, sunDisplayScale, setSunCloudAlpha, type SunHandle } from './SunMesh';
 import { sunVisibility, aerosolOpticsFromObs } from '../../utils/sunVisibility';
 import { perfStart, perfEnd, perfLog, watchJsStall } from '../../utils/perfTrace';
+import {
+  markCameraEvent,
+  recordCameraFrame,
+  notifyReactComponentRenderStart,
+  notifyReactComponentRenderEnd,
+} from '../../utils/cameraPerfTrace';
 import { createMoonGroup, updateMoonPosition, type MoonHandle } from './MoonMesh';
 import { createWaterMask2DTexture, type WaterMaskHandle } from '../../utils/waterMask';
 import { loadDemPatch, clearDemCache, type DemPatch } from '../../utils/demTiles';
@@ -430,6 +436,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   },
   ref
 ) => {
+  notifyReactComponentRenderStart();
   const { width, height } = useWindowDimensions();
   
   const SCENE_WIDTH = width - 32;
@@ -825,6 +832,14 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const prevLabelsRef = useRef<Array<{ id: string; name: string; x: number; y: number; color: string }>>([]);
   const lastSentAzElevRef = useRef<{ az: number; el: number }>({ az: -999, el: -999 });
   const volInteractingRef = useRef<boolean>(false);
+  const prevFrameEndPerfRef = useRef<number>(0);
+  const prevCamPoseRef = useRef<{ az: number; el: number; fov: number; alt: number; eyeLat: number; eyeLon: number }>({
+    az: -999, el: -999, fov: -999, alt: -999, eyeLat: -999, eyeLon: -999,
+  });
+  const lastUpdateSubRef = useRef<{ solarAtmMs: number; uniformsMs: number; starsPathsMs: number; cloudsMs: number } | undefined>(undefined);
+  useEffect(() => {
+    notifyReactComponentRenderEnd();
+  });
 
   /** 렌더링 요청: 화면 변화 시 루프를 깨우고 지정 프레임 수만큼 렌더링 후 자동 슬립 */
   const requestRender = useCallback((frames = 4) => {
@@ -901,6 +916,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     if (opts.force || key !== zoomStateKeyRef.current || now - lastZoomStateMsRef.current > 120) {
       zoomStateKeyRef.current = key;
       lastZoomStateMsRef.current = now;
+      markCameraEvent('reactZoom');
       setZoomProgressState(p);
       setOverlayMode(mode);
       setAltitudeMState(altitudeForProgress(p, homeRef.current.latitude, aspect));
@@ -1180,6 +1196,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     },
     setEyeLocation: (latitude, longitude) => {
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+      markCameraEvent('eyeMove');
       eyeRef.current = { latitude, longitude };
       const here = locationRef.current?.coords;
       const off = here ? localOffsetM(here, latitude, longitude) : null;
@@ -1902,6 +1919,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   useEffect(() => {
     const h = eyeHeightM !== undefined && Number.isFinite(eyeHeightM) ? Math.max(0.5, Math.min(2000, eyeHeightM)) : undefined;
     if (eyeHeightRef.current === h) return;
+    markCameraEvent('eyeHeight');
     eyeHeightRef.current = h;
     cachedAtmosphereMsRef.current = 0;
     sceneDirtyRef.current = true;
@@ -1913,6 +1931,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   useEffect(() => {
     const t = Math.max(TELE_MIN, Math.min(TELE_MAX, Number.isFinite(telephotoX) ? telephotoX : 1));
     if (Math.abs(teleRef.current - t) < 1e-6) return;
+    markCameraEvent('tele');
     teleRef.current = t;
     const p = zoomProgressRef.current;
     if (p <= P_FOV_END) {
@@ -2289,9 +2308,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             const tNow = Date.now();
             samples.push({ t: tNow, p: zoomProgressRef.current });
             while (samples.length > 2 && tNow - samples[0].t > 100) samples.shift();
+            markCameraEvent('pinch');
             const nowZoom = Date.now();
             if (nowZoom - lastAzUpdateMsRef.current > 120 && zoomProgressRef.current <= P_FOV_END) {
               lastAzUpdateMsRef.current = nowZoom;
+              markCameraEvent('reactZoom');
               setCameraFov(fovRef.current);
             }
           }
@@ -2310,6 +2331,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           if (lastTouchRef.current && zoomProgressRef.current < P_FADE_START) {
             const dx = touches[0].pageX - lastTouchRef.current.x;
             const dy = touches[0].pageY - lastTouchRef.current.y;
+            if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) markCameraEvent('drag');
             // 화면 높이와 현재 세로 FOV 에 맞춘 1:1 각도/픽셀 비율(전체화면·망원 줌에서도 손가락을 따라옴)
             const vh = Math.max(200, viewSizeRef.current.h || 844);
             const fovDeg = Math.max(1, Math.min(120, fovRef.current || 60));
@@ -2335,6 +2357,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               lastAzUpdateMsRef.current = nowAz;
               lastSentAzElevRef.current.az = cameraAzRef.current;
               lastSentAzElevRef.current.el = cameraElevRef.current;
+              markCameraEvent('reactAzEl');
               setCameraAzimuth(cameraAzRef.current);
               setCameraElevation(cameraElevRef.current);
             }
@@ -2905,12 +2928,15 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         }
         if (!volDrewRef.current) { seaPlaneRef.current.distMesh.visible = false; seaPlaneRef.current.litMesh.visible = false; }
       }
+      let bakeMs = 0;
       if (terrainFieldRef.current?.mesh.visible && rendererRef.current) {
+        const tBake0 = performance.now();
         const fastShadow = isSlidingRef.current || performance.now() < trackingActiveUntilRef.current;
         terrainFieldRef.current.bakeSunShadow(rendererRef.current, fastShadow);
         terrainFieldRef.current.bakeAmbient(rendererRef.current);
+        bakeMs = performance.now() - tBake0;
       }
-      return { altitudeM, effectiveAz, effectiveElev };
+      return { altitudeM, effectiveAz, effectiveElev, bakeMs };
     };
 
     const syncTuningAndCityLightUniforms = () => {
@@ -3079,16 +3105,31 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       effectiveAz: number,
       effectiveElev: number,
       rv: typeof remoteViewRef.current,
-    ): THREE.Texture | null => {
+    ): {
+      volTex: THREE.Texture | null;
+      terrainMrtMs: number;
+      terrainMrtRendered: boolean;
+      volSyncMs: number;
+      volRenderMs: number;
+      isInteractingNow: boolean;
+    } => {
       let volTex: THREE.Texture | null = null;
+      let terrainMrtMs = 0;
+      let terrainMrtRendered = false;
+      let volSyncMs = 0;
+      let volRenderMs = 0;
+      let isInteractingOut = false;
       const volSet = skySettingsRef.current;
       const volSetting = VOLUMETRIC_SKY_ENABLED;
       if (!volSetting && volFailedRef.current) { volFailedRef.current = null; }
       if (VOLUMETRIC_SKY_ENABLED && !volSetting && !volBusyRef.current) setVolumetricStatus({ phase: 'off', error: null });
       const volWant = volSetting && !volFailedRef.current;
       if (volWant && !volRef.current && !volBusyRef.current) ensureVolumetricInstance();
-      if (!volWant || !volRef.current) return null;
+      if (!volWant || !volRef.current) {
+        return { volTex: null, terrainMrtMs: 0, terrainMrtRendered: false, volSyncMs: 0, volRenderMs: 0, isInteractingNow: false };
+      }
 
+      const tVolStep0 = performance.now();
       try {
         const vol = volRef.current;
         const live = loadLiveScene();
@@ -3157,6 +3198,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const isSlidingNow = !!isSlidingRef.current;
         const isTrackingActive = nowPerf < trackingActiveUntilRef.current;
         const isInteractingNow = isSlidingNow || isTrackingActive || eyeMovingRef.current || useCelestialStore.getState().isGestureBlocked || settleFrameRef.current !== null || flyFrameRef.current !== null || divingAnimFrameRef.current !== null;
+        isInteractingOut = isInteractingNow;
         const altQuant = altitudeM > 50
           ? Math.round(altitudeM / Math.max(10, altitudeM * (isInteractingNow ? 0.06 : 0.02)))
           : Math.round(altitudeM);
@@ -3166,6 +3208,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
         if (volInteractingRef.current !== isInteractingNow) {
           volInteractingRef.current = isInteractingNow;
+          markCameraEvent(isInteractingNow ? 'interactOn' : 'interactOff');
           vol.setInteracting?.(isInteractingNow, !isInteractingNow && volKeyChanged);
           composerNow.setInteracting?.(isInteractingNow);
           if (!isInteractingNow && !volPendingRef.current && !volKeyChanged) {
@@ -3299,6 +3342,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             lastVolContWallMsRef.current = nowPerf;
             const contWx = vPath.length ? getInterpolatedWeather(vPath, vDate) : (weatherRef.current ?? []);
             if (contWx.length > 0) {
+              markCameraEvent('volCont');
               const contBuilt = live.buildLiveScene({
                 lat: vLat, lon: vLon, heightM: vElev, date: vDate, pathData: vPath,
                 obs: contWx[0] ?? null, interpolatedWeather: contWx,
@@ -3309,14 +3353,21 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               if (!isSlidingNow) setVolumetricStatus({ summary: contBuilt.summary + layerOpticsNote(contBuilt.input.layers, vol.physicsInfo()) });
             }
           }
-          if (syncDecision.shouldCallSetDate) vol.setDate(vDate, syncDecision.driftSec);
+          if (syncDecision.shouldCallSetDate) {
+            markCameraEvent('volDate');
+            vol.setDate(vDate, syncDecision.driftSec);
+          }
           if (syncDecision.shouldResetSettle) volSettleRef.current = Math.max(volSettleRef.current, 18);
           const intervalMs = lastRenderTsRef.current > 0 ? now - lastRenderTsRef.current : 0;
           const dtSec = intervalMs > 0 ? Math.min(0.1, Math.max(0.001, intervalMs / 1000)) : 1 / 60;
           const gov = volGovRef.current;
           if (gov && (volSet.volumetricAutoRes ?? true) && isInteractingNow) {
             const next = gov.sample(intervalMs);
-            if (next != null) { vol.setResolutionScale(next); volSettleRef.current = Math.max(volSettleRef.current, 18); }
+            if (next != null) {
+              markCameraEvent('resScaleChange', next.toFixed(2));
+              vol.setResolutionScale(next);
+              volSettleRef.current = Math.max(volSettleRef.current, 18);
+            }
           }
           volumetricStats.frameMs = gov?.emaMs ?? 0;
           volumetricStats.resScale = vol.resolutionScale();
@@ -3331,7 +3382,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const bldSerial = buildingsOn ? buildingFieldRef.current!.geomSerial() : -1;
           const terrainPassKey = `${viewKey}|${qSunAlt}|${qSunAz}|${terrainFieldRef.current?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${urbanSerialRef.current}|${demSerialRef.current}`;
           composerNow.setTerrainLit(true);
-          composerNow.prepareTerrainDistance(renderer as unknown as THREE.WebGLRenderer, scene, camera, terrainPassKey);
+          const tTer0 = performance.now();
+          terrainMrtRendered = composerNow.prepareTerrainDistance(renderer as unknown as THREE.WebGLRenderer, scene, camera, terrainPassKey);
+          terrainMrtMs = performance.now() - tTer0;
           const ridge = terrainOn ? terrainFieldRef.current!.sunRidge() : null;
           vol.setTerrainDistance(anyTerrainOn ? composerNow.terrainDistanceTexture() : null, anyTerrainOn ? composerNow.terrainLitTexture() : null,
             ridge?.valid ? ridge.texture : null, (seaPlaneRef.current?.material.uniforms.uSlopeVar?.value as number | undefined) ?? 0.03,
@@ -3359,7 +3412,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               : (skySettingsRef.current.volumetricExposureMode ?? 'metered'),
             skySettingsRef.current.sandboxExposureEv ?? 0,
           );
+          const tVolTex0 = performance.now();
           volTex = vol.renderToTexture(dtSec);
+          volRenderMs = performance.now() - tVolTex0;
           if (volSettleRef.current > 0) {
             volSettleRef.current--;
             if (volSettleRef.current === 0 && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0) { volRefineRef.current = VOL_REFINE_FRAMES; volRefineStartRef.current = performance.now(); }
@@ -3383,7 +3438,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         volPendingRef.current = false;
         console.warn('[SkyScene] 볼륨 하늘 프레임 실패:', (e as Error)?.stack ?? e);
       }
-      return volTex;
+      volSyncMs = Math.max(0, performance.now() - tVolStep0 - terrainMrtMs - volRenderMs);
+      return { volTex, terrainMrtMs, terrainMrtRendered, volSyncMs, volRenderMs, isInteractingNow: isInteractingOut };
     };
 
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null) => {
@@ -3479,6 +3535,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           return a.id !== b.id || a.name !== b.name || a.color !== b.color || Math.hypot(a.x - b.x, a.y - b.y) >= 1.5;
         });
       if (labelsChanged) {
+        markCameraEvent('reactLabel');
         prevLabelsRef.current = labs;
         setCelestialLabels(labs);
       }
@@ -3504,6 +3561,22 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         return;
       }
 
+      const jsGapMs = prevFrameEndPerfRef.current > 0 ? Math.max(0, now - prevFrameEndPerfRef.current) : 0;
+      let updateSceneMs = 0;
+      let frameUpdateSub: typeof lastUpdateSubRef.current = undefined;
+      let poseMs = 0;
+      let bakeMs = 0;
+      let terrainMrtMs = 0;
+      let terrainMrtRendered = false;
+      let volSyncMs = 0;
+      let volRenderMs = 0;
+      let composerMs = 0;
+      let labelsMs = 0;
+      let isInteractingFrame = false;
+      let curAz = cameraAzRef.current;
+      let curEl = cameraElevRef.current;
+      let curAltM = 1.6;
+
       syncGlDrawingBufferSize(gl);
       const dw = gl.drawingBufferWidth;
       const dh = gl.drawingBufferHeight;
@@ -3524,16 +3597,29 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           Math.abs(effectiveTimeMs - lastUpdateSceneTimeMsRef.current) >= 500 ||
           now - lastUpdateSceneWallMsRef.current >= 500
         ) {
+          const tUpd0 = performance.now();
           updateScene(frameDate);
+          updateSceneMs = performance.now() - tUpd0;
+          frameUpdateSub = lastUpdateSubRef.current;
           sceneDirtyRef.current = false;
           lastUpdateSceneTimeMsRef.current = effectiveTimeMs;
           lastUpdateSceneWallMsRef.current = now;
         }
 
+        const tPose0 = performance.now();
         isTrackingMoving = applyTrackingStep(frameDate);
+        if (isTrackingMoving) markCameraEvent('track');
         const rv = remoteViewRef.current;
-        const { altitudeM, effectiveAz, effectiveElev } = syncCameraPoseAndSurfaceOffsets(rv);
+        const poseRes = syncCameraPoseAndSurfaceOffsets(rv);
+        const altitudeM = poseRes.altitudeM;
+        const effectiveAz = poseRes.effectiveAz;
+        const effectiveElev = poseRes.effectiveElev;
+        bakeMs = poseRes.bakeMs;
+        curAz = effectiveAz;
+        curEl = effectiveElev;
+        curAltM = altitudeM;
         syncTuningAndCityLightUniforms();
+        poseMs = Math.max(0, performance.now() - tPose0 - bakeMs);
 
         const composerNow = composerRef.current;
         if (composerNow) {
@@ -3550,9 +3636,17 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               sunAltRef.current,
             );
           }
-          const volTex = stepVolumetricScene(now, composerNow, altitudeM, effectiveAz, effectiveElev, rv);
-          renderFrameWithComposer(composerNow, dw, dh, volTex);
+          const volRes = stepVolumetricScene(now, composerNow, altitudeM, effectiveAz, effectiveElev, rv);
+          terrainMrtMs = volRes.terrainMrtMs;
+          terrainMrtRendered = volRes.terrainMrtRendered;
+          volSyncMs = volRes.volSyncMs;
+          volRenderMs = volRes.volRenderMs;
+          isInteractingFrame = volRes.isInteractingNow;
+          const tComp0 = performance.now();
+          renderFrameWithComposer(composerNow, dw, dh, volRes.volTex);
+          composerMs = performance.now() - tComp0;
         } else {
+          const tComp0 = performance.now();
           renderer.setViewport(0, 0, dw, dh);
           renderer.setScissorTest(false);
           renderer.render(scene, camera);
@@ -3565,9 +3659,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             isSceneReadyRef.current = true;
             useCelestialStore.getState().setAppReady(true);
           }
+          composerMs = performance.now() - tComp0;
         }
         consecutiveErrors = 0;
+        const tLbl0 = performance.now();
         refreshCelestialLabels(frameDate);
+        labelsMs = performance.now() - tLbl0;
       } catch (e) {
         consecutiveErrors++;
         console.warn(`[SkyScene] Render frame warning (${consecutiveErrors}/10):`, e);
@@ -3579,9 +3676,59 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         }
       }
 
+      const tFlush0 = performance.now();
       gl.endFrameEXP();
+      const frameEndPerf = performance.now();
+      const glFlushMs = frameEndPerf - tFlush0;
+      const dtMs = prevFrameEndPerfRef.current > 0 ? frameEndPerf - prevFrameEndPerfRef.current : frameEndPerf - now;
+      const cpuTotalMs = frameEndPerf - now;
+
+      const curEyeNow = eyeCoords();
+      const eyeLat = curEyeNow?.latitude ?? 0;
+      const eyeLon = curEyeNow?.longitude ?? 0;
+      const prevPose = prevCamPoseRef.current;
+      const camMoved =
+        prevPose.az !== -999 &&
+        (Math.abs(((curAz - prevPose.az + 540) % 360) - 180) > 0.015 ||
+          Math.abs(curEl - prevPose.el) > 0.015 ||
+          Math.abs(camera.fov - prevPose.fov) > 0.015 ||
+          Math.abs(curAltM - prevPose.alt) > 0.05 ||
+          Math.abs(eyeLat - prevPose.eyeLat) > 1e-7 ||
+          Math.abs(eyeLon - prevPose.eyeLon) > 1e-7);
+      prevPose.az = curAz;
+      prevPose.el = curEl;
+      prevPose.fov = camera.fov;
+      prevPose.alt = curAltM;
+      prevPose.eyeLat = eyeLat;
+      prevPose.eyeLon = eyeLon;
+
+      recordCameraFrame({
+        cameraMoved: camMoved,
+        isInteracting: isInteractingFrame,
+        dtMs,
+        jsGapMs,
+        cpuTotalMs,
+        updateSceneMs,
+        updateSub: frameUpdateSub,
+        poseMs,
+        bakeMs,
+        terrainMrtMs,
+        terrainMrtRendered,
+        volSyncMs,
+        volRenderMs,
+        composerMs,
+        glFlushMs,
+        labelsMs,
+        az: curAz,
+        el: curEl,
+        fov: camera.fov,
+        altM: curAltM,
+        resScale: volRef.current ? volRef.current.resolutionScale() : 1,
+      });
+
       if (remoteViewRef.current) remoteFramesRef.current++;
-      lastRenderTsRef.current = performance.now();
+      prevFrameEndPerfRef.current = frameEndPerf;
+      lastRenderTsRef.current = frameEndPerf;
       lastRenderedSceneTimeMsRef.current = targetTimeMsRef.current;
 
       if (framesToRenderRef.current > 0) framesToRenderRef.current--;
@@ -3741,6 +3888,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   };
 
   const updateScene = useCallback((evalDate?: Date) => {
+    const tUpdStart = performance.now();
     const targetDate = evalDate || new Date(renderedTimeMsRef.current);
     const overcast = predictionRef.current?.factors?.overheadOvercast ?? 0;
     const currentLayers = layersRef.current;
@@ -3829,6 +3977,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     moonGroundCacheRef.current = moonLit.nextCache;
     const moonIrr = moonLit.moonIrr;
     const moonBeamRadiance = moonLit.moonBeamRadiance;
+    const tAfterSolarAtm = performance.now();
 
     if (groundRef.current) {
       updateGroundColors(groundRef.current, sunAltRef.current, overcast, {
@@ -3853,6 +4002,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       targetDate, overcast, currentLayers, atmosphere, seaDipDeg,
       moonApparentAltRad, moonAzRad, moonIrr, moonBeamRadiance,
     });
+    const tAfterUniforms = performance.now();
 
     // ── 옛 능선 띠는 DEM 이 실리면 **끕니다** ──────────────────────────────
     //
@@ -4028,6 +4178,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       setCelestialPathsNearFade(celestialPathsRef.current, Math.max(NEAR_FADE_INNER_HOURS, (sunDiscRadiusDegRef.current * 2.2) / 15));
       celestialPathsRef.current.containerGroup.visible = currentLayers.paths && !hidePathsForExposureRef.current;
     }
+    const tAfterStarsPaths = performance.now();
 
     // ── 구름 재빌드 조건 ──────────────────────────────────────────────────────
     //
@@ -4079,6 +4230,13 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         executeRebuild();
       }
     }
+    const tAfterClouds = performance.now();
+    lastUpdateSubRef.current = {
+      solarAtmMs: tAfterSolarAtm - tUpdStart,
+      uniformsMs: tAfterUniforms - tAfterSolarAtm,
+      starsPathsMs: tAfterStarsPaths - tAfterUniforms,
+      cloudsMs: tAfterClouds - tAfterStarsPaths,
+    };
   }, [location]);
 
   const rebuildCloudsForDate = useCallback((targetDate: Date, sampled?: SampledSky | null) => {
