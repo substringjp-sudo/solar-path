@@ -123,16 +123,20 @@ export function correctMacroRing(
 }
 
 /** 시정 모으기: 이 무게 합 아래면(가까운 공항 없음) 쓰지 않음. 공항 한 곳이 20 km 안이면 합 ≈ 0.9. */
-export const VIS_MIN_WEIGHT = 0.15;
+export const VIS_MIN_WEIGHT = 0.02;
+/** 시정 신뢰도 기준 무게 — 거리 · 시간 무게 합(sw)이 줄어들 때 weight = smoothstep(0, 1, sw / VIS_FULL_WEIGHT) 로 0 까지 연속 감쇠(단일 공항 sl/sw 약분 절벽 방지). */
+export const VIS_FULL_WEIGHT = 0.75;
 /** 시정의 공간 규모(km) — 박무 · 안개 덩어리는 구름 고리보다 좁게 봅니다. */
 export const VIS_L_KM = 40;
 
 /**
  * 장면 위치의 지상 시정(m): 공항별 가장 가까운 시각 보고의 시정을 로그 영역에서 거리 · 시간 무게로 평균.
  * "N 이상" 상한 보고(9999 · 6+SM · CAVOK)는 그 값 이상이라는 뜻이라 더 탁한 보고가 하나라도 있으면 탁한 쪽이 이김(상한 보고는 무게 반).
+ * 단일 공항일 때 sl/sw 에서 시간 무게(wT)가 분자 · 분모에서 약분되어 100% 고정되다 문턱에서 갑자기 끊기는 현상을 막기 위해
+ * 유효 신뢰도 `weight`(= smoothstep(0, 1, sw / VIS_FULL_WEIGHT), 0~1 연속 감쇠)를 함께 반환합니다.
  * 쓸 보고가 없거나 무게 합이 VIS_MIN_WEIGHT 미만이면 null(예보 시정 그대로).
  */
-export function visibilityFromReports(reports: readonly MetarObs[], sceneMs: number, lat: number, lon: number): { visM: number; used: number } | null {
+export function visibilityFromReports(reports: readonly MetarObs[], sceneMs: number, lat: number, lon: number): { visM: number; used: number; weight: number } | null {
   let sw = 0, sl = 0, used = 0;
   for (const r of nearestReportPerStation(reports, sceneMs)) {
     if (r.visM == null || !(r.visM > 0)) continue;
@@ -145,13 +149,15 @@ export function visibilityFromReports(reports: readonly MetarObs[], sceneMs: num
     sw += w; sl += w * Math.log(r.visM); used++;
   }
   if (sw < VIS_MIN_WEIGHT) return null;
-  return { visM: Math.exp(sl / sw), used };
+  const rawW = Math.min(1, Math.max(0, sw / VIS_FULL_WEIGHT));
+  const weight = rawW * rawW * (3 - 2 * rawW);
+  return { visM: Math.exp(sl / sw), used, weight };
 }
 
 /** 하늘 모으기: 공항 한 곳이 이웃과 크게 다르면(오늘 성남 BKN 75% · 나머지 4곳 맑음~산재) 그 한 곳에 휘둘리지 않게. 공간 규모(km). */
 export const SKY_L_KM = 40;
 /** 무게 합이 이 값 미만이면 모으지 않음(null → 가장 가까운 한 곳 그대로). */
-export const SKY_MIN_WEIGHT = 0.15;
+export const SKY_MIN_WEIGHT = 0.02;
 
 /**
  * 장면 위치의 낮은 · 중간 구름과 낮은 층 밑면을 **주변 공항 여러 곳의 거리 · 시간 무게 평균**으로. 공항별로 장면 시각에 가장 가까운 보고 하나만 쓰고,

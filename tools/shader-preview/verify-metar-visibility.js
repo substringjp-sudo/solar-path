@@ -55,4 +55,11 @@ const clear = C.aerosolOpticsFromObs({ aod550: 0.5, visibilityObs: 40000 });
 ok(clear && clear.aod === 0.5, '관측이 더 맑아도 모형 AOD 를 줄이지 않음');
 const none = C.aerosolOpticsFromObs({ visibilityObs: 80000 });
 ok(none === null, '60 km 넘는 시정은 쓰지 않음');
+const rktu = [A.parseMetarItem(item('RKTU', 36.72, 127.50, 3.11, 'x', T), 36.63, 127.49)];
+const w208 = B.visibilityFromReports(rktu, T + 208 * 60_000, 36.63, 127.49);
+const w211 = B.visibilityFromReports(rktu, T + 211 * 60_000, 36.63, 127.49);
+const aod208 = C.aerosolOpticsFromObs({ visibility: 24000, visibilityObs: w208?.visM, visibilityObsWeight: w208?.weight });
+const aod211 = C.aerosolOpticsFromObs({ visibility: 24000, visibilityObs: w211?.visM, visibilityObsWeight: w211?.weight });
+ok(w208 && w211 && aod208 && aod211 && Math.abs(aod208.aod - aod211.aod) < 0.03,
+  `3분 차이(208분→211분) AOD 연속 감쇠(${aod208?.aod.toFixed(3)} → ${aod211?.aod.toFixed(3)}, Δ=${Math.abs((aod208?.aod ?? 0) - (aod211?.aod ?? 0)).toFixed(4)})`);
 console.log(`\n${pass} PASS / ${fail} FAIL`); process.exit(fail ? 1 : 0);

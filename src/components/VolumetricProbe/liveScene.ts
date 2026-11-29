@@ -274,25 +274,40 @@ export const MIST_TAU_PER_DENSITY_KM = 670;
  *   하네스 수원 11:52(두께 1,219 m, 해 34.5°) densityScale 0.0007 에서 해 쪽 불투명도 0.635 → 기울기 τ 1.01 → 연직 τ 0.57 → 670/km.
  */
 export function mistLayerOf(thermo: ThermoInput, groundM: number, obs: CloudData, sunAltDeg: number, dni: number | undefined):
-  { baseKm: number; thicknessM: number; densityScale: number; tau: number; topAglM: number } | null {
-  if ((obs.mid ?? 0) >= 30 || (obs.high ?? 0) >= 50 || (obs.low ?? 0) >= 60) return null;
+  { baseKm: number; thicknessM: number; densityScale: number; tau: number; topAglM: number; weight: number } | null {
+  const lowW = 1 - smooth01(obs.low ?? 0, 52, 65);
+  const midW = 1 - smooth01(obs.mid ?? 0, 24, 34);
+  const highW = 1 - smooth01(obs.high ?? 0, 42, 54);
+  const cloudGate = lowW * midW * highW;
+  if (cloudGate <= 0.01) return null;
   const rl = (thermo.rhLevels ?? []).filter(q => q.zM > groundM + 20).sort((p, q) => p.zM - q.zM);
-  if (rl.length < 2 || rl[0].rhPct < MIST_RH_MOIST) return null;
+  if (rl.length < 2) return null;
+  const moistW = smooth01(rl[0].rhPct, MIST_RH_MOIST - 4, MIST_RH_MOIST + 2);
+  if (moistW <= 0.01) return null;
   let topM: number | null = null;
+  let invW = 0;
   for (let i = 1; i < rl.length; i++) {
     if (rl[i].zM - groundM > 2500) break;
     if (rl[i].rhPct >= MIST_RH_MOIST) continue;
-    if (rl[i].rhPct < MIST_RH_DRY && rl[i - 1].rhPct - rl[i].rhPct >= 30) topM = (rl[i - 1].zM + rl[i].zM) / 2;
+    const dryW = 1 - smooth01(rl[i].rhPct, MIST_RH_DRY - 3, MIST_RH_DRY + 4);
+    const dropW = smooth01(rl[i - 1].rhPct - rl[i].rhPct, 25, 32);
+    if (dryW * dropW > 0.01) {
+      topM = (rl[i - 1].zM + rl[i].zM) / 2;
+      invW = dryW * dropW;
+    }
     break;
   }
   if (topM == null) return null;
   const tauSlant = cloudOpticalDepthFromDni(dni, sunAltDeg);
   if (tauSlant == null) return null;
-  const tau = Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180));
-  if (tau < MIST_MIN_TAU) return null;
+  const rawTau = Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180));
+  const tauW = smooth01(rawTau, MIST_MIN_TAU * 0.7, MIST_MIN_TAU * 1.3);
+  const weight = cloudGate * moistW * invW * tauW;
+  if (weight <= 0.01 || rawTau < MIST_MIN_TAU * 0.7) return null;
+  const tau = rawTau * weight;
   const baseM = groundM + 50;
   const thicknessM = Math.max(200, topM - baseM);
-  return { baseKm: baseM / 1000, thicknessM, densityScale: tau / (MIST_TAU_PER_DENSITY_KM * (thicknessM / 1000)), tau, topAglM: topM - groundM };
+  return { baseKm: baseM / 1000, thicknessM, densityScale: tau / (MIST_TAU_PER_DENSITY_KM * (thicknessM / 1000)), tau, topAglM: topM - groundM, weight };
 }
 
 /** §158 DNI 광학두께 문턱: 이 위면 상층 100 % 를 권운이 아닌 시트(cs)로, 더 두꺼우면 중층도 고층운(as)으로. */
@@ -306,6 +321,7 @@ export interface CirrusVeilInput {
   lowPct?: number;
   shearU?: number;
   shearV?: number;
+  windSpeedMps?: number;
   rhLevels?: { zM: number; rhPct: number }[];
   tauDni?: number | null;
   thicknessM?: number;
@@ -342,6 +358,9 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
     : 0;
   const densityScale = Math.round(Math.min(DNI_VEIL_MAX_DENSITY, Math.max(baseDensity, tauDensity)) * 1e4) / 1e4;
 
+  const windMps = Math.max(0, i.windSpeedMps ?? 0);
+  const windFeather = clamp((windMps - 12) / 30, 0, 1);
+
   return {
     flowLaminar: 1,
     flowVeil,
@@ -350,11 +369,11 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
     flowDPow: q1(1.6 - 0.75 * flowVeil),
     densPow: q2(0.95 - 0.45 * flowVeil),
     flowEdge: q1(1.3 + 0.5 * flowVeil),
-    flowTilt: q1(0.8 - 0.55 * flowVeil),
-    flowErode: q2(0.64 - 0.14 * flowVeil),
-    flowCarve: q2(0.82 - 0.26 * flowVeil),
-    flowGrain: 3.5,
-    flowWisp: q2(0.76 - 0.18 * flowVeil),
+    flowTilt: q1(0.8 + 0.6 * windFeather - 0.5 * flowVeil),
+    flowErode: q2(0.64 + 0.14 * windFeather - 0.14 * flowVeil),
+    flowCarve: q2(0.82 + 0.42 * windFeather - 0.24 * flowVeil),
+    flowGrain: q1(3.5 + 3.3 * windFeather),
+    flowWisp: q2(Math.min(0.96, 0.76 + 0.20 * windFeather - 0.16 * flowVeil)),
     ao: q1(1.5 * flowVeil),
     densityScale,
   };
@@ -365,7 +384,7 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
  */
 export const GENUS_LIFE_SCALE: Partial<Record<GenusKey, number>> = { cu: 1, cg: 1, cb: 1, cbanvil: 1, sc: 2.5, ac: 2.5, ci: 2.5, cs: 4, as: 5, st: 6, ns: 6 };
 
-export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; visibility?: number; visibilityObs?: number; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number }): HazeInput | undefined {
+export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number }): HazeInput | undefined {
   const op = aerosolOpticsFromObs(o);
   if (!op) return undefined;
   const rh = clamp(hazeLayerRh(o) ?? o.humidity ?? 50, 0, 98);
@@ -600,7 +619,7 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
   // 관측 시정: 주변 공항 여러 곳의 거리 · 시간 무게 평균(예보 시정은 맑게 나오는 날이 많음 — 2026-11-27 예보 24 km, 공항 4~13 km 박무).
   const visFix = obsRaw && a.metars?.length ? visibilityFromReports(a.metars, a.date.getTime(), a.lat, a.lon) : null;
   const obs0 = metarOv?.obs ?? obsRaw;
-  const obs = obs0 && visFix ? { ...obs0, visibilityObs: visFix.visM } : obs0;
+  const obs = obs0 && visFix ? { ...obs0, visibilityObs: visFix.visM, visibilityObsWeight: visFix.weight } : obs0;
   const base: VolumetricSceneInput = {
     lat: a.lat, lon: a.lon, heightM: a.heightM, date: a.date,
     az: a.az ?? sunAz, el: a.el ?? 15, fov: a.fov ?? 60,
@@ -1015,6 +1034,7 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
           lowPct: obs.low ?? 0,
           shearU: baseOpts.shearU,
           shearV: baseOpts.shearV,
+          windSpeedMps: Math.hypot(Wpat.high[0], Wpat.high[1]) / 3.6,
           rhLevels: thermo.rhLevels,
           tauDni,
           thicknessM: highThicknessM,
@@ -1164,9 +1184,11 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
   }
   const name = (g: ForecastGenus | null, cover: number) => (g ? `${g} ${Math.round(cover)}%` : '—');
   const beamPct = Math.round((macro.beamTransmittance.low * 0.5 + macro.beamTransmittance.mid * 0.5) * 100);
-  const summary = `${fillOn ? `채우기 r${fillRough.toFixed(1)}${deckTau ? ` τ${Math.round(deckTau.tau)}(${deckTau.source === 'sat' ? '위성' : '예보'} 일사 ${Math.round(deckTau.T * 100)}%)` : ''} · ` : ''}저 ${name(forecast.low, obs.low)} · 중 ${name(promoteMid ? 'as' : forecast.mid, obs.mid)} · 상 ${name(promoteHigh ? 'cs' : forecast.high, obs.high)} · 해 ${sunAltDeg.toFixed(1)}° · 빔 ${beamPct}%${tauDni != null ? ` · τ ${tauDni.toFixed(1)}${dniPick.source === 'sat' ? '(위성)' : ''}` : ''}${mist ? ` · 습한 막 τ${mist.tau.toFixed(2)} ~${Math.round(mist.topAglM)}m` : ''}${metarOv ? ` · ${metarOv.note}` : ''}${metarOv && skyFix && skyFix.used > 1 ? ` · 공항 ${skyFix.used}곳 모음` : ''}${visFix ? ` · 시정 ${(visFix.visM / 1000).toFixed(1)} km(공항 ${visFix.used}곳)` : ''}${(() => { const o = a.pathData?.[0]?.origin; return o && o !== 'forecast' ? ` · 출처 ${o}` : ''; })()}`;
-  // 습한 막이 있으면 그 막이 곧 습한 에어로졸층(직달일사 감소 전체로 두께를 정함) — 연무를 따로 더하면 두 번 셈.
-  const haze = mist ? undefined : hazeFromObs(obs);
+  const summary = `${fillOn ? `채우기 r${fillRough.toFixed(1)}${deckTau ? ` τ${Math.round(deckTau.tau)}(${deckTau.source === 'sat' ? '위성' : '예보'} 일사 ${Math.round(deckTau.T * 100)}%)` : ''} · ` : ''}저 ${name(forecast.low, obs.low)} · 중 ${name(promoteMid ? 'as' : forecast.mid, obs.mid)} · 상 ${name(promoteHigh ? 'cs' : forecast.high, obs.high)} · 해 ${sunAltDeg.toFixed(1)}° · 빔 ${beamPct}%${tauDni != null ? ` · τ ${tauDni.toFixed(1)}${dniPick.source === 'sat' ? '(위성)' : ''}` : ''}${mist ? ` · 습한 막 τ${mist.tau.toFixed(2)} ~${Math.round(mist.topAglM)}m` : ''}${metarOv ? ` · ${metarOv.note}` : ''}${metarOv && skyFix && skyFix.used > 1 ? ` · 공항 ${skyFix.used}곳 모음` : ''}${visFix ? ` · 시정 ${(visFix.visM / 1000).toFixed(1)} km(공항 ${visFix.used}곳${visFix.weight < 0.99 ? ` ${Math.round(visFix.weight * 100)}%` : ''})` : ''}${(() => { const o = a.pathData?.[0]?.origin; return o && o !== 'forecast' ? ` · 출처 ${o}` : ''; })()}`;
+  // 습한 막이 있으면 그 막이 곧 습한 에어로졸층(직달일사 감소 전체로 두께를 정함) — 연무를 따로 더하면 두 번 셈. 막 가중치(mist.weight)만큼 연속 감쇠해 전환 점프를 막습니다.
+  const rawHaze = hazeFromObs(obs);
+  const mistFade = mist ? Math.max(0, 1 - (mist.weight ?? 1)) : 1;
+  const haze = rawHaze && mistFade * rawHaze.aod >= 0.01 ? { ...rawHaze, aod: rawHaze.aod * mistFade } : undefined;
   // §156 거시 운량 격자 입력 — 30분 간격 에르미트 곡선 매듭([K0, K1])을 전후로 잡아 GPU에서 연속 블렌딩합니다.
   const MACRO_KNOT_MS = 1800000;
   const k0Ms = Math.floor(a.date.getTime() / MACRO_KNOT_MS) * MACRO_KNOT_MS;

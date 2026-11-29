@@ -1429,8 +1429,8 @@ export const MULTI_SCATTER_FAST = [
   '    float gC = 1.0;',
   '    for (int i = 0; i < MULTI_SCATTERING_OCTAVES; ++i) { gMsPhase[i] = phaseFunction(cosTheta, gC); gC *= 0.5; }',
   '  }',
-  '  float gC1 = mix(0.75, 1.05, smoothstep(-0.35, 0.65, cosTheta));',
-  '  float gC2 = mix(0.09, 0.16, smoothstep(-0.35, 0.65, cosTheta));',
+  '  float gC1 = mix(1.25, 2.15, smoothstep(-0.45, 0.75, cosTheta));',
+  '  float gC2 = mix(0.28, 0.62, smoothstep(-0.45, 0.75, cosTheta));',
   '  float gSimT = 1.0 / (1.0 + gC1 * opticalDepth + gC2 * opticalDepth * opticalDepth);',
   '  float gA = exp2(-float(MULTI_SCATTERING_OCTAVES - 1));',
   '  float gBl = exp(-opticalDepth * gA);',
@@ -1459,10 +1459,12 @@ export function patchMultiScatterCache(mat: PatchableMaterial): void {
 const THRU_BLOCK = [
   '',
   '      {',
-  '        // §168 구름 역광 투과 감쇠 (Two-stream Similarity Transmission):',
-  '        // 전방 투과(cosTheta > 0) 시 유한 구름의 후방 반사 손실 T(τ) = 1 / (1 + 0.75·(1−g)·τ) 을 직사광 몫(gSunPart)에 반영합니다.',
-  '        if (cosTheta > 0.0) {',
-  '          float backlitDarken = 1.0 / (1.0 + 0.14 * opticalDepth * smoothstep(0.10, 0.80, cosTheta));',
+  '        // §168 구름 역광 및 태양 반대편 자기 그늘 감쇠 (Two-stream Similarity + Anti-Solar Self-Shadow):',
+  '        // 태양 반대편(opticalDepth 가 큰 구름 뒷면·아랫면)과 역광 코어에서 다중 산란 과포화를 억제해 입체 음영을 만듭니다.',
+  '        {',
+  '          float gFwdW = smoothstep(-0.35, 0.80, cosTheta);',
+  '          float gShadowK = mix(0.24, 0.55, gFwdW);',
+  '          float backlitDarken = 1.0 / (1.0 + gShadowK * opticalDepth + 0.09 * (0.35 + 0.65 * gFwdW) * opticalDepth * opticalDepth);',
   '          float gSunAtten = mix(1.0, backlitDarken, dot(genusOn, media.weight));',
   '          radiance -= gSunPart * (1.0 - gSunAtten);',
   '          gSunPart *= gSunAtten;',
@@ -1583,8 +1585,11 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     '  float mu = max(dot(normalize(ro), rd), 0.03);',
     '  float dTop = clamp((maxHeight - h0) / mu, 50.0, genusSunMaxM);',
     '  vec4 gActL = genusOn * step(vec4(0.05), densityScales * max(maxLayerHeights - minLayerHeights, vec4(0.0)));',
+    '  vec4 gInL = gActL * step(minLayerHeights - vec4(120.0), vec4(h0)) * step(vec4(h0), maxLayerHeights + vec4(60.0));',
+    '  float gLocalTop = max(max(maxLayerHeights.x * gInL.x, maxLayerHeights.y * gInL.y), max(maxLayerHeights.z * gInL.z, maxLayerHeights.w * gInL.w));',
     '  float gActTop = max(max(maxLayerHeights.x * gActL.x, maxLayerHeights.y * gActL.y), max(maxLayerHeights.z * gActL.z, maxLayerHeights.w * gActL.w));',
-    '  if (gActTop > h0 + 20.0) dTop = clamp((gActTop - h0) / mu, 50.0, genusSunMaxM);',
+    '  float gTargetTop = gLocalTop > h0 + 15.0 ? gLocalTop : gActTop;',
+    '  if (gTargetTop > h0 + 15.0) dTop = clamp((gTargetTop - h0) / max(mu, 0.16), 50.0, min(genusSunMaxM, 4200.0));',
     // §25.8 첫 걸음을 SUN_MARCH_FIRST_MAX_M 이하로 — 해가 낮아 꼭대기까지가 수십 km 여도 표면에서 빛이 줄어드는 첫 100~200 m 를 놓치지 않게.
     //   걸음 배율 s = max(1.6, (dTop / 첫걸음 상한)^(1/(N−1))), 첫 걸음은 합이 dTop 이 되게 다시 셈.
     `  float s = max(1.6, pow(dTop / ${SUN_MARCH_FIRST_MAX_M.toFixed(1)}, 1.0 / float(max(n - 1, 1))));`,
@@ -1997,19 +2002,23 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       //   위 §138 확산장(gJ)과 같은 단위. 2026-11-25 까지 이 1/2π 를 빠뜨려 하늘빛이 2π 배 → 역광 구름이 하늘처럼 밝았음(§25.6).
       // 흐름 모형(genusFlow 1)에서는 weather.depth 가 날씨 세기가 아니라 '위쪽 광학두께 ÷ genusTauRef'(cloudFlowShader S6) — 그 값을 그대로 씀.
       //   (위 기둥 적분은 depth 를 날씨 세기로 보고 되찾아 흐름 층에서 위쪽 두께를 크게 과소평가 → 역광 구름이 하늘처럼 밝았음, 2026-11-25 기기 서울 08:23)
-      '      vec4 gTauUpS = mix(gTauAo, weather.depth * genusTauRef, genusFlow);',
+      '      vec4 gTauUpS = max(gTauAo * 0.75, mix(gTauAo, weather.depth * genusTauRef, genusFlow));',
       '      float gTaS = dot(gTauUpS, media.weight), gTtS = max(gTaS, dot(gTauTo, media.weight));',
       `      float gSkyPhys = (genusDiffuseField(gTaS, gTtS, ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTaS)) * ${(INV_2PI * INV_2PI).toFixed(6)};`,
-      `      float gSkyOld = mix(RECIPROCAL_PI4, ${(0.5 * INV_2PI).toFixed(6)} * gSkyUncol, dot(genusOn * GENUS_DIFFW, media.weight)) * skyGradient;`,
+      '      float gHfMean = clamp(dot(weather.heightFraction, media.weight), 0.0, 0.96);',
+      '      float gAoTerm = dot(max(vec4(0.32), exp(-0.42 * genusAO * weather.depth)), media.weight);',
+      '      float gVertAmb = mix(0.48, 1.08, smoothstep(0.05, 0.85, gHfMean)) * mix(0.55, 1.0, gAoTerm);',
+      '      float gAntiSolarAmb = mix(0.32, 1.0, exp(-0.28 * opticalDepth)) * (1.0 - 0.35 * smoothstep(0.0, 0.80, cosTheta) * (1.0 - exp(-0.45 * opticalDepth)));',
+      '      gSkyPhys *= gVertAmb * gAntiSolarAmb;',
+      `      float gSkyOld = mix(RECIPROCAL_PI4, ${(0.5 * INV_2PI).toFixed(6)} * gSkyUncol, dot(genusOn * GENUS_DIFFW, media.weight)) * skyGradient * gAntiSolarAmb;`,
       '      float gBrokenW = genusSkyPhys * dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
       '      radiance += gSkyIrr * mix(gSkyOld, gSkyPhys, gBrokenW) * skyLightScale;   // §L4',
-      // 지표면 반사 상향광(Lambertian ground albedo ≈ 0.11): 두꺼운 조각구름 밑면이 파란 천정광만 남아 남색 구멍으로 꺼지지 않고 중성 회백색 그늘을 갖게 함
-      '      float gHfMean = clamp(dot(weather.heightFraction, media.weight), 0.0, 0.96);',
+      // 지표면 반사 상향광(Lambertian ground albedo ≈ 0.055): 태양 반대편(opticalDepth 큰 영역)과 두꺼운 코어에서는 지면 반사광도 함께 감쇠해 밑면 음영 대비를 유지
       '      float gTbS = gTaS * (gHfMean / max(1.0 - gHfMean, 0.12));',
-      `      float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, gTtS), ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTbS)) * 0.5;`,
+      `      float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, gTtS), ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTbS)) * 0.5 * exp(-0.22 * gTaS) * gAntiSolarAmb;`,
       '      float gMu0Gnd = max(0.0, dot(surfaceNormal, sunDirection));',
-      '      float gGndBeam = dot(max(genusBeamTransmittance, vec4(0.0)), media.weight) * 0.65;',
-      `      vec3 gGndIrr = 0.11 * (sunIrradiance * gMu0Gnd * gGndBeam + skyIrradiance * ${INV_2PI.toFixed(6)}) * ${INV_2PI.toFixed(6)};`,
+      '      float gGndBeam = dot(max(genusBeamTransmittance, vec4(0.0)), media.weight) * 0.50;',
+      `      vec3 gGndIrr = 0.055 * (sunIrradiance * gMu0Gnd * gGndBeam + skyIrradiance * ${INV_2PI.toFixed(6)}) * ${INV_2PI.toFixed(6)};`,
       '      radiance += gGndIrr * gGndTrans * gBrokenW * skyLightScale;',
     ].join('\n'));
   }

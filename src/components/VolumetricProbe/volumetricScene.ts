@@ -3399,10 +3399,24 @@ export async function createVolumetricScene(
       }
       const shape = g ? genusLayerShape(genLayers[i]!, flowDens) : bandShape(bandOf(cL));
       const height = cL.thicknessM ?? shape.height ?? cl.height;
-      cl.altitude = cL.baseKm * 1000;
-      cl.height = height;
+      const skg = genLayers[i]?.opts?.skeleton ?? genLayers[i]?.opts?.skelGeom;
+      const effHeight = skg ? skg.heightM : height;
+      const physRaw = genLayers[i] && opt.physics
+        ? layerPhysics(genLayers[i]!.genus, (cL.physBaseKm ?? cL.baseKm) * 1000, effHeight, cont.thermo ?? lastInput.thermo, genusEnvelope(genLayers[i]!))
+        : null;
+      const phys = physRaw && Number.isFinite(physRaw.betaTop) && physRaw.betaTop >= 0 && physRaw.profile.every(Number.isFinite) ? physRaw : null;
+      if (lastPhysics) lastPhysics[i] = phys;
+      cl.altitude = skg ? skg.baseM : (phys && cL.physBaseKm != null ? cL.physBaseKm : cL.baseKm) * 1000;
+      cl.height = effHeight;
+      if (phys && cl.densityProfile) {
+        cl.densityProfile.expTerm = phys.profile[0];
+        cl.densityProfile.exponent = phys.profile[1];
+        cl.densityProfile.linearTerm = phys.profile[2];
+        cl.densityProfile.constantTerm = phys.profile[3];
+      }
       if (!activeWaveField || i > 0) {
-        const ds = (cL.opts?.densityScale ?? shape.densityScale ?? cl.densityScale) * densityMul;
+        const physDs = phys ? phys.betaTop * (opt.physicsRenderComp ? physRenderComp(genLayers[i]!.genus) : 1) : undefined;
+        const ds = (physDs ?? cL.opts?.densityScale ?? shape.densityScale ?? cl.densityScale) * densityMul;
         if (Number.isFinite(ds) && ds >= 0) cl.densityScale = ds;
       }
     }

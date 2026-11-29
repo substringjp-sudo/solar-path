@@ -89,6 +89,8 @@ export interface CloudData {
   visibility?: number;
   /** 공항 METAR 로 잰 주변 시정(m, 거리 · 시간 무게 평균) — 예보 시정과 달리 관측값. 있으면 박무 · 안개 두께를 이것으로 올림(liveScene). */
   visibilityObs?: number;
+  /** 공항 METAR 시정의 거리 · 시간 신뢰도 무게(0~1). 1 에서 0 으로 서서히 줄어들며 예보 AOD 와 연속 보간됩니다. */
+  visibilityObsWeight?: number;
   /** 2 m relative humidity in percent. Only populated for the observer point. */
   humidity?: number;
   /** 해면기압(hPa, Open-Meteo `pressure_msl`). 관측점에서만. 기압센서 고도 보정용. */
