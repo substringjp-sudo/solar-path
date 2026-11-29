@@ -25,6 +25,7 @@ import {
   ScrollView,
   PanResponder,
   Platform,
+  Share,
   useWindowDimensions,
 } from 'react-native';
 import { RotateCcw, Code2, X, ChevronDown, ChevronUp } from 'lucide-react-native';
@@ -42,6 +43,7 @@ import {
 } from '../../utils/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { volumetricStats } from '../../utils/volumetricGovernor';
+import { exportSceneJob } from '../VolumetricProbe/sceneExport';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../VolumetricProbe/volumetricStatus';
 import {
   getCameraPerfState,
@@ -208,6 +210,10 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 먼 구름 햇빛 가림(시험, 기본 끔) — 해 10° 아래에서 지평선 너머 구름이 해를 가림 */}
         <TouchableOpacity onPress={() => set({ volumetricFarSun: !farSun })} style={chip(farSun)}>
           <Text style={styles.volChipText}>먼 구름 가림</Text>
+        </TouchableOpacity>
+        {/* 장면 내보내기 — 지금 장면(입력 · 옵션 · 시선)을 볼륨 하네스 작업 JSON 으로 공유 시트에 냄. 맥북 run-desktop.js 로 폰 화면 재현(2026-11-29). */}
+        <TouchableOpacity onPress={() => { const j = exportSceneJob(); Share.share({ message: j ?? '장면 없음(볼륨 하늘이 아직 안 만들어짐)' }).catch(() => {}); }} style={styles.volChip}>
+          <Text style={styles.volChipText}>장면 내보내기</Text>
         </TouchableOpacity>
         {/* 구름 알갱이 다듬기(표본 누적 + 손 뗀 뒤 최대 2.5초 더 그림) — 끄면 그 전(정착 18 프레임에서 멈춤)과 같음 */}
         <TouchableOpacity onPress={() => set({ volumetricRefine: !refine })} style={chip(refine)}>

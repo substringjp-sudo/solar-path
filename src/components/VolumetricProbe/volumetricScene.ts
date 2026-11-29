@@ -689,6 +689,8 @@ export interface VolumetricScene {
   /** 시선 및 고도만 바꿉니다(매 프레임 싸게). */
   /** offsetYFrac: 화면 중심을 세로로 옮긴 몫(three 카메라 setViewOffset 과 같은 값, −0.45~0.45). 하늘 화면 카메라와 맞춰야 구름·해/달 빛이 겹침. */
   setView(az: number, el: number, fov: number, altitudeM?: number, rollDeg?: number, offsetYFrac?: number): void;
+  /** 지금 장면 입력 · 옵션 · 시선을 볼륨 하네스 작업(jobs.json 한 항목) JSON 으로 — 폰 화면 재현용(개발 패널 '장면 내보내기'). 장면이 없으면 null. */
+  exportJob(): string | null;
   /**
    * 눈이 장면 원점(관측 위치)에서 가로로 떨어진 거리(m, 북 · 동) — 연속 이동 조이스틱이 눈을 옮기는 동안 구름 · 대기 카메라도 같이 옮깁니다.
    * 장면(구름 층)은 원점 기준 그대로라, 눈이 가면 구름이 그만큼 시차로 움직입니다. 값이 같으면 아무것도 안 합니다.
@@ -1202,15 +1204,13 @@ export async function createVolumetricScene(
       '      }',
       '    }',
       '    if (dens > 0.005) dens = mix(farFl, 1.0, dens);',
-      '    // 100 km 너머 원거리 2D 구름 껍질: 중고층(fHighW)에서는 바람 방향으로 빗질된 비대칭 날개/갈고리(wind-sheared wing) 결을 조각하고, 외곽에 거리 감쇠 디더링을 입힙니다.',
-      '    float fShearWing = sin((fAlongKm * 0.55 - fAcrossKm * 1.85) + sin(fAlongKm * 0.18 + 1.4) * 2.2) * 0.55',
-      '                     + sin((fAlongKm * 1.15 + fAcrossKm * 3.10) - cos(fAcrossKm * 0.35) * 1.8) * 0.45;',
-      '    float fEdgeN = mix(sin(dot(planeKm + dKm, vec2(1.73, 1.11))) * 0.5 + sin(dot(planeKm + dKm, vec2(-2.91, 2.37))) * 0.3 + sin(dot(planeKm + dKm, vec2(5.13, -4.19))) * 0.2, fShearWing, 0.72 * fHighW);',
+      '    // 100 km 너머 원거리 2D 구름 껍질: 내부는 차분하게 누르고, 외곽 실루엣(0.05..0.48)에만 거리 감쇠된 점묘 디더링을 집중해 원근감을 살립니다.',
+      '    float fEdgeN = sin(dot(planeKm + dKm, vec2(1.73, 1.11))) * 0.5 + sin(dot(planeKm + dKm, vec2(-2.91, 2.37))) * 0.3 + sin(dot(planeKm + dKm, vec2(5.13, -4.19))) * 0.2;',
       '    vec2 fP0 = floor(gl_FragCoord.xy * 0.5);',
       '    float fIgn = fract(52.9829189 * fract(0.06711056 * fP0.x + 0.00583715 * fP0.y)) * 2.0 - 1.0;',
-      '    float fEdgeBand = 1.0 - smoothstep(0.05, 0.52 + 0.20 * fHighW, dens);',
-      '    float fDistDamp = exp(-max(d - 100.0, 0.0) / 145.0);',
-      '    dens = clamp(dens + ((0.14 + 0.16 * fHighW) * fEdgeN + 0.16 * fIgn) * (0.04 + 0.88 * fEdgeBand) * fDistDamp * step(1e-4, dens), 0.0, 1.0);',
+      '    float fEdgeBand = 1.0 - smoothstep(0.05, 0.48, dens);',
+      '    float fDistDamp = exp(-max(d - 100.0, 0.0) / 140.0);',
+      '    dens = clamp(dens + (0.12 * fEdgeN + 0.16 * fIgn) * (0.04 + 0.85 * fEdgeBand) * fDistDamp * step(1e-4, dens), 0.0, 1.0);',
       '  }',
       '  if (dens <= 0.005) return;',
       '  dens = pow(dens, clamp(densPow, 0.35, 2.2));',
@@ -3638,6 +3638,7 @@ export async function createVolumetricScene(
       sceneToken++;
     },
     setView,
+    exportJob: () => (lastInput ? JSON.stringify({ name: 'phone', input: lastInput, options: opt }) : null),
     setEyeOffset: (northM: number, eastM: number) => {
       const n = Number.isFinite(northM) ? northM : 0, e = Number.isFinite(eastM) ? eastM : 0;
       if (n === eyeNorthM && e === eyeEastM) return;
