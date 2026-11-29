@@ -3638,7 +3638,7 @@ export async function createVolumetricScene(
       sceneToken++;
     },
     setView,
-    exportJob: () => (lastInput ? JSON.stringify({ name: 'phone', input: lastInput, options: opt }) : null),
+    exportJob: () => (lastInput ? JSON.stringify({ name: 'phone', input: lastInput, options: opt, exposureScale: exposureScale * (lastInput.exposure == null && exposureMode === 'metered' ? meterGain : 1), exposureInfo: { scale: exposureScale, meterGain, mode: exposureMode } }) : null),
     setEyeOffset: (northM: number, eastM: number) => {
       const n = Number.isFinite(northM) ? northM : 0, e = Number.isFinite(eastM) ? eastM : 0;
       if (n === eyeNorthM && e === eyeEastM) return;
