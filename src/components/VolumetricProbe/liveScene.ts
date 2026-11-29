@@ -619,7 +619,7 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
     low: obs.low, mid: obs.mid, high: obs.high,
     profile: profileOf(obs), groundM: a.heightM,
     precipitationMm: obs.precipitation, humidityPct: obs.humidity,
-    isDay: sunAltDeg > 0,
+    isDay: sunAltDeg > -1.5,
   });
   // 0 < 운량 < 20% 구간에서 classifyGenus 기본 문턱(minCover=20) 때문에 genus 가 null(takram 기본 잡음)로 빠져
   // 20% 경계를 넘을 때 구름 형태가 통째로 튀는 현상을 막기 위해 렌더용 보조 분류는 최소 운량 바닥을 20%로 올려 판정합니다.
@@ -627,7 +627,7 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
     low: Math.max(obs.low, 20), mid: Math.max(obs.mid, 20), high: Math.max(obs.high, 20),
     profile: profileOf(obs), groundM: a.heightM,
     precipitationMm: obs.precipitation, humidityPct: obs.humidity,
-    isDay: sunAltDeg > 0,
+    isDay: sunAltDeg > -1.5,
   });
 
   // §130 층별 바람(부는 방향 성분, km/h, 동·북) — 예보 기압면 바람(850/600/250 hPa)이 있으면 그것, 없으면 대용값(skyColumn).
@@ -846,9 +846,10 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
       const rainWeight = clamp((obs.precipitation ?? 0) / 0.25, 0, 1);
       const capeW = obs.capeJkg != null && Number.isFinite(obs.capeJkg) ? smoothStep01(obs.capeJkg, 40, 500) : 0;
       const thickEstM = Number.isFinite(thick) ? thick : (g === 'cu' ? 900 : 650);
+      const dayConvFade = smoothStep01(sunAltDeg, -1.5, 2.5);
       const convW = clamp(
         (0.55 * smoothStep01(58, 25, obs.low) + 0.30 * smoothStep01(450, 1100, thickEstM) + 0.15 * capeW)
-          * (1 - 0.75 * rainWeight) * (0.5 + 0.5 * pStateLow.smallDropFrac),
+          * (1 - 0.75 * rainWeight) * (0.5 + 0.5 * pStateLow.smallDropFrac) * dayConvFade,
         0,
         1,
       );
@@ -893,7 +894,8 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
       const baseLowEdge = lerp3(GENUS.cu.edge, GENUS.sc.edge, 1.8);
       const lowEdge = q05(baseLowEdge * pStateLow.edgeScale);
       const lowAO = q05(lerp3(GENUS.cu.ao, GENUS.sc.ao, 3.2) * pStateLow.aoScale);
-      const lowThru = q05(clamp(lerp3(0, 0, 0.65) + pStateLow.thruBoost, 0, 1));
+      // 1D 평면 확산광(thru)은 하늘이 실제로 닫히는 층운·난층운 전환 구간(sheetW·closeWeight)에서만 켬 — 조각구름(cu·sc)에 켜지면 밑면 3D 그늘이 지워짐
+      const lowThru = q05(clamp(sheetW * (0.65 + 0.35 * pStateLow.thruBoost) * closeWeight, 0, 1));
       const lowDensPow = q05(lerp3(GENUS_FLOW.cu?.densPow ?? 0.8, GENUS_FLOW.sc?.densPow ?? 0.65, 0.55));
       const baseLowCarve = lerp3(GENUS_FLOW.cu?.flowCarve ?? 0.68, GENUS_FLOW.sc?.flowCarve ?? 0.55, 0.18);
       const lowCarve = q05(baseLowCarve * pStateLow.carveScale * (1 - 0.65 * sheetW));
@@ -961,24 +963,26 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
     const baseMidEdge = lerpMid(GENUS.ac.edge, GENUS.as.edge);
     const midEdge = q05(baseMidEdge * pStateMid.edgeScale);
     const midAO = q05(lerpMid(GENUS.ac.ao, GENUS.as.ao) * pStateMid.aoScale);
-    const midThru = q05(clamp(lerpMid(0, 1) + pStateMid.thruBoost * 0.6, 0, 1));
+    const midCloseW = midSheetW * smoothStep01(obs.mid, 76, 92);
+    const midThru = q05(clamp((midGenus === 'as' ? lerpMid(0.35, 1) : midCloseW * 0.75) + pStateMid.thruBoost * 0.35 * midCloseW, 0, 1));
     const midDensPow = q05(lerpMid(GENUS_FLOW.ac?.densPow ?? 0.72, 0.55));
     const midCarve = q05(lerpMid(GENUS_FLOW.ac?.flowCarve ?? 1.15, 0.55) * Math.max(0.75, pStateMid.carveScale));
     const midWisp = q05(clamp(lerpMid(GENUS_FLOW.ac?.flowWisp ?? 0.68, 0.52) + pStateMid.wispBoost, 0, 1));
     const midTilt = q05(lerpMid(GENUS_FLOW.ac?.flowTilt ?? 0.2, 0.25) + pStateMid.tiltBoost);
-    const midCloseW = midSheetW * smoothStep01(obs.mid, 76, 92);
     const midCover = Math.max(
       (obs.mid / 100) * (1 - midCloseW) + Math.max(obs.mid / 100, 0.99) * midCloseW,
       closedBandCoverOf(obs.mid, Math.max(obs.low ?? 0, obs.high ?? 0), obs.precipitation ?? 0, obs.humidity ?? 70, dewSpread, obs.total ?? 0),
     );
     const midSatClose = smoothStep01(midCover, 0.78, 0.98);
     const midFlowFloor = q05(clamp(midSatClose * (0.14 + 0.20 * midSheetW) + pStateMid.satFloor * midSatClose, 0, 0.38));
+    // 단일 기압면일 때도 중층 운량·고층운 전이 비중(midSheetW)에 비례해 물리 두께를 400~950m로 연속 보간(얇은 τ5 판 고정 방지)
+    const effMidThickM = midThicknessM ?? Math.round((400 + 320 * smoothStep01(obs.mid, 35, 85) + 230 * midSheetW) / 25) * 25;
 
     layers.push({
       genus: midGenus,
       cover: midCover,
       baseKm,
-      thicknessM: midThicknessM,
+      thicknessM: effMidThickM,
       band: 'mid',
       opts: {
         ...flowOpts('mid'),

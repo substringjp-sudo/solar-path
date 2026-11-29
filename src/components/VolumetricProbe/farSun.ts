@@ -196,7 +196,7 @@ export function patchFarSunShader(mat: PatchableMaterial): void {
     '}',
     '',
   ].join('\n') + 'vec4 getLayerDensity');
-  src = src.replace(SUN_ANCHOR, SUN_ANCHOR + '\n      if (farOn > 0.5) sunIrradiance *= farSunT(position, media.weight);');
+  src = src.replace(SUN_ANCHOR, SUN_ANCHOR + '\n      if (farOn > 0.001) sunIrradiance *= mix(1.0, farSunT(position, media.weight), farOn);');
   mat.fragmentShader = src;
   mat.uniforms.farOn = { value: 0 };
   mat.uniforms.farTex = { value: null };
@@ -205,10 +205,11 @@ export function patchFarSunShader(mat: PatchableMaterial): void {
   mat.needsUpdate = true;
 }
 
-/** laneCh: 레인마다 채널(저 0·중 1·상 2). map null 이면 끔. */
-export function setFarSunUniforms(mat: PatchableMaterial, map: FarSunMap | null, laneCh: [number, number, number, number]): void {
+/** laneCh: 레인마다 채널(저 0·중 1·상 2). map null 이면 끔. weight(0..1)로 경계 고도 전후를 서서히 섞음. */
+export function setFarSunUniforms(mat: PatchableMaterial, map: FarSunMap | null, laneCh: [number, number, number, number], weight = 1): void {
   const u = mat.uniforms;
-  u.farOn.value = map ? 1 : 0;
+  const w = map ? Math.max(0, Math.min(1, weight)) : 0;
+  u.farOn.value = w;
   u.farTex.value = map ? map.tex : null;
   if (map) u.farExtentM.value = map.extentKm * 1000;
   (u.farLaneCh.value as Vector4).set(...laneCh);

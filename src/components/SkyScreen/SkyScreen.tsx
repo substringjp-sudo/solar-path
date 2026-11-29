@@ -14,6 +14,8 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { StyleSheet, View, Text, ActivityIndicator, Platform, Switch, Image, Dimensions } from 'react-native';
 import { Sun, Sunset, Moon, SlidersVertical, CloudOff, RefreshCw, ListChecks, Play, Square } from 'lucide-react-native';
 import { SkyScene3D, type SkyScene3DHandle } from '../SkyScene3D/SkyScene3D';
+import { barometricAltitudeM, useBarometerPressure } from '../../hooks/useBarometerAltitude';
+import { useLiveGpsFollow } from '../../hooks/useLiveGpsFollow';
 import { LayerControlModal } from '../SunsetSimulation/LayerControlModal';
 import { HEADER_HEIGHT, belowHeader } from '../../utils/headerLayout';
 /** 시간 자 · 날짜 줄을 끄는 종류(시간 자가 새 틀의 `SlideKind` 와 같은 값). */
@@ -177,6 +179,8 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   const [teleX, setTeleX] = useState(1);
   // 샌드박스 눈 높이(m)와 이동 모드(걷기 · 자전거 · 차 · 비행). 전문가 모드가 꺼지면 씬에는 눈 높이를 넘기지 않아 원래(1.6 m)로 돌아갑니다.
   const [eyeH, setEyeH] = useState(1.6);
+  const userChangedEyeRef = useRef(false);
+  const baroPressureHpa = useBarometerPressure();
   const [moveMode, setMoveMode] = useState<MoveMode>('bike');
   const homeCoords = useCelestialStore(s => s.homeCoords);
   // 샌드박스에서 화면을 탭해 고른 대상(지형 지점). 전문가 모드를 끄거나 위치가 바뀌면 지웁니다.
@@ -784,7 +788,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   const changeMoveMode = (m: MoveMode) => {
     const r = eyeForMode(moveMode, m, eyeH, flyStashRef.current);
     flyStashRef.current = r.stash;
-    if (r.eyeH !== eyeH) setEyeH(r.eyeH);
+    if (r.eyeH !== eyeH) { userChangedEyeRef.current = true; setEyeH(r.eyeH); }
     setMoveMode(m);
   };
   // ── 장면 저장(docs/SANDBOX_MODE_PLAN.md 12.3) ───────────────────────────────
@@ -937,6 +941,21 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
     () => (pathData.length ? getInterpolatedWeather(pathData, new Date(weatherEvalMs)) : []),
     [pathData, weatherEvalMs]
   );
+
+  // 기압센서 기반 초기 눈높이(AGL): 사용자가 직접 바꾸기 전까지 해면기압(pressure_msl) 보정 고도 − 지형 고도로 기본값 산출
+  const baroCalibDoneRef = useRef<'none' | 'raw' | 'msl'>('none');
+  useEffect(() => {
+    if (userChangedEyeRef.current || baroPressureHpa == null) return;
+    const groundElevM = Number(terrainData?.observerElevation);
+    if (!Number.isFinite(groundElevM)) return;
+    const mslHpa = interpolatedWeather?.[0]?.pressureMsl;
+    const hasMsl = mslHpa != null && Number.isFinite(mslHpa) && mslHpa > 850 && mslHpa < 1100;
+    if (baroCalibDoneRef.current === 'msl') return;
+    if (baroCalibDoneRef.current === 'raw' && !hasMsl) return;
+    baroCalibDoneRef.current = hasMsl ? 'msl' : 'raw';
+    const aglM = barometricAltitudeM(baroPressureHpa, hasMsl ? mslHpa : 1013.25) - groundElevM;
+    setEyeH(aglM >= 3.0 ? Math.min(2000, Math.round(aglM * 10) / 10) : 1.6);
+  }, [baroPressureHpa, terrainData?.observerElevation, interpolatedWeather]);
 
   const buildArHorizon = useCallback((): ArHorizonProfile | null => {
     const skyFn = sceneRef.current?.getSkyline?.();
@@ -1296,6 +1315,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
     pendingSceneTargetRef.current = null;
     alignedBodyRef.current = null;
     setPicked(null);
+    userChangedEyeRef.current = true;
     setEyeH(sc.eyeHeightM);
     setTeleX(sc.zoomX);
     setCurrentTime(new Date(sc.timeMs));
@@ -1667,6 +1687,25 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
     clearEye: () => sceneRef.current?.clearEyeLocation?.(),
     commit: setSpot,
     onGrab: glide.finish,
+  });
+
+  // 실시간 GPS 이동 연동: 로딩된 DEM 반경(< 2.5km) 안에서는 재로딩 없이 setEyeLocation 으로 시뮬레이션 시점만 이동,
+  // 경계를 벗어나면 기준 좌표를 갱신해 새 지역 데이터를 받아옵니다(조이스틱·다른 지역 탐색 중에는 덮어쓰지 않음).
+  useLiveGpsFollow({
+    enabled: !isCameraOverlayActive,
+    onPosition: (pos) => {
+      const store = useCelestialStore.getState();
+      const prevHome = store.homeCoords;
+      store.setHomeCoords({ latitude: pos.latitude, longitude: pos.longitude });
+      if (shutterMoveDriver.readout.moving) return;
+      const anchor = prevHome ?? { latitude, longitude };
+      if (distanceM(anchor, { latitude, longitude }) > 500) return;
+      const distFromLoadedM = distanceM({ latitude, longitude }, pos);
+      sceneRef.current?.setEyeLocation?.(pos.latitude, pos.longitude);
+      if (distFromLoadedM >= 2500) {
+        setSpot({ latitude: pos.latitude, longitude: pos.longitude });
+      }
+    },
   });
 
   const setSkyHeaderActions = useCelestialStore(s => s.setSkyHeaderActions);
@@ -2297,7 +2336,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                 zoomX={teleX}
                 onZoomChange={setTeleX}
                 eyeHeightM={eyeH}
-                onEyeHeightChange={setEyeH}
+                onEyeHeightChange={(h) => { userChangedEyeRef.current = true; setEyeH(h); }}
                 manualIso={sandboxIso}
                 onIsoChange={setSandboxIso}
                 manualShutterS={sandboxShutterS}

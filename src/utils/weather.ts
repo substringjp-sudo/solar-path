@@ -91,6 +91,8 @@ export interface CloudData {
   visibilityObs?: number;
   /** 2 m relative humidity in percent. Only populated for the observer point. */
   humidity?: number;
+  /** 해면기압(hPa, Open-Meteo `pressure_msl`). 관측점에서만. 기압센서 고도 보정용. */
+  pressureMsl?: number;
   /**
    * 대기질(CAMS, Open-Meteo 대기질 API). 관측점에서만. 받지 못한 시각은 undefined — 지어내지 않습니다.
    * aod550: 에어로졸 광학두께(550nm, 무차원) · dust·pm25·pm10: 지표 농도(µg/m³).
@@ -233,6 +235,7 @@ export interface HourlyCloudData {
   profileRhPct?: number[][];
   visibility?: number[];
   humidity?: number[];
+  pressureMsl?: number[];
   /** 대기질(CAMS). 관측점에서만. 받지 못한 시각은 null. `CloudData.aod550` 주석 참고. */
   aod550?: (number | null)[];
   dust?: (number | null)[];
@@ -1169,10 +1172,10 @@ export const fetchDayWeatherRing = async (
     let src = weatherSourceFor(targetDateStr, todayStr, 'ring', { historicalForbidden: isHistoricalForbidden() });
     const ringUrlFor = (sr: WeatherSource) => isArchiveOrigin(sr.origin)
       ? `${sr.baseUrl}?latitude=${cLats}&longitude=${cLons}` +
-        `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,direct_normal_irradiance,shortwave_radiation,precipitation` +
+        `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,pressure_msl,direct_normal_irradiance,shortwave_radiation,precipitation` +
         `&start_date=${targetDateStr}&end_date=${targetDateStr}&timezone=auto`
       : `${sr.baseUrl}?latitude=${cLats}&longitude=${cLons}` +
-        `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,direct_normal_irradiance,shortwave_radiation,total_column_integrated_water_vapour,precipitation` +
+        `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,pressure_msl,direct_normal_irradiance,shortwave_radiation,total_column_integrated_water_vapour,precipitation` +
         `&start_date=${targetDateStr}&end_date=${targetDateStr}&timezone=auto${sr.modelParam}`;
 
     // 1) 360° 메인 구름 링 먼저 수신 (서버 지연·5xx 시 경량 단일 모델 폴백으로 1회 자동 재시도)
@@ -1288,6 +1291,7 @@ export const fetchDayWeatherRing = async (
         hourly.precipitation = rh?.precipitation;
         if (Array.isArray(rh?.visibility)) hourly.visibility = rh.visibility;
         if (Array.isArray(rh?.relative_humidity_2m)) hourly.humidity = rh.relative_humidity_2m;
+        if (Array.isArray(rh?.pressure_msl)) hourly.pressureMsl = rh.pressure_msl;
         if (winds) attachLayerWinds(hourly, winds);
         if (thermo) attachThermo(hourly, thermo);
         if (air) attachAirQuality(hourly, air);
@@ -1511,6 +1515,7 @@ const interpolateWeatherAt = (pathData: CloudPathData[], targetMs: number): Clou
       profileRhPct: p.hourly.profileRhPct?.map(a => interpolateOpt(a) ?? NaN),
       visibility: interpolateOpt(p.hourly.visibility),
       humidity: interpolateOpt(p.hourly.humidity),
+      pressureMsl: interpolateOpt(p.hourly.pressureMsl),
       aod550: interpolateOpt(p.hourly.aod550 as number[] | undefined),
       dust: interpolateOpt(p.hourly.dust as number[] | undefined),
       pm25: interpolateOpt(p.hourly.pm25 as number[] | undefined),

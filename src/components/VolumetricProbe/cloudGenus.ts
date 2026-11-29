@@ -1429,12 +1429,14 @@ export const MULTI_SCATTER_FAST = [
   '    float gC = 1.0;',
   '    for (int i = 0; i < MULTI_SCATTERING_OCTAVES; ++i) { gMsPhase[i] = phaseFunction(cosTheta, gC); gC *= 0.5; }',
   '  }',
-  '  float gBFloor = 0.14 * smoothstep(-0.15, 0.55, cosTheta);',
-  '  float gExpFloor = exp(-opticalDepth * gBFloor);',
+  '  float gC1 = mix(0.75, 1.05, smoothstep(-0.35, 0.65, cosTheta));',
+  '  float gC2 = mix(0.09, 0.16, smoothstep(-0.35, 0.65, cosTheta));',
+  '  float gSimT = 1.0 / (1.0 + gC1 * opticalDepth + gC2 * opticalDepth * opticalDepth);',
   '  float gA = exp2(-float(MULTI_SCATTERING_OCTAVES - 1));',
   '  float gBl = exp(-opticalDepth * gA);',
   '  float scattering = 0.0;',
-  '  for (int i = MULTI_SCATTERING_OCTAVES - 1; i >= 0; --i) { scattering += gA * min(gBl, gExpFloor) * gMsPhase[i]; gBl *= gBl; gA *= 2.0; }',
+  '  for (int i = MULTI_SCATTERING_OCTAVES - 1; i >= 1; --i) { scattering += gA * min(gBl, gSimT) * gMsPhase[i]; gBl *= gBl; gA *= 2.0; }',
+  '  scattering += gBl * gMsPhase[0];',
   '  return scattering;',
   '}',
 ].join('\n');
@@ -1460,7 +1462,7 @@ const THRU_BLOCK = [
   '        // §168 구름 역광 투과 감쇠 (Two-stream Similarity Transmission):',
   '        // 전방 투과(cosTheta > 0) 시 유한 구름의 후방 반사 손실 T(τ) = 1 / (1 + 0.75·(1−g)·τ) 을 직사광 몫(gSunPart)에 반영합니다.',
   '        if (cosTheta > 0.0) {',
-  '          float backlitDarken = 1.0 / (1.0 + 0.085 * opticalDepth * smoothstep(0.0, 0.65, cosTheta));',
+  '          float backlitDarken = 1.0 / (1.0 + 0.14 * opticalDepth * smoothstep(0.10, 0.80, cosTheta));',
   '          float gSunAtten = mix(1.0, backlitDarken, dot(genusOn, media.weight));',
   '          radiance -= gSunPart * (1.0 - gSunAtten);',
   '          gSunPart *= gSunAtten;',
@@ -1484,9 +1486,9 @@ const VEC_UNIFORMS = ['genusOn', 'genusMode', 'genusBase', 'genusTop', 'genusEdg
 export const GENUS_LIGHT_DECL = 'uniform float genusSunMaxM;\nuniform float genusSunTopN;\nuniform float genusSkyPhys;\nuniform float genusDeckOn;\nuniform vec4 genusDeckW;\n#define GENUS_DIFFW max(genusThru, genusDeckW * genusDeckOn)';
 /** 해 쪽 추적을 멈추는 두께(직사광 e^−24). */
 export const SUN_MARCH_EARLY_TAU = 24;
-/** 판 확산 비중: 운량 0.6 이하 0, 0.95 이상 1(smoothstep). */
+/** 판 확산 비중: 전천 덮임이 닫히기 전(운량 0.82 이하)은 0, 0.95 이상 1(smoothstep) — 조각·구멍 뚫린 구름대의 3D 자기 그늘 보존. */
 export function deckWeight(cover: number): number {
-  const t = Math.max(0, Math.min(1, (cover - 0.6) / 0.35));
+  const t = Math.max(0, Math.min(1, (cover - 0.82) / 0.13));
   return t * t * (3 - 2 * t);
 }
 /** 두-흐름 확산 투과 T(τ) = 1/(1 + 0.75(1−g)τ), g = 0.85 — 셰이더 genusDiffuseField 와 같은 식(판정용). */
@@ -1571,7 +1573,7 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     ].join('\n'));
     const powOrig = 'radiance *= 1.0 - powderScale * exp(-media.extinction * powderExponent);';
     if (src.includes(powOrig)) {
-      src = src.replace(powOrig, 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(-0.10, 0.75, cosTheta)) * exp(-media.extinction * powderExponent);');
+      src = src.replace(powOrig, 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(0.82, 0.97, cosTheta) * exp(-0.6 * opticalDepth)) * exp(-media.extinction * powderExponent);');
     }
   }
   // §25 해 쪽 직선 추적을 구름층 꼭대기까지(기하로 정한 거리, N 걸음, 기하급수 1.6배) — 고도 문턱 없는 자기 그늘. genusSunTopN 0 이면 takram 그대로.
@@ -1659,7 +1661,7 @@ export function setGenusUniforms(mat: PatchableMaterial, layers: (GenusLayer | n
  * (삽입 코드가 죽은 가지로 남아 있어도 cu_200·tw1734 의 화소가 몇백 개 달라졌음 — RULER-physics G3). 삽입 전 원문은 재질별로 처음 부를 때 기억합니다.
  */
 const ICE_RAD = 'vec3 radiance = sunIrradiance * approximateMultipleScattering(opticalDepth, cosTheta);';
-const ICE_POW = 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(-0.10, 0.75, cosTheta)) * exp(-media.extinction * powderExponent);';
+const ICE_POW = 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(0.82, 0.97, cosTheta) * exp(-0.6 * opticalDepth)) * exp(-media.extinction * powderExponent);';
 const ICE_MARCH = 'vec4 marchClouds(';
 const ICE_DECL = 'uniform vec4 coverageFilterWidths;';
 /** 삽입 전 원문 → 무리·가루 코드를 넣은 원문. 구름 패스가 아니면(앵커 없음) 그대로. */
@@ -1686,7 +1688,7 @@ export function injectGenusIce(base: string): string {
     '      }',
   ].join('\n'));
   if (src.includes(ICE_POW)) {
-    src = src.replace(ICE_POW, 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(-0.10, 0.75, cosTheta)) * (genusPhysOn > 0.5 ? dot(genusPowderW, media.weight) : 1.0) * exp(-media.extinction * powderExponent);');
+    src = src.replace(ICE_POW, 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(0.82, 0.97, cosTheta) * exp(-0.6 * opticalDepth)) * (genusPhysOn > 0.5 ? dot(genusPowderW, media.weight) : 1.0) * exp(-media.extinction * powderExponent);');
   }
   return src;
 }
@@ -1868,7 +1870,7 @@ const IS_CLOUDS = 'radiance += skyIrradiance * RECIPROCAL_PI4 * skyGradient * sk
  * 실제 구름 윗면은 수백 m 울퉁불퉁해 솟은 곳의 옆면이 낮은 해를 정면으로 받음(해가 낮을수록 평면평행 근사가 투과·반사를 크게 과소평가하는
  * 3차원 효과). 윗면 기울기 약 15° 를 μ_r = 0.25 로 두고 μ_eff = √(μ0² + μ_r²) (2026-11-13; 해가 높으면 거의 그대로).
  */
-const DIFF_MU0 = `(sqrt(pow(max(0.0, dot(surfaceNormal, sunDirection)), 2.0) + 0.0625) * smoothstep(-0.012, 0.06, dot(surfaceNormal, sunDirection)))`;
+const DIFF_MU0 = `(sqrt(pow(max(0.0, dot(surfaceNormal, sunDirection)), 2.0) + 0.0625) * smoothstep(-0.030, 0.030, dot(surfaceNormal, sunDirection)))`;
 /** 해석적 기둥 τ(표본 위·전체, vec4 층별) — L1·L2·L3 공통. gTauA(위), gTauT(전체) 를 둡니다. */
 const COLUMN_GLSL = [
   '        vec4 gLayerH = max(maxLayerHeights - minLayerHeights, vec4(1.0));',
@@ -2001,6 +2003,14 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       `      float gSkyOld = mix(RECIPROCAL_PI4, ${(0.5 * INV_2PI).toFixed(6)} * gSkyUncol, dot(genusOn * GENUS_DIFFW, media.weight)) * skyGradient;`,
       '      float gBrokenW = genusSkyPhys * dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
       '      radiance += gSkyIrr * mix(gSkyOld, gSkyPhys, gBrokenW) * skyLightScale;   // §L4',
+      // 지표면 반사 상향광(Lambertian ground albedo ≈ 0.11): 두꺼운 조각구름 밑면이 파란 천정광만 남아 남색 구멍으로 꺼지지 않고 중성 회백색 그늘을 갖게 함
+      '      float gHfMean = clamp(dot(weather.heightFraction, media.weight), 0.0, 0.96);',
+      '      float gTbS = gTaS * (gHfMean / max(1.0 - gHfMean, 0.12));',
+      `      float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, gTtS), ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTbS)) * 0.5;`,
+      '      float gMu0Gnd = max(0.0, dot(surfaceNormal, sunDirection));',
+      '      float gGndBeam = dot(max(genusBeamTransmittance, vec4(0.0)), media.weight) * 0.65;',
+      `      vec3 gGndIrr = 0.11 * (sunIrradiance * gMu0Gnd * gGndBeam + skyIrradiance * ${INV_2PI.toFixed(6)}) * ${INV_2PI.toFixed(6)};`,
+      '      radiance += gGndIrr * gGndTrans * gBrokenW * skyLightScale;',
     ].join('\n'));
   }
   src = src.replace(THRU_BLOCK, '\n' + DIFFUSE_FIELD_GLSL);

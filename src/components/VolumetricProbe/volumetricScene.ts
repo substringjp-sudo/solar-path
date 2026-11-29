@@ -77,7 +77,7 @@ import { EDGE_ROUGH_DEFAULT, patchEdgeShader, setEdgePixelRad, setEdgeRough } fr
 export const PHYS_RENDER_KEEP: Partial<Record<string, number>> = { sc: 0.41, ac: 0.38, cu: 0.2, cg: 0.2, cb: 0.2 };
 export function physRenderComp(genus: string): number {
   const k = PHYS_RENDER_KEEP[genus];
-  return k ? Math.min(2.5, 1 / k) : 1;
+  return k ? Math.min(3.4, 1 / k) : 1;
 }
 /** §25.8 먼 거리 가림 지도가 시작하는 거리(km) — 해 쪽 추적은 지도가 켜지면 여기까지만 걷습니다. */
 export const FAR_NEAR_KM = 12;
@@ -1100,9 +1100,13 @@ export async function createVolumetricScene(
       '  float m2 = exp(-h / 3.2) * ch2;',
       '  if (sinA < 0.0) {',
       '    float hMin = h - 0.5 * 7320.0 * sinA * sinA;',
-      '    if (hMin < 0.02) return vec3(0.0);',
-      '    m1 = max(0.0, 2.0 * exp(-hMin / 1.5) * 87.7 - m1);',
-      '    m2 = max(0.0, 2.0 * exp(-hMin / 3.2) * 60.6 - m2);',
+      '    float hPenumbra = smoothstep(0.0, 0.18, hMin);',
+      '    if (hPenumbra <= 0.0) return vec3(0.0);',
+      '    float hSafe = max(hMin, 0.02);',
+      '    m1 = max(0.0, 2.0 * exp(-hSafe / 1.5) * 87.7 - m1);',
+      '    m2 = max(0.0, 2.0 * exp(-hSafe / 3.2) * 60.6 - m2);',
+      '    vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));',
+      '    return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * hPenumbra;',
       '  }',
       '  vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));',
       '  return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0)));',
@@ -1185,12 +1189,13 @@ export async function createVolumetricScene(
       '      }',
       '    }',
       '    if (dens > 0.005) dens = mix(farFl, 1.0, dens);',
-      '    // 100 km 너머 원거리 2D 구름 껍질에도 가장자리 프랙탈 거칠기 + 반해상도 십자/IGN 유사 지터를 입혀 3D 볼륨 구름과 질감을 통일합니다.',
+      '    // 100 km 너머 원거리 2D 구름 껍질: 내부는 차분하게 누르고, 외곽 실루엣(0.05..0.48)에만 거리 감쇠된 점묘 디더링을 집중해 원근감을 살립니다.',
       '    float fEdgeN = sin(dot(planeKm + dKm, vec2(1.73, 1.11))) * 0.5 + sin(dot(planeKm + dKm, vec2(-2.91, 2.37))) * 0.3 + sin(dot(planeKm + dKm, vec2(5.13, -4.19))) * 0.2;',
       '    vec2 fP0 = floor(gl_FragCoord.xy * 0.5);',
       '    float fIgn = fract(52.9829189 * fract(0.06711056 * fP0.x + 0.00583715 * fP0.y)) * 2.0 - 1.0;',
-      '    float fEdgeBand = 1.0 - smoothstep(0.12, 0.85, dens);',
-      '    dens = clamp(dens + (0.16 * fEdgeN + 0.22 * fIgn) * (0.35 + 0.65 * fEdgeBand) * step(1e-4, dens), 0.0, 1.0);',
+      '    float fEdgeBand = 1.0 - smoothstep(0.05, 0.48, dens);',
+      '    float fDistDamp = exp(-max(d - 100.0, 0.0) / 140.0);',
+      '    dens = clamp(dens + (0.12 * fEdgeN + 0.18 * fIgn) * (0.04 + 0.85 * fEdgeBand) * fDistDamp * step(1e-4, dens), 0.0, 1.0);',
       '  }',
       '  if (dens <= 0.005) return;',
       '  dens = pow(dens, clamp(densPow, 0.35, 2.2));',
@@ -1306,13 +1311,15 @@ export async function createVolumetricScene(
       // 구름이 없으면(겹칠 층이 아직 없음) 불투명도 0 — 아래 HAS_OVERLAY 가 있으면 그 알파로 바뀝니다.
       'outputColor.a = cloudAlphaOut > 0.5 ? 0.0 : 1.0;',
       '    if (terrainDistOn > 0.5) {',
-      // 땅 알갱이(groundGrain): 구름 해상도 칸마다 확률적 위치 하나에서 땅 판을 읽어, 구름과 같은 크기 · 같은 흩어짐으로 그립니다.
-      '      vec2 vtUv = volGrainUv(uv, 1.0, 0.0);',
+      // 땅 알갱이(groundGrain): 전경(<2km)과 능선·건물 실루엣은 1.0 반경으로 흩뿌리고, 먼 산·건물 내부는 거리에 비례해 반경(1.0→0.25)을 줄여 원근감을 유지합니다.
+      '      vec4 vtDist0 = texture(terrainDist, uv);',
+      '      float vtKm0 = terrainDistDecodeKm(vtDist0);',
+      '      float vtGrainR = vtKm0 >= 1e8 ? 1.0 : mix(0.25, 1.0, exp(-max(vtKm0 - 1.5, 0.0) / 4.5));',
+      '      vec2 vtUv = volGrainUv(uv, vtGrainR, 0.0);',
       '      vec4 vtDistRaw = texture(terrainDist, vtUv);',
       // 건물 · 땅 화소인데 흩어진 표본이 하늘이면 원래 화소를 씁니다 — 윤곽 안쪽에 하늘이 파랗게 비치는 틈 방지.
-      '      if (groundGrain > 0.5 && terrainDistDecodeKm(vtDistRaw) >= 1e8) {',
-      '        vec4 vtDist0 = texture(terrainDist, uv);',
-      '        if (terrainDistDecodeKm(vtDist0) < 1e8) { vtDistRaw = vtDist0; vtUv = uv; }',
+      '      if (groundGrain > 0.5 && terrainDistDecodeKm(vtDistRaw) >= 1e8 && vtKm0 < 1e8) {',
+      '        vtDistRaw = vtDist0; vtUv = uv;',
       '      }',
       '      float vtKm = terrainDistDecodeKm(vtDistRaw);',
       '      if (vtKm < 1e8) {',
@@ -1816,9 +1823,13 @@ export async function createVolumetricScene(
       '  float m2 = exp(-h / 3.2) * ch2;',
       '  if (sinA < 0.0) {',
       '    float hMin = h - 0.5 * 7320.0 * sinA * sinA;',
-      '    if (hMin < 0.02) return vec3(0.0);',
-      '    m1 = max(0.0, 2.0 * exp(-hMin / 1.5) * 87.7 - m1);',
-      '    m2 = max(0.0, 2.0 * exp(-hMin / 3.2) * 60.6 - m2);',
+      '    float hPenumbra = smoothstep(0.0, 0.18, hMin);',
+      '    if (hPenumbra <= 0.0) return vec3(0.0);',
+      '    float hSafe = max(hMin, 0.02);',
+      '    m1 = max(0.0, 2.0 * exp(-hSafe / 1.5) * 87.7 - m1);',
+      '    m2 = max(0.0, 2.0 * exp(-hSafe / 3.2) * 60.6 - m2);',
+      '    vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));',
+      '    return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * hPenumbra;',
       '  }',
       '  vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));',
       '  return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0)));',
@@ -1896,7 +1907,9 @@ export async function createVolumetricScene(
   const setSunMaxM = (m: number) => { for (const mat of [clouds.cloudsPass.currentMaterial, clouds.shadowPass.currentMaterial]) { const u = (mat as unknown as { uniforms: Record<string, { value: number }> }).uniforms.genusSunMaxM; if (u) u.value = m; } };
   const applyFarSun = (p: VolumetricSceneInput, sunAltDeg: number) => {
     const cm = clouds.cloudsPass.currentMaterial as never;
-    if (!opt.farSun || !p.macro || sunAltDeg > 10) { setFarSunUniforms(cm, null, [0, 1, 2, 2]); lastFarInfo = null; setFarAirShade(0); setSunMaxM(SUN_MARCH_MAX_M); return; }
+    const farSunT = Math.min(1, Math.max(0, (12 - sunAltDeg) / 4.0));
+    const farSunWeight = farSunT * farSunT * (3 - 2 * farSunT);
+    if (!opt.farSun || !p.macro || farSunWeight <= 0) { setFarSunUniforms(cm, null, [0, 1, 2, 2], 0); lastFarInfo = null; setFarAirShade(0); setSunMaxM(SUN_MARCH_MAX_M); return; }
     const ls = p.layers.slice(0, 4);
     const bandRange = (b: 'low' | 'mid' | 'high', d: [number, number]): [number, number] => {
       let lo = Infinity, hi = -Infinity;
@@ -1952,13 +1965,13 @@ export async function createVolumetricScene(
     }
     const ch = ls.map(x => (x?.band === 'mid' ? 1 : x?.band === 'high' ? 2 : 0));
     while (ch.length < 4) ch.push(0);
-    setFarSunUniforms(cm, farMap.map, ch as [number, number, number, number]);
-    setSunMaxM(FAR_NEAR_KM * 1000);
+    setFarSunUniforms(cm, farMap.map, ch as [number, number, number, number], farSunWeight);
+    if (farSunWeight >= 0.999) setSunMaxM(FAR_NEAR_KM * 1000);
+    else setSunMaxM(Math.round(SUN_MARCH_MAX_M + (FAR_NEAR_KM * 1000 - SUN_MARCH_MAX_M) * farSunWeight));
     lastFarInfo = { ms: farMap.map.ms, tLow: farMap.map.meanT[0], tMid: farMap.map.meanT[1], tHigh: farMap.map.meanT[2], tAir: farMap.map.meanT[3], tAirHere: farMap.map.centerT[3] };
-    // 일몰 후(태양 고도 < −0.5°) 및 고도 10° 접근 시 부드럽게 감쇠해 farSun 온/오프 경계 단차를 없앱니다.
+    // 일몰 후(태양 고도 < −0.5°) 및 고도 12°→8° 구간에서 부드럽게 감쇠해 farSun 온/오프 경계 단차를 없앱니다.
     const airSunWeight = Math.min(1, Math.max(0, (sunAltDeg + 0.5) / 1.3));
-    const farSunFade = Math.min(1, Math.max(0, (10 - sunAltDeg) / 2.0));
-    setFarAirShade((1 - farMap.map.centerT[3]) * airSunWeight * farSunFade);
+    setFarAirShade((1 - farMap.map.centerT[3]) * airSunWeight * farSunWeight);
   };
   const waveCacheMap = new Map<string, WaveField>();
   const waveGpuLru = new Set<string>();
