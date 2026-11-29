@@ -351,15 +351,14 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
 
   const q1 = (v: number) => Math.round(v * 10) / 10;
   const q2 = (v: number) => Math.round(v * 100) / 100;
+  const windMps = Math.max(0, i.windSpeedMps ?? 0);
+  const windFeather = clamp((windMps - 12) / 30, 0, 1);
   const refThick = i.thicknessM ?? 800;
-  const baseDensity = (0.003 + 0.0022 * flowVeil) * (800 / refThick);
+  const baseDensity = (0.003 + 0.0022 * flowVeil + 0.0014 * windFeather * (1 - 0.6 * flowVeil)) * (800 / refThick);
   const tauDensity = tauDni != null && tauDni > 0.05
     ? ((tauDni * highShare) / 57) * (1000 / (i.thicknessM ?? 1000))
     : 0;
   const densityScale = Math.round(Math.min(DNI_VEIL_MAX_DENSITY, Math.max(baseDensity, tauDensity)) * 1e4) / 1e4;
-
-  const windMps = Math.max(0, i.windSpeedMps ?? 0);
-  const windFeather = clamp((windMps - 12) / 30, 0, 1);
 
   return {
     flowLaminar: 1,
@@ -367,13 +366,13 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
     flowMode: 1,
     flowTop: q1(1.0 + 1.4 * flowVeil),
     flowDPow: q1(1.6 - 0.75 * flowVeil),
-    densPow: q2(0.95 - 0.45 * flowVeil),
+    densPow: q2(0.62 - 0.18 * flowVeil),
     flowEdge: q1(1.3 + 0.5 * flowVeil),
-    flowTilt: q1(0.8 + 0.6 * windFeather - 0.5 * flowVeil),
-    flowErode: q2(0.64 + 0.14 * windFeather - 0.14 * flowVeil),
-    flowCarve: q2(0.82 + 0.42 * windFeather - 0.24 * flowVeil),
-    flowGrain: q1(3.5 + 3.3 * windFeather),
-    flowWisp: q2(Math.min(0.96, 0.76 + 0.20 * windFeather - 0.16 * flowVeil)),
+    flowTilt: q1(1.0 + 1.1 * windFeather - 0.5 * flowVeil),
+    flowErode: q2(0.58 + 0.14 * windFeather - 0.14 * flowVeil),
+    flowCarve: q2(0.48 + 0.18 * windFeather - 0.16 * flowVeil),
+    flowGrain: q1(3.8 + 3.2 * windFeather),
+    flowWisp: q2(Math.min(0.96, 0.78 + 0.18 * windFeather - 0.16 * flowVeil)),
     ao: q1(1.5 * flowVeil),
     densityScale,
   };
@@ -547,9 +546,9 @@ function getDayPathStats(ptsAll: CloudPathData[], dayT0: number, dayT1: number):
     for (let i = 0; i < h.high.length; i++) {
       if (ts && (ts[i] < dayT0 || ts[i] > dayT1)) continue;
       const v = h.high[i] ?? 0;
-      if (v > 5) { s += v; c++; }
+      if (v > 0) { s += v; c++; }
     }
-    return c > 0 ? s / c : 50;
+    return c > 0 ? s / c : 20;
   })();
 
   const entry: DayPathStatsCacheEntry = {
@@ -564,6 +563,25 @@ function getDayPathStats(ptsAll: CloudPathData[], dayT0: number, dayT1: number):
   };
   if (ptsAll.length > 0) dayPathStatsCache.set(ptsAll, entry);
   return entry;
+}
+
+/**
+ * 상층 권운(ci)의 실효 겉보기 하늘 덮임(0~1):
+ * NWP 격자 평균 상층 운량이 1~15% 로 낮게 예보되는 날에도 상층 제트기류(20~55 m/s)나 낙하 빙정 꼬리(virga/mare's tails)가
+ * 하늘을 가로질러 길게 뻗으면 시야를 가로지르는 가닥 면적은 격자 평균보다 훨씬 넓게 펼쳐집니다.
+ * 2% 예보가 거시 문턱(macroLut)과 겹쳐 1~2 조각 점으로 소멸하지 않고 하늘을 가로지르는 새털구름 결을 형성하도록 연속 보강합니다.
+ */
+export function effectiveHighCoverOf(q: CloudData, fallbackWindHighKmh = 0): number {
+  const rawPct = Math.min(100, Math.max(0, q.high ?? 0));
+  if (rawPct <= 0) return 0;
+  const c0 = rawPct / 100;
+  const wKmh = q.windUHigh != null && q.windVHigh != null && Number.isFinite(q.windUHigh) && Number.isFinite(q.windVHigh)
+    ? Math.hypot(q.windUHigh, q.windVHigh)
+    : fallbackWindHighKmh;
+  const jetW = clamp((wKmh / 3.6 - 14) / 28, 0, 1);
+  // 얇은 권운(1~25%)에서 제트기류가 강할수록 낙하 빙정 가닥이 넓게 퍼져 겉보기 하늘 면적이 18~36% 수준까지 살아납니다.
+  const streakFloor = (0.14 + 0.16 * jetW) * Math.pow(clamp(rawPct / 12, 0, 1), 0.38);
+  return Math.min(1, Math.max(c0, c0 * (0.72 + 0.28 * jetW) + streakFloor * (1 - 0.65 * c0)));
 }
 
 function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {
@@ -581,7 +599,7 @@ function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | 'high', 
       azimuthOffset: q.azimuthOffset ?? 0,
       cover: closedBandCoverOf(q.mid ?? 0, Math.max(q.low ?? 0, q.high ?? 0), q.precipitation ?? 0, q.humidity ?? 70, dewOf(q), q.total ?? 0),
     })),
-    high: ringPts.map(q => ({ distance: q.distance ?? 0, azimuthOffset: q.azimuthOffset ?? 0, cover: Math.min(1, Math.max(0, (q.high ?? 0) / 100)) })),
+    high: ringPts.map(q => ({ distance: q.distance ?? 0, azimuthOffset: q.azimuthOffset ?? 0, cover: effectiveHighCoverOf(q) })),
   };
 }
 
@@ -1053,10 +1071,15 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
           thicknessM: 1000,
         })
       : null;
+    const tileVeil = tileCiKnobs
+      ? Math.min(tileCiKnobs.flowVeil, (liveCiKnobs as { flowVeil?: number }).flowVeil ?? tileCiKnobs.flowVeil)
+      : undefined;
     const ciKnobs = tileCiKnobs
-      ? { ...liveCiKnobs, flowVeil: tileCiKnobs.flowVeil, flowDPow: tileCiKnobs.flowDPow }
+      ? { ...liveCiKnobs, flowVeil: tileVeil, flowDPow: tileCiKnobs.flowDPow }
       : liveCiKnobs;
-    const highCover = promoteHigh ? Math.max(obs.high / 100, 0.99) : obs.high / 100;
+    const highCover = promoteHigh
+      ? Math.max(obs.high / 100, 0.99)
+      : effectiveHighCoverOf(obs, Math.hypot(Wpat.high[0], Wpat.high[1]));
     const baseHighHalo = promoteHigh ? GENUS_MICRO.cs.halo : GENUS_MICRO[highGenus].halo;
     const highHalo = Math.round(baseHighHalo * pStateHigh.haloScale * 20) / 20;
     layers.push({

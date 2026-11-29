@@ -126,7 +126,7 @@ export const GENUS_MICRO: Record<GenusKey, GenusMicro> = {
   ns: { phase: 'mixed', fAd: 0.15, nCm3: 150, halo: 0, profile: 'adiabatic' },
   ac: { phase: 'liquid', fAd: 0.7, nCm3: 150, halo: 0, profile: 'adiabatic' },
   as: { phase: 'mixed', fAd: 0.2, nCm3: 100, iceMin: 0.7, halo: 0, profile: 'adiabatic' },
-  ci: { phase: 'ice', fAd: 0, nCm3: 0, iwcScale: 1, iwcCap: 0.05, halo: 0.5, profile: 'flat' },
+  ci: { phase: 'ice', fAd: 0, nCm3: 0, iwcScale: 2.8, iwcCap: 0.06, halo: 0.5, profile: 'flat' },
   cs: { phase: 'ice', fAd: 0, nCm3: 0, iwcScale: 1.5, iwcCap: 0.08, halo: 1, profile: 'flat' },
 };
 

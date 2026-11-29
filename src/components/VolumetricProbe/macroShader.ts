@@ -132,8 +132,10 @@ export function patchMacroShader(mat: PatchableMaterial): void {
     '    gMS = pow(gMS, weatherExponents);',
     '    vec4 gLin = clamp((localWeather - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), 0.0, 1.0);',
     '    // 높은 거시 문턱(gMS)에서 선형 절단으로 사라진 타일 순위 지수(d = u^2)의 얇은 테두리 꼬리를 복원해 수직 상자 절벽을 막되,',
-    '    // 국소 거시 운량(gMC)이 포화(1.0)에 가까울수록 시트 내부 골짜기가 1.85 제곱으로 파여 구멍이 나지 않도록 감마를 1.0 으로 연속 완화합니다.',
-    '    vec4 gMacroEdgePow = mix(vec4(1.0), vec4(1.85), clamp(gMS * 1.25, 0.0, 1.0) * (vec4(1.0) - smoothstep(vec4(0.72), vec4(0.96), gMC)));',
+    '    // 실털·새털 권운(genusWisp 가 큰 레인)은 1.85 거듭제곱으로 가느다란 꼬리가 잘려 나가지 않도록 1.12 로 완화하고,',
+    '    // 국소 거시 운량(gMC)이 포화(1.0)에 가까울수록 시트 내부 골짜기가 파여 구멍이 나지 않도록 감마를 1.0 으로 연속 완화합니다.',
+    '    vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(genusWisp, vec4(0.0), vec4(1.0)));',
+    '    vec4 gMacroEdgePow = mix(vec4(1.0), gEdgeTargetPow, clamp(gMS * 1.25, 0.0, 1.0) * (vec4(1.0) - smoothstep(vec4(0.72), vec4(0.96), gMC)));',
     '    localWeather = pow(gLin, gMacroEdgePow);',
     '  }',
   ].join('\n'));

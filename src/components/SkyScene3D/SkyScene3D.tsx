@@ -167,7 +167,8 @@ function layerOpticsNote(
   const parts = layers.slice(0, 4).map((L, i) => {
     if (!L?.genus) return null;
     const t = phys?.[i]?.tauRendered;
-    return `${L.genus} ${L.thicknessM ? `${Math.round(L.thicknessM)}m` : '기본'}${t != null && Number.isFinite(t) ? ` τ${t.toFixed(0)}` : ''}`;
+    const tauTxt = t != null && Number.isFinite(t) ? ` τ${t > 0 && t < 1.5 ? t.toFixed(1) : t.toFixed(0)}` : '';
+    return `${L.genus} ${L.thicknessM ? `${Math.round(L.thicknessM)}m` : '기본'}${tauTxt}`;
   }).filter(Boolean);
   return parts.length ? ` · 층 ${parts.join(' / ')}` : '';
 }

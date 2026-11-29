@@ -95,6 +95,8 @@ export const GENUS_THRESHOLDS = {
   asRainCover: 80,
   /** 권층운: 상층 운량 이상 */
   csCover: 101,
+  /** 상층 권운(ci) 최소 판정 운량(%) — 얇게 퍼진 새털·비행운성 상층 빙정(예: Ci 2%)도 '없음'으로 빠지지 않도록 1%부터 권운으로 표시 */
+  highMinCover: 1,
 } as const;
 
 function midLevels(profile: ProfileLevel[]): ProfileLevel[] {
@@ -143,7 +145,7 @@ export function classifyGenus(x: GenusForecastInput, T = GENUS_THRESHOLDS): Genu
   }
 
   let high: HighGenus | null = null;
-  if (x.high >= T.minCover) {
+  if (x.high >= ((T as { highMinCover?: number }).highMinCover ?? T.minCover)) {
     high = x.high >= T.csCover ? 'cs' : 'ci';
     why.push(`${high}: 상층 ${x.high}%`);
   }
