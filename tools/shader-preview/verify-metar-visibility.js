@@ -45,7 +45,10 @@ ok(B.visibilityFromReports([], T, 37.26, 127.07) === null, '보고 없으면 nul
 const old = B.visibilityFromReports(rs, T + 9 * 3600e3, 37.26, 127.07);
 ok(old === null, '9 시간 지난 보고뿐이면 null');
 const onlyCap = B.visibilityFromReports([A.parseMetarItem(item('RKSO', 37.09, 127.03, '6+', 'x', T), 37.26, 127.07)], T, 37.26, 127.07);
-ok(onlyCap && onlyCap.visM >= 6 * SM - 1, '상한 보고만 있으면 그 값 이상으로 둠');
+ok(onlyCap && onlyCap.visM >= 6 * SM - 1 && onlyCap.capped === true, '상한 보고만 있으면 그 값 이상으로 두고 capped=true');
+ok(f && f.capped === false, '박무 보고가 섞여 있으면 capped=false');
+const capOptics = C.aerosolOpticsFromObs({ visibility: 45000, visibilityObs: onlyCap?.visM, visibilityObsWeight: onlyCap?.weight, visibilityObsCapped: onlyCap?.capped });
+ok(capOptics && capOptics.aod < 0.2, `상한 보고(9999/6+)만 있을 때는 10km 박무(AOD ~0.60)로 오인하지 않고 맑은 예보 AOD 유지(${capOptics?.aod.toFixed(3)})`);
 console.log('[3] 연무');
 const base = C.aerosolOpticsFromObs({ visibility: 24000 });
 const obs = C.aerosolOpticsFromObs({ visibility: 24000, visibilityObs: 5000 });

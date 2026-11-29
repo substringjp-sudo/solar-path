@@ -91,6 +91,8 @@ export interface CloudData {
   visibilityObs?: number;
   /** 공항 METAR 시정의 거리 · 시간 신뢰도 무게(0~1). 1 에서 0 으로 서서히 줄어들며 예보 AOD 와 연속 보간됩니다. */
   visibilityObsWeight?: number;
+  /** 주변 공항 시정이 모두 계기 상한(9999 / 6+ SM / CAVOK = '10km 이상 맑음')이면 true — 실제 10km 박무로 오인해 AOD 를 올리지 않도록 구분. */
+  visibilityObsCapped?: boolean;
   /** 2 m relative humidity in percent. Only populated for the observer point. */
   humidity?: number;
   /** 해면기압(hPa, Open-Meteo `pressure_msl`). 관측점에서만. 기압센서 고도 보정용. */

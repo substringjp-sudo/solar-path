@@ -136,8 +136,8 @@ export const VIS_L_KM = 40;
  * 유효 신뢰도 `weight`(= smoothstep(0, 1, sw / VIS_FULL_WEIGHT), 0~1 연속 감쇠)를 함께 반환합니다.
  * 쓸 보고가 없거나 무게 합이 VIS_MIN_WEIGHT 미만이면 null(예보 시정 그대로).
  */
-export function visibilityFromReports(reports: readonly MetarObs[], sceneMs: number, lat: number, lon: number): { visM: number; used: number; weight: number } | null {
-  let sw = 0, sl = 0, used = 0;
+export function visibilityFromReports(reports: readonly MetarObs[], sceneMs: number, lat: number, lon: number): { visM: number; used: number; weight: number; capped: boolean } | null {
+  let sw = 0, sl = 0, used = 0, uncapped = 0;
   for (const r of nearestReportPerStation(reports, sceneMs)) {
     if (r.visM == null || !(r.visM > 0)) continue;
     const d = haversineKm(lat, lon, r.lat, r.lon);
@@ -145,13 +145,14 @@ export function visibilityFromReports(reports: readonly MetarObs[], sceneMs: num
     const wT = metarTimeWeight((sceneMs - r.timeMs) / 60_000);
     let w = wT * Math.exp(-0.5 * (d / VIS_L_KM) ** 2);
     if (r.visCapped) w *= 0.5;
+    else uncapped++;
     if (!(w > 1e-4)) continue;
     sw += w; sl += w * Math.log(r.visM); used++;
   }
   if (sw < VIS_MIN_WEIGHT) return null;
   const rawW = Math.min(1, Math.max(0, sw / VIS_FULL_WEIGHT));
   const weight = rawW * rawW * (3 - 2 * rawW);
-  return { visM: Math.exp(sl / sw), used, weight };
+  return { visM: Math.exp(sl / sw), used, weight, capped: uncapped === 0 };
 }
 
 /** 하늘 모으기: 공항 한 곳이 이웃과 크게 다르면(오늘 성남 BKN 75% · 나머지 4곳 맑음~산재) 그 한 곳에 휘둘리지 않게. 공간 규모(km). */
