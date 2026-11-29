@@ -1701,6 +1701,11 @@ export function setGenusFrame(mat: PatchableMaterial, frame: { origin: Vector3; 
 }
 
 /** 층별 종류 손잡이를 셰이더에 넣습니다. 종류가 없는 층은 genusOn = 0(takram 그대로). */
+/** 판 확산 가중치 바닥 — 조각구름에도 두꺼운 구름 속 다중 산란(확산광)을 남김(시험값 0.4). */
+const DECK_W_FLOOR = 0.4;
+/** 마지막으로 셰이더에 넣은 층별 판 확산 가중치(개발 패널 요약용). */
+export let lastGenusDeckW: number[] = [];
+
 export function setGenusUniforms(mat: PatchableMaterial, layers: (GenusLayer | null)[]): void {
   const lane = (fn: (L: GenusLayer) => number) => [0, 1, 2, 3].map(i => (layers[i] ? fn(layers[i] as GenusLayer) : 0));
   const set = (u: (typeof VEC_UNIFORMS)[number], v: number[]) => (mat.uniforms[u].value as Vector4).set(v[0], v[1], v[2], v[3]);
@@ -1713,7 +1718,11 @@ export function setGenusUniforms(mat: PatchableMaterial, layers: (GenusLayer | n
   set('genusThru', lane(L => param(L, 'thru') ?? 1));
   set('genusBeamTransmittance', lane(L => (L?.opts as any)?.beamTransmittance ?? 1));
   // 넓게 이어진 구름층(운량 높음)은 1차원 판 확산(두-흐름)이 맞고, 좁은 조각구름은 빛이 옆으로 새어 직선 추적 음영이 맞음 — 운량으로 섞음.
-  if (mat.uniforms.genusDeckW) (mat.uniforms.genusDeckW.value as Vector4).set(...[0, 1, 2, 3].map(i => (layers[i] ? Math.max(deckWeight(layers[i]!.visCover ?? layers[i]!.cover), 0.4) : 0)) as [number, number, number, number]);
+  {
+    const dw = [0, 1, 2, 3].map(i => (layers[i] ? Math.max(deckWeight(layers[i]!.visCover ?? layers[i]!.cover), DECK_W_FLOOR) : 0)) as [number, number, number, number];
+    lastGenusDeckW = dw;
+    if (mat.uniforms.genusDeckW) (mat.uniforms.genusDeckW.value as Vector4).set(...dw);
+  }
 }
 
 /**

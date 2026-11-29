@@ -159,6 +159,7 @@ import type { VolumetricScene } from '../VolumetricProbe/volumetricScene';
 import { createResolutionGovernor, volumetricStats, type ResolutionGovernor } from '../../utils/volumetricGovernor';
 import { setVolumetricStatus } from '../VolumetricProbe/volumetricStatus';
 import { setSceneExportProvider } from '../VolumetricProbe/sceneExport';
+import { lastGenusDeckW } from '../VolumetricProbe/cloudGenus';
 /** 개발 패널 상태 줄 덧붙임(§25.9) — 층마다 종류 · 렌더 두께(m) · 미세물리 기둥 τ(렌더 봉투 반영). 기기에서 구름이 실제로 얼마나 두껍게 그려지는지 한 줄로. */
 function layerOpticsNote(
   layers: readonly { genus?: string | null; thicknessM?: number | null }[] | undefined,
@@ -171,7 +172,9 @@ function layerOpticsNote(
     const tauTxt = t != null && Number.isFinite(t) ? ` τ${t > 0 && t < 1.5 ? t.toFixed(1) : t.toFixed(0)}` : '';
     return `${L.genus} ${L.thicknessM ? `${Math.round(L.thicknessM)}m` : '기본'}${tauTxt}`;
   }).filter(Boolean);
-  return parts.length ? ` · 층 ${parts.join(' / ')}` : '';
+  // 판 확산 가중치(0~1) — 1 에 가까우면 그 층이 통째로 고른 확산광을 받아 그늘이 사라짐(2026-11-29 기기 확인용).
+  const dw = lastGenusDeckW.slice(0, layers.length).map(v => v.toFixed(2)).join('/');
+  return parts.length ? ` · 층 ${parts.join(' / ')} · 판확산 ${dw}` : '';
 }
 import {
   evaluateVolDateSync,
