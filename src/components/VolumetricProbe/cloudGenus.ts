@@ -1684,7 +1684,7 @@ export function setGenusUniforms(mat: PatchableMaterial, layers: (GenusLayer | n
   set('genusThru', lane(L => param(L, 'thru') ?? 1));
   set('genusBeamTransmittance', lane(L => (L?.opts as any)?.beamTransmittance ?? 1));
   // 넓게 이어진 구름층(운량 높음)은 1차원 판 확산(두-흐름)이 맞고, 좁은 조각구름은 빛이 옆으로 새어 직선 추적 음영이 맞음 — 운량으로 섞음.
-  if (mat.uniforms.genusDeckW) (mat.uniforms.genusDeckW.value as Vector4).set(...[0, 1, 2, 3].map(i => (layers[i] ? deckWeight(layers[i]!.visCover ?? layers[i]!.cover) : 0)) as [number, number, number, number]);
+  if (mat.uniforms.genusDeckW) (mat.uniforms.genusDeckW.value as Vector4).set(...[0, 1, 2, 3].map(i => (layers[i] ? Math.max(deckWeight(layers[i]!.visCover ?? layers[i]!.cover), 0.4) : 0)) as [number, number, number, number]);
 }
 
 /**
