@@ -579,9 +579,17 @@ export function effectiveHighCoverOf(q: CloudData, fallbackWindHighKmh = 0): num
     ? Math.hypot(q.windUHigh, q.windVHigh)
     : fallbackWindHighKmh;
   const jetW = clamp((wKmh / 3.6 - 14) / 28, 0, 1);
-  // 얇은 권운(1~25%)에서 제트기류가 강할수록 낙하 빙정 가닥이 넓게 퍼져 겉보기 하늘 면적이 18~36% 수준까지 살아납니다.
-  const streakFloor = (0.14 + 0.16 * jetW) * Math.pow(clamp(rawPct / 12, 0, 1), 0.38);
-  return Math.min(1, Math.max(c0, c0 * (0.72 + 0.28 * jetW) + streakFloor * (1 - 0.65 * c0)));
+  // 관측점(dist ≈ 0)에서는 얇은 권운(1~25%)도 제트기류 가닥이 시야에 살아나게 보강하고,
+  // 768 km 거시 고리(dist > 1 km)에서는 모든 격자가 균일 ~25% 바닥으로 평탄화되어 지평선 먼 하늘에 24 km 타일이 침목처럼 반복되는 현상을 막기 위해
+  // 거리 감쇠(distDamp)와 비주기 방위·거리 군집 파동(corridorWave)으로 맑은 하늘 통로(clear-sky gaps)를 보존합니다.
+  const distKm = Math.max(0, q.distance ?? 0);
+  const azRad = ((q.azimuthOffset ?? 0) * Math.PI) / 180;
+  const corridorWave = distKm > 1
+    ? Math.max(0, 0.45 + 0.35 * Math.sin(azRad * 2.0 + distKm * 0.043 + 0.7) + 0.20 * Math.cos(azRad * 3.0 - distKm * 0.029 + 1.9))
+    : 1;
+  const distDamp = distKm > 1 ? Math.exp(-distKm / 72) * corridorWave : 1;
+  const streakFloor = (0.12 + 0.15 * jetW) * Math.pow(clamp(rawPct / 12, 0, 1), 0.42) * distDamp;
+  return Math.min(1, Math.max(c0, c0 * (0.76 + 0.24 * jetW) + streakFloor * (1 - 0.65 * c0)));
 }
 
 function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {

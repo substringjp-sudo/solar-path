@@ -179,7 +179,7 @@ export function genusCoverIn(genus: GenusKey, cover: number): number {
  * 항등으로 시작하고 RULER-cover 절차(짝수 자리 적합·홀수 검증)로 채운 뒤에야 기본 on 으로 갑니다.
  */
 export const FLOW_COVER_REMAP: Partial<Record<GenusKey, [number, number][]>> = {
-  ci: [[0.02, 0.38], [0.1, 0.56], [0.25, 0.88], [0.5, 0.94], [0.75, 0.97], [0.9, 0.99]],
+  ci: [[0.02, 0.22], [0.1, 0.42], [0.25, 0.68], [0.5, 0.85], [0.75, 0.94], [0.9, 0.98]],
 };
 export function flowCoverIn(genus: GenusKey, cover: number): number {
   return remapCover(FLOW_COVER_REMAP[genus], cover);
@@ -886,7 +886,7 @@ function cirrusField(S: number, tileKm: number, seed: number, L: GenusLayer): Fi
   const sh = dU / (dzKm * 1000);
   const Ri = (N * N) / Math.max(sh * sh, 1e-10);
   const veil = Math.min(1, Math.max(0, fp(L, 'flowVeil') ?? 0.25));
-  // 강한 연직 전단(jet/shear) 또는 상층 제트풍일수록 긴 실털·갈래 꼬리 성분이 뚜렷해지고, 약한 전단·고베일에서는 확산 덩어리가 우세합니다.
+  // 강한 연직 전단(jet/shear) 또는 상층 제트풍일수록 긴 실털·갈고리(Uncinus)·갈비뼈(Vertebratus) 꼬리 성분이 뚜렷해집니다.
   const jetDrive = Math.max(dU, wSpd * 0.45);
   const shearFib = Math.min(1, Math.max(0.35, (jetDrive - 1.5) / 9));
 
@@ -894,8 +894,8 @@ function cirrusField(S: number, tileKm: number, seed: number, L: GenusLayer): Fi
   // 저주파 성분(wa* · moist)은 Nyquist 파수 <= 10 이므로 64×64 격자에 1회 계산 뒤 쌍선형 보간해 화소당 비용을 크게 낮춤
   const macroWarpU = makeFbm2Data(2, 2, 2, seed + 11, 101), macroWarpV = makeFbm2Data(2, 2, 2, seed + 13, 101);
   const swirlU = makeFbm2Data(5, 2, 2, seed + 19, 101), swirlV = makeFbm2Data(5, 2, 2, seed + 23, 101);
-  const waMacro = 0.16 - 0.06 * veil;
-  const waSwirl = 0.065 - 0.025 * veil;
+  const waMacro = 0.20 - 0.06 * veil;
+  const waSwirl = 0.075 - 0.025 * veil;
 
   const moist = spectralNoise(Math.max(1, tileKm / 26), 1, null, seed + 1);
   const WG = 64, WM = 63;
@@ -913,21 +913,29 @@ function cirrusField(S: number, tileKm: number, seed: number, L: GenusLayer): Fi
   // 2D 생성핵 덩어리 및 잔구름 얼룩
   const cellEnv = makeFbm2Data(2, 2, 3, seed + 29, 101);
   const microMottle = makeFbm2Data(6, 3, 3, seed + 31, 101);
-  // 하늘을 길게 가로지르는 주 권운 띠(streakD · tuftD)와 부채꼴로 갈라지는 다중 각도 빙정 가닥(wispD · branchPosD · branchNegD)
+  // 하늘을 길게 가로지르는 주 권운 띠(streakD · tuftD)와 갈고리·갈비뼈 배열(ribD · wispD · branchPosD · branchNegD)
   const [sa, sb] = intDir(shearDeg), sL = Math.hypot(sa, sb);
-  const streakD = makeFbm2Data(Math.max(1, Math.round(tileKm / (13.5 * sL))), Math.max(2, Math.round(tileKm / (1.8 * sL))), 3, seed + 3, 131);
+  const streakD = makeFbm2Data(Math.max(1, Math.round(tileKm / (15.5 * sL))), Math.max(2, Math.round(tileKm / (2.0 * sL))), 3, seed + 3, 131);
   const [ta, tb] = intDir(windDeg), tL = Math.hypot(ta, tb);
-  const tuftD = makeFbm2Data(Math.max(1, Math.round(tileKm / (15.0 * tL))), Math.max(2, Math.round(tileKm / (2.1 * tL))), 3, seed + 7, 131);
-  const wispD = makeFbm2Data(Math.max(1, Math.round(tileKm / (10.5 * sL))), Math.max(4, Math.round(tileKm / (0.88 * sL))), 2, seed + 17, 131);
-  const [b1a, b1b] = intDir((shearDeg + 22) % 360), b1L = Math.hypot(b1a, b1b);
-  const branchPosD = makeFbm2Data(Math.max(1, Math.round(tileKm / (9.0 * b1L))), Math.max(4, Math.round(tileKm / (0.95 * b1L))), 2, seed + 37, 131);
-  const [b2a, b2b] = intDir((windDeg + 340) % 360), b2L = Math.hypot(b2a, b2b);
-  const branchNegD = makeFbm2Data(Math.max(1, Math.round(tileKm / (9.0 * b2L))), Math.max(4, Math.round(tileKm / (0.95 * b2L))), 2, seed + 43, 131);
+  const tuftD = makeFbm2Data(Math.max(1, Math.round(tileKm / (16.5 * tL))), Math.max(2, Math.round(tileKm / (2.2 * tL))), 3, seed + 7, 131);
+  const wispD = makeFbm2Data(Math.max(1, Math.round(tileKm / (11.5 * sL))), Math.max(4, Math.round(tileKm / (0.85 * sL))), 2, seed + 17, 131);
+  // 갈고리권운(Cirrus uncinus) & 갈비뼈권운(Vertebratus) 횡방향 리브 파동 격자
+  const ribD = makeFbm2Data(Math.max(3, Math.round(tileKm / (3.2 * sL))), Math.max(2, Math.round(tileKm / (4.5 * sL))), 2, seed + 27, 131);
+  const [b1a, b1b] = intDir((shearDeg + 24) % 360), b1L = Math.hypot(b1a, b1b);
+  const branchPosD = makeFbm2Data(Math.max(1, Math.round(tileKm / (9.5 * b1L))), Math.max(4, Math.round(tileKm / (0.92 * b1L))), 2, seed + 37, 131);
+  const [b2a, b2b] = intDir((windDeg + 338) % 360), b2L = Math.hypot(b2a, b2b);
+  const branchNegD = makeFbm2Data(Math.max(1, Math.round(tileKm / (9.5 * b2L))), Math.max(4, Math.round(tileKm / (0.92 * b2L))), 2, seed + 43, 131);
+
+  // 비대칭 등뼈-낙하꼬리 단면(Asymmetric Spine-and-Virga): 바람맞이 생성핵 등뼈는 선명하고 밀도가 높으며 낙하 꼬리 쪽으로 길게 풀어짐
+  const asymSpine = (val: number) => {
+    const s = Math.min(1, Math.max(0, val));
+    return smoothstep(0.10, 0.40, s) * Math.pow(Math.max(0, 1 - Math.max(0, (s - 0.40) / 0.60)), 1.55);
+  };
 
   const lamKm = Math.min(15, Math.max(2.5, (2 * Math.PI * Math.max(dU, 3)) / N / 1000));
   const kk = Math.max(1, Math.round(tileKm / lamKm / sL));
   // 평면파 세기를 낮추고 반드시 휘어진 좌표에 걸어 바코드 같은 평행 직선 제거
-  const wA = 0.10 * (1 - 0.5 * veil) * smoothstep(3, 0.5, Ri);
+  const wA = 0.08 * (1 - 0.5 * veil) * smoothstep(3, 0.5, Ri);
   const ph = rng(seed + 5)() * 6.2832;
   const needSheet = veil > 1e-4;
   const needFilament = veil < 0.9999;
@@ -939,9 +947,9 @@ function cirrusField(S: number, tileKm: number, seed: number, L: GenusLayer): Fi
 
     const m = bilinearPow2(moistG, WG, WM, u0, v0);
     const ce = evalFbm2(cellEnv, u, v);
-    const cellMask = smoothstep(0.16, 0.68, ce);
+    const cellMask = smoothstep(0.14, 0.66, ce);
     // 생성핵에서 뻗어나갈수록 횡방향으로 부채꼴처럼 벌어지는 비선형 왜곡(splay)
-    const splay = (ce - 0.5) * 0.14 + (m - 0.5) * 0.08;
+    const splay = (ce - 0.5) * 0.16 + (m - 0.5) * 0.09;
 
     let mm = 0, brush = 0, streamer = 0;
     if (needSheet || (needFilament && cellMask > 0)) {
@@ -951,30 +959,39 @@ function cirrusField(S: number, tileKm: number, seed: number, L: GenusLayer): Fi
       const stVal = evalFbm2(streakD, su, sv);
       const tfVal = evalFbm2(tuftD, tu, tv);
       brush = 0.50 * tfVal + 0.50 * stVal;
+      const spStreak = asymSpine(stVal);
+      const spTuft = asymSpine(tfVal);
       const rStreak = 1 - Math.abs(2 * stVal - 1);
       const rTuft = 1 - Math.abs(2 * tfVal - 1);
-      streamer = 0.54 * Math.pow(rStreak, 1.55) + 0.46 * Math.pow(rTuft, 1.55);
+      streamer = 0.56 * (0.58 * spStreak + 0.42 * Math.pow(rStreak, 1.6)) + 0.44 * (0.58 * spTuft + 0.42 * Math.pow(rTuft, 1.6));
     }
 
     let filament = 0;
     if (needFilament) {
       if (cellMask > 0) {
-        const patchyMix = 0.34 * ce + 0.18 * mm + 0.48 * (0.55 * brush + 0.45 * streamer);
+        const patchyMix = 0.30 * ce + 0.16 * mm + 0.54 * (0.48 * brush + 0.52 * streamer);
         let filCell = patchyMix;
         if (shearFib > 1e-4) {
-          const su = sa * u + sb * v, sv = -sb * u + sa * v + splay * 1.15;
-          const b1u = b1a * u + b1b * v, b1v = -b1b * u + b1a * v + splay * 1.35;
-          const b2u = b2a * u + b2b * v, b2v = -b2b * u + b2a * v - splay * 1.25;
-          const rMain = Math.pow(1 - Math.abs(2 * evalFbm2(wispD, su, sv) - 1), 1.65);
-          const rPos = Math.pow(1 - Math.abs(2 * evalFbm2(branchPosD, b1u, b1v) - 1), 1.75);
-          const rNeg = Math.pow(1 - Math.abs(2 * evalFbm2(branchNegD, b2u, b2v) - 1), 1.75);
-          const branchFork = Math.max(rMain, 0.88 * rPos, 0.86 * rNeg);
-          const feathery = (0.20 + 0.80 * (0.50 * streamer + 0.50 * brush)) * (0.26 * rMain + 0.52 * branchFork + 0.22 * (0.5 * rPos + 0.5 * rNeg));
+          const suBase = sa * u + sb * v, svBase = -sb * u + sa * v + splay * 1.15;
+          // Uncinus J-갈고리 궤적 & Vertebratus 생선뼈 리브 배열: 주 줄기에서 횡방향으로 뻗어나갈수록 바람 하류로 포물선(J-hook)처럼 꺾임
+          const ribPhase = evalFbm2(ribD, suBase, svBase);
+          const hookTail = Math.pow(Math.max(0, 1 - ribPhase), 1.65);
+          const suHook = suBase - 0.14 * shearFib * hookTail;
+          const svHook = svBase + 0.19 * shearFib * hookTail * (ce >= 0.48 ? 1 : -1);
+          const b1u = b1a * u + b1b * v, b1v = -b1b * u + b1a * v + splay * 1.38 + 0.14 * shearFib * hookTail;
+          const b2u = b2a * u + b2b * v, b2v = -b2b * u + b2a * v - splay * 1.28 - 0.12 * shearFib * hookTail;
+          const wVal = evalFbm2(wispD, suHook, svHook);
+          const rMain = 0.55 * asymSpine(wVal) + 0.45 * Math.pow(1 - Math.abs(2 * wVal - 1), 1.65);
+          const rPos = Math.pow(1 - Math.abs(2 * evalFbm2(branchPosD, b1u, b1v) - 1), 1.72);
+          const rNeg = Math.pow(1 - Math.abs(2 * evalFbm2(branchNegD, b2u, b2v) - 1), 1.72);
+          const ribComb = 0.62 + 0.38 * smoothstep(0.22, 0.78, 1 - Math.abs(2 * ribPhase - 1));
+          const branchFork = Math.max(rMain, 0.90 * rPos * ribComb, 0.88 * rNeg * ribComb);
+          const feathery = (0.18 + 0.82 * (0.54 * streamer + 0.46 * brush)) * (0.28 * rMain + 0.50 * branchFork + 0.22 * (0.5 * rPos + 0.5 * rNeg) * ribComb);
           filCell += (feathery - patchyMix) * shearFib;
         }
-        filament = cellMask * filCell + (1 - cellMask) * (0.18 * m + 0.12 * streamer);
+        filament = cellMask * filCell + (1 - cellMask) * (0.16 * m + 0.12 * streamer);
       } else {
-        filament = 0.18 * m + 0.12 * ce;
+        filament = 0.16 * m + 0.10 * ce;
       }
     }
 
@@ -994,29 +1011,34 @@ function stratiformField(S: number, tileKm: number, seed: number, L: GenusLayer)
   const N = Math.min(0.03, Math.max(0.003, o.flowN ?? 0.01));
   const sh = dU / (dzKm * 1000);
   const Ri = (N * N) / Math.max(sh * sh, 1e-10);
-  const wu = o.windU ?? 0, wv = o.windV ?? 0;
+  const wu = o.windU ?? 0, wv = o.windV ?? 0, wSpd = Math.hypot(wu, wv) / 3.6;
   const dirDeg = dU > 1 ? ((Math.atan2(su, sv) * 180) / Math.PI + 360) % 360 : ((Math.atan2(wu, wv) * 180) / Math.PI + 360) % 360;
   const A = Math.min(8, Math.max(2, 2 + dU / 3));
+  // 강풍·강전단 고층운(as)·권층운(cs): 밋밋한 안개판 대신 바람에 깎인 비대칭 날개/렌즈형 능선과 빗살 꼬리(virga wing)가 발현되도록 가중치 산출
+  const jetW = Math.min(1, Math.max(0, (Math.max(dU, wSpd * 0.45) - 3.5) / 13));
   // 24 km 타일이 k=1 단일 사인파(한쪽은 맑음·반대쪽은 매끈한 거대 벽)로 갈라지지 않게 2~3파장 + 도메인 워프 + 중/소규모 패치를 섞습니다.
   const moist = spectralNoise(Math.max(2, tileKm / 12), 1, null, seed + 1);
   const macroWarpU = makeFbm2Data(2, 2, 2, seed + 11, 101), macroWarpV = makeFbm2Data(2, 2, 2, seed + 13, 101);
+  const swirlU = makeFbm2Data(4, 2, 2, seed + 19, 101), swirlV = makeFbm2Data(4, 2, 2, seed + 23, 101);
   const WG = 64, WM = 63;
   const warpDu = new Float32Array(WG * WG), warpDv = new Float32Array(WG * WG);
+  const waM = 0.14 + 0.05 * jetW, waS = 0.05 * jetW;
   for (let gy = 0; gy < WG; gy++) {
     const v0 = gy / WG;
     for (let gx = 0; gx < WG; gx++) {
       const u0 = gx / WG, idx = gy * WG + gx;
-      warpDu[idx] = (evalFbm2(macroWarpU, u0, v0) - 0.5) * 0.14;
-      warpDv[idx] = (evalFbm2(macroWarpV, u0, v0) - 0.5) * 0.14;
+      warpDu[idx] = (evalFbm2(macroWarpU, u0, v0) - 0.5) * waM + (evalFbm2(swirlU, u0, v0) - 0.5) * waS;
+      warpDv[idx] = (evalFbm2(macroWarpV, u0, v0) - 0.5) * waM + (evalFbm2(swirlV, u0, v0) - 0.5) * waS;
     }
   }
   const patch = makeFbm2Data(Math.max(3, Math.round(tileKm / 6)), Math.max(3, Math.round(tileKm / 6)), 3, seed + 17, 101);
   const fine = makeFbm2Data(Math.max(6, Math.round(tileKm / 2.5)), Math.max(6, Math.round(tileKm / 2.5)), 3, seed + 29, 101);
   // 주기 격자 기반 비등방 fbm 으로 수백 개 사인파 적분(spectralNoise)을 대체해 CPU 비용을 크게 줄임.
   const stria = alignedFbm(dirDeg, Math.min(24, 4 * A), 4, tileKm, 3, seed + 3);
+  const wingFbm = alignedFbm((dirDeg + 18) % 360, Math.min(24, 3.2 * A), 1.8, tileKm, 2, seed + 37);
   const lamKm = Math.min(15, Math.max(2, (2 * Math.PI * Math.max(dU, 3)) / N / 1000));
   const [a, b] = intDir(dirDeg), kk = Math.max(1, Math.round(tileKm / lamKm / Math.hypot(a, b)));
-  const wA = 0.22 * smoothstep(3, 0.5, Ri);
+  const wA = 0.20 * smoothstep(3, 0.5, Ri);
   const ph = rng(seed + 5)() * 6.2832;
   return (x, y) => {
     const u0 = (x + 0.5) / S, v0 = (y + 0.5) / S;
@@ -1025,8 +1047,20 @@ function stratiformField(S: number, tileKm: number, seed: number, L: GenusLayer)
     const m = moist(u, v);
     const p = evalFbm2(patch, u, v);
     const fn = evalFbm2(fine, u, v);
+    const st = stria(u, v);
+    const baseSheet = 0.46 * m + 0.24 * p + 0.18 * fn + 0.12 * st;
+    let out = baseSheet;
+    if (jetW > 1e-3) {
+      // 바람맞이 앞전은 예리하게 솟고 뒤쪽으로 갈퀴·날개처럼 뻗는 비대칭 전단 능선(wind-sheared wing & virga tail)
+      const splay = (p - 0.5) * 0.14 * jetW;
+      const wg = wingFbm(u + splay * 0.5, v - splay);
+      const asymWing = smoothstep(0.12, 0.44, st) * Math.pow(Math.max(0, 1 - Math.max(0, (st - 0.44) / 0.56)), 1.35);
+      const sharpStreak = Math.pow(1 - Math.abs(2 * wg - 1), 1.55);
+      const shearedWing = (0.35 + 0.65 * m) * (0.48 * asymWing + 0.34 * sharpStreak + 0.18 * fn);
+      out += (shearedWing - baseSheet) * (0.58 * jetW);
+    }
     const w = wA > 0 ? wA * (0.5 + 0.5 * Math.cos(6.2831853 * kk * (a * u + b * v) + ph)) : 0;
-    return 0.46 * m + 0.24 * p + 0.18 * fn + 0.12 * stria(u, v) + w * (0.35 + 0.65 * m);
+    return out + w * (0.35 + 0.65 * m);
   };
 }
 
