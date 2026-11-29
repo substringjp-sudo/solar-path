@@ -2698,7 +2698,7 @@ export async function createVolumetricScene(
     });
     const useFlow = opt.flow && opt.genus;
     const useMorph = opt.morph && opt.genus && !useFlow && !opt.skeleton;
-    const gl: (GenusLayer | null)[] = inputs.map((L, i) => {
+    const gl0: (GenusLayer | null)[] = inputs.map((L, i) => {
       if (!L.genus || !(L.cover > 0)) return null;
       const qc = quantCover(L.cover);
       if (useMorph && bandOfInput(L) === 'low' && L.genus !== 'cb' && L.genus !== 'cbanvil') {
@@ -2727,6 +2727,9 @@ export async function createVolumetricScene(
       }
       return merged;
     });
+    // 판 확산(deckWeight)은 **보이는 덮임**으로 정합니다 — 층 cover 는 거시 구름 장이 깎기 전의 타일 덮임(거의 1)이라 그대로 쓰면 흩어진 구름도 모두 닫힌 판으로 취급돼
+    // 평면 확산광을 받아 통째로 밝고 그늘이 사라졌음(기기 청주 11.28: 층 덮임 cu 0.52 · ac 0.69 · ci 0.02 인데 셋 다 deckW 1).
+    const gl: (GenusLayer | null)[] = gl0.map((g, i) => (g ? { ...g, visCover: p.layers[i]?.cover } : null));
     // §139 뼈대: cu·cg·sc 층의 자리·폭·깊이·층 높이를 열역학에서(cloudSkeleton). 1 = 층 높이만(K0h), 2·3 = 뼈대(원 운량, 역표 건너뜀). opts 에 넣어 캐시 키에 포함.
     const skel = opt.genus ? opt.skeleton : 0;
     if (skel && useFlow) throw new Error('volumetricScene: skeleton 과 flow 는 함께 쓸 수 없습니다');

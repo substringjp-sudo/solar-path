@@ -143,7 +143,14 @@ export const GENUS: Record<GenusKey, GenusParams> = {
   cs: { mode: 1, height: 1000, base: 0, top: 4, edge: 3, ao: 0, domePow: 1, densityScale: 0.0015, shapeAmount: 0.15, shapeDetailAmount: 0, rows: 0.08, topQuantile: 0.8 },
 };
 
-export interface GenusLayer { genus: GenusKey; cover: number; opts?: Partial<GenusParams> }
+export interface GenusLayer {
+  genus: GenusKey;
+  /** 날씨 무늬에 넣는 운량(거시 장이 깎기 전의 타일 덮임일 수 있음). */
+  cover: number;
+  /** 보이는(예보) 덮임 — 판 확산 가중치 deckWeight 는 이것으로. 없으면 cover. */
+  visCover?: number;
+  opts?: Partial<GenusParams>;
+}
 
 /**
  * §127 운량 → 화면 면적 역표. 날씨 무늬는 "위에서 본 d > 0 면적 = 운량" 이지만 아래에서 본 하늘 평균 면적(광학두께
@@ -1657,7 +1664,7 @@ export function setGenusUniforms(mat: PatchableMaterial, layers: (GenusLayer | n
   set('genusThru', lane(L => param(L, 'thru') ?? 1));
   set('genusBeamTransmittance', lane(L => (L?.opts as any)?.beamTransmittance ?? 1));
   // 넓게 이어진 구름층(운량 높음)은 1차원 판 확산(두-흐름)이 맞고, 좁은 조각구름은 빛이 옆으로 새어 직선 추적 음영이 맞음 — 운량으로 섞음.
-  if (mat.uniforms.genusDeckW) (mat.uniforms.genusDeckW.value as Vector4).set(...[0, 1, 2, 3].map(i => (layers[i] ? deckWeight(layers[i]!.cover) : 0)) as [number, number, number, number]);
+  if (mat.uniforms.genusDeckW) (mat.uniforms.genusDeckW.value as Vector4).set(...[0, 1, 2, 3].map(i => (layers[i] ? deckWeight(layers[i]!.visCover ?? layers[i]!.cover) : 0)) as [number, number, number, number]);
 }
 
 /**
@@ -2012,7 +2019,9 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      gSkyPhys *= gVertAmb * gAntiSolarAmb;',
       `      float gSkyOld = mix(RECIPROCAL_PI4, ${(0.5 * INV_2PI).toFixed(6)} * gSkyUncol, dot(genusOn * GENUS_DIFFW, media.weight)) * skyGradient * gAntiSolarAmb;`,
       '      float gBrokenW = genusSkyPhys * dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
-      '      radiance += gSkyIrr * mix(gSkyOld, gSkyPhys, gBrokenW) * skyLightScale;   // §L4',
+      // 조각구름 하늘빛 바닥: 기둥 두께만 쓰는 gSkyPhys 는 이웃 구름·주변 하늘의 다중 산란을 못 담아 몸통이 검게 떨어짐 → 경험항의 일부를 바닥으로.
+      '      float gSkyBr = max(gSkyPhys, 2.0 * gSkyOld);',
+      '      radiance += gSkyIrr * mix(gSkyOld, gSkyBr, gBrokenW) * skyLightScale;   // §L4',
       // 지표면 반사 상향광(Lambertian ground albedo ≈ 0.055): 태양 반대편(opticalDepth 큰 영역)과 두꺼운 코어에서는 지면 반사광도 함께 감쇠해 밑면 음영 대비를 유지
       '      float gTbS = gTaS * (gHfMean / max(1.0 - gHfMean, 0.12));',
       `      float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, gTtS), ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTbS)) * 0.5 * exp(-0.22 * gTaS) * gAntiSolarAmb;`,
