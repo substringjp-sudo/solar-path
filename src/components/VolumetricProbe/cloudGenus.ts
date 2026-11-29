@@ -2087,6 +2087,8 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      float gGndBeam = dot(max(genusBeamTransmittance, vec4(0.0)), media.weight) * 0.50;',
       `      vec3 gGndIrr = 0.055 * (sunIrradiance * gMu0Gnd * gGndBeam + skyIrradiance * ${INV_2PI.toFixed(6)}) * ${INV_2PI.toFixed(6)};`,
       '      radiance += gGndIrr * gGndTrans * gBrokenW * skyLightScale;',
+      // 모바일(Adreno 등)은 빠른 수학 최적화로 isnan() 을 지우고 NaN·Inf 를 그대로 흘림 → 반정밀 버퍼에 번져 검은 점 · 음영 소실. 지수부 비트(255)로 직접 거름(2026-11-30).
+      '      { uvec3 gNb = (floatBitsToUint(radiance) >> 23u) & 255u; if (gNb.x == 255u || gNb.y == 255u || gNb.z == 255u) radiance = vec3(0.0); }',
     ].join('\n'));
   }
   src = src.replace(THRU_BLOCK, '\n' + DIFFUSE_FIELD_GLSL);
