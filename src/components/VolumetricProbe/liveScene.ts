@@ -632,7 +632,18 @@ function getCachedMacroKnot(pathData: CloudPathData[], knotMs: number): Partial<
   return ring;
 }
 
+/**
+ * 개발 전용 주입: `globalThis.__volInputOverride`(장면 내보내기 JSON 의 input)가 있으면 그 값으로 장면 입력을 덮어씀.
+ * 폰에서 나온 장면을 맥북 웹 하네스(앱 화면 코드 그대로)에서 재현해 '앱 경로 차이'와 'GPU 차이'를 가르려는 것(2026-11-30). 평소엔 undefined 라 아무 일도 없음.
+ */
 export function buildLiveScene(a: LiveSceneArgs): LiveScene {
+  const r = buildLiveSceneImpl(a);
+  const o = (globalThis as { __volInputOverride?: VolumetricSceneInput & { date: string | number | Date } }).__volInputOverride;
+  if (!o) return r;
+  return { ...r, input: { ...r.input, ...o, date: new Date(o.date) } as VolumetricSceneInput };
+}
+
+function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   // §175 해 위치는 엔진(NOAA, solarPosition)으로 — 렌더(takram)와 0.003° 안. 예전 SunCalc 는 0.19~0.21° 높아 요약 패널·빔·τ 가 렌더와 어긋났음.
   const sun = sunPosition(a.date, a.lat, a.lon);
   const sunAz = ((sun.azimuth * 180) / Math.PI + 180 + 360) % 360;

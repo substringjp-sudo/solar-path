@@ -267,6 +267,29 @@ export function readCapabilities(gl: WebGL2RenderingContext): GLCapabilities {
   };
 }
 
+/** 장면 내보내기에 붙는 기기 GL 정보 — 폰과 맥북 GPU 의 정밀도 · 한도 · 확장 차이를 보려는 진단(2026-11-30). 상수가 없는 GL 흉내(expo-gl)도 견디게 숫자로 직접. */
+export function readGlInfo(gl: WebGL2RenderingContext): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const get = (k: string, v: number) => { try { return gl.getParameter(v); } catch { return null; } };
+  try { Object.assign(out, readCapabilities(gl)); } catch { /* 일부 값만 */ }
+  out.glslVersion = get('glsl', 0x8B8C);
+  out.maxFragUniformVectors = get('mfu', 0x8DFD);
+  out.maxVaryingVectors = get('mvv', 0x8DFC);
+  out.maxDrawBuffers = get('mdb', 0x8824);
+  out.maxColorAttachments = get('mca', 0x8CDF);
+  out.maxTextureSize = get('mts', 0x0D33);
+  out.max3DTextureSize = get('m3d', 0x8073);
+  out.maxArrayTextureLayers = get('mal', 0x88FF);
+  try {
+    const f = (t: number) => { const r = gl.getShaderPrecisionFormat(0x8B30, t); return r ? { rangeMin: r.rangeMin, rangeMax: r.rangeMax, precision: r.precision } : null; };
+    out.fragHighFloat = f(0x8DF2);
+    out.fragMediumFloat = f(0x8DF1);
+    out.fragHighInt = f(0x8DF5);
+  } catch { /* 없음 */ }
+  try { out.extensions = (gl.getSupportedExtensions() ?? []).slice().sort(); } catch { /* 없음 */ }
+  return out;
+}
+
 /** 0~1 반복 가능한 값 잡음 fbm (CPU, 256²). */
 function tileableFbm(size: number, seed: number, basePeriod: number): Float32Array {
   const out = new Float32Array(size * size);
@@ -3638,7 +3661,7 @@ export async function createVolumetricScene(
       sceneToken++;
     },
     setView,
-    exportJob: () => (lastInput ? JSON.stringify({ name: 'phone', input: lastInput, options: opt, exposureScale: exposureScale * (lastInput.exposure == null && exposureMode === 'metered' ? meterGain : 1), exposureInfo: { scale: exposureScale, meterGain, mode: exposureMode } }) : null),
+    exportJob: () => (lastInput ? JSON.stringify({ name: 'phone', glInfo: readGlInfo(renderer.getContext() as WebGL2RenderingContext), input: lastInput, options: opt, exposureScale: exposureScale * (lastInput.exposure == null && exposureMode === 'metered' ? meterGain : 1), exposureInfo: { scale: exposureScale, meterGain, mode: exposureMode } }) : null),
     setEyeOffset: (northM: number, eastM: number) => {
       const n = Number.isFinite(northM) ? northM : 0, e = Number.isFinite(eastM) ? eastM : 0;
       if (n === eyeNorthM && e === eyeEastM) return;
