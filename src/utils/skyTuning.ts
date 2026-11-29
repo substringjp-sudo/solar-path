@@ -354,14 +354,12 @@ export interface TuningGroup {
   fields: TuningField[];
 }
 
-export const TUNING_GROUPS: TuningGroup[] = [
-  {
-    title: '노출 · 밝기',
-    fields: [
-      { key: 'displayExposure', label: '노출', min: 0.1, max: 3.0, step: 0.05, hint: '올리면 Volumetric Sky 전체가 밝아짐', live: true },
-    ],
-  },
-];
+/**
+ * 개발 패널의 슬라이더 묶음. 2026-11-29 노출 슬라이더를 뺐습니다 — 시뮬레이션은 화면 평균 휘도 측광, 샌드박스는 설정 창의 노출(EV)로 정해서
+ * 손으로 맞출 일이 없어졌습니다(`displayExposure` 기본값은 `DEFAULT_TUNING` 에 그대로 남음). 새 슬라이더가 필요하면 여기 그룹을 추가.
+ */
+export const TUNING_GROUPS: TuningGroup[] = [];
+
 
 // ── 저장소 ─────────────────────────────────────────────────────────────────
 // 의도적으로 zustand를 쓰지 않습니다. 이 값들은 **매 프레임 셰이더가 읽는**

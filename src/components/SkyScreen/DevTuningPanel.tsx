@@ -8,9 +8,9 @@
  * 반대도 됩니다. 결국 눈으로 맞추는 수밖에 없는데, 그때마다 상수를 고치고
  * 다시 빌드하면 감을 잡을 수가 없습니다.
  *
- * 그래서 패널은 **화면을 가리지 않아야** 합니다. 오른쪽 절반만 쓰고 배경을
- * 반투명으로 둬서, 슬라이더를 움직이는 동안 왼쪽에서 하늘이 바뀌는 것을
- * 볼 수 있게 했습니다.
+ * 그래서 패널은 **화면을 가리지 않아야** 합니다. 2026-11-29: 오른쪽 절반을 세로로
+ * 덮던 것을 **아래쪽 시트**(화면 폭 전체 · 높이 약 38 %, 접기 가능)로 바꿨습니다 —
+ * 하늘이 위쪽에 그대로 보이고, 칩이 한 줄에 더 많이 들어가 낮아집니다.
  *
  * 맞춘 값은 "코드로 복사"로 뽑아 `skyTuning.ts`의 DEFAULT_TUNING에 반영하는
  * 흐름입니다 — 튜닝 결과가 코드로 돌아가야 다음 실행에도 같은 하늘이 나옵니다.
@@ -25,8 +25,9 @@ import {
   ScrollView,
   PanResponder,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
-import { RotateCcw, Code2, X } from 'lucide-react-native';
+import { RotateCcw, Code2, X, ChevronDown, ChevronUp } from 'lucide-react-native';
 import {
   getTuning,
   setTuning,
@@ -40,7 +41,6 @@ import {
   type TuningField,
 } from '../../utils/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { belowHeader } from '../../utils/headerLayout';
 import { volumetricStats } from '../../utils/volumetricGovernor';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../VolumetricProbe/volumetricStatus';
 import {
@@ -373,6 +373,8 @@ export const DevTuningPanel: React.FC<{ visible: boolean; onClose: () => void }>
 }) => {
   const [tuning, setLocal] = useState<SkyTuning>(getTuning());
   const [showCode, setShowCode] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const { height: winH } = useWindowDimensions();
   // §126.7 볼륨 하늘 — 레거시 하늘 제거로 항상 활성화
   const volumetricSky = true;
 
@@ -399,92 +401,94 @@ export const DevTuningPanel: React.FC<{ visible: boolean; onClose: () => void }>
 
   const changedCount = Object.keys(tuningDiff()).length;
 
+  const gestureLock = {
+    onScrollBeginDrag: () => useCelestialStore.getState().setGestureBlocked(true),
+    onScrollEndDrag: () => useCelestialStore.getState().setGestureBlocked(false),
+  };
+
   return (
-    <View style={styles.panel} pointerEvents="box-none">
+    // 아래쪽 시트 — 하늘(위쪽)을 덜 가리게 화면 폭 전체 · 높이 약 38 %(접으면 한 줄). 내용 전체가 스크롤됩니다.
+    <View style={[styles.panel, !collapsed && { maxHeight: Math.round(winH * 0.38) }]} pointerEvents="box-none">
       <View style={styles.card}>
-        {/* 1줄: 제목과 닫기 — 패널 폭(208)에 아이콘이 다 들어가지 않아 닫기 버튼이 화면 밖으로 밀렸습니다(폰 2026-10-05). */}
+        {/* 한 줄: 제목 · 변경 수 · 도구 · 접기 · 닫기 */}
         <View style={styles.header}>
           <Text style={styles.title}>개발자 튜닝</Text>
           <Text style={styles.badge}>{changedCount > 0 ? `${changedCount}개 변경` : '기본값'}</Text>
           <View style={{ flex: 1 }} />
+          <TouchableOpacity onPress={() => setShowCode(v => !v)} style={styles.iconBtn} accessibilityLabel="코드로 보기">
+            <Code2 size={13} color={showCode ? '#34D399' : '#94A3B8'} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={resetTuning} style={styles.iconBtn} accessibilityLabel="기본값으로">
+            <RotateCcw size={13} color="#94A3B8" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setCollapsed(v => !v)} style={styles.iconBtn} accessibilityLabel={collapsed ? '펼치기' : '접기'}>
+            {collapsed ? <ChevronUp size={16} color="#E2E8F0" /> : <ChevronDown size={16} color="#E2E8F0" />}
+          </TouchableOpacity>
           <TouchableOpacity onPress={onClose} style={styles.iconBtn} accessibilityLabel="개발자 튜닝 닫기" hitSlop={8}>
             <X size={16} color="#E2E8F0" />
           </TouchableOpacity>
         </View>
-        {/* 2줄: 도구 */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => setShowCode(v => !v)} style={styles.iconBtn}>
-            <Code2 size={13} color={showCode ? '#34D399' : '#94A3B8'} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={resetTuning} style={styles.iconBtn}>
-            <RotateCcw size={13} color="#94A3B8" />
-          </TouchableOpacity>
-        </View>
-        {volLine && (
-          <Text style={[styles.volLine, volStatus.phase === 'failed' && { color: '#FCA5A5' }]} selectable>
-            {volLine}
-          </Text>
-        )}
 
-        {VOL_DEV && volumetricSky && <VolumetricPerfRow />}
-        <CameraPerfBox />
+        {!collapsed && (
+          <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} {...gestureLock}>
+            {volLine && (
+              <Text style={[styles.volLine, volStatus.phase === 'failed' && { color: '#FCA5A5' }]} selectable>
+                {volLine}
+              </Text>
+            )}
 
-        {/* 맞춘 값을 소스에 되돌리기 위한 출력.
-            클립보드 의존성을 넣지 않고, 길게 눌러 선택 복사할 수 있게 둡니다. */}
-        {showCode && (
-          <ScrollView style={styles.codeBox} horizontal={false}>
-            <Text style={styles.codeText} selectable>
-              {tuningAsCode()}
-            </Text>
+            {VOL_DEV && volumetricSky && <VolumetricPerfRow />}
+            <CameraPerfBox />
+
+            {/* 맞춘 값을 소스에 되돌리기 위한 출력.
+                클립보드 의존성을 넣지 않고, 길게 눌러 선택 복사할 수 있게 둡니다. */}
+            {showCode && (
+              <View style={styles.codeBox}>
+                <Text style={styles.codeText} selectable>
+                  {tuningAsCode()}
+                </Text>
+              </View>
+            )}
+
+            {TUNING_GROUPS.map(g => (
+              <View key={g.title} style={styles.group}>
+                <Text style={styles.groupTitle}>{g.title}</Text>
+                {g.fields.map(f => (
+                  <TuneSlider
+                    key={f.key}
+                    field={f}
+                    value={tuning[f.key] as number}
+                    onChange={v => setTuning({ [f.key]: v } as Partial<SkyTuning>)}
+                  />
+                ))}
+              </View>
+            ))}
+            <View style={{ height: 16 }} />
           </ScrollView>
         )}
-
-        <ScrollView
-          style={styles.scroll}
-          showsVerticalScrollIndicator={false}
-          onScrollBeginDrag={() => useCelestialStore.getState().setGestureBlocked(true)}
-          onScrollEndDrag={() => useCelestialStore.getState().setGestureBlocked(false)}
-        >
-          {TUNING_GROUPS.map(g => (
-            <View key={g.title} style={styles.group}>
-              <Text style={styles.groupTitle}>{g.title}</Text>
-              {g.fields.map(f => (
-                <TuneSlider
-                  key={f.key}
-                  field={f}
-                  value={tuning[f.key] as number}
-                  onChange={v => setTuning({ [f.key]: v } as Partial<SkyTuning>)}
-                />
-              ))}
-            </View>
-          ))}
-          <View style={{ height: 24 }} />
-        </ScrollView>
       </View>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  // 오른쪽 절반만 씁니다 — 왼쪽에서 하늘이 바뀌는 걸 봐야 조정이 됩니다.
+  // 아래쪽 시트 — 위쪽의 하늘이 바뀌는 걸 봐야 조정이 됩니다. 높이는 렌더에서 화면의 38 %로 묶음.
   panel: {
     position: 'absolute',
-    top: belowHeader(6),
+    left: 0,
     right: 0,
     bottom: 0,
-    width: 208,
     zIndex: 40,
   },
   card: {
-    flex: 1,
-    backgroundColor: 'rgba(6, 10, 20, 0.90)',
-    borderLeftWidth: 1,
+    flexShrink: 1,
+    backgroundColor: 'rgba(6, 10, 20, 0.92)',
     borderTopWidth: 1,
-    borderLeftColor: 'rgba(148, 163, 184, 0.25)',
     borderTopColor: 'rgba(148, 163, 184, 0.25)',
-    borderTopLeftRadius: 12,
-    paddingHorizontal: 10,
-    paddingTop: 10,
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 14,
+    paddingHorizontal: 12,
+    paddingTop: 8,
   },
   header: {
     flexDirection: 'row',
@@ -575,7 +579,8 @@ const styles = StyleSheet.create({
     color: '#86EFAC',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
-  scroll: { flex: 1 },
+  // 내용 높이만큼 자라되 패널 maxHeight 에 걸리면 줄어 스크롤(flex: 1 은 부모가 내용 기준 높이일 때 0 으로 접힘).
+  scroll: { flexGrow: 0, flexShrink: 1 },
   group: { marginBottom: 10 },
   groupTitle: {
     fontSize: 9,
