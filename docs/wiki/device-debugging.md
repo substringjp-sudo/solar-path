@@ -36,7 +36,7 @@ L/M/H 품질(기기 low) · 해상도 · 뭉게 혹(billow) · 흐린 날 채우
 같은 볼륨 코드라도 아래 층이 다름. 폰 Chrome 실험(`serve-phone.js`)이 ①과 ②~④를 가름.
 | 층 | 맥북 하네스 | 폰 앱 | 상태 |
 |---|---|---|---|
-| ① GPU · 드라이버 · 셰이더 컴파일러 | Apple M4, ANGLE→Metal | Adreno 840, Qualcomm GLES 드라이버 직접 | 폰 Chrome 실험 대기 |
+| ① GPU · 드라이버 · 셰이더 컴파일러 | Apple M4, ANGLE→Metal | Adreno 840, Qualcomm GLES 드라이버 직접 | **원인 층으로 확정(11-30 폰 Chrome 재현)** |
 | ② GL 바인딩 | 브라우저 WebGL2(검증 · 확장 정직) | expo-gl JSI(float_linear 가짜 '있음', pixelStorei 일부만, 일부 함수 미구현) | float 표 흉내는 무변 |
 | ③ JS 엔진 | V8 | Hermes(CPU 에서 만드는 잡음 · 날씨 · 파동 텍스처, 반정밀 변환) | 미확인 — state-hash 로 비교 가능 |
 | ④ 앱 층 | 하네스 entry(블릿 · sRGB) | SceneComposer 누적 · 자동 해상도 · 측광 노출 · 개발 번들 여부 | 웹 앱 경로(맥북 Chrome)는 정상 → 코드 자체는 무죄, 기기 환경과의 조합만 남음 |
