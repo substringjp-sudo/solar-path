@@ -1581,10 +1581,11 @@ export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; 
  * 구름 빛 진단 보기(2026-11-30, 기본 0 끔) — 폰 · 맥북을 같은 장면에서 단계별로 비교하려고 구름 빛(L4) 중간값만 화면에 냄.
  *  1 직사광 + 확산장(하늘빛 더하기 전) · 2 하늘빛 항만 · 3 지면 반사만 ·
  *  4 거짓색 R = 해 쪽 빔 투과, G = 위쪽 τ/30, B = 하늘빛 바닥 비(gSkyBr / 4·gSkyOld) ·
- *  5 이상값 표시: 하늘빛 전 radiance 가 NaN · Inf · 음수 · 1e4 초과면 자홍, 아니면 0. · 6 구름 패스 출력 전체를 자홍(패스 결과가 화면까지 오는지).
+ *  5 이상값 표시: **최종** radiance 가 NaN · Inf · 음수 · 1e4 초과면 자홍, 아니면 0. · 6 구름 패스 출력 전체를 자홍(패스 결과가 화면까지 오는지) ·
+ *  7 확산장 gJ 항만 · 8 나머지(최종 − 직사·하늘빛·지면·확산장 = 역광 감쇠 · 덱 아래 · 붉은빛 보정 · 도시 불빛).
  * 1~3 은 실제 단위라 같은 노출 · 톤매핑을 거침. 4 · 5 는 해 조도 × 1/4π 크기로 칠함.
  */
-export const CLOUD_DEBUG_VIEW_COUNT = 7;
+export const CLOUD_DEBUG_VIEW_COUNT = 9;
 export function setGenusDebugView(mat: PatchableMaterial, view: number): void {
   if (mat.uniforms.genusDebugView) mat.uniforms.genusDebugView.value = view;
 }
@@ -1693,7 +1694,7 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   ].join('\n'));
   // 진단 보기 6(2026-11-30): 구름 패스 출력을 무조건 자홍으로 — 이 패스의 결과가 화면까지 오는지(폰 Chrome 에서 진단 1~5 가 안 보였음).
   const OUT_LINE = '  outputColor = ((any(isnan(color)) || any(isinf(color))) ? vec4(0.0) : color);';
-  if (src.includes(OUT_LINE)) src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);');
+  if (src.includes(OUT_LINE)) src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5 && genusDebugView < 6.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);');
   mat.fragmentShader = src;
   for (const u of VEC_UNIFORMS) mat.uniforms[u] = { value: new Vector4() };
   mat.uniforms.genusOrigin = { value: new Vector3() };
@@ -2042,7 +2043,8 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       `        float gTn = 1.0 / (1.0 + ${DIFFUSE_K.toFixed(4)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTt);`,
       '        float gF = clamp(gTn / max(gDsun, 1e-3), 0.0, 1.0);',
       '        float gDir = max(0.0, 1.0 + gF * dot(rayDirection, surfaceNormal));',
-      '        radiance += gJ * gDir * dot(genusOn * GENUS_DIFFW, media.weight);',
+      '        gDbgJ = gJ * gDir * dot(genusOn * GENUS_DIFFW, media.weight);',
+      '        radiance += gDbgJ;',
     ].join('\n')));
     src = src.replace(DIFF_SKY_FLOOR, [
       '      // §L4: ao·0.35 바닥값은 thru 레인만 은퇴(그 밖 레인은 원래 식).',
@@ -2075,7 +2077,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '        gUnderJ = 0.55 * gJd * gUw;',
       '      }',
     ].join('\n'));
-    return src.replace(IS_CLOUDS, [
+    src = src.replace(IS_CLOUDS, [
       // §25 조각구름(두-흐름 비중 밖) 하늘빛을 위쪽 기둥 두께 τ_up 의 두-흐름 확산 투과로(추가 텍스처 읽기 없음 — 기둥 적분은 이미 위에서 계산).
       //   J_sky = E_h · [D(τ_up, τ_tot; 2) + e^(−2(1−g)τ_up)] / 2π  — 경험식(높이 × 가림 바닥 0.35) 대신.
       //   E_h(평면 조도) = skyIrradiance / 2π — takram 의 skyIrradiance 는 평면 조도 × 2π("구 적분", GetSunAndSkyScalarIrradiance).
@@ -2083,6 +2085,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       // 흐름 모형(genusFlow 1)에서는 weather.depth 가 날씨 세기가 아니라 '위쪽 광학두께 ÷ genusTauRef'(cloudFlowShader S6) — 그 값을 그대로 씀.
       //   (위 기둥 적분은 depth 를 날씨 세기로 보고 되찾아 흐름 층에서 위쪽 두께를 크게 과소평가 → 역광 구름이 하늘처럼 밝았음, 2026-11-25 기기 서울 08:23)
       '      vec3 gDbgPre = radiance;',
+      '      vec3 gDbgJ = vec3(0.0), gDbgGnd = vec3(0.0), gDbgBack = vec3(0.0), gDbgWarm = vec3(0.0), gDbgFalse = vec3(0.0);',
       '      vec4 gTauUpS = max(gTauAo * 0.75, mix(gTauAo, weather.depth * genusTauRef, genusFlow));',
       '      float gTaS = dot(gTauUpS, media.weight), gTtS = max(gTaS, dot(gTauTo, media.weight));',
       `      float gSkyPhys = (genusDiffuseField(gTaS, gTtS, ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTaS)) * ${(INV_2PI * INV_2PI).toFixed(6)};`,
@@ -2104,21 +2107,33 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      float gGndBeam = dot(max(genusBeamTransmittance, vec4(0.0)), media.weight) * 0.50;',
       `      vec3 gGndIrr = 0.055 * (sunIrradiance * gMu0Gnd * gGndBeam + skyIrradiance * ${INV_2PI.toFixed(6)}) * ${INV_2PI.toFixed(6)};`,
       '      radiance += gGndIrr * gGndTrans * gBrokenW * skyLightScale;',
-      // 진단 보기(genusDebugView, 기본 0 — 분기 하나 비용).
-      '      if (genusDebugView > 0.5) {',
-      '        float gDbgK = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722)) * RECIPROCAL_PI4;',
-      '        if (genusDebugView < 1.5) radiance = gDbgPre;',
-      '        else if (genusDebugView < 2.5) radiance = gDbgSky;',
-      '        else if (genusDebugView < 3.5) radiance = gGndIrr * gGndTrans * gBrokenW * skyLightScale;',
-      '        else if (genusDebugView < 4.5) radiance = gDbgK * vec3(dot(max(genusBeamTransmittance, vec4(0.0)), media.weight), clamp(gTaS / 30.0, 0.0, 1.0), clamp(gSkyBr / max(4.0 * gSkyOld, 1e-6), 0.0, 1.0));',
-      '        else {',
-      '          uvec3 gDb = (floatBitsToUint(gDbgPre) >> 23u) & 255u;',
-      '          bool gBad = gDb.x == 255u || gDb.y == 255u || gDb.z == 255u || min(gDbgPre.x, min(gDbgPre.y, gDbgPre.z)) < 0.0 || max(gDbgPre.x, max(gDbgPre.y, gDbgPre.z)) > 1e4;',
-      '          radiance = gBad ? gDbgK * vec3(4.0, 0.0, 4.0) : vec3(0.0);',
-      '        }',
-      '      }',
+      // 진단 보기 값 붙잡기(출력 바꾸기는 산란 곱 직전 — 아래 DEBUG_FINAL).
+      '      gDbgGnd = gGndIrr * gGndTrans * gBrokenW * skyLightScale;',
+      `      gDbgFalse = vec3(dot(max(genusBeamTransmittance, vec4(0.0)), media.weight), clamp(gTaS / 30.0, 0.0, 1.0), clamp(gSkyBr / max(4.0 * gSkyOld, 1e-6), 0.0, 1.0));`,
       // 모바일(Adreno 등)은 빠른 수학 최적화로 isnan() 을 지우고 NaN·Inf 를 그대로 흘림 → 반정밀 버퍼에 번져 검은 점 · 음영 소실. 지수부 비트(255)로 직접 거름(2026-11-30).
       '      { uvec3 gNb = (floatBitsToUint(radiance) >> 23u) & 255u; if (gNb.x == 255u || gNb.y == 255u || gNb.z == 255u) radiance = vec3(0.0); }',
+    ].join('\n'));
+    // 진단 보기 출력(genusDebugView 1~5 · 7 · 8, 기본 0 끔): 빛 계산 **끝**(뒤쪽 항 — 역광 감쇠 · 확산장 · 붉은빛 보정 · 도시 불빛 — 까지 더한 뒤, 산란 곱 직전)에서 바꿈.
+    // (2026-11-30 첫 판은 중간에서 바꿔, 폰에서 뒤쪽 항이 포화시키면 진단이 안 보였음.)
+    const DEBUG_FINAL = '      radiance *= media.scattering;';
+    if (!src.includes(DEBUG_FINAL)) throw new Error('cloudGenus: debug-final anchor missing');
+    return src.replace(DEBUG_FINAL, [
+      '      if (genusDebugView > 0.5 && genusDebugView < 5.5 || genusDebugView > 6.5) {',
+      '        float gDbgK = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722)) * RECIPROCAL_PI4;',
+      '        vec3 gFin = radiance;',
+      '        if (genusDebugView < 1.5) radiance = gDbgPre;',
+      '        else if (genusDebugView < 2.5) radiance = gDbgSky;',
+      '        else if (genusDebugView < 3.5) radiance = gDbgGnd;',
+      '        else if (genusDebugView < 4.5) radiance = gDbgK * gDbgFalse;',
+      '        else if (genusDebugView < 5.5) {',
+      '          uvec3 gDb = (floatBitsToUint(gFin) >> 23u) & 255u;',
+      '          bool gBad = gDb.x == 255u || gDb.y == 255u || gDb.z == 255u || min(gFin.x, min(gFin.y, gFin.z)) < 0.0 || max(gFin.x, max(gFin.y, gFin.z)) > 1e4;',
+      '          radiance = gBad ? gDbgK * vec3(4.0, 0.0, 4.0) : vec3(0.0);',
+      '        }',
+      '        else if (genusDebugView < 7.5) radiance = gDbgJ;',
+      '        else radiance = gFin - gDbgPre - gDbgSky - gDbgGnd - gDbgJ;',
+      '      }',
+      DEBUG_FINAL,
     ].join('\n'));
   }
   src = src.replace(THRU_BLOCK, '\n' + DIFFUSE_FIELD_GLSL);
