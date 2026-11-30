@@ -217,8 +217,8 @@ const VolumetricPerfRow: React.FC = () => {
           <Text style={styles.volChipText}>장면 내보내기</Text>
         </TouchableOpacity>
         {/* 구름 빛 진단 보기(기본 끔): 눌러서 0→1→…→5→0. 폰 ↔ 맥북 같은 장면 단계별 비교(위키 cloud-lighting, 2026-11-30) */}
-        <TouchableOpacity onPress={() => set({ volumetricCloudDebug: (cloudDebug + 1) % 13 })} style={chip(cloudDebug > 0)}>
-          <Text style={styles.volChipText}>{['빛 진단 끔', '진단 직사+확산', '진단 하늘빛', '진단 지면반사', '진단 거짓색', '진단 이상값', '진단 패스 자홍', '진단 확산장', '진단 나머지', '진단 행진 원값', '진단 첫 표본', '진단 해추적 거리', '진단 해추적 반복'][cloudDebug] ?? '빛 진단'}</Text>
+        <TouchableOpacity onPress={() => set({ volumetricCloudDebug: (cloudDebug + 1) % 11 })} style={chip(cloudDebug > 0)}>
+          <Text style={styles.volChipText}>{['빛 진단 끔', '진단 직사+확산', '진단 하늘빛', '진단 지면반사', '진단 거짓색', '진단 이상값', '진단 패스 자홍', '진단 확산장', '진단 나머지', '진단 행진 원값', '진단 첫 표본'][cloudDebug] ?? '빛 진단'}</Text>
         </TouchableOpacity>
         {/* 구름 알갱이 다듬기(표본 누적 + 손 뗀 뒤 최대 2.5초 더 그림) — 끄면 그 전(정착 18 프레임에서 멈춤)과 같음 */}
         <TouchableOpacity onPress={() => set({ volumetricRefine: !refine })} style={chip(refine)}>
