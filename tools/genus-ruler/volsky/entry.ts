@@ -307,6 +307,19 @@ const show = (tex: Texture, mode: number) => {
             note.textContent += `\n  ${name}: ${loc ? JSON.stringify(v && (v as ArrayLike<number>).length ? Array.from(v as ArrayLike<number>).map(x => +(+x).toFixed(3)) : v) : '위치 없음'}`;
           }
         } else note.textContent += '\n구름 패스 프로그램 못 찾음';
+        // 시간 업스케일 resolve 패스: frame · jitterOffset 이 실제로 바뀌는지(폰에서 4×4 칸 중 한 자리만 갱신되는 것, 2026-11-30).
+        const rmat = ((window as unknown as { __vol: { debug: { clouds: { cloudsPass: { resolveMaterial: object } } } } }).__vol).debug.clouds.cloudsPass.resolveMaterial;
+        const rprog = (renderer.properties.get(rmat) as { currentProgram?: { program: WebGLProgram } }).currentProgram?.program;
+        if (rprog) {
+          gl.useProgram(rprog);
+          for (const name of ['frame', 'jitterOffset', 'varianceGamma', 'cloudAccum', 'texelSize']) {
+            const loc = gl.getUniformLocation(rprog, name);
+            const v = loc ? gl.getUniform(rprog, loc) : null;
+            note.textContent += `\n  resolve.${name}: ${loc ? JSON.stringify(v && (v as ArrayLike<number>).length ? Array.from(v as ArrayLike<number>).map(x => +(+x).toFixed(4)) : v) : '위치 없음'}`;
+          }
+          const ru = (rmat as { uniforms: Record<string, { value: unknown }> }).uniforms;
+          note.textContent += `\n  resolve.frame(JS): ${JSON.stringify(ru.frame?.value)}`;
+        } else note.textContent += '\nresolve 프로그램 못 찾음';
       } catch (e) { note.textContent += '\n균일변수 검사 예외: ' + e; }
       note.textContent += '\nconsole(' + consoleErrors.length + '):\n' + consoleErrors.slice(0, 8).join('\n---\n');
       if (r?.rgb) { const img = document.createElement('img'); img.src = r.rgb; img.style.cssText = 'width:100%;display:block'; document.body.insertBefore(img, note); canvas.style.display = 'none'; }
