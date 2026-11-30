@@ -2445,7 +2445,7 @@ export function setGrainKnobs(mat: PatchableMaterial, knobs: GrainKnobs, erodePi
  *  0 지금 판 · 1 루프 상한을 n 으로(`for (i < n)`, break 는 두께 조건만) · 2 전역 gLite 안 씀(가벼운 읽기 끔) ·
  *  3 해 쪽 걸음마다 sampleMedia(모양 · 잔무늬 잡음 전체) 대신 날씨 밀도 × 층 단면만 — 중첩 루프 안에 큰 함수를 다시 펼치지 않음(Adreno 한계 의심).
  */
-export type SunMarchVariant = 0 | 1 | 2 | 3;
+export type SunMarchVariant = 0 | 1 | 2 | 3 | 4;
 export function patchSunMarchLite(mat: PatchableMaterial, variant: SunMarchVariant = 0): void {
   let src = mat.fragmentShader;
   const rep = (a: string, b: string, all = false) => {
@@ -2461,6 +2461,8 @@ export function patchSunMarchLite(mat: PatchableMaterial, variant: SunMarchVaria
     else rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  gLite = 1.0;\n  for (int i = 0; i < 64; ++i) {\n    if (i >= n || od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
     if (variant === 3) rep('    MediaSample m = sampleMedia(w, p, uv, mipLevel, jitter);\n    od += m.extinction * stepSize;',
       '    vec4 gDl = saturate(w.density * densityScales * getLayerDensity(w.heightFraction));\n    od += (gDl.x + gDl.y + gDl.z + gDl.w) * (absorptionCoefficient + scatteringCoefficient) * stepSize;');
+    // 4: 기하급수 걸음(pow) 대신 고른 걸음 dTop / n.
+    if (variant === 4) { rep('  float s = max(1.6, pow(', '  float s = 1.0; float gUnusedS = max(1.6, pow('); rep('  float step0 = dTop * (s - 1.0) / (pow(s, float(n)) - 1.0);', '  float step0 = dTop / float(max(n, 1));'); }
     if (variant !== 2) rep('  return od;\n}\nvec4 marchClouds(', '  gLite = 0.0;\n  return od;\n}\nvec4 marchClouds(');
   }
   mat.fragmentShader = src;

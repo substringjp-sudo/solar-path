@@ -640,6 +640,8 @@ export interface VolumetricOptions extends TsunOptions {
   cloudDebugView: number;
   /** 진단(2026-11-30, 기본 null): 물리 빛의 해 쪽 직선 추적 걸음 수(genusSunTopN) 덮어쓰기. 0 = takram 짧은 행진 + 그림자 지도. 폰 Adreno 가르기용. */
   debugSunTopN: number | null;
+  /** 진단(2026-11-30, 기본 false): 물리 빛인데 해 쪽 두께만 takram 행진(marchOpticalDepth) + 그림자 지도로 — 폰 Adreno 에서 genusMarchSun 이 0 을 줄 때 우회. */
+  debugTakramSun: boolean;
   /**
    * §178 (e) 대기 원근 산란(GetSkyRadianceToPoint)을 0 에서 자름 — 구름 패스와 대기 효과(지형 빛 판) 둘 다. 깊은 박명(해 ≲ −9°)에 낮은 고도의
    * 높은 덮개가 음수 산란으로 검게 그려지던 결함(§177.6). 끄면 셰이더 글자가 고치기 전과 같음(A/B 용).
@@ -688,7 +690,7 @@ export const GROUND_GRAIN_GLSL = [
   '  return clamp(c / tsz, vec2(0.0), vec2(1.0));',
   '}',
 ].join('\n');
-export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, debugSunTopN: null, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
+export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, debugSunTopN: null, debugTakramSun: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
 
 export interface VolumetricScene {
   camera: Camera;
@@ -840,7 +842,7 @@ export async function createVolumetricScene(
      */
     debugAtmosLut?: 'half' | 'nearest';
     /** 진단(2026-11-30): 해 쪽 추적 셰이더 변형(cloudGenus `SunMarchVariant`) — 폰 Adreno 가르기용. */
-    debugSunMarch?: 0 | 1 | 2 | 3;
+    debugSunMarch?: 0 | 1 | 2 | 3 | 4;
   } = {},
 ): Promise<VolumetricScene> {
   // ⚠ expo-gl(React Native) 대응:
@@ -939,7 +941,7 @@ export async function createVolumetricScene(
   /** §25 물리 빛이 켜졌는가(종류 모형 필요). 켜지면 takram 의 짧은 해 쪽 행진은 0 걸음(셰이더의 genusMarchSun 이 대신). */
   const physLight = () => opt.cloudLight === 'physical' && opt.genus;
   const applySunMarch = () => {
-    if (physLight()) { clouds.clouds.maxIterationCountToSun = 0; return; }
+    if (physLight() && !opt.debugTakramSun) { clouds.clouds.maxIterationCountToSun = 0; return; }
     if (!opt.sunMarch) {
       if (baseMarch.n > 0) {   // 품질 단계 기본값으로 되돌림
         clouds.clouds.maxIterationCountToSun = baseMarch.n;
@@ -958,7 +960,7 @@ export async function createVolumetricScene(
       const stepScale = isInteracting && highAlt ? 2.1 : highAlt ? 1.5 : 1.6;
       clouds.clouds.minStepSize = Math.round(baseMinStepSize * stepScale);
       const targetSunSteps = opt.sunMarch ? opt.sunMarch[0] : (baseMarch.n || 6);
-      clouds.clouds.maxIterationCountToSun = physLight() ? 0 : Math.max(3, Math.round(targetSunSteps * (isInteracting ? 0.5 : 0.75)));
+      clouds.clouds.maxIterationCountToSun = physLight() && !opt.debugTakramSun ? 0 : Math.max(3, Math.round(targetSunSteps * (isInteracting ? 0.5 : 0.75)));
     } else {
       clouds.clouds.minStepSize = baseMinStepSize;
       applySunMarch();
@@ -2122,7 +2124,7 @@ export async function createVolumetricScene(
   let accumActive = false;
   function applyCloudLight(): void {
     // 그늘 하늘빛(skyPhys): 2026-11-25 단위 오류(takram 하늘 조도 = 평면 × 2π)를 고쳐 다시 켬(계획 문서 §25.5 · §25.6).
-    const light = physLight() ? { sunTopN: opt.debugSunTopN ?? (isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
+    const light = physLight() ? { sunTopN: opt.debugTakramSun ? 0 : opt.debugSunTopN ?? (isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
     for (const m of genusMats) setGenusLight(m, light);
     for (const m of genusMats) setGenusDebugView(m, opt.cloudDebugView);
     // §26 가장자리 거칠기(종류 모형이 켜진 경우만 — 끄면 takram 그대로).
