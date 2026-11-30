@@ -1,6 +1,7 @@
 # CLAUDE.md — 이 저장소에서 일하는 에이전트에게
 
 ## 먼저 읽을 것
+0. `docs/wiki/handoff.md` → `docs/wiki/roadmap.md` — 지금 어디까지 했고, 무엇을 기다리고, 무엇을 먼저 할지(3대 목표 · 합격 지표 · 검증 환경 계획).
 1. `docs/wiki/index.md` — 주제별 위키(LLM wiki). 지금 무엇이 참인지, 코드가 어디 있는지, 남은 일.
 2. `docs/wiki/decisions.md` — 사용자와 정한 방향(한국어로 답, 비교 이미지, 하드코딩보다 물리, 실험은 기본 끔 등).
 3. 깊이 들어갈 때만 원본 계획 문서(`docs/*.md`) 해당 절. 원본은 시간순 기록이라 길다(SKY_REBUILD_PLAN 1만 2천 줄).

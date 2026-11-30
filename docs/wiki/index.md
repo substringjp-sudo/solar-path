@@ -3,6 +3,7 @@
 BeforeGlow(solar-path) LLM 위키. 처음이면 [개요](overview.md) → [결정](decisions.md) → 할 일에 맞는 쪽. 규칙은 [README](README.md), 기록은 [log](log.md).
 
 ## 전체
+- [인수인계](handoff.md) — **새 세션은 여기부터**: 현재 상태 · 기다리는 것 · 확정한 사실 · 명령 · 다음 순서
 - [로드맵](roadmap.md) — **3대 목표(구름 · 빛 · 카메라) 현황 · 방향 · 검증 환경 계획**. 새 세션은 여기부터
 - [개요](overview.md) — 앱이 무엇이고 어떻게 짜였나, 원칙, 코드 지도
 - [결정 · 사용자 선호](decisions.md) — 새 작업 전에 읽을 것
