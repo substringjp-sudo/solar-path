@@ -638,6 +638,8 @@ export interface VolumetricOptions extends TsunOptions {
   cloudAccum: number;
   /** 구름 빛 진단 보기(cloudGenus `setGenusDebugView`, 0 끔 · 1~5). 폰 ↔ 맥북 단계별 비교용, 기본 끔. */
   cloudDebugView: number;
+  /** 진단(2026-11-30, 기본 null): 물리 빛의 해 쪽 직선 추적 걸음 수(genusSunTopN) 덮어쓰기. 0 = takram 짧은 행진 + 그림자 지도. 폰 Adreno 가르기용. */
+  debugSunTopN: number | null;
   /**
    * §178 (e) 대기 원근 산란(GetSkyRadianceToPoint)을 0 에서 자름 — 구름 패스와 대기 효과(지형 빛 판) 둘 다. 깊은 박명(해 ≲ −9°)에 낮은 고도의
    * 높은 덮개가 음수 산란으로 검게 그려지던 결함(§177.6). 끄면 셰이더 글자가 고치기 전과 같음(A/B 용).
@@ -686,7 +688,7 @@ export const GROUND_GRAIN_GLSL = [
   '  return clamp(c / tsz, vec2(0.0), vec2(1.0));',
   '}',
 ].join('\n');
-export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
+export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, debugSunTopN: null, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
 
 export interface VolumetricScene {
   camera: Camera;
@@ -837,6 +839,8 @@ export async function createVolumetricScene(
      *  'half' 정직한 경로(RGBA16F 표) · 'nearest' 32비트 표를 최근접으로 표본.
      */
     debugAtmosLut?: 'half' | 'nearest';
+    /** 진단(2026-11-30): 해 쪽 추적 셰이더 변형(cloudGenus `SunMarchVariant`) — 폰 Adreno 가르기용. */
+    debugSunMarch?: 0 | 1 | 2;
   } = {},
 ): Promise<VolumetricScene> {
   // ⚠ expo-gl(React Native) 대응:
@@ -1867,14 +1871,14 @@ export async function createVolumetricScene(
   patchBillowShader(clouds.cloudsPass.currentMaterial as never);
   patchBillowShader(clouds.shadowPass.currentMaterial as never);
   // 해 쪽 추적 전용 가벼운 날씨 읽기(진단) — 모든 패치 뒤.
-  patchSunMarchLite(clouds.cloudsPass.currentMaterial as never);
+  patchSunMarchLite(clouds.cloudsPass.currentMaterial as never, options.debugSunMarch ?? 0);
   {
     const sp = clouds.shadowPass as unknown as { update: (r: unknown, f: number, d: number) => void };
     const orig = sp.update.bind(sp);
     // §25 물리 빛에서 그림자 지도를 읽는 곳은 빛줄기(SHADOW_LENGTH)뿐 — 빛줄기가 꺼진 품질이면 패스를 건너뜀.
     sp.update = (r, f, d) => { if (!(physLight() && !clouds.lightShafts)) orig(r, f, d); };
   }
-  patchSunMarchLite(clouds.shadowPass.currentMaterial as never);
+  patchSunMarchLite(clouds.shadowPass.currentMaterial as never, options.debugSunMarch ?? 0);
   // 먼 거리 햇빛 가림(노을 3단계, 구름 패스만, 기본 꺼짐).
   patchFarSunShader(clouds.cloudsPass.currentMaterial as never);
   // 구름 패스 연무(takram HAZE)도 빛줄기가 없으면 구름 아래 공기를 햇빛 받는 것으로 셉니다 — 같은 그늘 비율을 곱함(흐린 날 해 둘레 밝은 원, 2026-11-12).
@@ -2118,7 +2122,7 @@ export async function createVolumetricScene(
   let accumActive = false;
   function applyCloudLight(): void {
     // 그늘 하늘빛(skyPhys): 2026-11-25 단위 오류(takram 하늘 조도 = 평면 × 2π)를 고쳐 다시 켬(계획 문서 §25.5 · §25.6).
-    const light = physLight() ? { sunTopN: isInteracting ? 6 : 8, skyPhys: true, deck: true } : null;
+    const light = physLight() ? { sunTopN: opt.debugSunTopN ?? (isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
     for (const m of genusMats) setGenusLight(m, light);
     for (const m of genusMats) setGenusDebugView(m, opt.cloudDebugView);
     // §26 가장자리 거칠기(종류 모형이 켜진 경우만 — 끄면 takram 그대로).

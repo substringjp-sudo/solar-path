@@ -2435,7 +2435,12 @@ export function setGrainKnobs(mat: PatchableMaterial, knobs: GrainKnobs, erodePi
  * genusMarchSun 이 걸음마다 부르는 sampleWeather 에서 보이는 모양용 장치(찢긴 결 비틀기 · 생애 두 장 섞기 · 둘째 무늬판 · 세포)를
  * (생애 섞기·둘째 무늬판은 모양 자체를 정하므로 그대로 — 빼면 보이는 구름과 그림자 구름이 달라져 하얀 얼룩이 생김) 전역 플래그 gLite 로 건너뜁니다 — 해까지의 대략적 두께만 필요하기 때문. 1차 행진(보이는 모양)은 그대로.
  */
-export function patchSunMarchLite(mat: PatchableMaterial): void {
+/**
+ * 진단(2026-11-30): 폰 Adreno 840 에서 genusMarchSun 이 해 쪽 두께를 거의 0 으로 돌려줌(맥북에서 걸음 0 과 같은 하얀 구름).
+ *  0 지금 판 · 1 루프 상한을 n 으로(`for (i < n)`, break 는 두께 조건만) · 2 전역 gLite 안 씀(가벼운 읽기 끔).
+ */
+export type SunMarchVariant = 0 | 1 | 2;
+export function patchSunMarchLite(mat: PatchableMaterial, variant: SunMarchVariant = 0): void {
   let src = mat.fragmentShader;
   const rep = (a: string, b: string, all = false) => {
     if (!src.includes(a)) throw new Error('sunMarchLite: anchor missing — ' + a.slice(0, 60));
@@ -2445,8 +2450,10 @@ export function patchSunMarchLite(mat: PatchableMaterial): void {
   rep('  float gWispFade0 = 1.0 - smoothstep(3500.0, 15000.0, gFoot0);', '  float gWispFade0 = (1.0 - smoothstep(3500.0, 15000.0, gFoot0)) * (1.0 - gLite);');
   if (src.includes('  if (dot(cellAmp, vec4(1.0)) > 0.0) {')) rep('  if (dot(cellAmp, vec4(1.0)) > 0.0) {', '  if (dot(cellAmp, vec4(1.0)) > 0.0 && gLite < 0.5) {');
   if (src.includes('float genusMarchSun(')) {
-    rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  gLite = 1.0;\n  for (int i = 0; i < 64; ++i) {\n    if (i >= n || od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
-    rep('  return od;\n}\nvec4 marchClouds(', '  gLite = 0.0;\n  return od;\n}\nvec4 marchClouds(');
+    if (variant === 1) rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  gLite = 1.0;\n  for (int i = 0; i < n; ++i) {\n    if (od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
+    else if (variant === 2) rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  for (int i = 0; i < 64; ++i) {\n    if (i >= n || od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
+    else rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  gLite = 1.0;\n  for (int i = 0; i < 64; ++i) {\n    if (i >= n || od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
+    if (variant !== 2) rep('  return od;\n}\nvec4 marchClouds(', '  gLite = 0.0;\n  return od;\n}\nvec4 marchClouds(');
   }
   mat.fragmentShader = src;
   mat.needsUpdate = true;

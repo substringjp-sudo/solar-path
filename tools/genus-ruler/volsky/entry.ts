@@ -120,7 +120,7 @@ const show = (tex: Texture, mode: number) => {
     // §128 분광 대기 표·유효 투과율(앱과 같이 기본 켬 — 미리 만든 표를 읽으면 꺼짐). ?spectral=0 으로 3파장, ?efft=0 으로 680·550·440nm 투과율.
     const vol = await createVolumetricScene(renderer, W, H, {
       genus: true, celestial: Q.get('celestial') === '1', precomputed,
-      spectral: Q.get('spectral') !== '0', effectiveTransmittance: Q.get('efft') !== '0', debugAtmosLut: (Q.get('atmosLut') as 'half' | 'nearest' | null) ?? undefined,
+      spectral: Q.get('spectral') !== '0', effectiveTransmittance: Q.get('efft') !== '0', debugAtmosLut: (Q.get('atmosLut') as 'half' | 'nearest' | null) ?? undefined, debugSunMarch: (Number(Q.get('sunMarch') ?? 0) as 0 | 1 | 2),
     });
     (window as unknown as Record<string, unknown>).__spectral = vol.spectral;
     (window as unknown as Record<string, unknown>).__atmosMs = performance.now() - t0;
