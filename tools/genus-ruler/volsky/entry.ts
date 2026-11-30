@@ -301,7 +301,7 @@ const show = (tex: Texture, mode: number) => {
           const fnv = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16); };
           for (const sh of gl.getAttachedShaders(prog) ?? []) { const src = gl.getShaderSource(sh) ?? ''; if (gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER) (window as unknown as { __fragSrc: string }).__fragSrc = src; note.textContent += `\n  셰이더 ${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? '조각' : '정점'} 길이 ${src.length} 해시 ${fnv(src)}`; }
           gl.useProgram(prog);
-          for (const name of ['genusDebugView', 'genusOn', 'genusSkyPhys', 'genusDeckOn', 'genusBeamTransmittance', 'genusThru', 'genusSunTopN']) {
+          for (const name of ['genusDebugView', 'genusOn', 'genusSkyPhys', 'genusDeckOn', 'genusBeamTransmittance', 'genusThru', 'genusSunTopN', 'genusSunMaxM', 'minLayerHeights', 'maxLayerHeights', 'densityScales', 'bottomRadius', 'maxHeight', 'farOn', 'genusPlanar', 'genusTileM', 'scatteringCoefficient', 'absorptionCoefficient']) {
             const loc = gl.getUniformLocation(prog, name);
             const v = loc ? gl.getUniform(prog, loc) : null;
             note.textContent += `\n  ${name}: ${loc ? JSON.stringify(v && (v as ArrayLike<number>).length ? Array.from(v as ArrayLike<number>).map(x => +(+x).toFixed(3)) : v) : '위치 없음'}`;
