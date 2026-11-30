@@ -41,3 +41,8 @@ L/M/H 품질(기기 low) · 해상도 · 뭉게 혹(billow) · 흐린 날 채우
 | ③ JS 엔진 | V8 | Hermes(CPU 에서 만드는 잡음 · 날씨 · 파동 텍스처, 반정밀 변환) | 미확인 — state-hash 로 비교 가능 |
 | ④ 앱 층 | 하네스 entry(블릿 · sRGB) | SceneComposer 누적 · 자동 해상도 · 측광 노출 · 개발 번들 여부 | 웹 앱 경로(맥북 Chrome)는 정상 → 코드 자체는 무죄, 기기 환경과의 조합만 남음 |
 | ⑤ 화면 | Chrome 캔버스 | Android TextureView 합성 · 화면 색공간 · 폰 밝기 | 스크린샷은 합성 전 값이라 대부분 제외 |
+
+### 폰 하얀 구름 결론 (2026-11-30)
+- 가르는 도구: `serve-phone.js` + 폰 Chrome `?jobUrl=/jobs.json&jobIndex=N`(잡 `jobs-device-1130/phone-chrome.json`, 그림 아래 GL 정보 · 셰이더 해시 · 균일변수 되읽기). 진단 보기는 `main` 끝에서 출력을 쓰는 것(6 · 9 · 10)만 폰에서 믿을 만함 — 행진 안에서 radiance 를 바꾸는 보기(1~5 · 7 · 8)는 폰에서 거의 안 보였고, 행진 안에 기록 줄을 더하면(옛 11 · 12) 폰에서 구름이 통째로 사라짐.
+- 원인 층: Adreno 840 드라이버(폰 Chrome 재현, expo-gl · Hermes 무관). 물리 빛 `genusMarchSun` 이 해 쪽 두께 ≈ 0. 옛 빛 · takram 기본은 정상. 셰이더 변형 `?sunMarch=1~4`(루프 상한 · gLite · 가벼운 밀도 · 고른 걸음)는 모두 효과 없음.
+- 우회: `takramSun` 'auto'(Adreno 면 해 쪽 두께만 takram `marchOpticalDepth` + 그림자 지도). 점 격자 = 시간 업스케일(끄면 사라짐)은 별개 문제.
