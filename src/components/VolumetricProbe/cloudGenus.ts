@@ -2442,9 +2442,10 @@ export function setGrainKnobs(mat: PatchableMaterial, knobs: GrainKnobs, erodePi
  */
 /**
  * 진단(2026-11-30): 폰 Adreno 840 에서 genusMarchSun 이 해 쪽 두께를 거의 0 으로 돌려줌(맥북에서 걸음 0 과 같은 하얀 구름).
- *  0 지금 판 · 1 루프 상한을 n 으로(`for (i < n)`, break 는 두께 조건만) · 2 전역 gLite 안 씀(가벼운 읽기 끔).
+ *  0 지금 판 · 1 루프 상한을 n 으로(`for (i < n)`, break 는 두께 조건만) · 2 전역 gLite 안 씀(가벼운 읽기 끔) ·
+ *  3 해 쪽 걸음마다 sampleMedia(모양 · 잔무늬 잡음 전체) 대신 날씨 밀도 × 층 단면만 — 중첩 루프 안에 큰 함수를 다시 펼치지 않음(Adreno 한계 의심).
  */
-export type SunMarchVariant = 0 | 1 | 2;
+export type SunMarchVariant = 0 | 1 | 2 | 3;
 export function patchSunMarchLite(mat: PatchableMaterial, variant: SunMarchVariant = 0): void {
   let src = mat.fragmentShader;
   const rep = (a: string, b: string, all = false) => {
@@ -2458,6 +2459,8 @@ export function patchSunMarchLite(mat: PatchableMaterial, variant: SunMarchVaria
     if (variant === 1) rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  gLite = 1.0;\n  for (int i = 0; i < n; ++i) {\n    if (od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
     else if (variant === 2) rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  for (int i = 0; i < 64; ++i) {\n    if (i >= n || od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
     else rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  gLite = 1.0;\n  for (int i = 0; i < 64; ++i) {\n    if (i >= n || od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
+    if (variant === 3) rep('    MediaSample m = sampleMedia(w, p, uv, mipLevel, jitter);\n    od += m.extinction * stepSize;',
+      '    vec4 gDl = saturate(w.density * densityScales * getLayerDensity(w.heightFraction));\n    od += (gDl.x + gDl.y + gDl.z + gDl.w) * (absorptionCoefficient + scatteringCoefficient) * stepSize;');
     if (variant !== 2) rep('  return od;\n}\nvec4 marchClouds(', '  gLite = 0.0;\n  return od;\n}\nvec4 marchClouds(');
   }
   mat.fragmentShader = src;

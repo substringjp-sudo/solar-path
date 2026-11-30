@@ -840,7 +840,7 @@ export async function createVolumetricScene(
      */
     debugAtmosLut?: 'half' | 'nearest';
     /** 진단(2026-11-30): 해 쪽 추적 셰이더 변형(cloudGenus `SunMarchVariant`) — 폰 Adreno 가르기용. */
-    debugSunMarch?: 0 | 1 | 2;
+    debugSunMarch?: 0 | 1 | 2 | 3;
   } = {},
 ): Promise<VolumetricScene> {
   // ⚠ expo-gl(React Native) 대응:
