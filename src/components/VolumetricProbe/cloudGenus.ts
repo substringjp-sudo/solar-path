@@ -1694,7 +1694,8 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   ].join('\n'));
   // 진단 보기 6(2026-11-30): 구름 패스 출력을 무조건 자홍으로 — 이 패스의 결과가 화면까지 오는지(폰 Chrome 에서 진단 1~5 가 안 보였음).
   const OUT_LINE = '  outputColor = ((any(isnan(color)) || any(isinf(color))) ? vec4(0.0) : color);';
-  if (src.includes(OUT_LINE)) {
+  const MARCH_A = '  vec4 color = vec4(0.0);\n', MARCH_B = '    // Front depth will be -1.0 when no samples are accumulated.';
+  if (src.includes(OUT_LINE) && src.includes(MARCH_A) && src.includes(MARCH_B)) {
     src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5 && genusDebugView < 6.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);\n  if (genusDebugView > 8.5) outputColor = gDbgMarch;');
     // 진단 9: 행진(marchClouds) 결과를 대기 원근 · 연무 섞기 전에 그대로 — 폰에서 빛 계산 끝을 바꿔도 화면이 안 바뀐 것(2026-11-30)을 가름.
     src = src.replace('  vec4 color = vec4(0.0);\n', '  vec4 color = vec4(0.0);\n  vec4 gDbgMarch = vec4(0.0);\n');
