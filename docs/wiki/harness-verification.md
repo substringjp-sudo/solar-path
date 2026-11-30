@@ -9,6 +9,7 @@
 | volsky 하네스 `tools/genus-ruler/volsky/` | 앱의 `volumetricScene` 을 SwiftShader 크롬으로 그림 | `bash build.sh` 후 `node run.js jobs.json outDir W H` |
 | `tools/genus-ruler/*/RULER-*.md` | 동결한 자(지표 · 문턱). 렌더 보고 문턱 바꾸지 않음 | 회차별 문서 |
 | `tools/web-repro/` | 앱 SkyScene3D 를 웹으로 띄워 QR 장면 재현(§112) | |
+| `tools/metrics/` | 이미지 → 지표(구름 비율 · 음영대비 · 점 격자 · 푸리에 규칙성 · 휘도/색). 하네스 PNG(알파 마스크) · 폰 스크린샷 · 사진에 같은 코드. 문턱 없음 | `node tools/metrics/measure.js out/*.png --job jobs.json` |
 | `tools/photo-ref/`, `tools/qr-report/`, `tools/weather-truth/` | 사진 대조 · QR 해독 · 예보 참값 | |
 
 ## volsky 잡(job) 필드
