@@ -1585,7 +1585,7 @@ export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; 
  *  7 확산장 gJ 항만 · 8 나머지(최종 − 직사·하늘빛·지면·확산장 = 역광 감쇠 · 덱 아래 · 붉은빛 보정 · 도시 불빛).
  * 1~3 은 실제 단위라 같은 노출 · 톤매핑을 거침. 4 · 5 는 해 조도 × 1/4π 크기로 칠함.
  */
-export const CLOUD_DEBUG_VIEW_COUNT = 9;
+export const CLOUD_DEBUG_VIEW_COUNT = 10;
 export function setGenusDebugView(mat: PatchableMaterial, view: number): void {
   if (mat.uniforms.genusDebugView) mat.uniforms.genusDebugView.value = view;
 }
@@ -1694,7 +1694,12 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   ].join('\n'));
   // 진단 보기 6(2026-11-30): 구름 패스 출력을 무조건 자홍으로 — 이 패스의 결과가 화면까지 오는지(폰 Chrome 에서 진단 1~5 가 안 보였음).
   const OUT_LINE = '  outputColor = ((any(isnan(color)) || any(isinf(color))) ? vec4(0.0) : color);';
-  if (src.includes(OUT_LINE)) src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5 && genusDebugView < 6.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);');
+  if (src.includes(OUT_LINE)) {
+    src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5 && genusDebugView < 6.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);\n  if (genusDebugView > 8.5) outputColor = gDbgMarch;');
+    // 진단 9: 행진(marchClouds) 결과를 대기 원근 · 연무 섞기 전에 그대로 — 폰에서 빛 계산 끝을 바꿔도 화면이 안 바뀐 것(2026-11-30)을 가름.
+    src = src.replace('  vec4 color = vec4(0.0);\n', '  vec4 color = vec4(0.0);\n  vec4 gDbgMarch = vec4(0.0);\n');
+    src = src.replace('    // Front depth will be -1.0 when no samples are accumulated.', '    gDbgMarch = color;\n    // Front depth will be -1.0 when no samples are accumulated.');
+  }
   mat.fragmentShader = src;
   for (const u of VEC_UNIFORMS) mat.uniforms[u] = { value: new Vector4() };
   mat.uniforms.genusOrigin = { value: new Vector3() };
@@ -2131,7 +2136,8 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '          radiance = gBad ? gDbgK * vec3(4.0, 0.0, 4.0) : vec3(0.0);',
       '        }',
       '        else if (genusDebugView < 7.5) radiance = gDbgJ;',
-      '        else radiance = gFin - gDbgPre - gDbgSky - gDbgGnd - gDbgJ;',
+      '        else if (genusDebugView < 8.5) radiance = gFin - gDbgPre - gDbgSky - gDbgGnd - gDbgJ;',
+      '        else radiance = gDbgK * gDbgFalse;   // 9: 거짓색 + main 에서 행진 결과를 바로 냄',
       '      }',
       DEBUG_FINAL,
     ].join('\n'));
