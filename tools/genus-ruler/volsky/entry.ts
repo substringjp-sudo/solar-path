@@ -285,6 +285,24 @@ const show = (tex: Texture, mode: number) => {
       const bad = progs.filter(p => p.diagnostics && !p.diagnostics.runnable);
       note.textContent += `\nprograms ${progs.length} · 실패 ${bad.length}`;
       for (const p of bad) note.textContent += `\n[실패] ${p.name ?? '?'}\n  link: ${p.diagnostics!.programLog}\n  frag: ${p.diagnostics!.fragmentShader.log.slice(0, 800)}`;
+      // 구름 패스 균일변수가 실제로 셰이더에 들어갔는지(폰 조각 균일변수 한도 256): 위치 · 읽어 온 값 · 활성 균일변수 vec4 합.
+      try {
+        const mat = ((window as unknown as { __vol: unknown }).__vol as unknown as { debug: { clouds: { cloudsPass: { currentMaterial: object } } } }).debug.clouds.cloudsPass.currentMaterial;
+        const prog = (renderer.properties.get(mat) as { currentProgram?: { program: WebGLProgram } }).currentProgram?.program;
+        if (prog) {
+          const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS) as number;
+          const SZ: Record<number, number> = { [gl.FLOAT]: 1, [gl.FLOAT_VEC2]: 1, [gl.FLOAT_VEC3]: 1, [gl.FLOAT_VEC4]: 1, [gl.INT]: 1, [gl.BOOL]: 1, [gl.FLOAT_MAT3]: 3, [gl.FLOAT_MAT4]: 4 };
+          let vec4 = 0, samplers = 0;
+          for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(prog, i)!; if (/SAMPLER/.test(String(u.type)) || u.type >= 0x8B5D && u.type <= 0x8DD8 && !(u.type in SZ)) samplers += u.size; else vec4 += (SZ[u.type] ?? 1) * u.size; }
+          note.textContent += `\n구름 패스 균일변수 ${n}개 · 약 vec4 ${vec4} · 샘플러 ${samplers}`;
+          gl.useProgram(prog);
+          for (const name of ['genusDebugView', 'genusOn', 'genusSkyPhys', 'genusDeckOn', 'genusBeamTransmittance', 'genusThru', 'genusSunTopN']) {
+            const loc = gl.getUniformLocation(prog, name);
+            const v = loc ? gl.getUniform(prog, loc) : null;
+            note.textContent += `\n  ${name}: ${loc ? JSON.stringify(v && (v as ArrayLike<number>).length ? Array.from(v as ArrayLike<number>).map(x => +(+x).toFixed(3)) : v) : '위치 없음'}`;
+          }
+        } else note.textContent += '\n구름 패스 프로그램 못 찾음';
+      } catch (e) { note.textContent += '\n균일변수 검사 예외: ' + e; }
       note.textContent += '\nconsole(' + consoleErrors.length + '):\n' + consoleErrors.slice(0, 8).join('\n---\n');
       if (r?.rgb) { const img = document.createElement('img'); img.src = r.rgb; img.style.cssText = 'width:100%;display:block'; document.body.insertBefore(img, note); canvas.style.display = 'none'; }
     } catch (e) { note.textContent += '\n예외: ' + ((e as Error)?.stack ?? e); }
