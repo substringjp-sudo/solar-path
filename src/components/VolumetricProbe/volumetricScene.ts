@@ -831,6 +831,12 @@ export async function createVolumetricScene(
      * 휘도 표에서 그 투과율을 빼는 대기 원근이 먼 구름 아래 지평선을 청록색으로 남깁니다.
      */
     effectiveTransmittance?: boolean;
+    /**
+     * 진단 전용(2026-11-30, 기본 없음): 폰 GL 차이를 맥북에서 흉내. expo-gl 은 드라이버와 무관하게 OES_texture_float_linear 를 '있음'으로
+     * 끼워 넣어(EXGLNativeContext.cpp) takram 이 대기 표를 RGBA32F + 선형으로 만듦. 드라이버가 실제로 32비트 선형을 못 하면 최근접 표본 또는 불완전 텍스처(0).
+     *  'half' 정직한 경로(RGBA16F 표) · 'nearest' 32비트 표를 최근접으로 표본.
+     */
+    debugAtmosLut?: 'half' | 'nearest';
   } = {},
 ): Promise<VolumetricScene> {
   // ⚠ expo-gl(React Native) 대응:
@@ -2268,7 +2274,7 @@ export async function createVolumetricScene(
         atmosphereParams.skyRadianceToRelativeLuminance.copy(renderAtmosphere(false).skyRadianceToRelativeLuminance);
       }
     } else {
-      generator = new PrecomputedTexturesGenerator(renderer);
+      generator = options.debugAtmosLut === 'half' ? new PrecomputedTexturesGenerator(renderer, { type: HalfFloatType }) : new PrecomputedTexturesGenerator(renderer);
       if (spectral && !patchSpectralGenerator(generator, { effectiveTransmittance: effTrans })) {
         spectral = false;
         atmosphereParams.skyRadianceToRelativeLuminance.copy(renderAtmosphere(false).skyRadianceToRelativeLuminance);
@@ -2280,6 +2286,21 @@ export async function createVolumetricScene(
     }
   }
   const atmosTextures = options.precomputed ?? generator!.textures;
+  if (options.debugAtmosLut === 'nearest') {
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    for (const t of Object.values(atmosTextures) as unknown as Texture[]) {
+      if (!t || !(t as { isTexture?: boolean }).isTexture) continue;
+      const wt = (renderer.properties.get(t) as { __webglTexture?: WebGLTexture }).__webglTexture;
+      if (!wt) continue;
+      const tgt = (t as { isData3DTexture?: boolean; isTexture3D?: boolean }).isData3DTexture || (t.image as { depth?: number })?.depth ? gl.TEXTURE_3D : gl.TEXTURE_2D;
+      gl.bindTexture(tgt, wt);
+      gl.texParameteri(tgt, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(tgt, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.bindTexture(tgt, null);
+      t.minFilter = NearestFilter; t.magFilter = NearestFilter;
+    }
+    renderer.state.reset();
+  }
   Object.assign(aerial, atmosTextures);
   Object.assign(clouds, atmosTextures);
 

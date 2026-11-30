@@ -114,7 +114,7 @@ const show = (tex: Texture, mode: number) => {
     // §128 분광 대기 표·유효 투과율(앱과 같이 기본 켬 — 미리 만든 표를 읽으면 꺼짐). ?spectral=0 으로 3파장, ?efft=0 으로 680·550·440nm 투과율.
     const vol = await createVolumetricScene(renderer, W, H, {
       genus: true, celestial: Q.get('celestial') === '1', precomputed,
-      spectral: Q.get('spectral') !== '0', effectiveTransmittance: Q.get('efft') !== '0',
+      spectral: Q.get('spectral') !== '0', effectiveTransmittance: Q.get('efft') !== '0', debugAtmosLut: (Q.get('atmosLut') as 'half' | 'nearest' | null) ?? undefined,
     });
     (window as unknown as Record<string, unknown>).__spectral = vol.spectral;
     (window as unknown as Record<string, unknown>).__atmosMs = performance.now() - t0;
@@ -250,4 +250,32 @@ const show = (tex: Texture, mode: number) => {
   } catch (e) { errors.push('예외: ' + ((e as Error)?.stack ?? e)); }
   (window as unknown as Record<string, unknown>).__errors = errors;
   document.title = 'READY::' + (errors.length ? 'ERR' : 'OK');
+  // 폰 Chrome 진단(2026-11-30): ?jobUrl=jobs.json 이면 첫 잡을 그려 화면에 보이고 GL 정보를 아래에 적음.
+  //   같은 Adreno GPU 에서 expo-gl · Hermes 만 뺀 경로 — 폰 앱과 맥북 하네스 사이의 차이를 반으로 가름(serve-phone.js).
+  const jobUrl = Q.get('jobUrl');
+  if (jobUrl) {
+    const note = document.createElement('pre');
+    note.style.cssText = 'white-space:pre-wrap;font:11px monospace;color:#ddd;background:#000;margin:0;padding:4px';
+    document.body.appendChild(note);
+    try {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const ext = gl.getSupportedExtensions() ?? [];
+      const hp = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
+      note.textContent = [
+        'renderer: ' + (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)),
+        'version: ' + gl.getParameter(gl.VERSION) + ' / ' + gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+        'highp: ' + (hp ? `${hp.rangeMax}/${hp.precision}` : '?') + ' · frag uniforms ' + gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS),
+        'float_linear ' + ext.includes('OES_texture_float_linear') + ' · float_blend ' + ext.includes('EXT_float_blend') + ' · color_buffer_float ' + ext.includes('EXT_color_buffer_float'),
+        'errors: ' + (errors.join(' | ') || '없음'),
+        '그리는 중…',
+      ].join('\n');
+      const jobs = await (await fetch(jobUrl)).json();
+      const job = (Array.isArray(jobs) ? jobs : [jobs])[Number(Q.get('jobIndex') ?? 0)];
+      const t1 = performance.now();
+      const r = await (window as unknown as { __job: (j: Job) => Promise<{ rgb?: string }> }).__job(job);
+      note.textContent = note.textContent.replace('그리는 중…', `${job.name} ${((performance.now() - t1) / 1000).toFixed(1)}s · errors ${errors.length}`);
+      if (r?.rgb) { const img = document.createElement('img'); img.src = r.rgb; img.style.cssText = 'width:100%;display:block'; document.body.insertBefore(img, note); canvas.style.display = 'none'; }
+    } catch (e) { note.textContent += '\n예외: ' + ((e as Error)?.stack ?? e); }
+  }
 })();
