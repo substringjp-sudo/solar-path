@@ -1585,7 +1585,7 @@ export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; 
  *  7 확산장 gJ 항만 · 8 나머지(최종 − 직사·하늘빛·지면·확산장 = 역광 감쇠 · 덱 아래 · 붉은빛 보정 · 도시 불빛).
  * 1~3 은 실제 단위라 같은 노출 · 톤매핑을 거침. 4 · 5 는 해 조도 × 1/4π 크기로 칠함.
  */
-export const CLOUD_DEBUG_VIEW_COUNT = 11;
+export const CLOUD_DEBUG_VIEW_COUNT = 13;
 export function setGenusDebugView(mat: PatchableMaterial, view: number): void {
   if (mat.uniforms.genusDebugView) mat.uniforms.genusDebugView.value = view;
 }
@@ -1649,6 +1649,9 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   }
   // §25 해 쪽 직선 추적을 구름층 꼭대기까지(기하로 정한 거리, N 걸음, 기하급수 1.6배) — 고도 문턱 없는 자기 그늘. genusSunTopN 0 이면 takram 그대로.
   if (src.includes('vec4 marchClouds(')) src = src.replace('vec4 marchClouds(', [
+    // 진단 11 · 12(2026-11-30): 픽셀의 첫 genusMarchSun 호출 안 값(폰 Adreno 에서 해 쪽 두께가 0 — 어느 단계인지).
+    'vec4 gDbgSun1 = vec4(0.0), gDbgSun2 = vec4(0.0);',
+    'float gDbgSunSet = 0.0;',
     'float genusMarchSun(const vec3 ro, const vec3 rd, const int n, const float mipLevel, const float jitter, out float dist) {',
     '  float h0 = length(ro) - bottomRadius;',
     '  float mu = max(dot(normalize(ro), rd), 0.03);',
@@ -1666,6 +1669,7 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     '  float stepSize = step0;',
     '  float d = step0 * jitter;',
     '  float od = 0.0;',
+    '  float gDbgMaxE = 0.0, gDbgIt = 0.0, gDbgD0 = -1.0;',
     '  for (int i = 0; i < 64; ++i) {',
     '    if (i >= n) break;',
     '    dist = d;',
@@ -1674,10 +1678,12 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     '    float h = length(p) - bottomRadius;',
     '    WeatherSample w = sampleWeather(uv, h, mipLevel);',
     '    MediaSample m = sampleMedia(w, p, uv, mipLevel, jitter);',
+    '    gDbgMaxE = max(gDbgMaxE, m.extinction); gDbgIt += 1.0; if (gDbgD0 < 0.0) gDbgD0 = dot(w.density, vec4(1.0));',
     '    od += m.extinction * stepSize;',
     '    d += stepSize;',
     '    stepSize *= s;',
     '  }',
+    '  if (gDbgSunSet < 0.5) { gDbgSun1 = vec4(dTop / 30000.0, step0 / 300.0, gDbgMaxE * 2.0, 0.0); gDbgSun2 = vec4(gDbgIt / 60.0, max(gDbgD0, 0.0), float(n) / 60.0, 0.0); gDbgSunSet = 1.0; }',
     '  return od;',
     '}',
     'vec4 marchClouds(',
@@ -1697,7 +1703,9 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   const MARCH_A = '  vec4 color = vec4(0.0);\n', MARCH_B = '    // Front depth will be -1.0 when no samples are accumulated.';
   if (src.includes(OUT_LINE) && src.includes(MARCH_A) && src.includes(MARCH_B)) {
     src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5 && genusDebugView < 6.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);\n  if (genusDebugView > 8.5 && genusDebugView < 9.5) outputColor = gDbgMarch;'
-      + '\n  if (genusDebugView > 9.5) outputColor = vec4(gDbgFirst.x / 200.0, gDbgHits / 640.0, gDbgFirst.z * 0.05, 1.0);');
+      + '\n  if (genusDebugView > 9.5 && genusDebugView < 10.5) outputColor = vec4(gDbgFirst.x / 200.0, gDbgHits / 640.0, gDbgFirst.z * 0.05, 1.0);'
+      + '\n  if (genusDebugView > 10.5 && genusDebugView < 11.5) outputColor = vec4(gDbgSun1.xyz, 1.0);'
+      + '\n  if (genusDebugView > 11.5) outputColor = vec4(gDbgSun2.xyz, 1.0);');
     // 진단 10: 첫 구름 표본의 해 쪽 두께 · 구름 표본 수 · 첫 표본 빛(해 조도 비) — 행진 안 값을 전역에 담아 main 끝에서 직접 냄(폰에서 radiance 를 바꿔도 안 보였음).
     { const at = src.includes('float genusMarchSun(') ? 'float genusMarchSun(' : 'vec4 marchClouds('; src = src.replace(at, 'vec4 gDbgFirst = vec4(0.0);\nfloat gDbgHits = 0.0;\n' + at); }
     // 진단 9: 행진(marchClouds) 결과를 대기 원근 · 연무 섞기 전에 그대로 — 폰에서 빛 계산 끝을 바꿔도 화면이 안 바뀐 것(2026-11-30)을 가름.
