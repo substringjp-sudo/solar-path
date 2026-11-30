@@ -151,6 +151,7 @@ const VolumetricPerfRow: React.FC = () => {
   const lowShadow = useCelestialStore(s => s.skySettings.volumetricLowSunShadow ?? true);
   const farSun = useCelestialStore(s => s.skySettings.volumetricFarSun ?? true);
   const refine = useCelestialStore(s => s.skySettings.volumetricRefine ?? true);
+  const cloudDebug = useCelestialStore(s => s.skySettings.volumetricCloudDebug ?? 0);
   const groundGrain = useCelestialStore(s => s.skySettings.volumetricGroundGrain ?? 1);
   const cloudLife = useCelestialStore(s => s.skySettings.volumetricCloudLife ?? 1);
   const cloudSpeed = useCelestialStore(s => s.skySettings.volumetricCloudSpeed ?? 1);
@@ -214,6 +215,10 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 장면 내보내기 — 지금 장면(입력 · 옵션 · 시선)을 볼륨 하네스 작업 JSON 으로 공유 시트에 냄. 맥북 run-desktop.js 로 폰 화면 재현(2026-11-29). */}
         <TouchableOpacity onPress={() => { const j = exportSceneJob(); Share.share({ message: j ?? '장면 없음(볼륨 하늘이 아직 안 만들어짐)' }).catch(() => {}); }} style={styles.volChip}>
           <Text style={styles.volChipText}>장면 내보내기</Text>
+        </TouchableOpacity>
+        {/* 구름 빛 진단 보기(기본 끔): 눌러서 0→1→…→5→0. 폰 ↔ 맥북 같은 장면 단계별 비교(위키 cloud-lighting, 2026-11-30) */}
+        <TouchableOpacity onPress={() => set({ volumetricCloudDebug: (cloudDebug + 1) % 6 })} style={chip(cloudDebug > 0)}>
+          <Text style={styles.volChipText}>{['빛 진단 끔', '진단 직사+확산', '진단 하늘빛', '진단 지면반사', '진단 거짓색', '진단 이상값'][cloudDebug] ?? '빛 진단'}</Text>
         </TouchableOpacity>
         {/* 구름 알갱이 다듬기(표본 누적 + 손 뗀 뒤 최대 2.5초 더 그림) — 끄면 그 전(정착 18 프레임에서 멈춤)과 같음 */}
         <TouchableOpacity onPress={() => set({ volumetricRefine: !refine })} style={chip(refine)}>

@@ -1541,7 +1541,7 @@ const VEC_UNIFORMS = ['genusOn', 'genusMode', 'genusBase', 'genusTop', 'genusEdg
  *  - genusDeckOn · genusDeckW: 운량이 높은(옆으로 넓은) 층은 1차원 판 확산(두-흐름), 좁은 조각구름은 직선 추적 음영 — 운량 0.6→0.95 에서 섞음.
  *  - genusSkyPhys: 조각구름 그늘의 하늘빛 = 위쪽 기둥 두께의 두-흐름 확산 투과(경험식 "높이 × 가림 바닥 0.35" 대신).
  */
-export const GENUS_LIGHT_DECL = 'uniform float genusSunMaxM;\nuniform float genusSunTopN;\nuniform float genusSkyPhys;\nuniform float genusDeckOn;\nuniform vec4 genusDeckW;\n#define GENUS_DIFFW max(genusThru, genusDeckW * genusDeckOn)';
+export const GENUS_LIGHT_DECL = 'uniform float genusSunMaxM;\nuniform float genusSunTopN;\nuniform float genusSkyPhys;\nuniform float genusDeckOn;\nuniform vec4 genusDeckW;\nuniform float genusDebugView;\n#define GENUS_DIFFW max(genusThru, genusDeckW * genusDeckOn)';
 /** 해 쪽 추적을 멈추는 두께(직사광 e^−24). */
 export const SUN_MARCH_EARLY_TAU = 24;
 /** 판 확산 비중: 전천 덮임이 닫히기 전(운량 0.82 이하)은 0, 0.95 이상 1(smoothstep) — 조각·구멍 뚫린 구름대의 3D 자기 그늘 보존. */
@@ -1569,12 +1569,24 @@ function initGenusLightUniforms(mat: PatchableMaterial): void {
   mat.uniforms.genusSkyPhys = { value: 0 };
   mat.uniforms.genusDeckOn = { value: 0 };
   mat.uniforms.genusDeckW = { value: new Vector4() };
+  mat.uniforms.genusDebugView = { value: 0 };
 }
 export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; skyPhys: boolean; deck: boolean } | null): void {
   if (!mat.uniforms.genusSunTopN) return;
   mat.uniforms.genusSunTopN.value = light ? light.sunTopN : 0;
   mat.uniforms.genusSkyPhys.value = light?.skyPhys ? 1 : 0;
   mat.uniforms.genusDeckOn.value = light?.deck ? 1 : 0;
+}
+/**
+ * 구름 빛 진단 보기(2026-11-30, 기본 0 끔) — 폰 · 맥북을 같은 장면에서 단계별로 비교하려고 구름 빛(L4) 중간값만 화면에 냄.
+ *  1 직사광 + 확산장(하늘빛 더하기 전) · 2 하늘빛 항만 · 3 지면 반사만 ·
+ *  4 거짓색 R = 해 쪽 빔 투과, G = 위쪽 τ/30, B = 하늘빛 바닥 비(gSkyBr / 4·gSkyOld) ·
+ *  5 이상값 표시: 하늘빛 전 radiance 가 NaN · Inf · 음수 · 1e4 초과면 자홍, 아니면 0.
+ * 1~3 은 실제 단위라 같은 노출 · 톤매핑을 거침. 4 · 5 는 해 조도 × 1/4π 크기로 칠함.
+ */
+export const CLOUD_DEBUG_VIEW_COUNT = 6;
+export function setGenusDebugView(mat: PatchableMaterial, view: number): void {
+  if (mat.uniforms.genusDebugView) mat.uniforms.genusDebugView.value = view;
 }
 
 /**
@@ -2067,6 +2079,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       //   위 §138 확산장(gJ)과 같은 단위. 2026-11-25 까지 이 1/2π 를 빠뜨려 하늘빛이 2π 배 → 역광 구름이 하늘처럼 밝았음(§25.6).
       // 흐름 모형(genusFlow 1)에서는 weather.depth 가 날씨 세기가 아니라 '위쪽 광학두께 ÷ genusTauRef'(cloudFlowShader S6) — 그 값을 그대로 씀.
       //   (위 기둥 적분은 depth 를 날씨 세기로 보고 되찾아 흐름 층에서 위쪽 두께를 크게 과소평가 → 역광 구름이 하늘처럼 밝았음, 2026-11-25 기기 서울 08:23)
+      '      vec3 gDbgPre = radiance;',
       '      vec4 gTauUpS = max(gTauAo * 0.75, mix(gTauAo, weather.depth * genusTauRef, genusFlow));',
       '      float gTaS = dot(gTauUpS, media.weight), gTtS = max(gTaS, dot(gTauTo, media.weight));',
       `      float gSkyPhys = (genusDiffuseField(gTaS, gTtS, ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTaS)) * ${(INV_2PI * INV_2PI).toFixed(6)};`,
@@ -2079,7 +2092,8 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      float gBrokenW = genusSkyPhys * dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
       // 조각구름 하늘빛 바닥: 기둥 두께만 쓰는 gSkyPhys 는 이웃 구름·주변 하늘의 다중 산란을 못 담아 몸통이 검게 떨어짐 → 경험항의 일부를 바닥으로.
       '      float gSkyBr = max(gSkyPhys, 2.0 * gSkyOld);',
-      '      radiance += gSkyIrr * mix(gSkyOld, gSkyBr, gBrokenW) * skyLightScale;   // §L4',
+      '      vec3 gDbgSky = gSkyIrr * mix(gSkyOld, gSkyBr, gBrokenW) * skyLightScale;',
+      '      radiance += gDbgSky;   // §L4',
       // 지표면 반사 상향광(Lambertian ground albedo ≈ 0.055): 태양 반대편(opticalDepth 큰 영역)과 두꺼운 코어에서는 지면 반사광도 함께 감쇠해 밑면 음영 대비를 유지
       '      float gTbS = gTaS * (gHfMean / max(1.0 - gHfMean, 0.12));',
       `      float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, gTtS), ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTbS)) * 0.5 * exp(-0.22 * gTaS) * gAntiSolarAmb;`,
@@ -2087,6 +2101,19 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      float gGndBeam = dot(max(genusBeamTransmittance, vec4(0.0)), media.weight) * 0.50;',
       `      vec3 gGndIrr = 0.055 * (sunIrradiance * gMu0Gnd * gGndBeam + skyIrradiance * ${INV_2PI.toFixed(6)}) * ${INV_2PI.toFixed(6)};`,
       '      radiance += gGndIrr * gGndTrans * gBrokenW * skyLightScale;',
+      // 진단 보기(genusDebugView, 기본 0 — 분기 하나 비용).
+      '      if (genusDebugView > 0.5) {',
+      '        float gDbgK = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722)) * RECIPROCAL_PI4;',
+      '        if (genusDebugView < 1.5) radiance = gDbgPre;',
+      '        else if (genusDebugView < 2.5) radiance = gDbgSky;',
+      '        else if (genusDebugView < 3.5) radiance = gGndIrr * gGndTrans * gBrokenW * skyLightScale;',
+      '        else if (genusDebugView < 4.5) radiance = gDbgK * vec3(dot(max(genusBeamTransmittance, vec4(0.0)), media.weight), clamp(gTaS / 30.0, 0.0, 1.0), clamp(gSkyBr / max(4.0 * gSkyOld, 1e-6), 0.0, 1.0));',
+      '        else {',
+      '          uvec3 gDb = (floatBitsToUint(gDbgPre) >> 23u) & 255u;',
+      '          bool gBad = gDb.x == 255u || gDb.y == 255u || gDb.z == 255u || min(gDbgPre.x, min(gDbgPre.y, gDbgPre.z)) < 0.0 || max(gDbgPre.x, max(gDbgPre.y, gDbgPre.z)) > 1e4;',
+      '          radiance = gBad ? gDbgK * vec3(4.0, 0.0, 4.0) : vec3(0.0);',
+      '        }',
+      '      }',
       // 모바일(Adreno 등)은 빠른 수학 최적화로 isnan() 을 지우고 NaN·Inf 를 그대로 흘림 → 반정밀 버퍼에 번져 검은 점 · 음영 소실. 지수부 비트(255)로 직접 거름(2026-11-30).
       '      { uvec3 gNb = (floatBitsToUint(radiance) >> 23u) & 255u; if (gNb.x == 255u || gNb.y == 255u || gNb.z == 255u) radiance = vec3(0.0); }',
     ].join('\n'));
