@@ -74,6 +74,12 @@ const terrainTex = (km: number, frac: number) => {
 
 const errors: string[] = [];
 window.addEventListener('error', e => errors.push(String(e.message)));
+// 폰 Chrome 진단: three.js 셰이더 컴파일 · 연결 오류는 console.error 로만 나오므로 따로 모음(?jobUrl= 화면에 표시).
+const consoleErrors: string[] = [];
+for (const k of ['error', 'warn'] as const) {
+  const orig = console[k].bind(console);
+  console[k] = (...a: unknown[]) => { consoleErrors.push(k + ': ' + a.map(x => String(x)).join(' ').slice(0, 1500)); orig(...a); };
+}
 const Q = new URLSearchParams(location.search);
 const W = Number(Q.get('w') ?? 390), H = Number(Q.get('h') ?? 584);
 const canvas = document.createElement('canvas');
@@ -275,6 +281,11 @@ const show = (tex: Texture, mode: number) => {
       const t1 = performance.now();
       const r = await (window as unknown as { __job: (j: Job) => Promise<{ rgb?: string }> }).__job(job);
       note.textContent = note.textContent.replace('그리는 중…', `${job.name} ${((performance.now() - t1) / 1000).toFixed(1)}s · errors ${errors.length}`);
+      const progs = ((renderer.info as unknown as { programs?: { name?: string; diagnostics?: { runnable: boolean; programLog: string; vertexShader: { log: string }; fragmentShader: { log: string } } }[] }).programs ?? []);
+      const bad = progs.filter(p => p.diagnostics && !p.diagnostics.runnable);
+      note.textContent += `\nprograms ${progs.length} · 실패 ${bad.length}`;
+      for (const p of bad) note.textContent += `\n[실패] ${p.name ?? '?'}\n  link: ${p.diagnostics!.programLog}\n  frag: ${p.diagnostics!.fragmentShader.log.slice(0, 800)}`;
+      note.textContent += '\nconsole(' + consoleErrors.length + '):\n' + consoleErrors.slice(0, 8).join('\n---\n');
       if (r?.rgb) { const img = document.createElement('img'); img.src = r.rgb; img.style.cssText = 'width:100%;display:block'; document.body.insertBefore(img, note); canvas.style.display = 'none'; }
     } catch (e) { note.textContent += '\n예외: ' + ((e as Error)?.stack ?? e); }
   }
