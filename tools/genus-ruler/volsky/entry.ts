@@ -299,7 +299,7 @@ const show = (tex: Texture, mode: number) => {
           for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(prog, i)!; if (!(u.type in SZ) && u.type !== gl.FLOAT_MAT2 && u.type !== gl.INT_VEC2 && u.type !== gl.INT_VEC3 && u.type !== gl.INT_VEC4 && u.type !== gl.UNSIGNED_INT) sm.push(u.name); }
           note.textContent += `\n  샘플러: ${sm.sort().join(',')}`;
           const fnv = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16); };
-          for (const sh of gl.getAttachedShaders(prog) ?? []) { const src = gl.getShaderSource(sh) ?? ''; note.textContent += `\n  셰이더 ${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? '조각' : '정점'} 길이 ${src.length} 해시 ${fnv(src)}`; }
+          for (const sh of gl.getAttachedShaders(prog) ?? []) { const src = gl.getShaderSource(sh) ?? ''; if (gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER) (window as unknown as { __fragSrc: string }).__fragSrc = src; note.textContent += `\n  셰이더 ${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? '조각' : '정점'} 길이 ${src.length} 해시 ${fnv(src)}`; }
           gl.useProgram(prog);
           for (const name of ['genusDebugView', 'genusOn', 'genusSkyPhys', 'genusDeckOn', 'genusBeamTransmittance', 'genusThru', 'genusSunTopN']) {
             const loc = gl.getUniformLocation(prog, name);

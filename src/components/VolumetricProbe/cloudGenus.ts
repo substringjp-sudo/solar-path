@@ -1581,10 +1581,10 @@ export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; 
  * 구름 빛 진단 보기(2026-11-30, 기본 0 끔) — 폰 · 맥북을 같은 장면에서 단계별로 비교하려고 구름 빛(L4) 중간값만 화면에 냄.
  *  1 직사광 + 확산장(하늘빛 더하기 전) · 2 하늘빛 항만 · 3 지면 반사만 ·
  *  4 거짓색 R = 해 쪽 빔 투과, G = 위쪽 τ/30, B = 하늘빛 바닥 비(gSkyBr / 4·gSkyOld) ·
- *  5 이상값 표시: 하늘빛 전 radiance 가 NaN · Inf · 음수 · 1e4 초과면 자홍, 아니면 0.
+ *  5 이상값 표시: 하늘빛 전 radiance 가 NaN · Inf · 음수 · 1e4 초과면 자홍, 아니면 0. · 6 구름 패스 출력 전체를 자홍(패스 결과가 화면까지 오는지).
  * 1~3 은 실제 단위라 같은 노출 · 톤매핑을 거침. 4 · 5 는 해 조도 × 1/4π 크기로 칠함.
  */
-export const CLOUD_DEBUG_VIEW_COUNT = 6;
+export const CLOUD_DEBUG_VIEW_COUNT = 7;
 export function setGenusDebugView(mat: PatchableMaterial, view: number): void {
   if (mat.uniforms.genusDebugView) mat.uniforms.genusDebugView.value = view;
 }
@@ -1691,6 +1691,9 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     '  return genusPlanar > 0.5 ? vec2(dot(d, genusEast), dot(d, genusNorth)) / genusTileM : getCubeSphereUv(position);',
     '}',
   ].join('\n'));
+  // 진단 보기 6(2026-11-30): 구름 패스 출력을 무조건 자홍으로 — 이 패스의 결과가 화면까지 오는지(폰 Chrome 에서 진단 1~5 가 안 보였음).
+  const OUT_LINE = '  outputColor = ((any(isnan(color)) || any(isinf(color))) ? vec4(0.0) : color);';
+  if (src.includes(OUT_LINE)) src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);');
   mat.fragmentShader = src;
   for (const u of VEC_UNIFORMS) mat.uniforms[u] = { value: new Vector4() };
   mat.uniforms.genusOrigin = { value: new Vector3() };
