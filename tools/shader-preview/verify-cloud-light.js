@@ -105,7 +105,7 @@ function build() {
   ok(/cloudLight: 'physical'/.test(scene), "기본 cloudLight 'physical'");
   ok(/if \(physLight\(\)\) \{ clouds\.clouds\.maxIterationCountToSun = 0; return; \}/.test(scene), '켜지면 takram 해 쪽 행진 0 걸음');
   ok(/if \(!\(physLight\(\) && !clouds\.lightShafts\)\) orig\(r, f, d\)/.test(scene), '빛줄기가 꺼지면 그림자 지도 패스 건너뜀');
-  ok(/sunTopN: isInteracting \? 6 : 8/.test(scene), '끌기 중 6 걸음, 평소 8 걸음');
+  ok(/sunTopN: opt\.debugSunTopN \?\? \(isInteracting \? 6 : 8\)/.test(scene), '끌기 중 6 걸음, 평소 8 걸음');
   ok(/clamp\(\(maxHeight - h0\) \/ mu, 50\.0, genusSunMaxM\)/.test(genus) && /setSunMaxM\(FAR_NEAR_KM \* 1000\)/.test(scene) && /FAR_NEAR_KM,\n\s+420,/.test(scene),
     '먼 거리 가림 지도가 켜지면 해 쪽 추적은 지도 시작 거리까지만(그늘 두 번 셈 방지, §25.8)');
   ok(/skyPhys: true, deck: true/.test(scene), '그늘 하늘빛 켬(§25.6 단위 고친 뒤)');

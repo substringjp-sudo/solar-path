@@ -1585,7 +1585,7 @@ export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; 
  *  7 확산장 gJ 항만 · 8 나머지(최종 − 직사·하늘빛·지면·확산장 = 역광 감쇠 · 덱 아래 · 붉은빛 보정 · 도시 불빛).
  * 1~3 은 실제 단위라 같은 노출 · 톤매핑을 거침. 4 · 5 는 해 조도 × 1/4π 크기로 칠함.
  */
-export const CLOUD_DEBUG_VIEW_COUNT = 10;
+export const CLOUD_DEBUG_VIEW_COUNT = 11;
 export function setGenusDebugView(mat: PatchableMaterial, view: number): void {
   if (mat.uniforms.genusDebugView) mat.uniforms.genusDebugView.value = view;
 }
@@ -1696,7 +1696,10 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   const OUT_LINE = '  outputColor = ((any(isnan(color)) || any(isinf(color))) ? vec4(0.0) : color);';
   const MARCH_A = '  vec4 color = vec4(0.0);\n', MARCH_B = '    // Front depth will be -1.0 when no samples are accumulated.';
   if (src.includes(OUT_LINE) && src.includes(MARCH_A) && src.includes(MARCH_B)) {
-    src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5 && genusDebugView < 6.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);\n  if (genusDebugView > 8.5) outputColor = gDbgMarch;');
+    src = src.replace(OUT_LINE, OUT_LINE + '\n  if (genusDebugView > 5.5 && genusDebugView < 6.5) outputColor = vec4(1.0, 0.0, 1.0, 1.0);\n  if (genusDebugView > 8.5 && genusDebugView < 9.5) outputColor = gDbgMarch;'
+      + '\n  if (genusDebugView > 9.5) outputColor = vec4(gDbgFirst.x / 200.0, gDbgHits / 640.0, gDbgFirst.z * 0.05, 1.0);');
+    // 진단 10: 첫 구름 표본의 해 쪽 두께 · 구름 표본 수 · 첫 표본 빛(해 조도 비) — 행진 안 값을 전역에 담아 main 끝에서 직접 냄(폰에서 radiance 를 바꿔도 안 보였음).
+    { const at = src.includes('float genusMarchSun(') ? 'float genusMarchSun(' : 'vec4 marchClouds('; src = src.replace(at, 'vec4 gDbgFirst = vec4(0.0);\nfloat gDbgHits = 0.0;\n' + at); }
     // 진단 9: 행진(marchClouds) 결과를 대기 원근 · 연무 섞기 전에 그대로 — 폰에서 빛 계산 끝을 바꿔도 화면이 안 바뀐 것(2026-11-30)을 가름.
     src = src.replace('  vec4 color = vec4(0.0);\n', '  vec4 color = vec4(0.0);\n  vec4 gDbgMarch = vec4(0.0);\n');
     src = src.replace('    // Front depth will be -1.0 when no samples are accumulated.', '    gDbgMarch = color;\n    // Front depth will be -1.0 when no samples are accumulated.');
@@ -2091,6 +2094,8 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       // 흐름 모형(genusFlow 1)에서는 weather.depth 가 날씨 세기가 아니라 '위쪽 광학두께 ÷ genusTauRef'(cloudFlowShader S6) — 그 값을 그대로 씀.
       //   (위 기둥 적분은 depth 를 날씨 세기로 보고 되찾아 흐름 층에서 위쪽 두께를 크게 과소평가 → 역광 구름이 하늘처럼 밝았음, 2026-11-25 기기 서울 08:23)
       '      vec3 gDbgPre = radiance;',
+      '      if (gDbgHits < 0.5) gDbgFirst = vec4(opticalDepth, media.extinction, dot(gDbgPre, vec3(0.2126, 0.7152, 0.0722)) / max(dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722)), 1e-6), 0.0);',
+      '      gDbgHits += 1.0;',
       '      vec3 gDbgJ = vec3(0.0), gDbgGnd = vec3(0.0), gDbgBack = vec3(0.0), gDbgWarm = vec3(0.0), gDbgFalse = vec3(0.0);',
       '      vec4 gTauUpS = max(gTauAo * 0.75, mix(gTauAo, weather.depth * genusTauRef, genusFlow));',
       '      float gTaS = dot(gTauUpS, media.weight), gTtS = max(gTaS, dot(gTauTo, media.weight));',
