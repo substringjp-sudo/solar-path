@@ -119,7 +119,7 @@ function decodePngToRgba(bytes: Uint8Array): { w: number; h: number; rgba: Uint8
   return { w, h, rgba };
 }
 
-function getBaseDemSync(): DecodedDem | null {
+export function getBaseDemSync(): DecodedDem | null {
   if (cachedDem) return cachedDem;
   try {
     const bytes = fromBase64(BASE_DEM_PNG_B64);
@@ -137,7 +137,7 @@ function getBaseDemSync(): DecodedDem | null {
   }
 }
 
-function getLandMaskSync(): DecodedLandMask | null {
+export function getLandMaskSync(): DecodedLandMask | null {
   if (cachedLandMask) return cachedLandMask;
   try {
     const bytes = fromBase64(LAND_SDF_PNG_B64);
@@ -202,7 +202,7 @@ function sampleElevCpu(dem: DecodedDem, lm: DecodedLandMask | null, lonRad: numb
  * 실제 지형 고도로 정점을 변위시킨 3D 지구 폴리곤 메시를 생성합니다.
  * 육지 산맥/고원은 반경 최대 +2.4%까지 입체 돌출되고, 해수면 이하는 반경 1.0을 유지합니다.
  */
-function getEarthTerrainGeometry(dem: DecodedDem, lm: DecodedLandMask | null): THREE.BufferGeometry {
+export function getEarthTerrainGeometry(dem: DecodedDem, lm: DecodedLandMask | null): THREE.BufferGeometry {
   if (cachedSphereGeo) return cachedSphereGeo;
   const geo = new THREE.SphereGeometry(1, 160, 96);
   const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -270,7 +270,7 @@ function buildNightTexture(m: NightLights): THREE.DataTexture {
   return tex;
 }
 
-const EARTH_VERT = /* glsl */ `
+export const EARTH_VERT = /* glsl */ `
 attribute vec3 aSphereNormal;
 attribute float aElev;
 
@@ -355,7 +355,7 @@ void main() {
 }
 `;
 
-const EARTH_FRAG = /* glsl */ `
+export const EARTH_FRAG = /* glsl */ `
 precision highp float;
 
 varying vec3 vEarthPos;
@@ -375,6 +375,8 @@ uniform float uNightValid;
 uniform float uOpacity;
 uniform float uSunDeclDeg;
 uniform float uTimeHours;
+// 원반 전체 대기 산란(2026-12-02, 기본 0 끔): 실제 지표 반사율(위성 지표 색)이 들어오기 전엔 지표가 너무 어두워 뿌옇게만 보임.
+uniform float uAtmos;
 
 const float PI = 3.14159265359;
 const float RAD = 0.01745329252;
@@ -673,9 +675,49 @@ void main() {
     }
   }
 
+  // ── 원반 전체 대기(2026-12-02): 수평 균질 판의 단일 산란(레일리 + 에어로졸 HG) ──
+  // 우주에서 본 지구 사진의 푸른 안개 · 가장자리로 짙어짐 · 해 쪽 밝음을 물리로. 지표(구름 포함)는 시선 경로 투과율만큼 흐려지고,
+  // 그 위에 경로 반사율 R = ω·P(Θ)/(4(μs+μv)) · (1 − e^(−τ(1/μs+1/μv))) × μs 를 더함(지표 색과 같은 "해 조도 1" 단위).
+  // τ: 레일리 연직 광학두께(680/550/440 nm 대표) + 에어로졸(550 nm 0.06 — 맑은 바다 위, 옹스트롬 1.3). 공기 질량은 Kasten–Young(가장자리 발산 막음).
+  if (uMorph >= 0.5 && uAtmos > 0.5) {
+    const vec3 ATM_TAU_R = vec3(0.045, 0.097, 0.235);
+    const vec3 ATM_TAU_A = vec3(0.046, 0.060, 0.080);
+    const float ATM_OMEGA_A = 0.92;
+    const float ATM_G_A = 0.70;
+    float muV = max(nz, 0.0);
+    float zV = degrees(acos(clamp(muV, 0.0, 1.0)));
+    float mV = 1.0 / (muV + 0.50572 * pow(max(96.07995 - zV, 0.5), -1.6364));
+    vec3 tauExt = ATM_TAU_R + ATM_TAU_A;
+    vec3 tV = exp(-tauExt * mV);
+    float atmW = smoothstep(0.5, 0.95, uMorph);
+    // 이 셰이더의 색은 화면값(감마 ~2.2)이라, 대기 계산(투과 곱 · 산란 더하기)만 선형으로 풀어서 하고 되돌림.
+    //   화면값에 그대로 곱하면 파랑이 더 깎여 누렇게 됨(2026-12-02 첫 판).
+    vec3 colLin = pow(max(col, vec3(0.0)), vec3(2.2));
+    colLin *= mix(vec3(1.0), tV, atmW);
+    float muS = ndl;
+    if (muS > -0.08) {
+      float zS = degrees(acos(clamp(muS, -1.0, 1.0)));
+      float mS = 1.0 / (max(muS, 0.0) + 0.50572 * pow(max(96.07995 - zS, 0.5), -1.6364));
+      // 산란각: 빛 진행 방향(−L)과 눈으로 가는 방향(V) 사이.
+      float cosT = dot(-L, V);
+      float pR = 0.75 * (1.0 + cosT * cosT);
+      float g2 = ATM_G_A * ATM_G_A;
+      float pA = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * ATM_G_A * cosT, 1e-4), 1.5);
+      vec3 wP = (ATM_TAU_R * pR + ATM_OMEGA_A * ATM_TAU_A * pA) / tauExt;
+      // 1/(μs+μv) = mS·mV/(mS+mV), μs = 1/mS → R·μs = ωP/4 · mV/(mS+mV) · (1 − e^(−τ(mS+mV)))
+      vec3 pathR = wP * 0.25 * (mV / (mS + mV)) * (1.0 - exp(-tauExt * (mS + mV)));
+      // 다중 산란 몫(레일리 대기에서 단일 산란의 ~0.3~0.5배)을 상수로 — 하늘 화면 대기 표와 같은 계산으로 바꾸기 전 근사.
+      pathR *= 1.15;
+      float sunUp = smoothstep(-0.08, 0.06, muS);
+      colLin += pathR * sunTint * sunUp * atmW;
+    }
+    col = pow(colLin, vec3(1.0 / 2.2));
+  }
+
   // ── 우주 시점 대기 림 & 야간 산소 대기광(557.7nm Airglow) ──
   float limb = pow(1.0 - nz, 7.0);
-  vec3 rayleighRim = vec3(0.28, 0.60, 0.96) * limb * smoothstep(-1.0, 18.0, sunAltDeg) * 0.40;
+  // 낮 쪽 파란 테는 위 원반 대기가 대신하므로 줄임(가장자리 접선 시선의 두꺼운 대기만 조금).
+  vec3 rayleighRim = vec3(0.28, 0.60, 0.96) * limb * smoothstep(-1.0, 18.0, sunAltDeg) * (uAtmos > 0.5 ? 0.15 : 0.40);
   vec3 terminatorRim = vec3(0.90, 0.42, 0.16) * limb * twilightBell * 0.14;
   float airglowBand = exp(-pow((nz - 0.075) / 0.045, 2.0)) * smoothstep(-3.0, -14.0, sunAltDeg);
   vec3 airglowRim = vec3(0.16, 0.68, 0.42) * airglowBand * 0.18;
@@ -934,6 +976,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uOpacity: { value: p.opacity },
         uSunDeclDeg: { value: p.subsolar.latitude },
         uTimeHours: { value: ((p.selectedDate ?? new Date()).getTime() / 3600000) % 2400 },
+        uAtmos: { value: 0 },
       },
     });
 
