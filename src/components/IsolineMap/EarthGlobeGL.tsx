@@ -414,8 +414,11 @@ uniform float uNightValid;
 uniform float uOpacity;
 uniform float uSunDeclDeg;
 uniform float uTimeHours;
-// 원반 전체 대기 산란(2026-12-02, 기본 0 끔): 실제 지표 반사율(위성 지표 색)이 들어오기 전엔 지표가 너무 어두워 뿌옇게만 보임.
+// 원반 전체 대기 산란(2026-12-02, 기본 켬 — 앱 uniforms 초기값 1). 0 이면 옛 화면값 경로(대기 · 톤매핑 없음).
 uniform float uAtmos;
+// 대기를 켰을 때 카메라처럼: 선형 광량 × 노출 → ACES(하늘 화면과 같은 Narkowicz 근사) → 화면 감마. 우주 사진의 대비 · 검은점은 이 단계가 냄.
+//   노출 1.4: 미리보기(플로리다 · 일본 · 영국 · 전체)에서 0.8 · 1.4 · 2.2 중 ISS 사진의 바다 색에 가장 가까움(2026-12-02).
+uniform float uExposure;
 // 위성 지표 색(Blue Marble). 이미지 위가 북쪽 · 왼쪽이 −180°(flipY=false 로 올려 v = eqV).
 uniform sampler2D uAlbedoTex;
 uniform float uAlbedoValid;
@@ -768,7 +771,9 @@ void main() {
       float sunUp = smoothstep(-0.08, 0.06, muS);
       colLin += pathR * sunTint * sunUp * atmW;
     }
-    col = pow(colLin, vec3(1.0 / 2.2));
+    vec3 xE = colLin * uExposure;
+    vec3 aces = clamp((xE * (2.51 * xE + 0.03)) / (xE * (2.43 * xE + 0.59) + 0.14), 0.0, 1.0);
+    col = pow(mix(colLin, aces, atmW), vec3(1.0 / 2.2));
   }
 
   // ── 우주 시점 대기 림 & 야간 산소 대기광(557.7nm Airglow) ──
@@ -1033,7 +1038,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uOpacity: { value: p.opacity },
         uSunDeclDeg: { value: p.subsolar.latitude },
         uTimeHours: { value: ((p.selectedDate ?? new Date()).getTime() / 3600000) % 2400 },
-        uAtmos: { value: 0 },
+        uAtmos: { value: 1 },
+        uExposure: { value: 1.4 },
         uAlbedoTex: { value: null },
         uAlbedoValid: { value: 0 },
         uBathyTex: { value: null },

@@ -34,7 +34,7 @@ const mat = new THREE.ShaderMaterial({
     uSunDir: { value: new THREE.Vector3(...camDirOf(sLat, sLon)).normalize() },
     uDemTex: { value: null }, uDemValid: { value: 0 }, uLandTex: { value: null }, uLandValid: { value: 0 },
     uNightTex: { value: null }, uNightValid: { value: 0 }, uOpacity: { value: 1 },
-    uSunDeclDeg: { value: sLat }, uTimeHours: { value: +(Q.get('t') ?? 10) }, uAtmos: { value: +(Q.get('atmos') ?? 0) }, uAlbedoTex: { value: null }, uAlbedoValid: { value: 0 }, uBathyTex: { value: null }, uBathyValid: { value: 0 },
+    uSunDeclDeg: { value: sLat }, uTimeHours: { value: +(Q.get('t') ?? 10) }, uAtmos: { value: +(Q.get('atmos') ?? 1) }, uExposure: { value: +(Q.get('exp') ?? 1.4) }, uAlbedoTex: { value: null }, uAlbedoValid: { value: 0 }, uBathyTex: { value: null }, uBathyValid: { value: 0 },
   },
 });
 const mk = (d: { w: number; h: number; rgba: Uint8Array }, nearest: boolean) => {
