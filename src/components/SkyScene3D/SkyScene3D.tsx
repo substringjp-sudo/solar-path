@@ -3390,20 +3390,23 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             lastVolContWallMsRef.current = nowPerf;
             const contWx = vPath.length ? getInterpolatedWeather(vPath, vDate) : (weatherRef.current ?? []);
             if (contWx.length > 0) {
-              markCameraEvent('volCont');
+              const tCont0 = performance.now();
               const contBuilt = live.buildLiveScene({
                 lat: vLat, lon: vLon, heightM: vElev, date: vDate, pathData: vPath,
                 obs: contWx[0] ?? null, interpolatedWeather: contWx,
                 az: effectiveAz, el: effectiveElev, fov: camera.fov, altitudeM,
                 metar: metarRef.current, metars: metarsRef.current, cloudSpeed: skySettingsRef.current.volumetricCloudSpeed, cloudLife: skySettingsRef.current.volumetricCloudLife, fill: skySettingsRef.current.volumetricFill ?? true,
               });
+              const tCont1 = performance.now();
               vol.updateContinuousScene(contBuilt.input);
+              markCameraEvent('volCont', `build=${(tCont1 - tCont0).toFixed(0)},update=${(performance.now() - tCont1).toFixed(0)}`);
               if (!isSlidingNow) setVolumetricStatus({ summary: contBuilt.summary + layerOpticsNote(contBuilt.input.layers, vol.physicsInfo()) });
             }
           }
           if (syncDecision.shouldCallSetDate) {
-            markCameraEvent('volDate');
+            const tDate0 = performance.now();
             vol.setDate(vDate, syncDecision.driftSec);
+            markCameraEvent('volDate', (performance.now() - tDate0).toFixed(0));
           }
           if (syncDecision.shouldResetSettle) volSettleRef.current = Math.max(volSettleRef.current, 18);
           const intervalMs = lastRenderTsRef.current > 0 ? now - lastRenderTsRef.current : 0;
@@ -3761,6 +3764,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       prevPose.eyeLat = eyeLat;
       prevPose.eyeLon = eyeLon;
 
+      // 시간 슬라이더 조작도 성능 기록(카메라가 안 움직여도) — 시간 바꿀 때 버벅임 추적(2026-12-01).
+      if (isSlidingRef.current) markCameraEvent('timeSlide');
       recordCameraFrame({
         cameraMoved: camMoved,
         isInteracting: isInteractingFrame,
@@ -4301,6 +4306,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const rebuildCloudsForDate = useCallback((targetDate: Date, sampled?: SampledSky | null) => {
     let builtSamples;
     let builtOptics: ColumnOptics;
+    // 성능 로그(2026-12-01): 시간 바꾼 뒤 이 함수가 ~570 ms — 어느 부분인지.
+    const tCld0 = performance.now();
+    let tCld1 = tCld0;
     if (sampled) {
       builtSamples = sampled.samples;
       builtOptics = sampled.optics;
@@ -4320,6 +4328,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         representativeTauForObserver(layer, obs)
       );
     }
+    tCld1 = performance.now();
 
     lastCloudOpticsRef.current = builtOptics;
 
@@ -4353,6 +4362,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           tauFor: (layer) => opticsForLayer(layer, obsNow).tau,
         }, cloudShadowTexRef.current);
       }
+      markCameraEvent('cldRebuild', `cols+optics=${(tCld1 - tCld0).toFixed(0)},shadowTex=${(performance.now() - tCld1).toFixed(0)}${sampled ? ',sampled' : ''}`);
       for (const h of [terrainFieldRef.current, seaPlaneRef.current]) {
         if (!h) continue;
         const cu = h.material.uniforms;

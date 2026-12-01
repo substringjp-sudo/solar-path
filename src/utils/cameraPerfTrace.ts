@@ -325,7 +325,9 @@ export function markCameraEvent(
     | 'interactOff'
     | 'reactRender'
     | 'volCompile'
-    | 'volTexAlloc',
+    | 'volTexAlloc'
+    | 'timeSlide'
+    | 'cldRebuild',
   detail?: string,
 ): void {
   if (!enabled) return;
@@ -398,7 +400,8 @@ export function recordCameraFrame(input: {
     pendingFlags.has('track') ||
     pendingFlags.has('setView') ||
     pendingFlags.has('interactOn') ||
-    pendingFlags.has('interactOff');
+    pendingFlags.has('interactOff') ||
+    pendingFlags.has('timeSlide');
 
   if (!hasMotionEvent && (activeSamples.length === 0 || now - lastMotionMs > SESSION_IDLE_TIMEOUT_MS)) {
     pendingFlags.clear();
