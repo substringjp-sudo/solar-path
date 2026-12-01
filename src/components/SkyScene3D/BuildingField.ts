@@ -17,7 +17,14 @@ import {
 } from './groundProjection';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
-import { createBuildingThreeGeometry, WINDOW_CELL_M, type BuildingMeshData } from '../../utils/buildingTiles';
+import {
+  BUILDING_HEIGHT_HALF_M,
+  buildBuildingHeightTexture,
+  createBuildingThreeGeometry,
+  createEmptyBuildingHeightTexture,
+  WINDOW_CELL_M,
+  type BuildingMeshData,
+} from '../../utils/buildingTiles';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
 import { markCameraEvent } from '../../utils/cameraPerfTrace';
 
@@ -68,6 +75,8 @@ varying vec3  vViewDir;
 varying vec2  vBuildPos;
 varying vec4  vWallCoord;
 varying float vStyle;
+varying vec2  vGroundRel;
+varying float vLocalH;
 
 float bf_groundAtEye() {
   if (uDemEyeValid > 0.5) return demEye_elevationAt(vec2(0.0));
@@ -118,6 +127,8 @@ void main() {
   vBuildPos = aGroundPos;
   vWallCoord = aWallCoord;
   vStyle = aStyle;
+  vGroundRel = g;
+  vLocalH = position.y;
 
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -276,6 +287,10 @@ precision highp float;
 
 uniform float uEyeHeightM;
 uniform float uFlatFacade;   // 1 = 십자 점묘 얼룩 없이 매끈한 면(땅 알갱이 켬)
+uniform vec2  uBldEyeOffset;
+uniform sampler2D uBldHeightTex;
+uniform float uBldHeightValid;
+uniform float uBldHeightHalfM;
 
 varying vec3  vNormalW;
 varying float vDistM;
@@ -286,6 +301,36 @@ varying vec3  vViewDir;
 varying vec2  vBuildPos;
 varying vec4  vWallCoord;
 varying float vStyle;
+varying vec2  vGroundRel;
+varying float vLocalH;
+
+float bf_sampleBldHeight(vec2 g) {
+  if (uBldHeightValid < 0.5) return 0.0;
+  vec2 bUv = (g + uBldEyeOffset + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
+  if (bUv.x <= 0.002 || bUv.x >= 0.998 || bUv.y <= 0.002 || bUv.y >= 0.998) return 0.0;
+  vec4 t = texture2D(uBldHeightTex, bUv);
+  return (t.r + t.g) * 255.0 + t.b;
+}
+
+float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad) {
+  if (uBldHeightValid < 0.5 || lightAltRad <= 0.002) return 0.0;
+  float best = -1.5;
+  float bestDist = 14.0;
+  for (int i = 0; i < 14; i++) {
+    float u = (float(i) + 0.4) / 14.0;
+    float t = 10.0 + 26.0 * u + 310.0 * u * u;
+    vec2 g = g0 + lightHoriz * t;
+    if (length((g + uBldEyeOffset) - vBuildPos) < 8.0) continue;
+    float bh = bf_sampleBldHeight(g);
+    if (bh > hLocal0 + 1.5) {
+      float ang = atan(bh - hLocal0, t);
+      if (ang > best) { best = ang; bestDist = t; }
+    }
+  }
+  if (best < -1.0) return 0.0;
+  float pen = 0.006 + 0.000035 * bestDist;
+  return smoothstep(lightAltRad - pen, lightAltRad + pen, best);
+}
 
 float bf_hash13(vec3 p3) {
   p3 = fract(p3 * 0.1031);
@@ -492,10 +537,16 @@ void main() {
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
+  if (ndl > 0.0) {
+    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad);
+  }
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float ndlMoon = uMoonAltRad > -0.02 ? max(0.0, dot(n, moon)) : 0.0;
+  if (ndlMoon > 0.0) {
+    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad);
+  }
   float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
 
   vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
@@ -584,12 +635,18 @@ void main() {
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
+  if (ndl > 0.0) {
+    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad);
+  }
   float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
 
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float ndlMoon = max(0.0, dot(n, moon)) * cloudT;
+  if (ndlMoon > 0.0) {
+    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad);
+  }
   float sunUp = max(0.0, sin(uSunAltRad));
   float moonUp = max(0.0, sin(uMoonAltRad));
   vec3 directFlat = (uSunRadiance * sunUp + uMoonRadiance * moonUp) / 3.14159265;
@@ -751,10 +808,16 @@ export interface BuildingFieldHandle {
   setWindowLighting: (rate: number, glow: number) => void;
   hasGeometry: () => boolean;
   geomSerial: () => number;
+  /** 건물 높이장 텍스처(지형 및 이웃 건물 그림자 캐스팅용). */
+  heightMap: () => { texture: THREE.Texture | null; halfM: number };
   dispose: () => void;
 }
 
 export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?: number } = {}): BuildingFieldHandle {
+  const emptyBldHeightTex = createEmptyBuildingHeightTexture();
+  let activeBldHeightTex: THREE.DataTexture | null = null;
+  let activeBldHeightHalfM = BUILDING_HEIGHT_HALF_M;
+
   const uniforms: Record<string, THREE.IUniform> = {
     ...makeTuningUniforms(),
     ...makeDemUniforms(null),
@@ -764,6 +827,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uEyeHeightM: { value: opts.eyeHeightM ?? 1.6 },
     uBlendInner: { value: 0.30 },
     uBldEyeOffset: { value: new THREE.Vector2(0, 0) },
+    uBldHeightTex: { value: emptyBldHeightTex },
+    uBldHeightValid: { value: 0 },
+    uBldHeightHalfM: { value: BUILDING_HEIGHT_HALF_M },
     uDepthOnly: { value: 0 },
     uSunAzRad: { value: 0 },
     uSunAltRad: { value: 0.5 },
@@ -958,6 +1024,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     mesh.visible = show;
     distMesh.visible = show;
     litMesh.visible = show;
+    uniforms.uBldHeightValid.value = show && activeBldHeightTex ? 1 : 0;
     windowMesh.visible = show && eyeH <= 650 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     lampPoints.visible = hasLamps && eyeH <= 850 && Number(uniforms.uLampGlow.value) > 0.001;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
@@ -1009,6 +1076,17 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       if (currentGeo !== nextGeo) currentGeo.dispose();
       currentGeo = nextGeo;
       hasData = !!data && data.vertexCount > 0;
+      if (activeBldHeightTex) {
+        activeBldHeightTex.dispose();
+        activeBldHeightTex = null;
+      }
+      if (hasData && data?.pick) {
+        const hm = buildBuildingHeightTexture(data.pick);
+        activeBldHeightTex = hm.texture;
+        activeBldHeightHalfM = hm.halfM;
+      }
+      uniforms.uBldHeightTex.value = activeBldHeightTex ?? emptyBldHeightTex;
+      uniforms.uBldHeightHalfM.value = activeBldHeightHalfM;
       syncVisibility();
     },
     setObserver: (lat, lon) => {
@@ -1054,8 +1132,15 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     },
     hasGeometry: () => hasData,
     geomSerial: () => serial,
+    heightMap: () => ({
+      texture: enabled && hasData ? activeBldHeightTex : null,
+      halfM: activeBldHeightHalfM,
+    }),
     dispose: () => {
       currentGeo.dispose();
+      activeBldHeightTex?.dispose();
+      activeBldHeightTex = null;
+      emptyBldHeightTex.dispose();
       material.dispose();
       distMaterial.dispose();
       litMaterial.dispose();

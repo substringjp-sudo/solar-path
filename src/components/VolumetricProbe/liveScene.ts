@@ -263,18 +263,25 @@ export const HAZE_BACKGROUND_AOD = 0.12;
 export const CU_MAX_THICK_M = 1500;
 export const MIST_RH_MOIST = 75;
 export const MIST_RH_DRY = 50;
-export const MIST_MIN_TAU = 0.1;
+export const MIST_MIN_TAU = 0.15;
 export const MIST_TAU_PER_DENSITY_KM = 670;
 /**
  * 역전층 아래 습한 층(지면 위 2.5 km 안) + 직달일사 감소 → 하늘을 덮는 얇은 층운 막. 없으면 null.
  * - 꼭대기: 지면 위 가장 낮은 기압면부터 습도 ≥ MIST_RH_MOIST 가 이어지다 습도 < MIST_RH_DRY 로 30 %p 넘게 뚝 떨어지는 곳(두 면 가운데).
- * - 두께: 직달일사(위성 > 예보)를 배경 에어로졸(0.12)만 있는 맑은 하늘과 견준 기울기 τ × sin(해 고도) = 연직 τ. 해가 5° 아래면 null.
+ * - 두께: 직달일사(위성 > 예보)를 관측·예보 에어로졸(effAod)이 반영된 맑은 하늘과 견준 기울기 τ × sin(해 고도) = 연직 τ. 해가 5° 아래면 null.
+ * - 예보 DNI(직전 1시간 평균)는 일출 직후(해 5°~13.5°) 구간에 일출 전(DNI=0) 시간대가 섞여 허위 감쇠(τ≈0.4)를 만들므로 sunriseDniW 로 보정.
  * - 중층 30 %·상층 50 % 이상이면 직달일사 감소를 그 구름 몫으로 보고 끔. 저층 60 % 이상이면 저층 구름이 맡으므로 끔.
  * densityScale = τ / (MIST_TAU_PER_DENSITY_KM × 두께 km) — 층운(st)은 cs 의 τ ≈ 57 × densityScale 보다 훨씬 짙어 따로 잼:
  *   하네스 수원 11:52(두께 1,219 m, 해 34.5°) densityScale 0.0007 에서 해 쪽 불투명도 0.635 → 기울기 τ 1.01 → 연직 τ 0.57 → 670/km.
  */
-export function mistLayerOf(thermo: ThermoInput, groundM: number, obs: CloudData, sunAltDeg: number, dni: number | undefined):
-  { baseKm: number; thicknessM: number; densityScale: number; tau: number; topAglM: number; weight: number } | null {
+export function mistLayerOf(
+  thermo: ThermoInput,
+  groundM: number,
+  obs: CloudData,
+  sunAltDeg: number,
+  dni: number | undefined,
+  dniSource: 'sat' | 'fc' = 'fc',
+): { baseKm: number; thicknessM: number; densityScale: number; tau: number; topAglM: number; weight: number } | null {
   const lowW = 1 - smooth01(obs.low ?? 0, 52, 65);
   const midW = 1 - smooth01(obs.mid ?? 0, 24, 34);
   const highW = 1 - smooth01(obs.high ?? 0, 42, 54);
@@ -298,13 +305,15 @@ export function mistLayerOf(thermo: ThermoInput, groundM: number, obs: CloudData
     break;
   }
   if (topM == null) return null;
-  const tauSlant = cloudOpticalDepthFromDni(dni, sunAltDeg);
+  const effAod = aerosolOpticsFromObs(obs)?.aod ?? obs.aod550;
+  const tauSlant = cloudOpticalDepthFromDni(dni, sunAltDeg, effAod);
   if (tauSlant == null) return null;
-  const rawTau = Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180));
-  const tauW = smooth01(rawTau, MIST_MIN_TAU * 0.7, MIST_MIN_TAU * 1.3);
+  const sunriseDniW = dniSource === 'sat' ? 1 : smooth01(sunAltDeg, 7.5, 13.5);
+  const rawTau = Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180) * sunriseDniW);
+  const tauW = smooth01(rawTau, MIST_MIN_TAU * 0.8, MIST_MIN_TAU * 1.4);
   const weight = cloudGate * moistW * invW * tauW;
-  if (weight <= 0.01 || rawTau < MIST_MIN_TAU * 0.7) return null;
   const tau = rawTau * weight;
+  if (weight <= 0.01 || tau < MIST_MIN_TAU) return null;
   const baseM = groundM + 50;
   const thicknessM = Math.max(200, topM - baseM);
   return { baseKm: baseM / 1000, thicknessM, densityScale: tau / (MIST_TAU_PER_DENSITY_KM * (thicknessM / 1000)), tau, topAglM: topM - groundM, weight };
@@ -579,17 +588,17 @@ export function effectiveHighCoverOf(q: CloudData, fallbackWindHighKmh = 0): num
     ? Math.hypot(q.windUHigh, q.windVHigh)
     : fallbackWindHighKmh;
   const jetW = clamp((wKmh / 3.6 - 14) / 28, 0, 1);
-  // 관측점(dist ≈ 0)에서는 얇은 권운(1~25%)도 제트기류 가닥이 시야에 살아나게 보강하고,
-  // 768 km 거시 고리(dist > 1 km)에서는 모든 격자가 균일 ~25% 바닥으로 평탄화되어 지평선 먼 하늘에 24 km 타일이 침목처럼 반복되는 현상을 막기 위해
-  // 거리 감쇠(distDamp)와 비주기 방위·거리 군집 파동(corridorWave)으로 맑은 하늘 통로(clear-sky gaps)를 보존합니다.
+  // 관측점(dist ≈ 0)에서는 극저운량(1~12%) 권운만 거시 문턱(macroLut)에 의해 1~2 조각 점으로 소멸하지 않게 가닥 바닥을 보강하고,
+  // 15% 이상 구간에서는 FLOW_COVER_REMAP.ci 와 이중으로 증폭되어 30% 권운이 하늘 75%를 덮는 현상을 막기 위해 rawPct >= 18% 에서 보강분이 0 으로 수렴하게 합니다.
   const distKm = Math.max(0, q.distance ?? 0);
   const azRad = ((q.azimuthOffset ?? 0) * Math.PI) / 180;
   const corridorWave = distKm > 1
     ? Math.max(0, 0.45 + 0.35 * Math.sin(azRad * 2.0 + distKm * 0.043 + 0.7) + 0.20 * Math.cos(azRad * 3.0 - distKm * 0.029 + 1.9))
     : 1;
   const distDamp = distKm > 1 ? Math.exp(-distKm / 72) * corridorWave : 1;
-  const streakFloor = (0.12 + 0.15 * jetW) * Math.pow(clamp(rawPct / 12, 0, 1), 0.42) * distDamp;
-  return Math.min(1, Math.max(c0, c0 * (0.76 + 0.24 * jetW) + streakFloor * (1 - 0.65 * c0)));
+  const lowEndTaper = Math.max(0, 1 - smooth01(rawPct, 10, 22));
+  const streakFloor = (0.06 + 0.08 * jetW) * Math.pow(clamp(rawPct / 10, 0, 1), 0.5) * lowEndTaper * distDamp;
+  return Math.min(1, c0 + streakFloor * (1 - c0));
 }
 
 function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {
@@ -802,8 +811,9 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   // 테두리 덱(50~385 km)이 그 층을 아예 그리지 못했음 → 고리 400 km 안 상위 분위수(p90)가 15 % 이상이거나 하루 중 그 띠에 구름이 있으면 작은 운량 레인을 유지합니다.
   // 타일 운량은 volumetricScene 의 macroTileCover 가 고리 값으로 올리고, 가까운 하늘은 거시 문턱이 관측점 운량(≈0)으로 깎습니다.
   const farRing = interpolatedList.filter(q => Number.isFinite(q.distance) && (q.distance ?? 0) > 0 && (q.distance ?? 0) <= 400);
+  // 하루 중 잠깐이라도 구름이 있었다는 이유(tileCoverEnvelope = 0.96)만으로 관측점 0%인 맑은 시각에도 farOnlyLayer(sc τ27 등)가 상시 켜지지 않도록,
+  // 반드시 '현재 시각'의 주변 고리(farRing) 상위 분위수(p90)가 FAR_ONLY_MIN(15%) 이상일 때만 먼 구름 전용 레인을 활성화합니다.
   const farCap = (band: 'low' | 'mid' | 'high') => {
-    if (tileCoverEnvelope && (tileCoverEnvelope[band] ?? 0) > 0) return Math.max(0.2, tileCoverEnvelope[band]!);
     if (farRing.length < 12) return 0;
     const v = farRing.map(q => Math.min(100, Math.max(0, q[band] ?? 0)) / 100).sort((x, y) => x - y);
     return v[Math.min(v.length - 1, Math.floor(v.length * 0.9))];
@@ -835,7 +845,8 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
    */
   // §160 관측 덮어쓰기 2 — 위성 관측 DNI 가 그 시각에 있으면 예보 DNI 대신(관측 없는 시각·밤·미래는 예보).
   const dniPick = pickDni(obs);
-  const tauDni = cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, obs.aod550);
+  const effAodForDni = aerosolOpticsFromObs(obs)?.aod ?? obs.aod550;
+  const tauDni = cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, effAodForDni);
   const thickVeil = tauDni != null && tauDni >= DNI_VEIL_TAU;
   const promoteHigh = thickVeil && forecast.high === 'ci' && obs.high >= 80;
   // 상층이 두꺼운 시트를 다 맡으면 중층은 그대로; 상층이 모자라면(80 % 미만) 중층 50 % 이상을 고층운으로.
@@ -1194,8 +1205,18 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   }
   // 습한 막(2026-11-13 수원 11:52): 역전층 아래 갇힌 습한 연무·걷히는 안개. 예보 운량은 포화가 아니라 0 % 지만 해가 젖빛 유리 너머처럼 보이고
   // 하늘이 어느 쪽이나 고른 회색 — 연무 셰이더(한 번 산란)로는 해 둘레만 넓게 희어져 못 그림. 구름 패스(다중산란)의 얇은 층운으로 그림.
-  const mist = !fillOn && !anvil ? mistLayerOf(thermo, a.heightM, obs, sunAltDeg, dniPick.dni) : null;
-  if (mist) layers[0] = { genus: 'st', cover: 1, baseKm: mist.baseKm, thicknessM: mist.thicknessM, band: 'low', opts: { densityScale: mist.densityScale, powderWeight: 0.35 } };
+  const mist = !fillOn && !anvil ? mistLayerOf(thermo, a.heightM, obs, sunAltDeg, dniPick.dni, dniPick.source) : null;
+  if (mist) {
+    const tileGenusLow: GenusKey = hasDayWind ? (dayFairLowGenus ?? 'sc') : 'st';
+    layers[0] = {
+      genus: 'st',
+      cover: 1,
+      baseKm: mist.baseKm,
+      thicknessM: mist.thicknessM,
+      band: 'low',
+      opts: { ...flowOpts('low'), tileGenus: tileGenusLow, densityScale: mist.densityScale, powderWeight: 0.35, thru: 1 },
+    };
+  }
   if (anvil) layers.push(anvil);
   // 위층 덮개 구름이 아래층으로 내려오는 직달 햇빛을 가릴 때(거시 15~360km 외 국지 다층 겹침) 두-흐름 확산광에 반영합니다.
   for (let i = 0; i < layers.length; i++) {
@@ -1225,9 +1246,13 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     const fls = (L?.opts as { flowLifeSec?: number } | undefined)?.flowLifeSec;
     if (L && L.genus && fls != null) L.opts = { ...L.opts, flowLifeSec: Math.round(fls * (GENUS_LIFE_SCALE[L.genus] ?? 1) * lifeUser / 300) * 300 };
   }
-  const name = (g: ForecastGenus | null, cover: number) => (g ? `${g} ${Math.round(cover)}%` : '—');
+  // 요약 텍스트의 층 표시도 실제 렌더링되는 층 종류와 일치시킵니다(예: 중층 19%가 minCover=20% 문턱 때문에 요약에선 '중 —'로 숨겨지고 실제로는 ac 19%가 그려지던 불일치 해소).
+  const shownLowGenus = obs.low >= 1 ? (forecast.low ?? renderForecast.low) : null;
+  const shownMidGenus = obs.mid >= 1 ? (promoteMid ? 'as' : (forecast.mid ?? renderForecast.mid)) : null;
+  const shownHighGenus = obs.high >= 1 ? (promoteHigh ? 'cs' : (forecast.high ?? renderForecast.high)) : null;
+  const name = (g: ForecastGenus | null, cover: number) => (g && Math.round(cover) > 0 ? `${g} ${Math.round(cover)}%` : '—');
   const beamPct = Math.round((macro.beamTransmittance.low * 0.5 + macro.beamTransmittance.mid * 0.5) * 100);
-  const summary = `${fillOn ? `채우기 r${fillRough.toFixed(1)}${deckTau ? ` τ${Math.round(deckTau.tau)}(${deckTau.source === 'sat' ? '위성' : '예보'} 일사 ${Math.round(deckTau.T * 100)}%)` : ''} · ` : ''}저 ${name(forecast.low, obs.low)} · 중 ${name(promoteMid ? 'as' : forecast.mid, obs.mid)} · 상 ${name(promoteHigh ? 'cs' : forecast.high, obs.high)} · 해 ${sunAltDeg.toFixed(1)}° · 빔 ${beamPct}%${tauDni != null ? ` · τ ${tauDni.toFixed(1)}${dniPick.source === 'sat' ? '(위성)' : ''}` : ''}${mist ? ` · 습한 막 τ${mist.tau.toFixed(2)} ~${Math.round(mist.topAglM)}m` : ''}${metarOv ? ` · ${metarOv.note}` : ''}${metarOv && skyFix && skyFix.used > 1 ? ` · 공항 ${skyFix.used}곳 모음` : ''}${visFix ? ` · 시정 ${(visFix.visM / 1000).toFixed(1)} km(공항 ${visFix.used}곳${visFix.weight < 0.99 ? ` ${Math.round(visFix.weight * 100)}%` : ''})` : ''}${(() => { const o = a.pathData?.[0]?.origin; return o && o !== 'forecast' ? ` · 출처 ${o}` : ''; })()}`;
+  const summary = `${fillOn ? `채우기 r${fillRough.toFixed(1)}${deckTau ? ` τ${Math.round(deckTau.tau)}(${deckTau.source === 'sat' ? '위성' : '예보'} 일사 ${Math.round(deckTau.T * 100)}%)` : ''} · ` : ''}저 ${name(shownLowGenus, obs.low)} · 중 ${name(shownMidGenus, obs.mid)} · 상 ${name(shownHighGenus, obs.high)} · 해 ${sunAltDeg.toFixed(1)}° · 빔 ${beamPct}%${tauDni != null ? ` · τ ${tauDni.toFixed(1)}${dniPick.source === 'sat' ? '(위성)' : ''}` : ''}${mist ? ` · 습한 막 τ${mist.tau.toFixed(2)} ~${Math.round(mist.topAglM)}m` : ''}${metarOv ? ` · ${metarOv.note}` : ''}${metarOv && skyFix && skyFix.used > 1 ? ` · 공항 ${skyFix.used}곳 모음` : ''}${visFix ? ` · 시정 ${(visFix.visM / 1000).toFixed(1)} km(공항 ${visFix.used}곳${visFix.weight < 0.99 ? ` ${Math.round(visFix.weight * 100)}%` : ''})` : ''}${(() => { const o = a.pathData?.[0]?.origin; return o && o !== 'forecast' ? ` · 출처 ${o}` : ''; })()}`;
   // 습한 막이 있으면 그 막이 곧 습한 에어로졸층(직달일사 감소 전체로 두께를 정함) — 연무를 따로 더하면 두 번 셈. 막 가중치(mist.weight)만큼 연속 감쇠해 전환 점프를 막습니다.
   const rawHaze = hazeFromObs(obs);
   const mistFade = mist ? Math.max(0, 1 - (mist.weight ?? 1)) : 1;
@@ -1242,12 +1267,38 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const macroRingNext = ptsAll.length >= 20
     ? getCachedMacroKnot(ptsAll, k1Ms)
     : undefined;
-  const genus = { low: forecast.low, mid: promoteMid ? 'as' as const : forecast.mid, high: promoteHigh ? 'cs' as const : forecast.high };
+  const genus = { low: shownLowGenus, mid: shownMidGenus, high: shownHighGenus };
   // 공항 관측으로 거시 고리 보정(30 분 매듭마다 그 시각 기준 — 시간 무게가 매듭 사이에서 이어짐). 캐시된 고리는 바꾸지 않고 복사본을 씁니다.
+  // 관측점(dist=0) 운량(METAR 공항 융합 obs.low / obs.mid)도 거시 고리의 안쪽 반경(0~30km)에 정박시켜, 관측점이 저 0% · 중 19% 일 때
+  // 주변 20~40km 공항 하나(예: 성남 BKN 75%)나 외곽 예보 잔차가 머리 위~근거리 시야(3~15km)까지 구름을 밀어 넣지 않도록 합니다.
   const ringFix = macroRing && a.metars?.length ? correctMacroRing(macroRing, a.metars, k0Ms, a.lat, a.lon) : null;
   const ringNextFix = macroRingNext && a.metars?.length ? correctMacroRing(macroRingNext, a.metars, k1Ms, a.lat, a.lon) : null;
-  const macroRingUse = ringFix && ringFix.used > 0 ? ringFix.ring : macroRing;
-  const macroRingNextUse = ringNextFix && ringNextFix.used > 0 ? ringNextFix.ring : macroRingNext;
+  const anchorObserverMacro = (ring: typeof macroRing) => {
+    if (!ring) return ring;
+    const obsLowFrac = clamp((obs.low ?? 0) / 100, 0, 1);
+    const obsMidFrac = clamp((obs.mid ?? 0) / 100, 0, 1);
+    const blendBand = (pts: { distance: number; azimuthOffset: number; cover: number }[] | undefined, obsFrac: number) => {
+      if (!pts) return pts;
+      return pts.map(q => {
+        const d = Math.max(0, q.distance ?? 0);
+        if (d <= 0.5) return { ...q, cover: obsFrac };
+        const wObs = Math.exp(-0.5 * (d / 18) ** 2);
+        return wObs > 1e-3 ? { ...q, cover: q.cover * (1 - wObs) + obsFrac * wObs } : q;
+      });
+    };
+    let nextLow = blendBand(ring.low, obsLowFrac);
+    if (mist && nextLow) {
+      const mw = Math.min(1, Math.max(0, mist.weight));
+      nextLow = nextLow.map(q => ({ ...q, cover: Math.max(q.cover, mw * Math.exp(-Math.max(0, q.distance - 40) / 220)) }));
+    }
+    return {
+      ...ring,
+      ...(nextLow ? { low: nextLow } : {}),
+      ...(ring.mid ? { mid: blendBand(ring.mid, obsMidFrac) } : {}),
+    };
+  };
+  const macroRingUse = anchorObserverMacro(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing);
+  const macroRingNextUse = anchorObserverMacro(ringNextFix && ringNextFix.used > 0 ? ringNextFix.ring : macroRingNext);
   return {
     input: {
       ...base,

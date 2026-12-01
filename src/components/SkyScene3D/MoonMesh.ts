@@ -18,11 +18,13 @@ const SUN_DISTANCE_KM = 149_598_000;
 
 const VERT = `
 varying vec2 vUv;
+varying vec4 vClip;
 void main() {
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   wp.xyz += cameraPosition;
   gl_Position = projectionMatrix * viewMatrix * wp;
+  vClip = gl_Position;
 }
 `;
 
@@ -34,7 +36,10 @@ uniform vec3  uColorBright; // 대기 투과·고도 반영 햇빛 면 색 (Addi
 uniform vec3  uEarthshine;  // 밤 하늘 어두운 면 은은한 지구반사광 (낮에는 0)
 uniform float uEdgeSoft;    // 가장자리 안티앨리어싱 폭
 uniform float uParallactic; // 시차각(rad) — 천정 기준 달 북극 회전
+uniform sampler2D uCloudAlphaTex;
+uniform float uCloudAlphaOn;
 varying vec2  vUv;
+varying vec4  vClip;
 
 float hash3(vec3 p) {
   p = fract(p * vec3(443.897, 441.423, 437.195));
@@ -257,9 +262,17 @@ void main() {
   float opp = 0.80 + 0.24 * smoothstep(0.55, 1.0, max(0.0, L.z));
   float lit = clamp(lommel * opp * termMask * selfShadow, 0.0, 1.22);
 
+  // 볼륨 하늘의 구름·지형·건물 불투명도(uCloudAlphaTex.a)에 의한 차폐: 달이 구름이나 지형·건물 앞으로 뚫고 나오지 않게 가립니다.
+  float T = 1.0;
+  if (uCloudAlphaOn > 0.5) {
+    vec2 suv = vClip.xy / max(abs(vClip.w), 1e-5) * 0.5 + 0.5;
+    T = clamp(1.0 - texture2D(uCloudAlphaTex, suv).a, 0.0, 1.0);
+  }
+  if (T <= 0.005) discard;
+
   // 외곽 가장자리 미세 감쇠 + 부드러운 안티앨리어싱
   float limb = 0.90 + 0.10 * cosE;
-  float alpha = smoothstep(1.0, max(0.84, 1.0 - uEdgeSoft), d);
+  float alpha = smoothstep(1.0, max(0.84, 1.0 - uEdgeSoft), d) * T;
 
   vec3 bright = uColorBright * surf.x * lit * limb;
   vec3 dark = uEarthshine * (0.72 + 0.28 * surf.x) * (1.0 - clamp(lit * 1.2, 0.0, 1.0));
@@ -346,6 +359,8 @@ export function createMoonGroup(): MoonHandle {
       uEarthshine: { value: new THREE.Color(0x090f1d) },
       uEdgeSoft: { value: 0.08 },
       uParallactic: { value: 0 },
+      uCloudAlphaTex: { value: null },
+      uCloudAlphaOn: { value: 0 },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -453,4 +468,13 @@ export function updateMoonPosition(
     : Math.min(1, Math.max(0, (-3.5 - sunAlt) / 5.5));
   const esCol = material.uniforms.uEarthshine.value as THREE.Color;
   esCol.setRGB(0.016 * nightW, 0.025 * nightW, 0.044 * nightW);
+}
+
+/**
+ * 볼륨 하늘 텍스처(알파 = 화소마다 구름·지형·건물 불투명도)를 달 판에 겁니다.
+ */
+export function setMoonCloudAlpha(handle: MoonHandle, tex: THREE.Texture | null): void {
+  const u = handle.material.uniforms;
+  u.uCloudAlphaTex.value = tex;
+  u.uCloudAlphaOn.value = tex ? 1 : 0;
 }

@@ -50,11 +50,7 @@ import { hapticError } from '../../utils/haptics';
 import { InfoCard } from '../InfoCard';
 import { cloudSummary, skyDirection } from '../../utils/skyWords';
 import { DevTuningPanel } from './DevTuningPanel';
-import {
-  getVolumetricStatus,
-  subscribeVolumetricStatus,
-  type VolumetricStatus,
-} from '../VolumetricProbe/volumetricStatus';
+import { useLoadingProgress, loadingStageLabel } from '../../utils/loadingProgress';
 import { getMoonPositionPrecise, moonSemidiameterDeg } from '../../utils/moonPosition';
 import { sunPosition } from '../../utils/solarPosition';
 import { starArgsFor, hourlyCovers, starWeatherOf, type StarWeather } from '../../utils/starTonight';
@@ -346,11 +342,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   // 값은 더 이상 화면에 쓰이지 않고(옛 화면의 새로고침 줄) 설정자만 흐름 정리에 남습니다.
   const [, setIsForceRefreshing] = useState(false);
   const [, setWeatherRefreshError] = useState<string | null>(null);
-  const [volStatus, setVolStatus] = useState<VolumetricStatus>(() => getVolumetricStatus());
-
-  useEffect(() => {
-    return subscribeVolumetricStatus(setVolStatus);
-  }, []);
+  const loading = useLoadingProgress(isWeatherLoading);
 
   const simObj = useMemo(() => ({
     terrain: terrainData,
@@ -2104,67 +2096,18 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
             </View>
           )}
 
-          {/* 날씨·하늘 연산 진행 배너 (터치 통과): 기상 수신 → 대기 생성 → 구름 장면 계산 → 24시간 하늘 준비 */}
-          {!weatherError && (isWeatherLoading || volStatus.phase === 'creating' || volStatus.buildingScene || volStatus.prewarm?.active) && (() => {
-            const volPrewarm = volStatus.prewarm;
-            const isCreatingAtmos = !isWeatherLoading && volStatus.phase === 'creating';
-            const isBuildingCloud = !isWeatherLoading && !isCreatingAtmos && !!volStatus.buildingScene;
-            const pct = isWeatherLoading
-              ? 20
-              : isCreatingAtmos
-                ? 45
-                : isBuildingCloud
-                  ? 70
-                  : Math.min(100, Math.max(5, Math.round(((volPrewarm?.done ?? 0) / Math.max(1, volPrewarm?.total ?? 24)) * 100)));
-            const label = isWeatherLoading
-              ? L3(language, '기상 데이터 수신 중…', 'Fetching weather data…', '気象データを受信中…')
-              : isCreatingAtmos
-                ? L3(language, '대기 산란 모델 생성 중…', 'Building atmosphere LUT…', '大気散乱モデルを生成中…')
-                : isBuildingCloud
-                  ? L3(language, '구름·기상 장면 계산 중…', 'Computing cloud weather field…', '雲・気象シーンを計算中…')
-                  : L3(
-                    language,
-                    `오늘의 하늘 준비 중 · ${volPrewarm?.done ?? 0}/${volPrewarm?.total ?? 24} (${pct}%)`,
-                    `Preparing day sky · ${volPrewarm?.done ?? 0}/${volPrewarm?.total ?? 24} (${pct}%)`,
-                    `1日の空を準備中 · ${volPrewarm?.done ?? 0}/${volPrewarm?.total ?? 24} (${pct}%)`,
-                  );
-            const hint = isWeatherLoading
-              ? L3(
-                language,
-                '선택한 날짜·장소의 360° 구름 예보를 불러오고 있습니다',
-                'Loading 360° cloud forecast for selected date & place',
-                '選択した日時・場所の360°雲予報を読み込んでいます',
-              )
-              : isCreatingAtmos
-                ? L3(
-                  language,
-                  'GPU에서 하늘·노을 빛 산란 표를 초기화하고 있습니다',
-                  'Initializing GPU sky scattering tables',
-                  'GPUで空の散乱テーブルを初期化しています',
-                )
-                : isBuildingCloud
-                  ? L3(
-                    language,
-                    '기압·바람·운량을 바탕으로 3D 구름장을 합성하고 있습니다',
-                    'Synthesizing 3D cloud field from weather data',
-                    '気象データから3D雲フィールドを合成しています',
-                  )
-                  : L3(
-                    language,
-                    '백그라운드에서 시간대별 하늘을 미리 계산하고 있습니다',
-                    'Precomputing hourly sky in the background',
-                    'バックグラウンドで時間帯別の空を計算しています',
-                  );
-            return (
-              <View style={[overlayStyles.buildBanner, overlayStyles.bannerTop]} pointerEvents="none">
-                <Text style={overlayStyles.buildLabel} numberOfLines={1}>{label}</Text>
-                <View style={overlayStyles.progressTrack}>
-                  <View style={[overlayStyles.progressFill, { width: `${pct}%` }]} />
-                </View>
-                <Text style={overlayStyles.buildHint} numberOfLines={1}>{hint}</Text>
+          {/* 날씨·하늘 연산 진행 배너 (터치 통과): 날씨 수신 → 대기 생성 → 구름 계산 → 주변 시간 프리워밍을 하나의 바로 */}
+          {!weatherError && loading.busy && (
+            <View style={[overlayStyles.buildBanner, overlayStyles.bannerTop]} pointerEvents="none">
+              <Text style={overlayStyles.buildLabel} numberOfLines={1}>
+                {L3(language, `하늘 준비 중 · ${Math.round(loading.pct * 100)}%`, `Preparing the sky · ${Math.round(loading.pct * 100)}%`, `空を準備中 · ${Math.round(loading.pct * 100)}%`)}
+              </Text>
+              <View style={overlayStyles.progressTrack}>
+                <View style={[overlayStyles.progressFill, { width: `${Math.round(loading.pct * 100)}%` }]} />
               </View>
-            );
-          })()}
+              <Text style={overlayStyles.buildHint} numberOfLines={1}>{loadingStageLabel(loading.stage, language, loading.vol.prewarm)}</Text>
+            </View>
+          )}
 
           {/* 날씨 수신 실패 배너 및 재시도 버튼 */}
           {weatherError && (

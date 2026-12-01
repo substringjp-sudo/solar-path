@@ -144,6 +144,10 @@ export interface TerrainFieldHandle {
   setUrbanMask: (mask: UrbanMaskResult | null) => void;
   /** 도시·도로 마스크 중심 대비 눈 오프셋(동, 남 m)을 맞춥니다. */
   setUrbanEyeOffset?: (eastM: number, southM: number) => void;
+  /** 건물 높이맵 텍스처(지상 건물 그림자 레이마칭용)와 반폭(m)을 전달합니다. */
+  setBuildingHeightMap?: (tex: THREE.Texture | null, halfM?: number) => void;
+  /** 건물 타일 원점 대비 눈 오프셋(동, 남 m)을 맞춥니다. */
+  setBuildingEyeOffset?: (eastM: number, southM: number) => void;
   /** 절차적 지표 질감(풀·자갈·토양)의 기준점 대비 눈 오프셋(동, 남 m)을 맞춥니다. */
   setNoiseEyeOffset?: (eastM: number, southM: number) => void;
   /** 현재 업로드된 MVT 도시/물 텍스처(G 채널 = 물)를 반환합니다. */
@@ -284,6 +288,10 @@ export function createTerrainField(opts: {
       uPaveValid: { value: 0 },
       uPaveHalfM: { value: 1600 },
       uUrbanEyeOffset: { value: new THREE.Vector2(0, 0) },
+      uBldHeightTex: { value: emptyUrbanTex },
+      uBldHeightValid: { value: 0 },
+      uBldHeightHalfM: { value: 1200 },
+      uBldEyeOffset: { value: new THREE.Vector2(0, 0) },
       uNoiseEyeOffset: { value: new THREE.Vector2(0, 0) },
       uLampGlow: { value: 0 },
       // 가로등 빛(LED 4000 K 안팎, 약간 따뜻한 흰빛) × 바닥 웅덩이 가운데 밝기(화면 값).
@@ -561,6 +569,15 @@ export function createTerrainField(opts: {
     waterMaskTex: () => activeUrbanTex,
     setUrbanEyeOffset: (eastM, southM) => {
       const v = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
+      if (v) v.set(Number.isFinite(eastM) ? eastM : 0, Number.isFinite(southM) ? southM : 0);
+    },
+    setBuildingHeightMap: (tex, halfM = 1200) => {
+      material.uniforms.uBldHeightTex.value = tex ?? emptyUrbanTex;
+      material.uniforms.uBldHeightHalfM.value = Number.isFinite(halfM) && halfM > 0 ? halfM : 1200;
+      material.uniforms.uBldHeightValid.value = tex ? 1 : 0;
+    },
+    setBuildingEyeOffset: (eastM, southM) => {
+      const v = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
       if (v) v.set(Number.isFinite(eastM) ? eastM : 0, Number.isFinite(southM) ? southM : 0);
     },
     setNoiseEyeOffset: (eastM, southM) => {

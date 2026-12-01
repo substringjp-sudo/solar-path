@@ -24,12 +24,16 @@ const SUN_HALO_RADII = 10;
 const VERT = `
 varying vec2 vUv;
 varying vec4 vClip;
+varying vec4 vCenterClip;
 void main() {
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   wp.xyz += cameraPosition;
   gl_Position = projectionMatrix * viewMatrix * wp;
   vClip = gl_Position;
+  vec4 wc = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  wc.xyz += cameraPosition;
+  vCenterClip = projectionMatrix * viewMatrix * wc;
 }
 `;
 
@@ -58,6 +62,7 @@ uniform sampler2D uCloudAlphaTex;
 uniform float uCloudAlphaOn;
 varying vec2 vUv;
 varying vec4 vClip;
+varying vec4 vCenterClip;
 
 float sunHash3(vec3 p) {
   p = fract(p * vec3(443.897, 441.423, 437.195));
@@ -110,27 +115,33 @@ void main() {
   //   0.1~0.7  : 다중산란이 각을 퍼뜨려 흐리고 넓어짐 ("물먹은 해")
   //   T < 0.1  : 원반 소멸
   float T = clamp(uOcclusion, 0.0, 1.0);
+  float Tcenter = T;
   if (uCloudAlphaOn > 0.5) {
-    // 이 화소 시선의 구름 불투명도 → 투과율. 하늘 전체 하나의 값(1 − 운량) 대신 해 앞에 실제로 있는 구름만 가립니다.
+    // 이 화소 시선의 구름·지형 불투명도 → 투과율(T), 그리고 태양 중심의 투과율(Tcenter).
+    // 태양 중심이 지형이나 건물·두꺼운 구름 뒤에 가려졌을 때(Tcenter -> 0) 원반 바깥 둘레빛이 능선·건물·구름 앞으로 새어 나오지 않게 함께 차폐합니다.
     vec2 suv = vClip.xy / vClip.w * 0.5 + 0.5;
+    vec2 cuv = vCenterClip.xy / max(abs(vCenterClip.w), 1e-5) * 0.5 + 0.5;
     T = clamp(1.0 - texture2D(uCloudAlphaTex, suv).a, 0.0, 1.0);
+    Tcenter = (cuv.x >= 0.0 && cuv.x <= 1.0 && cuv.y >= 0.0 && cuv.y <= 1.0)
+      ? clamp(1.0 - texture2D(uCloudAlphaTex, cuv).a, 0.0, 1.0)
+      : T;
   }
   float spread = 1.0 - smoothstep(0.08, 0.75, T);
   // 경계 흐림: 구름 번짐 + 연무 앞산란(§151 uBlur)
-  float soft = max(spread, uBlur);
-  float edgeW = mix(0.04, 0.7, soft);
-  float disc = 1.0 - smoothstep(1.0 - edgeW, 1.0 + edgeW * 0.6, r);
+  float soft = max(spread, uBlur * (1.0 - 0.65 * uCloudAlphaOn));
+  float edgeW = mix(0.04, 0.45, soft);
+  float disc = 1.0 - smoothstep(1.0 - edgeW, 1.0 + edgeW * 0.45, r);
 
   // 둘레빛과 눈부심 (매끄러운 방사형 감쇠)
-  // 판 가장자리(d=1)에서 부드럽게 0으로 수렴하는 2차 연속 감쇠 (0.55 잘림 단차 제거)
+  // 볼륨 하늘(uCloudAlphaOn > 0.5)이 켜져 있을 때는 실제 대기 Mie 산란과 경계층 에어로졸(volEvalHaze)이 주변 하늘을 직접 밝히므로,
+  // 별도 2D 빌보드 판의 인위적인 10배 헤일로(uAureole, uGlare)를 끄고 원반 테두리(r < 1.35)의 미세 광구 코로나만 남깁니다.
   float fade = clamp(1.0 - d * d, 0.0, 1.0);
   fade = fade * fade;
-
-  // r=1(원반 경계)에서 과도하게 튀지 않도록 스케일 조정 (연속성 보장)
-  // 중심(r=0)부터 원반 바깥(r>1)까지 연속적으로 감쇠
-  float aur = (uAureole * 0.35) * pow(1.0 / (r * 0.8 + 0.2), 1.25) * fade;
-  float glare = (uGlare * 0.15) / (r * r + 1.0) * fade;
-  float halo = aur + glare;
+  float haloScale = uCloudAlphaOn > 0.5 ? 0.0 : 1.0;
+  float corona = uCloudAlphaOn > 0.5 ? exp(-max(r - 1.0, 0.0) * 6.5) * 0.12 * Tcenter : 0.0;
+  float aur = (uAureole * 0.35 * haloScale) * pow(1.0 / (r * 0.8 + 0.2), 1.25) * fade * Tcenter;
+  float glare = (uGlare * 0.15 * haloScale) / (r * r + 1.0) * fade * Tcenter;
+  float halo = aur + glare + corona;
 
   // 중심부를 더 밝게 (원반 중심 주연감광 + 고배율 줌 시 쌀알무늬·백반·흑점)
   float core = smoothstep(1.0, 0.0, r);

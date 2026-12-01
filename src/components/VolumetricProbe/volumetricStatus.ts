@@ -10,6 +10,8 @@ export interface VolumetricPrewarmStatus {
   active: boolean;
   done: number;
   total: number;
+  /** 현재 굽고 있는 시간 칸 내부의 슬라이스 진행도(0..1) — 정수 칸 사이를 부드럽게 메움 */
+  bucketProgress?: number;
   /** 2026-11-18 다 구운 시간대(버킷 가운데 시각, ms). 시간 막대 아래 선으로 칠합니다(팝업 대신, 사용자 요청). */
   readyMs?: number[];
 }
@@ -26,9 +28,15 @@ export interface VolumetricStatus {
   prewarm: VolumetricPrewarmStatus | null;
   /** 첫 볼륨 구름 타일/장면 연산 중 여부 */
   buildingScene?: boolean;
+  /** 현재 구름 타일/파동장 슬라이스 굽기 진행도(0..1) */
+  sceneProgress?: number;
+  /** 날씨·보조 API 다운로드 세부 진행도(0..1) */
+  weatherProgress?: number;
+  /** 현재 장면 주변 시간대 프리워밍이 끝났는가(프리워밍이 필요 없는 환경도 true) — 시작 로딩이 "완성된 화면"을 기다리는 기준 */
+  prewarmDone?: boolean;
 }
 
-let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false };
+let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false };
 const listeners = new Set<(s: VolumetricStatus) => void>();
 
 export function getVolumetricStatus(): VolumetricStatus {
@@ -44,6 +52,7 @@ export function setVolumetricStatus(patch: Partial<VolumetricStatus>): void {
       next.prewarm.active === status.prewarm.active &&
       next.prewarm.done === status.prewarm.done &&
       next.prewarm.total === status.prewarm.total &&
+      (next.prewarm.bucketProgress ?? 0) === (status.prewarm.bucketProgress ?? 0) &&
       (next.prewarm.readyMs?.length ?? 0) === (status.prewarm.readyMs?.length ?? 0));
   if (
     next.phase === status.phase &&
@@ -51,6 +60,9 @@ export function setVolumetricStatus(patch: Partial<VolumetricStatus>): void {
     next.summary === status.summary &&
     next.sinceMs === status.sinceMs &&
     next.buildingScene === status.buildingScene &&
+    (next.sceneProgress ?? 0) === (status.sceneProgress ?? 0) &&
+    (next.weatherProgress ?? 0) === (status.weatherProgress ?? 0) &&
+    next.prewarmDone === status.prewarmDone &&
     samePrewarm
   ) {
     return;

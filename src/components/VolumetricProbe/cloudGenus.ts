@@ -179,7 +179,7 @@ export function genusCoverIn(genus: GenusKey, cover: number): number {
  * 항등으로 시작하고 RULER-cover 절차(짝수 자리 적합·홀수 검증)로 채운 뒤에야 기본 on 으로 갑니다.
  */
 export const FLOW_COVER_REMAP: Partial<Record<GenusKey, [number, number][]>> = {
-  ci: [[0.02, 0.22], [0.1, 0.42], [0.25, 0.68], [0.5, 0.85], [0.75, 0.94], [0.9, 0.98]],
+  ci: [[0.02, 0.16], [0.1, 0.30], [0.25, 0.46], [0.5, 0.68], [0.75, 0.86], [0.9, 0.96]],
 };
 export function flowCoverIn(genus: GenusKey, cover: number): number {
   return remapCover(FLOW_COVER_REMAP[genus], cover);
@@ -1424,17 +1424,22 @@ export function makeGenusWeather(
 export async function makeGenusWeatherAsync(
   layers: (GenusLayer | null)[], S = 256, tileKm = 24, seed = 7, plainCover: number[] = [],
   sliceMs: number | (() => number) = 16, cancelled: () => boolean = () => false, flow: FlowSceneParams | null = null,
-  restMs = 0, shouldPause?: () => boolean,
+  restMs = 0, shouldPause?: () => boolean, onProgress?: (frac: number) => void,
 ): Promise<DataTexture | null> {
   // 조각 길이는 함수로도 받음 — 미리 굽기가 끄는 동안 짧게, 손을 떼면 길게(같은 굽기를 이어서).
   const slice = typeof sliceMs === 'function' ? sliceMs : () => sliceMs;
   const data = new Uint8Array(S * S * 4);
   const stats = {};
   const it = genusWeatherSteps(data, layers, S, tileKm, seed, plainCover, flow, stats);
+  const activeCount = Math.max(1, layers.filter(L => L && L.cover > 0).length);
+  const estYields = Math.max(10, activeCount * (flow ? 18 : 10));
+  let yields = 0;
   let t0 = Date.now();
   for (; ;) {
     if (it.next().done) break;
+    yields++;
     if (Date.now() - t0 >= slice()) {
+      onProgress?.(Math.min(0.96, 1 - Math.exp(-yields / (estYields * 0.55))));
       await new Promise<void>(r => setTimeout(r, restMs));
       while (shouldPause?.() && !cancelled()) {
         await new Promise<void>(r => setTimeout(r, 80));
@@ -1443,6 +1448,7 @@ export async function makeGenusWeatherAsync(
       t0 = Date.now();
     }
   }
+  onProgress?.(1);
   const tex = weatherTexture(data, S);
   tex.userData = { ...(tex.userData ?? {}), flow: stats };
   return tex;
@@ -1658,6 +1664,7 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     '  float gLocalTop = max(max(maxLayerHeights.x * gInL.x, maxLayerHeights.y * gInL.y), max(maxLayerHeights.z * gInL.z, maxLayerHeights.w * gInL.w));',
     '  float gActTop = max(max(maxLayerHeights.x * gActL.x, maxLayerHeights.y * gActL.y), max(maxLayerHeights.z * gActL.z, maxLayerHeights.w * gActL.w));',
     '  float gTargetTop = gLocalTop > h0 + 15.0 ? gLocalTop : gActTop;',
+    '  float dTopRaw = gTargetTop > h0 + 15.0 ? (gTargetTop - h0) / max(mu, 0.045) : dTop;',
     '  if (gTargetTop > h0 + 15.0) dTop = clamp((gTargetTop - h0) / max(mu, 0.16), 50.0, min(genusSunMaxM, 4200.0));',
     // §25.8 첫 걸음을 SUN_MARCH_FIRST_MAX_M 이하로 — 해가 낮아 꼭대기까지가 수십 km 여도 표면에서 빛이 줄어드는 첫 100~200 m 를 놓치지 않게.
     //   걸음 배율 s = max(1.6, (dTop / 첫걸음 상한)^(1/(N−1))), 첫 걸음은 합이 dTop 이 되게 다시 셈.
@@ -1677,6 +1684,48 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     '    od += m.extinction * stepSize;',
     '    d += stepSize;',
     '    stepSize *= s;',
+    '  }',
+    '  // 1) 같은 층 내 이웃 구름 그림자(해가 낮아 4.2 km 밖 이웃 구름 기둥이 옆 구름을 가릴 때): 4.2 km ~ min(dTopRaw, 18 km) 구간 2지점 경량 탐사',
+    '  if (dTopRaw > 4350.0 && od < 18.0) {',
+    '    float dFarMax = min(dTopRaw, min(genusSunMaxM, 18000.0));',
+    '    if (dFarMax > 4400.0) {',
+    '      float spanFar = (dFarMax - 4200.0) * 0.42;',
+    '      for (int j = 0; j < 2; ++j) {',
+    '        float dN = mix(4200.0, dFarMax, j == 0 ? 0.42 : 0.80);',
+    '        vec3 pN = ro + rd * dN;',
+    '        float hN = length(pN) - bottomRadius;',
+    '        if (hN <= gTargetTop + 80.0) {',
+    '          WeatherSample wN = sampleWeather(getGlobeUv(pN), hN, mipLevel + 0.75);',
+    '          vec4 dlN = saturate(wN.density * densityScales * getLayerDensity(wN.heightFraction));',
+    '          od += (dlN.x + dlN.y + dlN.z + dlN.w) * (absorptionCoefficient + scatteringCoefficient) * spanFar;',
+    '        }',
+    '      }',
+    '    }',
+    '  }',
+    '  // 2) 구름 층간 그림자(Inter-Layer Cloud Shadow): 상층·중층 구름이 그 아래 하층·중층 구름 위에 드리우는 그림자',
+    '  float gRefTop = gLocalTop > h0 + 15.0 ? gLocalTop : h0 + 120.0;',
+    '  vec4 gUpMask = gActL * step(vec4(gRefTop + 80.0), minLayerHeights);',
+    '  if (dot(gUpMask, vec4(1.0)) > 0.5 && od < 22.0) {',
+    '    float muUp = max(mu, 0.045);',
+    '    for (int k = 0; k < 4; ++k) {',
+    '      float mK = k == 0 ? gUpMask.x : k == 1 ? gUpMask.y : k == 2 ? gUpMask.z : gUpMask.w;',
+    '      if (mK > 0.5) {',
+    '        float minH = k == 0 ? minLayerHeights.x : k == 1 ? minLayerHeights.y : k == 2 ? minLayerHeights.z : minLayerHeights.w;',
+    '        float maxH = k == 0 ? maxLayerHeights.x : k == 1 ? maxLayerHeights.y : k == 2 ? maxLayerHeights.z : maxLayerHeights.w;',
+    '        float hMid = 0.5 * (minH + maxH);',
+    '        float dUp = clamp((hMid - h0) / muUp, 80.0, 55000.0);',
+    '        vec3 pUp = ro + rd * dUp;',
+    '        WeatherSample wUp = sampleWeather(getGlobeUv(pUp), hMid, mipLevel + 0.85);',
+    '        float dK = k == 0 ? wUp.density.x : k == 1 ? wUp.density.y : k == 2 ? wUp.density.z : wUp.density.w;',
+    '        if (dK > 0.005) {',
+    '          float dsK = k == 0 ? densityScales.x : k == 1 ? densityScales.y : k == 2 ? densityScales.z : densityScales.w;',
+    '          vec4 profV = getLayerDensity(vec4(0.5));',
+    '          float prK = k == 0 ? profV.x : k == 1 ? profV.y : k == 2 ? profV.z : profV.w;',
+    '          float slantLen = min((maxH - minH) / max(muUp, 0.14), (maxH - minH) * 5.0);',
+    '          od += dK * dsK * prK * (absorptionCoefficient + scatteringCoefficient) * slantLen * 0.82;',
+    '        }',
+    '      }',
+    '    }',
     '  }',
     '  return od;',
     '}',
@@ -2000,7 +2049,8 @@ const DIFFUSE_FIELD_GLSL = [
   '        float gDsun = genusDiffuseField(gTa, gTt, 1.0 / max(gMu0, 0.03));',
   `        float gDsky = genusDiffuseField(gTa, gTt, ${SKY_SECANT.toFixed(1)});`,
   '        float gBeam = dot(max(genusBeamTransmittance, vec4(0.0)), media.weight);',
-  `        vec3 gJ = (sunIrradiance * gBeam * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
+  '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.42, 3.0));',
+  `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
   '        radiance += gJ * dot(genusOn, media.weight);',
   '      }',
 ].join('\n');

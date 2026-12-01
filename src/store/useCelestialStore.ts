@@ -1197,6 +1197,7 @@ export const useCelestialStore = create<CelestialState>()(
           }
         } catch (err) {
           console.warn('[Preload] Error during initialization preloading:', err);
+          set({ preloadStatus: 'preloadFailed' });
         } finally {
           if (!get().startupLocationSettled) set({ startupLocationSettled: true });
           // 3D 씬 렌더 완료 트리거의 안전망 (2초 후 강제 완료)

@@ -16,6 +16,7 @@ import { PermissionRequestView } from './components/PermissionRequestView';
 import { useCelestialStore } from './store/useCelestialStore';
 import { parseTeleportUrl } from './utils/teleport';
 import { t, L3 } from './utils/i18n';
+import { useLoadingProgress, loadingStageLabel } from './utils/loadingProgress';
 import { PressScale } from './components/ui';
 import { springTo, timeTo } from './theme/motion';
 import { motion } from './theme/tokens';
@@ -23,6 +24,8 @@ import { makeStyles, useThemeColors } from './theme/useTheme';
 
 /** 가운데 창은 94% 에서 스프링으로 커지며 나타납니다(docs/DESIGN_SYSTEM.md §7). */
 const POP_FROM = motion.popFrom;
+/** 시작 로딩 상한(ms) — 날씨 수신 · GPU 가 막혀도 이 뒤에는 준비된 만큼만 보여 줍니다. */
+const STARTUP_LOADING_CAP_MS = 25000;
 
 // 앱 초기 기동 시 Native Splash Screen을 유지하도록 고정합니다.
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -76,7 +79,7 @@ const LOAD_IMAGES = [
 export default function App() {
   const color = useThemeColors(); const styles = useStyles();
   const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
-  const { language, isAppReady, preloadInitialData, preloadStatus, setTeleportTarget, statusBarIcon } = useCelestialStore();
+  const { language, preloadInitialData, setTeleportTarget, statusBarIcon } = useCelestialStore();
   const {
     showDatePicker,
     setShowDatePicker,
@@ -140,8 +143,18 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
-  const progressVal = React.useRef(new Animated.Value(0.15)).current;
+  const progressVal = React.useRef(new Animated.Value(0.05)).current;
   const contentFade = React.useRef(new Animated.Value(0)).current;
+
+  // 시작 로딩은 날씨 · 구름 · 첫 프레임 · 주변 시간 프리워밍까지 끝난 뒤 닫습니다 — 완성된 화면이 바로 뜨게.
+  // 날씨·GPU 가 막혀도 앱이 멈추지 않게 상한을 둡니다(상한 뒤에는 지금처럼 준비된 만큼만 보여 줌).
+  const loading = useLoadingProgress();
+  const [splashTimedOut, setSplashTimedOut] = React.useState(false);
+  React.useEffect(() => {
+    const id = setTimeout(() => setSplashTimedOut(true), STARTUP_LOADING_CAP_MS);
+    return () => clearTimeout(id);
+  }, []);
+  const splashReady = loading.startupDone || splashTimedOut;
 
   const [isSplashDismissed, setIsSplashDismissed] = React.useState(false);
   const splashFadeAnim = React.useRef(new Animated.Value(1)).current;
@@ -163,26 +176,26 @@ export default function App() {
   const showGuide = (isSplashDismissed && storeHydrated && !onboardingSeen) || guideReopened;
 
   React.useEffect(() => {
-    if (isAppReady) {
+    if (splashReady) {
       timeTo(splashFadeAnim, 0, 'fast', 'exit', { keepWhenReduced: true }).start(() => setIsSplashDismissed(true));
     }
-  }, [isAppReady]);
+  }, [splashReady]);
 
   React.useEffect(() => {
-    if (!isAppReady) {
+    if (!splashReady) {
       timeTo(contentFade, 1, 'slow', 'enter', { keepWhenReduced: true }).start();
     }
-  }, [isAppReady]);
+  }, [splashReady]);
 
+  // 날씨·대기·구름·주변 시간 프리워밍이 하나의 바로 이어지도록 통합 진행률을 그대로 따라갑니다(뒤로 줄지 않음).
   React.useEffect(() => {
-    let target = 0.15;
-    if (preloadStatus === 'checkingPermissions') target = 0.35;
-    else if (preloadStatus === 'locatingPosition') target = 0.6;
-    else if (preloadStatus === 'analyzingData') target = 0.85;
-    else if (preloadStatus === 'simulationReady') target = 1.0;
-
-    timeTo(progressVal, target, 'slow', 'standard', { useNativeDriver: false, keepWhenReduced: true }).start();
-  }, [preloadStatus]);
+    const target = Math.max(0.03, loading.pct);
+    Animated.timing(progressVal, {
+      toValue: target,
+      duration: 60,
+      useNativeDriver: false,
+    }).start();
+  }, [loading.pct, progressVal]);
 
   // 커스텀 고급 팝업 애니메이션 효과용 상태
   const savedListScale = React.useRef(new Animated.Value(POP_FROM)).current;
@@ -481,7 +494,7 @@ export default function App() {
               opacity: splashFadeAnim,
             },
           ]}
-          pointerEvents={isAppReady ? 'none' : 'auto'}
+          pointerEvents={splashReady ? 'none' : 'auto'}
         >
           <StatusBar translucent backgroundColor="transparent" barStyle="light-content" />
           <Image
@@ -520,7 +533,7 @@ export default function App() {
                   />
                 </View>
                 <Text style={styles.preloadStatusText}>
-                  {t(preloadStatus as any, language)}
+                  {`${loadingStageLabel(loading.stage, language, loading.vol.prewarm)} (${Math.round(loading.pct * 100)}%)`}
                 </Text>
 
                 <Text style={styles.capturedText}>

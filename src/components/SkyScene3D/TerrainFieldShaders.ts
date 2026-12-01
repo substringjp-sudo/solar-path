@@ -327,6 +327,36 @@ uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
 uniform float uCityPatchScale;
 uniform float uCityTimeScale;
+uniform sampler2D uBldHeightTex;
+uniform float uBldHeightValid;
+uniform float uBldHeightHalfM;
+uniform vec2  uBldEyeOffset;
+float sampleBldHeight(vec2 g) {
+  if (uBldHeightValid < 0.5) return 0.0;
+  vec2 bUv = (g + uBldEyeOffset + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
+  if (bUv.x <= 0.002 || bUv.x >= 0.998 || bUv.y <= 0.002 || bUv.y >= 0.998) return 0.0;
+  vec4 t = texture2D(uBldHeightTex, bUv);
+  return (t.r + t.g) * 255.0 + t.b;
+}
+float buildingShadowAt(vec2 g0, float hGround0, vec2 lightHoriz, float lightAltRad) {
+  if (uBldHeightValid < 0.5 || lightAltRad <= 0.002) return 0.0;
+  float best = -1.5;
+  float bestDist = 10.0;
+  for (int i = 0; i < 16; i++) {
+    float u = (float(i) + 0.35) / 16.0;
+    float t = 3.0 + 28.0 * u + 330.0 * u * u;
+    vec2 g = g0 + lightHoriz * t;
+    float bh = sampleBldHeight(g);
+    if (bh > 1.0) {
+      float dh = (uDemValid > 0.5 && dem_inside(g) > 0.5) ? (dem_elevationAt(g) - hGround0) : 0.0;
+      float ang = atan(bh + dh, t);
+      if (ang > best) { best = ang; bestDist = t; }
+    }
+  }
+  if (best < -1.0) return 0.0;
+  float pen = 0.0055 + 0.000035 * bestDist;
+  return smoothstep(lightAltRad - pen, lightAltRad + pen, best);
+}
 varying float vDistM;
 varying float vElevM;
 varying vec3  vNormal;
@@ -735,6 +765,15 @@ void main() {
   }
   // 도심 DEM의 미세 고도 둔덕이 평평한 도로 한가운데에 구불구불한 가짜 언덕 그림자를 드리우지 않도록 억제합니다.
   shade *= 1.0 - 0.85 * paveAny;
+  // 실제 3D 건물이 지면·도로·인도·광장에 드리우는 건물 그림자는 도로 위에서도 100% 선명하게 표현됩니다.
+  if (uBldHeightValid > 0.5 && uShadow > 0.5 && uSunAltRad > 0.002) {
+    vec2 sunH = vec2(sun.x, sun.z);
+    float sl = length(sunH);
+    if (sl > 1e-4) {
+      float bldShade = buildingShadowAt(vGround, elevF, sunH / sl, uSunAltRad);
+      shade = max(shade, bldShade);
+    }
+  }
   ndl *= 1.0 - shade;
 
   // ── 구름이 드리우는 그림자 ──────────────────────────────────────────────
@@ -763,6 +802,14 @@ void main() {
     }
   }
   moonShade *= 1.0 - 0.85 * paveAny;
+  if (uBldHeightValid > 0.5 && uShadow > 0.5 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+    vec2 moonH = vec2(moon.x, moon.z);
+    float ml = length(moonH);
+    if (ml > 1e-4) {
+      float bldMoonShade = buildingShadowAt(vGround, elevF, moonH / ml, uMoonAltRad);
+      moonShade = max(moonShade, bldMoonShade);
+    }
+  }
   ndlMoon *= 1.0 - moonShade;
   ndlMoon *= cloudT;
 

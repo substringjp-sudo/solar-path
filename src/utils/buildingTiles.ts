@@ -612,6 +612,112 @@ export function buildMergedBuildingGeometry(
   };
 }
 
+export const BUILDING_HEIGHT_HALF_M = 1200;
+export const BUILDING_HEIGHT_TEX_SIZE = 512;
+
+export function createEmptyBuildingHeightTexture(): THREE.DataTexture {
+  const tex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 건물 발자국 폴리곤(`BuildingPickIndex`)을 512×512 높이장 텍스처(`±1200 m`)로 스캔라인 래스터화합니다.
+ * - 지형 DEM 은 건물 메시와의 간섭을 막기 위해 `flattenDemForBuildingsAsync` 로 건물 높이를 평탄화하므로,
+ *   지형(땅·도로·인도)과 이웃 건물 외벽·옥상에 건물 그림자를 드리우기 위해 이 전용 2D 건물 높이장을 사용합니다.
+ * - 인코딩: `hM = (tex.r + tex.g) * 255.0 + tex.b` (0 ~ 511 m 범위, 하드웨어 LinearFilter 호환).
+ */
+export function buildBuildingHeightTexture(
+  pick: BuildingPickIndex | undefined | null,
+  halfM = BUILDING_HEIGHT_HALF_M,
+  size = BUILDING_HEIGHT_TEX_SIZE,
+): { texture: THREE.DataTexture; halfM: number } | null {
+  if (!pick || pick.count <= 0) return null;
+  const hGrid = new Float32Array(size * size);
+  const scale = size / (2 * halfM);
+  const xs: number[] = [];
+
+  for (let i = 0; i < pick.count; i++) {
+    const s0 = pick.ringStart[i];
+    const s1 = pick.ringStart[i + 1];
+    const nPts = s1 - s0;
+    if (nPts < 3) continue;
+    const h = Math.max(0, Math.min(510, pick.topH[i]));
+    if (h < 1.5) continue;
+
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (let j = s0; j < s1; j++) {
+      const x = pick.ring[2 * j];
+      const z = pick.ring[2 * j + 1];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    if (maxX < -halfM || minX > halfM || maxZ < -halfM || minZ > halfM) continue;
+
+    const r0 = Math.max(0, Math.min(size - 1, Math.floor((minZ + halfM) * scale)));
+    const r1 = Math.max(0, Math.min(size - 1, Math.ceil((maxZ + halfM) * scale)));
+
+    for (let r = r0; r <= r1; r++) {
+      const z = (r + 0.5) / scale - halfM;
+      xs.length = 0;
+      for (let j = s0, k = s1 - 1; j < s1; k = j++) {
+        const xj = pick.ring[2 * j], zj = pick.ring[2 * j + 1];
+        const xk = pick.ring[2 * k], zk = pick.ring[2 * k + 1];
+        if ((zj <= z && zk > z) || (zk <= z && zj > z)) {
+          const xInt = xj + ((z - zj) * (xk - xj)) / (zk - zj);
+          xs.push(xInt);
+        }
+      }
+      if (xs.length < 2) continue;
+      xs.sort((a, b) => a - b);
+      const rowOff = r * size;
+      for (let p = 0; p + 1 < xs.length; p += 2) {
+        const c0 = Math.max(0, Math.min(size - 1, Math.floor((xs[p] + halfM) * scale)));
+        const c1 = Math.max(0, Math.min(size - 1, Math.ceil((xs[p + 1] + halfM) * scale)));
+        for (let c = c0; c <= c1; c++) {
+          if (h > hGrid[rowOff + c]) hGrid[rowOff + c] = h;
+        }
+      }
+    }
+  }
+
+  const rgba = new Uint8Array(size * size * 4);
+  for (let idx = 0; idx < size * size; idx++) {
+    const h = hGrid[idx];
+    const o = idx * 4;
+    if (h > 0) {
+      const rByte = Math.min(255, Math.floor(h));
+      const gByte = Math.min(255, Math.floor(Math.max(0, h - 255)));
+      const bByte = Math.min(255, Math.round((h - Math.floor(h)) * 255));
+      rgba[o] = rByte;
+      rgba[o + 1] = gByte;
+      rgba[o + 2] = bByte;
+      rgba[o + 3] = 255;
+    } else {
+      rgba[o + 3] = 255;
+    }
+  }
+
+  const texture = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat);
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return { texture, halfM };
+}
+
 /** `BuildingMeshData` -> Three.js `BufferGeometry` 래퍼 */
 export function createBuildingThreeGeometry(data: BuildingMeshData): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();

@@ -101,7 +101,7 @@ import {
   notifyReactComponentRenderStart,
   notifyReactComponentRenderEnd,
 } from '../../utils/cameraPerfTrace';
-import { createMoonGroup, updateMoonPosition, type MoonHandle } from './MoonMesh';
+import { createMoonGroup, updateMoonPosition, setMoonCloudAlpha, type MoonHandle } from './MoonMesh';
 import { createWaterMask2DTexture, type WaterMaskHandle } from '../../utils/waterMask';
 import { loadDemPatch, clearDemCache, type DemPatch } from '../../utils/demTiles';
 import {
@@ -1181,6 +1181,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng);
       mergedBuildingRef.current = merged;
       field.setBuildings(merged);
+      const hm = field.heightMap();
+      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
       demSerialRef.current += 1;
       volSettleRef.current = Math.max(volSettleRef.current, 18);
       sceneDirtyRef.current = true;
@@ -2936,6 +2938,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const bldInRange = Math.hypot(bOff.eastM, bOff.northM) < 2500;
         const bldAerialVisible = altitudeM <= 900;
         buildingFieldRef.current.setVisible(Boolean(layersRef.current.buildings) && bldFresh && bldInRange && bldAerialVisible);
+        const hm = buildingFieldRef.current.heightMap();
+        terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+        terrainFieldRef.current?.setBuildingEyeOffset?.(bOff.eastM, -bOff.northM);
         updateBuildingFieldEye(buildingFieldRef.current, camera);
       }
       if (seaPlaneRef.current) {
@@ -3049,6 +3054,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       if (dayPrewarmKey === prewarmedDayKeyRef.current) return;
       prewarmCancelRef.current?.();
       prewarmedDayKeyRef.current = dayPrewarmKey;
+      setVolumetricStatus({ prewarmDone: false });
       let aborted = false;
       prewarmCancelRef.current = () => { aborted = true; };
       const hourBuckets = buildDayPrewarmBuckets(dayStartMs, vBucketMs);
@@ -3057,22 +3063,23 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const fillSnap = skySettingsRef.current.volumetricFill ?? true;
       // 2026-11-26 시간 막대를 끄는 동안에도 굽기(짧은 조각) — 예전에는 끄는 동안 멈춰, 안 구운 시간으로 가면 구름이 수 초 늦게 바뀌었음.
       // 같은 텍스처를 미리 만드는 것뿐이라 손을 뗐을 때 그림은 그대로(근사 없음). 지금 장면 굽기(volPending)가 우선.
+      // volSettleRef(> 0)를 일시정지 조건에 넣으면, 초기 로딩 시 렌더 루프가 멈춘 상태(framesToRenderRef=0)에서 volSettleRef=18 이 0 으로 줄지 않아 프리워밍이 80%에서 영구 대기(데드락)합니다.
       const shouldPausePrewarm = () =>
         !isActiveRef.current ||
         !glVisibleForProgress(zoomProgressRef.current) ||
         useCelestialStore.getState().isGestureBlocked ||
-        volPendingRef.current ||
-        (volSettleRef.current > 0 && !isSlidingRef.current);
+        volPendingRef.current;
       const focusBucketNow = () => Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000;
       const nearbyBuckets = hourBuckets.filter((bMs) => Math.abs(bMs - vBucketMs) <= 2 * 3600000);
       (async () => {
         const totalHours = nearbyBuckets.length;
-        await new Promise(r => setTimeout(r, 1500));
+        const readyMs: number[] = [];
+        setVolumetricStatus({ prewarm: { active: totalHours > 0, done: 0, total: totalHours, readyMs: [] }, prewarmDone: totalHours === 0 });
+        if (totalHours === 0) return;
+        await new Promise(r => setTimeout(r, 60));
         const tPrewarmAll = perfStart('Prewarm', `nearbyPrewarm(buckets=${totalHours})`);
         let bakedCount = 0;
-        let reportedActive = false;
-        const readyMs: number[] = [];
-        setVolumetricStatus({ prewarm: { active: false, done: 0, total: totalHours, readyMs: [] } });
+        let reportedActive = true;
         const remaining = nearbyBuckets.slice();
         for (let idx = 0; idx < totalHours; idx++) {
           if (aborted) { perfEnd(tPrewarmAll, `aborted at ${idx}/${totalHours}`); return; }
@@ -3098,21 +3105,34 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               setVolumetricStatus({ prewarm: { active: true, done: idx, total: totalHours, readyMs: readyMs.slice() } });
             }
             const tOne = perfStart('Prewarm', `bucket(${idx + 1}/${totalHours})`);
-            await vol.prewarmScenesAsync!([input], () => aborted, undefined, shouldPausePrewarm, true);
+            await vol.prewarmScenesAsync!(
+              [input],
+              () => aborted,
+              (_d, _t, bucketFrac) => {
+                if (!aborted) {
+                  setVolumetricStatus({
+                    prewarm: { active: true, done: idx, total: totalHours, bucketProgress: bucketFrac ?? 0, readyMs: readyMs.slice() },
+                  });
+                }
+              },
+              shouldPausePrewarm,
+              true,
+            );
             perfEnd(tOne);
             bakedCount++;
             if (aborted) { perfEnd(tPrewarmAll, `aborted after bake ${idx + 1}/${totalHours}`); return; }
-            await new Promise(r => setTimeout(r, 250));
+            await new Promise(r => setTimeout(r, 50));
           }
           const done = idx + 1;
           readyMs.push(bMs);
           setVolumetricStatus({
-            prewarm: { active: reportedActive && done < totalHours, done, total: totalHours, readyMs: readyMs.slice() },
+            prewarm: { active: done < totalHours, done, total: totalHours, bucketProgress: 0, readyMs: readyMs.slice() },
           });
         }
         perfEnd(tPrewarmAll, `baked=${bakedCount}/${totalHours}`);
+        if (!aborted) setVolumetricStatus({ prewarmDone: true });
       })().catch(() => {
-        if (!aborted) setVolumetricStatus({ prewarm: null });
+        if (!aborted) setVolumetricStatus({ prewarm: null, prewarmDone: true });
       });
     };
 
@@ -3287,12 +3307,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             volKeyRef.current = key;
             volPendingRef.current = true;
             volSettleRef.current = 0;
-            setVolumetricStatus({ buildingScene: true });
+            setVolumetricStatus({ buildingScene: true, sceneProgress: 0.04 });
             if (framesToRenderRef.current > 1) framesToRenderRef.current = 1;
             const myBuildSeq = ++volBuildSeqRef.current;
             const tW = Date.now();
             const asyncSliceMs = isFirstCloudScene ? 8 : (isSlidingNow ? 4 : 10);
-            vol.setSceneAsync(built.input, isFast, asyncSliceMs).then(applied => {
+            vol.setSceneAsync(built.input, isFast, asyncSliceMs, frac => {
+              if (volBuildSeqRef.current === myBuildSeq) {
+                setVolumetricStatus({ sceneProgress: frac });
+              }
+            }).then(applied => {
               if (volBuildSeqRef.current !== myBuildSeq) return;
               perfLog('Volumetric', isFirstCloudScene ? 'firstBake' : 'sceneBake', Date.now() - tW, `applied=${applied}, fast=${isFast}`);
               volPendingRef.current = false;
@@ -3301,7 +3325,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                 volHasSceneRef.current = true;
                 volSceneOriginRef.current = { latitude: vLat, longitude: vLon };
                 lastVolContMinRef.current = null;
-                setVolumetricStatus({ buildingScene: false, summary: built.summary + layerOpticsNote(built.input.layers, vol.physicsInfo()) });
+                setVolumetricStatus({ buildingScene: false, sceneProgress: 1, summary: built.summary + layerOpticsNote(built.input.layers, vol.physicsInfo()) });
                 const g = built.genus;
                 lastVolSceneRef.current = built.obs ? {
                   t: vDate.toISOString(),
@@ -3333,8 +3357,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }
         }
         // 시간 막대를 끄는 중에도 시작(다른 날로 넘어가면 그날을 곧바로 굽기 시작) — 저화질(도트) 모드에서는 24시간 백그라운드 사전 합성을 생략합니다.
-        if (!isLowSpec && live && volHasSceneRef.current && (!isInteractingNow || isSlidingNow) && !volPendingRef.current && vPath.length > 0 && vol.prewarmScenesAsync) {
+        if (!isLowSpec && live && volHasSceneRef.current && !volPendingRef.current && vPath.length > 0 && vol.prewarmScenesAsync) {
           startDayPrewarmIfNeeded(live, vol, vLat, vLon, vElev, vDate, vBucketMs, vPath, effectiveAz, effectiveElev, altitudeM);
+        }
+        // 프리워밍이 아예 돌지 않는 환경(저화질 · 날씨 없음 · 프리워밍 미지원)은 시작 로딩이 영원히 기다리지 않게 "끝남"으로 표시.
+        if (live && volHasSceneRef.current && !volPendingRef.current && (isLowSpec || vPath.length === 0 || !vol.prewarmScenesAsync)) {
+          setVolumetricStatus({ prewarmDone: true });
         }
         if (volHasSceneRef.current) {
           const nowWall = Date.now();
@@ -3465,6 +3493,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null) => {
       composerNow.setExternalSky(volTex);
       if (sunRef.current) setSunCloudAlpha(sunRef.current, volTex);
+      if (moonRef.current) setMoonCloudAlpha(moonRef.current, volTex);
       if (!volTex) composerNow.setTerrainLit(false);
       for (const h of [terrainFieldRef.current, buildingFieldRef.current, seaPlaneRef.current]) {
         if (!h) continue;
@@ -4455,6 +4484,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const bc = bldCenterRef.current;
     const bOff = localOffsetM({ latitude: bc.lat, longitude: bc.lng }, e.latitude, e.longitude);
     buildingFieldRef.current?.setEyeOffset(bOff.eastM, -bOff.northM);
+    terrainFieldRef.current?.setBuildingEyeOffset?.(bOff.eastM, -bOff.northM);
     skylineCacheRef.current = null;
     reaimPickedTarget();
     requestRender(2);
@@ -4665,6 +4695,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       }
       buildingRetryCountRef.current = 0;
       buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+      terrainFieldRef.current?.setBuildingHeightMap?.(null);
       if (buildingFieldRef.current) {
         buildingFieldRef.current.setVisible(false);
         sceneDirtyRef.current = true;
@@ -4687,6 +4718,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         buildingFieldRef.current.setPatch(demPatchRef.current, demPatchRef.current, demMaskPatchRef.current);
       }
       buildingFieldRef.current.setVisible(true);
+      const hm = buildingFieldRef.current.heightMap();
+      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
       applyEye();
       requestRender(4);
       return;
@@ -4719,6 +4752,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           mergedBuildingRef.current = merged;
           buildingFieldRef.current.setBuildings(merged);
           buildingFieldRef.current.setVisible(true);
+          const hm = buildingFieldRef.current.heightMap();
+          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
           applyEye();
           demSerialRef.current += 1;
           volSettleRef.current = Math.max(volSettleRef.current, 18);

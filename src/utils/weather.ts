@@ -15,6 +15,7 @@ import { gridBucket } from './weatherCacheKey';
 import { getSunPosition } from './celestial';
 import { clearSkyGHIMean, estimateBias, correctCloudAt, LOOKBACK_HOURS, MIN_CLEAR_GHI } from './satelliteBias';
 import { perfStart, perfEnd } from './perfTrace';
+import { setVolumetricStatus } from '../components/VolumetricProbe/volumetricStatus';
 
 // 지구는 utils/earth.ts 한 곳에서만 정의합니다.
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -1194,6 +1195,7 @@ export const fetchDayWeatherRing = async (
     };
 
     let response: Response;
+    setVolumetricStatus({ weatherProgress: 0.08 });
     const tMainRing = perfStart('Weather', `mainRingFetch(${targetDateStr})`);
     try {
       const first = await attemptRingFetch(src, 10000);
@@ -1233,8 +1235,10 @@ export const fetchDayWeatherRing = async (
       throw new Error(`HTTP_ERROR: 날씨 데이터를 가져오지 못했습니다. (${response.status})`);
     }
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
+    setVolumetricStatus({ weatherProgress: 0.36 });
     const data = await response.json();
     perfEnd(tRingJson);
+    setVolumetricStatus({ weatherProgress: 0.46 });
     if (data?.error) {
       if (data?.reason && (data.reason.includes('limit reached') || data.reason.includes('Hourly limit') || data.reason.includes('Minutely usage'))) {
         const stale = staleRealRing(cacheKey, lat, lon, targetDateStr);
@@ -1250,13 +1254,20 @@ export const fetchDayWeatherRing = async (
 
     // 2) 메인 링이 성공했을 때만 바람 및 대기질을 이어서 요청 (429일 때 불필요한 추가 요청 폭주 방지)
     const tAux = perfStart('Weather', 'auxApis(winds+air+thermo+sat)');
+    let auxDone = 0;
+    const stepAux = <T>(p: Promise<T>): Promise<T> =>
+      p.finally(() => {
+        auxDone++;
+        setVolumetricStatus({ weatherProgress: Math.min(0.94, 0.46 + auxDone * 0.12) });
+      });
     const [winds, air, thermo, satIrr] = await Promise.all([
-      fetchLayerWinds(lat, lon, targetDate, signal, nowMs, forceRefresh),
-      fetchAirQuality(lat, lon, targetDate, signal, forceRefresh),
-      fetchThermoProfile(lat, lon, targetDate, signal, nowMs, forceRefresh),
-      fetchSatelliteIrradiance(lat, lon, targetDate, signal, forceRefresh),
+      stepAux(fetchLayerWinds(lat, lon, targetDate, signal, nowMs, forceRefresh)),
+      stepAux(fetchAirQuality(lat, lon, targetDate, signal, forceRefresh)),
+      stepAux(fetchThermoProfile(lat, lon, targetDate, signal, nowMs, forceRefresh)),
+      stepAux(fetchSatelliteIrradiance(lat, lon, targetDate, signal, forceRefresh)),
     ]);
     perfEnd(tAux);
+    setVolumetricStatus({ weatherProgress: 0.98 });
     const tBuildRing = perfStart('Weather', 'ringBuild+Blend');
     const results = Array.isArray(data) ? data : [data];
     const observerRaw = results[0] || (Array.isArray(data) ? data[0] : data);
@@ -1653,8 +1664,8 @@ const fetchTerrainProfileImpl = async (
         if (__DEV__) console.warn('[TerrainAPI] Open-Meteo elevation rate limited (429). Using flat horizon fallback immediately.');
       } else if (response.ok) {
         const tRingJson = perfStart('Weather', 'mainRingJsonParse');
-    const data = await response.json();
-    perfEnd(tRingJson);
+        const data = await response.json();
+        perfEnd(tRingJson);
         if (data && Array.isArray(data.elevation) && data.elevation.length === points.length) {
           results = data.elevation;
         }

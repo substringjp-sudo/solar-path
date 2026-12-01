@@ -47,6 +47,7 @@ import {
   type NightLights,
 } from '../../utils/cityLightMap';
 import { getMoonPositionPrecise } from '../../utils/moonPosition';
+import { getApparentAltitude } from '../../utils/sunsetPhysics';
 import { seaHorizonDipDeg } from '../../utils/earth';
 import { AerialPerspectiveEffect, PrecomputedTexturesGenerator, getAltitudeCorrectionOffset, getMoonDirectionECEF, getSunDirectionECEF } from '@takram/three-atmosphere';
 import { CloudLayer, CloudShape, CloudShapeDetail, CloudsEffect, Turbulence } from '@takram/three-clouds';
@@ -705,14 +706,14 @@ export interface VolumetricScene {
    * §127 setScene 의 비동기판 — 날씨를 잘라 만드는 동안 이전 장면을 계속 그립니다(폰에서 JS 를 1초 넘게 막지 않게).
    * 더 새 setScene/setSceneAsync 가 오면 버려지고 false. isFast 가 참이면 드래그 중 S=128 초고속 모드로 생성합니다.
    */
-  setSceneAsync(input: VolumetricSceneInput, isFast?: boolean, sliceMs?: number): Promise<boolean>;
+  setSceneAsync(input: VolumetricSceneInput, isFast?: boolean, sliceMs?: number, onProgress?: (frac: number) => void): Promise<boolean>;
   /** 해당 장면의 날씨·파동 텍스처가 이미 캐시에 있어 0ms 동기 전환 가능한지 확인합니다. */
   hasCachedScene?(input: VolumetricSceneInput, isFast?: boolean): boolean;
   /** 날짜/날씨 변경 시 하루치 여러 시간대(24h)의 날씨·파동 텍스처를 미리 구워 캐시에 적재합니다. */
   prewarmScenesAsync?(
     inputs: VolumetricSceneInput[],
     shouldAbort?: () => boolean,
-    onProgress?: (done: number, total: number) => void,
+    onProgress?: (done: number, total: number, bucketFrac?: number) => void,
     shouldPause?: () => boolean,
     /** 끄는(상호작용) 동안에도 굽기 — 조각을 PREWARM_SLICE_MS.interacting 으로 짧게. 기본 거짓(예전처럼 멈춤). */
     allowWhileInteracting?: boolean,
@@ -1192,6 +1193,7 @@ export async function createVolumetricScene(
       '  float d = sin(dot(pKm, vec2(0.4695, -0.8829)) * (6.2831853 / 37.0) + 0.6);',
       '  return 0.5 + 0.5 * (0.38 * a + 0.28 * b + 0.18 * c + 0.16 * d);',
       '}',
+      'float volEvalSurfaceCloudTrans(vec3 worldPosKm, vec3 upDir, vec3 lightDir);',
       'void volEvalFarLayer(',
       '  const vec3 camPosKm, const vec3 rayDir, const float rCam,',
       '  const float baseKm, const float thickKm, const float tauV, const float densPow, const float isIce, const float coverFb,',
@@ -1265,7 +1267,9 @@ export async function createVolumetricScene(
       '  vec3 skyE;',
       '  vec3 sunE = GetSunAndSkyIrradiance(hit, hitUp, sunDirection, skyE);',
       '  if (hazeOn > 0.5) sunE *= volSunHazeT(length(hit) - 6360.0, dot(hitUp, sunDirection), hazeP.xy);',
-      '  float sunLit = smoothstep(-0.062, 0.045, dot(hitUp, sunDirection));',
+      '  // 상층·중층 구름이 아래쪽 원거리 2D 지평선 구름 덱(hit) 위에 드리우는 구름 간 그림자',
+      '  float fUpperCloudT = volEvalSurfaceCloudTrans(hit, hitUp, sunDirection);',
+      '  float sunLit = smoothstep(-0.062, 0.045, dot(hitUp, sunDirection)) * fUpperCloudT;',
       '  float cosS = dot(rayDir, sunDirection);',
       '  float gP = isIce > 0.5 ? 0.65 : 0.45;',
       '  float phF = (1.0 - gP * gP) / (12.5663706 * pow(max(1.0 + gP * gP - 2.0 * gP * cosS, 1e-2), 1.5));',
@@ -1273,7 +1277,7 @@ export async function createVolumetricScene(
       '  float ms = exp(-min(tauRay * 0.25, 2.5));',
       '  float backlit = cosS > 0.0 ? exp(-0.42 * tauRay * cosS * cosS) : 1.0;',
       '  vec3 sunTerm = sunE * sunLit * mix(0.03, ph, ms * backlit) * (1.0 - 0.6 * farAirShade);',
-      '  vec3 skyTerm = skyE * (1.0 / 12.5663706) * mix(0.65, 1.0, ms);',
+      '  vec3 skyTerm = skyE * (1.0 / 12.5663706) * mix(0.65, 1.0, ms) * mix(0.75, 1.0, fUpperCloudT);',
       '  vec3 cloudLit = (sunTerm + skyTerm) * (0.7 + 0.3 * ms) + farCityUp * 0.35;',
       '  float fSunL = dot(sunE, vec3(0.2126, 0.7152, 0.0722));',
       '  vec3 fSunChroma = sunE / max(fSunL, 1e-6);',
@@ -1290,10 +1294,11 @@ export async function createVolumetricScene(
       '  vec3 unusedSky;',
       '  GetSunAndSkyIrradiance(pos, upDir, sunDir, outSkyE);',
       '  outSunE = GetSunAndSkyIrradiance(pos, sunDir, sunDir, unusedSky);',
-      '  if (hazeOn > 0.5) outSunE *= volSunHazeT(length(pos) - 6360.0, dot(upDir, sunDir), hazeP.xy);',
+      // volEvalHaze 의 적분(e0 * intG)이 이미 각 고도 u = exp(-h/H) 에서의 태양 연무 투과율 exp(-tau0 * u / muS) 와 다중산란 바닥을 포함하므로,
+      // 여기서 volSunHazeT(지상 전체 경로 감쇠)를 중복 곱하면 일출 직후(muS~0.1) 태양 산란이 exp(-2*tau0/muS) 로 제곱 소멸해 하늘이 검게 죽습니다.
       '  float shade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
-      '  outSunE *= 1.0 - shade;',
-      '  outSkyE = mix(outSkyE, vec3(dot(outSkyE, vec3(0.2126, 0.7152, 0.0722))), 0.75 * shade) * mix(1.0, max(0.55, cloudSkyT), shade);',
+      '  outSunE *= 1.0 - 0.85 * shade;',
+      '  outSkyE = mix(outSkyE, vec3(dot(outSkyE, vec3(0.2126, 0.7152, 0.0722))), 0.45 * shade) * mix(1.0, max(0.62, cloudSkyT), shade);',
       '}',
       'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, out vec3 outT, out vec3 outL) {',
       '  float sinV = max(abs(dot(dir, upDir)), 0.03);',
@@ -1307,29 +1312,33 @@ export async function createVolumetricScene(
       '  float isoMix = mix(0.04, 0.22, thickW);',
       '  float ph = mix((1.0 - fwdMix) * phBody + fwdMix * phFwd, 0.0795775, isoMix);',
       '  vec3 tau0 = hazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hazeP.y));',
-      '  float muS = max(dot(sunDir, upDir), 0.02);',
-      '  vec3 a = tau0 * (1.0 / muS - 1.0 / sinV);',
+      '  float muS = max(dot(sunDir, upDir), 0.05);',
+      // Eddington delta-scaling (1 - w0*g^2 ≈ 0.52): 에어로졸 전방 산란광은 소멸되지 않고 태양 빔과 함께 하부 연무층까지 침투합니다.
+      '  vec3 tauSunEff = tau0 * (1.0 - 0.52 * hazeP.w * g * g);',
+      '  vec3 a = tauSunEff / muS - tau0 / sinV;',
       '  vec3 e0 = tau0 / sinV * exp(-tau0 / sinV);',
       '  vec3 safeA = mix(a, vec3(1e-4), step(abs(a), vec3(1e-4)));',
       '  vec3 intG = mix((exp(-a * endU) - exp(-a)) / safeA, vec3(1.0 - endU) * exp(-a * 0.5 * (1.0 + endU)), step(abs(a), vec3(1e-4)));',
       '  outT = exp(-tau0 / sinV * (1.0 - endU));',
-      '  vec3 skyL = skyE * mix(0.115, 0.175, 1.0 - exp(-hazeP.x * 1.8));',
+      // 반구 하늘 조도(skyE)의 물리적 등방 산란 휘도는 skyE / PI (≈ 0.3183 * skyE)이며, 연무 다중산란과 지표 반사가 더해집니다.
+      // 기존 0.115~0.175 는 배경 레일리 하늘보다 연무 자체 휘도가 절반 이하로 어두워 지평선 위(EL 2°~15°)에 탁하고 어두운 띠를 만들었습니다.
+      '  float msBoost = mix(0.28, 0.36, 1.0 - exp(-hazeP.x * 2.2));',
+      '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10;',
+      '  vec3 skyL = skyE * (msBoost + sunHorGlow);',
       '  outL = hazeP.w * (sunE * ph * e0 * intG + skyL * (vec3(1.0) - outT));',
       '}',
       'float volCloudAirKm(vec3 rayDir, vec2 uv) {',
       '  if (cloudAirShade <= 0.0 && farAirShade <= 0.0) return 0.0;',
       '  float sinT = dot(rayDir, normalize(vCameraPosition));',
       '  float effShade = max(cloudAirShade, farAirShade);',
-      // 광역 구름 덮개가 사방을 닫을수록(effShade·1-cloudSkyT -> 1) 구름 꼭대기 아래 대류권 하부 공기 기둥(cloudAirTopKm)도 직사광 그늘에 들어갑니다.
-      // 조각구름 날(effShade < 0.68)에는 0 이 되어 구름 사이 맑은 파란 하늘을 그대로 유지합니다.
-      '  if (sinT > 0.02) {',
-      '    float canopy = smoothstep(0.68, 0.94, max(effShade, 1.0 - cloudSkyT));',
-      '    return canopy * canopy * effShade * min(max(cloudAirTopKm, 1.5) / max(sinT, 0.06), 80.0);',
-      '  }',
-      '  if (terrainDistOn < 0.5) return 0.0;',
-      '  float k = terrainDistDecodeKm(texture(terrainDist, uv));',
-      '  if (k >= 1e8) return 0.0;',
-      '  return effShade * min(k, 350.0);',
+      '  float k = terrainDistOn > 0.5 ? terrainDistDecodeKm(texture(terrainDist, uv)) : 1e9;',
+      '  if (k < 1e8) return effShade * min(k, 350.0);',
+      // 광역 두꺼운 구름 덮개가 사방을 닫을 때(effShade > 0.72 이고 투과율 cloudSkyT < 0.45)만 구름 꼭대기 아래 대류권 하부 공기 기둥도 그늘에 들어갑니다.
+      // 기존 sinT > 0.02(EL 1.15°) 계단 조건은 지평선(0°~1.15°)에만 그림자 길이 0km 를 주고 1.15° 위부터 갑자기 80km 그림자를 걸어 지평선 위 암흑 띠를 만들었습니다.
+      '  float canopy = smoothstep(0.72, 0.95, effShade) * smoothstep(0.52, 0.22, cloudSkyT);',
+      '  if (canopy <= 0.001) return 0.0;',
+      '  float horEase = smoothstep(-0.005, 0.08, sinT);',
+      '  return canopy * canopy * effShade * horEase * min(max(cloudAirTopKm, 1.5) / max(sinT, 0.08), 65.0);',
       '}',
       // §129 해 쪽 능선 그림자 속 공기의 길이(km) — 눈에서 시작하는 그늘 구간(Bruneton shadow_length 의 뜻과 같음).
       // 능선 하나(눈 위 높이 z, 해 방위로 거리 D)가 해 방향과 직각으로 길게 놓였다고 보고(지형 셰이더 hazeLitWeight 와 같은 모형),
@@ -1351,6 +1360,131 @@ export async function createVolumetricScene(
       '  float sBeyond = cosP * cosT > 1e-4 ? zd.y / (cosT * cosP) : 1e9;',
       // 해가 지평선 아래 2° 로 내려가면 지구 그림자에 맡깁니다(그 아래는 능선 너머 공기도 이미 그늘 — 두 번 빼지 않게).
       '  return clamp(min(sLit, sBeyond), 0.0, maxKm) * smoothstep(-0.035, 0.0, sinA);',
+      '}',
+      // 대기 중 경계층 에어로졸에 의한 3D 빛커튼(내림빛 / 박명광선 / Aerosol Crepuscular Light Curtain):
+      // 시선 위 경계층 에어로졸 구간(0 .. spanKm)을 6 스텝으로 적분하며 각 지점 P(s)에서 태양(또는 밤의 달) 방향(sunDir)으로 광선을 쏘아
+      // 구름 슬랩 밑면(farBaseKm / cloudAirBaseKm)과의 3D 교차점 구름 투과율 및 산 능선 그림자(terShKm)를 평가합니다.
+      // 구름 틈새로 쏟아지는 직사광 빔과 구름 그림자 사이의 공간 명암비(outContrast)를 함께 산출해 에어로졸 전방 산란 장막을 형성합니다.
+      'float volSampleCurtainSlot(vec2 planeKm, int slot) {',
+      '  float bKm = slot == 0 ? farBaseKm.x : slot == 1 ? farBaseKm.y : slot == 2 ? farBaseKm.z : farBaseKm.w;',
+      '  float tauV = slot == 0 ? farTauV.x : slot == 1 ? farTauV.y : slot == 2 ? farTauV.z : farTauV.w;',
+      '  if (bKm < -0.5 || bKm > 7.5 || tauV <= 0.05) return 1.0;',
+      '  float dp = slot == 0 ? farDensPow.x : slot == 1 ? farDensPow.y : slot == 2 ? farDensPow.z : farDensPow.w;',
+      '  float cFb = slot == 0 ? farCoverFb.x : slot == 1 ? farCoverFb.y : slot == 2 ? farCoverFb.z : farCoverFb.w;',
+      '  float lCol = slot == 0 ? farLutCol.x : slot == 1 ? farLutCol.y : slot == 2 ? farLutCol.z : farLutCol.w;',
+      '  vec2 wDr = slot == 0 ? vec2(farDriftU.x, farDriftV.x) : slot == 1 ? vec2(farDriftU.y, farDriftV.y) : slot == 2 ? vec2(farDriftU.z, farDriftV.z) : vec2(farDriftU.w, farDriftV.w);',
+      '  vec2 dKm = slot == 0 ? vec2(farDriftKmU.x, farDriftKmV.x) : slot == 1 ? vec2(farDriftKmU.y, farDriftKmV.y) : slot == 2 ? vec2(farDriftKmU.z, farDriftKmV.z) : vec2(farDriftKmU.w, farDriftKmV.w);',
+      '  vec2 mDr = slot == 0 ? vec2(farMacroDriftU.x, farMacroDriftV.x) : slot == 1 ? vec2(farMacroDriftU.y, farMacroDriftV.y) : slot == 2 ? vec2(farMacroDriftU.z, farMacroDriftV.z) : vec2(farMacroDriftU.w, farMacroDriftV.w);',
+      '  vec4 wM = farWeatherMask[slot];',
+      '  vec4 mM = farMacroMask[slot];',
+      '  vec2 wUv = planeKm / max(farTileKm, 0.5) + wDr;',
+      '  float fA = dot(texture(farWeatherTex, wUv + farLife.xy), wM);',
+      '  float fB = farLifeW > 0.0 ? dot(texture(farWeatherTex, wUv + farLife.zw), wM) : fA;',
+      '  float dens = farLifeW > 0.0 ? genusSheetMix(vec4(fA), vec4(fB), vec4(farLifeW)).x : fA;',
+      '  vec2 wUvB = genusSheetB((planeKm + dKm) / max(farTileKm, 0.5));',
+      '  float fBA = dot(texture(farWeatherTex, wUvB + farLife.xy), wM);',
+      '  float fBB = farLifeW > 0.0 ? dot(texture(farWeatherTex, wUvB + farLife.zw), wM) : fBA;',
+      '  float densB = farLifeW > 0.0 ? genusSheetMix(vec4(fBA), vec4(fBB), vec4(farLifeW)).x : fBA;',
+      '  dens = genusSheetMix(vec4(dens), vec4(densB), vec4(genusSheetW(planeKm + dKm))).x;',
+      '  float farFl = smoothstep(0.78, 0.98, cFb) * 0.34;',
+      '  if (farLsAmt > 0.0) dens = pow(clamp(dens, 0.0, 1.0), exp(-farLsAmt * (1.0 - 0.65 * farFl) * 0.85 * (2.0 * farLsField(planeKm + dKm) - 1.0)));',
+      '  if (farMacroOn > 0.5) {',
+      '    vec2 mUv = (planeKm + mDr) / max(farMacroExtentKm, 1.0) + 0.5;',
+      '    float mCov = (mUv.x < 0.0 || mUv.x > 1.0 || mUv.y < 0.0 || mUv.y > 1.0) ? cFb : dot(farMacroPairAt(mUv, farMacroMix), mM);',
+      '    if (lCol >= -0.5) {',
+      '      vec4 sVec = farMacroLutVec(mCov);',
+      '      float gMS = lCol < 0.5 ? sVec.x : lCol < 1.5 ? sVec.y : lCol < 2.5 ? sVec.z : sVec.w;',
+      '      dens = clamp((dens - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);',
+      '    } else {',
+      '      dens *= mCov;',
+      '    }',
+      '  }',
+      '  if (dens <= 0.005) return 1.0;',
+      '  dens = pow(dens, clamp(dp, 0.4, 2.0));',
+      '  return exp(-min(tauV * dens * 1.35, 6.0));',
+      '}',
+      // 지표면(땅·물·건물 옥상/외벽) 3D 위치 worldPosKm에서 광원(sunDirection) 또는 반사 방향(reflDir)으로 광선을 쏘아
+      // 실제 3D 구름 슬랩(슬롯 0..3)을 통과하는 국소 구름 투과율(0..1)을 계산합니다.
+      'float volEvalSurfaceCloudTrans(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',
+      '  if (farWeatherOn < 0.5) return 1.0;',
+      '  float sinL = dot(lightDir, upDir);',
+      '  if (sinL <= 0.01) return 1.0;',
+      '  float hSurfKm = max(0.0, length(worldPosKm) - 6360.0);',
+      '  float muL = max(sinL, 0.045);',
+      '  float tr = 1.0;',
+      '  for (int sl = 0; sl < 4; sl++) {',
+      '    float bKm = sl == 0 ? farBaseKm.x : sl == 1 ? farBaseKm.y : sl == 2 ? farBaseKm.z : farBaseKm.w;',
+      '    float thKm = sl == 0 ? farThickKm.x : sl == 1 ? farThickKm.y : sl == 2 ? farThickKm.z : farThickKm.w;',
+      '    float tv = sl == 0 ? farTauV.x : sl == 1 ? farTauV.y : sl == 2 ? farTauV.z : farTauV.w;',
+      '    float hCloudKm = bKm + 0.35 * max(thKm, 0.2);',
+      '    if (bKm >= -0.2 && bKm <= 7.5 && tv > 0.05 && hCloudKm > hSurfKm + 0.03) {',
+      '      float tKm = clamp((hCloudKm - hSurfKm) / muL, 0.0, 65.0);',
+      '      vec3 dRel = (worldPosKm + lightDir * tKm) - farOriginKm;',
+      '      vec2 planeKm = vec2(dot(dRel, farEast), dot(dRel, farNorth));',
+      '      tr *= volSampleCurtainSlot(planeKm, sl);',
+      '    }',
+      '  }',
+      '  return tr;',
+      '}',
+      'void volEvalAerosolCurtain(vec3 camPosKm, vec3 rayDir, vec3 upDir, vec3 sunDir, float maxDistKm, float terShKm, out float outLit, out float outContrast) {',
+      '  outLit = 1.0; outContrast = 0.0;',
+      '  float sinSun = dot(sunDir, upDir);',
+      '  if (sinSun <= -0.015) return;',
+      '  float effShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  bool hasCloudDeck = farWeatherOn > 0.5 && effShade > 0.02 && effShade < 0.985 && cloudAirBaseKm < 12.0;',
+      '  bool hasRidge = terShKm > 0.04;',
+      '  if (!hasCloudDeck && !hasRidge) return;',
+      '  int pSlot = -1;',
+      '  float pBaseKm = clamp(cloudAirBaseKm, 0.25, 4.5);',
+      '  if (hasCloudDeck) {',
+      '    for (int sl = 3; sl >= 0; sl--) {',
+      '      float b = sl == 0 ? farBaseKm.x : sl == 1 ? farBaseKm.y : sl == 2 ? farBaseKm.z : farBaseKm.w;',
+      '      float tv = sl == 0 ? farTauV.x : sl == 1 ? farTauV.y : sl == 2 ? farTauV.z : farTauV.w;',
+      '      if (b >= 0.05 && b <= 6.5 && tv > 0.08) { pSlot = sl; pBaseKm = b; break; }',
+      '    }',
+      '  }',
+      '  float zCam = max(0.0, length(camPosKm) - 6360.0);',
+      '  float sinV = dot(rayDir, upDir);',
+      '  float spanKm = clamp(min(maxDistKm, 16.0), 0.35, 16.0);',
+      '  float muS = max(sinSun, 0.035);',
+      '  vec2 p0 = floor(gl_FragCoord.xy);',
+      '  float jitter = fract(52.9829189 * fract(0.06711056 * p0.x + 0.00583715 * p0.y));',
+      '  float wSum = 0.0, litSum = 0.0, litSqSum = 0.0;',
+      '  for (int k = 0; k < 6; k++) {',
+      '    float uStep = (float(k) + 0.15 + 0.70 * jitter) / 6.0;',
+      '    float sKm = spanKm * (uStep * uStep * 0.65 + uStep * 0.35);',
+      '    float hKm = max(0.0, zCam + sKm * sinV + (sKm * sKm) / 12720.0);',
+      '    float w = exp(-hKm / 1.35) * (0.45 + 0.90 * uStep);',
+      '    float stepVis = sKm >= terShKm ? 1.0 : smoothstep(max(0.0, terShKm - 0.35), terShKm + 0.05, sKm);',
+      '    if (stepVis > 0.01 && pSlot >= 0) {',
+      '      float dh = pBaseKm - hKm;',
+      '      if (dh > -0.35) {',
+      '        float tSunKm = clamp(max(0.0, dh) / muS, 0.0, 48.0);',
+      '        vec3 hit = camPosKm + rayDir * sKm + sunDir * tSunKm;',
+      '        vec3 dRel = hit - farOriginKm;',
+      '        vec2 planeKm = vec2(dot(dRel, farEast), dot(dRel, farNorth));',
+      '        float tr = volSampleCurtainSlot(planeKm, pSlot);',
+      '        if (pSlot > 0) {',
+      '          float bUpper = pSlot == 3 ? farBaseKm.z : pSlot == 2 ? farBaseKm.y : farBaseKm.x;',
+      '          if (bUpper > pBaseKm + 0.3 && bUpper <= 6.8) {',
+      '            float tSun2 = clamp(max(0.0, bUpper - hKm) / muS, 0.0, 55.0);',
+      '            vec3 dRel2 = (camPosKm + rayDir * sKm + sunDir * tSun2) - farOriginKm;',
+      '            tr *= volSampleCurtainSlot(vec2(dot(dRel2, farEast), dot(dRel2, farNorth)), pSlot - 1);',
+      '          }',
+      '        }',
+      '        stepVis *= tr;',
+      '      }',
+      '    }',
+      '    wSum += w;',
+      '    litSum += w * stepVis;',
+      '    litSqSum += w * stepVis * stepVis;',
+      '  }',
+      '  outLit = wSum > 1e-5 ? litSum / wSum : 1.0;',
+      '  float varLit = max(0.0, (wSum > 1e-5 ? litSqSum / wSum : 1.0) - outLit * outLit);',
+      // 구름 평균 투과율(1 - effShade) 대비 이 시선 공기 기둥이 햇빛을 더 많이 받을수록 양(+)의 빛기둥 장막, 그림자 속일수록 음(-)의 골짜기가 형성됩니다.
+      '  float meanT = clamp(1.0 - 0.78 * effShade, 0.08, 0.95);',
+      '  float brokenW = smoothstep(0.03, 0.18, effShade) * smoothstep(0.98, 0.72, effShade);',
+      '  outContrast = (outLit - meanT) * brokenW + sqrt(varLit) * 0.45;',
       '}',
       'uniform vec3 cityTerrainIrr;',
       'uniform vec3 cityUplightIrr;',
@@ -1401,21 +1535,28 @@ export async function createVolumetricScene(
       '          vec3 vtSky, vtSkyUnused;',
       '          GetSunAndSkyIrradiance(vtP, vtUp, sunDirection, vtSky);',
       '          vec3 vtSun = GetSunAndSkyIrradiance(vtP, sunDirection, sunDirection, vtSkyUnused);',
-      // 구름 그늘 아래의 하늘빛은 파랗지 않습니다 — takram 은 맑은 하늘의 파란 조도만 알아서, 두꺼운 구름 밑 땅이 청록으로 기울었습니다.
-      // 구름낌(vtL2.a)만큼 하늘빛을 같은 휘도의 중성으로 섞습니다.
-      '          vtSky = mix(vtSky, vec3(dot(vtSky, vec3(0.2126, 0.7152, 0.0722))), 0.75 * max(vtL2.a, cloudAirShade));',
+      // 3D 볼륨 구름 그림자(땅·물·건물): 표면 3D 위치 vtP에서 태양(또는 달) 방향 sunDirection으로 구름층을 투사한 실제 국소 구름 투과율(vtCloudT)을 평가합니다.
+      // 지형/건물/바다 패스에 일괄 반영되어 있던 광역 평균 구름 투과율(avgMeanT) 대비 국소 비율(vtCloudRel)로 복원·변조해,
+      // 구름 덩어리 그림자가 산 능선, 들판, 바다 수면과 윤슬, 도심 건물 옥상과 외벽 위를 구름 이동과 1:1로 동기화되어 흘러가게 합니다.
+      '          float vtCloudT = volEvalSurfaceCloudTrans(vtP, vtUp, sunDirection);',
+      '          float avgMeanT = clamp(1.0 - 0.78 * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0), 0.14, 1.0);',
+      '          float vtCloudRel = farWeatherOn > 0.5 ? clamp(vtCloudT / avgMeanT, 0.0, 2.8) : 1.0;',
+      '          float vtLocalCloudy = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : max(vtL2.a, cloudAirShade);',
+      // 구름 그늘 아래의 하늘빛은 파랗지 않습니다 — 국소 구름 그림자(vtLocalCloudy)와 광역 구름 그늘만큼 하늘빛을 같은 휘도의 중성으로 섞고 은은하게 감쇠합니다.
+      '          vtSky = mix(vtSky, vec3(dot(vtSky, vec3(0.2126, 0.7152, 0.0722))), 0.75 * max(vtLocalCloudy, cloudAirShade * 0.65)) * mix(0.76, 1.05, vtCloudT);',
       '          vec3 vtRad;',
       '          if (vtDistRaw.b > 0.5) {',
-      // 바다(SeaPlane 쌍둥이, B=1): 수체·바닥·포말 = 알베도 × 수평면 조도(직달 × 구름 그림자),
-      // 하늘 되비침 = 맑음(takram) → 구름 덮개(volEvalCloudShell) + 입사 경로 연무(volEvalHaze), 윤슬 = 구름 가림 감쇠.
+      // 바다(SeaPlane 쌍둥이, B=1): 수체·바닥·포말 = 알베도 × 수평면 조도(직달 × 3D 구름 그림자),
+      // 하늘 되비침 = 맑음(takram) → 반사 방향(reflDir) 3D 구름 투영(volEvalSurfaceCloudTrans + volEvalCloudShell) + 입사 경로 연무(volEvalHaze), 윤슬 = 3D 구름 그림자 마스킹.
       '            float cosV = max(0.02, -dot(rayDirection, vtUp));',
       '            float F = 0.02 + 0.98 * pow(1.0 - cosV, 5.0);',
       '            vec3 reflDir = reflect(rayDirection, vtUp);',
       '            vec3 nSun = normalize(sunDirection);',
       '            vec3 tRefl;',
       '            vec3 refl = GetSkyRadiance(vtP, reflDir, 0.0, sunDirection, tRefl);',
-      '            float seaSunBlock = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
-      '            float seaOvercast = clamp(max(vtL2.a, max(cloudAirShade, farAirShade)), 0.0, 1.0);',
+      '            float seaSunBlock = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '            float reflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtL2.a, max(cloudAirShade, farAirShade)), 0.0, 1.0);',
+      '            float seaOvercast = clamp(max(reflCloudA, max(vtL2.a, max(cloudAirShade, farAirShade)) * 0.35), 0.0, 1.0);',
       '            if (seaSunBlock > 0.01) {',
       '              vec3 sunHor = sunDirection - vtUp * dot(sunDirection, vtUp);',
       '              float sunHorL = length(sunHor);',
@@ -1453,8 +1594,8 @@ export async function createVolumetricScene(
       '              refl = refl * rT + rL;',
       '            }',
       '            float vtSunH = max(0.0, sunElevSin);',
-      '            float seaDirectSun = vtLit.a * (1.0 - seaSunBlock);',
-      '            vec3 body = vtAlb * (1.0 / 3.14159265) * (vtSun * vtSunH * (seaDirectSun + vtFill * (1.0 - seaSunBlock)) + vtSky);',
+      '            float seaDirectSun = vtLit.a * vtCloudRel * (1.0 - seaSunBlock);',
+      '            vec3 body = vtAlb * (1.0 / 3.14159265) * (vtSun * vtSunH * (seaDirectSun + vtFill * (1.0 - 0.75 * seaSunBlock)) + vtSky);',
       '            vec3 V = -rayDirection;',
       '            vec3 Hh = normalize(V + nSun);',
       '            float cosN = max(dot(Hh, vtUp), 1e-3);',
@@ -1462,24 +1603,26 @@ export async function createVolumetricScene(
       '            float sv = clamp(seaSlopeVar, 1e-3, 0.025);',
       '            float pg = min(exp(-min(tan2 / sv, 50.0)) / (3.14159265 * sv * pow(cosN, 4.0)), 220.0);',
       '            float Fg = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, Hh), 0.0, 1.0), 5.0);',
-      // 해가 뜨기 전(지평선 아래)에는 윤슬을 끄고, 구름이 두꺼울수록 직달 윤슬을 비선형으로 감쇠합니다.
+      // 해가 뜨기 전(지평선 아래)에는 윤슬을 끄고, 구름 그림자가 진 수면에서는 직달 윤슬을 끄며 구름 틈새 햇빛 아래에서만 윤슬이 반짝이게 합니다.
       '            float sunVisSea = smoothstep(-0.005, 0.02, sunElevSin);',
       '            float nearFade = smoothstep(0.45, 0.08, cosV) * smoothstep(0.04, 0.30, vtKm);',
-      '            vec3 glint = vtSun * (vtLit.a * pow(1.0 - seaSunBlock, 2.5)) * Fg * pg / (4.0 * cosV) * 0.65 * nearFade * sunVisSea;',
+      '            vec3 glint = vtSun * (vtLit.a * vtCloudRel * pow(1.0 - seaSunBlock, 2.2)) * Fg * pg / (4.0 * cosV) * 0.65 * nearFade * sunVisSea;',
       '            vtRad = mix(body, refl, F) + glint;',
       '          } else {',
-      '            // 해 직달(Lambert × 산·구름 그림자) + 하늘빛과 구름을 뚫은 확산 햇빛(수평면 몫) × 하늘 보임·사면 방향.',
+      '            // 해 직달(Lambert × 산 능선 그림자 × 3D 볼륨 구름 그림자 vtCloudRel) + 하늘빛과 구름을 뚫은 확산 햇빛(수평면 몫) × 하늘 보임·사면 방향.',
       '            float vtSunH = max(0.0, dot(vtUp, sunDirection));',
       '            float isBld = (vtDistRaw.b > 0.25 && vtDistRaw.b <= 0.5) ? 1.0 : 0.0;',
       '            // 건물은 vtWet(lit2.g)에 실제 벽면 정규화 높이(0.02..0.90, 옥상 0.98)를 담아 전달합니다.',
       '            float isWall = isBld * (1.0 - step(0.94, vtWet));',
       '            float wallH = isBld > 0.5 ? clamp((vtWet - 0.02) / 0.88, 0.0, 1.0) : 0.0;',
+      '            float vtDirectLit = vtLit.a * vtCloudRel;',
+      '            float vtFillLocal = vtFill * mix(0.65, 1.25, vtLocalCloudy);',
       '            // 1) 지면 접촉 수직 AO (낮·박명 건물 하단 접지부 부드러운 협곡 그늘)',
       '            float contactAo = mix(1.0, mix(0.62, 1.0, smoothstep(0.0, 0.42, wallH)), isWall);',
-      '            // 2) Townscaper 스타일: 상부 차가운 하늘 반구광(coolSky) + 하부 따뜻한 지면 반사광(warmBounce) 색온도 분리',
+      '            // 2) Townscaper 스타일: 상부 차가운 하늘 반구광(coolSky) + 하부 따뜻한 지면 반사광(warmBounce, 구름 그늘에서 직달 반사 감쇠) 색온도 분리',
       '            vec3 coolSky = vtSky * mix(vec3(1.0), vec3(0.90, 0.96, 1.10), isWall * wallH);',
-      '            vec3 warmBounce = (vtSky * 0.24 + vtSun * vtSunH * 0.16) * vec3(1.18, 0.98, 0.76) * (1.0 - 0.70 * wallH) * isWall;',
-      '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtLit.a + ((coolSky + vtSun * vtSunH * vtFill) * vtAmb + warmBounce) * contactAo);',
+      '            vec3 warmBounce = (vtSky * 0.24 + vtSun * vtSunH * (0.16 * mix(0.20, 1.0, vtCloudT))) * vec3(1.18, 0.98, 0.76) * (1.0 - 0.70 * wallH) * isWall;',
+      '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((coolSky + vtSun * vtSunH * vtFillLocal) * vtAmb + warmBounce) * contactAo);',
       // 야간 스카이글로우 간접광: 암부 대비를 유지하면서 밝은 방향 건물 외벽은 은은하게 드러냄
       '            vtRad += vtAlb * albedoScale * cityTerrainIrr * (0.04 + 0.96 * pow(clamp(vtAmb, 0.0, 1.5), 1.35)) * contactAo;',
       // 3) Dystopika·Mapbox 스타일: 도심 지상 반사광 + 건물 하단 거리광 쿠션(streetCushion) + 옥상 파라펫 단차(roofCoping)
@@ -1490,29 +1633,39 @@ export async function createVolumetricScene(
       '              vtRad *= roofCoping;',
       '              vtRad += vtAlb * albedoScale * cityUplightIrr * wallUplight * isWall;',
       '            }',
-      // 4) Sky·Firewatch 스타일: 역광·박명 스치는 프레넬 림라이트 (건물 상단 모서리·산 능선이 볼륨 하늘빛에 자연스럽게 녹아듦)
+      // 4) Sky·Firewatch 스타일: 역광·박명 스치는 프레넬 림라이트 (구름 그림자 속에서는 직사 림라이트를 줄이고 하늘 확산 림라이트 위주로)
       '            float cosVS = clamp(dot(rayDirection, sunDirection), 0.0, 1.0);',
       '            float rimMask = isBld > 0.5',
       '              ? smoothstep(0.35, 0.95, wallH) * (0.35 + 0.65 * clamp(vtAmb, 0.0, 1.2))',
       '              : smoothstep(0.62, 0.96, vtAmb) * smoothstep(0.08, 0.45, vtKm);',
-      '            vec3 rimLight = (vtSun * 0.07 + vtSky * 0.30 + cityTerrainIrr * 0.35) * pow(cosVS, 2.2) * rimMask;',
+      '            vec3 rimLight = (vtSun * (0.07 * mix(0.20, 1.0, vtCloudT)) + vtSky * 0.30 + cityTerrainIrr * 0.35) * pow(cosVS, 2.2) * rimMask;',
       '            vtRad += vtAlb * albedoScale * rimLight;',
-      // 젖은 갯벌·모래: 건물이 아닌 실제 지형(isBld < 0.5)에서만 스치는 각 하늘 되비침 적용
+      // 젖은 갯벌·모래·내륙 수면(강·호수): 건물이 아닌 실제 지형(isBld < 0.5)에서만 스치는 각 하늘·구름 되비침 및 3D 구름 그림자 윤슬 적용
       '            if (isBld < 0.5 && vtWet > 0.004) {',
       '              float wCosV = max(0.02, -dot(rayDirection, vtUp));',
       '              float wF = 0.02 + 0.98 * pow(1.0 - wCosV, 5.0);',
+      '              vec3 wReflDir = reflect(rayDirection, vtUp);',
       '              vec3 wT;',
-      '              vec3 wRefl = GetSkyRadiance(vtP, reflect(rayDirection, vtUp), 0.0, sunDirection, wT);',
+      '              vec3 wRefl = GetSkyRadiance(vtP, wReflDir, 0.0, sunDirection, wT);',
+      '              float wReflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtL2.a, cloudAirShade), 0.0, 1.0);',
+      '              if (wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {',
+      '                float zCamW = max(0.0, length(vCameraPosition) - 6360.0);',
+      '                float zVtW = max(0.0, length(vtP) - 6360.0);',
+      '                float wReflBaseKm = clamp(cloudAirBaseKm + zCamW - zVtW, 0.2, 20.0);',
+      '                float wDRefl = clamp((sqrt(wCosV * wCosV + 2.0 * wReflBaseKm / 6360.0) - wCosV) * 6360.0, 0.2, 250.0);',
+      '                vec3 wReflStart = length(vtP) < 6360.002 ? vtUp * 6360.002 : vtP;',
+      '                vec3 wCloudRefl = volEvalCloudShell(wReflStart, wReflDir, wDRefl, clamp(1.0 - vtCloudT, 0.0, 1.0));',
+      '                wRefl = mix(wRefl, wCloudRefl, wReflCloudA);',
+      '              }',
       '              vtRad = mix(vtRad, wRefl, clamp(wF * vtWet, 0.0, 1.0));',
-      // 해의 되비침(윤슬): 젖은 갯벌은 바다보다 거칠어(경사 분산 0.035) 해 둘레로 넓게 번집니다. 직달 몫에서 Lambert 를 뺀
-      // 산·구름 그림자 몫만 씁니다(평지 가정 — a = ndl·그림자, ndl = sin(해 고도)).
+      // 해의 되비침(윤슬): 젖은 갯벌·내륙 수면에서도 3D 구름 투과율(vtCloudT)로 윤슬을 마스킹해 구름 그늘에서는 윤슬이 사라지고 구름 틈새에서만 반짝입니다.
       '              vec3 wV = -rayDirection;',
       '              vec3 wH = normalize(wV + sunDirection);',
       '              float wCosN = max(dot(wH, vtUp), 1e-3);',
       '              float wTan2 = max(0.0, 1.0 - wCosN * wCosN) / (wCosN * wCosN);',
       '              float wPg = min(exp(-min(wTan2 / 0.035, 50.0)) / (3.14159265 * 0.035 * pow(wCosN, 4.0)), 220.0);',
       '              float wFg = 0.02 + 0.98 * pow(1.0 - clamp(dot(wV, wH), 0.0, 1.0), 5.0);',
-      '              float wetSunT = vtLit.a * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
+      '              float wetSunT = vtDirectLit * vtCloudT;',
       '              vtRad += vtSun * min(wetSunT / max(vtSunH, 0.05), 1.0) * wFg * wPg / (4.0 * wCosV) * vtWet * 0.5;',
       '            }',
       '            // 5) 볼륨 구름의 0.5x/0.28x 반해상도 십자(+) 중첩 스티플 질감을 건물·지형 표면에도 그대로 재현',
@@ -1599,14 +1752,15 @@ export async function createVolumetricScene(
       '    #endif',
       '    float fTer = 0.0;',
       '    if (terrainDistOn > 0.5) { float k = terrainDistDecodeKm(texture(terrainDist, uv)); if (k < 1e8) fTer = 1.0; }',
-      // 광역 두꺼운 구름 덮개(비구름·전천 흐림) 아래에서는 구름의 얇은 틈 너머 배경 대기도 직달 레일리 코발트블루 대신 상층 확산 투과광(cloudSkyT)으로 감쇠·중성화됩니다.
-      '    float skyCanopy = smoothstep(0.68, 0.94, max(max(cloudAirShade, farAirShade), 1.0 - cloudSkyT)) * clamp(1.0 - cloudSkyT, 0.0, 1.0);',
+      // 광역 두꺼운 구름 덮개(비구름·전천 흐림) 아래에서는 구름이 실제로 덮인 픽셀(fOv.a) 주변과 짙은 전천 흐림(cloudSkyT < 0.45)에서만 배경 대기를 상층 확산 투과광으로 중성화합니다.
+      // 얇은 박무나 구름이 비어 있는 지평선 하늘까지 일괄 탈채도·감쇠시키면 지평선 위 하늘이 탁한 회갈색/먹색으로 죽는 현상이 생깁니다.
+      '    float skyCanopy = smoothstep(0.75, 0.96, max(cloudAirShade, farAirShade)) * smoothstep(0.48, 0.18, cloudSkyT) * mix(0.25, 1.0, smoothstep(0.05, 0.65, fOv.a));',
       '    if (skyCanopy > 0.005 && fTer < 0.5 && fOv.a < 0.999) {',
       '      vec3 bgOnly = max(outputColor.rgb - fOv.rgb, vec3(0.0));',
       '      float bgL = dot(bgOnly, vec3(0.2126, 0.7152, 0.0722));',
       '      float bgBlue = clamp((bgOnly.b - bgOnly.r) / max(bgL, 1e-5), 0.0, 1.0);',
-      '      vec3 greyBg = mix(bgOnly, vec3(bgL) * vec3(0.96, 0.98, 1.02), clamp(skyCanopy * (0.65 + 0.35 * bgBlue), 0.0, 0.88));',
-      '      greyBg *= mix(1.0, clamp(cloudSkyT * 1.45, 0.38, 0.88), skyCanopy * 0.65);',
+      '      vec3 greyBg = mix(bgOnly, vec3(bgL) * vec3(0.96, 0.98, 1.02), clamp(skyCanopy * (0.50 + 0.35 * bgBlue), 0.0, 0.78));',
+      '      greyBg *= mix(1.0, clamp(cloudSkyT * 1.65, 0.55, 0.94), skyCanopy * 0.50);',
       '      outputColor.rgb = fOv.rgb + greyBg;',
       '    }',
       '    if (fTer < 0.5 && fOv.a < 0.995 && farBaseKm.x >= -0.5) {',
@@ -1700,34 +1854,69 @@ export async function createVolumetricScene(
       '  float dClHorizon = max(dBaseCl, smoothstep(0.04, -0.01, hS) * 100.0);',
       '  float hClKm = mix(dClHorizon, max(dClHorizon, fCloudDist), fCloudAlpha);',
       '  float hUCl = exp(-min(hClKm, 1e4) * hSin / hH);',
-      '  vec3 hSunE, hSkyE, hTBg, hLBg, hTCl, hLCl;',
-      '  volHazeIrradiance(vCameraPosition, hUp, hNSun, hSunE, hSkyE);',
-      '  volEvalHaze(hRd, hUp, hNSun, hSunE, hSkyE, hUBg, hTBg, hLBg);',
+      // 지형·건물·산 능선 앞의 공기 구간(0 .. hKm)이 실제로 태양/달 직사광을 받는 비율을 계산합니다.
+      // 해나 달이 산 능선·건물 뒤에 가려져 있을 때(volTerrainShadowKm)나 지형/건물이 그늘(terrainLit.a = 0)일 때 지형·사물 앞에 밝은 전방 산란 헤일로가 뜨지 않게 차폐합니다.
+      '  float hCosS = dot(hRd, hNSun);',
+      '  float hSinSunRaw = dot(hUp, hNSun);',
+      '  float hTerShKm = volTerrainShadowKm(hRd, min(hKm, 120.0));',
+      '  float hSpanBgKm = min(hKm, hH / hSin * 2.5);',
+      '  float hTerSunVis = clamp(1.0 - hTerShKm / max(hSpanBgKm, 0.05), 0.0, 1.0);',
+      '  if (hKm < 1e8 && terrainLitOn > 0.5 && hCosS > 0.35) {',
+      '    vec3 hTgtP = vCameraPosition + hRd * hKm;',
+      '    float hTgtCloudT = volEvalSurfaceCloudTrans(hTgtP, normalize(hTgtP), hNSun);',
+      '    float hTargetSunLit = clamp(texture(terrainLit, uv).a / max(0.04, hSinSunRaw), 0.0, 1.0) * hTgtCloudT;',
+      '    float hFwdCone = smoothstep(0.35, 0.96, hCosS) * exp(-hKm / 18.0);',
+      '    hTerSunVis *= mix(1.0, hTargetSunLit, hFwdCone);',
+      '  }',
       '  vec4 hOv = vec4(0.0);',
       '  #ifdef HAS_OVERLAY',
       '  hOv = texture(overlayBuffer, uv);',
       '  #endif',
       '  vec3 hClPart = hOv.rgb + fCloudRgb;',
       '  float hClCov = clamp(hOv.a + fCloudAlpha, 0.0, 1.0);',
-      // 2026-11-18 구름 앞 연무 자기 그림자: 3D 구름(hOv.a)과 2D 원거리 구름(fCloudAlpha)을 합친 전체 불투명도(hClCov)를 반영하고,
-      // 일몰 직전 낮은 태양 고도에서는 구름 꼭대기(cloudAirTopKm)가 앞쪽 연무층에 긴 그림자(cloudAirTopKm / sin(태양고도))를 드리우도록 확장합니다.
-      '  float hCosS = dot(hRd, hNSun);',
-      '  float hSinSunRaw = dot(hUp, hNSun);',
-      '  float hSinSun = max(0.025, hSinSunRaw);',
-      '  float hShadowSpanKm = max(2.20 / sqrt(max(1e-4, 1.0 - hCosS * hCosS)), max(cloudAirTopKm, 1.5) / hSinSun * smoothstep(0.0, 0.75, hCosS));',
-      '  float hOwnFrac = hCosS > 0.0 ? clamp(hShadowSpanKm / max(hClKm, 0.01), 0.0, 1.0) * hClCov : 0.0;',
-      '  vec3 hSkyECl = hSkyE * mix(1.0, max(0.35, cloudSkyT * 0.75), 0.65 * hOwnFrac);',
-      '  volEvalHaze(hRd, hUp, hNSun, hSunE * (1.0 - hOwnFrac), hSkyECl, hUCl, hTCl, hLCl);',
+      // 에어로졸 3D 빛커튼(Aerosol Light Curtain): 시선 위 경계층 공기 기둥이 구름 틈새와 산 능선 너머로 받는 직사광 비율(hCurtainLit)과
+      // 공간 명암 대비(hCurtainContrast)를 구해 에어로졸의 직사 Mie 전방 산란에 결합합니다.
+      '  float hCurtainLit = 1.0, hCurtainContrast = 0.0;',
+      '  volEvalAerosolCurtain(vCameraPosition, hRd, hUp, hNSun, min(hKm, max(hClKm, 4.0)), hTerShKm, hCurtainLit, hCurtainContrast);',
+      '  #ifdef HAS_SHADOW_LENGTH',
+      '  float hExactShKm = texture(shadowLengthBuffer, uv).r;',
+      '  float hExactLit = clamp(1.0 - hExactShKm / max(min(hKm, 12.0), 0.2), 0.0, 1.0);',
+      '  hCurtainLit = mix(hCurtainLit, hExactLit, 0.55);',
+      '  #endif',
+      '  vec3 hSunE, hSkyE, hTBg, hLBg, hTCl, hLCl;',
+      '  volHazeIrradiance(vCameraPosition, hUp, hNSun, hSunE, hSkyE);',
+      // 구름에 의해 일괄 감쇠된 평균 직사광(hSunE)을 이 시선 공기 기둥의 실제 3D 빛커튼 투과율(hCurtainLit)로 복원·변조합니다.
+      '  float hAvgUnshade = 1.0 / max(1.0 - 0.85 * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0), 0.18);',
+      '  float hAerosolVis = smoothstep(0.015, 0.22, hazeP.x);',
+      '  float hFwdBeam = smoothstep(-0.15, 0.92, hCosS);',
+      '  float hCurtainGain = mix(1.0, hCurtainLit * hAvgUnshade, 0.78 * hAerosolVis) * (1.0 + max(0.0, hCurtainContrast) * (0.85 + 1.15 * hFwdBeam) * hAerosolVis);',
+      '  vec3 hSunEBg = hSunE * hTerSunVis * clamp(hCurtainGain, 0.08, 3.2);',
+      '  volEvalHaze(hRd, hUp, hNSun, hSunEBg, hSkyE, hUBg, hTBg, hLBg);',
+      // 2026-11-18 구름 앞 연무 자기 그림자 + 구름 밑 빛커튼: 구름 바로 아래/앞 공기 기둥에서도 구름 틈새를 통과한 빛줄기(hCurtainLit)가 살아나도록 결합합니다.
+      '  float hSinSun = max(0.06, hSinSunRaw);',
+      '  float hCloudTopEff = min(max(cloudAirTopKm, 1.2), 2.6);',
+      '  float hShadowSpanKm = max(2.20 / sqrt(max(1e-4, 1.0 - hCosS * hCosS)), hCloudTopEff / hSinSun * smoothstep(0.0, 0.75, hCosS));',
+      '  float hFwdCloudBlock = hClCov * smoothstep(0.35, 0.94, hCosS) * (1.0 - 0.65 * hCurtainLit);',
+      '  float hOwnFrac = hCosS > 0.0 ? clamp(max(hShadowSpanKm / max(hClKm, 0.01) * hClCov * (1.0 - 0.70 * hCurtainLit), hFwdCloudBlock), 0.0, 1.0) : 0.0;',
+      '  vec3 hSkyECl = hSkyE * mix(1.0, max(0.45, cloudSkyT * 0.82), 0.55 * hOwnFrac);',
+      '  vec3 hSunECl = hSunEBg * (1.0 - 0.92 * hOwnFrac);',
+      '  volEvalHaze(hRd, hUp, hNSun, hSunECl, hSkyECl, hUCl, hTCl, hLCl);',
+      // 빛커튼 다중산란 쉬머(Curtain Veil Glow): 에어로졸 농도(hazeP.x)와 전방 산란각(hCosS)에 비례해 구름 틈새 아래 공기 기둥에 부드러운 빛의 장막을 드리웁니다.
+      '  float hCurtainShaft = max(0.0, hCurtainLit - 0.25 * hClCov) * smoothstep(0.02, 0.28, max(cloudAirShade, farAirShade));',
+      '  float hVeilPhase = (0.22 + 0.78 * pow(max(0.0, hCosS), 2.2)) * smoothstep(-0.08, 0.38, hS) * (1.0 - smoothstep(0.45, 0.92, hS));',
+      '  vec3 hCurtainGlow = hSunE * hAvgUnshade * hTerSunVis * (hCurtainShaft * (0.55 + 0.95 * max(0.0, hCurtainContrast))) * hVeilPhase * (1.0 - hTBg) * (0.045 * hAerosolVis);',
+      '  hLBg += hCurtainGlow;',
+      '  hLCl += hCurtainGlow * (1.0 - 0.55 * hOwnFrac);',
       '  vec3 hBgPart = max(outputColor.rgb - hClPart, vec3(0.0));',
-      // 일몰·박명 지평선 연무 역광 투과(Horizon Twilight Transillumination):
-      // 해가 지평선 아래로 내려가면 지상 카메라 위치의 직사광(hSunE)이 0이 되고 반구 평균 하늘 조도(hSkyE*0.14)만 남아,
-      // 지평선(sinV≈0.03, hTBg≈0)에서 밝은 황금빛 노을 아치(hBgPart)가 어두운 회자주색 연무로 지워지던 현상을 막습니다.
-      '  float hHorW = exp(-max(hS, 0.0) / 0.16) * step(1e8, hKm);',
-      '  float hTwW = smoothstep(0.18, -0.005, hSinSunRaw);',
-      '  float hTransW = max(0.55 * hHorW, hTwW * (0.50 + 0.46 * hHorW));',
-      '  hLBg = max(hLBg, hBgPart * hazeP.w * (vec3(1.0) - hTBg) * hTransW);',
+      // 지평선~중저고도(EL 0°~25°) 연무 다중산란·역광 연속 전이(Horizon-to-Sky Continuous Coupling):
+      '  float hHorW = exp(-max(hS, 0.0) / 0.38) * step(1e8, hKm);',
+      '  float hTwW = smoothstep(0.28, -0.01, hSinSunRaw);',
+      '  float hSunFwd = smoothstep(-0.2, 0.85, hCosS);',
+      '  float hTransW = clamp(max(mix(0.48, 0.72, hSunFwd) * hHorW, hTwW * (0.52 + 0.44 * hHorW)), 0.0, 0.96);',
+      '  vec3 hBgScatter = hBgPart * hazeP.w * (vec3(1.0) - hTBg);',
+      '  hLBg = mix(hLBg, max(hLBg, hBgScatter), hTransW);',
       '  float nDim = 1.0 - 0.72 * clamp(nightDark, 0.0, 1.0);',
-      '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.55 * hOwnFrac, 0.0, 1.0);',
+      '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
       '  outputColor.rgb = hBgPart * hTBg * nDim + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl) * nDim;',
       '}',
     ].join('\n');
@@ -1815,14 +2004,20 @@ export async function createVolumetricScene(
     for (const L of p.layers) {
       if (!L || !(L.cover > 0)) continue;
       const baseOp = L.genus ? AIR_OPACITY[L.genus] ?? 0.7 : 0.7;
-      const dsOp = L.genus === 'ci' || L.genus === 'cs'
-        ? 1 - Math.exp(-((L.opts?.densityScale ?? GENUS[L.genus].densityScale) * (L.thicknessM ?? GENUS[L.genus].height) * 0.04))
-        : 0;
-      const effOp = Math.min(1, Math.max(baseOp, dsOp));
+      const ds = L.opts?.densityScale ?? (L.genus ? GENUS[L.genus].densityScale : undefined);
+      const th = L.thicknessM ?? (L.genus ? GENUS[L.genus].height : 1000);
+      const tauEst = typeof ds === 'number' && Number.isFinite(ds) ? ds * th * 0.04 : undefined;
+      // 얇은 densityScale(박무·연한 구름)이 지정된 층은 실제 광학두께(1 - exp(-tau))를 상한으로 반영해 τ=0.04 박무가 불투명도 0.95 층운 천장으로 둔갑하지 않게 합니다.
+      const effOp = L.genus === 'ci' || L.genus === 'cs'
+        ? Math.min(1, Math.max(baseOp, tauEst != null ? 1 - Math.exp(-tauEst) : 0))
+        : tauEst != null && L.opts?.densityScale != null
+          ? Math.min(baseOp, 1 - Math.exp(-tauEst * 1.15))
+          : baseOp;
       const o = Math.min(1, L.cover) * effOp;
       if (o <= 0.02) continue;
       T *= 1 - o;
-      top = Math.max(top, L.baseKm + (L.thicknessM ?? 1000) / 1000);
+      // 상층 얇은 권운(o < 0.15)이 cloudAirTopKm 를 9~10km 로 끌어올려 저층 연무 그림자 길이를 100km 이상 부풀리지 않도록 실질 차폐 층만 꼭대기 고도에 반영합니다.
+      if (o >= 0.12 || top === 0) top = Math.max(top, L.baseKm + (L.thicknessM ?? 1000) / 1000);
       base = Math.min(base, L.baseKm);
       baseSum += L.baseKm * o;
       baseW += o;
@@ -2500,9 +2695,13 @@ export async function createVolumetricScene(
     }
     aerial.worldToECEFMatrix.copy(worldToECEF);
     clouds.worldToECEFMatrix.copy(worldToECEF);
-    // 2026-11-18 하늘 화면 카메라의 화면 중심 이동(setViewOffset)을 똑같이 — 빠지면 구름·해/달 빛무리 층이 천체 표시와 위아래로 어긋남(사용자 보고).
-    if (Math.abs(viewOffsetYFrac) > 1e-4) camera.setViewOffset(1000, 1000, 0, viewOffsetYFrac * 1000, 1000, 1000);
-    else if (camera.view?.enabled) camera.clearViewOffset();
+    // 2026-11-18 하늘 화면 카메라의 화면 중심 이동(setViewOffset)을 종횡비(aspect)까지 똑같이 맞춥니다.
+    if (Math.abs(viewOffsetYFrac) > 1e-4) {
+      const aw = 1000 * (camera.aspect || 1);
+      camera.setViewOffset(aw, 1000, 0, viewOffsetYFrac * 1000, aw, 1000);
+    } else if (camera.view?.enabled) {
+      camera.clearViewOffset();
+    }
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld(true);
     const prevHighAlt = lastViewAltM > 250;
@@ -2540,6 +2739,22 @@ export async function createVolumetricScene(
     getSunDirectionECEF(date, sun);
     const sunAlt = altOf(sun);
     lastTrueSunAlt = sunAlt;
+    // 3D 태양 원반(SunMesh)은 대기 굴절이 반영된 겉보기 고도(getApparentAltitude)에 놓이므로,
+    // 볼륨 대기·에어로졸 산란의 태양 방향(sun)도 태양이 떠 있는 동안 동일한 겉보기 고도로 회전시켜 카메라 각도와 무관하게 원반과 대기 산란 중심이 정확히 일치하게 합니다.
+    if (sunAlt > -2.5) {
+      const appAlt = getApparentAltitude(sunAlt);
+      const dAltRad = ((appAlt - sunAlt) * Math.PI) / 180;
+      if (Math.abs(dAltRad) > 1e-5) {
+        const local = sun.clone().transformDirection(curNue.clone().invert());
+        const hLen = Math.hypot(local.x, local.z);
+        if (hLen > 1e-6) {
+          const appRad = (appAlt * Math.PI) / 180;
+          const c = Math.cos(appRad) / hLen;
+          local.set(local.x * c, Math.sin(appRad), local.z * c).transformDirection(curNue).normalize();
+          sun.copy(local);
+        }
+      }
+    }
     moonGain = 0;
     moonBlend = 0;
     rawMoonGain = 0;
@@ -2733,8 +2948,15 @@ export async function createVolumetricScene(
     let T = 1;
     p.layers.forEach((L, i) => {
       if (!L || !L.genus || !(L.cover > 0)) return;
-      const tau = i === 0 && (L.opts as { wave?: unknown } | undefined)?.wave ? lastWaveInfo?.tauUsed : undefined;
-      const td = tau != null && Number.isFinite(tau) ? 1 / (1 + 0.1125 * tau) : TD_GENUS[L.genus] ?? 0.5;
+      const waveTau = i === 0 && (L.opts as { wave?: unknown } | undefined)?.wave ? lastWaveInfo?.tauUsed : undefined;
+      const explicitTau = L.opts?.densityScale != null
+        ? L.opts.densityScale * (L.thicknessM ?? GENUS[L.genus].height) * 0.04
+        : undefined;
+      const tau = waveTau ?? explicitTau;
+      const tdGenus = TD_GENUS[L.genus] ?? 0.5;
+      const td = tau != null && Number.isFinite(tau)
+        ? Math.max(tdGenus, 1 / (1 + 0.1125 * tau))
+        : tdGenus;
       T *= 1 - Math.min(1, L.cover) * (1 - td);
     });
     lastDeckT = T;
@@ -3123,12 +3345,14 @@ export async function createVolumetricScene(
       eligible.push(canCast);
       const layerShadow = canCast ? shadow : undefined;
       // §136 물리: 종류 층의 소광·세로 단면을 기온·기압에서(cloudPhysics). 꺼져 있으면 CloudLayer 에 아무것도 더하지 않습니다(이전과 같은 바이트).
+      // 단, 습한 막(mist) 등 호출자가 명시적 densityScale(광학두께 τ 맞춤)을 지정한 경우 물리 단열 밀도(betaTop=0.028, τ≈6)로 덮어쓰지 않고 지정된 밀도를 보존합니다.
+      const explicitDs = typeof L.opts?.densityScale === 'number' && Number.isFinite(L.opts.densityScale) ? L.opts.densityScale : undefined;
       const physRaw = g && opt.physics ? layerPhysics(g.genus, (L.physBaseKm ?? L.baseKm) * 1000, shape.height ?? 0, p.thermo, genusEnvelope(g)) : null;
       // 입력이 깨져(NaN) 값이 유한하지 않으면 그 층은 손값 그대로 — 구름이 조용히 사라지지 않게.
       const phys = physRaw && Number.isFinite(physRaw.betaTop) && physRaw.betaTop >= 0 && physRaw.profile.every(Number.isFinite) ? physRaw : null;
       physLanes[i] = phys;
       const altitude = skg ? skg.baseM : (phys && L.physBaseKm != null ? L.physBaseKm : L.baseKm) * 1000;
-      const physShape = phys ? { densityScale: phys.betaTop * (opt.physicsRenderComp ? physRenderComp(g!.genus) : 1), densityProfile: { expTerm: phys.profile[0], exponent: phys.profile[1], linearTerm: phys.profile[2], constantTerm: phys.profile[3] } }
+      const physShape = phys ? { densityScale: explicitDs ?? (phys.betaTop * (opt.physicsRenderComp ? physRenderComp(g!.genus) : 1)), densityProfile: { expTerm: phys.profile[0], exponent: phys.profile[1], linearTerm: phys.profile[2], constantTerm: phys.profile[3] } }
         : g?.opts?.skeleton?.mode === 3 ? { densityProfile: { expTerm: 0, exponent: 0, linearTerm: 0, constantTerm: 1 } }
           : g && (opt.profileBase ?? g.opts?.profileBase ?? GENUS[g.genus].profileBase) != null
             ? { densityProfile: { expTerm: 0, exponent: 0, linearTerm: 1 - (opt.profileBase ?? g.opts?.profileBase ?? GENUS[g.genus].profileBase)!, constantTerm: (opt.profileBase ?? g.opts?.profileBase ?? GENUS[g.genus].profileBase)! } }
@@ -3295,28 +3519,33 @@ export async function createVolumetricScene(
    * 이전 것은 버려지고 false 를 돌려줍니다. 날씨가 캐시에 있으면 곧바로 바꿉니다.
    * isFast 가 참이면 드래그 중 S=128 초고속 모드(30~50ms)로 생성합니다.
    */
-  const setSceneAsync = async (p: VolumetricSceneInput, isFast = false, sliceMs = 12): Promise<boolean> => {
+  const setSceneAsync = async (p: VolumetricSceneInput, isFast = false, sliceMs = 12, onProgress?: (frac: number) => void): Promise<boolean> => {
     const my = ++sceneToken;
     const planFull = weatherPlan(p, false);
     const plan = isFast && (weatherCache.has(planFull.key) || weatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast);
+    const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
+    const needWave = !!(wp && !waveCacheGet(waveKey(wp)));
+    const tileShare = needWave ? 0.72 : 1.0;
     let tex = cacheGet(plan.key);
     if (!tex) {
       const t0 = Date.now();
       tex = plan.useGenus
-        ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceMs, () => my !== sceneToken || disposed, plan.flow, 0)
+        ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceMs, () => my !== sceneToken || disposed, plan.flow, 0, undefined, f => onProgress?.(f * tileShare))
         : makeWeather(plan.plain, opt);
       if (!tex) return false;
       if (my !== sceneToken || disposed) { tex.dispose(); return false; }
       weatherMs = Date.now() - t0;
       cachePut(plan.key, tex);
+    } else {
+      onProgress?.(tileShare);
     }
     if (my !== sceneToken || disposed) return false;
     // 파동 장(흐린 날 채우기 등)은 굽는 데 수 초 — 여기서 조각내 미리 구워 두면 applyScene 이 캐시를 씁니다.
-    const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
     if (wp) {
       const key = waveKey(wp);
       if (!waveCacheGet(key)) {
         const t0 = Date.now();
+        onProgress?.(0.78);
         const field = await bakeWaveFieldAsync(wp, () => my !== sceneToken || disposed, sliceMs, 0);
         if (!field) return false;
         if (my !== sceneToken || disposed) { field.tex.dispose(); return false; }
@@ -3324,6 +3553,7 @@ export async function createVolumetricScene(
         weatherMs += Date.now() - t0;
       }
     }
+    onProgress?.(1);
     applyScene(p, plan, tex);
     return true;
   };
@@ -3338,7 +3568,7 @@ export async function createVolumetricScene(
   const prewarmScenesAsync = async (
     inputs: VolumetricSceneInput[],
     shouldAbort?: () => boolean,
-    onProgress?: (done: number, total: number) => void,
+    onProgress?: (done: number, total: number, bucketFrac?: number) => void,
     shouldPause?: () => boolean,
     allowWhileInteracting = false,
   ): Promise<number> => {
@@ -3355,13 +3585,16 @@ export async function createVolumetricScene(
       }
       if (shouldAbort?.() || disposed) return doneCount;
       const plan = weatherPlan(p, false);
+      const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
+      const needWave = !!(wp && !waveCacheMap.has(waveKey(wp)));
+      const tileShare = needWave ? 0.72 : 1.0;
       let didWork = false;
       if (!seenKeys.has(plan.key)) {
         seenKeys.add(plan.key);
         if (!weatherCache.has(plan.key) && !weatherCpuCache.has(plan.key)) {
           didWork = true;
           const bakedTex = plan.useGenus
-            ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceNow, () => !!shouldAbort?.() || disposed, plan.flow, 0, isPaused)
+            ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceNow, () => !!shouldAbort?.() || disposed, plan.flow, 0, isPaused, f => onProgress?.(idx, total, f * tileShare))
             : makeWeather(plan.plain, opt);
           if (!bakedTex || shouldAbort?.() || disposed) {
             bakedTex?.dispose();
@@ -3371,13 +3604,13 @@ export async function createVolumetricScene(
           cachePut(plan.key, bakedTex, false);
         }
       }
-      const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
       if (wp) {
         const wKey = waveKey(wp);
         if (!seenWaveKeys.has(wKey)) {
           seenWaveKeys.add(wKey);
           if (!waveCacheMap.has(wKey)) {
             didWork = true;
+            onProgress?.(idx, total, 0.78);
             const field = await bakeWaveFieldAsync(wp, () => !!shouldAbort?.() || disposed, PREWARM_SLICE_MS.interacting, 0, isPaused);
             if (!field || shouldAbort?.() || disposed) {
               field?.tex.dispose();
@@ -3391,7 +3624,7 @@ export async function createVolumetricScene(
         await new Promise(r => setTimeout(r, 0));
       }
       doneCount++;
-      onProgress?.(idx + 1, total);
+      onProgress?.(idx + 1, total, 1);
     }
     return doneCount;
   };
@@ -3480,6 +3713,7 @@ export async function createVolumetricScene(
     const flowDens = !!opt.flow && opt.genus && opt.flowDensity;
     const bandOf = (L: VolumetricLayerInput) => L.band ?? (L.baseKm >= 7 ? 'high' : L.baseKm >= 2 ? 'mid' : 'low');
     const bandShape = (b: 'low' | 'mid' | 'high') => (b === 'high' ? { height: 400, densityScale: 0.003 } : b === 'mid' ? { height: 900, densityScale: 0.015 } : { height: 1200, densityScale: 0.02 });
+    const useFlow = opt.flow && opt.genus;
     for (let i = 0; i < 4; i++) {
       const cl = clouds.cloudLayers[i];
       const cL = cont.layers[i];
@@ -3487,7 +3721,11 @@ export async function createVolumetricScene(
       if (!cl || !cL) continue;
       if (g && cL.genus) {
         const origCover = Math.max(0, Math.min(1, cL.cover));
-        let nextOpts = { ...g.opts, ...cL.opts };
+        // genus 가 바뀔 때(예: farOnly sc -> mist st) 이전 genus 의 GENUS_FLOW 기본값(ao: 3.5, flowMode: 2, thru: 0 등)이 남지 않도록 새 genus 기준으로 다시 병합하고 visCover 도 갱신합니다.
+        const baseMerged = useFlow && g.genus !== cL.genus
+          ? mergeFlowOpts({ genus: cL.genus, cover: flowCoverIn(cL.genus, origCover), opts: { ...cL.opts } }).opts
+          : { ...g.opts, ...cL.opts };
+        let nextOpts = { ...baseMerged, ...cL.opts };
         const rawCarve = (cL.opts as { flowCarve?: number } | undefined)?.flowCarve
           ?? (GENUS_FLOW[cL.genus] as { flowCarve?: number } | undefined)?.flowCarve
           ?? (nextOpts as { flowCarve?: number }).flowCarve;
@@ -3503,12 +3741,13 @@ export async function createVolumetricScene(
           const curFl = (nextOpts as { flowFloor?: number }).flowFloor ?? 0;
           if (autoFl > curFl) nextOpts = { ...nextOpts, flowFloor: autoFl };
         }
-        genLayers[i] = { ...g, genus: cL.genus, opts: nextOpts };
+        genLayers[i] = { ...g, genus: cL.genus, cover: origCover, visCover: origCover, opts: nextOpts };
       }
-      const shape = g ? genusLayerShape(genLayers[i]!, flowDens) : bandShape(bandOf(cL));
+      const shape = genLayers[i] ? genusLayerShape(genLayers[i]!, flowDens) : bandShape(bandOf(cL));
       const height = cL.thicknessM ?? shape.height ?? cl.height;
       const skg = genLayers[i]?.opts?.skeleton ?? genLayers[i]?.opts?.skelGeom;
       const effHeight = skg ? skg.heightM : height;
+      const explicitDs = typeof cL.opts?.densityScale === 'number' && Number.isFinite(cL.opts.densityScale) ? cL.opts.densityScale : undefined;
       const physRaw = genLayers[i] && opt.physics
         ? layerPhysics(genLayers[i]!.genus, (cL.physBaseKm ?? cL.baseKm) * 1000, effHeight, cont.thermo ?? lastInput.thermo, genusEnvelope(genLayers[i]!))
         : null;
@@ -3524,7 +3763,7 @@ export async function createVolumetricScene(
       }
       if (!activeWaveField || i > 0) {
         const physDs = phys ? phys.betaTop * (opt.physicsRenderComp ? physRenderComp(genLayers[i]!.genus) : 1) : undefined;
-        const ds = (physDs ?? cL.opts?.densityScale ?? shape.densityScale ?? cl.densityScale) * densityMul;
+        const ds = (explicitDs ?? physDs ?? shape.densityScale ?? cl.densityScale) * densityMul;
         if (Number.isFinite(ds) && ds >= 0) cl.densityScale = ds;
       }
     }
@@ -3549,14 +3788,16 @@ export async function createVolumetricScene(
       }
     }
     if (macro && opt.macro === 1 && cont.macro) {
-      const spanChanged = !macro.spanMs || !cont.macroSpanMs || macro.spanMs[0] !== cont.macroSpanMs[0] || macro.spanMs[1] !== cont.macroSpanMs[1];
-      if (spanChanged) {
-        const smA = macroRingSamplesOf(cont.macro);
-        const smB = cont.macroNext ? macroRingSamplesOf(cont.macroNext) : {};
-        if (Object.keys(smA).length) {
+      const smA = macroRingSamplesOf(cont.macro);
+      const smB = cont.macroNext ? macroRingSamplesOf(cont.macroNext) : {};
+      if (Object.keys(smA).length) {
+        const texA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm);
+        const texB = Object.keys(smB).length ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm) : texA;
+        const spanChanged = !macro.spanMs || !cont.macroSpanMs || macro.spanMs[0] !== cont.macroSpanMs[0] || macro.spanMs[1] !== cont.macroSpanMs[1];
+        if (spanChanged || texA !== macro.texA || texB !== macro.texB) {
           macro.samples = smA;
-          macro.texA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm);
-          macro.texB = Object.keys(smB).length ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm) : macro.texA;
+          macro.texA = texA;
+          macro.texB = texB;
           macro.spanMs = cont.macroSpanMs;
           const mix = macroMixAt(cont.date, macro.spanMs);
           for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut });
@@ -3575,6 +3816,9 @@ export async function createVolumetricScene(
       macroSpanMs: cont.macroSpanMs ?? lastInput.macroSpanMs,
       tileCoverEnvelope: cont.tileCoverEnvelope ?? lastInput.tileCoverEnvelope,
     };
+    // 연속 갱신(updateContinuousScene)에서도 2D 원거리 지평선 고리 덱(farBaseKm, farThickKm, farTauV, farCoverFb)과 드리프트를 동기화해 천장(3D)과 지평선 고리 덱(2D)의 단절을 막습니다.
+    const contPlan = weatherPlan(lastInput, false);
+    applyFar2DState(contPlan, weather, curNue, curPos);
     if (opt.farSun) applyFarSun(lastInput, lastSunAltForLight);
     applyHaze(lastInput.haze);
     applyCloudAir(lastInput);
