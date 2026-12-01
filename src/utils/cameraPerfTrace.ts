@@ -75,6 +75,11 @@ export interface CameraSessionSummary {
     composer: StageStat;
     glFlush: StageStat;
     labels: StageStat;
+    /** 씬갱신 안쪽(updateSub, 그 프레임에 씬갱신이 돈 경우만): 대기·해달 · 유니폼 · 별·궤적 · 구름. */
+    updAtm: StageStat;
+    updUni: StageStat;
+    updStar: StageStat;
+    updCld: StageStat;
   };
   counts: {
     terrainMrtRendered: number;
@@ -240,6 +245,10 @@ function buildSummary(samples: CameraFrameSample[]): CameraSessionSummary {
       composer: calcStat(samples.map((s) => s.composerMs)),
       glFlush: calcStat(samples.map((s) => s.glFlushMs)),
       labels: calcStat(samples.map((s) => s.labelsMs)),
+      updAtm: calcStat(samples.filter((s) => s.updateSub).map((s) => s.updateSub!.solarAtmMs)),
+      updUni: calcStat(samples.filter((s) => s.updateSub).map((s) => s.updateSub!.uniformsMs)),
+      updStar: calcStat(samples.filter((s) => s.updateSub).map((s) => s.updateSub!.starsPathsMs)),
+      updCld: calcStat(samples.filter((s) => s.updateSub).map((s) => s.updateSub!.cloudsMs)),
     },
     counts: { ...activeCounts },
     worstFrames,

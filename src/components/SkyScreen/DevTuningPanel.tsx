@@ -350,7 +350,9 @@ const CameraPerfBox: React.FC = () => {
           <Text style={styles.camPerfStages} selectable>
             {`평균/최대(ms): 공백(React·대기) ${st.jsGap.avg.toFixed(1)}/${st.jsGap.max.toFixed(1)} · CPU합 ${st.cpuTotal.avg.toFixed(1)}/${st.cpuTotal.max.toFixed(1)}\n` +
              `지형MRT ${st.terrainMrt.avg.toFixed(1)}/${st.terrainMrt.max.toFixed(1)} · 볼륨구름 ${st.volRender.avg.toFixed(1)}/${st.volRender.max.toFixed(1)} · 합성 ${st.composer.avg.toFixed(1)}/${st.composer.max.toFixed(1)}\n` +
-             `씬갱신 ${st.updateScene.avg.toFixed(1)}/${st.updateScene.max.toFixed(1)} · 그림자굽기 ${st.bake.avg.toFixed(1)}/${st.bake.max.toFixed(1)} · GL제출 ${st.glFlush.avg.toFixed(1)}/${st.glFlush.max.toFixed(1)}`}
+             `씬갱신 ${st.updateScene.avg.toFixed(1)}/${st.updateScene.max.toFixed(1)} · 그림자굽기 ${st.bake.avg.toFixed(1)}/${st.bake.max.toFixed(1)} · GL제출 ${st.glFlush.avg.toFixed(1)}/${st.glFlush.max.toFixed(1)}\n` +
+             `자세 ${st.pose.avg.toFixed(1)}/${st.pose.max.toFixed(1)} · 볼륨동기 ${st.volSync.avg.toFixed(1)}/${st.volSync.max.toFixed(1)} · 라벨 ${st.labels.avg.toFixed(1)}/${st.labels.max.toFixed(1)}\n` +
+             `씬갱신 안(최대): 대기·해달 ${st.updAtm.max.toFixed(1)} · 유니폼 ${st.updUni.max.toFixed(1)} · 별·궤적 ${st.updStar.max.toFixed(1)} · 구름 ${st.updCld.max.toFixed(1)}`}
           </Text>
           <Text style={styles.camPerfCounts} selectable>
             {`횟수: 지형MRT ${c.terrainMrtRendered}/${sum.frames} · 씬갱신 ${c.updateSceneRuns} · 능선굽기 ${c.ridgeBakes} · 3D가로등 ${c.lamp3DRebuilds} · React(방위 ${c.reactAzElSyncs}, 줌 ${c.reactFovZoomSyncs}, 라벨 ${c.reactLabelSyncs})`}
