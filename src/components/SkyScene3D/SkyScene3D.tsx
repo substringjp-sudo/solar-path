@@ -3460,9 +3460,19 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               : (skySettingsRef.current.volumetricExposureMode ?? 'metered'),
             skySettingsRef.current.sandboxExposureEv ?? 0,
           );
+          // 성능 로그: 이번 볼륨 렌더에서 셰이더가 새로 컴파일됐는지 · 텍스처(렌더 타깃)가 다시 할당됐는지(드래그 시작 때 volTex 300 ms 급 정체, 2026-12-01).
+          // three 는 새 프로그램을 만들면 옛것을 버려 개수는 같을 수 있음 → 프로그램 id 최댓값(새로 만들 때마다 증가)으로 셈.
+          const rInfo = rendererRef.current?.info as { programs?: { id: number }[]; memory?: { textures: number } } | undefined;
+          const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
+          const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
           const tVolTex0 = performance.now();
           volTex = vol.renderToTexture(dtSec);
           volRenderMs = performance.now() - tVolTex0;
+          if (rInfo) {
+            const dP = maxProgId() - progs0, dT = (rInfo.memory?.textures ?? 0) - texs0;
+            if (dP !== 0) markCameraEvent('volCompile', String(dP));
+            if (dT !== 0) markCameraEvent('volTexAlloc', String(dT));
+          }
           if (volSettleRef.current > 0) {
             volSettleRef.current--;
             if (volSettleRef.current === 0 && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0) { volRefineRef.current = VOL_REFINE_FRAMES; volRefineStartRef.current = performance.now(); }

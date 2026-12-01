@@ -323,7 +323,9 @@ export function markCameraEvent(
     | 'resScaleChange'
     | 'interactOn'
     | 'interactOff'
-    | 'reactRender',
+    | 'reactRender'
+    | 'volCompile'
+    | 'volTexAlloc',
   detail?: string,
 ): void {
   if (!enabled) return;
