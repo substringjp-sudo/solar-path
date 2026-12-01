@@ -150,6 +150,10 @@ export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null
  * 육지 SDF 4096×2048(같은 위성 영상의 바다 색에서 뽑음 — tools/globe-preview/build-land-sdf.js, 128 = 해안, 1 화소 = 4 단계).
  * 내장 1440×720(Natural Earth 110m)보다 해안이 촘촘(적도 약 10 km 칸). 지형 메시는 내장 마스크 그대로, 셰이더 텍스처만 바꿈.
  */
+/** 해저 깊이 2048×1024(tools/globe-preview/build-bathy.js — AWS 공개 고도 타일 z3, d = 8000 m · v²). */
+export function loadEarthBathyTexture(): Promise<THREE.Texture | null> {
+  return loadEarthImageTexture(require('../../../assets/earth/bathy_2048.png'), 'bathy');
+}
 export function loadEarthLandSdfTexture(): Promise<THREE.Texture | null> {
   return loadEarthImageTexture(require('../../../assets/earth/land_sdf_4096.png'), 'land sdf');
 }
@@ -415,6 +419,9 @@ uniform float uAtmos;
 // 위성 지표 색(Blue Marble). 이미지 위가 북쪽 · 왼쪽이 −180°(flipY=false 로 올려 v = eqV).
 uniform sampler2D uAlbedoTex;
 uniform float uAlbedoValid;
+// 해저 깊이(정거원통 2048×1024, d = 8000 m · v², 0 = 육지). 내장 DEM(256 px)의 네모 얕은 바다 조각 대신.
+uniform sampler2D uBathyTex;
+uniform float uBathyValid;
 
 const float PI = 3.14159265359;
 const float RAD = 0.01745329252;
@@ -532,6 +539,10 @@ void main() {
   if (landMask < 0.99) {
     // ── 바다: 수심 Beer-Lambert 흡수 + 스넬 굴절 + 미세 파랑 프레넬 반사 + 산란 ──
     float depth = max(25.0, -hRaw);
+    if (uBathyValid > 0.5) {
+      float bv = texture2D(uBathyTex, vec2(eqU, eqV)).r;
+      depth = max(10.0, 8000.0 * bv * bv);
+    }
 
     // 미세 해수면 파랑 법선 섭동
     float w1 = noise3(nEarth * 68.0);
@@ -554,7 +565,8 @@ void main() {
     vec3 colPelagic = vec3(0.018, 0.125, 0.32);
     vec3 colAbyss = vec3(0.005, 0.028, 0.09);
 
-    float vecShallow = smoothstep(0.32, 0.498, landSdf);
+    // 해안 가까움(SDF)으로 얕은 바다를 칠하던 규칙 — 실제 깊이 지도가 있으면 해안선 바로 앞(약 2 화소)만 남김.
+    float vecShallow = uBathyValid > 0.5 ? smoothstep(0.47, 0.498, landSdf) : smoothstep(0.32, 0.498, landSdf);
     float tCoastal = max(exp(-depth / 180.0), vecShallow * 0.72);
     float tAbyss = smoothstep(1600.0, 5200.0, depth) * (1.0 - vecShallow * 0.65);
 
@@ -1024,6 +1036,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uAtmos: { value: 0 },
         uAlbedoTex: { value: null },
         uAlbedoValid: { value: 0 },
+        uBathyTex: { value: null },
+        uBathyValid: { value: 0 },
       },
     });
 
@@ -1072,6 +1086,11 @@ export const EarthGlobeGL: React.FC<Props> = ({
       mat.uniforms.uAlbedoTex.value = albedo;
       mat.uniforms.uAlbedoValid.value = 1;
       renderNow();
+    }
+    const bathy = await loadEarthBathyTexture();
+    if (bathy && matRef.current === mat) {
+      mat.uniforms.uBathyTex.value = bathy;
+      mat.uniforms.uBathyValid.value = 1;
     }
     const sdf = await loadEarthLandSdfTexture();
     if (sdf && matRef.current === mat) {
