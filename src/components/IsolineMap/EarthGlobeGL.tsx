@@ -9,7 +9,7 @@
 import React, { useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
-import { Renderer } from 'expo-three';
+import { Renderer, loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
 import { unzlibSync } from 'fflate';
 import { BASE_DEM_PNG_B64 } from '../../utils/baseDemData';
@@ -117,6 +117,41 @@ function decodePngToRgba(bytes: Uint8Array): { w: number; h: number; rgba: Uint8
     const tmp = prev; prev = cur; cur = tmp;
   }
   return { w, h, rgba };
+}
+
+/**
+ * 위성 지표 색(NASA Blue Marble Next Generation 2004, 퍼블릭 도메인 — 위키미디어 공용 World.topo.2004-06/12.png 를 2048×1024 JPEG 로 줄임, 2026-12-02).
+ * 손으로 정한 위도별 땅 색 대신 실제 숲 · 농지 · 사막 · 습지 · 호수 무늬. 4~9 월은 6 월 판, 그 밖은 12 월 판(북반구 눈 덮임).
+ * expo-three 가 네이티브로 디코딩(JS 디코딩 없음). 실패하면 null — 셰이더는 위도 규칙 색으로 남음.
+ */
+async function loadEarthImageTexture(asset: unknown, what: string): Promise<THREE.Texture | null> {
+  try {
+    const tex = (await loadTextureAsync({ asset: asset as never })) as THREE.Texture;
+    // 기존 데이터 텍스처(DEM · 육지 마스크)처럼 이미지 첫 행 = 북쪽(v = eqV)이 되도록 뒤집지 않고 올림.
+    tex.flipY = false;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    return tex;
+  } catch (e) {
+    if (__DEV__) console.warn('[EarthGlobeGL] ' + what + ' load failed', e);
+    return null;
+  }
+}
+export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null> {
+  const m = date.getUTCMonth() + 1;
+  return loadEarthImageTexture(m >= 4 && m <= 9 ? require('../../../assets/earth/bluemarble_2048_06.jpg') : require('../../../assets/earth/bluemarble_2048_12.jpg'), 'albedo');
+}
+/**
+ * 육지 SDF 4096×2048(같은 위성 영상의 바다 색에서 뽑음 — tools/globe-preview/build-land-sdf.js, 128 = 해안, 1 화소 = 4 단계).
+ * 내장 1440×720(Natural Earth 110m)보다 해안이 촘촘(적도 약 10 km 칸). 지형 메시는 내장 마스크 그대로, 셰이더 텍스처만 바꿈.
+ */
+export function loadEarthLandSdfTexture(): Promise<THREE.Texture | null> {
+  return loadEarthImageTexture(require('../../../assets/earth/land_sdf_4096.png'), 'land sdf');
 }
 
 export function getBaseDemSync(): DecodedDem | null {
@@ -377,6 +412,9 @@ uniform float uSunDeclDeg;
 uniform float uTimeHours;
 // 원반 전체 대기 산란(2026-12-02, 기본 0 끔): 실제 지표 반사율(위성 지표 색)이 들어오기 전엔 지표가 너무 어두워 뿌옇게만 보임.
 uniform float uAtmos;
+// 위성 지표 색(Blue Marble). 이미지 위가 북쪽 · 왼쪽이 −180°(flipY=false 로 올려 v = eqV).
+uniform sampler2D uAlbedoTex;
+uniform float uAlbedoValid;
 
 const float PI = 3.14159265359;
 const float RAD = 0.01745329252;
@@ -613,6 +651,13 @@ void main() {
     float snowLine = max(1100.0, 4500.0 - absLat * 48.0);
     float snowT = max(wPolar, smoothstep(snowLine, snowLine + 1000.0, hLand) * (1.0 - slopeMag * 0.35));
     landBase = mix(landBase, colSnow, snowT);
+    // 위성 지표 색이 있으면 위 규칙 색 대신(규칙 색은 자료가 없을 때의 대체).
+    if (uAlbedoValid > 0.5) {
+      vec3 alb = texture2D(uAlbedoTex, vec2(eqU, eqV)).rgb;
+      // 해안: 위성 영상(2048)이 육지 SDF(4096)보다 거칠어 육지 화소가 물 색(아주 어둡고 빨강 0)을 집으면 규칙 색으로 메움 — 검은 해안 테 막음.
+      float albWater = (1.0 - smoothstep(0.02, 0.06, alb.r)) * (1.0 - smoothstep(0.10, 0.16, alb.r + alb.g + alb.b));
+      landBase = mix(alb, landBase, albWater);
+    }
 
     landCol = landBase * (nightAmbient + sunTint * diff * 0.96);
 
@@ -977,6 +1022,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uSunDeclDeg: { value: p.subsolar.latitude },
         uTimeHours: { value: ((p.selectedDate ?? new Date()).getTime() / 3600000) % 2400 },
         uAtmos: { value: 0 },
+        uAlbedoTex: { value: null },
+        uAlbedoValid: { value: 0 },
       },
     });
 
@@ -1017,6 +1064,19 @@ export const EarthGlobeGL: React.FC<Props> = ({
 
       readyRef.current = true;
       onReadyCbRef.current?.(true);
+      renderNow();
+    }
+
+    const albedo = await loadEarthAlbedoTexture(p.selectedDate ?? new Date());
+    if (albedo && matRef.current === mat) {
+      mat.uniforms.uAlbedoTex.value = albedo;
+      mat.uniforms.uAlbedoValid.value = 1;
+      renderNow();
+    }
+    const sdf = await loadEarthLandSdfTexture();
+    if (sdf && matRef.current === mat) {
+      mat.uniforms.uLandTex.value = sdf;
+      mat.uniforms.uLandValid.value = 1;
       renderNow();
     }
 

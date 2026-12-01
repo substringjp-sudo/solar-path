@@ -3,7 +3,7 @@
  * ?w=&h=&lon=&lat=&slat=&slon=&r=  (r: 반지름 px, 화면 가운데에 lon/lat 이 오도록 d3 정사영 회전)
  */
 import * as THREE from 'three';
-import { EARTH_FRAG, EARTH_VERT, getBaseDemSync, getEarthTerrainGeometry, getLandMaskSync } from '../../src/components/IsolineMap/EarthGlobeGL';
+import { EARTH_FRAG, EARTH_VERT, getBaseDemSync, getEarthTerrainGeometry, getLandMaskSync, loadEarthAlbedoTexture, loadEarthLandSdfTexture } from '../../src/components/IsolineMap/EarthGlobeGL';
 
 const Q = new URLSearchParams(location.search);
 const W = +(Q.get('w') ?? 600), H = +(Q.get('h') ?? 600);
@@ -34,7 +34,7 @@ const mat = new THREE.ShaderMaterial({
     uSunDir: { value: new THREE.Vector3(...camDirOf(sLat, sLon)).normalize() },
     uDemTex: { value: null }, uDemValid: { value: 0 }, uLandTex: { value: null }, uLandValid: { value: 0 },
     uNightTex: { value: null }, uNightValid: { value: 0 }, uOpacity: { value: 1 },
-    uSunDeclDeg: { value: sLat }, uTimeHours: { value: +(Q.get('t') ?? 10) }, uAtmos: { value: +(Q.get('atmos') ?? 0) },
+    uSunDeclDeg: { value: sLat }, uTimeHours: { value: +(Q.get('t') ?? 10) }, uAtmos: { value: +(Q.get('atmos') ?? 0) }, uAlbedoTex: { value: null }, uAlbedoValid: { value: 0 },
   },
 });
 const mk = (d: { w: number; h: number; rgba: Uint8Array }, nearest: boolean) => {
@@ -47,5 +47,15 @@ if (lm) { mat.uniforms.uLandTex.value = mk(lm, false); mat.uniforms.uLandValid.v
 const mesh = new THREE.Mesh(getEarthTerrainGeometry(dem, lm), mat);
 mesh.position.set(0, 0, 0); mesh.scale.setScalar(R); mesh.rotation.order = 'ZXY'; mesh.rotation.set(-r1 * RAD, r0 * RAD, r2 * RAD);
 scene.add(mesh);
-renderer.render(scene, camera);
-document.title = 'READY';
+(async () => {
+  if (Q.get('albedo') !== '0') {
+    const t = await loadEarthAlbedoTexture(new Date(Q.get('date') ?? '2026-06-15T00:00:00Z'));
+    if (t) { mat.uniforms.uAlbedoTex.value = t; mat.uniforms.uAlbedoValid.value = 1; }
+  }
+  if (Q.get('sdf') !== '0') {
+    const t = await loadEarthLandSdfTexture();
+    if (t) { mat.uniforms.uLandTex.value = t; mat.uniforms.uLandValid.value = 1; }
+  }
+  renderer.render(scene, camera);
+  document.title = 'READY';
+})();

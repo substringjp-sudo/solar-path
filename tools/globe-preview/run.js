@@ -12,7 +12,7 @@ fs.mkdirSync(ROOT, { recursive: true }); fs.mkdirSync(outDir, { recursive: true 
 const st = './tools/globe-preview/stubs', vs = './tools/genus-ruler/volsky/stubs';
 execFileSync('npx', ['--yes', 'esbuild@0.28.2', 'tools/globe-preview/entry.ts', '--bundle', '--format=esm', `--outfile=${path.join(ROOT, 'app.js')}`,
   '--define:__DEV__=false', `--alias:react-native=${st}/react-native.js`, `--alias:expo-gl=${st}/expo-gl.js`, `--alias:expo-three=${st}/expo-three.js`, `--alias:expo-asset=${st}/expo-asset.js`,
-  `--alias:expo-file-system=${vs}/expo-file-system`, '--loader:.png=empty', '--log-level=warning'], { cwd: REPO, stdio: 'inherit' });
+  `--alias:expo-file-system=${vs}/expo-file-system`, '--loader:.png=file', '--loader:.jpg=file', '--asset-names=[name]', '--log-level=warning'], { cwd: REPO, stdio: 'inherit' });
 fs.writeFileSync(path.join(ROOT, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module" src="app.js"></script></body></html>');
 const server = http.createServer((req, res) => {
   const f = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]));
