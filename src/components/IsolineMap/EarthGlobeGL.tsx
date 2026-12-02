@@ -841,10 +841,21 @@ void main() {
 
   // ── 절차적 전지구 구름층 (기후대 순환: ITCZ · 아열대 건조대 · 중위도 편서풍 소용돌이) ──
   if (uMorph >= 0.5 && uCloudsOn > 0.5) {
-    float latDeg = latRad / RAD;
+    // 구름 층 고도(2026-12-02): 시선이 구름 구면(지표 위 CLOUD_H × 높이 과장)과 만나는 점에서 구름을 읽음 → 지표보다 떠 있는 시차
+    //   (가장자리로 갈수록 바깥으로 밀림). 정사영이라 화면 위치 = nSphere.xy, 구름 구면 위 z = √(Rc² − |xy|²).
+    //   카메라 → 지구 좌표는 uEarthToCam 의 전치(회전 행렬).
+    const float CLOUD_H_KM = 4.0;
+    float Rc = 1.0 + uVertExag * CLOUD_H_KM / 6371.0;
+    vec3 pcCam = normalize(vec3(nSphere.xy, sqrt(max(Rc * Rc - dot(nSphere.xy, nSphere.xy), 0.0))));
+    vec3 nCloudE = normalize(vec3(dot(uEarthToCam[0], pcCam), dot(uEarthToCam[1], pcCam), dot(uEarthToCam[2], pcCam)));
+    float latC = asin(clamp(nCloudE.y, -1.0, 1.0));
+    float absLatC = abs(latC) / RAD;
+    vec2 uvC = vec2(fract(atan(nCloudE.x, nCloudE.z) / (2.0 * PI) + 0.5), clamp(0.5 - latC / PI, 0.0, 1.0));
+    float latDeg = latC / RAD;
     float drift = uTimeHours * 0.008;
     float cd = cos(drift), sd = sin(drift);
-    vec3 cEarth = vec3(nEarth.x * cd + nEarth.z * sd, nEarth.y, -nEarth.x * sd + nEarth.z * cd);
+    vec3 cEarth = vec3(nCloudE.x * cd + nCloudE.z * sd, nCloudE.y, -nCloudE.x * sd + nCloudE.z * cd);
+    vec3 cGround = vec3(nEarth.x * cd + nEarth.z * sd, nEarth.y, -nEarth.x * sd + nEarth.z * cd);   // 이 화소의 지표(그림자용)
     vec3 swirl = vec3(
       fbm3(cEarth * 2.6 + vec3(1.7, 3.1, 0.9)) - 0.5,
       fbm3(cEarth * 2.6 + vec3(5.2, 0.4, 7.8)) - 0.5,
@@ -858,8 +869,8 @@ void main() {
     // 위도별 대기 순환 가중치 (계절에 따른 적도 수렴대 이동 반영)
     float itczLat = uSunDeclDeg * 0.25;
     float itcz = exp(-pow((latDeg - itczLat) / 8.5, 2.0)) * 0.16;
-    float subtropDry = exp(-pow((absLat - 26.5) / 8.0, 2.0)) * 0.14;
-    float midStorm = exp(-pow((absLat - 50.0) / 12.5, 2.0)) * 0.13;
+    float subtropDry = exp(-pow((absLatC - 26.5) / 8.0, 2.0)) * 0.14;
+    float midStorm = exp(-pow((absLatC - 50.0) / 12.5, 2.0)) * 0.13;
     float cCover = clamp(cRaw + itcz + midStorm - subtropDry, 0.0, 1.0);
     float cloudAlpha = smoothstep(0.50, 0.78, cCover) * 0.86 * smoothstep(0.5, 0.95, uMorph);
     float cloudThick = 1.0;   // 두께(0 얇음 ~ 1 짙음) — 아래 구름 색 밝기
@@ -872,14 +883,14 @@ void main() {
       //   월 경계 ±2 일만 넘어감.
       float mI = floor(uCloudMonth), mF = uCloudMonth - mI;
       float wPrev = 1.0 - smoothstep(0.0, 0.07, mF), wNext = smoothstep(0.93, 1.0, mF);
-      float f = cloudClimAt(mI, vec2(eqU, eqV));
-      if (wPrev > 0.001) f = mix(f, cloudClimAt(mI - 1.0 + 12.0, vec2(eqU, eqV)), 0.5 * wPrev);
-      if (wNext > 0.001) f = mix(f, cloudClimAt(mI + 1.0, vec2(eqU, eqV)), 0.5 * wNext);
+      float f = cloudClimAt(mI, uvC);
+      if (wPrev > 0.001) f = mix(f, cloudClimAt(mI - 1.0 + 12.0, uvC), 0.5 * wPrev);
+      if (wNext > 0.001) f = mix(f, cloudClimAt(mI + 1.0, uvC), 0.5 * wNext);
       // 바람 방향(대표 순환): u = −cos(3φ) — 적도 동풍(무역풍) · 중위도 서풍 · 극 동풍. 동쪽 단위 벡터(지구 좌표, y = 북극).
       vec3 eastV = normalize(vec3(cEarth.z, 0.0, -cEarth.x) + vec3(1e-5, 0.0, 0.0));
       vec3 northV = normalize(cross(cEarth, eastV));
-      float uW = -cos(3.0 * latRad);
-      vec3 windV = normalize(eastV * uW + northV * (-0.25 * sign(latRad) * (1.0 - abs(uW))) + vec3(1e-6));
+      float uW = -cos(3.0 * latC);
+      vec3 windV = normalize(eastV * uW + northV * (-0.25 * sign(latC) * (1.0 - abs(uW))) + vec3(1e-6));
       // 화소 크기(km) → 쓸 단계 수: 파장이 화소 3 개보다 긴 단계만.
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
       float nOct = clamp(log2(40030.0 / 24.0 / (3.0 * pxKm)) / log2(2.03) + 1.0, 2.0, 11.0);
@@ -911,9 +922,11 @@ void main() {
           float sinAe = max(sinA, 0.05);
           cloudBump = clamp((sinAe - slope * cosA) / (sqrt(1.0 + slope * slope) * sinAe), 0.35, 1.35);
         }
-        // (2) 땅 그림자: 구름(밑면~꼭대기 대표 2 km)이 해 쪽으로 2 km / tan(고도) 떨어진 곳에서 이 점을 가림.
-        float offKm = min(2.0 * cosA / max(sinA, 0.02), 300.0);
-        vec3 atS = cloudAT(normalize(pW + sT * (offKm / 6371.0)), windV, nOctS, f, wC);
+        // (2) 땅 그림자: 이 화소의 지표에서 해 쪽으로 구름 높이(CLOUD_H × 과장) / tan(고도) 떨어진 구름이 가림.
+        //     (구름은 시선이 구름 구면과 만나는 점에서 읽으므로, 그림자는 지표 점에서 따로 — 둘이 시차만큼 어긋나는 게 맞음.)
+        float offKm = min(uVertExag * CLOUD_H_KM * cosA / max(sinA, 0.02), 600.0);
+        vec3 pG = normalize(cGround + swirl * 0.12);
+        vec3 atS = cloudAT(normalize(pG + sT * (offKm / 6371.0)), windV, nOctS, f, wC);
         cloudShadow = atS.x * smoothstep(0.5, 0.95, uMorph);
       }
     }
