@@ -1353,7 +1353,8 @@ export async function createVolumetricScene(
       // 2026-12-03: 그늘만큼 그대로 뺌(옛 1 − 0.85·shade 는 τ90 흐린 판 아래에서도 해빛 15 % 를 남겨, 짙은 연무(AOD 1.5)가 해 쪽으로 번졌음 — 기기 12-03 08:48 강남).
       //   구름 틈 · 능선 너머 빛줄기는 아래 빛커튼(hCurtainLit · hAvgUnshade)이 되살림. shade 는 층마다 운량 × 불투명도(applyCloudAir)라 조각구름은 원래 작음.
       '  outSunE *= 1.0 - shade;',
-      '  outSkyE = mix(outSkyE, vec3(dot(outSkyE, vec3(0.2126, 0.7152, 0.0722))), 0.45 * shade) * mix(1.0, max(0.62, cloudSkyT), shade);',
+      // 2026-12-03: 연무 하늘빛 바닥(0.62) 제거 — 두꺼운 흐린 판 아래에서는 cloudSkyT 투과율 그대로 낮춤.
+      '  outSkyE = mix(outSkyE, vec3(dot(outSkyE, vec3(0.2126, 0.7152, 0.0722))), 0.45 * shade) * mix(1.0, cloudSkyT, shade);',
       '}',
       'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, out vec3 outT, out vec3 outL) {',
       '  float sinV = max(abs(dot(dir, upDir)), 0.03);',
@@ -1378,7 +1379,8 @@ export async function createVolumetricScene(
       // 반구 하늘 조도(skyE)의 물리적 등방 산란 휘도는 skyE / PI (≈ 0.3183 * skyE)이며, 연무 다중산란과 지표 반사가 더해집니다.
       // 기존 0.115~0.175 는 배경 레일리 하늘보다 연무 자체 휘도가 절반 이하로 어두워 지평선 위(EL 2°~15°)에 탁하고 어두운 띠를 만들었습니다.
       '  float msBoost = mix(0.28, 0.36, 1.0 - exp(-hazeP.x * 2.2));',
-      '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10;',
+      // 2026-12-03: 해 방향 지평선 연무 강조는 직사광이 공기에 닿는 비율만큼만 적용.
+      '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10 * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
       '  vec3 skyL = skyE * (msBoost + sunHorGlow);',
       '  outL = hazeP.w * (sunE * ph * e0 * intG + skyL * (vec3(1.0) - outT));',
       '}',
@@ -1463,7 +1465,8 @@ export async function createVolumetricScene(
       'float volEvalSurfaceCloudTrans(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',
       '  if (farWeatherOn < 0.5) return 1.0;',
       '  float sinL = dot(lightDir, upDir);',
-      '  if (sinL <= 0.01) return 1.0;',
+      // 2026-12-03: 해가 지평선 근처일 때 맑음(1.0)으로 풀지 않고 광역 구름 투과로 유지.
+      '  if (sinL <= 0.01) return clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '  float hSurfKm = max(0.0, length(worldPosKm) - 6360.0);',
       '  float muL = max(sinL, 0.045);',
       '  float tr = 1.0;',
@@ -1766,7 +1769,8 @@ export async function createVolumetricScene(
       '          if (vtAirBlock > 0.01) {',
       '            float vtInL = dot(vtIn, vec3(0.2126, 0.7152, 0.0722));',
       '            float vtShFrac = clamp(min(shadowLength, vtKm) / max(vtKm, 0.01), 0.0, 1.0);',
-      '            float vtDiffFloor = mix(max(0.50, cloudSkyT), 1.0, vtShFrac);',
+      // 2026-12-03: 지형 앞 대기원근 확산 바닥(0.50) 제거 — cloudSkyT 투과율 그대로 반영.
+      '            float vtDiffFloor = mix(cloudSkyT, 1.0, vtShFrac);',
       '            vtIn = mix(vtIn, mix(vec3(vtInL), vtIn, 0.35), vtAirBlock) * mix(1.0, vtDiffFloor, vtAirBlock);',
       '          }',
       '          #ifdef TRANSMITTANCE',
