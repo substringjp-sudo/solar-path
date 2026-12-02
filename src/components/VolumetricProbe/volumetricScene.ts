@@ -37,6 +37,7 @@ import {
   Vector3,
   Vector4,
   WebGLRenderer,
+  WebGLArrayRenderTarget,
 } from 'three';
 import { EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import {
@@ -60,7 +61,7 @@ import {
   STBN_TEXTURE_WIDTH,
 } from '@takram/three-geospatial';
 import { patchSpectralGenerator, renderAtmosphere } from './spectralAtmosphere';
-import { patchSunMarchLite, setGenusDebugView, setGenusLight } from './cloudGenus';
+import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusLight } from './cloudGenus';
 import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn, genusEnvelope, genusLayerShape, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, patchGenusShader, planFlowScene, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
@@ -648,6 +649,11 @@ export interface VolumetricOptions extends TsunOptions {
    */
   takramSun: boolean | 'auto';
   /**
+   * 해 쪽 광학두께 미리 굽기(2026-12-02): 물리 빛의 해 쪽 걸음 중 가까운 2 걸음만 표본마다 걷고 나머지는 해 · 시간이 바뀔 때만 굽는 텍스처에서 읽음
+   * (카메라가 돌아도 다시 계산하지 않음). 구름 패스 셰이더를 만들 때 정해짐(나중에 못 바꿈). 기본 끔.
+   */
+  sunBake: boolean;
+  /**
    * §178 (e) 대기 원근 산란(GetSkyRadianceToPoint)을 0 에서 자름 — 구름 패스와 대기 효과(지형 빛 판) 둘 다. 깊은 박명(해 ≲ −9°)에 낮은 고도의
    * 높은 덮개가 음수 산란으로 검게 그려지던 결함(§177.6). 끄면 셰이더 글자가 고치기 전과 같음(A/B 용).
    * 여기 기본값은 끔(하네스 관례: 동결된 grain·tsun 꾸러미가 새 손잡이를 기본 0 으로 받음) — 앱은 SkyScene3D·VolumetricProbe 가 켜서 넘깁니다(사용자 승인 기본 켬).
@@ -695,7 +701,7 @@ export const GROUND_GRAIN_GLSL = [
   '  return clamp(c / tsz, vec2(0.0), vec2(1.0));',
   '}',
 ].join('\n');
-export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, debugSunTopN: null, takramSun: 'auto', clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
+export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, debugSunTopN: null, takramSun: 'auto', sunBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
 
 export interface VolumetricScene {
   camera: Camera;
@@ -948,7 +954,12 @@ export async function createVolumetricScene(
   /** Adreno GPU 인가(takramSun 'auto'). expo-gl 은 WEBGL_debug_renderer_info 가 없어도 RENDERER 가 기기 이름을 줌. */
   const isAdreno = (() => { try { return /adreno/i.test(readCapabilities(renderer.getContext() as WebGL2RenderingContext).renderer); } catch { return false; } })();
   const takramSun = () => opt.takramSun === true || (opt.takramSun === 'auto' && isAdreno);
+  // ── 해 쪽 두께 굽기(patchSunBake) 상태 ──
+  const bakeEnabled = !!options.sunBake;
+  let bakeReady = false;
+  const bakeActive = () => bakeEnabled && bakeReady && opt.cloudLight === 'physical' && opt.genus && !clouds.lightShafts;
   const applySunMarch = () => {
+    if (bakeEnabled && physLight()) { clouds.clouds.maxIterationCountToSun = 0; return; }
     if (physLight() && !takramSun()) { clouds.clouds.maxIterationCountToSun = 0; return; }
     if (!opt.sunMarch) {
       if (baseMarch.n > 0) {   // 품질 단계 기본값으로 되돌림
@@ -968,7 +979,7 @@ export async function createVolumetricScene(
       const stepScale = isInteracting && highAlt ? 2.1 : highAlt ? 1.5 : 1.6;
       clouds.clouds.minStepSize = Math.round(baseMinStepSize * stepScale);
       const targetSunSteps = opt.sunMarch ? opt.sunMarch[0] : (baseMarch.n || 6);
-      clouds.clouds.maxIterationCountToSun = physLight() && !takramSun() ? 0 : Math.max(3, Math.round(targetSunSteps * (isInteracting ? 0.5 : 0.75)));
+      clouds.clouds.maxIterationCountToSun = (bakeEnabled && physLight()) || (physLight() && !takramSun()) ? 0 : Math.max(3, Math.round(targetSunSteps * (isInteracting ? 0.5 : 0.75)));
     } else {
       clouds.clouds.minStepSize = baseMinStepSize;
       applySunMarch();
@@ -2076,6 +2087,7 @@ export async function createVolumetricScene(
   patchBillowShader(clouds.shadowPass.currentMaterial as never);
   // 해 쪽 추적 전용 가벼운 날씨 읽기(진단) — 모든 패치 뒤.
   patchSunMarchLite(clouds.cloudsPass.currentMaterial as never, options.debugSunMarch ?? 0);
+  if (options.sunBake) patchSunBake(clouds.cloudsPass.currentMaterial as never);
   {
     const sp = clouds.shadowPass as unknown as { update: (r: unknown, f: number, d: number) => void };
     const orig = sp.update.bind(sp);
@@ -2326,7 +2338,7 @@ export async function createVolumetricScene(
   let accumActive = false;
   function applyCloudLight(): void {
     // 그늘 하늘빛(skyPhys): 2026-11-25 단위 오류(takram 하늘 조도 = 평면 × 2π)를 고쳐 다시 켬(계획 문서 §25.5 · §25.6).
-    const light = physLight() ? { sunTopN: takramSun() ? 0 : opt.debugSunTopN ?? (isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
+    const light = physLight() ? { sunTopN: takramSun() || bakeEnabled ? 0 : opt.debugSunTopN ?? (isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
     for (const m of genusMats) setGenusLight(m, light);
     for (const m of genusMats) setGenusDebugView(m, opt.cloudDebugView);
     // §26 가장자리 거칠기(종류 모형이 켜진 경우만 — 끄면 takram 그대로).
@@ -2366,6 +2378,102 @@ export async function createVolumetricScene(
   /** §173 관측점의 종류 평면 좌표(km) = weatherOffsetKm ?? camKm ?? 0 — 아틀라스 중심(하네스 구축 입력). */
   let tsunObsKm: [number, number] = [0, 0];
   /** 2026-11-26 기기 진단 — 구름 패스 프로그램의 활성 샘플러 수와 기기 한도(개발 패널에 표시). 한도를 넘으면 기기마다 그림이 깨지거나 엉뚱한 텍스처를 읽습니다. */
+
+  // ── 해 쪽 두께 굽기(2026-12-02) — patchSunBake. 해 · 장면 · 날씨 · 구름 이동이 바뀔 때만 굽고(여러 프레임에 나눠), 카메라가 돌아도 다시 굽지 않음. ──
+  let bakeRTs: WebGLArrayRenderTarget[] | null = null;
+  let bakeFront = 0;
+  let bakeSig = '';
+  let bakeBuildSig = '';
+  let bakeChunk = -1;
+  let bakeLastDoneMs = 0;
+  const bakeUniformRe = /^(genus(?!Bake|Debug|SunTopN|SkyPhys|DeckOn|DeckW|SunMaxM)|localWeather|weatherExponents|coverage|densityScales|minLayerHeights|maxLayerHeights|sunDirection|shapeAmounts|shapeAltering|cell|macro|edge|absorption|scattering|layerDensity|densityProfile|profile)/;
+  const bakeSignature = (): string => {
+    const u = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    const q = (v: number, k: number) => Math.round(v * k) / k;
+    const out: string[] = [];
+    for (const k of Object.keys(u)) {
+      if (!bakeUniformRe.test(k)) continue;
+      const v = u[k].value as unknown;
+      if (typeof v === 'number') out.push(k + ':' + q(v, k === 'sunDirection' ? 1000 : 200));
+      else if (v && typeof v === 'object') {
+        const o = v as { x?: number; y?: number; z?: number; w?: number; uuid?: string };
+        if (typeof o.uuid === 'string') out.push(k + ':' + o.uuid);
+        else if (typeof o.x === 'number') out.push(k + ':' + [o.x, o.y, o.z, o.w].map(c => (typeof c === 'number' ? q(c, k === 'sunDirection' ? 1000 : 200) : '')).join(','));
+      }
+    }
+    return out.join('|');
+  };
+  const bakeFlip = () => {
+    const bu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    if (bu.genusBakeOn) bu.genusBakeOn.value = bakeActive() ? 1 : 0;
+    applySunMarch();
+    applyCloudLight();
+  };
+  const invalidateBake = () => {
+    if (!bakeEnabled) return;
+    bakeSig = '';
+    bakeChunk = -1;
+    if (bakeReady) { bakeReady = false; bakeFlip(); }
+  };
+  /** 굽기를 한 걸음(레인 하나) 진행 — 4 프레임에 나눠 한 번 굽고, 다 되면 앞 · 뒤 버퍼를 바꿈. */
+  const stepSunBake = () => {
+    if (!bakeEnabled || !(opt.cloudLight === 'physical' && opt.genus) || clouds.lightShafts || !lastInput) return;
+    const mat = clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> };
+    if (!mat.uniforms.genusBakeMode || (mat.uniforms.genusPlanar?.value as number) < 0.5) return;
+    if (bakeChunk < 0) {
+      const now = Date.now();
+      const sig = bakeSignature();
+      if (sig === bakeSig || now - bakeLastDoneMs < 350) return;
+      bakeBuildSig = sig;
+      bakeChunk = 0;
+      if (!bakeRTs) {
+        bakeRTs = [0, 1].map(() => {
+          const rt = new WebGLArrayRenderTarget(SUN_BAKE_N, SUN_BAKE_N * SUN_BAKE_S, 4, { depthBuffer: false });
+          rt.texture.type = HalfFloatType;
+          rt.texture.minFilter = LinearFilter;
+          rt.texture.magFilter = LinearFilter;
+          rt.texture.generateMipmaps = false;
+          return rt;
+        });
+      }
+    }
+    const back = bakeRTs![1 - bakeFront];
+    const pass = clouds.cloudsPass.currentPass as unknown as { scene: Scene; camera: PerspectiveCamera };
+    const prevTarget = renderer.getRenderTarget();
+    // 처음(굽기가 아직 없을 때)은 네 레인을 한 번에 — 흰 구름이 보이는 프레임을 없앰. 이후 갱신은 프레임당 레인 하나(GPU 시간 분산).
+    let todo = bakeReady ? 1 : 4 - bakeChunk;
+    while (todo-- > 0 && bakeChunk < 4) {
+      mat.uniforms.genusBakeMode.value = 1;
+      mat.uniforms.genusBakeLane.value = bakeChunk;
+      try {
+        renderer.setRenderTarget(back, bakeChunk);
+        renderer.render(pass.scene, pass.camera);
+      } finally {
+        mat.uniforms.genusBakeMode.value = 0;
+        renderer.setRenderTarget(prevTarget);
+      }
+      bakeChunk++;
+    }
+    if (bakeChunk >= 4) {
+      bakeFront = 1 - bakeFront;
+      bakeSig = bakeBuildSig;
+      bakeChunk = -1;
+      bakeLastDoneMs = Date.now();
+      if (!bakeReady) { bakeReady = true; bakeFlip(); }
+    }
+  };
+  {
+    // 굽은 값은 shadowBuffer 샘플러를 빌려 읽음 — CloudsEffect.update 가 매 프레임 그림자 지도 출력으로 덮어쓰므로 구름 패스 직전에 다시 건다.
+    const cp = clouds.cloudsPass as unknown as { update: (r: unknown, f: number, d: number) => void };
+    const origUpdate = cp.update.bind(cp);
+    cp.update = (r, f, d) => {
+      if (bakeEnabled && bakeActive() && bakeRTs) {
+        const bu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+        bu.shadowBuffer.value = bakeRTs[bakeFront].texture;
+      }
+      origUpdate(r, f, d);
+    };
+  }
   let samplerProbeN = 0;
   const probeSamplers = () => {
     try {
@@ -3293,6 +3401,7 @@ export async function createVolumetricScene(
     lastInput = p;
     // §179 새 장면 — 아틀라스 틀(종류 원점)·운량장이 바뀌므로 걸린 아틀라스를 버립니다(하네스는 setScene 뒤에 짓고 겁니다).
     sceneSerial++;
+    invalidateBake();
     tsunAtlas = null;   // 텍스처는 부른 쪽(하네스) 소유
     const position = new Geodetic(radians(p.lon), radians(p.lat), p.heightM).toECEF();
     const nue = Ellipsoid.WGS84.getNorthUpEastFrame(position, new Matrix4());
@@ -3964,6 +4073,7 @@ export async function createVolumetricScene(
       // (자동 조절기가 값이 그대로면 null) 기기가 설정 0.5 대신 1.0 으로 그렸습니다 — 하네스는 품질 뒤에 해상도를 걸어 0.5.
       const res = clouds.resolutionScale;
       clouds.qualityPreset = q;
+      if (bakeEnabled) clouds.lightShafts = false;   // 굽기는 그림자 지도 샘플러를 빌려 씀 — 빛줄기(그림자 지도 패스)와 같이 못 씀
       clouds.resolutionScale = res;
       // §140 low 프리셋의 1차 행진 최소 보폭 100 m 는 모양 잡음(수백 m 주기)을 성기게 떠서 텍셀마다 투과율이 3~4 텍셀 덩어리로 흔들립니다
       // (기기 캡처의 흰 점·알갱이; 하네스 low 렌더 알파 편차 0.0070 → 0.0044, medium 0.0045). 보폭만 medium 과 같은 50 m 로 — 반복 수 200·종료 투과율 0.1 은 그대로.
@@ -4068,11 +4178,12 @@ export async function createVolumetricScene(
     },
     setResolutionScale: s => { clouds.resolutionScale = s; updateLod(); },
     resolutionScale: () => clouds.resolutionScale,
-    render: dt => { tonePass.renderToScreen = true; setCloudAlphaOut(false); composer.render(dt); },
+    render: dt => { stepSunBake(); tonePass.renderToScreen = true; setCloudAlphaOut(false); composer.render(dt); },
     // 마지막 패스를 화면 대신 출력 버퍼로 — 패스가 끝나면 버퍼가 바뀌어 결과는 inputBuffer 에 있습니다(postprocessing 6).
     // postprocessing 은 렌더러의 autoClear 를 끕니다 — 하늘 화면 합성기는 제 몫을 스스로 정하지만, 다른 직접 그리기
     // 경로(스냅샷 등)가 놀라지 않게 되돌립니다.
     renderToTexture: dt => {
+      stepSunBake();
       if ((samplerProbeN++ & 127) === 0) probeSamplers();
       (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = 1 / Math.max(0.05, clouds.resolutionScale);
       const prevAutoClear = renderer.autoClear;
