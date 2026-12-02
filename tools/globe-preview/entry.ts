@@ -3,7 +3,7 @@
  * ?w=&h=&lon=&lat=&slat=&slon=&r=  (r: 반지름 px, 화면 가운데에 lon/lat 이 오도록 d3 정사영 회전)
  */
 import * as THREE from 'three';
-import { EARTH_FRAG, EARTH_VERT, getBaseDemSync, getEarthTerrainGeometry, getLandMaskSync, loadEarthAlbedoTexture, loadEarthBathyTexture, loadEarthCloudClimTexture, loadEarthLandSdfTexture, cloudMonthOf, sunEarthOf, createAtmosphereShell, updateAtmosphereShell } from '../../src/components/IsolineMap/EarthGlobeGL';
+import { EARTH_FRAG, EARTH_VERT, getBaseDemSync, getEarthTerrainGeometry, getLandMaskSync, loadEarthAlbedoTexture, loadEarthBathyTexture, loadEarthCloudClimTexture, loadEarthLandSdfTexture, cloudMonthOf, sunEarthOf, createAtmosphereShell, updateAtmosphereShell, loadEarthElevTexture, GLOBE_VERT_EXAG } from '../../src/components/IsolineMap/EarthGlobeGL';
 
 const Q = new URLSearchParams(location.search);
 const W = +(Q.get('w') ?? 600), H = +(Q.get('h') ?? 600);
@@ -36,7 +36,7 @@ const mat = new THREE.ShaderMaterial({
     uSunDir: { value: new THREE.Vector3(...camDirOf(sLat, sLon)).normalize() },
     uDemTex: { value: null }, uDemValid: { value: 0 }, uLandTex: { value: null }, uLandValid: { value: 0 },
     uNightTex: { value: null }, uNightValid: { value: 0 }, uOpacity: { value: 1 },
-    uSunDeclDeg: { value: sLat }, uTimeHours: { value: +(Q.get('t') ?? 10) }, uAtmos: { value: +(Q.get('atmos') ?? 1) }, uExposure: { value: +(Q.get('exp') ?? 1.4) }, uAlbedoTex: { value: null }, uAlbedoValid: { value: 0 }, uBathyTex: { value: null }, uBathyValid: { value: 0 }, uCloudClimTex: { value: null }, uCloudClimValid: { value: 0 }, uCloudMonth: { value: cloudMonthOf(new Date(Q.get('date') ?? '2026-06-15T00:00:00Z')) }, uSunEarth: { value: sunEarthOf(sLat, sLon) }, uEarthToCam: { value: new THREE.Matrix3() }, uWindTex: { value: null }, uWindValid: { value: 0 }, uCloudsOn: { value: +(Q.get('clouds') ?? 1) },
+    uSunDeclDeg: { value: sLat }, uTimeHours: { value: +(Q.get('t') ?? 10) }, uAtmos: { value: +(Q.get('atmos') ?? 1) }, uExposure: { value: +(Q.get('exp') ?? 1.4) }, uAlbedoTex: { value: null }, uAlbedoValid: { value: 0 }, uBathyTex: { value: null }, uBathyValid: { value: 0 }, uCloudClimTex: { value: null }, uCloudClimValid: { value: 0 }, uCloudMonth: { value: cloudMonthOf(new Date(Q.get('date') ?? '2026-06-15T00:00:00Z')) }, uSunEarth: { value: sunEarthOf(sLat, sLon) }, uEarthToCam: { value: new THREE.Matrix3() }, uWindTex: { value: null }, uWindValid: { value: 0 }, uCloudsOn: { value: +(Q.get('clouds') ?? 1) }, uElevTex: { value: null }, uElevValid: { value: 0 }, uVertExag: { value: +(Q.get('exag') ?? GLOBE_VERT_EXAG) },
   },
 });
 const mk = (d: { w: number; h: number; rgba: Uint8Array }, nearest: boolean) => {
@@ -60,6 +60,10 @@ if (Q.get('shell') !== '0') {
   if (Q.get('albedo') !== '0') {
     const t = await loadEarthAlbedoTexture(new Date(Q.get('date') ?? '2026-06-15T00:00:00Z'));
     if (t) { mat.uniforms.uAlbedoTex.value = t; mat.uniforms.uAlbedoValid.value = 1; }
+  }
+  if (Q.get('elev') !== '0') {
+    const t = await loadEarthElevTexture();
+    if (t) { mat.uniforms.uElevTex.value = t; mat.uniforms.uElevValid.value = 1; }
   }
   if (Q.get('clim') !== '0') {
     const t = await loadEarthCloudClimTexture();

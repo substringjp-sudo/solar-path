@@ -150,6 +150,10 @@ export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null
  * 육지 SDF 4096×2048(같은 위성 영상의 바다 색에서 뽑음 — tools/globe-preview/make-land-sdf.js, 128 = 해안, 1 화소 = 4 단계).
  * 내장 1440×720(Natural Earth 110m)보다 해안이 촘촘(적도 약 10 km 칸). 지형 메시는 내장 마스크 그대로, 셰이더 텍스처만 바꿈.
  */
+/** 육지 고도 2048×1024(tools/globe-preview/make-land-elev.js — AWS 공개 고도 타일 z3, h = 9000 m · v²). 산 높이(과장) · 음영. */
+export function loadEarthElevTexture(): Promise<THREE.Texture | null> {
+  return loadEarthImageTexture(require('../../../assets/earth/elev_2048.png'), 'land elevation');
+}
 /** 해저 깊이 2048×1024(tools/globe-preview/make-bathy.js — AWS 공개 고도 타일 z3, d = 8000 m · v²). */
 export function loadEarthBathyTexture(): Promise<THREE.Texture | null> {
   return loadEarthImageTexture(require('../../../assets/earth/bathy_2048.png'), 'bathy');
@@ -261,13 +265,12 @@ function sampleElevCpu(dem: DecodedDem, lm: DecodedLandMask | null, lonRad: numb
  */
 export function getEarthTerrainGeometry(dem: DecodedDem, lm: DecodedLandMask | null): THREE.BufferGeometry {
   if (cachedSphereGeo) return cachedSphereGeo;
-  const geo = new THREE.SphereGeometry(1, 160, 96);
+  const geo = new THREE.SphereGeometry(1, 360, 180);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const count = pos.count;
   const sphereNormals = new Float32Array(count * 3);
   const elevAttr = new Float32Array(count);
 
-  const RELIEF_SCALE = 0.024;
   for (let i = 0; i < count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
@@ -286,7 +289,8 @@ export function getEarthTerrainGeometry(dem: DecodedDem, lm: DecodedLandMask | n
     const h = sampleElevCpu(dem, lm, lonRad, latRad);
     elevAttr[i] = h;
 
-    const disp = h > 0 ? Math.min(1, h / 8848) * RELIEF_SCALE : 0;
+    // 고도 지도가 오기 전 첫 그림용(정점 셰이더가 elev_2048 로 다시 솟게 함). 같은 높이 과장.
+    const disp = h > 0 ? (h / 6371000) * GLOBE_VERT_EXAG : 0;
     const r = 1 + disp;
     pos.setXYZ(i, nx * r, ny * r, nz * r);
   }
@@ -342,6 +346,10 @@ uniform vec2 uSizePx;
 uniform vec2 uCenterPx;
 uniform float uRadiusPx;
 uniform vec3 uRotateDeg;
+// 육지 고도(정거원통 2048, h = 9000 m · v²) · 높이 과장 — 정점을 실제 고도 × 과장만큼 솟게.
+uniform sampler2D uElevTex;
+uniform float uElevValid;
+uniform float uVertExag;
 
 const float V_RAD = 0.01745329252;
 const float V_MAX_MERC_LAT = 1.483529864;
@@ -354,7 +362,14 @@ void main() {
   vClipBack = 0.0;
 
   if (uMorph >= 0.999) {
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec3 pos = position;
+    if (uElevValid > 0.5) {
+      float lat = asin(clamp(vEarthPos.y, -1.0, 1.0));
+      float lon = atan(vEarthPos.x, vEarthPos.z);
+      float ev = texture2D(uElevTex, vec2(fract(lon / 6.2831853 + 0.5), clamp(0.5 - lat / 3.1415927, 0.0, 1.0))).r;
+      pos = vEarthPos * (1.0 + uVertExag * 9000.0 * ev * ev / 6371000.0);
+    }
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
     return;
   }
 
@@ -556,7 +571,18 @@ float decodeTerrarium(vec3 rgb) {
   return (c.r * 256.0 + c.g + c.b / 256.0) - 32768.0;
 }
 
+// 육지 고도(정거원통 2048) · 높이 과장 — 산 음영.
+uniform sampler2D uElevTex;
+uniform float uElevValid;
+uniform float uVertExag;
 float sampleElevAt(float lonRad, float latRad) {
+  if (uElevValid > 0.5) {
+    vec2 uvE = vec2(fract(lonRad / (2.0 * PI) + 0.5), clamp(0.5 - latRad / PI, 0.0, 1.0));
+    float ev = texture2D(uElevTex, uvE).r;
+    if (ev > 0.0) return 9000.0 * ev * ev;
+    if (uBathyValid > 0.5) { float bv = texture2D(uBathyTex, uvE).r; return -8000.0 * bv * bv; }
+    return 0.0;
+  }
   if (uDemValid < 0.5) return vElev;
   float u = fract(lonRad / (2.0 * PI) + 0.5);
   float latC = clamp(latRad, -1.48442, 1.48442);
@@ -723,21 +749,29 @@ void main() {
     // ── 육지: 3D 폴리곤 지형 법선 + DEM 고해상도 기울기 + 위도/토질 기반 색상 ──
     float hLand = max(25.0, hRaw);
     float poleSafe = 1.0 - smoothstep(78.0, 86.0, absLat);
-    float dStep = 0.012;
+    float dStep = uElevValid > 0.5 ? 0.004 : 0.012;   // 고도 지도 2048(~0.18°) · 내장 DEM 256
     float hE = sampleElevAt(lonRad + dStep, latRad);
     float hW = sampleElevAt(lonRad - dStep, latRad);
     float hN = sampleElevAt(lonRad, min(1.48, latRad + dStep));
     float hS = sampleElevAt(lonRad, max(-1.48, latRad - dStep));
 
-    vec3 eastCam = normalize(cross(vec3(0.0, 1.0, 0.0), nSphere) + vec3(1e-4, 0.0, 0.0));
-    vec3 northCam = normalize(cross(nSphere, eastCam));
+    // 동 · 북은 지구 기준(uEarthToCam) — 화면 위쪽을 북으로 잡던 옛 판은 지구를 돌리면 음영 방향이 틀어졌음.
+    vec3 eastE0 = normalize(vec3(nEarth.z, 0.0, -nEarth.x) + vec3(1e-5, 0.0, 0.0));
+    vec3 eastCam = normalize(uEarthToCam * eastE0);
+    vec3 northCam = normalize(uEarthToCam * cross(nEarth, eastE0));
     float slopeE = clamp((hE - hW) / 2400.0, -1.0, 1.0) * poleSafe;
     float slopeN = clamp((hN - hS) / 2400.0, -1.0, 1.0) * poleSafe;
     float slopeMag = clamp(length(vec2(slopeE, slopeN)) * 1.4, 0.0, 1.0);
 
-    // 실제 3D 메시 폴리곤 법선 + 세부 지형 기울기 결합
+    // 실제 기울기(m/m) × 높이 과장 → 법선. 고도 지도가 없으면 옛 경험 기울기 + 메시 법선.
     vec3 nDetail = normalize(nSphere - eastCam * slopeE * 0.52 - northCam * slopeN * 0.52);
     vec3 nRelief = normalize(mix(nDetail, nMesh, 0.55 * poleSafe));
+    if (uElevValid > 0.5) {
+      float dM = 2.0 * dStep * 6371000.0;
+      float gE = (hE - hW) / (dM * max(cos(latRad), 0.05)) * uVertExag * poleSafe;
+      float gN = (hN - hS) / dM * uVertExag * poleSafe;
+      nRelief = normalize(nSphere - eastCam * gE - northCam * gN);
+    }
     float diff = max(0.0, dot(nRelief, L)) * day;
     float nightAmbient = mix(0.022, 0.013, nightDeep) + civilTw * 0.012;
 
@@ -972,7 +1006,12 @@ void main() {
  *   반사율 같은 단위의 빛 ω · P(Θ)/4 · (1 − e^(−τt)) — 지평선 바로 위는 파랑까지 포화돼 흰빛, 위로는 파랑만, 그 위는 사라짐.
  *   접선점이 해를 받는 쪽만 밝고, 낮밤 경계에선 해빛이 길게 지나 붉어짐. 원반과 같은 노출 · ACES · 감마.
  */
-const SHELL_TOP_KM = 110;
+/**
+ * 높이 과장(2026-12-02, 사용자 결정 B): 산 · 구름 높이 · 대기 두께를 모두 같은 배율로 — 실제 비율(에베레스트 0.14 % R)은 지구본에서 1 화소도 안 돼
+ * 입체감이 없고, 산만 17 배로 솟던 옛 판은 산이 대기 껍질(110 km)을 뚫었음. 같은 배율이면 서로 어긋나지 않음.
+ */
+export const GLOBE_VERT_EXAG = 4;
+const SHELL_TOP_KM = 110 * GLOBE_VERT_EXAG;
 const SHELL_VERT = /* glsl */ `
 varying vec2 vLocal;
 void main() {
@@ -991,7 +1030,7 @@ void main() {
   float rho = length(vLocal);
   float hKm = (rho - 1.0) * 6371.0;
   if (hKm < -20.0 || hKm > ${SHELL_TOP_KM.toFixed(1)}) discard;
-  hKm = max(hKm, 0.0);
+  hKm = max(hKm, 0.0) / ${GLOBE_VERT_EXAG.toFixed(1)};   // 화면 높이(과장) → 실제 높이
   const vec3 TAU_R = vec3(0.045, 0.097, 0.235);
   const float H_R = 8.0;
   // 접선 경로: 연직 두께 × √(2πR/H) ≈ 70 배.
@@ -1317,6 +1356,9 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uWindTex: { value: null },
         uWindValid: { value: 0 },
         uCloudsOn: { value: 1 },
+        uElevTex: { value: null },
+        uElevValid: { value: 0 },
+        uVertExag: { value: GLOBE_VERT_EXAG },
       },
     });
 
@@ -1373,6 +1415,11 @@ export const EarthGlobeGL: React.FC<Props> = ({
     if (clim && matRef.current === mat) {
       mat.uniforms.uCloudClimTex.value = clim;
       mat.uniforms.uCloudClimValid.value = 1;
+    }
+    const elev = await loadEarthElevTexture();
+    if (elev && matRef.current === mat) {
+      mat.uniforms.uElevTex.value = elev;
+      mat.uniforms.uElevValid.value = 1;
     }
     const bathy = await loadEarthBathyTexture();
     if (bathy && matRef.current === mat) {
