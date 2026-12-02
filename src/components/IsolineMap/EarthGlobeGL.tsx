@@ -147,15 +147,15 @@ export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null
   return loadEarthImageTexture(m >= 4 && m <= 9 ? require('../../../assets/earth/bluemarble_2048_06.jpg') : require('../../../assets/earth/bluemarble_2048_12.jpg'), 'albedo');
 }
 /**
- * 육지 SDF 4096×2048(같은 위성 영상의 바다 색에서 뽑음 — tools/globe-preview/build-land-sdf.js, 128 = 해안, 1 화소 = 4 단계).
+ * 육지 SDF 4096×2048(같은 위성 영상의 바다 색에서 뽑음 — tools/globe-preview/make-land-sdf.js, 128 = 해안, 1 화소 = 4 단계).
  * 내장 1440×720(Natural Earth 110m)보다 해안이 촘촘(적도 약 10 km 칸). 지형 메시는 내장 마스크 그대로, 셰이더 텍스처만 바꿈.
  */
-/** 해저 깊이 2048×1024(tools/globe-preview/build-bathy.js — AWS 공개 고도 타일 z3, d = 8000 m · v²). */
+/** 해저 깊이 2048×1024(tools/globe-preview/make-bathy.js — AWS 공개 고도 타일 z3, d = 8000 m · v²). */
 export function loadEarthBathyTexture(): Promise<THREE.Texture | null> {
   return loadEarthImageTexture(require('../../../assets/earth/bathy_2048.png'), 'bathy');
 }
 /**
- * 월별 운량 스냅샷(tools/globe-preview/build-cloud-clim.js … snap — NASA GIBS MODIS Terra + Aqua 2024, 달마다 15 일 하루).
+ * 월별 운량 스냅샷(tools/globe-preview/make-cloud-clim.js … snap — NASA GIBS MODIS Terra + Aqua 2024, 달마다 15 일 하루).
  * 평균(여러 날)은 그날의 저기압 · 전선 · 맑은 구역을 지워 지구 전체 화면이 고르게 얼룩졌음 → 실제 하루의 배치.
  */
 export function loadEarthCloudClimTexture(): Promise<THREE.Texture | null> {
