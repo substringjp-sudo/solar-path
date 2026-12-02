@@ -260,12 +260,10 @@ interface CelestialState extends ClockState {
   /** 샌드박스에서 카메라로 넘기는 촬영 프리셋(모드 · 줌 · 노출 · 천체/타임랩스 세팅). 저장하지 않습니다. */
   cameraHandoff: CameraHandoff | null;
   setCameraHandoff: (handoff: CameraHandoff | null) => void;
-  /** 하늘 화면 상단 통합 버튼(지도 이동 · 레이어 설정) 콜백. 저장하지 않습니다. */
+  /** 하늘 화면 상단 통합 버튼(레이어 설정 · 추적/피킹) 콜백. 저장하지 않습니다. */
   skyHeaderActions: {
-    flyToMap?: () => void;
     openLayers?: () => void;
     openDev?: () => void;
-    ascended?: boolean;
     trackingLabel?: string | null;
     onClearTracking?: () => void;
     pickedLabel?: string | null;

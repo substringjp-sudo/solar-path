@@ -1713,10 +1713,8 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
     : null;
   useEffect(() => {
     setSkyHeaderActions({
-      flyToMap: () => sceneRef.current?.flyToMap(),
       openLayers: () => setLayerModalVisible(true),
       openDev: () => setDevPanelOpen(v => !v),
-      ascended,
       trackingLabel: headerTrackingLabel,
       onClearTracking: () => setTrackingTarget(null),
       pickedLabel: headerPickedLabel,
@@ -1725,7 +1723,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
       onClearPicked: () => { pendingSceneTargetRef.current = null; setPicked(null); },
     });
     return () => setSkyHeaderActions(null);
-  }, [setSkyHeaderActions, ascended, headerTrackingLabel, headerPickedLabel, pickedDetailOpen]);
+  }, [setSkyHeaderActions, headerTrackingLabel, headerPickedLabel, pickedDetailOpen]);
 
   const [dockInset, setDockInset] = useState(210);
   // ── 새 화면 틀(SkyFrame) 연결 ────────────────────────────────────────────────
@@ -2058,16 +2056,8 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
               <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
                 <GlassSurface style={overlayStyles.previewBanner}>
                   <Text style={[overlayStyles.previewBannerText, { flexShrink: 1 }]} numberOfLines={2}>
-                    {L3(language, '두 손가락으로 화면을 축소하거나 지구본을 누르면 우주·지도로 나갑니다', 'Pinch out or tap the globe to zoom out to space & map', '2本指で縮小するか地球アイコンを押すと宇宙・地図へ出ます')}
+                    {L3(language, '두 손가락으로 화면을 축소하면 지도·우주로 나갑니다', 'Pinch out to zoom out to map & space', '2本指で縮小すると地図・宇宙へ出ます')}
                   </Text>
-                  <GlassChip
-                    label={L3(language, '우주로', 'To space', '宇宙へ')}
-                    active
-                    onPress={() => {
-                      markHintSeen('spaceZoom');
-                      sceneRef.current?.flyToMap();
-                    }}
-                  />
                   <GlassChip
                     label="✕"
                     onPress={() => markHintSeen('spaceZoom')}

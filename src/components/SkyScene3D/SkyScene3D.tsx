@@ -246,7 +246,6 @@ import { effectiveMagLimit } from '../../utils/moonlight';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { subscribeScrubTime } from '../../utils/liveClock';
 import { L3 } from '../../utils/i18n';
-import { isReducedMotion } from '../../theme/motion';
 
 /** 박명광선의 기준점. 렌더 루프에서 매 프레임 다시 채웁니다. */
 const sunDirRayVec = new THREE.Vector3();
@@ -370,7 +369,6 @@ export interface SkyScene3DHandle {
   beginLiveAccum?: (opts?: { lighten?: boolean; exposureGain?: number; shadowLift?: number; starBoost?: number }) => void;
   stepLiveAccum?: (timeMs: number) => void;
   endLiveAccum?: () => void;
-  flyToMap: () => void;
   setCameraView?: (
     azDeg: number,
     elDeg: number,
@@ -951,7 +949,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const from = zoomProgressRef.current;
     const vs = viewSizeRef.current;
     const lat = homeRef.current.latitude;
-    const target = settleProgress(flingProgress(from, rate), lat, vs.w / vs.h, rate);
+    const flung = flingProgress(from, rate);
+    const clampedFlung = from < P_FADE_START ? Math.min(P_FADE_START, flung) : flung;
+    const target = settleProgress(clampedFlung, lat, vs.w / vs.h, rate);
     const duration = settleDurationMs(from, target, rate);
     if (duration <= 0) {
       if (Math.abs(target - from) >= 1e-6) {
@@ -979,41 +979,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   settleZoomRef.current = settleZoom;
   const cancelSettleRef = useRef(cancelSettle);
   cancelSettleRef.current = cancelSettle;
-
-  /**
-   * 버튼으로 줌 진행도를 옮깁니다 — 손짓 없이 같은 길(`applyZoomProgress`)을 지납니다.
-   * 동작 줄이기면 바로 끝값으로 갑니다.
-   */
-  const flyFrameRef = useRef<number | null>(null);
-  const flyToProgress = useCallback((target: number, durationMs = 1100) => {
-    cancelSettle();
-    if (flyFrameRef.current !== null) cancelAnimationFrame(flyFrameRef.current);
-    const from = zoomProgressRef.current;
-    const finish = () => {
-      flyFrameRef.current = null;
-      applyZoomProgress(target, { force: true, keepCenter: true });
-      setCameraFov(fovRef.current);
-    };
-    if (isReducedMotion() || Math.abs(target - from) < 1e-3) { finish(); return; }
-    const t0 = performance.now();
-    const step = () => {
-      const now = performance.now();
-      const t = Math.max(0, Math.min(1, (now - t0) / durationMs));
-      if (t < 1) {
-        applyZoomProgress(from + (target - from) * easeOutCubic(t));
-        flyFrameRef.current = requestAnimationFrame(step);
-      } else finish();
-    };
-    flyFrameRef.current = requestAnimationFrame(step);
-  }, [applyZoomProgress, cancelSettle]);
-  useEffect(() => () => { if (flyFrameRef.current !== null) cancelAnimationFrame(flyFrameRef.current); }, []);
-  /** 지도 폭 6°(약 500 km) — 구름 레이더 고리(380 km)가 한 화면에 들어옵니다. */
-  const flyToMapRef = useRef(() => {});
-  flyToMapRef.current = () => {
-    const vs = viewSizeRef.current;
-    const target = Math.min(P_MAX, Math.max(P_HANDOFF + 0.05, progressForLonDelta(6, homeRef.current.latitude, vs.w / vs.h)));
-    flyToProgress(target);
-  };
 
   useEffect(() => () => {
     if (overlayFrameRef.current !== null) cancelAnimationFrame(overlayFrameRef.current);
@@ -1120,7 +1085,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     renderRemote: null as unknown as SkyScene3DHandle['renderRemote'],
     getLastSnapshotError: () => lastSnapshotErrorRef.current,
     getLastBufferMean: () => lastBufferMeanRef.current,
-    flyToMap: () => flyToMapRef.current(),
     setCameraView: (
       azDeg: number,
       elDeg: number,
@@ -2046,7 +2010,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     //    (내려오며 서서히 들림. 예전에는 끝 프레임에 한 번에 튀었습니다).
     if (divingAnimFrameRef.current) cancelAnimationFrame(divingAnimFrameRef.current);
     if (settleFrameRef.current !== null) { cancelAnimationFrame(settleFrameRef.current); settleFrameRef.current = null; }
-    if (flyFrameRef.current !== null) { cancelAnimationFrame(flyFrameRef.current); flyFrameRef.current = null; }
     mapGlobeRef.current?.stopMotion?.();
     cameraElevRef.current = savedGroundElevRef.current;
     const startProgress = zoomProgressRef.current;
@@ -3253,7 +3216,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const nowPerf = performance.now();
         const isSlidingNow = !!isSlidingRef.current;
         const isTrackingActive = nowPerf < trackingActiveUntilRef.current;
-        const isInteractingNow = isSlidingNow || isTrackingActive || eyeMovingRef.current || useCelestialStore.getState().isGestureBlocked || settleFrameRef.current !== null || flyFrameRef.current !== null || divingAnimFrameRef.current !== null;
+        const isInteractingNow = isSlidingNow || isTrackingActive || eyeMovingRef.current || useCelestialStore.getState().isGestureBlocked || settleFrameRef.current !== null || divingAnimFrameRef.current !== null;
         isInteractingOut = isInteractingNow;
         const altQuant = altitudeM > 50
           ? Math.round(altitudeM / Math.max(10, altitudeM * (isInteractingNow ? 0.06 : 0.02)))

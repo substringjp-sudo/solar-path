@@ -30,7 +30,7 @@
  */
 import React, { useMemo } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
-import { ChevronDown, ChevronUp, Compass, Globe, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from 'lucide-react-native';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t, L3 } from '../utils/i18n';
 import { space, TOUCH } from '../theme/tokens';
@@ -252,19 +252,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             >
               <GlassSurface style={StyleSheet.absoluteFill} />
               <SlidersHorizontal size={15} color={TEXT} />
-            </PressScale>
-          )}
-
-          {!showCamera && isGlass && !skyHeaderActions?.ascended && skyHeaderActions?.flyToMap && (
-            <PressScale
-              testID="hdr-map"
-              onPress={skyHeaderActions.flyToMap}
-              style={styles.circleBtn}
-              accessibilityLabel={L3(language, '지도 · 구름 레이더로', 'Map · cloud radar', '地図 · 雲レーダーへ')}
-              accessibilityRole="button"
-            >
-              <GlassSurface style={StyleSheet.absoluteFill} />
-              <Globe size={15} color={TEXT} />
             </PressScale>
           )}
 
