@@ -113,7 +113,7 @@ module.exports = {
     },
     android: {
       package: "com.pplaner.beforeglow",
-      versionCode: 19,
+      versionCode: 20,
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
         backgroundColor: "#D49A1F"
