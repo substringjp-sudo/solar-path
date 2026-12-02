@@ -975,6 +975,9 @@ export interface GroundLighting {
  * 휘도로 한 번만 계산해 세 채널에 같이 겁니다 — 채널마다 따로 하면 노출이
  * 색을 바꿔 버립니다.
  */
+/** 구름이 가린 직달 중 하늘 전체로 확산되어 내려오는 몫(두꺼운 구름 투과 ~0.3~0.5 중 확산분). */
+export const CLOUD_DIFFUSE_GAIN = 0.35;
+
 export function groundLighting(
   sunAltDeg: number,
   skyMean: RGB,
@@ -987,14 +990,22 @@ export function groundLighting(
   const lum = (c: RGB) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
   const S = SOLAR_BEAM_SCALE;
 
+  // 구름이 가린 직달의 일부는 사라지지 않고 구름 속에서 여러 번 산란해 하늘 전체에서 내려옴(확산). 옛 판은 가린 만큼 그냥 어두워져 흐린 날 그늘면(건물 · 지형)이
+  //   하늘빛(맑은 하늘 평균)만 받아 검푸르게 눌렸음. 가린 몫(1 − sunT)의 CLOUD_DIFFUSE_GAIN 을 하늘빛에 더함 — 색은 직달(약한 흰빛)을 따라감.
+  const blocked = (sinAlt * (1 - sunT)) / Math.PI;
+  const sky: RGB = {
+    r: skyMean.r + CLOUD_DIFFUSE_GAIN * S * beam.r * blocked,
+    g: skyMean.g + CLOUD_DIFFUSE_GAIN * S * beam.g * blocked,
+    b: skyMean.b + CLOUD_DIFFUSE_GAIN * S * beam.b * blocked,
+  };
   const before = lum(skyMean) + lum(beam) * direct;
-  const after = lum(skyMean) + S * lum(beam) * direct;
+  const after = lum(sky) + S * lum(beam) * direct;
 
   return {
     surfaceIrr: {
-      r: skyMean.r + S * beam.r * direct,
-      g: skyMean.g + S * beam.g * direct,
-      b: skyMean.b + S * beam.b * direct,
+      r: sky.r + S * beam.r * direct,
+      g: sky.g + S * beam.g * direct,
+      b: sky.b + S * beam.b * direct,
     },
     sunRadiance: { r: S * beam.r * sunT, g: S * beam.g * sunT, b: S * beam.b * sunT },
     exposure: before / Math.max(1e-6, after),

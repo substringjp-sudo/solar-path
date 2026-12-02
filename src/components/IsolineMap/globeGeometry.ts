@@ -1,97 +1,7 @@
 import * as d3 from 'd3-geo';
 import type { IsochronePoint } from '../../utils/celestial';
-import { getGMSTDeg } from '../../utils/celestialCoords';
-import { MILKY_WAY_EQUATOR_NODES } from '../../utils/celestialMilkyWayData';
 import { morphRaw, morphClipAngle } from '../../utils/globeMorph';
-import { getStarCatalog, bvToLinearRGB } from '../../utils/starCatalog';
-
-export interface MilkyWayPatchNode {
-  raDeg: number;
-  sinDec: number;
-  cosDec: number;
-  angRad: number;
-  coreWeight: number;
-  isCore: boolean;
-  hasDust: boolean;
-}
-
-let cachedMwNodes: MilkyWayPatchNode[] | null = null;
-export function getSpaceMilkyWayNodes(): MilkyWayPatchNode[] {
-  if (cachedMwNodes) return cachedMwNodes;
-  const RAD = Math.PI / 180;
-  const n = MILKY_WAY_EQUATOR_NODES.length;
-  const vecs = MILKY_WAY_EQUATOR_NODES.map((pt) => {
-    const ra = pt.raHours * 15 * RAD;
-    const dec = pt.decDeg * RAD;
-    const cd = Math.cos(dec);
-    return { x: cd * Math.cos(ra), y: cd * Math.sin(ra), z: Math.sin(dec), lDeg: pt.lDeg };
-  });
-  const out: MilkyWayPatchNode[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = vecs[i];
-    const b = vecs[(i + 1) % n];
-    for (let s = 0; s < 2; s++) {
-      const t = s * 0.5;
-      let vx = a.x * (1 - t) + b.x * t;
-      let vy = a.y * (1 - t) + b.y * t;
-      let vz = a.z * (1 - t) + b.z * t;
-      const len = Math.hypot(vx, vy, vz) || 1;
-      vx /= len; vy /= len; vz /= len;
-      const lDeg = (a.lDeg + t * 15) % 360;
-      const coreWeight = Math.pow(Math.max(0, Math.cos(lDeg * RAD)), 2.2);
-      out.push({
-        raDeg: Math.atan2(vy, vx) / RAD,
-        sinDec: vz,
-        cosDec: Math.hypot(vx, vy),
-        angRad: 0.145 + 0.085 * coreWeight,
-        coreWeight,
-        isCore: coreWeight > 0.32,
-        hasDust: coreWeight > 0.22 && s === 0,
-      });
-    }
-  }
-  cachedMwNodes = out;
-  return out;
-}
-
-export interface SpaceStarEntry {
-  raDeg: number;
-  sinDec: number;
-  cosDec: number;
-  r: number;
-  op: number;
-  color: string;
-  halo: boolean;
-}
-
-let cachedSpaceStars: SpaceStarEntry[] | null = null;
-export function getSpaceStars(): SpaceStarEntry[] {
-  if (cachedSpaceStars) return cachedSpaceStars;
-  const cat = getStarCatalog();
-  const RAD = Math.PI / 180;
-  const list: SpaceStarEntry[] = [];
-  for (let i = 0; i < cat.count; i++) {
-    const mag = cat.magnitude[i];
-    if (mag > 4.1) continue;
-    const decRad = cat.decDeg[i] * RAD;
-    const [lr, lg, lb] = bvToLinearRGB(cat.colorIndex[i]);
-    const toSrgb = (c: number) => Math.round(Math.pow(Math.max(0, Math.min(1, c)), 1 / 2.2) * 255);
-    const cr = toSrgb(lr * 0.72 + 0.28);
-    const cg = toSrgb(lg * 0.72 + 0.28);
-    const cb = toSrgb(lb * 0.72 + 0.28);
-    list.push({
-      raDeg: cat.raHours[i] * 15,
-      sinDec: Math.sin(decRad),
-      cosDec: Math.cos(decRad),
-      r: Math.max(0.45, Math.min(1.85, 1.55 - mag * 0.27)),
-      op: Math.max(0.28, Math.min(0.95, 0.92 - (mag + 1.5) * 0.11)),
-      color: `rgb(${cr},${cg},${cb})`,
-      halo: mag < 1.1,
-    });
-  }
-  cachedSpaceStars = list;
-  return list;
-}
+import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale';
 
 /**
  * 날짜변경선에서 잘린 조각을 다시 잇습니다. 평면 지도용으로 ±180° 에서 끊어 둔
@@ -425,116 +335,6 @@ export function computeSpaceBodies(args: {
   return { sun, moon };
 }
 
-export function projectSpaceStars(args: {
-  morph: number;
-  radius: number;
-  rotate: [number, number];
-  width: number;
-  height: number;
-  cx: number;
-  cy: number;
-  gmstMin: number;
-  spaceBodies: SpaceBodiesState | null;
-}) {
-  const { morph, radius, rotate, width, height, cx, cy, gmstMin, spaceBodies } = args;
-  if (morph < 0.9 || radius <= 1) return null;
-  const morphFade = Math.min(1, (morph - 0.9) / 0.1);
-  const stars = getSpaceStars();
-  const gmstDeg = getGMSTDeg(new Date(gmstMin * 60000));
-  const cLat = -rotate[1];
-  const cLon = -rotate[0];
-  const RAD = Math.PI / 180;
-  const cosCLat = Math.cos(cLat * RAD);
-  const sinCLat = Math.sin(cLat * RAD);
-  const f = Math.max(width, height) * 0.9;
-  const earthOccR2 = morph >= 0.999 ? (radius - 1.5) * (radius - 1.5) : 0;
-  const sun = spaceBodies?.sun;
-  const out: Array<{ sx: number; sy: number; r: number; op: number; color: string; halo: boolean }> = [];
-  for (let i = 0; i < stars.length; i++) {
-    const st = stars[i];
-    const dLon = (st.raDeg - gmstDeg - cLon) * RAD;
-    const cosDLon = Math.cos(dLon);
-    const x = st.cosDec * Math.sin(dLon);
-    const y = cosCLat * st.sinDec - sinCLat * st.cosDec * cosDLon;
-    const z = sinCLat * st.sinDec + cosCLat * st.cosDec * cosDLon;
-    if (z >= -0.08) continue;
-    const invZ = 1 / -z;
-    const sx = cx + x * invZ * f;
-    const sy = cy - y * invZ * f;
-    if (sx < -4 || sx > width + 4 || sy < -4 || sy > height + 4) continue;
-    if (earthOccR2 > 0) {
-      const dxE = sx - cx;
-      const dyE = sy - cy;
-      if (dxE * dxE + dyE * dyE < earthOccR2) continue;
-    }
-    let glareFade = 1;
-    if (sun) {
-      const dSun = Math.hypot(sx - sun.sx, sy - sun.sy);
-      if (dSun < sun.sr * 7) {
-        glareFade = Math.max(0.08, (dSun - sun.sr * 1.2) / (sun.sr * 5.8));
-      }
-    }
-    out.push({ sx, sy, r: st.r, op: st.op * morphFade * glareFade, color: st.color, halo: st.halo });
-  }
-  return out;
-}
-
-export function projectSpaceMilkyWay(args: {
-  morph: number;
-  radius: number;
-  rotate: [number, number];
-  width: number;
-  height: number;
-  cx: number;
-  cy: number;
-  gmstMin: number;
-  spaceBodies: SpaceBodiesState | null;
-}) {
-  const { morph, radius, rotate, width, height, cx, cy, gmstMin, spaceBodies } = args;
-  if (morph < 0.9 || radius <= 1) return null;
-  const morphFade = Math.min(1, (morph - 0.9) / 0.1);
-  const nodes = getSpaceMilkyWayNodes();
-  const gmstDeg = getGMSTDeg(new Date(gmstMin * 60000));
-  const cLat = -rotate[1];
-  const cLon = -rotate[0];
-  const RAD = Math.PI / 180;
-  const cosCLat = Math.cos(cLat * RAD);
-  const sinCLat = Math.sin(cLat * RAD);
-  const f = Math.max(width, height) * 0.9;
-  const sun = spaceBodies?.sun;
-  const out: Array<{ sx: number; sy: number; r: number; op: number; isCore: boolean; hasDust: boolean }> = [];
-  for (let i = 0; i < nodes.length; i++) {
-    const nd = nodes[i];
-    const dLon = (nd.raDeg - gmstDeg - cLon) * RAD;
-    const cosDLon = Math.cos(dLon);
-    const x = nd.cosDec * Math.sin(dLon);
-    const y = cosCLat * nd.sinDec - sinCLat * nd.cosDec * cosDLon;
-    const z = sinCLat * nd.sinDec + cosCLat * nd.cosDec * cosDLon;
-    if (z >= -0.08) continue;
-    const invZ = 1 / -z;
-    const sx = cx + x * invZ * f;
-    const sy = cy - y * invZ * f;
-    const r = nd.angRad * invZ * f;
-    if (sx < -r || sx > width + r || sy < -r || sy > height + r) continue;
-    let earthFade = 1;
-    if (morph >= 0.999) {
-      const edgeDist = Math.hypot(sx - cx, sy - cy) - radius;
-      if (edgeDist < -r * 0.2) continue;
-      if (edgeDist < r * 0.55) earthFade = Math.max(0, (edgeDist + r * 0.2) / (r * 0.75));
-    }
-    let glareFade = 1;
-    if (sun) {
-      const dSun = Math.hypot(sx - sun.sx, sy - sun.sy);
-      if (dSun < sun.sr * 9) {
-        glareFade = Math.max(0.15, dSun / (sun.sr * 9));
-      }
-    }
-    const op = (0.34 + 0.56 * nd.coreWeight) * morphFade * glareFade * earthFade;
-    out.push({ sx, sy, r, op, isCore: nd.isCore, hasDust: nd.hasDust });
-  }
-  return out;
-}
-
 export function computeSpaceAtmosphere(args: {
   morph: number;
   radius: number;
@@ -571,6 +371,33 @@ export function computeSpaceAtmosphere(args: {
   };
 }
 
+/**
+ * 해가 지구 뒤에서 대기에 걸칠 때의 광선 색(2026-12-02): 접선 높이 hKm(지표 위 가장 가까이 스치는 높이)를 지나 대기를 통째로 가로지르는 해빛의 투과율.
+ *   접선 경로를 숫자로 적분(레일리 H 8 km · 에어로졸 H 1.5 km · 오존 고도 24 km 가우스 σ 8 km, 연직 열 1) — 처음엔 닫힌 근사를 썼으나
+ *   오존 몫이 거칠어 숫자 적분으로. 오존이 초록 · 빨강을 먹어 맨 위가 청보라(실제 사진의 보랏빛 띠).
+ *   (EarthGlobeGL 의 sunTransmit 은 점에서 해 쪽 한 방향 광선, 여기는 위성 시점의 접선 전체 — 같은 성분 · 같은 연직 두께.)
+ */
+const CHORD_CACHE = new Map<number, [number, number, number]>();
+export function chordSunTransmit(hKm: number): [number, number, number] {
+  const hit = CHORD_CACHE.get(hKm);
+  if (hit) return hit;
+  const R = 6371;
+  const tauR = [0.045, 0.097, 0.235], tauA = [0.046, 0.060, 0.080], tauO = [0.019, 0.034, 0.005];
+  // 접선 경로를 숫자로 적분(양쪽, 반쪽 × 2): 고도 z(s) = √((R+h)² + s²) − R. 밀도: 레일리 e^(−z/8)/8 · 에어로졸 e^(−z/1.5)/1.5 · 오존 e^(−((z−24)/8)²)/14.18 (연직 열 1).
+  let cR = 0, cA = 0, cO = 0;
+  const ds = 2;
+  for (let s = ds / 2; s < 3500; s += ds) {
+    const z = Math.sqrt((R + hKm) * (R + hKm) + s * s) - R;
+    cR += Math.exp(-z / 8) / 8 * ds;
+    cA += Math.exp(-z / 1.5) / 1.5 * ds;
+    const zo = (z - 24) / 8;
+    cO += Math.exp(-zo * zo) / 14.18 * ds;
+  }
+  const t = [0, 1, 2].map(i => Math.exp(-2 * (tauR[i] * cR + tauA[i] * cA + tauO[i] * cO))) as [number, number, number];
+  CHORD_CACHE.set(hKm, t);
+  return t;
+}
+
 export function computeOrbitalSunrise(args: {
   morph: number;
   radius: number;
@@ -604,17 +431,47 @@ export function computeOrbitalSunrise(args: {
     const a2 = angRad + span;
     return `M ${(cx + rad * Math.cos(a1)).toFixed(2)} ${(cy + rad * Math.sin(a1)).toFixed(2)} A ${rad.toFixed(2)} ${rad.toFixed(2)} 0 0 1 ${(cx + rad * Math.cos(a2)).toFixed(2)} ${(cy + rad * Math.sin(a2)).toFixed(2)}`;
   };
+  // 접선 높이별 호(실제 km → 화면 반지름 = radius·(1 + h·과장/6371)). 낮은 곳은 어두운 적색 · 위로 주황 → 노랑 → 오존 때문에 맨 위 청보라.
+  //   손으로 정한 +0.1 · +0.7 · +1.6 px 세 줄(대기 껍질 두께와 무관해 얇게만 남았음)을 대체.
+  const kmToPx = (km: number) => (km * GLOBE_VERT_EXAG / 6371) * radius;
+  const HS = [1, 3, 5, 7.5, 10, 13, 17, 22, 28, 36, 46, 60];
+  const arcs = HS.map((h, i) => {
+    const t = chordSunTransmit(h);
+    // 호의 색 = 직접 투과광 + 산란광. 얇은 공기가 산란하는 몫은 (1 − T)(파랑이 가장 센 레일리 λ⁻⁴ 비) — 오존이 초록을 먹어 보라 · 위로 올라갈수록 파랑이 지배.
+    //   직접광은 낮은 곳(어두운 적색 → 주황), 위는 산란광(청백)이 눈에 보이는 색.
+    const sc = [0.30 * (1 - t[0]), 0.62 * (1 - t[1]), 1.0 * (1 - t[2])];
+    const u = Math.max(0, Math.min(1, (h - 8) / 27));
+    const wSc = u * u * (3 - 2 * u);   // 8 km 아래는 직접광(적색 → 주황)이 지배 — 가려진 낮은 구간에 푸른 산란광이 덮이던 첫 판을 고침
+    const col = [0, 1, 2].map(k => (1 - 0.7 * wSc) * t[k] + 0.9 * wSc * sc[k]);
+    const lum = 0.3 * col[0] + 0.5 * col[1] + 0.2 * col[2];
+    const peak = Math.max(col[0], col[1], col[2], 1e-4);
+    const hLo = i === 0 ? 0 : (HS[i - 1] + h) / 2, hHi = i === HS.length - 1 ? h * 1.25 : (h + HS[i + 1]) / 2;
+    const r0 = radius + kmToPx(hLo), r1 = radius + kmToPx(hHi);
+    return {
+      d: makeArc((r0 + r1) / 2, 10 + 16 * Math.min(1, h / 30)),
+      stroke: `rgb(${Math.round(255 * Math.pow(col[0] / peak, 0.8))},${Math.round(255 * Math.pow(col[1] / peak, 0.8))},${Math.round(255 * Math.pow(col[2] / peak, 0.8))})`,
+      width: Math.max(0.6, r1 - r0 + 0.35),
+      // 밝기: 직접 투과(빨강 쪽) × 높이가 오를수록 옅어지는 산란광 몫 — 맨 아래(거의 막힘)는 어둡고, 20 km 위는 옅은 청보라 띠.
+      opacity: Math.min(0.9, (0.18 + 1.8 * Math.sqrt(lum)) * Math.exp(-h / 20)),
+    };
+  });
+  // 번짐 타원(옛 고정 scale(3.1, 0.42) · (2.4, 0.24))의 두께를 대기 껍질 두께에 맞춤: 껍질 가장자리(110 km)까지 푸른 번짐, 아래 ~12 km 는 노을색 번짐.
+  const atmPx = kmToPx(GLOBE_ATMOS_KM), redPx = kmToPx(12);
+  const flareR = Math.max(22, sun.sr * 4.6);
+  const blueScaleY = Math.max(0.42, (atmPx * 0.75) / (flareR * 0.95));
+  const sunsetScaleY = Math.max(0.24, (redPx * 1.1) / (flareR * 0.85));
   return {
     arcStrength,
     flareStrength,
     angDeg,
     lx,
     ly,
-    flareR: Math.max(22, sun.sr * 4.6),
+    flareR,
+    arcs,
+    blueScaleY,
+    sunsetScaleY,
     rayTangential: Math.max(26, sun.sr * 6.5),
     rayNormal: Math.max(18, sun.sr * 4.0),
-    blueArc: makeArc(radius + 1.6, 22),
-    amberArc: makeArc(radius + 0.7, 17),
-    redArc: makeArc(radius + 0.1, 12),
+
   };
 }

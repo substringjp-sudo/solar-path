@@ -320,6 +320,8 @@ interface SkyScene3DProps {
   hideCompassBar?: boolean;
   /** 땅을 떠나 위로 올라갔는지(지상 시야각 단계를 넘었는지) 바뀔 때. 화면이 "지도로" 버튼을 숨기는 데 씁니다. */
   onAscendedChange?: (ascended: boolean) => void;
+  /** 우주 모드(지구본)에 들어가거나 나올 때. 화면이 끌어올린 시트에 '우주 표시 요소'를 보이는 데 씁니다. */
+  onSpaceModeChange?: (space: boolean) => void;
   /**
    * 망원 배율(1 이상, 기본 1). 2026-11-19 샌드박스: 지상 시야각(30~120°)을 이 값으로 나눕니다. 20 배면 1.5~6°(달이 화면 3분의 1).
    * 손가락 줌(30~120°)은 그대로 기본 시야각을 정하고, 망원은 그 위에 곱해집니다. 시야각을 읽는 곳(드래그 속도·해 크기·눈금)이 모두 같이 따라갑니다.
@@ -429,6 +431,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     hideHudOverlay = false,
     hideCompassBar = false,
     onAscendedChange,
+    onSpaceModeChange,
     telephotoX = 1,
     onChangeTelephoto,
     showLensInfo = false,
@@ -3015,7 +3018,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const tAtmos = Date.now();
       const harnessVolOpts = (globalThis as unknown as { __volCreateOpts?: (r: THREE.WebGLRenderer) => Promise<Record<string, unknown>> }).__volCreateOpts;
       (harnessVolOpts ? harnessVolOpts(renderer as unknown as THREE.WebGLRenderer) : Promise.resolve({}))
-        .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, { genus: true, celestial: false, flow: skySettingsRef.current.volumetricFlow ?? true, flowUv: skySettingsRef.current.volumetricFlowUv ?? true, keepIceShaderLoaded: Boolean(skySettingsRef.current.volumetricPhysics && skySettingsRef.current.volumetricPhysicsIce), ...extra }))
+        .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, { genus: true, celestial: false, sunBake: useCelestialStore.getState().sunBakePref ?? 'auto', flow: skySettingsRef.current.volumetricFlow ?? true, flowUv: skySettingsRef.current.volumetricFlowUv ?? true, keepIceShaderLoaded: Boolean(skySettingsRef.current.volumetricPhysics && skySettingsRef.current.volumetricPhysicsIce), ...extra }))
         .then(v => {
           volumetricStats.atmosMs = Date.now() - tAtmos;
           perfLog('Volumetric', 'createScene', volumetricStats.atmosMs);
@@ -4959,6 +4962,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const currentLonDelta = lonDeltaForProgress(zoomProgressState, homeRef.current.latitude, sceneW / sceneH);
   const mapMounted = overlayLive || zoomProgressState > P_MAP_MOUNT;
   const isGlobeMode = overlayMode === 'globe';
+  useEffect(() => { onSpaceModeChange?.(isGlobeMode); }, [isGlobeMode, onSpaceModeChange]);
   /**
    * 구 겹은 지도 단계에 닿으면 미리 띄워(숨김) 두고, 지도가 내려갈 때까지 둡니다 — 타일 위로 오르기 시작하는
    * 프레임에 새로 만들지 않게(§153). 숨은 동안은 손잡이 값을 기억만 합니다.
@@ -5216,7 +5220,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                 interactive={atMapStage}
                 width={sceneW}
                 height={sceneH}
-                topView={topView}
                 initialCenter={globeStart.center}
                 initialRadius={globeStart.radius}
                 initialMorph={globeStart.morph}

@@ -2521,6 +2521,210 @@ export function setGrainKnobs(mat: PatchableMaterial, knobs: GrainKnobs, erodePi
  * (생애 섞기·둘째 무늬판은 모양 자체를 정하므로 그대로 — 빼면 보이는 구름과 그림자 구름이 달라져 하얀 얼룩이 생김) 전역 플래그 gLite 로 건너뜁니다 — 해까지의 대략적 두께만 필요하기 때문. 1차 행진(보이는 모양)은 그대로.
  */
 /**
+ * 해 쪽 광학두께 미리 굽기(2026-12-02, "굽기") — 해 쪽 걸음은 해 · 시간이 같으면 카메라가 어디를 보든 같은 값인데 화소 · 표본마다 매 프레임 다시 걸었음
+ * (물리 빛 + 맥북 측정: 해 쪽 걸음 8 → 0 이면 구름 렌더 시간이 절반 아래로).
+ *
+ * 굽는 것: 관측점 둘레 접평면 ±SUN_BAKE_HALF_M 의 (x, y, 높이) 격자마다 해 쪽 광학두께 중 **가까운 SUN_BAKE_LOCAL 걸음을 뺀 나머지**(먼 걸음 + 같은 층 먼 이웃 + 층 간 그림자).
+ *   2D 배열 텍스처(층 = 레인 4, 가로 N, 세로 N × S 높이 조각, RGBA16F 의 R) — 구름 셰이더의 `shadowBuffer` 샘플러 자리를 빌려 씀(샘플러 16/16).
+ *   그림자 지도 패스가 도는 구성(빛줄기 켬)에서는 쓰지 않음.
+ * 읽는 것: 행진 표본마다 **가까운 걸음만 정확히**(자기 그늘의 세부) + 굽은 값 쌍선형 읽기(주 레인의 두 높이 조각 사이 보간).
+ * 굽는 법: 같은 구름 패스 재질을 풀스크린으로 한 번 더 그림(genusBakeMode 1) — 날씨 · 밀도 코드가 한 벌이라 어긋나지 않음.
+ * 가운데 걸음 위치는 `genusBakeMarch` 가 정함(원래 genusMarchSun 과 같은 기하급수 배치 · 같은 먼 이웃 · 층 간 항).
+ */
+export const SUN_BAKE_N = 256;
+export const SUN_BAKE_S = 3;
+export const SUN_BAKE_HALF_M = 64000;
+export const SUN_BAKE_STEPS = 8;
+export const SUN_BAKE_LOCAL = 2;
+
+export function patchSunBake(mat: PatchableMaterial): void {
+  let src = mat.fragmentShader;
+  const decl = 'uniform vec4 coverageFilterWidths;';
+  const sunLine = '      vec3 radiance = sunIrradiance * approximateMultipleScattering(opticalDepth, cosTheta);';
+  const mc = 'vec4 marchClouds(';
+  const mainA = 'void main() {';
+  const genusCall = '      if (genusSunTopN > 0.5) opticalDepth = genusMarchSun(position, sunDirection, int(genusSunTopN), mipLevel, jitter, sunRayDistance);\n';
+  const bsmIf = '      if (height < shadowTopHeight && genusSunTopN < 0.5) {';
+  const takramCall = [
+    '      float opticalDepth = marchOpticalDepth(',
+    '        position,',
+    '        sunDirection,',
+    '        maxIterationCountToSun,',
+    '        mipLevel,',
+    '        jitter,',
+    '        sunRayDistance',
+    '      );',
+  ].join('\n');
+  for (const a of [decl, sunLine, mc, mainA, 'float gLite = 0.0;', 'vec2 getGlobeUv(const vec3 position) {', genusCall, bsmIf, takramCall]) {
+    if (!src.includes(a)) throw new Error('sunBake: anchor missing — ' + a.slice(0, 50));
+  }
+  src = src.replace(decl, decl + '\n' + [
+    'uniform float genusBakeMode;', 'uniform float genusBakeOn;', 'uniform float genusBakeLane;',
+    'uniform vec4 genusBakeGeom;   // x 반폭(m), y N, z S, w 걸음 수 n',
+    'uniform vec4 genusBakeCfg;    // x 가까운 정확 걸음 수',
+  ].join('\n'));
+  // 같은 배치(첫 걸음 ≤ 40 m, 기하급수)의 걸음 설정 — 두 함수가 같은 앞부분을 씀(출력 매개변수 없이 복사: 폰 컴파일러 안전).
+  const prelude = (extraTop: boolean) => [
+    '  float h0 = length(ro) - bottomRadius;',
+    '  float mu = max(dot(normalize(ro), rd), 0.03);',
+    '  float dTop = clamp((maxHeight - h0) / mu, 50.0, genusSunMaxM);',
+    '  vec4 gActL = genusOn * step(vec4(0.05), densityScales * max(maxLayerHeights - minLayerHeights, vec4(0.0)));',
+    '  vec4 gInL = gActL * step(minLayerHeights - vec4(120.0), vec4(h0)) * step(vec4(h0), maxLayerHeights + vec4(60.0));',
+    '  float gLocalTop = max(max(maxLayerHeights.x * gInL.x, maxLayerHeights.y * gInL.y), max(maxLayerHeights.z * gInL.z, maxLayerHeights.w * gInL.w));',
+    '  float gActTop = max(max(maxLayerHeights.x * gActL.x, maxLayerHeights.y * gActL.y), max(maxLayerHeights.z * gActL.z, maxLayerHeights.w * gActL.w));',
+    '  float gTargetTop = gLocalTop > h0 + 15.0 ? gLocalTop : gActTop;',
+    ...(extraTop ? ['  float dTopRaw = gTargetTop > h0 + 15.0 ? (gTargetTop - h0) / max(mu, 0.045) : dTop;'] : []),
+    '  if (gTargetTop > h0 + 15.0) dTop = clamp((gTargetTop - h0) / max(mu, 0.16), 50.0, min(genusSunMaxM, 4200.0));',
+    `  float s = max(1.6, pow(dTop / ${SUN_MARCH_FIRST_MAX_M.toFixed(1)}, 1.0 / float(max(n - 1, 1))));`,
+    '  float step0 = dTop * (s - 1.0) / (pow(s, float(n)) - 1.0);',
+    '  float stepSize = step0;',
+    '  float d = step0 * jitter;',
+    '  float od = 0.0;',
+    '  gLite = 1.0;',
+  ];
+  const loop = (cond: string) => [
+    '  for (int i = 0; i < 24; ++i) {',
+    '    if (i >= n) break;',
+    `    if (${cond}) {`,
+    '      vec3 p = d * rd + ro;',
+    '      vec2 uv = getGlobeUv(p);',
+    '      float h = length(p) - bottomRadius;',
+    '      WeatherSample w = sampleWeather(uv, h, mipLevel);',
+    '      MediaSample m = sampleMedia(w, p, uv, mipLevel, jitter);',
+    '      od += m.extinction * stepSize;',
+    '    }',
+    '    d += stepSize;',
+    '    stepSize *= s;',
+    '  }',
+  ];
+  const fns = [
+    // 가까운 kTo 걸음(표본마다, 정확).
+    'float genusBakeNear(const vec3 ro, const vec3 rd, const int n, const int kTo, const float mipLevel, const float jitter) {',
+    ...prelude(false),
+    ...loop('i < kTo'),
+    '  gLite = 0.0;',
+    '  return od;',
+    '}',
+    // 나머지 걸음(kFrom 부터) + 같은 층 먼 이웃 + 층 간 그림자(굽기 패스에서만).
+    'float genusBakeFar(const vec3 ro, const vec3 rd, const int n, const int kFrom, const float mipLevel, const float jitter) {',
+    ...prelude(true),
+    ...loop('i >= kFrom'),
+    '  if (dTopRaw > 4350.0 && od < 18.0) {',
+    '    float dFarMax = min(dTopRaw, min(genusSunMaxM, 18000.0));',
+    '    if (dFarMax > 4400.0) {',
+    '      float spanFar = (dFarMax - 4200.0) * 0.42;',
+    '      for (int j = 0; j < 2; ++j) {',
+    '        float dN = mix(4200.0, dFarMax, j == 0 ? 0.42 : 0.80);',
+    '        vec3 pN = ro + rd * dN;',
+    '        float hN = length(pN) - bottomRadius;',
+    '        if (hN <= gTargetTop + 80.0) {',
+    '          WeatherSample wN = sampleWeather(getGlobeUv(pN), hN, mipLevel + 0.75);',
+    '          vec4 dlN = saturate(wN.density * densityScales * getLayerDensity(wN.heightFraction));',
+    '          od += (dlN.x + dlN.y + dlN.z + dlN.w) * (absorptionCoefficient + scatteringCoefficient) * spanFar;',
+    '        }',
+    '      }',
+    '    }',
+    '  }',
+    '  float gRefTop = gLocalTop > h0 + 15.0 ? gLocalTop : h0 + 120.0;',
+    '  vec4 gUpMask = gActL * step(vec4(gRefTop + 80.0), minLayerHeights);',
+    '  if (dot(gUpMask, vec4(1.0)) > 0.5 && od < 22.0) {',
+    '    float muUp = max(mu, 0.045);',
+    '    for (int k = 0; k < 4; ++k) {',
+    '      float mK = k == 0 ? gUpMask.x : k == 1 ? gUpMask.y : k == 2 ? gUpMask.z : gUpMask.w;',
+    '      if (mK > 0.5) {',
+    '        float minH = k == 0 ? minLayerHeights.x : k == 1 ? minLayerHeights.y : k == 2 ? minLayerHeights.z : minLayerHeights.w;',
+    '        float maxH = k == 0 ? maxLayerHeights.x : k == 1 ? maxLayerHeights.y : k == 2 ? maxLayerHeights.z : maxLayerHeights.w;',
+    '        float hMid = 0.5 * (minH + maxH);',
+    '        float dUp = clamp((hMid - h0) / muUp, 80.0, 55000.0);',
+    '        vec3 pUp = ro + rd * dUp;',
+    '        WeatherSample wUp = sampleWeather(getGlobeUv(pUp), hMid, mipLevel + 0.85);',
+    '        float dK = k == 0 ? wUp.density.x : k == 1 ? wUp.density.y : k == 2 ? wUp.density.z : wUp.density.w;',
+    '        if (dK > 0.005) {',
+    '          float dsK = k == 0 ? densityScales.x : k == 1 ? densityScales.y : k == 2 ? densityScales.z : densityScales.w;',
+    '          vec4 profV = getLayerDensity(vec4(0.5));',
+    '          float prK = k == 0 ? profV.x : k == 1 ? profV.y : k == 2 ? profV.z : profV.w;',
+    '          float slantLen = min((maxH - minH) / max(muUp, 0.14), (maxH - minH) * 5.0);',
+    '          od += dK * dsK * prK * (absorptionCoefficient + scatteringCoefficient) * slantLen * 0.82;',
+    '        }',
+    '      }',
+    '    }',
+    '  }',
+    '  gLite = 0.0;',
+    '  return od;',
+    '}',
+    'float genusBakePick(const vec4 v, const float lane) {',
+    '  return lane < 0.5 ? v.x : lane < 1.5 ? v.y : lane < 2.5 ? v.z : v.w;',
+    '}',
+    // 굽기 패스의 main: 화소 = (x 텍셀, 높이 조각 × N + y 텍셀), 층(레이어) = 레인(genusBakeLane).
+    'void genusBakeMain() {',
+    '  float W = genusBakeGeom.y;',
+    '  float S = genusBakeGeom.z;',
+    '  float ix = floor(gl_FragCoord.x);',
+    '  float iy = floor(gl_FragCoord.y);',
+    '  float kk = floor(iy / W);',
+    '  float yIn = iy - kk * W;',
+    '  float lane = genusBakeLane;',
+    '  float hf = (kk + 0.5) / S;',
+    '  float minH = genusBakePick(minLayerHeights, lane);',
+    '  float maxH = genusBakePick(maxLayerHeights, lane);',
+    '  float ds = genusBakePick(densityScales, lane);',
+    '  float on = genusBakePick(genusOn, lane) * step(0.05, ds * max(maxH - minH, 0.0)) * step(0.5, genusPlanar);',
+    '  float od = 0.0;',
+    '  if (on > 0.5) {',
+    '    float h = minH + hf * (maxH - minH);',
+    '    vec2 xy = ((vec2(ix, yIn) + 0.5) / W * 2.0 - 1.0) * genusBakeGeom.x;',
+    '    vec3 p0 = genusOrigin + genusEast * xy.x + genusNorth * xy.y;',
+    '    vec3 p = normalize(p0) * (bottomRadius + h);',
+    '    od = genusBakeFar(p, sunDirection, int(genusBakeGeom.w), int(genusBakeCfg.x), 1.0, 0.5);',
+    '  }',
+    '  outputColor = vec4(od, 0.0, 0.0, 1.0);',
+    '  outputDepthVelocity = vec3(0.0);',
+    '  #ifdef SHADOW_LENGTH',
+    '  outputShadowLength = 0.0;',
+    '  #endif',
+    '}',
+    // 표본: 가까운 정확 걸음 + (굽기가 있으면) 굽은 값. 굽은 값은 shadowBuffer 샘플러를 빌려 읽음(구름 셰이더 샘플러 16/16).
+    'float genusBakedOD(const vec3 p, const WeatherSample weather, const MediaSample media, const float mipLevel, const float jitter) {',
+    '  float od = genusBakeNear(p, sunDirection, int(genusBakeGeom.w), int(genusBakeCfg.x), mipLevel, jitter);',
+    '  if (genusBakeOn < 0.5) return od;',
+    '  vec4 wt = media.weight;',
+    '  float lane = 0.0;',
+    '  float wBest = wt.x;',
+    '  if (wt.y > wBest) { lane = 1.0; wBest = wt.y; }',
+    '  if (wt.z > wBest) { lane = 2.0; wBest = wt.z; }',
+    '  if (wt.w > wBest) { lane = 3.0; wBest = wt.w; }',
+    '  float hf = genusBakePick(weather.heightFraction, lane);',
+    '  float W = genusBakeGeom.y;',
+    '  float S = genusBakeGeom.z;',
+    '  vec3 dd = p - genusOrigin;',
+    '  vec2 uvB = vec2(dot(dd, genusEast), dot(dd, genusNorth)) / (2.0 * genusBakeGeom.x) + 0.5;',
+    '  uvB = clamp(uvB, vec2(0.5 / W), vec2(1.0 - 0.5 / W));',
+    '  float kf = clamp(hf * S - 0.5, 0.0, S - 1.0);',
+    '  float k0 = floor(kf);',
+    '  float k1 = min(k0 + 1.0, S - 1.0);',
+    '  float tk = kf - k0;',
+    '  float r0 = texture(shadowBuffer, vec3(uvB.x, (k0 + uvB.y) / S, lane)).r;',
+    '  float r1 = texture(shadowBuffer, vec3(uvB.x, (k1 + uvB.y) / S, lane)).r;',
+    '  return od + mix(r0, r1, tk);',
+    '}',
+  ].join('\n');
+  src = src.replace(mc, fns + '\n' + mc);
+  // 옛 해 쪽 걸음(genusMarchSun · takram marchOpticalDepth)과 그림자 지도 읽기를 셰이더에서 뺌 — 컴파일 크기 · 레지스터 절약(굽기를 켠 셰이더는 이 길만 씀).
+  src = src.replace(genusCall, '');
+  src = src.replace(takramCall, '      float opticalDepth = 0.0;');
+  src = src.replace(bsmIf, '      if (false) {');
+  src = src.replace(sunLine, '      opticalDepth = genusBakedOD(position, weather, media, mipLevel, jitter);\n' + sunLine);
+  src = src.replace(mainA, 'void main() {\n  if (genusBakeMode > 0.5) { genusBakeMain(); return; }');
+  mat.fragmentShader = src;
+  mat.uniforms.genusBakeMode = { value: 0 };
+  mat.uniforms.genusBakeOn = { value: 0 };
+  mat.uniforms.genusBakeLane = { value: 0 };
+  mat.uniforms.genusBakeGeom = { value: new Vector4(SUN_BAKE_HALF_M, SUN_BAKE_N, SUN_BAKE_S, SUN_BAKE_STEPS) };
+  mat.uniforms.genusBakeCfg = { value: new Vector4(SUN_BAKE_LOCAL, 0, 0, 0) };
+  mat.needsUpdate = true;
+}
+
+/**
  * 진단(2026-11-30): 폰 Adreno 840 에서 genusMarchSun 이 해 쪽 두께를 거의 0 으로 돌려줌(맥북에서 걸음 0 과 같은 하얀 구름).
  *  0 지금 판 · 1 루프 상한을 n 으로(`for (i < n)`, break 는 두께 조건만) · 2 전역 gLite 안 씀(가벼운 읽기 끔) ·
  *  3 해 쪽 걸음마다 sampleMedia(모양 · 잔무늬 잡음 전체) 대신 날씨 밀도 × 층 단면만 — 중첩 루프 안에 큰 함수를 다시 펼치지 않음(Adreno 한계 의심).

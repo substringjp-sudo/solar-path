@@ -1,0 +1,6 @@
+[
+ {"name":"florida","lon":-82,"lat":27,"slat":23,"slon":-70,"r":2600},
+ {"name":"japan","lon":138,"lat":37,"slat":23,"slon":150,"r":2600},
+ {"name":"uk","lon":-2,"lat":53,"slat":23,"slon":10,"r":2600},
+ {"name":"whole","lon":130,"lat":0,"slat":23,"slon":120,"r":270}
+]

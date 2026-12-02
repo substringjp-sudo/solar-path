@@ -159,6 +159,10 @@ export interface FlowLayerParams {
   flowTop?: number;
   /** 밀도 ∝ d^densPow */
   densPow?: number;
+  /** 투명도 다양화 세기 0~1: 굵은 규모 덮임이 낮은 곳(가장자리 · 부서진 구름)의 광학두께를 (1 − thin) 배까지 낮춤. 기본 0.7, 0 = 끔. */
+  thin?: number;
+  /** 광학두께 로그정규 퍼짐 σ(굵은 규모 잡음으로 한 덩어리 안 투명도 다양화). 기본 1.6, 0 = 끔. */
+  tauVar?: number;
   flowDensityScale?: number;
   flowEdge?: number;
   flowErode?: number;

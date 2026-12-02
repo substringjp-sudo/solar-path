@@ -11,6 +11,9 @@ BeforeGlow(solar-path) LLM 위키. 처음이면 [개요](overview.md) → [결�
 - [남은 일](open-issues.md) — 열린 문제 한곳에
 - [용어집](glossary.md) · [출처 지도](sources.md)
 
+## 우주 · 지구본
+- [지구본](earth-globe.md) — 위성 지표 색(Blue Marble) · 4096 해안 SDF · 원반 대기(기본 끔) · 미리보기 도구 · 남은 일
+
 ## 하늘 · 구름
 - [구름 빛](cloud-lighting.md) — 직사광 · 그늘 하늘빛(2π 단위) · 판 확산 · 해 쪽 추적 · farSun
 - [구름 미세물리](cloud-microphysics.md) — LWC · β · τ 수치, 기본 켬, 렌더 보정

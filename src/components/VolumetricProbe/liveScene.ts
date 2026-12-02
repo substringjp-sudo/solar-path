@@ -363,7 +363,15 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
   const windMps = Math.max(0, i.windSpeedMps ?? 0);
   const windFeather = clamp((windMps - 12) / 30, 0, 1);
   const refThick = i.thicknessM ?? 800;
-  const baseDensity = (0.003 + 0.0022 * flowVeil + 0.0014 * windFeather * (1 - 0.6 * flowVeil)) * (800 / refThick);
+  // 직달일사로 잰 구름 광학두께 τ_DNI 가 ~0 이면 예보가 "하늘이 투명"하다고 말하는 것 — 상층 운량이 커도 얇은 권운이라는 뜻.
+  //   옛 판은 운량만 보고 기본 τ ≈ 1.1(짙은 막)로 그려 해 빔이 7 % 로 막혔음(2026-12-02 수원 8:20: 실제는 햇빛 환한 옅은 줄무늬 권운, τ_DNI 0.0).
+  //   운량 ≥ 0.9 인 막(베일) 에서만, τ_DNI 가 0.17(QR 89 % 사진으로 맞춘 값) 아래로 내려갈수록 기본 밀도를 최대 0.35 배까지 낮춤.
+  //   (소운량 · τ_DNI ≥ 0.17 은 그대로 — 검증 스크립트의 기존 기준값 유지.)
+  const dniKnown = i.tauDni != null && Number.isFinite(i.tauDni);
+  const veilCover = clamp((cover - 0.5) / 0.4, 0, 1);
+  const dniThin = dniKnown ? clamp(1 - Math.max(0, i.tauDni as number) / 0.17, 0, 1) : 0;
+  const thinFactor = 1 - 0.65 * veilCover * dniThin;
+  const baseDensity = (0.003 + 0.0022 * flowVeil + 0.0014 * windFeather * (1 - 0.6 * flowVeil)) * (800 / refThick) * thinFactor;
   const tauDensity = tauDni != null && tauDni > 0.05
     ? ((tauDni * highShare) / 57) * (1000 / (i.thicknessM ?? 1000))
     : 0;

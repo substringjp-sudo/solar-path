@@ -77,6 +77,7 @@ import { SandboxShootPanel, type SandboxShootMode } from './SandboxShootPanel';
 import { SandboxQuickOpticsButtons } from './SandboxQuickOpticsButtons';
 import { CornerExposureBadge } from '../AstroCamera/CornerExposureBadge';
 import { SceneSheet, type SaveResult } from './SceneSheet';
+import { SpaceLayersPanel } from './SpaceLayersPanel';
 import { makeScene, nextSceneId, pendingTargetFromScene, targetFromPicked, type SavedScene } from '../../utils/savedScenes';
 import { rebuildPicked, targetPointOf } from '../../utils/pickedTarget';
 import { eyeForMode } from '../../utils/flightAssist';
@@ -619,6 +620,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
 
   /** 하늘을 떠나 지도·구 단계에 있는지 — 그때는 "지도로" 버튼 대신 지도 위 "착륙"이 돌아오는 길입니다. */
   const [ascended, setAscended] = useState(false);
+  const [spaceMode, setSpaceMode] = useState(false);
   // 샌드박스는 지상 단계에서만 수동 노출을 적용하고, 상공·우주로 올라가면 일반 시뮬레이션 노출('metered')을 씁니다.
   const sceneSkySettings = useMemo(
     () => (expertMode && !ascended ? { ...skySettings, sandboxManualExposure: true } : skySettings),
@@ -1786,6 +1788,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
         <SkyScene3D
           ref={sceneRef}
           onAscendedChange={setAscended}
+          onSpaceModeChange={setSpaceMode}
           sim={simObj}
           currentTime={currentTime}
           sunAltitude={sunAltitude}
@@ -2217,7 +2220,9 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           }}
           getView={frameGetView}
           readout={<LiveReadout language={language} getView={() => { const v = sceneRef.current?.getRenderState?.()?.view; return v ? { az: v.az, el: v.el, fov: v.fov } : null; }} />}
-          simBody={sheetOpen ? (
+          simBody={sheetOpen && spaceMode ? (
+            <SpaceLayersPanel language={language} />
+          ) : sheetOpen ? (
             <>
               {cloudCaption ? (
                 <View style={{ alignItems: 'flex-start' }}>
