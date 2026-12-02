@@ -476,32 +476,33 @@ float noise3(vec3 x) {
   );
 }
 
-// 셀룰러(Worley) F1 — 가장 가까운 점까지 거리(칸 단위). 뭉게구름 낱알용(2026-12-02).
-vec3 hash33(vec3 p) {
-  return vec3(hash3(p), hash3(p + vec3(17.3, 5.1, 9.7)), hash3(p + vec3(3.9, 23.1, 13.3)));
-}
-float worleyF1(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  float d = 8.0;
-  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec3 o = vec3(float(x), float(y), float(z));
-    vec3 r = o + hash33(i + o) - f;
-    d = min(d, dot(r, r));
+// 여러 축척 구름 장(2026-12-02): ~1700 km 에서 ~1.5 km 까지 최대 11 단계를 하나로 쌓음(게인 0.72, 배율 2.03).
+//   게인: ISS 사진(플로리다 · 아일랜드) 구름 스펙트럼 기울기 2.1~2.6 에 맞춤 — 0.65 에서 무역풍대 3.5(너무 매끈).
+//   큰 분포는 운량 지도(1° 칸)가 정하므로 잡음은 그보다 작은 축척을 맡음. 큰 판 · 부서진 가장자리 · 적운장이 한 장에서 이어짐.
+//   nOct: 화소보다 작은 단계는 빼서 깨짐 · 비용 막음.
+//   바람 결: 중간 축척(파장 ~15~400 km) 단계만 바람 방향 w 로 세 점 평균(선 적분) — 좌표를 압축하면 w 가 화소마다 달라 긁힌 줄무늬가 생김.
+float cloudFieldN(vec3 p, vec3 w, float nOct) {
+  float v = 0.0, a = 1.0, sa = 0.0;
+  vec3 q = p * 24.0;
+  float wlKm = 40030.0 / 24.0;
+  for (int i = 0; i < 11; i++) {
+    if (float(i) >= nOct) break;
+    float streak = smoothstep(500.0, 250.0, wlKm) * smoothstep(10.0, 25.0, wlKm);
+    float fade = clamp(nOct - float(i), 0.0, 1.0);
+    float nv = noise3(q);
+    if (streak > 0.01) nv = mix(nv, (noise3(q + w * 0.9) + nv + noise3(q - w * 0.9)) / 3.0, streak);
+    v += a * fade * nv;
+    sa += a * fade;
+    q = q * 2.03 + vec3(13.7, 29.1, 7.3);
+    wlKm /= 2.03;
+    a *= 0.72;
   }
-  return sqrt(d);
+  return v / max(sa, 1e-4);
 }
-// 낱알마다 크기가 다른 셀룰러: 각 점의 반경 배율(0.55~1.45)로 나눈 거리의 최솟값 — 크기 섞인 적운장.
-float worleyVar(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  float d = 8.0;
-  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec3 o = vec3(float(x), float(y), float(z));
-    vec3 h = hash33(i + o);
-    vec3 r = o + h - f;
-    float sz = 0.55 + 0.9 * hash3(i + o + vec3(41.0, 7.0, 19.0));
-    d = min(d, length(r) / sz);
-  }
-  return d;
+// 위 장(평균 0.50, 표준편차는 단계 수에 따라)을 고른 분포로(정규 누적 근사) — 문턱 1 − f 가 면적 f 를 덮게.
+float cloudFieldU(float n, float sd) {
+  float x = (n - 0.50) / sd;
+  return 0.5 * (1.0 + tanh(0.7978845 * (x + 0.044715 * x * x * x)));
 }
 
 float fbm3(vec3 p) {
@@ -760,41 +761,30 @@ void main() {
     float midStorm = exp(-pow((absLat - 50.0) / 12.5, 2.0)) * 0.13;
     float cCover = clamp(cRaw + itcz + midStorm - subtropDry, 0.0, 1.0);
     float cloudAlpha = smoothstep(0.50, 0.78, cCover) * 0.86 * smoothstep(0.5, 0.95, uMorph);
+    float cloudThick = 1.0;   // 두께(0 얇음 ~ 1 짙음) — 아래 구름 색 밝기
     if (uCloudClimValid > 0.5) {
-      // 실측 운량 f(칸 면적 중 구름 비율): 잡음 무늬를 대략 고른 분포로 펴서(fbm 평균 ~0.5 · 폭 ~0.3) 1 − f 문턱을 넘는 곳만 구름 → 칸마다 f 만큼 덮임.
-      //   위도별 가중치(ITCZ · 아열대 · 폭풍대)는 실측이 대신하므로 안 씀. 모양은 그대로 잡음(작은 구름 · 그림자는 다음 단계).
+      // 실측 운량 f(칸 면적 중 구름 비율, 월 보간) + 여러 축척 구름 장 하나: 장을 고른 분포로 펴서 1 − f 문턱을 넘는 곳만 구름 → 칸마다 f 만큼 덮임.
+      //   운량이 높으면 큰 단계가 지배해 이어진 판, 중간이면 문턱이 작은 단계에 걸려 부서진 적운장. 위도별 가중치 규칙은 쓰지 않음.
       float mA = uCloudMonth - 0.5, fr = fract(mA);
       float f = mix(cloudClimAt(mA, vec2(eqU, eqV)), cloudClimAt(mA + 1.0, vec2(eqU, eqV)), fr);
-      // 더 촘촘한 단계를 섞어 덩어리를 잘게(옛 잡음은 ~1000 km 덩어리).
-      float cFine = fbm3(cPos * 34.0 + swirl * 2.2);
-      float nMix = cMacro * 0.45 + cDetail * 0.30 + cFine * 0.25;
-      float nU = clamp((nMix - 0.5) / 0.22 + 0.5, 0.0, 1.0);
-      // MODIS 운량은 얇은 권운까지 셈 → 문턱을 넘은 정도로 두께가 서서히 늘게(가장자리 · 얇은 곳 반투명, 속만 짙음).
-      float cExcess = clamp((nU - (1.0 - f)) / 0.45, 0.0, 1.0);
-      cloudAlpha = (1.0 - exp(-3.2 * cExcess * cExcess)) * 0.95 * smoothstep(0.5, 0.95, uMorph);
-
-      // 적운장(작은 뭉게구름 무리): 운량이 낮거나 중간인 곳은 이어진 덩어리 대신 적운 낱알(실제 크기 1~5 km → 4 km)의 무리.
-      //   흐린 구름판(f ≳ 0.85)은 판 그대로. 무리는 50~100 km 무늬(구름 거리 · 패치)로 모이고, 덮임은 실측 운량에서 직접.
-      //   화소가 낱알보다 크면(멀리서) 낱알 대신 그 무리의 평균 덮임을 옅은 질감으로 — 실제 사진에서도 그 축척의 적운장은 잔무늬.
+      // 바람 방향(대표 순환): u = −cos(3φ) — 적도 동풍(무역풍) · 중위도 서풍 · 극 동풍. 동쪽 단위 벡터(지구 좌표, y = 북극).
+      vec3 eastV = normalize(vec3(cEarth.z, 0.0, -cEarth.x) + vec3(1e-5, 0.0, 0.0));
+      vec3 northV = normalize(cross(cEarth, eastV));
+      float uW = -cos(3.0 * latRad);
+      vec3 windV = normalize(eastV * uW + northV * (-0.25 * sign(latRad) * (1.0 - abs(uW))) + vec3(1e-6));
+      // 화소 크기(km) → 쓸 단계 수: 파장이 화소 3 개보다 긴 단계만.
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
-      const float CELL_KM = 4.0;
-      float fieldW = 1.0 - smoothstep(0.72, 0.92, f);
-      if (fieldW > 0.01) {
-        float patchN = fbm3(cEarth * 90.0 + vec3(2.1, 7.7, 4.4));      // ~70 km 무리
-        float cov = clamp(f * (0.25 + 1.5 * smoothstep(0.35, 0.70, patchN)) * (0.6 + 0.8 * (nU - 0.5)), 0.0, 0.85);
-        float fieldMean = cov * 0.55;                                 // 낱알 반투명 · 틈 포함한 넓은 평균 덮임
-        float cellVis = smoothstep(CELL_KM * 1.2, CELL_KM * 0.4, pxKm);
-        float fieldAlpha = fieldMean * (0.75 + 0.5 * fbm3(cEarth * 600.0));   // 잔무늬 질감(멀리서)
-        if (cellVis > 0.01) {
-          vec3 cp = cEarth * (6371.0 / CELL_KM);   // 왜곡 없는 좌표 — 소용돌이(swirl)를 이 축척에 쓰면 낱알이 줄무늬가 됨
-          float rad = 0.05 + 0.65 * sqrt(cov);
-          float dBig = worleyVar(cp) - 0.10 * (1.0 - worleyF1(cp * 2.3 + vec3(7.1, 3.3, 5.9)));
-          float core = 1.0 - smoothstep(0.0, rad, dBig);
-          float blob = (1.0 - smoothstep(rad - 0.20, rad + 0.06, dBig)) * (0.45 + 0.4 * core) * smoothstep(0.02, 0.12, cov);
-          fieldAlpha = mix(fieldAlpha, blob, cellVis);
-        }
-        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, fieldAlpha * 0.95 * smoothstep(0.5, 0.95, uMorph)), fieldW);
-      }
+      float nOct = clamp(log2(40030.0 / 24.0 / (3.0 * pxKm)) / log2(2.03) + 1.0, 2.0, 11.0);
+      // 큰 소용돌이 휘기(약하게 — 세게 하면 작은 축척이 한쪽으로 늘어 줄무늬).
+      vec3 pW = normalize(cEarth + swirl * 0.12);
+      float n = cloudFieldN(pW, windV, nOct);
+      // 장의 퍼짐은 쌓은 단계 수에 따라(게인 0.72 값 잡음 실측: 2 단계 0.132 · 4 단계 0.099 · 8 단계 0.080 · 11 단계 0.077).
+      float nU = cloudFieldU(n, 0.077 + 0.055 * exp(-0.55 * (nOct - 2.0)));
+      // 문턱을 넘은 정도 → 광학두께 → 불투명도(얇은 권운까지 센 운량이라 가장자리 · 얇은 곳 반투명).
+      float ex = clamp((nU - (1.0 - f)) / max(0.6 * f + 0.1, 0.12), 0.0, 1.0);
+      float tauC = 3.0 * ex * ex;
+      cloudAlpha = (1.0 - exp(-tauC)) * 0.96 * smoothstep(0.5, 0.95, uMorph);
+      cloudThick = smoothstep(0.0, 0.7, ex);
     }
 
     if (cloudAlpha > 0.005) {
@@ -814,7 +804,7 @@ void main() {
       vec3 sunCol = (sunT / max(sunT.r, 1e-3)) * pow(sunT.r, 0.3);
       float cloudSunlit = smoothstep(-1.2, 1.6, hc);
       float cloudNdl = 0.6 + 0.4 * max(0.0, sin(radians(max(hc, 0.0))));
-      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * sunCol * cloudNdl;
+      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * sunCol * cloudNdl * (0.78 + 0.22 * cloudThick);
       vec3 cloudNightCol = vec3(0.007, 0.011, 0.022);
       vec3 cloudCol = mix(cloudNightCol, cloudDayCol, cloudSunlit);
       col = mix(col, cloudCol, cloudAlpha);
