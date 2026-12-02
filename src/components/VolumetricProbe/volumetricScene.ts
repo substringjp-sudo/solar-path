@@ -2078,7 +2078,11 @@ export async function createVolumetricScene(
         : tauEst != null && L.opts?.densityScale != null
           ? Math.min(baseOp, 1 - Math.exp(-tauEst * 1.15))
           : baseOp;
-      const o = Math.min(1, L.cover) * effOp;
+      // 2026-12-03: 일사로 두께를 잰 파동 덱(wave.tauTarget)은 그 τ 를 "예보·위성 일사 = 전부 확산광"으로 되짚은 값이라 직사광 틈이 0 이라는 뜻이고,
+      //   채우기 층이 틈도 메움 — 층 운량(0.83 등)으로 17 % 해빛을 공기에 남기면 일사 10 % 예보와 모순되어 해 쪽 연무가 번졌음(기기 12-03 08:52 분당, 빔 68 %).
+      const wv = (L.opts as { wave?: { cover?: number; tauTarget?: number } } | undefined)?.wave;
+      const covAir = wv ? (typeof wv.tauTarget === 'number' && Number.isFinite(wv.tauTarget) ? 1 : Math.max(L.cover, wv.cover ?? 0)) : L.cover;
+      const o = Math.min(1, covAir) * effOp;
       if (o <= 0.02) continue;
       T *= 1 - o;
       // 상층 얇은 권운(o < 0.15)이 cloudAirTopKm 를 9~10km 로 끌어올려 저층 연무 그림자 길이를 100km 이상 부풀리지 않도록 실질 차폐 층만 꼭대기 고도에 반영합니다.
