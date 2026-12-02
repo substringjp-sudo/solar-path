@@ -1350,7 +1350,9 @@ export async function createVolumetricScene(
       // volEvalHaze 의 적분(e0 * intG)이 이미 각 고도 u = exp(-h/H) 에서의 태양 연무 투과율 exp(-tau0 * u / muS) 와 다중산란 바닥을 포함하므로,
       // 여기서 volSunHazeT(지상 전체 경로 감쇠)를 중복 곱하면 일출 직후(muS~0.1) 태양 산란이 exp(-2*tau0/muS) 로 제곱 소멸해 하늘이 검게 죽습니다.
       '  float shade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
-      '  outSunE *= 1.0 - 0.85 * shade;',
+      // 2026-12-03: 그늘만큼 그대로 뺌(옛 1 − 0.85·shade 는 τ90 흐린 판 아래에서도 해빛 15 % 를 남겨, 짙은 연무(AOD 1.5)가 해 쪽으로 번졌음 — 기기 12-03 08:48 강남).
+      //   구름 틈 · 능선 너머 빛줄기는 아래 빛커튼(hCurtainLit · hAvgUnshade)이 되살림. shade 는 층마다 운량 × 불투명도(applyCloudAir)라 조각구름은 원래 작음.
+      '  outSunE *= 1.0 - shade;',
       '  outSkyE = mix(outSkyE, vec3(dot(outSkyE, vec3(0.2126, 0.7152, 0.0722))), 0.45 * shade) * mix(1.0, max(0.62, cloudSkyT), shade);',
       '}',
       'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, out vec3 outT, out vec3 outL) {',
@@ -1945,7 +1947,7 @@ export async function createVolumetricScene(
       '  vec3 hSunE, hSkyE, hTBg, hLBg, hTCl, hLCl;',
       '  volHazeIrradiance(vCameraPosition, hUp, hNSun, hSunE, hSkyE);',
       // 구름에 의해 일괄 감쇠된 평균 직사광(hSunE)을 이 시선 공기 기둥의 실제 3D 빛커튼 투과율(hCurtainLit)로 복원·변조합니다.
-      '  float hAvgUnshade = 1.0 / max(1.0 - 0.85 * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0), 0.18);',
+      '  float hAvgUnshade = 1.0 / max(1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0), 0.18);',
       '  float hAerosolVis = smoothstep(0.015, 0.22, hazeP.x);',
       '  float hFwdBeam = smoothstep(-0.15, 0.92, hCosS);',
       '  float hCurtainGain = mix(1.0, hCurtainLit * hAvgUnshade, 0.78 * hAerosolVis) * (1.0 + max(0.0, hCurtainContrast) * (0.85 + 1.15 * hFwdBeam) * hAerosolVis);',
