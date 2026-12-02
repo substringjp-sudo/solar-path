@@ -11,11 +11,11 @@
 
 ## 2. 사용자 응답을 기다리는 것(가장 먼저 확인)
 1. ~~4369d82 빌드 결과~~ → **11-30 사용자: 고쳐지지 않음**(검은 점 · 음영 그대로). NaN·Inf 가설 기각.
-2. **12-02 1·2·3단계 완료, 4단계 협의 대기**:
+2. **12-02 1·2·3·4단계 완료, APK 빌드·실기기 검증 대기**:
    - ① `takramSunLite`: 폰 Chrome(Adreno 840) **175.1 → 16.1ms/f**(10.9배, 음영 정상) → 기본 4걸음(`[4, 160, 2.0]`) 확정.
    - ② GPU 안전장치(`volumetricGovernor.reportRenderMs` + `setGpuGuardLevel`): 250ms/700ms 스톨 시 즉시 해상도·걸음 하강(재컴파일 0회), `governor-check` 15/15.
    - ③ 시간 변경 CPU·텍스처 최적화: `buildMacroCoverOnly`(V8 **55.97 → 0.68ms, 82.7배**, `maxDiff=0`) + `macroPairTex`·`farSunTexPool` 제자리 재사용(`volTexAlloc:2` 제거) + `setInteracting(false)`/`updateContinuousScene` 비동기 승격.
-   - 다음: ④ 건물 그림자 미리 굽기(다른 작업자 코드라 방식 확인 후 진행) 또는 APK 빌드·실기기 검증. 상세는 [성능](performance.md) · [기기 디버깅](device-debugging.md).
+   - ④ 건물·산 그림자 GPU 최적화: 지형 건물 그림자 512² `bldShadeRT` 사전 베이크(매 픽셀 16걸음×2 → 1회 읽기), `shadeMapRT` 시간 슬라이더 멈춤 수정(`0.035 rad` 양자화), 낮 달그림자 차단, `BuildingField` 이웃 그림자 8걸음·`atan` 제거·750m 컷. 상세는 [성능](performance.md) · [기기 디버깅](device-debugging.md).
 
 ## 3. 이번 세션에서 확정한 사실(다시 조사하지 말 것)
 - **같은 입력을 맥북 하네스 · 앱 경로(웹)에서 돌리면 음영 정상.** 폰만 음영이 약하고 하얗게 번짐. 노출(배율 1 · `table`), 옵션, 광학두께(cu τ22~23 · ac τ6~7)는 폰과 같음.

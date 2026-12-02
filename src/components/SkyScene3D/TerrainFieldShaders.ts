@@ -327,36 +327,11 @@ uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
 uniform float uCityPatchScale;
 uniform float uCityTimeScale;
-uniform sampler2D uBldHeightTex;
+uniform sampler2D uBldShadeTex;
+uniform float uBldShadeValid;
 uniform float uBldHeightValid;
 uniform float uBldHeightHalfM;
 uniform vec2  uBldEyeOffset;
-float sampleBldHeight(vec2 g) {
-  if (uBldHeightValid < 0.5) return 0.0;
-  vec2 bUv = (g + uBldEyeOffset + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
-  if (bUv.x <= 0.002 || bUv.x >= 0.998 || bUv.y <= 0.002 || bUv.y >= 0.998) return 0.0;
-  vec4 t = texture2D(uBldHeightTex, bUv);
-  return (t.r + t.g) * 255.0 + t.b;
-}
-float buildingShadowAt(vec2 g0, float hGround0, vec2 lightHoriz, float lightAltRad) {
-  if (uBldHeightValid < 0.5 || lightAltRad <= 0.002) return 0.0;
-  float best = -1.5;
-  float bestDist = 10.0;
-  for (int i = 0; i < 16; i++) {
-    float u = (float(i) + 0.35) / 16.0;
-    float t = 3.0 + 28.0 * u + 330.0 * u * u;
-    vec2 g = g0 + lightHoriz * t;
-    float bh = sampleBldHeight(g);
-    if (bh > 1.0) {
-      float dh = (uDemValid > 0.5 && dem_inside(g) > 0.5) ? (dem_elevationAt(g) - hGround0) : 0.0;
-      float ang = atan(bh + dh, t);
-      if (ang > best) { best = ang; bestDist = t; }
-    }
-  }
-  if (best < -1.0) return 0.0;
-  float pen = 0.0055 + 0.000035 * bestDist;
-  return smoothstep(lightAltRad - pen, lightAltRad + pen, best);
-}
 varying float vDistM;
 varying float vElevM;
 varying vec3  vNormal;
@@ -766,13 +741,19 @@ void main() {
   // 도심 DEM의 미세 고도 둔덕이 평평한 도로 한가운데에 구불구불한 가짜 언덕 그림자를 드리우지 않도록 억제합니다.
   shade *= 1.0 - 0.85 * paveAny;
   // 실제 3D 건물이 지면·도로·인도·광장에 드리우는 건물 그림자는 도로 위에서도 100% 선명하게 표현됩니다.
-  if (uBldHeightValid > 0.5 && uShadow > 0.5 && uSunAltRad > 0.002) {
-    vec2 sunH = vec2(sun.x, sun.z);
-    float sl = length(sunH);
-    if (sl > 1e-4) {
-      float bldShade = buildingShadowAt(vGround, elevF, sunH / sl, uSunAltRad);
-      shade = max(shade, bldShade);
-    }
+  vec2 bUv = (vGround + uBldEyeOffset + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
+  bool hasBldShade = uBldShadeValid > 0.5 && uShadow > 0.5
+    && bUv.x > 0.002 && bUv.x < 0.998 && bUv.y > 0.002 && bUv.y < 0.998;
+  vec4 bldHzSample = vec4(0.0);
+  float bldEdgeFade = 0.0;
+  if (hasBldShade) {
+    bldHzSample = texture2D(uBldShadeTex, bUv);
+    bldEdgeFade = 1.0 - smoothstep(0.92, 0.998, max(abs(bUv.x * 2.0 - 1.0), abs(bUv.y * 2.0 - 1.0)));
+  }
+  if (hasBldShade && uSunAltRad > 0.002) {
+    float hzBldSun = -0.05 + (bldHzSample.r + bldHzSample.g) * 0.80;
+    float bldShade = smoothstep(uSunAltRad - 0.008, uSunAltRad + 0.008, hzBldSun) * bldEdgeFade;
+    shade = max(shade, bldShade);
   }
   ndl *= 1.0 - shade;
 
@@ -789,11 +770,11 @@ void main() {
   float moonUp = max(0.0, sin(uMoonAltRad));
   float ndlMoon = max(0.0, dot(n, moon));
   if (useBakedShade) {
-    if (moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+    if (uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
       float hzMoon = -0.10 + (bakedHzSample.b + bakedHzSample.a) * 0.60;
       moonShade = smoothstep(uMoonAltRad - 0.00463, uMoonAltRad + 0.00463, hzMoon);
     }
-  } else if (uShadow > 0.5 && uDemValid > 0.5 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+  } else if (uShadow > 0.5 && uDemValid > 0.5 && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
     vec2 moonHoriz = vec2(moon.x, moon.z);
     float ml = length(moonHoriz);
     if (ml > 1e-4) {
@@ -802,13 +783,10 @@ void main() {
     }
   }
   moonShade *= 1.0 - 0.85 * paveAny;
-  if (uBldHeightValid > 0.5 && uShadow > 0.5 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
-    vec2 moonH = vec2(moon.x, moon.z);
-    float ml = length(moonH);
-    if (ml > 1e-4) {
-      float bldMoonShade = buildingShadowAt(vGround, elevF, moonH / ml, uMoonAltRad);
-      moonShade = max(moonShade, bldMoonShade);
-    }
+  if (hasBldShade && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+    float hzBldMoon = -0.05 + (bldHzSample.b + bldHzSample.a) * 0.80;
+    float bldMoonShade = smoothstep(uMoonAltRad - 0.008, uMoonAltRad + 0.008, hzBldMoon) * bldEdgeFade;
+    moonShade = max(moonShade, bldMoonShade);
   }
   ndlMoon *= 1.0 - moonShade;
   ndlMoon *= cloudT;
@@ -1200,11 +1178,78 @@ void main() {
   vec2 sunDir2D = vec2(sin(uSunAzRad), -cos(uSunAzRad));
   float hzSun = terrainHorizonAngle(g0, h0, sunDir2D);
   float hzMoon = -0.10;
-  if (uMoonAltRad > 0.0 && length(uMoonRadiance) > 1e-4) {
+  if (uSunAltRad < 0.08 && uMoonAltRad > 0.0 && length(uMoonRadiance) > 1e-4) {
     vec2 moonDir2D = vec2(sin(uMoonAzRad), -cos(uMoonAzRad));
     hzMoon = terrainHorizonAngle(g0, h0, moonDir2D);
   }
   gl_FragColor = vec4(encodeHz(hzSun), encodeHz(hzMoon));
+}
+`;
+
+// 512×512 건물 그림자 사전 굽기(해: RG, 달: BA) — uBldHeightTex(bUv) 좌표계로 굽고, uBldShadeTex 는 선언하지 않아 되먹임을 피합니다.
+export const BLD_SHADE_MAP_SIZE = 512;
+export const TERRAIN_BLD_SHADE_BAKE_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+${DEM_GLSL}
+uniform sampler2D uBldHeightTex;
+uniform float uBldHeightValid;
+uniform float uBldHeightHalfM;
+uniform vec2  uBldEyeOffset;
+uniform float uShadow;
+uniform float uSunAzRad;
+uniform float uSunAltRad;
+uniform float uMoonAzRad;
+uniform float uMoonAltRad;
+uniform vec3  uMoonRadiance;
+
+vec2 encodeBldHz(float hz) {
+  return vec2(
+    clamp((hz + 0.05) / 0.80, 0.0, 1.0),
+    clamp((hz - 0.75) / 0.80, 0.0, 1.0)
+  );
+}
+
+float bakeBldHorizon(vec2 uv0, vec2 g0, float hGround0, bool hasDem0, vec2 lightHoriz) {
+  float invSpan = 1.0 / max(1.0, 2.0 * uBldHeightHalfM);
+  float best = -0.05;
+  for (int i = 0; i < 16; i++) {
+    float u = (float(i) + 0.35) / 16.0;
+    float t = 3.0 + 28.0 * u + 330.0 * u * u;
+    vec2 uv = uv0 + lightHoriz * (t * invSpan);
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) continue;
+    vec4 tx = texture2D(uBldHeightTex, uv);
+    float bh = (tx.r + tx.g) * 255.0 + tx.b;
+    if (bh > 1.0) {
+      vec2 g = g0 + lightHoriz * t;
+      float dh = (hasDem0 && dem_inside(g) > 0.5) ? (dem_elevationAt(g) - hGround0) : 0.0;
+      best = max(best, atan(bh + dh, t));
+    }
+  }
+  return best;
+}
+
+void main() {
+  if (uShadow < 0.5 || uBldHeightValid < 0.5) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+  vec2 p0 = (vUv * 2.0 - 1.0) * uBldHeightHalfM;
+  vec2 g0 = p0 - uBldEyeOffset;
+  bool hasDem0 = uDemValid > 0.5 && dem_inside(g0) > 0.5;
+  float hGround0 = hasDem0 ? dem_elevationAt(g0) : 0.0;
+
+  float hzSun = -0.05;
+  if (uSunAltRad > -0.02) {
+    vec2 sunDir2D = vec2(sin(uSunAzRad), -cos(uSunAzRad));
+    hzSun = bakeBldHorizon(vUv, g0, hGround0, hasDem0, sunDir2D);
+  }
+  float hzMoon = -0.05;
+  if (uSunAltRad < 0.08 && uMoonAltRad > 0.002 && length(uMoonRadiance) > 1e-4) {
+    vec2 moonDir2D = vec2(sin(uMoonAzRad), -cos(uMoonAzRad));
+    hzMoon = bakeBldHorizon(vUv, g0, hGround0, hasDem0, moonDir2D);
+  }
+  gl_FragColor = vec4(encodeBldHz(hzSun), encodeBldHz(hzMoon));
 }
 `;
 

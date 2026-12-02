@@ -100,6 +100,7 @@ import {
   FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL,
   SUN_SHADOW_BAKE_VERT, SUN_SHADOW_BAKE_FRAG,
   SHADE_MAP_SIZE, TERRAIN_SHADE_BAKE_VERT, TERRAIN_SHADE_BAKE_FRAG,
+  BLD_SHADE_MAP_SIZE, TERRAIN_BLD_SHADE_BAKE_FRAG,
 } from './TerrainFieldShaders';
 export { FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL };
 
@@ -291,6 +292,8 @@ export function createTerrainField(opts: {
       uBldHeightTex: { value: emptyUrbanTex },
       uBldHeightValid: { value: 0 },
       uBldHeightHalfM: { value: 1200 },
+      uBldShadeTex: { value: null as THREE.Texture | null },
+      uBldShadeValid: { value: 0.0 },
       uBldEyeOffset: { value: new THREE.Vector2(0, 0) },
       uNoiseEyeOffset: { value: new THREE.Vector2(0, 0) },
       uLampGlow: { value: 0 },
@@ -403,6 +406,30 @@ export function createTerrainField(opts: {
   shadeMapScene.add(shadeMapQuad);
   let shadeBakedKey = '';
 
+  // 512×512 건물 그림자(해·달) 사전 굽기 — 건물/해·달 방위가 바뀔 때만 갱신해 매 픽셀 16걸음 루프 제거.
+  const bldShadeRT = new THREE.WebGLRenderTarget(BLD_SHADE_MAP_SIZE, BLD_SHADE_MAP_SIZE, {
+    format: THREE.RGBAFormat, type: THREE.UnsignedByteType,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+  });
+  material.uniforms.uBldShadeTex.value = bldShadeRT.texture;
+  const bldShadeMat = new THREE.ShaderMaterial({
+    uniforms: material.uniforms,
+    vertexShader: TERRAIN_SHADE_BAKE_VERT,
+    fragmentShader: TERRAIN_BLD_SHADE_BAKE_FRAG,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+  });
+  const bldShadeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bldShadeMat);
+  bldShadeQuad.frustumCulled = false;
+  const bldShadeScene = new THREE.Scene();
+  bldShadeScene.add(bldShadeQuad);
+  let bldShadeBakedKey = '';
+  let lastBldHeightTex: THREE.Texture | null = null;
+  let lastBldHeightHalfM = 1200;
+  let bldHeightSerial = 0;
+
   const ambientBake = createTerrainAmbientBake();
   const unbindLook = bindTerrainLook(material.uniforms);
 
@@ -421,32 +448,53 @@ export function createTerrainField(opts: {
     bakeSunShadow: (renderer, skipShadeBake = false) => {
       const u = material.uniforms;
       const hasDem = u.uDemValid?.value > 0.5 || u.uDemFarValid?.value > 0.5;
+      // 시간 슬라이더 조작 중(skipShadeBake)에는 방위 양자화를 완화해 (~2°) 베이크 빈도를 줄이되, 멈춤 현상은 없도록 유지합니다.
+      const shadeAzStep = skipShadeBake ? 0.035 : 0.01;
+      const qs = (x: number) => Math.round(x / shadeAzStep);
+      const moonActive =
+        u.uSunAltRad.value < 0.08
+        && u.uMoonAltRad.value > 0.002
+        && (u.uMoonRadiance.value as THREE.Vector3).lengthSq() > 1e-8;
+
+      let needRidge = false;
+      let needShadeMap = false;
+      let key = '';
+      let shadeKey = '';
       if (!hasDem) {
         u.uSunShadowValid.value = 0;
         u.uBakedShadeValid.value = 0;
         bakedKey = '';
         shadeBakedKey = '';
-        return;
+      } else {
+        // 해 **방위**가 움직이면 다시 굽습니다 — 슬라이더·추적 등 고속 조작 중(skipShadeBake)에는 0.35°(6e-3 rad) 단위로 양자화해 매 프레임 FBO 렌더를 막고, 정지 시에는 0.0017°(3e-5 rad) 정밀도로 굽습니다.
+        const ridgeStepRad = skipShadeBake ? 6e-3 : 3e-5;
+        const q = (x: number) => Math.round(x / ridgeStepRad);
+        // 눈 자리(uDemObs)도 넣습니다 — 연속 이동으로 눈이 옮겨 가면 해 쪽 능선(그 자리에서 본 산 그림자 경계)을 다시 굽습니다. 약 10 m 마다.
+        const obs = u.uDemObs?.value as { x: number; y: number } | undefined;
+        const qo = (x: number) => Math.round(x / 0.0025);
+        key = `${patchSerial}|${q(u.uSunAzRad.value)}|${u.uEyeHeightM.value}|${obs ? `${qo(obs.x)},${qo(obs.y)}` : ''}`;
+        shadeKey = u.uDemValid?.value > 0.5
+          ? `${patchSerial}|${u.uShadow.value > 0.5 ? 1 : 0}|${qs(u.uSunAzRad.value)}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`
+          : '';
+        needRidge = key !== bakedKey;
+        needShadeMap = shadeKey !== '' && shadeKey !== shadeBakedKey;
+        if (u.uDemValid?.value <= 0.5) {
+          u.uBakedShadeValid.value = 0;
+          shadeBakedKey = '';
+        }
       }
-      // 해 **방위**가 움직이면 다시 굽습니다 — 슬라이더·추적 등 고속 조작 중(skipShadeBake)에는 0.35°(6e-3 rad) 단위로 양자화해 매 프레임 FBO 렌더를 막고, 정지 시에는 0.0017°(3e-5 rad) 정밀도로 굽습니다.
-      const ridgeStepRad = skipShadeBake ? 6e-3 : 3e-5;
-      const q = (x: number) => Math.round(x / ridgeStepRad);
-      // 눈 자리(uDemObs)도 넣습니다 — 연속 이동으로 눈이 옮겨 가면 해 쪽 능선(그 자리에서 본 산 그림자 경계)을 다시 굽습니다. 약 10 m 마다.
-      const obs = u.uDemObs?.value as { x: number; y: number } | undefined;
-      const qo = (x: number) => Math.round(x / 0.0025);
-      const key = `${patchSerial}|${q(u.uSunAzRad.value)}|${u.uEyeHeightM.value}|${obs ? `${qo(obs.x)},${qo(obs.y)}` : ''}`;
-      const qs = (x: number) => Math.round(x / 0.01);
-      const moonActive = u.uMoonAltRad.value > 0 && (u.uMoonRadiance.value as THREE.Vector3).lengthSq() > 1e-8;
-      const shadeKey = !skipShadeBake && u.uDemValid?.value > 0.5
-        ? `${patchSerial}|${u.uShadow.value > 0.5 ? 1 : 0}|${qs(u.uSunAzRad.value)}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`
-        : '';
-      const needRidge = key !== bakedKey;
-      const needShadeMap = !skipShadeBake && shadeKey !== '' && shadeKey !== shadeBakedKey;
-      if (u.uDemValid?.value <= 0.5) {
-        u.uBakedShadeValid.value = 0;
-        shadeBakedKey = '';
+
+      let bldShadeKey = '';
+      if (u.uBldHeightValid.value <= 0.5) {
+        u.uBldShadeValid.value = 0;
+        bldShadeBakedKey = '';
+      } else {
+        const bldSunActive = u.uSunAltRad.value > -0.02;
+        bldShadeKey = `${bldHeightSerial}|${u.uDemValid?.value > 0.5 ? patchSerial : 0}|${u.uShadow.value > 0.5 ? 1 : 0}|${bldSunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`;
       }
-      if (!needRidge && !needShadeMap) return;
+      const needBldShade = bldShadeKey !== '' && bldShadeKey !== bldShadeBakedKey;
+
+      if (!needRidge && !needShadeMap && !needBldShade) return;
 
       const prev = renderer.getRenderTarget();
       const prevAuto = renderer.autoClear;
@@ -464,6 +512,13 @@ export function createTerrainField(opts: {
         renderer.render(shadeMapScene, bakeCam);
         u.uBakedShadeValid.value = 1;
         shadeBakedKey = shadeKey;
+      }
+      if (needBldShade) {
+        markCameraEvent('bldShadeBake');
+        renderer.setRenderTarget(bldShadeRT);
+        renderer.render(bldShadeScene, bakeCam);
+        u.uBldShadeValid.value = 1;
+        bldShadeBakedKey = bldShadeKey;
       }
       renderer.setRenderTarget(prev);
       renderer.autoClear = prevAuto;
@@ -572,9 +627,20 @@ export function createTerrainField(opts: {
       if (v) v.set(Number.isFinite(eastM) ? eastM : 0, Number.isFinite(southM) ? southM : 0);
     },
     setBuildingHeightMap: (tex, halfM = 1200) => {
-      material.uniforms.uBldHeightTex.value = tex ?? emptyUrbanTex;
-      material.uniforms.uBldHeightHalfM.value = Number.isFinite(halfM) && halfM > 0 ? halfM : 1200;
-      material.uniforms.uBldHeightValid.value = tex ? 1 : 0;
+      const nextHalfM = Number.isFinite(halfM) && halfM > 0 ? halfM : 1200;
+      const nextTex = tex ?? null;
+      if (nextTex !== lastBldHeightTex || nextHalfM !== lastBldHeightHalfM) {
+        lastBldHeightTex = nextTex;
+        lastBldHeightHalfM = nextHalfM;
+        bldHeightSerial++;
+      }
+      material.uniforms.uBldHeightTex.value = nextTex ?? emptyUrbanTex;
+      material.uniforms.uBldHeightHalfM.value = nextHalfM;
+      material.uniforms.uBldHeightValid.value = nextTex ? 1 : 0;
+      if (!nextTex) {
+        material.uniforms.uBldShadeValid.value = 0;
+        bldShadeBakedKey = '';
+      }
     },
     setBuildingEyeOffset: (eastM, southM) => {
       const v = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
@@ -627,6 +693,9 @@ export function createTerrainField(opts: {
       shadeMapQuad.geometry.dispose();
       shadeMapMat.dispose();
       shadeMapRT.dispose();
+      bldShadeQuad.geometry.dispose();
+      bldShadeMat.dispose();
+      bldShadeRT.dispose();
       emptyUrbanTex.dispose();
       activeUrbanTex?.dispose();
       activeUrbanTex = null;

@@ -58,7 +58,10 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
      - 고속 경로 `buildMacroCoverOnly` 추가(V8 128×128 3밴드 **55.97ms → 0.68ms, 82.7배 향상, `maxDiff=0`**; `buildMacroField`는 그대로 두어 `g1-md5` 호환 유지).
      - `updateMacroPairTexture`(고정 `256×128` 1장 제자리 덮어쓰기) · `buildFarSunMap(..., reuseTex)`(`farSunTexPool` 제자리 덮어쓰기)로 시간 변경 시 `volTexAlloc:2` → 0화.
      - `updateContinuousScene` · `setInteracting(false)`의 64→128 거시 격자 및 `farSun` 정밀 승격을 취소 가능한 `setTimeout(0)` 조각으로 분산.
-  4. **대기 — 건물 그림자 미리 굽기:** 해 각도 변경 시에만 그림자 텍스처 생성(다른 작업자 코드라 협의 후 진행).
+  4. **완료 — 건물 그림자 GPU 최적화 + 기존 베이크 결함 수정(`TerrainFieldShaders.ts` · `TerrainField.ts` · `BuildingField.ts` · `cameraPerfTrace.ts`):**
+     - 지형 건물 그림자: 512×512 RGBA8 `bldShadeRT` (`TERRAIN_BLD_SHADE_BAKE_FRAG`)에 태양(RG)·달(BA) 지평선각(`-0.05..1.55 rad`)을 사전 베이크하고, `FIELD_FRAG`의 16걸음 `buildingShadowAt` + DEM 재샘플링을 `uBldShadeTex` 1회 읽기로 대체(샘플러 총 12개 유지 ≤ 16).
+     - 기존 `shadeMapRT` 결함 수정: 시간 슬라이더 조작 중(`skipShadeBake`) 통째로 건너뛰어 산 그림자가 멈추던 문제 → `~2°`(`0.035 rad`) 양자화로 부드럽게 갱신 후 정지 시 `0.57°`(`0.01 rad`) 정밀 베이크. 낮(`uSunAltRad >= 0.08`)에 불필요하게 돌던 달 그림자 베이크·마치 차단.
+     - 건물 간 그림자(`BuildingField.ts`): `moonShare`/`uSunAltRad` 가드로 낮 달그림자·밤 해그림자 상호 배제, `bf_neighborBuildingShadow` 750m 컷 + `tan(lightAlt)` 비교(`atan` 제거) + 고도 기반 탐색 거리 단축 + 14→8걸음 및 완전 차폐 `break`.
 
 ## 출처
 `src/components/SkyScene3D/SkyScene3D.tsx`(렌더 함수 · startDayPrewarmIfNeeded), `SceneComposer.ts`(prepareTerrainDistance · drawTerrainDistance), `volumetricScene.ts`(setDate · updateContinuousScene · applyFarSun · applyInteractionLod), `cloudGenus.ts`(COLUMN_GLSL · genusMarchSun), `farSun.ts`. 측정 스크립트는 `.harness/bench/`(저장소 밖 작업물).

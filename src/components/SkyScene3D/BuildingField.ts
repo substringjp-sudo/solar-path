@@ -313,23 +313,29 @@ float bf_sampleBldHeight(vec2 g) {
 }
 
 float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad) {
-  if (uBldHeightValid < 0.5 || lightAltRad <= 0.002) return 0.0;
-  float best = -1.5;
-  float bestDist = 14.0;
-  for (int i = 0; i < 14; i++) {
-    float u = (float(i) + 0.4) / 14.0;
-    float t = 10.0 + 26.0 * u + 310.0 * u * u;
+  if (uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > 750.0) return 0.0;
+  float distFade = 1.0 - smoothstep(550.0, 750.0, vDistM);
+  float tanAlt = tan(clamp(lightAltRad, 0.002, 1.54));
+  float sec2 = 1.0 + tanAlt * tanAlt;
+  float maxSpan = clamp((240.0 - hLocal0) / max(tanAlt, 0.12), 36.0, 336.0);
+  float bestShade = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float u = (float(i) + 0.4) / 8.0;
+    float t = 10.0 + maxSpan * (0.08 * u + 0.92 * u * u);
     vec2 g = g0 + lightHoriz * t;
     if (length((g + uBldEyeOffset) - vBuildPos) < 8.0) continue;
     float bh = bf_sampleBldHeight(g);
     if (bh > hLocal0 + 1.5) {
-      float ang = atan(bh - hLocal0, t);
-      if (ang > best) { best = ang; bestDist = t; }
+      float slopeDiff = (bh - hLocal0) / t - tanAlt;
+      float penTan = (0.006 + 0.000035 * t) * sec2;
+      float sh = smoothstep(-penTan, penTan, slopeDiff);
+      if (sh > bestShade) {
+        bestShade = sh;
+        if (bestShade >= 0.995) break;
+      }
     }
   }
-  if (best < -1.0) return 0.0;
-  float pen = 0.006 + 0.000035 * bestDist;
-  return smoothstep(lightAltRad - pen, lightAltRad + pen, best);
+  return bestShade * distFade;
 }
 
 float bf_hash13(vec3 p3) {
@@ -533,18 +539,24 @@ layout(location = 2) out highp vec4 pc_fragColor2;
 
 void main() {
   vec3 n = normalize(vNormalW);
+  // 존재 여부 스위치가 아니라 태양/하늘 조도 대비 달빛 복사휘도의 실제 물리 비율로 음영·그림자 기여도를 결정
+  float sunLum = dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float surfLum = dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722));
+  float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
+
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
-  if (ndl > 0.0) {
+  if (ndl > 0.0 && uSunAltRad > 0.002 && moonShare < 0.995) {
     ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad);
   }
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float ndlMoon = uMoonAltRad > -0.02 ? max(0.0, dot(n, moon)) : 0.0;
-  if (ndlMoon > 0.0) {
+  if (ndlMoon > 0.0 && uMoonAltRad > 0.002 && moonShare > 0.005) {
     ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad);
   }
   float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
@@ -585,11 +597,6 @@ void main() {
   if (abs(n.y) > 0.5) {
     litAlb *= 0.84;
   }
-  // 존재 여부 스위치가 아니라 태양/하늘 조도 대비 달빛 복사휘도의 실제 물리 비율로 음영 기여도를 결정
-  float sunLum = dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722));
-  float surfLum = dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722));
-  float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
-  float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
   float litDirect = clamp(mix(ndl, ndlMoon, moonShare) * cloudT, 0.0, 1.0);
   gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
   pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
@@ -635,7 +642,7 @@ void main() {
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
-  if (ndl > 0.0) {
+  if (ndl > 0.0 && uSunAltRad > 0.002 && dot(uSunRadiance, vec3(1.0)) > 1e-4) {
     ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad);
   }
   float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
@@ -644,7 +651,7 @@ void main() {
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float ndlMoon = max(0.0, dot(n, moon)) * cloudT;
-  if (ndlMoon > 0.0) {
+  if (ndlMoon > 0.0 && uMoonAltRad > 0.002 && uSunAltRad < 0.08 && dot(uMoonRadiance, vec3(1.0)) > 1e-4) {
     ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad);
   }
   float sunUp = max(0.0, sin(uSunAltRad));

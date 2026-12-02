@@ -316,6 +316,7 @@ export function markCameraEvent(
     | 'reactLabel'
     | 'ridgeBake'
     | 'shadeBake'
+    | 'bldShadeBake'
     | 'ambBake'
     | 'lamp3DRebuild'
     | 'volCont'
