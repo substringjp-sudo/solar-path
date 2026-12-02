@@ -34,7 +34,7 @@ const mat = new THREE.ShaderMaterial({
     uSunDir: { value: new THREE.Vector3(...camDirOf(sLat, sLon)).normalize() },
     uDemTex: { value: null }, uDemValid: { value: 0 }, uLandTex: { value: null }, uLandValid: { value: 0 },
     uNightTex: { value: null }, uNightValid: { value: 0 }, uOpacity: { value: 1 },
-    uSunDeclDeg: { value: sLat }, uTimeHours: { value: +(Q.get('t') ?? 10) }, uAtmos: { value: +(Q.get('atmos') ?? 1) }, uExposure: { value: +(Q.get('exp') ?? 1.4) }, uAlbedoTex: { value: null }, uAlbedoValid: { value: 0 }, uBathyTex: { value: null }, uBathyValid: { value: 0 }, uCloudClimTex: { value: null }, uCloudClimValid: { value: 0 }, uCloudMonth: { value: cloudMonthOf(new Date(Q.get('date') ?? '2026-06-15T00:00:00Z')) }, uSunEarth: { value: sunEarthOf(sLat, sLon) },
+    uSunDeclDeg: { value: sLat }, uTimeHours: { value: +(Q.get('t') ?? 10) }, uAtmos: { value: +(Q.get('atmos') ?? 1) }, uExposure: { value: +(Q.get('exp') ?? 1.4) }, uAlbedoTex: { value: null }, uAlbedoValid: { value: 0 }, uBathyTex: { value: null }, uBathyValid: { value: 0 }, uCloudClimTex: { value: null }, uCloudClimValid: { value: 0 }, uCloudMonth: { value: cloudMonthOf(new Date(Q.get('date') ?? '2026-06-15T00:00:00Z')) }, uSunEarth: { value: sunEarthOf(sLat, sLon) }, uEarthToCam: { value: new THREE.Matrix3() }, uWindTex: { value: null }, uWindValid: { value: 0 }, uCloudsOn: { value: +(Q.get('clouds') ?? 1) },
   },
 });
 const mk = (d: { w: number; h: number; rgba: Uint8Array }, nearest: boolean) => {
@@ -47,6 +47,8 @@ if (lm) { mat.uniforms.uLandTex.value = mk(lm, false); mat.uniforms.uLandValid.v
 const mesh = new THREE.Mesh(getEarthTerrainGeometry(dem, lm), mat);
 mesh.position.set(0, 0, 0); mesh.scale.setScalar(R); mesh.rotation.order = 'ZXY'; mesh.rotation.set(-r1 * RAD, r0 * RAD, r2 * RAD);
 scene.add(mesh);
+mesh.updateMatrixWorld();
+(mat.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().extractRotation(mesh.matrixWorld));
 (async () => {
   if (Q.get('albedo') !== '0') {
     const t = await loadEarthAlbedoTexture(new Date(Q.get('date') ?? '2026-06-15T00:00:00Z'));

@@ -450,6 +450,13 @@ uniform float uCloudClimValid;
 uniform float uCloudMonth;
 // 해 방향(지구 좌표 단위 벡터, 해 바로 아래 위도 · 경도) — 구름 음영 · 땅 그림자.
 uniform vec3 uSunEarth;
+// 지구 좌표 → 카메라 좌표 회전(메시 회전) — 바람 방향을 화면 쪽으로.
+uniform mat3 uEarthToCam;
+// 바다 바람(2026-12-02): 4×3 칸 아틀라스(칸 360×180, 1 월 왼쪽 위) — R = 풍속/25 m/s, G · B = 동 · 북 성분(0.5 = 0, ±25 m/s). 없으면 위도별 대표 바람.
+uniform sampler2D uWindTex;
+uniform float uWindValid;
+// 구름 켬(기본 1). 0 은 바다 · 땅만 보는 대조용(미리보기).
+uniform float uCloudsOn;
 float cloudClimAt(float m, vec2 uv) {
   float mi = mod(floor(m), 12.0);
   vec2 cell = vec2(mod(mi, 4.0), floor(mi / 4.0));
@@ -626,12 +633,32 @@ void main() {
       depth = max(10.0, 8000.0 * bv * bv);
     }
 
-    // 미세 해수면 파랑 법선 섭동
-    float w1 = noise3(nEarth * 68.0);
-    float w2 = noise3(nEarth * 145.0 + vec3(4.2, -2.7, 1.9));
-    vec3 eastCam = normalize(cross(vec3(0.0, 1.0, 0.0), nSphere) + vec3(1e-4, 0.0, 0.0));
-    vec3 northCam = normalize(cross(nSphere, eastCam));
-    vec3 nWave = normalize(nSphere + eastCam * ((w1 - 0.5) * 0.07) + northCam * ((w2 - 0.5) * 0.07));
+    // ── 바다 수면: 바람이 정하는 거칠기(2026-12-02) ──
+    // 지구본 축척에선 파도 하나하나(수십~수백 m)가 화소보다 작음 — 보이는 것은 바람이 만든 수면 기울기 분포가 바꾸는 햇빛 반사(윤슬).
+    //   고정 잡음 두 겹으로 법선을 흔들던 옛 판은 바람 · 지역과 무관하게 같은 질감이라 확대하면 뭉툭하게 티 났음.
+    // 바람: 아틀라스(실제 하루 · 월) 또는 위도별 대표(무역풍 ~7 · 편서풍 ~9 · 무풍대 ~4 m/s, u = −cos 3φ 방향).
+    float latDegO = latRad / RAD;
+    vec3 eastE = normalize(vec3(nEarth.z, 0.0, -nEarth.x) + vec3(1e-5, 0.0, 0.0));
+    vec3 northE = normalize(cross(nEarth, eastE));
+    float uRep = -cos(3.0 * latRad);
+    vec2 windEN = vec2(uRep, -0.25 * sign(latRad) * (1.0 - abs(uRep)));
+    float windU = 3.5 + 5.5 * abs(uRep) + 2.0 * smoothstep(40.0, 55.0, -latDegO);
+    if (uWindValid > 0.5) {
+      float mI = floor(uCloudMonth);
+      vec2 cell = vec2(mod(mI, 4.0), floor(mod(mI, 12.0) / 4.0));
+      vec2 inC = vec2(clamp(eqU, 0.5 / 360.0, 1.0 - 0.5 / 360.0), clamp(eqV, 0.5 / 180.0, 1.0 - 0.5 / 180.0));
+      vec3 wt = texture2D(uWindTex, (cell + inC) / vec2(4.0, 3.0)).rgb;
+      windU = wt.r * 25.0;
+      windEN = (wt.gb - 0.5) * 50.0;
+    }
+    // 돌풍 · 잔잔한 띠(수십 km): 같은 바다 안에서도 바람이 오르내려 윤슬 속에 매끈한 띠와 거친 얼룩이 생김 — 확대했을 때의 지역 질감.
+    float gust = fbm3(nEarth * 260.0 + vec3(5.3, 1.1, 7.7));
+    windU = max(0.5, windU * (0.55 + 0.9 * gust));
+    vec3 windCam = uEarthToCam * normalize(eastE * windEN.x + northE * windEN.y + vec3(1e-6));
+    // 카메라 쪽 수면 접선 틀: 바람 방향(upwind) · 그 직각(crosswind).
+    vec3 upW = normalize(windCam - nSphere * dot(windCam, nSphere) + vec3(1e-6));
+    vec3 crW = cross(nSphere, upW);
+    vec3 nWave = nSphere;
 
     // 스넬의 법칙 굴절 (공기 n=1.0 -> 해수 n=1.333)
     vec3 refrView = refract(-V, nWave, 1.0 / 1.333);
@@ -666,17 +693,29 @@ void main() {
     float cosThetaV = max(0.0, dot(nWave, V));
     float fresnel = 0.02 + 0.98 * pow(1.0 - cosThetaV, 5.0);
 
-    // 태양 반사광(Sun Glint): 날카로운 코어 + 파랑 산란 로브
+    // 햇빛 반사(윤슬) — Cox–Munk(1954) 깨끗한 수면: 기울기 분산 σu² = 0.00316·U(바람 방향), σc² = 0.003 + 0.00192·U(직각).
+    //   반사율 R = π · F(θ) · p(ζu, ζc) / (4 μs μv cos⁴β), p = 두 방향 가우스. 화면값이 아니라 선형으로 더함(아래).
     vec3 H = normalize(L + V);
-    float ndh = max(0.0, dot(nWave, H));
-    float specCore = pow(ndh, 80.0) * 0.72;
-    float specBroad = pow(ndh, 16.0) * 0.14;
-    vec3 glint = sunTint * (specCore + specBroad) * day * (0.45 + 0.55 * fresnel);
+    float cosB = max(dot(nSphere, H), 1e-3);
+    vec3 slopeV = (H - nSphere * cosB) / cosB;            // 이 반사를 내는 물결면의 기울기(접선)
+    float zu = dot(slopeV, upW), zc = dot(slopeV, crW);
+    float su2 = 0.00316 * windU + 1e-4, sc2 = 0.003 + 0.00192 * windU;
+    float pSlope = exp(-0.5 * (zu * zu / su2 + zc * zc / sc2)) / (6.2832 * sqrt(su2 * sc2));
+    float muS = max(dot(nSphere, L), 0.0), muV = max(dot(nSphere, V), 0.02);
+    float cosRefl = max(dot(V, H), 0.0);
+    float fGlint = 0.02 + 0.98 * pow(1.0 - cosRefl, 5.0);
+    float rGlint = 3.14159 * fGlint * pSlope / (4.0 * max(muS, 0.02) * muV * cosB * cosB * cosB * cosB);
+    vec3 glintLin = sunTint * min(rGlint * muS, 6.0) * day;
+    // 흰 물결(백파) 덮임 — Monahan & O'Muircheartaigh(1980) W = 3.84e−6 · U^3.41, 반사율 ~0.22(밝은 회백).
+    float whitecap = clamp(3.84e-6 * pow(windU, 3.41), 0.0, 0.25);
 
     // 하늘/대기 프레넬 반사 — 태양이 비추는 낮쪽에서만 반사 (밤쪽은 0)
     vec3 skyReflect = vec3(0.24, 0.52, 0.86) * fresnel * (0.46 * smoothstep(0.0, 0.45, ndl));
 
-    oceanCol = litBody * (1.0 - fresnel * 0.35 * day) + skyReflect + glint;
+    vec3 oceanBase = litBody * (1.0 - fresnel * 0.35 * day) + skyReflect;
+    oceanBase = mix(oceanBase, vec3(0.62) * (nightAmbient + sunTint * oceanDiff), whitecap);
+    // 윤슬은 선형 광량으로 더하고 화면값으로 되돌림(화면값에 그냥 더하면 넓은 약한 반사가 지나치게 밝아짐).
+    oceanCol = pow(pow(max(oceanBase, vec3(0.0)), vec3(2.2)) + glintLin, vec3(1.0 / 2.2));
   }
 
   vec3 landCol = vec3(0.0);
@@ -767,7 +806,7 @@ void main() {
   vec3 col = mix(oceanCol, landCol, landMask);
 
   // ── 절차적 전지구 구름층 (기후대 순환: ITCZ · 아열대 건조대 · 중위도 편서풍 소용돌이) ──
-  if (uMorph >= 0.5) {
+  if (uMorph >= 0.5 && uCloudsOn > 0.5) {
     float latDeg = latRad / RAD;
     float drift = uTimeHours * 0.008;
     float cd = cos(drift), sd = sin(drift);
@@ -1035,6 +1074,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
     m.uniforms.uTimeHours.value = (curDate.getTime() / 3600000) % 2400;
     m.uniforms.uCloudMonth.value = cloudMonthOf(curDate);
     m.uniforms.uSunEarth.value = sunEarthOf(p.subsolar.latitude, p.subsolar.longitude);
+    mesh.updateMatrixWorld();
+    (m.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().extractRotation(mesh.matrixWorld));
 
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
@@ -1185,6 +1226,10 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uCloudClimValid: { value: 0 },
         uCloudMonth: { value: cloudMonthOf(p.selectedDate ?? new Date()) },
         uSunEarth: { value: sunEarthOf(p.subsolar.latitude, p.subsolar.longitude) },
+        uEarthToCam: { value: new THREE.Matrix3() },
+        uWindTex: { value: null },
+        uWindValid: { value: 0 },
+        uCloudsOn: { value: 1 },
       },
     });
 
