@@ -752,6 +752,8 @@ export interface VolumetricScene {
   setCityLight(v: number): void;
   /** 개발자 튜닝 노출 배율(기본 1.0). 매 프레임 불러도 됨(값이 같으면 아무것도 안 함). */
   setExposureScale(s: number): void;
+  /** 지금 화면 노출이 표 노출(해 고도) 대비 몇 배인지(EV · ISO · 셔터 배율 × 측광 이득). 해 원반 밝기를 같은 노출 단위로 맞추는 데 씀. */
+  exposureRel(): number;
   /** 장노출 시 지형·건물 도시광 과노출 억제 배율(pow(gain, 0.65)/gain). */
   setCityTerrainExpScale?(s: number): void;
   /** 장노출 다중 스텝 누적 중 16프레임 TAA 잔상 고정(temporalUpscale)을 잠시 끄고 매 스텝 구름 이동을 즉시 반영합니다. */
@@ -4171,6 +4173,7 @@ export async function createVolumetricScene(
       applyPrimaryMarch();
       updateLod();
     },
+    exposureRel: () => Math.max(0.015, Math.min(64, exposureScale)) * (exposureMode === 'metered' && !(lastInput && lastInput.exposure != null) ? meterGain : 1),
     setExposureScale: (s: number) => {
       const next = Number.isFinite(s) ? Math.max(0.015, Math.min(64, s)) : 1;
       if (Math.abs(next - exposureScale) < 1e-4) return;

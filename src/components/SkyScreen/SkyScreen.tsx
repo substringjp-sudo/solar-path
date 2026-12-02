@@ -622,10 +622,6 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   const [ascended, setAscended] = useState(false);
   const [spaceMode, setSpaceMode] = useState(false);
   // 샌드박스는 지상 단계에서만 수동 노출을 적용하고, 상공·우주로 올라가면 일반 시뮬레이션 노출('metered')을 씁니다.
-  const sceneSkySettings = useMemo(
-    () => (expertMode && !ascended ? { ...skySettings, sandboxManualExposure: true } : skySettings),
-    [expertMode, ascended, skySettings],
-  );
   const prevWasAscendedRef = useRef(false);
 
   const handleDateSlidingComplete = useCallback(() => {
@@ -828,6 +824,14 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   const [sandboxExposure, setSandboxExposure] = useState<number>(0);
   const [sandboxIso, setSandboxIso] = useState<number | null>(null);
   const [sandboxShutterS, setSandboxShutterS] = useState<number | null>(null);
+  // ISO · 셔터가 둘 다 자동(A)이면 카메라처럼 화면을 재서 노출을 맞춤(측광, EV 는 그 위 보정). 하나라도 손으로 정하면 고정 물리 노출(표 + 보정).
+  //   표 노출은 해에서 벗어난 시선으로 맞춘 값이라 해 쪽 시선은 일출 직전에 하늘이 날아감(2026-12-02 측정).
+  const sceneSkySettings = useMemo(
+    () => (expertMode && !ascended
+      ? { ...skySettings, sandboxManualExposure: true, sandboxAutoMeter: sandboxIso == null && sandboxShutterS == null }
+      : skySettings),
+    [expertMode, ascended, skySettings, sandboxIso, sandboxShutterS],
+  );
   const [sandboxWb, setSandboxWb] = useState<PhotoWbPreset | null>(null);
   const [sandboxGearBag, setSandboxGearBag] = useState<CameraGearBagState>(() => createDefaultGearBag());
   const [sandboxGearBagOpen, setSandboxGearBagOpen] = useState<boolean>(false);

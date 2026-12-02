@@ -132,17 +132,27 @@ export interface SunVisibility {
 const sstep = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /**
- * 표시 단계(노출 적용 후) 목표 밝기: 원반 **휘도**(색 채널 최댓값이 아니라)를 L_d 의 0.2 제곱으로 압축해 맞춥니다 —
- * 최댓값 기준이면 낮은 해의 초록 채널까지 밝아져 톤매핑에서 노랗게 떠 버립니다(붉은 원반 → 노란 원반). 휘도 기준이면 붉은 색은
- * 붉은 채널만 밝게, 초록·파랑은 물리 비율대로 어둡게 남습니다. 계수 0.22 는 ACES 톤매핑(밝은 붉은색이 주황·노랑으로 밀림)과 sRGB 인코딩을
- * 거친 뒤에도 지평선 원반이 붉은 주황으로 남도록 렌더로 고른 값(0.5 에서는 노란색). 눈부신 영역(L_d ≳ 5×10⁷)은 별도로 올려 흰색으로 날립니다.
- *   Y_t = 0.22·(L_d/10⁶)^0.2 · (1 + 8·sstep(log₁₀L_d; 7.7, 9.0)),  peak = Y_t / Y(rgb)
+ * 표시 단계(노출 적용 후) 해 원반 밝기 — **하늘과 같은 노출 단위**로(2026-12-02).
+ *
+ * 옛 방식은 원반 휘도 L_d 를 0.2 제곱으로 눌러 고정 목표(낮은 해 ≈ 0.4)에 맞췄다. 노출과 무관한 값이라, 표 노출이 해 쪽 시선에서 하늘을 날려도
+ * (맥북 하네스: 해 −0.5° 하늘 평균 0.86) 원반은 0.4 에 머물러 하늘보다 어둡게 — "해가 검붉고 어두워짐" — 보였다. 실제 해는 하늘보다
+ * 수천 배 밝아 노출을 하늘에 맞추면 무조건 포화(노랑~흰색)이고, 해에 맞춰야 하늘이 어두운 붉은색이 된다(사진: 해에 노출을 맞춘 불타는 일출).
+ * 표 노출은 하늘 휘도 중앙값을 L 0.187(사진 312장)에 놓도록 맞춘 값이므로, 같은 노출에서 원반의 표시 휘도는
+ *   Y_t = 0.187 · (L_d / L_하늘) · 노출배율,   L_하늘 = 둘레빛 + 확산 하늘빛(아래 contrast 의 분모)
+ * 노출배율은 표 노출 대비 지금 노출(EV · ISO · 셔터 · 측광) — 하늘이 어두워지게 노출을 낮추면 원반도 따라 어두워지되 대비(수천 배)만큼 늦게.
+ * 색(rgb)은 휘도 기준으로 정규화한 뒤 곱하므로, 낮은 해는 붉은 채널이 먼저 포화해 주황 → 노랑 → 흰색으로 올라간다.
  */
-function displayPeakFor(discLum: number, rgb: { r: number; g: number; b: number }): number {
-  const logL = Math.log10(Math.max(discLum, 1));
-  const yt = Math.max(0.03, 0.22 * Math.pow(discLum / 1e6, 0.2)) * (1 + 8 * sstep(7.7, 9.0, logL));
+export const DISC_REF_SKY_LUM = 0.187;
+const DISC_PEAK_MAX = 80;
+function displayPeakFor(contrast: number, rgb: { r: number; g: number; b: number }, exposureRel = 1): number {
+  const yt = Math.max(0.03, DISC_REF_SKY_LUM * Math.max(contrast, 0) * Math.max(exposureRel, 1e-3));
   const yRgb = Math.max(0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b, 1e-3);
-  return Math.min(80, yt / yRgb);
+  return Math.min(DISC_PEAK_MAX, yt / yRgb);
+}
+
+/** 캐시된 가시성에 지금 노출배율을 반영한 표시 밝기(원반 셰이더의 uPeak). exposureRel = 표 노출 대비 지금 노출. */
+export function displayPeakAt(vis: SunVisibility, exposureRel: number): number {
+  return displayPeakFor(vis.contrast, vis.rgb, exposureRel);
 }
 
 const cache = new Map<string, SunVisibility>();
@@ -184,7 +194,7 @@ export function sunVisibility(apparentAltDeg: number, observerElevM: number, a: 
     aureoleRel: Math.min(1, 1 / Math.max(contrast, 1)),
     glareGain: 5 * dazzle,
     rgb: spec.rgb,
-    displayPeak: displayPeakFor(discLum, spec.rgb),
+    displayPeak: displayPeakFor(contrast, spec.rgb),
   };
   if (cache.size > 64) cache.clear();
   cache.set(key, out);

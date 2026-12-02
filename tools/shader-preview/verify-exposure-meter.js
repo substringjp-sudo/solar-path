@@ -20,9 +20,13 @@ execFileSync('npx', ['esbuild', entry, '--bundle', '--platform=node', '--format=
 require(out);
 const M = globalThis.__M;
 console.log('[1] 범위');
-ok(M.meterTargetGain(0.15) === 1 && M.meterTargetGain(M.METER_LUM_LO) === 1 && M.meterTargetGain(M.METER_LUM_HI) === 1, '범위 안(0.1~1)은 보정 1');
+ok(M.meterTargetGain(0.15) === 1 && M.meterTargetGain(M.METER_LUM_LO) === 1 && M.meterTargetGain(M.METER_LUM_HI) === 1, '범위 안(0.1~0.4)은 보정 1');
 ok(M.meterTargetGain(0.05) > 1, '어두우면 올림');
-ok(M.meterTargetGain(0.5) === 1 && M.meterTargetGain(0.497) === 1, '해 쪽 한낮 장면(0.5 안팎)은 깎지 않음(기기 2026-11-28 회귀)');
+// 2026-12-02 상한 1 → 0.4: 해 쪽 한낮(0.39~0.47)은 최대 −0.25 EV 정도만, 일출 직전 날아간 화면(전체 0.6 안팎)은 확실히 깎음(맑은 하늘 하네스 7:31 전체 평균 0.63).
+ok(M.meterTargetGain(0.4) === 1 && M.meterTargetGain(0.39) === 1, '한낮 맑은 하늘 · 0.4 이하는 깎지 않음');
+ok(M.meterTargetGain(0.47) > 0.87 && M.meterTargetGain(0.5) > 0.8, '해 쪽 한낮 장면(0.5 안팎)은 조금만 깎음(기기 2026-11-28 회귀: ×0.52 였음)');
+ok(M.meterTargetGain(0.63) < 0.7 && M.meterTargetGain(0.9) < 0.55, '일출 직전 날아간 화면(0.6 이상)은 확실히 깎음');
+ok(M.METER_GAIN_MIN <= 0.125, '날아간 화면을 충분히 깎을 최소 배율');
 ok(M.meterTargetGain(3) < 1, '범위(1)를 넘는 극단은 내림');
 console.log('[2] 제한');
 ok(M.meterTargetGain(1e-9) === M.METER_GAIN_MAX && M.meterTargetGain(0) === M.METER_GAIN_MAX, '아주 어두워도 최대 ' + M.METER_GAIN_MAX);
@@ -47,5 +51,6 @@ ok(/let exposureMode: 'metered' \| 'table' \| 'manual' = 'metered'/.test(src), '
 const sk = fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3D.tsx'), 'utf8');
 ok(/sandboxManualExposure/.test(sk) && /vol\.setExposureMode\?\./.test(sk), '장면이 샌드박스 플래그를 읽어 노출 방식을 정함');
 const sc = fs.readFileSync(path.join(ROOT, 'src/components/SkyScreen/SkyScreen.tsx'), 'utf8');
-ok(/\{ \.\.\.skySettings, sandboxManualExposure: true \}/.test(sc), '샌드박스에서만 플래그를 켬');
+ok(/\.\.\.skySettings, sandboxManualExposure: true, sandboxAutoMeter: sandboxIso == null && sandboxShutterS == null/.test(sc), '샌드박스에서만 플래그를 켬(ISO · 셔터 둘 다 자동일 때 측광)');
+ok(/!skySettingsRef\.current\.sandboxAutoMeter/.test(sk), '자동(A)이면 샌드박스도 측광, 수동이면 고정 노출');
 console.log(`\n${pass} PASS / ${fail} FAIL`); process.exit(fail ? 1 : 0);

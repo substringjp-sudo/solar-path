@@ -65,6 +65,8 @@ export interface SkySettings {
   volumetricExposureMode?: 'metered' | 'table';
   /** 샌드박스 수동 노출 켬(SkyScreen 이 전문가 모드일 때 채움 — 저장 설정 아님). 켜면 자동 노출 없이 고정 노출 + `sandboxExposureEv`. */
   sandboxManualExposure?: boolean;
+  /** 샌드박스 ISO · 셔터가 둘 다 자동(A)일 때 true — 카메라처럼 화면을 재서 노출을 맞춤(측광). 수동이면 고정 물리 노출. SkyScreen 이 채움(저장 설정 아님). */
+  sandboxAutoMeter?: boolean;
   /** 샌드박스 수동 노출 보정(EV, 0 = 해 30° 맑은 하늘 기준). 설정 창 슬라이더, 저장됨. */
   sandboxExposureEv?: number;
   diagRawTerrain?: boolean;
