@@ -592,6 +592,28 @@ void main() {
   float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
   float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
   float fill = (1.0 - cloudT) * 0.45 * clamp(fillGeo / fillFlat, 0.0, 2.0);
+  // 야간(해 +2°→-6°): lit2.b(fill)에 uBldHeightTex 이웃 건물 협곡 밀도 + 도시 방향 간접광 계수를 인코딩
+  float nightW = smoothstep(0.035, -0.105, uSunAltRad);
+  if (nightW > 0.001) {
+    float canyonDensity = 0.45;
+    if (uBldHeightValid > 0.5) {
+      vec2 sideXZ = vec2(-nXZ.y, nXZ.x);
+      float isRoof = step(0.5, abs(n.y));
+      float h1 = bf_sampleBldHeight(vGroundRel + mix(nXZ * 24.0, vec2(40.0, 0.0), isRoof));
+      float h2 = bf_sampleBldHeight(vGroundRel + mix(nXZ * 52.0, vec2(-40.0, 0.0), isRoof));
+      float h3 = bf_sampleBldHeight(vGroundRel + mix(sideXZ * 34.0, vec2(0.0, 40.0), isRoof));
+      float h4 = bf_sampleBldHeight(vGroundRel + mix(-sideXZ * 34.0, vec2(0.0, -40.0), isRoof));
+      canyonDensity = 0.25 * (
+        smoothstep(2.0, 26.0, h1) +
+        smoothstep(2.0, 26.0, h2) +
+        smoothstep(2.0, 26.0, h3) +
+        smoothstep(2.0, 26.0, h4)
+      );
+    }
+    float bldSpatial = clamp(0.28 + 0.52 * canyonDensity + 0.24 * clamp(wallAz - 0.5, 0.0, 0.9), 0.0, 1.0);
+    bldSpatial = mix(bldSpatial, 0.45 + 0.35 * canyonDensity, step(0.5, abs(n.y)));
+    fill = mix(fill, bldSpatial, nightW);
+  }
   vec3 grayShift = vec3(0.92 + 0.16 * bTone) * vec3(1.0 + (bWarm - 0.5) * 0.05, 1.0, 1.0 - (bWarm - 0.5) * 0.05);
   vec3 litAlb = facadeAlb * 0.65 * grayShift;
   if (abs(n.y) > 0.5) {

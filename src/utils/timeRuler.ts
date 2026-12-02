@@ -154,3 +154,37 @@ export function daySwipeSteps(dy: number): number {
   const n = Math.max(-7, Math.min(7, Math.trunc(-dy / 20)));
   return n === 0 ? 0 : n;
 }
+
+export const EDGE_HOLD_DELAY_MS = 160;
+export const EDGE_HOLD_RAMP_MS = 450;
+export const EDGE_MIN_PULL_PX = 12;
+export const EDGE_TIME_MAX_MS_PER_SEC = 10 * HOUR_MS;
+export const EDGE_DATE_MAX_DAYS_PER_SEC = 6;
+
+export interface EdgeAutoScroll {
+  dir: -1 | 0 | 1;
+  intensity: number;
+}
+
+/**
+ * 시간·날짜 자를 좌우 끝까지 당겨 누른 채 유지할 때 자동 스크롤 방향과 강도(0~1)를 계산합니다.
+ * 왼쪽 끝 유지(dx <= -12px) → 미래(+1), 오른쪽 끝 유지(dx >= +12px) → 과거(-1).
+ */
+export function edgeAutoScroll(localX: number, width: number, dx: number, holdMs: number): EdgeAutoScroll {
+  if (![localX, width, dx, holdMs].every(Number.isFinite) || width <= 0) {
+    return { dir: 0, intensity: 0 };
+  }
+  const edgePx = Math.min(52, width * 0.15);
+  let dir: -1 | 0 | 1 = 0;
+  let depth = 0;
+  if (localX <= edgePx && dx <= -EDGE_MIN_PULL_PX) {
+    dir = 1;
+    depth = Math.max(0, Math.min(1, (edgePx - localX) / Math.max(1, edgePx)));
+  } else if (localX >= width - edgePx && dx >= EDGE_MIN_PULL_PX) {
+    dir = -1;
+    depth = Math.max(0, Math.min(1, (localX - (width - edgePx)) / Math.max(1, edgePx)));
+  }
+  if (dir === 0) return { dir: 0, intensity: 0 };
+  const holdFactor = holdMs <= EDGE_HOLD_DELAY_MS ? 0 : Math.min(1, (holdMs - EDGE_HOLD_DELAY_MS) / EDGE_HOLD_RAMP_MS);
+  return { dir, intensity: holdFactor * (0.4 + 0.6 * depth) };
+}

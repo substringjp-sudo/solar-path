@@ -2975,7 +2975,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           ? lightEstNow.pollution
           : Math.max(0, Math.min(1, (6.5 - skySettingsRef.current.starMagLimit) / 3.5));
       // 구름·하늘 도시광 기준은 3등급(1.0)으로 고정하고 실제 세기/분포는 밤 불빛 지도가 정합니다.
-      const volCityLightNow = cityLightsEnabled && nightLightsRef.current ? 1.0 : 0;
+      const hasCitySource = Boolean(
+        nightLightsRef.current ||
+        getPrehydratedCityLightField(locNow?.coords?.latitude ?? 37.5, locNow?.coords?.longitude ?? 127.0),
+      );
+      const volCityLightNow = cityLightsEnabled && hasCitySource ? 1.0 : 0;
       const tuningNow = getTuning();
       const expScaleNow = zoomProgressRef.current > P_FOV_END ? 1 : exposureScaleRef.current;
       if (
@@ -3174,11 +3178,14 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       try {
         const vol = volRef.current;
         const live = loadLiveScene();
-        const szKey = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`;
-        if (szKey !== volSizeRef.current) { vol.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight); volSizeRef.current = szKey; }
         const isLowSpec = (volSet.pixelArtRows ?? 0) > 0;
+        const volTarget = isLowSpec
+          ? composerNow.renderSize()
+          : { width: gl.drawingBufferWidth, height: gl.drawingBufferHeight };
+        const szKey = `${volTarget.width}x${volTarget.height}`;
+        if (szKey !== volSizeRef.current) { vol.setSize(volTarget.width, volTarget.height); volSizeRef.current = szKey; }
         const q = volSet.volumetricQuality ?? 'medium';
-        const effRes = isLowSpec ? Math.min(0.28, volSet.volumetricRes ?? 0.5) : (volSet.volumetricRes ?? 0.5);
+        const effRes = isLowSpec ? 1.0 : (volSet.volumetricRes ?? 0.5);
         const effBillow = isLowSpec ? false : (volSet.volumetricBillow ?? true);
         const effCells = !isLowSpec;
         const effEdgeRough = isLowSpec ? 0 : 0.5;
@@ -3196,6 +3203,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             billow: effBillow,
             cells: effCells,
             edgeRough: effEdgeRough,
+            temporalUpscale: !isLowSpec,
+            shadowTemporal: !isLowSpec,
             accurateSunBelowDeg: (volSet.volumetricAccurateSun ?? true) ? 91 : null,
             shadowMinSunDeg: (volSet.volumetricLowSunShadow ?? true) ? -4 : 12,
             farSun: volSet.volumetricFarSun ?? true,
@@ -3212,8 +3221,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           if (!prevKey || (!isLowSpec && lastVolIsFastRef.current)) {
             volKeyRef.current = '';
           }
-          const changed = volGovRef.current?.setMax(effRes);
-          if (changed != null) vol.setResolutionScale(changed);
+          if (isLowSpec) {
+            vol.setResolutionScale(1.0);
+          } else {
+            const changed = volGovRef.current?.setMax(effRes);
+            vol.setResolutionScale(changed ?? Math.min(effRes, vol.resolutionScale()));
+          }
           volQualityRef.current = qKey; volSettleRef.current = Math.max(volSettleRef.current, isLowSpec ? 8 : 18);
         }
 
@@ -3415,7 +3428,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const intervalMs = lastRenderTsRef.current > 0 ? now - lastRenderTsRef.current : 0;
           const dtSec = intervalMs > 0 ? Math.min(0.1, Math.max(0.001, intervalMs / 1000)) : 1 / 60;
           const gov = volGovRef.current;
-          if (gov && (volSet.volumetricAutoRes ?? true) && isInteractingNow) {
+          if (gov && !isLowSpec && (volSet.volumetricAutoRes ?? true) && isInteractingNow) {
             const next = gov.sample(intervalMs);
             if (next != null) {
               markCameraEvent('resScaleChange', next.toFixed(2));
@@ -3459,7 +3472,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const accumWant = volRefineRef.current > 0 && volSettleRef.current === 0 && !isInteractingNow && !isSlidingNow
             && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0;
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }
-          vol.setGroundGrain?.(skySettingsRef.current.volumetricGroundGrain ?? 1);
+          vol.setGroundGrain?.(isLowSpec ? -1 : (skySettingsRef.current.volumetricGroundGrain ?? 1));
           vol.setExposureMode?.(
             skySettingsRef.current.sandboxManualExposure && zoomProgressRef.current <= P_FOV_END
               ? 'table'
@@ -3480,7 +3493,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           if (dT !== 0) markCameraEvent('volTexAlloc', String(dT));
           // GPU 안전장치(2026-12-02): 셰이더 컴파일 프레임(dP !== 0)은 빼고, 단일 볼륨 렌더가 250ms/700ms를 넘으면
           // GPU watchdog(log_gpu_snapshot → signal 9)에 걸리기 전에 즉시 해상도·행진 걸음 수를 낮춥니다.
-          if (gov && dP === 0) {
+          if (gov && !isLowSpec && dP === 0) {
             const guard = gov.reportRenderMs(volRenderMs);
             if (guard.scale != null && (volSet.volumetricAutoRes ?? true)) {
               markCameraEvent('resScaleChange', `guard:${guard.scale.toFixed(2)}`);
@@ -3533,7 +3546,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;
-      composerNow.setPixelArt(skySettingsRef.current.pixelArtRows ?? 0);
 
       const accumDir = accumDirectiveRef.current;
       if (accumDir) {
@@ -3703,6 +3715,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
         const composerNow = composerRef.current;
         if (composerNow) {
+          composerNow.setPixelArt(skySettingsRef.current.pixelArtRows ?? 0);
           const useMoonComposerDir = sunAltRef.current < -6 && !!moonRef.current?.group.visible && layersRef.current.moon;
           if (useMoonComposerDir && moonRef.current) {
             sunDirRayVec.copy(moonRef.current.group.position).normalize();
@@ -3942,7 +3955,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     if (buildingFieldRef.current) {
       const bu = buildingFieldRef.current.material.uniforms;
       if (bu.uCityWallGain) bu.uCityWallGain.value = cityWallGain;
-      if (bu.uFlatFacade) bu.uFlatFacade.value = (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0 ? 1 : 0;
+      if (bu.uFlatFacade) bu.uFlatFacade.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
       if (bu.uCityDirXZ?.value) (bu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
       if (bu.uObsElevM) bu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
       buildingFieldRef.current.setWindowLighting(

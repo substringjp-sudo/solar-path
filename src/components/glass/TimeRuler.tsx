@@ -12,7 +12,7 @@ import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type
 import { Sun } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
 import { TEXT } from '../../theme/glassTokens';
-import { dateLabel, dragTimeMs, daySwipeSteps, markerX, PX_PER_HOUR, rulerBand, rulerFade, rulerTicks, RULER_WIDTH, timeText, type ScoreSample } from '../../utils/timeRuler';
+import { dateLabel, dragTimeMs, daySwipeSteps, edgeAutoScroll, EDGE_TIME_MAX_MS_PER_SEC, markerX, PX_PER_HOUR, rulerBand, rulerFade, rulerTicks, RULER_WIDTH, timeText, type ScoreSample } from '../../utils/timeRuler';
 import { L3 } from '../../utils/i18n';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
@@ -78,10 +78,77 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
   const lastDayStepRef = useRef(0);
   const propsRef = useRef({ timeMs, live, onChange, onCommit, onDragStart, onDayDragStart, onDayPreview, onDayCommit });
   propsRef.current = { timeMs, live, onChange, onCommit, onDragStart, onDayDragStart, onDayPreview, onDayCommit };
+  const trackRef = useRef<View>(null);
+  const trackRectRef = useRef({ left: 0, width: RULER_WIDTH });
+  const measureTrack = useCallback(() => {
+    trackRef.current?.measureInWindow?.((x, _y, w) => {
+      if (w > 0) trackRectRef.current = { left: x, width: w };
+    });
+  }, []);
+  const autoRef = useRef<{
+    dir: -1 | 0 | 1;
+    enteredAt: number;
+    lastFrameAt: number;
+    lastHapticAt: number;
+    lastDx: number;
+    lastWinX: number;
+    rafId: number | null;
+  }>({
+    dir: 0,
+    enteredAt: 0,
+    lastFrameAt: 0,
+    lastHapticAt: 0,
+    lastDx: 0,
+    lastWinX: 0,
+    rafId: null,
+  });
+  const stopAutoScroll = useCallback(() => {
+    const a = autoRef.current;
+    if (a.rafId !== null) {
+      cancelAnimationFrame(a.rafId);
+      a.rafId = null;
+    }
+    a.dir = 0;
+  }, []);
+  const stepAutoScroll = useCallback(() => {
+    const a = autoRef.current;
+    a.rafId = null;
+    if (a.dir === 0) return;
+    const now = Date.now();
+    const dt = Math.min(0.05, Math.max(0, (now - a.lastFrameAt) / 1000));
+    a.lastFrameAt = now;
+    const rect = trackRectRef.current;
+    const edge = edgeAutoScroll(a.lastWinX - rect.left, rect.width, a.lastDx, now - a.enteredAt);
+    if (edge.dir === 0) {
+      stopAutoScroll();
+      return;
+    }
+    if (edge.intensity > 0 && dt > 0) {
+      startRef.current += edge.dir * edge.intensity * EDGE_TIME_MAX_MS_PER_SEC * dt;
+      const ms = dragTimeMs(startRef.current, a.lastDx);
+      if (ms !== lastRef.current) {
+        const prevHour = Math.floor(lastRef.current / 3_600_000);
+        const nextHour = Math.floor(ms / 3_600_000);
+        if (prevHour !== nextHour && now - a.lastHapticAt >= 90) {
+          a.lastHapticAt = now;
+          hapticTick();
+        }
+        lastRef.current = ms;
+        setScrubMs(ms);
+        emitScrubTime(ms);
+        if (now - lastEmitTsRef.current >= 40) {
+          lastEmitTsRef.current = now;
+          propsRef.current.onChange(ms);
+        }
+      }
+    }
+    a.rafId = requestAnimationFrame(stepAutoScroll);
+  }, [stopAutoScroll]);
 
   useEffect(() => () => {
+    stopAutoScroll();
     if (collapseTimer.current) clearTimeout(collapseTimer.current);
-  }, []);
+  }, [stopAutoScroll]);
 
   // 현재시간일 때만 자동재생(isLiveTicking = true)으로 동작하며, 다른 시각으로 이동하거나 드래그하는 즉시 멈춥니다.
   const isLiveTicking = live && scrubMs === null && dayDragY === 0 && Math.abs(timeMs - liveNowMs) <= 65_000;
@@ -146,6 +213,9 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 4 && Math.abs(g.dx) > Math.abs(g.dy),
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => {
+      stopAutoScroll();
+      measureTrack();
+      autoRef.current.lastDx = 0;
       startRef.current = propsRef.current.live ? Date.now() : propsRef.current.timeMs;
       lastRef.current = startRef.current;
       setScrubMs(startRef.current);
@@ -153,6 +223,11 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
       propsRef.current.onDragStart?.();
     },
     onPanResponderMove: (_, g) => {
+      const now = Date.now();
+      const winX = g.moveX !== 0 ? g.moveX : g.x0 + g.dx;
+      autoRef.current.lastDx = g.dx;
+      autoRef.current.lastWinX = winX;
+
       const ms = dragTimeMs(startRef.current, g.dx);
       if (ms !== lastRef.current) {
         const prevSlot = Math.floor(lastRef.current / 300_000);
@@ -166,14 +241,29 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
         lastRef.current = ms;
         setScrubMs(ms);
         emitScrubTime(ms);
-        const now = Date.now();
         if (now - lastEmitTsRef.current >= 40) {
           lastEmitTsRef.current = now;
           propsRef.current.onChange(ms);
         }
       }
+
+      const rect = trackRectRef.current;
+      const edge = edgeAutoScroll(winX - rect.left, rect.width, g.dx, 0);
+      if (edge.dir !== 0) {
+        if (autoRef.current.dir !== edge.dir) {
+          autoRef.current.dir = edge.dir;
+          autoRef.current.enteredAt = now;
+          autoRef.current.lastFrameAt = now;
+        }
+        if (autoRef.current.rafId === null) {
+          autoRef.current.rafId = requestAnimationFrame(stepAutoScroll);
+        }
+      } else {
+        stopAutoScroll();
+      }
     },
     onPanResponderRelease: () => {
+      stopAutoScroll();
       markDragEnd();
       setScrubMs(null);
       propsRef.current.onChange(lastRef.current);
@@ -181,13 +271,14 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
       setRulerOpen(false);
     },
     onPanResponderTerminate: () => {
+      stopAutoScroll();
       markDragEnd();
       setScrubMs(null);
       propsRef.current.onChange(lastRef.current);
       propsRef.current.onCommit?.(lastRef.current);
       setRulerOpen(false);
     },
-  }), [setRulerOpen]);
+  }), [setRulerOpen, measureTrack, stopAutoScroll, stepAutoScroll]);
 
   const dayRef = useRef(onDayShift);
   dayRef.current = onDayShift;
@@ -283,7 +374,15 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
   const tickBottom = rulerActive ? 14 : 6;
 
   return (
-    <View style={styles.wrap} onLayout={(e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width) || RULER_WIDTH)}>
+    <View
+      style={styles.wrap}
+      onLayout={(e: LayoutChangeEvent) => {
+        const w = Math.round(e.nativeEvent.layout.width) || RULER_WIDTH;
+        setWidth(w);
+        trackRectRef.current.width = w;
+        measureTrack();
+      }}
+    >
       <View style={styles.top}>
         <View testID="ruler-date-swipe" {...dayPan.panHandlers} style={styles.dateWheelWrap}>
           <Pressable
@@ -345,7 +444,9 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
       </View>
 
       <View
+        ref={trackRef}
         testID="ruler-track"
+        onLayout={measureTrack}
         {...pan.panHandlers}
         accessible
         accessibilityRole="adjustable"

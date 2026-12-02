@@ -1537,6 +1537,7 @@ export async function createVolumetricScene(
       '}',
       'uniform vec3 cityTerrainIrr;',
       'uniform vec3 cityUplightIrr;',
+      'uniform vec3 nightAmbientIrr;',
       'uniform vec3 cityAir;',
       'uniform float cityAirOn;',
       'uniform float nightDark;',
@@ -1665,29 +1666,34 @@ export async function createVolumetricScene(
       '            float isWall = isBld * (1.0 - step(0.94, vtWet));',
       '            float wallH = isBld > 0.5 ? clamp((vtWet - 0.02) / 0.88, 0.0, 1.0) : 0.0;',
       '            float vtDirectLit = vtLit.a * vtCloudRel;',
-      '            float vtFillLocal = vtFill * mix(0.65, 1.25, vtLocalCloudy);',
+      '            float nightMask = clamp(nightDark, 0.0, 1.0);',
+      '            float vtFillLocal = vtFill * mix(0.65, 1.25, vtLocalCloudy) * (1.0 - nightMask);',
+      '            float spatialCity = mix(1.0, vtFill, nightMask);',
+      '            float ambCurve = 0.08 + 0.92 * pow(clamp(vtAmb, 0.0, 1.5), 1.25);',
+      '            float nearCityBounce = 1.0 + 0.70 * exp(-vtKm / 6.0) * (1.0 - isBld);',
       '            // 1) 지면 접촉 수직 AO (낮·박명 건물 하단 접지부 부드러운 협곡 그늘)',
       '            float contactAo = mix(1.0, mix(0.62, 1.0, smoothstep(0.0, 0.42, wallH)), isWall);',
       '            // 2) Townscaper 스타일: 상부 차가운 하늘 반구광(coolSky) + 하부 따뜻한 지면 반사광(warmBounce, 구름 그늘에서 직달 반사 감쇠) 색온도 분리',
       '            vec3 coolSky = vtSky * mix(vec3(1.0), vec3(0.90, 0.96, 1.10), isWall * wallH);',
       '            vec3 warmBounce = (vtSky * 0.24 + vtSun * vtSunH * (0.16 * mix(0.20, 1.0, vtCloudT))) * vec3(1.18, 0.98, 0.76) * (1.0 - 0.70 * wallH) * isWall;',
       '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((coolSky + vtSun * vtSunH * vtFillLocal) * vtAmb + warmBounce) * contactAo);',
-      // 야간 스카이글로우 간접광: 암부 대비를 유지하면서 밝은 방향 건물 외벽은 은은하게 드러냄
-      '            vtRad += vtAlb * albedoScale * cityTerrainIrr * (0.04 + 0.96 * pow(clamp(vtAmb, 0.0, 1.5), 1.35)) * contactAo;',
+      // 야간 스카이글로우 간접광(도시 공간 분포 vtFill + 근거리 산 반사)과 자연 야간광(별빛·달·박명 전환)을 분리 적용
+      '            vtRad += vtAlb * albedoScale * cityTerrainIrr * mix(0.20, 1.45, spatialCity) * nearCityBounce * ambCurve * contactAo;',
+      '            vtRad += vtAlb * albedoScale * nightAmbientIrr * ambCurve * contactAo;',
       // 3) Dystopika·Mapbox 스타일: 도심 지상 반사광 + 건물 하단 거리광 쿠션(streetCushion) + 옥상 파라펫 단차(roofCoping)
       '            if (isBld > 0.5) {',
       '              float streetCushion = exp(-wallH * 2.6) * 0.90;',
       '              float wallUplight = mix(0.48, 1.18, wallH) + streetCushion;',
       '              float roofCoping = 1.0 + 0.18 * smoothstep(0.86, 0.98, wallH) * isWall;',
       '              vtRad *= roofCoping;',
-      '              vtRad += vtAlb * albedoScale * cityUplightIrr * wallUplight * isWall;',
+      '              vtRad += vtAlb * albedoScale * cityUplightIrr * mix(0.30, 1.35, spatialCity) * wallUplight * isWall;',
       '            }',
       // 4) Sky·Firewatch 스타일: 역광·박명 스치는 프레넬 림라이트 (구름 그림자 속에서는 직사 림라이트를 줄이고 하늘 확산 림라이트 위주로)
       '            float cosVS = clamp(dot(rayDirection, sunDirection), 0.0, 1.0);',
       '            float rimMask = isBld > 0.5',
       '              ? smoothstep(0.35, 0.95, wallH) * (0.35 + 0.65 * clamp(vtAmb, 0.0, 1.2))',
       '              : smoothstep(0.62, 0.96, vtAmb) * smoothstep(0.08, 0.45, vtKm);',
-      '            vec3 rimLight = (vtSun * (0.07 * mix(0.20, 1.0, vtCloudT)) + vtSky * 0.30 + cityTerrainIrr * 0.35) * pow(cosVS, 2.2) * rimMask;',
+      '            vec3 rimLight = (vtSun * (0.07 * mix(0.20, 1.0, vtCloudT)) + vtSky * 0.30 + cityTerrainIrr * (0.35 * mix(0.25, 1.25, spatialCity)) + nightAmbientIrr * 0.25) * pow(cosVS, 2.2) * rimMask;',
       '            vtRad += vtAlb * albedoScale * rimLight;',
       // 젖은 갯벌·모래·내륙 수면(강·호수): 건물이 아닌 실제 지형(isBld < 0.5)에서만 스치는 각 하늘·구름 되비침 및 3D 구름 그림자 윤슬 적용
       '            if (isBld < 0.5 && vtWet > 0.004) {',
@@ -1742,7 +1748,7 @@ export async function createVolumetricScene(
       '                          + (smoothstep(0.68, 0.96, hU1) - smoothstep(0.68, 0.96, 1.0 - hU1));',
       '            float cross0 = clamp(impC0 * 0.95 + impArm0 * 0.65, -1.35, 1.35);',
       '            float cross1 = clamp(impC1 * 0.95 + impArm1 * 0.65, -1.35, 1.35);',
-      '            float stippleFade = (1.0 - smoothstep(2.4, 7.0, vtKm)) * (groundGrain > 0.5 ? 0.0 : 1.0);',
+      '            float stippleFade = (1.0 - smoothstep(2.4, 7.0, vtKm)) * (abs(groundGrain) > 0.5 ? 0.0 : 1.0);',
       '            float crossStipple = (cross0 * 0.62 + cross1 * 0.38) * stippleFade;',
       '            vtRad *= 1.0 + crossStipple * mix(0.075, 0.105, isBld);',
       '          }',
@@ -1762,7 +1768,7 @@ export async function createVolumetricScene(
       '          #endif',
       '          #ifdef INSCATTER',
       '          vtRad += vtIn;',
-      '          vtRad += cityTerrainIrr * (0.018 * volCityAzGain(rayDirection) * (1.0 - exp(-vtKm * 0.12)));',
+      '          vtRad += cityTerrainIrr * (0.045 * volCityAzGain(rayDirection) * (1.0 - exp(-vtKm * 0.14)));',
       '          #endif',
       '          #endif',
       '          outputColor.rgb = vtRad;',
@@ -1964,9 +1970,8 @@ export async function createVolumetricScene(
       '  float hTransW = clamp(max(mix(0.48, 0.72, hSunFwd) * hHorW, hTwW * (0.52 + 0.44 * hHorW)), 0.0, 0.96);',
       '  vec3 hBgScatter = hBgPart * hazeP.w * (vec3(1.0) - hTBg);',
       '  hLBg = mix(hLBg, max(hLBg, hBgScatter), hTransW);',
-      '  float nDim = 1.0 - 0.72 * clamp(nightDark, 0.0, 1.0);',
       '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
-      '  outputColor.rgb = hBgPart * hTBg * nDim + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl) * nDim;',
+      '  outputColor.rgb = hBgPart * hTBg + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl);',
       '}',
     ].join('\n');
     fx.uniforms.set('hazeOn', new Uniform(0));
@@ -1988,6 +1993,7 @@ export async function createVolumetricScene(
     fx.uniforms.set('cityAir', new Uniform(new Vector3()));
     fx.uniforms.set('cityTerrainIrr', new Uniform(new Vector3()));
     fx.uniforms.set('cityUplightIrr', new Uniform(new Vector3()));
+    fx.uniforms.set('nightAmbientIrr', new Uniform(new Vector3()));
     fx.uniforms.set('cityAirOn', new Uniform(0));
     fx.uniforms.set('nightDark', new Uniform(0));
     fx.uniforms.set('cloudSkyT', new Uniform(1));
@@ -2969,7 +2975,7 @@ export async function createVolumetricScene(
    * 1차 하네스: 1/64·위상 그대로면 보름도 거의 검고 반달(보름의 1/10)은 완전히 검었음 → 보름 −3 단(1/8), 위상은 제곱근(눈이 위상에도 적응; 반달 ≈ −1.7 단 더).
    */
   const MOON_FULL = 2.5e-6;
-  const MOON_DIM = 0.065;
+  const MOON_DIM = 0.13;
   const moonExposureOf = (mAlt: number, mGain: number, cityA: number) => {
     if (mGain <= 0) return 0;
     const La = MOONLIT_CLOUD_CD * (mGain / MOON_FULL) + cityA;
@@ -2986,6 +2992,10 @@ export async function createVolumetricScene(
   const CD_TO_RENDER = 4.3e-6;
   const MOONLIT_CLOUD_CD = 0.056;   // 보름달이 비춘 구름 휘도(0.25 lux × 0.7 / π)
   const CITY_COLOR = new Vector3(1.22, 0.96, 0.70);   // 흰빛에 가까운 호박색(휘도 1) — 옛 슬랩 §13-D 색
+  const STARLIGHT_SKY_COLOR = new Vector3(0.76, 0.88, 1.16);
+  const STARLIGHT_TERRAIN_COLOR = new Vector3(0.78, 0.90, 1.14);
+  const STAR_SKY_CD = 0.00022;
+  const STAR_TERRAIN_CD = 0.00028;
   let cityLight = 0;
   let cityTerrainExpScale = 1;
   let cityMap: NightLights | null = null;
@@ -2993,8 +3003,15 @@ export async function createVolumetricScene(
   const applyCityMap = (p: VolumetricSceneInput) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
-    const preField = !cityMap ? getPrehydratedCityLightField(p.lat, p.lon) : null;
-    if (!cityMap && !preField) { au.get('cityAzOn')!.value = 0; cu.cityTexOn.value = 0; return; }
+    const mapHasData = Boolean(cityMap && cityMap.data.length > 0);
+    const preField = !mapHasData ? getPrehydratedCityLightField(p.lat, p.lon) : null;
+    if (!mapHasData && !preField) {
+      cityField?.tex.dispose();
+      cityField = null;
+      au.get('cityAzOn')!.value = 0;
+      cu.cityTexOn.value = 0;
+      return;
+    }
     const key = `${p.lat.toFixed(2)},${p.lon.toFixed(2)}`;
     if (!cityField || cityField.key !== key) {
       cityField?.tex.dispose();
@@ -3030,7 +3047,7 @@ export async function createVolumetricScene(
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
     if (!p) {
-      cityState = null; au.get('cityAirOn')!.value = 0; (au.get('cityTerrainIrr')!.value as Vector3).set(0, 0, 0); (au.get('cityUplightIrr')!.value as Vector3).set(0, 0, 0); (cu.cityUp.value as Vector3).set(0, 0, 0); (au.get('farCityUp')!.value as Vector3).set(0, 0, 0); return;
+      cityState = null; au.get('cityAirOn')!.value = 0; (au.get('cityTerrainIrr')!.value as Vector3).set(0, 0, 0); (au.get('cityUplightIrr')!.value as Vector3).set(0, 0, 0); (au.get('nightAmbientIrr')!.value as Vector3).set(0, 0, 0); (cu.cityUp.value as Vector3).set(0, 0, 0); (au.get('farCityUp')!.value as Vector3).set(0, 0, 0); return;
     }
     const hasCity = cityLight > 0.01;
     if (hasCity) applyCityMap(p);
@@ -3047,19 +3064,19 @@ export async function createVolumetricScene(
     const artCd = refArtCd * glowScale;
     const baseCd = refBaseCd * cloudLocalScale;
     const low = p.layers.filter(L => L && L.cover > 0 && (L.band ?? (L.baseKm < 2 ? 'low' : 'mid')) === 'low').reduce((a, L) => Math.max(a, Math.min(1, L.cover)), 0);
-    // 암순응 기준 휘도(adaptCd)는 시간대(timeF)를 빼고 지역 피크 기준으로 고정해, 심야 소등이 노출 상승에 의해 상쇄되지 않게 함
+    // 암순응 기준 휘도(adaptCd)는 시간대(timeF)를 빼고 지역 피크 기준으로 고정하되, 구름 반사에 의한 과적응(8× → 2×)은 억제해 흐린 도시가 맑은 밤보다 어두워지지 않게 함
     const peakLocalArt = peakArtCd * glowScale;
-    const peakLocalBase = 8 * peakArtCd * cloudLocalScale;
-    const adaptCd = peakLocalArt + (peakLocalBase - peakLocalArt) * low;
+    const adaptCd = peakLocalArt * (1 + 1.0 * low);
     cityState = cityActive ? { artCd, baseCd, adaptCd, timeF } : null;
-    const cloudBounce = 1 + 0.65 * low;
+    const cloudBounce = 1 + 1.15 * low;
     // 도시 하늘빛(cityAir)·구름 밑면(cityUp, farCityUp)·지표면 간접광(cityTerrainIrr, cityUplightIrr) 모두
     // 해 −12° / −11.5° 문턱에서 스케일(g)이 뛰거나 fp16 언더플로(0)로 꺼지지 않도록 현재 노출(curExpBase) 역수 비율로 통일합니다.
     const sunsetT = Math.max(0, Math.min(1, (2.0 - lastTrueSunAlt) / 8.0));
     const sunsetFade = sunsetT * sunsetT * (3 - 2 * sunsetT);
-    const nightExpBase = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(adaptCd, 0.0012));
+    const nightExpBase = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(adaptCd, 0.0022));
     const curExpBase = Math.max(1e-4, baseExposureFor(lastSunAltForLight, p));
     const terrainIrrScale = ((nightExpBase / MOON_FULL) * sunsetFade) / curExpBase;
+    const scaleC = CD_TO_RENDER * terrainIrrScale;
     // 해 −13.5° → −11.5° 구간에서 달 광원(LUT)이 태양 광원으로 넘어갈 때 사라지는 달빛 산란·조도와
     // 항해박명(−12.5° → −5.0°, 60km 대기표 그림자 공백)의 여명 하늘·지면 조도를 연속으로 이어받아
     // 일출 전 어느 1분 구간에서도 밝기가 역전(어두워짐)되지 않고 단조 증가하게 합니다.
@@ -3079,25 +3096,31 @@ export async function createVolumetricScene(
 
     // 3D 구름 밑면은 cityTex(patch = 절대 도시 비율)가 자리마다 곱해주므로 3등급 기준 refBaseCd 를 넘깁니다.
     (cu.cityUp.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(refBaseCd * CD_TO_RENDER * terrainIrrScale)
+      .copy(CITY_COLOR).multiplyScalar(refBaseCd * 1.1 * scaleC)
+      .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * 1.8 * scaleC)
       .addScaledVector(MOON_CLOUD_COLOR, lunarScale)
       .addScaledVector(TWILIGHT_CLOUD_COLOR, twilightScale);
     (au.get('farCityUp')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(refBaseCd * glowScale * CD_TO_RENDER * terrainIrrScale)
+      .copy(CITY_COLOR).multiplyScalar(refBaseCd * glowScale * 1.1 * scaleC)
+      .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * 1.8 * scaleC)
       .addScaledVector(MOON_CLOUD_COLOR, lunarScale)
       .addScaledVector(TWILIGHT_CLOUD_COLOR, twilightScale);
     (au.get('cityAir')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(artCd * CD_TO_RENDER * terrainIrrScale)
+      .copy(CITY_COLOR).multiplyScalar(artCd * 1.35 * scaleC)
+      .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * scaleC)
       .addScaledVector(MOON_SKY_COLOR, lunarScale * skyDeckAtten)
       .addScaledVector(TWILIGHT_SKY_COLOR, twilightScale);
-    // 전역 간접광은 산 실루엣을 살리는 수준(artCd * 10.5)으로 유지하고, 도심 건물 외벽은 국소 지상 광량(local^1.45)으로 분리해 대도시/시골 대비를 구현
+    // 따뜻한 도시 간접광은 공간 분포(vtFill)로, 차가운 자연 야간광(별빛·대기광 + 달/박명 전환)은 nightAmbientIrr 로 분리
     (au.get('cityTerrainIrr')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(artCd * 10.5 * CD_TO_RENDER * cloudBounce * cityTerrainExpScale * terrainIrrScale)
+      .copy(CITY_COLOR).multiplyScalar(artCd * 16.0 * cloudBounce * cityTerrainExpScale * scaleC);
+    (au.get('nightAmbientIrr')!.value as Vector3)
+      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * 12.0 * scaleC)
       .addScaledVector(MOON_TERRAIN_COLOR, lunarScale * skyDeckAtten * cityTerrainExpScale)
       .addScaledVector(TWILIGHT_TERRAIN_COLOR, twilightScale * cityTerrainExpScale);
-    const localUplightCd = refArtCd * Math.pow(Math.max(0, cloudLocalScale), 1.45);
-    (au.get('cityUplightIrr')!.value as Vector3).copy(CITY_COLOR).multiplyScalar(localUplightCd * 42.0 * CD_TO_RENDER * cloudBounce * cityTerrainExpScale * terrainIrrScale);
-    au.get('cityAirOn')!.value = (glowScale > 1e-4 || lunarScale > 1e-7 || twilightScale > 1e-7) ? 1 : 0;
+    const localUplightCd = refArtCd * Math.pow(Math.max(0, cloudLocalScale), 1.35);
+    (au.get('cityUplightIrr')!.value as Vector3)
+      .copy(CITY_COLOR).multiplyScalar(localUplightCd * 34.0 * cloudBounce * cityTerrainExpScale * scaleC);
+    au.get('cityAirOn')!.value = (sunsetFade > 1e-4 || lunarScale > 1e-7 || twilightScale > 1e-7) ? 1 : 0;
   };
   /**
    * 노출. 해: 해 고도 표. 밤(달 또는 도시 불빛): 눈이 맞춘 휘도 L_a(달빛 구름 + 도시)로 낮 노출 × MOON_DIM × (g/보름)·√(0.056/L_a)
@@ -3141,10 +3164,9 @@ export async function createVolumetricScene(
   const baseExposureFor = (lightAlt: number, p: VolumetricSceneInput) => {
     if (p.exposure != null) return p.exposure;
     const cityA = cityState?.adaptCd ?? 0;
-    const nightDarkVal = rawMoonGain > 0
-      ? Math.max(0, Math.min(1, (-11 - lastTrueSunAlt) / 6)) * (1 - 0.75 * Math.min(1, rawMoonGain / MOON_FULL))
-      : Math.max(0, Math.min(1, (-11 - lastTrueSunAlt) / 6));
-    ((aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('nightDark')!).value = nightDarkVal;
+    const nmT = Math.max(0, Math.min(1, (2.0 - lastTrueSunAlt) / 8.0));
+    const nightMaskVal = nmT * nmT * (3 - 2 * nmT);
+    ((aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('nightDark')!).value = nightMaskVal;
     if (moonGain > 0) {
       const moonExp = moonExposureOf(lightAlt, moonGain, cityA);
       // 해 -13.5° -> -11.5° 구간에서 달 LUT 기여를 moonBlend(1 -> 0.02)로 서서히 줄이고,
@@ -3156,7 +3178,7 @@ export async function createVolumetricScene(
     if (lastTrueSunAlt >= -10) return base;
     // 해 -10° -> -17° 구간(일몰 수십 분 뒤)까지 하늘·건물이 보이다가 한밤중에는 산속 포함 깊은 밤 노출로 부드럽게 수렴
     const nightBlend = Math.min(1, (-10 - lastTrueSunAlt) / 7);
-    const nightExp = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, 0.0012));
+    const nightExp = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, 0.0022));
     return base * (1 - nightBlend) + nightExp * nightBlend;
   };
   // 노출 방식: 'metered' = 표 노출 × 화면 평균 휘도 측광 보정(시뮬레이션 기본), 'table' = 표만(옛 방식), 'manual' = 고정값(샌드박스: 사용자가 정함).

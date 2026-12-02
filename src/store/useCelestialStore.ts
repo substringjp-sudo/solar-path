@@ -220,7 +220,7 @@ interface CelestialState extends ClockState {
   themeMode: 'system' | 'light' | 'dark';
   /** 상단 알림바(StatusBar) 아이콘 색 — 배경은 검은색으로 고정하고 아이콘만 밝게(흰색)/어둡게(검은색) 전환합니다. */
   statusBarIcon: 'light' | 'dark';
-  /** 시뮬레이션 화질 모드 — 'high'(기본 고화질) | 'low'(도트 256줄 기반 저사양 모드). 저장합니다. */
+  /** 시뮬레이션 화질 모드 — 'high'(기본 고화질) | 'low'(도트 384줄 기반 저사양 모드). 저장합니다. */
   graphicsQuality: 'high' | 'low';
   setGraphicsQuality: (q: 'high' | 'low') => void;
   /**
@@ -928,7 +928,7 @@ export const useCelestialStore = create<CelestialState>()(
         graphicsQuality: q,
         skySettings: {
           ...state.skySettings,
-          pixelArtRows: q === 'low' ? 256 : 0,
+          pixelArtRows: q === 'low' ? 384 : 0,
         },
       })),
       setExpertMode: (on) => set({ expertMode: !!on }),
@@ -1255,7 +1255,7 @@ export const useCelestialStore = create<CelestialState>()(
           graphicsQuality: gq,
           skySettings: {
             ...current.skySettings,
-            pixelArtRows: gq === 'low' ? 256 : 0,
+            pixelArtRows: gq === 'low' ? 384 : 0,
           },
           savedScenes: sanitizeScenes(p.savedScenes),
           spaceLayers: { ...DEFAULT_SPACE_LAYERS, ...(p.spaceLayers ?? {}) },

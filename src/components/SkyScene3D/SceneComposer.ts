@@ -1025,7 +1025,7 @@ export function createSceneComposer(
         renderer.autoClear = false;
         opaqueMat.uniforms.uDither.value = dither;
         opaqueMat.uniforms.uEncodeSrgb.value = 1;
-        opaqueMat.uniforms.uDenoise.value = volumetricDenoise ? 1 : 0;
+        opaqueMat.uniforms.uDenoise.value = pixelRows > 0 ? 0 : (volumetricDenoise ? 1 : 0);
         blit(renderer, opaqueQuad, externalSky);
         opaqueMat.uniforms.uEncodeSrgb.value = 0;
         opaqueMat.uniforms.uDenoise.value = 0;

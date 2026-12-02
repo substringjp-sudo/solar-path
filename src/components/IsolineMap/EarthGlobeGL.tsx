@@ -366,18 +366,20 @@ vec3 sunTransmit(float hKm, float elevDeg) {
   float sa = sin(a), ca = cos(a);
   float r0 = TW_R + hKm;
   vec3 tauZen = TW_TAU_R * exp(-hKm / 8.0) + TW_TAU_A * exp(-hKm / 1.5) + TW_TAU_O;
-  if (elevDeg > 20.0) return exp(-tauZen / sa);
-  // 지구에 가려짐: 해 쪽 광선의 가장 낮은 고도(근점) = r0 · cos a − R (a < 0 일 때).
+  if (elevDeg >= 26.0) return exp(-tauZen / sa);
+  // 지구에 가려짐: 해 쪽 광선의 가장 낮은 고도(근점) = r0 · cos a − R (a < 0 일 때만 지표 아래로 내려감).
   float perigee = sa < 0.0 ? r0 * ca - TW_R : hKm;
-  if (perigee < -1.5) return vec3(0.0);
+  if (sa < 0.0 && perigee < -1.5) return vec3(0.0);
   float rTop = TW_R + 100.0;
   float b = r0 * sa;
   float sExit = -b + sqrt(max(b * b - (r0 * r0 - rTop * rTop), 0.0));
   float s = 0.0, cR = 0.0, cA = 0.0, cO = 0.0;
-  for (int i = 0; i < 44; i++) {
+  for (int i = 0; i < 48; i++) {
     if (s >= sExit) break;
     float alt0 = length(vec2(s * ca, r0 + s * sa)) - TW_R;
-    float ds = clamp(0.12 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 0.5, 60.0);
+    // 에어로졸 저층(H=1.5 km)을 과소/과대적분하지 않도록 고도 기반 스텝 상한을 둔다.
+    float ds = clamp(0.12 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 0.5, 45.0);
+    ds = min(ds, max(0.8, (max(alt0, 0.0) + 0.6) / max(abs(sa), 0.04)));
     ds = min(ds, sExit - s);
     float sm = s + 0.5 * ds;
     float altM = max(length(vec2(sm * ca, r0 + sm * sa)) - TW_R, 0.0);
@@ -388,8 +390,12 @@ vec3 sunTransmit(float hKm, float elevDeg) {
     s += ds;
   }
   vec3 tau = TW_TAU_R * cR + TW_TAU_A * cA + TW_TAU_O * cO;
-  // 근점 가까이 가리는 구간은 부드럽게(경계선 방지).
-  return exp(-tau) * smoothstep(-1.5, 1.0, perigee);
+  // 해가 지평선 위(sa >= 0)일 때는 지표 가림 없음(1.0); 아래일 때만 근점 부드럽게 페이드.
+  float earthVis = sa < 0.0 ? smoothstep(-1.5, 0.0, perigee) : 1.0;
+  vec3 rayT = exp(-tau) * earthVis;
+  if (elevDeg <= 20.0) return rayT;
+  float w = smoothstep(20.0, 26.0, elevDeg);
+  return mix(rayT, exp(-tauZen / sa), w);
 }
 // 같은 높이에서 해가 천정에 있을 때 대비 투과율(높은 해 = 흰색 1).
 vec3 sunTintAt(float hKm, float elevDeg) {
@@ -634,6 +640,16 @@ float cloudLess(float f, float k) {
   float lo = 0.55 * k, cap = 1.0 - 0.42 * k, gam = 1.0 + 0.3 * k;
   float t = clamp((f - lo) / max(1.0 - lo, 1e-3), 0.0, 1.0);
   return cap * pow(t * t * (3.0 - 2.0 * t), gam);
+}
+
+// 이동된 구름 좌표 q(이미 바람 이동 shift 가 적용된 지구 좌표)의 실제 운량 f(uCloudClimTex + cloudLess)를 조회.
+float cloudFAt(vec3 q, float mI, float wPrev, float wNext) {
+  float latQ = asin(clamp(q.y, -1.0, 1.0));
+  vec2 uvQ = vec2(fract(atan(q.x, q.z) / (2.0 * PI) + 0.5), clamp(0.5 - latQ / PI, 0.0, 1.0));
+  float fq = cloudClimAt(mI, uvQ);
+  if (wPrev > 0.001) fq = mix(fq, cloudClimAt(mI - 1.0 + 12.0, uvQ), 0.5 * wPrev);
+  if (wNext > 0.001) fq = mix(fq, cloudClimAt(mI + 1.0, uvQ), 0.5 * wNext);
+  return cloudLess(fq, uCloudLess);
 }
 
 // 한 점의 구름 (불투명도, 두께 0~1, 꼭대기 높이 0~1). 본 구름 · 음영(옆 점 높이) · 땅 그림자(해 쪽 점 불투명도)가 같은 식을 씀.
@@ -1004,7 +1020,7 @@ void main() {
     landCol = landBase * (nightAmbient + ambTw + sunTint * diff * 0.96 + moonTint * max(0.0, dot(nRelief, Lm)) * moonK * 0.20);
 
     // 밤 영역 도시 불빛 (어두운 밤 배경 위로 또렷하게)
-    if (uNightValid > 0.5 && day < 0.85) {
+    if (uNightValid > 0.5 && day < 0.99) {
       float cityQ = texture2D(uNightTex, vec2(eqU, eqV)).r;
       float cityL = cityQ * cityQ;
       float limbVis = smoothstep(0.05, 0.32, nz);
@@ -1028,7 +1044,7 @@ void main() {
   }
 
   // ── 절차적 전지구 구름층 (기후대 순환: ITCZ · 아열대 건조대 · 중위도 편서풍 소용돌이) ──
-  if (uMorph >= 0.5 && uCloudsOn > 0.5) {
+  if (uCloudsOn > 0.5) {
     // 구름 층 고도(2026-12-02): 시선이 구름 구면(지표 위 CLOUD_H × 높이 과장)과 만나는 점에서 구름을 읽음 → 지표보다 떠 있는 시차
     //   (가장자리로 갈수록 바깥으로 밀림). 정사영이라 화면 위치 = nSphere.xy, 구름 구면 위 z = √(Rc² − |xy|²).
     //   카메라 → 지구 좌표는 uEarthToCam 의 전치(회전 행렬).
@@ -1066,10 +1082,10 @@ void main() {
     float subtropDry = exp(-pow((absLatC - 26.5) / 8.0, 2.0)) * 0.14;
     float midStorm = exp(-pow((absLatC - 50.0) / 12.5, 2.0)) * 0.13;
     float cCover = clamp(cRaw + itcz + midStorm - subtropDry, 0.0, 1.0);
-    float cloudAlpha = smoothstep(0.50, 0.78, cCover) * 0.86 * smoothstep(0.5, 0.95, uMorph);
+    float cloudAlpha = smoothstep(0.50, 0.78, cCover) * 0.86;
     float cloudThick = 1.0;   // 두께(0 얇음 ~ 1 짙음) — 아래 구름 색 밝기
     float cloudBump = 1.0;    // 구름 꼭대기 비탈의 해 받이(평평 = 1)
-    float cloudShadow = cloudAlpha;   // 이 점의 땅을 가리는 구름(옛 잡음 구름은 바로 위 그대로)
+    float cloudShadow = uShadowOn > 0.5 ? cloudAlpha : 0.0;   // 이 점의 땅을 가리는 구름(옛 잡음 구름은 바로 위 그대로)
     if (uCloudClimValid > 0.5) {
       // 실측 운량 f(칸 면적 중 구름 비율) + 여러 축척 구름 장 하나: 장을 고른 분포로 펴서 1 − f 문턱을 넘는 곳만 구름 → 칸마다 f 만큼 덮임.
       //   운량이 높으면 큰 단계가 지배해 이어진 판, 중간이면 문턱이 작은 단계에 걸려 부서진 적운장. 위도별 가중치 규칙은 쓰지 않음.
@@ -1097,8 +1113,9 @@ void main() {
       vec3 at = cloudAT(pW, windV, nOct, f, wC);
       // 반투명 띠(불투명도 0.15~0.6)는 어두운 바다 위에서 무채색 회색 막으로 보임 → 흰 구름 아니면 맑음으로 갈리게 가파르게(사용자: 회색 반투명이 답답).
       float aSharp = smoothstep(0.34, 0.80, at.x * 0.96);
-      cloudAlpha = aSharp * smoothstep(0.5, 0.95, uMorph);
+      cloudAlpha = aSharp;
       cloudThick = at.y;
+      cloudShadow = 0.0;
 
       // ── 구름 음영 · 땅 그림자(2026-12-02) ──
       // 해 방향(지구 좌표, 구름 흐름과 같이 돌림) → 이 점에서 해 쪽 접선 방향 sT, 해 고도 sinA.
@@ -1110,33 +1127,36 @@ void main() {
         sT /= sTl;
         float cosA = sqrt(max(0.0, 1.0 - sinA * sinA));
         float nOctS = min(nOct, uLod > 0.5 ? 3.0 : 7.0);   // 음영 · 그림자는 7 단계까지(비용)
-        // (1) 구름 자체 음영: 꼭대기 높이 h = 5 km · hTop, 해 쪽으로 화소 2 개(최소 3 km) 앞의 높이와 기울기 s.
-        //     비탈 법선 n = (위 − s·sT)/√(1+s²) → 받는 빛 / 평평할 때 = (sinA − s·cosA) / (√(1+s²) · sinA). 해가 낮을수록 대비 큼.
+        // (1) 구름 자체 음영: 꼭대기 높이 h = min(uVertExag * CLOUD_H_KM, 5 + 0.32 * dKm) · hTop, 해 쪽 옆 점의 실제 운량 f2 까지 함께 조회.
         if (cloudAlpha > 0.02 && uLod < 0.5) {   // 움직이는 동안은 구름 음영 생략
           float dKm = max(2.0 * pxKm, 3.0);
           // 같은 단계 수로 두 점을 견줌(본 점을 nOct 로, 옆 점을 7 단계로 읽으면 단계 차이가 가짜 기울기가 됨).
           float hHere = nOctS < nOct ? cloudAT(pW, windV, nOctS, f, wC).z : at.z;
-          vec3 at2 = cloudAT(normalize(pW + sT * (dKm / 6371.0)), windV, nOctS, f, wC);
-          float slope = (at2.z - hHere) * 5.0 / dKm;
+          float f2 = cloudFAt(normalize(cEarth + sT * (dKm / 6371.0)), mI, wPrev, wNext);
+          vec3 at2 = cloudAT(normalize(pW + sT * (dKm / 6371.0)), windV, nOctS, f2, wC);
+          float bumpH = min(uVertExag * CLOUD_H_KM, 5.0 + 0.32 * dKm);
+          float slope = (at2.z - hHere) * bumpH / dKm;
           float sinAe = max(sinA, 0.05);
           cloudBump = clamp((sinAe - slope * cosA) / (sqrt(1.0 + slope * slope) * sinAe), 0.35, 1.35);
         }
-        // (2) 땅 그림자: 이 화소의 지표에서 해 쪽으로 구름 높이(CLOUD_H × 과장) / tan(고도) 떨어진 구름이 가림.
-        //     (구름은 시선이 구름 구면과 만나는 점에서 읽으므로, 그림자는 지표 점에서 따로 — 둘이 시차만큼 어긋나는 게 맞음.)
+        // (2) 땅 그림자: 이 화소의 지표에서 해 쪽으로 구름 높이(CLOUD_H × 과장) / tan(고도) 떨어진 구름이 가림(그 자리의 실제 운량 fS 조회).
         if (uShadowOn > 0.5) {
-        float offKm = min(uVertExag * CLOUD_H_KM * cosA / max(sinA, 0.02), 500.0);   // 낮은 해일수록 그림자가 길게(상한 500 km — 1100 km 로 했더니 구름에서 멀리 떨어진 회색 덩이가 '두 번째 구름'으로 읽혔음)
+        float offKm = min(uVertExag * CLOUD_H_KM * cosA / max(sinA, 0.018), 650.0);   // 낮은 해일수록 그림자가 길게(상한 650 km)
         vec3 pG = normalize(cGround + swirl * 0.12);
-        // 반그림자: 해 쪽 세 점(0.75 · 1.0 · 1.3 배)의 평균 — 구름 가장자리 그림자가 번지고, 두꺼운(높이 큰) 구름일수록 짙음.
-        vec3 atS2 = cloudAT(normalize(pG + sT * (offKm / 6371.0)), windV, nOctS, f, wC);
+        // 반그림자: 해 쪽 세 점(0.65 · 1.0 · 1.35 배) 각 자리의 실제 운량까지 조회해 맑은 땅 위에도 정확한 그림자 생성.
+        float fS2 = cloudFAt(normalize(cGround + sT * (offKm / 6371.0)), mI, wPrev, wNext);
+        vec3 atS2 = cloudAT(normalize(pG + sT * (offKm / 6371.0)), windV, nOctS, fS2, wC);
         vec3 atS1 = atS2;
         vec3 atS3 = atS2;
         if (uLod < 0.5) {   // 움직이는 동안은 한 점만(반그림자 생략)
-          atS1 = cloudAT(normalize(pG + sT * (0.7 * offKm / 6371.0)), windV, nOctS, f, wC);
-          atS3 = cloudAT(normalize(pG + sT * (1.3 * offKm / 6371.0)), windV, nOctS, f, wC);
+          float fS1 = cloudFAt(normalize(cGround + sT * (0.65 * offKm / 6371.0)), mI, wPrev, wNext);
+          float fS3 = cloudFAt(normalize(cGround + sT * (1.35 * offKm / 6371.0)), mI, wPrev, wNext);
+          atS1 = cloudAT(normalize(pG + sT * (0.65 * offKm / 6371.0)), windV, nOctS, fS1, wC);
+          atS3 = cloudAT(normalize(pG + sT * (1.35 * offKm / 6371.0)), windV, nOctS, fS3, wC);
         }
         float shDen = (atS1.x * (0.6 + 0.4 * atS1.y) + atS2.x * (0.6 + 0.4 * atS2.y) + atS3.x * (0.6 + 0.4 * atS3.y)) / 3.0;
-        // 얇은 구름(불투명도 ~0.3)도 직사광은 상당히 가림 + 세 점 평균이 약하게 만든 것을 되살림(첫 판은 화면 감소 평균 7/255 로 안 보였음).
-        cloudShadow = clamp(shDen * 2.2, 0.0, 1.0) * smoothstep(0.5, 0.95, uMorph);
+        // 얇은 구름(불투명도 ~0.3)도 직사광은 상당히 가림 + 세 점 평균이 약하게 만든 것을 되살림.
+        cloudShadow = clamp(shDen * 2.2, 0.0, 1.0);
         }
       }
     }
@@ -1144,10 +1164,10 @@ void main() {
     // 땅 · 바다 그림자: 직사광 몫(맑을 때 ~65 %)을 가린 구름만큼 뺌 — 하늘빛 몫은 남음.
     // 해가 낮은 가장자리(고도 ~25° 아래): 사진은 노출을 올려 땅이 붉게 밝게 찍히고 구름의 긴 그림자가 또렷이 보임 — 땅이 거의 검어 그림자가 안 읽히던 것을 보정.
     //   (구름 · 대기는 이 뒤에 따로 얹으므로 땅 · 바다만 밝아짐.)
-    float lowSunGain = 1.0 + 1.4 * smoothstep(26.0, 6.0, sunAltDeg) * smoothstep(-3.0, 1.5, sunAltDeg);
+    float lowSunGain = 1.0 + 1.65 * smoothstep(26.0, 6.0, sunAltDeg) * smoothstep(-3.0, 1.5, sunAltDeg);
     col *= lowSunGain;
-    // 그림자는 하늘빛(푸른 산란광)만 남은 색 — 무채색 회색으로 어둡히면 얇은 회색 구름처럼 읽힘.
-    col *= (vec3(1.0) - cloudShadow * 0.78 * day * vec3(0.72, 0.62, 0.40));
+    // 그림자는 하늘빛(푸른 산란광)만 남은 색 — 바다 위에서도 그림자가 분명히 읽히도록 대비 복원.
+    col *= (vec3(1.0) - cloudShadow * 0.85 * day * vec3(0.86, 0.78, 0.62));
     if (cloudAlpha > 0.005) {
       // (그림자는 위 — 구름이 없는 곳에도 드리우므로 이 블록 밖)
 
@@ -1156,7 +1176,7 @@ void main() {
       //   색만 맞추고(높은 해 = 흰색) 밝기는 직접 투과율 · 해 받는 각(구름 옆면은 비스듬히도 받음).
       vec3 Tc = sunTintAt(CLOUD_H_KM, sunAltDeg);
       float cloudNdl = 0.6 + 0.4 * max(0.0, sin(radians(max(sunAltDeg + 2.9, 0.0))));
-      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * Tc * cloudNdl * (0.90 + 0.10 * cloudThick) * cloudBump;
+      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * Tc * cloudNdl * (0.80 + 0.20 * cloudThick) * cloudBump;
       // 해가 완전히 진 뒤: 박명 하늘빛(푸른) + 아주 어두운 밤 색. 구름 아랫면 · 그늘진 쪽은 직사광 대신 이 빛.
       vec3 cloudNightCol = vec3(0.007, 0.011, 0.022) + ambTw * 0.9 + moonTint * max(0.0, dot(nSphere, Lm)) * moonK * 0.30 * (0.5 + 0.5 * cloudThick);
       vec3 cloudCol = cloudDayCol + cloudNightCol * (1.0 - clamp(max(Tc.r, Tc.g), 0.0, 1.0));
@@ -1172,7 +1192,7 @@ void main() {
   // 우주에서 본 지구 사진의 푸른 안개 · 가장자리로 짙어짐 · 해 쪽 밝음을 물리로. 지표(구름 포함)는 시선 경로 투과율만큼 흐려지고,
   // 그 위에 경로 반사율 R = ω·P(Θ)/(4(μs+μv)) · (1 − e^(−τ(1/μs+1/μv))) × μs 를 더함(지표 색과 같은 "해 조도 1" 단위).
   // τ: 레일리 연직 광학두께(680/550/440 nm 대표) + 에어로졸(550 nm 0.06 — 맑은 바다 위, 옹스트롬 1.3). 공기 질량은 Kasten–Young(가장자리 발산 막음).
-  if (uMorph >= 0.5 && uAtmos > 0.5) {
+  if (uAtmos > 0.5) {
     const vec3 ATM_TAU_R = vec3(0.045, 0.097, 0.235);
     const vec3 ATM_TAU_A = vec3(0.046, 0.060, 0.080);
     const float ATM_OMEGA_A = 0.92;
@@ -1182,11 +1202,10 @@ void main() {
     float mV = 1.0 / (muV + 0.50572 * pow(max(96.07995 - zV, 0.5), -1.6364));
     vec3 tauExt = ATM_TAU_R + ATM_TAU_A;
     vec3 tV = exp(-tauExt * mV);
-    float atmW = smoothstep(0.5, 0.95, uMorph);
     // 이 셰이더의 색은 화면값(감마 ~2.2)이라, 대기 계산(투과 곱 · 산란 더하기)만 선형으로 풀어서 하고 되돌림.
     //   화면값에 그대로 곱하면 파랑이 더 깎여 누렇게 됨(2026-12-02 첫 판).
     vec3 colLin = pow(max(col, vec3(0.0)), vec3(2.2));
-    colLin *= mix(vec3(1.0), tV, atmW);
+    colLin *= tV;
     float muS = ndl;
     if (muS > -0.08) {
       float zS = degrees(acos(clamp(muS, -1.0, 1.0)));
@@ -1206,11 +1225,11 @@ void main() {
       vec3 Ta = sunTintAt(4.0, sunAltDeg);
       vec3 chroma = Ta / max(dot(Ta, vec3(0.3, 0.5, 0.2)), 1e-4);
       chroma = mix(chroma, vec3(1.0), smoothstep(12.0, 30.0, sunAltDeg));   // 높은 해: 흰색
-      colLin += pathR * mix(vec3(1.0), clamp(chroma, vec3(0.0), vec3(4.0)), 0.85) * sunUp * atmW;
+      colLin += pathR * mix(vec3(1.0), clamp(chroma, vec3(0.0), vec3(4.0)), 0.85) * sunUp;
     }
     vec3 xE = colLin * uExposure;
     vec3 aces = clamp((xE * (2.51 * xE + 0.03)) / (xE * (2.43 * xE + 0.59) + 0.14), 0.0, 1.0);
-    col = pow(mix(colLin, aces, atmW), vec3(1.0 / 2.2));
+    col = pow(aces, vec3(1.0 / 2.2));
   }
 
   // ── 우주 시점 대기 림 & 야간 산소 대기광(557.7nm Airglow) ──

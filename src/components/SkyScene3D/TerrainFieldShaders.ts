@@ -968,6 +968,38 @@ void main() {
   float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
   float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
   float fill = (1.0 - cloudT) * uLookFill * clamp(fillGeo / fillFlat, 0.0, 2.0);
+  // 야간(해 +2°→-6°): lit2.b(fill)에 실제 광원 지도 3종(±60 km 도시 분포 + 가로등 빛 웅덩이 + 도시 방향 산 사면)의 공간별 간접광 계수를 인코딩
+  float nightW = smoothstep(0.035, -0.105, uSunAltRad);
+  if (nightW > 0.001) {
+    vec2 cUv = vec2(vGround.x, -vGround.y) / max(1.0, 2.0 * uCityPatchHalfM) + 0.5;
+    float localCity = uFarUrban;
+    vec2 citySlopeDir = normalize(uCityDirXZ + vec2(1e-5));
+    if (uCityPatchValid > 0.5 && cUv.x > 0.01 && cUv.x < 0.99 && cUv.y > 0.01 && cUv.y < 0.99) {
+      float du = 1.0 / 48.0;
+      float cC = texture2D(uCityPatchTex, cUv).r * 1.25;
+      float cE = texture2D(uCityPatchTex, clamp(cUv + vec2(du, 0.0), 0.005, 0.995)).r * 1.25;
+      float cW = texture2D(uCityPatchTex, clamp(cUv - vec2(du, 0.0), 0.005, 0.995)).r * 1.25;
+      float cN = texture2D(uCityPatchTex, clamp(cUv + vec2(0.0, du), 0.005, 0.995)).r * 1.25;
+      float cS = texture2D(uCityPatchTex, clamp(cUv - vec2(0.0, du), 0.005, 0.995)).r * 1.25;
+      float cEdge = 1.0 - smoothstep(0.85, 0.99, max(abs(cUv.x * 2.0 - 1.0), abs(cUv.y * 2.0 - 1.0)));
+      float cNbr = 0.25 * (cE + cW + cN + cS);
+      localCity = mix(uFarUrban, max(cC, cNbr * 0.95), cEdge);
+      vec2 cGrad = vec2(cE - cW, -(cN - cS));
+      float cGradLen = length(cGrad);
+      if (cGradLen > 0.015) {
+        citySlopeDir = normalize(mix(citySlopeDir, cGrad / cGradLen, clamp(cGradLen * 4.0, 0.0, 0.85)));
+      }
+    }
+    vec2 nHorizC = normalize(vec2(n.x, n.z) + vec2(1e-5));
+    float slopeW = smoothstep(0.04, 0.30, slope) * (1.0 - paveAny);
+    float cityFacing = mix(1.0, 0.45 + 0.75 * max(0.0, dot(nHorizC, citySlopeDir)) + 0.18 * (convex - 0.5), slopeW);
+    float mtnCity = clamp(localCity, 0.0, 1.2) * cityFacing;
+    float lampPool = paveLamp(vGround);
+    float cityPresence = smoothstep(0.02, 0.25, max(localCity, uFarUrban));
+    float streetBounce = clamp(lampPool * 0.70 + paveAny * 0.38 + urbanMask * 0.22, 0.0, 1.0) * cityPresence * (1.0 - waterMix);
+    float spatialCity = clamp(mtnCity * 0.72 + streetBounce * 0.48, 0.0, 1.0) * (1.0 - 0.55 * waterMix);
+    fill = mix(fill, spatialCity, nightW);
+  }
   // 젖은 면의 하늘 되비침: 갯벌(wet) 중 평평한 곳, 덩어리로 얼룩(고인 물 자리).
   float sheen = wet * slopeFlat * uLookSheen;
 

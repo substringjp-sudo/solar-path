@@ -21,6 +21,9 @@ import {
   dateLabel,
   dateShort,
   dragTimeMs,
+  edgeAutoScroll,
+  EDGE_DATE_MAX_DAYS_PER_SEC,
+  EDGE_TIME_MAX_MS_PER_SEC,
   markerX,
   PX_PER_HOUR,
   rulerBand,
@@ -274,9 +277,18 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     onShutterChange,
   };
 
+  const trackRef = useRef<View>(null);
+  const trackRectRef = useRef({ left: 0, width: RULER_WIDTH });
+  const measureTrack = useCallback(() => {
+    trackRef.current?.measureInWindow?.((x, _y, w) => {
+      if (w > 0) trackRectRef.current = { left: x, width: w };
+    });
+  }, []);
+
   const dragStartRef = useRef<{
     param: SandboxDialParam;
     ms: number;
+    lastMs: number;
     ev: number;
     zoomT: number;
     lastZoomVal: number;
@@ -288,6 +300,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   }>({
     param: 'time',
     ms: timeMs,
+    lastMs: timeMs,
     ev: 0,
     zoomT: 0,
     lastZoomVal: 1,
@@ -298,6 +311,98 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     lastEmitTs: 0,
   });
 
+  const autoRef = useRef<{
+    dir: -1 | 0 | 1;
+    enteredAt: number;
+    lastFrameAt: number;
+    lastHapticAt: number;
+    lastDx: number;
+    lastWinX: number;
+    fracDays: number;
+    rafId: number | null;
+  }>({
+    dir: 0,
+    enteredAt: 0,
+    lastFrameAt: 0,
+    lastHapticAt: 0,
+    lastDx: 0,
+    lastWinX: 0,
+    fracDays: 0,
+    rafId: null,
+  });
+
+  const stopAutoScroll = useCallback(() => {
+    const a = autoRef.current;
+    if (a.rafId !== null) {
+      cancelAnimationFrame(a.rafId);
+      a.rafId = null;
+    }
+    a.dir = 0;
+    a.fracDays = 0;
+  }, []);
+
+  const stepAutoScroll = useCallback(() => {
+    const a = autoRef.current;
+    a.rafId = null;
+    if (a.dir === 0) return;
+    const now = Date.now();
+    const dt = Math.min(0.05, Math.max(0, (now - a.lastFrameAt) / 1000));
+    a.lastFrameAt = now;
+    const rect = trackRectRef.current;
+    const edge = edgeAutoScroll(a.lastWinX - rect.left, rect.width, a.lastDx, now - a.enteredAt);
+    const st = stateRef.current;
+    const ds = dragStartRef.current;
+    if (edge.dir === 0 || (ds.param !== 'time' && ds.param !== 'date')) {
+      stopAutoScroll();
+      return;
+    }
+    if (edge.intensity > 0 && dt > 0) {
+      if (ds.param === 'time') {
+        ds.ms += edge.dir * edge.intensity * EDGE_TIME_MAX_MS_PER_SEC * dt;
+        const ms = dragTimeMs(ds.ms, a.lastDx, { pxPerHour: 96, snapMin: 1 });
+        if (ms !== ds.lastMs) {
+          const prevH = Math.floor(ds.lastMs / HOUR_MS);
+          const nextH = Math.floor(ms / HOUR_MS);
+          if (prevH !== nextH && now - a.lastHapticAt >= 90) {
+            a.lastHapticAt = now;
+            hapticTick();
+          }
+          ds.lastMs = ms;
+          ds.lastQuant = Math.floor(ms / (5 * MIN_MS));
+          setScrubMs(ms);
+          emitScrubTime(ms);
+          if (now - ds.lastEmitTs >= 40) {
+            ds.lastEmitTs = now;
+            st.onTimeChange(ms);
+          }
+        }
+      } else if (ds.param === 'date') {
+        a.fracDays += edge.dir * edge.intensity * EDGE_DATE_MAX_DAYS_PER_SEC * dt;
+        const whole = Math.trunc(a.fracDays);
+        if (whole !== 0) {
+          a.fracDays -= whole;
+          ds.ms += whole * DAY_MS;
+          const daySteps = Math.max(-30, Math.min(30, Math.round(-a.lastDx / 26)));
+          const nextMs = ds.ms + daySteps * DAY_MS;
+          if (nextMs !== ds.lastMs) {
+            ds.lastMs = nextMs;
+            setScrubMs(nextMs);
+            emitScrubTime(nextMs);
+            if (now - a.lastHapticAt >= 90) {
+              a.lastHapticAt = now;
+              hapticTick();
+            }
+          }
+        }
+      }
+    }
+    a.rafId = requestAnimationFrame(stepAutoScroll);
+  }, [stopAutoScroll]);
+
+  useEffect(() => () => {
+    stopAutoScroll();
+  }, [stopAutoScroll]);
+
   const pan = useMemo(
     () =>
       PanResponder.create({
@@ -305,6 +410,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 3 && Math.abs(g.dx) > Math.abs(g.dy),
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
+          stopAutoScroll();
+          measureTrack();
+          autoRef.current.lastDx = 0;
           const st = stateRef.current;
           const startMs = st.live ? Date.now() : st.timeMs;
           const isoIdx = nearestStepIndex(ISO_STEPS, st.effIso);
@@ -312,6 +420,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           dragStartRef.current = {
             param: st.activeParam,
             ms: startMs,
+            lastMs: startMs,
             ev: st.exposure,
             zoomT: valueToT(st.zoomX, ZOOM_DIAL_RANGE),
             lastZoomVal: st.zoomX,
@@ -347,6 +456,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           const st = stateRef.current;
           const ds = dragStartRef.current;
           const now = Date.now();
+          const winX = g.moveX !== 0 ? g.moveX : g.x0 + g.dx;
+          autoRef.current.lastDx = g.dx;
+          autoRef.current.lastWinX = winX;
 
           if (ds.param === 'time') {
             const ms = dragTimeMs(ds.ms, g.dx, { pxPerHour: 96, snapMin: 1 });
@@ -358,11 +470,26 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               else hapticTick();
               ds.lastQuant = q;
             }
+            ds.lastMs = ms;
             setScrubMs(ms);
             emitScrubTime(ms);
             if (now - ds.lastEmitTs >= 40) {
               ds.lastEmitTs = now;
               st.onTimeChange(ms);
+            }
+            const rect = trackRectRef.current;
+            const edge = edgeAutoScroll(winX - rect.left, rect.width, g.dx, 0);
+            if (edge.dir !== 0) {
+              if (autoRef.current.dir !== edge.dir) {
+                autoRef.current.dir = edge.dir;
+                autoRef.current.enteredAt = now;
+                autoRef.current.lastFrameAt = now;
+              }
+              if (autoRef.current.rafId === null) {
+                autoRef.current.rafId = requestAnimationFrame(stepAutoScroll);
+              }
+            } else {
+              stopAutoScroll();
             }
             return;
           }
@@ -375,8 +502,24 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               else hapticTick();
               ds.lastQuant = daySteps;
               const nextMs = ds.ms + daySteps * DAY_MS;
+              ds.lastMs = nextMs;
               setScrubMs(nextMs);
               emitScrubTime(nextMs);
+            }
+            const rect = trackRectRef.current;
+            const edge = edgeAutoScroll(winX - rect.left, rect.width, g.dx, 0);
+            if (edge.dir !== 0) {
+              if (autoRef.current.dir !== edge.dir) {
+                autoRef.current.dir = edge.dir;
+                autoRef.current.enteredAt = now;
+                autoRef.current.lastFrameAt = now;
+                autoRef.current.fracDays = 0;
+              }
+              if (autoRef.current.rafId === null) {
+                autoRef.current.rafId = requestAnimationFrame(stepAutoScroll);
+              }
+            } else {
+              stopAutoScroll();
             }
             return;
           }
@@ -467,18 +610,18 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           }
         },
         onPanResponderRelease: (_, g) => {
+          stopAutoScroll();
           markDragEnd();
           setDialDragging(false);
           const st = stateRef.current;
           const ds = dragStartRef.current;
           if (ds.param === 'time') {
-            const finalMs = dragTimeMs(ds.ms, g.dx, { pxPerHour: 96, snapMin: 1 });
+            const finalMs = ds.lastMs;
             setScrubMs(null);
             st.onTimeChange(finalMs);
             st.onTimeCommit?.(finalMs);
           } else if (ds.param === 'date') {
-            const daySteps = Math.max(-30, Math.min(30, Math.round(-g.dx / 26)));
-            const finalMs = ds.ms + daySteps * DAY_MS;
+            const finalMs = ds.lastMs;
             setScrubMs(null);
             st.onDatePreview(finalMs);
             st.onDateCommit?.(finalMs);
@@ -489,19 +632,19 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             st.onEyeHeightChange(roundEye(tToValue(nextT, EYE_RANGE)));
           }
         },
-        onPanResponderTerminate: (_, g) => {
+        onPanResponderTerminate: () => {
+          stopAutoScroll();
           markDragEnd();
           setDialDragging(false);
           const st = stateRef.current;
           const ds = dragStartRef.current;
           if (ds.param === 'date') {
-            const daySteps = Math.max(-30, Math.min(30, Math.round(-g.dx / 26)));
-            const finalMs = ds.ms + daySteps * DAY_MS;
+            const finalMs = ds.lastMs;
             setScrubMs(null);
             st.onDatePreview(finalMs);
             st.onDateCommit?.(finalMs);
           } else if (ds.param === 'time') {
-            const finalMs = dragTimeMs(ds.ms, g.dx, { pxPerHour: 96, snapMin: 1 });
+            const finalMs = ds.lastMs;
             setScrubMs(null);
             st.onTimeChange(finalMs);
             st.onTimeCommit?.(finalMs);
@@ -510,7 +653,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           }
         },
       }),
-    [],
+    [measureTrack, stopAutoScroll, stepAutoScroll],
   );
 
   // ── 7개 항목 현재 표시 텍스트 ──
@@ -758,7 +901,12 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     <View
       testID="sandbox-master-dial"
       style={styles.wrap}
-      onLayout={(e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width) || RULER_WIDTH)}
+      onLayout={(e: LayoutChangeEvent) => {
+        const w = Math.round(e.nativeEvent.layout.width) || RULER_WIDTH;
+        setWidth(w);
+        trackRectRef.current.width = w;
+        measureTrack();
+      }}
     >
       {/* 1. 슬라이더 위 7개 항목(날짜 · 시간 · 노출 · 줌 · 높이 · ISO · 셔터) 선택 바 */}
       <View style={styles.paramStrip}>
@@ -873,7 +1021,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
       {/* 3. 위에서 본 원통형 다이얼 트랙 (촘촘한 눈금 + 양끝 코사인 투명도 감쇠) */}
       <View
+        ref={trackRef}
         testID="ruler-track"
+        onLayout={measureTrack}
         {...pan.panHandlers}
         accessible
         accessibilityRole="adjustable"

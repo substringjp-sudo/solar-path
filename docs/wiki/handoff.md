@@ -16,6 +16,7 @@
    - ② GPU 안전장치(`volumetricGovernor.reportRenderMs` + `setGpuGuardLevel`): 250ms/700ms 스톨 시 즉시 해상도·걸음 하강(재컴파일 0회), `governor-check` 15/15.
    - ③ 시간 변경 CPU·텍스처 최적화: `buildMacroCoverOnly`(V8 **55.97 → 0.68ms, 82.7배**, `maxDiff=0`) + `macroPairTex`·`farSunTexPool` 제자리 재사용(`volTexAlloc:2` 제거) + `setInteracting(false)`/`updateContinuousScene` 비동기 승격.
    - ④ 건물·산 그림자 GPU 최적화: 지형 건물 그림자 512² `bldShadeRT` 사전 베이크(매 픽셀 16걸음×2 → 1회 읽기), `shadeMapRT` 시간 슬라이더 멈춤 수정(`0.035 rad` 양자화), 낮 달그림자 차단, `BuildingField` 이웃 그림자 8걸음·`atan` 제거·750m 컷. 상세는 [성능](performance.md) · [기기 디버깅](device-debugging.md).
+   - ⑤ 하이브리드 야간 공간 간접광 + 달빛·장노출 보정: `nDim` 72% 감쇠 제거, `MOON_DIM` 0.13(+1 EV), 흐린 도시 `adaptCd` 과적응 수정, `nightAmbientIrr`(별빛/대기광 SQM ~21.7) 분리, `TerrainFieldShaders`(`uCityPatchTex`·`paveLamp`)·`BuildingField`(`uBldHeightTex` 협곡 밀도)의 공간 간접광을 `lit2.b`로 결합(새 RT/샘플러 0). APK 빌드 후 실기기 밤/장노출 확인 대기.
 
 ## 3. 이번 세션에서 확정한 사실(다시 조사하지 말 것)
 - **같은 입력을 맥북 하네스 · 앱 경로(웹)에서 돌리면 음영 정상.** 폰만 음영이 약하고 하얗게 번짐. 노출(배율 1 · `table`), 옵션, 광학두께(cu τ22~23 · ac τ6~7)는 폰과 같음.

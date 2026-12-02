@@ -534,8 +534,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     [terminator.sunset, projection, rotate, morph, RADIUS, CX, CY],
   );
 
-  const spaceOn = morph >= 0.9;   // (아래 isSpaceMode 와 같은 값 — 훅 순서 때문에 먼저 계산)
-  const showSubTerminators = settled && !isInteracting && visible && (!spaceOn || layers.subLines);
+  const showSubTerminators = settled && !isInteracting && visible && layers.subLines;
   const subTerminatorPaths = useMemo(
     () => buildSubTerminatorPaths({
       allTerminators,
@@ -658,14 +657,16 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   }, [pickPin, rotate, projection]);
 
   const strokeColor = theme.dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)';
-  const isSpaceMode = morph >= 0.9;
+  const isOrbitSphere = morph >= 0.9;
+  const isSpaceMode = visible;
   const orbitalStrength = orbitalSunrise ? Math.max(orbitalSunrise.arcStrength, orbitalSunrise.flareStrength) : 0;
   // 우주모드에서 대기에 태양이 걸릴 때는 선을 더 옅게 눌러 대기 광채가 그대로 살아나게 합니다.
   // 일출 · 일몰선이 지구 가장자리에 붙으면(해가 거의 정면 · 정반대) 원반을 가르는 구분선 구실을 못 하고 림의 노을빛에 묻히므로 서서히 지움.
   //   낮밤 경계(큰 원)의 정사영 타원 짧은 반지름 = R·|cosφ|(φ = 해와 카메라 축의 각). 0 이면 원반 한가운데를 가로지르는 직선, 1 이면 가장자리 원.
   const terminatorEdge = Math.abs(Math.cos(d3.geoDistance([subsolar.longitude, subsolar.latitude], [-rotate[0], -rotate[1]])));
   const terminatorEdgeFade = (() => { const t = Math.max(0, Math.min(1, (terminatorEdge - 0.78) / (0.96 - 0.78))); return 1 - t * t * (3 - 2 * t); })();
-  const spaceMainLineOp = Math.max(0.34, 0.90 * (1 - 0.55 * orbitalStrength)) * terminatorEdgeFade;
+  const edgeFade = isOrbitSphere ? terminatorEdgeFade : 1;
+  const spaceMainLineOp = Math.max(0.34, 0.90 * (1 - 0.55 * orbitalStrength)) * edgeFade;
   const spaceSubLineOp = Math.max(0.16, 0.50 * (1 - 0.60 * orbitalStrength));
 
   const renderMainTerminatorBadge = (
@@ -677,7 +678,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   ) => {
     if (!pt || !selectedDate) return null;
     const hhmm = formatTime(selectedDate);
-    if (isSpaceMode && terminatorEdgeFade < 0.02) return null;
+    if (isOrbitSphere && edgeFade < 0.02) return null;
     if (!isSpaceMode) {
       return (
         <G>
@@ -691,7 +692,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     const W_PILL = 46;
     const H_PILL = 14;
     return (
-      <G opacity={0.92 * terminatorEdgeFade}>
+      <G opacity={0.92 * edgeFade}>
         <Rect
           x={pt.x - W_PILL / 2}
           y={pt.y - H_PILL / 2}
@@ -726,11 +727,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             selectedDate={selectedDate}
             opacity={1}
             auroraKp={auroraKp}
-            showAurora={!isSpaceMode || layers.aurora}
+            showAurora={layers.aurora}
             sublunar={sublunar}
             moonFraction={moonFraction}
-            showClouds={!isSpaceMode || layers.globalCloud}
-            showCloudShadow={!isSpaceMode || layers.cloudShadow}
+            showClouds={layers.globalCloud}
+            showCloudShadow={layers.cloudShadow}
             onReadyChange={setGlGlobeReady}
           />
         )}
@@ -876,7 +877,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             />
           )}
 
-          {windPath && (!isSpaceMode || layers.localCloud) && (
+          {windPath && layers.localCloud && (
             <Path d={windPath} fill="none" stroke="rgba(125, 211, 252, 0.9)" strokeWidth={2} />
           )}
           {/* 시간별 서브 등시선 (allTerminators) - 조작 중(isInteracting)일 때는 성능 극대화를 위해 렌더 생략 */}
@@ -958,7 +959,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             </React.Fragment>
           ))}
 
-          {sunrisePath && (!isSpaceMode || layers.mainLines) && (
+          {sunrisePath && layers.mainLines && (
             <Path
               d={sunrisePath}
               fill="none"
@@ -968,7 +969,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
               strokeDasharray={isSpaceMode ? '7 4' : undefined}
             />
           )}
-          {sunsetPath && (!isSpaceMode || layers.mainLines) && (
+          {sunsetPath && layers.mainLines && (
             <Path
               d={sunsetPath}
               fill="none"
@@ -980,14 +981,14 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
           )}
 
           {/* 메인 일출/일몰선 시간 라벨 */}
-          {(!isSpaceMode || layers.mainLines) && renderMainTerminatorBadge(
+          {layers.mainLines && renderMainTerminatorBadge(
             mainSunriseLabelPt,
             L3(language, '일출', 'Rise', '出'),
             '#EA580C',
             '#FDBA74',
             'rgba(253, 186, 116, 0.55)',
           )}
-          {(!isSpaceMode || layers.mainLines) && renderMainTerminatorBadge(
+          {layers.mainLines && renderMainTerminatorBadge(
             mainSunsetLabelPt,
             L3(language, '일몰', 'Set', '入'),
             '#A21CAF',
@@ -1036,7 +1037,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             )
           )}
 
-          {myLocationMarker.visible && (!isSpaceMode || layers.myLocation) && (
+          {myLocationMarker.visible && layers.myLocation && (
             <G>
               <Circle cx={myLocationMarker.x} cy={myLocationMarker.y} r={9} fill="rgba(56, 189, 248, 0.25)" />
               <Circle cx={myLocationMarker.x} cy={myLocationMarker.y} r={4.5} fill="#38BDF8" stroke="#FFFFFF" strokeWidth={1} />
