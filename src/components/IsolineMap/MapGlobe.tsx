@@ -5,6 +5,7 @@ import * as d3 from 'd3-geo';
 import { WORLD_LAND } from '../../utils/worldLand';
 import { EarthGlobeGL } from './EarthGlobeGL';
 import { useCelestialStore } from '../../store/useCelestialStore';
+import { kpAt } from '../../utils/auroraModel';
 import { L3 } from '../../utils/i18n';
 import { IsochronePoint, getSubsolarPoint, getTerminatorSegments, getSublunarPoint, getMoonPhase } from '../../utils/celestial';
 import { subscribeScrubTime } from '../../utils/liveClock';
@@ -498,6 +499,19 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
 
   // 시간을 HH:MM 으로 — **관측지 현지 시각**(지도 조작부와 같은 기준, 점검 2026-09-29).
   const layers = useCelestialStore(st => st.spaceLayers);
+  // 오로라 근거 Kp(NOAA 관측 · 예보, 범위 밖이면 계절 평균) — 3 시간 칸이 바뀔 때만 다시 읽음.
+  const [auroraKp, setAuroraKp] = useState(2);
+  const kpBucket = Math.floor((selectedDate ?? new Date()).getTime() / (3 * 3600_000));
+  useEffect(() => {
+    if (!visible) return;
+    let live = true;
+    void kpAt(new Date((kpBucket + 0.5) * 3 * 3600_000)).then((info) => {
+      if (!live) return;
+      setAuroraKp(info.kp);
+      useCelestialStore.getState().setAuroraInfo(info);
+    });
+    return () => { live = false; };
+  }, [kpBucket, visible]);
   const tzHours = useCelestialStore(st => st.timezoneOffsetHours) ?? 0;
   const language = useCelestialStore(st => st.language);
   const formatTime = useCallback((date: Date) => {
@@ -705,6 +719,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             subsolar={subsolar}
             selectedDate={selectedDate}
             opacity={1}
+            auroraKp={auroraKp}
+            showAurora={!isSpaceMode || layers.aurora}
             sublunar={sublunar}
             moonFraction={moonFraction}
             showClouds={!isSpaceMode || layers.globalCloud}

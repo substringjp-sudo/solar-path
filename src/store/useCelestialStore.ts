@@ -48,10 +48,12 @@ export interface SpaceLayers {
   localCloud: boolean;
   /** 전 지구 구름 */
   globalCloud: boolean;
+  /** 오로라(Kp 지수에 따라 위치 · 세기 · 색) */
+  aurora: boolean;
   /** 구름 그림자 */
   cloudShadow: boolean;
 }
-export const DEFAULT_SPACE_LAYERS: SpaceLayers = { subLines: true, mainLines: true, myLocation: true, localCloud: true, globalCloud: true, cloudShadow: true };
+export const DEFAULT_SPACE_LAYERS: SpaceLayers = { subLines: true, mainLines: true, myLocation: true, localCloud: true, globalCloud: true, cloudShadow: true, aurora: true };
 
 export interface CameraHandoff {
   mode: 'photo' | 'astro' | 'timelapse';
@@ -211,6 +213,9 @@ interface CelestialState extends ClockState {
   language: 'ko' | 'en' | 'ja';
   /** 우주 모드(지구본)에서 보일 표시 요소 — 하단 시트에서 켜고 끔. */
   spaceLayers: SpaceLayers;
+  /** 지금 보는 시각의 Kp(오로라 근거) — 지구본이 계산해 두고 표시 요소 시트가 보여줌. 저장 안 함. */
+  auroraInfo: { kp: number; source: 'observed' | 'estimated' | 'predicted' | 'climatology' } | null;
+  setAuroraInfo: (v: { kp: number; source: 'observed' | 'estimated' | 'predicted' | 'climatology' } | null) => void;
   /** 화면 모드 — 밝은 모드는 패널·창·기록 탭·헤더만 밝힙니다(docs/DESIGN_SYSTEM.md §4.1). 기본은 어둡게. */
   themeMode: 'system' | 'light' | 'dark';
   /** 상단 알림바(StatusBar) 아이콘 색 — 배경은 검은색으로 고정하고 아이콘만 밝게(흰색)/어둡게(검은색) 전환합니다. */
@@ -440,6 +445,8 @@ export const useCelestialStore = create<CelestialState>()(
       isDebugMode: false,
       language: 'ko',
       spaceLayers: DEFAULT_SPACE_LAYERS,
+      auroraInfo: null,
+      setAuroraInfo: (v) => set({ auroraInfo: v }),
       themeMode: 'dark',
       statusBarIcon: 'light',
       graphicsQuality: 'high',

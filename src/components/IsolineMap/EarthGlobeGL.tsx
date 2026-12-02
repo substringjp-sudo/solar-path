@@ -537,7 +537,8 @@ uniform vec3 uMoonEarth;   // 달 방향(지구 좌표 단위 벡터)
 uniform vec3 uMoonDir;     // 달 방향(카메라 좌표)
 uniform float uMoonLit;    // 달의 밝은 면 비율 0~1
 uniform float uMoonValid;
-uniform float uAuroraKp;   // 오로라 활동 지수(0~9, 기본 3)
+uniform float uAuroraKp;   // Kp 지수(0~9) — NOAA 관측 · 예보, 없으면 계절 평균
+uniform float uAuroraOn;
 
 // 지구 좌표 → 카메라 좌표 회전(메시 회전) — 바람 방향을 화면 쪽으로.
 uniform mat3 uEarthToCam;
@@ -726,22 +727,46 @@ float eclipseObsc(vec3 P) {
   float pen = pow(1.0 - smoothstep(0.0, 1.0, dist / rP), 1.4) * 0.65;
   return max(core * (1.0 - clamp(-rU / rP * 2.0, 0.0, 0.3)), pen);
 }
-// 오로라 타원(지자기 위도 ~65° 둘레, 활동이 커질수록 적도 쪽으로) — 밤 쪽에서만, 커튼 · 줄무늬는 잡음.
+// 오로라(2026-12-02) — Kp 지수와 물리로(src/utils/auroraModel.ts 에 근거 정리).
+//  위치: 지자기 위도 타원, 중심 = 69° − 1.6·Kp(한밤) + 8°(한낮 쪽일수록 높은 위도). 폭 2 + 0.35·Kp(한밤 ×1.25).
+//  밝기: Kp 가 클수록 + 자기 지방시(MLT) 한밤 쪽이 가장 밝음. 해가 −5° 위인 곳은 안 보임(−13° 이하에서 완전).
+//  색(고도 · 입자 에너지 · 햇빛): 초록 557.7 nm(산소 100–150 km, 기본) · 빨강 630 nm(산소 200 km 위, 낮은 에너지 — 타원 극 쪽 가장자리, 강한 폭풍엔 넓게 번짐) ·
+//   분홍 아랫단(질소 100 km 아래, 높은 에너지 — Kp ≥ 5 에서 적도 쪽 가장자리) · 청보라(질소 이온, 햇빛 받는 높은 대기 — 박명 −16° ~ −2° 사이).
 vec3 auroraEmission(vec3 nE, float sunAltDeg, float nzv, float tHours) {
   const vec3 MAGP = vec3(-0.15796, 0.98723, 0.04942);   // 지자기 북극(80.7°N, 72.7°W)의 지구 좌표
+  if (uAuroraOn < 0.5) return vec3(0.0);
+  float kp = clamp(uAuroraKp, 0.0, 9.0);
   float gm = degrees(asin(clamp(abs(dot(nE, MAGP)), 0.0, 1.0)));
-  float center = 71.0 - 2.0 * uAuroraKp;
-  float width = 2.2 + 0.5 * uAuroraKp;
-  float band = exp(-pow((gm - center) / width, 2.0));
+  // 자기 지방시: 지자기 극 둘레의 해 방향과의 각 — n01 = 1 한밤, 0 한낮.
+  vec3 pn = nE - MAGP * dot(nE, MAGP);
+  vec3 sN = normalize(uSunEarth);
+  vec3 ps = sN - MAGP * dot(sN, MAGP);
+  float cosPhi = dot(pn, ps) / max(length(pn) * length(ps), 1e-4);
+  float n01 = 0.5 * (1.0 - cosPhi);
+  float center = 69.0 - 1.6 * kp + 8.0 * (1.0 - n01);
+  float width = (2.0 + 0.35 * kp) * (0.8 + 0.45 * n01);
+  float x = (gm - center) / width;               // −: 적도 쪽, +: 극 쪽
+  float band = exp(-x * x);
   float dark = 1.0 - smoothstep(-13.0, -5.0, sunAltDeg);
-  if (band < 0.01 || dark < 0.01) return vec3(0.0);
+  float redDiff = smoothstep(6.0, 9.0, kp) * exp(-pow((gm - (center - 9.0)) / 7.0, 2.0)) * n01;   // 강한 폭풍의 넓은 붉은 번짐
+  if ((band + redDiff) < 0.01 || dark < 0.01) return vec3(0.0);
   float lonA = atan(nE.x, nE.z);
-  float cur = noise3(vec3(nE.x * 22.0, nE.y * 22.0, nE.z * 22.0) + vec3(tHours * 3.0, 0.0, tHours * 1.7));
+  float cur = noise3(nE * 22.0 + vec3(tHours * 3.0, 0.0, tHours * 1.7));
   float rays = noise3(vec3(lonA * 38.0, gm * 3.0, tHours * 5.0));
-  float amp = band * dark * (0.30 + 0.70 * smoothstep(0.2, 0.7, cur)) * (0.45 + 0.9 * rays) * smoothstep(0.04, 0.3, nzv);
-  float up = smoothstep(-0.8, 0.9, (gm - center) / width);       // 극 쪽 가장자리일수록 붉은 보라
-  vec3 colA = mix(vec3(0.12, 1.0, 0.42), vec3(0.75, 0.18, 0.55), up * 0.7);
-  return colA * amp * 0.55;
+  float level = 0.20 + 0.80 * smoothstep(0.5, 6.0, kp);                       // 조용한 날도 옅은 타원은 있음
+  float mlt = 0.30 + 0.70 * smoothstep(0.30, 1.0, n01);                       // 한밤 쪽이 밝음
+  float strc = (0.30 + 0.70 * smoothstep(0.2, 0.7, cur)) * (0.45 + 0.9 * rays);
+  float vis = dark * smoothstep(0.04, 0.3, nzv);
+  float amp = band * level * mlt * strc * vis;
+  float red = smoothstep(0.1, 1.6, x) * (0.18 + 0.62 * smoothstep(3.0, 8.0, kp));
+  float pink = smoothstep(-0.1, -1.5, x) * smoothstep(4.5, 8.0, kp) * 0.85;
+  float twBlue = smoothstep(-16.0, -9.0, sunAltDeg) * (1.0 - smoothstep(-9.0, -2.0, sunAltDeg));
+  vec3 g = vec3(0.10, 1.0, 0.40);
+  vec3 colA = g * (1.0 - 0.65 * clamp(red + pink, 0.0, 1.0)) + vec3(0.95, 0.10, 0.16) * red + vec3(1.0, 0.28, 0.62) * pink;
+  colA = mix(colA, vec3(0.38, 0.40, 1.0), twBlue * 0.55);
+  vec3 outA = colA * amp * 0.55;
+  outA += vec3(0.85, 0.10, 0.14) * redDiff * level * mix(1.0, strc, 0.4) * vis * 0.30;
+  return outA;
 }
 
 void main() {
@@ -1316,6 +1341,9 @@ interface Props {
   /** 달 위치(달 바로 아래 지점)와 밝은 면 비율 — 일식 그림자 · 달빛. 없으면 끔. */
   sublunar?: { latitude: number; longitude: number } | null;
   moonFraction?: number;
+  /** 오로라: Kp 지수와 켬/끔(우주 모드 표시 요소). */
+  auroraKp?: number;
+  showAurora?: boolean;
   onReadyChange?: (ready: boolean) => void;
 }
 
@@ -1339,6 +1367,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   showCloudShadow = true,
   sublunar = null,
   moonFraction = 0.5,
+  auroraKp = 2,
+  showAurora = true,
   onReadyChange,
 }) => {
   const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
@@ -1362,8 +1392,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const onReadyCbRef = useRef(onReadyChange);
   onReadyCbRef.current = onReadyChange;
 
-  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction });
-  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction };
+  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora });
+  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora };
 
   const renderNow = () => {
     const gl = glRef.current;
@@ -1392,6 +1422,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
     }
     m.uniforms.uLod.value = lodRef.current;
     m.uniforms.uCloudsOn.value = p.showClouds ? 1 : 0;
+    m.uniforms.uAuroraKp.value = p.auroraKp;
+    m.uniforms.uAuroraOn.value = p.showAurora ? 1 : 0;
     m.uniforms.uShadowOn.value = p.showCloudShadow && p.showClouds ? 1 : 0;
 
     r.setPixelRatio(1);
@@ -1637,7 +1669,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uMoonDir: { value: new THREE.Vector3(0, 0, 1) },
         uMoonLit: { value: 0.5 },
         uMoonValid: { value: 0 },
-        uAuroraKp: { value: 3 },
+        uAuroraKp: { value: 2 },
+        uAuroraOn: { value: 1 },
         uShadowOn: { value: 1 },
         uCloudLess: { value: 0.6 },
         uLod: { value: 0 },
