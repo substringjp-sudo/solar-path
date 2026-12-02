@@ -351,6 +351,9 @@ interface CelestialState extends ClockState {
   setSimulationLoading: (loading: boolean) => void;
   setDebugMode: (enabled: boolean) => void;
   setLanguage: (lang: 'ko' | 'en' | 'ja') => void;
+  /** 해 쪽 두께 굽기 개발 설정(저장됨 · 앱 재시작 후 적용): undefined 자동(Adreno 면 끔), true 켬, false 끔. */
+  sunBakePref?: boolean;
+  setSunBakePref: (v: boolean | undefined) => void;
   setSpaceLayer: (key: keyof SpaceLayers, on: boolean) => void;
   setThemeMode: (mode: 'system' | 'light' | 'dark') => void;
   setStatusBarIcon: (icon: 'light' | 'dark') => void;
@@ -917,6 +920,7 @@ export const useCelestialStore = create<CelestialState>()(
       setSimulationLoading: (loading) => set({ isSimulationLoading: loading }),
       setDebugMode: (enabled) => set({ isDebugMode: enabled }),
       setLanguage: (lang) => set({ language: lang }),
+      setSunBakePref: (v) => set({ sunBakePref: v }),
       setSpaceLayer: (key, on) => set(st => ({ spaceLayers: { ...st.spaceLayers, [key]: on } })),
       setThemeMode: (mode) => set({ themeMode: mode }),
       setStatusBarIcon: (icon) => set({ statusBarIcon: icon }),
@@ -1265,6 +1269,7 @@ export const useCelestialStore = create<CelestialState>()(
         myPhotos: state.myPhotos,
         language: state.language,
         spaceLayers: state.spaceLayers,
+        sunBakePref: state.sunBakePref,
         themeMode: state.themeMode,
         statusBarIcon: state.statusBarIcon,
         graphicsQuality: state.graphicsQuality,

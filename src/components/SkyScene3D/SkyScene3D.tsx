@@ -3018,7 +3018,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const tAtmos = Date.now();
       const harnessVolOpts = (globalThis as unknown as { __volCreateOpts?: (r: THREE.WebGLRenderer) => Promise<Record<string, unknown>> }).__volCreateOpts;
       (harnessVolOpts ? harnessVolOpts(renderer as unknown as THREE.WebGLRenderer) : Promise.resolve({}))
-        .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, { genus: true, celestial: false, flow: skySettingsRef.current.volumetricFlow ?? true, flowUv: skySettingsRef.current.volumetricFlowUv ?? true, keepIceShaderLoaded: Boolean(skySettingsRef.current.volumetricPhysics && skySettingsRef.current.volumetricPhysicsIce), ...extra }))
+        .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, { genus: true, celestial: false, sunBake: useCelestialStore.getState().sunBakePref ?? 'auto', flow: skySettingsRef.current.volumetricFlow ?? true, flowUv: skySettingsRef.current.volumetricFlowUv ?? true, keepIceShaderLoaded: Boolean(skySettingsRef.current.volumetricPhysics && skySettingsRef.current.volumetricPhysicsIce), ...extra }))
         .then(v => {
           volumetricStats.atmosMs = Date.now() - tAtmos;
           perfLog('Volumetric', 'createScene', volumetricStats.atmosMs);

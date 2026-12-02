@@ -652,7 +652,7 @@ export interface VolumetricOptions extends TsunOptions {
    * 해 쪽 광학두께 미리 굽기(2026-12-02): 물리 빛의 해 쪽 걸음 중 가까운 2 걸음만 표본마다 걷고 나머지는 해 · 시간이 바뀔 때만 굽는 텍스처에서 읽음
    * (카메라가 돌아도 다시 계산하지 않음). 구름 패스 셰이더를 만들 때 정해짐(나중에 못 바꿈). 기본 끔.
    */
-  sunBake: boolean;
+  sunBake: boolean | 'auto';
   /**
    * §178 (e) 대기 원근 산란(GetSkyRadianceToPoint)을 0 에서 자름 — 구름 패스와 대기 효과(지형 빛 판) 둘 다. 깊은 박명(해 ≲ −9°)에 낮은 고도의
    * 높은 덮개가 음수 산란으로 검게 그려지던 결함(§177.6). 끄면 셰이더 글자가 고치기 전과 같음(A/B 용).
@@ -955,7 +955,8 @@ export async function createVolumetricScene(
   const isAdreno = (() => { try { return /adreno/i.test(readCapabilities(renderer.getContext() as WebGL2RenderingContext).renderer); } catch { return false; } })();
   const takramSun = () => opt.takramSun === true || (opt.takramSun === 'auto' && isAdreno);
   // ── 해 쪽 두께 굽기(patchSunBake) 상태 ──
-  const bakeEnabled = !!options.sunBake;
+  // 'auto' = Adreno 이 아니면 켬(폰 Adreno 에서 굽기 셰이더가 맞게 도는지 확인되기 전까지는 끔 — 개발 패널에서 강제로 켜 시험).
+  const bakeEnabled = options.sunBake === 'auto' ? !isAdreno : !!options.sunBake;
   let bakeReady = false;
   const bakeActive = () => bakeEnabled && bakeReady && opt.cloudLight === 'physical' && opt.genus && !clouds.lightShafts;
   const applySunMarch = () => {
@@ -2087,7 +2088,7 @@ export async function createVolumetricScene(
   patchBillowShader(clouds.shadowPass.currentMaterial as never);
   // 해 쪽 추적 전용 가벼운 날씨 읽기(진단) — 모든 패치 뒤.
   patchSunMarchLite(clouds.cloudsPass.currentMaterial as never, options.debugSunMarch ?? 0);
-  if (options.sunBake) patchSunBake(clouds.cloudsPass.currentMaterial as never);
+  if (bakeEnabled) patchSunBake(clouds.cloudsPass.currentMaterial as never);
   {
     const sp = clouds.shadowPass as unknown as { update: (r: unknown, f: number, d: number) => void };
     const orig = sp.update.bind(sp);

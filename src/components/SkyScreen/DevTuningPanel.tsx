@@ -150,6 +150,7 @@ const VolumetricPerfRow: React.FC = () => {
   const accSun = useCelestialStore(s => s.skySettings.volumetricAccurateSun ?? true);
   const lowShadow = useCelestialStore(s => s.skySettings.volumetricLowSunShadow ?? true);
   const farSun = useCelestialStore(s => s.skySettings.volumetricFarSun ?? true);
+  const sunBake = useCelestialStore(s => s.sunBakePref);
   const refine = useCelestialStore(s => s.skySettings.volumetricRefine ?? true);
   const cloudDebug = useCelestialStore(s => s.skySettings.volumetricCloudDebug ?? 0);
   const groundGrain = useCelestialStore(s => s.skySettings.volumetricGroundGrain ?? 1);
@@ -211,6 +212,10 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 먼 구름 햇빛 가림(시험, 기본 끔) — 해 10° 아래에서 지평선 너머 구름이 해를 가림 */}
         <TouchableOpacity onPress={() => set({ volumetricFarSun: !farSun })} style={chip(farSun)}>
           <Text style={styles.volChipText}>먼 구름 가림</Text>
+        </TouchableOpacity>
+        {/* 해 쪽 두께 미리 굽기(2026-12-02) — 켜짐/꺼짐/자동(Adreno 면 끔). 구름 셰이더를 다시 만들어야 해서 바꾼 뒤 앱 재시작. 폰에서 구름이 하얗게 나오면 끄세요. */}
+        <TouchableOpacity onPress={() => useCelestialStore.getState().setSunBakePref(sunBake === undefined ? true : sunBake === true ? false : undefined)} style={chip(sunBake === true)}>
+          <Text style={styles.volChipText}>{sunBake === undefined ? '굽기 자동' : sunBake ? '굽기 켬(재시작)' : '굽기 끔(재시작)'}</Text>
         </TouchableOpacity>
         {/* 장면 내보내기 — 지금 장면(입력 · 옵션 · 시선)을 볼륨 하네스 작업 JSON 으로 공유 시트에 냄. 맥북 run-desktop.js 로 폰 화면 재현(2026-11-29). */}
         <TouchableOpacity onPress={() => { const j = exportSceneJob(); Share.share({ message: j ?? '장면 없음(볼륨 하늘이 아직 안 만들어짐)' }).catch(() => {}); }} style={styles.volChip}>
