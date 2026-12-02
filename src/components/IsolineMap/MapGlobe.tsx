@@ -1009,31 +1009,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
               strokeWidth={useGlGlobe ? 0.45 : 0.65}
             />
           )}
-          {useGlGlobe && landPath && nightCirclePath && (
-            <>
-              <Defs>
-                <ClipPath id="nightCoastClip">
-                  <Path d={nightCirclePath} />
-                </ClipPath>
-              </Defs>
-              <G clipPath="url(#nightCoastClip)" pointerEvents="none">
-                <Path
-                  d={landPath}
-                  fill="none"
-                  stroke="rgba(245, 158, 11, 0.14)"
-                  strokeWidth={1.6}
-                  strokeLinejoin="round"
-                />
-                <Path
-                  d={landPath}
-                  fill="none"
-                  stroke="rgba(253, 224, 172, 0.36)"
-                  strokeWidth={0.75}
-                  strokeLinejoin="round"
-                />
-              </G>
-            </>
-          )}
+          {/* 밤쪽 해안선: GL 셰이더가 해안선 거리장으로 직접 그림(2026-12-02). 예전에는 SVG 해안선을 '밤 반구 원'으로 잘라 덧그려, GL 이 그리는 낮밤 경계와 어긋나는 영역에서 선이 끊겨 보였음. */}
 
           {graticulePath && (
             <Path
@@ -1046,7 +1022,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
 
           {/* ── 구름 레이더 — 평면 지도와 같은 칸, 같은 색(§120) ──────────
                  자료가 가진 고리·방위 칸 그대로입니다. 매끈하게 칠하지 않습니다. */}
-          {topView && topViewXform && (
+          {/* GL 지구본은 전 지구 구름을 직접 그림 — 예전 '내 주변 예보 구름' 직사각 이미지는 그 영역만 다른 구름으로 덮여 경계가 잘려 보여 GL 에선 숨김(평면 지도 · SVG 지구는 그대로). */}
+          {!useGlGlobe && topView && topViewXform && (
             <>
               <Defs>
                 <ClipPath id="globeClip">
@@ -1059,13 +1036,13 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
               </G>
             </>
           )}
-          {!topView && radarPaths && radarPaths.cells.map((c, i) => c.d && (
+          {!useGlGlobe && !topView && radarPaths && radarPaths.cells.map((c, i) => c.d && (
             <Path key={`radar-${i}`} d={c.d} fill={c.fill} stroke="rgba(148, 163, 184, 0.10)" strokeWidth={0.5} />
           ))}
           {radarPaths?.wind && (
             <Path d={radarPaths.wind} fill="none" stroke="rgba(125, 211, 252, 0.9)" strokeWidth={2} />
           )}
-          {radarPaths?.edge && (
+          {!useGlGlobe && radarPaths?.edge && (
             <Path d={radarPaths.edge} fill="none" stroke="rgba(148, 163, 184, 0.45)" strokeWidth={1.2} strokeDasharray="5 6" />
           )}
 

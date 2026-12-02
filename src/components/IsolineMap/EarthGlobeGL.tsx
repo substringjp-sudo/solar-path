@@ -902,6 +902,19 @@ void main() {
 
   vec3 col = mix(oceanCol, landCol, landMask);
 
+  // ── 밤쪽 해안선(2026-12-02): 해안선 거리장(landSdf, 128 = 해안)으로 직접 — 예전에는 SVG 해안선을 '밤 반구 원'으로 잘라 덧그려 GL 낮밤 경계와 어긋나는
+  //   영역에서 끊겼음. 호박색 넓은 번짐 + 크림색 가는 선, 해가 지평선 아래로 내려갈수록 · 가장자리(림)로 갈수록 옅게.
+  if (uLandValid > 0.5) {
+    float pxKmC = 6371.0 / max(uRadiusPx, 1.0);
+    // SDF 한 화소(4096 지도 ≈ 9.8 km) = 4/255. 선 폭 ≈ 화면 1 화소(최소 3 km — 확대해도 얇은 선).
+    float wS = max(pxKmC, 3.0) / 9.8 * 0.0157;
+    float dC = abs(landSdf - 0.5);
+    float coreC = 1.0 - smoothstep(0.0, wS * 0.8, dC);
+    float haloC = 1.0 - smoothstep(0.0, wS * 2.6, dC);
+    float nightC = (1.0 - smoothstep(-3.0, 5.0, sunAltDeg)) * smoothstep(0.05, 0.32, nz);
+    col += (haloC * vec3(0.96, 0.62, 0.04) * 0.10 + coreC * vec3(0.99, 0.88, 0.67) * 0.30) * nightC;
+  }
+
   // ── 절차적 전지구 구름층 (기후대 순환: ITCZ · 아열대 건조대 · 중위도 편서풍 소용돌이) ──
   if (uMorph >= 0.5 && uCloudsOn > 0.5) {
     // 구름 층 고도(2026-12-02): 시선이 구름 구면(지표 위 CLOUD_H × 높이 과장)과 만나는 점에서 구름을 읽음 → 지표보다 떠 있는 시차
