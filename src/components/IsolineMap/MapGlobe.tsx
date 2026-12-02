@@ -458,18 +458,21 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
 
   const geoPath = useMemo(() => geoPathFor(projection), [projection]);
 
-  const graticulePath = useMemo(() => {
-    return geoPath(d3.geoGraticule()());
-  }, [geoPath]);
-
-  const landPath = useMemo(() => {
-    if (!mapData) return null;
-    return geoPath(mapData as any);
-  }, [mapData, geoPath]);
-
   const [glGlobeReady, setGlGlobeReady] = useState(false);
   const showGlGlobe = isActive;
   const useGlGlobe = showGlGlobe && glGlobeReady;
+  /** GL 지구본이 움직이는 동안(끌기 · 줌 · 시간 바꾸기)은 해안선 · 격자 SVG 경로를 프레임마다 다시 풀지 않음 — 멈추면 한 번 그림. */
+  const hideStaticPaths = useGlGlobe && (!settled || isInteracting);
+  const graticulePath = useMemo(() => {
+    if (hideStaticPaths) return null;
+    return geoPath(d3.geoGraticule()());
+  }, [geoPath, hideStaticPaths]);
+
+  const landPath = useMemo(() => {
+    if (!mapData || hideStaticPaths) return null;
+    return geoPath(mapData as any);
+  }, [mapData, geoPath, hideStaticPaths]);
+
 
 
   /**

@@ -526,6 +526,7 @@ uniform float uWindValid;
 uniform float uCloudsOn;
 // 구름 줄이기 세기(0 = 위성 관측 그대로 ~ 1). 기본 0.6.
 uniform float uCloudLess;
+uniform float uLod;   // 1 = 움직이는 중(구름 단계 수 · 그림자 점 수를 줄임), 0 = 멈춤(전체 품질)
 float cloudClimAt(float m, vec2 uv) {
   float mi = mod(floor(m), 12.0);
   vec2 cell = vec2(mod(mi, 4.0), floor(mi / 4.0));
@@ -972,6 +973,7 @@ void main() {
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
       float nOct = clamp(log2(40030.0 / 24.0 / (3.0 * pxKm)) / log2(2.03) + 1.0, 2.0, 11.0);
       // 큰 소용돌이 휘기(약하게 — 세게 하면 작은 축척이 한쪽으로 늘어 줄무늬).
+      if (uLod > 0.5) nOct = min(nOct, 4.0);   // 움직이는 동안은 가는 단계를 건너뜀(멈추면 0.18 초 뒤 전체 품질로)
       vec3 pW = normalize(cEarth + swirl * 0.12);
       float wC = 0.85 * clamp((11.0 - nOct) / 7.0, 0.0, 1.0);
       vec3 at = cloudAT(pW, windV, nOct, f, wC);
@@ -987,10 +989,10 @@ void main() {
       if (sinA > -0.05 && sTl > 1e-4 && day > 0.01) {
         sT /= sTl;
         float cosA = sqrt(max(0.0, 1.0 - sinA * sinA));
-        float nOctS = min(nOct, 7.0);   // 음영 · 그림자는 7 단계까지(비용)
+        float nOctS = min(nOct, uLod > 0.5 ? 3.0 : 7.0);   // 음영 · 그림자는 7 단계까지(비용)
         // (1) 구름 자체 음영: 꼭대기 높이 h = 5 km · hTop, 해 쪽으로 화소 2 개(최소 3 km) 앞의 높이와 기울기 s.
         //     비탈 법선 n = (위 − s·sT)/√(1+s²) → 받는 빛 / 평평할 때 = (sinA − s·cosA) / (√(1+s²) · sinA). 해가 낮을수록 대비 큼.
-        if (cloudAlpha > 0.02) {
+        if (cloudAlpha > 0.02 && uLod < 0.5) {   // 움직이는 동안은 구름 음영 생략
           float dKm = max(2.0 * pxKm, 3.0);
           // 같은 단계 수로 두 점을 견줌(본 점을 nOct 로, 옆 점을 7 단계로 읽으면 단계 차이가 가짜 기울기가 됨).
           float hHere = nOctS < nOct ? cloudAT(pW, windV, nOctS, f, wC).z : at.z;
@@ -1004,9 +1006,13 @@ void main() {
         float offKm = min(uVertExag * CLOUD_H_KM * cosA / max(sinA, 0.02), 600.0);
         vec3 pG = normalize(cGround + swirl * 0.12);
         // 반그림자: 해 쪽 세 점(0.75 · 1.0 · 1.3 배)의 평균 — 구름 가장자리 그림자가 번지고, 두꺼운(높이 큰) 구름일수록 짙음.
-        vec3 atS1 = cloudAT(normalize(pG + sT * (0.75 * offKm / 6371.0)), windV, nOctS, f, wC);
         vec3 atS2 = cloudAT(normalize(pG + sT * (offKm / 6371.0)), windV, nOctS, f, wC);
-        vec3 atS3 = cloudAT(normalize(pG + sT * (1.3 * offKm / 6371.0)), windV, nOctS, f, wC);
+        vec3 atS1 = atS2;
+        vec3 atS3 = atS2;
+        if (uLod < 0.5) {   // 움직이는 동안은 한 점만(반그림자 생략)
+          atS1 = cloudAT(normalize(pG + sT * (0.75 * offKm / 6371.0)), windV, nOctS, f, wC);
+          atS3 = cloudAT(normalize(pG + sT * (1.3 * offKm / 6371.0)), windV, nOctS, f, wC);
+        }
         float shDen = (atS1.x * (0.6 + 0.4 * atS1.y) + atS2.x * (0.6 + 0.4 * atS2.y) + atS3.x * (0.6 + 0.4 * atS3.y)) / 3.0;
         // 얇은 구름(불투명도 ~0.3)도 직사광은 상당히 가림 + 세 점 평균이 약하게 만든 것을 되살림(첫 판은 화면 감소 평균 7/255 로 안 보였음).
         cloudShadow = clamp(shDen * 2.2, 0.0, 1.0) * smoothstep(0.5, 0.95, uMorph);
@@ -1220,6 +1226,9 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const meshRef = useRef<THREE.Mesh | null>(null);
   const shellRef = useRef<AtmosphereShell | null>(null);
   const matRef = useRef<THREE.ShaderMaterial | null>(null);
+  const lastMotionKeyRef = useRef('');
+  const lodRef = useRef(0);
+  const lodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const readyRef = useRef(false);
   const onReadyCbRef = useRef(onReadyChange);
   onReadyCbRef.current = onReadyChange;
@@ -1236,6 +1245,23 @@ export const EarthGlobeGL: React.FC<Props> = ({
     const m = matRef.current;
     if (!gl || !r || !s || !c || !mesh || !m) return;
     const p = propsRef.current;
+
+    // 움직임 감지: 돌리기 · 확대 · 시간 바꾸기로 값이 달라진 프레임은 가벼운 셰이더(uLod 1), 0.18 초 멈추면 전체 품질로 한 번 더 그림.
+    const motionKey = `${p.rotate[0].toFixed(3)}|${p.rotate[1].toFixed(3)}|${(p.rotate[2] ?? 0).toFixed(3)}|${p.radius.toFixed(2)}|${p.morph.toFixed(4)}|${p.selectedDate?.getTime() ?? 0}`;
+    if (motionKey !== lastMotionKeyRef.current) {
+      const first = lastMotionKeyRef.current === '';
+      lastMotionKeyRef.current = motionKey;
+      if (!first) {
+        lodRef.current = 1;
+        if (lodTimerRef.current) clearTimeout(lodTimerRef.current);
+        lodTimerRef.current = setTimeout(() => {
+          lodTimerRef.current = null;
+          lodRef.current = 0;
+          renderNow();
+        }, 180);
+      }
+    }
+    m.uniforms.uLod.value = lodRef.current;
 
     r.setPixelRatio(1);
     r.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
@@ -1358,6 +1384,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   });
 
   useEffect(() => () => {
+    if (lodTimerRef.current) clearTimeout(lodTimerRef.current);
     readyRef.current = false;
     onReadyCbRef.current?.(false);
     milkyWayRef.current?.dispose();
@@ -1450,6 +1477,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uWindValid: { value: 0 },
         uCloudsOn: { value: 1 },
         uCloudLess: { value: 0.6 },
+        uLod: { value: 0 },
         uElevTex: { value: null },
         uElevValid: { value: 0 },
         uVertExag: { value: GLOBE_VERT_EXAG },

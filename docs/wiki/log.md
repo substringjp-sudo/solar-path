@@ -1,4 +1,5 @@
 # 위키 기록 (위에 새 줄)
+- 2026-12-02 · earth-globe — 우주 모드 끌기 · 줌 · 시간 바꾸기 버벅임 완화(폰 확인 대기): 셰이더가 움직임을 스스로 감지해(`uLod`) 움직이는 동안 구름 단계 ≤ 4 · 음영 생략 · 그림자 1 점, 멈춤 0.18 초 뒤 전체 품질. MapGlobe 는 움직이는 동안 해안선 · 격자 SVG 경로를 다시 풀지 않음. 원인 가설: 구름 픽셀당 cloudAT 최대 6회(노이즈 수십 번)를 프레임마다 전부 다시 계산 — 카메라가 돌아도 구름 장은 지구 고정인데 캐시가 없음. 근본책(지구 고정 구름 텍스처 캐시)은 아직.
 - 2026-12-02 · earth-globe — 평면 지도 시절 남은 코드 정리: MapGlobe 의 SVG 별 · 은하수 · 대기 · 윤슬 · 프레넬 · 레이더 칸 · 위에서 본 그림(`topView` prop) · 밤 반구 원 제거(GL 이 모두 그림; 구 채움 + 땅 채움 + 격자만 GL 준비 전 대체로 남김), 쓰던 곳 없어진 `projectSpaceStars/MilkyWay` · `getSpaceStars/MilkyWayNodes` · `celestialMilkyWayData.ts` 삭제. MapGlobe 1335 → 1116줄, globeGeometry 678 → 478줄. MapCanvas(평면 지도 단계) · `useCloudTopView`(MapCanvas 가 사용)는 아직 쓰여 남김.
 
 - 2026-12-02 · earth-globe — 옛 SVG 오버레이 정리: GL 지구본에서 '내 주변 구름' 직사각 이미지 · 레이더 칸 · 영역 경계선 숨김, 밤쪽 해안선은 셰이더가 해안선 거리장으로 직접(밤 반구 원 클립 제거). 사용자 주변 예보 운량의 GL 반영은 남음.
