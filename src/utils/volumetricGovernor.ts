@@ -10,6 +10,7 @@
  * 순수 논리라 기기 없이 시험합니다(`tools/genus-ruler/volsky/governor-check.js`).
  */
 export const VOLUMETRIC_RES_STEPS = [1, 0.75, 0.5, 0.35, 0.25] as const;
+export type GpuGuardLevel = 0 | 1 | 2;
 
 export interface GovernorConfig {
   /** 최대 배율(설정). 계단 중 이 값 이하에서만 움직입니다. */
@@ -22,14 +23,33 @@ export interface GovernorConfig {
   fastMs: number;
   downAfter: number;
   upAfter: number;
+  /** GPU 안전장치: 단일 볼륨 렌더(컴파일 제외)가 이 값(ms) 이상이면 즉시 1계단 하강 + level 1 */
+  stallWarnMs: number;
+  /** GPU 안전장치: 단일 볼륨 렌더가 이 값(ms) 이상이면 즉시 최소 해상도 + level 2(걸음 수 축소) */
+  stallCriticalMs: number;
+  /** GPU 안전장치 복구 기준(ms 이하) 및 연속 프레임 수 */
+  recoverMs: number;
+  recoverAfter: number;
 }
-export const DEFAULT_GOVERNOR: GovernorConfig = { maxScale: 0.5, minScale: 0.25, slowMs: 50, fastMs: 28, downAfter: 20, upAfter: 150 };
+export const DEFAULT_GOVERNOR: GovernorConfig = {
+  maxScale: 0.5, minScale: 0.25, slowMs: 50, fastMs: 28, downAfter: 20, upAfter: 150,
+  stallWarnMs: 250, stallCriticalMs: 700, recoverMs: 80, recoverAfter: 90,
+};
+
+export interface GpuGuardResult {
+  scale: number | null;
+  guardLevel: GpuGuardLevel;
+  guardChanged: boolean;
+}
 
 export interface ResolutionGovernor {
   readonly scale: number;
   readonly emaMs: number;
+  readonly guardLevel: GpuGuardLevel;
   /** 프레임 간격 한 표본. 배율이 바뀌면 새 배율, 아니면 null. */
   sample(intervalMs: number): number | null;
+  /** 실제 볼륨 렌더 시간(ms, 셰이더 컴파일 프레임 제외)으로 GPU 스톨을 감지해 즉시 해상도·가드 단계를 조절합니다. */
+  reportRenderMs(renderMs: number): GpuGuardResult;
   /** 최대 배율을 바꿉니다(설정). 지금 배율이 넘으면 곧바로 내려 새 배율을 돌려줍니다. */
   setMax(maxScale: number): number | null;
 }
@@ -40,16 +60,58 @@ export function createResolutionGovernor(cfg: Partial<GovernorConfig> = {}): Res
   let steps = allowed();
   let idx = 0;              // steps[0] = 가장 큰 허용 배율
   let ema = 0, slow = 0, fast = 0;
+  let guardLevel: GpuGuardLevel = 0;
+  let healthy = 0;
+  let upHold = 0;
   return {
     get scale() { return steps[idx] ?? c.maxScale; },
     get emaMs() { return ema; },
+    get guardLevel() { return guardLevel; },
     sample(ms: number) {
       if (!(ms > 0) || ms >= 250) return null;   // 쉬었다 다시 그린 프레임은 빼기
       ema = ema === 0 ? ms : ema + (ms - ema) * 0.1;
-      if (ema > c.slowMs) { slow++; fast = 0; } else if (ema < c.fastMs) { fast++; slow = 0; } else { slow = 0; fast = 0; }
+      if (ema > c.slowMs) { slow++; fast = 0; }
+      else if (ema < c.fastMs && upHold === 0) { fast++; slow = 0; }
+      else { slow = 0; fast = 0; }
       if (slow >= c.downAfter && idx < steps.length - 1) { idx++; slow = 0; ema = 0; return steps[idx]; }
       if (fast >= c.upAfter && idx > 0) { idx--; fast = 0; ema = 0; return steps[idx]; }
       return null;
+    },
+    reportRenderMs(renderMs: number): GpuGuardResult {
+      if (!(renderMs > 0) || !Number.isFinite(renderMs)) return { scale: null, guardLevel, guardChanged: false };
+      const prevLevel = guardLevel;
+      if (renderMs >= c.stallCriticalMs) {
+        guardLevel = 2;
+        healthy = 0; slow = 0; fast = 0; ema = 0;
+        upHold = Math.max(upHold, 180);
+        const target = steps.length - 1;
+        const scaleChanged = target !== idx;
+        idx = target;
+        return { scale: scaleChanged ? steps[idx] : null, guardLevel, guardChanged: guardLevel !== prevLevel };
+      }
+      if (renderMs >= c.stallWarnMs) {
+        if (guardLevel < 1) guardLevel = 1;
+        healthy = 0; slow = 0; fast = 0; ema = 0;
+        upHold = Math.max(upHold, 120);
+        const next = Math.min(steps.length - 1, idx + 1);
+        const scaleChanged = next !== idx;
+        idx = next;
+        return { scale: scaleChanged ? steps[idx] : null, guardLevel, guardChanged: guardLevel !== prevLevel };
+      }
+      if (upHold > 0) upHold--;
+      if (guardLevel > 0) {
+        if (renderMs <= c.recoverMs) {
+          healthy++;
+          if (healthy >= c.recoverAfter) {
+            guardLevel = (guardLevel - 1) as GpuGuardLevel;
+            healthy = 0;
+            return { scale: null, guardLevel, guardChanged: true };
+          }
+        } else {
+          healthy = 0;
+        }
+      }
+      return { scale: null, guardLevel, guardChanged: false };
     },
     setMax(maxScale: number) {
       const before = steps[idx];
@@ -85,4 +147,6 @@ export const volumetricStats = {
   meterLum: 0,
   /** 측광 보정 배율(표 노출에 곱함). */
   meterGain: 1,
+  /** GPU 안전장치 단계 (0 정상 · 1 경고 · 2 비상). */
+  gpuGuard: 0 as GpuGuardLevel,
 };

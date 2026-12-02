@@ -85,6 +85,7 @@ export function buildFarSunMap(
   maxKm = 420,
   stepKm = 4,
   prebakedGrids?: FarCoverGrids,
+  reuseTex?: DataTexture | null,
 ): FarSunMap {
   const t0 = Date.now();
   const half = extentKm / 2;
@@ -139,7 +140,8 @@ export function buildFarSunMap(
     return { steps, blocked };
   });
 
-  const data = new Uint16Array(n * n * 4);
+  const canReuse = !!reuseTex && reuseTex.image.width === n && reuseTex.image.height === n && reuseTex.image.data instanceof Uint16Array;
+  const data = canReuse ? (reuseTex!.image.data as Uint16Array) : new Uint16Array(n * n * 4);
   const sum = [0, 0, 0, 0];
   const centerT: [number, number, number, number] = [1, 1, 1, 1];
   const ci = Math.floor(n / 2);
@@ -171,9 +173,15 @@ export function buildFarSunMap(
       }
     }
   }
-  const tex = new DataTexture(data, n, n, RGBAFormat, HalfFloatType);
-  tex.minFilter = LinearFilter; tex.magFilter = LinearFilter; tex.wrapS = ClampToEdgeWrapping; tex.wrapT = ClampToEdgeWrapping;
-  tex.needsUpdate = true;
+  let tex: DataTexture;
+  if (canReuse) {
+    tex = reuseTex!;
+    tex.needsUpdate = true;
+  } else {
+    tex = new DataTexture(data, n, n, RGBAFormat, HalfFloatType);
+    tex.minFilter = LinearFilter; tex.magFilter = LinearFilter; tex.wrapS = ClampToEdgeWrapping; tex.wrapT = ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+  }
   const m = n * n;
   return { tex, extentKm, ms: Date.now() - t0, meanT: [sum[0] / m, sum[1] / m, sum[2] / m, sum[3] / m], centerT };
 }

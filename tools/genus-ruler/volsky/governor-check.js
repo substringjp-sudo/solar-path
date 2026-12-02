@@ -14,5 +14,18 @@ const run = (g, ms, n) => { const ch = []; for (let i = 0; i < n; i++) { const r
 { const g = createResolutionGovernor(); const r = g.setMax(1); ok(r === null && g.scale === 0.5, `최대를 1 로 올려도 지금 0.5 유지 (${g.scale})`);
   run(g, 10, 2000); ok(g.scale === 1, `빠르면 새 최대 1 까지 (${g.scale})`);
   const r2 = g.setMax(0.35); ok(r2 === 0.35 && g.scale === 0.35, `최대를 0.35 로 내리면 곧바로 (${r2})`); }
+// GPU 안전장치(2026-12-02): 단일 프레임 250ms 이상 즉시 1계단 하강, 700ms 이상 즉시 최소 해상도 + level 2, 정상 연속 시 복구.
+{ const g = createResolutionGovernor();
+  const w = g.reportRenderMs(300);
+  ok(w.scale === 0.35 && w.guardLevel === 1 && w.guardChanged && g.scale === 0.35, `300ms 스톨 1회에 즉시 0.5 → 0.35 · level 1 (${w.scale}, L${w.guardLevel})`);
+  const c = g.reportRenderMs(850);
+  ok(c.scale === 0.25 && c.guardLevel === 2 && c.guardChanged && g.scale === 0.25, `850ms 비상 스톨 1회에 즉시 최소 0.25 · level 2 (${c.scale}, L${c.guardLevel})`);
+  // 쿨다운 동안은 빠른 프레임이어도 해상도 업스케일 억제
+  ok(run(g, 16, 150).length === 0 && g.scale === 0.25, '스톨 쿨다운 중 해상도 조기 복귀 억제');
+  // 정상 렌더(20ms) 90프레임 → level 2→1, 다시 90프레임 → level 1→0
+  let r1 = null; for (let i = 0; i < 90; i++) r1 = g.reportRenderMs(20);
+  ok(r1.guardLevel === 1 && r1.guardChanged, `정상 90프레임 후 level 2 → 1 복구 (L${r1.guardLevel})`);
+  let r2 = null; for (let i = 0; i < 90; i++) r2 = g.reportRenderMs(20);
+  ok(r2.guardLevel === 0 && r2.guardChanged, `추가 정상 90프레임 후 level 1 → 0 복구 (L${r2.guardLevel})`); }
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILURES'} — pass ${pass} / fail ${fail}`);
 process.exit(fail ? 1 : 0);

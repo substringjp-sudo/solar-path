@@ -1,9 +1,12 @@
 # 남은 일 — 열린 문제 한곳에
 
-갱신: 2026-11-26. 끝내면 지우고 해당 쪽 · log 에 적을 것.
+갱신: 2026-12-01. 끝내면 지우고 해당 쪽 · log 에 적을 것.
 
 | 문제 | 상태 | 쪽 |
 |---|---|---|
+| Adreno GPU 과부하 크래시(`log_gpu_snapshot` → `signal 9`, 프레임 3.4~6.1초) 및 드래그·핀치 버벅임 | 1단계 `takramSunLite` Adreno 실측 **175.1→16.1ms/f**(10.9배, 4걸음 확정) · 2단계 GPU 안전장치 구현 완료, 앱 실기기 확인 대기 | [성능](performance.md) · [기기 디버깅](device-debugging.md) |
+| 시간 변경 때 CPU 멈춤(`updateContinuousScene` 485~857ms, `volTexAlloc:2`) | 3단계 완료(`buildMacroCoverOnly` 82.7배 향상 + 텍스처 제자리 재사용 + 비동기 승격), 실기기 확인 대기 | [성능](performance.md) |
+| 건물 그림자 GPU 비용(지면·건물 화소마다 14~16걸음 × 해+달) | 4단계 미리 굽기 예정(다른 작업자 코드 확인 후) | [성능](performance.md) |
 | PR #167(가장자리 거칠기 · 해 쪽 면 · 미세물리 렌더 보정 · 상태 줄) 기기 확인 | 병합됨(2026-11-26), 기기 확인 대기 | [빛](cloud-lighting.md) · [모양](cloud-shape.md) · [미세물리](cloud-microphysics.md) |
 | PR #169(끄는 중 미리 굽기) · PR #170(같은 값 최적화) 기기 확인 — 끄는 중 프레임 · 미리 안 구운 칸으로 끌 때 따라오는 속도 | 병합됨(2026-11-26), 기기 확인 대기 | [성능](performance.md) · [최적화 검토](optimization-review.md) |
 | #171 뒤 구름이 계속 일렁임 · 프레임 떨어짐 — 다듬기 칩 켬/끔 fps 비교 | 완화 넣음, 기기 확인 대기 | [성능](performance.md) |

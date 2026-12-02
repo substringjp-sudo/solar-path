@@ -1,6 +1,6 @@
 # 성능 — 시간 스크롤 · 카메라 회전 때 도는 일
 
-한 줄: 매 프레임 비용은 GPU 구름 행진(특히 해 쪽 추적)이 가장 크고, 회전 때는 지형 빛 패스를 원해상도로 다시 그리며, 시간 스크롤 때는 새 시간대마다 날씨 텍스처를 굽는다. 갱신: 2026-11-26
+한 줄: 매 프레임 비용은 GPU 구름 행진(특히 해 쪽 추적)이 가장 크고, 회전 때는 지형 빛 패스를 원해상도로 다시 그리며, 시간 스크롤 때는 새 시간대마다 날씨 텍스처를 굽는다. 갱신: 2026-12-01
 
 ## 프레임 흐름(`SkyScene3D.tsx` 렌더 함수 → `volumetricScene.ts`)
 매 프레임: 장면 키 검사 → (시간대가 바뀌면) 장면 다시 만들기 → `setDate` → 지형 거리 · 빛 패스 → (시선이 바뀌면) `setView` → `renderToTexture`(구름 행진) → 합성.
@@ -43,6 +43,22 @@
 
 ## 측정 한계
 V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측정 안 함 — SwiftShader 시간은 믿을 수 없음. 기기에서 단계별 ms 를 개발 패널에 찍는 계측이 다음 단계.
+
+## 기기 로그 실측(2026-12-01, Adreno 840)
+- **GPU 과부하 크래시(`signal 9 (Killed)`):** 핀치 줌 중 한 프레임 **3.4초**(`Davey! duration=3394ms`, 세션 최대 **6.1초**, GPU `waitForever` 기록) → `Adreno-GSL: log_gpu_snapshot` 3회 · 동기화 객체 생성 실패 직후 앱 강제 종료. 시스템 lmkd는 다른 앱을 종료했고, 우리 앱의 직접 사인은 GPU 감시 장치 타임아웃.
+- **드래그·핀치 버벅임(같은 원인):** `volTex` 1~3초 프레임에 `volCompile`(셰이더 재컴파일) 없음 → 순수 GPU 대기.
+  - 주범 1: `takramSun` 우회(3edb213)가 Adreno에서 `marchOpticalDepth`를 활성화하며 표본마다 무거운 `sampleMedia`(3D 텍스처 7~8회 + `billowField` cos 24회)와 비경량 `sampleWeather`(결 비틀기·세포·가장자리 fBm)를 6걸음 반복(조기 종료 없음).
+  - 주범 2: 건물 그림자(511581b)가 지면·건물 화소마다 14~16걸음 × 해 + 달 추적.
+- **시간 변경 버벅임(CPU, 별개):** 손을 뗄 때 `updateContinuousScene`이 한 프레임에서 **485~857ms** 점유, 시간 변경마다 볼륨 텍스처 2장 재할당(`volTexAlloc:2`). `cldRebuild`는 9~18ms로 원인이 아님.
+- **최적화 진행 현황(2026-12-02 갱신):**
+  1. **완료 — `takramSunLite` + 4걸음 기본값 확정:** 폰 Chrome(Adreno 840, 390×844, res 0.5, 컴파일 제외 순수 GPU steady): 기존 6걸음(`sampleMedia`) **175.1ms/f** → 경량 6걸음 **21.8ms/f**(8.0배) → 경량 4걸음(`[4, 160, 2.0]`, 600m) **16.1ms/f**(10.9배, 62fps) · 경량 3걸음(`[3, 210, 2.3]`, 601m) **15.9ms/f**. 음영 정상 확인 → Adreno 기본값 `[4, 160, 2.0]`(드래그/가드 중 `[3, 210, 2.3]`) 확정.
+  2. **완료 — GPU 안전장치(`volumetricGovernor.ts` · `volumetricScene.ts` · `SkyScene3D.tsx`):** 기존 governor는 `intervalMs >= 250`을 idle로 무시해 GPU 스톨 때 해상도가 안 내려갔음. `reportRenderMs(volRenderMs)` 추가(셰이더 컴파일 프레임 제외): 250ms 이상 1회 즉시 1계단 하강 + level 1(걸음 ×0.72, 해 3걸음), 700ms 이상 1회 즉시 최소 해상도(0.25) + level 2(걸음 ×0.50, 보폭 ×1.5, billow off — 유니폼만 변경해 재컴파일 0회). 정상 80ms 이하 90프레임 연속 시 단계 복구(`governor-check.js` 15/15).
+  3. **완료 — 시간 변경 CPU 분산 + 텍스처 재사용(`macroField.ts` · `macroShader.ts` · `farSun.ts` · `volumetricScene.ts`):**
+     - 주범 확정: `getOrBuildCachedMacroTex`가 `noise: false`로 `buildMacroField`를 부를 때도 128×128 다중 대역 2D FFT(`fitBeta`·`newState`·`synthesizeLatent`)를 매번 돌리고 결과를 버리고 있었음.
+     - 고속 경로 `buildMacroCoverOnly` 추가(V8 128×128 3밴드 **55.97ms → 0.68ms, 82.7배 향상, `maxDiff=0`**; `buildMacroField`는 그대로 두어 `g1-md5` 호환 유지).
+     - `updateMacroPairTexture`(고정 `256×128` 1장 제자리 덮어쓰기) · `buildFarSunMap(..., reuseTex)`(`farSunTexPool` 제자리 덮어쓰기)로 시간 변경 시 `volTexAlloc:2` → 0화.
+     - `updateContinuousScene` · `setInteracting(false)`의 64→128 거시 격자 및 `farSun` 정밀 승격을 취소 가능한 `setTimeout(0)` 조각으로 분산.
+  4. **대기 — 건물 그림자 미리 굽기:** 해 각도 변경 시에만 그림자 텍스처 생성(다른 작업자 코드라 협의 후 진행).
 
 ## 출처
 `src/components/SkyScene3D/SkyScene3D.tsx`(렌더 함수 · startDayPrewarmIfNeeded), `SceneComposer.ts`(prepareTerrainDistance · drawTerrainDistance), `volumetricScene.ts`(setDate · updateContinuousScene · applyFarSun · applyInteractionLod), `cloudGenus.ts`(COLUMN_GLSL · genusMarchSun), `farSun.ts`. 측정 스크립트는 `.harness/bench/`(저장소 밖 작업물).

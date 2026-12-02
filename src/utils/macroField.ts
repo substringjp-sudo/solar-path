@@ -557,6 +557,16 @@ function synthesizeLatent(st: MacroState, lambdaRes: Float32Array, filter: Macro
 }
 
 /**
+ * 잡음 없는 Barnes 운량 격자만 반환합니다(`noise: false` 전용 고속 경로).
+ * `buildMacroField(..., { noise: false })` 의 `cover` 와 바이트가 같으면서 쓰지 않는 2D FFT(`fitBeta`·`newState`·`synthesizeLatent`)를 건너뜁니다.
+ */
+export function buildMacroCoverOnly(samples: MacroSample[], opts: MacroFieldOptions = {}): Float32Array {
+  const n = opts.n ?? MACRO_DEFAULTS.n;
+  const cellKm = opts.cellKm ?? MACRO_DEFAULTS.cellKm;
+  return barnesGrid(samples, n, cellKm, opts.barnesGamma ?? MACRO_DEFAULTS.barnesGamma, opts.sigmaMinKm, opts.sigmaFactor).grid;
+}
+
+/**
  * 고리 표본 → 연속 운량 격자. `state` 를 주면(이전 호출의 것) 잡음을 이어 씁니다 — 시간 걸음은 `stepMacroState` 로 미리 돌리세요.
  */
 export function buildMacroField(samples: MacroSample[], opts: MacroFieldOptions = {}, state?: MacroState | null): MacroField {

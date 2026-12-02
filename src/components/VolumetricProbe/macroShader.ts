@@ -50,23 +50,59 @@ export function macroPairGlsl(texName: string, fnName: string): string {
   ].join('\n');
 }
 const pairCache = new Map<string, { a: DataTexture; b: DataTexture; tex: DataTexture }>();
+function copyMacroPairBytes(a: DataTexture, b: DataTexture, out: Uint8Array, n: number): void {
+  const wa = a.image.width, wb = b.image.width;
+  const da = a.image.data as Uint8Array, db = b.image.data as Uint8Array;
+  for (let y = 0; y < n; y++) {
+    const sya = Math.min(wa - 1, Math.floor((y + 0.5) * wa / n)) * wa;
+    const syb = Math.min(wb - 1, Math.floor((y + 0.5) * wb / n)) * wb;
+    for (let x = 0; x < n; x++) {
+      const ia = (sya + Math.min(wa - 1, Math.floor((x + 0.5) * wa / n))) * 4;
+      const ib = (syb + Math.min(wb - 1, Math.floor((x + 0.5) * wb / n))) * 4;
+      const o = (y * 2 * n + x) * 4, o2 = o + n * 4;
+      out[o] = da[ia]; out[o + 1] = da[ia + 1]; out[o + 2] = da[ia + 2]; out[o + 3] = da[ia + 3];
+      out[o2] = db[ib]; out[o2 + 1] = db[ib + 1]; out[o2 + 2] = db[ib + 2]; out[o2 + 3] = db[ib + 3];
+    }
+  }
+}
+/**
+ * 장면 소유 재사용 버퍼(`reuseTex`)에 A|B 거시 격자를 제자리 덮어씁니다(GPU 텍스처 재할당 0회).
+ * `reuseTex` 가 없거나 크기가 다를 때만 새 `DataTexture` 를 만듭니다.
+ */
+export function updateMacroPairTexture(
+  a: DataTexture,
+  b: DataTexture,
+  reuseTex?: DataTexture | null,
+  targetN?: number,
+): DataTexture {
+  const n = targetN ?? Math.max(a.image.width, b.image.width);
+  const sig = `${a.uuid}:${a.version}|${b.uuid}:${b.version}|${n}`;
+  if (reuseTex && reuseTex.image.width === 2 * n && reuseTex.image.height === n && reuseTex.image.data instanceof Uint8Array) {
+    if ((reuseTex.userData as { __pairSig?: string } | undefined)?.__pairSig === sig) return reuseTex;
+    copyMacroPairBytes(a, b, reuseTex.image.data as Uint8Array, n);
+    reuseTex.userData = { ...(reuseTex.userData ?? {}), __pairSig: sig };
+    reuseTex.needsUpdate = true;
+    return reuseTex;
+  }
+  if (reuseTex) reuseTex.dispose();
+  const out = new Uint8Array(2 * n * n * 4);
+  copyMacroPairBytes(a, b, out, n);
+  const t = new DataTexture(out, 2 * n, n, RGBAFormat, UnsignedByteType);
+  t.wrapS = t.wrapT = ClampToEdgeWrapping;
+  t.minFilter = LinearFilter; t.magFilter = LinearFilter; t.generateMipmaps = false;
+  t.colorSpace = NoColorSpace; t.flipY = false;
+  t.userData = { __pairSig: sig };
+  t.needsUpdate = true;
+  return t;
+}
 /** 두 거시 텍스처를 한 장으로 합친 텍스처(같은 쌍은 재사용, 오래된 것은 버림). 두 장의 크기가 다르면 큰 쪽에 맞춰 최근접으로 늘림. */
 export function macroPairTexture(a: DataTexture, b: DataTexture): DataTexture {
   const key = `${a.uuid}|${b.uuid}`;
   const hit = pairCache.get(key);
   if (hit && hit.a === a && hit.b === b) { pairCache.delete(key); pairCache.set(key, hit); return hit.tex; }
   const n = Math.max(a.image.width, b.image.width);
-  const rd = (t: DataTexture, x: number, y: number) => {
-    const w = t.image.width;
-    const sx = Math.min(w - 1, Math.floor((x + 0.5) * w / n)), sy = Math.min(w - 1, Math.floor((y + 0.5) * w / n));
-    return sy * w + sx;
-  };
-  const da = a.image.data as Uint8Array, db = b.image.data as Uint8Array;
   const out = new Uint8Array(2 * n * n * 4);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const ia = rd(a, x, y) * 4, ib = rd(b, x, y) * 4, o = (y * 2 * n + x) * 4, o2 = o + n * 4;
-    for (let k = 0; k < 4; k++) { out[o + k] = da[ia + k]; out[o2 + k] = db[ib + k]; }
-  }
+  copyMacroPairBytes(a, b, out, n);
   const t = new DataTexture(out, 2 * n, n, RGBAFormat, UnsignedByteType);
   t.wrapS = t.wrapT = ClampToEdgeWrapping;
   t.minFilter = LinearFilter; t.magFilter = LinearFilter; t.generateMipmaps = false;
@@ -212,11 +248,13 @@ export interface MacroUniformInput {
   /** 레인별 밴드('low'|'mid'|'high'|null) */
   laneBand: Array<'low' | 'mid' | 'high' | null>;
   lut: DataTexture;
+  /** 장면이 재사용하는 A|B 합본 텍스처(있으면 새로 할당하지 않고 그대로 바인딩). */
+  pairTex?: DataTexture;
 }
 export function setMacroUniforms(mat: PatchableMaterial, u: MacroUniformInput | null): void {
   mat.uniforms.genusMacroTexOn.value = u ? 1 : 0;
   if (!u) return;
-  mat.uniforms.genusMacroTexAB.value = macroPairTexture(u.texA, u.texB);
+  mat.uniforms.genusMacroTexAB.value = u.pairTex ?? macroPairTexture(u.texA, u.texB);
   mat.uniforms.genusMacroMix.value = Math.min(1, Math.max(0, u.mix));
   mat.uniforms.genusMacroExtentKm.value = u.extentKm;
   mat.uniforms.genusMacroLutU.value = macroLutVectors(u.lut);

@@ -1854,13 +1854,15 @@ export function applyGenusFloors(base: string, floors: [number, number] | null):
  */
 interface ShaderVariant extends GrainKnobs {
   base: string; ice: boolean; floors: [number, number] | null; diffuse: 0 | 1 | 2 | 3 | 4 | 9; skeleton: boolean; lighting: LightingFixFlags;
+  /** Adreno takramSun 경량화: marchOpticalDepth 에서 sampleMedia 대신 날씨 밀도만 읽고 gLite · 조기 종료 적용. */
+  takramSunLite: boolean;
   /** §179 T_sun 글자 설정(null = 넣지 않음 — tsun 0 이거나 해 > shadowMinSunDeg)과 균일변수 값(cloudTsun.ts). */
   tsun: TsunShaderConfig | null; tsunValues: TsunUniformValues | null;   // §179 검토 반영(회귀 6): 값은 처음 켤 때 만듦(끈 재질에 JS 객체도 없음)
 }
 const VARIANT = new WeakMap<object, ShaderVariant>();
 function variantOf(mat: PatchableMaterial): ShaderVariant {
   let v = VARIANT.get(mat);
-  if (!v) { v = { base: mat.fragmentShader, ice: false, floors: null, diffuse: 0, skeleton: false, ...GRAIN_KNOBS_OFF, lighting: LIGHTING_FIX_OFF, tsun: null, tsunValues: null }; VARIANT.set(mat, v); }
+  if (!v) { v = { base: mat.fragmentShader, ice: false, floors: null, diffuse: 0, skeleton: false, ...GRAIN_KNOBS_OFF, lighting: LIGHTING_FIX_OFF, takramSunLite: false, tsun: null, tsunValues: null }; VARIANT.set(mat, v); }
   return v;
 }
 function refreshVariant(mat: PatchableMaterial): void {
@@ -1888,7 +1890,7 @@ function refreshVariant(mat: PatchableMaterial): void {
   if (isClouds) {
     if (v.tsun) want = injectTsun(want, v.tsun);
     want = injectGrainRefine(want, v.refine);
-    want = injectGrainSunLowpass(want, v.sunLowpass);
+    want = v.takramSunLite ? injectTakramSunLite(want) : injectGrainSunLowpass(want, v.sunLowpass);
     want = injectGrainJitter(want, v.jitter);
     // §178 조명 결함 고침(산란 자르기 · 조도 μs 로그 보간) — 앵커가 대기 함수(applyAerialPerspective·GetIrradiance)라 위 주입과 겹치지 않음. 맨 끝.
     want = applyLightingFixClouds(want, v.lighting);
@@ -2411,6 +2413,34 @@ export const GRAIN_SUN_SAMPLE = [
   '    opticalDepth += media.extinction * stepSize;',
 ].join('\n');
 export const GRAIN_SUN_END = '    stepSize *= secondaryStepScale;\n  }\n  return opticalDepth;';
+const TAKRAM_SUN_LOOP = '  for (int i = 0; i < iterationCount; ++i) {';
+/**
+ * Adreno takramSun 경량화(2026-12-01): marchOpticalDepth 안에서 무거운 sampleMedia(3D 모양·결·카빙·billow) 대신
+ * 날씨 밀도 × 층 단면만 읽고, gLite 로 sampleWeather 의 결 비틀기·세포·가장자리 fBm 도 건너뛰며, τ > 24 조기 종료.
+ */
+export function injectTakramSunLite(base: string): string {
+  const hasLite = base.includes('float gLite = 0.0;');
+  let src = grainReplace(base, TAKRAM_SUN_LOOP, [
+    ...(hasLite ? ['  gLite = 1.0;'] : []),
+    TAKRAM_SUN_LOOP,
+    `    if (opticalDepth > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`,
+  ].join('\n'), 'takramSunLite loop');
+  src = grainReplace(src, GRAIN_SUN_SAMPLE, [
+    '    WeatherSample weather = sampleWeather(uv, height, mipLevel);',
+    '    vec4 gSunDl = saturate(weather.density * densityScales * getLayerDensity(weather.heightFraction));',
+    '    opticalDepth += (gSunDl.x + gSunDl.y + gSunDl.z + gSunDl.w) * (absorptionCoefficient + scatteringCoefficient) * stepSize;',
+  ].join('\n'), 'takramSunLite sample');
+  if (hasLite) {
+    src = grainReplace(src, GRAIN_SUN_END, '    stepSize *= secondaryStepScale;\n  }\n  gLite = 0.0;\n  return opticalDepth;', 'takramSunLite end');
+  }
+  return src;
+}
+export function setTakramSunLite(mat: PatchableMaterial, on: boolean): void {
+  const v = variantOf(mat);
+  if (v.takramSunLite === on) return;
+  v.takramSunLite = on;
+  refreshVariant(mat);
+}
 export function injectGrainSunLowpass(base: string, on: 0 | 1): string {
   if (!on) return base;
   let src = grainReplace(base, GRAIN_DECL, GRAIN_DECL + '\nint gSunLowpass = 0;   // RULER-grain E2b 표지(marchOpticalDepth i ≥ 1)', 'sunLowpass decl');
@@ -2505,6 +2535,8 @@ export function patchSunMarchLite(mat: PatchableMaterial, variant: SunMarchVaria
   rep('uniform vec4 coverageFilterWidths;', 'uniform vec4 coverageFilterWidths;\nfloat gLite = 0.0;');
   rep('  float gWispFade0 = 1.0 - smoothstep(3500.0, 15000.0, gFoot0);', '  float gWispFade0 = (1.0 - smoothstep(3500.0, 15000.0, gFoot0)) * (1.0 - gLite);');
   if (src.includes('  if (dot(cellAmp, vec4(1.0)) > 0.0) {')) rep('  if (dot(cellAmp, vec4(1.0)) > 0.0) {', '  if (dot(cellAmp, vec4(1.0)) > 0.0 && gLite < 0.5) {');
+  // 해 쪽 추적(gLite)에서는 가장자리 fBm(걸음당 최대 8회 fetch)도 건너뜀 — 보이는 외곽(1차 행진)은 그대로.
+  if (src.includes('  if (edgeRough > 0.0 && dot(localWeather, vec4(1.0)) > 0.0) {')) rep('  if (edgeRough > 0.0 && dot(localWeather, vec4(1.0)) > 0.0) {', '  if (edgeRough > 0.0 && gLite < 0.5 && dot(localWeather, vec4(1.0)) > 0.0) {');
   if (src.includes('float genusMarchSun(')) {
     if (variant === 1) rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  gLite = 1.0;\n  for (int i = 0; i < n; ++i) {\n    if (od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);
     else if (variant === 2) rep('  for (int i = 0; i < 64; ++i) {\n    if (i >= n) break;', `  for (int i = 0; i < 64; ++i) {\n    if (i >= n || od > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`);

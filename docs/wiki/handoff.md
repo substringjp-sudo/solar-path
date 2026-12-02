@@ -11,7 +11,11 @@
 
 ## 2. 사용자 응답을 기다리는 것(가장 먼저 확인)
 1. ~~4369d82 빌드 결과~~ → **11-30 사용자: 고쳐지지 않음**(검은 점 · 음영 그대로). NaN·Inf 가설 기각.
-2. **11-30 해결(우회)**: 폰 하얀 구름 = Adreno 에서 `genusMarchSun` 해 쪽 두께 ≈ 0 → `takramSun` 'auto'(Adreno 면 takram 해 쪽 행진). 앱 APK 로 폰 확인 대기. 아래는 그 전 기록 — 진단 보기(개발 패널 칩 "빛 진단", `volumetricCloudDebug` 0~5) 넣음 — 새 빌드를 폰에 깔고 같은 장면에서 1~5 를 차례로 스크린샷 + 장면 내보내기 → 맥북 하네스(잡 `options.cloudDebugView`)와 `tools/metrics` 로 비교. 갈리는 단계가 원인 후보.
+2. **12-02 1·2·3단계 완료, 4단계 협의 대기**:
+   - ① `takramSunLite`: 폰 Chrome(Adreno 840) **175.1 → 16.1ms/f**(10.9배, 음영 정상) → 기본 4걸음(`[4, 160, 2.0]`) 확정.
+   - ② GPU 안전장치(`volumetricGovernor.reportRenderMs` + `setGpuGuardLevel`): 250ms/700ms 스톨 시 즉시 해상도·걸음 하강(재컴파일 0회), `governor-check` 15/15.
+   - ③ 시간 변경 CPU·텍스처 최적화: `buildMacroCoverOnly`(V8 **55.97 → 0.68ms, 82.7배**, `maxDiff=0`) + `macroPairTex`·`farSunTexPool` 제자리 재사용(`volTexAlloc:2` 제거) + `setInteracting(false)`/`updateContinuousScene` 비동기 승격.
+   - 다음: ④ 건물 그림자 미리 굽기(다른 작업자 코드라 방식 확인 후 진행) 또는 APK 빌드·실기기 검증. 상세는 [성능](performance.md) · [기기 디버깅](device-debugging.md).
 
 ## 3. 이번 세션에서 확정한 사실(다시 조사하지 말 것)
 - **같은 입력을 맥북 하네스 · 앱 경로(웹)에서 돌리면 음영 정상.** 폰만 음영이 약하고 하얗게 번짐. 노출(배율 1 · `table`), 옵션, 광학두께(cu τ22~23 · ac τ6~7)는 폰과 같음.

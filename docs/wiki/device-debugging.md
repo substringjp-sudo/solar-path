@@ -46,3 +46,13 @@ L/M/H 품질(기기 low) · 해상도 · 뭉게 혹(billow) · 흐린 날 채우
 - 가르는 도구: `serve-phone.js` + 폰 Chrome `?jobUrl=/jobs.json&jobIndex=N`(잡 `jobs-device-1130/phone-chrome.json`, 그림 아래 GL 정보 · 셰이더 해시 · 균일변수 되읽기). 진단 보기는 `main` 끝에서 출력을 쓰는 것(6 · 9 · 10)만 폰에서 믿을 만함 — 행진 안에서 radiance 를 바꾸는 보기(1~5 · 7 · 8)는 폰에서 거의 안 보였고, 행진 안에 기록 줄을 더하면(옛 11 · 12) 폰에서 구름이 통째로 사라짐.
 - 원인 층: Adreno 840 드라이버(폰 Chrome 재현, expo-gl · Hermes 무관). 물리 빛 `genusMarchSun` 이 해 쪽 두께 ≈ 0. 옛 빛 · takram 기본은 정상. 셰이더 변형 `?sunMarch=1~4`(루프 상한 · gLite · 가벼운 밀도 · 고른 걸음)는 모두 효과 없음.
 - 우회: `takramSun` 'auto'(Adreno 면 해 쪽 두께만 takram `marchOpticalDepth` + 그림자 지도). 점 격자 = 시간 업스케일(끄면 사라짐)은 별개 문제.
+
+### 폰 GPU 크래시 · 버벅임 로그 분석 (2026-12-01)
+- 증상: 핀치 줌 중 앱(`com.pplaner.beforeglow`)이 포그라운드에서 강제 종료(`signal 9 (Killed)`), 드래그·핀치 1~3초 멈춤, 시간 슬라이드 후 0.5~0.9초 멈춤.
+- 로그 확정 원인:
+  1. **GPU 과부하 타임아웃:** 핀치 프레임 **3.4초**(`Davey! duration=3394ms`, 세션 최대 6.1초, `waitForever`) → `Adreno-GSL: log_gpu_snapshot` 3회 · 동기화 객체 생성 실패 직후 종료. `volTex` 1~3초 구간에 `volCompile` 없음(셰이더 재컴파일이 아닌 순수 GPU 대기).
+  2. **부하 급증 배경:** 이전엔 Adreno에서 `genusMarchSun`이 0을 반환해 가벼웠으나, `takramSun` 우회로 `marchOpticalDepth`가 표본당 `sampleMedia` 6회(3D fetch · billow · 비경량 `sampleWeather`)를 실제로 돌리며 GPU 과부하 발생 + 건물 그림자(14~16걸음 × 해+달)가 추가됨.
+  3. **시간 변경 CPU 멈춤(별개):** `updateContinuousScene` 485~857ms + `volTexAlloc:2` (`cldRebuild`는 9~18ms).
+- 대응 1·2단계 완료(2026-12-02):
+  - `takramSunLite` 폰 Chrome(Adreno 840) 실측(컴파일 제외 steady): 기존 6걸음 **175.1ms/f** → 경량 6걸음 **21.8ms/f** → 경량 4걸음(`[4, 160, 2.0]`) **16.1ms/f**(10.9배) · 3걸음 **15.9ms/f**. 음영 정상 → Adreno 기본 4걸음 확정.
+  - GPU 안전장치(`reportRenderMs`): 컴파일 제외 단일 렌더 250ms/700ms 초과 시 즉시 해상도·걸음 하강(level 1/2), 80ms 이하 90프레임 연속 시 복구. 상세는 [성능](performance.md).

@@ -60,7 +60,7 @@ import {
   STBN_TEXTURE_WIDTH,
 } from '@takram/three-geospatial';
 import { patchSpectralGenerator, renderAtmosphere } from './spectralAtmosphere';
-import { patchSunMarchLite, setGenusDebugView, setGenusLight } from './cloudGenus';
+import { patchSunMarchLite, setGenusDebugView, setGenusLight, setTakramSunLite } from './cloudGenus';
 import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn, genusEnvelope, genusLayerShape, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, patchGenusShader, planFlowScene, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
@@ -94,8 +94,8 @@ import { GENUS_FLOW, type FlowSceneParams } from './cloudFlow';
 import { iceLaneHand, layerPhysics, particleOpticalLane, type LayerPhysics, type ThermoInput } from './cloudPhysics';
 import { skeletonOf, type SkeletonGenus } from './cloudSkeleton';
 import { flowParam, patchFlowShader, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt, GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
-import { macroLutGlsl, macroLutVectors, macroPairGlsl, macroPairTexture, makeMacroLutTexture, makeMacroTexture, macroThresholdTable, patchMacroShader, setMacroDrift, setMacroMix, setMacroUniforms } from './macroShader';
-import { buildMacroField, samplesFromRing, stepMacroState, type MacroField, type MacroSample, type MacroState } from '../../utils/macroField';
+import { macroLutGlsl, macroLutVectors, macroPairGlsl, makeMacroLutTexture, makeMacroTexture, macroThresholdTable, patchMacroShader, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
+import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, type MacroField, type MacroSample, type MacroState } from '../../utils/macroField';
 import { TERRAIN_DIST_GLSL } from '../SkyScene3D/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../SkyScene3D/TerrainField';
 import { LIT2_AMB_RANGE } from '../SkyScene3D/terrainLook';
@@ -648,6 +648,12 @@ export interface VolumetricOptions extends TsunOptions {
    */
   takramSun: boolean | 'auto';
   /**
+   * takramSun 경량화(2026-12-01): marchOpticalDepth 에서 무거운 sampleMedia(3D 모양·결·카빙·billow) 대신
+   * 날씨 밀도 × 층 단면만 읽고 gLite · τ>24 조기 종료를 적용(Adreno GPU 과부하 크래시 방지).
+   * 'auto'(기본): takramSun 이 켜졌을 때 자동 적용. true/false 로 강제(A/B 비교용).
+   */
+  takramSunLite: boolean | 'auto';
+  /**
    * §178 (e) 대기 원근 산란(GetSkyRadianceToPoint)을 0 에서 자름 — 구름 패스와 대기 효과(지형 빛 판) 둘 다. 깊은 박명(해 ≲ −9°)에 낮은 고도의
    * 높은 덮개가 음수 산란으로 검게 그려지던 결함(§177.6). 끄면 셰이더 글자가 고치기 전과 같음(A/B 용).
    * 여기 기본값은 끔(하네스 관례: 동결된 grain·tsun 꾸러미가 새 손잡이를 기본 0 으로 받음) — 앱은 SkyScene3D·VolumetricProbe 가 켜서 넘깁니다(사용자 승인 기본 켬).
@@ -695,7 +701,7 @@ export const GROUND_GRAIN_GLSL = [
   '  return clamp(c / tsz, vec2(0.0), vec2(1.0));',
   '}',
 ].join('\n');
-export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, debugSunTopN: null, takramSun: 'auto', clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
+export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, debugSunTopN: null, takramSun: 'auto', takramSunLite: 'auto', clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
 
 export interface VolumetricScene {
   camera: Camera;
@@ -765,6 +771,8 @@ export interface VolumetricScene {
   setQuality(q: VolumetricQuality): void;
   /** 상호작용 중(드래그/줌) 레이마칭 보폭·2차 해 행진을 낮춰 응답성을 높이고, 떼면 원복합니다. */
   setInteracting?(active: boolean, deferFarSun?: boolean): void;
+  /** GPU 안전장치 단계(0 정상 · 1 경고 · 2 비상) — 유니폼/걸음 수만 낮춰 셰이더 재컴파일 없이 GPU 타임아웃을 방지합니다. */
+  setGpuGuardLevel?(level: 0 | 1 | 2): void;
   /** 표본 누적(`cloudAccum`)을 켜고 끔 — 가만히 있는 다듬기 동안만 켭니다. 균일변수 하나만 바꿔 가볍습니다. */
   setCloudAccumActive(on: boolean): void;
   /** 땅 알갱이(실험): 0 끔(점묘 무늬), 1 위치 표본(A), 2 + 빛 표본(B). `GROUND_GRAIN_GLSL` 참고. */
@@ -929,10 +937,14 @@ export async function createVolumetricScene(
   let isAccumulating = false;
   let savedAccumResScale: number | null = null;
   let activeBillowOn = false;
+  // Adreno 840 실측(2026-12-02): takramSunLite 4걸음 [4, 160, 2.0](총 600m) = 16.1ms/f, 3걸음 [3, 210, 2.3](총 601m) = 15.9ms/f.
+  const TAKRAM_SUN_LITE_MARCH: readonly [number, number, number] = [4, 160, 2.0];
+  const TAKRAM_SUN_LITE_INTERACT: readonly [number, number, number] = [3, 210, 2.3];
+  let gpuGuardLevel: 0 | 1 | 2 = 0;
   const syncBillowInteractionUniform = () => {
     for (const m of [clouds.cloudsPass.currentMaterial, clouds.shadowPass.currentMaterial]) {
       const u = (m as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms;
-      if (u?.billowOn) u.billowOn.value = !isInteracting && activeBillowOn ? 1 : 0;
+      if (u?.billowOn) u.billowOn.value = !isInteracting && gpuGuardLevel < 2 && activeBillowOn ? 1 : 0;
     }
   };
   const applyPrimaryMarch = () => {
@@ -941,34 +953,59 @@ export async function createVolumetricScene(
     const altScale = lastViewAltM <= 180 ? 1.0 : Math.max(0.55, 1.0 - Math.min(1, Math.log(lastViewAltM / 180) / Math.log(12000 / 180)) * 0.45);
     const interactScale = isInteracting ? 0.58 : 1.0;
     const accumScale = isAccumulating ? 0.48 : 1.0;
-    clouds.clouds.maxIterationCount = Math.max(40, Math.round(baseMaxIter * elScale * altScale * interactScale * accumScale));
+    const guardScale = gpuGuardLevel === 2 ? 0.50 : gpuGuardLevel === 1 ? 0.72 : 1.0;
+    clouds.clouds.maxIterationCount = Math.max(32, Math.round(baseMaxIter * elScale * altScale * interactScale * accumScale * guardScale));
   };
   /** §25 물리 빛이 켜졌는가(종류 모형 필요). 켜지면 takram 의 짧은 해 쪽 행진은 0 걸음(셰이더의 genusMarchSun 이 대신). */
   const physLight = () => opt.cloudLight === 'physical' && opt.genus;
   /** Adreno GPU 인가(takramSun 'auto'). expo-gl 은 WEBGL_debug_renderer_info 가 없어도 RENDERER 가 기기 이름을 줌. */
   const isAdreno = (() => { try { return /adreno/i.test(readCapabilities(renderer.getContext() as WebGL2RenderingContext).renderer); } catch { return false; } })();
   const takramSun = () => opt.takramSun === true || (opt.takramSun === 'auto' && isAdreno);
+  const takramSunLite = () => opt.takramSunLite === true || (opt.takramSunLite === 'auto' && takramSun());
+  const resolvedSunMarch = (): [number, number, number] | null => {
+    if (takramSunLite() && opt.takramSunLite === 'auto' && (!opt.sunMarch || opt.sunMarch[0] > TAKRAM_SUN_LITE_MARCH[0])) {
+      return [...TAKRAM_SUN_LITE_MARCH];
+    }
+    return opt.sunMarch ? [...opt.sunMarch] : null;
+  };
   const applySunMarch = () => {
     if (physLight() && !takramSun()) { clouds.clouds.maxIterationCountToSun = 0; return; }
-    if (!opt.sunMarch) {
+    const m = resolvedSunMarch();
+    if (!m) {
       if (baseMarch.n > 0) {   // 품질 단계 기본값으로 되돌림
-        clouds.clouds.maxIterationCountToSun = baseMarch.n;
+        clouds.clouds.maxIterationCountToSun = gpuGuardLevel > 0 ? Math.min(baseMarch.n, 3) : baseMarch.n;
         clouds.clouds.minSecondaryStepSize = baseMarch.step;
         clouds.clouds.secondaryStepScale = baseMarch.scale;
       }
       return;
     }
-    clouds.clouds.maxIterationCountToSun = opt.sunMarch[0];
-    clouds.clouds.minSecondaryStepSize = opt.sunMarch[1];
-    clouds.clouds.secondaryStepScale = opt.sunMarch[2];
+    if (gpuGuardLevel > 0 && m[0] > 3) {
+      clouds.clouds.maxIterationCountToSun = TAKRAM_SUN_LITE_INTERACT[0];
+      clouds.clouds.minSecondaryStepSize = TAKRAM_SUN_LITE_INTERACT[1];
+      clouds.clouds.secondaryStepScale = TAKRAM_SUN_LITE_INTERACT[2];
+      return;
+    }
+    clouds.clouds.maxIterationCountToSun = m[0];
+    clouds.clouds.minSecondaryStepSize = m[1];
+    clouds.clouds.secondaryStepScale = m[2];
   };
   const applyInteractionLod = () => {
     const highAlt = lastViewAltM > 250;
-    if (isInteracting || highAlt) {
-      const stepScale = isInteracting && highAlt ? 2.1 : highAlt ? 1.5 : 1.6;
-      clouds.clouds.minStepSize = Math.round(baseMinStepSize * stepScale);
-      const targetSunSteps = opt.sunMarch ? opt.sunMarch[0] : (baseMarch.n || 6);
-      clouds.clouds.maxIterationCountToSun = physLight() && !takramSun() ? 0 : Math.max(3, Math.round(targetSunSteps * (isInteracting ? 0.5 : 0.75)));
+    const guardStepScale = gpuGuardLevel === 2 ? 1.5 : gpuGuardLevel === 1 ? 1.25 : 1.0;
+    if (isInteracting || highAlt || gpuGuardLevel > 0) {
+      const baseScale = isInteracting && highAlt ? 2.1 : highAlt ? 1.5 : isInteracting ? 1.6 : 1.0;
+      clouds.clouds.minStepSize = Math.round(baseMinStepSize * baseScale * guardStepScale);
+      if (physLight() && !takramSun()) {
+        clouds.clouds.maxIterationCountToSun = 0;
+      } else if (takramSunLite() && (isInteracting || gpuGuardLevel > 0)) {
+        clouds.clouds.maxIterationCountToSun = TAKRAM_SUN_LITE_INTERACT[0];
+        clouds.clouds.minSecondaryStepSize = TAKRAM_SUN_LITE_INTERACT[1];
+        clouds.clouds.secondaryStepScale = TAKRAM_SUN_LITE_INTERACT[2];
+      } else {
+        const m = resolvedSunMarch();
+        const targetSunSteps = m ? m[0] : (baseMarch.n || 6);
+        clouds.clouds.maxIterationCountToSun = Math.max(3, Math.round(targetSunSteps * (isInteracting ? 0.5 : 0.75)));
+      }
     } else {
       clouds.clouds.minStepSize = baseMinStepSize;
       applySunMarch();
@@ -2178,6 +2215,18 @@ export async function createVolumetricScene(
   }
   let farCover: { ringSig: number; draft: boolean; grids: FarCoverGrids } | null = null;
   let farMap: { key: string; ringSig: number; altDeg: number; azDeg: number; draft: boolean; map: FarSunMap } | null = null;
+  const farSunTexPool = new Map<number, DataTexture>();
+  let macroPairTex: DataTexture | null = null;
+  const getMacroPairTex = (a: DataTexture, b: DataTexture, targetN: number): DataTexture => {
+    macroPairTex = updateMacroPairTexture(a, b, macroPairTex, targetN);
+    return macroPairTex;
+  };
+  let refineToken = 0;
+  let refineTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelRefine = () => {
+    refineToken++;
+    if (refineTimer != null) { clearTimeout(refineTimer); refineTimer = null; }
+  };
   /** 먼 구름 가림의 관측점 공기 그늘(1 − T_air) — 대기 패스(열린 하늘·연무·구름 너머 하늘)와 구름 패스 공기 원근에 곱함. */
   let farAirShadeV = 0;
   const setFarAirShade = (v: number) => {
@@ -2189,7 +2238,7 @@ export async function createVolumetricScene(
   let lastAirShadeC = 0;
   // §25.8 해 쪽 추적 거리 상한 — 먼 거리 가림 지도가 켜지면 그 지도가 FAR_NEAR_KM 너머를 맡으므로 추적은 거기까지만(그늘 두 번 셈 방지).
   const setSunMaxM = (m: number) => { for (const mat of [clouds.cloudsPass.currentMaterial, clouds.shadowPass.currentMaterial]) { const u = (mat as unknown as { uniforms: Record<string, { value: number }> }).uniforms.genusSunMaxM; if (u) u.value = m; } };
-  const applyFarSun = (p: VolumetricSceneInput, sunAltDeg: number) => {
+  const applyFarSun = (p: VolumetricSceneInput, sunAltDeg: number, forceDraft = false) => {
     const cm = clouds.cloudsPass.currentMaterial as never;
     const farSunT = Math.min(1, Math.max(0, (12 - sunAltDeg) / 4.0));
     const farSunWeight = farSunT * farSunT * (3 - 2 * farSunT);
@@ -2225,7 +2274,7 @@ export async function createVolumetricScene(
         ringSig = (ringSig * 31 + Math.round(q.cover * 100) * (i + 1) + Math.round(q.distance) + Math.round(q.azimuthOffset) * 7) % 1000000007;
       }
     }
-    const draft = isInteracting;
+    const draft = isInteracting || forceDraft;
     const azQ = draft ? Math.round(sunAz / 3) : Math.round(sunAz * 5);
     const altQ = draft ? Math.round(sunAltDeg / 1.5) : Math.round(sunAltDeg * 10);
     const key = `${bands.low[0].toFixed(2)},${bands.low[1].toFixed(2)}|${bands.mid[0].toFixed(2)},${bands.mid[1].toFixed(2)}|${bands.high[0].toFixed(2)},${bands.high[1].toFixed(2)}|${azQ}|${altQ}|${ringSig}|${draft ? 1 : 0}`;
@@ -2235,16 +2284,18 @@ export async function createVolumetricScene(
       if (!farCover || farCover.ringSig !== ringSig || (!draft && farCover.draft)) {
         farCover = { ringSig, draft, grids: buildFarCoverGrids(p.macro, obsCover, 300, 420, draft ? 40 : 96) };
       }
-      farMap?.map.tex.dispose();
+      const mapN = draft ? 24 : 32;
       const map = buildFarSunMap(
         { ring: p.macro, bands, sunAzDeg: sunAz, sunAltDeg, obsCover },
-        draft ? 24 : 32,
+        mapN,
         300,
         FAR_NEAR_KM,
         420,
         draft ? 12 : 8,
         farCover.grids,
+        farSunTexPool.get(mapN),
       );
+      farSunTexPool.set(mapN, map.tex);
       farMap = { key, ringSig, altDeg: sunAltDeg, azDeg: sunAz, draft, map };
     }
     const ch = ls.map(x => (x?.band === 'mid' ? 1 : x?.band === 'high' ? 2 : 0));
@@ -2327,7 +2378,9 @@ export async function createVolumetricScene(
   function applyCloudLight(): void {
     // 그늘 하늘빛(skyPhys): 2026-11-25 단위 오류(takram 하늘 조도 = 평면 × 2π)를 고쳐 다시 켬(계획 문서 §25.5 · §25.6).
     const light = physLight() ? { sunTopN: takramSun() ? 0 : opt.debugSunTopN ?? (isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
+    if (light && light.sunTopN > 0 && gpuGuardLevel > 0) light.sunTopN = Math.min(light.sunTopN, gpuGuardLevel === 2 ? 4 : 5);
     for (const m of genusMats) setGenusLight(m, light);
+    setTakramSunLite(clouds.cloudsPass.currentMaterial as never, takramSunLite());
     for (const m of genusMats) setGenusDebugView(m, opt.cloudDebugView);
     // §26 가장자리 거칠기(종류 모형이 켜진 경우만 — 끄면 takram 그대로).
     for (const m of genusMats) setEdgeRough(m as never, opt.genus ? opt.edgeRough : 0);
@@ -2552,14 +2605,20 @@ export async function createVolumetricScene(
     }
     return samples;
   };
-  const getOrBuildCachedMacroTex = (samples: Partial<Record<MacroBand, MacroSample[]>>, n: number, extentKm: number): DataTexture => {
-    const effN = isInteracting ? Math.min(n, 64) : n;
+  const macroSigOf = (samples: Partial<Record<MacroBand, MacroSample[]>>, effN: number, extentKm: number): string => {
     let sig = `${effN}|${extentKm}`;
     for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
       const sm = samples[b];
       sig += `|${b}:`;
       if (sm) for (let i = 0; i < sm.length; i++) sig += `${Math.round(sm[i].cover * 1000)},`;
     }
+    return sig;
+  };
+  const hasCachedMacroTex = (samples: Partial<Record<MacroBand, MacroSample[]>>, effN: number, extentKm: number): boolean =>
+    macroTexCache.has(macroSigOf(samples, effN, extentKm));
+  const getOrBuildCachedMacroTex = (samples: Partial<Record<MacroBand, MacroSample[]>>, n: number, extentKm: number, overrideN?: number): DataTexture => {
+    const effN = overrideN ?? (isInteracting ? Math.min(n, 64) : n);
+    const sig = macroSigOf(samples, effN, extentKm);
     const hit = macroTexCache.get(sig);
     if (hit) {
       macroTexCache.delete(sig);
@@ -2570,7 +2629,7 @@ export async function createVolumetricScene(
     for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
       const sm = samples[b];
       if (!sm) continue;
-      fields[b] = buildMacroField(sm, { n: effN, cellKm: extentKm / effN, noise: false }, null).cover;
+      fields[b] = buildMacroCoverOnly(sm, { n: effN, cellKm: extentKm / effN });
     }
     const tex = makeMacroTexture(effN, { low: fields.low, mid: fields.mid, high: fields.high });
     macroTexCache.set(sig, tex);
@@ -3222,7 +3281,7 @@ export async function createVolumetricScene(
     (au.get('farDriftKmV')!.value as Vector4).set(pick(kdv, s[0]), pick(kdv, s[1]), pick(kdv, s[2]), pick(kdv, s[3]));
     (au.get('farMacroDriftU')!.value as Vector4).set(pick(mdu, s[0]), pick(mdu, s[1]), pick(mdu, s[2]), pick(mdu, s[3]));
     (au.get('farMacroDriftV')!.value as Vector4).set(pick(mdv, s[0]), pick(mdv, s[1]), pick(mdv, s[2]), pick(mdv, s[3]));
-    au.get('farMacroTexAB')!.value = macro ? macroPairTexture(macro.texA, macro.texB) : null;
+    au.get('farMacroTexAB')!.value = macro ? getMacroPairTex(macro.texA, macro.texB, macro.n) : null;
     au.get('farMacroMix')!.value = (cu.genusMacroMix?.value as number | undefined) ?? 0;
     au.get('farMacroLutU')!.value = macroLutVectors(macro ? macro.lut : null);
     au.get('farMacroOn')!.value = macro ? 1 : 0;
@@ -3290,6 +3349,7 @@ export async function createVolumetricScene(
   };
   /** 날씨가 준비된 뒤 장면을 한 번에 겁니다(층·종류 균일변수·날씨·노출). */
   const applyScene = (p: VolumetricSceneInput, plan: WeatherPlan, tex: DataTexture) => {
+    cancelRefine();
     lastInput = p;
     // §179 새 장면 — 아틀라스 틀(종류 원점)·운량장이 바뀌므로 걸린 아틀라스를 버립니다(하네스는 setScene 뒤에 짓고 겁니다).
     sceneSerial++;
@@ -3476,7 +3536,8 @@ export async function createVolumetricScene(
           m.lut = makeMacroLutTexture([0, 1, 2, 3].map(i => (inputs[i] && laneBand[i] && samples[laneBand[i]!] ? getCachedMacroTable(tex, S, i) : null)));
           macro = m;
           const initMix = useCachedDual ? macroMixAt(p.date, p.macroSpanMs) : 0;
-          for (const mm of genusMats) setMacroUniforms(mm, { texA: m.texA, texB: m.texB, mix: initMix, extentKm, laneBand, lut: m.lut });
+          const pairTex = getMacroPairTex(m.texA, m.texB, n);
+          for (const mm of genusMats) setMacroUniforms(mm, { texA: m.texA, texB: m.texB, mix: initMix, extentKm, laneBand, lut: m.lut, pairTex });
         }
       } else {
         disposeMacro();
@@ -3693,7 +3754,8 @@ export async function createVolumetricScene(
           const next = macroBuildFields(macro, true);
           if (macro.texA !== macro.texB) macro.texA.dispose();
           macro.texA = macro.texB; macro.texB = next; macro.lastSec = driftSec;
-          for (const m of genusMats) setMacroUniforms(m, { texA: macro.texA, texB: macro.texB, mix: 0, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut });
+          const pairTex = getMacroPairTex(macro.texA, macro.texB, macro.n);
+          for (const m of genusMats) setMacroUniforms(m, { texA: macro.texA, texB: macro.texB, mix: 0, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut, pairTex });
         } else {
           for (const m of genusMats) setMacroMix(m, elapsed / MACRO_STEP_SEC);
         }
@@ -3707,8 +3769,55 @@ export async function createVolumetricScene(
     renderer.toneMappingExposure = exposure;
     last = { sunAltDeg, exposure };
   };
+  const scheduleAsyncRefine = () => {
+    cancelRefine();
+    if (disposed || isInteracting) return;
+    const tok = refineToken;
+    const needMacro = !!(macro && opt.macro === 1 && lastInput?.macro && (macro.texA.image.width < macro.n || macro.texB.image.width < macro.n));
+    const needFar = !!(opt.farSun && lastInput && farMap?.draft);
+    if (!needMacro && !needFar) return;
+    const stepFar = () => {
+      refineTimer = null;
+      if (disposed || isInteracting || tok !== refineToken) return;
+      if (opt.farSun && lastInput && farMap?.draft) {
+        applyFarSun(lastInput, lastSunAltForLight, false);
+      }
+    };
+    if (!needMacro) {
+      refineTimer = setTimeout(stepFar, 0);
+      return;
+    }
+    const smA = macroRingSamplesOf(lastInput!.macro);
+    const smB = lastInput!.macroNext ? macroRingSamplesOf(lastInput!.macroNext) : {};
+    const hasA = Object.keys(smA).length > 0;
+    const hasB = Object.keys(smB).length > 0;
+    if (!hasA) {
+      if (needFar) refineTimer = setTimeout(stepFar, 0);
+      return;
+    }
+    refineTimer = setTimeout(() => {
+      refineTimer = null;
+      if (disposed || isInteracting || tok !== refineToken || !macro || !lastInput) return;
+      const fullA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm, macro.n);
+      refineTimer = setTimeout(() => {
+        refineTimer = null;
+        if (disposed || isInteracting || tok !== refineToken || !macro || !lastInput) return;
+        const fullB = hasB ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm, macro.n) : fullA;
+        macro.texA = fullA;
+        macro.texB = fullB;
+        const mix = macroMixAt(lastInput.date, macro.spanMs);
+        const pairTex = getMacroPairTex(macro.texA, macro.texB, macro.n);
+        for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut, pairTex });
+        syncFar2DDrift();
+        if (opt.farSun && lastInput && farMap?.draft) {
+          refineTimer = setTimeout(stepFar, 0);
+        }
+      }, 0);
+    }, 0);
+  };
   const updateContinuousScene = (cont: VolumetricSceneInput) => {
     if (!lastInput || !weather) return;
+    cancelRefine();
     const densityMul = opt.debugDensityMul;
     const flowDens = !!opt.flow && opt.genus && opt.flowDensity;
     const bandOf = (L: VolumetricLayerInput) => L.band ?? (L.baseKm >= 7 ? 'high' : L.baseKm >= 2 ? 'mid' : 'low');
@@ -3787,12 +3896,19 @@ export async function createVolumetricScene(
         setCellUniforms(m, cellLanesOf(genLayers, cont));
       }
     }
+    let needRefine = false;
     if (macro && opt.macro === 1 && cont.macro) {
       const smA = macroRingSamplesOf(cont.macro);
       const smB = cont.macroNext ? macroRingSamplesOf(cont.macroNext) : {};
       if (Object.keys(smA).length) {
-        const texA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm);
-        const texB = Object.keys(smB).length ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm) : texA;
+        const hasB = Object.keys(smB).length > 0;
+        const fullCached = !isInteracting
+          && hasCachedMacroTex(smA, macro.n, macro.extentKm)
+          && (!hasB || hasCachedMacroTex(smB, macro.n, macro.extentKm));
+        const syncN = fullCached ? macro.n : Math.min(macro.n, 64);
+        if (!isInteracting && syncN < macro.n) needRefine = true;
+        const texA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm, syncN);
+        const texB = hasB ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm, syncN) : texA;
         const spanChanged = !macro.spanMs || !cont.macroSpanMs || macro.spanMs[0] !== cont.macroSpanMs[0] || macro.spanMs[1] !== cont.macroSpanMs[1];
         if (spanChanged || texA !== macro.texA || texB !== macro.texB) {
           macro.samples = smA;
@@ -3800,7 +3916,8 @@ export async function createVolumetricScene(
           macro.texB = texB;
           macro.spanMs = cont.macroSpanMs;
           const mix = macroMixAt(cont.date, macro.spanMs);
-          for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut });
+          const pairTex = getMacroPairTex(macro.texA, macro.texB, macro.n);
+          for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut, pairTex });
         }
       }
     }
@@ -3819,9 +3936,10 @@ export async function createVolumetricScene(
     // 연속 갱신(updateContinuousScene)에서도 2D 원거리 지평선 고리 덱(farBaseKm, farThickKm, farTauV, farCoverFb)과 드리프트를 동기화해 천장(3D)과 지평선 고리 덱(2D)의 단절을 막습니다.
     const contPlan = weatherPlan(lastInput, false);
     applyFar2DState(contPlan, weather, curNue, curPos);
-    if (opt.farSun) applyFarSun(lastInput, lastSunAltForLight);
+    if (opt.farSun) applyFarSun(lastInput, lastSunAltForLight, true);
     applyHaze(lastInput.haze);
     applyCloudAir(lastInput);
+    if (!isInteracting && (needRefine || farMap?.draft)) scheduleAsyncRefine();
   };
 
   /**
@@ -3940,6 +4058,7 @@ export async function createVolumetricScene(
     prewarmScenesAsync,
     cancelAsync: () => {
       sceneToken++;
+      cancelRefine();
     },
     setView,
     exportJob: () => (lastInput ? JSON.stringify({ name: 'phone', glInfo: readGlInfo(renderer.getContext() as WebGL2RenderingContext), input: lastInput, options: opt, exposureScale: exposureScale * (lastInput.exposure == null && exposureMode === 'metered' ? meterGain : 1), exposureInfo: { scale: exposureScale, meterGain, mode: exposureMode } }) : null),
@@ -3979,28 +4098,22 @@ export async function createVolumetricScene(
       baseMarch.scale = clouds.clouds.secondaryStepScale;
       applySunMarch();
       applyPrimaryMarch();
-      if (isInteracting) applyInteractionLod();
+      if (isInteracting || gpuGuardLevel > 0) applyInteractionLod();
       applyTsun();
+    },
+    setGpuGuardLevel: level => {
+      if (gpuGuardLevel === level) return;
+      gpuGuardLevel = level;
+      applyInteractionLod();
     },
     setInteracting: (active, deferFarSun = false) => {
       if (isInteracting === active) return;
       isInteracting = active;
       applyInteractionLod();
-      if (!active && !deferFarSun) {
-        if (opt.farSun && lastInput && farMap?.draft) {
-          applyFarSun(lastInput, lastSunAltForLight);
-        }
-        if (macro && opt.macro === 1 && lastInput?.macro && macro.texA.image.width < macro.n) {
-          const smA = macroRingSamplesOf(lastInput.macro);
-          const smB = lastInput.macroNext ? macroRingSamplesOf(lastInput.macroNext) : {};
-          if (Object.keys(smA).length) {
-            macro.texA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm);
-            macro.texB = Object.keys(smB).length ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm) : macro.texA;
-            const mix = macroMixAt(lastInput.date, macro.spanMs);
-            for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut });
-            syncFar2DDrift();
-          }
-        }
+      if (active) {
+        cancelRefine();
+      } else if (!deferFarSun) {
+        scheduleAsyncRefine();
       }
     },
     setOptions: (o, reapply = true) => {
@@ -4015,7 +4128,7 @@ export async function createVolumetricScene(
       Object.assign(opt, o);
       applySunMarch();
       applyCloudLight();
-      if (isInteracting) applyInteractionLod();
+      if (isInteracting || gpuGuardLevel > 0) applyInteractionLod();
       updateLod();
       clouds.temporalUpscale = opt.temporalUpscale;
       clouds.shadow.temporalPass = opt.shadowTemporal;
@@ -4120,8 +4233,14 @@ export async function createVolumetricScene(
       viewH = h; updateLod();
     },
     dispose: () => {
+      cancelRefine();
       disposeMacro();
-      farMap?.map.tex.dispose(); farMap = null; farCover = null;
+      macroPairTex?.dispose(); macroPairTex = null;
+      for (const t of macroTexCache.values()) t.dispose();
+      macroTexCache.clear();
+      for (const t of farSunTexPool.values()) t.dispose();
+      farSunTexPool.clear();
+      farMap = null; farCover = null;
       tsunAtlas = null;   // §179 아틀라스 텍스처는 부른 쪽 소유(dispose 하지 않음)
       disposed = true;
       composer.dispose();

@@ -327,7 +327,8 @@ export function markCameraEvent(
     | 'volCompile'
     | 'volTexAlloc'
     | 'timeSlide'
-    | 'cldRebuild',
+    | 'cldRebuild'
+    | 'gpuGuard',
   detail?: string,
 ): void {
   if (!enabled) return;

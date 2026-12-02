@@ -146,7 +146,7 @@ const show = (tex: Texture, mode: number) => {
     const JOB_BASE_OPTIONS: Partial<VolumetricOptions> = {
       genus: true, coverRemap: true, weatherLod: null, shadowMinSunDeg: 12, sunMarch: [6, 250, 1.6], accurateSunBelowDeg: null, maxRayKm: null,
       flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2,
-      flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: true, physics: false, physicsIce: false, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macroGrad: false, billow: false, farSun: false, cloudAirShade: true, moonLight: true,
+      flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: true, physics: false, physicsIce: false, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macroGrad: false, billow: false, farSun: false, cloudAirShade: true, moonLight: true, takramSun: 'auto', takramSunLite: 'auto',
     };
     (window as unknown as Record<string, unknown>).__job = async (job: Job) => {
       // §grain 앞 grain 잡이 남긴 비용 변형·화소 오프셋만 되돌림(grain 잡이 없던 페이지에서는 아무것도 하지 않음).
@@ -228,16 +228,24 @@ const show = (tex: Texture, mode: number) => {
         }
         return { views: res, weatherMs: vol.weatherMs() };
       }
-      const ts = performance.now();
+      const g = renderer.getContext();
+      const px = new Uint8Array(4);
       let tex: Texture | null = null;
       if (job.out === 'direct') {
         for (let i = 0; i < frames; i++) vol.render(1 / 60);
         return { scene: vol.lastScene(), rgb: canvas.toDataURL('image/png') };
       }
-      for (let i = 0; i < frames; i++) tex = vol.renderToTexture(1 / 60);
-      { const g = renderer.getContext(); const px = new Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); }   // 화소 하나를 읽어 GPU 작업이 끝날 때까지 기다림 — finish() 는 SwiftShader 에서 기다리지 않음
-      const ms = (performance.now() - ts) / frames;
-      const out: Record<string, unknown> = { ms, scene: vol.lastScene(), weatherMs: vol.weatherMs(), flowInfo: vol.flowInfo(), waveInfo: vol.waveInfo(), farInfo: vol.farInfo(), airShade: vol.airShade(), city: vol.cityInfo(), physics: vol.physicsInfo(), glError: renderer.getContext().getError(),
+      // 0번 프레임(셰이더 컴파일 포함)과 1..N-1 프레임(순수 GPU 반복 렌더)을 분리 측정.
+      const t0f = performance.now();
+      tex = vol.renderToTexture(1 / 60);
+      g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);   // 화소 하나를 읽어 GPU 작업이 끝날 때까지 기다림
+      const firstMs = performance.now() - t0f;
+      const ts = performance.now();
+      for (let i = 1; i < frames; i++) tex = vol.renderToTexture(1 / 60);
+      if (frames > 1) g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);
+      const warmMs = frames > 1 ? (performance.now() - ts) / (frames - 1) : firstMs;
+      const ms = (firstMs + (frames > 1 ? warmMs * (frames - 1) : 0)) / frames;
+      const out: Record<string, unknown> = { ms, firstMs, warmMs, scene: vol.lastScene(), weatherMs: vol.weatherMs(), flowInfo: vol.flowInfo(), waveInfo: vol.waveInfo(), farInfo: vol.farInfo(), airShade: vol.airShade(), city: vol.cityInfo(), physics: vol.physicsInfo(), glError: g.getError(),
         bad: ((window as unknown as Record<string, unknown>).__badUniforms as () => string[])() };
       // §139 진단: fetch 레인 균일변수(구름·그림자 패스)
       {
@@ -277,10 +285,55 @@ const show = (tex: Texture, mode: number) => {
         '그리는 중…',
       ].join('\n');
       const jobs = await (await fetch(jobUrl)).json();
-      const job = (Array.isArray(jobs) ? jobs : [jobs])[Number(Q.get('jobIndex') ?? 0)];
-      const t1 = performance.now();
-      const r = await (window as unknown as { __job: (j: Job) => Promise<{ rgb?: string }> }).__job(job);
-      note.textContent = note.textContent.replace('그리는 중…', `${job.name} ${((performance.now() - t1) / 1000).toFixed(1)}s · errors ${errors.length}`);
+      const jobList = Array.isArray(jobs) ? jobs : [jobs];
+      const benchParam = Q.get('bench');
+      const curIdx = Number(Q.get('jobIndex') ?? 0);
+      const job = jobList[curIdx];
+      // 폰에서 URL 을 직접 고치지 않고 탭으로 비교 잡을 넘길 수 있는 상단 막대.
+      const nav = document.createElement('div');
+      nav.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;padding:6px 4px;background:#111';
+      {
+        const ba = document.createElement('a');
+        const bu = new URL(location.href);
+        bu.searchParams.set('bench', '26,27,28,29');
+        ba.href = bu.toString();
+        ba.textContent = '★연속벤치(26→29)';
+        ba.style.cssText = `padding:5px 8px;border-radius:6px;font:12px monospace;text-decoration:none;${benchParam ? 'background:#16a34a;color:#fff;font-weight:700' : 'background:#14532d;color:#bbf7d0'}`;
+        nav.appendChild(ba);
+      }
+      jobList.forEach((it, idx) => {
+        if (!it || (!/^takramSun/.test(it.name) && idx !== curIdx)) return;
+        const a = document.createElement('a');
+        const u = new URL(location.href);
+        u.searchParams.delete('bench');
+        u.searchParams.set('jobIndex', String(idx));
+        a.href = u.toString();
+        a.textContent = `${idx}:${it.name}`;
+        a.style.cssText = `padding:5px 8px;border-radius:6px;font:12px monospace;text-decoration:none;${!benchParam && idx === curIdx ? 'background:#2563eb;color:#fff;font-weight:700' : 'background:#222;color:#ccc'}`;
+        nav.appendChild(a);
+      });
+      if (nav.childElementCount > 1) document.body.insertBefore(nav, note);
+      const runJob = (window as unknown as { __job: (j: Job) => Promise<{ rgb?: string; ms?: number; firstMs?: number; warmMs?: number }> }).__job;
+      let r: { rgb?: string; ms?: number; firstMs?: number; warmMs?: number } = {};
+      if (benchParam) {
+        const idxs = benchParam.split(',').map(Number).filter(i => jobList[i]);
+        const lines: string[] = ['=== 연속 벤치 (컴파일 제외 순수 GPU steady ms/f) ==='];
+        for (const i of idxs) {
+          const bj = jobList[i];
+          note.textContent = lines.join('\n') + `\n실행 중: ${i}:${bj.name}…`;
+          const br = await runJob(bj);
+          r = br;
+          lines.push(`${i}:${bj.name.padEnd(16)} | frame0=${(br.firstMs ?? 0).toFixed(0).padStart(5)}ms | steady=${(br.warmMs ?? 0).toFixed(1).padStart(6)}ms/f`);
+        }
+        note.textContent = lines.join('\n') + `\nerrors: ${errors.length}`;
+      } else {
+        const t1 = performance.now();
+        r = await runJob(job);
+        const frameMsText = typeof r?.warmMs === 'number'
+          ? ` · steady ${r.warmMs.toFixed(1)}ms/f (frame0 ${(r.firstMs ?? 0).toFixed(0)}ms, ${job.frames ?? 48}f)`
+          : '';
+        note.textContent = note.textContent.replace('그리는 중…', `${job.name} ${((performance.now() - t1) / 1000).toFixed(1)}s${frameMsText} · errors ${errors.length}`);
+      }
       const progs = ((renderer.info as unknown as { programs?: { name?: string; diagnostics?: { runnable: boolean; programLog: string; vertexShader: { log: string }; fragmentShader: { log: string } } }[] }).programs ?? []);
       const bad = progs.filter(p => p.diagnostics && !p.diagnostics.runnable);
       note.textContent += `\nprograms ${progs.length} · 실패 ${bad.length}`;
@@ -299,9 +352,9 @@ const show = (tex: Texture, mode: number) => {
           for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(prog, i)!; if (!(u.type in SZ) && u.type !== gl.FLOAT_MAT2 && u.type !== gl.INT_VEC2 && u.type !== gl.INT_VEC3 && u.type !== gl.INT_VEC4 && u.type !== gl.UNSIGNED_INT) sm.push(u.name); }
           note.textContent += `\n  샘플러: ${sm.sort().join(',')}`;
           const fnv = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16); };
-          for (const sh of gl.getAttachedShaders(prog) ?? []) { const src = gl.getShaderSource(sh) ?? ''; if (gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER) (window as unknown as { __fragSrc: string }).__fragSrc = src; note.textContent += `\n  셰이더 ${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? '조각' : '정점'} 길이 ${src.length} 해시 ${fnv(src)}`; }
+          for (const sh of gl.getAttachedShaders(prog) ?? []) { const src = gl.getShaderSource(sh) ?? ''; if (gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER) (window as unknown as { __fragSrc: string }).__fragSrc = src; note.textContent += `\n  셰이더 ${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? '조각' : '정점'} 길이 ${src.length} 해시 ${fnv(src)}${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? ` · takramSunLite:${src.includes('vec4 gSunDl') ? 'ON' : 'OFF'}` : ''}`; }
           gl.useProgram(prog);
-          for (const name of ['genusDebugView', 'genusOn', 'genusSkyPhys', 'genusDeckOn', 'genusBeamTransmittance', 'genusThru', 'genusSunTopN', 'genusSunMaxM', 'minLayerHeights', 'maxLayerHeights', 'densityScales', 'bottomRadius', 'maxHeight', 'farOn', 'genusPlanar', 'genusTileM', 'scatteringCoefficient', 'absorptionCoefficient']) {
+          for (const name of ['genusDebugView', 'genusOn', 'genusSkyPhys', 'genusDeckOn', 'genusBeamTransmittance', 'genusThru', 'genusSunTopN', 'genusSunMaxM', 'maxIterationCountToSun', 'minSecondaryStepSize', 'secondaryStepScale', 'minLayerHeights', 'maxLayerHeights', 'densityScales', 'bottomRadius', 'maxHeight', 'farOn', 'genusPlanar', 'genusTileM', 'scatteringCoefficient', 'absorptionCoefficient']) {
             const loc = gl.getUniformLocation(prog, name);
             const v = loc ? gl.getUniform(prog, loc) : null;
             note.textContent += `\n  ${name}: ${loc ? JSON.stringify(v && (v as ArrayLike<number>).length ? Array.from(v as ArrayLike<number>).map(x => +(+x).toFixed(3)) : v) : '위치 없음'}`;

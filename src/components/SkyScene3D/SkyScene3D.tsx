@@ -3471,10 +3471,25 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const tVolTex0 = performance.now();
           volTex = vol.renderToTexture(dtSec);
           volRenderMs = performance.now() - tVolTex0;
-          if (rInfo) {
-            const dP = maxProgId() - progs0, dT = (rInfo.memory?.textures ?? 0) - texs0;
-            if (dP !== 0) markCameraEvent('volCompile', String(dP));
-            if (dT !== 0) markCameraEvent('volTexAlloc', String(dT));
+          const dP = rInfo ? maxProgId() - progs0 : 0;
+          const dT = rInfo ? (rInfo.memory?.textures ?? 0) - texs0 : 0;
+          if (dP !== 0) markCameraEvent('volCompile', String(dP));
+          if (dT !== 0) markCameraEvent('volTexAlloc', String(dT));
+          // GPU 안전장치(2026-12-02): 셰이더 컴파일 프레임(dP !== 0)은 빼고, 단일 볼륨 렌더가 250ms/700ms를 넘으면
+          // GPU watchdog(log_gpu_snapshot → signal 9)에 걸리기 전에 즉시 해상도·행진 걸음 수를 낮춥니다.
+          if (gov && dP === 0) {
+            const guard = gov.reportRenderMs(volRenderMs);
+            if (guard.scale != null && (volSet.volumetricAutoRes ?? true)) {
+              markCameraEvent('resScaleChange', `guard:${guard.scale.toFixed(2)}`);
+              vol.setResolutionScale(guard.scale);
+              volSettleRef.current = Math.max(volSettleRef.current, 18);
+            }
+            if (guard.guardChanged) {
+              markCameraEvent('gpuGuard', `${guard.guardLevel}(${volRenderMs.toFixed(0)}ms)`);
+              vol.setGpuGuardLevel?.(guard.guardLevel);
+            }
+            volumetricStats.gpuGuard = guard.guardLevel;
+            volumetricStats.resScale = vol.resolutionScale();
           }
           if (volSettleRef.current > 0) {
             volSettleRef.current--;
