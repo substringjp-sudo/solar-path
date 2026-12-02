@@ -143,9 +143,17 @@ async function loadEarthImageTexture(asset: unknown, what: string): Promise<THRE
     return null;
   }
 }
+// 월별 위성 지표(Blue Marble Next Generation 2004 의 12 달 판 — 눈 · 식생 · 계절 습지가 달마다 다름). 1536×768 JPEG(최대 확대에서도 위성 영상 자체가 한계라 2048 에서 줄임).
+const ALBEDO_BY_MONTH = [
+  require('../../../assets/earth/bluemarble_1536_01.jpg'), require('../../../assets/earth/bluemarble_1536_02.jpg'),
+  require('../../../assets/earth/bluemarble_1536_03.jpg'), require('../../../assets/earth/bluemarble_1536_04.jpg'),
+  require('../../../assets/earth/bluemarble_1536_05.jpg'), require('../../../assets/earth/bluemarble_1536_06.jpg'),
+  require('../../../assets/earth/bluemarble_1536_07.jpg'), require('../../../assets/earth/bluemarble_1536_08.jpg'),
+  require('../../../assets/earth/bluemarble_1536_09.jpg'), require('../../../assets/earth/bluemarble_1536_10.jpg'),
+  require('../../../assets/earth/bluemarble_1536_11.jpg'), require('../../../assets/earth/bluemarble_1536_12.jpg'),
+];
 export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null> {
-  const m = date.getUTCMonth() + 1;
-  return loadEarthImageTexture(m >= 4 && m <= 9 ? require('../../../assets/earth/bluemarble_2048_06.jpg') : require('../../../assets/earth/bluemarble_2048_12.jpg'), 'albedo');
+  return loadEarthImageTexture(ALBEDO_BY_MONTH[date.getUTCMonth()], 'albedo');
 }
 /**
  * 육지 SDF 4096×2048(같은 위성 영상의 바다 색에서 뽑음 — tools/globe-preview/make-land-sdf.js, 128 = 해안, 1 화소 = 4 단계).
@@ -1347,6 +1355,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const matRef = useRef<THREE.ShaderMaterial | null>(null);
   const lastMotionKeyRef = useRef('');
   const lodRef = useRef(0);
+  const albedoMonthRef = useRef(-1);
+  const albedoLoadSeq = useRef(0);
   const lodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const readyRef = useRef(false);
   const onReadyCbRef = useRef(onReadyChange);
@@ -1513,6 +1523,23 @@ export const EarthGlobeGL: React.FC<Props> = ({
     renderNow();
   });
 
+  // 달이 바뀌면(시간 슬라이더 · 날짜 선택) 그 달의 지표 그림으로 바꿈 — 섞지 않고 통째로(요청). 빠르게 넘길 때는 마지막 달만 반영.
+  const albedoMonth = (selectedDate ?? new Date()).getUTCMonth();
+  useEffect(() => {
+    const mat = matRef.current;
+    if (!mat || albedoMonthRef.current < 0 || albedoMonthRef.current === albedoMonth) return;
+    albedoMonthRef.current = albedoMonth;
+    const seq = ++albedoLoadSeq.current;
+    void loadEarthAlbedoTexture(new Date(Date.UTC(2004, albedoMonth, 15))).then((tex) => {
+      if (!tex || seq !== albedoLoadSeq.current || matRef.current !== mat) { tex?.dispose(); return; }
+      const old = mat.uniforms.uAlbedoTex.value as THREE.Texture | null;
+      mat.uniforms.uAlbedoTex.value = tex;
+      mat.uniforms.uAlbedoValid.value = 1;
+      old?.dispose();
+      renderNow();
+    });
+  }, [albedoMonth]);
+
   useEffect(() => () => {
     if (lodTimerRef.current) clearTimeout(lodTimerRef.current);
     readyRef.current = false;
@@ -1663,6 +1690,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
       renderNow();
     }
 
+    albedoMonthRef.current = (p.selectedDate ?? new Date()).getUTCMonth();
     const albedo = await loadEarthAlbedoTexture(p.selectedDate ?? new Date());
     if (albedo && matRef.current === mat) {
       mat.uniforms.uAlbedoTex.value = albedo;
