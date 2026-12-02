@@ -154,6 +154,16 @@ export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null
 export function loadEarthBathyTexture(): Promise<THREE.Texture | null> {
   return loadEarthImageTexture(require('../../../assets/earth/bathy_2048.png'), 'bathy');
 }
+/** 월별 운량 기후값(tools/globe-preview/build-cloud-clim.js — NASA GIBS MODIS Terra 2024, 달마다 3 일). */
+export function loadEarthCloudClimTexture(): Promise<THREE.Texture | null> {
+  return loadEarthImageTexture(require('../../../assets/earth/cloud_clim_2024.png'), 'cloud climatology');
+}
+/** 날짜 → 월 위치(0 = 1 월 1 일, 12 = 다음 1 월 1 일). 셰이더가 앞뒤 달을 섞음. */
+export function cloudMonthOf(d: Date): number {
+  const y = d.getUTCFullYear(), m = d.getUTCMonth();
+  const start = Date.UTC(y, m, 1), next = Date.UTC(y, m + 1, 1);
+  return m + (d.getTime() - start) / (next - start);
+}
 export function loadEarthLandSdfTexture(): Promise<THREE.Texture | null> {
   return loadEarthImageTexture(require('../../../assets/earth/land_sdf_4096.png'), 'land sdf');
 }
@@ -425,6 +435,17 @@ uniform float uAlbedoValid;
 // 해저 깊이(정거원통 2048×1024, d = 8000 m · v², 0 = 육지). 내장 DEM(256 px)의 네모 얕은 바다 조각 대신.
 uniform sampler2D uBathyTex;
 uniform float uBathyValid;
+// 월별 운량 기후값(NASA GIBS MODIS Terra 일일 운량 2024 년 달마다 3 일 평균, 4×3 칸 · 칸 360×180, 1 월 = 왼쪽 위). uCloudMonth = 0~12(월 + 일 비율).
+uniform sampler2D uCloudClimTex;
+uniform float uCloudClimValid;
+uniform float uCloudMonth;
+float cloudClimAt(float m, vec2 uv) {
+  float mi = mod(floor(m), 12.0);
+  vec2 cell = vec2(mod(mi, 4.0), floor(mi / 4.0));
+  // 칸 가장자리에서 옆 칸이 번지지 않게 반 화소 안쪽으로.
+  vec2 inC = vec2(clamp(uv.x, 0.5 / 360.0, 1.0 - 0.5 / 360.0), clamp(uv.y, 0.5 / 180.0, 1.0 - 0.5 / 180.0));
+  return texture2D(uCloudClimTex, (cell + inC) / vec2(4.0, 3.0)).r;
+}
 
 const float PI = 3.14159265359;
 const float RAD = 0.01745329252;
@@ -710,6 +731,19 @@ void main() {
     float midStorm = exp(-pow((absLat - 50.0) / 12.5, 2.0)) * 0.13;
     float cCover = clamp(cRaw + itcz + midStorm - subtropDry, 0.0, 1.0);
     float cloudAlpha = smoothstep(0.50, 0.78, cCover) * 0.86 * smoothstep(0.5, 0.95, uMorph);
+    if (uCloudClimValid > 0.5) {
+      // 실측 운량 f(칸 면적 중 구름 비율): 잡음 무늬를 대략 고른 분포로 펴서(fbm 평균 ~0.5 · 폭 ~0.3) 1 − f 문턱을 넘는 곳만 구름 → 칸마다 f 만큼 덮임.
+      //   위도별 가중치(ITCZ · 아열대 · 폭풍대)는 실측이 대신하므로 안 씀. 모양은 그대로 잡음(작은 구름 · 그림자는 다음 단계).
+      float mA = uCloudMonth - 0.5, fr = fract(mA);
+      float f = mix(cloudClimAt(mA, vec2(eqU, eqV)), cloudClimAt(mA + 1.0, vec2(eqU, eqV)), fr);
+      // 더 촘촘한 단계를 섞어 덩어리를 잘게(옛 잡음은 ~1000 km 덩어리).
+      float cFine = fbm3(cPos * 34.0 + swirl * 2.2);
+      float nMix = cMacro * 0.45 + cDetail * 0.30 + cFine * 0.25;
+      float nU = clamp((nMix - 0.5) / 0.22 + 0.5, 0.0, 1.0);
+      // MODIS 운량은 얇은 권운까지 셈 → 문턱을 넘은 정도로 두께가 서서히 늘게(가장자리 · 얇은 곳 반투명, 속만 짙음).
+      float cExcess = clamp((nU - (1.0 - f)) / 0.45, 0.0, 1.0);
+      cloudAlpha = (1.0 - exp(-3.2 * cExcess * cExcess)) * 0.95 * smoothstep(0.5, 0.95, uMorph);
+    }
 
     if (cloudAlpha > 0.005) {
       // 구름 아래 지표면/바다 음영
@@ -898,6 +932,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
     m.uniforms.uOpacity.value = p.opacity;
     m.uniforms.uSunDeclDeg.value = p.subsolar.latitude;
     m.uniforms.uTimeHours.value = (curDate.getTime() / 3600000) % 2400;
+    m.uniforms.uCloudMonth.value = cloudMonthOf(curDate);
 
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
@@ -1044,6 +1079,9 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uAlbedoValid: { value: 0 },
         uBathyTex: { value: null },
         uBathyValid: { value: 0 },
+        uCloudClimTex: { value: null },
+        uCloudClimValid: { value: 0 },
+        uCloudMonth: { value: cloudMonthOf(p.selectedDate ?? new Date()) },
       },
     });
 
@@ -1092,6 +1130,11 @@ export const EarthGlobeGL: React.FC<Props> = ({
       mat.uniforms.uAlbedoTex.value = albedo;
       mat.uniforms.uAlbedoValid.value = 1;
       renderNow();
+    }
+    const clim = await loadEarthCloudClimTexture();
+    if (clim && matRef.current === mat) {
+      mat.uniforms.uCloudClimTex.value = clim;
+      mat.uniforms.uCloudClimValid.value = 1;
     }
     const bathy = await loadEarthBathyTexture();
     if (bathy && matRef.current === mat) {
