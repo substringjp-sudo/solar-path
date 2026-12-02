@@ -50,6 +50,8 @@ export interface SkySettings {
   volumetricFarSun?: boolean;
   /** 구름 빛 진단 보기(개발 패널, 기본 0 끔): 1 직사+확산 · 2 하늘빛 · 3 지면 반사 · 4 거짓색(빔 투과/τ/하늘빛 바닥) · 5 이상값(NaN·Inf·음수). */
   volumetricCloudDebug?: number;
+  /** 조각구름 3차원 확산광(volumetricScene `cloudDiffuse3d`, 기본 켬 0.4) — 끄면 이전 빛(구름 속 고른 회색). 2026-12-02 */
+  volumetricDiffuse3d?: boolean;
   /** 구름 알갱이 다듬기(표본 누적 + 정착 뒤 몇 초 더 그림, PR #171). 끄면 그 전과 같음. 기본 켬. */
   volumetricRefine?: boolean;
   /** 땅 알갱이(실험, 기본 0 끔): 1 켬(위치 표본) — 땅 · 건물을 구름과 같은 표본 방식으로(volumetricScene `GROUND_GRAIN_GLSL`). */

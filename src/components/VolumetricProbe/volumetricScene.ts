@@ -61,7 +61,7 @@ import {
   STBN_TEXTURE_WIDTH,
 } from '@takram/three-geospatial';
 import { patchSpectralGenerator, renderAtmosphere } from './spectralAtmosphere';
-import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusLight, setTakramSunLite } from './cloudGenus';
+import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite } from './cloudGenus';
 import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn, genusEnvelope, genusLayerShape, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, patchGenusShader, planFlowScene, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
@@ -640,6 +640,8 @@ export interface VolumetricOptions extends TsunOptions {
   cloudAccum: number;
   /** 구름 빛 진단 보기(cloudGenus `setGenusDebugView`, 0 끔 · 1~5). 폰 ↔ 맥북 단계별 비교용, 기본 끔. */
   cloudDebugView: number;
+  /** 조각구름 3차원 확산광 배율(cloudGenus `setGenusDiff3D`, 0 끔) — 해 쪽 경로 τ 의 두-흐름 투과로 구름 속 빛이 서서히 줄게. */
+  cloudDiffuse3d: number;
   /** 진단(2026-11-30, 기본 null): 물리 빛의 해 쪽 직선 추적 걸음 수(genusSunTopN) 덮어쓰기. 0 = takram 짧은 행진 + 그림자 지도. 폰 Adreno 가르기용. */
   debugSunTopN: number | null;
   /**
@@ -707,7 +709,7 @@ export const GROUND_GRAIN_GLSL = [
   '  return clamp(c / tsz, vec2(0.0), vec2(1.0));',
   '}',
 ].join('\n');
-export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, debugSunTopN: null, takramSun: 'auto', takramSunLite: 'auto', sunBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
+export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, cloudDiffuse3d: 0, debugSunTopN: null, takramSun: 'auto', takramSunLite: 'auto', sunBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, ...TSUN_OPTIONS_OFF };
 
 export interface VolumetricScene {
   camera: Camera;
@@ -2401,6 +2403,7 @@ export async function createVolumetricScene(
     for (const m of genusMats) setGenusLight(m, light);
     setTakramSunLite(clouds.cloudsPass.currentMaterial as never, !bakeEnabled && takramSunLite());
     for (const m of genusMats) setGenusDebugView(m, opt.cloudDebugView);
+    for (const m of genusMats) setGenusDiff3D(m, opt.cloudDiffuse3d);
     // §26 가장자리 거칠기(종류 모형이 켜진 경우만 — 끄면 takram 그대로).
     for (const m of genusMats) setEdgeRough(m as never, opt.genus ? opt.edgeRough : 0);
     const rmU = (clouds.cloudsPass.resolveMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;

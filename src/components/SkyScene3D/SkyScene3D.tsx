@@ -253,6 +253,8 @@ const sunDirRayVec = new THREE.Vector3();
  * 볼륨 구름 정착 뒤 다듬기 프레임 수. 시간 업스케일(1/16) 에서 화소마다 표본이 16 프레임에 하나 → 96 프레임이면 화소당 표본 ~6 개를
  * 더 얻어 누적(cloudAccum 0.25)이 행진 지터 잡음을 평균합니다. 30 fps 에서 ~3 초, 손을 대면 멈춥니다.
  */
+/** 조각구름 3차원 확산광 배율(volumetricScene `cloudDiffuse3d`) — 하네스 비교(2026-12-02): 0.7 이상은 구름 속이 고르게 하얘져 대비를 잃음, 0.4 가 계조 · 대비 균형. */
+const CLOUD_DIFFUSE_3D_APP = 0.4;
 const VOL_REFINE_FRAMES = 96;
 /** 다듬기 시간 상한(ms) — 느린 기기에서 프레임 수를 다 못 채워도 여기서 멈춥니다. */
 const VOL_REFINE_MAX_MS = 2500;
@@ -3152,7 +3154,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const effBillow = isLowSpec ? false : (volSet.volumetricBillow ?? true);
         const effCells = !isLowSpec;
         const effEdgeRough = isLowSpec ? 0 : 0.5;
-        const qKey = `${q}|${effRes}|${isLowSpec ? 1 : 0}|${(volSet.volumetricFlow ?? true) ? 1 : 0}|${(volSet.volumetricFlowUv ?? true) ? 1 : 0}|${volSet.volumetricPhysics ? 1 : 0}|${volSet.volumetricPhysicsIce ? 1 : 0}|${volSet.volumetricMacro ?? 1}|${volSet.volumetricMorph ? 1 : 0}|${effBillow ? 1 : 0}|${volSet.volumetricFill ?? true ? 1 : 0}|${volSet.volumetricAccurateSun ?? true ? 1 : 0}|${volSet.volumetricLowSunShadow ?? true ? 1 : 0}|${volSet.volumetricFarSun ?? true ? 1 : 0}|${volSet.volumetricSheetDiffuse ?? true ? 1 : 0}|${volSet.volumetricClampInscatter ?? true ? 1 : 0}|${volSet.volumetricIrradianceLogMu ?? true ? 1 : 0}|${(volSet.volumetricRefine ?? true) && !isLowSpec ? 1 : 0}|${volSet.volumetricCloudSpeed ?? 1}|${volSet.volumetricCloudLife ?? 1}|${volSet.volumetricCloudDebug ?? 0}`;
+        const qKey = `${q}|${effRes}|${isLowSpec ? 1 : 0}|${(volSet.volumetricFlow ?? true) ? 1 : 0}|${(volSet.volumetricFlowUv ?? true) ? 1 : 0}|${volSet.volumetricPhysics ? 1 : 0}|${volSet.volumetricPhysicsIce ? 1 : 0}|${volSet.volumetricMacro ?? 1}|${volSet.volumetricMorph ? 1 : 0}|${effBillow ? 1 : 0}|${volSet.volumetricFill ?? true ? 1 : 0}|${volSet.volumetricAccurateSun ?? true ? 1 : 0}|${volSet.volumetricLowSunShadow ?? true ? 1 : 0}|${volSet.volumetricFarSun ?? true ? 1 : 0}|${volSet.volumetricSheetDiffuse ?? true ? 1 : 0}|${volSet.volumetricClampInscatter ?? true ? 1 : 0}|${volSet.volumetricIrradianceLogMu ?? true ? 1 : 0}|${(volSet.volumetricRefine ?? true) && !isLowSpec ? 1 : 0}|${volSet.volumetricCloudSpeed ?? 1}|${volSet.volumetricCloudLife ?? 1}|${volSet.volumetricCloudDebug ?? 0}|${volSet.volumetricDiffuse3d ?? true ? 1 : 0}`;
         if (qKey !== volQualityRef.current) {
           const prevKey = volQualityRef.current;
           vol.setQuality(q);
@@ -3179,6 +3181,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             cloudAccum: ((volSet.volumetricRefine ?? true) && !isLowSpec) ? 0.25 : 1,
             keepIceShaderLoaded: Boolean(volSet.volumetricPhysics && volSet.volumetricPhysicsIce),
             cloudDebugView: volSet.volumetricCloudDebug ?? 0,
+            cloudDiffuse3d: (volSet.volumetricDiffuse3d ?? true) ? CLOUD_DIFFUSE_3D_APP : 0,
           }, false);
           // 고화질 → 저화질 전환 시에는 기존 구름 타일을 그대로 재사용하고, 저화질 → 고화질로 올릴 때만 S=128 타일이었다면 고해상도(S=256) 재합성을 트리거합니다.
           if (!prevKey || (!isLowSpec && lastVolIsFastRef.current)) {
@@ -3472,7 +3475,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }
           if (volSettleRef.current > 0) {
             volSettleRef.current--;
-            if (volSettleRef.current === 0 && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0) { volRefineRef.current = VOL_REFINE_FRAMES; volRefineStartRef.current = performance.now(); }
+            // 도트 모드(저화질)도 다듬기: 정착 18 프레임에서 멈추면 표본 잡음이 굳어 자글거림(2026-12-02 사용자). 도트 버퍼(384 줄)라 프레임이 쌈 — 상한 2.5 초 그대로.
+            if (volSettleRef.current === 0 && (skySettingsRef.current.volumetricRefine ?? true)) { volRefineRef.current = VOL_REFINE_FRAMES; volRefineStartRef.current = performance.now(); }
             if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
           } else if (volRefineRef.current > 0 && (isInteractingNow || isSlidingNow || performance.now() - volRefineStartRef.current > VOL_REFINE_MAX_MS)) {
             volRefineRef.current = 0;   // 손을 대거나 시간 상한을 넘기면 다듬기를 끝냄(느린 기기에서 오래 붙잡지 않게)

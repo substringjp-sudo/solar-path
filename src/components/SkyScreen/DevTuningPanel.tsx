@@ -153,6 +153,7 @@ const VolumetricPerfRow: React.FC = () => {
   const sunBake = useCelestialStore(s => s.sunBakePref);
   const refine = useCelestialStore(s => s.skySettings.volumetricRefine ?? true);
   const cloudDebug = useCelestialStore(s => s.skySettings.volumetricCloudDebug ?? 0);
+  const diff3d = useCelestialStore(s => s.skySettings.volumetricDiffuse3d ?? true);
   const groundGrain = useCelestialStore(s => s.skySettings.volumetricGroundGrain ?? 1);
   const cloudLife = useCelestialStore(s => s.skySettings.volumetricCloudLife ?? 1);
   const cloudSpeed = useCelestialStore(s => s.skySettings.volumetricCloudSpeed ?? 1);
@@ -216,6 +217,10 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 해 쪽 두께 미리 굽기(2026-12-02) — 켜짐/꺼짐/자동(Adreno 면 끔). 구름 셰이더를 다시 만들어야 해서 바꾼 뒤 앱 재시작. 폰에서 구름이 하얗게 나오면 끄세요. */}
         <TouchableOpacity onPress={() => useCelestialStore.getState().setSunBakePref(sunBake === undefined ? true : sunBake === true ? false : undefined)} style={chip(sunBake === true)}>
           <Text style={styles.volChipText}>{sunBake === undefined ? '굽기 자동' : sunBake ? '굽기 켬(재시작)' : '굽기 끔(재시작)'}</Text>
+        </TouchableOpacity>
+        {/* 구름 속 3차원 확산광(2026-12-02, 기본 켬) — 끄면 이전 빛(해 받는 가장자리만 밝고 속은 고른 회색). 폰 A/B 판정용 */}
+        <TouchableOpacity onPress={() => set({ volumetricDiffuse3d: !diff3d })} style={chip(diff3d)}>
+          <Text style={styles.volChipText}>구름 속 확산</Text>
         </TouchableOpacity>
         {/* 장면 내보내기 — 지금 장면(입력 · 옵션 · 시선)을 볼륨 하네스 작업 JSON 으로 공유 시트에 냄. 맥북 run-desktop.js 로 폰 화면 재현(2026-11-29). */}
         <TouchableOpacity onPress={() => { const j = exportSceneJob(); Share.share({ message: j ?? '장면 없음(볼륨 하늘이 아직 안 만들어짐)' }).catch(() => {}); }} style={styles.volChip}>

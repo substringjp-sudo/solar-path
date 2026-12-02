@@ -1547,9 +1547,15 @@ const VEC_UNIFORMS = ['genusOn', 'genusMode', 'genusBase', 'genusTop', 'genusEdg
  *  - genusDeckOn · genusDeckW: 운량이 높은(옆으로 넓은) 층은 1차원 판 확산(두-흐름), 좁은 조각구름은 직선 추적 음영 — 운량 0.6→0.95 에서 섞음.
  *  - genusSkyPhys: 조각구름 그늘의 하늘빛 = 위쪽 기둥 두께의 두-흐름 확산 투과(경험식 "높이 × 가림 바닥 0.35" 대신).
  */
-export const GENUS_LIGHT_DECL = 'uniform float genusSunMaxM;\nuniform float genusSunTopN;\nuniform float genusSkyPhys;\nuniform float genusDeckOn;\nuniform vec4 genusDeckW;\nuniform float genusDebugView;\n#define GENUS_DIFFW max(genusThru, genusDeckW * genusDeckOn)';
+export const GENUS_LIGHT_DECL = 'uniform float genusSunMaxM;\nuniform float genusSunTopN;\nuniform float genusSkyPhys;\nuniform float genusDeckOn;\nuniform vec4 genusDeckW;\nuniform float genusDebugView;\nuniform float genusDiff3D;\n#define GENUS_DIFFW max(genusThru, genusDeckW * genusDeckOn)';
 /** 해 쪽 추적을 멈추는 두께(직사광 e^−24). */
 export const SUN_MARCH_EARLY_TAU = 24;
+/**
+ * 경량 해 쪽 추적(injectTakramSunLite)의 일찍 멈추기 두께. 직사광만 보면 24 면 충분하지만, 3차원 확산광(setGenusDiff3D)은
+ * T(τ) = 1/(1 + 0.11τ) 라 τ 24 → 80 사이(0.27 → 0.10)가 구름 속 계조 — 24 에서 자르면 깊은 곳이 모두 같은 회색(2026-12-02).
+ * 걸음 수는 그대로(최대 4)라 비용은 남은 걸음 몇 번의 2D 날씨 읽기.
+ */
+export const TAKRAM_LITE_EARLY_TAU = 80;
 /** 판 확산 비중: 전천 덮임이 닫히기 전(운량 0.82 이하)은 0, 0.95 이상 1(smoothstep) — 조각·구멍 뚫린 구름대의 3D 자기 그늘 보존. */
 export function deckWeight(cover: number): number {
   const t = Math.max(0, Math.min(1, (cover - 0.82) / 0.13));
@@ -1576,6 +1582,7 @@ function initGenusLightUniforms(mat: PatchableMaterial): void {
   mat.uniforms.genusDeckOn = { value: 0 };
   mat.uniforms.genusDeckW = { value: new Vector4() };
   mat.uniforms.genusDebugView = { value: 0 };
+  mat.uniforms.genusDiff3D = { value: 0 };
 }
 export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; skyPhys: boolean; deck: boolean } | null): void {
   if (!mat.uniforms.genusSunTopN) return;
@@ -1592,10 +1599,31 @@ export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; 
  * 1~3 은 실제 단위라 같은 노출 · 톤매핑을 거침. 4 · 5 는 해 조도 × 1/4π 크기로 칠함.
  */
 export const CLOUD_DEBUG_VIEW_COUNT = 11;
+/**
+ * 3차원 확산광 세기(2026-12-02, 0 = 끔). 조각구름(판 확산 비중 밖)에서 해 받는 면으로 들어간 빛이 구름 속으로 퍼지며 줄어드는 몫을
+ * **해 쪽 경로 광학두께 τ_sun**(셰이더가 이미 걸은 3D 값)의 두-흐름 확산 투과로: J = E_sun · μ_eff · T(τ_sun) · (1 − e^(−τ_sun)) / π,
+ * T(τ) = 1/(1 + 0.75(1−g)τ), g = 0.85, μ_eff = 0.5(울퉁불퉁한 해 받는 면의 평균 코사인). 이 값에 곱하는 배율.
+ * 왜: 다중 산란 근사(gSimT)와 역광 감쇠가 겹쳐 τ_sun ≈ 5 를 넘으면 햇빛 몫이 0 → 구름 속은 기둥(수직) 확산장 · 하늘빛만 남아
+ * 해 받는 가장자리만 밝고 안쪽은 고른 회색(사용자: "해에서 먼 덩어리를 어둡게 칠한 느낌", 2026-12-02).
+ * 실제 적운: 그늘 면 휘도 ≈ 해 받는 면의 ~0.2(τ 40 지름 1 km: T ≈ 0.18) 이고 그 사이가 τ_sun 따라 서서히 바뀜.
+ */
+export function setGenusDiff3D(mat: PatchableMaterial, k: number): void {
+  if (mat.uniforms.genusDiff3D) mat.uniforms.genusDiff3D.value = k;
+}
 export function setGenusDebugView(mat: PatchableMaterial, view: number): void {
   if (mat.uniforms.genusDebugView) mat.uniforms.genusDebugView.value = view;
 }
 
+/** 3차원 확산광 항(setGenusDiff3D) — 구름 패스의 "Finally multiply by scattering" 앞(하늘빛 · 확산장 다음)에 넣음. 균일변수 0 이면 건너뜀. */
+const DIFF3D_GLSL = [
+  '      if (genusDiff3D > 0.0) {',
+  '        // 3차원 확산광: 해 쪽 경로 τ 의 두-흐름 확산 투과 — 구름 속이 해 받는 면에서 멀수록 서서히 어두워짐(setGenusDiff3D).',
+  `        float gT3 = 1.0 / (1.0 + ${(0.75 * (1 - 0.85)).toFixed(4)} * opticalDepth);`,
+  '        float gW3 = dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
+  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gT3 * (1.0 - exp(-opticalDepth)) * gW3;',
+  '      }',
+  '',
+].join('\n');
 /**
  * 셰이더 패치 — 구름 패스와 그림자 패스 둘 다(같은 clouds.glsl). genusOn = 0 인 층은 takram 그대로입니다.
  * 기준 문자열이 없으면(takram 판이 바뀜) throw — 조용히 틀리지 않게.
@@ -1652,6 +1680,10 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     if (src.includes(powOrig)) {
       src = src.replace(powOrig, 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(0.82, 0.97, cosTheta) * exp(-0.6 * opticalDepth)) * exp(-media.extinction * powderExponent);');
     }
+  }
+  {
+    const fin = '      // Finally multiply by scattering.\n';
+    if (src.includes(fin) && src.includes(amb)) src = src.replace(fin, DIFF3D_GLSL + fin);
   }
   // §25 해 쪽 직선 추적을 구름층 꼭대기까지(기하로 정한 거리, N 걸음, 기하급수 1.6배) — 고도 문턱 없는 자기 그늘. genusSunTopN 0 이면 takram 그대로.
   if (src.includes('vec4 marchClouds(')) src = src.replace('vec4 marchClouds(', [
@@ -2423,7 +2455,7 @@ export function injectTakramSunLite(base: string): string {
   let src = grainReplace(base, TAKRAM_SUN_LOOP, [
     ...(hasLite ? ['  gLite = 1.0;'] : []),
     TAKRAM_SUN_LOOP,
-    `    if (opticalDepth > ${SUN_MARCH_EARLY_TAU.toFixed(1)}) break;`,
+    `    if (opticalDepth > ${TAKRAM_LITE_EARLY_TAU.toFixed(1)}) break;`,
   ].join('\n'), 'takramSunLite loop');
   src = grainReplace(src, GRAIN_SUN_SAMPLE, [
     '    WeatherSample weather = sampleWeather(uv, height, mipLevel);',
