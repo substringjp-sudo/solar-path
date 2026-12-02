@@ -161,6 +161,11 @@ export function loadEarthBathyTexture(): Promise<THREE.Texture | null> {
 export function loadEarthCloudClimTexture(): Promise<THREE.Texture | null> {
   return loadEarthImageTexture(require('../../../assets/earth/cloud_snap_2024.png'), 'cloud snapshot');
 }
+/** 해 바로 아래 위도 · 경도 → 지구 좌표 단위 벡터(셰이더 nEarth 와 같은 축: x = cosφ·sinλ, y = sinφ, z = cosφ·cosλ). */
+export function sunEarthOf(latDeg: number, lonDeg: number): THREE.Vector3 {
+  const la = (latDeg * Math.PI) / 180, lo = (lonDeg * Math.PI) / 180;
+  return new THREE.Vector3(Math.cos(la) * Math.sin(lo), Math.sin(la), Math.cos(la) * Math.cos(lo));
+}
 /** 날짜 → 월 위치(0 = 1 월 1 일, 12 = 다음 1 월 1 일). 셰이더가 앞뒤 달을 섞음. */
 export function cloudMonthOf(d: Date): number {
   const y = d.getUTCFullYear(), m = d.getUTCMonth();
@@ -443,6 +448,8 @@ uniform float uBathyValid;
 uniform sampler2D uCloudClimTex;
 uniform float uCloudClimValid;
 uniform float uCloudMonth;
+// 해 방향(지구 좌표 단위 벡터, 해 바로 아래 위도 · 경도) — 구름 음영 · 땅 그림자.
+uniform vec3 uSunEarth;
 float cloudClimAt(float m, vec2 uv) {
   float mi = mod(floor(m), 12.0);
   vec2 cell = vec2(mod(mi, 4.0), floor(mi / 4.0));
@@ -506,6 +513,24 @@ float cloudFieldN(vec3 p, vec3 w, float nOct) {
 float cloudFieldU(float n, float sd) {
   float x = (n - 0.50) / sd;
   return 0.5 * (1.0 + tanh(0.7978845 * (x + 0.044715 * x * x * x)));
+}
+
+// 한 점의 구름 (불투명도, 두께 0~1, 꼭대기 높이 0~1). 본 구름 · 음영(옆 점 높이) · 땅 그림자(해 쪽 점 불투명도)가 같은 식을 씀.
+//   높이는 두께처럼 1 에서 꽉 차지 않게(문턱 넘은 정도 그대로 0~2.5) — 구름 안쪽도 잡음 무늬를 따라 오르내려 낮은 해에 요철 음영.
+vec3 cloudAT(vec3 pW, vec3 windV, float nOct, float f, float wC) {
+  float n = cloudFieldN(pW, windV, nOct);
+  // 장의 퍼짐은 쌓은 단계 수에 따라(게인 0.72 값 잡음 실측: 2 단계 0.132 · 4 단계 0.099 · 8 단계 0.080 · 11 단계 0.077).
+  float nU = cloudFieldU(n, 0.077 + 0.055 * exp(-0.55 * (nOct - 2.0)));
+  // 문턱을 넘은 정도 → 광학두께 → 불투명도(얇은 권운까지 센 운량이라 가장자리 · 얇은 곳 반투명).
+  float exRaw = (nU - (1.0 - f)) / max(0.6 * f + 0.1, 0.12);
+  float ex = clamp(exRaw, 0.0, 1.0);
+  float aFine = 1.0 - exp(-3.0 * ex * ex);
+  // 멀리서(빠진 작은 단계가 많을수록)는 문턱 대신 운량을 그대로 덮임으로 — 화소 하나가 그 칸 구름의 평균.
+  //   문턱을 넓히던 첫 판은 두꺼운 판(f ≥ 0.9, 6 월 칸의 40 %)까지 반투명하게 만들어 스냅샷의 소용돌이 · 전선 구조가 지워졌음.
+  //   MODIS 운량은 칸에 구름이 조금만 있어도 1 쪽이라 f^1.5(얇은 · 부분 구름 몫 낮춤).
+  float aCoarse = pow(f, 1.5) * 0.92;
+  float hTop = mix(clamp(exRaw, 0.0, 2.5) / 2.5, f, wC);
+  return vec3(mix(aFine, aCoarse, wC), mix(smoothstep(0.0, 0.7, ex), smoothstep(0.4, 0.95, f), wC), hTop);
 }
 
 float fbm3(vec3 p) {
@@ -765,6 +790,8 @@ void main() {
     float cCover = clamp(cRaw + itcz + midStorm - subtropDry, 0.0, 1.0);
     float cloudAlpha = smoothstep(0.50, 0.78, cCover) * 0.86 * smoothstep(0.5, 0.95, uMorph);
     float cloudThick = 1.0;   // 두께(0 얇음 ~ 1 짙음) — 아래 구름 색 밝기
+    float cloudBump = 1.0;    // 구름 꼭대기 비탈의 해 받이(평평 = 1)
+    float cloudShadow = cloudAlpha;   // 이 점의 땅을 가리는 구름(옛 잡음 구름은 바로 위 그대로)
     if (uCloudClimValid > 0.5) {
       // 실측 운량 f(칸 면적 중 구름 비율) + 여러 축척 구름 장 하나: 장을 고른 분포로 펴서 1 − f 문턱을 넘는 곳만 구름 → 칸마다 f 만큼 덮임.
       //   운량이 높으면 큰 단계가 지배해 이어진 판, 중간이면 문턱이 작은 단계에 걸려 부서진 적운장. 위도별 가중치 규칙은 쓰지 않음.
@@ -785,25 +812,43 @@ void main() {
       float nOct = clamp(log2(40030.0 / 24.0 / (3.0 * pxKm)) / log2(2.03) + 1.0, 2.0, 11.0);
       // 큰 소용돌이 휘기(약하게 — 세게 하면 작은 축척이 한쪽으로 늘어 줄무늬).
       vec3 pW = normalize(cEarth + swirl * 0.12);
-      float n = cloudFieldN(pW, windV, nOct);
-      // 장의 퍼짐은 쌓은 단계 수에 따라(게인 0.72 값 잡음 실측: 2 단계 0.132 · 4 단계 0.099 · 8 단계 0.080 · 11 단계 0.077).
-      float nU = cloudFieldU(n, 0.077 + 0.055 * exp(-0.55 * (nOct - 2.0)));
-      // 문턱을 넘은 정도 → 광학두께 → 불투명도(얇은 권운까지 센 운량이라 가장자리 · 얇은 곳 반투명).
-      float ex = clamp((nU - (1.0 - f)) / max(0.6 * f + 0.1, 0.12), 0.0, 1.0);
-      float tauC = 3.0 * ex * ex;
-      float aFine = 1.0 - exp(-tauC);
-      // 멀리서(빠진 작은 단계가 많을수록)는 문턱 대신 운량을 그대로 덮임으로 — 화소 하나가 그 칸 구름의 평균.
-      //   문턱을 넓히던 첫 판은 두꺼운 판(f ≥ 0.9, 6 월 칸의 40 %)까지 반투명하게 만들어 스냅샷의 소용돌이 · 전선 구조가 지워졌음.
-      //   MODIS 운량은 칸에 구름이 조금만 있어도 1 쪽이라 f^1.5(얇은 · 부분 구름 몫 낮춤).
-      float aCoarse = pow(f, 1.5) * 0.92;
       float wC = 0.85 * clamp((11.0 - nOct) / 7.0, 0.0, 1.0);
-      cloudAlpha = mix(aFine, aCoarse, wC) * 0.96 * smoothstep(0.5, 0.95, uMorph);
-      cloudThick = mix(smoothstep(0.0, 0.7, ex), smoothstep(0.4, 0.95, f), wC);
+      vec3 at = cloudAT(pW, windV, nOct, f, wC);
+      cloudAlpha = at.x * 0.96 * smoothstep(0.5, 0.95, uMorph);
+      cloudThick = at.y;
+
+      // ── 구름 음영 · 땅 그림자(2026-12-02) ──
+      // 해 방향(지구 좌표, 구름 흐름과 같이 돌림) → 이 점에서 해 쪽 접선 방향 sT, 해 고도 sinA.
+      vec3 sunE = normalize(vec3(uSunEarth.x * cd + uSunEarth.z * sd, uSunEarth.y, -uSunEarth.x * sd + uSunEarth.z * cd));
+      float sinA = dot(sunE, cEarth);
+      vec3 sT = sunE - cEarth * sinA;
+      float sTl = length(sT);
+      if (sinA > -0.05 && sTl > 1e-4 && day > 0.01) {
+        sT /= sTl;
+        float cosA = sqrt(max(0.0, 1.0 - sinA * sinA));
+        float nOctS = min(nOct, 7.0);   // 음영 · 그림자는 7 단계까지(비용)
+        // (1) 구름 자체 음영: 꼭대기 높이 h = 5 km · hTop, 해 쪽으로 화소 2 개(최소 3 km) 앞의 높이와 기울기 s.
+        //     비탈 법선 n = (위 − s·sT)/√(1+s²) → 받는 빛 / 평평할 때 = (sinA − s·cosA) / (√(1+s²) · sinA). 해가 낮을수록 대비 큼.
+        if (cloudAlpha > 0.02) {
+          float dKm = max(2.0 * pxKm, 3.0);
+          // 같은 단계 수로 두 점을 견줌(본 점을 nOct 로, 옆 점을 7 단계로 읽으면 단계 차이가 가짜 기울기가 됨).
+          float hHere = nOctS < nOct ? cloudAT(pW, windV, nOctS, f, wC).z : at.z;
+          vec3 at2 = cloudAT(normalize(pW + sT * (dKm / 6371.0)), windV, nOctS, f, wC);
+          float slope = (at2.z - hHere) * 5.0 / dKm;
+          float sinAe = max(sinA, 0.05);
+          cloudBump = clamp((sinAe - slope * cosA) / (sqrt(1.0 + slope * slope) * sinAe), 0.35, 1.35);
+        }
+        // (2) 땅 그림자: 구름(밑면~꼭대기 대표 2 km)이 해 쪽으로 2 km / tan(고도) 떨어진 곳에서 이 점을 가림.
+        float offKm = min(2.0 * cosA / max(sinA, 0.02), 300.0);
+        vec3 atS = cloudAT(normalize(pW + sT * (offKm / 6371.0)), windV, nOctS, f, wC);
+        cloudShadow = atS.x * smoothstep(0.5, 0.95, uMorph);
+      }
     }
 
+    // 땅 · 바다 그림자: 직사광 몫(맑을 때 ~65 %)을 가린 구름만큼 뺌 — 하늘빛 몫은 남음.
+    col *= (1.0 - cloudShadow * 0.62 * day);
     if (cloudAlpha > 0.005) {
-      // 구름 아래 지표면/바다 음영
-      col *= (1.0 - cloudAlpha * 0.34 * day);
+      // (그림자는 위 — 구름이 없는 곳에도 드리우므로 이 블록 밖)
 
       // 구름이 받는 햇빛 색은 대기를 지난 길이로 정합니다(하늘 화면과 같은 물리): 빛이 지나는 공기 질량 m 이 클수록
       // 파랑부터 빠져 노랑 → 주황 → 진홍. 띠 세 개를 손으로 깔던 것(2026-11-27 이전)은 해 0° 둘레 ±2° 에만 붉어서
@@ -818,7 +863,7 @@ void main() {
       vec3 sunCol = (sunT / max(sunT.r, 1e-3)) * pow(sunT.r, 0.3);
       float cloudSunlit = smoothstep(-1.2, 1.6, hc);
       float cloudNdl = 0.6 + 0.4 * max(0.0, sin(radians(max(hc, 0.0))));
-      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * sunCol * cloudNdl * (0.78 + 0.22 * cloudThick);
+      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * sunCol * cloudNdl * (0.78 + 0.22 * cloudThick) * cloudBump;
       vec3 cloudNightCol = vec3(0.007, 0.011, 0.022);
       vec3 cloudCol = mix(cloudNightCol, cloudDayCol, cloudSunlit);
       col = mix(col, cloudCol, cloudAlpha);
@@ -989,6 +1034,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
     m.uniforms.uSunDeclDeg.value = p.subsolar.latitude;
     m.uniforms.uTimeHours.value = (curDate.getTime() / 3600000) % 2400;
     m.uniforms.uCloudMonth.value = cloudMonthOf(curDate);
+    m.uniforms.uSunEarth.value = sunEarthOf(p.subsolar.latitude, p.subsolar.longitude);
 
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
@@ -1138,6 +1184,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uCloudClimTex: { value: null },
         uCloudClimValid: { value: 0 },
         uCloudMonth: { value: cloudMonthOf(p.selectedDate ?? new Date()) },
+        uSunEarth: { value: sunEarthOf(p.subsolar.latitude, p.subsolar.longitude) },
       },
     });
 
