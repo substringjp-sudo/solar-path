@@ -1205,7 +1205,7 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   }
   // 습한 막(2026-11-13 수원 11:52): 역전층 아래 갇힌 습한 연무·걷히는 안개. 예보 운량은 포화가 아니라 0 % 지만 해가 젖빛 유리 너머처럼 보이고
   // 하늘이 어느 쪽이나 고른 회색 — 연무 셰이더(한 번 산란)로는 해 둘레만 넓게 희어져 못 그림. 구름 패스(다중산란)의 얇은 층운으로 그림.
-  const mist = !fillOn && !anvil ? mistLayerOf(thermo, a.heightM, obs, sunAltDeg, dniPick.dni, dniPick.source) : null;
+  const mist = !fillOn && !anvil ? mistLayerOf(thermo, a.heightM, obs, sunAltDeg, dniPick.dni, dniPick.source ?? undefined) : null;
   if (mist) {
     const tileGenusLow: GenusKey = hasDayWind ? (dayFairLowGenus ?? 'sc') : 'st';
     layers[0] = {

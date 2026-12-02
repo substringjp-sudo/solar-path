@@ -1082,8 +1082,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       }
       if (hasData && data?.pick) {
         const hm = buildBuildingHeightTexture(data.pick);
-        activeBldHeightTex = hm.texture;
-        activeBldHeightHalfM = hm.halfM;
+        if (hm) {
+          activeBldHeightTex = hm.texture;
+          activeBldHeightHalfM = hm.halfM;
+        }
       }
       uniforms.uBldHeightTex.value = activeBldHeightTex ?? emptyBldHeightTex;
       uniforms.uBldHeightHalfM.value = activeBldHeightHalfM;
