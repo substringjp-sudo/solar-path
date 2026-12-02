@@ -4,6 +4,7 @@
 
 | 문제 | 상태 | 쪽 |
 |---|---|---|
+| (해결 2026-12-02) 폰에서 지구본 이미지 5종이 대체 화면 — 원인: 낡은 expo-updates 내장 자산 매니페스트. 릴리스 빌드는 `tools/android/make-release.sh` 로 | 폰 로그 · 화면 확인 완료 | [지구본](earth-globe.md) · [기기 디버깅](device-debugging.md) |
 | Adreno GPU 과부하 크래시(`log_gpu_snapshot` → `signal 9`, 프레임 3.4~6.1초) 및 드래그·핀치 버벅임 | 1단계 `takramSunLite` Adreno 실측 **175.1→16.1ms/f**(10.9배, 4걸음 확정) · 2단계 GPU 안전장치 구현 완료, 앱 실기기 확인 대기 | [성능](performance.md) · [기기 디버깅](device-debugging.md) |
 | 시간 변경 때 CPU 멈춤(`updateContinuousScene` 485~857ms, `volTexAlloc:2`) | 3단계 완료(`buildMacroCoverOnly` 82.7배 향상 + 텍스처 제자리 재사용 + 비동기 승격), 실기기 확인 대기 | [성능](performance.md) |
 | 건물 그림자 GPU 비용(지면·건물 화소마다 14~16걸음 × 해+달) | 4단계 완료(지형 512² `bldShadeRT` 베이크 + 슬라이더 멈춤 수정 + 낮 달그림자 낭비 제거 + 건물 8걸음/atan 제거), 실기기 확인 대기 | [성능](performance.md) |

@@ -126,33 +126,89 @@ function decodePngToRgba(bytes: Uint8Array): { w: number; h: number; rgba: Uint8
  * 손으로 정한 위도별 땅 색 대신 실제 숲 · 농지 · 사막 · 습지 · 호수 무늬. 4~9 월은 6 월 판, 그 밖은 12 월 판(북반구 눈 덮임).
  * expo-three 가 네이티브로 디코딩(JS 디코딩 없음). 실패하면 null — 셰이더는 위도 규칙 색으로 남음.
  */
+function finishEarthTexture(tex: THREE.Texture): THREE.Texture {
+  // 기존 데이터 텍스처(DEM · 육지 마스크)처럼 이미지 첫 행 = 북쪽(v = eqV)이 되도록 뒤집지 않고 올림.
+  tex.flipY = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+const ASSET_TIMEOUT_MS = 12000;
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(what + ' 시간 초과 ' + ms + 'ms')), ms);
+    p.then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
+  });
+}
+/**
+ * 1) 네이티브 경로: expo-three 로더 → expo-gl 이 stb_image 로 디코딩(빠름). 단 expo-three 로더는 비동기 블록의 오류를 잡지 않아
+ *    자산 해석이 실패하면 onError 도 resolve 도 없이 영원히 대기 → 시간 제한을 둠. 네이티브 디코더는 localUri 가 file:// 가 아니면 조용히 빈 이미지.
+ * 2) 폴백 경로: 폰에서 이미 검증된 야간 불빛과 같은 방식 — Asset.downloadAsync → FileSystem base64 → JS PNG 디코딩 → DataTexture.
+ *    PNG(8 비트 · 비인터레이스)만 가능 — 그래서 월별 지표도 PNG.
+ * 하네스(웹)는 expo-three 스텁이 TextureLoader 로 읽으므로 1) 만 쓰임. 둘 다 실패하면 null — 셰이더는 대체 색(위도 규칙색 · 내장 해안 · 잡음 구름 · 256 px 수심).
+ */
 async function loadEarthImageTexture(asset: unknown, what: string, key?: GlobeAssetName): Promise<THREE.Texture | null> {
+  const errStr = (e: unknown) => String((e as Error)?.stack ?? (e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 300);
+  const tag = '[EarthGlobeGL] ' + what;
+  // 진단(2026-12-02 폰 로그): 자산 메타와 단계별 상태를 문자열로 남김 — RN console.warn 은 두 번째 인자(Error)를 로그캣에 안 찍음.
   try {
-    const tex = (await loadTextureAsync({ asset: asset as never })) as THREE.Texture;
-    // 기존 데이터 텍스처(DEM · 육지 마스크)처럼 이미지 첫 행 = 북쪽(v = eqV)이 되도록 뒤집지 않고 올림.
-    tex.flipY = false;
-    tex.colorSpace = THREE.NoColorSpace;
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.generateMipmaps = false;
-    tex.needsUpdate = true;
-    return tex;
+    const A = (require('expo-asset') as { Asset: { fromModule: (m: number) => { uri: string; localUri: string | null; width?: number; height?: number; downloaded?: boolean; hash?: string | null } } }).Asset;
+    const a0 = A.fromModule(asset as number);
+    console.warn(`${tag} 시작 uri=${a0.uri} local=${a0.localUri} wh=${a0.width}x${a0.height} dl=${a0.downloaded} hash=${a0.hash}`);
+  } catch (e) { console.warn(`${tag} 자산 메타 조회 실패 ${errStr(e)}`); }
+  let nativeErr = '';
+  const t0 = Date.now();
+  try {
+    const tex = (await withTimeout(loadTextureAsync({ asset: asset as never }) as Promise<THREE.Texture>, ASSET_TIMEOUT_MS, what)) as THREE.Texture;
+    if (key) setGlobeAsset(key, 'ok', 'native');
+    console.warn(`${tag} 네이티브 성공 ${Date.now() - t0}ms`);
+    return finishEarthTexture(tex);
   } catch (e) {
-    if (key) setGlobeAsset(key, 'fail', String((e as Error)?.message ?? e).slice(0, 160));
-    console.warn('[EarthGlobeGL] ' + what + ' load failed', e);
+    nativeErr = errStr(e);
+    console.warn(`${tag} 네이티브 실패 ${Date.now() - t0}ms → JS 폴백: ${nativeErr}`);
+  }
+  let step = '시작';
+  try {
+    const { Asset } = require('expo-asset') as { Asset: { fromModule: (m: number) => { downloadAsync: () => Promise<unknown>; localUri: string | null; uri: string } } };
+    step = 'expo-file-system 불러오기';
+    const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+    step = 'Asset.fromModule';
+    const a = Asset.fromModule(asset as number);
+    step = 'downloadAsync';
+    await withTimeout(a.downloadAsync(), ASSET_TIMEOUT_MS, what + ' 내려받기');
+    const uri = a.localUri ?? a.uri;
+    console.warn(`${tag} 폴백: 내려받음 uri=${uri}`);
+    step = 'readAsStringAsync';
+    const b64 = await withTimeout(FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }), ASSET_TIMEOUT_MS, what + ' 읽기');
+    console.warn(`${tag} 폴백: 읽음 base64 길이=${b64.length}`);
+    await new Promise(r => setTimeout(r, 0));   // 디코딩 전에 UI 에 양보
+    step = 'decodePngToRgba';
+    const { w, h, rgba } = decodePngToRgba(fromBase64(b64));
+    step = 'DataTexture';
+    const tex = new THREE.DataTexture(rgba, w, h, THREE.RGBAFormat);
+    if (key) setGlobeAsset(key, 'ok', 'js — 네이티브 실패: ' + nativeErr);
+    console.warn(`${tag} 폴백 성공 ${w}x${h}`);
+    return finishEarthTexture(tex);
+  } catch (e) {
+    const jsErr = `[${step}] ${errStr(e)}`;
+    if (key) setGlobeAsset(key, 'fail', '네이티브: ' + nativeErr + ' / JS: ' + jsErr);
+    console.warn(`${tag} JS 폴백 실패 ${jsErr}`);
     return null;
   }
 }
-// 월별 위성 지표(Blue Marble Next Generation 2004 의 12 달 판 — 눈 · 식생 · 계절 습지가 달마다 다름). 1536×768 JPEG(최대 확대에서도 위성 영상 자체가 한계라 2048 에서 줄임).
+// 월별 위성 지표(Blue Marble Next Generation 2004 의 12 달 판 — 눈 · 식생 · 계절 습지가 달마다 다름). 1536×768 PNG(JS 폴백 디코딩이 가능하도록 JPEG 에서 바꿈)(최대 확대에서도 위성 영상 자체가 한계라 2048 에서 줄임).
 const ALBEDO_BY_MONTH = [
-  require('../../../assets/earth/bluemarble_1536_01.jpg'), require('../../../assets/earth/bluemarble_1536_02.jpg'),
-  require('../../../assets/earth/bluemarble_1536_03.jpg'), require('../../../assets/earth/bluemarble_1536_04.jpg'),
-  require('../../../assets/earth/bluemarble_1536_05.jpg'), require('../../../assets/earth/bluemarble_1536_06.jpg'),
-  require('../../../assets/earth/bluemarble_1536_07.jpg'), require('../../../assets/earth/bluemarble_1536_08.jpg'),
-  require('../../../assets/earth/bluemarble_1536_09.jpg'), require('../../../assets/earth/bluemarble_1536_10.jpg'),
-  require('../../../assets/earth/bluemarble_1536_11.jpg'), require('../../../assets/earth/bluemarble_1536_12.jpg'),
+  require('../../../assets/earth/bluemarble_1536_01.png'), require('../../../assets/earth/bluemarble_1536_02.png'),
+  require('../../../assets/earth/bluemarble_1536_03.png'), require('../../../assets/earth/bluemarble_1536_04.png'),
+  require('../../../assets/earth/bluemarble_1536_05.png'), require('../../../assets/earth/bluemarble_1536_06.png'),
+  require('../../../assets/earth/bluemarble_1536_07.png'), require('../../../assets/earth/bluemarble_1536_08.png'),
+  require('../../../assets/earth/bluemarble_1536_09.png'), require('../../../assets/earth/bluemarble_1536_10.png'),
+  require('../../../assets/earth/bluemarble_1536_11.png'), require('../../../assets/earth/bluemarble_1536_12.png'),
 ];
 export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null> {
   return loadEarthImageTexture(ALBEDO_BY_MONTH[date.getUTCMonth()], 'albedo', 'albedo');
@@ -1747,32 +1803,32 @@ export const EarthGlobeGL: React.FC<Props> = ({
     resetGlobeAssets();
     albedoMonthRef.current = (p.selectedDate ?? new Date()).getUTCMonth();
     const albedo = await loadEarthAlbedoTexture(p.selectedDate ?? new Date());
-    if (albedo) setGlobeAsset('albedo', matRef.current === mat ? 'ok' : 'dropped');
+    if (albedo && matRef.current !== mat) setGlobeAsset('albedo', 'dropped');
     if (albedo && matRef.current === mat) {
       mat.uniforms.uAlbedoTex.value = albedo;
       mat.uniforms.uAlbedoValid.value = 1;
       renderNow();
     }
     const clim = await loadEarthCloudClimTexture();
-    if (clim) setGlobeAsset('cloud', matRef.current === mat ? 'ok' : 'dropped');
+    if (clim && matRef.current !== mat) setGlobeAsset('cloud', 'dropped');
     if (clim && matRef.current === mat) {
       mat.uniforms.uCloudClimTex.value = clim;
       mat.uniforms.uCloudClimValid.value = 1;
     }
     const elev = await loadEarthElevTexture();
-    if (elev) setGlobeAsset('elev', matRef.current === mat ? 'ok' : 'dropped');
+    if (elev && matRef.current !== mat) setGlobeAsset('elev', 'dropped');
     if (elev && matRef.current === mat) {
       mat.uniforms.uElevTex.value = elev;
       mat.uniforms.uElevValid.value = 1;
     }
     const bathy = await loadEarthBathyTexture();
-    if (bathy) setGlobeAsset('bathy', matRef.current === mat ? 'ok' : 'dropped');
+    if (bathy && matRef.current !== mat) setGlobeAsset('bathy', 'dropped');
     if (bathy && matRef.current === mat) {
       mat.uniforms.uBathyTex.value = bathy;
       mat.uniforms.uBathyValid.value = 1;
     }
     const sdf = await loadEarthLandSdfTexture();
-    if (sdf) setGlobeAsset('sdf', matRef.current === mat ? 'ok' : 'dropped');
+    if (sdf && matRef.current !== mat) setGlobeAsset('sdf', 'dropped');
     if (sdf && matRef.current === mat) {
       mat.uniforms.uLandTex.value = sdf;
       mat.uniforms.uLandValid.value = 1;

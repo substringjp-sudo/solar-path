@@ -20,13 +20,15 @@ export function resetGlobeAssets(): void {
   for (const k of ORDER) state[k] = { s: 'wait' };
 }
 const MARK: Record<GlobeAssetState, string> = { wait: '…', ok: '✓', fail: '✗', dropped: '△' };
+/** 네이티브 경로 실패 뒤 JS 폴백으로 읽었으면 ✓JS. */
+const markOf = (k: GlobeAssetName): string => (state[k].s === 'ok' && state[k].msg?.startsWith('js') ? '✓JS' : MARK[state[k].s]);
 /** 한 줄 요약. 아직 로딩을 시작하지 않았으면 null. */
 export function globeAssetSummary(): string | null {
   if (ORDER.every(k => state[k].s === 'wait')) return null;
-  return '지구본 ' + ORDER.map(k => `${LABEL[k]}${MARK[state[k].s]}`).join(' ');
+  return '지구본 ' + ORDER.map(k => `${LABEL[k]}${markOf(k)}`).join(' ');
 }
 /** 자세히(공유용): 실패 · 버려진 항목의 사유 포함. */
 export function globeAssetDetail(): string {
   return ORDER.map(k => `${k}: ${state[k].s}${state[k].msg ? ' — ' + state[k].msg : ''}`).join('\n')
-    + '\n(✓ 적용 · ✗ 읽기 실패 · △ 읽었으나 지구본이 다시 만들어져 버려짐 · … 대기)';
+    + '\n(✓ 적용 · ✓JS 네이티브 실패 후 JS 폴백으로 적용 · ✗ 읽기 실패 · △ 읽었으나 지구본이 다시 만들어져 버려짐 · … 대기)';
 }
