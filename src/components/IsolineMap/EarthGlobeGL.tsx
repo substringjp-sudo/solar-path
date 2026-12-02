@@ -1218,8 +1218,8 @@ void main() {
   // 낮 쪽 파란 테는 위 원반 대기가 대신하므로 줄임(가장자리 접선 시선의 두꺼운 대기만 조금).
   vec3 rayleighRim = vec3(0.28, 0.60, 0.96) * limb * smoothstep(-1.0, 18.0, sunAltDeg) * (uAtmos > 0.5 ? 0.15 : 0.40);
   vec3 terminatorRim = vec3(0.90, 0.42, 0.16) * limb * twilightBell * 0.14;
-  float airglowBand = exp(-pow((nz - 0.075) / 0.045, 2.0)) * smoothstep(-3.0, -14.0, sunAltDeg);
-  vec3 airglowRim = vec3(0.16, 0.68, 0.42) * airglowBand * 0.18;
+  float airglowBand = exp(-pow((nz - 0.075) / 0.032, 2.0)) * smoothstep(-3.0, -14.0, sunAltDeg);
+  vec3 airglowRim = vec3(0.16, 0.68, 0.42) * airglowBand * 0.12;
   col += rayleighRim + terminatorRim + airglowRim;
   col += auroraEmission(nEarth, sunAltDeg, nz, uTimeHours);
 
@@ -1281,8 +1281,8 @@ void main() {
   vec3 lin = pR * 0.25 * (1.0 - exp(-tauT)) * sunT * lit;
   // 대기광(557.7 nm 산소, ~95 km 띠): 해가 완전히 진 쪽 지평선 위의 녹색 띠. 접선 경로가 길어 지평선에서 보임.
   float nightL = 1.0 - smoothstep(-0.30, -0.10, sunCos);
-  float agBand = exp(-pow((hKm - 92.0) / 15.0, 2.0)) * nightL;
-  lin += vec3(0.07, 0.50, 0.19) * agBand * 0.22;
+  float agBand = exp(-pow((hKm - 92.0) / 10.5, 2.0)) * nightL;
+  lin += vec3(0.07, 0.50, 0.19) * agBand * 0.15;
   // 반태양 박명호(지구 그림자 쐐기): 경계 너머 ~25° 까지, 그림자 위쪽은 다중 산란된 분홍 띠 · 아래쪽은 짙은 푸른 그늘.
   float psiDeg = degrees(asin(clamp(-sunCos, 0.0, 1.0)));
   float wedge = exp(-psiDeg / 9.0) * smoothstep(0.02, -0.02, sunCos);
