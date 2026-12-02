@@ -44,6 +44,7 @@ import {
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { volumetricStats } from '../../utils/volumetricGovernor';
 import { exportSceneJob } from '../VolumetricProbe/sceneExport';
+import { globeAssetSummary, globeAssetDetail } from '../IsolineMap/globeAssetStatus';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../VolumetricProbe/volumetricStatus';
 import {
   getCameraPerfState,
@@ -222,6 +223,12 @@ const VolumetricPerfRow: React.FC = () => {
         <TouchableOpacity onPress={() => set({ volumetricDiffuse3d: !diff3d })} style={chip(diff3d)}>
           <Text style={styles.volChipText}>구름 속 확산</Text>
         </TouchableOpacity>
+        {/* 지구본 텍스처 로딩 상태(2026-12-02): 계절 · 구름 · 고도 · 수심 · 해안 · 야간 — ✓ 적용 ✗ 읽기 실패 △ 버려짐 … 대기. 누르면 사유를 공유 시트로. 수심 · 해안선 · 계절 · 구름 그림자가 안 보일 때 먼저 볼 것 */}
+        {globeAssetSummary() && (
+          <TouchableOpacity onPress={() => { Share.share({ message: globeAssetDetail() }).catch(() => {}); }} style={styles.volChip}>
+            <Text style={styles.volChipText}>{globeAssetSummary()}</Text>
+          </TouchableOpacity>
+        )}
         {/* 장면 내보내기 — 지금 장면(입력 · 옵션 · 시선)을 볼륨 하네스 작업 JSON 으로 공유 시트에 냄. 맥북 run-desktop.js 로 폰 화면 재현(2026-11-29). */}
         <TouchableOpacity onPress={() => { const j = exportSceneJob(); Share.share({ message: j ?? '장면 없음(볼륨 하늘이 아직 안 만들어짐)' }).catch(() => {}); }} style={styles.volChip}>
           <Text style={styles.volChipText}>장면 내보내기</Text>

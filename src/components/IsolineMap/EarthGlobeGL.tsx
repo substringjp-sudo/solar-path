@@ -11,6 +11,7 @@ import { StyleSheet, View } from 'react-native';
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Renderer, loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
+import { setGlobeAsset, resetGlobeAssets, type GlobeAssetName } from './globeAssetStatus';
 import { unzlibSync } from 'fflate';
 import { BASE_DEM_PNG_B64 } from '../../utils/baseDemData';
 import { LAND_SDF_PNG_B64 } from '../../utils/landMaskData';
@@ -125,7 +126,7 @@ function decodePngToRgba(bytes: Uint8Array): { w: number; h: number; rgba: Uint8
  * 손으로 정한 위도별 땅 색 대신 실제 숲 · 농지 · 사막 · 습지 · 호수 무늬. 4~9 월은 6 월 판, 그 밖은 12 월 판(북반구 눈 덮임).
  * expo-three 가 네이티브로 디코딩(JS 디코딩 없음). 실패하면 null — 셰이더는 위도 규칙 색으로 남음.
  */
-async function loadEarthImageTexture(asset: unknown, what: string): Promise<THREE.Texture | null> {
+async function loadEarthImageTexture(asset: unknown, what: string, key?: GlobeAssetName): Promise<THREE.Texture | null> {
   try {
     const tex = (await loadTextureAsync({ asset: asset as never })) as THREE.Texture;
     // 기존 데이터 텍스처(DEM · 육지 마스크)처럼 이미지 첫 행 = 북쪽(v = eqV)이 되도록 뒤집지 않고 올림.
@@ -139,7 +140,8 @@ async function loadEarthImageTexture(asset: unknown, what: string): Promise<THRE
     tex.needsUpdate = true;
     return tex;
   } catch (e) {
-    if (__DEV__) console.warn('[EarthGlobeGL] ' + what + ' load failed', e);
+    if (key) setGlobeAsset(key, 'fail', String((e as Error)?.message ?? e).slice(0, 160));
+    console.warn('[EarthGlobeGL] ' + what + ' load failed', e);
     return null;
   }
 }
@@ -153,7 +155,7 @@ const ALBEDO_BY_MONTH = [
   require('../../../assets/earth/bluemarble_1536_11.jpg'), require('../../../assets/earth/bluemarble_1536_12.jpg'),
 ];
 export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null> {
-  return loadEarthImageTexture(ALBEDO_BY_MONTH[date.getUTCMonth()], 'albedo');
+  return loadEarthImageTexture(ALBEDO_BY_MONTH[date.getUTCMonth()], 'albedo', 'albedo');
 }
 /**
  * 육지 SDF 4096×2048(같은 위성 영상의 바다 색에서 뽑음 — tools/globe-preview/make-land-sdf.js, 128 = 해안, 1 화소 = 4 단계).
@@ -161,18 +163,18 @@ export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null
  */
 /** 육지 고도 2048×1024(tools/globe-preview/make-land-elev.js — AWS 공개 고도 타일 z3, h = 9000 m · v²). 산 높이(과장) · 음영. */
 export function loadEarthElevTexture(): Promise<THREE.Texture | null> {
-  return loadEarthImageTexture(require('../../../assets/earth/elev_2048.png'), 'land elevation');
+  return loadEarthImageTexture(require('../../../assets/earth/elev_2048.png'), 'land elevation', 'elev');
 }
 /** 해저 깊이 2048×1024(tools/globe-preview/make-bathy.js — AWS 공개 고도 타일 z3, d = 8000 m · v²). */
 export function loadEarthBathyTexture(): Promise<THREE.Texture | null> {
-  return loadEarthImageTexture(require('../../../assets/earth/bathy_2048.png'), 'bathy');
+  return loadEarthImageTexture(require('../../../assets/earth/bathy_2048.png'), 'bathy', 'bathy');
 }
 /**
  * 월별 운량 스냅샷(tools/globe-preview/make-cloud-clim.js … snap — NASA GIBS MODIS Terra + Aqua 2024, 달마다 15 일 하루).
  * 평균(여러 날)은 그날의 저기압 · 전선 · 맑은 구역을 지워 지구 전체 화면이 고르게 얼룩졌음 → 실제 하루의 배치.
  */
 export function loadEarthCloudClimTexture(): Promise<THREE.Texture | null> {
-  return loadEarthImageTexture(require('../../../assets/earth/cloud_snap_2024.png'), 'cloud snapshot');
+  return loadEarthImageTexture(require('../../../assets/earth/cloud_snap_2024.png'), 'cloud snapshot', 'cloud');
 }
 /** 해 바로 아래 위도 · 경도 → 지구 좌표 단위 벡터(셰이더 nEarth 와 같은 축: x = cosφ·sinλ, y = sinφ, z = cosφ·cosλ). */
 export function sunEarthOf(latDeg: number, lonDeg: number): THREE.Vector3 {
@@ -186,7 +188,7 @@ export function cloudMonthOf(d: Date): number {
   return m + (d.getTime() - start) / (next - start);
 }
 export function loadEarthLandSdfTexture(): Promise<THREE.Texture | null> {
-  return loadEarthImageTexture(require('../../../assets/earth/land_sdf_4096.png'), 'land sdf');
+  return loadEarthImageTexture(require('../../../assets/earth/land_sdf_4096.png'), 'land sdf', 'sdf');
 }
 
 export function getBaseDemSync(): DecodedDem | null {
@@ -1742,36 +1744,43 @@ export const EarthGlobeGL: React.FC<Props> = ({
       renderNow();
     }
 
+    resetGlobeAssets();
     albedoMonthRef.current = (p.selectedDate ?? new Date()).getUTCMonth();
     const albedo = await loadEarthAlbedoTexture(p.selectedDate ?? new Date());
+    if (albedo) setGlobeAsset('albedo', matRef.current === mat ? 'ok' : 'dropped');
     if (albedo && matRef.current === mat) {
       mat.uniforms.uAlbedoTex.value = albedo;
       mat.uniforms.uAlbedoValid.value = 1;
       renderNow();
     }
     const clim = await loadEarthCloudClimTexture();
+    if (clim) setGlobeAsset('cloud', matRef.current === mat ? 'ok' : 'dropped');
     if (clim && matRef.current === mat) {
       mat.uniforms.uCloudClimTex.value = clim;
       mat.uniforms.uCloudClimValid.value = 1;
     }
     const elev = await loadEarthElevTexture();
+    if (elev) setGlobeAsset('elev', matRef.current === mat ? 'ok' : 'dropped');
     if (elev && matRef.current === mat) {
       mat.uniforms.uElevTex.value = elev;
       mat.uniforms.uElevValid.value = 1;
     }
     const bathy = await loadEarthBathyTexture();
+    if (bathy) setGlobeAsset('bathy', matRef.current === mat ? 'ok' : 'dropped');
     if (bathy && matRef.current === mat) {
       mat.uniforms.uBathyTex.value = bathy;
       mat.uniforms.uBathyValid.value = 1;
     }
     const sdf = await loadEarthLandSdfTexture();
+    if (sdf) setGlobeAsset('sdf', matRef.current === mat ? 'ok' : 'dropped');
     if (sdf && matRef.current === mat) {
       mat.uniforms.uLandTex.value = sdf;
       mat.uniforms.uLandValid.value = 1;
       renderNow();
     }
 
-    const nl = getCachedNightLights() ?? (await loadNightLights().catch(() => null));
+    const nl = getCachedNightLights() ?? (await loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; }));
+    if (nl) setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
     if (nl && matRef.current === mat) {
       mat.uniforms.uNightTex.value = buildNightTexture(nl);
       mat.uniforms.uNightValid.value = 1;
