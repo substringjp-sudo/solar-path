@@ -15,6 +15,7 @@ import { unzlibSync } from 'fflate';
 import { BASE_DEM_PNG_B64 } from '../../utils/baseDemData';
 import { LAND_SDF_PNG_B64 } from '../../utils/landMaskData';
 import { fromBase64, getCachedNightLights, loadNightLights } from '../../utils/nightLightsAsset';
+import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale';
 import type { NightLights } from '../../utils/cityLightMap';
 import {
   computeEqToCamMatrix,
@@ -1074,8 +1075,8 @@ void main() {
  * 높이 과장(2026-12-02, 사용자 결정 B): 산 · 구름 높이 · 대기 두께를 모두 같은 배율로 — 실제 비율(에베레스트 0.14 % R)은 지구본에서 1 화소도 안 돼
  * 입체감이 없고, 산만 17 배로 솟던 옛 판은 산이 대기 껍질(110 km)을 뚫었음. 같은 배율이면 서로 어긋나지 않음.
  */
-export const GLOBE_VERT_EXAG = 4;
-const SHELL_TOP_KM = 110 * GLOBE_VERT_EXAG;
+export { GLOBE_VERT_EXAG };
+const SHELL_TOP_KM = GLOBE_ATMOS_KM * GLOBE_VERT_EXAG;
 const SHELL_VERT = /* glsl */ `
 varying vec2 vLocal;
 void main() {

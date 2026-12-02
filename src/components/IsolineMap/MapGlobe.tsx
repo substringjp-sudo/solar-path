@@ -1259,18 +1259,18 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             <G pointerEvents="none">
               {orbitalSunrise.arcStrength > 0.01 && (
                 <G opacity={orbitalSunrise.arcStrength}>
-                  <Path d={orbitalSunrise.blueArc} fill="none" stroke="#60A5FA" strokeWidth={2.0} strokeOpacity={0.55} strokeLinecap="round" />
-                  <Path d={orbitalSunrise.amberArc} fill="none" stroke="#FBBF24" strokeWidth={1.4} strokeOpacity={0.72} strokeLinecap="round" />
-                  <Path d={orbitalSunrise.redArc} fill="none" stroke="#FB7185" strokeWidth={1.0} strokeOpacity={0.65} strokeLinecap="round" />
+                  {orbitalSunrise.arcs.map((arc, i) => (
+                    <Path key={i} d={arc.d} fill="none" stroke={arc.stroke} strokeWidth={arc.width} strokeOpacity={arc.opacity} strokeLinecap="round" />
+                  ))}
                 </G>
               )}
               <G transform={`translate(${orbitalSunrise.lx} ${orbitalSunrise.ly})`}>
                 {orbitalSunrise.arcStrength > 0.01 && (
                   <G transform={`rotate(${orbitalSunrise.angDeg + 90})`} opacity={orbitalSunrise.arcStrength}>
-                    <G transform="scale(3.1, 0.42)">
+                    <G transform={`scale(3.1, ${orbitalSunrise.blueScaleY})`}>
                       <Circle cx={0} cy={0} r={orbitalSunrise.flareR * 0.95} fill="url(#orbitalLimbBlue)" />
                     </G>
-                    <G transform="scale(2.4, 0.24)">
+                    <G transform={`scale(2.4, ${orbitalSunrise.sunsetScaleY})`}>
                       <Circle cx={0} cy={0} r={orbitalSunrise.flareR * 0.85} fill="url(#orbitalLimbSunset)" />
                     </G>
                   </G>
