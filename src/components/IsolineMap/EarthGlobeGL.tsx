@@ -423,6 +423,7 @@ uniform sampler2D uNightTex;
 uniform float uNightValid;
 uniform float uOpacity;
 uniform float uSunDeclDeg;
+uniform float uRadiusPx;   // 지구 반지름(화소) — 화소 하나가 몇 km 인지(구름 낱알 표시 여부)
 uniform float uTimeHours;
 // 원반 전체 대기 산란(2026-12-02, 기본 켬 — 앱 uniforms 초기값 1). 0 이면 옛 화면값 경로(대기 · 톤매핑 없음).
 uniform float uAtmos;
@@ -473,6 +474,34 @@ float noise3(vec3 x) {
     ),
     f.z
   );
+}
+
+// 셀룰러(Worley) F1 — 가장 가까운 점까지 거리(칸 단위). 뭉게구름 낱알용(2026-12-02).
+vec3 hash33(vec3 p) {
+  return vec3(hash3(p), hash3(p + vec3(17.3, 5.1, 9.7)), hash3(p + vec3(3.9, 23.1, 13.3)));
+}
+float worleyF1(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  float d = 8.0;
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec3 o = vec3(float(x), float(y), float(z));
+    vec3 r = o + hash33(i + o) - f;
+    d = min(d, dot(r, r));
+  }
+  return sqrt(d);
+}
+// 낱알마다 크기가 다른 셀룰러: 각 점의 반경 배율(0.55~1.45)로 나눈 거리의 최솟값 — 크기 섞인 적운장.
+float worleyVar(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  float d = 8.0;
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec3 o = vec3(float(x), float(y), float(z));
+    vec3 h = hash33(i + o);
+    vec3 r = o + h - f;
+    float sz = 0.55 + 0.9 * hash3(i + o + vec3(41.0, 7.0, 19.0));
+    d = min(d, length(r) / sz);
+  }
+  return d;
 }
 
 float fbm3(vec3 p) {
@@ -743,6 +772,29 @@ void main() {
       // MODIS 운량은 얇은 권운까지 셈 → 문턱을 넘은 정도로 두께가 서서히 늘게(가장자리 · 얇은 곳 반투명, 속만 짙음).
       float cExcess = clamp((nU - (1.0 - f)) / 0.45, 0.0, 1.0);
       cloudAlpha = (1.0 - exp(-3.2 * cExcess * cExcess)) * 0.95 * smoothstep(0.5, 0.95, uMorph);
+
+      // 적운장(작은 뭉게구름 무리): 운량이 낮거나 중간인 곳은 이어진 덩어리 대신 적운 낱알(실제 크기 1~5 km → 4 km)의 무리.
+      //   흐린 구름판(f ≳ 0.85)은 판 그대로. 무리는 50~100 km 무늬(구름 거리 · 패치)로 모이고, 덮임은 실측 운량에서 직접.
+      //   화소가 낱알보다 크면(멀리서) 낱알 대신 그 무리의 평균 덮임을 옅은 질감으로 — 실제 사진에서도 그 축척의 적운장은 잔무늬.
+      float pxKm = 6371.0 / max(uRadiusPx, 1.0);
+      const float CELL_KM = 4.0;
+      float fieldW = 1.0 - smoothstep(0.72, 0.92, f);
+      if (fieldW > 0.01) {
+        float patchN = fbm3(cEarth * 90.0 + vec3(2.1, 7.7, 4.4));      // ~70 km 무리
+        float cov = clamp(f * (0.25 + 1.5 * smoothstep(0.35, 0.70, patchN)) * (0.6 + 0.8 * (nU - 0.5)), 0.0, 0.85);
+        float fieldMean = cov * 0.55;                                 // 낱알 반투명 · 틈 포함한 넓은 평균 덮임
+        float cellVis = smoothstep(CELL_KM * 1.2, CELL_KM * 0.4, pxKm);
+        float fieldAlpha = fieldMean * (0.75 + 0.5 * fbm3(cEarth * 600.0));   // 잔무늬 질감(멀리서)
+        if (cellVis > 0.01) {
+          vec3 cp = cEarth * (6371.0 / CELL_KM);   // 왜곡 없는 좌표 — 소용돌이(swirl)를 이 축척에 쓰면 낱알이 줄무늬가 됨
+          float rad = 0.05 + 0.65 * sqrt(cov);
+          float dBig = worleyVar(cp) - 0.10 * (1.0 - worleyF1(cp * 2.3 + vec3(7.1, 3.3, 5.9)));
+          float core = 1.0 - smoothstep(0.0, rad, dBig);
+          float blob = (1.0 - smoothstep(rad - 0.20, rad + 0.06, dBig)) * (0.45 + 0.4 * core) * smoothstep(0.02, 0.12, cov);
+          fieldAlpha = mix(fieldAlpha, blob, cellVis);
+        }
+        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, fieldAlpha * 0.95 * smoothstep(0.5, 0.95, uMorph)), fieldW);
+      }
     }
 
     if (cloudAlpha > 0.005) {
