@@ -416,7 +416,7 @@ void bf_facadeMaterial(
 
   // 지면 접지 음영(1~4층 가로 협곡 그늘) + 상단 파라펫·처마 매스 음영에 십자(+) 디더링이 자연스럽게 스며듦
   float wallY = max(0.0, rawWall.y + crossStipple * 0.85 * massFade);
-  outGroundAo = 0.46 + 0.54 * smoothstep(0.0, 15.0, wallY);
+  outGroundAo = 0.62 + 0.38 * smoothstep(0.0, 15.0, wallY);   // (0.46 → 0.62: 거리 협곡 아래쪽도 지면 · 이웃 벽 반사가 들어와 그렇게까지 검지 않음)
   float wallHAll = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
   float topDistAll = max(0.0, wallHAll - max(0.0, vWallCoord.y));
   float parapetRim = (1.0 - smoothstep(0.0, 0.55, topDistAll)) * massFade;
@@ -671,12 +671,16 @@ void main() {
   float wallHFrac = clamp(max(0.0, vWallCoord.y) / 28.0, 0.0, 1.0);
   float wallAz = isWall < 0.5 ? 1.0 : (0.92 + 0.30 * dot(nXZ, cDir) + 0.14 * dot(nXZ, cPerp));
   float heightGrad = isWall < 0.5 ? 1.0 : (0.82 + 0.26 * smoothstep(0.0, 26.0, max(0.0, vWallCoord.y)));
-  float hemi = (0.72 + 0.28 * n.y) * wallAz * heightGrad;
+  float hemi = max((0.72 + 0.28 * n.y) * wallAz * heightGrad, 0.55);
 
   // Townscaper 스타일: 상부 차가운 하늘 반구광 + 하부 따뜻한 지면 반사광 분리
   vec3 coolSkyIrr = skyIrr * mix(vec3(1.0), vec3(0.92, 0.97, 1.08), isWall * wallHFrac);
-  vec3 warmBounceIrr = (skyIrr * 0.22 + directFlat * 0.14) * vec3(1.16, 0.98, 0.78) * (1.0 - 0.65 * wallHFrac) * isWall;
-  vec3 col = alb * groundAo * ((coolSkyIrr + directLit) * hemi + warmBounceIrr);
+  // 그늘면이 받는 간접광(2026-12-02, 사용자: 그늘도 하늘 · 대기 반사 · 산란광이 들어와 어둡되 안 보일 정도는 아님):
+  //   ① 지면 반사 — 지면(반사율 ~0.2)이 받은 하늘 + 직달이 벽을 향해 되비춤(벽이 지면을 보는 시야 계수 ~0.5 → 0.1 × (하늘 + 직달)). 높이에 따라 줄되 꼭대기에서도 절반은 남김.
+  //   ② 이웃 건물 벽 · 지붕이 서로 되비추는 다중 반사 — 협곡에선 하늘빛의 ~12 % 가 더 들어옴(상수로).
+  vec3 warmBounceIrr = (skyIrr * 0.30 + directFlat * 0.20) * vec3(1.16, 0.98, 0.78) * (1.0 - 0.45 * wallHFrac) * isWall;
+  vec3 interRefl = (skyIrr * 0.12 + directFlat * 0.04) * vec3(1.04, 1.0, 0.94) * isWall;
+  vec3 col = alb * groundAo * ((coolSkyIrr + directLit) * hemi + warmBounceIrr + interRefl);
 
   // Sky·Firewatch 스타일: 역광·박명 스치는 프레넬 림라이트
   vec3 viewRay = normalize(vViewDir);
