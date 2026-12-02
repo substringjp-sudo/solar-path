@@ -844,7 +844,7 @@ void main() {
     // 구름 층 고도(2026-12-02): 시선이 구름 구면(지표 위 CLOUD_H × 높이 과장)과 만나는 점에서 구름을 읽음 → 지표보다 떠 있는 시차
     //   (가장자리로 갈수록 바깥으로 밀림). 정사영이라 화면 위치 = nSphere.xy, 구름 구면 위 z = √(Rc² − |xy|²).
     //   카메라 → 지구 좌표는 uEarthToCam 의 전치(회전 행렬).
-    const float CLOUD_H_KM = 4.0;
+    const float CLOUD_H_KM = 8.0;   // 구름 꼭대기 대표 높이(그림자를 드리우는 것은 꼭대기 — 층 중간 4 km 로 했던 첫 판은 시차 · 그림자 어긋남이 화소 미만)
     float Rc = 1.0 + uVertExag * CLOUD_H_KM / 6371.0;
     vec3 pcCam = normalize(vec3(nSphere.xy, sqrt(max(Rc * Rc - dot(nSphere.xy, nSphere.xy), 0.0))));
     vec3 nCloudE = normalize(vec3(dot(uEarthToCam[0], pcCam), dot(uEarthToCam[1], pcCam), dot(uEarthToCam[2], pcCam)));
@@ -926,13 +926,18 @@ void main() {
         //     (구름은 시선이 구름 구면과 만나는 점에서 읽으므로, 그림자는 지표 점에서 따로 — 둘이 시차만큼 어긋나는 게 맞음.)
         float offKm = min(uVertExag * CLOUD_H_KM * cosA / max(sinA, 0.02), 600.0);
         vec3 pG = normalize(cGround + swirl * 0.12);
-        vec3 atS = cloudAT(normalize(pG + sT * (offKm / 6371.0)), windV, nOctS, f, wC);
-        cloudShadow = atS.x * smoothstep(0.5, 0.95, uMorph);
+        // 반그림자: 해 쪽 세 점(0.75 · 1.0 · 1.3 배)의 평균 — 구름 가장자리 그림자가 번지고, 두꺼운(높이 큰) 구름일수록 짙음.
+        vec3 atS1 = cloudAT(normalize(pG + sT * (0.75 * offKm / 6371.0)), windV, nOctS, f, wC);
+        vec3 atS2 = cloudAT(normalize(pG + sT * (offKm / 6371.0)), windV, nOctS, f, wC);
+        vec3 atS3 = cloudAT(normalize(pG + sT * (1.3 * offKm / 6371.0)), windV, nOctS, f, wC);
+        float shDen = (atS1.x * (0.6 + 0.4 * atS1.y) + atS2.x * (0.6 + 0.4 * atS2.y) + atS3.x * (0.6 + 0.4 * atS3.y)) / 3.0;
+        // 얇은 구름(불투명도 ~0.3)도 직사광은 상당히 가림 + 세 점 평균이 약하게 만든 것을 되살림(첫 판은 화면 감소 평균 7/255 로 안 보였음).
+        cloudShadow = clamp(shDen * 2.2, 0.0, 1.0) * smoothstep(0.5, 0.95, uMorph);
       }
     }
 
     // 땅 · 바다 그림자: 직사광 몫(맑을 때 ~65 %)을 가린 구름만큼 뺌 — 하늘빛 몫은 남음.
-    col *= (1.0 - cloudShadow * 0.62 * day);
+    col *= (1.0 - cloudShadow * 0.85 * day);
     if (cloudAlpha > 0.005) {
       // (그림자는 위 — 구름이 없는 곳에도 드리우므로 이 블록 밖)
 
