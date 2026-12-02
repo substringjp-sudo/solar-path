@@ -24,7 +24,7 @@ import { GENUS_FLOW, type FlowLayerParams } from './cloudFlow';
 type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
 
 const FLOW_VEC_UNIFORMS = [
-  'genusFlow', 'genusDensPow', 'genusDriftU', 'genusDriftV',
+  'genusFlow', 'genusDensPow', 'genusThin', 'genusTauVar', 'genusDriftU', 'genusDriftV',
   'genusTiltU', 'genusTiltV', 'genusErode', 'genusTauRef',
   'genusMacroGradX', 'genusMacroGradY',
   'genusCarve', 'genusGrain', 'genusGrainDir', 'genusWisp',
@@ -125,7 +125,14 @@ export function patchFlowShader(mat: PatchableMaterial): void {
   ].join('\n'));
   // S3 연속 밀도
   src = src.replace(oDens, oDens.replace(';', '')
-    + '\n                * mix(vec4(1.0), pow(max(localWeather, vec4(1e-4)), genusDensPow), genusFlow);');
+    + '\n                * mix(vec4(1.0), pow(max(localWeather, vec4(1e-4)), genusDensPow), genusFlow);'
+    // 투명도 다양화(2026-12-02): 구름 덩어리의 굵은 규모(밉 +3) 덮임이 낮은 곳 = 부서진 · 가장자리 · 얇은 구름 → 광학두께를 (1 − genusThin) 배까지 낮춤. 덩어리 한가운데(굵은 덮임 ≥ 0.6)는 그대로.
+    //   (옛 판은 문턱 위가 거의 다 한 계단으로 포화해 구름 화소의 62 % 가 불투명도 0.9 이상 — 실제 하늘의 옅은 막 · 반투명 띠가 없었음.)
+    + '\n  gDensity *= mix(vec4(1.0), mix(vec4(1.0) - genusThin, vec4(1.0), smoothstep(vec4(0.08), vec4(0.6), pow(textureLod(localWeatherTexture, uv * localWeatherRepeat + localWeatherOffset, mipLevel + 3.0).LOCAL_WEATHER_CHANNELS, weatherExponents))), genusFlow * step(vec4(1e-3), genusThin));'
+    // 투명도 다양화 2(2026-12-02): 한 구름 덩어리 안에서도 광학두께가 로그정규로 퍼짐 — 굵은 규모(12 km) 잡음 n 으로 exp(σ·(n − 0.35)). 얇은 곳(τ < 1)은 반투명 막, 두꺼운 곳은 그대로 불투명.
+    //   (타일 주기와 맞게 uv × 2 — 정수배라 이음매 없음. 한 번의 3 차원 텍스처 읽기.)
+    + '\n  float gTn = clamp((texture(shapeTexture, vec3(uv.x * 2.0, height * 0.0009 + 0.31, uv.y * 2.0)).r - 0.7906) / 0.157, -1.5, 1.5);'
+    + '\n  gDensity *= mix(vec4(1.0), exp(genusTauVar * (gTn - 0.35)), genusFlow * step(vec4(1e-3), genusTauVar));');
   src = src.replace(oStep, '  gDensity *= mix(step(vec4(1.0 / 512.0), localWeather), smoothstep(vec4(0.0), vec4(2.0 / 255.0), localWeather), genusFlow);');
   // S6 광학두께 대리 깊이(하늘빛 가림용): 밑면 피부에서 0으로 수렴하는 국소 gDensity 대신 기둥 내부 밀도와 단면별 실제 꼭대기 높이 적분으로 계산
   src = src.replace(oDepth, [
@@ -372,6 +379,8 @@ export function setFlowUniforms(mat: PatchableMaterial, layers: (GenusLayer | nu
   const dens = on.density ? 1 : 0;
   set('genusFlow', lane(() => dens));
   set('genusDensPow', lane(L => flowParam(L, 'densPow', 0.5)));
+  set('genusThin', lane(L => flowParam(L, 'thin', 0.7)));
+  set('genusTauVar', lane(L => flowParam(L, 'tauVar', 1.6)));
   set('genusErode', lane(L => flowParam(L, 'flowErode', 0.5)));
   set('genusCarve', lane(L => flowParam(L, 'flowCarve', 0)));
   set('genusGrain', lane(L => flowParam(L, 'flowGrain', 1)));
