@@ -331,6 +331,56 @@ function buildNightTexture(m: NightLights): THREE.DataTexture {
   return tex;
 }
 
+/**
+ * 해빛의 대기 투과율(2026-12-02) — 우주에서 본 낮밤 경계(노을)를 지상 일몰 식이 아니라 광선 적분으로.
+ *   높이 hKm 의 점에서 해 쪽 광선(그 점의 지평선 기준 고도각 elevDeg, 음수 = 지평선 아래로 처진 해)이 대기를 빠져나가는 길을
+ *   구면 기하로 적분: 레일리(H 8 km) · 에어로졸(H 1.5 km) · 오존(고도 24 km 가우스 σ ≈ 8 km, 초록 · 빨강 흡수 — 박명 하늘의 푸른빛).
+ *   지구에 가려진 광선은 0. 구름 꼭대기(8 km)는 지표가 어두워진 뒤에도 붉게 빛남.
+ *   연직 광학두께(680/550/440 nm 대표): 레일리 (0.045, 0.097, 0.235) · 에어로졸 (0.046, 0.060, 0.080) · 오존(300 DU) (0.019, 0.034, 0.005).
+ *   고도각 20° 이상은 닫힌 식(1/sin) — 적분은 낮은 해에서만.
+ */
+const SUN_TRANSMIT_GLSL = /* glsl */ `
+const float TW_R = 6371.0;
+const vec3 TW_TAU_R = vec3(0.045, 0.097, 0.235);
+const vec3 TW_TAU_A = vec3(0.046, 0.060, 0.080);
+const vec3 TW_TAU_O = vec3(0.019, 0.034, 0.005);
+vec3 sunTransmit(float hKm, float elevDeg) {
+  float a = radians(elevDeg);
+  float sa = sin(a), ca = cos(a);
+  float r0 = TW_R + hKm;
+  vec3 tauZen = TW_TAU_R * exp(-hKm / 8.0) + TW_TAU_A * exp(-hKm / 1.5) + TW_TAU_O;
+  if (elevDeg > 20.0) return exp(-tauZen / sa);
+  // 지구에 가려짐: 해 쪽 광선의 가장 낮은 고도(근점) = r0 · cos a − R (a < 0 일 때).
+  float perigee = sa < 0.0 ? r0 * ca - TW_R : hKm;
+  if (perigee < -1.5) return vec3(0.0);
+  float rTop = TW_R + 100.0;
+  float b = r0 * sa;
+  float sExit = -b + sqrt(max(b * b - (r0 * r0 - rTop * rTop), 0.0));
+  float s = 0.0, cR = 0.0, cA = 0.0, cO = 0.0;
+  for (int i = 0; i < 44; i++) {
+    if (s >= sExit) break;
+    float alt0 = length(vec2(s * ca, r0 + s * sa)) - TW_R;
+    float ds = clamp(0.12 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 0.5, 60.0);
+    ds = min(ds, sExit - s);
+    float sm = s + 0.5 * ds;
+    float altM = max(length(vec2(sm * ca, r0 + sm * sa)) - TW_R, 0.0);
+    cR += exp(-altM / 8.0) / 8.0 * ds;
+    cA += exp(-altM / 1.5) / 1.5 * ds;
+    float zo = (altM - 24.0) / 8.0;
+    cO += exp(-zo * zo) / 14.18 * ds;
+    s += ds;
+  }
+  vec3 tau = TW_TAU_R * cR + TW_TAU_A * cA + TW_TAU_O * cO;
+  // 근점 가까이 가리는 구간은 부드럽게(경계선 방지).
+  return exp(-tau) * smoothstep(-1.5, 1.0, perigee);
+}
+// 같은 높이에서 해가 천정에 있을 때 대비 투과율(높은 해 = 흰색 1).
+vec3 sunTintAt(float hKm, float elevDeg) {
+  vec3 tauZen = TW_TAU_R * exp(-hKm / 8.0) + TW_TAU_A * exp(-hKm / 1.5) + TW_TAU_O;
+  return sunTransmit(hKm, elevDeg) / exp(-tauZen);
+}
+`;
+
 export const EARTH_VERT = /* glsl */ `
 attribute vec3 aSphereNormal;
 attribute float aElev;
@@ -428,6 +478,7 @@ void main() {
 `;
 
 export const EARTH_FRAG = /* glsl */ `
+${SUN_TRANSMIT_GLSL}
 precision highp float;
 
 varying vec3 vEarthPos;
@@ -608,11 +659,7 @@ float sampleElevAt(float lonRad, float latRad) {
   return mix(h, 2200.0, antPole);
 }
 
-// 구름 햇빛 색(대기 광학 두께 / 공기 질량 1, 레일리 + 에어로졸 약간): 해 15° 쯤부터 노랗고 5° 에서 주황, 0° 에서 진홍.
-const float CLOUD_TOP_DIP_DEG = 2.5;
-const float CLOUD_TAU_R = 0.07;
-const float CLOUD_TAU_G = 0.16;
-const float CLOUD_TAU_B = 0.32;
+
 
 void main() {
   if (uOpacity <= 0.01 || vClipBack > 0.5) discard;
@@ -648,7 +695,9 @@ void main() {
   float civilTw = smoothstep(-5.5, -0.5, sunAltDeg);
   float twilightBell = exp(-pow((sunAltDeg + 1.5) / 2.8, 2.0));
   float nightDeep = smoothstep(0.0, -10.0, sunAltDeg);
-  vec3 sunTint = mix(vec3(1.0, 0.50, 0.22), vec3(1.0, 0.98, 0.95), smoothstep(-0.8, 9.0, effSunAlt));
+  vec3 sunTint = sunTintAt(0.0, sunAltDeg);
+  // 박명 하늘의 푸른 산란광(해가 진 뒤에도 땅 · 바다 · 구름 아랫면을 비춤) — 오존이 붉은 쪽을 먹어 청보라. 해 고도 −0.8° 에서 ~0.05, 약 3.7° 내려갈 때마다 10 배 줄어듦.
+  vec3 ambTw = vec3(0.30, 0.42, 0.80) * 0.05 * exp(min(sunAltDeg + 0.8, 0.0) / 1.6);
 
   vec3 oceanCol = vec3(0.0);
   if (landMask < 0.99) {
@@ -713,7 +762,7 @@ void main() {
     // 산란/일조량 (밤 바다는 깊은 심야 남색으로 가라앉혀 육지·야경과 대비)
     float oceanDiff = max(0.0, dot(nWave, L)) * day;
     float nightAmbient = mix(0.010, 0.003, nightDeep) + civilTw * 0.008;
-    vec3 litBody = oceanBody * (nightAmbient + sunTint * oceanDiff * 0.98) + vec3(0.001, 0.003, 0.010) * (1.0 - day);
+    vec3 litBody = oceanBody * (nightAmbient + ambTw * 0.7 + sunTint * oceanDiff * 0.98) + vec3(0.001, 0.003, 0.010) * (1.0 - day);
 
     // Schlick 프레넬 반사 (F0 = 0.02 for water)
     float cosThetaV = max(0.0, dot(nWave, V));
@@ -826,7 +875,7 @@ void main() {
       landBase = mix(alb, landBase, albWater);
     }
 
-    landCol = landBase * (nightAmbient + sunTint * diff * 0.96);
+    landCol = landBase * (nightAmbient + ambTw + sunTint * diff * 0.96);
 
     // 밤 영역 도시 불빛 (어두운 밤 배경 위로 또렷하게)
     if (uNightValid > 0.5 && day < 0.85) {
@@ -941,22 +990,15 @@ void main() {
     if (cloudAlpha > 0.005) {
       // (그림자는 위 — 구름이 없는 곳에도 드리우므로 이 블록 밖)
 
-      // 구름이 받는 햇빛 색은 대기를 지난 길이로 정합니다(하늘 화면과 같은 물리): 빛이 지나는 공기 질량 m 이 클수록
-      // 파랑부터 빠져 노랑 → 주황 → 진홍. 띠 세 개를 손으로 깔던 것(2026-11-27 이전)은 해 0° 둘레 ±2° 에만 붉어서
-      // 레이더 안(하늘 화면 위에서 본 구름)의 노을 색이 오는 자리와 이어지지 않았습니다.
-      // 구름 꼭대기(약 6~8 km)는 지표 지평선보다 2.5° 쯤 더 아래까지 해를 봅니다(지평선 처짐).
-      float hc = sunAltDeg + CLOUD_TOP_DIP_DEG;
-      float hcAir = max(hc, 0.0);
-      float airM = 1.0 / (sin(radians(hcAir)) + 0.50572 * pow(hcAir + 6.07995, -1.6364));
-      vec3 tauRGB = vec3(CLOUD_TAU_R, CLOUD_TAU_G, CLOUD_TAU_B);
-      vec3 sunT = exp(-tauRGB * (airM - 1.0));   // 천정(m = 1) 대비 해 투과율
-      // 색은 투과율의 비(빨강 기준), 밝기는 빨강 투과율의 약한 거듭제곱 — 구름 옆면이 낮은 해를 비스듬히 받아 완전히 어두워지진 않음.
-      vec3 sunCol = (sunT / max(sunT.r, 1e-3)) * pow(sunT.r, 0.3);
-      float cloudSunlit = smoothstep(-1.2, 1.6, hc);
-      float cloudNdl = 0.6 + 0.4 * max(0.0, sin(radians(max(hc, 0.0))));
-      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * sunCol * cloudNdl * (0.78 + 0.22 * cloudThick) * cloudBump;
-      vec3 cloudNightCol = vec3(0.007, 0.011, 0.022);
-      vec3 cloudCol = mix(cloudNightCol, cloudDayCol, cloudSunlit);
+      // 구름이 받는 햇빛: 꼭대기(CLOUD_H_KM 실제 높이)에서 해 쪽 광선을 구면 기하로 적분한 투과율(sunTransmit) — 해가 지평선 아래로 처져도
+      //   기하가 정함(옛 판은 지평선 처짐 2.5° 를 손으로 더했음). 지표가 어두워진 뒤에도 구름 꼭대기는 붉게 빛나다 꺼짐.
+      //   색만 맞추고(높은 해 = 흰색) 밝기는 직접 투과율 · 해 받는 각(구름 옆면은 비스듬히도 받음).
+      vec3 Tc = sunTintAt(CLOUD_H_KM, sunAltDeg);
+      float cloudNdl = 0.6 + 0.4 * max(0.0, sin(radians(max(sunAltDeg + 2.9, 0.0))));
+      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * Tc * cloudNdl * (0.78 + 0.22 * cloudThick) * cloudBump;
+      // 해가 완전히 진 뒤: 박명 하늘빛(푸른) + 아주 어두운 밤 색. 구름 아랫면 · 그늘진 쪽은 직사광 대신 이 빛.
+      vec3 cloudNightCol = vec3(0.007, 0.011, 0.022) + ambTw * 0.9;
+      vec3 cloudCol = cloudDayCol + cloudNightCol * (1.0 - clamp(max(Tc.r, Tc.g), 0.0, 1.0));
       col = mix(col, cloudCol, cloudAlpha);
     }
   }
@@ -995,7 +1037,11 @@ void main() {
       // 다중 산란 몫(레일리 대기에서 단일 산란의 ~0.3~0.5배)을 상수로 — 하늘 화면 대기 표와 같은 계산으로 바꾸기 전 근사.
       pathR *= 1.15;
       float sunUp = smoothstep(-0.08, 0.06, muS);
-      colLin += pathR * sunTint * sunUp * atmW;
+      // 대기 빛의 색: 산란이 많이 일어나는 높이(~4 km)에 닿는 해빛의 색도만 — 밝기는 슬랩 식이 이미 해 쪽 경로 감쇠를 가짐(이중 감쇠 방지).
+      vec3 Ta = sunTintAt(4.0, sunAltDeg);
+      vec3 chroma = Ta / max(dot(Ta, vec3(0.3, 0.5, 0.2)), 1e-4);
+      chroma = mix(chroma, vec3(1.0), smoothstep(12.0, 30.0, sunAltDeg));   // 높은 해: 흰색
+      colLin += pathR * mix(vec3(1.0), clamp(chroma, vec3(0.0), vec3(4.0)), 0.85) * sunUp * atmW;
     }
     vec3 xE = colLin * uExposure;
     vec3 aces = clamp((xE * (2.51 * xE + 0.03)) / (xE * (2.43 * xE + 0.59) + 0.14), 0.0, 1.0);
@@ -1038,6 +1084,7 @@ void main() {
 }
 `;
 const SHELL_FRAG = /* glsl */ `
+${SUN_TRANSMIT_GLSL}
 precision highp float;
 varying vec2 vLocal;
 uniform vec3 uSunDir;
@@ -1058,11 +1105,11 @@ void main() {
   float sunCos = dot(nT, L);
   // 그 높이에서 해가 지평선 아래로 처지는 각만큼 더 늦게까지 받음(√(2h/R)).
   float dip = sqrt(2.0 * hKm / 6371.0);
-  float lit = smoothstep(-dip - 0.04, -dip + 0.06, sunCos);
+  float lit = 1.0;   // 가려짐은 sunTransmit 의 지구 그림자가 정함
   // 해빛이 접선점까지 오며 지나는 공기(낮은 해일수록 김) → 붉어짐.
   float zS = degrees(acos(clamp(sunCos, -1.0, 1.0)));
   float mS = 1.0 / (max(sunCos, 0.0) + 0.50572 * pow(max(96.07995 - zS, 0.5), -1.6364));
-  vec3 sunT = exp(-TAU_R * min(mS, 40.0) * exp(-hKm / H_R));
+  vec3 sunT = sunTransmit(hKm, degrees(asin(clamp(sunCos, -1.0, 1.0))));
   float cosT = -L.z;                                  // 빛 진행(−L)과 눈 쪽(+z) 사이
   float pR = 0.75 * (1.0 + cosT * cosT);
   vec3 lin = pR * 0.25 * (1.0 - exp(-tauT)) * sunT * lit;
