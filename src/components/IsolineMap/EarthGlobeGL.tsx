@@ -525,6 +525,12 @@ uniform float uCloudClimValid;
 uniform float uCloudMonth;
 // 해 방향(지구 좌표 단위 벡터, 해 바로 아래 위도 · 경도) — 구름 음영 · 땅 그림자.
 uniform vec3 uSunEarth;
+uniform vec3 uMoonEarth;   // 달 방향(지구 좌표 단위 벡터)
+uniform vec3 uMoonDir;     // 달 방향(카메라 좌표)
+uniform float uMoonLit;    // 달의 밝은 면 비율 0~1
+uniform float uMoonValid;
+uniform float uAuroraKp;   // 오로라 활동 지수(0~9, 기본 3)
+
 // 지구 좌표 → 카메라 좌표 회전(메시 회전) — 바람 방향을 화면 쪽으로.
 uniform mat3 uEarthToCam;
 // 바다 바람(2026-12-02): 4×3 칸 아틀라스(칸 360×180, 1 월 왼쪽 위) — R = 풍속/25 m/s, G · B = 동 · 북 성분(0.5 = 0, ±25 m/s). 없으면 위도별 대표 바람.
@@ -696,6 +702,40 @@ float sampleElevAt(float lonRad, float latRad) {
 
 
 
+// 일식(2026-12-02): 달 그림자의 본영 · 반영 — 지구 좌표에서 해–달 축으로. 단위는 지구 반지름, 달까지 60.27, 해 반지름 109.2 · 거리 23455.
+float eclipseObsc(vec3 P) {
+  if (uMoonValid < 0.5) return 0.0;
+  vec3 s = normalize(uSunEarth);
+  vec3 d = P - uMoonEarth * 60.27;
+  float Lm = -dot(d, s);                 // 달에서 해 반대쪽으로 잰 축 거리
+  if (Lm <= 0.0) return 0.0;
+  float dist = length(d + s * Lm);       // 축에서 이 점까지의 수직 거리
+  float rU = 0.2725 - Lm * 0.004647;     // 본영 반지름(음수 = 금환일식)
+  float rP = 0.2725 + Lm * 0.004659;     // 반영 반지름
+  // 실제 본영은 폭 ~100–200 km(지구본에서 1 화소 미만) — 보이게 핵 반지름을 0.05 R(~320 km)로 키우고, 반영은 어둡기를 ~65 % 로 눌러 부드럽게.
+  float r0 = max(rU, 0.05);
+  float core = 1.0 - smoothstep(0.55 * r0, 1.7 * r0, dist);
+  float pen = pow(1.0 - smoothstep(0.0, 1.0, dist / rP), 1.4) * 0.65;
+  return max(core * (1.0 - clamp(-rU / rP * 2.0, 0.0, 0.3)), pen);
+}
+// 오로라 타원(지자기 위도 ~65° 둘레, 활동이 커질수록 적도 쪽으로) — 밤 쪽에서만, 커튼 · 줄무늬는 잡음.
+vec3 auroraEmission(vec3 nE, float sunAltDeg, float nzv, float tHours) {
+  const vec3 MAGP = vec3(-0.15796, 0.98723, 0.04942);   // 지자기 북극(80.7°N, 72.7°W)의 지구 좌표
+  float gm = degrees(asin(clamp(abs(dot(nE, MAGP)), 0.0, 1.0)));
+  float center = 71.0 - 2.0 * uAuroraKp;
+  float width = 2.2 + 0.5 * uAuroraKp;
+  float band = exp(-pow((gm - center) / width, 2.0));
+  float dark = 1.0 - smoothstep(-13.0, -5.0, sunAltDeg);
+  if (band < 0.01 || dark < 0.01) return vec3(0.0);
+  float lonA = atan(nE.x, nE.z);
+  float cur = noise3(vec3(nE.x * 22.0, nE.y * 22.0, nE.z * 22.0) + vec3(tHours * 3.0, 0.0, tHours * 1.7));
+  float rays = noise3(vec3(lonA * 38.0, gm * 3.0, tHours * 5.0));
+  float amp = band * dark * (0.30 + 0.70 * smoothstep(0.2, 0.7, cur)) * (0.45 + 0.9 * rays) * smoothstep(0.04, 0.3, nzv);
+  float up = smoothstep(-0.8, 0.9, (gm - center) / width);       // 극 쪽 가장자리일수록 붉은 보라
+  vec3 colA = mix(vec3(0.12, 1.0, 0.42), vec3(0.75, 0.18, 0.55), up * 0.7);
+  return colA * amp * 0.55;
+}
+
 void main() {
   if (uOpacity <= 0.01 || vClipBack > 0.5) discard;
 
@@ -733,6 +773,11 @@ void main() {
   vec3 sunTint = sunTintAt(0.0, sunAltDeg);
   // 박명 하늘의 푸른 산란광(해가 진 뒤에도 땅 · 바다 · 구름 아랫면을 비춤) — 오존이 붉은 쪽을 먹어 청보라. 해 고도 −0.8° 에서 ~0.05, 약 3.7° 내려갈 때마다 10 배 줄어듦.
   vec3 ambTw = vec3(0.30, 0.42, 0.80) * 0.05 * exp(min(sunAltDeg + 0.8, 0.0) / 1.6);
+
+  // 달빛: 밝은 면 비율 × 해가 진 정도. 실제 보름달 조도는 해의 1/40만 — 밤 지구본이 읽히게 크게 과장.
+  vec3 Lm = normalize(uMoonDir);
+  float moonK = uMoonValid * uMoonLit * (1.0 - day);
+  vec3 moonTint = vec3(0.55, 0.66, 0.92);
 
   vec3 oceanCol = vec3(0.0);
   if (landMask < 0.99) {
@@ -797,7 +842,8 @@ void main() {
     // 산란/일조량 (밤 바다는 깊은 심야 남색으로 가라앉혀 육지·야경과 대비)
     float oceanDiff = max(0.0, dot(nWave, L)) * day;
     float nightAmbient = mix(0.010, 0.003, nightDeep) + civilTw * 0.008;
-    vec3 litBody = oceanBody * (nightAmbient + ambTw * 0.7 + sunTint * oceanDiff * 0.98) + vec3(0.001, 0.003, 0.010) * (1.0 - day);
+    float oceanMoon = max(0.0, dot(nWave, Lm)) * moonK;
+    vec3 litBody = oceanBody * (nightAmbient + ambTw * 0.7 + sunTint * oceanDiff * 0.98 + moonTint * oceanMoon * 0.16) + vec3(0.001, 0.003, 0.010) * (1.0 - day);
 
     // Schlick 프레넬 반사 (F0 = 0.02 for water)
     float cosThetaV = max(0.0, dot(nWave, V));
@@ -816,6 +862,18 @@ void main() {
     float fGlint = 0.02 + 0.98 * pow(1.0 - cosRefl, 5.0);
     float rGlint = 3.14159 * fGlint * pSlope / (4.0 * max(muS, 0.02) * muV * cosB * cosB * cosB * cosB);
     vec3 glintLin = sunTint * min(rGlint * muS, 6.0) * day;
+    // 달 윤슬(같은 Cox–Munk, 달 방향 · 달빛 세기)
+    if (moonK > 0.002) {
+      vec3 Hm = normalize(Lm + V);
+      float cosBm = max(dot(nSphere, Hm), 1e-3);
+      vec3 slopeM = (Hm - nSphere * cosBm) / cosBm;
+      float zum = dot(slopeM, upW), zcm = dot(slopeM, crW);
+      float pSlopeM = exp(-0.5 * (zum * zum / su2 + zcm * zcm / sc2)) / (6.2832 * sqrt(su2 * sc2));
+      float muSm = max(dot(nSphere, Lm), 0.0);
+      float fGm = 0.02 + 0.98 * pow(1.0 - max(dot(V, Hm), 0.0), 5.0);
+      float rGm = 3.14159 * fGm * pSlopeM / (4.0 * max(muSm, 0.02) * muV * cosBm * cosBm * cosBm * cosBm);
+      glintLin += moonTint * min(rGm * muSm, 6.0) * moonK * 0.10;
+    }
     // 흰 물결(백파) 덮임 — Monahan & O'Muircheartaigh(1980) W = 3.84e−6 · U^3.41, 반사율 ~0.22(밝은 회백).
     float whitecap = clamp(3.84e-6 * pow(windU, 3.41), 0.0, 0.25);
 
@@ -910,7 +968,7 @@ void main() {
       landBase = mix(alb, landBase, albWater);
     }
 
-    landCol = landBase * (nightAmbient + ambTw + sunTint * diff * 0.96);
+    landCol = landBase * (nightAmbient + ambTw + sunTint * diff * 0.96 + moonTint * max(0.0, dot(nRelief, Lm)) * moonK * 0.20);
 
     // 밤 영역 도시 불빛 (어두운 밤 배경 위로 또렷하게)
     if (uNightValid > 0.5 && day < 0.85) {
@@ -1067,11 +1125,15 @@ void main() {
       float cloudNdl = 0.6 + 0.4 * max(0.0, sin(radians(max(sunAltDeg + 2.9, 0.0))));
       vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * Tc * cloudNdl * (0.90 + 0.10 * cloudThick) * cloudBump;
       // 해가 완전히 진 뒤: 박명 하늘빛(푸른) + 아주 어두운 밤 색. 구름 아랫면 · 그늘진 쪽은 직사광 대신 이 빛.
-      vec3 cloudNightCol = vec3(0.007, 0.011, 0.022) + ambTw * 0.9;
+      vec3 cloudNightCol = vec3(0.007, 0.011, 0.022) + ambTw * 0.9 + moonTint * max(0.0, dot(nSphere, Lm)) * moonK * 0.30 * (0.5 + 0.5 * cloudThick);
       vec3 cloudCol = cloudDayCol + cloudNightCol * (1.0 - clamp(max(Tc.r, Tc.g), 0.0, 1.0));
       col = mix(col, cloudCol, cloudAlpha);
     }
   }
+
+  // 일식: 달 그림자가 지나는 곳은 직사광이 줄어듦(땅 · 바다 · 구름 모두 해빛을 받으므로 대기 앞에서 한 번에).
+  float eclO = eclipseObsc(nEarth) * smoothstep(-0.05, 0.25, ndl);
+  col *= vec3(1.0) - eclO * vec3(0.93, 0.91, 0.84);
 
   // ── 원반 전체 대기(2026-12-02): 수평 균질 판의 단일 산란(레일리 + 에어로졸 HG) ──
   // 우주에서 본 지구 사진의 푸른 안개 · 가장자리로 짙어짐 · 해 쪽 밝음을 물리로. 지표(구름 포함)는 시선 경로 투과율만큼 흐려지고,
@@ -1126,6 +1188,7 @@ void main() {
   float airglowBand = exp(-pow((nz - 0.075) / 0.045, 2.0)) * smoothstep(-3.0, -14.0, sunAltDeg);
   vec3 airglowRim = vec3(0.16, 0.68, 0.42) * airglowBand * 0.18;
   col += rayleighRim + terminatorRim + airglowRim;
+  col += auroraEmission(nEarth, sunAltDeg, nz, uTimeHours);
 
   // 가장자리 안티에일리어싱 (정사영 구일 때만 가장자리 소프트 처리)
   float edgeAa = uMorph >= 0.999 ? smoothstep(0.0, 0.06, nz) : 1.0;
@@ -1183,6 +1246,16 @@ void main() {
   float cosT = -L.z;                                  // 빛 진행(−L)과 눈 쪽(+z) 사이
   float pR = 0.75 * (1.0 + cosT * cosT);
   vec3 lin = pR * 0.25 * (1.0 - exp(-tauT)) * sunT * lit;
+  // 대기광(557.7 nm 산소, ~95 km 띠): 해가 완전히 진 쪽 지평선 위의 녹색 띠. 접선 경로가 길어 지평선에서 보임.
+  float nightL = 1.0 - smoothstep(-0.30, -0.10, sunCos);
+  float agBand = exp(-pow((hKm - 92.0) / 15.0, 2.0)) * nightL;
+  lin += vec3(0.07, 0.50, 0.19) * agBand * 0.22;
+  // 반태양 박명호(지구 그림자 쐐기): 경계 너머 ~25° 까지, 그림자 위쪽은 다중 산란된 분홍 띠 · 아래쪽은 짙은 푸른 그늘.
+  float psiDeg = degrees(asin(clamp(-sunCos, 0.0, 1.0)));
+  float wedge = exp(-psiDeg / 9.0) * smoothstep(0.02, -0.02, sunCos);
+  float pinkProf = smoothstep(8.0, 40.0, hKm) * (1.0 - smoothstep(55.0, 100.0, hKm));
+  float blueProf = 1.0 - smoothstep(0.0, 28.0, hKm);
+  lin += wedge * (1.0 - exp(-tauT.g * 1.5)) * (vec3(0.95, 0.45, 0.58) * 0.10 * pinkProf + vec3(0.10, 0.20, 0.55) * 0.12 * blueProf);
   vec3 xE = lin * uExposure;
   vec3 aces = clamp((xE * (2.51 * xE + 0.03)) / (xE * (2.43 * xE + 0.59) + 0.14), 0.0, 1.0);
   // 원반은 가장자리 ~11 km 를 투명해지게 그림(edgeAa) — 껍질을 안쪽 20 km 까지 깔아 그 틈(어두운 실선)을 메움.
@@ -1232,6 +1305,9 @@ interface Props {
   /** 전 지구 구름 · 구름 그림자 표시(우주 모드 표시 요소). */
   showClouds?: boolean;
   showCloudShadow?: boolean;
+  /** 달 위치(달 바로 아래 지점)와 밝은 면 비율 — 일식 그림자 · 달빛. 없으면 끔. */
+  sublunar?: { latitude: number; longitude: number } | null;
+  moonFraction?: number;
   onReadyChange?: (ready: boolean) => void;
 }
 
@@ -1253,6 +1329,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   opacity = 1,
   showClouds = true,
   showCloudShadow = true,
+  sublunar = null,
+  moonFraction = 0.5,
   onReadyChange,
 }) => {
   const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
@@ -1274,8 +1352,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const onReadyCbRef = useRef(onReadyChange);
   onReadyCbRef.current = onReadyChange;
 
-  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow });
-  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow };
+  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction });
+  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction };
 
   const renderNow = () => {
     const gl = glRef.current;
@@ -1355,6 +1433,15 @@ export const EarthGlobeGL: React.FC<Props> = ({
     m.uniforms.uTimeHours.value = (curDate.getTime() / 3600000) % 2400;
     m.uniforms.uCloudMonth.value = cloudMonthOf(curDate);
     m.uniforms.uSunEarth.value = sunEarthOf(p.subsolar.latitude, p.subsolar.longitude);
+    if (p.sublunar) {
+      const [mx, my, mz] = camDirOf(p.sublunar.latitude, p.sublunar.longitude);
+      (m.uniforms.uMoonDir.value as THREE.Vector3).set(mx, my, mz).normalize();
+      (m.uniforms.uMoonEarth.value as THREE.Vector3).copy(sunEarthOf(p.sublunar.latitude, p.sublunar.longitude));
+      m.uniforms.uMoonLit.value = p.moonFraction;
+      m.uniforms.uMoonValid.value = 1;
+    } else {
+      m.uniforms.uMoonValid.value = 0;
+    }
     mesh.updateMatrixWorld();
     (m.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().extractRotation(mesh.matrixWorld));
     if (shellRef.current) {
@@ -1519,6 +1606,11 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uWindTex: { value: null },
         uWindValid: { value: 0 },
         uCloudsOn: { value: 1 },
+        uMoonEarth: { value: new THREE.Vector3(1, 0, 0) },
+        uMoonDir: { value: new THREE.Vector3(0, 0, 1) },
+        uMoonLit: { value: 0.5 },
+        uMoonValid: { value: 0 },
+        uAuroraKp: { value: 3 },
         uShadowOn: { value: 1 },
         uCloudLess: { value: 0.6 },
         uLod: { value: 0 },
