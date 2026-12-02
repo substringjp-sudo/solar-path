@@ -991,9 +991,10 @@ void main() {
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
       float nOct = clamp(log2(40030.0 / 24.0 / (3.0 * pxKm)) / log2(2.03) + 1.0, 2.0, 11.0);
       // 큰 소용돌이 휘기(약하게 — 세게 하면 작은 축척이 한쪽으로 늘어 줄무늬).
+      float nOctFull = nOct;   // 덮임(wC) 계산은 전체 품질의 단계 수로 — 움직일 때 단계를 줄여도 반투명 덮임으로 바뀌지 않게
       if (uLod > 0.5) nOct = min(nOct, 4.0);   // 움직이는 동안은 가는 단계를 건너뜀(멈추면 0.18 초 뒤 전체 품질로)
       vec3 pW = normalize(cEarth + swirl * 0.12);
-      float wC = 0.85 * clamp((11.0 - nOct) / 7.0, 0.0, 1.0);
+      float wC = 0.85 * clamp((11.0 - nOctFull) / 7.0, 0.0, 1.0);
       vec3 at = cloudAT(pW, windV, nOct, f, wC);
       // 반투명 띠(불투명도 0.15~0.6)는 어두운 바다 위에서 무채색 회색 막으로 보임 → 흰 구름 아니면 맑음으로 갈리게 가파르게(사용자: 회색 반투명이 답답).
       float aSharp = smoothstep(0.34, 0.80, at.x * 0.96);
