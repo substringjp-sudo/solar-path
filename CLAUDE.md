@@ -6,13 +6,13 @@
 2. `docs/wiki/decisions.md` — 사용자와 정한 방향(한국어로 답, 비교 이미지, 하드코딩보다 물리, 실험은 기본 끔 등).
 3. 깊이 들어갈 때만 원본 계획 문서(`docs/*.md`) 해당 절. 원본은 시간순 기록이라 길다(SKY_REBUILD_PLAN 1만 2천 줄).
 
-## 브랜치 · 작업자 규칙(2026-12-02~)
-- **main(origin/main)이 유일한 기준.** 오래 사는 기능 브랜치를 만들지 않는다. 작업은 origin/main 에서 시작해 끝나면 바로 main 에 반영.
-- **통합 담당은 Claude 메인 세션 하나** — main 반영 · 브랜치 정리는 여기서만(`bash tools/agents/land.sh <브랜치>`: rebase → tsc → 빨리감기 push → 워크트리 정리).
-- **원래 폴더(`/Users/yunhyeongseob/dev/solar-path`)는 main 그대로** — APK 빌드와 사용자가 직접 고칠 때만. 에이전트는 여기서 브랜치를 바꾸지 않고, 남의 커밋 안 된 변경을 건드리지 않는다(커밋할 땐 내 파일만 경로로 `git add`).
-- **Antigravity 작업은 통합 담당이 맡긴다**: `bash tools/agents/agy-task.sh <작업명> "<지시>"` → 전용 워크트리 `.claude/worktrees/agy-<작업명>`(브랜치 `agy/<작업명>`)에서 `agy -p` 실행, 기록 `.harness/agents/<작업명>/`. 결과를 검토(diff · 점검 · 필요하면 하네스 비교 이미지)한 뒤 `land.sh`.
-- 동시에 두 작업자가 같은 파일을 고치지 않게 나눠 맡긴다. `docs/wiki/log.md` 줄은 통합 담당이 합칠 때 넣는다(작업자는 응답 끝 `LOG: …`).
-- Antigravity IDE 에서 직접 한 작업은 원래 폴더 main 에 커밋해 두면 통합 담당이 다음에 push · 정리.
+## 브랜치 · 작업자 규칙(2026-12-03~: 원래 폴더 main 에서 번갈아)
+- **모든 작업자(Claude · Antigravity · 사용자)가 원래 폴더 `/Users/yunhyeongseob/dev/solar-path` 의 main 에서 직접 작업·커밋한다.** 브랜치도 워크트리도 만들지 않는다. 빌드(`./build-and-install.sh`)도 같은 폴더 main 그대로 — 합치는 단계가 없으니 늘 최신 통합본이 빌드된다.
+- **한 순간에 한쪽만, 번갈아 작업한다.** 시작할 때 `git status --short` 와 `git log --oneline -3` 로 남의 끝나지 않은 변경이 없는지 본다(있으면 건드리지 말고 사용자에게 묻는다). 끝나면 **반드시 커밋**해서 깨끗한 상태로 넘긴다(커밋 안 된 채 넘기지 않는다).
+- push 는 사용자가 말할 때(또는 사용자가 시킨 작업의 마무리). 커밋은 main 에 쌓아 두고 push 를 미뤄도 된다.
+- 예외: 위험한 실험·큰 갈아엎기, 완전히 동시에 돌려야 하는 두 작업만 임시 워크트리/브랜치를 쓰고, 끝나면 main 에 합쳐 바로 지운다. `tools/agents/*.sh` 는 그 예외용(선택).
+- `docs/wiki/log.md` 맨 위 줄은 일을 끝낸 작업자가 직접 넣는다.
+- Antigravity IDE 에서 직접 한 작업도 같은 main 에 커밋해 둔다.
 
 ## 위키 유지(작업 끝날 때마다)
 - 바꾼 주제의 위키 쪽에서 **지금 상태 · 수치 · 코드 · 남은 일**을 고치고, `docs/wiki/log.md` 맨 위에 한 줄.
