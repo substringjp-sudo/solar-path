@@ -476,6 +476,40 @@ float noise3(vec3 x) {
   );
 }
 
+// 종관 규모(2026-12-02): 저기압 소용돌이 휘기 — 구 위에 흩은 중심(격자 3, 간격 ~2000~3000 km)마다 거리에 따라 줄어드는 각도로
+//   좌표를 그 중심 축 둘레로 돌림(가까울수록 많이 → 나선 팔). 세기는 중심 위도의 폭풍대(35~65°)에서만(열대 저기압은 드물어 뺌), 무작위로 절반쯤.
+//   격자 2(칸 ~0.5 rad), 영향 반경 0.15 rad(~1000 km) · 끊는 거리 0.42 < 칸 — 영향권이 칸보다 크면 놓친 중심에서 모양이 끊김(첫 판 격자 3 · 0.45).
+//   북반구 반시계 · 남반구 시계(위에서 볼 때). 이 휜 좌표로 구름 장과 큰 흐림/맑음 이상을 함께 읽어 소용돌이 · 쉼표 모양 띠가 생김.
+vec3 hash33(vec3 p) {
+  return vec3(hash3(p), hash3(p + vec3(17.3, 5.1, 9.7)), hash3(p + vec3(3.9, 23.1, 13.3)));
+}
+vec3 rotAround(vec3 v, vec3 k, float a) {
+  float c = cos(a), s = sin(a);
+  return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c);
+}
+vec3 cycloneWarp(vec3 p) {
+  vec3 q = p * 2.0;
+  vec3 i0 = floor(q);
+  vec3 r = p;
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec3 o = vec3(float(x), float(y), float(z));
+    vec3 h = hash33(i0 + o);
+    vec3 c = (i0 + o + h) / 2.0;
+    float cl = length(c);
+    if (cl < 0.5) continue;                       // 구면에서 먼 격자점은 버림
+    c /= cl;
+    float ang = acos(clamp(dot(p, c), -1.0, 1.0));
+    if (ang > 0.42) continue;
+    float latC = asin(clamp(c.y, -1.0, 1.0)) / RAD;
+    float storm = smoothstep(28.0, 40.0, abs(latC)) * (1.0 - smoothstep(62.0, 75.0, abs(latC)));
+    float strength = storm * smoothstep(0.45, 0.8, h.x);   // 중심의 절반쯤은 없음
+    // 끊는 거리에서 정확히 0 — 아주 작은 회전도 가장 작은 단계(좌표 ×수만)에선 큰 차이라 경계선이 생김(첫 판).
+    float a = -sign(c.y) * 1.5 * strength * exp(-pow(ang / 0.15, 2.0)) * smoothstep(0.42, 0.30, ang);
+    r = rotAround(r, c, a);
+  }
+  return normalize(r);
+}
+
 // 여러 축척 구름 장(2026-12-02): ~1700 km 에서 ~1.5 km 까지 최대 11 단계를 하나로 쌓음(게인 0.72, 배율 2.03).
 //   게인: ISS 사진(플로리다 · 아일랜드) 구름 스펙트럼 기울기 2.1~2.6 에 맞춤 — 0.65 에서 무역풍대 3.5(너무 매끈).
 //   큰 분포는 운량 지도(1° 칸)가 정하므로 잡음은 그보다 작은 축척을 맡음. 큰 판 · 부서진 가장자리 · 적운장이 한 장에서 이어짐.
@@ -776,12 +810,22 @@ void main() {
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
       float nOct = clamp(log2(40030.0 / 24.0 / (3.0 * pxKm)) / log2(2.03) + 1.0, 2.0, 11.0);
       // 큰 소용돌이 휘기(약하게 — 세게 하면 작은 축척이 한쪽으로 늘어 줄무늬).
-      vec3 pW = normalize(cEarth + swirl * 0.12);
+      vec3 pW = cycloneWarp(normalize(cEarth + swirl * 0.12));
+      // 날씨 계통 규모의 흐림/맑음 이상(월평균이 지운 것): 큰 두 단계(파장 ~10000 · 5000 km) 값 잡음 z 를 로짓 공간에 더함 → 평균 운량은 거의 그대로.
+      //   폭풍대에서 크게(전선 · 저기압 구름띠), 아열대는 작게.
+      float nL = (noise3(pW * 4.0 + vec3(3.1, 1.7, 8.2)) + 0.72 * noise3(pW * 8.1 + vec3(9.4, 2.2, 5.5))) / 1.72;
+      float zL = (nL - 0.5) / 0.132;
+      float stormLat = smoothstep(28.0, 40.0, absLat) * (1.0 - smoothstep(62.0, 75.0, absLat));
+      float fl = clamp(f, 0.02, 0.98);
+      f = 1.0 / (1.0 + exp(-(log(fl / (1.0 - fl)) + zL * (1.1 + 0.9 * stormLat))));
       float n = cloudFieldN(pW, windV, nOct);
       // 장의 퍼짐은 쌓은 단계 수에 따라(게인 0.72 값 잡음 실측: 2 단계 0.132 · 4 단계 0.099 · 8 단계 0.080 · 11 단계 0.077).
       float nU = cloudFieldU(n, 0.077 + 0.055 * exp(-0.55 * (nOct - 2.0)));
       // 문턱을 넘은 정도 → 광학두께 → 불투명도(얇은 권운까지 센 운량이라 가장자리 · 얇은 곳 반투명).
-      float ex = clamp((nU - (1.0 - f)) / max(0.6 * f + 0.1, 0.12), 0.0, 1.0);
+      // 멀리서(빠진 작은 단계가 많을수록) 문턱을 넓힘: 화소 안 작은 조각들의 섞임 = 덮인 면적 비율만큼 반투명.
+      //   딱 잘라 정하면 지구 전체 화면이 날카로운 얼룩무늬가 됨(2026-12-02).
+      float exW = max(0.6 * f + 0.1, 0.12) * (1.0 + 2.0 * (11.0 - nOct) / 9.0);
+      float ex = clamp((nU - (1.0 - f) + 0.25 * exW * (11.0 - nOct) / 9.0) / exW, 0.0, 1.0);
       float tauC = 3.0 * ex * ex;
       cloudAlpha = (1.0 - exp(-tauC)) * 0.96 * smoothstep(0.5, 0.95, uMorph);
       cloudThick = smoothstep(0.0, 0.7, ex);
