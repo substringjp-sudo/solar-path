@@ -305,16 +305,24 @@ export function getEarthTerrainGeometry(dem: DecodedDem, lm: DecodedLandMask | n
 }
 
 function buildNightTexture(m: NightLights): THREE.DataTexture {
-  const dw = 900;
-  const dh = 450;
+  // 2048×1024, 칸 안 최댓값과 평균을 섞어 줄임 — 예전엔 900×450 에 4 칸마다 하나만 집어(최근접) 도시 불빛 점의 대부분이 빠졌고, 확대하면 불빛이 사라져 보였음.
+  const dw = 2048;
+  const dh = 1024;
   const rgba = new Uint8Array(dw * dh * 4);
-  const stepX = m.w / dw;
-  const stepY = m.h / dh;
+  const sx = m.w / dw;
+  const sy = m.h / dh;
   for (let y = 0; y < dh; y++) {
-    const sy = Math.min(m.h - 1, Math.floor(y * stepY));
+    const y0 = Math.min(m.h - 1, Math.floor(y * sy));
+    const y1 = Math.min(m.h - 1, Math.max(y0, Math.ceil((y + 1) * sy) - 1));
     for (let x = 0; x < dw; x++) {
-      const sx = Math.min(m.w - 1, Math.floor(x * stepX));
-      const v = m.data[sy * m.w + sx];
+      const x0 = Math.min(m.w - 1, Math.floor(x * sx));
+      const x1 = Math.min(m.w - 1, Math.max(x0, Math.ceil((x + 1) * sx) - 1));
+      let mx = 0, sum = 0, n = 0;
+      for (let yy = y0; yy <= y1; yy++) {
+        const row = yy * m.w;
+        for (let xx = x0; xx <= x1; xx++) { const v = m.data[row + xx]; if (v > mx) mx = v; sum += v; n++; }
+      }
+      const v = Math.round(0.6 * mx + 0.4 * (sum / n));
       const dst = (y * dw + x) * 4;
       rgba[dst] = v;
       rgba[dst + 1] = v;
