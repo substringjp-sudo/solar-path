@@ -1003,15 +1003,15 @@ void main() {
         }
         // (2) 땅 그림자: 이 화소의 지표에서 해 쪽으로 구름 높이(CLOUD_H × 과장) / tan(고도) 떨어진 구름이 가림.
         //     (구름은 시선이 구름 구면과 만나는 점에서 읽으므로, 그림자는 지표 점에서 따로 — 둘이 시차만큼 어긋나는 게 맞음.)
-        float offKm = min(uVertExag * CLOUD_H_KM * cosA / max(sinA, 0.02), 600.0);
+        float offKm = min(uVertExag * CLOUD_H_KM * cosA / max(sinA, 0.012), 1100.0);   // 낮은 해일수록 그림자가 길게(지평선 가까이 ~1000 km)
         vec3 pG = normalize(cGround + swirl * 0.12);
         // 반그림자: 해 쪽 세 점(0.75 · 1.0 · 1.3 배)의 평균 — 구름 가장자리 그림자가 번지고, 두꺼운(높이 큰) 구름일수록 짙음.
         vec3 atS2 = cloudAT(normalize(pG + sT * (offKm / 6371.0)), windV, nOctS, f, wC);
         vec3 atS1 = atS2;
         vec3 atS3 = atS2;
         if (uLod < 0.5) {   // 움직이는 동안은 한 점만(반그림자 생략)
-          atS1 = cloudAT(normalize(pG + sT * (0.75 * offKm / 6371.0)), windV, nOctS, f, wC);
-          atS3 = cloudAT(normalize(pG + sT * (1.3 * offKm / 6371.0)), windV, nOctS, f, wC);
+          atS1 = cloudAT(normalize(pG + sT * (0.6 * offKm / 6371.0)), windV, nOctS, f, wC);
+          atS3 = cloudAT(normalize(pG + sT * (1.45 * offKm / 6371.0)), windV, nOctS, f, wC);
         }
         float shDen = (atS1.x * (0.6 + 0.4 * atS1.y) + atS2.x * (0.6 + 0.4 * atS2.y) + atS3.x * (0.6 + 0.4 * atS3.y)) / 3.0;
         // 얇은 구름(불투명도 ~0.3)도 직사광은 상당히 가림 + 세 점 평균이 약하게 만든 것을 되살림(첫 판은 화면 감소 평균 7/255 로 안 보였음).
@@ -1020,7 +1020,11 @@ void main() {
     }
 
     // 땅 · 바다 그림자: 직사광 몫(맑을 때 ~65 %)을 가린 구름만큼 뺌 — 하늘빛 몫은 남음.
-    col *= (1.0 - cloudShadow * 0.85 * day);
+    // 해가 낮은 가장자리(고도 ~25° 아래): 사진은 노출을 올려 땅이 붉게 밝게 찍히고 구름의 긴 그림자가 또렷이 보임 — 땅이 거의 검어 그림자가 안 읽히던 것을 보정.
+    //   (구름 · 대기는 이 뒤에 따로 얹으므로 땅 · 바다만 밝아짐.)
+    float lowSunGain = 1.0 + 2.2 * smoothstep(26.0, 6.0, sunAltDeg) * smoothstep(-3.0, 1.5, sunAltDeg);
+    col *= lowSunGain;
+    col *= (1.0 - cloudShadow * 0.92 * day);
     if (cloudAlpha > 0.005) {
       // (그림자는 위 — 구름이 없는 곳에도 드리우므로 이 블록 밖)
 
