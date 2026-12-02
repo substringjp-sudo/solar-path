@@ -154,9 +154,12 @@ export function loadEarthAlbedoTexture(date: Date): Promise<THREE.Texture | null
 export function loadEarthBathyTexture(): Promise<THREE.Texture | null> {
   return loadEarthImageTexture(require('../../../assets/earth/bathy_2048.png'), 'bathy');
 }
-/** 월별 운량 기후값(tools/globe-preview/build-cloud-clim.js — NASA GIBS MODIS Terra 2024, 달마다 3 일). */
+/**
+ * 월별 운량 스냅샷(tools/globe-preview/build-cloud-clim.js … snap — NASA GIBS MODIS Terra + Aqua 2024, 달마다 15 일 하루).
+ * 평균(여러 날)은 그날의 저기압 · 전선 · 맑은 구역을 지워 지구 전체 화면이 고르게 얼룩졌음 → 실제 하루의 배치.
+ */
 export function loadEarthCloudClimTexture(): Promise<THREE.Texture | null> {
-  return loadEarthImageTexture(require('../../../assets/earth/cloud_clim_2024.png'), 'cloud climatology');
+  return loadEarthImageTexture(require('../../../assets/earth/cloud_snap_2024.png'), 'cloud snapshot');
 }
 /** 날짜 → 월 위치(0 = 1 월 1 일, 12 = 다음 1 월 1 일). 셰이더가 앞뒤 달을 섞음. */
 export function cloudMonthOf(d: Date): number {
@@ -436,7 +439,7 @@ uniform float uAlbedoValid;
 // 해저 깊이(정거원통 2048×1024, d = 8000 m · v², 0 = 육지). 내장 DEM(256 px)의 네모 얕은 바다 조각 대신.
 uniform sampler2D uBathyTex;
 uniform float uBathyValid;
-// 월별 운량 기후값(NASA GIBS MODIS Terra 일일 운량 2024 년 달마다 3 일 평균, 4×3 칸 · 칸 360×180, 1 월 = 왼쪽 위). uCloudMonth = 0~12(월 + 일 비율).
+// 월별 운량 스냅샷(NASA GIBS MODIS Terra + Aqua 일일 운량, 2024 년 달마다 15 일 하루, 4×3 칸 · 칸 360×180, 1 월 = 왼쪽 위). uCloudMonth = 0~12(월 + 일 비율).
 uniform sampler2D uCloudClimTex;
 uniform float uCloudClimValid;
 uniform float uCloudMonth;
@@ -474,40 +477,6 @@ float noise3(vec3 x) {
     ),
     f.z
   );
-}
-
-// 종관 규모(2026-12-02): 저기압 소용돌이 휘기 — 구 위에 흩은 중심(격자 3, 간격 ~2000~3000 km)마다 거리에 따라 줄어드는 각도로
-//   좌표를 그 중심 축 둘레로 돌림(가까울수록 많이 → 나선 팔). 세기는 중심 위도의 폭풍대(35~65°)에서만(열대 저기압은 드물어 뺌), 무작위로 절반쯤.
-//   격자 2(칸 ~0.5 rad), 영향 반경 0.15 rad(~1000 km) · 끊는 거리 0.42 < 칸 — 영향권이 칸보다 크면 놓친 중심에서 모양이 끊김(첫 판 격자 3 · 0.45).
-//   북반구 반시계 · 남반구 시계(위에서 볼 때). 이 휜 좌표로 구름 장과 큰 흐림/맑음 이상을 함께 읽어 소용돌이 · 쉼표 모양 띠가 생김.
-vec3 hash33(vec3 p) {
-  return vec3(hash3(p), hash3(p + vec3(17.3, 5.1, 9.7)), hash3(p + vec3(3.9, 23.1, 13.3)));
-}
-vec3 rotAround(vec3 v, vec3 k, float a) {
-  float c = cos(a), s = sin(a);
-  return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c);
-}
-vec3 cycloneWarp(vec3 p) {
-  vec3 q = p * 2.0;
-  vec3 i0 = floor(q);
-  vec3 r = p;
-  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec3 o = vec3(float(x), float(y), float(z));
-    vec3 h = hash33(i0 + o);
-    vec3 c = (i0 + o + h) / 2.0;
-    float cl = length(c);
-    if (cl < 0.5) continue;                       // 구면에서 먼 격자점은 버림
-    c /= cl;
-    float ang = acos(clamp(dot(p, c), -1.0, 1.0));
-    if (ang > 0.42) continue;
-    float latC = asin(clamp(c.y, -1.0, 1.0)) / RAD;
-    float storm = smoothstep(28.0, 40.0, abs(latC)) * (1.0 - smoothstep(62.0, 75.0, abs(latC)));
-    float strength = storm * smoothstep(0.45, 0.8, h.x);   // 중심의 절반쯤은 없음
-    // 끊는 거리에서 정확히 0 — 아주 작은 회전도 가장 작은 단계(좌표 ×수만)에선 큰 차이라 경계선이 생김(첫 판).
-    float a = -sign(c.y) * 1.5 * strength * exp(-pow(ang / 0.15, 2.0)) * smoothstep(0.42, 0.30, ang);
-    r = rotAround(r, c, a);
-  }
-  return normalize(r);
 }
 
 // 여러 축척 구름 장(2026-12-02): ~1700 km 에서 ~1.5 km 까지 최대 11 단계를 하나로 쌓음(게인 0.72, 배율 2.03).
@@ -797,10 +766,15 @@ void main() {
     float cloudAlpha = smoothstep(0.50, 0.78, cCover) * 0.86 * smoothstep(0.5, 0.95, uMorph);
     float cloudThick = 1.0;   // 두께(0 얇음 ~ 1 짙음) — 아래 구름 색 밝기
     if (uCloudClimValid > 0.5) {
-      // 실측 운량 f(칸 면적 중 구름 비율, 월 보간) + 여러 축척 구름 장 하나: 장을 고른 분포로 펴서 1 − f 문턱을 넘는 곳만 구름 → 칸마다 f 만큼 덮임.
+      // 실측 운량 f(칸 면적 중 구름 비율) + 여러 축척 구름 장 하나: 장을 고른 분포로 펴서 1 − f 문턱을 넘는 곳만 구름 → 칸마다 f 만큼 덮임.
       //   운량이 높으면 큰 단계가 지배해 이어진 판, 중간이면 문턱이 작은 단계에 걸려 부서진 적운장. 위도별 가중치 규칙은 쓰지 않음.
-      float mA = uCloudMonth - 0.5, fr = fract(mA);
-      float f = mix(cloudClimAt(mA, vec2(eqU, eqV)), cloudClimAt(mA + 1.0, vec2(eqU, eqV)), fr);
+      // f 는 그 달 15 일 하루의 실제 배치(스냅샷 — 저기압 · 전선 · 맑은 구역 그대로). 다른 날 두 장을 섞으면 겹쳐 보여 그 달 한 장만,
+      //   월 경계 ±2 일만 넘어감.
+      float mI = floor(uCloudMonth), mF = uCloudMonth - mI;
+      float wPrev = 1.0 - smoothstep(0.0, 0.07, mF), wNext = smoothstep(0.93, 1.0, mF);
+      float f = cloudClimAt(mI, vec2(eqU, eqV));
+      if (wPrev > 0.001) f = mix(f, cloudClimAt(mI - 1.0 + 12.0, vec2(eqU, eqV)), 0.5 * wPrev);
+      if (wNext > 0.001) f = mix(f, cloudClimAt(mI + 1.0, vec2(eqU, eqV)), 0.5 * wNext);
       // 바람 방향(대표 순환): u = −cos(3φ) — 적도 동풍(무역풍) · 중위도 서풍 · 극 동풍. 동쪽 단위 벡터(지구 좌표, y = 북극).
       vec3 eastV = normalize(vec3(cEarth.z, 0.0, -cEarth.x) + vec3(1e-5, 0.0, 0.0));
       vec3 northV = normalize(cross(cEarth, eastV));
@@ -810,25 +784,21 @@ void main() {
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
       float nOct = clamp(log2(40030.0 / 24.0 / (3.0 * pxKm)) / log2(2.03) + 1.0, 2.0, 11.0);
       // 큰 소용돌이 휘기(약하게 — 세게 하면 작은 축척이 한쪽으로 늘어 줄무늬).
-      vec3 pW = cycloneWarp(normalize(cEarth + swirl * 0.12));
-      // 날씨 계통 규모의 흐림/맑음 이상(월평균이 지운 것): 큰 두 단계(파장 ~10000 · 5000 km) 값 잡음 z 를 로짓 공간에 더함 → 평균 운량은 거의 그대로.
-      //   폭풍대에서 크게(전선 · 저기압 구름띠), 아열대는 작게.
-      float nL = (noise3(pW * 4.0 + vec3(3.1, 1.7, 8.2)) + 0.72 * noise3(pW * 8.1 + vec3(9.4, 2.2, 5.5))) / 1.72;
-      float zL = (nL - 0.5) / 0.132;
-      float stormLat = smoothstep(28.0, 40.0, absLat) * (1.0 - smoothstep(62.0, 75.0, absLat));
-      float fl = clamp(f, 0.02, 0.98);
-      f = 1.0 / (1.0 + exp(-(log(fl / (1.0 - fl)) + zL * (1.1 + 0.9 * stormLat))));
+      vec3 pW = normalize(cEarth + swirl * 0.12);
       float n = cloudFieldN(pW, windV, nOct);
       // 장의 퍼짐은 쌓은 단계 수에 따라(게인 0.72 값 잡음 실측: 2 단계 0.132 · 4 단계 0.099 · 8 단계 0.080 · 11 단계 0.077).
       float nU = cloudFieldU(n, 0.077 + 0.055 * exp(-0.55 * (nOct - 2.0)));
       // 문턱을 넘은 정도 → 광학두께 → 불투명도(얇은 권운까지 센 운량이라 가장자리 · 얇은 곳 반투명).
-      // 멀리서(빠진 작은 단계가 많을수록) 문턱을 넓힘: 화소 안 작은 조각들의 섞임 = 덮인 면적 비율만큼 반투명.
-      //   딱 잘라 정하면 지구 전체 화면이 날카로운 얼룩무늬가 됨(2026-12-02).
-      float exW = max(0.6 * f + 0.1, 0.12) * (1.0 + 2.0 * (11.0 - nOct) / 9.0);
-      float ex = clamp((nU - (1.0 - f) + 0.25 * exW * (11.0 - nOct) / 9.0) / exW, 0.0, 1.0);
+      float ex = clamp((nU - (1.0 - f)) / max(0.6 * f + 0.1, 0.12), 0.0, 1.0);
       float tauC = 3.0 * ex * ex;
-      cloudAlpha = (1.0 - exp(-tauC)) * 0.96 * smoothstep(0.5, 0.95, uMorph);
-      cloudThick = smoothstep(0.0, 0.7, ex);
+      float aFine = 1.0 - exp(-tauC);
+      // 멀리서(빠진 작은 단계가 많을수록)는 문턱 대신 운량을 그대로 덮임으로 — 화소 하나가 그 칸 구름의 평균.
+      //   문턱을 넓히던 첫 판은 두꺼운 판(f ≥ 0.9, 6 월 칸의 40 %)까지 반투명하게 만들어 스냅샷의 소용돌이 · 전선 구조가 지워졌음.
+      //   MODIS 운량은 칸에 구름이 조금만 있어도 1 쪽이라 f^1.5(얇은 · 부분 구름 몫 낮춤).
+      float aCoarse = pow(f, 1.5) * 0.92;
+      float wC = 0.85 * clamp((11.0 - nOct) / 7.0, 0.0, 1.0);
+      cloudAlpha = mix(aFine, aCoarse, wC) * 0.96 * smoothstep(0.5, 0.95, uMorph);
+      cloudThick = mix(smoothstep(0.0, 0.7, ex), smoothstep(0.4, 0.95, f), wC);
     }
 
     if (cloudAlpha > 0.005) {
