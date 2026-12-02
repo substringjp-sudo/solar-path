@@ -3,13 +3,15 @@
  * ?w=&h=&lon=&lat=&slat=&slon=&r=  (r: 반지름 px, 화면 가운데에 lon/lat 이 오도록 d3 정사영 회전)
  */
 import * as THREE from 'three';
-import { EARTH_FRAG, EARTH_VERT, getBaseDemSync, getEarthTerrainGeometry, getLandMaskSync, loadEarthAlbedoTexture, loadEarthBathyTexture, loadEarthCloudClimTexture, loadEarthLandSdfTexture, cloudMonthOf, sunEarthOf } from '../../src/components/IsolineMap/EarthGlobeGL';
+import { EARTH_FRAG, EARTH_VERT, getBaseDemSync, getEarthTerrainGeometry, getLandMaskSync, loadEarthAlbedoTexture, loadEarthBathyTexture, loadEarthCloudClimTexture, loadEarthLandSdfTexture, cloudMonthOf, sunEarthOf, createAtmosphereShell, updateAtmosphereShell } from '../../src/components/IsolineMap/EarthGlobeGL';
 
 const Q = new URLSearchParams(location.search);
 const W = +(Q.get('w') ?? 600), H = +(Q.get('h') ?? 600);
 const lon = +(Q.get('lon') ?? 0), lat = +(Q.get('lat') ?? 0);
 const sLat = +(Q.get('slat') ?? 0), sLon = +(Q.get('slon') ?? 0);
 const R = +(Q.get('r') ?? Math.min(W, H) * 0.45);
+// 지구 중심을 화면 가운데에서 옮김(화소, y 아래로 +) — 지평선 근처를 크게 볼 때.
+const OX = +(Q.get('ox') ?? 0), OY = +(Q.get('oy') ?? 0);
 const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
 document.body.style.margin = '0'; document.body.style.background = '#000'; document.body.appendChild(canvas);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
@@ -29,7 +31,7 @@ const dem = getBaseDemSync()!, lm = getLandMaskSync();
 const mat = new THREE.ShaderMaterial({
   vertexShader: EARTH_VERT, fragmentShader: EARTH_FRAG, transparent: true, depthTest: true, depthWrite: true,
   uniforms: {
-    uMorph: { value: 1 }, uSizePx: { value: new THREE.Vector2(W, H) }, uCenterPx: { value: new THREE.Vector2(W / 2, H / 2) },
+    uMorph: { value: 1 }, uSizePx: { value: new THREE.Vector2(W, H) }, uCenterPx: { value: new THREE.Vector2(W / 2 + OX, H / 2 + OY) },
     uRadiusPx: { value: R }, uRotateDeg: { value: new THREE.Vector3(r0, r1, r2) },
     uSunDir: { value: new THREE.Vector3(...camDirOf(sLat, sLon)).normalize() },
     uDemTex: { value: null }, uDemValid: { value: 0 }, uLandTex: { value: null }, uLandValid: { value: 0 },
@@ -45,10 +47,15 @@ const mk = (d: { w: number; h: number; rgba: Uint8Array }, nearest: boolean) => 
 mat.uniforms.uDemTex.value = mk(dem, true); mat.uniforms.uDemValid.value = 1;
 if (lm) { mat.uniforms.uLandTex.value = mk(lm, false); mat.uniforms.uLandValid.value = 1; }
 const mesh = new THREE.Mesh(getEarthTerrainGeometry(dem, lm), mat);
-mesh.position.set(0, 0, 0); mesh.scale.setScalar(R); mesh.rotation.order = 'ZXY'; mesh.rotation.set(-r1 * RAD, r0 * RAD, r2 * RAD);
+mesh.position.set(OX, -OY, 0); mesh.scale.setScalar(R); mesh.rotation.order = 'ZXY'; mesh.rotation.set(-r1 * RAD, r0 * RAD, r2 * RAD);
 scene.add(mesh);
 mesh.updateMatrixWorld();
 (mat.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().extractRotation(mesh.matrixWorld));
+if (Q.get('shell') !== '0') {
+  const shell = createAtmosphereShell();
+  scene.add(shell.mesh);
+  updateAtmosphereShell(shell, { x: OX, y: -OY, z: -Math.max(10, R * 2), radius: R, sunCam: mat.uniforms.uSunDir.value as THREE.Vector3, opacity: 1, exposure: mat.uniforms.uExposure.value as number, morph: 1 });
+}
 (async () => {
   if (Q.get('albedo') !== '0') {
     const t = await loadEarthAlbedoTexture(new Date(Q.get('date') ?? '2026-06-15T00:00:00Z'));

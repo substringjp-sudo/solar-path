@@ -965,6 +965,85 @@ void main() {
 }
 `;
 
+/**
+ * 대기 껍질(2026-12-02) — 지구 원반 바깥, 지평선 위로 떠 있는 대기의 빛(ISS 사진의 지평선 위 파란 띠).
+ *   원반 셰이더는 원반 안쪽만 그려서 대기가 지표 위 ~100 km 까지 있는 것이 빠져 있었음.
+ *   화소마다 접선 높이 h(km) → 그 높이를 스치는 시선의 레일리 광학두께 τt = τ연직 · √(2πR/H) · e^(−h/H)(H = 8 km),
+ *   반사율 같은 단위의 빛 ω · P(Θ)/4 · (1 − e^(−τt)) — 지평선 바로 위는 파랑까지 포화돼 흰빛, 위로는 파랑만, 그 위는 사라짐.
+ *   접선점이 해를 받는 쪽만 밝고, 낮밤 경계에선 해빛이 길게 지나 붉어짐. 원반과 같은 노출 · ACES · 감마.
+ */
+const SHELL_TOP_KM = 110;
+const SHELL_VERT = /* glsl */ `
+varying vec2 vLocal;
+void main() {
+  vLocal = position.xy;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+const SHELL_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vLocal;
+uniform vec3 uSunDir;
+uniform float uOpacity;
+uniform float uExposure;
+uniform float uMorph;
+void main() {
+  float rho = length(vLocal);
+  float hKm = (rho - 1.0) * 6371.0;
+  if (hKm < -20.0 || hKm > ${SHELL_TOP_KM.toFixed(1)}) discard;
+  hKm = max(hKm, 0.0);
+  const vec3 TAU_R = vec3(0.045, 0.097, 0.235);
+  const float H_R = 8.0;
+  // 접선 경로: 연직 두께 × √(2πR/H) ≈ 70 배.
+  vec3 tauT = TAU_R * 70.0 * exp(-hKm / H_R);
+  vec3 L = normalize(uSunDir);
+  vec3 nT = normalize(vec3(vLocal, 0.0));            // 접선점의 바깥 방향
+  float sunCos = dot(nT, L);
+  // 그 높이에서 해가 지평선 아래로 처지는 각만큼 더 늦게까지 받음(√(2h/R)).
+  float dip = sqrt(2.0 * hKm / 6371.0);
+  float lit = smoothstep(-dip - 0.04, -dip + 0.06, sunCos);
+  // 해빛이 접선점까지 오며 지나는 공기(낮은 해일수록 김) → 붉어짐.
+  float zS = degrees(acos(clamp(sunCos, -1.0, 1.0)));
+  float mS = 1.0 / (max(sunCos, 0.0) + 0.50572 * pow(max(96.07995 - zS, 0.5), -1.6364));
+  vec3 sunT = exp(-TAU_R * min(mS, 40.0) * exp(-hKm / H_R));
+  float cosT = -L.z;                                  // 빛 진행(−L)과 눈 쪽(+z) 사이
+  float pR = 0.75 * (1.0 + cosT * cosT);
+  vec3 lin = pR * 0.25 * (1.0 - exp(-tauT)) * sunT * lit;
+  vec3 xE = lin * uExposure;
+  vec3 aces = clamp((xE * (2.51 * xE + 0.03)) / (xE * (2.43 * xE + 0.59) + 0.14), 0.0, 1.0);
+  // 원반은 가장자리 ~11 km 를 투명해지게 그림(edgeAa) — 껍질을 안쪽 20 km 까지 깔아 그 틈(어두운 실선)을 메움.
+  float edge = smoothstep(-20.0, -12.0, (rho - 1.0) * 6371.0);
+  gl_FragColor = vec4(pow(aces, vec3(1.0 / 2.2)) * edge * uOpacity * smoothstep(0.5, 0.95, uMorph), 1.0);
+}
+`;
+export interface AtmosphereShell { mesh: THREE.Mesh; mat: THREE.ShaderMaterial }
+export function createAtmosphereShell(): AtmosphereShell {
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: SHELL_VERT,
+    fragmentShader: SHELL_FRAG,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uSunDir: { value: new THREE.Vector3(0, 0, 1) }, uOpacity: { value: 1 }, uExposure: { value: 1.4 }, uMorph: { value: 1 } },
+  });
+  const ext = 1 + SHELL_TOP_KM / 6371 + 0.01;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2 * ext, 2 * ext), mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;   // 원반보다 먼저(원반이 안쪽을 덮음)
+  return { mesh, mat };
+}
+/** 원반과 같은 자리 · 크기(화면 px)로. sunCam = 원반 셰이더의 uSunDir(카메라 좌표). */
+export function updateAtmosphereShell(sh: AtmosphereShell, o: { x: number; y: number; radius: number; z: number; sunCam: THREE.Vector3; opacity: number; exposure: number; morph: number }): void {
+  sh.mesh.position.set(o.x, o.y, o.z);
+  sh.mesh.scale.setScalar(Math.max(1, o.radius));
+  (sh.mat.uniforms.uSunDir.value as THREE.Vector3).copy(o.sunCam);
+  sh.mat.uniforms.uOpacity.value = o.opacity;
+  sh.mat.uniforms.uExposure.value = o.exposure;
+  sh.mat.uniforms.uMorph.value = o.morph;
+  sh.mesh.visible = o.morph >= 0.5;
+}
+
 interface Props {
   width: number;
   height: number;
@@ -1007,6 +1086,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const starFieldRef = useRef<SpaceStarFieldHandle | null>(null);
   const eqToCamRef = useRef(new THREE.Matrix3());
   const meshRef = useRef<THREE.Mesh | null>(null);
+  const shellRef = useRef<AtmosphereShell | null>(null);
   const matRef = useRef<THREE.ShaderMaterial | null>(null);
   const readyRef = useRef(false);
   const onReadyCbRef = useRef(onReadyChange);
@@ -1076,6 +1156,13 @@ export const EarthGlobeGL: React.FC<Props> = ({
     m.uniforms.uSunEarth.value = sunEarthOf(p.subsolar.latitude, p.subsolar.longitude);
     mesh.updateMatrixWorld();
     (m.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().extractRotation(mesh.matrixWorld));
+    if (shellRef.current) {
+      updateAtmosphereShell(shellRef.current, {
+        x: mesh.position.x, y: mesh.position.y, z: -Math.max(10, p.radius * 2), radius: Math.max(1, p.radius),
+        sunCam: m.uniforms.uSunDir.value as THREE.Vector3, opacity: p.opacity,
+        exposure: m.uniforms.uExposure.value as number, morph: p.morph,
+      });
+    }
 
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
@@ -1245,6 +1332,9 @@ export const EarthGlobeGL: React.FC<Props> = ({
       const mesh = new THREE.Mesh(geo, mat);
       scene.add(mesh);
       meshRef.current = mesh;
+      const shell = createAtmosphereShell();
+      scene.add(shell.mesh);
+      shellRef.current = shell;
 
       const tex = new THREE.DataTexture(dem.rgba, dem.w, dem.h, THREE.RGBAFormat);
       tex.colorSpace = THREE.NoColorSpace;
