@@ -687,7 +687,7 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const interpolatedList = (a.interpolatedWeather && a.interpolatedWeather.length > 1)
     ? a.interpolatedWeather
     : (a.pathData?.length ? getInterpolatedWeather(a.pathData, a.date) : [obs]);
-  const macro = buildMacroWeatherField(dropSeamCopies(interpolatedList), sunAz, sunAltDeg);
+  const macro = buildMacroWeatherField(dropSeamCopies(interpolatedList), sunAz, sunAltDeg, metarOv ? { low: obs.low, mid: obs.mid, high: obs.high } : undefined);
 
   const forecast = classifyGenus({
     low: obs.low, mid: obs.mid, high: obs.high,
@@ -855,6 +855,13 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const dniPick = pickDni(obs);
   const effAodForDni = aerosolOpticsFromObs(obs)?.aod ?? obs.aod550;
   const tauDni = cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, effAodForDni);
+  // 2026-12-03 일사 보정: 땅에 닿은 직달(DNI/맑은 날 DNI = e^−τ_DNI)은 해 쪽 광선이 모든 높이를 지나온 값이므로, 어느 층 꼭대기에 닿는 빔도 이보다 작을 수 없음.
+  //   예보 고리가 먼 구름으로 해를 가린다고 해도 DNI 가 해가 났다고 하면 빔을 그만큼 올림(하한만 — 땅 값엔 그 층 자신의 소광도 들어 있어 상한은 못 정함).
+  if (tauDni != null) {
+    const tDni = Math.exp(-Math.max(0, tauDni));
+    const bt = macro.beamTransmittance;
+    bt.low = Math.max(bt.low, tDni); bt.mid = Math.max(bt.mid, tDni); bt.high = Math.max(bt.high, tDni);
+  }
   const thickVeil = tauDni != null && tauDni >= DNI_VEIL_TAU;
   const promoteHigh = thickVeil && forecast.high === 'ci' && obs.high >= 80;
   // 상층이 두꺼운 시트를 다 맡으면 중층은 그대로; 상층이 모자라면(80 % 미만) 중층 50 % 이상을 고층운으로.

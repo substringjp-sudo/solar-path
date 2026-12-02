@@ -185,10 +185,18 @@ function solveRayBeamTransmittance(
 /**
  * 전체 macro weather field 분석
  */
+/** 공항 관측(METAR) 운량이 대표하는 거리(km) — 관측점과 예보의 차이를 이 거리로 지수 감쇠해 고리 점에 나눠 줍니다. */
+export const METAR_RING_RANGE_KM = 50;
+
 export function buildMacroWeatherField(
   interpolatedPoints: CloudData[],
   sunAzDeg: number,
   sunAltDeg: number,
+  /**
+   * 2026-12-03 관측으로 고친 관측점 운량(%, METAR 반영 obs). 주면 고리 점마다 (관측 − 예보 관측점) × exp(−거리/50 km) 를 더함.
+   * 전에는 관측점만 METAR 로 고치고 빔 · 기울기는 날 예보 고리를 그대로 써서, 공항이 흐리다는데 가까운 고리는 맑은 예보로 남았음.
+   */
+  siteObs?: { low: number; mid: number; high: number },
 ): MacroWeatherField {
   if (!interpolatedPoints.length) {
     const zeroGrad = { gradXPer100Km: 0, gradYPer100Km: 0, quadrantCover: { east: 0, west: 0, north: 0, south: 0 } };
@@ -201,6 +209,15 @@ export function buildMacroWeatherField(
     };
   }
 
+  if (siteObs && interpolatedPoints.length) {
+    const c0 = interpolatedPoints[0];
+    const d = { low: siteObs.low - (c0.low ?? 0), mid: siteObs.mid - (c0.mid ?? 0), high: siteObs.high - (c0.high ?? 0) };
+    const fix = (v: number | undefined, dv: number, w: number) => Math.min(100, Math.max(0, (v ?? 0) + dv * w));
+    interpolatedPoints = interpolatedPoints.map(p => {
+      const w = Math.exp(-Math.max(0, p.distance ?? 0) / METAR_RING_RANGE_KM);
+      return { ...p, low: fix(p.low, d.low, w), mid: fix(p.mid, d.mid, w), high: fix(p.high, d.high, w) };
+    });
+  }
   const obs = interpolatedPoints[0];
   const obsLow = (obs?.low ?? 0) / 100;
   const obsMid = (obs?.mid ?? 0) / 100;
