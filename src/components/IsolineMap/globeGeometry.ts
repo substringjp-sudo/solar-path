@@ -245,6 +245,9 @@ export function buildSubTerminatorPaths(args: {
   }));
 }
 
+/** 해까지 거리(지구 반지름 단위) — 사실상 무한원. */
+export const SUN_DIST_R = 23480;
+
 export interface ProjectedBody {
   sx: number;
   sy: number;
@@ -258,6 +261,15 @@ export interface ProjectedBody {
 export interface SpaceBodiesState {
   sun: ProjectedBody | null;
   moon: (ProjectedBody & { litFrac: number; angleDeg: number; shadowPath: string | 'full' | null }) | null;
+}
+
+/**
+ * 해가 카메라 축 반대쪽(지구 바로 뒤)에서 옆으로 벗어난 각(도). 0 = 정확히 뒤, 값이 클수록 옆.
+ * 정사영 지구본에서 지금 보이는 "해 받는 초승달"의 폭(도)과 같은 값 — 이게 0 이 돼야 낮밤 경계가 가장자리에 닿고 해가 진짜로 사라짐.
+ * (해 원반의 화면 위치는 원근 투영이라 지구 반지름(정사영)과 어긋나, 위치만으로 "사라짐"을 정하면 밝은 면이 ~26° 남은 채 먼저 사라졌음.)
+ */
+export function sunBehindDeg(sun: ProjectedBody): number {
+  return (Math.acos(Math.max(-1, Math.min(1, -sun.pz / SUN_DIST_R))) * 180) / Math.PI;
 }
 
 export function computeSpaceBodies(args: {
@@ -295,16 +307,16 @@ export function computeSpaceBodies(args: {
     return { sx, sy, sr, inFront: z >= 0, px: x * distR, py: y * distR, pz: z * distR };
   };
 
-  const sun = projectBody(subsolar.latitude, subsolar.longitude, 23480, 109.2);
+  const sun = projectBody(subsolar.latitude, subsolar.longitude, SUN_DIST_R, 109.2);
   const moonRaw = sublunar ? projectBody(sublunar.latitude, sublunar.longitude, 60.3, 0.2725) : null;
   let moon: SpaceBodiesState['moon'] = null;
   if (moonRaw) {
     const sLonR = (subsolar.longitude - cLon) * RAD;
     const sLatR = subsolar.latitude * RAD;
     const cLatR = cLat * RAD;
-    const sx3 = Math.cos(sLatR) * Math.sin(sLonR) * 23480;
-    const sy3 = (Math.cos(cLatR) * Math.sin(sLatR) - Math.sin(cLatR) * Math.cos(sLatR) * Math.cos(sLonR)) * 23480;
-    const sz3 = (Math.sin(cLatR) * Math.sin(sLatR) + Math.cos(cLatR) * Math.cos(sLatR) * Math.cos(sLonR)) * 23480;
+    const sx3 = Math.cos(sLatR) * Math.sin(sLonR) * SUN_DIST_R;
+    const sy3 = (Math.cos(cLatR) * Math.sin(sLatR) - Math.sin(cLatR) * Math.cos(sLatR) * Math.cos(sLonR)) * SUN_DIST_R;
+    const sz3 = (Math.sin(cLatR) * Math.sin(sLatR) + Math.cos(cLatR) * Math.cos(sLatR) * Math.cos(sLonR)) * SUN_DIST_R;
     let lx = sx3 - moonRaw.px, ly = sy3 - moonRaw.py, lz = sz3 - moonRaw.pz;
     const lLen = Math.hypot(lx, ly, lz) || 1;
     lx /= lLen; ly /= lLen; lz /= lLen;
@@ -410,18 +422,14 @@ export function computeOrbitalSunrise(args: {
   const sun = spaceBodies.sun;
   const dx = sun.sx - cx;
   const dy = sun.sy - cy;
-  const d = Math.hypot(dx, dy);
-  const limbGap = d - radius;
-  if (limbGap < -sun.sr * 2.6 || limbGap > sun.sr * 3.6) return null;
-  const rawArc = limbGap < 0
-    ? Math.max(0, 1 + limbGap / (sun.sr * 2.6))
-    : Math.max(0, 1 - limbGap / (sun.sr * 2.8));
-  const arcStrength = rawArc * rawArc * (3 - 2 * rawArc);
-  const rawFlare = limbGap < sun.sr * 0.2
-    ? Math.max(0, (limbGap + sun.sr * 1.1) / (sun.sr * 1.3))
-    : Math.max(0, 1 - (limbGap - sun.sr * 0.2) / (sun.sr * 3.0));
-  const flareStrength = rawFlare * rawFlare * (3 - 2 * rawFlare);
-  const angRad = Math.atan2(dy, dx);
+  // 노을색 호 · 번짐은 해가 가장자리 바로 뒤로 넘어가는 순간(낮밤 경계가 가장자리에 닿을 때)만. 그 전(해 받는 초승달이 아직 넓을 때)엔
+  //   림 대기의 붉은 띠가 낮밤 경계 쪽(해 고도 0°인 가장자리)에 대기 껍질 셰이더가 이미 물리로 그림 — 해 쪽 가장자리엔 높은 해가 비추는 흰 · 푸른 빛.
+  const behind = sunBehindDeg(sun);
+  const ss = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const arcStrength = 1 - ss(3, 12, behind);
+  const flareStrength = 1 - ss(1.5, 7, behind);
+  if (arcStrength < 0.01 && flareStrength < 0.02) return null;
+  const angRad = Math.hypot(dx, dy) > 1e-3 ? Math.atan2(dy, dx) : -Math.PI / 2;
   const angDeg = (angRad * 180) / Math.PI;
   const lx = cx + radius * Math.cos(angRad);
   const ly = cy + radius * Math.sin(angRad);

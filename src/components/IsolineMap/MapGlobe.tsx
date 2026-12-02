@@ -20,6 +20,7 @@ import {
   computeSpaceBodies,
   computeSpaceAtmosphere,
   computeOrbitalSunrise,
+  sunBehindDeg,
 } from './globeGeometry';
 
 interface MapGlobeProps {
@@ -660,7 +661,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   const isSpaceMode = morph >= 0.9;
   const orbitalStrength = orbitalSunrise ? Math.max(orbitalSunrise.arcStrength, orbitalSunrise.flareStrength) : 0;
   // 우주모드에서 대기에 태양이 걸릴 때는 선을 더 옅게 눌러 대기 광채가 그대로 살아나게 합니다.
-  const spaceMainLineOp = Math.max(0.34, 0.90 * (1 - 0.55 * orbitalStrength));
+  // 일출 · 일몰선이 지구 가장자리에 붙으면(해가 거의 정면 · 정반대) 원반을 가르는 구분선 구실을 못 하고 림의 노을빛에 묻히므로 서서히 지움.
+  //   낮밤 경계(큰 원)의 정사영 타원 짧은 반지름 = R·|cosφ|(φ = 해와 카메라 축의 각). 0 이면 원반 한가운데를 가로지르는 직선, 1 이면 가장자리 원.
+  const terminatorEdge = Math.abs(Math.cos(d3.geoDistance([subsolar.longitude, subsolar.latitude], [-rotate[0], -rotate[1]])));
+  const terminatorEdgeFade = (() => { const t = Math.max(0, Math.min(1, (terminatorEdge - 0.78) / (0.96 - 0.78))); return 1 - t * t * (3 - 2 * t); })();
+  const spaceMainLineOp = Math.max(0.34, 0.90 * (1 - 0.55 * orbitalStrength)) * terminatorEdgeFade;
   const spaceSubLineOp = Math.max(0.16, 0.50 * (1 - 0.60 * orbitalStrength));
 
   const renderMainTerminatorBadge = (
@@ -672,6 +677,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   ) => {
     if (!pt || !selectedDate) return null;
     const hhmm = formatTime(selectedDate);
+    if (isSpaceMode && terminatorEdgeFade < 0.02) return null;
     if (!isSpaceMode) {
       return (
         <G>
@@ -685,7 +691,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     const W_PILL = 46;
     const H_PILL = 14;
     return (
-      <G opacity={0.92}>
+      <G opacity={0.92 * terminatorEdgeFade}>
         <Rect
           x={pt.x - W_PILL / 2}
           y={pt.y - H_PILL / 2}
@@ -800,7 +806,18 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
 
           <G pointerEvents="none">
 
-          {spaceBodies?.sun && !spaceBodies.sun.inFront && (morph < 0.999 || Math.hypot(spaceBodies.sun.sx - CX, spaceBodies.sun.sy - CY) >= RADIUS - spaceBodies.sun.sr * 0.15) && renderSpaceSun(spaceBodies.sun)}
+          {spaceBodies?.sun && !spaceBodies.sun.inFront && (() => {
+            // 원반이 완전한 정사영일 때: 해는 지구 뒤로 완전히 넘어갈 때(해 받는 면이 끝날 때)까지 가장자리에 걸려 있다가 사라짐.
+            //   원근 투영 위치가 정사영 반지름 안으로 들어왔다고 먼저 지우면 밝은 면이 남은 채 해만 사라졌음.
+            const sun = spaceBodies.sun;
+            if (morph < 0.999) return renderSpaceSun(sun);
+            if (sunBehindDeg(sun) < 1.5) return null;
+            const dx = sun.sx - CX, dy = sun.sy - CY, d = Math.hypot(dx, dy);
+            const minD = RADIUS + sun.sr * 0.85;
+            if (d >= minD) return renderSpaceSun(sun);
+            const k = d > 1e-3 ? minD / d : 0;
+            return renderSpaceSun({ sx: d > 1e-3 ? CX + dx * k : CX, sy: d > 1e-3 ? CY + dy * k : CY - minD, sr: sun.sr });
+          })()}
           {spaceBodies?.moon && !spaceBodies.moon.inFront && (morph < 0.999 || Math.hypot(spaceBodies.moon.sx - CX, spaceBodies.moon.sy - CY) >= RADIUS - spaceBodies.moon.sr * 0.25) && (() => {
             const m = spaceBodies.moon;
             const r = m.sr;
