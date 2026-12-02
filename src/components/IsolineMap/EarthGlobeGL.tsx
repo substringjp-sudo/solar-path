@@ -524,6 +524,8 @@ uniform sampler2D uWindTex;
 uniform float uWindValid;
 // 구름 켬(기본 1). 0 은 바다 · 땅만 보는 대조용(미리보기).
 uniform float uCloudsOn;
+// 구름 줄이기 세기(0 = 위성 관측 그대로 ~ 1). 기본 0.6.
+uniform float uCloudLess;
 float cloudClimAt(float m, vec2 uv) {
   float mi = mod(floor(m), 12.0);
   vec2 cell = vec2(mod(mi, 4.0), floor(mi / 4.0));
@@ -589,6 +591,15 @@ float cloudFieldU(float n, float sd) {
   return 0.5 * (1.0 + tanh(0.7978845 * (x + 0.044715 * x * x * x)));
 }
 
+// 구름 줄이기(2026-12-02, 사용자 요청 — 실제 위성 운량은 보기에 구름이 너무 많음): MODIS 운량은 얇은 권운 · 부분 구름도 센 값이고 칸의 42 % 가 0.9 이상으로
+//   포화돼 있음(평균 0.68 · 큰 판 47 %). 곡선 하나로: (1) 아래 끝을 올려(lo) 거의 맑은 칸은 맑게, (2) 위를 깎아(cap) 가장 흐린 칸도 덮임 ~85 % — 큰 판은 남고 틈이 생겨
+//   층적운판처럼 보임. k = uCloudLess (0 = 관측 그대로, 1 = 최대). 순서(어느 곳이 더 흐린가)는 유지. 지구 전체 화면 밝은 구름 화소 비율: k 0 → 67 %, 0.5 → ~50 %, 0.7 → ~41 %, 0.9 → ~25 % (기본 0.6 ≈ 45 %).
+float cloudLess(float f, float k) {
+  float lo = 0.55 * k, cap = 1.0 - 0.42 * k, gam = 1.0 + 0.3 * k;
+  float t = clamp((f - lo) / max(1.0 - lo, 1e-3), 0.0, 1.0);
+  return cap * pow(t * t * (3.0 - 2.0 * t), gam);
+}
+
 // 한 점의 구름 (불투명도, 두께 0~1, 꼭대기 높이 0~1). 본 구름 · 음영(옆 점 높이) · 땅 그림자(해 쪽 점 불투명도)가 같은 식을 씀.
 //   높이는 두께처럼 1 에서 꽉 차지 않게(문턱 넘은 정도 그대로 0~2.5) — 구름 안쪽도 잡음 무늬를 따라 오르내려 낮은 해에 요철 음영.
 vec3 cloudAT(vec3 pW, vec3 windV, float nOct, float f, float wC) {
@@ -602,7 +613,9 @@ vec3 cloudAT(vec3 pW, vec3 windV, float nOct, float f, float wC) {
   // 멀리서(빠진 작은 단계가 많을수록)는 문턱 대신 운량을 그대로 덮임으로 — 화소 하나가 그 칸 구름의 평균.
   //   문턱을 넓히던 첫 판은 두꺼운 판(f ≥ 0.9, 6 월 칸의 40 %)까지 반투명하게 만들어 스냅샷의 소용돌이 · 전선 구조가 지워졌음.
   //   MODIS 운량은 칸에 구름이 조금만 있어도 1 쪽이라 f^1.5(얇은 · 부분 구름 몫 낮춤).
-  float aCoarse = pow(f, 1.5) * 0.92;
+  //   f^1.5 로 깔던 첫 판은 지구 전체 화면에서 구름이 반투명 회색 안개처럼 퍼져 지저분했음(2026-12-02) — 맑음/흐림이 또렷이 갈리게 S 곡선으로.
+  float tC = clamp((f - 0.22) / 0.66, 0.0, 1.0);
+  float aCoarse = tC * tC * (3.0 - 2.0 * tC) * 0.94;
   float hTop = mix(clamp(exRaw, 0.0, 2.5) / 2.5, f, wC);
   return vec3(mix(aFine, aCoarse, wC), mix(smoothstep(0.0, 0.7, ex), smoothstep(0.4, 0.95, f), wC), hTop);
 }
@@ -931,11 +944,12 @@ void main() {
       //   운량이 높으면 큰 단계가 지배해 이어진 판, 중간이면 문턱이 작은 단계에 걸려 부서진 적운장. 위도별 가중치 규칙은 쓰지 않음.
       // f 는 그 달 15 일 하루의 실제 배치(스냅샷 — 저기압 · 전선 · 맑은 구역 그대로). 다른 날 두 장을 섞으면 겹쳐 보여 그 달 한 장만,
       //   월 경계 ±2 일만 넘어감.
-      float mI = floor(uCloudMonth), mF = uCloudMonth - mI;
+      float mI = floor(uCloudMonth), mF = uCloudMonth - mI;   // (운량 f 는 아래에서 cloudLess 로 줄임)
       float wPrev = 1.0 - smoothstep(0.0, 0.07, mF), wNext = smoothstep(0.93, 1.0, mF);
       float f = cloudClimAt(mI, uvC);
       if (wPrev > 0.001) f = mix(f, cloudClimAt(mI - 1.0 + 12.0, uvC), 0.5 * wPrev);
       if (wNext > 0.001) f = mix(f, cloudClimAt(mI + 1.0, uvC), 0.5 * wNext);
+      f = cloudLess(f, uCloudLess);
       // 바람 방향(대표 순환): u = −cos(3φ) — 적도 동풍(무역풍) · 중위도 서풍 · 극 동풍. 동쪽 단위 벡터(지구 좌표, y = 북극).
       vec3 eastV = normalize(vec3(cEarth.z, 0.0, -cEarth.x) + vec3(1e-5, 0.0, 0.0));
       vec3 northV = normalize(cross(cEarth, eastV));
@@ -1422,6 +1436,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uWindTex: { value: null },
         uWindValid: { value: 0 },
         uCloudsOn: { value: 1 },
+        uCloudLess: { value: 0.6 },
         uElevTex: { value: null },
         uElevValid: { value: 0 },
         uVertExag: { value: GLOBE_VERT_EXAG },
