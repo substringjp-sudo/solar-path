@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo, useCallback, useImperativeHandle } from 'react';
 import { StyleSheet, View, PanResponder } from 'react-native';
-import Svg, { Circle, Path, G, Defs, RadialGradient, LinearGradient, Stop, Text as SvgText, TSpan, Rect, Image as SvgImage, ClipPath } from 'react-native-svg';
+import Svg, { Circle, Path, G, Defs, RadialGradient, LinearGradient, Stop, Text as SvgText, TSpan, Rect, ClipPath } from 'react-native-svg';
 import * as d3 from 'd3-geo';
 import { WORLD_LAND } from '../../utils/worldLand';
 import { EarthGlobeGL } from './EarthGlobeGL';
@@ -8,8 +8,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/i18n';
 import { IsochronePoint, getSubsolarPoint, getTerminatorSegments, getSublunarPoint, getMoonPhase } from '../../utils/celestial';
 import { subscribeScrubTime } from '../../utils/liveClock';
-import { RadarFrame, radarColor, windArrow } from '../../utils/cloudRadar';
-import type { CloudTopViewImage } from './useCloudTopView';
+import { RadarFrame, windArrow } from '../../utils/cloudRadar';
 import { dataColor } from '../../theme/tokens';
 import {
   joinOnSphere,
@@ -18,8 +17,6 @@ import {
   pickTerminatorMainLabelPt,
   buildSubTerminatorPaths,
   computeSpaceBodies,
-  projectSpaceStars,
-  projectSpaceMilkyWay,
   computeSpaceAtmosphere,
   computeOrbitalSunrise,
 } from './globeGeometry';
@@ -46,8 +43,6 @@ interface MapGlobeProps {
   onViewChange?: (v: { latitude: number; longitude: number; radius: number; zoomedIn: boolean }) => void;
   /** 구름 레이더 — 평면 지도와 **같은 칸**을 구 위에 씌웁니다(§120). */
   radar?: RadarFrame | null;
-  /** 시뮬레이션 보기(§120 B) — 있으면 레이더 칸 대신 이 그림을 관측점 둘레에 얹습니다. */
-  topView?: CloudTopViewImage | null;
   selectedDate?: Date;
   /** 특정 위치 롱프레스 시 해당 위경도 전달 */
   onSelectLocation?: (coord: { latitude: number; longitude: number }) => void;
@@ -102,7 +97,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   maxRadius,
   onViewChange,
   radar = null,
-  topView = null,
   selectedDate: selectedDateProp,
   onSelectLocation,
   pickPin = null,
@@ -477,18 +471,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   const showGlGlobe = isActive;
   const useGlGlobe = showGlGlobe && glGlobeReady;
 
-  const nightCirclePath = useMemo(() => {
-    const lat_anti = -subsolar.latitude;
-    let lon_anti = subsolar.longitude + 180;
-    lon_anti = ((lon_anti + 180) % 360 + 360) % 360 - 180;
-
-    try {
-      const circleGeoJSON = d3.geoCircle().center([lon_anti, lat_anti]).radius(90)();
-      return geoPath(circleGeoJSON);
-    } catch (e) {
-      return null;
-    }
-  }, [subsolar, geoPath]);
 
   /**
    * 등시선을 구 위에 그립니다. d3 가 구의 가장자리(지평)에서 선을 정확히 자르고,
@@ -496,71 +478,14 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
    * 재고 ±178.5° 를 빼서, 가장자리에서 선이 한 칸씩 모자랐고 날짜변경선에 틈이
    * 났습니다.
    */
-  /**
-   * 레이더 칸을 구 위 경로로. ⚠ d3 는 구면 다각형의 **감긴 방향**으로 안팎을
-   * 가립니다 — 반대로 감기면 칸이 아니라 **칸을 뺀 지구 전체**가 칠해집니다.
-   * 넓이가 반구(2π)를 넘으면 뒤집어 둡니다. 감긴 방향은 칸이 바뀔 때만 셉니다.
-   */
-  const radarRings = useMemo(() => {
-    if (!radar) return null;
-    const toRing = (pts: { latitude: number; longitude: number }[]) => {
-      const ring = pts.map(p => [p.longitude, p.latitude] as [number, number]);
-      const f = ring[0], l = ring[ring.length - 1];
-      if (f[0] !== l[0] || f[1] !== l[1]) ring.push([f[0], f[1]]);
-      const poly = { type: 'Polygon', coordinates: [ring] } as any;
-      if (d3.geoArea(poly) > 2 * Math.PI) ring.reverse();
-      return poly;
-    };
-    return {
-      cells: radar.cells.map(c => ({ geo: toRing(c.polygon), fill: radarColor(c.coverPct) })),
-      edge: { type: 'LineString', coordinates: radar.edge.map(p => [p.longitude, p.latitude]) } as any,
-      wind: radar.wind && lat !== undefined && lon !== undefined
-        ? { type: 'LineString', coordinates: windArrow(lat, lon, radar.wind.toBearingDeg, radar.wind.speedKmh)
-            .map(p => [p.longitude, p.latitude]) } as any
-        : null,
-    };
-  }, [radar, lat, lon]);
+  /** 레이더 바람 화살표(관측점에서 바람이 가는 쪽)만 구 위에 그립니다. 칸·가장자리는 GL 지구본이 구름을 직접 그려 더 이상 쓰지 않습니다. */
+  const windPath = useMemo(() => {
+    if (!radar?.wind || lat === undefined || lon === undefined) return null;
+    const line = { type: 'LineString', coordinates: windArrow(lat, lon, radar.wind.toBearingDeg, radar.wind.speedKmh)
+      .map(p => [p.longitude, p.latitude]) } as any;
+    return geoPath(line);
+  }, [radar, lat, lon, geoPath]);
 
-  const radarPaths = useMemo(() => {
-    if (!radarRings) return null;
-    return {
-      cells: radarRings.cells.map(c => ({ d: geoPath(c.geo), fill: c.fill })),
-      edge: geoPath(radarRings.edge),
-      wind: radarRings.wind ? geoPath(radarRings.wind) : null,
-    };
-  }, [radarRings, geoPath]);
-
-  /**
-   * 위에서 본 그림을 구 위에 놓는 아핀 변환. 그림은 관측점 중심 **동·북 km 평면**
-   * (한 변 2·rangeKm)입니다. 관측점과 그 동·북으로 50km 떨어진 두 점을 투영해 그 자리의
-   * 야코비안을 얻고, 그림 전체를 거기에 겁니다.
-   *
-   * ⚠ 원반 반경 360km 는 지구 중심각 3.2° 라, 구 한가운데 가까이서는 이 근사가 화소 한 칸
-   *   안쪽입니다. 원반이 **가장자리(지평)** 로 갈수록 먼 쪽이 더 눌려야 하는데 아핀은 고르게
-   *   눌러, 먼 쪽이 조금 커 보입니다. 원반 중심이 지평 너머로 가면 안 그립니다.
-   */
-  const topViewXform = useMemo(() => {
-    if (!topView || lat === undefined || lon === undefined) return null;
-    const c0: [number, number] = [lon, lat];
-    if (d3.geoDistance(c0, [-rotate[0], -rotate[1]]) > Math.PI / 2 * 0.97) return null;
-    const step = (bearingDeg: number, km: number): [number, number] => {
-      const d = km / 6371, b = bearingDeg * Math.PI / 180, p1 = lat * Math.PI / 180;
-      const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
-      const l2 = lon * Math.PI / 180 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
-      return [l2 * 180 / Math.PI, p2 * 180 / Math.PI];
-    };
-    const C = projection(c0), E = projection(step(90, 50)), N = projection(step(0, 50));
-    if (!C || !E || !N) return null;
-    const je = [(E[0] - C[0]) / 50, (E[1] - C[1]) / 50];
-    const jn = [(N[0] - C[0]) / 50, (N[1] - C[1]) / 50];
-    const Rk = topView.rangeKm;
-    const S = 1;   // 그림을 1×1 로 놓고 변환에 크기를 싣습니다.
-    // 그림 (u, v) ∈ [0,1]² → 동 = (2u−1)R, 북 = (1−2v)R → 화면 = C + je·동 + jn·북
-    const a = je[0] * 2 * Rk / S, b = je[1] * 2 * Rk / S;
-    const cc = -jn[0] * 2 * Rk / S, d = -jn[1] * 2 * Rk / S;
-    const e = C[0] - je[0] * Rk + jn[0] * Rk, f = C[1] - je[1] * Rk + jn[1] * Rk;
-    return `matrix(${a} ${b} ${cc} ${d} ${e} ${f})`;
-  }, [topView, lat, lon, rotate, projection]);
 
   const makeTerminatorPath = useCallback((segments: IsochronePoint[][]) => {
     const lines = joinOnSphere(segments);
@@ -626,16 +551,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     [morph, RADIUS, rotate, width, height, CX, CY, subsolar, sublunar],
   );
 
-  const gmstMin = Math.floor((selectedDate?.getTime() ?? Date.now()) / 60000);
-  const spaceStars = useMemo(
-    () => projectSpaceStars({ morph, radius: RADIUS, rotate, width, height, cx: CX, cy: CY, gmstMin, spaceBodies }),
-    [morph, RADIUS, rotate, width, height, CX, CY, gmstMin, spaceBodies],
-  );
 
-  const spaceMilkyWay = useMemo(
-    () => projectSpaceMilkyWay({ morph, radius: RADIUS, rotate, width, height, cx: CX, cy: CY, gmstMin, spaceBodies }),
-    [morph, RADIUS, rotate, width, height, CX, CY, gmstMin, spaceBodies],
-  );
 
   const spaceAtmosphere = useMemo(
     () => computeSpaceAtmosphere({ morph, radius: RADIUS, rotate, subsolar }),
@@ -794,17 +710,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
               <Stop offset="62%" stopColor={theme.dark ? '#08294D' : '#4a7eb5'} stopOpacity="1" />
               <Stop offset="100%" stopColor={theme.dark ? '#020712' : '#253f63'} stopOpacity="1" />
             </RadialGradient>
-            <RadialGradient id="oceanGlint" cx={spaceAtmosphere?.glintCxPct ?? '45%'} cy={spaceAtmosphere?.glintCyPct ?? '45%'} r="38%">
-              <Stop offset="0%" stopColor="#FEF9C3" stopOpacity="0.30" />
-              <Stop offset="25%" stopColor="#BAE6FD" stopOpacity="0.18" />
-              <Stop offset="62%" stopColor="#38BDF8" stopOpacity="0.06" />
-              <Stop offset="100%" stopColor="#0284C7" stopOpacity="0" />
-            </RadialGradient>
-            <RadialGradient id="oceanFresnel" cx="50%" cy="50%" r="50%">
-              <Stop offset="76%" stopColor="#38BDF8" stopOpacity="0" />
-              <Stop offset="93%" stopColor="#7DD3FC" stopOpacity="0.09" />
-              <Stop offset="100%" stopColor="#BAE6FD" stopOpacity="0.18" />
-            </RadialGradient>
             <RadialGradient id="earthLandGrad" cx={spaceAtmosphere?.cxPct ?? '35%'} cy={spaceAtmosphere?.cyPct ?? '35%'} rx="75%" ry="75%">
               <Stop offset="0%" stopColor={theme.dark ? '#5E8861' : '#7ba675'} stopOpacity="0.92" />
               <Stop offset="62%" stopColor={theme.dark ? '#3D5E4C' : '#597f5c'} stopOpacity="0.88" />
@@ -839,35 +744,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
               <Stop offset="0%" stopColor="#E2E8F0" stopOpacity="0.32" />
               <Stop offset="100%" stopColor="#E2E8F0" stopOpacity="0" />
             </RadialGradient>
-            <RadialGradient id="mwBandGlow" cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor="#A5B4FC" stopOpacity="0.11" />
-              <Stop offset="45%" stopColor="#60A5FA" stopOpacity="0.045" />
-              <Stop offset="100%" stopColor="#3B82F6" stopOpacity="0" />
-            </RadialGradient>
-            <RadialGradient id="mwCoreGlow" cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor="#FDE68A" stopOpacity="0.14" />
-              <Stop offset="40%" stopColor="#DDD6FE" stopOpacity="0.08" />
-              <Stop offset="75%" stopColor="#93C5FD" stopOpacity="0.03" />
-              <Stop offset="100%" stopColor="#3B82F6" stopOpacity="0" />
-            </RadialGradient>
-            <RadialGradient id="mwDustGlow" cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor="#02040A" stopOpacity="0.22" />
-              <Stop offset="60%" stopColor="#02040A" stopOpacity="0.08" />
-              <Stop offset="100%" stopColor="#02040A" stopOpacity="0" />
-            </RadialGradient>
-            <RadialGradient id="earthAtmosOuter" cx="50%" cy="50%" r="50%">
-              <Stop offset="96.6%" stopColor="#7DD3FC" stopOpacity="0.50" />
-              <Stop offset="97.2%" stopColor="#38BDF8" stopOpacity="0.32" />
-              <Stop offset="97.9%" stopColor="#3B82F6" stopOpacity="0.16" />
-              <Stop offset="98.6%" stopColor="#2563EB" stopOpacity="0.065" />
-              <Stop offset="99.3%" stopColor="#1D4ED8" stopOpacity="0.018" />
-              <Stop offset="100%" stopColor="#1E3A8A" stopOpacity="0" />
-            </RadialGradient>
-            <RadialGradient id="earthAtmosInner" cx="50%" cy="50%" r="50%">
-              <Stop offset="94%" stopColor="#38BDF8" stopOpacity="0" />
-              <Stop offset="98%" stopColor="#7DD3FC" stopOpacity="0.14" />
-              <Stop offset="100%" stopColor="#BAE6FD" stopOpacity="0.30" />
-            </RadialGradient>
             <RadialGradient id="orbitalLimbBlue" cx="50%" cy="50%" r="50%">
               <Stop offset="0%" stopColor="#7DD3FC" stopOpacity="0.46" />
               <Stop offset="38%" stopColor="#38BDF8" stopOpacity="0.24" />
@@ -898,44 +774,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
           </Defs>
 
           <G pointerEvents="none">
-
-          {!useGlGlobe && spaceMilkyWay && spaceMilkyWay.length > 0 && (
-            <G pointerEvents="none">
-              {spaceMilkyWay.map((mw, i) => (
-                <React.Fragment key={`mw-${i}`}>
-                  <Circle
-                    cx={mw.sx}
-                    cy={mw.sy}
-                    r={mw.r}
-                    fill={mw.isCore ? 'url(#mwCoreGlow)' : 'url(#mwBandGlow)'}
-                    opacity={mw.op}
-                  />
-                  {mw.hasDust && (
-                    <Circle
-                      cx={mw.sx}
-                      cy={mw.sy}
-                      r={mw.r * 0.45}
-                      fill="url(#mwDustGlow)"
-                      opacity={mw.op * 0.85}
-                    />
-                  )}
-                </React.Fragment>
-              ))}
-            </G>
-          )}
-
-          {!useGlGlobe && spaceStars && spaceStars.length > 0 && (
-            <G pointerEvents="none">
-              {spaceStars.map((st, i) => (
-                <React.Fragment key={`star-${i}`}>
-                  {st.halo && (
-                    <Circle cx={st.sx} cy={st.sy} r={st.r * 2.4} fill={st.color} opacity={st.op * 0.2} />
-                  )}
-                  <Circle cx={st.sx} cy={st.sy} r={st.r} fill={st.color} opacity={st.op} />
-                </React.Fragment>
-              ))}
-            </G>
-          )}
 
           {spaceBodies?.sun && !spaceBodies.sun.inFront && (morph < 0.999 || Math.hypot(spaceBodies.sun.sx - CX, spaceBodies.sun.sy - CY) >= RADIUS - spaceBodies.sun.sr * 0.15) && renderSpaceSun(spaceBodies.sun)}
           {spaceBodies?.moon && !spaceBodies.moon.inFront && (morph < 0.999 || Math.hypot(spaceBodies.moon.sx - CX, spaceBodies.moon.sy - CY) >= RADIUS - spaceBodies.moon.sr * 0.25) && (() => {
@@ -972,35 +810,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
           })()}
           </G>
 
-          {!useGlGlobe && spaceAtmosphere && morph >= 1 && (
-            <Circle cx={CX} cy={CY} r={RADIUS * 1.034} fill="url(#earthAtmosOuter)" opacity={spaceAtmosphere.op} pointerEvents="none" />
-          )}
           {!useGlGlobe && (
             morph >= 1
               ? <Circle cx={CX} cy={CY} r={RADIUS} fill="url(#globeShadow)" />
               : <Path d={spherePath} fill="url(#globeShadow)" />
           )}
-          {!useGlGlobe && spaceAtmosphere && morph >= 1 && spaceAtmosphere.glintOp > 0.01 && (
-            <Circle
-              cx={CX}
-              cy={CY}
-              r={RADIUS}
-              fill="url(#oceanGlint)"
-              opacity={spaceAtmosphere.op * spaceAtmosphere.glintOp}
-              pointerEvents="none"
-            />
-          )}
-          {!useGlGlobe && spaceAtmosphere && morph >= 1 && (
-            <Circle
-              cx={CX}
-              cy={CY}
-              r={RADIUS}
-              fill="url(#oceanFresnel)"
-              opacity={spaceAtmosphere.op * 0.75}
-              pointerEvents="none"
-            />
-          )}
-
           {landPath && (
             <Path
               d={landPath}
@@ -1020,38 +834,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             />
           )}
 
-          {/* ── 구름 레이더 — 평면 지도와 같은 칸, 같은 색(§120) ──────────
-                 자료가 가진 고리·방위 칸 그대로입니다. 매끈하게 칠하지 않습니다. */}
-          {/* GL 지구본은 전 지구 구름을 직접 그림 — 예전 '내 주변 예보 구름' 직사각 이미지는 그 영역만 다른 구름으로 덮여 경계가 잘려 보여 GL 에선 숨김(평면 지도 · SVG 지구는 그대로). */}
-          {!useGlGlobe && topView && topViewXform && (
-            <>
-              <Defs>
-                <ClipPath id="globeClip">
-                  {morph >= 1 ? <Circle cx={CX} cy={CY} r={RADIUS} /> : <Path d={spherePath} />}
-                </ClipPath>
-              </Defs>
-              <G clipPath="url(#globeClip)">
-                <SvgImage href={topView.uri} x={0} y={0} width={1} height={1}
-                  preserveAspectRatio="none" transform={topViewXform} />
-              </G>
-            </>
-          )}
-          {!useGlGlobe && !topView && radarPaths && radarPaths.cells.map((c, i) => c.d && (
-            <Path key={`radar-${i}`} d={c.d} fill={c.fill} stroke="rgba(148, 163, 184, 0.10)" strokeWidth={0.5} />
-          ))}
-          {radarPaths?.wind && (
-            <Path d={radarPaths.wind} fill="none" stroke="rgba(125, 211, 252, 0.9)" strokeWidth={2} />
-          )}
-          {!useGlGlobe && radarPaths?.edge && (
-            <Path d={radarPaths.edge} fill="none" stroke="rgba(148, 163, 184, 0.45)" strokeWidth={1.2} strokeDasharray="5 6" />
-          )}
-
-          {!useGlGlobe && nightCirclePath && (
-            <Path
-              d={nightCirclePath}
-              fill="rgba(3, 7, 18, 0.38)"
-              stroke="none"
-            />
+          {windPath && (
+            <Path d={windPath} fill="none" stroke="rgba(125, 211, 252, 0.9)" strokeWidth={2} />
           )}
           {/* 시간별 서브 등시선 (allTerminators) - 조작 중(isInteracting)일 때는 성능 극대화를 위해 렌더 생략 */}
           {subTerminatorPaths.map((paths) => (
@@ -1224,9 +1008,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             </G>
           )}
 
-          {!useGlGlobe && spaceAtmosphere && morph >= 1 && (
-            <Circle cx={CX} cy={CY} r={RADIUS} fill="url(#earthAtmosInner)" opacity={spaceAtmosphere.op} pointerEvents="none" />
-          )}
           {morph > 0.05 && (
             morph >= 1
               ? <Circle cx={CX} cy={CY} r={RADIUS} fill="none" stroke={theme.dark ? 'rgba(148, 210, 255, 0.06)' : 'rgba(0,0,0,0.10)'} strokeWidth={0.75} />

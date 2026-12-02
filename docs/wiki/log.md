@@ -1,4 +1,5 @@
 # 위키 기록 (위에 새 줄)
+- 2026-12-02 · earth-globe — 평면 지도 시절 남은 코드 정리: MapGlobe 의 SVG 별 · 은하수 · 대기 · 윤슬 · 프레넬 · 레이더 칸 · 위에서 본 그림(`topView` prop) · 밤 반구 원 제거(GL 이 모두 그림; 구 채움 + 땅 채움 + 격자만 GL 준비 전 대체로 남김), 쓰던 곳 없어진 `projectSpaceStars/MilkyWay` · `getSpaceStars/MilkyWayNodes` · `celestialMilkyWayData.ts` 삭제. MapGlobe 1335 → 1116줄, globeGeometry 678 → 478줄. MapCanvas(평면 지도 단계) · `useCloudTopView`(MapCanvas 가 사용)는 아직 쓰여 남김.
 
 - 2026-12-02 · earth-globe — 옛 SVG 오버레이 정리: GL 지구본에서 '내 주변 구름' 직사각 이미지 · 레이더 칸 · 영역 경계선 숨김, 밤쪽 해안선은 셰이더가 해안선 거리장으로 직접(밤 반구 원 클립 제거). 사용자 주변 예보 운량의 GL 반영은 남음.
 - 2026-12-02 · earth-globe — 구름 줄이기: 운량 곡선(lo · cap, 기본 k 0.6 → 밝은 구름 화소 67 → ~45 %) + 멀리서 평균 덮임을 S 곡선으로(회색 안개 제거). 위성 운량 포화(42 % 가 0.9 이상) 때문에 단순 곱 · 지수로는 안 줄었음.

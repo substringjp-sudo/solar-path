@@ -5201,7 +5201,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                 interactive={atMapStage}
                 width={sceneW}
                 height={sceneH}
-                topView={topView}
                 initialCenter={globeStart.center}
                 initialRadius={globeStart.radius}
                 initialMorph={globeStart.morph}
