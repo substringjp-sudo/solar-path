@@ -524,6 +524,7 @@ uniform sampler2D uWindTex;
 uniform float uWindValid;
 // 구름 켬(기본 1). 0 은 바다 · 땅만 보는 대조용(미리보기).
 uniform float uCloudsOn;
+uniform float uShadowOn;
 // 구름 줄이기 세기(0 = 위성 관측 그대로 ~ 1). 기본 0.6.
 uniform float uCloudLess;
 uniform float uLod;   // 1 = 움직이는 중(구름 단계 수 · 그림자 점 수를 줄임), 0 = 멈춤(전체 품질)
@@ -1005,6 +1006,7 @@ void main() {
         }
         // (2) 땅 그림자: 이 화소의 지표에서 해 쪽으로 구름 높이(CLOUD_H × 과장) / tan(고도) 떨어진 구름이 가림.
         //     (구름은 시선이 구름 구면과 만나는 점에서 읽으므로, 그림자는 지표 점에서 따로 — 둘이 시차만큼 어긋나는 게 맞음.)
+        if (uShadowOn > 0.5) {
         float offKm = min(uVertExag * CLOUD_H_KM * cosA / max(sinA, 0.02), 500.0);   // 낮은 해일수록 그림자가 길게(상한 500 km — 1100 km 로 했더니 구름에서 멀리 떨어진 회색 덩이가 '두 번째 구름'으로 읽혔음)
         vec3 pG = normalize(cGround + swirl * 0.12);
         // 반그림자: 해 쪽 세 점(0.75 · 1.0 · 1.3 배)의 평균 — 구름 가장자리 그림자가 번지고, 두꺼운(높이 큰) 구름일수록 짙음.
@@ -1018,6 +1020,7 @@ void main() {
         float shDen = (atS1.x * (0.6 + 0.4 * atS1.y) + atS2.x * (0.6 + 0.4 * atS2.y) + atS3.x * (0.6 + 0.4 * atS3.y)) / 3.0;
         // 얇은 구름(불투명도 ~0.3)도 직사광은 상당히 가림 + 세 점 평균이 약하게 만든 것을 되살림(첫 판은 화면 감소 평균 7/255 로 안 보였음).
         cloudShadow = clamp(shDen * 2.2, 0.0, 1.0) * smoothstep(0.5, 0.95, uMorph);
+        }
       }
     }
 
@@ -1200,6 +1203,9 @@ interface Props {
   subsolar: { latitude: number; longitude: number };
   selectedDate?: Date;
   opacity?: number;
+  /** 전 지구 구름 · 구름 그림자 표시(우주 모드 표시 요소). */
+  showClouds?: boolean;
+  showCloudShadow?: boolean;
   onReadyChange?: (ready: boolean) => void;
 }
 
@@ -1219,6 +1225,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   subsolar,
   selectedDate,
   opacity = 1,
+  showClouds = true,
+  showCloudShadow = true,
   onReadyChange,
 }) => {
   const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
@@ -1240,8 +1248,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const onReadyCbRef = useRef(onReadyChange);
   onReadyCbRef.current = onReadyChange;
 
-  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity });
-  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity };
+  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow });
+  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow };
 
   const renderNow = () => {
     const gl = glRef.current;
@@ -1269,6 +1277,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
       }
     }
     m.uniforms.uLod.value = lodRef.current;
+    m.uniforms.uCloudsOn.value = p.showClouds ? 1 : 0;
+    m.uniforms.uShadowOn.value = p.showCloudShadow && p.showClouds ? 1 : 0;
 
     r.setPixelRatio(1);
     r.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
@@ -1483,6 +1493,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uWindTex: { value: null },
         uWindValid: { value: 0 },
         uCloudsOn: { value: 1 },
+        uShadowOn: { value: 1 },
         uCloudLess: { value: 0.6 },
         uLod: { value: 0 },
         uElevTex: { value: null },

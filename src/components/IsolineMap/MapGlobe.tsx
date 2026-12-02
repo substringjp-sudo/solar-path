@@ -497,6 +497,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   }, [geoPath]);
 
   // 시간을 HH:MM 으로 — **관측지 현지 시각**(지도 조작부와 같은 기준, 점검 2026-09-29).
+  const layers = useCelestialStore(st => st.spaceLayers);
   const tzHours = useCelestialStore(st => st.timezoneOffsetHours) ?? 0;
   const language = useCelestialStore(st => st.language);
   const formatTime = useCallback((date: Date) => {
@@ -518,7 +519,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     [terminator.sunset, projection, rotate, morph, RADIUS, CX, CY],
   );
 
-  const showSubTerminators = settled && !isInteracting && visible;
+  const spaceOn = morph >= 0.9;   // (아래 isSpaceMode 와 같은 값 — 훅 순서 때문에 먼저 계산)
+  const showSubTerminators = settled && !isInteracting && visible && (!spaceOn || layers.subLines);
   const subTerminatorPaths = useMemo(
     () => buildSubTerminatorPaths({
       allTerminators,
@@ -644,8 +646,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   const isSpaceMode = morph >= 0.9;
   const orbitalStrength = orbitalSunrise ? Math.max(orbitalSunrise.arcStrength, orbitalSunrise.flareStrength) : 0;
   // 우주모드에서 대기에 태양이 걸릴 때는 선을 더 옅게 눌러 대기 광채가 그대로 살아나게 합니다.
-  const spaceMainLineOp = Math.max(0.10, 0.34 * (1 - 0.72 * orbitalStrength));
-  const spaceSubLineOp = Math.max(0.04, 0.11 * (1 - 0.78 * orbitalStrength));
+  const spaceMainLineOp = Math.max(0.34, 0.90 * (1 - 0.55 * orbitalStrength));
+  const spaceSubLineOp = Math.max(0.16, 0.50 * (1 - 0.60 * orbitalStrength));
 
   const renderMainTerminatorBadge = (
     pt: { x: number; y: number } | null,
@@ -703,6 +705,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             subsolar={subsolar}
             selectedDate={selectedDate}
             opacity={1}
+            showClouds={!isSpaceMode || layers.globalCloud}
+            showCloudShadow={!isSpaceMode || layers.cloudShadow}
             onReadyChange={setGlGlobeReady}
           />
         )}
@@ -837,7 +841,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             />
           )}
 
-          {windPath && (
+          {windPath && (!isSpaceMode || layers.localCloud) && (
             <Path d={windPath} fill="none" stroke="rgba(125, 211, 252, 0.9)" strokeWidth={2} />
           )}
           {/* 시간별 서브 등시선 (allTerminators) - 조작 중(isInteracting)일 때는 성능 극대화를 위해 렌더 생략 */}
@@ -849,8 +853,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
                   fill="none"
                   stroke={isSpaceMode ? '#FDBA74' : 'rgba(251, 146, 60, 0.18)'}
                   strokeOpacity={isSpaceMode ? spaceSubLineOp : 1}
-                  strokeWidth={isSpaceMode ? 0.65 : 0.8}
-                  strokeDasharray={isSpaceMode ? '2 4' : undefined}
+                  strokeWidth={isSpaceMode ? 1.05 : 0.8}
+                  strokeDasharray={isSpaceMode ? '3 3' : undefined}
                 />
               )}
               {paths.sunset && (
@@ -859,8 +863,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
                   fill="none"
                   stroke={isSpaceMode ? '#F0ABFC' : 'rgba(248, 113, 113, 0.18)'}
                   strokeOpacity={isSpaceMode ? spaceSubLineOp : 1}
-                  strokeWidth={isSpaceMode ? 0.65 : 0.8}
-                  strokeDasharray={isSpaceMode ? '2 4' : undefined}
+                  strokeWidth={isSpaceMode ? 1.05 : 0.8}
+                  strokeDasharray={isSpaceMode ? '3 3' : undefined}
                 />
               )}
 
@@ -919,36 +923,36 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             </React.Fragment>
           ))}
 
-          {sunrisePath && (
+          {sunrisePath && (!isSpaceMode || layers.mainLines) && (
             <Path
               d={sunrisePath}
               fill="none"
               stroke={isSpaceMode ? '#FDBA74' : dataColor.sunrise}
               strokeOpacity={isSpaceMode ? spaceMainLineOp : 1}
-              strokeWidth={isSpaceMode ? 0.9 : 1.8}
-              strokeDasharray={isSpaceMode ? '3 4' : undefined}
+              strokeWidth={isSpaceMode ? 1.7 : 1.8}
+              strokeDasharray={isSpaceMode ? '7 4' : undefined}
             />
           )}
-          {sunsetPath && (
+          {sunsetPath && (!isSpaceMode || layers.mainLines) && (
             <Path
               d={sunsetPath}
               fill="none"
               stroke={isSpaceMode ? '#E879F9' : '#BA55D3'}
               strokeOpacity={isSpaceMode ? spaceMainLineOp : 1}
-              strokeWidth={isSpaceMode ? 0.9 : 1.8}
-              strokeDasharray={isSpaceMode ? '3 4' : undefined}
+              strokeWidth={isSpaceMode ? 1.7 : 1.8}
+              strokeDasharray={isSpaceMode ? '7 4' : undefined}
             />
           )}
 
           {/* 메인 일출/일몰선 시간 라벨 */}
-          {renderMainTerminatorBadge(
+          {(!isSpaceMode || layers.mainLines) && renderMainTerminatorBadge(
             mainSunriseLabelPt,
             L3(language, '일출', 'Rise', '出'),
             '#EA580C',
             '#FDBA74',
             'rgba(253, 186, 116, 0.55)',
           )}
-          {renderMainTerminatorBadge(
+          {(!isSpaceMode || layers.mainLines) && renderMainTerminatorBadge(
             mainSunsetLabelPt,
             L3(language, '일몰', 'Set', '入'),
             '#A21CAF',
@@ -997,7 +1001,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             )
           )}
 
-          {myLocationMarker.visible && (
+          {myLocationMarker.visible && (!isSpaceMode || layers.myLocation) && (
             <G>
               <Circle cx={myLocationMarker.x} cy={myLocationMarker.y} r={9} fill="rgba(56, 189, 248, 0.25)" />
               <Circle cx={myLocationMarker.x} cy={myLocationMarker.y} r={4.5} fill="#38BDF8" stroke="#FFFFFF" strokeWidth={1} />

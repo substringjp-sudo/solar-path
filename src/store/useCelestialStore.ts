@@ -37,6 +37,22 @@ import type { AstroSettingsState } from '../utils/astroCameraUi';
 import type { TimelapsePlan } from '../utils/timelapsePlan';
 import type { CameraGearBagState } from '../utils/photoAlgorithms';
 
+export interface SpaceLayers {
+  /** 시간별 등시선(해뜨는/지는 선의 1시간 간격 가족) */
+  subLines: boolean;
+  /** 지금의 일출선 · 일몰선(주선) + 시각 이름표 */
+  mainLines: boolean;
+  /** 현재 위치 점(나) */
+  myLocation: boolean;
+  /** 내 주변 구름(예보 풍향 화살표 · 레이더) */
+  localCloud: boolean;
+  /** 전 지구 구름 */
+  globalCloud: boolean;
+  /** 구름 그림자 */
+  cloudShadow: boolean;
+}
+export const DEFAULT_SPACE_LAYERS: SpaceLayers = { subLines: true, mainLines: true, myLocation: true, localCloud: true, globalCloud: true, cloudShadow: true };
+
 export interface CameraHandoff {
   mode: 'photo' | 'astro' | 'timelapse';
   zoomX: number;
@@ -193,6 +209,8 @@ interface CelestialState extends ClockState {
   isSimulationLoading: boolean;
   isDebugMode: boolean;
   language: 'ko' | 'en' | 'ja';
+  /** 우주 모드(지구본)에서 보일 표시 요소 — 하단 시트에서 켜고 끔. */
+  spaceLayers: SpaceLayers;
   /** 화면 모드 — 밝은 모드는 패널·창·기록 탭·헤더만 밝힙니다(docs/DESIGN_SYSTEM.md §4.1). 기본은 어둡게. */
   themeMode: 'system' | 'light' | 'dark';
   /** 상단 알림바(StatusBar) 아이콘 색 — 배경은 검은색으로 고정하고 아이콘만 밝게(흰색)/어둡게(검은색) 전환합니다. */
@@ -328,6 +346,7 @@ interface CelestialState extends ClockState {
   setSimulationLoading: (loading: boolean) => void;
   setDebugMode: (enabled: boolean) => void;
   setLanguage: (lang: 'ko' | 'en' | 'ja') => void;
+  setSpaceLayer: (key: keyof SpaceLayers, on: boolean) => void;
   setThemeMode: (mode: 'system' | 'light' | 'dark') => void;
   setStatusBarIcon: (icon: 'light' | 'dark') => void;
   setExpertMode: (on: boolean) => void;
@@ -420,6 +439,7 @@ export const useCelestialStore = create<CelestialState>()(
       isSimulationLoading: false,
       isDebugMode: false,
       language: 'ko',
+      spaceLayers: DEFAULT_SPACE_LAYERS,
       themeMode: 'dark',
       statusBarIcon: 'light',
       graphicsQuality: 'high',
@@ -890,6 +910,7 @@ export const useCelestialStore = create<CelestialState>()(
       setSimulationLoading: (loading) => set({ isSimulationLoading: loading }),
       setDebugMode: (enabled) => set({ isDebugMode: enabled }),
       setLanguage: (lang) => set({ language: lang }),
+      setSpaceLayer: (key, on) => set(st => ({ spaceLayers: { ...st.spaceLayers, [key]: on } })),
       setThemeMode: (mode) => set({ themeMode: mode }),
       setStatusBarIcon: (icon) => set({ statusBarIcon: icon }),
       setGraphicsQuality: (q) => set((state) => ({
@@ -1226,6 +1247,7 @@ export const useCelestialStore = create<CelestialState>()(
             pixelArtRows: gq === 'low' ? 256 : 0,
           },
           savedScenes: sanitizeScenes(p.savedScenes),
+          spaceLayers: { ...DEFAULT_SPACE_LAYERS, ...(p.spaceLayers ?? {}) },
         };
       },
       partialize: (state) => ({ 
@@ -1235,6 +1257,7 @@ export const useCelestialStore = create<CelestialState>()(
         savedLocations: state.savedLocations,
         myPhotos: state.myPhotos,
         language: state.language,
+        spaceLayers: state.spaceLayers,
         themeMode: state.themeMode,
         statusBarIcon: state.statusBarIcon,
         graphicsQuality: state.graphicsQuality,
