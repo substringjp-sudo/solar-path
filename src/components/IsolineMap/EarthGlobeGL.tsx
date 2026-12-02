@@ -532,8 +532,19 @@ float cloudClimAt(float m, vec2 uv) {
   float mi = mod(floor(m), 12.0);
   vec2 cell = vec2(mod(mi, 4.0), floor(mi / 4.0));
   // 칸 가장자리에서 옆 칸이 번지지 않게 반 화소 안쪽으로.
-  vec2 inC = vec2(clamp(uv.x, 0.5 / 360.0, 1.0 - 0.5 / 360.0), clamp(uv.y, 0.5 / 180.0, 1.0 - 0.5 / 180.0));
-  return texture2D(uCloudClimTex, (cell + inC) / vec2(4.0, 3.0)).r;
+  // 경도 방향은 날짜변경선에서 감겨(wrap) 이어지게 직접 쌍선형 보간 — 예전엔 가장자리 반 화소로 막아 ±180° 에서 운량이 한 칸 계단으로 끊겨 구름이 칼로 자른 듯 보였음.
+  vec2 pT = uv * vec2(360.0, 180.0) - 0.5;
+  vec2 i0 = floor(pT);
+  vec2 fr = pT - i0;
+  float xa = mod(i0.x, 360.0), xb = mod(i0.x + 1.0, 360.0);
+  float ya = clamp(i0.y, 0.0, 179.0), yb = clamp(i0.y + 1.0, 0.0, 179.0);
+  vec2 org = cell * vec2(360.0, 180.0) + 0.5;
+  vec2 inv = vec2(1.0 / 1440.0, 1.0 / 540.0);
+  float v00 = texture2D(uCloudClimTex, (org + vec2(xa, ya)) * inv).r;
+  float v10 = texture2D(uCloudClimTex, (org + vec2(xb, ya)) * inv).r;
+  float v01 = texture2D(uCloudClimTex, (org + vec2(xa, yb)) * inv).r;
+  float v11 = texture2D(uCloudClimTex, (org + vec2(xb, yb)) * inv).r;
+  return mix(mix(v00, v10, fr.x), mix(v01, v11, fr.x), fr.y);
 }
 
 const float PI = 3.14159265359;
@@ -928,12 +939,18 @@ void main() {
     vec3 nCloudE = normalize(vec3(dot(uEarthToCam[0], pcCam), dot(uEarthToCam[1], pcCam), dot(uEarthToCam[2], pcCam)));
     float latC = asin(clamp(nCloudE.y, -1.0, 1.0));
     float absLatC = abs(latC) / RAD;
-    vec2 uvC = vec2(fract(atan(nCloudE.x, nCloudE.z) / (2.0 * PI) + 0.5), clamp(0.5 - latC / PI, 0.0, 1.0));
     float latDeg = latC / RAD;
-    float drift = uTimeHours * 0.008;
-    float cd = cos(drift), sd = sin(drift);
+    // 구름 이동(2026-12-02): 시간에 따라 위도별 바람(적도 동풍 · 중위도 서풍)으로 경도 방향으로 밀림 — 운량 지도 조회와 잡음 좌표를 같은 각으로 돌려 구름 덩이가 모양을 유지한 채 흘러감.
+    //   시간은 72 시간 삼각파(연속 · 한 방향으로만 가면 72 시간마다 되돌아감 — 날짜가 바뀔 때 튀지 않게). 최대 ~ ±25° (적도 · 중위도 제트에서).
+    float tri = abs(mod(uTimeHours, 144.0) - 72.0) - 36.0;   // −36 ~ +36 시간
+    float shiftC = -cos(3.0 * latC) * 0.012 * tri;           // 라디안(0.69°/시간)
+    float lonC = atan(nCloudE.x, nCloudE.z) - shiftC;
+    vec2 uvC = vec2(fract(lonC / (2.0 * PI) + 0.5), clamp(0.5 - latC / PI, 0.0, 1.0));
+    float cd = cos(shiftC), sd = -sin(shiftC);   // 잡음 좌표도 운량 조회와 같은 방향(경도 − shift)
     vec3 cEarth = vec3(nCloudE.x * cd + nCloudE.z * sd, nCloudE.y, -nCloudE.x * sd + nCloudE.z * cd);
-    vec3 cGround = vec3(nEarth.x * cd + nEarth.z * sd, nEarth.y, -nEarth.x * sd + nEarth.z * cd);   // 이 화소의 지표(그림자용)
+    float shiftG = -cos(3.0 * asin(clamp(nEarth.y, -1.0, 1.0))) * 0.012 * tri;
+    float cdG = cos(shiftG), sdG = -sin(shiftG);
+    vec3 cGround = vec3(nEarth.x * cdG + nEarth.z * sdG, nEarth.y, -nEarth.x * sdG + nEarth.z * cdG);   // 이 화소의 지표(그림자용)
     vec3 swirl = vec3(
       fbm3(cEarth * 2.6 + vec3(1.7, 3.1, 0.9)) - 0.5,
       fbm3(cEarth * 2.6 + vec3(5.2, 0.4, 7.8)) - 0.5,
