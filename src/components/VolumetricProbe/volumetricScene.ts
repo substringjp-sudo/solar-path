@@ -1937,7 +1937,8 @@ export async function createVolumetricScene(
       '  float dzDown = clamp(zCam - zTgt, 0.0, 4.0);',
       '  float downScale = dzDown > 1e-3 ? (exp(dzDown / hH) - 1.0) / (dzDown / hH) : 1.0;',
       '  float hUBg = exp(-min(hKm * downScale, 1e4) * hSin / hH);',
-      '  float dBaseCl = cloudAirBaseKm < 45.0 ? (sqrt(max(0.0, hS * hS + 2.0 * max(cloudAirBaseKm, 0.05) / 6360.0)) - hS) * 6360.0 : 1e4;',
+      // 2026-12-03 구름 밑면을 판(껍질)으로 보는 근사는 눈이 밑면 아래일 때만 맞음 — 눈이 밑면 위나 구름 속이면 껍질이 아래에 깔려 지상을 통째로 가리는 어두운 판이 됐음(수원 눈높이 260 m).
+      '  float dBaseCl = (cloudAirBaseKm < 45.0 && zCam < cloudAirBaseKm) ? (sqrt(max(0.0, hS * hS + 2.0 * max(cloudAirBaseKm, 0.05) / 6360.0)) - hS) * 6360.0 : 1e4;',
       '  float dClHorizon = max(dBaseCl, smoothstep(0.04, -0.01, hS) * 100.0);',
       '  float hClKm = mix(dClHorizon, max(dClHorizon, fCloudDist), fCloudAlpha);',
       '  float hUCl = exp(-min(hClKm, 1e4) * hSin / hH);',
