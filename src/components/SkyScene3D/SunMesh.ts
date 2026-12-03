@@ -56,6 +56,9 @@ uniform float uHalo;
 uniform float uPeak;
 uniform float uRotRad;
 uniform float uZoomDetail;
+// 해 둘레 아지랑이(2026-12-03): 세기 0..1 · 시간(초). 원반 가장자리와 코로나가 일렁임.
+uniform float uShimmer;
+uniform float uTime;
 // 볼륨 하늘이 켜져 있으면 그 텍스처(볼륨 하늘 renderToTexture)의 알파 = 화소마다 구름(과 지형) 불투명도.
 // 해 판은 볼륨 하늘을 깐 **뒤** 그 위에 그려지므로, 이것으로 화소마다 가리지 않으면 해가 구름 앞에 뜹니다.
 uniform sampler2D uCloudAlphaTex;
@@ -105,6 +108,12 @@ float sunSpotMask(vec3 p, vec3 center, float rad) {
 void main() {
   // 판 가운데로부터 반경(0~1)과, 원반 반지름을 1 로 한 반경 r
   vec2 st = (vUv - 0.5) * 2.0;
+  if (uShimmer > 0.0) {
+    float amp = uShimmer * 0.06 / max(uHalo, 1.0);
+    st += amp * vec2(
+      sin(st.y * 11.0 + uTime * 3.1 + sin(st.x * 8.0 + uTime * 1.9)) + 0.5 * sin(st.y * 23.0 - uTime * 5.3),
+      sin(st.x * 10.0 - uTime * 2.7 + sin(st.y * 7.0 - uTime * 2.3)) + 0.5 * sin(st.x * 21.0 + uTime * 4.7));
+  }
   float d = length(st);
   if (d > 1.0) discard;
   float r = d * uHalo;
@@ -236,6 +245,8 @@ export function createSun(): SunHandle {
       uPeak: { value: 0 },
       uRotRad: { value: 0 },
       uZoomDetail: { value: 0 },
+      uShimmer: { value: 0 },
+      uTime: { value: 0 },
       uCloudAlphaTex: { value: null },
       uCloudAlphaOn: { value: 0 },
     },

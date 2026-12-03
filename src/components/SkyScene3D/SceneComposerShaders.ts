@@ -120,15 +120,30 @@ uniform vec2 uTexSize;
 uniform float uDither;
 /** 1 이면 선형 값을 sRGB 로 부호화(§127 볼륨 하늘 텍스처). 하늘돔 버퍼는 이미 표시 값이라 0. */
 uniform float uEncodeSrgb;
+/** 해 둘레 아지랑이(2026-12-03): xy = 해 화면 좌표(0..1), z = 세기(0 이면 꺼짐), w = 시간(초). 해 쪽으로 크게 당길 때만 z > 0. */
+uniform vec4 uShimmer;
 varying vec2 vUv;
 ${DITHER_GLSL}
 ${catmullGlsl}
 ${denoiseGlsl}
 ${SRGB_ENCODE_GLSL}
+vec2 shimmerUv(vec2 uv) {
+  if (uShimmer.z <= 0.0) return uv;
+  vec2 asp = vec2(uTexSize.x / max(uTexSize.y, 1.0), 1.0);
+  vec2 d = (uv - uShimmer.xy) * asp;
+  float fall = exp(-dot(d, d) / (2.0 * 0.20 * 0.20));          // 해에서 멀수록 부드럽게 0
+  vec2 p = uv * asp * 16.0;
+  float t = uShimmer.w;
+  vec2 off = vec2(
+    sin(p.y * 1.7 + t * 3.1 + sin(p.x * 1.3 + t * 1.9)) + 0.5 * sin(p.y * 4.1 - t * 5.3),
+    sin(p.x * 1.9 - t * 2.7 + sin(p.y * 1.1 - t * 2.3)) + 0.5 * sin(p.x * 3.7 + t * 4.7));
+  return uv + off * uShimmer.z * fall * 0.0045 / asp;
+}
 void main() {
+  vec2 suv = shimmerUv(vUv);
   vec3 c = (uEncodeSrgb > 0.5 && uDenoise < 0.5)
-    ? texture2D(uTex, vUv).rgb
-    : skyDenoise(uTex, vUv, uTexSize).rgb;
+    ? texture2D(uTex, suv).rgb
+    : skyDenoise(uTex, suv, uTexSize).rgb;
   if (uEncodeSrgb > 0.5) c = linearToSrgb(c);
   c += (ditherNoise(gl_FragCoord.xy) - 0.5) * uDither / 255.0;
   gl_FragColor = vec4(c, 1.0);

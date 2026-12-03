@@ -3705,6 +3705,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               sunAltRef.current,
             );
           }
+          {
+            // 해 둘레 아지랑이: 해 쪽으로 크게 당길 때(화각 18°→4°, 해 원반 줌 디테일과 같은 곡선)만, 해가 떠 있는 동안.
+            const tz = Math.max(0, Math.min(1, (18 - fovRef.current) / 14));
+            const altRamp = Math.max(0, Math.min(1, (sunAltRef.current + 1) / 4));
+            const shimmerAmt = tz * tz * (3 - 2 * tz) * altRamp;
+            const shimmerSec = now / 1000;
+            composerNow.setShimmer(shimmerAmt, shimmerSec);
+            const sunU = sunRef.current?.material.uniforms;
+            if (sunU?.uShimmer) { sunU.uShimmer.value = shimmerAmt; sunU.uTime.value = shimmerSec % 600; }
+          }
           const volRes = stepVolumetricScene(now, composerNow, altitudeM, effectiveAz, effectiveElev, rv);
           terrainMrtMs = volRes.terrainMrtMs;
           terrainMrtRendered = volRes.terrainMrtRendered;

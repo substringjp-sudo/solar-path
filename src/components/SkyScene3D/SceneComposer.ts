@@ -386,6 +386,8 @@ export interface SceneComposerHandle {
    * 한 프레임 늦은 광선이 나옵니다.
    */
   setSun: (dirWorld: THREE.Vector3 | null, altitudeDeg: number) => void;
+  /** 해 둘레 아지랑이: 세기(0 = 끔, 0..1) · 시간(초). 해 화면 자리는 합성기가 카메라로 계산. */
+  setShimmer: (amount: number, timeSec: number) => void;
   /**
    * 디더 세기 (1/255 단위). 0이면 끕니다.
    *
@@ -563,6 +565,7 @@ export function createSceneComposer(
       uDenoise: { value: 0 },
       uDither: { value: dither },
       uEncodeSrgb: { value: 0 },
+      uShimmer: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },
     },
     vertexShader: BLIT_VERT,
     fragmentShader: UPSCALE_FRAG,
@@ -855,6 +858,17 @@ export function createSceneComposer(
     return rays.strength * altFade * edgeFade;
   };
 
+  let shimmerAmt = 0, shimmerTime = 0;
+  const shimmerPoint = new THREE.Vector3();
+  const applyShimmer = (camera: THREE.Camera) => {
+    const u = opaqueMat.uniforms.uShimmer.value as THREE.Vector4;
+    if (!sunDirWorld || shimmerAmt <= 0.001) { u.z = 0; return; }
+    shimmerPoint.copy(sunDirWorld).transformDirection(camera.matrixWorldInverse);
+    if (shimmerPoint.z >= 0) { u.z = 0; return; }   // 카메라 뒤
+    shimmerPoint.copy(sunDirWorld).normalize().multiplyScalar(1e4).add(camera.position).project(camera);
+    u.set(shimmerPoint.x * 0.5 + 0.5, shimmerPoint.y * 0.5 + 0.5, shimmerAmt, shimmerTime);
+  };
+
   /**
    * 후처리 체인. 완성된 씬(rtScene)을 읽어 화면에 원본 + 번짐 + 광선을 씁니다.
    *
@@ -1023,6 +1037,7 @@ export function createSceneComposer(
         renderer.autoClear = true;
         renderer.clear(true, true, true);
         renderer.autoClear = false;
+        applyShimmer(camera);
         opaqueMat.uniforms.uDither.value = dither;
         opaqueMat.uniforms.uEncodeSrgb.value = 1;
         opaqueMat.uniforms.uDenoise.value = pixelRows > 0 ? 0 : (volumetricDenoise ? 1 : 0);
@@ -1076,6 +1091,7 @@ export function createSceneComposer(
       // ── 3) 합성 ──────────────────────────────────────────────────────
       renderer.setRenderTarget(sceneTarget);
       renderer.autoClear = true;
+      applyShimmer(camera);
       opaqueMat.uniforms.uDither.value = dither;
       opaqueMat.uniforms.uEncodeSrgb.value = externalSky ? 1 : 0;
       opaqueMat.uniforms.uDenoise.value = externalSky && volumetricDenoise ? 1 : 0;
@@ -1310,6 +1326,10 @@ export function createSceneComposer(
       Object.assign(rays, cfg);
     },
     getGodRays: () => ({ ...rays }),
+    setShimmer: (amount: number, timeSec: number) => {
+      shimmerAmt = Math.max(0, Math.min(1, amount));
+      shimmerTime = timeSec;
+    },
     setSun: (dirWorld: THREE.Vector3 | null, altitudeDeg: number) => {
       if (dirWorld) {
         sunDirWorld = (sunDirWorld ?? new THREE.Vector3()).copy(dirWorld);
