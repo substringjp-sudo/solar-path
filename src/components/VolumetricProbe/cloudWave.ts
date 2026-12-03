@@ -401,8 +401,20 @@ export function* bakeWaveFieldSteps(input: WaveParams, preSetup?: ReturnType<typ
       for (let i = 1; i < prof.length; i++) if (z <= prof[i].zM) { const t = (z - prof[i - 1].zM) / (prof[i].zM - prof[i - 1].zM); return prof[i - 1].cover + t * (prof[i].cover - prof[i - 1].cover); }
       return z - prof[prof.length - 1].zM < 150 ? prof[prof.length - 1].cover : 0;
     };
+    // 기둥 하한: 층 전체 운량(cover)이 1에 가까운데 높이별 운량이 낮으면(0.25 …), 세로로 비슷한 장이 같은 자리를 모든 높이에서 비워
+    // 하늘이 뚫린 기둥이 생김(2026-12-03 강남 비구름). 층이 걸친 높이(첫 높이 ~ 운량 0.2 이상인 마지막 높이)에서 운량을
+    // cover² 에 비례해 끌어올림 — 분기 없이 cover 가 작으면 0, 1이면 최대 0.6. 위·아래 가장자리는 250 m 로 부드럽게 줄임.
+    const sigTop = (() => { let t = prof[0].zM; for (const q of prof) if (q.cover >= 0.2) t = q.zM; return t; })();
+    const colFloor = 0.6 * c * c;
+    const envAt = (z: number) => {
+      const d = Math.min(z - (prof[0].zM - 250), sigTop + 250 - z);
+      const t = Math.min(1, Math.max(0, d / 250));
+      return t * t * (3 - 2 * t);
+    };
     const cutSlice = (iz: number, src: Float32Array) => {
-      const cz = coverAt(zMin + ((iz + 0.5) / nz) * (zMax - zMin));
+      const zc = zMin + ((iz + 0.5) / nz) * (zMax - zMin);
+      const cz0 = coverAt(zc);
+      const cz = cz0 + (1 - cz0) * colFloor * envAt(zc);
       const off = iz * n * n;
       if (cz <= 0.002) { for (let i = 0; i < n * n; i++) src[off + i] = -5; return; }
       const t = fastQuantileSlice(src, off, n * n, 1 - Math.min(1, cz));
