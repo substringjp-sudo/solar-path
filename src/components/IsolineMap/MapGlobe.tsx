@@ -600,8 +600,8 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   );
 
   const orbitalSunrise = useMemo(
-    () => computeOrbitalSunrise({ morph, radius: RADIUS, cx: CX, cy: CY, spaceBodies }),
-    [morph, RADIUS, CX, CY, spaceBodies],
+    () => computeOrbitalSunrise({ morph, radius: RADIUS, cx: CX, cy: CY, spaceBodies, camZ: (Math.max(width, height) * 0.9) / Math.max(RADIUS, 1) }),
+    [morph, RADIUS, CX, CY, spaceBodies, width, height],
   );
 
   const renderSpaceSun = (sun: { sx: number; sy: number; sr: number }) => {
@@ -843,15 +843,17 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             const d = Math.hypot(sx - CX, sy - CY);
             if (d <= RADIUS - sun.sr) return null;   // 원반이 모두 지구 뒤
             const Rr = RADIUS;
+            // react-native-svg 는 같은 id 의 ClipPath 모양이 바뀌어도 새로 그리지 않는 경우가 있어(확대 중 가려진 해가 축소 뒤에도 남던 것) 크기가 바뀌면 id 도 바꿈.
+            const clipId = `spaceSunOutsideEarth_${Math.round(Rr * 4)}_${Math.round(CX)}_${Math.round(CY)}`;
             const outside = `M0 0H${width}V${height}H0Z M${CX - Rr} ${CY} a${Rr} ${Rr} 0 1 0 ${2 * Rr} 0 a${Rr} ${Rr} 0 1 0 ${-2 * Rr} 0Z`;
             return (
               <G>
                 <Defs>
-                  <ClipPath id="spaceSunOutsideEarth">
+                  <ClipPath id={clipId}>
                     <Path d={outside} clipRule="evenodd" />
                   </ClipPath>
                 </Defs>
-                <G clipPath="url(#spaceSunOutsideEarth)">{renderSpaceSun({ sx, sy, sr: sun.sr })}</G>
+                <G clipPath={`url(#${clipId})`}>{renderSpaceSun({ sx, sy, sr: sun.sr })}</G>
               </G>
             );
           })()}

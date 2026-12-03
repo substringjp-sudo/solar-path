@@ -416,15 +416,20 @@ export function computeOrbitalSunrise(args: {
   cx: number;
   cy: number;
   spaceBodies: SpaceBodiesState | null;
+  /** 카메라 거리(지구 반지름 단위). 주면 해가 지구 원반 가장자리에 닿는 각(asin(1/camZ))을 기준으로 대기 호가 켜짐. */
+  camZ?: number;
 }) {
-  const { morph, radius, cx, cy, spaceBodies } = args;
+  const { morph, radius, cx, cy, spaceBodies, camZ } = args;
   if (morph < 0.9 || radius <= 1 || !spaceBodies?.sun || spaceBodies.sun.inFront) return null;
   const sun = spaceBodies.sun;
   const dx = sun.sx - cx;
   const dy = sun.sy - cy;
   // 노을색 호 · 번짐은 해가 가장자리 바로 뒤로 넘어가는 순간(낮밤 경계가 가장자리에 닿을 때)만. 그 전(해 받는 초승달이 아직 넓을 때)엔
   //   림 대기의 붉은 띠가 낮밤 경계 쪽(해 고도 0°인 가장자리)에 대기 껍질 셰이더가 이미 물리로 그림 — 해 쪽 가장자리엔 높은 해가 비추는 흰 · 푸른 빛.
-  const behind = sunBehindDeg(sun);
+  //   (2026-12-03) 가까이서 보면 해가 원반 가장자리에 닿는 각이 asin(1/camZ)(camZ 2 → 30°, 5 → 11.5°)로 커서, 해 정면 뒤(0°) 기준이면 해가 이미 한참 가려진 뒤에야 켜졌음.
+  //   해가 원반 가장자리에 닿는 순간을 0 으로 옮겨 그 순간부터 켬 — 먼 시점(camZ 큼)에서는 예전과 거의 같음.
+  const edgeDeg = camZ && camZ > 1.0001 ? (Math.asin(1 / camZ) * 180) / Math.PI : 0;
+  const behind = Math.max(0, sunBehindDeg(sun) - edgeDeg);
   const ss = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const arcStrength = 1 - ss(3, 12, behind);
   const flareStrength = 1 - ss(1.5, 7, behind);
