@@ -575,7 +575,8 @@ void main() {
   vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
   vec3 finalWinCol = winTint * (paneCore * interiorGrad) + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore));
 
-  float lum = (0.48 + 0.34 * rTone) * uWinGlow;
+  // 2026-12-03: 먼 건물 불빛(×2.4, √T)이 가까운 창보다 밝아 보임(사용자 폰) → 가까운 창문도 ×2.6 로 올려 가까울수록 같거나 더 밝게.
+  float lum = (0.48 + 0.34 * rTone) * 2.6 * uWinGlow;
   vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
   float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
   gl_FragColor = vec4(finalWinCol * lum * T * distFade, 1.0);
