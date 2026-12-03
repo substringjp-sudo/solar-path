@@ -20,7 +20,6 @@ import {
   computeSpaceBodies,
   computeSpaceAtmosphere,
   computeOrbitalSunrise,
-  sunBehindDeg,
 } from './globeGeometry';
 
 interface MapGlobeProps {
@@ -808,16 +807,29 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
           <G pointerEvents="none">
 
           {spaceBodies?.sun && !spaceBodies.sun.inFront && (() => {
-            // 원반이 완전한 정사영일 때: 해는 지구 뒤로 완전히 넘어갈 때(해 받는 면이 끝날 때)까지 가장자리에 걸려 있다가 사라짐.
-            //   원근 투영 위치가 정사영 반지름 안으로 들어왔다고 먼저 지우면 밝은 면이 남은 채 해만 사라졌음.
+            // 해가 지구 뒤로 넘어갈 때: 원근 투영 위치를 지구 원반(정사영 반지름 RADIUS) 축척으로 옮기고 원반 밖만 그려 실제 가린 만큼 가림.
+            //   원근에서 지구 가장자리는 중심에서 f/√(camZ²−1) — 그 값이 RADIUS(= f/camZ)에 오도록 √(camZ²−1)/camZ 를 곱함.
+            //   가까이(camZ 작음)일수록 지구가 하늘을 크게 가려 더 이른 각도부터 해가 가려지고, 멀리서는 거의 바로 뒤일 때만 가려짐.
+            //   (2026-12-03 이전: 해를 가장자리에 붙여 둔 채 원 모양 그대로 두었다가 1.5° 뒤에서 한꺼번에 지웠음.)
             const sun = spaceBodies.sun;
             if (morph < 0.999) return renderSpaceSun(sun);
-            if (sunBehindDeg(sun) < 1.5) return null;
-            const dx = sun.sx - CX, dy = sun.sy - CY, d = Math.hypot(dx, dy);
-            const minD = RADIUS + sun.sr * 0.85;
-            if (d >= minD) return renderSpaceSun(sun);
-            const k = d > 1e-3 ? minD / d : 0;
-            return renderSpaceSun({ sx: d > 1e-3 ? CX + dx * k : CX, sy: d > 1e-3 ? CY + dy * k : CY - minD, sr: sun.sr });
+            const camZ = (Math.max(width, height) * 0.9) / Math.max(RADIUS, 1);
+            const k = camZ > 1.0001 ? Math.sqrt(camZ * camZ - 1) / camZ : 0;
+            const sx = CX + (sun.sx - CX) * k, sy = CY + (sun.sy - CY) * k;
+            const d = Math.hypot(sx - CX, sy - CY);
+            if (d <= RADIUS - sun.sr) return null;   // 원반이 모두 지구 뒤
+            const Rr = RADIUS;
+            const outside = `M0 0H${width}V${height}H0Z M${CX - Rr} ${CY} a${Rr} ${Rr} 0 1 0 ${2 * Rr} 0 a${Rr} ${Rr} 0 1 0 ${-2 * Rr} 0Z`;
+            return (
+              <G>
+                <Defs>
+                  <ClipPath id="spaceSunOutsideEarth">
+                    <Path d={outside} clipRule="evenodd" />
+                  </ClipPath>
+                </Defs>
+                <G clipPath="url(#spaceSunOutsideEarth)">{renderSpaceSun({ sx, sy, sr: sun.sr })}</G>
+              </G>
+            );
           })()}
           {spaceBodies?.moon && !spaceBodies.moon.inFront && (morph < 0.999 || Math.hypot(spaceBodies.moon.sx - CX, spaceBodies.moon.sy - CY) >= RADIUS - spaceBodies.moon.sr * 0.25) && (() => {
             const m = spaceBodies.moon;

@@ -25,6 +25,8 @@
 - **원반 대기 + 카메라 처리**: 단일 산란 판(레일리 + 에어로졸 550 nm 0.06 HG, Kasten–Young 공기 질량)을 선형에서 계산 → 노출(`uExposure` 1.4) → ACES → 화면 감마. `uAtmos` 기본 1(켬). 물리 대기만 더하면 실제 대기권 밖 영상처럼 뿌옇다(바다 반사율은 오히려 실제보다 약간 밝음 — 파랑 ~0.08 vs 실제 0.02~0.04) — ISS 사진은 카메라 대비 · 검은점 처리를 거침 → 하늘 화면과 같은 노출 + ACES 로 맞춤(대기 세기는 손대지 않음). 노출은 0.8 · 1.4 · 2.2 비교에서 1.4.
 - 미리보기: `NODE_PATH=/tmp/pwtool/node_modules node tools/globe-preview/run.js tools/globe-preview/scenes.json outDir`(장면 플로리다 · 일본 · 영국 · 전체, 질의 `albedo=0` · `sdf=0` · `bathy=0` · `atmos=0` · `exp=`).
 
+- (2026-12-03) 우주 모드 해 가림: 원근 위치 × √(camZ²−1)/camZ 로 원반 축척에 맞추고 원반 밖만 그림(`MapGlobe.tsx` `spaceSunOutsideEarth`). 가까울수록 일찍 · 부분적으로 가려짐.
+
 ## 남은 일
 - 바다 팔레트를 반사율 단위로(지금 손 팔레트, 파랑이 실제보다 약간 밝음).
 - 하늘 화면 takram 대기 표와 색 잇기 · 노출을 화면 평균 측광으로(지금 고정 1.4).
