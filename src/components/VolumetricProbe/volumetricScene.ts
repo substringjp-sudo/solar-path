@@ -2010,6 +2010,16 @@ export async function createVolumetricScene(
       '  hLBg = mix(hLBg, max(hLBg, hBgScatter), hTransW);',
       '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
       '  outputColor.rgb = hBgPart * hTBg + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl);',
+      // 2026-12-03 구름 · 안개 속: 내가 있는 곳은 하얗게 뿌옇고 멀어질수록 회색(구름 두께가 쌓임). 밑면 판 근사와 같은 연속 가중치로 눈이 구름 속일수록 켜짐.
+      //   색 = 구름 그늘로 줄기 전 하늘 조도의 등방 휘도(≈E/π), 거리 d 에 따라 근거리 흰색 → 원거리 회색(0.5). 가시거리 약 2.5 km.
+      '  float vInCloud = (1.0 - smoothstep(-0.10, 0.10, cloudAirBaseKm - zCam)) * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  if (vInCloud > 0.001) {',
+      '    float vD = hKm < 1e8 ? hKm : 60.0;',
+      '    float vAmt = vInCloud * (1.0 - exp(-vD / 2.5));',
+      '    vec3 vRawSky = hSkyE / max(mix(1.0, cloudSkyT, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)), 0.05);',
+      '    vec3 vFog = vRawSky * 0.30 * mix(1.0, 0.5, 1.0 - exp(-vD / 6.0));',
+      '    outputColor.rgb = mix(outputColor.rgb, vFog, vAmt);',
+      '  }',
       '}',
     ].join('\n');
     fx.uniforms.set('hazeOn', new Uniform(0));
