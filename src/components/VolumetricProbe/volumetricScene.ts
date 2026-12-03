@@ -206,6 +206,28 @@ export const CLOUD_OWN_SHADOW_R_M = 1500;
 export const AUTO_EXPOSURE_POINTS: [number, number][] = [
   [50, 5.8], [30, 7.2], [15, 8.0], [8, 9.4], [3, 16.1], [1.1, 30], [0.0, 92], [-0.8, 155], [-2.7, 370], [-4.0, 820], [-5.0, 1320], [-8.0, 2650],
 ];
+/**
+ * 두꺼운 흐린 덱(τ≈55~140, 수원 12-03 덱 기준) 아래 하늘이 해 고도마다 같은 휘도 목표가 되도록 맞춘 노출(하네스 고정 노출 측정: 하늘 복사 r(고도) ↔ 목표 L).
+ * 목표 L: −4° 0.03 → −1° 0.04 → 1° 0.055 → 5° 0.075 → 14° 0.10 → 25° 0.134 (해 뜨기 전 어둡고, 뜬 뒤 단조롭게 밝아짐).
+ * 해 −4° 아래는 옛 값 × 0.48 에서 −8° 에 걸쳐 옛 값으로 돌아감.
+ */
+export const OVERCAST_EXPOSURE_POINTS: [number, number][] = [
+  [25, 18.5], [14, 27.4], [9.5, 33.5], [5.45, 45], [3.09, 58], [1.19, 80], [-1.26, 157], [-4.1, 1760],
+];
+export function overcastDeckExposure(sunAltDeg: number, oldBase: number): number {
+  const pts = OVERCAST_EXPOSURE_POINTS;
+  if (sunAltDeg >= pts[0][0]) return pts[0][1] * Math.pow(autoExposure(sunAltDeg) / autoExposure(25), 1);
+  const last = pts[pts.length - 1];
+  if (sunAltDeg <= last[0]) {
+    const k = 0.48 + 0.52 * Math.max(0, Math.min(1, (last[0] - sunAltDeg) / 3.9));
+    return oldBase * k;
+  }
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [a0, e0] = pts[i], [a1, e1] = pts[i + 1];
+    if (sunAltDeg <= a0 && sunAltDeg >= a1) return Math.exp(Math.log(e0) + ((Math.log(e1) - Math.log(e0)) * (a0 - sunAltDeg)) / (a0 - a1));
+  }
+  return oldBase;
+}
 export function autoExposure(sunAltDeg: number): number {
   const pts = AUTO_EXPOSURE_POINTS;
   if (sunAltDeg >= pts[0][0]) return pts[0][1];
@@ -3189,7 +3211,10 @@ export async function createVolumetricScene(
       overcastGain(p, lastTrueSunAlt);   // cloudSkyT 균일변수 갱신 부수효과 유지
       return moonExp * Math.max(0.02, moonBlend);
     }
-    const base = autoExposure(lightAlt) * overcastGain(p, lastTrueSunAlt);
+    let base = autoExposure(lightAlt) * overcastGain(p, lastTrueSunAlt);
+    // 2026-12-03 두꺼운 흐린 덱: 맑은 하늘 표 × R^-0.7 는 해 −4~+1° 에서 하늘 휘도가 해 고도와 거꾸로(해 뜨기 전 밝고 뜬 뒤 어두움)였음 → 덱 하늘이 해 고도 따라 단조롭게 밝아지는 표로 섞음.
+    const wOvc = Math.max(0, Math.min(1, (0.35 - lastDeckT) / 0.23));
+    if (wOvc > 0) base = Math.exp(Math.log(base) * (1 - wOvc) + Math.log(overcastDeckExposure(lightAlt, base)) * wOvc);
     if (lastTrueSunAlt >= -10) return base;
     // 해 -10° -> -17° 구간(일몰 수십 분 뒤)까지 하늘·건물이 보이다가 한밤중에는 산속 포함 깊은 밤 노출로 부드럽게 수렴
     const nightBlend = Math.min(1, (-10 - lastTrueSunAlt) / 7);
