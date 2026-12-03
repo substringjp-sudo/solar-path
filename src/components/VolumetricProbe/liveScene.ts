@@ -1254,6 +1254,14 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       L.opts = { ...L.opts, beamTransmittance: Math.round((L.opts?.beamTransmittance ?? 1) * upperT * 1000) / 1000 };
     }
   }
+  // 2026-12-03 일사로 잰 덱(τ)과 해 직달 통과율은 모순이면 안 됨: 땅의 전천 일사가 맑은 날의 T 라면 직달은 그보다 클 수 없음(수원 09:16: 일사 T 9 % τ 86 인데 DNI 하한으로 빔 0.99 → 해빛이 연무를 데워 하늘이 누렇게 나왔음).
+  if (deckTau) {
+    for (const L of layers) {
+      if (!L || !L.genus || !(L.opts as { wave?: unknown } | undefined)?.wave) continue;
+      const bt = L.opts?.beamTransmittance ?? 1;
+      if (bt > deckTau.T) L.opts = { ...L.opts, beamTransmittance: Math.round(deckTau.T * 1000) / 1000 };
+    }
+  }
   for (const L of layers) if (L && L.genus) L.driftKm = driftKm(L.band ?? (L.baseKm >= 7 ? 'high' : L.baseKm >= 2 ? 'mid' : 'low'));
   // 구름 수명(제자리에서 무늬가 새로 바뀌는 간격): 물리식 `lifeSec`(15~80 분)는 증발 · 혼합만 보고 종류를 모름 — 층 구름이 적운처럼 15~25 분마다 통째로 바뀌었음(기기, 2026-11-27).
   const lifeUser = Math.max(0.25, Math.min(8, Number.isFinite(a.cloudLife as number) ? (a.cloudLife as number) : 1));
