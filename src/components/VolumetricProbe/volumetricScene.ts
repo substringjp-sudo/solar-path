@@ -2000,7 +2000,10 @@ export async function createVolumetricScene(
       '  float hTwW = smoothstep(0.28, -0.01, hSinSunRaw);',
       '  float hSunFwd = smoothstep(-0.2, 0.85, hCosS);',
       '  float hTransW = clamp(max(mix(0.48, 0.72, hSunFwd) * hHorW, hTwW * (0.52 + 0.44 * hHorW)), 0.0, 0.96);',
-      '  vec3 hBgScatter = hBgPart * hazeP.w * (vec3(1.0) - hTBg);',
+      // 2026-12-03: 두꺼운 흐린 판(그늘 shade → 1) 아래에서는 배경 하늘의 해 쪽 노을 빛(hBgPart)이 판에 가려져 있으므로, 연무가 이를 되살려 지평선을 붉게 물들이지 않게 판 투과율만큼 낮추고 무채색으로.
+      '  float hBgShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  vec3 hBgCoupled = mix(hBgPart, vec3(dot(hBgPart, vec3(0.2126, 0.7152, 0.0722))), 0.85 * hBgShade) * mix(1.0, cloudSkyT, hBgShade);',
+      '  vec3 hBgScatter = hBgCoupled * hazeP.w * (vec3(1.0) - hTBg);',
       '  hLBg = mix(hLBg, max(hLBg, hBgScatter), hTransW);',
       '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
       '  outputColor.rgb = hBgPart * hTBg + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl);',
