@@ -1,4 +1,5 @@
 # 위키 기록 (위에 새 줄)
+- 2026-12-03 Claude: 세포 약화(cellScale)의 다른 날씨 영향 비교 — 50 % 무강수 변화 없음, 80 % 무강수 거의 없음. 실제 층적운 사진과 비교해 남은 차이(세포 크기 · 덱 밝기 · 결)를 open-issues 에 적음. .harness/fair_compare.png · real_vs_app.png.
 - 2026-12-03 Claude: 비 오는 날 층적운이 3 km 세포 벽 · 매달린 혹으로 보이던 것 — 세포 무늬를 시트성(sheetW)만큼 연속으로 줄임(liveScene cellScale, cloudCells.cellLanes). 원인은 기능 끄기 비교(.harness/abl*_compare.png)로 세포 × 흐름 조합으로 좁힘. tsc · verify-cloud-light 26/26, verify-cloud-cells 실패 1 건은 이전과 같음. 폰 확인 전.
 - 2026-12-03 Claude: 상공(줌아웃)에서 좌우로 돌릴 때 정남↔정서가 한 번에 넘어가던 것 수정 — 북으로 섞는 방위를 wrap180 으로 접어 정남에서 방향이 뒤집힌 탓. 상공에서는 방위를 접지 않고(zoomContinuum.cameraPoseForProgress, SkyScene3D 드래그·aerialAzUnwrappedRef). verify-zoom-continuum 정남 앞뒤 판정 추가(구 반지름 4건 실패는 이전부터). 폰 확인 전.
 - 2026-12-03 Claude: 구름·안개 속(눈이 밑면 위/안) 연속 가중 안개 베일 추가 — 가까이 흰색, 멀수록 회색(volumetricScene 헤이즈 끝, vInCloud). 고도 6/100/150/200/260 m 재현 `.harness/w13_compare.png`. 폰 확인 전.
