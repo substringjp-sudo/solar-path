@@ -741,6 +741,12 @@ export function patchWaveShader(mat: PatchableMaterial): void {
     '    float wfb = clamp((wz - waveBox.y) / max(waveBox.z, 1.0), 0.0, 1.0);',
     '    // 혹은 밑면에서 꺼지고 옆·꼭대기에서 켜짐(평평한 밑면, 꽃양배추 윗면)',
     '    if (ws > -1.2 && ws < 0.6) ws += waveP.y * mix(smoothstep(0.0, 0.3, wfb), 1.0, waveBox.w) * waveSmall(vec3(wxy, wz));',
+    // 가장자리 헝클기(2026-12-03): 덮임/틈 경계(ws≈0)에서만 두 크기의 잡음으로 문턱을 흔들어 찢기고 흩어진 윤곽으로. 폭은 가장자리
+    // 경사(1/edge)에 비례, 경계에서 멀수록 가우스로 0 — 속·바깥은 그대로(분기 없음).
+    // 평균 치우침이 없게 같은 잡음 두 표본의 차를 씀(텍스처 평균이 0.5 가 아님).
+    '    float wrA = texture(shapeTexture, position * shapeRepeat * 2.7 + shapeOffset * 1.7).r - texture(shapeTexture, position * shapeRepeat * 2.7 + shapeOffset * 1.7 + vec3(0.37, 0.61, 0.23)).r;',
+    '    float wrB = texture(shapeTexture, position * shapeRepeat * 7.3 + shapeOffset * 2.9).r - texture(shapeTexture, position * shapeRepeat * 7.3 + shapeOffset * 2.9 + vec3(0.53, 0.19, 0.71)).r;',
+    '    ws += (1.0 * wrA + 0.6 * wrB) / max(waveP.z, 1.0) * exp(-ws * ws * 2.0);',
     '    float wprof = 0.25 + 0.75 * pow(wfb, 0.6667);',
     '    float wc = clamp(waveP.z * ws, 0.0, 1.0);',
     // 표면 깎기(2026-11-12): 다른 구름과 같은 takram 모양 잡음으로, 세기는 대류성 χ 로 0.4(판)~1(뭉게).
