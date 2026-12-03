@@ -304,12 +304,18 @@ function fastQuantileSlice(src: Float32Array, off: number, count: number, frac: 
     const bin = Math.min(HIST_BINS - 1, Math.max(0, ((src[off + i] - lo) * invSpan) | 0));
     histCounts[bin]++;
   }
+  // frac ≤ 0(운량 100 %)은 최솟값 바로 아래 — 아무 칸도 비우지 않음. 칸 가운데를 돌려주면 가장 낮은 반 칸이 늘 비어,
+  // 세로로 거의 같은 장(mix3d)에서 그 자리가 모든 높이에 겹쳐 덮인 하늘에 기둥 구멍이 뚫렸음(2026-12-03 강남 비구름).
+  if (!(frac > 0)) return lo - 1e-6 * Math.max(1, span);
   const target = Math.min(count - 1, Math.max(0, Math.floor(frac * count)));
   let acc = 0;
   for (let b = 0; b < HIST_BINS; b++) {
+    const before = acc;
     acc += histCounts[b];
     if (acc > target) {
-      return lo + ((b + 0.5) / HIST_BINS) * span;
+      // 칸 안에서 개수 비율로 보간(칸 가운데 고정 대신) — 문턱이 운량에 연속.
+      const f = (target - before + 0.5) / Math.max(1, histCounts[b]);
+      return lo + ((b + Math.min(1, f)) / HIST_BINS) * span;
     }
   }
   return hi;
@@ -399,7 +405,7 @@ export function* bakeWaveFieldSteps(input: WaveParams, preSetup?: ReturnType<typ
       const cz = coverAt(zMin + ((iz + 0.5) / nz) * (zMax - zMin));
       const off = iz * n * n;
       if (cz <= 0.002) { for (let i = 0; i < n * n; i++) src[off + i] = -5; return; }
-      const t = fastQuantileSlice(src, off, n * n, 1 - Math.min(0.999, cz));
+      const t = fastQuantileSlice(src, off, n * n, 1 - Math.min(1, cz));
       // 운량이 높은 높이(0.85 → 1)는 문턱을 겨우 넘은 자리도 밀도를 갖게 1/e 만큼 올림 — 안 그러면 '100 % 덮임' 이어도
       // 장 값이 낮은 곳이 거의 투명해 큰 틈처럼 보였음(2026-11-12 비 오는 날 재현). 덮이지 않은 자리(문턱 아래)는 그대로 음수로 남김.
       const lift = (1 / Math.max(0.2, p.edge)) * Math.min(1, Math.max(0, (cz - 0.85) / 0.15));
