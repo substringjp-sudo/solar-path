@@ -105,9 +105,13 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     }
     ok(worstDot < 1e-9, `위쪽 ⟂ 시선, 길이 1, 내려다보기 끝에서 북쪽(−Z) (최대 오차 ${worstDot.toExponential(1)})`);
     ok(worstStep < 0.02, `진행도 0.0005 걸음마다 위쪽 벡터 변화 ≤ ${worstStep.toFixed(4)} (예전 −85° 에서는 한 걸음에 최대 2)`);
-    // 방위 섞임은 짧은 쪽으로(350° → 0° 는 10° 만 돔)
-    const mid = Z.cameraPoseForProgress((1 + Z.P_TILT_END) / 2, 13, 350, 37.5, 0.46).azDeg;
-    ok(mid > 350 || mid < 1, `방위 350° 는 짧은 쪽(+10°)으로 북쪽에 맞춤 (중간 ${mid.toFixed(1)}°)`);
+    // 방위는 끊기지 않는 값(−180~180 으로 접어 들어옴)을 받아 북으로 섞습니다: −10° → 0° 는 10° 만 돔
+    const mid = Z.cameraPoseForProgress((1 + Z.P_TILT_END) / 2, 13, -10, 37.5, 0.46).azDeg;
+    ok(mid > 350 || mid < 1, `방위 −10° 는 짧은 쪽(+10°)으로 북쪽에 맞춤 (중간 ${mid.toFixed(1)}°)`);
+    // 정남(180°) 앞뒤: 입력이 연속(179.9 → 180.1)이면 결과도 연속(예전엔 접는 방향이 뒤집혀 크게 튐)
+    const tt = (1 + Z.P_TILT_END) / 2;
+    const a1 = Z.cameraPoseForProgress(tt, 13, 179.9, 37.5, 0.46).azDeg, a2 = Z.cameraPoseForProgress(tt, 13, 180.1, 37.5, 0.46).azDeg;
+    ok(Math.abs(a2 - a1) < 0.5, `정남 앞뒤 방위가 이어짐 (${a1.toFixed(2)}° → ${a2.toFixed(2)}°)`);
   }
 
   console.log('\n[5] 역함수·관측점 귀환');

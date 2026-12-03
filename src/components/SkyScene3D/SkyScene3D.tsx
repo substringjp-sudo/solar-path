@@ -731,6 +731,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const timelineRef = useRef<SkyTimeline | null>(timeline);
   const isActiveRef = useRef(isActive);
   /** 촬영 화면이 빌려 쓰는 동안의 시선(renderRemote / renderLongExposure). 있으면 비활성이어도 그리고, 이 시선을 씁니다. */
+  const aerialAzUnwrappedRef = useRef(false);
   const remoteViewRef = useRef<{ az: number; el: number; fov: number; rollDeg?: number } | null>(null);
   const remoteFramesRef = useRef(0);
   /** 장노출 시뮬레이션 동안 씬 시각을 스텝마다 고정 덮어쓰기 */
@@ -2324,7 +2325,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             const fovDeg = Math.max(1, Math.min(120, fovRef.current || 60));
             const degPerPx = ((2 * Math.tan((fovDeg * Math.PI) / 360)) / vh) * (180 / Math.PI);
             const cosEl = Math.max(0.25, Math.cos((cameraElevRef.current * Math.PI) / 180));
-            const nextAz = (cameraAzRef.current - (dx * degPerPx) / cosEl + 360) % 360;
+            // 상공(내려다보기 섞임 중)에서는 방위를 접지 않습니다 — 접으면 정남에서 북으로 섞는 방향이 뒤집혀 화면이 한 번에 넘어갑니다.
+            const rawAz = cameraAzRef.current - (dx * degPerPx) / cosEl;
+            const nextAz = zoomProgressRef.current > P_FOV_END ? rawAz : (rawAz + 360) % 360;
             cameraAzRef.current = nextAz;
             // 지상 모드에서만 상하 시선 조작 허용 (상공 레이더 모드에서는 직하향 탑다운 안정 유지)
             if (zoomProgressRef.current <= P_FOV_END) {
@@ -2820,6 +2823,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       }
 
       const groundY = groundRef.current ? groundRef.current.position.y : 0;
+      // 지상 값(0~360)은 상공에 들어설 때 −180~180 으로 접어 두고(북으로 가까운 쪽), 상공에서는 끊기지 않게 이어 갑니다. 지상으로 돌아오면 다시 0~360.
+      if (zoomProgressRef.current > P_FOV_END) {
+        if (!aerialAzUnwrappedRef.current) { cameraAzRef.current = ((cameraAzRef.current + 540) % 360) - 180; aerialAzUnwrappedRef.current = true; }
+      } else if (aerialAzUnwrappedRef.current) {
+        cameraAzRef.current = ((cameraAzRef.current % 360) + 360) % 360; aerialAzUnwrappedRef.current = false;
+      }
       const pose = cameraPoseForProgress(
         zoomProgressRef.current, cameraElevRef.current, cameraAzRef.current,
         homeRef.current.latitude, camera.aspect, fovRef.current,

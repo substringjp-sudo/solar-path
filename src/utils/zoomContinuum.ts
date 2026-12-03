@@ -122,7 +122,9 @@ export const cameraPoseForProgress = (
   const t = tiltBlend(p);
   const elevDeg = groundElev + (-90 - groundElev) * t;
   const fovDeg = p <= P_FOV_END ? groundFov : 120 + (NADIR_FOV_DEG - 120) * t;
-  const azDeg = ((groundAz + wrap180(0 - groundAz) * t) % 360 + 360) % 360;
+  // 방위는 북(0)으로 섞입니다. `groundAz` 는 **끊기지 않는 값**이어야 합니다(상공에서 손으로 돌리면 ±180 을 넘어 커져도 됨).
+  // 예전에는 wrap180(-groundAz) 로 가까운 쪽을 골라 정남(180°)에서 섞는 방향이 뒤집혀, 정남↔정서 사이가 한 번에 넘어갔습니다.
+  const azDeg = (((groundAz * (1 - t)) % 360) + 360) % 360;
   return {
     altitudeM: altitudeForProgress(Math.min(p, P_HANDOFF), latDeg, aspect),
     fovDeg, elevDeg, azDeg, up: cameraUp(elevDeg, azDeg),
