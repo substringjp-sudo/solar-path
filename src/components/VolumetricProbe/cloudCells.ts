@@ -162,8 +162,9 @@ export function cellLanes(layers: (GenusLayer | null)[], covers: number[], thick
   const amp: number[] = [], lam: number[] = [], dir: number[] = [];
   for (let i = 0; i < 4; i++) {
     const L = layers[i];
-    const o = (L?.opts ?? {}) as { windU?: number; windV?: number; cells?: number; cellLamKm?: number };
-    const on = L ? (o.cells ?? CELL_GENERA[L.genus] ?? 0) : 0;
+    const o = (L?.opts ?? {}) as { windU?: number; windV?: number; cells?: number; cellScale?: number; cellLamKm?: number };
+    // cellScale: 시트성(비 · 층운성)만큼 연속으로 줄이는 배율(liveScene, 1 − sheetW). 켜고 끄는 cells 와 따로.
+    const on = L ? (o.cells ?? CELL_GENERA[L.genus] ?? 0) * Math.max(0, Math.min(1, o.cellScale ?? 1)) : 0;
     amp.push(on * cellAmpForCover(covers[i] ?? 1));
     lam.push(Math.max(0.3, o.cellLamKm ?? CELL_ASPECT * (thicknessM[i] ?? 500) / 1000));
     dir.push(Math.atan2(o.windU ?? 0, o.windV ?? 1));

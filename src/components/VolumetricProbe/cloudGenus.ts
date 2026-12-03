@@ -79,6 +79,8 @@ export interface GenusParams extends Partial<FlowLayerParams> {
   shapeAmount: number;
   shapeDetailAmount: number;
   /** 무늬 손잡이(종류마다 다름) */
+  /** 세포 무늬 배율 0~1(시트성만큼 연속으로 줄임, liveScene 1 − sheetW). cloudCells.cellLanes 가 읽음. */
+  cellScale?: number;
   spacingKm?: number;
   radius?: number;
   turrets?: number;

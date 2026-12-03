@@ -1011,6 +1011,9 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
           flowTilt: lowTilt,
           powderWeight: pStateLow.powderScale,
           haloWeight: 0,
+          // 2026-12-03 세포(대류 세포 무늬)는 시트성만큼 연속으로 약해짐 — 비 · 이슬비 구름(층운성)은 세포로 끊기지 않습니다.
+          //   예전엔 운량(0.7→0.95)으로만 줄여, 운량 70 % 비 오는 날 3 km 세포가 1 km 높이 벽 · 매달린 혹으로 보였습니다(12-03 10:20 수원).
+          cellScale: q05(1 - sheetW),
           ...(spacingKm != null ? { spacingKm } : {}),
         },
         physBaseKm: g === 'cu' ? lclKm ?? undefined : undefined,

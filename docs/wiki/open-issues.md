@@ -26,3 +26,5 @@
 | T_sun · 아치 빛(해 진 뒤 분홍) | 하네스 도구만, 기본 끔 | [하늘](sky-atmosphere.md) |
 | g1-baseline 재측정(G1 도구가 있는 커밋에서) | 보류 | [하네스](harness-verification.md) |
 | 미리 실패하는 판정 verify-tsun-* · verify-cirrus-fast | main 에서도 실패 | [하네스](harness-verification.md) |
+
+- (2026-12-03) 흐린 · 비 오는 날 저층: 세포 벽은 시트성으로 연속 약화해 없앰. 남은 것 — 덱이 무늬 없이 고른 청회색(명암 · 질감 없음), 해 둘레 아래쪽에 옅은 원호 하나(원인 미확인), 09:54 '눈' 모양 구멍(같은 원인인지 미확인), 폰 확인 전.
