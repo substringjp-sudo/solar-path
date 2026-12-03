@@ -1181,6 +1181,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
         ].sort((a, b) => a.zM - b.zM);
       }
     }
+    // 2026-12-03 지면 가까운 가장 낮은 기압면부터 포화(습도 97 % 이상)이고 덱이 400 m 안에서 시작하면, 덱 밑면은 "가장 낮은 자료 칸"이 아니라 지면(안개 속 같은 날, 수원 12-03 09시 습도 98 %).
+    const rhLow = (thermo.rhLevels ?? []).filter(q => q.zM > a.heightM + 20).sort((p, q) => p.zM - q.zM)[0];
+    const onRaw = prof.filter(q => q.cover > 0.02);
+    if (onRaw.length && onRaw[0].zM <= 400 && onRaw[0].zM > 0 && onRaw[0].cover >= 0.75 && rhLow && rhLow.rhPct >= 97) {
+      prof = [{ zM: 0, cover: onRaw[0].cover }, ...prof];
+    }
     const on = prof.filter(q => q.cover > 0.02);
     if (on.length) {
       const zLo = on[0].zM, zHi = on[on.length - 1].zM;
