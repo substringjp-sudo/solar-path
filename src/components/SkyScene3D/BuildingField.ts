@@ -219,7 +219,7 @@ void main() {
   vTone = aLightSeed.y;
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
-  gl_PointSize = clamp(uLampPx * 2800.0 / max(d, 900.0), 1.6 * uLampPx, 4.6 * uLampPx);
+  gl_PointSize = clamp(uLampPx * 3400.0 / max(d, 900.0), 2.0 * uLampPx, 5.4 * uLampPx);
 }
 `;
 const FAR_BLD_LIGHT_FRAG = /* glsl */ `
@@ -247,7 +247,9 @@ void main() {
                               : mix(colSoft, colCool, ((vTone - 0.58) / 0.42) * 0.65);
   vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
   float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(18000.0, 30000.0, vDistM));
-  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * uWinGlow * T * fade, 1.0);
+  // 2026-12-03: 너무 어두움(사용자) — 멀리 있는 점광원은 공기 소광이 있어도 둘레 산란광이 보태져 실제로는 또렷이 보임 →
+  // 소광을 제곱근으로 누그러뜨리고(T^0.5) 기본 밝기를 2.4배로.
+  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * sqrt(T) * fade, 1.0);
 }
 `;
 
