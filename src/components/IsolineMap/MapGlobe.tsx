@@ -534,7 +534,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   );
 
   const showSubTerminators = settled && !isInteracting && visible && layers.subLines;
-  const subTerminatorPaths = useMemo(
+  const subTerminatorPathsLive = useMemo(
     () => buildSubTerminatorPaths({
       allTerminators,
       showSubTerminators,
@@ -551,6 +551,29 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     }),
     [allTerminators, showSubTerminators, makeTerminatorPath, rotate, projection, formatTime, mainSunriseLabelPt, mainSunsetLabelPt, morph, CX, CY, RADIUS],
   );
+  // 지구를 돌리는 동안 등시선 · 일출일몰선을 잠깐 숨김 — 사라질 때 · 나타날 때 페이드(사라지는 동안은 마지막으로 푼 서브 등시선 경로를 그대로 두고 흐리게).
+  const subTerminatorPathsLast = useRef(subTerminatorPathsLive);
+  if (subTerminatorPathsLive.length > 0) subTerminatorPathsLast.current = subTerminatorPathsLive;
+  const lineTarget = settled && !isInteracting ? 1 : 0;
+  const [lineFade, setLineFade] = useState(1);
+  const lineFadeRef = useRef(1);
+  useEffect(() => {
+    let raf = 0;
+    let last = Date.now();
+    const step = () => {
+      const now = Date.now();
+      const dt = now - last; last = now;
+      const cur = lineFadeRef.current;
+      // 사라질 때 0.15 초, 나타날 때 0.35 초.
+      const next = lineTarget > cur ? Math.min(1, cur + dt / 350) : Math.max(0, cur - dt / 150);
+      lineFadeRef.current = next;
+      setLineFade(next);
+      if (next !== lineTarget) raf = requestAnimationFrame(step);
+    };
+    if (lineFadeRef.current !== lineTarget) raf = requestAnimationFrame(step);
+    return () => { if (raf) cancelAnimationFrame(raf); };
+  }, [lineTarget]);
+  const subTerminatorPaths = lineFade > 0.01 ? (subTerminatorPathsLive.length > 0 ? subTerminatorPathsLive : subTerminatorPathsLast.current) : subTerminatorPathsLive;
 
   const sunMarker = useMemo(() => {
     const pt: [number, number] = [subsolar.longitude, subsolar.latitude];
@@ -664,9 +687,10 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   //   낮밤 경계(큰 원)의 정사영 타원 짧은 반지름 = R·|cosφ|(φ = 해와 카메라 축의 각). 0 이면 원반 한가운데를 가로지르는 직선, 1 이면 가장자리 원.
   const terminatorEdge = Math.abs(Math.cos(d3.geoDistance([subsolar.longitude, subsolar.latitude], [-rotate[0], -rotate[1]])));
   const terminatorEdgeFade = (() => { const t = Math.max(0, Math.min(1, (terminatorEdge - 0.78) / (0.96 - 0.78))); return 1 - t * t * (3 - 2 * t); })();
-  const edgeFade = isOrbitSphere ? terminatorEdgeFade : 1;
+  const lineFadeEff = isSpaceMode ? lineFade : 1;
+  const edgeFade = (isOrbitSphere ? terminatorEdgeFade : 1) * lineFadeEff;
   const spaceMainLineOp = Math.max(0.34, 0.90 * (1 - 0.55 * orbitalStrength)) * edgeFade;
-  const spaceSubLineOp = Math.max(0.16, 0.50 * (1 - 0.60 * orbitalStrength));
+  const spaceSubLineOp = Math.max(0.16, 0.50 * (1 - 0.60 * orbitalStrength)) * lineFadeEff;
 
   const renderMainTerminatorBadge = (
     pt: { x: number; y: number } | null,
@@ -918,7 +942,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
 
               {/* 시간별 보조 일출선 시간 표시 */}
               {paths.sunriseLabelPt && (
-                <G opacity={isSpaceMode ? Math.max(0.45, 0.78 * (1 - 0.45 * orbitalStrength)) : 1}>
+                <G opacity={isSpaceMode ? Math.max(0.45, 0.78 * (1 - 0.45 * orbitalStrength)) * lineFadeEff : 1}>
                   <Rect
                     x={paths.sunriseLabelPt.x - 12}
                     y={paths.sunriseLabelPt.y - 5.5}
@@ -944,7 +968,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
               )}
               {/* 시간별 보조 일몰선 시간 표시 */}
               {paths.sunsetLabelPt && (
-                <G opacity={isSpaceMode ? Math.max(0.45, 0.78 * (1 - 0.45 * orbitalStrength)) : 1}>
+                <G opacity={isSpaceMode ? Math.max(0.45, 0.78 * (1 - 0.45 * orbitalStrength)) * lineFadeEff : 1}>
                   <Rect
                     x={paths.sunsetLabelPt.x - 12}
                     y={paths.sunsetLabelPt.y - 5.5}
