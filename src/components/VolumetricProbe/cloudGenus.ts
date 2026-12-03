@@ -2459,7 +2459,18 @@ export function injectTakramSunLite(base: string): string {
   ].join('\n'), 'takramSunLite loop');
   src = grainReplace(src, GRAIN_SUN_SAMPLE, [
     '    WeatherSample weather = sampleWeather(uv, height, mipLevel);',
-    '    vec4 gSunDl = saturate(weather.density * densityScales * getLayerDensity(weather.heightFraction));',
+    '    vec4 gSunLd = getLayerDensity(weather.heightFraction);',
+    // 2026-12-03 파동 덱(레인 0): 정식 sampleMedia 는 density.x = wq / getLayerDensity 로 층 단면을 지우고 파동 단면(wprof)을 씀.
+    //   가벼운 길이 층 단면을 그대로 곱하면 물리 밀도(단열 단면 — 밑에서 거의 0)일 때 해 쪽 τ 를 크게 줄여 흐린 덱 속이 해빛을 받아 해 쪽 하늘이 번졌음(폰 수원 12-03).
+    //   속(wc ≈ 1)의 파동 단면으로 같은 모형을 씀(텍스처 읽기 없음).
+    '#ifdef WAVE_FIELD',
+    '    if (waveOn > 0.5) {',
+    '      float gWz = mix(minLayerHeights.x, maxLayerHeights.x, clamp(weather.heightFraction.x, 0.0, 1.0));',
+    '      float gWfb = clamp((gWz - waveBox.y) / max(waveBox.z, 1.0), 0.0, 1.0);',
+    '      gSunLd.x = 0.25 + 0.75 * pow(gWfb, 0.6667);',
+    '    }',
+    '#endif',
+    '    vec4 gSunDl = saturate(weather.density * densityScales * gSunLd);',
     '    opticalDepth += (gSunDl.x + gSunDl.y + gSunDl.z + gSunDl.w) * (absorptionCoefficient + scatteringCoefficient) * stepSize;',
   ].join('\n'), 'takramSunLite sample');
   if (hasLite) {
