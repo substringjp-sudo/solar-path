@@ -3257,11 +3257,39 @@ export async function createVolumetricScene(
   let manualExposure = MANUAL_EXPOSURE_BASE;
   let meterGain = 1;
   const exposureMeter = createExposureMeter();
+  // 해 쪽 확대 점측광(2026-12-03): 해를 크게 당겨 보면 카메라는 해 쪽을 재서 노출을 내린다 — 해 원반만 진해지고 둘레 공기 · 구름은
+  // 그대로이면 어색(사용자). 노출 자체를 내리면 해 둘레 눈부심이 붉게 달아오르고 구름 테두리가 타듯 자글거린다. 화각(18°→4°) 과
+  // 해-시선 각도의 부드러운 함수(분기 없음)로 최대 ×0.3(≈1.7 EV).
+  let spotGain = 1;
+  const SPOT_MIN = 0.3;
+  const sunSpotGoal = () => {
+    const fov = camera.fov;
+    const tz = Math.max(0, Math.min(1, (18 - fov) / 14));
+    const t = tz * tz * (3 - 2 * tz);
+    // 시선 방향을 해(sun)와 같은 ECEF 틀로: 북·위·동 기저(curNue)로 방위·고도에서 바로 만듦(프레임 설정과 무관).
+    const north = new Vector3(), up = new Vector3(), east = new Vector3();
+    curNue.extractBasis(north, up, east);
+    const azR = radians(lastInput ? lastInput.az : 0), elR = radians(lastInput ? lastInput.el : 0);
+    const dir = north.multiplyScalar(Math.cos(elR) * Math.cos(azR)).addScaledVector(up, Math.sin(elR)).addScaledVector(east, Math.cos(elR) * Math.sin(azR));
+    const ang = (Math.acos(Math.max(-1, Math.min(1, dir.dot(sun)))) * 180) / Math.PI;
+    const wAng = Math.exp(-0.5 * Math.pow(ang / Math.max(0.5, 0.5 * fov), 2));
+    const wSun = Math.max(0, Math.min(1, (lastTrueSunAlt + 2) / 4));
+    return Math.exp(Math.log(SPOT_MIN) * t * wAng * wSun);
+  };
   const exposureFor = (lightAlt: number, p: VolumetricSceneInput) => {
-    const scale = Math.max(0.015, Math.min(64, exposureScale));
+    const scale = Math.max(0.015, Math.min(64, exposureScale)) * spotGain;
     const table = baseExposureFor(lightAlt, p);   // 밤 균일변수 등 부수효과가 있어 수동에서도 부릅니다
     if (p.exposure == null && exposureMode === 'manual') return manualExposure * scale;
     return table * scale * (p.exposure == null && exposureMode === 'metered' ? meterGain : 1);
+  };
+  const stepSunSpot = (dt: number) => {
+    if (!lastInput || lastInput.exposure != null || exposureMode === 'manual') return;
+    const next = meterSmooth(spotGain, sunSpotGoal(), Math.max(dt, 0.03), 0.35);
+    if (Math.abs(next - spotGain) < 1e-3) return;
+    spotGain = next;
+    const exposure = exposureFor(lastSunAltForLight, lastInput);
+    renderer.toneMappingExposure = exposure;
+    last = { sunAltDeg: lastSunAltForLight, exposure };
   };
   // §127 날씨 텍스처 캐시 — 날씨는 층(종류·운량·손잡이)만으로 정해지고 시각·시선과 무관합니다. 시간 막대를 앞뒤로
   // 움직이거나 그림자 지도 문턱(해 12°)을 넘나들 때마다 CPU 로 다시 만들던 것(적운 512² 크롬 1.3초)을 건너뜁니다.
@@ -4240,7 +4268,7 @@ export async function createVolumetricScene(
       applyPrimaryMarch();
       updateLod();
     },
-    exposureRel: () => Math.max(0.015, Math.min(64, exposureScale)) * (exposureMode === 'metered' && !(lastInput && lastInput.exposure != null) ? meterGain : 1),
+    exposureRel: () => Math.max(0.015, Math.min(64, exposureScale)) * spotGain * (exposureMode === 'metered' && !(lastInput && lastInput.exposure != null) ? meterGain : 1),
     setExposureScale: (s: number) => {
       const next = Number.isFinite(s) ? Math.max(0.015, Math.min(64, s)) : 1;
       if (Math.abs(next - exposureScale) < 1e-4) return;
@@ -4387,12 +4415,13 @@ export async function createVolumetricScene(
     },
     setResolutionScale: s => { clouds.resolutionScale = s; updateLod(); },
     resolutionScale: () => clouds.resolutionScale,
-    render: dt => { stepSunBake(); tonePass.renderToScreen = true; setCloudAlphaOut(false); composer.render(dt); },
+    render: dt => { stepSunBake(); stepSunSpot(dt); tonePass.renderToScreen = true; setCloudAlphaOut(false); composer.render(dt); },
     // 마지막 패스를 화면 대신 출력 버퍼로 — 패스가 끝나면 버퍼가 바뀌어 결과는 inputBuffer 에 있습니다(postprocessing 6).
     // postprocessing 은 렌더러의 autoClear 를 끕니다 — 하늘 화면 합성기는 제 몫을 스스로 정하지만, 다른 직접 그리기
     // 경로(스냅샷 등)가 놀라지 않게 되돌립니다.
     renderToTexture: dt => {
       stepSunBake();
+      stepSunSpot(dt);
       if ((samplerProbeN++ & 127) === 0) probeSamplers();
       (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = 1 / Math.max(0.05, clouds.resolutionScale);
       const prevAutoClear = renderer.autoClear;
