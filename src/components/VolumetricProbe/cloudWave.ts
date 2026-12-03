@@ -515,8 +515,9 @@ export function* bakeWaveFieldSteps(input: WaveParams, preSetup?: ReturnType<typ
       const r = Math.max(1, Math.round(p.fillM / ((2 * half) / n)));
       const blur = Float32Array.from(vox), tmp = new Float32Array(vox.length);
       for (let rep = 0; rep < 2; rep++) {
-        yield* blurXPass(blur, tmp, n, nz, r, false);
-        yield* blurYPass(tmp, blur, n, nz, r, false, colSum!);
+        // 순환(wrap)으로 — 가장자리 고정이면 상자 경계에서 장이 끊겨 하늘에 곧은 이음선이 길게 생겼음(2026-12-03, 상자마다 되풀이되는 장).
+        yield* blurXPass(blur, tmp, n, nz, r, true);
+        yield* blurYPass(tmp, blur, n, nz, r, true, colSum!);
       }
       for (let iz = 0; iz < nz; iz++) {
         for (let i = 0; i < n * n; i++) {
