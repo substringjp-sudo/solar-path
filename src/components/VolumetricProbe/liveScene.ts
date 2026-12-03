@@ -1270,7 +1270,8 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     for (const L of layers) {
       if (!L || !L.genus || !(L.opts as { wave?: unknown } | undefined)?.wave) continue;
       const bt = L.opts?.beamTransmittance ?? 1;
-      if (bt > deckTau.T) L.opts = { ...L.opts, beamTransmittance: Math.round(deckTau.T * 1000) / 1000 };
+      // 덱 꼭대기 빔(beamTop)은 남겨 둠: 덱 확산장의 광원은 꼭대기에 닿는 빛이고, 덱 투과(≈T)는 확산장 식이 셈 — 자른 빔을 광원으로 쓰면 T² 로 어두운 청회색(2026-12-03).
+      if (bt > deckTau.T) L.opts = { ...L.opts, beamTop: bt, beamTransmittance: Math.round(deckTau.T * 1000) / 1000 };
     }
   }
   for (const L of layers) if (L && L.genus) L.driftKm = driftKm(L.band ?? (L.baseKm >= 7 ? 'high' : L.baseKm >= 2 ? 'mid' : 'low'));

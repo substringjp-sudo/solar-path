@@ -81,6 +81,8 @@ export interface GenusParams extends Partial<FlowLayerParams> {
   /** 무늬 손잡이(종류마다 다름) */
   /** 세포 무늬 배율 0~1(시트성만큼 연속으로 줄임, liveScene 1 − sheetW). cloudCells.cellLanes 가 읽음. */
   cellScale?: number;
+  /** 덱 꼭대기에 닿는 해 빔(위 층 가림만). 덱 아래 직달 beamTransmittance 를 일사 T 이하로 자를 때 확산장 광원으로 남겨 둠. */
+  beamTop?: number;
   spacingKm?: number;
   radius?: number;
   turrets?: number;
@@ -1541,7 +1543,7 @@ const THRU_BLOCK = [
   '        radiance += sunIrradiance * RECIPROCAL_PI4 * dot(gThru, media.weight);',
   '      }',
 ].join('\n');
-const VEC_UNIFORMS = ['genusOn', 'genusMode', 'genusBase', 'genusTop', 'genusEdge', 'genusAO', 'genusThru', 'genusBeamTransmittance'] as const;
+const VEC_UNIFORMS = ['genusOn', 'genusMode', 'genusBase', 'genusTop', 'genusEdge', 'genusAO', 'genusThru', 'genusBeamTransmittance', 'genusBeamTop'] as const;
 
 /**
  * §25 물리 빛(계획 문서 §25) — 고도 문턱 · 하드코딩 없는 구름 빛.
@@ -1825,6 +1827,8 @@ export function setGenusUniforms(mat: PatchableMaterial, layers: (GenusLayer | n
   set('genusAO', lane(L => param(L, 'ao')));
   set('genusThru', lane(L => param(L, 'thru') ?? 1));
   set('genusBeamTransmittance', lane(L => (L?.opts as any)?.beamTransmittance ?? 1));
+  // 덱 꼭대기에 닿는 해 빔(위 층만 가림). 덱 확산장의 광원 — 덱 아래 직달(beamTransmittance, 일사 T 이하로 자름)을 쓰면 덱 투과를 두 번 셈(2026-12-03).
+  set('genusBeamTop', lane(L => (L?.opts as any)?.beamTop ?? (L?.opts as any)?.beamTransmittance ?? 1));
   // 넓게 이어진 구름층(운량 높음)은 1차원 판 확산(두-흐름)이 맞고, 좁은 조각구름은 빛이 옆으로 새어 직선 추적 음영이 맞음 — 운량으로 섞음.
   {
     const dw = [0, 1, 2, 3].map(i => (layers[i] ? Math.max(deckWeight(layers[i]!.visCover ?? layers[i]!.cover), DECK_W_FLOOR) : 0)) as [number, number, number, number];
@@ -2084,7 +2088,7 @@ const DIFFUSE_FIELD_GLSL = [
   '        float gTa = dot(gTauA, media.weight), gTt = dot(gTauT, media.weight);',
   '        float gDsun = genusDiffuseField(gTa, gTt, 1.0 / max(gMu0, 0.03));',
   `        float gDsky = genusDiffuseField(gTa, gTt, ${SKY_SECANT.toFixed(1)});`,
-  '        float gBeam = dot(max(genusBeamTransmittance, vec4(0.0)), media.weight);',
+  '        float gBeam = dot(max(genusBeamTop, vec4(0.0)), media.weight);',
   '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.42, 3.0));',
   `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
   '        radiance += gJ * dot(genusOn, media.weight);',
@@ -2164,7 +2168,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       `        float gMu0d = ${DIFF_MU0};`,
       '        float gDs = genusDiffuseField(gDeckA, gDeckT, 1.0 / max(gMu0d, 0.03));',
       `        float gDk = genusDiffuseField(gDeckA, gDeckT, ${SKY_SECANT.toFixed(1)});`,
-      `        vec3 gJd = (sunIrradiance * max(genusBeamTransmittance.x, 0.0) * gMu0d * genusSunWeight(gMu0d) * gDs + skyIrradiance * ${INV_2PI.toFixed(6)} * gDk) * ${INV_2PI.toFixed(6)};`,
+      `        vec3 gJd = (sunIrradiance * max(genusBeamTop.x, 0.0) * gMu0d * genusSunWeight(gMu0d) * gDs + skyIrradiance * ${INV_2PI.toFixed(6)} * gDk) * ${INV_2PI.toFixed(6)};`,
       '        float gUw = dot(vec4(1.0) - genusOn * GENUS_DIFFW, media.weight);',
       `        gSkyIrr = mix(skyIrradiance, skyIrradiance * exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gDeckA), gUw);`,
       // 고른 확산 빛 속의 두꺼운 구름은 다중 산란으로 그 빛의 평균 휘도에 가까워짐(takram 하늘빛 항은 단일 산란 E/4π·기울기·ao 라 너무 어두움).

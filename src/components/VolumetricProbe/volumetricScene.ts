@@ -1210,7 +1210,7 @@ export async function createVolumetricScene(
       TERRAIN_DIST_GLSL, SUN_RIDGE_DECODE_GLSL,
       // 구름 아래 공기 그늘 길이(km): 지형·지평선 시선만 — 지형까지(앱 지형 거리 텍스처) 또는 100 km 상한 × 그늘 비율.
       'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float cloudSkyT;',
-      'uniform float hazeOn;', 'uniform float cloudAirBaseKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
+      'uniform float hazeOn;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
       // 구면 지수 연무층(경계층 H=1.5km 72% + 하부 대류권 H=3.2km 28%, 굴절 유효 반지름 Re=7320km)의 태양 입사 경로 Chapman 투과율
       'vec3 volSunHazeT(float hKm, float sinA, vec2 hp) {',
       '  if (hp.x <= 0.005) return vec3(1.0);',
@@ -1367,7 +1367,7 @@ export async function createVolumetricScene(
       '}',
       'void volHazeIrradiance(vec3 pos, vec3 upDir, vec3 sunDir, out vec3 outSunE, out vec3 outSkyE) {',
       '  vec3 unusedSky;',
-      '  GetSunAndSkyIrradiance(pos, upDir, sunDir, outSkyE);',
+      '  vec3 sunUpE = GetSunAndSkyIrradiance(pos, upDir, sunDir, outSkyE);',
       '  outSunE = GetSunAndSkyIrradiance(pos, sunDir, sunDir, unusedSky);',
       // volEvalHaze 의 적분(e0 * intG)이 이미 각 고도 u = exp(-h/H) 에서의 태양 연무 투과율 exp(-tau0 * u / muS) 와 다중산란 바닥을 포함하므로,
       // 여기서 volSunHazeT(지상 전체 경로 감쇠)를 중복 곱하면 일출 직후(muS~0.1) 태양 산란이 exp(-2*tau0/muS) 로 제곱 소멸해 하늘이 검게 죽습니다.
@@ -1375,8 +1375,12 @@ export async function createVolumetricScene(
       // 2026-12-03: 그늘만큼 그대로 뺌(옛 1 − 0.85·shade 는 τ90 흐린 판 아래에서도 해빛 15 % 를 남겨, 짙은 연무(AOD 1.5)가 해 쪽으로 번졌음 — 기기 12-03 08:48 강남).
       //   구름 틈 · 능선 너머 빛줄기는 아래 빛커튼(hCurtainLit · hAvgUnshade)이 되살림. shade 는 층마다 운량 × 불투명도(applyCloudAir)라 조각구름은 원래 작음.
       '  outSunE *= 1.0 - shade;',
-      // 2026-12-03: 연무 하늘빛 바닥(0.62) 제거 — 두꺼운 흐린 판 아래에서는 cloudSkyT 투과율 그대로 낮춤.
-      '  outSkyE = mix(outSkyE, vec3(dot(outSkyE, vec3(0.2126, 0.7152, 0.0722))), 0.45 * shade) * mix(1.0, cloudSkyT, shade);',
+      // 2026-12-03 구름 아래 확산광: 덱은 꼭대기에 닿은 해빛(수평면 조도 sunUpE)과 하늘빛을 모두 받아 여러 번 산란한 뒤 사방으로 고르게 내보냄 →
+      //   덱 아래 공기의 광원 = T · (해 + 하늘) 수평 조도(등방). 구름 물방울은 색을 가리지 않아 색은 해+하늘 그대로(거의 흰색).
+      //   옛 식은 하늘빛(파랑) × T 만 남겨 해 몫이 빠졌고 → 연무가 덱 앞을 파란 회색으로 덮었음(하네스: 연무 끄면 덱 [158,150,149], 켜면 [118,131,161]).
+      //   조각구름: cloudSkyT = 1 − 그늘 · (1 − T_구름) 는 틈(직달, 위 outSunE 가 셈)까지 포함하므로 구름 자체 투과 T_구름 = 1 − (1 − cloudSkyT)/그늘 만 확산 광원으로.
+      '  float tdCloud = clamp(1.0 - (1.0 - cloudSkyT) / max(shade, 1e-3), 0.0, 1.0);',
+      '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE);',
       '}',
       'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, out vec3 outT, out vec3 outL) {',
       '  float sinV = max(abs(dot(dir, upDir)), 0.03);',
@@ -1403,7 +1407,10 @@ export async function createVolumetricScene(
       '  float msBoost = mix(0.28, 0.36, 1.0 - exp(-hazeP.x * 2.2));',
       // 2026-12-03: 해 방향 지평선 연무 강조는 직사광이 공기에 닿는 비율만큼만 적용.
       '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10 * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
-      '  vec3 skyL = skyE * (msBoost + sunHorGlow);',
+      // 2026-12-03 덱 아래: 빛장이 위(밑면 휘도 E/π)와 아래(땅, 알베도 ~0.1)로 갈려 공 평균 휘도가 E·(1 + 0.1)/(2π) ≈ 0.175·E — 연무의 평형 휘도는 그 평균.
+      //   맑은 날 계수(0.28~0.36, 하늘 + 다중 산란)를 그대로 쓰면 지평선 연무가 밑면보다 두 배 밝은 흰 띠가 됐음(CIE 흐린 하늘: 지평선은 천정의 1/3).
+      '  float skyMs = mix(msBoost, 0.175, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
+      '  vec3 skyL = skyE * (skyMs + sunHorGlow);',
       '  outL = hazeP.w * (sunE * ph * e0 * intG + skyL * (vec3(1.0) - outT));',
       '}',
       'float volCloudAirKm(vec3 rayDir, vec2 uv) {',
@@ -1936,12 +1943,15 @@ export async function createVolumetricScene(
       '  float zTgt = hKm < 1e8 ? max(0.0, length(vCameraPosition + hRd * hKm) - 6360.0) : zCam;',
       '  float dzDown = clamp(zCam - zTgt, 0.0, 4.0);',
       '  float downScale = dzDown > 1e-3 ? (exp(dzDown / hH) - 1.0) / (dzDown / hH) : 1.0;',
-      '  float hUBg = exp(-min(hKm * downScale, 1e4) * hSin / hH);',
       // 2026-12-03 구름 밑면을 판(껍질)으로 보는 근사는 눈이 밑면 아래일 때만 맞음 — 눈이 밑면 위나 구름 속이면 껍질이 아래에 깔려 지상을 통째로 가리는 어두운 판이 됐음(수원 눈높이 260 m).
       // 분기 대신 연속: 눈 높이가 밑면 ±100 m 안에서 껍질 비중을 부드럽게 줄임(거리는 로그 공간에서 섞음).
       '  float dBaseShell = cloudAirBaseKm < 45.0 ? (sqrt(max(0.0, hS * hS + 2.0 * max(cloudAirBaseKm, 0.05) / 6360.0)) - hS) * 6360.0 : 1e4;',
-      '  float dBaseCl = exp(mix(log(1e4), log(max(dBaseShell, 1e-3)), smoothstep(-0.10, 0.10, cloudAirBaseKm - zCam)));',
+      '  float dBaseCl = exp(mix(log(1e4), log(max(dBaseShell, 1e-3)), smoothstep(-0.10, 0.10, cloudAirBaseRelKm)));',
       '  float dClHorizon = max(dBaseCl, smoothstep(0.04, -0.01, hS) * 100.0);',
+      // 2026-12-03 덱 아래 하늘 픽셀의 연무는 밑면까지만: 부피 구름(덱)은 배경(hBgPart)에 섞여 들어오므로, 대기 전체 기둥으로 연무를 깔면
+      //   600 m 앞 밑면이 짙은 연무에 묻혀 덱이 안 보였음(하네스: 연무 끄면 덱 무늬, 켜면 한 가지 색). 그늘(운량 × 불투명도)만큼 끝 거리를 밑면 껍질로 연속 이동(로그 공간).
+      '  float hBgEndKm = exp(mix(log(max(min(hKm, 1e4), 1e-3)), log(max(min(hKm, dBaseCl), 1e-3)), clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)));',
+      '  float hUBg = exp(-min(hBgEndKm * downScale, 1e4) * hSin / hH);',
       '  float hClKm = mix(dClHorizon, max(dClHorizon, fCloudDist), fCloudAlpha);',
       '  float hUCl = exp(-min(hClKm, 1e4) * hSin / hH);',
       // 지형·건물·산 능선 앞의 공기 구간(0 .. hKm)이 실제로 태양/달 직사광을 받는 비율을 계산합니다.
@@ -2012,12 +2022,12 @@ export async function createVolumetricScene(
       '  outputColor.rgb = hBgPart * hTBg + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl);',
       // 2026-12-03 구름 · 안개 속: 내가 있는 곳은 하얗게 뿌옇고 멀어질수록 회색(구름 두께가 쌓임). 밑면 판 근사와 같은 연속 가중치로 눈이 구름 속일수록 켜짐.
       //   색 = 구름 그늘로 줄기 전 하늘 조도의 등방 휘도(≈E/π), 거리 d 에 따라 근거리 흰색 → 원거리 회색(0.5). 가시거리 약 2.5 km.
-      '  float vInCloud = (1.0 - smoothstep(-0.10, 0.10, cloudAirBaseKm - zCam)) * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  float vInCloud = (1.0 - smoothstep(-0.10, 0.10, cloudAirBaseRelKm)) * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '  if (vInCloud > 0.001) {',
       '    float vD = hKm < 1e8 ? hKm : 60.0;',
       '    float vAmt = vInCloud * (1.0 - exp(-vD / 2.5));',
-      '    vec3 vRawSky = hSkyE / max(mix(1.0, cloudSkyT, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)), 0.05);',
-      '    vec3 vFog = vRawSky * 0.30 * mix(1.0, 0.5, 1.0 - exp(-vD / 6.0));',
+      // 구름 밑면 근처 등방 휘도 ≈ 덱 아래 확산 조도 / π(hSkyE 가 이미 T·(해+하늘)).
+      '    vec3 vFog = hSkyE * 0.318 * mix(1.0, 0.5, 1.0 - exp(-vD / 6.0));',
       '    outputColor.rgb = mix(outputColor.rgb, vFog, vAmt);',
       '  }',
       '}',
@@ -2038,6 +2048,7 @@ export async function createVolumetricScene(
     fx.uniforms.set('cloudAirTopKm', new Uniform(2));
     fx.uniforms.set('farAirShade', new Uniform(0));
     fx.uniforms.set('cloudAirBaseKm', new Uniform(50));
+    fx.uniforms.set('cloudAirBaseRelKm', new Uniform(50));
     fx.uniforms.set('cityAir', new Uniform(new Vector3()));
     fx.uniforms.set('cityTerrainIrr', new Uniform(new Vector3()));
     fx.uniforms.set('cityUplightIrr', new Uniform(new Vector3()));
@@ -2118,15 +2129,17 @@ export async function createVolumetricScene(
           : baseOp;
       // 2026-12-03: 일사로 두께를 잰 파동 덱(wave.tauTarget)은 그 τ 를 "예보·위성 일사 = 전부 확산광"으로 되짚은 값이라 직사광 틈이 0 이라는 뜻이고,
       //   채우기 층이 틈도 메움 — 층 운량(0.83 등)으로 17 % 해빛을 공기에 남기면 일사 10 % 예보와 모순되어 해 쪽 연무가 번졌음(기기 12-03 08:52 분당, 빔 68 %).
-      const wv = (L.opts as { wave?: { cover?: number; tauTarget?: number } } | undefined)?.wave;
+      const wv = (L.opts as { wave?: { cover?: number; tauTarget?: number; baseM?: number } } | undefined)?.wave;
       const covAir = wv ? (typeof wv.tauTarget === 'number' && Number.isFinite(wv.tauTarget) ? 1 : Math.max(L.cover, wv.cover ?? 0)) : L.cover;
       const o = Math.min(1, covAir) * effOp;
       if (o <= 0.02) continue;
       T *= 1 - o;
       // 상층 얇은 권운(o < 0.15)이 cloudAirTopKm 를 9~10km 로 끌어올려 저층 연무 그림자 길이를 100km 이상 부풀리지 않도록 실질 차폐 층만 꼭대기 고도에 반영합니다.
+      // 파동 덱(채우기)은 층 baseKm 가 0 이고 실제 밑면은 wave.baseM — 0 을 쓰면 눈이 늘 구름 속으로 판정돼 하늘 전체가 안개 막이었음(2026-12-03).
+      const bKm = wv && typeof wv.baseM === 'number' && Number.isFinite(wv.baseM) ? Math.max(L.baseKm, wv.baseM / 1000) : L.baseKm;
       if (o >= 0.12 || top === 0) top = Math.max(top, L.baseKm + (L.thicknessM ?? 1000) / 1000);
-      base = Math.min(base, L.baseKm);
-      baseSum += L.baseKm * o;
+      base = Math.min(base, bKm);
+      baseSum += bKm * o;
       baseW += o;
       const sg = (L.opts as { sunGap?: number } | undefined)?.sunGap;
       if (typeof sg === 'number' && Number.isFinite(sg)) { gapSum += sg * o; gapW += o; }
@@ -2142,6 +2155,8 @@ export async function createVolumetricScene(
     au.get('cloudAirTopKm')!.value = Math.max(0.2, top - (p.heightM ?? 0) / 1000);
     // 연무를 구름 앞까지만 셀 때 쓰는 불투명도 가중 대표 밑면(눈 위 km). 구름이 없으면 50(= 연무층 전체).
     au.get('cloudAirBaseKm')!.value = base >= 50 ? 50 : Math.max(0.05, repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000);
+    // 눈에서 밑면까지(자르지 않음, 음수 = 눈이 밑면 위). 셰이더의 '눈이 구름 속/위' 연속 가중치용 — 예전엔 눈 기준 값(cloudAirBaseKm)에서 해발 zCam 을 또 빼 두 번 셌음.
+    au.get('cloudAirBaseRelKm')!.value = base >= 50 ? 50 : repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000;
     lastAirShade = opt.cloudAirShade ? shade : 0;
   };
   const applyHaze = (h: HazeInput | undefined) => {
@@ -3324,6 +3339,7 @@ export async function createVolumetricScene(
       if (i === 0 && (g.opts as { wave?: unknown }).wave) return { waveChannel: true };
       const {
         beamTransmittance: _bt,
+        beamTop: _btop,
         sunGap: _sg,
         macroGradX: _gx,
         macroGradY: _gy,
