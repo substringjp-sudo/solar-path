@@ -64,7 +64,9 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
   ok(V.sunVisibility(4, 40, dust).rgb.g > V.sunVisibility(4, 40, hazy).rgb.g, '조대 입자(작은 Ångström α)는 같은 고도에서 덜 붉음');
   const pk = (h, a) => V.sunVisibility(h, 40, a).displayPeak;
   // 2026-12-02: 표시 밝기를 하늘과 같은 노출 단위(원반/하늘 대비 × 노출배율)로 — 맑은 날은 지평선까지 포화(불타는 해), 연무가 짙을수록 낮은 해가 흐려짐.
-  ok(pk(60, clean) >= 20 && pk(0.5, clean) >= 20, '맑은 날 해는 높든 지평선이든 하늘보다 훨씬 밝게(포화)');
+  // 2026-12-03: 해가 내려갈수록 두꺼운 대기로 원반이 어두워지게(상한이 대비에 비례) — 그래도 지평선까지 하늘보다 훨씬 밝게(포화).
+  ok(pk(60, clean) >= 20 && pk(0.5, clean) >= 10, '맑은 날 해는 높든 지평선이든 하늘보다 훨씬 밝게(포화)');
+  ok(pk(30, clean) > pk(10, clean) && pk(10, clean) > pk(3, clean) && pk(3, clean) > pk(0.5, clean), '해가 내려갈수록 원반 표시 밝기 단조 감소');
   ok(pk(1, hazy) < 3 && pk(60, clean) > 10 * pk(1, hazy), '짙은 연무의 낮은 해는 흐려짐(물먹은 해, 붉은 원반)');
   const vMid = V.sunVisibility(2.6, 40, hazy);
   ok(V.displayPeakAt(vMid, 1) > 20 * V.displayPeakAt(vMid, 0.01), '노출을 낮추면(하늘이 어두워지게) 원반도 따라 어두워짐(노출 단위 일치)');

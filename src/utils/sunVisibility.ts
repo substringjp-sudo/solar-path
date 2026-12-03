@@ -144,10 +144,16 @@ const sstep = (a: number, b: number, x: number) => { const t = Math.max(0, Math.
  */
 export const DISC_REF_SKY_LUM = 0.187;
 const DISC_PEAK_MAX = 80;
+/** 상한이 깎이기 시작하는 대비(해 30° 쯤, 맑은 날). */
+const DISC_CONTRAST_REF = 2.1e4;
 function displayPeakFor(contrast: number, rgb: { r: number; g: number; b: number }, exposureRel = 1): number {
   const yt = Math.max(0.03, DISC_REF_SKY_LUM * Math.max(contrast, 0) * Math.max(exposureRel, 1e-3));
   const yRgb = Math.max(0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b, 1e-3);
-  return Math.min(DISC_PEAK_MAX, yt / yRgb);
+  // 상한이 모든 고도에서 80 에 걸려(대비 1e3~2e4 라 항상 포화) 해가 내려가도 원반이 전혀 어두워지지 않았음(2026-12-03 폰: 내려갈수록 도리어 밝아 보임 —
+  // 하늘 노출만 10배 오름). 두꺼운 대기를 지나며 줄어드는 만큼 상한을 대비에 비례(0.7 제곱, 연속)해 낮춤: 30° 80 → 6° ≈ 29 → 0° ≈ 12.
+  // 노출을 낮추면(exposureRel < 1) 상한도 비례해 낮아져 원반이 하늘과 같은 노출 단위로 따라 어두워짐(노출 1 이상은 그대로).
+  const cap = DISC_PEAK_MAX * Math.min(1, Math.pow(Math.max(contrast, 0) / DISC_CONTRAST_REF, 0.7)) * Math.min(1, Math.max(exposureRel, 1e-3));
+  return Math.min(cap, yt / yRgb);
 }
 
 /** 캐시된 가시성에 지금 노출배율을 반영한 표시 밝기(원반 셰이더의 uPeak). exposureRel = 표 노출 대비 지금 노출. */
