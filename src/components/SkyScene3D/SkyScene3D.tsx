@@ -4358,7 +4358,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     //
     // 구름·해가 안 바뀌면 다시 굽지 않습니다 — 4,096번 조회라 싸지만
     // 매 프레임 할 일은 아닙니다.
-    {
+    if (!volDrewRef.current) {
       const obsNow = observerWeather();
       const qAngle = (deg: number) =>
         isSlidingRef.current && volDrewRef.current
@@ -4391,6 +4391,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           cu.uCloudShadow.value = layersRef.current.clouds ? 1 : 0;
         }
       }
+    } else {
+      markCameraEvent('cldRebuild', `cols+optics=${(tCld1 - tCld0).toFixed(0)},shadowTex=skip(vol)${sampled ? ',sampled' : ''}`);
     }
 
     // 태양 원반 차폐

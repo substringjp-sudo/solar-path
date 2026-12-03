@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { StyleSheet, View, Text, SafeAreaView, StatusBar, Animated, Platform, Modal, ScrollView, Image, Dimensions, Linking, AppState } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView, StatusBar, Animated, Platform, Modal, ScrollView, Image, Dimensions, Linking, AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { MapPin, Star, Trash2, X } from 'lucide-react-native';
 import * as SplashScreen from 'expo-splash-screen';
@@ -76,7 +76,7 @@ const LOAD_IMAGES = [
   }
 ];
 
-export default function App() {
+function AppContent() {
   const color = useThemeColors(); const styles = useStyles();
   const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
   const { language, preloadInitialData, setTeleportTarget, statusBarIcon } = useCelestialStore();
@@ -146,9 +146,9 @@ export default function App() {
   const progressVal = React.useRef(new Animated.Value(0.05)).current;
   const contentFade = React.useRef(new Animated.Value(0)).current;
 
-  // 시작 로딩은 날씨 · 구름 · 첫 프레임 · 주변 시간 프리워밍까지 끝난 뒤 닫습니다 — 완성된 화면이 바로 뜨게.
-  // 날씨·GPU 가 막혀도 앱이 멈추지 않게 상한을 둡니다(상한 뒤에는 지금처럼 준비된 만큼만 보여 줌).
-  const loading = useLoadingProgress();
+  // 스플래시가 닫힌 뒤에는 진행률 훅 구독과 루트 리렌더를 중단합니다.
+  const [isSplashDismissed, setIsSplashDismissed] = React.useState(false);
+  const loading = useLoadingProgress(false, !isSplashDismissed);
   const [splashTimedOut, setSplashTimedOut] = React.useState(false);
   React.useEffect(() => {
     const id = setTimeout(() => setSplashTimedOut(true), STARTUP_LOADING_CAP_MS);
@@ -156,7 +156,6 @@ export default function App() {
   }, []);
   const splashReady = loading.startupDone || splashTimedOut;
 
-  const [isSplashDismissed, setIsSplashDismissed] = React.useState(false);
   const splashFadeAnim = React.useRef(new Animated.Value(1)).current;
 
   // 처음 실행 안내(목업 8번): 처음 한 번은 앱이 준비되는 대로, 이후에는 설정의 "안내 다시 보기"로. 마치거나 건너뛰면 다시 안 뜹니다.
@@ -189,13 +188,14 @@ export default function App() {
 
   // 날씨·대기·구름·주변 시간 프리워밍이 하나의 바로 이어지도록 통합 진행률을 그대로 따라갑니다(뒤로 줄지 않음).
   React.useEffect(() => {
+    if (isSplashDismissed) return;
     const target = Math.max(0.03, loading.pct);
     Animated.timing(progressVal, {
       toValue: target,
       duration: 60,
       useNativeDriver: false,
     }).start();
-  }, [loading.pct, progressVal]);
+  }, [isSplashDismissed, loading.pct, progressVal]);
 
   // 커스텀 고급 팝업 애니메이션 효과용 상태
   const savedListScale = React.useRef(new Animated.Value(POP_FROM)).current;
@@ -548,6 +548,60 @@ export default function App() {
         </Animated.View>
       )}
     </Animated.View>
+  );
+}
+
+interface RootErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+/** 루트 렌더 예외로 앱 전체가 하얀 화면으로 죽지 않도록 복구 화면을 제공합니다. */
+class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, RootErrorBoundaryState> {
+  state: RootErrorBoundaryState = { hasError: false, errorMessage: '' };
+
+  static getDerivedStateFromError(error: unknown): RootErrorBoundaryState {
+    const message = error instanceof Error ? error.message : String(error ?? 'Unknown error');
+    return { hasError: true, errorMessage: message };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('[RootErrorBoundary]', error);
+  }
+
+  private handleReset = () => {
+    this.setState({ hasError: false, errorMessage: '' });
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <View style={{ flex: 1, backgroundColor: '#0A0E17', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <Text style={{ color: '#F8FAFC', fontSize: 18, fontWeight: '700', marginBottom: 8 }}>
+            화면을 표시하는 중 문제가 생겼습니다
+          </Text>
+          <Text style={{ color: '#94A3B8', fontSize: 13, textAlign: 'center', marginBottom: 20 }} numberOfLines={3}>
+            {this.state.errorMessage}
+          </Text>
+          <TouchableOpacity
+            onPress={this.handleReset}
+            activeOpacity={0.8}
+            style={{ backgroundColor: '#2563EB', paddingHorizontal: 20, paddingVertical: 11, borderRadius: 10 }}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '600' }}>다시 불러오기</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export default function App() {
+  return (
+    <RootErrorBoundary>
+      <AppContent />
+    </RootErrorBoundary>
   );
 }
 

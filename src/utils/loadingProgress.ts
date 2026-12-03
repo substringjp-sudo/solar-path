@@ -127,14 +127,17 @@ export function loadingStageLabel(stage: LoadingStage, language: Language, pre?:
  * 통합 진행률 훅. 한 번의 로딩(에피소드) 안에서는 값이 줄지 않고, 로딩이 끝나면(busy=false) 다음 에피소드를 위해 0으로 돌아갑니다.
  * 시작 로딩(스플래시)과 하늘 화면 배너가 같은 훅을 씁니다.
  */
-export function useLoadingProgress(weatherLoading = false): LoadingState & { pct: number; vol: VolumetricStatus } {
-  const preloadStatus = useCelestialStore(s => s.preloadStatus);
-  const sceneRendered = useCelestialStore(s => s.isAppReady);
+export function useLoadingProgress(weatherLoading = false, enabled = true): LoadingState & { pct: number; vol: VolumetricStatus } {
+  const preloadStatus = useCelestialStore(s => (enabled ? s.preloadStatus : 'simulationReady'));
+  const sceneRendered = useCelestialStore(s => (enabled ? s.isAppReady : true));
   const [vol, setVol] = useState<VolumetricStatus>(() => getVolumetricStatus());
-  useEffect(() => subscribeVolumetricStatus(setVol), []);
+  useEffect(() => {
+    if (!enabled) return;
+    return subscribeVolumetricStatus(setVol);
+  }, [enabled]);
 
   const st = computeLoadingState({ preloadStatus, weatherLoading, vol, sceneRendered });
-  const idle = st.startupDone && !st.busy;
+  const idle = !enabled || (st.startupDone && !st.busy);
   const peakRef = useRef(0);
   const capRef = useRef(st.stageCap);
   capRef.current = st.stageCap;
@@ -148,11 +151,16 @@ export function useLoadingProgress(weatherLoading = false): LoadingState & { pct
   const [smoothPct, setSmoothPct] = useState(() => (idle ? 1 : peakRef.current));
 
   useEffect(() => {
+    if (!enabled) return;
     if (idle) {
-      setSmoothPct(1);
+      setSmoothPct(prev => (prev === 1 ? prev : 1));
       return;
     }
-    const id = setInterval(() => {
+    let cancelled = false;
+    let id: ReturnType<typeof setTimeout> | null = null;
+    // setInterval 대신 재귀 setTimeout을 사용해 JS 스레드 정체 뒤 콜백 폭주(Maximum update depth exceeded)를 막습니다.
+    const tick = () => {
+      if (cancelled) return;
       setSmoothPct(prev => {
         const base = prev >= 1 ? 0.02 : prev;
         const target = peakRef.current;
@@ -163,12 +171,19 @@ export function useLoadingProgress(weatherLoading = false): LoadingState & { pct
         } else if (cap > base) {
           next += (cap - base) * 0.045;
         }
-        peakRef.current = Math.max(peakRef.current, next);
-        return Math.min(0.995, next);
+        const clamped = Math.min(0.995, next);
+        if (Math.abs(clamped - prev) < 0.002) return prev;
+        peakRef.current = Math.max(peakRef.current, clamped);
+        return clamped;
       });
-    }, 40);
-    return () => clearInterval(id);
-  }, [idle]);
+      id = setTimeout(tick, 80);
+    };
+    id = setTimeout(tick, 80);
+    return () => {
+      cancelled = true;
+      if (id != null) clearTimeout(id);
+    };
+  }, [enabled, idle]);
 
   const pct = idle ? 1 : Math.max(smoothPct, Math.min(0.995, peakRef.current * 0.92));
   return { ...st, pct, vol };
