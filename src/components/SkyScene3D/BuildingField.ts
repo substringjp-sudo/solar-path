@@ -27,6 +27,7 @@ import {
 } from '../../utils/buildingTiles';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
 import { markCameraEvent } from '../../utils/cameraPerfTrace';
+import type { FarBuildingLightData } from '../../utils/farBuildingsLoad';
 
 /**
  * 현지 시각(0~24h)에 따른 야간 창문 점등 비율 (0~1).
@@ -190,6 +191,63 @@ void main() {
   float fade = (1.0 - smoothstep(1350.0, 1580.0, vDistM)) * nearIn;
   vec3 col = vec3(1.00, 0.93, 0.78) * core + vec3(1.00, 0.56, 0.16) * halo * 0.7;
   gl_FragColor = vec4(col * uLampGlow * T * fade * skyGuard, 1.0);
+}
+`;
+
+/**
+ * 원거리(900 m ~ 30 km) 건물들의 층별 야간 불빛 점 스프라이트(낮에는 정점 셰이더에서 즉시 폐기).
+ */
+const FAR_BLD_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+attribute vec2 aLightSeed;
+uniform float uLampPx;
+uniform float uWinRate;
+uniform float uWinGlow;
+varying float vTone;
+void main() {
+  vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
+  float d = max(length(g), 0.1);
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < 900.0 || d > 30500.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+  float r = bf_ringRadius(d);
+  float h = bf_groundElev(g) + position.y;
+  float eyeElevM = bf_groundAtEye() + uEyeHeightM;
+  vec3 p = gp_project(g, h, eyeElevM, r);
+  vDistM = d;
+  vTone = aLightSeed.y;
+  vec4 wp = modelMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+  gl_PointSize = clamp(uLampPx * 2800.0 / max(d, 900.0), 1.6 * uLampPx, 4.6 * uLampPx);
+}
+`;
+const FAR_BLD_LIGHT_FRAG = /* glsl */ `
+precision highp float;
+${ATMOSPHERE_GLSL}
+varying float vDistM;
+varying float vTone;
+uniform float uWinGlow;
+uniform float uBeta;
+uniform float uAngstrom;
+uniform float uElevScale;
+void main() {
+  if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(q, q);
+  if (r2 > 1.0) discard;
+  float core = exp(-r2 * 18.0);
+  float halo = exp(-r2 * 4.5) * 0.42;
+  float intensity = core + halo;
+  if (intensity <= 0.003) discard;
+  vec3 colWarm = vec3(1.00, 0.68, 0.30);
+  vec3 colSoft = vec3(1.00, 0.86, 0.62);
+  vec3 colCool = vec3(0.84, 0.91, 1.00);
+  vec3 winTint = vTone < 0.58 ? mix(colWarm, colSoft, vTone / 0.58)
+                              : mix(colSoft, colCool, ((vTone - 0.58) / 0.42) * 0.65);
+  vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
+  float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(18000.0, 30000.0, vDistM));
+  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * uWinGlow * T * fade, 1.0);
 }
 `;
 
@@ -824,6 +882,9 @@ export interface BuildingFieldHandle {
   windowMesh: THREE.Mesh;
   /** 2026-11-18 중·원거리 가로등 점(지평선 아래 도로용). 부르는 쪽이 씬의 LAYER_MID 에 넣습니다. */
   lampPoints: THREE.Points;
+  /** 원거리 건물 층별 야간 불빛 점(3D 메시 없이 밤에만 표시). */
+  farLightPoints: THREE.Points;
+  setFarBuildingLights: (data: FarBuildingLightData | null) => void;
   /** 2026-11-23 근·중거리(400 m 이내, 300 m 까지 원형 유지)의 실제 3D 가로등 형태(기둥·팔·갓·전구). */
   lampMesh3D: THREE.Mesh;
   /** 가로등 자리(동 x, 남 z, m) 쌍과 선택적 도로 방향 벡터(dx, dz). null 이면 지웁니다. */
@@ -962,6 +1023,20 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   lampPoints.frustumCulled = false;
   lampPoints.visible = false;
 
+  const farLightMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: FAR_BLD_LIGHT_VERT,
+    fragmentShader: FAR_BLD_LIGHT_FRAG,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+  });
+  const farLightPoints = new THREE.Points(new THREE.BufferGeometry(), farLightMaterial);
+  farLightPoints.name = 'farBuildingLights';
+  farLightPoints.frustumCulled = false;
+  farLightPoints.visible = false;
+
   // 2026-11-23 아주 가까운 가로등 3D 형태(기둥·팔·갓·전구). 불투명 메시라 밤하늘 별을 가리고 형태가 구분됨.
   const lampProto = createLampPrototypeGeometry();
   const lamp3DMaterial = new THREE.ShaderMaterial({
@@ -983,6 +1058,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   lampMesh3D.visible = false;
 
   let hasLamps = false;
+  let hasFarLights = false;
   let nearLampCount = 0;
   let rawLampXZ: Float32Array | null = null;
   let rawLampDirs: Float32Array | null = null;
@@ -1060,6 +1136,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uniforms.uBldHeightValid.value = show && activeBldHeightTex ? 1 : 0;
     windowMesh.visible = show && eyeH <= 650 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     lampPoints.visible = hasLamps && eyeH <= 850 && Number(uniforms.uLampGlow.value) > 0.001;
+    farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
   };
 
@@ -1069,8 +1146,23 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     litMesh,
     windowMesh,
     lampPoints,
+    farLightPoints,
     lampMesh3D,
     material,
+    setFarBuildingLights: (data) => {
+      const old = farLightPoints.geometry;
+      const geo = new THREE.BufferGeometry();
+      if (data && data.count > 0) {
+        geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+        geo.setAttribute('aLightSeed', new THREE.BufferAttribute(data.seeds, 2));
+        hasFarLights = true;
+      } else {
+        hasFarLights = false;
+      }
+      farLightPoints.geometry = geo;
+      old.dispose();
+      syncVisibility();
+    },
     setLamps: (xz, dirs) => {
       const old = lampPoints.geometry;
       const geo = new THREE.BufferGeometry();
@@ -1182,6 +1274,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       windowMaterial.dispose();
       lampPoints.geometry.dispose();
       lampMaterial.dispose();
+      farLightPoints.geometry.dispose();
+      farLightMaterial.dispose();
       lampMesh3D.geometry.dispose();
       lampProto.dispose();
       lamp3DMaterial.dispose();
@@ -1198,6 +1292,7 @@ export function updateBuildingFieldEye(handle: BuildingFieldHandle, camera: THRE
   handle.litMesh.position.copy(camera.position);
   handle.windowMesh.position.copy(camera.position);
   handle.lampPoints.position.copy(camera.position);
+  handle.farLightPoints.position.copy(camera.position);
   handle.lampMesh3D.position.copy(camera.position);
   handle.distMesh.visible = handle.mesh.visible;
   handle.litMesh.visible = handle.mesh.visible;

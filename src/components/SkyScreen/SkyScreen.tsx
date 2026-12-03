@@ -72,7 +72,9 @@ import { type FarStatus } from './SandboxPanel';
 import { SkyFrame, LiveReadout } from './SkyFrame';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
-import { SandboxMasterDial } from '../glass/SandboxMasterDial';
+import { SandboxMasterDial, type SandboxDialParam } from '../glass/SandboxMasterDial';
+
+const SIM_HIDDEN_PARAMS: readonly SandboxDialParam[] = ['ev', 'zoom', 'height', 'iso', 'shutter'];
 import { SandboxShootPanel, type SandboxShootMode } from './SandboxShootPanel';
 import { SandboxQuickOpticsButtons } from './SandboxQuickOpticsButtons';
 import { CornerExposureBadge } from '../AstroCamera/CornerExposureBadge';
@@ -2235,7 +2237,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           onOpenCalendar={onOpenDatePicker}
           onSimBodyOpenChange={setSheetOpen}
           onSandboxSheetOpenChange={setSandboxSheetOpen}
-          customRuler={expertMode ? (
+          customRuler={
             <SandboxMasterDial
               language={language}
               timeMs={currentTime.getTime()}
@@ -2263,30 +2265,33 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                   setSpot(homeCoords);
                 }
               }}
-                onOpenCalendar={onOpenDatePicker}
-                onTimeDragStart={() => handleBarSlidingStart('time')}
-                onTimeChange={(ms) => handleBarPick(new Date(ms), { scrub: 'time' })}
-                onTimeCommit={() => handleBarSlidingComplete('time')}
-                onDateDragStart={() => handleBarSlidingStart('date')}
-                onDatePreview={(ms) => handleBarPick(new Date(ms), { scrub: 'date' })}
-                onDateCommit={() => handleBarSlidingComplete('date')}
-                sunsetMs={events?.sunset ? events.sunset.getTime() : null}
-                sunsetLabel={`${L3(language, '일몰', 'Sunset', '日没')} ${sunsetText}`}
-                scoreSamples={scoreGraph ? scoreGraph.points : null}
-                exposure={sandboxExposure}
-                onExposureChange={setSandboxExposure}
-                zoomX={teleX}
-                onZoomChange={setTeleX}
-                eyeHeightM={eyeH}
-                onEyeHeightChange={(h) => { userChangedEyeRef.current = true; setEyeH(h); }}
-                manualIso={sandboxIso}
-                onIsoChange={setSandboxIso}
-                manualShutterS={sandboxShutterS}
-                onShutterChange={setSandboxShutterS}
-                expoAdvice={sandboxExpoAdvice}
-                shutterDisabled={sandboxShootMode !== 'photo'}
-              />
-            ) : undefined}
+              onOpenCalendar={onOpenDatePicker}
+              onTimeDragStart={() => handleBarSlidingStart('time')}
+              onTimeChange={(ms) => handleBarPick(new Date(ms), { scrub: 'time' })}
+              onTimeCommit={() => handleBarSlidingComplete('time')}
+              onDateDragStart={() => handleBarSlidingStart('date')}
+              onDatePreview={(ms) => handleBarPick(new Date(ms), { scrub: 'date' })}
+              onDateCommit={() => handleBarSlidingComplete('date')}
+              sunsetMs={events?.sunset ? events.sunset.getTime() : null}
+              sunsetLabel={`${L3(language, '일몰', 'Sunset', '日没')} ${sunsetText}`}
+              scoreSamples={scoreGraph ? scoreGraph.points : null}
+              exposure={sandboxExposure}
+              onExposureChange={setSandboxExposure}
+              zoomX={teleX}
+              onZoomChange={setTeleX}
+              eyeHeightM={eyeH}
+              onEyeHeightChange={(h) => { userChangedEyeRef.current = true; setEyeH(h); }}
+              manualIso={sandboxIso}
+              onIsoChange={setSandboxIso}
+              manualShutterS={sandboxShutterS}
+              onShutterChange={setSandboxShutterS}
+              expoAdvice={sandboxExpoAdvice}
+              shutterDisabled={sandboxShootMode !== 'photo'}
+              hiddenParams={expertMode ? undefined : SIM_HIDDEN_PARAMS}
+              initialParam="time"
+              autoResetToTimeMs={5000}
+            />
+          }
           />
         )}
 

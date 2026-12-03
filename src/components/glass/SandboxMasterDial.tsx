@@ -47,9 +47,45 @@ import {
   shutterLabel,
   type ExposureAdvice,
 } from '../../utils/exposureAdvice';
+import {
+  ASTRO_DURATION_CHIPS_SEC,
+  formatDurationLabel,
+  nearestDurationChip,
+} from '../../utils/astroCameraUi';
+import {
+  DURATION_MIN_CHOICES,
+  VIDEO_SEC_CHOICES,
+  durationLabel,
+} from '../AstroCamera/TimelapsePanel';
 import { L3, type Language } from '../../utils/i18n';
 
-export type SandboxDialParam = 'date' | 'time' | 'ev' | 'zoom' | 'height' | 'iso' | 'shutter';
+export type SandboxDialParam =
+  | 'date'
+  | 'time'
+  | 'ev'
+  | 'zoom'
+  | 'height'
+  | 'iso'
+  | 'shutter'
+  | 'astroDuration'
+  | 'astroSubShutter'
+  | 'tlDuration'
+  | 'tlVideoSec';
+
+const ASTRO_SUB_STEPS_SEC = [1, 2, 3, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30] as const;
+const ALL_DIAL_PARAMS: readonly SandboxDialParam[] = [
+  'date',
+  'time',
+  'ev',
+  'zoom',
+  'height',
+  'iso',
+  'shutter',
+  'astroDuration',
+  'astroSubShutter',
+  'tlDuration',
+  'tlVideoSec',
+];
 
 const ZOOM_DIAL_RANGE: DialRange = { min: 0.6, max: 20 };
 const ZOOM_MAJOR_MARKS = [0.6, 1, 1.5, 2, 3, 5, 10, 20] as const;
@@ -94,6 +130,21 @@ export interface SandboxMasterDialProps {
   hiddenParams?: readonly SandboxDialParam[];
   /** 초기 선택 탭 (기본 'time', hiddenParams에 포함되면 첫 활성 탭으로 자동 대체) */
   initialParam?: SandboxDialParam;
+  /** 조작이 멈춘 뒤 지정 시간(ms)이 지나면 자동으로 'time' 탭으로 복귀 */
+  autoResetToTimeMs?: number;
+  /** 천체 전용: 총 촬영 시간(초) */
+  astroDurationSec?: number;
+  onAstroDurationChange?: (sec: number) => void;
+  /** 천체 전용: 수동 서브셔터(초, null이면 NPF 자동) */
+  astroSubShutterSec?: number | null;
+  astroAutoSubShutterSec?: number;
+  onAstroSubShutterChange?: (sec: number | null) => void;
+  /** 타임랩스 전용: 촬영 시간(분) */
+  tlDurationMin?: number;
+  onTlDurationChange?: (min: number) => void;
+  /** 타임랩스 전용: 영상 길이(초) */
+  tlVideoSec?: number;
+  onTlVideoSecChange?: (sec: number) => void;
 }
 
 interface DialTickItem {
@@ -133,6 +184,32 @@ function nearestStepIndex(steps: readonly number[], val: number): number {
   return best;
 }
 
+function buildDiscreteTicks(
+  steps: readonly number[],
+  curIdx: number,
+  prefix: string,
+  formatLabel: (val: number) => string,
+  span = 5,
+  majorStep = 3,
+): DialTickItem[] {
+  const out: DialTickItem[] = [];
+  for (let sub = 0; sub <= (steps.length - 1) * 2; sub++) {
+    const stepPos = sub / 2;
+    const u = (stepPos - curIdx) / span;
+    if (Math.abs(u) > 1.04) continue;
+    const isStep = sub % 2 === 0;
+    const idx = sub / 2;
+    const isMajor = isStep && idx % majorStep === 0;
+    out.push({
+      key: `${prefix}${sub}`,
+      u,
+      kind: isMajor ? 'major' : isStep ? 'mid' : 'minor',
+      label: isMajor ? formatLabel(steps[idx]) : undefined,
+    });
+  }
+  return out;
+}
+
 export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   language,
   timeMs,
@@ -165,22 +242,53 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   shutterDisabled = false,
   hiddenParams,
   initialParam = 'time',
+  autoResetToTimeMs,
+  astroDurationSec = 180,
+  onAstroDurationChange,
+  astroSubShutterSec = null,
+  astroAutoSubShutterSec = 10,
+  onAstroSubShutterChange,
+  tlDurationMin = 60,
+  onTlDurationChange,
+  tlVideoSec = 10,
+  onTlVideoSecChange,
 }) => {
   const [width, setWidth] = useState(RULER_WIDTH);
+  const isParamAvailable = useCallback((p: SandboxDialParam): boolean => {
+    if (hiddenParams && hiddenParams.includes(p)) return false;
+    if (shutterDisabled && p === 'shutter') return false;
+    if (p === 'astroDuration') return !!onAstroDurationChange;
+    if (p === 'astroSubShutter') return !!onAstroSubShutterChange;
+    if (p === 'tlDuration') return !!onTlDurationChange;
+    if (p === 'tlVideoSec') return !!onTlVideoSecChange;
+    return true;
+  }, [hiddenParams, shutterDisabled, onAstroDurationChange, onAstroSubShutterChange, onTlDurationChange, onTlVideoSecChange]);
+
   const firstVisibleParam = useMemo<SandboxDialParam>(() => {
-    const all: SandboxDialParam[] = ['date', 'time', 'ev', 'zoom', 'height', 'iso', 'shutter'];
-    if ( (!hiddenParams || !hiddenParams.includes(initialParam)) && !(shutterDisabled && initialParam === 'shutter') ) {
-      return initialParam;
-    }
-    return all.find(p => (!hiddenParams || !hiddenParams.includes(p)) && !(shutterDisabled && p === 'shutter')) ?? 'ev';
-  }, [hiddenParams, initialParam, shutterDisabled]);
+    if (isParamAvailable(initialParam)) return initialParam;
+    return ALL_DIAL_PARAMS.find(isParamAvailable) ?? 'ev';
+  }, [initialParam, isParamAvailable]);
+
   const [activeParam, setActiveParam] = useState<SandboxDialParam>(firstVisibleParam);
+  const [dialDragging, setDialDragging] = useState(false);
+  const [interactionNonce, setInteractionNonce] = useState(0);
+  const bumpInteraction = useCallback(() => setInteractionNonce(n => n + 1), []);
+
   useEffect(() => {
-    if ((shutterDisabled && activeParam === 'shutter') || (hiddenParams && hiddenParams.includes(activeParam))) {
+    if (!isParamAvailable(activeParam)) {
       setActiveParam(firstVisibleParam);
     }
-  }, [shutterDisabled, hiddenParams, activeParam, firstVisibleParam]);
-  const [dialDragging, setDialDragging] = useState(false);
+  }, [activeParam, firstVisibleParam, isParamAvailable]);
+
+  // 샌드박스 · 시뮬레이션에서는 조작이 멈춘 뒤 일정 시간이 지나면 기본 '시간' 탭으로 자동 복귀합니다.
+  useEffect(() => {
+    if (!autoResetToTimeMs || autoResetToTimeMs <= 0) return;
+    if (activeParam === 'time' || dialDragging) return;
+    if (hiddenParams && hiddenParams.includes('time')) return;
+    const id = setTimeout(() => setActiveParam('time'), autoResetToTimeMs);
+    return () => clearTimeout(id);
+  }, [autoResetToTimeMs, activeParam, dialDragging, hiddenParams, interactionNonce]);
+
   const [scrubMs, setScrubMs] = useState<number | null>(null);
   const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
   const spinAnim = useRef(new Animated.Value(0)).current;
@@ -227,6 +335,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const displayMs = scrubMs ?? (isLiveTicking ? liveNowMs : timeMs);
   const effIso = manualIso ?? expoAdvice?.iso ?? 100;
   const effShutterS = manualShutterS ?? expoAdvice?.shutterS ?? (1 / 125);
+  const effAstroSubS = astroSubShutterSec ?? astroAutoSubShutterSec;
 
   const stateRef = useRef({
     activeParam,
@@ -240,6 +349,12 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     effShutterS,
     manualIso,
     manualShutterS,
+    astroDurationSec,
+    astroSubShutterSec,
+    effAstroSubS,
+    tlDurationMin,
+    tlVideoSec,
+    bumpInteraction,
     onTimeDragStart,
     onTimeChange,
     onTimeCommit,
@@ -251,6 +366,10 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     onEyeHeightChange,
     onIsoChange,
     onShutterChange,
+    onAstroDurationChange,
+    onAstroSubShutterChange,
+    onTlDurationChange,
+    onTlVideoSecChange,
   });
   stateRef.current = {
     activeParam,
@@ -264,6 +383,12 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     effShutterS,
     manualIso,
     manualShutterS,
+    astroDurationSec,
+    astroSubShutterSec,
+    effAstroSubS,
+    tlDurationMin,
+    tlVideoSec,
+    bumpInteraction,
     onTimeDragStart,
     onTimeChange,
     onTimeCommit,
@@ -275,6 +400,10 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     onEyeHeightChange,
     onIsoChange,
     onShutterChange,
+    onAstroDurationChange,
+    onAstroSubShutterChange,
+    onTlDurationChange,
+    onTlVideoSecChange,
   };
 
   const trackRef = useRef<View>(null);
@@ -295,6 +424,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     eyeT: number;
     isoIdx: number;
     shutterIdx: number;
+    stepIdx: number;
     lastQuant: number;
     lastEmitTs: number;
   }>({
@@ -307,6 +437,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     eyeT: 0,
     isoIdx: 0,
     shutterIdx: 0,
+    stepIdx: 0,
     lastQuant: 0,
     lastEmitTs: 0,
   });
@@ -417,6 +548,16 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           const startMs = st.live ? Date.now() : st.timeMs;
           const isoIdx = nearestStepIndex(ISO_STEPS, st.effIso);
           const shutterIdx = nearestStepIndex(SHUTTER_STEPS, st.effShutterS);
+          const stepIdx =
+            st.activeParam === 'astroDuration'
+              ? Math.max(0, ASTRO_DURATION_CHIPS_SEC.indexOf(nearestDurationChip(st.astroDurationSec)))
+              : st.activeParam === 'astroSubShutter'
+                ? nearestStepIndex(ASTRO_SUB_STEPS_SEC, st.effAstroSubS)
+                : st.activeParam === 'tlDuration'
+                  ? nearestStepIndex(DURATION_MIN_CHOICES, st.tlDurationMin)
+                  : st.activeParam === 'tlVideoSec'
+                    ? nearestStepIndex(VIDEO_SEC_CHOICES, st.tlVideoSec)
+                    : 0;
           dragStartRef.current = {
             param: st.activeParam,
             ms: startMs,
@@ -427,6 +568,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             eyeT: valueToT(st.eyeHeightM, EYE_RANGE),
             isoIdx,
             shutterIdx,
+            stepIdx,
             lastQuant:
               st.activeParam === 'time'
                 ? Math.floor(startMs / (5 * MIN_MS))
@@ -440,7 +582,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                         ? Math.round(valueToT(st.eyeHeightM, EYE_RANGE) * 40)
                         : st.activeParam === 'iso'
                           ? isoIdx
-                          : shutterIdx,
+                          : st.activeParam === 'shutter'
+                            ? shutterIdx
+                            : stepIdx,
             lastEmitTs: 0,
           };
           setDialDragging(true);
@@ -607,6 +751,25 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               ds.lastQuant = idx;
               st.onShutterChange(SHUTTER_STEPS[idx]);
             }
+            return;
+          }
+
+          const discreteMap: Partial<Record<SandboxDialParam, { steps: readonly number[]; onSelect?: (v: number) => void }>> = {
+            astroDuration: { steps: ASTRO_DURATION_CHIPS_SEC, onSelect: st.onAstroDurationChange },
+            astroSubShutter: { steps: ASTRO_SUB_STEPS_SEC, onSelect: st.onAstroSubShutterChange },
+            tlDuration: { steps: DURATION_MIN_CHOICES, onSelect: st.onTlDurationChange },
+            tlVideoSec: { steps: VIDEO_SEC_CHOICES, onSelect: st.onTlVideoSecChange },
+          };
+          const discrete = discreteMap[ds.param];
+          if (discrete?.onSelect) {
+            const deltaSteps = Math.round(-g.dx / 20);
+            const idx = Math.max(0, Math.min(discrete.steps.length - 1, ds.stepIdx + deltaSteps));
+            if (idx !== ds.lastQuant) {
+              if (idx % 3 === 0) hapticTickMajor();
+              else hapticTick();
+              ds.lastQuant = idx;
+              discrete.onSelect(discrete.steps[idx]);
+            }
           }
         },
         onPanResponderRelease: (_, g) => {
@@ -614,6 +777,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           markDragEnd();
           setDialDragging(false);
           const st = stateRef.current;
+          st.bumpInteraction();
           const ds = dragStartRef.current;
           if (ds.param === 'time') {
             const finalMs = ds.lastMs;
@@ -637,6 +801,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           markDragEnd();
           setDialDragging(false);
           const st = stateRef.current;
+          st.bumpInteraction();
           const ds = dragStartRef.current;
           if (ds.param === 'date') {
             const finalMs = ds.lastMs;
@@ -668,7 +833,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const isoValText = manualIso != null ? String(manualIso) : `${effIso}A`;
   const shutterValText = manualShutterS != null ? shutterLabel(manualShutterS) : `${shutterLabel(effShutterS)}A`;
 
-  const paramTabs: ReadonlyArray<{
+  const lang = language as 'ko' | 'en' | 'ja';
+  const paramTabs: Array<{
     id: SandboxDialParam;
     label: string;
     value: string;
@@ -719,6 +885,38 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       disabled: shutterDisabled,
     },
   ];
+  if (onAstroDurationChange) {
+    paramTabs.push({
+      id: 'astroDuration',
+      label: L3(language, '총노출', 'TOTAL', '総露光'),
+      value: formatDurationLabel(astroDurationSec, lang),
+      modified: astroDurationSec !== 180,
+    });
+  }
+  if (onAstroSubShutterChange) {
+    paramTabs.push({
+      id: 'astroSubShutter',
+      label: L3(language, '서브SS', 'SUB', 'サブSS'),
+      value: astroSubShutterSec != null ? `${astroSubShutterSec}s` : `${Math.round(astroAutoSubShutterSec)}sA`,
+      modified: astroSubShutterSec != null,
+    });
+  }
+  if (onTlDurationChange) {
+    paramTabs.push({
+      id: 'tlDuration',
+      label: L3(language, '촬영', 'CAPTURE', '撮影'),
+      value: durationLabel(tlDurationMin, language),
+      modified: tlDurationMin !== 60,
+    });
+  }
+  if (onTlVideoSecChange) {
+    paramTabs.push({
+      id: 'tlVideoSec',
+      label: L3(language, '영상', 'VIDEO', '動画'),
+      value: `${Math.round(tlVideoSec)}${L3(language, '초', 's', '秒')}`,
+      modified: Math.round(tlVideoSec) !== 10,
+    });
+  }
   const visibleParamTabs = hiddenParams && hiddenParams.length > 0
     ? paramTabs.filter(tab => !hiddenParams.includes(tab.id))
     : paramTabs;
@@ -849,6 +1047,26 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       return out;
     }
 
+    if (activeParam === 'astroDuration') {
+      const idx = Math.max(0, ASTRO_DURATION_CHIPS_SEC.indexOf(nearestDurationChip(astroDurationSec)));
+      return buildDiscreteTicks(ASTRO_DURATION_CHIPS_SEC, idx, 'ad', v => formatDurationLabel(v, lang), 5, 3);
+    }
+
+    if (activeParam === 'astroSubShutter') {
+      const idx = nearestStepIndex(ASTRO_SUB_STEPS_SEC, effAstroSubS);
+      return buildDiscreteTicks(ASTRO_SUB_STEPS_SEC, idx, 'as', v => `${v}s`, 5, 3);
+    }
+
+    if (activeParam === 'tlDuration') {
+      const idx = nearestStepIndex(DURATION_MIN_CHOICES, tlDurationMin);
+      return buildDiscreteTicks(DURATION_MIN_CHOICES, idx, 'td', v => durationLabel(v, language), 5, 3);
+    }
+
+    if (activeParam === 'tlVideoSec') {
+      const idx = nearestStepIndex(VIDEO_SEC_CHOICES, tlVideoSec);
+      return buildDiscreteTicks(VIDEO_SEC_CHOICES, idx, 'tv', v => `${v}${L3(language, '초', 's', '秒')}`, 5, 3);
+    }
+
     // shutter
     const curIdx = nearestStepIndex(SHUTTER_STEPS, effShutterS);
     for (let i = 0; i < SHUTTER_STEPS.length; i++) {
@@ -863,7 +1081,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       });
     }
     return out;
-  }, [activeParam, displayMs, tz, isLiveTicking, language, exposure, zoomX, eyeHeightM, effIso, effShutterS]);
+  }, [activeParam, displayMs, tz, isLiveTicking, language, lang, exposure, zoomX, eyeHeightM, effIso, effShutterS, astroDurationSec, effAstroSubS, tlDurationMin, tlVideoSec]);
 
   const trackCenterMs = isLiveTicking ? displayMs : Math.round(displayMs / MIN_MS) * MIN_MS;
   const band = useMemo(
@@ -894,8 +1112,16 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         return `ISO ${effIso}${manualIso == null ? ` (${L3(language, '자동', 'Auto', '自動')})` : ''}`;
       case 'shutter':
         return `${shutterLabel(effShutterS)}${manualShutterS == null ? ` (${L3(language, '자동', 'Auto', '自動')})` : ''}`;
+      case 'astroDuration':
+        return `${L3(language, '총 촬영 시간', 'Total Exposure', '総露光時間')} ${formatDurationLabel(astroDurationSec, lang)}`;
+      case 'astroSubShutter':
+        return `${L3(language, '서브셔터', 'Sub-Shutter', 'サブSS')} ${effAstroSubS}s${astroSubShutterSec == null ? ` (${L3(language, '자동', 'Auto', '自動')})` : ''}`;
+      case 'tlDuration':
+        return `${L3(language, '촬영 시간', 'Capture Window', '撮影時間')} ${durationLabel(tlDurationMin, language)}`;
+      case 'tlVideoSec':
+        return `${L3(language, '영상 길이', 'Video Length', '動画の長さ')} ${Math.round(tlVideoSec)}${L3(language, '초', 's', '秒')}`;
     }
-  }, [activeParam, displayMs, nowMs, tz, language, isLiveTicking, exposure, zoomX, eyeHeightM, effIso, manualIso, effShutterS, manualShutterS]);
+  }, [activeParam, displayMs, nowMs, tz, language, lang, isLiveTicking, exposure, zoomX, eyeHeightM, effIso, manualIso, effShutterS, manualShutterS, astroDurationSec, effAstroSubS, astroSubShutterSec, tlDurationMin, tlVideoSec]);
 
   return (
     <View
@@ -922,6 +1148,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                 if (isDisabled) return;
                 hapticTick();
                 setActiveParam(tab.id);
+                bumpInteraction();
               }}
               accessibilityRole="tab"
               accessibilityState={{ selected, disabled: isDisabled }}
@@ -966,7 +1193,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               testID="ruler-date"
               icon={<Calendar size={12} color={TEXT} />}
               label={L3(language, '달력', 'Calendar', 'カレンダー')}
-              onPress={onOpenCalendar}
+              onPress={() => { bumpInteraction(); onOpenCalendar(); }}
             />
           ) : null}
         </View>
@@ -979,41 +1206,48 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
         <View style={styles.rightActions}>
           {(activeParam === 'time' || activeParam === 'date') && showNow && onNow ? (
-            <GlassChip testID="ruler-now" label={L3(language, '지금', 'Now', '今')} onPress={onNow} />
+            <GlassChip testID="ruler-now" label={L3(language, '지금', 'Now', '今')} onPress={() => { bumpInteraction(); onNow(); }} />
           ) : null}
           {activeParam === 'ev' && Math.abs(exposure) >= 0.05 ? (
             <GlassChip
               label="0 EV"
               icon={<RotateCcw size={11} color={TEXT} />}
-              onPress={() => { hapticTick(); onExposureChange(0); }}
+              onPress={() => { hapticTick(); bumpInteraction(); onExposureChange(0); }}
             />
           ) : null}
           {activeParam === 'zoom' && Math.abs(zoomX - 1) >= 0.05 ? (
             <GlassChip
               label="1×"
               icon={<RotateCcw size={11} color={TEXT} />}
-              onPress={() => { hapticTick(); onZoomChange(1); }}
+              onPress={() => { hapticTick(); bumpInteraction(); onZoomChange(1); }}
             />
           ) : null}
           {activeParam === 'height' && Math.abs(eyeHeightM - 1.6) >= 0.15 ? (
             <GlassChip
               label="1.6m"
               icon={<RotateCcw size={11} color={TEXT} />}
-              onPress={() => { hapticTick(); onEyeHeightChange(1.6); }}
+              onPress={() => { hapticTick(); bumpInteraction(); onEyeHeightChange(1.6); }}
             />
           ) : null}
           {activeParam === 'iso' && manualIso != null ? (
             <GlassChip
               label="Auto"
               icon={<RotateCcw size={11} color={TEXT} />}
-              onPress={() => { hapticTick(); onIsoChange(null); }}
+              onPress={() => { hapticTick(); bumpInteraction(); onIsoChange(null); }}
             />
           ) : null}
           {activeParam === 'shutter' && manualShutterS != null ? (
             <GlassChip
               label="Auto"
               icon={<RotateCcw size={11} color={TEXT} />}
-              onPress={() => { hapticTick(); onShutterChange(null); }}
+              onPress={() => { hapticTick(); bumpInteraction(); onShutterChange(null); }}
+            />
+          ) : null}
+          {activeParam === 'astroSubShutter' && astroSubShutterSec != null ? (
+            <GlassChip
+              label="Auto"
+              icon={<RotateCcw size={11} color={TEXT} />}
+              onPress={() => { hapticTick(); bumpInteraction(); onAstroSubShutterChange?.(null); }}
             />
           ) : null}
         </View>

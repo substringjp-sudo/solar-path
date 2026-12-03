@@ -78,7 +78,7 @@ import { AstroCaptureNightOverlay, type AstroNightPhase } from './AstroCamera/As
 import { AstroResultView } from './AstroCamera/AstroResultView';
 import { DirectionGuideOverlay } from './AstroCamera/DirectionGuideOverlay';
 import { captureKeyFor, modeList } from '../utils/modeStrip';
-import { TimelapsePanel, kindLabel as timelapseKindLabel } from './AstroCamera/TimelapsePanel';
+import { TimelapsePanel, autoStackSize, kindLabel as timelapseKindLabel } from './AstroCamera/TimelapsePanel';
 import { ResultCompare } from './ResultCompare';
 import { forecastLine, sunFractionInPhoto } from '../utils/resultCompare';
 import { useTimelapseRun } from '../hooks/useTimelapseRun';
@@ -96,7 +96,10 @@ import { sceneSummary } from '../utils/savedScenes';
 import { ExposureCells } from './AstroCamera/ExposureCells';
 import { CornerExposureBadge } from './AstroCamera/CornerExposureBadge';
 import { CameraFrame } from './AstroCamera/CameraFrame';
-import { SandboxMasterDial } from './glass/SandboxMasterDial';
+import { SandboxMasterDial, type SandboxDialParam } from './glass/SandboxMasterDial';
+
+const CAM_PHOTO_HIDDEN: readonly SandboxDialParam[] = ['date', 'time', 'height'];
+const CAM_SPECIAL_HIDDEN: readonly SandboxDialParam[] = ['date', 'time', 'height', 'shutter'];
 import { CameraLensZoomSection, type LensOption } from './AstroCamera/CameraLensZoomSection';
 import { VirtualCameraBagModal } from './AstroCamera/VirtualCameraBagModal';
 import { ViewfinderOpticsOverlay, ZoneSystemBar } from './AstroCamera/ViewfinderOpticsOverlay';
@@ -445,6 +448,9 @@ export const SunCamera: React.FC<SunCameraProps> = ({
   const cameraScene = useCelestialStore(s => s.cameraScene);
   const cameraHandoff = useCelestialStore(s => s.cameraHandoff);
   const [handoffTlPlan, setHandoffTlPlan] = useState<TimelapsePlan | null>(null);
+  const [tlPlan, setTlPlan] = useState<TimelapsePlan>(() =>
+    planTimelapse({ totalMin: 60, videoSec: 10, fps: 30, kind: 'plain', stackSize: 1 }),
+  );
   const activeTlPlanRef = useRef<TimelapsePlan | null>(null);
   const [topInfoExpanded, setTopInfoExpanded] = useState(false);
   const [alignMenuOpen, setAlignMenuOpen] = useState(false);
@@ -472,6 +478,7 @@ export const SunCamera: React.FC<SunCameraProps> = ({
     if (cameraHandoff.gearBag) setGearBag(cameraHandoff.gearBag);
     if (cameraHandoff.timelapsePlan) {
       setHandoffTlPlan(cameraHandoff.timelapsePlan);
+      setTlPlan(cameraHandoff.timelapsePlan);
       activeTlPlanRef.current = cameraHandoff.timelapsePlan;
     }
     setEclipseOn(false);
@@ -2727,8 +2734,17 @@ export const SunCamera: React.FC<SunCameraProps> = ({
                             peak={tlPeak}
                             lowCloud={tlLowCloud}
                             sunAltAt={tlSunAltAt}
-                            initialPlan={handoffTlPlan}
-                            onPlanChange={(p) => { activeTlPlanRef.current = p; }}
+                            initialPlan={tlPlan}
+                            onPlanChange={(p) => {
+                              activeTlPlanRef.current = p;
+                              setTlPlan(prev => (
+                                prev.totalMin === p.totalMin
+                                && prev.targetVideoSec === p.targetVideoSec
+                                && prev.kind === p.kind
+                                  ? prev
+                                  : p
+                              ));
+                            }}
                             onClose={() => setCamStage('min')}
                           />
                         </>
@@ -2752,32 +2768,66 @@ export const SunCamera: React.FC<SunCameraProps> = ({
                       }
               }
               ruler={null}
-              customRuler={
-                <SandboxMasterDial
-                  language={language}
-                  timeMs={currentTime.getTime()}
-                  tz={tzHours}
-                  nowMs={Date.now()}
-                  live={false}
-                  showNow={false}
-                  onTimeChange={() => {}}
-                  onDatePreview={() => {}}
-                  exposure={exposure}
-                  onExposureChange={(ev) => setExposure(Math.max(-1, Math.min(1, ev)))}
-                  zoomX={currentMagnification}
-                  onZoomChange={setMagnification}
-                  eyeHeightM={1.6}
-                  onEyeHeightChange={() => {}}
-                  manualIso={manualPhotoIso}
-                  onIsoChange={setManualPhotoIso}
-                  manualShutterS={manualPhotoShutterS}
-                  onShutterChange={setManualPhotoShutterS}
-                  expoAdvice={expoAdvice}
-                  shutterDisabled={cameraTab === 'astro' || timelapseMode}
-                  hiddenParams={['date', 'time', 'height']}
-                  initialParam="zoom"
-                />
-              }
+              customRuler={(() => {
+                const isAstroTab = cameraTab === 'astro' && !timelapseMode;
+                const updateTlPlan = (patch: { totalMin?: number; videoSec?: number }) => {
+                  setTlPlan(prev => {
+                    const totalMin = patch.totalMin ?? prev.totalMin;
+                    const videoSec = patch.videoSec ?? prev.targetVideoSec;
+                    const stackSize = prev.kind === 'stacked' ? autoStackSize(totalMin, videoSec, 30) : 1;
+                    const next = planTimelapse({ totalMin, videoSec, fps: 30, kind: prev.kind, stackSize });
+                    activeTlPlanRef.current = next;
+                    return next;
+                  });
+                };
+                return (
+                  <SandboxMasterDial
+                    language={language}
+                    timeMs={currentTime.getTime()}
+                    tz={tzHours}
+                    nowMs={Date.now()}
+                    live={false}
+                    showNow={false}
+                    onTimeChange={() => {}}
+                    onDatePreview={() => {}}
+                    exposure={exposure}
+                    onExposureChange={(ev) => setExposure(Math.max(-1, Math.min(1, ev)))}
+                    zoomX={currentMagnification}
+                    onZoomChange={setMagnification}
+                    eyeHeightM={1.6}
+                    onEyeHeightChange={() => {}}
+                    manualIso={isAstroTab ? astroSettings.iso : manualPhotoIso}
+                    onIsoChange={
+                      isAstroTab
+                        ? (iso) => setAstroSettings(s => ({ ...s, iso: iso ?? 1600 }))
+                        : setManualPhotoIso
+                    }
+                    manualShutterS={manualPhotoShutterS}
+                    onShutterChange={setManualPhotoShutterS}
+                    expoAdvice={expoAdvice}
+                    shutterDisabled={false}
+                    hiddenParams={isAstroTab || timelapseMode ? CAM_SPECIAL_HIDDEN : CAM_PHOTO_HIDDEN}
+                    initialParam="zoom"
+                    astroDurationSec={isAstroTab ? astroSettings.durationSec : undefined}
+                    onAstroDurationChange={
+                      isAstroTab
+                        ? (durationSec) => setAstroSettings(s => ({ ...s, durationSec }))
+                        : undefined
+                    }
+                    astroSubShutterSec={isAstroTab ? astroSettings.manualSubExposureSec : undefined}
+                    astroAutoSubShutterSec={isAstroTab ? astroShotSummary.autoRecommendedSec : undefined}
+                    onAstroSubShutterChange={
+                      isAstroTab
+                        ? (manualSubExposureSec) => setAstroSettings(s => ({ ...s, manualSubExposureSec }))
+                        : undefined
+                    }
+                    tlDurationMin={timelapseMode ? tlPlan.totalMin : undefined}
+                    onTlDurationChange={timelapseMode ? (totalMin) => updateTlPlan({ totalMin }) : undefined}
+                    tlVideoSec={timelapseMode ? tlPlan.targetVideoSec : undefined}
+                    onTlVideoSecChange={timelapseMode ? (videoSec) => updateTlPlan({ videoSec }) : undefined}
+                  />
+                );
+              })()}
               left={
                 <GlassChip
                   label=""

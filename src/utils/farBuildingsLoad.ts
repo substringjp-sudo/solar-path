@@ -26,6 +26,7 @@ import { concatPickIndex } from './buildingPick';
 import {
   FAR_MAX_BUILDINGS,
   FAR_MAX_TILES,
+  lonLatToEastSouth,
   planFarTiles,
   selectVisibleFar,
   type FarCandidate,
@@ -100,6 +101,8 @@ export interface FarLoadArgs {
   /** 이미 읽은 타일(이어 받기). 이 맵에 새로 읽은 타일이 더해집니다. */
   existing?: Map<string, FarTileData>;
   signal?: AbortSignal;
+  outerM?: number;
+  minVisibleDeg?: number;
   maxTiles?: number;
   maxBytes?: number;
   perTileCap?: number;
@@ -130,7 +133,12 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   const loadTile = args.loadTile ?? loadTileFromNetwork;
   const maxBytes = args.maxBytes ?? FAR_MAX_BYTES;
   const perTileCap = args.perTileCap ?? FAR_PER_TILE_CAP;
-  const plan = planFarTiles(profile, sample, lat, lon, { sector: args.sector, maxTiles: args.maxTiles ?? FAR_MAX_TILES });
+  const plan = planFarTiles(profile, sample, lat, lon, {
+    sector: args.sector,
+    outerM: args.outerM,
+    minVisibleDeg: args.minVisibleDeg,
+    maxTiles: args.maxTiles ?? FAR_MAX_TILES,
+  });
   const todo = plan.tiles.filter(t => !tiles.has(tileKey(t)));
   let next = 0, done = 0, bytes = 0, fetched = 0, failed = 0, truncated = false;
 
@@ -146,7 +154,11 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
         bytes += b;
         if (signal?.aborted) return;
         const cands = layer ? candidatesFromLayer(tc, layer) : [];
-        const picks = selectVisibleFar(profile, sample, lat, lon, cands, { maxBuildings: perTileCap });
+        const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
+          outerM: args.outerM,
+          minVisibleDeg: args.minVisibleDeg,
+          maxBuildings: perTileCap,
+        });
         tiles.set(tileKey(tc), { key: tileKey(tc), picks, bytes: b });
         fetched++;
       } catch {
@@ -174,6 +186,65 @@ export function picksToElements(tiles: Iterable<FarTileData>, cap = FAR_MAX_BUIL
       : { height: p.item.heightM.toFixed(2) },
     geometry: p.item.ring,
   }));
+}
+
+/** 원거리 건물의 층별 야간 불빛 점 데이터(3D 메시 없이 점만 렌더링). */
+export interface FarBuildingLightData {
+  /** [eastM, localY, southM] × count */
+  positions: Float32Array;
+  /** [turnOffThreshold(0..1), toneSeed(0..1)] × count */
+  seeds: Float32Array;
+  count: number;
+}
+
+function hash01(a: number, b: number, c: number): number {
+  const x = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/** 읽은 원거리 타일에서 건물당 대략 층별 1개씩 야간 창문 불빛 좌표를 추출합니다. */
+export function buildFarBuildingLights(
+  tiles: Iterable<FarTileData>,
+  lat0: number,
+  lon0: number,
+  opts: { floorHeightM?: number; maxFloorsPerBldg?: number; maxPoints?: number } = {},
+): FarBuildingLightData | null {
+  const floorHeightM = opts.floorHeightM ?? 3.2;
+  const maxFloorsPerBldg = opts.maxFloorsPerBldg ?? 24;
+  const maxPoints = opts.maxPoints ?? 28000;
+  const all: Array<FarPick<FarBuildingCandidate>> = [];
+  for (const t of tiles) for (const p of t.picks) all.push(p);
+  if (all.length === 0) return null;
+  all.sort((a, b) => b.visibleDeg - a.visibleDeg);
+
+  const posList: number[] = [];
+  const seedList: number[] = [];
+  let count = 0;
+  for (const pick of all) {
+    if (count >= maxPoints) break;
+    const b = pick.item;
+    const [eastM, southM] = lonLatToEastSouth(lat0, lon0, b.lat, b.lon);
+    const usableH = Math.max(floorHeightM, b.heightM - b.minHeightM);
+    const floors = Math.max(1, Math.min(maxFloorsPerBldg, Math.round(usableH / floorHeightM)));
+    const stepY = usableH / floors;
+    for (let f = 0; f < floors && count < maxPoints; f++) {
+      const h1 = hash01(eastM, southM, f + 1);
+      const h2 = hash01(eastM + 17.3, southM - 11.7, f + 5);
+      const h3 = hash01(eastM - 9.1, southM + 23.4, f + 13);
+      const jx = (h1 - 0.5) * 5.0;
+      const jz = (h2 - 0.5) * 5.0;
+      const localY = b.minHeightM + (f + 0.5) * stepY;
+      posList.push(eastM + jx, localY, southM + jz);
+      seedList.push(h3, h2);
+      count++;
+    }
+  }
+  if (count === 0) return null;
+  return {
+    positions: new Float32Array(posList),
+    seeds: new Float32Array(seedList),
+    count,
+  };
 }
 
 /**

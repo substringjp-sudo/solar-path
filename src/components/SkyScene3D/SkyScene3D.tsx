@@ -125,7 +125,7 @@ import {
 } from './BuildingField';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildingTiles';
 import type { LoadProgress } from '../../utils/loadProgress';
-import { loadFarBuildings, type FarTileData } from '../../utils/farBuildingsLoad';
+import { buildFarBuildingLights, loadFarBuildings, type FarTileData } from '../../utils/farBuildingsLoad';
 import { fetchUrbanMask } from '../../utils/mvtTiles';
 import { type BuildingCover } from '../../utils/demBuildingFlatten';
 import {
@@ -497,6 +497,18 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const farTilesRef = useRef<Map<string, FarTileData>>(new Map());
   const farLocKeyRef = useRef('');
   const farAbortRef = useRef<AbortController | null>(null);
+  /** 밤 전용 원거리 건물 불빛 점광(3D 메시 없이 좌표·높이만 추출). */
+  const farLightTilesRef = useRef<Map<string, FarTileData>>(new Map());
+  const farLightLocKeyRef = useRef('');
+  const farLightLoadingRef = useRef(false);
+  const farLightAbortRef = useRef<AbortController | null>(null);
+  const applyFarBuildingLights = (lat: number, lng: number) => {
+    const field = buildingFieldRef.current;
+    if (!field) return;
+    const combined = new Map<string, FarTileData>(farLightTilesRef.current);
+    for (const [k, v] of farTilesRef.current) combined.set(k, v);
+    field.setFarBuildingLights(buildFarBuildingLights(combined.values(), lat, lng));
+  };
   /** 핸들(한 번만 만들어짐)이 읽는 관측 중심 위경도 — 매 렌더 갱신 */
   const bldCenterRef = useRef<{ lat: number; lng: number }>({ lat: 0, lng: 0 });
   /** 땅 프로필·스카이라인 캐시(해·달 걸기, 계산 과정 보기) — 지형 패치 번호와 눈 높이가 같은 동안 재사용. */
@@ -1144,6 +1156,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const hfov = (2 * Math.atan(Math.tan((fovRef.current * Math.PI) / 360) * (w > 0 && h > 0 ? w / h : 1)) * 180) / Math.PI;
       const sector = { azDeg: cameraAzRef.current, halfWidthDeg: Math.min(90, hfov / 2 + 6) };
       farAbortRef.current?.abort();
+      farLightAbortRef.current?.abort();
       const ctl = new AbortController();
       farAbortRef.current = ctl;
       const res = await loadFarBuildings({ lat, lon: lng, eyeM: eye, sample, sector, existing: farTilesRef.current, signal: ctl.signal, onProgress: opts?.onProgress });
@@ -1151,6 +1164,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng);
       mergedBuildingRef.current = merged;
       field.setBuildings(merged);
+      applyFarBuildingLights(lat, lng);
       const hm = field.heightMap();
       terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
       demSerialRef.current += 1;
@@ -2566,6 +2580,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     buildingField.lampPoints.renderOrder = -0.465;
     scene.add(buildingField.lampPoints);
     assignLayer(buildingField.lampPoints, LAYER_MID);
+    buildingField.farLightPoints.renderOrder = -0.464;
+    scene.add(buildingField.farLightPoints);
+    assignLayer(buildingField.farLightPoints, LAYER_MID);
     scene.add(buildingField.distMesh);
     assignLayer(buildingField.distMesh, LAYER_TERRAIN_DIST);
     scene.add(buildingField.litMesh);
@@ -3051,67 +3068,103 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         useCelestialStore.getState().isGestureBlocked ||
         volPendingRef.current;
       const focusBucketNow = () => Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000;
+      const buildBucketInput = (bMs: number) => {
+        const bDate = new Date(bMs);
+        const bWx = getInterpolatedWeather(vPath, bDate);
+        return live.buildLiveScene({
+          lat: vLat, lon: vLon, heightM: vElev, date: bDate,
+          pathData: vPath, obs: bWx[0] ?? null, interpolatedWeather: bWx,
+          az: effectiveAz, el: effectiveElev, fov: camera.fov,
+          altitudeM, metar: metarSnap, metars: metarsSnap,
+          cloudSpeed: skySettingsRef.current.volumetricCloudSpeed,
+          cloudLife: skySettingsRef.current.volumetricCloudLife,
+          fill: fillSnap,
+        }).input;
+      };
       const nearbyBuckets = hourBuckets.filter((bMs) => Math.abs(bMs - vBucketMs) <= 2 * 3600000);
+      const restBuckets = hourBuckets.filter((bMs) => Math.abs(bMs - vBucketMs) > 2 * 3600000);
       (async () => {
         const totalHours = nearbyBuckets.length;
         const readyMs: number[] = [];
         setVolumetricStatus({ prewarm: { active: totalHours > 0, done: 0, total: totalHours, readyMs: [] }, prewarmDone: totalHours === 0 });
-        if (totalHours === 0) return;
-        await new Promise(r => setTimeout(r, 60));
-        const tPrewarmAll = perfStart('Prewarm', `nearbyPrewarm(buckets=${totalHours})`);
-        let bakedCount = 0;
-        let reportedActive = true;
-        const remaining = nearbyBuckets.slice();
-        for (let idx = 0; idx < totalHours; idx++) {
-          if (aborted) { perfEnd(tPrewarmAll, `aborted at ${idx}/${totalHours}`); return; }
-          while (shouldPausePrewarm() && !aborted) {
-            await new Promise(r => setTimeout(r, 60));
-          }
-          if (aborted) { perfEnd(tPrewarmAll, `aborted at ${idx}/${totalHours}`); return; }
-          // 막대가 움직였으면 지금 가리키는 시간 칸에 가장 가까운 것부터.
-          const bMs = nextPrewarmBucket(remaining, focusBucketNow())!;
-          remaining.splice(remaining.indexOf(bMs), 1);
-          const bDate = new Date(bMs);
-          const bWx = getInterpolatedWeather(vPath, bDate);
-          const input = live.buildLiveScene({
-            lat: vLat, lon: vLon, heightM: vElev, date: bDate,
-            pathData: vPath, obs: bWx[0] ?? null, interpolatedWeather: bWx,
-            az: effectiveAz, el: effectiveElev, fov: camera.fov,
-            altitudeM, metar: metarSnap, metars: metarsSnap, cloudSpeed: skySettingsRef.current.volumetricCloudSpeed, cloudLife: skySettingsRef.current.volumetricCloudLife, fill: fillSnap,
-          }).input;
-          const alreadyCached = vol.hasCachedScene?.(input, false) ?? false;
-          if (!alreadyCached) {
-            if (!reportedActive) {
-              reportedActive = true;
-              setVolumetricStatus({ prewarm: { active: true, done: idx, total: totalHours, readyMs: readyMs.slice() } });
+        if (totalHours > 0) {
+          await new Promise(r => setTimeout(r, 60));
+          const tPrewarmAll = perfStart('Prewarm', `nearbyPrewarm(buckets=${totalHours})`);
+          let bakedCount = 0;
+          let reportedActive = true;
+          const remaining = nearbyBuckets.slice();
+          for (let idx = 0; idx < totalHours; idx++) {
+            if (aborted) { perfEnd(tPrewarmAll, `aborted at ${idx}/${totalHours}`); return; }
+            while (shouldPausePrewarm() && !aborted) {
+              await new Promise(r => setTimeout(r, 60));
             }
-            const tOne = perfStart('Prewarm', `bucket(${idx + 1}/${totalHours})`);
-            await vol.prewarmScenesAsync!(
-              [input],
-              () => aborted,
-              (_d, _t, bucketFrac) => {
-                if (!aborted) {
-                  setVolumetricStatus({
-                    prewarm: { active: true, done: idx, total: totalHours, bucketProgress: bucketFrac ?? 0, readyMs: readyMs.slice() },
-                  });
-                }
-              },
-              shouldPausePrewarm,
-              true,
-            );
-            perfEnd(tOne);
-            bakedCount++;
-            if (aborted) { perfEnd(tPrewarmAll, `aborted after bake ${idx + 1}/${totalHours}`); return; }
-            await new Promise(r => setTimeout(r, 50));
+            if (aborted) { perfEnd(tPrewarmAll, `aborted at ${idx}/${totalHours}`); return; }
+            // 막대가 움직였으면 지금 가리키는 시간 칸에 가장 가까운 것부터.
+            const bMs = nextPrewarmBucket(remaining, focusBucketNow())!;
+            remaining.splice(remaining.indexOf(bMs), 1);
+            const input = buildBucketInput(bMs);
+            const alreadyCached = vol.hasCachedScene?.(input, false) ?? false;
+            if (!alreadyCached) {
+              if (!reportedActive) {
+                reportedActive = true;
+                setVolumetricStatus({ prewarm: { active: true, done: idx, total: totalHours, readyMs: readyMs.slice() } });
+              }
+              const tOne = perfStart('Prewarm', `bucket(${idx + 1}/${totalHours})`);
+              await vol.prewarmScenesAsync!(
+                [input],
+                () => aborted,
+                (_d, _t, bucketFrac) => {
+                  if (!aborted) {
+                    setVolumetricStatus({
+                      prewarm: { active: true, done: idx, total: totalHours, bucketProgress: bucketFrac ?? 0, readyMs: readyMs.slice() },
+                    });
+                  }
+                },
+                shouldPausePrewarm,
+                true,
+              );
+              perfEnd(tOne);
+              bakedCount++;
+              if (aborted) { perfEnd(tPrewarmAll, `aborted after bake ${idx + 1}/${totalHours}`); return; }
+              await new Promise(r => setTimeout(r, 50));
+            }
+            const done = idx + 1;
+            readyMs.push(bMs);
+            setVolumetricStatus({
+              prewarm: { active: done < totalHours, done, total: totalHours, bucketProgress: 0, readyMs: readyMs.slice() },
+            });
           }
-          const done = idx + 1;
-          readyMs.push(bMs);
-          setVolumetricStatus({
-            prewarm: { active: done < totalHours, done, total: totalHours, bucketProgress: 0, readyMs: readyMs.slice() },
-          });
+          perfEnd(tPrewarmAll, `baked=${bakedCount}/${totalHours}`);
         }
-        perfEnd(tPrewarmAll, `baked=${bakedCount}/${totalHours}`);
-        if (!aborted) setVolumetricStatus({ prewarmDone: true });
+        if (!aborted) setVolumetricStatus({ prewarm: null, prewarmDone: true });
+
+        // Phase 2: ±2시간 초기 프리워밍 완료 후, 당일 나머지 시간대를 배너 없이 유휴 시간에 조용히 미리 굽습니다.
+        if (restBuckets.length > 0 && !aborted) {
+          const restRemaining = restBuckets.slice();
+          const pauseBg = () => shouldPausePrewarm() || isSlidingRef.current;
+          while (restRemaining.length > 0) {
+            if (aborted) return;
+            while (pauseBg() && !aborted) {
+              await new Promise(r => setTimeout(r, 120));
+            }
+            if (aborted) return;
+            const bMs = nextPrewarmBucket(restRemaining, focusBucketNow());
+            if (bMs == null) break;
+            restRemaining.splice(restRemaining.indexOf(bMs), 1);
+            const input = buildBucketInput(bMs);
+            if (!(vol.hasCachedScene?.(input, false) ?? false)) {
+              await vol.prewarmScenesAsync!(
+                [input],
+                () => aborted,
+                undefined,
+                pauseBg,
+                false,
+              );
+            }
+            if (aborted) return;
+            await new Promise(r => setTimeout(r, 120));
+          }
+        }
       })().catch(() => {
         if (!aborted) setVolumetricStatus({ prewarm: null, prewarmDone: true });
       });
@@ -3247,10 +3300,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }
         }
         if (volKeyChanged && live) {
-          const curWx = vPath.length ? getInterpolatedWeather(vPath, vDate) : (weatherRef.current ?? []);
+          // 프리워밍과 같은 시간대 버킷(vBucketMs) 날씨로 구름 타일 캐시를 조회·생성해 분 단위 스크롤에서 불필요한 재계산을 막습니다.
+          const vBucketDate = vPath.length ? new Date(vBucketMs) : vDate;
+          const bucketWx = vPath.length ? vWx : (weatherRef.current ?? []);
           const built = live.buildLiveScene({
-            lat: vLat, lon: vLon, heightM: vElev, date: vDate, pathData: vPath,
-            obs: curWx[0] ?? vObs, interpolatedWeather: curWx.length ? curWx : vWx,
+            lat: vLat, lon: vLon, heightM: vElev, date: vBucketDate, pathData: vPath,
+            obs: bucketWx[0] ?? vObs, interpolatedWeather: bucketWx.length ? bucketWx : vWx,
             az: effectiveAz, el: effectiveElev, fov: camera.fov, altitudeM,
             metar: metarRef.current, metars: metarsRef.current, cloudSpeed: skySettingsRef.current.volumetricCloudSpeed, cloudLife: skySettingsRef.current.volumetricCloudLife, fill: skySettingsRef.current.volumetricFill ?? true,
           });
@@ -3263,7 +3318,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             volPendingRef.current = false;
             vol.setScene(built.input);
             volSceneOriginRef.current = { latitude: vLat, longitude: vLon };
-            lastVolContMinRef.current = Math.floor(vDate.getTime() / 60000);
+            lastVolContMinRef.current = null;
             volumetricStats.weatherMs = vol.weatherMs();
             volHasSceneRef.current = true;
             if (!isSlidingNow) setVolumetricStatus({ buildingScene: false, summary: built.summary + layerOpticsNote(built.input.layers, vol.physicsInfo()) });
@@ -3956,6 +4011,61 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const lampPxRatio = pxRows > 0 ? 0.1 : PixelRatio.get();
       buildingFieldRef.current.setLampGlow(lampGlow, lampPxRatio);
       terrainFieldRef.current?.setLampGlow(lampGlow);
+
+      // 밤·박명(해 < 5°)이고 도시 불빛이 켜졌을 때만 3D 메시 없이 원거리 건물 층별 불빛 점 데이터를 자동 로드합니다.
+      if (sunAltRef.current < 5 && cityLightsOn && !farLightLoadingRef.current && demPatchRef.current && rendererRef.current) {
+        const center = bldCenterRef.current;
+        const hasCenter = Number.isFinite(center.lat) && Number.isFinite(center.lng) && (center.lat !== 0 || center.lng !== 0);
+        if (hasCenter) {
+          const lightLocKey = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
+          if (farLightLocKeyRef.current !== lightLocKey) {
+            const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
+            if (sample) {
+              const patch = demPatchRef.current;
+              const maskPatch = demMaskPatchRef.current;
+              const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
+              const eye = ground + (eyeHeightRef.current ?? 1.6);
+              farLightAbortRef.current?.abort();
+              const ctl = new AbortController();
+              farLightAbortRef.current = ctl;
+              farLightLoadingRef.current = true;
+              const cLat = center.lat;
+              const cLng = center.lng;
+              if (farLightTilesRef.current.size > 0) {
+                farLightTilesRef.current = new Map();
+                applyFarBuildingLights(cLat, cLng);
+              }
+              loadFarBuildings({
+                lat: cLat,
+                lon: cLng,
+                eyeM: eye,
+                sample,
+                existing: farLightTilesRef.current,
+                outerM: 30000,
+                minVisibleDeg: 0.03,
+                maxTiles: 50,
+                maxBytes: 12 * 1024 * 1024,
+                perTileCap: 500,
+                signal: ctl.signal,
+              })
+                .then(() => {
+                  if (ctl.signal.aborted || !buildingFieldRef.current) return;
+                  farLightLocKeyRef.current = lightLocKey;
+                  buildingFieldRef.current.setPatch(patch, patch, maskPatch);
+                  applyFarBuildingLights(cLat, cLng);
+                  applyEye();
+                  requestRender(4);
+                })
+                .catch(() => {})
+                .finally(() => {
+                  if (farLightAbortRef.current === ctl) {
+                    farLightLoadingRef.current = false;
+                  }
+                });
+            }
+          }
+        }
+      }
     }
     if (seaPlaneRef.current) {
       const u = seaPlaneRef.current.material.uniforms;
@@ -4788,6 +4898,13 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }
           // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
           if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
+          if (farLightLocKeyRef.current && farLightLocKeyRef.current !== key) {
+            farLightAbortRef.current?.abort();
+            farLightTilesRef.current = new Map();
+            farLightLocKeyRef.current = '';
+            farLightLoadingRef.current = false;
+            buildingFieldRef.current.setFarBuildingLights(null);
+          }
           nearBuildingDataRef.current = meshData;
           const merged = mergeBuildings(meshData, farTilesRef.current, bldLat, bldLng);
           mergedBuildingRef.current = merged;
@@ -4863,6 +4980,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       }
       urbanLoadedKeyRef.current = null;
       farAbortRef.current?.abort();
+      farLightAbortRef.current?.abort();
       if (buildingFieldRef.current) {
         buildingFieldRef.current.dispose();
         buildingFieldRef.current = null;
