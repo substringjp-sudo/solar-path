@@ -946,7 +946,9 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
         1,
       );
       const fairCapCu = 360 + 940 * Math.pow(coverFrac, 0.75);
-      const fairCapSc = 320 + 680 * Math.pow(coverFrac, 0.75);
+      // 2026-12-03 층적운 두께 상한을 낮춤(320 + 680·c^0.75 → 200 + 400·c^0.75, 운량 50 % 720 → 440 m, 100 % 1000 → 600 m).
+      //   층적운 두께는 대개 200 ~ 700 m. 예전 상한에선 세포 파장(2.75 × 두께)과 옆면이 커져 50 % 날에도 화면을 덮는 혹 · 벽이 됨(.harness/thick_cmp.png).
+      const fairCapSc = 200 + 400 * Math.pow(coverFrac, 0.75);
       const fairCapBlend = Math.round(((fairCapSc + (fairCapCu - fairCapSc) * convW) * (1 + 0.35 * sheetW)) / 50) * 50;
       if (g === 'cu' || g === 'sc') {
         thicknessM = thicknessM != null ? Math.min(thicknessM, fairCapBlend, CU_MAX_THICK_M) : fairCapBlend;
