@@ -144,11 +144,12 @@ void main() {
 const LAMP_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
 uniform float uLampPx;
 varying float vElevSin;
+varying float vDistGain;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  // 240 m 이내의 가까운 가로등은 3D 가로등 형태(lampMesh3D)가 전담하므로 점 스프라이트를 그리지 않음
-  if (d < 240.0) {
+  // 240 m 이내의 가까운 가로등은 3D 가로등 형태(lampMesh3D)가 전담하고, 30 km 밖은 생략합니다.
+  if (d < 240.0 || d > 30500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     return;
@@ -161,7 +162,9 @@ void main() {
   vElevSin = p.y / max(length(p), 0.001);
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
-  gl_PointSize = clamp(uLampPx * 200.0 / d, 3.0 * uLampPx, 10.0 * uLampPx);
+  float szRaw = uLampPx * 2400.0 / max(d, 260.0);
+  gl_PointSize = clamp(szRaw, 1.85 * uLampPx, 8.5 * uLampPx);
+  vDistGain = clamp(pow(szRaw / gl_PointSize, 0.35), 0.38, 1.0);
 }
 `;
 const LAMP_FRAG = /* glsl */ `
@@ -169,29 +172,36 @@ precision highp float;
 ${ATMOSPHERE_GLSL}
 varying float vDistM;
 varying float vElevSin;
+varying float vDistGain;
 uniform float uLampGlow;
 uniform float uBeta;
 uniform float uAngstrom;
 uniform float uElevScale;
 void main() {
-  if (vDistM < 240.0 || uLampGlow <= 0.001) discard;
+  if (vDistM < 240.0 || vDistM > 30500.0 || uLampGlow <= 0.001) discard;
   vec2 q = gl_PointCoord * 2.0 - 1.0;
-  if (dot(q, q) > 1.0) discard;
-  // 지평선 위 하늘과 겹쳐 별과 혼동되는 것을 원천 차단 (지평선 아래 도로만 은은히 표시)
-  float skyGuard = 1.0 - smoothstep(-0.004, 0.016, vElevSin);
+  float r2Center = dot(q, q);
+  if (r2Center > 1.0) discard;
+  // 지형 깊이 버퍼가 산 뒤를 가리지만, 높은 하늘 영역과 겹치는 예외를 막는 완만한 상단 가드
+  float skyGuard = 1.0 - smoothstep(0.18, 0.28, vElevSin);
   if (skyGuard <= 0.002) discard;
-  vec2 bulb = vec2(q.x * 0.85, (q.y + 0.42) * 1.35);
+  // 근거리(240~1400 m)는 갓 아래 전구 비대칭 모양을 유지하고, 원거리(1.4~30 km)는 대칭 점광으로 전환해 일렬 도로 선이 끊기거나 깜빡이지 않게 함
+  float hoodW = 1.0 - smoothstep(1100.0, 2400.0, vDistM);
+  vec2 bulb = mix(q, vec2(q.x * 0.85, (q.y + 0.42) * 1.35), hoodW);
   float r2 = dot(bulb, bulb);
-  float hood = smoothstep(-0.22, 0.04, q.y + 0.42);
-  float core = exp(-r2 * 22.0) * hood;
-  float halo = exp(-r2 * 5.2) * mix(0.2, 1.0, hood);
-  float intensity = core + halo * 0.7;
-  if (intensity <= 0.003) discard;
+  float hood = mix(1.0, smoothstep(-0.22, 0.04, q.y + 0.42), hoodW);
   vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
+  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
+  float core = exp(-r2 * mix(18.0, 22.0, hoodW)) * hood;
+  float halo = exp(-r2 * mix(mix(4.4, 2.8, hazeAmt), 5.2, hoodW)) * mix(0.2, 1.0, hood);
+  float intensity = core + halo * 0.72;
+  if (intensity <= 0.003) discard;
   float nearIn = smoothstep(240.0, 330.0, vDistM);
-  float fade = (1.0 - smoothstep(1350.0, 1580.0, vDistM)) * nearIn;
-  vec3 col = vec3(1.00, 0.93, 0.78) * core + vec3(1.00, 0.56, 0.16) * halo * 0.7;
-  gl_FragColor = vec4(col * uLampGlow * T * fade * skyGuard, 1.0);
+  float fade = (1.0 - smoothstep(26000.0, 30500.0, vDistM)) * nearIn;
+  vec3 Tsoft = pow(max(T, vec3(0.02)), vec3(0.30));
+  vec3 Teff = mix(T, Tsoft, smoothstep(900.0, 2200.0, vDistM));
+  vec3 col = vec3(1.00, 0.93, 0.78) * core + vec3(1.00, 0.56, 0.16) * halo * 0.72;
+  gl_FragColor = vec4(col * uLampGlow * Teff * fade * skyGuard * vDistGain, 1.0);
 }
 `;
 
@@ -510,6 +520,10 @@ uniform vec2  uBldEyeOffset;
 uniform sampler2D uBldHeightTex;
 uniform float uBldHeightValid;
 uniform float uBldHeightHalfM;
+uniform float uSnowCover;
+uniform float uSnowLineM;
+uniform float uSnowBeltM;
+uniform float uObsElevM;
 
 varying vec3  vNormalW;
 varying float vDistM;
@@ -616,6 +630,8 @@ void bf_facadeMaterial(
 
   float massFade = (1.0 - smoothstep(950.0, 2400.0, vDistM)) * (1.0 - uFlatFacade);
   float seedVal = bSeed.x * 1.31 + bSeed.y * 2.17;
+  float elevSnowBld = smoothstep(uSnowLineM - uSnowBeltM, uSnowLineM + uSnowBeltM, uObsElevM + vLocalH);
+  float bldSnow = clamp(max(uSnowCover, elevSnowBld), 0.0, 0.95);
 
   if (abs(n.y) > 0.5) {
     // 옥상/지붕면: 십자(+) 중첩 스티플이 은은하게 얹힌 슬레이트/테라코타 지붕 톤
@@ -633,6 +649,12 @@ void bf_facadeMaterial(
     float roofCross = bf_crossWeave(vBuildPos + max(vec2(0.0), vWallCoord.xy), vDistM, seedVal + 7.1);
     outMatAlb = mix(flatRoofTone, slopedRoofTone, isSloped) * (0.93 + 0.14 * bTone);
     outMatAlb *= 1.0 + roofCross * 0.11 * massFade;
+    if (bldSnow > 0.001 && n.y > 0.25) {
+      float roofHold = mix(0.92, 0.74, isSloped) * smoothstep(0.25, 0.72, n.y);
+      float roofSnowMask = clamp(bldSnow * roofHold * (0.88 + 0.14 * bTone), 0.0, 0.94);
+      vec3 roofSnowAlb = vec3(0.42, 0.45, 0.50) * (0.96 + 0.06 * roofCross * massFade);
+      outMatAlb = mix(outMatAlb, roofSnowAlb, roofSnowMask);
+    }
     return;
   }
 
@@ -664,6 +686,10 @@ void bf_facadeMaterial(
 
   outMatAlb *= 1.0 + crossStipple * 0.135 * massFade;
   outMatAlb *= verticalLift * (1.0 + 0.18 * parapetRim - 0.16 * corniceShadow);
+  if (bldSnow > 0.001) {
+    float rimSnow = parapetRim * bldSnow * 0.55;
+    outMatAlb = mix(outMatAlb, vec3(0.38, 0.41, 0.46), rimSnow);
+  }
 }
 
 #ifdef TERRAIN_DIST_OUT
@@ -1055,6 +1081,8 @@ export interface BuildingFieldHandle {
   lampMesh3D: THREE.Mesh;
   /** 가로등 자리(동 x, 남 z, m) 쌍과 선택적 도로 방향 벡터(dx, dz). null 이면 지웁니다. */
   setLamps: (xz: Float32Array | null | undefined, dirs?: Float32Array | null | undefined) => void;
+  /** 원거리(1~30 km) 도로 중심선 일렬 가로등 자리(동 x, 남 z, m) 쌍. */
+  setFarLamps: (xz: Float32Array | null | undefined) => void;
   /** 가로등 밝기(0 = 끔)와 화면 배율(점 크기). */
   setLampGlow: (glow: number, pixelRatio?: number) => void;
   material: THREE.ShaderMaterial;
@@ -1117,6 +1145,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uCityGlow: { value: 0 },
     uLampGlow: { value: 0 },
     uLampPx: { value: 1 },
+    uSnowCover: { value: 0 },
+    uSnowLineM: { value: 6000 },
+    uSnowBeltM: { value: 180 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -1258,6 +1289,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   let nearLampCount = 0;
   let rawLampXZ: Float32Array | null = null;
   let rawLampDirs: Float32Array | null = null;
+  let rawFarLampXZ: Float32Array | null = null;
   let lastLampFilterEastM = Number.NaN;
   let lastLampFilterSouthM = Number.NaN;
   const NEAR_LAMP_RADIUS_M = 435;
@@ -1323,6 +1355,59 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     old3D.dispose();
   };
 
+  const rebuildLampPointsGeometry = () => {
+    const old = lampPoints.geometry;
+    const geo = new THREE.BufferGeometry();
+    const nNear = rawLampXZ ? Math.floor(rawLampXZ.length / 2) : 0;
+    const nFar = rawFarLampXZ ? Math.floor(rawFarLampXZ.length / 2) : 0;
+    if (nNear + nFar > 0) {
+      const coords: number[] = [];
+      // 근거리(urbanMask ±3.2 km)와 원거리(farTiles 1~30 km) 겹침 구간에서 같은 도로 가로등이 두 번 찍히지 않게 22 m 격자로 중복 제거
+      const CELL = 22;
+      const seen = nNear > 0 && nFar > 0 ? new Set<number>() : null;
+      if (rawLampXZ) {
+        for (let i = 0; i < nNear; i++) {
+          const x = rawLampXZ[i * 2];
+          const z = rawLampXZ[i * 2 + 1];
+          coords.push(x, 8.6, z);
+          if (seen) {
+            const gx = Math.floor(x / CELL);
+            const gz = Math.floor(z / CELL);
+            seen.add(gx * 100003 + gz);
+          }
+        }
+      }
+      if (rawFarLampXZ) {
+        for (let i = 0; i < nFar; i++) {
+          const x = rawFarLampXZ[i * 2];
+          const z = rawFarLampXZ[i * 2 + 1];
+          if (seen) {
+            const gx = Math.floor(x / CELL);
+            const gz = Math.floor(z / CELL);
+            if (
+              seen.has(gx * 100003 + gz) ||
+              seen.has((gx - 1) * 100003 + gz) ||
+              seen.has((gx + 1) * 100003 + gz) ||
+              seen.has(gx * 100003 + (gz - 1)) ||
+              seen.has(gx * 100003 + (gz + 1))
+            ) {
+              continue;
+            }
+          }
+          coords.push(x, 8.6, z);
+        }
+      }
+      if (coords.length > 0) {
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(coords), 3));
+      }
+      hasLamps = coords.length > 0;
+    } else {
+      hasLamps = false;
+    }
+    lampPoints.geometry = geo;
+    old.dispose();
+  };
+
   const syncVisibility = () => {
     const eyeH = Number(uniforms.uEyeHeightM?.value ?? 1.6);
     const show = enabled && hasData;
@@ -1331,7 +1416,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     litMesh.visible = show;
     uniforms.uBldHeightValid.value = show && activeBldHeightTex ? 1 : 0;
     windowMesh.visible = show && eyeH <= 650 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
-    lampPoints.visible = hasLamps && eyeH <= 850 && Number(uniforms.uLampGlow.value) > 0.001;
+    lampPoints.visible = hasLamps && eyeH <= 1800 && Number(uniforms.uLampGlow.value) > 0.001;
     farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     farLightSilhouettes.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
@@ -1394,26 +1479,18 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       syncVisibility();
     },
     setLamps: (xz, dirs) => {
-      const old = lampPoints.geometry;
-      const geo = new THREE.BufferGeometry();
-
       const n = xz ? Math.floor(xz.length / 2) : 0;
       rawLampXZ = n > 0 && xz ? xz : null;
       rawLampDirs = n > 0 && dirs ? dirs : null;
-      if (n > 0) {
-        const pos = new Float32Array(n * 3);
-        for (let i = 0; i < n; i++) {
-          pos[i * 3] = xz![i * 2];
-          pos[i * 3 + 1] = 8.6;
-          pos[i * 3 + 2] = xz![i * 2 + 1];
-        }
-        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      }
-      lampPoints.geometry = geo;
-      old.dispose();
-      hasLamps = n > 0;
+      rebuildLampPointsGeometry();
       const curOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildNearLamps3D(curOff?.x ?? 0, curOff?.y ?? 0, true);
+      syncVisibility();
+    },
+    setFarLamps: (xz) => {
+      const n = xz ? Math.floor(xz.length / 2) : 0;
+      rawFarLampXZ = n > 0 && xz ? xz : null;
+      rebuildLampPointsGeometry();
       syncVisibility();
     },
     setLampGlow: (glow, pixelRatio) => {

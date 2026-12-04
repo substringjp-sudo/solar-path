@@ -13,6 +13,8 @@ import {
   decodeMvtTile,
   extractOuterRings,
   fetchMvtTileRaw,
+  LAMP_ROAD_CLASSES,
+  LAMP_SPACING_M,
   MAX_RENDER_HEIGHT_M,
   ringSignedArea,
   tilePointToLonLat,
@@ -24,8 +26,10 @@ import { buildHorizonProfile, type HorizonProfile } from './horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
 import { concatPickIndex } from './buildingPick';
 import {
+  FAR_INNER_M,
   FAR_MAX_BUILDINGS,
   FAR_MAX_TILES,
+  FAR_OUTER_M,
   lonLatToEastSouth,
   planFarTiles,
   selectVisibleFar,
@@ -39,12 +43,14 @@ export const FAR_MAX_BYTES = 24 * 1024 * 1024;
 /** 타일 하나에서 남기는 건물 수(보이는 각높이가 큰 순). */
 export const FAR_PER_TILE_CAP = 600;
 const CONCURRENCY = 4;
-const BUILDING_LAYER = new Set(['building']);
+const FAR_TILE_LAYERS = new Set(['building', 'transportation']);
 
-/** 한 타일을 읽은 결과 — 보이는 건물만. */
+/** 한 타일을 읽은 결과 — 보이는 건물과 큰 도로(LAMP_ROAD_CLASSES) 일렬 가로등 좌표. */
 export interface FarTileData {
   key: string;
   picks: Array<FarPick<FarBuildingCandidate>>;
+  /** 큰 도로 중심선을 따라 한 개씩 일렬로 찍은 가로등 위경도 [lat, lon, ...] 쌍 */
+  roadLamps?: Float32Array;
   /** 받은 바이트(0 = 시험용 가짜 타일) */
   bytes: number;
 }
@@ -82,13 +88,65 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = fal
   return out;
 }
 
-export type LoadTileFn = (tc: TileCoord, signal?: AbortSignal) => Promise<{ layer: MvtLayer | null; bytes: number }>;
+/**
+ * 타일의 transportation 레이어에서 가로등 기준 도로(motorway·trunk·primary·secondary, 터널 제외)를 골라
+ * 양쪽이 아니라 도로 중심선을 따라 한 개씩(LAMP_SPACING_M 간격) 가로등 위경도 [lat, lon, ...] 를 추출합니다.
+ */
+export function roadLampsFromLayer(tc: TileCoord, layer: MvtLayer, spacingM = LAMP_SPACING_M): Float32Array {
+  const ext = layer.extent || 4096;
+  const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
+  const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
+  const midLatRad = ((nw.lat + se.lat) * 0.5 * Math.PI) / 180;
+  const mPerUnitX = (Math.abs(se.lon - nw.lon) * 111320 * Math.cos(midLatRad)) / ext;
+  const mPerUnitY = (Math.abs(nw.lat - se.lat) * 110574) / ext;
+  const out: number[] = [];
+  const MAX_PER_TILE = 2400;
 
-/** 기본 타일 읽기: 네트워크에서 받아 building 레이어만 디코드(공용 캐시에는 넣지 않음). */
+  for (const f of layer.features) {
+    if (f.type !== 2) continue;
+    const cls = String(f.props.class ?? '').toLowerCase();
+    if (!LAMP_ROAD_CLASSES.has(cls)) continue;
+    if (String(f.props.brunnel ?? '') === 'tunnel') continue;
+    for (const line of f.rings) {
+      if (line.length < 2) continue;
+      let carry = spacingM * 0.5;
+      for (let i = 1; i < line.length; i++) {
+        const a = line[i - 1], b = line[i];
+        const dxM = (b.x - a.x) * mPerUnitX;
+        const dyM = (b.y - a.y) * mPerUnitY;
+        const len = Math.hypot(dxM, dyM);
+        if (len < 1e-3) continue;
+        for (let t = spacingM - carry; t <= len; t += spacingM) {
+          const u = t / len;
+          const px = a.x + (b.x - a.x) * u;
+          const py = a.y + (b.y - a.y) * u;
+          // 타일 버퍼 바깥 점은 인접 타일에서 찍히므로 [0, ext) 안쪽만 기록해 경계 중복을 막고 선이 매끄럽게 이어지게 함
+          if (px < 0 || px >= ext || py < 0 || py >= ext) continue;
+          const c = tilePointToLonLat(tc.x, tc.y, tc.z, px, py, ext);
+          out.push(c.lat, c.lon);
+          if (out.length >= MAX_PER_TILE * 2) return new Float32Array(out);
+        }
+        carry = (carry + len) % spacingM;
+      }
+    }
+  }
+  return new Float32Array(out);
+}
+
+export type LoadTileFn = (
+  tc: TileCoord,
+  signal?: AbortSignal,
+) => Promise<{ layer: MvtLayer | null; transportLayer?: MvtLayer | null; bytes: number }>;
+
+/** 기본 타일 읽기: 네트워크에서 받아 building·transportation 레이어를 함께 디코드(공용 캐시에는 넣지 않음). */
 export const loadTileFromNetwork: LoadTileFn = async (tc, signal) => {
   const raw = await fetchMvtTileRaw(tc, { signal, cache: false });
-  const layers = decodeMvtTile(raw, BUILDING_LAYER);
-  return { layer: layers.building ?? null, bytes: raw.length };
+  const layers = decodeMvtTile(raw, FAR_TILE_LAYERS);
+  return {
+    layer: layers.building ?? null,
+    transportLayer: layers.transportation ?? null,
+    bytes: raw.length,
+  };
 };
 
 export interface FarLoadArgs {
@@ -159,7 +217,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
       try {
         // 타일 하나가 응답 없이 걸려도 전체(Promise.all)가 영영 안 끝나지 않게 12 초 시한을 둡니다(한도를 170 장으로 늘리며 생긴 위험).
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const { layer, bytes: b } = await Promise.race([
+        const { layer, transportLayer, bytes: b } = await Promise.race([
           loadTile(tc, signal),
           new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('far tile timeout')), 12000); }),
         ]).finally(() => { if (timer) clearTimeout(timer); });
@@ -173,7 +231,8 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           fairCap: args.dropRings,
         });
         const kept = args.dropRings ? picks.map(p => ({ ...p, item: { ...p.item, ring: [] } })) : picks;
-        tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, bytes: b });
+        const roadLamps = transportLayer ? roadLampsFromLayer(tc, transportLayer) : undefined;
+        tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, roadLamps, bytes: b });
         fetched++;
       } catch {
         if (signal?.aborted) return;
@@ -291,6 +350,36 @@ export function buildFarBuildingLights(
     silIndices: new Uint16Array(silIdx),
     silCount,
   };
+}
+
+/**
+ * 읽은 원거리 타일들에서 큰 도로(motorway·trunk·primary·secondary, 터널 제외) 중심선을 따라
+ * 한 개씩 일렬로 찍은 가로등 좌표를 로컬 미터 [eastM, southM, ...] 쌍(최대 30 km)으로 변환합니다.
+ */
+export function buildFarRoadLamps(
+  tiles: Iterable<FarTileData>,
+  lat0: number,
+  lon0: number,
+  opts: { innerM?: number; outerM?: number; maxLamps?: number } = {},
+): Float32Array | null {
+  const innerM = opts.innerM ?? FAR_INNER_M;
+  const outerM = opts.outerM ?? FAR_OUTER_M;
+  const maxLamps = opts.maxLamps ?? 120000;
+  const out: number[] = [];
+  let count = 0;
+  for (const t of tiles) {
+    const rl = t.roadLamps;
+    if (!rl || rl.length < 2) continue;
+    for (let i = 0; i + 1 < rl.length; i += 2) {
+      const [eastM, southM] = lonLatToEastSouth(lat0, lon0, rl[i], rl[i + 1]);
+      const d = Math.hypot(eastM, southM);
+      if (d < innerM || d > outerM) continue;
+      out.push(eastM, southM);
+      count++;
+      if (count >= maxLamps) return new Float32Array(out);
+    }
+  }
+  return count > 0 ? new Float32Array(out) : null;
 }
 
 /**

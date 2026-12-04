@@ -586,11 +586,11 @@ export const PAVE_SIZE = 1024;
 export const PAVE_SDF_HALF_PX = 2.75;
 /** 가로등을 세우는 큰 도로 종류. */
 export const LAMP_ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary']);
-/** 가로등 간격(m, 한쪽 기준). 넓은 도로(폭 16 m 이상)는 양쪽에, 좁은 도로는 지그재그로. */
+/** 가로등 간격(m). 양쪽이 아니라 도로를 따라 한 개씩 일렬로 배치합니다. */
 export const LAMP_SPACING_M = 34;
 /** 빛 웅덩이 반지름(m) — 가로등 높이 9 m 안팎의 바닥 조도 퍼짐. */
 export const LAMP_POOL_R_M = 13;
-export const LAMP_MAX = 9000;
+export const LAMP_MAX = 18000;
 /** 건물 덮개 격자 한 변 칸 수(±3200 m 에서 12.5 m 칸). */
 export const BLD_COVER_SIZE = 512;
 /** 발자국을 모으는 범위(m, 관측자 둘레) — 고도 패치가 덮는 안쪽만 있으면 됩니다. */
@@ -1044,30 +1044,28 @@ export async function fetchUrbanMask(
         const lit = LAMP_ROAD_CLASSES.has(cls);
         for (const line of f.rings) {
           const pts = line.map((p) => toLocal(tc, p.x, p.y, tr.extent));
-          let carry = 0;   // 앞 마디에서 남은 거리 — 마디가 짧아도 간격이 이어지게
-          let side = 1;
+          let carry = LAMP_SPACING_M * 0.5;   // 짧은 도로 마디도 누락되지 않고 앞 마디와 간격이 이어지게
           for (let i = 1; i < pts.length; i++) {
             stampSegment(pave, pSize, pHalf, 0, pts[i - 1], pts[i], w / 2 + ROAD_SIDEWALK_M, 255);
             stampSegment(pave, pSize, pHalf, 1, pts[i - 1], pts[i], w / 2, 255);
             // 도로 구간도 도시 고도 평탄화(bldCover)에 포함해 공원·강변 도로가 SRTM 수목/건물 고도 요철로 출렁이지 않게 함
             stampSegmentMono(bldCover, BLD_COVER_SIZE, halfM, pts[i - 1], pts[i], w / 2 + ROAD_SIDEWALK_M + 10, 255);
             if (!lit) continue;
-            // 2026-11-18 가로등(사용자 제안): 큰 도로 가장자리(차도 끝 안쪽 0.5 m)에 LAMP_SPACING_M 간격.
-            //   지도 도로 폭(ROAD_WIDTH_M)이 실제보다 좁을 때가 많아 차도 바깥에 두면 건물 안에 서서 벽에 가려졌음.
+            // 가로등: 양쪽이 아니라 한 개씩 도로를 따라 일렬로 세워 선처럼 이어지게 합니다.
+            // 3D 가로등 기둥이 그려지는 근거리(435 m 이내)는 차도 한쪽 연석(w/2 - 0.5 m)에 세우고, 그 밖은 도로 중심선 위에 일렬로 놓습니다.
             const a = pts[i - 1], b = pts[i];
             const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
             if (len < 1e-3) continue;
-            const nx = -dz / len, nz = dx / len, off = Math.max(1, w / 2 - 0.5);
+            const nx = -dz / len, nz = dx / len, curbOff = Math.max(1, w / 2 - 0.5);
             for (let t = LAMP_SPACING_M - carry; t <= len; t += LAMP_SPACING_M) {
               const cx = a.x + (dx * t) / len, cz = a.z + (dz * t) / len;
-              const put = (sgn: number) => {
-                const x = cx + nx * off * sgn, z = cz + nz * off * sgn;
-                if (Math.abs(x) < pHalf && Math.abs(z) < pHalf && lampXZ.length < LAMP_MAX * 2) {
-                  lampXZ.push(x, z);
-                  lampDirXZ.push(-nx * sgn, -nz * sgn);
-                }
-              };
-              if (w >= 16) { put(1); put(-1); } else { put(side); side = -side; }
+              const d = Math.hypot(cx, cz);
+              const off = d < 435 ? curbOff : 0;
+              const x = cx + nx * off, z = cz + nz * off;
+              if (Math.abs(x) < halfM && Math.abs(z) < halfM && lampXZ.length < LAMP_MAX * 2) {
+                lampXZ.push(x, z);
+                lampDirXZ.push(-nx, -nz);
+              }
             }
             carry = (carry + len) % LAMP_SPACING_M;
           }
@@ -1085,6 +1083,7 @@ export async function fetchUrbanMask(
       const rPx = LAMP_POOL_R_M * sc, R = Math.ceil(rPx);
       const invR2 = 1 / (rPx * rPx);
       for (let k = 0; k < lampXZ.length; k += 2) {
+        if (Math.abs(lampXZ[k]) >= pHalf + LAMP_POOL_R_M || Math.abs(lampXZ[k + 1]) >= pHalf + LAMP_POOL_R_M) continue;
         const cx = (lampXZ[k] + pHalf) * sc, cy = (lampXZ[k + 1] + pHalf) * sc;
         const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(pSize - 1, Math.ceil(cx + R));
         const y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(pSize - 1, Math.ceil(cy + R));

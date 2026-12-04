@@ -48,6 +48,7 @@ import {
   sceneHeightSampler,
   mergeBuildings,
   dayOfYearOf,
+  computeSeasonalSnowState,
   computeSkyAtmosphereMeans,
   computeMoonGroundLighting,
   computeTrackingStep,
@@ -125,7 +126,7 @@ import {
 } from './BuildingField';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildingTiles';
 import type { LoadProgress } from '../../utils/loadProgress';
-import { buildFarBuildingLights, loadFarBuildings, type FarTileData } from '../../utils/farBuildingsLoad';
+import { buildFarBuildingLights, buildFarRoadLamps, loadFarBuildings, type FarTileData } from '../../utils/farBuildingsLoad';
 import { buildCityLightPoints } from '../../utils/cityLightPoints';
 import { lonLatToEastSouth } from '../../utils/farBuildings';
 import { fetchUrbanMask } from '../../utils/mvtTiles';
@@ -513,6 +514,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
     field.setFarBuildingLights(buildFarBuildingLights(combined.values(), lat, lng));
+    field.setFarLamps(buildFarRoadLamps(combined.values(), lat, lng));
   };
   /** 먼 도시(24~330 km) 불빛 점: 밤 불빛 지도와 건물 좌표 원점(bldCenterRef)이 같을 때만 다시 만듭니다. */
   const cityLightKeyRef = useRef('');
@@ -3527,7 +3529,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const qSunAlt = Math.round(sunAltRef.current * qSunStep);
           const qSunAz = Math.round(sunAzRef.current * qSunStep);
           const bldSerial = buildingsOn ? buildingFieldRef.current!.geomSerial() : -1;
-          const terrainPassKey = `${viewKey}|${qSunAlt}|${qSunAz}|${terrainFieldRef.current?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${urbanSerialRef.current}|${demSerialRef.current}`;
+          const qSnow = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowCover?.value as number | undefined) ?? 0) * 50);
+          const qSnowLine = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowLineM?.value as number | undefined) ?? 6000) / 25);
+          const terrainPassKey = `${viewKey}|${qSunAlt}|${qSunAz}|${terrainFieldRef.current?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${urbanSerialRef.current}|${demSerialRef.current}|${qSnow}|${qSnowLine}`;
           composerNow.setTerrainLit(true);
           const tTer0 = performance.now();
           terrainMrtRendered = composerNow.prepareTerrainDistance(renderer as unknown as THREE.WebGLRenderer, scene, camera, terrainPassKey);
@@ -3987,6 +3991,14 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       if (u.uOzoneDU) u.uOzoneDU.value = atmosphere.ozoneDU;
     };
 
+    const snowState = computeSeasonalSnowState({
+      date: targetDate,
+      latitude: locationRef.current?.coords?.latitude ?? 37.5665,
+      obsElevM: atmosphere.observerElevM ?? 0,
+      obs: weatherRef.current?.[0] ?? null,
+      metar: metarRef.current,
+    });
+
     for (const h of [terrainFieldRef.current, buildingFieldRef.current]) {
       if (!h) continue;
       const u = h.material.uniforms;
@@ -4005,6 +4017,10 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       u.uDiagRaw.value = skySettingsRef.current.diagRawTerrain ? 1 : 0;
       setSharedAtmosUniforms(u);
       if (u.uOvercast) u.uOvercast.value = overcast;
+      if (u.uSnowCover) u.uSnowCover.value = snowState.snowCover;
+      if (u.uSnowLineM) u.uSnowLineM.value = snowState.snowLineM;
+      if (u.uSnowBeltM) u.uSnowBeltM.value = snowState.snowBeltM;
+      if (u.uSnowLatSign) u.uSnowLatSign.value = snowState.latSign;
     }
 
     const cityLightsOn = currentLayers.cityLights !== false;
@@ -4985,6 +5001,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             farLightLocKeyRef.current = '';
             farLightLoadingRef.current = false;
             buildingFieldRef.current.setFarBuildingLights(null);
+            buildingFieldRef.current.setFarLamps(null);
           }
           nearBuildingDataRef.current = meshData;
           const merged = mergeBuildings(meshData, farTilesRef.current, bldLat, bldLng);

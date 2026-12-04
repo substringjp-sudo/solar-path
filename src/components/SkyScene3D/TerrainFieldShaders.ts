@@ -332,6 +332,10 @@ uniform float uBldShadeValid;
 uniform float uBldHeightValid;
 uniform float uBldHeightHalfM;
 uniform vec2  uBldEyeOffset;
+uniform float uSnowCover;
+uniform float uSnowLineM;
+uniform float uSnowBeltM;
+uniform float uSnowLatSign;
 varying float vDistM;
 varying float vElevM;
 varying vec3  vNormal;
@@ -863,6 +867,32 @@ void main() {
   float voxelPaveScale = mix(1.0, 0.45, paveAny);
   alb *= 1.0 + voxelGrain * 0.14 * voxelPaveScale;
 
+  // ── 계절·고도별 설선(Snow line) 및 겨울철 적설 알베도 ─────────────────────────
+  // 겨울철(또는 한파·강설 기상, 고산 설선 위)에는 산능선·평지·인도에 밝은 눈이 쌓이고,
+  // 급경사 암벽이나 바닷물·제설된 간선 차도는 원래 색을 더 많이 유지합니다. 여름에는 snowMask = 0 으로 100% 원래 색입니다.
+  float snowMask = 0.0;
+  float snowDrift = 0.0;
+  if (uSnowCover > 0.001 || vElevM > uSnowLineM - uSnowBeltM * 1.5) {
+    float leeBias = -n.z * uSnowLatSign * 85.0; // 응달(북반구 북사면/남반구 남사면)은 설선이 더 낮게 내려옴
+    float snowNoise = (tn_noise(wGround / 68.0 + vec2(3.7, 9.2)) - 0.5) * uSnowBeltM * 0.65
+                    + (tn_noise(wGround / 15.0 + vec2(19.1, 4.3)) - 0.5) * uSnowBeltM * 0.28;
+    float elevSnow = smoothstep(
+      uSnowLineM - uSnowBeltM,
+      uSnowLineM + uSnowBeltM,
+      vElevM + leeBias + snowNoise
+    );
+    float baseSnow = max(uSnowCover, elevSnow);
+    // 급경사 암벽(slope > 0.65)은 눈이 미끄러져 암반이 드러나고, 완만한 능선·들판에는 눈이 소복이 쌓임
+    float slopeHold = 1.0 - smoothstep(0.46, 0.86, slope) * 0.78;
+    // 도심 간선 차도(paveA)는 제설·차량 통행으로 눈이 덜 쌓이고, 인도(paveC)·공원·지붕·산지는 하얗게 덮임
+    float roadClear = mix(1.0, 0.30, paveA) * mix(1.0, 0.82, paveC);
+    float shoreMelt = smoothstep(0.4, 2.4, elevF);
+    snowDrift = clamp(0.88 + 0.24 * tn_noise(wGround / 24.0 + 11.4) + 0.08 * voxelGrain, 0.72, 1.15);
+    snowMask = clamp(baseSnow * slopeHold * roadClear * shoreMelt * (1.0 - waterMix), 0.0, 0.96);
+  }
+  vec3 albSnow = vec3(0.28, 0.31, 0.36) * snowDrift;
+  alb = mix(alb, albSnow, snowMask);
+
 #ifdef TERRAIN_LIT_OUT
   // §129 볼륨 하늘 — 색 대신 **알베도(선형)와 햇빛 몫**을 적습니다. §157 부터 둘째 출력에 하늘빛 몫·젖음·구름 투과를 더합니다.
   //
@@ -1013,6 +1043,12 @@ void main() {
   vec3 asphaltLit = vec3(0.023, 0.025, 0.029) * paveGrain;
   vec3 outLitAlb = mix(natLitAlb, urbLitAlb, urbanMask);
   outLitAlb = mix(mix(outLitAlb, concreteLit, paveC), asphaltLit, paveA);
+  if (snowMask > 0.001) {
+    vec3 snowLit = vec3(0.46, 0.50, 0.57) * snowDrift * (0.94 + 0.12 * (convex - 0.5));
+    outLitAlb = mix(outLitAlb, snowLit, snowMask);
+    amb = mix(amb, amb * 1.12, snowMask);
+    sheen = mix(sheen, max(sheen, 0.18 * slopeFlat), snowMask * 0.5);
+  }
   outLitAlb = mix(outLitAlb, vec3(0.012, 0.042, 0.056), waterMix);
   amb = mix(amb, 1.0, waterMix);
   sheen = mix(sheen, 0.0, waterMix);

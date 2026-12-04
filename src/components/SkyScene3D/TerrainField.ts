@@ -296,6 +296,10 @@ export function createTerrainField(opts: {
       uBldShadeValid: { value: 0.0 },
       uBldEyeOffset: { value: new THREE.Vector2(0, 0) },
       uNoiseEyeOffset: { value: new THREE.Vector2(0, 0) },
+      uSnowCover: { value: 0 },
+      uSnowLineM: { value: 6000 },
+      uSnowBeltM: { value: 180 },
+      uSnowLatSign: { value: 1 },
       uLampGlow: { value: 0 },
       // 가로등 빛(LED 4000 K 안팎, 약간 따뜻한 흰빛) × 바닥 웅덩이 가운데 밝기(화면 값).
       uLampColor: { value: new THREE.Vector3(0.30, 0.26, 0.20) },

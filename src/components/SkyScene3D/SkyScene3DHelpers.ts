@@ -213,6 +213,86 @@ export function dayOfYearOf(d: Date): number {
   return Math.floor((d.getTime() - start) / 86400000);
 }
 
+export interface SeasonalSnowState {
+  /** 0(여름·무설) ~ 1(한겨울·적설) 전체 적설 강도 */
+  snowCover: number;
+  /** 설선 해발 고도(m) — 이 고도 위쪽부터 눈이 쌓이며, 음수면 해수면 평지까지 눈이 덮입니다. */
+  snowLineM: number;
+  /** 설선 전이 폭 반경(m) */
+  snowBeltM: number;
+  /** 북반구 +1, 남반구 -1 (응달 북사면/남사면 적설 고도 보정용) */
+  latSign: number;
+}
+
+/**
+ * 계절(날짜·위도)과 기상(기온·강수·METAR 강설)을 결합해 겨울철 적설 상태와 설선 고도를 계산합니다.
+ * - 여름철(북반구 5~9월, 남반구 11~3월)에는 snowCover = 0 으로 원래 지형·건물 색을 100% 유지합니다.
+ * - 겨울철(북반구 12~2월, 남반구 6~8월)이나 강설·영하 기상에서는 위도와 고도에 따라 산봉우리·능선·들판·인도·옥상에 밝은 눈이 쌓입니다.
+ */
+export function computeSeasonalSnowState(args: {
+  date: Date;
+  latitude: number;
+  obsElevM?: number;
+  obs?: { t2mC?: number; precipitation?: number } | null;
+  metar?: { snowing?: boolean; wx?: string | null } | null;
+}): SeasonalSnowState {
+  const { date, latitude, obsElevM = 0, obs, metar } = args;
+  const metarSnowing =
+    Boolean(metar?.snowing) ||
+    (typeof metar?.wx === 'string' && /(?:^|\s)(?:[-+]|VC)?(?:SH|BL|DR|FZ)?(?:SN|SG|GS|PL)(?:\s|$)/.test(metar.wx));
+  const lat = Number.isFinite(latitude) ? latitude : 37.5;
+  const latSign = lat >= 0 ? 1 : -1;
+  const absLat = Math.min(85, Math.abs(lat));
+  const doy = dayOfYearOf(date);
+  // 북반구 한겨울 중심 1월 22일(DOY 22), 남반구 한겨울 중심 7월 23일(DOY 204)
+  const peakWinterDoy = lat >= 0 ? 22 : 204;
+  const seasonCos = Math.cos(((doy - peakWinterDoy) / 365.25) * Math.PI * 2);
+
+  // 계절 적설 계수: 여름~초가을(seasonCos <= -0.05)에는 0, 늦가을~겨울~초봄에 0→1 부드럽게 상승
+  const sRaw = Math.max(0, Math.min(1, (seasonCos + 0.05) / 0.80));
+  const winterSeason = sRaw * sRaw * (3 - 2 * sRaw);
+  if (winterSeason <= 0.001 && !metarSnowing) {
+    return { snowCover: 0, snowLineM: 6000, snowBeltM: 180, latSign };
+  }
+
+  // 위도·계절 기반 해수면 기후 평균 기온(°C)
+  const tMeanSea = 26.8 - 0.24 * absLat - 0.0045 * absLat * absLat;
+  const tAmpSea = 1.5 + 17.5 * Math.min(1, Math.pow(absLat / 46, 1.15));
+  const tClimSea = tMeanSea - tAmpSea * seasonCos;
+
+  // 예보 기온(obs.t2mC)이 현재 조회한 계절 기후치와 가까울 때만(±13°C 이내) 혼합 —
+  // 달력으로 여름/겨울 날짜만 바꿨을 때 이전 날짜의 예보 기온이 남아 계절 색을 망치지 않게 합니다.
+  const elevM = Math.max(0, Number.isFinite(obsElevM) ? obsElevM : 0);
+  const obsT2m = obs?.t2mC;
+  const hasMatchingObsT =
+    typeof obsT2m === 'number' &&
+    Number.isFinite(obsT2m) &&
+    Math.abs(tClimSea - (obsT2m + 0.0065 * elevM)) < 13;
+  const tSeaC = hasMatchingObsT
+    ? 0.55 * tClimSea + 0.45 * (obsT2m + 0.0065 * elevM)
+    : tClimSea;
+
+  const precip = typeof obs?.precipitation === 'number' && Number.isFinite(obs.precipitation) ? obs.precipitation : 0;
+  const localTempC = hasMatchingObsT ? obsT2m : (tClimSea - 0.0065 * elevM);
+  const isSnowingNow = metarSnowing || (winterSeason > 0.05 && precip >= 0.05 && localTempC <= 2.2);
+  const activeSnowBoost = isSnowingNow ? Math.max(0.35, Math.min(1, 0.45 + precip * 0.35)) : 0;
+
+  // 표준 기온 감률(6.5°C/km) 기준 0°C 고도에서 겨울철 간헐적 강설·잔설 고도 하강 및 강설 시 저지대 하강 반영
+  const freezeElevM = tSeaC / 0.0065;
+  const snowLineM = Math.max(-450, Math.min(5500, freezeElevM - winterSeason * 280 - activeSnowBoost * 450));
+  const snowBeltM = Math.max(95, Math.min(240, 175 - winterSeason * 45));
+
+  // 위도·기온·강설을 종합한 적설 불투명도 (열대 저지대는 겨울에도 0, 중·고위도 겨울 및 고산·강설 시 0.75~0.96)
+  const coldFactor = Math.max(0, Math.min(1, (6.0 - tSeaC) / 9.5));
+  const highMtnFactor = Math.max(0, Math.min(1, (2200 - snowLineM) / 2200)) * 0.75;
+  const snowCover = Math.max(
+    0,
+    Math.min(0.96, Math.max(winterSeason * Math.max(coldFactor, highMtnFactor), activeSnowBoost * 0.92)),
+  );
+
+  return { snowCover, snowLineM, snowBeltM, latSign };
+}
+
 /** 코사인 가중 24방위 하늘 평균 조도 + 지평선(2°) 6방위 평균 공기원근 색 */
 export function computeSkyAtmosphereMeans(sunAltDeg: number, sunAzDeg: number, atmosphere: AtmosphereParams) {
   let sr = 0, sg = 0, sb = 0, sw = 0;
