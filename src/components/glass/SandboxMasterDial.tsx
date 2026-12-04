@@ -224,6 +224,51 @@ function buildDiscreteTicks(
   return out;
 }
 
+/** 탭 하나: 선택 정도(0~1)를 부드럽게 움직여 폭 · 속 채움 · 아이콘(작게 → 큰 배경 무늬) · 글씨가 함께 바뀝니다. */
+const DialTab: React.FC<{
+  tab: { id: SandboxDialParam; label: string; value: string; modified: boolean };
+  selected: boolean; disabled: boolean; wCol: number; wSel: number;
+  ink: ReturnType<typeof useGlassInk>; onPress: () => void;
+}> = ({ tab, selected, disabled, wCol, wSel, ink, onPress }) => {
+  const sel = useRef(new Animated.Value(selected ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(sel, { toValue: selected ? 1 : 0, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+  }, [selected, sel]);
+  const Icon = TAB_ICON[tab.id] ?? Clock;
+  const w = sel.interpolate({ inputRange: [0, 1], outputRange: [wCol, wSel] });
+  const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
+  const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  const mark = sel.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] });
+  const markX = sel.interpolate({ inputRange: [0, 1], outputRange: [20, 0] });
+  return (
+    <Pressable
+      testID={`sb-dial-tab-${tab.id}`}
+      disabled={disabled}
+      onPress={onPress}
+      accessibilityRole="tab"
+      accessibilityState={{ selected, disabled }}
+      style={[styles.paramTab, { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' }, disabled && { opacity: 0.35 }]}
+    >
+      <Animated.View style={[styles.tabRing, { width: w, borderColor: ink.text, backgroundColor: ink.frostBg, padding: pad }]}>
+        <View style={styles.tabCore}>
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
+          <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
+            <Icon size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
+            <Icon size={13} color={tab.modified ? ink.accent : ink.textDim} strokeWidth={2.4} />
+            <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? ink.accent : ink.text }]}>{tab.value}</Text>
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={[styles.tabLayer, styles.tabLayerSel, { opacity: sel }]}>
+            <Text numberOfLines={1} style={[styles.paramLabel, styles.paramLabelActive, { color: ink.onAccent }]}>{tab.label}</Text>
+            <Text numberOfLines={1} style={[styles.paramValue, styles.paramValueActive, { color: ink.onAccent }]}>{tab.value}</Text>
+          </Animated.View>
+        </View>
+      </Animated.View>
+    </Pressable>
+  );
+};
+
 export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   language,
   timeMs,
@@ -321,6 +366,16 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       useNativeDriver: true,
     }).start();
   }, [dialDragging, rise]);
+  // 항목이 바뀌면 눈금이 살짝 모였다 퍼지며 새로 나타남.
+  const swap = useRef(new Animated.Value(1)).current;
+  const swapFirst = useRef(true);
+  useEffect(() => {
+    if (swapFirst.current) { swapFirst.current = false; return; }
+    swap.setValue(0);
+    Animated.timing(swap, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [activeParam, swap]);
+  const swapScale = swap.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
+  const labelsOpacity = Animated.multiply(rise, swap);
   const riseY = rise.interpolate({ inputRange: [0, 1], outputRange: [LABEL_DROP, 0] });
   const fallOpacity = rise.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
 
@@ -1156,7 +1211,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
   const tabWidth = (sel: boolean): number => {
     const n = visibleParamTabs.length;
-    const hasSel = visibleParamTabs.some(t => t.id === activeParam);
+    const hasSel = true;
     const avail = width - 16 - 3 * (n - 1);
     const unit = avail / (hasSel ? n - 1 + SEL_WEIGHT : n);
     return Math.floor(unit * (sel ? SEL_WEIGHT : 1));
@@ -1180,59 +1235,24 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         {visibleParamTabs.map(tab => {
           const selected = activeParam === tab.id;
           const isDisabled = !!tab.disabled;
+          const wCol = paramTrailing ? 60 : tabWidth(false);
+          const wSel = paramTrailing ? 112 : tabWidth(true);
           return (
-            <Pressable
+            <DialTab
               key={tab.id}
-              testID={`sb-dial-tab-${tab.id}`}
+              tab={tab}
+              selected={selected}
               disabled={isDisabled}
+              wCol={wCol}
+              wSel={wSel}
+              ink={ink}
               onPress={() => {
                 if (isDisabled) return;
                 hapticTick();
                 setActiveParam(tab.id);
                 bumpInteraction();
               }}
-              accessibilityRole="tab"
-              accessibilityState={{ selected, disabled: isDisabled }}
-              style={[
-                styles.paramTab,
-                paramTrailing ? styles.paramTabFixed : null,
-                paramTrailing
-                  ? { width: selected ? 112 : 60 }
-                  : width > 0 && visibleParamTabs.length > 0
-                    ? { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: tabWidth(selected) }
-                    : null,
-                isDisabled && { opacity: 0.35 },
-              ]}
-            >
-              {/* 촬영 버튼의 규칙: 평소는 고리 + 아이콘 위·값 아래. 선택되면 틈을 두고 속이 차고, 아이콘은 뒤로 가 더 밝은 큰 무늬가 됨. */}
-              <View
-                style={[
-                  styles.tabRing,
-                  { width: paramTrailing ? (selected ? 112 : 60) : tabWidth(selected) },
-                  { borderColor: ink.text, backgroundColor: ink.frostBg, padding: selected ? RING.gap : 0 },
-                ]}
-              >
-                <View style={[styles.tabCore, selected && styles.tabCoreSel, selected && { backgroundColor: ink.accent }]}>
-                  {(() => {
-                    const Icon = TAB_ICON[tab.id] ?? Clock;
-                    return selected ? (
-                      <>
-                        <View pointerEvents="none" style={styles.tabWatermark}>
-                          <Icon size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
-                        </View>
-                        <Text numberOfLines={1} style={[styles.paramLabel, styles.paramLabelActive, { color: ink.onAccent }]}>{tab.label}</Text>
-                        <Text numberOfLines={1} style={[styles.paramValue, styles.paramValueActive, { color: ink.onAccent }]}>{tab.value}</Text>
-                      </>
-                    ) : (
-                      <>
-                        <Icon size={13} color={tab.modified ? accent : ink.textDim} strokeWidth={2.2} />
-                        <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? accent : ink.text }]}>{tab.value}</Text>
-                      </>
-                    );
-                  })()}
-                </View>
-              </View>
-            </Pressable>
+            />
           );
         })}
         {paramTrailing ? <View pointerEvents="none" style={styles.paramTrailingCorner}>{paramTrailing}</View> : null}
@@ -1274,7 +1294,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           );
         })}
 
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transform: [{ translateY: riseY }] }]}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: swap, transform: [{ translateY: riseY }, { scaleX: swapScale }] }]}>
           {dialTicks.map(t => {
             const p = projectCylinderTick(t.u, width);
             if (!p || p.opacity <= 0.015) return null;
@@ -1299,7 +1319,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             );
           })}
         </Animated.View>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: rise }]}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: labelsOpacity }]}>
           {dialTicks.map(t => {
             const p = projectCylinderTick(t.u, width);
             if (!p || !t.label || p.opacity <= 0.14) return null;
@@ -1429,7 +1449,8 @@ const styles = StyleSheet.create({
   paramTab: { minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
   tabRing: { flexGrow: 1, borderWidth: RING.thin, borderRadius: 12 },
   tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
-  tabCoreSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
+  tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
+  tabLayerSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -18, bottom: -14 },
   paramValueSmall: { fontFamily: mono, fontSize: 9.5, fontWeight: '700' },
   paramTabFixed: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 60 },
