@@ -8,7 +8,7 @@
  *     그려지며, 좌우 스와이프로 선택된 항목을 드르륵(햅틱) 조절합니다.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, LayoutAnimation, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Aperture, Calendar, CalendarDays, Clock, Gauge, Mountain, RotateCcw, Sparkles, Timer, ZoomIn } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
@@ -103,7 +103,7 @@ const EYE_MAJOR_MARKS = [1.6, 5, 10, 30, 100, 300] as const;
 const DAY_MS = 24 * 3_600_000;
 const HOUR_MS = 3_600_000;
 const MIN_MS = 60_000;
-const TRACK_H = 40;
+const TRACK_H = 42;
 
 export interface SandboxMasterDialProps {
   language: Language;
@@ -267,7 +267,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   onTlVideoSecChange,
 }) => {
   const [width, setWidth] = useState(RULER_WIDTH);
-  const [stripW, setStripW] = useState(0);
   const ink = useGlassInk();
   const accent = ink.accent;
   const lr = ink.lineRGB.map(Math.round).join(',');
@@ -1143,7 +1142,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const tabWidth = (sel: boolean): number => {
     const n = visibleParamTabs.length;
     const hasSel = visibleParamTabs.some(t => t.id === activeParam);
-    const avail = stripW - 16 - 3 * (n - 1);
+    const avail = width - 16 - 3 * (n - 1);
     const unit = avail / (hasSel ? n - 1 + SEL_WEIGHT : n);
     return Math.floor(unit * (sel ? SEL_WEIGHT : 1));
   };
@@ -1162,7 +1161,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       {/* 1. 슬라이더 위 7개 항목(날짜 · 시간 · 노출 · 줌 · 높이 · ISO · 셔터) 선택 바 */}
       <View
         style={[styles.paramStrip, paramTrailing ? { justifyContent: 'center' } : null]}
-        onLayout={(e) => { const w = Math.round(e.nativeEvent.layout.width); setStripW(prev => (prev === w ? prev : w)); }}
       >
         {visibleParamTabs.map(tab => {
           const selected = activeParam === tab.id;
@@ -1175,7 +1173,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               onPress={() => {
                 if (isDisabled) return;
                 hapticTick();
-                try { LayoutAnimation.configureNext(LayoutAnimation.create(180, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity)); } catch { /* 웹 등 */ }
                 setActiveParam(tab.id);
                 bumpInteraction();
               }}
@@ -1186,7 +1183,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                 paramTrailing ? styles.paramTabFixed : null,
                 paramTrailing
                   ? { width: selected ? 112 : 60 }
-                  : stripW > 0 && visibleParamTabs.length > 0
+                  : width > 0 && visibleParamTabs.length > 0
                     ? { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: tabWidth(selected) }
                     : null,
                 isDisabled && { opacity: 0.35 },
@@ -1196,7 +1193,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               <View
                 style={[
                   styles.tabRing,
-                  { borderColor: selected ? ink.accent : tab.modified ? ink.activeBorder : ink.flatBorder, backgroundColor: ink.frostBg, padding: selected ? RING.gap : 0 },
+                  { borderColor: ink.text, backgroundColor: ink.frostBg, padding: selected ? RING.gap : 0 },
                 ]}
               >
                 <View style={[styles.tabCore, selected && styles.tabCoreSel, selected && { backgroundColor: ink.accent }]}>
@@ -1343,7 +1340,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                 style={[
                   styles.tick,
                   {
-                    bottom: dialDragging ? 13 : 7,
+                    bottom: dialDragging ? 22 : 16,
                     left: p.x - tickW / 2,
                     width: tickW,
                     height: baseH * p.scale * activeScale,
@@ -1391,7 +1388,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         })() : null}
 
         {/* 가운데 고정 포인터 핀 */}
-        <View pointerEvents="none" style={[styles.pin, { bottom: dialDragging ? 9 : 3, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></View>
+        <View pointerEvents="none" style={[styles.pin, { bottom: dialDragging ? 18 : 12, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></View>
       </View>
     </View>
   );
@@ -1408,11 +1405,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 8,
     gap: 3,
-    marginBottom: 4,
-    minHeight: 46,
+    marginBottom: 2,
+    minHeight: 42,
   },
-  paramTab: { flex: 1, minWidth: 0, minHeight: 46, justifyContent: 'center' },
-  tabRing: { flex: 1, alignSelf: 'stretch', borderWidth: RING.thin, borderRadius: 12 },
+  paramTab: { flex: 1, minWidth: 0, minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
+  tabRing: { width: '100%', flex: 1, borderWidth: RING.thin, borderRadius: 12 },
   tabCore: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
   tabCoreSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -18, bottom: -14 },
@@ -1454,9 +1451,9 @@ const styles = StyleSheet.create({
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    height: 30,
+    height: 26,
     paddingHorizontal: 12,
-    marginBottom: 1,
+    marginBottom: 0,
   },
   leftActions: {
     flexDirection: 'row',

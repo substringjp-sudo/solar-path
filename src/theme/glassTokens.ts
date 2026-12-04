@@ -134,9 +134,9 @@ export function shellInk(c: Palette, scheme: Scheme): GlassInk {
     lineRGB: scheme === 'light' ? [15, 23, 42] : [241, 245, 249],
     shadow: { color: 'rgba(0,0,0,0)' },
     flatBg: c.panelRaised,
-    flatBorder: c.borderStrong,
+    flatBorder: c.text,
     frostBg: c.panel,
-    frostBorder: c.borderStrong,
+    frostBorder: c.text,
     activeBg: c.accentSoft,
     activeBorder: c.accentLine,
   };

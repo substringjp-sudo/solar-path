@@ -201,7 +201,7 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
           styles.knob,
           {
             left: knobPosition,
-            borderColor: animatedFillColor,
+            borderColor: color.text,
             backgroundColor: color.panel,
             zIndex: 100,
             elevation: 100,
@@ -216,7 +216,7 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
 
 const useStyles = makeStyles((color) => ({
   container: { height: 44, justifyContent: 'center', width: '100%', paddingHorizontal: 27 },
-  track: { height: 12, borderRadius: 6, width: '100%', position: 'relative', borderWidth: RING.thin, borderColor: color.borderStrong, overflow: 'hidden' },
+  track: { height: 12, borderRadius: 6, width: '100%', position: 'relative', borderWidth: RING.thin, borderColor: color.text, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 4, position: 'absolute', left: 0 },
   knob: {
     position: 'absolute',

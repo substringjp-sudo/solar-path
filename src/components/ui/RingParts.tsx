@@ -57,7 +57,7 @@ export const RingButton: React.FC<{
     <View
       style={[
         styles.ring,
-        { width: size, height: size, borderRadius: size / 2, borderWidth: RING.mid, borderColor: active ? ink.accent : ink.flatBorder, backgroundColor: ink.frostBg },
+        { width: size, height: size, borderRadius: size / 2, borderWidth: RING.mid, borderColor: ink.text, backgroundColor: ink.frostBg },
       ]}
     >
       {active ? <View style={[styles.core, { width: core, height: core, borderRadius: core / 2, backgroundColor: ink.accent }]} /> : null}
