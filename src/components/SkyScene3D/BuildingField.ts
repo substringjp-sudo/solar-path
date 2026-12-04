@@ -296,10 +296,12 @@ void main() {
   // 밤이 깊어 창문 점등률이 낮아져도 큰 도시는 대부분 켜져 있음(0.30~1.0)
   float keep = clamp(0.30 + 0.70 * uWinRate / 0.46, 0.0, 1.0);
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
-  // 틈 메우기 점(aMid=1)은 지형 고도를 따라가고 바다 위(고도 0.4 m 미만)는 지웁니다. 먼 도시 점은 해수면 기준.
+  // 틈 메우기 점(aMid=1)은 지형 고도를 따라가고, 6 km 밖에서 바다 위(고도 0.4 m 미만)는 지웁니다. 먼 도시 점은 해수면 기준.
   bool hasDem = uDemValid > 0.5 || uDemFarValid > 0.5;
   float gElev = aMid > 0.5 ? bf_groundElev(g) : 0.0;
-  float seaCut = (aMid > 0.5 && hasDem && gElev < 0.4) ? 0.0 : 1.0;
+  // 바다 컷은 6 km 밖에서만: 거친 DEM 은 하코다테 지협 같은 낮은 땅을 0 m(바다)로 읽어 도심이 통째로 지워졌습니다(사용자 폰).
+  // 가까운 곳의 빛지도 번짐은 바다 위 항구 불빛처럼 보이는 정도라 두고, 먼 곳(번짐 폭 11 km)만 고도로 거릅니다.
+  float seaCut = (aMid > 0.5 && hasDem && gElev < 0.4 && d > 6000.0) ? 0.0 : 1.0;
   float h = position.y + gElev;
   float dHor = sqrt(2.0 * GP_R_EARTH * max(eyeElevM, 0.0)) + sqrt(2.0 * GP_R_EARTH * max(h, 0.0));
   float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut;
