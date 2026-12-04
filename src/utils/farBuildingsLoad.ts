@@ -56,7 +56,7 @@ export interface FarBuildingCandidate extends FarCandidate {
 const tileKey = (t: TileCoord) => `${t.z}/${t.x}/${t.y}`;
 
 /** 타일의 building 레이어 → 후보(바깥 링 하나가 건물 하나). 가까운 건물 읽기와 같은 높이 규칙·중복 규칙을 씁니다. */
-export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer): FarBuildingCandidate[] {
+export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = false): FarBuildingCandidate[] {
   const out: FarBuildingCandidate[] = [];
   const ext = layer.extent;
   for (const f of layer.features) {
@@ -74,7 +74,8 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer): FarBuilding
       const c = tilePointToLonLat(tc.x, tc.y, tc.z, cx, cy, ext);
       out.push({
         lat: c.lat, lon: c.lon, heightM: h, minHeightM: minH,
-        ring: ring.map(p => tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext)),
+        // 불빛 점만 쓰는 읽기는 윤곽이 필요 없어, 꼭짓점마다 좌표 환산하는 비용(타일 수천 채 × 수십 점)을 아낍니다.
+        ring: noRing ? [] : ring.map(p => tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext)),
       });
     }
   }
@@ -156,10 +157,15 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
       if (i >= todo.length) return;
       const tc = todo[i];
       try {
-        const { layer, bytes: b } = await loadTile(tc, signal);
+        // 타일 하나가 응답 없이 걸려도 전체(Promise.all)가 영영 안 끝나지 않게 12 초 시한을 둡니다(한도를 170 장으로 늘리며 생긴 위험).
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const { layer, bytes: b } = await Promise.race([
+          loadTile(tc, signal),
+          new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('far tile timeout')), 12000); }),
+        ]).finally(() => { if (timer) clearTimeout(timer); });
         bytes += b;
         if (signal?.aborted) return;
-        const cands = layer ? candidatesFromLayer(tc, layer) : [];
+        const cands = layer ? candidatesFromLayer(tc, layer, !!args.dropRings) : [];
         const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
           outerM: args.outerM,
           minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,

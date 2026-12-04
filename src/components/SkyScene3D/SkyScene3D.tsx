@@ -504,6 +504,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const farLightTilesRef = useRef<Map<string, FarTileData>>(new Map());
   const farLightLocKeyRef = useRef('');
   const farLightLoadingRef = useRef(false);
+  const farLightApplyAtRef = useRef(0);
   const farLightAbortRef = useRef<AbortController | null>(null);
   const applyFarBuildingLights = (lat: number, lng: number) => {
     const field = buildingFieldRef.current;
@@ -519,7 +520,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const map = nightLightsRef.current;
     if (!field || !map) return;
     // 건물 불빛 타일이 이미 읽힌 곳은 틈 메우기 점을 비웁니다 — 읽힌 타일 수가 바뀌면 다시 만듭니다.
-    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightTilesRef.current.size}|${farTilesRef.current.size}`;
+    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${Math.floor(farLightTilesRef.current.size / 20)}|${farLightLoadingRef.current ? 1 : 0}|${farTilesRef.current.size}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
     // 실제 건물 불빛(읽힌 타일의 건물 위치)이 있는 곳은 비웁니다. 타일 단위가 아니라 600 m 칸의 건물 수로 판단합니다 —
@@ -4091,6 +4092,14 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                 maxBytes: 36 * 1024 * 1024,
                 perTileCap: 1400,
                 signal: ctl.signal,
+                // 끝날 때까지 기다리면 한 장이 늦을 때 불빛이 통째로 안 보임 → 읽는 대로(가까운 타일부터) 1.5 초 간격으로 반영합니다.
+                onProgress: () => {
+                  const now = Date.now();
+                  if (ctl.signal.aborted || !buildingFieldRef.current || now - farLightApplyAtRef.current < 1500) return;
+                  farLightApplyAtRef.current = now;
+                  applyFarBuildingLights(cLat, cLng);
+                  requestRender(2);
+                },
               })
                 .then(() => {
                   if (ctl.signal.aborted || !buildingFieldRef.current) return;
@@ -4100,7 +4109,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                   applyEye();
                   requestRender(4);
                 })
-                .catch(() => {})
+                .catch((e) => { if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e); })
                 .finally(() => {
                   if (farLightAbortRef.current === ctl) {
                     farLightLoadingRef.current = false;
