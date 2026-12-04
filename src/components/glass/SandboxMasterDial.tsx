@@ -103,7 +103,7 @@ const EYE_MAJOR_MARKS = [1.6, 5, 10, 30, 100, 300] as const;
 const DAY_MS = 24 * 3_600_000;
 const HOUR_MS = 3_600_000;
 const MIN_MS = 60_000;
-const TRACK_H = 42;
+const TRACK_H = 40;
 /** 눈금이 쉬고 있을 때 아래로 내려가 있는 거리(px). 만지면 이만큼 올라오며 숫자가 나타납니다. */
 const LABEL_DROP = 13;
 
@@ -1299,14 +1299,13 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         <View pointerEvents="none" style={styles.dialRimTop} />
         <View pointerEvents="none" style={styles.dialRimBottom} />
 
-        {band.map((b, i) => (
-          <View key={`b${i}`} testID="ruler-band" pointerEvents="none" style={[styles.band, { left: b.x0, width: b.x1 - b.x0, opacity: b.a }]} />
-        ))}
-        {sunMarks.map(m => (
-          <View key={m.key} pointerEvents="none" style={[styles.sunset, { left: m.x - 4, opacity: m.opacity }]} />
-        ))}
-
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: swap, transform: [{ translateY: riseY }, { scaleX: swapScale }] }]}>
+          {band.map((b, i) => (
+            <View key={`b${i}`} testID="ruler-band" pointerEvents="none" style={[styles.band, { left: b.x0, width: b.x1 - b.x0, opacity: b.a }]} />
+          ))}
+          {sunMarks.map(m => (
+            <View key={m.key} pointerEvents="none" style={[styles.sunset, { left: m.x - 4, opacity: m.opacity }]} />
+          ))}
           {dialTicks.map(t => {
             const p = projectCylinderTick(t.u, width);
             if (!p || p.opacity <= 0.015) return null;
@@ -1335,6 +1334,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           {dialTicks.map(t => {
             const p = projectCylinderTick(t.u, width);
             if (!p || !t.label || p.opacity <= 0.14) return null;
+            if (sunMarks.some(m => Math.abs(m.x - p.x) < 40)) return null;
             return (
               <Text
                 key={`l${t.key}`}
@@ -1562,10 +1562,10 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: TEXT_DARK,
   },
-  band: { position: 'absolute', bottom: 1, height: 4, borderRadius: 2, backgroundColor: DARK.glow },
+  band: { position: 'absolute', bottom: 20, height: 4, borderRadius: 2, backgroundColor: DARK.glow },
   pin: { position: 'absolute', top: 1, width: 12, borderRadius: 6, borderWidth: 2, padding: 1.5, alignItems: 'center' },
   pinCore: { flex: 1, width: 4, borderRadius: 2 },
-  sunset: { position: 'absolute', bottom: 0, width: 8, height: 8, borderRadius: 4, backgroundColor: DARK.sun },
-  sunsetLabel: { position: 'absolute', bottom: -1, width: 90, fontSize: 9.5, fontWeight: '800' },
+  sunset: { position: 'absolute', bottom: 18, width: 8, height: 8, borderRadius: 4, backgroundColor: DARK.sun },
+  sunsetLabel: { position: 'absolute', bottom: 9, width: 90, fontSize: 9.5, fontWeight: '800' },
 
 });
