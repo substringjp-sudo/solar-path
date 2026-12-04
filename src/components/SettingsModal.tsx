@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Modal, ScrollView, Linking, Animated, Dimensions, PanResponder, TouchableWithoutFeedback } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Linking, Animated, Dimensions, PanResponder, TouchableWithoutFeedback } from 'react-native';
 import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink } from 'lucide-react-native';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t, L3 } from '../utils/i18n';
@@ -12,6 +12,7 @@ import Constants from 'expo-constants';
 import { springTo, timeTo } from '../theme/motion';
 import { useThemeColors } from '../theme/useTheme';
 import { useStyles } from './SettingsModal.styles';
+import { useGlassInk } from './glass/useGlassTone';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -30,6 +31,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenGuide,
 }) => {
   const color = useThemeColors(); const styles = useStyles();
+  const ink = useGlassInk();
   const [windowHeight] = useState(Dimensions.get('window').height);
   const slideAnim = useRef(new Animated.Value(windowHeight)).current;
 
@@ -154,13 +156,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { name: 'Google Maps API', version: 'Map SDK', license: 'Google Maps Terms of Service', url: 'https://developers.google.com/maps' },
   ];
 
+  // 별도 팝업이 아니라, 아래 패널(독)이 그대로 위로 높아지는 모양: 어둡게 덮는 막 없이 같은 매트 판 · 같은 두꺼운 윗선.
+  if (!visible) return null;
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={handleClose}
-    >
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       <PressScale 
         style={styles.overlay} 
         activeOpacity={1} 
@@ -170,8 +169,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <Animated.View style={[
             styles.modalContainer, 
             { 
-              backgroundColor: theme.bg, 
-              borderColor: theme.border,
+              backgroundColor: ink.frostBg, 
+              borderColor: ink.frostBorder,
               transform: [{ translateY: slideAnim }]
             }
           ]}>
@@ -511,6 +510,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </Animated.View>
         </TouchableWithoutFeedback>
       </PressScale>
-    </Modal>
+    </View>
   );
 };

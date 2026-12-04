@@ -21,7 +21,7 @@ export const useStyles = makeStyles((color) => ({
   },
   overlay: {
     flex: 1,
-    backgroundColor: color.scrim,
+    backgroundColor: 'transparent',
     justifyContent: 'flex-end',
   },
   dragHandleWrapper: {
@@ -39,8 +39,10 @@ export const useStyles = makeStyles((color) => ({
   modalContainer: {
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
-    borderWidth: 1,
-    height: '80%',
+    borderTopWidth: RING.thin,
+    borderLeftWidth: RING.thin,
+    borderRightWidth: RING.thin,
+    height: '72%',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.3,

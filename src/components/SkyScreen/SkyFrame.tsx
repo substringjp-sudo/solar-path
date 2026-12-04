@@ -226,14 +226,14 @@ export const SkyFrame: React.FC<Props> = ({
         }}
         leftAction={{
           testID: 'thumb',
-          icon: <LocateFixed size={20} color={ink.text} />,
+          icon: <LocateFixed size={20} strokeWidth={2.8} color={ink.text} />,
           disabled: !onAimHere,
           accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
           onPress: onAimHere,
         }}
         rightAction={{
           testID: 'scene-save',
-          icon: <Bookmark size={20} color={ink.text} />,
+          icon: <Bookmark size={20} strokeWidth={2.8} color={ink.text} />,
           accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
           onPress: onSaveScene,
         }}
@@ -254,7 +254,7 @@ const styles = StyleSheet.create({
   // 머리줄이 하늘 위에 떠 있으므로 그 아래에서 시작합니다(`utils/headerLayout`).
   readout: { position: 'absolute', left: 10, right: 10, top: belowHeader(12), alignItems: 'center' },
   readoutPill: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999, borderWidth: SHELL_BORDER },
-  readoutText: { fontFamily: monoFont, fontSize: 11, fontWeight: '500', color: TEXT_DARK, letterSpacing: 0.3 },
+  readoutText: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '800', color: TEXT_DARK, letterSpacing: 0.3 },
   panel: { marginHorizontal: 10, marginBottom: 8, borderRadius: 16 },
   panelScroll: { flexGrow: 0 },
   panelContent: { padding: 12, gap: 8 },

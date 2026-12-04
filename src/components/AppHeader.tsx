@@ -147,7 +147,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         accessibilityLabel={placeLabelText}
         accessibilityRole="button"
       >
-        <MapPin size={12} color={isGlass ? TEXT : color.accent} />
+        <MapPin size={13} strokeWidth={2.8} color={isGlass ? TEXT : color.accent} />
         <Text
           style={[styles.pillText, isGlass ? [{ color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }] : null]}
           numberOfLines={1}
@@ -239,7 +239,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                   accessibilityRole="button"
                 >
                   <GlassSurface style={StyleSheet.absoluteFill} />
-                  <RefreshCw size={15} color={TEXT} />
+                  <RefreshCw size={16} strokeWidth={2.8} color={TEXT} />
                 </PressScale>
               )}
             </>
@@ -254,7 +254,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               accessibilityLabel={t('layerTitle', language)}
               accessibilityRole="button"
             >
-              <SlidersHorizontal size={15} color={TEXT} />
+              <SlidersHorizontal size={16} strokeWidth={2.8} color={TEXT} />
             </PressScale>
           )}
 
@@ -266,7 +266,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             accessibilityLabel={t('settings', language)}
             accessibilityRole="button"
           >
-            <Settings size={15} color={isGlass ? TEXT : color.textDim} />
+            <Settings size={16} strokeWidth={2.8} color={isGlass ? TEXT : color.text} />
           </PressScale>
         </View>
       </View>
@@ -325,9 +325,9 @@ const useStyles = makeStyles((color) => ({
     overflow: 'hidden',
   },
   centerPillText: {
-    fontSize: 11,
+    fontSize: 11.5,
     lineHeight: 14,
-    fontWeight: '600',
+    fontWeight: '800',
     includeFontPadding: false,
     color: TEXT_DARK,
     flexShrink: 1,
@@ -355,7 +355,7 @@ const useStyles = makeStyles((color) => ({
     borderRadius: TOUCH / 2,
     overflow: 'hidden',
   },
-  pillText: { fontSize: 11, lineHeight: 14, fontWeight: '500', includeFontPadding: false, color: color.text, flexShrink: 1 },
+  pillText: { fontSize: 11.5, lineHeight: 14, fontWeight: '800', includeFontPadding: false, color: color.text, flexShrink: 1 },
   /** 우측 공용 원형 아이콘 버튼 규격 (전 모드 동일: 40×40 정원). */
   circleBtn: {
     width: TOUCH,

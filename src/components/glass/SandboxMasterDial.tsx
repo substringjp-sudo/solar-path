@@ -103,7 +103,9 @@ const EYE_MAJOR_MARKS = [1.6, 5, 10, 30, 100, 300] as const;
 const DAY_MS = 24 * 3_600_000;
 const HOUR_MS = 3_600_000;
 const MIN_MS = 60_000;
-const TRACK_H = 42;
+const TRACK_H = 40;
+/** 눈금이 쉬고 있을 때 아래로 내려가 있는 거리(px). 만지면 이만큼 올라오며 숫자가 나타납니다. */
+const LABEL_DROP = 13;
 
 export interface SandboxMasterDialProps {
   language: Language;
@@ -308,6 +310,19 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const [scrubMs, setScrubMs] = useState<number | null>(null);
   const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
   const spinAnim = useRef(new Animated.Value(0)).current;
+  // 쓰는 동안(1) 눈금이 올라오고 숫자가 나타남, 손을 떼면 잠시 뒤 다시 내려가 숫자가 사라짐(0).
+  const rise = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(rise, {
+      toValue: dialDragging ? 1 : 0,
+      duration: dialDragging ? 140 : 260,
+      delay: dialDragging ? 0 : 800,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [dialDragging, rise]);
+  const riseY = rise.interpolate({ inputRange: [0, 1], outputRange: [LABEL_DROP, 0] });
+  const fallOpacity = rise.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
 
   const isLiveTicking = live && scrubMs === null && Math.abs(timeMs - liveNowMs) <= 65_000;
 
@@ -1193,6 +1208,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               <View
                 style={[
                   styles.tabRing,
+                  { width: paramTrailing ? (selected ? 112 : 60) : tabWidth(selected) },
                   { borderColor: ink.text, backgroundColor: ink.frostBg, padding: selected ? RING.gap : 0 },
                 ]}
               >
@@ -1222,8 +1238,114 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         {paramTrailing ? <View pointerEvents="none" style={styles.paramTrailingCorner}>{paramTrailing}</View> : null}
       </View>
 
-      {/* 2. 선택된 항목 중앙 큰 숫자 + 우측 보조 버튼(달력 / 지금 / Auto 초기화) */}
-      <View style={styles.readoutRow}>
+      {/* 3. 위에서 본 원통형 다이얼 트랙 (촘촘한 눈금 + 양끝 코사인 투명도 감쇠) */}
+      <View
+        ref={trackRef}
+        testID="ruler-track"
+        onLayout={measureTrack}
+        {...pan.panHandlers}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={activeHeadline}
+        style={styles.track}
+      >
+        {/* 다이얼 원통 상·하단 림 가이드라인 */}
+        <View pointerEvents="none" style={styles.dialRimTop} />
+        <View pointerEvents="none" style={styles.dialRimBottom} />
+
+        {band.map((b, i) => {
+          const midU = (((b.x0 + b.x1) / 2) - width / 2) / Math.max(1, width / 2);
+          const p = projectCylinderTick(midU, width);
+          return (
+            <View
+              key={`b${i}`}
+              testID="ruler-band"
+              pointerEvents="none"
+              style={[
+                styles.band,
+                {
+                  bottom: 26,
+                  left: b.x0,
+                  width: b.x1 - b.x0,
+                  opacity: b.alpha * (p?.opacity ?? 0.2),
+                },
+              ]}
+            />
+          );
+        })}
+
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transform: [{ translateY: riseY }] }]}>
+          {dialTicks.map(t => {
+            const p = projectCylinderTick(t.u, width);
+            if (!p || p.opacity <= 0.015) return null;
+            const baseH = t.kind === 'major' ? 18 : t.kind === 'mid' ? 12 : 7;
+            const baseA = t.kind === 'major' ? 0.96 : t.kind === 'mid' ? 0.68 : 0.42;
+            const tickW = t.kind === 'major' ? RING.tickMajor : t.kind === 'mid' ? RING.tickMid : RING.tickMinor;
+            return (
+              <View
+                key={t.key}
+                pointerEvents="none"
+                style={[
+                  styles.tick,
+                  {
+                    bottom: 14,
+                    left: p.x - tickW / 2,
+                    width: tickW,
+                    height: baseH * p.scale,
+                    backgroundColor: `rgba(${lr},${Math.min(1, baseA * 1.1) * p.opacity})`,
+                  },
+                ]}
+              />
+            );
+          })}
+        </Animated.View>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: rise }]}>
+          {dialTicks.map(t => {
+            const p = projectCylinderTick(t.u, width);
+            if (!p || !t.label || p.opacity <= 0.14) return null;
+            return (
+              <Text
+                key={`l${t.key}`}
+                pointerEvents="none"
+                numberOfLines={1}
+                style={[
+                  styles.tickLabel,
+                  {
+                    left: p.x - 24,
+                    opacity: p.opacity,
+                    transform: [{ scale: 0.8 + 0.2 * p.scale }],
+                    color: ink.text,
+                  },
+                  glassTextShadow,
+                  { textShadowColor: ink.shadow.color },
+                ]}
+              >
+                {t.label}
+              </Text>
+            );
+          })}
+        </Animated.View>
+
+        {mx !== null ? (() => {
+          const sunU = (mx - width / 2) / Math.max(1, width / 2);
+          const p = projectCylinderTick(sunU, width);
+          if (!p) return null;
+          return (
+            <>
+              <View pointerEvents="none" style={[styles.sunset, { bottom: 22, left: p.x - 4, opacity: p.opacity }]} />
+              {dialDragging && sunsetLabel ? (
+                <Text pointerEvents="none" style={[styles.sunsetLabel, { left: p.x + 8, opacity: p.opacity }, glassTextShadow]}>
+                  {sunsetLabel}
+                </Text>
+              ) : null}
+            </>
+          );
+        })() : null}
+
+        {/* 가운데 고정 포인터 핀 */}
+        <Animated.View pointerEvents="none" style={[styles.pin, { bottom: 14, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg, transform: [{ translateY: riseY }] }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></Animated.View>
+      {/* 보조 버튼(달력 / 지금 / 초기화): 눈금 위쪽 모서리에 얹고, 눈금을 쓰는 동안은 숨깁니다. */}
+      <Animated.View pointerEvents="box-none" style={[styles.readoutRow, { opacity: fallOpacity }]}>
         <View style={styles.leftActions}>
           {activeParam === 'date' && onOpenCalendar ? (
             <GlassChip
@@ -1233,12 +1355,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               onPress={() => { bumpInteraction(); onOpenCalendar(); }}
             />
           ) : null}
-        </View>
-
-        <View pointerEvents="none" style={styles.centerReadout}>
-          <Text testID="ruler-digits" style={[styles.headlineText, isLiveTicking && activeParam === 'time' ? styles.headlineLive : null, { color: isLiveTicking && activeParam === 'time' ? accent : ink.text }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>
-            {activeHeadline}
-          </Text>
         </View>
 
         <View style={styles.rightActions}>
@@ -1288,107 +1404,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             />
           ) : null}
         </View>
-      </View>
+      </Animated.View>
 
-      {/* 3. 위에서 본 원통형 다이얼 트랙 (촘촘한 눈금 + 양끝 코사인 투명도 감쇠) */}
-      <View
-        ref={trackRef}
-        testID="ruler-track"
-        onLayout={measureTrack}
-        {...pan.panHandlers}
-        accessible
-        accessibilityRole="adjustable"
-        accessibilityLabel={activeHeadline}
-        style={styles.track}
-      >
-        {/* 다이얼 원통 상·하단 림 가이드라인 */}
-        <View pointerEvents="none" style={styles.dialRimTop} />
-        <View pointerEvents="none" style={styles.dialRimBottom} />
 
-        {band.map((b, i) => {
-          const midU = (((b.x0 + b.x1) / 2) - width / 2) / Math.max(1, width / 2);
-          const p = projectCylinderTick(midU, width);
-          return (
-            <View
-              key={`b${i}`}
-              testID="ruler-band"
-              pointerEvents="none"
-              style={[
-                styles.band,
-                {
-                  bottom: dialDragging ? 31 : 24,
-                  left: b.x0,
-                  width: b.x1 - b.x0,
-                  opacity: b.alpha * (p?.opacity ?? 0.2),
-                },
-              ]}
-            />
-          );
-        })}
-
-        {dialTicks.map(t => {
-          const p = projectCylinderTick(t.u, width);
-          if (!p || p.opacity <= 0.015) return null;
-          const baseH = t.kind === 'major' ? 18 : t.kind === 'mid' ? 12 : 7;
-          const baseA = t.kind === 'major' ? 0.96 : t.kind === 'mid' ? 0.68 : 0.42;
-          const tickW = t.kind === 'major' ? RING.tickMajor : t.kind === 'mid' ? RING.tickMid : RING.tickMinor;
-          const activeScale = dialDragging ? 1.0 : 0.78;
-          return (
-            <React.Fragment key={t.key}>
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.tick,
-                  {
-                    bottom: dialDragging ? 22 : 16,
-                    left: p.x - tickW / 2,
-                    width: tickW,
-                    height: baseH * p.scale * activeScale,
-                    backgroundColor: `rgba(${lr},${baseA * p.opacity * (dialDragging ? 1 : 0.85)})`,
-                  },
-                ]}
-              />
-              {t.label && p.opacity > 0.14 ? (
-                <Text
-                  pointerEvents="none"
-                  numberOfLines={1}
-                  style={[
-                    styles.tickLabel,
-                    {
-                      left: p.x - 24,
-                      opacity: p.opacity * (dialDragging ? 1 : 0.78),
-                      transform: [{ scale: 0.75 + 0.25 * p.scale }],
-                      color: ink.text,
-                    },
-                    glassTextShadow,
-                    { textShadowColor: ink.shadow.color },
-                  ]}
-                >
-                  {t.label}
-                </Text>
-              ) : null}
-            </React.Fragment>
-          );
-        })}
-
-        {mx !== null ? (() => {
-          const sunU = (mx - width / 2) / Math.max(1, width / 2);
-          const p = projectCylinderTick(sunU, width);
-          if (!p) return null;
-          return (
-            <>
-              <View pointerEvents="none" style={[styles.sunset, { bottom: dialDragging ? 27 : 20, left: p.x - 4, opacity: p.opacity }]} />
-              {dialDragging && sunsetLabel ? (
-                <Text pointerEvents="none" style={[styles.sunsetLabel, { left: p.x + 8, opacity: p.opacity }, glassTextShadow]}>
-                  {sunsetLabel}
-                </Text>
-              ) : null}
-            </>
-          );
-        })() : null}
-
-        {/* 가운데 고정 포인터 핀 */}
-        <View pointerEvents="none" style={[styles.pin, { bottom: dialDragging ? 18 : 12, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></View>
       </View>
     </View>
   );
@@ -1408,9 +1426,9 @@ const styles = StyleSheet.create({
     marginBottom: 2,
     minHeight: 42,
   },
-  paramTab: { flex: 1, minWidth: 0, minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
-  tabRing: { width: '100%', flex: 1, borderWidth: RING.thin, borderRadius: 12 },
-  tabCore: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
+  paramTab: { minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
+  tabRing: { flexGrow: 1, borderWidth: RING.thin, borderRadius: 12 },
+  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
   tabCoreSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -18, bottom: -14 },
   paramValueSmall: { fontFamily: mono, fontSize: 9.5, fontWeight: '700' },
@@ -1448,12 +1466,14 @@ const styles = StyleSheet.create({
     color: DARK.accent,
   },
   readoutRow: {
-    position: 'relative',
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 2,
     flexDirection: 'row',
     alignItems: 'center',
-    height: 26,
+    height: 24,
     paddingHorizontal: 12,
-    marginBottom: 0,
   },
   leftActions: {
     flexDirection: 'row',
@@ -1515,8 +1535,8 @@ const styles = StyleSheet.create({
     width: 48,
     textAlign: 'center',
     fontFamily: mono,
-    fontSize: 8.5,
-    fontWeight: '600',
+    fontSize: 10.5,
+    fontWeight: '800',
     color: TEXT_DARK,
   },
   band: {
