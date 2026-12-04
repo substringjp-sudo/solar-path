@@ -65,3 +65,5 @@
 - 주제 장식(촬영 천체 버튼의 별처럼 고리 밖으로 삐져나오는 요소): `ui/RingParts.tsx` `Ornament`(주제별 lucide 아이콘 배지, 모서리에 걸침) · `RingButton`(원형 버튼). 주제 목록 `OrnamentSubject`(date/time/ev/zoom/height/iso/shutter/duration/aim/scene/cloud/sun/moon/stars/wind/city/place/weather/sunrise). 새 조절부를 만들면 주제 하나를 고른다.
 - 적용: 다이얼 탭(`SandboxMasterDial` `TAB_ORNAMENT`, 선택=채움 + 고리) · 눈금 굵게 · 핀(고리+틈+속) · 좌우 둥근 버튼(`RingButton`, 'aim' · 'scene') · `ToggleSwitch`(손잡이형, ON/OFF 글자 없음) · `Segmented`(선택=채움) · `GenericSlider`(속 빈 굵은 트랙 + 채움, 손잡이=속+틈+고리).
 - 웹 하네스 주의: RN-web 에서 `flex: 0` 은 `flex-basis: 0%` 가 되어 `width` 를 덮는다 → 고정 폭은 `flexGrow:0, flexShrink:0, flexBasis:'auto'` + width.
+
+- (수정 2026-12-04) 모서리 배지 장식은 사용자 의도와 달라 뺐다. 다이얼 탭 규칙: **평소=아이콘 위 + 값 아래(고리만)**, **선택=커지며(`SEL_WEIGHT` 2.4배, 시뮬은 60→112 px) 속이 차고 이름+값, 아이콘은 뒤로 가 더 밝은(흰 34%) 큰 무늬(워터마크)**. 어두운 모드에서도 무늬는 더 어둡게가 아니라 더 밝게. 펼침은 `LayoutAnimation`.

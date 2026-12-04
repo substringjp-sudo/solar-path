@@ -8,8 +8,8 @@
  *     그려지며, 좌우 스와이프로 선택된 항목을 드르륵(햅틱) 조절합니다.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import { Calendar, RotateCcw } from 'lucide-react-native';
+import { Animated, Easing, LayoutAnimation, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Aperture, Calendar, CalendarDays, Clock, Gauge, Mountain, RotateCcw, Sparkles, Timer, ZoomIn } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
@@ -60,6 +60,14 @@ import {
   durationLabel,
 } from '../AstroCamera/TimelapsePanel';
 import { L3, type Language } from '../../utils/i18n';
+
+/** 탭 아이콘: 평소엔 작게 값 위에, 선택되면 뒤로 가서 큰 무늬(배경)가 됩니다. */
+const TAB_ICON: Record<string, React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>> = {
+  date: CalendarDays, time: Clock, ev: Aperture, zoom: ZoomIn, height: Mountain, iso: Sparkles, shutter: Gauge,
+  astroDuration: Timer, astroSubShutter: Gauge, tlDuration: Timer, tlVideoSec: Timer,
+};
+/** 선택된 탭이 다른 탭보다 몇 배 넓은지. */
+const SEL_WEIGHT = 2.4;
 
 export type SandboxDialParam =
   | 'date'
@@ -1132,6 +1140,14 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     }
   }, [activeParam, displayMs, nowMs, tz, language, lang, isLiveTicking, exposure, zoomX, eyeHeightM, effIso, manualIso, effShutterS, manualShutterS, astroDurationSec, effAstroSubS, astroSubShutterSec, tlDurationMin, tlVideoSec]);
 
+  const tabWidth = (sel: boolean): number => {
+    const n = visibleParamTabs.length;
+    const hasSel = visibleParamTabs.some(t => t.id === activeParam);
+    const avail = stripW - 16 - 3 * (n - 1);
+    const unit = avail / (hasSel ? n - 1 + SEL_WEIGHT : n);
+    return Math.floor(unit * (sel ? SEL_WEIGHT : 1));
+  };
+
   return (
     <View
       testID="sandbox-master-dial"
@@ -1159,6 +1175,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               onPress={() => {
                 if (isDisabled) return;
                 hapticTick();
+                try { LayoutAnimation.configureNext(LayoutAnimation.create(180, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity)); } catch { /* 웹 등 */ }
                 setActiveParam(tab.id);
                 bumpInteraction();
               }}
@@ -1167,40 +1184,39 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               style={[
                 styles.paramTab,
                 paramTrailing ? styles.paramTabFixed : null,
-                !paramTrailing && stripW > 0 && visibleParamTabs.length > 0
-                  ? { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: Math.floor((stripW - 16 - 3 * (visibleParamTabs.length - 1)) / visibleParamTabs.length) }
-                  : null,
+                paramTrailing
+                  ? { width: selected ? 112 : 60 }
+                  : stripW > 0 && visibleParamTabs.length > 0
+                    ? { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: tabWidth(selected) }
+                    : null,
                 isDisabled && { opacity: 0.35 },
               ]}
             >
-              {/* 촬영 버튼의 규칙: 평소는 고리만, 선택되면 틈을 두고 속이 채워짐. 값의 주제 장식 배지가 모서리에 걸침. */}
+              {/* 촬영 버튼의 규칙: 평소는 고리 + 아이콘 위·값 아래. 선택되면 틈을 두고 속이 차고, 아이콘은 뒤로 가 더 밝은 큰 무늬가 됨. */}
               <View
                 style={[
                   styles.tabRing,
                   { borderColor: selected ? ink.accent : tab.modified ? ink.activeBorder : ink.flatBorder, backgroundColor: ink.frostBg, padding: selected ? RING.gap : 0 },
                 ]}
               >
-                <View style={[styles.tabCore, selected && { backgroundColor: ink.accent }]}>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.paramLabel,
-                      selected && styles.paramLabelActive,
-                      { color: selected ? ink.onAccent : tab.modified ? accent : ink.textDim },
-                    ]}
-                  >
-                    {tab.label}
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.paramValue,
-                      selected && styles.paramValueActive,
-                      { color: selected ? ink.onAccent : tab.modified ? accent : ink.text },
-                    ]}
-                  >
-                    {tab.value}
-                  </Text>
+                <View style={[styles.tabCore, selected && styles.tabCoreSel, selected && { backgroundColor: ink.accent }]}>
+                  {(() => {
+                    const Icon = TAB_ICON[tab.id] ?? Clock;
+                    return selected ? (
+                      <>
+                        <View pointerEvents="none" style={styles.tabWatermark}>
+                          <Icon size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
+                        </View>
+                        <Text numberOfLines={1} style={[styles.paramLabel, styles.paramLabelActive, { color: ink.onAccent }]}>{tab.label}</Text>
+                        <Text numberOfLines={1} style={[styles.paramValue, styles.paramValueActive, { color: ink.onAccent }]}>{tab.value}</Text>
+                      </>
+                    ) : (
+                      <>
+                        <Icon size={13} color={tab.modified ? accent : ink.textDim} strokeWidth={2.2} />
+                        <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? accent : ink.text }]}>{tab.value}</Text>
+                      </>
+                    );
+                  })()}
                 </View>
               </View>
             </Pressable>
@@ -1393,11 +1409,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     gap: 3,
     marginBottom: 4,
-    minHeight: 38,
+    minHeight: 46,
   },
-  paramTab: { flex: 1, minWidth: 0, minHeight: 38, justifyContent: 'center' },
+  paramTab: { flex: 1, minWidth: 0, minHeight: 46, justifyContent: 'center' },
   tabRing: { flex: 1, alignSelf: 'stretch', borderWidth: RING.thin, borderRadius: 12 },
-  tabCore: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9 },
+  tabCore: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
+  tabCoreSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
+  tabWatermark: { position: 'absolute', right: -18, bottom: -14 },
+  paramValueSmall: { fontFamily: mono, fontSize: 9.5, fontWeight: '700' },
   paramTabFixed: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 60 },
   paramTrailingCorner: { position: 'absolute', right: 10, top: -2, alignItems: 'flex-end' },
   paramTabActive: {
