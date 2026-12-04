@@ -241,7 +241,7 @@ export const SkyFrame: React.FC<Props> = ({
         shutterLabel={L3(language, '이 장면 찍기', 'Shoot this scene', 'このシーンを撮る')}
         shutterInner={<Camera size={22} strokeWidth={RING.stroke} color={DARK.onAccent} />}
         shutterShape="sunset"
-        shutterVariant="sun"
+        shutterVariant="camera"
         onShutter={onShoot}
         stripMode={mode}
         stripModes={modes}
