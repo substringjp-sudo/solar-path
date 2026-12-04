@@ -100,8 +100,6 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                   return (
                     <React.Fragment key={item.key}>
                       <ToggleRow
-                        icon={item.icon}
-                        iconBg={item.iconBg}
                         glyph={GLYPH[item.key]}
                         label={item.label}
                         value={!!isOn}
