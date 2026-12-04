@@ -59,10 +59,16 @@ function starPoints(x: number, y: number, R: number): string {
   return pts.join(' ');
 }
 
-const STARS: ReadonlyArray<readonly [number, number, number]> = [
-  [48, 36, 5.4], [23, 24, 3.6], [60, 18, 3.2], [30, 38, 2.8],
+const ASTRO_CX = 39;
+const ASTRO_CY = 41;
+const polar = (r: number, deg: number): [string, string] => [
+  (ASTRO_CX + r * Math.cos((deg * Math.PI) / 180)).toFixed(2),
+  (ASTRO_CY + r * Math.sin((deg * Math.PI) / 180)).toFixed(2),
 ];
-const TRAILS = [9, 18, 27];
+/** [반지름, 시작각, 끝각] — 각은 도(°), 270 이 바로 위. */
+const ASTRO_TRAILS: ReadonlyArray<readonly [number, number, number]> = [[9, 205, 300], [17, 195, 330], [25, 200, 345]];
+/** [반지름, 각, 크기] */
+const ASTRO_STARS: ReadonlyArray<readonly [number, number, number]> = [[25, 232, 5], [17, 300, 4.2], [9, 262, 3], [23, 320, 3.4], [13, 218, 2.6]];
 const LINES: ReadonlyArray<readonly [number, number, number]> = [[11, 67, 57], [17, 61, 64], [25, 53, 71]];
 
 /** 열린 링 호의 길이(반지름 37, 아래 50 지점에서 열림) — 점선 한 주기에 맞춰 흐르게 합니다. */
@@ -218,7 +224,7 @@ export const SunsetShutterGlyph: React.FC<{
     const enterProps: { transform?: string; opacity: number } = isExit
       ? { transform: `translate(0 ${exitUpY})`, opacity: exitOpacity }
       : v === 'astro'
-        ? { transform: `rotate(${astroRot} 39 52)`, opacity: enterN }
+        ? { opacity: enterN }
         : v === 'camera'
           ? { transform: `translate(0 ${camRiseY})`, opacity: enterN }
           : v === 'timelapse'
@@ -280,29 +286,28 @@ export const SunsetShutterGlyph: React.FC<{
         {v === 'astro' ? (
           <>
             <Path d={DOME_PATH} fill={NIGHT} stroke={NIGHT} strokeWidth={10} strokeLinejoin="round" />
+            {/* 돔 중심(39,41)이 하늘의 축: 별과 궤적이 이 점을 중심으로 돌며 나타납니다(등장 때만 도는 별밭, 돔은 가만히). */}
             <G clipPath="url(#ssgDome)">
-              {/* 북극성(48,36)을 중심으로 도는 별 궤적: 안쪽은 짧고 진하게, 바깥은 길고 흐리게 */}
-              {TRAILS.map((r, i) => {
-                const sweep = [1.1, 1.35, 1.6][i];
-                const a0 = Math.PI * 0.95;
-                const x0 = 48 + r * Math.cos(a0), y0 = 36 + r * Math.sin(a0);
-                const x1 = 48 + r * Math.cos(a0 + sweep), y1 = 36 + r * Math.sin(a0 + sweep);
-                return (
-                  <Path
-                    key={r}
-                    d={`M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`}
-                    fill="none"
-                    stroke={`rgba(190,205,255,${(0.95 - i * 0.22).toFixed(2)})`}
-                    strokeWidth={2.2}
-                    strokeLinecap="round"
-                  />
-                );
-              })}
+              <G transform={`rotate(${isExit ? 0 : astroRot} ${ASTRO_CX} ${ASTRO_CY})`}>
+                {ASTRO_TRAILS.map(([r, d0, d1], i) => {
+                  const p0 = polar(r, d0), p1 = polar(r, d1);
+                  return (
+                    <Path
+                      key={r}
+                      d={`M ${p0[0]} ${p0[1]} A ${r} ${r} 0 0 1 ${p1[0]} ${p1[1]}`}
+                      fill="none"
+                      stroke={`rgba(190,205,255,${(0.95 - i * 0.2).toFixed(2)})`}
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+                {ASTRO_STARS.map(([r, deg, R]) => {
+                  const [x, y] = polar(r, deg);
+                  return <Polygon key={`${r}-${deg}`} points={starPoints(Number(x), Number(y), R)} fill="#FFFFFF" stroke="#FFFFFF" strokeWidth={0.8} strokeLinejoin="round" />;
+                })}
+              </G>
             </G>
-            {/* 별은 돔 경계에 걸쳐도 다 보이도록 돔 클립 밖에 그립니다 */}
-            {STARS.map(([x, y, R]) => (
-              <Polygon key={`${x}-${y}`} points={starPoints(x, y, R)} fill="#FFFFFF" stroke="#FFFFFF" strokeWidth={0.8} strokeLinejoin="round" />
-            ))}
           </>
         ) : null}
 
