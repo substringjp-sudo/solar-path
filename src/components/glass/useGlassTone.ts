@@ -1,19 +1,14 @@
 /**
- * useGlassTone.ts — 하늘 위 조작부(막 · 유리 · 글자)가 쓰는 "지금 하늘 밝기"(docs/wiki/ui-guide.md).
- * 값은 SkyScreen 이 해 고도로 정해 스토어에 넣고, 가운데 패널 · 촬영 화면은 `GlassToneProvider value={0}` 로 어둡게 고정합니다.
+ * useGlassTone.ts — 하늘 위 조작부(칩 · 단추 · 아래 막대 · 패널)가 쓰는 매트 재질의 색(docs/wiki/ui-guide.md).
+ * 테마(밝게 · 어둡게 · 시스템)를 따르고, 촬영 화면은 `ForceScheme dark` 로 어둡게 고정합니다. `forceDark` 로도 고정할 수 있습니다.
  */
 import React from 'react';
-import { useCelestialStore } from '../../store/useCelestialStore';
-import { glassInk, type GlassInk } from '../../theme/glassTokens';
+import { shellInk, type GlassInk } from '../../theme/glassTokens';
+import { palettes } from '../../theme/tokens';
+import { useScheme } from '../../theme/useTheme';
 
-const ToneOverride = React.createContext<number | null>(null);
-export const GlassToneProvider: React.FC<{ value: number; children?: React.ReactNode }> = ({ value, children }) =>
-  React.createElement(ToneOverride.Provider, { value }, children);
-
-export function useGlassInk(): GlassInk {
-  const forced = React.useContext(ToneOverride);
-  const stored = useCelestialStore(s => s.skyTone);
-  // 0.04 단위로 양자화해 불필요한 다시 그리기를 줄입니다.
-  const t = Math.round((forced ?? stored) * 25) / 25;
-  return React.useMemo(() => glassInk(t), [t]);
+export function useGlassInk(forceDark = false): GlassInk {
+  const s = useScheme();
+  const scheme = forceDark ? 'dark' : s;
+  return React.useMemo(() => shellInk(palettes[scheme].color, scheme), [scheme]);
 }

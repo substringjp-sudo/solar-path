@@ -53,8 +53,9 @@
 - 남음: 없음(새 창을 만들 때 이 가이드를 따른다 — 점검표는 `docs/DESIGN_SYSTEM.md` §11 과 함께).
 
 
-## 적응형 유리(하늘 위 조작부, 2026-12-04)
-- 하늘 화면의 위·아래 막, 헤더 버튼, 독의 유리·글자는 **해 고도로 정한 하늘 밝기 t(0~1)** 를 따른다: t=0 검은 막·흰 글자(기존), t=1 옅은 회색 막·어두운 글자. 값 계산 `theme/glassTokens.ts` `glassInk` · `skyToneFromSunAlt`, 훅 `glass/useGlassTone.ts` `useGlassInk`, 스토어 `skyTone`(SkyScreen 이 넣음).
-- 노을(t≈0.5)에서 탁한 회색이 되지 않게 막은 얇아지고 글자는 가파르게 뒤집힌다.
-- 어둡게 고정: 가운데 펼친 패널(`GlassToneProvider value={0}` + `ForceScheme dark`), 촬영 · 우주 · 천체 모드, 카메라 화면.
-- 새 부품은 글자색에 `TEXT` 상수 대신 `useGlassInk().text` 를 쓴다. 남은 것: `TimeRuler`(카메라 쪽 전용이라 어둡게 둠).
+## 매트 재질(하늘 위 조작부, 2026-12-04 — 적응형 유리를 대체)
+- 사용자 결정: 낮에 인터페이스를 하얗게 하는 적응형은 별로 → 폐기. 유리 효과를 안 쓰므로 하늘 위 조작부(칩 · 단추 · 헤더 버튼 · 읽음 줄 · 아래 막대 · 가운데 패널)는 **불투명한 매트 면 + 굵은 테두리(`SHELL_BORDER` 1.5)** 이고 색은 **테마 팔레트(밝게/어둡게/시스템)** 를 따른다.
+- 코드: `theme/glassTokens.ts` `shellInk`, 훅 `glass/useGlassTone.ts` `useGlassInk(forceDark?)`, `GlassSurface`(칩 `panelRaised`, 패널 `panel`), `DockSheet` 아래 `dockPlate`(매트 판, 위 둥근 모서리). 위쪽 어두운 막은 없앰(읽음 줄은 알약 안).
+- 촬영 화면은 `ForceScheme dark`(App.tsx 에서 SunCamera 를 감쌈) · 헤더는 카메라 중이면 어둡게 — 노출 판단과 암순응 때문.
+- 가운데 패널 내용(SandboxShootPanel · SandboxPanel · SceneBar · SpaceLayersPanel · 시뮬 시트)과 레이어 시트는 `makeStyles`/`useThemeColors` 로 테마를 따름. 남은 것: `TimeRuler`(카메라 전용), 다른 모듈 상수 `DARK` 를 쓰는 화면은 밝은 모드에서 어두운 채일 수 있음.
+- 새 부품은 글자색에 `TEXT` 상수 대신 `useGlassInk().text` / `useThemeColors()` 를 쓴다.

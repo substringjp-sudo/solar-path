@@ -12,8 +12,7 @@ import { AstroSettingsPanel } from '../AstroCamera/AstroSettingsPanel';
 import { AstroForecastBanner } from '../AstroCamera/AstroForecastBanner';
 import { TimelapsePanel } from '../AstroCamera/TimelapsePanel';
 import { MiniFilterRingIcon } from '../AstroCamera/CameraLensZoomSection';
-import { GLASS, TEXT } from '../../theme/glassTokens';
-import { color as DARK, space, type } from '../../theme/tokens';
+import { space, type } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
@@ -21,6 +20,7 @@ import type { AstroWindowAnalysis } from '../../utils/astroForecast';
 import type { AstroSettingsState, AstroShotSummary } from '../../utils/astroCameraUi';
 import type { ExposureAdvice, PhotoWbPreset } from '../../utils/exposureAdvice';
 import type { TimelapsePlan } from '../../utils/timelapsePlan';
+import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import {
   createDefaultGearBag,
   filmBackShortLabel,
@@ -111,12 +111,13 @@ export const SandboxShootPanel: React.FC<Props> = ({
   onTimelapsePlanChange,
   maxHeight,
 }) => {
+  const DARK = useThemeColors(); const styles = useStyles();
   const graphicsQuality = useCelestialStore(s => s.graphicsQuality);
   const isLowSpec = graphicsQuality === 'low';
   const tabs: Array<{ key: SandboxShootMode; label: string; icon: React.ReactNode }> = [
-    { key: 'photo', label: L3(language, '일반', 'Normal', '通常'), icon: <Sun size={13} color={mode === 'photo' ? DARK.accent : TEXT} /> },
-    { key: 'astro', label: L3(language, '천체', 'Astro', '天体'), icon: <Moon size={13} color={mode === 'astro' ? DARK.accent : TEXT} /> },
-    { key: 'timelapse', label: L3(language, '타임랩스', 'Timelapse', 'タイムラプス'), icon: <Timer size={13} color={mode === 'timelapse' ? DARK.accent : TEXT} /> },
+    { key: 'photo', label: L3(language, '일반', 'Normal', '通常'), icon: <Sun size={13} color={mode === 'photo' ? DARK.accent : DARK.text} /> },
+    { key: 'astro', label: L3(language, '천체', 'Astro', '天体'), icon: <Moon size={13} color={mode === 'astro' ? DARK.accent : DARK.text} /> },
+    { key: 'timelapse', label: L3(language, '타임랩스', 'Timelapse', 'タイムラプス'), icon: <Timer size={13} color={mode === 'timelapse' ? DARK.accent : DARK.text} /> },
   ];
 
   const inlineGearSection = gearBag && onChangeGearBag ? (
@@ -669,12 +670,12 @@ export const SandboxShootPanel: React.FC<Props> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((DARK) => ({
   root: { maxHeight: '100%', flexShrink: 1 },
   tabBar: {
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.12)',
+    borderBottomColor: DARK.border,
     paddingHorizontal: 8,
     paddingTop: 4,
     gap: 4,
@@ -690,17 +691,17 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   tabItemActive: {
-    backgroundColor: `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha * 0.7})`,
+    backgroundColor: DARK.accentSoft,
   },
   tabText: {
-    color: TEXT,
+    color: DARK.text,
     opacity: 0.72,
     fontSize: 12,
     fontWeight: '600',
   },
   tabTextActive: {
     opacity: 1,
-    color: TEXT,
+    color: DARK.text,
   },
   tabIndicator: {
     position: 'absolute',
@@ -723,22 +724,22 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    backgroundColor: 'rgba(10, 15, 26, 0.45)',
+    borderColor: DARK.borderStrong,
+    backgroundColor: DARK.panelRaised,
     gap: 8,
   },
   tuneBox: {
     padding: 8,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    borderColor: DARK.accentLine,
+    backgroundColor: DARK.accentSoft,
     gap: 6,
   },
   tuneDesc: {
-    color: TEXT,
+    color: DARK.text,
     opacity: 0.85,
     fontSize: 11,
     lineHeight: 15,
   },
-});
+}));

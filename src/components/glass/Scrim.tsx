@@ -6,7 +6,6 @@ import React, { useId } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { SCRIM_TOP, type ScrimStops } from '../../theme/glassTokens';
-import { useGlassInk } from './useGlassTone';
 
 interface Props {
   edge: 'top' | 'bottom';
@@ -37,17 +36,16 @@ const BOTTOM_SMOOTH: ScrimStops = [
 ];
 
 export const Scrim: React.FC<Props> = ({ edge, height, style, testID }) => {
-  const ink = useGlassInk();
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const stops: ScrimStops = edge === 'top' ? TOP_SMOOTH : BOTTOM_SMOOTH;
   const h = height ?? (edge === 'top' ? SCRIM_TOP.heightPx : 380);
-  const id = `scrim-${edge}-${uid}-${Math.round(ink.t * 25)}`;
+  const id = `scrim-${edge}-${uid}`;
   return (
     <View testID={testID} pointerEvents="none" style={[styles.base, edge === 'top' ? { top: 0 } : { bottom: 0 }, { height: h }, style]}>
       <Svg width="100%" height="100%" preserveAspectRatio="none">
         <Defs>
           <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-            {stops.map(([p, a], i) => <Stop key={i} offset={p} stopColor={`rgb(${Math.round(ink.scrimRGB[0])},${Math.round(ink.scrimRGB[1])},${Math.round(ink.scrimRGB[2])})`} stopOpacity={a * ink.scrimK} />)}
+            {stops.map(([p, a], i) => <Stop key={i} offset={p} stopColor="#000" stopOpacity={a} />)}
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />

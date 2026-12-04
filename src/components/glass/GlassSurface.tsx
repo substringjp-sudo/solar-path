@@ -15,6 +15,7 @@ import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'reac
 import { blendRGB, GLASS, glassFill } from '../../theme/glassTokens';
 import { TOUCH } from '../../theme/tokens';
 import { useGlassInk } from './useGlassTone';
+import { SHELL_BORDER } from '../../theme/glassTokens';
 
 let BlurViewImpl: React.ComponentType<any> | null = null;
 if (Platform.OS !== 'web') {
@@ -75,7 +76,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
     );
   }
 
-  // 큰 패널/시트 컨테이너: 하드웨어 프로스트 블러 + 매트 다크 오버레이 + 상단 스펙큘러 엣지
+  // 큰 패널/시트: 불투명 매트 면 + 굵은 테두리(블러 없음).
   if (blurred) {
     return (
       <View
@@ -83,42 +84,23 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         pointerEvents={pointerEvents}
         style={[
           styles.frostBase,
-          !BlurViewImpl && { backgroundColor: FROST_FALLBACK_BG },
-          { borderColor: ink.frostBorder },
-          active && styles.frostActiveBorder,
+          { backgroundColor: ink.frostBg, borderColor: active ? ink.activeBorder : ink.frostBorder },
           style,
         ]}
       >
-        {BlurViewImpl ? (
-          <BlurViewImpl
-            intensity={BLUR_INTENSITY}
-            tint={ink.t > 0.5 ? 'light' : 'dark'}
-            experimentalBlurMethod="dimezisBlurView"
-            style={StyleSheet.absoluteFill}
-          />
-        ) : null}
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: active ? FLAT_ACTIVE_BG : ink.t > 0.02 ? ink.frostBg : FROST_TINT_BG },
-          ]}
-        />
-        <View pointerEvents="none" style={styles.frostTopEdge} />
         {children}
       </View>
     );
   }
 
-  // 기본(칩 · 버튼 · 상단 알약): 단일 View 반투명 플랫 매테리얼
+  // 기본(칩 · 버튼 · 알약): 불투명 매트 면 + 굵은 테두리.
   return (
     <View
       testID={testID}
       pointerEvents={pointerEvents}
       style={[
         styles.flatBase,
-        active ? styles.flatActive : styles.flatInactive,
-        !active && ink.t > 0.02 ? { backgroundColor: ink.flatBg, borderColor: ink.flatBorder } : null,
+        active ? { backgroundColor: ink.activeBg, borderColor: ink.activeBorder } : { backgroundColor: ink.flatBg, borderColor: ink.flatBorder },
         style,
       ]}
     >
@@ -133,7 +115,7 @@ const styles = StyleSheet.create({
   flatBase: {
     overflow: 'hidden',
     borderRadius: TOUCH / 2,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: SHELL_BORDER,
   },
   flatInactive: {
     backgroundColor: FLAT_BASE_BG,
@@ -146,8 +128,7 @@ const styles = StyleSheet.create({
   frostBase: {
     overflow: 'hidden',
     borderRadius: TOUCH / 2,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: SHELL_BORDER,
   },
   frostActiveBorder: {
     borderColor: 'rgba(56, 189, 248, 0.50)',

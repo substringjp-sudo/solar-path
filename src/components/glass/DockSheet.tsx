@@ -15,7 +15,6 @@ import { Animated, PanResponder, Platform, Pressable, StyleSheet, View, useWindo
 import { dockExtraHeight, dragStage, tapNext, type DockStage } from '../../utils/dockStages';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/i18n';
-import { Scrim } from './Scrim';
 import { useGlassInk } from './useGlassTone';
 import { isRecentDrag, markDragEnd } from './dragGuard';
 
@@ -212,7 +211,7 @@ export const DockSheet: React.FC<Props> = ({
         <Animated.View pointerEvents="none" style={[styles.backdropDim, { opacity: dimOpacity }]} />
       )}
       <View testID="dock" pointerEvents="box-none" style={styles.dock}>
-        <Scrim edge="bottom" height={fixedH + 72} />
+        <View pointerEvents="none" style={[styles.dockPlate, { height: fixedH + (hideHandle ? 0 : HANDLE_ROW_H), backgroundColor: ink.frostBg, borderColor: ink.frostBorder }]} />
         {!hideHandle && (
           USE_NATIVE_SHEET ? (
             <>
@@ -314,6 +313,7 @@ const styles = StyleSheet.create({
   backdropDim: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000' },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 40 },
   handleHit: { alignSelf: 'center', minHeight: HANDLE_ROW_H, minWidth: 80, alignItems: 'center', justifyContent: 'center' },
+  dockPlate: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopWidth: 1.5, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
   handle: { width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.45)' },
   expanded: { overflow: 'hidden', position: 'relative' },
   expandedMeasure: { position: 'absolute', left: 0, right: 0, bottom: 0 },

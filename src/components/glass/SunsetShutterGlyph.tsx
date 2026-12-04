@@ -10,11 +10,11 @@
 import React from 'react';
 import { Animated, Easing } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, G, Line, Path, Polygon, Rect } from 'react-native-svg';
+import { useGlassInk } from './useGlassTone';
 import { color as DARK } from '../../theme/tokens';
 
 export type SunsetShutterVariant = 'sun' | 'astro' | 'timelapse';
 
-const WHITE = 'rgba(255,255,255,0.9)';
 const MOON_TINT = '#C9D3FF';
 const NIGHT = '#0B1230';
 /** 돔(반지름 26 + 두께 10 → 바깥 31)의 바닥선. 이보다 아래로는 그리지 않아 해가 수평선 뒤로 지는 것처럼 보입니다. */
@@ -87,7 +87,9 @@ export const SunsetShutterGlyph: React.FC<{
   }, [busy, pulse]);
 
   const sink = dip.interpolate({ inputRange: [0, 1], outputRange: [0, 34] });
-  const ringColor = shown === 'astro' ? MOON_TINT : WHITE;
+  const ink = useGlassInk();
+  const WHITE = ink.scheme === 'light' ? 'rgba(15,23,42,0.9)' : 'rgba(255,255,255,0.9)';
+  const ringColor = shown === 'astro' ? (ink.scheme === 'light' ? '#4F46E5' : MOON_TINT) : WHITE;
   const dashOffset = flow.interpolate({ inputRange: [0, 1], outputRange: [0, -DASH_PERIOD] });
 
   return (

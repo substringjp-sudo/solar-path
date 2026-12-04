@@ -49,7 +49,7 @@ export function ValueDialStrip<T extends number | string>({
   leadingChip,
 }: Props<T>) {
   const ink = useGlassInk();
-  const accent = ink.t > 0.5 ? '#0369A1' : DARK.accent;
+  const accent = ink.accent;
   const scrollRef = useRef<ScrollView>(null);
   const isUserScrollingRef = useRef(false);
   const lastEmittedIdxRef = useRef<number>(-1);

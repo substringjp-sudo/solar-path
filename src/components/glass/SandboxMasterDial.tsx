@@ -13,6 +13,7 @@ import { Calendar, RotateCcw } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
+import { SHELL_BORDER } from '../../theme/glassTokens';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
 import { markDragEnd } from './dragGuard';
@@ -260,7 +261,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const [width, setWidth] = useState(RULER_WIDTH);
   const [stripW, setStripW] = useState(0);
   const ink = useGlassInk();
-  const accent = ink.t > 0.5 ? '#0369A1' : DARK.accent;
+  const accent = ink.accent;
   const lr = ink.lineRGB.map(Math.round).join(',');
   const isParamAvailable = useCallback((p: SandboxDialParam): boolean => {
     if (hiddenParams && hiddenParams.includes(p)) return false;
@@ -1169,8 +1170,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                 !paramTrailing && stripW > 0 && visibleParamTabs.length > 0
                   ? { flex: 0, width: Math.floor((stripW - 16 - 3 * (visibleParamTabs.length - 1)) / visibleParamTabs.length) }
                   : null,
-                ink.t > 0.02 ? { backgroundColor: ink.flatBg, borderColor: ink.flatBorder } : null,
-                selected && styles.paramTabActive,
+                { backgroundColor: ink.flatBg, borderColor: ink.flatBorder, borderWidth: SHELL_BORDER },
+                selected && { backgroundColor: ink.activeBg, borderColor: ink.activeBorder },
                 isDisabled && { opacity: 0.35 },
               ]}
             >

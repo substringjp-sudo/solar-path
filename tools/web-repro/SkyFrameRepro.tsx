@@ -21,7 +21,7 @@ export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
   const lang = (Q.lang ?? 'ko') as 'ko' | 'en' | 'ja';
   const tz = 9;
   const C = Date.UTC(2026, 10, 21, 8, 4);
-  React.useEffect(() => { useCelestialStore.getState().setSkyTone(Number(Q.tone ?? 0)); }, [Q.tone]);
+  React.useEffect(() => { useCelestialStore.getState().setThemeMode((Q.theme ?? 'dark') as any); }, [Q.theme]);
   const [mode, setMode] = React.useState<FrameMode>(Q.mode ?? 'simulation');
   const [timeMs, setTimeMs] = React.useState(C);
   const log = React.useRef<any>({ ev: [], switches: [], shoots: 0, saves: 0, nows: 0, calendars: 0, simOpen: [] as boolean[] });

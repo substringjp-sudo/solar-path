@@ -20,7 +20,7 @@ import { useLoadingProgress, loadingStageLabel } from './utils/loadingProgress';
 import { PressScale } from './components/ui';
 import { springTo, timeTo } from './theme/motion';
 import { motion } from './theme/tokens';
-import { makeStyles, useThemeColors } from './theme/useTheme';
+import { makeStyles, useThemeColors, ForceScheme } from './theme/useTheme';
 
 /** 가운데 창은 94% 에서 스프링으로 커지며 나타납니다(docs/DESIGN_SYSTEM.md §7). */
 const POP_FROM = motion.popFrom;
@@ -430,7 +430,7 @@ function AppContent() {
 
       {/* AR 노을·천체 촬영 카메라 (단일 스테이지 오버레이 — 3D 씬을 공유하여 끊김 없이 전환) */}
       {isSunCameraVisible && (
-        <SunCamera
+        <ForceScheme scheme="dark"><SunCamera
           visible={isSunCameraVisible}
           onClose={() => setSunCameraVisible(false)}
           latitude={location?.coords.latitude || defaultCoords.latitude}
@@ -442,7 +442,7 @@ function AppContent() {
           goldenTimeInfo={goldenTimeInfo!}
           onViewModeChange={setCameraViewMode}
           onOpenData={() => { setActiveTab('learn'); setSunCameraVisible(false); }}
-        />
+        /></ForceScheme>
       )}
 
       {/* 앱 전체 단일 상단 HUD 인스턴스 (데이터 · 시뮬레이션 · 샌드박스 · 카메라 통합) */}

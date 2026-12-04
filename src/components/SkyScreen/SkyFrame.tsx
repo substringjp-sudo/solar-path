@@ -8,17 +8,16 @@
  * 시각을 바꾸는 일은 모두 `onSlideStart` → `onPick` → `onSlideEnd` 로 알립니다("time" 은 하루 안에서 끄는 것, "date" 는 날짜가 바뀌는 것 — 하늘 화면이 날씨를 새로 받는 때가 다릅니다).
  * 안의 내용(`simBody` · `sandbox.*`)은 부르는 쪽이 넣습니다: 기존 조작부를 그대로 재사용합니다.
  */
-import { ForceScheme } from '../../theme/useTheme';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Bookmark, Camera, LocateFixed } from 'lucide-react-native';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
 import { GlassSurface } from '../glass/GlassSurface';
-import { Scrim } from '../glass/Scrim';
 import { belowHeader } from '../../utils/headerLayout';
 import { color as DARK, mono as monoFont } from '../../theme/tokens';
 import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
-import { useGlassInk, GlassToneProvider } from '../glass/useGlassTone';
+import { useGlassInk } from '../glass/useGlassTone';
+import { SHELL_BORDER } from '../../theme/glassTokens';
 import type { DockStage } from '../../utils/dockStages';
 import { modeList, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/modeStrip';
 import { L3 } from '../../utils/i18n';
@@ -184,21 +183,14 @@ export const SkyFrame: React.FC<Props> = ({
     };
   }
 
-  // 하늘 위 유리 패널은 늘 어둡습니다 → 안의 공용 부품(ToggleRow 등)도 어두운 팔레트로 고정.
-  if (typeof expanded === 'function') {
-    const inner = expanded;
-    expanded = (maxH: number) => <ForceScheme scheme="dark"><GlassToneProvider value={0}>{inner(maxH)}</GlassToneProvider></ForceScheme>;
-  }
-
   const dockChips: BottomDockChip[] = [];
 
   const effectiveShowNow = showNow ?? (Math.abs(timeMs - nowMs) > 60_000);
 
   return (
     <>
-      <Scrim edge="top" height={180} />
       <View testID="frame-readout" pointerEvents="none" style={styles.readout}>
-        {typeof readout === 'string' ? <Text style={[styles.readoutText, { color: ink.text }, readoutShadow]}>{readout}</Text> : readout}
+        <View style={[styles.readoutPill, { backgroundColor: ink.flatBg, borderColor: ink.flatBorder }]}>{typeof readout === 'string' ? <Text style={[styles.readoutText, { color: ink.text }]}>{readout}</Text> : readout}</View>
       </View>
       <BottomDock
         language={language}
@@ -261,6 +253,7 @@ export const SkyFrame: React.FC<Props> = ({
 const styles = StyleSheet.create({
   // 머리줄이 하늘 위에 떠 있으므로 그 아래에서 시작합니다(`utils/headerLayout`).
   readout: { position: 'absolute', left: 10, right: 10, top: belowHeader(12), alignItems: 'center' },
+  readoutPill: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999, borderWidth: SHELL_BORDER },
   readoutText: { fontFamily: monoFont, fontSize: 11, fontWeight: '500', color: TEXT_DARK, letterSpacing: 0.3 },
   panel: { marginHorizontal: 10, marginBottom: 8, borderRadius: 16 },
   panelScroll: { flexGrow: 0 },
@@ -294,5 +287,5 @@ export const LiveReadout: React.FC<LiveReadoutProps> = React.memo(({ getView, in
     const id = setInterval(tick, intervalMs);
     return () => clearInterval(id);
   }, [intervalMs]);
-  return <Text style={[styles.readoutText, { color: ink.text }, readoutShadow]}>{`${v ? `AZ ${fmtAz(v.az)}°` : 'AZ —'} · ${v ? `EL ${fmtEl(v.el)}°` : 'EL —'}`}</Text>;
+  return <Text style={[styles.readoutText, { color: ink.text }]}>{`${v ? `AZ ${fmtAz(v.az)}°` : 'AZ —'} · ${v ? `EL ${fmtEl(v.el)}°` : 'EL —'}`}</Text>;
 });

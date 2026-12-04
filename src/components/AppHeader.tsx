@@ -37,7 +37,7 @@ import { space, TOUCH } from '../theme/tokens';
 import type { SavedLocation } from '../store/useCelestialStore';
 import { PressScale } from './ui';
 import { GlassSurface, glassTextShadow } from './glass/GlassSurface';
-import { TEXT as TEXT_DARK } from '../theme/glassTokens';
+import { TEXT as TEXT_DARK, SHELL_BORDER } from '../theme/glassTokens';
 import { useGlassInk } from './glass/useGlassTone';
 import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/headerLayout';
 import { makeStyles, useThemeColors } from '../theme/useTheme';
@@ -94,7 +94,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   isCameraActive = false,
 }) => {
   const color = useThemeColors(); const styles = useStyles();
-  const ink = useGlassInk();
+  const ink = useGlassInk(!!isCameraActive);
   const TEXT = ink.text;
   const ACTIVE_CHIP_TEXT = ink.text;
   const language = useCelestialStore(s => s.language);
@@ -373,9 +373,7 @@ const useStyles = makeStyles((color) => ({
   },
   /** 하늘 탭의 유리 바탕 — 자식 View 가 아니라 버튼 자신에 칠해, 데이터 탭을 다녀와도 투명해지지 않게 합니다. */
   glassFill: {
-    backgroundColor: 'rgba(14, 20, 34, 0.56)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.11)',
+    borderWidth: SHELL_BORDER,
   },
   dotBadge: {
     position: 'absolute',

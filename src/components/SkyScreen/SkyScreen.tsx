@@ -64,7 +64,7 @@ import { useForecastDays } from '../../hooks/useForecastDays';
 import { UpcomingCards } from './UpcomingCards';
 import { t, L3 } from '../../utils/i18n';
 import { color, color as DARK, radius, mono, type } from '../../theme/tokens';
-import { makeStyles, OVERLAY_THEME } from '../../theme/useTheme';
+import { makeStyles, OVERLAY_THEME, useThemeColors, useScheme } from '../../theme/useTheme';
 import { PressScale, OverlayButton, Reveal } from '../ui';
 import { distanceM } from '../../utils/geoMove';
 import type { MoveMode } from '../../utils/joystickMotion';
@@ -85,7 +85,6 @@ import { rebuildPicked, targetPointOf } from '../../utils/pickedTarget';
 import { eyeForMode } from '../../utils/flightAssist';
 import { useGlide } from '../../hooks/useGlide';
 import { MoveStick } from './SandboxDials';
-import { skyToneFromSunAlt } from '../../theme/glassTokens';
 import { SimWeatherStrip } from './SimWeatherStrip';
 import { useSunCameraSensors } from '../../hooks/useSunCameraSensors';
 import { useJoystickDriver } from '../../hooks/useJoystickDriver';
@@ -626,11 +625,6 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   /** 하늘을 떠나 지도·구 단계에 있는지 — 그때는 "지도로" 버튼 대신 지도 위 "착륙"이 돌아오는 길입니다. */
   const [ascended, setAscended] = useState(false);
   const [spaceMode, setSpaceMode] = useState(false);
-  // 하늘 위 유리 조작부의 적응 밝기: 해 고도로 정하고, 촬영 · 우주 · 천체 모드는 어둡게 고정.
-  const setSkyTone = useCelestialStore(st => st.setSkyTone);
-  const skyToneTarget = (isCameraOverlayActive || spaceMode || ascended || isAstroMode) ? 0 : skyToneFromSunAlt(sunAltitude);
-  useEffect(() => { setSkyTone(Math.round(skyToneTarget * 50) / 50); }, [skyToneTarget, setSkyTone]);
-  useEffect(() => () => setSkyTone(0), [setSkyTone]);
   // 샌드박스는 지상 단계에서만 수동 노출을 적용하고, 상공·우주로 올라가면 일반 시뮬레이션 노출('metered')을 씁니다.
   const prevWasAscendedRef = useRef(false);
 
@@ -1593,13 +1587,19 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
     : null;
 
   // 시트 안 내용(점수 · 그래프 · 알림 · 다가오는 좋은 순간 · 수치): 지금 시트와 새 틀의 끝까지 펼친 시뮬레이션이 같은 것을 씁니다.
+  const panelC = useThemeColors();
+  const panelScheme = useScheme();
+  const panelTheme = useMemo(() => ({
+    bg: panelC.bg, card: panelC.panel, glass: panelC.panel, text: panelC.text, subText: panelC.textDim, mute: panelC.textMute,
+    border: panelC.border, accent: panelC.accent, overlay: panelC.overlay, scheme: panelScheme,
+  }), [panelC, panelScheme]);
   const sheetContent = (
     <>
       {(glow?.prediction ?? prediction) && (
         <PredictionCard
           prediction={(glow?.prediction ?? prediction)!}
-          theme={OVERLAY_THEME}
-          forceDark
+          theme={panelTheme}
+
           isSunrise={isSunriseSide}
           peakTime={glow?.time}
           directionText={glowDirection}
@@ -1615,21 +1615,21 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           nowMs={currentTime.getTime()}
           tzHours={tz}
           language={language}
-          forceDark
+
           onPickTime={(ms) => setCurrentTime(new Date(ms))}
         />
       )}
 
       {/* 좋은 하늘 알림 — 02 학습의 "좋음 이상 알림"과 같은 설정 */}
-      <View style={[styles.alertRow, { borderColor: DARK.border }]}>
-        <Text style={[styles.alertLabel, { color: DARK.text }]} numberOfLines={1}>
+      <View style={[styles.alertRow, { borderColor: panelC.border }]}>
+        <Text style={[styles.alertLabel, { color: panelC.text }]} numberOfLines={1}>
           {L3(language, '좋은 하늘이면 알려 주기', 'Alert me on good skies', '良い空なら通知')}
         </Text>
         <Switch
           value={goodOnly}
           onValueChange={toggleGoodOnly}
-          trackColor={{ false: DARK.border, true: DARK.accentLine }}
-          thumbColor={goodOnly ? DARK.accent : DARK.textMute}
+          trackColor={{ false: panelC.border, true: panelC.accentLine }}
+          thumbColor={goodOnly ? panelC.accent : panelC.textMute}
           accessibilityLabel={L3(language, '좋은 하늘이면 알려 주기', 'Alert me on good skies', '良い空なら通知')}
         />
       </View>
@@ -1637,7 +1637,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
       {/* 다가오는 좋은 순간 — 초보자 화면. 이벤트 목록과 기상 정보는 02 학습으로 모였습니다(docs/SANDBOX_MODE_PLAN.md 13 장). */}
       <View style={styles.eventSection}>
         {!expertMode && (
-          <Text style={[styles.upcomingLabel, { color: DARK.textDim }]}>
+          <Text style={[styles.upcomingLabel, { color: panelC.textDim }]}>
             {L3(language, '다가오는 좋은 순간', 'Coming up', 'これからの見どころ')}
           </Text>
         )}
@@ -1647,7 +1647,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
             star={star}
             language={language}
             tzHours={tz}
-            forceDark
+
             onPress={(m) => {
               if (onOpenLearn) onOpenLearn({ section: 'today', focus: { noonMs: m.noonMs, side: m.side } });
               else setCurrentTime(new Date(m.timeMs));
@@ -1660,13 +1660,13 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
         )}
         {onOpenLearn && (
           <PressScale
-            style={[styles.learnLink, { borderColor: DARK.border, backgroundColor: DARK.fill }]}
+            style={[styles.learnLink, { borderColor: panelC.border, backgroundColor: panelC.fill }]}
             onPress={() => learnAt(currentTime, isSunriseSide ? 'sunrise' : 'sunset', 'today')}
             accessibilityRole="button"
             accessibilityLabel={L3(language, '02 학습에서 하늘 일정, 근거, 과정 보기', 'See the schedule, data and steps in 02 Learn', '02 学習で予定・根拠・過程を見る')}
           >
-            <ListChecks size={14} color={DARK.textDim} />
-            <Text style={[styles.learnLinkText, { color: DARK.text }]}>
+            <ListChecks size={14} color={panelC.textDim} />
+            <Text style={[styles.learnLinkText, { color: panelC.text }]}>
               {L3(language, '학습에서 일정 · 근거 · 과정 보기', 'Schedule, data and steps in Learn', '学習で予定・根拠・過程を見る')}
             </Text>
           </PressScale>
@@ -1675,31 +1675,31 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
 
       {/* 태양·달 수치 — 맨 아래: 예측(판단) → 이벤트(언제) → 수치(근거) 순으로 읽습니다. 전문가 모드만. */}
       {expertMode && (
-        <View style={[styles.numberFrame, { backgroundColor: DARK.fill, borderColor: DARK.border }]}>
+        <View style={[styles.numberFrame, { backgroundColor: panelC.fill, borderColor: panelC.border }]}>
           <View style={styles.frameHeader}>
-            <Sun size={11} color={DARK.sun} />
-            <Text style={[styles.frameLabel, { color: DARK.textDim }]}>{t('sunMoon', language)}</Text>
+            <Sun size={11} color={panelC.sun} />
+            <Text style={[styles.frameLabel, { color: panelC.textDim }]}>{t('sunMoon', language)}</Text>
           </View>
           <View style={styles.numberGrid}>
             <InfoCard
-              icon={<Sun size={14} color={DARK.sun} />}
+              icon={<Sun size={14} color={panelC.sun} />}
               label={t('sunLabel', language)}
               value={`${sunAltitude.toFixed(0)}°`}
               subValue={`${sunAzimuth.toFixed(0)}°`}
-              theme={OVERLAY_THEME}
+              theme={panelTheme}
             />
             <InfoCard
-              icon={<Moon size={14} color={DARK.moon} />}
+              icon={<Moon size={14} color={panelC.moon} />}
               label={t('moonLabel', language)}
               value={`${moonAltitude.toFixed(0)}°`}
               subValue={`${moonAzimuth.toFixed(0)}°`}
-              theme={OVERLAY_THEME}
+              theme={panelTheme}
             />
             <InfoCard
-              icon={<Sunset size={14} color={DARK.glow} />}
+              icon={<Sunset size={14} color={panelC.glow} />}
               label={t('sunset', language)}
               value={sunsetText}
-              theme={OVERLAY_THEME}
+              theme={panelTheme}
             />
           </View>
         </View>

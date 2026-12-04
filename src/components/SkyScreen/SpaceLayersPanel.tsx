@@ -8,7 +8,7 @@ import { SectionLabel, ToggleRow } from '../ui/SettingsKit';
 import { Sunrise, Clock, MapPin, Wind, Cloud, Sparkles, CloudSun, type LucideIcon } from 'lucide-react-native';
 import { useCelestialStore, type SpaceLayers } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/i18n';
-import { TEXT } from '../../theme/glassTokens';
+import { makeStyles, useThemeColors } from '../../theme/useTheme';
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -41,6 +41,7 @@ const kpHint = (kp: number, i: 0 | 1 | 2): string => {
   return T[kp >= 6.5 ? 2 : kp >= 3.7 ? 1 : 0][i];
 };
 export const SpaceLayersPanel: React.FC<{ language: Lang }> = ({ language }) => {
+  const DARK = useThemeColors(); const styles = useStyles();
   const layers = useCelestialStore(st => st.spaceLayers);
   const setLayer = useCelestialStore(st => st.setSpaceLayer);
   const aurora = useCelestialStore(st => st.auroraInfo);
@@ -51,7 +52,7 @@ export const SpaceLayersPanel: React.FC<{ language: Lang }> = ({ language }) => 
         <ToggleRow
           key={r.key}
           testID={`space-layer-${r.key}`}
-          icon={React.createElement(ICONS[r.key], { size: 18, color: TEXT })}
+          icon={React.createElement(ICONS[r.key], { size: 18, color: DARK.text })}
           label={L3(language, r.ko, r.en, r.ja)}
           hint={L3(language, r.hint[0], r.hint[1], r.hint[2])}
           value={layers[r.key]}
@@ -70,12 +71,12 @@ export const SpaceLayersPanel: React.FC<{ language: Lang }> = ({ language }) => 
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((DARK) => ({
   icon: { marginRight: 10, opacity: 0.85 },
-  title: { color: TEXT, fontSize: 15, fontWeight: '700', marginBottom: 8 },
+  title: { color: DARK.text, fontSize: 15, fontWeight: '700', marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   labels: { flex: 1, paddingRight: 12 },
-  label: { color: TEXT, fontSize: 14, fontWeight: '600' },
-  note: { color: 'rgba(241,245,249,0.7)', fontSize: 11.5, marginTop: 10, lineHeight: 16 },
-  hint: { color: 'rgba(241,245,249,0.6)', fontSize: 11.5, marginTop: 2 },
-});
+  label: { color: DARK.text, fontSize: 14, fontWeight: '600' },
+  note: { color: DARK.textDim, fontSize: 11.5, marginTop: 10, lineHeight: 16 },
+  hint: { color: DARK.textDim, fontSize: 11.5, marginTop: 2 },
+}));
