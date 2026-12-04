@@ -3,7 +3,8 @@
  * 켜고 끈 값은 `useCelestialStore.spaceLayers`(저장됨)에 들어가고 MapGlobe 와 지구본 셰이더가 읽습니다.
  */
 import React from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SectionLabel, ToggleRow } from '../ui/SettingsKit';
 import { Sunrise, Clock, MapPin, Wind, Cloud, Sparkles, CloudSun, type LucideIcon } from 'lucide-react-native';
 import { useCelestialStore, type SpaceLayers } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/i18n';
@@ -45,21 +46,17 @@ export const SpaceLayersPanel: React.FC<{ language: Lang }> = ({ language }) => 
   const aurora = useCelestialStore(st => st.auroraInfo);
   return (
     <View testID="space-layers">
-      <Text style={styles.title}>{L3(language, '우주 모드 표시 요소', 'Space view layers', '宇宙モードの表示')}</Text>
+      <SectionLabel>{L3(language, '우주 모드 표시 요소', 'Space view layers', '宇宙モードの表示')}</SectionLabel>
       {ROWS.map(r => (
-        <View key={r.key} style={styles.row}>
-          {React.createElement(ICONS[r.key], { size: 18, color: TEXT, style: styles.icon })}
-          <View style={styles.labels}>
-            <Text style={styles.label}>{L3(language, r.ko, r.en, r.ja)}</Text>
-            <Text style={styles.hint}>{L3(language, r.hint[0], r.hint[1], r.hint[2])}</Text>
-          </View>
-          <Switch
-            testID={`space-layer-${r.key}`}
-            value={layers[r.key]}
-            onValueChange={(v) => setLayer(r.key, v)}
-            accessibilityLabel={L3(language, r.ko, r.en, r.ja)}
-          />
-        </View>
+        <ToggleRow
+          key={r.key}
+          testID={`space-layer-${r.key}`}
+          icon={React.createElement(ICONS[r.key], { size: 18, color: TEXT })}
+          label={L3(language, r.ko, r.en, r.ja)}
+          hint={L3(language, r.hint[0], r.hint[1], r.hint[2])}
+          value={layers[r.key]}
+          onChange={(v) => setLayer(r.key, v)}
+        />
       ))}
       {layers.aurora && aurora ? (
         <Text style={styles.note}>

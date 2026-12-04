@@ -1,0 +1,115 @@
+/**
+ * SettingsKit.tsx — 설정창 · 옵션 시트 · 정보창이 함께 쓰는 부품 넷(docs/wiki/ui-guide.md).
+ * 규칙은 한 줄씩: 제목은 `SheetHeader`, 묶음 이름은 `SectionLabel`, 켜고 끄는 줄은 `ToggleRow`, 하나 고르기는 `Segmented`.
+ * 값은 전부 `theme/tokens` 에서 — 여기서 새 크기·색을 만들지 않습니다.
+ */
+import React from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { X } from 'lucide-react-native';
+import { makeStyles, useThemeColors } from '../../theme/useTheme';
+import { radius, space, type, tint, TOUCH, icon as iconSize } from '../../theme/tokens';
+
+/** 창 제목 줄: 제목(16/800) · 한 줄 설명(13) · 오른쪽 닫기(40). 시트와 가운데 창이 같은 머리를 씁니다. */
+export const SheetHeader: React.FC<{ title: string; subtitle?: string; onClose?: () => void; closeLabel?: string; right?: React.ReactNode }> = ({ title, subtitle, onClose, closeLabel = '닫기', right }) => {
+  const color = useThemeColors(); const s = useStyles();
+  return (
+    <View style={s.header}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.headerTitle} numberOfLines={1}>{title}</Text>
+        {subtitle ? <Text style={s.headerSub}>{subtitle}</Text> : null}
+      </View>
+      {right}
+      {onClose ? (
+        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel={closeLabel} style={s.close}>
+          <X size={iconSize.button} color={color.text} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+};
+
+/** 묶음 이름: 작은 모노 라벨(11) + 오른쪽 보조값. 묶음 위 간격 lg, 아래 sm. */
+export const SectionLabel: React.FC<{ children: string; trailing?: string }> = ({ children, trailing }) => {
+  const s = useStyles();
+  return (
+    <View style={s.sectionRow}>
+      <Text style={s.sectionText}>{children}</Text>
+      {trailing ? <Text style={s.sectionTrail}>{trailing}</Text> : null}
+    </View>
+  );
+};
+
+/** 앱 하나뿐인 켜고 끄기 모양: ON / OFF 글자가 든 알약(색만으로 구분하지 않음). */
+export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => void; label: string; testID?: string }> = ({ value, onChange, label, testID }) => {
+  const s = useStyles();
+  return (
+    <Pressable
+      testID={testID}
+      onPress={() => onChange(!value)}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={label}
+      hitSlop={6}
+      style={[s.toggle, value ? s.toggleOn : s.toggleOff]}
+    >
+      <Text style={[s.toggleText, value ? s.toggleTextOn : null]}>{value ? 'ON' : 'OFF'}</Text>
+    </Pressable>
+  );
+};
+
+/** 설정 한 줄: [아이콘 칸 32] 제목(13/700) + 힌트(11 흐림, 한 줄 권장) … 오른쪽 조절기. 높이 최소 TOUCH+8. */
+export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string }> = ({ icon, tone, label, hint, value, onChange, testID }) => {
+  const color = useThemeColors(); const s = useStyles();
+  return (
+    <View style={s.row}>
+      {icon ? <View style={[s.rowIcon, { backgroundColor: tint(tone ?? color.accent, 0.14) }]}>{icon}</View> : null}
+      <View style={s.rowText}>
+        <Text style={s.rowLabel} numberOfLines={1}>{label}</Text>
+        {hint ? <Text style={s.rowHint} numberOfLines={2}>{hint}</Text> : null}
+      </View>
+      <ToggleSwitch value={value} onChange={onChange} label={label} testID={testID} />
+    </View>
+  );
+};
+
+/** 둘~넷 중 하나 고르기: 같은 폭 분할, 고른 칸은 accentSoft + accent 글자. */
+export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: ReadonlyArray<{ value: T; label: string }>; onChange: (v: T) => void }) {
+  const s = useStyles();
+  return (
+    <View style={s.seg} accessibilityRole="tablist">
+      {options.map(o => {
+        const on = o.value === value;
+        return (
+          <Pressable key={o.value} onPress={() => onChange(o.value)} accessibilityRole="tab" accessibilityState={{ selected: on }} style={[s.segItem, on && s.segItemOn]}>
+            <Text style={[s.segText, on && s.segTextOn]} numberOfLines={1}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const useStyles = makeStyles((color) => ({
+  header: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingBottom: space.md },
+  headerTitle: { ...type.title, color: color.text },
+  headerSub: { ...type.body, color: color.textDim, marginTop: space.xs },
+  close: { width: TOUCH, height: TOUCH, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: color.fill, borderWidth: 1, borderColor: color.border },
+  sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: space.lg, marginBottom: space.sm },
+  sectionText: { ...type.label, color: color.textDim },
+  sectionTrail: { ...type.label, color: color.textMute },
+  toggle: { minWidth: 48, height: 28, paddingHorizontal: 10, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  toggleOn: { backgroundColor: color.accent, borderColor: color.accent },
+  toggleOff: { backgroundColor: color.fill, borderColor: color.border },
+  toggleText: { ...type.label, color: color.textDim },
+  toggleTextOn: { color: color.onAccent },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: TOUCH + 8, paddingVertical: space.xs },
+  rowIcon: { width: 32, height: 32, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  rowText: { flex: 1, minWidth: 0 },
+  rowLabel: { ...type.bodyStrong, color: color.text },
+  rowHint: { fontSize: 11, color: color.textDim, marginTop: 1 },
+  seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill, padding: 3, gap: 3 },
+  segItem: { flex: 1, minHeight: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
+  segItemOn: { backgroundColor: color.accentSoft, borderWidth: 1, borderColor: color.accentLine },
+  segText: { ...type.bodyStrong, color: color.textDim },
+  segTextOn: { color: color.accent },
+}));

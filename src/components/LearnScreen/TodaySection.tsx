@@ -200,14 +200,6 @@ export const TodaySection: React.FC<Props> = ({
             <Text style={styles.lead}>{briefing.weatherNarrative}</Text>
           </View>
 
-          {cloudTrend && (
-            <CloudTrendBanner
-              trend={cloudTrend}
-              language={language}
-              onOpenSky={() => onOpenSky(briefing.timeMs)}
-            />
-          )}
-
           {starSummary && (
             <ScoreRingsRow
               glowScore={glowScore}
@@ -221,50 +213,6 @@ export const TodaySection: React.FC<Props> = ({
             />
           )}
 
-          {moonStrip && (
-            <MoonPlanetStrip
-              moon={moonStrip}
-              planets={briefing.visiblePlanets}
-              language={language}
-            />
-          )}
-
-          {/* 360° 구름 지도 · 해 방향 빛 통로 (바로 노출) */}
-          {liveSkyMap && (
-            <View style={styles.figCard}>
-              <Text style={styles.secTitle}>
-                {L3(language, '360° 구름 지도 · 해 방향 빛 통로', '360° cloud map · light path', '360°雲地図・光の通路')}
-              </Text>
-              <SkyMapView map={liveSkyMap.map} language={language} />
-              <Text style={styles.figHint}>
-                {L3(
-                  language,
-                  '읽는 법: 가운데가 나, 바깥으로 갈수록 먼 곳. 원이 크고 진할수록 구름 많음. 주황 선이 해 방향.',
-                  'How to read: you are at center, farther rings are farther out. Larger, darker circles mean denser cloud; orange line points to Sun.',
-                  '読み方: 中央が自分、外ほど遠く。丸が大きく濃いほど雲が多め。オレンジ線が太陽方向。',
-                )}
-              </Text>
-              {liveSkyMap.map.sunLine && liveSkyMap.map.sunLine.length > 1 && (
-                <SunLineStrip map={liveSkyMap.map} language={language} />
-              )}
-              <Text style={styles.figMech}>{liveSkyMap.summaryText}</Text>
-              <View style={styles.link3d}>
-                <Text style={styles.link3dText}>
-                  {L3(language, '선택 시각의 3D 하늘에서 확인', 'Verify in 3D Sky at this time', '選択時刻の3D空で確認')}
-                </Text>
-                <PressScale
-                  style={[styles.goBtn, { borderColor: color.accent }]}
-                  onPress={() => onOpenSky(briefing.timeMs)}
-                  accessibilityRole="button"
-                >
-                  <Text style={[styles.goBtnText, { color: color.accent }]}>
-                    {L3(language, '3D 하늘 ▸', '3D Sky ▸', '3D空 ▸')}
-                  </Text>
-                </PressScale>
-              </View>
-            </View>
-          )}
-
           {/* 지금 값, 촬영에 괜찮은지 (4종 기준 띠) */}
           {gauges && gauges.length > 0 && (
             <View style={styles.gaugesSection}>
@@ -273,6 +221,63 @@ export const TodaySection: React.FC<Props> = ({
               </Text>
               <ComfortGaugesView gauges={gauges} />
             </View>
+          )}
+
+          {moonStrip && (
+            <MoonPlanetStrip
+              moon={moonStrip}
+              planets={briefing.visiblePlanets}
+              language={language}
+            />
+          )}
+
+          {/* ② 알면 도움: 360° 구름 지도는 접어 둡니다(바로 보이는 것은 ① 꼭 필요한 것만) */}
+          {liveSkyMap && (
+            <Fold
+              label={L3(language, '360° 구름 지도 · 해 방향 빛 통로', '360° cloud map · light path', '360°雲地図・光の通路')}
+              closeLabel={L3(language, '접기', 'Collapse', '閉じる')}
+            >
+              <View style={styles.figCard}>
+                <Text style={styles.secTitle}>
+                  {L3(language, '360° 구름 지도 · 해 방향 빛 통로', '360° cloud map · light path', '360°雲地図・光の通路')}
+                </Text>
+                <SkyMapView map={liveSkyMap.map} language={language} />
+                <Text style={styles.figHint}>
+                  {L3(
+                    language,
+                    '읽는 법: 가운데가 나, 바깥으로 갈수록 먼 곳. 원이 크고 진할수록 구름 많음. 주황 선이 해 방향.',
+                    'How to read: you are at center, farther rings are farther out. Larger, darker circles mean denser cloud; orange line points to Sun.',
+                    '読み方: 中央が自分、外ほど遠く。丸が大きく濃いほど雲が多め。オレンジ線が太陽方向。',
+                  )}
+                </Text>
+                {liveSkyMap.map.sunLine && liveSkyMap.map.sunLine.length > 1 && (
+                  <SunLineStrip map={liveSkyMap.map} language={language} />
+                )}
+                <Text style={styles.figMech}>{liveSkyMap.summaryText}</Text>
+                <View style={styles.link3d}>
+                  <Text style={styles.link3dText}>
+                    {L3(language, '선택 시각의 3D 하늘에서 확인', 'Verify in 3D Sky at this time', '選択時刻の3D空で確認')}
+                  </Text>
+                  <PressScale
+                    style={[styles.goBtn, { borderColor: color.accent }]}
+                    onPress={() => onOpenSky(briefing.timeMs)}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.goBtnText, { color: color.accent }]}>
+                      {L3(language, '3D 하늘 ▸', '3D Sky ▸', '3D空 ▸')}
+                    </Text>
+                  </PressScale>
+                </View>
+              </View>
+            </Fold>
+          )}
+
+          {cloudTrend && (
+            <CloudTrendBanner
+              trend={cloudTrend}
+              language={language}
+              onOpenSky={() => onOpenSky(briefing.timeMs)}
+            />
           )}
 
           {/* 값 자세히 (긴 상세 설명은 접어서 깔끔하게) */}

@@ -27,6 +27,7 @@ import { SceneSheet, type SaveResult } from '../../src/components/SkyScreen/Scen
 import { addScene, makeScene, nextSceneId, removeScene, renameScene, type SavedScene } from '../../src/utils/savedScenes';
 import { DialPair, MoveStick } from '../../src/components/SkyScreen/SandboxDials';
 import { ObjectInfoPanel } from '../../src/components/SkyScreen/ObjectInfoPanel';
+import { SurfacesRepro } from './SurfacesRepro';
 import { LearnScreen } from '../../src/components/LearnScreen/LearnScreen';
 import { WhySection } from '../../src/components/LearnScreen/WhySection';
 import { UpcomingCards } from '../../src/components/SkyScreen/UpcomingCards';
@@ -518,10 +519,11 @@ export default function App() {
   const [driveMode, setDriveMode] = React.useState<any>(Q.mode ?? 'fly');
   const locRef = React.useRef({ latitude: 0, longitude: 0 });
   locRef.current = { latitude: lat ?? 37.5, longitude: lon ?? 127 };
+  if (Q.surfaces && Q.name !== 'learn') return <SurfacesRepro W={W} H={H} Q={Q} />;
   if (Q.words) return <WordsRepro W={W} />;
   if (Q.scenes) return <ScenesRepro W={W} H={H} />;
   if (Q.sbx) return <PanelRepro W={W} H={H} />;
-  if (Q.learn || Q.forecast) return <LearnRepro W={W} H={H} />;
+  if (Q.learn || Q.forecast || Q.surfaces) return <LearnRepro W={W} H={H} />;
   if (Q.cards) return <CardsRepro W={W} />;
   if (Q.why || Q.calc) return <WhyRepro W={W} H={H} />;
   if (Q.onboard) return <OnboardRepro W={W} H={H} />;
