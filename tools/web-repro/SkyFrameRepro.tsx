@@ -26,10 +26,15 @@ const SKY: Record<string, string> = {
 function GlyphCycle({ W, H }: { W: number; H: number }) {
   const order = ['camera', 'sun', 'astro', 'timelapse'] as const;
   const [i, setI] = React.useState(0);
-  React.useEffect(() => { (window as any).__glyphNext = () => setI(n => (n + 1) % order.length); }, []);
+  const [k, setK] = React.useState(0);
+  React.useEffect(() => {
+    (window as any).__glyphNext = () => setI(n => (n + 1) % order.length);
+    // 화면 전환 흉내: 모양을 바꾸면서 글리프를 다시 마운트(조리개 닫힘/열림 확인용).
+    (window as any).__glyphRemount = () => { setI(n => (n + 1) % order.length); setK(n => n + 1); };
+  }, []);
   return (
     <View style={{ width: W, height: H, backgroundColor: '#0e1424', alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ transform: [{ scale: 2.4 }] }}><SunsetShutterGlyph variant={order[i]} /></View>
+      <View key={k} style={{ transform: [{ scale: 2.4 }] }}><SunsetShutterGlyph variant={order[i]} /></View>
     </View>
   );
 }
