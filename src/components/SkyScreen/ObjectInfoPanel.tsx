@@ -17,6 +17,7 @@ import { L3 } from '../../utils/i18n';
 import { angularSeparationDeg, type PickedTarget } from '../../utils/demPick';
 import type { AlignHit } from '../../utils/alignSearch';
 import { AlignFinder } from './AlignFinder';
+import { RING } from '../../theme/glassTokens';
 
 interface Props {
   language: 'ko' | 'en' | 'ja';
@@ -91,7 +92,7 @@ export const ObjectInfoPanel: React.FC<Props> = ({ language, target, sun, moon, 
               <Text style={styles.compactBtnText}>{L3(language, '여기로', 'Go', 'ここへ')}</Text>
             </OverlayButton>
           )}
-          <OverlayButton onPress={() => setExpanded(true)} style={[styles.compactBtn, { borderColor: DARK.accentLine }]}>
+          <OverlayButton onPress={() => setExpanded(true)} style={[styles.compactBtn, { borderColor: DARK.text }]}>
             <Text style={[styles.compactBtnText, { color: DARK.accent }]}>{L3(language, '상세 ▾', 'Details ▾', '詳細 ▾')}</Text>
           </OverlayButton>
           <OverlayButton onPress={onClear} accessibilityLabel={L3(language, '고른 대상 지우기', 'Clear target', '選択を消す')} style={styles.close}>
@@ -185,8 +186,8 @@ export const ObjectInfoPanel: React.FC<Props> = ({ language, target, sun, moon, 
 const styles = StyleSheet.create({
   wrap: {
     backgroundColor: DARK.overlay,
-    borderColor: DARK.border,
-    borderWidth: 1,
+    borderColor: DARK.text,
+    borderWidth: RING.thin,
     borderRadius: radius.xs,
     padding: 8,
     gap: 6,
@@ -208,7 +209,7 @@ const styles = StyleSheet.create({
   snapText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.text },
   summaryBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-    backgroundColor: DARK.overlay, borderColor: DARK.accentLine, borderWidth: 1,
+    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin,
     borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 8,
   },
   summaryLeft: { flex: 1, minWidth: 0, gap: 2 },

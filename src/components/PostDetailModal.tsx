@@ -33,6 +33,7 @@ import { sunFractionInPhoto } from '../utils/resultCompare';
 import { DEFAULT_SENSOR_SHORT_FOV_DEG } from '../utils/cameraOverlay';
 import { mergeCompare } from '../utils/recordCompare';
 import { reportPhoto, REPORT_REASONS, type ReportReason } from '../utils/reportContent';
+import { RING } from '../theme/glassTokens';
 
 interface PostDetailModalProps {
   visible: boolean;
@@ -434,8 +435,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#0A0E17',
     borderTopLeftRadius: 4,
     borderTopRightRadius: 4,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     maxHeight: '90%',
     paddingBottom: Platform.OS === 'ios' ? 24 : 16,
   },
@@ -506,8 +507,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.xs,
     overflow: 'hidden',
     backgroundColor: color.bg,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     position: 'relative',
   },
   mainPhoto: {
@@ -523,7 +524,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: radius.xs,
     borderWidth: 0.5,
-    borderColor: color.borderStrong,
+    borderColor: color.text,
     color: color.text,
     fontSize: 9,
     fontWeight: '800',
@@ -553,8 +554,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: radius.xs,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     alignSelf: 'flex-start',
   },
   coordsText: {
@@ -567,8 +568,8 @@ const styles = StyleSheet.create({
     backgroundColor: color.panel,
     borderRadius: radius.xs,
     padding: 12,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   weatherCardTitle: {
     color: color.textDim,
@@ -624,8 +625,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: radius.xs,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   likedBtn: {
     backgroundColor: color.dangerSoft,
@@ -645,8 +646,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: radius.xs,
     backgroundColor: color.fill,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   closeFooterText: {
     color: 'rgba(255,255,255,0.8)',
@@ -663,8 +664,8 @@ const styles = StyleSheet.create({
     backgroundColor: color.accent,
     paddingVertical: 10,
     borderRadius: radius.xs,
-    borderWidth: 1,
-    borderColor: color.accentLine,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   shareBtnText: {
     color: '#000',
@@ -681,8 +682,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#0A0E17',
     borderTopLeftRadius: 4,
     borderTopRightRadius: 4,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     padding: 18,
     zIndex: 100,
   },
@@ -777,8 +778,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: radius.xs,
     backgroundColor: color.fill,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   feedbackBtnGoodActive: {
     backgroundColor: 'rgba(16, 185, 129, 0.25)',

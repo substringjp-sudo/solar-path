@@ -165,7 +165,7 @@ const overlayStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  overlayBtnOn: { backgroundColor: color.accentSoft, borderColor: color.accentLine },
+  overlayBtnOn: { backgroundColor: color.accentSoft, borderColor: color.text },
 });
 
 /** 패널·창 안의 부품 — 화면 모드를 따릅니다. */

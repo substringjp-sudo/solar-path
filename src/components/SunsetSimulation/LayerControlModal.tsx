@@ -18,6 +18,7 @@ import { Sun, Moon, Sparkles, Star, Cloud, Navigation, X, Milestone, Building, B
 import { color as DARK, dataColor as DARK_DATA, radius, mono, tint } from '../../theme/tokens';
 import { PressScale } from '../ui';
 import { OVERLAY_THEME, makeStyles, useThemeColors } from '../../theme/useTheme';
+import { RING } from '../../theme/glassTokens';
 
 interface LayerControlModalProps {
   visible: boolean;
@@ -283,12 +284,12 @@ const useStyles = makeStyles((DARK) => ({
     maxWidth: 520,
     maxHeight: '88%',
     backgroundColor: DARK.panel,
-    borderColor: DARK.borderStrong,
+    borderColor: DARK.text,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     padding: 16,
     paddingBottom: 24,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 0.45,
@@ -311,8 +312,8 @@ const useStyles = makeStyles((DARK) => ({
     height: 32,
     borderRadius: radius.md,
     backgroundColor: DARK.fill,
-    borderWidth: 1,
-    borderColor: DARK.border,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -352,8 +353,8 @@ const useStyles = makeStyles((DARK) => ({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: DARK.border,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     backgroundColor: DARK.fill,
   },
   rowLeft: {
@@ -391,8 +392,8 @@ const useStyles = makeStyles((DARK) => ({
   },
   toggleOff: {
     backgroundColor: DARK.fill,
-    borderWidth: 1,
-    borderColor: DARK.border,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
   },
   toggleText: {
     fontSize: 11,
@@ -442,8 +443,8 @@ const useStyles = makeStyles((DARK) => ({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: DARK.border,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     backgroundColor: DARK.fill,
     gap: 6,
   },

@@ -12,6 +12,7 @@ import { PressScale } from '../ui';
 import { L3 } from '../../utils/i18n';
 import { verdictColor, verdictWord, localHHMM } from '../SunsetSimulation/PredictionCard';
 import type { StarMoment, UpcomingMoment } from '../../utils/upcomingMoments';
+import { RING } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -85,7 +86,7 @@ const makeCardStyles = (color: Palette) => ({
   card: {
     flex: 1, minWidth: 0, minHeight: 64, justifyContent: 'center' as const, gap: space.xxs,
     paddingHorizontal: space.md, paddingVertical: space.sm,
-    borderRadius: radius.md, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill,
+    borderRadius: radius.md, borderWidth: RING.thin, borderColor: color.text, backgroundColor: color.fill,
   },
   cardDense: { paddingHorizontal: space.sm },
   day: { ...type.micro, color: color.textDim },

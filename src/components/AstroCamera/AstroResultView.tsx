@@ -9,6 +9,7 @@ import {
   formatDurationLabel,
   summarizeAstroCaptureResult,
 } from '../../utils/astroCameraUi';
+import { RING } from '../../theme/glassTokens';
 
 interface AstroResultViewProps {
   result: AstroCaptureRunResult;
@@ -182,16 +183,16 @@ const styles = StyleSheet.create({
     aspectRatio: 3 / 4,
     borderRadius: radius.md,
     backgroundColor: '#03050C',
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   compareMissing: {
     width: '100%',
     aspectRatio: 3 / 4,
     borderRadius: radius.md,
     backgroundColor: color.panel,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     alignItems: 'center',
     justifyContent: 'center',
     padding: space.sm,
@@ -203,8 +204,8 @@ const styles = StyleSheet.create({
   reportCard: {
     padding: space.md,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.panel,
     gap: 8,
   },
@@ -227,8 +228,8 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 48,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: color.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.panelRaised,
     flexDirection: 'row',
     alignItems: 'center',

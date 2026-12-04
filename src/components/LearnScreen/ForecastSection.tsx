@@ -275,7 +275,7 @@ export const ForecastSection: React.FC<Props> = ({
             return (
               <View
                 key={side}
-                style={[styles.selSideRow, activeSide && { borderColor: color.accentLine, backgroundColor: color.accentSoft }]}
+                style={[styles.selSideRow, activeSide && { borderColor: color.text, backgroundColor: color.accentSoft }]}
               >
                 <PressScale
                   style={styles.selSideInfo}

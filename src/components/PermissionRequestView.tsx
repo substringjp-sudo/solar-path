@@ -5,6 +5,7 @@ import { useCelestialStore } from '../store/useCelestialStore';
 import { t } from '../utils/i18n';
 import { PressScale } from './ui';
 import { makeStyles, useThemeColors } from '../theme/useTheme';
+import { RING } from '../theme/glassTokens';
 
 interface PermissionRequestViewProps {
   theme?: any;
@@ -205,8 +206,8 @@ const useStyles = makeStyles((color) => ({
   card: {
     backgroundColor: color.panel,
     borderRadius: 4,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     padding: 16,
   },
   cardDenied: {
@@ -221,8 +222,8 @@ const useStyles = makeStyles((color) => ({
     width: 40,
     height: 40,
     borderRadius: 4,
-    borderWidth: 1,
-    borderColor: color.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -261,7 +262,7 @@ const useStyles = makeStyles((color) => ({
     paddingVertical: 1.5,
     borderRadius: 2,
     borderWidth: 0.5,
-    borderColor: color.borderStrong,
+    borderColor: color.text,
   },
   optionalBadgeText: {
     color: color.textDim,
@@ -299,8 +300,8 @@ const useStyles = makeStyles((color) => ({
   },
   actionBtnSecondary: {
     backgroundColor: color.border,
-    borderWidth: 1,
-    borderColor: color.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   actionBtnTextSecondary: {
     color: color.text,

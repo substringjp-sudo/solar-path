@@ -14,6 +14,7 @@ import Svg, { Defs, LinearGradient, Line, Path, Rect, Stop } from 'react-native-
 import { Check } from 'lucide-react-native';
 import { color as DARK, dataColor, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/i18n';
+import { RING } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -184,7 +185,7 @@ const styles = StyleSheet.create({
   skip: { minHeight: 44, paddingHorizontal: 6, justifyContent: 'center' },
   skipText: { fontSize: 13, color: DARK.textDim },
   body: { paddingHorizontal: 20, paddingTop: 24, gap: 16 },
-  card: { backgroundColor: DARK.panelRaised, borderColor: DARK.borderStrong, borderWidth: 1, borderRadius: radius.lg, padding: 20, gap: 14 },
+  card: { backgroundColor: DARK.panelRaised, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.lg, padding: 20, gap: 14 },
   count: { fontFamily: mono, fontSize: 11, color: DARK.textMute },
   title: { fontSize: 22, fontWeight: '800', color: DARK.text },
   example: { backgroundColor: DARK.panel, borderRadius: radius.md, padding: 12, gap: 6 },
@@ -202,13 +203,13 @@ const styles = StyleSheet.create({
   nextBox: { gap: 6 },
   nextLabel: { fontFamily: mono, fontSize: 9, letterSpacing: 1, color: DARK.textDim },
   nextGrid: { flexDirection: 'row', gap: 8 },
-  nextCard: { flex: 1, minWidth: 0, backgroundColor: DARK.panelRaised, borderColor: DARK.border, borderWidth: 1, borderRadius: radius.md, padding: 10, gap: 4 },
+  nextCard: { flex: 1, minWidth: 0, backgroundColor: DARK.panelRaised, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.md, padding: 10, gap: 4 },
   nextCount: { fontFamily: mono, fontSize: 11, color: DARK.textMute },
   nextTitle: { fontSize: 13, fontWeight: '700', color: DARK.text },
   nextSub: { fontSize: 11, color: DARK.textDim },
   bottom: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20, gap: 10 },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
-  box: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: DARK.borderStrong, alignItems: 'center', justifyContent: 'center' },
+  box: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: DARK.text, alignItems: 'center', justifyContent: 'center' },
   boxOn: { backgroundColor: DARK.accent, borderColor: DARK.accent },
   checkText: { fontSize: 13, color: DARK.text },
   cta: { minHeight: 48, borderRadius: radius.sm + 2, backgroundColor: DARK.accent, alignItems: 'center', justifyContent: 'center' },

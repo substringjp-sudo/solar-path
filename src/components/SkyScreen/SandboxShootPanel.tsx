@@ -34,6 +34,7 @@ import {
   type MonochromeOpticalFilter,
   type OpticalLensMount,
 } from '../../utils/photoAlgorithms';
+import { RING } from '../../theme/glassTokens';
 
 export type SandboxShootMode = 'photo' | 'astro' | 'timelapse';
 
@@ -723,16 +724,16 @@ const useStyles = makeStyles((DARK) => ({
     marginTop: 4,
     padding: 10,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: DARK.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     backgroundColor: DARK.panelRaised,
     gap: 8,
   },
   tuneBox: {
     padding: 8,
     borderRadius: 10,
-    borderWidth: 1,
-    borderColor: DARK.accentLine,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     backgroundColor: DARK.accentSoft,
     gap: 6,
   },

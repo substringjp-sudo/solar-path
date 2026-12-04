@@ -565,7 +565,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         </View>
 
         {/* ⑤ 근거 데이터 · 출처 */}
-        <View onLayout={onLayoutOf('data')} style={[styles.zoneCard, styles.zoneSubtle, { borderColor: color.borderStrong }]}>
+        <View onLayout={onLayoutOf('data')} style={[styles.zoneCard, styles.zoneSubtle, { borderColor: color.text }]}>
           <ZoneHead zone="data" language={language} />
           {hasLocation && (
             <DataSection
@@ -583,7 +583,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         </View>
 
         {/* 낮과 밤의 경계 */}
-        <View onLayout={onLayoutOf('globe')} style={[styles.zoneCard, styles.zoneSubtle, { borderColor: color.borderStrong }]}>
+        <View onLayout={onLayoutOf('globe')} style={[styles.zoneCard, styles.zoneSubtle, { borderColor: color.text }]}>
           <Text style={styles.sectionTitle} accessibilityRole="header">{L3(language, '낮과 밤의 경계', 'Day and night', '昼と夜の境目')}</Text>
           <Text style={styles.sub}>
             {L3(language,
@@ -632,8 +632,8 @@ const useStyles = makeStyles((color) => ({
     paddingHorizontal: 11,
     paddingVertical: 4,
     borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: color.accentLine,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.accentSoft,
   },
   selpillText: { fontFamily: mono, fontSize: 11.5, fontWeight: '700' },
@@ -673,8 +673,8 @@ const useStyles = makeStyles((color) => ({
   sandboxBtn: {
     minHeight: 44,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: color.accentLine,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',

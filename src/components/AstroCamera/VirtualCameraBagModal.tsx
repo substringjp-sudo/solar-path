@@ -29,6 +29,7 @@ import {
   LensMountArtwork,
   MonoFilterDiscSvg,
 } from './OpticalGearArtwork';
+import { RING } from '../../theme/glassTokens';
 
 interface Props {
   visible: boolean;
@@ -578,8 +579,8 @@ const styles = StyleSheet.create({
   sheet: {
     maxHeight: '86%',
     backgroundColor: DARK.panel,
-    borderColor: DARK.border,
-    borderWidth: 1,
+    borderColor: DARK.text,
+    borderWidth: RING.thin,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     paddingTop: 10,
@@ -610,8 +611,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: DARK.border,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
   },
   resetText: { fontSize: 11, color: DARK.textDim, fontWeight: '600' },
   closeBtn: { width: 32, height: 32 },
@@ -644,8 +645,8 @@ const styles = StyleSheet.create({
     paddingBottom: 9,
     paddingHorizontal: 6,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: DARK.border,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     backgroundColor: DARK.panelRaised,
     position: 'relative',
   },
@@ -700,8 +701,8 @@ const styles = StyleSheet.create({
     paddingVertical: 1.5,
     borderRadius: 6,
     backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    borderWidth: 1,
-    borderColor: DARK.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     zIndex: 2,
   },
   badgePillOn: {
@@ -720,8 +721,8 @@ const styles = StyleSheet.create({
   detailBox: {
     padding: 10,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: DARK.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     backgroundColor: DARK.overlay,
     gap: 7,
   },
@@ -740,8 +741,8 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 4,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: DARK.border,
+    borderWidth: RING.thin,
+    borderColor: DARK.text,
     backgroundColor: DARK.panelRaised,
     gap: 3,
   },

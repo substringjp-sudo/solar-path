@@ -25,6 +25,7 @@ import { loadBar, type LoadBar, type LoadProgress } from '../../utils/loadProgre
 import { distanceM } from '../../utils/geoMove';
 import { useJoystickDriver, type DriverHost } from '../../hooks/useJoystickDriver';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
+import { RING } from '../../theme/glassTokens';
 
 /** 먼 건물 받기 상태(계획 6). loading 중엔 진행, done 이면 결과, off 는 건물 레이어가 꺼져 있거나 지형이 아직 없음. */
 export interface FarStatus {
@@ -215,7 +216,7 @@ export const SandboxPanel: React.FC<Props> = ({ language, eyeHeightM, onEyeHeigh
 const useStyles = makeStyles((DARK) => ({
   wrap: { gap: 6 },
   toolCard: {
-    backgroundColor: DARK.overlay, borderColor: DARK.border, borderWidth: 1,
+    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin,
     borderRadius: radius.sm, padding: 10, gap: 6,
   },
   label: { fontFamily: mono, fontSize: 9, letterSpacing: 1, color: DARK.textMute, marginTop: 4 },
@@ -228,7 +229,7 @@ const useStyles = makeStyles((DARK) => ({
   // 지금 속도: 글꼴이 등폭이라 숫자가 바뀌어도 폭이 흔들리지 않습니다("120 m/s" 가 가장 깁니다).
   speedBox: {
     width: 76, height: 44, alignItems: 'center', justifyContent: 'center', gap: 1,
-    backgroundColor: DARK.overlay, borderColor: DARK.border, borderWidth: 1, borderRadius: radius.xs,
+    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.xs,
   },
   speedLabel: { fontFamily: mono, fontSize: 9, letterSpacing: 0.6, color: DARK.textMute },
   speedValue: { fontFamily: mono, fontSize: 14, fontWeight: '700', color: DARK.text },
@@ -240,7 +241,7 @@ const useStyles = makeStyles((DARK) => ({
   hint: { fontFamily: mono, fontSize: 10, color: DARK.textDim },
   loadBar: {
     alignSelf: 'stretch', gap: 4, paddingHorizontal: 8, paddingVertical: 6,
-    backgroundColor: DARK.overlay, borderColor: DARK.border, borderWidth: 1, borderRadius: radius.xs,
+    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.xs,
   },
   loadHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   loadTitle: { fontSize: 11, fontWeight: '700', color: DARK.text, flexShrink: 1 },

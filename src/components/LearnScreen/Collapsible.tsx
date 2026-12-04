@@ -97,7 +97,7 @@ export const Fold: React.FC<FoldProps> = ({ label, closeLabel = '접기', defaul
 
 const useStyles = makeStyles((color) => ({
   card: { backgroundColor: color.panel, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.xs },
-  accent: { borderWidth: 1, borderColor: color.accentLine },
+  accent: { borderWidth: RING.thin, borderColor: color.text },
   head: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: space.sm },
   title: { ...type.bodyStrong, flex: 1, color: color.text },
   titleBig: { ...type.title, flex: 1, color: color.text, fontSize: 16 },

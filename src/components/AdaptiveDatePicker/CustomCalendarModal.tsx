@@ -7,6 +7,7 @@ import { L3 } from '../../utils/i18n';
 import { DATA_START_MS, MS_HOUR, TIER_LEAD_HOURS } from '../../utils/timeBar';
 import { mono, radius, space, TOUCH, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
+import { RING } from '../../theme/glassTokens';
 
 export type CalendarTier = 'high' | 'medium' | 'low' | 'past' | 'none';
 
@@ -295,7 +296,7 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
                       style={[
                         styles.dayCell,
                         selectedCell && { backgroundColor: color.accent },
-                        todayCell && !selectedCell && { borderColor: color.accentLine, borderWidth: 1 },
+                        todayCell && !selectedCell && { borderColor: color.text, borderWidth: RING.thin },
                       ]}
                       onPress={() => setSelected(new Date(cell.year, cell.month, cell.day))}
                     >
@@ -398,8 +399,8 @@ const useStyles = makeStyles((color) => ({
     maxHeight: '92%',
     backgroundColor: color.panel,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOpacity: 0.4,
@@ -438,8 +439,8 @@ const useStyles = makeStyles((color) => ({
     width: 32,
     height: 32,
     borderRadius: radius.xs,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.fill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -453,8 +454,8 @@ const useStyles = makeStyles((color) => ({
     height: 32,
     paddingHorizontal: 8,
     borderRadius: radius.xs,
-    borderWidth: 1,
-    borderColor: color.accentLine,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.accentSoft,
     marginLeft: 3,
   },
@@ -463,7 +464,7 @@ const useStyles = makeStyles((color) => ({
   weekdayRow: {
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderColor: color.border,
+    borderColor: color.text,
     paddingBottom: 6,
     marginBottom: 4,
   },
@@ -502,8 +503,8 @@ const useStyles = makeStyles((color) => ({
   infoCard: {
     backgroundColor: color.fill,
     borderRadius: radius.xs,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     padding: space.sm,
     gap: 4,
     marginBottom: space.xs,
@@ -553,8 +554,8 @@ const useStyles = makeStyles((color) => ({
     height: TOUCH,
     paddingHorizontal: space.md,
     borderRadius: radius.xs,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.fill,
     alignItems: 'center',
     justifyContent: 'center',

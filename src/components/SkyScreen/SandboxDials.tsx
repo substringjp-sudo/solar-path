@@ -21,6 +21,7 @@ import {
   clampKnob, fmtAz, fmtEl, fmtEye, fmtZoom, roundEye, roundZoom, snapValue, stepToTick, stickState, tFromY, tToValue, valueToT, viewDiffers, yFromT,
   type DialRange, type StickState, type ViewAzEl,
 } from '../../utils/sandboxDials';
+import { RING } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
@@ -299,7 +300,7 @@ const styles = StyleSheet.create({
   },
   dialBox: {
     paddingHorizontal: 5, paddingVertical: 5,
-    backgroundColor: DARK.overlay, borderColor: DARK.border, borderWidth: 1, borderRadius: radius.sm,
+    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.sm,
     alignItems: 'center',
   },
   dialCol: { alignItems: 'center', gap: 2, minWidth: 28 },
@@ -311,14 +312,14 @@ const styles = StyleSheet.create({
   knob: { position: 'absolute', width: KNOB, height: KNOB, borderRadius: KNOB / 2, backgroundColor: DARK.accent, borderColor: '#04121C', borderWidth: 2 },
   stick: {
     width: STICK, height: STICK, borderRadius: STICK / 2,
-    backgroundColor: DARK.overlay, borderColor: DARK.border, borderWidth: 1,
+    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin,
   },
   crossV: { position: 'absolute', left: STICK / 2 - 0.5, top: 10, bottom: 10, width: 1, backgroundColor: DARK.border },
   crossH: { position: 'absolute', top: STICK / 2 - 0.5, left: 10, right: 10, height: 1, backgroundColor: DARK.border },
   readout: {
     flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 8,
     paddingHorizontal: 6, paddingVertical: 4,
-    backgroundColor: DARK.overlay, borderColor: DARK.border, borderWidth: 1, borderRadius: radius.xs,
+    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.xs,
   },
   readoutText: { fontFamily: mono, fontSize: 11, color: DARK.text },
   // 숫자 길이가 달라도 줄 폭이 흔들리지 않게(등폭 글꼴 기준 9 글자)

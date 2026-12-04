@@ -14,6 +14,7 @@ import { PressScale } from './ui';
 import { L3, type Language } from '../utils/i18n';
 import { clampSplit, diffLines, zoneStats } from '../utils/resultCompare';
 import { exportCompareImage, readSmallRgba, ZONE_GRID } from '../utils/imageZones';
+import { RING } from '../theme/glassTokens';
 
 export type CompareMode = 'split' | 'overlay' | 'stack';
 export const COMPARE_MODES: readonly CompareMode[] = ['split', 'overlay', 'stack'];
@@ -169,7 +170,7 @@ export const ResultCompare: React.FC<Props> = ({ language, photoUri, simUri, mis
 const styles = StyleSheet.create({
   wrap: { gap: 8 },
   modes: { flexDirection: 'row', gap: 6 },
-  modeBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill },
+  modeBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.sm, borderWidth: RING.thin, borderColor: color.text, backgroundColor: color.fill },
   modeBtnOn: { borderColor: color.accent },
   modeText: { fontSize: 12, fontWeight: '700', color: color.textDim },
   modeTextOn: { color: color.accent },
@@ -177,11 +178,11 @@ const styles = StyleSheet.create({
   handle: { position: 'absolute', top: 0, bottom: 0, width: 2, backgroundColor: color.accent },
   legend: { alignItems: 'flex-start' },
   legendText: { fontFamily: mono, fontSize: 10, color: color.textMute },
-  diffCard: { gap: 2, padding: 10, borderRadius: radius.xs, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill },
+  diffCard: { gap: 2, padding: 10, borderRadius: radius.xs, borderWidth: RING.thin, borderColor: color.text, backgroundColor: color.fill },
   diffTitle: { fontFamily: mono, fontSize: 9, letterSpacing: 0.8, color: color.textMute },
   diffLine: { fontSize: 13, fontWeight: '700', color: color.text },
   forecast: { fontSize: 12, color: color.textDim },
   actionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
-  actionBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill },
+  actionBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.sm, borderWidth: RING.thin, borderColor: color.text, backgroundColor: color.fill },
   actionText: { fontSize: 12, fontWeight: '700', color: color.text },
 });

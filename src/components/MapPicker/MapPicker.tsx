@@ -404,7 +404,7 @@ export const MapPicker = ({
               height: modalBaseHeight,
               maxHeight: Math.max(300, overlayHeight - 16),
               backgroundColor: color.panelRaised,
-              borderColor: color.borderStrong,
+              borderColor: color.text,
               transform: [{ translateY: slideAnim }],
             },
           ]}
@@ -420,7 +420,7 @@ export const MapPicker = ({
               {isEditingCoords ? (
                 <View style={styles.headerCoordEditRow}>
                   <TextInput
-                    style={[styles.coordInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
+                    style={[styles.coordInput, { color: color.text, borderColor: color.text, backgroundColor: color.fill }]}
                     value={latInput}
                     onFocus={() => {
                       focusedTargetRef.current = 'coords';
@@ -436,7 +436,7 @@ export const MapPicker = ({
                     autoFocus
                   />
                   <TextInput
-                    style={[styles.coordInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
+                    style={[styles.coordInput, { color: color.text, borderColor: color.text, backgroundColor: color.fill }]}
                     value={lonInput}
                     onFocus={() => {
                       focusedTargetRef.current = 'coords';
@@ -462,7 +462,7 @@ export const MapPicker = ({
                   </PressScale>
                   <PressScale
                     onPress={handleCancelEditingCoords}
-                    style={[styles.coordCancelBtn, { backgroundColor: color.fill, borderColor: color.border }]}
+                    style={[styles.coordCancelBtn, { backgroundColor: color.fill, borderColor: color.text }]}
                     activeOpacity={0.75}
                   >
                     <X size={15} color={color.textDim} />
@@ -479,7 +479,7 @@ export const MapPicker = ({
               )}
             </View>
             {!isEditingCoords && (
-              <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill, borderColor: color.border }]}>
+              <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill, borderColor: color.text }]}>
                 <X size={18} color={color.text} />
               </PressScale>
             )}
@@ -500,7 +500,7 @@ export const MapPicker = ({
           >
             {/* 1. 상단: 큼지막한 지도 (내 위치 버튼은 지도 우측 하단 하나로 통합) */}
             <View
-              style={[styles.mapCard, { backgroundColor: color.panel, borderColor: color.border }]}
+              style={[styles.mapCard, { backgroundColor: color.panel, borderColor: color.text }]}
               onTouchStart={() => {
                 if (isEditingCoords) {
                   handleSyncTypedCoordsToMap();
@@ -552,7 +552,7 @@ export const MapPicker = ({
                     styles.locateMeBtn,
                     {
                       backgroundColor: color.panelRaised,
-                      borderColor: color.borderStrong,
+                      borderColor: color.text,
                     },
                   ]}
                   activeOpacity={0.75}
@@ -582,12 +582,12 @@ export const MapPicker = ({
               </View>
 
               {savedLocations.length === 0 ? (
-                <View style={[styles.emptyCard, { backgroundColor: color.panel, borderColor: color.border }]}>
+                <View style={[styles.emptyCard, { backgroundColor: color.panel, borderColor: color.text }]}>
                   <Star size={14} color={color.textMute} />
                   <Text style={[styles.emptyText, { color: color.textDim }]}>{t('noSavedPlaces', language)}</Text>
                 </View>
               ) : (
-                <View style={[styles.card, { backgroundColor: color.panel, borderColor: color.border }]}>
+                <View style={[styles.card, { backgroundColor: color.panel, borderColor: color.text }]}>
                   {savedLocations.map((loc: any, idx: number) => {
                     const selected = isCloseTo(loc.latitude, loc.longitude);
                     return (
@@ -673,7 +673,7 @@ export const MapPicker = ({
           >
             <View style={styles.saveRow}>
               <TextInput
-                style={[styles.nameInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
+                style={[styles.nameInput, { color: color.text, borderColor: color.text, backgroundColor: color.fill }]}
                 placeholder={
                   pickedAdminName
                     ? `${pickedAdminName} (${t('enterPlaceName', language)})`
@@ -948,7 +948,7 @@ const styles = StyleSheet.create({
     height: 26,
     borderRadius: radius.sm,
     borderWidth: RING.thin,
-    borderColor: DARK.accentLine,
+    borderColor: DARK.text,
     backgroundColor: DARK.accentSoft,
     justifyContent: 'center',
     alignItems: 'center',

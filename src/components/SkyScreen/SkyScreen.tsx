@@ -120,6 +120,7 @@ import {
 import { applyOpticalGearToPhoto } from '../../utils/photoPipeline';
 import { intrinsicsFromHfov, type HorizonProfile as ArHorizonProfile } from '../../utils/arVision';
 import { resolveLayerWinds } from '../../utils/skyColumn';
+import { RING } from '../../theme/glassTokens';
 
 const SANDBOX_ASTRO_CAPS: AstroCameraCapabilities = {
   available: false, cameraId: '', hardwareLevel: -1, rawSupported: false, manualSensorSupported: false,
@@ -2349,7 +2350,7 @@ const overlayStyles = StyleSheet.create({
   sandboxDock: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     paddingHorizontal: 10, paddingTop: 8, paddingBottom: Platform.OS === 'android' ? 20 : 8,
-    backgroundColor: DARK.panel, borderTopWidth: 1, borderColor: DARK.border,
+    backgroundColor: DARK.panel, borderTopWidth: 1, borderColor: DARK.text,
   },
   sandboxDockBtn: { width: 'auto', flex: 1, height: 38, paddingHorizontal: 6, gap: 4 },
   sandboxDockText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.text },
@@ -2377,8 +2378,8 @@ const overlayStyles = StyleSheet.create({
     bottom: 14,
     backgroundColor: color.panel,
     borderRadius: radius.xs,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     paddingHorizontal: 12,
     paddingVertical: 9,
     zIndex: 25,
@@ -2542,8 +2543,8 @@ const useStyles = makeStyles((color) => ({
   numberFrame: {
     borderRadius: radius.xs,
     padding: 10,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   frameHeader: {
     flexDirection: 'row',
@@ -2592,6 +2593,6 @@ const useStyles = makeStyles((color) => ({
     paddingTop: 3,
     paddingBottom: Platform.OS === 'android' ? 20 : 6,
     borderTopWidth: 1,
-    borderColor: color.border,
+    borderColor: color.text,
   },
 }));

@@ -250,7 +250,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   spacer: { flex: 1 },
   findBtn: { width: 'auto', minWidth: 84, height: 30, paddingHorizontal: 8, flexDirection: 'row', gap: 4 },
-  findBtnHint: { borderColor: DARK.accentLine, backgroundColor: DARK.accentSoft },
+  findBtnHint: { borderColor: DARK.text, backgroundColor: DARK.accentSoft },
   findText: { fontSize: 11, fontWeight: '700', color: DARK.text },
   chip: { width: 'auto', minWidth: 30, height: 30, paddingHorizontal: 6 },
   chipText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.text },

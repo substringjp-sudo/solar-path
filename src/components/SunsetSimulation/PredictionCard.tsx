@@ -17,6 +17,7 @@ import { t, L3, translateSunsetDesc, type Language } from '../../utils/i18n';
 import { radius, space, type, tint, color as DARK, dataColor as DARK_DATA, type Palette, type DataPalette } from '../../theme/tokens';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors, useDataColors } from '../../theme/useTheme';
+import { RING } from '../../theme/glassTokens';
 
 export type Quality = SunsetPrediction['quality'];
 
@@ -135,8 +136,8 @@ export const PredictionCard: React.FC<PredictionCardProps> = ({
 const makeCardStyles = (color: Palette) => ({
   card: {
     backgroundColor: color.fill,
-    borderColor: color.border,
-    borderWidth: 1,
+    borderColor: color.text,
+    borderWidth: RING.thin,
     borderRadius: radius.md,
     padding: space.md,
     gap: space.md,
