@@ -50,7 +50,7 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
       accessibilityLabel={label}
-      hitSlop={6}
+      hitSlop={10}
       style={[s.toggle, value ? s.toggleOn : s.toggleOff, { justifyContent: value ? 'flex-end' : 'flex-start' }]}
     >
       {/* 켜짐: 속이 찬 손잡이 + 틈 + 고리(촬영 버튼과 같은 규칙). 꺼짐: 속이 빈 작은 점. */}
@@ -102,13 +102,13 @@ const useStyles = makeStyles((color) => ({
   sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: space.lg, marginBottom: space.sm },
   sectionText: { ...type.label, color: color.textDim },
   sectionTrail: { ...type.label, color: color.textMute },
-  toggle: { width: 56, height: 30, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', borderWidth: RING.thin, paddingHorizontal: 2 },
+  toggle: { width: 46, height: 24, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', borderWidth: RING.thin, paddingHorizontal: 1.5 },
   toggleOn: { backgroundColor: color.panel, borderColor: color.text },
   toggleOff: { backgroundColor: color.panel, borderColor: color.text },
-  knobOn: { width: 22, height: 22, borderRadius: 11, borderWidth: RING.thin, borderColor: color.text, padding: 1.5 },
-  knobOnCore: { flex: 1, borderRadius: 8, backgroundColor: color.accent },
-  knobOff: { width: 14, height: 14, borderRadius: 7, marginLeft: 5, backgroundColor: color.textMute },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: TOUCH + 8, paddingVertical: space.xs },
+  knobOn: { width: 17, height: 17, borderRadius: 8.5, borderWidth: RING.thin, borderColor: color.text, padding: 1 },
+  knobOnCore: { flex: 1, borderRadius: 6, backgroundColor: color.accent },
+  knobOff: { width: 10, height: 10, borderRadius: 5, marginLeft: 5, backgroundColor: color.textMute },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 40, paddingVertical: 2 },
   rowIcon: { width: 32, height: 32, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   rowText: { flex: 1, minWidth: 0 },
   rowLabel: { ...type.bodyStrong, color: color.text },
