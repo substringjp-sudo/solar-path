@@ -227,6 +227,7 @@ uniform float uLampPx;
 uniform float uWinRate;
 uniform float uWinGlow;
 varying float vTone;
+varying float vDistGain;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
@@ -243,7 +244,10 @@ void main() {
   vTone = aLightSeed.y;
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
-  gl_PointSize = clamp(uLampPx * 3400.0 / max(d, 900.0), 2.0 * uLampPx, 5.4 * uLampPx);
+  float szRaw = uLampPx * 3400.0 / max(d, 900.0);
+  gl_PointSize = clamp(szRaw, 2.0 * uLampPx, 5.4 * uLampPx);
+  // 점광원의 겉보기 광속은 거리² 에 반비례 — 크기를 2px 로 막은 만큼 밝기를 (실제 크기/표시 크기)^1.2 로 줄입니다(눈의 어둠 적응 보정으로 제곱보다 완만).
+  vDistGain = clamp(pow(szRaw / gl_PointSize, 1.2), 0.05, 1.0);
 }
 `;
 const FAR_BLD_LIGHT_FRAG = /* glsl */ `
@@ -252,6 +256,7 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 varying float vDistM;
 varying float vTone;
+varying float vDistGain;
 uniform float uWinGlow;
 uniform float uBeta;
 uniform float uAngstrom;
@@ -270,7 +275,7 @@ void main() {
   float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(18000.0, 30000.0, vDistM));
   // 2026-12-03: 너무 어두움(사용자) — 멀리 있는 점광원은 공기 소광이 있어도 둘레 산란광이 보태져 실제로는 또렷이 보임 →
   // 소광을 제곱근으로 누그러뜨리고(T^0.5) 기본 밝기를 2.4배로.
-  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * sqrt(T) * fade, 1.0);
+  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * sqrt(T) * fade * vDistGain, 1.0);
 }
 `;
 
