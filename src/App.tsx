@@ -136,9 +136,15 @@ function AppContent() {
   const [isAppActive, setIsAppActive] = React.useState(
     () => AppState.currentState !== 'background' && AppState.currentState !== 'inactive',
   );
+  // 백그라운드에서 돌아올 때마다 올라가는 번호 — 상단 HUD(위치·설정 버튼)를 새로 붙입니다. 복귀 뒤 헤더가 사라지는 증상 대비.
+  const [resumeKey, setResumeKey] = React.useState(0);
   React.useEffect(() => {
+    let wasBackground = false;
     const sub = AppState.addEventListener('change', (nextState) => {
-      setIsAppActive(nextState !== 'background' && nextState !== 'inactive');
+      const bg = nextState === 'background' || nextState === 'inactive';
+      setIsAppActive(!bg);
+      if (bg) wasBackground = true;
+      else if (wasBackground) { wasBackground = false; setResumeKey(k => k + 1); }
     });
     return () => sub.remove();
   }, []);
@@ -440,7 +446,7 @@ function AppContent() {
       )}
 
       {/* 앱 전체 단일 상단 HUD 인스턴스 (데이터 · 시뮬레이션 · 샌드박스 · 카메라 통합) */}
-      <SafeAreaView style={styles.hudLayer} pointerEvents="box-none">
+      <SafeAreaView key={`hud-${resumeKey}`} style={styles.hudLayer} pointerEvents="box-none">
         <View style={styles.mainContent} pointerEvents="box-none">
           <AppHeader
             activeTab={activeTab as AppTab}
@@ -616,6 +622,8 @@ const useStyles = makeStyles((color) => ({
   hudLayer: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 600,
+    // Android 는 elevation 이 zIndex 보다 먼저 겹침 순서를 정합니다 — 높이가 있는 다른 뷰가 헤더를 덮지 못하게.
+    elevation: Platform.OS === 'android' ? 100 : 0,
     paddingTop: Platform.OS === 'android' ? Constants.statusBarHeight : 0,
   },
   centered: {
