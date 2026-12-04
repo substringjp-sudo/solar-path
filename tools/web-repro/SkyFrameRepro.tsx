@@ -78,7 +78,7 @@ export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
         getView={() => ({ azDeg: 159, elDeg: 13 })}
         readout={mode === 'simulation' ? '159° S · 해 EL 13.0°' : '159° S · EL 13.0° · 눈 1.6 m'}
         simBody={body('점수와 다가오는 좋은 순간')}
-        sandbox={{ move: body('이동 내용'), view: body('보기 내용'), scene: body('장면 내용'), tools: body('도구 내용') }}
+        sandbox={Q.sheet ? { shoot: (<View style={{ padding: 14, gap: 12 }}><Text style={{ color: '#fff', fontWeight: '800' }}>노을 · 천체 · 타임랩스</Text><View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#aaa' }}>구름 표시</Text><ToggleSwitch value={true} onChange={() => {}} label="x" /></View><View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#aaa' }}>별</Text><ToggleSwitch value={false} onChange={() => {}} label="y" /></View><View style={{ height: 80 }} /></View>) } : { move: body('이동 내용'), view: body('보기 내용'), scene: body('장면 내용'), tools: body('도구 내용') }}
         onShoot={() => { log.current.shoots++; }}
         onSaveScene={() => { log.current.saves++; }}
         onOpenCalendar={() => { log.current.calendars++; }}

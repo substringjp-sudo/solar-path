@@ -12,7 +12,6 @@ import React from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Bookmark, Camera, LocateFixed } from 'lucide-react-native';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
-import { GlassSurface } from '../glass/GlassSurface';
 import { belowHeader } from '../../utils/headerLayout';
 import { color as DARK, mono as monoFont } from '../../theme/tokens';
 import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
@@ -122,7 +121,7 @@ export const SkyFrame: React.FC<Props> = ({
     expanded = (maxH: number) => {
       const panelMaxH = Math.max(96, maxH - 8);
       return (
-        <GlassSurface blurred testID="panel-sandbox-override" style={[styles.panel, { maxHeight: panelMaxH }]}>
+        <View testID="panel-sandbox-override" style={[styles.panel, { maxHeight: panelMaxH }]}>
           <ScrollView
             style={[styles.panelScroll, { maxHeight: panelMaxH }]}
             showsVerticalScrollIndicator={false}
@@ -132,7 +131,7 @@ export const SkyFrame: React.FC<Props> = ({
           >
             {sandboxOverride}
           </ScrollView>
-        </GlassSurface>
+        </View>
       );
     };
   } else if (mode === 'sandbox') {
@@ -144,7 +143,7 @@ export const SkyFrame: React.FC<Props> = ({
         const panelMaxH = Math.max(96, maxH - 8);
         const node = sandbox[sbTab];
         return (
-          <GlassSurface blurred testID={`panel-${sbTab}`} style={[styles.panel, { maxHeight: panelMaxH }]}>
+          <View testID={`panel-${sbTab}`} style={[styles.panel, { maxHeight: panelMaxH }]}>
             {sbTab === 'shoot' ? (
               React.isValidElement(node)
                 ? React.cloneElement(node as React.ReactElement<any>, { maxHeight: panelMaxH })
@@ -160,7 +159,7 @@ export const SkyFrame: React.FC<Props> = ({
                 {node}
               </ScrollView>
             )}
-          </GlassSurface>
+          </View>
         );
       };
     }
@@ -168,7 +167,7 @@ export const SkyFrame: React.FC<Props> = ({
     expanded = (maxH: number) => {
       const panelMaxH = Math.max(96, maxH - 8);
       return (
-        <GlassSurface blurred testID="panel-sim" style={[styles.panel, { maxHeight: panelMaxH }]}>
+        <View testID="panel-sim" style={[styles.panel, { maxHeight: panelMaxH }]}>
           <ScrollView
             style={[styles.panelScroll, { maxHeight: panelMaxH }]}
             showsVerticalScrollIndicator={false}
@@ -178,7 +177,7 @@ export const SkyFrame: React.FC<Props> = ({
           >
             {simBody}
           </ScrollView>
-        </GlassSurface>
+        </View>
       );
     };
   }
@@ -255,7 +254,7 @@ const styles = StyleSheet.create({
   readout: { position: 'absolute', left: 10, right: 10, top: belowHeader(12), alignItems: 'center' },
   readoutPill: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999, borderWidth: SHELL_BORDER },
   readoutText: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '800', color: TEXT_DARK, letterSpacing: 0.3 },
-  panel: { marginHorizontal: 10, marginBottom: 8, borderRadius: 16 },
+  panel: { marginHorizontal: 0, marginBottom: 4 },
   panelScroll: { flexGrow: 0 },
   panelContent: { padding: 12, gap: 8 },
 });

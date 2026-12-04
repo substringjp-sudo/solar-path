@@ -17,6 +17,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/i18n';
 import { useGlassInk } from './useGlassTone';
 import { isRecentDrag, markDragEnd } from './dragGuard';
+import { RING } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -211,7 +212,18 @@ export const DockSheet: React.FC<Props> = ({
         <Animated.View pointerEvents="none" style={[styles.backdropDim, { opacity: dimOpacity }]} />
       )}
       <View testID="dock" pointerEvents="box-none" style={styles.dock}>
-        <View pointerEvents="none" style={[styles.dockPlate, { height: fixedH + (hideHandle ? 0 : HANDLE_ROW_H), backgroundColor: ink.frostBg, borderColor: ink.frostBorder }]} />
+        {/* 바닥 판: 시트가 올라올 때 판의 윗선(두꺼운 테두리 · 둥근 모서리)도 함께 올라가 "판 자체가 높아지는" 모양이 됩니다. */}
+        {USE_NATIVE_SHEET ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.dockPlate, { height: fixedH + (hideHandle ? 0 : HANDLE_ROW_H) + (hideHandle ? 0 : sheetSpan), backgroundColor: ink.frostBg, borderColor: ink.frostBorder, transform: hideHandle ? undefined : [{ translateY: sheetTranslateY }] }]}
+          />
+        ) : (
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.dockPlate, { height: Animated.add(anim, fixedH + (hideHandle ? 0 : HANDLE_ROW_H)), backgroundColor: ink.frostBg, borderColor: ink.frostBorder }]}
+          />
+        )}
         {!hideHandle && (
           USE_NATIVE_SHEET ? (
             <>
@@ -313,7 +325,7 @@ const styles = StyleSheet.create({
   backdropDim: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000' },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 40 },
   handleHit: { alignSelf: 'center', minHeight: HANDLE_ROW_H, minWidth: 80, alignItems: 'center', justifyContent: 'center' },
-  dockPlate: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopWidth: 1.5, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+  dockPlate: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopWidth: RING.thin, borderLeftWidth: RING.thin, borderRightWidth: RING.thin, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
   handle: { width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.45)' },
   expanded: { overflow: 'hidden', position: 'relative' },
   expandedMeasure: { position: 'absolute', left: 0, right: 0, bottom: 0 },
