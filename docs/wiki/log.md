@@ -1,3 +1,4 @@
+- 2026-12-04 · 1.0.0 (39) 배포(Firebase App Distribution): 매트 재질·테마색, 고리 디자인, 다이얼 탭 확장, 능선 도시불빛 제거.
 - 2026-12-04 · 다이얼 탭 재설계(사용자): 평소 아이콘+값(세로), 선택 시 커지며 이름+값·아이콘이 밝은 큰 배경 무늬로. 모서리 배지 제거. `SandboxMasterDial` `TAB_ICON` · `SEL_WEIGHT`. 웹 하네스 확인, 폰 미확인. (미배포)
 - 2026-12-04 · 고리 언어 + 주제 장식(Claude, 사용자 승인): `RING` 토큰 · `ui/RingParts.tsx`(`Ornament` · `RingButton`) · 다이얼 탭(선택=채움+고리, 모서리 주제 배지) · 눈금 굵게(3/2.4/1.8) · 핀 · 좌우 버튼 · 토글(손잡이형) · Segmented · GenericSlider(굵은 트랙 · 고리 손잡이). 웹 하네스 어둡게/밝게 확인, 폰 미확인. (미배포)
 - 2026-12-04 · 하늘 위 조작부를 **매트 재질 + 굵은 테두리 + 테마색**으로(적응형 유리 폐기, 사용자 결정): `shellInk`/`useGlassInk`, `GlassSurface` 불투명, `DockSheet` `dockPlate`, 위 막 제거(읽음 줄은 알약), 셔터 글리프 테마색, 가운데 패널 내용(SandboxShootPanel · SandboxPanel · SceneBar · SpaceLayersPanel · 시뮬 시트) `makeStyles` 로 테마 추종, 촬영은 `ForceScheme dark`. tsc 통과 · 웹 하네스 어둡게/밝게 확인, 폰 미확인. (미배포)
