@@ -127,6 +127,7 @@ import { fetchNearbyBuildings, BUILDING_RADIUS_M, type BuildingMeshData } from '
 import type { LoadProgress } from '../../utils/loadProgress';
 import { buildFarBuildingLights, loadFarBuildings, type FarTileData } from '../../utils/farBuildingsLoad';
 import { buildCityLightPoints } from '../../utils/cityLightPoints';
+import { lonLatToEastSouth } from '../../utils/farBuildings';
 import { fetchUrbanMask } from '../../utils/mvtTiles';
 import { type BuildingCover } from '../../utils/demBuildingFlatten';
 import {
@@ -520,12 +521,21 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightTilesRef.current.size}|${farTilesRef.current.size}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
-    // 읽힌 타일이라도 건물이 거의 없으면(지도에 안 그려진 비탈·빈 타일, 바이트 한도로 잘린 곳) 비운 곳으로 칩니다 → 빛지도 점이 채움.
-    const covered = new Set<string>();
+    // 실제 건물 불빛(읽힌 타일의 건물 위치)이 있는 곳은 비웁니다. 타일 단위가 아니라 600 m 칸의 건물 수로 판단합니다 —
+    // 읽히지 못했거나 개수 한도·바이트 한도로 잘린 곳(도로만 보이고 비는 곳)은 빛지도 점이 채웁니다(사용자).
+    const CELL = 600;
+    const occ = new Map<number, number>();
     for (const m of [farLightTilesRef.current, farTilesRef.current]) {
-      for (const [k, t] of m) if (t.picks.length >= 30) covered.add(k);
+      for (const t of m.values()) {
+        for (const p of t.picks) {
+          const [e, s2] = lonLatToEastSouth(lat, lng, p.item.lat, p.item.lon);
+          const kk = Math.floor(e / CELL) * 100003 + Math.floor(s2 / CELL);
+          occ.set(kk, (occ.get(kk) ?? 0) + 1);
+        }
+      }
     }
-    field.setCityLights(buildCityLightPoints(map, lat, lng, { coveredTiles: covered }));
+    const isCovered = occ.size === 0 ? undefined : (e: number, s2: number) => (occ.get(Math.floor(e / CELL) * 100003 + Math.floor(s2 / CELL)) ?? 0) >= 2;
+    field.setCityLights(buildCityLightPoints(map, lat, lng, { isCovered }));
   };
   /** 핸들(한 번만 만들어짐)이 읽는 관측 중심 위경도 — 매 렌더 갱신 */
   const bldCenterRef = useRef<{ lat: number; lng: number }>({ lat: 0, lng: 0 });

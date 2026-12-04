@@ -54,6 +54,7 @@ export const MapPicker = ({
   const [lonInput, setLonInput] = useState(location?.coords?.longitude?.toFixed(6) || '126.978000');
   const [saveName, setSaveName] = useState('');
   const [isLocating, setIsLocating] = useState(false);
+  const [isEditingCoords, setIsEditingCoords] = useState(false);
 
   const parsedLat = useMemo(() => {
     const v = parseFloat(latInput);
@@ -67,9 +68,9 @@ export const MapPicker = ({
 
   const modalBaseHeight = Math.min(Math.round(windowHeight * 0.88), 760);
   // 헤더(~74px) + 하단 저장/선택 도크(~132px)를 제외한 스크롤뷰 초기 가시 높이에서
-  // 지도 아래에 저장된 장소 목록이 첫 1~2개(약 105px)만 보이도록 지도 높이를 큼지막하게 배분합니다.
+  // 지도 아래에 저장된 장소 목록이 첫 1~2개(약 115px)만 보이도록 지도 높이를 큼지막하게 배분합니다.
   const scrollViewportH = Math.max(360, modalBaseHeight - 206);
-  const mapHeight = Math.round(Math.max(245, Math.min(360, scrollViewportH - 220)));
+  const mapHeight = Math.round(Math.max(265, Math.min(395, scrollViewportH - 155)));
 
   const syncKeyboardOffset = (kbHeight: number, currentOverlayH: number, durationMs = 220) => {
     // Android adjustResize 등으로 모달 오버레이 자체가 이미 줄어든 양을 차감해 이중 상승을 방지합니다.
@@ -108,6 +109,7 @@ export const MapPicker = ({
 
   const handleClose = () => {
     Keyboard.dismiss();
+    setIsEditingCoords(false);
     timeTo(slideAnim, windowHeight, 'base', 'exit').start(onClose);
   };
 
@@ -139,6 +141,7 @@ export const MapPicker = ({
       baseOverlayHeightRef.current = curWinH;
       rawKeyboardHeightRef.current = 0;
       setIsKeyboardOpen(false);
+      setIsEditingCoords(false);
       keyboardPadAnim.setValue(0);
 
       slideAnim.setValue(curWinH);
@@ -193,6 +196,7 @@ export const MapPicker = ({
   };
 
   const handleSyncTypedCoordsToMap = () => {
+    setIsEditingCoords(false);
     const lat = parseFloat(latInput);
     const lon = parseFloat(lonInput);
     if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
@@ -345,22 +349,51 @@ export const MapPicker = ({
             <View style={styles.dragHandle} />
           </View>
 
-          {/* 상단 헤더 */}
+          {/* 상단 헤더 (좌표 텍스트를 탭하면 인라인으로 직접 입력 가능) */}
           <View style={[styles.header, { borderBottomColor: color.border }]}>
             <View style={styles.headerTextCol}>
               <Text style={[styles.headerTitle, { color: color.text }]}>{t('changeLocation', language)}</Text>
-              <Text style={[styles.headerSub, { color: color.textDim }]} numberOfLines={1}>
-                {pickedAdminName
-                  ? `${pickedAdminName} · ${parsedLat?.toFixed(4) ?? ''}, ${parsedLon?.toFixed(4) ?? ''}`
-                  : t('pickOnMap', language)}
-              </Text>
+              {isEditingCoords ? (
+                <View style={styles.headerCoordEditRow}>
+                  <TextInput
+                    style={[styles.coordInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
+                    value={latInput}
+                    onChangeText={(val) => setLatInput(val.replace(/[^0-9.-]/g, ''))}
+                    onSubmitEditing={handleSyncTypedCoordsToMap}
+                    placeholder={t('latitude', language)}
+                    placeholderTextColor={color.textMute}
+                    keyboardType="decimal-pad"
+                    returnKeyType="done"
+                    autoFocus
+                  />
+                  <TextInput
+                    style={[styles.coordInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
+                    value={lonInput}
+                    onChangeText={(val) => setLonInput(val.replace(/[^0-9.-]/g, ''))}
+                    onEndEditing={handleSyncTypedCoordsToMap}
+                    onSubmitEditing={handleSyncTypedCoordsToMap}
+                    placeholder={t('longitude', language)}
+                    placeholderTextColor={color.textMute}
+                    keyboardType="decimal-pad"
+                    returnKeyType="done"
+                  />
+                </View>
+              ) : (
+                <PressScale onPress={() => setIsEditingCoords(true)} activeOpacity={0.7}>
+                  <Text style={[styles.headerSub, { color: color.textDim }]} numberOfLines={1}>
+                    {pickedAdminName
+                      ? `${pickedAdminName} · ${parsedLat?.toFixed(4) ?? ''}, ${parsedLon?.toFixed(4) ?? ''}`
+                      : `${parsedLat?.toFixed(4) ?? ''}, ${parsedLon?.toFixed(4) ?? ''}`}
+                  </Text>
+                </PressScale>
+              )}
             </View>
             <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill, borderColor: color.border }]}>
               <X size={18} color={color.text} />
             </PressScale>
           </View>
 
-          {/* 메인 스크롤뷰: 1. 상단 큼지막한 지도 + 좌표 바 -> 2. 저장된 장소 목록 (첫 1~2개 노출, 스크롤 시 지도와 함께 스크롤) */}
+          {/* 메인 스크롤뷰: 1. 상단 큼지막한 지도 -> 2. 저장된 장소 목록 (첫 1~2개 노출, 스크롤 시 지도와 함께 스크롤) */}
           <ScrollView
             ref={scrollRef}
             style={styles.scrollContent}
@@ -368,111 +401,59 @@ export const MapPicker = ({
             showsVerticalScrollIndicator={true}
             keyboardShouldPersistTaps="handled"
           >
-            {/* 1. 상단: 큼지막한 지도에서 직접 고르기 */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeaderRow}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>
-                  {L3(language, '지도에서 선택', 'PICK ON MAP', '地図から選択')}
-                </Text>
+            {/* 1. 상단: 큼지막한 지도 (내 위치 버튼은 지도 우측 하단 하나로 통합) */}
+            <View style={[styles.mapCard, { backgroundColor: color.panel, borderColor: color.border }]}>
+              <View style={[styles.mapWrapper, { height: mapHeight }]}>
+                <MapView
+                  ref={mapRef}
+                  provider={PROVIDER_GOOGLE}
+                  userInterfaceStyle="dark"
+                  style={StyleSheet.absoluteFillObject}
+                  initialRegion={{
+                    latitude: location?.coords?.latitude || 37.5665,
+                    longitude: location?.coords?.longitude || 126.9780,
+                    latitudeDelta: 0.012,
+                    longitudeDelta: 0.012,
+                  }}
+                  onRegionChangeComplete={(region) => {
+                    setLatInput(region.latitude.toFixed(6));
+                    setLonInput(region.longitude.toFixed(6));
+                  }}
+                  showsUserLocation={true}
+                  showsMyLocationButton={false}
+                />
+
+                {/* 중앙 십자선 오버레이 */}
+                <View style={styles.crosshairContainer} pointerEvents="none">
+                  <Svg width="36" height="36" viewBox="0 0 40 40" fill="none">
+                    <Circle cx="20" cy="20" r="8" stroke={color.accent} strokeWidth="2.5" opacity={0.85} />
+                    <Circle cx="20" cy="20" r="1.8" fill={color.accent} />
+                    <Line x1="20" y1="2" x2="20" y2="9" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
+                    <Line x1="20" y1="31" x2="20" y2="38" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
+                    <Line x1="2" y1="20" x2="9" y2="20" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
+                    <Line x1="31" y1="20" x2="38" y2="20" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
+                  </Svg>
+                </View>
+
+                {/* 지도 안 내 위치 플로팅 버튼 */}
                 <PressScale
                   onPress={handleCurrentLocation}
                   disabled={isLocating}
-                  style={[styles.myLocChip, { backgroundColor: color.accentSoft, borderColor: color.accentLine }]}
+                  style={[
+                    styles.locateMeBtn,
+                    {
+                      backgroundColor: color.panelRaised,
+                      borderColor: color.borderStrong,
+                    },
+                  ]}
+                  activeOpacity={0.75}
                 >
                   {isLocating ? (
-                    <ActivityIndicator size="small" color={color.accent} style={{ transform: [{ scale: 0.7 }] }} />
+                    <ActivityIndicator size="small" color={color.accent} />
                   ) : (
-                    <LocateFixed size={12} color={color.accent} />
+                    <LocateFixed size={18} color={color.accent} />
                   )}
-                  <Text style={[styles.myLocChipText, { color: color.accent }]}>{t('myLocation', language)}</Text>
                 </PressScale>
-              </View>
-
-              <View style={[styles.mapCard, { backgroundColor: color.panel, borderColor: color.border }]}>
-                <View style={[styles.mapWrapper, { height: mapHeight }]}>
-                  <MapView
-                    ref={mapRef}
-                    provider={PROVIDER_GOOGLE}
-                    userInterfaceStyle="dark"
-                    style={StyleSheet.absoluteFillObject}
-                    initialRegion={{
-                      latitude: location?.coords?.latitude || 37.5665,
-                      longitude: location?.coords?.longitude || 126.9780,
-                      latitudeDelta: 0.012,
-                      longitudeDelta: 0.012,
-                    }}
-                    onRegionChangeComplete={(region) => {
-                      setLatInput(region.latitude.toFixed(6));
-                      setLonInput(region.longitude.toFixed(6));
-                    }}
-                    showsUserLocation={true}
-                    showsMyLocationButton={false}
-                  />
-
-                  {/* 중앙 십자선 오버레이 */}
-                  <View style={styles.crosshairContainer} pointerEvents="none">
-                    <Svg width="36" height="36" viewBox="0 0 40 40" fill="none">
-                      <Circle cx="20" cy="20" r="8" stroke={color.accent} strokeWidth="2.5" opacity={0.85} />
-                      <Circle cx="20" cy="20" r="1.8" fill={color.accent} />
-                      <Line x1="20" y1="2" x2="20" y2="9" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
-                      <Line x1="20" y1="31" x2="20" y2="38" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
-                      <Line x1="2" y1="20" x2="9" y2="20" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
-                      <Line x1="31" y1="20" x2="38" y2="20" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
-                    </Svg>
-                  </View>
-
-                  {/* 지도 위 내 위치 플로팅 버튼 */}
-                  <PressScale
-                    onPress={handleCurrentLocation}
-                    disabled={isLocating}
-                    style={[
-                      styles.locateMeBtn,
-                      {
-                        backgroundColor: color.panelRaised,
-                        borderColor: color.borderStrong,
-                      },
-                    ]}
-                    activeOpacity={0.75}
-                  >
-                    {isLocating ? (
-                      <ActivityIndicator size="small" color={color.accent} />
-                    ) : (
-                      <LocateFixed size={18} color={color.accent} />
-                    )}
-                  </PressScale>
-                </View>
-
-                {/* 지도 하단 일체형 좌표(LAT / LON) 미세 조정 바 */}
-                <View style={[styles.coordStrip, { borderTopColor: color.border, backgroundColor: color.panel }]}>
-                  <View style={styles.coordField}>
-                    <Text style={[styles.fieldLabel, { color: color.textMute }]}>LAT</Text>
-                    <TextInput
-                      style={[styles.coordInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
-                      value={latInput}
-                      onChangeText={(val) => setLatInput(val.replace(/[^0-9.-]/g, ''))}
-                      onEndEditing={handleSyncTypedCoordsToMap}
-                      onSubmitEditing={handleSyncTypedCoordsToMap}
-                      placeholder={t('latitude', language)}
-                      placeholderTextColor={color.textMute}
-                      keyboardType="decimal-pad"
-                      returnKeyType="done"
-                    />
-                  </View>
-                  <View style={styles.coordField}>
-                    <Text style={[styles.fieldLabel, { color: color.textMute }]}>LON</Text>
-                    <TextInput
-                      style={[styles.coordInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
-                      value={lonInput}
-                      onChangeText={(val) => setLonInput(val.replace(/[^0-9.-]/g, ''))}
-                      onEndEditing={handleSyncTypedCoordsToMap}
-                      onSubmitEditing={handleSyncTypedCoordsToMap}
-                      placeholder={t('longitude', language)}
-                      placeholderTextColor={color.textMute}
-                      keyboardType="decimal-pad"
-                      returnKeyType="done"
-                    />
-                  </View>
-                </View>
               </View>
             </View>
 
@@ -486,7 +467,7 @@ export const MapPicker = ({
                 </Text>
                 {savedLocations.length > 2 && (
                   <Text style={[styles.scrollHintText, { color: color.textMute }]}>
-                    {L3(language, '아래로 스크롤하여 더 보기', 'Scroll for more', 'スクロールして 더 보기')}
+                    {L3(language, '아래로 스크롤하여 더 보기', 'Scroll for more', 'スクロールしてさらに表示')}
                   </Text>
                 )}
               </View>
@@ -674,6 +655,12 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontFamily: mono,
   },
+  headerCoordEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
   closeBtn: {
     width: 32,
     height: 32,
@@ -707,18 +694,6 @@ const styles = StyleSheet.create({
   },
   scrollHintText: {
     fontSize: 11,
-  },
-  myLocChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    height: 28,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-  },
-  myLocChipText: {
-    ...type.label,
   },
   mapCard: {
     borderRadius: radius.md,
@@ -758,27 +733,9 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 4,
   },
-  coordStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderTopWidth: 1,
-  },
-  coordField: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  fieldLabel: {
-    ...type.micro,
-    width: 24,
-  },
   coordInput: {
     flex: 1,
-    height: 30,
+    height: 28,
     borderWidth: 1,
     borderRadius: radius.sm,
     paddingHorizontal: 8,

@@ -8,7 +8,6 @@
  */
 import { lonLatToEastSouth } from './farBuildings';
 import { lightAt, type NightLights } from './cityLightMap';
-import { lonLatToTileXY } from './mvtTiles';
 
 export interface CityLightPointData {
   /** [eastM, localY, southM] × count */
@@ -35,7 +34,7 @@ export function buildCityLightPoints(
   map: NightLights,
   lat0: number,
   lon0: number,
-  opts: { minDistKm?: number; maxDistKm?: number; maxPoints?: number; minL?: number; coveredTiles?: ReadonlySet<string> } = {},
+  opts: { minDistKm?: number; maxDistKm?: number; maxPoints?: number; minL?: number; isCovered?: (eastM: number, southM: number) => boolean } = {},
 ): CityLightPointData | null {
   const minDistKm = opts.minDistKm ?? 24;
   const maxDistKm = opts.maxDistKm ?? 330;
@@ -108,9 +107,9 @@ export function buildCityLightPoints(
   }
   // 틈 메우기: 가까운 건물(1 km 안)과 건물 불빛 타일이 닿는 곳 사이·바깥(1.2~36 km)은 건물 자료가 비어 어둡습니다.
   // 빛지도(쌍선형으로 부드럽게)가 밝은 곳에 고리 모양 성긴 격자(간격 = max(250 m, 거리의 3%))로 점을 놓고,
-  // 이미 건물 불빛 타일이 읽힌 곳은 비웁니다. 높이는 정점 셰이더가 지형 고도를 따라가고, 바다 위는 거릅니다.
+  // 실제 건물 불빛이 이미 있는 곳(격자 칸에 점이 있는 곳)은 비웁니다. 높이는 정점 셰이더가 지형 고도를 따라가고, 바다 위는 거릅니다.
   {
-    const covered = opts.coveredTiles;
+    const isCovered = opts.isCovered;
     const midMax = 14000 + 9000;
     let midCount = 0;
     for (let r = 1200, ring = 0; r < 36000 && count < midMax; ring++) {
@@ -125,10 +124,7 @@ export function buildCityLightPoints(
         const lon = lon0 + eastM / (111200 * cosLat);
         const L = lightAt(map, lat, lon);
         if (L < 0.02 || h3 > Math.min(1, L * 2.5)) continue;
-        if (covered && covered.size > 0) {
-          const t = lonLatToTileXY(lat, lon, 14);
-          if (covered.has(`${t.z}/${t.x}/${t.y}`)) continue;
-        }
+        if (isCovered && isCovered(eastM, southM)) continue;
         const w = L * (stepM / 250);
         pos.push(eastM, 6 + h4 * 40, southM);
         seed.push(h3 * 0.999, h4);
