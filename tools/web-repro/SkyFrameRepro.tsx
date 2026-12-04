@@ -7,6 +7,7 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { SkyFrame, type FrameMode, type SlideKind } from '../../src/components/SkyScreen/SkyFrame';
+import { SunsetShutterGlyph } from '../../src/components/glass/SunsetShutterGlyph';
 import { SandboxMasterDial } from '../../src/components/glass/SandboxMasterDial';
 import { Cloud, Star } from 'lucide-react-native';
 import { ToggleSwitch } from '../../src/components/ui/SettingsKit';
@@ -22,7 +23,31 @@ const SKY: Record<string, string> = {
   dusk: 'linear-gradient(180deg, #2a2f5c 0%, #8a5a8c 40%, #f0a56a 66%, #f6c98b 70%, #2c2a24 70.5%, #181612 100%)',
 };
 
+function GlyphCycle({ W, H }: { W: number; H: number }) {
+  const order = ['camera', 'sun', 'astro', 'timelapse'] as const;
+  const [i, setI] = React.useState(0);
+  React.useEffect(() => { (window as any).__glyphNext = () => setI(n => (n + 1) % order.length); }, []);
+  return (
+    <View style={{ width: W, height: H, backgroundColor: '#0e1424', alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ transform: [{ scale: 2.4 }] }}><SunsetShutterGlyph variant={order[i]} /></View>
+    </View>
+  );
+}
+
 export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
+  if (Q.glyph === 'anim') {
+    return <GlyphCycle W={W} H={H} />;
+  }
+  if (Q.glyph) {
+    const bg = Q.theme === 'light' ? '#f4f4f5' : '#0e1424';
+    return (
+      <View style={{ width: W, height: H, backgroundColor: bg, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 24, padding: 16 }}>
+        {(['camera', 'sun', 'astro', 'timelapse'] as const).map(v => (
+          <View key={v} style={{ transform: [{ scale: 1.8 }], margin: 40 }}><SunsetShutterGlyph variant={v} /></View>
+        ))}
+      </View>
+    );
+  }
   const lang = (Q.lang ?? 'ko') as 'ko' | 'en' | 'ja';
   const tz = 9;
   const C = Date.UTC(2026, 10, 21, 8, 4);

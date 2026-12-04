@@ -19,7 +19,17 @@ const MOON_TINT = '#C9D3FF';
 const NIGHT = '#0B1230';
 /** 돔(반지름 26 + 두께 10 → 바깥 31)의 바닥선. 이보다 아래로는 그리지 않아 해가 수평선 뒤로 지는 것처럼 보입니다. */
 const HORIZON_Y = 46;
-const AnimatedG = Animated.createAnimatedComponent(G);
+/** 애니메이션 값을 숫자로 읽어 SVG 속성에 그대로 넣습니다(웹 · 새 아키텍처에서 SVG 에 애니메이션 값을 직접 꽂으면 값이 안 먹는 일이 있어서). */
+function useVal(v: Animated.Value): number {
+  const [n, setN] = React.useState<number>(() => (v as any).__getValue?.() ?? 0);
+  React.useEffect(() => {
+    const id = v.addListener(({ value }) => setN(value));
+    setN((v as any).__getValue?.() ?? 0);
+    return () => v.removeListener(id);
+  }, [v]);
+  return n;
+}
+const lerp = (t: number, a: number, b: number) => a + (b - a) * Math.max(0, Math.min(1, t));
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 const DOME_PATH = 'M 13.1 41 A 26 26 0 1 1 64.9 41 Z';
@@ -50,9 +60,9 @@ function starPoints(x: number, y: number, R: number): string {
 }
 
 const STARS: ReadonlyArray<readonly [number, number, number]> = [
-  [25, 21, 5.2], [52, 17, 4.2], [58, 32, 3.6], [36, 31, 3.2],
+  [48, 36, 5.4], [23, 24, 3.6], [60, 18, 3.2], [30, 38, 2.8],
 ];
-const TRAILS = [10, 19, 28];
+const TRAILS = [9, 18, 27];
 const LINES: ReadonlyArray<readonly [number, number, number]> = [[11, 67, 57], [17, 61, 64], [25, 53, 71]];
 
 /** 열린 링 호의 길이(반지름 37, 아래 50 지점에서 열림) — 점선 한 주기에 맞춰 흐르게 합니다. */
@@ -185,56 +195,70 @@ export const SunsetShutterGlyph: React.FC<{
   const ringColor = shown === 'astro' ? (ink.scheme === 'light' ? '#4F46E5' : MOON_TINT) : WHITE;
   const dashOffset = flow.interpolate({ inputRange: [0, 1], outputRange: [0, -DASH_PERIOD] });
 
-  const exitUpY = exitProg.interpolate({ inputRange: [0, 1], outputRange: [0, -44] });
-  const exitOpacity = exitProg.interpolate({ inputRange: [0, 0.85, 1], outputRange: [1, 0.2, 0] });
-  const sunRiseY = enterProg.interpolate({ inputRange: [0, 1], outputRange: [44, 0] });
-  const camRiseY = enterProg.interpolate({ inputRange: [0, 1], outputRange: [30, 0] });
-  const astroRot = enterProg.interpolate({ inputRange: [0, 1], outputRange: [-110, 0] });
-  const cloudTx = cloudX.interpolate({ inputRange: [0, 1], outputRange: [-36, 84] });
-  const tlTx0 = tlFly0.interpolate({ inputRange: [0, 1], outputRange: [-48, 0] });
-  const tlTx1 = tlFly1.interpolate({ inputRange: [0, 1], outputRange: [-48, 0] });
-  const tlTx2 = tlFly2.interpolate({ inputRange: [0, 1], outputRange: [-48, 0] });
-  const tlOp0 = tlFly0.interpolate({ inputRange: [0, 1], outputRange: [0, 0.22] });
-  const tlOp1 = tlFly1.interpolate({ inputRange: [0, 1], outputRange: [0, 0.45] });
+  const enterN = useVal(enterProg);
+  const exitN = useVal(exitProg);
+  const fly0 = useVal(tlFly0);
+  const fly1 = useVal(tlFly1);
+  const fly2 = useVal(tlFly2);
+  const pulseN = useVal(pulse);
+  const cloudN = useVal(cloudX);
+  const exitUpY = lerp(exitN, 0, -44);
+  const exitOpacity = exitN < 0.85 ? lerp(exitN / 0.85, 1, 0.2) : lerp((exitN - 0.85) / 0.15, 0.2, 0);
+  const sunRiseY = lerp(enterN, 44, 0);
+  const camRiseY = lerp(enterN, 30, 0);
+  const astroRot = lerp(enterN, -110, 0);
+  const cloudTx = lerp(cloudN, -36, 84);
+  const tlTx0 = lerp(fly0, -48, 0);
+  const tlTx1 = lerp(fly1, -48, 0);
+  const tlTx2 = lerp(fly2, -48, 0);
+  const tlOp0 = lerp(fly0, 0, 0.22);
+  const tlOp1 = lerp(fly1, 0, 0.45);
 
   const renderInner = (v: SunsetShutterVariant, isExit: boolean) => {
-    const enterStyle = isExit
-      ? { translateY: exitUpY as unknown as number, opacity: exitOpacity as unknown as number }
+    const enterProps: { transform?: string; opacity: number } = isExit
+      ? { transform: `translate(0 ${exitUpY})`, opacity: exitOpacity }
       : v === 'astro'
-        ? { originX: 39, originY: 52, rotation: astroRot as unknown as number, opacity: enterProg as unknown as number }
+        ? { transform: `rotate(${astroRot} 39 52)`, opacity: enterN }
         : v === 'camera'
-          ? { translateY: camRiseY as unknown as number, opacity: enterProg as unknown as number }
+          ? { transform: `translate(0 ${camRiseY})`, opacity: enterN }
           : v === 'timelapse'
-            ? { opacity: pulse as unknown as number }
-            : { translateY: sunRiseY as unknown as number, opacity: enterProg as unknown as number };
+            ? { opacity: pulseN }
+            : { transform: `translate(0 ${sunRiseY})`, opacity: enterN };
 
     const body = (
-      <AnimatedG {...enterStyle}>
+      <G {...enterProps}>
         {v === 'camera' ? (
           <G>
-            {/* 셔터/조리개 날개 장식 + 어두운 렌즈 유리 + 중앙 반사광 */}
-            <Circle cx="39" cy="39" r="31.5" fill="#0B1120" stroke="rgba(148,163,184,0.34)" strokeWidth={1} />
-            <Circle cx="39" cy="39" r="28" fill="url(#ssgLensGrad)" stroke="rgba(226,232,240,0.28)" strokeWidth={1} />
-            <G clipPath="url(#ssgLensClip)">
-              <Polygon points="12,18 32,10 66,54 46,66" fill="url(#ssgLensSheen)" />
+            {/* 렌즈 통: 바깥 어두운 금속 테 + 안쪽 가는 푸른 링 + 코팅 유리 */}
+            <Circle cx="39" cy="39" r="32" fill="url(#ssgBarrel)" />
+            <Circle cx="39" cy="39" r="32" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth={0.8} />
+            {Array.from({ length: 36 }, (_, i) => {
+              const a = (i * Math.PI) / 18;
+              return (
+                <Line
+                  key={`k${i}`}
+                  x1={(39 + 29.2 * Math.cos(a)).toFixed(2)} y1={(39 + 29.2 * Math.sin(a)).toFixed(2)}
+                  x2={(39 + 31.4 * Math.cos(a)).toFixed(2)} y2={(39 + 31.4 * Math.sin(a)).toFixed(2)}
+                  stroke="rgba(226,232,240,0.28)" strokeWidth={0.9}
+                />
+              );
+            })}
+            <Circle cx="39" cy="39" r="26" fill="#05080F" stroke="rgba(125,170,255,0.55)" strokeWidth={1.2} />
+            <Circle cx="39" cy="39" r="22.5" fill="url(#ssgGlass)" />
+            {/* 조리개 날개(유리 속에 비치는 6각) */}
+            <G opacity={0.28}>
+              {APERTURE_BLADES.map((bl, idx) => (
+                <Line key={idx} x1={bl.x1} y1={bl.y1} x2={bl.x2} y2={bl.y2} stroke="rgba(148,163,184,0.5)" strokeWidth={0.9} strokeLinecap="round" />
+              ))}
             </G>
-            {APERTURE_BLADES.map((b, idx) => (
-              <Line
-                key={idx}
-                x1={b.x1}
-                y1={b.y1}
-                x2={b.x2}
-                y2={b.y2}
-                stroke="rgba(203,213,225,0.52)"
-                strokeWidth={1.35}
-                strokeLinecap="round"
-              />
-            ))}
-            <Circle cx="39" cy="39" r="13.5" fill="rgba(2,6,23,0.45)" stroke="rgba(148,163,184,0.40)" strokeWidth={1.1} />
-            {/* 중앙 유리 반사광 */}
-            <Path d="M 25 27 A 16.5 16.5 0 0 1 42 22" fill="none" stroke="rgba(255,255,255,0.84)" strokeWidth={2.4} strokeLinecap="round" />
-            <Circle cx="48" cy="25" r="2.1" fill="rgba(255,255,255,0.70)" />
-            <Circle cx="31" cy="49" r="3.2" fill="rgba(56,189,248,0.34)" />
+            <Circle cx="39" cy="39" r="11" fill="url(#ssgCore)" stroke="rgba(148,180,255,0.35)" strokeWidth={0.9} />
+            {/* 코팅 반사: 아래쪽 보라 · 청록 띠 */}
+            <Path d="M 22 50 A 19 19 0 0 0 52 56" fill="none" stroke="rgba(168,85,247,0.42)" strokeWidth={2} strokeLinecap="round" />
+            <Path d="M 26 54 A 17 17 0 0 0 50 57" fill="none" stroke="rgba(34,211,238,0.38)" strokeWidth={1.3} strokeLinecap="round" />
+            {/* 큰 창 모양 반사광(왼쪽 위) + 작은 점 반사(오른쪽 아래) */}
+            <Path d="M 22.5 33 A 18 18 0 0 1 38 20.5 L 36.5 27 A 12 12 0 0 0 28 35 Z" fill="rgba(255,255,255,0.82)" />
+            <Circle cx="53" cy="29" r="2.2" fill="rgba(255,255,255,0.9)" />
+            <Circle cx="50" cy="52" r="1.3" fill="rgba(255,255,255,0.55)" />
           </G>
         ) : null}
 
@@ -243,11 +267,11 @@ export const SunsetShutterGlyph: React.FC<{
             <Path d={DOME_PATH} fill="url(#ssgSunsetGrad)" stroke="url(#ssgSunsetGrad)" strokeWidth={10} strokeLinejoin="round" />
             {!isExit ? (
               <G clipPath="url(#ssgDome)">
-                <AnimatedG translateX={cloudTx as unknown as number}>
+                <G transform={`translate(${cloudTx} 0)`}>
                   <Ellipse cx="0" cy="28" rx="11" ry="4.4" fill="rgba(255,250,240,0.72)" />
                   <Circle cx="-4.5" cy="26.5" r="4.2" fill="rgba(255,250,240,0.72)" />
                   <Circle cx="3.2" cy="26.8" r="3.6" fill="rgba(255,250,240,0.72)" />
-                </AnimatedG>
+                </G>
               </G>
             ) : null}
           </>
@@ -257,17 +281,23 @@ export const SunsetShutterGlyph: React.FC<{
           <>
             <Path d={DOME_PATH} fill={NIGHT} stroke={NIGHT} strokeWidth={10} strokeLinejoin="round" />
             <G clipPath="url(#ssgDome)">
-              {TRAILS.map((r, i) => (
-                <Path
-                  key={r}
-                  d={`M ${39 - r} ${43 - r * 0.15} A ${r} ${r} 0 0 1 ${39 + r * 0.9} ${43 - r * 0.45}`}
-                  fill="none"
-                  stroke={`rgba(190,205,255,${(0.95 - i * 0.18).toFixed(2)})`}
-                  strokeWidth={2.4}
-                  strokeLinecap="round"
-                  transform="rotate(-18 39 30)"
-                />
-              ))}
+              {/* 북극성(48,36)을 중심으로 도는 별 궤적: 안쪽은 짧고 진하게, 바깥은 길고 흐리게 */}
+              {TRAILS.map((r, i) => {
+                const sweep = [1.1, 1.35, 1.6][i];
+                const a0 = Math.PI * 0.95;
+                const x0 = 48 + r * Math.cos(a0), y0 = 36 + r * Math.sin(a0);
+                const x1 = 48 + r * Math.cos(a0 + sweep), y1 = 36 + r * Math.sin(a0 + sweep);
+                return (
+                  <Path
+                    key={r}
+                    d={`M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`}
+                    fill="none"
+                    stroke={`rgba(190,205,255,${(0.95 - i * 0.22).toFixed(2)})`}
+                    strokeWidth={2.2}
+                    strokeLinecap="round"
+                  />
+                );
+              })}
             </G>
             {/* 별은 돔 경계에 걸쳐도 다 보이도록 돔 클립 밖에 그립니다 */}
             {STARS.map(([x, y, R]) => (
@@ -280,25 +310,25 @@ export const SunsetShutterGlyph: React.FC<{
           <>
             {/* 링과 간격을 두려고 돔을 줄이고(0.8), 해 3겹이 왼쪽 옆에서 하나씩 날아와 겹칩니다 */}
             <G clipPath="url(#ssgGhost)">
-              <AnimatedG translateX={isExit ? 0 : (tlTx0 as unknown as number)} opacity={isExit ? 0.2 : (tlOp0 as unknown as number)}>
+              <G transform={`translate(${isExit ? 0 : tlTx0} 0)`} opacity={isExit ? 0.2 : tlOp0}>
                 <G transform="translate(39 41) scale(0.8) translate(-39 -41) translate(-15 0)">
                   <Path d={DOME_PATH} fill={sunColor} stroke={sunColor} strokeWidth={10} strokeLinejoin="round" />
                 </G>
-              </AnimatedG>
-              <AnimatedG translateX={isExit ? 0 : (tlTx1 as unknown as number)} opacity={isExit ? 0.4 : (tlOp1 as unknown as number)}>
+              </G>
+              <G transform={`translate(${isExit ? 0 : tlTx1} 0)`} opacity={isExit ? 0.4 : tlOp1}>
                 <G transform="translate(39 41) scale(0.8) translate(-39 -41) translate(-8 0)">
                   <Path d={DOME_PATH} fill={sunColor} stroke={sunColor} strokeWidth={10} strokeLinejoin="round" />
                 </G>
-              </AnimatedG>
+              </G>
             </G>
-            <AnimatedG translateX={isExit ? 0 : (tlTx2 as unknown as number)} opacity={isExit ? 1 : (tlFly2 as unknown as number)}>
+            <G transform={`translate(${isExit ? 0 : tlTx2} 0)`} opacity={isExit ? 1 : fly2}>
               <G transform="translate(39 41) scale(0.8) translate(-39 -41)">
                 <Path d={DOME_PATH} fill={sunColor} stroke={sunColor} strokeWidth={10} strokeLinejoin="round" />
               </G>
-            </AnimatedG>
+            </G>
           </>
         ) : null}
-      </AnimatedG>
+      </G>
     );
 
     return (
@@ -320,6 +350,24 @@ export const SunsetShutterGlyph: React.FC<{
           <Stop offset="0%" stopColor="#FDE047" />
           <Stop offset="52%" stopColor="#FB923C" />
           <Stop offset="100%" stopColor="#EF4444" />
+        </LinearGradient>
+        <RadialGradient id="ssgBarrel" cx="40%" cy="34%" r="75%">
+          <Stop offset="0%" stopColor="#3B4660" />
+          <Stop offset="60%" stopColor="#141B2E" />
+          <Stop offset="100%" stopColor="#070B16" />
+        </RadialGradient>
+        <RadialGradient id="ssgGlass" cx="40%" cy="38%" r="70%">
+          <Stop offset="0%" stopColor="#1D2B52" />
+          <Stop offset="55%" stopColor="#0B1226" />
+          <Stop offset="100%" stopColor="#03050C" />
+        </RadialGradient>
+        <RadialGradient id="ssgCore" cx="45%" cy="40%" r="65%">
+          <Stop offset="0%" stopColor="#24366B" />
+          <Stop offset="100%" stopColor="#050914" />
+        </RadialGradient>
+        <LinearGradient id="ssgFlash" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0%" stopColor="#FFFBE0" />
+          <Stop offset="100%" stopColor="#FACC15" />
         </LinearGradient>
         <RadialGradient id="ssgLensGrad" cx="38%" cy="35%" r="65%">
           <Stop offset="0%" stopColor="#1E293B" />
@@ -350,10 +398,24 @@ export const SunsetShutterGlyph: React.FC<{
         <Path d="M 3.7 50 A 37 37 0 1 1 74.3 50" fill="none" stroke={ringColor} strokeWidth={RING.stroke} strokeLinecap="round" />
       )}
 
-      <AnimatedG opacity={busy && !exiting ? (pulse as unknown as number) : 1}>
+      <G opacity={busy && !exiting ? pulseN : 1}>
         {exiting ? renderInner(exiting, true) : null}
         {renderInner(shown, false)}
-      </AnimatedG>
+      </G>
+
+      {shown === 'camera' ? (
+        <G>
+          {/* 테두리에 올라앉은 플래시: 둥근 창 + 빛살 */}
+          <G transform="translate(63.6 14.4) rotate(45)">
+            <Rect x="-8" y="-4.6" width="16" height="9.2" rx="3.2" fill="url(#ssgFlash)" stroke={ink.scheme === 'light' ? '#F4F4F5' : '#0E1424'} strokeWidth={2.4} />
+            <Rect x="-8" y="-4.6" width="16" height="9.2" rx="3.2" fill="none" stroke={ringColor} strokeWidth={1.4} />
+            <Rect x="-5" y="-2.2" width="10" height="2.2" rx="1.1" fill="rgba(255,255,255,0.9)" />
+          </G>
+          <Line x1="70.5" y1="6.5" x2="73" y2="4" stroke="#FACC15" strokeWidth={1.8} strokeLinecap="round" />
+          <Line x1="73.5" y1="12" x2="76.5" y2="11" stroke="#FACC15" strokeWidth={1.8} strokeLinecap="round" />
+          <Line x1="66" y1="3.5" x2="66.8" y2="0.8" stroke="#FACC15" strokeWidth={1.8} strokeLinecap="round" />
+        </G>
+      ) : null}
 
       {shown !== 'camera' && LINES.map(([a, b, y]) => (
         <Line key={y} x1={a} y1={y} x2={b} y2={y} stroke={ringColor} strokeWidth={RING.stroke} strokeLinecap="round" />
