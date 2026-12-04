@@ -283,6 +283,7 @@ void main() {
 const CITY_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
 attribute vec2 aLightSeed;
 attribute float aAmp;
+attribute float aSize;
 uniform float uLampPx;
 uniform float uWinRate;
 uniform float uCityGlow;
@@ -309,7 +310,7 @@ void main() {
   vAmp = aAmp * vis * nearIn;
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
-  gl_PointSize = clamp(uLampPx * (1.7 + 1.5 * min(aAmp, 1.5)), 1.6 * uLampPx, 4.6 * uLampPx);
+  gl_PointSize = clamp(uLampPx * aSize, 2.0 * uLampPx, 9.0 * uLampPx);
 }
 `;
 const CITY_LIGHT_FRAG = /* glsl */ `
@@ -331,7 +332,7 @@ void main() {
   float intensity = exp(-r2 * 14.0) + exp(-r2 * 4.0) * 0.38;
   vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
   // 먼 점광원은 소광이 있어도 둘레 산란광이 보태져 보임 → T^0.6(건물 불빛은 T^0.5 로 가까움). 멀수록 붉게 가라앉습니다.
-  gl_FragColor = vec4(bf_lightTint(vTone) * intensity * vAmp * 3.0 * uCityGlow * pow(T, vec3(0.6)), 1.0);
+  gl_FragColor = vec4(bf_lightTint(vTone) * intensity * vAmp * 2.4 * (0.55 + 0.35 * vTone) * uCityGlow * pow(T, vec3(0.6)), 1.0);
 }
 `;
 
@@ -1259,6 +1260,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
         geo.setAttribute('aLightSeed', new THREE.BufferAttribute(data.seeds, 2));
         geo.setAttribute('aAmp', new THREE.BufferAttribute(data.amps, 1));
+        geo.setAttribute('aSize', new THREE.BufferAttribute(data.sizes, 1));
         hasCityLights = true;
       } else {
         hasCityLights = false;
