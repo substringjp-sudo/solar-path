@@ -4,7 +4,7 @@ import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t, L3 } from '../utils/i18n';
 import { PressScale, Chip } from './ui';
-import { Segmented } from './ui/SettingsKit';
+import { Segmented, ToggleSwitch } from './ui/SettingsKit';
 import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../utils/notificationPlan';
 import { hasNotificationPermission } from '../utils/notificationScheduler';
 import { PRIVACY_URL } from '../utils/accountDeletion';
@@ -277,9 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <Text style={[styles.notifTitle, { color: theme.text }]}>{title}</Text>
                           <Text style={[styles.notifDesc, { color: theme.subText }]} numberOfLines={2}>{desc}</Text>
                         </View>
-                        <View style={[styles.notifPill, on ? { backgroundColor: color.accent } : { backgroundColor: color.fill, borderColor: color.border, borderWidth: 1 }]}>
-                          <Text style={[styles.notifPillText, { color: on ? color.onAccent : theme.subText }]}>{on ? 'ON' : 'OFF'}</Text>
-                        </View>
+                        <ToggleSwitch value={!!on} onChange={() => toggleNotif(key)} label={title} />
                       </PressScale>
                     );
                   })}
