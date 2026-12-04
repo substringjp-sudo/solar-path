@@ -25,6 +25,8 @@ interface Props {
 
 const ITEM_W = 84;
 const H = 44;
+/** 터치 영역을 위로 넓히는 양(px). 도크의 칸 사이 간격(10)을 넘지 않게 — 위의 셔터 줄을 가리지 않습니다. */
+const TOUCH_EXTEND = 10;
 
 let lastGlobalMode: AppMode | null = null;
 let lastSlideDir: -1 | 0 | 1 = 0;
@@ -79,7 +81,8 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
 
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy),
+    // 제스처 내비게이션에서는 하단 가장자리 근처 밀기에 세로 흔들림이 섞입니다 — 가로 우세 조건을 조금 느슨하게(0.75배).
+    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 5 && Math.abs(g.dx) > Math.abs(g.dy) * 0.75,
     onPanResponderTerminationRequest: () => false,
     onPanResponderMove: (_, g) => {
       const clamped = Math.max(-ITEM_W * 1.5, Math.min(ITEM_W * 1.5, g.dx));
@@ -128,9 +131,10 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
 
   const items = stripLayout(modes, mode, width, ITEM_W);
   return (
+    // 터치 영역을 막대 위로 TOUCH_EXTEND 만큼 넓힙니다(레이아웃은 그대로 — 음수 마진). 하단 제스처 막대와 겹치는 가장자리를 피해 조금 위에서 밀어도 됩니다.
+    <View {...pan.panHandlers} style={styles.touchZone}>
     <View
       testID="mode-strip"
-      {...pan.panHandlers}
       accessibilityRole="tablist"
       accessibilityLabel={L3(language, '모드, 좌우로 밀거나 눌러 바꾸기', 'Mode, swipe sideways or tap', 'モード、左右にスワイプまたはタップ')}
       onLayout={(e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width) || 390)}
@@ -155,10 +159,12 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
       </Animated.View>
       <View pointerEvents="none" style={[styles.dot, { left: width / 2 - 2 }]} />
     </View>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  touchZone: { alignSelf: 'stretch', paddingTop: TOUCH_EXTEND, marginTop: -TOUCH_EXTEND },
   strip: { height: H, alignSelf: 'stretch', overflow: 'hidden' },
   item: { position: 'absolute', top: 0, width: ITEM_W, height: H, alignItems: 'center', justifyContent: 'center' },
   label: { fontSize: 11, letterSpacing: 0.3, color: TEXT },

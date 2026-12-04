@@ -1,3 +1,4 @@
+- 2026-12-04 · 제스처 내비게이션에서 모드 전환 밀기가 앱 전환과 겹침 대응: ModeStrip 터치 영역을 위로 10px 확장(음수 마진, 레이아웃 불변)·가로 우세 조건 0.75배·시작 5px, DockSheet 아래 여백 Android 6→18. 판정 기준값(40px·600px/s)은 verify-mode-strip 이 고정해 그대로. 폰 확인 필요. (미배포)
 - 2026-12-04 · 앱 복귀 뒤 상단 버튼(위치·설정) 사라짐 대비(원인 미확정 — 코드만으로 확정 못 함): HUD 레이어에 Android elevation 100 + 백그라운드 복귀 때 HUD 새로 붙임(resumeKey). 카메라 중엔 cameraHud 가 hidden/null 이면 헤더가 통째로 null(AppHeader) — 복귀 때 권한 재확인과 겹치면 의심. 폰 확인 필요. (미배포)
 - 2026-12-04 · 촬영 버튼 모양 자체를 노을로(`glass/SunsetShutterGlyph.tsx`, BottomDock·CameraFrame 의 `shutterShape="sunset"`): 해(파란 돔·흰 링) / 천체(남색 돔·별 모양 4개·궤적 3개·달빛 링) / 타임랩스(흐르는 점선 눈금 링·간격 둔 돔·해 자국). 모드 전환 때 돔이 수평선 뒤로 지고 다시 뜸, 촬영 중엔 돔 깜박·눈금 가속. 폰 확인 필요(애니메이션 부드러움). (미배포)
 - 2026-12-04 · 촬영 버튼 노을 모양: 안쪽 원 대신 아래가 잘린 해 + 둥근 선 3개(`glass/SunsetShutterGlyph.tsx`, SVG). 샌드박스(SkyFrame)·촬영 해 탭(SunCamera)만, 별·타임랩스·촬영 중 표시는 그대로. 색은 accent(파랑). (미배포)

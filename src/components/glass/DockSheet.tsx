@@ -318,5 +318,6 @@ const styles = StyleSheet.create({
   nativeHandleFloating: { position: 'absolute', left: 0, right: 0, zIndex: 5 },
   nativeClip: { position: 'absolute', left: 0, right: 0, overflow: 'hidden', justifyContent: 'flex-end' },
   nativeExpandedSheet: { width: '100%' },
-  fixed: { paddingBottom: 6, gap: 10 },
+  // Android 제스처 내비게이션의 하단 막대(앱 전환 밀기)와 모드 막대가 겹치지 않게 아래 여백을 더 둡니다.
+  fixed: { paddingBottom: Platform.OS === 'android' ? 18 : 6, gap: 10 },
 });
