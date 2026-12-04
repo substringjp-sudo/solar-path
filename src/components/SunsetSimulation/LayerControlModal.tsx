@@ -8,7 +8,7 @@ import React, { useState, useEffect } from 'react';
 import { StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
 import { LayerState, SkySettings } from '../SkyScene3D/SkyScene3D';
 import type { FarStatus } from '../SkyScreen/SandboxPanel';
-import { SheetHeader } from '../ui/SettingsKit';
+import { SheetHeader, ToggleRow } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3, type Language } from '../../utils/i18n';
@@ -121,56 +121,32 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                   const isOn = layers[item.key];
                   return (
                     <React.Fragment key={item.key}>
-                      <PressScale
-                        style={[
-                          styles.layerRow,
-                          {
-                            borderColor: isOn ? DARK.accentLine : DARK.border,
-                            backgroundColor: isOn ? DARK.accentSoft : DARK.fill,
-                          },
-                        ]}
-                        onPress={() => onToggleLayer(item.key)}
-                        activeOpacity={0.7}
-                      >
-                        <View style={styles.rowLeft}>
-                          <View style={[styles.iconChip, { backgroundColor: item.iconBg }]}>
-                            {item.icon}
-                          </View>
-                          <Text style={[styles.layerLabel, { fontWeight: isOn ? '700' : '500' }]}>
-                            {item.label}
-                          </Text>
-                          {item.key === 'buildings' && (
-                            <PressScale
-                              onPress={(e) => {
-                                e.stopPropagation?.();
-                                Alert.alert(
-                                  item.label,
-                                  L3(
-                                    language,
-                                    '대략적인 건물 분포를 확인하기 위한 참고용 기능입니다. 주요 건물 위주로 표시될 수 있으며, 실제 건물의 형태·높이와는 다를 수 있습니다.',
-                                    'This is a reference view for approximate building distribution. Only major buildings may appear, and shapes or heights may differ from reality.',
-                                    'おおよその建物分布を確認するための参考表示です。主要な建物のみ表示される場合があり、実際の建物の形や高さとは異なることがあります。',
-                                  ),
-                                );
-                              }}
-                              hitSlop={8}
-                              style={{ marginLeft: 4, padding: 2 }}
-                            >
-                              <Info size={14} color={DARK.textDim} />
-                            </PressScale>
-                          )}
-                        </View>
-                        <View
-                          style={[
-                            styles.togglePill,
-                            isOn ? styles.toggleOn : styles.toggleOff,
-                          ]}
-                        >
-                          <Text style={[styles.toggleText, { color: isOn ? DARK.onAccent : DARK.textDim }]}>
-                            {isOn ? 'ON' : 'OFF'}
-                          </Text>
-                        </View>
-                      </PressScale>
+                      <ToggleRow
+                        icon={item.icon}
+                        iconBg={item.iconBg}
+                        label={item.label}
+                        value={!!isOn}
+                        onChange={() => onToggleLayer(item.key)}
+                        labelExtra={item.key === 'buildings' ? (
+                          <PressScale
+                            onPress={() => {
+                              Alert.alert(
+                                item.label,
+                                L3(
+                                  language,
+                                  '대략적인 건물 분포를 확인하기 위한 참고용 기능입니다. 주요 건물 위주로 표시될 수 있으며, 실제 건물의 형태·높이와는 다를 수 있습니다.',
+                                  'This is a reference view for approximate building distribution. Only major buildings may appear, and shapes or heights may differ from reality.',
+                                  'おおよその建物分布を確認するための参考表示です。主要な建物のみ表示される場合があり、実際の建物の形や高さとは異なることがあります。',
+                                ),
+                              );
+                            }}
+                            hitSlop={8}
+                            style={{ marginLeft: 6, padding: 2 }}
+                          >
+                            <Info size={14} color={DARK.textDim} />
+                          </PressScale>
+                        ) : undefined}
+                      />
                       {item.key === 'buildings' && expertMode && far && (
                         <View style={styles.farCard}>
                           <View style={styles.farTopRow}>

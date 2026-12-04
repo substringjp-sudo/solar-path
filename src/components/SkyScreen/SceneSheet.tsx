@@ -13,6 +13,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Dimensions, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, MoreHorizontal, X } from 'lucide-react-native';
 import { OverlayButton } from '../ui';
+import { SheetHeader } from '../ui/SettingsKit';
 import { color as DARK, mono, radius } from '../../theme/tokens';
 import { isReducedMotion } from '../../theme/motion';
 import { L3 } from '../../utils/i18n';
@@ -104,10 +105,11 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
             <View style={styles.dragHandle} />
           </View>
           <View style={styles.header}>
-            <Text style={styles.title}>{L3(language, '저장한 장면', 'Saved scenes', '保存したシーン')}</Text>
-            <OverlayButton onPress={closeAll} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.closeBtn}>
-              <X size={14} color={DARK.text} />
-            </OverlayButton>
+            <SheetHeader
+              title={L3(language, '저장한 장면', 'Saved scenes', '保存したシーン')}
+              onClose={closeAll}
+              closeLabel={L3(language, '닫기', 'Close', '閉じる')}
+            />
           </View>
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
             <Text style={styles.info}>
@@ -245,7 +247,7 @@ const styles = StyleSheet.create({
   },
   dragHandleWrap: { alignItems: 'center', paddingBottom: 6 },
   dragHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: 'rgba(255, 255, 255, 0.28)' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 8 },
+  header: { paddingHorizontal: 16 },
   title: { fontSize: 16, fontWeight: '800', color: DARK.text },
   closeBtn: { width: 32, height: 32 },
   scroll: { flexGrow: 0 },

@@ -4,6 +4,7 @@ import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t, L3 } from '../utils/i18n';
 import { PressScale, Chip } from './ui';
+import { Segmented } from './ui/SettingsKit';
 import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../utils/notificationPlan';
 import { hasNotificationPermission } from '../utils/notificationScheduler';
 import { PRIVACY_URL } from '../utils/accountDeletion';
@@ -196,35 +197,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, { color: theme.subText }]}>{t('languageSetting', language)}</Text>
                 <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
-                  <View style={styles.langSelectorRow}>
-                    <PressScale 
-                      style={[
-                        styles.langOption, 
-                        language === 'ko' && { backgroundColor: color.accentSoft }
-                      ]}
-                      onPress={() => setLanguage('ko')}
-                    >
-                      <Text style={[styles.langText, { color: language === 'ko' ? color.accent : theme.text, fontWeight: language === 'ko' ? '800' : '500' }]}>한국어</Text>
-                    </PressScale>
-                    <PressScale 
-                      style={[
-                        styles.langOption, 
-                        language === 'en' && { backgroundColor: color.accentSoft }
-                      ]}
-                      onPress={() => setLanguage('en')}
-                    >
-                      <Text style={[styles.langText, { color: language === 'en' ? color.accent : theme.text, fontWeight: language === 'en' ? '800' : '500' }]}>English</Text>
-                    </PressScale>
-                    <PressScale 
-                      style={[
-                        styles.langOption, 
-                        language === 'ja' && { backgroundColor: color.accentSoft }
-                      ]}
-                      onPress={() => setLanguage('ja')}
-                    >
-                      <Text style={[styles.langText, { color: language === 'ja' ? color.accent : theme.text, fontWeight: language === 'ja' ? '800' : '500' }]}>日本語</Text>
-                    </PressScale>
-                  </View>
+                  <Segmented value={language} onChange={setLanguage} options={[{ value: 'ko', label: '한국어' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }]} />
                 </View>
               </View>
 
@@ -232,22 +205,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, { color: theme.subText }]}>{L3(language, '화면 모드', 'Appearance', '表示モード')}</Text>
                 <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
-                  <View style={styles.langSelectorRow}>
-                    {([
-                      ['dark', L3(language, '어둡게', 'Dark', 'ダーク')],
-                      ['light', L3(language, '밝게', 'Light', 'ライト')],
-                      ['system', L3(language, '시스템', 'System', 'システム')],
-                    ] as const).map(([mode, label]) => (
-                      <PressScale
-                        key={mode}
-                        style={[styles.langOption, themeMode === mode && { backgroundColor: color.accentSoft }]}
-                        onPress={() => setThemeMode(mode)}
-                        accessibilityState={{ selected: themeMode === mode }}
-                      >
-                        <Text style={[styles.langText, { color: themeMode === mode ? color.accent : theme.text, fontWeight: themeMode === mode ? '800' : '500' }]}>{label}</Text>
-                      </PressScale>
-                    ))}
-                  </View>
+                  <Segmented value={themeMode} onChange={setThemeMode} options={[
+                    { value: 'dark', label: L3(language, '어둡게', 'Dark', 'ダーク') },
+                    { value: 'light', label: L3(language, '밝게', 'Light', 'ライト') },
+                    { value: 'system', label: L3(language, '시스템', 'System', 'システム') },
+                  ]} />
                 </View>
                 <Text style={[styles.modeHint, { color: theme.subText }]}>
                   {L3(language,
@@ -261,21 +223,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, { color: theme.subText }]}>{L3(language, '상단 알림바 아이콘', 'Status bar icons', 'ステータスバーアイコン')}</Text>
                 <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
-                  <View style={styles.langSelectorRow}>
-                    {([
-                      ['light', L3(language, '흰색 (밝게)', 'White', '白 (明るく)')],
-                      ['dark', L3(language, '검은색 (어둡게)', 'Black', '黒 (暗く)')],
-                    ] as const).map(([iconMode, label]) => (
-                      <PressScale
-                        key={iconMode}
-                        style={[styles.langOption, statusBarIcon === iconMode && { backgroundColor: color.accentSoft }]}
-                        onPress={() => setStatusBarIcon(iconMode)}
-                        accessibilityState={{ selected: statusBarIcon === iconMode }}
-                      >
-                        <Text style={[styles.langText, { color: statusBarIcon === iconMode ? color.accent : theme.text, fontWeight: statusBarIcon === iconMode ? '800' : '500' }]}>{label}</Text>
-                      </PressScale>
-                    ))}
-                  </View>
+                  <Segmented value={statusBarIcon} onChange={setStatusBarIcon} options={[
+                    { value: 'light', label: L3(language, '흰색 (밝게)', 'White', '白 (明るく)') },
+                    { value: 'dark', label: L3(language, '검은색 (어둡게)', 'Black', '黒 (暗く)') },
+                  ]} />
                 </View>
               </View>
 
@@ -283,21 +234,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, { color: theme.subText }]}>{L3(language, '시뮬레이션 화질', 'Simulation quality', 'シミュレーション画質')}</Text>
                 <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
-                  <View style={styles.langSelectorRow}>
-                    {([
-                      ['high', L3(language, '고화질', 'High quality', '高画質')],
-                      ['low', L3(language, '저화질 (도트)', 'Low spec (Pixel)', '低画質 (ドット)')],
-                    ] as const).map(([qMode, label]) => (
-                      <PressScale
-                        key={qMode}
-                        style={[styles.langOption, graphicsQuality === qMode && { backgroundColor: color.accentSoft }]}
-                        onPress={() => setGraphicsQuality(qMode)}
-                        accessibilityState={{ selected: graphicsQuality === qMode }}
-                      >
-                        <Text style={[styles.langText, { color: graphicsQuality === qMode ? color.accent : theme.text, fontWeight: graphicsQuality === qMode ? '800' : '500' }]}>{label}</Text>
-                      </PressScale>
-                    ))}
-                  </View>
+                  <Segmented value={graphicsQuality} onChange={setGraphicsQuality} options={[
+                    { value: 'high', label: L3(language, '고화질', 'High quality', '高画質') },
+                    { value: 'low', label: L3(language, '저화질 (도트)', 'Low spec (Pixel)', '低画質 (ドット)') },
+                  ]} />
                 </View>
                 <Text style={[styles.modeHint, { color: theme.subText }]}>
                   {L3(

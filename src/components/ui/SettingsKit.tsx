@@ -58,13 +58,16 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
 };
 
 /** 설정 한 줄: [아이콘 칸 32] 제목(13/700) + 힌트(11 흐림, 한 줄 권장) … 오른쪽 조절기. 높이 최소 TOUCH+8. */
-export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string }> = ({ icon, tone, label, hint, value, onChange, testID }) => {
+export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; iconBg?: string; labelExtra?: React.ReactNode; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string }> = ({ icon, tone, iconBg, labelExtra, label, hint, value, onChange, testID }) => {
   const color = useThemeColors(); const s = useStyles();
   return (
     <View style={s.row}>
-      {icon ? <View style={[s.rowIcon, { backgroundColor: tint(tone ?? color.accent, 0.14) }]}>{icon}</View> : null}
+      {icon ? <View style={[s.rowIcon, { backgroundColor: iconBg ?? tint(tone ?? color.accent, 0.14) }]}>{icon}</View> : null}
       <View style={s.rowText}>
-        <Text style={s.rowLabel} numberOfLines={1}>{label}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Text style={[s.rowLabel, { flexShrink: 1 }]} numberOfLines={1}>{label}</Text>
+          {labelExtra}
+        </View>
         {hint ? <Text style={s.rowHint} numberOfLines={2}>{hint}</Text> : null}
       </View>
       <ToggleSwitch value={value} onChange={onChange} label={label} testID={testID} />

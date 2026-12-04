@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { InteractionManager, Platform, View, Text, ScrollView, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/i18n';
+import { Fold } from './Collapsible';
 import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
@@ -386,6 +387,12 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
     setActiveSection(prev => (prev === cur ? prev : cur));
   };
 
+  // 원리 구역은 "원본 나열" 단계라 접어 둡니다. 다른 화면에서 주제를 짚어 들어오거나 원리 구역으로 오면 저절로 펼칩니다(docs/wiki/ui-guide.md).
+  const [whyOpen, setWhyOpen] = useState(false);
+  useEffect(() => {
+    if (topicReq.topic != null || entry?.section === 'why') setWhyOpen(true);
+  }, [topicReq.topic, topicReq.nonce, entry?.section, entry?.nonce]);
+
   const hasDays = days.length > 0;
   const scrolledKey = useRef('');
   useEffect(() => {
@@ -542,11 +549,18 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         {/* ④ 원리 · 워터폴 · 학습 탭 · 용어 칩 */}
         <View onLayout={onLayoutOf('why')} style={[styles.zoneCard, { borderColor: color.success }]}>
           <ZoneHead zone="why" language={language} />
-          <WhySection
-            language={language} results={results} openTopic={topicReq.topic} entryNonce={topicReq.nonce}
-            notes={notes} onOpenData={() => scrollTo('data')}
-            conceptContext={conceptContext} onOpenSky={() => openSky(inspectedTimeMs)}
-          />
+          <Fold
+            label={L3(language, '점수가 나온 과정 · 원리 학습', 'How the score is made · Learn', 'スコアの過程・原理学習')}
+            closeLabel={L3(language, '접기', 'Collapse', '閉じる')}
+            open={whyOpen}
+            onOpenChange={setWhyOpen}
+          >
+            <WhySection
+              language={language} results={results} openTopic={topicReq.topic} entryNonce={topicReq.nonce}
+              notes={notes} onOpenData={() => scrollTo('data')}
+              conceptContext={conceptContext} onOpenSky={() => openSky(inspectedTimeMs)}
+            />
+          </Fold>
         </View>
 
         {/* ⑤ 근거 데이터 · 출처 */}
