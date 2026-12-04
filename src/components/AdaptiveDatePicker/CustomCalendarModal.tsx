@@ -231,7 +231,7 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
               </Text>
             </View>
             <PressScale onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close">
-              <X size={20} color={color.textDim} />
+              <X size={20} color={color.text} strokeWidth={RING.stroke} />
             </PressScale>
           </View>
 
@@ -424,7 +424,10 @@ const useStyles = makeStyles((color) => ({
     height: 32,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.xs,
+    borderRadius: radius.md,
+    backgroundColor: color.fill,
+    borderWidth: RING.stroke,
+    borderColor: color.text,
   },
 
   navRow: {

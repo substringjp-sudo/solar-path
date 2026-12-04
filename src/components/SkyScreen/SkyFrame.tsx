@@ -16,7 +16,7 @@ import { belowHeader } from '../../utils/headerLayout';
 import { color as DARK, mono as monoFont } from '../../theme/tokens';
 import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from '../glass/useGlassTone';
-import { SHELL_BORDER } from '../../theme/glassTokens';
+import { SHELL_BORDER, RING } from '../../theme/glassTokens';
 import type { DockStage } from '../../utils/dockStages';
 import { modeList, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/modeStrip';
 import { L3 } from '../../utils/i18n';
@@ -227,19 +227,19 @@ export const SkyFrame: React.FC<Props> = ({
         }}
         leftAction={{
           testID: 'thumb',
-          icon: <LocateFixed size={20} strokeWidth={2.8} color={ink.text} />,
+          icon: <LocateFixed size={20} strokeWidth={RING.stroke} color={ink.text} />,
           disabled: !onAimHere,
           accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
           onPress: onAimHere,
         }}
         rightAction={{
           testID: 'scene-save',
-          icon: <Bookmark size={20} strokeWidth={2.8} color={ink.text} />,
+          icon: <Bookmark size={20} strokeWidth={RING.stroke} color={ink.text} />,
           accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
           onPress: onSaveScene,
         }}
         shutterLabel={L3(language, '이 장면 찍기', 'Shoot this scene', 'このシーンを撮る')}
-        shutterInner={<Camera size={22} color={DARK.onAccent} />}
+        shutterInner={<Camera size={22} strokeWidth={RING.stroke} color={DARK.onAccent} />}
         shutterShape="sunset"
         shutterVariant="sun"
         onShutter={onShoot}

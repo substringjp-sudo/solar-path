@@ -164,7 +164,7 @@ export const SunsetShutterGlyph: React.FC<{
       </G>
 
       {LINES.map(([a, b, y]) => (
-        <Line key={y} x1={a} y1={y} x2={b} y2={y} stroke={ringColor} strokeWidth={4.5} strokeLinecap="round" />
+        <Line key={y} x1={a} y1={y} x2={b} y2={y} stroke={ringColor} strokeWidth={RING.stroke} strokeLinecap="round" />
       ))}
     </Svg>
   );

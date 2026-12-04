@@ -22,7 +22,7 @@ export const SheetHeader: React.FC<{ title: string; subtitle?: string; onClose?:
       {right}
       {onClose ? (
         <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel={closeLabel} style={s.close}>
-          <X size={iconSize.button} color={color.text} />
+          <X size={iconSize.button} color={color.text} strokeWidth={RING.stroke} />
         </Pressable>
       ) : null}
     </View>
@@ -98,7 +98,7 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
               { opacity: onOpacity, transform: [{ scale: onScale }, { rotate: onRotate }] },
             ]}
           >
-            <glyph.Icon size={17} color={glyph.color} fill={glyph.color} strokeWidth={2} />
+            <glyph.Icon size={17} color={glyph.color} fill={glyph.color} strokeWidth={RING.stroke} />
           </Animated.View>
         ) : (
           <Animated.View
@@ -152,7 +152,7 @@ const useStyles = makeStyles((color) => ({
   header: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingBottom: space.md },
   headerTitle: { ...type.title, color: color.text },
   headerSub: { ...type.body, color: color.textDim, marginTop: space.xs },
-  close: { width: TOUCH, height: TOUCH, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: color.fill, borderWidth: 1, borderColor: color.border },
+  close: { width: TOUCH, height: TOUCH, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: color.fill, borderWidth: RING.stroke, borderColor: color.text },
   sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: space.lg, marginBottom: space.sm },
   sectionText: { ...type.label, color: color.textDim },
   sectionTrail: { ...type.label, color: color.textMute },

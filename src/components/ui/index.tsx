@@ -14,6 +14,7 @@ import {
   type ViewStyle, type StyleProp, type PressableProps, type GestureResponderEvent, type LayoutChangeEvent,
 } from 'react-native';
 import { color, material, radius, space, type, motion, OVERLAY_BTN, TOUCH } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
 import { springTo, timeTo, pressScaleFor, isReducedMotion } from '../../theme/motion';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 
@@ -181,7 +182,7 @@ const useStyles = makeStyles((color) => ({
   },
   primaryText: { ...type.bodyStrong, color: color.onAccent },
   chip: {
-    borderWidth: 1,
+    borderWidth: RING.stroke,
     borderRadius: radius.xs,
     flexDirection: 'row',
     alignItems: 'center',

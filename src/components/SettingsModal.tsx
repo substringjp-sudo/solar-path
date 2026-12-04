@@ -12,6 +12,7 @@ import Constants from 'expo-constants';
 import { springTo, timeTo } from '../theme/motion';
 import { useThemeColors } from '../theme/useTheme';
 import { useStyles } from './SettingsModal.styles';
+import { RING } from '../theme/glassTokens';
 import { useGlassInk } from './glass/useGlassTone';
 
 interface SettingsModalProps {
@@ -187,7 +188,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </Text>
               </View>
               <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill }]}>
-                <X size={18} color={theme.subText} />
+                <X size={18} color={theme.subText} strokeWidth={RING.stroke} />
               </PressScale>
             </View>
 

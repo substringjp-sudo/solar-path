@@ -65,7 +65,7 @@ const ProductTile: React.FC<{
       </View>
     ) : selected ? (
       <View style={styles.checkCorner}>
-        <Check size={12} color="#03111B" strokeWidth={3} />
+        <Check size={12} color="#03111B" strokeWidth={RING.stroke} />
       </View>
     ) : null}
 
@@ -228,7 +228,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
               </Pressable>
             )}
             <OverlayButton onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.closeBtn}>
-              <X size={16} color={DARK.text} />
+              <X size={16} color={DARK.text} strokeWidth={RING.stroke} />
             </OverlayButton>
           </View>
 

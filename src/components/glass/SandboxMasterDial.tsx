@@ -259,7 +259,7 @@ const DialTab: React.FC<{
             <Icon size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
           </Animated.View>
           <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
-            <Icon size={13} color={tab.modified ? ink.accent : ink.textDim} strokeWidth={2.4} />
+            <Icon size={13} color={tab.modified ? ink.accent : ink.textDim} strokeWidth={RING.stroke} />
             <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? ink.accent : ink.text }]}>{tab.value}</Text>
           </Animated.View>
           <Animated.View pointerEvents="none" style={[styles.tabLayer, styles.tabLayerSel, { opacity: sel }]}>

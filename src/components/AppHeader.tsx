@@ -37,7 +37,7 @@ import { space, TOUCH } from '../theme/tokens';
 import type { SavedLocation } from '../store/useCelestialStore';
 import { PressScale } from './ui';
 import { GlassSurface, glassTextShadow } from './glass/GlassSurface';
-import { TEXT as TEXT_DARK, SHELL_BORDER } from '../theme/glassTokens';
+import { TEXT as TEXT_DARK, SHELL_BORDER, RING } from '../theme/glassTokens';
 import { useGlassInk } from './glass/useGlassTone';
 import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/headerLayout';
 import { makeStyles, useThemeColors } from '../theme/useTheme';
@@ -147,7 +147,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         accessibilityLabel={placeLabelText}
         accessibilityRole="button"
       >
-        <MapPin size={13} strokeWidth={2.8} color={isGlass ? TEXT : color.accent} />
+        <MapPin size={13} strokeWidth={RING.stroke} color={isGlass ? TEXT : color.accent} />
         <Text
           style={[styles.pillText, isGlass ? [{ color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }] : null]}
           numberOfLines={1}
@@ -178,7 +178,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>
                 {skyHeaderActions.trackingLabel}
               </Text>
-              <X size={11} color={TEXT} />
+              <X size={11} strokeWidth={RING.stroke} color={TEXT} />
             </PressScale>
           ) : !showCamera && isGlass && skyHeaderActions?.pickedLabel ? (
             <View style={styles.centerPillGroup} pointerEvents="box-none">
@@ -206,7 +206,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                   accessibilityRole="button"
                 >
                   <GlassSurface style={StyleSheet.absoluteFill} />
-                  <X size={12} color={TEXT} />
+                  <X size={12} strokeWidth={RING.stroke} color={TEXT} />
                 </PressScale>
               ) : null}
             </View>
@@ -239,7 +239,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                   accessibilityRole="button"
                 >
                   <GlassSurface style={StyleSheet.absoluteFill} />
-                  <RefreshCw size={16} strokeWidth={2.8} color={TEXT} />
+                  <RefreshCw size={16} strokeWidth={RING.stroke} color={TEXT} />
                 </PressScale>
               )}
             </>
@@ -254,7 +254,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               accessibilityLabel={t('layerTitle', language)}
               accessibilityRole="button"
             >
-              <SlidersHorizontal size={16} strokeWidth={2.8} color={TEXT} />
+              <SlidersHorizontal size={16} strokeWidth={RING.stroke} color={TEXT} />
             </PressScale>
           )}
 
@@ -266,7 +266,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             accessibilityLabel={t('settings', language)}
             accessibilityRole="button"
           >
-            <Settings size={16} strokeWidth={2.8} color={isGlass ? TEXT : color.text} />
+            <Settings size={16} strokeWidth={RING.stroke} color={isGlass ? TEXT : color.text} />
           </PressScale>
         </View>
       </View>
@@ -367,7 +367,7 @@ const useStyles = makeStyles((color) => ({
   },
   /** 불투명 화면(데이터 탭)에서만 쓰는 바탕 · 테두리. */
   solidSurface: {
-    borderWidth: 1,
+    borderWidth: RING.stroke,
     borderColor: color.border,
     backgroundColor: color.panel,
   },

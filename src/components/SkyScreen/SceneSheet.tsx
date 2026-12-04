@@ -191,7 +191,7 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
                         <Check size={14} color={DARK.accent} />
                       </OverlayButton>
                       <OverlayButton onPress={() => setEditId(null)} accessibilityLabel={L3(language, '취소', 'Cancel', 'キャンセル')} style={styles.smallBtn}>
-                        <X size={14} color={DARK.text} />
+                        <X size={14} color={DARK.text} strokeWidth={RING.stroke} />
                       </OverlayButton>
                     </>
                   ) : (

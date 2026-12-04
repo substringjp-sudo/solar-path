@@ -98,6 +98,7 @@ import { ExposureCells } from './AstroCamera/ExposureCells';
 import { CornerExposureBadge } from './AstroCamera/CornerExposureBadge';
 import { CameraFrame } from './AstroCamera/CameraFrame';
 import { SandboxMasterDial, type SandboxDialParam } from './glass/SandboxMasterDial';
+import { RING } from '../theme/glassTokens';
 
 const CAM_PHOTO_HIDDEN: readonly SandboxDialParam[] = ['date', 'time', 'height'];
 const CAM_SPECIAL_HIDDEN: readonly SandboxDialParam[] = ['date', 'time', 'height', 'shutter'];
@@ -2660,7 +2661,7 @@ export const SunCamera: React.FC<SunCameraProps> = ({
                         accessibilityLabel={L3(language, '장면 지우기', 'Clear scene', 'シーンを消す')}
                         hitSlop={8}
                       >
-                        <X size={14} color={color.text} />
+                        <X size={14} strokeWidth={RING.stroke} color={color.text} />
                       </Pressable>
                     </View>
                   )}
@@ -2850,7 +2851,7 @@ export const SunCamera: React.FC<SunCameraProps> = ({
                 <GlassChip
                   label=""
                   active={viewMode !== 'camera'}
-                  icon={<Layers size={20} color={TEXT} />}
+                  icon={<Layers size={20} strokeWidth={RING.stroke} color={TEXT} />}
                   accessibilityLabel={L3(language, '실사 / 겹침 전환', 'Toggle live / AR blend', '実写 / 重ね表示切替')}
                   onPress={() => {
                     Vibration.cancel();
@@ -2865,7 +2866,7 @@ export const SunCamera: React.FC<SunCameraProps> = ({
                   <GlassChip
                     label=""
                     active={isAngleLocked}
-                    icon={isAngleLocked ? (viewMode === 'camera' ? <Unlock size={20} color={TEXT} /> : <Compass size={20} color={TEXT} />) : <Lock size={20} color={TEXT} />}
+                    icon={isAngleLocked ? (viewMode === 'camera' ? <Unlock size={20} strokeWidth={RING.stroke} color={TEXT} /> : <Compass size={20} strokeWidth={RING.stroke} color={TEXT} />) : <Lock size={20} strokeWidth={RING.stroke} color={TEXT} />}
                     accessibilityLabel={
                       viewMode === 'camera'
                         ? lockedTarget

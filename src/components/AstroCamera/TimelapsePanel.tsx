@@ -12,7 +12,7 @@ import Svg, { Polyline } from 'react-native-svg';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';
 import { ValueDialStrip } from '../glass/ValueDialStrip';
-import { TEXT } from '../../theme/glassTokens';
+import { TEXT, RING } from '../../theme/glassTokens';
 import { mono, radius } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/i18n';
 import { exposureLine, exposureStops, exposureSummary } from '../../utils/exposureCurve';
@@ -247,7 +247,7 @@ export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, langu
               <Text style={styles.title}>{L3(language, '타임랩스', 'Timelapse', 'タイムラプス')}</Text>
               <Text style={styles.subtitle}>{`${kindLabel(kind, language)} · ${subtitle}`}</Text>
             </View>
-            <GlassChip testID="tl-close" label="" icon={<X size={18} color={TEXT} />} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.closeBtn} />
+            <GlassChip testID="tl-close" label="" icon={<X size={18} color={TEXT} strokeWidth={RING.stroke} />} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.closeBtn} />
           </View>
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
             {body}

@@ -465,7 +465,7 @@ export const MapPicker = ({
                     style={[styles.coordCancelBtn, { backgroundColor: color.fill, borderColor: color.text }]}
                     activeOpacity={0.75}
                   >
-                    <X size={15} color={color.textDim} />
+                    <X size={15} color={color.textDim} strokeWidth={RING.stroke} />
                   </PressScale>
                 </View>
               ) : (
@@ -480,7 +480,7 @@ export const MapPicker = ({
             </View>
             {!isEditingCoords && (
               <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill, borderColor: color.text }]}>
-                <X size={18} color={color.text} />
+                <X size={18} color={color.text} strokeWidth={RING.stroke} />
               </PressScale>
             )}
           </View>

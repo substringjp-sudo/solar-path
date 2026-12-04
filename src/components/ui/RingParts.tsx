@@ -36,7 +36,7 @@ export const Ornament: React.FC<{ subject: OrnamentSubject; size?: number; activ
         style,
       ]}
     >
-      <Icon size={Math.round(size * 0.58)} color={active ? ink.accent : ink.textDim} strokeWidth={2.4} />
+      <Icon size={Math.round(size * 0.58)} color={active ? ink.accent : ink.textDim} strokeWidth={RING.stroke} />
     </View>
   );
 };

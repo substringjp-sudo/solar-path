@@ -142,7 +142,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({ visible, photo
               )}
             </View>
             <PressScale onPress={onClose} style={styles.closeIconBtn}>
-              <X size={20} color={color.text} />
+              <X size={20} color={color.text} strokeWidth={RING.stroke} />
             </PressScale>
           </View>
 
@@ -336,7 +336,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({ visible, photo
               <View style={styles.snsSheetHeader}>
                 <Text style={styles.snsSheetTitle}>{L3(language, '이 사진 신고하기', 'Report this photo', 'この写真を報告')}</Text>
                 <PressScale onPress={() => setShowReport(false)}>
-                  <X size={18} color={color.text} />
+                  <X size={18} color={color.text} strokeWidth={RING.stroke} />
                 </PressScale>
               </View>
               {reportState === 'done' ? (
@@ -382,7 +382,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({ visible, photo
               <View style={styles.snsSheetHeader}>
                 <Text style={styles.snsSheetTitle}>{L3(language, '𝕏 · SNS로 공유하고 공개하기', 'Share to 𝕏 & social (makes it public)', '𝕏・SNSで共有して公開')}</Text>
                 <PressScale onPress={() => setShowSnsSelector(false)}>
-                  <X size={18} color={color.text} />
+                  <X size={18} color={color.text} strokeWidth={RING.stroke} />
                 </PressScale>
               </View>
 
@@ -491,7 +491,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   closeIconBtn: {
-    padding: 6,
+    width: 32,
+    height: 32,
+    borderRadius: radius.md,
+    backgroundColor: color.fill,
+    borderWidth: RING.stroke,
+    borderColor: color.text,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   scrollContent: {
     padding: 16,
