@@ -227,48 +227,105 @@ function buildDiscreteTicks(
   return out;
 }
 
-/** 탭 하나: 선택 정도(0~1)를 부드럽게 움직여 폭 · 속 채움 · 아이콘(작게 → 큰 배경 무늬) · 글씨가 함께 바뀝니다. */
+interface DialTabItem {
+  id: SandboxDialParam;
+  label: string;
+  value: string;
+  modified: boolean;
+  disabled?: boolean;
+}
+
+interface DialSnapshot {
+  tabs: DialTabItem[];
+  widths: Partial<Record<SandboxDialParam, number>>;
+  ts: number;
+}
+
+/** 화면 전환(스카이 ↔ 카메라 등) 직후 600ms 안에 새 다이얼이 마운트될 때 탭 추가·제거·리사이즈를 이어서 애니메이션하기 위한 스냅샷. */
+let lastDialSnapshot: DialSnapshot | null = null;
+
+/** 탭 하나: 선택 정도(0~1)와 존재/폭 전환을 부드럽게 움직여 모드 전환 시에도 버튼들이 유기적으로 추가·제거·리사이즈됩니다. */
 const DialTab: React.FC<{
-  tab: { id: SandboxDialParam; label: string; value: string; modified: boolean };
-  selected: boolean; disabled: boolean; wCol: number; wSel: number;
-  ink: ReturnType<typeof useGlassInk>; onPress: () => void;
-}> = ({ tab, selected, disabled, wCol, wSel, ink, onPress }) => {
+  tab: DialTabItem;
+  selected: boolean;
+  disabled: boolean;
+  visible: boolean;
+  animateEnter: boolean;
+  initialW?: number;
+  targetW: number;
+  ink: ReturnType<typeof useGlassInk>;
+  onPress: () => void;
+}> = ({ tab, selected, disabled, visible, animateEnter, initialW, targetW, ink, onPress }) => {
   const sel = useRef(new Animated.Value(selected ? 1 : 0)).current;
+  const presence = useRef(new Animated.Value(animateEnter ? 0 : (visible ? 1 : 0))).current;
+  const widthAnim = useRef(new Animated.Value(animateEnter ? 0 : (initialW ?? (visible ? targetW : 0)))).current;
+
   useEffect(() => {
     Animated.timing(sel, { toValue: selected ? 1 : 0, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [selected, sel]);
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(widthAnim, {
+        toValue: visible ? targetW : 0,
+        duration: 260,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.timing(presence, {
+        toValue: visible ? 1 : 0,
+        duration: visible ? 240 : 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+    ]).start();
+  }, [visible, targetW, presence, widthAnim]);
+
   const Icon = TAB_ICON[tab.id] ?? Clock;
-  const w = sel.interpolate({ inputRange: [0, 1], outputRange: [wCol, wSel] });
   const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
   const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
   const mark = sel.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] });
   const markX = sel.interpolate({ inputRange: [0, 1], outputRange: [20, 0] });
+  const wrapMargin = presence.interpolate({ inputRange: [0, 1], outputRange: [0, 1.5] });
+  const wrapScale = presence.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
+
   return (
-    <Pressable
-      testID={`sb-dial-tab-${tab.id}`}
-      disabled={disabled}
-      onPress={onPress}
-      accessibilityRole="tab"
-      accessibilityState={{ selected, disabled }}
-      style={[styles.paramTab, { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' }, disabled && { opacity: 0.35 }]}
+    <Animated.View
+      pointerEvents={visible ? 'auto' : 'none'}
+      style={{
+        width: widthAnim,
+        marginHorizontal: wrapMargin,
+        opacity: presence,
+        overflow: 'hidden',
+        transform: [{ scale: wrapScale }],
+      }}
     >
-      <Animated.View style={[styles.tabRing, { width: w, borderColor: ink.text, backgroundColor: ink.frostBg, padding: pad }]}>
-        <View style={styles.tabCore}>
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
-          <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
-            <Icon size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
-          </Animated.View>
-          <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
-            <Icon size={13} color={tab.modified ? ink.accent : ink.textDim} strokeWidth={RING.stroke} />
-            <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? ink.accent : ink.text }]}>{tab.value}</Text>
-          </Animated.View>
-          <Animated.View pointerEvents="none" style={[styles.tabLayer, styles.tabLayerSel, { opacity: sel }]}>
-            <Text numberOfLines={1} style={[styles.paramLabel, styles.paramLabelActive, { color: ink.onAccent }]}>{tab.label}</Text>
-            <Text numberOfLines={1} style={[styles.paramValue, styles.paramValueActive, { color: ink.onAccent }]}>{tab.value}</Text>
-          </Animated.View>
-        </View>
-      </Animated.View>
-    </Pressable>
+      <Pressable
+        testID={`sb-dial-tab-${tab.id}`}
+        disabled={disabled || !visible}
+        onPress={onPress}
+        accessibilityRole="tab"
+        accessibilityState={{ selected, disabled }}
+        style={[styles.paramTab, { width: '100%' }, disabled && { opacity: 0.35 }]}
+      >
+        <Animated.View style={[styles.tabRing, { width: '100%', borderColor: ink.text, backgroundColor: ink.frostBg, padding: pad }]}>
+          <View style={styles.tabCore}>
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
+            <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
+              <Icon size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
+            </Animated.View>
+            <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
+              <Icon size={13} color={tab.modified ? ink.accent : ink.textDim} strokeWidth={RING.stroke} />
+              <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? ink.accent : ink.text }]}>{tab.value}</Text>
+            </Animated.View>
+            <Animated.View pointerEvents="none" style={[styles.tabLayer, styles.tabLayerSel, { opacity: sel }]}>
+              <Text numberOfLines={1} style={[styles.paramLabel, styles.paramLabelActive, { color: ink.onAccent }]}>{tab.label}</Text>
+              <Text numberOfLines={1} style={[styles.paramValue, styles.paramValueActive, { color: ink.onAccent }]}>{tab.value}</Text>
+            </Animated.View>
+          </View>
+        </Animated.View>
+      </Pressable>
+    </Animated.View>
   );
 };
 
@@ -1243,6 +1300,101 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     return Math.floor(unit * (sel ? SEL_WEIGHT : 1));
   };
 
+  const wCol = paramTrailing ? 60 : tabWidth(false);
+  const wSel = paramTrailing ? 112 : tabWidth(true);
+  const visibleKey = visibleParamTabs.map(t => t.id).join(',');
+
+  const [renderedTabs, setRenderedTabs] = useState<Array<{ tab: DialTabItem; visible: boolean; enter: boolean; initialW?: number }>>(() => {
+    const snap = lastDialSnapshot && Date.now() - lastDialSnapshot.ts < 600 ? lastDialSnapshot : null;
+    if (!snap) {
+      return visibleParamTabs.map(tab => ({ tab, visible: true, enter: false }));
+    }
+    const prevIds = new Set(snap.tabs.map(t => t.id));
+    const nextIds = new Set(visibleParamTabs.map(t => t.id));
+    const merged: Array<{ tab: DialTabItem; visible: boolean; enter: boolean; initialW?: number }> = [];
+    for (const prev of snap.tabs) {
+      if (!nextIds.has(prev.id)) {
+        merged.push({ tab: prev, visible: false, enter: false, initialW: snap.widths[prev.id] });
+      }
+    }
+    for (const tab of visibleParamTabs) {
+      const survived = prevIds.has(tab.id);
+      merged.push({
+        tab,
+        visible: true,
+        enter: !survived,
+        initialW: survived ? snap.widths[tab.id] : undefined,
+      });
+    }
+    return merged;
+  });
+
+  const latestTabSnapRef = useRef({ tabs: visibleParamTabs, activeParam, wCol, wSel });
+  latestTabSnapRef.current = { tabs: visibleParamTabs, activeParam, wCol, wSel };
+
+  useEffect(() => {
+    const widths: Partial<Record<SandboxDialParam, number>> = {};
+    for (const t of latestTabSnapRef.current.tabs) {
+      widths[t.id] = t.id === latestTabSnapRef.current.activeParam ? latestTabSnapRef.current.wSel : latestTabSnapRef.current.wCol;
+    }
+    lastDialSnapshot = { tabs: latestTabSnapRef.current.tabs, widths, ts: Date.now() };
+  }, [visibleKey, activeParam, wCol, wSel]);
+
+  const prevVisibleKeyRef = useRef(visibleKey);
+  useEffect(() => {
+    const curTabs = latestTabSnapRef.current.tabs;
+    const isInitialMountWithSnapshot = prevVisibleKeyRef.current === visibleKey && renderedTabs.some(r => !r.visible || r.enter);
+    if (prevVisibleKeyRef.current !== visibleKey || isInitialMountWithSnapshot) {
+      prevVisibleKeyRef.current = visibleKey;
+      if (!isInitialMountWithSnapshot) {
+        setRenderedTabs(prev => {
+          const nextById = new Map(curTabs.map(t => [t.id, t]));
+          const prevById = new Map(prev.map(r => [r.tab.id, r]));
+          const merged: Array<{ tab: DialTabItem; visible: boolean; enter: boolean; initialW?: number }> = [];
+          const pushed = new Set<SandboxDialParam>();
+          let curIdx = 0;
+          // 직전 탭 순서를 최대한 유지해 퇴장하는 탭이 제자리에서 부드럽게 줄어들도록 합칩니다.
+          for (const prevItem of prev) {
+            const id = prevItem.tab.id;
+            const nextTab = nextById.get(id);
+            if (!nextTab) {
+              merged.push({ tab: prevItem.tab, visible: false, enter: false });
+              pushed.add(id);
+            } else {
+              while (curIdx < curTabs.length && curTabs[curIdx].id !== id) {
+                const insertTab = curTabs[curIdx];
+                if (!prevById.has(insertTab.id) && !pushed.has(insertTab.id)) {
+                  merged.push({ tab: insertTab, visible: true, enter: true });
+                  pushed.add(insertTab.id);
+                }
+                curIdx++;
+              }
+              if (!pushed.has(id)) {
+                merged.push({ tab: nextTab, visible: true, enter: false });
+                pushed.add(id);
+              }
+              if (curIdx < curTabs.length && curTabs[curIdx].id === id) curIdx++;
+            }
+          }
+          for (; curIdx < curTabs.length; curIdx++) {
+            const tab = curTabs[curIdx];
+            if (!pushed.has(tab.id)) {
+              merged.push({ tab, visible: true, enter: !prevById.has(tab.id) });
+              pushed.add(tab.id);
+            }
+          }
+          return merged;
+        });
+      }
+      const timer = setTimeout(() => {
+        setRenderedTabs(prev => prev.filter(r => r.visible).map(r => (r.enter ? { ...r, enter: false } : r)));
+      }, 280);
+      return () => clearTimeout(timer);
+    }
+  }, [visibleKey]);
+
+  const liveTabById = new Map(visibleParamTabs.map(t => [t.id, t]));
+
   return (
     <View
       testID="sandbox-master-dial"
@@ -1254,26 +1406,28 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         measureTrack();
       }}
     >
-      {/* 1. 슬라이더 위 7개 항목(날짜 · 시간 · 노출 · 줌 · 높이 · ISO · 셔터) 선택 바 */}
+      {/* 1. 슬라이더 위 항목 선택 바 (모드 전환 시 탭 추가·제거·폭 변경을 유기적으로 애니메이션) */}
       <View
         style={[styles.paramStrip, paramTrailing ? { justifyContent: 'center' } : null]}
       >
-        {visibleParamTabs.map(tab => {
-          const selected = activeParam === tab.id;
+        {renderedTabs.map(entry => {
+          const tab = liveTabById.get(entry.tab.id) ?? entry.tab;
+          const selected = activeParam === tab.id && entry.visible;
           const isDisabled = !!tab.disabled;
-          const wCol = paramTrailing ? 60 : tabWidth(false);
-          const wSel = paramTrailing ? 112 : tabWidth(true);
+          const targetW = selected ? wSel : wCol;
           return (
             <DialTab
               key={tab.id}
               tab={tab}
               selected={selected}
               disabled={isDisabled}
-              wCol={wCol}
-              wSel={wSel}
+              visible={entry.visible}
+              animateEnter={entry.enter}
+              initialW={entry.initialW}
+              targetW={targetW}
               ink={ink}
               onPress={() => {
-                if (isDisabled) return;
+                if (isDisabled || !entry.visible) return;
                 hapticTick();
                 bumpInteraction();
                 if (tab.id !== activeParam) { setActiveParam(tab.id); return; }
@@ -1395,14 +1549,14 @@ const styles = StyleSheet.create({
   paramStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    gap: 3,
+    justifyContent: 'center',
+    paddingHorizontal: 6.5,
+    overflow: 'hidden',
     marginBottom: 2,
     minHeight: 42,
   },
   paramTab: { minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
-  tabRing: { flexGrow: 1, borderWidth: RING.stroke, borderRadius: 12 },
+  tabRing: { flexGrow: 1, borderWidth: RING.stroke, borderRadius: 12, overflow: 'hidden' },
   tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
   tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
   tabLayerSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
