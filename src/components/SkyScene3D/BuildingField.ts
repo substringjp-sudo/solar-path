@@ -307,9 +307,22 @@ void main() {
   // 바다 컷은 6 km 밖에서만: 거친 DEM 은 하코다테 지협 같은 낮은 땅을 0 m(바다)로 읽어 도심이 통째로 지워졌습니다(사용자 폰).
   // 가까운 곳의 빛지도 번짐은 바다 위 항구 불빛처럼 보이는 정도라 두고, 먼 곳(번짐 폭 11 km)만 고도로 거릅니다.
   float seaCut = (aMid > 0.5 && hasDem && gElev < 0.4 && d > 6000.0) ? 0.0 : 1.0;
+  // 산 능선 · 비탈에는 점을 놓지 않습니다(사용자 폰): 빛지도 칸은 거칠어 산 위에도 불빛이 번져 있으므로,
+  // 이웃 지형과 비교해 가파르거나(경사) 주변보다 솟은 곳(봉우리·능선)은 지웁니다. 도시는 대개 낮고 평평한 곳에 있습니다.
+  float mtn = 1.0;
+  if (aMid > 0.5 && hasDem) {
+    float st = clamp(d * 0.02, 120.0, 600.0);
+    float e1 = bf_groundElev(g + vec2(st, 0.0)), e2 = bf_groundElev(g - vec2(st, 0.0));
+    float e3 = bf_groundElev(g + vec2(0.0, st)), e4 = bf_groundElev(g - vec2(0.0, st));
+    float slope = max(max(abs(e1 - gElev), abs(e2 - gElev)), max(abs(e3 - gElev), abs(e4 - gElev))) / st;
+    float s3 = st * 3.0;
+    float ring = 0.25 * (bf_groundElev(g + vec2(s3, 0.0)) + bf_groundElev(g - vec2(s3, 0.0)) + bf_groundElev(g + vec2(0.0, s3)) + bf_groundElev(g - vec2(0.0, s3)));
+    float rise = gElev - ring;
+    mtn = (1.0 - smoothstep(0.12, 0.3, slope)) * (1.0 - smoothstep(25.0, 80.0, rise));
+  }
   float h = position.y + gElev;
   float dHor = sqrt(2.0 * GP_R_EARTH * max(eyeElevM, 0.0)) + sqrt(2.0 * GP_R_EARTH * max(h, 0.0));
-  float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut;
+  float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut * mtn;
   float nearIn = mix(smoothstep(24000.0, 34000.0, d),
                      smoothstep(900.0, 1500.0, d) * (1.0 - smoothstep(26000.0, 38000.0, d)), aMid);
   if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002) {
