@@ -41,7 +41,10 @@ export const SectionLabel: React.FC<{ children: string; trailing?: string }> = (
 };
 
 /** 앱 하나뿐인 켜고 끄기 모양: ON / OFF 글자가 든 알약(색만으로 구분하지 않음). */
-export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => void; label: string; testID?: string }> = ({ value, onChange, label, testID }) => {
+/** 켜졌을 때 알약이 이 모양(구름·별 등)으로 바뀝니다. */
+export type ToggleGlyph = { Icon: React.ComponentType<{ size?: number; color?: string; fill?: string; strokeWidth?: number }>; color: string };
+
+export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => void; label: string; testID?: string; glyph?: ToggleGlyph }> = ({ value, onChange, label, testID, glyph }) => {
   const s = useStyles();
   return (
     <Pressable
@@ -54,13 +57,17 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
       style={[s.toggle, value ? s.toggleOn : s.toggleOff, { justifyContent: value ? 'flex-end' : 'flex-start' }]}
     >
       {/* 켜짐: 속이 찬 손잡이 + 틈 + 고리(촬영 버튼과 같은 규칙). 꺼짐: 속이 빈 작은 점. */}
-      <View style={value ? s.knobOn : s.knobOff}>{value ? <View style={s.knobOnCore} /> : null}</View>
+      {value && glyph ? (
+        <View style={s.glyphBox}><glyph.Icon size={17} color={glyph.color} fill={glyph.color} strokeWidth={2} /></View>
+      ) : (
+        <View style={value ? s.knobOn : s.knobOff} />
+      )}
     </Pressable>
   );
 };
 
 /** 설정 한 줄: [아이콘 칸 32] 제목(13/700) + 힌트(11 흐림, 한 줄 권장) … 오른쪽 조절기. 높이 최소 TOUCH+8. */
-export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; iconBg?: string; labelExtra?: React.ReactNode; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string }> = ({ icon, tone, iconBg, labelExtra, label, hint, value, onChange, testID }) => {
+export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; iconBg?: string; labelExtra?: React.ReactNode; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string; glyph?: ToggleGlyph }> = ({ icon, tone, iconBg, labelExtra, label, hint, value, onChange, testID, glyph }) => {
   const color = useThemeColors(); const s = useStyles();
   return (
     <View style={s.row}>
@@ -72,7 +79,7 @@ export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; iconBg
         </View>
         {hint ? <Text style={s.rowHint} numberOfLines={2}>{hint}</Text> : null}
       </View>
-      <ToggleSwitch value={value} onChange={onChange} label={label} testID={testID} />
+      <ToggleSwitch value={value} onChange={onChange} label={label} testID={testID} glyph={glyph} />
     </View>
   );
 };
@@ -105,7 +112,8 @@ const useStyles = makeStyles((color) => ({
   toggle: { width: 56, height: 24, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', borderWidth: RING.thin, paddingHorizontal: 1.5 },
   toggleOn: { backgroundColor: color.panel, borderColor: color.text },
   toggleOff: { backgroundColor: color.panel, borderColor: color.text },
-  knobOn: { width: 30, height: 17, borderRadius: 8.5, borderWidth: RING.thin, borderColor: color.text, padding: 1 },
+  knobOn: { width: 30, height: 17, borderRadius: 8.5, backgroundColor: color.accent },
+  glyphBox: { width: 30, height: 17, alignItems: 'center', justifyContent: 'center' },
   knobOnCore: { flex: 1, borderRadius: 6, backgroundColor: color.accent },
   knobOff: { width: 20, height: 8, borderRadius: 4, marginLeft: 5, backgroundColor: color.textMute },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 40, paddingVertical: 2 },

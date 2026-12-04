@@ -8,7 +8,7 @@ import React from 'react';
 import { StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
 import { LayerState, SkySettings } from '../SkyScene3D/SkyScene3D';
 import type { FarStatus } from '../SkyScreen/SandboxPanel';
-import { SheetHeader, ToggleRow } from '../ui/SettingsKit';
+import { SheetHeader, ToggleRow, type ToggleGlyph } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3, type Language } from '../../utils/i18n';
@@ -48,7 +48,18 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   const language = useCelestialStore(st => st.language);
   const expertMode = useCelestialStore(st => st.expertMode);
 
-  const layerItems: { key: keyof LayerState; label: string; icon: any; iconBg: string }[] = [
+  const GLYPH: Partial<Record<keyof LayerState, ToggleGlyph>> = {
+    sun: { Icon: Sun, color: DARK.sun },
+    moon: { Icon: Moon, color: DARK.moon },
+    stars: { Icon: Star, color: '#facc15' },
+    milkyway: { Icon: Milestone, color: DARK_DATA.milkyway },
+    planets: { Icon: Star, color: DARK_DATA.planets },
+    clouds: { Icon: Cloud, color: '#38bdf8' },
+    cityLights: { Icon: Building2, color: DARK_DATA.cityLights },
+    buildings: { Icon: Building, color: DARK_DATA.qOvercast },
+    paths: { Icon: Navigation, color: DARK_DATA.paths },
+  };
+  const layerItems: { key: keyof LayerState; label: string; icon: any; iconBg: string; glyph?: ToggleGlyph }[] = [
     { key: 'sun', label: t('sunLabel', language), icon: <Sun size={16} color={DARK.sun} />, iconBg: tint(DARK.sun, 0.14) },
     { key: 'moon', label: t('moonLabel', language), icon: <Moon size={16} color={DARK.moon} />, iconBg: tint(DARK.moon, 0.14) },
     { key: 'stars', label: t('layerStars', language), icon: <Sparkles size={16} color={DARK_DATA.stars} />, iconBg: tint(DARK_DATA.stars, 0.14) },
@@ -91,6 +102,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                       <ToggleRow
                         icon={item.icon}
                         iconBg={item.iconBg}
+                        glyph={GLYPH[item.key]}
                         label={item.label}
                         value={!!isOn}
                         onChange={() => onToggleLayer(item.key)}

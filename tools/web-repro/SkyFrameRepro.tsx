@@ -8,6 +8,7 @@ import React from 'react';
 import { Text, View } from 'react-native';
 import { SkyFrame, type FrameMode, type SlideKind } from '../../src/components/SkyScreen/SkyFrame';
 import { SandboxMasterDial } from '../../src/components/glass/SandboxMasterDial';
+import { Cloud, Star } from 'lucide-react-native';
 import { ToggleSwitch } from '../../src/components/ui/SettingsKit';
 import { GenericSlider } from '../../src/components/GenericSlider';
 import { OVERLAY_THEME } from '../../src/theme/useTheme';
@@ -37,11 +38,11 @@ export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
     if (sw.mode === 'simulation' || sw.mode === 'sandbox') setMode(sw.mode);
   };
   const body = (label: string) => <Text testID={`body-${label}`} style={{ color: '#F1F5F9', fontSize: 13 }}>{label}</Text>;
-  const [tg1, setTg1] = React.useState(true); const [tg2, setTg2] = React.useState(false); const [sv, setSv] = React.useState(55);
+  const [tg1, setTg1] = React.useState(true); const [tg2, setTg2] = React.useState(true); const [sv, setSv] = React.useState(55);
   const card = Q.card ? (
     <View style={{ position: 'absolute', left: 16, right: 16, top: 110, padding: 16, borderRadius: 16, backgroundColor: useCelestialStore.getState().themeMode === 'light' ? '#F8FAFC' : '#0D1320', gap: 14 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#888' }}>구름 표시</Text><ToggleSwitch value={tg1} onChange={setTg1} label="a" /></View>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#888' }}>별</Text><ToggleSwitch value={tg2} onChange={setTg2} label="b" /></View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#888' }}>구름 표시</Text><ToggleSwitch value={tg1} onChange={setTg1} label="a" glyph={{ Icon: Cloud, color: '#38bdf8' }} /></View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#888' }}>별</Text><ToggleSwitch value={tg2} onChange={setTg2} label="b" glyph={{ Icon: Star, color: '#facc15' }} /></View>
       <GenericSlider value={sv} onChange={setSv} theme={OVERLAY_THEME}><Text style={{ fontSize: 12, fontWeight: '700', color: '#04121C' }}>{`${Math.round(sv)}%`}</Text></GenericSlider>
       <View testID="thin-wrap" style={{ marginTop: 40 }}><GenericSlider thin value={sv} onChange={setSv} theme={OVERLAY_THEME}><Text style={{ fontSize: 12, fontWeight: '700', color: '#fff' }}>{`×${(sv/50).toFixed(2)}`}</Text></GenericSlider></View>
     </View>
