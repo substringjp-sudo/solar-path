@@ -111,8 +111,8 @@ export const TodaySection: React.FC<Props> = ({
     ? L3(language, '일출', 'Sunrise', '日の出')
     : L3(language, '일몰', 'Sunset', '日の入り');
 
-  const shownUpcoming = upcomingEvents.slice(0, 5);
-  const foldedUpcoming = upcomingEvents.slice(5);
+  const shownUpcoming = upcomingEvents.slice(0, 3);
+  const foldedUpcoming = upcomingEvents.slice(3);
 
   const renderEventRow = (ev: UpcomingTimelineEvent, idx: number) => {
     const no = idx + 1;

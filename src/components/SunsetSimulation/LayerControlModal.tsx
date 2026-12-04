@@ -8,6 +8,7 @@ import React, { useState, useEffect } from 'react';
 import { StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
 import { LayerState, SkySettings } from '../SkyScene3D/SkyScene3D';
 import type { FarStatus } from '../SkyScreen/SandboxPanel';
+import { SheetHeader } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3, type Language } from '../../utils/i18n';
@@ -110,16 +111,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
           activeOpacity={1}
           style={styles.modalContainer}
         >
-          {/* Header */}
-          <View style={styles.header}>
-            <Text style={styles.title}>{t('layerTitle', language)}</Text>
-            <PressScale onPress={onClose} style={styles.closeBtn}>
-              <X size={16} color={DARK.text} />
-            </PressScale>
-          </View>
-          <Text style={styles.subTitle}>
-            {t('layerSubtitle', language)}
-          </Text>
+          <SheetHeader title={t('layerTitle', language)} subtitle={t('layerSubtitle', language)} onClose={onClose} />
 
           {/* ON/OFF 레이어 항목 리스트 (고정 높이 내 스크롤) */}
           <View style={styles.layerListContainer}>
@@ -305,18 +297,19 @@ const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: DARK.scrim,
-    justifyContent: 'center',
+    justifyContent: 'flex-end',
     alignItems: 'center',
-    paddingHorizontal: 18,
   },
   modalContainer: {
     width: '100%',
-    maxWidth: 360,
-    maxHeight: '85%',
+    maxWidth: 520,
+    maxHeight: '88%',
     backgroundColor: DARK.panel,
     borderColor: DARK.borderStrong,
-    borderRadius: radius.lg,
-    padding: 20,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+    padding: 16,
+    paddingBottom: 24,
     borderWidth: 1,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 12 },

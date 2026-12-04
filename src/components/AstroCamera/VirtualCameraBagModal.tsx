@@ -238,7 +238,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
             <View style={styles.secHead}>
               <Camera size={13} color={DARK.textDim} />
               <Text style={styles.secLabel}>
-                {L3(language, '1. 렌즈 마운트 (1개 장착)', '1. OPTICAL LENS MOUNT (PICK 1)', '1. レンズマウント (1つ装着)')}
+                {L3(language, '렌즈 마운트 (1개 장착)', 'OPTICAL LENS MOUNT (PICK 1)', 'レンズマウント (1つ装着)')}
               </Text>
             </View>
             <View style={styles.lensGrid}>
@@ -447,7 +447,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
             {/* 3. 필름 / 센서 촬영 백 */}
             <View style={[styles.secHead, { marginTop: 14 }]}>
               <Film size={13} color={DARK.textDim} />
-              <Text style={styles.secLabel}>{L3(language, '3. 필름 · 센서 백 (1개 장착)', '3. FILM & SENSOR BACK (PICK 1)', '3. フィルム・センサーバック (1つ)')}</Text>
+              <Text style={styles.secLabel}>{L3(language, '필름 · 센서 백 (1개 장착)', 'FILM & SENSOR BACK (PICK 1)', 'フィルム・センサーバック (1つ)')}</Text>
             </View>
             <View style={styles.filterGrid}>
               {filmItems.map(item => {
@@ -541,7 +541,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
             {/* 4. 구도 & 뷰파인더 보조 */}
             <View style={[styles.secHead, { marginTop: 14 }]}>
               <Sliders size={13} color={DARK.textDim} />
-              <Text style={styles.secLabel}>{L3(language, '4. 구도 · 뷰파인더 보조 HUD', '4. GEOMETRY & VIEWFINDER ASSISTS', '4. 構図・HUD補助')}</Text>
+              <Text style={styles.secLabel}>{L3(language, '구도 · 뷰파인더 보조 HUD', 'GEOMETRY & VIEWFINDER ASSISTS', '構図・HUD補助')}</Text>
             </View>
             <View style={styles.chipRow}>
               <GlassChip

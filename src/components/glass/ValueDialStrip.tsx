@@ -11,7 +11,7 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { GlassSurface, glassTextShadow } from './GlassSurface';
 import { ACTIVE_CHIP_TEXT, GLASS, TEXT } from '../../theme/glassTokens';
-import { color as DARK, mono } from '../../theme/tokens';
+import { color as DARK, mono, type } from '../../theme/tokens';
 
 export interface DialOption<T extends number | string> {
   value: T;
@@ -64,11 +64,26 @@ export function ValueDialStrip<T extends number | string>({
 
   const activeIdx = options.findIndex(o => checkSelected(o.value));
 
-  // 외부에서 값이 바뀌면 해당 칩이 가운데 근처에 오도록 스크롤 정렬
+  // 고른 칩이 처음부터(그리고 바깥에서 값이 바뀔 때마다) 가운데에 오도록 스크롤 정렬 — 화면 밖에 숨지 않게.
+  const viewWRef = useRef(0);
+  const itemBoxRef = useRef<Array<{ x: number; w: number } | undefined>>([]);
+  const centeredOnceRef = useRef(false);
+  const centerOn = useCallback((idx: number, animated: boolean) => {
+    const box = itemBoxRef.current[idx];
+    const vw = viewWRef.current;
+    if (!box || vw <= 0) return false;
+    scrollRef.current?.scrollTo({ x: Math.max(0, box.x + box.w / 2 - vw / 2), animated });
+    return true;
+  }, []);
   useEffect(() => {
     if (isUserScrollingRef.current || activeIdx < 0) return;
     lastEmittedIdxRef.current = activeIdx;
-  }, [activeIdx]);
+    centerOn(activeIdx, centeredOnceRef.current);
+  }, [activeIdx, centerOn]);
+  const tryInitialCenter = useCallback(() => {
+    if (centeredOnceRef.current || activeIdx < 0) return;
+    if (centerOn(activeIdx, false)) centeredOnceRef.current = true;
+  }, [activeIdx, centerOn]);
 
   // 스크롤 중에만 중앙 눈금 기준으로 값을 연속 변경할지, 혹은 가로 스크롤 + 탭 + 드래그 스냅을 동시에 지원할지:
   // 가로 ScrollView의 onScroll에서 스크롤 오프셋에 따라 자연스럽게 값을 업데이트하면
@@ -121,6 +136,7 @@ export function ValueDialStrip<T extends number | string>({
             onMomentumScrollEnd={() => {
               isUserScrollingRef.current = false;
             }}
+            onLayout={(e) => { viewWRef.current = e.nativeEvent.layout.width; tryInitialCenter(); }}
             contentContainerStyle={styles.scrollContent}
           >
             {options.map((opt, idx) => {
@@ -128,6 +144,7 @@ export function ValueDialStrip<T extends number | string>({
               return (
                 <Pressable
                   key={String(opt.value)}
+                  onLayout={(e) => { itemBoxRef.current[idx] = { x: e.nativeEvent.layout.x, w: e.nativeEvent.layout.width }; if (idx === activeIdx) tryInitialCenter(); }}
                   testID={opt.testID}
                   disabled={opt.disabled}
                   accessibilityRole="button"
@@ -184,12 +201,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   label: {
-    fontFamily: mono,
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 0.5,
-    color: TEXT,
-    opacity: 0.75,
+    ...type.label,
+    color: DARK.textDim,
     ...glassTextShadow,
   },
   valueBadge: {

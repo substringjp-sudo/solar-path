@@ -13,7 +13,7 @@ import { AstroForecastBanner } from '../AstroCamera/AstroForecastBanner';
 import { TimelapsePanel } from '../AstroCamera/TimelapsePanel';
 import { MiniFilterRingIcon } from '../AstroCamera/CameraLensZoomSection';
 import { GLASS, TEXT } from '../../theme/glassTokens';
-import { color as DARK } from '../../theme/tokens';
+import { color as DARK, space, type } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
@@ -715,8 +715,8 @@ const styles = StyleSheet.create({
   bodyContent: { padding: 12, gap: 10 },
   section: { gap: 10 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  label: { color: TEXT, opacity: 0.72, fontSize: 10, fontWeight: '600', letterSpacing: 0.5 },
-  subLabel: { color: TEXT, opacity: 0.62, fontSize: 9.5, fontWeight: '600', letterSpacing: 0.4, marginTop: 4 },
+  label: { ...type.label, color: DARK.textDim },
+  subLabel: { ...type.label, color: DARK.textDim, marginTop: space.sm },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   gearCard: {
     marginTop: 4,

@@ -18,7 +18,8 @@ const ALL = { settings: 844, layers: 844, devpanel: 844, bag: 844, scenesheet: 8
     p.on('pageerror', e => console.log(name, 'PAGEERROR', String(e).slice(0, 160)));
     await p.goto(`http://localhost:${server.address().port}/repro.html#${encodeURIComponent(JSON.stringify({ surfaces: 1, name, w: vp.width, h: vp.height, lang }))}`);
     await p.waitForTimeout(name === 'learn' ? 9000 : 3500);
-    await p.screenshot({ path: path.join(out, `${name}${lang === 'ko' ? '' : '-' + lang}.png`) });
+    const clip = process.env.CLIP ? process.env.CLIP.split(',').map(Number) : null; // CLIP=y,h (CSS px) — 긴 화면을 잘라 보기
+    await p.screenshot({ path: path.join(out, `${name}${lang === 'ko' ? '' : '-' + lang}${clip ? '-y' + clip[0] : ''}.png`), ...(clip ? { clip: { x: 0, y: clip[0], width: vp.width, height: clip[1] } } : {}) });
     console.log('shot', name);
     await ctx.close();
   }
