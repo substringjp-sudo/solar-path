@@ -83,7 +83,9 @@ export function planFarTiles(
   sample: HeightSampler,
   lat: number,
   lon: number,
-  opts: { zoom?: number; innerM?: number; outerM?: number; hCapM?: number; minVisibleDeg?: number; maxTiles?: number; sector?: { azDeg: number; halfWidthDeg: number } } = {},
+  opts: { zoom?: number; innerM?: number; outerM?: number; hCapM?: number; minVisibleDeg?: number; maxTiles?: number; sector?: { azDeg: number; halfWidthDeg: number };
+    /** 타일 중심·네 모서리 중 하나라도 true 면 받습니다(밝은 곳 지도로 바다·빈 땅 타일을 미리 거름). 없으면 모두. */
+    keepTile?: (lat: number, lon: number) => boolean } = {},
 ): FarTilePlan {
   const z = opts.zoom ?? 14;
   const innerM = opts.innerM ?? FAR_INNER_M;
@@ -115,6 +117,11 @@ export function planFarTiles(
       }
     }
     if (!anyIn) continue;
+    if (opts.keepTile) {
+      const kt = opts.keepTile;
+      const mLat = (nw.lat + se.lat) / 2, mLon = (nw.lon + se.lon) / 2;
+      if (!(kt(mLat, mLon) || kt(nw.lat, nw.lon) || kt(nw.lat, se.lon) || kt(se.lat, nw.lon) || kt(se.lat, se.lon))) continue;
+    }
     considered++;
     if (best >= minVis) cand.push({ t, d: dMin }); else hidden++;
   }

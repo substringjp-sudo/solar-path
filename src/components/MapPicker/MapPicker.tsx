@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
 import Svg, { Circle, Line } from 'react-native-svg';
-import { MapPin, X, Navigation, LocateFixed, Save, Trash2, Star } from 'lucide-react-native';
+import { MapPin, X, Navigation, LocateFixed, Save, Trash2, Star, Check } from 'lucide-react-native';
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/i18n';
@@ -46,15 +46,21 @@ export const MapPicker = ({
   const keyboardPadAnim = useRef(new Animated.Value(0)).current;
   const rawKeyboardHeightRef = useRef(0);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const focusedTargetRef = useRef<'coords' | 'saveName' | null>(null);
 
   const mapRef = useRef<MapView>(null);
   const scrollRef = useRef<ScrollView>(null);
 
   const [latInput, setLatInput] = useState(location?.coords?.latitude?.toFixed(6) || '37.566500');
   const [lonInput, setLonInput] = useState(location?.coords?.longitude?.toFixed(6) || '126.978000');
+  const coordBackupRef = useRef<{ lat: string; lon: string }>({
+    lat: location?.coords?.latitude?.toFixed(6) || '37.566500',
+    lon: location?.coords?.longitude?.toFixed(6) || '126.978000',
+  });
   const [saveName, setSaveName] = useState('');
   const [isLocating, setIsLocating] = useState(false);
   const [isEditingCoords, setIsEditingCoords] = useState(false);
+  const isEditingCoordsRef = useRef(false);
 
   const parsedLat = useMemo(() => {
     const v = parseFloat(latInput);
@@ -73,9 +79,20 @@ export const MapPicker = ({
   const mapHeight = Math.round(Math.max(265, Math.min(395, scrollViewportH - 155)));
 
   const syncKeyboardOffset = (kbHeight: number, currentOverlayH: number, durationMs = 220) => {
-    // Android adjustResize 등으로 모달 오버레이 자체가 이미 줄어든 양을 차감해 이중 상승을 방지합니다.
+    // 상단 위경도 입력 중일 때는 입력칸이 이미 뷰 최상단에 있으므로 화면을 위로 올리지 않습니다.
+    if (isEditingCoordsRef.current || focusedTargetRef.current === 'coords') {
+      Animated.timing(keyboardPadAnim, {
+        toValue: 0,
+        duration: Math.max(100, durationMs),
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+      return;
+    }
+    // 하단 장소 이름 입력 중일 때만 하단 도크를 키보드 위로 올립니다.
     const shrunkByLayout = Math.max(0, baseOverlayHeightRef.current - currentOverlayH);
-    const effectiveOffset = Math.max(0, kbHeight - shrunkByLayout);
+    const maxAllowedLift = Math.max(0, modalBaseHeight - 240);
+    const effectiveOffset = Math.min(maxAllowedLift, Math.max(0, kbHeight - shrunkByLayout));
     Animated.timing(keyboardPadAnim, {
       toValue: effectiveOffset,
       duration: Math.max(120, durationMs),
@@ -91,7 +108,8 @@ export const MapPicker = ({
     const showSub = Keyboard.addListener(showEvent, (e) => {
       const kbH = e.endCoordinates?.height ?? 0;
       rawKeyboardHeightRef.current = kbH;
-      setIsKeyboardOpen(kbH > 0);
+      const shouldLiftBottomDock = !isEditingCoordsRef.current && focusedTargetRef.current !== 'coords';
+      setIsKeyboardOpen(kbH > 0 && shouldLiftBottomDock);
       syncKeyboardOffset(kbH, overlayHeight, e.duration ?? 220);
     });
 
@@ -109,6 +127,8 @@ export const MapPicker = ({
 
   const handleClose = () => {
     Keyboard.dismiss();
+    isEditingCoordsRef.current = false;
+    focusedTargetRef.current = null;
     setIsEditingCoords(false);
     timeTo(slideAnim, windowHeight, 'base', 'exit').start(onClose);
   };
@@ -140,6 +160,8 @@ export const MapPicker = ({
       setWindowHeight(curWinH);
       baseOverlayHeightRef.current = curWinH;
       rawKeyboardHeightRef.current = 0;
+      focusedTargetRef.current = null;
+      isEditingCoordsRef.current = false;
       setIsKeyboardOpen(false);
       setIsEditingCoords(false);
       keyboardPadAnim.setValue(0);
@@ -151,6 +173,7 @@ export const MapPicker = ({
       const lon = location?.coords?.longitude ?? 126.9780;
       setLatInput(lat.toFixed(6));
       setLonInput(lon.toFixed(6));
+      coordBackupRef.current = { lat: lat.toFixed(6), lon: lon.toFixed(6) };
 
       setTimeout(() => {
         scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -170,6 +193,7 @@ export const MapPicker = ({
   const handleJumpToLocation = (lat: number, lon: number, applyNow = false) => {
     setLatInput(lat.toFixed(6));
     setLonInput(lon.toFixed(6));
+    coordBackupRef.current = { lat: lat.toFixed(6), lon: lon.toFixed(6) };
     mapRef.current?.animateToRegion(
       {
         latitude: lat,
@@ -195,11 +219,30 @@ export const MapPicker = ({
     }
   };
 
+  const handleStartEditingCoords = () => {
+    coordBackupRef.current = { lat: latInput, lon: lonInput };
+    focusedTargetRef.current = 'coords';
+    isEditingCoordsRef.current = true;
+    setIsKeyboardOpen(false);
+    keyboardPadAnim.setValue(0);
+    setIsEditingCoords(true);
+  };
+
   const handleSyncTypedCoordsToMap = () => {
+    Keyboard.dismiss();
+    isEditingCoordsRef.current = false;
+    if (focusedTargetRef.current === 'coords') {
+      focusedTargetRef.current = null;
+    }
     setIsEditingCoords(false);
     const lat = parseFloat(latInput);
     const lon = parseFloat(lonInput);
     if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      const latFixed = lat.toFixed(6);
+      const lonFixed = lon.toFixed(6);
+      setLatInput(latFixed);
+      setLonInput(lonFixed);
+      coordBackupRef.current = { lat: latFixed, lon: lonFixed };
       mapRef.current?.animateToRegion(
         {
           latitude: lat,
@@ -209,7 +252,21 @@ export const MapPicker = ({
         },
         320,
       );
+    } else {
+      setLatInput(coordBackupRef.current.lat);
+      setLonInput(coordBackupRef.current.lon);
     }
+  };
+
+  const handleCancelEditingCoords = () => {
+    Keyboard.dismiss();
+    isEditingCoordsRef.current = false;
+    if (focusedTargetRef.current === 'coords') {
+      focusedTargetRef.current = null;
+    }
+    setLatInput(coordBackupRef.current.lat);
+    setLonInput(coordBackupRef.current.lon);
+    setIsEditingCoords(false);
   };
 
   const handleCurrentLocation = async () => {
@@ -312,8 +369,8 @@ export const MapPicker = ({
 
   return (
     <Modal visible={visible} animationType="fade" transparent={true} onRequestClose={handleClose}>
-      <Animated.View
-        style={[styles.modalOverlay, { paddingBottom: keyboardPadAnim }]}
+      <View
+        style={styles.modalOverlay}
         onLayout={(e) => {
           const h = e.nativeEvent.layout.height;
           if (h > 0) {
@@ -330,7 +387,13 @@ export const MapPicker = ({
         <PressScale
           style={[StyleSheet.absoluteFill, { backgroundColor: color.scrim }]}
           activeOpacity={1}
-          onPress={handleClose}
+          onPress={() => {
+            if (isEditingCoords) {
+              handleSyncTypedCoordsToMap();
+            } else {
+              handleClose();
+            }
+          }}
         />
 
         <Animated.View
@@ -349,7 +412,7 @@ export const MapPicker = ({
             <View style={styles.dragHandle} />
           </View>
 
-          {/* 상단 헤더 (좌표 텍스트를 탭하면 인라인으로 직접 입력 가능) */}
+          {/* 상단 헤더 (좌표 텍스트를 탭하면 인라인으로 직접 입력 가능, 입력 중에는 창 닫기 X 대신 입력 완료/취소 버튼 표시) */}
           <View style={[styles.header, { borderBottomColor: color.border }]}>
             <View style={styles.headerTextCol}>
               <Text style={[styles.headerTitle, { color: color.text }]}>{t('changeLocation', language)}</Text>
@@ -358,6 +421,11 @@ export const MapPicker = ({
                   <TextInput
                     style={[styles.coordInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
                     value={latInput}
+                    onFocus={() => {
+                      focusedTargetRef.current = 'coords';
+                      isEditingCoordsRef.current = true;
+                      syncKeyboardOffset(0, overlayHeight, 100);
+                    }}
                     onChangeText={(val) => setLatInput(val.replace(/[^0-9.-]/g, ''))}
                     onSubmitEditing={handleSyncTypedCoordsToMap}
                     placeholder={t('latitude', language)}
@@ -369,17 +437,38 @@ export const MapPicker = ({
                   <TextInput
                     style={[styles.coordInput, { color: color.text, borderColor: color.borderStrong, backgroundColor: color.fill }]}
                     value={lonInput}
+                    onFocus={() => {
+                      focusedTargetRef.current = 'coords';
+                      isEditingCoordsRef.current = true;
+                      syncKeyboardOffset(0, overlayHeight, 100);
+                    }}
                     onChangeText={(val) => setLonInput(val.replace(/[^0-9.-]/g, ''))}
-                    onEndEditing={handleSyncTypedCoordsToMap}
                     onSubmitEditing={handleSyncTypedCoordsToMap}
                     placeholder={t('longitude', language)}
                     placeholderTextColor={color.textMute}
                     keyboardType="decimal-pad"
                     returnKeyType="done"
                   />
+                  <PressScale
+                    onPress={handleSyncTypedCoordsToMap}
+                    style={[styles.coordConfirmBtn, { backgroundColor: color.accent }]}
+                    activeOpacity={0.8}
+                  >
+                    <Check size={14} color={color.onAccent} />
+                    <Text style={[styles.coordConfirmBtnText, { color: color.onAccent }]}>
+                      {L3(language, '완료', 'Done', '完了')}
+                    </Text>
+                  </PressScale>
+                  <PressScale
+                    onPress={handleCancelEditingCoords}
+                    style={[styles.coordCancelBtn, { backgroundColor: color.fill, borderColor: color.border }]}
+                    activeOpacity={0.75}
+                  >
+                    <X size={15} color={color.textDim} />
+                  </PressScale>
                 </View>
               ) : (
-                <PressScale onPress={() => setIsEditingCoords(true)} activeOpacity={0.7}>
+                <PressScale onPress={handleStartEditingCoords} activeOpacity={0.7}>
                   <Text style={[styles.headerSub, { color: color.textDim }]} numberOfLines={1}>
                     {pickedAdminName
                       ? `${pickedAdminName} · ${parsedLat?.toFixed(4) ?? ''}, ${parsedLon?.toFixed(4) ?? ''}`
@@ -388,9 +477,11 @@ export const MapPicker = ({
                 </PressScale>
               )}
             </View>
-            <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill, borderColor: color.border }]}>
-              <X size={18} color={color.text} />
-            </PressScale>
+            {!isEditingCoords && (
+              <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill, borderColor: color.border }]}>
+                <X size={18} color={color.text} />
+              </PressScale>
+            )}
           </View>
 
           {/* 메인 스크롤뷰: 1. 상단 큼지막한 지도 -> 2. 저장된 장소 목록 (첫 1~2개 노출, 스크롤 시 지도와 함께 스크롤) */}
@@ -400,9 +491,21 @@ export const MapPicker = ({
             contentContainerStyle={styles.scrollPadding}
             showsVerticalScrollIndicator={true}
             keyboardShouldPersistTaps="handled"
+            onScrollBeginDrag={() => {
+              if (isEditingCoords) {
+                handleSyncTypedCoordsToMap();
+              }
+            }}
           >
             {/* 1. 상단: 큼지막한 지도 (내 위치 버튼은 지도 우측 하단 하나로 통합) */}
-            <View style={[styles.mapCard, { backgroundColor: color.panel, borderColor: color.border }]}>
+            <View
+              style={[styles.mapCard, { backgroundColor: color.panel, borderColor: color.border }]}
+              onTouchStart={() => {
+                if (isEditingCoords) {
+                  handleSyncTypedCoordsToMap();
+                }
+              }}
+            >
               <View style={[styles.mapWrapper, { height: mapHeight }]}>
                 <MapView
                   ref={mapRef}
@@ -416,8 +519,13 @@ export const MapPicker = ({
                     longitudeDelta: 0.012,
                   }}
                   onRegionChangeComplete={(region) => {
-                    setLatInput(region.latitude.toFixed(6));
-                    setLonInput(region.longitude.toFixed(6));
+                    if (!isEditingCoordsRef.current) {
+                      const latStr = region.latitude.toFixed(6);
+                      const lonStr = region.longitude.toFixed(6);
+                      setLatInput(latStr);
+                      setLonInput(lonStr);
+                      coordBackupRef.current = { lat: latStr, lon: lonStr };
+                    }
                   }}
                   showsUserLocation={true}
                   showsMyLocationButton={false}
@@ -550,14 +658,15 @@ export const MapPicker = ({
             </View>
           </ScrollView>
 
-          {/* 3. 하단 고정 도크: 선택된 장소 이름 입력·저장 + 이 위치 선택 (키보드 상승 시 함께 자연스럽게 올라감) */}
-          <View
+          {/* 3. 하단 고정 도크: 선택된 장소 이름 입력·저장 + 이 위치 선택 (하단 이름 입력 시에만 이 도크가 키보드 위로 자연스럽게 올라감) */}
+          <Animated.View
             style={[
               styles.footerBar,
               {
                 backgroundColor: color.panelRaised,
                 borderTopColor: color.border,
                 paddingBottom: isKeyboardOpen ? 10 : 14,
+                marginBottom: keyboardPadAnim,
               },
             ]}
           >
@@ -571,6 +680,22 @@ export const MapPicker = ({
                 }
                 placeholderTextColor={color.textMute}
                 value={saveName}
+                onFocus={() => {
+                  if (isEditingCoordsRef.current) {
+                    isEditingCoordsRef.current = false;
+                    setIsEditingCoords(false);
+                  }
+                  focusedTargetRef.current = 'saveName';
+                  if (rawKeyboardHeightRef.current > 0) {
+                    setIsKeyboardOpen(true);
+                    syncKeyboardOffset(rawKeyboardHeightRef.current, overlayHeight, 160);
+                  }
+                }}
+                onBlur={() => {
+                  if (focusedTargetRef.current === 'saveName') {
+                    focusedTargetRef.current = null;
+                  }
+                }}
                 onChangeText={setSaveName}
                 onSubmitEditing={handleSaveLocation}
                 returnKeyType="done"
@@ -597,9 +722,9 @@ export const MapPicker = ({
                   : t('selectThisLocation', language)}
               </Text>
             </PressScale>
-          </View>
+          </Animated.View>
         </Animated.View>
-      </Animated.View>
+      </View>
     </Modal>
   );
 };
@@ -659,7 +784,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 4,
+    marginTop: 5,
+  },
+  coordConfirmBtn: {
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: radius.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  coordConfirmBtnText: {
+    ...type.label,
+    fontWeight: '700',
+  },
+  coordCancelBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   closeBtn: {
     width: 32,
@@ -735,7 +881,7 @@ const styles = StyleSheet.create({
   },
   coordInput: {
     flex: 1,
-    height: 28,
+    height: 30,
     borderWidth: 1,
     borderRadius: radius.sm,
     paddingHorizontal: 8,

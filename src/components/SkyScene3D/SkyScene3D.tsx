@@ -151,6 +151,7 @@ import {
   cityGlowDirection,
   cityLightField,
   estimateLightPollution,
+  lightAt,
   getPrehydratedCityLightField,
   getPrehydratedLightPollution,
   type CityLightField,
@@ -4050,7 +4051,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       terrainFieldRef.current?.setLampGlow(lampGlow);
 
       // 밤·박명(해 < 5°)이고 도시 불빛이 켜졌을 때만 3D 메시 없이 원거리 건물 층별 불빛 점 데이터를 자동 로드합니다.
-      if (sunAltRef.current < 5 && cityLightsOn && !farLightLoadingRef.current && demPatchRef.current && rendererRef.current) {
+      if (sunAltRef.current < 5 && cityLightsOn && !farLightLoadingRef.current && demPatchRef.current && rendererRef.current && nightLightsRef.current) {
         const center = bldCenterRef.current;
         const hasCenter = Number.isFinite(center.lat) && Number.isFinite(center.lng) && (center.lat !== 0 || center.lng !== 0);
         if (hasCenter) {
@@ -4079,10 +4080,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                 sample,
                 existing: farLightTilesRef.current,
                 outerM: 30000,
-                minVisibleDeg: 0.03,
-                maxTiles: 50,
-                maxBytes: 12 * 1024 * 1024,
-                perTileCap: 500,
+                // 불빛 점은 땅 가림을 깊이 시험(지형 메시)에 맡기고, 건물을 '보이는 각'으로 솎지 않습니다 — 높은 곳에서 내려다보면
+                // 낮은 집들이 전부 '가려진 것'으로 판정돼 가까운 도심이 통째로 비었습니다(하코다테 재현). 타일은 밝은 곳 지도로
+                // 바다·빈 땅을 먼저 거르고(가까운 것부터), 한도를 50 → 170 장으로.
+                minVisibleDeg: -90,
+                pickMinVisibleDeg: -90,
+                dropRings: true,
+                keepTile: (la: number, lo: number) => lightAt(nightLightsRef.current!, la, lo) >= 0.02,
+                maxTiles: 170,
+                maxBytes: 36 * 1024 * 1024,
+                perTileCap: 1400,
                 signal: ctl.signal,
               })
                 .then(() => {

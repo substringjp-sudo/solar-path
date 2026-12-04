@@ -103,6 +103,11 @@ export interface FarLoadArgs {
   signal?: AbortSignal;
   outerM?: number;
   minVisibleDeg?: number;
+  /** 건물 하나를 남길 최소 보이는 각(°). 없으면 minVisibleDeg. 불빛 점은 땅 가림을 깊이 시험에 맡기므로 매우 낮게(−90). */
+  pickMinVisibleDeg?: number;
+  keepTile?: (lat: number, lon: number) => boolean;
+  /** 불빛 점만 쓸 때: 건물 윤곽(고리)을 버려 메모리를 아낍니다(건물 7만 채 × 고리 수십 점). */
+  dropRings?: boolean;
   maxTiles?: number;
   maxBytes?: number;
   perTileCap?: number;
@@ -137,6 +142,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
     sector: args.sector,
     outerM: args.outerM,
     minVisibleDeg: args.minVisibleDeg,
+    keepTile: args.keepTile,
     maxTiles: args.maxTiles ?? FAR_MAX_TILES,
   });
   const todo = plan.tiles.filter(t => !tiles.has(tileKey(t)));
@@ -156,10 +162,11 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
         const cands = layer ? candidatesFromLayer(tc, layer) : [];
         const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
           outerM: args.outerM,
-          minVisibleDeg: args.minVisibleDeg,
+          minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
           maxBuildings: perTileCap,
         });
-        tiles.set(tileKey(tc), { key: tileKey(tc), picks, bytes: b });
+        const kept = args.dropRings ? picks.map(p => ({ ...p, item: { ...p.item, ring: [] } })) : picks;
+        tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, bytes: b });
         fetched++;
       } catch {
         if (signal?.aborted) return;
@@ -212,7 +219,7 @@ export function buildFarBuildingLights(
   const floorHeightM = opts.floorHeightM ?? 3.2;
   const maxFloorsPerBldg = opts.maxFloorsPerBldg ?? 24;
   // 2026-12-04 28000 → 60000: 보이는 각이 큰 건물부터 채우다 상한에 닿으면 중거리 낮은 건물이 통째로 빠져 틈이 생김(사용자 폰).
-  const maxPoints = opts.maxPoints ?? 60000;
+  const maxPoints = opts.maxPoints ?? 110000;
   const all: Array<FarPick<FarBuildingCandidate>> = [];
   for (const t of tiles) for (const p of t.picks) all.push(p);
   if (all.length === 0) return null;
@@ -226,7 +233,9 @@ export function buildFarBuildingLights(
     const b = pick.item;
     const [eastM, southM] = lonLatToEastSouth(lat0, lon0, b.lat, b.lon);
     const usableH = Math.max(floorHeightM, b.heightM - b.minHeightM);
-    const floors = Math.max(1, Math.min(maxFloorsPerBldg, Math.round(usableH / floorHeightM)));
+    // 멀수록 층별 점을 솎습니다(3.5 km 밖에서 거리에 반비례) — 점 수를 아껴 더 먼 건물까지 채움.
+    const dM = Math.hypot(eastM, southM);
+    const floors = Math.max(1, Math.min(maxFloorsPerBldg, Math.round((usableH / floorHeightM) * Math.min(1, 3500 / Math.max(dM, 1)))));
     const stepY = usableH / floors;
     for (let f = 0; f < floors && count < maxPoints; f++) {
       const h1 = hash01(eastM, southM, f + 1);
