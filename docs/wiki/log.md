@@ -1,3 +1,4 @@
+- 2026-12-04 · 촬영 버튼 모양 자체를 노을로(`glass/SunsetShutterGlyph.tsx`, BottomDock·CameraFrame 의 `shutterShape="sunset"`): 해(파란 돔·흰 링) / 천체(남색 돔·별 모양 4개·궤적 3개·달빛 링) / 타임랩스(흐르는 점선 눈금 링·간격 둔 돔·해 자국). 모드 전환 때 돔이 수평선 뒤로 지고 다시 뜸, 촬영 중엔 돔 깜박·눈금 가속. 폰 확인 필요(애니메이션 부드러움). (미배포)
 - 2026-12-04 · 촬영 버튼 노을 모양: 안쪽 원 대신 아래가 잘린 해 + 둥근 선 3개(`glass/SunsetShutterGlyph.tsx`, SVG). 샌드박스(SkyFrame)·촬영 해 탭(SunCamera)만, 별·타임랩스·촬영 중 표시는 그대로. 색은 accent(파랑). (미배포)
 - 2026-12-04 · 1.0.0 (36) 배포: 먼 불빛·먼 도시 점 빈 껍데기 지도 수정(4d8caf8). 확인: 켠 뒤 몇 초 내 먼 불빛, 도시 점, 빌드 35 항목(번짐·거리 감쇠·중간 빈틈).
 - 2026-12-04 · 먼 불빛·먼 도시 점이 안 나오던 진짜 원인: 위치별 디스크 캐시가 맞으면 nightLightsRef 가 data 빈 껍데기(PREHYDRATED_STUB)라 lightAt=NaN → keepTile 전부 거짓·도시 점 0개. 두 기능은 실제 픽셀이 든 지도(lightMapRef, loadNightLights 로 따로 디코딩)를 쓰도록 수정. (미배포)

@@ -9,6 +9,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GlassChip } from '../glass/GlassChip';
 import { DockSheet } from '../glass/DockSheet';
+import { SunsetShutterGlyph, type SunsetShutterVariant } from '../glass/SunsetShutterGlyph';
 import { GlassSurface } from '../glass/GlassSurface';
 import { ModeStrip } from '../glass/ModeStrip';
 import { TimeRuler } from '../glass/TimeRuler';
@@ -71,6 +72,9 @@ interface Props {
   shutterBusy?: boolean;
   /** 셔터 안쪽 색(기본 하늘색, 천체는 달빛 색) */
   shutterColor?: string;
+  /** 'sunset' 이면 원형 링·안쪽 원 대신 노을 모양으로 그립니다. */
+  shutterShape?: 'circle' | 'sunset';
+  shutterVariant?: SunsetShutterVariant;
   onShutter: () => void;
   stripMode: AppMode;
   stripModes: readonly AppMode[];
@@ -85,7 +89,7 @@ interface Props {
 }
 
 export const CameraFrame: React.FC<Props> = ({
-  language, chips, zoomDial = null, panels, ruler = null, customRuler, left, right, shutterLabel, shutterInner, shutterBusy = false, shutterColor, onShutter,
+  language, chips, zoomDial = null, panels, ruler = null, customRuler, left, right, shutterLabel, shutterInner, shutterBusy = false, shutterColor, shutterShape = 'circle', shutterVariant = 'sun', onShutter,
   stripMode, stripModes, onPickMode, onDockHeight, screenH, stage: stageProp, onStageChange,
 }) => {
   const [stageState, setStageState] = React.useState<DockStage>('min');
@@ -204,9 +208,11 @@ export const CameraFrame: React.FC<Props> = ({
           accessibilityLabel={shutterLabel}
           disabled={shutterBusy}
           onPress={onShutter}
-          style={[styles.shutterRing, shutterBusy && { opacity: 0.5 }]}
+          style={[shutterShape === 'sunset' ? { width: 78, height: 78 } : styles.shutterRing, shutterBusy && shutterShape !== 'sunset' && { opacity: 0.5 }]}
         >
+          {shutterShape === 'sunset' ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} /> : (
           <View style={[styles.shutterInner, shutterColor ? { backgroundColor: shutterColor } : null]}>{shutterInner}</View>
+          )}
         </Pressable>
         <View style={styles.side}>{right}</View>
       </View>

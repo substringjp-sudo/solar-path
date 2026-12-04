@@ -11,6 +11,7 @@
 import React from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import { DockSheet } from './DockSheet';
+import { SunsetShutterGlyph, type SunsetShutterVariant } from './SunsetShutterGlyph';
 import { CHIP_MIN_H, GlassChip } from './GlassChip';
 import { getLastModeSlideDir, ModeStrip } from './ModeStrip';
 import { TimeRuler } from './TimeRuler';
@@ -90,6 +91,9 @@ export interface BottomDockProps {
   shutterInner: React.ReactNode;
   shutterColor?: string;
   shutterBusy?: boolean;
+  /** 'sunset' 이면 원형 링·안쪽 원 대신 노을 모양(SunsetShutterGlyph)으로 그립니다. */
+  shutterShape?: 'circle' | 'sunset';
+  shutterVariant?: SunsetShutterVariant;
   onShutter: () => void;
   stripMode: AppMode;
   stripModes: readonly AppMode[];
@@ -122,6 +126,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   shutterInner,
   shutterColor,
   shutterBusy = false,
+  shutterShape = 'circle',
+  shutterVariant = 'sun',
   onShutter,
   stripMode,
   stripModes,
@@ -335,8 +341,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           accessibilityLabel={shutterLabel}
           disabled={shutterBusy}
           onPress={onShutter}
-          style={[styles.shutterRing, shutterBusy && styles.disabled]}
+          style={[shutterShape === 'sunset' ? styles.shutterSunset : styles.shutterRing, shutterBusy && styles.disabled]}
         >
+          {shutterShape === 'sunset' ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} /> : (
           <View style={styles.shutterClip}>
             {slideState ? (
               <Animated.View
@@ -377,6 +384,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               {shutterInner}
             </Animated.View>
           </View>
+          )}
         </Pressable>
 
         <View style={[styles.sideWrap, rightAction.disabled && styles.disabled]}>
@@ -447,6 +455,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
+  shutterSunset: { width: 78, height: 78, alignItems: 'center', justifyContent: 'center' },
   shutterClip: {
     width: 64,
     height: 64,

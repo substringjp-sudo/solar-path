@@ -123,7 +123,6 @@ import {
 } from '../utils/photoPipeline';
 import { Scrim } from './glass/Scrim';
 import { GlassChip } from './glass/GlassChip';
-import { SunsetShutterGlyph } from './glass/SunsetShutterGlyph';
 import { TEXT } from '../theme/glassTokens';
 import {
   adviseExposure,
@@ -2864,7 +2863,9 @@ export const SunCamera: React.FC<SunCameraProps> = ({
                 );
               })()}
               shutterLabel={L3(language, '셔터', 'Shutter', 'シャッター')}
-              shutterColor={cameraTab === 'astro' ? color.moon : (isCapturing || timelapseMode) ? undefined : 'transparent'}
+              shutterColor={cameraTab === 'astro' ? color.moon : undefined}
+              shutterShape="sunset"
+              shutterVariant={timelapseMode ? 'timelapse' : cameraTab === 'astro' ? 'astro' : 'sun'}
               shutterBusy={isCapturing}
               shutterInner={
                 isCapturing ? (
@@ -2873,9 +2874,7 @@ export const SunCamera: React.FC<SunCameraProps> = ({
                   <Timer size={22} color={color.onAccent} />
                 ) : cameraTab === 'astro' ? (
                   <Moon size={22} color={color.onAccent} />
-                ) : (
-                  <SunsetShutterGlyph color={color.accent} />
-                )
+                ) : null
               }
               onShutter={() => {
                 Vibration.cancel();

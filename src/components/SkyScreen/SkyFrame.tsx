@@ -10,8 +10,7 @@
  */
 import React from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { Bookmark, FolderOpen } from 'lucide-react-native';
-import { SunsetShutterGlyph } from '../glass/SunsetShutterGlyph';
+import { Bookmark, Camera, FolderOpen } from 'lucide-react-native';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
 import { GlassSurface } from '../glass/GlassSurface';
 import { Scrim } from '../glass/Scrim';
@@ -219,8 +218,9 @@ export const SkyFrame: React.FC<Props> = ({
           onPress: onSaveScene,
         }}
         shutterLabel={L3(language, '이 장면 찍기', 'Shoot this scene', 'このシーンを撮る')}
-        shutterColor="transparent"
-        shutterInner={<SunsetShutterGlyph color={DARK.accent} />}
+        shutterInner={<Camera size={22} color={DARK.onAccent} />}
+        shutterShape="sunset"
+        shutterVariant="sun"
         onShutter={onShoot}
         stripMode={mode}
         stripModes={modes}
