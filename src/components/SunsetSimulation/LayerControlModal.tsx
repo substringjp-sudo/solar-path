@@ -4,7 +4,7 @@
  * 3D 시뮬레이션 뷰의 천체 및 환경 레이어(해, 달, 별, 은하수, 행성, 구름, 궤적/그림자)를
  * 각각 ON/OFF 선택하고, 도트 모드와 별의 밝기·한계등급을 조절하는 팝업 컴포넌트.
  */
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
 import { LayerState, SkySettings } from '../SkyScene3D/SkyScene3D';
 import type { FarStatus } from '../SkyScreen/SandboxPanel';
@@ -12,8 +12,6 @@ import { SheetHeader, ToggleRow } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3, type Language } from '../../utils/i18n';
-import { estimateLightPollution } from '../../utils/cityLightMap';
-import { getCachedNightLights, loadNightLights } from '../../utils/nightLightsAsset';
 import { Sun, Moon, Sparkles, Star, Cloud, Navigation, X, Milestone, Building, Building2, Info } from 'lucide-react-native';
 import { color as DARK, dataColor as DARK_DATA, radius, mono, tint } from '../../theme/tokens';
 import { PressScale } from '../ui';
@@ -35,17 +33,6 @@ const fmtMB = (b: number) => `${(b / 1048576).toFixed(b >= 10485760 ? 0 : 1)} MB
 
 const BRIGHT_MIN = 0.2;
 const BRIGHT_MAX = 2.0;
-/** 샌드박스 수동 노출(EV) 슬라이더 범위 — 해 30° 맑은 하늘 기준 0, 밤(약 +10 EV)까지. */
-const EXPO_EV_MIN = -4;
-const EXPO_EV_MAX = 12;
-
-function skyQualityLabel(mag: number, L: Language): string {
-  if (mag < 3.6) return t('skyQ_city', L);
-  if (mag < 4.4) return t('skyQ_urban', L);
-  if (mag < 5.2) return t('skyQ_suburb', L);
-  if (mag < 6.0) return t('skyQ_rural', L);
-  return t('skyQ_dark', L);
-}
 
 export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   visible,
@@ -60,29 +47,6 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   const styles = useStyles();
   const language = useCelestialStore(st => st.language);
   const expertMode = useCelestialStore(st => st.expertMode);
-  const location = useCelestialStore(st => st.location);
-  const [detectedMag, setDetectedMag] = useState<number | null>(() => {
-    const m = getCachedNightLights();
-    if (!m || !location) return null;
-    return estimateLightPollution(m, location.coords.latitude, location.coords.longitude).magLimit;
-  });
-
-  useEffect(() => {
-    if (!visible || !location) return;
-    const lat = location.coords.latitude;
-    const lon = location.coords.longitude;
-    const cached = getCachedNightLights();
-    if (cached) {
-      setDetectedMag(estimateLightPollution(cached, lat, lon).magLimit);
-      return;
-    }
-    let alive = true;
-    loadNightLights().then((m) => {
-      if (!alive || !m) return;
-      setDetectedMag(estimateLightPollution(m, lat, lon).magLimit);
-    });
-    return () => { alive = false; };
-  }, [visible, location?.coords.latitude, location?.coords.longitude]);
 
   const layerItems: { key: keyof LayerState; label: string; icon: any; iconBg: string }[] = [
     { key: 'sun', label: t('sunLabel', language), icon: <Sun size={16} color={DARK.sun} />, iconBg: tint(DARK.sun, 0.14) },
@@ -150,7 +114,28 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                           </PressScale>
                         ) : undefined}
                       />
-                      {item.key === 'buildings' && expertMode && far && (
+                      {item.key === 'stars' && isOn && (
+                        <View style={styles.farCard}>
+                          <View style={styles.sliderHeader}>
+                            <Text style={styles.sliderLabel}>{t('starBrightness', language)}</Text>
+                            <Text style={styles.sliderValue}>×{skySettings.starBrightness.toFixed(2)}</Text>
+                          </View>
+                          <GenericSlider
+                            value={Math.max(0, Math.min(100, brightnessPct))}
+                            onChange={(p: number) =>
+                              onChangeSkySettings({
+                                starBrightness: BRIGHT_MIN + (p / 100) * (BRIGHT_MAX - BRIGHT_MIN),
+                              })
+                            }
+                            theme={OVERLAY_THEME}
+                            fillColor={DARK.accent}
+                            knobColor={DARK.panelRaised}
+                          >
+                            <Text style={styles.knobText}>×{skySettings.starBrightness.toFixed(2)}</Text>
+                          </GenericSlider>
+                        </View>
+                      )}
+                      {item.key === 'buildings' && isOn && expertMode && far && (
                         <View style={styles.farCard}>
                           <View style={styles.farTopRow}>
                             <Text style={styles.farTitle}>
@@ -193,79 +178,6 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
             </ScrollView>
           </View>
 
-          <View style={styles.divider} />
-
-          {/* 하단 고정 조절 슬라이더 영역 */}
-          <View style={styles.sliderSection}>
-            <View style={styles.sliderBlock}>
-              <View style={styles.sliderHeader}>
-                <Text style={styles.sliderLabel}>{t('starBrightness', language)}</Text>
-                <Text style={styles.sliderValue}>
-                  ×{skySettings.starBrightness.toFixed(2)}
-                </Text>
-              </View>
-              <GenericSlider
-                value={Math.max(0, Math.min(100, brightnessPct))}
-                onChange={(p: number) =>
-                  onChangeSkySettings({
-                    starBrightness: BRIGHT_MIN + (p / 100) * (BRIGHT_MAX - BRIGHT_MIN),
-                  })
-                }
-                theme={OVERLAY_THEME}
-                fillColor={DARK.accent}
-                knobColor={DARK.panelRaised}
-              >
-                <Text style={styles.knobText}>
-                  ×{skySettings.starBrightness.toFixed(2)}
-                </Text>
-              </GenericSlider>
-            </View>
-
-            {expertMode && (
-              <View style={styles.sliderBlock}>
-                <View style={styles.sliderHeader}>
-                  <Text style={styles.sliderLabel}>{language === 'ko' ? '샌드박스 노출' : 'Sandbox exposure'}</Text>
-                  <Text style={styles.sliderValue}>
-                    {(skySettings.sandboxExposureEv ?? 0) >= 0 ? '+' : ''}{(skySettings.sandboxExposureEv ?? 0).toFixed(1)} EV
-                  </Text>
-                </View>
-                <GenericSlider
-                  value={Math.max(0, Math.min(100, (((skySettings.sandboxExposureEv ?? 0) - EXPO_EV_MIN) / (EXPO_EV_MAX - EXPO_EV_MIN)) * 100))}
-                  onChange={(p: number) =>
-                    onChangeSkySettings({
-                      sandboxExposureEv: Math.round((EXPO_EV_MIN + (p / 100) * (EXPO_EV_MAX - EXPO_EV_MIN)) * 2) / 2,
-                    })
-                  }
-                  theme={OVERLAY_THEME}
-                  fillColor={DARK.accent}
-                  knobColor={DARK.panelRaised}
-                >
-                  <Text style={styles.knobText}>
-                    {(skySettings.sandboxExposureEv ?? 0) >= 0 ? '+' : ''}{(skySettings.sandboxExposureEv ?? 0).toFixed(1)}
-                  </Text>
-                </GenericSlider>
-                <Text style={styles.sliderHint}>
-                  {language === 'ko'
-                    ? '샌드박스는 자동 노출 없이 고정 노출입니다. 0 = 해 30° 맑은 낮 기준, 밤에는 +8 ~ +10 정도.'
-                    : 'Sandbox uses a fixed exposure (no auto). 0 = clear daylight at 30° sun; around +8 to +10 at night.'}
-                </Text>
-              </View>
-            )}
-
-            <View style={styles.sliderBlock}>
-              <View style={[styles.sliderHeader, { marginBottom: 4 }]}>
-                <Text style={styles.sliderLabel}>{t('skyHere', language)}</Text>
-                <Text style={[styles.sliderValue, { color: DARK.accent }]}>
-                  {detectedMag != null
-                    ? `${t('magUnit', language).replace('{m}', detectedMag.toFixed(1))} · ${skyQualityLabel(detectedMag, language)}`
-                    : '—'}
-                </Text>
-              </View>
-              <Text style={styles.sliderHint}>
-                {t('skyNote', language)}
-              </Text>
-            </View>
-          </View>
         </PressScale>
       </PressScale>
     </Modal>
@@ -325,7 +237,7 @@ const useStyles = makeStyles((DARK) => ({
     lineHeight: 16,
   },
   layerListContainer: {
-    maxHeight: 224,
+    maxHeight: 560,
   },
   layerScrollList: {
     flexGrow: 0,
