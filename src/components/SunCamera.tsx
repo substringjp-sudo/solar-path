@@ -93,6 +93,7 @@ import { lumaFromRgba, photoStops } from '../utils/runCurve';
 import { exposureStops } from '../utils/exposureCurve';
 import { tabForMode, type CaptureModeKey } from '../utils/captureMode';
 import { sceneSummary } from '../utils/savedScenes';
+import { sceneFit, sceneFitText } from '../utils/sceneFit';
 import { ExposureCells } from './AstroCamera/ExposureCells';
 import { CornerExposureBadge } from './AstroCamera/CornerExposureBadge';
 import { CameraFrame } from './AstroCamera/CameraFrame';
@@ -2010,6 +2011,23 @@ export const SunCamera: React.FC<SunCameraProps> = ({
   }, [autoStartAt, autoNowMs]);
   useEffect(() => { if (!visible || !cameraScene) setAutoStartAt(null); }, [visible, cameraScene]);
   const autoState = cameraScene ? autoStartState(cameraScene.timeMs, autoNowMs) : null;
+  // 저장한 장면의 자리·고도·방향이 지금과 맞는지(허용 오차: 방향 < 자리 < 고도). 고도는 두 자리의 DEM 지면 + 눈높이 차.
+  const [sceneAltDiffM, setSceneAltDiffM] = useState<number | null>(null);
+  useEffect(() => {
+    setSceneAltDiffM(null);
+    if (!visible || !cameraScene) return;
+    let cancelled = false;
+    Promise.all([loadTerrainSampler(cameraScene.latitude, cameraScene.longitude), loadTerrainSampler(latitude, longitude)]).then(([a, b]) => {
+      if (cancelled || !a || !b) return;
+      const ga = a.elev(0, 0), gb = b.elev(0, 0);
+      if (ga == null || gb == null) return;
+      setSceneAltDiffM((gb + 1.6) - (ga + cameraScene.eyeHeightM));
+    });
+    return () => { cancelled = true; };
+  }, [visible, cameraScene, latitude, longitude]);
+  const sceneFitLine = cameraScene
+    ? sceneFitText(sceneFit(cameraScene, { latitude, longitude }, sceneAltDiffM, { azDeg: deviceAzimuth, elDeg: devicePitch }), language)
+    : null;
   const expoAdvice = useMemo(() => adviseExposure(sunPos.altitude, { maxShutterS: 1 }), [sunPos.altitude]);
   const manualEvOffset = useMemo(
     () => computeManualEvOffset(expoAdvice, manualPhotoIso, manualPhotoShutterS),
@@ -2615,8 +2633,8 @@ export const SunCamera: React.FC<SunCameraProps> = ({
                   )}
                   {cameraScene && (
                     <View style={styles.banner} accessibilityRole="summary">
-                      <Text style={styles.bannerText} numberOfLines={2}>
-                        {`${L3(language, '장면', 'Scene', 'シーン')} · ${cameraScene.name} · ${sceneSummary(cameraScene, { nowMs: Date.now(), tzHours, lang: language })}`}
+                      <Text style={styles.bannerText} numberOfLines={3}>
+                        {`${L3(language, '장면', 'Scene', 'シーン')} · ${cameraScene.name} · ${sceneSummary(cameraScene, { nowMs: Date.now(), tzHours, lang: language })}${sceneFitLine ? `\n${sceneFitLine}` : ''}`}
                       </Text>
                       {autoState && autoState.kind !== 'far' && (
                         <Pressable

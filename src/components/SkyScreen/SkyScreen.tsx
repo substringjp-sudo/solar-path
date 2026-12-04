@@ -86,6 +86,7 @@ import { eyeForMode } from '../../utils/flightAssist';
 import { useGlide } from '../../hooks/useGlide';
 import { MoveStick } from './SandboxDials';
 import { SimWeatherStrip } from './SimWeatherStrip';
+import { useSunCameraSensors } from '../../hooks/useSunCameraSensors';
 import { useJoystickDriver } from '../../hooks/useJoystickDriver';
 import { ObjectInfoPanel } from './ObjectInfoPanel';
 import { snapBuildingTarget, type PickedTarget } from '../../utils/demPick';
@@ -822,6 +823,30 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
       { latitude: spot.latitude, longitude: spot.longitude, eyeHeightM: eyeH, azDeg: view.az, elDeg: view.el, zoomX: teleX, timeMs: currentTime.getTime(), target: targetFromPicked(picked), aligned: alignedBodyRef.current },
       { name, nowMs: now, id: nextSceneId(now), tzHours: tz, lang: language },
     );
+  };
+  /**
+   * 왼쪽 아래 버튼: "지금 · 이 자리 · 폰이 향한 방향" 장면으로 맞춥니다.
+   * 센서(자이로+나침반 융합)를 잠깐(약 2 초) 켜서 수렴시킨 뒤 방위·앙각을 읽고, 시각은 지금, 자리는 내 위치로 돌립니다.
+   */
+  const [aimSensing, setAimSensing] = useState(false);
+  const aimSensors = useSunCameraSensors({ visible: aimSensing, language });
+  const aimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (aimTimerRef.current) clearTimeout(aimTimerRef.current); }, []);
+  const aimHere = () => {
+    if (aimSensing) return;
+    setAimSensing(true);
+    if (homeCoords && distanceM(homeCoords, { latitude, longitude }) > 20) {
+      sceneRef.current?.setEyeLocation?.(homeCoords.latitude, homeCoords.longitude);
+      setSpot(homeCoords);
+    }
+    if (expertMode) useCelestialStore.getState().pinTime(new Date());
+    else setTimeMachineEnabled?.(false);
+    aimTimerRef.current = setTimeout(() => {
+      const az = aimSensors.deviceAzimuthRef.current;
+      const el = Math.max(-89, Math.min(89, aimSensors.devicePitchRef.current));
+      if (Number.isFinite(az) && Number.isFinite(el)) sceneRef.current?.setCameraView?.(az, el);
+      setAimSensing(false);
+    }, 2000);
   };
   // ── 샌드박스 촬영 미리보기 스튜디오 (사진 노출 · 천체 장노출 · 타임랩스 미리보기 → 카메라 전달) ──
   const [sandboxExposure, setSandboxExposure] = useState<number>(0);
@@ -2223,7 +2248,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           onDockHeight={setDockInset}
           onShoot={() => { if (readScene('')) shootScene(); else onCameraPress?.(); }}
           onSaveScene={() => setSceneSheetOpen(true)}
-          onOpenLatestScene={savedScenes.length > 0 ? () => openScene(savedScenes[0]) : undefined}
+          onAimHere={aimHere}
           onOpenCalendar={onOpenDatePicker}
           onSimBodyOpenChange={setSheetOpen}
           onSandboxSheetOpenChange={setSandboxSheetOpen}

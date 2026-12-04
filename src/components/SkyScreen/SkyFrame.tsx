@@ -10,7 +10,7 @@
  */
 import React from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { Bookmark, Camera, FolderOpen } from 'lucide-react-native';
+import { Bookmark, Camera, LocateFixed } from 'lucide-react-native';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
 import { GlassSurface } from '../glass/GlassSurface';
 import { Scrim } from '../glass/Scrim';
@@ -64,8 +64,8 @@ interface Props {
   onShoot: () => void;
   /** 오른쪽 아래: 장면 저장 */
   onSaveScene?: () => void;
-  /** 왼쪽 아래 썸네일: 가장 최근 저장한 장면 열기(없으면 누를 수 없음) */
-  onOpenLatestScene?: () => void;
+  /** 왼쪽 아래: 지금 · 이 자리 · 폰이 향한 방향으로 장면 맞추기 */
+  onAimHere?: () => void;
   /** 달력 창 열기("날짜" 펼침 안의 "달력") */
   onOpenCalendar?: () => void;
   /** 시뮬레이션을 끝까지 펼쳐 `simBody` 가 보이는지가 바뀔 때(예보 카드는 펼칠 때 한 번 받습니다). */
@@ -80,7 +80,7 @@ interface Props {
 
 export const SkyFrame: React.FC<Props> = ({
   language, tz, nowMs, timeMs, onSlideStart, onPick, onSlideEnd, onNow, showNow, live = false, sunsetMs = null, sunsetLabel, scoreSamples = null, mode, onSwitch, getView,
-  readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onOpenLatestScene, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler, sandboxOverride,
+  readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onAimHere, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler, sandboxOverride,
 }) => {
   const [stage, setStage] = React.useState<DockStage>('min');
   const [active, setActive] = React.useState<ChipId | 'shoot' | null>(null);
@@ -225,10 +225,10 @@ export const SkyFrame: React.FC<Props> = ({
         }}
         leftAction={{
           testID: 'thumb',
-          icon: <FolderOpen size={20} color={TEXT} />,
-          disabled: !onOpenLatestScene,
-          accessibilityLabel: L3(language, '저장한 장면 열기', 'Open saved scene', '保存したシーンを開く'),
-          onPress: onOpenLatestScene,
+          icon: <LocateFixed size={20} color={TEXT} />,
+          disabled: !onAimHere,
+          accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
+          onPress: onAimHere,
         }}
         rightAction={{
           testID: 'scene-save',
