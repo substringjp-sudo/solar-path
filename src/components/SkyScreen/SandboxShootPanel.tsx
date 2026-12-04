@@ -450,7 +450,7 @@ export const SandboxShootPanel: React.FC<Props> = ({
         {L3(language, '필름 · 센서 백', 'FILM & SENSOR BACK', 'フィルム・センサーバック')}
       </Text>
       <View style={styles.chipRow}>
-        {(['natural', 'sunsetWb', 'monoZone'] as FilmBackMode[]).map(fb => (
+        {(['natural', 'sunsetWb', 'monoZone', 'astroDual', 'luckyTele', 'timeShift'] as FilmBackMode[]).map(fb => (
           <GlassChip
             key={fb}
             label={filmBackShortLabel(fb, language)}

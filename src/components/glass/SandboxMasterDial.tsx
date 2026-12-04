@@ -128,6 +128,8 @@ export interface SandboxMasterDialProps {
   shutterDisabled?: boolean;
   /** 카메라 모드 등에서 숨길 탭 목록 (예: ['date', 'time', 'height']) */
   hiddenParams?: readonly SandboxDialParam[];
+  /** 탭 줄 오른쪽 남는 자리에 놓을 내용(시뮬레이션: 날씨·미세먼지). 있으면 탭은 좁은 고정 폭. */
+  paramTrailing?: React.ReactNode;
   /** 초기 선택 탭 (기본 'time', hiddenParams에 포함되면 첫 활성 탭으로 자동 대체) */
   initialParam?: SandboxDialParam;
   /** 조작이 멈춘 뒤 지정 시간(ms)이 지나면 자동으로 'time' 탭으로 복귀 */
@@ -242,6 +244,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   shutterDisabled = false,
   hiddenParams,
   initialParam = 'time',
+  paramTrailing,
   autoResetToTimeMs,
   astroDurationSec = 180,
   onAstroDurationChange,
@@ -1135,7 +1138,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       }}
     >
       {/* 1. 슬라이더 위 7개 항목(날짜 · 시간 · 노출 · 줌 · 높이 · ISO · 셔터) 선택 바 */}
-      <View style={styles.paramStrip}>
+      <View style={[styles.paramStrip, paramTrailing ? { justifyContent: 'flex-start' } : null]}>
         {visibleParamTabs.map(tab => {
           const selected = activeParam === tab.id;
           const isDisabled = !!tab.disabled;
@@ -1154,6 +1157,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               accessibilityState={{ selected, disabled: isDisabled }}
               style={[
                 styles.paramTab,
+                paramTrailing ? styles.paramTabFixed : null,
                 selected && styles.paramTabActive,
                 isDisabled && { opacity: 0.35 },
               ]}
@@ -1183,6 +1187,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             </Pressable>
           );
         })}
+        {paramTrailing}
       </View>
 
       {/* 2. 선택된 항목 중앙 큰 숫자 + 우측 보조 버튼(달력 / 지금 / Auto 초기화) */}
@@ -1380,6 +1385,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.10)',
     backgroundColor: 'rgba(15, 23, 42, 0.32)',
   },
+  paramTabFixed: { flex: 0, width: 54 },
   paramTabActive: {
     borderColor: 'rgba(56, 189, 248, 0.75)',
     backgroundColor: `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha * 0.9})`,

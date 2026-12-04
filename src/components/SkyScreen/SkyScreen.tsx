@@ -85,6 +85,7 @@ import { rebuildPicked, targetPointOf } from '../../utils/pickedTarget';
 import { eyeForMode } from '../../utils/flightAssist';
 import { useGlide } from '../../hooks/useGlide';
 import { MoveStick } from './SandboxDials';
+import { SimWeatherStrip } from './SimWeatherStrip';
 import { useJoystickDriver } from '../../hooks/useJoystickDriver';
 import { ObjectInfoPanel } from './ObjectInfoPanel';
 import { snapBuildingTarget, type PickedTarget } from '../../utils/demPick';
@@ -2156,18 +2157,6 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           )}
         </View>
 
-        {/* 샌드박스 상시 오버레이: stage 안에 두어 SkyFrame 설정 시트/배경막 아래에 놓이도록 배치 (높이·줌은 하단 통합 다이얼로 이동) */}
-        {!isCameraOverlayActive && expertMode && !ascended && (
-          <View style={[overlayStyles.floatingJoystick, { bottom: dockInset + 12 }]}>
-            <MoveStick
-              language={language}
-              size={88}
-              relative
-              onStick={shutterMoveDriver.onStick}
-              onNudge={shutterMoveDriver.nudge}
-            />
-          </View>
-        )}
       </View>
 
       {/* ── 새 화면 틀(실험): 시간 자 · 칩 · 셔터 · 모드 줄이 한 막대에 ─────────── */}
@@ -2229,6 +2218,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
             </>
           ) : null}
           sandbox={frameSandbox}
+          sandboxOverride={spaceMode ? <SpaceLayersPanel language={language} /> : undefined}
           collapseNonce={collapseNonce}
           onDockHeight={setDockInset}
           onShoot={() => { if (readScene('')) shootScene(); else onCameraPress?.(); }}
@@ -2266,6 +2256,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                 }
               }}
               onOpenCalendar={onOpenDatePicker}
+              paramTrailing={expertMode ? undefined : <SimWeatherStrip language={language} obs={interpolatedWeather?.[0]} />}
               onTimeDragStart={() => handleBarSlidingStart('time')}
               onTimeChange={(ms) => handleBarPick(new Date(ms), { scrub: 'time' })}
               onTimeCommit={() => handleBarSlidingComplete('time')}
@@ -2361,7 +2352,7 @@ const overlayStyles = StyleSheet.create({
   // 새 화면 틀: 아래는 유리 막대가 쓰므로 알림 줄은 위(읽음 줄 아래)로 올립니다.
   bannerTop: { bottom: undefined, top: belowHeader(56) },
   previewBannerWrap: { position: 'absolute', left: 16, right: 16, top: belowHeader(38), alignItems: 'center', zIndex: 28 },
-  floatingJoystick: { position: 'absolute', left: 14, zIndex: 15 },
+  floatingJoystick: { position: 'absolute', left: 14, zIndex: 1 },
   floatingDials: { position: 'absolute', right: 10, zIndex: 15 },
   previewBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 },
   previewBannerText: { fontSize: 11, fontWeight: '600', color: '#F1F5F9' },

@@ -74,11 +74,13 @@ interface Props {
   onSandboxSheetOpenChange?: (open: boolean) => void;
   /** 샌드박스 모드 전용 하단 통합 다이얼 슬라이더 */
   customRuler?: React.ReactNode;
+  /** 샌드박스에서 가운데 설정 탭이 이 내용으로 바뀜(우주 모드 표시 요소 등). 없으면 평소 촬영 패널. */
+  sandboxOverride?: React.ReactNode;
 }
 
 export const SkyFrame: React.FC<Props> = ({
   language, tz, nowMs, timeMs, onSlideStart, onPick, onSlideEnd, onNow, showNow, live = false, sunsetMs = null, sunsetLabel, scoreSamples = null, mode, onSwitch, getView,
-  readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onOpenLatestScene, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler,
+  readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onOpenLatestScene, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler, sandboxOverride,
 }) => {
   const [stage, setStage] = React.useState<DockStage>('min');
   const [active, setActive] = React.useState<ChipId | 'shoot' | null>(null);
@@ -114,7 +116,24 @@ export const SkyFrame: React.FC<Props> = ({
   };
 
   let expanded: React.ReactNode | ((maxH: number) => React.ReactNode) = null;
-  if (mode === 'sandbox') {
+  if (mode === 'sandbox' && sandboxOverride) {
+    expanded = (maxH: number) => {
+      const panelMaxH = Math.max(96, maxH - 8);
+      return (
+        <GlassSurface blurred testID="panel-sandbox-override" style={[styles.panel, { maxHeight: panelMaxH }]}>
+          <ScrollView
+            style={[styles.panelScroll, { maxHeight: panelMaxH }]}
+            showsVerticalScrollIndicator={false}
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.panelContent}
+          >
+            {sandboxOverride}
+          </ScrollView>
+        </GlassSurface>
+      );
+    };
+  } else if (mode === 'sandbox') {
     const sbTab = (active && active !== 'date' && sandbox?.[active as 'shoot' | 'scene'])
       ? (active as 'shoot' | 'scene')
       : firstSandboxTab;

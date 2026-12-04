@@ -4,11 +4,16 @@
  */
 import React from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
+import { Sunrise, Clock, MapPin, Wind, Cloud, Sparkles, CloudSun, type LucideIcon } from 'lucide-react-native';
 import { useCelestialStore, type SpaceLayers } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/i18n';
 import { TEXT } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';
+
+const ICONS: Record<keyof SpaceLayers, LucideIcon> = {
+  subLines: Clock, mainLines: Sunrise, myLocation: MapPin, localCloud: Wind, globalCloud: Cloud, aurora: Sparkles, cloudShadow: CloudSun,
+};
 
 const ROWS: { key: keyof SpaceLayers; ko: string; en: string; ja: string; hint: [string, string, string] }[] = [
   { key: 'subLines', ko: '등시선', en: 'Hourly lines', ja: '等時線', hint: ['1시간 간격 일출·일몰선', 'Hourly sunrise/sunset lines', '1時間ごとの日の出・日没線'] },
@@ -43,6 +48,7 @@ export const SpaceLayersPanel: React.FC<{ language: Lang }> = ({ language }) => 
       <Text style={styles.title}>{L3(language, '우주 모드 표시 요소', 'Space view layers', '宇宙モードの表示')}</Text>
       {ROWS.map(r => (
         <View key={r.key} style={styles.row}>
+          {React.createElement(ICONS[r.key], { size: 18, color: TEXT, style: styles.icon })}
           <View style={styles.labels}>
             <Text style={styles.label}>{L3(language, r.ko, r.en, r.ja)}</Text>
             <Text style={styles.hint}>{L3(language, r.hint[0], r.hint[1], r.hint[2])}</Text>
@@ -68,6 +74,7 @@ export const SpaceLayersPanel: React.FC<{ language: Lang }> = ({ language }) => 
 };
 
 const styles = StyleSheet.create({
+  icon: { marginRight: 10, opacity: 0.85 },
   title: { color: TEXT, fontSize: 15, fontWeight: '700', marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   labels: { flex: 1, paddingRight: 12 },
