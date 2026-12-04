@@ -116,10 +116,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                       />
                       {item.key === 'stars' && isOn && (
                         <View style={styles.farCard}>
-                          <View style={styles.sliderHeader}>
-                            <Text style={styles.sliderLabel}>{t('starBrightness', language)}</Text>
-                            <Text style={styles.sliderValue}>×{skySettings.starBrightness.toFixed(2)}</Text>
-                          </View>
+                          <Text style={styles.sliderLabel}>{t('starBrightness', language)}</Text>
                           <GenericSlider
                             value={Math.max(0, Math.min(100, brightnessPct))}
                             onChange={(p: number) =>
@@ -129,7 +126,8 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                             }
                             theme={OVERLAY_THEME}
                             fillColor={DARK.accent}
-                            knobColor={DARK.panelRaised}
+                            knobColor={DARK.accent}
+                            thin
                           >
                             <Text style={styles.knobText}>×{skySettings.starBrightness.toFixed(2)}</Text>
                           </GenericSlider>

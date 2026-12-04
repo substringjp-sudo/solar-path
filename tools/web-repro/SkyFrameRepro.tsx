@@ -43,6 +43,7 @@ export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#888' }}>구름 표시</Text><ToggleSwitch value={tg1} onChange={setTg1} label="a" /></View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#888' }}>별</Text><ToggleSwitch value={tg2} onChange={setTg2} label="b" /></View>
       <GenericSlider value={sv} onChange={setSv} theme={OVERLAY_THEME}><Text style={{ fontSize: 12, fontWeight: '700', color: '#04121C' }}>{`${Math.round(sv)}%`}</Text></GenericSlider>
+      <View testID="thin-wrap" style={{ marginTop: 40 }}><GenericSlider thin value={sv} onChange={setSv} theme={OVERLAY_THEME}><Text style={{ fontSize: 12, fontWeight: '700', color: '#fff' }}>{`×${(sv/50).toFixed(2)}`}</Text></GenericSlider></View>
     </View>
   ) : null;
   return (

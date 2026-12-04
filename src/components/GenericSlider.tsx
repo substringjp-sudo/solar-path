@@ -18,6 +18,8 @@ interface GenericSliderProps {
   colorMap?: { inputRange: number[]; outputRange: string[] };
   knobColor?: string;
   trackOverlay?: React.ReactNode;
+  /** true: 줄 위에 얇은 마커만 두고, 누르는 동안에만 수치 칩(children)이 마커 위로 떠오릅니다. 높이가 낮습니다. */
+  thin?: boolean;
 }
 
 export const GenericSlider: React.FC<GenericSliderProps> = ({
@@ -32,10 +34,16 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
   colorMap,
   knobColor,
   trackOverlay,
+  thin = false,
 }) => {
+  const PAD = thin ? 16 : 27;
   const color = useThemeColors(); const styles = useStyles();
   const animatedValue = useRef(new Animated.Value(value)).current;
   const [isDragging, setIsDragging] = useState(false);
+  const chipAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(chipAnim, { toValue: isDragging ? 1 : 0, duration: 140, useNativeDriver: true }).start();
+  }, [isDragging, chipAnim]);
 
   const [layoutWidth, setLayoutWidth] = useState(0);
   const trackRef = useRef<View>(null);
@@ -120,8 +128,8 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
       // ⚠ `locationX` 는 손가락이 닿은 **가장 안쪽 자식** 기준이라(4px 트랙이면 트랙 시작점 기준) 닿은 자리에 따라
       //   최대 27px 어긋났습니다. 화면 좌표(`pageX`)에서 슬라이더의 화면 왼쪽을 빼면 어디를 눌러도 같습니다.
       measureLeft();
-      const usableWidth = layoutWidth - 54; // Total width minus both paddings
-      const relativeX = evt.nativeEvent.pageX - leftRef.current - 27; // Subtract padding
+      const usableWidth = layoutWidth - PAD * 2; // Total width minus both paddings
+      const relativeX = evt.nativeEvent.pageX - leftRef.current - PAD; // Subtract padding
       const p = Math.max(0, Math.min(100, (relativeX / usableWidth) * 100));
       
       dragStartValue.current = p;
@@ -131,7 +139,7 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
     },
     onPanResponderMove: (evt, gestureState) => {
       if (layoutWidth === 0) return;
-      const usableWidth = layoutWidth - 54;
+      const usableWidth = layoutWidth - PAD * 2;
       const dp = ((gestureState.moveX - dragStartPageX.current) / usableWidth) * 100;
       const p = Math.max(0, Math.min(100, dragStartValue.current + dp));
       animatedValue.setValue(p);
@@ -147,7 +155,7 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
       setIsDragging(false);
       onReleaseRef.current?.();
     },
-  }), [layoutWidth]);
+  }), [layoutWidth, PAD]);
 
 
 
@@ -164,13 +172,13 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
 
   const knobPosition = animatedValue.interpolate({
     inputRange: [0, 100],
-    outputRange: layoutWidth > 0 ? [27, layoutWidth - 27] : [27, 27]
+    outputRange: layoutWidth > 0 ? [PAD, layoutWidth - PAD] : [PAD, PAD]
   });
 
   return (
     <View 
       ref={trackRef}
-      style={styles.container} 
+      style={[styles.container, thin && { height: 36, paddingHorizontal: PAD }]} 
       onLayout={onLayout}
       {...panResponder.panHandlers}
     >
@@ -189,12 +197,38 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
 
       {/* 2. Track Overlay (Markers) - Between Track and Knob */}
       {trackOverlay && (
-        <View style={{ ...StyleSheet.absoluteFillObject, zIndex: 10, elevation: 10, paddingHorizontal: 27 }} pointerEvents="none">
+        <View style={{ ...StyleSheet.absoluteFillObject, zIndex: 10, elevation: 10, paddingHorizontal: PAD }} pointerEvents="none">
            {trackOverlay}
         </View>
       )}
 
-      {/* 3. Knob (Top): 촬영 버튼처럼 꽉 찬 속 + 틈 + 굵은 고리(고리 색은 채움색을 따라감) */}
+      {thin ? (
+        <>
+          {/* 얇은 마커: 줄과 위아래 가운데 */}
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.marker, { left: knobPosition, borderColor: color.text, backgroundColor: knobColor || color.accent, zIndex: 100, elevation: 100 }]}
+          />
+          {/* 수치 칩: 누르는 동안 마커 위로 올라옴(다른 객체를 가려도 됨) */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.chip,
+              {
+                left: knobPosition,
+                borderColor: color.text,
+                backgroundColor: color.panel,
+                opacity: chipAnim,
+                transform: [{ translateY: chipAnim.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }, { scale: chipAnim.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }],
+                zIndex: 120,
+                elevation: 120,
+              },
+            ]}
+          >
+            <View style={[styles.knobCore, { backgroundColor: color.panel }]}>{children}</View>
+          </Animated.View>
+        </>
+      ) : (
       <Animated.View
         pointerEvents="none"
         style={[
@@ -210,6 +244,7 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
       >
         <View style={[styles.knobCore, { backgroundColor: knobColor || color.text }]}>{children}</View>
       </Animated.View>
+      )}
     </View>
   );
 };
@@ -228,5 +263,7 @@ const useStyles = makeStyles((color) => ({
     borderWidth: RING.mid,
     padding: RING.gap,
   },
+  marker: { position: 'absolute', top: 5, width: 10, height: 26, marginLeft: -5, borderRadius: 5, borderWidth: RING.thin },
+  chip: { position: 'absolute', top: -34, width: 62, height: 34, marginLeft: -31, borderRadius: 17, borderWidth: RING.mid, padding: RING.gap },
   knobCore: { flex: 1, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
 }));
