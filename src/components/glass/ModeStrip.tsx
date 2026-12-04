@@ -12,6 +12,7 @@ import { TEXT } from '../../theme/glassTokens';
 import { dragMode, modeName, pickMode, stripLayout, type AppMode } from '../../utils/modeStrip';
 import { L3 } from '../../utils/i18n';
 import { glassTextShadow } from './GlassSurface';
+import { useGlassInk } from './useGlassTone';
 import { isRecentDrag, markDragEnd } from './dragGuard';
 
 type Lang = 'ko' | 'en' | 'ja';
@@ -129,6 +130,7 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
     },
   }), [dragAnim]);
 
+  const ink = useGlassInk();
   const items = stripLayout(modes, mode, width, ITEM_W);
   return (
     // 터치 영역을 막대 위로 TOUCH_EXTEND 만큼 넓힙니다(레이아웃은 그대로 — 음수 마진). 하단 제스처 막대와 겹치는 가장자리를 피해 조금 위에서 밀어도 됩니다.
@@ -152,7 +154,7 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
               onPress={() => { if (isRecentDrag()) return; const t = pickMode(modes, mode, i.mode); if (t !== mode) onPick(t); }}
               style={[styles.item, { left: i.x - ITEM_W / 2, opacity: i.visible ? i.opacity : 0.12 }]}
             >
-              <Text style={[styles.label, { fontWeight: on ? '600' : '400' }, glassTextShadow]}>{modeName(i.mode, language)}</Text>
+              <Text style={[styles.label, { fontWeight: on ? '600' : '400', color: ink.text }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>{modeName(i.mode, language)}</Text>
             </Pressable>
           );
         })}

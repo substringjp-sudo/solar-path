@@ -85,6 +85,7 @@ import { rebuildPicked, targetPointOf } from '../../utils/pickedTarget';
 import { eyeForMode } from '../../utils/flightAssist';
 import { useGlide } from '../../hooks/useGlide';
 import { MoveStick } from './SandboxDials';
+import { skyToneFromSunAlt } from '../../theme/glassTokens';
 import { SimWeatherStrip } from './SimWeatherStrip';
 import { useSunCameraSensors } from '../../hooks/useSunCameraSensors';
 import { useJoystickDriver } from '../../hooks/useJoystickDriver';
@@ -625,6 +626,11 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   /** 하늘을 떠나 지도·구 단계에 있는지 — 그때는 "지도로" 버튼 대신 지도 위 "착륙"이 돌아오는 길입니다. */
   const [ascended, setAscended] = useState(false);
   const [spaceMode, setSpaceMode] = useState(false);
+  // 하늘 위 유리 조작부의 적응 밝기: 해 고도로 정하고, 촬영 · 우주 · 천체 모드는 어둡게 고정.
+  const setSkyTone = useCelestialStore(st => st.setSkyTone);
+  const skyToneTarget = (isCameraOverlayActive || spaceMode || ascended || isAstroMode) ? 0 : skyToneFromSunAlt(sunAltitude);
+  useEffect(() => { setSkyTone(Math.round(skyToneTarget * 50) / 50); }, [skyToneTarget, setSkyTone]);
+  useEffect(() => () => setSkyTone(0), [setSkyTone]);
   // 샌드박스는 지상 단계에서만 수동 노출을 적용하고, 상공·우주로 올라가면 일반 시뮬레이션 노출('metered')을 씁니다.
   const prevWasAscendedRef = useRef(false);
 

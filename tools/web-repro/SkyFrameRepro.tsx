@@ -7,17 +7,21 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { SkyFrame, type FrameMode, type SlideKind } from '../../src/components/SkyScreen/SkyFrame';
+import { useCelestialStore } from '../../src/store/useCelestialStore';
 import type { ModeSwitch } from '../../src/utils/modeStrip';
 
 const SKY: Record<string, string> = {
   haze: 'linear-gradient(180deg, #b8c0d6 0%, #d9dde6 45%, #e9e2d6 60%, #e9e2d6 100%)',
   night: 'linear-gradient(180deg, #070A12 0%, #0d1428 100%)',
+  day: 'linear-gradient(180deg, #5b95d6 0%, #9cc3ea 55%, #cfe2f3 70%, #7a8f66 70.5%, #56694a 100%)',
+  dusk: 'linear-gradient(180deg, #2a2f5c 0%, #8a5a8c 40%, #f0a56a 66%, #f6c98b 70%, #2c2a24 70.5%, #181612 100%)',
 };
 
 export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
   const lang = (Q.lang ?? 'ko') as 'ko' | 'en' | 'ja';
   const tz = 9;
   const C = Date.UTC(2026, 10, 21, 8, 4);
+  React.useEffect(() => { useCelestialStore.getState().setSkyTone(Number(Q.tone ?? 0)); }, [Q.tone]);
   const [mode, setMode] = React.useState<FrameMode>(Q.mode ?? 'simulation');
   const [timeMs, setTimeMs] = React.useState(C);
   const log = React.useRef<any>({ ev: [], switches: [], shoots: 0, saves: 0, nows: 0, calendars: 0, simOpen: [] as boolean[] });

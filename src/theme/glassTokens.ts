@@ -81,3 +81,57 @@ export function glassFill(blur: boolean): string {
 export function glassBackdrop(backdrop: RGB, scrim: number, blur: boolean): [number, number, number] {
   return blendRGB(blendRGB(backdrop, [0, 0, 0], scrim), GLASS.fillRGB, blur ? GLASS.fillAlpha : GLASS.flatAlpha);
 }
+
+/**
+ * 적응형 유리: 하늘 밝기 t(0 어두움 ~ 1 밝음)에 따라 막 · 유리 · 글자를 연속으로 바꿉니다(2026-12-04).
+ * t=0 은 기존 값 그대로(검은 막 · 흰 글자). t=1 은 옅은 회색 막 · 어두운 글자.
+ */
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const lerpRGB = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const rgb = (c: RGB, a = 1) => `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${a})`;
+const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0);
+
+/** 해 고도(°) → 하늘 밝기 0~1. 박명(−4°~+8°) 사이를 부드럽게 오갑니다. */
+export function skyToneFromSunAlt(altDeg: number): number {
+  const x = clamp01((altDeg + 4) / 12);
+  return x * x * (3 - 2 * x);
+}
+
+export interface GlassInk {
+  t: number;
+  text: string;
+  textDim: string;
+  /** 눈금 · 가는 선에 쓰는 RGB(알파는 부른 쪽이 붙임). */
+  lineRGB: RGB;
+  shadow: { color: string };
+  scrimRGB: RGB;
+  /** 막 알파 배율(밝을 때는 덜 덮음). */
+  scrimK: number;
+  flatBg: string;
+  flatBorder: string;
+  frostBg: string;
+  frostBorder: string;
+}
+
+export function glassInk(tone: number): GlassInk {
+  const t = clamp01(tone);
+  // 글자는 중간 밝기에서 회색으로 흐려지지 않게 더 가파르게 뒤집습니다.
+  const k = clamp01((t - 0.35) / 0.3); const tt = k * k * (3 - 2 * k);
+  const ink: RGB = lerpRGB([241, 245, 249], [15, 23, 42], tt);
+  const fill: RGB = lerpRGB([14, 20, 34], [248, 250, 252], t);
+  const border: RGB = lerpRGB([255, 255, 255], [15, 23, 42], t);
+  return {
+    t,
+    text: rgb(ink),
+    textDim: rgb(ink, 0.62),
+    lineRGB: ink,
+    shadow: { color: tt > 0.5 ? 'rgba(255,255,255,0.7)' : GLASS.textShadow.color },
+    scrimRGB: lerpRGB([0, 0, 0], [238, 242, 247], t),
+    // 중간 밝기(노을)에서는 회색 막이 탁해 보이므로 막을 얇게.
+    scrimK: lerp(1, 0.92, t) * (1 - 2 * t * (1 - t)),
+    flatBg: rgb(fill, lerp(0.56, 0.7, t)),
+    flatBorder: rgb(border, lerp(0.11, 0.14, t)),
+    frostBg: rgb(lerpRGB([11, 16, 28], [248, 250, 252], t), lerp(0.52, 0.62, t)),
+    frostBorder: rgb(border, lerp(0.16, 0.16, t)),
+  };
+}

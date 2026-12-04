@@ -16,6 +16,7 @@ import { dockExtraHeight, dragStage, tapNext, type DockStage } from '../../utils
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/i18n';
 import { Scrim } from './Scrim';
+import { useGlassInk } from './useGlassTone';
 import { isRecentDrag, markDragEnd } from './dragGuard';
 
 type Lang = 'ko' | 'en' | 'ja';
@@ -66,6 +67,7 @@ export const DockSheet: React.FC<Props> = ({
 }) => {
   const win = useWindowDimensions();
   const H = screenH ?? win.height;
+  const ink = useGlassInk();
   const [fixedH, setFixedH] = useState(270);
   const [contentH, setContentH] = useState(0);
 
@@ -231,7 +233,7 @@ export const DockSheet: React.FC<Props> = ({
                   hitSlop={{ top: 8, bottom: 8 }}
                   style={styles.handleHit}
                 >
-                  <View style={styles.handle} />
+                  <View style={[styles.handle, { backgroundColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.45)` }]} />
                 </Pressable>
               </Animated.View>
               <View
@@ -270,7 +272,7 @@ export const DockSheet: React.FC<Props> = ({
                   hitSlop={{ top: 8, bottom: 8 }}
                   style={styles.handleHit}
                 >
-                  <View style={styles.handle} />
+                  <View style={[styles.handle, { backgroundColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.45)` }]} />
                 </Pressable>
               </View>
               <Animated.View

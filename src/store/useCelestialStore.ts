@@ -272,6 +272,9 @@ interface CelestialState extends ClockState {
     onClearPicked?: () => void;
   } | null;
   setSkyHeaderActions: (actions: CelestialState['skyHeaderActions']) => void;
+  /** 하늘 위 유리 조작부의 적응 밝기(0 어두움 ~ 1 밝음). 저장하지 않습니다. */
+  skyTone: number;
+  setSkyTone: (t: number) => void;
   /** 카메라 오버레이 활성 시 루트 상단 HUD가 표시할 상태와 콜백. 저장하지 않습니다. */
   cameraHud: CameraHudState | null;
   setCameraHud: (hud: CameraHudState | null) => void;
@@ -463,6 +466,8 @@ export const useCelestialStore = create<CelestialState>()(
       cameraHandoff: null,
       setCameraHandoff: (handoff) => set({ cameraHandoff: handoff }),
       skyHeaderActions: null,
+      skyTone: 0,
+      setSkyTone: (t) => set((st) => (st.skyTone === t ? st : { skyTone: t })),
       setSkyHeaderActions: (actions) => set({ skyHeaderActions: actions }),
       cameraHud: null,
       setCameraHud: (hud) => set({ cameraHud: hud }),

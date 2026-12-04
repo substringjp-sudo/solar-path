@@ -10,6 +10,7 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { GlassSurface, glassTextShadow } from './GlassSurface';
+import { useGlassInk } from './useGlassTone';
 import { ACTIVE_CHIP_TEXT, GLASS, TEXT } from '../../theme/glassTokens';
 import { color as DARK, mono, type } from '../../theme/tokens';
 
@@ -47,6 +48,8 @@ export function ValueDialStrip<T extends number | string>({
   testID,
   leadingChip,
 }: Props<T>) {
+  const ink = useGlassInk();
+  const accent = ink.t > 0.5 ? '#0369A1' : DARK.accent;
   const scrollRef = useRef<ScrollView>(null);
   const isUserScrollingRef = useRef(false);
   const lastEmittedIdxRef = useRef<number>(-1);
@@ -110,8 +113,8 @@ export function ValueDialStrip<T extends number | string>({
     <View testID={testID} style={styles.wrap}>
       {(label || valueText) ? (
         <View style={styles.headerRow}>
-          {label ? <Text style={styles.label}>{label}</Text> : <View />}
-          {valueText ? <Text style={styles.valueBadge}>{valueText}</Text> : null}
+          {label ? <Text style={[styles.label, { color: ink.textDim }]}>{label}</Text> : <View />}
+          {valueText ? <Text style={[styles.valueBadge, { color: accent }]}>{valueText}</Text> : null}
         </View>
       ) : null}
 
@@ -165,8 +168,11 @@ export function ValueDialStrip<T extends number | string>({
                     numberOfLines={1}
                     style={[
                       styles.itemText,
+                      { color: ink.text },
                       active && styles.itemTextActive,
+                      active && { color: ink.text },
                       glassTextShadow,
+                      { textShadowColor: ink.shadow.color },
                     ]}
                   >
                     {opt.label}
@@ -176,7 +182,9 @@ export function ValueDialStrip<T extends number | string>({
                       style={[
                         styles.tick,
                         (opt.major ?? idx % 2 === 0) ? styles.tickMajor : styles.tickMinor,
+                        { backgroundColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.38)` },
                         active && styles.tickActive,
+                        active && { backgroundColor: accent },
                       ]}
                     />
                   </View>

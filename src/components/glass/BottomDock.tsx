@@ -12,6 +12,7 @@ import React from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import { DockSheet } from './DockSheet';
 import { SunsetShutterGlyph, type SunsetShutterVariant } from './SunsetShutterGlyph';
+import { useGlassInk } from './useGlassTone';
 import { CHIP_MIN_H, GlassChip } from './GlassChip';
 import { getLastModeSlideDir, ModeStrip } from './ModeStrip';
 import { TimeRuler } from './TimeRuler';
@@ -136,6 +137,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   const SHUTTER_SLIDE_PX = 76;
   const [chipsW, setChipsW] = React.useState(360);
   const slideAnim = React.useRef(new Animated.Value(0)).current;
+  const ink = useGlassInk();
   const curShutterBg = shutterColor ?? DARK.accent;
   const chipsContent = (
     <>
@@ -341,7 +343,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           accessibilityLabel={shutterLabel}
           disabled={shutterBusy}
           onPress={onShutter}
-          style={[shutterShape === 'sunset' ? styles.shutterSunset : styles.shutterRing, shutterBusy && styles.disabled]}
+          style={[shutterShape === 'sunset' ? styles.shutterSunset : styles.shutterRing, shutterShape !== 'sunset' && { borderColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.9)` }, shutterBusy && styles.disabled]}
         >
           {shutterShape === 'sunset' ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} /> : (
           <View style={styles.shutterClip}>

@@ -8,6 +8,7 @@ import { ACTIVE_CHIP_TEXT, GLASS, TEXT } from '../../theme/glassTokens';
 import { mono as monoFont } from '../../theme/tokens';
 import { GlassSurface, glassTextShadow } from './GlassSurface';
 import { isRecentDrag } from './dragGuard';
+import { useGlassInk } from './useGlassTone';
 
 interface Props {
   label: string;
@@ -26,11 +27,12 @@ interface Props {
 export const CHIP_MIN_H = 28;
 
 export const GlassChip: React.FC<Props> = React.memo(({ label, onPress, icon, active = false, expanded, mono = false, flat = false, accessibilityLabel, style, testID }) => {
+  const ink = useGlassInk();
   const content = (
     <>
       {icon ? <View style={styles.icon}>{icon}</View> : null}
       {label ? (
-        <Text numberOfLines={1} style={[styles.text, mono && styles.mono, { color: active ? ACTIVE_CHIP_TEXT : TEXT }, glassTextShadow]}>{label}</Text>
+        <Text numberOfLines={1} style={[styles.text, mono && styles.mono, { color: active ? ink.text : ink.text, textShadowColor: ink.shadow.color }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>{label}</Text>
       ) : null}
     </>
   );

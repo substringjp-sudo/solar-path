@@ -51,3 +51,10 @@
 - 예외: 개발 패널은 개발자용 한 줄 도구라 이 규칙 밖(조밀한 머리 유지).
 - 4차: 설정 알림 줄의 ON/OFF 가 `ToggleSwitch` 로 통일. 데이터 "16일 · 24시간" 구역은 점검 결과 보이는 카드가 달력 · 그날 상세 · 신뢰도 한 묶음으로 규칙(3 이하) 안이라 더 줄이지 않음.
 - 남음: 없음(새 창을 만들 때 이 가이드를 따른다 — 점검표는 `docs/DESIGN_SYSTEM.md` §11 과 함께).
+
+
+## 적응형 유리(하늘 위 조작부, 2026-12-04)
+- 하늘 화면의 위·아래 막, 헤더 버튼, 독의 유리·글자는 **해 고도로 정한 하늘 밝기 t(0~1)** 를 따른다: t=0 검은 막·흰 글자(기존), t=1 옅은 회색 막·어두운 글자. 값 계산 `theme/glassTokens.ts` `glassInk` · `skyToneFromSunAlt`, 훅 `glass/useGlassTone.ts` `useGlassInk`, 스토어 `skyTone`(SkyScreen 이 넣음).
+- 노을(t≈0.5)에서 탁한 회색이 되지 않게 막은 얇아지고 글자는 가파르게 뒤집힌다.
+- 어둡게 고정: 가운데 펼친 패널(`GlassToneProvider value={0}` + `ForceScheme dark`), 촬영 · 우주 · 천체 모드, 카메라 화면.
+- 새 부품은 글자색에 `TEXT` 상수 대신 `useGlassInk().text` 를 쓴다. 남은 것: `TimeRuler`(카메라 쪽 전용이라 어둡게 둠).

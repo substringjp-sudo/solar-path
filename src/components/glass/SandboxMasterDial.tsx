@@ -11,7 +11,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Calendar, RotateCcw } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
-import { ACTIVE_CHIP_TEXT, GLASS, TEXT } from '../../theme/glassTokens';
+import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, TEXT as TEXT_DARK } from '../../theme/glassTokens';
+import { useGlassInk } from './useGlassTone';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
 import { markDragEnd } from './dragGuard';
@@ -258,6 +259,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 }) => {
   const [width, setWidth] = useState(RULER_WIDTH);
   const [stripW, setStripW] = useState(0);
+  const ink = useGlassInk();
+  const accent = ink.t > 0.5 ? '#0369A1' : DARK.accent;
+  const lr = ink.lineRGB.map(Math.round).join(',');
   const isParamAvailable = useCallback((p: SandboxDialParam): boolean => {
     if (hiddenParams && hiddenParams.includes(p)) return false;
     if (shutterDisabled && p === 'shutter') return false;
@@ -1165,6 +1169,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                 !paramTrailing && stripW > 0 && visibleParamTabs.length > 0
                   ? { flex: 0, width: Math.floor((stripW - 16 - 3 * (visibleParamTabs.length - 1)) / visibleParamTabs.length) }
                   : null,
+                ink.t > 0.02 ? { backgroundColor: ink.flatBg, borderColor: ink.flatBorder } : null,
                 selected && styles.paramTabActive,
                 isDisabled && { opacity: 0.35 },
               ]}
@@ -1175,7 +1180,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                   styles.paramLabel,
                   selected && styles.paramLabelActive,
                   tab.modified && !selected && styles.paramLabelModified,
+                  { color: selected ? ink.text : tab.modified ? accent : ink.textDim },
                   glassTextShadow,
+                  { textShadowColor: ink.shadow.color },
                 ]}
               >
                 {tab.label}
@@ -1186,7 +1193,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                   styles.paramValue,
                   selected && styles.paramValueActive,
                   tab.modified && !selected && styles.paramValueModified,
+                  { color: tab.modified && !selected ? accent : ink.text },
                   glassTextShadow,
+                  { textShadowColor: ink.shadow.color },
                 ]}
               >
                 {tab.value}
@@ -1203,7 +1212,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           {activeParam === 'date' && onOpenCalendar ? (
             <GlassChip
               testID="ruler-date"
-              icon={<Calendar size={12} color={TEXT} />}
+              icon={<Calendar size={12} color={ink.text} />}
               label={L3(language, '달력', 'Calendar', 'カレンダー')}
               onPress={() => { bumpInteraction(); onOpenCalendar(); }}
             />
@@ -1211,7 +1220,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         </View>
 
         <View pointerEvents="none" style={styles.centerReadout}>
-          <Text testID="ruler-digits" style={[styles.headlineText, isLiveTicking && activeParam === 'time' ? styles.headlineLive : null, glassTextShadow]}>
+          <Text testID="ruler-digits" style={[styles.headlineText, isLiveTicking && activeParam === 'time' ? styles.headlineLive : null, { color: isLiveTicking && activeParam === 'time' ? accent : ink.text }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>
             {activeHeadline}
           </Text>
         </View>
@@ -1223,42 +1232,42 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           {activeParam === 'ev' && Math.abs(exposure) >= 0.05 ? (
             <GlassChip
               label="0 EV"
-              icon={<RotateCcw size={11} color={TEXT} />}
+              icon={<RotateCcw size={11} color={ink.text} />}
               onPress={() => { hapticTick(); bumpInteraction(); onExposureChange(0); }}
             />
           ) : null}
           {activeParam === 'zoom' && Math.abs(zoomX - 1) >= 0.05 ? (
             <GlassChip
               label="1×"
-              icon={<RotateCcw size={11} color={TEXT} />}
+              icon={<RotateCcw size={11} color={ink.text} />}
               onPress={() => { hapticTick(); bumpInteraction(); onZoomChange(1); }}
             />
           ) : null}
           {activeParam === 'height' && Math.abs(eyeHeightM - 1.6) >= 0.15 ? (
             <GlassChip
               label="1.6m"
-              icon={<RotateCcw size={11} color={TEXT} />}
+              icon={<RotateCcw size={11} color={ink.text} />}
               onPress={() => { hapticTick(); bumpInteraction(); onEyeHeightChange(1.6); }}
             />
           ) : null}
           {activeParam === 'iso' && manualIso != null ? (
             <GlassChip
               label="Auto"
-              icon={<RotateCcw size={11} color={TEXT} />}
+              icon={<RotateCcw size={11} color={ink.text} />}
               onPress={() => { hapticTick(); bumpInteraction(); onIsoChange(null); }}
             />
           ) : null}
           {activeParam === 'shutter' && manualShutterS != null ? (
             <GlassChip
               label="Auto"
-              icon={<RotateCcw size={11} color={TEXT} />}
+              icon={<RotateCcw size={11} color={ink.text} />}
               onPress={() => { hapticTick(); bumpInteraction(); onShutterChange(null); }}
             />
           ) : null}
           {activeParam === 'astroSubShutter' && astroSubShutterSec != null ? (
             <GlassChip
               label="Auto"
-              icon={<RotateCcw size={11} color={TEXT} />}
+              icon={<RotateCcw size={11} color={ink.text} />}
               onPress={() => { hapticTick(); bumpInteraction(); onAstroSubShutterChange?.(null); }}
             />
           ) : null}
@@ -1319,7 +1328,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                     left: p.x - tickW / 2,
                     width: tickW,
                     height: baseH * p.scale * activeScale,
-                    backgroundColor: `rgba(241,245,249,${baseA * p.opacity * (dialDragging ? 1 : 0.85)})`,
+                    backgroundColor: `rgba(${lr},${baseA * p.opacity * (dialDragging ? 1 : 0.85)})`,
                   },
                 ]}
               />
@@ -1333,8 +1342,10 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                       left: p.x - 24,
                       opacity: p.opacity * (dialDragging ? 1 : 0.78),
                       transform: [{ scale: 0.75 + 0.25 * p.scale }],
+                      color: ink.text,
                     },
                     glassTextShadow,
+                    { textShadowColor: ink.shadow.color },
                   ]}
                 >
                   {t.label}
@@ -1406,7 +1417,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   paramLabelActive: {
-    color: ACTIVE_CHIP_TEXT,
+    color: ACTIVE_DARK,
     fontWeight: '800',
   },
   paramLabelModified: {
@@ -1416,11 +1427,11 @@ const styles = StyleSheet.create({
     fontFamily: mono,
     fontSize: 10,
     fontWeight: '600',
-    color: TEXT,
+    color: TEXT_DARK,
     marginTop: 1,
   },
   paramValueActive: {
-    color: ACTIVE_CHIP_TEXT,
+    color: ACTIVE_DARK,
     fontWeight: '800',
   },
   paramValueModified: {
@@ -1450,7 +1461,7 @@ const styles = StyleSheet.create({
     fontFamily: mono,
     fontSize: 13.5,
     fontWeight: '700',
-    color: TEXT,
+    color: TEXT_DARK,
     letterSpacing: 0.3,
   },
   headlineLive: {
@@ -1496,7 +1507,7 @@ const styles = StyleSheet.create({
     fontFamily: mono,
     fontSize: 8.5,
     fontWeight: '600',
-    color: TEXT,
+    color: TEXT_DARK,
   },
   band: {
     position: 'absolute',
@@ -1523,6 +1534,6 @@ const styles = StyleSheet.create({
     top: 1,
     fontSize: 9,
     fontWeight: '600',
-    color: TEXT,
+    color: TEXT_DARK,
   },
 });

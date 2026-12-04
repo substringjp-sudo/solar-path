@@ -14,6 +14,7 @@ import React from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { blendRGB, GLASS, glassFill } from '../../theme/glassTokens';
 import { TOUCH } from '../../theme/tokens';
+import { useGlassInk } from './useGlassTone';
 
 let BlurViewImpl: React.ComponentType<any> | null = null;
 if (Platform.OS !== 'web') {
@@ -58,6 +59,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
   children,
   pointerEvents,
 }) => {
+  const ink = useGlassInk();
   if (Platform.OS === 'web') {
     const webBlur: any = {
       backdropFilter: `blur(${GLASS.blurPx}px) saturate(${GLASS.saturate * 100}%)`,
@@ -82,6 +84,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         style={[
           styles.frostBase,
           !BlurViewImpl && { backgroundColor: FROST_FALLBACK_BG },
+          { borderColor: ink.frostBorder },
           active && styles.frostActiveBorder,
           style,
         ]}
@@ -89,7 +92,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         {BlurViewImpl ? (
           <BlurViewImpl
             intensity={BLUR_INTENSITY}
-            tint="dark"
+            tint={ink.t > 0.5 ? 'light' : 'dark'}
             experimentalBlurMethod="dimezisBlurView"
             style={StyleSheet.absoluteFill}
           />
@@ -98,7 +101,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: active ? FLAT_ACTIVE_BG : FROST_TINT_BG },
+            { backgroundColor: active ? FLAT_ACTIVE_BG : ink.t > 0.02 ? ink.frostBg : FROST_TINT_BG },
           ]}
         />
         <View pointerEvents="none" style={styles.frostTopEdge} />
@@ -115,6 +118,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
       style={[
         styles.flatBase,
         active ? styles.flatActive : styles.flatInactive,
+        !active && ink.t > 0.02 ? { backgroundColor: ink.flatBg, borderColor: ink.flatBorder } : null,
         style,
       ]}
     >

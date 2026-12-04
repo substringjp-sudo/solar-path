@@ -6,7 +6,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Sun, CloudSun, Cloud, CloudRain, Snowflake, CloudFog, Wind } from 'lucide-react-native';
 import { L3 } from '../../utils/i18n';
-import { TEXT } from '../../theme/glassTokens';
+import { useGlassInk } from '../glass/useGlassTone';
 import { weatherKind, dustGrade, type WeatherKind, type DustGrade, type WeatherObs } from '../../utils/weatherSummary';
 
 type Lang = 'ko' | 'en' | 'ja';
@@ -27,6 +27,8 @@ const GRADE: Record<DustGrade, { ko: string; en: string; ja: string; color: stri
 };
 
 export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null | undefined }> = ({ language, obs }) => {
+  const ink = useGlassInk();
+  const TEXT = ink.text;
   const kind = weatherKind(obs);
   const grade = dustGrade(obs?.pm25, obs?.pm10);
   if (!kind && !grade) return null;
@@ -37,7 +39,7 @@ export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null 
       {k ? (
         <View style={styles.cell}>
           <k.Icon size={11} color={TEXT} />
-          <Text numberOfLines={1} style={styles.main}>{L3(language, k.ko, k.en, k.ja)}</Text>
+          <Text numberOfLines={1} style={[styles.main, { color: TEXT }]}>{L3(language, k.ko, k.en, k.ja)}</Text>
         </View>
       ) : null}
       {g ? (
@@ -55,6 +57,6 @@ export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null 
 const styles = StyleSheet.create({
   box: { alignItems: 'flex-end', gap: 1 },
   cell: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  main: { color: TEXT, fontSize: 10, fontWeight: '600' },
+  main: { fontSize: 10, fontWeight: '600' },
   sub: { fontSize: 10, fontWeight: '600' },
 });

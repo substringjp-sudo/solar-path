@@ -37,7 +37,8 @@ import { space, TOUCH } from '../theme/tokens';
 import type { SavedLocation } from '../store/useCelestialStore';
 import { PressScale } from './ui';
 import { GlassSurface, glassTextShadow } from './glass/GlassSurface';
-import { ACTIVE_CHIP_TEXT, TEXT } from '../theme/glassTokens';
+import { TEXT as TEXT_DARK } from '../theme/glassTokens';
+import { useGlassInk } from './glass/useGlassTone';
 import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/headerLayout';
 import { makeStyles, useThemeColors } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
@@ -93,6 +94,9 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   isCameraActive = false,
 }) => {
   const color = useThemeColors(); const styles = useStyles();
+  const ink = useGlassInk();
+  const TEXT = ink.text;
+  const ACTIVE_CHIP_TEXT = ink.text;
   const language = useCelestialStore(s => s.language);
   const location = useCelestialStore(s => s.location);
   const savedLocations = useCelestialStore(s => s.savedLocations);
@@ -139,13 +143,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         key={isGlass ? 'place-g' : 'place-s'}
         testID="hdr-place"
         onPress={() => setMapVisible(true)}
-        style={[styles.pillBtn, isGlass ? styles.glassFill : styles.solidSurface]}
+        style={[styles.pillBtn, isGlass ? [styles.glassFill, { backgroundColor: ink.flatBg, borderColor: ink.flatBorder }] : styles.solidSurface]}
         accessibilityLabel={placeLabelText}
         accessibilityRole="button"
       >
         <MapPin size={12} color={isGlass ? TEXT : color.accent} />
         <Text
-          style={[styles.pillText, isGlass ? [{ color: TEXT }, glassTextShadow] : null]}
+          style={[styles.pillText, isGlass ? [{ color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }] : null]}
           numberOfLines={1}
         >
           {place ?? L3(language, '위치', 'Place', '場所')}
@@ -171,7 +175,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             >
               <GlassSurface active style={StyleSheet.absoluteFill} />
               <Target size={11} color={ACTIVE_CHIP_TEXT} />
-              <Text style={[styles.centerPillText, glassTextShadow]} numberOfLines={1}>
+              <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>
                 {skyHeaderActions.trackingLabel}
               </Text>
               <X size={11} color={TEXT} />
@@ -186,7 +190,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 accessibilityRole="button"
               >
                 <GlassSurface active={!!skyHeaderActions.pickedDetailOpen} style={StyleSheet.absoluteFill} />
-                <Text style={[styles.centerPillText, glassTextShadow]} numberOfLines={1}>
+                <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>
                   {skyHeaderActions.pickedLabel}
                 </Text>
                 {skyHeaderActions.pickedDetailOpen
@@ -246,7 +250,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               testID="hdr-layers"
               onPress={skyHeaderActions.openLayers}
               onLongPress={skyHeaderActions.openDev}
-              style={[styles.circleBtn, styles.glassFill]}
+              style={[styles.circleBtn, styles.glassFill, { backgroundColor: ink.flatBg, borderColor: ink.flatBorder }]}
               accessibilityLabel={t('layerTitle', language)}
               accessibilityRole="button"
             >
@@ -258,7 +262,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             key={isGlass ? 'set-g' : 'set-s'}
             testID="hdr-settings"
             onPress={() => setSettingsVisible(true)}
-            style={[styles.circleBtn, isGlass ? styles.glassFill : styles.solidSurface]}
+            style={[styles.circleBtn, isGlass ? [styles.glassFill, { backgroundColor: ink.flatBg, borderColor: ink.flatBorder }] : styles.solidSurface]}
             accessibilityLabel={t('settings', language)}
             accessibilityRole="button"
           >
@@ -325,7 +329,7 @@ const useStyles = makeStyles((color) => ({
     lineHeight: 14,
     fontWeight: '600',
     includeFontPadding: false,
-    color: TEXT,
+    color: TEXT_DARK,
     flexShrink: 1,
   },
   centerCloseBtn: {

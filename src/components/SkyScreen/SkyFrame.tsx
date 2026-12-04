@@ -17,7 +17,8 @@ import { GlassSurface } from '../glass/GlassSurface';
 import { Scrim } from '../glass/Scrim';
 import { belowHeader } from '../../utils/headerLayout';
 import { color as DARK, mono as monoFont } from '../../theme/tokens';
-import { TEXT } from '../../theme/glassTokens';
+import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
+import { useGlassInk, GlassToneProvider } from '../glass/useGlassTone';
 import type { DockStage } from '../../utils/dockStages';
 import { modeList, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/modeStrip';
 import { L3 } from '../../utils/i18n';
@@ -83,6 +84,7 @@ export const SkyFrame: React.FC<Props> = ({
   language, tz, nowMs, timeMs, onSlideStart, onPick, onSlideEnd, onNow, showNow, live = false, sunsetMs = null, sunsetLabel, scoreSamples = null, mode, onSwitch, getView,
   readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onAimHere, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler, sandboxOverride,
 }) => {
+  const ink = useGlassInk();
   const [stage, setStage] = React.useState<DockStage>('min');
   const [active, setActive] = React.useState<ChipId | 'shoot' | null>(null);
   const simBodyOpen = mode === 'simulation' && stage !== 'min';
@@ -185,7 +187,7 @@ export const SkyFrame: React.FC<Props> = ({
   // 하늘 위 유리 패널은 늘 어둡습니다 → 안의 공용 부품(ToggleRow 등)도 어두운 팔레트로 고정.
   if (typeof expanded === 'function') {
     const inner = expanded;
-    expanded = (maxH: number) => <ForceScheme scheme="dark">{inner(maxH)}</ForceScheme>;
+    expanded = (maxH: number) => <ForceScheme scheme="dark"><GlassToneProvider value={0}>{inner(maxH)}</GlassToneProvider></ForceScheme>;
   }
 
   const dockChips: BottomDockChip[] = [];
@@ -196,7 +198,7 @@ export const SkyFrame: React.FC<Props> = ({
     <>
       <Scrim edge="top" height={180} />
       <View testID="frame-readout" pointerEvents="none" style={styles.readout}>
-        {typeof readout === 'string' ? <Text style={[styles.readoutText, readoutShadow]}>{readout}</Text> : readout}
+        {typeof readout === 'string' ? <Text style={[styles.readoutText, { color: ink.text }, readoutShadow]}>{readout}</Text> : readout}
       </View>
       <BottomDock
         language={language}
@@ -232,14 +234,14 @@ export const SkyFrame: React.FC<Props> = ({
         }}
         leftAction={{
           testID: 'thumb',
-          icon: <LocateFixed size={20} color={TEXT} />,
+          icon: <LocateFixed size={20} color={ink.text} />,
           disabled: !onAimHere,
           accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
           onPress: onAimHere,
         }}
         rightAction={{
           testID: 'scene-save',
-          icon: <Bookmark size={20} color={TEXT} />,
+          icon: <Bookmark size={20} color={ink.text} />,
           accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
           onPress: onSaveScene,
         }}
@@ -259,7 +261,7 @@ export const SkyFrame: React.FC<Props> = ({
 const styles = StyleSheet.create({
   // 머리줄이 하늘 위에 떠 있으므로 그 아래에서 시작합니다(`utils/headerLayout`).
   readout: { position: 'absolute', left: 10, right: 10, top: belowHeader(12), alignItems: 'center' },
-  readoutText: { fontFamily: monoFont, fontSize: 11, fontWeight: '500', color: TEXT, letterSpacing: 0.3 },
+  readoutText: { fontFamily: monoFont, fontSize: 11, fontWeight: '500', color: TEXT_DARK, letterSpacing: 0.3 },
   panel: { marginHorizontal: 10, marginBottom: 8, borderRadius: 16 },
   panelScroll: { flexGrow: 0 },
   panelContent: { padding: 12, gap: 8 },
@@ -284,6 +286,7 @@ const readoutShadow = {
 export const LiveReadout: React.FC<LiveReadoutProps> = React.memo(({ getView, intervalMs = 330 }) => {
   const get = React.useRef(getView);
   get.current = getView;
+  const ink = useGlassInk();
   const [v, setV] = React.useState<ViewAzEl | null>(() => get.current());
   React.useEffect(() => {
     const tick = () => { const n = get.current(); setV(p => (viewDiffers(p, n) ? (n ? { az: n.az, el: n.el, fov: n.fov } : null) : p)); };
@@ -291,5 +294,5 @@ export const LiveReadout: React.FC<LiveReadoutProps> = React.memo(({ getView, in
     const id = setInterval(tick, intervalMs);
     return () => clearInterval(id);
   }, [intervalMs]);
-  return <Text style={[styles.readoutText, readoutShadow]}>{`${v ? `AZ ${fmtAz(v.az)}°` : 'AZ —'} · ${v ? `EL ${fmtEl(v.el)}°` : 'EL —'}`}</Text>;
+  return <Text style={[styles.readoutText, { color: ink.text }, readoutShadow]}>{`${v ? `AZ ${fmtAz(v.az)}°` : 'AZ —'} · ${v ? `EL ${fmtEl(v.el)}°` : 'EL —'}`}</Text>;
 });
