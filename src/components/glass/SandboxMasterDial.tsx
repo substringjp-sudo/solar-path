@@ -103,7 +103,7 @@ const EYE_MAJOR_MARKS = [1.6, 5, 10, 30, 100, 300] as const;
 const DAY_MS = 24 * 3_600_000;
 const HOUR_MS = 3_600_000;
 const MIN_MS = 60_000;
-const TRACK_H = 40;
+const TRACK_H = 42;
 /** 눈금이 쉬고 있을 때 아래로 내려가 있는 거리(px). 만지면 이만큼 올라오며 숫자가 나타납니다. */
 const LABEL_DROP = 13;
 
@@ -124,6 +124,9 @@ export interface SandboxMasterDialProps {
   onDateCommit?: (ms: number) => void;
   sunsetMs?: number | null;
   sunsetLabel?: string;
+  /** 일출 시각 · 이름표 — 시간 눈금 아래 띠에 해 표시로 그립니다. */
+  sunriseMs?: number | null;
+  sunriseLabel?: string;
   scoreSamples?: readonly ScoreSample[] | null;
   exposure: number;
   onExposureChange: (ev: number) => void;
@@ -286,6 +289,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   onDateCommit,
   sunsetMs = null,
   sunsetLabel,
+  sunriseMs = null,
+  sunriseLabel,
   scoreSamples = null,
   exposure,
   onExposureChange,
@@ -1170,14 +1175,35 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   }, [activeParam, displayMs, tz, isLiveTicking, language, lang, exposure, zoomX, eyeHeightM, effIso, effShutterS, astroDurationSec, effAstroSubS, tlDurationMin, tlVideoSec]);
 
   const trackCenterMs = isLiveTicking ? displayMs : Math.round(displayMs / MIN_MS) * MIN_MS;
-  const band = useMemo(
-    () => (activeParam === 'time' && scoreSamples ? rulerBand(scoreSamples, trackCenterMs, width, PX_PER_HOUR) : []),
-    [activeParam, scoreSamples, trackCenterMs, width],
-  );
-  const mx = useMemo(
-    () => (activeParam === 'time' && sunsetMs != null ? markerX(trackCenterMs, sunsetMs, width, PX_PER_HOUR) : null),
-    [activeParam, sunsetMs, trackCenterMs, width],
-  );
+  // 눈금 아래 띠: 노을 점수(밝아짐) 띠 + 일출 · 일몰 표시. 눈금과 같은 원통 투영(±2.5시간)으로 위치를 맞춥니다.
+  const TIME_SPAN_MS = 2.5 * HOUR_MS;
+  const band = useMemo(() => {
+    if (activeParam !== 'time' || !scoreSamples || scoreSamples.length < 2) return [];
+    const sorted = [...scoreSamples].filter(x => Number.isFinite(x.t)).sort((p, q) => p.t - q.t);
+    const out: Array<{ x0: number; x1: number; a: number }> = [];
+    for (let i = 1; i < sorted.length; i++) {
+      const p0 = sorted[i - 1], p1 = sorted[i];
+      if (p0.score == null || p1.score == null) continue;
+      const avg = (p0.score + p1.score) / 2;
+      if (!(avg > 0)) continue;
+      const u0 = (p0.t - trackCenterMs) / TIME_SPAN_MS, u1 = (p1.t - trackCenterMs) / TIME_SPAN_MS;
+      if (u1 < -1.04 || u0 > 1.04) continue;
+      const a0 = projectCylinderTick(Math.max(-1, u0), width), a1 = projectCylinderTick(Math.min(1, u1), width);
+      if (!a0 || !a1 || a1.x <= a0.x) continue;
+      out.push({ x0: a0.x, x1: a1.x, a: Math.min(1, avg / 100) * ((a0.opacity + a1.opacity) / 2) });
+    }
+    return out;
+  }, [activeParam, scoreSamples, trackCenterMs, width]);
+  const sunMarks = useMemo(() => {
+    if (activeParam !== 'time') return [];
+    const out: Array<{ key: string; x: number; opacity: number; label?: string }> = [];
+    for (const [key, ms, label] of [['rise', sunriseMs, sunriseLabel], ['set', sunsetMs, sunsetLabel]] as const) {
+      if (ms == null) continue;
+      const p = projectCylinderTick((ms - trackCenterMs) / TIME_SPAN_MS, width);
+      if (p && p.opacity > 0.05) out.push({ key, x: p.x, opacity: p.opacity, label });
+    }
+    return out;
+  }, [activeParam, sunriseMs, sunsetMs, sunriseLabel, sunsetLabel, trackCenterMs, width]);
 
   // ── 현재 선택된 항목의 중앙 읽음 문자열 ──
   const activeHeadline = useMemo(() => {
@@ -1273,26 +1299,12 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         <View pointerEvents="none" style={styles.dialRimTop} />
         <View pointerEvents="none" style={styles.dialRimBottom} />
 
-        {band.map((b, i) => {
-          const midU = (((b.x0 + b.x1) / 2) - width / 2) / Math.max(1, width / 2);
-          const p = projectCylinderTick(midU, width);
-          return (
-            <View
-              key={`b${i}`}
-              testID="ruler-band"
-              pointerEvents="none"
-              style={[
-                styles.band,
-                {
-                  bottom: 26,
-                  left: b.x0,
-                  width: b.x1 - b.x0,
-                  opacity: b.alpha * (p?.opacity ?? 0.2),
-                },
-              ]}
-            />
-          );
-        })}
+        {band.map((b, i) => (
+          <View key={`b${i}`} testID="ruler-band" pointerEvents="none" style={[styles.band, { left: b.x0, width: b.x1 - b.x0, opacity: b.a }]} />
+        ))}
+        {sunMarks.map(m => (
+          <View key={m.key} pointerEvents="none" style={[styles.sunset, { left: m.x - 4, opacity: m.opacity }]} />
+        ))}
 
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: swap, transform: [{ translateY: riseY }, { scaleX: swapScale }] }]}>
           {dialTicks.map(t => {
@@ -1308,7 +1320,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                 style={[
                   styles.tick,
                   {
-                    bottom: 14,
+                    bottom: 22,
                     left: p.x - tickW / 2,
                     width: tickW,
                     height: baseH * p.scale,
@@ -1346,24 +1358,14 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           })}
         </Animated.View>
 
-        {mx !== null ? (() => {
-          const sunU = (mx - width / 2) / Math.max(1, width / 2);
-          const p = projectCylinderTick(sunU, width);
-          if (!p) return null;
-          return (
-            <>
-              <View pointerEvents="none" style={[styles.sunset, { bottom: 22, left: p.x - 4, opacity: p.opacity }]} />
-              {dialDragging && sunsetLabel ? (
-                <Text pointerEvents="none" style={[styles.sunsetLabel, { left: p.x + 8, opacity: p.opacity }, glassTextShadow]}>
-                  {sunsetLabel}
-                </Text>
-              ) : null}
-            </>
-          );
-        })() : null}
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: rise }]}>
+          {sunMarks.map(m => m.label ? (
+            <Text key={`t${m.key}`} numberOfLines={1} style={[styles.sunsetLabel, m.x > width * 0.62 ? { left: m.x - 97, textAlign: 'right' } : { left: m.x + 7 }, { opacity: m.opacity }, glassTextShadow, { color: ink.text }]}>{m.label}</Text>
+          ) : null)}
+        </Animated.View>
 
         {/* 가운데 고정 포인터 핀 */}
-        <Animated.View pointerEvents="none" style={[styles.pin, { bottom: 14, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg, transform: [{ translateY: riseY }] }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></Animated.View>
+        <Animated.View pointerEvents="none" style={[styles.pin, { bottom: 22, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg, transform: [{ translateY: riseY }] }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></Animated.View>
       {/* 보조 버튼(달력 / 지금 / 초기화): 눈금 위쪽 모서리에 얹고, 눈금을 쓰는 동안은 숨깁니다. */}
       <Animated.View pointerEvents="box-none" style={[styles.readoutRow, { opacity: fallOpacity }]}>
         <View style={styles.leftActions}>
@@ -1552,7 +1554,7 @@ const styles = StyleSheet.create({
   },
   tickLabel: {
     position: 'absolute',
-    bottom: 0,
+    bottom: 10,
     width: 48,
     textAlign: 'center',
     fontFamily: mono,
@@ -1560,26 +1562,10 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: TEXT_DARK,
   },
-  band: {
-    position: 'absolute',
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: DARK.glow,
-  },
+  band: { position: 'absolute', bottom: 1, height: 4, borderRadius: 2, backgroundColor: DARK.glow },
   pin: { position: 'absolute', top: 1, width: 12, borderRadius: 6, borderWidth: 2, padding: 1.5, alignItems: 'center' },
   pinCore: { flex: 1, width: 4, borderRadius: 2 },
-  sunset: {
-    position: 'absolute',
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: DARK.sun,
-  },
-  sunsetLabel: {
-    position: 'absolute',
-    top: 1,
-    fontSize: 9,
-    fontWeight: '600',
-    color: TEXT_DARK,
-  },
+  sunset: { position: 'absolute', bottom: 0, width: 8, height: 8, borderRadius: 4, backgroundColor: DARK.sun },
+  sunsetLabel: { position: 'absolute', bottom: -1, width: 90, fontSize: 9.5, fontWeight: '800' },
+
 });

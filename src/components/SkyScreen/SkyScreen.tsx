@@ -2278,6 +2278,8 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
               onDateDragStart={() => handleBarSlidingStart('date')}
               onDatePreview={(ms) => handleBarPick(new Date(ms), { scrub: 'date' })}
               onDateCommit={() => handleBarSlidingComplete('date')}
+              sunriseMs={events?.sunrise ? events.sunrise.getTime() : null}
+              sunriseLabel={`${L3(language, '일출', 'Sunrise', '日の出')} ${events?.sunrise ? `${String(events.sunrise.getHours()).padStart(2, '0')}:${String(events.sunrise.getMinutes()).padStart(2, '0')}` : '--:--'}`}
               sunsetMs={events?.sunset ? events.sunset.getTime() : null}
               sunsetLabel={`${L3(language, '일몰', 'Sunset', '日没')} ${sunsetText}`}
               scoreSamples={scoreGraph ? scoreGraph.points : null}
