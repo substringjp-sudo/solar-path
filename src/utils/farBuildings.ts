@@ -153,7 +153,7 @@ export function selectVisibleFar<T extends FarCandidate>(
   lat0: number,
   lon0: number,
   items: Iterable<T>,
-  opts: { innerM?: number; outerM?: number; minVisibleDeg?: number; maxBuildings?: number } = {},
+  opts: { innerM?: number; outerM?: number; minVisibleDeg?: number; maxBuildings?: number; fairCap?: boolean } = {},
 ): FarPick<T>[] {
   const innerM = opts.innerM ?? FAR_INNER_M;
   const outerM = opts.outerM ?? FAR_OUTER_M;
@@ -169,6 +169,13 @@ export function selectVisibleFar<T extends FarCandidate>(
     const az = azOf(e, s);
     const v = visibleAngleDeg(profile, az, d, g, it.heightM);
     if (v >= minVis) out.push({ item: it, distM: d, azDeg: az, visibleDeg: v });
+  }
+  if (opts.fairCap && out.length > cap) {
+    // 불빛용: 보이는 각 순으로 자르면 높은 건물만 남아 덩어리지고 듬성듬성해집니다 — 균등하게 건너뛰며 남깁니다.
+    const step = out.length / cap;
+    const kept: FarPick<T>[] = [];
+    for (let i = 0; i < cap; i++) kept.push(out[Math.floor(i * step)]);
+    return kept;
   }
   out.sort((a, b) => b.visibleDeg - a.visibleDeg);
   return out.length > cap ? out.slice(0, cap) : out;

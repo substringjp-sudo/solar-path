@@ -170,6 +170,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           outerM: args.outerM,
           minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
           maxBuildings: perTileCap,
+          fairCap: args.dropRings,
         });
         const kept = args.dropRings ? picks.map(p => ({ ...p, item: { ...p.item, ring: [] } })) : picks;
         tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, bytes: b });

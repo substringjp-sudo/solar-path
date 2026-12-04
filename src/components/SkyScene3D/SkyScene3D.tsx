@@ -4090,7 +4090,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                 keepTile: (la: number, lo: number) => lightAt(nightLightsRef.current!, la, lo) >= 0.02,
                 maxTiles: 170,
                 maxBytes: 36 * 1024 * 1024,
-                perTileCap: 1400,
+                perTileCap: 2000,
                 signal: ctl.signal,
                 // 끝날 때까지 기다리면 한 장이 늦을 때 불빛이 통째로 안 보임 → 읽는 대로(가까운 타일부터) 1.5 초 간격으로 반영합니다.
                 onProgress: () => {
