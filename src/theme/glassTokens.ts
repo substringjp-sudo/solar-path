@@ -88,13 +88,29 @@ export function glassBackdrop(backdrop: RGB, scrim: number, blur: boolean): [num
  */
 import type { Palette, Scheme } from './tokens';
 
-export const SHELL_BORDER = 1.5;
+/** 굵은 테두리 규칙(촬영 버튼의 "꽉 찬 속 + 틈 + 굵은 고리"를 인터페이스 전체로 — docs/wiki/ui-guide.md). */
+export const SHELL_BORDER = 2;
+export const RING = {
+  /** 칩 · 탭 · 헤더 버튼의 고리. */
+  thin: 2,
+  /** 40px 이상 둥근 버튼 · 슬라이더 트랙 · 토글의 고리. */
+  mid: 3,
+  /** 촬영 버튼 고리. */
+  thick: 4,
+  /** 고리와 속 사이 틈(면 색으로 채움). */
+  gap: 2,
+  /** 눈금 굵기(주 · 중 · 소). */
+  tickMajor: 3,
+  tickMid: 2.4,
+  tickMinor: 1.8,
+} as const;
 
 export interface GlassInk {
   scheme: Scheme;
   text: string;
   textDim: string;
   accent: string;
+  onAccent: string;
   /** 눈금 · 가는 선에 쓰는 RGB(알파는 부른 쪽이 붙임). */
   lineRGB: RGB;
   shadow: { color: string };
@@ -114,6 +130,7 @@ export function shellInk(c: Palette, scheme: Scheme): GlassInk {
     text: c.text,
     textDim: c.textDim,
     accent: c.accent,
+    onAccent: c.onAccent,
     lineRGB: scheme === 'light' ? [15, 23, 42] : [241, 245, 249],
     shadow: { color: 'rgba(0,0,0,0)' },
     flatBg: c.panelRaised,

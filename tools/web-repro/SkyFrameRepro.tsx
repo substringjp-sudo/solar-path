@@ -7,6 +7,10 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { SkyFrame, type FrameMode, type SlideKind } from '../../src/components/SkyScreen/SkyFrame';
+import { SandboxMasterDial } from '../../src/components/glass/SandboxMasterDial';
+import { ToggleSwitch } from '../../src/components/ui/SettingsKit';
+import { GenericSlider } from '../../src/components/GenericSlider';
+import { OVERLAY_THEME } from '../../src/theme/useTheme';
 import { useCelestialStore } from '../../src/store/useCelestialStore';
 import type { ModeSwitch } from '../../src/utils/modeStrip';
 
@@ -33,6 +37,14 @@ export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
     if (sw.mode === 'simulation' || sw.mode === 'sandbox') setMode(sw.mode);
   };
   const body = (label: string) => <Text testID={`body-${label}`} style={{ color: '#F1F5F9', fontSize: 13 }}>{label}</Text>;
+  const [tg1, setTg1] = React.useState(true); const [tg2, setTg2] = React.useState(false); const [sv, setSv] = React.useState(55);
+  const card = Q.card ? (
+    <View style={{ position: 'absolute', left: 16, right: 16, top: 110, padding: 16, borderRadius: 16, backgroundColor: useCelestialStore.getState().themeMode === 'light' ? '#F8FAFC' : '#0D1320', gap: 14 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#888' }}>구름 표시</Text><ToggleSwitch value={tg1} onChange={setTg1} label="a" /></View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#888' }}>별</Text><ToggleSwitch value={tg2} onChange={setTg2} label="b" /></View>
+      <GenericSlider value={sv} onChange={setSv} theme={OVERLAY_THEME}><Text style={{ fontSize: 12, fontWeight: '700', color: '#04121C' }}>{`${Math.round(sv)}%`}</Text></GenericSlider>
+    </View>
+  ) : null;
   return (
     <View testID="frame-root" style={[{ width: W, height: H, position: 'relative', overflow: 'hidden', backgroundColor: '#b8c0d6' }, { backgroundImage: SKY[Q.sky ?? 'haze'] } as any]}>
       <SkyFrame
@@ -47,6 +59,16 @@ export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
         sunsetMs={Date.UTC(2026, 10, 21, 8, 17)}
         sunsetLabel="일몰 17:17"
         scoreSamples={Array.from({ length: 19 }, (_, i) => ({ t: C + (i - 9) * 10 * 60000, score: i === 5 ? null : 100 - Math.abs(i - 12) * 10 }))}
+        customRuler={Q.dial ? (
+          <SandboxMasterDial
+            language={lang} timeMs={timeMs} tz={tz} nowMs={C} live={false}
+            exposure={0} zoomX={1} eyeHeightM={1.6}
+            initialParam={Q.param ?? 'time'}
+            hiddenParams={mode === 'simulation' ? ['ev', 'zoom', 'height', 'iso', 'shutter'] : undefined}
+            onTimeDragStart={() => {}} onTimeChange={(ms: number) => setTimeMs(ms)} onTimeCommit={() => {}}
+            onDateDragStart={() => {}} onDatePreview={(ms: number) => setTimeMs(ms)} onDateCommit={() => {}}
+          />
+        ) : undefined}
         mode={mode}
         onSwitch={onSwitch}
         getView={() => ({ azDeg: 159, elDeg: 13 })}
@@ -58,6 +80,7 @@ export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
         onOpenCalendar={() => { log.current.calendars++; }}
         onSimBodyOpenChange={(o: boolean) => { log.current.simOpen.push(o); }}
       />
+      {card}
     </View>
   );
 }

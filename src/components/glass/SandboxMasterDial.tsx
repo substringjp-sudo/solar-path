@@ -11,8 +11,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Calendar, RotateCcw } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
-import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, TEXT as TEXT_DARK } from '../../theme/glassTokens';
+import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
+import { Ornament, type OrnamentSubject } from '../ui/RingParts';
 import { SHELL_BORDER } from '../../theme/glassTokens';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
@@ -60,6 +61,11 @@ import {
   durationLabel,
 } from '../AstroCamera/TimelapsePanel';
 import { L3, type Language } from '../../utils/i18n';
+
+const TAB_ORNAMENT: Partial<Record<string, OrnamentSubject>> = {
+  date: 'date', time: 'time', ev: 'ev', zoom: 'zoom', height: 'height', iso: 'iso', shutter: 'shutter',
+  astroDuration: 'duration', astroSubShutter: 'shutter', tlDuration: 'duration', tlVideoSec: 'duration',
+};
 
 export type SandboxDialParam =
   | 'date'
@@ -1168,39 +1174,42 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                 styles.paramTab,
                 paramTrailing ? styles.paramTabFixed : null,
                 !paramTrailing && stripW > 0 && visibleParamTabs.length > 0
-                  ? { flex: 0, width: Math.floor((stripW - 16 - 3 * (visibleParamTabs.length - 1)) / visibleParamTabs.length) }
+                  ? { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: Math.floor((stripW - 16 - 3 * (visibleParamTabs.length - 1)) / visibleParamTabs.length) }
                   : null,
-                { backgroundColor: ink.flatBg, borderColor: ink.flatBorder, borderWidth: SHELL_BORDER },
-                selected && { backgroundColor: ink.activeBg, borderColor: ink.activeBorder },
                 isDisabled && { opacity: 0.35 },
               ]}
             >
-              <Text
-                numberOfLines={1}
+              {/* 촬영 버튼의 규칙: 평소는 고리만, 선택되면 틈을 두고 속이 채워짐. 값의 주제 장식 배지가 모서리에 걸침. */}
+              <View
                 style={[
-                  styles.paramLabel,
-                  selected && styles.paramLabelActive,
-                  tab.modified && !selected && styles.paramLabelModified,
-                  { color: selected ? ink.text : tab.modified ? accent : ink.textDim },
-                  glassTextShadow,
-                  { textShadowColor: ink.shadow.color },
+                  styles.tabRing,
+                  { borderColor: selected ? ink.accent : tab.modified ? ink.activeBorder : ink.flatBorder, backgroundColor: ink.frostBg, padding: selected ? RING.gap : 0 },
                 ]}
               >
-                {tab.label}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.paramValue,
-                  selected && styles.paramValueActive,
-                  tab.modified && !selected && styles.paramValueModified,
-                  { color: tab.modified && !selected ? accent : ink.text },
-                  glassTextShadow,
-                  { textShadowColor: ink.shadow.color },
-                ]}
-              >
-                {tab.value}
-              </Text>
+                <View style={[styles.tabCore, selected && { backgroundColor: ink.accent }]}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.paramLabel,
+                      selected && styles.paramLabelActive,
+                      { color: selected ? ink.onAccent : tab.modified ? accent : ink.textDim },
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.paramValue,
+                      selected && styles.paramValueActive,
+                      { color: selected ? ink.onAccent : tab.modified ? accent : ink.text },
+                    ]}
+                  >
+                    {tab.value}
+                  </Text>
+                </View>
+              </View>
+              {TAB_ORNAMENT[tab.id] ? <Ornament subject={TAB_ORNAMENT[tab.id]!} size={15} active={selected} style={styles.tabBadge} /> : null}
             </Pressable>
           );
         })}
@@ -1316,7 +1325,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           if (!p || p.opacity <= 0.015) return null;
           const baseH = t.kind === 'major' ? 18 : t.kind === 'mid' ? 12 : 7;
           const baseA = t.kind === 'major' ? 0.96 : t.kind === 'mid' ? 0.68 : 0.42;
-          const tickW = t.kind === 'major' ? 1.8 : t.kind === 'mid' ? 1.3 : 1.0;
+          const tickW = t.kind === 'major' ? RING.tickMajor : t.kind === 'mid' ? RING.tickMid : RING.tickMinor;
           const activeScale = dialDragging ? 1.0 : 0.78;
           return (
             <React.Fragment key={t.key}>
@@ -1373,7 +1382,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         })() : null}
 
         {/* 가운데 고정 포인터 핀 */}
-        <View pointerEvents="none" style={[styles.pin, { bottom: dialDragging ? 11 : 5, left: width / 2 - 1.5 }]} />
+        <View pointerEvents="none" style={[styles.pin, { bottom: dialDragging ? 9 : 3, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></View>
       </View>
     </View>
   );
@@ -1391,21 +1400,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     gap: 3,
     marginBottom: 4,
-    minHeight: 36,
+    marginTop: 8,
+    minHeight: 38,
   },
-  paramTab: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 4,
-    paddingHorizontal: 2,
-    borderRadius: 9,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.10)',
-    backgroundColor: 'rgba(15, 23, 42, 0.32)',
-  },
-  paramTabFixed: { flex: 0, width: 60 },
+  paramTab: { flex: 1, minWidth: 0, minHeight: 38, justifyContent: 'center' },
+  tabRing: { flex: 1, alignSelf: 'stretch', borderWidth: RING.thin, borderRadius: 12 },
+  tabCore: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9 },
+  tabBadge: { position: 'absolute', top: -7, right: -5 },
+  paramTabFixed: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 60 },
   paramTrailingCorner: { position: 'absolute', right: 10, top: -2, alignItems: 'flex-end' },
   paramTabActive: {
     borderColor: 'rgba(56, 189, 248, 0.75)',
@@ -1516,13 +1518,8 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: DARK.glow,
   },
-  pin: {
-    position: 'absolute',
-    top: 3,
-    width: 2.5,
-    borderRadius: 2,
-    backgroundColor: DARK.accent,
-  },
+  pin: { position: 'absolute', top: 1, width: 12, borderRadius: 6, borderWidth: 2, padding: 1.5, alignItems: 'center' },
+  pinCore: { flex: 1, width: 4, borderRadius: 2 },
   sunset: {
     position: 'absolute',
     width: 7,

@@ -227,6 +227,7 @@ export const SkyFrame: React.FC<Props> = ({
         leftAction={{
           testID: 'thumb',
           icon: <LocateFixed size={20} color={ink.text} />,
+          ornament: 'aim' as const,
           disabled: !onAimHere,
           accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
           onPress: onAimHere,
@@ -234,6 +235,7 @@ export const SkyFrame: React.FC<Props> = ({
         rightAction={{
           testID: 'scene-save',
           icon: <Bookmark size={20} color={ink.text} />,
+          ornament: 'scene' as const,
           accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
           onPress: onSaveScene,
         }}

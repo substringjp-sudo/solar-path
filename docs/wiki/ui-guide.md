@@ -59,3 +59,9 @@
 - 촬영 화면은 `ForceScheme dark`(App.tsx 에서 SunCamera 를 감쌈) · 헤더는 카메라 중이면 어둡게 — 노출 판단과 암순응 때문.
 - 가운데 패널 내용(SandboxShootPanel · SandboxPanel · SceneBar · SpaceLayersPanel · 시뮬 시트)과 레이어 시트는 `makeStyles`/`useThemeColors` 로 테마를 따름. 남은 것: `TimeRuler`(카메라 전용), 다른 모듈 상수 `DARK` 를 쓰는 화면은 밝은 모드에서 어두운 채일 수 있음.
 - 새 부품은 글자색에 `TEXT` 상수 대신 `useGlassInk().text` / `useThemeColors()` 를 쓴다.
+
+## 고리 언어 + 주제 장식(2026-12-04)
+- 촬영 버튼의 "꽉 찬 속 + 틈 + 굵은 고리"를 조작부 전체의 상태 규칙으로: **평소=고리만, 켜짐/선택=틈을 두고 속이 채워짐**. 굵기 `theme/glassTokens` `RING`(thin 2 · mid 3 · thick 4 · gap 2 · 눈금 3/2.4/1.8). 이중 고리는 40px 이상만, 칩은 한 겹.
+- 주제 장식(촬영 천체 버튼의 별처럼 고리 밖으로 삐져나오는 요소): `ui/RingParts.tsx` `Ornament`(주제별 lucide 아이콘 배지, 모서리에 걸침) · `RingButton`(원형 버튼). 주제 목록 `OrnamentSubject`(date/time/ev/zoom/height/iso/shutter/duration/aim/scene/cloud/sun/moon/stars/wind/city/place/weather/sunrise). 새 조절부를 만들면 주제 하나를 고른다.
+- 적용: 다이얼 탭(`SandboxMasterDial` `TAB_ORNAMENT`, 선택=채움 + 고리) · 눈금 굵게 · 핀(고리+틈+속) · 좌우 둥근 버튼(`RingButton`, 'aim' · 'scene') · `ToggleSwitch`(손잡이형, ON/OFF 글자 없음) · `Segmented`(선택=채움) · `GenericSlider`(속 빈 굵은 트랙 + 채움, 손잡이=속+틈+고리).
+- 웹 하네스 주의: RN-web 에서 `flex: 0` 은 `flex-basis: 0%` 가 되어 `width` 를 덮는다 → 고정 폭은 `flexGrow:0, flexShrink:0, flexBasis:'auto'` + width.

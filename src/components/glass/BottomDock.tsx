@@ -13,6 +13,7 @@ import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import { DockSheet } from './DockSheet';
 import { SunsetShutterGlyph, type SunsetShutterVariant } from './SunsetShutterGlyph';
 import { useGlassInk } from './useGlassTone';
+import { RingButton, type OrnamentSubject } from '../ui/RingParts';
 import { CHIP_MIN_H, GlassChip } from './GlassChip';
 import { getLastModeSlideDir, ModeStrip } from './ModeStrip';
 import { TimeRuler } from './TimeRuler';
@@ -60,6 +61,8 @@ export interface BottomDockSideAction {
   icon: React.ReactNode;
   active?: boolean;
   disabled?: boolean;
+  /** 값의 주제를 알려 주는 모서리 장식. */
+  ornament?: OrnamentSubject;
   accessibilityLabel: string;
   onPress?: () => void;
 }
@@ -326,14 +329,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
       <View testID="shutter-row" style={styles.shutterRow}>
         <View style={[styles.sideWrap, leftAction.disabled && styles.disabled]}>
-          <GlassChip
+          <RingButton
             testID={leftAction.testID}
-            label=""
             active={leftAction.active}
             icon={leftAction.icon}
+            ornament={leftAction.ornament}
             accessibilityLabel={leftAction.accessibilityLabel}
             onPress={leftAction.disabled ? undefined : leftAction.onPress}
-            style={styles.round48}
           />
         </View>
 
@@ -390,14 +392,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         </Pressable>
 
         <View style={[styles.sideWrap, rightAction.disabled && styles.disabled]}>
-          <GlassChip
+          <RingButton
             testID={rightAction.testID}
-            label=""
             active={rightAction.active}
             icon={rightAction.icon}
+            ornament={rightAction.ornament}
             accessibilityLabel={rightAction.accessibilityLabel}
             onPress={rightAction.disabled ? undefined : rightAction.onPress}
-            style={styles.round48}
           />
         </View>
       </View>

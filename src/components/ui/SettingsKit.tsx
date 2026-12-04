@@ -8,6 +8,7 @@ import { Pressable, Text, View } from 'react-native';
 import { X } from 'lucide-react-native';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { radius, space, type, tint, TOUCH, icon as iconSize } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
 
 /** 창 제목 줄: 제목(16/800) · 한 줄 설명(13) · 오른쪽 닫기(40). 시트와 가운데 창이 같은 머리를 씁니다. */
 export const SheetHeader: React.FC<{ title: string; subtitle?: string; onClose?: () => void; closeLabel?: string; right?: React.ReactNode }> = ({ title, subtitle, onClose, closeLabel = '닫기', right }) => {
@@ -50,9 +51,10 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
       accessibilityState={{ checked: value }}
       accessibilityLabel={label}
       hitSlop={6}
-      style={[s.toggle, value ? s.toggleOn : s.toggleOff]}
+      style={[s.toggle, value ? s.toggleOn : s.toggleOff, { justifyContent: value ? 'flex-end' : 'flex-start' }]}
     >
-      <Text style={[s.toggleText, value ? s.toggleTextOn : null]}>{value ? 'ON' : 'OFF'}</Text>
+      {/* 켜짐: 속이 찬 손잡이 + 틈 + 고리(촬영 버튼과 같은 규칙). 꺼짐: 속이 빈 작은 점. */}
+      <View style={value ? s.knobOn : s.knobOff}>{value ? <View style={s.knobOnCore} /> : null}</View>
     </Pressable>
   );
 };
@@ -100,19 +102,20 @@ const useStyles = makeStyles((color) => ({
   sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: space.lg, marginBottom: space.sm },
   sectionText: { ...type.label, color: color.textDim },
   sectionTrail: { ...type.label, color: color.textMute },
-  toggle: { minWidth: 48, height: 28, paddingHorizontal: 10, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
-  toggleOn: { backgroundColor: color.accent, borderColor: color.accent },
-  toggleOff: { backgroundColor: color.fill, borderColor: color.border },
-  toggleText: { ...type.label, color: color.textDim },
-  toggleTextOn: { color: color.onAccent },
+  toggle: { width: 56, height: 30, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', borderWidth: RING.thin, paddingHorizontal: 2 },
+  toggleOn: { backgroundColor: color.panel, borderColor: color.accent },
+  toggleOff: { backgroundColor: color.panel, borderColor: color.borderStrong },
+  knobOn: { width: 22, height: 22, borderRadius: 11, borderWidth: RING.thin, borderColor: color.accent, padding: 1.5 },
+  knobOnCore: { flex: 1, borderRadius: 8, backgroundColor: color.accent },
+  knobOff: { width: 14, height: 14, borderRadius: 7, marginLeft: 5, backgroundColor: color.textMute },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: TOUCH + 8, paddingVertical: space.xs },
   rowIcon: { width: 32, height: 32, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   rowText: { flex: 1, minWidth: 0 },
   rowLabel: { ...type.bodyStrong, color: color.text },
   rowHint: { fontSize: 11, color: color.textDim, marginTop: 1 },
-  seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill, padding: 3, gap: 3 },
+  seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: RING.thin, borderColor: color.borderStrong, backgroundColor: color.panel, padding: RING.gap, gap: 3 },
   segItem: { flex: 1, minHeight: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
-  segItemOn: { backgroundColor: color.accentSoft, borderWidth: 1, borderColor: color.accentLine },
+  segItemOn: { backgroundColor: color.accent },
   segText: { ...type.bodyStrong, color: color.textDim },
-  segTextOn: { color: color.accent },
+  segTextOn: { color: color.onAccent },
 }));

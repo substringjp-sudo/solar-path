@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { View, StyleSheet, PanResponder, Animated } from 'react-native';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { radius } from '../theme/tokens';
+import { RING } from '../theme/glassTokens';
 import { timeTo } from '../theme/motion';
 import { makeStyles, useThemeColors } from '../theme/useTheme';
 
@@ -193,21 +194,21 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
         </View>
       )}
 
-      {/* 3. Knob (Top) */}
-      <Animated.View 
+      {/* 3. Knob (Top): 촬영 버튼처럼 꽉 찬 속 + 틈 + 굵은 고리(고리 색은 채움색을 따라감) */}
+      <Animated.View
         pointerEvents="none"
         style={[
-          styles.knob, 
-          { 
+          styles.knob,
+          {
             left: knobPosition,
-            borderColor: theme.bg,
-            backgroundColor: knobColor || color.text,
+            borderColor: animatedFillColor,
+            backgroundColor: color.panel,
             zIndex: 100,
             elevation: 100,
           }
         ]}
       >
-        {children}
+        <View style={[styles.knobCore, { backgroundColor: knobColor || color.text }]}>{children}</View>
       </Animated.View>
     </View>
   );
@@ -215,22 +216,17 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
 
 const useStyles = makeStyles((color) => ({
   container: { height: 44, justifyContent: 'center', width: '100%', paddingHorizontal: 27 },
-  track: { height: 4, borderRadius: radius.xs, width: '100%', position: 'relative' },
-  fill: { height: '100%', borderRadius: radius.xs, position: 'absolute', left: 0 },
-  knob: { 
-    position: 'absolute', 
-    top: -14, 
-    width: 56, 
-    height: 32, 
-    borderRadius: radius.xs, 
-    marginLeft: -28, 
-    justifyContent: 'center', 
-    alignItems: 'center', 
-    shadowColor: '#000', 
-    shadowOpacity: 0.35, 
-    shadowRadius: 6, 
-    elevation: 6, 
-    borderWidth: 1.5,
-    borderColor: 'rgba(56, 189, 248, 0.65)',
+  track: { height: 12, borderRadius: 6, width: '100%', position: 'relative', borderWidth: RING.thin, borderColor: color.borderStrong, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 4, position: 'absolute', left: 0 },
+  knob: {
+    position: 'absolute',
+    top: -14,
+    width: 62,
+    height: 36,
+    borderRadius: 18,
+    marginLeft: -31,
+    borderWidth: RING.mid,
+    padding: RING.gap,
   },
+  knobCore: { flex: 1, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
 }));
