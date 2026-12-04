@@ -13,7 +13,6 @@ import { Calendar, RotateCcw } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
-import { Ornament, type OrnamentSubject } from '../ui/RingParts';
 import { SHELL_BORDER } from '../../theme/glassTokens';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
@@ -61,11 +60,6 @@ import {
   durationLabel,
 } from '../AstroCamera/TimelapsePanel';
 import { L3, type Language } from '../../utils/i18n';
-
-const TAB_ORNAMENT: Partial<Record<string, OrnamentSubject>> = {
-  date: 'date', time: 'time', ev: 'ev', zoom: 'zoom', height: 'height', iso: 'iso', shutter: 'shutter',
-  astroDuration: 'duration', astroSubShutter: 'shutter', tlDuration: 'duration', tlVideoSec: 'duration',
-};
 
 export type SandboxDialParam =
   | 'date'
@@ -1209,7 +1203,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                   </Text>
                 </View>
               </View>
-              {TAB_ORNAMENT[tab.id] ? <Ornament subject={TAB_ORNAMENT[tab.id]!} size={15} active={selected} style={styles.tabBadge} /> : null}
             </Pressable>
           );
         })}
@@ -1400,13 +1393,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     gap: 3,
     marginBottom: 4,
-    marginTop: 8,
     minHeight: 38,
   },
   paramTab: { flex: 1, minWidth: 0, minHeight: 38, justifyContent: 'center' },
   tabRing: { flex: 1, alignSelf: 'stretch', borderWidth: RING.thin, borderRadius: 12 },
   tabCore: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9 },
-  tabBadge: { position: 'absolute', top: -7, right: -5 },
   paramTabFixed: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 60 },
   paramTrailingCorner: { position: 'absolute', right: 10, top: -2, alignItems: 'flex-end' },
   paramTabActive: {
