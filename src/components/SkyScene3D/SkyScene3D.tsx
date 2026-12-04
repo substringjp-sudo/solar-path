@@ -520,9 +520,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightTilesRef.current.size}|${farTilesRef.current.size}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
+    // 읽힌 타일이라도 건물이 거의 없으면(지도에 안 그려진 비탈·빈 타일, 바이트 한도로 잘린 곳) 비운 곳으로 칩니다 → 빛지도 점이 채움.
     const covered = new Set<string>();
-    for (const k of farLightTilesRef.current.keys()) covered.add(k);
-    for (const k of farTilesRef.current.keys()) covered.add(k);
+    for (const m of [farLightTilesRef.current, farTilesRef.current]) {
+      for (const [k, t] of m) if (t.picks.length >= 30) covered.add(k);
+    }
     field.setCityLights(buildCityLightPoints(map, lat, lng, { coveredTiles: covered }));
   };
   /** 핸들(한 번만 만들어짐)이 읽는 관측 중심 위경도 — 매 렌더 갱신 */

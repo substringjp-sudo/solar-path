@@ -211,7 +211,8 @@ export function buildFarBuildingLights(
 ): FarBuildingLightData | null {
   const floorHeightM = opts.floorHeightM ?? 3.2;
   const maxFloorsPerBldg = opts.maxFloorsPerBldg ?? 24;
-  const maxPoints = opts.maxPoints ?? 28000;
+  // 2026-12-04 28000 → 60000: 보이는 각이 큰 건물부터 채우다 상한에 닿으면 중거리 낮은 건물이 통째로 빠져 틈이 생김(사용자 폰).
+  const maxPoints = opts.maxPoints ?? 60000;
   const all: Array<FarPick<FarBuildingCandidate>> = [];
   for (const t of tiles) for (const p of t.picks) all.push(p);
   if (all.length === 0) return null;
