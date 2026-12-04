@@ -247,7 +247,7 @@ void main() {
   float szRaw = uLampPx * 3400.0 / max(d, 900.0);
   gl_PointSize = clamp(szRaw, 2.0 * uLampPx, 5.4 * uLampPx);
   // 점광원의 겉보기 광속은 거리² 에 반비례 — 크기를 2px 로 막은 만큼 밝기를 (실제 크기/표시 크기)^1.2 로 줄입니다(눈의 어둠 적응 보정으로 제곱보다 완만).
-  vDistGain = clamp(pow(szRaw / gl_PointSize, 1.2), 0.05, 1.0);
+  vDistGain = clamp(pow(szRaw / gl_PointSize, 0.35), 0.42, 1.0);
 }
 `;
 const FAR_BLD_LIGHT_FRAG = /* glsl */ `
@@ -266,16 +266,64 @@ void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(q, q);
   if (r2 > 1.0) discard;
+  vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
+  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
   float core = exp(-r2 * 18.0);
-  float halo = exp(-r2 * 4.5) * 0.42;
+  float halo = exp(-r2 * mix(4.5, 2.8, hazeAmt)) * (0.42 + 0.35 * hazeAmt);
   float intensity = core + halo;
   if (intensity <= 0.003) discard;
   vec3 winTint = bf_lightTint(vTone);
+  float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
+  // 자발광 야간 조명은 연무가 끼거나 거리가 멀어져도 크게 어두워지지 않고 주위로 은은히 번지며 색만 따뜻해집니다.
+  vec3 Tsoft = pow(max(T, vec3(0.02)), vec3(0.30));
+  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * Tsoft * fade * vDistGain, 1.0);
+}
+`;
+
+/**
+ * 원거리(900 m ~ 30 km) 건물의 밤 실루엣 세로 띠 — 불빛 점 폭에 맞춰 뒤 배경(별/하늘)이 비치지 않게 가립니다.
+ */
+const FAR_BLD_SIL_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+attribute float aSide;
+uniform float uWinGlow;
+void main() {
+  vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
+  float d = max(length(g), 0.1);
+  if (uWinGlow <= 0.001 || d < 900.0 || d > 30500.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  // 불빛 점(bf_ringRadius)보다 미세하게 뒤에 두어 자기 실루엣에 점광원이 가리지 않게 합니다.
+  float r = bf_ringRadius(d) + 0.06;
+  float h = bf_groundElev(g) + position.y;
+  float eyeElevM = bf_groundAtEye() + uEyeHeightM;
+  vec3 p = gp_project(g, h, eyeElevM, r);
+  float pxDiam = clamp(3400.0 / max(d, 900.0), 2.0, 5.4);
+  float halfRad = pxDiam * 0.00056;
+  vec3 right = normalize(vec3(-p.z, 0.0, p.x) + vec3(0.0, 0.0, 1e-5));
+  p += right * (aSide * length(p) * halfRad);
+  vDistM = d;
+  vec4 wp = modelMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+const FAR_BLD_SIL_FRAG = /* glsl */ `
+precision highp float;
+${ATMOSPHERE_GLSL}
+varying float vDistM;
+uniform float uWinGlow;
+uniform vec3 uHazeRadiance;
+uniform float uBeta;
+uniform float uAngstrom;
+uniform float uElevScale;
+void main() {
+  if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
+  float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
+  float alpha = clamp(uWinGlow * 1.8, 0.0, 1.0) * fade;
+  if (alpha < 0.02) discard;
   vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
-  float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(18000.0, 30000.0, vDistM));
-  // 2026-12-03: 너무 어두움(사용자) — 멀리 있는 점광원은 공기 소광이 있어도 둘레 산란광이 보태져 실제로는 또렷이 보임 →
-  // 소광을 제곱근으로 누그러뜨리고(T^0.5) 기본 밝기를 2.4배로.
-  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * sqrt(T) * fade * vDistGain, 1.0);
+  vec3 col = vec3(0.007, 0.009, 0.014) * T + uHazeRadiance * (vec3(1.0) - T) * 0.25;
+  gl_FragColor = vec4(col, alpha);
 }
 `;
 
@@ -355,10 +403,12 @@ void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  float intensity = exp(-r2 * 14.0) + exp(-r2 * 4.0) * 0.38;
   vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
-  // 먼 점광원은 소광이 있어도 둘레 산란광이 보태져 보임 → T^0.6(건물 불빛은 T^0.5 로 가까움). 멀수록 붉게 가라앉습니다.
-  gl_FragColor = vec4(bf_lightTint(vTone) * intensity * vAmp * 2.4 * (0.55 + 0.35 * vTone) * uCityGlow * pow(T, vec3(0.6)), 1.0);
+  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
+  float intensity = exp(-r2 * 14.0) + exp(-r2 * mix(4.0, 2.6, hazeAmt)) * (0.38 + 0.30 * hazeAmt);
+  // 연무·원거리에서도 도시 자발광이 과하게 어두워지지 않고 헤일로가 넓어지며 색감만 가라앉도록 T^0.32 적용.
+  vec3 Tsoft = pow(max(T, vec3(0.02)), vec3(0.32));
+  gl_FragColor = vec4(bf_lightTint(vTone) * intensity * vAmp * 2.4 * (0.55 + 0.35 * vTone) * uCityGlow * Tsoft, 1.0);
 }
 `;
 
@@ -993,6 +1043,8 @@ export interface BuildingFieldHandle {
   lampPoints: THREE.Points;
   /** 원거리 건물 층별 야간 불빛 점(3D 메시 없이 밤에만 표시). */
   farLightPoints: THREE.Points;
+  /** 원거리 건물 세로 실루엣 띠(불빛 점 사이가 투명해 보이지 않게 가림). */
+  farLightSilhouettes: THREE.Mesh;
   setFarBuildingLights: (data: FarBuildingLightData | null) => void;
   /** 먼 도시(24~330 km) 불빛 점(밤 불빛 지도에서). 부르는 쪽이 씬의 LAYER_MID 에 넣습니다. */
   cityLightPoints: THREE.Points;
@@ -1152,6 +1204,20 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   farLightPoints.frustumCulled = false;
   farLightPoints.visible = false;
 
+  const farSilMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: FAR_BLD_SIL_VERT,
+    fragmentShader: FAR_BLD_SIL_FRAG,
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: true,
+    depthTest: true,
+  });
+  const farLightSilhouettes = new THREE.Mesh(new THREE.BufferGeometry(), farSilMaterial);
+  farLightSilhouettes.name = 'farBuildingSilhouettes';
+  farLightSilhouettes.frustumCulled = false;
+  farLightSilhouettes.visible = false;
+
   const cityLightMaterial = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: CITY_LIGHT_VERT,
@@ -1267,6 +1333,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     windowMesh.visible = show && eyeH <= 650 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     lampPoints.visible = hasLamps && eyeH <= 850 && Number(uniforms.uLampGlow.value) > 0.001;
     farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
+    farLightSilhouettes.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
   };
@@ -1278,6 +1345,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     windowMesh,
     lampPoints,
     farLightPoints,
+    farLightSilhouettes,
     cityLightPoints,
     setCityLights: (data) => {
       const old = cityLightPoints.geometry;
@@ -1304,16 +1372,25 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     material,
     setFarBuildingLights: (data) => {
       const old = farLightPoints.geometry;
+      const oldSil = farLightSilhouettes.geometry;
       const geo = new THREE.BufferGeometry();
+      const silGeo = new THREE.BufferGeometry();
       if (data && data.count > 0) {
         geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
         geo.setAttribute('aLightSeed', new THREE.BufferAttribute(data.seeds, 2));
+        if (data.silCount > 0) {
+          silGeo.setAttribute('position', new THREE.BufferAttribute(data.silPositions, 3));
+          silGeo.setAttribute('aSide', new THREE.BufferAttribute(data.silSides, 1));
+          silGeo.setIndex(new THREE.BufferAttribute(data.silIndices, 1));
+        }
         hasFarLights = true;
       } else {
         hasFarLights = false;
       }
       farLightPoints.geometry = geo;
+      farLightSilhouettes.geometry = silGeo;
       old.dispose();
+      oldSil.dispose();
       syncVisibility();
     },
     setLamps: (xz, dirs) => {
@@ -1429,6 +1506,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       lampMaterial.dispose();
       farLightPoints.geometry.dispose();
       farLightMaterial.dispose();
+      farLightSilhouettes.geometry.dispose();
+      farSilMaterial.dispose();
       cityLightPoints.geometry.dispose();
       cityLightMaterial.dispose();
       lampMesh3D.geometry.dispose();
@@ -1447,6 +1526,7 @@ export function updateBuildingFieldEye(handle: BuildingFieldHandle, camera: THRE
   handle.litMesh.position.copy(camera.position);
   handle.windowMesh.position.copy(camera.position);
   handle.lampPoints.position.copy(camera.position);
+  handle.farLightSilhouettes.position.copy(camera.position);
   handle.farLightPoints.position.copy(camera.position);
   handle.cityLightPoints.position.copy(camera.position);
   handle.lampMesh3D.position.copy(camera.position);

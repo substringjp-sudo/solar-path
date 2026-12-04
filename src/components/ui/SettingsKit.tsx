@@ -3,8 +3,8 @@
  * 규칙은 한 줄씩: 제목은 `SheetHeader`, 묶음 이름은 `SectionLabel`, 켜고 끄는 줄은 `ToggleRow`, 하나 고르기는 `Segmented`.
  * 값은 전부 `theme/tokens` 에서 — 여기서 새 크기·색을 만들지 않습니다.
  */
-import React from 'react';
-import { Pressable, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Pressable, Text, View } from 'react-native';
 import { X } from 'lucide-react-native';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { radius, space, type, tint, TOUCH, icon as iconSize } from '../../theme/tokens';
@@ -44,8 +44,35 @@ export const SectionLabel: React.FC<{ children: string; trailing?: string }> = (
 /** 켜졌을 때 알약이 이 모양(구름·별 등)으로 바뀝니다. */
 export type ToggleGlyph = { Icon: React.ComponentType<{ size?: number; color?: string; fill?: string; strokeWidth?: number }>; color: string };
 
+const SWITCH_TRAVEL_X = 56 - RING.thin * 2 - 3 - 30;
+
 export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => void; label: string; testID?: string; glyph?: ToggleGlyph }> = ({ value, onChange, label, testID, glyph }) => {
   const s = useStyles();
+  const prog = useRef(new Animated.Value(value ? 1 : 0)).current;
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+    Animated.spring(prog, {
+      toValue: value ? 1 : 0,
+      stiffness: 320,
+      damping: 23,
+      mass: 0.75,
+      useNativeDriver: true,
+    }).start();
+  }, [value, prog]);
+
+  const translateX = prog.interpolate({ inputRange: [0, 1], outputRange: [0, SWITCH_TRAVEL_X] });
+  const offOpacity = prog.interpolate({ inputRange: [0, 0.42, 0.65], outputRange: [1, 0.5, 0], extrapolate: 'clamp' });
+  const offScaleX = prog.interpolate({ inputRange: [0, 0.55], outputRange: [1, 0.45], extrapolate: 'clamp' });
+  const offScaleY = prog.interpolate({ inputRange: [0, 0.55], outputRange: [1, 1.45], extrapolate: 'clamp' });
+  const onOpacity = prog.interpolate({ inputRange: [0.22, 0.55, 1], outputRange: [0, 0.9, 1], extrapolate: 'clamp' });
+  const onScale = prog.interpolate({ inputRange: [0.2, 0.85, 1], outputRange: [0.35, 1.06, 1], extrapolate: 'clamp' });
+  const onRotate = prog.interpolate({ inputRange: [0, 1], outputRange: ['-26deg', '0deg'] });
+
   return (
     <Pressable
       testID={testID}
@@ -54,14 +81,34 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
       accessibilityState={{ checked: value }}
       accessibilityLabel={label}
       hitSlop={10}
-      style={[s.toggle, value ? s.toggleOn : s.toggleOff, { justifyContent: value ? 'flex-end' : 'flex-start' }]}
+      style={[s.toggle, value ? s.toggleOn : s.toggleOff]}
     >
-      {/* 켜짐: 속이 찬 손잡이 + 틈 + 고리(촬영 버튼과 같은 규칙). 꺼짐: 속이 빈 작은 점. */}
-      {value && glyph ? (
-        <View style={s.glyphBox}><glyph.Icon size={17} color={glyph.color} fill={glyph.color} strokeWidth={2} /></View>
-      ) : (
-        <View style={value ? s.knobOn : s.knobOff} />
-      )}
+      {/* 꺼짐 알약이 오른쪽으로 미끄러지며 좁아지고, 켜짐 손잡이·아이콘이 회전하며 피어오르는 변신 애니메이션 */}
+      <Animated.View style={[s.glyphBox, { transform: [{ translateX }] }]}>
+        <Animated.View
+          style={[
+            s.knobOffAnim,
+            { opacity: offOpacity, transform: [{ scaleX: offScaleX }, { scaleY: offScaleY }] },
+          ]}
+        />
+        {glyph ? (
+          <Animated.View
+            style={[
+              s.glyphLayer,
+              { opacity: onOpacity, transform: [{ scale: onScale }, { rotate: onRotate }] },
+            ]}
+          >
+            <glyph.Icon size={17} color={glyph.color} fill={glyph.color} strokeWidth={2} />
+          </Animated.View>
+        ) : (
+          <Animated.View
+            style={[
+              s.knobOnAnim,
+              { opacity: onOpacity, transform: [{ scale: onScale }] },
+            ]}
+          />
+        )}
+      </Animated.View>
     </Pressable>
   );
 };
@@ -113,9 +160,12 @@ const useStyles = makeStyles((color) => ({
   toggleOn: { backgroundColor: color.panel, borderColor: color.text },
   toggleOff: { backgroundColor: color.panel, borderColor: color.text },
   knobOn: { width: 30, height: 17, borderRadius: 8.5, backgroundColor: color.accent },
+  knobOnAnim: { position: 'absolute', width: 30, height: 17, borderRadius: 8.5, backgroundColor: color.accent },
   glyphBox: { width: 30, height: 17, alignItems: 'center', justifyContent: 'center' },
+  glyphLayer: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   knobOnCore: { flex: 1, borderRadius: 6, backgroundColor: color.accent },
   knobOff: { width: 20, height: 8, borderRadius: 4, marginLeft: 5, backgroundColor: color.textMute },
+  knobOffAnim: { position: 'absolute', width: 20, height: 8, borderRadius: 4, backgroundColor: color.textMute },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 40, paddingVertical: 2 },
   rowIcon: { width: 32, height: 32, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   rowText: { flex: 1, minWidth: 0 },

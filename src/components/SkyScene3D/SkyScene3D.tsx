@@ -2624,6 +2624,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     buildingField.lampPoints.renderOrder = -0.465;
     scene.add(buildingField.lampPoints);
     assignLayer(buildingField.lampPoints, LAYER_MID);
+    buildingField.farLightSilhouettes.renderOrder = -0.4645;
+    scene.add(buildingField.farLightSilhouettes);
+    assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
     buildingField.farLightPoints.renderOrder = -0.464;
     scene.add(buildingField.farLightPoints);
     assignLayer(buildingField.farLightPoints, LAYER_MID);

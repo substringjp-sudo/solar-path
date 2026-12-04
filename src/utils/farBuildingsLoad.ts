@@ -209,6 +209,13 @@ export interface FarBuildingLightData {
   /** [turnOffThreshold(0..1), toneSeed(0..1)] × count */
   seeds: Float32Array;
   count: number;
+  /** 건물별 세로 어두운 실루엣 띠 정점 [eastM, y, southM] × (silCount * 4) */
+  silPositions: Float32Array;
+  /** 실루엣 좌(-1)/우(+1) 방향 × (silCount * 4) */
+  silSides: Float32Array;
+  /** 실루엣 삼각형 인덱스 (Uint16Array, 건물당 6개, 최대 15,000채) */
+  silIndices: Uint16Array;
+  silCount: number;
 }
 
 function hash01(a: number, b: number, c: number): number {
@@ -234,7 +241,11 @@ export function buildFarBuildingLights(
 
   const posList: number[] = [];
   const seedList: number[] = [];
+  const silPos: number[] = [];
+  const silSides: number[] = [];
+  const silIdx: number[] = [];
   let count = 0;
+  let silCount = 0;
   for (const pick of all) {
     if (count >= maxPoints) break;
     const b = pick.item;
@@ -244,16 +255,30 @@ export function buildFarBuildingLights(
     const dM = Math.hypot(eastM, southM);
     const floors = Math.max(1, Math.min(maxFloorsPerBldg, Math.round((usableH / floorHeightM) * Math.min(1, 3500 / Math.max(dM, 1)))));
     const stepY = usableH / floors;
+    const countBefore = count;
     for (let f = 0; f < floors && count < maxPoints; f++) {
       const h1 = hash01(eastM, southM, f + 1);
       const h2 = hash01(eastM + 17.3, southM - 11.7, f + 5);
       const h3 = hash01(eastM - 9.1, southM + 23.4, f + 13);
-      const jx = (h1 - 0.5) * 5.0;
-      const jz = (h2 - 0.5) * 5.0;
+      // 실루엣 띠 안쪽에 불빛이 놓이도록 좌우 흔들림을 좁힙니다.
+      const jx = (h1 - 0.5) * 0.8;
+      const jz = (h2 - 0.5) * 0.8;
       const localY = b.minHeightM + (f + 0.5) * stepY;
       posList.push(eastM + jx, localY, southM + jz);
       seedList.push(h3, h2);
       count++;
+    }
+    if (count > countBefore && silCount < 15000) {
+      const base = silCount * 4;
+      silPos.push(
+        eastM, b.minHeightM, southM,
+        eastM, b.minHeightM, southM,
+        eastM, b.heightM, southM,
+        eastM, b.heightM, southM,
+      );
+      silSides.push(-1, 1, 1, -1);
+      silIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      silCount++;
     }
   }
   if (count === 0) return null;
@@ -261,6 +286,10 @@ export function buildFarBuildingLights(
     positions: new Float32Array(posList),
     seeds: new Float32Array(seedList),
     count,
+    silPositions: new Float32Array(silPos),
+    silSides: new Float32Array(silSides),
+    silIndices: new Uint16Array(silIdx),
+    silCount,
   };
 }
 
