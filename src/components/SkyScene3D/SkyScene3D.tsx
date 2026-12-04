@@ -126,6 +126,7 @@ import {
 import { fetchNearbyBuildings, BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildingTiles';
 import type { LoadProgress } from '../../utils/loadProgress';
 import { buildFarBuildingLights, loadFarBuildings, type FarTileData } from '../../utils/farBuildingsLoad';
+import { buildCityLightPoints } from '../../utils/cityLightPoints';
 import { fetchUrbanMask } from '../../utils/mvtTiles';
 import { type BuildingCover } from '../../utils/demBuildingFlatten';
 import {
@@ -508,6 +509,17 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
     field.setFarBuildingLights(buildFarBuildingLights(combined.values(), lat, lng));
+  };
+  /** 먼 도시(24~330 km) 불빛 점: 밤 불빛 지도와 건물 좌표 원점(bldCenterRef)이 같을 때만 다시 만듭니다. */
+  const cityLightKeyRef = useRef('');
+  const applyCityLights = (lat: number, lng: number) => {
+    const field = buildingFieldRef.current;
+    const map = nightLightsRef.current;
+    if (!field || !map) return;
+    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}`;
+    if (cityLightKeyRef.current === key) return;
+    cityLightKeyRef.current = key;
+    field.setCityLights(buildCityLightPoints(map, lat, lng));
   };
   /** 핸들(한 번만 만들어짐)이 읽는 관측 중심 위경도 — 매 렌더 갱신 */
   const bldCenterRef = useRef<{ lat: number; lng: number }>({ lat: 0, lng: 0 });
@@ -2583,6 +2595,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     buildingField.farLightPoints.renderOrder = -0.464;
     scene.add(buildingField.farLightPoints);
     assignLayer(buildingField.farLightPoints, LAYER_MID);
+    buildingField.cityLightPoints.renderOrder = -0.463;
+    scene.add(buildingField.cityLightPoints);
+    assignLayer(buildingField.cityLightPoints, LAYER_MID);
     scene.add(buildingField.distMesh);
     assignLayer(buildingField.distMesh, LAYER_TERRAIN_DIST);
     scene.add(buildingField.litMesh);
@@ -4003,6 +4018,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         computeNightWindowRate(localHour),
         computeNightWindowGlow(sunAltRef.current, cityLightsOn, localNorm),
       );
+      // 먼 도시 불빛: 지역 빛지도 배율 없이 밤 정도만(시골에서도 멀리 큰 도시는 보임). 점은 위치 바뀔 때만 다시 만듭니다.
+      {
+        const ct = Math.max(0, Math.min(1, (6.0 - sunAltRef.current) / 10.0));
+        buildingFieldRef.current.setCityLightGlow(cityLightsOn ? ct * ct * (3 - 2 * ct) : 0);
+        applyCityLights(bldCenterRef.current.lat, bldCenterRef.current.lng);
+      }
       const lampT = cityLightsOn ? Math.max(0, Math.min(1, (6.5 - sunAltRef.current) / 7.5)) : 0;
       const lampRegion = 0.25 + 0.75 * Math.max(0, Math.min(1, localNorm));
       const lampTime = 0.65 + 0.35 * cityTimeScale;
