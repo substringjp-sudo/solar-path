@@ -516,10 +516,14 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const field = buildingFieldRef.current;
     const map = nightLightsRef.current;
     if (!field || !map) return;
-    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}`;
+    // 건물 불빛 타일이 이미 읽힌 곳은 틈 메우기 점을 비웁니다 — 읽힌 타일 수가 바뀌면 다시 만듭니다.
+    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightTilesRef.current.size}|${farTilesRef.current.size}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
-    field.setCityLights(buildCityLightPoints(map, lat, lng));
+    const covered = new Set<string>();
+    for (const k of farLightTilesRef.current.keys()) covered.add(k);
+    for (const k of farTilesRef.current.keys()) covered.add(k);
+    field.setCityLights(buildCityLightPoints(map, lat, lng, { coveredTiles: covered }));
   };
   /** 핸들(한 번만 만들어짐)이 읽는 관측 중심 위경도 — 매 렌더 갱신 */
   const bldCenterRef = useRef<{ lat: number; lng: number }>({ lat: 0, lng: 0 });

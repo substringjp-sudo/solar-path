@@ -7,7 +7,8 @@
  * 눈에 닿는지는 정점 셰이더가 지구 곡률(수평선 거리)로 가릅니다.
  */
 import { lonLatToEastSouth } from './farBuildings';
-import type { NightLights } from './cityLightMap';
+import { lightAt, type NightLights } from './cityLightMap';
+import { lonLatToTileXY } from './mvtTiles';
 
 export interface CityLightPointData {
   /** [eastM, localY, southM] × count */
@@ -18,6 +19,8 @@ export interface CityLightPointData {
   amps: Float32Array;
   /** 점마다 크기(건물 불빛 점 크기 배수) */
   sizes: Float32Array;
+  /** 1 = 틈 메우기 점(1~36 km, 지형 고도 따름·바다 위 제외), 0 = 먼 도시 점(24 km~, 해수면) */
+  mids: Float32Array;
   count: number;
 }
 
@@ -32,7 +35,7 @@ export function buildCityLightPoints(
   map: NightLights,
   lat0: number,
   lon0: number,
-  opts: { minDistKm?: number; maxDistKm?: number; maxPoints?: number; minL?: number } = {},
+  opts: { minDistKm?: number; maxDistKm?: number; maxPoints?: number; minL?: number; coveredTiles?: ReadonlySet<string> } = {},
 ): CityLightPointData | null {
   const minDistKm = opts.minDistKm ?? 24;
   const maxDistKm = opts.maxDistKm ?? 330;
@@ -78,6 +81,7 @@ export function buildCityLightPoints(
   const seed: number[] = [];
   const amps: number[] = [];
   const sizes: number[] = [];
+  const mids: number[] = [];
   let count = 0;
   for (const c of cells) {
     if (count >= maxPoints) break;
@@ -98,7 +102,42 @@ export function buildCityLightPoints(
       seed.push(h3, h4);
       amps.push(ampEach * (0.7 + 0.6 * h1));
       sizes.push(c.size * (0.85 + 0.3 * h2));
+      mids.push(0);
       count++;
+    }
+  }
+  // 틈 메우기: 가까운 건물(1 km 안)과 건물 불빛 타일이 닿는 곳 사이·바깥(1.2~36 km)은 건물 자료가 비어 어둡습니다.
+  // 빛지도(쌍선형으로 부드럽게)가 밝은 곳에 고리 모양 성긴 격자(간격 = max(250 m, 거리의 3%))로 점을 놓고,
+  // 이미 건물 불빛 타일이 읽힌 곳은 비웁니다. 높이는 정점 셰이더가 지형 고도를 따라가고, 바다 위는 거릅니다.
+  {
+    const covered = opts.coveredTiles;
+    const midMax = 14000 + 9000;
+    let midCount = 0;
+    for (let r = 1200, ring = 0; r < 36000 && count < midMax; ring++) {
+      const stepM = Math.max(250, r * 0.03);
+      const n = Math.max(6, Math.round((2 * Math.PI * r) / stepM));
+      for (let j = 0; j < n && midCount < 9000; j++) {
+        const h1 = hash01(ring, j, 71), h2 = hash01(ring + 3.3, j - 5.1, 83), h3 = hash01(ring - 7.7, j + 2.2, 97), h4 = hash01(ring + 1.9, j + 8.4, 101);
+        const az = ((j + h1) / n) * 2 * Math.PI;
+        const rr = r + (h2 - 0.5) * stepM;
+        const eastM = Math.sin(az) * rr, southM = -Math.cos(az) * rr;
+        const lat = lat0 - southM / 111200;
+        const lon = lon0 + eastM / (111200 * cosLat);
+        const L = lightAt(map, lat, lon);
+        if (L < 0.02 || h3 > Math.min(1, L * 2.5)) continue;
+        if (covered && covered.size > 0) {
+          const t = lonLatToTileXY(lat, lon, 14);
+          if (covered.has(`${t.z}/${t.x}/${t.y}`)) continue;
+        }
+        const w = L * (stepM / 250);
+        pos.push(eastM, 6 + h4 * 40, southM);
+        seed.push(h3 * 0.999, h4);
+        amps.push(Math.min(1.7, 0.35 + 1.0 * Math.sqrt(w)) * (0.75 + 0.5 * h1));
+        sizes.push(Math.min(6.5, 1.9 + 1.2 * Math.sqrt(w)) * (0.9 + 0.2 * h2));
+        mids.push(1);
+        count++; midCount++;
+      }
+      r += stepM;
     }
   }
   if (count === 0) return null;
@@ -107,6 +146,7 @@ export function buildCityLightPoints(
     seeds: new Float32Array(seed),
     amps: new Float32Array(amps),
     sizes: new Float32Array(sizes),
+    mids: new Float32Array(mids),
     count,
   };
 }

@@ -284,6 +284,7 @@ const CITY_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main(
 attribute vec2 aLightSeed;
 attribute float aAmp;
 attribute float aSize;
+attribute float aMid;
 uniform float uLampPx;
 uniform float uWinRate;
 uniform float uCityGlow;
@@ -295,10 +296,15 @@ void main() {
   // 밤이 깊어 창문 점등률이 낮아져도 큰 도시는 대부분 켜져 있음(0.30~1.0)
   float keep = clamp(0.30 + 0.70 * uWinRate / 0.46, 0.0, 1.0);
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
-  float h = position.y;
+  // 틈 메우기 점(aMid=1)은 지형 고도를 따라가고 바다 위(고도 ≈ 0)는 지웁니다. 먼 도시 점은 해수면 기준.
+  bool hasDem = uDemValid > 0.5 || uDemFarValid > 0.5;
+  float gElev = aMid > 0.5 ? bf_groundElev(g) : 0.0;
+  float seaCut = (aMid > 0.5 && hasDem && gElev < 0.8) ? 0.0 : 1.0;
+  float h = position.y + gElev;
   float dHor = sqrt(2.0 * GP_R_EARTH * max(eyeElevM, 0.0)) + sqrt(2.0 * GP_R_EARTH * max(h, 0.0));
-  float vis = 1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d);
-  float nearIn = smoothstep(24000.0, 34000.0, d);
+  float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut;
+  float nearIn = mix(smoothstep(24000.0, 34000.0, d),
+                     smoothstep(900.0, 1500.0, d) * (1.0 - smoothstep(26000.0, 38000.0, d)), aMid);
   if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
@@ -1261,6 +1267,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         geo.setAttribute('aLightSeed', new THREE.BufferAttribute(data.seeds, 2));
         geo.setAttribute('aAmp', new THREE.BufferAttribute(data.amps, 1));
         geo.setAttribute('aSize', new THREE.BufferAttribute(data.sizes, 1));
+        geo.setAttribute('aMid', new THREE.BufferAttribute(data.mids, 1));
         hasCityLights = true;
       } else {
         hasCityLights = false;
