@@ -257,6 +257,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   onTlVideoSecChange,
 }) => {
   const [width, setWidth] = useState(RULER_WIDTH);
+  const [stripW, setStripW] = useState(0);
   const isParamAvailable = useCallback((p: SandboxDialParam): boolean => {
     if (hiddenParams && hiddenParams.includes(p)) return false;
     if (shutterDisabled && p === 'shutter') return false;
@@ -1138,7 +1139,10 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       }}
     >
       {/* 1. 슬라이더 위 7개 항목(날짜 · 시간 · 노출 · 줌 · 높이 · ISO · 셔터) 선택 바 */}
-      <View style={[styles.paramStrip, paramTrailing ? { justifyContent: 'flex-start' } : null]}>
+      <View
+        style={[styles.paramStrip, paramTrailing ? { justifyContent: 'center' } : null]}
+        onLayout={(e) => { const w = Math.round(e.nativeEvent.layout.width); setStripW(prev => (prev === w ? prev : w)); }}
+      >
         {visibleParamTabs.map(tab => {
           const selected = activeParam === tab.id;
           const isDisabled = !!tab.disabled;
@@ -1158,6 +1162,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               style={[
                 styles.paramTab,
                 paramTrailing ? styles.paramTabFixed : null,
+                !paramTrailing && stripW > 0 && visibleParamTabs.length > 0
+                  ? { flex: 0, width: Math.floor((stripW - 16 - 3 * (visibleParamTabs.length - 1)) / visibleParamTabs.length) }
+                  : null,
                 selected && styles.paramTabActive,
                 isDisabled && { opacity: 0.35 },
               ]}
@@ -1187,7 +1194,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             </Pressable>
           );
         })}
-        {paramTrailing}
+        {paramTrailing ? <View pointerEvents="none" style={styles.paramTrailingCorner}>{paramTrailing}</View> : null}
       </View>
 
       {/* 2. 선택된 항목 중앙 큰 숫자 + 우측 보조 버튼(달력 / 지금 / Auto 초기화) */}
@@ -1372,6 +1379,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     gap: 3,
     marginBottom: 4,
+    minHeight: 36,
   },
   paramTab: {
     flex: 1,
@@ -1385,7 +1393,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.10)',
     backgroundColor: 'rgba(15, 23, 42, 0.32)',
   },
-  paramTabFixed: { flex: 0, width: 54 },
+  paramTabFixed: { flex: 0, width: 60 },
+  paramTrailingCorner: { position: 'absolute', right: 10, top: -2, alignItems: 'flex-end' },
   paramTabActive: {
     borderColor: 'rgba(56, 189, 248, 0.75)',
     backgroundColor: `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha * 0.9})`,

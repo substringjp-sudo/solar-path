@@ -8,6 +8,7 @@
  * 시각을 바꾸는 일은 모두 `onSlideStart` → `onPick` → `onSlideEnd` 로 알립니다("time" 은 하루 안에서 끄는 것, "date" 는 날짜가 바뀌는 것 — 하늘 화면이 날씨를 새로 받는 때가 다릅니다).
  * 안의 내용(`simBody` · `sandbox.*`)은 부르는 쪽이 넣습니다: 기존 조작부를 그대로 재사용합니다.
  */
+import { ForceScheme } from '../../theme/useTheme';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Bookmark, Camera, LocateFixed } from 'lucide-react-native';
@@ -179,6 +180,12 @@ export const SkyFrame: React.FC<Props> = ({
         </GlassSurface>
       );
     };
+  }
+
+  // 하늘 위 유리 패널은 늘 어둡습니다 → 안의 공용 부품(ToggleRow 등)도 어두운 팔레트로 고정.
+  if (typeof expanded === 'function') {
+    const inner = expanded;
+    expanded = (maxH: number) => <ForceScheme scheme="dark">{inner(maxH)}</ForceScheme>;
   }
 
   const dockChips: BottomDockChip[] = [];

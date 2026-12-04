@@ -17,7 +17,7 @@ import { getCachedNightLights, loadNightLights } from '../../utils/nightLightsAs
 import { Sun, Moon, Sparkles, Star, Cloud, Navigation, X, Milestone, Building, Building2, Info } from 'lucide-react-native';
 import { color as DARK, dataColor as DARK_DATA, radius, mono, tint } from '../../theme/tokens';
 import { PressScale } from '../ui';
-import { OVERLAY_THEME } from '../../theme/useTheme';
+import { OVERLAY_THEME, makeStyles, useThemeColors } from '../../theme/useTheme';
 
 interface LayerControlModalProps {
   visible: boolean;
@@ -55,6 +55,8 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   onChangeSkySettings,
   far,
 }) => {
+  const DARK = useThemeColors();
+  const styles = useStyles();
   const language = useCelestialStore(st => st.language);
   const expertMode = useCelestialStore(st => st.expertMode);
   const location = useCelestialStore(st => st.location);
@@ -269,7 +271,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((DARK) => ({
   backdrop: {
     flex: 1,
     backgroundColor: DARK.scrim,
@@ -470,4 +472,4 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     color: DARK.textDim,
   },
-});
+}));

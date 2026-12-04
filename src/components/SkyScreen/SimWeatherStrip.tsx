@@ -32,20 +32,19 @@ export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null 
   if (!kind && !grade) return null;
   const k = kind ? KIND[kind] : null;
   const g = grade ? GRADE[grade] : null;
-  const pm = obs?.pm25 != null && Number.isFinite(obs.pm25) ? `PM2.5 ${Math.round(obs.pm25)}` : obs?.pm10 != null && Number.isFinite(obs.pm10) ? `PM10 ${Math.round(obs.pm10)}` : null;
   return (
     <View testID="sim-weather-strip" style={styles.box}>
       {k ? (
         <View style={styles.cell}>
-          <k.Icon size={15} color={TEXT} />
+          <k.Icon size={11} color={TEXT} />
           <Text numberOfLines={1} style={styles.main}>{L3(language, k.ko, k.en, k.ja)}</Text>
         </View>
       ) : null}
       {g ? (
         <View style={styles.cell}>
-          <Wind size={13} color={g.color} />
+          <Wind size={10} color={g.color} />
           <Text numberOfLines={1} style={[styles.sub, { color: g.color }]}>
-            {`${L3(language, '미세먼지', 'Dust', '微粒子')} ${L3(language, g.ko, g.en, g.ja)}${pm ? ` · ${pm}` : ''}`}
+            {L3(language, g.ko, g.en, g.ja)}
           </Text>
         </View>
       ) : null}
@@ -54,8 +53,8 @@ export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null 
 };
 
 const styles = StyleSheet.create({
-  box: { flex: 1, minWidth: 0, justifyContent: 'center', gap: 2, paddingLeft: 10, paddingVertical: 2 },
-  cell: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  main: { color: TEXT, fontSize: 13, fontWeight: '700' },
-  sub: { fontSize: 11.5, fontWeight: '600', flexShrink: 1 },
+  box: { alignItems: 'flex-end', gap: 1 },
+  cell: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  main: { color: TEXT, fontSize: 10, fontWeight: '600' },
+  sub: { fontSize: 10, fontWeight: '600' },
 });

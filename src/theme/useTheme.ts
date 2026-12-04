@@ -8,13 +8,21 @@
  *   const useStyles = makeStyles((color) => ({ box: { backgroundColor: color.panel } }));
  *   function Comp() { const color = useThemeColors(); const styles = useStyles(); … }
  */
+import React from 'react';
 import { StyleSheet, useColorScheme } from 'react-native';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { palettes, color as DARK, type Palette, type DataPalette, type Scheme } from './tokens';
 
+/** 어두운 유리 위에 얹히는 부분(하늘 위 가운데 패널)은 모드와 상관없이 어두운 팔레트를 쓰게 합니다. */
+const ForcedScheme = React.createContext<Scheme | null>(null);
+export const ForceScheme: React.FC<{ scheme: Scheme; children?: React.ReactNode }> = ({ scheme, children }) =>
+  React.createElement(ForcedScheme.Provider, { value: scheme }, children);
+
 export function useScheme(): Scheme {
+  const forced = React.useContext(ForcedScheme);
   const mode = useCelestialStore((s) => s.themeMode);
   const system = useColorScheme();
+  if (forced) return forced;
   if (mode === 'light' || mode === 'dark') return mode;
   return system === 'light' ? 'light' : 'dark';
 }

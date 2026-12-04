@@ -136,13 +136,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
     return setMapVisible ? (
       <PressScale
+        key={isGlass ? 'place-g' : 'place-s'}
         testID="hdr-place"
         onPress={() => setMapVisible(true)}
-        style={[styles.pillBtn, !isGlass && styles.solidSurface]}
+        style={[styles.pillBtn, isGlass ? styles.glassFill : styles.solidSurface]}
         accessibilityLabel={placeLabelText}
         accessibilityRole="button"
       >
-        {isGlass ? <GlassSurface style={StyleSheet.absoluteFill} /> : null}
         <MapPin size={12} color={isGlass ? TEXT : color.accent} />
         <Text
           style={[styles.pillText, isGlass ? [{ color: TEXT }, glassTextShadow] : null]}
@@ -246,23 +246,22 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               testID="hdr-layers"
               onPress={skyHeaderActions.openLayers}
               onLongPress={skyHeaderActions.openDev}
-              style={styles.circleBtn}
+              style={[styles.circleBtn, styles.glassFill]}
               accessibilityLabel={t('layerTitle', language)}
               accessibilityRole="button"
             >
-              <GlassSurface style={StyleSheet.absoluteFill} />
               <SlidersHorizontal size={15} color={TEXT} />
             </PressScale>
           )}
 
           <PressScale
+            key={isGlass ? 'set-g' : 'set-s'}
             testID="hdr-settings"
             onPress={() => setSettingsVisible(true)}
-            style={[styles.circleBtn, !isGlass && styles.solidSurface]}
+            style={[styles.circleBtn, isGlass ? styles.glassFill : styles.solidSurface]}
             accessibilityLabel={t('settings', language)}
             accessibilityRole="button"
           >
-            {isGlass ? <GlassSurface style={StyleSheet.absoluteFill} /> : null}
             <Settings size={15} color={isGlass ? TEXT : color.textDim} />
           </PressScale>
         </View>
@@ -367,6 +366,12 @@ const useStyles = makeStyles((color) => ({
     borderWidth: 1,
     borderColor: color.border,
     backgroundColor: color.panel,
+  },
+  /** 하늘 탭의 유리 바탕 — 자식 View 가 아니라 버튼 자신에 칠해, 데이터 탭을 다녀와도 투명해지지 않게 합니다. */
+  glassFill: {
+    backgroundColor: 'rgba(14, 20, 34, 0.56)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.11)',
   },
   dotBadge: {
     position: 'absolute',

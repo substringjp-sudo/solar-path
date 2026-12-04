@@ -1832,7 +1832,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           telephotoX={expertMode ? teleX : 1}
           onChangeTelephoto={setTeleX}
           showLensInfo={expertMode}
-          eyeHeightM={expertMode ? eyeH : undefined}
+          eyeHeightM={eyeH}
           exposureScale={
             expertMode && !ascended && sandboxShootMode === 'photo'
               ? Math.pow(2, sandboxExposure + computeManualEvOffset(sandboxExpoAdvice, sandboxIso, sandboxShutterS))
@@ -2263,23 +2263,6 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                 && !isTimeMachineEnabled
                 && Math.abs(currentTime.getTime() - Date.now()) <= 60_000
               }
-              showNow={
-                isTimeMachineEnabled
-                || Math.abs(currentTime.getTime() - Date.now()) > 60_000
-                || (homeCoords != null && distanceM(homeCoords, { latitude, longitude }) > 20)
-              }
-              onNow={() => {
-                if (expertMode) {
-                  useCelestialStore.getState().pinTime(new Date());
-                } else {
-                  setTimeMachineEnabled?.(false);
-                }
-                if (homeCoords && distanceM(homeCoords, { latitude, longitude }) > 20) {
-                  glide.cancel();
-                  sceneRef.current?.setEyeLocation?.(homeCoords.latitude, homeCoords.longitude);
-                  setSpot(homeCoords);
-                }
-              }}
               onOpenCalendar={onOpenDatePicker}
               paramTrailing={expertMode ? undefined : <SimWeatherStrip language={language} obs={interpolatedWeather?.[0]} />}
               onTimeDragStart={() => handleBarSlidingStart('time')}
