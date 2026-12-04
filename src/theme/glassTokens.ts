@@ -88,15 +88,16 @@ export function glassBackdrop(backdrop: RGB, scrim: number, blur: boolean): [num
  */
 import type { Palette, Scheme } from './tokens';
 
-/** 굵은 테두리 규칙(촬영 버튼의 "꽉 찬 속 + 틈 + 굵은 고리"를 인터페이스 전체로 — docs/wiki/ui-guide.md). */
-export const SHELL_BORDER = 2;
+/** 모든 객체(버튼 · 칩 · 탭 · 스위치 · 슬라이더 · 셔터 · 패널)를 감싸는 공통 테두리 두께·간격 규칙. */
+export const RING_BORDER = 2;
+export const SHELL_BORDER = RING_BORDER;
 export const RING = {
-  /** 칩 · 탭 · 헤더 버튼의 고리. */
-  thin: 2,
-  /** 40px 이상 둥근 버튼 · 슬라이더 트랙 · 토글의 고리. */
-  mid: 3,
-  /** 촬영 버튼 고리. */
-  thick: 4,
+  /** 모든 객체를 감싸는 통일 테두리 두께. */
+  stroke: RING_BORDER,
+  /** 기존 참조 호환 별칭(모두 RING_BORDER 로 통일). */
+  thin: RING_BORDER,
+  mid: RING_BORDER,
+  thick: RING_BORDER,
   /** 고리와 속 사이 틈(면 색으로 채움). */
   gap: 2,
   /** 눈금 굵기(주 · 중 · 소). */

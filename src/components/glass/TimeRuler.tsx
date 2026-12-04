@@ -11,7 +11,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Sun } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
-import { TEXT } from '../../theme/glassTokens';
+import { TEXT, RING } from '../../theme/glassTokens';
 import { dateLabel, dragTimeMs, daySwipeSteps, edgeAutoScroll, EDGE_TIME_MAX_MS_PER_SEC, markerX, PX_PER_HOUR, rulerBand, rulerFade, rulerTicks, RULER_WIDTH, timeText, type ScoreSample } from '../../utils/timeRuler';
 import { L3 } from '../../utils/i18n';
 import { GlassChip } from './GlassChip';
@@ -511,7 +511,7 @@ const styles = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    borderWidth: 1.4,
+    borderWidth: RING.stroke,
     borderColor: DARK.accent,
     alignItems: 'center',
     justifyContent: 'center',

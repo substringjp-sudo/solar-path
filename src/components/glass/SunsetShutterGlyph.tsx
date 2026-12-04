@@ -12,6 +12,7 @@ import { Animated, Easing } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, G, Line, Path, Polygon, Rect } from 'react-native-svg';
 import { useGlassInk } from './useGlassTone';
 import { color as DARK } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
 
 export type SunsetShutterVariant = 'sun' | 'astro' | 'timelapse';
 
@@ -106,13 +107,13 @@ export const SunsetShutterGlyph: React.FC<{
           d="M 3.7 50 A 37 37 0 1 1 74.3 50"
           fill="none"
           stroke={WHITE}
-          strokeWidth={3}
+          strokeWidth={RING.stroke}
           strokeLinecap="round"
           strokeDasharray={`2.4 ${DASH_PERIOD - 2.4}`}
           strokeDashoffset={dashOffset as unknown as number}
         />
       ) : (
-        <Path d="M 3.7 50 A 37 37 0 1 1 74.3 50" fill="none" stroke={ringColor} strokeWidth={4} strokeLinecap="round" />
+        <Path d="M 3.7 50 A 37 37 0 1 1 74.3 50" fill="none" stroke={ringColor} strokeWidth={RING.stroke} strokeLinecap="round" />
       )}
 
       {/* 돔 층: 수평선 아래로는 보이지 않게 잘라, 가라앉을 때 선 뒤로 숨습니다 */}

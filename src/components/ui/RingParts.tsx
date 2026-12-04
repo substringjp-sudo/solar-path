@@ -52,12 +52,12 @@ export const RingButton: React.FC<{
   style?: StyleProp<ViewStyle>;
 }> = ({ icon, active = false, onPress, ornament, size = 48, testID, accessibilityLabel, style }) => {
   const ink = useGlassInk();
-  const core = size - 2 * (RING.mid + RING.gap);
+  const core = size - 2 * (RING.stroke + RING.gap);
   const body = (
     <View
       style={[
         styles.ring,
-        { width: size, height: size, borderRadius: size / 2, borderWidth: RING.mid, borderColor: ink.text, backgroundColor: ink.frostBg },
+        { width: size, height: size, borderRadius: size / 2, borderWidth: RING.stroke, borderColor: ink.text, backgroundColor: ink.frostBg },
       ]}
     >
       {active ? <View style={[styles.core, { width: core, height: core, borderRadius: core / 2, backgroundColor: ink.accent }]} /> : null}
@@ -87,7 +87,7 @@ export const RingButton: React.FC<{
 };
 
 const styles = StyleSheet.create({
-  badge: { alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 },
+  badge: { alignItems: 'center', justifyContent: 'center', borderWidth: RING.stroke },
   ring: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   core: { position: 'absolute' },
   iconBox: { alignItems: 'center', justifyContent: 'center' },

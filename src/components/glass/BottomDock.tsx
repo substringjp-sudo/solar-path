@@ -19,6 +19,9 @@ import { getLastModeSlideDir, ModeStrip } from './ModeStrip';
 import { TimeRuler } from './TimeRuler';
 import { ZoomDialPill } from './ZoomDialPill';
 import { color as DARK } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
+
+const SHUTTER_INNER_SIZE = 78 - 2 * (RING.stroke + RING.gap);
 import type { DockStage } from '../../utils/dockStages';
 import type { AppMode } from '../../utils/modeStrip';
 import { dateShort, dayOffset, shiftDays, type ScoreSample } from '../../utils/timeRuler';
@@ -455,7 +458,7 @@ const styles = StyleSheet.create({
     width: 78,
     height: 78,
     borderRadius: 39,
-    borderWidth: 4,
+    borderWidth: RING.stroke,
     borderColor: 'rgba(255,255,255,0.9)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -463,17 +466,17 @@ const styles = StyleSheet.create({
   },
   shutterSunset: { width: 78, height: 78, alignItems: 'center', justifyContent: 'center' },
   shutterClip: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: SHUTTER_INNER_SIZE,
+    height: SHUTTER_INNER_SIZE,
+    borderRadius: SHUTTER_INNER_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   shutterInner: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: SHUTTER_INNER_SIZE,
+    height: SHUTTER_INNER_SIZE,
+    borderRadius: SHUTTER_INNER_SIZE / 2,
     backgroundColor: DARK.accent,
     alignItems: 'center',
     justifyContent: 'center',

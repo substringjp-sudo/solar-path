@@ -44,7 +44,7 @@ export const SectionLabel: React.FC<{ children: string; trailing?: string }> = (
 /** 켜졌을 때 알약이 이 모양(구름·별 등)으로 바뀝니다. */
 export type ToggleGlyph = { Icon: React.ComponentType<{ size?: number; color?: string; fill?: string; strokeWidth?: number }>; color: string };
 
-const SWITCH_TRAVEL_X = 56 - RING.thin * 2 - 3 - 30;
+const SWITCH_TRAVEL_X = 56 - RING.stroke * 2 - RING.gap * 2 - 30;
 
 export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => void; label: string; testID?: string; glyph?: ToggleGlyph }> = ({ value, onChange, label, testID, glyph }) => {
   const s = useStyles();
@@ -156,7 +156,7 @@ const useStyles = makeStyles((color) => ({
   sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: space.lg, marginBottom: space.sm },
   sectionText: { ...type.label, color: color.textDim },
   sectionTrail: { ...type.label, color: color.textMute },
-  toggle: { width: 56, height: 24, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', borderWidth: RING.thin, paddingHorizontal: 1.5 },
+  toggle: { width: 56, height: 24, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', borderWidth: RING.stroke, paddingHorizontal: RING.gap },
   toggleOn: { backgroundColor: color.panel, borderColor: color.text },
   toggleOff: { backgroundColor: color.panel, borderColor: color.text },
   knobOn: { width: 30, height: 17, borderRadius: 8.5, backgroundColor: color.accent },
@@ -171,7 +171,7 @@ const useStyles = makeStyles((color) => ({
   rowText: { flex: 1, minWidth: 0 },
   rowLabel: { ...type.bodyStrong, color: color.text },
   rowHint: { fontSize: 11, color: color.textDim, marginTop: 1 },
-  seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: RING.thin, borderColor: color.text, backgroundColor: color.panel, padding: RING.gap, gap: 3 },
+  seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: RING.stroke, borderColor: color.text, backgroundColor: color.panel, padding: RING.gap, gap: 3 },
   segItem: { flex: 1, minHeight: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
   segItemOn: { backgroundColor: color.accent },
   segText: { ...type.bodyStrong, color: color.textDim },

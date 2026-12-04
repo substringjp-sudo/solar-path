@@ -20,6 +20,9 @@ import type { AppMode } from '../../utils/modeStrip';
 import { dateShort, shiftDays, type ScoreSample } from '../../utils/timeRuler';
 import { type Language } from '../../utils/i18n';
 import { color as DARK } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
+
+const SHUTTER_INNER_SIZE = 78 - 2 * (RING.stroke + RING.gap);
 
 export interface CameraChipSpec {
   id: string;
@@ -228,6 +231,6 @@ const styles = StyleSheet.create({
   panelContent: { padding: 12, gap: 8 },
   shutterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22 },
   side: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  shutterRing: { width: 78, height: 78, borderRadius: 39, borderWidth: 4, borderColor: 'rgba(255,255,255,0.9)', alignItems: 'center', justifyContent: 'center' },
-  shutterInner: { width: 64, height: 64, borderRadius: 32, backgroundColor: DARK.accent, alignItems: 'center', justifyContent: 'center' },
+  shutterRing: { width: 78, height: 78, borderRadius: 39, borderWidth: RING.stroke, borderColor: 'rgba(255,255,255,0.9)', alignItems: 'center', justifyContent: 'center' },
+  shutterInner: { width: SHUTTER_INNER_SIZE, height: SHUTTER_INNER_SIZE, borderRadius: SHUTTER_INNER_SIZE / 2, backgroundColor: DARK.accent, alignItems: 'center', justifyContent: 'center' },
 });
