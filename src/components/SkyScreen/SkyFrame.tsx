@@ -84,12 +84,13 @@ export const SkyFrame: React.FC<Props> = ({
 }) => {
   const ink = useGlassInk();
   const [stage, setStage] = React.useState<DockStage>('min');
+  const [dragging, setDragging] = React.useState(false);
   const [active, setActive] = React.useState<ChipId | 'shoot' | null>(null);
-  const simBodyOpen = mode === 'simulation' && stage !== 'min';
+  const simBodyOpen = mode === 'simulation' && (stage !== 'min' || dragging);
   const simBodyCb = React.useRef(onSimBodyOpenChange);
   simBodyCb.current = onSimBodyOpenChange;
   React.useEffect(() => { simBodyCb.current?.(simBodyOpen); }, [simBodyOpen]);
-  const sandboxSheetOpen = mode === 'sandbox' && stage !== 'min';
+  const sandboxSheetOpen = mode === 'sandbox' && (stage !== 'min' || dragging);
   const sandboxSheetCb = React.useRef(onSandboxSheetOpenChange);
   sandboxSheetCb.current = onSandboxSheetOpenChange;
   React.useEffect(() => { sandboxSheetCb.current?.(sandboxSheetOpen); }, [sandboxSheetOpen]);
@@ -195,6 +196,7 @@ export const SkyFrame: React.FC<Props> = ({
         language={language}
         stage={stage}
         onStageChange={setStageSafe}
+        onDraggingChange={setDragging}
         onDockHeight={onDockHeight}
         expanded={expanded}
         fitContent

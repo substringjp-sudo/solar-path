@@ -76,6 +76,7 @@ export interface BottomDockProps {
   fitContent?: boolean;
   screenH?: number;
   onDockHeight?: (h: number) => void;
+  onDraggingChange?: (dragging: boolean) => void;
   /** 1줄 칩 왼쪽에 놓을 배율 슬라이더(카메라 모드) */
   zoomDial?: {
     magnification: number;
@@ -120,6 +121,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   fitContent = true,
   screenH,
   onDockHeight,
+  onDraggingChange,
   zoomDial = null,
   chips,
   ruler,
@@ -243,6 +245,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       fitContent={fitContent}
       screenH={screenH}
       onFixedHeight={onDockHeight}
+      onDraggingChange={onDraggingChange}
     >
       {(zoomDial || chips.length > 0 || slideState) ? (
         <View

@@ -41,6 +41,8 @@ interface Props {
   hideHandle?: boolean;
   /** 고정부 + 손잡이 줄의 높이가 정해지거나 바뀔 때(px). */
   onFixedHeight?: (h: number) => void;
+  /** 손잡이·고정부 드래그 시작/종료 알림. */
+  onDraggingChange?: (dragging: boolean) => void;
 }
 
 /** 손잡이 줄 높이(px). */
@@ -64,6 +66,7 @@ export const DockSheet: React.FC<Props> = ({
   fitContent = false,
   hideHandle = false,
   onFixedHeight,
+  onDraggingChange,
 }) => {
   const win = useWindowDimensions();
   const H = screenH ?? win.height;
@@ -114,8 +117,8 @@ export const DockSheet: React.FC<Props> = ({
   }, [extra, anim]);
 
   const maxDrag = contentH > 0 ? Math.min(fullExtra, contentH) : fullExtra;
-  const ref = useRef({ stage, onStageChange, extra, maxDrag, fitContent });
-  ref.current = { stage, onStageChange, extra, maxDrag, fitContent };
+  const ref = useRef({ stage, onStageChange, onDraggingChange, extra, maxDrag, fitContent });
+  ref.current = { stage, onStageChange, onDraggingChange, extra, maxDrag, fitContent };
 
   const springTo = (toValue: number) => {
     animTargetRef.current = toValue;
@@ -138,6 +141,7 @@ export const DockSheet: React.FC<Props> = ({
       dragStartRef.current = animValRef.current;
       anim.stopAnimation();
       useCelestialStore.getState().setGestureBlocked(true);
+      ref.current.onDraggingChange?.(true);
     },
     onPanResponderMove: (_, g) => {
       const clamped = Math.max(0, Math.min(ref.current.maxDrag, dragStartRef.current - g.dy));
@@ -146,6 +150,7 @@ export const DockSheet: React.FC<Props> = ({
     onPanResponderRelease: (_, g) => {
       draggingRef.current = false;
       useCelestialStore.getState().setGestureBlocked(false);
+      ref.current.onDraggingChange?.(false);
       markDragEnd();
       const vy = g.vy * 1000;
       let next = dragStage(ref.current.stage, g.dy, vy);
@@ -165,6 +170,7 @@ export const DockSheet: React.FC<Props> = ({
     onPanResponderTerminate: () => {
       draggingRef.current = false;
       useCelestialStore.getState().setGestureBlocked(false);
+      ref.current.onDraggingChange?.(false);
       markDragEnd();
       springTo(ref.current.extra);
     },
@@ -179,7 +185,7 @@ export const DockSheet: React.FC<Props> = ({
     extrapolate: 'clamp',
   });
   const contentOpacity = anim.interpolate({
-    inputRange: [0, 32],
+    inputRange: [0, 16],
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
@@ -249,7 +255,7 @@ export const DockSheet: React.FC<Props> = ({
               </Animated.View>
               <View
                 pointerEvents="box-none"
-                style={[styles.nativeClip, { bottom: fixedH, height: fullExtra > 0 ? fullExtra : 0 }]}
+                style={[styles.nativeClip, { bottom: fixedH, height: sheetSpan }]}
               >
                 <Animated.View
                   testID="dock-expanded"
@@ -330,7 +336,7 @@ const styles = StyleSheet.create({
   expanded: { overflow: 'hidden', position: 'relative' },
   expandedMeasure: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   nativeHandleFloating: { position: 'absolute', left: 0, right: 0, zIndex: 5 },
-  nativeClip: { position: 'absolute', left: 0, right: 0, overflow: 'hidden', justifyContent: 'flex-end' },
+  nativeClip: { position: 'absolute', left: 0, right: 0, overflow: 'hidden', justifyContent: 'flex-start' },
   nativeExpandedSheet: { width: '100%' },
   // Android 제스처 내비게이션의 하단 막대(앱 전환 밀기)와 모드 막대가 겹치지 않게 아래 여백을 더 둡니다.
   fixed: { paddingBottom: Platform.OS === 'android' ? 16 : 4, gap: 2 },
