@@ -4,6 +4,7 @@
  * 현재 관측지·시각의 기온/이슬점/구름/바람/달 수치가 있으면 그 값을 그림과 설명에 그대로 반영합니다.
  */
 import React, { useState } from 'react';
+import { RING } from '../../theme/glassTokens';
 import { ScrollView, Text, View } from 'react-native';
 import Svg, { Circle, Ellipse, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { L3, type Language } from '../../utils/i18n';
@@ -392,8 +393,8 @@ const useStyles = makeStyles((color) => ({
   secLabel: { fontSize: 12, fontWeight: '700', color: color.textMute, letterSpacing: 0.4 },
   pillRow: { gap: 6, paddingVertical: 2 },
   tabPill: {
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.panel,
     borderRadius: radius.pill,
     paddingHorizontal: 12,

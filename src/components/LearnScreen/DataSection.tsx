@@ -5,6 +5,7 @@
  * 먼저 요약해 보여주고, 상세 고리 정보와 전체 원본 JSON은 접어 둡니다.
  */
 import React, { useEffect, useMemo, useState } from 'react';
+import { RING } from '../../theme/glassTokens';
 import { ActivityIndicator, Platform, ScrollView, Text, View } from 'react-native';
 import { Clock, RefreshCw } from 'lucide-react-native';
 import { getInterpolatedWeather, getLastRawWeather, layerWindsFrom, subscribeRawWeather, type CloudPathData, type RawWeatherSnapshot } from '../../utils/weather';
@@ -288,7 +289,7 @@ const useStyles = makeStyles((color) => ({
   syncInfo: { flex: 1, gap: 2 },
   syncTitleRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
   syncValue: { ...type.bodyStrong, color: color.text },
-  pill: { borderWidth: 1, borderColor: color.border, borderRadius: radius.pill, paddingHorizontal: 6, paddingVertical: 1 },
+  pill: { borderWidth: RING.thin, borderColor: color.text, borderRadius: radius.pill, paddingHorizontal: 6, paddingVertical: 1 },
   pillText: { ...type.micro, color: color.textDim },
   refreshBtn: {
     minHeight: TOUCH,
@@ -315,7 +316,7 @@ const useStyles = makeStyles((color) => ({
   },
   tableLabel: { ...type.body, fontSize: 12.5, color: color.textDim, flexShrink: 1 },
   tableVal: { fontFamily: mono, fontSize: 12, color: color.text, flexShrink: 0, maxWidth: '58%', textAlign: 'right' },
-  jsonViewer: { maxHeight: 260, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: '#05070D', padding: 10 },
+  jsonViewer: { maxHeight: 260, borderRadius: radius.sm, borderWidth: RING.thin, borderColor: color.text, backgroundColor: '#05070D', padding: 10 },
   jsonText: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 10, color: '#A5B4FC', lineHeight: 15 },
   sourceFoot: { fontSize: 11.5, color: color.textMute },
 }));

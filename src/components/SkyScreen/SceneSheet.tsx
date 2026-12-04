@@ -10,11 +10,13 @@
  * 글(요약 · 하늘 글)은 `utils/savedScenes.ts` 가 만듭니다. 하늘 위에 떠 있는 것이라 화면 모드와 상관없이 어두운 재질을 씁니다.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { RING } from '../../theme/glassTokens';
 import { Animated, Dimensions, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, MoreHorizontal, X } from 'lucide-react-native';
 import { OverlayButton } from '../ui';
 import { SheetHeader } from '../ui/SettingsKit';
-import { color as DARK, mono, radius } from '../../theme/tokens';
+import { mono, radius } from '../../theme/tokens';
+import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { isReducedMotion } from '../../theme/motion';
 import { L3 } from '../../utils/i18n';
 import { SAVED_SCENE_MAX, SCENE_NAME_MAX, sceneNote, sceneSummary, sunNoteAt, type SavedScene } from '../../utils/savedScenes';
@@ -43,6 +45,7 @@ interface Props {
 }
 
 export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, nowMs, tzHours, onSave, onOpen, onRename, onRemove, onRestoreSamples, onClose }) => {
+  const DARK = useThemeColors(); const styles = useStyles();
   const [mounted, setMounted] = useState(visible);
   const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
   const [name, setName] = useState('');
@@ -238,15 +241,15 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((DARK) => ({
   fill: { flex: 1, justifyContent: 'flex-end' },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: DARK.scrim },
   sheet: {
-    maxHeight: '86%', backgroundColor: DARK.panel, borderColor: DARK.border, borderWidth: 1,
+    maxHeight: '86%', backgroundColor: DARK.panel, borderColor: DARK.text, borderWidth: RING.thin,
     borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingTop: 8,
   },
   dragHandleWrap: { alignItems: 'center', paddingBottom: 6 },
-  dragHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: 'rgba(255, 255, 255, 0.28)' },
+  dragHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: DARK.textMute },
   header: { paddingHorizontal: 16 },
   title: { fontSize: 16, fontWeight: '800', color: DARK.text },
   closeBtn: { width: 32, height: 32 },
@@ -257,10 +260,10 @@ const styles = StyleSheet.create({
   listHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 },
   sampleBtn: { width: 'auto', height: 26, paddingHorizontal: 10 },
   sampleBtnText: { fontSize: 11, fontWeight: '700', color: DARK.accent },
-  card: { gap: 8, padding: 10, backgroundColor: DARK.fill, borderColor: DARK.border, borderWidth: 1, borderRadius: radius.md },
+  card: { gap: 8, padding: 10, backgroundColor: DARK.fill, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.md },
   input: {
     height: 38, paddingHorizontal: 10, fontSize: 14, color: DARK.text,
-    backgroundColor: DARK.panelRaised, borderColor: DARK.borderStrong, borderWidth: 1, borderRadius: radius.sm,
+    backgroundColor: DARK.panelRaised, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.sm,
   },
   editInput: { flex: 1, minWidth: 0, height: 34 },
   summary: { fontFamily: mono, fontSize: 11, color: DARK.textDim },
@@ -270,7 +273,7 @@ const styles = StyleSheet.create({
   saveBtn: { width: 'auto', minWidth: 64, height: 34, paddingHorizontal: 14 },
   saveText: { fontSize: 13, fontWeight: '800', color: DARK.accent },
   empty: { fontSize: 12, color: DARK.textMute, paddingVertical: 12 },
-  row: { gap: 3, padding: 10, backgroundColor: DARK.fill, borderColor: DARK.border, borderWidth: 1, borderRadius: radius.md },
+  row: { gap: 3, padding: 10, backgroundColor: DARK.fill, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.md },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { flex: 1, minWidth: 0, fontSize: 14, fontWeight: '700', color: DARK.text },
   openBtn: { width: 'auto', minWidth: 52, height: 30, paddingHorizontal: 10 },
@@ -280,4 +283,4 @@ const styles = StyleSheet.create({
   menuBtn: { width: 'auto', minWidth: 72, height: 30, paddingHorizontal: 10 },
   menuText: { fontSize: 12, fontWeight: '700', color: DARK.text },
   confirmText: { fontSize: 12, color: DARK.textDim },
-});
+}));

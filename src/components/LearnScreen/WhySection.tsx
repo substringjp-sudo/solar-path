@@ -6,6 +6,7 @@
  * - 이어서 5개 주제(`LEARN_TOPICS`) 상세 카드, 원리 학습 5종 탭, ? 용어 칩 4종, 오늘의 하늘 공부로 이어집니다.
  */
 import React, { useEffect, useState } from 'react';
+import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
 import { L3, type Language } from '../../utils/i18n';
 import { radius, space, type } from '../../theme/tokens';
@@ -196,8 +197,8 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignSelf: 'flex-start',
     borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: color.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     overflow: 'hidden',
     backgroundColor: color.fill,
   },

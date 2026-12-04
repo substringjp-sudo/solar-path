@@ -5,6 +5,7 @@
  *   ① 지금(파란 실선) · ② 앞으로 24시간(주황 점선) → ③ 앞으로 16일(보라 점선) → ④ 원리(청록/초록) → 근거 데이터 · 낮과 밤
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RING } from '../../theme/glassTokens';
 import { InteractionManager, Platform, View, Text, ScrollView, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/i18n';
@@ -637,8 +638,8 @@ const useStyles = makeStyles((color) => ({
   },
   selpillText: { fontFamily: mono, fontSize: 11.5, fontWeight: '700' },
   miniBtn: {
-    borderWidth: 1,
-    borderColor: color.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.panel,
     borderRadius: radius.pill,
     paddingHorizontal: 11,
@@ -665,8 +666,8 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'center',
     paddingHorizontal: space.md,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: color.borderStrong,
+    borderWidth: RING.thin,
+    borderColor: color.text,
   },
   outlineBtnText: { ...type.bodyStrong, color: color.text },
   sandboxBtn: {

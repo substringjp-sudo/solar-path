@@ -6,6 +6,7 @@
  * - 칸을 누르면 상세 카드가 열리고 페이지 전체(지금 · 원리 · 근거)가 그 날로 전환됩니다.
  */
 import React, { useMemo } from 'react';
+import { RING } from '../../theme/glassTokens';
 import { ActivityIndicator, Switch, Text, View } from 'react-native';
 import { RotateCw, Sunrise, Sunset } from 'lucide-react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -361,8 +362,8 @@ const useStyles = makeStyles((color) => ({
     height: TOUCH,
     paddingHorizontal: space.md,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.fill,
   },
   retryText: { ...type.bodyStrong, color: color.text },
@@ -402,8 +403,8 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     borderRadius: radius.sm,
     paddingHorizontal: 8,
     paddingVertical: 6,

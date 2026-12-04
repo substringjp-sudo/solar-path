@@ -11,6 +11,7 @@
  * 해당 줄이 펼쳐진 채 시작할 수 있습니다. 손으로 접고 펼친 것은 `onOpenChange` 로 알려 줍니다.
  */
 import React, { useEffect, useState } from 'react';
+import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
 import { PressScale } from '../ui';
@@ -106,7 +107,7 @@ const useStyles = makeStyles((color) => ({
   foldWrap: { gap: space.sm },
   foldBtn: {
     minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs,
-    borderRadius: radius.sm, borderWidth: 1, borderStyle: 'dashed', borderColor: color.borderStrong,
+    borderRadius: radius.sm, borderWidth: RING.thin, borderStyle: 'dashed', borderColor: color.text,
   },
   foldText: { ...type.body, color: color.textDim },
 }));

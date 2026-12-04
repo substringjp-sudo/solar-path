@@ -22,6 +22,7 @@ import * as Location from 'expo-location';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/i18n';
 import { color as DARK, radius, mono, type } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';
 import { springTo, timeTo } from '../../theme/motion';
 import { useAdministrativeArea } from '../../utils/reverseGeocode';
@@ -701,7 +702,7 @@ export const MapPicker = ({
                 returnKeyType="done"
               />
               <PressScale
-                style={[styles.saveBtn, { backgroundColor: color.accentSoft, borderColor: color.accentLine }]}
+                style={[styles.saveBtn, { backgroundColor: color.accent, borderColor: color.text }]}
                 onPress={handleSaveLocation}
               >
                 <Save size={15} color={color.accent} />
@@ -738,7 +739,7 @@ const styles = StyleSheet.create({
   modalContainer: {
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.35,
@@ -803,7 +804,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: radius.sm,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -811,7 +812,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: radius.md,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -843,7 +844,7 @@ const styles = StyleSheet.create({
   },
   mapCard: {
     borderRadius: radius.md,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     overflow: 'hidden',
   },
   mapWrapper: {
@@ -870,7 +871,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: radius.sm,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
@@ -882,7 +883,7 @@ const styles = StyleSheet.create({
   coordInput: {
     flex: 1,
     height: 30,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     borderRadius: radius.sm,
     paddingHorizontal: 8,
     paddingVertical: 0,
@@ -892,13 +893,13 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: radius.md,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     overflow: 'hidden',
   },
   emptyCard: {
     height: 44,
     borderRadius: radius.md,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -926,7 +927,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: radius.sm,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -946,7 +947,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     height: 26,
     borderRadius: radius.sm,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     borderColor: DARK.accentLine,
     backgroundColor: DARK.accentSoft,
     justifyContent: 'center',
@@ -975,7 +976,7 @@ const styles = StyleSheet.create({
   nameInput: {
     flex: 1,
     height: 38,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     borderRadius: radius.sm,
     paddingHorizontal: 11,
     fontSize: 13,
@@ -984,7 +985,7 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 12,
     borderRadius: radius.sm,
-    borderWidth: 1,
+    borderWidth: RING.thin,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

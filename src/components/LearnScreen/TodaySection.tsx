@@ -7,6 +7,7 @@
  *   최고 순간 배너 · 탭 연동 이벤트 목록.
  */
 import React, { useState } from 'react';
+import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
 import { ChevronRight, Cloud, Compass, Moon, Sparkles, Sun, Wind } from 'lucide-react-native';
 import { L3, type Language } from '../../utils/i18n';
@@ -475,8 +476,8 @@ const useStyles = makeStyles((color) => ({
     paddingHorizontal: space.sm,
     paddingVertical: 6,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: color.border,
+    borderWidth: RING.thin,
+    borderColor: color.text,
     backgroundColor: color.panel,
   },
   topicLinkText: { fontSize: 12, fontWeight: '600', color: color.textDim },
