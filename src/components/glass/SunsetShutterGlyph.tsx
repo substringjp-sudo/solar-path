@@ -233,7 +233,8 @@ export const SunsetShutterGlyph: React.FC<{
   const irisN = useVal(iris);
   const sunRiseY = lerp(enterN, 44, 0);
   const camScale = lerp(enterN, 0.55, 1);
-  const astroRot = lerp(enterN, -110, 0) + lerp(exitN, 0, 110);
+  const astroEnterRot = lerp(enterN, -110, 0);
+  const astroExitRot = lerp(exitN, 0, 110);
   const cloudTx = lerp(cloudN, -36, 84);
   const tlTx0 = lerp(fly0, -48, 0);
   const tlTx1 = lerp(fly1, -48, 0);
@@ -295,7 +296,7 @@ export const SunsetShutterGlyph: React.FC<{
             <Path d={DOME_PATH} fill={NIGHT} stroke={NIGHT} strokeWidth={10} strokeLinejoin="round" />
             {/* 돔 중심(39,41)이 하늘의 축: 별과 궤적이 이 점을 중심으로 돌며 나타납니다(등장 때만 도는 별밭, 돔은 가만히). */}
             <G clipPath="url(#ssgDome)">
-              <G transform={`rotate(${astroRot} ${ASTRO_CX} ${ASTRO_CY})`}>
+              <G transform={`rotate(${isExit ? astroExitRot : astroEnterRot} ${ASTRO_CX} ${ASTRO_CY})`}>
                 {ASTRO_TRAILS.map(([r, d0, d1], i) => {
                   const p0 = polar(r, d0), p1 = polar(r, d1);
                   return (
