@@ -1275,8 +1275,22 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
               onPress={() => {
                 if (isDisabled) return;
                 hapticTick();
-                setActiveParam(tab.id);
                 bumpInteraction();
+                if (tab.id !== activeParam) { setActiveParam(tab.id); return; }
+                // 이미 고른 칸을 다시 누르면: 날짜 = 달력, 시간 = 지금, 나머지 = 자동(기본) 값으로.
+                switch (tab.id) {
+                  case 'date': onOpenCalendar?.(); break;
+                  case 'time': onNow?.(); break;
+                  case 'ev': onExposureChange(0); break;
+                  case 'zoom': onZoomChange(1); break;
+                  case 'height': onEyeHeightChange(1.6); break;
+                  case 'iso': onIsoChange(null); break;
+                  case 'shutter': onShutterChange(null); break;
+                  case 'astroDuration': onAstroDurationChange?.(180); break;
+                  case 'astroSubShutter': onAstroSubShutterChange?.(null); break;
+                  case 'tlDuration': onTlDurationChange?.(60); break;
+                  case 'tlVideoSec': onTlVideoSecChange?.(10); break;
+                }
               }}
             />
           );
@@ -1366,67 +1380,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
         {/* 가운데 고정 포인터 핀 */}
         <Animated.View pointerEvents="none" style={[styles.pin, { bottom: 22, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg, transform: [{ translateY: riseY }] }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></Animated.View>
-      {/* 보조 버튼(달력 / 지금 / 초기화): 눈금 위쪽 모서리에 얹고, 눈금을 쓰는 동안은 숨깁니다. */}
-      <Animated.View pointerEvents="box-none" style={[styles.readoutRow, { opacity: fallOpacity }]}>
-        <View style={styles.leftActions}>
-          {activeParam === 'date' && onOpenCalendar ? (
-            <GlassChip
-              testID="ruler-date"
-              icon={<Calendar size={12} color={ink.text} />}
-              label={L3(language, '달력', 'Calendar', 'カレンダー')}
-              onPress={() => { bumpInteraction(); onOpenCalendar(); }}
-            />
-          ) : null}
-        </View>
-
-        <View style={styles.rightActions}>
-          {(activeParam === 'time' || activeParam === 'date') && showNow && onNow ? (
-            <GlassChip testID="ruler-now" label={L3(language, '지금', 'Now', '今')} onPress={() => { bumpInteraction(); onNow(); }} />
-          ) : null}
-          {activeParam === 'ev' && Math.abs(exposure) >= 0.05 ? (
-            <GlassChip
-              label="0 EV"
-              icon={<RotateCcw size={11} color={ink.text} />}
-              onPress={() => { hapticTick(); bumpInteraction(); onExposureChange(0); }}
-            />
-          ) : null}
-          {activeParam === 'zoom' && Math.abs(zoomX - 1) >= 0.05 ? (
-            <GlassChip
-              label="1×"
-              icon={<RotateCcw size={11} color={ink.text} />}
-              onPress={() => { hapticTick(); bumpInteraction(); onZoomChange(1); }}
-            />
-          ) : null}
-          {activeParam === 'height' && Math.abs(eyeHeightM - 1.6) >= 0.15 ? (
-            <GlassChip
-              label="1.6m"
-              icon={<RotateCcw size={11} color={ink.text} />}
-              onPress={() => { hapticTick(); bumpInteraction(); onEyeHeightChange(1.6); }}
-            />
-          ) : null}
-          {activeParam === 'iso' && manualIso != null ? (
-            <GlassChip
-              label="Auto"
-              icon={<RotateCcw size={11} color={ink.text} />}
-              onPress={() => { hapticTick(); bumpInteraction(); onIsoChange(null); }}
-            />
-          ) : null}
-          {activeParam === 'shutter' && manualShutterS != null ? (
-            <GlassChip
-              label="Auto"
-              icon={<RotateCcw size={11} color={ink.text} />}
-              onPress={() => { hapticTick(); bumpInteraction(); onShutterChange(null); }}
-            />
-          ) : null}
-          {activeParam === 'astroSubShutter' && astroSubShutterSec != null ? (
-            <GlassChip
-              label="Auto"
-              icon={<RotateCcw size={11} color={ink.text} />}
-              onPress={() => { hapticTick(); bumpInteraction(); onAstroSubShutterChange?.(null); }}
-            />
-          ) : null}
-        </View>
-      </Animated.View>
 
 
       </View>

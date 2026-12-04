@@ -1594,6 +1594,19 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
     bg: panelC.bg, card: panelC.panel, glass: panelC.panel, text: panelC.text, subText: panelC.textDim, mute: panelC.textMute,
     border: panelC.border, accent: panelC.accent, overlay: panelC.overlay, scheme: panelScheme,
   }), [panelC, panelScheme]);
+  // "지금" 으로: 시간을 지금으로 돌리고(시뮬레이션은 실시간, 샌드박스는 지금에 고정), 자리도 내 위치로.
+  const goNow = () => {
+    if (expertMode) {
+      useCelestialStore.getState().pinTime(new Date());
+    } else {
+      setTimeMachineEnabled?.(false);
+    }
+    if (homeCoords && distanceM(homeCoords, { latitude, longitude }) > 20) {
+      glide.cancel();
+      sceneRef.current?.setEyeLocation?.(homeCoords.latitude, homeCoords.longitude);
+      setSpot(homeCoords);
+    }
+  };
   const sheetContent = (
     <>
       {(glow?.prediction ?? prediction) && (
@@ -2211,18 +2224,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
             && !isTimeMachineEnabled
             && Math.abs(currentTime.getTime() - Date.now()) <= 60_000
           }
-          onNow={() => {
-            if (expertMode) {
-              useCelestialStore.getState().pinTime(new Date());
-            } else {
-              setTimeMachineEnabled?.(false);
-            }
-            if (homeCoords && distanceM(homeCoords, { latitude, longitude }) > 20) {
-              glide.cancel();
-              sceneRef.current?.setEyeLocation?.(homeCoords.latitude, homeCoords.longitude);
-              setSpot(homeCoords);
-            }
-          }}
+          onNow={goNow}
           sunsetMs={events?.sunset ? events.sunset.getTime() : null}
           sunsetLabel={`${L3(language, '일몰', 'Sunset', '日没')} ${sunsetText}`}
           scoreSamples={scoreGraph ? scoreGraph.points : null}
@@ -2271,6 +2273,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                 && Math.abs(currentTime.getTime() - Date.now()) <= 60_000
               }
               onOpenCalendar={onOpenDatePicker}
+              onNow={goNow}
               paramTrailing={expertMode ? undefined : <SimWeatherStrip language={language} obs={interpolatedWeather?.[0]} />}
               onTimeDragStart={() => handleBarSlidingStart('time')}
               onTimeChange={(ms) => handleBarPick(new Date(ms), { scrub: 'time' })}
