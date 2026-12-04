@@ -200,6 +200,7 @@ import {
   createSceneComposer,
   assignLayer,
   DEFAULT_SOFT_SCALE,
+  DEFAULT_BLOOM,
   LAYER_MID,
   LAYER_CELESTIAL,
   LAYER_TERRAIN_DIST,
@@ -3780,6 +3781,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const composerNow = composerRef.current;
         if (composerNow) {
           composerNow.setPixelArt(skySettingsRef.current.pixelArtRows ?? 0);
+          {
+            // 밤 불빛 번짐: 해가 −6° 아래로 깊어질수록(−14° 에서 최대) 블룸 문턱을 낮추고 세기를 올려 불빛 점이 번지게 합니다. 낮·박명엔 기본값 그대로(연속 보간).
+            const nbT = Math.max(0, Math.min(1, (-6 - sunAltRef.current) / 8));
+            const nb = layersRef.current.cityLights !== false ? nbT * nbT * (3 - 2 * nbT) : 0;
+            composerNow.setBloom({
+              strength: DEFAULT_BLOOM.strength + (2.5 - DEFAULT_BLOOM.strength) * nb,
+              threshold: DEFAULT_BLOOM.threshold + (0.22 - DEFAULT_BLOOM.threshold) * nb,
+              knee: DEFAULT_BLOOM.knee + (0.2 - DEFAULT_BLOOM.knee) * nb,
+            });
+          }
           const useMoonComposerDir = sunAltRef.current < -6 && !!moonRef.current?.group.visible && layersRef.current.moon;
           if (useMoonComposerDir && moonRef.current) {
             sunDirRayVec.copy(moonRef.current.group.position).normalize();
