@@ -110,6 +110,7 @@ export interface BottomDockProps {
 
 let lastDockSnapshot: {
   mode: AppMode;
+  hasChips: boolean;
   chipsNode: React.ReactNode;
   shutterNode: React.ReactNode;
   shutterBg: string;
@@ -174,12 +175,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
   const [slideState, setSlideState] = React.useState<{
     dir: -1 | 1;
+    hasPrevChips: boolean;
     prevChips: React.ReactNode;
     prevShutter: React.ReactNode;
     prevShutterBg: string;
   } | null>(null);
-  const latestRef = React.useRef({ mode: stripMode, chipsContent, shutterInner, shutterBg: curShutterBg });
-  latestRef.current = { mode: stripMode, chipsContent, shutterInner, shutterBg: curShutterBg };
+  const hasChips = Boolean(zoomDial || chips.length > 0);
+  const latestRef = React.useRef({ mode: stripMode, hasChips, chipsContent, shutterInner, shutterBg: curShutterBg });
+  latestRef.current = { mode: stripMode, hasChips, chipsContent, shutterInner, shutterBg: curShutterBg };
 
   React.useEffect(() => {
     const prev = lastDockSnapshot;
@@ -194,6 +197,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       if (dir !== 0) {
         setSlideState({
           dir,
+          hasPrevChips: prev.hasChips,
           prevChips: prev.chipsNode,
           prevShutter: prev.shutterNode,
           prevShutterBg: prev.shutterBg,
@@ -211,6 +215,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     }
     lastDockSnapshot = {
       mode: cur.mode,
+      hasChips: cur.hasChips,
       chipsNode: cur.chipsContent,
       shutterNode: cur.shutterInner,
       shutterBg: cur.shutterBg,
@@ -220,6 +225,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   if (lastDockSnapshot && lastDockSnapshot.mode === stripMode) {
     lastDockSnapshot = {
       mode: stripMode,
+      hasChips,
       chipsNode: chipsContent,
       shutterNode: shutterInner,
       shutterBg: curShutterBg,
@@ -250,7 +256,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       onFixedHeight={onDockHeight}
       onDraggingChange={onDraggingChange}
     >
-      {(zoomDial || chips.length > 0 || slideState) ? (
+      {(hasChips || slideState?.hasPrevChips) ? (
         <View
           testID="chips-row"
           style={styles.chipsRow}

@@ -55,6 +55,9 @@ const HANDLE_LABELS: Record<DockStage, [string, string, string]> = {
   full: ['접기', 'Collapse', '閉じる'],
 };
 
+/** 화면 전환 재마운트 시 하단 패널 높이가 270→실측값으로 툭 줄어드는 현상을 막기 위해 마지막 실측 높이를 기억합니다. */
+let lastMeasuredFixedH = 232;
+
 export const DockSheet: React.FC<Props> = ({
   stage,
   onStageChange,
@@ -71,7 +74,7 @@ export const DockSheet: React.FC<Props> = ({
   const win = useWindowDimensions();
   const H = screenH ?? win.height;
   const ink = useGlassInk();
-  const [fixedH, setFixedH] = useState(270);
+  const [fixedH, setFixedH] = useState(lastMeasuredFixedH);
   const [contentH, setContentH] = useState(0);
 
   const rawExtra = dockExtraHeight(stage, H, fixedH + HANDLE_ROW_H);
@@ -314,6 +317,7 @@ export const DockSheet: React.FC<Props> = ({
           testID="dock-fixed"
           onLayout={(e: LayoutChangeEvent) => {
             const h = Math.round(e.nativeEvent.layout.height);
+            if (h > 0) lastMeasuredFixedH = h;
             if (h !== fixedH) setFixedH(h);
             onFixedHeight?.(h + (hideHandle ? 0 : HANDLE_ROW_H));
           }}
