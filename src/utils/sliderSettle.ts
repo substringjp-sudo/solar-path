@@ -152,4 +152,4 @@ export function nextPrewarmBucket(remaining: readonly number[], focusBucketMs: n
 }
 
 /** 미리 굽기 한 조각의 길이(ms) — 끄는 동안은 프레임을 지키려고 짧게. */
-export const PREWARM_SLICE_MS = { idle: 14, interacting: 4 } as const;
+export const PREWARM_SLICE_MS = { idle: 8, interacting: 4 } as const;   // idle 14→8(2026-12-05): 기기 실측에서 시각을 바꾼 뒤 미리 굽는 6~10초 동안 20fps 로 떨어짐 — 굽기는 더 걸려도 프레임을 지킴

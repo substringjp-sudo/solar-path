@@ -60,9 +60,10 @@ export function computeLoadingState(i: LoadingInputs): LoadingState {
   const wxFrac = Math.max(0, Math.min(1, vol.weatherProgress ?? 0));
   const sceneFrac = Math.max(0, Math.min(1, vol.sceneProgress ?? 0));
 
-  const startupDone = preloadDone && i.sceneRendered && (volFailed || (hasScene && !vol.buildingScene && (vol.prewarmDone === true || preloadFailed)));
-  const prewarmRunning = !!pre?.active || (hasScene && !vol.buildingScene && !volFailed && vol.prewarmDone === false);
-  const busy = !!i.weatherLoading || vol.phase === 'creating' || !!vol.buildingScene || prewarmRunning;
+  const buildingNow = !!vol.buildingScene && !vol.silentUpgrade;
+  const startupDone = preloadDone && i.sceneRendered && (volFailed || (hasScene && !buildingNow && (vol.prewarmDone === true || preloadFailed)));
+  const prewarmRunning = !!pre?.active || (hasScene && !buildingNow && !volFailed && vol.prewarmDone === false);
+  const busy = !!i.weatherLoading || vol.phase === 'creating' || buildingNow || prewarmRunning;
 
   let raw: number;
   let stageCap: number;
@@ -88,9 +89,9 @@ export function computeLoadingState(i: LoadingInputs): LoadingState {
     const atmosFrac = vol.phase === 'creating' ? 1 - Math.exp(-dt / 420) : 0;
     raw = W.weatherDone + (W.atmosphereDone - W.weatherDone) * atmosFrac;
     stageCap = W.atmosphereDone;
-  } else if (!volFailed && (vol.buildingScene || !hasScene)) {
+  } else if (!volFailed && (buildingNow || !hasScene)) {
     stage = 'cloud';
-    raw = W.atmosphereDone + (W.cloudDone - W.atmosphereDone) * (vol.buildingScene ? sceneFrac : 0.05);
+    raw = W.atmosphereDone + (W.cloudDone - W.atmosphereDone) * (buildingNow ? sceneFrac : 0.05);
     stageCap = W.cloudDone;
   } else if (!i.sceneRendered) {
     stage = 'render';

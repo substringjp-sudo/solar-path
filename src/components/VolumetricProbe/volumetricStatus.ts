@@ -34,6 +34,8 @@ export interface VolumetricStatus {
   weatherProgress?: number;
   /** 현재 장면 주변 시간대 프리워밍이 끝났는가(프리워밍이 필요 없는 환경도 true) — 시작 로딩이 "완성된 화면"을 기다리는 기준 */
   prewarmDone?: boolean;
+  /** 시작 때 거친 첫 장면을 보인 뒤 제 해상도로 조용히 다시 굽는 중 — 로딩 막대 · 시작 로딩이 기다리지 않음. */
+  silentUpgrade?: boolean;
 }
 
 let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false };
@@ -63,6 +65,7 @@ export function setVolumetricStatus(patch: Partial<VolumetricStatus>): void {
     (next.sceneProgress ?? 0) === (status.sceneProgress ?? 0) &&
     (next.weatherProgress ?? 0) === (status.weatherProgress ?? 0) &&
     next.prewarmDone === status.prewarmDone &&
+    next.silentUpgrade === status.silentUpgrade &&
     samePrewarm
   ) {
     return;
