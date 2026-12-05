@@ -100,6 +100,7 @@ import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, 
 import { TERRAIN_DIST_GLSL } from '../SkyScene3D/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../SkyScene3D/TerrainField';
 import { LIT2_AMB_RANGE } from '../SkyScene3D/terrainLook';
+import { perfMark, perfBegin, perfEnd } from '../../utils/appPerf';
 
 export type VolumetricQuality = 'low' | 'medium' | 'high';
 /** §140 low 프리셋 1차 행진 최소 보폭(m) — takram 기본 100 은 알갱이가 생김. */
@@ -916,6 +917,7 @@ export async function createVolumetricScene(
   // 실패하면 아래에서 3파장 값으로 되돌립니다(균일변수가 이 Vector3 를 그대로 가리킴).
   let spectral = !options.precomputed && (options.spectral ?? true);
   const atmosphereParams = renderAtmosphere(spectral);
+  perfMark('장면생성:AerialPerspectiveEffect 만들기 전');
   const aerial = new AerialPerspectiveEffect(camera, undefined, atmosphereParams);
   aerial.sky = true;
   aerial.sun = opt.celestial;
@@ -925,6 +927,7 @@ export async function createVolumetricScene(
 
   const clouds = new CloudsEffect(camera, undefined, atmosphereParams);
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
+  perfMark('장면생성:CloudsEffect 만든 뒤');
   clouds.qualityPreset = 'low';
   // 물방울 구름 Mie 이중 Henyey-Greenstein 위상(전방 g1=0.85 비중 72%, 후방 g2=-0.32 비중 28%):
   // 정면 반사 밝기(cosTheta≈-0.9)는 기존과 동일하게 유지하면서, 빛이 직접 닿는 얇은 외곽은 전방 산란만으로 자연스럽게 빛납니다.
@@ -1000,6 +1003,7 @@ export async function createVolumetricScene(
     }
     return opt.sunMarch ? [...opt.sunMarch] : null;
   };
+  perfMark('장면생성:해 굽기 상태 선언');
   // ── 해 쪽 두께 굽기(patchSunBake) 상태 ──
   // 'auto' = Adreno 이 아니면 켬(폰 Adreno 에서 굽기 셰이더가 맞게 도는지 확인되기 전까지는 끔 — 개발 패널에서 강제로 켜 시험).
   const bakeEnabled = options.sunBake === 'auto' ? !isAdreno : !!options.sunBake;
@@ -1124,6 +1128,7 @@ export async function createVolumetricScene(
       rm.needsUpdate = true;
     }
   }
+  perfMark('장면생성:지형 거리 패치 시작');
   // §127 지형 거리 — 구름 패스가 장면 깊이 대신 하늘 화면의 지형 거리 판을 읽습니다. takram 의 RenderPass 장면은
   // 비어 있어 원래 깊이는 늘 "없음"이었으므로 바꿔도 지형이 없을 때는 같습니다.
   {
@@ -1186,6 +1191,7 @@ export async function createVolumetricScene(
   };
   /** §178 대기 효과의 고치기 전 글자(앱 패치까지 넣은 것) — clampInscatter·irradianceLogMu 를 켜고 끌 때 여기서 다시 만듭니다. */
   let aerialBase = '';
+  perfMark('장면생성:지형/공기 효과 패치 시작');
   // §127 하늘 텍스처의 알파 = 구름 불투명도, 지형 화소의 하늘은 검게. (aerial 은 아래 EffectPass 를 만들기 전에 고쳐야
   // 합니다 — EffectPass 가 효과 셰이더를 합쳐 컴파일합니다. 균일변수 이름은 EffectPass 가 접두어를 붙여 맞춥니다.)
   {
@@ -2677,6 +2683,7 @@ export async function createVolumetricScene(
 
   let cachedNoise = cloudNoiseCache.get(renderer);
   if (!cachedNoise) {
+    const pNoise = perfBegin('장면생성:3D 노이즈 굽기');
     const shape = new CloudShape();
     await prebakeProcedural3DSliced(shape, 16);
     await yieldGpuFrame();
@@ -2687,6 +2694,7 @@ export async function createVolumetricScene(
     await yieldGpuFrame();
     cachedNoise = { shape, shapeDetail, turbulence, stbn };
     cloudNoiseCache.set(renderer, cachedNoise);
+    perfEnd(pNoise);
   }
   clouds.shapeTexture = cachedNoise.shape;
   clouds.shapeDetailTexture = cachedNoise.shapeDetail;
@@ -2717,7 +2725,9 @@ export async function createVolumetricScene(
         atmosphereParams.skyRadianceToRelativeLuminance.copy(renderAtmosphere(false).skyRadianceToRelativeLuminance);
         console.warn('[volumetric] takram 표 생성기 내부가 달라 3파장 표로 만듭니다');
       }
+      const pLut = perfBegin('장면생성:대기 표(LUT) 생성');
       await generator.update();
+      perfEnd(pLut);
       mapForRenderer.set(cacheKey, { generator, spectral });
       await yieldGpuFrame();
     }
@@ -2744,6 +2754,7 @@ export async function createVolumetricScene(
   // 표시 곡선(§125): 사진 밝기비 자에서 AgX 1/4 · ACES 2/4 · Neutral 2/4, 노을 '가장 붉은 곳의 색'에서
   // AgX 3/4 · ACES 3/4 · Neutral 1/4 → ACES. AgX 는 햇빛 받은 구름을 하늘의 4.2배 → 2.4배로 눌렀습니다.
   if (!options.precomputed) await yieldGpuFrame();
+  perfMark('장면생성:합성기(EffectComposer) 만들기 전');
   const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
   const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
   composer.addPass(new RenderPass(scene, camera));
@@ -2770,6 +2781,7 @@ export async function createVolumetricScene(
     cachedTex?: boolean;
   } | null = null;
   const MACRO_STEP_SEC = 60;
+  perfMark('장면생성:매크로 캐시 선언');
   const macroTexCache = new Map<string, DataTexture>();
   const MACRO_TEX_CACHE_MAX = 16;
   const macroRingSamplesOf = (ring?: Partial<Record<MacroBand, MacroRingPoint[]>>): Partial<Record<MacroBand, MacroSample[]>> => {
@@ -3287,6 +3299,7 @@ export async function createVolumetricScene(
   // §127 날씨 텍스처 캐시 — 날씨는 층(종류·운량·손잡이)만으로 정해지고 시각·시선과 무관합니다. 시간 막대를 앞뒤로
   // 움직이거나 그림자 지도 문턱(해 12°)을 넘나들 때마다 CPU 로 다시 만들던 것(적운 512² 크롬 1.3초)을 건너뜁니다.
   // 운량은 1% 눈금으로 묶습니다(예보 보간값의 소수점 차이로 다시 만들지 않게).
+  perfMark('장면생성:날씨 캐시 선언');
   const weatherCache = new Map<string, DataTexture>();
   // 세포 무늬 레인: 흐름 모형일 때만. 운량은 예보 운량(흐린 날 보호), 두께는 입력 두께 또는 종류 기본값.
   const cellLanesOf = (gl: (GenusLayer | null)[], p: VolumetricSceneInput) => (opt.cells && opt.flow
@@ -3815,9 +3828,11 @@ export async function createVolumetricScene(
     let tex = cacheGet(plan.key);
     if (!tex) {
       const t0 = Date.now();
+      const pWx = perfBegin('구름굽기:날씨 텍스처');
       tex = plan.useGenus
         ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceMs, () => my !== sceneToken || disposed, plan.flow, 0, undefined, f => onProgress?.(f * tileShare))
         : makeWeather(plan.plain, opt);
+      perfEnd(pWx, { 빠른모드: isFast });
       if (!tex) return false;
       if (my !== sceneToken || disposed) { tex.dispose(); return false; }
       weatherMs = Date.now() - t0;
@@ -3832,7 +3847,9 @@ export async function createVolumetricScene(
       if (!waveCacheGet(key)) {
         const t0 = Date.now();
         onProgress?.(0.78);
+        const pWv = perfBegin('구름굽기:파동장');
         const field = await bakeWaveFieldAsync(wp, () => my !== sceneToken || disposed, sliceMs, 0);
+        perfEnd(pWv);
         if (!field) return false;
         if (my !== sceneToken || disposed) { field.tex.dispose(); return false; }
         waveCachePut(key, field);
@@ -3840,7 +3857,9 @@ export async function createVolumetricScene(
       }
     }
     onProgress?.(1);
+    const pAp = perfBegin('구름굽기:applyScene');
     applyScene(p, plan, tex);
+    perfEnd(pAp);
     return true;
   };
   const hasCachedScene = (p: VolumetricSceneInput, isFast = false): boolean => {
@@ -4203,6 +4222,7 @@ export async function createVolumetricScene(
   };
   // §179 만들 때 tsun 1 이면 샘플러 한도를 여기서 점검(장면 전이라 글자는 아직 넣지 않음). 끄면 아무것도 안 함.
   applyTsun();
+  perfMark('장면생성:return 직전(객체 조립 끝)');
   return {
     debug: { clouds, toneMapping },
     spectral,

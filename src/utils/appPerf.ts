@@ -179,7 +179,7 @@ export function perfSpan<T>(name: string, fn: () => T, meta?: Meta): T {
   try { return fn(); } finally {
     const ms = nowMs() - t0;
     record(name, ms, 0, 0);
-    if (ms >= 8) emit(`[성능] ${name} ${Math.round(ms)}ms (동기)${metaText(meta)}`);
+    if (ms >= 1) emit(`[성능] ${name} ${Math.round(ms)}ms (동기)${metaText(meta)}`);
   }
 }
 

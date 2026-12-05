@@ -14,6 +14,7 @@
  * - CelestialPathMesh: 태양/달 24h 이동 궤적 리본 & 관측자 그림자
  * - CloudField: 10종 SVG 템플릿 아틀라스 기반 InstancedMesh 구름 (draw call 1개)
  */
+import { perfSpan } from '../../utils/appPerf';
 import { getPrimarySky, setPrimarySky } from './primarySky';
 import React, { useRef, useCallback, useEffect, useState, useMemo, useImperativeHandle, forwardRef } from 'react';
 import { View, StyleSheet, PanResponder, useWindowDimensions, Text, TouchableOpacity, Animated, Platform, PixelRatio } from 'react-native';
@@ -3465,7 +3466,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           ) {
             const isFirstCloudScene = !volHasSceneRef.current;
             if (isFirstCloudScene) {
-              vol.setScene({ ...built.input, layers: [], macro: undefined });
+              perfSpan('구름굽기:첫 setScene(빈 층)', () => vol.setScene({ ...built.input, layers: [], macro: undefined }));
               volSceneOriginRef.current = { latitude: vLat, longitude: vLon };
               volHasSceneRef.current = true;
               volViewRef.current = '';
