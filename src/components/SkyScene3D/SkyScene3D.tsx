@@ -399,6 +399,8 @@ export interface SkyScene3DHandle {
 /** 망원/초광각 배율 범위 — 지상 시야각 30~120° 를 이 값으로 나눕니다(최소 0.5× 초광각 ~ 최대 20× 망원). */
 export const TELE_MIN = 0.5;
 export const TELE_MAX = 20;
+/** 배줌 1× 의 기준 진행도(시야각 60°). 지상 핀치는 진행도를 여기 두고 배줌 숫자만 움직입니다. */
+const P_BASE = (60 - 30) / 90;
 
 const DEFAULT_LAYERS: LayerState = {
   labels: true,
@@ -2257,6 +2259,35 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   // 나침반 UI용 화각 업데이트: 드래그 중 React 리렌더 방지
   const lastAzUpdateMsRef = useRef(0);
 
+  /**
+   * 지상 핀치는 **배줌 숫자 하나**로만 움직입니다(시야각 = 60° ÷ 배줌, 진행도는 `P_BASE` 에 고정).
+   * 예전에는 진행도(시야각 30~120°)와 배줌이 따로 움직여, 핀치하면 화면은 더 멀어지는데 배줌 숫자는 그대로였습니다.
+   * 배줌이 최소(0.5×)에 닿으면 그 손짓에서는 거기서 멈추고, 손을 뗀 뒤 다시 모아야 상공(우주)으로 올라갑니다.
+   */
+  const pinchSkyRef = useRef(false);
+  const pinchAtMinRef = useRef(false);
+  const beginPinch = (dist: number) => {
+    let tele = teleRef.current;
+    let p = zoomProgressRef.current;
+    if (p <= P_FOV_END) {
+      // 예전 방식(진행도로 줌)으로 놓인 상태도 같은 시야각의 배줌으로 환산해 한 축으로 합칩니다.
+      const eq = Math.max(TELE_MIN, Math.min(TELE_MAX, 60 / Math.max(1, (30 + p * 90) / tele)));
+      if (Math.abs(p - P_BASE) > 1e-4 || Math.abs(eq - tele) > 1e-4) {
+        teleRef.current = eq;
+        onChangeTelephotoRef.current?.(Math.round(eq * 10) / 10);
+        applyZoomProgressRef.current(P_BASE, { force: true });
+        tele = eq;
+        p = P_BASE;
+      }
+    }
+    pinchDistRef.current = dist;
+    pinchTeleRef.current = tele;
+    pinchZoomProgressRef.current = p;
+    pinchFovRef.current = fovRef.current;
+    pinchSkyRef.current = zoomProgressRef.current > P_FOV_END;
+    pinchAtMinRef.current = !pinchSkyRef.current && tele <= TELE_MIN + 1e-3;
+  };
+
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => !disableGesturesRef.current && cameraAzimuthPropRef.current === undefined,
@@ -2300,9 +2331,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             longPressTimerRef.current = null;
           }
           touchStartLocRef.current = null;
-          pinchDistRef.current = getTouchDist(touches);
-          pinchFovRef.current = fovRef.current;
-          pinchZoomProgressRef.current = zoomProgressRef.current;
+          beginPinch(getTouchDist(touches));
           setPendingPick(null);
         } else {
           lastTouchRef.current = { x: touches[0].pageX, y: touches[0].pageY };
@@ -2323,10 +2352,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }
           touchStartLocRef.current = null;
           if (pinchDistRef.current === null) {
-            pinchDistRef.current = getTouchDist(touches);
-            pinchFovRef.current = fovRef.current;
-            pinchZoomProgressRef.current = zoomProgressRef.current;
-            pinchTeleRef.current = teleRef.current;
+            beginPinch(getTouchDist(touches));
             pinchSamplesRef.current = [];
             return;
           }
@@ -2339,25 +2365,36 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               cancelAnimationFrame(divingAnimFrameRef.current);
               divingAnimFrameRef.current = null;
               setDivingLocation(null);
-              pinchDistRef.current = dist;
-              pinchZoomProgressRef.current = zoomProgressRef.current;
-              pinchTeleRef.current = teleRef.current;
+              beginPinch(dist);
             }
-            const distRatio = pinchDistRef.current / dist;
-            if (pinchTeleRef.current > 1 && distRatio > 1 && pinchZoomProgressRef.current <= P_FOV_END) {
-              const nextTele = Math.max(1, pinchTeleRef.current / distRatio);
+            const distRatio = (pinchDistRef.current ?? dist) / dist;
+            if (pinchSkyRef.current || (pinchAtMinRef.current && distRatio > 1)) {
+              // 상공 구간: 배줌이 최소에 닿은 채 시작한 손짓이 다시 모을 때(또는 이미 상공에서 시작) 올라갑니다.
+              if (!pinchSkyRef.current) {
+                pinchSkyRef.current = true;
+                pinchZoomProgressRef.current = P_FOV_END;
+              }
+              const nextP = progressFromPinch(pinchZoomProgressRef.current, distRatio);
+              if (nextP <= P_FOV_END) {
+                // 상공에서 내려와 지상에 닿으면 최소 배줌(0.5×)으로 착지해 지상 핀치로 이어 받습니다(이 손짓에서는 더 모아도 올라가지 않음).
+                teleRef.current = TELE_MIN;
+                onChangeTelephotoRef.current?.(TELE_MIN);
+                applyZoomProgressRef.current(P_BASE, { force: true });
+                pinchSkyRef.current = false;
+                pinchAtMinRef.current = false;
+                pinchDistRef.current = dist;
+                pinchTeleRef.current = TELE_MIN;
+                pinchZoomProgressRef.current = P_BASE;
+              } else {
+                applyZoomProgressRef.current(nextP);
+              }
+            } else {
+              const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, pinchTeleRef.current / distRatio));
               if (Math.abs(nextTele - teleRef.current) > 1e-3) {
                 teleRef.current = nextTele;
                 onChangeTelephotoRef.current?.(Math.round(nextTele * 10) / 10);
               }
-              const residualRatio = distRatio / pinchTeleRef.current;
-              if (residualRatio > 1) {
-                applyZoomProgressRef.current(progressFromPinch(pinchZoomProgressRef.current, residualRatio));
-              } else {
-                applyZoomProgressRef.current(pinchZoomProgressRef.current, { force: true });
-              }
-            } else {
-              applyZoomProgressRef.current(progressFromPinch(pinchZoomProgressRef.current, distRatio));
+              applyZoomProgressRef.current(P_BASE);
             }
             const samples = pinchSamplesRef.current;
             const tNow = Date.now();
@@ -2443,7 +2480,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           setCameraFov(fovRef.current);
           // 놓기·끊김 모두 같은 식(예전 끊김 처리는 고도 식과 단계 문턱이 달랐습니다).
           // 손가락 속도로 조금 더 가고, 겹침 구간이면 끝까지 마저 갑니다(§153).
-          settleZoomRef.current(pinchRateFromSamples(pinchSamplesRef.current));
+          if (zoomProgressRef.current > P_FOV_END) settleZoomRef.current(pinchRateFromSamples(pinchSamplesRef.current));
         }
         pinchSamplesRef.current = [];
         requestRender(5);
@@ -2468,7 +2505,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         pinchSamplesRef.current = [];
         if (hadPinchOrOverlay) {
           setCameraFov(fovRef.current);
-          settleZoomRef.current(0);
+          if (zoomProgressRef.current > P_FOV_END) settleZoomRef.current(0);
         }
         requestRender(3);
         useCelestialStore.getState().setGestureBlocked(false);
