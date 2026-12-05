@@ -80,15 +80,10 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <PressScale
-        style={styles.backdrop}
-        activeOpacity={1}
-        onPress={onClose}
-      >
-        <PressScale
-          activeOpacity={1}
-          style={styles.modalContainer}
-        >
+      <View style={styles.backdrop}>
+        {/* 배경 닫기 영역은 형제로 분리: 패널을 터치 가능 부모로 감싸면 목록 스크롤이 토글 영역에서만 먹힙니다 */}
+        <PressScale style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
+        <View style={styles.modalContainer}>
           <SheetHeader title={t('layerTitle', language)} subtitle={t('layerSubtitle', language)} onClose={onClose} />
 
           {/* ON/OFF 레이어 항목 리스트 (고정 높이 내 스크롤) */}
@@ -186,8 +181,8 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
             </ScrollView>
           </View>
 
-        </PressScale>
-      </PressScale>
+        </View>
+      </View>
     </Modal>
   );
 };
