@@ -1212,8 +1212,9 @@ void main() {
 
     // 위도별 설선 및 극지 빙설 (겨울 반구는 설선이 낮아져 눈 덮인 영역이 넓어지고, 여름 반구는 설선이 높아져 원래 지표색 복원)
     float seasonSnowShift = clamp((latRad / RAD) * (uSunDeclDeg / 23.44) * 28.0, -1100.0, 1100.0);
-    float snowLine = max(450.0, 4500.0 - absLat * 48.0 + seasonSnowShift);
-    float snowT = max(wPolar, smoothstep(snowLine, snowLine + 950.0, hLand) * (1.0 - slopeMag * 0.35));
+    float snowLineMeander = (detailN - 0.5) * 620.0 + (fineN - 0.5) * 310.0 + (mesoN - 0.5) * 220.0 - slopeN * sign(latRad) * 340.0;
+    float snowLine = max(450.0, 4500.0 - absLat * 48.0 + seasonSnowShift + snowLineMeander);
+    float snowT = max(wPolar, smoothstep(snowLine - 380.0, snowLine + 1150.0, hLand) * (1.0 - slopeMag * 0.35));
     landBase = mix(landBase, colSnow, snowT);
     // 위성 지표 색이 있으면 위 규칙 색 대신(규칙 색은 자료가 없을 때의 대체).
     if (uAlbedoValid > 0.5) {

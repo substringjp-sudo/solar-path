@@ -14,7 +14,7 @@
  * - CelestialPathMesh: 태양/달 24h 이동 궤적 리본 & 관측자 그림자
  * - CloudField: 10종 SVG 템플릿 아틀라스 기반 InstancedMesh 구름 (draw call 1개)
  */
-import { perfSpan } from '../../utils/appPerf';
+import { perfSpan, perfMark } from '../../utils/appPerf';
 import { getPrimarySky, setPrimarySky } from './primarySky';
 import React, { useRef, useCallback, useEffect, useState, useMemo, useImperativeHandle, forwardRef } from 'react';
 import { View, StyleSheet, PanResponder, useWindowDimensions, Text, TouchableOpacity, Animated, Platform, PixelRatio } from 'react-native';
@@ -3968,6 +3968,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const glFlushMs = frameEndPerf - tFlush0;
       const dtMs = prevFrameEndPerfRef.current > 0 ? frameEndPerf - prevFrameEndPerfRef.current : frameEndPerf - now;
       const cpuTotalMs = frameEndPerf - now;
+      if (cpuTotalMs >= 300) perfMark('GL프레임 느림', { 총: Math.round(cpuTotalMs), 씬갱신: Math.round(updateSceneMs), 포즈: Math.round(poseMs), 굽기: Math.round(bakeMs), 지형MRT: Math.round(terrainMrtMs), 볼륨동기: Math.round(volSyncMs), 볼륨렌더: Math.round(volRenderMs), 합성: Math.round(composerMs), 플러시: Math.round(glFlushMs), 라벨: Math.round(labelsMs), 앞공백: Math.round(jsGapMs) });
 
       const curEyeNow = eyeCoords();
       const eyeLat = curEyeNow?.latitude ?? 0;

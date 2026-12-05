@@ -382,7 +382,7 @@ export function computeSeasonalSnowState(args: {
   const baseAlpineLineM = Math.max(alpineFloorM, freezeElevM + 520 - winterSeason * 280);
   const accumPullM = snowCover > 0 ? Math.min(1, snowCover / 0.45) * (baseAlpineLineM - (elevM - 200)) : 0;
   const snowLineM = Math.max(-450, Math.min(5500, baseAlpineLineM - accumPullM));
-  const snowBeltM = Math.max(110, Math.min(260, 190 - snowCover * 60));
+  const snowBeltM = Math.max(260, Math.min(460, 420 - snowCover * 140));
 
   return { snowCover, snowLineM, snowBeltM, latSign };
 }

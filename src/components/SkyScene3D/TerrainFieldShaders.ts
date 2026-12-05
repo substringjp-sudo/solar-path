@@ -876,23 +876,44 @@ void main() {
   // 급경사 암벽이나 바닷물·제설된 간선 차도는 원래 색을 더 많이 유지합니다. 여름에는 snowMask = 0 으로 100% 원래 색입니다.
   float snowMask = 0.0;
   float snowDrift = 0.0;
-  if (uSnowCover > 0.001 || vElevM > uSnowLineM - uSnowBeltM * 1.5) {
-    float leeBias = -n.z * uSnowLatSign * 85.0; // 응달(북반구 북사면/남반구 남사면)은 설선이 더 낮게 내려옴
-    float snowNoise = (tn_noise(wGround / 68.0 + vec2(3.7, 9.2)) - 0.5) * uSnowBeltM * 0.65
-                    + (tn_noise(wGround / 15.0 + vec2(19.1, 4.3)) - 0.5) * uSnowBeltM * 0.28;
+  if (uSnowCover > 0.001 || vElevM > uSnowLineM - uSnowBeltM * 2.8) {
+    // 지형 오목도(골짜기·계곡 > 0, 바람 맞는 볼록 능선 < 0): 골짜기를 따라 눈줄기(snow tongue)가 아래로 길게 뻗어 내려오고 능선 마루는 바람에 쓸려 암반이 드러남
+    float localConcavity = hasAmbSample ? clamp((0.52 - ambSample.g) * 2.5, -0.75, 1.0) : 0.0;
+    // 원경 산악에서도 골짜기·능선 굴곡이 살아나도록 법선 방향과 다중 스케일 공간 파동을 결합
+    float aspectAngle = atan(n.x, n.z);
+    float ridgeChuteWave = sin(aspectAngle * 3.0 + tn_noise(wGround / 320.0 + vec2(4.2, 7.8)) * 4.5);
+    float gullyPull = (localConcavity * 0.65 + ridgeChuteWave * 0.35 * smoothstep(0.08, 0.45, slope)) * uSnowBeltM * 0.95;
+
+    // 산맥·봉우리 단위의 거시적 설선 너울(1.85km / 420m)과 중·소규모 적설 굴곡(95m / 22m)을 중첩해 수평선처럼 칼같이 잘리는 현상을 제거
+    float macroSnowWave = (tn_noise(wGround / 1850.0 + vec2(1.7, 4.3)) - 0.5) * uSnowBeltM * 1.45
+                        + (tn_noise(wGround / 420.0 + vec2(8.1, 2.9)) - 0.5) * uSnowBeltM * 0.95;
+    float mesoSnowNoise = (tn_noise(wGround / 95.0 + vec2(3.7, 9.2)) - 0.5) * uSnowBeltM * 0.58
+                        + (tn_noise(wGround / 22.0 + vec2(19.1, 4.3)) - 0.5) * uSnowBeltM * 0.26;
+
+    // 응달(북반구 북사면/남반구 남사면)과 지형 그림자(shade)가 진 곳은 설선이 훨씬 낮게 내려오고, 양지바른 남사면은 높게 후퇴
+    float leeBias = -n.z * uSnowLatSign * (uSnowBeltM * 0.62) + shade * (uSnowBeltM * 0.38);
+
+    float effectiveElevM = vElevM + leeBias + gullyPull + macroSnowWave + mesoSnowNoise;
     float elevSnow = smoothstep(
-      uSnowLineM - uSnowBeltM,
-      uSnowLineM + uSnowBeltM,
-      vElevM + leeBias + snowNoise
+      uSnowLineM - uSnowBeltM * 1.25,
+      uSnowLineM + uSnowBeltM * 1.15,
+      effectiveElevM
     );
     float rawSnow = max(uSnowCover, elevSnow);
-    // 적설량이 적을 때(rawSnow < 0.75)는 공간 노이즈 문턱을 통과한 응달·오목지부터 부분 패치 형태로 쌓이고, 적설량이 많을수록 전면 적설로 이어집니다.
-    float patchN = 0.62 * tn_noise(wGround / 28.0 + vec2(5.1, 13.7))
-                 + 0.38 * tn_noise(wGround / 7.5 + vec2(21.4, 8.9));
-    float patchMask = smoothstep(1.0 - rawSnow * 1.18, 1.0 - rawSnow * 0.42 + 0.08, patchN);
-    float baseSnow = rawSnow * mix(patchMask, 1.0, smoothstep(0.45, 0.85, rawSnow));
-    // 급경사 암벽(slope > 0.65)은 눈이 미끄러져 암반이 드러나고, 완만한 능선·들판에는 눈이 소복이 쌓임
-    float slopeHold = 1.0 - smoothstep(0.46, 0.86, slope) * 0.78;
+
+    // 설선 전이대(0 < rawSnow < 0.88)에서는 다중 스케일 패치(160m / 38m / 11m)와 오목지 가중치가 맞물려 계곡·응달부터 자연스러운 잔설 군락이 맺힘
+    float patchN = 0.50 * tn_noise(wGround / 160.0 + vec2(12.3, 4.7))
+                 + 0.32 * tn_noise(wGround / 38.0 + vec2(5.1, 13.7))
+                 + 0.18 * tn_noise(wGround / 11.0 + vec2(21.4, 8.9))
+                 + localConcavity * 0.14;
+    float patchLow = 0.92 - rawSnow * 1.12;
+    float patchHigh = patchLow + 0.24 + rawSnow * 0.18;
+    float patchMask = smoothstep(patchLow, patchHigh, patchN);
+    float baseSnow = rawSnow * mix(patchMask, 1.0, smoothstep(0.48, 0.90, rawSnow));
+
+    // 급경사 암벽(slope > 0.44)과 바람이 강한 볼록 능선은 눈이 미끄러져 암반·식생이 드러나고, 완만한 사면과 골짜기에는 눈이 두껍게 남음
+    float ridgeScour = clamp(-localConcavity, 0.0, 0.75) * smoothstep(0.25, 0.65, slope) * 0.35;
+    float slopeHold = (1.0 - smoothstep(0.44, 0.84, slope) * 0.80) * (1.0 - ridgeScour);
     // 도심 간선 차도(paveA)는 제설·차량 통행으로 눈이 덜 쌓이고, 인도(paveC)·공원·지붕·산지는 하얗게 덮임
     float roadClear = mix(1.0, 0.22, paveA) * mix(1.0, 0.78, paveC);
     float shoreMelt = smoothstep(0.4, 2.4, elevF);
