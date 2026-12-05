@@ -10,7 +10,7 @@
  *
  * 이전에는 씬(고정 380px) + 이벤트 박스 + 슬라이더가 세로로 쌓여 셋 다 좁았습니다.
  */
-import { perfAction, perfBegin, perfEnd } from '../../utils/appPerf';
+import { perfAction, perfBegin as appPerfBegin, perfEnd as appPerfEnd } from '../../utils/appPerf';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { StyleSheet, View, Text, ActivityIndicator, Platform, Switch, Image, Dimensions } from 'react-native';
 import { Sun, Sunset, Moon, SlidersVertical, CloudOff, RefreshCw, ListChecks, Play, Square } from 'lucide-react-native';
@@ -1063,7 +1063,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
     const reqId = longExpReqRef.current;
     longExpBusyRef.current = true;
     setSandboxLongExpBusy(true);
-    const pLx = perfBegin('기능:장노출 합성', { 모드: wantAstro ? 'astro' : wantPhotoLongExp ? 'photo' : 'gear' });
+    const pLx = appPerfBegin('기능:장노출 합성', { 모드: wantAstro ? 'astro' : wantPhotoLongExp ? 'photo' : 'gear' });
     try {
       let baseUri: string | null = null;
       if (wantAstro) {
@@ -1168,7 +1168,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
         setSandboxLongExpUri(finalUri);
       }
     } finally {
-      perfEnd(pLx, { 취소: ctl.signal.aborted });
+      appPerfEnd(pLx, { 취소: ctl.signal.aborted });
       if (reqId === longExpReqRef.current) {
         longExpBusyRef.current = false;
         setSandboxLongExpBusy(false);
