@@ -321,20 +321,27 @@ void main() {
 const FAR_BLD_SIL_FRAG = /* glsl */ `
 precision highp float;
 ${ATMOSPHERE_GLSL}
+${GROUND_DISPLAY_GLSL}
 varying float vDistM;
 uniform float uWinGlow;
 uniform vec3 uHazeRadiance;
 uniform float uBeta;
 uniform float uAngstrom;
 uniform float uElevScale;
+uniform float uExposure;
+uniform float uSaturation;
+uniform float uSunAltDeg;
 void main() {
   if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
   float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
   float alpha = clamp(uWinGlow * 1.8, 0.0, 1.0) * fade;
   if (alpha < 0.02) discard;
+  // 지형·건물 몸통과 같은 투과율, 같은 연무 끝색(하늘과 같은 노출로 — 예전엔 연무색에 0.25 를 곱하고 노출을 거치지 않아
+  // 연무가 짙어도 실루엣이 어두운 채로 하늘 위에 떠 보였습니다, 2026-12-05 기기 확인).
   vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
-  vec3 col = vec3(0.007, 0.009, 0.014) * T + uHazeRadiance * (vec3(1.0) - T) * 0.25;
-  gl_FragColor = vec4(col, alpha);
+  float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg));
+  vec3 col = vec3(0.007, 0.009, 0.014) * T + uHazeRadiance * (vec3(1.0) - T) * hazeScale;
+  gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), alpha);
 }
 `;
 
