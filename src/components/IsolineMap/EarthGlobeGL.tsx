@@ -26,6 +26,7 @@ import {
   type SpaceMilkyWayHandle,
   type SpaceStarFieldHandle,
 } from './SpaceBackdropGL';
+import { getGlobalWindAtlasTexture } from '../../utils/globalWindCirculation';
 
 interface DecodedDem {
   w: number;
@@ -669,111 +670,140 @@ float cloudLess(float f, float k) {
   return cap * pow(t * t * (3.0 - 2.0 * t), gam);
 }
 
-// 전지구 기단 바람장(uWindTex 실측 월별 바람 + 로스비 파동 + 운량 등압선 지균풍/저기압 소용돌이 회전).
-// xyz = 구면 접선 단위 바람 방향, w = 무차원 풍속·전단 세기(0.35 ~ 1.85).
-vec4 cloudWindAt(vec3 pE, float mI) {
+// 월별 전지구 대기 순환 바람 아틀라스(1440×540, 4×3 칸 · 칸 360×180)에서 날짜변경선(±180°) 연속 래핑 및 인접 월 보간 조회.
+// 반환값: rgb = (풍속/25 m/s, 0.5 + u/50 m/s, 0.5 + v/50 m/s)
+vec3 windAtlasCellAt(float mi, vec2 uv) {
+  float mMod = mod(floor(mi), 12.0);
+  vec2 cell = vec2(mod(mMod, 4.0), floor(mMod / 4.0));
+  vec2 pT = uv * vec2(360.0, 180.0) - 0.5;
+  vec2 i0 = floor(pT);
+  vec2 fr = pT - i0;
+  float xa = mod(i0.x, 360.0), xb = mod(i0.x + 1.0, 360.0);
+  float ya = clamp(i0.y, 0.0, 179.0), yb = clamp(i0.y + 1.0, 0.0, 179.0);
+  vec2 org = cell * vec2(360.0, 180.0) + 0.5;
+  vec2 inv = vec2(1.0 / 1440.0, 1.0 / 540.0);
+  vec3 v00 = texture2D(uWindTex, (org + vec2(xa, ya)) * inv).rgb;
+  vec3 v10 = texture2D(uWindTex, (org + vec2(xb, ya)) * inv).rgb;
+  vec3 v01 = texture2D(uWindTex, (org + vec2(xa, yb)) * inv).rgb;
+  vec3 v11 = texture2D(uWindTex, (org + vec2(xb, yb)) * inv).rgb;
+  return mix(mix(v00, v10, fr.x), mix(v01, v11, fr.x), fr.y);
+}
+
+vec3 windAtlasAt(float mCont, vec2 uv) {
+  // 각 월의 아틀라스 값은 그 달 중순(m + 0.5) 기준이므로 연속 월(mCont - 0.5)로 앞뒤 달을 매끄럽게 보간
+  float mShift = mCont - 0.5;
+  float m0 = floor(mShift);
+  float mf = mShift - m0;
+  vec3 w0 = windAtlasCellAt(m0 + 12.0, uv);
+  vec3 w1 = windAtlasCellAt(m0 + 13.0, uv);
+  return mix(w0, w1, mf);
+}
+
+// 전지구 월별·계절별 대기 대순환 바람장(uWindTex: 3세포 순환·계절별 ITCZ 이동·아열대 고기압·알류샨/아이슬란드 저기압·남극 순환류·몬순·온난화 확장).
+// xyz = 구면 접선 단위 바람 방향, w = 무차원 풍속·전단 세기(0.35 ~ 1.90).
+vec4 cloudWindAt(vec3 pE, float mCont) {
   float lat = asin(clamp(pE.y, -1.0, 1.0));
   float lon = atan(pE.x, pE.z);
   vec2 uv = vec2(fract(lon / (2.0 * PI) + 0.5), clamp(0.5 - lat / PI, 0.0, 1.0));
   vec3 eastV = normalize(vec3(pE.z, 0.0, -pE.x) + vec3(1e-5, 0.0, 0.0));
   vec3 northV = normalize(cross(pE, eastV));
 
-  // 대기 대순환(무역풍·편서풍 제트·극동풍) + 중위도 로스비 파동 사행
+  // 기본 대기 대순환(폴백용)
   float uPlan = -cos(3.0 * lat);
-  float midJet = exp(-pow((abs(lat / RAD) - 46.0) / 16.0, 2.0));
-  float rossby = sin(lon * 3.0 + lat * 2.2 + mI * 0.52) * midJet * 0.55
-               + cos(lon * 5.0 - lat * 3.1) * midJet * 0.28;
+  float midJet = exp(-pow((abs(lat / RAD) - 46.0) / 15.0, 2.0));
+  float rossby = sin(lon * 3.0 - 0.6 + mCont * 0.52) * midJet * 0.45
+               + cos(lon * 4.0 + 0.9) * midJet * 0.25;
   float vPlan = -0.24 * sign(lat) * (1.0 - abs(uPlan)) + rossby;
   vec2 wEN = vec2(uPlan * (1.0 + 0.45 * midJet), vPlan) * 11.5;
 
-  // 실측 바람 아틀라스(uWindTex)가 있으면 실제 기단 흐름을 주축으로 사용
+  // 월별·계절별 전지구 대기 대순환 아틀라스(uWindTex)를 주류 바람장(90%)으로 사용
   if (uWindValid > 0.5) {
-    vec2 cell = vec2(mod(mI, 4.0), floor(mod(mI, 12.0) / 4.0));
-    vec2 inC = vec2(clamp(uv.x, 0.5 / 360.0, 1.0 - 0.5 / 360.0), clamp(uv.y, 0.5 / 180.0, 1.0 - 0.5 / 180.0));
-    vec3 wt = texture2D(uWindTex, (cell + inC) / vec2(4.0, 3.0)).rgb;
-    vec2 obsEN = (wt.gb - 0.5) * 50.0;
-    float obsSpd = max(wt.r * 25.0, length(obsEN));
-    if (obsSpd > 0.4) {
-      wEN = mix(wEN, obsEN, 0.76);
-    }
+    vec3 wt = windAtlasAt(mCont, uv);
+    vec2 atlasEN = (wt.gb - 0.5) * 50.0;
+    wEN = mix(wEN, atlasEN, 0.92);
   }
 
-  // 종관 규모(~320 km) 운량 구배에서 전선 접선류 및 온대 저기압 코리올리 소용돌이(콤마 구름 회전) 유도
+  // 행성·종관 규모(~1,100 km, 10° 간격) 운량 구배에서만 완만한 지균풍 회전(거대 온대 저기압 콤마 팔 휘어짐)을 더해,
+  // 200~300 km 국소 구름 조각마다 잔소용돌이가 생기지 않고 대양 단위의 거시 흐름을 유지하도록 함
   if (uCloudClimValid > 0.5) {
-    float dU = 3.0 / 360.0;
-    float dV = 3.0 / 180.0;
+    float mI = floor(mCont);
+    float dU = 10.0 / 360.0;
+    float dV = 10.0 / 180.0;
     float fE = cloudClimAt(mI, vec2(fract(uv.x + dU), uv.y));
     float fW = cloudClimAt(mI, vec2(fract(uv.x - dU), uv.y));
-    float fN = cloudClimAt(mI, vec2(uv.x, clamp(uv.y - dV, 0.002, 0.998)));
-    float fS = cloudClimAt(mI, vec2(uv.x, clamp(uv.y + dV, 0.002, 0.998)));
+    float fN = cloudClimAt(mI, vec2(uv.x, clamp(uv.y - dV, 0.004, 0.996)));
+    float fS = cloudClimAt(mI, vec2(uv.x, clamp(uv.y + dV, 0.004, 0.996)));
     vec2 gradF = vec2(fE - fW, fN - fS);
-    // 북반구(cori > 0)는 저기압(운량 극대) 주위로 반시계 방향 회전 + 수렴, 남반구(cori < 0)는 시계 방향 회전 + 수렴
-    float cori = clamp(lat / 0.20, -1.0, 1.0);
+    float cori = clamp(lat / 0.25, -1.0, 1.0);
     vec2 cycTangent = vec2(-gradF.y * cori, gradF.x * cori);
-    vec2 cycInflow = gradF * 0.34;
-    wEN += (cycTangent + cycInflow) * 22.0;
+    vec2 cycInflow = gradF * 0.25;
+    wEN += (cycTangent + cycInflow) * 5.8;
   }
 
   float spd = length(wEN);
   vec2 dirEN = spd > 1e-4 ? (wEN / spd) : vec2(1.0, 0.0);
   vec3 dir3 = normalize(eastV * dirEN.x + northV * dirEN.y + vec3(1e-6));
-  float strength = clamp(spd / 10.5, 0.40, 1.85);
+  float strength = clamp(spd / 9.5, 0.38, 1.90);
   return vec4(dir3, strength);
 }
 
-// 기단 흐름을 따라 2단계 라그랑주 역추적(Streamline Advection) + 경압 파동 전단 변형
-vec3 cloudStreamAdvect(vec3 pE, float mI, out vec3 outWindV, out float outWindStr) {
-  vec4 w0 = cloudWindAt(pE, mI);
-  vec3 c0 = normalize(cross(pE, w0.xyz) + vec3(1e-5));
-  // 기단 주류 방향을 따라 길게 끌려가며 가장자리에서 회오리치는 유선 변위
-  float streamWave = noise3(pE * 5.2 + vec3(1.7, 3.1, 0.9)) - 0.5;
-  float crossShear = (noise3(pE * 9.5 + w0.xyz * 1.4) - 0.5) * 0.38;
-  vec3 p1 = normalize(pE - w0.xyz * (0.048 * w0.w * (0.75 + 0.55 * streamWave)) + c0 * (0.016 * crossShear));
-  vec4 w1 = cloudWindAt(p1, mI);
-  vec3 c1 = normalize(cross(p1, w1.xyz) + vec3(1e-5));
-  float fineShear = noise3(p1 * 18.0 + w1.xyz * 2.1) - 0.5;
-  vec3 p2 = normalize(p1 - w1.xyz * (0.038 * w1.w * (0.80 + 0.50 * fineShear)) + c1 * (0.011 * streamWave));
+// 전지구 대기 순환 유선을 따라 3단계 RK2 라그랑주 역추적(Streamline Back-Trajectory).
+// 국소 잡음에 의한 좌표 왜곡을 넣지 않고 순수 거시 대기 흐름 유선을 따라 이동시켜 나무결·등고선 고리 아티팩트를 원천 방지.
+vec3 cloudStreamAdvect(vec3 pE, float mCont, float timeHoursShift, out vec3 outWindV, out float outWindStr, out float outCurv) {
+  vec4 w0 = cloudWindAt(pE, mCont);
+  // 시간 스크롤(timeHoursShift, -36~+36시간)과 기본 기단 이류 거리를 합산해 실제 2차원 대기 대순환 유선을 따라 구름 기단을 이동
+  float advStep = 0.052 + 0.0022 * timeHoursShift;
+  vec3 pMid = normalize(pE - w0.xyz * (advStep * 0.55 * w0.w));
+  vec4 w1 = cloudWindAt(pMid, mCont);
+  vec3 pEnd = normalize(pE - w1.xyz * (advStep * w1.w));
+  vec4 w2 = cloudWindAt(pEnd, mCont);
+
   outWindV = normalize(mix(w0.xyz, w1.xyz, 0.55));
   outWindStr = 0.5 * (w0.w + w1.w);
-  return p2;
+  // 유선의 곡률(대양 고기압·저기압 순환 고리를 따라 휘어지는 정도)
+  vec3 c0 = normalize(cross(pE, outWindV) + vec3(1e-5));
+  outCurv = clamp(dot(w2.xyz - w0.xyz, c0) * 1.8, -0.45, 0.45);
+  return pEnd;
 }
 
-// 바람에 의해 크게 찢기고 날아가는 비등방 다중 축척 구름 장:
-// 1) 큰 규모(~1600 km)부터 작은 규모까지 모두 기단 바람 방향(w)을 따라 5점 유선 적분(LIC)으로 길게 늘어남
-// 2) 상위 옥타브의 밀도 구배가 하위 옥타브 좌표를 바람 방향(w)으로 차등 전단(Wind Shear)시켜 구름 덩어리가 바람결로 찢기며 꼬리를 남김
-float cloudFieldN(vec3 p, vec3 w, float windStr, float nOct, out float outTear) {
+// 전지구 대기 흐름 유선을 따라 결이 뻗고 바람에 찢기는 비등방 유선 적분(Curved Streamline LIC) 구름 장:
+// - 옥타브 간 좌표 피드백(shearCarry)을 제거하여 동심원 마블링/등고선 무늬(75934.jpg)가 절대 생기지 않음.
+// - 대신 행성 규모(q = p * 8.5, ~1,500 km)부터 미세 규모까지 휘어진 대기 유선(w ± c·curv)을 따라 5점 선적분(LIC)하여
+//   구름들이 수천 km의 무역풍·편서풍 제트·몬순 기류를 타고 길게 뻗어 나가며 바람결로 갈라지게 함.
+float cloudFieldN(vec3 p, vec3 w, float windStr, float curv, float nOct, out float outTear) {
   float v = 0.0, a = 1.0, sa = 0.0;
   float tearAcc = 0.0, tearW = 0.0;
   vec3 c = normalize(cross(p, w) + vec3(1e-5));
-  vec3 q = p * 20.0;
-  float shearCarry = 0.0;
-  float str = clamp(windStr, 0.40, 1.85);
+  // 기본 주파수를 20.0 → 9.5로 넓혀 대양을 가로지르는 거시 구름 띠부터 시작
+  vec3 q = p * 9.5;
+  float str = clamp(windStr, 0.38, 1.90);
   for (int i = 0; i < 11; i++) {
     if (float(i) >= nOct) break;
     float fi = float(i);
     float fade = clamp(nOct - fi, 0.0, 1.0);
-    // 상위 규모가 만든 풍속 전단으로 하위 구름 결이 바람 하류 쪽으로 길게 찢기며 밀려남
-    vec3 qS = q + w * (shearCarry * (1.15 + 0.65 * str)) + c * (shearCarry * 0.22);
-    float span = (0.95 + 0.72 * str) * mix(1.25, 0.78, fi / 10.0);
-    vec3 dW1 = w * (span * 0.52) + c * (span * 0.06);
-    vec3 dW2 = w * (span * 1.18) - c * (span * 0.11);
-    float n0 = noise3(qS);
-    float n1 = noise3(qS + dW1);
-    float n2 = noise3(qS - dW1);
-    float n3 = noise3(qS + dW2);
-    float n4 = noise3(qS - dW2);
-    float nv = n0 * 0.30 + (n1 + n2) * 0.23 + (n3 + n4) * 0.12;
-    // 바람 직각 방향의 급격한 전단 골(찢긴 섬유질 권운·층적운 줄무늬)
-    float ridge = 1.0 - abs(2.0 * nv - 1.0);
+    // 거시 규모(i=0..4)일수록 대기 유선 방향으로 더 길게 적분해 행성 단위 구름 흐름을 형성
+    float macroBoost = mix(1.45, 0.82, fi / 10.0);
+    float span = (0.92 + 0.88 * str) * macroBoost;
+    // 유선 곡률(curv)을 반영한 곡선 선적분 오프셋 (상류·하류 5점)
+    vec3 dW1 = w * (span * 0.55) + c * (curv * span * 0.16);
+    vec3 dW2 = w * (span * 1.22) + c * (curv * span * 0.42);
+    float n0 = noise3(q);
+    float n1 = noise3(q + dW1);
+    float n2 = noise3(q - dW1);
+    float n3 = noise3(q + dW2);
+    float n4 = noise3(q - dW2);
+    float nv = n0 * 0.28 + (n1 + n2) * 0.24 + (n3 + n4) * 0.12;
+    // 유선 상·하류 전단 차이와 직각 능선으로부터 바람에 찢긴 섬유질 결(streak) 추출 (좌표 왜곡 없이 순수 값으로만 추출)
+    float streamGrad = abs(n1 - n2) + 0.6 * abs(n3 - n4);
+    float filament = clamp((nv - 0.36) * 1.35 + (0.32 - streamGrad) * 0.85, 0.0, 1.0);
     if (i >= 1 && i <= 7) {
       float tw = a * fade;
-      tearAcc += tw * ridge;
+      tearAcc += tw * filament;
       tearW += tw;
     }
-    shearCarry = shearCarry * 0.62 + (nv - 0.48) * 1.35;
     v += a * fade * nv;
     sa += a * fade;
-    q = q * 2.03 + w * (1.7 * str) + vec3(13.7, 29.1, 7.3);
+    q = q * 2.03 + w * (1.35 * str) + vec3(13.7, 29.1, 7.3);
     a *= 0.72;
   }
   outTear = tearW > 1e-4 ? clamp(tearAcc / tearW, 0.0, 1.0) : 0.5;
@@ -785,41 +815,55 @@ float cloudFieldU(float n, float sd) {
   return 0.5 * (1.0 + tanh(0.7978845 * (x + 0.044715 * x * x * x)));
 }
 
-// 이동 및 기단 유선 이류가 반영된 구름 좌표 q 의 운량 f 조회 — 상류 기단 운량과 이류 혼합해 1° 격자 네모 티를 없애고 전선 띠로 연결
-float cloudFAt(vec3 q, float mI, float wPrev, float wNext) {
-  vec4 wQ = cloudWindAt(q, mI);
-  vec3 qUp = normalize(q - wQ.xyz * (0.030 * wQ.w));
-  float latQ = asin(clamp(q.y, -1.0, 1.0));
-  vec2 uvQ = vec2(fract(atan(q.x, q.z) / (2.0 * PI) + 0.5), clamp(0.5 - latQ / PI, 0.0, 1.0));
-  float latUp = asin(clamp(qUp.y, -1.0, 1.0));
-  vec2 uvUp = vec2(fract(atan(qUp.x, qUp.z) / (2.0 * PI) + 0.5), clamp(0.5 - latUp / PI, 0.0, 1.0));
-  float fq0 = cloudClimAt(mI, uvQ);
-  float fq1 = cloudClimAt(mI, uvUp);
-  float fq = mix(fq0, fq1, 0.38);
-  if (wPrev > 0.001) fq = mix(fq, cloudClimAt(mI - 1.0 + 12.0, uvQ), 0.5 * wPrev);
-  if (wNext > 0.001) fq = mix(fq, cloudClimAt(mI + 1.0, uvQ), 0.5 * wNext);
+// 한 위치의 운량 조회 (인접 월 부드러운 전환 포함)
+float sampleCloudClimMonth(vec3 p, float mI, float wPrev, float wNext) {
+  float lat = asin(clamp(p.y, -1.0, 1.0));
+  vec2 uv = vec2(fract(atan(p.x, p.z) / (2.0 * PI) + 0.5), clamp(0.5 - lat / PI, 0.0, 1.0));
+  float f = cloudClimAt(mI, uv);
+  if (wPrev > 0.001) f = mix(f, cloudClimAt(mI - 1.0 + 12.0, uv), 0.5 * wPrev);
+  if (wNext > 0.001) f = mix(f, cloudClimAt(mI + 1.0, uv), 0.5 * wNext);
+  return f;
+}
+
+// 지구 전체 단위의 대기 대순환 유선(~1,800 km 라그랑주 궤적)을 따라 MODIS 운량을 4점 적분하여,
+// 하루짜리 스냅샷의 국소 구름 조각들을 행성 규모의 무역풍 구름대·몬순 수증기 강·중위도 한랭전선·거대 온대저기압 콤마 구름띠로 이어 줌
+float cloudFAt(vec3 q, float mCont, float mI, float wPrev, float wNext) {
+  vec4 w0 = cloudWindAt(q, mCont);
+  vec3 q1 = normalize(q - w0.xyz * (0.065 * w0.w));
+  vec4 w1 = cloudWindAt(q1, mCont);
+  vec3 q2 = normalize(q1 - w1.xyz * (0.080 * w1.w));
+  vec4 w2 = cloudWindAt(q2, mCont);
+  vec3 q3 = normalize(q2 - w2.xyz * (0.095 * w2.w));
+
+  float f0 = sampleCloudClimMonth(q, mI, wPrev, wNext);
+  float f1 = sampleCloudClimMonth(q1, mI, wPrev, wNext);
+  float f2 = sampleCloudClimMonth(q2, mI, wPrev, wNext);
+  float f3 = sampleCloudClimMonth(q3, mI, wPrev, wNext);
+  // 대기 순환 유선 1,800 km 구간을 따라 가중 평균 + 최댓값 꼬리 보존으로 끊어진 구름 조각들을 전선 띠로 연결
+  float fStreamAvg = f0 * 0.36 + f1 * 0.28 + f2 * 0.22 + f3 * 0.14;
+  float fStreamPlume = max(fStreamAvg, max(f1, f2) * 0.78);
+  float fq = mix(fStreamAvg, fStreamPlume, clamp((w0.w - 0.55) * 0.45, 0.0, 0.55));
   return cloudLess(fq, uCloudLess);
 }
 
 // 한 점의 구름 (불투명도, 두께 0~1, 꼭대기 높이 0~1).
-// 기단 중심부는 두꺼운 전선 구름대로 뭉치고, 가장자리와 강풍 구역은 바람에 찢긴 섬유질 꼬리(outTear)가 반투명하게 흩날림.
-vec3 cloudAT(vec3 pW, vec3 windV, float windStr, float nOct, float f, float wC) {
+// 거시 대기 순환 유선을 따라 길게 뻗은 전선 구름대와 가장자리에서 바람결로 흩날리는 반투명 섬유질 꼬리를 표현.
+vec3 cloudAT(vec3 pW, vec3 windV, float windStr, float curv, float nOct, float f, float wC) {
   float tear = 0.5;
-  float n = cloudFieldN(pW, windV, windStr, nOct, tear);
-  float nU = cloudFieldU(n, 0.068 + 0.045 * exp(-0.55 * (nOct - 2.0)));
-  // 바람이 강할수록 가장자리가 둥근 덩어리가 아니라 찢긴 섬유 결(tear)을 따라 갈라지고 뻗어 나감
-  float shred = (tear - 0.52) * (0.26 + 0.16 * clamp(windStr, 0.4, 1.8)) * (1.0 - 0.45 * f * f);
+  float n = cloudFieldN(pW, windV, windStr, curv, nOct, tear);
+  float nU = cloudFieldU(n, 0.072 + 0.045 * exp(-0.55 * (nOct - 2.0)));
+  // 바람이 강한 제트기류·무역풍·폭풍대일수록 유선 방향 섬유질 결(tear)을 따라 구름이 길게 찢어지며 스트릭을 형성
+  float shred = (tear - 0.50) * (0.20 + 0.12 * clamp(windStr, 0.4, 1.8)) * (1.0 - 0.40 * f * f);
   float nTorn = clamp(nU + shred, 0.0, 1.0);
-  float width = mix(0.24, 0.48, clamp(windStr * 0.55, 0.0, 1.0)) * max(0.35, f);
+  float width = mix(0.28, 0.52, clamp(windStr * 0.52, 0.0, 1.0)) * max(0.32, f);
   float exRaw = (nTorn - (1.0 - f)) / max(width, 0.10);
   float ex = clamp(exRaw, 0.0, 1.0);
-  // 중심 핵은 불투명한 흰 구름대, 바람에 찢겨 날아가는 가장자리(ex 0.05~0.55)는 결이 살아 있는 반투명 스트릭으로 표현
-  float coreA = smoothstep(0.18, 0.78, ex);
-  float wispA = pow(ex, 1.15) * smoothstep(0.28, 0.82, tear) * 0.85;
+  float coreA = smoothstep(0.16, 0.76, ex);
+  float wispA = pow(ex, 1.12) * smoothstep(0.25, 0.80, tear) * 0.86;
   float aFine = clamp(max(coreA, wispA), 0.0, 0.96);
   float tC = clamp((f - 0.22) / 0.66, 0.0, 1.0);
   float aCoarse = tC * tC * (3.0 - 2.0 * tC) * 0.92;
-  float thick = clamp(mix(ex * (0.55 + 0.45 * tear), smoothstep(0.15, 0.92, ex), coreA), 0.0, 1.0);
+  float thick = clamp(mix(ex * (0.55 + 0.45 * tear), smoothstep(0.14, 0.90, ex), coreA), 0.0, 1.0);
   float hTop = mix(clamp(exRaw, 0.0, 2.2) / 2.2 * (0.75 + 0.25 * tear), f, wC);
   return vec3(mix(aFine, aCoarse, wC), mix(thick, smoothstep(0.35, 0.95, f), wC), hTop);
 }
@@ -992,7 +1036,7 @@ void main() {
     // ── 바다 수면: 바람이 정하는 거칠기(2026-12-02) ──
     // 지구본 축척에선 파도 하나하나(수십~수백 m)가 화소보다 작음 — 보이는 것은 바람이 만든 수면 기울기 분포가 바꾸는 햇빛 반사(윤슬).
     //   고정 잡음 두 겹으로 법선을 흔들던 옛 판은 바람 · 지역과 무관하게 같은 질감이라 확대하면 뭉툭하게 티 났음.
-    // 바람: 아틀라스(실제 하루 · 월) 또는 위도별 대표(무역풍 ~7 · 편서풍 ~9 · 무풍대 ~4 m/s, u = −cos 3φ 방향).
+    // 바람: 아틀라스(월별·계절별 전지구 대기 순환 + 온난화 반영) 또는 위도별 대표(무역풍 ~7 · 편서풍 ~9 · 무풍대 ~4 m/s, u = −cos 3φ 방향).
     float latDegO = latRad / RAD;
     vec3 eastE = normalize(vec3(nEarth.z, 0.0, -nEarth.x) + vec3(1e-5, 0.0, 0.0));
     vec3 northE = normalize(cross(nEarth, eastE));
@@ -1000,10 +1044,7 @@ void main() {
     vec2 windEN = vec2(uRep, -0.25 * sign(latRad) * (1.0 - abs(uRep)));
     float windU = 3.5 + 5.5 * abs(uRep) + 2.0 * smoothstep(40.0, 55.0, -latDegO);
     if (uWindValid > 0.5) {
-      float mI = floor(uCloudMonth);
-      vec2 cell = vec2(mod(mI, 4.0), floor(mod(mI, 12.0) / 4.0));
-      vec2 inC = vec2(clamp(eqU, 0.5 / 360.0, 1.0 - 0.5 / 360.0), clamp(eqV, 0.5 / 180.0, 1.0 - 0.5 / 180.0));
-      vec3 wt = texture2D(uWindTex, (cell + inC) / vec2(4.0, 3.0)).rgb;
+      vec3 wt = windAtlasAt(uCloudMonth, vec2(eqU, eqV));
       windU = wt.r * 25.0;
       windEN = (wt.gb - 0.5) * 50.0;
     }
@@ -1208,23 +1249,17 @@ void main() {
     float latC = asin(clamp(nCloudE.y, -1.0, 1.0));
     float absLatC = abs(latC) / RAD;
     float latDeg = latC / RAD;
-    // 구름 이동(2026-12-02): 시간에 따라 위도별 바람(적도 동풍 · 중위도 서풍)으로 경도 방향으로 밀림 — 운량 지도 조회와 잡음 좌표를 같은 각으로 돌려 구름 덩이가 모양을 유지한 채 흘러감.
-    //   시간은 72 시간 삼각파(연속 · 한 방향으로만 가면 72 시간마다 되돌아감 — 날짜가 바뀔 때 튀지 않게). 최대 ~ ±25° (적도 · 중위도 제트에서).
-    float tri = abs(mod(uTimeHours, 144.0) - 72.0) - 36.0;   // −36 ~ +36 시간
-    float shiftC = -cos(3.0 * latC) * 0.012 * tri;           // 라디안(0.69°/시간)
-    float lonC = atan(nCloudE.x, nCloudE.z) - shiftC;
-    vec2 uvC = vec2(fract(lonC / (2.0 * PI) + 0.5), clamp(0.5 - latC / PI, 0.0, 1.0));
-    float cd = cos(shiftC), sd = -sin(shiftC);   // 잡음 좌표도 운량 조회와 같은 방향(경도 − shift)
-    vec3 cEarth = vec3(nCloudE.x * cd + nCloudE.z * sd, nCloudE.y, -nCloudE.x * sd + nCloudE.z * cd);
-    float shiftG = -cos(3.0 * asin(clamp(nEarth.y, -1.0, 1.0))) * 0.012 * tri;
-    float cdG = cos(shiftG), sdG = -sin(shiftG);
-    vec3 cGround = vec3(nEarth.x * cdG + nEarth.z * sdG, nEarth.y, -nEarth.x * sdG + nEarth.z * cdG);   // 이 화소의 지표(그림자용)
-    float mI0 = floor(uCloudMonth);
+    // 구름 이동(2026-12-04): 단순 위도별 동서 회전이 아니라 월별·계절별 전지구 2차원 대기 대순환 유선(uWindTex)을 따라 기단과 구름이 함께 흘러감.
+    //   시간은 72 시간 삼각파(−36 ~ +36 시간)로 날짜 경계에서 튀지 않고 연속 이류.
+    float tri = abs(mod(uTimeHours, 144.0) - 72.0) - 36.0;
+    float mCont = uCloudMonth;
+    float mI0 = floor(mCont);
     vec3 windV = vec3(1.0, 0.0, 0.0);
     float windStr = 1.0;
-    vec3 pW = cloudStreamAdvect(cEarth, mI0, windV, windStr);
+    float windCurv = 0.0;
+    vec3 pW = cloudStreamAdvect(nCloudE, mCont, tri, windV, windStr, windCurv);
     float tearFallback = 0.5;
-    float cRaw = cloudFieldN(pW, windV, windStr, 6.0, tearFallback);
+    float cRaw = cloudFieldN(pW, windV, windStr, windCurv, 6.0, tearFallback);
 
     // 위도별 대기 순환 가중치 (실측 운량 텍스처 로드 전 폴백 경로)
     float itczLat = uSunDeclDeg * 0.25;
@@ -1237,59 +1272,57 @@ void main() {
     float cloudBump = 1.0;    // 구름 꼭대기 비탈의 해 받이(평평 = 1)
     float cloudShadow = uShadowOn > 0.5 ? cloudAlpha * 0.55 : 0.0;
     if (uCloudClimValid > 0.5) {
-      float mI = mI0, mF = uCloudMonth - mI;
+      float mI = mI0, mF = mCont - mI;
       float wPrev = 1.0 - smoothstep(0.0, 0.07, mF), wNext = smoothstep(0.93, 1.0, mF);
-      // 기단 흐름 상류와 현재 위치의 운량을 함께 읽어 1° 격자 네모 경계를 기단 유선 방향 전선 띠로 매끄럽게 연결
-      float f = cloudFAt(cEarth, mI, wPrev, wNext);
-      // 화소 크기(km) → 쓸 단계 수: 전지구 보기에서도 바람에 찢긴 줄무늬와 전선 결이 살아 있도록 최소 7.5 단계 보장
+      // 1,800 km 전지구 대기 대순환 유선을 따라 운량을 4점 적분하여 하루짜리 구름 조각들을 거시 기단·전선 구름대로 연결
+      float f = cloudFAt(pW, mCont, mI, wPrev, wNext);
+      // 화소 크기(km) → 쓸 단계 수: 전지구 보기에서도 바람에 찢긴 줄무늬와 전선 결이 살아 있도록 최소 7.0 단계 보장
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
-      float nOct = clamp(log2(40030.0 / 20.0 / (2.2 * pxKm)) / log2(2.03) + 2.2, 6.5, 11.0);
+      float nOct = clamp(log2(40030.0 / 9.5 / (2.2 * pxKm)) / log2(2.03) + 1.8, 7.0, 11.0);
       float nOctFull = nOct;
       if (uLod > 0.5) nOct = min(nOct, 5.0);
-      // 전지구 화면에서 거친 1° 평균(aCoarse)으로 뭉개지 않도록 wC 비율을 대폭 낮춰 바람에 찢긴 섬유질 구름 결을 보존
-      float wC = 0.10 * clamp((7.0 - nOctFull) / 4.0, 0.0, 1.0);
-      vec3 at = cloudAT(pW, windV, windStr, nOct, f, wC);
-      // 떡진 단색 흰 덩어리로 자르던 급격한 문턱(smoothstep 0.34~0.80)을 제거하고,
-      // 두꺼운 전선 중심부와 바람에 찢겨 흩날리는 반투명 권운/층적운 꼬리(at.x)가 자연스럽게 공존하도록 함
+      float wC = 0.08 * clamp((7.0 - nOctFull) / 4.0, 0.0, 1.0);
+      vec3 at = cloudAT(pW, windV, windStr, windCurv, nOct, f, wC);
       cloudAlpha = clamp(smoothstep(0.08, 0.88, at.x) * (0.72 + 0.28 * smoothstep(0.15, 0.70, at.y)), 0.0, 0.96);
       cloudThick = at.y;
       cloudShadow = 0.0;
 
       // ── 구름 음영 · 땅 그림자 ──
-      vec3 sunE = normalize(vec3(uSunEarth.x * cd + uSunEarth.z * sd, uSunEarth.y, -uSunEarth.x * sd + uSunEarth.z * cd));
-      float sinA = dot(sunE, cEarth);
-      vec3 sT = sunE - cEarth * sinA;
+      vec3 sunE = normalize(uSunEarth);
+      float sinA = dot(sunE, nCloudE);
+      vec3 sT = sunE - nCloudE * sinA;
       float sTl = length(sT);
       if (sinA > -0.05 && sTl > 1e-4 && day > 0.01) {
         sT /= sTl;
         float cosA = sqrt(max(0.0, 1.0 - sinA * sinA));
         float nOctS = min(nOct, uLod > 0.5 ? 3.5 : 7.0);
-        // (1) 구름 자체 음영: 바람결을 따라 찢긴 구름 꼭대기 능선의 입체 요철
+        // (1) 구름 자체 음영: 대기 유선 결을 따라 뻗은 구름 꼭대기 능선의 입체 요철
         if (cloudAlpha > 0.02 && uLod < 0.5) {
           float dKm = max(2.0 * pxKm, 4.0);
-          float hHere = nOctS < nOct ? cloudAT(pW, windV, windStr, nOctS, f, wC).z : at.z;
-          vec3 cNext = normalize(cEarth + sT * (dKm / 6371.0));
+          float hHere = nOctS < nOct ? cloudAT(pW, windV, windStr, windCurv, nOctS, f, wC).z : at.z;
+          vec3 cNext = normalize(nCloudE + sT * (dKm / 6371.0));
           vec3 wV2 = windV;
           float wS2 = windStr;
-          vec3 pW2 = cloudStreamAdvect(cNext, mI, wV2, wS2);
-          float f2 = cloudFAt(cNext, mI, wPrev, wNext);
-          vec3 at2 = cloudAT(pW2, wV2, wS2, nOctS, f2, wC);
+          float wC2 = windCurv;
+          vec3 pW2 = cloudStreamAdvect(cNext, mCont, tri, wV2, wS2, wC2);
+          float f2 = cloudFAt(pW2, mCont, mI, wPrev, wNext);
+          vec3 at2 = cloudAT(pW2, wV2, wS2, wC2, nOctS, f2, wC);
           float bumpH = min(uVertExag * CLOUD_H_KM, 4.5 + 0.28 * dKm);
           float slope = (at2.z - hHere) * bumpH / dKm;
           float sinAe = max(sinA, 0.06);
           cloudBump = clamp((sinAe - slope * cosA) / (sqrt(1.0 + slope * slope) * sinAe), 0.42, 1.32);
         }
-        // (2) 땅·바다 그림자: 구름 고도에 지형 과장(uVertExag)을 과도하게 곱해 수백 km 떨어진 회색 복제 얼룩이 생기던 문제를 고쳐,
-        // 실제 위성 사진처럼 두꺼운 구름대 바로 아래 가장자리에만 또렷하고 자연스러운 그림자가 맺히게 함
+        // (2) 땅·바다 그림자
         if (uShadowOn > 0.5) {
           float effCloudHKm = CLOUD_H_KM * (1.0 + 0.15 * min(uVertExag, 6.0));
           float offKm = min(effCloudHKm * cosA / max(sinA, 0.14), 45.0);
-          vec3 cSh = normalize(cGround + sT * (offKm / 6371.0));
+          vec3 cSh = normalize(nEarth + sT * (offKm / 6371.0));
           vec3 wVs = windV;
           float wSs = windStr;
-          vec3 pGs = cloudStreamAdvect(cSh, mI, wVs, wSs);
-          float fS2 = cloudFAt(cSh, mI, wPrev, wNext);
-          vec3 atS2 = cloudAT(pGs, wVs, wSs, nOctS, fS2, wC);
+          float wCs = windCurv;
+          vec3 pGs = cloudStreamAdvect(cSh, mCont, tri, wVs, wSs, wCs);
+          float fS2 = cloudFAt(pGs, mCont, mI, wPrev, wNext);
+          vec3 atS2 = cloudAT(pGs, wVs, wSs, wCs, nOctS, fS2, wC);
           float shDen = atS2.x * (0.45 + 0.55 * atS2.y);
           cloudShadow = clamp(shDen * 1.15, 0.0, 0.72);
         }
@@ -1629,6 +1662,11 @@ export const EarthGlobeGL: React.FC<Props> = ({
     m.uniforms.uTimeHours.value = (curDate.getTime() / 3600000) % 2400;
     m.uniforms.uCloudMonth.value = cloudMonthOf(curDate);
     m.uniforms.uSunEarth.value = sunEarthOf(p.subsolar.latitude, p.subsolar.longitude);
+    const windTex = getGlobalWindAtlasTexture(curDate.getUTCFullYear());
+    if (m.uniforms.uWindTex.value !== windTex) {
+      m.uniforms.uWindTex.value = windTex;
+      m.uniforms.uWindValid.value = 1;
+    }
     if (p.sublunar) {
       const [mx, my, mz] = camDirOf(p.sublunar.latitude, p.sublunar.longitude);
       (m.uniforms.uMoonDir.value as THREE.Vector3).set(mx, my, mz).normalize();
@@ -1816,8 +1854,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uCloudMonth: { value: cloudMonthOf(p.selectedDate ?? new Date()) },
         uSunEarth: { value: sunEarthOf(p.subsolar.latitude, p.subsolar.longitude) },
         uEarthToCam: { value: new THREE.Matrix3() },
-        uWindTex: { value: null },
-        uWindValid: { value: 0 },
+        uWindTex: { value: getGlobalWindAtlasTexture((p.selectedDate ?? new Date()).getUTCFullYear()) },
+        uWindValid: { value: 1 },
         uCloudsOn: { value: 1 },
         uMoonEarth: { value: new THREE.Vector3(1, 0, 0) },
         uMoonDir: { value: new THREE.Vector3(0, 0, 1) },
