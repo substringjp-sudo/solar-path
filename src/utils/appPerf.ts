@@ -204,6 +204,36 @@ export function perfStartStallWatch(): void {
   }, STEP);
 }
 
+// ── 긴 작업 추적: setTimeout/setInterval/rAF 콜백이 200ms 넘게 돌면 예약한 곳의 호출 스택을 함께 찍음 ──
+let taskPatched = false;
+const TASK_LONG_MS = 200;
+function shortStack(st: string | undefined): string {
+  if (!st) return '';
+  return st.split('\n').slice(2, 7).map(l => l.trim().replace(/^at /, '').slice(0, 90)).join(' < ');
+}
+export function perfPatchTimersForLongTasks(): void {
+  if (taskPatched) return;
+  taskPatched = true;
+  const g = globalThis as any;
+  const wrap = (kind: string, orig: any) => (fn: any, ...rest: any[]) => {
+    if (typeof fn !== 'function' || !enabled) return orig(fn, ...rest);
+    let where = '';
+    try { where = shortStack(new Error().stack); } catch { where = ''; }
+    const wrapped = function (this: any, ...a: any[]) {
+      const t = nowMs();
+      try { return fn.apply(this, a); } finally {
+        const ms = nowMs() - t;
+        if (ms >= TASK_LONG_MS) emit(`[성능] ⚠ 긴작업(${kind}) ${Math.round(ms)}ms | ${fn.name || '익명'} | 예약처=${where}`);
+      }
+    };
+    return orig(wrapped, ...rest);
+  };
+  g.setTimeout = wrap('setTimeout', g.setTimeout.bind(g));
+  g.setImmediate = g.setImmediate ? wrap('setImmediate', g.setImmediate.bind(g)) : g.setImmediate;
+  const origRaf = g.requestAnimationFrame?.bind(g);
+  if (origRaf) g.requestAnimationFrame = wrap('rAF', origRaf);
+}
+
 // ── 요약 ─────────────────────────────────────────────────────────────────────
 export function perfReport(): string {
   const rows = Array.from(stats.entries()).map(([name, s]) => {

@@ -8,7 +8,7 @@
  * `startPerfWatch()` 는 앱에서 한 번만 부릅니다.
  */
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../components/VolumetricProbe/volumetricStatus';
-import { perfBegin, perfEnd, perfMark, perfStartStallWatch } from './appPerf';
+import { perfBegin, perfEnd, perfMark, perfStartStallWatch, perfPatchTimersForLongTasks } from './appPerf';
 
 const NO_LOAD_MS = 4000;
 
@@ -39,6 +39,7 @@ export function startPerfWatch(): void {
   if (started) return;
   started = true;
   perfStartStallWatch();
+  perfPatchTimersForLongTasks();
   subscribeVolumetricStatus((s) => {
     toggleSky('장면생성', s.phase === 'creating');
     toggleSky('구름굽기', !!s.buildingScene);

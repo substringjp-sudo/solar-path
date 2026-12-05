@@ -1449,7 +1449,10 @@ export async function makeGenusWeatherAsync(
     yields++;
     if (Date.now() - t0 >= slice()) {
       onProgress?.(Math.min(0.96, 1 - Math.exp(-yields / (estYields * 0.55))));
+      const tYield = Date.now();
       await new Promise<void>(r => setTimeout(r, restMs));
+      const backMs = Date.now() - tYield;
+      if (backMs >= 300) perfMark('날씨굽기:양보 뒤 복귀 지연(다른 작업이 JS 점유)', { 번째: yields, ms: backMs });
       while (shouldPause?.() && !cancelled()) {
         await new Promise<void>(r => setTimeout(r, 80));
       }
