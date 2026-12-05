@@ -627,6 +627,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   /** 하늘을 떠나 지도·구 단계에 있는지 — 그때는 "지도로" 버튼 대신 지도 위 "착륙"이 돌아오는 길입니다. */
   const [ascended, setAscended] = useState(false);
   const [spaceMode, setSpaceMode] = useState(false);
+  const spaceModeRef = useRef(false);
   // 샌드박스는 지상 단계에서만 수동 노출을 적용하고, 상공·우주로 올라가면 일반 시뮬레이션 노출('metered')을 씁니다.
   const prevWasAscendedRef = useRef(false);
 
@@ -1842,7 +1843,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
         <SkyScene3D
           ref={sceneRef}
           onAscendedChange={setAscended}
-          onSpaceModeChange={(v: boolean) => { perfAction(v ? '카메라:우주 진입' : '카메라:우주 복귀'); setSpaceMode(v); }}
+          onSpaceModeChange={(v: boolean) => { if (v !== spaceModeRef.current) { spaceModeRef.current = v; perfAction(v ? '카메라:우주 진입' : '카메라:우주 복귀'); } setSpaceMode(v); }}
           sim={simObj}
           currentTime={currentTime}
           sunAltitude={sunAltitude}

@@ -10,7 +10,7 @@
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../components/VolumetricProbe/volumetricStatus';
 import { perfBegin, perfEnd, perfMark, perfStartStallWatch } from './appPerf';
 
-const NO_LOAD_MS = 1500;
+const NO_LOAD_MS = 4000;
 
 let started = false;
 let pending: { name: string; id: number; sawBusy: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;

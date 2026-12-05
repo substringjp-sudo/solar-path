@@ -44,10 +44,14 @@ const open = new Map<number, Span>();
 const stats = new Map<string, Stat>();
 const lines: string[] = [];
 
-const nowMs = (): number => {
+const rawNow = (): number => {
   const p = (globalThis as any).performance;
   return p && typeof p.now === 'function' ? p.now() : Date.now();
 };
+/** 이 모듈이 처음 불린 시점(= JS 번들 시작 직후)을 0 으로 둡니다. */
+const T0 = rawNow();
+const nowMs = (): number => rawNow();
+const sinceT0 = (): number => rawNow() - T0;
 
 // ── JS 프레임 감시: 열린 구간이 있을 때만 rAF 를 돈다 ──────────────────────────
 let rafId: number | null = null;
@@ -107,12 +111,12 @@ export function setPerfTraceEnabled(on: boolean): void { enabled = on; }
 export function isPerfTraceEnabled(): boolean { return enabled; }
 
 /** 프로세스(JS 엔진) 시작부터 경과(ms). */
-export function perfSinceStart(): number { return nowMs(); }
+export function perfSinceStart(): number { return sinceT0(); }
 
 /** 단발 표식 — 앱 시작 단계처럼 "몇 ms 에 여기까지 왔다"를 남깁니다. */
 export function perfMark(name: string, meta?: Meta): void {
   if (!enabled) return;
-  emit(`[성능] ◆ ${name} @${Math.round(nowMs())}ms${metaText(meta)}`);
+  emit(`[성능] ◆ ${name} +${Math.round(sinceT0())}ms${metaText(meta)}`);
 }
 
 export function perfBegin(name: string, meta?: Meta): number {
