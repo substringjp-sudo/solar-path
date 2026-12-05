@@ -1389,7 +1389,7 @@ export async function createVolumetricScene(
       '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE);',
       '}',
       'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, out vec3 outT, out vec3 outL) {',
-      '  float sinV = max(abs(dot(dir, upDir)), 0.03);',
+      '  float sinV = max(dot(dir, upDir), 0.02);',
       '  float cosS = dot(dir, sunDir);',
       '  float thickW = smoothstep(0.03, 0.28, hazeP.x);',
       '  float g = mix(min(0.84, hazeP.z + 0.14), hazeP.z, thickW);',
@@ -1591,9 +1591,14 @@ export async function createVolumetricScene(
       'uniform vec3 cityEast;',
       'float volCityAzGain(vec3 rd) {',
       '  if (cityAzOn < 0.5) return 1.0;',
+      '  float cSin = dot(rd, normalize(vCameraPosition));',
+      '  float horizW = 1.0 - smoothstep(0.04, 0.36, max(0.0, cSin));',
+      '  if (horizW <= 1e-4) return 1.0;',
       '  float cA = mod(degrees(atan(dot(rd, cityEast), dot(rd, cityNorth))) + 360.0, 360.0) / 10.0 - 0.5;',
       '  int cI = int(floor(cA)); float cU = cA - floor(cA);',
-      '  return mix(cityAz[(cI + 36) % 36], cityAz[(cI + 37) % 36], cU);',
+      '  float cS = cU * cU * (3.0 - 2.0 * cU);',
+      '  float cAz = mix(cityAz[(cI + 36) % 36], cityAz[(cI + 37) % 36], cS);',
+      '  return mix(1.0, cAz, horizW);',
       '}',
       head.replace('void mainImage(', 'void volBaseImage('),
     ].join('\n'));
@@ -1922,14 +1927,8 @@ export async function createVolumetricScene(
       '    #endif',
       '    float cTer = 0.0;',
       '    if (terrainDistOn > 0.5) { float k = terrainDistDecodeKm(texture(terrainDist, uv)); if (k < 1e8) cTer = 1.0; }',
-      '    float cG = min(1.35, pow(0.85 / (max(cSin, 0.0) + 0.16), 0.65));',
-      // 밤 불빛 지도: 방위 10° 칸 세기를 지평선에서 쓰고 천정 부근에서만 완만히 섞음.
-      '    if (cityAzOn > 0.5) {',
-      '      float cA = mod(degrees(atan(dot(cRd, cityEast), dot(cRd, cityNorth))) + 360.0, 360.0) / 10.0 - 0.5;',
-      '      int cI = int(floor(cA)); float cU = cA - floor(cA);',
-      '      float cAz = mix(cityAz[(cI + 36) % 36], cityAz[(cI + 37) % 36], cU);',
-      '      cG *= mix(cAz, 1.0, smoothstep(0.25, 0.85, cSin));',
-      '    }',
+      '    float cG = min(1.35, pow(0.85 / (max(cSin, 0.0) + 0.16), 0.65)) * (1.0 - 0.72 * smoothstep(0.12, 0.72, max(0.0, cSin)));',
+      '    cG *= volCityAzGain(cRd);',
       '    outputColor.rgb += cityAir * cG * (1.0 - cOv.a) * (1.0 - fCloudAlpha) * (1.0 - cTer) * step(-0.02, cSin);',
       '  }',
       '  if (hazeOn < 0.5) return;',
@@ -1937,16 +1936,18 @@ export async function createVolumetricScene(
       '  vec3 hUp = normalize(vCameraPosition);',
       '  vec3 hNSun = normalize(sunDirection);',
       '  float hS = dot(hRd, hUp);',
-      '  float hSin = max(abs(hS), 0.03);',
+      '  float hSin = max(hS, 0.02);',
       '  float hKm = 1e9;',
       '  if (terrainDistOn > 0.5) { float k = terrainDistDecodeKm(texture(terrainDist, uv)); if (k < 1e8) hKm = k; }',
       `  float hH = ${HAZE_SCALE_HEIGHT_KM.toFixed(2)};`,
       // 2026-11-13 단일 산란을 지수 분포 연무층에서 직접 적분: 햇빛도 그 점까지 연무에 깎임(e^(−τ0·u/μs), u = e^(−h/H)).
-      // 하강 시선(고산→바다)은 저층의 짙은 연무를 반영해 downScale로 환산하고, 구름은 2D 띠 거리(fCloudDist)까지 적분해 지평선 단차를 없앱니다.
+      // 하강 시선(고산→바다, 혹은 높은 시점→도시 건물/지면)은 hSin = max(hS, 0.02) 및 지표 경계층 안개 농축 계수(hSurfFog)로
+      // 먼 거리 건물과 지면이 거리에 비례해 충분히 안개에 잠기도록 적분합니다(기존 abs(hS)는 하강 시선을 상승 시선으로 오인해 광학 깊이가 1/abs(hS)에서 멈췄음).
       '  float zCam = max(0.0, length(vCameraPosition) - 6360.0);',
       '  float zTgt = hKm < 1e8 ? max(0.0, length(vCameraPosition + hRd * hKm) - 6360.0) : zCam;',
       '  float dzDown = clamp(zCam - zTgt, 0.0, 4.0);',
       '  float downScale = dzDown > 1e-3 ? (exp(dzDown / hH) - 1.0) / (dzDown / hH) : 1.0;',
+      '  float hSurfFog = hKm < 1e8 ? 1.65 : mix(1.45, 1.0, smoothstep(0.0, 0.25, max(0.0, hS)));',
       // 2026-12-03 구름 밑면을 판(껍질)으로 보는 근사는 눈이 밑면 아래일 때만 맞음 — 눈이 밑면 위나 구름 속이면 껍질이 아래에 깔려 지상을 통째로 가리는 어두운 판이 됐음(수원 눈높이 260 m).
       // 분기 대신 연속: 눈 높이가 밑면 ±100 m 안에서 껍질 비중을 부드럽게 줄임(거리는 로그 공간에서 섞음).
       '  float dBaseShell = cloudAirBaseKm < 45.0 ? (sqrt(max(0.0, hS * hS + 2.0 * max(cloudAirBaseKm, 0.05) / 6360.0)) - hS) * 6360.0 : 1e4;',
@@ -1955,7 +1956,7 @@ export async function createVolumetricScene(
       // 2026-12-03 덱 아래 하늘 픽셀의 연무는 밑면까지만: 부피 구름(덱)은 배경(hBgPart)에 섞여 들어오므로, 대기 전체 기둥으로 연무를 깔면
       //   600 m 앞 밑면이 짙은 연무에 묻혀 덱이 안 보였음(하네스: 연무 끄면 덱 무늬, 켜면 한 가지 색). 그늘(운량 × 불투명도)만큼 끝 거리를 밑면 껍질로 연속 이동(로그 공간).
       '  float hBgEndKm = exp(mix(log(max(min(hKm, 1e4), 1e-3)), log(max(min(hKm, dBaseCl), 1e-3)), clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)));',
-      '  float hUBg = exp(-min(hBgEndKm * downScale, 1e4) * hSin / hH);',
+      '  float hUBg = exp(-min(hBgEndKm * downScale * hSurfFog, 1e4) * hSin / hH);',
       '  float hClKm = mix(dClHorizon, max(dClHorizon, fCloudDist), fCloudAlpha);',
       '  float hUCl = exp(-min(hClKm, 1e4) * hSin / hH);',
       // 지형·건물·산 능선 앞의 공기 구간(0 .. hKm)이 실제로 태양/달 직사광을 받는 비율을 계산합니다.
@@ -1990,7 +1991,8 @@ export async function createVolumetricScene(
       '  vec3 hSunE, hSkyE, hTBg, hLBg, hTCl, hLCl;',
       '  volHazeIrradiance(vCameraPosition, hUp, hNSun, hSunE, hSkyE);',
       '  float hCityGain = volCityAzGain(hRd);',
-      '  vec3 hNightSkyE = (cityTerrainIrr * 0.65 + cityUplightIrr * 0.42 + cityAir * 1.85) * hCityGain + nightAmbientIrr * 0.75;',
+      '  float hElevFade = 1.0 - 0.72 * smoothstep(0.06, 0.62, max(0.0, hS));',
+      '  vec3 hNightSkyE = (cityTerrainIrr * 0.65 + cityUplightIrr * 0.42 + cityAir * 1.85) * hCityGain * hElevFade + nightAmbientIrr * 0.75;',
       '  hSkyE += hNightSkyE;',
       // 구름에 의해 일괄 감쇠된 평균 직사광(hSunE)을 이 시선 공기 기둥의 실제 3D 빛커튼 투과율(hCurtainLit)로 복원·변조합니다.
       '  float hAvgUnshade = 1.0 / max(1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0), 0.18);',

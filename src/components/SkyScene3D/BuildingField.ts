@@ -190,17 +190,18 @@ void main() {
   vec2 bulb = mix(q, vec2(q.x * 0.85, (q.y + 0.42) * 1.35), hoodW);
   float r2 = dot(bulb, bulb);
   float hood = mix(1.0, smoothstep(-0.22, 0.04, q.y + 0.42), hoodW);
-  // 경계층 연무 스케일고도(H ≈ 1.5~1.8 km)는 대기 전체 스케일고도(8.4 km)보다 수평 소광이 약 4.5배 강하므로 수평 광학거리를 보정합니다.
-  vec3 T = atm_aerialTransmittance((vDistM / 1000.0) * 4.5, 0.0, uBeta, uAngstrom, uElevScale);
+  // 경계층 연무·안개(스케일고도 ~1.4 km + 지표 안개 농축)의 수평 광학거리를 보정해 안개 속에서 먼 가로등이 실제로 흐려지고 감쇠하게 합니다.
+  float fogExcess = max(0.0, uBeta - 0.026);
+  float effKm = (vDistM / 1000.0) * (4.8 + fogExcess * 46.0);
+  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale);
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-  float core = exp(-r2 * mix(18.0, 22.0, hoodW) * mix(1.0, 0.55, hazeAmt)) * hood * mix(1.0, 0.52, hazeAmt);
-  float halo = exp(-r2 * mix(mix(4.4, 2.2, hazeAmt), 5.2, hoodW)) * mix(0.2, 1.0, hood) * (1.0 + 0.45 * hazeAmt);
+  float core = exp(-r2 * mix(18.0, 22.0, hoodW) * mix(1.0, 0.35, hazeAmt)) * hood * mix(1.0, 0.22, hazeAmt);
+  float halo = exp(-r2 * mix(mix(4.4, 1.6, hazeAmt), 5.2, hoodW)) * mix(0.2, 1.0, hood) * (1.0 + 0.35 * hazeAmt);
   float intensity = core + halo * 0.72;
   if (intensity <= 0.003) discard;
   float nearIn = smoothstep(240.0, 330.0, vDistM);
   float fade = (1.0 - smoothstep(26000.0, 30500.0, vDistM)) * nearIn;
-  vec3 Tsoft = pow(max(T, vec3(0.008)), vec3(mix(0.45, 1.10, hazeAmt)));
-  vec3 Teff = mix(T, Tsoft, smoothstep(900.0, 2200.0, vDistM));
+  vec3 Teff = T * mix(vec3(1.0), T, hazeAmt * 0.82);
   vec3 col = vec3(1.00, 0.93, 0.78) * core + vec3(1.00, 0.56, 0.16) * halo * 0.72;
   gl_FragColor = vec4(col * uLampGlow * Teff * fade * skyGuard * vDistGain, 1.0);
 }
@@ -277,17 +278,19 @@ void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  vec3 T = atm_aerialTransmittance((vDistM / 1000.0) * 4.5, 0.0, uBeta, uAngstrom, uElevScale);
+  float fogExcess = max(0.0, uBeta - 0.026);
+  float effKm = (vDistM / 1000.0) * (4.8 + fogExcess * 46.0);
+  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale);
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-  float core = exp(-r2 * mix(18.0, 8.5, hazeAmt)) * mix(1.0, 0.45, hazeAmt);
-  float halo = exp(-r2 * mix(4.5, 2.1, hazeAmt)) * (0.42 + 0.48 * hazeAmt);
+  float core = exp(-r2 * mix(18.0, 5.2, hazeAmt)) * mix(1.0, 0.16, hazeAmt);
+  float halo = exp(-r2 * mix(4.5, 1.45, hazeAmt)) * (0.42 + 0.40 * hazeAmt);
   float intensity = core + halo;
   if (intensity <= 0.003) discard;
   vec3 winTint = bf_lightTint(vTone);
   float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
   // 맑은 밤에는 먼 불빛이 은은히 도달하고, 안개·연무가 짙은 밤에는 경계층 소광에 따라 자연스럽게 흐려지며 감쇠합니다.
-  vec3 Tsoft = pow(max(T, vec3(0.005)), vec3(mix(0.42, 1.15, hazeAmt)));
-  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * Tsoft * fade * vDistGain, 1.0);
+  vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85);
+  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * Tfog * fade * vDistGain, 1.0);
 }
 `;
 
@@ -341,8 +344,10 @@ void main() {
   // 좌우 가장자리를 부드럽게 감쇠해 날카로운 세로 선처럼 튀지 않고 배경에 자연스럽게 녹아들게 합니다.
   float edgeSoft = 1.0 - smoothstep(0.42, 1.0, abs(vSide));
 
-  // 경계층 연무·안개 투과율(창문·불빛 점과 동일한 4.5배 수평 광학거리)
-  vec3 T = atm_aerialTransmittance((vDistM / 1000.0) * 4.5, 0.0, uBeta, uAngstrom, uElevScale);
+  // 경계층 연무·안개 투과율(창문·불빛 점과 동일한 경계층 수평 광학거리)
+  float fogExcess = max(0.0, uBeta - 0.026);
+  float effKm = (vDistM / 1000.0) * (4.8 + fogExcess * 46.0);
+  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale);
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
 
   // 주간(nightPhase = 0) ↔ 야간(nightPhase = 1) 전환
@@ -359,7 +364,7 @@ void main() {
   // 2) 밤: atm_display_ground의 야간 암순응(×75) 증폭을 거치지 않고 직접 아주 어두운 암회색~검은색을 출력해 밤 배경 어둠에 묻히게 함
   vec3 nightSrgb = vec3(0.010, 0.012, 0.016);
   float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.75);
-  float nightAlpha = nightVis * mix(0.84, 0.22, hazeAmt * hazeAmt);
+  float nightAlpha = nightVis * mix(0.84, 0.08, hazeAmt * hazeAmt);
 
   vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase);
   float alpha = mix(dayAlpha, nightAlpha, nightPhase) * edgeSoft * fade;
@@ -444,11 +449,13 @@ void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  vec3 T = atm_aerialTransmittance((vDistM / 1000.0) * 4.2, 0.0, uBeta, uAngstrom, uElevScale);
+  float fogExcess = max(0.0, uBeta - 0.026);
+  float effKm = (vDistM / 1000.0) * (4.5 + fogExcess * 46.0);
+  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale);
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-  float intensity = exp(-r2 * mix(14.0, 7.5, hazeAmt)) * mix(1.0, 0.50, hazeAmt) + exp(-r2 * mix(4.0, 2.0, hazeAmt)) * (0.38 + 0.38 * hazeAmt);
-  vec3 Tsoft = pow(max(T, vec3(0.005)), vec3(mix(0.42, 1.12, hazeAmt)));
-  gl_FragColor = vec4(bf_lightTint(vTone) * intensity * vAmp * 2.4 * (0.55 + 0.35 * vTone) * uCityGlow * Tsoft, 1.0);
+  float intensity = exp(-r2 * mix(14.0, 4.8, hazeAmt)) * mix(1.0, 0.18, hazeAmt) + exp(-r2 * mix(4.0, 1.4, hazeAmt)) * (0.38 + 0.32 * hazeAmt);
+  vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85);
+  gl_FragColor = vec4(bf_lightTint(vTone) * intensity * vAmp * 2.4 * (0.55 + 0.35 * vTone) * uCityGlow * Tfog, 1.0);
 }
 `;
 
@@ -761,26 +768,28 @@ void main() {
   float rLit = bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ));
   if (rLit >= litQuota / max(1.0, totalWin)) discard;
 
-  // 경계층 안개·연무(스케일고도 ~1.6 km)의 수평 투과율(T)과 안개 농도(hazeAmt)를 먼저 구해 창문 경계 흐림(aa)과 안개 속 산란 번짐에 반영합니다.
-  vec3 T = atm_aerialTransmittance((vDistM / 1000.0) * 4.6, 0.0, uBeta, uAngstrom, uElevScale);
+  // 경계층 안개·연무(스케일고도 ~1.4 km + 지표 안개 농축)의 수평 투과율(T)과 안개 농도(hazeAmt)를 구해 창문 경계 흐림(aa)과 안개 속 산란 번짐·소광에 반영합니다.
+  float fogExcess = max(0.0, uBeta - 0.026);
+  float effKm = (vDistM / 1000.0) * (4.8 + fogExcess * 46.0);
+  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale);
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
 
   float uF = fract(cellU);
   float vF = fract(cellV);
   float farPad = smoothstep(500.0, 2600.0, vDistM) * 0.16;
-  float aa = clamp(vDistM * 0.00055 + hazeAmt * 0.17, 0.02, 0.34);
+  float aa = clamp(vDistM * 0.00065 + hazeAmt * 0.30, 0.02, 0.46);
   float xLo = 0.25 - farPad, xHi = 0.75 + farPad;
   float yLo = 0.30 - farPad, yHi = 0.74 + farPad;
   float wx = smoothstep(xLo - aa, xLo + aa, uF) * (1.0 - smoothstep(xHi - aa, xHi + aa, uF));
   float wy = smoothstep(yLo - aa, yLo + aa, vF) * (1.0 - smoothstep(yHi - aa, yHi + aa, vF));
-  float paneCore = mix(wx * wy, 0.78, smoothstep(1400.0, 3600.0, vDistM)) * mix(1.0, 0.42, hazeAmt * hazeAmt);
+  float paneCore = mix(wx * wy, 0.72, smoothstep(1200.0, 3200.0, vDistM)) * mix(1.0, 0.18, hazeAmt);
 
   // Tiny Glade 스타일: 켜진 유리창 바깥 창틀·하단 창턱(Sill)·주변 외벽 및 안개 입자에 번지는 따뜻한 간접광(Window Wall & Fog Bleed)
   float dxOut = max(0.0, max(xLo - uF, uF - xHi));
   float dyOut = max(0.0, max(yLo - vF, vF - yHi));
   float dPane = length(vec2(dxOut, dyOut * 1.15));
-  float bleedFade = max(1.0 - smoothstep(900.0, 2400.0, vDistM), hazeAmt * 0.85);
-  float wallBleed = exp(-dPane * mix(8.5, 4.0, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.34, 0.48, hazeAmt), dPane)) * mix(0.26, 0.44, hazeAmt) * bleedFade;
+  float bleedFade = max(1.0 - smoothstep(900.0, 2400.0, vDistM), hazeAmt * 0.90);
+  float wallBleed = exp(-dPane * mix(8.5, 2.8, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.34, 0.49, hazeAmt), dPane)) * mix(0.26, 0.52, hazeAmt) * bleedFade;
   float sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
     * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.34 * bleedFade;
   float totalEmit = max(paneCore, wallBleed + sillBounce);
@@ -793,10 +802,11 @@ void main() {
   vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
   vec3 finalWinCol = winTint * (paneCore * interiorGrad) + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore));
 
-  // 2026-12-03: 먼 건물 불빛(×2.4, √T)이 가까운 창보다 밝아 보임(사용자 폰) → 가까운 창문도 ×2.6 로 올려 가까울수록 같거나 더 밝게.
+  // 2026-12-03: 먼 건물 불빛(×2.4)과 가까운 창문의 밝기를 일치시키되, 안개 시에는 Tfog로 거리에 따라 빠르게 흐려지며 감쇠합니다.
   float lum = (0.48 + 0.34 * rTone) * 2.6 * uWinGlow;
   float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
-  gl_FragColor = vec4(finalWinCol * lum * T * distFade, 1.0);
+  vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85);
+  gl_FragColor = vec4(finalWinCol * lum * Tfog * distFade, 1.0);
 }
 #elif defined(TERRAIN_LIT_OUT)
 ${TERRAIN_DIST_GLSL}

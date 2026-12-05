@@ -901,13 +901,20 @@ export function createCompassGroup(): THREE.Group {
   const ringLine = new THREE.Line(ringGeom, ringMat);
   group.add(ringLine);
 
-  // 2. 주요 방위축 십자선 (N-S, E-W)
+  // 2. 주요 방위축 가장자리 눈금선 (N, S, E, W — 천정 바로 위 (0, 0.2, 0)을 가로지르는 십자선이 생기지 않도록 지평선 링 안쪽 짧은 구간만 표시)
+  const innerTickR = ringRadius * 0.94;
   const axisPoints: THREE.Vector3[] = [
-    // N - S (Z축)
+    // N
+    new THREE.Vector3(0, 0.2, -innerTickR),
     new THREE.Vector3(0, 0.2, -ringRadius),
+    // S
+    new THREE.Vector3(0, 0.2, innerTickR),
     new THREE.Vector3(0, 0.2, ringRadius),
-    // E - W (X축)
+    // W
+    new THREE.Vector3(-innerTickR, 0.2, 0),
     new THREE.Vector3(-ringRadius, 0.2, 0),
+    // E
+    new THREE.Vector3(innerTickR, 0.2, 0),
     new THREE.Vector3(ringRadius, 0.2, 0),
   ];
   const axisGeom = new THREE.BufferGeometry().setFromPoints(axisPoints);
