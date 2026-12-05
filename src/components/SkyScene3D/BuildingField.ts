@@ -300,7 +300,7 @@ uniform float uWinGlow;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  if (uWinGlow <= 0.001 || d < 900.0 || d > 30500.0) {
+  if (d < 900.0 || d > 30500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -331,16 +331,21 @@ uniform float uElevScale;
 uniform float uExposure;
 uniform float uSaturation;
 uniform float uSunAltDeg;
+uniform vec3 uSurfaceIrr;
 void main() {
-  if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
+  if (vDistM < 900.0) discard;
   float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
-  float alpha = clamp(uWinGlow * 1.8, 0.0, 1.0) * fade;
+  // 밤(uWinGlow 큼)에는 불빛 점 뒤를 가리는 어두운 띠, 낮에는 같은 띠를 **회색 건물 윤곽**으로 — 먼 도시가 비어 보이지 않게(2026-12-05 제안).
+  float nightW = clamp(uWinGlow * 1.8, 0.0, 1.0);
+  float alpha = max(nightW, 0.82) * fade;
   if (alpha < 0.02) discard;
   // 지형·건물 몸통과 같은 투과율, 같은 연무 끝색(하늘과 같은 노출로 — 예전엔 연무색에 0.25 를 곱하고 노출을 거치지 않아
   // 연무가 짙어도 실루엣이 어두운 채로 하늘 위에 떠 보였습니다, 2026-12-05 기기 확인).
   vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
   float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg));
-  vec3 col = vec3(0.007, 0.009, 0.014) * T + uHazeRadiance * (vec3(1.0) - T) * hazeScale;
+  vec3 dayCol = vec3(0.30) * uSurfaceIrr * (0.5 / 3.14159265);   // 중간 회색 벽이 하늘·해를 받는 정도(대략)
+  vec3 baseCol = mix(dayCol, vec3(0.007, 0.009, 0.014), nightW);
+  vec3 col = baseCol * T + uHazeRadiance * (vec3(1.0) - T) * hazeScale;
   gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), alpha);
 }
 `;
@@ -1430,7 +1435,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     windowMesh.visible = show && eyeH <= 650 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     lampPoints.visible = hasLamps && eyeH <= 1800 && Number(uniforms.uLampGlow.value) > 0.001;
     farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
-    farLightSilhouettes.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001;
+    farLightSilhouettes.visible = hasFarLights && eyeH <= 1800;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
   };
