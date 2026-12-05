@@ -1965,7 +1965,10 @@ function refreshVariant(mat: PatchableMaterial): void {
     // §178 조명 결함 고침(산란 자르기 · 조도 μs 로그 보간) — 앵커가 대기 함수(applyAerialPerspective·GetIrradiance)라 위 주입과 겹치지 않음. 맨 끝.
     want = applyLightingFixClouds(want, v.lighting);
   }
-  if (mat.fragmentShader !== want) { mat.fragmentShader = want; mat.needsUpdate = true; }
+  if (mat.fragmentShader !== want) {
+    perfMark('셰이더 변형 바뀜(재컴파일)', { 구름패스: isClouds, 뼈대: v.skeleton, 얼음: v.ice, 확산: v.diffuse, 바닥값: !!v.floors, 해경량: v.takramSunLite, tsun: !!v.tsun, 글자수: want.length, 이전: mat.fragmentShader.length });
+    mat.fragmentShader = want; mat.needsUpdate = true;
+  }
   // E3b 화소 발자국 각(°) — 구름 패스에 erode 2 일 때만 균일변수가 있음(끄면 목록이 base 와 같음).
   const epOn = v.erode === 2 && isClouds;
   if (epOn && !mat.uniforms.erodePixelAngle) mat.uniforms.erodePixelAngle = { value: GRAIN_KNOB.devicePixelAngleDeg };
