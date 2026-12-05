@@ -333,6 +333,7 @@ uniform float uBldHeightValid;
 uniform float uBldHeightHalfM;
 uniform vec2  uBldEyeOffset;
 uniform float uSnowCover;
+uniform float uFlatGround;   // 1 = 십자 점묘 얼룩 없이 매끈한 땅(땅 알갱이 켬·도트 모드) — 건물 uFlatFacade 와 같은 조건
 uniform float uSnowLineM;
 uniform float uSnowBeltM;
 uniform float uSnowLatSign;
@@ -865,7 +866,7 @@ void main() {
   // ⚠ 칸 크기는 0.5 m 밑으로 내려가지 않습니다(lodCont 하한). 눈높이가 낮고 땅이 가까우면(화소 ≈ 0.4 cm) 칸 하나가 화면 100 화소 넘게 커져
   //   밝고 어두운 네모 바둑판으로 보였습니다(2026-12-05 기기 확인, 눈높이 8.2 m 에서 아래를 볼 때). 칸이 화소의 8 배를 넘으면 사라지게 합니다.
   float grainNear = 1.0 - smoothstep(8.0, 24.0, dotCell0 / pixG);
-  float dotDistFade = (1.0 - smoothstep(2200.0, 5500.0, vDistM)) * (1.0 - 0.85 * waterMix) * grainNear;
+  float dotDistFade = (1.0 - smoothstep(2200.0, 5500.0, vDistM)) * (1.0 - 0.85 * waterMix) * grainNear * (1.0 - uFlatGround);
   float voxelGrain = crossWeave * dotDistFade;
   float voxelPaveScale = mix(1.0, 0.45, paveAny);
   alb *= 1.0 + voxelGrain * 0.14 * voxelPaveScale;

@@ -4106,6 +4106,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       setSharedAtmosUniforms(u);
       if (u.uOvercast) u.uOvercast.value = overcast;
       if (u.uSnowCover) u.uSnowCover.value = snowState.snowCover;
+      if (u.uFlatGround) u.uFlatGround.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
       if (u.uSnowLineM) u.uSnowLineM.value = snowState.snowLineM;
       if (u.uSnowBeltM) u.uSnowBeltM.value = snowState.snowBeltM;
       if (u.uSnowLatSign) u.uSnowLatSign.value = snowState.latSign;

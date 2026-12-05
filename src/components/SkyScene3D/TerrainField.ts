@@ -297,6 +297,7 @@ export function createTerrainField(opts: {
       uBldEyeOffset: { value: new THREE.Vector2(0, 0) },
       uNoiseEyeOffset: { value: new THREE.Vector2(0, 0) },
       uSnowCover: { value: 0 },
+      uFlatGround: { value: 0 },
       uSnowLineM: { value: 6000 },
       uSnowBeltM: { value: 180 },
       uSnowLatSign: { value: 1 },
