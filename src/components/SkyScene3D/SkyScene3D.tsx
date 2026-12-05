@@ -3646,6 +3646,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const dP = rInfo ? maxProgId() - progs0 : 0;
           const dT = rInfo ? (rInfo.memory?.textures ?? 0) - texs0 : 0;
           if (dP !== 0) markCameraEvent('volCompile', String(dP));
+          if (volRenderMs >= 300 || dP !== 0) perfMark('볼륨렌더', { ms: Math.round(volRenderMs), 새셰이더: dP, 새텍스처: dT, 프로그램수: rInfo?.programs?.length ?? -1, 해상도: volGovRef.current?.scale });
           if (dT !== 0) markCameraEvent('volTexAlloc', String(dT));
           // GPU 안전장치(2026-12-02): 셰이더 컴파일 프레임(dP !== 0)은 빼고, 단일 볼륨 렌더가 250ms/700ms를 넘으면
           // GPU watchdog(log_gpu_snapshot → signal 9)에 걸리기 전에 즉시 해상도·행진 걸음 수를 낮춥니다.
