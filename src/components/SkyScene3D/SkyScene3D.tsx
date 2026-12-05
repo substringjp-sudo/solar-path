@@ -679,6 +679,24 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     return () => clearTimeout(t);
   }, [ascended]);
   const overlayLive = ascended || overlayWarm;
+  /**
+   * 지도·구 **미리 띄우기**: 첫 상승 때 구(GL 컨텍스트·셰이더·4096 해안선 SDF)를 처음 만들면 3D 프레임 하나가 5 초까지 멈췄습니다
+   * (2026-12-05 기기 계측, `[상승계측]` mount 구간). 화면이 켜진 채 가만히 있을 때(손 안 댐) 숨겨 둔 채로 한 번 만들어 두고,
+   * 이후엔 내리지 않습니다. 숨은 동안(`visible=false`)에는 지도·구가 값만 기억하고 그리지 않습니다.
+   */
+  const [overlayPrewarm, setOverlayPrewarm] = useState(false);
+  useEffect(() => {
+    if (!isActive || overlayPrewarm) return undefined;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const tryWarm = () => {
+      if (useCelestialStore.getState().isGestureBlocked || volPendingRef.current) { t = setTimeout(tryWarm, 2500); return; }
+      prewarmMinuteRef.current = Math.floor(Date.now() / 60000);
+      setOverlayPrewarm(true);
+    };
+    t = setTimeout(tryWarm, 6000);
+    return () => { if (t) clearTimeout(t); };
+  }, [isActive, overlayPrewarm]);
+  const prewarmMinuteRef = useRef(0);
   const [divingLocation, setDivingLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   /**
    * 지도·구에서 길게 눌러 고른 자리 — **확인을 받기 전에는 옮기지 않습니다.** 예전에는 길게
@@ -2125,11 +2143,13 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
    *   해 자리·밤 그늘이 그대로였고(달은 아예 없었습니다) 다음 상승 때야 바뀌었습니다. 지금은 **고른 시각**
    *   (`currentTime`)을 분 단위로 따라갑니다 — 슬라이더를 미는 동안 1 분보다 잘게 다시 세지 않습니다.
    */
-  const overlayReadyForMap = overlayLive && (zoomProgressState >= P_MAP_MOUNT || overlayWarm);
+  const overlayReadyForMap = (overlayLive || overlayPrewarm) && (zoomProgressState >= P_MAP_MOUNT || overlayWarm || overlayPrewarm);
   const overlayMinute = Math.floor(currentTime.getTime() / 60000);
   const globeCelestialData = useMemo(() => {
     if (!overlayReadyForMap) return null;
-    const date = new Date(overlayMinute * 60000);
+    // 미리 띄운 채 가만히 있는 동안(지도·구가 안 보임)엔 시각을 따라가지 않습니다 — 시간 슬라이더를 밀 때마다 다시 세지 않게.
+    const gm = (overlayLive || zoomProgressState > P_MAP_MOUNT) ? overlayMinute : prewarmMinuteRef.current;
+    const date = new Date(gm * 60000);
     return {
       date,
       subsolar: getSubsolarPoint(date),
@@ -2137,7 +2157,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       sublunar: getSublunarPoint(date),
       moonFraction: getMoonPhase(date).fraction,
     };
-  }, [overlayReadyForMap, overlayMinute]);
+  }, [overlayReadyForMap, overlayMinute, overlayLive, zoomProgressState > P_MAP_MOUNT]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── 지도 및 지구본용 등시선(Isochrone) 24시간 일출·일몰 격자선 — 고른 날짜(관측지 현지)가 바뀔 때만 ──
   const overlayTzMs = (useCelestialStore.getState().timezoneOffsetHours ?? 0) * 3600000;
@@ -5257,7 +5277,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   // 관측점(3D 카메라 바로 아래). 착륙 애니메이션 중에는 목표가 먼저 들어가 있습니다.
   if (!divingLocation) homeRef.current = { latitude: curLat, longitude: curLon };
   const currentLonDelta = lonDeltaForProgress(zoomProgressState, homeRef.current.latitude, sceneW / sceneH);
-  const mapMounted = overlayLive || zoomProgressState > P_MAP_MOUNT;
+  /** 지도·구가 실제로 보이는(또는 보일) 중 — 미리 띄운 숨김 상태는 제외. */
+  const mapShown = overlayLive || zoomProgressState > P_MAP_MOUNT;
+  const mapMounted = mapShown || overlayPrewarm;
   const isGlobeMode = overlayMode === 'globe';
   useEffect(() => { onSpaceModeChange?.(isGlobeMode); }, [isGlobeMode, onSpaceModeChange]);
   /**
@@ -5270,9 +5292,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   // 축척은 2^(1/2) 단위로 끊어, 줌 중 매 상태 갱신마다 지도 위 선을 다시 만들지 않습니다.
   const sunOverlayDelta = Math.pow(2, Math.round(Math.log2(currentLonDelta) * 2) / 2);
   const sunOverlay = useMemo(() => {
-    if (!mapMounted || isGlobeMode) return null;
+    if (!mapShown || isGlobeMode) return null;
     return buildSunOverlay(new Date(overlayMinute * 60000), curLat, curLon, sunOverlayDelta);
-  }, [mapMounted, isGlobeMode, curLat, curLon, sunOverlayDelta, overlayMinute]);
+  }, [mapShown, isGlobeMode, curLat, curLon, sunOverlayDelta, overlayMinute]);
 
   // 지도·구에 넘기는 값은 모두 고정 — 바뀌지 않으면 memo 된 지도가 다시 그려지지 않습니다.
   // (예전에는 렌더마다 새 객체·새 함수라 줌 50 ms 마다 등시선 수백 줄이 다시 그려졌습니다.)
@@ -5477,7 +5499,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             allTerminators={allTerminators}
             sublunar={globeCelestialData.sublunar}
             moonFraction={globeCelestialData.moonFraction}
-            visible={mapMounted}
+            visible={mapShown}
             lat={curLat}
             lon={curLon}
             hasLocation={!!location}
