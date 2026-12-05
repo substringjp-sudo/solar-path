@@ -18,6 +18,8 @@ import { parseTeleportUrl } from './utils/teleport';
 import { t, L3 } from './utils/i18n';
 import { useLoadingProgress, loadingStageLabel } from './utils/loadingProgress';
 import { PressScale } from './components/ui';
+import { perfMark } from './utils/appPerf';
+import { startPerfWatch } from './utils/perfWatch';
 import { springTo, timeTo } from './theme/motion';
 import { motion } from './theme/tokens';
 import { makeStyles, useThemeColors, ForceScheme } from './theme/useTheme';
@@ -123,6 +125,8 @@ function AppContent() {
 
   // 앱 마운트 시 백그라운드 데이터(날씨, 지형 캐시 등) 프리로드 실행
   React.useEffect(() => {
+    startPerfWatch();
+    perfMark('앱:첫 마운트(AppContent)');
     preloadInitialData();
   }, [preloadInitialData]);
   const startupLocationSettled = useCelestialStore(s => s.startupLocationSettled);
@@ -130,6 +134,7 @@ function AppContent() {
   // 앱 마운트 시 즉시 네이티브 스플래시 화면을 숨기고 하이브리드 로딩 화면을 노출합니다.
   React.useEffect(() => {
     SplashScreen.hideAsync().catch(() => {});
+    perfMark('앱:네이티브 스플래시 닫음');
   }, []);
 
   // 다른 앱으로 전환하거나 홈 화면으로 내려갔을 때 3D 렌더링·백그라운드 프리워밍을 즉시 멈춥니다.
@@ -161,6 +166,8 @@ function AppContent() {
     return () => clearTimeout(id);
   }, []);
   const splashReady = loading.startupDone || splashTimedOut;
+  React.useEffect(() => { if (loading.startupDone) perfMark('앱:시작 로딩 완료(startupDone)', { stage: loading.stage }); }, [loading.startupDone]);
+  React.useEffect(() => { if (splashTimedOut) perfMark('앱:시작 로딩 상한 초과', { stage: loading.stage }); }, [splashTimedOut]);
 
   const splashFadeAnim = React.useRef(new Animated.Value(1)).current;
 
@@ -182,7 +189,7 @@ function AppContent() {
 
   React.useEffect(() => {
     if (splashReady) {
-      timeTo(splashFadeAnim, 0, 'fast', 'exit', { keepWhenReduced: true }).start(() => setIsSplashDismissed(true));
+      timeTo(splashFadeAnim, 0, 'fast', 'exit', { keepWhenReduced: true }).start(() => { setIsSplashDismissed(true); perfMark('앱:스플래시 페이드 끝(첫 화면 노출)'); });
     }
   }, [splashReady]);
 

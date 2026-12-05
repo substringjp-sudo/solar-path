@@ -1,12 +1,14 @@
 import { registerRootComponent } from 'expo';
 import { registerWidgetTaskHandler } from 'react-native-android-widget';
 import { Image } from 'react-native';
+import { perfMark } from './src/utils/appPerf';
 import App from './App';
 import { widgetTaskHandler } from './src/widgets/widgetTaskHandler';
 
 // Hermes 엔진 대응: ES2017+ 표준과 달리 Hermes는 WeakMap.get/has(null/undefined) 등에
 // "WeakMap key must be an Object" TypeError를 던집니다.
 // three.js 등에서 depthTexture(null) 등을 캐시 조회할 때 크래시가 발생하는 문제를 방어합니다.
+perfMark('앱:JS번들시작');
 (function patchWeakCollectionsForHermes() {
   const isObject = (val) => val !== null && (typeof val === 'object' || typeof val === 'function');
 

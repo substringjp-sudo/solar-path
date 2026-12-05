@@ -65,3 +65,11 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 
 ## 출처
 `src/components/SkyScene3D/SkyScene3D.tsx`(렌더 함수 · startDayPrewarmIfNeeded), `SceneComposer.ts`(prepareTerrainDistance · drawTerrainDistance), `volumetricScene.ts`(setDate · updateContinuousScene · applyFarSun · applyInteractionLod), `cloudGenus.ts`(COLUMN_GLSL · genusMarchSun), `farSun.ts`. 측정 스크립트는 `.harness/bench/`(저장소 밖 작업물).
+
+## 앱 전체 계측(2026-12-05)
+- 코드: `src/utils/appPerf.ts`(구간 · 표식 · 프레임 · JS 정지), `src/utils/perfWatch.ts`(볼륨 하늘 상태 → 로딩 에피소드). 기존 `perfTrace.ts`(__DEV__ 전용) · `cameraPerfTrace.ts`(카메라 프레임 단계) · `ascentTrace.ts`(상승)와 별개로 **릴리스에서도** 켜짐.
+- 로그 한 줄 형식: `[성능] 이름 1234ms | 41fps 느림7/50 최대210ms 끊김1 | 메타`. 표식은 `[성능] ◆ 이름 @경과ms`, JS 정지는 `[성능] ⚠ JS정지 Nms | 진행중=… 직전동작=…`.
+- 잡는 것: 앱 시작(`앱:JS번들시작` → 마운트 → 스플래시 닫음 → startupDone → 첫 화면), `로딩:날짜/시각/장소`(하늘이 바빠졌다 한가해질 때까지), `하늘:장면생성/구름굽기/프리워밍/날씨수신`, `화면:탭·카메라·지도·설정·날짜창`, `카메라:이동방식·촬영모드·우주 진입/복귀`, `기능:촬영`, 상시 JS 정지(≥150ms).
+- 읽기: `adb logcat -d -s ReactNativeJS | grep 성능`. 요약표는 개발 콘솔에서 `__perfReport()`(느린 순).
+- 남은 일: 기기 실측 → 가장 느린 구간부터 원인 추적. 프레임은 JS 스레드 rAF 기준(GPU 프레임은 `cameraPerfTrace` 가 담당).
+

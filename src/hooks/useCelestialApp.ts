@@ -1,3 +1,10 @@
+import { perfAction } from '../utils/appPerf';
+
+/** 창 열기/닫기 setter 에 전환 계측을 입힙니다. */
+function tracedSetter(set: (v: any) => void, name: string) {
+  return (v: any) => { if (typeof v === 'boolean') perfAction(`화면:${name} ${v ? '열기' : '닫기'}`); set(v); };
+}
+import { perfBeginLoad } from '../utils/perfWatch';
 import { useThemeColors, useScheme } from '../theme/useTheme';
 import { useEffect, useState, useRef, useMemo } from 'react';
 import { Dimensions, Animated, Platform, Alert, AppState } from 'react-native';
@@ -341,6 +348,7 @@ export function useCelestialApp() {
   }, [isAppReady, initialTab, width, initializePendingUploads]);
 
   const setActiveTab = (tab: AppTab) => {
+    if (tab !== prevTabRef.current) perfAction(`화면:탭 ${prevTabRef.current}→${tab}`);
     setActiveTabState(tab as any);
     animateContent(tab);
   };
@@ -351,6 +359,7 @@ export function useCelestialApp() {
    * 사용자가 고른(붙든) 시각은 그대로 둡니다.
    */
   const setSunCameraVisible = (visible: boolean) => {
+    perfAction(visible ? '화면:카메라 열기' : '화면:카메라 닫기');
     if (visible) syncClock();
     setSunCameraVisibleState(visible);
   };
@@ -575,6 +584,7 @@ export function useCelestialApp() {
 
   // 슬라이더·이벤트 칩(SkyScreen) — 예전에는 시각만 바꿔, 칩으로 옮긴 시각은 LIVE 로 남았습니다.
   const handleTimeChange = (newTime: Date) => {
+    perfBeginLoad('시각');
     pickTime(newTime);
   };
 
@@ -588,6 +598,8 @@ export function useCelestialApp() {
     const l = getLocalTimeAtLocation(currentTime, timezoneOffsetHours);
     const ms = Date.UTC(picked.getFullYear(), picked.getMonth(), picked.getDate(), l.getUTCHours(), l.getUTCMinutes(), 0, 0)
       - timezoneOffsetHours * 3600000;
+    perfBeginLoad('날짜');
+    perfAction('기능:날짜 선택');
     animateContent();
     pickTime(new Date(clampMs(ms)));
   };
@@ -667,6 +679,8 @@ export function useCelestialApp() {
   };
 
   const handleSelectSavedLocation = (saved: any) => {
+    perfBeginLoad('장소');
+    perfAction('기능:저장 장소 선택');
     setLocation({
       coords: {
         latitude: saved.latitude,
@@ -947,13 +961,13 @@ export function useCelestialApp() {
     animating,
     setAnimating,
     showDatePicker,
-    setShowDatePicker,
+    setShowDatePicker: tracedSetter(setShowDatePicker, '날짜 선택창'),
     isMapVisible,
-    setMapVisible,
+    setMapVisible: tracedSetter(setMapVisible, '지도'),
     isSavedListVisible,
     setSavedListVisible,
     isSettingsVisible,
-    setSettingsVisible,
+    setSettingsVisible: tracedSetter(setSettingsVisible, '설정'),
     activeTab,
     setActiveTab,
     isSunCameraVisible,

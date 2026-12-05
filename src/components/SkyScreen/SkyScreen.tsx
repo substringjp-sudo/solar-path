@@ -10,6 +10,7 @@
  *
  * 이전에는 씬(고정 380px) + 이벤트 박스 + 슬라이더가 세로로 쌓여 셋 다 좁았습니다.
  */
+import { perfAction } from '../../utils/appPerf';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { StyleSheet, View, Text, ActivityIndicator, Platform, Switch, Image, Dimensions } from 'react-native';
 import { Sun, Sunset, Moon, SlidersVertical, CloudOff, RefreshCw, ListChecks, Play, Square } from 'lucide-react-native';
@@ -781,6 +782,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   });
   const flyStashRef = useRef<number | null>(null);
   const changeMoveMode = (m: MoveMode) => {
+    perfAction(`카메라:이동방식 ${moveMode}→${m}`);
     const r = eyeForMode(moveMode, m, eyeH, flyStashRef.current);
     flyStashRef.current = r.stash;
     if (r.eyeH !== eyeH) { userChangedEyeRef.current = true; setEyeH(r.eyeH); }
@@ -1310,6 +1312,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
 
   /** "이 장면 찍기 / 카메라로 이동": 지금 장면과 샌드박스 촬영 세팅을 그대로 카메라로 넘깁니다. */
   const shootScene = (overridePlan?: TimelapsePlan) => {
+    perfAction(`기능:촬영(${sandboxShootMode})`);
     const sc = readScene('');
     if (!sc) return;
     if (sandboxTlPreviewing) stopSandboxTlPreview();
@@ -1789,6 +1792,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
         language={language}
         mode={sandboxShootMode}
         onModeChange={(m) => {
+          perfAction(`카메라:촬영모드 ${sandboxShootMode}→${m}`);
           setSandboxShootMode(m);
           setSandboxLongExpUri(null);
           if (sandboxTlPreviewing) stopSandboxTlPreview();
@@ -1838,7 +1842,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
         <SkyScene3D
           ref={sceneRef}
           onAscendedChange={setAscended}
-          onSpaceModeChange={setSpaceMode}
+          onSpaceModeChange={(v: boolean) => { perfAction(v ? '카메라:우주 진입' : '카메라:우주 복귀'); setSpaceMode(v); }}
           sim={simObj}
           currentTime={currentTime}
           sunAltitude={sunAltitude}
