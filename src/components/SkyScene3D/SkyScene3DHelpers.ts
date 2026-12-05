@@ -224,22 +224,26 @@ export interface SeasonalSnowState {
   latSign: number;
 }
 
+/** 지면과 건물에 눈이 실제로 쌓이기 시작하는 최소 적설량 문턱(cm)과 완전히 덮이는 적설량(cm). */
+export const MIN_SNOW_ACCUM_CM = 1.0;
+export const FULL_SNOW_ACCUM_CM = 4.5;
+
 /**
- * 계절(날짜·위도)과 기상(기온·강수·METAR 강설)을 결합해 겨울철 적설 상태와 설선 고도를 계산합니다.
- * - 여름철(북반구 5~9월, 남반구 11~3월)에는 snowCover = 0 으로 원래 지형·건물 색을 100% 유지합니다.
- * - 겨울철(북반구 12~2월, 남반구 6~8월)이나 강설·영하 기상에서는 위도와 고도에 따라 산봉우리·능선·들판·인도·옥상에 밝은 눈이 쌓입니다.
+ * 계절(날짜·위도)과 기상(실제 누적 적설량 `snowDepthCm`·기온·강수)을 결합해 적설 상태와 고산 설선 고도를 계산합니다.
+ * - 단순히 겨울철이거나 눈이 조금 날리는 정도(누적 적설량 `snowDepthCm < 1.0 cm`)에서는 평지·도심·건물에 눈을 쌓지 않고(`snowCover = 0`) 원래 지형·건물 색을 유지합니다.
+ * - 누적 적설량이 `MIN_SNOW_ACCUM_CM (1.0 cm)` 이상일 때부터 적설량에 비례해(`1.0 ~ 4.5 cm`) 지면과 옥상에 눈이 쌓입니다.
+ * - 고산 설선(`snowLineM`)은 실제 겨울철 고산 적설 고도(중위도 기준 해발 1,400m 이상)에서만 작동하도록 분리해 저지대가 겨울마다 무조건 하얗게 덮이지 않게 합니다.
  */
 export function computeSeasonalSnowState(args: {
   date: Date;
   latitude: number;
   obsElevM?: number;
-  obs?: { t2mC?: number; precipitation?: number } | null;
+  obs?: { t2mC?: number; precipitation?: number; snowDepthCm?: number } | null;
   metar?: { snowing?: boolean; wx?: string | null } | null;
 }): SeasonalSnowState {
   const { date, latitude, obsElevM = 0, obs, metar } = args;
-  const metarSnowing =
-    Boolean(metar?.snowing) ||
-    (typeof metar?.wx === 'string' && /(?:^|\s)(?:[-+]|VC)?(?:SH|BL|DR|FZ)?(?:SN|SG|GS|PL)(?:\s|$)/.test(metar.wx));
+  const metarHeavySnow =
+    typeof metar?.wx === 'string' && /(?:^|\s)\+(?:SH|BL|DR|FZ)?(?:SN|SG|GS|PL)(?:\s|$)/.test(metar.wx);
   const lat = Number.isFinite(latitude) ? latitude : 37.5;
   const latSign = lat >= 0 ? 1 : -1;
   const absLat = Math.min(85, Math.abs(lat));
@@ -251,17 +255,12 @@ export function computeSeasonalSnowState(args: {
   // 계절 적설 계수: 여름~초가을(seasonCos <= -0.05)에는 0, 늦가을~겨울~초봄에 0→1 부드럽게 상승
   const sRaw = Math.max(0, Math.min(1, (seasonCos + 0.05) / 0.80));
   const winterSeason = sRaw * sRaw * (3 - 2 * sRaw);
-  if (winterSeason <= 0.001 && !metarSnowing) {
-    return { snowCover: 0, snowLineM: 6000, snowBeltM: 180, latSign };
-  }
 
   // 위도·계절 기반 해수면 기후 평균 기온(°C)
   const tMeanSea = 26.8 - 0.24 * absLat - 0.0045 * absLat * absLat;
   const tAmpSea = 1.5 + 17.5 * Math.min(1, Math.pow(absLat / 46, 1.15));
   const tClimSea = tMeanSea - tAmpSea * seasonCos;
 
-  // 예보 기온(obs.t2mC)이 현재 조회한 계절 기후치와 가까울 때만(±13°C 이내) 혼합 —
-  // 달력으로 여름/겨울 날짜만 바꿨을 때 이전 날짜의 예보 기온이 남아 계절 색을 망치지 않게 합니다.
   const elevM = Math.max(0, Number.isFinite(obsElevM) ? obsElevM : 0);
   const obsT2m = obs?.t2mC;
   const hasMatchingObsT =
@@ -273,22 +272,36 @@ export function computeSeasonalSnowState(args: {
     : tClimSea;
 
   const precip = typeof obs?.precipitation === 'number' && Number.isFinite(obs.precipitation) ? obs.precipitation : 0;
-  const localTempC = hasMatchingObsT ? obsT2m : (tClimSea - 0.0065 * elevM);
-  const isSnowingNow = metarSnowing || (winterSeason > 0.05 && precip >= 0.05 && localTempC <= 2.2);
-  const activeSnowBoost = isSnowingNow ? Math.max(0.35, Math.min(1, 0.45 + precip * 0.35)) : 0;
+  const localTempC = hasMatchingObsT ? obsT2m! : (tClimSea - 0.0065 * elevM);
 
-  // 표준 기온 감률(6.5°C/km) 기준 0°C 고도에서 겨울철 간헐적 강설·잔설 고도 하강 및 강설 시 저지대 하강 반영
-  const freezeElevM = tSeaC / 0.0065;
-  const snowLineM = Math.max(-450, Math.min(5500, freezeElevM - winterSeason * 280 - activeSnowBoost * 450));
-  const snowBeltM = Math.max(95, Math.min(240, 175 - winterSeason * 45));
+  // 실제 누적 적설량(cm): obs.snowDepthCm 가 있으면 그대로 쓰고, 없으면 강한 영하 강설(시간당 강수 -> cm 환산)이나 METAR 대설(+SN)에서만 추정
+  const rawSnowDepthCm =
+    typeof obs?.snowDepthCm === 'number' && Number.isFinite(obs.snowDepthCm)
+      ? obs.snowDepthCm
+      : (localTempC <= 0.8 && precip >= 1.2 ? precip * 0.95 : 0);
+  const effectiveSnowDepthCm = Math.max(rawSnowDepthCm, metarHeavySnow ? 2.5 : 0);
 
-  // 위도·기온·강설을 종합한 적설 불투명도 (열대 저지대는 겨울에도 0, 중·고위도 겨울 및 고산·강설 시 0.75~0.96)
-  const coldFactor = Math.max(0, Math.min(1, (6.0 - tSeaC) / 9.5));
-  const highMtnFactor = Math.max(0, Math.min(1, (2200 - snowLineM) / 2200)) * 0.75;
-  const snowCover = Math.max(
-    0,
-    Math.min(0.96, Math.max(winterSeason * Math.max(coldFactor, highMtnFactor), activeSnowBoost * 0.92)),
-  );
+  if (winterSeason <= 0.001 && effectiveSnowDepthCm < MIN_SNOW_ACCUM_CM) {
+    return { snowCover: 0, snowLineM: 6000, snowBeltM: 180, latSign };
+  }
+
+  // 특정 적설량(MIN_SNOW_ACCUM_CM = 1.0 cm) 이상일 때만 평지·건물 적설(snowCover)이 0 에서 올라갑니다.
+  let snowCover = 0;
+  if (effectiveSnowDepthCm >= MIN_SNOW_ACCUM_CM && localTempC <= 3.5) {
+    const tAccum = Math.max(0, Math.min(1, (effectiveSnowDepthCm - MIN_SNOW_ACCUM_CM) / (FULL_SNOW_ACCUM_CM - MIN_SNOW_ACCUM_CM)));
+    const accumCurve = tAccum * tAccum * (3 - 2 * tAccum);
+    const meltDamp = localTempC <= 0.5 ? 1 : Math.max(0, 1 - (localTempC - 0.5) / 3.0);
+    snowCover = Math.min(0.94, (0.22 + 0.72 * accumCurve) * meltDamp);
+  }
+
+  // 고산 설선(snowLineM): 적설량이 문턱 미만인 평지·도심에서는 고산 봉우리(중위도 겨울 ~1,450m 이상)에만 설선이 걸리고,
+  // 실제 적설량이 쌓인 날에는 설선이 관측 고도 아래까지 자연스럽게 내려옵니다.
+  const freezeElevM = Math.max(0, tSeaC / 0.0065);
+  const alpineFloorM = Math.max(750, 2900 - absLat * 38);
+  const baseAlpineLineM = Math.max(alpineFloorM, freezeElevM + 650 - winterSeason * 250);
+  const accumPullM = snowCover > 0 ? Math.min(1, snowCover / 0.5) * (baseAlpineLineM - (elevM - 200)) : 0;
+  const snowLineM = Math.max(-450, Math.min(5500, baseAlpineLineM - accumPullM));
+  const snowBeltM = Math.max(110, Math.min(260, 190 - snowCover * 60));
 
   return { snowCover, snowLineM, snowBeltM, latSign };
 }

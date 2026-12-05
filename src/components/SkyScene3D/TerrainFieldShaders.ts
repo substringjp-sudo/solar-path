@@ -881,11 +881,16 @@ void main() {
       uSnowLineM + uSnowBeltM,
       vElevM + leeBias + snowNoise
     );
-    float baseSnow = max(uSnowCover, elevSnow);
+    float rawSnow = max(uSnowCover, elevSnow);
+    // 적설량이 적을 때(rawSnow < 0.75)는 공간 노이즈 문턱을 통과한 응달·오목지부터 부분 패치 형태로 쌓이고, 적설량이 많을수록 전면 적설로 이어집니다.
+    float patchN = 0.62 * tn_noise(wGround / 28.0 + vec2(5.1, 13.7))
+                 + 0.38 * tn_noise(wGround / 7.5 + vec2(21.4, 8.9));
+    float patchMask = smoothstep(1.0 - rawSnow * 1.18, 1.0 - rawSnow * 0.42 + 0.08, patchN);
+    float baseSnow = rawSnow * mix(patchMask, 1.0, smoothstep(0.45, 0.85, rawSnow));
     // 급경사 암벽(slope > 0.65)은 눈이 미끄러져 암반이 드러나고, 완만한 능선·들판에는 눈이 소복이 쌓임
     float slopeHold = 1.0 - smoothstep(0.46, 0.86, slope) * 0.78;
     // 도심 간선 차도(paveA)는 제설·차량 통행으로 눈이 덜 쌓이고, 인도(paveC)·공원·지붕·산지는 하얗게 덮임
-    float roadClear = mix(1.0, 0.30, paveA) * mix(1.0, 0.82, paveC);
+    float roadClear = mix(1.0, 0.22, paveA) * mix(1.0, 0.78, paveC);
     float shoreMelt = smoothstep(0.4, 2.4, elevF);
     snowDrift = clamp(0.88 + 0.24 * tn_noise(wGround / 24.0 + 11.4) + 0.08 * voxelGrain, 0.72, 1.15);
     snowMask = clamp(baseSnow * slopeHold * roadClear * shoreMelt * (1.0 - waterMix), 0.0, 0.96);

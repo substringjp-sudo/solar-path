@@ -1551,7 +1551,7 @@ const VEC_UNIFORMS = ['genusOn', 'genusMode', 'genusBase', 'genusTop', 'genusEdg
  *  - genusDeckOn · genusDeckW: 운량이 높은(옆으로 넓은) 층은 1차원 판 확산(두-흐름), 좁은 조각구름은 직선 추적 음영 — 운량 0.6→0.95 에서 섞음.
  *  - genusSkyPhys: 조각구름 그늘의 하늘빛 = 위쪽 기둥 두께의 두-흐름 확산 투과(경험식 "높이 × 가림 바닥 0.35" 대신).
  */
-export const GENUS_LIGHT_DECL = 'uniform float genusSunMaxM;\nuniform float genusSunTopN;\nuniform float genusSkyPhys;\nuniform float genusDeckOn;\nuniform vec4 genusDeckW;\nuniform float genusDebugView;\nuniform float genusDiff3D;\n#define GENUS_DIFFW max(genusThru, genusDeckW * genusDeckOn)';
+export const GENUS_LIGHT_DECL = 'uniform float genusSunMaxM;\nuniform float genusSunTopN;\nuniform float genusSkyPhys;\nuniform float genusDeckOn;\nuniform vec4 genusDeckW;\nuniform float genusDebugView;\nuniform float genusDiff3D;\nfloat gLastUpperSunOd = 0.0;\nfloat gLastUpperZenTau = 0.0;\n#define GENUS_DIFFW max(genusThru, genusDeckW * genusDeckOn)';
 /** 해 쪽 추적을 멈추는 두께(직사광 e^−24). */
 export const SUN_MARCH_EARLY_TAU = 24;
 /**
@@ -1621,10 +1621,13 @@ export function setGenusDebugView(mat: PatchableMaterial, view: number): void {
 /** 3차원 확산광 항(setGenusDiff3D) — 구름 패스의 "Finally multiply by scattering" 앞(하늘빛 · 확산장 다음)에 넣음. 균일변수 0 이면 건너뜀. */
 const DIFF3D_GLSL = [
   '      if (genusDiff3D > 0.0) {',
-  '        // 3차원 확산광: 해 쪽 경로 τ 의 두-흐름 확산 투과 — 구름 속이 해 받는 면에서 멀수록 서서히 어두워짐(setGenusDiff3D).',
-  `        float gT3 = 1.0 / (1.0 + ${(0.75 * (1 - 0.85)).toFixed(4)} * opticalDepth);`,
+  '        // 3차원 확산광: 자기 구름 내부의 해 쪽 경로 τ(gSelfSunOd)에만 비례해 발현하고, 상층 구름 차폐(gLastUpperSunOd·gLastUpperZenTau)·거시 빔 투과율(genusBeamTransmittance)·낮은 태양 입사각으로 감쇠합니다.',
+  '        float gSelfSunOd = max(0.0, opticalDepth - gLastUpperSunOd);',
+  `        float gT3 = 1.0 / (1.0 + ${(0.75 * (1 - 0.85)).toFixed(4)} * gSelfSunOd);`,
   '        float gW3 = dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
-  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gT3 * (1.0 - exp(-opticalDepth)) * gW3;',
+  '        float gBeam3D = min(dot(max(genusBeamTransmittance, vec4(0.0)), media.weight), exp(-0.75 * gLastUpperSunOd)) * exp(-0.35 * gLastUpperZenTau);',
+  '        float gMu3D = clamp(0.12 + 0.88 * smoothstep(-0.02, 0.18, dot(normalize(position), sunDirection)), 0.0, 1.0);',
+  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gBeam3D * gMu3D * gT3 * (1.0 - exp(-gSelfSunOd)) * gW3;',
   '      }',
   '',
 ].join('\n');
@@ -1667,7 +1670,12 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   if (src.includes(amb)) {
     const sunLine = '      vec3 radiance = sunIrradiance * approximateMultipleScattering(opticalDepth, cosTheta);';
     if (!src.includes(sunLine)) throw new Error('cloudGenus: sun term anchor missing');
-    src = src.replace(sunLine, sunLine + '\n      vec3 gSunPart = radiance;');
+    src = src.replace(sunLine, [
+      sunLine,
+      '      float gUpperBeamT = min(dot(max(genusBeamTransmittance, vec4(0.0)), media.weight), exp(-0.72 * gLastUpperSunOd));',
+      '      radiance *= mix(1.0, gUpperBeamT, dot(genusOn, media.weight));',
+      '      vec3 gSunPart = radiance;',
+    ].join('\n'));
     src = src.replace(amb, amb + THRU_BLOCK + [
       '',
       '      {',
@@ -1691,6 +1699,44 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   }
   // §25 해 쪽 직선 추적을 구름층 꼭대기까지(기하로 정한 거리, N 걸음, 기하급수 1.6배) — 고도 문턱 없는 자기 그늘. genusSunTopN 0 이면 takram 그대로.
   if (src.includes('vec4 marchClouds(')) src = src.replace('vec4 marchClouds(', [
+    'void genusEvalUpperLayers(const vec3 ro, const vec3 rd, const float mipLevel, out float outSunOd, out float outZenTau) {',
+    '  outSunOd = 0.0;',
+    '  outZenTau = 0.0;',
+    '  float h0 = length(ro) - bottomRadius;',
+    '  vec4 gActL = genusOn * step(vec4(0.05), densityScales * max(maxLayerHeights - minLayerHeights, vec4(0.0)));',
+    '  vec4 gInL = gActL * step(minLayerHeights - vec4(120.0), vec4(h0)) * step(vec4(h0), maxLayerHeights + vec4(60.0));',
+    '  float gLocalTop = max(max(maxLayerHeights.x * gInL.x, maxLayerHeights.y * gInL.y), max(maxLayerHeights.z * gInL.z, maxLayerHeights.w * gInL.w));',
+    '  float gRefTop = gLocalTop > h0 + 15.0 ? gLocalTop : h0 + 120.0;',
+    '  vec4 gUpMask = gActL * step(vec4(gRefTop + 80.0), minLayerHeights);',
+    '  if (dot(gUpMask, vec4(1.0)) < 0.5) return;',
+    '  vec3 upDir = normalize(ro);',
+    '  float muUp = max(dot(upDir, rd), 0.06);',
+    '  vec4 profV = getLayerDensity(vec4(0.5));',
+    '  float extUnit = absorptionCoefficient + scatteringCoefficient;',
+    '  for (int k = 0; k < 4; ++k) {',
+    '    float mK = k == 0 ? gUpMask.x : k == 1 ? gUpMask.y : k == 2 ? gUpMask.z : gUpMask.w;',
+    '    if (mK > 0.5) {',
+    '      float minH = k == 0 ? minLayerHeights.x : k == 1 ? minLayerHeights.y : k == 2 ? minLayerHeights.z : minLayerHeights.w;',
+    '      float maxH = k == 0 ? maxLayerHeights.x : k == 1 ? maxLayerHeights.y : k == 2 ? maxLayerHeights.z : maxLayerHeights.w;',
+    '      float hMid = 0.5 * (minH + maxH);',
+    '      float thickK = max(maxH - minH, 1.0);',
+    '      float dsK = k == 0 ? densityScales.x : k == 1 ? densityScales.y : k == 2 ? densityScales.z : densityScales.w;',
+    '      float prK = k == 0 ? profV.x : k == 1 ? profV.y : k == 2 ? profV.z : profV.w;',
+    '      vec3 pZen = ro + upDir * max(hMid - h0, 80.0);',
+    '      WeatherSample wZen = sampleWeather(getGlobeUv(pZen), hMid, mipLevel + 0.75);',
+    '      float dZen = k == 0 ? wZen.density.x : k == 1 ? wZen.density.y : k == 2 ? wZen.density.z : wZen.density.w;',
+    '      float tauZenK = dZen * dsK * prK * extUnit * thickK * 0.85;',
+    '      float dUp = clamp((hMid - h0) / muUp, 80.0, 48000.0);',
+    '      vec3 pUp = ro + rd * dUp;',
+    '      WeatherSample wUp = sampleWeather(getGlobeUv(pUp), hMid, mipLevel + 0.85);',
+    '      float dSlant = k == 0 ? wUp.density.x : k == 1 ? wUp.density.y : k == 2 ? wUp.density.z : wUp.density.w;',
+    '      float slantLen = min(thickK / max(muUp, 0.16), thickK * 4.5);',
+    '      float tauSlantK = max(dSlant, dZen * 0.65) * dsK * prK * extUnit * slantLen * 0.82;',
+    '      outZenTau += tauZenK;',
+    '      outSunOd += tauSlantK;',
+    '    }',
+    '  }',
+    '}',
     'float genusMarchSun(const vec3 ro, const vec3 rd, const int n, const float mipLevel, const float jitter, out float dist) {',
     '  float h0 = length(ro) - bottomRadius;',
     '  float mu = max(dot(normalize(ro), rd), 0.03);',
@@ -1738,31 +1784,9 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     '      }',
     '    }',
     '  }',
-    '  // 2) 구름 층간 그림자(Inter-Layer Cloud Shadow): 상층·중층 구름이 그 아래 하층·중층 구름 위에 드리우는 그림자',
-    '  float gRefTop = gLocalTop > h0 + 15.0 ? gLocalTop : h0 + 120.0;',
-    '  vec4 gUpMask = gActL * step(vec4(gRefTop + 80.0), minLayerHeights);',
-    '  if (dot(gUpMask, vec4(1.0)) > 0.5 && od < 22.0) {',
-    '    float muUp = max(mu, 0.045);',
-    '    for (int k = 0; k < 4; ++k) {',
-    '      float mK = k == 0 ? gUpMask.x : k == 1 ? gUpMask.y : k == 2 ? gUpMask.z : gUpMask.w;',
-    '      if (mK > 0.5) {',
-    '        float minH = k == 0 ? minLayerHeights.x : k == 1 ? minLayerHeights.y : k == 2 ? minLayerHeights.z : minLayerHeights.w;',
-    '        float maxH = k == 0 ? maxLayerHeights.x : k == 1 ? maxLayerHeights.y : k == 2 ? maxLayerHeights.z : maxLayerHeights.w;',
-    '        float hMid = 0.5 * (minH + maxH);',
-    '        float dUp = clamp((hMid - h0) / muUp, 80.0, 55000.0);',
-    '        vec3 pUp = ro + rd * dUp;',
-    '        WeatherSample wUp = sampleWeather(getGlobeUv(pUp), hMid, mipLevel + 0.85);',
-    '        float dK = k == 0 ? wUp.density.x : k == 1 ? wUp.density.y : k == 2 ? wUp.density.z : wUp.density.w;',
-    '        if (dK > 0.005) {',
-    '          float dsK = k == 0 ? densityScales.x : k == 1 ? densityScales.y : k == 2 ? densityScales.z : densityScales.w;',
-    '          vec4 profV = getLayerDensity(vec4(0.5));',
-    '          float prK = k == 0 ? profV.x : k == 1 ? profV.y : k == 2 ? profV.z : profV.w;',
-    '          float slantLen = min((maxH - minH) / max(muUp, 0.14), (maxH - minH) * 5.0);',
-    '          od += dK * dsK * prK * (absorptionCoefficient + scatteringCoefficient) * slantLen * 0.82;',
-    '        }',
-    '      }',
-    '    }',
-    '  }',
+    '  // 2) 구름 층간 그림자(Inter-Layer Cloud Shadow): 상층·중층 구름이 그 아래 하층·중층 구름 위에 드리우는 태양 방향 및 천정 방향 차폐',
+    '  genusEvalUpperLayers(ro, rd, mipLevel, gLastUpperSunOd, gLastUpperZenTau);',
+    '  od += gLastUpperSunOd;',
     '  return od;',
     '}',
     'vec4 marchClouds(',
@@ -2085,10 +2109,11 @@ const DIFFUSE_FIELD_GLSL = [
   '        // §138 두-흐름 확산장(해석적 기둥 τ, 수직). J = [E_sun·μ0·K(μ0)·D_sun + E_h·D_sky] / 2π.',
   COLUMN_GLSL,
   `        float gMu0 = ${DIFF_MU0};`,
-  '        float gTa = dot(gTauA, media.weight), gTt = dot(gTauT, media.weight);',
+  '        float gTa = dot(gTauA, media.weight) + gLastUpperZenTau;',
+  '        float gTt = dot(gTauT, media.weight) + gLastUpperZenTau;',
   '        float gDsun = genusDiffuseField(gTa, gTt, 1.0 / max(gMu0, 0.03));',
   `        float gDsky = genusDiffuseField(gTa, gTt, ${SKY_SECANT.toFixed(1)});`,
-  '        float gBeam = dot(max(genusBeamTop, vec4(0.0)), media.weight);',
+  '        float gBeam = min(dot(max(genusBeamTop, vec4(0.0)), media.weight), exp(-0.65 * gLastUpperSunOd));',
   '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.42, 3.0));',
   `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
   '        radiance += gJ * dot(genusOn, media.weight);',
@@ -2188,7 +2213,8 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      gDbgHits += 1.0;',
       '      vec3 gDbgJ = vec3(0.0), gDbgGnd = vec3(0.0), gDbgBack = vec3(0.0), gDbgWarm = vec3(0.0), gDbgFalse = vec3(0.0);',
       '      vec4 gTauUpS = max(gTauAo * 0.75, mix(gTauAo, weather.depth * genusTauRef, genusFlow));',
-      '      float gTaS = dot(gTauUpS, media.weight), gTtS = max(gTaS, dot(gTauTo, media.weight));',
+      '      float gTaS = dot(gTauUpS, media.weight) + gLastUpperZenTau;',
+      '      float gTtS = max(gTaS, dot(gTauTo, media.weight) + gLastUpperZenTau);',
       `      float gSkyPhys = (genusDiffuseField(gTaS, gTtS, ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTaS)) * ${(INV_2PI * INV_2PI).toFixed(6)};`,
       '      float gHfMean = clamp(dot(weather.heightFraction, media.weight), 0.0, 0.96);',
       '      float gAoTerm = dot(max(vec4(0.32), exp(-0.42 * genusAO * weather.depth)), media.weight);',
@@ -2197,8 +2223,13 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      gSkyPhys *= gVertAmb * gAntiSolarAmb;',
       `      float gSkyOld = mix(RECIPROCAL_PI4, ${(0.5 * INV_2PI).toFixed(6)} * gSkyUncol, dot(genusOn * GENUS_DIFFW, media.weight)) * skyGradient * gAntiSolarAmb;`,
       '      float gBrokenW = genusSkyPhys * dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
-      // 조각구름 하늘빛 바닥: 기둥 두께만 쓰는 gSkyPhys 는 이웃 구름·주변 하늘의 다중 산란을 못 담아 몸통이 검게 떨어짐 → 경험항의 일부를 바닥으로.
-      '      float gSkyBr = max(gSkyPhys, 2.0 * gSkyOld);',
+      // 조각구름 하늘빛 바닥: 상층에 두꺼운 구름(gLastUpperZenTau·gLastUpperSunOd)이 있거나 거시 빔이 낮을 때는 위쪽 맑은 하늘에서 들어오는 주변광 바닥(2.0 * gSkyOld)도 상층 투과율 제곱으로 감쇠합니다.
+      '      float gOverSkyT = (1.0 / (1.0 + 0.14 * (gLastUpperZenTau + 0.45 * gLastUpperSunOd))) * mix(0.28, 1.0, dot(max(genusBeamTransmittance, vec4(0.0)), media.weight));',
+      '      float gSkyBr = max(gSkyPhys, 2.0 * gSkyOld * gOverSkyT * gOverSkyT);',
+      '      if (gLastUpperZenTau > 0.15) {',
+      '        float gSkyLuma = dot(gSkyIrr, vec3(0.2126, 0.7152, 0.0722));',
+      '        gSkyIrr = mix(gSkyIrr, vec3(gSkyLuma), clamp(gLastUpperZenTau / 14.0, 0.0, 0.65));',
+      '      }',
       '      vec3 gDbgSky = gSkyIrr * mix(gSkyOld, gSkyBr, gBrokenW) * skyLightScale;',
       '      radiance += gDbgSky;   // §L4',
       // 지표면 반사 상향광(Lambertian ground albedo ≈ 0.055): 태양 반대편(opticalDepth 큰 영역)과 두꺼운 코어에서는 지면 반사광도 함께 감쇠해 밑면 음영 대비를 유지
@@ -2460,6 +2491,8 @@ export function injectTakramSunLite(base: string): string {
   const hasLite = base.includes('float gLite = 0.0;');
   let src = grainReplace(base, TAKRAM_SUN_LOOP, [
     ...(hasLite ? ['  gLite = 1.0;'] : []),
+    '  genusEvalUpperLayers(rayOrigin, sunDirection, mipLevel, gLastUpperSunOd, gLastUpperZenTau);',
+    '  opticalDepth += gLastUpperSunOd;',
     TAKRAM_SUN_LOOP,
     `    if (opticalDepth > ${TAKRAM_LITE_EARLY_TAU.toFixed(1)}) break;`,
   ].join('\n'), 'takramSunLite loop');
@@ -2735,7 +2768,8 @@ export function patchSunBake(mat: PatchableMaterial): void {
     // 표본: 가까운 정확 걸음 + (굽기가 있으면) 굽은 값. 굽은 값은 shadowBuffer 샘플러를 빌려 읽음(구름 셰이더 샘플러 16/16).
     'float genusBakedOD(const vec3 p, const WeatherSample weather, const MediaSample media, const float mipLevel, const float jitter) {',
     '  float od = genusBakeNear(p, sunDirection, int(genusBakeGeom.w), int(genusBakeCfg.x), mipLevel, jitter);',
-    '  if (genusBakeOn < 0.5) return od;',
+    '  genusEvalUpperLayers(p, sunDirection, mipLevel, gLastUpperSunOd, gLastUpperZenTau);',
+    '  if (genusBakeOn < 0.5) return od + gLastUpperSunOd;',
     '  vec4 wt = media.weight;',
     '  float lane = 0.0;',
     '  float wBest = wt.x;',
@@ -2754,7 +2788,7 @@ export function patchSunBake(mat: PatchableMaterial): void {
     '  float tk = kf - k0;',
     '  float r0 = texture(shadowBuffer, vec3(uvB.x, (k0 + uvB.y) / S, lane)).r;',
     '  float r1 = texture(shadowBuffer, vec3(uvB.x, (k1 + uvB.y) / S, lane)).r;',
-    '  return od + mix(r0, r1, tk);',
+    '  return max(od + mix(r0, r1, tk), od + gLastUpperSunOd);',
     '}',
   ].join('\n');
   src = src.replace(mc, fns + '\n' + mc);

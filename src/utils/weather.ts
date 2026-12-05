@@ -114,6 +114,8 @@ export interface CloudData {
   satShortwaveRadiation?: number;
   totalColumnWaterVapour?: number;
   precipitation?: number;
+  /** 관측점 누적 적설량(cm). Open-Meteo snow_depth(m→cm) 및 시간별 강설·융설 수지 적분값. */
+  snowDepthCm?: number;
   /**
    * 층별 바람 (km/h), **동/북 성분**. 관측점에서만 채워집니다.
    *
@@ -254,6 +256,8 @@ export interface HourlyCloudData {
   satShortwaveRadiation?: (number | null)[];
   totalColumnWaterVapour?: number[];
   precipitation?: number[];
+  /** 시간별 누적 적설량(cm). 관측점에서만 채워집니다. */
+  snowDepthCm?: number[];
   /** 층별 바람의 동/북 성분 (km/h). 관측점에서만 채워집니다. */
   windULow?: number[];
   windVLow?: number[];
@@ -793,6 +797,8 @@ export interface ThermoHourly {
   capeJkg: number[]; freezingLevelM: number[]; pblM: number[];
   /** 10 m 돌풍(km/h) · 소나기 여부(0/1, 날씨 코드에서). 없으면 NaN. */
   gustKmh: number[]; showers: number[];
+  /** 모델 적설 깊이(m, snow_depth) 및 시간당 신적설(cm, snowfall). 없으면 NaN. */
+  snowDepthM?: number[]; snowfallCm?: number[];
   /** [면 (`THERMO_TEMP_LEVELS` 순서)][시각] 기온(°C) / [면 (`THERMO_RH_LEVELS` 순서)][시각] 상대습도(%). 빈 칸 NaN. */
   profileTempC: number[][];
   profileRhPct: number[][];
@@ -817,21 +823,25 @@ export const fetchThermoProfile = async (
   const missAt = thermoMiss.get(key);
   if (!forceRefresh && missAt != null && Date.now() - missAt < FALLBACK_CACHE_TTL_MS) return null;
 
-  const vars = ['temperature_2m', 'dew_point_2m', 'cape', 'freezing_level_height', 'boundary_layer_height', 'wind_gusts_10m', 'weather_code']
+  const baseVars = ['temperature_2m', 'dew_point_2m', 'cape', 'freezing_level_height', 'boundary_layer_height', 'wind_gusts_10m', 'weather_code']
     .concat(THERMO_TEMP_ANCHORS.map(p => `temperature_${p}hPa`))
-    .concat(THERMO_RH_ANCHORS.map(p => `relative_humidity_${p}hPa`))
-    .join(',');
+    .concat(THERMO_RH_ANCHORS.map(p => `relative_humidity_${p}hPa`));
+  const varsWithSnow = baseVars.concat(['snow_depth', 'snowfall']).join(',');
+  const varsNoSnow = baseVars.join(',');
   // §163 자료원 해석기 — 관측점 요청은 모델 미지정(best_match) 그대로, base URL 만 forecast / historical / archive.
   let src = weatherSourceFor(dateStr, localDateString(new Date(nowMs ?? Date.now())), 'point', { historicalForbidden: isHistoricalForbidden() });
-  const urlFor = (sr: WeatherSource) => `${sr.baseUrl}?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
-    `&hourly=${vars}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}`;
+  const urlFor = (sr: WeatherSource, vList: string) => `${sr.baseUrl}?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
+    `&hourly=${vList}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}`;
 
   try {
-    let response = await fetchWithTimeout(urlFor(src), { signal }, 12000);
+    let response = await fetchWithTimeout(urlFor(src, varsWithSnow), { signal }, 12000);
     if (response.status === 403 && src.origin.startsWith('historical')) {
       setHistoricalForbidden(true);
       src = archiveFallbackOf(src);
-      response = await fetchWithTimeout(urlFor(src), { signal }, 12000);
+      response = await fetchWithTimeout(urlFor(src, varsWithSnow), { signal }, 12000);
+    }
+    if (response.status === 400) {
+      response = await fetchWithTimeout(urlFor(src, varsNoSnow), { signal }, 12000);
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
@@ -853,6 +863,8 @@ export const fetchThermoProfile = async (
       capeJkg: col('cape'), freezingLevelM: col('freezing_level_height'), pblM: col('boundary_layer_height'),
       gustKmh: col('wind_gusts_10m'),
       showers: col('weather_code').map(c => (Number.isFinite(c) ? ([80, 81, 82, 85, 86, 95, 96, 99].includes(c) ? 1 : 0) : NaN)),
+      snowDepthM: col('snow_depth'),
+      snowfallCm: col('snowfall'),
       profileTempC: THERMO_TEMP_LEVELS.map(p => col(`temperature_${p}hPa`)),
       profileRhPct: THERMO_RH_LEVELS.map(p => col(`relative_humidity_${p}hPa`)),
     };
@@ -888,6 +900,33 @@ export function attachThermo(hourly: HourlyCloudData, t: ThermoHourly): void {
   hourly.showers = t.showers ? pick(t.showers) : undefined;
   hourly.profileTempC = t.profileTempC.map(pick);
   hourly.profileRhPct = t.profileRhPct.map(pick);
+
+  // 시간별 누적 적설량(cm) 산출: 모델 snow_depth(m→cm)가 있으면 우선 반영하고,
+  // 시간당 신적설(snowfallCm) 또는 영하 강수(t2mC <= 1.2°C, SLR ~ 1.0 cm/mm) 적분에서 영상 기온·일사 융설을 뺀 누적 적설 수지를 결합합니다.
+  const sdM = t.snowDepthM ? pick(t.snowDepthM) : undefined;
+  const sfCm = t.snowfallCm ? pick(t.snowfallCm) : undefined;
+  const n = hourly.time.length;
+  const depthCm = new Array<number>(n);
+  let accCm = 0;
+  for (let i = 0; i < n; i++) {
+    const apiCm = sdM && Number.isFinite(sdM[i]) ? Math.max(0, sdM[i] * 100) : NaN;
+    const tempC = hourly.t2mC?.[i];
+    const tdC = hourly.td2mC?.[i];
+    const wetBulbApprox = Number.isFinite(tempC) && Number.isFinite(tdC)
+      ? (tempC! * 0.65 + tdC! * 0.35)
+      : (Number.isFinite(tempC) ? tempC! : 5);
+    const precipMm = Math.max(0, hourly.precipitation?.[i] ?? 0);
+    const snowFrac = Math.max(0, Math.min(1, (1.2 - wetBulbApprox) / 2.0));
+    const stepSnowCm = sfCm && Number.isFinite(sfCm[i])
+      ? Math.max(0, sfCm[i])
+      : precipMm * snowFrac * (wetBulbApprox < -2 ? 1.15 : 0.95);
+    const ghi = Math.max(0, hourly.shortwaveRadiation?.[i] ?? 0);
+    const meltCm = (Number.isFinite(tempC) && tempC! > 0.6 ? (tempC! - 0.6) * 0.22 : 0) + ghi * 0.0012;
+    if (Number.isFinite(apiCm) && i === 0) accCm = apiCm;
+    accCm = Math.max(0, accCm + stepSnowCm - meltCm);
+    depthCm[i] = Number.isFinite(apiCm) ? Math.max(apiCm, accCm) : accCm;
+  }
+  hourly.snowDepthCm = depthCm;
 }
 
 const windCache = new Map<string, LayerWindHourly | null>();
@@ -1542,6 +1581,7 @@ const interpolateWeatherAt = (pathData: CloudPathData[], targetMs: number): Clou
       satShortwaveRadiation: interpolateOpt(p.hourly.satShortwaveRadiation as number[] | undefined),
       totalColumnWaterVapour: interpolateOpt(p.hourly.totalColumnWaterVapour),
       precipitation: interpolateOpt(p.hourly.precipitation),
+      snowDepthCm: interpolateOpt(p.hourly.snowDepthCm),
       // 성분도 단조 3차 에르미트 곡선으로 매끄럽게 보간합니다.
       windULow: interpolateOpt(p.hourly.windULow),
       windVLow: interpolateOpt(p.hourly.windVLow),

@@ -1,3 +1,5 @@
+import { Sun, Moon, Star, Cloud } from 'lucide-react-native';
+import { ToggleRow } from '../../src/components/ui/SettingsKit';
 /**
  * SkyFrameRepro — 하늘 화면의 새 틀(`SkyScreen/SkyFrame`)을 가짜 내용으로 웹 하네스에서 눌러 보는 장면(2026-11-21).
  * 주소 # 뒤 JSON: { skyframe: 1, w, h, lang, mode: 'simulation' | 'sandbox', sky: 'haze' | 'night' }.
@@ -40,6 +42,16 @@ function GlyphCycle({ W, H }: { W: number; H: number }) {
 }
 
 export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
+  if (Q.toggles) {
+    const items: [string, any, string][] = [['태양', Sun, '#FDB813'], ['달', Moon, '#C9D3FF'], ['별', Star, '#facc15'], ['구름', Cloud, '#38bdf8']];
+    return (
+      <View style={{ width: W, height: H, backgroundColor: Q.theme === 'light' ? '#f4f4f5' : '#0e1424', padding: 16 }}>
+        {items.map(([l, I, c], i) => (
+          <ToggleRow key={l} label={l} compact dimWhenOff value={i % 2 === 0} onChange={() => {}} glyph={{ Icon: I, color: c, Deco: l === '달' ? Star : undefined }} />
+        ))}
+      </View>
+    );
+  }
   if (Q.glyph === 'anim') {
     return <GlyphCycle W={W} H={H} />;
   }

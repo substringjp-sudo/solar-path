@@ -1983,6 +1983,9 @@ export async function createVolumetricScene(
       '  #endif',
       '  vec3 hSunE, hSkyE, hTBg, hLBg, hTCl, hLCl;',
       '  volHazeIrradiance(vCameraPosition, hUp, hNSun, hSunE, hSkyE);',
+      '  float hCityGain = volCityAzGain(hRd);',
+      '  vec3 hNightSkyE = (cityTerrainIrr * 0.65 + cityUplightIrr * 0.42 + cityAir * 1.85) * hCityGain + nightAmbientIrr * 0.75;',
+      '  hSkyE += hNightSkyE;',
       // 구름에 의해 일괄 감쇠된 평균 직사광(hSunE)을 이 시선 공기 기둥의 실제 3D 빛커튼 투과율(hCurtainLit)로 복원·변조합니다.
       '  float hAvgUnshade = 1.0 / max(1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0), 0.18);',
       '  float hAerosolVis = smoothstep(0.015, 0.22, hazeP.x);',
@@ -1990,8 +1993,12 @@ export async function createVolumetricScene(
       '  float hCurtainGain = mix(1.0, hCurtainLit * hAvgUnshade, 0.78 * hAerosolVis) * (1.0 + max(0.0, hCurtainContrast) * (0.85 + 1.15 * hFwdBeam) * hAerosolVis);',
       '  vec3 hSunEBg = hSunE * hTerSunVis * clamp(hCurtainGain, 0.08, 3.2);',
       '  volEvalHaze(hRd, hUp, hNSun, hSunEBg, hSkyE, hUBg, hTBg, hLBg);',
+      // 근거리(50~380 m) 건물·지형은 기본 대기원근(vtIn)과 중복으로 전경 연무가 겹쳐 낮에 가까운 건물까지 과하게 뿌옇게 덮이는 현상을 완화합니다.
+      '  float hNearEase = hKm < 1e8 ? mix(0.35, 1.0, smoothstep(0.05, 0.42, hKm)) : 1.0;',
+      '  hTBg = mix(vec3(1.0), hTBg, hNearEase);',
+      '  hLBg *= hNearEase;',
       // 구름 앞 연무: 1/sin(θ) 특이점과 hCosS 원뿔 차폐로 태양 주변만 동그랗게 어두워지던 이중 감쇠를 제거하고,
-      // 구름 덮개(hClCov)와 3D 빛커튼 투과율(hCurtainLit)만 반영해 태양 둘레 전방 산란(Aureole)이 자연스럽게 이어지게 합니다.
+      '  // 구름 덮개(hClCov)와 3D 빛커튼 투과율(hCurtainLit)만 반영해 태양 둘레 전방 산란(Aureole)이 자연스럽게 이어지게 합니다.',
       '  float hCloudTopEff = min(max(cloudAirTopKm, 1.2), 2.6);',
       '  float hOwnFrac = clamp((hCloudTopEff / max(hClKm, 0.4)) * hClCov * (1.0 - 0.85 * hCurtainLit), 0.0, 0.42);',
       '  vec3 hSkyECl = hSkyE * mix(1.0, max(0.55, cloudSkyT * 0.88), 0.45 * hOwnFrac);',
@@ -2000,7 +2007,7 @@ export async function createVolumetricScene(
       // 빛커튼 다중산란 쉬머(Curtain Veil Glow): 에어로졸 농도(hazeP.x)와 전방 산란각(hCosS)에 비례해 구름 틈새 아래 공기 기둥에 부드러운 빛의 장막을 드리웁니다.
       '  float hCurtainShaft = max(0.0, hCurtainLit - 0.25 * hClCov) * smoothstep(0.02, 0.28, max(cloudAirShade, farAirShade));',
       '  float hVeilPhase = (0.22 + 0.78 * pow(max(0.0, hCosS), 2.2)) * smoothstep(-0.08, 0.38, hS) * (1.0 - smoothstep(0.45, 0.92, hS));',
-      '  vec3 hCurtainGlow = hSunE * hAvgUnshade * hTerSunVis * (hCurtainShaft * (0.55 + 0.95 * max(0.0, hCurtainContrast))) * hVeilPhase * (1.0 - hTBg) * (0.045 * hAerosolVis);',
+      '  vec3 hCurtainGlow = hSunE * hAvgUnshade * hTerSunVis * (hCurtainShaft * (0.55 + 0.95 * max(0.0, hCurtainContrast))) * hVeilPhase * (1.0 - hTBg) * (0.045 * hAerosolVis) * hNearEase;',
       '  hLBg += hCurtainGlow;',
       '  hLCl += hCurtainGlow * (1.0 - 0.55 * hOwnFrac);',
       '  vec3 hBgPart = max(outputColor.rgb - hClPart, vec3(0.0));',
@@ -2016,13 +2023,14 @@ export async function createVolumetricScene(
       '  hLBg = mix(hLBg, max(hLBg, hBgScatter), hTransW);',
       '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
       '  outputColor.rgb = hBgPart * hTBg + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl);',
-      // 2026-12-03 구름 · 안개 속: 내가 있는 곳은 하얗게 뿌옇고 멀어질수록 회색(구름 두께가 쌓임). 밑면 판 근사와 같은 연속 가중치로 눈이 구름 속일수록 켜짐.
+      // 2026-12-03 구름 · 안개 속: 내가 있는 곳은 하얗게 뿌옇고 멀어질수록 회색(구름 두께가 쌓임). 눈이 실제 구름 밑면 안쪽(+15 m 이하)으로 들어왔을 때만 켜짐.
       //   색 = 구름 그늘로 줄기 전 하늘 조도의 등방 휘도(≈E/π), 거리 d 에 따라 근거리 흰색 → 원거리 회색(0.5). 가시거리 약 2.5 km.
-      '  float vInCloud = (1.0 - smoothstep(-0.10, 0.10, cloudAirBaseRelKm)) * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  float vInCloud = (1.0 - smoothstep(-0.08, 0.015, cloudAirBaseRelKm)) * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '  if (vInCloud > 0.001) {',
       '    float vD = hKm < 1e8 ? hKm : 60.0;',
-      '    float vAmt = vInCloud * (1.0 - exp(-vD / 2.5));',
-      // 구름 밑면 근처 등방 휘도 ≈ 덱 아래 확산 조도 / π(hSkyE 가 이미 T·(해+하늘)).
+      '    float vNear = hKm < 1e8 ? smoothstep(0.03, 0.28, vD) : 1.0;',
+      '    float vAmt = vInCloud * (1.0 - exp(-vD / 2.5)) * vNear;',
+      // 구름 밑면 근처 등방 휘도 ≈ 덱 아래 확산 조도 / π(hSkyE 가 이미 T·(해+하늘) + 야간 도시광).
       '    vec3 vFog = hSkyE * 0.318 * mix(1.0, 0.5, 1.0 - exp(-vD / 6.0));',
       '    outputColor.rgb = mix(outputColor.rgb, vFog, vAmt);',
       '  }',

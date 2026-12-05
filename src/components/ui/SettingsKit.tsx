@@ -42,7 +42,11 @@ export const SectionLabel: React.FC<{ children: string; trailing?: string }> = (
 
 /** 앱 하나뿐인 켜고 끄기 모양: ON / OFF 글자가 든 알약(색만으로 구분하지 않음). */
 /** 켜졌을 때 알약이 이 모양(구름·별 등)으로 바뀝니다. */
-export type ToggleGlyph = { Icon: React.ComponentType<{ size?: number; color?: string; fill?: string; strokeWidth?: number }>; color: string };
+type GlyphIcon = React.ComponentType<{ size?: number; color?: string; fill?: string; strokeWidth?: number }>;
+/** `Deco`: 켜졌을 때 알약 배경에 흩뿌려지는 작은 장식 아이콘(기본은 같은 아이콘). */
+export type ToggleGlyph = { Icon: GlyphIcon; color: string; Deco?: GlyphIcon };
+/** 켜진 알약 왼쪽 빈 곳에 놓일 장식 [왼쪽, 위, 크기, 투명도] */
+const DECO: ReadonlyArray<readonly [number, number, number, number]> = [[4, 2, 7, 0.8], [13, 9, 5, 0.6], [6, 11, 4, 0.5]];
 
 const SWITCH_TRAVEL_X = 56 - RING.stroke * 2 - RING.gap * 2 - 30;
 
@@ -84,6 +88,19 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
       style={[s.toggle, value ? s.toggleOn : s.toggleOff]}
     >
       {/* 꺼짐 알약이 오른쪽으로 미끄러지며 좁아지고, 켜짐 손잡이·아이콘이 회전하며 피어오르는 변신 애니메이션 */}
+      {/* 켜짐 배경: 아이콘 색을 옅게 깐 알약 + 작은 장식(구름이면 작은 구름, 별이면 작은 별) */}
+      {glyph ? (
+        <Animated.View pointerEvents="none" style={[s.onFill, { backgroundColor: tint(glyph.color, 0.24), opacity: onOpacity }]}>
+          {DECO.map(([x, y, z, o], i) => {
+            const D = glyph.Deco ?? glyph.Icon;
+            return (
+              <View key={i} style={{ position: 'absolute', left: x, top: y, opacity: o }}>
+                <D size={z} color={glyph.color} fill={glyph.color} strokeWidth={1.5} />
+              </View>
+            );
+          })}
+        </Animated.View>
+      ) : null}
       <Animated.View style={[s.glyphBox, { transform: [{ translateX }] }]}>
         <Animated.View
           style={[
@@ -114,14 +131,14 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
 };
 
 /** 설정 한 줄: [아이콘 칸 32] 제목(13/700) + 힌트(11 흐림, 한 줄 권장) … 오른쪽 조절기. 높이 최소 TOUCH+8. */
-export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; iconBg?: string; labelExtra?: React.ReactNode; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string; glyph?: ToggleGlyph }> = ({ icon, tone, iconBg, labelExtra, label, hint, value, onChange, testID, glyph }) => {
+export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; iconBg?: string; labelExtra?: React.ReactNode; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string; glyph?: ToggleGlyph; compact?: boolean; dimWhenOff?: boolean }> = ({ icon, tone, iconBg, labelExtra, label, hint, value, onChange, testID, glyph, compact, dimWhenOff }) => {
   const color = useThemeColors(); const s = useStyles();
   return (
     <View style={s.row}>
       {icon ? <View style={[s.rowIcon, { backgroundColor: iconBg ?? tint(tone ?? color.accent, 0.14) }]}>{icon}</View> : null}
-      <View style={s.rowText}>
+      <View style={compact ? s.rowTextCompact : s.rowText}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Text style={[s.rowLabel, { flexShrink: 1 }]} numberOfLines={1}>{label}</Text>
+          <Text style={[s.rowLabel, { flexShrink: 1 }, dimWhenOff && !value && { color: color.textMute }]} numberOfLines={1}>{label}</Text>
           {labelExtra}
         </View>
         {hint ? <Text style={s.rowHint} numberOfLines={2}>{hint}</Text> : null}
@@ -161,6 +178,7 @@ const useStyles = makeStyles((color) => ({
   toggleOff: { backgroundColor: color.panel, borderColor: color.text },
   knobOn: { width: 30, height: 17, borderRadius: 8.5, backgroundColor: color.accent },
   knobOnAnim: { position: 'absolute', width: 30, height: 17, borderRadius: 8.5, backgroundColor: color.accent },
+  onFill: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderRadius: radius.pill, overflow: 'hidden' },
   glyphBox: { width: 30, height: 17, alignItems: 'center', justifyContent: 'center' },
   glyphLayer: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   knobOnCore: { flex: 1, borderRadius: 6, backgroundColor: color.accent },
@@ -169,6 +187,7 @@ const useStyles = makeStyles((color) => ({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 40, paddingVertical: 2 },
   rowIcon: { width: 32, height: 32, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   rowText: { flex: 1, minWidth: 0 },
+  rowTextCompact: { flexGrow: 0, flexShrink: 1, flexBasis: 132, minWidth: 0 },
   rowLabel: { ...type.bodyStrong, color: color.text },
   rowHint: { fontSize: 11, color: color.textDim, marginTop: 1 },
   seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: RING.stroke, borderColor: color.text, backgroundColor: color.panel, padding: RING.gap, gap: 3 },

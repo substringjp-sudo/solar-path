@@ -50,7 +50,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
 
   const GLYPH: Partial<Record<keyof LayerState, ToggleGlyph>> = {
     sun: { Icon: Sun, color: DARK.sun },
-    moon: { Icon: Moon, color: DARK.moon },
+    moon: { Icon: Moon, color: DARK.moon, Deco: Star },
     stars: { Icon: Star, color: '#facc15' },
     milkyway: { Icon: Milestone, color: DARK_DATA.milkyway },
     planets: { Icon: Star, color: DARK_DATA.planets },
@@ -96,6 +96,8 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                     <React.Fragment key={item.key}>
                       <ToggleRow
                         glyph={GLYPH[item.key]}
+                        compact
+                        dimWhenOff
                         label={item.label}
                         value={!!isOn}
                         onChange={() => onToggleLayer(item.key)}

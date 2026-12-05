@@ -39,7 +39,7 @@ export const CB_ANVIL_THICK_M = 1500;
  * 것이라, 예보 덱이 더 두꺼우면 같은 폭의 덩어리를 위로 늘린 꼴이 되어 비스듬히 올려다볼 때 '기둥·버섯'으로 읽힙니다(기기 캡처 10/16
  * 13:33: sc 1.07 km). 두께는 예보값 그대로 두고 칸 간격을 두께 비례로 키웁니다(폭:높이 비 유지). §139.4 의 cu 두께 상한은 이것으로 대체.
  */
-const DEFAULT_SPACING_KM: Partial<Record<GenusKey, number>> = { cu: 2.4, sc: 1.8 };
+const DEFAULT_SPACING_KM: Partial<Record<GenusKey, number>> = { cu: 2.4, sc: 1.8, ac: 0.35 };
 export const aspectSpacingKm = (g: GenusKey, thicknessM: number): number | undefined => {
   const base = GENUS[g].spacingKm ?? DEFAULT_SPACING_KM[g];
   const ref = GENUS[g].height;
@@ -307,14 +307,20 @@ export function mistLayerOf(
   if (topM == null) return null;
   const effAod = aerosolOpticsFromObs(obs)?.aod ?? obs.aod550;
   const tauSlant = cloudOpticalDepthFromDni(dni, sunAltDeg, effAod);
-  if (tauSlant == null) return null;
   const sunriseDniW = dniSource === 'sat' ? 1 : smooth01(sunAltDeg, 7.5, 13.5);
-  const rawTau = Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180) * sunriseDniW);
+  const dniTau = tauSlant != null ? Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180)) : 0;
+  // 해가 낮아지거나 진 뒤(sunAltDeg < 13.5° 또는 밤)에는 DNI 만으로 안개 두께를 잴 수 없으므로,
+  // 역전층 아래 포화 습도와 경계층 에어로졸(effAod)로부터 열역학적 역전층 박무 광학두께(thermoTau)를 연속 블렌딩해 일몰 직후 안개가 갑자기 사라지지 않게 합니다.
+  const aodExcess = Math.max(0, (effAod ?? HAZE_BACKGROUND_AOD) - HAZE_BACKGROUND_AOD);
+  const rhLowW = smooth01(rl[0].rhPct, 78, 95);
+  const thermoTau = Math.min(2.4, aodExcess * 1.10 + rhLowW * 0.42);
+  const dniAvailW = tauSlant != null ? sunriseDniW : 0;
+  const rawTau = dniTau * dniAvailW + thermoTau * (1 - dniAvailW);
   const tauW = smooth01(rawTau, MIST_MIN_TAU * 0.8, MIST_MIN_TAU * 1.4);
   const weight = cloudGate * moistW * invW * tauW;
   const tau = rawTau * weight;
   if (weight <= 0.01 || tau < MIST_MIN_TAU) return null;
-  const baseM = groundM + 50;
+  const baseM = groundM + 95;
   const thicknessM = Math.max(200, topM - baseM);
   return { baseKm: baseM / 1000, thicknessM, densityScale: tau / (MIST_TAU_PER_DENSITY_KM * (thicknessM / 1000)), tau, topAglM: topM - groundM, weight };
 }
@@ -1063,8 +1069,13 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     );
     const midSatClose = smoothStep01(midCover, 0.78, 0.98);
     const midFlowFloor = q05(clamp(midSatClose * (0.14 + 0.20 * midSheetW) + pStateMid.satFloor * midSatClose, 0, 0.38));
-    // 단일 기압면일 때도 중층 운량·고층운 전이 비중(midSheetW)에 비례해 물리 두께를 400~950m로 연속 보간(얇은 τ5 판 고정 방지)
-    const effMidThickM = midThicknessM ?? Math.round((400 + 320 * smoothStep01(obs.mid, 35, 85) + 230 * midSheetW) / 25) * 25;
+    // 단일 기압면일 때도 중층 운량·고층운 전이 비중(midSheetW)에 비례해 물리 두께를 연속 보간하되,
+    // 700-600 hPa 성긴 기압면 간격(~1.4km)이 세포형 고적운(ac, 폭 350m)을 1407m 수직 굴뚝으로 늘리지 않도록 midSheetW 비례 상한(480~1600m)을 적용합니다.
+    const midCapM = Math.round((480 + 1120 * midSheetW) / 25) * 25;
+    const effMidThickM = midThicknessM != null
+      ? Math.min(midThicknessM, midCapM)
+      : Math.min(midCapM, Math.round((380 + 220 * smoothStep01(obs.mid, 35, 85) + 320 * midSheetW) / 25) * 25);
+    const midSpacingKm = aspectSpacingKm('ac', effMidThickM);
 
     layers.push({
       genus: midGenus,
@@ -1088,6 +1099,7 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
         flowTilt: midTilt,
         powderWeight: pStateMid.powderScale,
         haloWeight: Math.round(pStateMid.iceCrystalFrac * 0.35 * pStateMid.haloScale * 20) / 20,
+        ...(midSpacingKm != null ? { spacingKm: midSpacingKm } : {}),
       },
     });
   } else layers.push(farOnlyLayer('mid') ?? { genus: null, cover: 0, baseKm: FALLBACK_ALT_KM.mid, band: 'mid' });
@@ -1256,13 +1268,15 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       if ((U.opts as { wave?: unknown } | undefined)?.wave) continue;
       const dsU = U.opts?.densityScale ?? GENUS[U.genus].densityScale;
       const thickU = U.thicknessM ?? GENUS[U.genus].height;
+      const physCompU = U.genus === 'ac' ? (1 / 0.38) : (U.genus === 'cu' || U.genus === 'sc') ? (1 / 0.55) : 1;
       const gU = (U.opts as { effectiveG?: number } | undefined)?.effectiveG
         ?? (U.genus === 'ci' || U.genus === 'cs' || U.genus === 'cbanvil' ? DIFFUSE_G_ICE : DIFFUSE_G);
-      const tLayer = diffuseTransmittance(0.057 * dsU * thickU, gU);
+      const tLayer = diffuseTransmittance(0.057 * dsU * thickU * physCompU, gU);
       upperT *= 1 - U.cover + U.cover * tLayer;
     }
     if (upperT < 0.995) {
-      L.opts = { ...L.opts, beamTransmittance: Math.round((L.opts?.beamTransmittance ?? 1) * upperT * 1000) / 1000 };
+      const nextBt = Math.round((L.opts?.beamTransmittance ?? 1) * upperT * 1000) / 1000;
+      L.opts = { ...L.opts, beamTransmittance: nextBt, beamTop: nextBt };
     }
   }
   // 2026-12-03 일사로 잰 덱(τ)과 해 직달 통과율은 모순이면 안 됨: 땅의 전천 일사가 맑은 날의 T 라면 직달은 그보다 클 수 없음(수원 09:16: 일사 T 9 % τ 86 인데 DNI 하한으로 빔 0.99 → 해빛이 연무를 데워 하늘이 누렇게 나왔음).

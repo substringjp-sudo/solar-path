@@ -4222,23 +4222,33 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
     const nowMs = Date.now();
 
-    // ── makeAtmosphereParams: 2분 캐시 ────────────────────────────────────────
-    // 기상 파라미터(가시거리·습도)는 실시간 변화 없음. 매 프레임 계산은 낭비.
+    // ── makeAtmosphereParams: 기상/시각 변화 시 즉시 갱신 ───────────────────────
     if (sampled) {
       cachedAtmosphereRef.current = sampled.atmosphere;
-    } else if (!cachedAtmosphereRef.current || nowMs - cachedAtmosphereMsRef.current > 120_000) {
-      const eyeOffsetM = Math.max(0, (eyeHeightRef.current ?? 1.6) - 1.6);
-      cachedAtmosphereRef.current = makeAtmosphereParams({
-        visibilityM: observerWeather()?.visibility,
-        humidityPct: observerWeather()?.humidity,
-        aod550: observerWeather()?.aod550,
-        dustUgM3: observerWeather()?.dust,
-        pm10: observerWeather()?.pm10,
-        observerElevM: (simRef.current?.terrain?.observerElevation ?? 0) + eyeOffsetM,
-        latitude: lat,
-        dayOfYear: dayOfYearOf(targetDate),
-      });
-      cachedAtmosphereMsRef.current = nowMs;
+    } else {
+      const ow = observerWeather();
+      const effOptics = ow ? aerosolOpticsFromObs(ow) : null;
+      const effAod = effOptics?.aod ?? ow?.aod550;
+      const prevAtm = cachedAtmosphereRef.current as (ReturnType<typeof makeAtmosphereParams> & { __aodKey?: number; __sceneMin?: number }) | null;
+      const aodKey = Math.round((effAod ?? 0.12) * 200);
+      const sceneMin = Math.floor(targetDate.getTime() / 300_000);
+      if (!prevAtm || nowMs - cachedAtmosphereMsRef.current > 30_000 || prevAtm.__aodKey !== aodKey || prevAtm.__sceneMin !== sceneMin) {
+        const eyeOffsetM = Math.max(0, (eyeHeightRef.current ?? 1.6) - 1.6);
+        const nextAtm = makeAtmosphereParams({
+          visibilityM: ow?.visibilityObs ?? ow?.visibility,
+          humidityPct: ow?.humidity,
+          aod550: effAod,
+          dustUgM3: ow?.dust,
+          pm10: ow?.pm10,
+          observerElevM: (simRef.current?.terrain?.observerElevation ?? 0) + eyeOffsetM,
+          latitude: lat,
+          dayOfYear: dayOfYearOf(targetDate),
+        }) as ReturnType<typeof makeAtmosphereParams> & { __aodKey?: number; __sceneMin?: number };
+        nextAtm.__aodKey = aodKey;
+        nextAtm.__sceneMin = sceneMin;
+        cachedAtmosphereRef.current = nextAtm;
+        cachedAtmosphereMsRef.current = nowMs;
+      }
     }
     const atmosphere = cachedAtmosphereRef.current;
 
