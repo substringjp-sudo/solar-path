@@ -14,6 +14,7 @@ import { color as DARK, mono } from '../../theme/tokens';
 import { TEXT, RING } from '../../theme/glassTokens';
 import { dateLabel, dragTimeMs, daySwipeSteps, edgeAutoScroll, EDGE_TIME_MAX_MS_PER_SEC, markerX, PX_PER_HOUR, rulerBand, rulerFade, rulerTicks, RULER_WIDTH, timeText, type ScoreSample } from '../../utils/timeRuler';
 import { L3 } from '../../utils/i18n';
+import { DockCollapseContext } from './DockSheet';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
 import { isRecentDrag, markDragEnd } from './dragGuard';
@@ -211,7 +212,7 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 4 && Math.abs(g.dx) > Math.abs(g.dy),
-    onPanResponderTerminationRequest: () => false,
+    onPanResponderTerminationRequest: (_, g) => Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5 && Math.abs(g.dx) < 10,
     onPanResponderGrant: () => {
       stopAutoScroll();
       measureTrack();
@@ -372,6 +373,7 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
 
   const tickScaleY = rulerActive ? 1 : 0.6;
   const tickBottom = rulerActive ? 14 : 6;
+  const collapseCtx = React.useContext(DockCollapseContext);
 
   return (
     <View
@@ -383,7 +385,17 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
         measureTrack();
       }}
     >
-      <View style={styles.top}>
+      <Animated.View
+        pointerEvents={collapseCtx.collapsed ? 'none' : 'auto'}
+        onLayout={(e: LayoutChangeEvent) => collapseCtx.reportAboveRulerH(e.nativeEvent.layout.height + 2)}
+        style={[
+          styles.top,
+          {
+            opacity: collapseCtx.collapseFadeOpacity,
+            transform: [{ translateY: collapseCtx.aboveTranslateY }],
+          },
+        ]}
+      >
         <View testID="ruler-date-swipe" {...dayPan.panHandlers} style={styles.dateWheelWrap}>
           <Pressable
             testID="ruler-date"
@@ -441,7 +453,7 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
             />
           ) : null}
         </View>
-      </View>
+      </Animated.View>
 
       <View
         ref={trackRef}

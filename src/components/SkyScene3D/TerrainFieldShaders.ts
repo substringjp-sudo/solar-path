@@ -911,6 +911,7 @@ void main() {
     alb = mix(alb, albUrban, urbanMask);
     alb = mix(mix(alb, albConcrete, paveC), albAsphalt, paveA);
     alb *= 1.0 + voxelGrain * 0.14 * voxelPaveScale;
+    alb = mix(alb, albSnow, snowMask);
   }
 
   // ── 알베도 얼룩 + 초근접 입자감 ─────────────────────────────────────────

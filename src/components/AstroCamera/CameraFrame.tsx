@@ -6,9 +6,9 @@
  * 계산은 `dockStages` · `modeStrip` · `timeRuler` 가 하고, 이 파일은 놓는 일만 합니다(웹 하네스 `camframe:1`, 판정 `tools/web-repro/verify-camera-frame.js`).
  */
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GlassChip } from '../glass/GlassChip';
-import { DockSheet } from '../glass/DockSheet';
+import { DockCollapseContext, DockSheet } from '../glass/DockSheet';
 import { SunsetShutterGlyph, type SunsetShutterVariant } from '../glass/SunsetShutterGlyph';
 import { GlassSurface } from '../glass/GlassSurface';
 import { ModeStrip } from '../glass/ModeStrip';
@@ -161,65 +161,88 @@ export const CameraFrame: React.FC<Props> = ({
 
   return (
     <DockSheet stage={stage} onStageChange={setStage} language={language} expanded={expanded} screenH={screenH} fitContent onFixedHeight={onDockHeight}>
-      {(zoomDial || visibleChips.length > 0) ? (
-        <View testID="chips-row" style={styles.chips}>
-          {zoomDial ? (
-            <ZoomDialPill
-              magnification={zoomDial.magnification}
-              onChange={zoomDial.onChange}
-              language={language}
-            />
-          ) : null}
-          {visibleChips.map(renderChip)}
-        </View>
-      ) : null}
-      {customRuler !== undefined ? (
-        customRuler
-      ) : ruler ? (
-        <TimeRuler
-          timeMs={ruler.timeMs}
-          tz={ruler.tz}
-          nowMs={ruler.nowMs}
-          language={language}
-          onDragStart={ruler.onDragStart}
-          onChange={ruler.onChange}
-          onCommit={ruler.onCommit}
-          sunsetMs={ruler.sunsetMs}
-          sunsetLabel={ruler.sunsetLabel}
-          scoreSamples={ruler.scoreSamples}
-          dateText={dateShort(ruler.timeMs, ruler.tz, language)}
-          onDatePress={ruler.onDatePress}
-          onDayShift={(n) => {
-            const nextMs = shiftDays(ruler.timeMs, n);
-            if (ruler.onDayShift) {
-              ruler.onDayShift(nextMs);
-            } else {
-              ruler.onDragStart?.();
-              ruler.onChange(nextMs);
-              ruler.onCommit?.(nextMs);
-            }
-          }}
-          showNow={ruler.showNow}
-          onNow={ruler.onNow}
-        />
-      ) : null}
-      <View testID="shutter-row" style={styles.shutterRow}>
-        <View style={styles.side}>{left}</View>
-        <Pressable
-          testID="shutter"
-          accessibilityRole="button"
-          accessibilityLabel={shutterLabel}
-          disabled={shutterBusy}
-          onPress={onShutter}
-          style={[shutterShape === 'sunset' ? { width: 78, height: 78 } : styles.shutterRing, shutterBusy && shutterShape !== 'sunset' && { opacity: 0.5 }]}
-        >
-          {shutterShape === 'sunset' ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} /> : (
-          <View style={[styles.shutterInner, shutterColor ? { backgroundColor: shutterColor } : null]}>{shutterInner}</View>
-          )}
-        </Pressable>
-        <View style={styles.side}>{right}</View>
-      </View>
-      <ModeStrip mode={stripMode} modes={stripModes} language={language} onPick={onPickMode} />
+      <DockCollapseContext.Consumer>
+        {(collapseCtx) => (
+          <>
+            {(zoomDial || visibleChips.length > 0) ? (
+              <Animated.View
+                testID="chips-row"
+                pointerEvents={collapseCtx.collapsed ? 'none' : 'auto'}
+                style={[
+                  styles.chips,
+                  {
+                    opacity: collapseCtx.collapseFadeOpacity,
+                    transform: [{ translateY: collapseCtx.aboveTranslateY }],
+                  },
+                ]}
+                onLayout={(e) => collapseCtx.reportChipsH(e.nativeEvent.layout.height)}
+              >
+                {zoomDial ? (
+                  <ZoomDialPill
+                    magnification={zoomDial.magnification}
+                    onChange={zoomDial.onChange}
+                    language={language}
+                  />
+                ) : null}
+                {visibleChips.map(renderChip)}
+              </Animated.View>
+            ) : null}
+            {customRuler !== undefined ? (
+              customRuler
+            ) : ruler ? (
+              <TimeRuler
+                timeMs={ruler.timeMs}
+                tz={ruler.tz}
+                nowMs={ruler.nowMs}
+                language={language}
+                onDragStart={ruler.onDragStart}
+                onChange={ruler.onChange}
+                onCommit={ruler.onCommit}
+                sunsetMs={ruler.sunsetMs}
+                sunsetLabel={ruler.sunsetLabel}
+                scoreSamples={ruler.scoreSamples}
+                dateText={dateShort(ruler.timeMs, ruler.tz, language)}
+                onDatePress={ruler.onDatePress}
+                onDayShift={(n) => {
+                  const nextMs = shiftDays(ruler.timeMs, n);
+                  if (ruler.onDayShift) {
+                    ruler.onDayShift(nextMs);
+                  } else {
+                    ruler.onDragStart?.();
+                    ruler.onChange(nextMs);
+                    ruler.onCommit?.(nextMs);
+                  }
+                }}
+                showNow={ruler.showNow}
+                onNow={ruler.onNow}
+              />
+            ) : null}
+            <Animated.View
+              pointerEvents={collapseCtx.collapsed ? 'none' : 'auto'}
+              style={{ opacity: collapseCtx.collapseFadeOpacity, gap: 2 }}
+              onLayout={(e) => collapseCtx.reportBelowRulerH(e.nativeEvent.layout.height)}
+            >
+              <View testID="shutter-row" style={styles.shutterRow}>
+                <View style={styles.side}>{left}</View>
+                <Pressable
+                  testID="shutter"
+                  accessibilityRole="button"
+                  accessibilityLabel={shutterLabel}
+                  disabled={shutterBusy}
+                  onPress={onShutter}
+                  style={[shutterShape === 'sunset' ? { width: 78, height: 78 } : styles.shutterRing, shutterBusy && shutterShape !== 'sunset' && { opacity: 0.5 }]}
+                >
+                  {shutterShape === 'sunset' ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} /> : (
+                  <View style={[styles.shutterInner, shutterColor ? { backgroundColor: shutterColor } : null]}>{shutterInner}</View>
+                  )}
+                </Pressable>
+                <View style={styles.side}>{right}</View>
+              </View>
+              <ModeStrip mode={stripMode} modes={stripModes} language={language} onPick={onPickMode} />
+            </Animated.View>
+          </>
+        )}
+      </DockCollapseContext.Consumer>
     </DockSheet>
   );
 };

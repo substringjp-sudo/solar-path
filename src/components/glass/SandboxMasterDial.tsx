@@ -14,6 +14,7 @@ import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
 import { SHELL_BORDER } from '../../theme/glassTokens';
+import { DockCollapseContext } from './DockSheet';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
 import { markDragEnd } from './dragGuard';
@@ -687,7 +688,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 3 && Math.abs(g.dx) > Math.abs(g.dy),
-        onPanResponderTerminationRequest: () => false,
+        onPanResponderTerminationRequest: (_, g) => Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5 && Math.abs(g.dx) < 10,
         onPanResponderGrant: () => {
           stopAutoScroll();
           measureTrack();
@@ -1393,6 +1394,13 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     }
   }, [visibleKey]);
 
+  const collapseCtx = React.useContext(DockCollapseContext);
+  useEffect(() => {
+    if (collapseCtx.collapsed && activeParam !== 'time') {
+      setActiveParam('time');
+    }
+  }, [collapseCtx.collapsed, activeParam]);
+
   const liveTabById = new Map(visibleParamTabs.map(t => [t.id, t]));
 
   return (
@@ -1406,9 +1414,18 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         measureTrack();
       }}
     >
-      {/* 1. 슬라이더 위 항목 선택 바 (모드 전환 시 탭 추가·제거·폭 변경을 유기적으로 애니메이션) */}
-      <View
-        style={[styles.paramStrip, paramTrailing ? { justifyContent: 'center' } : null]}
+      {/* 1. 슬라이더 위 항목 선택 바 (아래로 패널을 내리면 사라지고 시간 스크롤만 남김) */}
+      <Animated.View
+        pointerEvents={collapseCtx.collapsed ? 'none' : 'auto'}
+        onLayout={(e: LayoutChangeEvent) => collapseCtx.reportAboveRulerH(e.nativeEvent.layout.height + 2)}
+        style={[
+          styles.paramStrip,
+          paramTrailing ? { justifyContent: 'center' } : null,
+          {
+            opacity: collapseCtx.collapseFadeOpacity,
+            transform: [{ translateY: collapseCtx.aboveTranslateY }],
+          },
+        ]}
       >
         {renderedTabs.map(entry => {
           const tab = liveTabById.get(entry.tab.id) ?? entry.tab;
@@ -1450,7 +1467,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           );
         })}
         {paramTrailing ? <View pointerEvents="none" style={styles.paramTrailingCorner}>{paramTrailing}</View> : null}
-      </View>
+      </Animated.View>
 
       {/* 3. 위에서 본 원통형 다이얼 트랙 (촘촘한 눈금 + 양끝 코사인 투명도 감쇠) */}
       <View

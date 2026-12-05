@@ -10,7 +10,7 @@
  */
 import React from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
-import { DockSheet } from './DockSheet';
+import { DockCollapseContext, DockSheet } from './DockSheet';
 import { SunsetShutterGlyph, type SunsetShutterVariant } from './SunsetShutterGlyph';
 import { useGlassInk } from './useGlassTone';
 import { RingButton, type OrnamentSubject } from '../ui/RingParts';
@@ -256,166 +256,187 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       onFixedHeight={onDockHeight}
       onDraggingChange={onDraggingChange}
     >
-      {(hasChips || slideState?.hasPrevChips) ? (
-        <View
-          testID="chips-row"
-          style={styles.chipsRow}
-          onLayout={(e) => {
-            const w = e.nativeEvent.layout.width;
-            if (w > 0 && Math.abs(w - chipsW) > 4) setChipsW(w);
-          }}
-        >
-          {slideState ? (
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.chipsSlideSlot,
-                styles.chipsRowInner,
-                {
-                  transform: [{
-                    translateX: slideAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0, -slideState.dir * chipsW],
-                    }),
-                  }],
-                  opacity: slideAnim.interpolate({
-                    inputRange: [0, 0.75, 1],
-                    outputRange: [1, 0.2, 0],
-                  }),
-                },
-              ]}
-            >
-              {slideState.prevChips}
-            </Animated.View>
-          ) : null}
-          <Animated.View
-            style={[
-              styles.chipsRowInner,
-              slideState
-                ? {
-                    transform: [{
-                      translateX: slideAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [slideState.dir * chipsW, 0],
-                      }),
-                    }],
-                    opacity: slideAnim.interpolate({
-                      inputRange: [0, 0.25, 1],
-                      outputRange: [0, 0.85, 1],
-                    }),
-                  }
-                : null,
-            ]}
-          >
-            {chipsContent}
-          </Animated.View>
-        </View>
-      ) : null}
-
-      {customRuler ?? (
-        <TimeRuler
-          timeMs={ruler.timeMs}
-          tz={ruler.tz}
-          nowMs={ruler.nowMs}
-          language={language}
-          live={ruler.live}
-          onDragStart={ruler.onDragStart}
-          onChange={ruler.onChange}
-          onCommit={ruler.onCommit}
-          sunsetMs={ruler.sunsetMs}
-          sunsetLabel={ruler.sunsetLabel}
-          scoreSamples={ruler.scoreSamples}
-          dateText={dateShort(ruler.timeMs, ruler.tz, language)}
-          onDatePress={ruler.onDatePress}
-          onDayShift={(n) => {
-            void off;
-            handleDayShift(n);
-          }}
-          onDayDragStart={ruler.onDayDragStart}
-          onDayPreview={ruler.onDayPreview}
-          onDayCommit={ruler.onDayCommit}
-          showNow={ruler.showNow}
-          onNow={ruler.onNow}
-        />
-      )}
-
-      <View testID="shutter-row" style={styles.shutterRow}>
-        <View style={[styles.sideWrap, leftAction.disabled && styles.disabled]}>
-          <RingButton
-            testID={leftAction.testID}
-            active={leftAction.active}
-            icon={leftAction.icon}
-            ornament={leftAction.ornament}
-            accessibilityLabel={leftAction.accessibilityLabel}
-            onPress={leftAction.disabled ? undefined : leftAction.onPress}
-          />
-        </View>
-
-        <Pressable
-          testID="shutter"
-          accessibilityRole="button"
-          accessibilityLabel={shutterLabel}
-          disabled={shutterBusy}
-          onPress={onShutter}
-          style={[shutterShape === 'sunset' ? styles.shutterSunset : styles.shutterRing, shutterShape !== 'sunset' && { borderColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.9)` }, shutterBusy && styles.disabled]}
-        >
-          {shutterShape === 'sunset' ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} /> : (
-          <View style={styles.shutterClip}>
-            {slideState ? (
+      <DockCollapseContext.Consumer>
+        {(collapseCtx) => (
+          <>
+            {(hasChips || slideState?.hasPrevChips) ? (
               <Animated.View
-                pointerEvents="none"
+                testID="chips-row"
+                pointerEvents={collapseCtx.collapsed ? 'none' : 'auto'}
                 style={[
-                  styles.shutterInner,
-                  styles.shutterCircleAbs,
-                  { backgroundColor: slideState.prevShutterBg },
+                  styles.chipsRow,
                   {
-                    transform: [{
-                      translateX: slideAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [0, -slideState.dir * SHUTTER_SLIDE_PX],
-                      }),
-                    }],
+                    opacity: collapseCtx.collapseFadeOpacity,
+                    transform: [{ translateY: collapseCtx.aboveTranslateY }],
                   },
                 ]}
+                onLayout={(e) => {
+                  const w = e.nativeEvent.layout.width;
+                  const h = e.nativeEvent.layout.height;
+                  if (w > 0 && Math.abs(w - chipsW) > 4) setChipsW(w);
+                  collapseCtx.reportChipsH(h);
+                }}
               >
-                {slideState.prevShutter}
+                {slideState ? (
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.chipsSlideSlot,
+                      styles.chipsRowInner,
+                      {
+                        transform: [{
+                          translateX: slideAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0, -slideState.dir * chipsW],
+                          }),
+                        }],
+                        opacity: slideAnim.interpolate({
+                          inputRange: [0, 0.75, 1],
+                          outputRange: [1, 0.2, 0],
+                        }),
+                      },
+                    ]}
+                  >
+                    {slideState.prevChips}
+                  </Animated.View>
+                ) : null}
+                <Animated.View
+                  style={[
+                    styles.chipsRowInner,
+                    slideState
+                      ? {
+                          transform: [{
+                            translateX: slideAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [slideState.dir * chipsW, 0],
+                            }),
+                          }],
+                          opacity: slideAnim.interpolate({
+                            inputRange: [0, 0.25, 1],
+                            outputRange: [0, 0.85, 1],
+                          }),
+                        }
+                      : null,
+                  ]}
+                >
+                  {chipsContent}
+                </Animated.View>
               </Animated.View>
             ) : null}
+
+            {customRuler ?? (
+              <TimeRuler
+                timeMs={ruler.timeMs}
+                tz={ruler.tz}
+                nowMs={ruler.nowMs}
+                language={language}
+                live={ruler.live}
+                onDragStart={ruler.onDragStart}
+                onChange={ruler.onChange}
+                onCommit={ruler.onCommit}
+                sunsetMs={ruler.sunsetMs}
+                sunsetLabel={ruler.sunsetLabel}
+                scoreSamples={ruler.scoreSamples}
+                dateText={dateShort(ruler.timeMs, ruler.tz, language)}
+                onDatePress={ruler.onDatePress}
+                onDayShift={(n) => {
+                  void off;
+                  handleDayShift(n);
+                }}
+                onDayDragStart={ruler.onDayDragStart}
+                onDayPreview={ruler.onDayPreview}
+                onDayCommit={ruler.onDayCommit}
+                showNow={ruler.showNow}
+                onNow={ruler.onNow}
+              />
+            )}
+
             <Animated.View
-              style={[
-                styles.shutterInner,
-                { backgroundColor: curShutterBg },
-                slideState
-                  ? {
-                      transform: [{
-                        translateX: slideAnim.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: [slideState.dir * SHUTTER_SLIDE_PX, 0],
-                        }),
-                      }],
-                    }
-                  : null,
-              ]}
+              pointerEvents={collapseCtx.collapsed ? 'none' : 'auto'}
+              style={{ opacity: collapseCtx.collapseFadeOpacity, gap: 2 }}
+              onLayout={(e) => collapseCtx.reportBelowRulerH(e.nativeEvent.layout.height)}
             >
-              {shutterInner}
+              <View testID="shutter-row" style={styles.shutterRow}>
+                <View style={[styles.sideWrap, leftAction.disabled && styles.disabled]}>
+                  <RingButton
+                    testID={leftAction.testID}
+                    active={leftAction.active}
+                    icon={leftAction.icon}
+                    ornament={leftAction.ornament}
+                    accessibilityLabel={leftAction.accessibilityLabel}
+                    onPress={leftAction.disabled ? undefined : leftAction.onPress}
+                  />
+                </View>
+
+                <Pressable
+                  testID="shutter"
+                  accessibilityRole="button"
+                  accessibilityLabel={shutterLabel}
+                  disabled={shutterBusy}
+                  onPress={onShutter}
+                  style={[shutterShape === 'sunset' ? styles.shutterSunset : styles.shutterRing, shutterShape !== 'sunset' && { borderColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.9)` }, shutterBusy && styles.disabled]}
+                >
+                  {shutterShape === 'sunset' ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} /> : (
+                  <View style={styles.shutterClip}>
+                    {slideState ? (
+                      <Animated.View
+                        pointerEvents="none"
+                        style={[
+                          styles.shutterInner,
+                          styles.shutterCircleAbs,
+                          { backgroundColor: slideState.prevShutterBg },
+                          {
+                            transform: [{
+                              translateX: slideAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [0, -slideState.dir * SHUTTER_SLIDE_PX],
+                              }),
+                            }],
+                          },
+                        ]}
+                      >
+                        {slideState.prevShutter}
+                      </Animated.View>
+                    ) : null}
+                    <Animated.View
+                      style={[
+                        styles.shutterInner,
+                        { backgroundColor: curShutterBg },
+                        slideState
+                          ? {
+                              transform: [{
+                                translateX: slideAnim.interpolate({
+                                  inputRange: [0, 1],
+                                  outputRange: [slideState.dir * SHUTTER_SLIDE_PX, 0],
+                                }),
+                              }],
+                            }
+                          : null,
+                      ]}
+                    >
+                      {shutterInner}
+                    </Animated.View>
+                  </View>
+                  )}
+                </Pressable>
+
+                <View style={[styles.sideWrap, rightAction.disabled && styles.disabled]}>
+                  <RingButton
+                    testID={rightAction.testID}
+                    active={rightAction.active}
+                    icon={rightAction.icon}
+                    ornament={rightAction.ornament}
+                    accessibilityLabel={rightAction.accessibilityLabel}
+                    onPress={rightAction.disabled ? undefined : rightAction.onPress}
+                  />
+                </View>
+              </View>
+
+              <ModeStrip mode={stripMode} modes={stripModes} language={language} onPick={onPickMode} />
             </Animated.View>
-          </View>
-          )}
-        </Pressable>
-
-        <View style={[styles.sideWrap, rightAction.disabled && styles.disabled]}>
-          <RingButton
-            testID={rightAction.testID}
-            active={rightAction.active}
-            icon={rightAction.icon}
-            ornament={rightAction.ornament}
-            accessibilityLabel={rightAction.accessibilityLabel}
-            onPress={rightAction.disabled ? undefined : rightAction.onPress}
-          />
-        </View>
-      </View>
-
-      <ModeStrip mode={stripMode} modes={stripModes} language={language} onPick={onPickMode} />
+          </>
+        )}
+      </DockCollapseContext.Consumer>
     </DockSheet>
   );
 };
