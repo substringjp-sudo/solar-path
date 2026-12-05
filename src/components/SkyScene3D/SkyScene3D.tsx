@@ -190,12 +190,12 @@ import {
 } from '../../utils/sliderSettle';
 // §126.7 볼륨 하늘 — 메인 시뮬레이션 기본 경로로 활성화
 const loadVolumetric = (): typeof import('../VolumetricProbe/volumetricScene') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? require('../VolumetricProbe/volumetricScene') : null);
+  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:volumetricScene', () => require('../VolumetricProbe/volumetricScene')) : null);
 const loadLiveScene = (): typeof import('../VolumetricProbe/liveScene') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? require('../VolumetricProbe/liveScene') : null);
+  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:liveScene', () => require('../VolumetricProbe/liveScene')) : null);
 // §165 장면 캐시 키(순수 모듈) — liveScene 과 같은 이유로 게을리 불러옵니다.
 const loadSceneKey = (): typeof import('../VolumetricProbe/sceneKey') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? require('../VolumetricProbe/sceneKey') : null);
+  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:sceneKey', () => require('../VolumetricProbe/sceneKey')) : null);
 import { createCelestialPathsGroup, updateCelestialPaths, setCelestialPathsNow, setCelestialPathsNearFade, NEAR_FADE_INNER_HOURS, CelestialPathsGroup } from './CelestialPathMesh';
 import { ViewfinderOverlay } from './ViewfinderOverlay';
 import { OffscreenSunEdgeIndicator, type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
@@ -3427,12 +3427,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           // 프리워밍과 같은 시간대 버킷(vBucketMs) 날씨로 구름 타일 캐시를 조회·생성해 분 단위 스크롤에서 불필요한 재계산을 막습니다.
           const vBucketDate = vPath.length ? new Date(vBucketMs) : vDate;
           const bucketWx = vPath.length ? vWx : (weatherRef.current ?? []);
-          const built = live.buildLiveScene({
+          const built = perfSpan('구름굽기:buildLiveScene', () => live.buildLiveScene({
             lat: vLat, lon: vLon, heightM: vElev, date: vBucketDate, pathData: vPath,
             obs: bucketWx[0] ?? vObs, interpolatedWeather: bucketWx.length ? bucketWx : vWx,
             az: effectiveAz, el: effectiveElev, fov: camera.fov, altitudeM,
             metar: metarRef.current, metars: metarsRef.current, cloudSpeed: skySettingsRef.current.volumetricCloudSpeed, cloudLife: skySettingsRef.current.volumetricCloudLife, fill: skySettingsRef.current.volumetricFill ?? true,
-          });
+          }));
           const cachedHit = vol.hasCachedScene?.(built.input, isFast) ?? false;
           if (cachedHit) {
             ++volBuildSeqRef.current;
