@@ -154,7 +154,8 @@ void main() {
     gl_PointSize = 0.0;
     return;
   }
-  float r = bf_ringRadius(d);
+  // 가로등 점 스프라이트(최대 8.5px)가 바로 앞의 3D 건물 외벽이나 원거리 건물 실루엣 앞으로 삐져나오지 않도록 깊이 반경을 살짝 뒤(+0.32)로 둡니다.
+  float r = bf_ringRadius(d) + 0.32;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
@@ -308,17 +309,19 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  // 불빛 점(bf_ringRadius)보다 미세하게 뒤에 두어 자기 실루엣에 점광원이 가리지 않게 합니다.
-  float r = bf_ringRadius(d) + 0.06;
+  // 자기 건물 불빛 점(bf_ringRadius)보다는 미세하게 뒤(+0.08)에 두고, 건물 뒤 도로 가로등(+0.32 및 더 먼 거리)은 확실히 가리도록 깊이를 기록합니다.
+  float r = bf_ringRadius(d) + 0.08;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
+  float sideSign = aSide < 0.0 ? -1.0 : 1.0;
+  float halfWidthM = abs(aSide) > 1.5 ? abs(aSide) : 12.0;
   float pxDiam = clamp(3400.0 / max(d, 900.0), 2.0, 5.4);
-  float halfRad = pxDiam * 0.00056;
+  float halfRad = max(halfWidthM / max(d, 900.0), pxDiam * 0.00058);
   vec3 right = normalize(vec3(-p.z, 0.0, p.x) + vec3(0.0, 0.0, 1e-5));
-  p += right * (aSide * length(p) * halfRad);
+  p += right * (sideSign * length(p) * halfRad);
   vDistM = d;
-  vSide = aSide;
+  vSide = sideSign;
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -339,16 +342,19 @@ uniform float uSaturation;
 uniform float uSunAltDeg;
 uniform vec3 uSurfaceIrr;
 void main() {
-  if (vDistM < 900.0) discard;
+  if (vDistM < 900.0 || abs(vSide) > 0.92) discard;
   float fade = smoothstep(900.0, 1300.0, vDistM) * (1.0 - smoothstep(25000.0, 30500.0, vDistM));
-  // 좌우 가장자리를 부드럽게 감쇠해 날카로운 세로 선처럼 튀지 않고 배경에 자연스럽게 녹아들게 합니다.
-  float edgeSoft = 1.0 - smoothstep(0.42, 1.0, abs(vSide));
+  // 시각적 실루엣 색상은 불빛 점 열이 놓이는 중앙 코어(|vSide| <= 0.42)에만 부드럽게 남기고,
+  // 바깥 날개(|vSide| 0.42..0.92)는 alpha = 0 으로 색상 변화 없이 깊이 버퍼(depthWrite: true)만 기록해 뒤쪽 먼 도로 가로등을 가립니다.
+  float coreEdge = 1.0 - smoothstep(0.14, 0.42, abs(vSide));
 
   // 경계층 연무·안개 투과율(창문·불빛 점과 동일한 경계층 수평 광학거리)
   float fogExcess = max(0.0, uBeta - 0.026);
   float effKm = (vDistM / 1000.0) * (4.8 + fogExcess * 46.0);
   vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale);
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
+  // 안개 속에서 불빛 점(Tfog * core)이 흐려져 사라질 때 건물 실루엣도 바닥값(0.08) 없이 똑같이 0으로 완전히 사라져 안개에 묻히게 합니다.
+  float fogTrans = T.g * T.g * mix(1.0, 0.12, hazeAmt) * (1.0 - hazeAmt);
 
   // 주간(nightPhase = 0) ↔ 야간(nightPhase = 1) 전환
   float nightPhase = smoothstep(3.0, -4.5, uSunAltDeg);
@@ -358,17 +364,16 @@ void main() {
   vec3 daySurfSrgb = atm_display_ground(daySurfRad, uSaturation, uSunAltDeg);
   vec3 dayHazeSrgb = atm_display(uHazeRadiance * 1.18, uSaturation, uSunAltDeg);
   vec3 daySrgb = mix(max(daySurfSrgb, dayHazeSrgb * 0.92), dayHazeSrgb, clamp(1.0 - T.g * 0.45, 0.0, 1.0));
-  // 낮에는 불투명도를 낮추고 연무가 짙거나 멀수록 투명해져 어두운 선이 절대 남지 않게 함
-  float dayAlpha = 0.24 * pow(clamp(T.g, 0.0, 1.0), 0.75);
+  float dayAlpha = 0.22 * fogTrans;
 
-  // 2) 밤: atm_display_ground의 야간 암순응(×75) 증폭을 거치지 않고 직접 아주 어두운 암회색~검은색을 출력해 밤 배경 어둠에 묻히게 함
+  // 2) 밤: 맑은 밤에는 어두운 배경 톤으로 불빛 점 뒤를 받치고, 안개 속에서는 fogTrans → 0 으로 안개 색에 100% 묻히게 함
   vec3 nightSrgb = vec3(0.010, 0.012, 0.016);
   float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.75);
-  float nightAlpha = nightVis * mix(0.84, 0.08, hazeAmt * hazeAmt);
+  float nightAlpha = nightVis * 0.76 * fogTrans;
 
   vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase);
-  float alpha = mix(dayAlpha, nightAlpha, nightPhase) * edgeSoft * fade;
-  if (alpha < 0.015) discard;
+  float alpha = mix(dayAlpha, nightAlpha, nightPhase) * coreEdge * fade;
+  // alpha 가 0 이어도 discard 하지 않으면 WebGL depthWrite: true 가 정상 동작해 화면 안개 색은 전혀 어둡게 만들지 않으면서 뒤쪽 도로 불빛만 깊이 버퍼로 차폐합니다.
   gl_FragColor = vec4(finalSrgb, alpha);
 }
 `;

@@ -1947,7 +1947,8 @@ export async function createVolumetricScene(
       '  float zTgt = hKm < 1e8 ? max(0.0, length(vCameraPosition + hRd * hKm) - 6360.0) : zCam;',
       '  float dzDown = clamp(zCam - zTgt, 0.0, 4.0);',
       '  float downScale = dzDown > 1e-3 ? (exp(dzDown / hH) - 1.0) / (dzDown / hH) : 1.0;',
-      '  float hSurfFog = hKm < 1e8 ? 1.65 : mix(1.45, 1.0, smoothstep(0.0, 0.25, max(0.0, hS)));',
+      '  float hFogDense = 1.0 + smoothstep(0.06, 0.35, hazeP.x) * 1.45;',
+      '  float hSurfFog = hKm < 1e8 ? 1.85 * hFogDense : mix(1.55 * hFogDense, 1.0, smoothstep(0.0, 0.25, max(0.0, hS)));',
       // 2026-12-03 구름 밑면을 판(껍질)으로 보는 근사는 눈이 밑면 아래일 때만 맞음 — 눈이 밑면 위나 구름 속이면 껍질이 아래에 깔려 지상을 통째로 가리는 어두운 판이 됐음(수원 눈높이 260 m).
       // 분기 대신 연속: 눈 높이가 밑면 ±100 m 안에서 껍질 비중을 부드럽게 줄임(거리는 로그 공간에서 섞음).
       '  float dBaseShell = cloudAirBaseKm < 45.0 ? (sqrt(max(0.0, hS * hS + 2.0 * max(cloudAirBaseKm, 0.05) / 6360.0)) - hS) * 6360.0 : 1e4;',
@@ -2001,8 +2002,10 @@ export async function createVolumetricScene(
       '  float hCurtainGain = mix(1.0, hCurtainLit * hAvgUnshade, 0.78 * hAerosolVis) * (1.0 + max(0.0, hCurtainContrast) * (0.85 + 1.15 * hFwdBeam) * hAerosolVis);',
       '  vec3 hSunEBg = hSunE * hTerSunVis * clamp(hCurtainGain, 0.08, 3.2);',
       '  volEvalHaze(hRd, hUp, hNSun, hSunEBg, hSkyE, hUBg, hTBg, hLBg);',
-      // 근거리(50~380 m) 건물·지형은 기본 대기원근(vtIn)과 중복으로 전경 연무가 겹쳐 낮에 가까운 건물까지 과하게 뿌옇게 덮이는 현상을 완화합니다.
-      '  float hNearEase = hKm < 1e8 ? mix(0.35, 1.0, smoothstep(0.05, 0.42, hKm)) : 1.0;',
+      // 근거리(50~380 m) 건물·지형은 맑은 날 전경 연무 중복을 완화하되, 안개가 짙은 날이나 야간에는 근·중거리 건물 매스도 불빛과 함께 안개에 충분히 흐려지게 합니다.
+      '  float hNearBase = mix(0.35, 1.0, smoothstep(0.05, 0.36, hKm));',
+      '  float hFogNightW = clamp(smoothstep(0.08, 0.28, hazeP.x) + smoothstep(0.04, -0.08, hSinSunRaw) * 0.65, 0.0, 1.0);',
+      '  float hNearEase = hKm < 1e8 ? mix(hNearBase, 1.0, hFogNightW) : 1.0;',
       '  hTBg = mix(vec3(1.0), hTBg, hNearEase);',
       '  hLBg *= hNearEase;',
       // 구름 앞 연무: 1/sin(θ) 특이점과 hCosS 원뿔 차폐로 태양 주변만 동그랗게 어두워지던 이중 감쇠를 제거하고,

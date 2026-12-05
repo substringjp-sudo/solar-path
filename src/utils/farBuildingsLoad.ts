@@ -270,10 +270,10 @@ export interface FarBuildingLightData {
   count: number;
   /** 건물별 세로 어두운 실루엣 띠 정점 [eastM, y, southM] × (silCount * 4) */
   silPositions: Float32Array;
-  /** 실루엣 좌(-1)/우(+1) 방향 × (silCount * 4) */
+  /** 실루엣 좌(-halfWidthM)/우(+halfWidthM) 폭 및 부호 × (silCount * 4) */
   silSides: Float32Array;
-  /** 실루엣 삼각형 인덱스 (Uint16Array, 건물당 6개, 최대 15,000채) */
-  silIndices: Uint16Array;
+  /** 실루엣 삼각형 인덱스 (Uint32Array, 건물당 6개, 15,000채 제한 없이 전 건물 수용) */
+  silIndices: Uint32Array;
   silCount: number;
 }
 
@@ -327,15 +327,16 @@ export function buildFarBuildingLights(
       seedList.push(h3, h2);
       count++;
     }
-    if (count > countBefore && silCount < 15000) {
+    if (count > countBefore) {
       const base = silCount * 4;
+      const halfWidthM = Math.max(9.5, Math.min(22.0, 8.0 + usableH * 0.16));
       silPos.push(
         eastM, b.minHeightM, southM,
         eastM, b.minHeightM, southM,
         eastM, b.heightM, southM,
         eastM, b.heightM, southM,
       );
-      silSides.push(-1, 1, 1, -1);
+      silSides.push(-halfWidthM, halfWidthM, halfWidthM, -halfWidthM);
       silIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       silCount++;
     }
@@ -347,7 +348,7 @@ export function buildFarBuildingLights(
     count,
     silPositions: new Float32Array(silPos),
     silSides: new Float32Array(silSides),
-    silIndices: new Uint16Array(silIdx),
+    silIndices: new Uint32Array(silIdx),
     silCount,
   };
 }

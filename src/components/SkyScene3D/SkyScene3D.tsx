@@ -2694,15 +2694,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     buildingField.windowMesh.renderOrder = -0.468;
     scene.add(buildingField.windowMesh);
     assignLayer(buildingField.windowMesh, LAYER_MID);
-    buildingField.lampMesh3D.renderOrder = -0.466;
+    buildingField.lampMesh3D.renderOrder = -0.467;
     scene.add(buildingField.lampMesh3D);
     assignLayer(buildingField.lampMesh3D, LAYER_MID);
+    // 원거리 건물 실루엣(depthWrite: true)을 가로등 점(lampPoints)보다 먼저 그려, 건물 뒤에 있는 먼 도로 불빛이 건물 깊이 버퍼에 정확히 가려지게 합니다.
+    buildingField.farLightSilhouettes.renderOrder = -0.466;
+    scene.add(buildingField.farLightSilhouettes);
+    assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
     buildingField.lampPoints.renderOrder = -0.465;
     scene.add(buildingField.lampPoints);
     assignLayer(buildingField.lampPoints, LAYER_MID);
-    buildingField.farLightSilhouettes.renderOrder = -0.4645;
-    scene.add(buildingField.farLightSilhouettes);
-    assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
     buildingField.farLightPoints.renderOrder = -0.464;
     scene.add(buildingField.farLightPoints);
     assignLayer(buildingField.farLightPoints, LAYER_MID);
