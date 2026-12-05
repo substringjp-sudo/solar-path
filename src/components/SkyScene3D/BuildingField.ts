@@ -292,11 +292,12 @@ void main() {
 `;
 
 /**
- * 원거리(900 m ~ 30 km) 건물의 밤 실루엣 세로 띠 — 불빛 점 폭에 맞춰 뒤 배경(별/하늘)이 비치지 않게 가립니다.
+ * 원거리(900 m ~ 30 km) 건물의 세로 실루엣 띠 — 낮에는 밝은 대기광·연무에 자연스럽게 묻히고, 밤에는 아주 어두운 암회색/검은색으로 어둠에 묻히며 불빛 점 뒤 배경을 가립니다.
  */
 const FAR_BLD_SIL_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
 attribute float aSide;
 uniform float uWinGlow;
+varying float vSide;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
@@ -314,6 +315,7 @@ void main() {
   vec3 right = normalize(vec3(-p.z, 0.0, p.x) + vec3(0.0, 0.0, 1e-5));
   p += right * (aSide * length(p) * halfRad);
   vDistM = d;
+  vSide = aSide;
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -323,6 +325,7 @@ precision highp float;
 ${ATMOSPHERE_GLSL}
 ${GROUND_DISPLAY_GLSL}
 varying float vDistM;
+varying float vSide;
 uniform float uWinGlow;
 uniform vec3 uHazeRadiance;
 uniform float uBeta;
@@ -334,19 +337,34 @@ uniform float uSunAltDeg;
 uniform vec3 uSurfaceIrr;
 void main() {
   if (vDistM < 900.0) discard;
-  float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
-  // 밤(uWinGlow 큼)에는 불빛 점 뒤를 가리는 어두운 띠, 낮에는 같은 띠를 **회색 건물 윤곽**으로 — 먼 도시가 비어 보이지 않게(2026-12-05 제안).
-  float nightW = clamp(uWinGlow * 1.8, 0.0, 1.0);
-  float alpha = max(nightW, 0.82) * fade;
-  if (alpha < 0.02) discard;
-  // 지형·건물 몸통과 같은 투과율, 같은 연무 끝색(하늘과 같은 노출로 — 예전엔 연무색에 0.25 를 곱하고 노출을 거치지 않아
-  // 연무가 짙어도 실루엣이 어두운 채로 하늘 위에 떠 보였습니다, 2026-12-05 기기 확인).
-  vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
-  float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg));
-  vec3 dayCol = vec3(0.30) * uSurfaceIrr * (0.5 / 3.14159265);   // 중간 회색 벽이 하늘·해를 받는 정도(대략)
-  vec3 baseCol = mix(dayCol, vec3(0.007, 0.009, 0.014), nightW);
-  vec3 col = baseCol * T + uHazeRadiance * (vec3(1.0) - T) * hazeScale;
-  gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), alpha);
+  float fade = smoothstep(900.0, 1300.0, vDistM) * (1.0 - smoothstep(25000.0, 30500.0, vDistM));
+  // 좌우 가장자리를 부드럽게 감쇠해 날카로운 세로 선처럼 튀지 않고 배경에 자연스럽게 녹아들게 합니다.
+  float edgeSoft = 1.0 - smoothstep(0.42, 1.0, abs(vSide));
+
+  // 경계층 연무·안개 투과율(창문·불빛 점과 동일한 4.5배 수평 광학거리)
+  vec3 T = atm_aerialTransmittance((vDistM / 1000.0) * 4.5, 0.0, uBeta, uAngstrom, uElevScale);
+  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
+
+  // 주간(nightPhase = 0) ↔ 야간(nightPhase = 1) 전환
+  float nightPhase = smoothstep(3.0, -4.5, uSunAltDeg);
+
+  // 1) 낮: 밝은 햇빛·지평선 대기광 색으로 밝아져 배경 빛과 연무 속에 은은하게 묻힘
+  vec3 daySurfRad = (uSurfaceIrr * 0.85 + uHazeRadiance * 0.65) * uExposure;
+  vec3 daySurfSrgb = atm_display_ground(daySurfRad, uSaturation, uSunAltDeg);
+  vec3 dayHazeSrgb = atm_display(uHazeRadiance * 1.18, uSaturation, uSunAltDeg);
+  vec3 daySrgb = mix(max(daySurfSrgb, dayHazeSrgb * 0.92), dayHazeSrgb, clamp(1.0 - T.g * 0.45, 0.0, 1.0));
+  // 낮에는 불투명도를 낮추고 연무가 짙거나 멀수록 투명해져 어두운 선이 절대 남지 않게 함
+  float dayAlpha = 0.24 * pow(clamp(T.g, 0.0, 1.0), 0.75);
+
+  // 2) 밤: atm_display_ground의 야간 암순응(×75) 증폭을 거치지 않고 직접 아주 어두운 암회색~검은색을 출력해 밤 배경 어둠에 묻히게 함
+  vec3 nightSrgb = vec3(0.010, 0.012, 0.016);
+  float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.75);
+  float nightAlpha = nightVis * mix(0.84, 0.22, hazeAmt * hazeAmt);
+
+  vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase);
+  float alpha = mix(dayAlpha, nightAlpha, nightPhase) * edgeSoft * fade;
+  if (alpha < 0.015) discard;
+  gl_FragColor = vec4(finalSrgb, alpha);
 }
 `;
 

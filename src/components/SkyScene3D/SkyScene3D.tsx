@@ -3365,7 +3365,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             clampInscatter: volSet.volumetricClampInscatter ?? true,
             irradianceLogMu: volSet.volumetricIrradianceLogMu ?? true,
             cloudAccum: ((volSet.volumetricRefine ?? true) && !isLowSpec) ? 0.25 : 1,
-            keepIceShaderLoaded: Boolean(volSet.volumetricPhysics && volSet.volumetricPhysicsIce),
+            // 얼음 셰이더는 항상 처음부터 싣습니다(+0.6% 글자). 나중에 얼음 층이 나타나 셰이더가 바뀌면 기기에서 4초대 재컴파일 멈춤이 생김(2026-12-05 실측).
+            keepIceShaderLoaded: true,
             cloudDebugView: volSet.volumetricCloudDebug ?? 0,
             cloudDiffuse3d: (volSet.volumetricDiffuse3d ?? true) ? CLOUD_DIFFUSE_3D_APP : 0,
           }, false);
