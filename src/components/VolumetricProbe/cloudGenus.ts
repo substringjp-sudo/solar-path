@@ -18,6 +18,7 @@
  *
  * 웹 시제품(하네스)과 같은 계산입니다. GLSL 문자열 안에 백틱을 쓰지 않습니다.
  */
+import { perfMark } from '../../utils/appPerf';
 import { DataTexture, LinearFilter, LinearMipMapLinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, UnsignedByteType, Vector3, Vector4 } from 'three';
 import { COLUMN_N, DIFFUSE_G, DIFFUSE_GLSL, DIFFUSE_K, ICE_DIFFUSE_SCALE, INV_2PI, MU0_MIN, SKY_SECANT } from './cloudDiffuse';
 import { FLOW_DEFAULTS, FLOW_D_POW, GENUS_FLOW, camCellOffset, flowComposeSteps, flowCoreSteps, flowLayerWeightsOf, newFlowCore, normalizeTemplate, quantileHist, rankNormalize, rankNormalizeSteps, type FlowCore, type FlowLayerParams, type FlowSceneParams } from './cloudFlow';
@@ -1440,7 +1441,11 @@ export async function makeGenusWeatherAsync(
   let yields = 0;
   let t0 = Date.now();
   for (; ;) {
-    if (it.next().done) break;
+    const tStep = Date.now();
+    const stepDone = it.next().done;
+    const stepMs = Date.now() - tStep;
+    if (stepMs >= 150) perfMark('날씨굽기:긴 조각', { 번째: yields, ms: stepMs, S, 흐름: !!flow, n: flow?.n });
+    if (stepDone) break;
     yields++;
     if (Date.now() - t0 >= slice()) {
       onProgress?.(Math.min(0.96, 1 - Math.exp(-yields / (estYields * 0.55))));
