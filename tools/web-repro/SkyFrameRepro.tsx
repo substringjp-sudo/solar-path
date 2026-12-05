@@ -1,5 +1,3 @@
-import { Sun, Moon, Star, Cloud } from 'lucide-react-native';
-import { ToggleRow } from '../../src/components/ui/SettingsKit';
 /**
  * SkyFrameRepro — 하늘 화면의 새 틀(`SkyScreen/SkyFrame`)을 가짜 내용으로 웹 하네스에서 눌러 보는 장면(2026-11-21).
  * 주소 # 뒤 JSON: { skyframe: 1, w, h, lang, mode: 'simulation' | 'sandbox', sky: 'haze' | 'night' }.
@@ -11,8 +9,8 @@ import { Text, View } from 'react-native';
 import { SkyFrame, type FrameMode, type SlideKind } from '../../src/components/SkyScreen/SkyFrame';
 import { SunsetShutterGlyph } from '../../src/components/glass/SunsetShutterGlyph';
 import { SandboxMasterDial } from '../../src/components/glass/SandboxMasterDial';
-import { Cloud, Star } from 'lucide-react-native';
-import { ToggleSwitch } from '../../src/components/ui/SettingsKit';
+import { Cloud, Star, Sun, Moon } from 'lucide-react-native';
+import { ToggleRow, ToggleSwitch } from '../../src/components/ui/SettingsKit';
 import { GenericSlider } from '../../src/components/GenericSlider';
 import { OVERLAY_THEME } from '../../src/theme/useTheme';
 import { useCelestialStore } from '../../src/store/useCelestialStore';
