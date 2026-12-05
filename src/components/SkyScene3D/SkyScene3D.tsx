@@ -102,6 +102,7 @@ import {
   notifyReactComponentRenderStart,
   notifyReactComponentRenderEnd,
 } from '../../utils/cameraPerfTrace';
+import { recordAscent, recordAscentState } from '../../utils/ascentTrace';
 import { createMoonGroup, updateMoonPosition, setMoonCloudAlpha, type MoonHandle } from './MoonMesh';
 import { createWaterMask2DTexture, type WaterMaskHandle } from '../../utils/waterMask';
 import { loadDemPatch, clearDemCache, type DemPatch } from '../../utils/demTiles';
@@ -927,7 +928,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
    * - 겹침 불투명도·카드 모서리: Animated 값(리렌더 없음).
    * - React 상태: 단계(지도 띄움·타일/실루엣/구·넘김)가 바뀔 때 바로, 그 밖에는 120 ms 에 한 번.
    */
+  const ascentLastCallRef = useRef(0);
   const applyZoomProgress = useCallback((p: number, opts: { force?: boolean; keepCenter?: boolean } = {}) => {
+    const traceT0 = performance.now();
+    if (ascentLastCallRef.current > 0 && traceT0 - ascentLastCallRef.current < 400) recordAscent('call', p, traceT0 - ascentLastCallRef.current); // 손짓 사이 쉬는 틈은 제외
+    ascentLastCallRef.current = traceT0;
     const prev = zoomProgressRef.current;
     zoomProgressRef.current = p;
     if (Math.abs(p - prev) > 1e-6) lastViewMoveMsRef.current = Date.now();
@@ -982,8 +987,10 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       setZoomProgressState(p);
       setOverlayMode(mode);
       setAltitudeMState(altitudeForProgress(p, homeRef.current.latitude, aspect));
+      recordAscentState(p);
     }
     requestRender(2);
+    recordAscent('cost', p, performance.now() - traceT0);
   }, [requestRender]);
 
   // PanResponder 는 처음 한 번만 만들어지므로 ref 로 부릅니다.
@@ -3797,6 +3804,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         return;
       }
 
+      if (lastRenderTsRef.current > 0) recordAscent('gl', zoomProgressRef.current, now - lastRenderTsRef.current);
       const jsGapMs = prevFrameEndPerfRef.current > 0 ? Math.max(0, now - prevFrameEndPerfRef.current) : 0;
       let updateSceneMs = 0;
       let frameUpdateSub: typeof lastUpdateSubRef.current = undefined;
