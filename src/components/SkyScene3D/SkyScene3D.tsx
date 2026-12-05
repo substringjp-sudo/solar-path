@@ -4016,6 +4016,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const snowState = computeSeasonalSnowState({
       date: targetDate,
       latitude: locationRef.current?.coords?.latitude ?? 37.5665,
+      longitude: locationRef.current?.coords?.longitude ?? 126.978,
       obsElevM: simRef.current?.terrain?.observerElevation ?? demPatchRef.current?.observerElevation ?? 0,
       obs: weatherRef.current?.[0] ?? null,
       metar: metarRef.current,

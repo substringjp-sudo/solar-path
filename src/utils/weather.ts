@@ -886,25 +886,11 @@ export const fetchThermoProfile = async (
  * 열역학 시계열을 관측점 시각 **문자열**에 맞춰 붙입니다. 짝이 없는 시각은 NaN — 바람처럼 앞 시각을 물려받지 않습니다
  * (CAPE·결빙고도를 지어내면 종류 판정이 통째로 바뀝니다).
  */
-export function attachThermo(hourly: HourlyCloudData, t: ThermoHourly): void {
-  const same = t.time.length === hourly.time.length && t.time.every((x, i) => x === hourly.time[i]);
-  const pos = new Map<string, number>();
-  if (!same) t.time.forEach((x, i) => pos.set(x, i));
-  const pick = (src: number[]): number[] => same ? src : hourly.time.map(x => { const j = pos.get(x); return j === undefined ? NaN : src[j]; });
-  hourly.t2mC = pick(t.t2mC);
-  hourly.td2mC = pick(t.td2mC);
-  hourly.capeJkg = pick(t.capeJkg);
-  hourly.freezingLevelM = pick(t.freezingLevelM);
-  hourly.pblM = pick(t.pblM);
-  hourly.gustKmh = t.gustKmh ? pick(t.gustKmh) : undefined;
-  hourly.showers = t.showers ? pick(t.showers) : undefined;
-  hourly.profileTempC = t.profileTempC.map(pick);
-  hourly.profileRhPct = t.profileRhPct.map(pick);
-
-  // 시간별 누적 적설량(cm) 산출: 모델 snow_depth(m→cm)가 있으면 우선 반영하고,
-  // 시간당 신적설(snowfallCm) 또는 영하 강수(t2mC <= 1.2°C, SLR ~ 1.0 cm/mm) 적분에서 영상 기온·일사 융설을 뺀 누적 적설 수지를 결합합니다.
-  const sdM = t.snowDepthM ? pick(t.snowDepthM) : undefined;
-  const sfCm = t.snowfallCm ? pick(t.snowfallCm) : undefined;
+export function computeHourlySnowDepthCm(
+  hourly: HourlyCloudData,
+  sdM?: number[],
+  sfCm?: number[],
+): number[] {
   const n = hourly.time.length;
   const depthCm = new Array<number>(n);
   let accCm = 0;
@@ -926,7 +912,27 @@ export function attachThermo(hourly: HourlyCloudData, t: ThermoHourly): void {
     accCm = Math.max(0, accCm + stepSnowCm - meltCm);
     depthCm[i] = Number.isFinite(apiCm) ? Math.max(apiCm, accCm) : accCm;
   }
-  hourly.snowDepthCm = depthCm;
+  return depthCm;
+}
+
+export function attachThermo(hourly: HourlyCloudData, t: ThermoHourly): void {
+  const same = t.time.length === hourly.time.length && t.time.every((x, i) => x === hourly.time[i]);
+  const pos = new Map<string, number>();
+  if (!same) t.time.forEach((x, i) => pos.set(x, i));
+  const pick = (src: number[]): number[] => same ? src : hourly.time.map(x => { const j = pos.get(x); return j === undefined ? NaN : src[j]; });
+  hourly.t2mC = pick(t.t2mC);
+  hourly.td2mC = pick(t.td2mC);
+  hourly.capeJkg = pick(t.capeJkg);
+  hourly.freezingLevelM = pick(t.freezingLevelM);
+  hourly.pblM = pick(t.pblM);
+  hourly.gustKmh = t.gustKmh ? pick(t.gustKmh) : undefined;
+  hourly.showers = t.showers ? pick(t.showers) : undefined;
+  hourly.profileTempC = t.profileTempC.map(pick);
+  hourly.profileRhPct = t.profileRhPct.map(pick);
+
+  const sdM = t.snowDepthM ? pick(t.snowDepthM) : undefined;
+  const sfCm = t.snowfallCm ? pick(t.snowfallCm) : undefined;
+  hourly.snowDepthCm = computeHourlySnowDepthCm(hourly, sdM, sfCm);
 }
 
 const windCache = new Map<string, LayerWindHourly | null>();
@@ -1540,6 +1546,10 @@ const interpolateWeatherAt = (pathData: CloudPathData[], targetMs: number): Clou
         high: interpolateReq(p.hourly.high),
         total: interpolateOpt(p.hourly.total),
       };
+    }
+
+    if (!p.hourly.snowDepthCm && p.hourly.t2mC && p.hourly.precipitation) {
+      p.hourly.snowDepthCm = computeHourlySnowDepthCm(p.hourly);
     }
 
     return {
