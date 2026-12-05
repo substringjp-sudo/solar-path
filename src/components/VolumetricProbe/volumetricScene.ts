@@ -1350,8 +1350,8 @@ export async function createVolumetricScene(
       '  float phF = (1.0 - gP * gP) / (12.5663706 * pow(max(1.0 + gP * gP - 2.0 * gP * cosS, 1e-2), 1.5));',
       '  float ph = mix(0.0795775, phF, 0.55);',
       '  float ms = exp(-min(tauRay * 0.25, 2.5));',
-      '  float backlit = cosS > 0.0 ? exp(-0.42 * tauRay * cosS * cosS) : 1.0;',
-      '  vec3 sunTerm = sunE * sunLit * mix(0.03, ph, ms * backlit) * (1.0 - 0.6 * farAirShade);',
+      '  float backlit = exp(-min(tauRay * 0.18, 2.2)) * (1.0 + 0.35 * pow(max(0.0, cosS), 3.0));',
+      '  vec3 sunTerm = sunE * sunLit * mix(0.04, ph, clamp(ms * backlit, 0.0, 1.0)) * (1.0 - 0.6 * farAirShade);',
       '  vec3 skyTerm = skyE * (1.0 / 12.5663706) * mix(0.65, 1.0, ms) * mix(0.75, 1.0, fUpperCloudT);',
       '  vec3 cloudLit = (sunTerm + skyTerm) * (0.7 + 0.3 * ms) + farCityUp * 0.35;',
       '  float fSunL = dot(sunE, vec3(0.2126, 0.7152, 0.0722));',
@@ -1868,16 +1868,14 @@ export async function createVolumetricScene(
       '      float visA = accA * (1.0 - fOv.a);',
       '      if (visA > 0.004) {',
       // 4개 층을 먼저 알파 합성한 뒤 대표 적중 거리(firstHit)에서 대기 원근(GetSkyRadianceToPoint)을 딱 1번만 계산합니다(4회 → 1회).
-      '        float fCosS = dot(fRd, sunDirection);',
-      '        float fOwnShade = fCosS > 0.0 ? accA * smoothstep(0.0, 0.65, fCosS) : 0.0;',
-      '        float effAirShade = clamp(max(max(cloudAirShade, farAirShade), fOwnShade), 0.0, 1.0);',
+      '        float effAirShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '        float shKm = effAirShade * min(firstHit, 350.0);',
       '        vec3 tAtm;',
       '        vec3 inAtm = max(GetSkyRadianceToPoint(vCameraPosition, vCameraPosition + fRd * firstHit, shKm, sunDirection, tAtm), vec3(0.0));',
       '        if (effAirShade > 0.01) {',
       '          float inL = dot(inAtm, vec3(0.2126, 0.7152, 0.0722));',
       '          float inBlue = clamp((inAtm.b - inAtm.r) / max(inL, 1e-5), 0.0, 1.0);',
-      '          inAtm = mix(inAtm, vec3(inL), 0.55 * effAirShade * (0.4 + 0.6 * inBlue)) * mix(1.0, max(0.35, cloudSkyT), 0.65 * fOwnShade);',
+      '          inAtm = mix(inAtm, vec3(inL), 0.55 * effAirShade * (0.4 + 0.6 * inBlue)) * mix(1.0, max(0.35, cloudSkyT), 0.50 * effAirShade);',
       '        }',
       '        accRgb = accRgb * tAtm + inAtm;',
       '        vec3 skyVis = max(outputColor.rgb - fOv.rgb, vec3(0.0));',
@@ -1992,14 +1990,12 @@ export async function createVolumetricScene(
       '  float hCurtainGain = mix(1.0, hCurtainLit * hAvgUnshade, 0.78 * hAerosolVis) * (1.0 + max(0.0, hCurtainContrast) * (0.85 + 1.15 * hFwdBeam) * hAerosolVis);',
       '  vec3 hSunEBg = hSunE * hTerSunVis * clamp(hCurtainGain, 0.08, 3.2);',
       '  volEvalHaze(hRd, hUp, hNSun, hSunEBg, hSkyE, hUBg, hTBg, hLBg);',
-      // 2026-11-18 구름 앞 연무 자기 그림자 + 구름 밑 빛커튼: 구름 바로 아래/앞 공기 기둥에서도 구름 틈새를 통과한 빛줄기(hCurtainLit)가 살아나도록 결합합니다.
-      '  float hSinSun = max(0.06, hSinSunRaw);',
+      // 구름 앞 연무: 1/sin(θ) 특이점과 hCosS 원뿔 차폐로 태양 주변만 동그랗게 어두워지던 이중 감쇠를 제거하고,
+      // 구름 덮개(hClCov)와 3D 빛커튼 투과율(hCurtainLit)만 반영해 태양 둘레 전방 산란(Aureole)이 자연스럽게 이어지게 합니다.
       '  float hCloudTopEff = min(max(cloudAirTopKm, 1.2), 2.6);',
-      '  float hShadowSpanKm = max(2.20 / sqrt(max(1e-4, 1.0 - hCosS * hCosS)), hCloudTopEff / hSinSun * smoothstep(0.0, 0.75, hCosS));',
-      '  float hFwdCloudBlock = hClCov * smoothstep(0.35, 0.94, hCosS) * (1.0 - 0.65 * hCurtainLit);',
-      '  float hOwnFrac = hCosS > 0.0 ? clamp(max(hShadowSpanKm / max(hClKm, 0.01) * hClCov * (1.0 - 0.70 * hCurtainLit), hFwdCloudBlock), 0.0, 1.0) : 0.0;',
-      '  vec3 hSkyECl = hSkyE * mix(1.0, max(0.45, cloudSkyT * 0.82), 0.55 * hOwnFrac);',
-      '  vec3 hSunECl = hSunEBg * (1.0 - 0.92 * hOwnFrac);',
+      '  float hOwnFrac = clamp((hCloudTopEff / max(hClKm, 0.4)) * hClCov * (1.0 - 0.85 * hCurtainLit), 0.0, 0.42);',
+      '  vec3 hSkyECl = hSkyE * mix(1.0, max(0.55, cloudSkyT * 0.88), 0.45 * hOwnFrac);',
+      '  vec3 hSunECl = hSunEBg * (1.0 - 0.35 * hOwnFrac);',
       '  volEvalHaze(hRd, hUp, hNSun, hSunECl, hSkyECl, hUCl, hTCl, hLCl);',
       // 빛커튼 다중산란 쉬머(Curtain Veil Glow): 에어로졸 농도(hazeP.x)와 전방 산란각(hCosS)에 비례해 구름 틈새 아래 공기 기둥에 부드러운 빛의 장막을 드리웁니다.
       '  float hCurtainShaft = max(0.0, hCurtainLit - 0.25 * hClCov) * smoothstep(0.02, 0.28, max(cloudAirShade, farAirShade));',
@@ -2246,27 +2242,16 @@ export async function createVolumetricScene(
       .replace(hd, 'uniform float cloudAirShadeC;\nuniform float cloudSkyTC;\n' + hd)
       .replace(sunHazeAnchor, sunHazeAnchor + '\n      if (cloudHazeP.x > 0.005) sunIrradiance *= cloudSunHazeT(height * 0.001, dot(normalize(position), sunDirection), cloudHazeP);')
       .replace(hz, [
-        '  float ownHazeShade = cosTheta > 0.0 ? clamp(1.0 - exp(-opticalDepth), 0.0, 1.0) * smoothstep(0.0, 0.7, cosTheta) : 0.0;',
-        '  vec3 inscatter = sunIrradiance * (1.0 - max(cloudAirShadeC, ownHazeShade)) * phaseFunction(cosTheta) * shadowTransmittance;',
+        '  vec3 inscatter = sunIrradiance * (1.0 - cloudAirShadeC) * phaseFunction(cosTheta) * shadowTransmittance;',
       ].join('\n'))
-      // 불투명 구름 화소의 공기 원근은 구름 패스가 직접 더함(대기 효과는 겹쳐 그리지 않음) — 눈~구름 앞면 구간의 그 비율을 그늘로.
-      // 2026-11-13 구름 앞 공기의 하늘빛: 구름층이 하늘을 덮었으면 그 공기는 맑은 하늘의 푸른 산란빛이 아니라 구름층을 지나온 회색빛(투과 T 배)만 받음
-      //   — 덮인 만큼(cloudAirShadeC) 채도를 70 % 빼고 T 쪽으로 줄임. 해 막힌 비 오는 해 질 녘에 지평선 띠·먼 구름층이 진한 남색이던 것.
+      // 불투명 구름 화소의 공기 원근은 구름 패스가 직접 더함(대기 효과는 겹쳐 그리지 않음).
+      // 2200/sin(θ) 특이점을 shadow_length 로 넘기면 태양 주변 약 4° 원 안쪽에서만 카메라 앞 공기 전체가 그늘로 판정되어 어두운 원형 구멍이 생기므로,
+      // 실제 그림자 길이(shadowLength)만 전달하고 광역 구름 그늘(cloudAirShadeC)은 전 방위에 연속 적용합니다.
       .replace(ap, [
         '      {',
         '        vec3 cT;',
-        // 2026-11-18 구름 자기 그림자: 해 가까이 보이는 구름 앞 공기는 그 구름에 해가 가려 있습니다(그 점에서 해 쪽으로 가는 빛이
-        // 바로 그 구름을 지남). 시선과 해의 각 θ 에서 구름 반폭 R 이면 구름 앞 R/sinθ 구간이 그늘이며, 낮은 태양 고도에서는 구름 높이(zClM)가
-        // 앞쪽 대기 기둥에 zClM/sin(태양고도) 길이의 긴 그림자를 드리웁니다.
-        '        float cCosS = dot(rayDirection, sunDirection);',
-        '        float cDistM = length(frontPosition - cameraPosition);',
-        '        vec3 cUp = normalize(frontPosition);',
-        '        float cSinSun = max(0.025, dot(cUp, sunDirection));',
-        '        float cZClM = max(1500.0, length(frontPosition) - length(cameraPosition));',
-        '        float cSpanM = max(2200.0 / sqrt(max(1e-4, 1.0 - cCosS * cCosS)), (cZClM / cSinSun) * smoothstep(0.0, 0.75, cCosS));',
-        '        float cOwn = cCosS > 0.0 ? min(cDistM, cSpanM) * color.a : 0.0;',
-        '        float cEffShade = max(cloudAirShadeC, cDistM > 1.0 ? clamp(cOwn / cDistM, 0.0, 1.0) * smoothstep(0.0, 0.65, cCosS) : 0.0);',
-        '        vec3 cIn = GetSkyRadianceToPoint(cameraPosition * METER_TO_LENGTH_UNIT, frontPosition * METER_TO_LENGTH_UNIT, max(shadowLength, cOwn) * METER_TO_LENGTH_UNIT, sunDirection, cT);',
+        '        float cEffShade = clamp(cloudAirShadeC, 0.0, 1.0);',
+        '        vec3 cIn = GetSkyRadianceToPoint(cameraPosition * METER_TO_LENGTH_UNIT, frontPosition * METER_TO_LENGTH_UNIT, shadowLength * METER_TO_LENGTH_UNIT, sunDirection, cT);',
         '        float cL = dot(cIn, vec3(0.2126, 0.7152, 0.0722));',
         '        float cBlueExcess = clamp((cIn.b - cIn.r) / max(cL, 1e-5), 0.0, 1.0);',
         '        cIn = mix(cIn, vec3(cL), 0.7 * cEffShade * cBlueExcess) * mix(1.0, max(0.35, cloudSkyTC), cEffShade);',
