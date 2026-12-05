@@ -478,6 +478,7 @@ uniform vec2 uSizePx;
 uniform vec2 uCenterPx;
 uniform float uRadiusPx;
 uniform vec3 uRotateDeg;
+uniform mat3 uEarthToCam;
 // 육지 고도(정거원통 2048, h = 9000 m · v²) · 높이 과장 — 정점을 실제 고도 × 과장만큼 솟게.
 uniform sampler2D uElevTex;
 uniform float uElevValid;
@@ -488,8 +489,8 @@ const float V_MAX_MERC_LAT = 1.483529864;
 
 void main() {
   vEarthPos = normalize(aSphereNormal);
-  vCamNormal = normalize(normalMatrix * normal);
-  vSphereCamNormal = normalize(normalMatrix * aSphereNormal);
+  vCamNormal = normalize(uEarthToCam * normal);
+  vSphereCamNormal = normalize(uEarthToCam * aSphereNormal);
   vElev = aElev;
   vClipBack = 0.0;
 
@@ -536,7 +537,8 @@ void main() {
     vClipBack = 1.0;
   }
   float phi = clamp(asin(clamp(zUnrot, -1.0, 1.0)), -V_MAX_MERC_LAT, V_MAX_MERC_LAT);
-  float dl = atan(cx, xUnrot);
+  // 뒤쪽 반구(xUnrot <= 0.02) 정점이 ±180° 경계에서 화면을 가로질러 래핑되지 않도록 max(0.02, xUnrot) 적용
+  float dl = atan(cx, max(0.02, xUnrot));
   float m0 = log(tan(0.7853981634 + clamp(p0, -V_MAX_MERC_LAT, V_MAX_MERC_LAT) * 0.5));
   float k = max(0.1, cp0);
   float xm = k * dl;
@@ -555,7 +557,7 @@ void main() {
   float screenY = uCenterPx.y - rpy * uRadiusPx;
   float ndcX = (screenX / max(1.0, uSizePx.x)) * 2.0 - 1.0;
   float ndcY = 1.0 - (screenY / max(1.0, uSizePx.y)) * 2.0;
-  gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
+  gl_Position = vec4(ndcX, ndcY, -clamp(cz, -1.0, 1.0) * 0.5, 1.0);
 }
 `;
 
@@ -998,11 +1000,16 @@ void main() {
   float eqU = fract(lonRad / (2.0 * PI) + 0.5);
   float eqV = clamp(0.5 - latRad / PI, 0.0, 1.0);
   float landSdf = uLandValid > 0.5 ? texture2D(uLandTex, vec2(eqU, eqV)).r : (hRaw >= 0.0 ? 0.6 : 0.4);
-  float landMask = smoothstep(0.492, 0.508, landSdf);
-  float h = landSdf >= 0.5 ? max(hRaw, 25.0) : min(hRaw, -25.0);
-
+  float pxKm0 = 6371.0 / max(uRadiusPx, 1.0);
+  float closeZoom = 1.0 - smoothstep(0.4, 16.0, pxKm0);
   float detailN = fbm3(nEarth * 16.0);
   float fineN = fbm3(nEarth * 46.0);
+  float mesoN = closeZoom > 0.001 ? fbm3(nEarth * 360.0) : 0.5;
+  float microN = closeZoom > 0.001 ? fbm3(nEarth * 1500.0) : 0.5;
+  float sdfHalfW = clamp(pxKm0 / 9.8 * 0.007, 0.0012, 0.008);
+  float coastMicro = ((mesoN - 0.5) * 0.0024 + (microN - 0.5) * 0.0012) * closeZoom;
+  float landMask = smoothstep(0.5 - sdfHalfW, 0.5 + sdfHalfW, landSdf + coastMicro);
+  float h = (landSdf + coastMicro) >= 0.5 ? max(hRaw, 25.0) : min(hRaw, -25.0);
 
   float ndl = dot(nSphere, L);
   float nz = clamp(nSphere.z, 0.0, 1.0);
@@ -1156,6 +1163,11 @@ void main() {
       float gN = (hN - hS) / dM * uVertExag * poleSafe;
       nRelief = normalize(nSphere - eastCam * gE - northCam * gN);
     }
+    if (closeZoom > 0.001) {
+      float mesoE = (mesoN - 0.5) * 0.22 + (microN - 0.5) * 0.14;
+      float mesoN2 = (fineN - 0.5) * 0.16 + (microN - 0.5) * 0.12;
+      nRelief = normalize(nRelief - (eastCam * mesoE + northCam * mesoN2) * closeZoom * poleSafe);
+    }
     float diff = max(0.0, dot(nRelief, L)) * day;
     float nightAmbient = mix(0.022, 0.013, nightDeep) + civilTw * 0.012;
 
@@ -1209,6 +1221,10 @@ void main() {
       // 해안: 위성 영상(2048)이 육지 SDF(4096)보다 거칠어 육지 화소가 물 색(아주 어둡고 빨강 0)을 집으면 규칙 색으로 메움 — 검은 해안 테 막음.
       float albWater = (1.0 - smoothstep(0.02, 0.06, alb.r)) * (1.0 - smoothstep(0.10, 0.16, alb.r + alb.g + alb.b));
       landBase = mix(alb, landBase, albWater);
+    }
+    if (closeZoom > 0.001) {
+      float grain = 1.0 + ((mesoN - 0.5) * 0.16 + (microN - 0.5) * 0.11) * closeZoom * (1.0 - snowT * 0.65);
+      landBase = clamp(landBase * grain, vec3(0.0), vec3(1.0));
     }
 
     landCol = landBase * (nightAmbient + ambTw + sunTint * diff * 0.96 + moonTint * max(0.0, dot(nRelief, Lm)) * moonK * 0.20);
@@ -1280,7 +1296,7 @@ void main() {
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
       float nOct = clamp(log2(40030.0 / 9.5 / (2.2 * pxKm)) / log2(2.03) + 1.8, 7.0, 11.0);
       float nOctFull = nOct;
-      if (uLod > 0.5) nOct = min(nOct, 5.0);
+      if (uLod > 0.5) nOct = min(nOct, max(5.0, nOctFull - 2.0));
       float wC = 0.08 * clamp((7.0 - nOctFull) / 4.0, 0.0, 1.0);
       vec3 at = cloudAT(pW, windV, windStr, windCurv, nOct, f, wC);
       cloudAlpha = clamp(smoothstep(0.08, 0.88, at.x) * (0.72 + 0.28 * smoothstep(0.15, 0.70, at.y)), 0.0, 0.96);
@@ -1917,46 +1933,56 @@ export const EarthGlobeGL: React.FC<Props> = ({
 
     resetGlobeAssets();
     albedoMonthRef.current = (p.selectedDate ?? new Date()).getUTCMonth();
-    const albedo = await loadEarthAlbedoTexture(p.selectedDate ?? new Date());
-    if (albedo && matRef.current !== mat) setGlobeAsset('albedo', 'dropped');
-    if (albedo && matRef.current === mat) {
-      mat.uniforms.uAlbedoTex.value = albedo;
-      mat.uniforms.uAlbedoValid.value = 1;
-      renderNow();
-    }
-    const clim = await loadEarthCloudClimTexture();
-    if (clim && matRef.current !== mat) setGlobeAsset('cloud', 'dropped');
-    if (clim && matRef.current === mat) {
-      mat.uniforms.uCloudClimTex.value = clim;
-      mat.uniforms.uCloudClimValid.value = 1;
-    }
-    const elev = await loadEarthElevTexture();
-    if (elev && matRef.current !== mat) setGlobeAsset('elev', 'dropped');
-    if (elev && matRef.current === mat) {
-      mat.uniforms.uElevTex.value = elev;
-      mat.uniforms.uElevValid.value = 1;
-    }
-    const bathy = await loadEarthBathyTexture();
-    if (bathy && matRef.current !== mat) setGlobeAsset('bathy', 'dropped');
-    if (bathy && matRef.current === mat) {
-      mat.uniforms.uBathyTex.value = bathy;
-      mat.uniforms.uBathyValid.value = 1;
-    }
-    const sdf = await loadEarthLandSdfTexture();
-    if (sdf && matRef.current !== mat) setGlobeAsset('sdf', 'dropped');
-    if (sdf && matRef.current === mat) {
-      mat.uniforms.uLandTex.value = sdf;
-      mat.uniforms.uLandValid.value = 1;
-      renderNow();
-    }
-
-    const nl = getCachedNightLights() ?? (await loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; }));
-    if (nl) setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
-    if (nl && matRef.current === mat) {
-      mat.uniforms.uNightTex.value = buildNightTexture(nl);
-      mat.uniforms.uNightValid.value = 1;
-      renderNow();
-    }
+    await Promise.all([
+      loadEarthAlbedoTexture(p.selectedDate ?? new Date()).then((albedo) => {
+        if (albedo && matRef.current !== mat) setGlobeAsset('albedo', 'dropped');
+        if (albedo && matRef.current === mat) {
+          mat.uniforms.uAlbedoTex.value = albedo;
+          mat.uniforms.uAlbedoValid.value = 1;
+          renderNow();
+        }
+      }),
+      loadEarthCloudClimTexture().then((clim) => {
+        if (clim && matRef.current !== mat) setGlobeAsset('cloud', 'dropped');
+        if (clim && matRef.current === mat) {
+          mat.uniforms.uCloudClimTex.value = clim;
+          mat.uniforms.uCloudClimValid.value = 1;
+          renderNow();
+        }
+      }),
+      loadEarthElevTexture().then((elev) => {
+        if (elev && matRef.current !== mat) setGlobeAsset('elev', 'dropped');
+        if (elev && matRef.current === mat) {
+          mat.uniforms.uElevTex.value = elev;
+          mat.uniforms.uElevValid.value = 1;
+          renderNow();
+        }
+      }),
+      loadEarthBathyTexture().then((bathy) => {
+        if (bathy && matRef.current !== mat) setGlobeAsset('bathy', 'dropped');
+        if (bathy && matRef.current === mat) {
+          mat.uniforms.uBathyTex.value = bathy;
+          mat.uniforms.uBathyValid.value = 1;
+          renderNow();
+        }
+      }),
+      loadEarthLandSdfTexture().then((sdf) => {
+        if (sdf && matRef.current !== mat) setGlobeAsset('sdf', 'dropped');
+        if (sdf && matRef.current === mat) {
+          mat.uniforms.uLandTex.value = sdf;
+          mat.uniforms.uLandValid.value = 1;
+          renderNow();
+        }
+      }),
+      (getCachedNightLights() ? Promise.resolve(getCachedNightLights()) : loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; })).then((nl) => {
+        if (nl) setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
+        if (nl && matRef.current === mat) {
+          mat.uniforms.uNightTex.value = buildNightTexture(nl);
+          mat.uniforms.uNightValid.value = 1;
+          renderNow();
+        }
+      }),
+    ]);
   };
 
   return (

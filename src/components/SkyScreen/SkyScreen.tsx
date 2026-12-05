@@ -1876,6 +1876,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           hideHudOverlay={isCameraOverlayActive}
           hideCompassBar
           topInset={HEADER_HEIGHT}
+          bottomInset={dockInset}
           registerPrimary
         />
 

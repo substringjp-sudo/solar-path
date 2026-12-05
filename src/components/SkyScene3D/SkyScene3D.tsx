@@ -196,6 +196,7 @@ const loadSceneKey = (): typeof import('../VolumetricProbe/sceneKey') | null =>
   (VOLUMETRIC_SKY_ENABLED ? require('../VolumetricProbe/sceneKey') : null);
 import { createCelestialPathsGroup, updateCelestialPaths, setCelestialPathsNow, setCelestialPathsNearFade, NEAR_FADE_INNER_HOURS, CelestialPathsGroup } from './CelestialPathMesh';
 import { ViewfinderOverlay } from './ViewfinderOverlay';
+import { OffscreenSunEdgeIndicator, type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
 import { sampleTimeline, type SkyTimeline, type SampledSky } from '../../utils/skyTimeline';
 import {
   createSceneComposer,
@@ -339,6 +340,8 @@ interface SkyScene3DProps {
   showLensInfo?: boolean;
   /** 위에 떠 있는 것(앱 머리줄)이 가리는 높이(px). 위쪽 알림 · 렌즈 배지를 그만큼 내립니다. 기본 0. */
   topInset?: number;
+  /** 아래에 떠 있는 것(하단 독 패널)이 가리는 높이(px). 화면 밖 태양 방향 가장자리 선이 가려진 영역 위에 표시되게 합니다. 기본 0. */
+  bottomInset?: number;
   /**
    * 샌드박스: 짧게 탭하면 그 방향에서 눈에 처음 닿는 땅이나 건물(멀면 가까운 봉우리·건물 꼭대기로 붙임)을 골라 `onPickTarget` 으로 알립니다.
    * 하늘·바다 쪽을 탭하면 null. 지상 단계에서만 동작합니다.
@@ -441,6 +444,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     onChangeTelephoto,
     showLensInfo = false,
     topInset = 0,
+    bottomInset = 0,
     eyeHeightM,
     exposureScale = 1,
     shutterS = null,
@@ -940,19 +944,18 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     // ⚠ 진행도 ↔ 축척은 **관측점 위도**로 풉니다(3D 땅 폭이 거기서 정해짐). 지도 한가운데
     //   위도로 풀면 지도를 위아래로 끈 뒤 다음 손짓에서 축척이 수십 % 튑니다.
     const lonDelta = lonDeltaForProgress(p, homeRef.current.latitude, aspect);
-    // 타일 → 구 겹(§153). 둘 다 지도 폭으로 정합니다 — 겹 바꾸기(같은 메르카토르라 땅이 두 겹으로 안 번짐),
-    // 그다음 형태 바꾸기(메르카토르 → 구). 문턱이 아니라 연속 값이라 히스테리시스가 필요 없습니다.
-    const vec = p > P_FADE_START ? globeLayerOpacityForLonDelta(lonDelta) : 0;
+    // 구글 타일 지도를 거치지 않고 3D 상공에서 곧바로 우주 지면(MapGlobe / EarthGlobeGL, morph 0→1)으로 넘깁니다.
+    const vec = p > P_FADE_START ? 1 : 0;
     const morph = globeMorphForLonDelta(lonDelta);
     globeMorphRef.current = morph;
-    globeLatchRef.current = vec >= 0.999;
-    const mode: MapMode = vec <= 0 ? 'tiles' : vec < 0.5 ? 'silhouette' : 'globe';
+    globeLatchRef.current = true;
+    const mode: MapMode = p > P_FADE_START ? 'globe' : 'tiles';
 
-    // 3D 뷰는 지도가 완전히 덮이기 전까지는 100% 불투명하게 선명히 유지!
+    // 3D 뷰는 우주 지면이 완전히 덮이기 전까지는 100% 불투명하게 선명히 유지!
     glOpacityAnim.setValue(glVisibleForProgress(p) ? 1 : 0);
-    // 지도는 3D 위에 0 -> 1로 반투명하게 부드럽게 겹쳐 올라옴
+    // 우주 지면은 3D 위에 0 -> 1로 반투명하게 부드럽게 겹쳐 올라옴
     mapOpacityAnim.setValue(mapOpacityForProgress(p));
-    globeOpacityAnim.setValue(vec);
+    globeOpacityAnim.setValue(1);
     // 카드 모서리는 구 형태를 따라 둥글어집니다.
     cardRadiusAnim.setValue(14 + morph * 30);
 
@@ -964,10 +967,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const cc = mapCenterRef.current;
         const vs = viewSizeRef.current;
         const d = lonDeltaForProgress(pp, homeRef.current.latitude, vs.w / vs.h);
-        const region = { latitude: cc.latitude, longitude: cc.longitude, longitudeDelta: d };
-        // 구가 덮고 있는 동안은 그 밑의 지도·실루엣을 옮기지 않습니다(안 보이는 겹을 프레임마다 그리던 몫).
-        // 구에서 나오는 첫 프레임에 다시 옮깁니다. 구는 숨어 있어도 축척·한가운데를 기억만 합니다(`visible`).
-        if (!globeLatchRef.current) mapCanvasRef.current?.moveTo(region, 0);
         mapGlobeRef.current?.setView({ radius: globeRadiusForDelta(cc.latitude, d, vs.w), center: cc, morph: globeMorphRef.current });
       });
     }
@@ -1904,6 +1903,14 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const fovPropRef = useRef(fovProp);
   const disableGesturesRef = useRef(disableGestures);
   disableGesturesRef.current = disableGestures;
+  const hideHudOverlayRef = useRef(hideHudOverlay);
+  hideHudOverlayRef.current = hideHudOverlay;
+  const bottomInsetRef = useRef(bottomInset);
+  if (bottomInsetRef.current !== bottomInset) {
+    bottomInsetRef.current = bottomInset;
+    requestRender(2);
+  }
+  const sunEdgeRef = useRef<OffscreenSunEdgeIndicatorHandle | null>(null);
 
   useEffect(() => {
     cameraAzimuthPropRef.current = cameraAzimuthProp;
@@ -3681,10 +3688,25 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     };
 
     const refreshCelestialLabels = (frameDate: Date) => {
+      const ratio = pixelRatioRef.current || 1;
+      const curVw = layoutSizeRef.current.w || sceneWidthRef.current || gl.drawingBufferWidth / ratio;
+      const curVh = layoutSizeRef.current.h || viewSizeRef.current.h || gl.drawingBufferHeight / ratio;
+      sunEdgeRef.current?.updateFromCamera({
+        camera,
+        vw: curVw,
+        vh: curVh,
+        bottomInset: bottomInsetRef.current,
+        sunAltDeg: sunAltRef.current,
+        sunAzDeg: sunAzRef.current,
+        visible:
+          !hideHudOverlayRef.current &&
+          layersRef.current.sun !== false &&
+          zoomProgressRef.current <= P_FOV_END + 0.05 &&
+          remoteViewRef.current === null,
+      });
       const nowForLabel = Date.now();
       if (layersRef.current.labels === false || nowForLabel - lastLabelUpdateMsRef.current < 250) return;
       lastLabelUpdateMsRef.current = nowForLabel;
-      const ratio = pixelRatioRef.current || 1;
       const labs = zoomProgressRef.current <= P_FOV_END + 0.05
         ? projectCelestialScreenLabels({
             camera,
@@ -5186,12 +5208,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
    * 구 겹은 지도 단계에 닿으면 미리 띄워(숨김) 두고, 지도가 내려갈 때까지 둡니다 — 타일 위로 오르기 시작하는
    * 프레임에 새로 만들지 않게(§153). 숨은 동안은 손잡이 값을 기억만 합니다.
    */
-  const [globeWarm, setGlobeWarm] = useState(false);
-  useEffect(() => {
-    if (!mapMounted) setGlobeWarm(false);
-    else if (zoomProgressState >= P_HANDOFF) setGlobeWarm(true);
-  }, [mapMounted, zoomProgressState]);
-  const globeMounted = mapMounted && (globeWarm || zoomProgressState >= P_HANDOFF);
+  const globeMounted = mapMounted;
 
   // 좁은 축척에서의 태양 수직면 & 방위각 부채꼴 오버레이 — **관측점** 기준.
   // 축척은 2^(1/2) 단위로 끊어, 줌 중 매 상태 갱신마다 지도 위 선을 다시 만들지 않습니다.
@@ -5328,6 +5345,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         />
       )}
 
+      {/* ── 화면 밖 태양 방향 가장자리 미세 선 인디케이터 (시뮬레이션 · 샌드박스 공통) ── */}
+      {!hideHudOverlay && zoomProgressState <= P_FOV_END + 0.1 && (
+        <OffscreenSunEdgeIndicator ref={sunEdgeRef} />
+      )}
+
       {/* 3D 천체 위치 2D 스크린 오버레이 라벨 핀 (지상 관측 뷰에서만 표시) */}
       {layers?.labels !== false && zoomProgressState <= P_FOV_END + 0.05 && (() => {
         const LBL_W = 84;
@@ -5387,75 +5409,38 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               opacity: mapOpacityAnim,
               borderRadius: cardRadiusAnim,
               overflow: 'hidden',
+              backgroundColor: '#02040A',
             },
           ]}
-          pointerEvents={zoomProgressState >= P_HANDOFF ? 'auto' : 'none'}
+          pointerEvents={atMapStage ? 'auto' : 'none'}
         >
-          {/* 지도·실루엣·구를 **겹쳐 둡니다**. 예전에는 지도 ↔ 구를 삼항으로 갈아 끼워, 문턱을 넘을 때마다
-                 네이티브 지도를 지우고 새로 만들었습니다(타일 재요청 · 그 프레임 끊김). */}
-          <MapCanvas
-            ref={mapCanvasRef}
-            lat={curLat}
-            lon={curLon}
-            hasLocation={!!location}
+          <MapGlobe
+            ref={mapGlobeRef}
             subsolar={globeCelestialData.subsolar}
             terminator={globeCelestialData.terminator}
             allTerminators={allTerminators}
-            nightPolygonCoords={nightPolygonCoords}
-            sunOverlay={sunOverlay}
-            topView={topView}
+            sublunar={globeCelestialData.sublunar}
+            moonFraction={globeCelestialData.moonFraction}
+            visible={mapMounted}
+            lat={curLat}
+            lon={curLon}
+            hasLocation={!!location}
             theme={theme}
-            isNight={(sunOverlay?.fan?.nowAlt ?? 0) < 0}
-            selectedDate={globeCelestialData.date}
-            startRegion={mapStartRegion}
-            // 두 손가락 줌은 하늘 탭의 진행도가 받습니다(지도가 같이 확대하면 둘이 싸워 덜컹임).
-            zoomEnabled={false}
-            // 지도 단계의 손짓은 모두 구 겹이 받고 지도는 `moveTo` 로만 움직입니다(§154). 네이티브 지도의
-            // 영역 변경 알림은 우리가 옮긴 것의 늦은 메아리라 받지 않습니다(받으면 손을 뗀 뒤 옛 자리로 되돌아감).
-            onLongPress={onMapLongPress}
+            isActive={isActive && mapMounted}
+            interactive={atMapStage}
+            width={sceneW}
+            height={sceneH}
+            initialCenter={globeStart.center}
+            initialRadius={globeStart.radius}
+            initialMorph={globeStart.morph}
+            minRadius={40}
+            maxRadius={1e7}
+            onSelectLocation={onMapLongPress}
+            onViewChange={onGlobeViewChange}
+            onViewChanging={onGlobeViewChanging}
             pickPin={pickPin}
+            selectedDate={globeCelestialData.date}
           />
-
-          {globeMounted && (
-            <Animated.View
-              style={[StyleSheet.absoluteFillObject, { opacity: globeOpacityAnim, backgroundColor: '#02040A' }]}
-              // 지도 단계 내내 구 겹이 손을 받습니다(타일만 보일 때도) — 끌기는 형태 0 의 메르카토르라 밑의 지도와
-              // 같이 움직이고, 두 손가락은 하늘 탭 줌으로 넘어가 지구본 ↔ 지도 ↔ 지상을 한 손짓으로 오갑니다(§154).
-              pointerEvents={atMapStage ? 'auto' : 'none'}
-            >
-              <MapGlobe
-                ref={mapGlobeRef}
-                subsolar={globeCelestialData.subsolar}
-                terminator={globeCelestialData.terminator}
-                allTerminators={allTerminators}
-                sublunar={globeCelestialData.sublunar}
-                moonFraction={globeCelestialData.moonFraction}
-                visible={overlayMode !== 'tiles'}
-                lat={curLat}
-                lon={curLon}
-                hasLocation={!!location}
-                theme={theme}
-                isActive={isActive && atMapStage}
-                interactive={atMapStage}
-                width={sceneW}
-                height={sceneH}
-                initialCenter={globeStart.center}
-                initialRadius={globeStart.radius}
-                initialMorph={globeStart.morph}
-                // ⚠ 위 끝은 넉넉히 — 구로 넘어가는 축척의 반지름이 화면 폭의 2~3 배(서울 세로 폰 ≈ 1000 px)
-                //   입니다. 예전 800 에 잘려 넘어가는 순간 땅이 줄었습니다.
-                // ⚠ 위 끝은 지도 단계의 가장 좁은 폭(넘기는 점 ≈ 0.45°)까지 — 서울 세로 폰 ≈ 63000 px. 예전 20000 에
-                //   잘리면 손잡이 반지름이 실제 축척과 달라 끌기가 3 배 빨랐고 줌이 거기서 멈췄습니다.
-                minRadius={40}
-                maxRadius={1e7}
-                onSelectLocation={onMapLongPress}
-                onViewChange={onGlobeViewChange}
-                onViewChanging={onGlobeViewChanging}
-                pickPin={pickPin}
-                selectedDate={globeCelestialData.date}
-              />
-            </Animated.View>
-          )}
         </Animated.View>
       )}
 

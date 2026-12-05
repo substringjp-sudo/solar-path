@@ -470,9 +470,10 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   }, [geoPath, hideStaticPaths]);
 
   const landPath = useMemo(() => {
-    if (!mapData || hideStaticPaths) return null;
+    // GL 지구본이 켜진 상태에서 확대(반지름 > 화면 폭 1.4배)하면 110m 저해상도 폴리곤 외곽선이 4096 해안선 SDF와 어긋나므로 생략
+    if (!mapData || hideStaticPaths || (useGlGlobe && RADIUS > W * 1.4)) return null;
     return geoPath(mapData as any);
-  }, [mapData, geoPath, hideStaticPaths]);
+  }, [mapData, geoPath, hideStaticPaths, useGlGlobe, RADIUS, W]);
 
 
 

@@ -177,24 +177,22 @@ export const MORPH_LO_DEG = 20;
 export const MORPH_HI_DEG = 42;
 const logBand = (d: number, lo: number, hi: number) =>
   d <= lo ? 0 : d >= hi ? 1 : smoothstep(Math.log(d / lo) / Math.log(hi / lo));
-/** 구 겹(벡터) 불투명도 0~1 — 지도 폭(경도°)으로. */
-export const globeLayerOpacityForLonDelta = (lonDelta: number) => logBand(lonDelta, VEC_FADE_LO_DEG, VEC_FADE_HI_DEG);
+/** 구 겹(우주 지면·지구본) 불투명도 — 구글 타일 지도를 거치지 않고 처음부터 우주 지면을 바로 보여줍니다. */
+export const globeLayerOpacityForLonDelta = (_lonDelta: number) => 1;
 /** 메르카토르(0) → 정사영 구(1) 섞임 — 지도 폭(경도°)으로. */
 export const globeMorphForLonDelta = (lonDelta: number) => logBand(lonDelta, MORPH_LO_DEG, MORPH_HI_DEG);
 
 /**
  * ## 손을 뗀 뒤 (§153)
  *
- * 두 겹이 반쯤 겹친 상태(3D ↔ 지도, 타일 ↔ 구 겹)에서 손을 떼면 그대로 멈춰 두 그림이 반투명하게 겹친 채 남았습니다.
- * 손을 떼면 ① 손가락의 속도로 조금 더 미끄러지고(관성) ② 겹치는 구간 안이면 가까운 쪽 끝으로 마저 갑니다.
- * 형태 바꾸기 구간(메르카토르 ↔ 구)은 어디서 멈춰도 한 장의 지도라 그대로 둡니다.
+ * 두 겹이 반쯤 겹친 상태(3D ↔ 우주 지면)에서 손을 떼면 가까운 쪽 끝으로 마저 갑니다.
+ * 형태 바꾸기 구간(메르카토르 ↔ 구)은 어디서 멈춰도 한 장의 연속된 우주 지면이라 그대로 둡니다.
  */
 export const FLING_TAU_S = 0.26;
 export const FLING_MAX_RATE = 3;
-/** 겹치는 구간들(진행도) — 두 겹이 반투명하게 겹치는 구간 안에서만 멈추지 않습니다(상공 3D 구간 P_FOV_END~P_FADE_START 는 원하는 높이에서 멈출 수 있음). */
-export const crossfadeBands = (latDeg: number, aspect: number): Array<[number, number]> => [
+/** 겹치는 구간들(진행도) — 3D 하늘과 우주 지면이 반투명하게 교차하는 구간에서만 중간에 멈추지 않게 합니다. */
+export const crossfadeBands = (_latDeg: number, _aspect: number): Array<[number, number]> => [
   [P_FADE_START, P_HANDOFF],
-  [progressForLonDelta(VEC_FADE_LO_DEG, latDeg, aspect), progressForLonDelta(VEC_FADE_HI_DEG, latDeg, aspect)],
 ];
 /** 관성으로 미끄러진 끝 — 속도(진행도/초)를 상한으로 자르고 τ 만큼 더 갑니다. */
 export const flingProgress = (p: number, rate: number) => {
