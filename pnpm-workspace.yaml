@@ -1,3 +1,5 @@
 allowBuilds:
   '@firebase/util': true
   protobufjs: true
+patchedDependencies:
+  expo-gl@16.0.10: patches/expo-gl@16.0.10.patch

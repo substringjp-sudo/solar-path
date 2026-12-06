@@ -75,3 +75,8 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 - **기기 실측(2026-12-05, 시작 약 26~28초)**: 장면생성 10~13s(3D 노이즈 2.2s · 대기 LUT 1.1s · 합성기 쪽 4~6s 정지) → 날씨 굽기 · 파동장 → 구름 셰이더 컴파일 3회(첫 렌더 6개 5.3s · 1개 1.7s · 얼음 변형 4.3s). 큰 정지의 정체는 `animate` 한 프레임(`볼륨렌더`) 안의 셰이더 컴파일. 얼음 변형 컴파일은 제거(위). 남은 후보: 두 번째 1.7s 컴파일의 정체 확인, 첫 컴파일을 로딩 뒤로 미루기/쪼개기, 노이즈 굽기 · LUT 캐시.
 - **얼음 변형 고정 확인(2026-12-05)**: 스플래시 뒤 4.3s 재컴파일 사라짐. 시작은 여전히 27.5s(상한 25s 초과, stage=cloud). 구간: 장면생성 15.6s → 첫 렌더 컴파일 5.6s(6개) · 두 번째 1.7s(1개) → 날씨 텍스처 + 파동장 ≈ 15s(구름굽기) → 프리워밍 10s. 우선순위 후보: ① 시작에 첫 장면을 낮은 해상도(S 작게)로 먼저 보이고 뒤에서 승격 ② 노이즈 · LUT · 컴파일 쪼개기/캐시 ③ 천체(astro) 모드 장노출 합성 상시 정지(1s×반복) ④ 시각 변경 로딩 4~5s(날씨 굽기 반복).
 
+### 셰이더 프로그램 바이너리 캐시(2026-12-06)
+- 원인: 기기 시작의 큰 멈춤 대부분이 three 프로그램 컴파일·링크(구름 셰이더 원문 15만 자). Android EGL blob 캐시가 이 크기를 담지 않아 매 실행 다시 컴파일.
+- 해법: expo-gl 네이티브 패치(`patches/expo-gl@16.0.10.patch` → `node_modules/expo-gl/common/EXGLProgramCache.h`, `EXWebGLMethods.cpp` 의 shaderSource/compileShader/attach/bindAttrib/link/getShader* 가 거침). 키 = FNV-1a64(GL_RENDERER·GL_VERSION·셰이더 종류+원문·attrib 바인딩), 파일 머리에 두 번째 해시로 확인. 적중이면 셰이더는 컴파일하지 않고 COMPILE_STATUS=참·로그 빈 문자열로 답함.
+- 확인: `adb logcat -s EXGLProgCache` — 첫 실행 `miss … compile+link Nms, stored`, 두 번째 `hit … Nms`. 드라이버 갱신 시 키가 바뀌어 자동 재생성, 깨진 파일은 지우고 재컴파일.
+

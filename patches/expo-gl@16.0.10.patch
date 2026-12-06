@@ -1,0 +1,519 @@
+diff --git a/common/EXGLProgramCache.h b/common/EXGLProgramCache.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad2aff7aa1
+--- /dev/null
++++ b/common/EXGLProgramCache.h
+@@ -0,0 +1,365 @@
++// solar-path patch: GL program binary disk cache (Android).
++//
++// Huge three.js programs (cloud/atmosphere ~150k chars) take seconds to compile+link on
++// every launch because the Android EGL blob cache does not keep them. This keeps the
++// linked program binary on disk keyed by a hash of (renderer, driver version, shader
++// sources, attribute bindings). On a hit, glProgramBinary replaces compile+link; the
++// shaders are left uncompiled and their compile status/info log are answered as success.
++// On any failure it falls back to the normal compile+link path, so output is identical.
++// All functions run on the GL thread (inside batched ops).
++#pragma once
++
++#ifdef __ANDROID__
++
++#include <GLES3/gl3.h>
++#include <android/log.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <map>
++#include <mutex>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace expo {
++namespace gl_cpp {
++namespace progcache {
++
++#define EXGLPC_LOG(...) __android_log_print(ANDROID_LOG_INFO, "EXGLProgCache", __VA_ARGS__)
++
++struct ShaderState {
++  std::string source;
++  GLenum type = 0;
++  bool pending = false; // compileShader requested but not yet executed
++  bool satisfied = false; // its program was loaded from binary: report compile success
++};
++
++struct ProgramState {
++  std::vector<GLuint> shaders;
++  std::vector<std::pair<GLuint, std::string>> attribs;
++};
++
++struct State {
++  std::mutex mutex;
++  std::map<std::pair<const void *, GLuint>, ShaderState> shaders;
++  std::map<std::pair<const void *, GLuint>, ProgramState> programs;
++  std::string dir;
++  int enabled = -1; // -1 unknown, 0 no, 1 yes
++  std::string driverId;
++};
++
++inline State &state() {
++  static State s;
++  return s;
++}
++
++inline uint64_t fnv1a(uint64_t h, const void *data, size_t len) {
++  const unsigned char *p = static_cast<const unsigned char *>(data);
++  for (size_t i = 0; i < len; ++i) {
++    h ^= p[i];
++    h *= 1099511628211ULL;
++  }
++  return h;
++}
++
++inline uint64_t fnv1a(uint64_t h, const std::string &s) {
++  uint64_t n = s.size();
++  h = fnv1a(h, &n, sizeof(n));
++  return fnv1a(h, s.data(), s.size());
++}
++
++inline std::string cacheDirFromProc() {
++  FILE *f = fopen("/proc/self/cmdline", "rb");
++  if (!f) {
++    return "";
++  }
++  char buf[256] = {0};
++  size_t n = fread(buf, 1, sizeof(buf) - 1, f);
++  fclose(f);
++  buf[n] = 0;
++  std::string pkg(buf);
++  auto colon = pkg.find(':');
++  if (colon != std::string::npos) {
++    pkg = pkg.substr(0, colon);
++  }
++  if (pkg.empty()) {
++    return "";
++  }
++  std::string base = "/data/data/" + pkg + "/cache";
++  struct stat st;
++  if (stat(base.c_str(), &st) != 0) {
++    return "";
++  }
++  std::string dir = base + "/exgl_programs";
++  mkdir(dir.c_str(), 0700);
++  if (stat(dir.c_str(), &st) != 0) {
++    return "";
++  }
++  return dir;
++}
++
++// Must be called on the GL thread with the lock held.
++inline bool ensureEnabled(State &s) {
++  if (s.enabled >= 0) {
++    return s.enabled == 1;
++  }
++  s.enabled = 0;
++  GLint formats = 0;
++  glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formats);
++  if (formats <= 0) {
++    EXGLPC_LOG("disabled: no program binary formats");
++    return false;
++  }
++  s.dir = cacheDirFromProc();
++  if (s.dir.empty()) {
++    EXGLPC_LOG("disabled: no cache dir");
++    return false;
++  }
++  const char *renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
++  const char *version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
++  s.driverId = std::string("v1|") + (renderer ? renderer : "?") + "|" + (version ? version : "?");
++  s.enabled = 1;
++  EXGLPC_LOG("enabled: dir=%s driver=%s", s.dir.c_str(), s.driverId.c_str());
++  return true;
++}
++
++inline void onShaderSource(const void *ctx, GLuint shader, const char *src) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  auto &sh = s.shaders[{ctx, shader}];
++  sh.source = src;
++  sh.pending = false;
++  sh.satisfied = false;
++}
++
++// Returns true when the caller should NOT compile now (deferred until link).
++inline bool deferCompile(const void *ctx, GLuint shader) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  if (!ensureEnabled(s)) {
++    return false;
++  }
++  auto it = s.shaders.find({ctx, shader});
++  if (it == s.shaders.end()) {
++    return false;
++  }
++  GLint type = 0;
++  glGetShaderiv(shader, GL_SHADER_TYPE, &type);
++  it->second.type = static_cast<GLenum>(type);
++  it->second.pending = true;
++  it->second.satisfied = false;
++  return true;
++}
++
++// Compile a deferred shader if still pending (lock held).
++inline void compileIfPendingLocked(State &s, const void *ctx, GLuint shader) {
++  auto it = s.shaders.find({ctx, shader});
++  if (it != s.shaders.end() && it->second.pending) {
++    it->second.pending = false;
++    glCompileShader(shader);
++  }
++}
++
++// For getShaderParameter(COMPILE_STATUS) / getShaderInfoLog / getShaderSource.
++// Returns 1 if the shader was satisfied by a program binary (report success), else 0
++// after making sure a real compile happened.
++inline int resolveShaderQuery(const void *ctx, GLuint shader) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  auto it = s.shaders.find({ctx, shader});
++  if (it == s.shaders.end()) {
++    return 0;
++  }
++  if (it->second.satisfied) {
++    return 1;
++  }
++  compileIfPendingLocked(s, ctx, shader);
++  return 0;
++}
++
++inline void onAttach(const void *ctx, GLuint program, GLuint shader) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  s.programs[{ctx, program}].shaders.push_back(shader);
++}
++
++inline void onDetach(const void *ctx, GLuint program, GLuint shader) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  auto it = s.programs.find({ctx, program});
++  if (it == s.programs.end()) {
++    return;
++  }
++  auto &v = it->second.shaders;
++  for (auto i = v.begin(); i != v.end(); ++i) {
++    if (*i == shader) {
++      v.erase(i);
++      break;
++    }
++  }
++}
++
++inline void onBindAttrib(const void *ctx, GLuint program, GLuint index, const std::string &name) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  s.programs[{ctx, program}].attribs.emplace_back(index, name);
++}
++
++inline void onDeleteShader(const void *ctx, GLuint shader) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  s.shaders.erase({ctx, shader});
++}
++
++inline void onDeleteProgram(const void *ctx, GLuint program) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  s.programs.erase({ctx, program});
++}
++
++inline double msSince(std::chrono::steady_clock::time_point t0) {
++  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++}
++
++// Replaces glLinkProgram.
++inline void linkProgram(const void *ctx, GLuint program) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  auto pit = s.programs.find({ctx, program});
++  if (s.enabled != 1 || pit == s.programs.end()) {
++    if (pit != s.programs.end()) {
++      for (GLuint sh : pit->second.shaders) {
++        compileIfPendingLocked(s, ctx, sh);
++      }
++    }
++    glLinkProgram(program);
++    return;
++  }
++  ProgramState &ps = pit->second;
++
++  // Key: driver + each attached shader (type, source) + attribute bindings.
++  bool keyable = !ps.shaders.empty();
++  uint64_t h1 = 14695981039346656037ULL;
++  uint64_t h2 = 1469598103934665603ULL ^ 0x9e3779b97f4a7c15ULL;
++  h1 = fnv1a(h1, s.driverId);
++  h2 = fnv1a(h2, s.driverId);
++  size_t totalLen = 0;
++  for (GLuint sh : ps.shaders) {
++    auto it = s.shaders.find({ctx, sh});
++    if (it == s.shaders.end()) {
++      keyable = false;
++      break;
++    }
++    GLint type = 0;
++    glGetShaderiv(sh, GL_SHADER_TYPE, &type);
++    std::string t = std::to_string(type);
++    h1 = fnv1a(fnv1a(h1, t), it->second.source);
++    h2 = fnv1a(fnv1a(h2, t), it->second.source);
++    totalLen += it->second.source.size();
++  }
++  for (auto &a : ps.attribs) {
++    std::string t = std::to_string(a.first) + "=" + a.second;
++    h1 = fnv1a(h1, t);
++    h2 = fnv1a(h2, t);
++  }
++  if (!keyable) {
++    for (GLuint sh : ps.shaders) {
++      compileIfPendingLocked(s, ctx, sh);
++    }
++    glLinkProgram(program);
++    return;
++  }
++
++  char name[64];
++  snprintf(name, sizeof(name), "%016llx.bin", static_cast<unsigned long long>(h1));
++  std::string path = s.dir + "/" + name;
++  auto t0 = std::chrono::steady_clock::now();
++
++  // Try the cached binary. File: magic(4) h2(8) format(4) len(4) bytes.
++  FILE *f = fopen(path.c_str(), "rb");
++  if (f) {
++    bool ok = false;
++    uint32_t magic = 0, fmt = 0, len = 0;
++    uint64_t check = 0;
++    if (fread(&magic, 4, 1, f) == 1 && magic == 0x31504745u && fread(&check, 8, 1, f) == 1 &&
++        check == h2 && fread(&fmt, 4, 1, f) == 1 && fread(&len, 4, 1, f) == 1 && len > 0 &&
++        len < (256u << 20)) {
++      std::vector<char> bin(len);
++      if (fread(bin.data(), 1, len, f) == len) {
++        glProgramBinary(program, fmt, bin.data(), static_cast<GLsizei>(len));
++        GLint linked = 0;
++        glGetProgramiv(program, GL_LINK_STATUS, &linked);
++        ok = linked == GL_TRUE;
++      }
++    }
++    fclose(f);
++    if (ok) {
++      for (GLuint sh : ps.shaders) {
++        auto it = s.shaders.find({ctx, sh});
++        if (it != s.shaders.end() && it->second.pending) {
++          it->second.satisfied = true;
++        }
++      }
++      EXGLPC_LOG("hit %s src=%zu %.1fms", name, totalLen, msSince(t0));
++      return;
++    }
++    unlink(path.c_str());
++    EXGLPC_LOG("stale %s, recompiling", name);
++  }
++
++  // Miss: compile deferred shaders, link, store the binary.
++  for (GLuint sh : ps.shaders) {
++    auto it = s.shaders.find({ctx, sh});
++    if (it != s.shaders.end()) {
++      it->second.satisfied = false;
++    }
++    compileIfPendingLocked(s, ctx, sh);
++  }
++  glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
++  glLinkProgram(program);
++  GLint linked = 0;
++  glGetProgramiv(program, GL_LINK_STATUS, &linked);
++  double linkMs = msSince(t0);
++  if (linked != GL_TRUE) {
++    EXGLPC_LOG("miss %s link failed (not cached) %.1fms", name, linkMs);
++    return;
++  }
++  GLint binLen = 0;
++  glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &binLen);
++  if (binLen <= 0) {
++    EXGLPC_LOG("miss %s no binary %.1fms", name, linkMs);
++    return;
++  }
++  std::vector<char> bin(static_cast<size_t>(binLen));
++  GLenum fmt = 0;
++  GLsizei got = 0;
++  glGetProgramBinary(program, binLen, &got, &fmt, bin.data());
++  if (got <= 0) {
++    return;
++  }
++  std::string tmp = path + ".tmp";
++  FILE *w = fopen(tmp.c_str(), "wb");
++  if (!w) {
++    return;
++  }
++  uint32_t magic = 0x31504745u, fmt32 = fmt, len32 = static_cast<uint32_t>(got);
++  bool wok = fwrite(&magic, 4, 1, w) == 1 && fwrite(&h2, 8, 1, w) == 1 &&
++      fwrite(&fmt32, 4, 1, w) == 1 && fwrite(&len32, 4, 1, w) == 1 &&
++      fwrite(bin.data(), 1, len32, w) == len32;
++  wok = (fclose(w) == 0) && wok;
++  if (wok && rename(tmp.c_str(), path.c_str()) == 0) {
++    EXGLPC_LOG("miss %s src=%zu compile+link %.1fms, stored %d bytes", name, totalLen, linkMs, got);
++  } else {
++    unlink(tmp.c_str());
++  }
++}
++
++} // namespace progcache
++} // namespace gl_cpp
++} // namespace expo
++
++#endif // __ANDROID__
+diff --git a/common/EXWebGLMethods.cpp b/common/EXWebGLMethods.cpp
+index 66f87553c51d3cd2dfa427b76ae204a9704c92d5..b7a561dad9572e5694041a3aca3d9d99fb449d30 100644
+--- a/common/EXWebGLMethods.cpp
++++ b/common/EXWebGLMethods.cpp
+@@ -4,6 +4,13 @@
+ #include "EXJsiArgsTransform.h"
+ #include "EXWebGLMethodsHelpers.h"
+ #include "EXWebGLRenderer.h"
++#include "EXGLProgramCache.h"
++
++#ifdef __ANDROID__
++#define EXGLPC(x) x
++#else
++#define EXGLPC(x)
++#endif
+ 
+ #include <algorithm>
+ 
+@@ -883,8 +890,11 @@ NATIVE_METHOD(attachShader) {
+   CTX();
+   auto program = ARG(0, EXWebGLClass);
+   auto shader = ARG(1, EXWebGLClass);
+-  ctx->addToNextBatch(
+-      [=] { glAttachShader(ctx->lookupObject(program), ctx->lookupObject(shader)); });
++  ctx->addToNextBatch([=] {
++    GLuint p = ctx->lookupObject(program), sh = ctx->lookupObject(shader);
++    glAttachShader(p, sh);
++    EXGLPC(progcache::onAttach(ctx, p, sh));
++  });
+   return nullptr;
+ }
+ 
+@@ -895,6 +905,7 @@ NATIVE_METHOD(bindAttribLocation) {
+   auto name = ARG(2, std::string);
+   ctx->addToNextBatch([=, name{std::move(name)}] {
+     glBindAttribLocation(ctx->lookupObject(program), index, name.c_str());
++    EXGLPC(progcache::onBindAttrib(ctx, ctx->lookupObject(program), index, name));
+   });
+   return nullptr;
+ }
+@@ -902,7 +913,15 @@ NATIVE_METHOD(bindAttribLocation) {
+ NATIVE_METHOD(compileShader) {
+   CTX();
+   auto shader = ARG(0, EXWebGLClass);
+-  ctx->addToNextBatch([=] { glCompileShader(ctx->lookupObject(shader)); });
++  ctx->addToNextBatch([=] {
++    GLuint sh = ctx->lookupObject(shader);
++#ifdef __ANDROID__
++    if (progcache::deferCompile(ctx, sh)) {
++      return;
++    }
++#endif
++    glCompileShader(sh);
++  });
+   return nullptr;
+ }
+ 
+@@ -924,20 +943,29 @@ NATIVE_METHOD(createShader) {
+ 
+ NATIVE_METHOD(deleteProgram) {
+   CTX();
+-  return exglDeleteObject(ctx, ARG(0, EXWebGLClass), glDeleteProgram);
++  return exglDeleteObject(ctx, ARG(0, EXWebGLClass), [ctx](GLuint p) {
++    EXGLPC(progcache::onDeleteProgram(ctx, p));
++    glDeleteProgram(p);
++  });
+ }
+ 
+ NATIVE_METHOD(deleteShader) {
+   CTX();
+-  return exglDeleteObject(ctx, ARG(0, EXWebGLClass), glDeleteShader);
++  return exglDeleteObject(ctx, ARG(0, EXWebGLClass), [ctx](GLuint sh) {
++    EXGLPC(progcache::onDeleteShader(ctx, sh));
++    glDeleteShader(sh);
++  });
+ }
+ 
+ NATIVE_METHOD(detachShader) {
+   CTX();
+   auto program = ARG(0, EXWebGLClass);
+   auto shader = ARG(1, EXWebGLClass);
+-  ctx->addToNextBatch(
+-      [=] { glDetachShader(ctx->lookupObject(program), ctx->lookupObject(shader)); });
++  ctx->addToNextBatch([=] {
++    GLuint p = ctx->lookupObject(program), sh = ctx->lookupObject(shader);
++    glDetachShader(p, sh);
++    EXGLPC(progcache::onDetach(ctx, p, sh));
++  });
+   return nullptr;
+ }
+ 
+@@ -994,7 +1022,17 @@ NATIVE_METHOD(getShaderParameter) {
+   auto fShader = ARG(0, EXWebGLClass);
+   auto pname = ARG(1, GLenum);
+   GLint glResult;
+-  ctx->addBlockingToNextBatch([&] { glGetShaderiv(ctx->lookupObject(fShader), pname, &glResult); });
++  ctx->addBlockingToNextBatch([&] {
++    GLuint sh = ctx->lookupObject(fShader);
++#ifdef __ANDROID__
++    if (progcache::resolveShaderQuery(ctx, sh) == 1 &&
++        (pname == GL_COMPILE_STATUS || pname == GL_INFO_LOG_LENGTH)) {
++      glResult = pname == GL_COMPILE_STATUS ? GL_TRUE : 0;
++      return;
++    }
++#endif
++    glGetShaderiv(sh, pname, &glResult);
++  });
+   if (pname == GL_DELETE_STATUS || pname == GL_COMPILE_STATUS) {
+     return glResult == GL_TRUE;
+   } else {
+@@ -1039,6 +1077,11 @@ NATIVE_METHOD(getShaderInfoLog) {
+   std::string str;
+   ctx->addBlockingToNextBatch([&] {
+     GLuint obj = ctx->lookupObject(fObj);
++#ifdef __ANDROID__
++    if (progcache::resolveShaderQuery(ctx, obj) == 1) {
++      return;
++    }
++#endif
+     GLint length;
+     glGetShaderiv(obj, GL_INFO_LOG_LENGTH, &length);
+     str.resize(length > 0 ? length - 1 : 0);
+@@ -1074,7 +1117,13 @@ NATIVE_METHOD(isProgram) {
+ NATIVE_METHOD(linkProgram) {
+   CTX();
+   auto fProgram = ARG(0, EXWebGLClass);
+-  ctx->addToNextBatch([=] { glLinkProgram(ctx->lookupObject(fProgram)); });
++  ctx->addToNextBatch([=] {
++#ifdef __ANDROID__
++    progcache::linkProgram(ctx, ctx->lookupObject(fProgram));
++#else
++    glLinkProgram(ctx->lookupObject(fProgram));
++#endif
++  });
+   return nullptr;
+ }
+ 
+@@ -1084,7 +1133,9 @@ NATIVE_METHOD(shaderSource) {
+   auto str = ARG(1, std::string);
+   ctx->addToNextBatch([=, str{std::move(str)}] {
+     const char *cstr = str.c_str();
+-    glShaderSource(ctx->lookupObject(fShader), 1, &cstr, nullptr);
++    GLuint sh = ctx->lookupObject(fShader);
++    glShaderSource(sh, 1, &cstr, nullptr);
++    EXGLPC(progcache::onShaderSource(ctx, sh, cstr));
+   });
+   return nullptr;
+ }
