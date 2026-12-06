@@ -18,7 +18,7 @@ import { InteractionManager } from 'react-native';
 const SLOW_FRAME_MS = 33.5;
 const JANK_FRAME_MS = 100;
 const AUTO_END_CAP_MS = 6000;
-const MAX_LINES = 400;
+const MAX_LINES = 3000;
 
 type Meta = Record<string, string | number | boolean | null | undefined>;
 
@@ -247,6 +247,11 @@ export function perfReport(): string {
   // eslint-disable-next-line no-console
   console.log(text);
   return text;
+}
+
+/** 개발 패널 복사용: 앱 시작부터 지금까지 쌓인 성능 로그 + 요약. */
+export function perfCopyText(): string {
+  return `${lines.join('\n')}\n\n${perfReport()}`;
 }
 
 (globalThis as any).__perfReport = perfReport;

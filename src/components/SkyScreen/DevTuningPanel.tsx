@@ -43,6 +43,8 @@ import {
 } from '../../utils/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { volumetricStats } from '../../utils/volumetricGovernor';
+import * as Clipboard from 'expo-clipboard';
+import { perfCopyText } from '../../utils/appPerf';
 import { exportSceneJob } from '../VolumetricProbe/sceneExport';
 import { globeAssetSummary, globeAssetDetail } from '../IsolineMap/globeAssetStatus';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../VolumetricProbe/volumetricStatus';
@@ -232,6 +234,10 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 장면 내보내기 — 지금 장면(입력 · 옵션 · 시선)을 볼륨 하네스 작업 JSON 으로 공유 시트에 냄. 맥북 run-desktop.js 로 폰 화면 재현(2026-11-29). */}
         <TouchableOpacity onPress={() => { const j = exportSceneJob(); Share.share({ message: j ?? '장면 없음(볼륨 하늘이 아직 안 만들어짐)' }).catch(() => {}); }} style={styles.volChip}>
           <Text style={styles.volChipText}>장면 내보내기</Text>
+        </TouchableOpacity>
+        {/* 로딩·성능 로그 복사 — 앱 시작부터 지금까지(시작 · 날짜/장소 로딩 · 구름 생성 · 멈춤 감시). */}
+        <TouchableOpacity onPress={() => { Clipboard.setStringAsync(perfCopyText()).catch(() => {}); }} style={styles.volChip}>
+          <Text style={styles.volChipText}>로딩 로그 복사</Text>
         </TouchableOpacity>
         {/* 구름 빛 진단 보기(기본 끔): 눌러서 0→1→…→5→0. 폰 ↔ 맥북 같은 장면 단계별 비교(위키 cloud-lighting, 2026-11-30) */}
         <TouchableOpacity onPress={() => set({ volumetricCloudDebug: (cloudDebug + 1) % 11 })} style={chip(cloudDebug > 0)}>
