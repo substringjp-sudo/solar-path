@@ -776,8 +776,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   /** §129 지난 프레임에 볼륨 하늘을 깔았는가 — 바다 쌍둥이(거리·빛 판)는 그때만 그립니다(평소 구름 슬랩의 가림을 바꾸지 않게). */
   const volDrewRef = useRef(false);
   const volPendingRef = useRef(false);
-  /** 시작 첫 구름 장면을 낮은 해상도(S=128)로 먼저 보이고 뒤에서 승격하는 동안 참(2026-12-05). 이 동안은 프리워밍을 시작하지 않습니다. */
-  const startupUpgradePendingRef = useRef(false);
   const volBuildSeqRef = useRef(0);
   const prewarmedDayKeyRef = useRef('');
   const prewarmCancelRef = useRef<(() => void) | null>(null);
@@ -3486,12 +3484,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             const myBuildSeq = ++volBuildSeqRef.current;
             const tW = Date.now();
             const asyncSliceMs = isFirstCloudScene ? 8 : (isSlidingNow ? 4 : 10);
-            const progressiveStart = isFirstCloudScene && !isFast && ((skySettingsRef.current as { volumetricFastStart?: boolean }).volumetricFastStart ?? true);
-            const fastThis = isFast || progressiveStart;
-            if (progressiveStart) startupUpgradePendingRef.current = true;
-            const isUpgradeBake = startupUpgradePendingRef.current && !progressiveStart;
-            if (isUpgradeBake) setVolumetricStatus({ silentUpgrade: true });
-            vol.setSceneAsync(built.input, fastThis, asyncSliceMs, frac => {
+            vol.setSceneAsync(built.input, isFast, asyncSliceMs, frac => {
               if (volBuildSeqRef.current === myBuildSeq) {
                 setVolumetricStatus({ sceneProgress: frac });
               }
@@ -3505,14 +3498,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                 volSceneOriginRef.current = { latitude: vLat, longitude: vLon };
                 lastVolContMinRef.current = null;
                 setVolumetricStatus({ buildingScene: false, sceneProgress: 1, summary: built.summary + layerOpticsNote(built.input.layers, vol.physicsInfo()) });
-                if (progressiveStart) {
-                  // 거친(S=128) 첫 장면을 보여 시작 로딩을 끝내고, 다음 프레임에 제 해상도(S=256)로 조용히 다시 굽습니다.
-                  setVolumetricStatus({ prewarmDone: true });
-                  volKeyRef.current = '';
-                } else if (isUpgradeBake) {
-                  startupUpgradePendingRef.current = false;
-                  setVolumetricStatus({ silentUpgrade: false });
-                }
                 const g = built.genus;
                 lastVolSceneRef.current = built.obs ? {
                   t: vDate.toISOString(),
@@ -3531,7 +3516,6 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               } else {
                 setVolumetricStatus({ buildingScene: false });
               }
-              if (!applied && isUpgradeBake) { startupUpgradePendingRef.current = false; setVolumetricStatus({ silentUpgrade: false }); }
               if (__DEV__ && Date.now() - tW > 50) console.log(`[SkyScene] 볼륨 층 ${applied ? '바꿈' : '버림'} ${Date.now() - tW}ms`);
               requestRender(3);
             }).catch(e => {
@@ -3545,7 +3529,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }
         }
         // 시간 막대를 끄는 중에도 시작(다른 날로 넘어가면 그날을 곧바로 굽기 시작) — 저화질(도트) 모드에서는 24시간 백그라운드 사전 합성을 생략합니다.
-        if (!isLowSpec && live && volHasSceneRef.current && !volPendingRef.current && !startupUpgradePendingRef.current && vPath.length > 0 && vol.prewarmScenesAsync) {
+        if (!isLowSpec && live && volHasSceneRef.current && !volPendingRef.current && vPath.length > 0 && vol.prewarmScenesAsync) {
           startDayPrewarmIfNeeded(live, vol, vLat, vLon, vElev, vDate, vBucketMs, vPath, effectiveAz, effectiveElev, altitudeM);
         }
         // 프리워밍이 아예 돌지 않는 환경(저화질 · 날씨 없음 · 프리워밍 미지원)은 시작 로딩이 영원히 기다리지 않게 "끝남"으로 표시.
