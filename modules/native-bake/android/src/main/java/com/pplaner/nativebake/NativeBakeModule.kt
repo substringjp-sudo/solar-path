@@ -15,6 +15,8 @@ class NativeBakeModule : Module() {
   private external fun nativeInfo(): String
   private external fun nativeBench(s: Int): DoubleArray
   private external fun nativeStratiform(s: Int, tileKm: Double, seed: Double, su: Double, sv: Double, dzKm: Double, flowN: Double, wu: Double, wv: Double): ByteArray
+  private external fun nativeCirrus(s: Int, params: DoubleArray): ByteArray?
+  private external fun nativeBakeWeather(s: Int, scalars: DoubleArray, layerSpecs: DoubleArray): ByteArray?
 
   override fun definition() = ModuleDefinition {
     Name("NativeBake")
@@ -24,6 +26,12 @@ class NativeBakeModule : Module() {
     // p = [tileKm, seed, su, sv, dzKm, flowN, wu, wv] (Expo 함수 인자는 8개까지라 묶어서 받음)
     AsyncFunction("stratiform") { s: Int, p: List<Double> ->
       nativeStratiform(s, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7])
+    }
+    AsyncFunction("cirrus") { s: Int, p: List<Double> ->
+      nativeCirrus(s, p.toDoubleArray())
+    }
+    AsyncFunction("bakeWeather") { s: Int, scalars: List<Double>, layerSpecs: List<Double> ->
+      nativeBakeWeather(s, scalars.toDoubleArray(), layerSpecs.toDoubleArray())
     }
   }
 }

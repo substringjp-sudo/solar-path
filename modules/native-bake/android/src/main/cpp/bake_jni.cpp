@@ -47,6 +47,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 }
 
 #include "stratiform.h"
+#include "flow_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언).
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobject, jint S, jdouble tileKm, jdouble seed,
@@ -55,5 +56,39 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobje
   bake::stratiformRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, wv, out.data());
   jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 권운 원시장 → float32 바이트(S*S*4). params = [tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCirrus(JNIEnv* env, jobject, jint S, jdoubleArray paramsArr) {
+  if (!paramsArr || env->GetArrayLength(paramsArr) < 10) return nullptr;
+  jdouble* p = env->GetDoubleArrayElements(paramsArr, nullptr);
+  std::vector<float> out((size_t)S * S);
+  bake::cirrusRaw(S, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], out.data());
+  env->ReleaseDoubleArrayElements(paramsArr, p, JNI_ABORT);
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 통합 날씨 RGBA 굽기 → S*S*4 바이트 + 25바이트 꼬리(bakedMask 1B + s90/hoursUsed/umax double[3]).
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBakeWeather(JNIEnv* env, jobject, jint S, jdoubleArray scalarsArr, jdoubleArray layerSpecsArr) {
+  if (!scalarsArr || !layerSpecsArr || env->GetArrayLength(scalarsArr) < 27 || env->GetArrayLength(layerSpecsArr) < 4 * bake::LAYER_SPEC_STRIDE) {
+    return nullptr;
+  }
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  jdouble* ls = env->GetDoubleArrayElements(layerSpecsArr, nullptr);
+  size_t rgbaLen = (size_t)S * S * 4;
+  std::vector<uint8_t> out(rgbaLen + 25);
+  auto res = bake::bakeWeatherRgba(S, sc, ls, out.data());
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+  env->ReleaseDoubleArrayElements(layerSpecsArr, ls, JNI_ABORT);
+  out[rgbaLen] = (uint8_t)res.bakedMask;
+  double meta[3] = { res.s90, res.hoursUsed, res.umax };
+  std::memcpy(out.data() + rgbaLen + 1, meta, 24);
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }

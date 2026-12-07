@@ -1189,6 +1189,8 @@ function* genusWeatherSteps(
   stats: { s90?: number; hoursUsed?: number; umax?: number; stage?: string; hits?: string[] } = {},
   /** 네이티브(C++)가 미리 계산해 둔 판구름 원시장(층 번호 → S×S float32). 있으면 JS 계산을 건너뜀 — 값은 같음(맥북 비교 0 칸 차이). */
   preRaw?: Map<number, Float32Array>,
+  /** 네이티브(C++)가 이미 RGBA 채널까지 굽기를 끝낸 비트마스크(1<<k). */
+  skipMask = 0,
 ): Generator<void, void, void> {
   const ROWS = 16;
   // 계측: 몰아 주는 쪽(makeGenusWeatherAsync)이 조각 시간을 지금 단계 이름으로 나눠 셉니다. 캐시 적중은 hits 에.
@@ -1196,6 +1198,7 @@ function* genusWeatherSteps(
   // §130 흐름 핵은 장면당 하나 — 첫 흐름 층에서 늦게 만들어 모든 층이 같은 변위 지도를 씁니다.
   let core: FlowCore | null = null;
   for (let k = 0; k < plainCover.length; k++) {
+    if ((skipMask & (1 << k)) !== 0) continue;
     const c = plainCover[k];
     if (!(c > 0) || k > 3 || layers[k]) continue;
     stats.stage = '기본잡음';
@@ -1210,6 +1213,7 @@ function* genusWeatherSteps(
     for (let i = 0; i < S * S; i++) data[i * 4 + k] = Math.round(Math.min(1, Math.max(0, 0.5 + (v[i] - th) * 2)) * 255);
   }
   for (let k = 0; k < layers.length; k++) {
+    if ((skipMask & (1 << k)) !== 0) continue;
     const L = layers[k];
     if (!L || !(L.cover > 0) || k > 3) continue;
     // Note: 3D wave 레이어는 근거리 셰이더에서 R 채널을 덮어쓰지만, 원거리 2D(far2D) 및 macroThresholdTable LUT는
@@ -1443,7 +1447,94 @@ export function makeGenusWeather(
   return tex;
 }
 
-/** 판구름(층운형 흐름 층)의 원시장을 네이티브로 미리 계산. 모듈이 없거나 캐시에 이미 있으면 그 층은 건너뜀. */
+const NATIVE_GENUS_IDX: Record<GenusKey, number> = {
+  cu: 0, cg: 1, cb: 2, ci: 3, cs: 4, st: 5, as: 6, ns: 7, sc: 8, ac: 9, cbanvil: 10,
+};
+
+function packWeatherForNative(
+  layers: (GenusLayer | null)[], tileKm: number, seed: number, plainCover: number[], flow: FlowSceneParams | null,
+): { scalars: number[]; layerSpecs: number[] } {
+  const scalars: number[] = new Array(27).fill(0);
+  scalars[0] = tileKm;
+  scalars[1] = seed;
+  scalars[2] = flow ? 1 : 0;
+  if (flow) {
+    scalars[3] = flow.seed;
+    scalars[4] = flow.n;
+    scalars[5] = flow.steps;
+    scalars[6] = flow.hours;
+    scalars[7] = flow.vrms;
+    scalars[8] = flow.specPow;
+    scalars[9] = flow.kmax;
+    scalars[10] = flow.psiEvery;
+    scalars[11] = flow.windDeg;
+    scalars[12] = flow.aniso;
+    scalars[13] = flow.rollDeg ?? 0;
+    scalars[14] = flow.qPow;
+    scalars[15] = flow.kq;
+    scalars[16] = flow.qCorr;
+    scalars[17] = flow.qMode ?? 0;
+    scalars[18] = flow.qN ?? 128;
+    scalars[19] = flow.qH ?? 0.5;
+    scalars[20] = flow.qC1 ?? 0.1;
+    scalars[21] = flow.qA ?? 0.6;
+    scalars[22] = flow.qLog ?? 0.5;
+    scalars[23] = flow.s90 ?? 0;
+    scalars[24] = flow.hoursMin ?? 0.25;
+    scalars[25] = flow.hoursMax ?? 1.2;
+    scalars[26] = flow.spectralSigmaKm ?? 0;
+  }
+  const layerSpecs: number[] = new Array(4 * 32).fill(0);
+  for (let k = 0; k < 4; k++) {
+    const off = k * 32;
+    const L = layers[k] ?? null;
+    layerSpecs[off + 3] = plainCover[k] ?? 0;
+    layerSpecs[off + 5] = L ? 1 : 0;
+    if (!L || !(L.cover > 0)) continue;
+    const useFlow = !!flow && (fp(L, 'flow') ?? 0) > 0;
+    const laminar = useFlow && (fp(L, 'flowLaminar') ?? 0) > 0;
+    const isSkel = !!(L.opts?.skeleton && (L.genus === 'cu' || L.genus === 'cg'));
+    const mode = isSkel ? 4 : (laminar ? (L.genus === 'ci' ? 2 : 1) : (useFlow ? 3 : 4));
+    const o = (L.opts ?? {}) as Record<string, number | string | undefined>;
+    const tGenus = (typeof o.tileGenus === 'string' && o.tileGenus ? o.tileGenus : L.genus) as GenusKey;
+    const lseed = (typeof o.seed === 'number' ? o.seed : seed + k * 1000);
+    const tSeed = ((lseed % 4) + 4) % 4;
+    const w = flowLayerWeightsOf(L.opts ?? {}, L.genus, tileKm, 0, L.opts?.shearDzKm ?? 2);
+    layerSpecs[off + 0] = mode;
+    layerSpecs[off + 1] = NATIVE_GENUS_IDX[tGenus] ?? 0;
+    layerSpecs[off + 2] = L.cover;
+    layerSpecs[off + 4] = useFlow ? 1 : 0;
+    layerSpecs[off + 6] = lseed;
+    layerSpecs[off + 7] = tSeed;
+    layerSpecs[off + 8] = fp(L, 'flowSeed') ?? seed;
+    layerSpecs[off + 9] = Number(o.shearU ?? 0);
+    layerSpecs[off + 10] = Number(o.shearV ?? 0);
+    layerSpecs[off + 11] = Number(o.shearDzKm ?? 2);
+    layerSpecs[off + 12] = Number(o.flowN ?? 0.01);
+    layerSpecs[off + 13] = Number(o.windU ?? 0);
+    layerSpecs[off + 14] = Number(o.windV ?? 0);
+    layerSpecs[off + 15] = param(L, 'windDeg') ?? 30;
+    layerSpecs[off + 16] = fp(L, 'flowVeil') ?? 0.25;
+    layerSpecs[off + 17] = Math.max(64, Math.round(fp(L, 'flowTemplateRes') ?? 128));
+    layerSpecs[off + 18] = w.wQ;
+    layerSpecs[off + 19] = w.wZ;
+    layerSpecs[off + 20] = w.wT;
+    layerSpecs[off + 21] = w.wW;
+    layerSpecs[off + 22] = w.lag;
+    layerSpecs[off + 23] = w.disp ?? 1;
+    layerSpecs[off + 24] = w.waveK[0];
+    layerSpecs[off + 25] = w.waveK[1];
+    layerSpecs[off + 26] = w.wavePhase;
+    layerSpecs[off + 27] = fp(L, 'flowDPow') ?? FLOW_D_POW;
+    layerSpecs[off + 28] = param(L, 'domePow');
+    layerSpecs[off + 29] = param(L, 'topQuantile') ?? 0.997;
+    layerSpecs[off + 30] = param(L, 'absolute') ? 1 : 0;
+    layerSpecs[off + 31] = (L.genus === 'ci' || L.genus === 'cs') ? 1 : 0;
+  }
+  return { scalars, layerSpecs };
+}
+
+/** 판구름(층운형 + 권운)의 원시장을 네이티브로 미리 계산(구버전 APK 폴백 경로). */
 async function nativePrecomputeStratiform(
   layers: (GenusLayer | null)[], S: number, tileKm: number, seed: number, flow: FlowSceneParams | null,
 ): Promise<Map<number, Float32Array> | undefined> {
@@ -1454,11 +1545,14 @@ async function nativePrecomputeStratiform(
   const out = new Map<number, Float32Array>();
   for (let k = 0; k < layers.length; k++) {
     const L = layers[k];
-    if (!L || !(L.cover > 0) || k > 3 || L.genus === 'ci') continue;
+    if (!L || !(L.cover > 0) || k > 3) continue;
     if (!((fp(L, 'flow') ?? 0) > 0) || !((fp(L, 'flowLaminar') ?? 0) > 0)) continue;
     if (layerBaseFieldCache.has(layerPatternKey(L, S, tileKm, seed, k, flow))) continue;
     const o = (L.opts ?? {}) as Record<string, number | undefined>;
-    const raw = await nb.nativeStratiformRaw(S, tileKm, (fp(L, 'flowSeed') ?? seed) + k * 101, o.shearU ?? 0, o.shearV ?? 0, o.shearDzKm ?? 2, o.flowN ?? 0.01, o.windU ?? 0, o.windV ?? 0);
+    const fSeed = (fp(L, 'flowSeed') ?? seed) + k * 101;
+    const raw = L.genus === 'ci'
+      ? await nb.nativeCirrusRaw(S, tileKm, fSeed, o.shearU ?? 0, o.shearV ?? 0, o.shearDzKm ?? 2, o.flowN ?? 0.01, o.windU ?? 0, o.windV ?? 0, param(L, 'windDeg') ?? 30, fp(L, 'flowVeil') ?? 0.25)
+      : await nb.nativeStratiformRaw(S, tileKm, fSeed, o.shearU ?? 0, o.shearV ?? 0, o.shearDzKm ?? 2, o.flowN ?? 0.01, o.windU ?? 0, o.windV ?? 0);
     if (raw) out.set(k, raw);
   }
   return out.size ? out : undefined;
@@ -1476,15 +1570,45 @@ export async function makeGenusWeatherAsync(
   // 조각 길이는 함수로도 받음 — 미리 굽기가 끄는 동안 짧게, 손을 떼면 길게(같은 굽기를 이어서).
   const slice = typeof sliceMs === 'function' ? sliceMs : () => sliceMs;
   const data = new Uint8Array(S * S * 4);
-  const stats: { stage?: string; hits?: string[] } = {};
+  const stats: { s90?: number; hoursUsed?: number; umax?: number; stage?: string; hits?: string[] } = {};
   const stageMs: Record<string, number> = {};
-  // 판구름 원시장은 C++(여러 코어)에서 JS 스레드 밖으로 미리 — 못 하면 undefined 로 JS 가 그대로 계산.
+  const activeCount = Math.max(1, layers.filter(L => L && L.cover > 0).length);
+
+  // 1순위: C++ 멀티스레드 통합 날씨 굽기 (판구름·권운·흐름핵·템플릿·합성·번짐·순위 한 번에)
+  let skipMask = 0;
+  try {
+    const nb = require('../../../modules/native-bake') as typeof import('../../../modules/native-bake');
+    if (nb.isNativeBakeAvailable()) {
+      const tNatAll = Date.now();
+      const packed = packWeatherForNative(layers, tileKm, seed, plainCover, flow);
+      const natRes = await nb.nativeBakeWeatherRaw(S, packed.scalars, packed.layerSpecs);
+      if (cancelled()) return null;
+      if (natRes) {
+        const natMs = Date.now() - tNatAll;
+        data.set(natRes.rgba);
+        skipMask = natRes.bakedMask;
+        if (flow && natRes.hoursUsed > 0) {
+          stats.s90 = natRes.s90;
+          stats.hoursUsed = natRes.hoursUsed;
+          stats.umax = natRes.umax;
+        }
+        perfMark('날씨굽기:네이티브 전체', { ms: natMs, mask: skipMask, S, n: flow?.n ?? 0, 층: activeCount });
+        if (skipMask === 15) {
+          onProgress?.(1);
+          const tex = weatherTexture(data, S);
+          tex.userData = { ...(tex.userData ?? {}), flow: stats };
+          return tex;
+        }
+      }
+    }
+  } catch { /* 폴백 */ }
+
+  // 2순위 (구버전 네이티브 또는 일부 non-flow 층 남음): 판구름/권운 원시장 선계산 + 남은 채널 JS 계산
   const tNative = Date.now();
   const preRaw = await nativePrecomputeStratiform(layers, S, tileKm, seed, flow);
   if (preRaw) perfMark('날씨굽기:네이티브 판구름', { ms: Date.now() - tNative, 층: Array.from(preRaw.keys()).join(','), S });
   if (cancelled()) return null;
-  const it = genusWeatherSteps(data, layers, S, tileKm, seed, plainCover, flow, stats, preRaw);
-  const activeCount = Math.max(1, layers.filter(L => L && L.cover > 0).length);
+  const it = genusWeatherSteps(data, layers, S, tileKm, seed, plainCover, flow, stats, preRaw, skipMask);
   const estYields = Math.max(10, activeCount * (flow ? 18 : 10));
   let yields = 0;
   let t0 = Date.now();
@@ -2941,5 +3065,29 @@ export async function nativeStratiformSelfTest(): Promise<string> {
   if (!raw) return `네이티브 결과 없음(받은 값 모양 불일치) JS ${jsMs}ms`;
   let diff = 0;
   for (let i = 0; i < js.length; i++) if (js[i] !== raw[i]) diff++;
-  return `판구름 256²: JS ${jsMs}ms, 네이티브 ${nMs}ms(호출 왕복 포함), 다른 칸 ${diff}/${js.length}`;
+  let flowLine = '';
+  try {
+    const flLayers: (GenusLayer | null)[] = [
+      { genus: 'sc', cover: 0.62, opts: { flowSeed: 5511, windU: 22, windV: -12, shearU: 8, shearV: 4 } },
+      { genus: 'ac', cover: 0.45, opts: { flowSeed: 5511, windU: 40, windV: 10, shearU: 15, shearV: -10 } },
+      { genus: 'ci', cover: 0.55, opts: { flowSeed: 5511, windU: 80, windV: 25, shearU: 45, shearV: -20, flowVeil: 0.2 } },
+      null,
+    ];
+    const fl: FlowSceneParams = { ...FLOW_DEFAULTS, seed: 5511, windDeg: 290, aniso: 1.4 };
+    const t2 = Date.now();
+    const jsTex = makeGenusWeather(flLayers, 256, 24, 7, [0, 0, 0, 0.35], fl);
+    const jsFMs = Date.now() - t2;
+    const packed = packWeatherForNative(flLayers, 24, 7, [0, 0, 0, 0.35], fl);
+    const t3 = Date.now();
+    const nat = await nb.nativeBakeWeatherRaw(256, packed.scalars, packed.layerSpecs);
+    const nFMs = Date.now() - t3;
+    if (!nat) { flowLine = ' | 통합날씨: 미지원'; }
+    else {
+      const jsB = jsTex.image.data as Uint8Array;
+      let fDiff = 0;
+      for (let i = 0; i < jsB.length; i++) if (jsB[i] !== nat.rgba[i]) fDiff++;
+      flowLine = ` | 통합날씨(4층 256²): JS ${jsFMs}ms, 네이티브 ${nFMs}ms, 다른 바이트 ${fDiff}/${jsB.length}`;
+    }
+  } catch (e) { flowLine = ` | 통합날씨 실패 ${String(e)}`; }
+  return `판구름 256²: JS ${jsMs}ms, 네이티브 ${nMs}ms(호출 왕복 포함), 다른 칸 ${diff}/${js.length}${flowLine}`;
 }

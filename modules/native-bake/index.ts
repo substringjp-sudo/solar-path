@@ -9,6 +9,8 @@ interface NativeBakeNative {
   /** [1스레드 ms, 여러 스레드 ms, 검산값] */
   bench(size: number): Promise<number[]>;
   stratiform(S: number, p: number[]): Promise<unknown>;
+  cirrus(S: number, p: number[]): Promise<unknown>;
+  bakeWeather(S: number, scalars: number[], layerSpecs: number[]): Promise<unknown>;
 }
 
 const Native = requireOptionalNativeModule<NativeBakeNative>('NativeBake');
@@ -21,15 +23,21 @@ export async function nativeBakeBench(size = 512): Promise<{ oneMs: number; many
   return { oneMs: r[0], manyMs: r[1], check: r[2] };
 }
 
-/** 받은 값(Uint8Array · ArrayBuffer · 숫자 배열 중 무엇이든)을 float32 S×S 로. 모양이 틀리면 null. */
-function toFloat32(res: unknown, n: number): Float32Array | null {
+function toBytes(res: unknown, expectedByteLen: number): Uint8Array | null {
   let bytes: Uint8Array | null = null;
   if (res instanceof Uint8Array) bytes = res;
   else if (res instanceof ArrayBuffer) bytes = new Uint8Array(res);
   else if (ArrayBuffer.isView(res)) bytes = new Uint8Array((res as ArrayBufferView).buffer, (res as ArrayBufferView).byteOffset, (res as ArrayBufferView).byteLength);
   else if (Array.isArray(res)) bytes = Uint8Array.from(res as number[]);
-  if (!bytes || bytes.length !== n * 4) return null;
-  const copy = new Uint8Array(bytes.length);   // 정렬을 보장하려고 복사(256KB)
+  if (!bytes || bytes.length !== expectedByteLen) return null;
+  return bytes;
+}
+
+/** 받은 바이트를 정렬된 float32 n 칸으로. 모양이 틀리면 null. */
+function toFloat32(res: unknown, n: number): Float32Array | null {
+  const bytes = toBytes(res, n * 4);
+  if (!bytes) return null;
+  const copy = new Uint8Array(bytes.length);
   copy.set(bytes);
   return new Float32Array(copy.buffer);
 }
@@ -41,6 +49,47 @@ export async function nativeStratiformRaw(
   if (!Native) return null;
   try {
     return toFloat32(await Native.stratiform(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv]), S * S);
+  } catch {
+    return null;
+  }
+}
+
+/** 권운 원시장 S×S(float32). 모듈이 없거나 실패하면 null. */
+export async function nativeCirrusRaw(
+  S: number, tileKm: number, seed: number, su: number, sv: number, dzKm: number, flowN: number, wu: number, wv: number, fbDeg: number, veil: number,
+): Promise<Float32Array | null> {
+  if (!Native?.cirrus) return null;
+  try {
+    return toFloat32(await Native.cirrus(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil]), S * S);
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeWeatherBakeOut {
+  rgba: Uint8Array;
+  bakedMask: number;
+  s90: number;
+  hoursUsed: number;
+  umax: number;
+}
+
+/** 통합 날씨 RGBA 굽기 (S×S×4 + 메타 25바이트). 실패/미지원 시 null. */
+export async function nativeBakeWeatherRaw(
+  S: number, scalars: number[], layerSpecs: number[],
+): Promise<NativeWeatherBakeOut | null> {
+  if (!Native?.bakeWeather) return null;
+  try {
+    const rgbaLen = S * S * 4;
+    const raw = toBytes(await Native.bakeWeather(S, scalars, layerSpecs), rgbaLen + 25);
+    if (!raw) return null;
+    const rgba = new Uint8Array(rgbaLen);
+    rgba.set(raw.subarray(0, rgbaLen));
+    const bakedMask = raw[rgbaLen];
+    const metaCopy = new Uint8Array(24);
+    metaCopy.set(raw.subarray(rgbaLen + 1, rgbaLen + 25));
+    const meta = new Float64Array(metaCopy.buffer);
+    return { rgba, bakedMask, s90: meta[0], hoursUsed: meta[1], umax: meta[2] };
   } catch {
     return null;
   }

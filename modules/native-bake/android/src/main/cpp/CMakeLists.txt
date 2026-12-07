@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(nativebake CXX)
+add_library(nativebake SHARED bake_jni.cpp)
+target_compile_options(nativebake PRIVATE -O3 -fno-fast-math -ffp-contract=off)
+find_library(log-lib log)
+target_link_libraries(nativebake ${log-lib})

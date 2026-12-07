@@ -24,6 +24,8 @@ google-services.json
 !tools/genus-ruler/oro/oro-test.txt
 # regime 동결 파일(RULER-regime §10.2 `regime-test.py`(+ 결과)) — 커밋 대상이라 예외
 !tools/genus-ruler/regime/regime-test.txt
+# CMake 빌드 정의 — *.txt 규칙에 걸려 예외
+!modules/native-bake/android/src/main/cpp/CMakeLists.txt
 
 # Builds and Temp Files
 *.apk
