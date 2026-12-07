@@ -82,6 +82,10 @@ const FRAG = [
 ].join('\n');
 
 export interface ExposureMeter {
+  /** 지난 프레임에 그려 둔 16×16 줄이기 결과만 읽습니다(`composer.render` 앞에 호출해 현재 프레임 GPU 패스 대기를 피함). */
+  readPending(renderer: WebGLRenderer): void;
+  /** 매 `every` 프레임마다 16×16 줄이기 그리기만 큐에 넣습니다(`composer.render` 뒤에 호출). */
+  capture(renderer: WebGLRenderer, src: Texture): void;
   /** 지난 프레임에 그린 줄이기 결과를 읽고, 매 `every` 프레임마다 새로 그림. 결과는 `lastLum()`. */
   measure(renderer: WebGLRenderer, src: Texture): void;
   /** 가장 최근 읽은 화면 평균 휘도(선형). 아직 없으면 null. */
@@ -104,22 +108,30 @@ export function createExposureMeter(every = 8): ExposureMeter {
   const cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const buf = new Uint8Array(METER_N * METER_N * 4);
   let frame = 0, drawn = false, lum: number | null = null, fresh = false;
+  const readPending = (renderer: WebGLRenderer) => {
+    // 지난 프레임에 그려 둔 16×16 을 이번 프레임 처음에 읽습니다(동기 읽기이지만 GPU 가 이미 끝낸 뒤라 멈춤이 거의 없음).
+    // 비동기 읽기(readRenderTargetPixelsAsync)는 맥북 Chrome(ANGLE Metal)에서 0 만 돌려줘 쓰지 않습니다.
+    if (!drawn) return;
+    renderer.readRenderTargetPixels(rt, 0, 0, METER_N, METER_N, buf);
+    drawn = false;
+    lum = meterLumOf(buf);
+    fresh = true;
+  };
+  const capture = (renderer: WebGLRenderer, src: Texture) => {
+    if ((frame++ % every) !== 0) return;
+    const prevT = renderer.getRenderTarget(), prevAuto = renderer.autoClear;
+    mat.uniforms.tSrc.value = src;
+    renderer.setRenderTarget(rt); renderer.autoClear = false;
+    renderer.render(scene, cam);
+    renderer.setRenderTarget(prevT); renderer.autoClear = prevAuto;
+    drawn = true;
+  };
   return {
+    readPending,
+    capture,
     measure(renderer, src) {
-      // 지난 프레임에 그려 둔 16×16 을 이번 프레임 처음에 읽습니다(동기 읽기이지만 GPU 가 이미 끝낸 뒤라 멈춤이 거의 없음).
-      // 비동기 읽기(readRenderTargetPixelsAsync)는 맥북 Chrome(ANGLE Metal)에서 0 만 돌려줘 쓰지 않습니다.
-      if (drawn) {
-        renderer.readRenderTargetPixels(rt, 0, 0, METER_N, METER_N, buf);
-        drawn = false;
-        lum = meterLumOf(buf); fresh = true;
-      }
-      if ((frame++ % every) !== 0) return;
-      const prevT = renderer.getRenderTarget(), prevAuto = renderer.autoClear;
-      mat.uniforms.tSrc.value = src;
-      renderer.setRenderTarget(rt); renderer.autoClear = false;
-      renderer.render(scene, cam);
-      renderer.setRenderTarget(prevT); renderer.autoClear = prevAuto;
-      drawn = true;
+      readPending(renderer);
+      capture(renderer, src);
     },
     lastLum: () => lum,
     takeFresh: () => { const f = fresh; fresh = false; return f; },

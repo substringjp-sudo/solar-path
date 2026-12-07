@@ -5258,30 +5258,35 @@ const ckpt = (label: string) => {
     renderToTexture: dt => {
       stepSunBake();
       stepSunSpot(dt);
+      const meterActive = exposureMode !== 'manual' && lastInput && lastInput.exposure == null;
+      if (meterActive) {
+        // 직전 프레임에 구워 둔 16×16 결과를 composer.render(dt) 전에 읽어 현재 프레임 GPU 패스 완료를 기다리지 않게 합니다.
+        exposureMeter.readPending(renderer);
+        const lum = exposureMeter.lastLum();
+        if (lum != null && exposureMeter.takeFresh()) {
+          volumetricStats.meterLum = lum;
+          if (exposureMode === 'metered') {
+            // 적분 제어: 보정 배율에 (목표/측정)^세기 를 곱해 목표 쪽으로, 시정수로 부드럽게. 표 노출 기준 ±2 EV 로 묶음.
+            // 해가 지평선 아래 깊이 내려가면(밤) 측광을 서서히 끔 — 밤은 표 노출이 어둡게 맞춰 둔 값이라 밤 화면을 밝히지 않게.
+            const tgt = Math.max(METER_GAIN_MIN, Math.min(METER_GAIN_MAX, meterGain * meterTargetGain(lum)));
+            const w = Math.max(0, Math.min(1, (lastTrueSunAlt + 8.5) / 4.0));
+            const goal = Math.pow(tgt, w);
+            meterGain = meterSmooth(meterGain, goal, Math.max(dt, 0.12));
+            volumetricStats.meterGain = meterGain;
+            const exposure = exposureFor(lastSunAltForLight, lastInput!);
+            renderer.toneMappingExposure = exposure;
+            last = { sunAltDeg: lastSunAltForLight, exposure };
+          }
+        }
+      }
       if ((samplerProbeN++ & 127) === 0) probeSamplers();
       (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = 1 / Math.max(0.05, clouds.resolutionScale);
       const prevAutoClear = renderer.autoClear;
       tonePass.renderToScreen = false; setCloudAlphaOut(true); composer.render(dt);
       renderer.autoClear = prevAutoClear;
       const outTex = (composer.inputBuffer as unknown as { texture: Texture }).texture;
-      if (exposureMode !== 'manual' && lastInput && lastInput.exposure == null) {
-        exposureMeter.measure(renderer, outTex);
-        const lum = exposureMeter.lastLum();
-        if (lum != null && exposureMeter.takeFresh()) {
-          volumetricStats.meterLum = lum;
-          if (exposureMode === 'metered') {
-          // 적분 제어: 보정 배율에 (목표/측정)^세기 를 곱해 목표 쪽으로, 시정수로 부드럽게. 표 노출 기준 ±2 EV 로 묶음.
-          // 해가 지평선 아래 깊이 내려가면(밤) 측광을 서서히 끔 — 밤은 표 노출이 어둡게 맞춰 둔 값이라 밤 화면을 밝히지 않게.
-          const tgt = Math.max(METER_GAIN_MIN, Math.min(METER_GAIN_MAX, meterGain * meterTargetGain(lum)));
-          const w = Math.max(0, Math.min(1, (lastTrueSunAlt + 8.5) / 4.0));
-          const goal = Math.pow(tgt, w);
-          meterGain = meterSmooth(meterGain, goal, Math.max(dt, 0.12));
-          volumetricStats.meterGain = meterGain;
-          const exposure = exposureFor(lastSunAltForLight, lastInput);
-          renderer.toneMappingExposure = exposure;
-          last = { sunAltDeg: lastSunAltForLight, exposure };
-          }
-        }
+      if (meterActive) {
+        exposureMeter.capture(renderer, outTex);
       }
       return outTex;
     },

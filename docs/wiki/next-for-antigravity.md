@@ -25,7 +25,7 @@
 4. **완료 — 구름 셰이더 재컴파일 4→1회 축소.** `withDeferredVariantRefresh` (`cloudGenus.ts` · `volumetricScene.ts`).
 5. **완료 — 프리워밍 JS 정지 5.2~7.4s 해결.** `overlayPrewarm`을 `!isStartupPrewarmBoost() && prewarmDone` 이후로 연기 + `ensureVolumetricInstance` 초기 옵션 전달 (`SkyScene3D.tsx`).
 6. **완료 — 합성기 생성 GL 막힘 호출 축소.** `expo-gl` `EXGLProgramCache.h` / `EXWebGLMethods.cpp`에 프로그램/셰이더 리플렉션 캐시 추가 + `volumetricScene.ts` 불필요한 `yieldGpuFrame` 제거.
-7. **노출 측광 readPixels 2.3s**(`exposureMeter.measure`, 시작 중 GPU 대기). 원인: `renderToTexture`에서 `composer.render(dt)` 직후에 `readPixels`를 불러 현재 프레임 GPU 패스를 동기 대기. **이전 프레임 결과를 `composer.render(dt)` 앞에서 읽고 다운샘플 그리기만 뒤에서 수행하는 순서 변경안 사용자 확인 대기 중.**
+7. **완료 — 노출 측광 `readPixels` 2.3s**(`exposureMeter.ts` · `volumetricScene.ts`). `readPending(renderer)`를 `composer.render(dt)` 앞에서 실행해 직전 프레임 16×16 타깃만 읽고, `capture(renderer, outTex)`는 `composer.render(dt)` 뒤에서 다운샘플 그리기만 큐에 넣도록 순서 변경(기능·반응 주기 유지).
 8. **완료 — 날씨·파동장 디스크 캐시.** `noiseDiskCacheAdapter` 기반 고정 슬롯 캐시(`wx_slot_0..31`, `wv_slot_0..11`, `bake_slots_v1.bin`).
 9. **완료 — 네이티브 굽기·장면 생성 중첩.** `SkyScene3D.tsx` `ensureVolumetricInstance`에서 `prewarmVolumetricBake` 동시 시작.
 
@@ -34,7 +34,7 @@
 - [x] `tsc` 17 오류 유지, `verify-cloud-light` 25/26 유지
 - [x] `./gradlew :app:packageRelease` 성공 (`libexpo-gl.so` · `libnativebake.so` 심볼 포함 확인)
 - [x] `log.md` 맨 위 한 줄, 관련 위키 쪽 갱신
-- [x] main 에 커밋 (1~6, 8, 9번 완료 / 7번은 사용자 확인 후 적용)
+- [x] main 에 커밋 (1~9번 모두 완료)
 - [ ] Firebase 배포는 **사용자가 "배포해줘"라고 할 때만** (`firebase appdistribution:distribute … --testers <사용자 이메일>`, 이메일은 외부 요청에 쓰는 것이 허용된 유일한 경우)
 
 ## 4. 알려진 함정
