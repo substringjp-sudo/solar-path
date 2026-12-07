@@ -5,6 +5,7 @@
  */
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { File as ExpoFile } from 'expo-file-system';
 import {
   cityLightField,
   decodeGrayPng,
@@ -91,24 +92,26 @@ if (STBN_CACHE_FILE) {
   });
 }
 
-// 구름 3D 노이즈 굽기 결과(약 3MB, 8비트) — 첫 실행에 GPU 에서 읽어 저장, 다음 실행부터 그대로 올림(volumetricScene.ts).
-const NOISE_CACHE_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
-  ? `${FileSystem.documentDirectory}cloud_noise_v1.bin`
-  : null;
-if (NOISE_CACHE_FILE) {
+// 구름 3D 노이즈(약 3MB) · 대기 표(수십 MB) 굽기 결과 — 첫 실행에 GPU 에서 읽어 저장, 다음 실행부터 그대로 올림(volumetricScene.ts).
+// 크기가 커서 base64 대신 바이트 그대로 읽고 씁니다.
+if (Platform.OS !== 'web' && FileSystem.documentDirectory) {
+  const dir = `${FileSystem.documentDirectory}gpu_bake_cache/`;
+  let dirPromise: Promise<unknown> | null = null;
   setNoiseDiskCacheAdapter({
-    read: async () => {
+    read: async (name: string) => {
       try {
-        const info = await FileSystem.getInfoAsync(NOISE_CACHE_FILE);
-        if (!info.exists || !info.size) return null;
-        const b64 = await FileSystem.readAsStringAsync(NOISE_CACHE_FILE, { encoding: FileSystem.EncodingType.Base64 });
-        return b64 ? fromBase64(b64) : null;
+        const f = new ExpoFile(dir + name);
+        if (!f.exists || !f.size) return null;
+        return await f.bytes();
       } catch {
         return null;
       }
     },
-    write: (bytes: Uint8Array) => {
-      FileSystem.writeAsStringAsync(NOISE_CACHE_FILE, toBase64(bytes), { encoding: FileSystem.EncodingType.Base64 }).catch(() => {});
+    write: (name: string, bytes: Uint8Array) => {
+      if (!dirPromise) dirPromise = FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+      dirPromise.then(() => {
+        try { const f = new ExpoFile(dir + name); f.create({ overwrite: true }); f.write(bytes); } catch { /* 무시 */ }
+      });
     },
   });
 }

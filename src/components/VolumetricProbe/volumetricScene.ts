@@ -61,7 +61,7 @@ import {
   STBN_TEXTURE_HEIGHT,
   STBN_TEXTURE_WIDTH,
 } from '@takram/three-geospatial';
-import { patchSpectralGenerator, renderAtmosphere } from './spectralAtmosphere';
+import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
 import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite } from './cloudGenus';
 import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn, genusEnvelope, genusLayerShape, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, patchGenusShader, planFlowScene, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
@@ -480,8 +480,51 @@ function makeWhiteNoise3D(): Data3DTexture {
  */
 const atmosGeneratorCache = new WeakMap<
   WebGLRenderer,
-  Map<string, { generator: PrecomputedTexturesGenerator; spectral: boolean }>
+  Map<string, { generator: PrecomputedTexturesGenerator | null; textures: PrecomputedTexturesGenerator['textures']; spectral: boolean }>
 >();
+
+/**
+ * 대기 표(LUT: 투과율 · 산란 · 지면 조도 · 고차 산란)도 같은 방식으로 파일에 보관합니다 — 기기 GPU 로 만들면 장면생성에서 5초 안팎
+ * (GL 스레드가 그동안 점유되어 JS 가 기다림). 결과는 부동소수 표 그대로라 복원하면 만든 것과 비트 단위로 같습니다.
+ * 이름에 대기 상수 해시가 들어가 상수나 파장 묶음이 바뀌면 새로 만듭니다. spectralAtmosphere.ts 의 계산식을 바꾸면 LUT_CACHE_VERSION 을 올릴 것.
+ */
+const LUT_CACHE_VERSION = 1;
+const LUT_MAGIC = 0x4c553031; // 'LU01'
+const LUT_SLOTS = ['transmittanceTexture', 'scatteringTexture', 'irradianceTexture', 'singleMieScatteringTexture', 'higherOrderScatteringTexture'] as const;
+const LUT_RT_FIELDS = ['transmittanceRenderTarget', 'scatteringRenderTarget', 'irradianceRenderTarget', 'singleMieScatteringRenderTarget', 'higherOrderScatteringRenderTarget'] as const;
+function hashString32(str: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+function restoreLutTextures(bytes: Uint8Array): PrecomputedTexturesGenerator['textures'] | null {
+  if (bytes.byteLength < 12 || bytes.byteOffset % 4 !== 0) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(0, true) !== LUT_MAGIC) return null;
+  const typeCode = dv.getUint32(4, true), count = dv.getUint32(8, true);
+  if ((typeCode !== 1 && typeCode !== 2) || count < 1 || count > LUT_SLOTS.length) return null;
+  let off = 12 + count * 28;
+  const out: Record<string, Texture> = {};
+  for (let k = 0; k < count; k++) {
+    const e = 12 + k * 28;
+    const slot = dv.getUint32(e, true), is3D = dv.getUint32(e + 4, true);
+    const w = dv.getUint32(e + 8, true), h = dv.getUint32(e + 12, true), d = dv.getUint32(e + 16, true);
+    const len = dv.getUint32(e + 20, true);
+    if (slot >= LUT_SLOTS.length || len !== w * h * d * 4 * (typeCode === 1 ? 2 : 4) || off + len > bytes.byteLength) return null;
+    const raw = bytes.buffer.slice(bytes.byteOffset + off, bytes.byteOffset + off + len);
+    off += len;
+    const data = typeCode === 1 ? new Uint16Array(raw) : new Float32Array(raw);
+    const t: Texture = is3D ? new Data3DTexture(data, w, h, d) : new DataTexture(data, w, h);
+    t.format = RGBAFormat; t.type = typeCode === 1 ? HalfFloatType : FloatType;
+    t.minFilter = LinearFilter; t.magFilter = LinearFilter;
+    t.wrapS = t.wrapT = ClampToEdgeWrapping;
+    if (is3D) (t as Data3DTexture).wrapR = ClampToEdgeWrapping;
+    t.generateMipmaps = false; t.colorSpace = NoColorSpace; t.needsUpdate = true;
+    out[LUT_SLOTS[slot]] = t;
+  }
+  return out as unknown as PrecomputedTexturesGenerator['textures'];
+}
+
 const cloudNoiseCache = new WeakMap<
   WebGLRenderer,
   { shape: CloudShape | Data3DTexture; shapeDetail: CloudShapeDetail | Data3DTexture; turbulence: Turbulence | DataTexture; stbn: Data3DTexture }
@@ -492,11 +535,12 @@ const cloudNoiseCache = new WeakMap<
  * 굽기는 기기 GPU 가 3~4초 걸리지만 결과는 항상 같은 8비트 값(약 3MB)이라, 첫 실행에 읽어 저장하고 다음 실행부터는 그대로 올립니다
  * (화면 결과는 굽는 것과 비트 단위로 같음). 어댑터는 앱(nightLightsAsset.ts)이 꽂습니다.
  */
-type NoiseDiskCacheAdapter = { read(): Promise<Uint8Array | null>; write(bytes: Uint8Array): void };
+type NoiseDiskCacheAdapter = { read(name: string): Promise<Uint8Array | null>; write(name: string, bytes: Uint8Array): void };
 let noiseDiskCacheAdapter: NoiseDiskCacheAdapter | null = null;
 export function setNoiseDiskCacheAdapter(adapter: NoiseDiskCacheAdapter | null): void {
   noiseDiskCacheAdapter = adapter;
 }
+const NOISE_CACHE_NAME = 'cloud_noise_v1.bin';
 const NOISE_CACHE_MAGIC = 0x4e5a3031; // 'NZ01'
 const NOISE_CACHE_HEADER = 16;
 
@@ -2750,7 +2794,54 @@ export async function createVolumetricScene(
     renderer.setRenderTarget(prev);
     renderer.readRenderTargetPixels((turb as unknown as { renderTarget: never }).renderTarget, 0, 0, T, T, out.subarray(NOISE_CACHE_HEADER + nS + nD));
     renderer.setRenderTarget(prev);
-    noiseDiskCacheAdapter.write(out);
+    noiseDiskCacheAdapter.write(NOISE_CACHE_NAME, out);
+    perfMark('장면생성:3D 노이즈 파일에 저장', { MB: out.byteLength / 1048576 });
+  };
+
+  /** 방금 만든 대기 표를 렌더 타깃에서 읽어 파일에 저장(첫 실행 한 번). 읽기 형식이 맞지 않으면 저장하지 않음. */
+  const saveLutTextures = async (gen: PrecomputedTexturesGenerator, name: string) => {
+    if (!noiseDiskCacheAdapter) return;
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    const g = gen as unknown as Record<string, { width: number; height: number; depth?: number; isWebGL3DRenderTarget?: boolean } | undefined> & { type: number };
+    const isHalf = g.type === HalfFloatType;
+    const glType = isHalf ? 0x140b : gl.FLOAT;
+    const entries: { slot: number; rt: { width: number; height: number; depth?: number; isWebGL3DRenderTarget?: boolean } }[] = [];
+    LUT_RT_FIELDS.forEach((f, slot) => { const rt = g[f]; if (rt) entries.push({ slot, rt }); });
+    const total = entries.reduce((a, e) => a + e.rt.width * e.rt.height * (e.rt.isWebGL3DRenderTarget ? (e.rt.depth ?? 1) : 1) * 4 * (isHalf ? 2 : 4), 0);
+    const headLen = 12 + entries.length * 28;
+    const out = new Uint8Array(headLen + total);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, LUT_MAGIC, true); dv.setUint32(4, isHalf ? 1 : 2, true); dv.setUint32(8, entries.length, true);
+    const prev = renderer.getRenderTarget();
+    let off = headLen;
+    try {
+      for (let k = 0; k < entries.length; k++) {
+        const { slot, rt } = entries[k];
+        const is3D = !!rt.isWebGL3DRenderTarget;
+        const w = rt.width, h = rt.height, d = is3D ? (rt.depth ?? 1) : 1;
+        const per = w * h * 4;
+        const len = per * d * (isHalf ? 2 : 4);
+        const e = 12 + k * 28;
+        dv.setUint32(e, slot, true); dv.setUint32(e + 4, is3D ? 1 : 0, true);
+        dv.setUint32(e + 8, w, true); dv.setUint32(e + 12, h, true); dv.setUint32(e + 16, d, true); dv.setUint32(e + 20, len, true);
+        const view = isHalf ? new Uint16Array(out.buffer, off, per * d) : new Float32Array(out.buffer, off, per * d);
+        for (let layer = 0; layer < d; layer++) {
+          if (is3D) renderer.setRenderTarget(rt as never, layer); else renderer.setRenderTarget(rt as never);
+          if (layer === 0) {
+            const fmt = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT), typ = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE);
+            if (isHalf && (fmt !== gl.RGBA || typ !== 0x140b)) { renderer.setRenderTarget(prev); return; }
+          }
+          const sub = view.subarray(layer * per, (layer + 1) * per);
+          gl.readPixels(0, 0, w, h, gl.RGBA, glType, sub as ArrayBufferView);
+          if (is3D && (layer + 1) % 8 === 0) { renderer.setRenderTarget(prev); await yieldGpuFrame(); }
+        }
+        off += len;
+      }
+    } finally {
+      renderer.setRenderTarget(prev);
+    }
+    noiseDiskCacheAdapter.write(name, out);
+    perfMark('장면생성:대기 표 파일에 저장', { MB: out.byteLength / 1048576 });
   };
 
   let cachedNoise = cloudNoiseCache.get(renderer);
@@ -2759,7 +2850,7 @@ export async function createVolumetricScene(
     let restored: ReturnType<typeof restoreNoise> = null;
     if (noiseDiskCacheAdapter) {
       try {
-        const bytes = await noiseDiskCacheAdapter.read();
+        const bytes = await noiseDiskCacheAdapter.read(NOISE_CACHE_NAME);
         if (bytes) restored = restoreNoise(bytes);
       } catch { /* 읽기 실패 → 굽기 */ }
     }
@@ -2790,7 +2881,9 @@ export async function createVolumetricScene(
   clouds.stbnTexture = cachedNoise.stbn;
 
   // 대기 표: 기기 GPU 에서 만듭니다(자산 25MB 를 싣지 않으려고). 하네스는 takram 의 미리 만든 표를 넘겨 비교할 수 있습니다.
+  // 한 번 만든 표는 파일에 보관해 다음 실행부터는 그대로 올립니다(위 LUT_CACHE_VERSION 설명).
   let generator: PrecomputedTexturesGenerator | null = null;
+  let lutTextures: PrecomputedTexturesGenerator['textures'] | null = null;
   if (!options.precomputed) {
     const effTrans = options.effectiveTransmittance ?? true;
     const cacheKey = `${spectral ? '15w' : '3w'}_${effTrans ? '1' : '0'}`;
@@ -2802,25 +2895,45 @@ export async function createVolumetricScene(
     const cached = mapForRenderer.get(cacheKey);
     if (cached) {
       generator = cached.generator;
+      lutTextures = cached.textures;
       if (!cached.spectral && spectral) {
         spectral = false;
         atmosphereParams.skyRadianceToRelativeLuminance.copy(renderAtmosphere(false).skyRadianceToRelativeLuminance);
       }
     } else {
-      generator = options.debugAtmosLut === 'half' ? new PrecomputedTexturesGenerator(renderer, { type: HalfFloatType }) : new PrecomputedTexturesGenerator(renderer);
-      if (spectral && !patchSpectralGenerator(generator, { effectiveTransmittance: effTrans })) {
-        spectral = false;
-        atmosphereParams.skyRadianceToRelativeLuminance.copy(renderAtmosphere(false).skyRadianceToRelativeLuminance);
-        console.warn('[volumetric] takram 표 생성기 내부가 달라 3파장 표로 만듭니다');
+      const wantSpectral = spectral;
+      let lutName = '';
+      if (noiseDiskCacheAdapter && !options.debugAtmosLut) {
+        try {
+          const sig = JSON.stringify([LUT_CACHE_VERSION, cacheKey, renderAtmosphere(wantSpectral), wantSpectral ? spectralBatches().map(b => [b.lambdas, b.transmittanceWeights, b.luminanceFromRadiance]) : 0]);
+          lutName = `atmos_lut_${cacheKey}_${hashString32(sig)}.bin`;
+          const bytes = await noiseDiskCacheAdapter.read(lutName);
+          if (bytes) lutTextures = restoreLutTextures(bytes);
+        } catch { /* 읽기 실패 → 새로 만듦 */ }
       }
-      const pLut = perfBegin('장면생성:대기 표(LUT) 생성');
-      await generator.update();
-      perfEnd(pLut);
-      mapForRenderer.set(cacheKey, { generator, spectral });
-      await yieldGpuFrame();
+      if (lutTextures) {
+        mapForRenderer.set(cacheKey, { generator: null, textures: lutTextures, spectral });
+        perfMark('장면생성:대기 표 파일에서 복원');
+      } else {
+        generator = options.debugAtmosLut === 'half' ? new PrecomputedTexturesGenerator(renderer, { type: HalfFloatType }) : new PrecomputedTexturesGenerator(renderer);
+        if (spectral && !patchSpectralGenerator(generator, { effectiveTransmittance: effTrans })) {
+          spectral = false;
+          atmosphereParams.skyRadianceToRelativeLuminance.copy(renderAtmosphere(false).skyRadianceToRelativeLuminance);
+          console.warn('[volumetric] takram 표 생성기 내부가 달라 3파장 표로 만듭니다');
+        }
+        const pLut = perfBegin('장면생성:대기 표(LUT) 생성');
+        await generator.update();
+        perfEnd(pLut);
+        lutTextures = generator.textures;
+        mapForRenderer.set(cacheKey, { generator, textures: lutTextures, spectral });
+        await yieldGpuFrame();
+        if (lutName && spectral === wantSpectral) {
+          try { await saveLutTextures(generator, lutName); } catch { /* 저장 실패는 무시 */ }
+        }
+      }
     }
   }
-  const atmosTextures = options.precomputed ?? generator!.textures;
+  const atmosTextures = options.precomputed ?? lutTextures!;
   if (options.debugAtmosLut === 'nearest') {
     const gl = renderer.getContext() as WebGL2RenderingContext;
     for (const t of Object.values(atmosTextures) as unknown as Texture[]) {
