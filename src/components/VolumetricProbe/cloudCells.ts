@@ -20,6 +20,7 @@ import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, Repeat
 import type { GenusLayer } from './cloudGenus';
 import { mulberry32 as rng } from '../../utils/math';
 import { makeEdgeNoiseData } from './cloudEdge';
+import { CELL_TILE_B64, CELL_TILE_PX_PRECOMPUTED } from './cellTileData';
 
 export const CELL_TILE_N = 8;
 export const CELL_TILE_PX = 256;
@@ -90,11 +91,21 @@ let tileTex: DataTexture | null = null;
  * 세포 무늬(RGB)와 가장자리 거칠기 잡음(A)을 **한 장**에 — 구름 패스의 텍스처 단위(MAX_TEXTURE_IMAGE_UNITS 16)를 아끼려고(기기 18/16 초과로 그늘이 사라지고
  * M 품질이 깨진 문제, 2026-11-26). 둘 다 256² · 반복 · 밉맵이라 읽는 값은 따로 둘 때와 같습니다. 가장자리 쪽은 `cloudEdge.ts` 가 `.a` 로 읽습니다.
  */
-export function noiseTile(edgeA: Uint8Array = makeEdgeNoiseData()): DataTexture {
+export function noiseTile(edgeA?: Uint8Array): DataTexture {
   if (tileTex) return tileTex;
-  if (edgeA.length !== CELL_TILE_PX * CELL_TILE_PX) throw new Error('cloudCells: edge noise tile size mismatch');
-  const data = makeCellTileData();
-  for (let i = 0; i < edgeA.length; i++) data[i * 4 + 3] = edgeA[i];
+  if (edgeA && edgeA.length !== CELL_TILE_PX * CELL_TILE_PX) throw new Error('cloudCells: edge noise tile size mismatch');
+  // 기본 호출(edgeA 인자 없음)은 맥북에서 미리 계산해 둔 같은 바이트를 씁니다(폰에서 계산하면 1.4초 — tools/precompute/gen-cell-tile.js).
+  // 매개변수·시드가 바뀌어 크기가 어긋나면(미리 계산이 낡음) 예전처럼 직접 계산합니다.
+  let data: Uint8Array | null = null;
+  if (!edgeA && CELL_TILE_PX_PRECOMPUTED === CELL_TILE_PX) {
+    const pre = fromBase64(CELL_TILE_B64);
+    if (pre.length === CELL_TILE_PX * CELL_TILE_PX * 4) data = pre;
+  }
+  if (!data) {
+    const ea = edgeA ?? makeEdgeNoiseData();
+    data = makeCellTileData();
+    for (let i = 0; i < ea.length; i++) data[i * 4 + 3] = ea[i];
+  }
   const t = new DataTexture(data, CELL_TILE_PX, CELL_TILE_PX, RGBAFormat, UnsignedByteType);
   t.wrapS = t.wrapT = RepeatWrapping;
   t.magFilter = LinearFilter;
@@ -105,6 +116,25 @@ export function noiseTile(edgeA: Uint8Array = makeEdgeNoiseData()): DataTexture 
   return t;
 }
 const cellTile = () => noiseTile();
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+/** base64 → 바이트(Hermes 의 atob 유무에 기대지 않음, 패딩 없는 입력도 처리). */
+function fromBase64(s: string): Uint8Array {
+  const rev = new Int16Array(128).fill(-1);
+  for (let i = 0; i < 64; i++) rev[B64_CHARS.charCodeAt(i)] = i;
+  const n = s.length;
+  const out = new Uint8Array(Math.floor((n * 3) / 4));
+  let o = 0;
+  for (let i = 0; i + 1 < n; i += 4) {
+    const a = rev[s.charCodeAt(i)], b = rev[s.charCodeAt(i + 1)];
+    const c = i + 2 < n ? rev[s.charCodeAt(i + 2)] : -1, d = i + 3 < n ? rev[s.charCodeAt(i + 3)] : -1;
+    const v = (a << 18) | (b << 12) | ((c < 0 ? 0 : c) << 6) | (d < 0 ? 0 : d);
+    out[o++] = (v >> 16) & 255;
+    if (c >= 0 && s.charAt(i + 2) !== '=') out[o++] = (v >> 8) & 255;
+    if (d >= 0 && s.charAt(i + 3) !== '=') out[o++] = v & 255;
+  }
+  return out.subarray(0, o);
+}
 
 type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
 /** patchFlowShader 가 만든 문장 — 흐름 층의 바닥 올리기 바로 앞(여기서 0 이 된 곳은 구름이 아님). */
