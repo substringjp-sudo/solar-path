@@ -44,7 +44,18 @@ import {
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { volumetricStats } from '../../utils/volumetricGovernor';
 import * as Clipboard from 'expo-clipboard';
+import * as FileSystem from 'expo-file-system/legacy';
 import { perfCopyText } from '../../utils/appPerf';
+
+/** 로딩 로그(JS 성능 로그 + 네이티브 셰이더 캐시 로그)를 클립보드로. */
+async function copyLoadingLog(): Promise<void> {
+  let native = '(네이티브 셰이더 캐시 로그 없음)';
+  try {
+    const path = `${FileSystem.cacheDirectory}exgl_programs/log.txt`;
+    native = await FileSystem.readAsStringAsync(path);
+  } catch {}
+  await Clipboard.setStringAsync(`${perfCopyText()}\n\n[셰이더캐시 네이티브 로그]\n${native}`).catch(() => {});
+}
 import { exportSceneJob } from '../VolumetricProbe/sceneExport';
 import { globeAssetSummary, globeAssetDetail } from '../IsolineMap/globeAssetStatus';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../VolumetricProbe/volumetricStatus';
@@ -236,7 +247,7 @@ const VolumetricPerfRow: React.FC = () => {
           <Text style={styles.volChipText}>장면 내보내기</Text>
         </TouchableOpacity>
         {/* 로딩·성능 로그 복사 — 앱 시작부터 지금까지(시작 · 날짜/장소 로딩 · 구름 생성 · 멈춤 감시). */}
-        <TouchableOpacity onPress={() => { Clipboard.setStringAsync(perfCopyText()).catch(() => {}); }} style={styles.volChip}>
+        <TouchableOpacity onPress={() => { copyLoadingLog(); }} style={styles.volChip}>
           <Text style={styles.volChipText}>로딩 로그 복사</Text>
         </TouchableOpacity>
         {/* 구름 빛 진단 보기(기본 끔): 눌러서 0→1→…→5→0. 폰 ↔ 맥북 같은 장면 단계별 비교(위키 cloud-lighting, 2026-11-30) */}

@@ -1,9 +1,9 @@
 diff --git a/common/EXGLProgramCache.h b/common/EXGLProgramCache.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad2aff7aa1
+index 0000000000000000000000000000000000000000..3a9af4ba0e9414fa77a96abbe889cc16f07b56a5
 --- /dev/null
 +++ b/common/EXGLProgramCache.h
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,410 @@
 +// solar-path patch: GL program binary disk cache (Android).
 +//
 +// Huge three.js programs (cloud/atmosphere ~150k chars) take seconds to compile+link on
@@ -23,6 +23,8 @@ index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad
 +#include <unistd.h>
 +
 +#include <chrono>
++#include <cstdarg>
++#include <ctime>
 +#include <cstdint>
 +#include <cstdio>
 +#include <map>
@@ -35,7 +37,6 @@ index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad
 +namespace gl_cpp {
 +namespace progcache {
 +
-+#define EXGLPC_LOG(...) __android_log_print(ANDROID_LOG_INFO, "EXGLProgCache", __VA_ARGS__)
 +
 +struct ShaderState {
 +  std::string source;
@@ -107,6 +108,39 @@ index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad
 +  }
 +  return dir;
 +}
++
++// Log to logcat AND to <cache>/exgl_programs/log.txt (truncated at each process start) so the
++// app can show it in the dev panel without adb.
++inline void logLine(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
++inline void logLine(const char *fmt, ...) {
++  char buf[512];
++  va_list ap;
++  va_start(ap, fmt);
++  vsnprintf(buf, sizeof(buf), fmt, ap);
++  va_end(ap);
++  __android_log_print(ANDROID_LOG_INFO, "EXGLProgCache", "%s", buf);
++  static std::string path;
++  static bool init = false;
++  static std::mutex m;
++  std::lock_guard<std::mutex> lock(m);
++  if (!init) {
++    init = true;
++    std::string d = cacheDirFromProc();
++    if (!d.empty()) {
++      path = d + "/log.txt";
++      FILE *t = fopen(path.c_str(), "wb");
++      if (t) fclose(t);
++    }
++  }
++  if (path.empty()) return;
++  FILE *f = fopen(path.c_str(), "ab");
++  if (!f) return;
++  struct timespec ts;
++  clock_gettime(CLOCK_MONOTONIC, &ts);
++  fprintf(f, "[%lld.%03ld] %s\n", static_cast<long long>(ts.tv_sec % 100000), ts.tv_nsec / 1000000, buf);
++  fclose(f);
++}
++#define EXGLPC_LOG(...) ::expo::gl_cpp::progcache::logLine(__VA_ARGS__)
 +
 +// Must be called on the GL thread with the lock held.
 +inline bool ensureEnabled(State &s) {
@@ -300,6 +334,13 @@ index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad
 +        GLint linked = 0;
 +        glGetProgramiv(program, GL_LINK_STATUS, &linked);
 +        ok = linked == GL_TRUE;
++        if (!ok) {
++          char il[256] = {0};
++          glGetProgramInfoLog(program, sizeof(il) - 1, nullptr, il);
++          EXGLPC_LOG("load failed %s fmt=0x%x len=%u err=0x%x log=%s", name, fmt, len, glGetError(), il);
++        }
++      } else {
++        EXGLPC_LOG("short read %s want=%u", name, len);
 +      }
 +    }
 +    fclose(f);
@@ -330,6 +371,7 @@ index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad
 +  GLint linked = 0;
 +  glGetProgramiv(program, GL_LINK_STATUS, &linked);
 +  double linkMs = msSince(t0);
++  EXGLPC_LOG("miss-link %s src=%zu link=%d %.1fms", name, totalLen, linked, linkMs);
 +  if (linked != GL_TRUE) {
 +    EXGLPC_LOG("miss %s link failed (not cached) %.1fms", name, linkMs);
 +    return;
@@ -345,11 +387,13 @@ index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad
 +  GLsizei got = 0;
 +  glGetProgramBinary(program, binLen, &got, &fmt, bin.data());
 +  if (got <= 0) {
++    EXGLPC_LOG("miss %s getProgramBinary got=%d err=0x%x", name, got, glGetError());
 +    return;
 +  }
 +  std::string tmp = path + ".tmp";
 +  FILE *w = fopen(tmp.c_str(), "wb");
 +  if (!w) {
++    EXGLPC_LOG("miss %s cannot open %s", name, tmp.c_str());
 +    return;
 +  }
 +  uint32_t magic = 0x31504745u, fmt32 = fmt, len32 = static_cast<uint32_t>(got);
@@ -361,6 +405,7 @@ index 0000000000000000000000000000000000000000..66d553a5f39961aa7a004fa2e0222bad
 +    EXGLPC_LOG("miss %s src=%zu compile+link %.1fms, stored %d bytes", name, totalLen, linkMs, got);
 +  } else {
 +    unlink(tmp.c_str());
++    EXGLPC_LOG("miss %s write failed", name);
 +  }
 +}
 +
