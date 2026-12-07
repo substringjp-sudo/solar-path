@@ -79,13 +79,17 @@ export const makeExtMaskFrag = (catmullGlsl: string, denoiseGlsl: string) => `
 precision highp float;
 uniform sampler2D uTex;
 uniform vec2 uTexSize;
+uniform sampler2D uDist;
+uniform float uDistOn;
 varying vec2 vUv;
+${TERRAIN_DIST_GLSL}
 ${catmullGlsl}
 ${denoiseGlsl}
 ${SRGB_ENCODE_GLSL}
 void main() {
   vec4 t = texture2D(uTex, vUv);
-  gl_FragColor = vec4(linearToSrgb(t.rgb), clamp(t.a, 0.0, 1.0));
+  float hasTer = (uDistOn > 0.5 && terrainDistDecodeKm(texture2D(uDist, vUv)) < 1e8) ? 1.0 : 0.0;
+  gl_FragColor = vec4(linearToSrgb(t.rgb), clamp(max(t.a, hasTer), 0.0, 1.0));
 }
 `;
 
@@ -94,15 +98,19 @@ precision highp float;
 uniform sampler2D uTex;
 uniform vec2 uTexSize;
 uniform sampler2D uDist;
+uniform float uTerrainLitOn;
 varying vec2 vUv;
 ${TERRAIN_DIST_GLSL}
 ${catmullGlsl}
 ${denoiseGlsl}
 ${SRGB_ENCODE_GLSL}
 void main() {
-  if (terrainDistDecodeKm(texture2D(uDist, vUv)) > 1e8) discard;
+  if (uTerrainLitOn < 0.5 && terrainDistDecodeKm(texture2D(uDist, vUv)) > 1e8) discard;
   vec4 t = texture2D(uTex, vUv);
-  gl_FragColor = vec4(linearToSrgb(t.rgb), clamp(t.a, 0.0, 1.0));
+  float a = clamp(t.a, 0.0, 1.0);
+  if (a <= 0.002) discard;
+  vec3 srgb = linearToSrgb(t.rgb);
+  gl_FragColor = vec4(uTerrainLitOn > 0.5 ? srgb * a : srgb, a);
 }
 `;
 

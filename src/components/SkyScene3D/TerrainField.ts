@@ -307,6 +307,7 @@ export function createTerrainField(opts: {
       uFarUrban: { value: 0 },
       ...makeTerrainLookUniforms(),
       uBeta: { value: 0.08 },
+      uFogExtKm: { value: 0.0 },
       uAngstrom: { value: 1.3 },
       uElevScale: { value: 1.0 },
       ...makeTuningUniforms(),

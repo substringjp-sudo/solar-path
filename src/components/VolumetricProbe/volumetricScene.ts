@@ -836,6 +836,8 @@ export interface VolumetricScene {
   setExposureScale(s: number): void;
   /** 지금 화면 노출이 표 노출(해 고도) 대비 몇 배인지(EV · ISO · 셔터 배율 × 측광 이득). 해 원반 밝기를 같은 노출 단위로 맞추는 데 씀. */
   exposureRel(): number;
+  /** 볼륨 하늘이 현재 지형·3D 건물에 적용 중인 경계층 연무 + 저층 구름/비안개(ns·st·구름 속) 수평 소광 계수(km⁻¹). LAYER_MID 의 불빛·불빛건물에 그대로 동기화. */
+  surfaceFogExtinctionKm?(): number;
   /** 장노출 시 지형·건물 도시광 과노출 억제 배율(pow(gain, 0.65)/gain). */
   setCityTerrainExpScale?(s: number): void;
   /** 장노출 다중 스텝 누적 중 16프레임 TAA 잔상 고정(temporalUpscale)을 잠시 끄고 매 스텝 구름 이동을 즉시 반영합니다. */
@@ -856,7 +858,7 @@ export interface VolumetricScene {
    * lit(§129, SceneComposer.terrainLitTexture — 알베도·햇빛 몫)을 주면 지형 화소를 검게 비우는 대신 takram 의 해·하늘 조도와
    * 대기 원근으로 칠하고 알파 1 로 냅니다(합성기의 지형 앞 덮기가 지형을 통째로 바꿈).
    */
-  setTerrainDistance(tex: Texture | null, lit?: Texture | null, sunRidge?: Texture | null, seaSlopeVar?: number, lit2?: Texture | null): void;
+  setTerrainDistance(tex: Texture | null, lit?: Texture | null, sunRidge?: Texture | null, seaSlopeVar?: number, lit2?: Texture | null, emissive?: Texture | null): void;
   /** 마지막으로 그린 장면의 해 고도(°)와 쓴 노출 — 시험 화면 표시용. */
   lastScene(): { sunAltDeg: number; exposure: number } | null;
   /** 품질 단계를 겁니다. 구름 해상도 배율은 바꾸지 않습니다(§169 — 해상도는 setResolutionScale 몫). */
@@ -1281,6 +1283,7 @@ export async function createVolumetricScene(
     src = src.replace(head, [
       'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;',
       'uniform sampler2D terrainLit;', 'uniform sampler2D terrainLit2;', 'uniform float terrainLitOn;',
+      'uniform sampler2D terrainEmissive;', 'uniform float terrainEmissiveOn;', 'uniform float volToneExposure;',
       'uniform sampler2D sunRidgeTex;', 'uniform float sunRidgeOn;', 'uniform float seaSlopeVar;',
       'float volTerrainLitHit = 0.0;',
       GROUND_GRAIN_GLSL,
@@ -1782,6 +1785,7 @@ export async function createVolumetricScene(
       '            // 해 직달(Lambert × 산 능선 그림자 × 3D 볼륨 구름 그림자 vtCloudRel) + 하늘빛과 구름을 뚫은 확산 햇빛(수평면 몫) × 하늘 보임·사면 방향.',
       '            float vtSunH = max(0.0, dot(vtUp, sunDirection));',
       '            float isBld = (vtDistRaw.b > 0.25 && vtDistRaw.b <= 0.5) ? 1.0 : 0.0;',
+      '            float isFarSil = (vtDistRaw.b > 0.1 && vtDistRaw.b <= 0.25) ? 1.0 : 0.0;',
       '            // 건물은 vtWet(lit2.g)에 실제 벽면 정규화 높이(0.02..0.90, 옥상 0.98)를 담아 전달합니다.',
       '            float isWall = isBld * (1.0 - step(0.94, vtWet));',
       '            float wallH = isBld > 0.5 ? clamp((vtWet - 0.02) / 0.88, 0.0, 1.0) : 0.0;',
@@ -1789,8 +1793,8 @@ export async function createVolumetricScene(
       '            float nightMask = clamp(nightDark, 0.0, 1.0);',
       '            float vtFillLocal = vtFill * mix(0.65, 1.25, vtLocalCloudy) * (1.0 - nightMask);',
       '            float spatialCity = mix(1.0, vtFill, nightMask);',
-      '            float ambCurve = 0.08 + 0.92 * pow(clamp(vtAmb, 0.0, 1.5), 1.25);',
-      '            float nearCityBounce = 1.0 + 0.70 * exp(-vtKm / 6.0) * (1.0 - isBld);',
+      '            float ambCurve = (0.08 + 0.92 * pow(clamp(vtAmb, 0.0, 1.5), 1.25)) * (1.0 - 0.82 * isFarSil * nightMask);',
+      '            float nearCityBounce = 1.0 + 0.70 * exp(-vtKm / 6.0) * (1.0 - max(isBld, isFarSil));',
       '            // 1) 지면 접촉 수직 AO (낮·박명 건물 하단 접지부 부드러운 협곡 그늘)',
       '            float contactAo = mix(1.0, mix(0.62, 1.0, smoothstep(0.0, 0.42, wallH)), isWall);',
       '            // 2) Townscaper 스타일: 상부 차가운 하늘 반구광(coolSky) + 하부 따뜻한 지면 반사광(warmBounce, 구름 그늘에서 직달 반사 감쇠) 색온도 분리',
@@ -2002,7 +2006,22 @@ export async function createVolumetricScene(
       '    cG *= volCityAzGain(cRd);',
       '    outputColor.rgb += cityAir * cG * (1.0 - cOv.a) * (1.0 - fCloudAlpha) * (1.0 - cTer) * step(-0.02, cSin);',
       '  }',
-      '  if (hazeOn < 0.5) return;',
+      '  if (hazeOn < 0.5) {',
+      '    if (terrainEmissiveOn > 0.5) {',
+      '      vec4 emRaw0 = texture(terrainEmissive, uv);',
+      '      if (dot(emRaw0.rgb, vec3(1.0)) > 1e-4) {',
+      '        vec4 emOv0 = vec4(0.0);',
+      '        #ifdef HAS_OVERLAY',
+      '        emOv0 = texture(overlayBuffer, uv);',
+      '        #endif',
+      '        float emT0 = clamp(1.0 - emOv0.a, 0.0, 1.0);',
+      '        float emBldMatch0 = emT0 * smoothstep(0.10, 0.34, emT0);',
+      '        vec3 emLin0 = pow(max(emRaw0.rgb, vec3(0.0)), vec3(2.2)) * 1.24;',
+      '        outputColor.rgb += (emLin0 * emT0 * emBldMatch0) / max(volToneExposure, 1e-4);',
+      '      }',
+      '    }',
+      '    return;',
+      '  }',
       '  vec3 hRd = normalize(vRayDirection);',
       '  vec3 hUp = normalize(vCameraPosition);',
       '  vec3 hNSun = normalize(sunDirection);',
@@ -2105,16 +2124,33 @@ export async function createVolumetricScene(
       '  hLBg = mix(hLBg, max(hLBg, hBgScatter), hTransW);',
       '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
       '  outputColor.rgb = hBgPart * hTBg + hClPart * hTCl + ((1.0 - hClMix) * hLBg + hClMix * hLCl);',
-      // 2026-12-03 구름 · 안개 속: 내가 있는 곳은 하얗게 뿌옇고 멀어질수록 회색(구름 두께가 쌓임). 눈이 실제 구름 밑면 안쪽(+15 m 이하)으로 들어왔을 때만 켜짐.
+      // 2026-12-03 구름 · 안개 속: 내가 있는 곳은 하얗게 뿌옇고 멀어질수록 회색(구름 두께가 쌓임). 눈이 실제 구름 밑면 안쪽(+15 m 이하)으로 들어왔거나 낮은 층운/난층운 덱 아래일 때 연속 적용.
       //   색 = 구름 그늘로 줄기 전 하늘 조도의 등방 휘도(≈E/π), 거리 d 에 따라 근거리 흰색 → 원거리 회색(0.5). 가시거리 약 2.5 km.
-      '  float vInCloud = (1.0 - smoothstep(-0.08, 0.015, cloudAirBaseRelKm)) * clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  float vShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  float vInCloud = max(1.0 - smoothstep(-0.08, 0.015, cloudAirBaseRelKm), (1.0 - smoothstep(0.015, 0.38, cloudAirBaseRelKm)) * smoothstep(0.45, 0.88, vShade) * 0.78) * vShade;',
+      '  float vAmt = 0.0;',
       '  if (vInCloud > 0.001) {',
       '    float vD = hKm < 1e8 ? hKm : 60.0;',
       '    float vNear = hKm < 1e8 ? smoothstep(0.03, 0.28, vD) : 1.0;',
-      '    float vAmt = vInCloud * (1.0 - exp(-vD / 2.5)) * vNear;',
+      '    vAmt = vInCloud * (1.0 - exp(-vD / 2.2)) * vNear;',
       // 구름 밑면 근처 등방 휘도 ≈ 덱 아래 확산 조도 / π(hSkyE 가 이미 T·(해+하늘) + 야간 도시광).
       '    vec3 vFog = hSkyE * 0.318 * mix(1.0, 0.5, 1.0 - exp(-vD / 6.0));',
       '    outputColor.rgb = mix(outputColor.rgb, vFog, vAmt);',
+      '  }',
+      // 볼륨 하늘에 덧그리지 않고 볼륨 하늘 안에서 모든 지상 발광체(가로등·창문·원거리 건물 불빛·도시 불빛)를 함께 합성합니다.
+      // 3D 볼륨 구름 투과율(1 - hOv.a) × 경계층 연무 투과율(hTBg) × 저층 구름·안개 투과율(1 - vAmt)을 지형·건물과 동일한 화소에서 적용하고,
+      // 건물의 낮은 대비가 안개에 묻혀 사라지는 투과율 한계(emBldMatch)와 불빛의 소멸 시점을 일치시켜 건물이 안 보이는 안개 속에서 불빛만 뚫고 나오지 않게 합니다.
+      '  if (terrainEmissiveOn > 0.5) {',
+      '    vec4 emRaw = texture(terrainEmissive, uv);',
+      '    if (dot(emRaw.rgb, vec3(1.0)) > 1e-4) {',
+      '      vec3 emVolT = clamp((1.0 - hOv.a) * hTBg * (1.0 - vAmt), vec3(0.0), vec3(1.0));',
+      '      float emLumaT = dot(emVolT, vec3(0.2126, 0.7152, 0.0722));',
+      '      float emBldMatch = emLumaT * smoothstep(0.10, 0.34, emLumaT);',
+      '      vec3 emLin = pow(max(emRaw.rgb, vec3(0.0)), vec3(2.2)) * 1.24;',
+      '      vec3 emDirect = emLin * emVolT * emBldMatch;',
+      '      vec3 emScatter = emLin * (vec3(1.0) - emVolT) * (0.10 * emBldMatch * emLumaT);',
+      '      outputColor.rgb += (emDirect + emScatter) / max(volToneExposure, 1e-4);',
+      '    }',
       '  }',
       '}',
     ].join('\n');
@@ -2126,6 +2162,9 @@ export async function createVolumetricScene(
     fx.uniforms.set('terrainLit', new Uniform(null));
     fx.uniforms.set('terrainLit2', new Uniform(null));
     fx.uniforms.set('terrainLitOn', new Uniform(0));
+    fx.uniforms.set('terrainEmissive', new Uniform(null));
+    fx.uniforms.set('terrainEmissiveOn', new Uniform(0));
+    fx.uniforms.set('volToneExposure', new Uniform(1));
     fx.uniforms.set('groundGrain', new Uniform(0));
     fx.uniforms.set('groundGrainCell', new Uniform(2));
     fx.uniforms.set('sunRidgeTex', new Uniform(null));
@@ -2181,7 +2220,7 @@ export async function createVolumetricScene(
     aerialBase = src;
     fx.setFragmentShader(applyLightingFixAerial(src, lightingFlags()));
   }
-  const setTerrainDistance = (tex: Texture | null, lit: Texture | null = null, ridge: Texture | null = null, seaSlope = 0.03, lit2: Texture | null = null) => {
+  const setTerrainDistance = (tex: Texture | null, lit: Texture | null = null, ridge: Texture | null = null, seaSlope = 0.03, lit2: Texture | null = null, emissive: Texture | null = null) => {
     const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
     cu.terrainDistBuffer.value = tex;
     cu.terrainDistOn.value = tex ? 1 : 0;
@@ -2192,6 +2231,8 @@ export async function createVolumetricScene(
     au.get('terrainLit2')!.value = tex ? lit2 : null;
     // 둘째 출력이 없으면(옛 호출) 지형 빛 판을 끕니다 — 하늘빛 몫을 모르면 알베도를 제대로 못 칠합니다.
     au.get('terrainLitOn')!.value = tex && lit && lit2 ? 1 : 0;
+    au.get('terrainEmissive')!.value = tex && emissive ? emissive : null;
+    au.get('terrainEmissiveOn')!.value = tex && lit && lit2 && emissive ? 1 : 0;
     au.get('sunRidgeTex')!.value = ridge;
     au.get('sunRidgeOn')!.value = tex && lit && ridge ? 1 : 0;
     au.get('seaSlopeVar')!.value = seaSlope;
@@ -4653,7 +4694,34 @@ export async function createVolumetricScene(
     },
     setResolutionScale: s => { clouds.resolutionScale = s; updateLod(); },
     resolutionScale: () => clouds.resolutionScale,
-    render: dt => { stepSunBake(); stepSunSpot(dt); tonePass.renderToScreen = true; setCloudAlphaOut(false); composer.render(dt); },
+    surfaceFogExtinctionKm: () => {
+      const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
+      const hazeOnV = Number(au.get('hazeOn')?.value ?? 0) > 0.5;
+      const hazePV = au.get('hazeP')?.value as Vector4 | undefined;
+      const aod = hazeOnV && hazePV ? Math.max(0, hazePV.x) : 0;
+      const sm = (v: number, e0: number, e1: number) => {
+        const t = Math.max(0, Math.min(1, (v - e0) / Math.max(1e-6, e1 - e0)));
+        return t * t * (3 - 2 * t);
+      };
+      const fogDense = 1.0 + sm(aod, 0.06, 0.35) * 1.45;
+      const kHaze = (aod * 1.85 * fogDense) / HAZE_SCALE_HEIGHT_KM;
+      const shade = Math.max(0, Math.min(1, Math.max(Number(au.get('cloudAirShade')?.value ?? 0), Number(au.get('farAirShade')?.value ?? 0))));
+      const baseRelKm = Number(au.get('cloudAirBaseRelKm')?.value ?? 50);
+      const inCloud = Math.max(
+        1.0 - sm(baseRelKm, -0.08, 0.015),
+        (1.0 - sm(baseRelKm, 0.015, 0.42)) * sm(shade, 0.42, 0.85) * 0.85,
+      ) * shade;
+      const kCloud = inCloud * 1.85;
+      return kHaze + kCloud;
+    },
+    render: dt => {
+      stepSunBake();
+      stepSunSpot(dt);
+      (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('volToneExposure')!.value = Math.max(1e-4, renderer.toneMappingExposure);
+      tonePass.renderToScreen = true;
+      setCloudAlphaOut(false);
+      composer.render(dt);
+    },
     // 마지막 패스를 화면 대신 출력 버퍼로 — 패스가 끝나면 버퍼가 바뀌어 결과는 inputBuffer 에 있습니다(postprocessing 6).
     // postprocessing 은 렌더러의 autoClear 를 끕니다 — 하늘 화면 합성기는 제 몫을 스스로 정하지만, 다른 직접 그리기
     // 경로(스냅샷 등)가 놀라지 않게 되돌립니다.
@@ -4661,7 +4729,9 @@ export async function createVolumetricScene(
       stepSunBake();
       stepSunSpot(dt);
       if ((samplerProbeN++ & 127) === 0) probeSamplers();
-      (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = 1 / Math.max(0.05, clouds.resolutionScale);
+      const auNow = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
+      auNow.get('groundGrainCell')!.value = 1 / Math.max(0.05, clouds.resolutionScale);
+      auNow.get('volToneExposure')!.value = Math.max(1e-4, renderer.toneMappingExposure);
       const prevAutoClear = renderer.autoClear;
       tonePass.renderToScreen = false; setCloudAlphaOut(true); composer.render(dt);
       renderer.autoClear = prevAutoClear;

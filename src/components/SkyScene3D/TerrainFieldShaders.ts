@@ -272,6 +272,7 @@ uniform float uHazeShadow;       // 1 = 연무 단일산란에 산 그림자 · 
 uniform float uAerial;        // 0 이면 공기원근 끔 (기하 판정용)
 uniform float uWetBandM;      // 조간대 폭 (m 단위 **고도**)
 uniform float uBeta;
+uniform float uFogExtKm;
 uniform float uAngstrom;
 uniform float uElevScale;
 uniform float uShadow;        // 0 이면 드리운 그림자를 끕니다 (대조 판정용)
@@ -428,9 +429,16 @@ void main() {
   {
     float pool = paveLamp(vGround);
     if (pool < 0.004 || uLampGlow < 0.001) discard;
-    vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
+    float dKm = vDistM / 1000.0;
+    float fogExcess = max(0.0, uBeta - 0.026);
+    float effKm = dKm * (4.8 + fogExcess * 46.0);
+    vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * dKm);
+    float koschGate = smoothstep(0.018, 0.11, T.g);
+    if (koschGate <= 0.001) discard;
+    float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
+    vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85) * koschGate;
     float fade = 1.0 - smoothstep(1350.0, 1580.0, vDistM);
-    gl_FragColor = vec4(uLampColor * (pool * pool) * uLampGlow * T * fade, 1.0);
+    gl_FragColor = vec4(uLampColor * (pool * pool) * uLampGlow * Tfog * fade, 1.0);
     return;
   }
 #endif

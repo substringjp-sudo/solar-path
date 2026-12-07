@@ -7,6 +7,8 @@ import { perfMark } from './appPerf';
 
 type Stat = { n: number; ms: number; max: number };
 const stats = new Map<string, Stat>();
+/** 50ms 넘게 막은 호출을 부른 쪽(함수 이름 사슬)별로 모음. */
+const slow = new Map<string, Stat>();
 let installed = false;
 
 /** 값을 돌려받는(=막히는) 메서드들. */
@@ -39,6 +41,19 @@ export function instrumentGlCalls(gl: unknown): void {
           let s = stats.get(name);
           if (!s) { s = { n: 0, ms: 0, max: 0 }; stats.set(name, s); }
           s.n++; s.ms += dt; if (dt > s.max) s.max = dt;
+          // 오래 막은 호출(≥50ms)은 부른 쪽을 함수 이름 몇 개로 남깁니다(누가 GPU 를 기다리게 했는지).
+          if (dt >= 50) {
+            let who = '?';
+            try {
+              const fr = (new Error().stack ?? '').split('\n').slice(2, 7)
+                .map(l => (l.trim().replace(/^at\s+/, '').split(' ')[0] || '?'));
+              who = fr.join('<');
+            } catch { /* 스택을 못 읽어도 무시 */ }
+            const key = `${name}@${who}`;
+            let c = slow.get(key);
+            if (!c) { c = { n: 0, ms: 0, max: 0 }; slow.set(key, c); }
+            c.n++; c.ms += dt; if (dt > c.max) c.max = dt;
+          }
         }
       };
     } catch { /* 바꿀 수 없는 속성은 건너뜀 */ }
@@ -63,6 +78,11 @@ export function glCallReport(): string {
   for (const [, s] of rows) { n += s.n; ms += s.ms; }
   const out = [`[GL막힘호출] 합계 ${n}회 ${ms}ms | 이름 | 횟수 | 총ms | 최대ms`];
   for (const [name, s] of rows) out.push(`  ${name} | ${s.n} | ${s.ms} | ${s.max}`);
+  const sl = Array.from(slow.entries()).sort((a, b) => b[1].ms - a[1].ms).slice(0, 14);
+  if (sl.length) {
+    out.push('[GL막힘호출:50ms 넘게 막은 곳] 호출@부른쪽<… | 횟수 | 총ms | 최대ms');
+    for (const [k, s] of sl) out.push(`  ${k} | ${s.n} | ${s.ms} | ${s.max}`);
+  }
   return out.join('\n');
 }
 

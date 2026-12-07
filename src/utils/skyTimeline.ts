@@ -51,6 +51,7 @@ import {
   type CloudPathData,
 } from './weather';
 import { makeAtmosphereParams, type AtmosphereParams } from './atmosphere';
+import { aerosolOpticsFromObs } from './sunVisibility';
 import { representativeTauForObserver } from './cloudPresets';
 import { getMoonPositionPrecise } from './moonPosition';
 import { sunPosition } from './solarPosition';
@@ -223,10 +224,11 @@ export async function buildSkyTimeline(params: BuildTimelineParams): Promise<Sky
     const weather = getInterpolatedWeather(ring, t);
     const obs = weather.find(w => (w.distance ?? 0) === 0) ?? weather[0];
 
+    const effOptics = obs ? aerosolOpticsFromObs(obs) : null;
     const atmosphere = makeAtmosphereParams({
-      visibilityM: obs?.visibility,
+      visibilityM: obs?.visibilityObs ?? obs?.visibility,
       humidityPct: obs?.humidity,
-      aod550: obs?.aod550,
+      aod550: effOptics?.aod ?? obs?.aod550,
       dustUgM3: obs?.dust,
       pm10: obs?.pm10,
       observerElevM,

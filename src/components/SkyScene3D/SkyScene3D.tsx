@@ -3703,10 +3703,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       if (sunRef.current) setSunCloudAlpha(sunRef.current, volTex);
       if (moonRef.current) setMoonCloudAlpha(moonRef.current, volTex);
       if (!volTex) composerNow.setTerrainLit(false);
+      const volFogExtKm = volTex ? (volRef.current?.surfaceFogExtinctionKm?.() ?? 0) : 0;
       for (const h of [terrainFieldRef.current, buildingFieldRef.current, seaPlaneRef.current]) {
         if (!h) continue;
         h.material.colorWrite = !volTex;
         if (h.material.uniforms.uDepthOnly) h.material.uniforms.uDepthOnly.value = volTex ? 1 : 0;
+        if (h.material.uniforms.uFogExtKm) h.material.uniforms.uFogExtKm.value = volFogExtKm;
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;
@@ -4074,6 +4076,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const sunAltRad = (getApparentAltitude(sunAltRef.current) * Math.PI) / 180;
     const lit = groundLighting(sunAltRef.current, sky, beam, sunT);
 
+    const volFogExtNow = volRef.current?.surfaceFogExtinctionKm?.() ?? 0;
     const setSharedAtmosUniforms = (u: Record<string, THREE.IUniform>) => {
       u.uMoonAzRad.value = moonAzRad;
       u.uMoonAltRad.value = moonApparentAltRad;
@@ -4082,6 +4085,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       u.uSunAltDeg.value = sunAltRef.current;
       (u.uHazeRadiance.value as THREE.Vector3).set(horizon.r, horizon.g, horizon.b);
       u.uBeta.value = atmosphere.betaMie;
+      if (u.uFogExtKm) u.uFogExtKm.value = volFogExtNow;
       u.uAngstrom.value = atmosphere.angstrom;
       u.uElevScale.value = atmosphere.elevScale;
       if (u.uOzoneDU) u.uOzoneDU.value = atmosphere.ozoneDU;

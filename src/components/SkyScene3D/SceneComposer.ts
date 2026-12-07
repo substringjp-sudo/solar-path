@@ -593,9 +593,16 @@ export function createSceneComposer(
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
 
-  // §127 볼륨 하늘 — 천체 가리기(보통 알파 합성, 목적지 알파는 그대로)와 지형 앞 구름(미리곱 over).
+  // §127 볼륨 하늘 — 천체 가리기(보통 알파 합성, 목적지 알파는 그대로)와 LAYER_MID 앞 구름·안개 덮기(미리곱 over).
   const extMaskMat = new THREE.ShaderMaterial({
-    uniforms: { uTex: { value: null as THREE.Texture | null }, uTexSize: { value: new THREE.Vector2(1, 1) }, uCatmull: { value: 1 }, uDenoise: { value: 1 } },
+    uniforms: {
+      uTex: { value: null as THREE.Texture | null },
+      uTexSize: { value: new THREE.Vector2(1, 1) },
+      uCatmull: { value: 1 },
+      uDenoise: { value: 1 },
+      uDist: { value: null as THREE.Texture | null },
+      uDistOn: { value: 0 },
+    },
     vertexShader: BLIT_VERT,
     fragmentShader: EXT_MASK_FRAG,
     transparent: true,
@@ -608,7 +615,14 @@ export function createSceneComposer(
     blendDstAlpha: THREE.OneFactor,
   });
   const extFrontMat = new THREE.ShaderMaterial({
-    uniforms: { uTex: { value: null as THREE.Texture | null }, uTexSize: { value: new THREE.Vector2(1, 1) }, uCatmull: { value: 1 }, uDenoise: { value: 1 }, uDist: { value: null as THREE.Texture | null } },
+    uniforms: {
+      uTex: { value: null as THREE.Texture | null },
+      uTexSize: { value: new THREE.Vector2(1, 1) },
+      uCatmull: { value: 1 },
+      uDenoise: { value: 1 },
+      uDist: { value: null as THREE.Texture | null },
+      uTerrainLitOn: { value: 0 },
+    },
     vertexShader: BLIT_VERT,
     fragmentShader: EXT_FRONT_FRAG,
     transparent: true,
@@ -1047,6 +1061,8 @@ export function createSceneComposer(
         camera.layers.set(LAYER_CELESTIAL);
         renderer.render(scene, camera);
         extMaskMat.uniforms.uTex.value = externalSky;
+        extMaskMat.uniforms.uDist.value = activeDistTex();
+        extMaskMat.uniforms.uDistOn.value = terrainDistOn ? 1 : 0;
         blit(renderer, extMaskQuad, externalSky);
         camera.layers.enableAll();
         camera.layers.disable(LAYER_TERRAIN_DIST);
@@ -1055,12 +1071,13 @@ export function createSceneComposer(
         camera.layers.disable(LAYER_CELESTIAL);
         camera.layers.disable(LAYER_FRONT);
         renderer.render(scene, camera);
-        camera.layers.set(LAYER_FRONT);
-        renderer.render(scene, camera);
-        if (terrainDistOn && !terrainLitOn) {
-          extFrontMat.uniforms.uDist.value = rtDist.texture;
+        if (terrainDistOn) {
+          extFrontMat.uniforms.uDist.value = activeDistTex();
+          extFrontMat.uniforms.uTerrainLitOn.value = terrainLitOn ? 1 : 0;
           blit(renderer, extFrontQuad, externalSky);
         }
+        camera.layers.set(LAYER_FRONT);
+        renderer.render(scene, camera);
         renderer.autoClear = true;
       } else {
         renderer.autoClear = true;
@@ -1107,15 +1124,19 @@ export function createSceneComposer(
       // §127 볼륨 하늘: 하늘 텍스처에 구름이 이미 있으므로, 천체가 보탠 몫을 구름 투과율만큼만 남깁니다.
       if (externalSky) {
         extMaskMat.uniforms.uTex.value = externalSky;
+        extMaskMat.uniforms.uDist.value = activeDistTex();
+        extMaskMat.uniforms.uDistOn.value = terrainDistOn ? 1 : 0;
         blit(renderer, extMaskQuad, externalSky);
       }
 
       if (externalSky) {
-        // §127 — 지형을 그린 뒤(볼륨 지형 빛 판이 꺼진 경우만) 지형 앞 구름을 다시 얹습니다.
+        // §127 — LAYER_MID(원거리 건물 반투명 실루엣·가로등·창문·도시 불빛)를 원해상도로 그린 뒤,
+        // 볼륨 하늘이 계산한 구름·경계층 연무·저층 안개 차폐율(externalSky.a)만큼 볼륨 안개·구름(externalSky.rgb)을 위에 덮습니다.
         camera.layers.set(LAYER_MID);
         renderer.render(scene, camera);
-        if (terrainDistOn && !terrainLitOn) {
-          extFrontMat.uniforms.uDist.value = rtDist.texture;
+        if (terrainDistOn) {
+          extFrontMat.uniforms.uDist.value = activeDistTex();
+          extFrontMat.uniforms.uTerrainLitOn.value = terrainLitOn ? 1 : 0;
           blit(renderer, extFrontQuad, externalSky);
         }
       } else if (!terrainDistOn) {
