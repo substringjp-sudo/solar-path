@@ -1186,14 +1186,17 @@ function layerPatternKey(
 function* genusWeatherSteps(
   data: Uint8Array, layers: (GenusLayer | null)[], S: number, tileKm: number, seed: number, plainCover: number[],
   flow: FlowSceneParams | null = null,
-  stats: { s90?: number; hoursUsed?: number; umax?: number } = {},
+  stats: { s90?: number; hoursUsed?: number; umax?: number; stage?: string; hits?: string[] } = {},
 ): Generator<void, void, void> {
   const ROWS = 16;
+  // 계측: 몰아 주는 쪽(makeGenusWeatherAsync)이 조각 시간을 지금 단계 이름으로 나눠 셉니다. 캐시 적중은 hits 에.
+  const hit = (h: string) => { (stats.hits ??= []).push(h); };
   // §130 흐름 핵은 장면당 하나 — 첫 흐름 층에서 늦게 만들어 모든 층이 같은 변위 지도를 씁니다.
   let core: FlowCore | null = null;
   for (let k = 0; k < plainCover.length; k++) {
     const c = plainCover[k];
     if (!(c > 0) || k > 3 || layers[k]) continue;
+    stats.stage = '기본잡음';
     const f = fbm(Math.max(2, Math.round(tileKm / 1.5)), 4, seed + 77 + k);
     const v = new Float32Array(S * S);
     for (let y = 0; y < S; y++) {
@@ -1213,6 +1216,7 @@ function* genusWeatherSteps(
     const pKey = layerPatternKey(L, S, tileKm, seed, k, flow);
     let baseEntry = layerBaseFieldCache.get(pKey);
     if (baseEntry) {
+      hit(`층${k}무늬`);
       layerBaseFieldCache.delete(pKey);
       layerBaseFieldCache.set(pKey, baseEntry);
       if (baseEntry.s90 !== undefined) {
@@ -1224,6 +1228,7 @@ function* genusWeatherSteps(
       const raw = new Float32Array(S * S);
       if (useFlow && flow && (fp(L, 'flowLaminar') ?? 0) > 0) {
         // 안정층 판 구름: 장면 공통 소용돌이 대신 전단·안정도 원리의 무늬(stratiformField). d 매핑(순위)은 흐름 층과 같게.
+        stats.stage = '판구름무늬';
         const px = stratiformField(S, tileKm, (fp(L, 'flowSeed') ?? seed) + k * 101, L);
         for (let y = 0; y < S; y++) {
           for (let x = 0; x < S; x++) raw[y * S + x] = px(x, y);
@@ -1235,10 +1240,12 @@ function* genusWeatherSteps(
           const cKey = JSON.stringify([flow, tileKm]);
           const cachedCore = flowCoreCache.get(cKey);
           if (cachedCore) {
+            hit('흐름핵');
             flowCoreCache.delete(cKey);
             flowCoreCache.set(cKey, cachedCore);
             core = cachedCore;
           } else {
+            stats.stage = '흐름핵';
             core = newFlowCore(flow.n);
             yield* flowCoreSteps(flow, tileKm, core);
             flowCoreCache.set(cKey, core);
@@ -1253,12 +1260,14 @@ function* genusWeatherSteps(
         const tSeed = (((L.opts?.seed ?? seed + k * 1000) % 4) + 4) % 4;
         const lo = L.opts as Record<string, unknown> | undefined;
         const tGenus = (typeof lo?.tileGenus === 'string' && lo.tileGenus ? lo.tileGenus : L.genus) as GenusKey;
-        const tKey = `${tGenus}|${TS}|${tileKm}|${tSeed}|${lo?.scale ?? ''}|${lo?.detail ?? ''}`;
+        const tKey = `${tGenus}|${TS}|${tileKm}|${tSeed}|${lo?.scale ?? ''}|${lo?.detail ?? ''}|${flow.windDeg}`;
         let T = flowTemplateCache.get(tKey);
         if (T) {
+          hit(`층${k}템플릿`);
           flowTemplateCache.delete(tKey);
           flowTemplateCache.set(tKey, T);
         } else {
+          stats.stage = '흐름무늬템플릿';
           const px = flowDetailField(TS, tileKm, tSeed, L, flow);
           T = new Float32Array(TS * TS);
           for (let y = 0; y < TS; y++) {
@@ -1274,9 +1283,11 @@ function* genusWeatherSteps(
           }
         }
         const w = flowLayerWeightsOf(L.opts ?? {}, L.genus, tileKm, 0, L.opts?.shearDzKm ?? 2);
+        stats.stage = '흐름합성';
         yield* flowComposeSteps(core, T, TS, S, w, raw);
       } else {
         const lseed = L.opts?.seed ?? seed + k * 1000;
+        stats.stage = '종류무늬';
         const px = L.opts?.morph ? morphField(S, tileKm, lseed, L.opts.morph) : FIELDS[L.genus](S, tileKm, lseed, L);
         for (let y = 0; y < S; y++) {
           for (let x = 0; x < S; x++) raw[y * S + x] = px(x, y);
@@ -1318,6 +1329,7 @@ function* genusWeatherSteps(
     const needGrow = !isHighCloud && L.cover < 0.999 && baseEntry.nz > 0 && L.cover > (baseEntry.nz / baseEntry.raw.length) * 0.98;
     let f = baseEntry.raw;
     if (needGrow) {
+      stats.stage = '번짐';
       if (!baseEntry.grown) {
         const g = baseEntry.raw.slice();
         yield* growBeyondCapacitySteps(g, S, L.cover);
@@ -1327,6 +1339,7 @@ function* genusWeatherSteps(
       f = baseEntry.grown;
     }
     // 흐름 원시장(FlowCore)은 평균 0인 음수(-3~+3)를 포함하므로 -1이 아닌 -Infinity여야 100% 덮임에서 음수 꼬리(~16%)가 빠지지 않습니다.
+    stats.stage = '문턱·순위';
     const th = L.cover >= 0.999 ? -Infinity : qf(f, 1 - L.cover);
     yield;
     if (useFlow) {
@@ -1434,7 +1447,8 @@ export async function makeGenusWeatherAsync(
   // 조각 길이는 함수로도 받음 — 미리 굽기가 끄는 동안 짧게, 손을 떼면 길게(같은 굽기를 이어서).
   const slice = typeof sliceMs === 'function' ? sliceMs : () => sliceMs;
   const data = new Uint8Array(S * S * 4);
-  const stats = {};
+  const stats: { stage?: string; hits?: string[] } = {};
+  const stageMs: Record<string, number> = {};
   const it = genusWeatherSteps(data, layers, S, tileKm, seed, plainCover, flow, stats);
   const activeCount = Math.max(1, layers.filter(L => L && L.cover > 0).length);
   const estYields = Math.max(10, activeCount * (flow ? 18 : 10));
@@ -1444,6 +1458,9 @@ export async function makeGenusWeatherAsync(
     const tStep = Date.now();
     const stepDone = it.next().done;
     const stepMs = Date.now() - tStep;
+    // 조각은 그 안에서 마지막으로 정한 단계의 일로 셈(단계 이름은 일을 시작하기 바로 전에 정함).
+    const stage = stats.stage ?? '준비';
+    stageMs[stage] = (stageMs[stage] ?? 0) + stepMs;
     if (stepMs >= 150) perfMark('날씨굽기:긴 조각', { 번째: yields, ms: stepMs, S, 흐름: !!flow, n: flow?.n });
     if (stepDone) break;
     yields++;
@@ -1461,6 +1478,7 @@ export async function makeGenusWeatherAsync(
     }
   }
   onProgress?.(1);
+  perfMark('날씨굽기:단계별 계산ms', { ...stageMs, 적중: stats.hits?.join(',') ?? '없음', S, n: flow?.n ?? 0, 층: activeCount });
   const tex = weatherTexture(data, S);
   tex.userData = { ...(tex.userData ?? {}), flow: stats };
   return tex;
