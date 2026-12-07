@@ -1,0 +1,3 @@
+# ninja log v5
+0	321	1796633276286964452	CMakeFiles/nativebake.dir/bake_jni.cpp.o	35b1175117441f1d
+322	352	1796633276319603296	/Users/yunhyeongseob/dev/solar-path/modules/native-bake/android/build/intermediates/cxx/RelWithDebInfo/2t54b3c3/obj/x86_64/libnativebake.so	e65660cc3f61a193

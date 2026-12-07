@@ -1,0 +1,27 @@
+{
+  "buildFiles": [
+    "/Users/yunhyeongseob/dev/solar-path/modules/native-bake/android/src/main/cpp/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/Users/yunhyeongseob/Library/Android/sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/Users/yunhyeongseob/dev/solar-path/modules/native-bake/android/.cxx/RelWithDebInfo/2t54b3c3/arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/Users/yunhyeongseob/Library/Android/sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/Users/yunhyeongseob/dev/solar-path/modules/native-bake/android/.cxx/RelWithDebInfo/2t54b3c3/arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "nativebake::@6890427a1f51a3e7e1df": {
+      "artifactName": "nativebake",
+      "abi": "arm64-v8a",
+      "output": "/Users/yunhyeongseob/dev/solar-path/modules/native-bake/android/build/intermediates/cxx/RelWithDebInfo/2t54b3c3/obj/arm64-v8a/libnativebake.so",
+      "runtimeFiles": []
+    }
+  }
+}

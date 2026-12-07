@@ -1,0 +1,8 @@
+{
+  "name": "native-bake",
+  "version": "0.1.0",
+  "description": "Local Expo module: C++ (multi-thread, NEON) kernels for the cloud weather/wave bake",
+  "main": "index.ts",
+  "types": "index.ts",
+  "private": true
+}

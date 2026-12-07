@@ -1,0 +1,7 @@
+[
+{
+  "directory": "/Users/yunhyeongseob/dev/solar-path/modules/native-bake/android/.cxx/RelWithDebInfo/2t54b3c3/armeabi-v7a",
+  "command": "/Users/yunhyeongseob/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang++ --target=armv7-none-linux-androideabi24 --sysroot=/Users/yunhyeongseob/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/sysroot -Dnativebake_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -std=c++17 -O3 -fno-fast-math -ffp-contract=off -O2 -g -DNDEBUG -fPIC -o CMakeFiles/nativebake.dir/bake_jni.cpp.o -c /Users/yunhyeongseob/dev/solar-path/modules/native-bake/android/src/main/cpp/bake_jni.cpp",
+  "file": "/Users/yunhyeongseob/dev/solar-path/modules/native-bake/android/src/main/cpp/bake_jni.cpp"
+}
+]
