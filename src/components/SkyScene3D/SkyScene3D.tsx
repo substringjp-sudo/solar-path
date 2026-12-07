@@ -2544,6 +2544,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
   // GLView 컨텍스트 초기화
   const onContextCreate = useCallback(async (gl: ExpoWebGLRenderingContext) => {
+    perfMark('GL:컨텍스트 받음');
     // GL 컨텍스트를 **다시** 받는 경우(앱을 내렸다 올렸을 때, SurfaceTexture 재생성 등):
     // 1) 이전 컨텍스트 루프를 즉시 중단하고
     // 2) 옛 렌더러에 묶여 있던 DEM 패치(demPatchRef)·볼륨 하늘(volRef)·구름 그림자·튜닝 캐시를 모두 비워
@@ -3135,6 +3136,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       }
       volBusyRef.current = true;
       setVolumetricStatus({ phase: 'creating', sinceMs: Date.now(), error: null });
+      perfMark('GL:볼륨 장면 만들기 요청');
       const tAtmos = Date.now();
       const harnessVolOpts = (globalThis as unknown as { __volCreateOpts?: (r: THREE.WebGLRenderer) => Promise<Record<string, unknown>> }).__volCreateOpts;
       (harnessVolOpts ? harnessVolOpts(renderer as unknown as THREE.WebGLRenderer) : Promise.resolve({}))

@@ -87,7 +87,7 @@ export const FAR_NEAR_KM = 12;
 /** 해 쪽 추적 거리 상한(m) — 지도가 꺼져 있을 때. */
 const SUN_MARCH_MAX_M = 40000;
 import { BILLOW_DEFAULT, patchBillowShader, setBillowUniforms, type BillowParams } from './cloudBillow';
-import { bakeWaveField, bakeWaveFieldAsync, patchWaveShader, setWaveDrift, setWaveUniforms, type WaveField, type WaveParams } from './cloudWave';
+import { bakeWaveField, bakeWaveFieldAsync, patchWaveShader, prefetchWaveRaw, setWaveDrift, setWaveUniforms, type WaveField, type WaveParams } from './cloudWave';
 import { applyLightingFixAerial, applyLightingFixCloudsVertex, type LightingFixFlags } from './lightingFix';
 import { archWeight, checkTsunSamplerBudget, TSUN_OPTIONS_OFF, tsunUniformValues, validateTsunAtlas, validateTsunOptions, type TsunAtlas, type TsunOptions } from './cloudTsun';
 // §179 검토 반영(회귀 1): 구축기(tsunAtlas.ts)는 하네스(tools/genus-ruler/tsun/tsun-build.ts)만 부름 — 앱 묶음에는 형만(지워지는 import type).
@@ -975,6 +975,18 @@ export async function createVolumetricScene(
   // 실패하면 아래에서 3파장 값으로 되돌립니다(균일변수가 이 Vector3 를 그대로 가리킴).
   let spectral = !options.precomputed && (options.spectral ?? true);
   const atmosphereParams = renderAtmosphere(spectral);
+  /**
+   * 계측: 직전 표식 이후 걸린 시간(앞구간ms)과, 그때까지 GL 스레드에 쌓인 일을 기다린 시간(GL대기ms)을 따로 남깁니다.
+   * getError 는 expo-gl 에서 GL 스레드가 따라잡을 때까지 막히므로, 앞구간 − GL대기 ≈ JS 계산(양보 시간 포함).
+   */
+  let ckptT = Date.now();
+  const ckpt = (label: string) => {
+    const t0 = Date.now();
+    try { (renderer.getContext() as WebGL2RenderingContext).getError(); } catch { /* 무시 */ }
+    perfMark(`장면생성:${label}`, { 앞구간ms: t0 - ckptT, GL대기ms: Date.now() - t0 });
+    ckptT = Date.now();
+  };
+  ckpt('시작');
   perfMark('장면생성:AerialPerspectiveEffect 만들기 전');
   const aerial = new AerialPerspectiveEffect(camera, undefined, atmosphereParams);
   aerial.sky = true;
@@ -2247,6 +2259,7 @@ export async function createVolumetricScene(
   const setCloudAlphaOut = (on: boolean) => {
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('cloudAlphaOut')!.value = on ? 1 : 0;
   };
+  ckpt('셰이더 패치 전');
   // §124 종류별 모형 패치 — 늘 걸어 두고 층별 genusOn 으로 켭니다(끄면 takram 그대로).
   patchGenusShader(clouds.cloudsPass.currentMaterial as never);
   patchGenusShader(clouds.shadowPass.currentMaterial as never);
@@ -2707,6 +2720,7 @@ export async function createVolumetricScene(
     setTsunShader(mat, lastShadow === false ? { arch: opt.archLight === 1, ...(opt.tsunDebug === 1 ? { debug: 1 as const } : {}) } : null);
   };
   const baseWeatherRepeat = clouds.localWeatherRepeat.clone();
+  ckpt('셰이더 패치 끝');
   const yieldGpuFrame = () => new Promise<void>(r => setTimeout(r, 16));
   // CloudShape(144³) · CloudShapeDetail(32³) 는 기본 render() 가 한 프레임에 144번의 3D 노이즈 드로우콜을 몰아서 던져
   // 첫 렌더 프레임에서 Adreno GPU 큐가 2~3초 멈추는(HWUI Davey!) 원인이 됩니다. 16층씩 프레임 단위로 잘라 미리 구워 둡니다.
@@ -2844,6 +2858,7 @@ export async function createVolumetricScene(
     perfMark('장면생성:대기 표 파일에 저장', { MB: out.byteLength / 1048576 });
   };
 
+  ckpt('노이즈 전');
   let cachedNoise = cloudNoiseCache.get(renderer);
   if (!cachedNoise) {
     const pNoise = perfBegin('장면생성:3D 노이즈 굽기');
@@ -2880,6 +2895,7 @@ export async function createVolumetricScene(
   clouds.turbulenceTexture = cachedNoise.turbulence;
   clouds.stbnTexture = cachedNoise.stbn;
 
+  ckpt('노이즈 뒤');
   // 대기 표: 기기 GPU 에서 만듭니다(자산 25MB 를 싣지 않으려고). 하네스는 takram 의 미리 만든 표를 넘겨 비교할 수 있습니다.
   // 한 번 만든 표는 파일에 보관해 다음 실행부터는 그대로 올립니다(위 LUT_CACHE_VERSION 설명).
   let generator: PrecomputedTexturesGenerator | null = null;
@@ -2933,6 +2949,7 @@ export async function createVolumetricScene(
       }
     }
   }
+  ckpt('대기 표 뒤');
   const atmosTextures = options.precomputed ?? lutTextures!;
   if (options.debugAtmosLut === 'nearest') {
     const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -2963,6 +2980,7 @@ export async function createVolumetricScene(
   const tonePass = new EffectPass(camera, toneMapping);
   composer.addPass(tonePass);
   composer.setSize(width, height);
+  ckpt('합성기 뒤');
   if (!options.precomputed) await yieldGpuFrame();
 
   let weather: DataTexture | null = null;
@@ -4026,12 +4044,16 @@ export async function createVolumetricScene(
     const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
     const needWave = !!(wp && !waveCacheGet(waveKey(wp)));
     const tileShare = needWave ? 0.72 : 1.0;
+    // 원시 파동은 다른 스레드에서 계산되므로 날씨 굽기와 동시에 시작(결과·화면 같음).
+    if (needWave && wp) prefetchWaveRaw(wp);
+    // 시작 로딩 화면이 떠 있는 동안은 조각을 키워 빨리 굽기(화면 열리면 원래 조각).
+    const sliceEff = () => (isStartupPrewarmBoost() ? Math.max(sliceMs, PREWARM_SLICE_MS_STARTUP) : sliceMs);
     let tex = cacheGet(plan.key);
     if (!tex) {
       const t0 = Date.now();
       const pWx = perfBegin('구름굽기:날씨 텍스처');
       tex = plan.useGenus
-        ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceMs, () => my !== sceneToken || disposed, plan.flow, 0, undefined, f => onProgress?.(f * tileShare))
+        ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceEff, () => my !== sceneToken || disposed, plan.flow, 0, undefined, f => onProgress?.(f * tileShare))
         : makeWeather(plan.plain, opt);
       perfEnd(pWx, { 빠른모드: isFast });
       if (!tex) return false;
@@ -4049,7 +4071,7 @@ export async function createVolumetricScene(
         const t0 = Date.now();
         onProgress?.(0.78);
         const pWv = perfBegin('구름굽기:파동장');
-        const field = await bakeWaveFieldAsync(wp, () => my !== sceneToken || disposed, sliceMs, 0);
+        const field = await bakeWaveFieldAsync(wp, () => my !== sceneToken || disposed, sliceEff, 0);
         perfEnd(pWv);
         if (!field) return false;
         if (my !== sceneToken || disposed) { field.tex.dispose(); return false; }
@@ -4094,6 +4116,7 @@ export async function createVolumetricScene(
       const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
       const needWave = !!(wp && !waveCacheMap.has(waveKey(wp)));
       const tileShare = needWave ? 0.72 : 1.0;
+      if (needWave && wp) prefetchWaveRaw(wp);
       let didWork = false;
       if (!seenKeys.has(plan.key)) {
         seenKeys.add(plan.key);
@@ -4117,7 +4140,7 @@ export async function createVolumetricScene(
           if (!waveCacheMap.has(wKey)) {
             didWork = true;
             onProgress?.(idx, total, 0.78);
-            const field = await bakeWaveFieldAsync(wp, () => !!shouldAbort?.() || disposed, PREWARM_SLICE_MS.interacting, 0, isPaused);
+            const field = await bakeWaveFieldAsync(wp, () => !!shouldAbort?.() || disposed, () => (isStartupPrewarmBoost() ? PREWARM_SLICE_MS_STARTUP : PREWARM_SLICE_MS.interacting), 0, isPaused);
             if (!field || shouldAbort?.() || disposed) {
               field?.tex.dispose();
               return doneCount;
@@ -4423,7 +4446,7 @@ export async function createVolumetricScene(
   };
   // §179 만들 때 tsun 1 이면 샘플러 한도를 여기서 점검(장면 전이라 글자는 아직 넣지 않음). 끄면 아무것도 안 함.
   applyTsun();
-  perfMark('장면생성:return 직전(객체 조립 끝)');
+  ckpt('끝(객체 조립)');
   return {
     debug: { clouds, toneMapping },
     spectral,

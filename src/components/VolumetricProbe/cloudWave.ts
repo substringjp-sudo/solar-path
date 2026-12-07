@@ -642,30 +642,60 @@ export function bakeWaveField(input: WaveParams): WaveField {
 }
 
 /** 조각내 굽기(앱 setSceneAsync) — 약 budgetMs 마다 다음 틀로 넘깁니다. 취소되면 null. */
-export async function bakeWaveFieldAsync(
-  input: WaveParams,
-  cancelled: () => boolean,
-  budgetMs = 12,
-  restMs = 0,
-  shouldPause?: () => boolean,
-): Promise<WaveField | null> {
-  const setup = input.profile && input.profile.length > 0 ? buildWaveSetup(input) : undefined;
-  if (setup && !getCachedRawWave(setup.rawKey, setup.n * setup.n * (setup.nz + 1))) {
-    const raw = await computeRawWaveOnWorklet({
+/** 같은 원시 파동(워클릿 계산)을 두 번 시작하지 않도록 진행 중인 약속을 모아 둠. */
+const rawWaveInflight = new Map<string, Promise<Float32Array | null>>();
+function startRawWave(setup: ReturnType<typeof buildWaveSetup>): Promise<Float32Array | null> {
+  const len = setup.n * setup.n * (setup.nz + 1);
+  const hit = getCachedRawWave(setup.rawKey, len);
+  if (hit) return Promise.resolve(hit);
+  let pr = rawWaveInflight.get(setup.rawKey);
+  if (!pr) {
+    pr = computeRawWaveOnWorklet({
       n: setup.n, nz: setup.nz, half: setup.half, zb: setup.zb, zMin: setup.zMin, zMax: setup.zMax,
       nWarp: setup.nWarp, nAll: setup.nAll,
       wKx: setup.wKx, wKy: setup.wKy, wKz: setup.wKz, wPh: setup.wPh, wPhWarp: setup.wPhWarp,
       wEx: setup.wEx, wEy: setup.wEy, wEz: setup.wEz, wAmp: setup.wAmp,
-    });
+    }).then(raw => {
+      if (raw) setCachedRawWave(setup.rawKey, raw);
+      return raw;
+    }, () => null);
+    const key = setup.rawKey;
+    pr.then(() => rawWaveInflight.delete(key));
+    rawWaveInflight.set(key, pr);
+  }
+  return pr;
+}
+
+/**
+ * 원시 파동(다른 스레드 워클릿에서 계산)을 미리 시작합니다 — 날씨 텍스처를 메인 JS 에서 굽는 동안 동시에 돌도록.
+ * 결과는 같은 캐시에 들어가 bakeWaveFieldAsync 가 그대로 씁니다(계산 같음).
+ */
+export function prefetchWaveRaw(input: WaveParams): void {
+  try {
+    const setup = input.profile && input.profile.length > 0 ? buildWaveSetup(input) : undefined;
+    if (setup) void startRawWave(setup);
+  } catch { /* 미리 시작 실패는 무시 — 본 굽기가 다시 함 */ }
+}
+
+export async function bakeWaveFieldAsync(
+  input: WaveParams,
+  cancelled: () => boolean,
+  budgetMs: number | (() => number) = 12,
+  restMs = 0,
+  shouldPause?: () => boolean,
+): Promise<WaveField | null> {
+  const budget = typeof budgetMs === 'function' ? budgetMs : () => budgetMs;
+  const setup = input.profile && input.profile.length > 0 ? buildWaveSetup(input) : undefined;
+  if (setup) {
+    await startRawWave(setup);
     if (cancelled()) return null;
-    if (raw) setCachedRawWave(setup.rawKey, raw);
   }
   const g = bakeWaveFieldSteps(input, setup);
   let t = Date.now();
   for (;;) {
     const r = g.next();
     if (r.done) return r.value;
-    if (Date.now() - t >= budgetMs) {
+    if (Date.now() - t >= budget()) {
       await new Promise<void>(res => setTimeout(res, restMs));
       while (shouldPause?.() && !cancelled()) {
         await new Promise<void>(res => setTimeout(res, 80));
