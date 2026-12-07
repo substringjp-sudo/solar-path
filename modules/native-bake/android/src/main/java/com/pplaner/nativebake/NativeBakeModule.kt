@@ -17,6 +17,7 @@ class NativeBakeModule : Module() {
   private external fun nativeStratiform(s: Int, tileKm: Double, seed: Double, su: Double, sv: Double, dzKm: Double, flowN: Double, wu: Double, wv: Double): ByteArray
   private external fun nativeCirrus(s: Int, params: DoubleArray): ByteArray?
   private external fun nativeBakeWeather(s: Int, scalars: DoubleArray, layerSpecs: DoubleArray): ByteArray?
+  private external fun nativeWave(ints: IntArray, scalars: DoubleArray, modes: DoubleArray): ByteArray?
 
   override fun definition() = ModuleDefinition {
     Name("NativeBake")
@@ -32,6 +33,9 @@ class NativeBakeModule : Module() {
     }
     AsyncFunction("bakeWeather") { s: Int, scalars: List<Double>, layerSpecs: List<Double> ->
       nativeBakeWeather(s, scalars.toDoubleArray(), layerSpecs.toDoubleArray())
+    }
+    AsyncFunction("wave") { ints: List<Int>, scalars: List<Double>, modes: List<Double> ->
+      nativeWave(ints.toIntArray(), scalars.toDoubleArray(), modes.toDoubleArray())
     }
   }
 }

@@ -48,6 +48,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 
 #include "stratiform.h"
 #include "flow_bake.h"
+#include "wave_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언).
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobject, jint S, jdouble tileKm, jdouble seed,
@@ -90,5 +91,31 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBakeWeather(JNIEnv* env, jobj
   std::memcpy(out.data() + rgbaLen + 1, meta, 24);
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 3D 구름 파동장 원시 볼륨 → float32 바이트(n * n * (nz + 1) * 4).
+// ints = [n, nz, nWarp, nAll], scalars = [half, zb, zMin, zMax].
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeWave(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray modesArr) {
+  if (!intsArr || !scalarsArr || !modesArr) return nullptr;
+  if (env->GetArrayLength(intsArr) < 4 || env->GetArrayLength(scalarsArr) < 4) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int n = iv[0], nz = iv[1], nWarp = iv[2], nAll = iv[3];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (n <= 0 || nz <= 0 || nWarp < 0 || nAll < nWarp) return nullptr;
+  jsize needModes = (jsize)(nWarp * 9 + (nAll - nWarp) * 5);
+  if (env->GetArrayLength(modesArr) < needModes) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  jdouble* md = env->GetDoubleArrayElements(modesArr, nullptr);
+  std::vector<float> out((size_t)n * n * (nz + 1));
+  bake::waveRaw(n, nz, sc[0], sc[1], sc[2], sc[3], nWarp, nAll, md, out.data());
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+  env->ReleaseDoubleArrayElements(modesArr, md, JNI_ABORT);
+
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }

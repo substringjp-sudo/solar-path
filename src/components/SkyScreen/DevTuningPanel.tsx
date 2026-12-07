@@ -49,6 +49,7 @@ import { perfCopyText } from '../../utils/appPerf';
 import { glCallReport } from '../../utils/glCallStats';
 import { nativeBakeBench, nativeBakeInfo } from '../../../modules/native-bake';
 import { nativeStratiformSelfTest } from '../VolumetricProbe/cloudGenus';
+import { nativeWaveSelfTest } from '../VolumetricProbe/cloudWave';
 
 /** 로딩 로그(JS 성능 로그 + 네이티브 셰이더 캐시 로그)를 클립보드로. */
 async function copyLoadingLog(): Promise<void> {
@@ -63,6 +64,7 @@ async function copyLoadingLog(): Promise<void> {
     if (r) nb += ` | 시험(512², sin×24): 1스레드 ${r.oneMs.toFixed(0)}ms, 여러 스레드 ${r.manyMs.toFixed(0)}ms, 검산 ${r.check.toFixed(4)}`;
   } catch (e) { nb += ` | 시험 실패 ${String(e)}`; }
   try { nb += `\n[네이티브 판구름 자가 점검] ${await nativeStratiformSelfTest()}`; } catch (e) { nb += `\n[네이티브 판구름 자가 점검] 실패 ${String(e)}`; }
+  try { nb += `\n[네이티브 파동장 자가 점검] ${await nativeWaveSelfTest()}`; } catch (e) { nb += `\n[네이티브 파동장 자가 점검] 실패 ${String(e)}`; }
   await Clipboard.setStringAsync(`${perfCopyText()}\n\n${glCallReport()}\n\n${nb}\n\n[셰이더캐시 네이티브 로그]\n${native}`).catch(() => {});
 }
 import { exportSceneJob } from '../VolumetricProbe/sceneExport';

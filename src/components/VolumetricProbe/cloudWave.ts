@@ -10,6 +10,8 @@
 import { ClampToEdgeWrapping, Data3DTexture, DataUtils, HalfFloatType, LinearFilter, RedFormat, RepeatWrapping, Vector2, Vector4 } from 'three';
 import { computeRawWaveOnWorklet } from './skyWorklet';
 import { mulberry32 as rng } from '../../utils/math';
+import { isNativeBakeAvailable, nativeWaveRaw } from '../../../modules/native-bake';
+import { perfMark } from '../../utils/appPerf';
 
 export interface WaveParams {
   /** 경계층 높이(m) — 가장 큰 파장 λ0 = 2.5 z_i */
@@ -365,6 +367,7 @@ function buildWaveSetup(input: WaveParams) {
   const rawKey = JSON.stringify([p.seed, p.ziM, zb, zMin, zMax, p.shearDeg, p.shear, p.N, p.wStar, p.vstretch, half, p.warp, p.spec, n, nz]);
   return { p, W, AMP, zMin, zMax, H, zb, zt, n, nz, half, kappa, eK, sK, nWarp, nAll, wKx, wKy, wKz, wPh, wPhWarp, wEx, wEy, wEz, wAmp, rawKey };
 }
+export const buildWaveSetupForTest = buildWaveSetup;
 
 export function* bakeWaveFieldSteps(input: WaveParams, preSetup?: ReturnType<typeof buildWaveSetup>): Generator<void, WaveField, void> {
   const t0 = Date.now();
@@ -650,20 +653,59 @@ function startRawWave(setup: ReturnType<typeof buildWaveSetup>): Promise<Float32
   if (hit) return Promise.resolve(hit);
   let pr = rawWaveInflight.get(setup.rawKey);
   if (!pr) {
-    pr = computeRawWaveOnWorklet({
+    const runWorklet = () => computeRawWaveOnWorklet({
       n: setup.n, nz: setup.nz, half: setup.half, zb: setup.zb, zMin: setup.zMin, zMax: setup.zMax,
       nWarp: setup.nWarp, nAll: setup.nAll,
       wKx: setup.wKx, wKy: setup.wKy, wKz: setup.wKz, wPh: setup.wPh, wPhWarp: setup.wPhWarp,
       wEx: setup.wEx, wEy: setup.wEy, wEz: setup.wEz, wAmp: setup.wAmp,
-    }).then(raw => {
+    });
+    pr = (async () => {
+      let raw: Float32Array | null = null;
+      if (isNativeBakeAvailable()) {
+        const t0 = Date.now();
+        raw = await nativeWaveRaw(setup);
+        if (raw) {
+          perfMark('파동장:네이티브 원시파동', { 칸: `${setup.n}x${setup.n}x${setup.nz}`, ms: Date.now() - t0 });
+        }
+      }
+      if (!raw) raw = await runWorklet();
       if (raw) setCachedRawWave(setup.rawKey, raw);
       return raw;
-    }, () => null);
+    })().catch(() => null);
     const key = setup.rawKey;
     pr.then(() => rawWaveInflight.delete(key));
     rawWaveInflight.set(key, pr);
   }
   return pr;
+}
+
+/** 폰에서 C++ 네이티브 파동장과 JS 원시 파동이 0칸 차이인지 자가 점검. */
+export async function nativeWaveSelfTest(): Promise<string> {
+  if (!isNativeBakeAvailable()) return 'unavailable';
+  const setup = buildWaveSetup({
+    seed: 1234, ziM: 1200, baseM: 1200, thickM: 900, cover: 0.65, chi: 0.35, nxy: 32, nz: 12, halfM: 12000,
+    shearDeg: 250, shear: 0.008, N: 0.01, wStar: 1.5, vstretch: 1, warp: 0.3, spec: 0.85,
+  });
+  const tN = Date.now();
+  const cpp = await nativeWaveRaw(setup);
+  const nMs = Date.now() - tN;
+  if (!cpp) return 'null';
+  const tJ = Date.now();
+  const js = new Float32Array(setup.n * setup.n * (setup.nz + 1));
+  const evalRow = createWaveRowEval(setup);
+  const { n, nz, half, zb, zMin, zMax } = setup;
+  const spanXY = 2 * half, invN = 1 / n, invNz = 1 / nz, spanZ = zMax - zMin, n2 = n * n;
+  for (let iy = 0; iy < n; iy++) evalRow(-half + (iy + 0.5) * invN * spanXY, zb, js, iy * n);
+  for (let iz = 0; iz < nz; iz++) {
+    const z = zMin + (iz + 0.5) * invNz * spanZ, sliceOff = n2 + iz * n2;
+    for (let iy = 0; iy < n; iy++) evalRow(-half + (iy + 0.5) * invN * spanXY, z, js, sliceOff + iy * n);
+  }
+  const jMs = Date.now() - tJ;
+  let diff = 0, maxd = 0;
+  for (let i = 0; i < js.length; i++) {
+    if (js[i] !== cpp[i]) { diff++; maxd = Math.max(maxd, Math.abs(js[i] - cpp[i])); }
+  }
+  return `32x32x12 네이티브 ${nMs}ms vs JS ${jMs}ms, 다른 칸 ${diff}/${js.length}, 최대 차이 ${maxd.toExponential(2)}`;
 }
 
 /**

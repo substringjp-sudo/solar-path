@@ -11,6 +11,7 @@ interface NativeBakeNative {
   stratiform(S: number, p: number[]): Promise<unknown>;
   cirrus(S: number, p: number[]): Promise<unknown>;
   bakeWeather(S: number, scalars: number[], layerSpecs: number[]): Promise<unknown>;
+  wave(ints: number[], scalars: number[], modes: number[]): Promise<unknown>;
 }
 
 const Native = requireOptionalNativeModule<NativeBakeNative>('NativeBake');
@@ -90,6 +91,48 @@ export async function nativeBakeWeatherRaw(
     metaCopy.set(raw.subarray(rgbaLen + 1, rgbaLen + 25));
     const meta = new Float64Array(metaCopy.buffer);
     return { rgba, bakedMask, s90: meta[0], hoursUsed: meta[1], umax: meta[2] };
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeWaveSetup {
+  n: number;
+  nz: number;
+  half: number;
+  zb: number;
+  zMin: number;
+  zMax: number;
+  nWarp: number;
+  nAll: number;
+  wKx: Float64Array;
+  wKy: Float64Array;
+  wKz: Float64Array;
+  wPh: Float64Array;
+  wPhWarp: Float64Array;
+  wEx: Float64Array;
+  wEy: Float64Array;
+  wEz: Float64Array;
+  wAmp: Float64Array;
+}
+
+/** 3D 구름 파동장 원시 볼륨(packed float32 n*n*(nz+1)). 실패/미지원 시 null. */
+export async function nativeWaveRaw(setup: NativeWaveSetup): Promise<Float32Array | null> {
+  if (!Native?.wave) return null;
+  try {
+    const { n, nz, half, zb, zMin, zMax, nWarp, nAll, wKx, wKy, wKz, wPh, wPhWarp, wEx, wEy, wEz, wAmp } = setup;
+    const modes: number[] = new Array(nWarp * 9 + (nAll - nWarp) * 5);
+    let idx = 0;
+    for (let m = 0; m < nWarp; m++) {
+      modes[idx++] = wKx[m]; modes[idx++] = wKy[m]; modes[idx++] = wKz[m];
+      modes[idx++] = wPh[m]; modes[idx++] = wAmp[m];
+      modes[idx++] = wPhWarp[m]; modes[idx++] = wEx[m]; modes[idx++] = wEy[m]; modes[idx++] = wEz[m];
+    }
+    for (let m = nWarp; m < nAll; m++) {
+      modes[idx++] = wKx[m]; modes[idx++] = wKy[m]; modes[idx++] = wKz[m];
+      modes[idx++] = wPh[m]; modes[idx++] = wAmp[m];
+    }
+    return toFloat32(await Native.wave([n, nz, nWarp, nAll], [half, zb, zMin, zMax], modes), n * n * (nz + 1));
   } catch {
     return null;
   }
