@@ -162,7 +162,7 @@ import {
   type LightPollutionEstimate,
   type NightLights,
 } from '../../utils/cityLightMap';
-import type { VolumetricScene } from '../VolumetricProbe/volumetricScene';
+import type { VolumetricOptions, VolumetricScene } from '../VolumetricProbe/volumetricScene';
 import { createResolutionGovernor, volumetricStats, type ResolutionGovernor } from '../../utils/volumetricGovernor';
 import { getVolumetricStatus, setVolumetricStatus } from '../VolumetricProbe/volumetricStatus';
 import { setSceneExportProvider } from '../VolumetricProbe/sceneExport';
@@ -767,6 +767,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const volBusyRef = useRef(false);
   const volFailedRef = useRef<string | null>(null);
   const volKeyRef = useRef('');
+  const volPrewarmBakeKeyRef = useRef('');
   const volSizeRef = useRef('');
   const bufSizeRef = useRef('');
   const isSnapshottingRef = useRef(false);
@@ -3139,6 +3140,79 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       if (seaPlaneRef.current) applyExpoUniforms(seaPlaneRef.current.material.uniforms);
     };
 
+    const buildVolInitOpts = (s: typeof skySettingsRef.current): Partial<VolumetricOptions> => {
+      const isLowSpecInit = (s.pixelArtRows ?? 0) > 0;
+      const effBillowInit = isLowSpecInit ? false : (s.volumetricBillow ?? true);
+      return {
+        genus: true,
+        celestial: false,
+        sunBake: (useCelestialStore.getState().sunBakePref ?? 'auto') as boolean | 'auto',
+        flow: s.volumetricFlow ?? true,
+        flowUv: s.volumetricFlowUv ?? true,
+        physics: !!s.volumetricPhysics,
+        physicsIce: !!s.volumetricPhysics && !!s.volumetricPhysicsIce,
+        macro: s.volumetricMacro ?? 1,
+        morph: !!s.volumetricMorph,
+        billow: effBillowInit,
+        cells: !isLowSpecInit,
+        edgeRough: isLowSpecInit ? 0 : 0.5,
+        temporalUpscale: !isLowSpecInit,
+        shadowTemporal: !isLowSpecInit,
+        accurateSunBelowDeg: (s.volumetricAccurateSun ?? true) ? 91 : null,
+        shadowMinSunDeg: (s.volumetricLowSunShadow ?? true) ? -4 : 12,
+        farSun: s.volumetricFarSun ?? true,
+        diffuse: (s.volumetricSheetDiffuse ?? true) ? 4 : 0,
+        sunLowpass: 1,
+        sunMarch: (effBillowInit ? [6, 90, 1.75] : [4, 280, 2.0]) as [number, number, number],
+        clampInscatter: s.volumetricClampInscatter ?? true,
+        irradianceLogMu: s.volumetricIrradianceLogMu ?? true,
+        cloudAccum: ((s.volumetricRefine ?? true) && !isLowSpecInit) ? 0.25 : 1,
+        keepIceShaderLoaded: true,
+        cloudDebugView: s.volumetricCloudDebug ?? 0,
+        cloudDiffuse3d: (s.volumetricDiffuse3d ?? true) ? CLOUD_DIFFUSE_3D_APP : 0,
+      };
+    };
+
+    const maybePrewarmVolumetricBake = (
+      mod: NonNullable<ReturnType<typeof loadVolumetric>>,
+      initOpts: ReturnType<typeof buildVolInitOpts>,
+      isLowSpecInit: boolean,
+    ) => {
+      try {
+        const live = loadLiveScene();
+        const sceneKeyMod = loadSceneKey();
+        if (!live || !sceneKeyMod) return;
+        const curLocCoords = locationRef.current?.coords;
+        const vLat = curLocCoords?.latitude ?? 37.5, vLon = curLocCoords?.longitude ?? 127.0;
+        const vElev = simRef.current?.terrain?.observerElevation ?? curLocCoords?.altitude ?? 50;
+        const vDate = new Date(renderedTimeMsRef.current);
+        const vPath: CloudPathData[] = simRef.current?.pathData ?? [];
+        const vBucketMs = overrideStartBucketMsRef.current ?? (Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000);
+        if (!volBucketWxRef.current || volBucketWxRef.current.ms !== vBucketMs || volBucketWxRef.current.path !== vPath || volBucketWxRef.current.live !== weatherRef.current) {
+          volBucketWxRef.current = { ms: vBucketMs, path: vPath, live: weatherRef.current, wx: vPath.length ? getInterpolatedWeather(vPath, new Date(vBucketMs)) : (weatherRef.current ?? []) };
+        }
+        const vWx = volBucketWxRef.current.wx;
+        const vObs = vWx?.[0] ?? null;
+        const wSample = vWx?.[Math.min(4, Math.max(0, (vWx?.length ?? 0) - 1))];
+        const key = sceneKeyMod.effectiveVolSceneKey({
+          sceneMs: vBucketMs, lat: vLat, lon: vLon, elevM: vElev,
+          metarId: '', metar: metarRef.current, obs: vObs, sample: wSample,
+        });
+        if (key === volPrewarmBakeKeyRef.current) return;
+        volPrewarmBakeKeyRef.current = key;
+        const vBucketDate = vPath.length ? new Date(vBucketMs) : vDate;
+        const bucketWx = vPath.length ? vWx : (weatherRef.current ?? []);
+        const built = live.buildLiveScene({
+          lat: vLat, lon: vLon, heightM: vElev, date: vBucketDate, pathData: vPath,
+          obs: bucketWx[0] ?? vObs, interpolatedWeather: bucketWx.length ? bucketWx : vWx,
+          az: cameraAzRef.current, el: cameraElevRef.current, fov: camera.fov, altitudeM: 2,
+          metar: metarRef.current, metars: metarsRef.current,
+          cloudSpeed: skySettingsRef.current.volumetricCloudSpeed, cloudLife: skySettingsRef.current.volumetricCloudLife, fill: skySettingsRef.current.volumetricFill ?? true,
+        });
+        void mod.prewarmVolumetricBake(built.input, initOpts, isLowSpecInit);
+      } catch { /* 선계산 실패는 본 굽기가 다시 처리 */ }
+    };
+
     const ensureVolumetricInstance = () => {
       if (volRef.current || volBusyRef.current) return;
       const mod = loadVolumetric();
@@ -3153,36 +3227,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const tAtmos = Date.now();
       const s = skySettingsRef.current;
       const isLowSpecInit = (s.pixelArtRows ?? 0) > 0;
-      const effBillowInit = isLowSpecInit ? false : (s.volumetricBillow ?? true);
+      const volInitOpts = buildVolInitOpts(s);
+      maybePrewarmVolumetricBake(mod, volInitOpts, isLowSpecInit);
       const harnessVolOpts = (globalThis as unknown as { __volCreateOpts?: (r: THREE.WebGLRenderer) => Promise<Record<string, unknown>> }).__volCreateOpts;
       (harnessVolOpts ? harnessVolOpts(renderer as unknown as THREE.WebGLRenderer) : Promise.resolve({}))
         .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, {
-          genus: true,
-          celestial: false,
-          sunBake: useCelestialStore.getState().sunBakePref ?? 'auto',
-          flow: s.volumetricFlow ?? true,
-          flowUv: s.volumetricFlowUv ?? true,
-          physics: !!s.volumetricPhysics,
-          physicsIce: !!s.volumetricPhysics && !!s.volumetricPhysicsIce,
-          macro: s.volumetricMacro ?? 1,
-          morph: !!s.volumetricMorph,
-          billow: effBillowInit,
-          cells: !isLowSpecInit,
-          edgeRough: isLowSpecInit ? 0 : 0.5,
-          temporalUpscale: !isLowSpecInit,
-          shadowTemporal: !isLowSpecInit,
-          accurateSunBelowDeg: (s.volumetricAccurateSun ?? true) ? 91 : null,
-          shadowMinSunDeg: (s.volumetricLowSunShadow ?? true) ? -4 : 12,
-          farSun: s.volumetricFarSun ?? true,
-          diffuse: (s.volumetricSheetDiffuse ?? true) ? 4 : 0,
-          sunLowpass: 1,
-          sunMarch: effBillowInit ? [6, 90, 1.75] : [4, 280, 2.0],
-          clampInscatter: s.volumetricClampInscatter ?? true,
-          irradianceLogMu: s.volumetricIrradianceLogMu ?? true,
-          cloudAccum: ((s.volumetricRefine ?? true) && !isLowSpecInit) ? 0.25 : 1,
-          keepIceShaderLoaded: true,
-          cloudDebugView: s.volumetricCloudDebug ?? 0,
-          cloudDiffuse3d: (s.volumetricDiffuse3d ?? true) ? CLOUD_DIFFUSE_3D_APP : 0,
+          ...volInitOpts,
           ...extra,
         }))
         .then(v => {
@@ -3369,6 +3419,10 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       const volWant = volSetting && !volFailedRef.current;
       if (volWant && !volRef.current && !volBusyRef.current) ensureVolumetricInstance();
       if (!volWant || !volRef.current) {
+        if (volWant && volBusyRef.current) {
+          const mod = loadVolumetric();
+          if (mod) maybePrewarmVolumetricBake(mod, buildVolInitOpts(volSet), (volSet.pixelArtRows ?? 0) > 0);
+        }
         return { volTex: null, terrainMrtMs: 0, terrainMrtRendered: false, volSyncMs: 0, volRenderMs: 0, isInteractingNow: false };
       }
 

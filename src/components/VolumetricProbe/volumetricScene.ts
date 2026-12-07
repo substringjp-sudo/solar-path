@@ -545,6 +545,406 @@ const NOISE_CACHE_NAME = 'cloud_noise_v1.bin';
 const NOISE_CACHE_MAGIC = 0x4e5a3031; // 'NZ01'
 const NOISE_CACHE_HEADER = 16;
 
+const WEATHER_CACHE_SIZE = 32;
+const WAVE_CACHE_SIZE = 24;
+const BAKE_DISK_INDEX_NAME = 'bake_slots_v1.bin';
+const WX_DISK_MAGIC = 0x57583031; // 'WX01'
+const WV_DISK_MAGIC = 0x57563031; // 'WV01'
+const WX_DISK_SLOTS = 32;
+const WV_DISK_SLOTS = 12;
+
+type MacroBand = 'low' | 'mid' | 'high';
+type WeatherCpuEntry = {
+  data: Uint8Array;
+  S: number;
+  minFilter: DataTexture['minFilter'];
+  magFilter: DataTexture['magFilter'];
+  generateMipmaps: boolean;
+  flipY: boolean;
+  userData: Record<string, unknown>;
+};
+type WaveCpuEntry = {
+  half16: Uint16Array;
+  n: number;
+  nz: number;
+  tau: number;
+  zMin: number;
+  zMax: number;
+  halfM: number;
+  chi: number;
+  edge: number;
+  detail: number;
+  baseBump: number;
+  smallK: Array<[number, number, number, number]>;
+  smallAmp: [number, number, number];
+  bakeMs: number;
+  stats: { coverMeasured: number; vMin: number; vMax: number };
+  colMean: number;
+};
+
+const sharedWeatherCpuCache = new Map<string, WeatherCpuEntry>();
+const sharedWaveCpuCache = new Map<string, WaveCpuEntry>();
+const sharedWeatherInflight = new Map<string, Promise<WeatherCpuEntry | null>>();
+const sharedWaveInflight = new Map<string, Promise<WaveCpuEntry | null>>();
+
+function touchWeatherCpuCache(key: string, entry: WeatherCpuEntry): void {
+  sharedWeatherCpuCache.delete(key);
+  sharedWeatherCpuCache.set(key, entry);
+  for (const [k] of sharedWeatherCpuCache) {
+    if (sharedWeatherCpuCache.size <= WEATHER_CACHE_SIZE) break;
+    if (k === key) continue;
+    sharedWeatherCpuCache.delete(k);
+  }
+}
+
+function touchWaveCpuCache(key: string, entry: WaveCpuEntry): void {
+  sharedWaveCpuCache.delete(key);
+  sharedWaveCpuCache.set(key, entry);
+  for (const [k] of sharedWaveCpuCache) {
+    if (sharedWaveCpuCache.size <= WAVE_CACHE_SIZE) break;
+    if (k === key) continue;
+    sharedWaveCpuCache.delete(k);
+  }
+}
+
+function textureToWeatherCpuEntry(t: DataTexture): WeatherCpuEntry {
+  return {
+    data: t.image.data as Uint8Array,
+    S: t.image.width,
+    minFilter: t.minFilter,
+    magFilter: t.magFilter,
+    generateMipmaps: t.generateMipmaps,
+    flipY: t.flipY,
+    userData: (t.userData ?? {}) as Record<string, unknown>,
+  };
+}
+
+function weatherCpuEntryToTexture(entry: WeatherCpuEntry): DataTexture {
+  const t = new DataTexture(entry.data, entry.S, entry.S, RGBAFormat, UnsignedByteType);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.minFilter = entry.minFilter;
+  t.magFilter = entry.magFilter;
+  t.generateMipmaps = entry.generateMipmaps;
+  t.colorSpace = NoColorSpace;
+  t.flipY = entry.flipY;
+  t.userData = entry.userData;
+  t.needsUpdate = true;
+  return t;
+}
+
+function waveFieldToCpuEntry(field: WaveField): WaveCpuEntry {
+  const img = (field.tex as Data3DTexture).image as { data: Uint16Array; width: number; depth: number };
+  return {
+    half16: img.data,
+    n: img.width,
+    nz: img.depth,
+    tau: field.tau,
+    zMin: field.zMin,
+    zMax: field.zMax,
+    halfM: field.halfM,
+    chi: field.chi,
+    edge: field.edge,
+    detail: field.detail,
+    baseBump: field.baseBump,
+    smallK: field.smallK.map(v => [v.x, v.y, v.z, v.w]),
+    smallAmp: [field.smallAmp[0], field.smallAmp[1], field.smallAmp[2]],
+    bakeMs: field.bakeMs,
+    stats: { ...field.stats },
+    colMean: field.colMean,
+  };
+}
+
+function waveCpuEntryToField(entry: WaveCpuEntry): WaveField {
+  const tex = new Data3DTexture(entry.half16, entry.n, entry.n, entry.nz);
+  tex.format = RedFormat;
+  tex.type = HalfFloatType;
+  tex.minFilter = LinearFilter;
+  tex.magFilter = LinearFilter;
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.wrapR = ClampToEdgeWrapping;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
+  return {
+    tex,
+    tau: entry.tau,
+    zMin: entry.zMin,
+    zMax: entry.zMax,
+    halfM: entry.halfM,
+    chi: entry.chi,
+    edge: entry.edge,
+    smallK: entry.smallK.map(([x, y, z, w]) => new Vector4(x, y, z, w)),
+    smallAmp: [entry.smallAmp[0], entry.smallAmp[1], entry.smallAmp[2]],
+    detail: entry.detail,
+    baseBump: entry.baseBump,
+    bakeMs: entry.bakeMs,
+    stats: { ...entry.stats },
+    colMean: entry.colMean,
+  };
+}
+
+type BakeSlotRec = { h: string; s: number; t: number };
+type BakeDiskIndex = { wx: BakeSlotRec[]; wv: BakeSlotRec[] };
+let bakeDiskIndex: BakeDiskIndex | null = null;
+let bakeDiskIndexPromise: Promise<BakeDiskIndex> | null = null;
+let bakeDiskIndexSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let bakeDiskTouchSeq = 1;
+
+function bakeKeyTag(key: string): string {
+  return `${hashString32(key)}_${key.length}`;
+}
+
+async function ensureBakeDiskIndex(): Promise<BakeDiskIndex> {
+  if (bakeDiskIndex) return bakeDiskIndex;
+  if (!noiseDiskCacheAdapter) {
+    bakeDiskIndex = { wx: [], wv: [] };
+    return bakeDiskIndex;
+  }
+  if (!bakeDiskIndexPromise) {
+    bakeDiskIndexPromise = (async () => {
+      try {
+        const bytes = await noiseDiskCacheAdapter!.read(BAKE_DISK_INDEX_NAME);
+        if (bytes && bytes.length > 2) {
+          let s = '';
+          for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+          const parsed = JSON.parse(s) as Partial<BakeDiskIndex>;
+          if (parsed && Array.isArray(parsed.wx) && Array.isArray(parsed.wv)) {
+            let maxT = 1;
+            for (const r of parsed.wx) if (r && r.t > maxT) maxT = r.t;
+            for (const r of parsed.wv) if (r && r.t > maxT) maxT = r.t;
+            bakeDiskTouchSeq = maxT + 1;
+            bakeDiskIndex = { wx: parsed.wx, wv: parsed.wv };
+            return bakeDiskIndex;
+          }
+        }
+      } catch { /* ignore corrupted index */ }
+      bakeDiskIndex = { wx: [], wv: [] };
+      return bakeDiskIndex;
+    })();
+  }
+  return bakeDiskIndexPromise;
+}
+
+function scheduleSaveBakeDiskIndex(): void {
+  if (!noiseDiskCacheAdapter || !bakeDiskIndex) return;
+  if (bakeDiskIndexSaveTimer) clearTimeout(bakeDiskIndexSaveTimer);
+  bakeDiskIndexSaveTimer = setTimeout(() => {
+    bakeDiskIndexSaveTimer = null;
+    if (!noiseDiskCacheAdapter || !bakeDiskIndex) return;
+    try {
+      const json = JSON.stringify(bakeDiskIndex);
+      const out = new Uint8Array(json.length);
+      for (let i = 0; i < json.length; i++) out[i] = json.charCodeAt(i) & 0xff;
+      noiseDiskCacheAdapter.write(BAKE_DISK_INDEX_NAME, out);
+    } catch { /* ignore */ }
+  }, 300);
+}
+
+function allocBakeSlot(list: BakeSlotRec[], tag: string, maxSlots: number): number {
+  const existing = list.find(r => r.h === tag);
+  if (existing) {
+    existing.t = bakeDiskTouchSeq++;
+    scheduleSaveBakeDiskIndex();
+    return existing.s;
+  }
+  const used = new Set(list.map(r => r.s));
+  for (let s = 0; s < maxSlots; s++) {
+    if (!used.has(s)) {
+      list.push({ h: tag, s, t: bakeDiskTouchSeq++ });
+      scheduleSaveBakeDiskIndex();
+      return s;
+    }
+  }
+  let victim = list[0];
+  for (const r of list) if (r.t < victim.t) victim = r;
+  victim.h = tag;
+  victim.t = bakeDiskTouchSeq++;
+  scheduleSaveBakeDiskIndex();
+  return victim.s;
+}
+
+function readUtf16Le(dv: DataView, off: number, len: number): string {
+  const chars = new Array<string>(len);
+  for (let i = 0; i < len; i++) chars[i] = String.fromCharCode(dv.getUint16(off + i * 2, true));
+  return chars.join('');
+}
+
+function writeUtf16Le(dv: DataView, off: number, str: string): void {
+  for (let i = 0; i < str.length; i++) dv.setUint16(off + i * 2, str.charCodeAt(i), true);
+}
+
+async function readWeatherDiskCache(key: string): Promise<WeatherCpuEntry | null> {
+  if (!noiseDiskCacheAdapter) return null;
+  try {
+    const idx = await ensureBakeDiskIndex();
+    const tag = bakeKeyTag(key);
+    const matches = idx.wx.filter(r => r.h === tag);
+    for (const rec of matches) {
+      const bytes = await noiseDiskCacheAdapter.read(`wx_slot_${rec.s}.bin`);
+      if (!bytes || bytes.byteLength < 40) continue;
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (dv.getUint32(0, true) !== WX_DISK_MAGIC) continue;
+      const S = dv.getUint32(4, true);
+      const flags = dv.getUint32(8, true);
+      const keyLen = dv.getUint32(12, true);
+      const pixLen = S * S * 4;
+      const pixOff = 40 + keyLen * 2;
+      if (S <= 0 || bytes.byteLength !== pixOff + pixLen) continue;
+      if (readUtf16Le(dv, 40, keyLen) !== key) continue;
+      rec.t = bakeDiskTouchSeq++;
+      scheduleSaveBakeDiskIndex();
+      const s90 = dv.getFloat64(16, true);
+      const hoursUsed = dv.getFloat64(24, true);
+      const umax = dv.getFloat64(32, true);
+      const data = bytes.slice(pixOff, pixOff + pixLen);
+      const userData: Record<string, unknown> = (flags & 16) ? { flow: { s90, hoursUsed, umax } } : {};
+      return {
+        data,
+        S,
+        generateMipmaps: !!(flags & 1),
+        flipY: !!(flags & 2),
+        minFilter: (flags & 4) ? LinearMipMapLinearFilter : LinearFilter,
+        magFilter: (flags & 8) ? NearestFilter : LinearFilter,
+        userData,
+      };
+    }
+  } catch { /* ignore cache miss */ }
+  return null;
+}
+
+async function writeWeatherDiskCache(key: string, entry: WeatherCpuEntry): Promise<void> {
+  if (!noiseDiskCacheAdapter) return;
+  try {
+    const idx = await ensureBakeDiskIndex();
+    const slot = allocBakeSlot(idx.wx, bakeKeyTag(key), WX_DISK_SLOTS);
+    const keyLen = key.length;
+    const pixOff = 40 + keyLen * 2;
+    const out = new Uint8Array(pixOff + entry.data.byteLength);
+    const dv = new DataView(out.buffer);
+    const fl = (entry.userData?.flow as { s90?: number; hoursUsed?: number; umax?: number } | undefined);
+    const hasFlow = !!fl;
+    const flags =
+      (entry.generateMipmaps ? 1 : 0) |
+      (entry.flipY ? 2 : 0) |
+      (entry.minFilter === LinearMipMapLinearFilter ? 4 : 0) |
+      (entry.magFilter === NearestFilter ? 8 : 0) |
+      (hasFlow ? 16 : 0);
+    dv.setUint32(0, WX_DISK_MAGIC, true);
+    dv.setUint32(4, entry.S, true);
+    dv.setUint32(8, flags, true);
+    dv.setUint32(12, keyLen, true);
+    dv.setFloat64(16, fl?.s90 ?? 0, true);
+    dv.setFloat64(24, fl?.hoursUsed ?? 0, true);
+    dv.setFloat64(32, fl?.umax ?? 0, true);
+    writeUtf16Le(dv, 40, key);
+    out.set(entry.data, pixOff);
+    noiseDiskCacheAdapter.write(`wx_slot_${slot}.bin`, out);
+  } catch { /* ignore cache write error */ }
+}
+
+async function readWaveDiskCache(key: string): Promise<WaveCpuEntry | null> {
+  if (!noiseDiskCacheAdapter) return null;
+  try {
+    const idx = await ensureBakeDiskIndex();
+    const tag = bakeKeyTag(key);
+    const matches = idx.wv.filter(r => r.h === tag);
+    for (const rec of matches) {
+      const bytes = await noiseDiskCacheAdapter.read(`wv_slot_${rec.s}.bin`);
+      if (!bytes || bytes.byteLength < 144) continue;
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (dv.getUint32(0, true) !== WV_DISK_MAGIC) continue;
+      const n = dv.getUint32(4, true);
+      const nz = dv.getUint32(8, true);
+      const kCount = dv.getUint32(12, true);
+      const keyLen = dv.getUint32(16, true);
+      const kBytes = kCount * 4 * 8;
+      const keyOff = 144 + kBytes;
+      const pixOff = keyOff + keyLen * 2;
+      const pixLen = n * n * nz * 2;
+      if (n <= 0 || nz <= 0 || bytes.byteLength !== pixOff + pixLen) continue;
+      if (readUtf16Le(dv, keyOff, keyLen) !== key) continue;
+      rec.t = bakeDiskTouchSeq++;
+      scheduleSaveBakeDiskIndex();
+      const smallK: Array<[number, number, number, number]> = [];
+      for (let i = 0; i < kCount; i++) {
+        const o = 144 + i * 32;
+        smallK.push([dv.getFloat64(o, true), dv.getFloat64(o + 8, true), dv.getFloat64(o + 16, true), dv.getFloat64(o + 24, true)]);
+      }
+      const pixBuf = bytes.slice(pixOff, pixOff + pixLen).buffer;
+      return {
+        half16: new Uint16Array(pixBuf),
+        n,
+        nz,
+        tau: dv.getFloat64(24, true),
+        zMin: dv.getFloat64(32, true),
+        zMax: dv.getFloat64(40, true),
+        halfM: dv.getFloat64(48, true),
+        chi: dv.getFloat64(56, true),
+        edge: dv.getFloat64(64, true),
+        detail: dv.getFloat64(72, true),
+        baseBump: dv.getFloat64(80, true),
+        colMean: dv.getFloat64(88, true),
+        stats: {
+          coverMeasured: dv.getFloat64(96, true),
+          vMin: dv.getFloat64(104, true),
+          vMax: dv.getFloat64(112, true),
+        },
+        smallAmp: [dv.getFloat64(120, true), dv.getFloat64(128, true), dv.getFloat64(136, true)],
+        smallK,
+        bakeMs: 0,
+      };
+    }
+  } catch { /* ignore cache miss */ }
+  return null;
+}
+
+async function writeWaveDiskCache(key: string, entry: WaveCpuEntry): Promise<void> {
+  if (!noiseDiskCacheAdapter) return;
+  try {
+    const idx = await ensureBakeDiskIndex();
+    const slot = allocBakeSlot(idx.wv, bakeKeyTag(key), WV_DISK_SLOTS);
+    const kCount = entry.smallK.length;
+    const kBytes = kCount * 32;
+    const keyOff = 144 + kBytes;
+    const pixOff = keyOff + key.length * 2;
+    const pixBytes = new Uint8Array(entry.half16.buffer, entry.half16.byteOffset, entry.half16.byteLength);
+    const out = new Uint8Array(pixOff + pixBytes.byteLength);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, WV_DISK_MAGIC, true);
+    dv.setUint32(4, entry.n, true);
+    dv.setUint32(8, entry.nz, true);
+    dv.setUint32(12, kCount, true);
+    dv.setUint32(16, key.length, true);
+    dv.setUint32(20, 0, true);
+    dv.setFloat64(24, entry.tau, true);
+    dv.setFloat64(32, entry.zMin, true);
+    dv.setFloat64(40, entry.zMax, true);
+    dv.setFloat64(48, entry.halfM, true);
+    dv.setFloat64(56, entry.chi, true);
+    dv.setFloat64(64, entry.edge, true);
+    dv.setFloat64(72, entry.detail, true);
+    dv.setFloat64(80, entry.baseBump, true);
+    dv.setFloat64(88, entry.colMean, true);
+    dv.setFloat64(96, entry.stats.coverMeasured, true);
+    dv.setFloat64(104, entry.stats.vMin, true);
+    dv.setFloat64(112, entry.stats.vMax, true);
+    dv.setFloat64(120, entry.smallAmp[0], true);
+    dv.setFloat64(128, entry.smallAmp[1], true);
+    dv.setFloat64(136, entry.smallAmp[2], true);
+    for (let i = 0; i < kCount; i++) {
+      const o = 144 + i * 32;
+      const v = entry.smallK[i];
+      dv.setFloat64(o, v[0], true);
+      dv.setFloat64(o + 8, v[1], true);
+      dv.setFloat64(o + 16, v[2], true);
+      dv.setFloat64(o + 24, v[3], true);
+    }
+    writeUtf16Le(dv, keyOff, key);
+    out.set(pixBytes, pixOff);
+    noiseDiskCacheAdapter.write(`wv_slot_${slot}.bin`, out);
+  } catch { /* ignore cache write error */ }
+}
+
 /** 종류별 모형의 날씨 텍스처 한 장이 덮는 길이(km). 512 칸이면 47m/칸. */
 const GENUS_TILE_KM = 24;
 
@@ -922,6 +1322,249 @@ export interface TsunInfo {
   ref: number; debug: number;
   archW: number; samplers: { count: number; limit: number; limitKnown: boolean } | null; sceneSerial: number;
   atlasMeta: TsunAtlas['meta'] | null;
+}
+
+const bandOfInput = (L: VolumetricLayerInput): MacroBand => L.band ?? (L.baseKm >= 7 ? 'high' : L.baseKm >= 2 ? 'mid' : 'low');
+
+const macroTileCover = (pts: MacroRingPoint[] | undefined, cover: number, nextPts?: MacroRingPoint[], envCover?: number) => {
+  if (envCover != null && envCover > 0) return Math.max(cover, envCover);
+  const calc = (arr: MacroRingPoint[] | undefined) => {
+    if (!arr || arr.length < 12) return cover;
+    const pick = (maxKm: number, q: number) => {
+      const v = arr.filter(x => x.distance <= maxKm).map(x => Math.min(1, Math.max(0, x.cover))).sort((a, b) => a - b);
+      return v.length < 6 ? 0 : v[Math.min(v.length - 1, Math.floor(v.length * q))];
+    };
+    return Math.max(cover, pick(150, 0.75), pick(400, 0.9));
+  };
+  return Math.max(calc(pts), nextPts ? calc(nextPts) : 0);
+};
+
+/** 파동 장 캐시 키 — tauTarget 은 굽기에 안 쓰므로 뺌(일사가 바뀌어도 다시 굽지 않음). */
+function waveKey(wp: WaveParams): string { return JSON.stringify({ ...wp, tauTarget: undefined }); }
+
+function weatherPlanForOptions(opt: VolumetricOptions, p: VolumetricSceneInput, isFast = false) {
+  const S = isFast ? 128 : 256;
+  const quantStep = isFast ? 0.05 : 0.01;
+  const quantCover = (c: number) => Math.round(Math.max(0, Math.min(1, c)) / quantStep) * quantStep;
+  const inputs = p.layers.slice(0, 4).map(L => {
+    const b = bandOfInput(L);
+    return opt.macro > 0 && p.macro ? { ...L, cover: macroTileCover(p.macro[b], L.cover, p.macroNext?.[b], p.tileCoverEnvelope?.[b]) } : L;
+  });
+  const useFlow = opt.flow && opt.genus;
+  const useMorph = opt.morph && opt.genus && !useFlow && !opt.skeleton;
+  const gl0: (GenusLayer | null)[] = inputs.map((L, i) => {
+    if (!L.genus || !(L.cover > 0)) return null;
+    const qc = quantCover(L.cover);
+    if (useMorph && bandOfInput(L) === 'low' && L.genus !== 'cb' && L.genus !== 'cbanvil') {
+      const above = inputs.slice(i + 1).find(o => o.baseKm > L.baseKm);
+      const m = morphParamsOf({ ...L.opts, baseKm: L.baseKm, thicknessM: L.thicknessM ?? GENUS[L.genus].height, shearDzKm: Math.max(0.5, (above?.baseKm ?? L.baseKm + 3) - L.baseKm) }, p.thermo ?? null);
+      return { genus: L.genus, cover: opt.coverRemap ? morphCoverIn(m, qc) : qc, opts: { ...L.opts, ...morphShapeOpts(m), morph: m } };
+    }
+    if (!useFlow) return { genus: L.genus, cover: opt.coverRemap ? genusCoverIn(L.genus, qc) : qc, opts: L.opts };
+    const above = inputs.slice(i + 1).find(o => o.baseKm > L.baseKm);
+    const shearDzKm = L.opts?.shearDzKm ?? Math.max(0.5, (above?.baseKm ?? L.baseKm + 3) - L.baseKm);
+    const merged = mergeFlowOpts({ genus: L.genus, cover: flowCoverIn(L.genus, qc), opts: { ...L.opts, shearDzKm } });
+    const origCover = quantCover(p.layers[i]?.cover ?? L.cover);
+    const rawCarve = (merged.opts as { flowCarve?: number } | undefined)?.flowCarve;
+    if (typeof rawCarve === 'number' && rawCarve > 0 && origCover > 0.8) {
+      const carveScale = Math.max(0, Math.min(1, (0.96 - origCover) / 0.16));
+      merged.opts = { ...merged.opts, flowCarve: Math.round(rawCarve * carveScale * 100) / 100 };
+    }
+    if (origCover > 0.82 && L.genus !== 'ci') {
+      const tFl = Math.min(1, (origCover - 0.82) / 0.16);
+      const autoFl = Math.round(tFl * tFl * (3 - 2 * tFl) * 0.32 * 20) / 20;
+      const curFl = (merged.opts as { flowFloor?: number } | undefined)?.flowFloor ?? 0;
+      if (autoFl > curFl) merged.opts = { ...merged.opts, flowFloor: autoFl };
+    }
+    return merged;
+  });
+  const gl: (GenusLayer | null)[] = gl0.map((g, i) => (g ? { ...g, visCover: p.layers[i]?.cover } : null));
+  const skel = opt.genus ? opt.skeleton : 0;
+  if (skel && useFlow) throw new Error('volumetricScene: skeleton 과 flow 는 함께 쓸 수 없습니다');
+  if (skel) {
+    for (let i = 0; i < gl.length; i++) {
+      const G = gl[i], L = inputs[i];
+      if (!G || !(G.genus === 'cu' || G.genus === 'cg' || G.genus === 'sc')) continue;
+      const genus = G.genus as SkeletonGenus;
+      const sk = skeletonOf({ genus, cover: quantCover(L.cover), baseKm: L.baseKm, thicknessM: L.thicknessM }, p.thermo ?? null, GENUS_TILE_KM, G.opts?.seed ?? 7 + i * 1000, { vary: skel === 4, k4: skel === 5, k5: skel === 6 });
+      gl[i] = skel === 1
+        ? { ...G, opts: { ...G.opts, skelGeom: { baseM: sk.baseM, heightM: sk.heightM } } }
+        : { genus, cover: quantCover(L.cover), opts: { ...G.opts, skeleton: sk, ...(genus === 'sc' ? { mode: 3, domePow: 0.5 } : {}) } };
+    }
+  }
+  const useGenus = opt.genus && gl.some(Boolean);
+  const plain = useGenus ? inputs.map((L, i) => (gl[i] ? 0 : quantCover(L.cover))) : [0, 1, 2, 3].map(i => inputs[i]?.cover ?? 0);
+  const flow: FlowSceneParams | null = useFlow ? planFlowScene(gl, { n: opt.flowN, steps: opt.flowSteps, hours: opt.flowHours, vrms: opt.flowVrms, psiEvery: opt.flowPsiEvery, qMode: opt.flowQMode, qN: opt.flowQN, qH: opt.flowQH, s90: opt.flowS90 }) : null;
+  const glForKey = gl.map((g, i) => {
+    if (!g || !g.opts) return g;
+    if (i === 0 && (g.opts as { wave?: unknown }).wave) return { waveChannel: true };
+    const {
+      beamTransmittance: _bt,
+      beamTop: _btop,
+      sunGap: _sg,
+      macroGradX: _gx,
+      macroGradY: _gy,
+      wave: _wv,
+      billow: _bl,
+      skelGeom: _sk,
+      densityScale: _ds,
+      ao: _ao,
+      thru: _th,
+      base: _bs,
+      top: _tp,
+      edge: _ed,
+      spectralSigmaKm: _ssk,
+      flowLifeSec: _fls,
+      haloWeight: _hw,
+      powderWeight: _pw,
+      effectiveG: _eg,
+      tileGenus: _tg,
+      flowCoreWindU: _fcu,
+      flowCoreWindV: _fcv,
+      flowCoreAniso: _fca,
+      flowMode: _fm,
+      flowTop: _ft,
+      flowEdge: _fe,
+      flowTilt: _fti,
+      densPow: _fd,
+      flowErode: _fer,
+      flowCarve: _fc,
+      flowGrain: _fg,
+      flowWisp: _fw,
+      flowFloor: _ffl,
+      ...restOpts
+    } = g.opts as Record<string, unknown>;
+    if (useFlow) delete restOpts.spacingKm;
+    const keyGenus = (typeof _tg === 'string' && _tg ? _tg : g.genus) as GenusKey;
+    return { genus: keyGenus, cover: g.cover, opts: restOpts };
+  });
+  const flowNeeded = !!flow && gl.some((g, i) => !!g && g.cover > 0 && !(i === 0 && (g.opts as { wave?: unknown }).wave) && ((g.opts?.flow ?? 0) > 0));
+  const hasFlowCore = !!flow && gl.some((g, i) => !!g && g.cover > 0 && !(i === 0 && (g.opts as { wave?: unknown }).wave) && ((g.opts?.flow ?? 0) > 0) && !((g.opts?.flowLaminar ?? 0) > 0));
+  const texFlow = flowNeeded ? flow : null;
+  const key = JSON.stringify([useGenus, glForKey, plain, useGenus ? (texFlow ? (hasFlowCore ? ['flow', texFlow] : 'laminar') : 0) : [opt.weatherPeriod, opt.weatherRamp], S]);
+  return { inputs, gl, useGenus, plain, key, flow: texFlow, S };
+}
+type WeatherPlan = ReturnType<typeof weatherPlanForOptions>;
+
+async function getOrBakeWeatherCpu(
+  plan: WeatherPlan,
+  opt: VolumetricOptions,
+  sliceFn: () => number,
+  cancelled: () => boolean,
+  isFast = false,
+  isPaused?: () => boolean,
+  onProgress?: (f: number) => void,
+): Promise<WeatherCpuEntry | null> {
+  const hit = sharedWeatherCpuCache.get(plan.key);
+  if (hit) {
+    touchWeatherCpuCache(plan.key, hit);
+    onProgress?.(1);
+    return hit;
+  }
+  const existing = sharedWeatherInflight.get(plan.key);
+  if (existing) {
+    const res = await existing;
+    if (cancelled()) return null;
+    if (res) { onProgress?.(1); return res; }
+  }
+  const disk = await readWeatherDiskCache(plan.key);
+  if (cancelled()) return null;
+  if (disk) {
+    touchWeatherCpuCache(plan.key, disk);
+    perfMark('구름굽기:날씨 디스크캐시 복원', { S: disk.S });
+    onProgress?.(1);
+    return disk;
+  }
+  const pr = (async (): Promise<WeatherCpuEntry | null> => {
+    try {
+      const tex = plan.useGenus
+        ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceFn, cancelled, plan.flow, 0, isPaused, onProgress)
+        : makeWeather(plan.plain, opt);
+      if (!tex) return null;
+      const entry = textureToWeatherCpuEntry(tex);
+      tex.dispose();
+      touchWeatherCpuCache(plan.key, entry);
+      if (!isFast && plan.S >= 256) void writeWeatherDiskCache(plan.key, entry);
+      return entry;
+    } catch {
+      return null;
+    }
+  })();
+  sharedWeatherInflight.set(plan.key, pr);
+  try {
+    return await pr;
+  } finally {
+    sharedWeatherInflight.delete(plan.key);
+  }
+}
+
+async function getOrBakeWaveCpu(
+  wp: WaveParams,
+  wKey: string,
+  sliceFn: () => number,
+  cancelled: () => boolean,
+  isFast = false,
+  isPaused?: () => boolean,
+): Promise<WaveCpuEntry | null> {
+  const hit = sharedWaveCpuCache.get(wKey);
+  if (hit) {
+    touchWaveCpuCache(wKey, hit);
+    return hit;
+  }
+  const existing = sharedWaveInflight.get(wKey);
+  if (existing) {
+    const res = await existing;
+    if (cancelled()) return null;
+    if (res) return res;
+  }
+  const disk = await readWaveDiskCache(wKey);
+  if (cancelled()) return null;
+  if (disk) {
+    touchWaveCpuCache(wKey, disk);
+    perfMark('구름굽기:파동장 디스크캐시 복원', { n: disk.n, nz: disk.nz });
+    return disk;
+  }
+  const pr = (async (): Promise<WaveCpuEntry | null> => {
+    try {
+      const field = await bakeWaveFieldAsync(wp, cancelled, sliceFn, 0, isPaused);
+      if (!field) return null;
+      const entry = waveFieldToCpuEntry(field);
+      field.tex.dispose();
+      touchWaveCpuCache(wKey, entry);
+      if (!isFast) void writeWaveDiskCache(wKey, entry);
+      return entry;
+    } catch {
+      return null;
+    }
+  })();
+  sharedWaveInflight.set(wKey, pr);
+  try {
+    return await pr;
+  } finally {
+    sharedWaveInflight.delete(wKey);
+  }
+}
+
+/**
+ * createVolumetricScene 이 GL/노이즈/LUT 를 준비하는 동안 백그라운드 스레드 풀(C++)과 디스크 캐시로
+ * 첫 장면의 날씨 텍스처 · 3D 파동장을 미리 구워 공용 CPU 캐시에 올려둡니다.
+ */
+export async function prewarmVolumetricBake(
+  p: VolumetricSceneInput,
+  options: Partial<VolumetricOptions> = {},
+  isFast = false,
+): Promise<void> {
+  const opt: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, ...options };
+  const plan = weatherPlanForOptions(opt, p, isFast);
+  const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
+  const tasks: Promise<unknown>[] = [
+    getOrBakeWeatherCpu(plan, opt, () => PREWARM_SLICE_MS_STARTUP, () => false, isFast),
+  ];
+  if (wp) {
+    const wKey = waveKey(wp);
+    tasks.push(getOrBakeWaveCpu(wp, wKey, () => PREWARM_SLICE_MS_STARTUP, () => false, isFast));
+  }
+  await Promise.all(tasks);
 }
 
 /**
@@ -2540,7 +3183,6 @@ const ckpt = (label: string) => {
   };
   const waveCacheMap = new Map<string, WaveField>();
   const waveGpuLru = new Set<string>();
-  const WAVE_CACHE_SIZE = 24;
   // Adreno KGSL syncobj 고갈 및 VRAM 폭주를 막기 위해 GPU 에 실제 상주하는 3D HalfFloat 텍스처는 최근 3개만 유지하고 나머지는 CPU 배열(image)만 보존
   const GPU_WAVE_TEX_MAX = 3;
   let activeWaveField: WaveField | null = null;
@@ -2573,13 +3215,32 @@ const ckpt = (label: string) => {
     return f;
   };
   const waveCacheGet = (key: string): WaveField | null => {
-    const f = waveCacheMap.get(key);
-    if (!f) return null;
-    waveCacheMap.delete(key);
-    waveCacheMap.set(key, f);
+    let f = waveCacheMap.get(key);
+    if (!f) {
+      const cpu = sharedWaveCpuCache.get(key);
+      if (!cpu) return null;
+      touchWaveCpuCache(key, cpu);
+      f = waveCpuEntryToField(cpu);
+      waveCacheMap.set(key, f);
+      for (const [k, old] of waveCacheMap) {
+        if (waveCacheMap.size <= WAVE_CACHE_SIZE) break;
+        if (old === activeWaveField || k === key) continue;
+        waveCacheMap.delete(k);
+        waveGpuLru.delete(k);
+        old.tex.dispose();
+      }
+    } else {
+      waveCacheMap.delete(key);
+      waveCacheMap.set(key, f);
+      const cpuHit = sharedWaveCpuCache.get(key);
+      if (cpuHit) touchWaveCpuCache(key, cpuHit);
+    }
     return ensureWaveGpuTex(key, f);
   };
-  const waveCachePut = (key: string, field: WaveField, keepOnGpu = true) => {
+  const waveCachePut = (key: string, field: WaveField, keepOnGpu = true, persistDisk = false) => {
+    const cpuEntry = waveFieldToCpuEntry(field);
+    touchWaveCpuCache(key, cpuEntry);
+    if (persistDisk) void writeWaveDiskCache(key, cpuEntry);
     const prev = waveCacheMap.get(key);
     if (prev && prev !== field && prev !== activeWaveField) {
       waveGpuLru.delete(key);
@@ -3048,7 +3709,7 @@ const ckpt = (label: string) => {
 
   // 표시 곡선(§125): 사진 밝기비 자에서 AgX 1/4 · ACES 2/4 · Neutral 2/4, 노을 '가장 붉은 곳의 색'에서
   // AgX 3/4 · ACES 3/4 · Neutral 1/4 → ACES. AgX 는 햇빛 받은 구름을 하늘의 4.2배 → 2.4배로 눌렀습니다.
-  if (!options.precomputed) await yieldGpuFrame();
+  if (!options.precomputed && generator !== null) await yieldGpuFrame();
   perfMark('장면생성:합성기(EffectComposer) 만들기 전');
   const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
   const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
@@ -3058,7 +3719,7 @@ const ckpt = (label: string) => {
   composer.addPass(tonePass);
   composer.setSize(width, height);
   ckpt('합성기 뒤');
-  if (!options.precomputed) await yieldGpuFrame();
+  if (!options.precomputed && !isStartupPrewarmBoost()) await new Promise<void>(r => setTimeout(r, 0));
 
   let weather: DataTexture | null = null;
   /** 마지막 날씨 생성 시간(ms) — 시험 화면 표시용. */
@@ -3068,7 +3729,6 @@ const ckpt = (label: string) => {
   /**
    * §156 거시 격자 상태 — 띠마다 표본·잡음 상태·장, 텍스처 두 장(A 이전 → B 지금, 1 분에 한 번 갈아 끼우며 mix 로 섞음), 문턱 표.
    */
-  type MacroBand = 'low' | 'mid' | 'high';
   let macro: {
     samples: Partial<Record<MacroBand, MacroSample[]>>; states: Partial<Record<MacroBand, MacroState>>; fields: Partial<Record<MacroBand, MacroField>>;
     texA: DataTexture; texB: DataTexture; lut: DataTexture; laneBand: Array<MacroBand | null>; n: number; extentKm: number;
@@ -3147,23 +3807,6 @@ const ckpt = (label: string) => {
       m.fields[b] = fld; m.states[b] = fld.state;
     }
     return makeMacroTexture(m.n, { low: m.fields.low?.cover, mid: m.fields.mid?.cover, high: m.fields.high?.cover });
-  };
-  /**
-   * 띠 표본의 상위 분위수 — 타일 운량을 이만큼 올려 잡아 셰이더 문턱이 깎을 여지를 둡니다(문턱은 타일 운량 위로는 못 올림).
-   * 150 km 안 p75 에 더해 2026-11-19 테두리 덱(50~385 km) 몫으로 400 km 안 p90 — 서울 일출에서 동쪽 70~130 km 저층 47~76 % 가
-   * 관측점 운량(11 %)짜리 타일에 막혀 지평선에 거의 안 그려졌음.
-   */
-  const macroTileCover = (pts: MacroRingPoint[] | undefined, cover: number, nextPts?: MacroRingPoint[], envCover?: number) => {
-    if (envCover != null && envCover > 0) return Math.max(cover, envCover);
-    const calc = (arr: MacroRingPoint[] | undefined) => {
-      if (!arr || arr.length < 12) return cover;
-      const pick = (maxKm: number, q: number) => {
-        const v = arr.filter(x => x.distance <= maxKm).map(x => Math.min(1, Math.max(0, x.cover))).sort((a, b) => a - b);
-        return v.length < 6 ? 0 : v[Math.min(v.length - 1, Math.floor(v.length * q))];
-      };
-      return Math.max(cover, pick(150, 0.75), pick(400, 0.9));
-    };
-    return Math.max(calc(pts), nextPts ? calc(nextPts) : 0);
   };
   /** §155 하늘 화면이 준 드리프트 시각(초) — `setDate` 의 두 번째 인자. 없으면 씬 시각. */
   let driftSecOverride: number | null = null;
@@ -3601,153 +4244,22 @@ const ckpt = (label: string) => {
   const cellLanesOf = (gl: (GenusLayer | null)[], p: VolumetricSceneInput) => (opt.cells && opt.flow
     ? cellLanes(gl, [0, 1, 2, 3].map(i => p.layers[i]?.cover ?? 1), [0, 1, 2, 3].map(i => p.layers[i]?.thicknessM ?? (gl[i] ? GENUS[gl[i]!.genus].height : 500)))
     : null);
-  const WEATHER_CACHE_SIZE = 32;
-  const bandOfInput = (L: VolumetricLayerInput): MacroBand => L.band ?? (L.baseKm >= 7 ? 'high' : L.baseKm >= 2 ? 'mid' : 'low');
-  const weatherPlan = (p: VolumetricSceneInput, isFast = false) => {
-    const S = isFast ? 128 : 256;
-    const quantStep = isFast ? 0.05 : 0.01;
-    const quantCover = (c: number) => Math.round(Math.max(0, Math.min(1, c)) / quantStep) * quantStep;
-    const inputs = p.layers.slice(0, 4).map(L => {
-      const b = bandOfInput(L);
-      return opt.macro > 0 && p.macro ? { ...L, cover: macroTileCover(p.macro[b], L.cover, p.macroNext?.[b], p.tileCoverEnvelope?.[b]) } : L;
-    });
-    const useFlow = opt.flow && opt.genus;
-    const useMorph = opt.morph && opt.genus && !useFlow && !opt.skeleton;
-    const gl0: (GenusLayer | null)[] = inputs.map((L, i) => {
-      if (!L.genus || !(L.cover > 0)) return null;
-      const qc = quantCover(L.cover);
-      if (useMorph && bandOfInput(L) === 'low' && L.genus !== 'cb' && L.genus !== 'cbanvil') {
-        const above = inputs.slice(i + 1).find(o => o.baseKm > L.baseKm);
-        const m = morphParamsOf({ ...L.opts, baseKm: L.baseKm, thicknessM: L.thicknessM ?? GENUS[L.genus].height, shearDzKm: Math.max(0.5, (above?.baseKm ?? L.baseKm + 3) - L.baseKm) }, p.thermo ?? null);
-        return { genus: L.genus, cover: opt.coverRemap ? morphCoverIn(m, qc) : qc, opts: { ...L.opts, ...morphShapeOpts(m), morph: m } };
-      }
-      if (!useFlow) return { genus: L.genus, cover: opt.coverRemap ? genusCoverIn(L.genus, qc) : qc, opts: L.opts };
-      // §130 흐름 층: 종류별 흐름 기본값(GENUS_FLOW)을 opts 에 합치고(캐시 키에 자동 포함) 운량 역표는 흐름용(항등으로 시작 —
-      // 가산 장은 0 인 곳이 없어 chamfer 스커트가 안 생기므로 §127 표가 맞지 않음). 전단은 바로 위 층까지의 고도 차로 잽니다.
-      // 고운량 흐림(0.80→0.96)에서는 덩어리가 이어진 시트가 되므로 가장자리 깎기(flowCarve)를 0으로 줄여 파란 틈이 파이지 않게 합니다.
-      const above = inputs.slice(i + 1).find(o => o.baseKm > L.baseKm);
-      const shearDzKm = L.opts?.shearDzKm ?? Math.max(0.5, (above?.baseKm ?? L.baseKm + 3) - L.baseKm);
-      const merged = mergeFlowOpts({ genus: L.genus, cover: flowCoverIn(L.genus, qc), opts: { ...L.opts, shearDzKm } });
-      const origCover = quantCover(p.layers[i]?.cover ?? L.cover);
-      const rawCarve = (merged.opts as { flowCarve?: number } | undefined)?.flowCarve;
-      if (typeof rawCarve === 'number' && rawCarve > 0 && origCover > 0.8) {
-        const carveScale = Math.max(0, Math.min(1, (0.96 - origCover) / 0.16));
-        merged.opts = { ...merged.opts, flowCarve: Math.round(rawCarve * carveScale * 100) / 100 };
-      }
-      if (origCover > 0.82 && L.genus !== 'ci') {
-        const tFl = Math.min(1, (origCover - 0.82) / 0.16);
-        const autoFl = Math.round(tFl * tFl * (3 - 2 * tFl) * 0.32 * 20) / 20;
-        const curFl = (merged.opts as { flowFloor?: number } | undefined)?.flowFloor ?? 0;
-        if (autoFl > curFl) merged.opts = { ...merged.opts, flowFloor: autoFl };
-      }
-      return merged;
-    });
-    // 판 확산(deckWeight)은 **보이는 덮임**으로 정합니다 — 층 cover 는 거시 구름 장이 깎기 전의 타일 덮임(거의 1)이라 그대로 쓰면 흩어진 구름도 모두 닫힌 판으로 취급돼
-    // 평면 확산광을 받아 통째로 밝고 그늘이 사라졌음(기기 청주 11.28: 층 덮임 cu 0.52 · ac 0.69 · ci 0.02 인데 셋 다 deckW 1).
-    const gl: (GenusLayer | null)[] = gl0.map((g, i) => (g ? { ...g, visCover: p.layers[i]?.cover } : null));
-    // §139 뼈대: cu·cg·sc 층의 자리·폭·깊이·층 높이를 열역학에서(cloudSkeleton). 1 = 층 높이만(K0h), 2·3 = 뼈대(원 운량, 역표 건너뜀). opts 에 넣어 캐시 키에 포함.
-    const skel = opt.genus ? opt.skeleton : 0;
-    if (skel && useFlow) throw new Error('volumetricScene: skeleton 과 flow 는 함께 쓸 수 없습니다');
-    if (skel) {
-      for (let i = 0; i < gl.length; i++) {
-        const G = gl[i], L = inputs[i];
-        if (!G || !(G.genus === 'cu' || G.genus === 'cg' || G.genus === 'sc')) continue;
-        const genus = G.genus as SkeletonGenus;
-        const sk = skeletonOf({ genus, cover: quantCover(L.cover), baseKm: L.baseKm, thicknessM: L.thicknessM }, p.thermo ?? null, GENUS_TILE_KM, G.opts?.seed ?? 7 + i * 1000, { vary: skel === 4, k4: skel === 5, k5: skel === 6 });
-        gl[i] = skel === 1
-          ? { ...G, opts: { ...G.opts, skelGeom: { baseM: sk.baseM, heightM: sk.heightM } } }
-          : { genus, cover: quantCover(L.cover), opts: { ...G.opts, skeleton: sk, ...(genus === 'sc' ? { mode: 3, domePow: 0.5 } : {}) } };
-      }
-    }
-    const useGenus = opt.genus && gl.some(Boolean);
-    const plain = useGenus ? inputs.map((L, i) => (gl[i] ? 0 : quantCover(L.cover))) : [0, 1, 2, 3].map(i => inputs[i]?.cover ?? 0);
-    // §130 흐름 핵은 장면당 하나(모든 층이 같은 변위 지도를 공유 → 같은 골에 sc·ac 가 정렬) — planFlowScene(cloudGenus.ts).
-    const flow: FlowSceneParams | null = useFlow ? planFlowScene(gl, { n: opt.flowN, steps: opt.flowSteps, hours: opt.flowHours, vrms: opt.flowVrms, psiEvery: opt.flowPsiEvery, qMode: opt.flowQMode, qN: opt.flowQN, qH: opt.flowQH, s90: opt.flowS90 }) : null;
-    const glForKey = gl.map((g, i) => {
-      if (!g || !g.opts) return g;
-      // 레인 0이 wave 3D 장을 쓰면 2D 날씨 R 채널이 고정 255로 채워지므로 cover/opts 변동과 무관하게 2D 날씨 캐시를 재사용합니다.
-      if (i === 0 && (g.opts as { wave?: unknown }).wave) return { waveChannel: true };
-      const {
-        beamTransmittance: _bt,
-        beamTop: _btop,
-        sunGap: _sg,
-        macroGradX: _gx,
-        macroGradY: _gy,
-        wave: _wv,
-        billow: _bl,
-        skelGeom: _sk,
-        densityScale: _ds,
-        ao: _ao,
-        thru: _th,
-        base: _bs,
-        top: _tp,
-        edge: _ed,
-        spectralSigmaKm: _ssk,
-        flowLifeSec: _fls,
-        haloWeight: _hw,
-        powderWeight: _pw,
-        effectiveG: _eg,
-        tileGenus: _tg,
-        flowCoreWindU: _fcu,
-        flowCoreWindV: _fcv,
-        flowCoreAniso: _fca,
-        flowMode: _fm,
-        flowTop: _ft,
-        flowEdge: _fe,
-        flowTilt: _fti,
-        densPow: _fd,
-        flowErode: _fer,
-        flowCarve: _fc,
-        flowGrain: _fg,
-        flowWisp: _fw,
-        flowFloor: _ffl,
-        ...restOpts
-      } = g.opts as Record<string, unknown>;
-      if (useFlow) delete restOpts.spacingKm;
-      const keyGenus = (typeof _tg === 'string' && _tg ? _tg : g.genus) as GenusKey;
-      return { genus: keyGenus, cover: g.cover, opts: restOpts };
-    });
-    const flowNeeded = !!flow && gl.some((g, i) => !!g && g.cover > 0 && !(i === 0 && (g.opts as { wave?: unknown }).wave) && ((g.opts?.flow ?? 0) > 0));
-    const hasFlowCore = !!flow && gl.some((g, i) => !!g && g.cover > 0 && !(i === 0 && (g.opts as { wave?: unknown }).wave) && ((g.opts?.flow ?? 0) > 0) && !((g.opts?.flowLaminar ?? 0) > 0));
-    const texFlow = flowNeeded ? flow : null;
-    const key = JSON.stringify([useGenus, glForKey, plain, useGenus ? (texFlow ? (hasFlowCore ? ['flow', texFlow] : 'laminar') : 0) : [opt.weatherPeriod, opt.weatherRamp], S]);
-    return { inputs, gl, useGenus, plain, key, flow: texFlow, S };
-  };
-  type WeatherPlan = ReturnType<typeof weatherPlan>;
-  type WeatherCpuEntry = {
-    data: Uint8Array;
-    S: number;
-    minFilter: DataTexture['minFilter'];
-    magFilter: DataTexture['magFilter'];
-    generateMipmaps: boolean;
-    flipY: boolean;
-    userData: Record<string, unknown>;
-  };
-  const weatherCpuCache = new Map<string, WeatherCpuEntry>();
-  // GPU 에는 최근 5장의 DataTexture 만 상주시키고, 나머지(최대 32장)는 CPU 바이트 배열로 보존해 VRAM·syncobj 부하를 차단합니다.
+  const weatherPlan = (p: VolumetricSceneInput, isFast = false): WeatherPlan => weatherPlanForOptions(opt, p, isFast);
+  // GPU 에는 최근 5장의 DataTexture 만 상주시키고, 나머지(최대 32장)는 공용 CPU 바이트 배열 + 디스크 슬롯으로 보존해 VRAM·syncobj 부하를 차단합니다.
   const GPU_WEATHER_TEX_MAX = 5;
   const cacheGet = (key: string): DataTexture | null => {
     const gpuHit = weatherCache.get(key);
     if (gpuHit) {
       weatherCache.delete(key);
       weatherCache.set(key, gpuHit);
-      const cpuHit = weatherCpuCache.get(key);
-      if (cpuHit) { weatherCpuCache.delete(key); weatherCpuCache.set(key, cpuHit); }
+      const cpuHit = sharedWeatherCpuCache.get(key);
+      if (cpuHit) touchWeatherCpuCache(key, cpuHit);
       return gpuHit;
     }
-    const cpuEntry = weatherCpuCache.get(key);
+    const cpuEntry = sharedWeatherCpuCache.get(key);
     if (!cpuEntry) return null;
-    weatherCpuCache.delete(key);
-    weatherCpuCache.set(key, cpuEntry);
-    const t = new DataTexture(cpuEntry.data, cpuEntry.S, cpuEntry.S, RGBAFormat, UnsignedByteType);
-    t.wrapS = t.wrapT = RepeatWrapping;
-    t.minFilter = cpuEntry.minFilter;
-    t.magFilter = cpuEntry.magFilter;
-    t.generateMipmaps = cpuEntry.generateMipmaps;
-    t.colorSpace = NoColorSpace;
-    t.flipY = cpuEntry.flipY;
-    t.userData = cpuEntry.userData;
-    t.needsUpdate = true;
+    touchWeatherCpuCache(key, cpuEntry);
+    const t = weatherCpuEntryToTexture(cpuEntry);
     weatherCache.set(key, t);
     for (const [k, old] of weatherCache) {
       if (weatherCache.size <= GPU_WEATHER_TEX_MAX) break;
@@ -3757,25 +4269,10 @@ const ckpt = (label: string) => {
     }
     return t;
   };
-  const cachePut = (key: string, t: DataTexture, keepOnGpu = true) => {
-    weatherCpuCache.delete(key);
-    weatherCpuCache.set(key, {
-      data: t.image.data as Uint8Array,
-      S: t.image.width,
-      minFilter: t.minFilter,
-      magFilter: t.magFilter,
-      generateMipmaps: t.generateMipmaps,
-      flipY: t.flipY,
-      userData: (t.userData ?? {}) as Record<string, unknown>,
-    });
-    for (const [k] of weatherCpuCache) {
-      if (weatherCpuCache.size <= WEATHER_CACHE_SIZE) break;
-      if (k === key) continue;
-      const gTex = weatherCache.get(k);
-      if (gTex && gTex === weather) continue;
-      weatherCpuCache.delete(k);
-      if (gTex) { weatherCache.delete(k); gTex.dispose(); }
-    }
+  const cachePut = (key: string, t: DataTexture, keepOnGpu = true, persistDisk = false) => {
+    const entry = textureToWeatherCpuEntry(t);
+    touchWeatherCpuCache(key, entry);
+    if (persistDisk && entry.S >= 256) void writeWeatherDiskCache(key, entry);
     if (!keepOnGpu && t !== weather) {
       t.dispose();
       return;
@@ -4016,7 +4513,7 @@ const ckpt = (label: string) => {
           let wf = waveCacheGet(key);
           if (!wf) {
             wf = bakeWaveField(wp);
-            waveCachePut(key, wf);
+            waveCachePut(key, wf, true, true);
           }
           activeWaveField = wf;
           // 2026-11-12 관측 일사 맞춤: 기둥 τ = densityScale × 레인 높이 × colMean 이 tauTarget 이 되게 레인 0 의 densityScale 을 바꿈(구름·그림자 패스 공용 층).
@@ -4109,7 +4606,7 @@ const ckpt = (label: string) => {
       const t0 = Date.now();
       tex = plan.useGenus ? makeGenusWeather(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, plan.flow) : makeWeather(plan.plain, opt);
       weatherMs = Date.now() - t0;
-      cachePut(plan.key, tex);
+      cachePut(plan.key, tex, true, true);
     }
     applyScene(p, plan, tex);
   };
@@ -4121,7 +4618,7 @@ const ckpt = (label: string) => {
   const setSceneAsync = async (p: VolumetricSceneInput, isFast = false, sliceMs = 12, onProgress?: (frac: number) => void): Promise<boolean> => {
     const my = ++sceneToken;
     const planFull = weatherPlan(p, false);
-    const plan = isFast && (weatherCache.has(planFull.key) || weatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast);
+    const plan = isFast && (weatherCache.has(planFull.key) || sharedWeatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast);
     const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
     const needWave = !!(wp && !waveCacheGet(waveKey(wp)));
     const tileShare = needWave ? 0.72 : 1.0;
@@ -4133,14 +4630,13 @@ const ckpt = (label: string) => {
     if (!tex) {
       const t0 = Date.now();
       const pWx = perfBegin('구름굽기:날씨 텍스처');
-      tex = plan.useGenus
-        ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceEff, () => my !== sceneToken || disposed, plan.flow, 0, undefined, f => onProgress?.(f * tileShare))
-        : makeWeather(plan.plain, opt);
+      const cpuEntry = await getOrBakeWeatherCpu(plan, opt, sliceEff, () => my !== sceneToken || disposed, isFast, undefined, f => onProgress?.(f * tileShare));
       perfEnd(pWx, { 빠른모드: isFast });
+      if (!cpuEntry) return false;
+      if (my !== sceneToken || disposed) return false;
+      tex = cacheGet(plan.key);
       if (!tex) return false;
-      if (my !== sceneToken || disposed) { tex.dispose(); return false; }
       weatherMs = Date.now() - t0;
-      cachePut(plan.key, tex);
     } else {
       onProgress?.(tileShare);
     }
@@ -4152,11 +4648,11 @@ const ckpt = (label: string) => {
         const t0 = Date.now();
         onProgress?.(0.78);
         const pWv = perfBegin('구름굽기:파동장');
-        const field = await bakeWaveFieldAsync(wp, () => my !== sceneToken || disposed, sliceEff, 0);
+        const waveCpu = await getOrBakeWaveCpu(wp, key, sliceEff, () => my !== sceneToken || disposed, isFast);
         perfEnd(pWv);
-        if (!field) return false;
-        if (my !== sceneToken || disposed) { field.tex.dispose(); return false; }
-        waveCachePut(key, field);
+        if (!waveCpu) return false;
+        if (my !== sceneToken || disposed) return false;
+        if (!waveCacheGet(key)) return false;
         weatherMs += Date.now() - t0;
       }
     }
@@ -4168,10 +4664,13 @@ const ckpt = (label: string) => {
   };
   const hasCachedScene = (p: VolumetricSceneInput, isFast = false): boolean => {
     const planFull = weatherPlan(p, false);
-    const plan = isFast && (weatherCache.has(planFull.key) || weatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast);
-    if (!weatherCache.has(plan.key) && !weatherCpuCache.has(plan.key)) return false;
+    const plan = isFast && (weatherCache.has(planFull.key) || sharedWeatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast);
+    if (!weatherCache.has(plan.key) && !sharedWeatherCpuCache.has(plan.key)) return false;
     const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
-    if (wp && !waveCacheMap.has(waveKey(wp))) return false;
+    if (wp) {
+      const wKey = waveKey(wp);
+      if (!waveCacheMap.has(wKey) && !sharedWaveCpuCache.has(wKey)) return false;
+    }
     return true;
   };
   const prewarmScenesAsync = async (
@@ -4195,38 +4694,32 @@ const ckpt = (label: string) => {
       if (shouldAbort?.() || disposed) return doneCount;
       const plan = weatherPlan(p, false);
       const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
-      const needWave = !!(wp && !waveCacheMap.has(waveKey(wp)));
+      const wKeyCheck = wp ? waveKey(wp) : '';
+      const needWave = !!(wp && !waveCacheMap.has(wKeyCheck) && !sharedWaveCpuCache.has(wKeyCheck));
       const tileShare = needWave ? 0.72 : 1.0;
       if (needWave && wp) prefetchWaveRaw(wp);
       let didWork = false;
       if (!seenKeys.has(plan.key)) {
         seenKeys.add(plan.key);
-        if (!weatherCache.has(plan.key) && !weatherCpuCache.has(plan.key)) {
+        if (!weatherCache.has(plan.key) && !sharedWeatherCpuCache.has(plan.key)) {
           didWork = true;
-          const bakedTex = plan.useGenus
-            ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceNow, () => !!shouldAbort?.() || disposed, plan.flow, 0, isPaused, f => onProgress?.(idx, total, f * tileShare))
-            : makeWeather(plan.plain, opt);
-          if (!bakedTex || shouldAbort?.() || disposed) {
-            bakedTex?.dispose();
+          const baked = await getOrBakeWeatherCpu(plan, opt, sliceNow, () => !!shouldAbort?.() || disposed, false, isPaused, f => onProgress?.(idx, total, f * tileShare));
+          if (!baked || shouldAbort?.() || disposed) {
             return doneCount;
           }
-          // 프리웜은 CPU 바이트 캐시만 채우고 GPU DataTexture 는 즉시 해제해 백그라운드 GPU syncobj 생성을 막습니다.
-          cachePut(plan.key, bakedTex, false);
         }
       }
       if (wp) {
         const wKey = waveKey(wp);
         if (!seenWaveKeys.has(wKey)) {
           seenWaveKeys.add(wKey);
-          if (!waveCacheMap.has(wKey)) {
+          if (!waveCacheMap.has(wKey) && !sharedWaveCpuCache.has(wKey)) {
             didWork = true;
             onProgress?.(idx, total, 0.78);
-            const field = await bakeWaveFieldAsync(wp, () => !!shouldAbort?.() || disposed, () => (isStartupPrewarmBoost() ? PREWARM_SLICE_MS_STARTUP : PREWARM_SLICE_MS.interacting), 0, isPaused);
-            if (!field || shouldAbort?.() || disposed) {
-              field?.tex.dispose();
+            const fieldCpu = await getOrBakeWaveCpu(wp, wKey, () => (isStartupPrewarmBoost() ? PREWARM_SLICE_MS_STARTUP : PREWARM_SLICE_MS.interacting), () => !!shouldAbort?.() || disposed, false, isPaused);
+            if (!fieldCpu || shouldAbort?.() || disposed) {
               return doneCount;
             }
-            waveCachePut(wKey, field, false);
           }
         }
       }
@@ -4240,8 +4733,6 @@ const ckpt = (label: string) => {
   };
   let disposed = false;
   const setPreset = (p: VolumetricPreset) => setScene(presetToInput(p));
-  /** 파동 장 캐시 키 — tauTarget 은 굽기에 안 쓰므로 뺌(일사가 바뀌어도 다시 굽지 않음). */
-  function waveKey(wp: WaveParams): string { return JSON.stringify({ ...wp, tauTarget: undefined }); }
   let viewOffsetYFrac = 0;
   /** 눈의 가로 자리(m, 북 · 동) — `setEyeOffset`. */
   let eyeNorthM = 0, eyeEastM = 0;
@@ -4827,7 +5318,6 @@ const ckpt = (label: string) => {
       // generator 는 atmosGeneratorCache (WeakMap<WebGLRenderer, ...>) 에 공유 캐시되어 재사용되므로 여기서 dispose 하지 않습니다.
       for (const t of weatherCache.values()) t.dispose();
       weatherCache.clear();
-      weatherCpuCache.clear();
       for (const f of waveCacheMap.values()) f.tex.dispose();
       waveCacheMap.clear();
       waveGpuLru.clear();

@@ -13,26 +13,28 @@
 - 노이즈 3D · 대기 LUT: 디스크 캐시 적중 시 복원(장면생성 노이즈 ~1.0s, LUT ~0.4s).
 - 셰이더 프로그램 바이너리 캐시(expo-gl 패치): 적중 0.2~7ms.
 - 세포·가장자리 잡음 타일: `cellTileData.ts` 에 맥북에서 미리 구운 값(폰 1.4s → 3ms). 생성기 바뀌면 `tools/precompute/gen-cell-tile.js` 재실행 + `verify-cell-tile.js`.
-- 판구름 원시장(stratiform): C++ 멀티스레드 `modules/native-bake/android/src/main/cpp/stratiform.h`, JNI `bake_jni.cpp`, Expo 모듈 `NativeBakeModule.kt`, 날씨 굽기 연결 `cloudGenus.ts` `nativePrecomputeStratiform`. **맥북 검증 0 칸 차이. 폰 실측은 아직 없음**(로딩 로그의 `[네이티브 판구름 자가 점검]` 확인).
+- 판구름 원시장(stratiform) · 권운(cirrus) · 날씨 굽기 전 단계(흐름핵·템플릿·합성·번짐·순위) · 3D 파동장 원시 볼륨(wave): C++ 멀티스레드(`modules/native-bake/android/src/main/cpp/stratiform.h`, `flow_bake.h`, `wave_bake.h`), JNI `bake_jni.cpp`, Expo 모듈 `NativeBakeModule.kt`, TS 다리 `modules/native-bake/index.ts`. **맥북 검증 0칸·0바이트 차이**.
+- GL 프로그램 바이너리 + 리플렉션 디스크/메모리 캐시(`patches/expo-gl@16.0.10.patch` `EXGLProgramCache.h` · `EXWebGLMethods.cpp`).
+- 날씨·파동장 고정 슬롯 디스크 캐시 및 공용 CPU LRU 캐시(`volumetricScene.ts` `bake_slots_v1.bin` + `prewarmVolumetricBake`) · 시작 장면 생성 중첩(`SkyScene3D.tsx`).
 - 날씨 굽기 단계별 계측 `날씨굽기:단계별 계산ms`, GL 막힘 호출자 기록 `[GL막힘호출:50ms 넘게 막은 곳]`, 셰이더 패치별 ms `장면생성:셰이더 패치별 ms`.
 
 ## 2. 해야 할 일 (우선순위 순)
-1. **폰 실측 확인 (먼저).** 사용자 두 번째 실행 로그에서 `[네이티브 굽기 핵]`(멀티스레드 배율), `[네이티브 판구름 자가 점검]`(다른 칸 수 — 0 이 아니면 폰 수학 함수 차이를 먼저 분석), `날씨굽기:단계별 계산ms` 를 본다.
-2. **날씨 굽기 나머지를 C++ 로.** 흐름 핵 `flowCoreSteps`(cloudFlow.ts) · 흐름 무늬 템플릿 `flowDetailField`(cloudGenus.ts) · 흐름 합성 `flowComposeSteps`(cloudFlow.ts) · `rankNormalize`/`quantileHist` · `growBeyondCapacitySteps`. 커널마다 맥북 바이트 비교 후 연결. 흐름 핵은 시드·바람 연속값에 의존하므로 디스크 캐시와 함께 본다.
-3. **파동장** `cloudWave.ts` 의 `computeRawWaveOnWorklet`(`skyWorklet.ts`) 을 같은 모듈로. 지금은 `prefetchWaveRaw` 로 날씨와 동시에 돈다. 네이티브가 되면 JS 워클릿 대신 네이티브 스레드.
-4. **구름 셰이더 재컴파일 3회 줄이기.** 로그에서 시작 중 `셰이더 변형 바뀜(재컴파일)` 이 3번(확산 0→4, 얼음 on). 최종 설정으로 한 번에 만들 수 있는지 확인(`cloudGenus.ts` `refreshVariant`). 기능은 그대로, 횟수만.
-5. **프리워밍 JS 정지 7.4s**(4차 로그, 원인 미확인). `하늘:프리워밍` 구간의 `JS정지` 기록을 따라가 원인을 찾는다.
-6. **합성기 생성 1.1~1.7s**(GL 막힘 호출 ~880회). 호출 목록 확인 후 막히는 호출만 줄인다(기능 유지).
-7. **노출 측광 readPixels 2.3s**(`exposureMeter.measure`, 시작 중 GPU 대기). 기능은 끄지 말고, 측정 시점·순서만 조정하는 방법을 제안(사용자 확인 후 적용).
-8. 날씨·파동장 결과의 디스크 캐시를 `plan.key`/`waveKey` 기준으로(같은 장소·같은 날 재진입 시 즉시 복원).
-9. 네이티브 굽기를 백그라운드 스레드 풀로 미리 돌려 장면 생성과 겹치기(3번과 함께).
+1. **완료 — 폰 실측 확인.** USB `adb logcat` 확인(`날씨굽기:네이티브 판구름` 17~19ms, `판구름무늬` 337~486ms 원인은 `ci` 권운 미이식, `프리워밍` 5.2~7.4s 정지 원인은 `overlayPrewarm` 6s 타이머 `EarthGlobeGL` 마운트).
+2. **완료 — 날씨 굽기 나머지 C++ 이식.** `cirrusRaw` · `flow_bake.h` (`flowCore` `qMode 0·1·2` · `s90` · 템플릿 · 흐름합성 · 분위수 · 순위정규화 · 번짐 · `plainCover`) `nativeBakeWeather`로 이식 (`verify-stratiform.js` 9/9, `verify-flow-bake.js` 0차이).
+3. **완료 — 3D 파동장 C++ 이식.** `wave_bake.h` (`nativeWaveRaw`) `cloudWave.ts` `startRawWave` 연결 (`verify-wave.js` 3/3 0칸 차이).
+4. **완료 — 구름 셰이더 재컴파일 4→1회 축소.** `withDeferredVariantRefresh` (`cloudGenus.ts` · `volumetricScene.ts`).
+5. **완료 — 프리워밍 JS 정지 5.2~7.4s 해결.** `overlayPrewarm`을 `!isStartupPrewarmBoost() && prewarmDone` 이후로 연기 + `ensureVolumetricInstance` 초기 옵션 전달 (`SkyScene3D.tsx`).
+6. **완료 — 합성기 생성 GL 막힘 호출 축소.** `expo-gl` `EXGLProgramCache.h` / `EXWebGLMethods.cpp`에 프로그램/셰이더 리플렉션 캐시 추가 + `volumetricScene.ts` 불필요한 `yieldGpuFrame` 제거.
+7. **노출 측광 readPixels 2.3s**(`exposureMeter.measure`, 시작 중 GPU 대기). 원인: `renderToTexture`에서 `composer.render(dt)` 직후에 `readPixels`를 불러 현재 프레임 GPU 패스를 동기 대기. **이전 프레임 결과를 `composer.render(dt)` 앞에서 읽고 다운샘플 그리기만 뒤에서 수행하는 순서 변경안 사용자 확인 대기 중.**
+8. **완료 — 날씨·파동장 디스크 캐시.** `noiseDiskCacheAdapter` 기반 고정 슬롯 캐시(`wx_slot_0..31`, `wv_slot_0..11`, `bake_slots_v1.bin`).
+9. **완료 — 네이티브 굽기·장면 생성 중첩.** `SkyScene3D.tsx` `ensureVolumetricInstance`에서 `prewarmVolumetricBake` 동시 시작.
 
 ## 3. 완료 확인 체크리스트 (각 항목마다)
-- [ ] 맥북 바이트 비교 0 칸 차이 (`tools/precompute/verify-*.js`)
-- [ ] `tsc` 17 오류 유지, `verify-cloud-light` 25/26 유지
-- [ ] `./gradlew :app:packageRelease` 성공
-- [ ] `log.md` 맨 위 한 줄, 관련 위키 쪽 갱신
-- [ ] main 에 커밋 (push 는 사용자 요청 시)
+- [x] 맥북 바이트 비교 0 칸 차이 (`tools/precompute/verify-stratiform.js`, `verify-flow-bake.js`, `verify-wave.js`)
+- [x] `tsc` 17 오류 유지, `verify-cloud-light` 25/26 유지
+- [x] `./gradlew :app:packageRelease` 성공 (`libexpo-gl.so` · `libnativebake.so` 심볼 포함 확인)
+- [x] `log.md` 맨 위 한 줄, 관련 위키 쪽 갱신
+- [x] main 에 커밋 (1~6, 8, 9번 완료 / 7번은 사용자 확인 후 적용)
 - [ ] Firebase 배포는 **사용자가 "배포해줘"라고 할 때만** (`firebase appdistribution:distribute … --testers <사용자 이메일>`, 이메일은 외부 요청에 쓰는 것이 허용된 유일한 경우)
 
 ## 4. 알려진 함정
