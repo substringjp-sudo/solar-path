@@ -63,7 +63,7 @@ import {
 } from '@takram/three-geospatial';
 import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
 import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite } from './cloudGenus';
-import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn, genusEnvelope, genusLayerShape, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, patchGenusShader, planFlowScene, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
+import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn, genusEnvelope, genusLayerShape, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, patchGenusShader, planFlowScene, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
@@ -2619,7 +2619,6 @@ const ckpt = (label: string) => {
     // 누적은 가만히 있을 때(다듬기 중)만 — 움직이는 동안 섞으면 구름이 일렁이고 끌립니다(기기, 2026-11-26).
     if (rmU.cloudAccum) rmU.cloudAccum.value = accumActive ? Math.max(0.02, Math.min(1, opt.cloudAccum)) : 1;
   }
-  applyCloudLight();
   // §178 조명 결함 고침 — 구름 패스 조각 셰이더는 cloudGenus 변형(setLightingFix, 원문 기억)이, 정점 셰이더와 대기 효과는 여기서 붙든 원문에서
   // 다시 만듭니다. 끄면 세 글자 모두 고치기 전과 바이트가 같습니다(verify-lighting-fixes.js).
   const cloudVert = clouds.cloudsPass.currentMaterial as unknown as { vertexShader: string; needsUpdate: boolean };
@@ -2633,11 +2632,19 @@ const ckpt = (label: string) => {
     const fs = applyLightingFixAerial(aerialBase, f);
     if (aerialFx.getFragmentShader() !== fs) aerialFx.setFragmentShader(fs);   // EffectPass 가 change 사건으로 다시 합칩니다
   };
-  applyLightingFix();
+  withDeferredVariantRefresh(genusMats, () => {
+    applyCloudLight();
+    applyLightingFix();
+    const initGrain = { refine: opt.refineOnHit, sunLowpass: opt.sunLowpass, erode: opt.erodeCentered, jitter: opt.jitterMode };
+    for (const m of genusMats) {
+      if (opt.refineOnHit || opt.sunLowpass || opt.erodeCentered || opt.jitterMode) {
+        setGrainKnobs(m, initGrain, opt.erodePixelAngleDeg);
+      }
+      if (opt.diffuse) setGenusDiffuse(m, opt.diffuse);
+      if (opt.keepIceShaderLoaded) setGenusPhysics(m, [], false, true);
+    }
+  });
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
-  if (opt.keepIceShaderLoaded) {
-    for (const m of genusMats) setGenusPhysics(m, [], false, true);
-  }
   // §179 T_sun(하네스 전용, 기본 끔) — 구름 패스 재질만. 글자는 tsun 1 이고 해 ≤ shadowMinSunDeg(lastShadow === false)일 때만 들어갑니다(v2.1 eng m2:
   // 위에서는 C0ps 글자와 바이트 같음). 아틀라스는 setTsunAtlas 로 받고, 없거나 옵션과 안 맞으면 gTsunOn 0(= C0ps 빛) — 하네스가 tsunInfo 로 확인.
   let tsunAtlas: TsunAtlas | null = null;
@@ -3981,25 +3988,27 @@ const ckpt = (label: string) => {
       // 관측점이 무늬 원점에 놓입니다 — 보정 벡터의 북쪽 성분이 위도 36° 에서 ~20 km 라, 예전에는 거시 격자(고리 자료)가 그만큼 남쪽에 그려졌습니다.
       const altCorr = getAltitudeCorrectionOffset(position, atmosphereParams.bottomRadius, Ellipsoid.WGS84, new Vector3());
       const driftSec = driftSecOverride ?? p.date.getTime() / 1000;
-      for (const m of genusMats) {
-        setGenusUniforms(m, gl);
-        setGenusSkeleton(m, gl, opt.skeleton >= 2);
-        setGenusPhysics(m, iceLanes, iceOn, opt.keepIceShaderLoaded);
-        setGenusLightFloors(m, opt.debugLightFloors);
-        setGenusDiffuse(m, opt.diffuse);
-        setFlowUniforms(m, gl, { density: flowDens, uv: flowUv, macroGrad: opt.macroGrad }, GENUS_TILE_KM);
-        setCellUniforms(m, cellLanesOf(gl, p));
-        setGenusDrift(m, gl, driftSec - p.date.getTime() / 1000, GENUS_TILE_KM, p.layers.slice(0, 4).map(L => L?.driftKm));
-        setGenusLife(m, driftSec, gl);
-        setWaveDrift(m, gl[0] ? flowParam(gl[0], 'windU', 0) : 0, gl[0] ? flowParam(gl[0], 'windV', 0) : 0, driftSec - p.date.getTime() / 1000, p.layers[0]?.driftKm);
-        // 거시 격자는 표본 시각(장면 시각)에 자리가 맞으므로 그때부터 흐른 시간만큼만(km, 감싸지 않음)
-        setMacroDrift(m, gl, driftSec - p.date.getTime() / 1000);
-        if (opt.skeleton === 3) setSkeletonTilt(m, gl, opt.skeletonTiltScale);   // 드리프트 뒤(드리프트 0 으로 덮음)
-        const [ox, oy] = p.weatherOffsetKm ?? camKm ?? [0, 0];
-        tsunObsKm = [ox, oy];   // §179 WP2 아틀라스 중심(종류 평면 km)
-        const origin = position.clone().add(altCorr).addScaledVector(east, -ox * 1000).addScaledVector(north, -oy * 1000);
-        setGenusFrame(m, { origin, east, north, tileM: GENUS_TILE_KM * 1000 });
-      }
+      withDeferredVariantRefresh(genusMats, () => {
+        for (const m of genusMats) {
+          setGenusUniforms(m, gl);
+          setGenusSkeleton(m, gl, opt.skeleton >= 2);
+          setGenusPhysics(m, iceLanes, iceOn, opt.keepIceShaderLoaded);
+          setGenusLightFloors(m, opt.debugLightFloors);
+          setGenusDiffuse(m, opt.diffuse);
+          setFlowUniforms(m, gl, { density: flowDens, uv: flowUv, macroGrad: opt.macroGrad }, GENUS_TILE_KM);
+          setCellUniforms(m, cellLanesOf(gl, p));
+          setGenusDrift(m, gl, driftSec - p.date.getTime() / 1000, GENUS_TILE_KM, p.layers.slice(0, 4).map(L => L?.driftKm));
+          setGenusLife(m, driftSec, gl);
+          setWaveDrift(m, gl[0] ? flowParam(gl[0], 'windU', 0) : 0, gl[0] ? flowParam(gl[0], 'windV', 0) : 0, driftSec - p.date.getTime() / 1000, p.layers[0]?.driftKm);
+          // 거시 격자는 표본 시각(장면 시각)에 자리가 맞으므로 그때부터 흐른 시간만큼만(km, 감싸지 않음)
+          setMacroDrift(m, gl, driftSec - p.date.getTime() / 1000);
+          if (opt.skeleton === 3) setSkeletonTilt(m, gl, opt.skeletonTiltScale);   // 드리프트 뒤(드리프트 0 으로 덮음)
+          const [ox, oy] = p.weatherOffsetKm ?? camKm ?? [0, 0];
+          tsunObsKm = [ox, oy];   // §179 WP2 아틀라스 중심(종류 평면 km)
+          const origin = position.clone().add(altCorr).addScaledVector(east, -ox * 1000).addScaledVector(north, -oy * 1000);
+          setGenusFrame(m, { origin, east, north, tileM: GENUS_TILE_KM * 1000 });
+        }
+      });
       {
         const wp = (gl[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
         if (wp) {
@@ -4077,7 +4086,9 @@ const ckpt = (label: string) => {
       for (const m of genusMats) setWaveUniforms(m, null);
       activeBillowOn = false;
       for (const m of genusMats) setBillowUniforms(m, null, []);
-      for (const m of genusMats) { setGenusUniforms(m, []); setGenusSkeleton(m, [], false); setGenusPhysics(m, [], false, opt.keepIceShaderLoaded); setGenusLightFloors(m, opt.debugLightFloors); setGenusDiffuse(m, opt.diffuse); setFlowUniforms(m, [], { density: false, uv: false }, GENUS_TILE_KM); setCellUniforms(m, null); setGenusFrame(m, null); }
+      withDeferredVariantRefresh(genusMats, () => {
+        for (const m of genusMats) { setGenusUniforms(m, []); setGenusSkeleton(m, [], false); setGenusPhysics(m, [], false, opt.keepIceShaderLoaded); setGenusLightFloors(m, opt.debugLightFloors); setGenusDiffuse(m, opt.diffuse); setFlowUniforms(m, [], { density: false, uv: false }, GENUS_TILE_KM); setCellUniforms(m, null); setGenusFrame(m, null); }
+      });
     }
     weather = tex;
     clouds.localWeatherTexture = tex;
@@ -4426,13 +4437,15 @@ const ckpt = (label: string) => {
           )
           : null));
       const contIceOn = physIce || handIce || contIceLanes.some(Boolean);
-      for (const m of genusMats) {
-        setGenusUniforms(m, genLayers);
-        setGenusPhysics(m, contIceLanes, contIceOn, opt.keepIceShaderLoaded);
-        setGenusDiffuse(m, opt.diffuse);
-        setFlowUniforms(m, genLayers, { density: flowDens, uv: genUv, macroGrad: opt.macroGrad }, GENUS_TILE_KM);
-        setCellUniforms(m, cellLanesOf(genLayers, cont));
-      }
+      withDeferredVariantRefresh(genusMats, () => {
+        for (const m of genusMats) {
+          setGenusUniforms(m, genLayers);
+          setGenusPhysics(m, contIceLanes, contIceOn, opt.keepIceShaderLoaded);
+          setGenusDiffuse(m, opt.diffuse);
+          setFlowUniforms(m, genLayers, { density: flowDens, uv: genUv, macroGrad: opt.macroGrad }, GENUS_TILE_KM);
+          setCellUniforms(m, cellLanesOf(genLayers, cont));
+        }
+      });
     }
     let needRefine = false;
     if (macro && opt.macro === 1 && cont.macro) {
@@ -4667,24 +4680,26 @@ const ckpt = (label: string) => {
       }
       const isoptChangedDetail = ('billow' in o && o.billow !== opt.billow) || ('cells' in o && o.cells !== opt.cells);
       Object.assign(opt, o);
-      applySunMarch();
-      applyCloudLight();
-      if (isInteracting || gpuGuardLevel > 0) applyInteractionLod();
-      updateLod();
-      clouds.temporalUpscale = opt.temporalUpscale;
-      clouds.shadow.temporalPass = opt.shadowTemporal;
-      applySunLight();
-      applyMaxRay();
-      applyLightingFix();
-      if (opt.keepIceShaderLoaded && !lastInput) {
-        const initGrain = { refine: opt.refineOnHit, sunLowpass: opt.sunLowpass, erode: opt.erodeCentered, jitter: opt.jitterMode };
-        for (const m of genusMats) {
-          setGrainKnobs(m, initGrain, opt.erodePixelAngleDeg);
-          setGenusDiffuse(m, opt.diffuse);
-          setGenusPhysics(m, [], false, true);
+      withDeferredVariantRefresh(genusMats, () => {
+        applySunMarch();
+        applyCloudLight();
+        if (isInteracting || gpuGuardLevel > 0) applyInteractionLod();
+        updateLod();
+        clouds.temporalUpscale = opt.temporalUpscale;
+        clouds.shadow.temporalPass = opt.shadowTemporal;
+        applySunLight();
+        applyMaxRay();
+        applyLightingFix();
+        if (opt.keepIceShaderLoaded && !lastInput) {
+          const initGrain = { refine: opt.refineOnHit, sunLowpass: opt.sunLowpass, erode: opt.erodeCentered, jitter: opt.jitterMode };
+          for (const m of genusMats) {
+            setGrainKnobs(m, initGrain, opt.erodePixelAngleDeg);
+            setGenusDiffuse(m, opt.diffuse);
+            setGenusPhysics(m, [], false, true);
+          }
         }
-      }
-      applyTsun();
+        applyTsun();
+      });
       if (isoptChangedDetail && lastInput && genLayers) {
         const bp = genLayers.map(L => (L?.opts as { billow?: BillowParams } | undefined)?.billow
           ?? (opt.billow && L && (L.genus === 'cu' || L.genus === 'cg' || L.genus === 'cb') ? BILLOW_DEFAULT : null));

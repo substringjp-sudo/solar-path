@@ -1980,15 +1980,31 @@ interface ShaderVariant extends GrainKnobs {
   takramSunLite: boolean;
   /** §179 T_sun 글자 설정(null = 넣지 않음 — tsun 0 이거나 해 > shadowMinSunDeg)과 균일변수 값(cloudTsun.ts). */
   tsun: TsunShaderConfig | null; tsunValues: TsunUniformValues | null;   // §179 검토 반영(회귀 6): 값은 처음 켤 때 만듦(끈 재질에 JS 객체도 없음)
+  deferCount: number; dirty: boolean;
 }
 const VARIANT = new WeakMap<object, ShaderVariant>();
 function variantOf(mat: PatchableMaterial): ShaderVariant {
   let v = VARIANT.get(mat);
-  if (!v) { v = { base: mat.fragmentShader, ice: false, floors: null, diffuse: 0, skeleton: false, ...GRAIN_KNOBS_OFF, lighting: LIGHTING_FIX_OFF, takramSunLite: false, tsun: null, tsunValues: null }; VARIANT.set(mat, v); }
+  if (!v) { v = { base: mat.fragmentShader, ice: false, floors: null, diffuse: 0, skeleton: false, ...GRAIN_KNOBS_OFF, lighting: LIGHTING_FIX_OFF, takramSunLite: false, tsun: null, tsunValues: null, deferCount: 0, dirty: false }; VARIANT.set(mat, v); }
   return v;
+}
+export function withDeferredVariantRefresh(mats: Iterable<PatchableMaterial>, fn: () => void): void {
+  const list = Array.from(mats);
+  for (const m of list) variantOf(m).deferCount++;
+  try {
+    fn();
+  } finally {
+    for (const m of list) {
+      const v = variantOf(m);
+      v.deferCount = Math.max(0, v.deferCount - 1);
+      if (v.deferCount === 0 && v.dirty) refreshVariant(m);
+    }
+  }
 }
 function refreshVariant(mat: PatchableMaterial): void {
   const v = variantOf(mat);
+  if (v.deferCount > 0) { v.dirty = true; return; }
+  v.dirty = false;
   // 구름 패스 판별은 삽입 전 원문으로(확산 L2 가 판별 줄을 바꾸므로 지금 글자로 보면 안 됨).
   const isClouds = v.base.includes(IS_CLOUDS);
   // RULER-grain §8.2: 판별 줄이 사라진(takram 판이 바뀐) 구름 패스에서 구름 패스 전용 손잡이가 조용히 C0 이 되지 않게 throw.

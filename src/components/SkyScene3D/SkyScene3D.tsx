@@ -164,7 +164,7 @@ import {
 } from '../../utils/cityLightMap';
 import type { VolumetricScene } from '../VolumetricProbe/volumetricScene';
 import { createResolutionGovernor, volumetricStats, type ResolutionGovernor } from '../../utils/volumetricGovernor';
-import { setVolumetricStatus } from '../VolumetricProbe/volumetricStatus';
+import { getVolumetricStatus, setVolumetricStatus } from '../VolumetricProbe/volumetricStatus';
 import { setSceneExportProvider } from '../VolumetricProbe/sceneExport';
 import { lastGenusDeckW } from '../VolumetricProbe/cloudGenus';
 /** 개발 패널 상태 줄 덧붙임(§25.9) — 층마다 종류 · 렌더 두께(m) · 미세물리 기둥 τ(렌더 봉투 반영). 기기에서 구름이 실제로 얼마나 두껍게 그려지는지 한 줄로. */
@@ -186,6 +186,7 @@ function layerOpticsNote(
 import {
   evaluateVolDateSync,
   buildDayPrewarmBuckets,
+  isStartupPrewarmBoost,
   nextPrewarmBucket,
   type VolDateSyncState,
 } from '../../utils/sliderSettle';
@@ -691,7 +692,17 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     if (!isActive || overlayPrewarm) return undefined;
     let t: ReturnType<typeof setTimeout> | null = null;
     const tryWarm = () => {
-      if (useCelestialStore.getState().isGestureBlocked || volPendingRef.current) { t = setTimeout(tryWarm, 2500); return; }
+      const vst = getVolumetricStatus();
+      if (
+        useCelestialStore.getState().isGestureBlocked ||
+        volBusyRef.current ||
+        volPendingRef.current ||
+        isStartupPrewarmBoost() ||
+        (VOLUMETRIC_SKY_ENABLED && !vst.prewarmDone && vst.phase !== 'off' && vst.phase !== 'failed')
+      ) {
+        t = setTimeout(tryWarm, 2500);
+        return;
+      }
       prewarmMinuteRef.current = Math.floor(Date.now() / 60000);
       setOverlayPrewarm(true);
     };
@@ -3140,9 +3151,40 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       setVolumetricStatus({ phase: 'creating', sinceMs: Date.now(), error: null });
       perfMark('GL:볼륨 장면 만들기 요청');
       const tAtmos = Date.now();
+      const s = skySettingsRef.current;
+      const isLowSpecInit = (s.pixelArtRows ?? 0) > 0;
+      const effBillowInit = isLowSpecInit ? false : (s.volumetricBillow ?? true);
       const harnessVolOpts = (globalThis as unknown as { __volCreateOpts?: (r: THREE.WebGLRenderer) => Promise<Record<string, unknown>> }).__volCreateOpts;
       (harnessVolOpts ? harnessVolOpts(renderer as unknown as THREE.WebGLRenderer) : Promise.resolve({}))
-        .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, { genus: true, celestial: false, sunBake: useCelestialStore.getState().sunBakePref ?? 'auto', flow: skySettingsRef.current.volumetricFlow ?? true, flowUv: skySettingsRef.current.volumetricFlowUv ?? true, keepIceShaderLoaded: Boolean(skySettingsRef.current.volumetricPhysics && skySettingsRef.current.volumetricPhysicsIce), ...extra }))
+        .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, {
+          genus: true,
+          celestial: false,
+          sunBake: useCelestialStore.getState().sunBakePref ?? 'auto',
+          flow: s.volumetricFlow ?? true,
+          flowUv: s.volumetricFlowUv ?? true,
+          physics: !!s.volumetricPhysics,
+          physicsIce: !!s.volumetricPhysics && !!s.volumetricPhysicsIce,
+          macro: s.volumetricMacro ?? 1,
+          morph: !!s.volumetricMorph,
+          billow: effBillowInit,
+          cells: !isLowSpecInit,
+          edgeRough: isLowSpecInit ? 0 : 0.5,
+          temporalUpscale: !isLowSpecInit,
+          shadowTemporal: !isLowSpecInit,
+          accurateSunBelowDeg: (s.volumetricAccurateSun ?? true) ? 91 : null,
+          shadowMinSunDeg: (s.volumetricLowSunShadow ?? true) ? -4 : 12,
+          farSun: s.volumetricFarSun ?? true,
+          diffuse: (s.volumetricSheetDiffuse ?? true) ? 4 : 0,
+          sunLowpass: 1,
+          sunMarch: effBillowInit ? [6, 90, 1.75] : [4, 280, 2.0],
+          clampInscatter: s.volumetricClampInscatter ?? true,
+          irradianceLogMu: s.volumetricIrradianceLogMu ?? true,
+          cloudAccum: ((s.volumetricRefine ?? true) && !isLowSpecInit) ? 0.25 : 1,
+          keepIceShaderLoaded: true,
+          cloudDebugView: s.volumetricCloudDebug ?? 0,
+          cloudDiffuse3d: (s.volumetricDiffuse3d ?? true) ? CLOUD_DIFFUSE_3D_APP : 0,
+          ...extra,
+        }))
         .then(v => {
           volumetricStats.atmosMs = Date.now() - tAtmos;
           perfLog('Volumetric', 'createScene', volumetricStats.atmosMs);
