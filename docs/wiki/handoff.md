@@ -3,6 +3,8 @@
 한 줄: 이전 세션(2026-11-26~30)이 어디까지 했고, 무엇을 기다리고, 무엇을 먼저 해야 하는지. 작성 2026-11-30. **끝낸 항목은 지우고 [log](log.md) 에 옮길 것.**
 먼저 읽기: 이 쪽 → [로드맵](roadmap.md)(목표 · 지표 · 검증 환경 계획) → [결정](decisions.md)(사용자 선호) → 필요한 주제 쪽.
 
+> **2026-12-07 이후 로딩 속도 작업은 [다음 작업 — Antigravity 인수인계](next-for-antigravity.md) 를 먼저 보세요.** 아래 내용은 2026-11-30 기준이라 오래됐습니다.
+
 ## 1. 지금 상태
 - 작업 브랜치: **`claude/day-fixes`**(맥북 `/Users/yunhyeongseob/dev/solar-path`). 마지막 확인 커밋은 `git log -1` 로 볼 것(이 문서 작성 시 68e450e 이후).
 - 같은 브랜치에 **다른 작업자(커밋 작성자 `deepa.macbook`, Antigravity 쪽)도 커밋**함: 권운 모양(f129d82 · d2cef37) · 기압계 · GPS 따라가기 등. 시작할 때 `git fetch` + `git log --oneline -8`. 맥북에 편집기 스왑 파일(`.SkyScreen.tsx.swp`)이 보이면 `SkyScreen.tsx` 는 건드리기 전에 사용자에게 확인.
