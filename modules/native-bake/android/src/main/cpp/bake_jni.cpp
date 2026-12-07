@@ -45,3 +45,15 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
   env->SetDoubleArrayRegion(arr, 0, 3, r);
   return arr;
 }
+
+#include "stratiform.h"
+// 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언).
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobject, jint S, jdouble tileKm, jdouble seed,
+    jdouble su, jdouble sv, jdouble dzKm, jdouble flowN, jdouble wu, jdouble wv) {
+  std::vector<float> out((size_t)S * S);
+  bake::stratiformRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, wv, out.data());
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}

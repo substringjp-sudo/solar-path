@@ -14,10 +14,16 @@ class NativeBakeModule : Module() {
 
   private external fun nativeInfo(): String
   private external fun nativeBench(s: Int): DoubleArray
+  private external fun nativeStratiform(s: Int, tileKm: Double, seed: Double, su: Double, sv: Double, dzKm: Double, flowN: Double, wu: Double, wv: Double): ByteArray
 
   override fun definition() = ModuleDefinition {
     Name("NativeBake")
     Function("info") { nativeInfo() }
     AsyncFunction("bench") { s: Int -> nativeBench(s).toList() }
+    // 판구름 원시장(float32 S*S, 리틀 엔디언 바이트) — JS stratiformField 와 같은 값.
+    // p = [tileKm, seed, su, sv, dzKm, flowN, wu, wv] (Expo 함수 인자는 8개까지라 묶어서 받음)
+    AsyncFunction("stratiform") { s: Int, p: List<Double> ->
+      nativeStratiform(s, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7])
+    }
   }
 }

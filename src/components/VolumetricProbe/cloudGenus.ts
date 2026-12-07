@@ -1187,6 +1187,8 @@ function* genusWeatherSteps(
   data: Uint8Array, layers: (GenusLayer | null)[], S: number, tileKm: number, seed: number, plainCover: number[],
   flow: FlowSceneParams | null = null,
   stats: { s90?: number; hoursUsed?: number; umax?: number; stage?: string; hits?: string[] } = {},
+  /** 네이티브(C++)가 미리 계산해 둔 판구름 원시장(층 번호 → S×S float32). 있으면 JS 계산을 건너뜀 — 값은 같음(맥북 비교 0 칸 차이). */
+  preRaw?: Map<number, Float32Array>,
 ): Generator<void, void, void> {
   const ROWS = 16;
   // 계측: 몰아 주는 쪽(makeGenusWeatherAsync)이 조각 시간을 지금 단계 이름으로 나눠 셉니다. 캐시 적중은 hits 에.
@@ -1229,10 +1231,16 @@ function* genusWeatherSteps(
       if (useFlow && flow && (fp(L, 'flowLaminar') ?? 0) > 0) {
         // 안정층 판 구름: 장면 공통 소용돌이 대신 전단·안정도 원리의 무늬(stratiformField). d 매핑(순위)은 흐름 층과 같게.
         stats.stage = '판구름무늬';
-        const px = stratiformField(S, tileKm, (fp(L, 'flowSeed') ?? seed) + k * 101, L);
-        for (let y = 0; y < S; y++) {
-          for (let x = 0; x < S; x++) raw[y * S + x] = px(x, y);
-          if (y % ROWS === ROWS - 1) yield;
+        const pre = preRaw?.get(k);
+        if (pre && pre.length === raw.length) {
+          raw.set(pre);
+          yield;
+        } else {
+          const px = stratiformField(S, tileKm, (fp(L, 'flowSeed') ?? seed) + k * 101, L);
+          for (let y = 0; y < S; y++) {
+            for (let x = 0; x < S; x++) raw[y * S + x] = px(x, y);
+            if (y % ROWS === ROWS - 1) yield;
+          }
         }
       } else if (useFlow && flow) {
         // §130 흐름 층: 정적 보로노이 FIELDS 를 거치지 않고, 흐름 핵(q₀·ζ̂₀·D)과 연속 난류 결(flowDetailField)을 바로 합성합니다.
@@ -1435,6 +1443,27 @@ export function makeGenusWeather(
   return tex;
 }
 
+/** 판구름(층운형 흐름 층)의 원시장을 네이티브로 미리 계산. 모듈이 없거나 캐시에 이미 있으면 그 층은 건너뜀. */
+async function nativePrecomputeStratiform(
+  layers: (GenusLayer | null)[], S: number, tileKm: number, seed: number, flow: FlowSceneParams | null,
+): Promise<Map<number, Float32Array> | undefined> {
+  if (!flow) return undefined;
+  let nb: typeof import('../../../modules/native-bake');
+  try { nb = require('../../../modules/native-bake'); } catch { return undefined; }
+  if (!nb.isNativeBakeAvailable()) return undefined;
+  const out = new Map<number, Float32Array>();
+  for (let k = 0; k < layers.length; k++) {
+    const L = layers[k];
+    if (!L || !(L.cover > 0) || k > 3 || L.genus === 'ci') continue;
+    if (!((fp(L, 'flow') ?? 0) > 0) || !((fp(L, 'flowLaminar') ?? 0) > 0)) continue;
+    if (layerBaseFieldCache.has(layerPatternKey(L, S, tileKm, seed, k, flow))) continue;
+    const o = (L.opts ?? {}) as Record<string, number | undefined>;
+    const raw = await nb.nativeStratiformRaw(S, tileKm, (fp(L, 'flowSeed') ?? seed) + k * 101, o.shearU ?? 0, o.shearV ?? 0, o.shearDzKm ?? 2, o.flowN ?? 0.01, o.windU ?? 0, o.windV ?? 0);
+    if (raw) out.set(k, raw);
+  }
+  return out.size ? out : undefined;
+}
+
 /**
  * 날씨 텍스처를 잘라 만듭니다(§127, 하늘 화면). sliceMs 마다 다음 틱으로 넘겨 그 사이 그리기·손가락 입력이 돕니다.
  * `cancelled()` 가 참이 되면 중간에 멈추고 null 을 돌려줍니다(더 새 장면이 들어옴).
@@ -1449,7 +1478,12 @@ export async function makeGenusWeatherAsync(
   const data = new Uint8Array(S * S * 4);
   const stats: { stage?: string; hits?: string[] } = {};
   const stageMs: Record<string, number> = {};
-  const it = genusWeatherSteps(data, layers, S, tileKm, seed, plainCover, flow, stats);
+  // 판구름 원시장은 C++(여러 코어)에서 JS 스레드 밖으로 미리 — 못 하면 undefined 로 JS 가 그대로 계산.
+  const tNative = Date.now();
+  const preRaw = await nativePrecomputeStratiform(layers, S, tileKm, seed, flow);
+  if (preRaw) perfMark('날씨굽기:네이티브 판구름', { ms: Date.now() - tNative, 층: Array.from(preRaw.keys()).join(','), S });
+  if (cancelled()) return null;
+  const it = genusWeatherSteps(data, layers, S, tileKm, seed, plainCover, flow, stats, preRaw);
   const activeCount = Math.max(1, layers.filter(L => L && L.cover > 0).length);
   const estYields = Math.max(10, activeCount * (flow ? 18 : 10));
   let yields = 0;
@@ -2865,4 +2899,31 @@ export function patchSunMarchLite(mat: PatchableMaterial, variant: SunMarchVaria
   }
   mat.fragmentShader = src;
   mat.needsUpdate = true;
+}
+
+/** 시험용(맥북 네이티브 비교·폰 자가 점검): 판구름 원시장 S×S 를 JS 로 계산. */
+export function stratiformRawJs(S: number, tileKm: number, seed: number, L: GenusLayer): Float32Array {
+  const px = stratiformField(S, tileKm, seed, L);
+  const raw = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) raw[y * S + x] = px(x, y);
+  return raw;
+}
+
+/** 폰 자가 점검(개발 패널 로그 복사): 같은 판구름 값을 JS 와 네이티브로 계산해 시간과 다른 칸 수를 돌려줍니다. */
+export async function nativeStratiformSelfTest(): Promise<string> {
+  let nb: typeof import('../../../modules/native-bake');
+  try { nb = require('../../../modules/native-bake'); } catch { return '모듈 불러오기 실패'; }
+  if (!nb.isNativeBakeAvailable()) return '네이티브 모듈 없음';
+  const o = { shearU: 20, shearV: -10, shearDzKm: 2, flowN: 0.01, windU: 30, windV: 10 };
+  const L = { genus: 'ns', cover: 0.8, opts: o } as unknown as GenusLayer;
+  const t0 = Date.now();
+  const js = stratiformRawJs(256, 24, 4242, L);
+  const jsMs = Date.now() - t0;
+  const t1 = Date.now();
+  const raw = await nb.nativeStratiformRaw(256, 24, 4242, o.shearU, o.shearV, o.shearDzKm, o.flowN, o.windU, o.windV);
+  const nMs = Date.now() - t1;
+  if (!raw) return `네이티브 결과 없음(받은 값 모양 불일치) JS ${jsMs}ms`;
+  let diff = 0;
+  for (let i = 0; i < js.length; i++) if (js[i] !== raw[i]) diff++;
+  return `판구름 256²: JS ${jsMs}ms, 네이티브 ${nMs}ms(호출 왕복 포함), 다른 칸 ${diff}/${js.length}`;
 }
