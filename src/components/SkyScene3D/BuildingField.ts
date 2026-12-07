@@ -110,6 +110,12 @@ float bf_ringRadius(float distM) {
 }
 
 void main() {
+  #ifdef TERRAIN_WINDOW_OUT
+  if (abs(normal.y) > 0.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  #endif
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
   float r = bf_ringRadius(d);
@@ -539,11 +545,13 @@ void main() {
   float dKm = vDistM / 1000.0;
   float fogExcess = max(0.0, uBeta - 0.026);
   vec3 T = atm_aerialTransmittance(dKm * (4.8 + fogExcess * 46.0), 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * dKm);
+  float fogAlpha = clamp(T.g, 0.0, 1.0);
+  if (fogAlpha <= 0.01) discard;
   if (vPart > 0.5) {
-    vec3 dayCol = vec3(0.42, 0.44, 0.48) * uSurfaceIrr * T;
-    vec3 bulbEmit = vec3(1.00, 0.78, 0.42) * (0.65 + 1.35 * uLampGlow) * step(0.001, uLampGlow) * T;
+    vec3 dayCol = vec3(0.42, 0.44, 0.48) * uSurfaceIrr;
+    vec3 bulbEmit = vec3(1.00, 0.78, 0.42) * (0.65 + 1.35 * uLampGlow) * step(0.001, uLampGlow);
     vec3 col = dayCol + bulbEmit;
-    gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + bulbEmit * 0.45, 1.0);
+    gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + bulbEmit * 0.45, fogAlpha);
     return;
   }
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
@@ -553,11 +561,11 @@ void main() {
   vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat);
   vec3 directLit = (uSunRadiance * ndl) / 3.14159265;
   vec3 metalAlb = vec3(0.055, 0.055, 0.058) * (0.78 + 0.22 * n.y);
-  vec3 col = metalAlb * (skyIrr + directLit) * T;
+  vec3 col = metalAlb * (skyIrr + directLit);
   float hoodUnder = smoothstep(8.30, 8.60, vLocalY) * max(0.0, -n.y);
-  vec3 hoodBounce = vec3(0.32, 0.23, 0.12) * uLampGlow * hoodUnder * 0.45 * T;
-  vec3 nightSilhouette = vec3(0.022, 0.023, 0.026) * uLampGlow * (0.75 + 0.25 * max(0.0, n.y)) * T;
-  gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + nightSilhouette + hoodBounce, 1.0);
+  vec3 hoodBounce = vec3(0.32, 0.23, 0.12) * uLampGlow * hoodUnder * 0.45;
+  vec3 nightSilhouette = vec3(0.022, 0.023, 0.026) * uLampGlow * (0.75 + 0.25 * max(0.0, n.y));
+  gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + nightSilhouette + hoodBounce, fogAlpha);
 }
 `;
 
@@ -678,7 +686,7 @@ void bf_facadeMaterial(
   outGlassMask = 0.0;
   outGroundAo = 1.0;
 
-  float massFade = (1.0 - smoothstep(950.0, 2400.0, vDistM)) * (1.0 - uFlatFacade);
+  float massFade = (1.0 - smoothstep(950.0, 2400.0, vDistM)) * mix(1.0, 0.55, uFlatFacade);
   float seedVal = bSeed.x * 1.31 + bSeed.y * 2.17;
   float elevSnowBld = smoothstep(uSnowLineM - uSnowBeltM, uSnowLineM + uSnowBeltM, uObsElevM) * 0.65;
   float rawBldSnow = clamp(max(uSnowCover, elevSnowBld), 0.0, 0.95);
@@ -801,14 +809,18 @@ void main() {
   float wy = smoothstep(yLo - aa, yLo + aa, vF) * (1.0 - smoothstep(yHi - aa, yHi + aa, vF));
   float paneCore = mix(wx * wy, 0.72, smoothstep(1200.0, 3200.0, vDistM)) * mix(1.0, 0.18, hazeAmt);
 
-  // Tiny Glade 스타일: 켜진 유리창 바깥 창틀·하단 창턱(Sill)·주변 외벽 및 안개 입자에 번지는 따뜻한 간접광(Window Wall & Fog Bleed)
-  float dxOut = max(0.0, max(xLo - uF, uF - xHi));
-  float dyOut = max(0.0, max(yLo - vF, vF - yHi));
-  float dPane = length(vec2(dxOut, dyOut * 1.15));
-  float bleedFade = max(1.0 - smoothstep(900.0, 2400.0, vDistM), hazeAmt * 0.90);
-  float wallBleed = exp(-dPane * mix(8.5, 2.8, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.34, 0.49, hazeAmt), dPane)) * mix(0.26, 0.52, hazeAmt) * bleedFade;
-  float sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
-    * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.34 * bleedFade;
+  // Tiny Glade 스타일: 켜진 유리창 바깥 창틀·하단 창턱(Sill)·주변 외벽 및 안개 입자에 번지는 따뜻한 간접광(320m 이내 근거리 및 안개 시에만 계산)
+  float wallBleed = 0.0;
+  float sillBounce = 0.0;
+  float bleedFade = max(1.0 - smoothstep(180.0, 320.0, vDistM), hazeAmt * 0.90);
+  if (bleedFade > 0.005) {
+    float dxOut = max(0.0, max(xLo - uF, uF - xHi));
+    float dyOut = max(0.0, max(yLo - vF, vF - yHi));
+    float dPane = length(vec2(dxOut, dyOut * 1.15));
+    wallBleed = exp(-dPane * mix(8.5, 2.8, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.34, 0.49, hazeAmt), dPane)) * mix(0.26, 0.52, hazeAmt) * bleedFade;
+    sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
+      * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.34 * bleedFade;
+  }
   float totalEmit = max(paneCore, wallBleed + sillBounce);
   if (totalEmit < 0.006) discard;
 
@@ -886,9 +898,10 @@ void main() {
   float topEdgeDist = max(0.0, wallTotalH - wallYCur);
   float parapetBoost = (1.0 - smoothstep(0.0, 0.65, topEdgeDist)) * 0.12;
   float heightGrad = abs(n.y) > 0.5 ? 1.0 : (0.78 + 0.30 * smoothstep(0.0, 28.0, wallYCur));
+  float rawWallHemi = clamp(0.62 * wallAz * groundAo * heightGrad + parapetBoost, 0.36, 1.18);
   float skyHemi = abs(n.y) > 0.5
     ? (0.96 + 0.14 * n.y)
-    : clamp(0.56 * wallAz * groundAo * heightGrad + parapetBoost, 0.16, 1.18);
+    : mix(rawWallHemi, max(rawWallHemi, 0.68), clamp(uOvercast, 0.0, 1.0) * 0.70);
   // 건물 전용: lit2.g(vtWet) 채널에 실제 정규화 벽면 높이(벽면: 0.02..0.90, 옥상: 0.98)를 인코딩해 볼륨 패스에 전달
   float bldHeightCode = abs(n.y) > 0.5
     ? 0.98
@@ -1333,6 +1346,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     vertexShader: LAMP_3D_VERT,
     fragmentShader: LAMP_3D_FRAG,
     side: THREE.FrontSide,
+    transparent: true,
     depthWrite: true,
     depthTest: true,
   });

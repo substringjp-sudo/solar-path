@@ -208,6 +208,7 @@ import {
   DEFAULT_SOFT_SCALE,
   DEFAULT_BLOOM,
   LAYER_MID,
+  LAYER_FRONT,
   LAYER_CELESTIAL,
   LAYER_TERRAIN_DIST,
   LAYER_TERRAIN_LIT,
@@ -2709,7 +2710,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     assignLayer(buildingField.windowMesh, LAYER_MID);
     buildingField.lampMesh3D.renderOrder = -0.467;
     scene.add(buildingField.lampMesh3D);
-    assignLayer(buildingField.lampMesh3D, LAYER_MID);
+    // 근거리 3D 가로등은 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
+    // 기존 깊이 버퍼(depthTest: true)를 유지한 채 자기 거리(vDistM)의 안개 투과율로 균일하게 블렌딩합니다.
+    assignLayer(buildingField.lampMesh3D, LAYER_FRONT);
     // 원거리 건물 실루엣(depthWrite: true)을 가로등 점(lampPoints)보다 먼저 그려, 건물 뒤에 있는 먼 도로 불빛이 건물 깊이 버퍼에 정확히 가려지게 합니다.
     buildingField.farLightSilhouettes.renderOrder = -0.466;
     scene.add(buildingField.farLightSilhouettes);
@@ -2747,7 +2750,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     // 2b. Compass Ring & Direction Markers (3D 지평선 방위 마커)
     const compassGroup = createCompassGroup();
     scene.add(compassGroup);
-    assignLayer(compassGroup, LAYER_MID);
+    assignLayer(compassGroup, LAYER_FRONT);
     compassGroupRef.current = compassGroup;
 
     // 2c. 거리대별 능선.
@@ -2818,7 +2821,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     // 6. Celestial Paths & Standard Gnomon Shadow Pole (160cm/100cm)
     const celPaths = createCelestialPathsGroup();
     scene.add(celPaths.containerGroup);
-    assignLayer(celPaths.containerGroup, LAYER_MID);
+    assignLayer(celPaths.containerGroup, LAYER_FRONT);
     celestialPathsRef.current = celPaths;
 
     // ── 분리 해상도 합성 (docs 배율 훑기 결과) ──────────────────────────
