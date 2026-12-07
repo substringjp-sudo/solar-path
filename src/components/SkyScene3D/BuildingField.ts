@@ -368,11 +368,15 @@ void main() {
   vec3 daySurfSrgb = atm_display_ground(daySurfRad, uSaturation, uSunAltDeg);
   vec3 dayHazeSrgb = atm_display(uHazeRadiance * 1.18, uSaturation, uSunAltDeg);
   vec3 daySrgb = mix(max(daySurfSrgb, dayHazeSrgb * 0.92), dayHazeSrgb, clamp(1.0 - T.g * 0.45, 0.0, 1.0));
-  float dayAlpha = 0.22 * fogTrans;
+  // 볼륨 구름·땅 알갱이와 동일한 반해상도 도트 디더(stipple)를 실어 낮이나 안개 속에서 매끈한 회색 판으로 튀지 않게 합니다.
+  vec2 cP = floor(gl_FragCoord.xy * 0.5);
+  float dNoise = fract(52.9829189 * fract(0.06711056 * cP.x + 0.00583715 * cP.y)) - 0.5;
+  float stippleW = clamp(1.0 + dNoise * 0.42, 0.65, 1.35);
+  float dayAlpha = 0.12 * fogTrans * stippleW;
   vec3 nightSrgb = vec3(0.010, 0.012, 0.016);
   float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.75);
-  float nightAlpha = nightVis * 0.76 * fogTrans;
-  vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase);
+  float nightAlpha = nightVis * 0.76 * fogTrans * clamp(1.0 + dNoise * 0.24, 0.78, 1.22);
+  vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase) * clamp(1.0 + dNoise * 0.12, 0.88, 1.12);
   float alpha = mix(dayAlpha, nightAlpha, nightPhase) * coreEdge * fade;
   gl_FragColor = vec4(finalSrgb, alpha);
 }
