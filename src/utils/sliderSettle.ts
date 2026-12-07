@@ -153,3 +153,8 @@ export function nextPrewarmBucket(remaining: readonly number[], focusBucketMs: n
 
 /** 미리 굽기 한 조각의 길이(ms) — 끄는 동안은 프레임을 지키려고 짧게. */
 export const PREWARM_SLICE_MS = { idle: 8, interacting: 4 } as const;   // idle 14→8(2026-12-05): 기기 실측에서 시각을 바꾼 뒤 미리 굽는 6~10초 동안 20fps 로 떨어짐 — 굽기는 더 걸려도 프레임을 지킴
+/** 시작 로딩 화면이 떠 있는 동안은 사용자가 어차피 기다리므로 프레임 대신 굽기를 우선(조각 크게). 화면이 열리면 끔. */
+export const PREWARM_SLICE_MS_STARTUP = 30;
+let startupPrewarmBoost = true;
+export function setStartupPrewarmBoost(on: boolean): void { startupPrewarmBoost = on; }
+export function isStartupPrewarmBoost(): boolean { return startupPrewarmBoost; }

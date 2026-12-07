@@ -68,7 +68,7 @@ import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
 import { createExposureMeter, meterSmooth, meterTargetGain, METER_GAIN_MAX, METER_GAIN_MIN } from './exposureMeter';
-import { PREWARM_SLICE_MS } from '../../utils/sliderSettle';
+import { PREWARM_SLICE_MS, PREWARM_SLICE_MS_STARTUP, isStartupPrewarmBoost } from '../../utils/sliderSettle';
 import { volumetricStats } from '../../utils/volumetricGovernor';
 import { EDGE_ROUGH_DEFAULT, patchEdgeShader, setEdgePixelRad, setEdgeRough } from './cloudEdge';
 /**
@@ -3970,7 +3970,7 @@ export async function createVolumetricScene(
     const seenKeys = new Set<string>();
     const seenWaveKeys = new Set<string>();
     const isPaused = () => (isInteracting && !allowWhileInteracting) || !!shouldPause?.();
-    const sliceNow = () => (isInteracting ? PREWARM_SLICE_MS.interacting : PREWARM_SLICE_MS.idle);
+    const sliceNow = () => (isInteracting ? PREWARM_SLICE_MS.interacting : isStartupPrewarmBoost() ? PREWARM_SLICE_MS_STARTUP : PREWARM_SLICE_MS.idle);
     for (let idx = 0; idx < inputs.length; idx++) {
       const p = inputs[idx];
       while (isPaused() && !shouldAbort?.() && !disposed) {
