@@ -23,6 +23,7 @@ import {
   FloatType,
   HalfFloatType,
   LinearFilter,
+  LinearMipMapLinearFilter,
   Matrix4,
   NearestFilter,
   NoColorSpace,
@@ -51,7 +52,7 @@ import { getMoonPositionPrecise } from '../../utils/moonPosition';
 import { getApparentAltitude } from '../../utils/sunsetPhysics';
 import { seaHorizonDipDeg } from '../../utils/earth';
 import { AerialPerspectiveEffect, PrecomputedTexturesGenerator, getAltitudeCorrectionOffset, getMoonDirectionECEF, getSunDirectionECEF } from '@takram/three-atmosphere';
-import { CloudLayer, CloudShape, CloudShapeDetail, CloudsEffect, Turbulence } from '@takram/three-clouds';
+import { CLOUD_SHAPE_DETAIL_TEXTURE_SIZE, CLOUD_SHAPE_TEXTURE_SIZE, CloudLayer, CloudShape, CloudShapeDetail, CloudsEffect, Turbulence } from '@takram/three-clouds';
 import {
   Ellipsoid,
   Geodetic,
@@ -483,8 +484,21 @@ const atmosGeneratorCache = new WeakMap<
 >();
 const cloudNoiseCache = new WeakMap<
   WebGLRenderer,
-  { shape: CloudShape; shapeDetail: CloudShapeDetail; turbulence: Turbulence; stbn: Data3DTexture }
+  { shape: CloudShape | Data3DTexture; shapeDetail: CloudShapeDetail | Data3DTexture; turbulence: Turbulence | DataTexture; stbn: Data3DTexture }
 >();
+
+/**
+ * 구름 3D 노이즈(CloudShape 144³ · CloudShapeDetail 32³ · Turbulence 128²) 굽기 결과를 파일로 보관합니다.
+ * 굽기는 기기 GPU 가 3~4초 걸리지만 결과는 항상 같은 8비트 값(약 3MB)이라, 첫 실행에 읽어 저장하고 다음 실행부터는 그대로 올립니다
+ * (화면 결과는 굽는 것과 비트 단위로 같음). 어댑터는 앱(nightLightsAsset.ts)이 꽂습니다.
+ */
+type NoiseDiskCacheAdapter = { read(): Promise<Uint8Array | null>; write(bytes: Uint8Array): void };
+let noiseDiskCacheAdapter: NoiseDiskCacheAdapter | null = null;
+export function setNoiseDiskCacheAdapter(adapter: NoiseDiskCacheAdapter | null): void {
+  noiseDiskCacheAdapter = adapter;
+}
+const NOISE_CACHE_MAGIC = 0x4e5a3031; // 'NZ01'
+const NOISE_CACHE_HEADER = 16;
 
 /** 종류별 모형의 날씨 텍스처 한 장이 덮는 길이(km). 512 칸이면 47m/칸. */
 const GENUS_TILE_KM = 24;
@@ -2686,19 +2700,88 @@ export async function createVolumetricScene(
     renderer.autoClear = prevAutoClear;
   };
 
+  /** 파일에서 복원: 크기가 맞고 머리표가 맞을 때만. */
+  const restoreNoise = (bytes: Uint8Array) => {
+    const S = CLOUD_SHAPE_TEXTURE_SIZE, D = CLOUD_SHAPE_DETAIL_TEXTURE_SIZE, T = 128;
+    const nS = S * S * S, nD = D * D * D, nT = T * T * 4;
+    if (bytes.length !== NOISE_CACHE_HEADER + nS + nD + nT) return null;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (dv.getUint32(0, true) !== NOISE_CACHE_MAGIC || dv.getUint32(4, true) !== S || dv.getUint32(8, true) !== D || dv.getUint32(12, true) !== T) return null;
+    const o = NOISE_CACHE_HEADER;
+    const mk3 = (n: number, off: number, len: number) => {
+      const t = new Data3DTexture(bytes.slice(off, off + len), n, n, n);
+      t.format = RedFormat; t.type = UnsignedByteType;
+      t.minFilter = LinearFilter; t.magFilter = LinearFilter;
+      t.wrapS = t.wrapT = t.wrapR = RepeatWrapping;
+      t.colorSpace = NoColorSpace; t.needsUpdate = true;
+      return t;
+    };
+    const turb = new DataTexture(bytes.slice(o + nS + nD, o + nS + nD + nT), T, T, RGBAFormat, UnsignedByteType);
+    turb.generateMipmaps = true; turb.minFilter = LinearMipMapLinearFilter; turb.magFilter = LinearFilter;
+    turb.wrapS = turb.wrapT = RepeatWrapping; turb.colorSpace = NoColorSpace; turb.needsUpdate = true;
+    return { shape: mk3(S, o, nS), shapeDetail: mk3(D, o + nS, nD), turbulence: turb };
+  };
+  /** 구워 둔 렌더 타깃을 읽어 파일에 저장(첫 실행 한 번). 층마다 읽고 몇 층마다 프레임을 양보합니다. */
+  const saveNoise = async (shape: CloudShape, detail: CloudShapeDetail, turb: Turbulence) => {
+    if (!noiseDiskCacheAdapter) return;
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    const S = shape.size, D = detail.size, T = turb.size;
+    const nS = S * S * S, nD = D * D * D, nT = T * T * 4;
+    const out = new Uint8Array(NOISE_CACHE_HEADER + nS + nD + nT);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, NOISE_CACHE_MAGIC, true); dv.setUint32(4, S, true); dv.setUint32(8, D, true); dv.setUint32(12, T, true);
+    const prev = renderer.getRenderTarget();
+    const read3 = async (proc: { size: number; renderTarget: unknown }, off: number) => {
+      const n = proc.size;
+      const tmp = new Uint8Array(n * n * 4);
+      for (let layer = 0; layer < n; layer++) {
+        renderer.setRenderTarget(proc.renderTarget as never, layer);
+        gl.readPixels(0, 0, n, n, gl.RGBA, gl.UNSIGNED_BYTE, tmp);
+        const base = off + layer * n * n;
+        for (let i = 0, k = 0; i < n * n; i++, k += 4) out[base + i] = tmp[k];
+        if ((layer + 1) % 24 === 0) {
+          renderer.setRenderTarget(prev);
+          await yieldGpuFrame();
+        }
+      }
+    };
+    await read3(shape as never, NOISE_CACHE_HEADER);
+    await read3(detail as never, NOISE_CACHE_HEADER + nS);
+    renderer.setRenderTarget(prev);
+    renderer.readRenderTargetPixels((turb as unknown as { renderTarget: never }).renderTarget, 0, 0, T, T, out.subarray(NOISE_CACHE_HEADER + nS + nD));
+    renderer.setRenderTarget(prev);
+    noiseDiskCacheAdapter.write(out);
+  };
+
   let cachedNoise = cloudNoiseCache.get(renderer);
   if (!cachedNoise) {
     const pNoise = perfBegin('장면생성:3D 노이즈 굽기');
-    const shape = new CloudShape();
-    await prebakeProcedural3DSliced(shape, 16);
-    await yieldGpuFrame();
-    const shapeDetail = new CloudShapeDetail();
-    await prebakeProcedural3DSliced(shapeDetail, 16);
-    const turbulence = new Turbulence();
-    const stbn = await makeWhiteNoise3DAsync();
-    await yieldGpuFrame();
-    cachedNoise = { shape, shapeDetail, turbulence, stbn };
-    cloudNoiseCache.set(renderer, cachedNoise);
+    let restored: ReturnType<typeof restoreNoise> = null;
+    if (noiseDiskCacheAdapter) {
+      try {
+        const bytes = await noiseDiskCacheAdapter.read();
+        if (bytes) restored = restoreNoise(bytes);
+      } catch { /* 읽기 실패 → 굽기 */ }
+    }
+    if (restored) {
+      const stbn = await makeWhiteNoise3DAsync();
+      cachedNoise = { ...restored, stbn };
+      cloudNoiseCache.set(renderer, cachedNoise);
+      perfMark('장면생성:3D 노이즈 파일에서 복원');
+    } else {
+      const shape = new CloudShape();
+      await prebakeProcedural3DSliced(shape, 16);
+      await yieldGpuFrame();
+      const shapeDetail = new CloudShapeDetail();
+      await prebakeProcedural3DSliced(shapeDetail, 16);
+      const turbulence = new Turbulence();
+      (turbulence as unknown as { render(r: WebGLRenderer, d: number): void }).render(renderer, 0);
+      const stbn = await makeWhiteNoise3DAsync();
+      await yieldGpuFrame();
+      cachedNoise = { shape, shapeDetail, turbulence, stbn };
+      cloudNoiseCache.set(renderer, cachedNoise);
+      try { await saveNoise(shape, shapeDetail, turbulence); } catch { /* 저장 실패는 무시 */ }
+    }
     perfEnd(pNoise);
   }
   clouds.shapeTexture = cachedNoise.shape;

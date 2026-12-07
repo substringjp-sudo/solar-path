@@ -15,7 +15,7 @@ import {
   type NightLights,
 } from './cityLightMap';
 import { setMvtDiskCacheAdapter } from './mvtTiles';
-import { setStbnDiskCacheAdapter } from '../components/VolumetricProbe/volumetricScene';
+import { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from '../components/VolumetricProbe/volumetricScene';
 import { perfStart, perfEnd } from './perfTrace';
 
 const { Asset } = require('expo-asset') as {
@@ -87,6 +87,28 @@ if (STBN_CACHE_FILE) {
     },
     write: (bytes: Uint8Array) => {
       FileSystem.writeAsStringAsync(STBN_CACHE_FILE, toBase64(bytes)).catch(() => {});
+    },
+  });
+}
+
+// 구름 3D 노이즈 굽기 결과(약 3MB, 8비트) — 첫 실행에 GPU 에서 읽어 저장, 다음 실행부터 그대로 올림(volumetricScene.ts).
+const NOISE_CACHE_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
+  ? `${FileSystem.documentDirectory}cloud_noise_v1.bin`
+  : null;
+if (NOISE_CACHE_FILE) {
+  setNoiseDiskCacheAdapter({
+    read: async () => {
+      try {
+        const info = await FileSystem.getInfoAsync(NOISE_CACHE_FILE);
+        if (!info.exists || !info.size) return null;
+        const b64 = await FileSystem.readAsStringAsync(NOISE_CACHE_FILE, { encoding: FileSystem.EncodingType.Base64 });
+        return b64 ? fromBase64(b64) : null;
+      } catch {
+        return null;
+      }
+    },
+    write: (bytes: Uint8Array) => {
+      FileSystem.writeAsStringAsync(NOISE_CACHE_FILE, toBase64(bytes), { encoding: FileSystem.EncodingType.Base64 }).catch(() => {});
     },
   });
 }
