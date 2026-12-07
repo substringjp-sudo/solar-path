@@ -20,6 +20,7 @@ import { useLoadingProgress, loadingStageLabel } from './utils/loadingProgress';
 import { PressScale } from './components/ui';
 import { perfMark } from './utils/appPerf';
 import { setStartupPrewarmBoost } from './utils/sliderSettle';
+import { glCallMark } from './utils/glCallStats';
 import { startPerfWatch } from './utils/perfWatch';
 import { springTo, timeTo } from './theme/motion';
 import { motion } from './theme/tokens';
@@ -190,7 +191,7 @@ function AppContent() {
 
   React.useEffect(() => {
     if (splashReady) {
-      timeTo(splashFadeAnim, 0, 'fast', 'exit', { keepWhenReduced: true }).start(() => { setIsSplashDismissed(true); setStartupPrewarmBoost(false); perfMark('앱:스플래시 페이드 끝(첫 화면 노출)'); });
+      timeTo(splashFadeAnim, 0, 'fast', 'exit', { keepWhenReduced: true }).start(() => { setIsSplashDismissed(true); setStartupPrewarmBoost(false); perfMark('앱:스플래시 페이드 끝(첫 화면 노출)'); glCallMark('스플래시 끝'); });
     }
   }, [splashReady]);
 

@@ -46,6 +46,7 @@ import { volumetricStats } from '../../utils/volumetricGovernor';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import { perfCopyText } from '../../utils/appPerf';
+import { glCallReport } from '../../utils/glCallStats';
 
 /** 로딩 로그(JS 성능 로그 + 네이티브 셰이더 캐시 로그)를 클립보드로. */
 async function copyLoadingLog(): Promise<void> {
@@ -54,7 +55,7 @@ async function copyLoadingLog(): Promise<void> {
     const path = `${FileSystem.cacheDirectory}exgl_programs/log.txt`;
     native = await FileSystem.readAsStringAsync(path);
   } catch {}
-  await Clipboard.setStringAsync(`${perfCopyText()}\n\n[셰이더캐시 네이티브 로그]\n${native}`).catch(() => {});
+  await Clipboard.setStringAsync(`${perfCopyText()}\n\n${glCallReport()}\n\n[셰이더캐시 네이티브 로그]\n${native}`).catch(() => {});
 }
 import { exportSceneJob } from '../VolumetricProbe/sceneExport';
 import { globeAssetSummary, globeAssetDetail } from '../IsolineMap/globeAssetStatus';

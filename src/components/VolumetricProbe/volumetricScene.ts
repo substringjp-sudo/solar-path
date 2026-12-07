@@ -68,6 +68,7 @@ import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
 import { createExposureMeter, meterSmooth, meterTargetGain, METER_GAIN_MAX, METER_GAIN_MIN } from './exposureMeter';
+import { glCallDelta } from '../../utils/glCallStats';
 import { PREWARM_SLICE_MS, PREWARM_SLICE_MS_STARTUP, isStartupPrewarmBoost } from '../../utils/sliderSettle';
 import { volumetricStats } from '../../utils/volumetricGovernor';
 import { EDGE_ROUGH_DEFAULT, patchEdgeShader, setEdgePixelRad, setEdgeRough } from './cloudEdge';
@@ -983,7 +984,7 @@ export async function createVolumetricScene(
   const ckpt = (label: string) => {
     const t0 = Date.now();
     try { (renderer.getContext() as WebGL2RenderingContext).getError(); } catch { /* 무시 */ }
-    perfMark(`장면생성:${label}`, { 앞구간ms: t0 - ckptT, GL대기ms: Date.now() - t0 });
+    perfMark(`장면생성:${label}`, { 앞구간ms: t0 - ckptT, GL대기ms: Date.now() - t0, ...glCallDelta() });
     ckptT = Date.now();
   };
   ckpt('시작');
