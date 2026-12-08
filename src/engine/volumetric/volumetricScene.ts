@@ -891,6 +891,7 @@ async function getOrBakeWeatherCpu(
   isPaused?: () => boolean,
   onProgress?: (f: number) => void,
 ): Promise<WeatherCpuEntry | null> {
+  if (cancelled()) return null;
   const hit = sharedWeatherCpuCache.get(plan.key);
   if (hit) {
     touchWeatherCpuCache(plan.key, hit);
@@ -903,6 +904,7 @@ async function getOrBakeWeatherCpu(
     if (cancelled()) return null;
     if (res) { onProgress?.(1); return res; }
   }
+  if (cancelled()) return null;
   const disk = await readWeatherDiskCache(plan.key);
   if (cancelled()) return null;
   if (disk) {
@@ -911,8 +913,10 @@ async function getOrBakeWeatherCpu(
     onProgress?.(1);
     return disk;
   }
+  if (cancelled()) return null;
   const pr = (async (): Promise<WeatherCpuEntry | null> => {
     try {
+      if (cancelled()) return null;
       const tex = plan.useGenus
         ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceFn, cancelled, plan.flow, 0, isPaused, onProgress)
         : makeWeather(plan.plain, opt);
@@ -942,6 +946,7 @@ async function getOrBakeWaveCpu(
   isFast = false,
   isPaused?: () => boolean,
 ): Promise<WaveCpuEntry | null> {
+  if (cancelled()) return null;
   const hit = sharedWaveCpuCache.get(wKey);
   if (hit) {
     touchWaveCpuCache(wKey, hit);
@@ -953,6 +958,7 @@ async function getOrBakeWaveCpu(
     if (cancelled()) return null;
     if (res) return res;
   }
+  if (cancelled()) return null;
   const disk = await readWaveDiskCache(wKey);
   if (cancelled()) return null;
   if (disk) {
@@ -960,8 +966,10 @@ async function getOrBakeWaveCpu(
     perfMark('구름굽기:파동장 디스크캐시 복원', { n: disk.n, nz: disk.nz });
     return disk;
   }
+  if (cancelled()) return null;
   const pr = (async (): Promise<WaveCpuEntry | null> => {
     try {
+      if (cancelled()) return null;
       const field = await bakeWaveFieldAsync(wp, cancelled, sliceFn, 0, isPaused);
       if (!field) return null;
       const entry = waveFieldToCpuEntry(field);

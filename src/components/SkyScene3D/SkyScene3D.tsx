@@ -626,6 +626,17 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const volDrewRef = useRef(false);
   const volPendingRef = useRef(false);
   const volBuildSeqRef = useRef(0);
+  /** 날짜·장소 연속 변경 시 중간 요청이 네이티브 굽기 대기열에 쌓이지 않도록 막는 디바운스 타이머(200ms) */
+  const VOL_BAKE_DEBOUNCE_MS = 200;
+  const volBakeDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const volBakeDebounceKeyRef = useRef('');
+  const clearVolBakeDebounce = useCallback(() => {
+    if (volBakeDebounceTimerRef.current) {
+      clearTimeout(volBakeDebounceTimerRef.current);
+      volBakeDebounceTimerRef.current = null;
+    }
+    volBakeDebounceKeyRef.current = '';
+  }, []);
   const prewarmedDayKeyRef = useRef('');
   const prewarmCancelRef = useRef<(() => void) | null>(null);
   const volGovRef = useRef<ResolutionGovernor | null>(null);
@@ -1679,6 +1690,13 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           volHasSceneRef.current = false;
         }
       }
+      if (volBakeDebounceTimerRef.current || volPendingRef.current) {
+        clearVolBakeDebounce();
+        ++volBuildSeqRef.current;
+        volRef.current?.cancelAsync?.();
+        volPendingRef.current = false;
+        setVolumetricStatus({ buildingScene: false });
+      }
       volKeyRef.current = '';
       volViewRef.current = '';
       lastVolContMinRef.current = null;
@@ -1688,7 +1706,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     lastAppliedTuningRef.current = null;
     sceneDirtyRef.current = true;
     requestRender(4);
-  }, [location, requestRender]);
+  }, [location, requestRender, clearVolBakeDebounce]);
   useEffect(() => {
     let alive = true;
     const lat = location?.coords?.latitude ?? 37.5665;
@@ -2117,6 +2135,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     cloudShadowKeyRef.current = '';
     prewarmCancelRef.current?.();
     prewarmedDayKeyRef.current = '';
+    clearVolBakeDebounce();
     ++volBuildSeqRef.current;
     volRef.current = null;
     volBusyRef.current = false;
@@ -2786,6 +2805,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               if (volRef.current === v && getCachedNightLights()) v.setCityMap(getCachedNightLights());
             });
           }
+          clearVolBakeDebounce();
           volBusyRef.current = false; volKeyRef.current = ''; volHasSceneRef.current = false; volPendingRef.current = false;
           volSizeRef.current = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`; volSettleRef.current = 18;
           setVolumetricStatus({ phase: 'running' }); requestRender(3);
@@ -3007,6 +3027,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }, false);
           // 고화질 → 저화질 전환 시에는 기존 구름 타일을 그대로 재사용하고, 저화질 → 고화질로 올릴 때만 S=128 타일이었다면 고해상도(S=256) 재합성을 트리거합니다.
           if (!prevKey || (!isLowSpec && lastVolIsFastRef.current)) {
+            if (volBakeDebounceTimerRef.current) {
+              clearVolBakeDebounce();
+              ++volBuildSeqRef.current;
+              volPendingRef.current = false;
+            }
             volKeyRef.current = '';
           }
           if (isLowSpec) {
@@ -3049,6 +3074,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const viewKey = `${effectiveAz.toFixed(2)}|${effectiveElev.toFixed(2)}|${camera.fov.toFixed(2)}|${altQuant}|${volRollDeg.toFixed(2)}|${volOffY.toFixed(3)}|${eyeKey}`;
         const isFast = isLowSpec;
         const volKeyChanged = Boolean(live && key !== volKeyRef.current);
+        const debounceKey = `${key}|${isFast ? 1 : 0}`;
+        const samePendingDebounce = Boolean(volBakeDebounceTimerRef.current && volBakeDebounceKeyRef.current === debounceKey);
+
+        if (!volKeyChanged && volBakeDebounceTimerRef.current) {
+          // 디바운스 도중 기존 적용 장면으로 되돌아오면 대기 중인 굽기 요청을 취소합니다.
+          clearVolBakeDebounce();
+          ++volBuildSeqRef.current;
+          volPendingRef.current = false;
+          setVolumetricStatus({ buildingScene: false });
+        }
 
         if (volInteractingRef.current !== isInteractingNow) {
           volInteractingRef.current = isInteractingNow;
@@ -3059,7 +3094,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             volSettleRef.current = Math.max(volSettleRef.current, 18);
           }
         }
-        if (volKeyChanged && live) {
+        if (volKeyChanged && live && !samePendingDebounce) {
           // 프리워밍과 같은 시간대 버킷(vBucketMs) 날씨로 구름 타일 캐시를 조회·생성해 분 단위 스크롤에서 불필요한 재계산을 막습니다.
           const vBucketDate = vPath.length ? new Date(vBucketMs) : vDate;
           const bucketWx = vPath.length ? vWx : (weatherRef.current ?? []);
@@ -3071,6 +3106,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }));
           const cachedHit = vol.hasCachedScene?.(built.input, isFast) ?? false;
           if (cachedHit) {
+            clearVolBakeDebounce();
             ++volBuildSeqRef.current;
             lastSlidingVolBuildTimeRef.current = nowPerf;
             lastVolIsFastRef.current = isFast;
@@ -3100,6 +3136,13 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             !isSlidingNow ||
             (nowPerf - lastTargetSyncPerfRef.current >= 165 && nowPerf - lastSlidingVolBuildTimeRef.current > 280)
           ) {
+            const hadDebounce = volBakeDebounceTimerRef.current !== null;
+            clearVolBakeDebounce();
+            // 직전 비동기 굽기가 아직 적용 전 진행 중이었다면 키를 비우고 바로 취소 신호를 보냅니다.
+            if (!hadDebounce && volPendingRef.current) {
+              volKeyRef.current = '';
+            }
+            vol.cancelAsync?.();
             const isFirstCloudScene = !volHasSceneRef.current;
             if (isFirstCloudScene) {
               perfSpan('구름굽기:첫 setScene(빈 층)', () => vol.setScene({ ...built.input, layers: [], macro: undefined }));
@@ -3110,56 +3153,67 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             }
             lastSlidingVolBuildTimeRef.current = nowPerf;
             lastVolIsFastRef.current = isFast;
-            volKeyRef.current = key;
             volPendingRef.current = true;
             volSettleRef.current = 0;
             setVolumetricStatus({ buildingScene: true, sceneProgress: 0.04 });
             if (framesToRenderRef.current > 1) framesToRenderRef.current = 1;
             const myBuildSeq = ++volBuildSeqRef.current;
-            const tW = Date.now();
-            const asyncSliceMs = isFirstCloudScene ? 8 : (isSlidingNow ? 4 : 10);
-            vol.setSceneAsync(built.input, isFast, asyncSliceMs, frac => {
-              if (volBuildSeqRef.current === myBuildSeq) {
-                setVolumetricStatus({ sceneProgress: frac });
-              }
-            }).then(applied => {
-              if (volBuildSeqRef.current !== myBuildSeq) return;
-              perfLog('Volumetric', isFirstCloudScene ? 'firstBake' : 'sceneBake', Date.now() - tW, `applied=${applied}, fast=${isFast}`);
-              volPendingRef.current = false;
-              volumetricStats.weatherMs = vol.weatherMs();
-              if (applied) {
-                volHasSceneRef.current = true;
-                volSceneOriginRef.current = { latitude: vLat, longitude: vLon };
-                lastVolContMinRef.current = null;
-                setVolumetricStatus({ buildingScene: false, sceneProgress: 1, summary: built.summary + layerOpticsNote(built.input.layers, vol.physicsInfo()) });
-                const g = built.genus;
-                lastVolSceneRef.current = built.obs ? {
-                  t: vDate.toISOString(),
-                  low: Math.round(built.obs.low), mid: Math.round(built.obs.mid), high: Math.round(built.obs.high),
-                  total: built.obs.total != null ? Math.round(built.obs.total) : undefined,
-                  genus: g ? `${g.low ?? '-'}/${g.mid ?? '-'}/${g.high ?? '-'}` : '-',
-                  tau: built.tauDni != null ? Math.round(built.tauDni * 10) / 10 : undefined,
-                } : null;
-                volViewRef.current = '';
-                lastVolDateSyncRef.current.targetMs = null;
-                volSettleRef.current = 18;
-                volFreshRef.current = false;
-              } else if (volKeyRef.current === key) {
-                volKeyRef.current = '';
-                setVolumetricStatus({ buildingScene: false });
-              } else {
-                setVolumetricStatus({ buildingScene: false });
-              }
-              if (__DEV__ && Date.now() - tW > 50) console.log(`[SkyScene] 볼륨 층 ${applied ? '바꿈' : '버림'} ${Date.now() - tW}ms`);
-              requestRender(3);
-            }).catch(e => {
-              if (volBuildSeqRef.current !== myBuildSeq) return;
-              volPendingRef.current = false;
-              if (volKeyRef.current === key) volKeyRef.current = '';
-              volFailedRef.current = '층: ' + String((e as Error)?.message ?? e);
-              setVolumetricStatus({ phase: 'failed', buildingScene: false, error: volFailedRef.current });
-              console.warn('[SkyScene] 볼륨 층 생성 실패:', (e as Error)?.stack ?? e); requestRender(2);
-            });
+            volBakeDebounceKeyRef.current = debounceKey;
+            volBakeDebounceTimerRef.current = setTimeout(() => {
+              volBakeDebounceTimerRef.current = null;
+              volBakeDebounceKeyRef.current = '';
+              if (volBuildSeqRef.current !== myBuildSeq || volRef.current !== vol) return;
+              volKeyRef.current = key;
+              const tW = Date.now();
+              const asyncSliceMs = isFirstCloudScene ? 8 : (isSlidingRef.current ? 4 : 10);
+              vol.setSceneAsync(built.input, isFast, asyncSliceMs, frac => {
+                if (volBuildSeqRef.current === myBuildSeq) {
+                  setVolumetricStatus({ sceneProgress: frac });
+                }
+              }).then(applied => {
+                if (volBuildSeqRef.current !== myBuildSeq) return;
+                perfLog('Volumetric', isFirstCloudScene ? 'firstBake' : 'sceneBake', Date.now() - tW, `applied=${applied}, fast=${isFast}`);
+                volPendingRef.current = false;
+                volumetricStats.weatherMs = vol.weatherMs();
+                if (applied) {
+                  volHasSceneRef.current = true;
+                  volSceneOriginRef.current = { latitude: vLat, longitude: vLon };
+                  lastVolContMinRef.current = null;
+                  setVolumetricStatus({ buildingScene: false, sceneProgress: 1, summary: built.summary + layerOpticsNote(built.input.layers, vol.physicsInfo()) });
+                  const g = built.genus;
+                  lastVolSceneRef.current = built.obs ? {
+                    t: vDate.toISOString(),
+                    low: Math.round(built.obs.low), mid: Math.round(built.obs.mid), high: Math.round(built.obs.high),
+                    total: built.obs.total != null ? Math.round(built.obs.total) : undefined,
+                    genus: g ? `${g.low ?? '-'}/${g.mid ?? '-'}/${g.high ?? '-'}` : '-',
+                    tau: built.tauDni != null ? Math.round(built.tauDni * 10) / 10 : undefined,
+                  } : null;
+                  volViewRef.current = '';
+                  lastVolDateSyncRef.current.targetMs = null;
+                  volSettleRef.current = 18;
+                  volFreshRef.current = false;
+                } else if (volKeyRef.current === key) {
+                  volKeyRef.current = '';
+                  setVolumetricStatus({ buildingScene: false });
+                } else {
+                  setVolumetricStatus({ buildingScene: false });
+                }
+                if (__DEV__ && Date.now() - tW > 50) console.log(`[SkyScene] 볼륨 층 ${applied ? '바꿈' : '버림'} ${Date.now() - tW}ms`);
+                requestRender(3);
+              }).catch(e => {
+                if (volBuildSeqRef.current !== myBuildSeq) return;
+                volPendingRef.current = false;
+                if (volKeyRef.current === key) volKeyRef.current = '';
+                volFailedRef.current = '층: ' + String((e as Error)?.message ?? e);
+                setVolumetricStatus({ phase: 'failed', buildingScene: false, error: volFailedRef.current });
+                console.warn('[SkyScene] 볼륨 층 생성 실패:', (e as Error)?.stack ?? e); requestRender(2);
+              });
+            }, VOL_BAKE_DEBOUNCE_MS);
+          } else if (volBakeDebounceTimerRef.current) {
+            clearVolBakeDebounce();
+            ++volBuildSeqRef.current;
+            volPendingRef.current = false;
+            setVolumetricStatus({ buildingScene: false });
           }
         }
         // 시간 막대를 끄는 중에도 시작(다른 날로 넘어가면 그날을 곧바로 굽기 시작) — 저화질(도트) 모드에서는 24시간 백그라운드 사전 합성을 생략합니다.
@@ -4600,6 +4654,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         clearTimeout(scrubSettleTimerRef.current);
         scrubSettleTimerRef.current = null;
       }
+      if (volBakeDebounceTimerRef.current) {
+        clearTimeout(volBakeDebounceTimerRef.current);
+        volBakeDebounceTimerRef.current = null;
+      }
+      volBakeDebounceKeyRef.current = '';
 
       volRef.current?.dispose();
       volRef.current = null;
