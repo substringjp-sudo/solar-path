@@ -52,6 +52,9 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "wave_bake.h"
 #include "macro_farsun_bake.h"
 #include "building_bake.h"
+#include "terrain_bake.h"
+#include "urban_bake.h"
+#include "globe_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언).
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobject, jint S, jdouble tileKm, jdouble seed,
@@ -277,5 +280,224 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildingHeightTex(
   bake::rasterizeBuildingHeightRgba(count, size, halfM, topH.data(), ringStart.data(), ring.data(), out.data());
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// DEM 건물/수면/발자국/도로 평탄화 → RGBA8(n*n*4) + 16바이트 메타(uint32 touched, float meanDropM, maxDropM, maxRaiseM).
+// ints = [n, coverSize, waterCount, fpCount, paveSize]
+// scalars = [tileSpanM, observerU, observerV, coverHalfM, paveHalfM, ...waterMeta(size, halfM pairs)]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeFlattenDemPatch(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr,
+    jbyteArray rgbaBytes, jbyteArray coverBytes, jbyteArray waterBytes,
+    jbyteArray fpLensBytes, jbyteArray fpCoordsBytes, jbyteArray paveBytes) {
+  if (!intsArr || !scalarsArr || !rgbaBytes) return nullptr;
+  if (env->GetArrayLength(intsArr) < 5) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int n = iv[0], coverSize = iv[1], waterCount = iv[2], fpCount = iv[3], paveSize = iv[4];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (n <= 0 || env->GetArrayLength(scalarsArr) < 5 + waterCount * 2) return nullptr;
+  if (env->GetArrayLength(rgbaBytes) < (jsize)((size_t)n * n * 4)) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double tileSpanM = sc[0], obsU = sc[1], obsV = sc[2], coverHalfM = sc[3], paveHalfM = sc[4];
+  std::vector<int> wSizes(waterCount);
+  std::vector<double> wHalves(waterCount);
+  for (int i = 0; i < waterCount; i++) {
+    wSizes[i] = (int)sc[5 + i * 2];
+    wHalves[i] = sc[5 + i * 2 + 1];
+  }
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  std::vector<uint8_t> rgbaIn((size_t)n * n * 4);
+  env->GetByteArrayRegion(rgbaBytes, 0, (jsize)rgbaIn.size(), reinterpret_cast<jbyte*>(rgbaIn.data()));
+
+  std::vector<uint8_t> coverIn;
+  if (coverSize > 0 && coverBytes && env->GetArrayLength(coverBytes) >= (jsize)((size_t)coverSize * coverSize)) {
+    coverIn.resize((size_t)coverSize * coverSize);
+    env->GetByteArrayRegion(coverBytes, 0, (jsize)coverIn.size(), reinterpret_cast<jbyte*>(coverIn.data()));
+  }
+
+  std::vector<uint8_t> waterAll;
+  std::vector<bake::WaterGridRef> waterRefs;
+  if (waterCount > 0 && waterBytes) {
+    jsize wLen = env->GetArrayLength(waterBytes);
+    waterAll.resize((size_t)wLen);
+    if (wLen > 0) env->GetByteArrayRegion(waterBytes, 0, wLen, reinterpret_cast<jbyte*>(waterAll.data()));
+    size_t wOff = 0;
+    for (int i = 0; i < waterCount; i++) {
+      size_t bytesNeed = (size_t)wSizes[i] * wSizes[i];
+      if (wSizes[i] > 0 && wOff + bytesNeed <= waterAll.size()) {
+        waterRefs.push_back({ wSizes[i], wHalves[i], waterAll.data() + wOff });
+        wOff += bytesNeed;
+      }
+    }
+  }
+
+  std::vector<uint32_t> fpLens;
+  std::vector<float> fpCoords;
+  if (fpCount > 0 && fpLensBytes && fpCoordsBytes && env->GetArrayLength(fpLensBytes) >= (jsize)((size_t)fpCount * 4)) {
+    fpLens.resize((size_t)fpCount);
+    env->GetByteArrayRegion(fpLensBytes, 0, (jsize)(fpCount * 4), reinterpret_cast<jbyte*>(fpLens.data()));
+    jsize fcLen = env->GetArrayLength(fpCoordsBytes);
+    fpCoords.resize((size_t)fcLen / 4);
+    if (fcLen > 0) env->GetByteArrayRegion(fpCoordsBytes, 0, fcLen, reinterpret_cast<jbyte*>(fpCoords.data()));
+  }
+
+  std::vector<uint8_t> paveIn;
+  if (paveSize > 0 && paveBytes && env->GetArrayLength(paveBytes) >= (jsize)((size_t)paveSize * paveSize * 2)) {
+    paveIn.resize((size_t)paveSize * paveSize * 2);
+    env->GetByteArrayRegion(paveBytes, 0, (jsize)paveIn.size(), reinterpret_cast<jbyte*>(paveIn.data()));
+  }
+
+  size_t rgbaBytesLen = (size_t)n * n * 4;
+  std::vector<uint8_t> out(rgbaBytesLen + 16);
+  auto stats = bake::flattenDemPatchRgba(
+      rgbaIn.data(), n, tileSpanM, obsU, obsV,
+      coverIn.empty() ? 0 : coverSize, coverHalfM, coverIn.empty() ? nullptr : coverIn.data(),
+      waterRefs,
+      fpLens.empty() ? 0 : fpCount, fpLens.empty() ? nullptr : fpLens.data(), fpCoords.empty() ? nullptr : fpCoords.data(),
+      paveIn.empty() ? 0 : paveSize, paveHalfM, paveIn.empty() ? nullptr : paveIn.data(),
+      out.data());
+  std::memcpy(out.data() + rgbaBytesLen + 0, &stats.touched, 4);
+  std::memcpy(out.data() + rgbaBytesLen + 4, &stats.meanDropM, 4);
+  std::memcpy(out.data() + rgbaBytesLen + 8, &stats.maxDropM, 4);
+  std::memcpy(out.data() + rgbaBytesLen + 12, &stats.maxRaiseM, 4);
+
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 360° 지평선 프로필 병렬 계산 → float32[nAz * nDist].
+// ints = [nFine, nFar, nAz, nDist]
+// scalars = [fineSpanM, fineObsU, fineObsV, farSpanM, farObsU, farObsV, eyeM, azStepDeg, distStepM, maxDistM, refrK]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeHorizonProfile(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray fineRgba, jbyteArray farRgba) {
+  if (!intsArr || !scalarsArr) return nullptr;
+  if (env->GetArrayLength(intsArr) < 4 || env->GetArrayLength(scalarsArr) < 11) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int nFine = iv[0], nFar = iv[1], nAz = iv[2], nDist = iv[3];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (nAz <= 0 || nDist <= 0) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double fineSpan = sc[0], fineU = sc[1], fineV = sc[2];
+  double farSpan = sc[3], farU = sc[4], farV = sc[5];
+  double eyeM = sc[6], azStep = sc[7], distStep = sc[8], maxDist = sc[9], refrK = sc[10];
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  std::vector<uint8_t> fineBuf;
+  if (nFine > 0 && fineRgba && env->GetArrayLength(fineRgba) >= (jsize)((size_t)nFine * nFine * 4)) {
+    fineBuf.resize((size_t)nFine * nFine * 4);
+    env->GetByteArrayRegion(fineRgba, 0, (jsize)fineBuf.size(), reinterpret_cast<jbyte*>(fineBuf.data()));
+  }
+  std::vector<uint8_t> farBuf;
+  if (nFar > 0 && farRgba && env->GetArrayLength(farRgba) >= (jsize)((size_t)nFar * nFar * 4)) {
+    farBuf.resize((size_t)nFar * nFar * 4);
+    env->GetByteArrayRegion(farRgba, 0, (jsize)farBuf.size(), reinterpret_cast<jbyte*>(farBuf.data()));
+  }
+  if (fineBuf.empty() && farBuf.empty()) return nullptr;
+
+  std::vector<float> cum((size_t)nAz * nDist);
+  bake::buildHorizonProfileCpp(
+      fineBuf.empty() ? nullptr : fineBuf.data(), fineBuf.empty() ? 0 : nFine, fineSpan, fineU, fineV,
+      farBuf.empty() ? nullptr : farBuf.data(), farBuf.empty() ? 0 : nFar, farSpan, farU, farV,
+      eyeM, nAz, azStep, nDist, distStep, maxDist, refrK, cum.data());
+  jbyteArray arr = env->NewByteArray((jsize)(cum.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(cum.size() * sizeof(float)), reinterpret_cast<const jbyte*>(cum.data()));
+  return arr;
+}
+
+// 도시 마스크 + 포장 SDF(1024²) + 가로등 빛 웅덩이 + 고해상도 수면 래스터화 → UMK2 바이너리.
+// ints = [size, pSize, bldSize, cmdCount], scalars = [halfM, pHalf]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeRasterizeUrbanMask(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray cmdMetaBytes, jbyteArray cmdCoordsBytes) {
+  if (!intsArr || !scalarsArr || !cmdMetaBytes || !cmdCoordsBytes) return nullptr;
+  if (env->GetArrayLength(intsArr) < 4 || env->GetArrayLength(scalarsArr) < 2) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int size = iv[0], pSize = iv[1], bldSize = iv[2], cmdCount = iv[3];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (size <= 0 || pSize <= 0 || bldSize <= 0 || cmdCount < 0) return nullptr;
+  if (env->GetArrayLength(cmdMetaBytes) < (jsize)((size_t)cmdCount * 4 * sizeof(float))) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double halfM = sc[0], pHalf = sc[1];
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  std::vector<float> meta((size_t)cmdCount * 4);
+  if (cmdCount > 0) env->GetByteArrayRegion(cmdMetaBytes, 0, (jsize)(meta.size() * 4), reinterpret_cast<jbyte*>(meta.data()));
+  jsize coordLen = env->GetArrayLength(cmdCoordsBytes);
+  std::vector<float> coords((size_t)coordLen / 4);
+  if (coordLen > 0) env->GetByteArrayRegion(cmdCoordsBytes, 0, coordLen, reinterpret_cast<jbyte*>(coords.data()));
+
+  auto packed = bake::rasterizeUrbanMaskPacked(size, pSize, bldSize, halfM, pHalf, cmdCount, meta.data(), coords.data(), coords.size());
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 지구본 야경 텍스처 다운샘플링(2048×1024 RGBA8, 동기 JSI).
+// ints = [srcW, srcH, dstW, dstH]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildNightTexture(
+    JNIEnv* env, jobject, jintArray intsArr, jbyteArray srcBytes) {
+  if (!intsArr || !srcBytes || env->GetArrayLength(intsArr) < 4) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int srcW = iv[0], srcH = iv[1], dstW = iv[2], dstH = iv[3];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return nullptr;
+  if (env->GetArrayLength(srcBytes) < (jsize)((size_t)srcW * srcH)) return nullptr;
+
+  std::vector<uint8_t> src((size_t)srcW * srcH);
+  env->GetByteArrayRegion(srcBytes, 0, (jsize)src.size(), reinterpret_cast<jbyte*>(src.data()));
+  std::vector<uint8_t> out((size_t)dstW * dstH * 4);
+  bake::buildNightTextureRgba(srcW, srcH, dstW, dstH, src.data(), out.data());
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 지구본 3D 지형 메시 정점 변위 + 법선 + 고도 속성 일괄 계산 → packed float32[vertCount * 10] (pos3, norm3, sphereNorm3, elev1).
+// ints = [vertCount, indexCount, demW, demH, lmW, lmH]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildEarthTerrainMesh(
+    JNIEnv* env, jobject, jintArray intsArr, jdouble vertExag,
+    jbyteArray demElevBytes, jbyteArray lmRgbaBytes, jbyteArray posBytes, jbyteArray idxBytes) {
+  if (!intsArr || !demElevBytes || !posBytes || !idxBytes || env->GetArrayLength(intsArr) < 6) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int vertCount = iv[0], indexCount = iv[1], demW = iv[2], demH = iv[3], lmW = iv[4], lmH = iv[5];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (vertCount <= 0 || indexCount <= 0 || demW <= 0 || demH <= 0) return nullptr;
+  if (env->GetArrayLength(demElevBytes) < (jsize)((size_t)demW * demH * 4)) return nullptr;
+  if (env->GetArrayLength(posBytes) < (jsize)((size_t)vertCount * 3 * 4)) return nullptr;
+  if (env->GetArrayLength(idxBytes) < (jsize)((size_t)indexCount * 4)) return nullptr;
+
+  std::vector<float> demElev((size_t)demW * demH);
+  env->GetByteArrayRegion(demElevBytes, 0, (jsize)(demElev.size() * 4), reinterpret_cast<jbyte*>(demElev.data()));
+  std::vector<uint8_t> lmRgba;
+  if (lmW > 0 && lmH > 0 && lmRgbaBytes && env->GetArrayLength(lmRgbaBytes) >= (jsize)((size_t)lmW * lmH * 4)) {
+    lmRgba.resize((size_t)lmW * lmH * 4);
+    env->GetByteArrayRegion(lmRgbaBytes, 0, (jsize)lmRgba.size(), reinterpret_cast<jbyte*>(lmRgba.data()));
+  }
+  std::vector<float> posIn((size_t)vertCount * 3);
+  env->GetByteArrayRegion(posBytes, 0, (jsize)(posIn.size() * 4), reinterpret_cast<jbyte*>(posIn.data()));
+  std::vector<uint32_t> idxIn((size_t)indexCount);
+  env->GetByteArrayRegion(idxBytes, 0, (jsize)(idxIn.size() * 4), reinterpret_cast<jbyte*>(idxIn.data()));
+
+  std::vector<float> out((size_t)vertCount * 10);
+  float* posOut = out.data();
+  float* normOut = posOut + (size_t)vertCount * 3;
+  float* sphereNormOut = normOut + (size_t)vertCount * 3;
+  float* elevOut = sphereNormOut + (size_t)vertCount * 3;
+  bake::buildEarthTerrainMeshCpp(
+      vertCount, indexCount, vertExag, demW, demH, demElev.data(),
+      lmRgba.empty() ? 0 : lmW, lmRgba.empty() ? 0 : lmH, lmRgba.empty() ? nullptr : lmRgba.data(),
+      posIn.data(), idxIn.data(), posOut, normOut, sphereNormOut, elevOut);
+
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }

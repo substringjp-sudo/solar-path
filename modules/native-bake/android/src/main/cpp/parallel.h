@@ -8,11 +8,19 @@
 #include <vector>
 
 inline int bakeCores() {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+  return 1;
+#else
   unsigned n = std::thread::hardware_concurrency();
   return n == 0 ? 4 : (int)std::min(n, 8u);
+#endif
 }
 
 inline void parallelFor(int n, const std::function<void(int)>& body, int threads = 0) {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+  (void)threads;
+  for (int i = 0; i < n; i++) body(i);
+#else
   if (threads <= 0) threads = bakeCores();
   threads = std::min(threads, n);
   if (threads <= 1) { for (int i = 0; i < n; i++) body(i); return; }
@@ -23,4 +31,5 @@ inline void parallelFor(int n, const std::function<void(int)>& body, int threads
   for (int t = 1; t < threads; t++) pool.emplace_back(worker);
   worker();
   for (auto& th : pool) th.join();
+#endif
 }

@@ -33,6 +33,7 @@ google-services.json
 build-*
 # 셰이더 미리보기 빌더는 도구 소스라 예외 (build-* 규칙에 걸립니다)
 !tools/shader-preview/build-*.js
+!modules/native-bake/wasm/build-wasm.sh
 .firebase/
 
 # Service Account Keys

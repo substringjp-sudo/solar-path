@@ -1,11 +1,14 @@
 package com.pplaner.nativebake
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.nio.ByteBuffer
 
 /**
- * 날씨·파동장 굽기용 C++ 핵 모듈(안드로이드). 계산은 JNI 로 C++(멀티스레드·NEON)에서 하고,
- * AsyncFunction 은 Expo 가 JS 스레드 밖에서 돌립니다 — 굽는 동안 JS 가 막히지 않습니다.
+ * 날씨·파동장·지형·도시·지구본 굽기용 C++ 핵 모듈(안드로이드).
+ * 계산은 JNI 로 C++(멀티스레드·NEON)에서 하고, AsyncFunction 은 Expo 가 JS 스레드 밖에서 돌립니다.
  */
 class NativeBakeModule : Module() {
   companion object {
@@ -23,6 +26,11 @@ class NativeBakeModule : Module() {
   private external fun nativeFarSunMap(ints: IntArray, scalars: DoubleArray, ringPts: DoubleArray): ByteArray?
   private external fun nativeBuildBuildings(elemCount: Int, scalars: DoubleArray, metaBytes: ByteArray, coordBytes: ByteArray): ByteArray?
   private external fun nativeBuildingHeightTex(count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray): ByteArray?
+  private external fun nativeFlattenDemPatch(ints: IntArray, scalars: DoubleArray, rgbaBytes: ByteArray, coverBytes: ByteArray, waterBytes: ByteArray, fpLensBytes: ByteArray, fpCoordsBytes: ByteArray, paveBytes: ByteArray): ByteArray?
+  private external fun nativeHorizonProfile(ints: IntArray, scalars: DoubleArray, fineRgba: ByteArray, farRgba: ByteArray): ByteArray?
+  private external fun nativeRasterizeUrbanMask(ints: IntArray, scalars: DoubleArray, cmdMetaBytes: ByteArray, cmdCoordsBytes: ByteArray): ByteArray?
+  private external fun nativeBuildNightTexture(ints: IntArray, srcBytes: ByteArray): ByteArray?
+  private external fun nativeBuildEarthTerrainMesh(ints: IntArray, vertExag: Double, demElevBytes: ByteArray, lmRgbaBytes: ByteArray, posBytes: ByteArray, idxBytes: ByteArray): ByteArray?
 
   override fun definition() = ModuleDefinition {
     Name("NativeBake")
@@ -36,9 +44,42 @@ class NativeBakeModule : Module() {
     Function("buildingHeightTex") { count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray ->
       nativeBuildingHeightTex(count, size, halfM, topHBytes, ringStartBytes, ringBytes)
     }
+    Function("horizonProfile") { ints: List<Int>, scalars: List<Double>, fineRgba: ByteArray, farRgba: ByteArray ->
+      nativeHorizonProfile(ints.toIntArray(), scalars.toDoubleArray(), fineRgba, farRgba)
+    }
+    Function("buildNightTexture") { ints: List<Int>, srcBytes: ByteArray ->
+      nativeBuildNightTexture(ints.toIntArray(), srcBytes)
+    }
+    Function("buildEarthTerrainMesh") { ints: List<Int>, vertExag: Double, demElevBytes: ByteArray, lmRgbaBytes: ByteArray, posBytes: ByteArray, idxBytes: ByteArray ->
+      nativeBuildEarthTerrainMesh(ints.toIntArray(), vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes)
+    }
+    Function("decodePngRgba") { pngBytes: ByteArray ->
+      val opts = BitmapFactory.Options().apply {
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+        inPremultiplied = false
+        inScaled = false
+      }
+      val bmp = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, opts) ?: return@Function null
+      try {
+        val w = bmp.width
+        val h = bmp.height
+        val out = ByteArray(8 + w * h * 4)
+        out[0] = (w and 0xFF).toByte()
+        out[1] = ((w ushr 8) and 0xFF).toByte()
+        out[2] = ((w ushr 16) and 0xFF).toByte()
+        out[3] = ((w ushr 24) and 0xFF).toByte()
+        out[4] = (h and 0xFF).toByte()
+        out[5] = ((h ushr 8) and 0xFF).toByte()
+        out[6] = ((h ushr 16) and 0xFF).toByte()
+        out[7] = ((h ushr 24) and 0xFF).toByte()
+        val buf = ByteBuffer.wrap(out, 8, w * h * 4)
+        bmp.copyPixelsToBuffer(buf)
+        out
+      } finally {
+        bmp.recycle()
+      }
+    }
     AsyncFunction("bench") { s: Int -> nativeBench(s).toList() }
-    // 판구름 원시장(float32 S*S, 리틀 엔디언 바이트) — JS stratiformField 와 같은 값.
-    // p = [tileKm, seed, su, sv, dzKm, flowN, wu, wv] (Expo 함수 인자는 8개까지라 묶어서 받음)
     AsyncFunction("stratiform") { s: Int, p: List<Double> ->
       nativeStratiform(s, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7])
     }
@@ -56,6 +97,12 @@ class NativeBakeModule : Module() {
     }
     AsyncFunction("buildBuildings") { elemCount: Int, scalars: List<Double>, metaBytes: ByteArray, coordBytes: ByteArray ->
       nativeBuildBuildings(elemCount, scalars.toDoubleArray(), metaBytes, coordBytes)
+    }
+    AsyncFunction("flattenDemPatch") { ints: List<Int>, scalars: List<Double>, rgbaBytes: ByteArray, coverBytes: ByteArray, waterBytes: ByteArray, fpLensBytes: ByteArray, fpCoordsBytes: ByteArray, paveBytes: ByteArray ->
+      nativeFlattenDemPatch(ints.toIntArray(), scalars.toDoubleArray(), rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes)
+    }
+    AsyncFunction("rasterizeUrbanMask") { ints: List<Int>, scalars: List<Double>, cmdMetaBytes: ByteArray, cmdCoordsBytes: ByteArray ->
+      nativeRasterizeUrbanMask(ints.toIntArray(), scalars.toDoubleArray(), cmdMetaBytes, cmdCoordsBytes)
     }
   }
 }

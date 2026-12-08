@@ -1,0 +1,278 @@
+// WebAssembly(Emscripten) C ABI wrapper for the shared C++17 bake kernels.
+// Shares the exact same headers as Android JNI (bake_jni.cpp) with zero code duplication.
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/emscripten.h>
+#define WASM_EXPORT extern "C" EMSCRIPTEN_KEEPALIVE
+#else
+#define WASM_EXPORT extern "C"
+#endif
+
+#include "../android/src/main/cpp/parallel.h"
+#include "../android/src/main/cpp/stratiform.h"
+#include "../android/src/main/cpp/flow_bake.h"
+#include "../android/src/main/cpp/wave_bake.h"
+#include "../android/src/main/cpp/macro_farsun_bake.h"
+#include "../android/src/main/cpp/building_bake.h"
+#include "../android/src/main/cpp/terrain_bake.h"
+#include "../android/src/main/cpp/urban_bake.h"
+#include "../android/src/main/cpp/globe_bake.h"
+
+namespace {
+std::vector<uint8_t> g_out;
+std::string g_info;
+} // namespace
+
+WASM_EXPORT void* wasm_alloc(size_t n) {
+  return std::malloc(n == 0 ? 1 : n);
+}
+
+WASM_EXPORT void wasm_free(void* p) {
+  std::free(p);
+}
+
+WASM_EXPORT const uint8_t* wasm_out_ptr() {
+  return g_out.data();
+}
+
+WASM_EXPORT uint32_t wasm_out_len() {
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT const char* wasm_info() {
+  g_info = "wasm cores=" + std::to_string(bakeCores())
+#if defined(__wasm_simd128__)
+    + " simd128=1";
+#else
+    + " simd128=0";
+#endif
+  return g_info.c_str();
+}
+
+WASM_EXPORT uint32_t wasm_stratiform(int S, const double* p) {
+  if (S <= 0 || !p) { g_out.clear(); return 0; }
+  g_out.resize((size_t)S * S * sizeof(float));
+  bake::stratiformRaw(S, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], reinterpret_cast<float*>(g_out.data()));
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_cirrus(int S, const double* p) {
+  if (S <= 0 || !p) { g_out.clear(); return 0; }
+  g_out.resize((size_t)S * S * sizeof(float));
+  bake::cirrusRaw(S, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], reinterpret_cast<float*>(g_out.data()));
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_bake_weather(int S, const double* sc, const double* ls) {
+  if (S <= 0 || !sc || !ls) { g_out.clear(); return 0; }
+  size_t rgbaLen = (size_t)S * S * 4;
+  g_out.resize(rgbaLen + 25);
+  auto res = bake::bakeWeatherRgba(S, sc, ls, g_out.data());
+  g_out[rgbaLen] = (uint8_t)res.bakedMask;
+  double meta[3] = { res.s90, res.hoursUsed, res.umax };
+  std::memcpy(g_out.data() + rgbaLen + 1, meta, 24);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_wave(const int32_t* iv, const double* sc, const double* md) {
+  if (!iv || !sc || !md) { g_out.clear(); return 0; }
+  int n = iv[0], nz = iv[1], nWarp = iv[2], nAll = iv[3];
+  if (n <= 0 || nz <= 0 || nWarp < 0 || nAll < nWarp) { g_out.clear(); return 0; }
+  auto packed = bake::getCachedOrComputeWaveRaw(n, nz, sc[0], sc[1], sc[2], sc[3], nWarp, nAll, md);
+  g_out.resize(packed->size() * sizeof(float));
+  std::memcpy(g_out.data(), packed->data(), g_out.size());
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_wave_bake_profile(const int32_t* iv, const double* sc, const double* md, const double* pr) {
+  if (!iv || !sc || !md || !pr) { g_out.clear(); return 0; }
+  int n = iv[0], nz = iv[1], nWarp = iv[2], nAll = iv[3], profLen = iv[4];
+  if (n <= 0 || nz <= 0 || nWarp < 0 || nAll < nWarp || profLen <= 0) { g_out.clear(); return 0; }
+  size_t halfBytes = (size_t)n * n * nz * sizeof(uint16_t);
+  g_out.resize(halfBytes + 32);
+  auto meta = bake::waveBakeProfile(n, nz, nWarp, nAll, profLen, sc, md, pr, reinterpret_cast<uint16_t*>(g_out.data()));
+  double metaVals[4] = { meta.vMin, meta.vMax, meta.coverMeasured, meta.colMean };
+  std::memcpy(g_out.data() + halfBytes, metaVals, 32);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_barnes_macro(const int32_t* iv, const double* sc, const double* sm) {
+  if (!iv || !sc) { g_out.clear(); return 0; }
+  int n = iv[0], nLow = iv[1], nMid = iv[2], nHigh = iv[3];
+  if (n <= 0 || nLow < 0 || nMid < 0 || nHigh < 0) { g_out.clear(); return 0; }
+  g_out.resize((size_t)n * n * 4);
+  bake::barnesMacroRgba(n, nLow, nMid, nHigh, sc[0], sc[1], sc[2], sc[3], sm, g_out.data());
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_far_sun_map(const int32_t* iv, const double* sc, const double* rp) {
+  if (!iv || !sc) { g_out.clear(); return 0; }
+  int n = iv[0], gn = iv[1];
+  int counts[3] = { iv[2], iv[3], iv[4] };
+  if (n <= 0 || gn <= 1 || counts[0] < 0 || counts[1] < 0 || counts[2] < 0) { g_out.clear(); return 0; }
+  size_t halfBytes = (size_t)n * n * 4 * sizeof(uint16_t);
+  g_out.resize(halfBytes + 64);
+  auto meta = bake::farSunMapBake(n, gn, counts, sc, rp, reinterpret_cast<uint16_t*>(g_out.data()));
+  double metaVals[8] = {
+    meta.meanT[0], meta.meanT[1], meta.meanT[2], meta.meanT[3],
+    meta.centerT[0], meta.centerT[1], meta.centerT[2], meta.centerT[3],
+  };
+  std::memcpy(g_out.data() + halfBytes, metaVals, 64);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_build_buildings(
+    int elemCount, const double* sc, const uint8_t* metaBytes, uint32_t metaLen,
+    const uint8_t* coordBytes, uint32_t coordLen) {
+  if (elemCount <= 0 || !sc || !metaBytes || !coordBytes) { g_out.clear(); return 0; }
+  if (metaLen < (uint32_t)((size_t)elemCount * 7 * sizeof(double)) || (coordLen % sizeof(double)) != 0) {
+    g_out.clear();
+    return 0;
+  }
+  std::vector<double> metaAligned((size_t)elemCount * 7);
+  std::memcpy(metaAligned.data(), metaBytes, metaAligned.size() * sizeof(double));
+  size_t nCoordD = (size_t)coordLen / sizeof(double);
+  std::vector<double> coordAligned(nCoordD);
+  if (coordLen > 0) std::memcpy(coordAligned.data(), coordBytes, coordLen);
+  g_out = bake::buildMergedBuildingsPacked(elemCount, sc[0], sc[1], sc[2], metaAligned.data(), coordAligned.data(), nCoordD);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_building_height_tex(
+    int count, int size, double halfM,
+    const uint8_t* topHBytes, const uint8_t* ringStartBytes, const uint8_t* ringBytes, uint32_t ringLen) {
+  if (count <= 0 || size <= 0 || !topHBytes || !ringStartBytes || !ringBytes) { g_out.clear(); return 0; }
+  std::vector<float> topH(count);
+  std::memcpy(topH.data(), topHBytes, (size_t)count * sizeof(float));
+  std::vector<uint32_t> ringStart((size_t)count + 1);
+  std::memcpy(ringStart.data(), ringStartBytes, ((size_t)count + 1) * sizeof(uint32_t));
+  std::vector<float> ring((size_t)ringLen / sizeof(float));
+  if (ringLen > 0) std::memcpy(ring.data(), ringBytes, ringLen);
+  if (ringStart[count] * 2 > ring.size()) { g_out.clear(); return 0; }
+  g_out.resize((size_t)size * size * 4);
+  bake::rasterizeBuildingHeightRgba(count, size, halfM, topH.data(), ringStart.data(), ring.data(), g_out.data());
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_flatten_dem_patch(
+    const int32_t* iv, const double* sc,
+    const uint8_t* rgbaIn, const uint8_t* coverIn,
+    const uint8_t* waterBytes, uint32_t waterLen,
+    const uint8_t* fpLensBytes, const uint8_t* fpCoordsBytes, uint32_t fpCoordsLen,
+    const uint8_t* paveIn) {
+  if (!iv || !sc || !rgbaIn) { g_out.clear(); return 0; }
+  int n = iv[0], coverSize = iv[1], waterCount = iv[2], fpCount = iv[3], paveSize = iv[4];
+  if (n <= 0) { g_out.clear(); return 0; }
+
+  double tileSpanM = sc[0], obsU = sc[1], obsV = sc[2], coverHalfM = sc[3], paveHalfM = sc[4];
+  std::vector<bake::WaterGridRef> waterRefs;
+  if (waterCount > 0 && waterBytes) {
+    size_t wOff = 0;
+    for (int i = 0; i < waterCount; i++) {
+      int ws = (int)sc[5 + i * 2];
+      double wh = sc[5 + i * 2 + 1];
+      size_t bytesNeed = (size_t)ws * ws;
+      if (ws > 0 && wOff + bytesNeed <= waterLen) {
+        waterRefs.push_back({ ws, wh, waterBytes + wOff });
+        wOff += bytesNeed;
+      }
+    }
+  }
+
+  std::vector<uint32_t> fpLens;
+  std::vector<float> fpCoords;
+  if (fpCount > 0 && fpLensBytes && fpCoordsBytes) {
+    fpLens.resize((size_t)fpCount);
+    std::memcpy(fpLens.data(), fpLensBytes, (size_t)fpCount * 4);
+    fpCoords.resize((size_t)fpCoordsLen / 4);
+    if (fpCoordsLen > 0) std::memcpy(fpCoords.data(), fpCoordsBytes, fpCoordsLen);
+  }
+
+  size_t rgbaBytesLen = (size_t)n * n * 4;
+  g_out.resize(rgbaBytesLen + 16);
+  auto stats = bake::flattenDemPatchRgba(
+      rgbaIn, n, tileSpanM, obsU, obsV,
+      (coverSize > 0 && coverIn) ? coverSize : 0, coverHalfM, (coverSize > 0 && coverIn) ? coverIn : nullptr,
+      waterRefs,
+      fpLens.empty() ? 0 : fpCount, fpLens.empty() ? nullptr : fpLens.data(), fpCoords.empty() ? nullptr : fpCoords.data(),
+      (paveSize > 0 && paveIn) ? paveSize : 0, paveHalfM, (paveSize > 0 && paveIn) ? paveIn : nullptr,
+      g_out.data());
+  std::memcpy(g_out.data() + rgbaBytesLen + 0, &stats.touched, 4);
+  std::memcpy(g_out.data() + rgbaBytesLen + 4, &stats.meanDropM, 4);
+  std::memcpy(g_out.data() + rgbaBytesLen + 8, &stats.maxDropM, 4);
+  std::memcpy(g_out.data() + rgbaBytesLen + 12, &stats.maxRaiseM, 4);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_horizon_profile(
+    const int32_t* iv, const double* sc, const uint8_t* fineRgba, const uint8_t* farRgba) {
+  if (!iv || !sc) { g_out.clear(); return 0; }
+  int nFine = iv[0], nFar = iv[1], nAz = iv[2], nDist = iv[3];
+  if (nAz <= 0 || nDist <= 0 || (!fineRgba && !farRgba)) { g_out.clear(); return 0; }
+  g_out.resize((size_t)nAz * nDist * sizeof(float));
+  bake::buildHorizonProfileCpp(
+      nFine > 0 ? fineRgba : nullptr, nFine, sc[0], sc[1], sc[2],
+      nFar > 0 ? farRgba : nullptr, nFar, sc[3], sc[4], sc[5],
+      sc[6], nAz, sc[7], nDist, sc[8], sc[9], sc[10],
+      reinterpret_cast<float*>(g_out.data()));
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_rasterize_urban_mask(
+    const int32_t* iv, const double* sc,
+    const uint8_t* cmdMetaBytes, const uint8_t* cmdCoordsBytes, uint32_t coordLen) {
+  if (!iv || !sc) { g_out.clear(); return 0; }
+  int size = iv[0], pSize = iv[1], bldSize = iv[2], cmdCount = iv[3];
+  if (size <= 0 || pSize <= 0 || bldSize <= 0 || cmdCount < 0) { g_out.clear(); return 0; }
+  std::vector<float> meta((size_t)cmdCount * 4);
+  if (cmdCount > 0 && cmdMetaBytes) std::memcpy(meta.data(), cmdMetaBytes, meta.size() * 4);
+  std::vector<float> coords((size_t)coordLen / 4);
+  if (coordLen > 0 && cmdCoordsBytes) std::memcpy(coords.data(), cmdCoordsBytes, coordLen);
+  g_out = bake::rasterizeUrbanMaskPacked(size, pSize, bldSize, sc[0], sc[1], cmdCount, meta.data(), coords.data(), coords.size());
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_build_night_texture(const int32_t* iv, const uint8_t* srcBytes) {
+  if (!iv || !srcBytes) { g_out.clear(); return 0; }
+  int srcW = iv[0], srcH = iv[1], dstW = iv[2], dstH = iv[3];
+  if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) { g_out.clear(); return 0; }
+  g_out.resize((size_t)dstW * dstH * 4);
+  bake::buildNightTextureRgba(srcW, srcH, dstW, dstH, srcBytes, g_out.data());
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_build_earth_terrain_mesh(
+    const int32_t* iv, double vertExag,
+    const uint8_t* demElevBytes, const uint8_t* lmRgbaBytes,
+    const uint8_t* posBytes, const uint8_t* idxBytes) {
+  if (!iv || !demElevBytes || !posBytes || !idxBytes) { g_out.clear(); return 0; }
+  int vertCount = iv[0], indexCount = iv[1], demW = iv[2], demH = iv[3], lmW = iv[4], lmH = iv[5];
+  if (vertCount <= 0 || indexCount <= 0 || demW <= 0 || demH <= 0) { g_out.clear(); return 0; }
+
+  std::vector<float> demElev((size_t)demW * demH);
+  std::memcpy(demElev.data(), demElevBytes, demElev.size() * 4);
+  std::vector<float> posIn((size_t)vertCount * 3);
+  std::memcpy(posIn.data(), posBytes, posIn.size() * 4);
+  std::vector<uint32_t> idxIn((size_t)indexCount);
+  std::memcpy(idxIn.data(), idxBytes, idxIn.size() * 4);
+
+  g_out.resize((size_t)vertCount * 10 * sizeof(float));
+  float* posOut = reinterpret_cast<float*>(g_out.data());
+  float* normOut = posOut + (size_t)vertCount * 3;
+  float* sphereNormOut = normOut + (size_t)vertCount * 3;
+  float* elevOut = sphereNormOut + (size_t)vertCount * 3;
+  bake::buildEarthTerrainMeshCpp(
+      vertCount, indexCount, vertExag, demW, demH, demElev.data(),
+      (lmW > 0 && lmH > 0 && lmRgbaBytes) ? lmW : 0,
+      (lmW > 0 && lmH > 0 && lmRgbaBytes) ? lmH : 0,
+      (lmW > 0 && lmH > 0 && lmRgbaBytes) ? lmRgbaBytes : nullptr,
+      posIn.data(), idxIn.data(), posOut, normOut, sphereNormOut, elevOut);
+  return (uint32_t)g_out.size();
+}

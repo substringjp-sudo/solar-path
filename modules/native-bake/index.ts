@@ -2,7 +2,18 @@
  * modules/native-bake/index.ts — 날씨·파동장 굽기용 C++ 핵(멀티스레드·NEON)의 TypeScript 다리.
  * 네이티브 빌드가 없는 환경(Web · iOS · 미빌드 개발 클라이언트)에서는 unavailable — 그때는 지금의 JS 굽기를 씁니다.
  */
-import { requireOptionalNativeModule } from 'expo';
+import { getWasmNativeBake, initNativeBakeWasm } from './wasm/wasmAdapter';
+export { initNativeBakeWasm };
+
+function loadExpoNative(): NativeBakeNative | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expo = require('expo') as { requireOptionalNativeModule?: <T>(name: string) => T | null };
+    return expo.requireOptionalNativeModule ? expo.requireOptionalNativeModule<NativeBakeNative>('NativeBake') : null;
+  } catch {
+    return null;
+  }
+}
 
 interface NativeBakeNative {
   info(): string;
@@ -17,17 +28,36 @@ interface NativeBakeNative {
   farSunMap?(ints: number[], scalars: number[], ringPts: number[]): unknown;
   buildBuildings?(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array): Promise<unknown>;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
+  flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
+  horizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): unknown;
+  rasterizeUrbanMask?(ints: number[], scalars: number[], cmdMetaBytes: Uint8Array, cmdCoordsBytes: Uint8Array): Promise<unknown>;
+  buildNightTexture?(ints: number[], srcBytes: Uint8Array): unknown;
+  buildEarthTerrainMesh?(ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array, posBytes: Uint8Array, idxBytes: Uint8Array): unknown;
+  decodePngRgba?(pngBytes: Uint8Array): unknown;
 }
 
-const Native = requireOptionalNativeModule<NativeBakeNative>('NativeBake');
+const ExpoNative = loadExpoNative();
+if (!ExpoNative) {
+  void initNativeBakeWasm();
+}
+function getBackend(): NativeBakeNative | null {
+  return ExpoNative ?? (getWasmNativeBake() as NativeBakeNative | null);
+}
+async function getBackendAsync(): Promise<NativeBakeNative | null> {
+  if (ExpoNative) return ExpoNative;
+  const ready = getWasmNativeBake();
+  if (ready) return ready as NativeBakeNative;
+  return (await initNativeBakeWasm()) as NativeBakeNative | null;
+}
 
-export function isNativeBakeAvailable(): boolean { return Native !== null; }
-export function hasNativeWaveBakeProfile(): boolean { return typeof Native?.waveBakeProfile === 'function'; }
-export function hasNativeFarSunMap(): boolean { return typeof Native?.farSunMap === 'function'; }
-export function nativeBakeInfo(): string { return Native ? Native.info() : 'unavailable'; }
+export function isNativeBakeAvailable(): boolean { return getBackend() !== null; }
+export function hasNativeWaveBakeProfile(): boolean { return typeof getBackend()?.waveBakeProfile === 'function'; }
+export function hasNativeFarSunMap(): boolean { return typeof getBackend()?.farSunMap === 'function'; }
+export function nativeBakeInfo(): string { const b = getBackend(); return b ? b.info() : 'unavailable'; }
 export async function nativeBakeBench(size = 512): Promise<{ oneMs: number; manyMs: number; check: number } | null> {
-  if (!Native) return null;
-  const r = await Native.bench(size);
+  const b = await getBackendAsync();
+  if (!b) return null;
+  const r = await b.bench(size);
   return { oneMs: r[0], manyMs: r[1], check: r[2] };
 }
 
@@ -54,9 +84,10 @@ function toFloat32(res: unknown, n: number): Float32Array | null {
 export async function nativeStratiformRaw(
   S: number, tileKm: number, seed: number, su: number, sv: number, dzKm: number, flowN: number, wu: number, wv: number,
 ): Promise<Float32Array | null> {
-  if (!Native) return null;
+  const b = await getBackendAsync();
+  if (!b) return null;
   try {
-    return toFloat32(await Native.stratiform(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv]), S * S);
+    return toFloat32(await b.stratiform(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv]), S * S);
   } catch {
     return null;
   }
@@ -66,9 +97,10 @@ export async function nativeStratiformRaw(
 export async function nativeCirrusRaw(
   S: number, tileKm: number, seed: number, su: number, sv: number, dzKm: number, flowN: number, wu: number, wv: number, fbDeg: number, veil: number,
 ): Promise<Float32Array | null> {
-  if (!Native?.cirrus) return null;
+  const b = await getBackendAsync();
+  if (!b?.cirrus) return null;
   try {
-    return toFloat32(await Native.cirrus(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil]), S * S);
+    return toFloat32(await b.cirrus(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil]), S * S);
   } catch {
     return null;
   }
@@ -86,10 +118,11 @@ export interface NativeWeatherBakeOut {
 export async function nativeBakeWeatherRaw(
   S: number, scalars: number[], layerSpecs: number[],
 ): Promise<NativeWeatherBakeOut | null> {
-  if (!Native?.bakeWeather) return null;
+  const b = await getBackendAsync();
+  if (!b?.bakeWeather) return null;
   try {
     const rgbaLen = S * S * 4;
-    const raw = toBytes(await Native.bakeWeather(S, scalars, layerSpecs), rgbaLen + 25);
+    const raw = toBytes(await b.bakeWeather(S, scalars, layerSpecs), rgbaLen + 25);
     if (!raw) return null;
     const rgba = new Uint8Array(rgbaLen);
     rgba.set(raw.subarray(0, rgbaLen));
@@ -141,10 +174,11 @@ function packWaveModes(setup: NativeWaveSetup): number[] {
 
 /** 3D 구름 파동장 원시 볼륨(packed float32 n*n*(nz+1)). 실패/미지원 시 null. */
 export async function nativeWaveRaw(setup: NativeWaveSetup): Promise<Float32Array | null> {
-  if (!Native?.wave) return null;
+  const b = await getBackendAsync();
+  if (!b?.wave) return null;
   try {
     const { n, nz, half, zb, zMin, zMax, nWarp, nAll } = setup;
-    return toFloat32(await Native.wave([n, nz, nWarp, nAll], [half, zb, zMin, zMax], packWaveModes(setup)), n * n * (nz + 1));
+    return toFloat32(await b.wave([n, nz, nWarp, nAll], [half, zb, zMin, zMax], packWaveModes(setup)), n * n * (nz + 1));
   } catch {
     return null;
   }
@@ -170,7 +204,8 @@ export async function nativeWaveBakeProfile(
     profile: { zM: number; cover: number }[];
   },
 ): Promise<NativeWaveProfileOut | null> {
-  if (typeof Native?.waveBakeProfile !== 'function') return null;
+  const b = await getBackendAsync();
+  if (typeof b?.waveBakeProfile !== 'function') return null;
   const profLen = params.profile.length;
   if (profLen <= 0) return null;
   try {
@@ -187,7 +222,7 @@ export async function nativeWaveBakeProfile(
     }
     const halfBytes = n * n * nz * 2;
     const raw = toBytes(
-      await Native.waveBakeProfile([n, nz, nWarp, nAll, profLen], scalars, packWaveModes(setup), profArr),
+      await b.waveBakeProfile([n, nz, nWarp, nAll, profLen], scalars, packWaveModes(setup), profArr),
       halfBytes + 32,
     );
     if (!raw) return null;
@@ -222,7 +257,8 @@ export function nativeBarnesMacroSync(
   sigmaMinKm = 6,
   sigmaFactor = 0.6,
 ): Uint8Array | null {
-  if (typeof Native?.barnesMacro !== 'function') return null;
+  const b = getBackend();
+  if (typeof b?.barnesMacro !== 'function') return null;
   try {
     const low = bands.low ?? [];
     const mid = bands.mid ?? [];
@@ -237,7 +273,7 @@ export function nativeBarnesMacroSync(
         samples[idx++] = s.cover;
       }
     }
-    const raw = toBytes(Native.barnesMacro([n, low.length, mid.length, high.length], [cellKm, gamma, sigmaMinKm, sigmaFactor], samples), n * n * 4);
+    const raw = toBytes(b.barnesMacro([n, low.length, mid.length, high.length], [cellKm, gamma, sigmaMinKm, sigmaFactor], samples), n * n * 4);
     if (!raw) return null;
     const rgba = new Uint8Array(raw.length);
     rgba.set(raw);
@@ -267,7 +303,8 @@ export function nativeFarSunMapSync(
   ring: Partial<Record<'low' | 'mid' | 'high', Array<{ distance: number; azimuthOffset: number; cover: number }>>>,
   obsCover?: Partial<Record<'low' | 'mid' | 'high', number>>,
 ): NativeFarSunOut | null {
-  if (typeof Native?.farSunMap !== 'function') return null;
+  const b = getBackend();
+  if (typeof b?.farSunMap !== 'function') return null;
   try {
     const low = ring.low ?? [];
     const mid = ring.mid ?? [];
@@ -288,7 +325,7 @@ export function nativeFarSunMapSync(
       obsCover?.low ?? 0, obsCover?.mid ?? 0, obsCover?.high ?? 0,
     ];
     const halfBytes = n * n * 4 * 2;
-    const raw = toBytes(Native.farSunMap([n, gn, low.length, mid.length, high.length], scalars, pts), halfBytes + 64);
+    const raw = toBytes(b.farSunMap([n, gn, low.length, mid.length, high.length], scalars, pts), halfBytes + 64);
     if (!raw) return null;
     const halfCopy = new Uint8Array(halfBytes);
     halfCopy.set(raw.subarray(0, halfBytes));
@@ -335,11 +372,12 @@ export async function nativeBuildBuildings(
   elemMeta: Float64Array,
   elemCoords: Float64Array,
 ): Promise<NativeBuildingMeshOut | null> {
-  if (typeof Native?.buildBuildings !== 'function' || elemCount <= 0) return null;
+  const b = await getBackendAsync();
+  if (typeof b?.buildBuildings !== 'function' || elemCount <= 0) return null;
   try {
     const metaBytes = new Uint8Array(elemMeta.buffer, elemMeta.byteOffset, elemMeta.byteLength);
     const coordBytes = new Uint8Array(elemCoords.buffer, elemCoords.byteOffset, elemCoords.byteLength);
-    const res = await Native.buildBuildings(elemCount, [centerLat, centerLon, maxRadiusM], metaBytes, coordBytes);
+    const res = await b.buildBuildings(elemCount, [centerLat, centerLon, maxRadiusM], metaBytes, coordBytes);
     let bytes: Uint8Array | null = null;
     if (res instanceof Uint8Array) bytes = res;
     else if (res instanceof ArrayBuffer) bytes = new Uint8Array(res);
@@ -394,16 +432,254 @@ export function nativeBuildingHeightTexSync(
   ringStart: Uint32Array,
   ring: Float32Array,
 ): Uint8Array | null {
-  if (typeof Native?.buildingHeightTex !== 'function' || count <= 0) return null;
+  const b = getBackend();
+  if (typeof b?.buildingHeightTex !== 'function' || count <= 0) return null;
   try {
     const topHB = new Uint8Array(topH.buffer, topH.byteOffset, topH.byteLength);
     const rsB = new Uint8Array(ringStart.buffer, ringStart.byteOffset, ringStart.byteLength);
     const ringB = new Uint8Array(ring.buffer, ring.byteOffset, ring.byteLength);
-    const raw = toBytes(Native.buildingHeightTex(count, size, halfM, topHB, rsB, ringB), size * size * 4);
+    const raw = toBytes(b.buildingHeightTex(count, size, halfM, topHB, rsB, ringB), size * size * 4);
     if (!raw) return null;
     const rgba = new Uint8Array(raw.length);
     rgba.set(raw);
     return rgba;
+  } catch {
+    return null;
+  }
+}
+
+function toRawBytes(res: unknown): Uint8Array | null {
+  if (res instanceof Uint8Array) return res;
+  if (res instanceof ArrayBuffer) return new Uint8Array(res);
+  if (ArrayBuffer.isView(res)) return new Uint8Array((res as ArrayBufferView).buffer, (res as ArrayBufferView).byteOffset, (res as ArrayBufferView).byteLength);
+  if (Array.isArray(res)) return Uint8Array.from(res as number[]);
+  return null;
+}
+
+const EMPTY_U8 = new Uint8Array(0);
+
+export interface NativeDemFlattenOut {
+  rgba: Uint8Array;
+  stats: { touched: number; meanDropM: number; maxDropM: number; maxRaiseM: number };
+}
+
+/** DEM 건물/수면/발자국/도로 평탄화(백그라운드 C++ 멀티스레드). 미지원/실패 시 null. */
+export async function nativeFlattenDemPatch(args: {
+  rgba: Uint8Array;
+  n: number;
+  tileSpanM: number;
+  observerU: number;
+  observerV: number;
+  coverSize: number;
+  coverHalfM: number;
+  coverData: Uint8Array;
+  water?: Array<{ size: number; halfM: number; data: Uint8Array }>;
+  footprints?: Float32Array[];
+  pave?: { size: number; halfM: number; data: Uint8Array };
+}): Promise<NativeDemFlattenOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.flattenDemPatch !== 'function') return null;
+  try {
+    const { rgba, n, tileSpanM, observerU, observerV, coverSize, coverHalfM, coverData, water, footprints, pave } = args;
+    const wList = water ?? [];
+    const fpList = footprints ?? [];
+    const scalars: number[] = [tileSpanM, observerU, observerV, coverHalfM, pave?.halfM ?? 0];
+    let wTotalBytes = 0;
+    for (let i = 0; i < wList.length; i++) {
+      scalars.push(wList[i].size, wList[i].halfM);
+      wTotalBytes += wList[i].size * wList[i].size;
+    }
+    const waterBytes = wTotalBytes > 0 ? new Uint8Array(wTotalBytes) : EMPTY_U8;
+    let wOff = 0;
+    for (let i = 0; i < wList.length; i++) {
+      const len = wList[i].size * wList[i].size;
+      waterBytes.set(wList[i].data.subarray(0, len), wOff);
+      wOff += len;
+    }
+    let fpTotalFloats = 0;
+    for (let i = 0; i < fpList.length; i++) fpTotalFloats += fpList[i].length;
+    const fpLens = new Uint32Array(fpList.length);
+    const fpCoords = new Float32Array(fpTotalFloats);
+    let fpOff = 0;
+    for (let i = 0; i < fpList.length; i++) {
+      fpLens[i] = fpList[i].length;
+      fpCoords.set(fpList[i], fpOff);
+      fpOff += fpList[i].length;
+    }
+    const ints = [n, coverSize, wList.length, fpList.length, pave?.size ?? 0];
+    const raw = toBytes(
+      await b.flattenDemPatch(
+        ints, scalars, rgba, coverData, waterBytes,
+        new Uint8Array(fpLens.buffer, fpLens.byteOffset, fpLens.byteLength),
+        new Uint8Array(fpCoords.buffer, fpCoords.byteOffset, fpCoords.byteLength),
+        pave?.data ?? EMPTY_U8,
+      ),
+      n * n * 4 + 16,
+    );
+    if (!raw) return null;
+    const rgbaLen = n * n * 4;
+    const outRgba = new Uint8Array(rgbaLen);
+    outRgba.set(raw.subarray(0, rgbaLen));
+    const metaCopy = new Uint8Array(16);
+    metaCopy.set(raw.subarray(rgbaLen, rgbaLen + 16));
+    const u32 = new Uint32Array(metaCopy.buffer);
+    const f32 = new Float32Array(metaCopy.buffer);
+    return {
+      rgba: outRgba,
+      stats: { touched: u32[0], meanDropM: f32[1], maxDropM: f32[2], maxRaiseM: f32[3] },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 360° 지평선 프로필 병렬 계산(동기 JSI). 미지원/실패 시 null. */
+export function nativeHorizonProfileSync(args: {
+  fine?: { rgba: Uint8Array; n: number; spanM: number; obsU: number; obsV: number } | null;
+  far?: { rgba: Uint8Array; n: number; spanM: number; obsU: number; obsV: number } | null;
+  eyeM: number;
+  nAz: number;
+  azStepDeg: number;
+  nDist: number;
+  distStepM: number;
+  maxDistM: number;
+  refrK: number;
+}): Float32Array | null {
+  const b = getBackend();
+  if (typeof b?.horizonProfile !== 'function') return null;
+  if (!args.fine && !args.far) return null;
+  try {
+    const fi = args.fine;
+    const fa = args.far;
+    const ints = [fi?.n ?? 0, fa?.n ?? 0, args.nAz, args.nDist];
+    const scalars = [
+      fi?.spanM ?? 1, fi?.obsU ?? 0, fi?.obsV ?? 0,
+      fa?.spanM ?? 1, fa?.obsU ?? 0, fa?.obsV ?? 0,
+      args.eyeM, args.azStepDeg, args.distStepM, args.maxDistM, args.refrK,
+    ];
+    return toFloat32(
+      b.horizonProfile(ints, scalars, fi?.rgba ?? EMPTY_U8, fa?.rgba ?? EMPTY_U8),
+      args.nAz * args.nDist,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** 도시 마스크 + 포장 SDF(1024²) + 가로등 빛 웅덩이 래스터화(백그라운드 C++ → 비압축 UMK2 바이트). 미지원/실패 시 null. */
+export async function nativeRasterizeUrbanMask(args: {
+  size: number;
+  pSize: number;
+  bldSize: number;
+  halfM: number;
+  pHalf: number;
+  cmdCount: number;
+  cmdMeta: Float32Array;
+  cmdCoords: Float32Array;
+}): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.rasterizeUrbanMask !== 'function') return null;
+  try {
+    const metaBytes = new Uint8Array(args.cmdMeta.buffer, args.cmdMeta.byteOffset, args.cmdMeta.byteLength);
+    const coordBytes = new Uint8Array(args.cmdCoords.buffer, args.cmdCoords.byteOffset, args.cmdCoords.byteLength);
+    const raw = toRawBytes(
+      await b.rasterizeUrbanMask(
+        [args.size, args.pSize, args.bldSize, args.cmdCount],
+        [args.halfM, args.pHalf],
+        metaBytes,
+        coordBytes,
+      ),
+    );
+    if (!raw || raw.byteLength < 32) return null;
+    const copy = new Uint8Array(raw.byteLength);
+    copy.set(raw);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
+/** 지구본 야경 텍스처 다운샘플링(2048×1024 RGBA8, 동기 JSI). 미지원/실패 시 null. */
+export function nativeBuildNightTextureSync(
+  srcW: number, srcH: number, dstW: number, dstH: number, srcData: Uint8Array,
+): Uint8Array | null {
+  const b = getBackend();
+  if (typeof b?.buildNightTexture !== 'function') return null;
+  try {
+    const raw = toBytes(b.buildNightTexture([srcW, srcH, dstW, dstH], srcData), dstW * dstH * 4);
+    if (!raw) return null;
+    const rgba = new Uint8Array(raw.length);
+    rgba.set(raw);
+    return rgba;
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeEarthTerrainOut {
+  positions: Float32Array;
+  normals: Float32Array;
+  sphereNormals: Float32Array;
+  elevAttr: Float32Array;
+}
+
+/** 지구본 3D 지형 메시 정점 변위 + 법선 계산(동기 JSI). 미지원/실패 시 null. */
+export function nativeBuildEarthTerrainMeshSync(args: {
+  vertCount: number;
+  indexCount: number;
+  vertExag: number;
+  demW: number;
+  demH: number;
+  demElev: Float32Array;
+  lmW: number;
+  lmH: number;
+  lmRgba: Uint8Array | null;
+  posIn: Float32Array;
+  idxIn: Uint32Array;
+}): NativeEarthTerrainOut | null {
+  const b = getBackend();
+  if (typeof b?.buildEarthTerrainMesh !== 'function') return null;
+  try {
+    const { vertCount, indexCount, vertExag, demW, demH, demElev, lmW, lmH, lmRgba, posIn, idxIn } = args;
+    const raw = toFloat32(
+      b.buildEarthTerrainMesh(
+        [vertCount, indexCount, demW, demH, lmRgba ? lmW : 0, lmRgba ? lmH : 0],
+        vertExag,
+        new Uint8Array(demElev.buffer, demElev.byteOffset, demElev.byteLength),
+        lmRgba ?? EMPTY_U8,
+        new Uint8Array(posIn.buffer, posIn.byteOffset, posIn.byteLength),
+        new Uint8Array(idxIn.buffer, idxIn.byteOffset, idxIn.byteLength),
+      ),
+      vertCount * 10,
+    );
+    if (!raw) return null;
+    const v3 = vertCount * 3;
+    return {
+      positions: raw.subarray(0, v3),
+      normals: raw.subarray(v3, v3 * 2),
+      sphereNormals: raw.subarray(v3 * 2, v3 * 3),
+      elevAttr: raw.subarray(v3 * 3, v3 * 3 + vertCount),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Android BitmapFactory 기반 네이티브 PNG 디코딩(동기 JSI). 미지원/실패 시 null. */
+export function nativeDecodePngRgbaSync(pngBytes: Uint8Array): { w: number; h: number; rgba: Uint8Array } | null {
+  const b = getBackend();
+  if (typeof b?.decodePngRgba !== 'function') return null;
+  try {
+    const raw = toRawBytes(b.decodePngRgba(pngBytes));
+    if (!raw || raw.byteLength < 8) return null;
+    const hdrCopy = new Uint8Array(8);
+    hdrCopy.set(raw.subarray(0, 8));
+    const hdr = new Int32Array(hdrCopy.buffer);
+    const w = hdr[0], h = hdr[1];
+    if (w <= 0 || h <= 0 || raw.byteLength !== 8 + w * h * 4) return null;
+    const rgba = new Uint8Array(w * h * 4);
+    rgba.set(raw.subarray(8));
+    return { w, h, rgba };
   } catch {
     return null;
   }

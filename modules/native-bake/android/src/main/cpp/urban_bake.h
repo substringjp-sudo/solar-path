@@ -1,0 +1,558 @@
+#pragma once
+// 도시 마스크 · 포장 지도(1024² SDF) · 건물 마당 팽창 · 가로등 빛 웅덩이 · 고해상도 수면 C++ 구현.
+// mvtTiles.ts fetchUrbanMask 의 래스터화 및 후처리 전체를 백그라운드 멀티스레드 C++ 로 대체합니다.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+#include "parallel.h"
+
+namespace bake {
+
+static constexpr uint32_t URBAN_MASK_MAGIC_CPP = 0x324b4d55u; // 'UMK2'
+static constexpr double PAVE_BUILDING_APRON_M_CPP = 3.5;
+static constexpr double ROAD_SIDEWALK_M_CPP = 3.5;
+static constexpr double PAVE_SDF_HALF_PX_CPP = 2.75;
+static constexpr double LAMP_SPACING_M_CPP = 34.0;
+static constexpr double LAMP_POOL_R_M_CPP = 13.0;
+static constexpr size_t LAMP_MAX_CPP = 18000;
+static constexpr double FOOTPRINT_MAX_M_CPP = 1700.0;
+static constexpr double FOOTPRINT_MIN_AREA_M2_CPP = 12.0;
+
+static void fillPolygonXZCpp(
+    uint8_t* buf, int size, double halfM,
+    const float* pts, int n, uint8_t value,
+    std::vector<double>& xs) {
+  if (n < 3) return;
+  double minZ = 1e30, maxZ = -1e30;
+  for (int i = 0; i < n; i++) {
+    double z = pts[i * 2 + 1];
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  double scale = (double)size / (2.0 * halfM);
+  int row0 = std::max(0, (int)std::floor((minZ + halfM) * scale));
+  int row1 = std::min(size - 1, (int)std::ceil((maxZ + halfM) * scale));
+  if (row0 > row1) return;
+
+  for (int row = row0; row <= row1; row++) {
+    double z = -halfM + ((row + 0.5) / size) * 2.0 * halfM;
+    xs.clear();
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+      double zi = pts[i * 2 + 1];
+      double zj = pts[j * 2 + 1];
+      if ((zi > z) != (zj > z)) {
+        double xi = pts[i * 2], xj = pts[j * 2];
+        xs.push_back(xi + ((z - zi) / (zj - zi)) * (xj - xi));
+      }
+    }
+    if (xs.size() < 2) continue;
+    std::sort(xs.begin(), xs.end());
+    size_t base = (size_t)row * size;
+    for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+      int col0 = std::max(0, (int)std::floor((xs[k] + halfM) * scale));
+      int col1 = std::min(size - 1, (int)std::floor((xs[k + 1] + halfM) * scale));
+      for (int col = col0; col <= col1; col++) buf[base + col] = value;
+    }
+  }
+}
+
+static void fillPolygonMaxStride2Cpp(
+    uint8_t* buf, int size, double halfM, int ch,
+    const float* pts, int n, uint8_t value,
+    std::vector<double>& xs) {
+  if (n < 3) return;
+  double minZ = 1e30, maxZ = -1e30;
+  for (int i = 0; i < n; i++) {
+    double z = pts[i * 2 + 1];
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  double scale = (double)size / (2.0 * halfM);
+  int row0 = std::max(0, (int)std::floor((minZ + halfM) * scale));
+  int row1 = std::min(size - 1, (int)std::ceil((maxZ + halfM) * scale));
+  if (row0 > row1) return;
+
+  for (int row = row0; row <= row1; row++) {
+    double z = -halfM + ((row + 0.5) / size) * 2.0 * halfM;
+    xs.clear();
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+      double zi = pts[i * 2 + 1];
+      double zj = pts[j * 2 + 1];
+      if ((zi > z) != (zj > z)) {
+        double xi = pts[i * 2], xj = pts[j * 2];
+        xs.push_back(xi + ((z - zi) / (zj - zi)) * (xj - xi));
+      }
+    }
+    if (xs.size() < 2) continue;
+    std::sort(xs.begin(), xs.end());
+    size_t base = (size_t)row * size;
+    for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+      int col0 = std::max(0, (int)std::floor((xs[k] + halfM) * scale));
+      int col1 = std::min(size - 1, (int)std::floor((xs[k + 1] + halfM) * scale));
+      for (int col = col0; col <= col1; col++) {
+        size_t o = (base + col) * 2 + ch;
+        if (value > buf[o]) buf[o] = value;
+      }
+    }
+  }
+}
+
+static void stampSegmentCpp(
+    uint8_t* buf, int size, double halfM, int ch,
+    double axM, double azM, double bxM, double bzM, double rM, uint8_t value) {
+  double scale = (double)size / (2.0 * halfM);
+  double ax = (axM + halfM) * scale, az = (azM + halfM) * scale;
+  double bx = (bxM + halfM) * scale, bz = (bzM + halfM) * scale;
+  double r = rM * scale;
+  double sdfW = PAVE_SDF_HALF_PX_CPP;
+  double rOut = r + sdfW;
+  double rOut2 = rOut * rOut;
+  bool hasInner = r >= sdfW;
+  double rIn2 = hasInner ? (r - sdfW) * (r - sdfW) : -1.0;
+  double invSpan = 1.0 / (2.0 * sdfW);
+  int x0 = std::max(0, (int)std::floor(std::min(ax, bx) - rOut - 1.0));
+  int x1 = std::min(size - 1, (int)std::ceil(std::max(ax, bx) + rOut + 1.0));
+  int z0 = std::max(0, (int)std::floor(std::min(az, bz) - rOut - 1.0));
+  int z1 = std::min(size - 1, (int)std::ceil(std::max(az, bz) + rOut + 1.0));
+  if (x0 > x1 || z0 > z1) return;
+
+  double dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+  double absDz = std::abs(dz);
+  bool useScanSpan = absDz > 1e-3 && L2 > 1e-6;
+  double invDz = useScanSpan ? dx / dz : 0.0;
+  double rowHalfSpan = useScanSpan ? (rOut * std::sqrt(L2)) / absDz + 1.0 : 0.0;
+  double invL2 = L2 > 1e-9 ? 1.0 / L2 : 0.0;
+
+  for (int zz = z0; zz <= z1; zz++) {
+    double pz = zz + 0.5;
+    int rx0 = x0, rx1 = x1;
+    if (useScanSpan) {
+      double xc = ax + (pz - az) * invDz;
+      int sx0 = (int)std::floor(xc - rowHalfSpan);
+      int sx1 = (int)std::ceil(xc + rowHalfSpan);
+      if (sx0 > rx0) rx0 = sx0;
+      if (sx1 < rx1) rx1 = sx1;
+      if (rx0 > rx1) continue;
+    }
+    size_t rowBase = (size_t)zz * size;
+    for (int xx = rx0; xx <= rx1; xx++) {
+      double px = xx + 0.5;
+      double t = L2 > 1e-9 ? ((px - ax) * dx + (pz - az) * dz) * invL2 : 0.0;
+      if (t < 0.0) t = 0.0;
+      else if (t > 1.0) t = 1.0;
+      double ex = px - (ax + t * dx), ez = pz - (az + t * dz);
+      double d2 = ex * ex + ez * ez;
+      if (d2 >= rOut2) continue;
+      size_t o = (rowBase + xx) * 2 + ch;
+      if (hasInner && d2 <= rIn2) {
+        if (value > buf[o]) buf[o] = value;
+        continue;
+      }
+      double cov = 0.5 + (r - std::sqrt(d2)) * invSpan;
+      if (cov <= 0.0) continue;
+      int vi = (int)std::llround(value * cov);
+      if (vi > 255) vi = 255;
+      if ((uint8_t)vi > buf[o]) buf[o] = (uint8_t)vi;
+    }
+  }
+}
+
+static void stampSegmentMonoCpp(
+    uint8_t* buf, int size, double halfM,
+    double axM, double azM, double bxM, double bzM, double rM, uint8_t value) {
+  double scale = (double)size / (2.0 * halfM);
+  double ax = (axM + halfM) * scale, az = (azM + halfM) * scale;
+  double bx = (bxM + halfM) * scale, bz = (bzM + halfM) * scale;
+  double r = rM * scale;
+  double sdfW = value > 0 ? PAVE_SDF_HALF_PX_CPP : 0.5;
+  double rOut = value == 0 ? r : r + sdfW;
+  double rOut2 = rOut * rOut;
+  double r2 = r * r;
+  bool hasInner = value > 0 && r >= sdfW;
+  double rIn2 = hasInner ? (r - sdfW) * (r - sdfW) : -1.0;
+  double invSpan = 1.0 / (2.0 * sdfW);
+  int x0 = std::max(0, (int)std::floor(std::min(ax, bx) - (r + sdfW) - 1.0));
+  int x1 = std::min(size - 1, (int)std::ceil(std::max(ax, bx) + (r + sdfW) + 1.0));
+  int z0 = std::max(0, (int)std::floor(std::min(az, bz) - (r + sdfW) - 1.0));
+  int z1 = std::min(size - 1, (int)std::ceil(std::max(az, bz) + (r + sdfW) + 1.0));
+  if (x0 > x1 || z0 > z1) return;
+
+  double dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+  double absDz = std::abs(dz);
+  bool useScanSpan = absDz > 1e-3 && L2 > 1e-6;
+  double invDz = useScanSpan ? dx / dz : 0.0;
+  double rowHalfSpan = useScanSpan ? (rOut * std::sqrt(L2)) / absDz + 1.0 : 0.0;
+  double invL2 = L2 > 1e-9 ? 1.0 / L2 : 0.0;
+
+  for (int zz = z0; zz <= z1; zz++) {
+    double pz = zz + 0.5;
+    int rx0 = x0, rx1 = x1;
+    if (useScanSpan) {
+      double xc = ax + (pz - az) * invDz;
+      int sx0 = (int)std::floor(xc - rowHalfSpan);
+      int sx1 = (int)std::ceil(xc + rowHalfSpan);
+      if (sx0 > rx0) rx0 = sx0;
+      if (sx1 < rx1) rx1 = sx1;
+      if (rx0 > rx1) continue;
+    }
+    size_t rowBase = (size_t)zz * size;
+    for (int xx = rx0; xx <= rx1; xx++) {
+      double px = xx + 0.5;
+      double t = L2 > 1e-9 ? ((px - ax) * dx + (pz - az) * dz) * invL2 : 0.0;
+      if (t < 0.0) t = 0.0;
+      else if (t > 1.0) t = 1.0;
+      double ex = px - (ax + t * dx), ez = pz - (az + t * dz);
+      double d2 = ex * ex + ez * ez;
+      if (value == 0) {
+        if (d2 <= r2) buf[rowBase + xx] = 0;
+        continue;
+      }
+      if (d2 >= rOut2) continue;
+      size_t o = rowBase + xx;
+      if (hasInner && d2 <= rIn2) {
+        if (value > buf[o]) buf[o] = value;
+        continue;
+      }
+      double cov = 0.5 + (r - std::sqrt(d2)) * invSpan;
+      if (cov <= 0.0) continue;
+      int vi = (int)std::llround(value * cov);
+      if (vi > 255) vi = 255;
+      if ((uint8_t)vi > buf[o]) buf[o] = (uint8_t)vi;
+    }
+  }
+}
+
+// 도시 마스크 전체 래스터화 → 비압축 UMK2 바이너리 패킹 반환.
+// cmdMeta: stride 4 floats [op, param0, param1, ptCount]
+//   op 0: urban landuse poly
+//   op 1: natural poly (landcover/landuse/park)
+//   op 2: building poly
+//   op 3: water poly
+//   op 4: aeroway poly (param0: 1=runway ch1, 2=taxiway/apron ch0, 0=other)
+//   op 5: road polyline (param0: widthM, param1: lit 0/1)
+//   op 6: waterway polyline (param0: rM)
+//   op 7: aeroway polyline (param0: rM, param1: ch)
+static std::vector<uint8_t> rasterizeUrbanMaskPacked(
+    int size, int pSize, int bldSize,
+    double halfM, double pHalf,
+    int cmdCount, const float* cmdMeta, const float* cmdCoords, size_t coordFloatCount) {
+  std::vector<uint8_t> grid((size_t)size * size, 0);
+  std::vector<uint8_t> bldCover((size_t)bldSize * bldSize, 0);
+  std::vector<uint8_t> bGrid((size_t)pSize * pSize, 0);
+  std::vector<uint8_t> pave((size_t)pSize * pSize * 2, 0);
+  std::vector<uint8_t> lampPool((size_t)pSize * pSize, 0);
+  std::vector<uint8_t> waterGrid((size_t)size * size, 0);
+  std::vector<uint8_t> waterHi((size_t)pSize * pSize, 0);
+
+  std::vector<uint32_t> fpLens;
+  std::vector<float> fpData;
+  fpLens.reserve(2048);
+  fpData.reserve(32768);
+
+  std::vector<float> lampXZ;
+  std::vector<float> lampDirXZ;
+  lampXZ.reserve(8192);
+  lampDirXZ.reserve(8192);
+
+  // 각 명령의 좌표 시작 오프셋 미리 계산
+  std::vector<size_t> cmdOff(cmdCount);
+  size_t cur = 0;
+  for (int c = 0; c < cmdCount; c++) {
+    cmdOff[c] = cur;
+    int ptCount = (int)cmdMeta[c * 4 + 3];
+    if (ptCount > 0) cur += (size_t)ptCount * 2;
+  }
+
+  std::vector<double> xs;
+  xs.reserve(64);
+
+  // Pass 1: 토지이용(0), 자연(1), 건물(2)
+  for (int c = 0; c < cmdCount; c++) {
+    int op = (int)cmdMeta[c * 4];
+    if (op > 2) continue;
+    int n = (int)cmdMeta[c * 4 + 3];
+    if (n < 3 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
+    const float* pts = cmdCoords + cmdOff[c];
+    if (op == 0) {
+      fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 235, xs);
+    } else if (op == 1) {
+      fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 0, xs);
+    } else if (op == 2) {
+      fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 255, xs);
+      fillPolygonXZCpp(bldCover.data(), bldSize, halfM, pts, n, 255, xs);
+      fillPolygonXZCpp(bGrid.data(), pSize, pHalf, pts, n, 255, xs);
+      double sx = 0.0, sz = 0.0, area2 = 0.0;
+      for (int k = 0; k < n; k++) {
+        int nk = (k + 1) % n;
+        double ax = pts[k * 2], az = pts[k * 2 + 1];
+        double bx = pts[nk * 2], bz = pts[nk * 2 + 1];
+        sx += ax; sz += az;
+        area2 += ax * bz - bx * az;
+      }
+      double cx = sx / n, cz = sz / n;
+      if (std::abs(area2) * 0.5 >= FOOTPRINT_MIN_AREA_M2_CPP &&
+          std::abs(cx) <= FOOTPRINT_MAX_M_CPP && std::abs(cz) <= FOOTPRINT_MAX_M_CPP) {
+        fpLens.push_back((uint32_t)(n * 2));
+        fpData.insert(fpData.end(), pts, pts + n * 2);
+      }
+    }
+  }
+
+  // 건물 둘레 시멘트 마당(Apron) SDF 팽창 — 출력 행 단위 병렬 처리(경쟁 없음).
+  {
+    double rA = PAVE_BUILDING_APRON_M_CPP * pSize / (2.0 * pHalf);
+    double sdfW = PAVE_SDF_HALF_PX_CPP;
+    int R = (int)std::ceil(rA + sdfW);
+    struct Off { int dx, dy; uint8_t v; };
+    std::vector<Off> offs;
+    for (int dy = -R; dy <= R; dy++) {
+      for (int dx = -R; dx <= R; dx++) {
+        double d = std::hypot((double)dx, (double)dy);
+        if (d < rA + sdfW) {
+          double cov = d <= rA - sdfW ? 1.0 : 0.5 + (rA - d) / (2.0 * sdfW);
+          int vi = (int)std::llround(255.0 * cov);
+          if (vi > 255) vi = 255;
+          if (vi > 0) offs.push_back({ dx, dy, (uint8_t)vi });
+        }
+      }
+    }
+    // 외곽 경계 픽셀만 추린 뒤, 행 구간별 병렬 스탬핑
+    std::vector<uint8_t> isEdge((size_t)pSize * pSize, 0);
+    parallelFor(pSize, [&](int y) {
+      size_t row = (size_t)y * pSize;
+      for (int x = 0; x < pSize; x++) {
+        size_t idx = row + x;
+        if (bGrid[idx] < 128) continue;
+        pave[idx * 2] = 255;
+        bool interior = x > 0 && x < pSize - 1 && y > 0 && y < pSize - 1 &&
+            bGrid[idx - 1] >= 128 && bGrid[idx + 1] >= 128 &&
+            bGrid[idx - pSize] >= 128 && bGrid[idx + pSize] >= 128;
+        if (!interior) isEdge[idx] = 1;
+      }
+    });
+    int nThreads = std::max(1, bakeCores());
+    int bandH = (pSize + nThreads - 1) / nThreads;
+    parallelFor(nThreads, [&](int t) {
+      int outY0 = t * bandH;
+      int outY1 = std::min(pSize - 1, outY0 + bandH - 1);
+      if (outY0 > outY1) return;
+      int srcY0 = std::max(0, outY0 - R);
+      int srcY1 = std::min(pSize - 1, outY1 + R);
+      for (int y = srcY0; y <= srcY1; y++) {
+        size_t row = (size_t)y * pSize;
+        for (int x = 0; x < pSize; x++) {
+          if (!isEdge[row + x]) continue;
+          for (const auto& of : offs) {
+            int yy = y + of.dy;
+            if (yy < outY0 || yy > outY1) continue;
+            int xx = x + of.dx;
+            if (xx < 0 || xx >= pSize) continue;
+            size_t o = ((size_t)yy * pSize + xx) * 2;
+            if (of.v > pave[o]) pave[o] = of.v;
+          }
+        }
+      }
+    });
+  }
+
+  // Pass 2: 도로(5) 스탬핑 + 가로등 추출
+  for (int c = 0; c < cmdCount; c++) {
+    if ((int)cmdMeta[c * 4] != 5) continue;
+    int n = (int)cmdMeta[c * 4 + 3];
+    if (n < 2 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
+    double w = (double)cmdMeta[c * 4 + 1];
+    bool lit = cmdMeta[c * 4 + 2] > 0.5f;
+    const float* pts = cmdCoords + cmdOff[c];
+    double carry = LAMP_SPACING_M_CPP * 0.5;
+    for (int i = 1; i < n; i++) {
+      double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
+      double bx = pts[i * 2], bz = pts[i * 2 + 1];
+      stampSegmentCpp(pave.data(), pSize, pHalf, 0, ax, az, bx, bz, w * 0.5 + ROAD_SIDEWALK_M_CPP, 255);
+      stampSegmentCpp(pave.data(), pSize, pHalf, 1, ax, az, bx, bz, w * 0.5, 255);
+      stampSegmentMonoCpp(bldCover.data(), bldSize, halfM, ax, az, bx, bz, w * 0.5 + ROAD_SIDEWALK_M_CPP + 10.0, 255);
+      if (!lit) continue;
+      double dx = bx - ax, dz = bz - az;
+      double len = std::hypot(dx, dz);
+      if (len < 1e-3) continue;
+      double nx = -dz / len, nz = dx / len;
+      double curbOff = std::max(1.0, w * 0.5 - 0.5);
+      for (double t = LAMP_SPACING_M_CPP - carry; t <= len; t += LAMP_SPACING_M_CPP) {
+        double cx = ax + (dx * t) / len;
+        double cz = az + (dz * t) / len;
+        double d = std::hypot(cx, cz);
+        double off = d < 435.0 ? curbOff : 0.0;
+        double lx = cx + nx * off, lz = cz + nz * off;
+        if (std::abs(lx) < halfM && std::abs(lz) < halfM && lampXZ.size() < LAMP_MAX_CPP * 2) {
+          lampXZ.push_back((float)lx);
+          lampXZ.push_back((float)lz);
+          lampDirXZ.push_back((float)(-nx));
+          lampDirXZ.push_back((float)(-nz));
+        }
+      }
+      carry = std::fmod(carry + len, LAMP_SPACING_M_CPP);
+    }
+  }
+
+  // 가로등 빛 웅덩이(1024²) — 출력 행 구간별 병렬 처리
+  if (!lampXZ.empty()) {
+    double sc = (double)pSize / (2.0 * pHalf);
+    double rPx = LAMP_POOL_R_M_CPP * sc;
+    int R = (int)std::ceil(rPx);
+    double invR2 = 1.0 / (rPx * rPx);
+    int nThreads = std::max(1, bakeCores());
+    int bandH = (pSize + nThreads - 1) / nThreads;
+    parallelFor(nThreads, [&](int t) {
+      int outY0 = t * bandH;
+      int outY1 = std::min(pSize - 1, outY0 + bandH - 1);
+      if (outY0 > outY1) return;
+      for (size_t k = 0; k < lampXZ.size(); k += 2) {
+        double lx = lampXZ[k], lz = lampXZ[k + 1];
+        if (std::abs(lx) >= pHalf + LAMP_POOL_R_M_CPP || std::abs(lz) >= pHalf + LAMP_POOL_R_M_CPP) continue;
+        double cx = (lx + pHalf) * sc, cy = (lz + pHalf) * sc;
+        int y0 = std::max(outY0, (int)std::floor(cy - R));
+        int y1 = std::min(outY1, (int)std::ceil(cy + R));
+        if (y0 > y1) continue;
+        int x0 = std::max(0, (int)std::floor(cx - R));
+        int x1 = std::min(pSize - 1, (int)std::ceil(cx + R));
+        for (int y = y0; y <= y1; y++) {
+          double dy = y + 0.5 - cy;
+          double dy2 = dy * dy;
+          size_t rowOff = (size_t)y * pSize;
+          for (int x = x0; x <= x1; x++) {
+            double dx = x + 0.5 - cx;
+            double d2 = (dx * dx + dy2) * invR2;
+            if (d2 >= 1.0) continue;
+            double om = 1.0 - d2;
+            int vi = (int)std::llround(255.0 * om * om);
+            if (vi > 255) vi = 255;
+            size_t o = rowOff + x;
+            if ((uint8_t)vi > lampPool[o]) lampPool[o] = (uint8_t)vi;
+          }
+        }
+      }
+    });
+  }
+
+  // Pass 3: 물(3), 하천(6), 공항 폴리곤(4), 공항 선(7)
+  for (int c = 0; c < cmdCount; c++) {
+    int op = (int)cmdMeta[c * 4];
+    if (op != 3 && op != 4 && op != 6 && op != 7) continue;
+    int n = (int)cmdMeta[c * 4 + 3];
+    if (cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
+    const float* pts = cmdCoords + cmdOff[c];
+    if (op == 3 && n >= 3) {
+      fillPolygonXZCpp(waterGrid.data(), size, halfM, pts, n, 255, xs);
+      fillPolygonXZCpp(waterHi.data(), pSize, pHalf, pts, n, 255, xs);
+    } else if (op == 6 && n >= 2) {
+      double rM = (double)cmdMeta[c * 4 + 1];
+      double rGrid = std::max(rM, 14.0);
+      for (int i = 1; i < n; i++) {
+        double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
+        double bx = pts[i * 2], bz = pts[i * 2 + 1];
+        stampSegmentMonoCpp(waterHi.data(), pSize, pHalf, ax, az, bx, bz, rM, 255);
+        stampSegmentMonoCpp(waterGrid.data(), size, halfM, ax, az, bx, bz, rGrid, 255);
+      }
+    } else if (op == 4 && n >= 3) {
+      int sub = (int)cmdMeta[c * 4 + 1];
+      fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 235, xs);
+      fillPolygonXZCpp(waterGrid.data(), size, halfM, pts, n, 0, xs);
+      fillPolygonXZCpp(waterHi.data(), pSize, pHalf, pts, n, 0, xs);
+      if (sub == 1 || sub == 2) {
+        int ch = sub == 1 ? 1 : 0;
+        fillPolygonMaxStride2Cpp(pave.data(), pSize, pHalf, ch, pts, n, 255, xs);
+      }
+    } else if (op == 7 && n >= 2) {
+      double rM = (double)cmdMeta[c * 4 + 1];
+      int ch = (int)cmdMeta[c * 4 + 2];
+      for (int i = 1; i < n; i++) {
+        double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
+        double bx = pts[i * 2], bz = pts[i * 2 + 1];
+        stampSegmentCpp(pave.data(), pSize, pHalf, ch, ax, az, bx, bz, rM, 255);
+        stampSegmentMonoCpp(waterHi.data(), pSize, pHalf, ax, az, bx, bz, rM, 0);
+      }
+    }
+  }
+
+  // 경계 부드럽게 (256×256 3×3 가중 블러 1회 — 병렬)
+  std::vector<uint8_t> smooth((size_t)size * size, 0);
+  parallelFor(size, [&](int y) {
+    for (int x = 0; x < size; x++) {
+      int acc = 0, w = 0;
+      for (int dy = -1; dy <= 1; dy++) {
+        int yy = std::max(0, std::min(size - 1, y + dy));
+        for (int dx = -1; dx <= 1; dx++) {
+          int xx = std::max(0, std::min(size - 1, x + dx));
+          int wt = (dx == 0 && dy == 0) ? 4 : (dx == 0 || dy == 0) ? 2 : 1;
+          acc += grid[(size_t)yy * size + xx] * wt;
+          w += wt;
+        }
+      }
+      smooth[(size_t)y * size + x] = (uint8_t)std::llround((double)acc / w);
+    }
+  });
+
+  // UMK2 포맷으로 단일 바이트 버퍼 패킹 (packUrbanMask 와 동일 레이아웃)
+  uint32_t lampsLen = (uint32_t)lampXZ.size();
+  uint32_t fpCount = (uint32_t)fpLens.size();
+  size_t totalFpFloats = fpData.size();
+  size_t headerBytes = 32;
+  size_t u8Bytes = smooth.size() + pave.size() + lampPool.size() + bldCover.size() + waterGrid.size() + waterHi.size();
+  size_t alignedFloatOff = (headerBytes + u8Bytes + 3) & ~size_t(3);
+  size_t floatBytes = ((size_t)lampsLen * 2 + fpCount + totalFpFloats) * 4;
+  std::vector<uint8_t> packed(alignedFloatOff + floatBytes, 0);
+
+  uint32_t u32H[8];
+  float f32H[8];
+  std::memset(u32H, 0, sizeof(u32H));
+  std::memset(f32H, 0, sizeof(f32H));
+  u32H[0] = URBAN_MASK_MAGIC_CPP;
+  u32H[1] = (uint32_t)size;
+  f32H[2] = (float)halfM;
+  u32H[3] = (uint32_t)pSize;
+  f32H[4] = (float)pHalf;
+  u32H[5] = (uint32_t)bldSize;
+  u32H[6] = lampsLen;
+  u32H[7] = fpCount;
+  // 헤더에 u32/f32 혼합 복사
+  std::memcpy(packed.data() + 0, &u32H[0], 4);
+  std::memcpy(packed.data() + 4, &u32H[1], 4);
+  std::memcpy(packed.data() + 8, &f32H[2], 4);
+  std::memcpy(packed.data() + 12, &u32H[3], 4);
+  std::memcpy(packed.data() + 16, &f32H[4], 4);
+  std::memcpy(packed.data() + 20, &u32H[5], 4);
+  std::memcpy(packed.data() + 24, &u32H[6], 4);
+  std::memcpy(packed.data() + 28, &u32H[7], 4);
+
+  size_t off = headerBytes;
+  auto putBytes = [&](const std::vector<uint8_t>& v) {
+    if (!v.empty()) std::memcpy(packed.data() + off, v.data(), v.size());
+    off += v.size();
+  };
+  putBytes(smooth);
+  putBytes(pave);
+  putBytes(lampPool);
+  putBytes(bldCover);
+  putBytes(waterGrid);
+  putBytes(waterHi);
+
+  size_t fOff = alignedFloatOff;
+  if (!lampXZ.empty()) {
+    std::memcpy(packed.data() + fOff, lampXZ.data(), lampXZ.size() * 4);
+    fOff += lampXZ.size() * 4;
+    std::memcpy(packed.data() + fOff, lampDirXZ.data(), lampDirXZ.size() * 4);
+    fOff += lampDirXZ.size() * 4;
+  }
+  if (!fpLens.empty()) {
+    std::memcpy(packed.data() + fOff, fpLens.data(), fpLens.size() * 4);
+    fOff += fpLens.size() * 4;
+  }
+  if (!fpData.empty()) {
+    std::memcpy(packed.data() + fOff, fpData.data(), fpData.size() * 4);
+  }
+  return packed;
+}
+
+} // namespace bake

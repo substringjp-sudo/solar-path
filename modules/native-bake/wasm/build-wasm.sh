@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT="$DIR/native_bake_wasm.cjs"
+
+if ! command -v emcc >/dev/null 2>&1; then
+  echo "ERROR: emcc (Emscripten) not found in PATH."
+  echo "Install on macOS: brew install emscripten"
+  exit 1
+fi
+
+echo "[native-bake/wasm] Compiling bake_wasm.cpp -> $OUT ..."
+emcc "$DIR/bake_wasm.cpp" \
+  -O3 \
+  -sDEFAULT_TO_CXX=1 \
+  -std=c++17 \
+  -msimd128 \
+  -sWASM=1 \
+  -sMODULARIZE=1 \
+  -sEXPORT_NAME=createNativeBakeWasm \
+  -sSINGLE_FILE=1 \
+  -sALLOW_MEMORY_GROWTH=1 \
+  -sINITIAL_MEMORY=33554432 \
+  -sSTACK_SIZE=2097152 \
+  -sENVIRONMENT=web,worker,node \
+  -sEXPORTED_FUNCTIONS='[
+    "_wasm_alloc","_wasm_free","_wasm_out_ptr","_wasm_out_len",
+    "_wasm_info","_wasm_stratiform","_wasm_cirrus","_wasm_bake_weather",
+    "_wasm_wave","_wasm_wave_bake_profile","_wasm_barnes_macro","_wasm_far_sun_map",
+    "_wasm_build_buildings","_wasm_building_height_tex","_wasm_flatten_dem_patch",
+    "_wasm_horizon_profile","_wasm_rasterize_urban_mask","_wasm_build_night_texture",
+    "_wasm_build_earth_terrain_mesh"
+  ]' \
+  -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","HEAPU8","HEAP32","HEAPF64"]' \
+  -o "$OUT"
+
+echo "[native-bake/wasm] Done: $(ls -lh "$OUT" | awk '{print $5}') ($OUT)"
