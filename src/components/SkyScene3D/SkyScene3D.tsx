@@ -3458,11 +3458,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       if (moonRef.current) setMoonCloudAlpha(moonRef.current, volTex);
       if (!volTex) composerNow.setTerrainLit(false);
       const volFogExtKm = volTex ? (volRef.current?.surfaceFogExtinctionKm?.() ?? 0) : 0;
+      const isLowSpecNow = (skySettingsRef.current.pixelArtRows ?? 0) > 0;
+      const grainOnNow = volTex && !isLowSpecNow && (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0 ? 1 : 0;
+      const grainCellNow = volTex && volRef.current ? 1 / Math.max(0.05, volRef.current.resolutionScale()) : 2;
       for (const h of [terrainFieldRef.current, buildingFieldRef.current, seaPlaneRef.current]) {
         if (!h) continue;
         h.material.colorWrite = !volTex;
         if (h.material.uniforms.uDepthOnly) h.material.uniforms.uDepthOnly.value = volTex ? 1 : 0;
         if (h.material.uniforms.uFogExtKm) h.material.uniforms.uFogExtKm.value = volFogExtKm;
+        if (h.material.uniforms.uGroundGrain) h.material.uniforms.uGroundGrain.value = grainOnNow;
+        if (h.material.uniforms.uGroundGrainCell) h.material.uniforms.uGroundGrainCell.value = grainCellNow;
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;

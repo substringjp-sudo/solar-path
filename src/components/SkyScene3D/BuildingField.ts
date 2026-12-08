@@ -196,6 +196,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uDiagRaw: { value: 0 },
     uCityWallGain: { value: 0 },
     uFlatFacade: { value: 0 },
+    uGroundGrain: { value: 0 },
+    uGroundGrainCell: { value: 2 },
     uCityDirXZ: { value: new THREE.Vector2(0, -1) },
     uWinRate: { value: 0.46 },
     uWinGlow: { value: 0 },

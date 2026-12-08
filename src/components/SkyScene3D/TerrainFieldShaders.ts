@@ -336,6 +336,8 @@ uniform float uBldHeightHalfM;
 uniform vec2  uBldEyeOffset;
 uniform float uSnowCover;
 uniform float uFlatGround;   // 1 = 십자 점묘 얼룩 없이 매끈한 땅(땅 알갱이 켬·도트 모드) — 건물 uFlatFacade 와 같은 조건
+uniform float uGroundGrain;
+uniform float uGroundGrainCell;
 uniform float uSnowLineM;
 uniform float uSnowBeltM;
 uniform float uSnowLatSign;
@@ -428,7 +430,22 @@ void main() {
 #ifdef TERRAIN_LAMP_OUT
   // 2026-11-18 가로등 빛 웅덩이 — 지형 위에 더하기로 얹습니다(창문 불빛과 같은 방식). 밤에만(uLampGlow).
   {
-    float pool = paveLamp(vGround);
+    vec2 dgx = clamp(dFdx(vGround), vec2(-8.0), vec2(8.0));
+    vec2 dgy = clamp(dFdy(vGround), vec2(-8.0), vec2(8.0));
+    vec2 gSample = vGround;
+    float poolGrainMod = 1.0;
+    if (uGroundGrain > 0.5) {
+      float cs = max(1.0, uGroundGrainCell);
+      vec2 cell = floor(gl_FragCoord.xy / cs);
+      vec3 p3 = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+      p3 += dot(p3, p3.yzx + 33.33);
+      vec2 h2 = fract((p3.xx + p3.yz) * p3.zy);
+      vec2 r = h2 * 2.0 - 1.0;
+      vec2 dPx = (cell + 0.5 + r * 0.85) * cs - gl_FragCoord.xy;
+      gSample += dgx * dPx.x + dgy * dPx.y;
+      poolGrainMod = clamp(1.0 + (h2.x - 0.5) * 0.18, 0.82, 1.18);
+    }
+    float pool = paveLamp(gSample);
     if (pool < 0.004 || uLampGlow < 0.001) discard;
     float dKm = vDistM / 1000.0;
     float fogExcess = max(0.0, uBeta - 0.026);
@@ -439,7 +456,7 @@ void main() {
     float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
     vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85) * koschGate;
     float fade = 1.0 - smoothstep(1350.0, 1580.0, vDistM);
-    gl_FragColor = vec4(uLampColor * (pool * pool) * uLampGlow * Tfog * fade, 1.0);
+    gl_FragColor = vec4(uLampColor * (pool * pool) * uLampGlow * Tfog * fade * poolGrainMod, 1.0);
     return;
   }
 #endif
