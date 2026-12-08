@@ -48,9 +48,11 @@
 ## 5. 상태 · 남은 일
 
 - [x] `canvas_bake.h` 구현 (7개 C++ 커널, ARM NEON `float32x4_t` · `float64x2_t` · `uint8x8x4_t` + `parallelFor`, `-fno-fast-math -ffp-contract=off`)
-- [x] `bake_jni.cpp` · `NativeBakeModule.kt` · `modules/native-bake/index.ts` 연결 (모든 Kotlin 함수 인자 2~4개로 8개 제한 준수)
+- [x] `bake_jni.cpp` · `NativeBakeModule.kt` · `modules/native-bake/index.ts` 연결 (모든 Kotlin 함수 인자 8개 제한 준수; `flattenDemPatch` 세대 번호는 `ints[5..6]` 패킹)
+- [x] 세대 번호 취소 토큰(`std::atomic<uint64_t>` `BAKE_CH_CANVAS` 행 단위 조기 종료 + Kotlin `runLatestWins` + JS `nextNativeBakeGen`/`cancelNativeBake`) 전 캔버스·날씨·파동장·지형 경로 적용 (`verify-cancel.js` C++ 9/9 · JS 5/5 통과, 미취소 0바이트 차이)
+- [x] 네이티브 캔버스 셰이더 컴파일 스터터 대응 (`EXGLProgramCache.h` `ctxId`·`ensureEnabled`·정렬 해시·배열 유니폼 확장/음수 조회 캐시·텔레메트리 보강 + `staggeredShaderCompiler.ts` · `SceneComposer` · `volumetricScene` · `SkyScene3D` · `EarthGlobeGL` 프레임당 1개 분할 컴파일 + `glCallStats` 계측, `verify-shader-stagger.js` 17/17, WebGL2 피크 프레임 9.90→3.80ms −61.6%, 프레임당 최대 링크 11→1)
 - [x] JS 호출부 분기 및 폴백 연결 (`frameComposite.ts` · `SceneComposer.ts` · `CloudTopView.ts` · `cloudShadowMap.ts` · `photoPipeline.ts`)
 - [x] `canvas_main.cpp` + `verify-canvas.js` 바이트 0 차이 검증 (`cores=8 neon=1 a64=1`, 27/27 통과, 0칸·0바이트 차이; `a64=0` · `neon=0` 폴백 컴파일 확인)
-- [x] `tsc` 0 오류(기준 17 이하), `verify-cloud-light.js` 18/26 유지(작업 전 기준선과 동일, 회귀 0), `expo export:embed` 성공(4019 모듈), `./gradlew :app:packageRelease` 성공(`arm64-v8a` · `armeabi-v7a` · `x86_64` `libnativebake.so` 심볼 7종 확인)
-- [ ] 실기기(Android release APK)에서 타임랩스 합성 · 구름 그림자 · 광학 후처리 실행 시간 실측 기록
+- [x] `tsc` 0 오류(기준 17 이하), `verify-cloud-light.js` 25/26 복구, `expo export:embed` 성공(4020 모듈), `./gradlew :app:packageRelease` 성공(`arm64-v8a` · `armeabi-v7a` · `x86_64` `libnativebake.so` · `libexpo-gl.so` 신규 심볼 확인)
+- [ ] 실기기(Android release APK)에서 타임랩스 합성 · 구름 그림자 · 광학 후처리 · 셰이더 바이너리 캐시 히트/분할 컴파일 · 고속 날짜/장소 전환 취소 실측 기록
 - [ ] (선택) Web/Node 환경용 `modules/native-bake/wasm/bake_wasm.cpp` 확장 및 재빌드(현재 Web은 JS 참조 구현으로 자동 폴백)

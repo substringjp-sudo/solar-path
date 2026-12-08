@@ -1,9 +1,10 @@
 # 남은 일 — 열린 문제 한곳에
 
-갱신: 2026-12-02. 끝내면 지우고 해당 쪽 · log 에 적을 것.
+갱신: 2026-12-08. 끝내면 지우고 해당 쪽 · log 에 적을 것.
 
 | 문제 | 상태 | 쪽 |
 |---|---|---|
+| 셰이더 바이너리 캐시 보강·분할 컴파일(1/프레임) 및 C++ atomic 세대 취소 토큰(날씨·파동장·캔버스·지형) 실기기 계측 | 구현·맥북 검증·release APK 빌드 완료(WebGL2 피크 프레임 9.90→3.80ms, C++ 취소 9/9 + JS 5/5, 0B 차이), 실기기 `EXGLProgCache` 로그 및 고속 날짜/장소 전환 프로파일링 대기 | [캔버스 네이티브 계획](canvas-native-plan.md) · [다음 작업](next-for-antigravity.md) |
 | (해결 2026-12-02) 폰에서 지구본 이미지 5종이 대체 화면 — 원인: 낡은 expo-updates 내장 자산 매니페스트. 릴리스 빌드는 `tools/android/make-release.sh` 로 | 폰 로그 · 화면 확인 완료 | [지구본](earth-globe.md) · [기기 디버깅](device-debugging.md) |
 | Adreno GPU 과부하 크래시(`log_gpu_snapshot` → `signal 9`, 프레임 3.4~6.1초) 및 드래그·핀치 버벅임 | 1단계 `takramSunLite` Adreno 실측 **175.1→16.1ms/f**(10.9배, 4걸음 확정) · 2단계 GPU 안전장치 구현 완료, 앱 실기기 확인 대기 | [성능](performance.md) · [기기 디버깅](device-debugging.md) |
 | 시간 변경 때 CPU 멈춤(`updateContinuousScene` 485~857ms, `volTexAlloc:2`) | 3단계 완료(`buildMacroCoverOnly` 82.7배 향상 + 텍스처 제자리 재사용 + 비동기 승격), 실기기 확인 대기 | [성능](performance.md) |

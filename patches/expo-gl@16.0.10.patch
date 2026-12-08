@@ -1,9 +1,29 @@
-diff --git a/common/EXGLProgramCache.h b/common/EXGLProgramCache.h
+diff --git a/common/EXGLContextManager.cpp b/common/EXGLContextManager.cpp
+index e51b8dc..3b8d0f6 100644
+--- a/common/EXGLContextManager.cpp
++++ b/common/EXGLContextManager.cpp
+@@ -1,4 +1,5 @@
+ #include "EXGLContextManager.h"
++#include "EXGLProgramCache.h"
+ #include <mutex>
+ 
+ namespace expo {
+@@ -69,6 +70,9 @@ void ContextDestroy(EXGLContextId id) {
+     auto iter = manager.contextMap.find(id);
+     if (iter != manager.contextMap.end()) {
+       std::unique_lock lock = getUniqueLockSafely(iter->second.mutex);
++#ifdef __ANDROID__
++      progcache::onContextDestroy(static_cast<uint32_t>(id));
++#endif
+       delete iter->second.ctx;
+       iter->second.ctx = nullptr;
+     }
+diff --git a/b/common/EXGLProgramCache.h b/common/EXGLProgramCache.h
 new file mode 100644
-index 0000000..a3b2397
+index 0000000..fff1531
 --- /dev/null
 +++ b/common/EXGLProgramCache.h
-@@ -0,0 +1,704 @@
+@@ -0,0 +1,803 @@
 +// solar-path patch: GL program binary disk cache (Android).
 +//
 +// Huge three.js programs (cloud/atmosphere ~150k chars) take seconds to compile+link on
@@ -12,7 +32,7 @@ index 0000000..a3b2397
 +// sources, attribute bindings). On a hit, glProgramBinary replaces compile+link; the
 +// shaders are left uncompiled and their compile status/info log are answered as success.
 +// On any failure it falls back to the normal compile+link path, so output is identical.
-+// All functions run on the GL thread (inside batched ops).
++// All GL calls run on the GL thread (inside batched ops).
 +#pragma once
 +
 +#ifdef __ANDROID__
@@ -22,11 +42,12 @@ index 0000000..a3b2397
 +#include <sys/stat.h>
 +#include <unistd.h>
 +
++#include <algorithm>
 +#include <chrono>
 +#include <cstdarg>
-+#include <ctime>
 +#include <cstdint>
 +#include <cstdio>
++#include <ctime>
 +#include <map>
 +#include <mutex>
 +#include <string>
@@ -38,11 +59,10 @@ index 0000000..a3b2397
 +namespace gl_cpp {
 +namespace progcache {
 +
-+
 +struct ShaderState {
 +  std::string source;
 +  GLenum type = 0;
-+  bool pending = false; // compileShader requested but not yet executed
++  bool pending = false;   // compileShader requested but not yet executed
 +  bool satisfied = false; // its program was loaded from binary: report compile success
 +};
 +
@@ -60,6 +80,7 @@ index 0000000..a3b2397
 +struct ProgramReflection {
 +  bool ready = false;
 +  bool linkOk = false;
++  bool allArraysExpanded = false;
 +  std::string infoLog;
 +  std::vector<ActiveInfo> uniforms;
 +  std::vector<ActiveInfo> attribs;
@@ -73,13 +94,24 @@ index 0000000..a3b2397
 +  std::string infoLog;
 +};
 +
++struct LinkTelemetry {
++  uint32_t hits = 0;
++  uint32_t misses = 0;
++  double hitMs = 0.0;
++  double missMs = 0.0;
++  double maxHitMs = 0.0;
++  double maxMissMs = 0.0;
++};
++
 +struct State {
 +  std::mutex mutex;
-+  std::map<std::pair<const void *, GLuint>, ShaderState> shaders;
-+  std::map<std::pair<const void *, GLuint>, ProgramState> programs;
-+  std::map<std::pair<const void *, GLuint>, uint32_t> shaderToId;
-+  std::map<std::pair<const void *, uint32_t>, ProgramReflection> refl;
-+  std::map<std::pair<const void *, uint32_t>, ShaderReflection> shaderRefl;
++  // Keyed by monotonic EXGLContextId (never reused across context destroy/recreate).
++  std::map<std::pair<uint32_t, GLuint>, ShaderState> shaders;
++  std::map<std::pair<uint32_t, GLuint>, ProgramState> programs;
++  std::map<std::pair<uint32_t, GLuint>, uint32_t> shaderToId;
++  std::map<std::pair<uint32_t, uint32_t>, ProgramReflection> refl;
++  std::map<std::pair<uint32_t, uint32_t>, ShaderReflection> shaderRefl;
++  LinkTelemetry stats;
 +  std::string dir;
 +  int enabled = -1; // -1 unknown, 0 no, 1 yes
 +  std::string driverId;
@@ -168,6 +200,27 @@ index 0000000..a3b2397
 +}
 +#define EXGLPC_LOG(...) ::expo::gl_cpp::progcache::logLine(__VA_ARGS__)
 +
++// Erase all cached per-context entries when an EXGLContext is destroyed (prevents leaks across
++// SkyScene3D / EarthGlobeGL / CloudTopView context lifecycles).
++inline void onContextDestroy(uint32_t ctxId) {
++  State &s = state();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  auto eraseCtx = [ctxId](auto &m) {
++    for (auto it = m.begin(); it != m.end();) {
++      if (it->first.first == ctxId) {
++        it = m.erase(it);
++      } else {
++        ++it;
++      }
++    }
++  };
++  eraseCtx(s.shaders);
++  eraseCtx(s.programs);
++  eraseCtx(s.shaderToId);
++  eraseCtx(s.refl);
++  eraseCtx(s.shaderRefl);
++}
++
 +// Must be called on the GL thread with the lock held.
 +inline bool ensureEnabled(State &s) {
 +  if (s.enabled >= 0) {
@@ -193,32 +246,32 @@ index 0000000..a3b2397
 +  return true;
 +}
 +
-+inline void markShaderPending(const void *ctx, uint32_t fShader) {
++inline void markShaderPending(uint32_t ctxId, uint32_t fShader) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.shaderRefl[{ctx, fShader}].ready = false;
++  s.shaderRefl[{ctxId, fShader}].ready = false;
 +}
 +
-+inline void markLinkPending(const void *ctx, uint32_t fProgram) {
++inline void markLinkPending(uint32_t ctxId, uint32_t fProgram) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.refl[{ctx, fProgram}].ready = false;
++  s.refl[{ctxId, fProgram}].ready = false;
 +}
 +
-+inline void onDeleteProgramId(const void *ctx, uint32_t fProgram) {
++inline void onDeleteProgramId(uint32_t ctxId, uint32_t fProgram) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.refl.erase({ctx, fProgram});
++  s.refl.erase({ctxId, fProgram});
 +}
 +
-+inline void onDeleteShaderId(const void *ctx, uint32_t fShader) {
++inline void onDeleteShaderId(uint32_t ctxId, uint32_t fShader) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.shaderRefl.erase({ctx, fShader});
++  s.shaderRefl.erase({ctxId, fShader});
 +}
 +
-+inline void harvestShaderLocked(State &s, const void *ctx, GLuint shader, bool forceSuccess = false) {
-+  auto idIt = s.shaderToId.find({ctx, shader});
++inline void harvestShaderLocked(State &s, uint32_t ctxId, GLuint shader, bool forceSuccess = false) {
++  auto idIt = s.shaderToId.find({ctxId, shader});
 +  if (idIt == s.shaderToId.end()) {
 +    return;
 +  }
@@ -241,10 +294,10 @@ index 0000000..a3b2397
 +    }
 +  }
 +  sr.ready = true;
-+  s.shaderRefl[{ctx, idIt->second}] = std::move(sr);
++  s.shaderRefl[{ctxId, idIt->second}] = std::move(sr);
 +}
 +
-+inline void harvestReflectionLocked(State &s, const void *ctx, uint32_t fProgram, GLuint program) {
++inline void harvestReflectionLocked(State &s, uint32_t ctxId, uint32_t fProgram, GLuint program) {
 +  ProgramReflection pr;
 +  GLint linked = 0;
 +  glGetProgramiv(program, GL_LINK_STATUS, &linked);
@@ -260,6 +313,7 @@ index 0000000..a3b2397
 +    }
 +  }
 +  if (pr.linkOk) {
++    bool allExpanded = true;
 +    GLint nUni = 0, maxUniLen = 0;
 +    glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &nUni);
 +    glGetProgramiv(program, GL_ACTIVE_UNIFORM_MAX_LENGTH, &maxUniLen);
@@ -275,10 +329,29 @@ index 0000000..a3b2397
 +        if (!uname.empty()) {
 +          GLint loc = glGetUniformLocation(program, uname.c_str());
 +          pr.uniformLocs.emplace(uname, loc);
++          // Expand array uniform aliases (foo[0] -> foo and foo[1..size-1]) on GL thread
++          // so three.js WebGLUniforms never hits blocking round-trips for array elements.
++          if (uname.size() > 3 && uname.compare(uname.size() - 3, 3, "[0]") == 0) {
++            std::string base = uname.substr(0, uname.size() - 3);
++            pr.uniformLocs.emplace(base, loc);
++            if (size > 1) {
++              if (size <= 64) {
++                for (GLint k = 1; k < size; ++k) {
++                  std::string elem = base + "[" + std::to_string(k) + "]";
++                  GLint eloc = glGetUniformLocation(program, elem.c_str());
++                  pr.uniformLocs.emplace(std::move(elem), eloc);
++                }
++              } else {
++                allExpanded = false;
++              }
++            }
++          }
 +        }
 +        pr.uniforms.push_back(ActiveInfo{std::move(uname), size, type});
 +      }
 +    }
++    pr.allArraysExpanded = allExpanded;
++
 +    GLint nAttr = 0, maxAttrLen = 0;
 +    glGetProgramiv(program, GL_ACTIVE_ATTRIBUTES, &nAttr);
 +    glGetProgramiv(program, GL_ACTIVE_ATTRIBUTE_MAX_LENGTH, &maxAttrLen);
@@ -300,28 +373,28 @@ index 0000000..a3b2397
 +    }
 +  }
 +  pr.ready = true;
-+  s.refl[{ctx, fProgram}] = std::move(pr);
++  s.refl[{ctxId, fProgram}] = std::move(pr);
 +}
 +
-+inline void onShaderSource(const void *ctx, uint32_t fShader, GLuint shader, const char *src) {
++inline void onShaderSource(uint32_t ctxId, uint32_t fShader, GLuint shader, const char *src) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.shaderToId[{ctx, shader}] = fShader;
-+  auto &sh = s.shaders[{ctx, shader}];
++  s.shaderToId[{ctxId, shader}] = fShader;
++  auto &sh = s.shaders[{ctxId, shader}];
 +  sh.source = src;
 +  sh.pending = false;
 +  sh.satisfied = false;
 +}
 +
 +// Returns true when the caller should NOT compile now (deferred until link).
-+inline bool deferCompile(const void *ctx, uint32_t fShader, GLuint shader) {
++inline bool deferCompile(uint32_t ctxId, uint32_t fShader, GLuint shader) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.shaderToId[{ctx, shader}] = fShader;
++  s.shaderToId[{ctxId, shader}] = fShader;
 +  if (!ensureEnabled(s)) {
 +    return false;
 +  }
-+  auto it = s.shaders.find({ctx, shader});
++  auto it = s.shaders.find({ctxId, shader});
 +  if (it == s.shaders.end()) {
 +    return false;
 +  }
@@ -334,48 +407,48 @@ index 0000000..a3b2397
 +}
 +
 +// Compile a deferred shader if still pending (lock held).
-+inline void compileIfPendingLocked(State &s, const void *ctx, GLuint shader) {
-+  auto it = s.shaders.find({ctx, shader});
++inline void compileIfPendingLocked(State &s, uint32_t ctxId, GLuint shader) {
++  auto it = s.shaders.find({ctxId, shader});
 +  if (it != s.shaders.end() && it->second.pending) {
 +    it->second.pending = false;
 +    glCompileShader(shader);
-+    harvestShaderLocked(s, ctx, shader, false);
++    harvestShaderLocked(s, ctxId, shader, false);
 +  }
 +}
 +
 +// Called after synchronous glCompileShader when deferCompile returned false.
-+inline void onShaderCompiled(const void *ctx, uint32_t fShader, GLuint shader) {
++inline void onShaderCompiled(uint32_t ctxId, uint32_t fShader, GLuint shader) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.shaderToId[{ctx, shader}] = fShader;
-+  harvestShaderLocked(s, ctx, shader, false);
++  s.shaderToId[{ctxId, shader}] = fShader;
++  harvestShaderLocked(s, ctxId, shader, false);
 +}
 +
 +// For getShaderParameter(COMPILE_STATUS) / getShaderInfoLog / getShaderSource.
 +// Returns 1 if the shader was satisfied by a program binary (report success), else 0
 +// after making sure a real compile happened.
-+inline int resolveShaderQuery(const void *ctx, GLuint shader) {
++inline int resolveShaderQuery(uint32_t ctxId, GLuint shader) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.shaders.find({ctx, shader});
++  auto it = s.shaders.find({ctxId, shader});
 +  if (it == s.shaders.end()) {
 +    return 0;
 +  }
 +  if (it->second.satisfied) {
-+    harvestShaderLocked(s, ctx, shader, true);
++    harvestShaderLocked(s, ctxId, shader, true);
 +    return 1;
 +  }
-+  compileIfPendingLocked(s, ctx, shader);
++  compileIfPendingLocked(s, ctxId, shader);
 +  return 0;
 +}
 +
-+inline bool tryGetShaderParam(const void *ctx, uint32_t fShader, GLenum pname, GLint &outVal) {
++inline bool tryGetShaderParam(uint32_t ctxId, uint32_t fShader, GLenum pname, GLint &outVal) {
 +  if (pname != GL_COMPILE_STATUS && pname != GL_INFO_LOG_LENGTH) {
 +    return false;
 +  }
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.shaderRefl.find({ctx, fShader});
++  auto it = s.shaderRefl.find({ctxId, fShader});
 +  if (it == s.shaderRefl.end() || !it->second.ready) {
 +    return false;
 +  }
@@ -387,10 +460,10 @@ index 0000000..a3b2397
 +  return true;
 +}
 +
-+inline bool tryGetShaderInfoLog(const void *ctx, uint32_t fShader, std::string &outLog) {
++inline bool tryGetShaderInfoLog(uint32_t ctxId, uint32_t fShader, std::string &outLog) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.shaderRefl.find({ctx, fShader});
++  auto it = s.shaderRefl.find({ctxId, fShader});
 +  if (it == s.shaderRefl.end() || !it->second.ready) {
 +    return false;
 +  }
@@ -398,13 +471,13 @@ index 0000000..a3b2397
 +  return true;
 +}
 +
-+inline bool tryGetProgramParam(const void *ctx, uint32_t fProgram, GLenum pname, GLint &outVal) {
++inline bool tryGetProgramParam(uint32_t ctxId, uint32_t fProgram, GLenum pname, GLint &outVal) {
 +  if (pname != GL_LINK_STATUS && pname != GL_ACTIVE_UNIFORMS && pname != GL_ACTIVE_ATTRIBUTES && pname != GL_INFO_LOG_LENGTH) {
 +    return false;
 +  }
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.refl.find({ctx, fProgram});
++  auto it = s.refl.find({ctxId, fProgram});
 +  if (it == s.refl.end() || !it->second.ready) {
 +    return false;
 +  }
@@ -416,10 +489,10 @@ index 0000000..a3b2397
 +  return true;
 +}
 +
-+inline bool tryGetProgramInfoLog(const void *ctx, uint32_t fProgram, std::string &outLog) {
++inline bool tryGetProgramInfoLog(uint32_t ctxId, uint32_t fProgram, std::string &outLog) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.refl.find({ctx, fProgram});
++  auto it = s.refl.find({ctxId, fProgram});
 +  if (it == s.refl.end() || !it->second.ready) {
 +    return false;
 +  }
@@ -427,10 +500,10 @@ index 0000000..a3b2397
 +  return true;
 +}
 +
-+inline bool tryGetActiveUniform(const void *ctx, uint32_t fProgram, GLuint index, ActiveInfo &outInfo) {
++inline bool tryGetActiveUniform(uint32_t ctxId, uint32_t fProgram, GLuint index, ActiveInfo &outInfo) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.refl.find({ctx, fProgram});
++  auto it = s.refl.find({ctxId, fProgram});
 +  if (it == s.refl.end() || !it->second.ready) {
 +    return false;
 +  }
@@ -442,10 +515,10 @@ index 0000000..a3b2397
 +  return true;
 +}
 +
-+inline bool tryGetActiveAttrib(const void *ctx, uint32_t fProgram, GLuint index, ActiveInfo &outInfo) {
++inline bool tryGetActiveAttrib(uint32_t ctxId, uint32_t fProgram, GLuint index, ActiveInfo &outInfo) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.refl.find({ctx, fProgram});
++  auto it = s.refl.find({ctxId, fProgram});
 +  if (it == s.refl.end() || !it->second.ready) {
 +    return false;
 +  }
@@ -457,64 +530,73 @@ index 0000000..a3b2397
 +  return true;
 +}
 +
-+inline bool tryGetUniformLocation(const void *ctx, uint32_t fProgram, const std::string &name, GLint &outLoc) {
++inline bool tryGetUniformLocation(uint32_t ctxId, uint32_t fProgram, const std::string &name, GLint &outLoc) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.refl.find({ctx, fProgram});
++  auto it = s.refl.find({ctxId, fProgram});
 +  if (it == s.refl.end() || !it->second.ready || !it->second.linkOk) {
 +    return false;
 +  }
 +  auto lit = it->second.uniformLocs.find(name);
-+  if (lit == it->second.uniformLocs.end()) {
-+    return false;
++  if (lit != it->second.uniformLocs.end()) {
++    outLoc = lit->second;
++    return true;
 +  }
-+  outLoc = lit->second;
-+  return true;
++  if (it->second.allArraysExpanded) {
++    outLoc = -1;
++    return true;
++  }
++  return false;
 +}
 +
-+inline void cacheUniformLocation(const void *ctx, uint32_t fProgram, const std::string &name, GLint loc) {
++inline void cacheUniformLocation(uint32_t ctxId, uint32_t fProgram, const std::string &name, GLint loc) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.refl.find({ctx, fProgram});
++  auto it = s.refl.find({ctxId, fProgram});
 +  if (it != s.refl.end() && it->second.ready) {
 +    it->second.uniformLocs[name] = loc;
 +  }
 +}
 +
-+inline bool tryGetAttribLocation(const void *ctx, uint32_t fProgram, const std::string &name, GLint &outLoc) {
++inline bool tryGetAttribLocation(uint32_t ctxId, uint32_t fProgram, const std::string &name, GLint &outLoc) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.refl.find({ctx, fProgram});
++  auto it = s.refl.find({ctxId, fProgram});
 +  if (it == s.refl.end() || !it->second.ready || !it->second.linkOk) {
 +    return false;
 +  }
 +  auto lit = it->second.attribLocs.find(name);
-+  if (lit == it->second.attribLocs.end()) {
-+    return false;
++  if (lit != it->second.attribLocs.end()) {
++    outLoc = lit->second;
++    return true;
 +  }
-+  outLoc = lit->second;
++  // glGetActiveAttrib enumerates every active attribute; any miss is guaranteed -1.
++  outLoc = -1;
 +  return true;
 +}
 +
-+inline void cacheAttribLocation(const void *ctx, uint32_t fProgram, const std::string &name, GLint loc) {
++inline void cacheAttribLocation(uint32_t ctxId, uint32_t fProgram, const std::string &name, GLint loc) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.refl.find({ctx, fProgram});
++  auto it = s.refl.find({ctxId, fProgram});
 +  if (it != s.refl.end() && it->second.ready) {
 +    it->second.attribLocs[name] = loc;
 +  }
 +}
 +
-+inline void onAttach(const void *ctx, GLuint program, GLuint shader) {
++inline void onAttach(uint32_t ctxId, GLuint program, GLuint shader) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.programs[{ctx, program}].shaders.push_back(shader);
++  auto &v = s.programs[{ctxId, program}].shaders;
++  if (std::find(v.begin(), v.end(), shader) == v.end()) {
++    v.push_back(shader);
++  }
 +}
 +
-+inline void onDetach(const void *ctx, GLuint program, GLuint shader) {
++inline void onDetach(uint32_t ctxId, GLuint program, GLuint shader) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto it = s.programs.find({ctx, program});
++  auto it = s.programs.find({ctxId, program});
 +  if (it == s.programs.end()) {
 +    return;
 +  }
@@ -527,27 +609,34 @@ index 0000000..a3b2397
 +  }
 +}
 +
-+inline void onBindAttrib(const void *ctx, GLuint program, GLuint index, const std::string &name) {
++inline void onBindAttrib(uint32_t ctxId, GLuint program, GLuint index, const std::string &name) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.programs[{ctx, program}].attribs.emplace_back(index, name);
++  auto &attribs = s.programs[{ctxId, program}].attribs;
++  for (auto &a : attribs) {
++    if (a.second == name) {
++      a.first = index;
++      return;
++    }
++  }
++  attribs.emplace_back(index, name);
 +}
 +
-+inline void onDeleteShader(const void *ctx, GLuint shader) {
++inline void onDeleteShader(uint32_t ctxId, GLuint shader) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto idIt = s.shaderToId.find({ctx, shader});
++  auto idIt = s.shaderToId.find({ctxId, shader});
 +  if (idIt != s.shaderToId.end()) {
-+    s.shaderRefl.erase({ctx, idIt->second});
++    s.shaderRefl.erase({ctxId, idIt->second});
 +    s.shaderToId.erase(idIt);
 +  }
-+  s.shaders.erase({ctx, shader});
++  s.shaders.erase({ctxId, shader});
 +}
 +
-+inline void onDeleteProgram(const void *ctx, GLuint program) {
++inline void onDeleteProgram(uint32_t ctxId, GLuint program) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  s.programs.erase({ctx, program});
++  s.programs.erase({ctxId, program});
 +}
 +
 +inline double msSince(std::chrono::steady_clock::time_point t0) {
@@ -555,54 +644,73 @@ index 0000000..a3b2397
 +}
 +
 +// Replaces glLinkProgram.
-+inline void linkProgram(const void *ctx, uint32_t fProgram, GLuint program) {
++inline void linkProgram(uint32_t ctxId, uint32_t fProgram, GLuint program) {
 +  State &s = state();
 +  std::lock_guard<std::mutex> lock(s.mutex);
-+  auto pit = s.programs.find({ctx, program});
-+  if (s.enabled != 1 || pit == s.programs.end()) {
++  auto pit = s.programs.find({ctxId, program});
++  if (!ensureEnabled(s) || pit == s.programs.end()) {
 +    if (pit != s.programs.end()) {
 +      for (GLuint sh : pit->second.shaders) {
-+        compileIfPendingLocked(s, ctx, sh);
++        compileIfPendingLocked(s, ctxId, sh);
 +      }
 +    }
 +    glLinkProgram(program);
-+    harvestReflectionLocked(s, ctx, fProgram, program);
++    harvestReflectionLocked(s, ctxId, fProgram, program);
 +    return;
 +  }
 +  ProgramState &ps = pit->second;
 +
-+  // Key: driver + each attached shader (type, source) + attribute bindings.
++  // Order-independent key: driver + sorted attached shaders (type, source) + sorted attribute bindings.
 +  bool keyable = !ps.shaders.empty();
-+  uint64_t h1 = 14695981039346656037ULL;
-+  uint64_t h2 = 1469598103934665603ULL ^ 0x9e3779b97f4a7c15ULL;
-+  h1 = fnv1a(h1, s.driverId);
-+  h2 = fnv1a(h2, s.driverId);
++  std::vector<std::pair<GLint, const std::string *>> shaderEntries;
++  shaderEntries.reserve(ps.shaders.size());
 +  size_t totalLen = 0;
 +  for (GLuint sh : ps.shaders) {
-+    auto it = s.shaders.find({ctx, sh});
++    auto it = s.shaders.find({ctxId, sh});
 +    if (it == s.shaders.end()) {
 +      keyable = false;
 +      break;
 +    }
-+    GLint type = 0;
-+    glGetShaderiv(sh, GL_SHADER_TYPE, &type);
-+    std::string t = std::to_string(type);
-+    h1 = fnv1a(fnv1a(h1, t), it->second.source);
-+    h2 = fnv1a(fnv1a(h2, t), it->second.source);
++    GLint type = static_cast<GLint>(it->second.type);
++    if (type == 0) {
++      glGetShaderiv(sh, GL_SHADER_TYPE, &type);
++      it->second.type = static_cast<GLenum>(type);
++    }
++    shaderEntries.emplace_back(type, &it->second.source);
 +    totalLen += it->second.source.size();
-+  }
-+  for (auto &a : ps.attribs) {
-+    std::string t = std::to_string(a.first) + "=" + a.second;
-+    h1 = fnv1a(h1, t);
-+    h2 = fnv1a(h2, t);
 +  }
 +  if (!keyable) {
 +    for (GLuint sh : ps.shaders) {
-+      compileIfPendingLocked(s, ctx, sh);
++      compileIfPendingLocked(s, ctxId, sh);
 +    }
 +    glLinkProgram(program);
-+    harvestReflectionLocked(s, ctx, fProgram, program);
++    harvestReflectionLocked(s, ctxId, fProgram, program);
 +    return;
++  }
++  std::sort(shaderEntries.begin(), shaderEntries.end(), [](const auto &a, const auto &b) {
++    if (a.first != b.first) return a.first < b.first;
++    return *a.second < *b.second;
++  });
++  std::vector<std::pair<std::string, GLuint>> attribEntries;
++  attribEntries.reserve(ps.attribs.size());
++  for (const auto &a : ps.attribs) {
++    attribEntries.emplace_back(a.second, a.first);
++  }
++  std::sort(attribEntries.begin(), attribEntries.end());
++
++  uint64_t h1 = 14695981039346656037ULL;
++  uint64_t h2 = 1469598103934665603ULL ^ 0x9e3779b97f4a7c15ULL;
++  h1 = fnv1a(h1, s.driverId);
++  h2 = fnv1a(h2, s.driverId);
++  for (const auto &se : shaderEntries) {
++    std::string t = std::to_string(se.first);
++    h1 = fnv1a(fnv1a(h1, t), *se.second);
++    h2 = fnv1a(fnv1a(h2, t), *se.second);
++  }
++  for (const auto &ae : attribEntries) {
++    std::string t = std::to_string(ae.second) + "=" + ae.first;
++    h1 = fnv1a(h1, t);
++    h2 = fnv1a(h2, t);
 +  }
 +
 +  char name[64];
@@ -637,14 +745,20 @@ index 0000000..a3b2397
 +    fclose(f);
 +    if (ok) {
 +      for (GLuint sh : ps.shaders) {
-+        auto it = s.shaders.find({ctx, sh});
++        auto it = s.shaders.find({ctxId, sh});
 +        if (it != s.shaders.end() && it->second.pending) {
 +          it->second.satisfied = true;
 +        }
-+        harvestShaderLocked(s, ctx, sh, true);
++        harvestShaderLocked(s, ctxId, sh, true);
 +      }
-+      harvestReflectionLocked(s, ctx, fProgram, program);
-+      EXGLPC_LOG("hit %s src=%zu %.1fms", name, totalLen, msSince(t0));
++      harvestReflectionLocked(s, ctxId, fProgram, program);
++      double dt = msSince(t0);
++      s.stats.hits++;
++      s.stats.hitMs += dt;
++      if (dt > s.stats.maxHitMs) s.stats.maxHitMs = dt;
++      EXGLPC_LOG(
++          "hit ctx=%u %s src=%zu %.1fms (tot hit=%u/%.1fms miss=%u/%.1fms)",
++          ctxId, name, totalLen, dt, s.stats.hits, s.stats.hitMs, s.stats.misses, s.stats.missMs);
 +      return;
 +    }
 +    unlink(path.c_str());
@@ -653,19 +767,24 @@ index 0000000..a3b2397
 +
 +  // Miss: compile deferred shaders, link, store the binary.
 +  for (GLuint sh : ps.shaders) {
-+    auto it = s.shaders.find({ctx, sh});
++    auto it = s.shaders.find({ctxId, sh});
 +    if (it != s.shaders.end()) {
 +      it->second.satisfied = false;
 +    }
-+    compileIfPendingLocked(s, ctx, sh);
++    compileIfPendingLocked(s, ctxId, sh);
 +  }
 +  glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
 +  glLinkProgram(program);
 +  GLint linked = 0;
 +  glGetProgramiv(program, GL_LINK_STATUS, &linked);
 +  double linkMs = msSince(t0);
-+  EXGLPC_LOG("miss-link %s src=%zu link=%d %.1fms", name, totalLen, linked, linkMs);
-+  harvestReflectionLocked(s, ctx, fProgram, program);
++  s.stats.misses++;
++  s.stats.missMs += linkMs;
++  if (linkMs > s.stats.maxMissMs) s.stats.maxMissMs = linkMs;
++  EXGLPC_LOG(
++      "miss-link ctx=%u %s src=%zu link=%d %.1fms (tot hit=%u/%.1fms miss=%u/%.1fms)",
++      ctxId, name, totalLen, linked, linkMs, s.stats.hits, s.stats.hitMs, s.stats.misses, s.stats.missMs);
++  harvestReflectionLocked(s, ctxId, fProgram, program);
 +  if (linked != GL_TRUE) {
 +    EXGLPC_LOG("miss %s link failed (not cached) %.1fms", name, linkMs);
 +    return;
@@ -696,7 +815,7 @@ index 0000000..a3b2397
 +      fwrite(bin.data(), 1, len32, w) == len32;
 +  wok = (fclose(w) == 0) && wok;
 +  if (wok && rename(tmp.c_str(), path.c_str()) == 0) {
-+    EXGLPC_LOG("miss %s src=%zu compile+link %.1fms, stored %d bytes", name, totalLen, linkMs, got);
++    EXGLPC_LOG("miss ctx=%u %s src=%zu compile+link %.1fms, stored %d bytes", ctxId, name, totalLen, linkMs, got);
 +  } else {
 +    unlink(tmp.c_str());
 +    EXGLPC_LOG("miss %s write failed", name);
@@ -709,7 +828,7 @@ index 0000000..a3b2397
 +
 +#endif // __ANDROID__
 diff --git a/common/EXWebGLMethods.cpp b/common/EXWebGLMethods.cpp
-index 66f8755..d4f01a0 100644
+index 66f8755..346085f 100644
 --- a/common/EXWebGLMethods.cpp
 +++ b/common/EXWebGLMethods.cpp
 @@ -4,6 +4,13 @@
@@ -735,7 +854,7 @@ index 66f8755..d4f01a0 100644
 +  ctx->addToNextBatch([=] {
 +    GLuint p = ctx->lookupObject(program), sh = ctx->lookupObject(shader);
 +    glAttachShader(p, sh);
-+    EXGLPC(progcache::onAttach(ctx, p, sh));
++    EXGLPC(progcache::onAttach(static_cast<uint32_t>(ctx->ctxId), p, sh));
 +  });
    return nullptr;
  }
@@ -744,7 +863,7 @@ index 66f8755..d4f01a0 100644
    auto name = ARG(2, std::string);
    ctx->addToNextBatch([=, name{std::move(name)}] {
      glBindAttribLocation(ctx->lookupObject(program), index, name.c_str());
-+    EXGLPC(progcache::onBindAttrib(ctx, ctx->lookupObject(program), index, name));
++    EXGLPC(progcache::onBindAttrib(static_cast<uint32_t>(ctx->ctxId), ctx->lookupObject(program), index, name));
    });
    return nullptr;
  }
@@ -754,15 +873,15 @@ index 66f8755..d4f01a0 100644
 -  auto shader = ARG(0, EXWebGLClass);
 -  ctx->addToNextBatch([=] { glCompileShader(ctx->lookupObject(shader)); });
 +  auto fShader = ARG(0, EXWebGLClass);
-+  EXGLPC(progcache::markShaderPending(ctx, static_cast<uint32_t>(fShader)));
++  EXGLPC(progcache::markShaderPending(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fShader)));
 +  ctx->addToNextBatch([=] {
 +    GLuint sh = ctx->lookupObject(fShader);
 +#ifdef __ANDROID__
-+    if (progcache::deferCompile(ctx, static_cast<uint32_t>(fShader), sh)) {
++    if (progcache::deferCompile(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fShader), sh)) {
 +      return;
 +    }
 +    glCompileShader(sh);
-+    progcache::onShaderCompiled(ctx, static_cast<uint32_t>(fShader), sh);
++    progcache::onShaderCompiled(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fShader), sh);
 +#else
 +    glCompileShader(sh);
 +#endif
@@ -770,15 +889,16 @@ index 66f8755..d4f01a0 100644
    return nullptr;
  }
  
-@@ -924,20 +947,33 @@ NATIVE_METHOD(createShader) {
+@@ -924,20 +947,35 @@ NATIVE_METHOD(createShader) {
  
  NATIVE_METHOD(deleteProgram) {
    CTX();
 -  return exglDeleteObject(ctx, ARG(0, EXWebGLClass), glDeleteProgram);
 +  auto fProgram = ARG(0, EXWebGLClass);
-+  EXGLPC(progcache::onDeleteProgramId(ctx, static_cast<uint32_t>(fProgram)));
-+  return exglDeleteObject(ctx, fProgram, [ctx](GLuint p) {
-+    EXGLPC(progcache::onDeleteProgram(ctx, p));
++  const uint32_t cid = static_cast<uint32_t>(ctx->ctxId);
++  EXGLPC(progcache::onDeleteProgramId(cid, static_cast<uint32_t>(fProgram)));
++  return exglDeleteObject(ctx, fProgram, [cid](GLuint p) {
++    EXGLPC(progcache::onDeleteProgram(cid, p));
 +    glDeleteProgram(p);
 +  });
  }
@@ -787,9 +907,10 @@ index 66f8755..d4f01a0 100644
    CTX();
 -  return exglDeleteObject(ctx, ARG(0, EXWebGLClass), glDeleteShader);
 +  auto fShader = ARG(0, EXWebGLClass);
-+  EXGLPC(progcache::onDeleteShaderId(ctx, static_cast<uint32_t>(fShader)));
-+  return exglDeleteObject(ctx, fShader, [ctx](GLuint sh) {
-+    EXGLPC(progcache::onDeleteShader(ctx, sh));
++  const uint32_t cid = static_cast<uint32_t>(ctx->ctxId);
++  EXGLPC(progcache::onDeleteShaderId(cid, static_cast<uint32_t>(fShader)));
++  return exglDeleteObject(ctx, fShader, [cid](GLuint sh) {
++    EXGLPC(progcache::onDeleteShader(cid, sh));
 +    glDeleteShader(sh);
 +  });
  }
@@ -803,17 +924,17 @@ index 66f8755..d4f01a0 100644
 +  ctx->addToNextBatch([=] {
 +    GLuint p = ctx->lookupObject(program), sh = ctx->lookupObject(shader);
 +    glDetachShader(p, sh);
-+    EXGLPC(progcache::onDetach(ctx, p, sh));
++    EXGLPC(progcache::onDetach(static_cast<uint32_t>(ctx->ctxId), p, sh));
 +  });
    return nullptr;
  }
  
-@@ -980,6 +1016,14 @@ NATIVE_METHOD(getProgramParameter) {
+@@ -980,6 +1018,14 @@ NATIVE_METHOD(getProgramParameter) {
    auto fProgram = ARG(0, EXWebGLClass);
    auto pname = ARG(1, GLenum);
    GLint glResult;
 +#ifdef __ANDROID__
-+  if (progcache::tryGetProgramParam(ctx, static_cast<uint32_t>(fProgram), pname, glResult)) {
++  if (progcache::tryGetProgramParam(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fProgram), pname, glResult)) {
 +    if (pname == GL_DELETE_STATUS || pname == GL_LINK_STATUS || pname == GL_VALIDATE_STATUS) {
 +      return glResult == GL_TRUE;
 +    }
@@ -823,13 +944,13 @@ index 66f8755..d4f01a0 100644
    ctx->addBlockingToNextBatch(
        [&] { glGetProgramiv(ctx->lookupObject(fProgram), pname, &glResult); });
    if (pname == GL_DELETE_STATUS || pname == GL_LINK_STATUS || pname == GL_VALIDATE_STATUS) {
-@@ -994,7 +1038,25 @@ NATIVE_METHOD(getShaderParameter) {
+@@ -994,7 +1040,25 @@ NATIVE_METHOD(getShaderParameter) {
    auto fShader = ARG(0, EXWebGLClass);
    auto pname = ARG(1, GLenum);
    GLint glResult;
 -  ctx->addBlockingToNextBatch([&] { glGetShaderiv(ctx->lookupObject(fShader), pname, &glResult); });
 +#ifdef __ANDROID__
-+  if (progcache::tryGetShaderParam(ctx, static_cast<uint32_t>(fShader), pname, glResult)) {
++  if (progcache::tryGetShaderParam(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fShader), pname, glResult)) {
 +    if (pname == GL_DELETE_STATUS || pname == GL_COMPILE_STATUS) {
 +      return glResult == GL_TRUE;
 +    }
@@ -839,7 +960,7 @@ index 66f8755..d4f01a0 100644
 +  ctx->addBlockingToNextBatch([&] {
 +    GLuint sh = ctx->lookupObject(fShader);
 +#ifdef __ANDROID__
-+    if (progcache::resolveShaderQuery(ctx, sh) == 1 &&
++    if (progcache::resolveShaderQuery(static_cast<uint32_t>(ctx->ctxId), sh) == 1 &&
 +        (pname == GL_COMPILE_STATUS || pname == GL_INFO_LOG_LENGTH)) {
 +      glResult = pname == GL_COMPILE_STATUS ? GL_TRUE : 0;
 +      return;
@@ -850,46 +971,46 @@ index 66f8755..d4f01a0 100644
    if (pname == GL_DELETE_STATUS || pname == GL_COMPILE_STATUS) {
      return glResult == GL_TRUE;
    } else {
-@@ -1023,6 +1085,11 @@ NATIVE_METHOD(getProgramInfoLog) {
+@@ -1023,6 +1087,11 @@ NATIVE_METHOD(getProgramInfoLog) {
    CTX();
    auto fObj = ARG(0, EXWebGLClass);
    std::string str;
 +#ifdef __ANDROID__
-+  if (progcache::tryGetProgramInfoLog(ctx, static_cast<uint32_t>(fObj), str)) {
++  if (progcache::tryGetProgramInfoLog(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fObj), str)) {
 +    return jsi::String::createFromUtf8(runtime, str);
 +  }
 +#endif
    ctx->addBlockingToNextBatch([&] {
      GLuint obj = ctx->lookupObject(fObj);
      GLint length;
-@@ -1037,8 +1104,18 @@ NATIVE_METHOD(getShaderInfoLog) {
+@@ -1037,8 +1106,18 @@ NATIVE_METHOD(getShaderInfoLog) {
    CTX();
    auto fObj = ARG(0, EXWebGLClass);
    std::string str;
 +#ifdef __ANDROID__
-+  if (progcache::tryGetShaderInfoLog(ctx, static_cast<uint32_t>(fObj), str)) {
++  if (progcache::tryGetShaderInfoLog(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fObj), str)) {
 +    return jsi::String::createFromUtf8(runtime, str);
 +  }
 +#endif
    ctx->addBlockingToNextBatch([&] {
      GLuint obj = ctx->lookupObject(fObj);
 +#ifdef __ANDROID__
-+    if (progcache::resolveShaderQuery(ctx, obj) == 1) {
++    if (progcache::resolveShaderQuery(static_cast<uint32_t>(ctx->ctxId), obj) == 1) {
 +      return;
 +    }
 +#endif
      GLint length;
      glGetShaderiv(obj, GL_INFO_LOG_LENGTH, &length);
      str.resize(length > 0 ? length - 1 : 0);
-@@ -1074,7 +1151,14 @@ NATIVE_METHOD(isProgram) {
+@@ -1074,7 +1153,14 @@ NATIVE_METHOD(isProgram) {
  NATIVE_METHOD(linkProgram) {
    CTX();
    auto fProgram = ARG(0, EXWebGLClass);
 -  ctx->addToNextBatch([=] { glLinkProgram(ctx->lookupObject(fProgram)); });
-+  EXGLPC(progcache::markLinkPending(ctx, static_cast<uint32_t>(fProgram)));
++  EXGLPC(progcache::markLinkPending(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fProgram)));
 +  ctx->addToNextBatch([=] {
 +#ifdef __ANDROID__
-+    progcache::linkProgram(ctx, static_cast<uint32_t>(fProgram), ctx->lookupObject(fProgram));
++    progcache::linkProgram(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fProgram), ctx->lookupObject(fProgram));
 +#else
 +    glLinkProgram(ctx->lookupObject(fProgram));
 +#endif
@@ -897,21 +1018,21 @@ index 66f8755..d4f01a0 100644
    return nullptr;
  }
  
-@@ -1082,9 +1166,12 @@ NATIVE_METHOD(shaderSource) {
+@@ -1082,9 +1168,12 @@ NATIVE_METHOD(shaderSource) {
    CTX();
    auto fShader = ARG(0, EXWebGLClass);
    auto str = ARG(1, std::string);
-+  EXGLPC(progcache::markShaderPending(ctx, static_cast<uint32_t>(fShader)));
++  EXGLPC(progcache::markShaderPending(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fShader)));
    ctx->addToNextBatch([=, str{std::move(str)}] {
      const char *cstr = str.c_str();
 -    glShaderSource(ctx->lookupObject(fShader), 1, &cstr, nullptr);
 +    GLuint sh = ctx->lookupObject(fShader);
 +    glShaderSource(sh, 1, &cstr, nullptr);
-+    EXGLPC(progcache::onShaderSource(ctx, static_cast<uint32_t>(fShader), sh, cstr));
++    EXGLPC(progcache::onShaderSource(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fShader), sh, cstr));
    });
    return nullptr;
  }
-@@ -1124,22 +1211,54 @@ SIMPLE_NATIVE_METHOD(enableVertexAttribArray, glEnableVertexAttribArray); // ind
+@@ -1124,22 +1213,54 @@ SIMPLE_NATIVE_METHOD(enableVertexAttribArray, glEnableVertexAttribArray); // ind
  
  NATIVE_METHOD(getActiveAttrib) {
    CTX();
@@ -919,7 +1040,7 @@ index 66f8755..d4f01a0 100644
 +  auto index = ARG(1, GLuint);
 +#ifdef __ANDROID__
 +  progcache::ActiveInfo cached;
-+  if (progcache::tryGetActiveAttrib(ctx, static_cast<uint32_t>(fProgram), index, cached)) {
++  if (progcache::tryGetActiveAttrib(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fProgram), index, cached)) {
 +    if (cached.name.empty()) {
 +      return nullptr;
 +    }
@@ -948,7 +1069,7 @@ index 66f8755..d4f01a0 100644
 +  auto index = ARG(1, GLuint);
 +#ifdef __ANDROID__
 +  progcache::ActiveInfo cached;
-+  if (progcache::tryGetActiveUniform(ctx, static_cast<uint32_t>(fProgram), index, cached)) {
++  if (progcache::tryGetActiveUniform(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(fProgram), index, cached)) {
 +    if (cached.name.empty()) {
 +      return nullptr;
 +    }
@@ -970,27 +1091,27 @@ index 66f8755..d4f01a0 100644
        GL_ACTIVE_UNIFORM_MAX_LENGTH,
        glGetActiveUniform);
  }
-@@ -1149,8 +1268,14 @@ NATIVE_METHOD(getAttribLocation) {
+@@ -1149,8 +1270,14 @@ NATIVE_METHOD(getAttribLocation) {
    auto program = ARG(0, EXWebGLClass);
    auto name = ARG(1, std::string);
    GLint location;
 +#ifdef __ANDROID__
-+  if (progcache::tryGetAttribLocation(ctx, static_cast<uint32_t>(program), name, location)) {
++  if (progcache::tryGetAttribLocation(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(program), name, location)) {
 +    return jsi::Value(location);
 +  }
 +#endif
    ctx->addBlockingToNextBatch(
        [&] { location = glGetAttribLocation(ctx->lookupObject(program), name.c_str()); });
-+  EXGLPC(progcache::cacheAttribLocation(ctx, static_cast<uint32_t>(program), name, location));
++  EXGLPC(progcache::cacheAttribLocation(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(program), name, location));
    return jsi::Value(location);
  }
  
-@@ -1161,8 +1286,16 @@ NATIVE_METHOD(getUniformLocation) {
+@@ -1161,8 +1288,16 @@ NATIVE_METHOD(getUniformLocation) {
    auto program = ARG(0, EXWebGLClass);
    auto name = ARG(1, std::string);
    GLint location;
 +#ifdef __ANDROID__
-+  if (progcache::tryGetUniformLocation(ctx, static_cast<uint32_t>(program), name, location)) {
++  if (progcache::tryGetUniformLocation(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(program), name, location)) {
 +    return location == -1
 +        ? jsi::Value::null()
 +        : createWebGLObject(runtime, EXWebGLClass::WebGLUniformLocation, {location});
@@ -998,7 +1119,7 @@ index 66f8755..d4f01a0 100644
 +#endif
    ctx->addBlockingToNextBatch(
        [&] { location = glGetUniformLocation(ctx->lookupObject(program), name.c_str()); });
-+  EXGLPC(progcache::cacheUniformLocation(ctx, static_cast<uint32_t>(program), name, location));
++  EXGLPC(progcache::cacheUniformLocation(static_cast<uint32_t>(ctx->ctxId), static_cast<uint32_t>(program), name, location));
    return location == -1
        ? jsi::Value::null()
        : createWebGLObject(runtime, EXWebGLClass::WebGLUniformLocation, {location});

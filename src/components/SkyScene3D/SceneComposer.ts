@@ -55,7 +55,12 @@
  * 합성을 안 쓰는 경로에서도 동작이 같습니다.
  */
 import * as THREE from 'three';
-import { nativeCanvasResolveAccum, nativeCanvasSkyPost } from '../../../modules/native-bake';
+import { isNativeBakeGenStale, nativeCanvasResolveAccum, nativeCanvasSkyPost } from '../../../modules/native-bake';
+import {
+  compileSingleMaterial,
+  createStaggeredShaderCompiler,
+  isMaterialCompiled,
+} from '../../utils/perf/staggeredShaderCompiler';
 /** 저해상도 · 불투명 배경 */
 export const LAYER_SOFT_SKY = 1;
 /** 원해상도 · 구름 아래 (별·은하수·지형·태양) */
@@ -427,6 +432,12 @@ export interface SceneComposerHandle {
   ) => void;
   /** 장노출 누적 버퍼를 해제합니다. */
   endAccumulation: () => void;
+  /** 분할 셰이더 컴파일 모드: 1프레임에 최대 1개만 링크하고 완료 전에는 이전 프레임 결과를 유지합니다. */
+  setStaggeredCompile?: (enabled: boolean) => void;
+  /** 합성기 내부 쿼드 셰이더를 프레임당 maxPerFrame 개씩 미리 링크합니다. */
+  prewarmShadersStep?: (renderer: THREE.WebGLRenderer, maxPerFrame?: number) => { compiled: number; remaining: number; done: boolean };
+  /** 직전 render 호출이 분할 링크 대기로 이전 프레임을 유지했는지 여부. */
+  wasDeferredForCompile?: () => boolean;
 }
 
 /**
@@ -798,6 +809,65 @@ export function createSceneComposer(
 
   const blitScene = new THREE.Scene();
 
+  // 분할 컴파일(Staggered Shader Compilation): 11개 2D 합성·후처리 셰이더를 프레임당 1개씩 나누어 링크합니다.
+  let staggeredCompile = false;
+  let hasRenderedToScreen = false;
+  let deferredLastFrame = false;
+  const shaderPrewarmer = createStaggeredShaderCompiler('SceneComposer');
+  shaderPrewarmer.enqueueMany([
+    { id: 'opaque', label: 'composer:opaque', object: opaqueQuad, camera: blitCam, targetScene: blitScene, material: opaqueMat, renderTarget: rtScene, priority: 1 },
+    { id: 'extMask', label: 'composer:extMask', object: extMaskQuad, camera: blitCam, targetScene: blitScene, material: extMaskMat, renderTarget: rtScene, priority: 2 },
+    { id: 'extFront', label: 'composer:extFront', object: extFrontQuad, camera: blitCam, targetScene: blitScene, material: extFrontMat, renderTarget: rtScene, priority: 3 },
+    { id: 'bright', label: 'composer:bright', object: brightQuad, camera: blitCam, targetScene: blitScene, material: brightMat, renderTarget: rtBloomA, priority: 4 },
+    { id: 'blur', label: 'composer:blur', object: blurQuad, camera: blitCam, targetScene: blitScene, material: blurMat, renderTarget: rtBloomA, priority: 5 },
+    { id: 'bloom', label: 'composer:bloom', object: bloomQuad, camera: blitCam, targetScene: blitScene, material: bloomMat, renderTarget: null, priority: 6 },
+    { id: 'ray', label: 'composer:ray', object: rayQuad, camera: blitCam, targetScene: blitScene, material: rayMat, renderTarget: rtRay, priority: 7 },
+    { id: 'over', label: 'composer:over', object: overQuad, camera: blitCam, targetScene: blitScene, material: overMat, renderTarget: rtScene, priority: 8 },
+    { id: 'copy', label: 'composer:copy', object: copyQuad, camera: blitCam, targetScene: blitScene, material: copyMat, renderTarget: null, priority: 9 },
+    { id: 'accumBlend', label: 'composer:accumBlend', object: accumBlendQuad, camera: blitCam, targetScene: blitScene, material: accumBlendMat, renderTarget: rtScene, priority: 10 },
+    { id: 'accumResolve', label: 'composer:accumResolve', object: accumResolveQuad, camera: blitCam, targetScene: blitScene, material: accumResolveMat, renderTarget: null, priority: 11 },
+  ]);
+
+  const prewarmShadersStep = (renderer: THREE.WebGLRenderer, maxPerFrame = 1) => {
+    const r = shaderPrewarmer.step(renderer, maxPerFrame);
+    return { compiled: r.compiled, remaining: r.remaining, done: r.done };
+  };
+
+  const quadRenderTarget = (q: THREE.Mesh, postOn: boolean): THREE.WebGLRenderTarget | null => {
+    if (q === brightQuad || q === blurQuad) return rtBloomA;
+    if (q === rayQuad) return rtRay;
+    if (q === bloomQuad || q === copyQuad || q === accumResolveQuad) return null;
+    if (q === accumBlendQuad) return rtScene;
+    return postOn ? rtScene : null;
+  };
+
+  /** 이번 renderTo 프레임에 필요한 합성기 쿼드 중 아직 링크되지 않은 셰이더 목록을 찾습니다. */
+  const findPendingQuads = (
+    renderer: THREE.WebGLRenderer,
+    softPath: boolean,
+    postOn: boolean,
+  ): THREE.Mesh[] => {
+    const needed: THREE.Mesh[] = [];
+    if (externalSky) {
+      needed.push(opaqueQuad, extMaskQuad);
+      if (terrainDistOn) needed.push(extFrontQuad);
+    } else if (softPath) {
+      needed.push(opaqueQuad, overQuad);
+    }
+    if (postOn) {
+      needed.push(brightQuad, bloomQuad);
+      if (bloom.strength > 0.001) needed.push(blurQuad);
+      if (softPath && !interacting && rays.strength > 0.001 && sunDirWorld !== null) needed.push(rayQuad);
+    }
+    if (pixelRows > 0) needed.push(copyQuad);
+    const pending: THREE.Mesh[] = [];
+    for (let i = 0; i < needed.length; i++) {
+      const q = needed[i];
+      if (!isMaterialCompiled(renderer, q.material as THREE.Material)) pending.push(q);
+    }
+    return pending;
+  };
+
   const blit = (renderer: THREE.WebGLRenderer, mesh: THREE.Mesh, tex: THREE.Texture) => {
     const uni = (mesh.material as THREE.ShaderMaterial).uniforms;
     uni.uTex.value = tex;
@@ -1031,6 +1101,20 @@ export function createSceneComposer(
       !externalSky &&
       (bloom.strength > 0.001 ||
         (softPath && rays.strength > 0.001 && sunDirWorld !== null));
+    deferredLastFrame = false;
+    // 분할 컴파일이 켜져 있고 직전 프레임 결과가 이미 화면에 있으면,
+    // 새 패스 체인이 여러 셰이더를 한꺼번에 링크하려 할 때 이번 프레임에는 1개만 링크하고 이전 결과를 유지합니다.
+    if (staggeredCompile && !targetOverride && hasRenderedToScreen) {
+      const pending = findPendingQuads(renderer, softPath, postOn);
+      if (pending.length > 1) {
+        compileSingleMaterial(renderer, pending[0], blitCam, blitScene, pending[0].material as THREE.Material, quadRenderTarget(pending[0], postOn));
+        deferredLastFrame = true;
+        camera.layers.mask = prevMask;
+        renderer.autoClear = prevAutoClear;
+        renderer.setRenderTarget(prevTarget);
+        return;
+      }
+    }
     // 도트 모드면 화면 대신 도트 버퍼가 마지막 출력입니다(끝에서 최근접으로 늘림).
     const finalTarget = targetOverride ?? (pixelRows > 0 ? rtPixel : null);
     const sceneTarget = postOn ? rtScene : finalTarget;
@@ -1192,6 +1276,8 @@ export function createSceneComposer(
       copyMat.uniforms.uFactor.value = pixelFactor;
       blit(renderer, copyQuad, rtPixel.texture);
     }
+
+    if (!targetOverride) hasRenderedToScreen = true;
 
     camera.layers.mask = prevMask;
     renderer.autoClear = prevAutoClear;
@@ -1388,6 +1474,9 @@ export function createSceneComposer(
     renderAccumStep,
     resolveAccumulation,
     endAccumulation,
+    setStaggeredCompile: (enabled: boolean) => { staggeredCompile = !!enabled; },
+    prewarmShadersStep,
+    wasDeferredForCompile: () => deferredLastFrame,
     setTerrainDistance: (on: boolean) => {
       if (terrainDistOn !== !!on) lastTerrainPassKey = '';
       terrainDistOn = !!on;
@@ -1504,6 +1593,8 @@ export interface SkyPostCanvasParams {
   dither: number;
   sceneIn: Float32Array;
   rayIn?: Float32Array | null;
+  gen?: number;
+  cancelled?: () => boolean;
 }
 
 /** JS 참조 구현 — SceneComposerShaders 2D 후처리(BRIGHT → 5탭 가우시안 H+V → BLOOM+RAY → sRGB+DITHER). C++ canvasSkyPostProcess 와 바이트 동일. */
@@ -1647,9 +1738,11 @@ export function composeSkyPostCanvasJs(params: SkyPostCanvasParams): Float32Arra
   return out;
 }
 
-/** C++ 네이티브 우선 2D 후처리 합성(실패·미지원 시 JS 폴백, 결과 바이트 동일). */
-export async function composeSkyPostCanvasAsync(params: SkyPostCanvasParams): Promise<Float32Array> {
+/** C++ 네이티브 우선 2D 후처리 합성(취소 시 null, 미지원/실패 시 JS 폴백, 결과 바이트 동일). */
+export async function composeSkyPostCanvasAsync(params: SkyPostCanvasParams): Promise<Float32Array | null> {
+  if (params.cancelled?.() || isNativeBakeGenStale('canvas', params.gen)) return null;
   const nativeOut = await nativeCanvasSkyPost(params);
+  if (params.cancelled?.() || isNativeBakeGenStale('canvas', params.gen)) return null;
   return nativeOut ?? composeSkyPostCanvasJs(params);
 }
 
@@ -1664,6 +1757,8 @@ export interface ResolveAccumCanvasParams {
   dither: number;
   accumIn: Float32Array;
   baseIn?: Float32Array | null;
+  gen?: number;
+  cancelled?: () => boolean;
 }
 
 /** JS 참조 구현 — SceneComposerShaders ACCUM_RESOLVE_FRAG 동치(Asinh/ACES + 고정 지형 + Jimenez 디더). C++ canvasResolveAccumF32 와 바이트 동일. */
@@ -1711,8 +1806,10 @@ export function resolveAccumCanvasJs(params: ResolveAccumCanvasParams): Float32A
   return out;
 }
 
-/** C++ 네이티브 우선 장노출 누적 해소(실패·미지원 시 JS 폴백, 결과 바이트 동일). */
-export async function resolveAccumCanvasAsync(params: ResolveAccumCanvasParams): Promise<Float32Array> {
+/** C++ 네이티브 우선 장노출 누적 해소(취소 시 null, 미지원/실패 시 JS 폴백, 결과 바이트 동일). */
+export async function resolveAccumCanvasAsync(params: ResolveAccumCanvasParams): Promise<Float32Array | null> {
+  if (params.cancelled?.() || isNativeBakeGenStale('canvas', params.gen)) return null;
   const nativeOut = await nativeCanvasResolveAccum(params);
+  if (params.cancelled?.() || isNativeBakeGenStale('canvas', params.gen)) return null;
   return nativeOut ?? resolveAccumCanvasJs(params);
 }

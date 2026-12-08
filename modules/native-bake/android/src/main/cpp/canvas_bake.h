@@ -152,16 +152,19 @@ inline void sampleBilinearRgbaF32(
 // ─────────────────────────────────────────────────────────────────────────────
 // mode: 0 = average (누적 평균, alpha = float32(1/(count+1))), 1 = lighten (채널별 최댓값).
 // count == 0 이면 accumIn 은 nullptr 허용 (첫 프레임 복사, A=255).
-inline void canvasCompositeFrameStep(
+inline bool canvasCompositeFrameStep(
     int pixelCount, int mode, int count,
-    const float* accumIn, const uint8_t* srcRgba, float* accumOut) {
-  if (pixelCount <= 0 || !srcRgba || !accumOut) return;
+    const float* accumIn, const uint8_t* srcRgba, float* accumOut,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (pixelCount <= 0 || !srcRgba || !accumOut) return false;
+  if (cancel.isCancelled()) return false;
   const float alpha = count > 0 ? (float)(1.0 / (double)(count + 1)) : 1.0f;
   const float invAlpha = count > 0 ? (float)(1.0f - alpha) : 0.0f;
   constexpr int kChunk = 4096;
   const int chunks = (pixelCount + kChunk - 1) / kChunk;
 
-  parallelFor(chunks, [&](int ch) {
+  return parallelFor(chunks, [&](int ch) {
+    if (cancel.isCancelled()) return;
     const int p0 = ch * kChunk;
     const int p1 = std::min(pixelCount, p0 + kChunk);
     int p = p0;
@@ -232,15 +235,19 @@ inline void canvasCompositeFrameStep(
       }
       accumOut[o + 3] = 255.0f;
     }
-  });
+  }, cancel);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 2a. float32(0..255) 누적 캔버스 → RGBA8(Uint8) 변환 (frameComposite.ts saveToFile)
 // ─────────────────────────────────────────────────────────────────────────────
-inline void canvasFloatToRgba8(int w, int h, const float* accumIn, uint8_t* rgbaOut) {
-  if (w <= 0 || h <= 0 || !accumIn || !rgbaOut) return;
-  parallelFor(h, [&](int y) {
+inline bool canvasFloatToRgba8(
+    int w, int h, const float* accumIn, uint8_t* rgbaOut,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (w <= 0 || h <= 0 || !accumIn || !rgbaOut) return false;
+  if (cancel.isCancelled()) return false;
+  return parallelFor(h, [&](int y) {
+    if (cancel.isCancelled()) return;
     const size_t rowBase = (size_t)y * w * 4;
     int x = 0;
 #if CANVAS_NEON_A64
@@ -268,17 +275,19 @@ inline void canvasFloatToRgba8(int w, int h, const float* accumIn, uint8_t* rgba
       rgbaOut[o + 3] = 255;
     }
 #endif
-  });
+  }, cancel);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 2b. SceneComposer ACCUM_RESOLVE_FRAG CPU/네이티브 동치 (장노출 누적 해소)
 // ─────────────────────────────────────────────────────────────────────────────
-inline void canvasResolveAccumF32(
+inline bool canvasResolveAccumF32(
     int w, int h, int encodeAccum, int useFixedGround,
     double gain, double asinhK, double shadowLift, double dither,
-    const float* accumIn, const float* baseIn, float* outF32) {
-  if (w <= 0 || h <= 0 || !accumIn || !outF32) return;
+    const float* accumIn, const float* baseIn, float* outF32,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (w <= 0 || h <= 0 || !accumIn || !outF32) return false;
+  if (cancel.isCancelled()) return false;
   const double asinhS = asinhK > 0.0 ? canvas_detail::asinhD(asinhK) : 1.0;
   const double invGamma = 1.0 / 2.2;
   const double baseGain = std::max(1.0, gain * 0.55);
@@ -294,7 +303,8 @@ inline void canvasResolveAccumF32(
     return std::pow(canvas_detail::acesFilmD(c), invGamma);
   };
 
-  parallelFor(h, [&](int y) {
+  return parallelFor(h, [&](int y) {
+    if (cancel.isCancelled()) return;
     const double py = (double)y + 0.5;
     const size_t rowBase = (size_t)y * w * 4;
     int x = 0;
@@ -362,17 +372,19 @@ inline void canvasResolveAccumF32(
       outF32[o + 2] = (float)(disp[2] + dOff);
       outF32[o + 3] = 1.0f;
     }
-  });
+  }, cancel);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. SceneComposer 2D 후처리 합성 파이프라인 (BRIGHT → 5탭 가우시안 H+V → BLOOM+RAY → sRGB+DITHER)
 // ─────────────────────────────────────────────────────────────────────────────
-inline void canvasSkyPostProcess(
+inline bool canvasSkyPostProcess(
     int w, int h, int bloomW, int bloomH, int encodeSrgb, int hasRay,
     double bloomStrengthD, double thresholdD, double kneeD, double rayStrengthD, double ditherD,
-    const float* sceneIn, const float* rayIn, float* outF32) {
-  if (w <= 0 || h <= 0 || !sceneIn || !outF32) return;
+    const float* sceneIn, const float* rayIn, float* outF32,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (w <= 0 || h <= 0 || !sceneIn || !outF32) return false;
+  if (cancel.isCancelled()) return false;
   const float bloomStrength = (float)bloomStrengthD;
   const float threshold = (float)thresholdD;
   const float knee = (float)kneeD;
@@ -391,7 +403,8 @@ inline void canvasSkyPostProcess(
     // Stage 1: BRIGHT_FRAG (소프트 무릎 추출)
     const float twoKnee = 2.0f * knee;
     const float fourKneeEps = 4.0f * knee + 1e-5f;
-    parallelFor(bloomH, [&](int y) {
+    if (!parallelFor(bloomH, [&](int y) {
+      if (cancel.isCancelled()) return;
       const float uvY = ((float)y + 0.5f) / (float)bloomH;
       const size_t rowBase = (size_t)y * bloomW * 4;
       for (int x = 0; x < bloomW; x++) {
@@ -412,7 +425,7 @@ inline void canvasSkyPostProcess(
         bloomA[o + 2] = b * contrib;
         bloomA[o + 3] = 1.0f;
       }
-    });
+    }, cancel)) return false;
 
     // Stage 2: BLUR_FRAG (5탭 분리 가능 가우시안: 가로 → 세로)
     constexpr float kW0 = 0.2270270270f;
@@ -424,7 +437,8 @@ inline void canvasSkyPostProcess(
     const float stepX = 1.0f / (float)bloomW;
     const float off1X = stepX * kOff1;
     const float off2X = stepX * kOff2;
-    parallelFor(bloomH, [&](int y) {
+    if (!parallelFor(bloomH, [&](int y) {
+      if (cancel.isCancelled()) return;
       const float uvY = ((float)y + 0.5f) / (float)bloomH;
       const size_t rowBase = (size_t)y * bloomW * 4;
 #if CANVAS_NEON_A64
@@ -465,12 +479,13 @@ inline void canvasSkyPostProcess(
         bloomB[o + 3] = 1.0f;
 #endif
       }
-    });
+    }, cancel)) return false;
 
     const float stepY = 1.0f / (float)bloomH;
     const float off1Y = stepY * kOff1;
     const float off2Y = stepY * kOff2;
-    parallelFor(bloomH, [&](int y) {
+    if (!parallelFor(bloomH, [&](int y) {
+      if (cancel.isCancelled()) return;
       const float uvY = ((float)y + 0.5f) / (float)bloomH;
       const size_t rowBase = (size_t)y * bloomW * 4;
 #if CANVAS_NEON_A64
@@ -511,11 +526,12 @@ inline void canvasSkyPostProcess(
         bloomA[o + 3] = 1.0f;
 #endif
       }
-    });
+    }, cancel)) return false;
   }
 
   // Stage 3: BLOOM_COMPOSITE_FRAG + SRGB_ENCODE_GLSL + DITHER_GLSL
-  parallelFor(h, [&](int y) {
+  return parallelFor(h, [&](int y) {
+    if (cancel.isCancelled()) return;
     const float uvY = ((float)y + 0.5f) / (float)h;
     const double py = (double)y + 0.5;
     const size_t rowBase = (size_t)y * w * 4;
@@ -626,16 +642,20 @@ inline void canvasSkyPostProcess(
       outF32[o + 3] = 1.0f;
     }
 #endif
-  });
+  }, cancel);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. CloudTopView 2×2 미리곱 알파 다운샘플링 (CloudTopView.ts)
 // ─────────────────────────────────────────────────────────────────────────────
-inline void canvasDownsamplePremul2x2(int size, const uint8_t* rawRgba, uint8_t* outRgba) {
-  if (size <= 0 || !rawRgba || !outRgba) return;
+inline bool canvasDownsamplePremul2x2(
+    int size, const uint8_t* rawRgba, uint8_t* outRgba,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (size <= 0 || !rawRgba || !outRgba) return false;
+  if (cancel.isCancelled()) return false;
   const int big = size * 2;
-  parallelFor(size, [&](int y) {
+  return parallelFor(size, [&](int y) {
+    if (cancel.isCancelled()) return;
     const uint8_t* row0 = rawRgba + (size_t)(y * 2) * big * 4;
     const uint8_t* row1 = rawRgba + (size_t)(y * 2 + 1) * big * 4;
     uint8_t* dstRow = outRgba + (size_t)y * size * 4;
@@ -699,7 +719,7 @@ inline void canvasDownsamplePremul2x2(int size, const uint8_t* rawRgba, uint8_t*
       }
       dstRow[o + 3] = (uint8_t)((a + 2u) >> 2);
     }
-  });
+  }, cancel);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -707,12 +727,14 @@ inline void canvasDownsamplePremul2x2(int size, const uint8_t* rawRgba, uint8_t*
 // ─────────────────────────────────────────────────────────────────────────────
 // covers 레이아웃: [3 * azSteps * elevCount] (0=low, 1=mid, 2=high).
 // hasLayer[3]: 해당 층 표본 유무 (0/1).
-inline void canvasCloudShadowMap(
+inline bool canvasCloudShadowMap(
     int px, int azSteps, int elevCount, const int hasLayer[3],
     double halfM, double sunAltDeg, double sunAzDeg, const double tau[3],
     const double* elevs, const double* covers,
-    uint8_t* rgbaOut, float* relTransOut) {
-  if (px <= 0 || azSteps <= 0 || elevCount <= 0 || !elevs || !covers || !rgbaOut || !relTransOut) return;
+    uint8_t* rgbaOut, float* relTransOut,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (px <= 0 || azSteps <= 0 || elevCount <= 0 || !elevs || !covers || !rgbaOut || !relTransOut) return false;
+  if (cancel.isCancelled()) return false;
 
   constexpr double kLayerAltM[3] = { 1500.0, 4500.0, 10000.0 };
   const double elevMin = elevs[0];
@@ -778,7 +800,8 @@ inline void canvasCloudShadowMap(
   const double step = (2.0 * halfM) / (double)px;
   constexpr double kScale = 255.0 / 4.0;
 
-  parallelFor(px, [&](int j) {
+  return parallelFor(px, [&](int j) {
+    if (cancel.isCancelled()) return;
     const double southM = -halfM + ((double)j + 0.5) * step;
     const size_t rowPx = (size_t)j * px;
     int i = 0;
@@ -814,18 +837,22 @@ inline void canvasCloudShadowMap(
       const size_t o = (rowPx + i) * 4;
       rgbaOut[o] = v; rgbaOut[o + 1] = v; rgbaOut[o + 2] = v; rgbaOut[o + 3] = 255;
     }
-  });
+  }, cancel);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 6a. RGBA8 → Rec.709 휘도 float32 변환 (photoPipeline.ts / arVision.ts)
 // ─────────────────────────────────────────────────────────────────────────────
-inline void canvasRgbaToLumaF32(int pixelCount, const uint8_t* rgbaIn, float* lumaOut) {
-  if (pixelCount <= 0 || !rgbaIn || !lumaOut) return;
+inline bool canvasRgbaToLumaF32(
+    int pixelCount, const uint8_t* rgbaIn, float* lumaOut,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (pixelCount <= 0 || !rgbaIn || !lumaOut) return false;
+  if (cancel.isCancelled()) return false;
   constexpr int kChunk = 4096;
   const int chunks = (pixelCount + kChunk - 1) / kChunk;
 
-  parallelFor(chunks, [&](int ch) {
+  return parallelFor(chunks, [&](int ch) {
+    if (cancel.isCancelled()) return;
     const int p0 = ch * kChunk;
     const int p1 = std::min(pixelCount, p0 + kChunk);
     int p = p0;
@@ -871,7 +898,7 @@ inline void canvasRgbaToLumaF32(int pixelCount, const uint8_t* rgbaIn, float* lu
       const size_t o = (size_t)p * 4;
       lumaOut[p] = (float)((0.2126 * rgbaIn[o] + 0.7152 * rgbaIn[o + 1] + 0.0722 * rgbaIn[o + 2]) / 255.0);
     }
-  });
+  }, cancel);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -882,10 +909,12 @@ inline void canvasRgbaToLumaF32(int pixelCount, const uint8_t* rgbaIn, float* lu
 //   0: gnd, 1: cpl, 2: dehazeEffT, 3: ridgeBandIdx, 4: ridgeEdge,
 //   5: lpWeight, 6: dollyDu, 7: dollyDv, 8: coc, 9: depth
 // outBytes 레이아웃 (3 * gridW * gridH * 4 bytes): [maskA, maskB, geom]
-inline void canvasPackOpticalMasks(
+inline bool canvasPackOpticalMasks(
     int gridW, int gridH, int horizonCols, int flagsMask,
-    const float* horizonYNorm, const float* grids, uint8_t* outBytes) {
-  if (gridW <= 0 || gridH <= 0 || horizonCols <= 0 || !horizonYNorm || !grids || !outBytes) return;
+    const float* horizonYNorm, const float* grids, uint8_t* outBytes,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (gridW <= 0 || gridH <= 0 || horizonCols <= 0 || !horizonYNorm || !grids || !outBytes) return false;
+  if (cancel.isCancelled()) return false;
   const size_t nCells = (size_t)gridW * gridH;
   const float* gndGrid = grids + 0 * nCells;
   const float* cplGrid = grids + 1 * nCells;
@@ -929,7 +958,8 @@ inline void canvasPackOpticalMasks(
     return (uint8_t)std::floor(canvas_detail::clampD(v, 0.0, 1.0) * 255.0 + 0.5);
   };
 
-  parallelFor(gridH, [&](int y) {
+  return parallelFor(gridH, [&](int y) {
+    if (cancel.isCancelled()) return;
     const double v = ((double)y + 0.5) / (double)gridH;
     for (int x = 0; x < gridW; x++) {
       const double u = ((double)x + 0.5) / (double)gridW;
@@ -999,7 +1029,7 @@ inline void canvasPackOpticalMasks(
       geom[o + 3] = isGround ? 0 : 255;
 #endif
     }
-  });
+  }, cancel);
 }
 
 } // namespace bake

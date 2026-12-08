@@ -10,7 +10,7 @@
 import { ClampToEdgeWrapping, Data3DTexture, DataUtils, HalfFloatType, LinearFilter, RedFormat, RepeatWrapping, Vector2, Vector4 } from 'three';
 import { computeRawWaveOnWorklet } from './skyWorklet';
 import { mulberry32 as rng } from '../../utils/math';
-import { hasNativeWaveBakeProfile, nativeWaveBakeProfile, nativeWaveRaw } from '../../../modules/native-bake';
+import { hasNativeWaveBakeProfile, isNativeBakeGenStale, nativeWaveBakeProfile, nativeWaveRaw } from '../../../modules/native-bake';
 import { perfMark } from '../../utils/perf/appPerf';
 
 export interface WaveParams {
@@ -650,13 +650,14 @@ const rawWaveInflight = new Map<string, Promise<Float32Array | null>>();
 function startRawWave(
   setup: ReturnType<typeof buildWaveSetup>,
   cancelled?: () => boolean,
+  gen?: number,
 ): Promise<Float32Array | null> {
   const len = setup.n * setup.n * (setup.nz + 1);
   const hit = getCachedRawWave(setup.rawKey, len);
   if (hit) return Promise.resolve(hit);
   let pr = rawWaveInflight.get(setup.rawKey);
   if (!pr) {
-    if (cancelled?.()) return Promise.resolve(null);
+    if (cancelled?.() || isNativeBakeGenStale('wave', gen)) return Promise.resolve(null);
     const runWorklet = () => computeRawWaveOnWorklet({
       n: setup.n, nz: setup.nz, half: setup.half, zb: setup.zb, zMin: setup.zMin, zMax: setup.zMax,
       nWarp: setup.nWarp, nAll: setup.nAll,
@@ -664,13 +665,14 @@ function startRawWave(
       wEx: setup.wEx, wEy: setup.wEy, wEz: setup.wEz, wAmp: setup.wAmp,
     });
     pr = (async () => {
-      if (cancelled?.()) return null;
+      if (cancelled?.() || isNativeBakeGenStale('wave', gen)) return null;
       const t0 = Date.now();
-      let raw: Float32Array | null = await nativeWaveRaw(setup);
+      let raw: Float32Array | null = await nativeWaveRaw(setup, gen);
+      if (cancelled?.() || isNativeBakeGenStale('wave', gen)) return null;
       if (raw) {
         perfMark('파동장:네이티브 원시파동', { 칸: `${setup.n}x${setup.n}x${setup.nz}`, ms: Date.now() - t0 });
       } else {
-        if (cancelled?.()) return null;
+        if (cancelled?.() || isNativeBakeGenStale('wave', gen)) return null;
         raw = await runWorklet();
       }
       if (raw) setCachedRawWave(setup.rawKey, raw);
@@ -730,13 +732,14 @@ export async function bakeWaveFieldAsync(
   budgetMs: number | (() => number) = 12,
   restMs = 0,
   shouldPause?: () => boolean,
+  gen?: number,
 ): Promise<WaveField | null> {
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
   const t0 = Date.now();
   const budget = typeof budgetMs === 'function' ? budgetMs : () => budgetMs;
   const setup = input.profile && input.profile.length > 0 ? buildWaveSetup(input) : undefined;
   if (setup) {
-    if (cancelled()) return null;
+    if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
     const { p, W, AMP, zMin, zMax, n, nz, half } = setup;
     const nat = await nativeWaveBakeProfile(setup, {
       cover: p.cover,
@@ -749,8 +752,8 @@ export async function bakeWaveFieldAsync(
       baseM: p.baseM,
       thickM: p.thickM,
       profile: p.profile,
-    });
-    if (cancelled()) return null;
+    }, gen);
+    if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
     if (nat) {
       const bakeMs = Date.now() - t0;
       perfMark('파동장:네이티브 프로파일 전체', { 칸: `${n}x${n}x${nz}`, ms: bakeMs });
@@ -785,9 +788,9 @@ export async function bakeWaveFieldAsync(
     }
   }
   if (setup) {
-    if (cancelled()) return null;
-    await startRawWave(setup, cancelled);
-    if (cancelled()) return null;
+    if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
+    await startRawWave(setup, cancelled, gen);
+    if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
   }
   if (cancelled()) return null;
   const g = bakeWaveFieldSteps(input, setup);

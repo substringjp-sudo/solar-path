@@ -1534,13 +1534,15 @@ function packWeatherForNative(
 async function nativePrecomputeStratiform(
   layers: (GenusLayer | null)[], S: number, tileKm: number, seed: number, flow: FlowSceneParams | null,
   cancelled: () => boolean = () => false,
+  gen?: number,
 ): Promise<Map<number, Float32Array> | undefined> {
   if (!flow || cancelled()) return undefined;
   let nb: typeof import('../../../modules/native-bake');
   try { nb = require('../../../modules/native-bake'); } catch { return undefined; }
+  if (nb.isNativeBakeGenStale('weather', gen)) return undefined;
   const out = new Map<number, Float32Array>();
   for (let k = 0; k < layers.length; k++) {
-    if (cancelled()) return undefined;
+    if (cancelled() || nb.isNativeBakeGenStale('weather', gen)) return undefined;
     const L = layers[k];
     if (!L || !(L.cover > 0) || k > 3) continue;
     if (!((fp(L, 'flow') ?? 0) > 0) || !((fp(L, 'flowLaminar') ?? 0) > 0)) continue;
@@ -1548,11 +1550,11 @@ async function nativePrecomputeStratiform(
     const o = (L.opts ?? {}) as Record<string, number | undefined>;
     const fSeed = (fp(L, 'flowSeed') ?? seed) + k * 101;
     // 이미 취소된 요청은 네이티브 대기열에 올리지 않습니다.
-    if (cancelled()) return undefined;
+    if (cancelled() || nb.isNativeBakeGenStale('weather', gen)) return undefined;
     const raw = L.genus === 'ci'
-      ? await nb.nativeCirrusRaw(S, tileKm, fSeed, o.shearU ?? 0, o.shearV ?? 0, o.shearDzKm ?? 2, o.flowN ?? 0.01, o.windU ?? 0, o.windV ?? 0, param(L, 'windDeg') ?? 30, fp(L, 'flowVeil') ?? 0.25)
-      : await nb.nativeStratiformRaw(S, tileKm, fSeed, o.shearU ?? 0, o.shearV ?? 0, o.shearDzKm ?? 2, o.flowN ?? 0.01, o.windU ?? 0, o.windV ?? 0);
-    if (cancelled()) return undefined;
+      ? await nb.nativeCirrusRaw(S, tileKm, fSeed, o.shearU ?? 0, o.shearV ?? 0, o.shearDzKm ?? 2, o.flowN ?? 0.01, o.windU ?? 0, o.windV ?? 0, param(L, 'windDeg') ?? 30, fp(L, 'flowVeil') ?? 0.25, gen)
+      : await nb.nativeStratiformRaw(S, tileKm, fSeed, o.shearU ?? 0, o.shearV ?? 0, o.shearDzKm ?? 2, o.flowN ?? 0.01, o.windU ?? 0, o.windV ?? 0, gen);
+    if (cancelled() || nb.isNativeBakeGenStale('weather', gen)) return undefined;
     if (raw) out.set(k, raw);
   }
   return out.size ? out : undefined;
@@ -1566,6 +1568,7 @@ export async function makeGenusWeatherAsync(
   layers: (GenusLayer | null)[], S = 256, tileKm = 24, seed = 7, plainCover: number[] = [],
   sliceMs: number | (() => number) = 16, cancelled: () => boolean = () => false, flow: FlowSceneParams | null = null,
   restMs = 0, shouldPause?: () => boolean, onProgress?: (frac: number) => void,
+  gen?: number,
 ): Promise<DataTexture | null> {
   if (cancelled()) return null;
   // 조각 길이는 함수로도 받음 — 미리 굽기가 끄는 동안 짧게, 손을 떼면 길게(같은 굽기를 이어서).
@@ -1579,11 +1582,12 @@ export async function makeGenusWeatherAsync(
   let skipMask = 0;
   try {
     const nb = require('../../../modules/native-bake') as typeof import('../../../modules/native-bake');
+    if (nb.isNativeBakeGenStale('weather', gen)) return null;
     const tNatAll = Date.now();
     const packed = packWeatherForNative(layers, tileKm, seed, plainCover, flow);
-    if (cancelled()) return null;
-    const natRes = await nb.nativeBakeWeatherRaw(S, packed.scalars, packed.layerSpecs);
-    if (cancelled()) return null;
+    if (cancelled() || nb.isNativeBakeGenStale('weather', gen)) return null;
+    const natRes = await nb.nativeBakeWeatherRaw(S, packed.scalars, packed.layerSpecs, gen);
+    if (cancelled() || nb.isNativeBakeGenStale('weather', gen)) return null;
     if (natRes) {
       const natMs = Date.now() - tNatAll;
       data.set(natRes.rgba);
@@ -1606,7 +1610,7 @@ export async function makeGenusWeatherAsync(
   // 2순위 (구버전 네이티브 또는 일부 non-flow 층 남음): 판구름/권운 원시장 선계산 + 남은 채널 JS 계산
   if (cancelled()) return null;
   const tNative = Date.now();
-  const preRaw = await nativePrecomputeStratiform(layers, S, tileKm, seed, flow, cancelled);
+  const preRaw = await nativePrecomputeStratiform(layers, S, tileKm, seed, flow, cancelled, gen);
   if (cancelled()) return null;
   if (preRaw) perfMark('날씨굽기:네이티브 판구름', { ms: Date.now() - tNative, 층: Array.from(preRaw.keys()).join(','), S });
   const it = genusWeatherSteps(data, layers, S, tileKm, seed, plainCover, flow, stats, preRaw, skipMask);

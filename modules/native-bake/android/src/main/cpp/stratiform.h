@@ -140,7 +140,11 @@ struct SpectralNoise {
 };
 
 // out: S*S float. su/sv/dzKm/flowN/wu/wv 는 JS 가 `?? 기본값` 까지 풀어 넘김(클램프는 여기서 JS 와 같게).
-inline void stratiformRaw(int S, double tileKm, double seed, double su, double sv, double shearDzKm, double flowN, double wu, double wv, float* out) {
+// 완료하면 true, 세대 변경으로 조기 취소되면 false.
+inline bool stratiformRaw(
+    int S, double tileKm, double seed, double su, double sv, double shearDzKm, double flowN,
+    double wu, double wv, float* out, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   double dzKm = std::max(0.3, shearDzKm);
   double dU = std::hypot(su, sv) / 3.6;
   double N = std::min(0.03, std::max(0.003, flowN));
@@ -157,6 +161,7 @@ inline void stratiformRaw(int S, double tileKm, double seed, double su, double s
   std::vector<float> warpDu((size_t)WG * WG), warpDv((size_t)WG * WG);
   double waM = 0.14 + 0.05 * jetW, waS = 0.05 * jetW;
   for (int gy = 0; gy < WG; gy++) {
+    if (cancel.isCancelled()) return false;
     double v0 = (double)gy / WG;
     for (int gx = 0; gx < WG; gx++) {
       double u0 = (double)gx / WG; int idx = gy * WG + gx;
@@ -174,7 +179,8 @@ inline void stratiformRaw(int S, double tileKm, double seed, double su, double s
   double kk = std::max(1.0, jsRound(tileKm / lamKm / std::hypot((double)a, (double)b)));
   double wA = 0.12 * smoothstep(3, 0.5, Ri);
   double ph = Rng(seed + 5).next() * 6.2832;
-  parallelFor(S, [&](int y) {
+  return parallelFor(S, [&](int y) {
+    if (cancel.isCancelled()) return;
     for (int x = 0; x < S; x++) {
       double u0 = (x + 0.5) / S, v0 = (y + 0.5) / S;
       double u = u0 + bilinearPow2(warpDu, WG, WM, u0, v0);
@@ -196,14 +202,16 @@ inline void stratiformRaw(int S, double tileKm, double seed, double su, double s
       double w = wA > 0 ? wA * (0.5 + 0.5 * std::cos(6.2831853 * kk * (a * u + b * v) + ph)) : 0;
       out[(size_t)y * S + x] = (float)(o + w * (0.35 + 0.65 * m));
     }
-  });
+  }, cancel);
 }
 
 // 권운(ci) 원시장 — cloudGenus.ts 의 cirrusField 를 그대로 이식.
-inline void cirrusRaw(
+// 완료하면 true, 세대 변경으로 조기 취소되면 false.
+inline bool cirrusRaw(
     int S, double tileKm, double seed, double su, double sv,
     double shearDzKm, double flowN, double wu, double wv,
-    double fbDeg, double veilIn, float* out) {
+    double fbDeg, double veilIn, float* out, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   double dzKm = std::max(0.3, shearDzKm);
   double dU = std::hypot(su, sv) / 3.6;
   double wSpd = std::hypot(wu, wv) / 3.6;
@@ -225,6 +233,7 @@ inline void cirrusRaw(
   const int WG = 64, WM = 63;
   std::vector<float> warpDu((size_t)WG * WG), warpDv((size_t)WG * WG), moistG((size_t)WG * WG);
   for (int gy = 0; gy < WG; gy++) {
+    if (cancel.isCancelled()) return false;
     double v0 = (double)gy / WG;
     for (int gx = 0; gx < WG; gx++) {
       double u0 = (double)gx / WG; int p = gy * WG + gx;
@@ -262,7 +271,8 @@ inline void cirrusRaw(
   bool needSheet = veil > 1e-4;
   bool needFilament = veil < 0.9999;
 
-  parallelFor(S, [&](int y) {
+  return parallelFor(S, [&](int y) {
+    if (cancel.isCancelled()) return;
     for (int x = 0; x < S; x++) {
       double u0 = (x + 0.5) / S, v0 = (y + 0.5) / S;
       double u = u0 + bilinearPow2(warpDu, WG, WM, u0, v0);
@@ -317,7 +327,7 @@ inline void cirrusRaw(
       double w = wA > 0 ? wA * (0.5 + 0.5 * std::cos(6.2831853 * kk * (sa * u + sb * v) + ph)) : 0.0;
       out[(size_t)y * S + x] = (float)(filament + (sheet - filament) * veil + w * (0.35 + 0.65 * m));
     }
-  });
+  }, cancel);
 }
 
 }  // namespace bake

@@ -222,7 +222,9 @@ struct ChunkBuffers {
 inline std::vector<uint8_t> buildMergedBuildingsPacked(
     int elemCount,
     double centerLat, double centerLon, double maxRadiusM,
-    const double* elemMeta, const double* elemCoords, size_t totalCoordDoubles) {
+    const double* elemMeta, const double* elemCoords, size_t totalCoordDoubles,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return {};
   if (elemCount <= 0) {
     std::vector<uint8_t> empty(16, 0);
     return empty;
@@ -246,7 +248,7 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
   int nChunks = std::min(bakeCores(), std::max(1, elemCount / 64));
   std::vector<bld_detail::ChunkBuffers> chunks(nChunks);
 
-  parallelFor(nChunks, [&](int cid) {
+  bool ok = parallelFor(nChunks, [&](int cid) {
     int e0 = (int)((int64_t)cid * elemCount / nChunks);
     int e1 = (int)((int64_t)(cid + 1) * elemCount / nChunks);
     auto& out = chunks[cid];
@@ -254,6 +256,7 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
     std::vector<int> roofTris;
 
     for (int ei = e0; ei < e1; ei++) {
+      if ((ei & 15) == 0 && cancel.isCancelled()) return;
       const double* meta = elemMeta + (size_t)ei * 7;
       int ptCount = (int)meta[0];
       if (ptCount < 3) continue;
@@ -494,7 +497,8 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
       out.pRingLen.push_back((uint32_t)oriented.size());
       out.buildingCount++;
     }
-  });
+  }, cancel);
+  if (!ok || cancel.isCancelled()) return {};
 
   uint32_t totalBld = 0, totalVert = 0, totalRingPts = 0;
   for (const auto& c : chunks) {

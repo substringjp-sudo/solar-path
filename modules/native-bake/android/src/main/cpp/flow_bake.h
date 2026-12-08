@@ -98,10 +98,10 @@ inline void fft1WithPlan(const FftPlan1D& plan, double* re, double* im, int off,
   }
 }
 
-inline void fft2(double* re, double* im, int n, bool inverse) {
+inline bool fft2(double* re, double* im, int n, bool inverse, const CancelToken& cancel = CancelToken::none()) {
   const FftPlan1D& plan = getFftPlan(n);
-  parallelFor(n, [&](int y) { fft1WithPlan(plan, re, im, y * n, 1, n, inverse); });
-  parallelFor(n, [&](int x) { fft1WithPlan(plan, re, im, x, n, n, inverse); });
+  if (!parallelFor(n, [&](int y) { fft1WithPlan(plan, re, im, y * n, 1, n, inverse); }, cancel)) return false;
+  return parallelFor(n, [&](int x) { fft1WithPlan(plan, re, im, x, n, n, inverse); }, cancel);
 }
 
 inline double bilinearPeriodic(const float* F, int n, double u, double v) {
@@ -132,34 +132,36 @@ inline void standardize(float* A, int n) {
   for (int i = 0; i < n; i++) A[i] = (float)(((double)A[i] - m) / s);
 }
 
-inline void poissonInto(const float* zeta, int n, const double* KK, double* re, double* im, float* psi) {
+inline bool poissonInto(const float* zeta, int n, const double* KK, double* re, double* im, float* psi, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   int n2 = n * n;
   for (int i = 0; i < n2; i++) { re[i] = zeta[i]; im[i] = 0.0; }
-  fft2(re, im, n, false);
+  if (!fft2(re, im, n, false, cancel)) return false;
   for (int i = 0; i < n2; i++) {
     double kk = KK[i];
     if (kk > 0.0) { re[i] /= -kk; im[i] /= -kk; }
     else { re[i] = 0.0; im[i] = 0.0; }
   }
-  fft2(re, im, n, true);
+  if (!fft2(re, im, n, true, cancel)) return false;
   for (int i = 0; i < n2; i++) psi[i] = (float)re[i];
+  return !cancel.isCancelled();
 }
 
-inline void velocityOf(const float* psi, int n, double dx, float* U, float* V) {
+inline bool velocityOf(const float* psi, int n, double dx, float* U, float* V, const CancelToken& cancel = CancelToken::none()) {
   double twoDx = 2.0 * dx;
-  parallelFor(n, [&](int j) {
+  return parallelFor(n, [&](int j) {
     int jp = (j + 1) % n, jm = (j + n - 1) % n;
     for (int i = 0; i < n; i++) {
       int ip = (i + 1) % n, im = (i + n - 1) % n;
       U[j * n + i] = (float)(-((double)psi[jp * n + i] - (double)psi[jm * n + i]) / twoDx);
       V[j * n + i] = (float)(((double)psi[j * n + ip] - (double)psi[j * n + im]) / twoDx);
     }
-  });
+  }, cancel);
 }
 
-inline void distortionRatios(const float* DX, const float* DY, int n, float* out) {
+inline bool distortionRatios(const float* DX, const float* DY, int n, float* out, const CancelToken& cancel = CancelToken::none()) {
   double h = (double)n / 2.0;
-  parallelFor(n, [&](int j) {
+  return parallelFor(n, [&](int j) {
     int jp = ((j + 1) % n) * n, jm = ((j + n - 1) % n) * n, jr = j * n;
     for (int i = 0; i < n; i++) {
       int ip = (i + 1) % n, im = (i + n - 1) % n;
@@ -171,7 +173,7 @@ inline void distortionRatios(const float* DX, const float* DY, int n, float* out
       double R = 0.5 * std::sqrt((a - d) * (a - d) + (c + b) * (c + b));
       out[jr + i] = (float)((Q + R) / std::max(1e-6, std::abs(Q - R)));
     }
-  });
+  }, cancel);
 }
 
 // ───── 정확한 순위 분위수 (quantileHist & quantileSort) ─────
@@ -242,7 +244,8 @@ inline double quantileSort(const float* f, int len, double q) {
 }
 
 // ───── 순위 정규화 ─────
-inline void rankNormalize(const float* f, int len, double th, double gamma, float* out, int bins = 4096) {
+inline bool rankNormalize(const float* f, int len, double th, double gamma, float* out, int bins = 4096, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   double lo = std::numeric_limits<double>::infinity();
   double hi = -std::numeric_limits<double>::infinity();
   int n = 0;
@@ -250,7 +253,7 @@ inline void rankNormalize(const float* f, int len, double th, double gamma, floa
     double v = f[i];
     if (v > th) { n++; if (v < lo) lo = v; if (v > hi) hi = v; }
   }
-  if (n == 0) { std::fill(out, out + len, 0.0f); return; }
+  if (n == 0) { std::fill(out, out + len, 0.0f); return !cancel.isCancelled(); }
   double span = std::max(hi - lo, 1e-12);
   std::vector<int32_t> cnt(bins, 0);
   for (int i = 0; i < len; i++) {
@@ -264,7 +267,7 @@ inline void rankNormalize(const float* f, int len, double th, double gamma, floa
   for (int b = 0; b < bins; b++) cum[b + 1] = cum[b] + cnt[b];
   const int* cntP = cnt.data();
   const double* cumP = cum.data();
-  parallelFor(len >= 4096 ? 64 : 1, [&](int blk) {
+  return parallelFor(len >= 4096 ? 64 : 1, [&](int blk) {
     int nBlk = len >= 4096 ? 64 : 1;
     int i0 = (int)((int64_t)blk * len / nBlk);
     int i1 = (int)((int64_t)(blk + 1) * len / nBlk);
@@ -279,38 +282,45 @@ inline void rankNormalize(const float* f, int len, double th, double gamma, floa
         out[i] = (float)std::pow(std::min(1.0, std::max(1e-6, u)), gamma);
       }
     }
-  });
+  }, cancel);
 }
 
 // ───── 번짐(체임퍼 거리 + 잡음) ─────
-inline void growBeyondCapacity(float* f, int S, double cover) {
+inline bool growBeyondCapacity(float* f, int S, double cover, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   int len = S * S;
   int nz = 0;
   for (int i = 0; i < len; i++) if (f[i] > 0.0f) nz++;
-  if (nz == 0 || cover <= ((double)nz / len) * 0.98) return;
+  if (nz == 0 || cover <= ((double)nz / len) * 0.98) return !cancel.isCancelled();
   const float INF = 1e9f;
   std::vector<float> d(len);
   for (int i = 0; i < len; i++) d[i] = f[i] > 0.0f ? 0.0f : INF;
   auto at = [S](int x, int y) -> int { return ((y + S) % S) * S + ((x + S) % S); };
   for (int pass = 0; pass < 2; pass++) {
-    for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
-      int i = y * S + x;
-      double v = d[i];
-      v = std::min({v, (double)d[at(x - 1, y)] + 3.0, (double)d[at(x, y - 1)] + 3.0,
-                    (double)d[at(x - 1, y - 1)] + 4.0, (double)d[at(x + 1, y - 1)] + 4.0});
-      d[i] = (float)v;
+    for (int y = 0; y < S; y++) {
+      if (cancel.isCancelled()) return false;
+      for (int x = 0; x < S; x++) {
+        int i = y * S + x;
+        double v = d[i];
+        v = std::min({v, (double)d[at(x - 1, y)] + 3.0, (double)d[at(x, y - 1)] + 3.0,
+                      (double)d[at(x - 1, y - 1)] + 4.0, (double)d[at(x + 1, y - 1)] + 4.0});
+        d[i] = (float)v;
+      }
     }
-    for (int y = S - 1; y >= 0; y--) for (int x = S - 1; x >= 0; x--) {
-      int i = y * S + x;
-      double v = d[i];
-      v = std::min({v, (double)d[at(x + 1, y)] + 3.0, (double)d[at(x, y + 1)] + 3.0,
-                    (double)d[at(x + 1, y + 1)] + 4.0, (double)d[at(x - 1, y + 1)] + 4.0});
-      d[i] = (float)v;
+    for (int y = S - 1; y >= 0; y--) {
+      if (cancel.isCancelled()) return false;
+      for (int x = S - 1; x >= 0; x--) {
+        int i = y * S + x;
+        double v = d[i];
+        v = std::min({v, (double)d[at(x + 1, y)] + 3.0, (double)d[at(x, y + 1)] + 3.0,
+                      (double)d[at(x + 1, y + 1)] + 4.0, (double)d[at(x - 1, y + 1)] + 4.0});
+        d[i] = (float)v;
+      }
     }
   }
   double unit = 3.0 * S * 0.2;
   Fbm2Data jit = makeFbm2Data(16, 16, 2, 911.0, 101);
-  parallelFor(S, [&](int y) {
+  return parallelFor(S, [&](int y) {
     double vy = (y + 0.5) / S;
     for (int x = 0; x < S; x++) {
       int i = y * S + x;
@@ -318,7 +328,7 @@ inline void growBeyondCapacity(float* f, int S, double cover) {
         f[i] = (float)(-((double)d[i] + 2.9 * evalFbm2(jit, (x + 0.5) / S, vy)) / unit);
       }
     }
-  });
+  }, cancel);
 }
 
 // ───── 흐름 핵 (FlowCore) ─────
@@ -356,7 +366,8 @@ struct FlowCoreCpp {
   double s90 = 1.0, hoursUsed = 0.0, umax = 0.0, cfl = 0.0;
 };
 
-inline void computeQField(const FlowCoreParamsCpp& p, int mode, int qn, const float* Z0n, int n, float* Q0, double tileKm) {
+inline bool computeQField(const FlowCoreParamsCpp& p, int mode, int qn, const float* Z0n, int n, float* Q0, double tileKm, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   int q2 = qn * qn;
   double H = p.qH;
   double kTop = qn / 2.0;
@@ -364,59 +375,66 @@ inline void computeQField(const FlowCoreParamsCpp& p, int mode, int qn, const fl
   double dampK2 = 0.5 * sigmaNorm * sigmaNorm;
   std::vector<double> re(q2, 0.0), im(q2, 0.0);
   std::vector<float> Zq(q2);
-  parallelFor(qn, [&](int j) {
+  if (!parallelFor(qn, [&](int j) {
     double v = (j + 0.5) / qn;
     for (int i = 0; i < qn; i++) Zq[j * qn + i] = (float)bilinearPeriodic(Z0n, n, (i + 0.5) / qn, v);
-  });
+  }, cancel)) return false;
   Rng r2(p.seed * 104729.0 + 29.0 + mode * 7.0);
   if (mode == 1) {
-    for (int j = 0; j < qn; j++) for (int i = 0; i < qn; i++) {
-      int kx = i <= qn / 2 ? i : i - qn;
-      int ky = j <= qn / 2 ? j : j - qn;
-      double k = std::sqrt((double)(kx * kx + ky * ky));
-      if (k < 1.0 || k >= kTop) continue;
-      if (ky < 0 || (ky == 0 && kx < 0)) continue;
-      double lpFilter = dampK2 > 0.0 ? std::exp(-dampK2 * k * k) : 1.0;
-      double gVal = gaussNext(r2);
-      double ph = r2.next() * TWO_PI;
-      double amp = std::pow(k, -(1.0 + H)) * lpFilter * gVal;
-      int i2 = ((-kx % qn) + qn) % qn, j2 = ((-ky % qn) + qn) % qn;
-      double ar = amp * std::cos(ph), ai = amp * std::sin(ph);
-      re[j * qn + i] = ar; im[j * qn + i] = ai;
-      re[j2 * qn + i2] = ar; im[j2 * qn + i2] = -ai;
+    for (int j = 0; j < qn; j++) {
+      if (cancel.isCancelled()) return false;
+      for (int i = 0; i < qn; i++) {
+        int kx = i <= qn / 2 ? i : i - qn;
+        int ky = j <= qn / 2 ? j : j - qn;
+        double k = std::sqrt((double)(kx * kx + ky * ky));
+        if (k < 1.0 || k >= kTop) continue;
+        if (ky < 0 || (ky == 0 && kx < 0)) continue;
+        double lpFilter = dampK2 > 0.0 ? std::exp(-dampK2 * k * k) : 1.0;
+        double gVal = gaussNext(r2);
+        double ph = r2.next() * TWO_PI;
+        double amp = std::pow(k, -(1.0 + H)) * lpFilter * gVal;
+        int i2 = ((-kx % qn) + qn) % qn, j2 = ((-ky % qn) + qn) % qn;
+        double ar = amp * std::cos(ph), ai = amp * std::sin(ph);
+        re[j * qn + i] = ar; im[j * qn + i] = ai;
+        re[j2 * qn + i2] = ar; im[j2 * qn + i2] = -ai;
+      }
     }
-    fft2(re.data(), im.data(), qn, true);
+    if (!fft2(re.data(), im.data(), qn, true, cancel)) return false;
     for (int i = 0; i < q2; i++) Q0[i] = (float)re[i];
     standardize(Q0, q2);
     double c = std::max(-1.0, std::min(1.0, p.qCorr)), cq = std::sqrt(1.0 - c * c);
     for (int i = 0; i < q2; i++) Q0[i] = (float)(c * (double)Zq[i] + cq * (double)Q0[i]);
     standardize(Q0, q2);
-    return;
+    return !cancel.isCancelled();
   }
   double C1 = std::max(0.0, p.qC1), a = p.qA, cLog = p.qLog;
   double sig2 = 2.0 * M_LN2 * C1;
   std::vector<double> G(q2, 0.0);
   int nOct = std::max(1, (int)std::floor(std::log2(kTop - 1e-9)) + 1);
   for (int l = 0; l < nOct; l++) {
+    if (cancel.isCancelled()) return false;
     std::fill(re.begin(), re.end(), 0.0);
     std::fill(im.begin(), im.end(), 0.0);
     double lo = std::pow(2.0, (double)l);
     double hi = std::min(kTop, std::pow(2.0, (double)(l + 1)));
-    for (int j = 0; j < qn; j++) for (int i = 0; i < qn; i++) {
-      int kx = i <= qn / 2 ? i : i - qn;
-      int ky = j <= qn / 2 ? j : j - qn;
-      double k = std::sqrt((double)(kx * kx + ky * ky));
-      if (k < lo || k >= hi) continue;
-      if (ky < 0 || (ky == 0 && kx < 0)) continue;
-      double gVal = gaussNext(r2);
-      double ph = r2.next() * TWO_PI;
-      double amp = gVal / k;
-      int i2 = ((-kx % qn) + qn) % qn, j2 = ((-ky % qn) + qn) % qn;
-      double ar = amp * std::cos(ph), ai = amp * std::sin(ph);
-      re[j * qn + i] = ar; im[j * qn + i] = ai;
-      re[j2 * qn + i2] = ar; im[j2 * qn + i2] = -ai;
+    for (int j = 0; j < qn; j++) {
+      if (cancel.isCancelled()) return false;
+      for (int i = 0; i < qn; i++) {
+        int kx = i <= qn / 2 ? i : i - qn;
+        int ky = j <= qn / 2 ? j : j - qn;
+        double k = std::sqrt((double)(kx * kx + ky * ky));
+        if (k < lo || k >= hi) continue;
+        if (ky < 0 || (ky == 0 && kx < 0)) continue;
+        double gVal = gaussNext(r2);
+        double ph = r2.next() * TWO_PI;
+        double amp = gVal / k;
+        int i2 = ((-kx % qn) + qn) % qn, j2 = ((-ky % qn) + qn) % qn;
+        double ar = amp * std::cos(ph), ai = amp * std::sin(ph);
+        re[j * qn + i] = ar; im[j * qn + i] = ai;
+        re[j2 * qn + i2] = ar; im[j2 * qn + i2] = -ai;
+      }
     }
-    fft2(re.data(), im.data(), qn, true);
+    if (!fft2(re.data(), im.data(), qn, true, cancel)) return false;
     double m = 0.0, v = 0.0;
     for (int i = 0; i < q2; i++) m += re[i];
     m /= q2;
@@ -425,29 +443,35 @@ inline void computeQField(const FlowCoreParamsCpp& p, int mode, int qn, const fl
     double sc = v > 0.0 ? std::sqrt(target / (v / q2)) : 0.0;
     for (int i = 0; i < q2; i++) G[i] += (re[i] - m) * sc;
   }
+  if (cancel.isCancelled()) return false;
   double mE = 0.0;
   for (int i = 0; i < q2; i++) { G[i] = std::exp(G[i] + cLog * (double)Zq[i]); mE += G[i]; }
   mE /= q2;
   for (int i = 0; i < q2; i++) { re[i] = std::pow(G[i] / mE, a); im[i] = 0.0; }
-  fft2(re.data(), im.data(), qn, false);
-  for (int j = 0; j < qn; j++) for (int i = 0; i < qn; i++) {
-    int kx = i <= qn / 2 ? i : i - qn;
-    int ky = j <= qn / 2 ? j : j - qn;
-    double k = std::sqrt((double)(kx * kx + ky * ky));
-    int idx = j * qn + i;
-    if (k < 1.0) { re[idx] = 0.0; im[idx] = 0.0; continue; }
-    double w = std::pow(k, -H) * (dampK2 > 0.0 ? std::exp(-dampK2 * k * k) : 1.0);
-    re[idx] *= w; im[idx] *= w;
+  if (!fft2(re.data(), im.data(), qn, false, cancel)) return false;
+  for (int j = 0; j < qn; j++) {
+    if (cancel.isCancelled()) return false;
+    for (int i = 0; i < qn; i++) {
+      int kx = i <= qn / 2 ? i : i - qn;
+      int ky = j <= qn / 2 ? j : j - qn;
+      double k = std::sqrt((double)(kx * kx + ky * ky));
+      int idx = j * qn + i;
+      if (k < 1.0) { re[idx] = 0.0; im[idx] = 0.0; continue; }
+      double w = std::pow(k, -H) * (dampK2 > 0.0 ? std::exp(-dampK2 * k * k) : 1.0);
+      re[idx] *= w; im[idx] *= w;
+    }
   }
-  fft2(re.data(), im.data(), qn, true);
+  if (!fft2(re.data(), im.data(), qn, true, cancel)) return false;
   for (int i = 0; i < q2; i++) Q0[i] = (float)re[i];
   standardize(Q0, q2);
+  return !cancel.isCancelled();
 }
 
-inline FlowCoreCpp computeFlowCore(const FlowCoreParamsCpp& p, double tileKm) {
+inline FlowCoreCpp computeFlowCore(const FlowCoreParamsCpp& p, double tileKm, const CancelToken& cancel = CancelToken::none(), bool* outCancelled = nullptr) {
   int n = p.n;
   int qn = p.qMode == 0 ? n : p.qN;
   FlowCoreCpp out;
+  if (cancel.isCancelled()) { if (outCancelled) *outCancelled = true; return out; }
   out.n = n; out.qn = qn;
   int n2 = n * n;
   out.dx.assign(n2, 0.0f);
@@ -495,14 +519,14 @@ inline FlowCoreCpp computeFlowCore(const FlowCoreParamsCpp& p, double tileKm) {
     re[j * n + i] = zr; im[j * n + i] = zi;
     re[j2 * n + i2] = zr; im[j2 * n + i2] = -zi;
   }
-  fft2(re.data(), im.data(), n, true);
+  if (!fft2(re.data(), im.data(), n, true, cancel)) { if (outCancelled) *outCancelled = true; return out; }
   std::vector<float> Z0(n2);
   for (int i = 0; i < n2; i++) Z0[i] = (float)re[i];
 
   // 2) ∇²ψ = ζ₀, u = -ψ_y, v = ψ_x, rms|u| = vrms 정규화
   std::vector<float> psi(n2), U(n2), V(n2);
-  poissonInto(Z0.data(), n, KK.data(), re.data(), im.data(), psi.data());
-  velocityOf(psi.data(), n, dx, U.data(), V.data());
+  if (!poissonInto(Z0.data(), n, KK.data(), re.data(), im.data(), psi.data(), cancel)) { if (outCancelled) *outCancelled = true; return out; }
+  if (!velocityOf(psi.data(), n, dx, U.data(), V.data(), cancel)) { if (outCancelled) *outCancelled = true; return out; }
   {
     double s = 0.0;
     for (int i = 0; i < n2; i++) s += (double)U[i] * (double)U[i] + (double)V[i] * (double)V[i];
@@ -544,14 +568,14 @@ inline FlowCoreCpp computeFlowCore(const FlowCoreParamsCpp& p, double tileKm) {
       re[j * n + i] = qr; im[j * n + i] = qi;
       re[j2 * n + i2] = qr; im[j2 * n + i2] = -qi;
     }
-    fft2(re.data(), im.data(), n, true);
+    if (!fft2(re.data(), im.data(), n, true, cancel)) { if (outCancelled) *outCancelled = true; return out; }
     for (int i = 0; i < n2; i++) out.q0[i] = (float)re[i];
     standardize(out.q0.data(), n2);
     double c = std::max(-1.0, std::min(1.0, p.qCorr)), cq = std::sqrt(1.0 - c * c);
     for (int i = 0; i < n2; i++) out.q0[i] = (float)(c * (double)out.z0n[i] + cq * (double)out.q0[i]);
     standardize(out.q0.data(), n2);
   } else {
-    computeQField(p, p.qMode, qn, out.z0n.data(), n, out.q0.data(), tileKm);
+    if (!computeQField(p, p.qMode, qn, out.z0n.data(), n, out.q0.data(), tileKm, cancel)) { if (outCancelled) *outCancelled = true; return out; }
   }
 
   // 4) 시간 루프
@@ -567,21 +591,22 @@ inline FlowCoreCpp computeFlowCore(const FlowCoreParamsCpp& p, double tileKm) {
   double sPrev = 1.0, hoursUsed = (steps * dt) / 3600.0;
 
   for (int st = 0; st < maxSteps; st++) {
+    if (cancel.isCancelled()) { if (outCancelled) *outCancelled = true; return out; }
     if (st > 0 && st % psiEvery == 0) {
-      parallelFor(n, [&](int j) {
+      if (!parallelFor(n, [&](int j) {
         for (int i = 0; i < n; i++) {
           int idx = j * n + i;
           zeta[idx] = (float)bilinearPeriodic(Z0.data(), n, (i + 0.5) / n - dxA[idx], (j + 0.5) / n - dyA[idx]);
         }
-      });
-      poissonInto(zeta.data(), n, KK.data(), re.data(), im.data(), psi.data());
-      velocityOf(psi.data(), n, dx, U.data(), V.data());
+      }, cancel)) { if (outCancelled) *outCancelled = true; return out; }
+      if (!poissonInto(zeta.data(), n, KK.data(), re.data(), im.data(), psi.data(), cancel)) { if (outCancelled) *outCancelled = true; return out; }
+      if (!velocityOf(psi.data(), n, dx, U.data(), V.data(), cancel)) { if (outCancelled) *outCancelled = true; return out; }
       for (int i = 0; i < n2; i++) {
         double m = std::sqrt((double)U[i] * (double)U[i] + (double)V[i] * (double)V[i]);
         if (m > umax) umax = m;
       }
     }
-    parallelFor(n, [&](int j) {
+    if (!parallelFor(n, [&](int j) {
       double v = (j + 0.5) / n;
       for (int i = 0; i < n; i++) {
         int idx = j * n + i;
@@ -594,11 +619,11 @@ inline FlowCoreCpp computeFlowCore(const FlowCoreParamsCpp& p, double tileKm) {
         dxB[idx] = (float)(dtu * uu + bilinearPeriodic(dxA, n, ud, vd));
         dyB[idx] = (float)(dtu * vv + bilinearPeriodic(dyA, n, ud, vd));
       }
-    });
+    }, cancel)) { if (outCancelled) *outCancelled = true; return out; }
     std::swap(dxA, dxB);
     std::swap(dyA, dyB);
     if (gate) {
-      distortionRatios(dxA, dyA, n, sBuf.data());
+      if (!distortionRatios(dxA, dyA, n, sBuf.data(), cancel)) { if (outCancelled) *outCancelled = true; return out; }
       double sCur = quantileHist(sBuf.data(), n2, 0.9);
       if (st + 1 >= minSteps && sCur >= p.s90) {
         double w = sCur > sPrev ? std::max(0.0, std::min(1.0, (p.s90 - sPrev) / (sCur - sPrev))) : 1.0;
@@ -613,31 +638,35 @@ inline FlowCoreCpp computeFlowCore(const FlowCoreParamsCpp& p, double tileKm) {
       hoursUsed = ((st + 1) * dt) / 3600.0;
     }
   }
+  if (cancel.isCancelled()) { if (outCancelled) *outCancelled = true; return out; }
   if (dxA != out.dx.data()) {
     std::memcpy(out.dx.data(), dxA, (size_t)n2 * sizeof(float));
     std::memcpy(out.dy.data(), dyA, (size_t)n2 * sizeof(float));
   }
-  distortionRatios(out.dx.data(), out.dy.data(), n, sBuf.data());
+  if (!distortionRatios(out.dx.data(), out.dy.data(), n, sBuf.data(), cancel)) { if (outCancelled) *outCancelled = true; return out; }
   out.s90 = quantileHist(sBuf.data(), n2, 0.9);
   out.hoursUsed = hoursUsed;
   out.umax = umax;
   out.cfl = (umax * dt) / dx;
+  if (outCancelled) *outCancelled = false;
   return out;
 }
 
 // ───── 흐름 무늬 템플릿 (flowDetailField + normalizeTemplate) ─────
 // genusIdx: 0:cu, 1:cg, 2:cb, 3:ci, 4:cs, 5:st, 6:as, 7:ns, 8:sc, 9:ac, 10:cbanvil
-inline std::vector<float> computeFlowDetailTemplate(int TS, double tileKm, double seed, int tGenusIdx, double windDeg) {
+inline std::vector<float> computeFlowDetailTemplate(int TS, double tileKm, double seed, int tGenusIdx, double windDeg, const CancelToken& cancel = CancelToken::none(), bool* outCancelled = nullptr) {
+  if (cancel.isCancelled()) { if (outCancelled) *outCancelled = true; return {}; }
   Fbm2Data warpU = makeFbm2Data(8, 8, 3, seed + 11, 101);
   Fbm2Data warpV = makeFbm2Data(8, 8, 3, seed + 13, 101);
   Fbm2Data fineWarpU = makeFbm2Data(20, 20, 2, seed + 17, 101);
   Fbm2Data fineWarpV = makeFbm2Data(20, 20, 2, seed + 19, 101);
   std::vector<float> T((size_t)TS * TS);
 
+  bool ok = true;
   if (tGenusIdx == 3 /* ci */) {
     AlignedFbm band(windDeg, 12.0, 2.5, tileKm, 3, seed + 1);
     AlignedFbm fib(windDeg, 4.0, 0.25, tileKm, 2, seed + 7);
-    parallelFor(TS, [&](int y) {
+    ok = parallelFor(TS, [&](int y) {
       double v0 = (y + 0.5) / TS;
       for (int x = 0; x < TS; x++) {
         double u0 = (x + 0.5) / TS;
@@ -646,7 +675,7 @@ inline std::vector<float> computeFlowDetailTemplate(int TS, double tileKm, doubl
         double r = 1.0 - std::abs(2.0 * fib.eval(u, v) - 1.0);
         T[(size_t)y * TS + x] = (float)(band.eval(u, v) * (0.25 + 0.75 * r * r * r));
       }
-    });
+    }, cancel);
   } else if (tGenusIdx == 8 /* sc */ || tGenusIdx == 9 /* ac */) {
     double cellKm = (tGenusIdx == 9) ? 0.8 : 2.0;
     AlignedFbm band(windDeg, cellKm * 3.5, cellKm * 0.9, tileKm, 3, seed + 3);
@@ -655,7 +684,7 @@ inline std::vector<float> computeFlowDetailTemplate(int TS, double tileKm, doubl
     Fbm2Data coarse = makeFbm2Data(cN, cN, 3, seed + 5, 101);
     Fbm2Data fine = makeFbm2Data(fN, fN, 3, seed + 7, 101);
     AlignedFbm shred(windDeg + 18.0, cellKm * 1.6, cellKm * 0.28, tileKm, 2, seed + 23);
-    parallelFor(TS, [&](int y) {
+    ok = parallelFor(TS, [&](int y) {
       double v0 = (y + 0.5) / TS;
       for (int x = 0; x < TS; x++) {
         double u0 = (x + 0.5) / TS;
@@ -665,7 +694,7 @@ inline std::vector<float> computeFlowDetailTemplate(int TS, double tileKm, doubl
         double ridge2 = std::pow(1.0 - std::abs(2.0 * shred.eval(u, v) - 1.0), 1.5);
         T[(size_t)y * TS + x] = (float)(0.34 * band.eval(u, v) + 0.34 * ridge1 + 0.18 * ridge2 + 0.14 * evalFbm2(fine, u, v));
       }
-    });
+    }, cancel);
   } else {
     double cellKm = (tGenusIdx == 2 /* cb */) ? 6.0 : (tGenusIdx == 1 /* cg */ ? 3.2 : 1.9);
     int mN = (int)std::max(2.0, jsRound(tileKm / (cellKm * 1.8)));
@@ -674,7 +703,7 @@ inline std::vector<float> computeFlowDetailTemplate(int TS, double tileKm, doubl
     Fbm2Data eddy = makeFbm2Data(eN, eN, 3, seed + 5, 101);
     AlignedFbm detail(windDeg, cellKm * 1.6, cellKm * 0.42, tileKm, 3, seed + 7);
     AlignedFbm filament(windDeg - 15.0, cellKm * 1.1, cellKm * 0.24, tileKm, 2, seed + 29);
-    parallelFor(TS, [&](int y) {
+    ok = parallelFor(TS, [&](int y) {
       double v0 = (y + 0.5) / TS;
       for (int x = 0; x < TS; x++) {
         double u0 = (x + 0.5) / TS;
@@ -684,23 +713,28 @@ inline std::vector<float> computeFlowDetailTemplate(int TS, double tileKm, doubl
         double shred = std::pow(1.0 - std::abs(2.0 * filament.eval(u, v) - 1.0), 1.55);
         T[(size_t)y * TS + x] = (float)(0.34 * evalFbm2(macro, u, v) + 0.32 * ridge + 0.18 * detail.eval(u, v) + 0.16 * shred);
       }
-    });
+    }, cancel);
+  }
+  if (!ok || cancel.isCancelled()) {
+    if (outCancelled) *outCancelled = true;
+    return {};
   }
   standardize(T.data(), TS * TS);
+  if (outCancelled) *outCancelled = false;
   return T;
 }
 
 // ───── 흐름 합성 (flowComposeSteps) ─────
-inline void flowComposeRaw(
+inline bool flowComposeRaw(
     const FlowCoreCpp& core, const float* T, int TS, int S,
     double wQ, double wZ, double wT, double wW, double lag, double disp,
-    double kwx, double kwy, double ph, float* f) {
+    double kwx, double kwy, double ph, float* f, const CancelToken& cancel = CancelToken::none()) {
   int n = core.n, qn = core.qn;
   const float* DX = core.dx.data();
   const float* DY = core.dy.data();
   const float* Q0 = core.q0.data();
   const float* Z0n = core.z0n.data();
-  parallelFor(S, [&](int y) {
+  return parallelFor(S, [&](int y) {
     double v = (y + 0.5) / S;
     for (int x = 0; x < S; x++) {
       double u = (x + 0.5) / S;
@@ -714,24 +748,26 @@ inline void flowComposeRaw(
       if (wW != 0.0) val += wW * std::cos(TWO_PI * (kwx * X + kwy * Y) + ph);
       f[(size_t)y * S + x] = (float)val;
     }
-  });
+  }, cancel);
 }
 
 // ───── 기본 잡음 (plainCover 채널) ─────
-inline void plainCoverChannel(uint8_t* rgba, int k, int S, double tileKm, double seed, double cover) {
+inline bool plainCoverChannel(uint8_t* rgba, int k, int S, double tileKm, double seed, double cover, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   int fn = (int)std::max(2.0, jsRound(tileKm / 1.5));
   Fbm2Data f = makeFbm2Data(fn, fn, 4, seed + 77.0 + k, 101);
   int len = S * S;
   std::vector<float> v(len);
-  parallelFor(S, [&](int y) {
+  if (!parallelFor(S, [&](int y) {
     double vy = (y + 0.5) / S;
     for (int x = 0; x < S; x++) v[(size_t)y * S + x] = (float)evalFbm2(f, (x + 0.5) / S, vy);
-  });
+  }, cancel)) return false;
   double th = quantileSort(v.data(), len, 1.0 - cover);
   for (int i = 0; i < len; i++) {
     double d = std::min(1.0, std::max(0.0, 0.5 + ((double)v[i] - th) * 2.0));
     rgba[(size_t)i * 4 + k] = (uint8_t)jsRound(d * 255.0);
   }
+  return !cancel.isCancelled();
 }
 
 // ───── LRU 캐시 (C++ 내부 재호출 가속: FlowCore 8 · Template 16) ─────
@@ -764,7 +800,9 @@ struct LruMap {
   }
 };
 
-inline std::shared_ptr<FlowCoreCpp> getCachedOrComputeFlowCore(const FlowCoreParamsCpp& p, double tileKm) {
+inline std::shared_ptr<FlowCoreCpp> getCachedOrComputeFlowCore(
+    const FlowCoreParamsCpp& p, double tileKm, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return nullptr;
   static std::mutex mtx;
   static LruMap<std::shared_ptr<FlowCoreCpp>> cache(8);
   char buf[512];
@@ -780,7 +818,9 @@ inline std::shared_ptr<FlowCoreCpp> getCachedOrComputeFlowCore(const FlowCorePar
     std::shared_ptr<FlowCoreCpp> hit;
     if (cache.get(key, hit)) return hit;
   }
-  auto computed = std::make_shared<FlowCoreCpp>(computeFlowCore(p, tileKm));
+  bool cancelled = false;
+  auto computed = std::make_shared<FlowCoreCpp>(computeFlowCore(p, tileKm, cancel, &cancelled));
+  if (cancelled || cancel.isCancelled()) return nullptr;
   {
     std::lock_guard<std::mutex> lk(mtx);
     cache.put(key, computed);
@@ -788,7 +828,10 @@ inline std::shared_ptr<FlowCoreCpp> getCachedOrComputeFlowCore(const FlowCorePar
   return computed;
 }
 
-inline std::shared_ptr<std::vector<float>> getCachedOrComputeTemplate(int TS, double tileKm, double seed, int tGenusIdx, double windDeg) {
+inline std::shared_ptr<std::vector<float>> getCachedOrComputeTemplate(
+    int TS, double tileKm, double seed, int tGenusIdx, double windDeg,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return nullptr;
   static std::mutex mtx;
   static LruMap<std::shared_ptr<std::vector<float>>> cache(16);
   char buf[160];
@@ -799,7 +842,9 @@ inline std::shared_ptr<std::vector<float>> getCachedOrComputeTemplate(int TS, do
     std::shared_ptr<std::vector<float>> hit;
     if (cache.get(key, hit)) return hit;
   }
-  auto computed = std::make_shared<std::vector<float>>(computeFlowDetailTemplate(TS, tileKm, seed, tGenusIdx, windDeg));
+  bool cancelled = false;
+  auto computed = std::make_shared<std::vector<float>>(computeFlowDetailTemplate(TS, tileKm, seed, tGenusIdx, windDeg, cancel, &cancelled));
+  if (cancelled || cancel.isCancelled()) return nullptr;
   {
     std::lock_guard<std::mutex> lk(mtx);
     cache.put(key, computed);
@@ -821,11 +866,14 @@ constexpr int LAYER_SPEC_STRIDE = 32;
 struct WeatherBakeResult {
   int bakedMask = 0;
   double s90 = 1.0, hoursUsed = 0.0, umax = 0.0;
+  bool cancelled = false;
 };
 
 inline WeatherBakeResult bakeWeatherRgba(
-    int S, const double* scalars, const double* layerSpecs, uint8_t* rgbaOut) {
+    int S, const double* scalars, const double* layerSpecs, uint8_t* rgbaOut,
+    const CancelToken& cancel = CancelToken::none()) {
   WeatherBakeResult res;
+  if (cancel.isCancelled()) { res.cancelled = true; return res; }
   int len = S * S;
   std::memset(rgbaOut, 0, (size_t)len * 4);
   double tileKm = scalars[0], seed = scalars[1];
@@ -860,17 +908,21 @@ inline WeatherBakeResult bakeWeatherRgba(
 
   // plainCover 채널 먼저
   for (int k = 0; k < 4; k++) {
+    if (cancel.isCancelled()) { res.cancelled = true; return res; }
     const double* sp = layerSpecs + (size_t)k * LAYER_SPEC_STRIDE;
     double plainC = sp[3];
     bool hasLayer = sp[5] > 0.5;
     if (!hasLayer) {
-      if (plainC > 0.0) plainCoverChannel(rgbaOut, k, S, tileKm, seed, plainC);
+      if (plainC > 0.0) {
+        if (!plainCoverChannel(rgbaOut, k, S, tileKm, seed, plainC, cancel)) { res.cancelled = true; return res; }
+      }
       res.bakedMask |= (1 << k);
     }
   }
 
   std::shared_ptr<FlowCoreCpp> core;
   for (int k = 0; k < 4; k++) {
+    if (cancel.isCancelled()) { res.cancelled = true; return res; }
     const double* sp = layerSpecs + (size_t)k * LAYER_SPEC_STRIDE;
     int mode = (int)sp[0];
     double cover = sp[2];
@@ -890,24 +942,27 @@ inline WeatherBakeResult bakeWeatherRgba(
 
     std::vector<float> f(len);
     if (mode == 1) {
-      stratiformRaw(S, tileKm, flowSeed + k * 101.0, su, sv, dzKm, flowN, wu, wv, f.data());
+      if (!stratiformRaw(S, tileKm, flowSeed + k * 101.0, su, sv, dzKm, flowN, wu, wv, f.data(), cancel)) { res.cancelled = true; return res; }
     } else if (mode == 2) {
-      cirrusRaw(S, tileKm, flowSeed + k * 101.0, su, sv, dzKm, flowN, wu, wv, fbDeg, veil, f.data());
+      if (!cirrusRaw(S, tileKm, flowSeed + k * 101.0, su, sv, dzKm, flowN, wu, wv, fbDeg, veil, f.data(), cancel)) { res.cancelled = true; return res; }
     } else if (mode == 3) {
       if (!core) {
-        core = getCachedOrComputeFlowCore(fp, tileKm);
+        core = getCachedOrComputeFlowCore(fp, tileKm, cancel);
+        if (!core) { res.cancelled = true; return res; }
         res.s90 = core->s90;
         res.hoursUsed = core->hoursUsed;
         res.umax = core->umax;
       }
       int TS = (int)sp[17];
       double tSeed = sp[7];
-      auto T = getCachedOrComputeTemplate(TS, tileKm, tSeed, tGenusIdx, fp.windDeg);
-      flowComposeRaw(*core, T->data(), TS, S, sp[18], sp[19], sp[20], sp[21], sp[22], sp[23], sp[24], sp[25], sp[26], f.data());
+      auto T = getCachedOrComputeTemplate(TS, tileKm, tSeed, tGenusIdx, fp.windDeg, cancel);
+      if (!T) { res.cancelled = true; return res; }
+      if (!flowComposeRaw(*core, T->data(), TS, S, sp[18], sp[19], sp[20], sp[21], sp[22], sp[23], sp[24], sp[25], sp[26], f.data(), cancel)) { res.cancelled = true; return res; }
     } else {
       continue;
     }
 
+    if (cancel.isCancelled()) { res.cancelled = true; return res; }
     double pw = sp[28], topQuantile = sp[29];
     bool isAbsolute = sp[30] > 0.5, isHighCloud = sp[31] > 0.5;
     if (isAbsolute) {
@@ -921,15 +976,16 @@ inline WeatherBakeResult bakeWeatherRgba(
     int nz = 0;
     for (int i = 0; i < len; i++) if (f[i] > 0.0f) nz++;
     if (!isHighCloud && cover < 0.999 && nz > 0 && cover > ((double)nz / len) * 0.98) {
-      growBeyondCapacity(f.data(), S, cover);
+      if (!growBeyondCapacity(f.data(), S, cover, cancel)) { res.cancelled = true; return res; }
     }
+    if (cancel.isCancelled()) { res.cancelled = true; return res; }
     auto qf = [&](double q) -> double {
       return useFlow ? quantileHist(f.data(), len, q) : quantileSort(f.data(), len, q);
     };
     double th = cover >= 0.999 ? -std::numeric_limits<double>::infinity() : qf(1.0 - cover);
     if (useFlow) {
       std::vector<float> dd(len);
-      rankNormalize(f.data(), len, th, sp[27], dd.data());
+      if (!rankNormalize(f.data(), len, th, sp[27], dd.data(), 4096, cancel)) { res.cancelled = true; return res; }
       for (int i = 0; i < len; i++) {
         rgbaOut[(size_t)i * 4 + k] = dd[i] > 0.0f ? (uint8_t)std::max(1.0, jsRound((double)dd[i] * 255.0)) : 0;
       }

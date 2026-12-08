@@ -33,6 +33,8 @@ import {
   nativeDecodePngRgbaSync,
 } from '../../../modules/native-bake';
 import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders';
+import { instrumentGlCalls } from '../../utils/perf/glCallStats';
+import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
 
 interface DecodedDem {
   w: number;
@@ -756,6 +758,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   }, []);
 
   const onContextCreate = async (gl: ExpoWebGLRenderingContext) => {
+    instrumentGlCalls(gl, 'globe');
     glRef.current = gl;
     const p = propsRef.current;
     const renderer = new Renderer({ gl });
@@ -880,6 +883,25 @@ export const EarthGlobeGL: React.FC<Props> = ({
         mat.uniforms.uLandTex.value = landTex;
         mat.uniforms.uLandValid.value = 1;
       }
+
+      // 4개 지구본 셰이더(은하수·별·대기림·지구본 본체)를 한 프레임에 몰지 않고 프레임당 1개씩 분할 링크합니다.
+      const globeCompiler = createStaggeredShaderCompiler('EarthGlobeGL');
+      globeCompiler.enqueueMany([
+        { id: 'mw', label: 'globe:milkyWay', object: mw.mesh, camera: skyCamera, targetScene: skyScene, material: mw.material, priority: 1 },
+        { id: 'sf', label: 'globe:starField', object: sf.points, camera: skyCamera, targetScene: skyScene, material: sf.material, priority: 2 },
+        { id: 'shell', label: 'globe:atmosphereShell', object: shell.mesh, camera, targetScene: scene, material: shell.mat, priority: 3 },
+        { id: 'earth', label: 'globe:earth', object: mesh, camera, targetScene: scene, material: mat, priority: 4 },
+      ]);
+      const threeRenderer = renderer as unknown as THREE.WebGLRenderer;
+      while (globeCompiler.hasPending() && matRef.current === mat) {
+        globeCompiler.step(threeRenderer, 1);
+        gl.endFrameEXP();
+        await new Promise<void>(r => {
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => r());
+          else setTimeout(r, 16);
+        });
+      }
+      if (matRef.current !== mat) return;
 
       readyRef.current = true;
       onReadyCbRef.current?.(true);

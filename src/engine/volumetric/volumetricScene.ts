@@ -24,6 +24,7 @@ import {
   HalfFloatType,
   LinearFilter,
   LinearMipMapLinearFilter,
+  Material,
   Matrix4,
   NearestFilter,
   NoColorSpace,
@@ -104,7 +105,9 @@ import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
 import { createExposureMeter, meterSmooth, meterTargetGain, METER_GAIN_MAX, METER_GAIN_MIN } from './exposureMeter';
-import { glCallDelta } from '../../utils/perf/glCallStats';
+import { glCallDelta, glLinkMark } from '../../utils/perf/glCallStats';
+import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
+import { cancelNativeBake, isNativeBakeGenStale, nextNativeBakeGen } from '../../../modules/native-bake';
 import { PREWARM_SLICE_MS, PREWARM_SLICE_MS_STARTUP, isStartupPrewarmBoost } from '../../utils/ui/sliderSettle';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import { EDGE_ROUGH_DEFAULT, patchEdgeShader, setEdgePixelRad, setEdgeRough } from './cloudEdge';
@@ -638,7 +641,7 @@ export interface VolumetricScene {
    * §127 setScene 의 비동기판 — 날씨를 잘라 만드는 동안 이전 장면을 계속 그립니다(폰에서 JS 를 1초 넘게 막지 않게).
    * 더 새 setScene/setSceneAsync 가 오면 버려지고 false. isFast 가 참이면 드래그 중 S=128 초고속 모드로 생성합니다.
    */
-  setSceneAsync(input: VolumetricSceneInput, isFast?: boolean, sliceMs?: number, onProgress?: (frac: number) => void): Promise<boolean>;
+  setSceneAsync(input: VolumetricSceneInput, isFast?: boolean, sliceMs?: number, onProgress?: (frac: number) => void, gen?: number): Promise<boolean>;
   /** 해당 장면의 날씨·파동 텍스처가 이미 캐시에 있어 0ms 동기 전환 가능한지 확인합니다. */
   hasCachedScene?(input: VolumetricSceneInput, isFast?: boolean): boolean;
   /** 날짜/날씨 변경 시 하루치 여러 시간대(24h)의 날씨·파동 텍스처를 미리 구워 캐시에 적재합니다. */
@@ -652,6 +655,10 @@ export interface VolumetricScene {
   ): Promise<number>;
   /** 진행 중인 setSceneAsync 생성을 즉시 취소합니다(슬라이더 조작 완료 직후 등). */
   cancelAsync?(): void;
+  /** 분할 셰이더 컴파일: 패스 재컴파일 시 프레임당 1개만 링크하고 완료 전에는 이전 텍스처를 유지합니다. */
+  setStaggeredCompile?(enabled: boolean): void;
+  /** 볼륨 합성기 내부 패스 셰이더를 프레임당 maxPerFrame 개씩 미리 링크합니다. */
+  precompileStep?(maxPerFrame?: number): { compiled: number; remaining: number; done: boolean };
   /** 시선 및 고도만 바꿉니다(매 프레임 싸게). */
   /** offsetYFrac: 화면 중심을 세로로 옮긴 몫(three 카메라 setViewOffset 과 같은 값, −0.45~0.45). 하늘 화면 카메라와 맞춰야 구름·해/달 빛이 겹침. */
   setView(az: number, el: number, fov: number, altitudeM?: number, rollDeg?: number, offsetYFrac?: number): void;
@@ -890,8 +897,9 @@ async function getOrBakeWeatherCpu(
   isFast = false,
   isPaused?: () => boolean,
   onProgress?: (f: number) => void,
+  gen?: number,
 ): Promise<WeatherCpuEntry | null> {
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('weather', gen)) return null;
   const hit = sharedWeatherCpuCache.get(plan.key);
   if (hit) {
     touchWeatherCpuCache(plan.key, hit);
@@ -901,24 +909,24 @@ async function getOrBakeWeatherCpu(
   const existing = sharedWeatherInflight.get(plan.key);
   if (existing) {
     const res = await existing;
-    if (cancelled()) return null;
+    if (cancelled() || isNativeBakeGenStale('weather', gen)) return null;
     if (res) { onProgress?.(1); return res; }
   }
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('weather', gen)) return null;
   const disk = await readWeatherDiskCache(plan.key);
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('weather', gen)) return null;
   if (disk) {
     touchWeatherCpuCache(plan.key, disk);
     perfMark('구름굽기:날씨 디스크캐시 복원', { S: disk.S });
     onProgress?.(1);
     return disk;
   }
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('weather', gen)) return null;
   const pr = (async (): Promise<WeatherCpuEntry | null> => {
     try {
-      if (cancelled()) return null;
+      if (cancelled() || isNativeBakeGenStale('weather', gen)) return null;
       const tex = plan.useGenus
-        ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceFn, cancelled, plan.flow, 0, isPaused, onProgress)
+        ? await makeGenusWeatherAsync(plan.gl, plan.S, GENUS_TILE_KM, 7, plan.plain, sliceFn, cancelled, plan.flow, 0, isPaused, onProgress, gen)
         : makeWeather(plan.plain, opt);
       if (!tex) return null;
       const entry = textureToWeatherCpuEntry(tex);
@@ -945,8 +953,9 @@ async function getOrBakeWaveCpu(
   cancelled: () => boolean,
   isFast = false,
   isPaused?: () => boolean,
+  gen?: number,
 ): Promise<WaveCpuEntry | null> {
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
   const hit = sharedWaveCpuCache.get(wKey);
   if (hit) {
     touchWaveCpuCache(wKey, hit);
@@ -955,22 +964,22 @@ async function getOrBakeWaveCpu(
   const existing = sharedWaveInflight.get(wKey);
   if (existing) {
     const res = await existing;
-    if (cancelled()) return null;
+    if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
     if (res) return res;
   }
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
   const disk = await readWaveDiskCache(wKey);
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
   if (disk) {
     touchWaveCpuCache(wKey, disk);
     perfMark('구름굽기:파동장 디스크캐시 복원', { n: disk.n, nz: disk.nz });
     return disk;
   }
-  if (cancelled()) return null;
+  if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
   const pr = (async (): Promise<WaveCpuEntry | null> => {
     try {
-      if (cancelled()) return null;
-      const field = await bakeWaveFieldAsync(wp, cancelled, sliceFn, 0, isPaused);
+      if (cancelled() || isNativeBakeGenStale('wave', gen)) return null;
+      const field = await bakeWaveFieldAsync(wp, cancelled, sliceFn, 0, isPaused, gen);
       if (!field) return null;
       const entry = waveFieldToCpuEntry(field);
       field.tex.dispose();
@@ -1001,12 +1010,13 @@ export async function prewarmVolumetricBake(
   const opt: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, ...options };
   const plan = weatherPlanForOptions(opt, p, isFast);
   const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
+  const gen = nextNativeBakeGen(['weather', 'wave']);
   const tasks: Promise<unknown>[] = [
-    getOrBakeWeatherCpu(plan, opt, () => PREWARM_SLICE_MS_STARTUP, () => false, isFast),
+    getOrBakeWeatherCpu(plan, opt, () => PREWARM_SLICE_MS_STARTUP, () => isNativeBakeGenStale('weather', gen), isFast, undefined, undefined, gen),
   ];
   if (wp) {
     const wKey = waveKey(wp);
-    tasks.push(getOrBakeWaveCpu(wp, wKey, () => PREWARM_SLICE_MS_STARTUP, () => false, isFast));
+    tasks.push(getOrBakeWaveCpu(wp, wKey, () => PREWARM_SLICE_MS_STARTUP, () => isNativeBakeGenStale('wave', gen), isFast, undefined, gen));
   }
   await Promise.all(tasks);
 }
@@ -2006,11 +2016,66 @@ const ckpt = (label: string) => {
   const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
   const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new EffectPass(camera, clouds, aerial));
+  const mainEffectPass = new EffectPass(camera, clouds, aerial);
+  composer.addPass(mainEffectPass);
   const tonePass = new EffectPass(camera, toneMapping);
   composer.addPass(tonePass);
   composer.setSize(width, height);
   ckpt('합성기 뒤');
+
+  // 볼륨 합성기 패스 분할 컴파일: 여러 대형 GLSL 패스(구름·그림자·해소·대기·톤매핑)를 프레임당 1개씩 링크하고,
+  // 재컴파일 도중에는 직전 출력 텍스처(lastVolOutTex)를 유지해 GL 스레드 스터터를 방지합니다.
+  let staggeredVolCompile = false;
+  let lastVolOutTex: Texture | null = null;
+  type VolPassTarget = { label: string; scene: Scene; camera: Camera; material: Material };
+  const collectVolPassTargets = (): VolPassTarget[] => {
+    const out: VolPassTarget[] = [];
+    const addPass = (label: string, p: unknown, explicitMat?: unknown) => {
+      const obj = p as { scene?: Scene; camera?: Camera; fullscreenMaterial?: Material } | null | undefined;
+      const mat = (explicitMat as Material | undefined) ?? obj?.fullscreenMaterial;
+      if (obj?.scene && obj?.camera && mat) {
+        out.push({ label, scene: obj.scene, camera: obj.camera, material: mat });
+      }
+    };
+    const cp = clouds.cloudsPass as unknown as {
+      currentPass?: unknown; currentMaterial?: unknown;
+      resolvePass?: unknown; resolveMaterial?: unknown;
+    };
+    const sp = clouds.shadowPass as unknown as {
+      currentPass?: unknown; currentMaterial?: unknown;
+      resolvePass?: unknown; resolveMaterial?: unknown;
+    };
+    addPass('vol:cloudsCurrent', cp.currentPass, cp.currentMaterial);
+    addPass('vol:cloudsResolve', cp.resolvePass, cp.resolveMaterial);
+    if (!(physLight() && !clouds.lightShafts)) {
+      addPass('vol:shadowCurrent', sp.currentPass, sp.currentMaterial);
+      addPass('vol:shadowResolve', sp.resolvePass, sp.resolveMaterial);
+    }
+    addPass('vol:aerialEffect', mainEffectPass);
+    addPass('vol:tonePass', tonePass);
+    return out;
+  };
+  const precompileVolStep = (maxPerFrame = 1): { compiled: number; remaining: number; done: boolean } => {
+    const targets = collectVolPassTargets();
+    const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
+    const cap = Math.max(1, maxPerFrame);
+    let compiled = 0;
+    for (let i = 0; i < pending.length && compiled < cap; i++) {
+      const t = pending[i];
+      try {
+        const res = compileSingleMaterial(renderer, t.scene, t.camera, t.scene, t.material);
+        if (res.compiled) {
+          compiled++;
+          perfMark(`볼륨분할링크:${t.label}`, { 동기ms: Number(res.ms.toFixed(1)), 남음: pending.length - compiled });
+        }
+      } catch { /* ignore mock renderer */ }
+    }
+    const remaining = Math.max(0, pending.length - compiled);
+    if (compiled > 0 && remaining === 0) {
+      glLinkMark('볼륨패스분할완료');
+    }
+    return { compiled, remaining, done: remaining === 0 };
+  };
   if (!options.precomputed && !isStartupPrewarmBoost()) await new Promise<void>(r => setTimeout(r, 0));
 
   let weather: DataTexture | null = null;
@@ -2899,6 +2964,7 @@ const ckpt = (label: string) => {
   };
   const setScene = (p: VolumetricSceneInput) => {
     sceneToken++;   // 진행 중인 비동기 생성은 버립니다
+    cancelNativeBake(['weather', 'wave']);
     const plan = weatherPlan(p, false);
     let tex = cacheGet(plan.key);
     if (!tex) {
@@ -2914,8 +2980,11 @@ const ckpt = (label: string) => {
    * 이전 것은 버려지고 false 를 돌려줍니다. 날씨가 캐시에 있으면 곧바로 바꿉니다.
    * isFast 가 참이면 드래그 중 S=128 초고속 모드(30~50ms)로 생성합니다.
    */
-  const setSceneAsync = async (p: VolumetricSceneInput, isFast = false, sliceMs = 12, onProgress?: (frac: number) => void): Promise<boolean> => {
+  const setSceneAsync = async (p: VolumetricSceneInput, isFast = false, sliceMs = 12, onProgress?: (frac: number) => void, gen?: number): Promise<boolean> => {
     const my = ++sceneToken;
+    const activeGen = gen && gen > 0 ? gen : nextNativeBakeGen(['weather', 'wave']);
+    const isCancelledWx = () => my !== sceneToken || disposed || isNativeBakeGenStale('weather', activeGen);
+    const isCancelledWv = () => my !== sceneToken || disposed || isNativeBakeGenStale('wave', activeGen);
     const planFull = weatherPlan(p, false);
     const plan = isFast && (weatherCache.has(planFull.key) || sharedWeatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast);
     const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
@@ -2929,10 +2998,10 @@ const ckpt = (label: string) => {
     if (!tex) {
       const t0 = Date.now();
       const pWx = perfBegin('구름굽기:날씨 텍스처');
-      const cpuEntry = await getOrBakeWeatherCpu(plan, opt, sliceEff, () => my !== sceneToken || disposed, isFast, undefined, f => onProgress?.(f * tileShare));
+      const cpuEntry = await getOrBakeWeatherCpu(plan, opt, sliceEff, isCancelledWx, isFast, undefined, f => onProgress?.(f * tileShare), activeGen);
       perfEnd(pWx, { 빠른모드: isFast });
       if (!cpuEntry) return false;
-      if (my !== sceneToken || disposed) return false;
+      if (isCancelledWx()) return false;
       tex = cacheGet(plan.key);
       if (!tex) return false;
       weatherMs = Date.now() - t0;
@@ -2947,10 +3016,10 @@ const ckpt = (label: string) => {
         const t0 = Date.now();
         onProgress?.(0.78);
         const pWv = perfBegin('구름굽기:파동장');
-        const waveCpu = await getOrBakeWaveCpu(wp, key, sliceEff, () => my !== sceneToken || disposed, isFast);
+        const waveCpu = await getOrBakeWaveCpu(wp, key, sliceEff, isCancelledWv, isFast, undefined, activeGen);
         perfEnd(pWv);
         if (!waveCpu) return false;
-        if (my !== sceneToken || disposed) return false;
+        if (isCancelledWv()) return false;
         if (!waveCacheGet(key)) return false;
         weatherMs += Date.now() - t0;
       }
@@ -3002,7 +3071,8 @@ const ckpt = (label: string) => {
         seenKeys.add(plan.key);
         if (!weatherCache.has(plan.key) && !sharedWeatherCpuCache.has(plan.key)) {
           didWork = true;
-          const baked = await getOrBakeWeatherCpu(plan, opt, sliceNow, () => !!shouldAbort?.() || disposed, false, isPaused, f => onProgress?.(idx, total, f * tileShare));
+          const pwGen = nextNativeBakeGen('weather');
+          const baked = await getOrBakeWeatherCpu(plan, opt, sliceNow, () => !!shouldAbort?.() || disposed || isNativeBakeGenStale('weather', pwGen), false, isPaused, f => onProgress?.(idx, total, f * tileShare), pwGen);
           if (!baked || shouldAbort?.() || disposed) {
             return doneCount;
           }
@@ -3015,7 +3085,8 @@ const ckpt = (label: string) => {
           if (!waveCacheMap.has(wKey) && !sharedWaveCpuCache.has(wKey)) {
             didWork = true;
             onProgress?.(idx, total, 0.78);
-            const fieldCpu = await getOrBakeWaveCpu(wp, wKey, () => (isStartupPrewarmBoost() ? PREWARM_SLICE_MS_STARTUP : PREWARM_SLICE_MS.interacting), () => !!shouldAbort?.() || disposed, false, isPaused);
+            const pwvGen = nextNativeBakeGen('wave');
+            const fieldCpu = await getOrBakeWaveCpu(wp, wKey, () => (isStartupPrewarmBoost() ? PREWARM_SLICE_MS_STARTUP : PREWARM_SLICE_MS.interacting), () => !!shouldAbort?.() || disposed || isNativeBakeGenStale('wave', pwvGen), false, isPaused, pwvGen);
             if (!fieldCpu || shouldAbort?.() || disposed) {
               return doneCount;
             }
@@ -3402,7 +3473,10 @@ const ckpt = (label: string) => {
     cancelAsync: () => {
       sceneToken++;
       cancelRefine();
+      cancelNativeBake(['weather', 'wave']);
     },
+    setStaggeredCompile: (enabled: boolean) => { staggeredVolCompile = !!enabled; },
+    precompileStep: precompileVolStep,
     setView,
     exportJob: () => (lastInput ? JSON.stringify({ name: 'phone', glInfo: readGlInfo(renderer.getContext() as WebGL2RenderingContext), input: lastInput, options: opt, exposureScale: exposureScale * (lastInput.exposure == null && exposureMode === 'metered' ? meterGain : 1), exposureInfo: { scale: exposureScale, meterGain, mode: exposureMode } }) : null),
     setEyeOffset: (northM: number, eastM: number) => {
@@ -3552,6 +3626,16 @@ const ckpt = (label: string) => {
     // postprocessing 은 렌더러의 autoClear 를 끕니다 — 하늘 화면 합성기는 제 몫을 스스로 정하지만, 다른 직접 그리기
     // 경로(스냅샷 등)가 놀라지 않게 되돌립니다.
     renderToTexture: dt => {
+      // 분할 컴파일 활성 상태이고 직전 볼륨 결과 텍스처가 이미 있으면,
+      // 2개 이상 패스가 재컴파일(needsUpdate)되어야 할 때 이번 프레임에 1개만 링크하고 직전 텍스처를 유지합니다.
+      if (staggeredVolCompile && lastVolOutTex) {
+        const targets = collectVolPassTargets();
+        const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
+        if (pending.length > 1) {
+          precompileVolStep(1);
+          return lastVolOutTex;
+        }
+      }
       stepSunBake();
       stepSunSpot(dt);
       const meterActive = exposureMode !== 'manual' && lastInput && lastInput.exposure == null;
@@ -3581,6 +3665,7 @@ const ckpt = (label: string) => {
       tonePass.renderToScreen = false; setCloudAlphaOut(true); composer.render(dt);
       renderer.autoClear = prevAutoClear;
       const outTex = (composer.inputBuffer as unknown as { texture: Texture }).texture;
+      lastVolOutTex = outTex;
       if (meterActive) {
         exposureMeter.capture(renderer, outTex);
       }
@@ -3607,6 +3692,7 @@ const ckpt = (label: string) => {
     },
     dispose: () => {
       cancelRefine();
+      cancelNativeBake(['weather', 'wave']);
       disposeMacro();
       macroPairTex?.dispose(); macroPairTex = null;
       for (const t of macroTexCache.values()) t.dispose();

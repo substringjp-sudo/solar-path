@@ -10,9 +10,12 @@
 import { Skia, AlphaType, ColorType, BlendMode, ImageFormat, rect, type SkSurface } from '@shopify/react-native-skia';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
+  cancelNativeBake,
   isNativeBakeAvailable,
+  isNativeBakeGenStale,
   nativeCanvasCompositeFrame,
   nativeCanvasFloatToRgba8,
+  nextNativeBakeGen,
 } from '../../../modules/native-bake';
 
 export type AccumulateMode = 'average' | 'lighten';
@@ -70,24 +73,27 @@ export function floatCanvasToRgba8Js(w: number, h: number, accumIn: Float32Array
   return out;
 }
 
-/** 스트립 단위로 C++ 네이티브 프레임 합성을 실행합니다(피크 JNI 메모리 ≤ 4MB). 실패 시 null. */
+/** 스트립 단위로 C++ 네이티브 프레임 합성을 실행합니다(피크 JNI 메모리 ≤ 4MB). 취소·실패 시 null. */
 async function compositeFrameNativeStriped(
   pixelCount: number,
   mode: AccumulateMode,
   count: number,
   accumIn: Float32Array | null,
   srcRgba: Uint8Array,
+  gen?: number,
 ): Promise<Float32Array | null> {
+  if (isNativeBakeGenStale('canvas', gen)) return null;
   const modeInt: 0 | 1 = mode === 'lighten' ? 1 : 0;
   if (pixelCount <= NATIVE_STRIP_PIXELS) {
-    return nativeCanvasCompositeFrame(pixelCount, modeInt, count, accumIn, srcRgba);
+    return nativeCanvasCompositeFrame(pixelCount, modeInt, count, accumIn, srcRgba, gen);
   }
   const out = new Float32Array(pixelCount * 4);
   for (let start = 0; start < pixelCount; start += NATIVE_STRIP_PIXELS) {
+    if (isNativeBakeGenStale('canvas', gen)) return null;
     const len = Math.min(NATIVE_STRIP_PIXELS, pixelCount - start);
     const accSlice = count > 0 && accumIn ? accumIn.subarray(start * 4, (start + len) * 4) : null;
     const srcSlice = srcRgba.subarray(start * 4, (start + len) * 4);
-    const res = await nativeCanvasCompositeFrame(len, modeInt, count, accSlice, srcSlice);
+    const res = await nativeCanvasCompositeFrame(len, modeInt, count, accSlice, srcSlice, gen);
     if (!res) return null;
     out.set(res, start * 4);
   }
@@ -99,13 +105,14 @@ export class FrameAccumulator {
   private accum: Float32Array | null = null;
   private w = 0;
   private h = 0;
+  private canvasGen = 0;
   /** 지금까지 쌓은 장수 */
   count = 0;
 
   constructor(private readonly mode: AccumulateMode) {}
 
-  /** 그림 한 장을 쌓습니다. 못 읽으면 false(쌓이지 않음). */
-  async add(uri: string): Promise<boolean> {
+  /** 그림 한 장을 쌓습니다. 못 읽거나 취소되면 false(쌓이지 않음). */
+  async add(uri: string, gen?: number): Promise<boolean> {
     try {
       const data = await Skia.Data.fromURI(uri);
       const img = Skia.Image.MakeImageFromEncoded(data);
@@ -115,7 +122,12 @@ export class FrameAccumulator {
         const scale = Math.min(1, MAX_EDGE / Math.max(img.width(), img.height()));
         this.w = Math.max(1, Math.round(img.width() * scale));
         this.h = Math.max(1, Math.round(img.height() * scale));
+        this.canvasGen = gen ?? nextNativeBakeGen('canvas');
+      } else if (gen !== undefined && gen > 0) {
+        this.canvasGen = gen;
       }
+      const activeGen = this.canvasGen || nextNativeBakeGen('canvas');
+      if (isNativeBakeGenStale('canvas', activeGen)) return false;
       // 네이티브 float32 캔버스 누적 경로(실패·미지원 시 아래 기존 Skia 경로로 자동 폴백)
       if (!this.surface && (this.accum !== null || (first && isNativeBakeAvailable()))) {
         const tmpSurf = Skia.Surface.Make(this.w, this.h);
@@ -130,7 +142,8 @@ export class FrameAccumulator {
           });
           if (px instanceof Uint8Array) {
             const pixelCount = this.w * this.h;
-            const next = await compositeFrameNativeStriped(pixelCount, this.mode, this.count, this.accum, px);
+            const next = await compositeFrameNativeStriped(pixelCount, this.mode, this.count, this.accum, px, activeGen);
+            if (isNativeBakeGenStale('canvas', activeGen)) return false;
             if (next) {
               this.accum = next;
               this.count += 1;
@@ -170,9 +183,11 @@ export class FrameAccumulator {
     try {
       let base64: string;
       if (this.accum) {
-        const rgba =
-          (await nativeCanvasFloatToRgba8(this.w, this.h, this.accum)) ??
-          floatCanvasToRgba8Js(this.w, this.h, this.accum);
+        const activeGen = this.canvasGen || nextNativeBakeGen('canvas');
+        if (isNativeBakeGenStale('canvas', activeGen)) return null;
+        const nativeRgba = await nativeCanvasFloatToRgba8(this.w, this.h, this.accum, activeGen);
+        if (isNativeBakeGenStale('canvas', activeGen)) return null;
+        const rgba = nativeRgba ?? floatCanvasToRgba8Js(this.w, this.h, this.accum);
         const skData = Skia.Data.fromBytes(rgba);
         const skImg = Skia.Image.MakeImage(
           { width: this.w, height: this.h, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Opaque },
@@ -192,10 +207,14 @@ export class FrameAccumulator {
     }
   }
 
-  /** 쌓은 것을 비웁니다(밝게 합성이 한 묶음을 저장한 뒤). 크기는 다음 첫 장에서 다시 정합니다. */
+  /** 쌓은 것을 비웁니다(밝게 합성이 한 묶음을 저장한 뒤). 진행 중 네이티브 캔버스 작업도 함께 취소합니다. */
   reset(): void {
     this.surface = null;
     this.count = 0;
     this.accum = null;
+    if (this.canvasGen > 0) {
+      cancelNativeBake('canvas');
+      this.canvasGen = 0;
+    }
   }
 }

@@ -15,48 +15,158 @@ function loadExpoNative(): NativeBakeNative | null {
   }
 }
 
-interface NativeBakeNative {
+export interface NativeBakeNative {
   info(): string;
+  cancelGeneration?(channel: number, reqGen: number): number;
+  getGeneration?(channel: number): number;
   /** [1스레드 ms, 여러 스레드 ms, 검산값] */
   bench(size: number): Promise<number[]>;
-  stratiform(S: number, p: number[]): Promise<unknown>;
-  cirrus(S: number, p: number[]): Promise<unknown>;
-  bakeWeather(S: number, scalars: number[], layerSpecs: number[]): Promise<unknown>;
-  wave(ints: number[], scalars: number[], modes: number[]): Promise<unknown>;
-  waveBakeProfile?(ints: number[], scalars: number[], modes: number[], profile: number[]): Promise<unknown>;
+  stratiform(S: number, p: number[], gen?: number): Promise<unknown>;
+  cirrus(S: number, p: number[], gen?: number): Promise<unknown>;
+  bakeWeather(S: number, scalars: number[], layerSpecs: number[], gen?: number): Promise<unknown>;
+  wave(ints: number[], scalars: number[], modes: number[], gen?: number): Promise<unknown>;
+  waveBakeProfile?(ints: number[], scalars: number[], modes: number[], profile: number[], gen?: number): Promise<unknown>;
   barnesMacro?(ints: number[], scalars: number[], samples: number[]): unknown;
   farSunMap?(ints: number[], scalars: number[], ringPts: number[]): unknown;
-  buildBuildings?(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array): Promise<unknown>;
+  buildBuildings?(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
   horizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): unknown;
-  rasterizeUrbanMask?(ints: number[], scalars: number[], cmdMetaBytes: Uint8Array, cmdCoordsBytes: Uint8Array): Promise<unknown>;
+  rasterizeUrbanMask?(ints: number[], scalars: number[], cmdMetaBytes: Uint8Array, cmdCoordsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildNightTexture?(ints: number[], srcBytes: Uint8Array): unknown;
   buildEarthTerrainMesh?(ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array, posBytes: Uint8Array, idxBytes: Uint8Array): unknown;
   decodePngRgba?(pngBytes: Uint8Array): unknown;
-  canvasCompositeFrame?(ints: number[], accumBytes: Uint8Array, srcRgbaBytes: Uint8Array): Promise<unknown>;
-  canvasResolveAccum?(ints: number[], scalars: number[], accumBytes: Uint8Array, baseBytes: Uint8Array): Promise<unknown>;
-  canvasSkyPost?(ints: number[], scalars: number[], sceneBytes: Uint8Array, rayBytes: Uint8Array): Promise<unknown>;
+  canvasCompositeFrame?(ints: number[], accumBytes: Uint8Array, srcRgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
+  canvasResolveAccum?(ints: number[], scalars: number[], accumBytes: Uint8Array, baseBytes: Uint8Array, gen?: number): Promise<unknown>;
+  canvasSkyPost?(ints: number[], scalars: number[], sceneBytes: Uint8Array, rayBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasDownsample2x2?(size: number, rawRgbaBytes: Uint8Array): unknown;
-  canvasDownsample2x2Async?(size: number, rawRgbaBytes: Uint8Array): Promise<unknown>;
+  canvasDownsample2x2Async?(size: number, rawRgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasCloudShadow?(ints: number[], scalars: number[], elevs: number[], covers: number[]): unknown;
-  canvasCloudShadowAsync?(ints: number[], scalars: number[], elevs: number[], covers: number[]): Promise<unknown>;
-  canvasRgbaToLuma?(ints: number[], rgbaBytes: Uint8Array): Promise<unknown>;
-  canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array): Promise<unknown>;
+  canvasCloudShadowAsync?(ints: number[], scalars: number[], elevs: number[], covers: number[], gen?: number): Promise<unknown>;
+  canvasRgbaToLuma?(ints: number[], rgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
+  canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
 }
 
 const ExpoNative = loadExpoNative();
 if (!ExpoNative) {
   void initNativeBakeWasm();
 }
+let testBackendOverride: NativeBakeNative | null = null;
 function getBackend(): NativeBakeNative | null {
+  if (testBackendOverride) return testBackendOverride;
   return ExpoNative ?? (getWasmNativeBake() as NativeBakeNative | null);
 }
 async function getBackendAsync(): Promise<NativeBakeNative | null> {
+  if (testBackendOverride) return testBackendOverride;
   if (ExpoNative) return ExpoNative;
   const ready = getWasmNativeBake();
   if (ready) return ready as NativeBakeNative;
   return (await initNativeBakeWasm()) as NativeBakeNative | null;
+}
+
+// ── 세대 번호 기반 취소 토큰 (C++ std::atomic<uint64_t> / Kotlin latest-wins 동기화) ──
+export const BAKE_CHANNEL = {
+  weather: 0,
+  wave: 1,
+  canvas: 2,
+  buildings: 3,
+  dem: 4,
+  urban: 5,
+} as const;
+export type BakeChannelName = keyof typeof BAKE_CHANNEL;
+const ALL_BAKE_CHANNELS: readonly BakeChannelName[] = ['weather', 'wave', 'canvas', 'buildings', 'dem', 'urban'];
+
+let globalGenSeq = 0;
+const jsChannelGen: Record<BakeChannelName, number> = {
+  weather: 0,
+  wave: 0,
+  canvas: 0,
+  buildings: 0,
+  dem: 0,
+  urban: 0,
+};
+
+function syncBackendGen(ch: BakeChannelName, gen: number): number {
+  const b = getBackend();
+  if (typeof b?.cancelGeneration === 'function') {
+    try {
+      const nativeCur = b.cancelGeneration(BAKE_CHANNEL[ch], gen);
+      if (Number.isFinite(nativeCur) && nativeCur > jsChannelGen[ch]) {
+        jsChannelGen[ch] = nativeCur;
+        if (nativeCur > globalGenSeq) globalGenSeq = nativeCur;
+      }
+      return jsChannelGen[ch];
+    } catch {
+      /* 네이티브 구버전 무시 */
+    }
+  }
+  return jsChannelGen[ch];
+}
+
+/** 현재 채널의 최신 세대 번호를 돌려줍니다. */
+export function getNativeBakeGen(ch: BakeChannelName): number {
+  return jsChannelGen[ch];
+}
+
+/** 주어진 세대가 이미 더 새 세대에 의해 밀려났는지(구세대) 확인합니다. */
+export function isNativeBakeGenStale(ch: BakeChannelName, gen?: number): boolean {
+  return gen !== undefined && gen > 0 && jsChannelGen[ch] > gen;
+}
+
+/** 지정한 채널(들)의 세대를 1 올려 진행 중인 C++ 작업을 즉시 중단시키고 새 세대 번호를 돌려줍니다. */
+export function nextNativeBakeGen(channels: BakeChannelName | readonly BakeChannelName[]): number {
+  const list = typeof channels === 'string' ? [channels] : channels;
+  const next = ++globalGenSeq;
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i];
+    if (next > jsChannelGen[ch]) jsChannelGen[ch] = next;
+    syncBackendGen(ch, next);
+  }
+  return next;
+}
+
+/** 지정한 채널의 세대를 최소 gen 이상으로 맞춥니다(같은 세대 재호출 시 자가 취소 없음). */
+export function syncNativeBakeGen(ch: BakeChannelName, gen: number): number {
+  if (gen > globalGenSeq) globalGenSeq = gen;
+  if (gen > jsChannelGen[ch]) jsChannelGen[ch] = gen;
+  return syncBackendGen(ch, gen);
+}
+
+/** 지정한 채널(들)의 진행 중 네이티브 작업을 즉시 취소합니다. */
+export function cancelNativeBake(channels: BakeChannelName | readonly BakeChannelName[]): number {
+  return nextNativeBakeGen(channels);
+}
+
+/** 모든 네이티브 굽기·캔버스 채널의 진행 중 작업을 취소합니다. */
+export function cancelAllNativeBakes(): number {
+  return nextNativeBakeGen(ALL_BAKE_CHANNELS);
+}
+
+/** 호출 시점의 유효 세대를 결정합니다. 이미 구세대이면 null(즉시 폐기), gen<=0 이면 -1(비보호). */
+function resolveActiveGen(ch: BakeChannelName, gen?: number): number | null {
+  if (gen !== undefined && gen <= 0) return -1;
+  if (gen !== undefined && gen > 0) {
+    if (gen < jsChannelGen[ch]) return null;
+    const latest = syncNativeBakeGen(ch, gen);
+    if (latest > gen) return null;
+    return gen;
+  }
+  return nextNativeBakeGen(ch);
+}
+
+function packGenLoHi(gen: number): [number, number] {
+  if (gen < 0) return [-1, -1];
+  const g = Math.floor(gen);
+  const lo = g | 0;
+  const hi = Math.floor(g / 4294967296) | 0;
+  return [lo, hi];
+}
+
+/** 단위 검증 전용: 테스트용 모의 백엔드를 주입하고 세대 카운터를 초기화합니다. */
+export function __setNativeBakeBackendForTest(mock: NativeBakeNative | null): void {
+  testBackendOverride = mock;
+  globalGenSeq = 0;
+  for (const ch of ALL_BAKE_CHANNELS) jsChannelGen[ch] = 0;
 }
 
 export function isNativeBakeAvailable(): boolean { return getBackend() !== null; }
@@ -89,27 +199,37 @@ function toFloat32(res: unknown, n: number): Float32Array | null {
   return new Float32Array(copy.buffer);
 }
 
-/** 판구름 원시장 S×S(float32). 모듈이 없거나 실패하면 null — 호출한 쪽이 JS 로 계산합니다. */
+/** 판구름 원시장 S×S(float32). 모듈이 없거나 취소/실패하면 null — 호출한 쪽이 JS 로 계산합니다. */
 export async function nativeStratiformRaw(
   S: number, tileKm: number, seed: number, su: number, sv: number, dzKm: number, flowN: number, wu: number, wv: number,
+  gen?: number,
 ): Promise<Float32Array | null> {
   const b = await getBackendAsync();
   if (!b) return null;
+  const activeGen = resolveActiveGen('weather', gen);
+  if (activeGen === null) return null;
   try {
-    return toFloat32(await b.stratiform(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv]), S * S);
+    const raw = await b.stratiform(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv], activeGen);
+    if (activeGen > 0 && jsChannelGen.weather !== activeGen) return null;
+    return toFloat32(raw, S * S);
   } catch {
     return null;
   }
 }
 
-/** 권운 원시장 S×S(float32). 모듈이 없거나 실패하면 null. */
+/** 권운 원시장 S×S(float32). 모듈이 없거나 취소/실패하면 null. */
 export async function nativeCirrusRaw(
   S: number, tileKm: number, seed: number, su: number, sv: number, dzKm: number, flowN: number, wu: number, wv: number, fbDeg: number, veil: number,
+  gen?: number,
 ): Promise<Float32Array | null> {
   const b = await getBackendAsync();
   if (!b?.cirrus) return null;
+  const activeGen = resolveActiveGen('weather', gen);
+  if (activeGen === null) return null;
   try {
-    return toFloat32(await b.cirrus(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil]), S * S);
+    const raw = await b.cirrus(S, [tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil], activeGen);
+    if (activeGen > 0 && jsChannelGen.weather !== activeGen) return null;
+    return toFloat32(raw, S * S);
   } catch {
     return null;
   }
@@ -123,15 +243,19 @@ export interface NativeWeatherBakeOut {
   umax: number;
 }
 
-/** 통합 날씨 RGBA 굽기 (S×S×4 + 메타 25바이트). 실패/미지원 시 null. */
+/** 통합 날씨 RGBA 굽기 (S×S×4 + 메타 25바이트). 실패/취소/미지원 시 null. */
 export async function nativeBakeWeatherRaw(
-  S: number, scalars: number[], layerSpecs: number[],
+  S: number, scalars: number[], layerSpecs: number[], gen?: number,
 ): Promise<NativeWeatherBakeOut | null> {
   const b = await getBackendAsync();
   if (!b?.bakeWeather) return null;
+  const activeGen = resolveActiveGen('weather', gen);
+  if (activeGen === null) return null;
   try {
     const rgbaLen = S * S * 4;
-    const raw = toBytes(await b.bakeWeather(S, scalars, layerSpecs), rgbaLen + 25);
+    const res = await b.bakeWeather(S, scalars, layerSpecs, activeGen);
+    if (activeGen > 0 && jsChannelGen.weather !== activeGen) return null;
+    const raw = toBytes(res, rgbaLen + 25);
     if (!raw) return null;
     const rgba = new Uint8Array(rgbaLen);
     rgba.set(raw.subarray(0, rgbaLen));
@@ -181,13 +305,17 @@ function packWaveModes(setup: NativeWaveSetup): number[] {
   return modes;
 }
 
-/** 3D 구름 파동장 원시 볼륨(packed float32 n*n*(nz+1)). 실패/미지원 시 null. */
-export async function nativeWaveRaw(setup: NativeWaveSetup): Promise<Float32Array | null> {
+/** 3D 구름 파동장 원시 볼륨(packed float32 n*n*(nz+1)). 실패/취소/미지원 시 null. */
+export async function nativeWaveRaw(setup: NativeWaveSetup, gen?: number): Promise<Float32Array | null> {
   const b = await getBackendAsync();
   if (!b?.wave) return null;
+  const activeGen = resolveActiveGen('wave', gen);
+  if (activeGen === null) return null;
   try {
     const { n, nz, half, zb, zMin, zMax, nWarp, nAll } = setup;
-    return toFloat32(await b.wave([n, nz, nWarp, nAll], [half, zb, zMin, zMax], packWaveModes(setup)), n * n * (nz + 1));
+    const res = await b.wave([n, nz, nWarp, nAll], [half, zb, zMin, zMax], packWaveModes(setup), activeGen);
+    if (activeGen > 0 && jsChannelGen.wave !== activeGen) return null;
+    return toFloat32(res, n * n * (nz + 1));
   } catch {
     return null;
   }
@@ -212,11 +340,14 @@ export async function nativeWaveBakeProfile(
     smoothM: number; smoothZ: number; fillM: number; baseM: number; thickM: number;
     profile: { zM: number; cover: number }[];
   },
+  gen?: number,
 ): Promise<NativeWaveProfileOut | null> {
   const b = await getBackendAsync();
   if (typeof b?.waveBakeProfile !== 'function') return null;
   const profLen = params.profile.length;
   if (profLen <= 0) return null;
+  const activeGen = resolveActiveGen('wave', gen);
+  if (activeGen === null) return null;
   try {
     const { n, nz, half, zb, zMin, zMax, nWarp, nAll } = setup;
     const scalars = [
@@ -230,10 +361,9 @@ export async function nativeWaveBakeProfile(
       profArr[i * 2 + 1] = params.profile[i].cover;
     }
     const halfBytes = n * n * nz * 2;
-    const raw = toBytes(
-      await b.waveBakeProfile([n, nz, nWarp, nAll, profLen], scalars, packWaveModes(setup), profArr),
-      halfBytes + 32,
-    );
+    const res = await b.waveBakeProfile([n, nz, nWarp, nAll, profLen], scalars, packWaveModes(setup), profArr, activeGen);
+    if (activeGen > 0 && jsChannelGen.wave !== activeGen) return null;
+    const raw = toBytes(res, halfBytes + 32);
     if (!raw) return null;
     const halfCopy = new Uint8Array(halfBytes);
     halfCopy.set(raw.subarray(0, halfBytes));
@@ -372,7 +502,7 @@ export interface NativeBuildingMeshOut {
   vertexCount: number;
 }
 
-/** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/실패 시 null. */
+/** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
 export async function nativeBuildBuildings(
   elemCount: number,
   centerLat: number,
@@ -380,13 +510,17 @@ export async function nativeBuildBuildings(
   maxRadiusM: number,
   elemMeta: Float64Array,
   elemCoords: Float64Array,
+  gen?: number,
 ): Promise<NativeBuildingMeshOut | null> {
   const b = await getBackendAsync();
   if (typeof b?.buildBuildings !== 'function' || elemCount <= 0) return null;
+  const activeGen = resolveActiveGen('buildings', gen);
+  if (activeGen === null) return null;
   try {
     const metaBytes = new Uint8Array(elemMeta.buffer, elemMeta.byteOffset, elemMeta.byteLength);
     const coordBytes = new Uint8Array(elemCoords.buffer, elemCoords.byteOffset, elemCoords.byteLength);
-    const res = await b.buildBuildings(elemCount, [centerLat, centerLon, maxRadiusM], metaBytes, coordBytes);
+    const res = await b.buildBuildings(elemCount, [centerLat, centerLon, maxRadiusM], metaBytes, coordBytes, activeGen);
+    if (activeGen > 0 && jsChannelGen.buildings !== activeGen) return null;
     let bytes: Uint8Array | null = null;
     if (res instanceof Uint8Array) bytes = res;
     else if (res instanceof ArrayBuffer) bytes = new Uint8Array(res);
@@ -472,7 +606,7 @@ export interface NativeDemFlattenOut {
   stats: { touched: number; meanDropM: number; maxDropM: number; maxRaiseM: number };
 }
 
-/** DEM 건물/수면/발자국/도로 평탄화(백그라운드 C++ 멀티스레드). 미지원/실패 시 null. */
+/** DEM 건물/수면/발자국/도로 평탄화(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
 export async function nativeFlattenDemPatch(args: {
   rgba: Uint8Array;
   n: number;
@@ -485,9 +619,12 @@ export async function nativeFlattenDemPatch(args: {
   water?: Array<{ size: number; halfM: number; data: Uint8Array }>;
   footprints?: Float32Array[];
   pave?: { size: number; halfM: number; data: Uint8Array };
+  gen?: number;
 }): Promise<NativeDemFlattenOut | null> {
   const b = await getBackendAsync();
   if (typeof b?.flattenDemPatch !== 'function') return null;
+  const activeGen = resolveActiveGen('dem', args.gen);
+  if (activeGen === null) return null;
   try {
     const { rgba, n, tileSpanM, observerU, observerV, coverSize, coverHalfM, coverData, water, footprints, pave } = args;
     const wList = water ?? [];
@@ -515,16 +652,16 @@ export async function nativeFlattenDemPatch(args: {
       fpCoords.set(fpList[i], fpOff);
       fpOff += fpList[i].length;
     }
-    const ints = [n, coverSize, wList.length, fpList.length, pave?.size ?? 0];
-    const raw = toBytes(
-      await b.flattenDemPatch(
-        ints, scalars, rgba, coverData, waterBytes,
-        new Uint8Array(fpLens.buffer, fpLens.byteOffset, fpLens.byteLength),
-        new Uint8Array(fpCoords.buffer, fpCoords.byteOffset, fpCoords.byteLength),
-        pave?.data ?? EMPTY_U8,
-      ),
-      n * n * 4 + 16,
+    const [genLo, genHi] = packGenLoHi(activeGen);
+    const ints = [n, coverSize, wList.length, fpList.length, pave?.size ?? 0, genLo, genHi];
+    const res = await b.flattenDemPatch(
+      ints, scalars, rgba, coverData, waterBytes,
+      new Uint8Array(fpLens.buffer, fpLens.byteOffset, fpLens.byteLength),
+      new Uint8Array(fpCoords.buffer, fpCoords.byteOffset, fpCoords.byteLength),
+      pave?.data ?? EMPTY_U8,
     );
+    if (activeGen > 0 && jsChannelGen.dem !== activeGen) return null;
+    const raw = toBytes(res, n * n * 4 + 16);
     if (!raw) return null;
     const rgbaLen = n * n * 4;
     const outRgba = new Uint8Array(rgbaLen);
@@ -575,7 +712,7 @@ export function nativeHorizonProfileSync(args: {
   }
 }
 
-/** 도시 마스크 + 포장 SDF(1024²) + 가로등 빛 웅덩이 래스터화(백그라운드 C++ → 비압축 UMK2 바이트). 미지원/실패 시 null. */
+/** 도시 마스크 + 포장 SDF(1024²) + 가로등 빛 웅덩이 래스터화(백그라운드 C++ → 비압축 UMK2 바이트). 미지원/취소/실패 시 null. */
 export async function nativeRasterizeUrbanMask(args: {
   size: number;
   pSize: number;
@@ -585,20 +722,24 @@ export async function nativeRasterizeUrbanMask(args: {
   cmdCount: number;
   cmdMeta: Float32Array;
   cmdCoords: Float32Array;
+  gen?: number;
 }): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.rasterizeUrbanMask !== 'function') return null;
+  const activeGen = resolveActiveGen('urban', args.gen);
+  if (activeGen === null) return null;
   try {
     const metaBytes = new Uint8Array(args.cmdMeta.buffer, args.cmdMeta.byteOffset, args.cmdMeta.byteLength);
     const coordBytes = new Uint8Array(args.cmdCoords.buffer, args.cmdCoords.byteOffset, args.cmdCoords.byteLength);
-    const raw = toRawBytes(
-      await b.rasterizeUrbanMask(
-        [args.size, args.pSize, args.bldSize, args.cmdCount],
-        [args.halfM, args.pHalf],
-        metaBytes,
-        coordBytes,
-      ),
+    const res = await b.rasterizeUrbanMask(
+      [args.size, args.pSize, args.bldSize, args.cmdCount],
+      [args.halfM, args.pHalf],
+      metaBytes,
+      coordBytes,
+      activeGen,
     );
+    if (activeGen > 0 && jsChannelGen.urban !== activeGen) return null;
+    const raw = toRawBytes(res);
     if (!raw || raw.byteLength < 32) return null;
     const copy = new Uint8Array(raw.byteLength);
     copy.set(raw);
@@ -696,16 +837,19 @@ export function nativeDecodePngRgbaSync(pngBytes: Uint8Array): { w: number; h: n
 
 // ── 캔버스 2D 후처리 · 하늘 합성 네이티브 브리지 (canvas_bake.h) ──
 
-/** 프레임 캔버스 누적 합성 (average=0 / lighten=1) → float32[pixelCount * 4]. 미지원/실패 시 null. */
+/** 프레임 캔버스 누적 합성 (average=0 / lighten=1) → float32[pixelCount * 4]. 미지원/취소/실패 시 null. */
 export async function nativeCanvasCompositeFrame(
   pixelCount: number,
   mode: 0 | 1,
   count: number,
   accumIn: Float32Array | null,
   srcRgba: Uint8Array,
+  gen?: number,
 ): Promise<Float32Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.canvasCompositeFrame !== 'function' || pixelCount <= 0) return null;
+  const activeGen = resolveActiveGen('canvas', gen);
+  if (activeGen === null) return null;
   try {
     const accBytes =
       count > 0 && accumIn
@@ -715,29 +859,30 @@ export async function nativeCanvasCompositeFrame(
       srcRgba.byteOffset === 0 && srcRgba.byteLength === pixelCount * 4
         ? srcRgba
         : srcRgba.subarray(0, pixelCount * 4);
-    return toFloat32(
-      await b.canvasCompositeFrame([pixelCount, mode, count], accBytes, srcSlice),
-      pixelCount * 4,
-    );
+    const res = await b.canvasCompositeFrame([pixelCount, mode, count], accBytes, srcSlice, activeGen);
+    if (activeGen > 0 && jsChannelGen.canvas !== activeGen) return null;
+    return toFloat32(res, pixelCount * 4);
   } catch {
     return null;
   }
 }
 
-/** float32(0..255) 누적 캔버스 → RGBA8 변환. 미지원/실패 시 null. */
+/** float32(0..255) 누적 캔버스 → RGBA8 변환. 미지원/취소/실패 시 null. */
 export async function nativeCanvasFloatToRgba8(
   w: number,
   h: number,
   accumIn: Float32Array,
+  gen?: number,
 ): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.canvasResolveAccum !== 'function' || w <= 0 || h <= 0) return null;
+  const activeGen = resolveActiveGen('canvas', gen);
+  if (activeGen === null) return null;
   try {
     const accBytes = new Uint8Array(accumIn.buffer, accumIn.byteOffset, w * h * 16);
-    const raw = toBytes(
-      await b.canvasResolveAccum([w, h, 0, 0, 0], [1, 0, 0, 0], accBytes, EMPTY_U8),
-      w * h * 4,
-    );
+    const res = await b.canvasResolveAccum([w, h, 0, 0, 0], [1, 0, 0, 0], accBytes, EMPTY_U8, activeGen);
+    if (activeGen > 0 && jsChannelGen.canvas !== activeGen) return null;
+    const raw = toBytes(res, w * h * 4);
     if (!raw) return null;
     const out = new Uint8Array(raw.length);
     out.set(raw);
@@ -747,7 +892,7 @@ export async function nativeCanvasFloatToRgba8(
   }
 }
 
-/** SceneComposer ACCUM_RESOLVE_FRAG CPU/네이티브 동치 → float32[w * h * 4]. 미지원/실패 시 null. */
+/** SceneComposer ACCUM_RESOLVE_FRAG CPU/네이티브 동치 → float32[w * h * 4]. 미지원/취소/실패 시 null. */
 export async function nativeCanvasResolveAccum(args: {
   w: number;
   h: number;
@@ -759,9 +904,12 @@ export async function nativeCanvasResolveAccum(args: {
   dither: number;
   accumIn: Float32Array;
   baseIn?: Float32Array | null;
+  gen?: number;
 }): Promise<Float32Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.canvasResolveAccum !== 'function' || args.w <= 0 || args.h <= 0) return null;
+  const activeGen = resolveActiveGen('canvas', args.gen);
+  if (activeGen === null) return null;
   try {
     const nBytes = args.w * args.h * 16;
     const accBytes = new Uint8Array(args.accumIn.buffer, args.accumIn.byteOffset, nBytes);
@@ -769,15 +917,15 @@ export async function nativeCanvasResolveAccum(args: {
       args.useFixedGround && args.baseIn
         ? new Uint8Array(args.baseIn.buffer, args.baseIn.byteOffset, nBytes)
         : EMPTY_U8;
-    return toFloat32(
-      await b.canvasResolveAccum(
-        [args.w, args.h, 1, args.encodeAccum ? 1 : 0, args.useFixedGround && args.baseIn ? 1 : 0],
-        [args.gain, args.asinhK, args.shadowLift, args.dither],
-        accBytes,
-        baseBytes,
-      ),
-      args.w * args.h * 4,
+    const res = await b.canvasResolveAccum(
+      [args.w, args.h, 1, args.encodeAccum ? 1 : 0, args.useFixedGround && args.baseIn ? 1 : 0],
+      [args.gain, args.asinhK, args.shadowLift, args.dither],
+      accBytes,
+      baseBytes,
+      activeGen,
     );
+    if (activeGen > 0 && jsChannelGen.canvas !== activeGen) return null;
+    return toFloat32(res, args.w * args.h * 4);
   } catch {
     return null;
   }
@@ -797,24 +945,27 @@ export async function nativeCanvasSkyPost(args: {
   dither: number;
   sceneIn: Float32Array;
   rayIn?: Float32Array | null;
+  gen?: number;
 }): Promise<Float32Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.canvasSkyPost !== 'function' || args.w <= 0 || args.h <= 0) return null;
+  const activeGen = resolveActiveGen('canvas', args.gen);
+  if (activeGen === null) return null;
   try {
     const sceneBytes = new Uint8Array(args.sceneIn.buffer, args.sceneIn.byteOffset, args.w * args.h * 16);
     const hasRay = !!args.rayIn && args.rayIn.length >= args.w * args.h;
     const rayBytes = hasRay
       ? new Uint8Array(args.rayIn!.buffer, args.rayIn!.byteOffset, args.w * args.h * 4)
       : EMPTY_U8;
-    return toFloat32(
-      await b.canvasSkyPost(
-        [args.w, args.h, args.bloomW, args.bloomH, args.encodeSrgb ? 1 : 0, hasRay ? 1 : 0],
-        [args.bloomStrength, args.threshold, args.knee, args.rayStrength, args.dither],
-        sceneBytes,
-        rayBytes,
-      ),
-      args.w * args.h * 4,
+    const res = await b.canvasSkyPost(
+      [args.w, args.h, args.bloomW, args.bloomH, args.encodeSrgb ? 1 : 0, hasRay ? 1 : 0],
+      [args.bloomStrength, args.threshold, args.knee, args.rayStrength, args.dither],
+      sceneBytes,
+      rayBytes,
+      activeGen,
     );
+    if (activeGen > 0 && jsChannelGen.canvas !== activeGen) return null;
+    return toFloat32(res, args.w * args.h * 4);
   } catch {
     return null;
   }
@@ -826,6 +977,29 @@ export function nativeCanvasDownsample2x2Sync(size: number, rawRgba: Uint8Array)
   if (typeof b?.canvasDownsample2x2 !== 'function' || size <= 0) return null;
   try {
     const raw = toBytes(b.canvasDownsample2x2(size, rawRgba), size * size * 4);
+    if (!raw) return null;
+    const out = new Uint8Array(raw.length);
+    out.set(raw);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** CloudTopView 2×2 미리곱 알파 다운샘플링(비동기 세대 취소 지원). 미지원/취소/실패 시 null. */
+export async function nativeCanvasDownsample2x2Async(
+  size: number,
+  rawRgba: Uint8Array,
+  gen?: number,
+): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.canvasDownsample2x2Async !== 'function' || size <= 0) return null;
+  const activeGen = resolveActiveGen('canvas', gen);
+  if (activeGen === null) return null;
+  try {
+    const res = await b.canvasDownsample2x2Async(size, rawRgba, activeGen);
+    if (activeGen > 0 && jsChannelGen.canvas !== activeGen) return null;
+    const raw = toBytes(res, size * size * 4);
     if (!raw) return null;
     const out = new Uint8Array(raw.length);
     out.set(raw);
@@ -884,16 +1058,68 @@ export function nativeCanvasCloudShadowSync(args: {
   }
 }
 
-/** RGBA8 → Rec.709 휘도 float32[pixelCount]. 미지원/실패 시 null. */
+/** 지상 구름 그림자 투과율 캔버스(비동기 세대 취소 지원). 미지원/취소/실패 시 null. */
+export async function nativeCanvasCloudShadowAsync(args: {
+  px: number;
+  azSteps: number;
+  elevs: readonly number[];
+  hasLayer: readonly [boolean, boolean, boolean];
+  halfM: number;
+  sunAltDeg: number;
+  sunAzDeg: number;
+  tau: readonly [number, number, number];
+  covers: readonly number[];
+  gen?: number;
+}): Promise<NativeCloudShadowOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.canvasCloudShadowAsync !== 'function' || args.px <= 0) return null;
+  const activeGen = resolveActiveGen('canvas', args.gen);
+  if (activeGen === null) return null;
+  try {
+    const rgbaLen = args.px * args.px * 4;
+    const floatLen = args.px * args.px * 4;
+    const res = await b.canvasCloudShadowAsync(
+      [
+        args.px,
+        args.azSteps,
+        args.elevs.length,
+        args.hasLayer[0] ? 1 : 0,
+        args.hasLayer[1] ? 1 : 0,
+        args.hasLayer[2] ? 1 : 0,
+      ],
+      [args.halfM, args.sunAltDeg, args.sunAzDeg, args.tau[0], args.tau[1], args.tau[2]],
+      Array.from(args.elevs),
+      Array.from(args.covers),
+      activeGen,
+    );
+    if (activeGen > 0 && jsChannelGen.canvas !== activeGen) return null;
+    const raw = toBytes(res, rgbaLen + floatLen);
+    if (!raw) return null;
+    const rgba = new Uint8Array(rgbaLen);
+    rgba.set(raw.subarray(0, rgbaLen));
+    const fCopy = new Uint8Array(floatLen);
+    fCopy.set(raw.subarray(rgbaLen, rgbaLen + floatLen));
+    return { rgba, relTrans: new Float32Array(fCopy.buffer) };
+  } catch {
+    return null;
+  }
+}
+
+/** RGBA8 → Rec.709 휘도 float32[pixelCount]. 미지원/취소/실패 시 null. */
 export async function nativeCanvasRgbaToLuma(
   pixelCount: number,
   rgba: Uint8Array,
+  gen?: number,
 ): Promise<Float32Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.canvasRgbaToLuma !== 'function' || pixelCount <= 0) return null;
+  const activeGen = resolveActiveGen('canvas', gen);
+  if (activeGen === null) return null;
   try {
     const src = rgba.byteOffset === 0 && rgba.byteLength === pixelCount * 4 ? rgba : rgba.subarray(0, pixelCount * 4);
-    return toFloat32(await b.canvasRgbaToLuma([pixelCount], src), pixelCount);
+    const res = await b.canvasRgbaToLuma([pixelCount], src, activeGen);
+    if (activeGen > 0 && jsChannelGen.canvas !== activeGen) return null;
+    return toFloat32(res, pixelCount);
   } catch {
     return null;
   }
@@ -905,24 +1131,31 @@ export interface NativeOpticalMasksOut {
   geom: Uint8Array;
 }
 
-/** 광학 후처리 2D 마스크 3장(maskA, maskB, geom) RGBA8 패킹. 미지원/실패 시 null. */
+/** 광학 후처리 2D 마스크 3장(maskA, maskB, geom) RGBA8 패킹. 미지원/취소/실패 시 null. */
 export async function nativeCanvasPackOpticalMasks(args: {
   gridW: number;
   gridH: number;
   horizonYNorm: Float32Array;
   flagsMask: number;
   grids: Float32Array;
+  gen?: number;
 }): Promise<NativeOpticalMasksOut | null> {
   const b = await getBackendAsync();
   if (typeof b?.canvasPackOpticalMasks !== 'function' || args.gridW <= 0 || args.gridH <= 0) return null;
+  const activeGen = resolveActiveGen('canvas', args.gen);
+  if (activeGen === null) return null;
   try {
     const nCells = args.gridW * args.gridH;
     const hBytes = new Uint8Array(args.horizonYNorm.buffer, args.horizonYNorm.byteOffset, args.horizonYNorm.byteLength);
     const gBytes = new Uint8Array(args.grids.buffer, args.grids.byteOffset, nCells * 10 * 4);
-    const raw = toBytes(
-      await b.canvasPackOpticalMasks([args.gridW, args.gridH, args.horizonYNorm.length, args.flagsMask], hBytes, gBytes),
-      nCells * 12,
+    const res = await b.canvasPackOpticalMasks(
+      [args.gridW, args.gridH, args.horizonYNorm.length, args.flagsMask],
+      hBytes,
+      gBytes,
+      activeGen,
     );
+    if (activeGen > 0 && jsChannelGen.canvas !== activeGen) return null;
+    const raw = toBytes(res, nCells * 12);
     if (!raw) return null;
     const maskA = new Uint8Array(nCells * 4);
     const maskB = new Uint8Array(nCells * 4);

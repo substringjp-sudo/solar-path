@@ -238,7 +238,9 @@ static void stampSegmentMonoCpp(
 static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     int size, int pSize, int bldSize,
     double halfM, double pHalf,
-    int cmdCount, const float* cmdMeta, const float* cmdCoords, size_t coordFloatCount) {
+    int cmdCount, const float* cmdMeta, const float* cmdCoords, size_t coordFloatCount,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return {};
   std::vector<uint8_t> grid((size_t)size * size, 0);
   std::vector<uint8_t> bldCover((size_t)bldSize * bldSize, 0);
   std::vector<uint8_t> bGrid((size_t)pSize * pSize, 0);
@@ -271,6 +273,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
 
   // Pass 1: 토지이용(0), 자연(1), 건물(2)
   for (int c = 0; c < cmdCount; c++) {
+    if ((c & 31) == 0 && cancel.isCancelled()) return {};
     int op = (int)cmdMeta[c * 4];
     if (op > 2) continue;
     int n = (int)cmdMeta[c * 4 + 3];
@@ -321,7 +324,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     }
     // 외곽 경계 픽셀만 추린 뒤, 행 구간별 병렬 스탬핑
     std::vector<uint8_t> isEdge((size_t)pSize * pSize, 0);
-    parallelFor(pSize, [&](int y) {
+    if (!parallelFor(pSize, [&](int y) {
       size_t row = (size_t)y * pSize;
       for (int x = 0; x < pSize; x++) {
         size_t idx = row + x;
@@ -332,16 +335,17 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
             bGrid[idx - pSize] >= 128 && bGrid[idx + pSize] >= 128;
         if (!interior) isEdge[idx] = 1;
       }
-    });
+    }, cancel)) return {};
     int nThreads = std::max(1, bakeCores());
     int bandH = (pSize + nThreads - 1) / nThreads;
-    parallelFor(nThreads, [&](int t) {
+    if (!parallelFor(nThreads, [&](int t) {
       int outY0 = t * bandH;
       int outY1 = std::min(pSize - 1, outY0 + bandH - 1);
       if (outY0 > outY1) return;
       int srcY0 = std::max(0, outY0 - R);
       int srcY1 = std::min(pSize - 1, outY1 + R);
       for (int y = srcY0; y <= srcY1; y++) {
+        if ((y & 15) == 0 && cancel.isCancelled()) return;
         size_t row = (size_t)y * pSize;
         for (int x = 0; x < pSize; x++) {
           if (!isEdge[row + x]) continue;
@@ -355,11 +359,12 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
           }
         }
       }
-    });
+    }, cancel)) return {};
   }
 
   // Pass 2: 도로(5) 스탬핑 + 가로등 추출
   for (int c = 0; c < cmdCount; c++) {
+    if ((c & 31) == 0 && cancel.isCancelled()) return {};
     if ((int)cmdMeta[c * 4] != 5) continue;
     int n = (int)cmdMeta[c * 4 + 3];
     if (n < 2 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
@@ -404,11 +409,12 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     double invR2 = 1.0 / (rPx * rPx);
     int nThreads = std::max(1, bakeCores());
     int bandH = (pSize + nThreads - 1) / nThreads;
-    parallelFor(nThreads, [&](int t) {
+    if (!parallelFor(nThreads, [&](int t) {
       int outY0 = t * bandH;
       int outY1 = std::min(pSize - 1, outY0 + bandH - 1);
       if (outY0 > outY1) return;
       for (size_t k = 0; k < lampXZ.size(); k += 2) {
+        if ((k & 254) == 0 && cancel.isCancelled()) return;
         double lx = lampXZ[k], lz = lampXZ[k + 1];
         if (std::abs(lx) >= pHalf + LAMP_POOL_R_M_CPP || std::abs(lz) >= pHalf + LAMP_POOL_R_M_CPP) continue;
         double cx = (lx + pHalf) * sc, cy = (lz + pHalf) * sc;
@@ -433,11 +439,12 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
           }
         }
       }
-    });
+    }, cancel)) return {};
   }
 
   // Pass 3: 물(3), 하천(6), 공항 폴리곤(4), 공항 선(7)
   for (int c = 0; c < cmdCount; c++) {
+    if ((c & 31) == 0 && cancel.isCancelled()) return {};
     int op = (int)cmdMeta[c * 4];
     if (op != 3 && op != 4 && op != 6 && op != 7) continue;
     int n = (int)cmdMeta[c * 4 + 3];
@@ -478,7 +485,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
 
   // 경계 부드럽게 (256×256 3×3 가중 블러 1회 — 병렬)
   std::vector<uint8_t> smooth((size_t)size * size, 0);
-  parallelFor(size, [&](int y) {
+  if (!parallelFor(size, [&](int y) {
     for (int x = 0; x < size; x++) {
       int acc = 0, w = 0;
       for (int dy = -1; dy <= 1; dy++) {
@@ -492,7 +499,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
       }
       smooth[(size_t)y * size + x] = (uint8_t)std::llround((double)acc / w);
     }
-  });
+  }, cancel)) return {};
 
   // UMK2 포맷으로 단일 바이트 버퍼 패킹 (packUrbanMask 와 동일 레이아웃)
   uint32_t lampsLen = (uint32_t)lampXZ.size();

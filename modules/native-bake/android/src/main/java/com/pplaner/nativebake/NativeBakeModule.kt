@@ -13,35 +13,78 @@ import java.nio.ByteBuffer
 class NativeBakeModule : Module() {
   companion object {
     init { System.loadLibrary("nativebake") }
+    private const val CH_WEATHER = 0
+    private const val CH_WAVE = 1
+    private const val CH_CANVAS = 2
+    private const val CH_BUILDINGS = 3
+    private const val CH_DEM = 4
+    private const val CH_URBAN = 5
   }
 
   private external fun nativeInfo(): String
+  private external fun nativeAdvanceGeneration(channel: Int, reqGen: Long): Long
+  private external fun nativeGetGeneration(channel: Int): Long
   private external fun nativeBench(s: Int): DoubleArray
-  private external fun nativeStratiform(s: Int, tileKm: Double, seed: Double, su: Double, sv: Double, dzKm: Double, flowN: Double, wu: Double, wv: Double): ByteArray
-  private external fun nativeCirrus(s: Int, params: DoubleArray): ByteArray?
-  private external fun nativeBakeWeather(s: Int, scalars: DoubleArray, layerSpecs: DoubleArray): ByteArray?
-  private external fun nativeWave(ints: IntArray, scalars: DoubleArray, modes: DoubleArray): ByteArray?
-  private external fun nativeWaveBakeProfile(ints: IntArray, scalars: DoubleArray, modes: DoubleArray, profile: DoubleArray): ByteArray?
+  private external fun nativeStratiform(s: Int, tileKm: Double, seed: Double, su: Double, sv: Double, dzKm: Double, flowN: Double, wu: Double, wv: Double, gen: Long): ByteArray?
+  private external fun nativeCirrus(s: Int, params: DoubleArray, gen: Long): ByteArray?
+  private external fun nativeBakeWeather(s: Int, scalars: DoubleArray, layerSpecs: DoubleArray, gen: Long): ByteArray?
+  private external fun nativeWave(ints: IntArray, scalars: DoubleArray, modes: DoubleArray, gen: Long): ByteArray?
+  private external fun nativeWaveBakeProfile(ints: IntArray, scalars: DoubleArray, modes: DoubleArray, profile: DoubleArray, gen: Long): ByteArray?
   private external fun nativeBarnesMacro(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
   private external fun nativeFarSunMap(ints: IntArray, scalars: DoubleArray, ringPts: DoubleArray): ByteArray?
-  private external fun nativeBuildBuildings(elemCount: Int, scalars: DoubleArray, metaBytes: ByteArray, coordBytes: ByteArray): ByteArray?
+  private external fun nativeBuildBuildings(elemCount: Int, scalars: DoubleArray, metaBytes: ByteArray, coordBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildingHeightTex(count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray): ByteArray?
-  private external fun nativeFlattenDemPatch(ints: IntArray, scalars: DoubleArray, rgbaBytes: ByteArray, coverBytes: ByteArray, waterBytes: ByteArray, fpLensBytes: ByteArray, fpCoordsBytes: ByteArray, paveBytes: ByteArray): ByteArray?
+  private external fun nativeFlattenDemPatch(ints: IntArray, scalars: DoubleArray, rgbaBytes: ByteArray, coverBytes: ByteArray, waterBytes: ByteArray, fpLensBytes: ByteArray, fpCoordsBytes: ByteArray, paveBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeHorizonProfile(ints: IntArray, scalars: DoubleArray, fineRgba: ByteArray, farRgba: ByteArray): ByteArray?
-  private external fun nativeRasterizeUrbanMask(ints: IntArray, scalars: DoubleArray, cmdMetaBytes: ByteArray, cmdCoordsBytes: ByteArray): ByteArray?
+  private external fun nativeRasterizeUrbanMask(ints: IntArray, scalars: DoubleArray, cmdMetaBytes: ByteArray, cmdCoordsBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildNightTexture(ints: IntArray, srcBytes: ByteArray): ByteArray?
   private external fun nativeBuildEarthTerrainMesh(ints: IntArray, vertExag: Double, demElevBytes: ByteArray, lmRgbaBytes: ByteArray, posBytes: ByteArray, idxBytes: ByteArray): ByteArray?
-  private external fun nativeCanvasCompositeFrame(ints: IntArray, accumBytes: ByteArray, srcRgbaBytes: ByteArray): ByteArray?
-  private external fun nativeCanvasResolveAccum(ints: IntArray, scalars: DoubleArray, accumBytes: ByteArray, baseBytes: ByteArray): ByteArray?
-  private external fun nativeCanvasSkyPost(ints: IntArray, scalars: DoubleArray, sceneBytes: ByteArray, rayBytes: ByteArray): ByteArray?
-  private external fun nativeCanvasDownsample2x2(size: Int, rawRgbaBytes: ByteArray): ByteArray?
-  private external fun nativeCanvasCloudShadow(ints: IntArray, scalars: DoubleArray, elevs: DoubleArray, covers: DoubleArray): ByteArray?
-  private external fun nativeCanvasRgbaToLuma(ints: IntArray, rgbaBytes: ByteArray): ByteArray?
-  private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray): ByteArray?
+  private external fun nativeCanvasCompositeFrame(ints: IntArray, accumBytes: ByteArray, srcRgbaBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeCanvasResolveAccum(ints: IntArray, scalars: DoubleArray, accumBytes: ByteArray, baseBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeCanvasSkyPost(ints: IntArray, scalars: DoubleArray, sceneBytes: ByteArray, rayBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeCanvasDownsample2x2(size: Int, rawRgbaBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeCanvasCloudShadow(ints: IntArray, scalars: DoubleArray, elevs: DoubleArray, covers: DoubleArray, gen: Long): ByteArray?
+  private external fun nativeCanvasRgbaToLuma(ints: IntArray, rgbaBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Long): ByteArray?
+
+  /**
+   * 세대 번호 기반 latest-wins 실행기:
+   * - reqGen > 0: atomic max(slot, reqGen). 이미 더 새 세대(> reqGen)가 들어왔으면 즉시 null 반환.
+   * - reqGen == 0: 새 세대를 자동 발급(+1)해 이전 진행 작업을 취소.
+   * - reqGen < 0: 취소 토큰 없이 실행(자가 점검 등).
+   * 완료 직후에도 세대가 바뀌었으면 결과를 버리고 null 반환.
+   */
+  private inline fun runLatestWins(channel: Int, reqGenDouble: Double, crossinline work: (Long) -> ByteArray?): ByteArray? {
+    val reqGen = reqGenDouble.toLong()
+    if (reqGen < 0L) return work(0L)
+    val myGen = if (reqGen == 0L) {
+      nativeAdvanceGeneration(channel, 0L)
+    } else {
+      val latest = nativeAdvanceGeneration(channel, reqGen)
+      if (latest > reqGen) return null
+      reqGen
+    }
+    val res = work(myGen) ?: return null
+    if (nativeGetGeneration(channel) != myGen) return null
+    return res
+  }
+
+  private fun unpackGenFromInts(ints: List<Int>, offset: Int): Double {
+    if (ints.size < offset + 2) return 0.0
+    val lo = ints[offset].toLong() and 0xFFFFFFFFL
+    val hi = ints[offset + 1].toLong()
+    return (lo or (hi shl 32)).toDouble()
+  }
 
   override fun definition() = ModuleDefinition {
     Name("NativeBake")
     Function("info") { nativeInfo() }
+    Function("cancelGeneration") { channel: Int, reqGen: Double ->
+      nativeAdvanceGeneration(channel, reqGen.toLong()).toDouble()
+    }
+    Function("getGeneration") { channel: Int ->
+      nativeGetGeneration(channel).toDouble()
+    }
     Function("barnesMacro") { ints: List<Int>, scalars: List<Double>, samples: List<Double> ->
       nativeBarnesMacro(ints.toIntArray(), scalars.toDoubleArray(), samples.toDoubleArray())
     }
@@ -61,10 +104,10 @@ class NativeBakeModule : Module() {
       nativeBuildEarthTerrainMesh(ints.toIntArray(), vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes)
     }
     Function("canvasDownsample2x2") { size: Int, rawRgbaBytes: ByteArray ->
-      nativeCanvasDownsample2x2(size, rawRgbaBytes)
+      nativeCanvasDownsample2x2(size, rawRgbaBytes, 0L)
     }
     Function("canvasCloudShadow") { ints: List<Int>, scalars: List<Double>, elevs: List<Double>, covers: List<Double> ->
-      nativeCanvasCloudShadow(ints.toIntArray(), scalars.toDoubleArray(), elevs.toDoubleArray(), covers.toDoubleArray())
+      nativeCanvasCloudShadow(ints.toIntArray(), scalars.toDoubleArray(), elevs.toDoubleArray(), covers.toDoubleArray(), 0L)
     }
     Function("decodePngRgba") { pngBytes: ByteArray ->
       val opts = BitmapFactory.Options().apply {
@@ -93,50 +136,83 @@ class NativeBakeModule : Module() {
       }
     }
     AsyncFunction("bench") { s: Int -> nativeBench(s).toList() }
-    AsyncFunction("stratiform") { s: Int, p: List<Double> ->
-      nativeStratiform(s, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7])
+    AsyncFunction("stratiform") { s: Int, p: List<Double>, gen: Double ->
+      if (p.size < 8) return@AsyncFunction null
+      runLatestWins(CH_WEATHER, gen) { activeGen ->
+        nativeStratiform(s, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], activeGen)
+      }
     }
-    AsyncFunction("cirrus") { s: Int, p: List<Double> ->
-      nativeCirrus(s, p.toDoubleArray())
+    AsyncFunction("cirrus") { s: Int, p: List<Double>, gen: Double ->
+      runLatestWins(CH_WEATHER, gen) { activeGen ->
+        nativeCirrus(s, p.toDoubleArray(), activeGen)
+      }
     }
-    AsyncFunction("bakeWeather") { s: Int, scalars: List<Double>, layerSpecs: List<Double> ->
-      nativeBakeWeather(s, scalars.toDoubleArray(), layerSpecs.toDoubleArray())
+    AsyncFunction("bakeWeather") { s: Int, scalars: List<Double>, layerSpecs: List<Double>, gen: Double ->
+      runLatestWins(CH_WEATHER, gen) { activeGen ->
+        nativeBakeWeather(s, scalars.toDoubleArray(), layerSpecs.toDoubleArray(), activeGen)
+      }
     }
-    AsyncFunction("wave") { ints: List<Int>, scalars: List<Double>, modes: List<Double> ->
-      nativeWave(ints.toIntArray(), scalars.toDoubleArray(), modes.toDoubleArray())
+    AsyncFunction("wave") { ints: List<Int>, scalars: List<Double>, modes: List<Double>, gen: Double ->
+      runLatestWins(CH_WAVE, gen) { activeGen ->
+        nativeWave(ints.toIntArray(), scalars.toDoubleArray(), modes.toDoubleArray(), activeGen)
+      }
     }
-    AsyncFunction("waveBakeProfile") { ints: List<Int>, scalars: List<Double>, modes: List<Double>, profile: List<Double> ->
-      nativeWaveBakeProfile(ints.toIntArray(), scalars.toDoubleArray(), modes.toDoubleArray(), profile.toDoubleArray())
+    AsyncFunction("waveBakeProfile") { ints: List<Int>, scalars: List<Double>, modes: List<Double>, profile: List<Double>, gen: Double ->
+      runLatestWins(CH_WAVE, gen) { activeGen ->
+        nativeWaveBakeProfile(ints.toIntArray(), scalars.toDoubleArray(), modes.toDoubleArray(), profile.toDoubleArray(), activeGen)
+      }
     }
-    AsyncFunction("buildBuildings") { elemCount: Int, scalars: List<Double>, metaBytes: ByteArray, coordBytes: ByteArray ->
-      nativeBuildBuildings(elemCount, scalars.toDoubleArray(), metaBytes, coordBytes)
+    AsyncFunction("buildBuildings") { elemCount: Int, scalars: List<Double>, metaBytes: ByteArray, coordBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_BUILDINGS, gen) { activeGen ->
+        nativeBuildBuildings(elemCount, scalars.toDoubleArray(), metaBytes, coordBytes, activeGen)
+      }
     }
+    // Expo AsyncFunction 8인자 제한 준수: 세대 번호는 ints[5..6](lo32, hi32)에 실어 전달합니다.
     AsyncFunction("flattenDemPatch") { ints: List<Int>, scalars: List<Double>, rgbaBytes: ByteArray, coverBytes: ByteArray, waterBytes: ByteArray, fpLensBytes: ByteArray, fpCoordsBytes: ByteArray, paveBytes: ByteArray ->
-      nativeFlattenDemPatch(ints.toIntArray(), scalars.toDoubleArray(), rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes)
+      val reqGen = unpackGenFromInts(ints, 5)
+      runLatestWins(CH_DEM, reqGen) { activeGen ->
+        nativeFlattenDemPatch(ints.toIntArray(), scalars.toDoubleArray(), rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes, activeGen)
+      }
     }
-    AsyncFunction("rasterizeUrbanMask") { ints: List<Int>, scalars: List<Double>, cmdMetaBytes: ByteArray, cmdCoordsBytes: ByteArray ->
-      nativeRasterizeUrbanMask(ints.toIntArray(), scalars.toDoubleArray(), cmdMetaBytes, cmdCoordsBytes)
+    AsyncFunction("rasterizeUrbanMask") { ints: List<Int>, scalars: List<Double>, cmdMetaBytes: ByteArray, cmdCoordsBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_URBAN, gen) { activeGen ->
+        nativeRasterizeUrbanMask(ints.toIntArray(), scalars.toDoubleArray(), cmdMetaBytes, cmdCoordsBytes, activeGen)
+      }
     }
-    AsyncFunction("canvasCompositeFrame") { ints: List<Int>, accumBytes: ByteArray, srcRgbaBytes: ByteArray ->
-      nativeCanvasCompositeFrame(ints.toIntArray(), accumBytes, srcRgbaBytes)
+    AsyncFunction("canvasCompositeFrame") { ints: List<Int>, accumBytes: ByteArray, srcRgbaBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_CANVAS, gen) { activeGen ->
+        nativeCanvasCompositeFrame(ints.toIntArray(), accumBytes, srcRgbaBytes, activeGen)
+      }
     }
-    AsyncFunction("canvasResolveAccum") { ints: List<Int>, scalars: List<Double>, accumBytes: ByteArray, baseBytes: ByteArray ->
-      nativeCanvasResolveAccum(ints.toIntArray(), scalars.toDoubleArray(), accumBytes, baseBytes)
+    AsyncFunction("canvasResolveAccum") { ints: List<Int>, scalars: List<Double>, accumBytes: ByteArray, baseBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_CANVAS, gen) { activeGen ->
+        nativeCanvasResolveAccum(ints.toIntArray(), scalars.toDoubleArray(), accumBytes, baseBytes, activeGen)
+      }
     }
-    AsyncFunction("canvasSkyPost") { ints: List<Int>, scalars: List<Double>, sceneBytes: ByteArray, rayBytes: ByteArray ->
-      nativeCanvasSkyPost(ints.toIntArray(), scalars.toDoubleArray(), sceneBytes, rayBytes)
+    AsyncFunction("canvasSkyPost") { ints: List<Int>, scalars: List<Double>, sceneBytes: ByteArray, rayBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_CANVAS, gen) { activeGen ->
+        nativeCanvasSkyPost(ints.toIntArray(), scalars.toDoubleArray(), sceneBytes, rayBytes, activeGen)
+      }
     }
-    AsyncFunction("canvasDownsample2x2Async") { size: Int, rawRgbaBytes: ByteArray ->
-      nativeCanvasDownsample2x2(size, rawRgbaBytes)
+    AsyncFunction("canvasDownsample2x2Async") { size: Int, rawRgbaBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_CANVAS, gen) { activeGen ->
+        nativeCanvasDownsample2x2(size, rawRgbaBytes, activeGen)
+      }
     }
-    AsyncFunction("canvasCloudShadowAsync") { ints: List<Int>, scalars: List<Double>, elevs: List<Double>, covers: List<Double> ->
-      nativeCanvasCloudShadow(ints.toIntArray(), scalars.toDoubleArray(), elevs.toDoubleArray(), covers.toDoubleArray())
+    AsyncFunction("canvasCloudShadowAsync") { ints: List<Int>, scalars: List<Double>, elevs: List<Double>, covers: List<Double>, gen: Double ->
+      runLatestWins(CH_CANVAS, gen) { activeGen ->
+        nativeCanvasCloudShadow(ints.toIntArray(), scalars.toDoubleArray(), elevs.toDoubleArray(), covers.toDoubleArray(), activeGen)
+      }
     }
-    AsyncFunction("canvasRgbaToLuma") { ints: List<Int>, rgbaBytes: ByteArray ->
-      nativeCanvasRgbaToLuma(ints.toIntArray(), rgbaBytes)
+    AsyncFunction("canvasRgbaToLuma") { ints: List<Int>, rgbaBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_CANVAS, gen) { activeGen ->
+        nativeCanvasRgbaToLuma(ints.toIntArray(), rgbaBytes, activeGen)
+      }
     }
-    AsyncFunction("canvasPackOpticalMasks") { ints: List<Int>, horizonBytes: ByteArray, gridsBytes: ByteArray ->
-      nativeCanvasPackOpticalMasks(ints.toIntArray(), horizonBytes, gridsBytes)
+    AsyncFunction("canvasPackOpticalMasks") { ints: List<Int>, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_CANVAS, gen) { activeGen ->
+        nativeCanvasPackOpticalMasks(ints.toIntArray(), horizonBytes, gridsBytes, activeGen)
+      }
     }
   }
 }

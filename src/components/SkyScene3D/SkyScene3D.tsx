@@ -16,6 +16,7 @@
  */
 import { perfSpan, perfMark } from '../../utils/perf/appPerf';
 import { instrumentGlCalls } from '../../utils/perf/glCallStats';
+import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
 import { getPrimarySky, setPrimarySky } from './primarySky';
 import React, { useRef, useCallback, useEffect, useState, useMemo, useImperativeHandle, forwardRef } from 'react';
 import { View, StyleSheet, useWindowDimensions, Text, TouchableOpacity, Animated, Platform, PixelRatio } from 'react-native';
@@ -130,6 +131,7 @@ import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
 import { lonLatToEastSouth } from '../../utils/buildings/farBuildings';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
 import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
+import { cancelNativeBake, nextNativeBakeGen } from '../../../modules/native-bake';
 import {
   createSeaPlane,
   SEA_MASK_RADIUS_M,
@@ -1690,6 +1692,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           volHasSceneRef.current = false;
         }
       }
+      cancelNativeBake(['weather', 'wave', 'canvas', 'buildings', 'dem', 'urban']);
       if (volBakeDebounceTimerRef.current || volPendingRef.current) {
         clearVolBakeDebounce();
         ++volBuildSeqRef.current;
@@ -2108,7 +2111,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   // GLView 컨텍스트 초기화
   const onContextCreate = useCallback(async (gl: ExpoWebGLRenderingContext) => {
     perfMark('GL:컨텍스트 받음');
-    instrumentGlCalls(gl);
+    instrumentGlCalls(gl, 'sky');
     // GL 컨텍스트를 **다시** 받는 경우(앱을 내렸다 올렸을 때, SurfaceTexture 재생성 등):
     // 1) 이전 컨텍스트 루프를 즉시 중단하고
     // 2) 옛 렌더러에 묶여 있던 DEM 패치(demPatchRef)·볼륨 하늘(volRef)·구름 그림자·튜닝 캐시를 모두 비워
@@ -2137,6 +2140,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     prewarmedDayKeyRef.current = '';
     clearVolBakeDebounce();
     ++volBuildSeqRef.current;
+    cancelNativeBake(['weather', 'wave', 'canvas', 'buildings', 'dem', 'urban']);
     volRef.current = null;
     volBusyRef.current = false;
     volFailedRef.current = null;
@@ -2386,10 +2390,32 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       gl.drawingBufferHeight,
       DEFAULT_SOFT_SCALE
     );
+    composer.setStaggeredCompile?.(true);
     composerRef.current = composer;
     // §117·§127 지형 거리 판 — 볼륨 하늘이 이 판으로 구름 행진을 지형에서 멈춥니다(vol.setTerrainDistance).
     // ⚠ 슬랩 전용이 아닙니다. 꺼지면 빈 판(0km)이 넘어가 하늘 전체가 "지형"으로 칠해져 검어집니다.
     composer.setTerrainDistance(true);
+
+    // 씬 셰이더 분할 사전 컴파일: 지형·건물·바다·천체 셰이더를 프레임당 1개씩 나누어 링크합니다.
+    const sceneShaderCompiler = createStaggeredShaderCompiler('SkyScene3D');
+    sceneShaderCompiler.enqueueMany([
+      { id: 'ter:lit', label: 'terrain:lit', object: terrainField.litMesh, camera, targetScene: scene, priority: 10 },
+      { id: 'ter:dist', label: 'terrain:dist', object: terrainField.distMesh, camera, targetScene: scene, priority: 11 },
+      { id: 'ter:mesh', label: 'terrain:mesh', object: terrainField.mesh, camera, targetScene: scene, priority: 12 },
+      { id: 'ter:lamp', label: 'terrain:lamp', object: terrainField.lampMesh, camera, targetScene: scene, priority: 13 },
+      { id: 'sea:lit', label: 'sea:lit', object: seaPlane.litMesh, camera, targetScene: scene, priority: 14 },
+      { id: 'sea:dist', label: 'sea:dist', object: seaPlane.distMesh, camera, targetScene: scene, priority: 15 },
+      { id: 'sea:mesh', label: 'sea:mesh', object: seaPlane.mesh, camera, targetScene: scene, priority: 16 },
+      { id: 'bld:lit', label: 'bld:lit', object: buildingField.litMesh, camera, targetScene: scene, priority: 20 },
+      { id: 'bld:dist', label: 'bld:dist', object: buildingField.distMesh, camera, targetScene: scene, priority: 21 },
+      { id: 'bld:mesh', label: 'bld:mesh', object: buildingField.mesh, camera, targetScene: scene, priority: 22 },
+      { id: 'bld:win', label: 'bld:window', object: buildingField.windowMesh, camera, targetScene: scene, priority: 23 },
+      { id: 'bld:lamp3d', label: 'bld:lamp3d', object: buildingField.lampMesh3D, camera, targetScene: scene, priority: 24 },
+      { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
+      { id: 'bld:lampPt', label: 'bld:lampPt', object: buildingField.lampPoints, camera, targetScene: scene, priority: 26 },
+      { id: 'bld:farPt', label: 'bld:farPt', object: buildingField.farLightPoints, camera, targetScene: scene, priority: 27 },
+      { id: 'bld:cityPt', label: 'bld:cityPt', object: buildingField.cityLightPoints, camera, targetScene: scene, priority: 28 },
+    ]);
 
     // 초기 업데이트
     updateScene();
@@ -2794,6 +2820,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           volumetricStats.spectral = v.spectral;
           volGovRef.current = createResolutionGovernor({ maxScale: skySettingsRef.current.volumetricRes ?? 0.5 });
           v.setResolutionScale(volGovRef.current.scale);
+          v.setStaggeredCompile?.(true);
           volQualityRef.current = '';
           volRef.current = v;
           lastVolCityLightRef.current = -1;
@@ -2829,7 +2856,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       prewarmedDayKeyRef.current = dayPrewarmKey;
       setVolumetricStatus({ prewarmDone: false });
       let aborted = false;
-      prewarmCancelRef.current = () => { aborted = true; };
+      prewarmCancelRef.current = () => {
+        if (aborted) return;
+        aborted = true;
+        cancelNativeBake(['weather', 'wave']);
+      };
       const hourBuckets = buildDayPrewarmBuckets(dayStartMs, vBucketMs);
       const metarSnap = metarRef.current;
       const metarsSnap = metarsRef.current;
@@ -3166,11 +3197,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               volKeyRef.current = key;
               const tW = Date.now();
               const asyncSliceMs = isFirstCloudScene ? 8 : (isSlidingRef.current ? 4 : 10);
+              const nativeGen = nextNativeBakeGen(['weather', 'wave']);
               vol.setSceneAsync(built.input, isFast, asyncSliceMs, frac => {
                 if (volBuildSeqRef.current === myBuildSeq) {
                   setVolumetricStatus({ sceneProgress: frac });
                 }
-              }).then(applied => {
+              }, nativeGen).then(applied => {
                 if (volBuildSeqRef.current !== myBuildSeq) return;
                 perfLog('Volumetric', isFirstCloudScene ? 'firstBake' : 'sceneBake', Date.now() - tW, `applied=${applied}, fast=${isFast}`);
                 volPendingRef.current = false;
@@ -3615,6 +3647,10 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             const sunU = sunRef.current?.material.uniforms;
             if (sunU?.uShimmer) { sunU.uShimmer.value = shimmerAmt; sunU.uTime.value = shimmerSec % 600; }
           }
+          const liveStaggerOk =
+            !rv && !accumDirectiveRef.current && !liveAccumRef.current?.started && !activeBatchAccumResolveRef.current;
+          composerNow.setStaggeredCompile?.(liveStaggerOk);
+          volRef.current?.setStaggeredCompile?.(liveStaggerOk);
           const volRes = stepVolumetricScene(now, composerNow, altitudeM, effectiveAz, effectiveElev, rv);
           terrainMrtMs = volRes.terrainMrtMs;
           terrainMrtRendered = volRes.terrainMrtRendered;
@@ -3624,6 +3660,28 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const tComp0 = performance.now();
           renderFrameWithComposer(composerNow, dw, dh, volRes.volTex);
           composerMs = performance.now() - tComp0;
+          // 분할 사전 컴파일: 현재 프레임에 새 셰이더 링크가 없었으면 대기 중인 합성기·볼륨·씬 셰이더 중 최대 1개만 미리 링크합니다.
+          if (liveStaggerOk) {
+            const threeR = renderer as unknown as THREE.WebGLRenderer;
+            let didPrecompile = false;
+            const cStep = composerNow.prewarmShadersStep?.(threeR, 1);
+            if (cStep && cStep.compiled > 0) didPrecompile = true;
+            if (!didPrecompile && volRef.current?.precompileStep) {
+              const vStep = volRef.current.precompileStep(1);
+              if (vStep.compiled > 0) didPrecompile = true;
+            }
+            if (!didPrecompile && sceneShaderCompiler.hasPending()) {
+              const sStep = sceneShaderCompiler.step(threeR, 1);
+              if (sStep.compiled > 0) didPrecompile = true;
+            }
+            const morePending =
+              Boolean(composerNow.wasDeferredForCompile?.()) ||
+              Boolean(cStep && !cStep.done) ||
+              sceneShaderCompiler.hasPending();
+            if (morePending && framesToRenderRef.current < 2) {
+              framesToRenderRef.current = 2;
+            }
+          }
         } else {
           const tComp0 = performance.now();
           renderer.setViewport(0, 0, dw, dh);

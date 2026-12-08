@@ -43,7 +43,10 @@ function build() {
 
 (() => {
   const G = build();
-  const genus = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'), 'utf8');
+  const genus =
+    fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudGenusShaders.ts'), 'utf8');
   const scene = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
 
   console.log('\n[1] 하드코딩 제거 · [2] 앵커 보존');
@@ -110,7 +113,10 @@ function build() {
     '먼 거리 가림 지도가 켜지면 해 쪽 추적은 지도 시작 거리까지만(그늘 두 번 셈 방지, §25.8)');
   ok(/skyPhys: true, deck: true/.test(scene), '그늘 하늘빛 켬(§25.6 단위 고친 뒤)');
   {
-    const sky = fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3D.tsx'), 'utf8');
+    const sky =
+      fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3D.tsx'), 'utf8') +
+      '\n' +
+      fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3DTypes.ts'), 'utf8');
     const store = fs.readFileSync(path.join(ROOT, 'src/store/useCelestialStore.ts'), 'utf8');
     ok(/volumetricPhysics: true,/.test(sky) && /volumetricPhysics: true,/.test(store), '미세물리 단면·소광 기본 켬(§25.7)');
   }

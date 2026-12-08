@@ -95,15 +95,17 @@ static inline void vanHerk1D(
   }
 }
 
-static void rankFilterParallel(
+static bool rankFilterParallel(
     const float* src, float* out, float* tmp, int n, int r, bool useMin,
-    int y0, int y1, int x0, int x1) {
+    int y0, int y1, int x0, int x1,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   std::memcpy(tmp, src, (size_t)n * n * sizeof(float));
   std::memcpy(out, src, (size_t)n * n * sizeof(float));
-  if (x0 > x1 || y0 > y1) return;
+  if (x0 > x1 || y0 > y1) return true;
 
   int hRows = y1 - y0 + 1;
-  parallelFor(hRows, [&](int dy) {
+  if (!parallelFor(hRows, [&](int dy) {
     int y = y0 + dy;
     std::vector<float> line(n), lineOut(n), prefix(n), suffix(n);
     const float* rowPtr = src + (size_t)y * n;
@@ -112,21 +114,23 @@ static void rankFilterParallel(
     vanHerk1D(line.data(), lineOut.data(), n, r, useMin, x0, x1, prefix.data(), suffix.data());
     float* dstRow = tmp + (size_t)y * n;
     for (int x = x0; x <= x1; x++) dstRow[x] = lineOut[x];
-  });
+  }, cancel)) return false;
 
   int vCols = x1 - x0 + 1;
   int ky0 = std::max(0, y0 - r), ky1 = std::min(n - 1, y1 + r);
-  parallelFor(vCols, [&](int dx) {
+  return parallelFor(vCols, [&](int dx) {
     int x = x0 + dx;
     std::vector<float> line(n), lineOut(n), prefix(n), suffix(n);
     for (int y = ky0; y <= ky1; y++) line[y] = tmp[(size_t)y * n + x];
     vanHerk1D(line.data(), lineOut.data(), n, r, useMin, y0, y1, prefix.data(), suffix.data());
     for (int y = y0; y <= y1; y++) out[(size_t)y * n + x] = lineOut[y];
-  });
+  }, cancel);
 }
 
-static void boxBlurParallel(const float* src, float* out, float* tmp, int n, int r) {
-  parallelFor(n, [&](int y) {
+static bool boxBlurParallel(
+    const float* src, float* out, float* tmp, int n, int r,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (!parallelFor(n, [&](int y) {
     double acc = 0.0;
     int cnt = 0;
     size_t row = (size_t)y * n;
@@ -135,8 +139,8 @@ static void boxBlurParallel(const float* src, float* out, float* tmp, int n, int
       if (x - r - 1 >= 0 && x - r - 1 < n) { acc -= src[row + x - r - 1]; cnt--; }
       if (x >= 0 && x < n) tmp[row + x] = cnt > 0 ? (float)(acc / cnt) : 0.0f;
     }
-  });
-  parallelFor(n, [&](int x) {
+  }, cancel)) return false;
+  return parallelFor(n, [&](int x) {
     double acc = 0.0;
     int cnt = 0;
     for (int y = -r; y < n + r; y++) {
@@ -144,7 +148,7 @@ static void boxBlurParallel(const float* src, float* out, float* tmp, int n, int
       if (y - r - 1 >= 0 && y - r - 1 < n) { acc -= tmp[(size_t)(y - r - 1) * n + x]; cnt--; }
       if (y >= 0 && y < n) out[(size_t)y * n + x] = cnt > 0 ? (float)(acc / cnt) : 0.0f;
     }
-  });
+  }, cancel);
 }
 
 struct DemFlattenStats {
@@ -152,6 +156,7 @@ struct DemFlattenStats {
   float meanDropM = 0.0f;
   float maxDropM = 0.0f;
   float maxRaiseM = 0.0f;
+  bool cancelled = false;
 };
 
 struct WaterGridRef {
@@ -177,7 +182,14 @@ static DemFlattenStats flattenDemPatchRgba(
     int paveSize,
     double paveHalfM,
     const uint8_t* paveData,
-    uint8_t* rgbaOut) {
+    uint8_t* rgbaOut,
+    const CancelToken& cancel = CancelToken::none()) {
+  DemFlattenStats stats{};
+  auto aborted = [&]() -> DemFlattenStats {
+    stats.cancelled = true;
+    return stats;
+  };
+  if (cancel.isCancelled()) return aborted();
   constexpr double DEM_TILE_SIZE_PX = 256.0;
   constexpr double FLATTEN_WINDOW_HALF_M = 70.0;
   constexpr double FLATTEN_DENSITY_HALF_M = 100.0;
@@ -193,16 +205,15 @@ static DemFlattenStats flattenDemPatchRgba(
   const double texelM = tileSpanM / DEM_TILE_SIZE_PX;
 
   std::vector<float> h(N2);
-  parallelFor(n, [&](int j) {
+  if (!parallelFor(n, [&](int j) {
     size_t row = (size_t)j * n;
     for (int i = 0; i < n; i++) {
       size_t o = (row + i) * 4;
       h[row + i] = (float)(rgbaIn[o] * 256.0 + rgbaIn[o + 1] + rgbaIn[o + 2] / 256.0 - 32768.0);
     }
-  });
+  }, cancel)) return aborted();
 
   std::vector<float> scratchA(N2), scratchB(N2), scratchC(N2);
-  DemFlattenStats stats{};
   std::vector<float> heights = h;
 
   // 1) 건물 밀도 가중 형태학 평탄화
@@ -233,7 +244,7 @@ static DemFlattenStats flattenDemPatchRgba(
     if (anyCover) {
       int rDens = std::max(1, (int)std::llround(FLATTEN_DENSITY_HALF_M / texelM));
       std::vector<float> density(N2);
-      boxBlurParallel(coverArr.data(), density.data(), scratchA.data(), n, rDens);
+      if (!boxBlurParallel(coverArr.data(), density.data(), scratchA.data(), n, rDens, cancel)) return aborted();
 
       std::vector<float> w(N2, 0.0f);
       int x0 = n, x1 = -1, y0 = n, y1 = -1;
@@ -255,11 +266,11 @@ static DemFlattenStats flattenDemPatchRgba(
         int m = 4 * r;
         int bx0 = std::max(0, x0 - m), bx1 = std::min(n - 1, x1 + m);
         int by0 = std::max(0, y0 - m), by1 = std::min(n - 1, y1 + m);
-        rankFilterParallel(h.data(), scratchB.data(), scratchA.data(), n, r, true, by0, by1, bx0, bx1);
-        rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, r, false, by0, by1, bx0, bx1);
-        rankFilterParallel(scratchC.data(), scratchB.data(), scratchA.data(), n, r, false, by0, by1, bx0, bx1);
-        rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, r, true, by0, by1, bx0, bx1);
-        boxBlurParallel(scratchC.data(), scratchB.data(), scratchA.data(), n, 1);
+        if (!rankFilterParallel(h.data(), scratchB.data(), scratchA.data(), n, r, true, by0, by1, bx0, bx1, cancel)) return aborted();
+        if (!rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, r, false, by0, by1, bx0, bx1, cancel)) return aborted();
+        if (!rankFilterParallel(scratchC.data(), scratchB.data(), scratchA.data(), n, r, false, by0, by1, bx0, bx1, cancel)) return aborted();
+        if (!rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, r, true, by0, by1, bx0, bx1, cancel)) return aborted();
+        if (!boxBlurParallel(scratchC.data(), scratchB.data(), scratchA.data(), n, 1, cancel)) return aborted();
 
         double sumDrop = 0.0;
         for (size_t k = 0; k < N2; k++) {
@@ -281,6 +292,7 @@ static DemFlattenStats flattenDemPatchRgba(
   }
 
   // 2) 수면 고도 평탄화
+  if (cancel.isCancelled()) return aborted();
   if (!waterGrids.empty()) {
     std::vector<float> frac(N2, 0.0f);
     std::vector<float> wm(N2, 0.0f);
@@ -311,9 +323,9 @@ static DemFlattenStats flattenDemPatchRgba(
     }
     if (x1 >= 0) {
       int rw = std::max(1, (int)std::llround(WATER_WIDE_HALF_M / texelM));
-      boxBlurParallel(wm.data(), scratchB.data(), scratchA.data(), n, rw);
+      if (!boxBlurParallel(wm.data(), scratchB.data(), scratchA.data(), n, rw, cancel)) return aborted();
       for (size_t k = 0; k < N2; k++) scratchB[k] = scratchB[k] >= 0.6f ? 1.0f : 0.0f;
-      rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, rw + 1, false, 0, n - 1, 0, n - 1);
+      if (!rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, rw + 1, false, 0, n - 1, 0, n - 1, cancel)) return aborted();
       x0 = n; x1 = -1; y0 = n; y1 = -1;
       for (int j = 0; j < n; j++) {
         size_t row = (size_t)j * n;
@@ -333,16 +345,16 @@ static DemFlattenStats flattenDemPatchRgba(
         std::vector<float> wSrc(N2, BIG);
         for (size_t k = 0; k < N2; k++) if (wm[k] > 0.0f) wSrc[k] = heights[k];
         int rMin = std::max(1, (int)std::llround(WATER_MIN_HALF_M / texelM));
-        rankFilterParallel(
+        if (!rankFilterParallel(
             wSrc.data(), scratchB.data(), scratchA.data(), n, rMin, true,
             std::max(0, y0 - 1), std::min(n - 1, y1 + 1),
-            std::max(0, x0 - 1), std::min(n - 1, x1 + 1));
+            std::max(0, x0 - 1), std::min(n - 1, x1 + 1), cancel)) return aborted();
         int rMean = std::max(1, (int)std::llround(WATER_MEAN_HALF_M / texelM));
         std::vector<float> level(N2, 0.0f), wb(N2, 0.0f);
         for (size_t k = 0; k < N2; k++) level[k] = wm[k] > 0.0f ? scratchB[k] : 0.0f;
-        boxBlurParallel(wm.data(), wb.data(), scratchA.data(), n, rMean);
+        if (!boxBlurParallel(wm.data(), wb.data(), scratchA.data(), n, rMean, cancel)) return aborted();
         for (int pass = 0; pass < 2; pass++) {
-          boxBlurParallel(level.data(), scratchC.data(), scratchA.data(), n, rMean);
+          if (!boxBlurParallel(level.data(), scratchC.data(), scratchA.data(), n, rMean, cancel)) return aborted();
           for (size_t k = 0; k < N2; k++) {
             level[k] = (wm[k] > 0.0f && wb[k] > 1e-6f) ? (scratchC[k] / wb[k]) : 0.0f;
           }
@@ -362,6 +374,7 @@ static DemFlattenStats flattenDemPatchRgba(
   }
 
   // 3) 건물 발자국 바닥 맞추기
+  if (cancel.isCancelled()) return aborted();
   if (fpCount > 0 && fpLens && fpCoords) {
     double pxScale = DEM_TILE_SIZE_PX / tileSpanM;
     double offU = observerU * DEM_TILE_SIZE_PX;
@@ -421,7 +434,7 @@ static DemFlattenStats flattenDemPatchRgba(
 
     int R = std::max(2, (int)std::llround(FOOTPRINT_RING_M / texelM));
     std::vector<float> pads(fpCount, std::numeric_limits<float>::quiet_NaN());
-    parallelFor(fpCount, [&](int k) {
+    if (!parallelFor(fpCount, [&](int k) {
       int x0 = bb[4 * k], x1 = bb[4 * k + 1], y0 = bb[4 * k + 2], y1 = bb[4 * k + 3];
       if (x1 < x0) return;
       std::vector<float> ring;
@@ -445,7 +458,7 @@ static DemFlattenStats flattenDemPatchRgba(
       std::nth_element(ring.begin(), ring.begin() + qIdx, ring.end());
       float pad = ring[qIdx];
       pads[k] = pad < inMax ? pad : inMax;
-    });
+    }, cancel)) return aborted();
 
     for (int k = 0; k < fpCount; k++) {
       float pad = pads[k];
@@ -466,6 +479,7 @@ static DemFlattenStats flattenDemPatchRgba(
   }
 
   // 4) 도로·인도 노면 고도 다림질
+  if (cancel.isCancelled()) return aborted();
   if (paveSize > 0 && paveData) {
     double pScale = (double)paveSize / (2.0 * paveHalfM);
     std::vector<int> pxTable(n), pyTable(n);
@@ -502,12 +516,12 @@ static DemFlattenStats flattenDemPatchRgba(
       int rMin = std::max(1, (int)std::llround(25.0 / texelM));
       int by0 = std::max(0, ry0 - rRoad), by1 = std::min(n - 1, ry1 + rRoad);
       int bx0 = std::max(0, rx0 - rRoad), bx1 = std::min(n - 1, rx1 + rRoad);
-      rankFilterParallel(heights.data(), scratchB.data(), scratchA.data(), n, rMin, true, by0, by1, bx0, bx1);
-      rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, rMin, false, by0, by1, bx0, bx1);
-      boxBlurParallel(scratchC.data(), scratchB.data(), scratchA.data(), n, rRoad);
-      boxBlurParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, std::max(1, (int)std::llround(rRoad * 0.6)));
+      if (!rankFilterParallel(heights.data(), scratchB.data(), scratchA.data(), n, rMin, true, by0, by1, bx0, bx1, cancel)) return aborted();
+      if (!rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, rMin, false, by0, by1, bx0, bx1, cancel)) return aborted();
+      if (!boxBlurParallel(scratchC.data(), scratchB.data(), scratchA.data(), n, rRoad, cancel)) return aborted();
+      if (!boxBlurParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, std::max(1, (int)std::llround(rRoad * 0.6)), cancel)) return aborted();
       std::vector<float> rwBlur(N2);
-      boxBlurParallel(roadW.data(), rwBlur.data(), scratchA.data(), n, 1);
+      if (!boxBlurParallel(roadW.data(), rwBlur.data(), scratchA.data(), n, 1, cancel)) return aborted();
       for (size_t k = 0; k < N2; k++) {
         float wk = std::max(roadW[k], rwBlur[k] * 0.75f);
         if (wk <= 0.01f) continue;
@@ -522,8 +536,9 @@ static DemFlattenStats flattenDemPatchRgba(
   }
 
   // 5) Terrarium RGBA 재인코딩
+  if (cancel.isCancelled()) return aborted();
   if (stats.touched > 0) {
-    parallelFor(n, [&](int j) {
+    if (!parallelFor(n, [&](int j) {
       size_t row = (size_t)j * n;
       for (int i = 0; i < n; i++) {
         size_t o = (row + i) * 4;
@@ -539,7 +554,7 @@ static DemFlattenStats flattenDemPatchRgba(
         rgbaOut[o + 2] = (uint8_t)(v & 255);
         rgbaOut[o + 3] = 255;
       }
-    });
+    }, cancel)) return aborted();
   } else {
     std::memcpy(rgbaOut, rgbaIn, N2 * 4);
   }

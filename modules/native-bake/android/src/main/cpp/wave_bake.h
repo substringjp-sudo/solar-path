@@ -20,9 +20,11 @@ namespace bake {
 // modes 레이아웃:
 //   [0 .. nWarp*9)                 : m=0..nWarp-1 의 [kx, ky, kz, ph, amp, phWarp, ex, ey, ez]
 //   [nWarp*9 .. nWarp*9 + (nAll-nWarp)*5) : m=nWarp..nAll-1 의 [kx, ky, kz, ph, amp]
-inline void waveRaw(
+inline bool waveRaw(
     int n, int nz, double half, double zb, double zMin, double zMax,
-    int nWarp, int nAll, const double* modes, float* packed) {
+    int nWarp, int nAll, const double* modes, float* packed,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   int n2 = n * n;
   double spanXY = 2.0 * half;
   double dx = spanXY / n;
@@ -56,7 +58,8 @@ inline void waveRaw(
   }
 
   int totalRows = (nz + 1) * n;
-  parallelFor(totalRows, [&](int rowIdx) {
+  return parallelFor(totalRows, [&](int rowIdx) {
+    if (cancel.isCancelled()) return;
     double y, z;
     size_t dstOff;
     if (rowIdx < n) {
@@ -116,13 +119,15 @@ inline void waveRaw(
       }
     }
     for (int ix = 0; ix < n; ix++) packed[dstOff + ix] = (float)fr[ix];
-  });
+  }, cancel);
 }
 
 // ───── C++ 내부 원시 파동 볼륨 LRU 캐시 (최대 6개 ≈ 36MB) ─────
 inline std::shared_ptr<std::vector<float>> getCachedOrComputeWaveRaw(
     int n, int nz, double half, double zb, double zMin, double zMax,
-    int nWarp, int nAll, const double* modes) {
+    int nWarp, int nAll, const double* modes,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return nullptr;
   static std::mutex mtx;
   static std::list<std::pair<std::string, std::shared_ptr<std::vector<float>>>> items;
   static std::unordered_map<std::string, decltype(items)::iterator> index;
@@ -148,7 +153,9 @@ inline std::shared_ptr<std::vector<float>> getCachedOrComputeWaveRaw(
   }
 
   auto computed = std::make_shared<std::vector<float>>((size_t)n * n * (nz + 1));
-  waveRaw(n, nz, half, zb, zMin, zMax, nWarp, nAll, modes, computed->data());
+  if (!waveRaw(n, nz, half, zb, zMin, zMax, nWarp, nAll, modes, computed->data(), cancel)) {
+    return nullptr;
+  }
 
   {
     std::lock_guard<std::mutex> lk(mtx);
@@ -216,19 +223,21 @@ inline std::vector<int32_t> buildBlurIndexMap(int n, int r) {
   return map;
 }
 
-inline void blurXPass(const float* a, float* b, int n, int nz, int r) {
+inline bool blurXPass(const float* a, float* b, int n, int nz, int r, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   if (r <= 0) {
     std::memcpy(b, a, (size_t)n * n * nz * sizeof(float));
-    return;
+    return !cancel.isCancelled();
   }
   double invCnt = 1.0 / (2 * r + 1);
   auto idx = buildBlurIndexMap(n, r);
   const int32_t* idxP = idx.data();
   int win = 2 * r + 1;
   size_t n2 = (size_t)n * n;
-  parallelFor(nz, [&](int iz) {
+  return parallelFor(nz, [&](int iz) {
     size_t sliceOff = (size_t)iz * n2;
     for (int iy = 0; iy < n; iy++) {
+      if (cancel.isCancelled()) return;
       size_t rowOff = sliceOff + (size_t)iy * n;
       double sum = 0.0;
       for (int k = 0; k < win; k++) sum += (double)a[rowOff + idxP[k]];
@@ -238,20 +247,21 @@ inline void blurXPass(const float* a, float* b, int n, int nz, int r) {
       }
       b[rowOff + n - 1] = (float)(sum * invCnt);
     }
-  });
+  }, cancel);
 }
 
-inline void blurYPass(const float* a, float* b, int n, int nz, int r) {
+inline bool blurYPass(const float* a, float* b, int n, int nz, int r, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   if (r <= 0) {
     std::memcpy(b, a, (size_t)n * n * nz * sizeof(float));
-    return;
+    return !cancel.isCancelled();
   }
   double invCnt = 1.0 / (2 * r + 1);
   auto idx = buildBlurIndexMap(n, r);
   const int32_t* idxP = idx.data();
   int win = 2 * r + 1;
   size_t n2 = (size_t)n * n;
-  parallelFor(nz, [&](int iz) {
+  return parallelFor(nz, [&](int iz) {
     size_t sliceOff = (size_t)iz * n2;
     std::vector<double> colSum(n, 0.0);
     for (int k = 0; k < win; k++) {
@@ -259,6 +269,7 @@ inline void blurYPass(const float* a, float* b, int n, int nz, int r) {
       for (int ix = 0; ix < n; ix++) colSum[ix] += (double)a[srcOff + ix];
     }
     for (int iy = 0; iy < n; iy++) {
+      if (cancel.isCancelled()) return;
       size_t dstOff = sliceOff + (size_t)iy * n;
       for (int ix = 0; ix < n; ix++) b[dstOff + ix] = (float)(colSum[ix] * invCnt);
       if (iy + 1 < n) {
@@ -267,26 +278,28 @@ inline void blurYPass(const float* a, float* b, int n, int nz, int r) {
         for (int ix = 0; ix < n; ix++) colSum[ix] += (double)a[enterOff + ix] - (double)a[leaveOff + ix];
       }
     }
-  });
+  }, cancel);
 }
 
-inline void blurZPass(const float* a, float* b, int n, int nz, int rz) {
+inline bool blurZPass(const float* a, float* b, int n, int nz, int rz, const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled()) return false;
   if (rz <= 0) {
     std::memcpy(b, a, (size_t)n * n * nz * sizeof(float));
-    return;
+    return !cancel.isCancelled();
   }
   size_t n2 = (size_t)n * n;
-  parallelFor(nz, [&](int iz) {
+  return parallelFor(nz, [&](int iz) {
     int k0 = std::max(0, iz - rz);
     int k1 = std::min(nz - 1, iz + rz);
     double invZ = 1.0 / (k1 - k0 + 1);
     size_t dstOff = (size_t)iz * n2;
     for (size_t i = 0; i < n2; i++) {
+      if ((i & 255u) == 0 && cancel.isCancelled()) return;
       double sum = 0.0;
       for (int jz = k0; jz <= k1; jz++) sum += (double)a[(size_t)jz * n2 + i];
       b[dstOff + i] = (float)(sum * invZ);
     }
-  });
+  }, cancel);
 }
 
 inline double fastQuantileSlice(const float* src, size_t count, double frac) {
@@ -342,6 +355,7 @@ struct WaveProfileBakeMeta {
   double vMax = 0.0;
   double coverMeasured = 0.0;
   double colMean = 0.0;
+  bool cancelled = false;
 };
 
 // 프로파일 모드 3D 파동장 전체 굽기 → half16 (n*n*nz uint16) + 메타(vMin, vMax, coverMeasured, colMean).
@@ -350,13 +364,17 @@ struct WaveProfileBakeMeta {
 inline WaveProfileBakeMeta waveBakeProfile(
     int n, int nz, int nWarp, int nAll, int profLen,
     const double* scalars, const double* modes, const double* profileArr,
-    uint16_t* halfOut) {
+    uint16_t* halfOut, const CancelToken& cancel = CancelToken::none()) {
+  WaveProfileBakeMeta cancelledMeta;
+  cancelledMeta.cancelled = true;
+  if (cancel.isCancelled()) return cancelledMeta;
   double half = scalars[0], zb = scalars[1], zMin = scalars[2], zMax = scalars[3];
   double cover = scalars[4], chi = scalars[5], edge = scalars[6], mix3d = scalars[7];
   double smoothM = scalars[8], smoothZ = scalars[9], fillM = scalars[10];
   double baseM = scalars[11], thickM = scalars[12];
 
-  auto packedPtr = getCachedOrComputeWaveRaw(n, nz, half, zb, zMin, zMax, nWarp, nAll, modes);
+  auto packedPtr = getCachedOrComputeWaveRaw(n, nz, half, zb, zMin, zMax, nWarp, nAll, modes, cancel);
+  if (!packedPtr || cancel.isCancelled()) return cancelledMeta;
   const float* packed = packedPtr->data();
 
   size_t n2 = (size_t)n * n;
@@ -404,22 +422,23 @@ inline WaveProfileBakeMeta waveBakeProfile(
   double sK = std::sqrt(std::exp(kappa * kappa) * (std::exp(kappa * kappa) - 1.0));
 
   std::vector<float> vox(totalVox);
+  bool ok = true;
   if (mix3d >= 1.0) {
     if (kappa < 1e-3) {
       std::memcpy(vox.data(), packed + n2, totalVox * sizeof(float));
-      parallelFor(nz, [&](int iz) {
+      ok = parallelFor(nz, [&](int iz) {
         wave_detail::cutSliceAt(vox.data() + (size_t)iz * n2, n2, czList[iz], edge);
-      });
+      }, cancel);
     } else {
-      parallelFor(nz, [&](int iz) {
+      ok = parallelFor(nz, [&](int iz) {
         const float* src = packed + n2 + (size_t)iz * n2;
         float* dst = vox.data() + (size_t)iz * n2;
         for (size_t i = 0; i < n2; i++) dst[i] = (float)((std::exp(kappa * (double)src[i]) - eK) / sK);
         wave_detail::cutSliceAt(dst, n2, czList[iz], edge);
-      });
+      }, cancel);
     }
   } else if (kappa < 1e-3) {
-    parallelFor(nz, [&](int iz) {
+    ok = parallelFor(nz, [&](int iz) {
       const float* src = packed + n2 + (size_t)iz * n2;
       float* dst = vox.data() + (size_t)iz * n2;
       for (size_t i = 0; i < n2; i++) {
@@ -427,11 +446,11 @@ inline WaveProfileBakeMeta waveBakeProfile(
         dst[i] = (float)(g2 + mix3d * ((double)src[i] - g2));
       }
       wave_detail::cutSliceAt(dst, n2, czList[iz], edge);
-    });
+    }, cancel);
   } else {
     std::vector<float> base2(n2);
     for (size_t i = 0; i < n2; i++) base2[i] = (float)((std::exp(kappa * (double)packed[i]) - eK) / sK);
-    parallelFor(nz, [&](int iz) {
+    ok = parallelFor(nz, [&](int iz) {
       const float* src = packed + n2 + (size_t)iz * n2;
       float* dst = vox.data() + (size_t)iz * n2;
       for (size_t i = 0; i < n2; i++) {
@@ -439,8 +458,9 @@ inline WaveProfileBakeMeta waveBakeProfile(
         dst[i] = (float)(g2 + mix3d * ((std::exp(kappa * (double)src[i]) - eK) / sK - g2));
       }
       wave_detail::cutSliceAt(dst, n2, czList[iz], edge);
-    });
+    }, cancel);
   }
+  if (!ok || cancel.isCancelled()) return cancelledMeta;
 
   std::vector<float> tmp;
   if (smoothM > 0.0 || smoothZ > 0.0) {
@@ -449,17 +469,17 @@ inline WaveProfileBakeMeta waveBakeProfile(
     tmp.resize(totalVox);
     for (int rep = 0; rep < 2; rep++) {
       if (rs > 0) {
-        wave_detail::blurXPass(vox.data(), tmp.data(), n, nz, rs);
-        wave_detail::blurYPass(tmp.data(), vox.data(), n, nz, rs);
+        if (!wave_detail::blurXPass(vox.data(), tmp.data(), n, nz, rs, cancel)) return cancelledMeta;
+        if (!wave_detail::blurYPass(tmp.data(), vox.data(), n, nz, rs, cancel)) return cancelledMeta;
       }
       if (rz > 0) {
-        wave_detail::blurZPass(vox.data(), tmp.data(), n, nz, rz);
+        if (!wave_detail::blurZPass(vox.data(), tmp.data(), n, nz, rz, cancel)) return cancelledMeta;
         vox.swap(tmp);
       }
     }
-    parallelFor(nz, [&](int iz) {
+    if (!parallelFor(nz, [&](int iz) {
       wave_detail::cutSliceAt(vox.data() + (size_t)iz * n2, n2, czList[iz], edge);
-    });
+    }, cancel)) return cancelledMeta;
   }
 
   if (fillM > 0.0) {
@@ -467,10 +487,10 @@ inline WaveProfileBakeMeta waveBakeProfile(
     std::vector<float> blur = vox;
     if (tmp.size() != totalVox) tmp.resize(totalVox);
     for (int rep = 0; rep < 2; rep++) {
-      wave_detail::blurXPass(blur.data(), tmp.data(), n, nz, r);
-      wave_detail::blurYPass(tmp.data(), blur.data(), n, nz, r);
+      if (!wave_detail::blurXPass(blur.data(), tmp.data(), n, nz, r, cancel)) return cancelledMeta;
+      if (!wave_detail::blurYPass(tmp.data(), blur.data(), n, nz, r, cancel)) return cancelledMeta;
     }
-    parallelFor(nz, [&](int iz) {
+    if (!parallelFor(nz, [&](int iz) {
       size_t o = (size_t)iz * n2;
       size_t zm = (size_t)std::max(0, iz - 1) * n2;
       size_t zp = (size_t)std::min(nz - 1, iz + 1) * n2;
@@ -479,7 +499,7 @@ inline WaveProfileBakeMeta waveBakeProfile(
         if (m > vox[o + i]) vox[o + i] = m;
       }
       wave_detail::cutSliceAt(vox.data() + o, n2, czList[iz], edge);
-    });
+    }, cancel)) return cancelledMeta;
   }
 
   // 최종 통계(vMin, vMax, colMean) + half16 변환을 슬라이스 병렬로 한 번에 처리
@@ -489,7 +509,7 @@ inline WaveProfileBakeMeta waveBakeProfile(
   double chiScale = 0.3 * (1.0 - chi);
   double safeThick = std::max(thickM, 1.0);
 
-  parallelFor(nz, [&](int iz) {
+  if (!parallelFor(nz, [&](int iz) {
     size_t off = (size_t)iz * n2;
     const float* src = vox.data() + off;
     uint16_t* dst = halfOut + off;
@@ -513,11 +533,11 @@ inline WaveProfileBakeMeta waveBakeProfile(
     sliceMin[iz] = lo;
     sliceMax[iz] = hi;
     sliceQSum[iz] = qSum;
-  });
+  }, cancel)) return cancelledMeta;
 
   // 기둥 덮임률(covered) 병렬 집계
   std::vector<int> rowCov(n, 0);
-  parallelFor(n, [&](int iy) {
+  if (!parallelFor(n, [&](int iy) {
     int cnt = 0;
     size_t rowBase = (size_t)iy * n;
     for (int ix = 0; ix < n; ix++) {
@@ -527,7 +547,7 @@ inline WaveProfileBakeMeta waveBakeProfile(
       }
     }
     rowCov[iy] = cnt;
-  });
+  }, cancel)) return cancelledMeta;
 
   WaveProfileBakeMeta meta;
   meta.vMin = std::numeric_limits<double>::infinity();

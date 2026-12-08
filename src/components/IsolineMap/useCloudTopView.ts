@@ -16,6 +16,7 @@ import type { CloudPathData } from '../../utils/weather/weather';
 import { createCloudTopView, buildTopViewInput, type CloudTopViewHandle } from '../SkyScene3D/CloudTopView';
 import { encodePngRgba, toBase64 } from '../../utils/photo/png';
 import { getSubsolarPoint, getSublunarPoint, getMoonPhase } from '../../utils/astronomy/celestial';
+import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 
 export interface CloudTopViewImage {
   /**
@@ -36,6 +37,7 @@ const getShared = () => {
       try {
         const gl: any = await GLView.createContextAsync();
         if (!gl) return null;
+        instrumentGlCalls(gl, 'cloudTop');
         const tv = createCloudTopView();
         const renderer = new Renderer({ gl, width: tv.size, height: tv.size }) as unknown as THREE.WebGLRenderer;
         return { renderer, tv, gl };

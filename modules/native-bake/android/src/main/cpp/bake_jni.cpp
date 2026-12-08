@@ -20,6 +20,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeInfo(JNIEnv* env, jobject) {
   return env->NewStringUTF(s.c_str());
 }
 
+// 세대 번호 취소 토큰 제어: channel < 0 이면 모든 채널에 적용.
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeAdvanceGeneration(
+    JNIEnv*, jobject, jint channel, jlong reqGen) {
+  uint64_t r = reqGen > 0 ? (uint64_t)reqGen : 0ULL;
+  return (jlong)bake::bakeAdvanceGeneration((int)channel, r);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeGetGeneration(
+    JNIEnv*, jobject, jint channel) {
+  return (jlong)bake::bakeGetGeneration((int)channel);
+}
+
 // 병렬 시험: S×S 칸에 sin 합 계산(스칼라) — 한 스레드 대 여러 스레드 시간을 ms 로 돌려줌 [1스레드, N스레드].
 extern "C" JNIEXPORT jdoubleArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, jint S) {
@@ -56,43 +70,52 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "urban_bake.h"
 #include "globe_bake.h"
 #include "canvas_bake.h"
-// 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언).
+// 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobject, jint S, jdouble tileKm, jdouble seed,
-    jdouble su, jdouble sv, jdouble dzKm, jdouble flowN, jdouble wu, jdouble wv) {
+    jdouble su, jdouble sv, jdouble dzKm, jdouble flowN, jdouble wu, jdouble wv, jlong gen) {
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_WEATHER, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   std::vector<float> out((size_t)S * S);
-  bake::stratiformRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, wv, out.data());
+  if (!bake::stratiformRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, wv, out.data(), cancel)) return nullptr;
+  if (cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 
-// 권운 원시장 → float32 바이트(S*S*4). params = [tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil]
+// 권운 원시장 → float32 바이트(S*S*4). params = [tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil]. 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_pplaner_nativebake_NativeBakeModule_nativeCirrus(JNIEnv* env, jobject, jint S, jdoubleArray paramsArr) {
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCirrus(JNIEnv* env, jobject, jint S, jdoubleArray paramsArr, jlong gen) {
   if (!paramsArr || env->GetArrayLength(paramsArr) < 10) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_WEATHER, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jdouble* p = env->GetDoubleArrayElements(paramsArr, nullptr);
   std::vector<float> out((size_t)S * S);
-  bake::cirrusRaw(S, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], out.data());
+  bool ok = bake::cirrusRaw(S, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], out.data(), cancel);
   env->ReleaseDoubleArrayElements(paramsArr, p, JNI_ABORT);
+  if (!ok || cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 
-// 통합 날씨 RGBA 굽기 → S*S*4 바이트 + 25바이트 꼬리(bakedMask 1B + s90/hoursUsed/umax double[3]).
+// 통합 날씨 RGBA 굽기 → S*S*4 바이트 + 25바이트 꼬리(bakedMask 1B + s90/hoursUsed/umax double[3]). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_pplaner_nativebake_NativeBakeModule_nativeBakeWeather(JNIEnv* env, jobject, jint S, jdoubleArray scalarsArr, jdoubleArray layerSpecsArr) {
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBakeWeather(JNIEnv* env, jobject, jint S, jdoubleArray scalarsArr, jdoubleArray layerSpecsArr, jlong gen) {
   if (!scalarsArr || !layerSpecsArr || env->GetArrayLength(scalarsArr) < 27 || env->GetArrayLength(layerSpecsArr) < 4 * bake::LAYER_SPEC_STRIDE) {
     return nullptr;
   }
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_WEATHER, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
   jdouble* ls = env->GetDoubleArrayElements(layerSpecsArr, nullptr);
   size_t rgbaLen = (size_t)S * S * 4;
   std::vector<uint8_t> out(rgbaLen + 25);
-  auto res = bake::bakeWeatherRgba(S, sc, ls, out.data());
+  auto res = bake::bakeWeatherRgba(S, sc, ls, out.data(), cancel);
   env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
   env->ReleaseDoubleArrayElements(layerSpecsArr, ls, JNI_ABORT);
+  if (res.cancelled || cancel.isCancelled()) return nullptr;
   out[rgbaLen] = (uint8_t)res.bakedMask;
   double meta[3] = { res.s90, res.hoursUsed, res.umax };
   std::memcpy(out.data() + rgbaLen + 1, meta, 24);
@@ -101,13 +124,15 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBakeWeather(JNIEnv* env, jobj
   return arr;
 }
 
-// 3D 구름 파동장 원시 볼륨 → float32 바이트(n * n * (nz + 1) * 4).
+// 3D 구름 파동장 원시 볼륨 → float32 바이트(n * n * (nz + 1) * 4). 취소 시 nullptr.
 // ints = [n, nz, nWarp, nAll], scalars = [half, zb, zMin, zMax].
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeWave(
-    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray modesArr) {
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray modesArr, jlong gen) {
   if (!intsArr || !scalarsArr || !modesArr) return nullptr;
   if (env->GetArrayLength(intsArr) < 4 || env->GetArrayLength(scalarsArr) < 4) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_WAVE, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int n = iv[0], nz = iv[1], nWarp = iv[2], nAll = iv[3];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -117,23 +142,26 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeWave(
 
   jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
   jdouble* md = env->GetDoubleArrayElements(modesArr, nullptr);
-  auto packed = bake::getCachedOrComputeWaveRaw(n, nz, sc[0], sc[1], sc[2], sc[3], nWarp, nAll, md);
+  auto packed = bake::getCachedOrComputeWaveRaw(n, nz, sc[0], sc[1], sc[2], sc[3], nWarp, nAll, md, cancel);
   env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
   env->ReleaseDoubleArrayElements(modesArr, md, JNI_ABORT);
+  if (!packed || cancel.isCancelled()) return nullptr;
 
   jbyteArray arr = env->NewByteArray((jsize)(packed->size() * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(packed->size() * sizeof(float)), reinterpret_cast<const jbyte*>(packed->data()));
   return arr;
 }
 
-// 3D 구름 파동장 프로파일 모드 전체 굽기 → half16 바이트(n*n*nz*2) + 32바이트 메타(double[4]: vMin, vMax, coverMeasured, colMean).
+// 3D 구름 파동장 프로파일 모드 전체 굽기 → half16 바이트(n*n*nz*2) + 32바이트 메타(double[4]: vMin, vMax, coverMeasured, colMean). 취소 시 nullptr.
 // ints = [n, nz, nWarp, nAll, profLen]
 // scalars = [half, zb, zMin, zMax, cover, chi, edge, mix3d, smoothM, smoothZ, fillM, baseM, thickM] (13개)
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeWaveBakeProfile(
-    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray modesArr, jdoubleArray profileArr) {
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray modesArr, jdoubleArray profileArr, jlong gen) {
   if (!intsArr || !scalarsArr || !modesArr || !profileArr) return nullptr;
   if (env->GetArrayLength(intsArr) < 5 || env->GetArrayLength(scalarsArr) < 13) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_WAVE, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int n = iv[0], nz = iv[1], nWarp = iv[2], nAll = iv[3], profLen = iv[4];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -149,11 +177,12 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeWaveBakeProfile(
   std::vector<uint8_t> out(halfBytes + 32);
   auto meta = bake::waveBakeProfile(
       n, nz, nWarp, nAll, profLen, sc, md, pr,
-      reinterpret_cast<uint16_t*>(out.data()));
+      reinterpret_cast<uint16_t*>(out.data()), cancel);
 
   env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
   env->ReleaseDoubleArrayElements(modesArr, md, JNI_ABORT);
   env->ReleaseDoubleArrayElements(profileArr, pr, JNI_ABORT);
+  if (meta.cancelled || cancel.isCancelled()) return nullptr;
 
   double metaVals[4] = { meta.vMin, meta.vMax, meta.coverMeasured, meta.colMean };
   std::memcpy(out.data() + halfBytes, metaVals, 32);
@@ -223,13 +252,15 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeFarSunMap(
   return arr;
 }
 
-// 주변 건물 3D 병합 기하 + PickIndex 생성 (제로-박싱 ByteArray 입력 → 직렬화 바이너리 출력).
+// 주변 건물 3D 병합 기하 + PickIndex 생성 (제로-박싱 ByteArray 입력 → 직렬화 바이너리 출력). 취소 시 nullptr.
 // scalars = [centerLat, centerLon, maxRadiusM]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildBuildings(
-    JNIEnv* env, jobject, jint elemCount, jdoubleArray scalarsArr, jbyteArray metaBytes, jbyteArray coordBytes) {
+    JNIEnv* env, jobject, jint elemCount, jdoubleArray scalarsArr, jbyteArray metaBytes, jbyteArray coordBytes, jlong gen) {
   if (!scalarsArr || !metaBytes || !coordBytes || elemCount <= 0) return nullptr;
   if (env->GetArrayLength(scalarsArr) < 3) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_BUILDINGS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jsize metaLen = env->GetArrayLength(metaBytes);
   jsize coordLen = env->GetArrayLength(coordBytes);
   if (metaLen < (jsize)((size_t)elemCount * 7 * sizeof(double)) || (coordLen % sizeof(double)) != 0) return nullptr;
@@ -247,7 +278,8 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildBuildings(
   double cLat = sc[0], cLon = sc[1], maxR = sc[2];
   env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
 
-  auto packed = bake::buildMergedBuildingsPacked(elemCount, cLat, cLon, maxR, metaAligned.data(), coordAligned.data(), nCoordD);
+  auto packed = bake::buildMergedBuildingsPacked(elemCount, cLat, cLon, maxR, metaAligned.data(), coordAligned.data(), nCoordD, cancel);
+  if (packed.empty() || cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
   return arr;
@@ -284,16 +316,18 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildingHeightTex(
   return arr;
 }
 
-// DEM 건물/수면/발자국/도로 평탄화 → RGBA8(n*n*4) + 16바이트 메타(uint32 touched, float meanDropM, maxDropM, maxRaiseM).
-// ints = [n, coverSize, waterCount, fpCount, paveSize]
+// DEM 건물/수면/발자국/도로 평탄화 → RGBA8(n*n*4) + 16바이트 메타(uint32 touched, float meanDropM, maxDropM, maxRaiseM). 취소 시 nullptr.
+// ints = [n, coverSize, waterCount, fpCount, paveSize, (선택) genLo, genHi]
 // scalars = [tileSpanM, observerU, observerV, coverHalfM, paveHalfM, ...waterMeta(size, halfM pairs)]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeFlattenDemPatch(
     JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr,
     jbyteArray rgbaBytes, jbyteArray coverBytes, jbyteArray waterBytes,
-    jbyteArray fpLensBytes, jbyteArray fpCoordsBytes, jbyteArray paveBytes) {
+    jbyteArray fpLensBytes, jbyteArray fpCoordsBytes, jbyteArray paveBytes, jlong gen) {
   if (!intsArr || !scalarsArr || !rgbaBytes) return nullptr;
   if (env->GetArrayLength(intsArr) < 5) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_DEM, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int n = iv[0], coverSize = iv[1], waterCount = iv[2], fpCount = iv[3], paveSize = iv[4];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -359,7 +393,8 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeFlattenDemPatch(
       waterRefs,
       fpLens.empty() ? 0 : fpCount, fpLens.empty() ? nullptr : fpLens.data(), fpCoords.empty() ? nullptr : fpCoords.data(),
       paveIn.empty() ? 0 : paveSize, paveHalfM, paveIn.empty() ? nullptr : paveIn.data(),
-      out.data());
+      out.data(), cancel);
+  if (stats.cancelled || cancel.isCancelled()) return nullptr;
   std::memcpy(out.data() + rgbaBytesLen + 0, &stats.touched, 4);
   std::memcpy(out.data() + rgbaBytesLen + 4, &stats.meanDropM, 4);
   std::memcpy(out.data() + rgbaBytesLen + 8, &stats.maxDropM, 4);
@@ -411,13 +446,15 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeHorizonProfile(
   return arr;
 }
 
-// 도시 마스크 + 포장 SDF(1024²) + 가로등 빛 웅덩이 + 고해상도 수면 래스터화 → UMK2 바이너리.
+// 도시 마스크 + 포장 SDF(1024²) + 가로등 빛 웅덩이 + 고해상도 수면 래스터화 → UMK2 바이너리. 취소 시 nullptr.
 // ints = [size, pSize, bldSize, cmdCount], scalars = [halfM, pHalf]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeRasterizeUrbanMask(
-    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray cmdMetaBytes, jbyteArray cmdCoordsBytes) {
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray cmdMetaBytes, jbyteArray cmdCoordsBytes, jlong gen) {
   if (!intsArr || !scalarsArr || !cmdMetaBytes || !cmdCoordsBytes) return nullptr;
   if (env->GetArrayLength(intsArr) < 4 || env->GetArrayLength(scalarsArr) < 2) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_URBAN, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int size = iv[0], pSize = iv[1], bldSize = iv[2], cmdCount = iv[3];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -434,7 +471,8 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeRasterizeUrbanMask(
   std::vector<float> coords((size_t)coordLen / 4);
   if (coordLen > 0) env->GetByteArrayRegion(cmdCoordsBytes, 0, coordLen, reinterpret_cast<jbyte*>(coords.data()));
 
-  auto packed = bake::rasterizeUrbanMaskPacked(size, pSize, bldSize, halfM, pHalf, cmdCount, meta.data(), coords.data(), coords.size());
+  auto packed = bake::rasterizeUrbanMaskPacked(size, pSize, bldSize, halfM, pHalf, cmdCount, meta.data(), coords.data(), coords.size(), cancel);
+  if (packed.empty() || cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
   return arr;
@@ -505,12 +543,14 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildEarthTerrainMesh(
 
 // ── 캔버스 2D 후처리 · 하늘 합성 커널 (canvas_bake.h) ──
 
-// 1) 프레임 캔버스 누적 합성 (average / lighten) → float32[pixelCount * 4].
+// 1) 프레임 캔버스 누적 합성 (average / lighten) → float32[pixelCount * 4]. 취소 시 nullptr.
 // ints = [pixelCount, mode(0=average,1=lighten), count]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasCompositeFrame(
-    JNIEnv* env, jobject, jintArray intsArr, jbyteArray accumBytes, jbyteArray srcRgbaBytes) {
+    JNIEnv* env, jobject, jintArray intsArr, jbyteArray accumBytes, jbyteArray srcRgbaBytes, jlong gen) {
   if (!intsArr || !srcRgbaBytes || env->GetArrayLength(intsArr) < 3) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_CANVAS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int pixelCount = iv[0], mode = iv[1], count = iv[2];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -528,23 +568,26 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasCompositeFrame(
   }
 
   std::vector<float> out((size_t)pixelCount * 4);
-  bake::canvasCompositeFrameStep(
+  if (!bake::canvasCompositeFrameStep(
       pixelCount, mode, count,
       accumIn.empty() ? nullptr : accumIn.data(),
-      srcRgba.data(), out.data());
+      srcRgba.data(), out.data(), cancel)) return nullptr;
+  if (cancel.isCancelled()) return nullptr;
 
   jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 
-// 2) 누적 캔버스 해소: mode 0 = float32(0..255) → RGBA8, mode 1 = ACCUM_RESOLVE_FRAG → float32 RGBA.
+// 2) 누적 캔버스 해소: mode 0 = float32(0..255) → RGBA8, mode 1 = ACCUM_RESOLVE_FRAG → float32 RGBA. 취소 시 nullptr.
 // ints = [w, h, mode, encodeAccum, useFixedGround]
 // scalars = [gain, asinhK, shadowLift, dither]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasResolveAccum(
-    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray accumBytes, jbyteArray baseBytes) {
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray accumBytes, jbyteArray baseBytes, jlong gen) {
   if (!intsArr || !accumBytes || env->GetArrayLength(intsArr) < 5) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_CANVAS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int w = iv[0], h = iv[1], mode = iv[2], encodeAccum = iv[3], useFixedGround = iv[4];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -557,7 +600,8 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasResolveAccum(
 
   if (mode == 0) {
     std::vector<uint8_t> out((size_t)w * h * 4);
-    bake::canvasFloatToRgba8(w, h, accumIn.data(), out.data());
+    if (!bake::canvasFloatToRgba8(w, h, accumIn.data(), out.data(), cancel)) return nullptr;
+    if (cancel.isCancelled()) return nullptr;
     jbyteArray arr = env->NewByteArray((jsize)out.size());
     env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
     return arr;
@@ -575,22 +619,25 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasResolveAccum(
   }
 
   std::vector<float> out(nFloats);
-  bake::canvasResolveAccumF32(
+  if (!bake::canvasResolveAccumF32(
       w, h, encodeAccum, useFixedGround, gain, asinhK, shadowLift, dither,
-      accumIn.data(), baseIn.empty() ? nullptr : baseIn.data(), out.data());
+      accumIn.data(), baseIn.empty() ? nullptr : baseIn.data(), out.data(), cancel)) return nullptr;
+  if (cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)(nFloats * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(nFloats * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 
-// 3) SceneComposer 2D 후처리 합성 파이프라인 → float32[w * h * 4].
+// 3) SceneComposer 2D 후처리 합성 파이프라인 → float32[w * h * 4]. 취소 시 nullptr.
 // ints = [w, h, bloomW, bloomH, encodeSrgb, hasRay]
 // scalars = [bloomStrength, threshold, knee, rayStrength, dither]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasSkyPost(
-    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray sceneBytes, jbyteArray rayBytes) {
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray sceneBytes, jbyteArray rayBytes, jlong gen) {
   if (!intsArr || !scalarsArr || !sceneBytes) return nullptr;
   if (env->GetArrayLength(intsArr) < 6 || env->GetArrayLength(scalarsArr) < 5) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_CANVAS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int w = iv[0], h = iv[1], bloomW = iv[2], bloomH = iv[3], encodeSrgb = iv[4], hasRay = iv[5];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -612,40 +659,46 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasSkyPost(
   }
 
   std::vector<float> out(nFloats);
-  bake::canvasSkyPostProcess(
+  if (!bake::canvasSkyPostProcess(
       w, h, bloomW, bloomH, encodeSrgb, hasRay,
       bloomStr, thr, knee, rayStr, dither,
-      sceneIn.data(), rayIn.empty() ? nullptr : rayIn.data(), out.data());
+      sceneIn.data(), rayIn.empty() ? nullptr : rayIn.data(), out.data(), cancel)) return nullptr;
+  if (cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)(nFloats * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(nFloats * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 
-// 4) CloudTopView 2×2 미리곱 알파 다운샘플링 → RGBA8[size * size * 4].
+// 4) CloudTopView 2×2 미리곱 알파 다운샘플링 → RGBA8[size * size * 4]. 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasDownsample2x2(
-    JNIEnv* env, jobject, jint size, jbyteArray rawRgbaBytes) {
+    JNIEnv* env, jobject, jint size, jbyteArray rawRgbaBytes, jlong gen) {
   if (size <= 0 || !rawRgbaBytes) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_CANVAS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   const size_t inBytes = (size_t)(size * 2) * (size * 2) * 4;
   if (env->GetArrayLength(rawRgbaBytes) < (jsize)inBytes) return nullptr;
 
   std::vector<uint8_t> rawIn(inBytes);
   env->GetByteArrayRegion(rawRgbaBytes, 0, (jsize)inBytes, reinterpret_cast<jbyte*>(rawIn.data()));
   std::vector<uint8_t> out((size_t)size * size * 4);
-  bake::canvasDownsamplePremul2x2(size, rawIn.data(), out.data());
+  if (!bake::canvasDownsamplePremul2x2(size, rawIn.data(), out.data(), cancel)) return nullptr;
+  if (cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 
-// 5) 지상 구름 그림자 투과율 캔버스 → RGBA8[px*px*4] + float32[px*px] (총 px*px*8 바이트).
+// 5) 지상 구름 그림자 투과율 캔버스 → RGBA8[px*px*4] + float32[px*px] (총 px*px*8 바이트). 취소 시 nullptr.
 // ints = [px, azSteps, elevCount, hasLow, hasMid, hasHigh]
 // scalars = [halfM, sunAltDeg, sunAzDeg, tauLow, tauMid, tauHigh]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasCloudShadow(
-    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray elevsArr, jdoubleArray coversArr) {
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray elevsArr, jdoubleArray coversArr, jlong gen) {
   if (!intsArr || !scalarsArr || !elevsArr || !coversArr) return nullptr;
   if (env->GetArrayLength(intsArr) < 6 || env->GetArrayLength(scalarsArr) < 6) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_CANVAS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int px = iv[0], azSteps = iv[1], elevCount = iv[2];
   int hasLayer[3] = { iv[3], iv[4], iv[5] };
@@ -666,23 +719,26 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasCloudShadow(
   const size_t floatLen = (size_t)px * px * sizeof(float);
   std::vector<uint8_t> out(rgbaLen + floatLen);
   std::vector<float> relF32((size_t)px * px);
-  bake::canvasCloudShadowMap(px, azSteps, elevCount, hasLayer, halfM, sunAlt, sunAz, tau, el, cv, out.data(), relF32.data());
-  std::memcpy(out.data() + rgbaLen, relF32.data(), floatLen);
+  bool ok = bake::canvasCloudShadowMap(px, azSteps, elevCount, hasLayer, halfM, sunAlt, sunAz, tau, el, cv, out.data(), relF32.data(), cancel);
 
   env->ReleaseDoubleArrayElements(elevsArr, el, JNI_ABORT);
   env->ReleaseDoubleArrayElements(coversArr, cv, JNI_ABORT);
+  if (!ok || cancel.isCancelled()) return nullptr;
 
+  std::memcpy(out.data() + rgbaLen, relF32.data(), floatLen);
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 
-// 6a) RGBA8 → Rec.709 휘도 float32[pixelCount].
+// 6a) RGBA8 → Rec.709 휘도 float32[pixelCount]. 취소 시 nullptr.
 // ints = [pixelCount]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasRgbaToLuma(
-    JNIEnv* env, jobject, jintArray intsArr, jbyteArray rgbaBytes) {
+    JNIEnv* env, jobject, jintArray intsArr, jbyteArray rgbaBytes, jlong gen) {
   if (!intsArr || !rgbaBytes || env->GetArrayLength(intsArr) < 1) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_CANVAS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int pixelCount = iv[0];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -691,18 +747,21 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasRgbaToLuma(
   std::vector<uint8_t> rgba((size_t)pixelCount * 4);
   env->GetByteArrayRegion(rgbaBytes, 0, (jsize)rgba.size(), reinterpret_cast<jbyte*>(rgba.data()));
   std::vector<float> out((size_t)pixelCount);
-  bake::canvasRgbaToLumaF32(pixelCount, rgba.data(), out.data());
+  if (!bake::canvasRgbaToLumaF32(pixelCount, rgba.data(), out.data(), cancel)) return nullptr;
+  if (cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 
-// 6b) 광학 후처리 2D 마스크 3장(maskA, maskB, geom) RGBA8 패킹 → 3 * gridW * gridH * 4 바이트.
+// 6b) 광학 후처리 2D 마스크 3장(maskA, maskB, geom) RGBA8 패킹 → 3 * gridW * gridH * 4 바이트. 취소 시 nullptr.
 // ints = [gridW, gridH, horizonCols, flagsMask]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasPackOpticalMasks(
-    JNIEnv* env, jobject, jintArray intsArr, jbyteArray horizonBytes, jbyteArray gridsBytes) {
+    JNIEnv* env, jobject, jintArray intsArr, jbyteArray horizonBytes, jbyteArray gridsBytes, jlong gen) {
   if (!intsArr || !horizonBytes || !gridsBytes || env->GetArrayLength(intsArr) < 4) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_CANVAS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
   jint* iv = env->GetIntArrayElements(intsArr, nullptr);
   int gridW = iv[0], gridH = iv[1], horizonCols = iv[2], flagsMask = iv[3];
   env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
@@ -717,7 +776,8 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasPackOpticalMasks(
   env->GetByteArrayRegion(gridsBytes, 0, (jsize)(grids.size() * sizeof(float)), reinterpret_cast<jbyte*>(grids.data()));
 
   std::vector<uint8_t> out(nCells * 12);
-  bake::canvasPackOpticalMasks(gridW, gridH, horizonCols, flagsMask, horizon.data(), grids.data(), out.data());
+  if (!bake::canvasPackOpticalMasks(gridW, gridH, horizonCols, flagsMask, horizon.data(), grids.data(), out.data(), cancel)) return nullptr;
+  if (cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
