@@ -18,6 +18,7 @@ import {
   tilePointToLonLat,
 } from './mvtTiles';
 import { createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
+import { nativeBuildBuildings, nativeBuildingHeightTexSync } from '../../modules/native-bake';
 
 export const BUILDING_RADIUS_M = 1000;
 const OVERPASS_URLS = [
@@ -638,6 +639,17 @@ export function buildBuildingHeightTexture(
   size = BUILDING_HEIGHT_TEX_SIZE,
 ): { texture: THREE.DataTexture; halfM: number } | null {
   if (!pick || pick.count <= 0) return null;
+  const natRgba = nativeBuildingHeightTexSync(pick.count, size, halfM, pick.topH, pick.ringStart, pick.ring);
+  if (natRgba) {
+    const texture = new THREE.DataTexture(natRgba, size, size, THREE.RGBAFormat);
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.needsUpdate = true;
+    return { texture, halfM };
+  }
   const hGrid = new Float32Array(size * size);
   const scale = size / (2 * halfM);
   const xs: number[] = [];
@@ -860,6 +872,93 @@ async function fetchBuildingsFromOverpass(
   throw new Error('Overpass building fetch failed');
 }
 
+function explicitStyleHint(tags?: Record<string, string | undefined>): number {
+  const kind = (tags?.building ?? '').trim().toLowerCase();
+  if (!kind || kind === 'yes') return -1;
+  if (
+    kind === 'apartments' || kind === 'residential' || kind === 'dormitory' ||
+    kind === 'house' || kind === 'detached' || kind === 'semidetached_house' ||
+    kind === 'terrace' || kind === 'bungalow' || kind === 'cabin' || kind === 'hut'
+  ) return 0;
+  if (
+    kind === 'office' || kind === 'commercial' || kind === 'hotel' ||
+    kind === 'hospital' || kind === 'university' || kind === 'government' ||
+    kind === 'tower' || kind === 'train_station' || kind === 'transportation'
+  ) return 1;
+  if (
+    kind === 'retail' || kind === 'supermarket' || kind === 'school' ||
+    kind === 'public' || kind === 'civic' || kind === 'church' ||
+    kind === 'cathedral' || kind === 'temple' || kind === 'shrine' || kind === 'stadium'
+  ) return 2;
+  if (
+    kind === 'industrial' || kind === 'warehouse' || kind === 'garage' ||
+    kind === 'garages' || kind === 'carport' || kind === 'shed' ||
+    kind === 'farm' || kind === 'greenhouse' || kind === 'kiosk' || kind === 'roof'
+  ) return 3;
+  return -1;
+}
+
+function explicitRoofHint(tags?: Record<string, string | undefined>): number {
+  const rs = (tags?.['roof:shape'] ?? '').trim().toLowerCase();
+  if (rs === 'flat') return 0;
+  if (rs === 'gabled' || rs === 'half-hipped') return 1;
+  if (rs === 'hipped' || rs === 'mansard') return 2;
+  if (rs === 'pyramidal' || rs === 'cone' || rs === 'onion') return 3;
+  if (rs === 'dome' || rs === 'round') return 4;
+  if (rs === 'skillion') return 5;
+  const kind = (tags?.building ?? '').trim().toLowerCase();
+  if (kind === 'church' || kind === 'cathedral') return 3;
+  if (kind === 'temple' || kind === 'shrine') return 2;
+  return -1;
+}
+
+async function buildMergedBuildingGeometryNative(
+  elements: OsmBuildingElement[],
+  centerLat: number,
+  centerLon: number,
+  maxRadiusM = BUILDING_RADIUS_M,
+): Promise<BuildingMeshData | null> {
+  if (elements.length === 0) return null;
+  let totalPts = 0;
+  for (let i = 0; i < elements.length; i++) {
+    const g = elements[i].geometry;
+    if (g && g.length >= 3) totalPts += g.length;
+  }
+  if (totalPts < 3) return null;
+
+  const elemMeta = new Float64Array(elements.length * 7);
+  const elemCoords = new Float64Array(totalPts * 2);
+  let validCount = 0;
+  let coordIdx = 0;
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+    const g = el.geometry;
+    if (!g || g.length < 3) continue;
+    const mOff = validCount * 7;
+    elemMeta[mOff + 0] = g.length;
+    elemMeta[mOff + 1] = estimateBuildingHeightM(el.tags);
+    elemMeta[mOff + 2] = estimateBuildingMinHeightM(el.tags);
+    elemMeta[mOff + 3] = explicitStyleHint(el.tags);
+    elemMeta[mOff + 4] = explicitRoofHint(el.tags);
+    elemMeta[mOff + 5] = parseLengthM(el.tags?.['roof:height']) ?? -1;
+    elemMeta[mOff + 6] = (el.tags?.['roof:orientation'] ?? '').trim().toLowerCase() === 'across' ? 1 : 0;
+    for (let j = 0; j < g.length; j++) {
+      elemCoords[coordIdx++] = g[j].lat;
+      elemCoords[coordIdx++] = g[j].lon;
+    }
+    validCount++;
+  }
+  if (validCount === 0) return null;
+  return nativeBuildBuildings(
+    validCount,
+    centerLat,
+    centerLon,
+    maxRadiusM,
+    elemMeta.subarray(0, validCount * 7),
+    elemCoords.subarray(0, coordIdx),
+  );
+}
+
 /**
  * 관측 위치 주변 반경 1 km 건물을 OpenFreeMap MVT(1차) / Overpass(예비)에서 조회해 병합 기하를 반환합니다.
  * 네트워크 실패 시에는 `null`을 캐시하지 않고 예외를 던져 호출부에서 재시도할 수 있게 합니다.
@@ -893,7 +992,10 @@ export async function fetchNearbyBuildings(
       opts.onProgress?.({ done: 0, total: 0 });   // 예비 경로는 한 번에 받으므로 전체를 모릅니다
       elements = await fetchBuildingsFromOverpass(lat, lon, radiusM, ctl.signal);
     }
-    const data = buildMergedBuildingGeometry(elements, lat, lon, radiusM);
+    let data = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);
+    if (!data && elements.length > 0) {
+      data = buildMergedBuildingGeometry(elements, lat, lon, radiusM);
+    }
     buildingCache.set(key, data);
     while (buildingCache.size > CACHE_MAX) {
       const oldest = buildingCache.keys().next().value;

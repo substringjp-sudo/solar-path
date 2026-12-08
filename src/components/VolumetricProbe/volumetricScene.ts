@@ -97,8 +97,9 @@ import { GENUS_FLOW, type FlowSceneParams } from './cloudFlow';
 import { iceLaneHand, layerPhysics, particleOpticalLane, type LayerPhysics, type ThermoInput } from './cloudPhysics';
 import { skeletonOf, type SkeletonGenus } from './cloudSkeleton';
 import { flowParam, patchFlowShader, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt, GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
-import { macroLutGlsl, macroLutVectors, macroPairGlsl, makeMacroLutTexture, makeMacroTexture, macroThresholdTable, patchMacroShader, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
+import { macroLutGlsl, macroLutVectors, macroPairGlsl, makeMacroLutTexture, makeMacroTexture, makeMacroTextureFromBytes, macroThresholdTable, patchMacroShader, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, type MacroField, type MacroSample, type MacroState } from '../../utils/macroField';
+import { hasNativeFarSunMap, nativeBarnesMacroSync } from '../../../modules/native-bake';
 import { TERRAIN_DIST_GLSL } from '../SkyScene3D/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../SkyScene3D/TerrainField';
 import { LIT2_AMB_RANGE } from '../SkyScene3D/terrainLook';
@@ -2113,7 +2114,11 @@ const ckpt = (label: string) => {
       //   옛 식은 하늘빛(파랑) × T 만 남겨 해 몫이 빠졌고 → 연무가 덱 앞을 파란 회색으로 덮었음(하네스: 연무 끄면 덱 [158,150,149], 켜면 [118,131,161]).
       //   조각구름: cloudSkyT = 1 − 그늘 · (1 − T_구름) 는 틈(직달, 위 outSunE 가 셈)까지 포함하므로 구름 자체 투과 T_구름 = 1 − (1 − cloudSkyT)/그늘 만 확산 광원으로.
       '  float tdCloud = clamp(1.0 - (1.0 - cloudSkyT) / max(shade, 1e-3), 0.0, 1.0);',
-      '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE);',
+      // Lee & Hernández-Andrés (Applied Optics, 2005): 구름 광학두께(-ln tdCloud)가 깊어질수록 다중산란 경로의 물방울이
+      // 가시광 장파장(적색·주황)을 비어-람베르트 법칙으로 연속 흡수해 투과 확산광이 자연스럽게 차가운 청회색으로 이동합니다.
+      '  float cloudOptPath = -log(max(tdCloud, 0.05));',
+      '  vec3 cloudWaterSpecT = exp(-vec3(0.085, 0.032, 0.0) * cloudOptPath);',
+      '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE) * cloudWaterSpecT;',
       '}',
       'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, out vec3 outT, out vec3 outL) {',
       '  float sinV = max(dot(dir, upDir), 0.02);',
@@ -3157,7 +3162,8 @@ const ckpt = (label: string) => {
     const reuseFullDuringDraft = draft && farMap && !farMap.draft && farMap.ringSig === ringSig
       && Math.abs(farMap.altDeg - sunAltDeg) < 1.2 && Math.abs(farMap.azDeg - sunAz) < 2.5;
     if (!farMap || (farMap.key !== key && !reuseFullDuringDraft)) {
-      if (!farCover || farCover.ringSig !== ringSig || (!draft && farCover.draft)) {
+      const useNativeFar = hasNativeFarSunMap();
+      if (!useNativeFar && (!farCover || farCover.ringSig !== ringSig || (!draft && farCover.draft))) {
         farCover = { ringSig, draft, grids: buildFarCoverGrids(p.macro, obsCover, 300, 420, draft ? 40 : 96) };
       }
       const mapN = draft ? 24 : 32;
@@ -3168,7 +3174,7 @@ const ckpt = (label: string) => {
         FAR_NEAR_KM,
         420,
         draft ? 12 : 8,
-        farCover.grids,
+        useNativeFar ? undefined : farCover?.grids,
         farSunTexPool.get(mapN),
       );
       farSunTexPool.set(mapN, map.tex);
@@ -3772,13 +3778,19 @@ const ckpt = (label: string) => {
       macroTexCache.set(sig, hit);
       return hit;
     }
-    const fields: Partial<Record<MacroBand, Float32Array>> = {};
-    for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
-      const sm = samples[b];
-      if (!sm) continue;
-      fields[b] = buildMacroCoverOnly(sm, { n: effN, cellKm: extentKm / effN });
+    const natRgba = nativeBarnesMacroSync(effN, extentKm / effN, samples);
+    let tex: DataTexture;
+    if (natRgba) {
+      tex = makeMacroTextureFromBytes(effN, natRgba);
+    } else {
+      const fields: Partial<Record<MacroBand, Float32Array>> = {};
+      for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
+        const sm = samples[b];
+        if (!sm) continue;
+        fields[b] = buildMacroCoverOnly(sm, { n: effN, cellKm: extentKm / effN });
+      }
+      tex = makeMacroTexture(effN, { low: fields.low, mid: fields.mid, high: fields.high });
     }
-    const tex = makeMacroTexture(effN, { low: fields.low, mid: fields.mid, high: fields.high });
     macroTexCache.set(sig, tex);
     for (const [k, old] of macroTexCache) {
       if (macroTexCache.size <= MACRO_TEX_CACHE_MAX) break;
@@ -4086,8 +4098,9 @@ const ckpt = (label: string) => {
     const cloudBounce = 1 + 1.15 * low;
     // 도시 하늘빛(cityAir)·구름 밑면(cityUp, farCityUp)·지표면 간접광(cityTerrainIrr, cityUplightIrr) 모두
     // 해 −12° / −11.5° 문턱에서 스케일(g)이 뛰거나 fp16 언더플로(0)로 꺼지지 않도록 현재 노출(curExpBase) 역수 비율로 통일합니다.
-    const sunsetT = Math.max(0, Math.min(1, (2.0 - lastTrueSunAlt) / 8.0));
-    const sunsetFade = sunsetT * sunsetT * (3 - 2 * sunsetT);
+    // 자연 박명 하늘 휘도는 태양 고도에 따라 지수적으로 증가하므로(해 −6° → −2° 에서 ~100배), 일정한 도시 광공해의 상대 비중은
+    // 연속 로지스틱 곡선 1 / (1 + exp((alt + 5.2) * 1.15)) 으로 자연스럽게 감쇠합니다(−10° ≈ 1.0, −5.2° = 0.5, −1.9° ≈ 0.02).
+    const sunsetFade = 1 / (1 + Math.exp((lastTrueSunAlt + 5.2) * 1.15));
     const nightExpBase = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(adaptCd, 0.0022));
     const curExpBase = Math.max(1e-4, baseExposureFor(lastSunAltForLight, p));
     const terrainIrrScale = ((nightExpBase / MOON_FULL) * sunsetFade) / curExpBase;

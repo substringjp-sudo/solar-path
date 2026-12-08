@@ -234,13 +234,16 @@ export function hazeLayerRh(o: { humidity?: number; profileRhPct?: number[] }): 
 }
 export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[] }): AerosolOptics | null {
   const ok = (v: number | undefined): v is number => v != null && Number.isFinite(v) && v >= 0;
+  const hg = hygroscopicGrowth(hazeLayerRh(o));
   let aod: number | null = null;
   const pmAod = ok(o.pm25) || ok(o.pm10)
-    ? ((o.pm25 ?? 0) * 0.012 + Math.max(0, (o.pm10 ?? 0) - (o.pm25 ?? 0)) * 0.004) * hygroscopicGrowth(hazeLayerRh(o))
+    ? ((o.pm25 ?? 0) * 0.012 + Math.max(0, (o.pm10 ?? 0) - (o.pm25 ?? 0)) * 0.004) * hg
     : null;
   if (ok(o.aod550)) aod = pmAod != null ? Math.max(o.aod550, pmAod) : o.aod550;
   else if (pmAod != null) aod = pmAod;
   else if (ok(o.visibility) && o.visibility > 0 && o.visibility < 60000) aod = (3.912 / (o.visibility / 1000)) * 1.5;
+  // 건조·흡습 에어로졸 기반 소광(particulateAod)을 기억해 두고, 시정 관측이 이를 초과하는 몫은 수적(안개·비안개) 비중으로 연속 혼합합니다.
+  const particulateAod = aod;
   // 공항이 잰 시정(박무 · 안개 · 연무)은 모형 AOD · 입자 농도가 놓치는 물방울 연무도 포함한 직접 소광 측정 — 더 탁하면 그쪽을 씁니다(Koschmieder, 층 두께 1.5 km).
   // 단, 주변 공항이 전부 계기 상한(9999 · 6+SM · CAVOK, visibilityObsCapped)만 보고한 경우는 ">= 10km 맑음"이라는 뜻이므로 10km 박무(AOD ~0.61)로 덮어쓰지 않습니다.
   // 관측 시각에서 멀어질수록 visibilityObsWeight(1 -> 0)로 예보/배경 AOD 와 부드럽게 보간해 특정 분(예: 14:29)에 하늘 색이 뚝 끊기는 현상을 막습니다.
@@ -259,9 +262,20 @@ export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?:
     }
   }
   if (aod == null) return null;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   const fine = ok(o.pm25) && ok(o.pm10) && o.pm10 > 0 ? Math.min(1, o.pm25 / o.pm10) : 0.6;
   const dustShare = ok(o.dust) && ok(o.pm10) && o.pm10 > 0 ? Math.min(1, o.dust / o.pm10) : 0;
   const f = fine * (1 - dustShare);
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-  return { aod, alpha: clamp(0.3 + 1.1 * f, 0.3, 1.6), g: 0.62 + 0.18 * (1 - f), omega: 0.93 + 0.05 * (1 - f) };
+  // 습윤 성장(hg: 1.0 → 2.65)에 따른 입자 반경 증가와 시정 초과분(수적 안개·비안개) 비중을 연속적으로 반영:
+  // - 건조한 미세먼지/황사는 원래 α(0.3~1.6)와 낮은 ω₀를 유지
+  // - 습도가 오르거나 수적 소광 비중이 커질수록 α는 0.05(무채색 대입자), g는 0.84, ω₀는 0.995로 부드럽게 이동
+  const dryFrac = particulateAod != null ? clamp(particulateAod / Math.max(aod, 1e-4), 0, 1) : 1;
+  const wetAlphaScale = Math.pow(hg, -0.45);
+  const dryAlpha = clamp((0.3 + 1.1 * f) * wetAlphaScale, 0.25, 1.6);
+  const alpha = clamp(dryAlpha * dryFrac + 0.05 * (1 - dryFrac), 0.05, 1.6);
+  const dryG = 0.62 + 0.18 * (1 - f) + 0.06 * (1 - wetAlphaScale);
+  const g = clamp(dryG * dryFrac + 0.84 * (1 - dryFrac), 0.55, 0.88);
+  const dryOmega = clamp(0.93 + 0.05 * (1 - f) - 0.05 * dustShare, 0.84, 0.985);
+  const omega = clamp(dryOmega * dryFrac + 0.995 * (1 - dryFrac), 0.84, 0.995);
+  return { aod, alpha, g, omega };
 }

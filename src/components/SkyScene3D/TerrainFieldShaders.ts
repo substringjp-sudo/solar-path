@@ -275,6 +275,7 @@ uniform float uBeta;
 uniform float uFogExtKm;
 uniform float uAngstrom;
 uniform float uElevScale;
+uniform float uOvercast;
 uniform float uShadow;        // 0 이면 드리운 그림자를 끕니다 (대조 판정용)
 // §157 볼륨 하늘 경로의 땅 보임새(terrainLook.ts) — 지형 빛 판의 둘째 출력에만 쓰입니다.
 uniform sampler2D uAmbTex;    // terrainAmbient.ts 가 DEM 에서 구운 하늘 보임(R)·볼록도(G)·기울기(B,A) — dem_uv 좌표
@@ -735,15 +736,18 @@ void main() {
   // ⚠ 깎는 것은 **직달 몫뿐**입니다. 그늘진 사면도 하늘은 그대로 봅니다.
   // 조도에서 통째로 빼면 그늘이 새까매지는데, 실제 그늘은 하늘빛을 받아
   // 푸르스름합니다.
+  float shadowDirectVis = smoothstep(0.06, 0.85, clamp(1.0 - uOvercast, 0.0, 1.0));
   float shade = 0.0;
   float moonShade = 0.0;
   bool useBakedShade = uBakedShadeValid > 0.5 && uShadow > 0.5 && uDemValid > 0.5 && dem_inside(vGround) > 0.5;
   vec4 bakedHzSample = vec4(0.0);
-  if (useBakedShade) {
+  if (useBakedShade && shadowDirectVis > 0.001) {
     bakedHzSample = texture2D(uBakedShadeTex, dem_uv(vGround));
-    float hzSun = -0.10 + (bakedHzSample.r + bakedHzSample.g) * 0.60;
-    shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun);
-  } else if (uShadow > 0.5 && uDemValid > 0.5) {
+    if (uSunAltRad > -0.02) {
+      float hzSun = -0.10 + (bakedHzSample.r + bakedHzSample.g) * 0.60;
+      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun);
+    }
+  } else if (uShadow > 0.5 && uDemValid > 0.5 && uSunAltRad > -0.02 && shadowDirectVis > 0.001) {
     vec2 sunHoriz = vec2(sun.x, sun.z);
     float sl = length(sunHoriz);
     if (sl > 1e-4) {
@@ -755,7 +759,7 @@ void main() {
   shade *= 1.0 - 0.85 * paveAny;
   // 실제 3D 건물이 지면·도로·인도·광장에 드리우는 건물 그림자는 도로 위에서도 100% 선명하게 표현됩니다.
   vec2 bUv = (vGround + uBldEyeOffset + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
-  bool hasBldShade = uBldShadeValid > 0.5 && uShadow > 0.5
+  bool hasBldShade = uBldShadeValid > 0.5 && uShadow > 0.5 && shadowDirectVis > 0.001
     && bUv.x > 0.002 && bUv.x < 0.998 && bUv.y > 0.002 && bUv.y < 0.998;
   vec4 bldHzSample = vec4(0.0);
   float bldEdgeFade = 0.0;
@@ -768,6 +772,7 @@ void main() {
     float bldShade = smoothstep(uSunAltRad - 0.008, uSunAltRad + 0.008, hzBldSun) * bldEdgeFade;
     shade = max(shade, bldShade);
   }
+  shade *= shadowDirectVis;
   ndl *= 1.0 - shade;
 
   // ── 구름이 드리우는 그림자 ──────────────────────────────────────────────
@@ -783,11 +788,11 @@ void main() {
   float moonUp = max(0.0, sin(uMoonAltRad));
   float ndlMoon = max(0.0, dot(n, moon));
   if (useBakedShade) {
-    if (uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+    if (shadowDirectVis > 0.001 && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
       float hzMoon = -0.10 + (bakedHzSample.b + bakedHzSample.a) * 0.60;
       moonShade = smoothstep(uMoonAltRad - 0.00463, uMoonAltRad + 0.00463, hzMoon);
     }
-  } else if (uShadow > 0.5 && uDemValid > 0.5 && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+  } else if (shadowDirectVis > 0.001 && uShadow > 0.5 && uDemValid > 0.5 && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
     vec2 moonHoriz = vec2(moon.x, moon.z);
     float ml = length(moonHoriz);
     if (ml > 1e-4) {
@@ -801,6 +806,7 @@ void main() {
     float bldMoonShade = smoothstep(uMoonAltRad - 0.008, uMoonAltRad + 0.008, hzBldMoon) * bldEdgeFade;
     moonShade = max(moonShade, bldMoonShade);
   }
+  moonShade *= shadowDirectVis;
   ndlMoon *= 1.0 - moonShade;
   ndlMoon *= cloudT;
 
@@ -1282,8 +1288,11 @@ void main() {
   }
   vec2 g0 = (vUv * uDemBlock - uDemObs) * uDemSpanM;
   float h0 = dem_elevationAt(g0);
-  vec2 sunDir2D = vec2(sin(uSunAzRad), -cos(uSunAzRad));
-  float hzSun = terrainHorizonAngle(g0, h0, sunDir2D);
+  float hzSun = -0.10;
+  if (uSunAltRad > -0.02) {
+    vec2 sunDir2D = vec2(sin(uSunAzRad), -cos(uSunAzRad));
+    hzSun = terrainHorizonAngle(g0, h0, sunDir2D);
+  }
   float hzMoon = -0.10;
   if (uSunAltRad < 0.08 && uMoonAltRad > 0.0 && length(uMoonRadiance) > 1e-4) {
     vec2 moonDir2D = vec2(sin(uMoonAzRad), -cos(uMoonAzRad));

@@ -12,6 +12,7 @@
  * 결과는 RGBA(저·중·상층 높이, 지면 위 0.3 km 공기) 반 정밀 텍스처. 셰이더는 표본 위치의 층 비중으로 섞어 해 조도에 곱합니다.
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, ClampToEdgeWrapping, Vector4 } from 'three';
+import { nativeFarSunMapSync } from '../../../modules/native-bake';
 
 export interface FarRingPoint { distance: number; azimuthOffset: number; cover: number }
 export interface FarSunInput {
@@ -88,6 +89,21 @@ export function buildFarSunMap(
   reuseTex?: DataTexture | null,
 ): FarSunMap {
   const t0 = Date.now();
+  const nat = nativeFarSunMapSync(n, prebakedGrids?.gn ?? 96, extentKm, nearKm, maxKm, stepKm, inp.sunAzDeg, inp.sunAltDeg, inp.bands, inp.ring, inp.obsCover);
+  if (nat) {
+    const canReuse = !!reuseTex && reuseTex.image.width === n && reuseTex.image.height === n && reuseTex.image.data instanceof Uint16Array;
+    let tex: DataTexture;
+    if (canReuse) {
+      (reuseTex!.image.data as Uint16Array).set(nat.half16);
+      tex = reuseTex!;
+      tex.needsUpdate = true;
+    } else {
+      tex = new DataTexture(nat.half16, n, n, RGBAFormat, HalfFloatType);
+      tex.minFilter = LinearFilter; tex.magFilter = LinearFilter; tex.wrapS = ClampToEdgeWrapping; tex.wrapT = ClampToEdgeWrapping;
+      tex.needsUpdate = true;
+    }
+    return { tex, extentKm, ms: Date.now() - t0, meanT: nat.meanT, centerT: nat.centerT };
+  }
   const half = extentKm / 2;
   const cell = extentKm / n;
   const cg = prebakedGrids ?? buildFarCoverGrids(inp.ring, inp.obsCover, extentKm, maxKm);

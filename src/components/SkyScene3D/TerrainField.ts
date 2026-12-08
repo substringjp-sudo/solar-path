@@ -274,6 +274,7 @@ export function createTerrainField(opts: {
       uCityPatchScale: { value: 0.0 },
       uCityTimeScale: { value: 1.0 },
       uDemDespike: { value: opts.despike ? 1 : 0 },
+      uOvercast: { value: 0.0 },
       uCloudShadowTex: { value: createOpenSkyShadowTexture() },
       uCloudShadowHalfM: { value: CLOUD_SHADOW_HALF_M },
       uCloudShadow: { value: 1.0 },
@@ -457,10 +458,14 @@ export function createTerrainField(opts: {
       // 시간 슬라이더 조작 중(skipShadeBake)에는 방위 양자화를 완화해 (~2°) 베이크 빈도를 줄이되, 멈춤 현상은 없도록 유지합니다.
       const shadeAzStep = skipShadeBake ? 0.035 : 0.01;
       const qs = (x: number) => Math.round(x / shadeAzStep);
+      const directVis = Math.max(0, Math.min(1, 1 - Number(u.uOvercast?.value ?? 0)));
+      const sunActive = u.uSunAltRad.value > -0.02 && directVis > 0.06;
       const moonActive =
         u.uSunAltRad.value < 0.08
         && u.uMoonAltRad.value > 0.002
+        && directVis > 0.06
         && (u.uMoonRadiance.value as THREE.Vector3).lengthSq() > 1e-8;
+      const anyDirectShadow = sunActive || moonActive;
 
       let needRidge = false;
       let needShadeMap = false;
@@ -479,24 +484,23 @@ export function createTerrainField(opts: {
         const obs = u.uDemObs?.value as { x: number; y: number } | undefined;
         const qo = (x: number) => Math.round(x / 0.0025);
         key = `${patchSerial}|${q(u.uSunAzRad.value)}|${u.uEyeHeightM.value}|${obs ? `${qo(obs.x)},${qo(obs.y)}` : ''}`;
-        shadeKey = u.uDemValid?.value > 0.5
-          ? `${patchSerial}|${u.uShadow.value > 0.5 ? 1 : 0}|${qs(u.uSunAzRad.value)}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`
+        shadeKey = u.uDemValid?.value > 0.5 && anyDirectShadow
+          ? `${patchSerial}|${u.uShadow.value > 0.5 ? 1 : 0}|${sunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`
           : '';
         needRidge = key !== bakedKey;
         needShadeMap = shadeKey !== '' && shadeKey !== shadeBakedKey;
-        if (u.uDemValid?.value <= 0.5) {
+        if (u.uDemValid?.value <= 0.5 || !anyDirectShadow) {
           u.uBakedShadeValid.value = 0;
           shadeBakedKey = '';
         }
       }
 
       let bldShadeKey = '';
-      if (u.uBldHeightValid.value <= 0.5) {
+      if (u.uBldHeightValid.value <= 0.5 || !anyDirectShadow) {
         u.uBldShadeValid.value = 0;
         bldShadeBakedKey = '';
       } else {
-        const bldSunActive = u.uSunAltRad.value > -0.02;
-        bldShadeKey = `${bldHeightSerial}|${u.uDemValid?.value > 0.5 ? patchSerial : 0}|${u.uShadow.value > 0.5 ? 1 : 0}|${bldSunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`;
+        bldShadeKey = `${bldHeightSerial}|${u.uDemValid?.value > 0.5 ? patchSerial : 0}|${u.uShadow.value > 0.5 ? 1 : 0}|${sunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`;
       }
       const needBldShade = bldShadeKey !== '' && bldShadeKey !== bldShadeBakedKey;
 

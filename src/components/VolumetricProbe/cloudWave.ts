@@ -10,7 +10,7 @@
 import { ClampToEdgeWrapping, Data3DTexture, DataUtils, HalfFloatType, LinearFilter, RedFormat, RepeatWrapping, Vector2, Vector4 } from 'three';
 import { computeRawWaveOnWorklet } from './skyWorklet';
 import { mulberry32 as rng } from '../../utils/math';
-import { isNativeBakeAvailable, nativeWaveRaw } from '../../../modules/native-bake';
+import { hasNativeWaveBakeProfile, isNativeBakeAvailable, nativeWaveBakeProfile, nativeWaveRaw } from '../../../modules/native-bake';
 import { perfMark } from '../../utils/appPerf';
 
 export interface WaveParams {
@@ -713,6 +713,8 @@ export async function nativeWaveSelfTest(): Promise<string> {
  * 결과는 같은 캐시에 들어가 bakeWaveFieldAsync 가 그대로 씁니다(계산 같음).
  */
 export function prefetchWaveRaw(input: WaveParams): void {
+  // C++ 프로파일 통합 굽기가 가능하면 6MB 원시 볼륨을 JNI 로 미리 끌어올 필요가 없음
+  if (hasNativeWaveBakeProfile()) return;
   try {
     const setup = input.profile && input.profile.length > 0 ? buildWaveSetup(input) : undefined;
     if (setup) void startRawWave(setup);
@@ -726,8 +728,57 @@ export async function bakeWaveFieldAsync(
   restMs = 0,
   shouldPause?: () => boolean,
 ): Promise<WaveField | null> {
+  const t0 = Date.now();
   const budget = typeof budgetMs === 'function' ? budgetMs : () => budgetMs;
   const setup = input.profile && input.profile.length > 0 ? buildWaveSetup(input) : undefined;
+  if (setup && hasNativeWaveBakeProfile()) {
+    const { p, W, AMP, zMin, zMax, n, nz, half } = setup;
+    const nat = await nativeWaveBakeProfile(setup, {
+      cover: p.cover,
+      chi: p.chi,
+      edge: p.edge,
+      mix3d: p.mix3d,
+      smoothM: p.smoothM,
+      smoothZ: p.smoothZ,
+      fillM: p.fillM,
+      baseM: p.baseM,
+      thickM: p.thickM,
+      profile: p.profile,
+    });
+    if (cancelled()) return null;
+    if (nat) {
+      const bakeMs = Date.now() - t0;
+      perfMark('파동장:네이티브 프로파일 전체', { 칸: `${n}x${n}x${nz}`, ms: bakeMs });
+      const tex = new Data3DTexture(nat.half16, n, n, nz);
+      tex.format = RedFormat;
+      tex.type = HalfFloatType;
+      tex.minFilter = LinearFilter;
+      tex.magFilter = LinearFilter;
+      tex.wrapS = RepeatWrapping;
+      tex.wrapT = RepeatWrapping;
+      tex.wrapR = ClampToEdgeWrapping;
+      tex.unpackAlignment = 1;
+      tex.needsUpdate = true;
+      const smallK: Vector4[] = [];
+      for (let j = 3; j < OCT; j++) for (const w of W[j]) smallK.push(new Vector4(w.kx, w.ky, w.kz, w.ph));
+      return {
+        tex,
+        tau: 0,
+        zMin,
+        zMax,
+        halfM: half,
+        chi: p.chi,
+        edge: p.edge,
+        detail: p.detail,
+        baseBump: p.baseBump,
+        smallK,
+        smallAmp: [AMP[3] * p.bump, AMP[4] * p.bump, 0],
+        bakeMs,
+        stats: { coverMeasured: nat.coverMeasured, vMin: nat.vMin, vMax: nat.vMax },
+        colMean: nat.colMean,
+      };
+    }
+  }
   if (setup) {
     await startRawWave(setup);
     if (cancelled()) return null;

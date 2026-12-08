@@ -188,6 +188,15 @@ export function patchMacroShader(mat: PatchableMaterial): void {
 }
 
 /** 거시 격자 텍스처(R 저·G 중·B 상·A 1; 없는 층은 1 = 타일 그대로). 행 = 북쪽으로 증가(macroField 과 같음, flipY 없음). */
+export function makeMacroTextureFromBytes(n: number, data: Uint8Array): DataTexture {
+  const t = new DataTexture(data, n, n, RGBAFormat, UnsignedByteType);
+  t.wrapS = t.wrapT = ClampToEdgeWrapping;
+  t.minFilter = LinearFilter; t.magFilter = LinearFilter; t.generateMipmaps = false;
+  t.colorSpace = NoColorSpace; t.flipY = false;
+  t.needsUpdate = true;
+  return t;
+}
+
 export function makeMacroTexture(n: number, bands: { low?: Float32Array | null; mid?: Float32Array | null; high?: Float32Array | null }): DataTexture {
   const data = new Uint8Array(n * n * 4);
   const put = (ch: number, f: Float32Array | null | undefined) => {
@@ -195,12 +204,7 @@ export function makeMacroTexture(n: number, bands: { low?: Float32Array | null; 
   };
   put(0, bands.low); put(1, bands.mid); put(2, bands.high);
   for (let i = 0; i < n * n; i++) data[i * 4 + 3] = 255;
-  const t = new DataTexture(data, n, n, RGBAFormat, UnsignedByteType);
-  t.wrapS = t.wrapT = ClampToEdgeWrapping;
-  t.minFilter = LinearFilter; t.magFilter = LinearFilter; t.generateMipmaps = false;
-  t.colorSpace = NoColorSpace; t.flipY = false;
-  t.needsUpdate = true;
-  return t;
+  return makeMacroTextureFromBytes(n, data);
 }
 
 /**

@@ -603,15 +603,19 @@ float bf_sampleBldHeight(vec2 g) {
   return (t.r + t.g) * 255.0 + t.b;
 }
 
-float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad) {
-  if (uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > 750.0) return 0.0;
+float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad, float directVis) {
+  float vis = clamp(directVis, 0.0, 1.0);
+  int nSteps = int(ceil(8.0 * vis));
+  if (nSteps <= 0 || uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > 750.0) return 0.0;
   float distFade = 1.0 - smoothstep(550.0, 750.0, vDistM);
   float tanAlt = tan(clamp(lightAltRad, 0.002, 1.54));
   float sec2 = 1.0 + tanAlt * tanAlt;
   float maxSpan = clamp((240.0 - hLocal0) / max(tanAlt, 0.12), 36.0, 336.0);
   float bestShade = 0.0;
+  float invN = 1.0 / float(nSteps);
   for (int i = 0; i < 8; i++) {
-    float u = (float(i) + 0.4) / 8.0;
+    if (i >= nSteps) break;
+    float u = (float(i) + 0.4) * invN;
     float t = 10.0 + maxSpan * (0.08 * u + 0.92 * u * u);
     vec2 g = g0 + lightHoriz * t;
     if (length((g + uBldEyeOffset) - vBuildPos) < 8.0) continue;
@@ -626,7 +630,7 @@ float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float l
       }
     }
   }
-  return bestShade * distFade;
+  return bestShade * distFade * vis;
 }
 
 float bf_hash13(vec3 p3) {
@@ -862,21 +866,22 @@ void main() {
   float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
   float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
 
+  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
+  float shadowVis = smoothstep(0.06, 0.85, cloudT);
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
-  if (ndl > 0.0 && uSunAltRad > 0.002 && moonShare < 0.995) {
-    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad);
+  if (ndl > 0.0 && shadowVis > 0.001 && uSunAltRad > 0.002 && moonShare < 0.995) {
+    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad, shadowVis);
   }
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float ndlMoon = uMoonAltRad > -0.02 ? max(0.0, dot(n, moon)) : 0.0;
-  if (ndlMoon > 0.0 && uMoonAltRad > 0.002 && moonShare > 0.005) {
-    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad);
+  if (ndlMoon > 0.0 && shadowVis > 0.001 && uMoonAltRad > 0.002 && moonShare > 0.005) {
+    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad, shadowVis);
   }
-  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
 
   vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
   float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
@@ -978,21 +983,22 @@ void main() {
   }
 
   vec3 n = normalize(vNormalW);
+  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
+  float shadowVis = smoothstep(0.06, 0.85, cloudT);
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
-  if (ndl > 0.0 && uSunAltRad > 0.002 && dot(uSunRadiance, vec3(1.0)) > 1e-4) {
-    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad);
+  if (ndl > 0.0 && shadowVis > 0.001 && uSunAltRad > 0.002 && dot(uSunRadiance, vec3(1.0)) > 1e-4) {
+    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad, shadowVis);
   }
-  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
 
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float ndlMoon = max(0.0, dot(n, moon)) * cloudT;
-  if (ndlMoon > 0.0 && uMoonAltRad > 0.002 && uSunAltRad < 0.08 && dot(uMoonRadiance, vec3(1.0)) > 1e-4) {
-    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad);
+  if (ndlMoon > 0.0 && shadowVis > 0.001 && uMoonAltRad > 0.002 && uSunAltRad < 0.08 && dot(uMoonRadiance, vec3(1.0)) > 1e-4) {
+    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad, shadowVis);
   }
   float sunUp = max(0.0, sin(uSunAltRad));
   float moonUp = max(0.0, sin(uMoonAltRad));
