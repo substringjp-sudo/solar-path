@@ -104,7 +104,7 @@ import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn,
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
-import { createExposureMeter, meterSmooth, meterTargetGain, METER_GAIN_MAX, METER_GAIN_MIN } from './exposureMeter';
+import { createExposureMeter, meterSmooth, meterTargetGain, METER_GAIN_MAX, METER_GAIN_MIN, METER_LUM_HI, METER_LUM_LO } from './exposureMeter';
 import { glCallDelta, glLinkMark } from '../../utils/perf/glCallStats';
 import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
 import { cancelNativeBake, isNativeBakeGenStale, nextNativeBakeGen } from '../../../modules/native-bake';
@@ -2395,9 +2395,11 @@ const ckpt = (label: string) => {
     const sunAlt = altOf(sun);
     lastTrueSunAlt = sunAlt;
     // 3D 태양 원반(SunMesh)은 대기 굴절이 반영된 겉보기 고도(getApparentAltitude)에 놓이므로,
-    // 볼륨 대기·에어로졸 산란의 태양 방향(sun)도 태양이 떠 있는 동안 동일한 겉보기 고도로 회전시켜 카메라 각도와 무관하게 원반과 대기 산란 중심이 정확히 일치하게 합니다.
-    if (sunAlt > -2.5) {
-      const appAlt = getApparentAltitude(sunAlt);
+    // 볼륨 대기·에어로졸 산란의 태양 방향(sun)도 태양이 떠 있는 동안 동일한 겉보기 고도로 회전시키되, -3.0°→-0.5° 에서 부드럽게 감쇠해 -2.5° 문턱 점프를 없앱니다.
+    const refT = Math.max(0, Math.min(1, (sunAlt + 3.0) / 2.5));
+    const refW = refT * refT * (3 - 2 * refT);
+    if (refW > 0) {
+      const appAlt = sunAlt + (getApparentAltitude(sunAlt) - sunAlt) * refW;
       const dAltRad = ((appAlt - sunAlt) * Math.PI) / 180;
       if (Math.abs(dAltRad) > 1e-5) {
         const local = sun.clone().transformDirection(curNue.clone().invert());
@@ -2434,9 +2436,13 @@ const ckpt = (label: string) => {
       const horizonDipDeg = seaHorizonDipDeg(obsElevM);
       const elong = (Math.acos(Math.max(-1, Math.min(1, sun.dot(moonVec)))) * 180) / Math.PI;
       const a = 180 - elong;
-      const gain = 2.5e-6 * Math.pow(10, -0.4 * (0.026 * a + 4e-9 * a ** 4));
-      // 초승달(위상각 140° 넘음, 보름의 2 % 아래)이나 지평선 아래 달은 쓰지 않음.
-      if (moonAlt > -(horizonDipDeg + 0.8) && a < 140) {
+      const rawGain = 2.5e-6 * Math.pow(10, -0.4 * (0.026 * a + 4e-9 * a ** 4));
+      const horT = Math.max(0, Math.min(1, (moonAlt + horizonDipDeg + 1.5) / 1.4));
+      const horVis = horT * horT * (3 - 2 * horT);
+      const phT = Math.max(0, Math.min(1, (150 - a) / 25));
+      const phaseVis = phT * phT * (3 - 2 * phT);
+      const gain = rawGain * horVis * phaseVis;
+      if (gain > 1e-10) {
         rawMoonGain = gain;
         rawMoonAlt = moonAlt;
         if (sunAlt < -11.5) {
@@ -2628,19 +2634,20 @@ const ckpt = (label: string) => {
       const tau = waveTau ?? explicitTau;
       const tdGenus = TD_GENUS[L.genus] ?? 0.5;
       const td = tau != null && Number.isFinite(tau)
-        ? Math.max(tdGenus, 1 / (1 + 0.1125 * tau))
+        ? Math.max(0.05, 1 / (1 + 0.1125 * tau))
         : tdGenus;
       T *= 1 - Math.min(1, L.cover) * (1 - td);
     });
     lastDeckT = T;
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('cloudSkyT')!.value = Math.max(0.05, T);
     (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms.cloudSkyTC.value = Math.max(0.05, T);
-    const f = Math.min(1, 0.12 + 0.88 * Math.exp(-Math.max(0, sunAlt) / 6));
-    const R = T / f;
-    const rawGain = R >= 1 ? 1 : Math.min(4, Math.pow(R, -0.7));
-    const fadeT = Math.max(0, Math.min(1, (sunAlt + 8) / 4));
-    const fade = fadeT * fadeT * (3 - 2 * fadeT);
-    return 1 + (rawGain - 1) * fade;
+    // 물리적 직사광 비중 wDir(α) = sin(α)/(sin(α) + 0.015) 와 구름 확산 투과율 T 를 결합한 연속 노출 보정:
+    // 박명(α ≤ 0°)에는 맑은 날도 직사광이 없으므로 wDir = 0 → 보정 1.0×(일출 직전 과노출 방지),
+    // 해가 뜬 뒤(α > 0°)에는 직사광 비중만큼 줄어든 유효 조도 T_eff = 1 - wDir·(1 - T) 를 T_eff^-0.85 로 연속 보정합니다.
+    const sinSun = Math.max(0, Math.sin((sunAlt * Math.PI) / 180));
+    const wDir = sinSun / (sinSun + 0.015);
+    const tEff = Math.max(0.05, 1 - wDir * (1 - Math.max(0.05, Math.min(1, T))));
+    return Math.min(8, Math.pow(tEff, -0.85));
   };
   let exposureScale = 1;
   const baseExposureFor = (lightAlt: number, p: VolumetricSceneInput) => {
@@ -2658,10 +2665,11 @@ const ckpt = (label: string) => {
     }
     const base = autoExposure(lightAlt) * overcastGain(p, lastTrueSunAlt);
     if (lastTrueSunAlt >= -10) return base;
-    // 해 -10° -> -17° 구간(일몰 수십 분 뒤)까지 하늘·건물이 보이다가 한밤중에는 산속 포함 깊은 밤 노출로 부드럽게 수렴
-    const nightBlend = Math.min(1, (-10 - lastTrueSunAlt) / 7);
+    // 해 -10° -> -17° 구간에서 로그 공간(EV 균등)으로 깊은 밤 노출에 부드럽게 수렴
+    const nbRaw = Math.max(0, Math.min(1, (-10 - lastTrueSunAlt) / 7));
+    const nb = nbRaw * nbRaw * (3 - 2 * nbRaw);
     const nightExp = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, 0.0022));
-    return base * (1 - nightBlend) + nightExp * nightBlend;
+    return Math.exp(Math.log(Math.max(base, 1e-4)) * (1 - nb) + Math.log(Math.max(nightExp, 1e-4)) * nb);
   };
   // 노출 방식: 'metered' = 표 노출 × 화면 평균 휘도 측광 보정(시뮬레이션 기본), 'table' = 표만(옛 방식), 'manual' = 고정값(샌드박스: 사용자가 정함).
   let exposureMode: 'metered' | 'table' | 'manual' = 'metered';
@@ -3231,7 +3239,14 @@ const ckpt = (label: string) => {
     driftSecOverride = driftSec ?? null;
     if (!lastInput) return;
     lastInput = { ...lastInput, date };
+    const prevTrueSunAlt = lastTrueSunAlt;
     const sunAltDeg = sunAltAt(date);
+    // 시간 이동(슬라이더 드래그 포함)으로 해 고도가 바뀌면 이전 시간대의 측광 배율(meterGain)을 로그 공간에서 1.0 쪽으로 연속 감쇠해 과노출·저노출 이월을 막습니다.
+    const dAlt = Math.abs(lastTrueSunAlt - prevTrueSunAlt);
+    if (dAlt > 0.05 && Math.abs(meterGain - 1) > 1e-3) {
+      meterGain = Math.exp(Math.log(meterGain) * Math.exp(-dAlt / 4.0));
+      volumetricStats.meterGain = meterGain;
+    }
     if ((sunAltDeg > opt.shadowMinSunDeg) !== lastShadow) {
       lastShadow = sunAltDeg > opt.shadowMinSunDeg;
       // 씬 전체를 동기 재생성(makeGenusWeather)하면 슬라이더 드래그 중 ANR이 발생하므로
@@ -3808,10 +3823,14 @@ const ckpt = (label: string) => {
         if (lum != null && exposureMeter.takeFresh()) {
           volumetricStats.meterLum = lum;
           if (exposureMode === 'metered') {
-            // 적분 제어: 보정 배율에 (목표/측정)^세기 를 곱해 목표 쪽으로, 시정수로 부드럽게. 표 노출 기준 ±2 EV 로 묶음.
-            // 해가 지평선 아래 깊이 내려가면(밤) 측광을 서서히 끔 — 밤은 표 노출이 어둡게 맞춰 둔 값이라 밤 화면을 밝히지 않게.
-            const tgt = Math.max(METER_GAIN_MIN, Math.min(METER_GAIN_MAX, meterGain * meterTargetGain(lum)));
-            const w = Math.max(0, Math.min(1, (lastTrueSunAlt + 8.5) / 4.0));
+            // 적분 제어: 박명(-6°→+2°)에서는 자연 하늘 휘도에 맞춰 측광 하한(dynLo)을 0.015→0.10 으로 연속 낮추고,
+            // 태양 줌 점측광(spotGain < 1)이 의도적으로 노출을 내린 만큼 하한도 함께 낮춰 서로 상쇄되지 않게 합니다.
+            const twLoT = Math.max(0, Math.min(1, (lastTrueSunAlt + 6.0) / 8.0));
+            const twLoS = twLoT * twLoT * (3 - 2 * twLoT);
+            const dynLo = (0.015 + (METER_LUM_LO - 0.015) * twLoS) * Math.pow(Math.max(spotGain, 0.3), 0.7);
+            const tgt = Math.max(METER_GAIN_MIN, Math.min(METER_GAIN_MAX, meterGain * meterTargetGain(lum, dynLo, METER_LUM_HI)));
+            const wt = Math.max(0, Math.min(1, (lastTrueSunAlt + 6.5) / 5.0));
+            const w = wt * wt * (3 - 2 * wt);
             const goal = Math.pow(tgt, w);
             meterGain = meterSmooth(meterGain, goal, Math.max(dt, 0.12));
             volumetricStats.meterGain = meterGain;

@@ -1042,7 +1042,8 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     const midGenus = (promoteMid ? 'as' : renderGenusFor(forecast.mid ?? renderForecast.mid ?? 'ac')) ?? 'ac';
     const baseKm = Math.max(a.heightM / 1000 + 0.5, 2.2, forecast.midBaseKm ?? (centerKm - 0.3));
     // ── 확장 2: 중층 고적운(ac) ↔ 고층운(as) 전환 경계의 연속 형태·광학 블렌딩 ──
-    const tauMidW = tauDni != null && !(promoteHigh && obs.high >= 95) ? smoothStep01(tauDni, 1.2, DNI_SHEET_TAU + 0.4) : 0;
+    const highClearW = promoteHigh ? 1 - smoothStep01(obs.high, 80, 98) : 1;
+    const tauMidW = tauDni != null ? smoothStep01(tauDni, 1.2, DNI_SHEET_TAU + 0.4) * highClearW : 0;
     const coverMidW = smoothStep01(obs.mid, 52, 88);
     const iceMidW = clamp(pStateMid.snowFlakeFrac * 0.85 + pStateMid.iceCrystalFrac * 0.45, 0, 1);
     const midSheetW = clamp(
@@ -1175,7 +1176,7 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     const baseProf = hasDayWind
       ? fillProf.map(q => ({
           zM: Math.round(q.zM / 200) * 200,
-          cover: q.cover <= 0.02 ? 0 : q.cover >= 0.9 ? 1 : Math.round(q.cover * 4) / 4,
+          cover: q.cover <= 0.01 ? 0 : Math.min(1, Math.round(q.cover * 10) / 10),
         }))
       : fillProf;
     // 거친 비구름(2026-11-12): 밑면이 평평한 판으로 끝나 아래에서 거칠기가 안 보였음 → 밑면 아래로 운량이 줄어드는 자락(깊이 500·r m)을 붙여
@@ -1201,11 +1202,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
         ].sort((a, b) => a.zM - b.zM);
       }
     }
-    // 2026-12-03 지면 가까운 가장 낮은 기압면부터 포화(습도 97 % 이상)이고 덱이 400 m 안에서 시작하면, 덱 밑면은 "가장 낮은 자료 칸"이 아니라 지면(안개 속 같은 날, 수원 12-03 09시 습도 98 %).
+    // 지면 가까운 가장 낮은 기압면의 포화도(91%→98%)·운량(55%→85%)·고도(450m→250m)에 따라 지면 안개 밑면을 연속 블렌딩합니다.
     const rhLow = (thermo.rhLevels ?? []).filter(q => q.zM > a.heightM + 20).sort((p, q) => p.zM - q.zM)[0];
     const onRaw = prof.filter(q => q.cover > 0.02);
-    if (onRaw.length && onRaw[0].zM <= 400 && onRaw[0].zM > 0 && onRaw[0].cover >= 0.75 && rhLow && rhLow.rhPct >= 97) {
-      prof = [{ zM: 0, cover: onRaw[0].cover }, ...prof];
+    if (onRaw.length && onRaw[0].zM > 0 && rhLow) {
+      const fogBaseW = smoothStep01(450 - onRaw[0].zM, 0, 200) * smoothStep01(onRaw[0].cover, 0.55, 0.85) * smoothStep01(rhLow.rhPct, 91, 98);
+      if (fogBaseW > 0.01) prof = [{ zM: 0, cover: onRaw[0].cover * fogBaseW }, ...prof];
     }
     const on = prof.filter(q => q.cover > 0.02);
     if (on.length) {

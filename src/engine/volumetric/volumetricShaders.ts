@@ -441,7 +441,7 @@ export function patchAerialAtmosphereEffect(
       'float volSampleCurtainSlot(vec2 planeKm, int slot) {',
       '  float bKm = slot == 0 ? farBaseKm.x : slot == 1 ? farBaseKm.y : slot == 2 ? farBaseKm.z : farBaseKm.w;',
       '  float tauV = slot == 0 ? farTauV.x : slot == 1 ? farTauV.y : slot == 2 ? farTauV.z : farTauV.w;',
-      '  if (bKm < -0.5 || bKm > 7.5 || tauV <= 0.05) return 1.0;',
+      '  if (bKm < -0.5 || tauV <= 1e-4) return 1.0;',
       '  float dp = slot == 0 ? farDensPow.x : slot == 1 ? farDensPow.y : slot == 2 ? farDensPow.z : farDensPow.w;',
       '  float cFb = slot == 0 ? farCoverFb.x : slot == 1 ? farCoverFb.y : slot == 2 ? farCoverFb.z : farCoverFb.w;',
       '  float lCol = slot == 0 ? farLutCol.x : slot == 1 ? farLutCol.y : slot == 2 ? farLutCol.z : farLutCol.w;',
@@ -482,8 +482,9 @@ export function patchAerialAtmosphereEffect(
       'float volEvalSurfaceCloudTrans(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',
       '  if (farWeatherOn < 0.5) return 1.0;',
       '  float sinL = dot(lightDir, upDir);',
-      // 2026-12-03: 해가 지평선 근처일 때 맑음(1.0)으로 풀지 않고 광역 구름 투과로 유지.
-      '  if (sinL <= 0.01) return clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  float globalTr = clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
+      '  float slabW = smoothstep(0.005, 0.045, sinL);',
+      '  if (slabW <= 0.001) return globalTr;',
       '  float hSurfKm = max(0.0, length(worldPosKm) - 6360.0);',
       '  float muL = max(sinL, 0.045);',
       '  float tr = 1.0;',
@@ -492,14 +493,14 @@ export function patchAerialAtmosphereEffect(
       '    float thKm = sl == 0 ? farThickKm.x : sl == 1 ? farThickKm.y : sl == 2 ? farThickKm.z : farThickKm.w;',
       '    float tv = sl == 0 ? farTauV.x : sl == 1 ? farTauV.y : sl == 2 ? farTauV.z : farTauV.w;',
       '    float hCloudKm = bKm + 0.35 * max(thKm, 0.2);',
-      '    if (bKm >= -0.2 && bKm <= 7.5 && tv > 0.05 && hCloudKm > hSurfKm + 0.03) {',
+      '    if (bKm >= -0.2 && tv > 1e-4 && hCloudKm > hSurfKm + 0.03) {',
       '      float tKm = clamp((hCloudKm - hSurfKm) / muL, 0.0, 65.0);',
       '      vec3 dRel = (worldPosKm + lightDir * tKm) - farOriginKm;',
       '      vec2 planeKm = vec2(dot(dRel, farEast), dot(dRel, farNorth));',
       '      tr *= volSampleCurtainSlot(planeKm, sl);',
       '    }',
       '  }',
-      '  return tr;',
+      '  return mix(globalTr, tr, slabW);',
       '}',
       // 구름·지형·건물·안개 공통 0.5x/0.28x 십자(+) 도트 스티플 질감 함수: 땅 알갱이 격자(groundGrainCell)와 연동해 화면 전체 화풍을 통일합니다.
       'float volCrossStipple(vec2 fragXY) {',
@@ -1046,8 +1047,8 @@ export function patchAerialAtmosphereEffect(
       '  vec3 hSkyECl = hSkyE * mix(1.0, max(0.55, cloudSkyT * 0.88), 0.45 * hOwnFrac);',
       '  vec3 hSunECl = hSunEBg * (1.0 - 0.35 * hOwnFrac) * (1.0 - 0.78 * hFwdBlock);',
       '  volEvalHaze(hRd, hUp, hNSun, hSunECl, hSkyECl, hUCl, hTCl, hLCl);',
-      // 빛커튼 다중산란 쉬머(Curtain Veil Glow): 에어로졸 농도(hazeP.x)와 전방 산란각(hCosS)에 비례해 구름 틈새 아래 공기 기둥에 부드러운 빛의 장막을 드리웁니다.
-      '  float hCurtainShaft = max(0.0, hCurtainLit - 0.25 * hClCov) * smoothstep(0.02, 0.28, max(cloudAirShade, farAirShade));',
+      // 빛커튼 다중산란 쉬머(Curtain Veil Glow): 구름 틈새가 있을 때(hBrokenGate)만 에어로졸 농도와 전방 산란각에 비례해 빛의 장막을 드리웁니다.
+      '  float hCurtainShaft = max(0.0, hCurtainLit - 0.25 * hClCov) * smoothstep(0.02, 0.28, hEffShade) * hBrokenGate;',
       '  float hVeilPhase = (0.22 + 0.78 * pow(max(0.0, hCosS), 2.2)) * smoothstep(-0.08, 0.38, hS) * (1.0 - smoothstep(0.45, 0.92, hS));',
       '  vec3 hCurtainGlow = hSunE * hAvgUnshade * hTerSunVis * (hCurtainShaft * (0.55 + 0.95 * max(0.0, hCurtainContrast))) * hVeilPhase * (1.0 - hTBg) * (0.045 * hAerosolVis) * hNearEase;',
       '  hLBg += hCurtainGlow;',
@@ -1208,16 +1209,17 @@ export function patchCloudsHazeAndCity(clouds: CloudsEffect): void {
         '  vec3 inscatter = sunIrradiance * (1.0 - cloudAirShadeC) * phaseFunction(cosTheta) * shadowTransmittance;',
       ].join('\n'))
       // 불투명 구름 화소의 공기 원근은 구름 패스가 직접 더함(대기 효과는 겹쳐 그리지 않음).
-      // 2200/sin(θ) 특이점을 shadow_length 로 넘기면 태양 주변 약 4° 원 안쪽에서만 카메라 앞 공기 전체가 그늘로 판정되어 어두운 원형 구멍이 생기므로,
-      // 실제 그림자 길이(shadowLength)만 전달하고 광역 구름 그늘(cloudAirShadeC)은 전 방위에 연속 적용합니다.
+      // 카메라~구름 앞면(frontPosition) 실제 거리 × 광역 구름 그늘(cEffShade)을 shadow_length 로 전달해
+      // 두꺼운 흐림 아래 공기의 직사 Mie 전방 산란(태양 방향 하얀 원형 글로우)을 특이점 없이 물리적으로 제거합니다.
       .replace(ap, [
         '      {',
         '        vec3 cT;',
         '        float cEffShade = clamp(cloudAirShadeC, 0.0, 1.0);',
-        '        vec3 cIn = GetSkyRadianceToPoint(cameraPosition * METER_TO_LENGTH_UNIT, frontPosition * METER_TO_LENGTH_UNIT, shadowLength * METER_TO_LENGTH_UNIT, sunDirection, cT);',
+        '        float cDistM = length(frontPosition - cameraPosition);',
+        '        float cShM = max(shadowLength, cDistM * cEffShade);',
+        '        vec3 cIn = GetSkyRadianceToPoint(cameraPosition * METER_TO_LENGTH_UNIT, frontPosition * METER_TO_LENGTH_UNIT, cShM * METER_TO_LENGTH_UNIT, sunDirection, cT);',
         '        float cL = dot(cIn, vec3(0.2126, 0.7152, 0.0722));',
-        '        float cBlueExcess = clamp((cIn.b - cIn.r) / max(cL, 1e-5), 0.0, 1.0);',
-        '        cIn = mix(cIn, vec3(cL), 0.7 * cEffShade * cBlueExcess) * mix(1.0, max(0.35, cloudSkyTC), cEffShade);',
+        '        cIn = mix(cIn, vec3(cL), 0.75 * cEffShade) * mix(1.0, cloudSkyTC, cEffShade);',
         '        color.rgb = color.rgb * cT + cIn * color.a;',
         '      }',
       ].join('\n'));
