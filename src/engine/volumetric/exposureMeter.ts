@@ -35,6 +35,29 @@ export const METER_GAIN_MIN = 0.125;
 export const METER_GAIN_MAX = 4;
 /** 순응 시정수(초). */
 export const METER_TAU_SEC = 0.9;
+/** HDR 물리 로그 측광 범위 (24 EV: 2^-18 ≈ 3.8e-6 ~ 2^6 = 64). */
+export const HDR_LOG2_MIN = -18;
+export const HDR_LOG2_MAX = 6;
+/** 낮 기준 ACES 입력 키값(출력 ~18% 회색) 및 인간 시각 암순응 반치 휘도. */
+export const HDR_KEY_DAY = 0.24;
+export const HDR_ADAPT_LUM = 0.0012;
+export const HDR_ADAPT_GAMMA = 0.38;
+
+/** 순수 함수 — 16×16 로그-HDR 8비트 코드 → 장면 기하평균 물리 휘도(L_hdr). */
+export function hdrLumOf(codes: ArrayLike<number>, stride = 4): number {
+  let s = 0, n = 0;
+  for (let i = 0; i < codes.length; i += stride) { s += codes[i] / 255; n++; }
+  if (n === 0) return 0.02;
+  const norm = s / n;
+  return Math.pow(2, HDR_LOG2_MIN + norm * (HDR_LOG2_MAX - HDR_LOG2_MIN));
+}
+
+/** 순수 함수 — 물리 HDR 평균 휘도(L_hdr) → 단일 시각 순응 곡선 기반 목표 노출(E). */
+export function hdrAutoExposure(hdrLum: number): number {
+  const l = Math.max(1e-6, hdrLum);
+  const key = HDR_KEY_DAY * Math.pow(l / (l + HDR_ADAPT_LUM), HDR_ADAPT_GAMMA);
+  return Math.max(0.25, Math.min(3500, key / l));
+}
 
 
 /** 순수 함수 — 칸마다 sqrt(평균 선형 휘도) 로 부호화된 8 비트 값 → 화면 평균 선형 휘도(0..1). */
@@ -81,14 +104,38 @@ const FRAG = [
   '}',
 ].join('\n');
 
+const FRAG_HDR = [
+  'precision highp float;',
+  'varying vec2 vUv;',
+  'uniform sampler2D tSrc;',
+  `const float N = ${METER_N}.0;`,
+  `const float TAPS = ${METER_TAPS}.0;`,
+  `const float LOG2_MIN = ${HDR_LOG2_MIN}.0;`,
+  `const float LOG2_SPAN = ${(HDR_LOG2_MAX - HDR_LOG2_MIN)}.0;`,
+  'void main(){',
+  '  vec2 cell = floor(vUv * N);',
+  '  float acc = 0.0;',
+  `  for (int j = 0; j < ${METER_TAPS}; j++) {`,
+  `    for (int i = 0; i < ${METER_TAPS}; i++) {`,
+  '      vec2 uv = (cell + (vec2(float(i), float(j)) + 0.5) / TAPS) / N;',
+  '      vec3 c = max(texture2D(tSrc, uv).rgb, vec3(0.0));',
+  '      float l = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-6, 64.0);',
+  '      acc += clamp((log2(l) - LOG2_MIN) / LOG2_SPAN, 0.0, 1.0);',
+  '    }',
+  '  }',
+  '  float v = acc / (TAPS * TAPS);',
+  '  gl_FragColor = vec4(v, v, v, 1.0);',
+  '}',
+].join('\n');
+
 export interface ExposureMeter {
   /** 지난 프레임에 그려 둔 16×16 줄이기 결과만 읽습니다(`composer.render` 앞에 호출해 현재 프레임 GPU 패스 대기를 피함). */
   readPending(renderer: WebGLRenderer): void;
   /** 매 `every` 프레임마다 16×16 줄이기 그리기만 큐에 넣습니다(`composer.render` 뒤에 호출). */
-  capture(renderer: WebGLRenderer, src: Texture): void;
+  capture(renderer: WebGLRenderer, src: Texture, everyOverride?: number): void;
   /** 지난 프레임에 그린 줄이기 결과를 읽고, 매 `every` 프레임마다 새로 그림. 결과는 `lastLum()`. */
   measure(renderer: WebGLRenderer, src: Texture): void;
-  /** 가장 최근 읽은 화면 평균 휘도(선형). 아직 없으면 null. */
+  /** 가장 최근 읽은 화면 평균 휘도(선형 또는 HDR 기하평균). 아직 없으면 null. */
   lastLum(): number | null;
   /** 읽기가 새로 들어왔는지(호출하면 표시를 지움). */
   takeFresh(): boolean;
@@ -96,12 +143,12 @@ export interface ExposureMeter {
   dispose(): void;
 }
 
-export function createExposureMeter(every = 8): ExposureMeter {
+export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): ExposureMeter {
   const rt = new WebGLRenderTarget(METER_N, METER_N, {
     type: UnsignedByteType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter,
     depthBuffer: false, stencilBuffer: false, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping,
   });
-  const mat = new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { tSrc: { value: null } }, depthTest: false, depthWrite: false });
+  const mat = new ShaderMaterial({ vertexShader: VERT, fragmentShader: mode === 'hdr' ? FRAG_HDR : FRAG, uniforms: { tSrc: { value: null } }, depthTest: false, depthWrite: false });
   const quad = new Mesh(new PlaneGeometry(2, 2), mat);
   quad.frustumCulled = false;
   const scene = new Scene(); scene.add(quad);
@@ -114,11 +161,12 @@ export function createExposureMeter(every = 8): ExposureMeter {
     if (!drawn) return;
     renderer.readRenderTargetPixels(rt, 0, 0, METER_N, METER_N, buf);
     drawn = false;
-    lum = meterLumOf(buf);
+    lum = mode === 'hdr' ? hdrLumOf(buf) : meterLumOf(buf);
     fresh = true;
   };
-  const capture = (renderer: WebGLRenderer, src: Texture) => {
-    if ((frame++ % every) !== 0) return;
+  const capture = (renderer: WebGLRenderer, src: Texture, everyOverride?: number) => {
+    const step = Math.max(1, everyOverride ?? every);
+    if ((frame++ % step) !== 0) return;
     const prevT = renderer.getRenderTarget(), prevAuto = renderer.autoClear;
     mat.uniforms.tSrc.value = src;
     renderer.setRenderTarget(rt); renderer.autoClear = false;

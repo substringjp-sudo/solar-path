@@ -104,7 +104,7 @@ import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn,
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
-import { createExposureMeter, meterSmooth, meterTargetGain, METER_GAIN_MAX, METER_GAIN_MIN, METER_LUM_HI, METER_LUM_LO } from './exposureMeter';
+import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
 import { glCallDelta, glLinkMark } from '../../utils/perf/glCallStats';
 import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
 import { cancelNativeBake, isNativeBakeGenStale, nextNativeBakeGen } from '../../../modules/native-bake';
@@ -244,7 +244,7 @@ export const CLOUD_OWN_SHADOW_R_M = 1500;
  * 밤은 1000 에서 멈춥니다.
  */
 export const AUTO_EXPOSURE_POINTS: [number, number][] = [
-  [50, 5.8], [30, 7.2], [15, 8.0], [8, 9.4], [3, 16.1], [1.1, 30], [0.0, 92], [-0.8, 155], [-2.7, 370], [-4.0, 820], [-5.0, 1320], [-8.0, 2650],
+  [50, 5.8], [30, 7.2], [15, 8.0], [8, 9.4], [3, 16.1], [1.1, 23], [0.0, 38], [-0.8, 58], [-2.7, 165], [-4.0, 420], [-5.0, 850], [-8.0, 2400],
 ];
 /**
  * 두꺼운 흐린 덱(τ≈55~140, 수원 12-03 덱 기준) 아래 하늘이 해 고도마다 같은 휘도 목표가 되도록 맞춘 노출(하네스 고정 노출 측정: 하늘 복사 r(고도) ↔ 목표 L).
@@ -2676,7 +2676,7 @@ const ckpt = (label: string) => {
   let exposureMode: 'metered' | 'table' | 'manual' = 'metered';
   let manualExposure = MANUAL_EXPOSURE_BASE;
   let meterGain = 1;
-  const exposureMeter = createExposureMeter();
+  const exposureMeter = createExposureMeter(6, 'hdr');
   // 해 쪽 확대 점측광(2026-12-03): 해를 크게 당겨 보면 카메라는 해 쪽을 재서 노출을 내린다 — 해 원반만 진해지고 둘레 공기 · 구름은
   // 그대로이면 어색(사용자). 노출 자체를 내리면 해 둘레 눈부심이 붉게 달아오르고 구름 테두리가 타듯 자글거린다. 화각(18°→4°) 과
   // 해-시선 각도의 부드러운 함수(분기 없음)로 최대 ×0.3(≈1.7 EV).
@@ -3811,34 +3811,28 @@ const ckpt = (label: string) => {
       stepSunBake();
       stepSunSpot(dt);
       const meterActive =
-        exposureMode !== 'manual' &&
+        exposureMode === 'metered' &&
         lastInput &&
         lastInput.exposure == null &&
-        !isInteracting &&
         !isAccumulating &&
         renderedFrames >= 2;
       if (meterActive) {
-        // 직전 프레임에 구워 둔 16×16 결과를 composer.render(dt) 전에 읽어 현재 프레임 GPU 패스 완료를 기다리지 않게 합니다.
+        // 직전 프레임에 구워 둔 16×16 톤맵 전 순수 HDR 로그 휘도(L_hdr)를 읽어, 단일 물리 시각 순응 곡선(hdrAutoExposure)으로 노출을 직접 결정합니다.
         exposureMeter.readPending(renderer);
-        const lum = exposureMeter.lastLum();
-        if (lum != null && exposureMeter.takeFresh()) {
-          volumetricStats.meterLum = lum;
-          if (exposureMode === 'metered') {
-            // 적분 제어: 박명(-6°→+2°)에서는 자연 하늘 휘도에 맞춰 측광 하한(dynLo)을 0.015→0.10 으로 연속 낮추고,
-            // 태양 줌 점측광(spotGain < 1)이 의도적으로 노출을 내린 만큼 하한도 함께 낮춰 서로 상쇄되지 않게 합니다.
-            const twLoT = Math.max(0, Math.min(1, (lastTrueSunAlt + 6.0) / 8.0));
-            const twLoS = twLoT * twLoT * (3 - 2 * twLoT);
-            const dynLo = (0.015 + (METER_LUM_LO - 0.015) * twLoS) * Math.pow(Math.max(spotGain, 0.3), 0.7);
-            const tgt = Math.max(METER_GAIN_MIN, Math.min(METER_GAIN_MAX, meterGain * meterTargetGain(lum, dynLo, METER_LUM_HI)));
-            const wt = Math.max(0, Math.min(1, (lastTrueSunAlt + 6.5) / 5.0));
-            const w = wt * wt * (3 - 2 * wt);
-            const goal = Math.pow(tgt, w);
-            meterGain = meterSmooth(meterGain, goal, Math.max(dt, 0.12));
-            volumetricStats.meterGain = meterGain;
-            const exposure = exposureFor(lastSunAltForLight, lastInput!);
-            renderer.toneMappingExposure = exposure;
-            last = { sunAltDeg: lastSunAltForLight, exposure };
-          }
+        const hdrLum = exposureMeter.lastLum();
+        if (hdrLum != null && exposureMeter.takeFresh()) {
+          const tableExp = Math.max(1e-4, baseExposureFor(lastSunAltForLight, lastInput!));
+          const physExp = hdrAutoExposure(hdrLum);
+          const ratio = Math.max(0.12, Math.min(8.0, physExp / tableExp));
+          const wt = Math.max(0, Math.min(1, (lastTrueSunAlt + 8.5) / 4.0));
+          const w = wt * wt * (3 - 2 * wt);
+          const goal = Math.pow(ratio, w);
+          meterGain = meterSmooth(meterGain, goal, Math.max(dt, 0.08), isInteracting ? 0.16 : 0.45);
+          volumetricStats.meterGain = meterGain;
+          const exposure = exposureFor(lastSunAltForLight, lastInput!);
+          volumetricStats.meterLum = Math.min(1, hdrLum * exposure);
+          renderer.toneMappingExposure = exposure;
+          last = { sunAltDeg: lastSunAltForLight, exposure };
         }
       }
       if ((samplerProbeN++ & 127) === 0) probeSamplers();
@@ -3847,10 +3841,11 @@ const ckpt = (label: string) => {
       tonePass.renderToScreen = false; setCloudAlphaOut(true); composer.render(dt);
       renderer.autoClear = prevAutoClear;
       const outTex = (composer.inputBuffer as unknown as { texture: Texture }).texture;
+      const hdrTex = (composer.outputBuffer as unknown as { texture: Texture }).texture;
       lastVolOutTex = outTex;
       renderedFrames++;
       if (meterActive) {
-        exposureMeter.capture(renderer, outTex);
+        exposureMeter.capture(renderer, hdrTex, isInteracting ? 2 : undefined);
       }
       return outTex;
     },
