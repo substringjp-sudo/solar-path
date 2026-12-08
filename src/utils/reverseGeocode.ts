@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as Location from 'expo-location';
+import { readJsonDiskCache, writeJsonDiskCache } from './jsonDiskCache';
 
 const cache = new Map<string, string>();
+const REVGEO_TTL_MS = 30 * 86400_000;
 
 /** 한국 주요 시/도 축약 매핑 */
 const SHORT_REGION: Record<string, string> = {
@@ -65,6 +67,11 @@ export async function getAdministrativeAreaName(lat: number, lon: number): Promi
   if (cache.has(cacheKey)) {
     return cache.get(cacheKey) || null;
   }
+  const diskName = await readJsonDiskCache<string>(`revgeo_v1_${cacheKey}`);
+  if (diskName) {
+    cache.set(cacheKey, diskName);
+    return diskName;
+  }
 
   try {
     // 1. 네이티브 OS 지오코더 (iOS CoreLocation / Android Geocoder)
@@ -74,6 +81,7 @@ export async function getAdministrativeAreaName(lat: number, lon: number): Promi
         const name = formatAddress(results[0]);
         if (name) {
           cache.set(cacheKey, name);
+          writeJsonDiskCache(`revgeo_v1_${cacheKey}`, name, REVGEO_TTL_MS);
           return name;
         }
       }
@@ -85,6 +93,7 @@ export async function getAdministrativeAreaName(lat: number, lon: number): Promi
         const city = data.city || data.locality || data.principalSubdivision;
         if (city) {
           cache.set(cacheKey, city);
+          writeJsonDiskCache(`revgeo_v1_${cacheKey}`, city, REVGEO_TTL_MS);
           return city;
         }
       }

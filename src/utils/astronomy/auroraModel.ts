@@ -14,6 +14,8 @@
 export type KpSource = 'observed' | 'estimated' | 'predicted' | 'climatology';
 export interface KpInfo { kp: number; source: KpSource }
 
+import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+
 const URL = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json';
 const TTL_MS = 30 * 60_000;
 
@@ -47,12 +49,20 @@ async function loadRows(): Promise<Row[]> {
   if (inflight) return inflight;
   inflight = (async () => {
     try {
+      const diskRows = await readJsonDiskCache<Row[]>('aurora_kp_v1');
+      if (diskRows && diskRows.length > 0) {
+        cache = { at: Date.now(), rows: diskRows };
+        return diskRows;
+      }
       const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const to = setTimeout(() => ctl?.abort(), 8000);
       const res = await fetch(URL, ctl ? { signal: ctl.signal } : undefined);
       clearTimeout(to);
       const rows = parseKpForecast(await res.json());
-      if (rows.length) cache = { at: Date.now(), rows };
+      if (rows.length) {
+        cache = { at: Date.now(), rows };
+        writeJsonDiskCache('aurora_kp_v1', rows, TTL_MS);
+      }
       return rows;
     } catch {
       return cache?.rows ?? [];

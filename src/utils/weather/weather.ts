@@ -16,6 +16,8 @@ import { getSunPosition } from '../astronomy/celestial';
 import { clearSkyGHIMean, estimateBias, correctCloudAt, LOOKBACK_HOURS, MIN_CLEAR_GHI } from './satelliteBias';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+const AUX_WEATHER_DISK_TTL_MS = 3 * 3600_000;
 
 // 지구는 utils/earth.ts 한 곳에서만 정의합니다.
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -720,6 +722,13 @@ export const fetchAirQuality = async (
   const dateStr = localDateString(targetDate);
   const key = `aq_${gridBucket(lat, lon)}_${dateStr}`;
   if (!forceRefresh && airCache.has(key)) return airCache.get(key) ?? null;
+  if (!forceRefresh) {
+    const diskHit = await readJsonDiskCache<AirQualityHourly>(`aq_v1_${key}`);
+    if (diskHit) {
+      airCache.set(key, diskHit);
+      return diskHit;
+    }
+  }
 
   const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
     `&hourly=aerosol_optical_depth,dust,pm2_5,pm10&start_date=${dateStr}&end_date=${dateStr}&timezone=auto`;
@@ -741,6 +750,7 @@ export const fetchAirQuality = async (
       });
     const out: AirQualityHourly = { time, aod550: col(aod), dust: col(h.dust), pm25: col(h.pm2_5), pm10: col(h.pm10) };
     airCache.set(key, out);
+    writeJsonDiskCache(`aq_v1_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
     return out;
   } catch (error) {
     if (__DEV__) console.warn('대기질을 받지 못했습니다. 시정으로 진행합니다:', error);
@@ -819,6 +829,13 @@ export const fetchThermoProfile = async (
   const key = `thermo_${gridBucket(lat, lon)}_${dateStr}`;
   if (forceRefresh) thermoMiss.delete(key);
   else if (thermoCache.has(key)) return thermoCache.get(key) ?? null;
+  if (!forceRefresh) {
+    const diskHit = await readJsonDiskCache<ThermoHourly>(`thermo_v1_${key}`);
+    if (diskHit) {
+      thermoCache.set(key, diskHit);
+      return diskHit;
+    }
+  }
   // 403·429·네트워크 오류는 날짜 단위로 기억하지 않고 30 초만 쉽니다(RULER-source §2) — 음성 캐시는 '값이 전부 없음' 에만.
   const missAt = thermoMiss.get(key);
   if (!forceRefresh && missAt != null && Date.now() - missAt < FALLBACK_CACHE_TTL_MS) return null;
@@ -871,6 +888,7 @@ export const fetchThermoProfile = async (
     // 값이 하나도 없으면(지원하지 않는 모델·기간) 없는 것으로 캐시합니다.
     if (!out.t2mC.some(Number.isFinite) && !out.profileTempC.some(a => a.some(Number.isFinite))) throw new Error('no values');
     thermoCache.set(key, out);
+    writeJsonDiskCache(`thermo_v1_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
     return out;
   } catch (error) {
     // 열역학은 있으면 좋은 재료입니다 — 없다고 하늘을 못 그리지 않습니다(소비자는 예전 상수로 진행).
@@ -963,6 +981,13 @@ export const fetchLayerWinds = async (
   const key = `wind_${gridBucket(lat, lon)}_${dateStr}`;
   if (forceRefresh) windMiss.delete(key);
   else if (windCache.has(key)) return windCache.get(key) ?? null;
+  if (!forceRefresh) {
+    const diskHit = await readJsonDiskCache<LayerWindHourly>(`wind_v1_${key}`);
+    if (diskHit) {
+      windCache.set(key, diskHit);
+      return diskHit;
+    }
+  }
   const missAt = windMiss.get(key);
   if (!forceRefresh && missAt != null && Date.now() - missAt < FALLBACK_CACHE_TTL_MS) return null;
 
@@ -1053,6 +1078,7 @@ export const fetchLayerWinds = async (
       out.profileCoverPct = PROFILE_LEVELS.map(p => col(`cloud_cover_${p}hPa`));
     }
     windCache.set(key, out);
+    writeJsonDiskCache(`wind_v1_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
     return out;
   } catch (error) {
     // 바람은 있으면 좋은 재료입니다 — 없다고 하늘을 못 그리지 않습니다.

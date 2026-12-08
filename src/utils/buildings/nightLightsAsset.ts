@@ -17,6 +17,7 @@ import {
 } from './cityLightMap';
 import { setMvtDiskCacheAdapter } from '../binaryCache';
 import { fromBase64, toBase64 } from '../base64';
+import { nativeDecodePngRgbaAsync } from '../../../modules/native-bake';
 import { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from '../../engine/volumetric/volumetricCache';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 
@@ -34,24 +35,43 @@ const { Asset } = require('expo-asset') as {
 
 
 
-const STBN_CACHE_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
+const STBN_BIN_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
+  ? `${FileSystem.documentDirectory}stbn_3d_v1.bin`
+  : null;
+const STBN_LEGACY_B64_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
   ? `${FileSystem.documentDirectory}stbn_3d_v1.b64`
   : null;
 
-if (STBN_CACHE_FILE) {
+if (STBN_BIN_FILE) {
   setStbnDiskCacheAdapter({
     read: async () => {
       try {
-        const info = await FileSystem.getInfoAsync(STBN_CACHE_FILE);
-        if (!info.exists || !info.size) return null;
-        const b64 = await FileSystem.readAsStringAsync(STBN_CACHE_FILE);
-        return b64 ? fromBase64(b64) : null;
+        const f = new ExpoFile(STBN_BIN_FILE);
+        if (f.exists && f.size > 0) return await f.bytes();
+        if (STBN_LEGACY_B64_FILE) {
+          const info = await FileSystem.getInfoAsync(STBN_LEGACY_B64_FILE);
+          if (info.exists && info.size) {
+            const b64 = await FileSystem.readAsStringAsync(STBN_LEGACY_B64_FILE);
+            if (b64) {
+              const decoded = fromBase64(b64);
+              try { const wf = new ExpoFile(STBN_BIN_FILE); wf.create({ overwrite: true }); wf.write(decoded); } catch { /* noop */ }
+              return decoded;
+            }
+          }
+        }
+        return null;
       } catch {
         return null;
       }
     },
     write: (bytes: Uint8Array) => {
-      FileSystem.writeAsStringAsync(STBN_CACHE_FILE, toBase64(bytes)).catch(() => {});
+      try {
+        const f = new ExpoFile(STBN_BIN_FILE);
+        f.create({ overwrite: true });
+        f.write(bytes);
+      } catch {
+        // ignore disk write failure
+      }
     },
   });
 }
@@ -83,35 +103,45 @@ if (Platform.OS !== 'web' && FileSystem.documentDirectory) {
 const MVT_CACHE_DIR = Platform.OS !== 'web' && FileSystem.documentDirectory
   ? `${FileSystem.documentDirectory}mvt_tiles/`
   : null;
-let mvtDirReady = false;
+let mvtDirPromise: Promise<unknown> | null = null;
+const ensureMvtDir = () => {
+  if (!MVT_CACHE_DIR) return Promise.resolve();
+  if (!mvtDirPromise) mvtDirPromise = FileSystem.makeDirectoryAsync(MVT_CACHE_DIR, { intermediates: true }).catch(() => {});
+  return mvtDirPromise;
+};
+const sanitizeCacheKey = (key: string) => key.replace(/[^a-zA-Z0-9._-]/g, '_');
 
 if (MVT_CACHE_DIR) {
   setMvtDiskCacheAdapter({
     read: async (key: string) => {
+      const safe = sanitizeCacheKey(key);
       try {
-        const path = `${MVT_CACHE_DIR}${key.replace(/\//g, '_')}.b64`;
-        const info = await FileSystem.getInfoAsync(path);
-        if (!info.exists || !info.size) return null;
-        const b64 = await FileSystem.readAsStringAsync(path);
-        return b64 ? fromBase64(b64) : null;
+        const binPath = `${MVT_CACHE_DIR}${safe}.bin`;
+        const f = new ExpoFile(binPath);
+        if (f.exists && f.size > 0) return await f.bytes();
+        // 구버전 .b64 파일 호환 읽기
+        const legacyPath = `${MVT_CACHE_DIR}${safe}.b64`;
+        const info = await FileSystem.getInfoAsync(legacyPath);
+        if (info.exists && info.size) {
+          const b64 = await FileSystem.readAsStringAsync(legacyPath);
+          return b64 ? fromBase64(b64) : null;
+        }
+        return null;
       } catch {
         return null;
       }
     },
     write: (key: string, bytes: Uint8Array) => {
-      void (async () => {
+      const safe = sanitizeCacheKey(key);
+      void ensureMvtDir().then(() => {
         try {
-          if (!mvtDirReady) {
-            const info = await FileSystem.getInfoAsync(MVT_CACHE_DIR);
-            if (!info.exists) await FileSystem.makeDirectoryAsync(MVT_CACHE_DIR, { intermediates: true });
-            mvtDirReady = true;
-          }
-          const path = `${MVT_CACHE_DIR}${key.replace(/\//g, '_')}.b64`;
-          await FileSystem.writeAsStringAsync(path, toBase64(bytes));
+          const f = new ExpoFile(`${MVT_CACHE_DIR}${safe}.bin`);
+          f.create({ overwrite: true });
+          f.write(bytes);
         } catch {
           // ignore disk cache write failure
         }
-      })();
+      });
     },
   });
 }
@@ -120,7 +150,7 @@ const FIELD_CACHE_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
   ? `${FileSystem.documentDirectory}nightlights_field_v1.json`
   : null;
 const RAW_BIN_CACHE_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
-  ? `${FileSystem.documentDirectory}nightlights_3600x1800_v1.b64`
+  ? `${FileSystem.documentDirectory}nightlights_3600x1800_v1.bin`
   : null;
 const MAX_PERSISTED_FIELDS = 24;
 
@@ -244,19 +274,56 @@ export function loadNightLights(): Promise<NightLights | null> {
     cache = (async () => {
       try {
         await hydrateNightLightsFieldCache();
-        const tAsset = perfStart('NightLights', 'asset+readBase64');
+        if (RAW_BIN_CACHE_FILE) {
+          try {
+            const rf = new ExpoFile(RAW_BIN_CACHE_FILE);
+            if (rf.exists && rf.size === 3600 * 1800) {
+              const raw = await rf.bytes();
+              if (raw.length === 3600 * 1800) {
+                resolvedCache = { w: 3600, h: 1800, data: raw };
+                return resolvedCache;
+              }
+            }
+          } catch { /* fallback to PNG asset */ }
+        }
+        const tAsset = perfStart('NightLights', 'asset+readBin');
         const asset = Asset.fromModule(require('../../../assets/nightlights/lights_01deg.png'));
         await asset.downloadAsync();
         const uri = asset.localUri ?? asset.uri;
-        const bytes = Platform.OS === 'web'
-          ? new Uint8Array(await (await fetch(uri)).arrayBuffer())
-          : fromBase64(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
+        let bytes: Uint8Array;
+        if (Platform.OS === 'web') {
+          bytes = new Uint8Array(await (await fetch(uri)).arrayBuffer());
+        } else {
+          const af = new ExpoFile(uri);
+          bytes = af.exists
+            ? await af.bytes()
+            : fromBase64(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
+        }
         perfEnd(tAsset, `${Math.round(bytes.length / 1024)}KB`);
-        // PNG 디코딩 전후로 이벤트 루프에 양보해 UI/렌더 스레드가 멈추지 않게 합니다.
+        // 네이티브 BitmapFactory 비동기 디코드 우선, 실패 시 JS 디코더 폴백
         await new Promise(r => setTimeout(r, 0));
         const tPng = perfStart('NightLights', 'decodeGrayPng(3600x1800)');
-        resolvedCache = decodeGrayPng(bytes);
+        let decoded: NightLights | null = null;
+        if (Platform.OS !== 'web') {
+          const rgbaRes = await nativeDecodePngRgbaAsync(bytes);
+          if (rgbaRes && rgbaRes.w > 0 && rgbaRes.h > 0) {
+            const n = rgbaRes.w * rgbaRes.h;
+            const gray = new Uint8Array(n);
+            const rgba = rgbaRes.rgba;
+            for (let i = 0; i < n; i++) gray[i] = rgba[i * 4];
+            decoded = { w: rgbaRes.w, h: rgbaRes.h, data: gray };
+          }
+        }
+        if (!decoded) decoded = decodeGrayPng(bytes);
+        resolvedCache = decoded;
         perfEnd(tPng);
+        if (RAW_BIN_CACHE_FILE && resolvedCache && resolvedCache.data.length === 3600 * 1800) {
+          try {
+            const wf = new ExpoFile(RAW_BIN_CACHE_FILE);
+            wf.create({ overwrite: true });
+            wf.write(resolvedCache.data);
+          } catch { /* ignore */ }
+        }
         return resolvedCache;
       } catch (e) {
         if (__DEV__) console.warn('[nightLights] load failed', e);

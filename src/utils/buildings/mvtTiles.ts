@@ -13,6 +13,7 @@ import {
   writeAuxBinaryCache,
 } from '../binaryCache';
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask } from '../../../modules/native-bake';
+import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
 
@@ -328,6 +329,8 @@ export function tilePointToLonLat(
 async function getTileUrlTemplate(): Promise<string> {
   if (!cachedTemplatePromise) {
     cachedTemplatePromise = (async () => {
+      const diskTpl = await readJsonDiskCache<string>('tilejson_planet_v1');
+      if (diskTpl && diskTpl.includes('{z}')) return diskTpl;
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 4500);
       try {
@@ -335,7 +338,11 @@ async function getTileUrlTemplate(): Promise<string> {
         if (!res.ok) return FALLBACK_TILE_TEMPLATE;
         const json = await res.json();
         const t = Array.isArray(json?.tiles) ? json.tiles[0] : null;
-        return typeof t === 'string' && t.includes('{z}') ? t : FALLBACK_TILE_TEMPLATE;
+        if (typeof t === 'string' && t.includes('{z}')) {
+          writeJsonDiskCache('tilejson_planet_v1', t, 24 * 3600_000);
+          return t;
+        }
+        return FALLBACK_TILE_TEMPLATE;
       } catch {
         return FALLBACK_TILE_TEMPLATE;
       } finally {

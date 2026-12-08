@@ -13,6 +13,7 @@
  */
 import type { CloudData } from './weather';
 import { gridBucket } from './weatherCacheKey';
+import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
 
 export type MetarCover = 'FEW' | 'SCT' | 'BKN' | 'OVC' | 'VV';
 export interface MetarLayer { cover: MetarCover; baseFtAgl: number | null }
@@ -232,6 +233,11 @@ export const fetchMetarReports = async (lat: number, lon: number, signal?: Abort
   const key = `metar_${gridBucket(lat, lon)}`;
   const hit = reportsCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.reports;
+  const diskHit = await readJsonDiskCache<MetarObs[]>(`metar_v1_${key}`);
+  if (diskHit) {
+    reportsCache.set(key, { at: Date.now(), reports: diskHit });
+    return diskHit;
+  }
   const d = 1.5;
   const url = `https://aviationweather.gov/api/data/metar?bbox=${(lat - d).toFixed(2)},${(lon - d).toFixed(2)},${(lat + d).toFixed(2)},${(lon + d).toFixed(2)}&format=json&hours=6`;
   const ctl = new AbortController();
@@ -243,6 +249,7 @@ export const fetchMetarReports = async (lat: number, lon: number, signal?: Abort
     const items = await res.json();
     const reports = (Array.isArray(items) ? items : []).map(it => parseMetarItem(it, lat, lon)).filter((m): m is MetarObs => !!m);
     reportsCache.set(key, { at: Date.now(), reports });
+    writeJsonDiskCache(`metar_v1_${key}`, reports, CACHE_MS);
     return reports;
   } catch (error) {
     if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn('METAR 를 받지 못했습니다. 예보 그대로 갑니다:', error);

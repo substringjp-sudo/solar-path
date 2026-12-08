@@ -907,7 +907,7 @@ void main() {
   if (abs(n.y) > 0.5) {
     litAlb *= 0.84;
   }
-  float litDirect = clamp(mix(ndl, ndlMoon, moonShare) * cloudT, 0.0, 1.0);
+  float litDirect = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
   gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
   pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
   vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);

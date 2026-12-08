@@ -18,7 +18,9 @@ import {
   tilePointToLonLat,
 } from './mvtTiles';
 import { createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
-import { nativeBuildBuildings, nativeBuildingHeightTexSync } from '../../../modules/native-bake';
+import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../binaryCache';
+import { gzipSync, gunzipSync } from 'fflate';
 
 export const BUILDING_RADIUS_M = 1000;
 const OVERPASS_URLS = [
@@ -741,6 +743,136 @@ export function createBuildingThreeGeometry(data: BuildingMeshData): THREE.Buffe
   return geo;
 }
 
+const BUILDING_CACHE_MAGIC = 0x314d4c42; // 'BLM1'
+
+export function packBuildingMeshData(data: BuildingMeshData): Uint8Array {
+  const bCount = data.buildingCount;
+  const vCount = data.vertexCount;
+  const hasStyles = data.styles && data.styles.length === vCount ? 1 : 0;
+  const pick = data.pick;
+  const pickCount = pick?.count ?? 0;
+  const pickRingFloats = pick?.ring.length ?? 0;
+  const headerBytes = 20;
+  const meshFloats = vCount * (hasStyles ? 13 : 12);
+  const pickBytes = pickCount > 0
+    ? (pickCount * 5 + (pickCount + 1) + pickRingFloats) * 4
+    : 0;
+  const buf = new ArrayBuffer(headerBytes + meshFloats * 4 + pickBytes);
+  const hdr = new Uint32Array(buf, 0, 5);
+  hdr[0] = BUILDING_CACHE_MAGIC;
+  hdr[1] = bCount;
+  hdr[2] = vCount;
+  hdr[3] = hasStyles;
+  hdr[4] = pickCount > 0 ? (pickCount | 0) : 0;
+  // pickRingFloats는 pick 헤더 첫 워드 대신 바로 뒤에 기록하지 않도록 6워드 헤더(24B)를 쓰지 않고,
+  // pick 유무에 따라 ringStart 마지막 값(ringStart[pickCount] * 2 === pickRingFloats)으로 길이를 복원할 수 있습니다.
+  let off = headerBytes;
+  const putF32 = (src: Float32Array, len: number) => {
+    if (len > 0) new Float32Array(buf, off, len).set(src.subarray(0, len));
+    off += len * 4;
+  };
+  const putU32 = (src: Uint32Array, len: number) => {
+    if (len > 0) new Uint32Array(buf, off, len).set(src.subarray(0, len));
+    off += len * 4;
+  };
+  putF32(data.positions, vCount * 3);
+  putF32(data.normals, vCount * 3);
+  putF32(data.groundPos, vCount * 2);
+  putF32(data.wallCoords, vCount * 4);
+  if (hasStyles && data.styles) putF32(data.styles, vCount);
+  if (pick && pickCount > 0) {
+    putF32(pick.cx, pickCount);
+    putF32(pick.cz, pickCount);
+    putF32(pick.topH, pickCount);
+    putF32(pick.botH, pickCount);
+    putF32(pick.rad, pickCount);
+    putU32(pick.ringStart, pickCount + 1);
+    putF32(pick.ring, pickRingFloats);
+  }
+  return new Uint8Array(buf);
+}
+
+export function unpackBuildingMeshData(raw: Uint8Array): BuildingMeshData | null {
+  try {
+    if (raw.byteLength < 20) return null;
+    const aligned = raw.byteOffset % 4 === 0
+      ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
+      : new Uint8Array(raw).buffer;
+    const hdr = new Uint32Array(aligned, 0, 5);
+    if (hdr[0] !== BUILDING_CACHE_MAGIC) return null;
+    const buildingCount = hdr[1];
+    const vertexCount = hdr[2];
+    const hasStyles = hdr[3] === 1;
+    const pickCount = hdr[4];
+    const meshBytes = 20 + vertexCount * (hasStyles ? 13 : 12) * 4;
+    if (aligned.byteLength < meshBytes) return null;
+    let off = 20;
+    const takeF32 = (len: number) => {
+      const view = new Float32Array(aligned, off, len);
+      off += len * 4;
+      return view;
+    };
+    const takeU32 = (len: number) => {
+      const view = new Uint32Array(aligned, off, len);
+      off += len * 4;
+      return view;
+    };
+    const positions = takeF32(vertexCount * 3);
+    const normals = takeF32(vertexCount * 3);
+    const groundPos = takeF32(vertexCount * 2);
+    const wallCoords = takeF32(vertexCount * 4);
+    const styles = hasStyles ? takeF32(vertexCount) : undefined;
+    let pick: BuildingPickIndex | undefined;
+    if (pickCount > 0) {
+      const pickFixedBytes = (pickCount * 5 + (pickCount + 1)) * 4;
+      if (aligned.byteLength < off + pickFixedBytes) return null;
+      const cx = takeF32(pickCount);
+      const cz = takeF32(pickCount);
+      const topH = takeF32(pickCount);
+      const botH = takeF32(pickCount);
+      const rad = takeF32(pickCount);
+      const ringStart = takeU32(pickCount + 1);
+      const ringFloats = (ringStart[pickCount] ?? 0) * 2;
+      if (aligned.byteLength < off + ringFloats * 4) return null;
+      const ring = takeF32(ringFloats);
+      pick = { count: pickCount, cx, cz, topH, botH, rad, ringStart, ring };
+    }
+    return {
+      pick,
+      positions,
+      normals,
+      groundPos,
+      wallCoords,
+      styles,
+      buildingCount,
+      vertexCount,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
+  const compressed = await readAuxBinaryCache(`bldmesh_v1_${key}`);
+  if (!compressed || compressed.byteLength === 0) return null;
+  try {
+    const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
+    return unpackBuildingMeshData(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): Promise<void> {
+  try {
+    const raw = packBuildingMeshData(data);
+    const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
+    writeAuxBinaryCache(`bldmesh_v1_${key}`, gz);
+  } catch {
+    // ignore disk write error
+  }
+}
+
 const buildingCache = new Map<string, BuildingMeshData | null>();
 function cacheKey(lat: number, lon: number, radiusM: number): string {
   return `${lat.toFixed(3)}|${lon.toFixed(3)}|${Math.round(radiusM)}`;
@@ -986,6 +1118,16 @@ export async function fetchNearbyBuildings(
     return hit;
   }
 
+  const diskHit = await readBuildingMeshDiskCache(key);
+  if (diskHit) {
+    buildingCache.set(key, diskHit);
+    while (buildingCache.size > CACHE_MAX) {
+      const oldest = buildingCache.keys().next().value;
+      if (oldest !== undefined) buildingCache.delete(oldest);
+    }
+    return diskHit;
+  }
+
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 12_000);
   const onAbort = () => ctl.abort();
@@ -1002,6 +1144,7 @@ export async function fetchNearbyBuildings(
     }
     const data = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);
     buildingCache.set(key, data);
+    if (data && data.vertexCount > 0) void writeBuildingMeshDiskCache(key, data);
     while (buildingCache.size > CACHE_MAX) {
       const oldest = buildingCache.keys().next().value;
       if (oldest !== undefined) buildingCache.delete(oldest);

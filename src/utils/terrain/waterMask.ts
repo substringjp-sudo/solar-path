@@ -8,6 +8,11 @@
  *    비동기로 받아와 2D 수역 텍스처에 합성합니다 (네트워크 실패 시에도 0m 해안선 기본 유지).
  */
 import * as THREE from 'three';
+import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+
+type WaterwayGeom = Array<Array<{ lat: number; lon: number }>>;
+const waterwayMemCache = new Map<string, WaterwayGeom>();
+const WATERWAYS_TTL_MS = 30 * 86400_000;
 
 const MASK_SIZE = 128; // 128x128 텍스처 (3D 원반 반경 475m 1:1 매핑, 1픽셀 ≈ 7.4m)
 const MAX_RADIUS_M = 475.0; // 3D 지면 원반 반경 475m와 일치
@@ -164,6 +169,37 @@ function generateCoastlineMask(
   }
 }
 
+function applyWaterwaySegments(
+  segments: WaterwayGeom,
+  buffer: Uint8Array,
+  texture: THREE.DataTexture,
+  lat: number,
+  lon: number,
+) {
+  const center = (MASK_SIZE - 1) / 2;
+  let modified = false;
+  for (const geom of segments) {
+    if (!Array.isArray(geom) || geom.length < 2) continue;
+    for (let i = 0; i < geom.length - 1; i++) {
+      const p0 = geom[i];
+      const p1 = geom[i + 1];
+      const dx0 = (p0.lon - lon) * (111.32 * Math.cos((lat * Math.PI) / 180)) * 1000.0;
+      const dy0 = (p0.lat - lat) * 110574.0;
+      const dx1 = (p1.lon - lon) * (111.32 * Math.cos((lat * Math.PI) / 180)) * 1000.0;
+      const dy1 = (p1.lat - lat) * 110574.0;
+      const x0 = Math.round(center + (dx0 / MAX_RADIUS_M) * center);
+      const y0 = Math.round(center - (dy0 / MAX_RADIUS_M) * center);
+      const x1 = Math.round(center + (dx1 / MAX_RADIUS_M) * center);
+      const y1 = Math.round(center - (dy1 / MAX_RADIUS_M) * center);
+      drawThickLine(buffer, MASK_SIZE, x0, y0, x1, y1, 2, 255);
+      modified = true;
+    }
+  }
+  if (modified) {
+    texture.needsUpdate = true;
+  }
+}
+
 /**
  * OpenStreetMap Overpass API로 내륙 강과 호수 지오메트리 비동기 요청 및 텍스처 합성
  */
@@ -173,6 +209,19 @@ async function fetchAndApplyWaterways(
   lat: number,
   lon: number
 ) {
+  const key = `waterways_v1_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  const memHit = waterwayMemCache.get(key);
+  if (memHit) {
+    applyWaterwaySegments(memHit, buffer, texture, lat, lon);
+    return;
+  }
+  const diskHit = await readJsonDiskCache<WaterwayGeom>(key);
+  if (diskHit) {
+    waterwayMemCache.set(key, diskHit);
+    applyWaterwaySegments(diskHit, buffer, texture, lat, lon);
+    return;
+  }
+
   // 관측자 주변 2km 바운딩 박스 (반경 475m 씬에 최적화)
   const latDelta = 2.0 / 110.574;
   const lonDelta = 2.0 / (111.32 * Math.cos((lat * Math.PI) / 180));
@@ -194,37 +243,14 @@ async function fetchAndApplyWaterways(
     const data = await res.json();
     if (!data || !Array.isArray(data.elements)) return;
 
-    const center = (MASK_SIZE - 1) / 2;
-    let modified = false;
-
+    const segments: WaterwayGeom = [];
     for (const elem of data.elements) {
       if (!elem.geometry || !Array.isArray(elem.geometry) || elem.geometry.length < 2) continue;
-
-      const geom = elem.geometry;
-      for (let i = 0; i < geom.length - 1; i++) {
-        const p0 = geom[i];
-        const p1 = geom[i + 1];
-
-        // 위경도 -> 중심 기준 m 거리
-        const dx0 = (p0.lon - lon) * (111.32 * Math.cos((lat * Math.PI) / 180)) * 1000.0;
-        const dy0 = (p0.lat - lat) * 110574.0;
-        const dx1 = (p1.lon - lon) * (111.32 * Math.cos((lat * Math.PI) / 180)) * 1000.0;
-        const dy1 = (p1.lat - lat) * 110574.0;
-
-        // m 거리 -> 텍스처 픽셀 좌표 (반경 475m 기준)
-        const x0 = Math.round(center + (dx0 / MAX_RADIUS_M) * center);
-        const y0 = Math.round(center - (dy0 / MAX_RADIUS_M) * center);
-        const x1 = Math.round(center + (dx1 / MAX_RADIUS_M) * center);
-        const y1 = Math.round(center - (dy1 / MAX_RADIUS_M) * center);
-
-        drawThickLine(buffer, MASK_SIZE, x0, y0, x1, y1, 2, 255);
-        modified = true;
-      }
+      segments.push(elem.geometry.map((p: { lat: number; lon: number }) => ({ lat: p.lat, lon: p.lon })));
     }
-
-    if (modified) {
-      texture.needsUpdate = true;
-    }
+    waterwayMemCache.set(key, segments);
+    writeJsonDiskCache(key, segments, WATERWAYS_TTL_MS);
+    applyWaterwaySegments(segments, buffer, texture, lat, lon);
   } catch {
     // 네트워크 실패 시 0m 해안선 마스크 그대로 유지
   }

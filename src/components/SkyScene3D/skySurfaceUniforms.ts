@@ -15,7 +15,13 @@ import {
 } from './BuildingField';
 import type { SeaPlaneHandle } from './SeaPlane';
 import type { DemPatch } from '../../utils/terrain/demTiles';
-import { loadFarBuildings, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import {
+  loadFarBuildings,
+  readFarLightDiskCache,
+  writeFarLightDiskCache,
+  type FarBuildingLightData,
+  type FarTileData,
+} from '../../utils/buildings/farBuildingsLoad';
 import {
   CITY_REF_LOCAL,
   lightAt,
@@ -58,13 +64,14 @@ export interface SkySurfaceUniformsContext {
   farLightLocKeyRef: React.MutableRefObject<string>;
   farLightAbortRef: React.MutableRefObject<AbortController | null>;
   farLightTilesRef: React.MutableRefObject<Map<string, FarTileData>>;
+  farLightCachedDataRef: React.MutableRefObject<FarBuildingLightData | null>;
   farLightApplyAtRef: React.MutableRefObject<number>;
   rendererRef: React.MutableRefObject<any>;
   eyeHeightRef: React.MutableRefObject<number | undefined>;
   getCachedCityField: (lat: number, lon: number) => { field: CityLightField; dir: { x: number; z: number } } | null;
   applyCityLights: (lat: number, lng: number) => void;
   fullLightMap: () => NightLights | null;
-  applyFarBuildingLights: (lat: number, lng: number) => void;
+  applyFarBuildingLights: (lat: number, lng: number) => { lights: FarBuildingLightData | null; lamps: Float32Array | null };
   applyEye: () => void;
   layerWindsNow: () => LayerWinds;
   requestRender: (frames?: number) => void;
@@ -109,6 +116,7 @@ export function syncDemAndSeaUniformsImpl(
     farLightLocKeyRef,
     farLightAbortRef,
     farLightTilesRef,
+    farLightCachedDataRef,
     farLightApplyAtRef,
     rendererRef,
     eyeHeightRef,
@@ -289,46 +297,65 @@ export function syncDemAndSeaUniformsImpl(
             const ctl = new AbortController();
             farLightAbortRef.current = ctl;
             farLightLoadingRef.current = true;
-            setVolumetricStatus({ farLightsLoading: true });
             const cLat = center.lat;
             const cLng = center.lng;
             const lightMap = fullLightMap()!;
             if (farLightTilesRef.current.size > 0) {
               farLightTilesRef.current = new Map();
+              farLightCachedDataRef.current = null;
               applyFarBuildingLights(cLat, cLng);
             }
-            let appliedMid = false;
-            loadFarBuildings({
-              lat: cLat,
-              lon: cLng,
-              eyeM: eye,
-              sample,
-              existing: farLightTilesRef.current,
-              outerM: 30000,
-              minVisibleDeg: -90,
-              pickMinVisibleDeg: -90,
-              dropRings: true,
-              keepTile: (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.02,
-              maxTiles: 170,
-              maxBytes: 36 * 1024 * 1024,
-              perTileCap: 2000,
-              concurrency: 2,
-              shouldPause: () => useCelestialStore.getState().isGestureBlocked,
-              signal: ctl.signal,
-              onProgress: (p) => {
-                if (ctl.signal.aborted || !buildingFieldRef.current || appliedMid) return;
-                if (
-                  p.tilesTotal >= 20 &&
-                  p.tilesDone >= Math.ceil(p.tilesTotal * 0.5) &&
-                  !useCelestialStore.getState().isGestureBlocked
-                ) {
-                  appliedMid = true;
-                  applyFarBuildingLights(cLat, cLng);
-                  requestRender(2);
+            void (async () => {
+              let showedStatus = false;
+              try {
+                const cached = await readFarLightDiskCache(cLat, cLng);
+                if (ctl.signal.aborted || !buildingFieldRef.current) return;
+                if (cached && (cached.lights || cached.lamps)) {
+                  farLightCachedDataRef.current = cached.lights;
+                  farLightLocKeyRef.current = lightLocKey;
+                  buildingFieldRef.current.setPatch(patch, patch, maskPatch);
+                  buildingFieldRef.current.setFarBuildingLights(cached.lights);
+                  buildingFieldRef.current.setFarLamps(cached.lamps);
+                  applyCityLights(cLat, cLng);
+                  applyEye();
+                  requestRender(4);
+                  return;
                 }
-              },
-            })
-              .then(async () => {
+
+                showedStatus = true;
+                setVolumetricStatus({ farLightsLoading: true });
+                let appliedMid = false;
+                await loadFarBuildings({
+                  lat: cLat,
+                  lon: cLng,
+                  eyeM: eye,
+                  sample,
+                  existing: farLightTilesRef.current,
+                  outerM: 30000,
+                  minVisibleDeg: -2.0,
+                  pickMinVisibleDeg: -90,
+                  dropRings: true,
+                  keepTile: (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.02,
+                  maxTiles: 170,
+                  maxBytes: 36 * 1024 * 1024,
+                  perTileCap: 2000,
+                  concurrency: 2,
+                  fetchConcurrency: 6,
+                  shouldPause: () => useCelestialStore.getState().isGestureBlocked,
+                  signal: ctl.signal,
+                  onProgress: (p) => {
+                    if (ctl.signal.aborted || !buildingFieldRef.current || appliedMid) return;
+                    if (
+                      p.tilesTotal >= 20 &&
+                      p.tilesDone >= Math.ceil(p.tilesTotal * 0.5) &&
+                      !useCelestialStore.getState().isGestureBlocked
+                    ) {
+                      appliedMid = true;
+                      applyFarBuildingLights(cLat, cLng);
+                      requestRender(2);
+                    }
+                  },
+                });
                 let waited = 0;
                 while (useCelestialStore.getState().isGestureBlocked && !ctl.signal.aborted && waited < 1500) {
                   await new Promise(r => setTimeout(r, 100));
@@ -337,17 +364,20 @@ export function syncDemAndSeaUniformsImpl(
                 if (ctl.signal.aborted || !buildingFieldRef.current) return;
                 farLightLocKeyRef.current = lightLocKey;
                 buildingFieldRef.current.setPatch(patch, patch, maskPatch);
-                applyFarBuildingLights(cLat, cLng);
+                const built = applyFarBuildingLights(cLat, cLng);
+                applyCityLights(cLat, cLng);
                 applyEye();
                 requestRender(4);
-              })
-              .catch((e) => { if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e); })
-              .finally(() => {
+                void writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps);
+              } catch (e) {
+                if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e);
+              } finally {
                 if (farLightAbortRef.current === ctl) {
                   farLightLoadingRef.current = false;
-                  setVolumetricStatus({ farLightsLoading: false });
+                  if (showedStatus) setVolumetricStatus({ farLightsLoading: false });
                 }
-              });
+              }
+            })();
           }
         }
       }

@@ -14,6 +14,7 @@
  */
 import { gridBucket } from './weatherCacheKey';
 import { localDateString } from '../localDate';
+import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
 
 export interface SatelliteIrradianceHourly {
   time: string[];
@@ -57,6 +58,13 @@ export const fetchSatelliteIrradiance = async (
   const slot = Math.floor(Date.now() / CACHE_SLOT_MS);
   const key = `sati_${gridBucket(lat, lon)}_${dateStr}_${slot}`;
   if (!forceRefresh && cache.has(key)) return cache.get(key) ?? null;
+  if (!forceRefresh) {
+    const diskHit = await readJsonDiskCache<SatelliteIrradianceHourly>(`sati_v1_${key}`);
+    if (diskHit) {
+      cache.set(key, diskHit);
+      return diskHit;
+    }
+  }
 
   const start = new Date(targetDate.getTime() - 86400_000);
   const url = `https://satellite-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
@@ -85,6 +93,7 @@ export const fetchSatelliteIrradiance = async (
     }
     const out: SatelliteIrradianceHourly = { time, dni, ghi, observedUntilMs };
     cache.set(key, out);
+    writeJsonDiskCache(`sati_v1_${key}`, out, CACHE_SLOT_MS);
     return out;
   } catch (error) {
     if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn('위성 일사를 받지 못했습니다. 예보 DNI 로 진행합니다:', error);

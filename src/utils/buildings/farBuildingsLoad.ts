@@ -25,6 +25,9 @@ import type { HeightSampler } from '../terrain/demPick';
 import { buildHorizonProfile, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
 import { concatPickIndex } from './buildingPick';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../binaryCache';
+import { gzipSync, gunzipSync } from 'fflate';
+import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import {
   FAR_INNER_M,
   FAR_MAX_BUILDINGS,
@@ -176,6 +179,8 @@ export interface FarLoadArgs {
   shouldPause?: () => boolean;
   /** 동시 타일 디코드 수 (기본 CONCURRENCY) */
   concurrency?: number;
+  /** 네트워크 다운로드 전용 워커 수(지정 시 네트워크와 JS 디코드를 분리) */
+  fetchConcurrency?: number;
 }
 
 export interface FarLoadResult {
@@ -212,49 +217,130 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   let next = 0, done = 0, bytes = 0, fetched = 0, failed = 0, truncated = false;
 
   const conc = Math.max(1, Math.min(args.concurrency ?? CONCURRENCY, Math.max(1, todo.length)));
-  const worker = async () => {
-    for (;;) {
-      while (args.shouldPause?.() && !signal?.aborted) {
-        await new Promise(r => setTimeout(r, 80));
+  const fetchConc = !args.loadTile ? Math.max(conc, Math.min(args.fetchConcurrency ?? 0, Math.max(1, todo.length))) : 0;
+
+  if (fetchConc > conc) {
+    // 네트워크(N병렬)와 JS protobuf 디코드(M병렬)를 분리해 다운로드 대기와 JS 점유를 겹치지 않게 합니다.
+    const MAX_QUEUE = 10;
+    const rawQueue: Array<{ tc: TileCoord; raw: Uint8Array }> = [];
+    let producersDone = false;
+
+    const producer = async () => {
+      for (;;) {
+        if (signal?.aborted || bytes >= maxBytes) {
+          if (bytes >= maxBytes) truncated = true;
+          return;
+        }
+        while (rawQueue.length >= MAX_QUEUE && !signal?.aborted) {
+          await new Promise(r => setTimeout(r, 25));
+        }
+        if (signal?.aborted || bytes >= maxBytes) return;
+        const i = next++;
+        if (i >= todo.length) return;
+        const tc = todo[i];
+        try {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const raw = await Promise.race([
+            fetchMvtTileRaw(tc, { signal, cache: false }),
+            new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('far tile timeout')), 12000); }),
+          ]).finally(() => { if (timer) clearTimeout(timer); });
+          bytes += raw.length;
+          if (signal?.aborted) return;
+          rawQueue.push({ tc, raw });
+        } catch {
+          if (signal?.aborted) return;
+          failed++;
+          done++;
+          args.onProgress?.({ tilesDone: done, tilesTotal: todo.length, bytes });
+        }
       }
-      if (signal?.aborted) return;
-      if (bytes >= maxBytes) { truncated = true; return; }
-      const i = next++;
-      if (i >= todo.length) return;
-      const tc = todo[i];
-      try {
-        // 타일 하나가 응답 없이 걸려도 전체(Promise.all)가 영영 안 끝나지 않게 12 초 시한을 둡니다(한도를 170 장으로 늘리며 생긴 위험).
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const { layer, transportLayer, bytes: b } = await Promise.race([
-          loadTile(tc, signal),
-          new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('far tile timeout')), 12000); }),
-        ]).finally(() => { if (timer) clearTimeout(timer); });
-        bytes += b;
+    };
+
+    const consumer = async () => {
+      for (;;) {
+        if (signal?.aborted) return;
+        const item = rawQueue.shift();
+        if (!item) {
+          if (producersDone) return;
+          await new Promise(r => setTimeout(r, 15));
+          continue;
+        }
         while (args.shouldPause?.() && !signal?.aborted) {
           await new Promise(r => setTimeout(r, 80));
         }
         if (signal?.aborted) return;
-        const cands = layer ? candidatesFromLayer(tc, layer, !!args.dropRings) : [];
-        const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
-          outerM: args.outerM,
-          minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
-          maxBuildings: perTileCap,
-          fairCap: args.dropRings,
-        });
-        const kept = args.dropRings ? picks.map(p => ({ ...p, item: { ...p.item, ring: [] } })) : picks;
-        const roadLamps = transportLayer ? roadLampsFromLayer(tc, transportLayer) : undefined;
-        tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, roadLamps, bytes: b });
-        fetched++;
-      } catch {
-        if (signal?.aborted) return;
-        failed++;
+        try {
+          const layers = decodeMvtTile(item.raw, FAR_TILE_LAYERS);
+          const layer = layers.building ?? null;
+          const transportLayer = layers.transportation ?? null;
+          const cands = layer ? candidatesFromLayer(item.tc, layer, !!args.dropRings) : [];
+          const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
+            outerM: args.outerM,
+            minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
+            maxBuildings: perTileCap,
+            fairCap: args.dropRings,
+          });
+          const kept = args.dropRings ? picks.map(p => ({ ...p, item: { ...p.item, ring: [] } })) : picks;
+          const roadLamps = transportLayer ? roadLampsFromLayer(item.tc, transportLayer) : undefined;
+          tiles.set(tileKey(item.tc), { key: tileKey(item.tc), picks: kept, roadLamps, bytes: item.raw.length });
+          fetched++;
+        } catch {
+          if (signal?.aborted) return;
+          failed++;
+        }
+        done++;
+        args.onProgress?.({ tilesDone: done, tilesTotal: todo.length, bytes });
+        await new Promise(r => setTimeout(r, 0));
       }
-      done++;
-      args.onProgress?.({ tilesDone: done, tilesTotal: todo.length, bytes });
-      await new Promise(r => setTimeout(r, 0));
-    }
-  };
-  await Promise.all(Array.from({ length: conc }, worker));
+    };
+
+    const prodAll = Promise.all(Array.from({ length: fetchConc }, producer)).finally(() => { producersDone = true; });
+    await Promise.all([prodAll, ...Array.from({ length: conc }, consumer)]);
+  } else {
+    const worker = async () => {
+      for (;;) {
+        while (args.shouldPause?.() && !signal?.aborted) {
+          await new Promise(r => setTimeout(r, 80));
+        }
+        if (signal?.aborted) return;
+        if (bytes >= maxBytes) { truncated = true; return; }
+        const i = next++;
+        if (i >= todo.length) return;
+        const tc = todo[i];
+        try {
+          // 타일 하나가 응답 없이 걸려도 전체(Promise.all)가 영영 안 끝나지 않게 12 초 시한을 둡니다(한도를 170 장으로 늘리며 생긴 위험).
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const { layer, transportLayer, bytes: b } = await Promise.race([
+            loadTile(tc, signal),
+            new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('far tile timeout')), 12000); }),
+          ]).finally(() => { if (timer) clearTimeout(timer); });
+          bytes += b;
+          while (args.shouldPause?.() && !signal?.aborted) {
+            await new Promise(r => setTimeout(r, 80));
+          }
+          if (signal?.aborted) return;
+          const cands = layer ? candidatesFromLayer(tc, layer, !!args.dropRings) : [];
+          const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
+            outerM: args.outerM,
+            minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
+            maxBuildings: perTileCap,
+            fairCap: args.dropRings,
+          });
+          const kept = args.dropRings ? picks.map(p => ({ ...p, item: { ...p.item, ring: [] } })) : picks;
+          const roadLamps = transportLayer ? roadLampsFromLayer(tc, transportLayer) : undefined;
+          tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, roadLamps, bytes: b });
+          fetched++;
+        } catch {
+          if (signal?.aborted) return;
+          failed++;
+        }
+        done++;
+        args.onProgress?.({ tilesDone: done, tilesTotal: todo.length, bytes });
+        await new Promise(r => setTimeout(r, 0));
+      }
+    };
+    await Promise.all(Array.from({ length: conc }, worker));
+  }
   if (next < todo.length && bytes >= maxBytes) truncated = true;
   return { tiles, plan, bytes, fetched, failed, truncated };
 }
@@ -393,6 +479,116 @@ export function buildFarRoadLamps(
     }
   }
   return count > 0 ? new Float32Array(out) : null;
+}
+
+const FAR_LIGHT_MAGIC = 0x314c5246; // 'FRL1'
+
+export function packFarLightBundle(
+  lights: FarBuildingLightData | null,
+  lamps: Float32Array | null,
+): Uint8Array {
+  const count = lights?.count ?? 0;
+  const silCount = lights?.silCount ?? 0;
+  const lampFloats = lamps?.length ?? 0;
+  const totalBytes = 16 + (count * 3 + count * 2 + silCount * 12 + silCount * 4 + silCount * 6 + lampFloats) * 4;
+  const buf = new ArrayBuffer(totalBytes);
+  const u32 = new Uint32Array(buf, 0, 4);
+  u32[0] = FAR_LIGHT_MAGIC;
+  u32[1] = count;
+  u32[2] = silCount;
+  u32[3] = lampFloats;
+  let off = 16;
+  const putF32 = (src: Float32Array | undefined, len: number) => {
+    if (len > 0 && src) new Float32Array(buf, off, len).set(src.subarray(0, len));
+    off += len * 4;
+  };
+  const putU32 = (src: Uint32Array | undefined, len: number) => {
+    if (len > 0 && src) new Uint32Array(buf, off, len).set(src.subarray(0, len));
+    off += len * 4;
+  };
+  putF32(lights?.positions, count * 3);
+  putF32(lights?.seeds, count * 2);
+  putF32(lights?.silPositions, silCount * 12);
+  putF32(lights?.silSides, silCount * 4);
+  putU32(lights?.silIndices, silCount * 6);
+  putF32(lamps ?? undefined, lampFloats);
+  return new Uint8Array(buf);
+}
+
+export function unpackFarLightBundle(
+  raw: Uint8Array,
+): { lights: FarBuildingLightData | null; lamps: Float32Array | null } | null {
+  try {
+    if (raw.byteLength < 16) return null;
+    const aligned = raw.byteOffset % 4 === 0
+      ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
+      : new Uint8Array(raw).buffer;
+    const hdr = new Uint32Array(aligned, 0, 4);
+    if (hdr[0] !== FAR_LIGHT_MAGIC) return null;
+    const count = hdr[1];
+    const silCount = hdr[2];
+    const lampFloats = hdr[3];
+    const expected = 16 + (count * 5 + silCount * 22 + lampFloats) * 4;
+    if (aligned.byteLength !== expected) return null;
+    let off = 16;
+    const takeF32 = (len: number) => {
+      const view = new Float32Array(aligned, off, len);
+      off += len * 4;
+      return view;
+    };
+    const takeU32 = (len: number) => {
+      const view = new Uint32Array(aligned, off, len);
+      off += len * 4;
+      return view;
+    };
+    const positions = takeF32(count * 3);
+    const seeds = takeF32(count * 2);
+    const silPositions = takeF32(silCount * 12);
+    const silSides = takeF32(silCount * 4);
+    const silIndices = takeU32(silCount * 6);
+    const lampsRaw = takeF32(lampFloats);
+    const lights: FarBuildingLightData | null = count > 0
+      ? { positions, seeds, count, silPositions, silSides, silIndices, silCount }
+      : null;
+    const lamps: Float32Array | null = lampFloats > 0 ? lampsRaw : null;
+    return { lights, lamps };
+  } catch {
+    return null;
+  }
+}
+
+export function farLightDiskCacheKey(lat: number, lon: number): string {
+  return `farlights_v1_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+}
+
+export async function readFarLightDiskCache(
+  lat: number,
+  lon: number,
+): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null } | null> {
+  const compressed = await readAuxBinaryCache(farLightDiskCacheKey(lat, lon));
+  if (!compressed || compressed.byteLength === 0) return null;
+  try {
+    const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
+    return unpackFarLightBundle(raw);
+  } catch {
+    return null;
+  }
+}
+
+export async function writeFarLightDiskCache(
+  lat: number,
+  lon: number,
+  lights: FarBuildingLightData | null,
+  lamps: Float32Array | null,
+): Promise<void> {
+  if (!lights && !lamps) return;
+  try {
+    const raw = packFarLightBundle(lights, lamps);
+    const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
+    writeAuxBinaryCache(farLightDiskCacheKey(lat, lon), gz);
+  } catch {
+    // ignore cache write errors
+  }
 }
 
 /**

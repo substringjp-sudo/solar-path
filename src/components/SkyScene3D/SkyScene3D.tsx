@@ -126,7 +126,13 @@ import {
 } from './BuildingField';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
-import { buildFarBuildingLights, buildFarRoadLamps, loadFarBuildings, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import {
+  buildFarBuildingLights,
+  buildFarRoadLamps,
+  loadFarBuildings,
+  type FarBuildingLightData,
+  type FarTileData,
+} from '../../utils/buildings/farBuildingsLoad';
 import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
 import { lonLatToEastSouth } from '../../utils/buildings/farBuildings';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
@@ -352,17 +358,22 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const farAbortRef = useRef<AbortController | null>(null);
   /** 밤 전용 원거리 건물 불빛 점광(3D 메시 없이 좌표·높이만 추출). */
   const farLightTilesRef = useRef<Map<string, FarTileData>>(new Map());
+  const farLightCachedDataRef = useRef<FarBuildingLightData | null>(null);
   const farLightLocKeyRef = useRef('');
   const farLightLoadingRef = useRef(false);
   const farLightApplyAtRef = useRef(0);
   const farLightAbortRef = useRef<AbortController | null>(null);
   const applyFarBuildingLights = (lat: number, lng: number) => {
     const field = buildingFieldRef.current;
-    if (!field) return;
+    if (!field) return { lights: null, lamps: null };
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
-    field.setFarBuildingLights(buildFarBuildingLights(combined.values(), lat, lng));
-    field.setFarLamps(buildFarRoadLamps(combined.values(), lat, lng));
+    const lights = buildFarBuildingLights(combined.values(), lat, lng);
+    const lamps = buildFarRoadLamps(combined.values(), lat, lng);
+    farLightCachedDataRef.current = lights;
+    field.setFarBuildingLights(lights);
+    field.setFarLamps(lamps);
+    return { lights, lamps };
   };
   /** 먼 도시(24~330 km) 불빛 점: 밤 불빛 지도와 건물 좌표 원점(bldCenterRef)이 같을 때만 다시 만듭니다. */
   const cityLightKeyRef = useRef('');
@@ -371,7 +382,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const map = fullLightMap();
     if (!field || !map) return;
     // 건물 불빛 타일이 이미 읽힌 곳은 틈 메우기 점을 비웁니다 — 읽힌 타일 수가 바뀌면 다시 만듭니다.
-    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightLoadingRef.current ? 'loading' : farLightTilesRef.current.size}|${farTilesRef.current.size}`;
+    const cachedSil = farLightCachedDataRef.current?.silCount ?? 0;
+    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightLoadingRef.current ? 'loading' : `${farLightTilesRef.current.size}:${cachedSil}`}|${farTilesRef.current.size}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
     // 실제 건물 불빛(읽힌 타일의 건물 위치)이 있는 곳은 비웁니다. 타일 단위가 아니라 600 m 칸의 건물 수로 판단합니다 —
@@ -385,6 +397,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const kk = Math.floor(e / CELL) * 100003 + Math.floor(s2 / CELL);
           occ.set(kk, (occ.get(kk) ?? 0) + 1);
         }
+      }
+    }
+    if (occ.size === 0 && farLightCachedDataRef.current && farLightCachedDataRef.current.silCount > 0) {
+      const sil = farLightCachedDataRef.current.silPositions;
+      const nSil = farLightCachedDataRef.current.silCount;
+      for (let i = 0; i < nSil; i++) {
+        const e = sil[i * 12];
+        const s2 = sil[i * 12 + 2];
+        const kk = Math.floor(e / CELL) * 100003 + Math.floor(s2 / CELL);
+        occ.set(kk, (occ.get(kk) ?? 0) + 1);
       }
     }
     const isCovered = occ.size === 0 ? undefined : (e: number, s2: number) => (occ.get(Math.floor(e / CELL) * 100003 + Math.floor(s2 / CELL)) ?? 0) >= 2;
@@ -3834,6 +3856,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       farLightLocKeyRef,
       farLightAbortRef,
       farLightTilesRef,
+      farLightCachedDataRef,
       farLightApplyAtRef,
       rendererRef,
       eyeHeightRef,
@@ -4685,6 +4708,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           if (farLightLocKeyRef.current && farLightLocKeyRef.current !== key) {
             farLightAbortRef.current?.abort();
             farLightTilesRef.current = new Map();
+            farLightCachedDataRef.current = null;
             farLightLocKeyRef.current = '';
             farLightLoadingRef.current = false;
             buildingFieldRef.current.setFarBuildingLights(null);

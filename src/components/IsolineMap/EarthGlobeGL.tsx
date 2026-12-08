@@ -12,10 +12,11 @@ import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Renderer, loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
 import { setGlobeAsset, resetGlobeAssets, type GlobeAssetName } from './globeAssetStatus';
-import { unzlibSync } from 'fflate';
+import { unzlibSync, gzipSync, gunzipSync } from 'fflate';
 import { BASE_DEM_PNG_B64 } from '../../utils/terrain/baseDemData';
 import { LAND_SDF_PNG_B64 } from '../../utils/terrain/landMaskData';
 import { fromBase64, getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../../utils/binaryCache';
 import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale';
 import type { NightLights } from '../../utils/buildings/cityLightMap';
 import {
@@ -34,6 +35,8 @@ import {
   nativeBuildNightTextureAsync,
   nativeDecodePngRgbaSync,
   nativeDecodePngRgbaAsync,
+  nativeGzipAsync,
+  nativeGunzipAsync,
 } from '../../../modules/native-bake';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders';
@@ -468,12 +471,37 @@ function finishNightTexture(rgba: Uint8Array, dw: number, dh: number): THREE.Dat
   return tex;
 }
 
+const EARTH_TERRAIN_CACHE_MAGIC = 0x31525445; // 'ETR1'
+
 async function getEarthTerrainGeometryAsync(dem: DecodedDem, lm: DecodedLandMask | null): Promise<THREE.BufferGeometry> {
   if (cachedSphereGeo) return cachedSphereGeo;
   const geo = new THREE.SphereGeometry(1, 360, 180);
   await yieldFrame();
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const count = pos.count;
+  try {
+    const compressed = await readAuxBinaryCache('earth_terrain_v1');
+    if (compressed && compressed.byteLength > 0) {
+      const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
+      if (raw.byteLength === 8 + count * 10 * 4) {
+        const aligned = raw.byteOffset % 4 === 0
+          ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
+          : new Uint8Array(raw).buffer;
+        const hdr = new Uint32Array(aligned, 0, 2);
+        if (hdr[0] === EARTH_TERRAIN_CACHE_MAGIC && hdr[1] === count) {
+          let off = 8;
+          const take = (n: number) => { const a = new Float32Array(aligned, off, n); off += n * 4; return a; };
+          geo.setAttribute('position', new THREE.BufferAttribute(take(count * 3), 3));
+          geo.setAttribute('normal', new THREE.BufferAttribute(take(count * 3), 3));
+          geo.setAttribute('aSphereNormal', new THREE.BufferAttribute(take(count * 3), 3));
+          geo.setAttribute('aElev', new THREE.BufferAttribute(take(count), 1));
+          cachedSphereGeo = geo;
+          return geo;
+        }
+      }
+    }
+  } catch { /* fallback to compute */ }
+
   const idxAttr = geo.index;
   if (idxAttr && pos.array instanceof Float32Array) {
     const idxU32 = idxAttr.array instanceof Uint32Array ? idxAttr.array : Uint32Array.from(idxAttr.array);
@@ -491,23 +519,73 @@ async function getEarthTerrainGeometryAsync(dem: DecodedDem, lm: DecodedLandMask
       idxIn: idxU32,
     });
     if (nativeMesh) {
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nativeMesh.positions), 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nativeMesh.normals), 3));
-      geo.setAttribute('aSphereNormal', new THREE.BufferAttribute(new Float32Array(nativeMesh.sphereNormals), 3));
-      geo.setAttribute('aElev', new THREE.BufferAttribute(new Float32Array(nativeMesh.elevAttr), 1));
+      const positions = new Float32Array(nativeMesh.positions);
+      const normals = new Float32Array(nativeMesh.normals);
+      const sphereNormals = new Float32Array(nativeMesh.sphereNormals);
+      const elevAttr = new Float32Array(nativeMesh.elevAttr);
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geo.setAttribute('aSphereNormal', new THREE.BufferAttribute(sphereNormals, 3));
+      geo.setAttribute('aElev', new THREE.BufferAttribute(elevAttr, 1));
       cachedSphereGeo = geo;
+      void (async () => {
+        try {
+          const outBuf = new ArrayBuffer(8 + count * 10 * 4);
+          const h = new Uint32Array(outBuf, 0, 2);
+          h[0] = EARTH_TERRAIN_CACHE_MAGIC;
+          h[1] = count;
+          let off = 8;
+          const put = (a: Float32Array) => { new Float32Array(outBuf, off, a.length).set(a); off += a.length * 4; };
+          put(positions); put(normals); put(sphereNormals); put(elevAttr);
+          const raw = new Uint8Array(outBuf);
+          const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
+          writeAuxBinaryCache('earth_terrain_v1', gz);
+        } catch { /* ignore */ }
+      })();
       return geo;
     }
   }
   return getEarthTerrainGeometry(dem, lm);
 }
 
+async function readEarthNightTexDiskCache(): Promise<THREE.DataTexture | null> {
+  try {
+    const compressed = await readAuxBinaryCache('earth_night_2048_v1');
+    if (!compressed || compressed.byteLength === 0) return null;
+    const gray = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
+    if (gray.byteLength !== 2048 * 1024) return null;
+    const rgba = new Uint8Array(2048 * 1024 * 4);
+    for (let i = 0; i < 2048 * 1024; i++) {
+      const v = gray[i];
+      const o = i * 4;
+      rgba[o] = v; rgba[o + 1] = v; rgba[o + 2] = v; rgba[o + 3] = 255;
+    }
+    return finishNightTexture(rgba, 2048, 1024);
+  } catch {
+    return null;
+  }
+}
+
 async function buildNightTextureAsync(m: NightLights): Promise<THREE.DataTexture> {
   const dw = 2048;
   const dh = 1024;
+  const diskTex = await readEarthNightTexDiskCache();
+  if (diskTex) return diskTex;
+  if (!m.data || m.data.length === 0) {
+    const full = await loadNightLights();
+    if (full && full.data.length > 0) m = full;
+  }
   const nativeRgba = await nativeBuildNightTextureAsync(m.w, m.h, dw, dh, m.data);
-  if (nativeRgba) return finishNightTexture(nativeRgba, dw, dh);
-  return buildNightTexture(m);
+  const rgba = nativeRgba ?? (buildNightTexture(m).image.data as Uint8Array);
+  void (async () => {
+    try {
+      const gray = new Uint8Array(dw * dh);
+      for (let i = 0; i < dw * dh; i++) gray[i] = rgba[i * 4];
+      const gz = (await nativeGzipAsync(gray)) ?? gzipSync(gray);
+      writeAuxBinaryCache('earth_night_2048_v1', gz);
+    } catch { /* ignore */ }
+  })();
+  return finishNightTexture(rgba, dw, dh);
 }
 
 function buildNightTexture(m: NightLights): THREE.DataTexture {
@@ -1055,7 +1133,22 @@ export const EarthGlobeGL: React.FC<Props> = ({
           renderNow();
         }
       }),
-      (getCachedNightLights() ? Promise.resolve(getCachedNightLights()) : loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; })).then(async (nl) => {
+      readEarthNightTexDiskCache().then(async (diskTex) => {
+        if (diskTex) {
+          setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
+          if (matRef.current === mat) {
+            mat.uniforms.uNightTex.value = diskTex;
+            mat.uniforms.uNightValid.value = 1;
+            renderNow();
+          } else {
+            diskTex.dispose();
+          }
+          return;
+        }
+        const cached = getCachedNightLights();
+        const nl = (cached && cached.data.length > 0)
+          ? cached
+          : await loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; });
         if (nl) setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
         if (nl && matRef.current === mat) {
           const nightTex = await buildNightTextureAsync(nl);
