@@ -7,6 +7,7 @@ import React, { useMemo, useRef } from 'react';
 import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import { CHIP_MIN_H } from './GlassChip';
 import { GlassSurface, glassTextShadow } from './GlassSurface';
+import { useGlassInk } from './useGlassTone';
 import { ACTIVE_CHIP_TEXT, TEXT } from '../../theme/glassTokens';
 import { mono as monoFont } from '../../theme/tokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -79,6 +80,7 @@ export const ZoomDialPill: React.FC<Props> = ({
   );
 
   // 배율 변화에 따라 눈금 밝기 위상이 흐르듯 움직이도록 계산
+  const ink = useGlassInk();
   const phase = ((magnification - minMag) * 5) % 1;
   const isZoomed = magnification > 1.05;
 
@@ -92,7 +94,7 @@ export const ZoomDialPill: React.FC<Props> = ({
         style={[
           styles.tick,
           major ? styles.tickMajor : styles.tickMinor,
-          { opacity: alpha },
+          { opacity: alpha, backgroundColor: ink.text },
         ]}
       />
     );
@@ -118,8 +120,9 @@ export const ZoomDialPill: React.FC<Props> = ({
           numberOfLines={1}
           style={[
             styles.valueText,
-            { color: isZoomed ? ACTIVE_CHIP_TEXT : TEXT },
+            { color: isZoomed ? ink.accent : ink.text },
             glassTextShadow,
+            { textShadowColor: ink.shadow.color },
           ]}
         >
           {`${magnification.toFixed(1)}×`}

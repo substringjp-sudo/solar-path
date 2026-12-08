@@ -12,10 +12,9 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { BookmarkPlus, Camera } from 'lucide-react-native';
 import { OverlayButton } from '../ui';
-import { mono, radius } from '../../theme/tokens';
+import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
 import type { SavedScene } from '../../utils/ui/savedScenes';
-import { makeStyles, useThemeColors } from '../../theme/useTheme';
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -39,7 +38,6 @@ interface Props {
 export const SCENE_CHIPS_SHOWN = 2;
 
 export const SceneBar: React.FC<Props> = ({ language, scenes, onSave, onOpen, onAll, onShoot, boxed = false }) => {
-  const DARK = useThemeColors(); const styles = useStyles();
   const recent = scenes.slice(0, SCENE_CHIPS_SHOWN);
   return (
     <View style={[styles.row, boxed && styles.boxed]}>
@@ -81,7 +79,7 @@ export const SceneBar: React.FC<Props> = ({ language, scenes, onSave, onOpen, on
   );
 };
 
-const useStyles = makeStyles((DARK) => ({
+const styles = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   boxed: {
     paddingHorizontal: 8, paddingVertical: 6,
@@ -94,4 +92,4 @@ const useStyles = makeStyles((DARK) => ({
   chip: { width: 'auto', maxWidth: 120, height: 28, paddingHorizontal: 8, flexShrink: 1 },
   allBtn: { width: 'auto', height: 28, paddingHorizontal: 8, flexShrink: 0 },
   chipText: { fontSize: 11, fontWeight: '700', color: DARK.text },
-}));
+});

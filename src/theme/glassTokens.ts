@@ -138,7 +138,7 @@ export function shellInk(c: Palette, scheme: Scheme): GlassInk {
     flatBorder: c.text,
     frostBg: c.panel,
     frostBorder: c.text,
-    activeBg: c.accentSoft,
-    activeBorder: c.accentLine,
+    activeBg: scheme === 'light' ? '#DFF2FE' : '#173047',
+    activeBorder: c.accent,
   };
 }

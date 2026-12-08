@@ -705,8 +705,8 @@ export const MapPicker = ({
                 style={[styles.saveBtn, { backgroundColor: color.accent, borderColor: color.text }]}
                 onPress={handleSaveLocation}
               >
-                <Save size={15} color={color.accent} />
-                <Text style={[styles.saveBtnText, { color: color.accent }]}>
+                <Save size={15} color={color.onAccent} />
+                <Text style={[styles.saveBtnText, { color: color.onAccent }]}>
                   {L3(language, '장소 저장', 'Save', '保存')}
                 </Text>
               </PressScale>

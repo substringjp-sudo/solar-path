@@ -22,6 +22,8 @@ import type { LearnEntry } from '../utils/ui/learnSections';
 import { springTo } from '../theme/motion';
 import { ModeStrip } from './glass/ModeStrip';
 import { modeList } from '../utils/ui/modeStrip';
+import { useThemeColors } from '../theme/useTheme';
+import { RING } from '../theme/glassTokens';
 
 interface TabNavigatorProps {
   activeTab: AppTab;
@@ -66,6 +68,7 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
   isSuspended = false,
   isCameraOverlayActive = false,
 }) => {
+  const color = useThemeColors();
   const { width } = Dimensions.get('window');
 
   const activeIndex = TAB_ORDER.indexOf(activeTab);
@@ -183,7 +186,7 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
           style={[styles.page, { width, backgroundColor: theme.bg, paddingTop: contentInsetTop('learn') }]}
         >
           {learnEl}
-          <View style={styles.dataBottomBar}>
+          <View style={[styles.dataBottomBar, { backgroundColor: color.panel, borderTopWidth: RING.thin, borderTopColor: color.text }]}>
             <ModeStrip
               mode="data"
               modes={learnModes}
@@ -245,6 +248,5 @@ const styles = StyleSheet.create({
     bottom: 0,
     paddingTop: 6,
     paddingBottom: 6,
-    backgroundColor: 'rgba(12, 16, 26, 0.9)',
   },
 });

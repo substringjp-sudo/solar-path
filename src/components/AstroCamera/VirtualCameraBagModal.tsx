@@ -10,6 +10,7 @@ import { Aperture, Camera, Check, Film, Layers, RotateCcw, Sliders, X } from 'lu
 import { GlassChip } from '../glass/GlassChip';
 import { OverlayButton } from '../ui';
 import { color as DARK, mono, radius } from '../../theme/tokens';
+import { ForceScheme } from '../../theme/useTheme';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import {
@@ -200,6 +201,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <ForceScheme scheme="dark">
       <View style={styles.fill}>
         <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} />
         <View style={styles.sheet}>
@@ -569,6 +571,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
           </ScrollView>
         </View>
       </View>
+      </ForceScheme>
     </Modal>
   );
 };

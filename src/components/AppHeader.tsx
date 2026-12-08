@@ -40,7 +40,7 @@ import { GlassSurface, glassTextShadow } from './glass/GlassSurface';
 import { TEXT as TEXT_DARK, SHELL_BORDER, RING } from '../theme/glassTokens';
 import { useGlassInk } from './glass/useGlassTone';
 import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/ui/headerLayout';
-import { makeStyles, useThemeColors } from '../theme/useTheme';
+import { ForceScheme, makeStyles, useThemeColors } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
 
 /** 앱의 최상위 화면. 데이터(-1 왼쪽) · 하늘(메인). */
@@ -158,7 +158,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     ) : <View />;
   };
 
-  return (
+  const headerEl = (
     <View style={styles.header} pointerEvents="box-none">
       <View style={styles.headerTop} pointerEvents="box-none">
         {renderLeft()}
@@ -272,6 +272,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       </View>
     </View>
   );
+  return showCamera ? <ForceScheme scheme="dark">{headerEl}</ForceScheme> : headerEl;
 };
 
 const useStyles = makeStyles((color) => ({

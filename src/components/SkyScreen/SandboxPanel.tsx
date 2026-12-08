@@ -15,7 +15,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { LocateFixed } from 'lucide-react-native';
 import { OverlayButton } from '../ui';
-import { mono, radius } from '../../theme/tokens';
+import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
 import { MoveStick, ViewReadout } from './SandboxDials';
 import type { ViewAzEl } from '../../utils/ui/sandboxDials';
@@ -24,7 +24,6 @@ import type { LatLon } from '../../utils/ui/joystickDriver';
 import { loadBar, type LoadBar, type LoadProgress } from '../../utils/perf/loadProgress';
 import { distanceM } from '../../utils/terrain/geoMove';
 import { useJoystickDriver, type DriverHost } from '../../hooks/useJoystickDriver';
-import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { RING } from '../../theme/glassTokens';
 
 /** 먼 건물 받기 상태(계획 6). loading 중엔 진행, done 이면 결과, off 는 건물 레이어가 꺼져 있거나 지형이 아직 없음. */
@@ -85,7 +84,6 @@ const sameBar = (a: LoadBar | null, b: LoadBar | null) => a === b || (!!a && !!b
 
 /** 멈춘 뒤 주변(건물)을 받는 진행 막대. 장면이 알려 주는 진행(`getLoad`)을 4 번/초 읽고, 글이 바뀔 때만 다시 그립니다. */
 const LoadBarView: React.FC<{ language: 'ko' | 'en' | 'ja'; getLoad: () => LoadProgress | null }> = ({ language, getLoad }) => {
-  const DARK = useThemeColors(); const styles = useStyles();
   const get = React.useRef(getLoad);
   get.current = getLoad;
   const [bar, setBar] = React.useState<LoadBar | null>(null);
@@ -117,7 +115,6 @@ const LoadBarView: React.FC<{ language: 'ko' | 'en' | 'ja'; getLoad: () => LoadP
 };
 
 export const SandboxPanel: React.FC<Props> = ({ language, eyeHeightM, onEyeHeight, mode, onMode, drive, awayM, home, onHome, getView, getLoad, far, activeTool = 'move' }) => {
-  const DARK = useThemeColors(); const styles = useStyles();
   // 이동 방향 기준: 켜짐 = 시선 기준(손잡이 위 = 지금 보는 방향, 처음 값), 꺼짐 = 북 기준(손잡이 위 = 북). 시선을 못 읽는 장면이면 북 기준으로만 움직입니다.
   const [rel, setRel] = React.useState(true);
   const ref: HeadingRef = rel && getView ? 'view' : 'compass';
@@ -213,7 +210,7 @@ export const SandboxPanel: React.FC<Props> = ({ language, eyeHeightM, onEyeHeigh
   );
 };
 
-const useStyles = makeStyles((DARK) => ({
+const styles = StyleSheet.create({
   wrap: { gap: 6 },
   toolCard: {
     backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin,
@@ -265,4 +262,4 @@ const useStyles = makeStyles((DARK) => ({
   awayText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.danger },
   homeBtn: { width: 'auto', minWidth: 72, paddingHorizontal: 8, flexDirection: 'row', gap: 4, flexShrink: 0 },
   homeText: { fontSize: 11, fontWeight: '700', color: DARK.accent },
-}));
+});

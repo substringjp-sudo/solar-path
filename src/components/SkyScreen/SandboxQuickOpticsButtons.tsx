@@ -23,8 +23,10 @@ import {
   Sunset,
 } from 'lucide-react-native';
 import { GlassSurface } from '../glass/GlassSurface';
+import { useGlassInk } from '../glass/useGlassTone';
+import type { GlassInk } from '../../theme/glassTokens';
 import { MiniFilterRingIcon, MiniLensBarrelIcon } from '../AstroCamera/CameraLensZoomSection';
-import { color as DARK, mono } from '../../theme/tokens';
+import { mono } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/ui/i18n';
 import {
   toggleFrontFilter,
@@ -39,91 +41,91 @@ type QuickMenu = 'lens' | 'filter' | 'film' | null;
 const EFFECT_LENS_ITEMS: ReadonlyArray<{
   id: OpticalLensMount;
   label: (lang: Language) => string;
-  renderIcon: (active: boolean) => React.ReactNode;
+  renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
   {
     id: 'standard',
     label: lang => L3(lang, '표준', 'Std', '標準'),
-    renderIcon: a => <Aperture size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Aperture size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'scheimpflug',
     label: lang => L3(lang, '틸트', 'Tilt', 'チルト'),
-    renderIcon: a => <Layers size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Layers size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'dolly',
     label: lang => L3(lang, '원근압축', 'Dolly', '圧縮'),
-    renderIcon: a => <Maximize2 size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Maximize2 size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'anamorphic',
     label: lang => L3(lang, '아나모픽', 'Anamorp', 'アナモル'),
-    renderIcon: a => <MoveHorizontal size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <MoveHorizontal size={14} color={a ? ink.accent : ink.text} />,
   },
 ];
 
 const QUICK_FILTER_ITEMS: ReadonlyArray<{
   id: FrontFilterId;
   label: (lang: Language) => string;
-  renderIcon: (active: boolean) => React.ReactNode;
+  renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
   {
     id: 'gnd',
     label: () => 'GND',
-    renderIcon: a => <Contrast size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Contrast size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'cpl',
     label: () => 'CPL',
-    renderIcon: a => <Disc size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Disc size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'nd1000',
     label: () => 'ND1000',
-    renderIcon: a => <SunDim size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <SunDim size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'dehaze',
     label: lang => L3(lang, '연무', 'Dehaze', '霞'),
-    renderIcon: a => <Droplets size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Droplets size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'proMist',
     label: () => 'Mist',
-    renderIcon: a => <Sparkles size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Sparkles size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'astroClear',
     label: lang => L3(lang, '광해컷', 'Astro', '光害'),
-    renderIcon: a => <Stars size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Stars size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'ghostClean',
     label: lang => L3(lang, '고스트', 'Ghost', 'ゴースト'),
-    renderIcon: a => <Shield size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Shield size={14} color={a ? ink.accent : ink.text} />,
   },
 ];
 
 const QUICK_FILM_ITEMS: ReadonlyArray<{
   id: FilmBackMode;
   label: (lang: Language) => string;
-  renderIcon: (active: boolean) => React.ReactNode;
+  renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
   {
     id: 'natural',
     label: lang => L3(lang, '표준', 'Natural', '標準'),
-    renderIcon: a => <CircleDot size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <CircleDot size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'sunsetWb',
     label: lang => L3(lang, '노을', 'Sunset', '夕焼'),
-    renderIcon: a => <Sunset size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Sunset size={14} color={a ? ink.accent : ink.text} />,
   },
   {
     id: 'monoZone',
     label: lang => L3(lang, '흑백', 'B&W', '白黒'),
-    renderIcon: a => <Contrast size={14} color={a ? DARK.accent : DARK.text} />,
+    renderIcon: (a, ink) => <Contrast size={14} color={a ? ink.accent : ink.text} />,
   },
 ];
 
@@ -147,6 +149,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   isLowSpec = false,
 }) => {
   const [openMenu, setOpenMenu] = useState<QuickMenu>(null);
+  const ink = useGlassInk();
 
   const lensActive = !isLowSpec && (gearBag.lensMount !== 'standard' || gearBag.verticalShift);
   const filterActive = gearBag.frontFilters.length > 0;
@@ -195,7 +198,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                   >
                     <View style={styles.miniCircleBtn}>
                       <GlassSurface blurred style={StyleSheet.absoluteFill} />
-                      <RotateCcw size={13} color={DARK.textDim} />
+                      <RotateCcw size={13} color={ink.textDim} />
                     </View>
                     <Text style={styles.itemLabel} numberOfLines={1}>
                       {L3(language, '초기화', 'Reset', '戻す')}
@@ -214,7 +217,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                     >
                       <View style={styles.miniCircleBtn}>
                         <GlassSurface active={active} blurred style={StyleSheet.absoluteFill} />
-                        {item.renderIcon(active)}
+                        {item.renderIcon(active, ink)}
                       </View>
                       <Text style={[styles.itemLabel, active && styles.itemLabelActive]} numberOfLines={1}>
                         {item.label(language)}
@@ -240,8 +243,8 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
             <GlassSurface active={openMenu === 'filter' || filterActive} style={StyleSheet.absoluteFill} />
             <MiniFilterRingIcon active={openMenu === 'filter' || filterActive} />
             {gearBag.frontFilters.length > 0 && (
-              <View style={styles.countBadge}>
-                <Text style={styles.countBadgeText}>{gearBag.frontFilters.length}</Text>
+              <View style={[styles.countBadge, { backgroundColor: ink.accent }]}>
+                <Text style={[styles.countBadgeText, { color: ink.onAccent }]}>{gearBag.frontFilters.length}</Text>
               </View>
             )}
           </Pressable>
@@ -262,7 +265,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                 >
                   <View style={styles.miniCircleBtn}>
                     <GlassSurface blurred style={StyleSheet.absoluteFill} />
-                    <RotateCcw size={13} color={DARK.textDim} />
+                    <RotateCcw size={13} color={ink.textDim} />
                   </View>
                   <Text style={styles.itemLabel} numberOfLines={1}>
                     {L3(language, '초기화', 'Reset', '戻す')}
@@ -281,7 +284,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                   >
                     <View style={styles.miniCircleBtn}>
                       <GlassSurface active={active} blurred style={StyleSheet.absoluteFill} />
-                      {f.renderIcon(active)}
+                      {f.renderIcon(active, ink)}
                     </View>
                     <Text style={[styles.itemLabel, active && styles.itemLabelActive]} numberOfLines={1}>
                       {f.label(language)}
@@ -304,7 +307,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
             style={styles.circleBtn}
           >
             <GlassSurface active={openMenu === 'film' || filmActive} style={StyleSheet.absoluteFill} />
-            <Film size={15} color={openMenu === 'film' || filmActive ? DARK.accent : DARK.text} />
+            <Film size={15} color={openMenu === 'film' || filmActive ? ink.accent : ink.text} />
           </Pressable>
 
           {openMenu === 'film' && (
@@ -323,7 +326,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                 >
                   <View style={styles.miniCircleBtn}>
                     <GlassSurface blurred style={StyleSheet.absoluteFill} />
-                    <RotateCcw size={13} color={DARK.textDim} />
+                    <RotateCcw size={13} color={ink.textDim} />
                   </View>
                   <Text style={styles.itemLabel} numberOfLines={1}>
                     {L3(language, '초기화', 'Reset', '戻す')}
@@ -342,7 +345,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                   >
                     <View style={styles.miniCircleBtn}>
                       <GlassSurface active={active} blurred style={StyleSheet.absoluteFill} />
-                      {item.renderIcon(active)}
+                      {item.renderIcon(active, ink)}
                     </View>
                     <Text style={[styles.itemLabel, active && styles.itemLabelActive]} numberOfLines={1}>
                       {item.label(language)}
@@ -402,11 +405,14 @@ const styles = StyleSheet.create({
     fontFamily: mono,
     fontSize: 9,
     fontWeight: '600',
-    color: DARK.textDim,
+    color: '#F1F5F9',
     textAlign: 'center',
+    textShadowColor: 'rgba(0,0,0,0.75)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   itemLabelActive: {
-    color: DARK.accent,
+    color: '#38BDF8',
     fontWeight: '800',
   },
   countBadge: {
@@ -416,7 +422,6 @@ const styles = StyleSheet.create({
     minWidth: 13,
     height: 13,
     borderRadius: 6.5,
-    backgroundColor: DARK.accent,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 2,
@@ -425,6 +430,5 @@ const styles = StyleSheet.create({
     fontFamily: mono,
     fontSize: 8.5,
     fontWeight: '800',
-    color: DARK.onAccent,
   },
 });

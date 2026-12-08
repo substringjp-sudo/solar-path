@@ -6,8 +6,10 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { CloudAlert } from 'lucide-react-native';
 import { color, radius, space } from '../../theme/tokens';
+import { useThemeColors } from '../../theme/useTheme';
 import { TEXT } from '../../theme/glassTokens';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';
+import { useGlassInk } from '../glass/useGlassTone';
 import { L3, type Language } from '../../utils/ui/i18n';
 import type { AstroWindowAnalysis } from '../../utils/astronomy/astroForecast';
 
@@ -25,12 +27,15 @@ export const AstroForecastBanner: React.FC<AstroForecastBannerProps> = ({
   durationSec,
   language,
 }) => {
+  const ink = useGlassInk();
+  const c = useThemeColors();
+  const lr = ink.lineRGB.map(Math.round).join(',');
   if (!analysis || !analysis.hasData) {
     return (
       <GlassSurface style={styles.forecastCard}>
         <View style={styles.forecastRow}>
-          <CloudAlert size={13} color={color.moon} />
-          <Text style={styles.forecastText}>
+          <CloudAlert size={13} color={c.moon} />
+          <Text style={[styles.forecastText, { color: ink.text, textShadowColor: ink.shadow.color }]}>
             {L3(language, '야간 구름 예보 계산 중…', 'Analyzing night cloud window…', '夜間雲予報を計算中…')}
           </Text>
         </View>
@@ -40,10 +45,10 @@ export const AstroForecastBanner: React.FC<AstroForecastBannerProps> = ({
 
   const riskColor =
     analysis.interferenceRisk === 'low'
-      ? color.success
+      ? c.success
       : analysis.interferenceRisk === 'moderate'
-        ? color.warning
-        : color.danger;
+        ? c.warning
+        : c.danger;
 
   const layerText =
     analysis.worstLayer === 'low'
@@ -91,19 +96,19 @@ export const AstroForecastBanner: React.FC<AstroForecastBannerProps> = ({
     <GlassSurface style={styles.forecastCard}>
       <View style={styles.forecastRow}>
         <View style={[styles.riskDot, { backgroundColor: riskColor }]} />
-        <Text style={styles.forecastText} numberOfLines={1}>
+        <Text style={[styles.forecastText, { color: ink.text, textShadowColor: ink.shadow.color }]} numberOfLines={1}>
           {headline}
         </Text>
       </View>
       {analysis.series.length > 0 && (
-        <View style={styles.timelineBarWrap}>
+        <View style={[styles.timelineBarWrap, { backgroundColor: `rgba(${lr},0.08)` }]}>
           <View style={styles.timelineSegments}>
             {analysis.series.map((pt, i) => {
               const barColor =
                 pt.effectiveBlockPct >= 35
-                  ? color.danger
+                  ? c.danger
                   : pt.effectiveBlockPct >= 15
-                    ? color.warning
+                    ? c.warning
                     : 'rgba(165, 180, 252, 0.28)';
               const h = Math.max(2, Math.round((pt.effectiveBlockPct / 100) * 10));
               return (
@@ -113,7 +118,7 @@ export const AstroForecastBanner: React.FC<AstroForecastBannerProps> = ({
               );
             })}
           </View>
-          <View style={[styles.exposureBracket, { width: `${Math.round(exposureFrac * 100)}%` }]} />
+          <View style={[styles.exposureBracket, { width: `${Math.round(exposureFrac * 100)}%`, borderColor: c.moon }]} />
         </View>
       )}
     </GlassSurface>

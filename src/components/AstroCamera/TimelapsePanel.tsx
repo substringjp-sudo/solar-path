@@ -11,6 +11,7 @@ import { X } from 'lucide-react-native';
 import Svg, { Polyline } from 'react-native-svg';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';
+import { useGlassInk } from '../glass/useGlassTone';
 import { ValueDialStrip } from '../glass/ValueDialStrip';
 import { TEXT, RING } from '../../theme/glassTokens';
 import { mono, radius } from '../../theme/tokens';
@@ -89,6 +90,8 @@ export const timelapseChipLabel = (plan: TimelapsePlan, l: Language): string => 
 };
 
 export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, language, events, nowMs, tzHours, peak = null, lowCloud = null, sunAltAt = null, onPreview, onStart, startLabel, initialPlan = null, onPlanChange, onClose, onSummaryChange }) => {
+  const ink = useGlassInk();
+  const lr = ink.lineRGB.map(Math.round).join(',');
   const [totalMin, setTotalMin] = useState<DurationMinChoice>(() => (
     initialPlan?.totalMin ?? 60
   ));
@@ -164,9 +167,9 @@ export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, langu
   );
   const body = (
     <>
-      <Text style={styles.label}>{L3(language, '종류', 'TYPE', '種類')}</Text>
+      <Text style={[styles.label, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, '종류', 'TYPE', '種類')}</Text>
       {chipsOf(KINDS, v => kind === v, setKind, v => kindLabel(v, language), v => `tl-kind-${v}`)}
-      <Text style={styles.note}>{kindDesc(kind, language)}</Text>
+      <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{kindDesc(kind, language)}</Text>
       <View style={{ marginTop: 6 }}>
         <ValueDialStrip
           testID="tl-duration-dial"
@@ -187,39 +190,39 @@ export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, langu
           onSelect={setVideoSec}
         />
       </View>
-      <View testID="tl-card" style={styles.card}>
+      <View testID="tl-card" style={[styles.card, { backgroundColor: `rgba(${lr},0.06)` }]}>
         <View style={styles.cellRow}>
           {cells.map(c => (
-            <View key={c.label} style={styles.cell}>
-              <Text style={styles.cellLabel}>{c.label}</Text>
-              <Text style={styles.cellValue}>{c.value}</Text>
+            <View key={c.label} style={[styles.cell, { backgroundColor: `rgba(${lr},0.08)` }]}>
+              <Text style={[styles.cellLabel, { color: ink.text, textShadowColor: ink.shadow.color }]}>{c.label}</Text>
+              <Text style={[styles.cellValue, { color: ink.text, textShadowColor: ink.shadow.color }]}>{c.value}</Text>
             </View>
           ))}
         </View>
-        <Text style={styles.summary}>{`${L3(language, '시작', 'Start', '開始')} ${clockLabel(startShown, tzHours)} · ${L3(language, '촬영', 'Shoot', '撮影')} ${totalMin}${L3(language, '분', ' min', '分')} · ${L3(language, '저장 약', 'About', '保存 約')} ${plan.estimateMB} MB`}</Text>
+        <Text style={[styles.summary, { color: ink.text, textShadowColor: ink.shadow.color }]}>{`${L3(language, '시작', 'Start', '開始')} ${clockLabel(startShown, tzHours)} · ${L3(language, '촬영', 'Shoot', '撮影')} ${totalMin}${L3(language, '분', ' min', '分')} · ${L3(language, '저장 약', 'About', '保存 約')} ${plan.estimateMB} MB`}</Text>
         {expo && expo.line ? (
           <View style={styles.expoRow}>
             <Svg width={120} height={24} accessibilityLabel={L3(language, '예측 노출 곡선', 'Predicted exposure curve', '予測露出カーブ')}>
-              <Polyline points={expo.line} fill="none" stroke={TEXT} strokeWidth={2} />
+              <Polyline points={expo.line} fill="none" stroke={ink.text} strokeWidth={2} />
             </Svg>
-            <Text style={styles.expoText}>{`${L3(language, '밝기', 'Light', '明るさ')} ${expo.total > 0 ? '+' : '−'}${Math.abs(expo.total).toFixed(1)}${L3(language, '단', ' stops', '段')} · ${L3(language, '맑은 하늘 기준 어림', 'clear-sky estimate', '快晴の目安')}`}</Text>
+            <Text style={[styles.expoText, { color: ink.text, textShadowColor: ink.shadow.color }]}>{`${L3(language, '밝기', 'Light', '明るさ')} ${expo.total > 0 ? '+' : '−'}${Math.abs(expo.total).toFixed(1)}${L3(language, '단', ' stops', '段')} · ${L3(language, '맑은 하늘 기준 어림', 'clear-sky estimate', '快晴の目安')}`}</Text>
           </View>
         ) : null}
         {lowCloud && kind === 'plain' ? (
-          <Text style={styles.lowCloudLine}>{`${L3(language, '낮은 구름 두꺼움', 'Low cloud thick', '低い雲が厚い')} ${windowLabel(lowCloud.fromMs, lowCloud.toMs, tzHours)}`}</Text>
+          <Text style={[styles.lowCloudLine, { color: ink.text, textShadowColor: ink.shadow.color }]}>{`${L3(language, '낮은 구름 두꺼움', 'Low cloud thick', '低い雲が厚い')} ${windowLabel(lowCloud.fromMs, lowCloud.toMs, tzHours)}`}</Text>
         ) : null}
         {peak && kind === 'plain' ? (
-          <Text style={styles.peakLine}>{`${L3(language, '가장 붉을 때', 'Reddest', '最も赤い時')} ${windowLabel(peak.fromMs, peak.toMs, tzHours)}`}</Text>
+          <Text style={[styles.peakLine, { color: ink.text, textShadowColor: ink.shadow.color }]}>{`${L3(language, '가장 붉을 때', 'Reddest', '最も赤い時')} ${windowLabel(peak.fromMs, peak.toMs, tzHours)}`}</Text>
         ) : null}
         {plan.clamped === 'interval' ? (
-          <Text style={styles.note}>{L3(language, '간격이 너무 짧아 2초로 맞췄어요. 영상이 조금 짧아져요.', 'Interval raised to 2 s, so the video comes out shorter.', '間隔が短すぎるため2秒にしました。動画は少し短くなります。')}</Text>
+          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, '간격이 너무 짧아 2초로 맞췄어요. 영상이 조금 짧아져요.', 'Interval raised to 2 s, so the video comes out shorter.', '間隔が短すぎるため2秒にしました。動画は少し短くなります。')}</Text>
         ) : null}
         {kind === 'stacked' ? (
-          <Text style={styles.note}>{L3(language, `${plan.stackSize}장씩 합쳐 ${plan.savedFrames}장을 앨범에 저장해요. 찍은 원본은 합친 뒤 지워요.`, `Every ${plan.stackSize} shots merge into one; ${plan.savedFrames} images go to your album. The raw shots are discarded after merging.`, `${plan.stackSize}枚ずつ合成して${plan.savedFrames}枚をアルバムに保存します。元の写真は合成後に消します。`)}</Text>
+          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, `${plan.stackSize}장씩 합쳐 ${plan.savedFrames}장을 앨범에 저장해요. 찍은 원본은 합친 뒤 지워요.`, `Every ${plan.stackSize} shots merge into one; ${plan.savedFrames} images go to your album. The raw shots are discarded after merging.`, `${plan.stackSize}枚ずつ合成して${plan.savedFrames}枚をアルバムに保存します。元の写真は合成後に消します。`)}</Text>
         ) : kind === 'trail' ? (
-          <Text style={styles.note}>{L3(language, `찍을 때마다 겹친 누적 그림 ${plan.savedFrames}장을 앨범에 저장해요. 마지막 장이 별 일주 사진이에요.`, `A cumulative image is saved to your album after every shot (${plan.savedFrames}); the last one is the star-trail photo.`, `撮影のたびに累積画像を保存します(${plan.savedFrames}枚)。最後の1枚が星の軌跡写真です。`)}</Text>
+          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, `찍을 때마다 겹친 누적 그림 ${plan.savedFrames}장을 앨범에 저장해요. 마지막 장이 별 일주 사진이에요.`, `A cumulative image is saved to your album after every shot (${plan.savedFrames}); the last one is the star-trail photo.`, `撮影のたびに累積画像を保存します(${plan.savedFrames}枚)。最後の1枚が星の軌跡写真です。`)}</Text>
         ) : null}
-        <Text style={styles.note}>{L3(language, '사진 묶음으로 앨범에 저장해요. 영상 만들기는 준비 중이에요.', 'Saved to your album as a photo set. Video export is coming soon.', 'アルバムに写真の束として保存します。動画化は準備中です。')}</Text>
+        <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, '사진 묶음으로 앨범에 저장해요. 영상 만들기는 준비 중이에요.', 'Saved to your album as a photo set. Video export is coming soon.', 'アルバムに写真の束として保存します。動画化は準備中です。')}</Text>
       </View>
       {(onPreview || onStart) && (
         <View style={styles.actions}>
@@ -244,10 +247,10 @@ export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, langu
         <GlassSurface blurred testID="tl-sheet" style={styles.sheet}>
           <View style={styles.header}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.title}>{L3(language, '타임랩스', 'Timelapse', 'タイムラプス')}</Text>
-              <Text style={styles.subtitle}>{`${kindLabel(kind, language)} · ${subtitle}`}</Text>
+              <Text style={[styles.title, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, '타임랩스', 'Timelapse', 'タイムラプス')}</Text>
+              <Text style={[styles.subtitle, { color: ink.text, textShadowColor: ink.shadow.color }]}>{`${kindLabel(kind, language)} · ${subtitle}`}</Text>
             </View>
-            <GlassChip testID="tl-close" label="" icon={<X size={18} color={TEXT} strokeWidth={RING.stroke} />} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.closeBtn} />
+            <GlassChip testID="tl-close" label="" icon={<X size={18} color={ink.text} strokeWidth={RING.stroke} />} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.closeBtn} />
           </View>
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
             {body}

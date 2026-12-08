@@ -8,6 +8,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { GlassChip } from '../glass/GlassChip';
 import { glassTextShadow } from '../glass/GlassSurface';
 import { ValueDialStrip } from '../glass/ValueDialStrip';
+import { useGlassInk } from '../glass/useGlassTone';
 import { TEXT } from '../../theme/glassTokens';
 import { mono } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/ui/i18n';
@@ -33,12 +34,15 @@ interface Props {
   language: Language;
 }
 
-const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <View style={styles.section}>
-    <Text style={styles.label}>{label}</Text>
-    <View style={styles.chips}>{children}</View>
-  </View>
-);
+const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => {
+  const ink = useGlassInk();
+  return (
+    <View style={styles.section}>
+      <Text style={[styles.label, { color: ink.text, textShadowColor: ink.shadow.color }]}>{label}</Text>
+      <View style={styles.chips}>{children}</View>
+    </View>
+  );
+};
 
 export const AstroSettingsPanel: React.FC<Props> = ({ settings, onChange, summary, caps, language }) => {
   const minSubSec = caps.available ? Math.max(0.5, Number((caps.minExposureMs / 1000).toFixed(1))) : 1;

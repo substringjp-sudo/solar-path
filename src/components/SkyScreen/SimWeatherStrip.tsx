@@ -19,11 +19,11 @@ const KIND: Record<WeatherKind, { ko: string; en: string; ja: string; Icon: type
   snow: { ko: '눈', en: 'Snow', ja: '雪', Icon: Snowflake },
   fog: { ko: '안개', en: 'Fog', ja: '霧', Icon: CloudFog },
 };
-const GRADE: Record<DustGrade, { ko: string; en: string; ja: string; color: string }> = {
-  good: { ko: '좋음', en: 'Good', ja: '良い', color: '#7DD3FC' },
-  normal: { ko: '보통', en: 'Fair', ja: '普通', color: '#86EFAC' },
-  bad: { ko: '나쁨', en: 'Poor', ja: '悪い', color: '#FDBA74' },
-  veryBad: { ko: '매우 나쁨', en: 'Very poor', ja: '非常に悪い', color: '#FCA5A5' },
+const GRADE: Record<DustGrade, { ko: string; en: string; ja: string; dark: string; light: string }> = {
+  good: { ko: '좋음', en: 'Good', ja: '良い', dark: '#7DD3FC', light: '#0369A1' },
+  normal: { ko: '보통', en: 'Fair', ja: '普通', dark: '#86EFAC', light: '#15803D' },
+  bad: { ko: '나쁨', en: 'Poor', ja: '悪い', dark: '#FDBA74', light: '#C2410C' },
+  veryBad: { ko: '매우 나쁨', en: 'Very poor', ja: '非常に悪い', dark: '#FCA5A5', light: '#DC2626' },
 };
 
 export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null | undefined }> = ({ language, obs }) => {
@@ -34,6 +34,7 @@ export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null 
   if (!kind && !grade) return null;
   const k = kind ? KIND[kind] : null;
   const g = grade ? GRADE[grade] : null;
+  const gColor = g ? (ink.scheme === 'light' ? g.light : g.dark) : undefined;
   return (
     <View testID="sim-weather-strip" style={styles.box}>
       {k ? (
@@ -42,10 +43,10 @@ export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null 
           <Text numberOfLines={1} style={[styles.main, { color: TEXT }]}>{L3(language, k.ko, k.en, k.ja)}</Text>
         </View>
       ) : null}
-      {g ? (
+      {g && gColor ? (
         <View style={styles.cell}>
-          <Wind size={10} color={g.color} />
-          <Text numberOfLines={1} style={[styles.sub, { color: g.color }]}>
+          <Wind size={10} color={gColor} />
+          <Text numberOfLines={1} style={[styles.sub, { color: gColor }]}>
             {L3(language, g.ko, g.en, g.ja)}
           </Text>
         </View>

@@ -11,9 +11,9 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RING } from '../../theme/glassTokens';
-import { Animated, Dimensions, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, Dimensions, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Check, MoreHorizontal, X } from 'lucide-react-native';
-import { OverlayButton } from '../ui';
+import { PressScale } from '../ui';
 import { SheetHeader } from '../ui/SettingsKit';
 import { mono, radius } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
@@ -43,6 +43,27 @@ interface Props {
   onRestoreSamples?: () => void;
   onClose: () => void;
 }
+
+const SheetBtn: React.FC<{
+  active?: boolean;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+  style?: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+}> = ({ active, onPress, accessibilityLabel, style, children }) => {
+  const styles = useStyles();
+  return (
+    <PressScale
+      onPress={onPress}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected: !!active }}
+      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+      style={[styles.sheetBtn, active && styles.sheetBtnOn, style]}
+    >
+      {children}
+    </PressScale>
+  );
+};
 
 export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, nowMs, tzHours, onSave, onOpen, onRename, onRemove, onRestoreSamples, onClose }) => {
   const DARK = useThemeColors(); const styles = useStyles();
@@ -149,22 +170,22 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
                 <Text style={[styles.status, status === 'saved' && { color: DARK.success }, (status === 'full' || status === 'unavailable') && { color: DARK.danger }]} numberOfLines={2}>
                   {status ? statusText[status] : ''}
                 </Text>
-                <OverlayButton active onPress={save} accessibilityLabel={L3(language, '저장', 'Save', '保存')} style={styles.saveBtn}>
+                <SheetBtn active onPress={save} accessibilityLabel={L3(language, '저장', 'Save', '保存')} style={styles.saveBtn}>
                   <Text style={styles.saveText}>{L3(language, '저장', 'Save', '保存')}</Text>
-                </OverlayButton>
+                </SheetBtn>
               </View>
             </View>
 
             <View style={styles.listHeaderRow}>
               <Text style={styles.label}>{`${L3(language, '저장한 장면', 'Saved scenes', '保存したシーン')} · ${scenes.length}`}</Text>
               {onRestoreSamples && (
-                <OverlayButton
+                <SheetBtn
                   onPress={onRestoreSamples}
                   accessibilityLabel={L3(language, '추천 샘플 장면 불러오기', 'Load sample scenes', 'おすすめサンプルを読み込む')}
                   style={styles.sampleBtn}
                 >
                   <Text style={styles.sampleBtnText}>{L3(language, '추천 샘플 불러오기', 'Load samples', 'サンプル読込')}</Text>
-                </OverlayButton>
+                </SheetBtn>
               )}
             </View>
             {rows.length === 0 && <Text style={styles.empty}>{L3(language, '저장한 장면이 아직 없어요', 'No saved scenes yet', '保存したシーンはまだありません')}</Text>}
@@ -187,25 +208,25 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
                   )}
                   {editId === s.id ? (
                     <>
-                      <OverlayButton active onPress={commitEdit} accessibilityLabel={L3(language, '확인', 'OK', 'OK')} style={styles.smallBtn}>
+                      <SheetBtn active onPress={commitEdit} accessibilityLabel={L3(language, '확인', 'OK', 'OK')} style={styles.smallBtn}>
                         <Check size={14} color={DARK.accent} />
-                      </OverlayButton>
-                      <OverlayButton onPress={() => setEditId(null)} accessibilityLabel={L3(language, '취소', 'Cancel', 'キャンセル')} style={styles.smallBtn}>
+                      </SheetBtn>
+                      <SheetBtn onPress={() => setEditId(null)} accessibilityLabel={L3(language, '취소', 'Cancel', 'キャンセル')} style={styles.smallBtn}>
                         <X size={14} color={DARK.text} strokeWidth={RING.stroke} />
-                      </OverlayButton>
+                      </SheetBtn>
                     </>
                   ) : (
                     <>
-                      <OverlayButton active onPress={() => onOpen(s)} accessibilityLabel={`${L3(language, '열기', 'Open', '開く')}: ${s.name}`} style={styles.openBtn}>
+                      <SheetBtn active onPress={() => onOpen(s)} accessibilityLabel={`${L3(language, '열기', 'Open', '開く')}: ${s.name}`} style={styles.openBtn}>
                         <Text style={styles.openText}>{L3(language, '열기', 'Open', '開く')}</Text>
-                      </OverlayButton>
-                      <OverlayButton
+                      </SheetBtn>
+                      <SheetBtn
                         onPress={() => { setMenuId(menuId === s.id ? null : s.id); setConfirmId(null); }}
                         accessibilityLabel={`${L3(language, '더 보기', 'More', 'その他')}: ${s.name}`}
                         style={styles.smallBtn}
                       >
                         <MoreHorizontal size={14} color={DARK.text} />
-                      </OverlayButton>
+                      </SheetBtn>
                     </>
                   )}
                 </View>
@@ -213,23 +234,23 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
                 {note !== '' && <Text style={styles.note} numberOfLines={1}>{note}</Text>}
                 {menuId === s.id && confirmId !== s.id && editId !== s.id && (
                   <View style={styles.menu}>
-                    <OverlayButton onPress={() => startEdit(s)} accessibilityLabel={L3(language, '이름 바꾸기', 'Rename', '名前を変える')} style={styles.menuBtn}>
+                    <SheetBtn onPress={() => startEdit(s)} accessibilityLabel={L3(language, '이름 바꾸기', 'Rename', '名前を変える')} style={styles.menuBtn}>
                       <Text style={styles.menuText}>{L3(language, '이름 바꾸기', 'Rename', '名前を変える')}</Text>
-                    </OverlayButton>
-                    <OverlayButton onPress={() => setConfirmId(s.id)} accessibilityLabel={L3(language, '삭제', 'Delete', '削除')} style={styles.menuBtn}>
+                    </SheetBtn>
+                    <SheetBtn onPress={() => setConfirmId(s.id)} accessibilityLabel={L3(language, '삭제', 'Delete', '削除')} style={styles.menuBtn}>
                       <Text style={[styles.menuText, { color: DARK.danger }]}>{L3(language, '삭제', 'Delete', '削除')}</Text>
-                    </OverlayButton>
+                    </SheetBtn>
                   </View>
                 )}
                 {confirmId === s.id && (
                   <View style={styles.menu}>
                     <Text style={styles.confirmText}>{L3(language, '지울까요?', 'Delete this scene?', '削除しますか?')}</Text>
-                    <OverlayButton onPress={() => { onRemove(s.id); setConfirmId(null); setMenuId(null); }} accessibilityLabel={L3(language, '지우기', 'Delete', '削除する')} style={styles.menuBtn}>
+                    <SheetBtn onPress={() => { onRemove(s.id); setConfirmId(null); setMenuId(null); }} accessibilityLabel={L3(language, '지우기', 'Delete', '削除する')} style={styles.menuBtn}>
                       <Text style={[styles.menuText, { color: DARK.danger }]}>{L3(language, '지우기', 'Delete', '削除する')}</Text>
-                    </OverlayButton>
-                    <OverlayButton onPress={() => { setConfirmId(null); setMenuId(null); }} accessibilityLabel={L3(language, '취소', 'Cancel', 'キャンセル')} style={styles.menuBtn}>
+                    </SheetBtn>
+                    <SheetBtn onPress={() => { setConfirmId(null); setMenuId(null); }} accessibilityLabel={L3(language, '취소', 'Cancel', 'キャンセル')} style={styles.menuBtn}>
                       <Text style={styles.menuText}>{L3(language, '취소', 'Cancel', 'キャンセル')}</Text>
-                    </OverlayButton>
+                    </SheetBtn>
                   </View>
                 )}
               </View>
@@ -283,4 +304,17 @@ const useStyles = makeStyles((DARK) => ({
   menuBtn: { width: 'auto', minWidth: 72, height: 30, paddingHorizontal: 10 },
   menuText: { fontSize: 12, fontWeight: '700', color: DARK.text },
   confirmText: { fontSize: 12, color: DARK.textDim },
+  sheetBtn: {
+    backgroundColor: DARK.panelRaised,
+    borderColor: DARK.text,
+    borderWidth: RING.thin,
+    borderRadius: radius.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+  },
+  sheetBtnOn: {
+    backgroundColor: DARK.accentSoft,
+    borderColor: DARK.accent,
+  },
 }));

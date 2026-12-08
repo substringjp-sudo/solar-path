@@ -17,6 +17,7 @@ import { L3 } from '../../utils/ui/i18n';
 import { DockCollapseContext } from './DockSheet';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
+import { useGlassInk } from './useGlassTone';
 import { isRecentDrag, markDragEnd } from './dragGuard';
 import { emitScrubTime } from '../../utils/ui/liveClock';
 import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
@@ -374,6 +375,8 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
   const tickScaleY = rulerActive ? 1 : 0.6;
   const tickBottom = rulerActive ? 14 : 6;
   const collapseCtx = React.useContext(DockCollapseContext);
+  const ink = useGlassInk();
+  const lr = ink.lineRGB.map(Math.round).join(',');
 
   return (
     <View
@@ -405,15 +408,15 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
             style={styles.dateWheelBtn}
           >
             <View style={styles.dateTicksCol} pointerEvents="none">
-              <View style={styles.dateTickSmall} />
-              <View style={styles.dateTickCenter} />
-              <View style={styles.dateTickSmall} />
+              <View style={[styles.dateTickSmall, { backgroundColor: `rgba(${lr},0.45)` }]} />
+              <View style={[styles.dateTickCenter, { backgroundColor: ink.accent }]} />
+              <View style={[styles.dateTickSmall, { backgroundColor: `rgba(${lr},0.45)` }]} />
             </View>
             <View style={styles.dateWheelWindow} pointerEvents="none">
               <View style={{ transform: [{ translateY: wheelOffsetY }] }}>
-                <Text numberOfLines={1} style={[styles.dateAdjacent, glassTextShadow]}>{prevDayText}</Text>
-                <Text numberOfLines={1} style={[styles.dateCurrent, glassTextShadow]}>{currDayText}</Text>
-                <Text numberOfLines={1} style={[styles.dateAdjacent, glassTextShadow]}>{nextDayText}</Text>
+                <Text numberOfLines={1} style={[styles.dateAdjacent, { color: `rgba(${lr},0.48)` }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>{prevDayText}</Text>
+                <Text numberOfLines={1} style={[styles.dateCurrent, { color: ink.text }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>{currDayText}</Text>
+                <Text numberOfLines={1} style={[styles.dateAdjacent, { color: `rgba(${lr},0.48)` }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>{nextDayText}</Text>
               </View>
             </View>
           </Pressable>
@@ -421,17 +424,17 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
 
         <View pointerEvents="none" style={styles.digitsCenter}>
           {isLiveTicking ? (
-            <View testID="ruler-live-clock" style={styles.liveClockFace}>
-              <View style={styles.liveClockHourHand} />
+            <View testID="ruler-live-clock" style={[styles.liveClockFace, { borderColor: ink.accent, backgroundColor: ink.activeBg }]}>
+              <View style={[styles.liveClockHourHand, { backgroundColor: ink.accent }]} />
               <Animated.View style={[styles.liveClockSpinWrap, { transform: [{ rotate: spinRotate }] }]}>
-                <View style={styles.liveClockMinuteHand} />
+                <View style={[styles.liveClockMinuteHand, { backgroundColor: ink.accent }]} />
               </Animated.View>
-              <View style={styles.liveClockCenterDot} />
+              <View style={[styles.liveClockCenterDot, { backgroundColor: ink.accent }]} />
             </View>
           ) : null}
           <Text
             testID="ruler-digits"
-            style={[styles.digits, isLiveTicking ? styles.digitsLive : null, glassTextShadow]}
+            style={[styles.digits, { color: isLiveTicking ? ink.accent : ink.text }, isLiveTicking ? styles.digitsLive : null, isLiveTicking ? { color: ink.accent } : null, glassTextShadow, { textShadowColor: ink.shadow.color }]}
           >
             {text}
           </Text>
@@ -446,7 +449,7 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
               testID="ruler-track-sun"
               label=""
               active={sunTracked}
-              icon={<Sun size={14} color={sunTracked ? DARK.sun : TEXT} />}
+              icon={<Sun size={14} color={sunTracked ? (ink.scheme === 'light' ? '#B45309' : DARK.sun) : ink.text} />}
               onPress={onToggleTrackSun}
               accessibilityLabel={L3(language, '태양 따라가기', 'Track the sun', '太陽を追う')}
               style={styles.sunBtn}
@@ -483,7 +486,7 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
                   bottom: tickBottom,
                   left: ft.x - 0.5,
                   height: 4.5 * f.scale * tickScaleY,
-                  backgroundColor: `rgba(241,245,249,${0.28 * f.opacity * (rulerActive ? 1 : 0.7)})`,
+                  backgroundColor: `rgba(${lr},${0.28 * f.opacity * (rulerActive ? 1 : 0.7)})`,
                 },
               ]}
             />
@@ -491,15 +494,15 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
         })}
         {ticks.map(t => {
           const f = dialEdgeFade(t.x);
-          return <View key={t.ms} pointerEvents="none" style={[styles.tick, { bottom: tickBottom, left: t.x - 1, height: TICK_H[t.kind] * f.scale * tickScaleY, backgroundColor: `rgba(241,245,249,${TICK_A[t.kind] * f.opacity * (rulerActive ? 1 : 0.72)})` }]} />;
+          return <View key={t.ms} pointerEvents="none" style={[styles.tick, { bottom: tickBottom, left: t.x - 1, height: TICK_H[t.kind] * f.scale * tickScaleY, backgroundColor: `rgba(${lr},${TICK_A[t.kind] * f.opacity * (rulerActive ? 1 : 0.72)})` }]} />;
         })}
         {rulerActive && ticks.filter(t => t.label).map(t => {
           const f = dialEdgeFade(t.x);
-          return <Text key={`l${t.ms}`} pointerEvents="none" style={[styles.tickLabel, { left: t.x - 20, opacity: f.opacity, transform: [{ scale: f.scale }] }, glassTextShadow]}>{t.label}</Text>;
+          return <Text key={`l${t.ms}`} pointerEvents="none" style={[styles.tickLabel, { left: t.x - 20, opacity: f.opacity, transform: [{ scale: f.scale }], color: ink.text }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>{t.label}</Text>;
         })}
         {mx !== null ? <View pointerEvents="none" style={[styles.sunset, { bottom: rulerActive ? 27 : 18, left: mx - 4, opacity: dialEdgeFade(mx).opacity }]} /> : null}
-        {rulerActive && mx !== null && sunsetLabel ? <Text pointerEvents="none" style={[styles.sunsetLabel, { left: mx + 8 }, glassTextShadow]}>{sunsetLabel}</Text> : null}
-        <View pointerEvents="none" style={[styles.pin, { bottom: rulerActive ? 12 : 4, left: width / 2 - 1.5 }]} />
+        {rulerActive && mx !== null && sunsetLabel ? <Text pointerEvents="none" style={[styles.sunsetLabel, { left: mx + 8, color: ink.text }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>{sunsetLabel}</Text> : null}
+        <View pointerEvents="none" style={[styles.pin, { bottom: rulerActive ? 12 : 4, left: width / 2 - 1.5, backgroundColor: ink.accent }]} />
       </View>
     </View>
   );

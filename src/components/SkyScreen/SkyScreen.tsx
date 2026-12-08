@@ -73,6 +73,7 @@ import { type FarStatus } from './SandboxPanel';
 import { SkyFrame, LiveReadout } from './SkyFrame';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
+import { useGlassInk } from '../glass/useGlassTone';
 import { SandboxMasterDial, type SandboxDialParam } from '../glass/SandboxMasterDial';
 
 const SIM_HIDDEN_PARAMS: readonly SandboxDialParam[] = ['ev', 'zoom', 'height', 'iso', 'shutter'];
@@ -1616,6 +1617,8 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   // 시트 안 내용(점수 · 그래프 · 알림 · 다가오는 좋은 순간 · 수치): 지금 시트와 새 틀의 끝까지 펼친 시뮬레이션이 같은 것을 씁니다.
   const panelC = useThemeColors();
   const panelScheme = useScheme();
+  const glassInk = useGlassInk();
+  const glassLineRGB = glassInk.lineRGB.map(Math.round).join(',');
   const panelTheme = useMemo(() => ({
     bg: panelC.bg, card: panelC.panel, glass: panelC.panel, text: panelC.text, subText: panelC.textDim, mute: panelC.textMute,
     border: panelC.border, accent: panelC.accent, overlay: panelC.overlay, scheme: panelScheme,
@@ -1982,7 +1985,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                   sandboxLongExpProgress ? (
                     <View style={{ minWidth: 168, gap: 5, paddingVertical: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                        <Text style={overlayStyles.previewBannerText}>
+                        <Text style={[overlayStyles.previewBannerText, { color: glassInk.text }]}>
                           {L3(
                             language,
                             `장노출 합성 중 ${sandboxLongExpProgress.step} / ${sandboxLongExpProgress.total}장`,
@@ -1990,7 +1993,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                             `長露光合成中 ${sandboxLongExpProgress.step} / ${sandboxLongExpProgress.total}枚`,
                           )}
                         </Text>
-                        <Text style={[overlayStyles.previewBannerText, { opacity: 0.8 }]}>
+                        <Text style={[overlayStyles.previewBannerText, { color: glassInk.text, opacity: 0.8 }]}>
                           {`${Math.round((sandboxLongExpProgress.step / Math.max(1, sandboxLongExpProgress.total)) * 100)}%`}
                         </Text>
                       </View>
@@ -1998,7 +2001,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                         style={{
                           height: 4,
                           borderRadius: 2,
-                          backgroundColor: 'rgba(255,255,255,0.16)',
+                          backgroundColor: `rgba(${glassLineRGB},0.16)`,
                           overflow: 'hidden',
                         }}
                       >
@@ -2007,22 +2010,22 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                             height: '100%',
                             width: `${Math.min(100, Math.max(4, Math.round((sandboxLongExpProgress.step / Math.max(1, sandboxLongExpProgress.total)) * 100)))}%`,
                             borderRadius: 2,
-                            backgroundColor: sandboxShootMode === 'astro' ? DARK.moon : DARK.accent,
+                            backgroundColor: sandboxShootMode === 'astro' ? panelC.moon : glassInk.accent,
                           }}
                         />
                       </View>
                     </View>
                   ) : (
                     <>
-                      <ActivityIndicator size="small" color={sandboxShootMode === 'astro' ? DARK.moon : DARK.accent} />
-                      <Text style={overlayStyles.previewBannerText}>
+                      <ActivityIndicator size="small" color={sandboxShootMode === 'astro' ? panelC.moon : glassInk.accent} />
+                      <Text style={[overlayStyles.previewBannerText, { color: glassInk.text }]}>
                         {L3(language, `광학 렌즈·필터 시뮬레이션 중… (${sandboxGearBadge})`, `Simulating optics… (${sandboxGearBadge})`, `光学シミュレーション中… (${sandboxGearBadge})`)}
                       </Text>
                     </>
                   )
                 ) : sandboxLongExpUri ? (
                   <>
-                    <Text style={overlayStyles.previewBannerText}>
+                    <Text style={[overlayStyles.previewBannerText, { color: glassInk.text }]}>
                       {sandboxShootMode === 'astro' || (wantPhotoLongExp && !sandboxGearActive)
                         ? L3(language, '장노출 합성 결과', 'Long-exposure preview', '長露光プレビュー')
                         : `${L3(language, '광학 시뮬레이션', 'Optical preview', '光学プレビュー')}${sandboxGearBadge ? ` · ${sandboxGearBadge}` : ''}`}
@@ -2037,12 +2040,12 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                   </>
                 ) : sandboxTlPreviewing ? (
                   <>
-                    <Text style={overlayStyles.previewBannerText}>
+                    <Text style={[overlayStyles.previewBannerText, { color: glassInk.text }]}>
                       {`${L3(language, '타임랩스 재생 중', 'Playing timelapse', 'タイムラプス再生中')} · ${sandboxTlClock}`}
                     </Text>
                     <GlassChip
                       label={L3(language, '멈추기', 'Stop', '停止')}
-                      icon={<Square size={11} color="#F1F5F9" fill="#F1F5F9" />}
+                      icon={<Square size={11} color={glassInk.text} fill={glassInk.text} />}
                       onPress={stopSandboxTlPreview}
                     />
                   </>
@@ -2050,7 +2053,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                   <GlassChip
                     testID="sb-tl-play"
                     label={L3(language, '재생하기', 'Play', '再生する')}
-                    icon={<Play size={12} color="#F1F5F9" fill="#F1F5F9" />}
+                    icon={<Play size={12} color={glassInk.text} fill={glassInk.text} />}
                     active
                     onPress={() => {
                       const plan = sandboxTlPlan ?? planTimelapse({ totalMin: 60, videoSec: 10, fps: 30, kind: 'plain', stackSize: 1 });
@@ -2115,7 +2118,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
             expertMode && !seenHints?.sandboxPick ? (
               <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
                 <GlassSurface style={overlayStyles.previewBanner}>
-                  <Text style={[overlayStyles.previewBannerText, { flexShrink: 1 }]} numberOfLines={2}>
+                  <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={2}>
                     {L3(language, '건물·능선을 탭해 해·달을 걸거나 두 손가락 축소로 우주까지 나가 보세요', 'Tap a building/ridge to align Sun/Moon, or pinch out to space', '建物・稜線をタップして太陽・月を重ねるか、ピンチアウトで宇宙へ')}
                   </Text>
                   <GlassChip
@@ -2135,7 +2138,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
             ) : !expertMode && !seenHints?.spaceZoom ? (
               <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
                 <GlassSurface style={overlayStyles.previewBanner}>
-                  <Text style={[overlayStyles.previewBannerText, { flexShrink: 1 }]} numberOfLines={2}>
+                  <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={2}>
                     {L3(language, '두 손가락으로 화면을 축소하면 지도·우주로 나갑니다', 'Pinch out to zoom out to map & space', '2本指で縮小すると地図・宇宙へ出ます')}
                   </Text>
                   <GlassChip

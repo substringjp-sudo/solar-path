@@ -4,7 +4,7 @@ import { MapPin, Camera, Compass, ShieldAlert, CheckCircle2, ChevronRight } from
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t } from '../utils/ui/i18n';
 import { PressScale } from './ui';
-import { makeStyles, useThemeColors } from '../theme/useTheme';
+import { makeStyles, useScheme, useThemeColors } from '../theme/useTheme';
 import { RING } from '../theme/glassTokens';
 
 interface PermissionRequestViewProps {
@@ -12,7 +12,7 @@ interface PermissionRequestViewProps {
 }
 
 export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () => {
-  const color = useThemeColors(); const styles = useStyles();
+  const color = useThemeColors(); const scheme = useScheme(); const styles = useStyles();
   const { 
     locationPermission, 
     cameraPermission, 
@@ -30,7 +30,7 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={color.bg} />
+      <StatusBar barStyle={scheme === 'light' ? 'dark-content' : 'light-content'} backgroundColor={color.bg} />
       <ScrollView contentContainerStyle={styles.scrollContent}>
         
         {/* Top Branding Section */}
@@ -80,7 +80,7 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
               ) : (
                 <PressScale style={styles.actionBtn} onPress={requestLocationPermission}>
                   <Text style={styles.actionBtnText}>{t('requestPermission', language)}</Text>
-                  <ChevronRight size={14} color={color.bg} />
+                  <ChevronRight size={14} color="#04121C" />
                 </PressScale>
               )}
             </View>
@@ -295,7 +295,7 @@ const useStyles = makeStyles((color) => ({
   actionBtnText: {
     fontSize: 11,
     fontWeight: '800',
-    color: color.bg,
+    color: '#04121C',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   actionBtnSecondary: {
@@ -370,7 +370,7 @@ const useStyles = makeStyles((color) => ({
   primaryLaunchBtnText: {
     fontSize: 13,
     fontWeight: '800',
-    color: color.bg,
+    color: color.onAccent,
     letterSpacing: 0.5,
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },

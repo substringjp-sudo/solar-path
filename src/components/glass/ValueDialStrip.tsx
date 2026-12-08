@@ -50,6 +50,7 @@ export function ValueDialStrip<T extends number | string>({
 }: Props<T>) {
   const ink = useGlassInk();
   const accent = ink.accent;
+  const lr = ink.lineRGB.map(Math.round).join(',');
   const scrollRef = useRef<ScrollView>(null);
   const isUserScrollingRef = useRef(false);
   const lastEmittedIdxRef = useRef<number>(-1);
@@ -120,7 +121,7 @@ export function ValueDialStrip<T extends number | string>({
 
       <GlassSurface style={styles.trackSurface}>
         <View style={styles.trackRow}>
-          {leadingChip ? <View style={styles.leadingWrap}>{leadingChip}</View> : null}
+          {leadingChip ? <View style={[styles.leadingWrap, { borderRightColor: `rgba(${lr},0.16)` }]}>{leadingChip}</View> : null}
           <ScrollView
             ref={scrollRef}
             horizontal
@@ -160,7 +161,9 @@ export function ValueDialStrip<T extends number | string>({
                   }}
                   style={[
                     styles.item,
+                    { backgroundColor: ink.frostBg, borderColor: `rgba(${lr},0.18)` },
                     active && styles.itemActive,
+                    active && { backgroundColor: ink.activeBg, borderColor: ink.activeBorder },
                     opt.disabled && styles.itemDisabled,
                   ]}
                 >
