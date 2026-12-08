@@ -25,7 +25,7 @@ import type { DemPatch } from './demTiles';
 import { smoothstep } from '../math';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../binaryCache';
 import { perfStart, perfEnd } from '../perf/perfTrace';
-import { nativeFlattenDemPatch } from '../../../modules/native-bake';
+import { nativeFlattenDemPatch, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 
 /** demTiles.ts 의 DEM_TILE_SIZE_PX 와 같음(그 모듈은 앱 의존성을 끌어와 시험에서 못 읽으므로 값만). */
 const DEM_TILE_SIZE_PX = 256;
@@ -666,7 +666,7 @@ export async function flattenDemPatchUnderBuildingsAsync(
   if (shouldAbort?.()) return null;
   if (diskCompressed && diskCompressed.length > 20) {
     try {
-      const raw = gunzipSync(diskCompressed);
+      const raw = (await nativeGunzipAsync(diskCompressed)) ?? gunzipSync(diskCompressed);
       const expectedRgba = n * n * 4;
       if (raw.byteLength === 20 + expectedRgba) {
         const headerBuf = raw.byteOffset % 4 === 0
@@ -739,20 +739,23 @@ export async function flattenDemPatchUnderBuildingsAsync(
     else break;
   }
   setTimeout(() => {
-    try {
-      const packed = new Uint8Array(20 + out.byteLength);
-      const headerBuf = new ArrayBuffer(20);
-      const u32 = new Uint32Array(headerBuf);
-      const f32 = new Float32Array(headerBuf);
-      u32[0] = DEM_FLAT_MAGIC;
-      u32[1] = stats.touched;
-      f32[2] = stats.meanDropM;
-      f32[3] = stats.maxDropM;
-      f32[4] = stats.maxRaiseM;
-      packed.set(new Uint8Array(headerBuf), 0);
-      packed.set(out, 20);
-      writeAuxBinaryCache(cacheKey, gzipSync(packed, { level: 1 }));
-    } catch { /* ignore disk save failure */ }
+    void (async () => {
+      try {
+        const packed = new Uint8Array(20 + out.byteLength);
+        const headerBuf = new ArrayBuffer(20);
+        const u32 = new Uint32Array(headerBuf);
+        const f32 = new Float32Array(headerBuf);
+        u32[0] = DEM_FLAT_MAGIC;
+        u32[1] = stats.touched;
+        f32[2] = stats.meanDropM;
+        f32[3] = stats.maxDropM;
+        f32[4] = stats.maxRaiseM;
+        packed.set(new Uint8Array(headerBuf), 0);
+        packed.set(out, 20);
+        const gz = (await nativeGzipAsync(packed)) ?? gzipSync(packed, { level: 1 });
+        writeAuxBinaryCache(cacheKey, gz);
+      } catch { /* ignore disk save failure */ }
+    })();
   }, 80);
   return stats;
 }

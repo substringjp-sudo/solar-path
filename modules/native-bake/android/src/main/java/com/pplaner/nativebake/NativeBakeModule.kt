@@ -4,7 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 
 /**
  * 날씨·파동장·지형·도시·지구본 굽기용 C++ 핵 모듈(안드로이드).
@@ -115,8 +119,22 @@ class NativeBakeModule : Module() {
     Function("barnesMacro") { ints: List<Int>, scalars: List<Double>, samples: List<Double> ->
       nativeBarnesMacro(ints.toIntArray(), scalars.toDoubleArray(), samples.toDoubleArray())
     }
+    AsyncFunction("barnesMacroAsync") { ints: List<Int>, scalars: List<Double>, samples: List<Double> ->
+      nativeBarnesMacro(ints.toIntArray(), scalars.toDoubleArray(), samples.toDoubleArray())
+    }
     Function("farSunMap") { ints: List<Int>, scalars: List<Double>, ringPts: List<Double> ->
       nativeFarSunMap(ints.toIntArray(), scalars.toDoubleArray(), ringPts.toDoubleArray())
+    }
+    AsyncFunction("farSunMapAsync") { ints: List<Int>, scalars: List<Double>, ringPts: List<Double> ->
+      nativeFarSunMap(ints.toIntArray(), scalars.toDoubleArray(), ringPts.toDoubleArray())
+    }
+    AsyncFunction("gzipAsync") { srcBytes: ByteArray ->
+      val bos = ByteArrayOutputStream(srcBytes.size / 2 + 64)
+      GZIPOutputStream(bos).use { it.write(srcBytes) }
+      bos.toByteArray()
+    }
+    AsyncFunction("gunzipAsync") { gzBytes: ByteArray ->
+      GZIPInputStream(ByteArrayInputStream(gzBytes)).use { it.readBytes() }
     }
     Function("buildingHeightTex") { count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray ->
       nativeBuildingHeightTex(count, size, halfM, topHBytes, ringStartBytes, ringBytes)

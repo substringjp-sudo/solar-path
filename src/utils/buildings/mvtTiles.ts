@@ -12,7 +12,7 @@ import {
   readAuxBinaryCache,
   writeAuxBinaryCache,
 } from '../binaryCache';
-import { nativeRasterizeUrbanMask } from '../../../modules/native-bake';
+import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask } from '../../../modules/native-bake';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
 
@@ -415,11 +415,17 @@ export async function fetchMvtTileRaw(
     return hit;
   }
 
+  const maybeGunzipAsync = async (b: Uint8Array): Promise<Uint8Array> =>
+    b.length >= 2 && b[0] === 0x1f && b[1] === 0x8b
+      ? ((await nativeGunzipAsync(b)) ?? gunzipSync(b))
+      : b;
+
   const diskCache = getMvtDiskCacheAdapter();
   if (diskCache) {
     try {
-      const diskBytes = await diskCache.read(key);
-      if (diskBytes && diskBytes.length > 0) {
+      const diskRaw = await diskCache.read(key);
+      if (diskRaw && diskRaw.length > 0) {
+        const diskBytes = await maybeGunzipAsync(diskRaw);
         if (opts.cache !== false) {
           rawTileCache.set(key, diskBytes);
           while (rawTileCache.size > RAW_CACHE_MAX) {
@@ -445,7 +451,8 @@ export async function fetchMvtTileRaw(
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    const bytes = await fetchBinaryBytes(url, ctl.signal);
+    const rawBytes = await fetchBinaryBytes(url, ctl.signal);
+    const bytes = await maybeGunzipAsync(rawBytes);
     if (opts.cache !== false) {
       rawTileCache.set(key, bytes);
       while (rawTileCache.size > RAW_CACHE_MAX) {
@@ -606,9 +613,10 @@ function unpackUrbanMaskRaw(raw: Uint8Array, failedTiles = 0): UrbanMaskResult |
   }
 }
 
-function unpackUrbanMask(compressed: Uint8Array): UrbanMaskResult | null {
+async function unpackUrbanMaskAsync(compressed: Uint8Array): Promise<UrbanMaskResult | null> {
   try {
-    return unpackUrbanMaskRaw(gunzipSync(compressed), 0);
+    const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
+    return unpackUrbanMaskRaw(raw, 0);
   } catch {
     return null;
   }
@@ -640,7 +648,7 @@ export async function fetchUrbanMask(
       const cachedBytes = await urbanDiskCache.read(maskCacheKey);
       if (opts.signal?.aborted) return null;
       if (cachedBytes && cachedBytes.length > 0) {
-        const unpacked = unpackUrbanMask(cachedBytes);
+        const unpacked = await unpackUrbanMaskAsync(cachedBytes);
         if (unpacked) {
           perfEnd(tCache, `hit ${Math.round(cachedBytes.length / 1024)}KB`);
           urbanMaskMemCache.set(maskCacheKey, unpacked);
@@ -813,9 +821,12 @@ export async function fetchUrbanMask(
     }
     if (getMvtDiskCacheAdapter()) {
       setTimeout(() => {
-        try {
-          getMvtDiskCacheAdapter()?.write(maskCacheKey, gzipSync(packedRaw, { level: 1 }));
-        } catch { /* ignore cache pack error */ }
+        void (async () => {
+          try {
+            const gz = (await nativeGzipAsync(packedRaw)) ?? gzipSync(packedRaw, { level: 1 });
+            getMvtDiskCacheAdapter()?.write(maskCacheKey, gz);
+          } catch { /* ignore cache pack error */ }
+        })();
       }, 60);
     }
   }

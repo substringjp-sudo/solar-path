@@ -27,7 +27,11 @@ export interface NativeBakeNative {
   wave(ints: number[], scalars: number[], modes: number[], gen?: number): Promise<unknown>;
   waveBakeProfile?(ints: number[], scalars: number[], modes: number[], profile: number[], gen?: number): Promise<unknown>;
   barnesMacro?(ints: number[], scalars: number[], samples: number[]): unknown;
+  barnesMacroAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
   farSunMap?(ints: number[], scalars: number[], ringPts: number[]): unknown;
+  farSunMapAsync?(ints: number[], scalars: number[], ringPts: number[]): Promise<unknown>;
+  gzipAsync?(srcBytes: Uint8Array): Promise<unknown>;
+  gunzipAsync?(gzBytes: Uint8Array): Promise<unknown>;
   buildBuildings?(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
@@ -425,6 +429,47 @@ export function nativeBarnesMacroSync(
   }
 }
 
+/** 거시 운량 격자(Barnes 2-pass, 3밴드 동시 → RGBA8 n*n*4, 비동기 워커 스레드). 미지원 시 동기 폴백. */
+export async function nativeBarnesMacroAsync(
+  n: number,
+  cellKm: number,
+  bands: {
+    low?: Array<{ xKm: number; yKm: number; cover: number }>;
+    mid?: Array<{ xKm: number; yKm: number; cover: number }>;
+    high?: Array<{ xKm: number; yKm: number; cover: number }>;
+  },
+  gamma = 0.35,
+  sigmaMinKm = 6,
+  sigmaFactor = 0.6,
+): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.barnesMacroAsync !== 'function') {
+    return nativeBarnesMacroSync(n, cellKm, bands, gamma, sigmaMinKm, sigmaFactor);
+  }
+  try {
+    const low = bands.low ?? [];
+    const mid = bands.mid ?? [];
+    const high = bands.high ?? [];
+    const samples: number[] = new Array((low.length + mid.length + high.length) * 3);
+    let idx = 0;
+    for (const arr of [low, mid, high]) {
+      for (let i = 0; i < arr.length; i++) {
+        const s = arr[i];
+        samples[idx++] = s.xKm;
+        samples[idx++] = s.yKm;
+        samples[idx++] = s.cover;
+      }
+    }
+    const raw = toBytes(await b.barnesMacroAsync([n, low.length, mid.length, high.length], [cellKm, gamma, sigmaMinKm, sigmaFactor], samples), n * n * 4);
+    if (!raw) return null;
+    const rgba = new Uint8Array(raw.length);
+    rgba.set(raw);
+    return rgba;
+  } catch {
+    return null;
+  }
+}
+
 export interface NativeFarSunOut {
   half16: Uint16Array;
   meanT: [number, number, number, number];
@@ -480,6 +525,92 @@ export function nativeFarSunMapSync(
       meanT: [meta[0], meta[1], meta[2], meta[3]],
       centerT: [meta[4], meta[5], meta[6], meta[7]],
     };
+  } catch {
+    return null;
+  }
+}
+
+/** 먼 거리 햇빛 가림 지도(FarSunMap, 비동기 워커 스레드 → half16 RGBA + meanT/centerT). 미지원 시 동기 폴백. */
+export async function nativeFarSunMapAsync(
+  n: number,
+  gn: number,
+  extentKm: number,
+  nearKm: number,
+  maxKm: number,
+  stepKm: number,
+  sunAzDeg: number,
+  sunAltDeg: number,
+  bands: Record<'low' | 'mid' | 'high', [number, number]>,
+  ring: Partial<Record<'low' | 'mid' | 'high', Array<{ distance: number; azimuthOffset: number; cover: number }>>>,
+  obsCover?: Partial<Record<'low' | 'mid' | 'high', number>>,
+): Promise<NativeFarSunOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.farSunMapAsync !== 'function') {
+    return nativeFarSunMapSync(n, gn, extentKm, nearKm, maxKm, stepKm, sunAzDeg, sunAltDeg, bands, ring, obsCover);
+  }
+  try {
+    const low = ring.low ?? [];
+    const mid = ring.mid ?? [];
+    const high = ring.high ?? [];
+    const pts: number[] = new Array((low.length + mid.length + high.length) * 3);
+    let idx = 0;
+    for (const arr of [low, mid, high]) {
+      for (let i = 0; i < arr.length; i++) {
+        const p = arr[i];
+        pts[idx++] = p.distance;
+        pts[idx++] = p.azimuthOffset;
+        pts[idx++] = p.cover;
+      }
+    }
+    const scalars = [
+      extentKm, nearKm, maxKm, stepKm, sunAzDeg, sunAltDeg,
+      bands.low[0], bands.low[1], bands.mid[0], bands.mid[1], bands.high[0], bands.high[1],
+      obsCover?.low ?? 0, obsCover?.mid ?? 0, obsCover?.high ?? 0,
+    ];
+    const halfBytes = n * n * 4 * 2;
+    const raw = toBytes(await b.farSunMapAsync([n, gn, low.length, mid.length, high.length], scalars, pts), halfBytes + 64);
+    if (!raw) return null;
+    const halfCopy = new Uint8Array(halfBytes);
+    halfCopy.set(raw.subarray(0, halfBytes));
+    const half16 = new Uint16Array(halfCopy.buffer);
+    const metaCopy = new Uint8Array(64);
+    metaCopy.set(raw.subarray(halfBytes, halfBytes + 64));
+    const meta = new Float64Array(metaCopy.buffer);
+    return {
+      half16,
+      meanT: [meta[0], meta[1], meta[2], meta[3]],
+      centerT: [meta[4], meta[5], meta[6], meta[7]],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 네이티브 워커 스레드 GZIP 압축(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+export async function nativeGzipAsync(srcBytes: Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.gzipAsync !== 'function') return null;
+  try {
+    const raw = toRawBytes(await b.gzipAsync(srcBytes));
+    if (!raw) return null;
+    const copy = new Uint8Array(raw.byteLength);
+    copy.set(raw);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
+/** 네이티브 워커 스레드 GZIP 해제(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+export async function nativeGunzipAsync(gzBytes: Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.gunzipAsync !== 'function') return null;
+  try {
+    const raw = toRawBytes(await b.gunzipAsync(gzBytes));
+    if (!raw) return null;
+    const copy = new Uint8Array(raw.byteLength);
+    copy.set(raw);
+    return copy;
   } catch {
     return null;
   }

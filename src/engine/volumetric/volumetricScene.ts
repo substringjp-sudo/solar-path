@@ -102,7 +102,7 @@ import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spe
 import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite } from './cloudGenus';
 import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn, genusEnvelope, genusLayerShape, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, patchGenusShader, planFlowScene, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
-import { buildFarCoverGrids, buildFarSunMap, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
+import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
 import { createExposureMeter, meterSmooth, meterTargetGain, METER_GAIN_MAX, METER_GAIN_MIN } from './exposureMeter';
 import { glCallDelta, glLinkMark } from '../../utils/perf/glCallStats';
@@ -138,7 +138,7 @@ import { skeletonOf, type SkeletonGenus } from './cloudSkeleton';
 import { flowParam, patchFlowShader, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt } from './cloudFlowShader';
 import { macroLutVectors, makeMacroLutTexture, makeMacroTexture, makeMacroTextureFromBytes, macroThresholdTable, patchMacroShader, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, type MacroField, type MacroSample, type MacroState } from '../../utils/weather/macroField';
-import { hasNativeFarSunMap, nativeBarnesMacroSync } from '../../../modules/native-bake';
+import { hasNativeFarSunMap, nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/native-bake';
 import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';
 
 export type VolumetricQuality = 'low' | 'medium' | 'high';
@@ -1483,6 +1483,73 @@ const ckpt = (label: string) => {
     const airSunWeight = Math.min(1, Math.max(0, (sunAltDeg + 0.5) / 1.3));
     setFarAirShade((1 - farMap.map.centerT[3]) * airSunWeight * farSunWeight);
   };
+  const applyFarSunAsync = async (p: VolumetricSceneInput, sunAltDeg: number, isStale: () => boolean) => {
+    const cm = clouds.cloudsPass.currentMaterial as never;
+    const farSunT = Math.min(1, Math.max(0, (12 - sunAltDeg) / 4.0));
+    const farSunWeight = farSunT * farSunT * (3 - 2 * farSunT);
+    if (!opt.farSun || !p.macro || farSunWeight <= 0) { applyFarSun(p, sunAltDeg, false); return; }
+    const ls = p.layers.slice(0, 4);
+    const bandRange = (b: 'low' | 'mid' | 'high', d: [number, number]): [number, number] => {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < ls.length; i++) {
+        const x = ls[i];
+        if (x && x.band === b && (x.cover ?? 0) > 0) {
+          if (x.baseKm < lo) lo = x.baseKm;
+          const top = x.baseKm + (x.thicknessM ?? 1000) / 1000;
+          if (top > hi) hi = top;
+        }
+      }
+      return lo <= hi ? [lo, hi] : d;
+    };
+    const obsCover: Partial<Record<'low' | 'mid' | 'high', number>> = { low: 0, mid: 0, high: 0 };
+    for (let i = 0; i < ls.length; i++) {
+      const x = ls[i];
+      if (x && x.band && (x.cover ?? 0) > (obsCover[x.band] ?? 0)) obsCover[x.band] = Math.min(1, Math.max(0, x.cover));
+    }
+    const bands = { low: bandRange('low', [0.8, 2.5]), mid: bandRange('mid', [2.5, 6]), high: bandRange('high', [7, 11]) };
+    const sl = sun.clone().transformDirection(curNue.clone().invert());
+    const sunAz = ((Math.atan2(sl.z, sl.x) * 180) / Math.PI + 360) % 360;
+    let ringSig = Math.round((obsCover.low ?? 0) * 100) * 10007 + Math.round((obsCover.mid ?? 0) * 100) * 101 + Math.round((obsCover.high ?? 0) * 100);
+    for (const b of ['low', 'mid', 'high'] as const) {
+      const arr = p.macro[b];
+      if (!arr) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const q = arr[i];
+        ringSig = (ringSig * 31 + Math.round(q.cover * 100) * (i + 1) + Math.round(q.distance) + Math.round(q.azimuthOffset) * 7) % 1000000007;
+      }
+    }
+    const azQ = Math.round(sunAz * 5);
+    const altQ = Math.round(sunAltDeg * 10);
+    const key = `${bands.low[0].toFixed(2)},${bands.low[1].toFixed(2)}|${bands.mid[0].toFixed(2)},${bands.mid[1].toFixed(2)}|${bands.high[0].toFixed(2)},${bands.high[1].toFixed(2)}|${azQ}|${altQ}|${ringSig}|0`;
+    if (!farMap || farMap.key !== key) {
+      const useNativeFar = hasNativeFarSunMap();
+      if (!useNativeFar && (!farCover || farCover.ringSig !== ringSig || farCover.draft)) {
+        farCover = { ringSig, draft: false, grids: buildFarCoverGrids(p.macro, obsCover, 300, 420, 96) };
+      }
+      const mapN = 32;
+      const map = await buildFarSunMapAsync(
+        { ring: p.macro, bands, sunAzDeg: sunAz, sunAltDeg, obsCover },
+        mapN,
+        300,
+        FAR_NEAR_KM,
+        420,
+        8,
+        useNativeFar ? undefined : farCover?.grids,
+        farSunTexPool.get(mapN),
+      );
+      if (isStale()) return;
+      farSunTexPool.set(mapN, map.tex);
+      farMap = { key, ringSig, altDeg: sunAltDeg, azDeg: sunAz, draft: false, map };
+    }
+    const ch = ls.map(x => (x?.band === 'mid' ? 1 : x?.band === 'high' ? 2 : 0));
+    while (ch.length < 4) ch.push(0);
+    setFarSunUniforms(cm, farMap.map, ch as [number, number, number, number], farSunWeight);
+    if (farSunWeight >= 0.999) setSunMaxM(FAR_NEAR_KM * 1000);
+    else setSunMaxM(Math.round(SUN_MARCH_MAX_M + (FAR_NEAR_KM * 1000 - SUN_MARCH_MAX_M) * farSunWeight));
+    lastFarInfo = { ms: farMap.map.ms, tLow: farMap.map.meanT[0], tMid: farMap.map.meanT[1], tHigh: farMap.map.meanT[2], tAir: farMap.map.meanT[3], tAirHere: farMap.map.centerT[3] };
+    const airSunWeight = Math.min(1, Math.max(0, (sunAltDeg + 0.5) / 1.3));
+    setFarAirShade((1 - farMap.map.centerT[3]) * airSunWeight * farSunWeight);
+  };
   const waveCacheMap = new Map<string, WaveField>();
   const waveGpuLru = new Set<string>();
   // Adreno KGSL syncobj 고갈 및 VRAM 폭주를 막기 위해 GPU 에 실제 상주하는 3D HalfFloat 텍스처는 최근 3개만 유지하고 나머지는 CPU 배열(image)만 보존
@@ -2131,6 +2198,39 @@ const ckpt = (label: string) => {
       return hit;
     }
     const natRgba = nativeBarnesMacroSync(effN, extentKm / effN, samples);
+    let tex: DataTexture;
+    if (natRgba) {
+      tex = makeMacroTextureFromBytes(effN, natRgba);
+    } else {
+      const fields: Partial<Record<MacroBand, Float32Array>> = {};
+      for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
+        const sm = samples[b];
+        if (!sm) continue;
+        fields[b] = buildMacroCoverOnly(sm, { n: effN, cellKm: extentKm / effN });
+      }
+      tex = makeMacroTexture(effN, { low: fields.low, mid: fields.mid, high: fields.high });
+    }
+    macroTexCache.set(sig, tex);
+    for (const [k, old] of macroTexCache) {
+      if (macroTexCache.size <= MACRO_TEX_CACHE_MAX) break;
+      if (macro && (old === macro.texA || old === macro.texB)) continue;
+      macroTexCache.delete(k);
+      old.dispose();
+    }
+    return tex;
+  };
+  const getOrBuildCachedMacroTexAsync = async (samples: Partial<Record<MacroBand, MacroSample[]>>, n: number, extentKm: number, overrideN?: number): Promise<DataTexture> => {
+    const effN = overrideN ?? (isInteracting ? Math.min(n, 64) : n);
+    const sig = macroSigOf(samples, effN, extentKm);
+    const hit = macroTexCache.get(sig);
+    if (hit) {
+      macroTexCache.delete(sig);
+      macroTexCache.set(sig, hit);
+      return hit;
+    }
+    const natRgba = await nativeBarnesMacroAsync(effN, extentKm / effN, samples);
+    const hitAfter = macroTexCache.get(sig);
+    if (hitAfter) return hitAfter;
     let tex: DataTexture;
     if (natRgba) {
       tex = makeMacroTextureFromBytes(effN, natRgba);
@@ -3187,18 +3287,18 @@ const ckpt = (label: string) => {
     cancelRefine();
     if (disposed || isInteracting) return;
     const tok = refineToken;
+    const isStale = () => disposed || isInteracting || tok !== refineToken;
     const needMacro = !!(macro && opt.macro === 1 && lastInput?.macro && (macro.texA.image.width < macro.n || macro.texB.image.width < macro.n));
     const needFar = !!(opt.farSun && lastInput && farMap?.draft);
     if (!needMacro && !needFar) return;
-    const stepFar = () => {
-      refineTimer = null;
-      if (disposed || isInteracting || tok !== refineToken) return;
-      if (opt.farSun && lastInput && farMap?.draft) {
-        applyFarSun(lastInput, lastSunAltForLight, false);
+    const stepFarAsync = async () => {
+      if (isStale() || !lastInput) return;
+      if (opt.farSun && farMap?.draft) {
+        await applyFarSunAsync(lastInput, lastSunAltForLight, isStale);
       }
     };
     if (!needMacro) {
-      refineTimer = setTimeout(stepFar, 0);
+      refineTimer = setTimeout(() => { refineTimer = null; void stepFarAsync(); }, 0);
       return;
     }
     const smA = macroRingSamplesOf(lastInput!.macro);
@@ -3206,17 +3306,17 @@ const ckpt = (label: string) => {
     const hasA = Object.keys(smA).length > 0;
     const hasB = Object.keys(smB).length > 0;
     if (!hasA) {
-      if (needFar) refineTimer = setTimeout(stepFar, 0);
+      if (needFar) refineTimer = setTimeout(() => { refineTimer = null; void stepFarAsync(); }, 0);
       return;
     }
     refineTimer = setTimeout(() => {
       refineTimer = null;
-      if (disposed || isInteracting || tok !== refineToken || !macro || !lastInput) return;
-      const fullA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm, macro.n);
-      refineTimer = setTimeout(() => {
-        refineTimer = null;
-        if (disposed || isInteracting || tok !== refineToken || !macro || !lastInput) return;
-        const fullB = hasB ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm, macro.n) : fullA;
+      void (async () => {
+        if (isStale() || !macro || !lastInput) return;
+        const fullA = await getOrBuildCachedMacroTexAsync(smA, macro.n, macro.extentKm, macro.n);
+        if (isStale() || !macro || !lastInput) return;
+        const fullB = hasB ? await getOrBuildCachedMacroTexAsync(smB, macro.n, macro.extentKm, macro.n) : fullA;
+        if (isStale() || !macro || !lastInput) return;
         macro.texA = fullA;
         macro.texB = fullB;
         const mix = macroMixAt(lastInput.date, macro.spanMs);
@@ -3224,9 +3324,9 @@ const ckpt = (label: string) => {
         for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut, pairTex });
         syncFar2DDrift();
         if (opt.farSun && lastInput && farMap?.draft) {
-          refineTimer = setTimeout(stepFar, 0);
+          await stepFarAsync();
         }
-      }, 0);
+      })();
     }, 0);
   };
   const updateContinuousScene = (cont: VolumetricSceneInput) => {
