@@ -29,9 +29,13 @@ import {
 import { getGlobalWindAtlasTexture } from '../../utils/weather/globalWindCirculation';
 import {
   nativeBuildEarthTerrainMeshSync,
+  nativeBuildEarthTerrainMeshAsync,
   nativeBuildNightTextureSync,
+  nativeBuildNightTextureAsync,
   nativeDecodePngRgbaSync,
+  nativeDecodePngRgbaAsync,
 } from '../../../modules/native-bake';
+import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders';
 import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
@@ -52,6 +56,14 @@ interface DecodedLandMask {
 let cachedDem: DecodedDem | null = null;
 let cachedLandMask: DecodedLandMask | null = null;
 let cachedSphereGeo: THREE.BufferGeometry | null = null;
+
+const yieldFrame = (): Promise<void> => new Promise(r => setTimeout(r, 0));
+
+async function decodePngToRgbaAsync(bytes: Uint8Array): Promise<{ w: number; h: number; rgba: Uint8Array }> {
+  const nativeDecoded = await nativeDecodePngRgbaAsync(bytes);
+  if (nativeDecoded) return nativeDecoded;
+  return decodePngToRgba(bytes);
+}
 
 function decodePngToRgba(bytes: Uint8Array): { w: number; h: number; rgba: Uint8Array } {
   const nativeDecoded = nativeDecodePngRgbaSync(bytes);
@@ -276,6 +288,31 @@ export function getBaseDemSync(): DecodedDem | null {
   }
 }
 
+export async function getBaseDemAsync(): Promise<DecodedDem | null> {
+  if (cachedDem) return cachedDem;
+  try {
+    const bytes = fromBase64(BASE_DEM_PNG_B64);
+    await yieldFrame();
+    const { w, h, rgba } = await decodePngToRgbaAsync(bytes);
+    const total = w * h;
+    const elevM = new Float32Array(total);
+    const CHUNK = 262144;
+    for (let start = 0; start < total; start += CHUNK) {
+      const end = Math.min(total, start + CHUNK);
+      for (let i = start; i < end; i++) {
+        const idx = i * 4;
+        elevM[i] = rgba[idx] * 256 + rgba[idx + 1] + rgba[idx + 2] / 256 - 32768;
+      }
+      if (end < total) await yieldFrame();
+    }
+    cachedDem = { w, h, rgba, elevM };
+    return cachedDem;
+  } catch (e) {
+    if (__DEV__) console.warn('[EarthGlobeGL] base DEM async decode failed', e);
+    return null;
+  }
+}
+
 export function getLandMaskSync(): DecodedLandMask | null {
   if (cachedLandMask) return cachedLandMask;
   try {
@@ -285,6 +322,20 @@ export function getLandMaskSync(): DecodedLandMask | null {
     return cachedLandMask;
   } catch (e) {
     if (__DEV__) console.warn('[EarthGlobeGL] land mask decode failed', e);
+    return null;
+  }
+}
+
+export async function getLandMaskAsync(): Promise<DecodedLandMask | null> {
+  if (cachedLandMask) return cachedLandMask;
+  try {
+    const bytes = fromBase64(LAND_SDF_PNG_B64);
+    await yieldFrame();
+    const { w, h, rgba } = await decodePngToRgbaAsync(bytes);
+    cachedLandMask = { w, h, rgba };
+    return cachedLandMask;
+  } catch (e) {
+    if (__DEV__) console.warn('[EarthGlobeGL] land mask async decode failed', e);
     return null;
   }
 }
@@ -406,21 +457,65 @@ export function getEarthTerrainGeometry(dem: DecodedDem, lm: DecodedLandMask | n
   return geo;
 }
 
+function finishNightTexture(rgba: Uint8Array, dw: number, dh: number): THREE.DataTexture {
+  const tex = new THREE.DataTexture(rgba, dw, dh, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+async function getEarthTerrainGeometryAsync(dem: DecodedDem, lm: DecodedLandMask | null): Promise<THREE.BufferGeometry> {
+  if (cachedSphereGeo) return cachedSphereGeo;
+  const geo = new THREE.SphereGeometry(1, 360, 180);
+  await yieldFrame();
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const count = pos.count;
+  const idxAttr = geo.index;
+  if (idxAttr && pos.array instanceof Float32Array) {
+    const idxU32 = idxAttr.array instanceof Uint32Array ? idxAttr.array : Uint32Array.from(idxAttr.array);
+    const nativeMesh = await nativeBuildEarthTerrainMeshAsync({
+      vertCount: count,
+      indexCount: idxU32.length,
+      vertExag: GLOBE_VERT_EXAG,
+      demW: dem.w,
+      demH: dem.h,
+      demElev: dem.elevM,
+      lmW: lm?.w ?? 0,
+      lmH: lm?.h ?? 0,
+      lmRgba: lm?.rgba ?? null,
+      posIn: pos.array,
+      idxIn: idxU32,
+    });
+    if (nativeMesh) {
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nativeMesh.positions), 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nativeMesh.normals), 3));
+      geo.setAttribute('aSphereNormal', new THREE.BufferAttribute(new Float32Array(nativeMesh.sphereNormals), 3));
+      geo.setAttribute('aElev', new THREE.BufferAttribute(new Float32Array(nativeMesh.elevAttr), 1));
+      cachedSphereGeo = geo;
+      return geo;
+    }
+  }
+  return getEarthTerrainGeometry(dem, lm);
+}
+
+async function buildNightTextureAsync(m: NightLights): Promise<THREE.DataTexture> {
+  const dw = 2048;
+  const dh = 1024;
+  const nativeRgba = await nativeBuildNightTextureAsync(m.w, m.h, dw, dh, m.data);
+  if (nativeRgba) return finishNightTexture(nativeRgba, dw, dh);
+  return buildNightTexture(m);
+}
+
 function buildNightTexture(m: NightLights): THREE.DataTexture {
   // 2048×1024, 칸 안 최댓값과 평균을 섞어 줄임 — 예전엔 900×450 에 4 칸마다 하나만 집어(최근접) 도시 불빛 점의 대부분이 빠졌고, 확대하면 불빛이 사라져 보였음.
   const dw = 2048;
   const dh = 1024;
   const nativeRgba = nativeBuildNightTextureSync(m.w, m.h, dw, dh, m.data);
-  if (nativeRgba) {
-    const tex = new THREE.DataTexture(nativeRgba, dw, dh, THREE.RGBAFormat);
-    tex.colorSpace = THREE.NoColorSpace;
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.needsUpdate = true;
-    return tex;
-  }
+  if (nativeRgba) return finishNightTexture(nativeRgba, dw, dh);
   const rgba = new Uint8Array(dw * dh * 4);
   const sx = m.w / dw;
   const sy = m.h / dh;
@@ -739,6 +834,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
 
   useEffect(() => () => {
     if (lodTimerRef.current) clearTimeout(lodTimerRef.current);
+    setVolumetricStatus({ globePrewarming: false });
     readyRef.current = false;
     onReadyCbRef.current?.(false);
     milkyWayRef.current?.dispose();
@@ -851,62 +947,70 @@ export const EarthGlobeGL: React.FC<Props> = ({
     cameraRef.current = camera;
     matRef.current = mat;
 
-    const dem = getBaseDemSync();
-    const lm = getLandMaskSync();
-    if (dem && matRef.current === mat) {
-      const geo = getEarthTerrainGeometry(dem, lm);
-      const mesh = new THREE.Mesh(geo, mat);
-      scene.add(mesh);
-      meshRef.current = mesh;
-      const shell = createAtmosphereShell();
-      scene.add(shell.mesh);
-      shellRef.current = shell;
-
-      const tex = new THREE.DataTexture(dem.rgba, dem.w, dem.h, THREE.RGBAFormat);
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.minFilter = THREE.NearestFilter;
-      tex.magFilter = THREE.NearestFilter;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.needsUpdate = true;
-      mat.uniforms.uDemTex.value = tex;
-      mat.uniforms.uDemValid.value = 1;
-
-      if (lm) {
-        const landTex = new THREE.DataTexture(lm.rgba, lm.w, lm.h, THREE.RGBAFormat);
-        landTex.colorSpace = THREE.NoColorSpace;
-        landTex.minFilter = THREE.LinearFilter;
-        landTex.magFilter = THREE.LinearFilter;
-        landTex.wrapS = THREE.RepeatWrapping;
-        landTex.wrapT = THREE.ClampToEdgeWrapping;
-        landTex.needsUpdate = true;
-        mat.uniforms.uLandTex.value = landTex;
-        mat.uniforms.uLandValid.value = 1;
-      }
-
-      // 4개 지구본 셰이더(은하수·별·대기림·지구본 본체)를 한 프레임에 몰지 않고 프레임당 1개씩 분할 링크합니다.
-      const globeCompiler = createStaggeredShaderCompiler('EarthGlobeGL');
-      globeCompiler.enqueueMany([
-        { id: 'mw', label: 'globe:milkyWay', object: mw.mesh, camera: skyCamera, targetScene: skyScene, material: mw.material, priority: 1 },
-        { id: 'sf', label: 'globe:starField', object: sf.points, camera: skyCamera, targetScene: skyScene, material: sf.material, priority: 2 },
-        { id: 'shell', label: 'globe:atmosphereShell', object: shell.mesh, camera, targetScene: scene, material: shell.mat, priority: 3 },
-        { id: 'earth', label: 'globe:earth', object: mesh, camera, targetScene: scene, material: mat, priority: 4 },
-      ]);
-      const threeRenderer = renderer as unknown as THREE.WebGLRenderer;
-      while (globeCompiler.hasPending() && matRef.current === mat) {
-        globeCompiler.step(threeRenderer, 1);
-        gl.endFrameEXP();
-        await new Promise<void>(r => {
-          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => r());
-          else setTimeout(r, 16);
-        });
-      }
+    setVolumetricStatus({ globePrewarming: true });
+    try {
+      const dem = await getBaseDemAsync();
       if (matRef.current !== mat) return;
+      const lm = await getLandMaskAsync();
+      if (dem && matRef.current === mat) {
+        const geo = await getEarthTerrainGeometryAsync(dem, lm);
+        if (matRef.current !== mat) return;
+        const mesh = new THREE.Mesh(geo, mat);
+        scene.add(mesh);
+        meshRef.current = mesh;
+        const shell = createAtmosphereShell();
+        scene.add(shell.mesh);
+        shellRef.current = shell;
 
-      readyRef.current = true;
-      onReadyCbRef.current?.(true);
-      renderNow();
+        const tex = new THREE.DataTexture(dem.rgba, dem.w, dem.h, THREE.RGBAFormat);
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.minFilter = THREE.NearestFilter;
+        tex.magFilter = THREE.NearestFilter;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        mat.uniforms.uDemTex.value = tex;
+        mat.uniforms.uDemValid.value = 1;
+
+        if (lm) {
+          const landTex = new THREE.DataTexture(lm.rgba, lm.w, lm.h, THREE.RGBAFormat);
+          landTex.colorSpace = THREE.NoColorSpace;
+          landTex.minFilter = THREE.LinearFilter;
+          landTex.magFilter = THREE.LinearFilter;
+          landTex.wrapS = THREE.RepeatWrapping;
+          landTex.wrapT = THREE.ClampToEdgeWrapping;
+          landTex.needsUpdate = true;
+          mat.uniforms.uLandTex.value = landTex;
+          mat.uniforms.uLandValid.value = 1;
+        }
+
+        // 4개 지구본 셰이더(은하수·별·대기림·지구본 본체)를 한 프레임에 몰지 않고 프레임당 1개씩 분할 링크합니다.
+        const globeCompiler = createStaggeredShaderCompiler('EarthGlobeGL');
+        globeCompiler.enqueueMany([
+          { id: 'mw', label: 'globe:milkyWay', object: mw.mesh, camera: skyCamera, targetScene: skyScene, material: mw.material, priority: 1 },
+          { id: 'sf', label: 'globe:starField', object: sf.points, camera: skyCamera, targetScene: skyScene, material: sf.material, priority: 2 },
+          { id: 'shell', label: 'globe:atmosphereShell', object: shell.mesh, camera, targetScene: scene, material: shell.mat, priority: 3 },
+          { id: 'earth', label: 'globe:earth', object: mesh, camera, targetScene: scene, material: mat, priority: 4 },
+        ]);
+        const threeRenderer = renderer as unknown as THREE.WebGLRenderer;
+        while (globeCompiler.hasPending() && matRef.current === mat) {
+          globeCompiler.step(threeRenderer, 1);
+          gl.endFrameEXP();
+          await new Promise<void>(r => {
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => r());
+            else setTimeout(r, 16);
+          });
+        }
+        if (matRef.current !== mat) return;
+
+        readyRef.current = true;
+        onReadyCbRef.current?.(true);
+        renderNow();
+      }
+    } finally {
+      setVolumetricStatus({ globePrewarming: false });
     }
+    if (matRef.current !== mat) return;
 
     resetGlobeAssets();
     albedoMonthRef.current = (p.selectedDate ?? new Date()).getUTCMonth();
@@ -951,12 +1055,17 @@ export const EarthGlobeGL: React.FC<Props> = ({
           renderNow();
         }
       }),
-      (getCachedNightLights() ? Promise.resolve(getCachedNightLights()) : loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; })).then((nl) => {
+      (getCachedNightLights() ? Promise.resolve(getCachedNightLights()) : loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; })).then(async (nl) => {
         if (nl) setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
         if (nl && matRef.current === mat) {
-          mat.uniforms.uNightTex.value = buildNightTexture(nl);
-          mat.uniforms.uNightValid.value = 1;
-          renderNow();
+          const nightTex = await buildNightTextureAsync(nl);
+          if (matRef.current === mat) {
+            mat.uniforms.uNightTex.value = nightTex;
+            mat.uniforms.uNightValid.value = 1;
+            renderNow();
+          } else {
+            nightTex.dispose();
+          }
         }
       }),
     ]);

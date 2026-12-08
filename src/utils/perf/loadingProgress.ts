@@ -123,6 +123,23 @@ export function loadingStageLabel(stage: LoadingStage, language: Language, pre?:
   }
 }
 
+export function backgroundWorkLabel(vol: VolumetricStatus, weatherLoading: boolean, language: Language): string | null {
+  if (weatherLoading) {
+    return L3(language, '날씨 불러오는 중…', 'Fetching weather…', '天気を取得中…');
+  }
+  if (vol.buildingScene) {
+    return L3(language, '구름 계산 중…', 'Computing clouds…', '雲を計算中…');
+  }
+  const pre = vol.prewarm;
+  if (pre && pre.total > 0 && pre.done < pre.total) {
+    return L3(language, `주변 시간 준비 중 ${pre.done}/${pre.total}`, `Preparing hours ${pre.done}/${pre.total}`, `前後を準備中 ${pre.done}/${pre.total}`);
+  }
+  if (vol.globePrewarming) {
+    return L3(language, '우주 지도 준비 중…', 'Preparing globe…', '宇宙地図を準備中…');
+  }
+  return null;
+}
+
 /**
  * 통합 진행률 훅. 한 번의 로딩(에피소드) 안에서는 값이 줄지 않고, 로딩이 끝나면(busy=false) 다음 에피소드를 위해 0으로 돌아갑니다.
  * 시작 로딩(스플래시)과 하늘 화면 배너가 같은 훅을 씁니다.

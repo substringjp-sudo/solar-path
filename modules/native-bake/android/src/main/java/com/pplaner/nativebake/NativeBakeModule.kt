@@ -76,6 +76,33 @@ class NativeBakeModule : Module() {
     return (lo or (hi shl 32)).toDouble()
   }
 
+  private fun decodePngToRgbaBytes(pngBytes: ByteArray): ByteArray? {
+    val opts = BitmapFactory.Options().apply {
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+      inPremultiplied = false
+      inScaled = false
+    }
+    val bmp = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, opts) ?: return null
+    return try {
+      val w = bmp.width
+      val h = bmp.height
+      val out = ByteArray(8 + w * h * 4)
+      out[0] = (w and 0xFF).toByte()
+      out[1] = ((w ushr 8) and 0xFF).toByte()
+      out[2] = ((w ushr 16) and 0xFF).toByte()
+      out[3] = ((w ushr 24) and 0xFF).toByte()
+      out[4] = (h and 0xFF).toByte()
+      out[5] = ((h ushr 8) and 0xFF).toByte()
+      out[6] = ((h ushr 16) and 0xFF).toByte()
+      out[7] = ((h ushr 24) and 0xFF).toByte()
+      val buf = ByteBuffer.wrap(out, 8, w * h * 4)
+      bmp.copyPixelsToBuffer(buf)
+      out
+    } finally {
+      bmp.recycle()
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("NativeBake")
     Function("info") { nativeInfo() }
@@ -110,30 +137,16 @@ class NativeBakeModule : Module() {
       nativeCanvasCloudShadow(ints.toIntArray(), scalars.toDoubleArray(), elevs.toDoubleArray(), covers.toDoubleArray(), 0L)
     }
     Function("decodePngRgba") { pngBytes: ByteArray ->
-      val opts = BitmapFactory.Options().apply {
-        inPreferredConfig = Bitmap.Config.ARGB_8888
-        inPremultiplied = false
-        inScaled = false
-      }
-      val bmp = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, opts) ?: return@Function null
-      try {
-        val w = bmp.width
-        val h = bmp.height
-        val out = ByteArray(8 + w * h * 4)
-        out[0] = (w and 0xFF).toByte()
-        out[1] = ((w ushr 8) and 0xFF).toByte()
-        out[2] = ((w ushr 16) and 0xFF).toByte()
-        out[3] = ((w ushr 24) and 0xFF).toByte()
-        out[4] = (h and 0xFF).toByte()
-        out[5] = ((h ushr 8) and 0xFF).toByte()
-        out[6] = ((h ushr 16) and 0xFF).toByte()
-        out[7] = ((h ushr 24) and 0xFF).toByte()
-        val buf = ByteBuffer.wrap(out, 8, w * h * 4)
-        bmp.copyPixelsToBuffer(buf)
-        out
-      } finally {
-        bmp.recycle()
-      }
+      decodePngToRgbaBytes(pngBytes)
+    }
+    AsyncFunction("decodePngRgbaAsync") { pngBytes: ByteArray ->
+      decodePngToRgbaBytes(pngBytes)
+    }
+    AsyncFunction("buildNightTextureAsync") { ints: List<Int>, srcBytes: ByteArray ->
+      nativeBuildNightTexture(ints.toIntArray(), srcBytes)
+    }
+    AsyncFunction("buildEarthTerrainMeshAsync") { ints: List<Int>, vertExag: Double, demElevBytes: ByteArray, lmRgbaBytes: ByteArray, posBytes: ByteArray, idxBytes: ByteArray ->
+      nativeBuildEarthTerrainMesh(ints.toIntArray(), vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes)
     }
     AsyncFunction("bench") { s: Int -> nativeBench(s).toList() }
     AsyncFunction("stratiform") { s: Int, p: List<Double>, gen: Double ->

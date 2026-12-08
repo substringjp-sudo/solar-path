@@ -465,15 +465,15 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   /** GL 지구본이 움직이는 동안(끌기 · 줌 · 시간 바꾸기)은 해안선 · 격자 SVG 경로를 프레임마다 다시 풀지 않음 — 멈추면 한 번 그림. */
   const hideStaticPaths = useGlGlobe && (!settled || isInteracting);
   const graticulePath = useMemo(() => {
-    if (hideStaticPaths) return null;
+    if (!visible || hideStaticPaths) return null;
     return geoPath(d3.geoGraticule()());
-  }, [geoPath, hideStaticPaths]);
+  }, [visible, geoPath, hideStaticPaths]);
 
   const landPath = useMemo(() => {
     // GL 지구본이 켜진 상태에서 확대(반지름 > 화면 폭 1.4배)하면 110m 저해상도 폴리곤 외곽선이 4096 해안선 SDF와 어긋나므로 생략
-    if (!mapData || hideStaticPaths || (useGlGlobe && RADIUS > W * 1.4)) return null;
+    if (!visible || !mapData || hideStaticPaths || (useGlGlobe && RADIUS > W * 1.4)) return null;
     return geoPath(mapData as any);
-  }, [mapData, geoPath, hideStaticPaths, useGlGlobe, RADIUS, W]);
+  }, [visible, mapData, geoPath, hideStaticPaths, useGlGlobe, RADIUS, W]);
 
 
 
@@ -485,11 +485,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
    */
   /** 레이더 바람 화살표(관측점에서 바람이 가는 쪽)만 구 위에 그립니다. 칸·가장자리는 GL 지구본이 구름을 직접 그려 더 이상 쓰지 않습니다. */
   const windPath = useMemo(() => {
-    if (!radar?.wind || lat === undefined || lon === undefined) return null;
+    if (!visible || !radar?.wind || lat === undefined || lon === undefined) return null;
     const line = { type: 'LineString', coordinates: windArrow(lat, lon, radar.wind.toBearingDeg, radar.wind.speedKmh)
       .map(p => [p.longitude, p.latitude]) } as any;
     return geoPath(line);
-  }, [radar, lat, lon, geoPath]);
+  }, [visible, radar, lat, lon, geoPath]);
 
 
   const makeTerminatorPath = useCallback((segments: IsochronePoint[][]) => {
@@ -522,16 +522,16 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     return `${hours}:${minutes}`;
   }, [tzHours]);
 
-  const sunrisePath = useMemo(() => makeTerminatorPath(terminator.sunrise), [terminator.sunrise, makeTerminatorPath]);
-  const sunsetPath = useMemo(() => makeTerminatorPath(terminator.sunset), [terminator.sunset, makeTerminatorPath]);
+  const sunrisePath = useMemo(() => (visible ? makeTerminatorPath(terminator.sunrise) : null), [visible, terminator.sunrise, makeTerminatorPath]);
+  const sunsetPath = useMemo(() => (visible ? makeTerminatorPath(terminator.sunset) : null), [visible, terminator.sunset, makeTerminatorPath]);
 
   const mainSunriseLabelPt = useMemo(
-    () => pickTerminatorMainLabelPt(terminator.sunrise, projection, rotate, morph, RADIUS, CX, CY),
-    [terminator.sunrise, projection, rotate, morph, RADIUS, CX, CY],
+    () => (visible ? pickTerminatorMainLabelPt(terminator.sunrise, projection, rotate, morph, RADIUS, CX, CY) : null),
+    [visible, terminator.sunrise, projection, rotate, morph, RADIUS, CX, CY],
   );
   const mainSunsetLabelPt = useMemo(
-    () => pickTerminatorMainLabelPt(terminator.sunset, projection, rotate, morph, RADIUS, CX, CY),
-    [terminator.sunset, projection, rotate, morph, RADIUS, CX, CY],
+    () => (visible ? pickTerminatorMainLabelPt(terminator.sunset, projection, rotate, morph, RADIUS, CX, CY) : null),
+    [visible, terminator.sunset, projection, rotate, morph, RADIUS, CX, CY],
   );
 
   const showSubTerminators = settled && !isInteracting && visible && layers.subLines;

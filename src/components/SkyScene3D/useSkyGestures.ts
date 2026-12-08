@@ -222,7 +222,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
           c.lastTouchRef.current = { x: touches[0].pageX, y: touches[0].pageY };
           c.pinchDistRef.current = null;
           const nowAz = Date.now();
-          if (nowAz - c.lastAzUpdateMsRef.current > 120) {
+          if (nowAz - c.lastAzUpdateMsRef.current > 250) {
             const dAz = Math.abs(((c.cameraAzRef.current - c.lastSentAzElevRef.current.az + 540) % 360) - 180);
             const dEl = Math.abs(c.cameraElevRef.current - c.lastSentAzElevRef.current.el);
             if (dAz >= 0.2 || dEl >= 0.2) {

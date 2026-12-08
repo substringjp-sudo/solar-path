@@ -677,6 +677,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   /** 샌드박스 셔터 시간(초, 별 궤적 계산용) */
   const shutterSRef = useRef<number | null>(shutterS ?? null);
   /** 장노출 누적 패스 지시자 (animate 루프가 한 스텝씩 처리) */
+  const longExpSkipVolRef = useRef<boolean>(false);
   const accumDirectiveRef = useRef<{
     begin?: boolean;
     captureStep?: { weight: number; fixedBase: boolean; lighten?: boolean };
@@ -1479,6 +1480,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const tkMs = startTimeMs + frac * durationSec * 1000;
           overrideSceneTimeMsRef.current = tkMs;
           sceneDirtyRef.current = true;
+          const skipVol = mode === 'trails' && k > 0 && k < steps - 1 && (k % 3 !== 0);
+          longExpSkipVolRef.current = skipVol;
+          const needPreviewResolve = k === 0 || (k % 2 === 1) || k === steps - 1;
 
           if (mode === 'trails') {
             remoteViewRef.current = { ...view };
@@ -1500,11 +1504,13 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
                 weight: 1,
                 fixedBase: k === 0 && useFixedGround,
               },
-              pendingResolve: {
-                gain: exposureGain,
-                shadowLift,
-                fixedGround: useFixedGround,
-              },
+              pendingResolve: needPreviewResolve
+                ? {
+                    gain: exposureGain,
+                    shadowLift,
+                    fixedGround: useFixedGround,
+                  }
+                : undefined,
             },
             (fn) => { cancelCurrentWait = fn; },
           );
@@ -1551,6 +1557,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         cityExpCompRef.current = 1;
         volRef.current?.setCityTerrainExpScale?.(1);
         volRef.current?.setAccumulating?.(false);
+        longExpSkipVolRef.current = false;
         overrideStartBucketMsRef.current = null;
         accumDirectiveRef.current = null;
         activeBatchAccumResolveRef.current = null;
@@ -2666,7 +2673,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       let bakeMs = 0;
       if (terrainFieldRef.current?.mesh.visible && rendererRef.current) {
         const tBake0 = performance.now();
-        const fastShadow = isSlidingRef.current || performance.now() < trackingActiveUntilRef.current;
+        const fastShadow = isSlidingRef.current || volInteractingRef.current || performance.now() < trackingActiveUntilRef.current;
         terrainFieldRef.current.bakeSunShadow(rendererRef.current, fastShadow);
         terrainFieldRef.current.bakeAmbient(rendererRef.current);
         bakeMs = performance.now() - tBake0;
@@ -3121,8 +3128,11 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           markCameraEvent(isInteractingNow ? 'interactOn' : 'interactOff');
           vol.setInteracting?.(isInteractingNow, !isInteractingNow && volKeyChanged);
           composerNow.setInteracting?.(isInteractingNow);
-          if (!isInteractingNow && !volPendingRef.current && !volKeyChanged) {
-            volSettleRef.current = Math.max(volSettleRef.current, 18);
+          if (!isInteractingNow) {
+            sceneDirtyRef.current = true;
+            if (!volPendingRef.current && !volKeyChanged) {
+              volSettleRef.current = Math.max(volSettleRef.current, 18);
+            }
           }
         }
         if (volKeyChanged && live && !samePendingDebounce) {
@@ -3363,7 +3373,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
           const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
           const tVolTex0 = performance.now();
-          volTex = vol.renderToTexture(dtSec);
+          const cachedVolTex = longExpSkipVolRef.current ? vol.getLastOutputTexture?.() ?? null : null;
+          volTex = cachedVolTex ?? vol.renderToTexture(dtSec);
           volRenderMs = performance.now() - tVolTex0;
           const dP = rInfo ? maxProgId() - progs0 : 0;
           const dT = rInfo ? (rInfo.memory?.textures ?? 0) - texs0 : 0;
@@ -3580,12 +3591,18 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const effectiveTimeMs = overrideSceneTimeMsRef.current ?? (targetTimeMsRef.current + wallElapsedMs);
         renderedTimeMsRef.current = effectiveTimeMs;
         const frameDate = new Date(renderedTimeMsRef.current);
+        const isPureCameraDrag =
+          useCelestialStore.getState().isGestureBlocked &&
+          !isSlidingRef.current &&
+          overrideSceneTimeMsRef.current === null;
         if (
           sceneDirtyRef.current ||
           isSlidingRef.current ||
           overrideSceneTimeMsRef.current !== null ||
-          Math.abs(effectiveTimeMs - lastUpdateSceneTimeMsRef.current) >= 500 ||
-          now - lastUpdateSceneWallMsRef.current >= 500
+          (!isPureCameraDrag && (
+            Math.abs(effectiveTimeMs - lastUpdateSceneTimeMsRef.current) >= 500 ||
+            now - lastUpdateSceneWallMsRef.current >= 500
+          ))
         ) {
           const tUpd0 = performance.now();
           updateScene(frameDate);
@@ -4174,6 +4191,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       // 볼륨 하늘이 켜진 상태에서 슬라이더를 끄는 중에는 숨겨진 레거시 구름(576방위 fBm + 4096 그림자 맵) 재빌드를 미룹니다.
       if (isSlidingRef.current && volDrewRef.current) {
         cloudRebuildTimerRef.current = setTimeout(executeRebuild, 180);
+      } else if (isScrubbing && volDrewRef.current) {
+        cloudRebuildTimerRef.current = setTimeout(executeRebuild, 250);
       } else if (isScrubbing && !sampled) {
         cloudRebuildTimerRef.current = setTimeout(executeRebuild, 70);
       } else {

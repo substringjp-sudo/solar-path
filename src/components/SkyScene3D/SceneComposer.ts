@@ -1024,12 +1024,20 @@ export function createSceneComposer(
   let distPrepared = false;
   const distClear = new THREE.Color();
   const DIST_CLEAR_VEC = new Float32Array([1, 1, 1, 1]);
+  const terrainMrtSize = (): [number, number] => {
+    if (interacting && pixelRows === 0 && w * h > 360 * 640) {
+      return [Math.max(1, Math.round(w * 0.5)), Math.max(1, Math.round(h * 0.5))];
+    }
+    return [w, h];
+  };
+
   const drawTerrainDistance = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => {
     renderer.getClearColor(distClear);
     const prevClearAlpha = renderer.getClearAlpha();
+    const [terW, terH] = terrainMrtSize();
     if (terrainLitOn) {
       // TBDR 최적화: 지형 빛 판이 켜진 경우 MRT×3 단일 패스로 lit0(알베도/직달), lit1(AO/젖음/투과), lit2(지형 거리)를 한 번에 그립니다.
-      if (rtLit.width !== w || rtLit.height !== h) rtLit.setSize(w, h);
+      if (rtLit.width !== terW || rtLit.height !== terH) rtLit.setSize(terW, terH);
       camera.layers.set(LAYER_TERRAIN_LIT);
       renderer.setRenderTarget(rtLit);
       renderer.setClearColor(0x000000, 0);
@@ -1041,7 +1049,7 @@ export function createSceneComposer(
       renderer.autoClear = false;
       renderer.render(scene, camera);
     } else {
-      if (rtDist.width !== w || rtDist.height !== h) rtDist.setSize(w, h);
+      if (rtDist.width !== terW || rtDist.height !== terH) rtDist.setSize(terW, terH);
       camera.layers.set(LAYER_TERRAIN_DIST);
       renderer.setRenderTarget(rtDist);
       renderer.setClearColor(0xffffff, 1);
@@ -1059,11 +1067,12 @@ export function createSceneComposer(
     cacheKey?: string,
   ): boolean => {
     if (!terrainDistOn) return false;
+    const [terW, terH] = terrainMrtSize();
     if (
       cacheKey &&
       cacheKey === lastTerrainPassKey &&
       lastTerrainLitState === terrainLitOn &&
-      (terrainLitOn ? (rtLit.width === w && rtLit.height === h) : (rtDist.width === w && rtDist.height === h))
+      (terrainLitOn ? (rtLit.width === terW && rtLit.height === terH) : (rtDist.width === terW && rtDist.height === terH))
     ) {
       distPrepared = true;
       return false;

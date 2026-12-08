@@ -51,7 +51,7 @@ import { hapticError } from '../../utils/ui/haptics';
 import { InfoCard } from '../InfoCard';
 import { cloudSummary, skyDirection } from '../../utils/ui/skyWords';
 import { DevTuningPanel } from './DevTuningPanel';
-import { useLoadingProgress, loadingStageLabel } from '../../utils/perf/loadingProgress';
+import { useLoadingProgress, loadingStageLabel, backgroundWorkLabel } from '../../utils/perf/loadingProgress';
 import { getMoonPositionPrecise, moonSemidiameterDeg } from '../../utils/astronomy/moonPosition';
 import { sunPosition } from '../../utils/astronomy/solarPosition';
 import { starArgsFor, hourlyCovers, starWeatherOf, type StarWeather } from '../../utils/astronomy/starTonight';
@@ -350,6 +350,19 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   const [, setIsForceRefreshing] = useState(false);
   const [, setWeatherRefreshError] = useState<string | null>(null);
   const loading = useLoadingProgress(isWeatherLoading);
+  const bgWorkText =
+    !weatherError && loading.startupDone && !!loading.vol.summary
+      ? backgroundWorkLabel(loading.vol, isWeatherLoading, language)
+      : null;
+  const [showBgPill, setShowBgPill] = useState(false);
+  useEffect(() => {
+    if (!bgWorkText) {
+      setShowBgPill(false);
+      return;
+    }
+    const id = setTimeout(() => setShowBgPill(true), 300);
+    return () => clearTimeout(id);
+  }, [bgWorkText]);
 
   const simObj = useMemo(() => ({
     terrain: terrainData,
@@ -2149,8 +2162,8 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
             </View>
           )}
 
-          {/* 날씨·하늘 연산 진행 배너 (터치 통과): 날씨 수신 → 대기 생성 → 구름 계산 → 주변 시간 프리워밍을 하나의 바로 */}
-          {!weatherError && loading.busy && (
+          {/* 날씨·하늘 연산 진행 배너 (터치 통과): 초기 장면 빌드 때만 크게 표시, 이후 백그라운드 작업은 아래 작은 pill 로 표시 */}
+          {!weatherError && loading.busy && (!loading.startupDone || !loading.vol.summary) && (
             <View style={[overlayStyles.buildBanner, overlayStyles.bannerTop]} pointerEvents="none">
               <Text style={overlayStyles.buildLabel} numberOfLines={1}>
                 {L3(language, `하늘 준비 중 · ${Math.round(loading.pct * 100)}%`, `Preparing the sky · ${Math.round(loading.pct * 100)}%`, `空を準備中 · ${Math.round(loading.pct * 100)}%`)}
@@ -2159,6 +2172,16 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
                 <View style={[overlayStyles.progressFill, { width: `${Math.round(loading.pct * 100)}%` }]} />
               </View>
               <Text style={overlayStyles.buildHint} numberOfLines={1}>{loadingStageLabel(loading.stage, language, loading.vol.prewarm)}</Text>
+            </View>
+          )}
+
+          {/* 백그라운드 작업 표시 pill (Option A): 300ms 이상 이어지는 후속 계산(날씨/구름/프리워밍/우주 지도)을 조용히 알림 */}
+          {!isCameraOverlayActive && showBgPill && bgWorkText && (
+            <View style={overlayStyles.bgStatusPillWrap} pointerEvents="none">
+              <View style={overlayStyles.bgStatusPill}>
+                <ActivityIndicator size="small" color={color.text} style={overlayStyles.bgStatusSpinner} />
+                <Text style={overlayStyles.bgStatusText} numberOfLines={1}>{bgWorkText}</Text>
+              </View>
             </View>
           )}
 
@@ -2412,6 +2435,34 @@ const overlayStyles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#FCA5A5',
+  },
+  bgStatusPillWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    top: belowHeader(44),
+    alignItems: 'center',
+    zIndex: 24,
+  },
+  bgStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: color.panel,
+    borderRadius: 999,
+    borderWidth: RING.thin,
+    borderColor: color.border,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  bgStatusSpinner: {
+    transform: [{ scale: 0.65 }],
+    marginHorizontal: -4,
+  },
+  bgStatusText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: color.text,
   },
   progressTrack: {
     height: 4,

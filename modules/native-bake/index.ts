@@ -34,8 +34,11 @@ export interface NativeBakeNative {
   horizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): unknown;
   rasterizeUrbanMask?(ints: number[], scalars: number[], cmdMetaBytes: Uint8Array, cmdCoordsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildNightTexture?(ints: number[], srcBytes: Uint8Array): unknown;
+  buildNightTextureAsync?(ints: number[], srcBytes: Uint8Array): Promise<unknown>;
   buildEarthTerrainMesh?(ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array, posBytes: Uint8Array, idxBytes: Uint8Array): unknown;
+  buildEarthTerrainMeshAsync?(ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array, posBytes: Uint8Array, idxBytes: Uint8Array): Promise<unknown>;
   decodePngRgba?(pngBytes: Uint8Array): unknown;
+  decodePngRgbaAsync?(pngBytes: Uint8Array): Promise<unknown>;
   canvasCompositeFrame?(ints: number[], accumBytes: Uint8Array, srcRgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasResolveAccum?(ints: number[], scalars: number[], accumBytes: Uint8Array, baseBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasSkyPost?(ints: number[], scalars: number[], sceneBytes: Uint8Array, rayBytes: Uint8Array, gen?: number): Promise<unknown>;
@@ -766,11 +769,42 @@ export function nativeBuildNightTextureSync(
   }
 }
 
+/** 지구본 야경 텍스처 다운샘플링(2048×1024 RGBA8, 비동기 C++). 미지원 시 동기 폴백. */
+export async function nativeBuildNightTextureAsync(
+  srcW: number, srcH: number, dstW: number, dstH: number, srcData: Uint8Array,
+): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildNightTextureAsync !== 'function') {
+    return nativeBuildNightTextureSync(srcW, srcH, dstW, dstH, srcData);
+  }
+  try {
+    const raw = toBytes(await b.buildNightTextureAsync([srcW, srcH, dstW, dstH], srcData), dstW * dstH * 4);
+    if (!raw) return null;
+    const rgba = new Uint8Array(raw.length);
+    rgba.set(raw);
+    return rgba;
+  } catch {
+    return null;
+  }
+}
+
 export interface NativeEarthTerrainOut {
   positions: Float32Array;
   normals: Float32Array;
   sphereNormals: Float32Array;
   elevAttr: Float32Array;
+}
+
+function unpackEarthTerrainOut(rawRes: unknown, vertCount: number): NativeEarthTerrainOut | null {
+  const raw = toFloat32(rawRes, vertCount * 10);
+  if (!raw) return null;
+  const v3 = vertCount * 3;
+  return {
+    positions: raw.subarray(0, v3),
+    normals: raw.subarray(v3, v3 * 2),
+    sphereNormals: raw.subarray(v3 * 2, v3 * 3),
+    elevAttr: raw.subarray(v3 * 3, v3 * 3 + vertCount),
+  };
 }
 
 /** 지구본 3D 지형 메시 정점 변위 + 법선 계산(동기 JSI). 미지원/실패 시 null. */
@@ -791,7 +825,7 @@ export function nativeBuildEarthTerrainMeshSync(args: {
   if (typeof b?.buildEarthTerrainMesh !== 'function') return null;
   try {
     const { vertCount, indexCount, vertExag, demW, demH, demElev, lmW, lmH, lmRgba, posIn, idxIn } = args;
-    const raw = toFloat32(
+    return unpackEarthTerrainOut(
       b.buildEarthTerrainMesh(
         [vertCount, indexCount, demW, demH, lmRgba ? lmW : 0, lmRgba ? lmH : 0],
         vertExag,
@@ -800,19 +834,60 @@ export function nativeBuildEarthTerrainMeshSync(args: {
         new Uint8Array(posIn.buffer, posIn.byteOffset, posIn.byteLength),
         new Uint8Array(idxIn.buffer, idxIn.byteOffset, idxIn.byteLength),
       ),
-      vertCount * 10,
+      vertCount,
     );
-    if (!raw) return null;
-    const v3 = vertCount * 3;
-    return {
-      positions: raw.subarray(0, v3),
-      normals: raw.subarray(v3, v3 * 2),
-      sphereNormals: raw.subarray(v3 * 2, v3 * 3),
-      elevAttr: raw.subarray(v3 * 3, v3 * 3 + vertCount),
-    };
   } catch {
     return null;
   }
+}
+
+/** 지구본 3D 지형 메시 정점 변위 + 법선 계산(비동기 C++). 미지원 시 동기 폴백. */
+export async function nativeBuildEarthTerrainMeshAsync(args: {
+  vertCount: number;
+  indexCount: number;
+  vertExag: number;
+  demW: number;
+  demH: number;
+  demElev: Float32Array;
+  lmW: number;
+  lmH: number;
+  lmRgba: Uint8Array | null;
+  posIn: Float32Array;
+  idxIn: Uint32Array;
+}): Promise<NativeEarthTerrainOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildEarthTerrainMeshAsync !== 'function') {
+    return nativeBuildEarthTerrainMeshSync(args);
+  }
+  try {
+    const { vertCount, indexCount, vertExag, demW, demH, demElev, lmW, lmH, lmRgba, posIn, idxIn } = args;
+    return unpackEarthTerrainOut(
+      await b.buildEarthTerrainMeshAsync(
+        [vertCount, indexCount, demW, demH, lmRgba ? lmW : 0, lmRgba ? lmH : 0],
+        vertExag,
+        new Uint8Array(demElev.buffer, demElev.byteOffset, demElev.byteLength),
+        lmRgba ?? EMPTY_U8,
+        new Uint8Array(posIn.buffer, posIn.byteOffset, posIn.byteLength),
+        new Uint8Array(idxIn.buffer, idxIn.byteOffset, idxIn.byteLength),
+      ),
+      vertCount,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function unpackDecodedPng(res: unknown): { w: number; h: number; rgba: Uint8Array } | null {
+  const raw = toRawBytes(res);
+  if (!raw || raw.byteLength < 8) return null;
+  const hdrCopy = new Uint8Array(8);
+  hdrCopy.set(raw.subarray(0, 8));
+  const hdr = new Int32Array(hdrCopy.buffer);
+  const w = hdr[0], h = hdr[1];
+  if (w <= 0 || h <= 0 || raw.byteLength !== 8 + w * h * 4) return null;
+  const rgba = new Uint8Array(w * h * 4);
+  rgba.set(raw.subarray(8));
+  return { w, h, rgba };
 }
 
 /** Android BitmapFactory 기반 네이티브 PNG 디코딩(동기 JSI). 미지원/실패 시 null. */
@@ -820,16 +895,20 @@ export function nativeDecodePngRgbaSync(pngBytes: Uint8Array): { w: number; h: n
   const b = getBackend();
   if (typeof b?.decodePngRgba !== 'function') return null;
   try {
-    const raw = toRawBytes(b.decodePngRgba(pngBytes));
-    if (!raw || raw.byteLength < 8) return null;
-    const hdrCopy = new Uint8Array(8);
-    hdrCopy.set(raw.subarray(0, 8));
-    const hdr = new Int32Array(hdrCopy.buffer);
-    const w = hdr[0], h = hdr[1];
-    if (w <= 0 || h <= 0 || raw.byteLength !== 8 + w * h * 4) return null;
-    const rgba = new Uint8Array(w * h * 4);
-    rgba.set(raw.subarray(8));
-    return { w, h, rgba };
+    return unpackDecodedPng(b.decodePngRgba(pngBytes));
+  } catch {
+    return null;
+  }
+}
+
+/** Android BitmapFactory 기반 네이티브 PNG 디코딩(비동기 워커 스레드). 미지원 시 동기 폴백. */
+export async function nativeDecodePngRgbaAsync(pngBytes: Uint8Array): Promise<{ w: number; h: number; rgba: Uint8Array } | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.decodePngRgbaAsync !== 'function') {
+    return nativeDecodePngRgbaSync(pngBytes);
+  }
+  try {
+    return unpackDecodedPng(await b.decodePngRgbaAsync(pngBytes));
   } catch {
     return null;
   }

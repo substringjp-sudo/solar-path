@@ -694,6 +694,7 @@ export interface VolumetricScene {
    * 지형 앞 구름을 다시 얹는 데 씁니다. 지형 거리 판을 넘겼으면 지형 화소의 하늘은 검게(지형 앞 구름만) 그립니다.
    */
   renderToTexture(deltaSec: number): Texture;
+  getLastOutputTexture?(): Texture | null;
   /**
    * §127 지형 거리 판(SceneComposer.terrainDistanceTexture, 원해상도·log2 거리 부호화). 주면 구름 행진이 지형에서
    * 멈춰 산 뒤 구름이 사라지고, 지형 화소의 하늘을 검게 남깁니다. **같은 프레임**의 판이어야 시선을 돌릴 때 능선이
@@ -1150,6 +1151,7 @@ const ckpt = (label: string) => {
    * 상공 줌아웃(lastViewAltM > 180m) 및 드래그/스크러빙(isInteracting) 중에는 보폭과 행진 횟수를 낮춰 GPU 프레임 드랍을 방어합니다.
    */
   let isAccumulating = false;
+  let renderedFrames = 0;
   let savedAccumResScale: number | null = null;
   let activeBillowOn = false;
   // Adreno 840 실측(2026-12-02): takramSunLite 4걸음 [4, 160, 2.0](총 600m) = 16.1ms/f, 3걸음 [3, 210, 2.3](총 601m) = 15.9ms/f.
@@ -3638,7 +3640,13 @@ const ckpt = (label: string) => {
       }
       stepSunBake();
       stepSunSpot(dt);
-      const meterActive = exposureMode !== 'manual' && lastInput && lastInput.exposure == null;
+      const meterActive =
+        exposureMode !== 'manual' &&
+        lastInput &&
+        lastInput.exposure == null &&
+        !isInteracting &&
+        !isAccumulating &&
+        renderedFrames >= 2;
       if (meterActive) {
         // 직전 프레임에 구워 둔 16×16 결과를 composer.render(dt) 전에 읽어 현재 프레임 GPU 패스 완료를 기다리지 않게 합니다.
         exposureMeter.readPending(renderer);
@@ -3666,11 +3674,13 @@ const ckpt = (label: string) => {
       renderer.autoClear = prevAutoClear;
       const outTex = (composer.inputBuffer as unknown as { texture: Texture }).texture;
       lastVolOutTex = outTex;
+      renderedFrames++;
       if (meterActive) {
         exposureMeter.capture(renderer, outTex);
       }
       return outTex;
     },
+    getLastOutputTexture: () => lastVolOutTex,
     setTerrainDistance,
     setTsunAtlas: atlas => {
       if (atlas) validateTsunAtlas(atlas, opt, sceneSerial);

@@ -34,9 +34,11 @@ export interface VolumetricStatus {
   weatherProgress?: number;
   /** 현재 장면 주변 시간대 프리워밍이 끝났는가(프리워밍이 필요 없는 환경도 true) — 시작 로딩이 "완성된 화면"을 기다리는 기준 */
   prewarmDone?: boolean;
+  /** 백그라운드 지구본(우주 지도) 지형/텍스처 준비 중 여부 */
+  globePrewarming?: boolean;
 }
 
-let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false };
+let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false, globePrewarming: false };
 const listeners = new Set<(s: VolumetricStatus) => void>();
 
 export function getVolumetricStatus(): VolumetricStatus {
@@ -63,6 +65,7 @@ export function setVolumetricStatus(patch: Partial<VolumetricStatus>): void {
     (next.sceneProgress ?? 0) === (status.sceneProgress ?? 0) &&
     (next.weatherProgress ?? 0) === (status.weatherProgress ?? 0) &&
     next.prewarmDone === status.prewarmDone &&
+    next.globePrewarming === status.globePrewarming &&
     samePrewarm
   ) {
     return;

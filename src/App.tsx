@@ -164,12 +164,17 @@ function AppContent() {
   const loading = useLoadingProgress(false, !isSplashDismissed);
   const [splashTimedOut, setSplashTimedOut] = React.useState(false);
   React.useEffect(() => {
+    if (loading.startupDone) return;
     const id = setTimeout(() => setSplashTimedOut(true), STARTUP_LOADING_CAP_MS);
     return () => clearTimeout(id);
-  }, []);
+  }, [loading.startupDone]);
   const splashReady = loading.startupDone || splashTimedOut;
   React.useEffect(() => { if (loading.startupDone) perfMark('앱:시작 로딩 완료(startupDone)', { stage: loading.stage }); }, [loading.startupDone]);
-  React.useEffect(() => { if (splashTimedOut) perfMark('앱:시작 로딩 상한 초과', { stage: loading.stage }); }, [splashTimedOut]);
+  React.useEffect(() => {
+    if (splashTimedOut && !loading.startupDone) {
+      perfMark('앱:시작 로딩 상한 초과', { stage: loading.stage });
+    }
+  }, [splashTimedOut, loading.startupDone]);
 
   const splashFadeAnim = React.useRef(new Animated.Value(1)).current;
 
