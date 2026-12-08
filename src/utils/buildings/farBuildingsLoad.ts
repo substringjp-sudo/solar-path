@@ -197,6 +197,8 @@ export interface FarLoadArgs {
   concurrency?: number;
   /** 네트워크 다운로드 전용 워커 수(지정 시 네트워크와 JS 디코드를 분리) */
   fetchConcurrency?: number;
+  /** 지정 시 planFarTiles 대신 이 타일 목록만 직접 로드합니다(초고층 랜드마크 우선 로딩용). */
+  explicitTiles?: TileCoord[];
 }
 
 export interface FarLoadResult {
@@ -222,13 +224,15 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   const loadTile = args.loadTile ?? loadTileFromNetwork;
   const maxBytes = args.maxBytes ?? FAR_MAX_BYTES;
   const perTileCap = args.perTileCap ?? FAR_PER_TILE_CAP;
-  const plan = planFarTiles(profile, sample, lat, lon, {
-    sector: args.sector,
-    outerM: args.outerM,
-    minVisibleDeg: args.minVisibleDeg,
-    keepTile: args.keepTile,
-    maxTiles: args.maxTiles ?? FAR_MAX_TILES,
-  });
+  const plan: FarTilePlan = args.explicitTiles
+    ? { tiles: args.explicitTiles, considered: args.explicitTiles.length, hidden: 0 }
+    : planFarTiles(profile, sample, lat, lon, {
+        sector: args.sector,
+        outerM: args.outerM,
+        minVisibleDeg: args.minVisibleDeg,
+        keepTile: args.keepTile,
+        maxTiles: args.maxTiles ?? FAR_MAX_TILES,
+      });
   const todo = plan.tiles.filter(t => !tiles.has(tileKey(t)));
   let next = 0, done = 0, bytes = 0, fetched = 0, failed = 0, truncated = false;
 

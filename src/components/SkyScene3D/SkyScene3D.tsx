@@ -133,6 +133,7 @@ import {
   type FarBuildingLightData,
   type FarTileData,
 } from '../../utils/buildings/farBuildingsLoad';
+import { planTallLandmarkTiles } from '../../utils/buildings/tallLandmarkIndex';
 import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
 import { lonLatToEastSouth } from '../../utils/buildings/farBuildings';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
@@ -356,6 +357,46 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const farTilesRef = useRef<Map<string, FarTileData>>(new Map());
   const farLocKeyRef = useRef('');
   const farAbortRef = useRef<AbortController | null>(null);
+  const tallPrefetchKeyRef = useRef('');
+  const tallPrefetchAbortRef = useRef<AbortController | null>(null);
+  const prefetchTallLandmarks = (lat: number, lng: number) => {
+    const renderer = rendererRef.current, patch = demPatchRef.current, field = buildingFieldRef.current;
+    if (!renderer || !patch || !field || !nearBuildingDataRef.current) return;
+    const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+    if (tallPrefetchKeyRef.current === key) return;
+    const sample = sceneHeightSampler(renderer, patch, demMaskPatchRef.current);
+    if (!sample) return;
+    tallPrefetchKeyRef.current = key;
+    const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
+    const eye = ground + (eyeHeightRef.current ?? 1.6);
+    const profile = buildHorizonProfile(sample, eye);
+    const tiles = planTallLandmarkTiles(profile, sample, lat, lng);
+    if (tiles.length === 0) return;
+    if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
+    tallPrefetchAbortRef.current?.abort();
+    const ctl = new AbortController();
+    tallPrefetchAbortRef.current = ctl;
+    void loadFarBuildings({
+      lat, lon: lng, eyeM: eye, sample, profile,
+      explicitTiles: tiles,
+      existing: farTilesRef.current,
+      concurrency: 4,
+      signal: ctl.signal,
+    }).then((res) => {
+      if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
+      if (res.fetched === 0) return;
+      const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng);
+      mergedBuildingRef.current = merged;
+      buildingFieldRef.current.setBuildings(merged);
+      applyFarBuildingLights(lat, lng);
+      const hm = buildingFieldRef.current.heightMap();
+      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+      demSerialRef.current += 1;
+      volSettleRef.current = Math.max(volSettleRef.current, 18);
+      sceneDirtyRef.current = true;
+      requestRender(10);
+    }).catch(() => {});
+  };
   /** 밤 전용 원거리 건물 불빛 점광(3D 메시 없이 좌표·높이만 추출). */
   const farLightTilesRef = useRef<Map<string, FarTileData>>(new Map());
   const farLightCachedDataRef = useRef<FarBuildingLightData | null>(null);
@@ -4526,6 +4567,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       seaPlaneRef.current?.setPatch(patch, maskPatch);
       demSerialRef.current += 1;
       volSettleRef.current = Math.max(volSettleRef.current, 18);
+      if (nearBuildingDataRef.current) prefetchTallLandmarks(bldCenterRef.current.lat, bldCenterRef.current.lng);
       // 이제 진짜 자료가 있으니 켭니다 (마운트 직후의 발밑고도-0m
       // 근사가 화면에 비칠 일이 없습니다 — 위 mesh.visible = false 참고).
       if (patch && terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
@@ -4735,6 +4777,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           }
           sceneDirtyRef.current = true;
           requestRender(10);
+          prefetchTallLandmarks(bldLat, bldLng);
         })
         .catch((e) => {
           if (controller.signal.aborted) return;
@@ -4800,6 +4843,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       }
       urbanLoadedKeyRef.current = null;
       farAbortRef.current?.abort();
+      tallPrefetchAbortRef.current?.abort();
       farLightAbortRef.current?.abort();
       if (buildingFieldRef.current) {
         buildingFieldRef.current.dispose();
