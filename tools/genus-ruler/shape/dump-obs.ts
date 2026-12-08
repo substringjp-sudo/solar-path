@@ -1,5 +1,5 @@
 /** 한 시각의 관측점 예보 값과 해 쪽 고리 점들을 찍습니다(기기 장면 재현 · 예보 점검). node dump-obs.cjs '{lat,lon,dateLocal,tzH,hm}' */
-import { fetchDayWeatherRing, getInterpolatedWeather } from '../../../src/utils/weather';
+import { fetchDayWeatherRing, getInterpolatedWeather } from '../../../src/utils/weather/weather';
 const Q = JSON.parse(process.argv[2]) as { lat: number; lon: number; dateLocal: string; tzH: number; hm: string };
 (async () => {
   const day = new Date(`${Q.dateLocal}T12:00:00Z`);

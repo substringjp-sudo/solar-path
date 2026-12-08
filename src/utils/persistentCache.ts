@@ -36,7 +36,7 @@ import { encryptData, decryptData } from './security';
 import {
   CACHE_SCHEMA_VERSION, MAX_CACHE_ENTRIES, MAX_RING_ENTRIES, CacheEntry, weatherTwinOfRingFile,
 } from './cachePolicy';
-import { perfLog, perfStart, perfEnd } from './perfTrace';
+import { perfLog, perfStart, perfEnd } from './perf/perfTrace';
 
 const WEATHER_KEY = 'solar-path-cache-weather';
 const TERRAIN_KEY = 'solar-path-cache-terrain';

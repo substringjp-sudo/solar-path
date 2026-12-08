@@ -11,7 +11,7 @@ import { Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { mono, space, type } from '../../theme/tokens';
-import type { Waterfall } from '../../utils/scoreWaterfall';
+import type { Waterfall } from '../../utils/ui/scoreWaterfall';
 
 const fmt = (w: Waterfall, v: number) => (w.unit === 'pts' ? String(Math.round(v)) : v.toFixed(1));
 const fmtDelta = (w: Waterfall, d: number) => {

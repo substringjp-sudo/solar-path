@@ -1,7 +1,7 @@
 /**
  * **해·달 걸기 탐색이 빠짐없고 정확한가** — 판정. 브라우저가 필요 없습니다.
  *
- * `src/utils/alignSearch.ts`(구면 추적)를 astronomy-engine 의 **전수 조사**(`fixtures/align-ref.json`,
+ * `src/utils/astronomy/alignSearch.ts`(구면 추적)를 astronomy-engine 의 **전수 조사**(`fixtures/align-ref.json`,
  * 만드는 법은 `moon-ref.js`: 1 분 격자로 300 일을 훑어 허용 반경 안에 든 구간마다 가장 가까운 순간)에 댑니다.
  * 구면 추적은 "건너뛴 만큼은 절대 못 들어온다" 는 속도 한계에 기대므로, 놓침이 없는지가 핵심입니다.
  *

@@ -11,8 +11,8 @@ import { Text, View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { makeStyles } from '../../theme/useTheme';
 import { mono } from '../../theme/tokens';
-import { L3 } from '../../utils/i18n';
-import { sunLineGap, type SkyMap, type SkyPicture, type StepCard } from '../../utils/calcSteps';
+import { L3 } from '../../utils/ui/i18n';
+import { sunLineGap, type SkyMap, type SkyPicture, type StepCard } from '../../utils/ui/calcSteps';
 import { RING } from '../../theme/glassTokens';
 import { osc, useSvgClock, wrap } from '../LearnScreen/useSvgClock';
 

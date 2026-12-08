@@ -12,7 +12,7 @@ const { execSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'beamobs-'));
 const out = path.join(tmp, 'm.cjs');
-execSync(`npx esbuild ${ROOT}/src/utils/macroWeatherField.ts --bundle --platform=node --format=cjs --outfile=${out} --log-level=error`, { cwd: ROOT });
+execSync(`npx esbuild ${ROOT}/src/utils/weather/macroWeatherField.ts --bundle --platform=node --format=cjs --outfile=${out} --log-level=error`, { cwd: ROOT });
 const M = require(out);
 
 let pass = 0, fail = 0;

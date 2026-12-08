@@ -20,7 +20,7 @@ import Svg, {
   Stop,
   Text as SvgText,
 } from 'react-native-svg';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';

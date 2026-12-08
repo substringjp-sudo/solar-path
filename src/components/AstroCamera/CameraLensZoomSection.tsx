@@ -8,7 +8,7 @@ import Svg, { Circle, Defs, Ellipse, Line, LinearGradient, Path, RadialGradient,
 import { GlassChip } from '../glass/GlassChip';
 import { ZoomDialPill } from '../glass/ZoomDialPill';
 import { color as DARK } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 
 export type LensKind = 'ultrawide' | 'wide' | 'tele' | 'supertele';
 

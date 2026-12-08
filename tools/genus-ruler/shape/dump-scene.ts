@@ -1,7 +1,7 @@
 /** 한 시각의 장면 입력을 METAR 포함해 찍습니다(기기 장면 재현). node dump-scene.cjs '{lat,lon,heightM,dateLocal,tzH,hm,az,el,fov,metar:true}' */
-import { fetchDayWeatherRing, getInterpolatedWeather } from '../../../src/utils/weather';
-import { fetchMetarReports, nearestStationLatest } from '../../../src/utils/metar';
-import { buildLiveScene } from '../../../src/components/VolumetricProbe/liveScene';
+import { fetchDayWeatherRing, getInterpolatedWeather } from '../../../src/utils/weather/weather';
+import { fetchMetarReports, nearestStationLatest } from '../../../src/utils/weather/metar';
+import { buildLiveScene } from '../../../src/engine/volumetric/liveScene';
 const Q = JSON.parse(process.argv[2]) as { lat: number; lon: number; heightM: number; dateLocal: string; tzH: number; hm: string; az: number; el: number; fov: number; metar?: boolean; ring?: boolean };
 (async () => {
   const day = new Date(`${Q.dateLocal}T12:00:00Z`);

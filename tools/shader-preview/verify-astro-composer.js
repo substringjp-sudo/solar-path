@@ -62,7 +62,7 @@ const ok = (cond, label) => {
       LAYER_TERRAIN_DIST,
       LAYER_TERRAIN_LIT,
     } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/SceneComposer.ts'))};
-    import { computeTrackedAttitudeAt } from ${JSON.stringify(path.join(ROOT, 'src/utils/astroStackMath.ts'))};
+    import { computeTrackedAttitudeAt } from ${JSON.stringify(path.join(ROOT, 'src/utils/photo/astroStackMath.ts'))};
 
     (window as any).__runAstroGl = async () => {
       const logs: string[] = [];

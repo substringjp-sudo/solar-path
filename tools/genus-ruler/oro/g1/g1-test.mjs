@@ -213,7 +213,7 @@ await test('MD5-ALLOW', async ck => {
   ck.ok(reads.has(pFake) && bdirs.every(b => reads.has(path.join(b, 'macro.cjs'))), 'expectedReads');
   const want = [['git', ['rev-parse', '--quiet', '--verify', 'HEAD^{commit}'], ROOT]];
   for (const b of bdirs) {
-    want.push(['git', ['show', `${commit}:src/utils/macroField.ts`], ROOT], ['git', ['show', `${commit}:src/components/VolumetricProbe/cloudFlow.ts`], ROOT]);
+    want.push(['git', ['show', `${commit}:src/utils/macroField.ts`], ROOT], ['git', ['show', `${commit}:src/engine/volumetric/cloudFlow.ts`], ROOT]);
     want.push(['npx', ['--yes', 'esbuild@0.28.2', '--version'], b], ['npx', ['--yes', 'esbuild@0.28.2', 'entry.ts', '--bundle', '--format=cjs', '--platform=node', '--outfile=macro.cjs', '--log-level=warning'], b]);
   }
   const got = cmds.map(c => [c.cmd, c.args, c.cwd]);
@@ -400,7 +400,7 @@ await test('CALLSITES', async ck => {
     'src/components/SkyScene3D/SkyScene3D.tsx:fetchNearestMetar', 'src/components/SkyScene3D/SkyScene3D.tsx:fetchDayWeatherRing', 'src/store/useCelestialStore.ts:fetch'];
   ck.ok(want.every(w => base.sites.includes(w)) && !base.sites.some(x => x.startsWith('src/utils/weather.ts:fetchDayWeatherRing:')), 'knownSites');
   // 변이: src 의 .ts/.tsx 만 사본으로(저장소는 건드리지 않음)
-  const SKY = 'src/components/SkyScene3D/SkyScene3D.tsx', W = 'src/utils/weather.ts', LV = 'src/components/VolumetricProbe/liveScene.ts';
+  const SKY = 'src/components/SkyScene3D/SkyScene3D.tsx', W = 'src/utils/weather/weather.ts', LV = 'src/engine/volumetric/liveScene.ts';
   const PULL = '    pull();\n    const id = setInterval(pull, 10 * 60_000);';
   const HEAD = 'export function buildLiveScene(a: LiveSceneArgs): LiveScene {\n';
   const LOADER = "\nexport const loadOroObs = async (lat: number, lon: number) => {\n  const r = await fetchWithTimeout(`https://x.invalid/?latitude=${lat}&longitude=${lon}`, {}, 8000);\n  return r.ok ? r.json() : null;\n};\n";
@@ -413,10 +413,10 @@ await test('CALLSITES', async ck => {
     ['src/components/SkyScene3D/SkyScene3D.tsx:loadOroObs', 'src/utils/weather.ts:loadOroObs:fetchWithTimeout']],
     terrainExtra: [[[W, '      const response = await fetchWithTimeout(url, {}, 6000);', '      void fetchWithTimeout(url + "&x=1", {}, 6000);\n      const response = await fetchWithTimeout(url, {}, 6000);']],
       ['src/utils/weather.ts:fetchTerrainProfile:fetchWithTimeout']],
-    volWebSocket: [[['src/components/VolumetricProbe/volumetricScene.ts', 'export const LOW_MIN_STEP_M = 50;', 'export const LOW_MIN_STEP_M = 50;\nexport const oroWs = (u: string) => new WebSocket(u);']],
-      ['src/components/VolumetricProbe/volumetricScene.ts:WebSocket']],
+    volWebSocket: [[['src/engine/volumetric/volumetricScene.ts', 'export const LOW_MIN_STEP_M = 50;', 'export const LOW_MIN_STEP_M = 50;\nexport const oroWs = (u: string) => new WebSocket(u);']],
+      ['src/engine/volumetric/volumetricScene.ts:WebSocket']],
     liveOutOfTree: [[[LV, 'export const CB_TOP_KM = 10;', 'export const CB_TOP_KM = 10;\nexport function oroPing(lat: number) { void fetch(`https://x.invalid/?${lat}`).catch(() => null); }']],
-      ['src/components/VolumetricProbe/liveScene.ts:oroPing:fetch']],
+      ['src/engine/volumetric/liveScene.ts:oroPing:fetch']],
     ringGatedOk: [[[W, CANARY, LOADER + CANARY], [W, RING, '  nowMs?: number,\n  oro?: { macroOro?: number; regime?: number },\n): Promise<CloudPathData[]> => {\n  if (oro?.macroOro || oro?.regime) void loadOroObs(lat, lon).catch(() => null);\n']], []],
     liveLoaderOk: [[[W, CANARY, LOADER + CANARY], [LV, 'import { getInterpolatedWeather, PROFILE_LEVELS,', 'import { getInterpolatedWeather, loadOroObs, PROFILE_LEVELS,'],
       [LV, HEAD, HEAD + '  if ((a as any).macroOro || (a as any).regime) void loadOroObs(a.lat, a.lon).catch(() => null);\n']], []],

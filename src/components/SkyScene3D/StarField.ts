@@ -14,9 +14,9 @@
  * 같은 대기 모델에서 가져옵니다.
  */
 import * as THREE from 'three';
-import { getStarCatalog, bvToLinearRGB, STAR_MAG_LIMIT } from '../../utils/starCatalog';
-import { getLMSTDeg } from '../../utils/celestialCoords';
-import { PLANETS_METADATA, getPlanetEquatorialCoord, type PlanetKey } from '../../utils/celestialPlanets';
+import { getStarCatalog, bvToLinearRGB, STAR_MAG_LIMIT } from '../../utils/astronomy/starCatalog';
+import { getLMSTDeg } from '../../utils/astronomy/celestialCoords';
+import { PLANETS_METADATA, getPlanetEquatorialCoord, type PlanetKey } from '../../utils/astronomy/celestialPlanets';
 
 const STAR_RADIUS = 470; // 스카이돔(500) 안쪽, 구름(430)보다 바깥
 

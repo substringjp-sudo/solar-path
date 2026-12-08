@@ -17,7 +17,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'macro-'));
 const BUNDLE = path.join(OUT, 'macroField.cjs');
-execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/macroField.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE}`, '--log-level=warning'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/weather/macroField.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE}`, '--log-level=warning'], { cwd: ROOT, stdio: 'inherit' });
 if (/from\s*["']three["']|require\(["']three["']\)/.test(fs.readFileSync(BUNDLE, 'utf8'))) throw new Error('bundle pulls in three.js');
 const M = createRequire(import.meta.url)(BUNDLE);
 
@@ -116,7 +116,7 @@ console.log('[6] 잠재 잡음 분산 · [7] 평균 보존');
 console.log('[8] 문턱 표(macroShader.macroThresholdTable): 목표 운량마다 d > s 면적 = 목표');
 {
   const B2 = path.join(OUT, 'macroShader.cjs');
-  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/macroShader.ts'), '--bundle', '--format=cjs', '--platform=node', '--external:three', `--outfile=${B2}`, '--log-level=warning'], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/macroShader.ts'), '--bundle', '--format=cjs', '--platform=node', '--external:three', `--outfile=${B2}`, '--log-level=warning'], { cwd: ROOT, stdio: 'inherit' });
   const Module = createRequire(import.meta.url)('node:module');
   const origLoad = Module._load;
   Module._load = function (req, ...a) { if (req === 'three') return { DataTexture: class {}, LinearFilter: 0, NoColorSpace: '', ClampToEdgeWrapping: 0, RGBAFormat: 0, UnsignedByteType: 0, Matrix4: class { constructor() { this.elements = new Array(16).fill(0); } }, Vector4: class { set() { return this; } } }; return origLoad.call(this, req, ...a); };

@@ -11,9 +11,9 @@
  */
 import React from 'react';
 import { View, Text } from 'react-native';
-import { SunsetPrediction } from '../../utils/sunsetPhysics';
+import { SunsetPrediction } from '../../utils/weather/sunsetPhysics';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { t, L3, translateSunsetDesc, type Language } from '../../utils/i18n';
+import { t, L3, translateSunsetDesc, type Language } from '../../utils/ui/i18n';
 import { radius, space, type, tint, color as DARK, dataColor as DARK_DATA, type Palette, type DataPalette } from '../../theme/tokens';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors, useDataColors } from '../../theme/useTheme';

@@ -14,7 +14,7 @@
  *             끔/켬으로 걸어(검은 불투명 덮개 color = (0,0,0,1) → 결과 = 산란 또는 max(산란, 0)) · raw = 산란 rgb + 투과율 평균 · sky = 같은 선의 맑은 하늘.
  * 출력: PROBE_PACK 정의가 없으면 RGBA32F 에 그대로, 있으면 한 채널(probeChan)의 float 비트를 RGBA8 네 바이트로(부동 RT 를 못 쓰는 기기 — 정확한 값).
  */
-import { INSCATTER_CLOUDS_ANCHOR, IRRADIANCE_ANCHOR, injectInscatterClampClouds, injectIrradianceLogMu } from '../../../src/components/VolumetricProbe/lightingFix';
+import { INSCATTER_CLOUDS_ANCHOR, IRRADIANCE_ANCHOR, injectInscatterClampClouds, injectIrradianceLogMu } from '../../../src/engine/volumetric/lightingFix';
 
 /** takram runtime.glsl 의 마지막 줄 — 대기 함수 앞부분의 끝(구름 패스 글자에 한 번). */
 export const PREFIX_END = '#define GetSunAndSkyScalarIrradiance GetSunAndSkyScalarIlluminance';

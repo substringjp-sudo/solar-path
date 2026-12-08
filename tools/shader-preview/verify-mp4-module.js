@@ -24,7 +24,7 @@ const kt = read(...M, 'android', 'src', 'main', 'java', 'com', 'pplaner', 'mp4en
 const java = read(...M, 'android', 'src', 'main', 'java', 'com', 'pplaner', 'mp4encoder', 'Mp4FrameEncoder.java');
 const cfg = read(...M, 'expo-module.config.json');
 const gradle = read(...M, 'android', 'build.gradle');
-const plan = read('src', 'utils', 'mp4Plan.ts');
+const plan = read('src', 'utils', 'photo', 'mp4Plan.ts');
 
 console.log('[1] 브리지');
 ok(/requireOptionalNativeModule<[^>]+>\('Mp4Encoder'\)/.test(ts) && /return NativeMp4Encoder !== null;/.test(ts), "모듈 이름 'Mp4Encoder', 있을 때만 available");

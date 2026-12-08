@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * flow-core-test.mjs — WP1 흐름 핵(src/components/VolumetricProbe/cloudFlow.ts)의 단위 테스트(문서 §130).
+ * flow-core-test.mjs — WP1 흐름 핵(src/engine/volumetric/cloudFlow.ts)의 단위 테스트(문서 §130).
  *
  * esbuild 로 cloudFlow.ts 를 CJS 로 묶어(three.js 없이) 돌립니다:
  *   node tools/genus-ruler/flow/flow-core-test.mjs [--out=<dir>]
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
-const SRC = path.join(ROOT, 'src/components/VolumetricProbe/cloudFlow.ts');
+const SRC = path.join(ROOT, 'src/engine/volumetric/cloudFlow.ts');
 const argOut = process.argv.find(a => a.startsWith('--out='))?.slice(6);
 const OUT = argOut ?? '/tmp/claude-0/-home-user-solar-path/827aa702-2f52-52c8-9fe8-e45a3ff14759/scratchpad/impl1/wp1';
 fs.mkdirSync(OUT, { recursive: true });

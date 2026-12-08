@@ -16,8 +16,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Moon, Sun } from 'lucide-react-native';
 import { OverlayButton } from '../ui';
 import { color as DARK, mono, radius } from '../../theme/tokens';
-import { L3 } from '../../utils/i18n';
-import { groupAlignments, searchAlignments, type AlignBody, type AlignGroup, type AlignHit } from '../../utils/alignSearch';
+import { L3 } from '../../utils/ui/i18n';
+import { groupAlignments, searchAlignments, type AlignBody, type AlignGroup, type AlignHit } from '../../utils/astronomy/alignSearch';
 import { useCelestialStore } from '../../store/useCelestialStore';
 
 type Lang = 'ko' | 'en' | 'ja';

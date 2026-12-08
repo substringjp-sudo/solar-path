@@ -25,7 +25,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
 const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
 
 const rc = read('src', 'components', 'ResultCompare.tsx');
-const iz = read('src', 'utils', 'imageZones.ts');
+const iz = read('src', 'utils', 'photo', 'imageZones.ts');
 const cam = read('src', 'components', 'SunCamera.tsx');
 const modal = read('src', 'components', 'PostDetailModal.tsx');
 

@@ -8,13 +8,13 @@
 import React, { useEffect, useState } from 'react';
 import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import { radius, space, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
 import { StepCardView } from '../CalcSteps/StepCards';
-import type { TopicResult } from '../../utils/calcTopic';
-import { LEARN_TOPICS, topicHeadline, type LearnTopic } from '../../utils/learnSections';
+import type { TopicResult } from '../../utils/ui/calcTopic';
+import { LEARN_TOPICS, topicHeadline, type LearnTopic } from '../../utils/ui/learnSections';
 import { Collapsible, Fold } from './Collapsible';
 import { WaterfallBars, WaterfallSteps } from './WaterfallBars';
 import { LearnConceptCards, type ConceptContext } from './LearnConceptCards';

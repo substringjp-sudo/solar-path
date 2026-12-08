@@ -66,7 +66,7 @@ ok('half: NaN 유지', Number.isNaN(lut[C.toHalf(NaN)]));
 }
 // 7. 백색 잡음 LCG = 앱 makeWhiteNoise3D(씨앗 12345, 1664525·1013904223, 위 8비트)
 {
-  const vs = read('src/components/VolumetricProbe/volumetricScene.ts');
+  const vs = read('src/engine/volumetric/volumetricScene.ts');
   const body = vs.match(/function makeWhiteNoise3D\(\)[\s\S]*?\n}/)[0];
   ok('app LCG constants', /let s = 12345;/.test(body) && /s = \(s \* 1664525 \+ 1013904223\) >>> 0; data\[i\] = s >>> 24;/.test(body));
   const d = new Uint8Array(1000); C.fillWhiteNoise(d, 12345);
@@ -103,7 +103,7 @@ ok('half: NaN 유지', Number.isNaN(lut[C.toHalf(NaN)]));
 }
 // 10. entry.ts: 하네스 옵션 기본값 키 ⊆ 앱 기본값 키, 다른 값 목록(기록)
 {
-  const en = read('tools/genus-ruler/volsky/entry.ts'), vs = read('src/components/VolumetricProbe/volumetricScene.ts');
+  const en = read('tools/genus-ruler/volsky/entry.ts'), vs = read('src/engine/volumetric/volumetricScene.ts');
   const keys = s => [...s.matchAll(/(\w+):/g)].map(m => m[1]);
   const jb = keys(en.match(/JOB_BASE_OPTIONS: Partial<VolumetricOptions> = \{([\s\S]*?)\};/)[1]);
   const df = keys(vs.match(/export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = \{([\s\S]*?)\};/)[1]);

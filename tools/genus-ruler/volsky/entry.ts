@@ -5,11 +5,11 @@
  *
  * 묶기·돌리기: run.js 머리말.
  */
-import { decodeGrayPng, type NightLights } from '../../../src/utils/cityLightMap';
+import { decodeGrayPng, type NightLights } from '../../../src/utils/buildings/cityLightMap';
 import { DataTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderer, type Texture } from 'three';
 import { PrecomputedTexturesLoader } from '@takram/three-atmosphere';
-import { autoExposure, createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/components/VolumetricProbe/volumetricScene';
-import { sunPosition } from '../../../src/utils/solarPosition';
+import { autoExposure, createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
+import { sunPosition } from '../../../src/utils/astronomy/solarPosition';
 import { applyNoiseSeed, checkGrainMaterial, grainBaseOptions, restoreGrainState, runGrain, type GrainJob } from '../grain/capture';
 
 type Job = {

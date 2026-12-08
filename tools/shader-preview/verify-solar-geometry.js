@@ -1,7 +1,7 @@
 /**
  * **등치선과 태양경로가 같은 기하인가** 합격 판정. 브라우저가 필요 없습니다.
  *
- * 무엇을 왜 하는지는 `src/utils/solarGeometry.ts` 머리말에 있습니다.
+ * 무엇을 왜 하는지는 `src/utils/astronomy/solarGeometry.ts` 머리말에 있습니다.
  *
  * ## 이 자가 순환하지 않는 이유
  *

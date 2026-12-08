@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, LayoutChangeEvent } from 'react-native';
 import Svg, { Line, Polyline as SvgPolyline, Circle, Polygon as SvgPolygon } from 'react-native-svg';
-import { IsochronePoint } from '../../utils/celestial';
+import { IsochronePoint } from '../../utils/astronomy/celestial';
 import { dataColor } from '../../theme/tokens';
 
 interface MapCanvasProps {

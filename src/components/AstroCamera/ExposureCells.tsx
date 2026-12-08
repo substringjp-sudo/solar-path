@@ -7,7 +7,7 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { color, mono, radius } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import {
   PHOTO_ISO_CHOICES,
   PHOTO_SHUTTER_CHOICES,
@@ -18,7 +18,7 @@ import {
   wbLabel,
   type ExposureAdvice,
   type PhotoWbPreset,
-} from '../../utils/exposureAdvice';
+} from '../../utils/photo/exposureAdvice';
 
 type ManualTab = 'iso' | 'shutter' | 'wb';
 

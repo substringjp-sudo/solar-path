@@ -10,7 +10,7 @@ import { GlassSurface, glassTextShadow } from './GlassSurface';
 import { ACTIVE_CHIP_TEXT, TEXT } from '../../theme/glassTokens';
 import { mono as monoFont } from '../../theme/tokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 
 interface Props {
   magnification: number;

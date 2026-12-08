@@ -1,6 +1,6 @@
 import React from 'react';
 import { FlexWidget, TextWidget, ImageWidget } from 'react-native-android-widget';
-import { getSafeBase64JpegPixel } from '../utils/simulationImage';
+import { getSafeBase64JpegPixel } from '../utils/photo/simulationImage';
 
 export interface WidgetData {
   timeStr: string;        // e.g. "19:24"

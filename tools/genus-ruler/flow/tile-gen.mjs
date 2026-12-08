@@ -24,7 +24,7 @@ const seedsArg = rest.indexOf('--seeds');
 const seeds = seedsArg >= 0 ? rest[seedsArg + 1].split(',').map(Number) : null;
 fs.mkdirSync(outDir, { recursive: true });
 const BUNDLE = path.join(outDir, 'cloudGenus.cjs');
-execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'), '--bundle', '--format=cjs', '--platform=node',
+execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'), '--bundle', '--format=cjs', '--platform=node',
   '--external:three', `--outfile=${BUNDLE}`, '--log-level=warning'], { cwd: ROOT, stdio: 'inherit' });
 // three 의 DataTexture 는 바이트를 담는 상자일 뿐 — node 에서는 가짜로 대신합니다(렌더 없음).
 const require = createRequire(import.meta.url);

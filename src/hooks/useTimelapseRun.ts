@@ -6,7 +6,7 @@
  * 사진 묶음을 앨범에 저장하는 것까지가 지금 범위입니다(영상 만들기는 아직 없습니다).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { nextDelayMs, runProgress, type RunProgress, type TimelapsePlan } from '../utils/timelapsePlan';
+import { nextDelayMs, runProgress, type RunProgress, type TimelapsePlan } from '../utils/photo/timelapsePlan';
 
 export const MAX_CONSECUTIVE_FAILS = 3;
 

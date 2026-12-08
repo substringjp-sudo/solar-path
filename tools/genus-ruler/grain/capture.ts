@@ -23,7 +23,7 @@ import {
   DataTexture, FloatType, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, WebGLRenderTarget,
   type PerspectiveCamera, type Texture, type WebGLRenderer,
 } from 'three';
-import { DEFAULT_VOLUMETRIC_OPTIONS, type VolumetricOptions } from '../../../src/components/VolumetricProbe/volumetricScene';
+import { DEFAULT_VOLUMETRIC_OPTIONS, type VolumetricOptions } from '../../../src/engine/volumetric/volumetricScene';
 import * as C from './capture-core';
 
 export type GrainJob = {

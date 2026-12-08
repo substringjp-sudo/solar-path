@@ -10,9 +10,9 @@
  * 패널이 사라질 때 아직 움직이는 중이면 그 자리를 확정합니다(옛 위치로 되돌아가지 않게).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { IDLE, advance, nudgeTo, readoutDue, type DriverState, type LatLon } from '../utils/joystickDriver';
-import type { HeadingRef, MoveMode, Vec2 } from '../utils/joystickMotion';
-import type { StickState } from '../utils/sandboxDials';
+import { IDLE, advance, nudgeTo, readoutDue, type DriverState, type LatLon } from '../utils/ui/joystickDriver';
+import type { HeadingRef, MoveMode, Vec2 } from '../utils/ui/joystickMotion';
+import type { StickState } from '../utils/ui/sandboxDials';
 
 const OFF: StickState = { active: false, east: 0, north: 0, mag: 0 };
 

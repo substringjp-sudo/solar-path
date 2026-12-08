@@ -15,8 +15,8 @@ const root = path.join(__dirname, '../..');
 const bin = path.join(os.tmpdir(), 'flow_bake_main');
 cp.execFileSync('clang++', ['-std=c++17', '-O3', '-fno-fast-math', '-ffp-contract=off', '-pthread', path.join(root, 'modules/native-bake/test/flow_bake_main.cpp'), '-o', bin], { stdio: 'inherit' });
 
-const cf = require(path.join(root, 'src/components/VolumetricProbe/cloudFlow.ts'));
-const cg = require(path.join(root, 'src/components/VolumetricProbe/cloudGenus.ts'));
+const cf = require(path.join(root, 'src/engine/volumetric/cloudFlow.ts'));
+const cg = require(path.join(root, 'src/engine/volumetric/cloudGenus.ts'));
 
 const GENUS_IDX = { cu: 0, cg: 1, cb: 2, ci: 3, cs: 4, st: 5, as: 6, ns: 7, sc: 8, ac: 9, cbanvil: 10 };
 let bad = 0;

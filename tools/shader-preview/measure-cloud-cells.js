@@ -29,7 +29,7 @@ function buildModule() {
   const bundle = path.join(work, 'runner.cjs');
   fs.writeFileSync(stub, 'module.exports = { Platform: { OS: "web" }, Asset: { fromModule: () => ({ downloadAsync: async () => {} }) } };');
   fs.writeFileSync(entry, `
-    import { makeGenusWeather, mergeFlowOpts, planFlowScene } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'))};
+    import { makeGenusWeather, mergeFlowOpts, planFlowScene } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'))};
     (globalThis as any).__CC = { makeGenusWeather, mergeFlowOpts, planFlowScene };
   `);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false',

@@ -14,12 +14,12 @@
  * - CelestialPathMesh: 태양/달 24h 이동 궤적 리본 & 관측자 그림자
  * - CloudField: 10종 SVG 템플릿 아틀라스 기반 InstancedMesh 구름 (draw call 1개)
  */
-import { perfSpan, perfMark } from '../../utils/appPerf';
-import { instrumentGlCalls } from '../../utils/glCallStats';
+import { perfSpan, perfMark } from '../../utils/perf/appPerf';
+import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 import { getPrimarySky, setPrimarySky } from './primarySky';
 import React, { useRef, useCallback, useEffect, useState, useMemo, useImperativeHandle, forwardRef } from 'react';
-import { View, StyleSheet, PanResponder, useWindowDimensions, Text, TouchableOpacity, Animated, Platform, PixelRatio } from 'react-native';
-import { registerWorkletModule } from '../VolumetricProbe/skyWorklet';
+import { View, StyleSheet, useWindowDimensions, Text, TouchableOpacity, Animated, Platform, PixelRatio } from 'react-native';
+import { registerWorkletModule } from '../../engine/volumetric/skyWorklet';
 
 if (Platform.OS !== 'web') {
   try {
@@ -30,27 +30,25 @@ if (Platform.OS !== 'web') {
 import { GLView, ExpoWebGLRenderingContext } from 'expo-gl';
 import { Renderer, loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
-import { targetPointAt, type PickedTarget, type TargetPoint } from '../../utils/demPick';
-import { targetPointOf } from '../../utils/pickedTarget';
-import { pickTargetAt } from '../../utils/pickTarget';
-import { buildHorizonProfile, skylineAngleDeg, type HorizonProfile } from '../../utils/horizon';
-import { offsetLatLon, localOffsetM } from '../../utils/geoMove';
-import { blockCovers, denseRadiusM, moveObserver } from '../../utils/demGeometry';
+import { targetPointAt, type PickedTarget, type TargetPoint } from '../../utils/terrain/demPick';
+import { targetPointOf } from '../../utils/terrain/pickedTarget';
+import { pickTargetAt } from '../../utils/terrain/pickTarget';
+import { buildHorizonProfile, skylineAngleDeg, type HorizonProfile } from '../../utils/terrain/horizon';
+import { offsetLatLon, localOffsetM } from '../../utils/terrain/geoMove';
+import { blockCovers, denseRadiusM, moveObserver } from '../../utils/terrain/demGeometry';
 import { Target } from 'lucide-react-native';
 import SunCalc from 'suncalc';
-import { getMoonPositionPrecise } from '../../utils/moonPosition';
-import { sunPosition } from '../../utils/solarPosition';
+import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
+import { sunPosition } from '../../utils/astronomy/solarPosition';
 import {
   VOLUMETRIC_SKY_ENABLED,
   REMOTE_SETTLE_FRAMES,
   FAR_MAX_BUILDINGS_SHOWN,
   PIXEL_ART_CHOICES,
-  flattenDemForBuildings,
   flattenDemForBuildingsAsync,
   sceneHeightSampler,
   mergeBuildings,
   dayOfYearOf,
-  computeSeasonalSnowState,
   computeSkyAtmosphereMeans,
   computeMoonGroundLighting,
   computeTrackingStep,
@@ -96,21 +94,21 @@ import {
   seaHorizonDipDeg,
 } from './TerrainRing';
 import { createSun, updateSun, sunDisplayScale, setSunCloudAlpha, type SunHandle } from './SunMesh';
-import { sunVisibility, aerosolOpticsFromObs, displayPeakAt } from '../../utils/sunVisibility';
-import { perfStart, perfEnd, perfLog, watchJsStall } from '../../utils/perfTrace';
+import { sunVisibility, aerosolOpticsFromObs, displayPeakAt } from '../../utils/weather/sunVisibility';
+import { perfStart, perfEnd, perfLog, watchJsStall } from '../../utils/perf/perfTrace';
 import {
   markCameraEvent,
   recordCameraFrame,
   notifyReactComponentRenderStart,
   notifyReactComponentRenderEnd,
-} from '../../utils/cameraPerfTrace';
-import { recordAscent, recordAscentState } from '../../utils/ascentTrace';
+} from '../../utils/perf/cameraPerfTrace';
+import { recordAscent, recordAscentState } from '../../utils/perf/ascentTrace';
 import { createMoonGroup, updateMoonPosition, setMoonCloudAlpha, type MoonHandle } from './MoonMesh';
-import { createWaterMask2DTexture, type WaterMaskHandle } from '../../utils/waterMask';
-import { loadDemPatch, clearDemCache, type DemPatch } from '../../utils/demTiles';
+import { createWaterMask2DTexture, type WaterMaskHandle } from '../../utils/terrain/waterMask';
+import { loadDemPatch, clearDemCache, type DemPatch } from '../../utils/terrain/demTiles';
 import {
   buildCloudShadowTexture, CLOUD_SHADOW_HALF_M,
-} from '../../utils/cloudShadowMap';
+} from '../../utils/weather/cloudShadowMap';
 import {
   createTerrainField,
   updateTerrainFieldEye,
@@ -123,17 +121,15 @@ import {
 import {
   createBuildingField,
   updateBuildingFieldEye,
-  computeNightWindowRate,
-  computeNightWindowGlow,
   type BuildingFieldHandle,
 } from './BuildingField';
-import { fetchNearbyBuildings, BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildingTiles';
-import type { LoadProgress } from '../../utils/loadProgress';
-import { buildFarBuildingLights, buildFarRoadLamps, loadFarBuildings, type FarTileData } from '../../utils/farBuildingsLoad';
-import { buildCityLightPoints } from '../../utils/cityLightPoints';
-import { lonLatToEastSouth } from '../../utils/farBuildings';
-import { fetchUrbanMask } from '../../utils/mvtTiles';
-import { type BuildingCover } from '../../utils/demBuildingFlatten';
+import { fetchNearbyBuildings, BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
+import type { LoadProgress } from '../../utils/perf/loadProgress';
+import { buildFarBuildingLights, buildFarRoadLamps, loadFarBuildings, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
+import { lonLatToEastSouth } from '../../utils/buildings/farBuildings';
+import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
+import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import {
   createSeaPlane,
   SEA_MASK_RADIUS_M,
@@ -147,61 +143,58 @@ import {
   buildPlanetPoints,
   type StarFieldHandle,
 } from './StarField';
-import { computeTrackedAttitudeAt } from '../../utils/astroStackMath';
+import { computeTrackedAttitudeAt } from '../../utils/photo/astroStackMath';
 import { createMilkyWayBand, updateMilkyWay, type MilkyWayHandle } from './MilkyWayBand';
-import { ensureNightLightsForLocation, loadNightLights, getCachedNightLights } from '../../utils/nightLightsAsset';
+import { ensureNightLightsForLocation, loadNightLights, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
 import {
-  CITY_REF_LOCAL,
   cityGlowDirection,
   cityLightField,
   estimateLightPollution,
-  lightAt,
   getPrehydratedCityLightField,
   getPrehydratedLightPollution,
   type CityLightField,
   type LightPollutionEstimate,
   type NightLights,
-} from '../../utils/cityLightMap';
-import type { VolumetricOptions, VolumetricScene } from '../VolumetricProbe/volumetricScene';
-import { createResolutionGovernor, volumetricStats, type ResolutionGovernor } from '../../utils/volumetricGovernor';
-import { getVolumetricStatus, setVolumetricStatus } from '../VolumetricProbe/volumetricStatus';
-import { setSceneExportProvider } from '../VolumetricProbe/sceneExport';
-import { lastGenusDeckW } from '../VolumetricProbe/cloudGenus';
+} from '../../utils/buildings/cityLightMap';
+import type { VolumetricOptions, VolumetricScene } from '../../engine/volumetric/volumetricScene';
+import { createResolutionGovernor, volumetricStats, type ResolutionGovernor } from '../../utils/perf/volumetricGovernor';
+import { getVolumetricStatus, setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { setSceneExportProvider } from '../../engine/volumetric/sceneExport';
 /** 개발 패널 상태 줄 덧붙임(§25.9) — 층마다 종류 · 렌더 두께(m) · 미세물리 기둥 τ(렌더 봉투 반영). 기기에서 구름이 실제로 얼마나 두껍게 그려지는지 한 줄로. */
-function layerOpticsNote(
-  layers: readonly { genus?: string | null; thicknessM?: number | null }[] | undefined,
-  phys: readonly ({ tauRendered: number } | null)[] | null | undefined,
-): string {
-  if (!layers?.length) return '';
-  const parts = layers.slice(0, 4).map((L, i) => {
-    if (!L?.genus) return null;
-    const t = phys?.[i]?.tauRendered;
-    const tauTxt = t != null && Number.isFinite(t) ? ` τ${t > 0 && t < 1.5 ? t.toFixed(1) : t.toFixed(0)}` : '';
-    return `${L.genus} ${L.thicknessM ? `${Math.round(L.thicknessM)}m` : '기본'}${tauTxt}`;
-  }).filter(Boolean);
-  // 판 확산 가중치(0~1) — 1 에 가까우면 그 층이 통째로 고른 확산광을 받아 그늘이 사라짐(2026-11-29 기기 확인용).
-  const dw = lastGenusDeckW.slice(0, layers.length).map(v => v.toFixed(2)).join('/');
-  return parts.length ? ` · 층 ${parts.join(' / ')} · 판확산 ${dw}` : '';
-}
+import {
+  CLOUD_DIFFUSE_3D_APP,
+  DEFAULT_LAYERS,
+  DEFAULT_SKY_SETTINGS,
+  TELE_MAX,
+  TELE_MIN,
+  VOL_REFINE_FRAMES,
+  VOL_REFINE_MAX_MS,
+  layerOpticsNote,
+  type SkyScene3DHandle,
+  type SkyScene3DProps,
+} from './SkyScene3DTypes';
+export { DEFAULT_SKY_SETTINGS, TELE_MIN, TELE_MAX, type SkyScene3DHandle } from './SkyScene3DTypes';
+import { useSkyGlobeOverlays } from './useSkyGlobeOverlays';
+import { syncDemAndSeaUniformsImpl } from './skySurfaceUniforms';
+import { useSkyGestures } from './useSkyGestures';
 import {
   evaluateVolDateSync,
   buildDayPrewarmBuckets,
   isStartupPrewarmBoost,
   nextPrewarmBucket,
   type VolDateSyncState,
-} from '../../utils/sliderSettle';
-// §126.7 볼륨 하늘 — 메인 시뮬레이션 기본 경로로 활성화
-const loadVolumetric = (): typeof import('../VolumetricProbe/volumetricScene') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:volumetricScene', () => require('../VolumetricProbe/volumetricScene')) : null);
-const loadLiveScene = (): typeof import('../VolumetricProbe/liveScene') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:liveScene', () => require('../VolumetricProbe/liveScene')) : null);
+} from '../../utils/ui/sliderSettle';
+const loadVolumetric = (): typeof import('../../engine/volumetric/volumetricScene') | null =>
+  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:volumetricScene', () => require('../../engine/volumetric/volumetricScene')) : null);
+const loadLiveScene = (): typeof import('../../engine/volumetric/liveScene') | null =>
+  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:liveScene', () => require('../../engine/volumetric/liveScene')) : null);
 // §165 장면 캐시 키(순수 모듈) — liveScene 과 같은 이유로 게을리 불러옵니다.
-const loadSceneKey = (): typeof import('../VolumetricProbe/sceneKey') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:sceneKey', () => require('../VolumetricProbe/sceneKey')) : null);
+const loadSceneKey = (): typeof import('../../engine/volumetric/sceneKey') | null =>
+  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:sceneKey', () => require('../../engine/volumetric/sceneKey')) : null);
 import { createCelestialPathsGroup, updateCelestialPaths, setCelestialPathsNow, setCelestialPathsNearFade, NEAR_FADE_INNER_HOURS, CelestialPathsGroup } from './CelestialPathMesh';
 import { ViewfinderOverlay } from './ViewfinderOverlay';
 import { OffscreenSunEdgeIndicator, type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
-import { sampleTimeline, type SkyTimeline, type SampledSky } from '../../utils/skyTimeline';
+import { sampleTimeline, type SkyTimeline, type SampledSky } from '../../utils/weather/skyTimeline';
 import {
   createSceneComposer,
   assignLayer,
@@ -218,25 +211,22 @@ import { MapCanvas, type MapCanvasHandle } from '../IsolineMap/MapCanvas';
 import { MapGlobe, type MapGlobeHandle } from '../IsolineMap/MapGlobe';
 import {
   globeRadiusForDelta, deltaForGlobeRadius, type MapMode,
-} from '../../utils/mapProjection';
+} from '../../utils/terrain/mapProjection';
 import {
   P_FOV_END, P_MAP_MOUNT, P_FADE_START, P_HANDOFF, P_MAX,
   altitudeForProgress, cameraPoseForProgress, lonDeltaForProgress, progressForLonDelta,
-  mapOpacityForProgress, glVisibleForProgress, homeCenterStep, progressFromPinch,
-  globeLayerOpacityForLonDelta, globeMorphForLonDelta, flingProgress, settleProgress, settleDurationMs, easeOutCubic, pinchRateFromSamples,
-} from '../../utils/zoomContinuum';
-import { getTerminatorSegments, getSubsolarPoint, getSublunarPoint, getMoonPhase } from '../../utils/celestial';
-import { buildSunOverlay } from '../../utils/solarGeometry';
-import { sameBucket } from '../../utils/weatherCacheKey';
-import * as d3 from 'd3-geo';
-import { useCloudTopView } from '../IsolineMap/useCloudTopView';
-import { fetchDayWeatherRing, getInterpolatedWeather, type CloudPathData } from '../../utils/weather';
-import { fetchMetarReports, nearestStationLatest, type MetarObs } from '../../utils/metar';
+  mapOpacityForProgress, glVisibleForProgress, homeCenterStep,
+  globeMorphForLonDelta, flingProgress, settleProgress, settleDurationMs, easeOutCubic,
+} from '../../utils/ui/zoomContinuum';
+import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
+import { sameBucket } from '../../utils/weather/weatherCacheKey';
+import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
+import { fetchMetarReports, nearestStationLatest, type MetarObs } from '../../utils/weather/metar';
 import {
   PRESET_OPTICS,
   representativePresetForObserver,
   representativeTauForObserver,
-} from '../../utils/cloudPresets';
+} from '../../utils/weather/cloudPresets';
 import {
   WeatherFan,
   buildSkyColumns,
@@ -247,16 +237,16 @@ import {
   PLACEHOLDER_WIND_SPEED_KMH,
   PLACEHOLDER_WIND_BEARING_DEG,
   type ColumnOptics,
-} from '../../utils/skyColumn';
-import type { LayerWinds } from '../../utils/weather';
-import { layerTauScale } from '../../utils/cloudProfile';
-import { makeAtmosphereParams, skyRadiance, beamAtAltitude, applyTuningUniforms, angularSeparationDeg, groundLighting, setSceneCityLight, SOLAR_BEAM_SCALE } from '../../utils/atmosphere';
-import { getApparentAltitude } from '../../utils/sunsetPhysics';
-import { DEFAULT_TUNING, getTuning, subscribeTuning } from '../../utils/skyTuning';
-import { effectiveMagLimit } from '../../utils/moonlight';
+} from '../../utils/weather/skyColumn';
+import type { LayerWinds } from '../../utils/weather/weather';
+import { layerTauScale } from '../../utils/weather/cloudProfile';
+import { makeAtmosphereParams, skyRadiance, beamAtAltitude, applyTuningUniforms, angularSeparationDeg, setSceneCityLight } from '../../utils/weather/atmosphere';
+import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
+import { DEFAULT_TUNING, getTuning, subscribeTuning } from '../../utils/weather/skyTuning';
+import { effectiveMagLimit } from '../../utils/astronomy/moonlight';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { subscribeScrubTime } from '../../utils/liveClock';
-import { L3 } from '../../utils/i18n';
+import { subscribeScrubTime } from '../../utils/ui/liveClock';
+import { L3 } from '../../utils/ui/i18n';
 
 /** 박명광선의 기준점. 렌더 루프에서 매 프레임 다시 채웁니다. */
 const sunDirRayVec = new THREE.Vector3();
@@ -265,161 +255,6 @@ const sunDirRayVec = new THREE.Vector3();
  * 더 얻어 누적(cloudAccum 0.25)이 행진 지터 잡음을 평균합니다. 30 fps 에서 ~3 초, 손을 대면 멈춥니다.
  */
 /** 조각구름 3차원 확산광 배율(volumetricScene `cloudDiffuse3d`) — 하네스 비교(2026-12-02): 0.7 이상은 구름 속이 고르게 하얘져 대비를 잃음, 0.4 가 계조 · 대비 균형. */
-const CLOUD_DIFFUSE_3D_APP = 0.4;
-const VOL_REFINE_FRAMES = 96;
-/** 다듬기 시간 상한(ms) — 느린 기기에서 프레임 수를 다 못 채워도 여기서 멈춥니다. */
-const VOL_REFINE_MAX_MS = 2500;
-
-export const DEFAULT_SKY_SETTINGS: SkySettings = {
-  starBrightness: 1.0,
-  starMagLimit: 6.5,
-  pixelArtRows: 0,
-  volumetricSky: true,
-  volumetricQuality: 'medium',
-  volumetricRes: 0.5,
-  volumetricAutoRes: true,
-  // 대기 흐름 구름 모형과 층별 바람 드리프트/전단 기울임(flowUv)을 기본으로 켭니다. 개발 패널 FLOW/UV 칩으로 끌 수 있습니다.
-  volumetricFlow: true,
-  volumetricFlowUv: true,
-  volumetricPhysics: true,   // §25.7 미세물리 단면·소광 기본(층적운 한낮 그늘)
-  volumetricPhysicsIce: false,
-  volumetricMacro: 1,
-  volumetricMorph: false,
-  volumetricBillow: true,
-  volumetricFill: true,
-  volumetricAccurateSun: true,
-  volumetricLowSunShadow: true,
-  volumetricFarSun: true,
-  volumetricSheetDiffuse: true,
-  volumetricClampInscatter: true,
-  volumetricIrradianceLogMu: true,
-  volumetricGroundGrain: 1,
-};
-
-interface SkyScene3DProps {
-  sim: any;
-  currentTime: Date;
-  sunAltitude: number;
-  sunAzimuth: number;
-  prediction: any;
-  location: any;
-  interpolatedWeather: any[];
-  theme: any;
-  layers?: LayerState;
-  fullScreen?: boolean;
-  skySettings?: SkySettings;
-  trackingTarget?: string | null;
-  onSelectTrackingTarget?: (target: string | null) => void;
-  /**
-   * 사전 계산된 하루치 하늘. 있으면 매 갱신마다 다시 푸는 대신
-   * 키프레임 사이를 보간해서 씁니다 (utils/skyTimeline.ts).
-   */
-  timeline?: SkyTimeline | null;
-  isActive?: boolean;
-  /** 사용자가 날짜/시간 슬라이더를 드래그 중인지 여부 (드래그 중에는 무거운 볼륨 씬 재생성을 보류) */
-  isSliding?: boolean;
-  /** 외부에서 강제 주입하는 카메라 방위각 (AR 카메라 실시간 연동 시 사용) */
-  cameraAzimuthProp?: number;
-  /** 외부에서 강제 주입하는 카메라 고도각 (AR 카메라 실시간 연동 시 사용) */
-  cameraElevationProp?: number;
-  /** 외부에서 강제 주입하는 카메라 시야각 FOV (카메라 줌 배율 연동 시 사용) */
-  fovProp?: number;
-  /** 외부(카메라 오버레이 등)에서 제스처를 직접 처리할 때 씬 내부 PanResponder 비활성화 */
-  disableGestures?: boolean;
-  /** 내부 FOV HUD 배지 숨김 여부 */
-  hideHudOverlay?: boolean;
-  /** 내부 하단 나침반 눈금자 Bar 숨김 여부 */
-  hideCompassBar?: boolean;
-  /** 땅을 떠나 위로 올라갔는지(지상 시야각 단계를 넘었는지) 바뀔 때. 화면이 "지도로" 버튼을 숨기는 데 씁니다. */
-  onAscendedChange?: (ascended: boolean) => void;
-  /** 우주 모드(지구본)에 들어가거나 나올 때. 화면이 끌어올린 시트에 '우주 표시 요소'를 보이는 데 씁니다. */
-  onSpaceModeChange?: (space: boolean) => void;
-  /**
-   * 망원 배율(1 이상, 기본 1). 2026-11-19 샌드박스: 지상 시야각(30~120°)을 이 값으로 나눕니다. 20 배면 1.5~6°(달이 화면 3분의 1).
-   * 손가락 줌(30~120°)은 그대로 기본 시야각을 정하고, 망원은 그 위에 곱해집니다. 시야각을 읽는 곳(드래그 속도·해 크기·눈금)이 모두 같이 따라갑니다.
-   */
-  telephotoX?: number;
-  /** 망원 배율이 핀치 줌아웃이나 상공 상승으로 초기화·변경될 때 호스트에 알립니다. */
-  onChangeTelephoto?: (nextTeleX: number) => void;
-  /** 샌드박스: 눈금자에 렌즈 정보(35mm 환산, 쓸 렌즈, 디지털 배율)를 함께 보입니다. */
-  showLensInfo?: boolean;
-  /** 위에 떠 있는 것(앱 머리줄)이 가리는 높이(px). 위쪽 알림 · 렌즈 배지를 그만큼 내립니다. 기본 0. */
-  topInset?: number;
-  /** 아래에 떠 있는 것(하단 독 패널)이 가리는 높이(px). 화면 밖 태양 방향 가장자리 선이 가려진 영역 위에 표시되게 합니다. 기본 0. */
-  bottomInset?: number;
-  /**
-   * 샌드박스: 짧게 탭하면 그 방향에서 눈에 처음 닿는 땅이나 건물(멀면 가까운 봉우리·건물 꼭대기로 붙임)을 골라 `onPickTarget` 으로 알립니다.
-   * 하늘·바다 쪽을 탭하면 null. 지상 단계에서만 동작합니다.
-   */
-  pickEnabled?: boolean;
-  onPickTarget?: (t: PickedTarget | null) => void;
-  /** 고른 대상 — 화면에 표시(고리)합니다. null 이면 표시 없음. */
-  pickedTarget?: PickedTarget | null;
-  /**
-   * 땅 위 눈 높이(m, 기본 1.6). 2026-11-19 샌드박스: 지상 시야 단계(지도로 올라가기 전)에서만 씁니다. 지형·건물·구름이 이 높이의 눈으로 다시 그려집니다.
-   * 지도로 올라가는 구간은 자기 고도 곡선을 쓰므로 높이를 올려 둔 채 줌아웃하면 올라가기 시작할 때 한 번 낮아집니다.
-   */
-  eyeHeightM?: number;
-  /** 샌드박스: 3D 볼류메트릭 및 셰이더 노출 배율 (기본 1). EV·ISO·셔터 조절 시 실시간 반영됩니다. */
-  exposureScale?: number;
-  /** 샌드박스: 셔터 시간(초, 기본 null). 0.8초 이상일 때 실시간 별 궤적을 그립니다. */
-  shutterS?: number | null;
-  /** 하늘 화면의 장면을 다른 화면(촬영)이 renderRemote 로 빌려 쓰게 등록합니다(primarySky.ts). */
-  registerPrimary?: boolean;
-}
-
-/** 3D 시뮬레이터 외부 제어 및 스냅샷 캡처 핸들 */
-export interface SkyScene3DHandle {
-  takeSnapshot: (options?: { format?: 'jpeg' | 'png'; compress?: number }) => Promise<string | null>;
-  getLastSnapshotError: () => string | null;
-  getLastBufferMean: () => number;
-  getRenderState: () => SkyRenderState | null;
-  isVolumetricReady: () => boolean;
-  renderRemote: (view: { az: number; el: number; fov: number }, opts?: { waitMs?: number; format?: 'jpeg' | 'png'; compress?: number; requireReady?: boolean }) => Promise<{ uri: string | null; ready: boolean; error: string | null; state: SkyRenderState | null }>;
-  renderLongExposure: (
-    view: { az: number; el: number; fov: number; rollDeg?: number },
-    opts: LongExposureSimOptions,
-  ) => Promise<LongExposureSimResult>;
-  cancelLongExposure?: () => void;
-  beginLiveAccum?: (opts?: { lighten?: boolean; exposureGain?: number; shadowLift?: number; starBoost?: number }) => void;
-  stepLiveAccum?: (timeMs: number) => void;
-  endLiveAccum?: () => void;
-  setCameraView?: (
-    azDeg: number,
-    elDeg: number,
-    fovDeg?: number,
-    opts?: { rollDeg?: number; centerOffsetYFrac?: number },
-  ) => void;
-  clearCameraLensOverride?: () => void;
-  getSkyline?: () => ((azDeg: number) => number | null) | null;
-  getHorizonProfile?: () => HorizonProfile | null;
-  targetFromLatLon?: (latitude: number, longitude: number, elevM: number) => (TargetPoint & { eyeElevM: number }) | null;
-  setEyeLocation?: (latitude: number, longitude: number) => void;
-  clearEyeLocation?: () => void;
-  getEyeState?: () => EyeState;
-  getBuildingProgress?: () => LoadProgress;
-  loadFarBuildings?: (opts?: { onProgress?: (p: { tilesDone: number; tilesTotal: number; bytes: number }) => void }) => Promise<FarBuildingsResult | null>;
-}
-
-/** 망원/초광각 배율 범위 — 지상 시야각 30~120° 를 이 값으로 나눕니다(최소 0.5× 초광각 ~ 최대 20× 망원). */
-export const TELE_MIN = 0.5;
-export const TELE_MAX = 20;
-/** 배줌 1× 의 기준 진행도(시야각 60°). 지상 핀치는 진행도를 여기 두고 배줌 숫자만 움직입니다. */
-const P_BASE = (60 - 30) / 90;
-
-const DEFAULT_LAYERS: LayerState = {
-  labels: true,
-  sun: true,
-  moon: true,
-  stars: true,
-  milkyway: true,
-  planets: true,
-  clouds: true,
-  paths: true,
-  cityLights: true,
-  buildings: false,
-};
-
 export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   {
     sim,
@@ -2158,103 +1993,22 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
    *   해 자리·밤 그늘이 그대로였고(달은 아예 없었습니다) 다음 상승 때야 바뀌었습니다. 지금은 **고른 시각**
    *   (`currentTime`)을 분 단위로 따라갑니다 — 슬라이더를 미는 동안 1 분보다 잘게 다시 세지 않습니다.
    */
-  const overlayReadyForMap = (overlayLive || overlayPrewarm) && (zoomProgressState >= P_MAP_MOUNT || overlayWarm || overlayPrewarm);
-  const overlayMinute = Math.floor(currentTime.getTime() / 60000);
-  const globeCelestialData = useMemo(() => {
-    if (!overlayReadyForMap) return null;
-    // 미리 띄운 채 가만히 있는 동안(지도·구가 안 보임)엔 시각을 따라가지 않습니다 — 시간 슬라이더를 밀 때마다 다시 세지 않게.
-    const gm = (overlayLive || zoomProgressState > P_MAP_MOUNT) ? overlayMinute : prewarmMinuteRef.current;
-    const date = new Date(gm * 60000);
-    return {
-      date,
-      subsolar: getSubsolarPoint(date),
-      terminator: getTerminatorSegments(date),
-      sublunar: getSublunarPoint(date),
-      moonFraction: getMoonPhase(date).fraction,
-    };
-  }, [overlayReadyForMap, overlayMinute, overlayLive, zoomProgressState > P_MAP_MOUNT]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── 지도 및 지구본용 등시선(Isochrone) 24시간 일출·일몰 격자선 — 고른 날짜(관측지 현지)가 바뀔 때만 ──
-  const overlayTzMs = (useCelestialStore.getState().timezoneOffsetHours ?? 0) * 3600000;
-  const overlayDayKey = new Date(overlayMinute * 60000 + overlayTzMs).toISOString().slice(0, 10);
-  const allTerminators = useMemo(() => {
-    if (!overlayReadyForMap) return [];
-    const list = [];
-    const base = new Date(new Date(overlayDayKey).getTime() - overlayTzMs);
-    const step = 60; // 1시간 간격 등시선
-
-    for (let min = 0; min < 1440; min += step) {
-      const time = new Date(base.getTime() + min * 60 * 1000);
-      const segments = getTerminatorSegments(time);
-      list.push({
-        time,
-        sunrise: segments.sunrise,
-        sunset: segments.sunset,
-      });
-    }
-    return list;
-  }, [overlayReadyForMap, overlayDayKey, overlayTzMs]);
-
-  // ── 지구 밤 영역(Night shadow) 2D/3D 폴리곤 ─────────────────────────────────
-  const nightPolygonCoords = useMemo(() => {
-    if (!globeCelestialData) return [];
-    try {
-      const circleGeoJSON = d3.geoCircle().center([globeCelestialData.subsolar.longitude, globeCelestialData.subsolar.latitude]).radius(90)();
-      if (!circleGeoJSON || !circleGeoJSON.coordinates) return [];
-      const segments: Array<Array<{ latitude: number; longitude: number }>> = [];
-      if (circleGeoJSON.type === 'Polygon') {
-        circleGeoJSON.coordinates.forEach((ring: any) => {
-          const seg = ring.map((pt: [number, number]) => ({ longitude: pt[0], latitude: pt[1] }));
-          if (seg.length > 0) segments.push(seg);
-        });
-      } else if (circleGeoJSON.type === 'MultiPolygon') {
-        circleGeoJSON.coordinates.forEach((polygon: any) => {
-          polygon.forEach((ring: any) => {
-            const seg = ring.map((pt: [number, number]) => ({ longitude: pt[0], latitude: pt[1] }));
-            if (seg.length > 0) segments.push(seg);
-          });
-        });
-      }
-      return segments;
-    } catch (e) {
-      return [];
-    }
-  }, [globeCelestialData?.subsolar]);
-
-  // ── 시뮬레이션 구름 탑다운 뷰 (하늘 시뮬레이션의 구름을 지도와 지구본 위에 투영) ───
-  const [cloudRing, setCloudRing] = useState<CloudPathData[] | null>(null);
-  const cloudRingFetchRef = useRef<{ lat: number; lon: number; dayKey: string; ms: number } | null>(null);
-  useEffect(() => {
-    if (!isActive || zoomProgressState < P_MAP_MOUNT) return;
-    const cLat = location?.coords?.latitude ?? 37.5;
-    const cLon = location?.coords?.longitude ?? 127.0;
-    const targetDayDate = new Date(overlayMinute * 60000);
-    // 줌을 오르내릴 때마다 다시 받지 않습니다 — 같은 날씨 칸(0.02°)·같은 날짜에서 10 분 안이면 그대로.
-    const last = cloudRingFetchRef.current;
-    if (
-      last &&
-      sameBucket(last.lat, last.lon, cLat, cLon) &&
-      last.dayKey === overlayDayKey &&
-      Date.now() - last.ms < 10 * 60 * 1000
-    ) {
-      return;
-    }
-    let alive = true;
-    fetchDayWeatherRing(cLat, cLon, targetDayDate)
-      .then((r) => {
-        if (!alive) return;
-        cloudRingFetchRef.current = { lat: cLat, lon: cLon, dayKey: overlayDayKey, ms: Date.now() };
-        setCloudRing(r);
-      })
-      .catch((err) => console.warn('지도 구름 탑다운 링 수신 실패:', err));
-    return () => { alive = false; };
-  }, [isActive, zoomProgressState >= P_MAP_MOUNT, location?.coords?.latitude, location?.coords?.longitude, overlayDayKey]);
-
-  // 고리 중심 — 위에서 본 구름을 그 자리의 해·달 고도로 칠합니다(밤엔 어둡게, 2026-11-18).
-  const cloudRingCenter = cloudRingFetchRef.current
-    ?? (location?.coords ? { lat: location.coords.latitude, lon: location.coords.longitude } : null);
-  const topView = useCloudTopView(cloudRing, overlayMinute * 60000, zoomProgressState >= P_FADE_START - 0.08,
-    cloudRingCenter ? { lat: cloudRingCenter.lat, lon: cloudRingCenter.lon } : null);
+  const {
+    overlayMinute,
+    globeCelestialData,
+    allTerminators,
+    nightPolygonCoords,
+    topView,
+  } = useSkyGlobeOverlays({
+    isActive,
+    overlayLive,
+    overlayPrewarm,
+    overlayWarm,
+    zoomProgressState,
+    currentTime,
+    location,
+    prewarmMinuteRef,
+  });
 
   const observerWeather = useCallback(() => {
     const w = weatherRef.current;
@@ -2291,270 +2045,47 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     return k === 1 ? o : { ...o, tau: o.tau * k };
   }, []);
 
-  const getTouchDist = (touches: any[]) => {
-    if (touches.length < 2) return 0;
-    const dx = touches[0].pageX - touches[1].pageX;
-    const dy = touches[0].pageY - touches[1].pageY;
-    return Math.sqrt(dx * dx + dy * dy);
-  };
-
   // 나침반 UI용 화각 업데이트: 드래그 중 React 리렌더 방지
   const lastAzUpdateMsRef = useRef(0);
 
-  /**
-   * 지상 핀치는 **배줌 숫자 하나**로만 움직입니다(시야각 = 60° ÷ 배줌, 진행도는 `P_BASE` 에 고정).
-   * 예전에는 진행도(시야각 30~120°)와 배줌이 따로 움직여, 핀치하면 화면은 더 멀어지는데 배줌 숫자는 그대로였습니다.
-   * 배줌이 최소(0.5×)에 닿으면 그 손짓에서는 거기서 멈추고, 손을 뗀 뒤 다시 모아야 상공(우주)으로 올라갑니다.
-   */
-  const pinchSkyRef = useRef(false);
-  const pinchAtMinRef = useRef(false);
-  const beginPinch = (dist: number) => {
-    let tele = teleRef.current;
-    let p = zoomProgressRef.current;
-    if (p <= P_FOV_END) {
-      // 예전 방식(진행도로 줌)으로 놓인 상태도 같은 시야각의 배줌으로 환산해 한 축으로 합칩니다.
-      const eq = Math.max(TELE_MIN, Math.min(TELE_MAX, 60 / Math.max(1, (30 + p * 90) / tele)));
-      if (Math.abs(p - P_BASE) > 1e-4 || Math.abs(eq - tele) > 1e-4) {
-        teleRef.current = eq;
-        onChangeTelephotoRef.current?.(Math.round(eq * 10) / 10);
-        applyZoomProgressRef.current(P_BASE, { force: true });
-        tele = eq;
-        p = P_BASE;
-      }
-    }
-    pinchDistRef.current = dist;
-    pinchTeleRef.current = tele;
-    pinchZoomProgressRef.current = p;
-    pinchFovRef.current = fovRef.current;
-    pinchSkyRef.current = zoomProgressRef.current > P_FOV_END;
-    pinchAtMinRef.current = !pinchSkyRef.current && tele <= TELE_MIN + 1e-3;
-  };
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => !disableGesturesRef.current && cameraAzimuthPropRef.current === undefined,
-      onMoveShouldSetPanResponder: (evt, gs) =>
-        !disableGesturesRef.current &&
-        cameraAzimuthPropRef.current === undefined &&
-        (Math.abs(gs.dx) > 4 || Math.abs(gs.dy) > 4 || evt.nativeEvent.touches.length >= 2),
-      onStartShouldSetPanResponderCapture: (evt) => !disableGesturesRef.current && evt.nativeEvent.touches.length >= 2,
-      onMoveShouldSetPanResponderCapture: (evt) => !disableGesturesRef.current && evt.nativeEvent.touches.length >= 2,
-      /**
-       * 씬을 잡은 동안에는 아무에게도 responder를 넘기지 않습니다.
-       *
-       * Why: `isGestureBlocked`는 **권고**입니다 — `TabNavigator`가 자발적으로
-       * 확인해 줄 때만 효과가 있습니다. 반면 RN 제스처 시스템이 실제로 강제하는
-       * 것은 이 콜백입니다. 부모가 responder를 원하면 시스템이 현재 responder에게
-       * `onPanResponderTerminationRequest`를 묻고, **기본값이 true라서 그냥
-       * 빼앗깁니다.**
-       *
-       * 증상: 가로로 끌면 12px까지만 돌아가고 멈춥니다 (TabNavigator의 스와이프
-       * 임계값이 12px). 세로는 `|dx| > |dy|` 조건에 걸려 빼앗기지 않으므로
-       * 멀쩡히 동작합니다 — "위아래로만 움직인다"가 정확히 이 모양입니다.
-       */
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: (evt) => {
-        // 드래그 시작: TabNavigator가 수평 스와이프를 가로채지 않도록 차단
-        useCelestialStore.getState().setGestureBlocked(true);
-        markAdjustingRef.current(true);
-        requestRender(4);
-        // 미끄러지던 줌은 손을 대는 자리에서 멈추고 이어 받습니다.
-        cancelSettleRef.current();
-        pinchSamplesRef.current = [];
-        tapStartMsRef.current = evt.nativeEvent?.timestamp ?? Date.now();   // 이벤트 시각(느린 프레임에 밀려도 손가락 시간 그대로)
-        // 드래그 시 자동 천체 트래킹 해제 -> 자유 조작 모드로 전환
-        if (trackingTargetRef.current && onSelectTrackingTargetRef.current) {
-          onSelectTrackingTargetRef.current(null);
-        }
-        const touches = evt.nativeEvent.touches;
-        if (touches.length >= 2) {
-          if (longPressTimerRef.current) {
-            clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
-          }
-          touchStartLocRef.current = null;
-          beginPinch(getTouchDist(touches));
-          setPendingPick(null);
-        } else {
-          lastTouchRef.current = { x: touches[0].pageX, y: touches[0].pageY };
-          touchStartLocRef.current = { x: touches[0].pageX, y: touches[0].pageY };
-          if (longPressTimerRef.current) {
-            clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
-          }
-        }
-      },
-      onPanResponderMove: (evt) => {
-        requestRender(2);
-        const touches = evt.nativeEvent.touches;
-        if (touches.length >= 2) {
-          if (longPressTimerRef.current) {
-            clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
-          }
-          touchStartLocRef.current = null;
-          if (pinchDistRef.current === null) {
-            beginPinch(getTouchDist(touches));
-            pinchSamplesRef.current = [];
-            return;
-          }
-          const dist = getTouchDist(touches);
-          if (dist > 0) {
-            // ratio > 1: 두 손가락 모으기 (줌아웃 / 망원 해제 -> 광각 -> 상공 상승 -> 우주 궤도 지구본)
-            // ratio < 1: 두 손가락 벌리기 (줌인 / 지구본 -> 상공 -> 지상 착륙)
-            if (divingAnimFrameRef.current) {
-              // 착륙 중에 손을 대면 애니메이션을 멈추고 지금 자리에서 이어 받습니다.
-              cancelAnimationFrame(divingAnimFrameRef.current);
-              divingAnimFrameRef.current = null;
-              setDivingLocation(null);
-              beginPinch(dist);
-            }
-            const distRatio = (pinchDistRef.current ?? dist) / dist;
-            if (pinchSkyRef.current || (pinchAtMinRef.current && distRatio > 1)) {
-              // 상공 구간: 배줌이 최소에 닿은 채 시작한 손짓이 다시 모을 때(또는 이미 상공에서 시작) 올라갑니다.
-              if (!pinchSkyRef.current) {
-                pinchSkyRef.current = true;
-                pinchZoomProgressRef.current = P_FOV_END;
-              }
-              const nextP = progressFromPinch(pinchZoomProgressRef.current, distRatio);
-              if (nextP <= P_FOV_END) {
-                // 상공에서 내려와 지상에 닿으면 최소 배줌(0.5×)으로 착지해 지상 핀치로 이어 받습니다(이 손짓에서는 더 모아도 올라가지 않음).
-                teleRef.current = TELE_MIN;
-                onChangeTelephotoRef.current?.(TELE_MIN);
-                applyZoomProgressRef.current(P_BASE, { force: true });
-                pinchSkyRef.current = false;
-                pinchAtMinRef.current = false;
-                pinchDistRef.current = dist;
-                pinchTeleRef.current = TELE_MIN;
-                pinchZoomProgressRef.current = P_BASE;
-              } else {
-                applyZoomProgressRef.current(nextP);
-              }
-            } else {
-              const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, pinchTeleRef.current / distRatio));
-              if (Math.abs(nextTele - teleRef.current) > 1e-3) {
-                teleRef.current = nextTele;
-                onChangeTelephotoRef.current?.(Math.round(nextTele * 10) / 10);
-              }
-              applyZoomProgressRef.current(P_BASE);
-            }
-            const samples = pinchSamplesRef.current;
-            const tNow = Date.now();
-            samples.push({ t: tNow, p: zoomProgressRef.current });
-            while (samples.length > 2 && tNow - samples[0].t > 100) samples.shift();
-            markCameraEvent('pinch');
-            const nowZoom = Date.now();
-            if (nowZoom - lastAzUpdateMsRef.current > 120 && zoomProgressRef.current <= P_FOV_END) {
-              lastAzUpdateMsRef.current = nowZoom;
-              markCameraEvent('reactZoom');
-              setCameraFov(fovRef.current);
-            }
-          }
-        } else {
-          if (touchStartLocRef.current) {
-            const dx = touches[0].pageX - (lastTouchRef.current?.x ?? touches[0].pageX);
-            const dy = touches[0].pageY - (lastTouchRef.current?.y ?? touches[0].pageY);
-            if (Math.hypot(dx, dy) > 10) {
-              if (longPressTimerRef.current) {
-                clearTimeout(longPressTimerRef.current);
-                longPressTimerRef.current = null;
-              }
-              touchStartLocRef.current = null;
-            }
-          }
-          if (lastTouchRef.current && zoomProgressRef.current < P_FADE_START) {
-            const dx = touches[0].pageX - lastTouchRef.current.x;
-            const dy = touches[0].pageY - lastTouchRef.current.y;
-            if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) markCameraEvent('drag');
-            // 화면 높이와 현재 세로 FOV 에 맞춘 1:1 각도/픽셀 비율(전체화면·망원 줌에서도 손가락을 따라옴)
-            const vh = Math.max(200, viewSizeRef.current.h || 844);
-            const fovDeg = Math.max(1, Math.min(120, fovRef.current || 60));
-            const degPerPx = ((2 * Math.tan((fovDeg * Math.PI) / 360)) / vh) * (180 / Math.PI);
-            const cosEl = Math.max(0.25, Math.cos((cameraElevRef.current * Math.PI) / 180));
-            // 상공(내려다보기 섞임 중)에서는 방위를 접지 않습니다 — 접으면 정남에서 북으로 섞는 방향이 뒤집혀 화면이 한 번에 넘어갑니다.
-            const rawAz = cameraAzRef.current - (dx * degPerPx) / cosEl;
-            const nextAz = zoomProgressRef.current > P_FOV_END ? rawAz : (rawAz + 360) % 360;
-            cameraAzRef.current = nextAz;
-            // 지상 모드에서만 상하 시선 조작 허용 (상공 레이더 모드에서는 직하향 탑다운 안정 유지)
-            if (zoomProgressRef.current <= P_FOV_END) {
-              const minElev = -45;
-              cameraElevRef.current = Math.max(minElev, Math.min(85, cameraElevRef.current + dy * degPerPx));
-              savedGroundElevRef.current = cameraElevRef.current;
-            }
-          }
-          lastTouchRef.current = { x: touches[0].pageX, y: touches[0].pageY };
-          pinchDistRef.current = null;
-          // 뷰파인더 눈금자 UI는 120ms + 0.2° 임계값 스로틀 — 드래그 중 불필요한 React 리렌더 방지
-          const nowAz = Date.now();
-          if (nowAz - lastAzUpdateMsRef.current > 120) {
-            const dAz = Math.abs(((cameraAzRef.current - lastSentAzElevRef.current.az + 540) % 360) - 180);
-            const dEl = Math.abs(cameraElevRef.current - lastSentAzElevRef.current.el);
-            if (dAz >= 0.2 || dEl >= 0.2) {
-              lastAzUpdateMsRef.current = nowAz;
-              lastSentAzElevRef.current.az = cameraAzRef.current;
-              lastSentAzElevRef.current.el = cameraElevRef.current;
-              markCameraEvent('reactAzEl');
-              setCameraAzimuth(cameraAzRef.current);
-              setCameraElevation(cameraElevRef.current);
-            }
-          }
-        }
-      },
-      onPanResponderRelease: (evt) => {
-        // 짧게 눌렀다 뗐고 움직임이 없었으면 탭(샌드박스 고르기). 움직이면 touchStartLocRef 가 이미 비어 있습니다.
-        const wasTap = pickEnabledRef.current && touchStartLocRef.current !== null && pinchDistRef.current === null
-          && pinchSamplesRef.current.length === 0 && zoomProgressRef.current <= P_FOV_END && (evt?.nativeEvent?.timestamp ?? Date.now()) - tapStartMsRef.current < 350;
-        const tapX = evt?.nativeEvent?.locationX, tapY = evt?.nativeEvent?.locationY;
-        if (wasTap && typeof tapX === 'number' && typeof tapY === 'number') doPickRef.current(tapX, tapY);
-        if (longPressTimerRef.current) {
-          clearTimeout(longPressTimerRef.current);
-          longPressTimerRef.current = null;
-        }
-        touchStartLocRef.current = null;
-        lastTouchRef.current = null;
-        pinchDistRef.current = null;
-        lastSentAzElevRef.current.az = cameraAzRef.current;
-        lastSentAzElevRef.current.el = cameraElevRef.current;
-        setCameraAzimuth(cameraAzRef.current);
-        setCameraElevation(cameraElevRef.current);
-        const hadPinchOrOverlay = pinchSamplesRef.current.length > 0 || zoomProgressRef.current > P_FOV_END;
-        if (hadPinchOrOverlay) {
-          setCameraFov(fovRef.current);
-          // 놓기·끊김 모두 같은 식(예전 끊김 처리는 고도 식과 단계 문턱이 달랐습니다).
-          // 손가락 속도로 조금 더 가고, 겹침 구간이면 끝까지 마저 갑니다(§153).
-          if (zoomProgressRef.current > P_FOV_END) settleZoomRef.current(pinchRateFromSamples(pinchSamplesRef.current));
-        }
-        pinchSamplesRef.current = [];
-        requestRender(5);
-        // 드래그 종료: TabNavigator 스와이프 다시 허용
-        useCelestialStore.getState().setGestureBlocked(false);
-        markAdjustingRef.current(false);
-      },
-      onPanResponderTerminate: () => {
-        if (longPressTimerRef.current) {
-          clearTimeout(longPressTimerRef.current);
-          longPressTimerRef.current = null;
-        }
-        touchStartLocRef.current = null;
-        lastTouchRef.current = null;
-        pinchDistRef.current = null;
-        lastSentAzElevRef.current.az = cameraAzRef.current;
-        lastSentAzElevRef.current.el = cameraElevRef.current;
-        setCameraAzimuth(cameraAzRef.current);
-        setCameraElevation(cameraElevRef.current);
-        const hadPinchOrOverlay = pinchSamplesRef.current.length > 0 || zoomProgressRef.current > P_FOV_END;
-        // 빼앗겼을 때는 미끄러지지 않고, 겹침 구간이면 끝으로만 갑니다.
-        pinchSamplesRef.current = [];
-        if (hadPinchOrOverlay) {
-          setCameraFov(fovRef.current);
-          if (zoomProgressRef.current > P_FOV_END) settleZoomRef.current(0);
-        }
-        requestRender(3);
-        useCelestialStore.getState().setGestureBlocked(false);
-        markAdjustingRef.current(false);
-      },
-    })
-  ).current;
+  const panResponder = useSkyGestures({
+    disableGesturesRef,
+    cameraAzimuthPropRef,
+    markAdjustingRef,
+    requestRender,
+    cancelSettleRef,
+    settleZoomRef,
+    pinchSamplesRef,
+    tapStartMsRef,
+    trackingTargetRef,
+    onSelectTrackingTargetRef,
+    longPressTimerRef,
+    touchStartLocRef,
+    lastTouchRef,
+    pinchDistRef,
+    pinchTeleRef,
+    pinchZoomProgressRef,
+    pinchFovRef,
+    teleRef,
+    zoomProgressRef,
+    fovRef,
+    onChangeTelephotoRef,
+    applyZoomProgressRef,
+    divingAnimFrameRef,
+    setDivingLocation,
+    setPendingPick,
+    lastAzUpdateMsRef,
+    lastSentAzElevRef,
+    viewSizeRef,
+    cameraAzRef,
+    cameraElevRef,
+    savedGroundElevRef,
+    pickEnabledRef,
+    doPickRef,
+    setCameraFov,
+    setCameraAzimuth,
+    setCameraElevation,
+  });
 
   // GLView 컨텍스트 초기화
   const onContextCreate = useCallback(async (gl: ExpoWebGLRenderingContext) => {
@@ -4145,235 +3676,41 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     setDemRetryTick(t => t + 1);
   }, []);
 
-  const syncDemAndSeaUniforms = (args: {
-    targetDate: Date;
-    overcast: number;
-    currentLayers: LayerState;
-    atmosphere: ReturnType<typeof makeAtmosphereParams>;
-    seaDipDeg: number;
-    moonApparentAltRad: number;
-    moonAzRad: number;
-    moonIrr: { r: number; g: number; b: number } | null;
-    moonBeamRadiance: { r: number; g: number; b: number };
-  }) => {
-    const {
-      targetDate, overcast, currentLayers, atmosphere, seaDipDeg,
-      moonApparentAltRad, moonAzRad, moonIrr, moonBeamRadiance,
-    } = args;
-    const sky = cachedSkyMeanRGBRef.current;
-    const horizon = cachedHorizonRGBRef.current;
-    const beam = beamAtAltitude(sunAltRef.current, 0, atmosphere);
-    const sunT = 1 - overcast;
-    const sinAlt = Math.max(0, Math.sin((sunAltRef.current * Math.PI) / 180));
-    const direct = (sinAlt * sunT) / Math.PI;
-    const surfaceIrr = {
-      r: sky.r + beam.r * direct + (moonIrr?.r ?? 0),
-      g: sky.g + beam.g * direct + (moonIrr?.g ?? 0),
-      b: sky.b + beam.b * direct + (moonIrr?.b ?? 0),
-    };
-    const sunAzRad = (sunAzRef.current * Math.PI) / 180;
-    const sunAltRad = (getApparentAltitude(sunAltRef.current) * Math.PI) / 180;
-    const lit = groundLighting(sunAltRef.current, sky, beam, sunT);
-
-    const volFogExtNow = volRef.current?.surfaceFogExtinctionKm?.() ?? 0;
-    const setSharedAtmosUniforms = (u: Record<string, THREE.IUniform>) => {
-      u.uMoonAzRad.value = moonAzRad;
-      u.uMoonAltRad.value = moonApparentAltRad;
-      u.uSunAzRad.value = sunAzRad;
-      u.uSunAltRad.value = sunAltRad;
-      u.uSunAltDeg.value = sunAltRef.current;
-      (u.uHazeRadiance.value as THREE.Vector3).set(horizon.r, horizon.g, horizon.b);
-      u.uBeta.value = atmosphere.betaMie;
-      if (u.uFogExtKm) u.uFogExtKm.value = volFogExtNow;
-      u.uAngstrom.value = atmosphere.angstrom;
-      u.uElevScale.value = atmosphere.elevScale;
-      if (u.uOzoneDU) u.uOzoneDU.value = atmosphere.ozoneDU;
-    };
-
-    const snowState = computeSeasonalSnowState({
-      date: targetDate,
-      latitude: locationRef.current?.coords?.latitude ?? 37.5665,
-      longitude: locationRef.current?.coords?.longitude ?? 126.978,
-      obsElevM: simRef.current?.terrain?.observerElevation ?? demPatchRef.current?.observerElevation ?? 0,
-      obs: weatherRef.current?.[0] ?? null,
-      metar: metarRef.current,
-    });
-
-    for (const h of [terrainFieldRef.current, buildingFieldRef.current]) {
-      if (!h) continue;
-      const u = h.material.uniforms;
-      (u.uSurfaceIrr.value as THREE.Vector3).set(
-        lit.surfaceIrr.r + (moonIrr?.r ?? 0),
-        lit.surfaceIrr.g + (moonIrr?.g ?? 0),
-        lit.surfaceIrr.b + (moonIrr?.b ?? 0),
-      );
-      (u.uSunRadiance.value as THREE.Vector3).set(lit.sunRadiance.r, lit.sunRadiance.g, lit.sunRadiance.b);
-      (u.uMoonRadiance.value as THREE.Vector3).set(
-        SOLAR_BEAM_SCALE * moonBeamRadiance.r,
-        SOLAR_BEAM_SCALE * moonBeamRadiance.g,
-        SOLAR_BEAM_SCALE * moonBeamRadiance.b,
-      );
-      u.uExposure.value = lit.exposure;
-      u.uDiagRaw.value = skySettingsRef.current.diagRawTerrain ? 1 : 0;
-      setSharedAtmosUniforms(u);
-      if (u.uOvercast) u.uOvercast.value = overcast;
-      if (u.uSnowCover) u.uSnowCover.value = snowState.snowCover;
-      if (u.uFlatGround) u.uFlatGround.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
-      if (u.uSnowLineM) u.uSnowLineM.value = snowState.snowLineM;
-      if (u.uSnowBeltM) u.uSnowBeltM.value = snowState.snowBeltM;
-      if (u.uSnowLatSign) u.uSnowLatSign.value = snowState.latSign;
-    }
-
-    const cityLightsOn = currentLayers.cityLights !== false;
-    const locCoords = locationRef.current?.coords;
-    const cachedCity = cityLightsOn && locCoords
-      ? getCachedCityField(locCoords.latitude, locCoords.longitude)
-      : null;
-    const cityField = cachedCity?.field ?? null;
-    const localNorm = cityField ? Math.min(1.25, Math.max(0, cityField.local / CITY_REF_LOCAL)) : 0;
-    const skyGlow = cityField ? cityField.skyGlow : 0;
-    const cityDir = cachedCity ? cachedCity.dir : { x: 0, z: -1 };
-    const nightT = Math.max(0, Math.min(1, (2.0 - sunAltRef.current) / 8.0));
-    const nightFade = nightT * nightT * (3 - 2 * nightT);
-    const cloudBounce = 1.0 + 0.65 * Math.min(1, Math.max(0, overcast));
-    const expComp = cityExpCompRef.current;
-    const tzOffsetHours = useCelestialStore.getState().timezoneOffsetHours ?? (-targetDate.getTimezoneOffset() / 60);
-    const localD = new Date(targetDate.getTime() + tzOffsetHours * 3600_000);
-    const localHour = localD.getUTCHours() + localD.getUTCMinutes() / 60 + localD.getUTCSeconds() / 3600;
-    const cityTimeScale = localHour >= 22
-      ? 1.0 - 0.32 * (localHour - 22) / 2
-      : localHour < 2
-        ? 0.68 - 0.33 * (localHour / 2)
-        : localHour < 5
-          ? 0.35
-          : localHour < 7
-            ? 0.35 + 0.40 * (localHour - 5) / 2
-            : localHour < 18
-              ? 0.75
-              : 0.75 + 0.25 * (localHour - 18) / 4;
-    const baseCityTerrainGain = cityLightsOn ? 0.008 * cloudBounce * nightFade * expComp * cityTimeScale : 0;
-    const hasCityPatch = Boolean(cityLightsOn && cityField && cityField.patch.length > 0);
-    const cityTerrainGain = baseCityTerrainGain * skyGlow;
-    const cityPatchScale = 0;
-    const cityWallGain = cityLightsOn ? 0.045 * Math.pow(Math.max(0, localNorm), 1.45) * cloudBounce * nightFade * expComp * cityTimeScale : 0;
-
-    if (terrainFieldRef.current) {
-      const tf = terrainFieldRef.current;
-      const nextPatch = cityField?.patch ?? null;
-      if (lastCityPatchRef.current?.field !== tf || lastCityPatchRef.current?.patch !== nextPatch) {
-        tf.setCityPatch(nextPatch, cityField?.n ?? 0, cityField?.halfKm ?? 0);
-        lastCityPatchRef.current = { field: tf, patch: nextPatch };
-      }
-      const tu = tf.material.uniforms;
-      if (tu.uCityTerrainGain) tu.uCityTerrainGain.value = cityTerrainGain;
-      if (tu.uCityPatchScale) tu.uCityPatchScale.value = cityPatchScale;
-      if (tu.uCityTimeScale) tu.uCityTimeScale.value = cityTimeScale;
-      if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
-    }
-    if (buildingFieldRef.current) {
-      const bu = buildingFieldRef.current.material.uniforms;
-      if (bu.uCityWallGain) bu.uCityWallGain.value = cityWallGain;
-      if (bu.uFlatFacade) bu.uFlatFacade.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
-      if (bu.uCityDirXZ?.value) (bu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
-      if (bu.uObsElevM) bu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
-      buildingFieldRef.current.setWindowLighting(
-        computeNightWindowRate(localHour),
-        computeNightWindowGlow(sunAltRef.current, cityLightsOn, localNorm),
-      );
-      // 먼 도시 불빛: 지역 빛지도 배율 없이 밤 정도만(시골에서도 멀리 큰 도시는 보임). 점은 위치 바뀔 때만 다시 만듭니다.
-      {
-        const ct = Math.max(0, Math.min(1, (6.0 - sunAltRef.current) / 10.0));
-        buildingFieldRef.current.setCityLightGlow(cityLightsOn ? ct * ct * (3 - 2 * ct) : 0);
-        applyCityLights(bldCenterRef.current.lat, bldCenterRef.current.lng);
-      }
-      const lampT = cityLightsOn ? Math.max(0, Math.min(1, (6.5 - sunAltRef.current) / 7.5)) : 0;
-      const lampRegion = 0.25 + 0.75 * Math.max(0, Math.min(1, localNorm));
-      const lampTime = 0.65 + 0.35 * cityTimeScale;
-      const lampGlow = lampT * lampT * (3 - 2 * lampT) * lampRegion * lampTime;
-      const pxRows = skySettingsRef.current.pixelArtRows ?? 0;
-      const lampPxRatio = pxRows > 0 ? 0.1 : PixelRatio.get();
-      buildingFieldRef.current.setLampGlow(lampGlow, lampPxRatio);
-      terrainFieldRef.current?.setLampGlow(lampGlow);
-
-      // 밤·박명(해 < 5°)이고 도시 불빛이 켜졌을 때만 3D 메시 없이 원거리 건물 층별 불빛 점 데이터를 자동 로드합니다.
-      if (sunAltRef.current < 5 && cityLightsOn && !farLightLoadingRef.current && demPatchRef.current && rendererRef.current && fullLightMap()) {
-        const center = bldCenterRef.current;
-        const hasCenter = Number.isFinite(center.lat) && Number.isFinite(center.lng) && (center.lat !== 0 || center.lng !== 0);
-        if (hasCenter) {
-          const lightLocKey = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
-          if (farLightLocKeyRef.current !== lightLocKey) {
-            const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
-            if (sample) {
-              const patch = demPatchRef.current;
-              const maskPatch = demMaskPatchRef.current;
-              const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
-              const eye = ground + (eyeHeightRef.current ?? 1.6);
-              farLightAbortRef.current?.abort();
-              const ctl = new AbortController();
-              farLightAbortRef.current = ctl;
-              farLightLoadingRef.current = true;
-              const cLat = center.lat;
-              const cLng = center.lng;
-              const lightMap = fullLightMap()!;
-              if (farLightTilesRef.current.size > 0) {
-                farLightTilesRef.current = new Map();
-                applyFarBuildingLights(cLat, cLng);
-              }
-              loadFarBuildings({
-                lat: cLat,
-                lon: cLng,
-                eyeM: eye,
-                sample,
-                existing: farLightTilesRef.current,
-                outerM: 30000,
-                // 불빛 점은 땅 가림을 깊이 시험(지형 메시)에 맡기고, 건물을 '보이는 각'으로 솎지 않습니다 — 높은 곳에서 내려다보면
-                // 낮은 집들이 전부 '가려진 것'으로 판정돼 가까운 도심이 통째로 비었습니다(하코다테 재현). 타일은 밝은 곳 지도로
-                // 바다·빈 땅을 먼저 거르고(가까운 것부터), 한도를 50 → 170 장으로.
-                minVisibleDeg: -90,
-                pickMinVisibleDeg: -90,
-                dropRings: true,
-                keepTile: (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.02,
-                maxTiles: 170,
-                maxBytes: 36 * 1024 * 1024,
-                perTileCap: 2000,
-                signal: ctl.signal,
-                // 끝날 때까지 기다리면 한 장이 늦을 때 불빛이 통째로 안 보임 → 읽는 대로(가까운 타일부터) 1.5 초 간격으로 반영합니다.
-                onProgress: () => {
-                  const now = Date.now();
-                  if (ctl.signal.aborted || !buildingFieldRef.current || now - farLightApplyAtRef.current < 1500) return;
-                  farLightApplyAtRef.current = now;
-                  applyFarBuildingLights(cLat, cLng);
-                  requestRender(2);
-                },
-              })
-                .then(() => {
-                  if (ctl.signal.aborted || !buildingFieldRef.current) return;
-                  farLightLocKeyRef.current = lightLocKey;
-                  buildingFieldRef.current.setPatch(patch, patch, maskPatch);
-                  applyFarBuildingLights(cLat, cLng);
-                  applyEye();
-                  requestRender(4);
-                })
-                .catch((e) => { if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e); })
-                .finally(() => {
-                  if (farLightAbortRef.current === ctl) {
-                    farLightLoadingRef.current = false;
-                  }
-                });
-            }
-          }
-        }
-      }
-    }
-    if (seaPlaneRef.current) {
-      const u = seaPlaneRef.current.material.uniforms;
-      (u.uSurfaceIrr.value as THREE.Vector3).set(surfaceIrr.r, surfaceIrr.g, surfaceIrr.b);
-      (u.uSunRadiance.value as THREE.Vector3).set(beam.r * sunT, beam.g * sunT, beam.b * sunT);
-      (u.uMoonRadiance.value as THREE.Vector3).set(moonBeamRadiance.r, moonBeamRadiance.g, moonBeamRadiance.b);
-      if (u.uSeaDipRad) u.uSeaDipRad.value = (seaDipDeg * Math.PI) / 180;
-      u.uSlopeVar.value = 0.003 + 0.00512 * Math.max(0, layerWindsNow().low.speedKmh / 3.6);
-      setSharedAtmosUniforms(u);
-    }
+  const syncDemAndSeaUniforms = (args: Parameters<typeof syncDemAndSeaUniformsImpl>[1]) => {
+    syncDemAndSeaUniformsImpl({
+      cachedSkyMeanRGBRef,
+      cachedHorizonRGBRef,
+      sunAltRef,
+      sunAzRef,
+      volRef,
+      locationRef,
+      simRef,
+      demPatchRef,
+      demMaskPatchRef,
+      weatherRef,
+      metarRef,
+      terrainFieldRef,
+      buildingFieldRef,
+      seaPlaneRef,
+      skySettingsRef,
+      cityExpCompRef,
+      lastCityPatchRef,
+      bldCenterRef,
+      farLightLoadingRef,
+      farLightLocKeyRef,
+      farLightAbortRef,
+      farLightTilesRef,
+      farLightApplyAtRef,
+      rendererRef,
+      eyeHeightRef,
+      getCachedCityField,
+      applyCityLights,
+      fullLightMap,
+      applyFarBuildingLights,
+      applyEye,
+      layerWindsNow,
+      requestRender,
+    }, args);
   };
 
   const updateScene = useCallback((evalDate?: Date) => {
@@ -4429,7 +3766,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         cachedAtmosphereMsRef.current = nowMs;
       }
     }
-    const atmosphere = cachedAtmosphereRef.current;
+    const atmosphere = cachedAtmosphereRef.current!;
 
     // 지면·능선이 **같이 쓰는** 하늘 조도. 몇 방향만 뽑아 평균해도 충분합니다
     // (지면은 방향을 구분해 보지 않고 전부 합쳐 받습니다). 태양 쪽이 훨씬

@@ -20,7 +20,7 @@ import Svg, { Circle, Line } from 'react-native-svg';
 import { MapPin, X, Navigation, LocateFixed, Save, Trash2, Star, Check } from 'lucide-react-native';
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { t, L3 } from '../../utils/i18n';
+import { t, L3 } from '../../utils/ui/i18n';
 import { color as DARK, radius, mono, type } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';

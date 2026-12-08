@@ -8,9 +8,9 @@
  * 텍스처는 부른 쪽(entry) 소유 — 다음 잡 시작에 setTsunAtlas(null) 뒤 dispose(dropTsunAtlas).
  */
 import type { Texture } from 'three';
-import type { VolumetricScene } from '../../../src/components/VolumetricProbe/volumetricScene';
-import { buildTsunAtlasData, makeTsunAtlas, tsunLawsFromFixture } from '../../../src/components/VolumetricProbe/tsunAtlas';
-import type { TsunFixture } from '../../../src/components/VolumetricProbe/tsunFixture';
+import type { VolumetricScene } from '../../../src/engine/volumetric/volumetricScene';
+import { buildTsunAtlasData, makeTsunAtlas, tsunLawsFromFixture } from '../../../src/engine/volumetric/tsunAtlas';
+import type { TsunFixture } from '../../../src/engine/volumetric/tsunFixture';
 
 /** 하네스 구축 상태(페이지마다 하나) — meta.tsun.builds·buildReason 로. */
 export interface TsunBuildState { builds: number; reason: string | null; texture: Texture | null; lastSha: string | null }

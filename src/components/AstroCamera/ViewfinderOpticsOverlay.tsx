@@ -12,8 +12,8 @@ import {
   type Attitude,
   type GroundElevation,
   type HorizonProfile,
-} from '../../utils/arVision';
-import type { PreviewOptics } from '../../utils/cameraOverlay';
+} from '../../utils/photo/arVision';
+import type { PreviewOptics } from '../../utils/photo/cameraOverlay';
 import {
   computeCloudFlowKernel,
   computeSunstarAndFlareParams,
@@ -26,7 +26,7 @@ import {
   type ZoneHistogramResult,
 } from '../../utils/photoAlgorithms';
 import { color, mono, radius } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 
 interface OverlayProps {
   width: number;

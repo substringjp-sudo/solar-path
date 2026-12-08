@@ -13,7 +13,7 @@ import { Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } fr
 import Svg, { Defs, LinearGradient, Line, Path, Rect, Stop } from 'react-native-svg';
 import { Check } from 'lucide-react-native';
 import { color as DARK, dataColor, mono, radius } from '../../theme/tokens';
-import { L3 } from '../../utils/i18n';
+import { L3 } from '../../utils/ui/i18n';
 import { RING } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';

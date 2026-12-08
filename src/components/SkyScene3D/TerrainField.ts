@@ -35,10 +35,10 @@
  * 까지 틀립니다. `updateTerrainFieldEye` 로 매 프레임 맞춥니다.
  */
 import * as THREE from 'three';
-import { makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/demTiles';
-import type { UrbanMaskResult } from '../../utils/mvtTiles';
-import { makeTuningUniforms } from '../../utils/atmosphere';
-import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/cloudShadowMap';
+import { makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/terrain/demTiles';
+import type { UrbanMaskResult } from '../../utils/buildings/mvtTiles';
+import { makeTuningUniforms } from '../../utils/weather/atmosphere';
+import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/weather/cloudShadowMap';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from './SceneComposer';
 import { bindTerrainLook, makeTerrainLookUniforms } from './terrainLook';
 import { createTerrainAmbientBake } from './terrainAmbient';
@@ -46,7 +46,7 @@ import {
   EARTH_RADIUS_EFFECTIVE_M, FIELD_NEAR_M, FIELD_FAR_M,
   createConcentricGeometry, ringDistanceM,
 } from './groundProjection';
-import { markCameraEvent } from '../../utils/cameraPerfTrace';
+import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 
 export { FIELD_NEAR_M, FIELD_FAR_M };
 

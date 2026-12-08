@@ -12,9 +12,9 @@ import { mono } from '../../theme/tokens';
 import { GlassChip } from '../glass/GlassChip';
 import { glassTextShadow } from '../glass/GlassSurface';
 import { TEXT } from '../../theme/glassTokens';
-import { L3, type Language } from '../../utils/i18n';
-import { batteryLine, batteryLow, curvePaths, type ActualPoint } from '../../utils/runCurve';
-import type { BatteryStatus } from '../../utils/runDevice';
+import { L3, type Language } from '../../utils/ui/i18n';
+import { batteryLine, batteryLow, curvePaths, type ActualPoint } from '../../utils/photo/runCurve';
+import type { BatteryStatus } from '../../utils/photo/runDevice';
 
 const W = 140, H = 28;
 

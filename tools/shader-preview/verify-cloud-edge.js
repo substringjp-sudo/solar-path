@@ -19,7 +19,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
 function build() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-edge-v-'));
   const entry = path.join(work, 'runner.ts'), bundle = path.join(work, 'runner.cjs');
-  fs.writeFileSync(entry, `import * as E from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudEdge.ts'))};\n(globalThis as any).__E = E;`);
+  fs.writeFileSync(entry, `import * as E from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudEdge.ts'))};\n(globalThis as any).__E = E;`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', `--outfile=${bundle}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
   require(bundle);
   return globalThis.__E;
@@ -52,14 +52,14 @@ function build() {
   ok(Math.abs(E.edgeModulate(0.4, 0.7, 0.5) - 0.5) < 1e-9, '경계 이동 = 세기 × (n − 0.5)');
 
   console.log('\n[4] 셰이더');
-  const src = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/cloudEdge.ts'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudEdge.ts'), 'utf8');
   ok(src.includes("const ANCHOR = '  vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), localWeather);';"), '흐름 문장 앞에 끼움');
   ok((src.match(/if \(localWeather\.[xyzw] > 0\.0\) eN\.[xyzw] = textureLod\(noiseTile/g) || []).length === 4, '날씨 값 0 인 레인은 읽지 않음(4 레인)');
   ok((src.match(/genusDriftKmU\.[xyzw], genusDriftKmV\.[xyzw]/g) || []).length === 4, '층 표류를 따라감');
   ok(/step\(vec4\(1e-6\), localWeather\)/.test(src), '맑은 하늘은 그대로(셰이더)');
 
   console.log('\n[5] 장면');
-  const scene = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/volumetricScene.ts'), 'utf8');
+  const scene = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
   const iCell = scene.indexOf('patchCellShader(clouds.shadowPass'), iEdge = scene.indexOf('patchEdgeShader(clouds.cloudsPass');
   ok(iCell > 0 && iEdge > iCell && scene.includes('patchEdgeShader(clouds.shadowPass'), '세포 다음, 두 패스 모두');
   ok(/edgeRough: EDGE_ROUGH_DEFAULT/.test(scene), '기본 세기 EDGE_ROUGH_DEFAULT');

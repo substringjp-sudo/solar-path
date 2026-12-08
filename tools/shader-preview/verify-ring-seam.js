@@ -16,7 +16,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
 (async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'seam-'));
   const out = path.join(outDir, 'macro.mjs');
-  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/macroField.ts'), '--bundle', '--format=esm', '--platform=node', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
+  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/weather/macroField.ts'), '--bundle', '--format=esm', '--platform=node', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
   const M = await import('file://' + out);
   // 앱의 고리(weather.ts RING): 관측점 + 5 km 6방위 + 10~380 km 12방위. 방위는 −180~180 로 표기.
   const wrap = a => (a > 180 ? a - 360 : a);   // 0·30·…·150·180·−150·…·−30 (weather.ts RING_AZIMUTHS 와 같은 표기: 180 은 그대로)
@@ -44,7 +44,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
   ok(mx.length === 2 && mx[0].azimuthOffset === 180 && mx[1].distance === 30, '거리마다 따로 판단한다(10 km 복사본만 뺌)');
   console.log('[4] buildLiveScene 끝에서 끝');
   const entry = path.join(outDir, 'entry.ts'), out2 = path.join(outDir, 'live.mjs');
-  fs.writeFileSync(entry, `export { buildLiveScene } from '${ROOT}/src/components/VolumetricProbe/liveScene';\nexport { getInterpolatedWeather } from '${ROOT}/src/utils/weather';\nexport { buildMacroWeatherField } from '${ROOT}/src/utils/macroWeatherField';\n`);
+  fs.writeFileSync(entry, `export { buildLiveScene } from '${ROOT}/src/engine/volumetric/liveScene';\nexport { getInterpolatedWeather } from '${ROOT}/src/utils/weather/weather';\nexport { buildMacroWeatherField } from '${ROOT}/src/utils/weather/macroWeatherField';\n`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', '--outfile=' + out2], { cwd: ROOT, stdio: 'ignore' });
   const L = await import('file://' + out2);
   const t0 = Date.UTC(2026, 9, 25, 22, 0);   // 수원 07:00 KST 근처

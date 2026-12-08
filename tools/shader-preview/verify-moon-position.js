@@ -1,7 +1,7 @@
 /**
  * **달 위치·출몰이 하늘과 맞는가** — 판정. 브라우저가 필요 없습니다.
  *
- * 앱의 달(`src/utils/moonPosition.ts`, Meeus 47 장 주기항 + 관측지 시차 + 굴절)을 앱 밖의 자,
+ * 앱의 달(`src/utils/astronomy/moonPosition.ts`, Meeus 47 장 주기항 + 관측지 시차 + 굴절)을 앱 밖의 자,
  * astronomy-engine 표(`fixtures/moon-ref.json`, 만드는 법은 옆의 `moon-ref.js`)에 댑니다.
  *
  * 먼저 정한 줄:

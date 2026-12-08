@@ -9,7 +9,8 @@ import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native';
 import Svg, { Defs, Path, RadialGradient, Stop } from 'react-native-svg';
 import * as THREE from 'three';
-import { getApparentAltitude } from '../../utils/sunsetPhysics';
+import { smoothstep } from '../../utils/math';
+import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 
 export interface OffscreenSunEdgeRenderData {
   keySig: string;
@@ -47,10 +48,7 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / Math.max(1e-6, edge1 - edge0));
-  return t * t * (3 - 2 * t);
-}
+
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -448,7 +446,7 @@ export function computeOffscreenSunEdgeData(args: {
   };
 }
 
-export const OffscreenSunEdgeIndicator = forwardRef<OffscreenSunEdgeIndicatorHandle, Record<string, never>>(
+export const OffscreenSunEdgeIndicator = forwardRef<OffscreenSunEdgeIndicatorHandle, object>(
   (_props, ref) => {
     const [data, setData] = useState<OffscreenSunEdgeRenderData | null>(null);
     const lastSigRef = useRef<string>('');

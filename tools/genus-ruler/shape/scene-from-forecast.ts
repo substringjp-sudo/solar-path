@@ -5,8 +5,8 @@
  *     --alias:@react-native-async-storage/async-storage=./tools/genus-ruler/shape/async-storage-stub.js
  *   node .harness/shape/sff.cjs '<JSON: {lat,lon,heightM,dateLocal:"2026-10-15",tzH:9,shots:[{name,hm:"15:05",az,el,fov}]}>' out.json
  */
-import { fetchDayWeatherRing, getInterpolatedWeather } from '../../../src/utils/weather';
-import { buildLiveScene } from '../../../src/components/VolumetricProbe/liveScene';
+import { fetchDayWeatherRing, getInterpolatedWeather } from '../../../src/utils/weather/weather';
+import { buildLiveScene } from '../../../src/engine/volumetric/liveScene';
 
 type Shot = { name: string; hm: string; az: number; el: number; fov: number };
 const [arg, out] = process.argv.slice(2);

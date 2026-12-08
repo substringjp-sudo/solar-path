@@ -1,35 +1,35 @@
-import { perfAction } from '../utils/appPerf';
+import { perfAction } from '../utils/perf/appPerf';
 
 /** 창 열기/닫기 setter 에 전환 계측을 입힙니다. */
 function tracedSetter(set: (v: any) => void, name: string) {
   return (v: any) => { if (typeof v === 'boolean') perfAction(`화면:${name} ${v ? '열기' : '닫기'}`); set(v); };
 }
-import { perfBeginLoad } from '../utils/perfWatch';
+import { perfBeginLoad } from '../utils/perf/perfWatch';
 import { useThemeColors, useScheme } from '../theme/useTheme';
 import { useEffect, useState, useRef, useMemo } from 'react';
 import { Dimensions, Animated, Platform, Alert, AppState } from 'react-native';
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../store/useCelestialStore';
-import { getCelestialEvents } from '../utils/celestial';
-import { localDayKey, clampMs } from '../utils/timeBar';
-import { getGoldenTimeInfo } from '../utils/sunCamera';
+import { getCelestialEvents } from '../utils/astronomy/celestial';
+import { localDayKey, clampMs } from '../utils/ui/timeBar';
+import { getGoldenTimeInfo } from '../utils/photo/sunCamera';
 import { TAB_ORDER, type AppTab } from '../components/AppHeader';
 import { getLocalTimeAtLocation, getSystemTimeFromLocationTime } from '../utils/timezone';
 import * as Notifications from 'expo-notifications';
-import { cachedSunForecast, eventVerdict, hasDataAt, isGoodOrBetter, observerElevationFrom, type EventSide, type Quality } from '../utils/sunForecast';
-import { fetchDayWeatherRing, getInterpolatedWeather, fetchTerrainProfile, type CloudPathData } from '../utils/weather';
+import { cachedSunForecast, eventVerdict, hasDataAt, isGoodOrBetter, observerElevationFrom, type EventSide, type Quality } from '../utils/weather/sunForecast';
+import { fetchDayWeatherRing, getInterpolatedWeather, fetchTerrainProfile, type CloudPathData } from '../utils/weather/weather';
 import { localDateString } from '../utils/localDate';
 import { sameBucket } from '../utils/cachePolicy';
 import { setAppIcon, getAppIcon } from 'expo-dynamic-app-icon';
-import { t, translateSunsetDesc, Language } from '../utils/i18n';
-import { airQualityNote } from '../utils/airQuality';
+import { t, translateSunsetDesc, Language } from '../utils/ui/i18n';
+import { airQualityNote } from '../utils/weather/airQuality';
 
 const L3 = (lang: Language, ko: string, en: string, ja: string) => (lang === 'ko' ? ko : lang === 'ja' ? ja : en);
-import { updateSunsetWidgetData } from '../utils/widgetStorage';
+import { updateSunsetWidgetData } from '../utils/ui/widgetStorage';
 import { springTo, timeTo } from '../theme/motion';
-import { DEFAULT_NOTIF_PREFS, SKY_NOTIF_KINDS, planSkyNotifications } from '../utils/notificationPlan';
-import { cancelScheduledByPrefix, hasNotificationPermission, scheduleSkyPlan } from '../utils/notificationScheduler';
-import { followClock } from '../utils/liveClock';
+import { DEFAULT_NOTIF_PREFS, SKY_NOTIF_KINDS, planSkyNotifications } from '../utils/ui/notificationPlan';
+import { cancelScheduledByPrefix, hasNotificationPermission, scheduleSkyPlan } from '../utils/ui/notificationScheduler';
+import { followClock } from '../utils/ui/liveClock';
 
 
 

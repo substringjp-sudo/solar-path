@@ -4,7 +4,7 @@
  *
  *   nice -n 19 node tools/genus-ruler/tsun/fixture/fixture-test.mjs [--fixture=<dir>] [--tmp=<dir>] [--u1c=<dirA>,<dirB>]
  *
- * 법칙 쪽은 src/components/VolumetricProbe/tsunFixture.ts(빌더가 쓸 평가기)를 esbuild 로 묶어 부르고, 무차별 쪽은 같은 C 핵(tsunfix.c)을
+ * 법칙 쪽은 src/engine/volumetric/tsunFixture.ts(빌더가 쓸 평가기)를 esbuild 로 묶어 부르고, 무차별 쪽은 같은 C 핵(tsunfix.c)을
  * **다른 씨앗·행 1024**로, 격자 밖 값(운량 = 장면의 역표 운량, hf 0.13/0.37/0.62/0.88, 방위 = 사진·RA 해 방위)에서 돌립니다.
  * 그래서 U1b 는 표 보간(c·hf·φ)과 표본 잡음만 잽니다(같은 밀도 복제 — 렌더러와의 차이는 WP7/R-A_T 몫).
  *
@@ -46,7 +46,7 @@ const header = JSON.parse(fs.readFileSync(path.join(FIX, 'tsun-fixture.json'), '
 const bytes = fs.readFileSync(path.join(FIX, 'tsun-fixture.bin'));
 if (F.sha256(bytes) !== header.binSha256) throw new Error('tsun-fixture.bin sha256 이 머리말과 다름');
 const tsBundle = path.join(TMP, 'tsunFixture.cjs');
-execFileSync('npx', ['esbuild', path.join(F.ROOT, 'src/components/VolumetricProbe/tsunFixture.ts'), '--bundle', '--format=cjs', '--platform=node',
+execFileSync('npx', ['esbuild', path.join(F.ROOT, 'src/engine/volumetric/tsunFixture.ts'), '--bundle', '--format=cjs', '--platform=node',
   `--outfile=${tsBundle}`, '--log-level=warning'], { cwd: F.ROOT, stdio: 'inherit' });
 const require = createRequire(import.meta.url);
 const X = require(tsBundle);
@@ -221,7 +221,7 @@ const U1B_L = [2, 3, 5, 7, 10, 14, 20], LIM = Math.log(1.25);
   const slopeExe = path.join(TMP, 'tsunslope');
   execFileSync('gcc', ['-O2', '-ffp-contract=off', '-std=gnu11', '-o', slopeExe, path.join(F.HERE, 'tsunslope.c'), '-lm'], { stdio: 'inherit' });
   const taBundle = path.join(TMP, 'tsunAtlas.cjs');
-  execFileSync('npx', ['esbuild', path.join(F.ROOT, 'src/components/VolumetricProbe/tsunAtlas.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${taBundle}`, '--log-level=warning'], { cwd: F.ROOT, stdio: 'inherit' });
+  execFileSync('npx', ['esbuild', path.join(F.ROOT, 'src/engine/volumetric/tsunAtlas.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${taBundle}`, '--log-level=warning'], { cwd: F.ROOT, stdio: 'inherit' });
   const TA = require(taBundle);
   const GEO = { 'P3B sc': [1.736, 0.527], 'P3B/RA1 ac': [2.822, 1.0], 'P1B cu': [1.0, 1.5], 'P1CF ns': [0.8, 3.0] };
   const ES = [0.3, 1.1, 4, 8], HF0 = [0.02, 0.35, 0.68], PHI = AZ.P3, Rkm = 6360;

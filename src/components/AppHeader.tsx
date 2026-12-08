@@ -32,14 +32,14 @@ import React, { useMemo } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 import { ChevronDown, ChevronUp, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from 'lucide-react-native';
 import { useCelestialStore } from '../store/useCelestialStore';
-import { t, L3 } from '../utils/i18n';
+import { t, L3 } from '../utils/ui/i18n';
 import { space, TOUCH } from '../theme/tokens';
 import type { SavedLocation } from '../store/useCelestialStore';
 import { PressScale } from './ui';
 import { GlassSurface, glassTextShadow } from './glass/GlassSurface';
 import { TEXT as TEXT_DARK, SHELL_BORDER, RING } from '../theme/glassTokens';
 import { useGlassInk } from './glass/useGlassTone';
-import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/headerLayout';
+import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/ui/headerLayout';
 import { makeStyles, useThemeColors } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
 

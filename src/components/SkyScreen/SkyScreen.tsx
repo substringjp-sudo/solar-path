@@ -10,7 +10,7 @@
  *
  * 이전에는 씬(고정 380px) + 이벤트 박스 + 슬라이더가 세로로 쌓여 셋 다 좁았습니다.
  */
-import { perfAction, perfBegin as appPerfBegin, perfEnd as appPerfEnd } from '../../utils/appPerf';
+import { perfAction, perfBegin as appPerfBegin, perfEnd as appPerfEnd } from '../../utils/perf/appPerf';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { StyleSheet, View, Text, ActivityIndicator, Platform, Switch, Image, Dimensions } from 'react-native';
 import { Sun, Sunset, Moon, SlidersVertical, CloudOff, RefreshCw, ListChecks, Play, Square } from 'lucide-react-native';
@@ -18,7 +18,7 @@ import { SkyScene3D, type SkyScene3DHandle } from '../SkyScene3D/SkyScene3D';
 import { barometricAltitudeM, useBarometerPressure } from '../../hooks/useBarometerAltitude';
 import { useLiveGpsFollow } from '../../hooks/useLiveGpsFollow';
 import { LayerControlModal } from '../SunsetSimulation/LayerControlModal';
-import { HEADER_HEIGHT, belowHeader } from '../../utils/headerLayout';
+import { HEADER_HEIGHT, belowHeader } from '../../utils/ui/headerLayout';
 /** 시간 자 · 날짜 줄을 끄는 종류(시간 자가 새 틀의 `SlideKind` 와 같은 값). */
 type ScrubKind = 'date' | 'time';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -29,10 +29,10 @@ import {
   getInterpolatedWeather,
   type CloudPathData,
   type TerrainData,
-} from '../../utils/weather';
-import { findPresetTerrain } from '../../utils/presetTerrains';
-import { isCurrentTerrainModel } from '../../utils/terrainPick';
-import { scenePrediction } from '../../utils/scenePrediction';
+} from '../../utils/weather/weather';
+import { findPresetTerrain } from '../../utils/terrain/presetTerrains';
+import { isCurrentTerrainModel } from '../../utils/terrain/terrainPick';
+import { scenePrediction } from '../../utils/ui/scenePrediction';
 import {
   weatherCacheKey,
   sameBucket,
@@ -42,33 +42,33 @@ import {
 import {
   isTimelineUsable,
   type SkyTimeline,
-} from '../../utils/skyTimeline';
+} from '../../utils/weather/skyTimeline';
 import { PredictionCard } from '../SunsetSimulation/PredictionCard';
-import { findGlowPeak, type GlowPeak } from '../../utils/glowPeak';
-import { scoreWindow, sampleScores, hasAnyScore, canGlow } from '../../utils/scoreSeries';
+import { findGlowPeak, type GlowPeak } from '../../utils/weather/glowPeak';
+import { scoreWindow, sampleScores, hasAnyScore, canGlow } from '../../utils/ui/scoreSeries';
 import { ScoreGraph } from './ScoreGraph';
-import { hapticError } from '../../utils/haptics';
+import { hapticError } from '../../utils/ui/haptics';
 import { InfoCard } from '../InfoCard';
-import { cloudSummary, skyDirection } from '../../utils/skyWords';
+import { cloudSummary, skyDirection } from '../../utils/ui/skyWords';
 import { DevTuningPanel } from './DevTuningPanel';
-import { useLoadingProgress, loadingStageLabel } from '../../utils/loadingProgress';
-import { getMoonPositionPrecise, moonSemidiameterDeg } from '../../utils/moonPosition';
-import { sunPosition } from '../../utils/solarPosition';
-import { starArgsFor, hourlyCovers, starWeatherOf, type StarWeather } from '../../utils/starTonight';
-import { estimateLightPollution, getPrehydratedLightPollution, type NightLights } from '../../utils/cityLightMap';
-import { ensureNightLightsForLocation, getCachedNightLights, loadNightLights } from '../../utils/nightLightsAsset';
-import { perfStart, perfEnd, perfLog, watchJsStall } from '../../utils/perfTrace';
-import { upcomingMoments, starMoment } from '../../utils/upcomingMoments';
-import { localNoons, type EventSide } from '../../utils/sunForecast';
-import type { LearnEntry, LearnSection, LearnTopic } from '../../utils/learnSections';
+import { useLoadingProgress, loadingStageLabel } from '../../utils/perf/loadingProgress';
+import { getMoonPositionPrecise, moonSemidiameterDeg } from '../../utils/astronomy/moonPosition';
+import { sunPosition } from '../../utils/astronomy/solarPosition';
+import { starArgsFor, hourlyCovers, starWeatherOf, type StarWeather } from '../../utils/astronomy/starTonight';
+import { estimateLightPollution, getPrehydratedLightPollution, type NightLights } from '../../utils/buildings/cityLightMap';
+import { ensureNightLightsForLocation, getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
+import { perfStart, perfEnd, perfLog, watchJsStall } from '../../utils/perf/perfTrace';
+import { upcomingMoments, starMoment } from '../../utils/astronomy/upcomingMoments';
+import { localNoons, type EventSide } from '../../utils/weather/sunForecast';
+import type { LearnEntry, LearnSection, LearnTopic } from '../../utils/ui/learnSections';
 import { useForecastDays } from '../../hooks/useForecastDays';
 import { UpcomingCards } from './UpcomingCards';
-import { t, L3 } from '../../utils/i18n';
+import { t, L3 } from '../../utils/ui/i18n';
 import { color, color as DARK, radius, mono, type } from '../../theme/tokens';
 import { makeStyles, OVERLAY_THEME, useThemeColors, useScheme } from '../../theme/useTheme';
 import { PressScale, OverlayButton, Reveal } from '../ui';
-import { distanceM } from '../../utils/geoMove';
-import type { MoveMode } from '../../utils/joystickMotion';
+import { distanceM } from '../../utils/terrain/geoMove';
+import type { MoveMode } from '../../utils/ui/joystickMotion';
 import { type FarStatus } from './SandboxPanel';
 import { SkyFrame, LiveReadout } from './SkyFrame';
 import { GlassChip } from '../glass/GlassChip';
@@ -81,32 +81,32 @@ import { SandboxQuickOpticsButtons } from './SandboxQuickOpticsButtons';
 import { CornerExposureBadge } from '../AstroCamera/CornerExposureBadge';
 import { SceneSheet, type SaveResult } from './SceneSheet';
 import { SpaceLayersPanel } from './SpaceLayersPanel';
-import { makeScene, nextSceneId, pendingTargetFromScene, targetFromPicked, type SavedScene } from '../../utils/savedScenes';
-import { rebuildPicked, targetPointOf } from '../../utils/pickedTarget';
-import { eyeForMode } from '../../utils/flightAssist';
+import { makeScene, nextSceneId, pendingTargetFromScene, targetFromPicked, type SavedScene } from '../../utils/ui/savedScenes';
+import { rebuildPicked, targetPointOf } from '../../utils/terrain/pickedTarget';
+import { eyeForMode } from '../../utils/ui/flightAssist';
 import { useGlide } from '../../hooks/useGlide';
 import { MoveStick } from './SandboxDials';
 import { SimWeatherStrip } from './SimWeatherStrip';
 import { useSunCameraSensors } from '../../hooks/useSunCameraSensors';
 import { useJoystickDriver } from '../../hooks/useJoystickDriver';
 import { ObjectInfoPanel } from './ObjectInfoPanel';
-import { snapBuildingTarget, type PickedTarget } from '../../utils/demPick';
+import { snapBuildingTarget, type PickedTarget } from '../../utils/terrain/demPick';
 import {
   planAstroShotSummary,
   computeAstroSimExposureParams,
   createDefaultAstroSettings,
   type AstroSettingsState,
-} from '../../utils/astroCameraUi';
+} from '../../utils/photo/astroCameraUi';
 import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
 import {
   adviseExposure,
   computeManualEvOffset,
   wbTintColor,
   type PhotoWbPreset,
-} from '../../utils/exposureAdvice';
-import { lensLine } from '../../utils/lensInfo';
-import { planTimelapse, previewTimeAt, videoClock, type TimelapsePlan } from '../../utils/timelapsePlan';
-import { analyzeAstroWindow, type AstroWindowAnalysis } from '../../utils/astroForecast';
+} from '../../utils/photo/exposureAdvice';
+import { lensLine } from '../../utils/photo/lensInfo';
+import { planTimelapse, previewTimeAt, videoClock, type TimelapsePlan } from '../../utils/photo/timelapsePlan';
+import { analyzeAstroWindow, type AstroWindowAnalysis } from '../../utils/astronomy/astroForecast';
 import { VirtualCameraBagModal } from '../AstroCamera/VirtualCameraBagModal';
 import { ViewfinderOpticsOverlay, ZoneSystemBar } from '../AstroCamera/ViewfinderOpticsOverlay';
 import {
@@ -118,9 +118,9 @@ import {
   type WindLayerInput,
   type ZoneHistogramResult,
 } from '../../utils/photoAlgorithms';
-import { applyOpticalGearToPhoto } from '../../utils/photoPipeline';
-import { intrinsicsFromHfov, type HorizonProfile as ArHorizonProfile } from '../../utils/arVision';
-import { resolveLayerWinds } from '../../utils/skyColumn';
+import { applyOpticalGearToPhoto } from '../../utils/photo/photoPipeline';
+import { intrinsicsFromHfov, type HorizonProfile as ArHorizonProfile } from '../../utils/photo/arVision';
+import { resolveLayerWinds } from '../../utils/weather/skyColumn';
 import { RING } from '../../theme/glassTokens';
 
 const SANDBOX_ASTRO_CAPS: AstroCameraCapabilities = {

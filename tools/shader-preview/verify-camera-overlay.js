@@ -1,5 +1,5 @@
 /**
- * **촬영 화면 전체 화면** — 미리보기 화각과 해 경로 투영(`src/utils/cameraOverlay.ts`).
+ * **촬영 화면 전체 화면** — 미리보기 화각과 해 경로 투영(`src/utils/photo/cameraOverlay.ts`).
  *
  * ## ⚠ 재기 전에 정한 문턱 (2026-10-25)
  *

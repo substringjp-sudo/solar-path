@@ -69,8 +69,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Vector2 } from 'three';
 import { EffectComposer } from 'postprocessing';
-import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from '${tree}/src/components/VolumetricProbe/volumetricScene';
-${isCur ? `import * as LF from '${tree}/src/components/VolumetricProbe/lightingFix';` : ''}
+import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from '${tree}/src/engine/volumetric/volumetricScene';
+${isCur ? `import * as LF from '${tree}/src/engine/volumetric/lightingFix';` : ''}
 const cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const OUT = process.argv[3];
 const W = 390, H = 584;

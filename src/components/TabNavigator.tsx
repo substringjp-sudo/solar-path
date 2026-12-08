@@ -17,11 +17,11 @@ import { useCelestialStore } from '../store/useCelestialStore';
 import { SkyScreen } from './SkyScreen/SkyScreen';
 import { LearnScreen } from './LearnScreen/LearnScreen';
 import { TAB_ORDER, type AppTab } from './AppHeader';
-import { contentInsetTop } from '../utils/headerLayout';
-import type { LearnEntry } from '../utils/learnSections';
+import { contentInsetTop } from '../utils/ui/headerLayout';
+import type { LearnEntry } from '../utils/ui/learnSections';
 import { springTo } from '../theme/motion';
 import { ModeStrip } from './glass/ModeStrip';
-import { modeList } from '../utils/modeStrip';
+import { modeList } from '../utils/ui/modeStrip';
 
 interface TabNavigatorProps {
   activeTab: AppTab;

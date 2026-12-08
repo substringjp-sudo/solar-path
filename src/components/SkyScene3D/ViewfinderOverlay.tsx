@@ -11,7 +11,7 @@
  */
 import React, { useMemo } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
-import { lensLine } from '../../utils/lensInfo';
+import { lensLine } from '../../utils/photo/lensInfo';
 
 interface ViewfinderOverlayProps {
   cameraAzimuth: number;    // 0 ~ 360°

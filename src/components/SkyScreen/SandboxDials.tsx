@@ -15,12 +15,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { color as DARK, mono, radius } from '../../theme/tokens';
-import { L3 } from '../../utils/i18n';
+import { L3 } from '../../utils/ui/i18n';
 import {
   EYE_RANGE, EYE_TICKS, ZOOM_RANGE, ZOOM_TICKS,
   clampKnob, fmtAz, fmtEl, fmtEye, fmtZoom, roundEye, roundZoom, snapValue, stepToTick, stickState, tFromY, tToValue, valueToT, viewDiffers, yFromT,
   type DialRange, type StickState, type ViewAzEl,
-} from '../../utils/sandboxDials';
+} from '../../utils/ui/sandboxDials';
 import { RING } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';

@@ -1,7 +1,7 @@
 /**
  * **점수 · 한계등급 가감 막대(워터폴)가 앱의 실제 계산과 맞는가** — 판정. 브라우저·네트워크가 필요 없습니다.
  *
- * `src/utils/scoreWaterfall.ts` 는 노을 점수(`SunsetScoreBreakdown`)와 별 한계등급(`StarResult`)을 "앞 단계가 남긴 값에서 다음 단계가 얼마를 깎았나" 순서의
+ * `src/utils/ui/scoreWaterfall.ts` 는 노을 점수(`SunsetScoreBreakdown`)와 별 한계등급(`StarResult`)을 "앞 단계가 남긴 값에서 다음 단계가 얼마를 깎았나" 순서의
  * 막대 한 줄씩으로 풀어 냅니다. 화면이 그린 막대와 설명 줄이 실제 점수와 갈라지면 "왜 이 점수인가" 가 거짓말을 하게 되므로 합이 맞는지가 핵심입니다.
  * (목업의 "기준 40 · +18 · −12 …" 는 예시 값이었습니다. 실제 점수는 100 에서 깎이기만 하고, 한계등급은 6.5 에서 깎이기만 합니다.)
  *
@@ -102,8 +102,8 @@ const near = (a, b, e = 1e-4) => Math.abs(a - b) <= e;
   console.log('\n[8] 앱 연결');
   {
     const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, 'src', ...p), 'utf8');
-    const topic = read('utils', 'calcTopic.ts');
-    const steps = read('utils', 'calcSteps.ts');
+    const topic = read('utils', 'ui', 'calcTopic.ts');
+    const steps = read('utils', 'ui', 'calcSteps.ts');
     const why = read('components', 'LearnScreen', 'WhySection.tsx');
     const bars = read('components', 'LearnScreen', 'WaterfallBars.tsx');
     ok(/waterfall/.test(topic) && /sunsetWaterfall\(/.test(steps) && /starWaterfall\(/.test(steps), '만들기 길이 노을 · 별 결과에 waterfall 을 싣는다');

@@ -121,7 +121,7 @@ const makeOvercastRing = (cover) => {
   fs.writeFileSync(entry, `
     import { Vector3, Vector4, Matrix4 } from 'three';
     import { EffectComposer } from 'postprocessing';
-    import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/volumetricScene.ts'))};
+    import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'))};
     (globalThis as any).__TW_MOD = { Vector3, Vector4, Matrix4, EffectComposer, createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS };
   `);
   execFileSync('npx', [

@@ -68,8 +68,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DataTexture, FloatType, RGBAFormat, Texture, Vector2 } from 'three';
 import { EffectComposer } from 'postprocessing';
-import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS${isCur ? ', readCapabilities' : ''} } from '${tree}/src/components/VolumetricProbe/volumetricScene';
-${isCur ? `import * as TS from '${tree}/src/components/VolumetricProbe/cloudTsunShader';
+import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS${isCur ? ', readCapabilities' : ''} } from '${tree}/src/engine/volumetric/volumetricScene';
+${isCur ? `import * as TS from '${tree}/tools/legacy/cloudTsunShader';
 import { applyCostPatch } from '${ROOT}/tools/genus-ruler/grain/capture';
 TS.installTsunShader();   // §179 검토 반영(회귀 1): 셰이더 글자는 하네스·시험만 검` : ''}
 const cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -483,7 +483,7 @@ const balanced = s => { let p = 0, b = 0, c = 0; for (const ch of stripComments(
   fs.rmSync(BASE_TREE, { recursive: true, force: true }); fs.mkdirSync(BASE_TREE, { recursive: true });
   execFileSync('bash', ['-c', `git -C "${ROOT}" archive "${BASE_REV}" src | tar -x -C "${BASE_TREE}"`]);
   // 검토 회귀 2: 기준 트리가 §179 를 품으면 '끈 = §179 전' 비교가 뜻이 없음 — 멈춤
-  if (fs.existsSync(path.join(BASE_TREE, 'src/components/VolumetricProbe/cloudTsun.ts'))) { console.error(`기준 트리 ${BASE_REV} 에 cloudTsun.ts 가 있음 — §179 전 커밋(${PRE179})을 쓰세요`); process.exit(2); }
+  if (fs.existsSync(path.join(BASE_TREE, 'src/engine/volumetric/cloudTsun.ts'))) { console.error(`기준 트리 ${BASE_REV} 에 cloudTsun.ts 가 있음 — §179 전 커밋(${PRE179})을 쓰세요`); process.exit(2); }
   const B = runTree('base', BASE_TREE, false);
   const Cu = runTree('cur', ROOT, true);
   ok(true, 'esbuild 묶기·가짜 렌더러 실행(두 트리)');
@@ -659,7 +659,7 @@ const balanced = s => { let p = 0, b = 0, c = 0; for (const ch of stripComments(
     const t = rd(Cu.dir, 'on_low_t', 'cloudsFrag');
     try {
       const cjs = path.join(WORK, 'tsunAtlas-mirror.cjs');
-      execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/tsunAtlas.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${cjs}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
+      execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/tsunAtlas.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${cjs}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
       const TA = require(cjs);
       const fns = ['float gTsunPath(', 'float gTsunLam(', 'float gTsunGL4(', 'float gTsunPathW(', 'float gTsunSliceTau(', 'vec3 gTsunTent(', 'vec4 gTsunCondAt('].map(h => { const f = glslFnHead(t, h); if (!f) throw new Error('no ' + h); return f; });
       const js = glslToJs(fns.join('\n'));
@@ -698,7 +698,7 @@ const balanced = s => { let p = 0, b = 0, c = 0; for (const ch of stripComments(
     const out = {};
     for (const [tag, tree] of [['base', BASE_TREE], ['cur', ROOT]]) {
       const f = path.join(WORK, `vs-${tag}.js`);
-      execFileSync('npx', ['esbuild', 'src/components/VolumetricProbe/volumetricScene.ts', '--bundle', '--minify', '--format=esm', '--external:three', '--external:postprocessing', '--external:@takram/*', '--define:__DEV__=false', `--outfile=${f}`, '--log-level=error'],
+      execFileSync('npx', ['esbuild', 'src/engine/volumetric/volumetricScene.ts', '--bundle', '--minify', '--format=esm', '--external:three', '--external:postprocessing', '--external:@takram/*', '--define:__DEV__=false', `--outfile=${f}`, '--log-level=error'],
         { cwd: tree, stdio: 'inherit', env: { ...process.env, NODE_PATH: path.join(ROOT, 'node_modules') } });
       out[tag] = fs.readFileSync(f, 'utf8');
     }

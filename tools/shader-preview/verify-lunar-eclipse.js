@@ -1,5 +1,5 @@
 /**
- * **월식 계산(`src/utils/lunarEclipse.ts`)이 맞는가** — 순수 계산 판정. 브라우저 · 네트워크 불필요(기준값은 아래에 적어 둠).
+ * **월식 계산(`src/utils/astronomy/lunarEclipse.ts`)이 맞는가** — 순수 계산 판정. 브라우저 · 네트워크 불필요(기준값은 아래에 적어 둠).
  *
  * ## ⚠ 재기 전에 정한 기준 (2026-11-21, 구현보다 먼저 박았습니다)
  * 독립 기준은 **NASA 월식 목록**(Five Millennium Catalog of Lunar Eclipses 2001–2100, Espenak, https://eclipse.gsfc.nasa.gov/LEcat5/LE2001-2100.html)에서

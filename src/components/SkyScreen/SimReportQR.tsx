@@ -18,7 +18,7 @@ import React, { useMemo } from 'react';
 import { View, StyleSheet, Text } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import qrcode from 'qrcode-generator';
-import { SIM_REPORT_VERSION } from '../../utils/simReport';
+import { SIM_REPORT_VERSION } from '../../utils/ui/simReport';
 import { color } from '../../theme/tokens';
 
 /** QR 모듈 사이 여백 (모듈 단위). QR 표준 권장값은 4입니다. */

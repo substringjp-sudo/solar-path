@@ -10,7 +10,7 @@ import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';
 import { TEXT } from '../../theme/glassTokens';
 import { color, mono } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 
 interface Props {
   language: Language;

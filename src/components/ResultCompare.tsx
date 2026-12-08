@@ -11,9 +11,9 @@ import { Alert, Image, PanResponder, StyleSheet, Text, View, type LayoutChangeEv
 import * as MediaLibrary from 'expo-media-library';
 import { color, radius, mono } from '../theme/tokens';
 import { PressScale } from './ui';
-import { L3, type Language } from '../utils/i18n';
-import { clampSplit, diffLines, zoneStats } from '../utils/resultCompare';
-import { exportCompareImage, readSmallRgba, ZONE_GRID } from '../utils/imageZones';
+import { L3, type Language } from '../utils/ui/i18n';
+import { clampSplit, diffLines, zoneStats } from '../utils/photo/resultCompare';
+import { exportCompareImage, readSmallRgba, ZONE_GRID } from '../utils/photo/imageZones';
 import { RING } from '../theme/glassTokens';
 
 export type CompareMode = 'split' | 'overlay' | 'stack';

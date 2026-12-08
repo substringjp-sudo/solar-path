@@ -52,7 +52,7 @@ ok(/if \(!granted\) \{\s+Alert\.alert\([\s\S]*?return;\s+\}\s+setViewMode\('came
 ok(/if \(acc && acc\.count > 0 && tlKindRef\.current\.kind === 'stacked'\) await saveComposite\(\)\.catch\(\(\) => false\);\s+tlAccRef\.current = null;/.test(cam) && /useTimelapseRun\(shootFrame, endTimelapse\)/.test(cam), '끝나면 덜 쌓인 합성 묶음을 저장하고 쌓은 그림을 치운다');
 ok(/void onEndRef\.current\?\.\('error'\)/.test(hook) && /void onEndRef\.current\?\.\('done'\)/.test(hook) && /void onEndRef\.current\?\.\('stopped'\)/.test(hook), '훅이 끝날 때 done · stopped · error 를 알린다');
 
-const fc = read('src', 'utils', 'frameComposite.ts');
+const fc = read('src', 'utils', 'photo', 'frameComposite.ts');
 ok(/paint\.setAlphaf\(first \? 1 : 1 \/ \(this\.count \+ 1\)\)/.test(fc) && /else if \(!first\) paint\.setBlendMode\(BlendMode\.Lighten\)/.test(fc), '합성은 투명도 1/n 누적 평균, 누적은 첫 장 뒤로 Lighten');
 ok(/MAX_EDGE = 2048/.test(fc) && /Math\.min\(1, MAX_EDGE \/ Math\.max\(img\.width\(\), img\.height\(\)\)\)/.test(fc) && /encodeToBase64\(ImageFormat\.JPEG, 92\)/.test(fc) && (fc.match(/catch \{\s+return (false|null);/g) || []).length === 2 && /reset\(\): void \{\s+this\.surface = null;\s+this\.count = 0;/.test(fc), '긴 변 2048, JPEG 92, 실패는 false · null, reset 은 크기를 다시 정한다');
 
@@ -94,7 +94,7 @@ ok(/setPreviewClock\(videoClock\(0, plan\.targetVideoSec\)\);/.test(cam) && /set
 console.log('\n[7] 촬영 중 카드: 밝기 곡선 · 배터리 · 화면 끄고 계속(2026-11-21)');
 {
   const extras = fs.readFileSync(path.join(REPO_ROOT, 'src', 'components', 'AstroCamera', 'RunExtras.tsx'), 'utf8');
-  const dev = fs.readFileSync(path.join(REPO_ROOT, 'src', 'utils', 'runDevice.ts'), 'utf8');
+  const dev = fs.readFileSync(path.join(REPO_ROOT, 'src', 'utils', 'photo', 'runDevice.ts'), 'utf8');
   const hook = fs.readFileSync(path.join(REPO_ROOT, 'src', 'hooks', 'useRunDevice.ts'), 'utf8');
   const early = cam.indexOf('if (!visible) return null;');
   ok(cam.indexOf('const runBattery = useRunDevice(') > 0 && cam.indexOf('const runBattery = useRunDevice(') < early && cam.indexOf('const runPred = useMemo') < early, '새 훅(기기 상태 · 예측 곡선)은 `if (!visible) return null` 앞(훅 순서)');

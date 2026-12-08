@@ -6,8 +6,8 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { color, radius, mono } from '../theme/tokens';
 import { PressScale } from './ui';
-import { L3, type Language } from '../utils/i18n';
-import type { CloudFeedback, ColorFeedback, PhotoCompare } from '../utils/recordCompare';
+import { L3, type Language } from '../utils/ui/i18n';
+import type { CloudFeedback, ColorFeedback, PhotoCompare } from '../utils/photo/recordCompare';
 
 interface Props {
   language: Language;

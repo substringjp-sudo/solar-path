@@ -1,5 +1,5 @@
 import { Skia, rect, PaintStyle, ImageFormat } from '@shopify/react-native-skia';
-import { Language, translateSunsetDesc, L3 } from '../utils/i18n';
+import { Language, translateSunsetDesc, L3 } from '../utils/ui/i18n';
 import { color } from '../theme/tokens';
 
 export const stampPhoto = async (

@@ -35,13 +35,13 @@ const balancedBraces = (s) => {
   fs.writeFileSync(entry, `
     import { Vector2 } from 'three';
     import { EffectComposer } from 'postprocessing';
-    import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/volumetricScene.ts'))};
-    import { hazeFromObs, buildLiveScene } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/liveScene.ts'))};
-    import { makeGenusWeather } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'))};
-    import { macroThresholdTable } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/macroShader.ts'))};
-    import { GENUS_FLOW } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudFlow.ts'))};
-    import { ICE_DIFFUSE_SCALE } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudDiffuse.ts'))};
-    import { aerosolOpticsFromObs } from ${JSON.stringify(path.join(ROOT, 'src/utils/sunVisibility.ts'))};
+    import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'))};
+    import { hazeFromObs, buildLiveScene } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/liveScene.ts'))};
+    import { makeGenusWeather } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'))};
+    import { macroThresholdTable } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/macroShader.ts'))};
+    import { GENUS_FLOW } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudFlow.ts'))};
+    import { ICE_DIFFUSE_SCALE } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudDiffuse.ts'))};
+    import { aerosolOpticsFromObs } from ${JSON.stringify(path.join(ROOT, 'src/utils/weather/sunVisibility.ts'))};
     (globalThis as any).__SKY_MOD = { Vector2, EffectComposer, createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS, hazeFromObs, buildLiveScene, makeGenusWeather, macroThresholdTable, GENUS_FLOW, ICE_DIFFUSE_SCALE, aerosolOpticsFromObs };
   `);
   execFileSync('npx', [

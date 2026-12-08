@@ -8,8 +8,8 @@ import { CloudAlert } from 'lucide-react-native';
 import { color, radius, space } from '../../theme/tokens';
 import { TEXT } from '../../theme/glassTokens';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';
-import { L3, type Language } from '../../utils/i18n';
-import type { AstroWindowAnalysis } from '../../utils/astroForecast';
+import { L3, type Language } from '../../utils/ui/i18n';
+import type { AstroWindowAnalysis } from '../../utils/astronomy/astroForecast';
 
 interface AstroForecastBannerProps {
   analysis: AstroWindowAnalysis | null;

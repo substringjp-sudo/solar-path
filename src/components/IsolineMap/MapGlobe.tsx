@@ -2,14 +2,14 @@ import React, { useEffect, useState, useRef, useMemo, useCallback, useImperative
 import { StyleSheet, View, PanResponder } from 'react-native';
 import Svg, { Circle, Path, G, Defs, RadialGradient, LinearGradient, Stop, Text as SvgText, TSpan, Rect, ClipPath } from 'react-native-svg';
 import * as d3 from 'd3-geo';
-import { WORLD_LAND } from '../../utils/worldLand';
+import { WORLD_LAND } from '../../utils/terrain/worldLand';
 import { EarthGlobeGL } from './EarthGlobeGL';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { kpAt } from '../../utils/auroraModel';
-import { L3 } from '../../utils/i18n';
-import { IsochronePoint, getSubsolarPoint, getTerminatorSegments, getSublunarPoint, getMoonPhase } from '../../utils/celestial';
-import { subscribeScrubTime } from '../../utils/liveClock';
-import { RadarFrame, windArrow } from '../../utils/cloudRadar';
+import { kpAt } from '../../utils/astronomy/auroraModel';
+import { L3 } from '../../utils/ui/i18n';
+import { IsochronePoint, getSubsolarPoint, getTerminatorSegments, getSublunarPoint, getMoonPhase } from '../../utils/astronomy/celestial';
+import { subscribeScrubTime } from '../../utils/ui/liveClock';
+import { RadarFrame, windArrow } from '../../utils/weather/cloudRadar';
 import { dataColor } from '../../theme/tokens';
 import {
   joinOnSphere,

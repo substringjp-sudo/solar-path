@@ -1,7 +1,7 @@
 /**
  * **먼 건물 가시성이 맞는가** — 판정. 브라우저·네트워크가 필요 없습니다.
  *
- * `src/utils/farBuildings.ts`(지평선 프로필 · 타일 고르기 · 건물 고르기)를 **합성 산**에 대어 봅니다.
+ * `src/utils/buildings/farBuildings.ts`(지평선 프로필 · 타일 고르기 · 건물 고르기)를 **합성 산**에 대어 봅니다.
  * 자는 따로 짠 느린 정답 — 눈에서 건물까지 곧은 선을 20 m 걸음으로 걸으며 땅의 앙각 최댓값을 직접 잰 것 —
  * 입니다. 프로필은 방위 1° · 거리 250 m 칸으로 줄인 것이라, 정답과 **보수적으로만**(보이는 쪽으로만) 어긋나야 합니다.
  * "보이는데 가렸다"가 건물을 잃는 쪽이라 이쪽이 핵심입니다.
@@ -209,7 +209,7 @@ const RAD = Math.PI / 180;
   // ── [7] 안쪽 반지름 ────────────────────────────────────────────────────
   console.log('\n[7] 가까운 건물 읽기와 맞물림');
   {
-    const src = require('fs').readFileSync(path.join(__dirname, '..', '..', 'src', 'utils', 'buildingTiles.ts'), 'utf8');
+    const src = require('fs').readFileSync(path.join(__dirname, '..', '..', 'src', 'utils', 'buildings', 'buildingTiles.ts'), 'utf8');
     const m = src.match(/export const BUILDING_RADIUS_M = (\d+)/);
     ok(!!m && Number(m[1]) === F.FAR_INNER_M, `FAR_INNER_M(${F.FAR_INNER_M}) = BUILDING_RADIUS_M(${m ? m[1] : '?'}) — 사이에 빈 띠도 겹침도 없다`);
   }

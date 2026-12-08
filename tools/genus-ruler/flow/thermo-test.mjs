@@ -16,7 +16,7 @@ const ROOT = path.resolve(HERE, '../../..');
 const OUT = process.argv.find(a => a.startsWith('--out='))?.slice(6) ?? '/tmp/claude-0/-home-user-solar-path/827aa702-2f52-52c8-9fe8-e45a3ff14759/scratchpad/t1';
 fs.mkdirSync(OUT, { recursive: true });
 const BUNDLE = path.join(OUT, 'weather.cjs');
-execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/weather.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--outfile=${BUNDLE}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/weather/weather.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--outfile=${BUNDLE}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
 const require = createRequire(import.meta.url);
 const W = require(BUNDLE);
 

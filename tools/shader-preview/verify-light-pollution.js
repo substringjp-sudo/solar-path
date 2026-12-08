@@ -31,8 +31,8 @@ const balancedBraces = (s) => {
   );
   fs.writeFileSync(entry, `
     import * as THREE from 'three';
-    import { decodeGrayPng, cityLightField, estimateLightPollution, CITY_REF_LOCAL } from ${JSON.stringify(path.join(ROOT, 'src/utils/cityLightMap.ts'))};
-    import { effectiveMagLimit } from ${JSON.stringify(path.join(ROOT, 'src/utils/moonlight.ts'))};
+    import { decodeGrayPng, cityLightField, estimateLightPollution, CITY_REF_LOCAL } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/cityLightMap.ts'))};
+    import { effectiveMagLimit } from ${JSON.stringify(path.join(ROOT, 'src/utils/astronomy/moonlight.ts'))};
     import { createStarField, updateStarField } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/StarField.ts'))};
     import { createMilkyWayBand } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/MilkyWayBand.ts'))};
     (globalThis as any).__LP_MOD = { THREE, decodeGrayPng, cityLightField, estimateLightPollution, CITY_REF_LOCAL, effectiveMagLimit, createStarField, updateStarField, createMilkyWayBand };
@@ -124,10 +124,10 @@ const balancedBraces = (s) => {
   mw.dispose();
 
   console.log('\n[3] volumetricScene · SkyScene3D · LayerControlModal · i18n 통합 배선 확인');
-  const volSrc = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/volumetricScene.ts'), 'utf8');
+  const volSrc = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
   const sceneSrc = fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3D.tsx'), 'utf8');
   const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/SunsetSimulation/LayerControlModal.tsx'), 'utf8');
-  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src/utils/i18n.ts'), 'utf8');
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src/utils/ui/i18n.ts'), 'utf8');
 
   ok(volSrc.includes('CITY_REF_LOCAL') && volSrc.includes('f.skyGlow') && volSrc.includes('Math.max(cityA, 0.0012)'),
     'volumetricScene: 3등급 기준 refBaseCd + 빛지도 skyGlow/patch 감쇠 및 야간 노출 바닥 유지');

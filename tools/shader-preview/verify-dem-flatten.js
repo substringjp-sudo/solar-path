@@ -1,7 +1,7 @@
 /**
  * **지형 평탄화 둘(건물 발자국 바닥 · 강 수면)이 각자 맞고, 같이 써도 맞는가** — 판정. 브라우저·네트워크가 필요 없습니다.
  *
- * `src/utils/demBuildingFlatten.ts` 의 순수 함수 `flattenFootprints`(건물마다 발자국 아래를 한 높이로)와
+ * `src/utils/terrain/demBuildingFlatten.ts` 의 순수 함수 `flattenFootprints`(건물마다 발자국 아래를 한 높이로)와
  * `flattenWaterHeights`(넓은 물 칸을 평평한 수면으로)를 합성 격자에 대어 봅니다. 두 기능은 따로 만들어진 PR 둘이었고, 합칠 때 같은 파일의
  * 같은 자리를 고쳐서 충돌이 났습니다. 이 판정은 합친 결과가 두 기능을 다 지니는지 지킵니다. `flattenDemPatchUnderBuildings` 안에서의 순서
  * (수면 → 발자국)와 같은 순서로 이어 부르는 시험도 있습니다(GPU 읽기가 필요한 그 함수 자체는 부르지 않습니다).

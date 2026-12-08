@@ -15,8 +15,8 @@
  *   - 지평선 아래 구간은 점선으로 (실제로는 보이지 않는 경로임을 알림)
  */
 import * as THREE from 'three';
-import { getSunPath, getMoonPath } from '../../utils/celestial';
-import { getApparentAltitude } from '../../utils/sunsetPhysics';
+import { getSunPath, getMoonPath } from '../../utils/astronomy/celestial';
+import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 
 // ⚠ 지형 링(475) 뒤, 태양(490) 앞에 위치하도록 반경을 478로 설정합니다.
 // 이렇게 해야 지형 산 능선과 지면 뒤로 경로가 자연스럽게 차폐됩니다.

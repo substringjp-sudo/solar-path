@@ -8,9 +8,9 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, PanResponder, Platform, Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import { dockExtraHeight, dragStage, tapNext, type DockStage } from '../../utils/dockStages';
+import { dockExtraHeight, dragStage, tapNext, type DockStage } from '../../utils/ui/dockStages';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { L3 } from '../../utils/i18n';
+import { L3 } from '../../utils/ui/i18n';
 import { useGlassInk } from './useGlassTone';
 import { isRecentDrag, markDragEnd } from './dragGuard';
 import { RING } from '../../theme/glassTokens';

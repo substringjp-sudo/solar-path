@@ -14,11 +14,11 @@ import { TimeRuler } from '../../src/components/glass/TimeRuler';
 import { ModeStrip } from '../../src/components/glass/ModeStrip';
 import { DockSheet } from '../../src/components/glass/DockSheet';
 import { TEXT } from '../../src/theme/glassTokens';
-import { chipLabel, chipsFor, modeList, switchMode, type AppMode } from '../../src/utils/modeStrip';
-import { dateShort, weekStrip } from '../../src/utils/timeRuler';
+import { chipLabel, chipsFor, modeList, switchMode, type AppMode } from '../../src/utils/ui/modeStrip';
+import { dateShort, weekStrip } from '../../src/utils/ui/timeRuler';
 import { AppHeader, type AppTab } from '../../src/components/AppHeader';
 import { useCelestialStore } from '../../src/store/useCelestialStore';
-import type { DockStage } from '../../src/utils/dockStages';
+import type { DockStage } from '../../src/utils/ui/dockStages';
 
 const SKY: Record<string, string> = {
   haze: 'linear-gradient(180deg, #b8c0d6 0%, #d9dde6 45%, #e9e2d6 60%, #e9e2d6 100%)',

@@ -359,7 +359,7 @@ console.log('[8] 시간 어림');
 
 console.log('[9] WP7 탐침 uv 식 = 셰이더 gTsunUvOf');
 {
-  const sh = fs.readFileSync(path.join(REPO, 'src/components/VolumetricProbe/cloudTsunShader.ts'), 'utf8');
+  const sh = fs.readFileSync(path.join(REPO, 'tools/legacy/cloudTsunShader.ts'), 'utf8');
   const en = fs.readFileSync(path.join(__dirname, 'entry-gpuwin.ts'), 'utf8');
   const body = (src, head) => { const i = src.indexOf(head); const lines = src.slice(i).split('\n').slice(1, 9).map(l => l.replace(/^\s*'|',?\s*$/g, '').trim()); return lines.slice(1, lines.indexOf('}')); };
   const a = body(sh, "'vec2 gTsunUvOf(const vec3 p, const float blk, const float row) {'"), b = body(en, "'vec2 probeUvOf(const vec2 planarKm, const float blk, const float row) {'");

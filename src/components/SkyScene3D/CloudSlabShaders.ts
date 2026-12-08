@@ -2,8 +2,8 @@
  * CloudSlabShaders.ts — 볼륨 구름 슬랩 · 지평선 굽기 · 노이즈 GLSL 셰이더 모듈.
  */
 import { EARTH_RADIUS_KM_GLSL } from '../../utils/earth';
-import { ATMOSPHERE_GLSL, SOLAR_BEAM_SCALE } from '../../utils/atmosphere';
-import { DEM_GLSL, demGlsl } from '../../utils/demTiles';
+import { ATMOSPHERE_GLSL, SOLAR_BEAM_SCALE } from '../../utils/weather/atmosphere';
+import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 import { FIELD_RINGS, FIELD_SPOKES, FAR_FIELD_RINGS, FAR_FIELD_FAR_M } from './TerrainField';
 import { FIELD_FOOT_M, FIELD_HINGE_M, FIELD_INNER_RINGS } from './groundProjection';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';

@@ -15,7 +15,7 @@ const OUT = path.join(ROOT, '.harness/morph-test');
 fs.mkdirSync(OUT, { recursive: true });
 
 const BUNDLE_MORPH = path.join(OUT, 'cloudMorph.cjs');
-execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/cloudMorph.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE_MORPH}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/cloudMorph.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE_MORPH}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
 
 const require = createRequire(import.meta.url);
 const Morph = require(BUNDLE_MORPH);

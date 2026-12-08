@@ -13,9 +13,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import { X } from 'lucide-react-native';
 import { OverlayButton } from '../ui';
 import { color as DARK, mono, radius } from '../../theme/tokens';
-import { L3 } from '../../utils/i18n';
-import { angularSeparationDeg, type PickedTarget } from '../../utils/demPick';
-import type { AlignHit } from '../../utils/alignSearch';
+import { L3 } from '../../utils/ui/i18n';
+import { angularSeparationDeg, type PickedTarget } from '../../utils/terrain/demPick';
+import type { AlignHit } from '../../utils/astronomy/alignSearch';
 import { AlignFinder } from './AlignFinder';
 import { RING } from '../../theme/glassTokens';
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * shape-test.mjs — §139 구름 뼈대(`src/components/VolumetricProbe/cloudSkeleton.ts`) 단위 테스트. three.js 없이 묶어 돌립니다.
+ * shape-test.mjs — §139 구름 뼈대(`src/engine/volumetric/cloudSkeleton.ts`) 단위 테스트. three.js 없이 묶어 돌립니다.
  *   node tools/genus-ruler/shape/shape-test.mjs
  * 검사(RULER-shape §7): LCL 125 m/K·클램프, 간격 2√2·min(pbl, LCL), 폭 중앙값 0.6 z, 절단 파레토 b 복원, Σ면적 = 운량 ± 3 %, 깊이 상한·종 r,
  * 역전 우선순위 4 단계, 롤/구름 거리 축(동풍 → x 로 늘어섬), 전단 식·상한·단위, 대용값, 결정적 시드·해시.
@@ -16,7 +16,7 @@ const ROOT = path.resolve(HERE, '../../..');
 const OUT = process.argv.find(a => a.startsWith('--out='))?.slice(6) ?? path.join(ROOT, '.harness/shape-test');
 fs.mkdirSync(OUT, { recursive: true });
 const BUNDLE = path.join(OUT, 'cloudSkeleton.cjs');
-execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/cloudSkeleton.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/cloudSkeleton.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
 if (/require\(["']three["']\)/.test(fs.readFileSync(BUNDLE, 'utf8'))) throw new Error('cloudSkeleton.ts must stay pure (no three.js)');
 const require = createRequire(import.meta.url);
 const S = require(BUNDLE);

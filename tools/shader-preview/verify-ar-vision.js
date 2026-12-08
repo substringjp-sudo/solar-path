@@ -1,5 +1,5 @@
 /**
- * **AR 화면 보정** 판정 (`src/utils/arVision.ts`). `build-ar-vision.js` 의 짝.
+ * **AR 화면 보정** 판정 (`src/utils/photo/arVision.ts`). `build-ar-vision.js` 의 짝.
  *
  * 앱 렌더러가 **정답 자세**로 그린 화면에, 일부러 틀린 센서 자세를 붙여 보정을 돌립니다.
  *

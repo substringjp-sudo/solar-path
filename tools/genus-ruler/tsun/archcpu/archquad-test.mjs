@@ -4,7 +4,7 @@
  *
  *   nice -n 19 node tools/genus-ruler/tsun/archcpu/archquad-test.mjs [--tmp=<dir>]
  *
- * src/components/VolumetricProbe/archQuad.ts 를 esbuild 로 묶어(출력은 os.tmpdir() 아래 새 폴더 또는 --tmp) 부릅니다.
+ * tools/legacy/archQuad.ts 를 esbuild 로 묶어(출력은 os.tmpdir() 아래 새 폴더 또는 --tmp) 부릅니다.
  *  U5a (관문): 여섯 노드 가중치 합 = sin(dip)·60°(라디안 π/3 — sr) 상대 ≤ 1e−14, archBandSolidAngle 과 같음, 심프슨으로 적분한 띠 입체각과
  *       ≤ 1e−12, 노드가 Ω = [−dip, 0] × ±30° 안 · 고도 = −f·dip(f = GL2) · 방향이 단위 벡터이고 고도·방위가 노드 값.
  *  옥타브 (관문): 노드 하나만 빛이 있을 때 archAttenuatedSum = takramMultipleScattering(τ_mid + τ_own) · L dΩ · e^(−τ_rest) (≤ 1e−13) ·
@@ -31,7 +31,7 @@ const check = (name, ok, detail) => { if (ok === false) fails++; console.log(`${
 const bundle = (src, out) => execFileSync('npx', ['esbuild', path.join(ROOT, src), '--bundle', '--format=cjs', '--platform=node', `--outfile=${out}`, '--log-level=warning'],
   { cwd: ROOT, stdio: 'inherit' });
 
-bundle('src/components/VolumetricProbe/archQuad.ts', path.join(TMP, 'archQuad.cjs'));
+bundle('tools/legacy/archQuad.ts', path.join(TMP, 'archQuad.cjs'));
 const Q = require(path.join(TMP, 'archQuad.cjs'));
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = a => { const l = Math.hypot(...a); return a.map(x => x / l); };
@@ -163,7 +163,7 @@ const rel = (a, b) => Math.abs(a - b) / Math.max(Math.abs(b), 1e-300);
 // ───── cloudTsun.ts 상수(WP4) ─────
 {
   let T = null;
-  try { bundle('src/components/VolumetricProbe/cloudTsun.ts', path.join(TMP, 'cloudTsun.cjs')); T = require(path.join(TMP, 'cloudTsun.cjs')); } catch (e) { T = null; }
+  try { bundle('src/engine/volumetric/cloudTsun.ts', path.join(TMP, 'cloudTsun.cjs')); T = require(path.join(TMP, 'cloudTsun.cjs')); } catch (e) { T = null; }
   if (!T || !T.ARCH_GL2) check('cloudTsun.ts arch constants', null, 'cloudTsun.ts 가 없거나 ARCH_GL2 를 내보내지 않음 — 대조 생략');
   else {
     const ok = T.ARCH_GL2.length === 2 && T.ARCH_GL2.every((v, i) => v === Q.ARCH_GL2_FRACTIONS[i]) && T.ARCH_AZ_DEG.every((v, i) => v === Q.ARCH_AZ_NODES_DEG[i]) &&

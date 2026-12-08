@@ -9,12 +9,12 @@ Module._extensions['.ts'] = (m, filename) => {
   m._compile(out.outputText, filename);
 };
 const root = path.join(__dirname, '../../src');
-const cells = require(path.join(root, 'components/VolumetricProbe/cloudCells.ts'));
-const edge = require(path.join(root, 'components/VolumetricProbe/cloudEdge.ts'));
+const cells = require(path.join(root, 'engine/volumetric/cloudCells.ts'));
+const edge = require(path.join(root, 'engine/volumetric/cloudEdge.ts'));
 const edgeA = edge.makeEdgeNoiseData();
 const data = cells.makeCellTileData();
 for (let i = 0; i < edgeA.length; i++) data[i * 4 + 3] = edgeA[i];
 const b64 = Buffer.from(data).toString('base64');
-const dest = path.join(root, 'components/VolumetricProbe/cellTileData.ts');
+const dest = path.join(root, 'engine/volumetric/cellTileData.ts');
 fs.writeFileSync(dest, `// 자동 생성 — tools/precompute/gen-cell-tile.js. 직접 고치지 않음.\n// cloudCells.makeCellTileData() + cloudEdge.makeEdgeNoiseData() 결과(256×256 RGBA, ${data.length} 바이트)의 base64.\nexport const CELL_TILE_PX_PRECOMPUTED = ${cells.CELL_TILE_PX};\nexport const CELL_TILE_B64 = '${b64}';\n`);
 console.log('wrote', dest, data.length, 'bytes', b64.length, 'chars');

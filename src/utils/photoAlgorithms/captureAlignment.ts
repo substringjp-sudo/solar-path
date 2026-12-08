@@ -13,8 +13,8 @@ import {
   wrap180,
   type Attitude,
   type Intrinsics,
-} from '../arVision';
-import { mat3Mul, mat3Transpose, type Mat3 } from '../astroStackMath';
+} from '../photo/arVision';
+import { mat3Mul, mat3Transpose, type Mat3 } from '../photo/astroStackMath';
 import { D2R, clamp } from '../math';
 
 // ─────────────────────────────────────────────────────────────────────────────

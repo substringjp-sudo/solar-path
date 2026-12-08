@@ -1,7 +1,7 @@
 /**
  * **계산 과정 보기의 단계 카드가 앱의 실제 계산과 맞는가** — 판정. 브라우저·네트워크가 필요 없습니다.
  *
- * `src/utils/calcSteps.ts`(해 뜨는 시각과 방향 카드)를 앱의 계산(`terrainSun.ts`·`solarPosition.ts`)과 합성 산(스카이라인)에 대어 봅니다.
+ * `src/utils/ui/calcSteps.ts`(해 뜨는 시각과 방향 카드)를 앱의 계산(`terrainSun.ts`·`solarPosition.ts`)과 합성 산(스카이라인)에 대어 봅니다.
  * 화면이 그릴 값이 화면 밖 계산과 갈라지면 "왜 그런가" 를 보여 주는 화면이 거짓말을 하게 되므로, 카드의 숫자가 계산 값과 같은지가 핵심입니다.
  *
  * 먼저 정한 줄:
@@ -429,7 +429,7 @@ const RAD = Math.PI / 180;
     const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, 'src', ...p), 'utf8');
     const learn = read('components', 'LearnScreen', 'LearnScreen.tsx');
     const why = read('components', 'LearnScreen', 'WhySection.tsx');
-    const topic = read('utils', 'calcTopic.ts');
+    const topic = read('utils', 'ui', 'calcTopic.ts');
     const sky = read('components', 'SkyScreen', 'SkyScreen.tsx');
     const cloudMemo = (learn.match(/const cloudArgs = useMemo\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\);/) || [''])[0];
     ok(/if \(topic === 'cloud'\) \{\s*return a\.cloudArgs \? buildCloudShapeCards\(\{ \.\.\.a\.cloudArgs, language \}\) : null;/.test(topic) &&

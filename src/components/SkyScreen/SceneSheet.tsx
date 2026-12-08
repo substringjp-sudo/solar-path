@@ -18,8 +18,8 @@ import { SheetHeader } from '../ui/SettingsKit';
 import { mono, radius } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { isReducedMotion } from '../../theme/motion';
-import { L3 } from '../../utils/i18n';
-import { SAVED_SCENE_MAX, SCENE_NAME_MAX, sceneNote, sceneSummary, sunNoteAt, type SavedScene } from '../../utils/savedScenes';
+import { L3 } from '../../utils/ui/i18n';
+import { SAVED_SCENE_MAX, SCENE_NAME_MAX, sceneNote, sceneSummary, sunNoteAt, type SavedScene } from '../../utils/ui/savedScenes';
 
 type Lang = 'ko' | 'en' | 'ja';
 

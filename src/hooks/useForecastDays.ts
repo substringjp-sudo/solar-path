@@ -16,11 +16,11 @@ import {
   type ForecastDay,
   type ForecastEvent,
   type ForecastScoreInput,
-} from '../utils/sunForecast';
+} from '../utils/weather/sunForecast';
 import { localDateString } from '../utils/localDate';
-import { hapticError } from '../utils/haptics';
-import { sameBucket } from '../utils/weatherCacheKey';
-import type { CloudPathData } from '../utils/weather';
+import { hapticError } from '../utils/ui/haptics';
+import { sameBucket } from '../utils/weather/weatherCacheKey';
+import type { CloudPathData } from '../utils/weather/weather';
 
 export type ForecastLoadState = { kind: 'idle' | 'loading' | 'ready' } | { kind: 'error'; rateLimited: boolean };
 

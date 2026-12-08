@@ -1,7 +1,7 @@
 /**
  * **해 위치·출몰이 하늘과 맞는가** — 판정. 브라우저가 필요 없습니다.
  *
- * 앱의 태양력(`src/utils/solarPosition.ts`)을 앱 밖의 자, PyEphem 표
+ * 앱의 태양력(`src/utils/astronomy/solarPosition.ts`)을 앱 밖의 자, PyEphem 표
  * (`fixtures/sun-ephem.json`, 만드는 법은 옆의 `sun-ephem.py`)에 댑니다.
  *
  * 먼저 정한 줄:

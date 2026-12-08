@@ -53,8 +53,8 @@ const balancedIfdefs = (s) => {
       buildMergedBuildingGeometry,
       createBuildingThreeGeometry,
       fetchNearbyBuildings,
-    } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildingTiles.ts'))};
-    import { decodeMvtTile, fetchMvtTileRaw, fetchUrbanMask, lonLatToTileXY, extractOuterRings, tilePointToLonLat } from ${JSON.stringify(path.join(ROOT, 'src/utils/mvtTiles.ts'))};
+    } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/buildingTiles.ts'))};
+    import { decodeMvtTile, fetchMvtTileRaw, fetchUrbanMask, lonLatToTileXY, extractOuterRings, tilePointToLonLat } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/mvtTiles.ts'))};
     import { createTerrainField } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/TerrainField.ts'))};
     import {
       createBuildingField,
@@ -455,7 +455,7 @@ const balancedIfdefs = (s) => {
   const storeSrc = fs.readFileSync(path.join(ROOT, 'src/store/useCelestialStore.ts'), 'utf8');
   const sceneSrc = fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3D.tsx'), 'utf8');
   const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/SunsetSimulation/LayerControlModal.tsx'), 'utf8');
-  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src/utils/i18n.ts'), 'utf8');
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src/utils/ui/i18n.ts'), 'utf8');
   const stageSrc = fs.readFileSync(path.join(ROOT, 'tools/shader-preview/stage-esm.js'), 'utf8');
 
   ok(/buildings:\s*false/.test(storeSrc) && /buildings:\s*false/.test(sceneSrc),
@@ -485,7 +485,7 @@ const balancedIfdefs = (s) => {
     const glBundle = path.join(glWork, 'bundle.js');
     fs.writeFileSync(glEntry, `
       import * as THREE from 'three';
-      import { buildMergedBuildingGeometry } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildingTiles.ts'))};
+      import { buildMergedBuildingGeometry } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/buildingTiles.ts'))};
       import {
         createBuildingField,
         updateBuildingFieldEye,

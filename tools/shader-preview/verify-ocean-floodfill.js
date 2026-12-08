@@ -102,10 +102,10 @@ function findDuplicateUniforms(s) {
   );
   fs.writeFileSync(entry, `
     import * as THREE from 'three';
-    import * as demTiles from ${JSON.stringify(path.join(ROOT, 'src/utils/demTiles.ts'))};
+    import * as demTiles from ${JSON.stringify(path.join(ROOT, 'src/utils/terrain/demTiles.ts'))};
     import * as terrainField from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/TerrainField.ts'))};
     import * as seaPlane from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/SeaPlane.ts'))};
-    import * as waterMask from ${JSON.stringify(path.join(ROOT, 'src/utils/waterMask.ts'))};
+    import * as waterMask from ${JSON.stringify(path.join(ROOT, 'src/utils/terrain/waterMask.ts'))};
     (globalThis as any).__OCEAN_MOD = { THREE, ...demTiles, ...terrainField, ...seaPlane, ...waterMask };
   `);
   execFileSync(

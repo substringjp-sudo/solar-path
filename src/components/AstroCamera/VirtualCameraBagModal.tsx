@@ -10,7 +10,7 @@ import { Aperture, Camera, Check, Film, Layers, RotateCcw, Sliders, X } from 'lu
 import { GlassChip } from '../glass/GlassChip';
 import { OverlayButton } from '../ui';
 import { color as DARK, mono, radius } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import {
   createDefaultGearBag,

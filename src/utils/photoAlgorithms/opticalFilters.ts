@@ -17,7 +17,7 @@ import {
   type Attitude,
   type HorizonProfile,
   type Intrinsics,
-} from '../arVision';
+} from '../photo/arVision';
 
 const D2R = Math.PI / 180;
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));

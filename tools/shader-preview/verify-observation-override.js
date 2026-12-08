@@ -1,5 +1,5 @@
 /**
- * §160 관측 덮어쓰기(METAR `src/utils/metar.ts` · 위성 일사 `src/utils/satelliteIrradiance.ts`) 합격 판정. esbuild 로 순수 모듈만 묶음.
+ * §160 관측 덮어쓰기(METAR `src/utils/weather/metar.ts` · 위성 일사 `src/utils/weather/satelliteIrradiance.ts`) 합격 판정. esbuild 로 순수 모듈만 묶음.
  *   node tools/shader-preview/verify-observation-override.js [--live]   (--live: aviationweather.gov·satellite-api 에 실제로 물어 파싱 확인)
  *  [1] METAR 파싱: 고마쓰 "SCT015 BKN030 BKN050 −SHRA" → 층 3, 비; 인천 CAVOK → 구름 없음 1,524 m 아래; 가장 가까운 공항 고르기.
  *  [2] 하늘 요약: SCT015 BKN030 → 저층 44 %·밑면 457 m, 중층(BKN030 은 914 m 라 저층) 없음; FEW020 BKN080 → 저 19 %, 중 69 %(누적 벗김); OVC005 → 저 100 %.
@@ -19,8 +19,8 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     execFileSync('npx', ['esbuild', path.join(ROOT, src), '--bundle', '--format=esm', '--define:__DEV__=false', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
     return import('file://' + out);
   };
-  const M = await bundle('src/utils/metar.ts', 'metar.mjs');
-  const S = await bundle('src/utils/satelliteIrradiance.ts', 'sat.mjs');
+  const M = await bundle('src/utils/weather/metar.ts', 'metar.mjs');
+  const S = await bundle('src/utils/weather/satelliteIrradiance.ts', 'sat.mjs');
   const T0 = Date.parse('2026-10-25T14:00:00Z');
   const items = [
     { icaoId: 'RJNK', lat: 36.39, lon: 136.41, obsTime: T0 / 1000, rawOb: 'METAR RJNK 251400Z 09006KT 9999 -SHRA SCT015 BKN030 BKN050 18/18 Q1018', clouds: [{ cover: 'SCT', base: 1500 }, { cover: 'BKN', base: 3000 }, { cover: 'BKN', base: 5000 }], wxString: '-SHRA', temp: 18, dewp: 18 },

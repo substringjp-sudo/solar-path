@@ -20,14 +20,12 @@ import {
   type GroundElevation,
   type HorizonProfile,
   type Intrinsics,
-} from '../arVision';
+} from '../photo/arVision';
+
+import { smoothstep } from '../math';
 
 const D2R = Math.PI / 180;
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
-const smoothstep = (e0: number, e1: number, x: number): number => {
-  const t = clamp((x - e0) / Math.max(1e-6, e1 - e0), 0, 1);
-  return t * t * (3 - 2 * t);
-};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. 3D 능선 밀착형 GND / Reverse GND

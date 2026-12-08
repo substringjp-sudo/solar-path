@@ -23,7 +23,7 @@
  */
 const DAYS = Number(process.argv[2] || 30);
 const MODELS = (process.argv[3] || 'ecmwf_ifs025,icon_seamless,jma_seamless,gfs_seamless').split(',');
-/** 앱이 지금 섞는 둘(`src/utils/modelBlend.ts`). */
+/** 앱이 지금 섞는 둘(`src/utils/weather/modelBlend.ts`). */
 const APP_MODELS = ['ecmwf_ifs025', 'icon_seamless'];
 const LEADS = [0, 1, 2, 3];
 const PLACES = [

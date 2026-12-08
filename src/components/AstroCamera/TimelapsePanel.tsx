@@ -14,9 +14,9 @@ import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';
 import { ValueDialStrip } from '../glass/ValueDialStrip';
 import { TEXT, RING } from '../../theme/glassTokens';
 import { mono, radius } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
-import { exposureLine, exposureStops, exposureSummary } from '../../utils/exposureCurve';
-import { MIN_INTERVAL_S, STACK_RANGE, clockLabel, planTimelapse, windowLabel, type TimelapseKind, type TimelapsePlan } from '../../utils/timelapsePlan';
+import { L3, type Language } from '../../utils/ui/i18n';
+import { exposureLine, exposureStops, exposureSummary } from '../../utils/photo/exposureCurve';
+import { MIN_INTERVAL_S, STACK_RANGE, clockLabel, planTimelapse, windowLabel, type TimelapseKind, type TimelapsePlan } from '../../utils/photo/timelapsePlan';
 
 export const VIDEO_SEC_CHOICES = [3, 5, 8, 10, 12, 15, 20, 25, 30, 45, 60] as const;
 export const DURATION_MIN_CHOICES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 360] as const;

@@ -37,7 +37,7 @@ function pickBlockOrigin(tx, ty, block) {
 
 /**
  * 보장되는 여유는 블록 한 변이 아니라 **(한 변 − 1) / 2 타일** 입니다.
- * `src/utils/demTiles.ts` 와 같은 식이어야 합니다.
+ * `src/utils/terrain/demTiles.ts` 와 같은 식이어야 합니다.
  */
 function demZoomForRadius(radiusM, lat, block, maxZoom = 14) {
   const margin = (block - 1) / 2;

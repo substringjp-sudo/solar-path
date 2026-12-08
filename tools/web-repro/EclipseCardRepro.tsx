@@ -6,8 +6,8 @@
 import React from 'react';
 import { View } from 'react-native';
 import { EclipseCard } from '../../src/components/AstroCamera/EclipseCard';
-import { lunarEclipseAt } from '../../src/utils/lunarEclipse';
-import { eclipseEventFor } from '../../src/utils/eclipseEvent';
+import { lunarEclipseAt } from '../../src/utils/astronomy/lunarEclipse';
+import { eclipseEventFor } from '../../src/utils/astronomy/eclipseEvent';
 
 const SKY: Record<string, string> = {
   haze: 'linear-gradient(180deg, #b8c0d6 0%, #d9dde6 45%, #e9e2d6 60%, #e9e2d6 100%)',

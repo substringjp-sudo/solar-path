@@ -2,7 +2,7 @@ import React from 'react';
 import { WidgetTaskHandlerProps } from 'react-native-android-widget';
 import { SunsetWidget, WidgetData } from './SunsetWidget';
 
-import { getPersistedWidgetData } from '../utils/widgetStorage';
+import { getPersistedWidgetData } from '../utils/ui/widgetStorage';
 
 // 앱을 한 번도 열기 전에 보이는 기본값 — 가짜 시각 대신 빈칸, 문구는 기기 언어로(출시 점검 2026-09-30).
 const deviceLang = (): 'ko' | 'en' | 'ja' => {

@@ -39,19 +39,19 @@
  * 11km/텍셀 — 예보 모델 격자(2~11km)와 그대로 맞습니다.
  */
 import * as THREE from 'three';
-import { beamGrazing } from '../../utils/grazingRay';
+import { beamGrazing } from '../../utils/weather/grazingRay';
 import {
   makeTuningUniforms, moonLight, beamAtAltitude, hemiSkyRadiance, NIGHT_SKY, SOLAR_BEAM_SCALE, type AtmosphereParams,
-} from '../../utils/atmosphere';
-import { LAYER_ALTITUDE_KM, type LayerKey } from '../../utils/skyColumn';
-import type { LayerWinds } from '../../utils/weather';
-import type { RGB } from '../../utils/sunsetPhysics';
-import { lowLayerGenus } from '../../utils/cloudPresets';
-import { LAYER_BAND_KM } from '../../utils/cloudProfile';
+} from '../../utils/weather/atmosphere';
+import { LAYER_ALTITUDE_KM, type LayerKey } from '../../utils/weather/skyColumn';
+import type { LayerWinds } from '../../utils/weather/weather';
+import type { RGB } from '../../utils/weather/sunsetPhysics';
+import { lowLayerGenus } from '../../utils/weather/cloudPresets';
+import { LAYER_BAND_KM } from '../../utils/weather/cloudProfile';
 // ⚠ 지평선은 **지면과 같은 함수**로 구합니다. 식을 복사해 두면 한쪽만
 // 바뀌었을 때 그 차이가 그대로 하늘이 비치는 띠가 됩니다.
 import { seaHorizonDipDeg } from './TerrainRing';
-import { makeDemUniforms, type DemPatch } from '../../utils/demTiles';
+import { makeDemUniforms, type DemPatch } from '../../utils/terrain/demTiles';
 
 /** 운량장이 덮는 반경 (km). 상층 지평선(357km)을 담습니다. */
 export const SLAB_RANGE_KM = 360;

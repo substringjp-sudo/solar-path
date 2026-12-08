@@ -1,7 +1,7 @@
 /**
  * **위성 보정이 제 곡선대로 도는가** 합격 판정. 브라우저·네트워크가 필요 없습니다.
  *
- * 무엇을 왜 하는지는 `src/utils/satelliteBias.ts` 머리말에 있습니다.
+ * 무엇을 왜 하는지는 `src/utils/weather/satelliteBias.ts` 머리말에 있습니다.
  * 여기서는 **30일·10지역으로 잰 최적 감쇠와 이 코드가 맞는지**를 봅니다.
  *
  * 사용: node tools/shader-preview/verify-satellite-bias.js

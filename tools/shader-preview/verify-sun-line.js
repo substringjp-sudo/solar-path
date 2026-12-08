@@ -38,7 +38,7 @@ const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
   { const g2 = C.sunLineGap(mk(0.2, 0.9, 0.9, 0.2)); ok(g2 && g2.fromKm === 200 && g2.toKm === 200, `두꺼운 구름 너머 먼 맑은 점은 {200, 200} (${JSON.stringify(g2)})`); }
   ok(C.sunLineGap([]) === null, '빈 프로필이면 null');
   console.log('\n[4] 연결');
-  const steps = fs.readFileSync(path.join(REPO_ROOT, 'src/utils/calcSteps.ts'), 'utf8');
+  const steps = fs.readFileSync(path.join(REPO_ROOT, 'src/utils/ui/calcSteps.ts'), 'utf8');
   const cards = fs.readFileSync(path.join(REPO_ROOT, 'src/components/CalcSteps/StepCards.tsx'), 'utf8');
   ok(/sunLine: sunLineProfile\(/.test(steps) && /sunLine\?:/.test(steps), 'buildSunsetScoreCards 가 SkyMap 에 sunLine 을 싣는다');
   ok(/<SunLineStrip/.test(cards) && /sunLineGap\(/.test(cards), 'SkyMapView 아래 옆모습 띠(SunLineStrip)가 틈을 그린다');

@@ -1,5 +1,5 @@
 /**
- * **카메라 노출 추천 칸(`src/utils/exposureAdvice.ts`)과 자동 시작 카운트다운(`src/utils/autoStart.ts`)이 맞는가** — 순수 계산 판정.
+ * **카메라 노출 추천 칸(`src/utils/photo/exposureAdvice.ts`)과 자동 시작 카운트다운(`src/utils/ui/autoStart.ts`)이 맞는가** — 순수 계산 판정.
  *
  * ## ⚠ 재기 전에 정한 기준 (2026-11-21, 구현보다 먼저 박았습니다)
  * 이 칸들은 **추천**이지 카메라를 조종하지 않습니다(expo-camera 는 사진 모드의 ISO · 셔터 · WB 를 못 정함). 화면에도 "추천 · 맑은 하늘 기준 어림"이라고 적습니다.

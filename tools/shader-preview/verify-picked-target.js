@@ -1,7 +1,7 @@
 /**
  * **고른 대상을 기억했다가 새 눈 기준으로 다시 만드는 길이 맞는가** — 판정. 브라우저·네트워크가 필요 없습니다.
  *
- * `src/utils/pickedTarget.ts` 는 고른 대상의 위경도를 기억하고(`targetPointOf`), 눈 위치가 바뀐 뒤 같은 대상을 새 눈 기준으로 다시 만듭니다
+ * `src/utils/terrain/pickedTarget.ts` 는 고른 대상의 위경도를 기억하고(`targetPointOf`), 눈 위치가 바뀐 뒤 같은 대상을 새 눈 기준으로 다시 만듭니다
  * (`rebuildPicked`). 저장한 장면을 열 때 쓰는 길입니다. 이 두 함수의 검사는 추천 화면을 뺄 때(2026-11-20) `verify-stand-suggest.js` 의
  * [7] · [7b] 에서 그대로 옮겨 왔고, 기준은 바꾸지 않았습니다(`targetPointOf` 가 위경도를 모를 때 null 인지 보는 줄 하나만 더했습니다).
  *

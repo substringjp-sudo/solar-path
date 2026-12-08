@@ -10,10 +10,10 @@ import { TEXT } from '../../theme/glassTokens';
 import { mono } from '../../theme/tokens';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';
 import { GlassChip } from '../glass/GlassChip';
-import { L3, type Language } from '../../utils/i18n';
-import { clockLabel } from '../../utils/timelapsePlan';
-import { formatRemain, stageName, type EclipseEvent } from '../../utils/eclipseEvent';
-import { stageExposure, type EclipseStageKey } from '../../utils/eclipsePlan';
+import { L3, type Language } from '../../utils/ui/i18n';
+import { clockLabel } from '../../utils/photo/timelapsePlan';
+import { formatRemain, stageName, type EclipseEvent } from '../../utils/astronomy/eclipseEvent';
+import { stageExposure, type EclipseStageKey } from '../../utils/astronomy/eclipsePlan';
 
 interface Props {
   event: EclipseEvent;

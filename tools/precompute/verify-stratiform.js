@@ -15,7 +15,7 @@ Module._load = function (request, ...rest) {
 const root = path.join(__dirname, '../..');
 const bin = path.join(os.tmpdir(), 'stratiform_main');
 cp.execFileSync('clang++', ['-std=c++17', '-O3', '-fno-fast-math', '-ffp-contract=off', '-pthread', path.join(root, 'modules/native-bake/test/stratiform_main.cpp'), '-o', bin], { stdio: 'inherit' });
-const g = require(path.join(root, 'src/components/VolumetricProbe/cloudGenus.ts'));
+const g = require(path.join(root, 'src/engine/volumetric/cloudGenus.ts'));
 const cases = [
   { name: 'ns 약풍', S: 256, tileKm: 24, seed: 1234, o: { shearU: 4, shearV: 2, shearDzKm: 2, flowN: 0.01, windU: 10, windV: -5 } },
   { name: 'as 강풍 제트', S: 256, tileKm: 24, seed: 987654, o: { shearU: 60, shearV: -40, shearDzKm: 1.5, flowN: 0.012, windU: 80, windV: 30 } },

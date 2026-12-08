@@ -1,7 +1,7 @@
 import React from 'react';
-import { IsochronePoint } from '../../utils/celestial';
-import { SunOverlay } from '../../utils/solarGeometry';
-import { RadarFrame } from '../../utils/cloudRadar';
+import { IsochronePoint } from '../../utils/astronomy/celestial';
+import { SunOverlay } from '../../utils/astronomy/solarGeometry';
+import { RadarFrame } from '../../utils/weather/cloudRadar';
 
 export interface MapCanvasProps {
   lat: number;

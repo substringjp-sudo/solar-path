@@ -56,8 +56,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Texture, Vector2 } from 'three';
 import { EffectComposer } from 'postprocessing';
-import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from '${tree}/src/components/VolumetricProbe/volumetricScene';
-${isCur ? `import * as TS from '${tree}/src/components/VolumetricProbe/cloudTsunShader';
+import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from '${tree}/src/engine/volumetric/volumetricScene';
+${isCur ? `import * as TS from '${tree}/tools/legacy/cloudTsunShader';
 import { applyCostPatch } from '${ROOT}/tools/genus-ruler/grain/capture';
 import * as HX from '${ROOT}/tools/genus-ruler/tsun/tsun-harness';
 import * as RAT from '${ROOT}/tools/genus-ruler/tsun/ra-t.mjs';
@@ -294,7 +294,7 @@ function runMirror(js, env, args) {
   fs.rmSync(BASE_TREE, { recursive: true, force: true }); fs.mkdirSync(BASE_TREE, { recursive: true });
   execFileSync('bash', ['-c', `git -C "${ROOT}" archive "${BASE_REV}" src | tar -x -C "${BASE_TREE}"`]);
   // 검토 회귀 2: 기준 트리가 §179 를 품으면 '끈 = §179 전' 비교가 뜻이 없음 — 멈춤
-  if (fs.existsSync(path.join(BASE_TREE, 'src/components/VolumetricProbe/cloudTsun.ts'))) { console.error(`기준 트리 ${BASE_REV} 에 cloudTsun.ts 가 있음 — §179 전 커밋(${PRE179})을 쓰세요`); process.exit(2); }
+  if (fs.existsSync(path.join(BASE_TREE, 'src/engine/volumetric/cloudTsun.ts'))) { console.error(`기준 트리 ${BASE_REV} 에 cloudTsun.ts 가 있음 — §179 전 커밋(${PRE179})을 쓰세요`); process.exit(2); }
   const B = runTree('base', BASE_TREE, false);
   const Cu = runTree('cur', ROOT, true);
   ok(true, 'esbuild 묶기·가짜 렌더러 실행(두 트리)');

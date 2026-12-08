@@ -18,8 +18,8 @@ import { DockCollapseContext } from './DockSheet';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
 import { markDragEnd } from './dragGuard';
-import { emitScrubTime } from '../../utils/liveClock';
-import { hapticTick, hapticTickMajor } from '../../utils/haptics';
+import { emitScrubTime } from '../../utils/ui/liveClock';
+import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
 import {
   dateLabel,
   dateShort,
@@ -33,7 +33,7 @@ import {
   RULER_WIDTH,
   timeText,
   type ScoreSample,
-} from '../../utils/timeRuler';
+} from '../../utils/ui/timeRuler';
 import {
   EYE_RANGE,
   fmtEye,
@@ -43,24 +43,24 @@ import {
   tToValue,
   valueToT,
   type DialRange,
-} from '../../utils/sandboxDials';
+} from '../../utils/ui/sandboxDials';
 import {
   ISO_STEPS,
   SHUTTER_STEPS,
   shutterLabel,
   type ExposureAdvice,
-} from '../../utils/exposureAdvice';
+} from '../../utils/photo/exposureAdvice';
 import {
   ASTRO_DURATION_CHIPS_SEC,
   formatDurationLabel,
   nearestDurationChip,
-} from '../../utils/astroCameraUi';
+} from '../../utils/photo/astroCameraUi';
 import {
   DURATION_MIN_CHOICES,
   VIDEO_SEC_CHOICES,
   durationLabel,
 } from '../AstroCamera/TimelapsePanel';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 
 /** 탭 아이콘: 평소엔 작게 값 위에, 선택되면 뒤로 가서 큰 무늬(배경)가 됩니다. */
 const TAB_ICON: Record<string, React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>> = {

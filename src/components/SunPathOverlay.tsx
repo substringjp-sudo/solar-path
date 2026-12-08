@@ -10,9 +10,9 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Svg, { Circle, Line, Polyline } from 'react-native-svg';
-import type { Attitude } from '../utils/arVision';
-import { projectAzAlt, projectPath, type PathPoint, type PreviewOptics } from '../utils/cameraOverlay';
-import { azimuthOffsetToPx } from '../utils/arProjection';
+import type { Attitude } from '../utils/photo/arVision';
+import { projectAzAlt, projectPath, type PathPoint, type PreviewOptics } from '../utils/photo/cameraOverlay';
+import { azimuthOffsetToPx } from '../utils/photo/arProjection';
 import { color, radius, space, type } from '../theme/tokens';
 
 const CARDINALS: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };

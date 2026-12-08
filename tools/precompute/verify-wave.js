@@ -15,7 +15,7 @@ const root = path.join(__dirname, '../..');
 const bin = path.join(os.tmpdir(), 'wave_main');
 cp.execFileSync('clang++', ['-std=c++17', '-O3', '-fno-fast-math', '-ffp-contract=off', '-pthread', path.join(root, 'modules/native-bake/test/wave_main.cpp'), '-o', bin], { stdio: 'inherit' });
 
-const cw = require(path.join(root, 'src/components/VolumetricProbe/cloudWave.ts'));
+const cw = require(path.join(root, 'src/engine/volumetric/cloudWave.ts'));
 
 function packWaveInput(setup) {
   const { half, zb, zMin, zMax, nWarp, nAll, wKx, wKy, wKz, wPh, wAmp, wPhWarp, wEx, wEy, wEz } = setup;

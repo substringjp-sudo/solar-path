@@ -16,7 +16,7 @@ const ROOT = path.resolve(HERE, '../../..');
 const OUT = path.join(ROOT, '.harness/phys3-test');
 fs.mkdirSync(OUT, { recursive: true });
 execFileSync('npx', ['tsc', '--module', 'esnext', '--target', 'es2020', '--moduleResolution', 'bundler', '--skipLibCheck', '--outDir', OUT,
-  'src/components/VolumetricProbe/cloudDiffuse.ts'], { cwd: ROOT, stdio: 'pipe' });
+  'src/engine/volumetric/cloudDiffuse.ts'], { cwd: ROOT, stdio: 'pipe' });
 const M = await import('file://' + path.join(OUT, 'cloudDiffuse.js'));
 const { diffuseTransmittance: T, diffuseField: D, sunAngularWeight: K, DIFFUSE_GLSL, DIFFUSE_G, DIFFUSE_K, MU0_MIN, SKY_SECANT } = M;
 let pass = 0, fail = 0;

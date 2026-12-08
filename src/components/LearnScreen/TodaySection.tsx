@@ -10,17 +10,17 @@ import React, { useState } from 'react';
 import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
 import { ChevronRight, Cloud, Compass, Moon, Sparkles, Sun, Wind } from 'lucide-react-native';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors, useDataColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
 import { verdictColor, verdictWord, localHHMM } from '../SunsetSimulation/PredictionCard';
 import { SkyMapView, SunLineStrip } from '../CalcSteps/StepCards';
-import type { EventSide, ForecastEvent } from '../../utils/sunForecast';
-import type { SkyEventItem } from '../../utils/skyEvents';
-import type { ScorePoint, ScoreWindow } from '../../utils/scoreSeries';
-import type { LearnTopic } from '../../utils/learnSections';
-import type { TimeBriefing, UpcomingTimelineEvent } from '../../utils/timeBriefing';
+import type { EventSide, ForecastEvent } from '../../utils/weather/sunForecast';
+import type { SkyEventItem } from '../../utils/astronomy/skyEvents';
+import type { ScorePoint, ScoreWindow } from '../../utils/ui/scoreSeries';
+import type { LearnTopic } from '../../utils/ui/learnSections';
+import type { TimeBriefing, UpcomingTimelineEvent } from '../../utils/ui/timeBriefing';
 import type {
   CloudTrend6h,
   GaugeBandSpec,
@@ -28,7 +28,7 @@ import type {
   MoonStripInfo,
   StarGaugeSummary,
   Timeline24hChartData,
-} from '../../utils/learnNoteData';
+} from '../../utils/ui/learnNoteData';
 import { ZoneHead } from './ZoneHead';
 import { Fold } from './Collapsible';
 import {

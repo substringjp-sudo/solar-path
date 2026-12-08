@@ -7,10 +7,10 @@
  *   감쇠를 적용해 실제 우주 카메라 촬영 특성에 가깝게 보입니다.
  */
 import * as THREE from 'three';
-import { getStarCatalog, bvToLinearRGB, STAR_MAG_LIMIT } from '../../utils/starCatalog';
-import { getGMSTDeg } from '../../utils/celestialCoords';
-import { PLANETS_METADATA, getPlanetEquatorialCoord, type PlanetKey } from '../../utils/celestialPlanets';
-import { galacticToEquatorial, foldLongitude } from '../../utils/galacticCoords';
+import { getStarCatalog, bvToLinearRGB, STAR_MAG_LIMIT } from '../../utils/astronomy/starCatalog';
+import { getGMSTDeg } from '../../utils/astronomy/celestialCoords';
+import { PLANETS_METADATA, getPlanetEquatorialCoord, type PlanetKey } from '../../utils/astronomy/celestialPlanets';
+import { galacticToEquatorial, foldLongitude } from '../../utils/astronomy/galacticCoords';
 
 const BAND_RADIUS = 468;
 const STAR_RADIUS = 470;

@@ -13,13 +13,13 @@ import { AstroForecastBanner } from '../AstroCamera/AstroForecastBanner';
 import { TimelapsePanel } from '../AstroCamera/TimelapsePanel';
 import { MiniFilterRingIcon } from '../AstroCamera/CameraLensZoomSection';
 import { space, type } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
-import type { AstroWindowAnalysis } from '../../utils/astroForecast';
-import type { AstroSettingsState, AstroShotSummary } from '../../utils/astroCameraUi';
-import type { ExposureAdvice, PhotoWbPreset } from '../../utils/exposureAdvice';
-import type { TimelapsePlan } from '../../utils/timelapsePlan';
+import type { AstroWindowAnalysis } from '../../utils/astronomy/astroForecast';
+import type { AstroSettingsState, AstroShotSummary } from '../../utils/photo/astroCameraUi';
+import type { ExposureAdvice, PhotoWbPreset } from '../../utils/photo/exposureAdvice';
+import type { TimelapsePlan } from '../../utils/photo/timelapsePlan';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import {
   createDefaultGearBag,

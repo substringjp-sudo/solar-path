@@ -1,5 +1,5 @@
 /**
- * §159 구름 종류 규칙(`src/utils/cloudGenusForecast.ts`) — 2차 자(RULER-genus2)가 고친 ns 조건 합격 판정. esbuild 로 순수 모듈만 묶음.
+ * §159 구름 종류 규칙(`src/utils/weather/cloudGenusForecast.ts`) — 2차 자(RULER-genus2)가 고친 ns 조건 합격 판정. esbuild 로 순수 모듈만 묶음.
  *   node tools/shader-preview/verify-genus-rule.js
  *  [1] 가랑비 0.1 mm · 저층 24 % → ns 가 아님(sc). 0.5 mm · 저층 24 % → 아직 ns 아님(덮개가 아님). 0.5 mm · 저층 90 % → ns.
  *  [2] 강수 0 → 저층 규칙 그대로(두께 0.6 km 이상·낮·운량 55 % 미만 → cu, 덮개 → sc).
@@ -13,7 +13,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
 (async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'genus-'));
   const out = path.join(outDir, 'genus.mjs');
-  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/cloudGenusForecast.ts'), '--bundle', '--format=esm', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
+  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/weather/cloudGenusForecast.ts'), '--bundle', '--format=esm', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
   const G = await import('file://' + out);
   // 저층 덱: 900~1900 m 에 운량(두께 ≈ 1 km) — 적운 판정이 가능한 단면
   const deck = (c) => [[600, 0], [900, c], [1200, c], [1500, c], [1900, c], [2300, 0], [3000, 0], [4500, 0], [5500, 0], [7000, 0], [9000, 0]].map(([heightM, coverPct]) => ({ heightM, coverPct }));

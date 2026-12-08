@@ -41,11 +41,11 @@ import { createHash } from 'node:crypto';
 import { Texture, Vector2, Vector3 } from 'three';
 import { Ellipsoid, Geodetic, radians } from '@takram/three-geospatial';
 import { getAltitudeCorrectionOffset } from '@takram/three-atmosphere';
-import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from '${ROOT}/src/components/VolumetricProbe/volumetricScene';
-import * as TA from '${ROOT}/src/components/VolumetricProbe/tsunAtlas';
-import * as TF from '${ROOT}/src/components/VolumetricProbe/tsunFixture';
+import { createVolumetricScene, DEFAULT_VOLUMETRIC_OPTIONS } from '${ROOT}/src/engine/volumetric/volumetricScene';
+import * as TA from '${ROOT}/src/engine/volumetric/tsunAtlas';
+import * as TF from '${ROOT}/src/engine/volumetric/tsunFixture';
 import * as TB from '${ROOT}/tools/genus-ruler/tsun/tsun-build';
-import { TSUN_SLICE_HF, ARCH_GL2, installTsunShader } from '${ROOT}/src/components/VolumetricProbe/cloudTsunShader';
+import { TSUN_SLICE_HF, ARCH_GL2, installTsunShader } from '${ROOT}/tools/legacy/cloudTsunShader';
 installTsunShader();   // §179 검토 반영(회귀 1): 셰이더 글자는 하네스·시험만 검
 
 const cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));

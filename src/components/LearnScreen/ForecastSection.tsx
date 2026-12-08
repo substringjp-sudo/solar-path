@@ -11,17 +11,17 @@ import { ActivityIndicator, Switch, Text, View } from 'react-native';
 import { RotateCw, Sunrise, Sunset } from 'lucide-react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
 import { localHHMM, verdictColor, verdictWord } from '../SunsetSimulation/PredictionCard';
-import type { ForecastDay } from '../../utils/sunForecast';
-import type { CloudPathData } from '../../utils/weather';
+import type { ForecastDay } from '../../utils/weather/sunForecast';
+import type { CloudPathData } from '../../utils/weather/weather';
 import type { ForecastLoadState } from '../../hooks/useForecastDays';
-import type { AccuracyTier } from '../../utils/timeBar';
-import { sameNoon, type LearnPick } from '../../utils/learnSections';
-import { buildCalendarDays, type CalendarDayCell } from '../../utils/learnNoteData';
+import type { AccuracyTier } from '../../utils/ui/timeBar';
+import { sameNoon, type LearnPick } from '../../utils/ui/learnSections';
+import { buildCalendarDays, type CalendarDayCell } from '../../utils/ui/learnNoteData';
 import { Fold } from './Collapsible';
 
 interface Props {

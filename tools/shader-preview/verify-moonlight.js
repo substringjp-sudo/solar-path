@@ -1,5 +1,5 @@
 /**
- * **달빛 → 한계등급** 합격 판정 — `src/utils/moonlight.ts`.
+ * **달빛 → 한계등급** 합격 판정 — `src/utils/astronomy/moonlight.ts`.
  *
  * 픽셀이 없는 순수 계산이라 stage-node 산출물을 바로 require 합니다.
  *
@@ -13,7 +13,7 @@ const fs = require('fs');
 const OUT = '/tmp/moonbuild';
 fs.rmSync(OUT, { recursive: true, force: true });
 execFileSync('npx', ['tsc', '--module', 'commonjs', '--target', 'es2020',
-  '--moduleResolution', 'node', '--outDir', OUT, 'src/utils/moonlight.ts'],
+  '--moduleResolution', 'node', '--outDir', OUT, 'src/utils/astronomy/moonlight.ts'],
   { cwd: '/home/user/solar-path', stdio: 'pipe' });
 const M = require(`${OUT}/moonlight.js`);
 

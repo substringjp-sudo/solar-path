@@ -10,7 +10,7 @@ import { glassTextShadow } from '../glass/GlassSurface';
 import { ValueDialStrip } from '../glass/ValueDialStrip';
 import { TEXT } from '../../theme/glassTokens';
 import { mono } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
 import {
   ASTRO_DURATION_CHIPS_SEC,
@@ -21,7 +21,7 @@ import {
   nextCountdown,
   type AstroSettingsState,
   type AstroShotSummary,
-} from '../../utils/astroCameraUi';
+} from '../../utils/photo/astroCameraUi';
 
 const SUB_EXPOSURE_STEPS_SEC = [1, 2, 3, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30] as const;
 

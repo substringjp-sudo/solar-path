@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { DeviceMotion, Magnetometer } from 'expo-sensors';
 import * as Location from 'expo-location';
-import { poseFromRotation, compassToCameraHeading, type DevicePose } from '../utils/devicePose';
-import { createHeadingFusion, type HeadingFusionStatus } from '../utils/headingFusion';
-import { t, type Language } from '../utils/i18n';
+import { poseFromRotation, compassToCameraHeading, type DevicePose } from '../utils/photo/devicePose';
+import { createHeadingFusion, type HeadingFusionStatus } from '../utils/photo/headingFusion';
+import { t, type Language } from '../utils/ui/i18n';
 
 interface OneEuroSensorState {
   prevAzX: number;

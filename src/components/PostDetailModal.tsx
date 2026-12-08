@@ -23,15 +23,15 @@ import {
   Instagram, AtSign, MessageCircle, Facebook, Ellipsis } from 'lucide-react-native';
 import { MyPhoto, useCelestialStore } from '../store/useCelestialStore';
 import { auth } from '../config/firebase';
-import { shareToSns, SnsPlatform } from '../utils/snsShare';
-import { L3 } from '../utils/i18n';
+import { shareToSns, SnsPlatform } from '../utils/ui/snsShare';
+import { L3 } from '../utils/ui/i18n';
 import { color, radius, mono } from '../theme/tokens';
 import { PressScale } from './ui';
 import { CompareChips } from './CompareChips';
 import { ResultCompare } from './ResultCompare';
-import { sunFractionInPhoto } from '../utils/resultCompare';
-import { DEFAULT_SENSOR_SHORT_FOV_DEG } from '../utils/cameraOverlay';
-import { mergeCompare } from '../utils/recordCompare';
+import { sunFractionInPhoto } from '../utils/photo/resultCompare';
+import { DEFAULT_SENSOR_SHORT_FOV_DEG } from '../utils/photo/cameraOverlay';
+import { mergeCompare } from '../utils/photo/recordCompare';
 import { reportPhoto, REPORT_REASONS, type ReportReason } from '../utils/reportContent';
 import { RING } from '../theme/glassTokens';
 

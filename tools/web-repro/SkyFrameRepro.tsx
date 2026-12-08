@@ -14,7 +14,7 @@ import { ToggleRow, ToggleSwitch } from '../../src/components/ui/SettingsKit';
 import { GenericSlider } from '../../src/components/GenericSlider';
 import { OVERLAY_THEME } from '../../src/theme/useTheme';
 import { useCelestialStore } from '../../src/store/useCelestialStore';
-import type { ModeSwitch } from '../../src/utils/modeStrip';
+import type { ModeSwitch } from '../../src/utils/ui/modeStrip';
 
 const SKY: Record<string, string> = {
   haze: 'linear-gradient(180deg, #b8c0d6 0%, #d9dde6 45%, #e9e2d6 60%, #e9e2d6 100%)',

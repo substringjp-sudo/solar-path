@@ -1,9 +1,9 @@
 /**
  * TerrainFieldShaders.ts — 지형 높이장(정점 · 프래그먼트 · 산 능선 · 그림자 사전 굽기) GLSL 셰이더 모듈.
  */
-import { DEM_GLSL, demGlsl } from '../../utils/demTiles';
-import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/atmosphere';
-import { CLOUD_SHADOW_GLSL } from '../../utils/cloudShadowMap';
+import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
+import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
+import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, TERRAIN_NOISE_GLSL } from './groundProjection';

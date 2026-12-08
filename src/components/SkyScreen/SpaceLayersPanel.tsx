@@ -7,7 +7,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { SectionLabel, ToggleRow } from '../ui/SettingsKit';
 import { Sunrise, Clock, MapPin, Wind, Cloud, Sparkles, CloudSun, type LucideIcon } from 'lucide-react-native';
 import { useCelestialStore, type SpaceLayers } from '../../store/useCelestialStore';
-import { L3 } from '../../utils/i18n';
+import { L3 } from '../../utils/ui/i18n';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 
 type Lang = 'ko' | 'en' | 'ja';

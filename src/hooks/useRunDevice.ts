@@ -3,7 +3,7 @@
  * 끝나면(running 거짓) 모두 되돌립니다. 부품이 없으면 조용히 건너뜁니다(`utils/runDevice.ts`).
  */
 import { useEffect, useState } from 'react';
-import { readBattery, setKeepAwake, setScreenDim, type BatteryStatus } from '../utils/runDevice';
+import { readBattery, setKeepAwake, setScreenDim, type BatteryStatus } from '../utils/photo/runDevice';
 
 export const BATTERY_POLL_MS = 30_000;
 

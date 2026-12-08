@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 import SunCalc from 'suncalc';
-import { type HeightSampler, type PickedTarget } from '../../utils/demPick';
-import { makeDemSampler } from '../../utils/demSampler';
-import { type DemPatch } from '../../utils/demTiles';
-import { buildMergedBuildingGeometry, type BuildingMeshData } from '../../utils/buildingTiles';
-import { picksToElements, concatBuildingMeshData, type FarTileData } from '../../utils/farBuildingsLoad';
-import { FAR_OUTER_M } from '../../utils/farBuildings';
-import { flattenDemPatchUnderBuildings, flattenDemPatchUnderBuildingsAsync, type BuildingCover } from '../../utils/demBuildingFlatten';
-import { getPlanetEquatorialCoord, PlanetKey } from '../../utils/celestialPlanets';
-import { skyRadiance, beamAtAltitude, angularSeparationDeg, moonLight, type AtmosphereParams } from '../../utils/atmosphere';
-import { getApparentAltitude } from '../../utils/sunsetPhysics';
+import { type HeightSampler, type PickedTarget } from '../../utils/terrain/demPick';
+import { makeDemSampler } from '../../utils/terrain/demSampler';
+import { type DemPatch } from '../../utils/terrain/demTiles';
+import { buildMergedBuildingGeometry, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
+import { picksToElements, concatBuildingMeshData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import { FAR_OUTER_M } from '../../utils/buildings/farBuildings';
+import { flattenDemPatchUnderBuildings, flattenDemPatchUnderBuildingsAsync, type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
+import { getPlanetEquatorialCoord, PlanetKey } from '../../utils/astronomy/celestialPlanets';
+import { skyRadiance, beamAtAltitude, angularSeparationDeg, moonLight, type AtmosphereParams } from '../../utils/weather/atmosphere';
+import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { seaHorizonDipDeg } from './TerrainRing';
-import { terrainHorizonDegAtAz, isSunVisibleAboveHorizon } from '../../utils/terrainPick';
-import { planetLabelVisible, moonLabelVisible, milkyWayLabelVisible } from '../../utils/labelVisibility';
-import { L3, type Language } from '../../utils/i18n';
+import { terrainHorizonDegAtAz, isSunVisibleAboveHorizon } from '../../utils/terrain/terrainPick';
+import { planetLabelVisible, moonLabelVisible, milkyWayLabelVisible } from '../../utils/ui/labelVisibility';
+import { L3, type Language } from '../../utils/ui/i18n';
 
 export interface LayerState {
   labels: boolean;
@@ -198,7 +198,17 @@ export function sceneHeightSampler(renderer: THREE.WebGLRenderer, patch: DemPatc
   const fine = makeDemSampler(renderer, patch);
   const far = farPatch ? makeDemSampler(renderer, farPatch) : null;
   if (!fine && !far) return null;
-  return (e, s) => fine?.(e, s) ?? far?.(e, s) ?? null;
+  const fn = ((e, s) => fine?.(e, s) ?? far?.(e, s) ?? null) as HeightSampler & {
+    __demNative?: {
+      fine?: ReturnType<typeof makeDemSampler> extends infer T ? T extends { __demNative?: { fine?: infer F } } ? F : never : never;
+      far?: ReturnType<typeof makeDemSampler> extends infer T ? T extends { __demNative?: { fine?: infer F } } ? F : never : never;
+    };
+  };
+  fn.__demNative = {
+    fine: fine?.__demNative?.fine ?? null,
+    far: far?.__demNative?.fine ?? null,
+  };
+  return fn;
 }
 
 export function mergeBuildings(near: BuildingMeshData | null, farTiles: Map<string, FarTileData>, lat: number, lng: number): BuildingMeshData | null {

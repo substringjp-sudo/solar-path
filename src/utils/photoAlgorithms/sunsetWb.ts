@@ -8,7 +8,7 @@
  *    색도를 기준(Prior)으로 삼아 AWB 과보정을 되돌리는 3×3 색 보정 행렬과 1D 톤 LUT를
  *    네이티브 카메라/셰이더 파이프라인에 넘깁니다.
  */
-import type { Mat3 } from '../astroStackMath';
+import type { Mat3 } from '../photo/astroStackMath';
 
 export interface SkyChromaticityInput {
   /** 태양 고도각(도). -6°(시민박명) ~ +90°(천정). */

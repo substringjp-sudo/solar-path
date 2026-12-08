@@ -13,7 +13,7 @@ let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fail++; console.log('  FAIL: ' + l); } };
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'interp-v-'));
 const entry = path.join(work, 'e.ts'), out = path.join(work, 'e.cjs');
-fs.writeFileSync(entry, `import * as W from ${JSON.stringify(path.join(ROOT, 'src/utils/weather.ts'))}; (globalThis as any).__W = W;`);
+fs.writeFileSync(entry, `import * as W from ${JSON.stringify(path.join(ROOT, 'src/utils/weather/weather.ts'))}; (globalThis as any).__W = W;`);
 execFileSync('npx', ['esbuild', entry, '--bundle', '--platform=node', '--format=cjs', '--define:__DEV__=false', `--outfile=${out}`, '--log-level=error',
   `--alias:@react-native-async-storage/async-storage=${path.join(ROOT, 'tools/genus-ruler/shape/async-storage-stub.js')}`], { cwd: ROOT, stdio: 'inherit' });
 require(out);

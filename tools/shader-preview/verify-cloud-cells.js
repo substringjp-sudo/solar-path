@@ -27,8 +27,8 @@ function build() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-cells-v-'));
   const entry = path.join(work, 'runner.ts'), stub = path.join(work, 'rn-stub.js'), bundle = path.join(work, 'runner.cjs');
   fs.writeFileSync(stub, 'module.exports = { Platform: { OS: "web" }, Asset: { fromModule: () => ({ downloadAsync: async () => {} }) } };');
-  fs.writeFileSync(entry, `import * as C from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudCells.ts'))};
-    import { makeGenusWeather, mergeFlowOpts, planFlowScene } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'))};
+  fs.writeFileSync(entry, `import * as C from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudCells.ts'))};
+    import { makeGenusWeather, mergeFlowOpts, planFlowScene } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'))};
     (globalThis as any).__CC = { C, makeGenusWeather, mergeFlowOpts, planFlowScene };`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', '--loader:.png=empty',
     `--alias:react-native=${stub}`, `--alias:expo-asset=${stub}`, `--outfile=${bundle}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
@@ -110,9 +110,9 @@ function build() {
 
   console.log('\n[7] 셰이더 · 연결');
   {
-    const cells = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/cloudCells.ts'), 'utf8');
-    const flow = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/cloudFlowShader.ts'), 'utf8');
-    const vs = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/volumetricScene.ts'), 'utf8');
+    const cells = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudCells.ts'), 'utf8');
+    const flow = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudFlowShader.ts'), 'utf8');
+    const vs = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
     const anchor = "vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), localWeather);";
     ok(cells.includes(anchor) && flow.includes(anchor), '앵커(바닥 올리기 문장)가 흐름 패치와 세포 패치에 같은 글자로 있음');
     ok(/'    localWeather = mix\(localWeather, cV, cellAmp\);',\s*'  }',\s*ANCHOR,/.test(cells), '세포 블록이 앵커 바로 앞에 들어감');

@@ -1,5 +1,5 @@
 /**
- * **대기 흡수·경로** 합격 판정 (`src/utils/atmosphere.ts`, `sunsetPhysics.ts`).
+ * **대기 흡수·경로** 합격 판정 (`src/utils/weather/atmosphere.ts`, `sunsetPhysics.ts`).
  *
  * 브라우저를 안 씁니다 — 여기서 재는 것은 렌더가 아니라 **복사휘도 자체**라,
  * 톤매핑과 노출을 거치기 전 값을 그대로 봅니다. 화면으로만 재면 색이

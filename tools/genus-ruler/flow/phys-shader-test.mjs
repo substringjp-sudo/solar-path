@@ -14,13 +14,13 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
 const baseRef = process.argv.includes('--base') ? process.argv[process.argv.indexOf('--base') + 1] : 'dbd7fea';
-const SRC = path.join(ROOT, 'src/components/VolumetricProbe');
+const SRC = path.join(ROOT, 'src/engine/volumetric');
 const OUT = path.join(ROOT, '.harness/shader-id');
 const OLD = path.join(OUT, 'old');
 fs.mkdirSync(OLD, { recursive: true });
 // 기준 커밋의 두 파일을 가져와, 형제 모듈(cloudFlow 등)은 지금 것을 절대 경로로, 서로는 old/ 안에서 참조
 for (const f of ['cloudGenus.ts', 'cloudFlowShader.ts']) {
-  let t = execFileSync('git', ['show', `${baseRef}:src/components/VolumetricProbe/${f}`], { cwd: ROOT, encoding: 'utf8' });
+  let t = execFileSync('git', ['show', `${baseRef}:src/engine/volumetric/${f}`], { cwd: ROOT, encoding: 'utf8' });
   t = t.replace(/from '\.\/(cloudGenus|cloudFlowShader)'/g, "from './$1'").replace(/from '\.\/(?!cloudGenus'|cloudFlowShader')/g, `from '${SRC}/`);
   fs.writeFileSync(path.join(OLD, f), t);
 }

@@ -44,7 +44,7 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
   const sky = read('src', 'components', 'SkyScreen', 'SkyScreen.tsx');
   const hook = read('src', 'hooks', 'useJoystickDriver.ts');
   const scene = read('src', 'components', 'SkyScene3D', 'SkyScene3D.tsx');
-  const tiles = read('src', 'utils', 'buildingTiles.ts');
+  const tiles = read('src', 'utils', 'buildings', 'buildingTiles.ts');
   const harness = read('tools', 'web-repro', 'App.tsx');
 
   console.log('\n[1] 모드 칩');
@@ -74,7 +74,7 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
   const files = [];
   const walk = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, n.name); if (n.isDirectory()) walk(f); else if (/\.(tsx?|js)$/.test(n.name)) files.push(f); } };
   walk(path.join(REPO_ROOT, 'src'));
-  const uniqHits = files.filter(f => !f.endsWith(path.join('utils', 'joystickMotion.ts')) && uniq.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(REPO_ROOT, f));
+  const uniqHits = files.filter(f => !f.endsWith(path.join('utils', 'ui', 'joystickMotion.ts')) && uniq.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(REPO_ROOT, f));
   const stickBlock = (dials.match(/export const MoveStick[\s\S]*?\n\};/) || [''])[0];
   const commonHits = [['SandboxPanel.tsx', panel], ['SkyScreen.tsx', sky], ['MoveStick(SandboxDials.tsx)', stickBlock], ['tools/web-repro/App.tsx', harness], ['useJoystickDriver.ts', hook]].filter(([, t]) => common.test(t)).map(([n]) => n);
   ok(uniqHits.length === 0 && !uniq.test(harness), `예전 조이스틱에만 있던 이름이 src/ 전체와 하네스에 없다${uniqHits.length ? ' — 남은 곳: ' + uniqHits.join(', ') : ''}`);

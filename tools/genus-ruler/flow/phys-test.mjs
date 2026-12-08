@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * phys-test.mjs — §136 구름 미세물리(`src/components/VolumetricProbe/cloudPhysics.ts`) 단위 테스트. three.js 없이 묶어 돌립니다.
+ * phys-test.mjs — §136 구름 미세물리(`src/engine/volumetric/cloudPhysics.ts`) 단위 테스트. three.js 없이 묶어 돌립니다.
  *   node tools/genus-ruler/flow/phys-test.mjs
  * 검사: 포화수증기압·습윤단열 감률·응결률·응결고도·단열 LWC·유효 반지름·소광의 교과서 값, h^(2/3) 단면 맞춤, 얼음 비율,
  * 열역학 보간·물러남, 종류별 광학두께가 문헌 범위(TAU_RANGE) 안(표준대기 + 서울 10월 단면), 종류 순서(권운 < 고적운 < 층적운 < 적운).
@@ -16,13 +16,13 @@ const ROOT = path.resolve(HERE, '../../..');
 const OUT = process.argv.find(a => a.startsWith('--out='))?.slice(6) ?? path.join(ROOT, '.harness/phys-test');
 fs.mkdirSync(OUT, { recursive: true });
 const BUNDLE = path.join(OUT, 'cloudPhysics.cjs');
-execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/cloudPhysics.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/cloudPhysics.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
 if (/require\(["']three["']\)/.test(fs.readFileSync(BUNDLE, 'utf8'))) throw new Error('cloudPhysics.ts must stay pure (no three.js)');
 const require = createRequire(import.meta.url);
 const P = require(BUNDLE);
 // 렌더 봉투(종류 손잡이) — 앱의 GENUS 표를 그대로 가져옵니다(three.js 포함 묶음, 표만 씀).
 const GB = path.join(OUT, 'cloudGenus.cjs');
-execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${GB}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'), '--bundle', '--format=cjs', '--platform=node', `--outfile=${GB}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
 const CG = require(GB);
 const envOf = g => CG.genusEnvelope({ genus: g, cover: 0.5 });
 
@@ -147,7 +147,7 @@ for (const [g, [, H]] of Object.entries(SCENES)) {
 // 7 liveScene 배선 — 예보 단면 → 열역학 입력, 적운류만 응결고도 밑면(physBaseKm)
 {
   const LB = path.join(OUT, 'liveScene.cjs');
-  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/liveScene.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--outfile=${LB}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/liveScene.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--outfile=${LB}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
   const LS = require(LB);
   const PL = [1000, 975, 950, 925, 900, 850, 800, 750, 700, 600, 500, 400, 300, 250, 200];
   const zs = [110, 330, 540, 760, 990, 1460, 1950, 2470, 3010, 4200, 5600, 7200, 9200, 10400, 11800];

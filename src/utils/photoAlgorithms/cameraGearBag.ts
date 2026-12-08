@@ -1,7 +1,7 @@
 /**
  * cameraGearBag.ts — 촬영 화면 '가상 광학 가방' 상태, 프리셋 및 요약 라벨 정의.
  */
-import { L3, type Language } from '../i18n';
+import { L3, type Language } from '../ui/i18n';
 import type { MonochromeOpticalFilter } from './opticalFilters';
 
 export type OpticalLensMount = 'standard' | 'scheimpflug' | 'dolly' | 'anamorphic';

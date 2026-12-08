@@ -4,10 +4,10 @@ import Svg, { Circle, Line, Polyline } from 'react-native-svg';
 import { Check, Target, Vibrate, VolumeX, X } from 'lucide-react-native';
 import { color, radius, space, type } from '../../theme/tokens';
 import { PressScale } from '../ui';
-import { L3, type Language } from '../../utils/i18n';
-import type { Attitude } from '../../utils/arVision';
-import { projectAzAlt, type PreviewOptics } from '../../utils/cameraOverlay';
-import type { DirectionGuideState, DirectionTarget } from '../../utils/astroCameraUi';
+import { L3, type Language } from '../../utils/ui/i18n';
+import type { Attitude } from '../../utils/photo/arVision';
+import { projectAzAlt, type PreviewOptics } from '../../utils/photo/cameraOverlay';
+import type { DirectionGuideState, DirectionTarget } from '../../utils/photo/astroCameraUi';
 
 interface DirectionGuideOverlayProps {
   target: DirectionTarget;

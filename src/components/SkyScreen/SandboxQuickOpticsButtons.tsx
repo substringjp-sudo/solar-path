@@ -25,7 +25,7 @@ import {
 import { GlassSurface } from '../glass/GlassSurface';
 import { MiniFilterRingIcon, MiniLensBarrelIcon } from '../AstroCamera/CameraLensZoomSection';
 import { color as DARK, mono } from '../../theme/tokens';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import {
   toggleFrontFilter,
   type CameraGearBagState,

@@ -19,7 +19,7 @@ const APP = path.join(PREVIEW, 'app');
 
 const ENTRIES = [
   'src/utils/math.ts',
-  'src/utils/galacticCoords.ts',
+  'src/utils/astronomy/galacticCoords.ts',
   'src/components/SkyScene3D/StarField.ts',
   'src/components/SkyScene3D/MilkyWayBand.ts',
   'src/components/SkyScene3D/CelestialPathMesh.ts',
@@ -45,8 +45,8 @@ const ENTRIES = [
   'src/components/SkyScene3D/TerrainField.ts',
   'src/components/SkyScene3D/BuildingField.ts',
   'src/components/SkyScene3D/SeaPlane.ts',
-  'src/utils/mvtTiles.ts',
-  'src/utils/buildingTiles.ts',
+  'src/utils/buildings/mvtTiles.ts',
+  'src/utils/buildings/buildingTiles.ts',
   // 박명광선 습작이 씁니다 — 광선의 원천(태양 원반)과, 끌려오면 안 되는
   // 밝은 것(달)이 화면에 없으면 무엇을 재는지 알 수 없습니다.
   'src/components/SkyScene3D/SunMesh.ts',
@@ -54,153 +54,153 @@ const ENTRIES = [
   // 2D 수역 마스크. main 이 지면 셰이더를 uWaterTex2D 로 바꾸면서 필요해졌는데
   // 여기 목록에 안 들어와 있었습니다 — 그래서 물 하네스가 낡은 1D 텍스처를
   // 계속 쓰고 있었습니다.
-  'src/utils/waterMask.ts',
+  'src/utils/terrain/waterMask.ts',
   // DEM 타일 (해안선 계획 1단계)
-  'src/utils/demTiles.ts',
+  'src/utils/terrain/demTiles.ts',
   // 지형이 눈을 따라가는 기하(눈의 블록 안 타일 좌표 · 블록이 덮는가) — verify-eye-follow.js
-  'src/utils/demGeometry.ts',
-  'src/utils/geoMove.ts',
+  'src/utils/terrain/demGeometry.ts',
+  'src/utils/terrain/geoMove.ts',
   // 지형 평탄화(건물 발자국 바닥 · 강 수면) — verify-dem-flatten.js
-  'src/utils/demBuildingFlatten.ts',
+  'src/utils/terrain/demBuildingFlatten.ts',
   // AR 방위각 ↔ 화소 사상. 나침반 눈금자와 시뮬레이터가 **같은 함수**를
   // 쓰게 하려고 뽑아낸 것이라, 하네스도 베끼지 말고 이것을 임포트합니다.
-  'src/utils/arProjection.ts',
-  'src/utils/modelBlend.ts',
+  'src/utils/photo/arProjection.ts',
+  'src/utils/weather/modelBlend.ts',
   'src/utils/localDate.ts',
-  'src/utils/devicePose.ts',
-  'src/utils/terrainPick.ts',
-  'src/utils/cloudProfile.ts',
+  'src/utils/photo/devicePose.ts',
+  'src/utils/terrain/terrainPick.ts',
+  'src/utils/weather/cloudProfile.ts',
   // 스치는 햇빛 광선 적분(§106). 구름 슬랩이 임포트하지만, 판정이 따로 부르므로 명시합니다.
-  'src/utils/grazingRay.ts',
-  'src/utils/simReport.ts',
-  'src/utils/weatherCacheKey.ts',
-  'src/utils/satelliteBias.ts',
-  'src/utils/solarGeometry.ts',
+  'src/utils/weather/grazingRay.ts',
+  'src/utils/ui/simReport.ts',
+  'src/utils/weather/weatherCacheKey.ts',
+  'src/utils/weather/satelliteBias.ts',
+  'src/utils/astronomy/solarGeometry.ts',
   // 앱의 태양력 — 판정(verify-solar-position)이 PyEphem 표에 대어 봅니다.
-  'src/utils/solarPosition.ts',
+  'src/utils/astronomy/solarPosition.ts',
   // 정밀한 달 위치(Meeus 47 장)와 해·달 걸기 탐색 — 판정이 astronomy-engine 표에 대어 봅니다
   // (verify-moon-position.js · verify-align-search.js).
-  'src/utils/moonPosition.ts',
+  'src/utils/astronomy/moonPosition.ts',
   // 월식(접촉 시각 · 크기) — verify-lunar-eclipse.js
-  'src/utils/lunarEclipse.ts',
-  'src/utils/eclipsePlan.ts',
-  'src/utils/eclipseEvent.ts',
+  'src/utils/astronomy/lunarEclipse.ts',
+  'src/utils/astronomy/eclipsePlan.ts',
+  'src/utils/astronomy/eclipseEvent.ts',
   // 카메라 노출 추천 칸 · 자동 시작 카운트다운 — verify-exposure-advice.js
-  'src/utils/exposureAdvice.ts',
-  'src/utils/autoStart.ts',
-  'src/utils/horizon.ts',
-  'src/utils/refractionK.ts',
-  'src/utils/mp4Plan.ts',
+  'src/utils/photo/exposureAdvice.ts',
+  'src/utils/ui/autoStart.ts',
+  'src/utils/terrain/horizon.ts',
+  'tools/legacy/refractionK.ts',
+  'tools/legacy/mp4Plan.ts',
   // 지형에 가린 일출·일몰(해 뜨는 시각 계산 과정) — verify-terrain-sun.js
-  'src/utils/terrainSun.ts',
-  'src/utils/calcSteps.ts',
+  'src/utils/terrain/terrainSun.ts',
+  'src/utils/ui/calcSteps.ts',
   // 점수 · 한계등급 가감 막대 — verify-score-waterfall.js
-  'src/utils/scoreWaterfall.ts',
+  'src/utils/ui/scoreWaterfall.ts',
   // 저장 계층(지연 · 중복 쓰기 생략) — verify-startup-trim.js
   'src/utils/debouncedPersist.ts',
   'src/utils/xorHex.ts',
-  'src/utils/startupTrace.ts',
+  'src/utils/perf/startupTrace.ts',
   // 선택 시각 해설 · 이어서 발생할 이벤트 문구 — verify-briefing-text.js
-  'src/utils/timeBriefing.ts',
+  'src/utils/ui/timeBriefing.ts',
   // 학습 페이지(02 학습)의 접는 규칙 · 고른 날 · 줄 누름 연결 — verify-learn-sections.js
-  'src/utils/learnSections.ts',
-  'src/utils/calcTopic.ts',
+  'src/utils/ui/learnSections.ts',
+  'src/utils/ui/calcTopic.ts',
   // 학습 페이지 "오늘" 구역의 시간대별 점수 — verify-day-score-series.js
-  'src/utils/dayScoreSeries.ts',
+  'src/utils/ui/dayScoreSeries.ts',
   // 01 하늘의 시간대별 점수 그래프(창 · 표본 · 경로 · 눈금) — verify-score-series.js
-  'src/utils/scoreSeries.ts',
-  'src/utils/alignSearch.ts',
+  'src/utils/ui/scoreSeries.ts',
+  'src/utils/astronomy/alignSearch.ts',
   // 고른 대상을 위경도로 기억했다가 새 눈 기준으로 다시 만들기(저장한 장면 열기) — verify-picked-target.js
-  'src/utils/pickedTarget.ts',
+  'src/utils/terrain/pickedTarget.ts',
   // 저장한 장면(이름 · 요약 글 · 목록 · 저장소에서 읽기 · 고른 대상 오가기) — verify-saved-scenes.js
-  'src/utils/savedScenes.ts',
-  'src/utils/geoMove.ts',
-  'src/utils/sunsetPhysics.ts',
+  'src/utils/ui/savedScenes.ts',
+  'src/utils/terrain/geoMove.ts',
+  'src/utils/weather/sunsetPhysics.ts',
   // 먼 건물 가시성(지평선 프로필 · 타일 · 건물 고르기) — verify-far-buildings.js 가 합성 산으로 판정합니다.
-  'src/utils/farBuildings.ts',
-  'src/utils/farBuildingsLoad.ts',
-  'src/utils/demPick.ts',
+  'src/utils/buildings/farBuildings.ts',
+  'src/utils/buildings/farBuildingsLoad.ts',
+  'src/utils/terrain/demPick.ts',
   // 별 보기 조건(한계등급) — verify-star-visibility.js
-  'src/utils/starVisibility.ts',
-  'src/utils/starTonight.ts',
+  'src/utils/astronomy/starVisibility.ts',
+  'src/utils/astronomy/starTonight.ts',
   // 건물 고르기(눈에서 쏜 시선이 처음 닿는 건물, 꼭대기 붙이기)와 지형·건물을 아우른 고르기 — verify-building-pick.js
-  'src/utils/buildingPick.ts',
-  'src/utils/pickTarget.ts',
-  'src/utils/cloudRadar.ts',
+  'src/utils/buildings/buildingPick.ts',
+  'src/utils/terrain/pickTarget.ts',
+  'src/utils/weather/cloudRadar.ts',
   // 하늘 시트의 추천·일반 이벤트(점검 2026-09-29) — 판정이 불러 씁니다.
-  'src/utils/skyEvents.ts',
+  'src/utils/astronomy/skyEvents.ts',
   // 3D 라벨의 맨눈 가시성(2026-09-30) · 알림 계획 — 판정이 불러 씁니다.
-  'src/utils/labelVisibility.ts',
-  'src/utils/notificationPlan.ts',
-  'src/utils/airQuality.ts',
-  'src/utils/cloudMatrix.ts',
-  'src/utils/mapProjection.ts',
+  'src/utils/ui/labelVisibility.ts',
+  'src/utils/ui/notificationPlan.ts',
+  'src/utils/weather/airQuality.ts',
+  'src/utils/weather/cloudMatrix.ts',
+  'src/utils/terrain/mapProjection.ts',
   // 하늘 → 지도 → 구 줌의 한 줄 축척(verify-zoom-continuum.js).
-  'src/utils/zoomContinuum.ts',
+  'src/utils/ui/zoomContinuum.ts',
   'src/utils/cachePolicy.ts',
-  'src/utils/cloudDeck.ts',
+  'tools/legacy/cloudDeck.ts',
   // 샌드박스 세로 막대(높이·줌)와 이동 조이스틱 계산 — verify-sandbox-dials.js
-  'src/utils/sandboxDials.ts',
+  'src/utils/ui/sandboxDials.ts',
   // 연속 이동 조이스틱의 이동 엔진(속도 곡선 · 부드러운 가감속 · 시선 기준 회전) — verify-joystick-motion.js
-  'src/utils/joystickMotion.ts',
+  'src/utils/ui/joystickMotion.ts',
   // 연속 이동 조이스틱의 구동기(프레임 이어 붙이기 · 멈춘 뒤 한 번 확정)와 건물 받기 진행 막대 — verify-joystick-driver.js
-  'src/utils/joystickDriver.ts',
-  'src/utils/loadProgress.ts',
+  'src/utils/ui/joystickDriver.ts',
+  'src/utils/perf/loadProgress.ts',
   // 비행 모드 눈 높이와 "여기로 가기" 부드러운 이동 — verify-fly-glide.js
-  'src/utils/flightAssist.ts',
+  'src/utils/ui/flightAssist.ts',
   // 촬영 모드 고르기(권하는 모드 · 줄 · 글) — verify-capture-mode.js
-  'src/utils/captureMode.ts',
+  'src/utils/photo/captureMode.ts',
   // 모드 줄(시뮬레이션 · 샌드박스 · 사진 · 천체 · 타임랩스) 고르기 · 밀기 · 가이드 넘기기 — verify-mode-strip.js
-  'src/utils/modeStrip.ts',
+  'src/utils/ui/modeStrip.ts',
   // 유리 재질 · 위아래 어두운 막 값과 글자 대비 계산 — verify-glass-tokens.js
   'src/theme/glassTokens.ts',
   // 앱 머리줄 유리 자리 · 재질 — verify-header-layout.js
-  'src/utils/headerLayout.ts',
+  'src/utils/ui/headerLayout.ts',
   // 시간 자(끌어서 시각 바꾸기 · 눈금 · 날짜 줄) — verify-time-ruler.js
-  'src/utils/timeRuler.ts',
+  'src/utils/ui/timeRuler.ts',
   // 타임랩스 예측 노출 곡선(해 고도 → 맑은 하늘 밝기 → 단 변화) — verify-exposure-curve.js
-  'src/utils/exposureCurve.ts',
+  'src/utils/photo/exposureCurve.ts',
   // 타임랩스 계획(간격 · 총 시간 · 영상 길이) — verify-timelapse-plan.js
-  'src/utils/timelapsePlan.ts',
+  'src/utils/photo/timelapsePlan.ts',
   // 촬영 중 카드(예측 대 실제 밝기 곡선 · 배터리 줄) — verify-run-card.js
-  'src/utils/runCurve.ts',
+  'src/utils/photo/runCurve.ts',
   // 머리줄 탭 이름 — verify-tab-labels.js
-  'src/utils/tabLabels.ts',
+  'tools/legacy/tabLabels.ts',
   // 접었다 펼치는 아래 막대의 단계 계산과 화면 요소 겹침 판정 — verify-dock-stages.js
-  'src/utils/dockStages.ts',
-  'src/utils/layoutOverlap.ts',
+  'src/utils/ui/dockStages.ts',
+  'tools/legacy/layoutOverlap.ts',
   // 03 기록의 종류 거르기 · 피드백 요약 — verify-record-compare.js
-  'src/utils/recordCompare.ts',
+  'src/utils/photo/recordCompare.ts',
   // 촬영 결과 비교(영역별 밝기 · 색 차이 줄, 나누는 위치, 그때 예보 한 줄) — verify-result-compare.js
-  'src/utils/resultCompare.ts',
+  'src/utils/photo/resultCompare.ts',
   // 자이로·자기 방위 융합. 화면·센서에서 떼어낸 순수 논리라 가짜 센서 열로
   // 판정할 수 있습니다 (verify-heading-fusion.js).
-  'src/utils/headingFusion.ts',
+  'src/utils/photo/headingFusion.ts',
   // 카메라 화면으로 AR 자세 보정(능선·해·달). 순수 논리라 합성 화면으로 판정합니다
   // (verify-ar-vision.js).
-  'src/utils/arVision.ts',
+  'src/utils/photo/arVision.ts',
   // 01 하늘의 쉬운 말(구름 한 줄 · 해 방향) — verify-sky-words.js
-  'src/utils/skyWords.ts',
-  'src/utils/demCpu.ts',
+  'src/utils/ui/skyWords.ts',
+  'src/utils/terrain/demCpu.ts',
   // 화면의 시각이 시계를 따라가는가(스토어의 시각 조각 + 1분 타이머·앱 복귀). 가짜 타이머로
   // 판정합니다(verify-live-clock.js).
-  'src/utils/liveClock.ts',
+  'src/utils/ui/liveClock.ts',
   // 하단 날짜·시간 막대 — 정확도 구간·데이터 기간·날짜 산술(verify-time-bar.js).
-  'src/utils/timeBar.ts',
-  'src/utils/dateSlider.ts',
+  'src/utils/ui/timeBar.ts',
+  'tools/legacy/dateSlider.ts',
   // 02 예보 — 16일 해 쪽 줄 자료로 날마다 일출 · 일몰 판정(verify-sun-forecast.js).
-  'src/utils/sunForecast.ts',
+  'src/utils/weather/sunForecast.ts',
   // 01 하늘의 "다가오는 좋은 순간" 카드 고르기 — verify-upcoming-moments.js
-  'src/utils/upcomingMoments.ts',
+  'src/utils/astronomy/upcomingMoments.ts',
   // 촬영 화면 전체 화면 — 미리보기 화각 · 해 경로 투영(verify-camera-overlay.js).
-  'src/utils/cameraOverlay.ts',
+  'src/utils/photo/cameraOverlay.ts',
   // 야간 장노출 예측 · 지구자전 역투영 정합 (verify-astro-forecast.js · verify-astro-stack.js).
-  'src/utils/astroForecast.ts',
-  'src/utils/astroStackMath.ts',
+  'src/utils/astronomy/astroForecast.ts',
+  'src/utils/photo/astroStackMath.ts',
   // 시간 슬라이더 해제 후 단일 수렴 · 24시간 예열 버킷 (verify-slider-settle.js).
-  'src/utils/sliderSettle.ts',
+  'src/utils/ui/sliderSettle.ts',
   // 천체 촬영 뷰파인더 · 야간 적색 화면 · 흔들림 감지 · 노출 스케일 (verify-astro-camera-ui.js).
-  'src/utils/astroCameraUi.ts',
+  'src/utils/photo/astroCameraUi.ts',
 ];
 // 지워진 파일(예: de80a00 이 CloudSlabPrev.ts 를 없앴습니다)이 목록에 남아 있으면 tsc 가 그 항목만 못 만들고 스테이징 전체가
 // 죽습니다 — 그 파일을 쓰는 낡은 습작(build-slab-ab 등)만 실패하게 하고 나머지 하네스는 돌게 합니다.

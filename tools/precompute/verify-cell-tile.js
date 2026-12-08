@@ -5,7 +5,7 @@ Module._extensions['.ts'] = (m, filename) => {
   const out = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } });
   m._compile(out.outputText, filename);
 };
-const root = path.join(__dirname, '../../src/components/VolumetricProbe');
+const root = path.join(__dirname, '../../src/engine/volumetric');
 const cells = require(path.join(root, 'cloudCells.ts'));
 const edge = require(path.join(root, 'cloudEdge.ts'));
 let t = Date.now();

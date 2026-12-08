@@ -36,12 +36,12 @@ import * as THREE from 'three';
 import {
   CLOUD_SLAB_GLSL, substituteSlabConstants, IDENTITY_COVER_REMAP, bakeCoverageData, coverageFromSamples, SLAB_TEX, SLAB_RANGE_KM,
 } from './CloudSlab';
-import { makeTuningUniforms } from '../../utils/atmosphere';
+import { makeTuningUniforms } from '../../utils/weather/atmosphere';
 import {
   resolveLayerWinds, WeatherFan, LAYER_ALTITUDE_KM, buildSkyColumns,
   PLACEHOLDER_WIND_SPEED_KMH, PLACEHOLDER_WIND_BEARING_DEG,
-} from '../../utils/skyColumn';
-import { getInterpolatedWeather, type CloudPathData, type LayerWinds } from '../../utils/weather';
+} from '../../utils/weather/skyColumn';
+import { getInterpolatedWeather, type CloudPathData, type LayerWinds } from '../../utils/weather/weather';
 
 /** 한 변 화소. 720km 를 192칸 — 3.75km/px, 예보 격자(25km)보다 일곱 배 촘촘합니다. */
 export const TOP_VIEW_SIZE = 192;

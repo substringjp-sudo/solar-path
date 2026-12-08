@@ -3,14 +3,14 @@ import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { AlertTriangle, Eye, Square, X } from 'lucide-react-native';
 import { radius, space } from '../../theme/tokens';
 import { PressScale } from '../ui';
-import { L3, type Language } from '../../utils/i18n';
-import type { AstroCaptureProgress, AstroCaptureMode } from '../../utils/astroCapturePipeline';
+import { L3, type Language } from '../../utils/ui/i18n';
+import type { AstroCaptureProgress, AstroCaptureMode } from '../../utils/photo/astroCapturePipeline';
 import {
   ASTRO_NIGHT_PALETTE as R,
   formatCountdownMMSS,
   formatDurationLabel,
   type AstroShotSummary,
-} from '../../utils/astroCameraUi';
+} from '../../utils/photo/astroCameraUi';
 
 export type AstroNightPhase = 'countdown' | 'capturing' | 'finalizing';
 

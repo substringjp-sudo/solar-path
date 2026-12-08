@@ -11,7 +11,7 @@ import type { FarStatus } from '../SkyScreen/SandboxPanel';
 import { SheetHeader, ToggleRow, type ToggleGlyph } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { t, L3, type Language } from '../../utils/i18n';
+import { t, L3, type Language } from '../../utils/ui/i18n';
 import { Sun, Moon, Sparkles, Star, Cloud, Navigation, X, Milestone, Building, Building2, Info } from 'lucide-react-native';
 import { color as DARK, dataColor as DARK_DATA, radius, mono, tint } from '../../theme/tokens';
 import { PressScale } from '../ui';

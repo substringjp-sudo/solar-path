@@ -157,10 +157,10 @@ function buildBundle() {
   const entry = path.join(dir, 'entry.ts');
   const abs = p => path.join(ROOT, p).split(path.sep).join('/');
   fs.writeFileSync(entry, [
-    `export { fetchDayWeatherRing, fetchWeatherCanary, getInterpolatedWeather } from '${abs('src/utils/weather')}';`,
-    `export { fetchNearestMetar } from '${abs('src/utils/metar')}';`,
-    `export { buildLiveScene } from '${abs('src/components/VolumetricProbe/liveScene')}';`,
-    `export { volSceneKey } from '${abs('src/components/VolumetricProbe/sceneKey')}';`, ''].join('\n'));
+    `export { fetchDayWeatherRing, fetchWeatherCanary, getInterpolatedWeather } from '${abs('src/utils/weather/weather')}';`,
+    `export { fetchNearestMetar } from '${abs('src/utils/weather/metar')}';`,
+    `export { buildLiveScene } from '${abs('src/engine/volumetric/liveScene')}';`,
+    `export { volSceneKey } from '${abs('src/engine/volumetric/sceneKey')}';`, ''].join('\n'));
   const out = path.join(dir, 'live.cjs');
   const r = cp.spawnSync('npx', ['--yes', `esbuild@${ESBUILD}`, path.relative(ROOT, entry), '--bundle', '--format=cjs', '--platform=node',
     '--define:__DEV__=false', `--outfile=${path.relative(ROOT, out)}`, '--log-level=warning'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
@@ -184,10 +184,10 @@ const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve()
 //   (2) 나머지 src/**/*.ts(x): 원시 망 호출과, 부른 이름이 EXEC_MODULES 의 뿌리 아닌 망에 닿는 export 인 호출 → `<relpath>:<부른 이름>`.
 // 별칭으로 넘긴 값(`const f = fetchX; f()`)·동적 import 는 따라가지 않습니다(정적 근사; G1 build note 17).
 export const EXEC_MODULES = {
-  'src/utils/weather.ts': ['fetchDayWeatherRing', 'fetchWeatherCanary', 'getInterpolatedWeather'],
-  'src/utils/metar.ts': ['applyMetarToObs', 'fetchNearestMetar'],
-  'src/components/VolumetricProbe/liveScene.ts': ['buildLiveScene'],
-  'src/components/VolumetricProbe/sceneKey.ts': ['volSceneKey'],
+  'src/utils/weather/weather.ts': ['fetchDayWeatherRing', 'fetchWeatherCanary', 'getInterpolatedWeather'],
+  'src/utils/weather/metar.ts': ['applyMetarToObs', 'fetchNearestMetar'],
+  'src/engine/volumetric/liveScene.ts': ['buildLiveScene'],
+  'src/engine/volumetric/sceneKey.ts': ['volSceneKey'],
 };
 const FETCHY = n => n === 'fetch' || /^fetch[A-Z0-9_]/.test(n);
 const NET_CTORS = new Set(['XMLHttpRequest', 'WebSocket', 'EventSource']);

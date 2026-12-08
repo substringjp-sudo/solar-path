@@ -9,9 +9,9 @@ import { Text, View } from 'react-native';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
 import { color as DARK, dataColor as DARK_DATA, radius, space, type, type Palette } from '../../theme/tokens';
 import { PressScale } from '../ui';
-import { L3 } from '../../utils/i18n';
+import { L3 } from '../../utils/ui/i18n';
 import { verdictColor, verdictWord, localHHMM } from '../SunsetSimulation/PredictionCard';
-import type { StarMoment, UpcomingMoment } from '../../utils/upcomingMoments';
+import type { StarMoment, UpcomingMoment } from '../../utils/astronomy/upcomingMoments';
 import { RING } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';

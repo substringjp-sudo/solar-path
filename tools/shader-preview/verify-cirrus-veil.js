@@ -33,9 +33,9 @@ function makeTempProfile(tempHighC = -42, rhHighPct = 55) {
   const entry = path.join(outDir, 'entry.ts');
   const bundle = path.join(outDir, 'bundle.mjs');
   fs.writeFileSync(entry, `
-    export * from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudFlow.ts'))};
-    export * from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'))};
-    export * from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/liveScene.ts'))};
+    export * from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudFlow.ts'))};
+    export * from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'))};
+    export * from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/liveScene.ts'))};
   `);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', `--outfile=${bundle}`, '--log-level=warning'], { cwd: ROOT, stdio: 'inherit' });
   const M = await import('file://' + bundle);

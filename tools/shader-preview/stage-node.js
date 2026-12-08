@@ -33,17 +33,17 @@ const JOBS = [
   { out: '/tmp/atmbuild', extra: INTEROP,
     // GLSL 문자열을 Node에서 읽기 위해. build-preview / build-twilight 등이 씁니다.
     // starCatalog는 verify-celestial.js가 같은 디렉터리에서 require합니다.
-    files: ['src/utils/atmosphere.ts', 'src/utils/starCatalog.ts',
-            'src/utils/celestialCoords.ts'],
+    files: ['src/utils/weather/atmosphere.ts', 'src/utils/astronomy/starCatalog.ts',
+            'src/utils/astronomy/celestialCoords.ts'],
     check: 'atmosphere.js' },
   { out: '/tmp/cellbuild', extra: [],
-    files: ['src/utils/cloudCellField.ts'],
+    files: ['tools/legacy/cloudCellField.ts'],
     check: 'cloudCellField.js' },
   { out: '/tmp/skybuild', extra: [],
-    files: ['src/utils/skyColumn.ts', 'src/utils/atmosphere.ts'],
+    files: ['src/utils/weather/skyColumn.ts', 'src/utils/weather/atmosphere.ts'],
     check: 'skyColumn.js' },
   { out: '/tmp/tlbuild', extra: INTEROP,
-    files: ['src/utils/skyTimeline.ts'],
+    files: ['src/utils/weather/skyTimeline.ts'],
     check: 'skyTimeline.js' },
 ];
 

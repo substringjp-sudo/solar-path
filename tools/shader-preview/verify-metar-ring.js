@@ -1,5 +1,5 @@
 /**
- * 공항 여러 곳의 METAR 로 거시 운량 고리를 보정하는 식(`src/utils/metarRing.ts`) 판정 — 2026-11-27. 브라우저 · 네트워크 불필요.
+ * 공항 여러 곳의 METAR 로 거시 운량 고리를 보정하는 식(`src/utils/weather/metarRing.ts`) 판정 — 2026-11-27. 브라우저 · 네트워크 불필요.
  * 기기 07:13 서울: 성남 RKSM 관측 BKN030(저층 75 %) ↔ 예보 고리 저층 7 % → 화면에 구름이 1.2 % 만 남음(하네스). 고리를 관측으로 옮김.
  *  1. 관측 바로 위 고리 점은 관측 쪽으로 크게 이동(잔차의 W/(W+W0) = 91 %), 3L(150 km) 넘게 먼 점은 거의 그대로.
  *  2. 시간 무게: 보고 ±90 분은 1, 240 분에서 0, 사이 단조 감소(한 번에 끊기지 않음). 240 분 넘으면 보정 없음.
@@ -14,7 +14,7 @@ let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fail++; console.log('  FAIL: ' + l); } };
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'metarring-v-'));
 const entry = path.join(work, 'e.ts'), out = path.join(work, 'e.cjs');
-fs.writeFileSync(entry, `import * as R from ${JSON.stringify(path.join(ROOT, 'src/utils/metarRing.ts'))}; import * as M from ${JSON.stringify(path.join(ROOT, 'src/utils/metar.ts'))}; (globalThis as any).__R = { R, M };`);
+fs.writeFileSync(entry, `import * as R from ${JSON.stringify(path.join(ROOT, 'src/utils/weather/metarRing.ts'))}; import * as M from ${JSON.stringify(path.join(ROOT, 'src/utils/weather/metar.ts'))}; (globalThis as any).__R = { R, M };`);
 execFileSync('npx', ['esbuild', entry, '--bundle', '--platform=node', '--format=cjs', '--define:__DEV__=false', `--outfile=${out}`, '--log-level=error',
   `--alias:@react-native-async-storage/async-storage=${path.join(ROOT, 'tools/genus-ruler/shape/async-storage-stub.js')}`], { cwd: ROOT, stdio: 'inherit' });
 require(out);

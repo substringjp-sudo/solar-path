@@ -5,9 +5,9 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Sun, CloudSun, Cloud, CloudRain, Snowflake, CloudFog, Wind } from 'lucide-react-native';
-import { L3 } from '../../utils/i18n';
+import { L3 } from '../../utils/ui/i18n';
 import { useGlassInk } from '../glass/useGlassTone';
-import { weatherKind, dustGrade, type WeatherKind, type DustGrade, type WeatherObs } from '../../utils/weatherSummary';
+import { weatherKind, dustGrade, type WeatherKind, type DustGrade, type WeatherObs } from '../../utils/weather/weatherSummary';
 
 type Lang = 'ko' | 'en' | 'ja';
 

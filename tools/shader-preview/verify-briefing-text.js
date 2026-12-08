@@ -1,7 +1,7 @@
 /**
  * **데이터 페이지 "지금" · "앞으로 24시간" 해설 문구가 짧고 끊김 없이 읽히는가** — 판정. 브라우저·네트워크가 필요 없습니다.
  *
- * `src/utils/timeBriefing.ts` 가 만드는 모든 글(`buildTimeBriefing` · `buildUpcomingTimeline`)을 합성 예보(서울, 2026-11-23)로 여러 장면에서 뽑아 읽습니다.
+ * `src/utils/ui/timeBriefing.ts` 가 만드는 모든 글(`buildTimeBriefing` · `buildUpcomingTimeline`)을 합성 예보(서울, 2026-11-23)로 여러 장면에서 뽑아 읽습니다.
  * 목업에서 정한 말투: 개조식(짧게 끊는 말, "구름 두꺼움 · 빛 차단"), 공손한 긴 서술(~합니다 · ~입니다) 금지. 같은 뜻을 두 번 말하거나 문장이 중간에서 끊기지 않을 것.
  *
  * 먼저 정한 줄(실행 전):

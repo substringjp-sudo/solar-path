@@ -1,5 +1,5 @@
 /**
- * **02 예보** — 16일 해 쪽 줄 자료로 날마다 일출 · 일몰 판정(`src/utils/sunForecast.ts`).
+ * **02 예보** — 16일 해 쪽 줄 자료로 날마다 일출 · 일몰 판정(`src/utils/weather/sunForecast.ts`).
  *
  * ## ⚠ 재기 전에 정한 문턱 (2026-10-25, 화면보다 먼저 박았습니다)
  *
@@ -253,7 +253,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     const learn = read('components', 'LearnScreen', 'LearnScreen.tsx');
     const today = read('components', 'LearnScreen', 'TodaySection.tsx');
     const why = read('components', 'LearnScreen', 'WhySection.tsx');
-    const sections = read('utils', 'learnSections.ts');
+    const sections = read('utils', 'ui', 'learnSections.ts');
     const inputFor = (hook.match(/const inputFor = useCallback\([\s\S]*?\}, \[[^\]]*\]\);/) || [''])[0];
     ok(/if \(lat == null \|\| lon == null \|\| !ev\.source\) return null;/.test(inputFor) && /scoreInputFor\(ev\.source === 'ring' \? ringFor\(ev\.at\) : forecast, ev\.at, ev\.side, lat, lon, elev\)/.test(inputFor) &&
        /return \{ days, forecast, fetchedAt, load, get, now, inputFor, pathFor, stampFor, ringFor, elevM: elev \};/.test(hook),

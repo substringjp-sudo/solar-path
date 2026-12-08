@@ -5,8 +5,8 @@
 import React, { useMemo, useRef } from 'react';
 import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import { color, mono, radius } from '../../theme/tokens';
-import { type Language } from '../../utils/i18n';
-import { photoWbLabel, shutterLabel, type PhotoWbPreset } from '../../utils/exposureAdvice';
+import { type Language } from '../../utils/ui/i18n';
+import { photoWbLabel, shutterLabel, type PhotoWbPreset } from '../../utils/photo/exposureAdvice';
 
 interface Props {
   language: Language;

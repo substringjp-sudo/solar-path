@@ -6,7 +6,7 @@
 import React, { useMemo, useState } from 'react';
 import { ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, Ellipse, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
@@ -16,8 +16,8 @@ import type {
   MoonStripInfo,
   StarGaugeSummary,
   Timeline24hChartData,
-} from '../../utils/learnNoteData';
-import type { VisiblePlanetItem } from '../../utils/timeBriefing';
+} from '../../utils/ui/learnNoteData';
+import type { VisiblePlanetItem } from '../../utils/ui/timeBriefing';
 
 // ── 1. 6시간 구름 추세 스파크라인 ─────────────────────────────────────────
 

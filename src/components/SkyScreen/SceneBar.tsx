@@ -13,8 +13,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { BookmarkPlus, Camera } from 'lucide-react-native';
 import { OverlayButton } from '../ui';
 import { mono, radius } from '../../theme/tokens';
-import { L3 } from '../../utils/i18n';
-import type { SavedScene } from '../../utils/savedScenes';
+import { L3 } from '../../utils/ui/i18n';
+import type { SavedScene } from '../../utils/ui/savedScenes';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 
 type Lang = 'ko' | 'en' | 'ja';

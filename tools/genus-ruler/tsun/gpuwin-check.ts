@@ -10,8 +10,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkTsunJob } from './tsun-harness';
-import { validateTsunOptions, TSUN_OPTIONS_OFF } from '../../../src/components/VolumetricProbe/cloudTsun';
-import { DEFAULT_VOLUMETRIC_OPTIONS } from '../../../src/components/VolumetricProbe/volumetricScene';
+import { validateTsunOptions, TSUN_OPTIONS_OFF } from '../../../src/engine/volumetric/cloudTsun';
+import { DEFAULT_VOLUMETRIC_OPTIONS } from '../../../src/engine/volumetric/volumetricScene';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const G = require('./gpuwin-lib') as { ATMOS_ADMIT_MIN: number };
 // eslint-disable-next-line @typescript-eslint/no-require-imports

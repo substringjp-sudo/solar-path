@@ -22,9 +22,9 @@ const ok = (cond, msg) => {
   fs.writeFileSync(stub, 'module.exports = { Platform: { OS: "web" }, Asset: { fromModule: () => ({ downloadAsync: async () => {} }) } };');
   fs.writeFileSync(entry, `
     import { EffectComposer } from 'postprocessing';
-    import { effectiveVolSceneKey, volSceneKey } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/sceneKey.ts'))};
-    import { makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, planFlowScene } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'))};
-    import { createVolumetricScene } from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/volumetricScene.ts'))};
+    import { effectiveVolSceneKey, volSceneKey } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/sceneKey.ts'))};
+    import { makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, planFlowScene } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'))};
+    import { createVolumetricScene } from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'))};
     (globalThis as any).__CF_MOD = { EffectComposer, effectiveVolSceneKey, volSceneKey, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, planFlowScene, createVolumetricScene };
   `);
   execFileSync('npx', [

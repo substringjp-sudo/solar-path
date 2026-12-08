@@ -40,16 +40,16 @@ import {
   DEFAULT_TUNING,
   type SkyTuning,
   type TuningField,
-} from '../../utils/skyTuning';
+} from '../../utils/weather/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { volumetricStats } from '../../utils/volumetricGovernor';
+import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
-import { perfCopyText } from '../../utils/appPerf';
-import { glCallReport } from '../../utils/glCallStats';
+import { perfCopyText } from '../../utils/perf/appPerf';
+import { glCallReport } from '../../utils/perf/glCallStats';
 import { nativeBakeBench, nativeBakeInfo } from '../../../modules/native-bake';
-import { nativeStratiformSelfTest } from '../VolumetricProbe/cloudGenus';
-import { nativeWaveSelfTest } from '../VolumetricProbe/cloudWave';
+import { nativeStratiformSelfTest } from '../../engine/volumetric/cloudGenus';
+import { nativeWaveSelfTest } from '../../engine/volumetric/cloudWave';
 
 /** 로딩 로그(JS 성능 로그 + 네이티브 셰이더 캐시 로그)를 클립보드로. */
 async function copyLoadingLog(): Promise<void> {
@@ -67,16 +67,16 @@ async function copyLoadingLog(): Promise<void> {
   try { nb += `\n[네이티브 파동장 자가 점검] ${await nativeWaveSelfTest()}`; } catch (e) { nb += `\n[네이티브 파동장 자가 점검] 실패 ${String(e)}`; }
   await Clipboard.setStringAsync(`${perfCopyText()}\n\n${glCallReport()}\n\n${nb}\n\n[셰이더캐시 네이티브 로그]\n${native}`).catch(() => {});
 }
-import { exportSceneJob } from '../VolumetricProbe/sceneExport';
+import { exportSceneJob } from '../../engine/volumetric/sceneExport';
 import { globeAssetSummary, globeAssetDetail } from '../IsolineMap/globeAssetStatus';
-import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../VolumetricProbe/volumetricStatus';
+import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import {
   getCameraPerfState,
   subscribeCameraPerf,
   setCameraPerfEnabled,
   clearCameraPerfLogs,
   flushCameraSession,
-} from '../../utils/cameraPerfTrace';
+} from '../../utils/perf/cameraPerfTrace';
 // 볼륨 하늘 칩·상태 줄을 보입니다. 시험 화면(§123 VolumetricProbe, 가나자와·후쿠이 장면)은 2026-11-11 사용자 결정으로 패널에서 뺐습니다 — 앱 화면에서 위치를 바꿔 봅니다.
 const VOL_DEV = true;
 

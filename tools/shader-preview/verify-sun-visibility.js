@@ -20,7 +20,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
 (async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sunvis-'));
   const out = path.join(outDir, 'sunVisibility.mjs');
-  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/sunVisibility.ts'), '--bundle', '--format=esm', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
+  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/utils/weather/sunVisibility.ts'), '--bundle', '--format=esm', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
   const V = await import('file://' + out);
   const clean = { aod: 0.1, alpha: 1.3, g: 0.64, omega: 0.95 };
   const hazy = { aod: 0.6, alpha: 1.3, g: 0.64, omega: 0.94 };

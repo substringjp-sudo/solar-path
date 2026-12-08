@@ -16,7 +16,7 @@ let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fail++; console.log('  FAIL: ' + l); } };
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'skyf-v-'));
 const entry = path.join(work, 'e.ts'), out = path.join(work, 'e.cjs');
-fs.writeFileSync(entry, `import * as A from ${JSON.stringify(path.join(ROOT, 'src/utils/metar.ts'))}; import * as B from ${JSON.stringify(path.join(ROOT, 'src/utils/metarRing.ts'))}; (globalThis as any).__T = { A, B };`);
+fs.writeFileSync(entry, `import * as A from ${JSON.stringify(path.join(ROOT, 'src/utils/weather/metar.ts'))}; import * as B from ${JSON.stringify(path.join(ROOT, 'src/utils/weather/metarRing.ts'))}; (globalThis as any).__T = { A, B };`);
 execFileSync('npx', ['esbuild', entry, '--bundle', '--platform=node', '--format=cjs', '--define:__DEV__=false', `--outfile=${out}`, '--log-level=error',
   `--alias:@react-native-async-storage/async-storage=${path.join(ROOT, 'tools/genus-ruler/shape/async-storage-stub.js')}`], { cwd: ROOT, stdio: 'inherit' });
 require(out);
@@ -55,6 +55,6 @@ ok(B.fusedSkyFromReports([], T, LAT, LON) === null, '보고 없으면 null');
 ok(B.fusedSkyFromReports([rep('FAR', 33.5, 126.5, [{ cover: 'BKN', base: 3000 }])], T, LAT, LON) === null, '먼 공항뿐이면 null');
 ok(B.fusedSkyFromReports([RKSM, RKSS], T + 9 * 3600e3, LAT, LON) === null, '9 시간 지난 보고뿐이면 null');
 console.log('[7] 연결');
-const src = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/liveScene.ts'), 'utf8');
+const src = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/liveScene.ts'), 'utf8');
 ok(/fusedSkyFromReports\(a\.metars/.test(src) && /applyMetarToObs\(obsRaw, a\.metar, a\.date\.getTime\(\), a\.heightM, skyFix \? \{ sky: skyFix\.sky \} : \{\}\)/.test(src), '장면이 모은 하늘을 덮어쓰기에 넘김');
 console.log(`\n${pass} PASS / ${fail} FAIL`); process.exit(fail ? 1 : 0);

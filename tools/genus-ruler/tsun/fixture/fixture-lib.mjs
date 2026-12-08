@@ -2,7 +2,7 @@
  * fixture-lib.mjs — §179 WP1 T_sun 고정표 도구의 공용 부분(격자·항목·앱 타일 덤프·C 핵 실행·기록 읽기).
  * fixture-build.mjs(표 꾸리기)와 fixture-test.mjs(U1a~U1f)가 함께 씁니다. 중간 산출물은 os.tmpdir() 또는 --tmp 아래에만 씁니다.
  *
- * 앱 타일: src/components/VolumetricProbe/cloudGenus.ts 의 makeGenusWeather 를 esbuild 로 묶어(three 는 가짜 상자) 앱과 같은 인자
+ * 앱 타일: src/engine/volumetric/cloudGenus.ts 의 makeGenusWeather 를 esbuild 로 묶어(three 는 가짜 상자) 앱과 같은 인자
  * (S 256, 24 km, 씨앗 7, 층 자리 = 레인)로 부릅니다. 운량 축 c = makeGenusWeather 에 들어가는 값(genusCoverIn 역표 **뒤**, 1 % 눈금 앞뒤 무관).
  */
 import { execFileSync, spawn } from 'node:child_process';
@@ -127,16 +127,16 @@ export function loadApp(tmp, src = argOf('src', 'head')) {
     const rev = src === 'head' ? 'HEAD' : src;
     srcRev = execFileSync('git', ['-C', ROOT, 'rev-parse', rev], { encoding: 'utf8' }).trim();
     base = path.join(tmp, `src-${srcRev.slice(0, 12)}`);
-    if (!fs.existsSync(path.join(base, 'src/components/VolumetricProbe/cloudGenus.ts'))) {
+    if (!fs.existsSync(path.join(base, 'src/engine/volumetric/cloudGenus.ts'))) {
       fs.mkdirSync(base, { recursive: true });
-      const tar = execFileSync('git', ['-C', ROOT, 'archive', '--format=tar', srcRev, 'src/components/VolumetricProbe', 'src/utils'], { maxBuffer: 1 << 28 });
+      const tar = execFileSync('git', ['-C', ROOT, 'archive', '--format=tar', srcRev, 'src/engine/volumetric', 'src/utils'], { maxBuffer: 1 << 28 });
       execFileSync('tar', ['-x', '-C', base], { input: tar });
     }
   }
   const entry = path.join(tmp, 'app-entry.ts');
   fs.writeFileSync(entry, [
-    `export { makeGenusWeather, genusCoverIn, GENUS } from '${path.join(base, 'src/components/VolumetricProbe/cloudGenus')}';`,
-    `export { macroThresholdTable } from '${path.join(base, 'src/components/VolumetricProbe/macroShader')}';`,
+    `export { makeGenusWeather, genusCoverIn, GENUS } from '${path.join(base, 'src/engine/volumetric/cloudGenus')}';`,
+    `export { macroThresholdTable } from '${path.join(base, 'src/engine/volumetric/macroShader')}';`,
   ].join('\n'));
   const bundle = path.join(tmp, 'app.cjs'), meta = path.join(tmp, 'app.meta.json');
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--external:three', `--outfile=${bundle}`,

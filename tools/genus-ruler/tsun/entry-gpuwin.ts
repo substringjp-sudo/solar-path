@@ -21,11 +21,11 @@
  * 셰이더 오류·GL 오류·맥락 손실은 단계 결과의 errors 에(단계 실패 판단은 node 쪽).
  */
 import { FloatType, GLSL3, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, type PerspectiveCamera, type Texture, type WebGLRenderTarget as RT } from 'three';
-import { createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/components/VolumetricProbe/volumetricScene';
-import { sunPosition } from '../../../src/utils/solarPosition';
-import { parseTsunFixture, type TsunFixture, type TsunFixtureHeader } from '../../../src/components/VolumetricProbe/tsunFixture';
-import { buildTsunAtlasData, makeTsunAtlas, sha256Hex, tsunAtlasSampleCpu, tsunLawsFromFixture } from '../../../src/components/VolumetricProbe/tsunAtlas';
-import { installTsunShader } from '../../../src/components/VolumetricProbe/cloudTsunShader';
+import { createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
+import { sunPosition } from '../../../src/utils/astronomy/solarPosition';
+import { parseTsunFixture, type TsunFixture, type TsunFixtureHeader } from '../../../src/engine/volumetric/tsunFixture';
+import { buildTsunAtlasData, makeTsunAtlas, sha256Hex, tsunAtlasSampleCpu, tsunLawsFromFixture } from '../../../src/engine/volumetric/tsunAtlas';
+import { installTsunShader } from '../../legacy/cloudTsunShader';
 import { grainBaseOptions } from '../grain/capture';
 import * as C from '../grain/capture-core';
 

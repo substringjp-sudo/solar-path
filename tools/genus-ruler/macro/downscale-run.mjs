@@ -24,7 +24,7 @@ const variant = opt('--variant', 'fit'), seed = +opt('--seed', '7'), steps = +op
 const mopts = { ...(betaPrior != null ? { betaPrior: +betaPrior } : {}), ...JSON.parse(opt('--opts', '{}')) };
 fs.mkdirSync(outDir, { recursive: true });
 const entry = path.join(outDir, 'entry.ts');
-fs.writeFileSync(entry, `export * as M from '${path.join(ROOT, 'src/utils/macroField.ts')}';\nexport * as W from '${path.join(ROOT, 'src/utils/macroWeatherField.ts')}';\n`);
+fs.writeFileSync(entry, `export * as M from '${path.join(ROOT, 'src/utils/weather/macroField.ts')}';\nexport * as W from '${path.join(ROOT, 'src/utils/weather/macroWeatherField.ts')}';\n`);
 const BUNDLE = path.join(outDir, 'macro.cjs');
 execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', `--outfile=${BUNDLE}`, '--log-level=warning'], { cwd: ROOT, stdio: 'inherit' });
 if (/from\s*["']three["']|require\(["']three["']\)/.test(fs.readFileSync(BUNDLE, 'utf8'))) throw new Error('bundle pulls in three.js');

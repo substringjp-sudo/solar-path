@@ -3,12 +3,12 @@ import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, Text, View 
 import { AlertTriangle, Check, Download, RefreshCw } from 'lucide-react-native';
 import { color, radius, space, type } from '../../theme/tokens';
 import { PressScale } from '../ui';
-import { L3, type Language } from '../../utils/i18n';
-import type { AstroCaptureRunResult } from '../../utils/astroCapturePipeline';
+import { L3, type Language } from '../../utils/ui/i18n';
+import type { AstroCaptureRunResult } from '../../utils/photo/astroCapturePipeline';
 import {
   formatDurationLabel,
   summarizeAstroCaptureResult,
-} from '../../utils/astroCameraUi';
+} from '../../utils/photo/astroCameraUi';
 import { RING } from '../../theme/glassTokens';
 
 interface AstroResultViewProps {

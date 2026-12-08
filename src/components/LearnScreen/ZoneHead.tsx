@@ -5,8 +5,8 @@
  */
 import React from 'react';
 import { Text, View } from 'react-native';
-import type { Language } from '../../utils/i18n';
-import { zoneBadge, zoneRange, type ZoneKey } from '../../utils/learnSections';
+import type { Language } from '../../utils/ui/i18n';
+import { zoneBadge, zoneRange, type ZoneKey } from '../../utils/ui/learnSections';
 import { radius, space, type } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
 

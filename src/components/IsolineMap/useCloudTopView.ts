@@ -12,10 +12,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { GLView } from 'expo-gl';
 import { Renderer } from 'expo-three';
 import type * as THREE from 'three';
-import type { CloudPathData } from '../../utils/weather';
+import type { CloudPathData } from '../../utils/weather/weather';
 import { createCloudTopView, buildTopViewInput, type CloudTopViewHandle } from '../SkyScene3D/CloudTopView';
-import { encodePngRgba, toBase64 } from '../../utils/png';
-import { getSubsolarPoint, getSublunarPoint, getMoonPhase } from '../../utils/celestial';
+import { encodePngRgba, toBase64 } from '../../utils/photo/png';
+import { getSubsolarPoint, getSublunarPoint, getMoonPhase } from '../../utils/astronomy/celestial';
 
 export interface CloudTopViewImage {
   /**

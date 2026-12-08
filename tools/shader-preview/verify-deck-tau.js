@@ -15,7 +15,7 @@ let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fail++; console.log('  FAIL: ' + l); } };
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-v-'));
 const entry = path.join(work, 'e.ts'), out = path.join(work, 'e.cjs');
-fs.writeFileSync(entry, `import * as L from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/liveScene.ts'))}; (globalThis as any).__L = L;`);
+fs.writeFileSync(entry, `import * as L from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/liveScene.ts'))}; (globalThis as any).__L = L;`);
 execFileSync('npx', ['esbuild', entry, '--bundle', '--platform=node', '--format=cjs', '--define:__DEV__=false', `--outfile=${out}`, '--log-level=error',
   `--alias:@react-native-async-storage/async-storage=${path.join(ROOT, 'tools/genus-ruler/shape/async-storage-stub.js')}`], { cwd: ROOT, stdio: 'inherit' });
 require(out);
@@ -42,7 +42,7 @@ ok(f({}) === null, '일사 없음 → null');
 ok(L.deckTauFromGhi({ shortwaveRadiation: 200 }, new Date('2026-11-27T08:20:00Z'), LAT, LON) === null, '해 10° 아래 → null');
 
 console.log('\n[5] 예보 요청 · 실어 나름');
-const w = fs.readFileSync(path.join(ROOT, 'src/utils/weather.ts'), 'utf8');
+const w = fs.readFileSync(path.join(ROOT, 'src/utils/weather/weather.ts'), 'utf8');
 ok((w.match(/direct_normal_irradiance,shortwave_radiation,/g) || []).length === 2, '고리 예보 두 요청(예보 · 보관)에 shortwave_radiation');
 ok(/hourly\.shortwaveRadiation = rh\.shortwave_radiation/.test(w) && /shortwaveRadiation: interpolateOpt\(p\.hourly\.shortwaveRadiation\)/.test(w), '관측점 hourly 와 보간 값에 실림');
 console.log(fail ? `\nFAILURES — pass ${pass} / fail ${fail}` : `\nALL PASS — ${pass}`);

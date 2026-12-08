@@ -13,7 +13,7 @@
  *   - 경로 인자는 --inputs·--out 둘(그리고 git 의 --commit)뿐이라 은행·고리 원자료·탐측 파일을 가리킬 길이 없습니다(C5).
  *     모르는 인자는 거절합니다.
  * 번들(자 L414, §9.2 runtime):
- *   - <commit> 의 src/utils/macroField.ts 와 src/components/VolumetricProbe/cloudFlow.ts 만 `git show` 로 꺼내
+ *   - <commit> 의 src/utils/macroField.ts 와 src/engine/volumetric/cloudFlow.ts 만 `git show` 로 꺼내
  *     .harness/oro/base-bundle/<commit 40자>/ 에 두고, 그 폴더를 cwd 로 esbuild 0.28.2 로 묶습니다(번들 주석의 상대 경로가
  *     커밋과 무관). cloudFlow.ts 의 `import type { GenusKey } from './cloudGenus'` 는 esbuild 가 지우므로 cloudGenus.ts 는
  *     꺼내지 않습니다(D6). three·react-native 를 끌어오면 거절합니다.
@@ -41,8 +41,8 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
 const ESBUILD = '0.28.2';
-const TS_PATHS = ['src/utils/macroField.ts', 'src/components/VolumetricProbe/cloudFlow.ts'];
-const ENTRY_TS = "export { buildMacroField, samplesFromRing } from './src/utils/macroField.ts';\n";
+const TS_PATHS = ['src/utils/weather/macroField.ts', 'src/engine/volumetric/cloudFlow.ts'];
+const ENTRY_TS = "export { buildMacroField, samplesFromRing } from './src/utils/weather/macroField.ts';\n";
 // 번들 폴더를 닫힌 세계로: esbuild 가 부모의 tsconfig.json·package.json 을 찾아 올라가지 않게(build notes 1)
 const ISOLATE = { 'tsconfig.json': '{}\n', 'package.json': '{}\n' };
 const FORBIDDEN_IN_BUNDLE = /require\(["'](three|react-native)["']\)|from\s*["'](three|react-native)["']/;

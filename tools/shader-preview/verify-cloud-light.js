@@ -32,7 +32,7 @@ function build() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-light-v-'));
   const entry = path.join(work, 'runner.ts'), stub = path.join(work, 'rn-stub.js'), bundle = path.join(work, 'runner.cjs');
   fs.writeFileSync(stub, 'module.exports = { Platform: { OS: "web" }, Asset: { fromModule: () => ({ downloadAsync: async () => {} }) } };');
-  fs.writeFileSync(entry, `import * as G from ${JSON.stringify(path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'))};
+  fs.writeFileSync(entry, `import * as G from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'))};
     (globalThis as any).__G = G;`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', '--loader:.png=empty',
     `--alias:react-native=${stub}`, `--alias:expo-asset=${stub}`, `--outfile=${bundle}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
@@ -43,8 +43,8 @@ function build() {
 
 (() => {
   const G = build();
-  const genus = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/cloudGenus.ts'), 'utf8');
-  const scene = fs.readFileSync(path.join(ROOT, 'src/components/VolumetricProbe/volumetricScene.ts'), 'utf8');
+  const genus = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'), 'utf8');
+  const scene = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
 
   console.log('\n[1] 하드코딩 제거 · [2] 앵커 보존');
   ok(!/float gRim\b|0\.14 \* gRim/.test(genus), '붉은 가장자리 항(gRim) 없음');

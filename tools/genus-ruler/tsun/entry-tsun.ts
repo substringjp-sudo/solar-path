@@ -33,11 +33,11 @@
 import { Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector3, WebGLRenderer, type PerspectiveCamera, type Texture, type WebGLRenderTarget } from 'three';
 import { PrecomputedTexturesLoader } from '@takram/three-atmosphere';
 import { ToneMappingMode } from 'postprocessing';
-import { autoExposure, createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/components/VolumetricProbe/volumetricScene';
-import { sunPosition } from '../../../src/utils/solarPosition';
-import { parseTsunFixture, type TsunFixture, type TsunFixtureHeader } from '../../../src/components/VolumetricProbe/tsunFixture';
-import { sha256Hex } from '../../../src/components/VolumetricProbe/tsunAtlas';
-import { installTsunShader, TSUN_CLOUD_SAMPLERS, TSUN_EXTRA_SAMPLERS } from '../../../src/components/VolumetricProbe/cloudTsunShader';
+import { autoExposure, createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
+import { sunPosition } from '../../../src/utils/astronomy/solarPosition';
+import { parseTsunFixture, type TsunFixture, type TsunFixtureHeader } from '../../../src/engine/volumetric/tsunFixture';
+import { sha256Hex } from '../../../src/engine/volumetric/tsunAtlas';
+import { installTsunShader, TSUN_CLOUD_SAMPLERS, TSUN_EXTRA_SAMPLERS } from '../../legacy/cloudTsunShader';
 import { applyCostPatch, applyNoiseSeed, checkGrainOptions, grainBaseOptions, stateHash } from '../grain/capture';
 import * as C from '../grain/capture-core';
 import { applyTsunCostPatch, checkTsunJob, debugPngRgba, debugTexels, decodeCostA, expectedTsunCostCounts, expectInjected, TSUN_KNOB_SEMANTICS } from './tsun-harness';

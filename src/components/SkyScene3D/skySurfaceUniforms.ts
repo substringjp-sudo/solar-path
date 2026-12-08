@@ -1,0 +1,346 @@
+import type React from 'react';
+import { PixelRatio } from 'react-native';
+import * as THREE from 'three';
+import {
+  computeSeasonalSnowState,
+  sceneHeightSampler,
+  type LayerState,
+  type SkySettings,
+} from './SkyScene3DHelpers';
+import type { TerrainFieldHandle } from './TerrainField';
+import {
+  computeNightWindowGlow,
+  computeNightWindowRate,
+  type BuildingFieldHandle,
+} from './BuildingField';
+import type { SeaPlaneHandle } from './SeaPlane';
+import type { DemPatch } from '../../utils/terrain/demTiles';
+import { loadFarBuildings, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import {
+  CITY_REF_LOCAL,
+  lightAt,
+  type CityLightField,
+  type NightLights,
+} from '../../utils/buildings/cityLightMap';
+import type { VolumetricScene } from '../../engine/volumetric/volumetricScene';
+import type { MetarObs } from '../../utils/weather/metar';
+import type { LayerWinds } from '../../utils/weather/weather';
+import {
+  SOLAR_BEAM_SCALE,
+  beamAtAltitude,
+  groundLighting,
+  type makeAtmosphereParams,
+} from '../../utils/weather/atmosphere';
+import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
+import { useCelestialStore } from '../../store/useCelestialStore';
+
+export interface SkySurfaceUniformsContext {
+  cachedSkyMeanRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;
+  cachedHorizonRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;
+  sunAltRef: React.MutableRefObject<number>;
+  sunAzRef: React.MutableRefObject<number>;
+  volRef: React.MutableRefObject<VolumetricScene | null>;
+  locationRef: React.MutableRefObject<any>;
+  simRef: React.MutableRefObject<any>;
+  demPatchRef: React.MutableRefObject<DemPatch | null>;
+  demMaskPatchRef: React.MutableRefObject<DemPatch | null>;
+  weatherRef: React.MutableRefObject<any>;
+  metarRef: React.MutableRefObject<MetarObs | null>;
+  terrainFieldRef: React.MutableRefObject<TerrainFieldHandle | null>;
+  buildingFieldRef: React.MutableRefObject<BuildingFieldHandle | null>;
+  seaPlaneRef: React.MutableRefObject<SeaPlaneHandle | null>;
+  skySettingsRef: React.MutableRefObject<SkySettings>;
+  cityExpCompRef: React.MutableRefObject<number>;
+  lastCityPatchRef: React.MutableRefObject<{ field: TerrainFieldHandle; patch: Float32Array | null } | null>;
+  bldCenterRef: React.MutableRefObject<{ lat: number; lng: number }>;
+  farLightLoadingRef: React.MutableRefObject<boolean>;
+  farLightLocKeyRef: React.MutableRefObject<string>;
+  farLightAbortRef: React.MutableRefObject<AbortController | null>;
+  farLightTilesRef: React.MutableRefObject<Map<string, FarTileData>>;
+  farLightApplyAtRef: React.MutableRefObject<number>;
+  rendererRef: React.MutableRefObject<any>;
+  eyeHeightRef: React.MutableRefObject<number | undefined>;
+  getCachedCityField: (lat: number, lon: number) => { field: CityLightField; dir: { x: number; z: number } } | null;
+  applyCityLights: (lat: number, lng: number) => void;
+  fullLightMap: () => NightLights | null;
+  applyFarBuildingLights: (lat: number, lng: number) => void;
+  applyEye: () => void;
+  layerWindsNow: () => LayerWinds;
+  requestRender: (frames?: number) => void;
+}
+
+export interface SyncDemAndSeaUniformsArgs {
+  targetDate: Date;
+  overcast: number;
+  currentLayers: LayerState;
+  atmosphere: ReturnType<typeof makeAtmosphereParams>;
+  seaDipDeg: number;
+  moonApparentAltRad: number;
+  moonAzRad: number;
+  moonIrr: { r: number; g: number; b: number } | null;
+  moonBeamRadiance: { r: number; g: number; b: number };
+}
+
+export function syncDemAndSeaUniformsImpl(
+  ctx: SkySurfaceUniformsContext,
+  args: SyncDemAndSeaUniformsArgs,
+): void {
+  const {
+    cachedSkyMeanRGBRef,
+    cachedHorizonRGBRef,
+    sunAltRef,
+    sunAzRef,
+    volRef,
+    locationRef,
+    simRef,
+    demPatchRef,
+    demMaskPatchRef,
+    weatherRef,
+    metarRef,
+    terrainFieldRef,
+    buildingFieldRef,
+    seaPlaneRef,
+    skySettingsRef,
+    cityExpCompRef,
+    lastCityPatchRef,
+    bldCenterRef,
+    farLightLoadingRef,
+    farLightLocKeyRef,
+    farLightAbortRef,
+    farLightTilesRef,
+    farLightApplyAtRef,
+    rendererRef,
+    eyeHeightRef,
+    getCachedCityField,
+    applyCityLights,
+    fullLightMap,
+    applyFarBuildingLights,
+    applyEye,
+    layerWindsNow,
+    requestRender,
+  } = ctx;
+
+  const {
+    targetDate,
+    overcast,
+    currentLayers,
+    atmosphere,
+    seaDipDeg,
+    moonApparentAltRad,
+    moonAzRad,
+    moonIrr,
+    moonBeamRadiance,
+  } = args;
+
+  const sky = cachedSkyMeanRGBRef.current;
+  const horizon = cachedHorizonRGBRef.current;
+  const beam = beamAtAltitude(sunAltRef.current, 0, atmosphere);
+  const sunT = 1 - overcast;
+  const sinAlt = Math.max(0, Math.sin((sunAltRef.current * Math.PI) / 180));
+  const direct = (sinAlt * sunT) / Math.PI;
+  const surfaceIrr = {
+    r: sky.r + beam.r * direct + (moonIrr?.r ?? 0),
+    g: sky.g + beam.g * direct + (moonIrr?.g ?? 0),
+    b: sky.b + beam.b * direct + (moonIrr?.b ?? 0),
+  };
+  const sunAzRad = (sunAzRef.current * Math.PI) / 180;
+  const sunAltRad = (getApparentAltitude(sunAltRef.current) * Math.PI) / 180;
+  const lit = groundLighting(sunAltRef.current, sky, beam, sunT);
+
+  const volFogExtNow = volRef.current?.surfaceFogExtinctionKm?.() ?? 0;
+  const setSharedAtmosUniforms = (u: Record<string, THREE.IUniform>) => {
+    u.uMoonAzRad.value = moonAzRad;
+    u.uMoonAltRad.value = moonApparentAltRad;
+    u.uSunAzRad.value = sunAzRad;
+    u.uSunAltRad.value = sunAltRad;
+    u.uSunAltDeg.value = sunAltRef.current;
+    (u.uHazeRadiance.value as THREE.Vector3).set(horizon.r, horizon.g, horizon.b);
+    u.uBeta.value = atmosphere.betaMie;
+    if (u.uFogExtKm) u.uFogExtKm.value = volFogExtNow;
+    u.uAngstrom.value = atmosphere.angstrom;
+    u.uElevScale.value = atmosphere.elevScale;
+    if (u.uOzoneDU) u.uOzoneDU.value = atmosphere.ozoneDU;
+  };
+
+  const snowState = computeSeasonalSnowState({
+    date: targetDate,
+    latitude: locationRef.current?.coords?.latitude ?? 37.5665,
+    longitude: locationRef.current?.coords?.longitude ?? 126.978,
+    obsElevM: simRef.current?.terrain?.observerElevation ?? (demPatchRef.current as { observerElevation?: number } | null)?.observerElevation ?? 0,
+    obs: weatherRef.current?.[0] ?? null,
+    metar: metarRef.current,
+  });
+
+  for (const h of [terrainFieldRef.current, buildingFieldRef.current]) {
+    if (!h) continue;
+    const u = h.material.uniforms;
+    (u.uSurfaceIrr.value as THREE.Vector3).set(
+      lit.surfaceIrr.r + (moonIrr?.r ?? 0),
+      lit.surfaceIrr.g + (moonIrr?.g ?? 0),
+      lit.surfaceIrr.b + (moonIrr?.b ?? 0),
+    );
+    (u.uSunRadiance.value as THREE.Vector3).set(lit.sunRadiance.r, lit.sunRadiance.g, lit.sunRadiance.b);
+    (u.uMoonRadiance.value as THREE.Vector3).set(
+      SOLAR_BEAM_SCALE * moonBeamRadiance.r,
+      SOLAR_BEAM_SCALE * moonBeamRadiance.g,
+      SOLAR_BEAM_SCALE * moonBeamRadiance.b,
+    );
+    u.uExposure.value = lit.exposure;
+    u.uDiagRaw.value = skySettingsRef.current.diagRawTerrain ? 1 : 0;
+    setSharedAtmosUniforms(u);
+    if (u.uOvercast) u.uOvercast.value = overcast;
+    if (u.uSnowCover) u.uSnowCover.value = snowState.snowCover;
+    if (u.uFlatGround) u.uFlatGround.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
+    if (u.uSnowLineM) u.uSnowLineM.value = snowState.snowLineM;
+    if (u.uSnowBeltM) u.uSnowBeltM.value = snowState.snowBeltM;
+    if (u.uSnowLatSign) u.uSnowLatSign.value = snowState.latSign;
+  }
+
+  const cityLightsOn = currentLayers.cityLights !== false;
+  const locCoords = locationRef.current?.coords;
+  const cachedCity = cityLightsOn && locCoords
+    ? getCachedCityField(locCoords.latitude, locCoords.longitude)
+    : null;
+  const cityField = cachedCity?.field ?? null;
+  const localNorm = cityField ? Math.min(1.25, Math.max(0, cityField.local / CITY_REF_LOCAL)) : 0;
+  const skyGlow = cityField ? cityField.skyGlow : 0;
+  const cityDir = cachedCity ? cachedCity.dir : { x: 0, z: -1 };
+  const nightT = Math.max(0, Math.min(1, (2.0 - sunAltRef.current) / 8.0));
+  const nightFade = nightT * nightT * (3 - 2 * nightT);
+  const cloudBounce = 1.0 + 0.65 * Math.min(1, Math.max(0, overcast));
+  const expComp = cityExpCompRef.current;
+  const tzOffsetHours = useCelestialStore.getState().timezoneOffsetHours ?? (-targetDate.getTimezoneOffset() / 60);
+  const localD = new Date(targetDate.getTime() + tzOffsetHours * 3600_000);
+  const localHour = localD.getUTCHours() + localD.getUTCMinutes() / 60 + localD.getUTCSeconds() / 3600;
+  const cityTimeScale = localHour >= 22
+    ? 1.0 - 0.32 * (localHour - 22) / 2
+    : localHour < 2
+      ? 0.68 - 0.33 * (localHour / 2)
+      : localHour < 5
+        ? 0.35
+        : localHour < 7
+          ? 0.35 + 0.40 * (localHour - 5) / 2
+          : localHour < 18
+            ? 0.75
+            : 0.75 + 0.25 * (localHour - 18) / 4;
+  const baseCityTerrainGain = cityLightsOn ? 0.008 * cloudBounce * nightFade * expComp * cityTimeScale : 0;
+  const cityTerrainGain = baseCityTerrainGain * skyGlow;
+  const cityPatchScale = 0;
+  const cityWallGain = cityLightsOn ? 0.045 * Math.pow(Math.max(0, localNorm), 1.45) * cloudBounce * nightFade * expComp * cityTimeScale : 0;
+
+  if (terrainFieldRef.current) {
+    const tf = terrainFieldRef.current;
+    const nextPatch = cityField?.patch ?? null;
+    if (lastCityPatchRef.current?.field !== tf || lastCityPatchRef.current?.patch !== nextPatch) {
+      tf.setCityPatch(nextPatch, cityField?.n ?? 0, cityField?.halfKm ?? 0);
+      lastCityPatchRef.current = { field: tf, patch: nextPatch };
+    }
+    const tu = tf.material.uniforms;
+    if (tu.uCityTerrainGain) tu.uCityTerrainGain.value = cityTerrainGain;
+    if (tu.uCityPatchScale) tu.uCityPatchScale.value = cityPatchScale;
+    if (tu.uCityTimeScale) tu.uCityTimeScale.value = cityTimeScale;
+    if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
+  }
+
+  if (buildingFieldRef.current) {
+    const bu = buildingFieldRef.current.material.uniforms;
+    if (bu.uCityWallGain) bu.uCityWallGain.value = cityWallGain;
+    if (bu.uFlatFacade) bu.uFlatFacade.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
+    if (bu.uCityDirXZ?.value) (bu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
+    if (bu.uObsElevM) bu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
+    buildingFieldRef.current.setWindowLighting(
+      computeNightWindowRate(localHour),
+      computeNightWindowGlow(sunAltRef.current, cityLightsOn, localNorm),
+    );
+    // 먼 도시 불빛: 지역 빛지도 배율 없이 밤 정도만(시골에서도 멀리 큰 도시는 보임). 점은 위치 바뀔 때만 다시 만듭니다.
+    {
+      const ct = Math.max(0, Math.min(1, (6.0 - sunAltRef.current) / 10.0));
+      buildingFieldRef.current.setCityLightGlow(cityLightsOn ? ct * ct * (3 - 2 * ct) : 0);
+      applyCityLights(bldCenterRef.current.lat, bldCenterRef.current.lng);
+    }
+    const lampT = cityLightsOn ? Math.max(0, Math.min(1, (6.5 - sunAltRef.current) / 7.5)) : 0;
+    const lampRegion = 0.25 + 0.75 * Math.max(0, Math.min(1, localNorm));
+    const lampTime = 0.65 + 0.35 * cityTimeScale;
+    const lampGlow = lampT * lampT * (3 - 2 * lampT) * lampRegion * lampTime;
+    const pxRows = skySettingsRef.current.pixelArtRows ?? 0;
+    const lampPxRatio = pxRows > 0 ? 0.1 : PixelRatio.get();
+    buildingFieldRef.current.setLampGlow(lampGlow, lampPxRatio);
+    terrainFieldRef.current?.setLampGlow(lampGlow);
+
+    // 밤·박명(해 < 5°)이고 도시 불빛이 켜졌을 때만 3D 메시 없이 원거리 건물 층별 불빛 점 데이터를 자동 로드합니다.
+    if (sunAltRef.current < 5 && cityLightsOn && !farLightLoadingRef.current && demPatchRef.current && rendererRef.current && fullLightMap()) {
+      const center = bldCenterRef.current;
+      const hasCenter = Number.isFinite(center.lat) && Number.isFinite(center.lng) && (center.lat !== 0 || center.lng !== 0);
+      if (hasCenter) {
+        const lightLocKey = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
+        if (farLightLocKeyRef.current !== lightLocKey) {
+          const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
+          if (sample) {
+            const patch = demPatchRef.current;
+            const maskPatch = demMaskPatchRef.current;
+            const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
+            const eye = ground + (eyeHeightRef.current ?? 1.6);
+            farLightAbortRef.current?.abort();
+            const ctl = new AbortController();
+            farLightAbortRef.current = ctl;
+            farLightLoadingRef.current = true;
+            const cLat = center.lat;
+            const cLng = center.lng;
+            const lightMap = fullLightMap()!;
+            if (farLightTilesRef.current.size > 0) {
+              farLightTilesRef.current = new Map();
+              applyFarBuildingLights(cLat, cLng);
+            }
+            loadFarBuildings({
+              lat: cLat,
+              lon: cLng,
+              eyeM: eye,
+              sample,
+              existing: farLightTilesRef.current,
+              outerM: 30000,
+              minVisibleDeg: -90,
+              pickMinVisibleDeg: -90,
+              dropRings: true,
+              keepTile: (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.02,
+              maxTiles: 170,
+              maxBytes: 36 * 1024 * 1024,
+              perTileCap: 2000,
+              signal: ctl.signal,
+              onProgress: () => {
+                const now = Date.now();
+                if (ctl.signal.aborted || !buildingFieldRef.current || now - farLightApplyAtRef.current < 1500) return;
+                farLightApplyAtRef.current = now;
+                applyFarBuildingLights(cLat, cLng);
+                requestRender(2);
+              },
+            })
+              .then(() => {
+                if (ctl.signal.aborted || !buildingFieldRef.current) return;
+                farLightLocKeyRef.current = lightLocKey;
+                buildingFieldRef.current.setPatch(patch, patch, maskPatch);
+                applyFarBuildingLights(cLat, cLng);
+                applyEye();
+                requestRender(4);
+              })
+              .catch((e) => { if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e); })
+              .finally(() => {
+                if (farLightAbortRef.current === ctl) {
+                  farLightLoadingRef.current = false;
+                }
+              });
+          }
+        }
+      }
+    }
+  }
+
+  if (seaPlaneRef.current) {
+    const u = seaPlaneRef.current.material.uniforms;
+    (u.uSurfaceIrr.value as THREE.Vector3).set(surfaceIrr.r, surfaceIrr.g, surfaceIrr.b);
+    (u.uSunRadiance.value as THREE.Vector3).set(beam.r * sunT, beam.g * sunT, beam.b * sunT);
+    (u.uMoonRadiance.value as THREE.Vector3).set(moonBeamRadiance.r, moonBeamRadiance.g, moonBeamRadiance.b);
+    if (u.uSeaDipRad) u.uSeaDipRad.value = (seaDipDeg * Math.PI) / 180;
+    u.uSlopeVar.value = 0.003 + 0.00512 * Math.max(0, layerWindsNow().low.speedKmh / 3.6);
+    setSharedAtmosUniforms(u);
+  }
+}

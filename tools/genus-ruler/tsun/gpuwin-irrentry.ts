@@ -16,7 +16,7 @@
  */
 import { DataTexture, FloatType, GLSL3, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RawShaderMaterial, RGBAFormat, Scene, UnsignedByteType, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
   type IUniform, type Matrix4, type PerspectiveCamera, type Texture } from 'three';
-import { createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/components/VolumetricProbe/volumetricScene';
+import { createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
 import { grainBaseOptions } from '../grain/capture';
 import { PROBE_VERT, aerialProbeFragment, aerialTemplateCheck, checkPrefixPair, cutAtmospherePrefix, functionText, GET_IRRADIANCE_SIG, irrProbeFragment, staticCheck, tableProbeFragment, type AerialMode } from './gpuwin-irrshader';
 

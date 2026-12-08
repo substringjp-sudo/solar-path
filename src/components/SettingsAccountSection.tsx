@@ -4,7 +4,7 @@ import { User, CheckCircle2, AlertCircle, LogOut, KeyRound, Mail, Globe, Chevron
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import { auth } from '../config/firebase';
 import { useCelestialStore } from '../store/useCelestialStore';
-import { t, L3, type Language } from '../utils/i18n';
+import { t, L3, type Language } from '../utils/ui/i18n';
 import { deleteAccountAndData } from '../utils/accountDeletion';
 import { PressScale } from './ui';
 import { useThemeColors } from '../theme/useTheme';

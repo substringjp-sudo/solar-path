@@ -135,9 +135,9 @@ const HARNESS = `
 import fs from 'node:fs';
 import path from 'node:path';
 import { Vector2, ShaderChunk } from 'three';
-import { createVolumetricScene, type VolumetricOptions } from '${REPO}/src/components/VolumetricProbe/volumetricScene';
+import { createVolumetricScene, type VolumetricOptions } from '${REPO}/src/engine/volumetric/volumetricScene';
 import { grainBaseOptions } from '${REPO}/tools/genus-ruler/grain/capture';
-import { injectIrradianceLogMu, INSCATTER_CLOUDS_ANCHOR } from '${REPO}/src/components/VolumetricProbe/lightingFix';
+import { injectIrradianceLogMu, INSCATTER_CLOUDS_ANCHOR } from '${REPO}/src/engine/volumetric/lightingFix';
 import * as S from '${REPO}/tools/genus-ruler/tsun/gpuwin-irrshader';
 const cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const OUT = process.argv[3];

@@ -1,5 +1,5 @@
 /**
- * §165 볼륨 장면 캐시 키(`src/components/VolumetricProbe/sceneKey.ts`) 합격 판정 — esbuild 로 순수 모듈만 묶음.
+ * §165 볼륨 장면 캐시 키(`src/engine/volumetric/sceneKey.ts`) 합격 판정 — esbuild 로 순수 모듈만 묶음.
  *   node tools/shader-preview/verify-scene-key.js
  *  [1] τ 구간: DNI 없음·해 5° 아래 → 'n'; τ 0.5 → '0'; 1.5 → '1'; 3 → '2'.
  *  [2] 같은 시간 버킷·같은 운량에서 DNI 가 "맑음" → "가려짐" 으로 바뀌면 키가 바뀐다(해 ≥ 5°); 해 5° 아래면 바뀌지 않는다. τ 의 해 고도는 장면 시각의 엔진 해(solarPosition, §175).
@@ -14,7 +14,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
 (async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skey-'));
   const out = path.join(outDir, 'skey.mjs');
-  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/components/VolumetricProbe/sceneKey.ts'), '--bundle', '--format=esm', '--platform=node', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
+  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/sceneKey.ts'), '--bundle', '--format=esm', '--platform=node', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
   const K = await import('file://' + out);
   const H = [110, 320, 540, 760, 990, 1460, 1950, 2470, 3010, 4200, 5570, 7180, 9160, 10360, 11780];
   const prof = (midAt) => H.map(h => (h >= midAt && h < midAt + 700 ? 85 : (h >= 1400 && h < 2000 ? 90 : 0)));

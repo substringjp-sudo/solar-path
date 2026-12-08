@@ -4,9 +4,9 @@ import MapView, { Polyline, Marker, PROVIDER_GOOGLE, Polygon, Overlay } from 're
 import type { CloudTopViewImage } from './useCloudTopView';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { Sun } from 'lucide-react-native';
-import { IsochronePoint } from '../../utils/celestial';
-import { SunOverlay } from '../../utils/solarGeometry';
-import { RadarFrame, radarColor, windArrow } from '../../utils/cloudRadar';
+import { IsochronePoint } from '../../utils/astronomy/celestial';
+import { SunOverlay } from '../../utils/astronomy/solarGeometry';
+import { RadarFrame, radarColor, windArrow } from '../../utils/weather/cloudRadar';
 import { dataColor } from '../../theme/tokens';
 
 interface MapCanvasProps {

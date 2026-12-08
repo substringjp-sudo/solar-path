@@ -6,9 +6,9 @@
  * AdditiveBlending 기반 대기 투과/지구조(Earthshine)를 적용합니다.
  */
 import * as THREE from 'three';
-import { getMoonPosition, getSunPosition } from '../../utils/celestial';
-import { getMoonPositionPrecise } from '../../utils/moonPosition';
-import { beamAtAltitude, type AtmosphereParams } from '../../utils/atmosphere';
+import { getMoonPosition, getSunPosition } from '../../utils/astronomy/celestial';
+import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
+import { beamAtAltitude, type AtmosphereParams } from '../../utils/weather/atmosphere';
 import { seaHorizonDipDeg } from '../../utils/earth';
 
 /** 태양(0.267°)과 동일한 순수 각반지름 기준(실제 평균 각반지름 0.259°, 시직경 ~0.518°) */

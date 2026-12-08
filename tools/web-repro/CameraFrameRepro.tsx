@@ -11,11 +11,11 @@ import { CameraFrame, type CameraChipSpec } from '../../src/components/AstroCame
 import { ExposureCells } from '../../src/components/AstroCamera/ExposureCells';
 import { GlassChip } from '../../src/components/glass/GlassChip';
 import { TEXT } from '../../src/theme/glassTokens';
-import { adviseExposure } from '../../src/utils/exposureAdvice';
+import { adviseExposure } from '../../src/utils/photo/exposureAdvice';
 import { AstroSettingsPanel } from '../../src/components/AstroCamera/AstroSettingsPanel';
-import { astroChipLabel, createDefaultAstroSettings, planAstroShotSummary, type AstroSettingsState } from '../../src/utils/astroCameraUi';
-import { modeList, captureKeyFor, type AppMode } from '../../src/utils/modeStrip';
-import type { DockStage } from '../../src/utils/dockStages';
+import { astroChipLabel, createDefaultAstroSettings, planAstroShotSummary, type AstroSettingsState } from '../../src/utils/photo/astroCameraUi';
+import { modeList, captureKeyFor, type AppMode } from '../../src/utils/ui/modeStrip';
+import type { DockStage } from '../../src/utils/ui/dockStages';
 
 const SKY: Record<string, string> = {
   haze: 'linear-gradient(180deg, #b8c0d6 0%, #d9dde6 45%, #e9e2d6 60%, #e9e2d6 100%)',

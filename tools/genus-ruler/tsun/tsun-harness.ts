@@ -13,7 +13,7 @@
  *  - D-1 진단(R-A_T) 텍셀 해독: 구름 패스 출력 B = Σw·T, G = Σw 를 프레임·텍셀마다 더해 T = ΣB/ΣG. 시간 업스케일(1/4 해상도·Bayer)에서 4 프레임은
  *    4×4 칸의 4/16 만 그리므로 안 그린 텍셀은 같은 칸에서 그린 텍셀의 합으로 채우고(덮음 비율을 meta 에) 8비트 PNG(R = √T, G = Σw, B = 덮음 255)로.
  */
-import { TSUN_ARCH_FETCH_LINE, TSUN_ARCH_LUT_LINE, TSUN_COUNT_LINE, TSUN_OPTIONS_OFF } from '../../../src/components/VolumetricProbe/cloudTsunShader';
+import { TSUN_ARCH_FETCH_LINE, TSUN_ARCH_LUT_LINE, TSUN_COUNT_LINE, TSUN_OPTIONS_OFF } from '../../legacy/cloudTsunShader';
 
 type AnyRec = Record<string, unknown>;
 

@@ -26,7 +26,7 @@
  * 다시 굽지 않는 까닭입니다 — 굽는 식이 `dem_uv` 의 역변환을 같은 관측자 값으로 쓰므로 어긋남이 없습니다.
  */
 import * as THREE from 'three';
-import { DEM_GLSL } from '../../utils/demTiles';
+import { DEM_GLSL } from '../../utils/terrain/demTiles';
 
 /** 맵 한 변의 화소 수. DEM 블록(768²)의 절반 — AO 는 저주파라 충분합니다. */
 export const AMBIENT_MAP_SIZE = 384;

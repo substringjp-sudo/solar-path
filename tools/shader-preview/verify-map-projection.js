@@ -1,7 +1,7 @@
 /**
  * **평면에서 구로 언제 넘어가는가** 합격 판정. 브라우저가 필요 없습니다.
  *
- * 무엇을 왜 하는지는 `src/utils/mapProjection.ts` 머리말에 있습니다.
+ * 무엇을 왜 하는지는 `src/utils/terrain/mapProjection.ts` 머리말에 있습니다.
  *
  * ## 이 자가 지키려는 것
  *

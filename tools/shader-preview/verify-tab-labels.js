@@ -1,5 +1,5 @@
 /**
- * **머리줄 탭 이름** — `src/utils/tabLabels.ts` 와 `AppHeader.tsx`. 브라우저 · 네트워크 불필요.
+ * **머리줄 탭 이름** — `tools/legacy/tabLabels.ts` 와 `AppHeader.tsx`. 브라우저 · 네트워크 불필요.
  *
  * ## ⚠ 재기 전에 정한 기준 (2026-11-21, 사용자 결정: 탭 메뉴에 숫자를 붙이지 않고, 학습은 "데이터"로)
  *  1. `tabLabel(id, 언어)`: 'sky' → 하늘 · SKY · 空, 'learn' → 데이터 · DATA · データ, 'log' → 기록 · LOG · 記録. 숫자 앞붙임이 없다(`/^\\d/` 로 시작하는 글이 없다).

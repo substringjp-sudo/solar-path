@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RING } from '../../theme/glassTokens';
 import { InteractionManager, Platform, View, Text, ScrollView, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { L3, type Language } from '../../utils/i18n';
+import { L3, type Language } from '../../utils/ui/i18n';
 import { Fold } from './Collapsible';
 import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
@@ -19,24 +19,24 @@ import { localHHMM, verdictWord } from '../SunsetSimulation/PredictionCard';
 import { useForecastDays } from '../../hooks/useForecastDays';
 import { getPrimarySky } from '../SkyScene3D/primarySky';
 import type { SkyScene3DHandle } from '../SkyScene3D/SkyScene3D';
-import { getInterpolatedWeather, layerWindsFrom } from '../../utils/weather';
-import { sunPosition, sunTimes } from '../../utils/solarPosition';
-import { getCelestialEvents } from '../../utils/celestial';
-import { buildSkyEvents } from '../../utils/skyEvents';
-import { skyDirection } from '../../utils/skyWords';
-import { dayScoreSeries } from '../../utils/dayScoreSeries';
-import { starArgsFor, hourlyCovers, starWeatherOf } from '../../utils/starTonight';
-import { estimateLightPollution, type NightLights } from '../../utils/cityLightMap';
-import { getCachedNightLights, loadNightLights } from '../../utils/nightLightsAsset';
-import { buildTopicResult, type TopicResult } from '../../utils/calcTopic';
-import { cloudSceneUsable } from '../../utils/calcSteps';
-import { buildTimeBriefing, buildUpcomingTimeline } from '../../utils/timeBriefing';
-import type { EventSide, ForecastEvent } from '../../utils/sunForecast';
-import type { HorizonProfile } from '../../utils/horizon';
+import { getInterpolatedWeather, layerWindsFrom } from '../../utils/weather/weather';
+import { sunPosition, sunTimes } from '../../utils/astronomy/solarPosition';
+import { getCelestialEvents } from '../../utils/astronomy/celestial';
+import { buildSkyEvents } from '../../utils/astronomy/skyEvents';
+import { skyDirection } from '../../utils/ui/skyWords';
+import { dayScoreSeries } from '../../utils/ui/dayScoreSeries';
+import { starArgsFor, hourlyCovers, starWeatherOf } from '../../utils/astronomy/starTonight';
+import { estimateLightPollution, type NightLights } from '../../utils/buildings/cityLightMap';
+import { getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
+import { buildTopicResult, type TopicResult } from '../../utils/ui/calcTopic';
+import { cloudSceneUsable } from '../../utils/ui/calcSteps';
+import { buildTimeBriefing, buildUpcomingTimeline } from '../../utils/ui/timeBriefing';
+import type { EventSide, ForecastEvent } from '../../utils/weather/sunForecast';
+import type { HorizonProfile } from '../../utils/terrain/horizon';
 import {
   LEARN_SECTIONS, LEARN_TOPICS, defaultPick, pickedEvent, sameNoon,
   type LearnEntry, type LearnPick, type LearnSection, type LearnTopic,
-} from '../../utils/learnSections';
+} from '../../utils/ui/learnSections';
 import {
   buildCloudTrend6h,
   buildComfortGauges,
@@ -44,7 +44,7 @@ import {
   buildMoonStripInfo,
   buildStarGaugeSummary,
   buildTimeline24hData,
-} from '../../utils/learnNoteData';
+} from '../../utils/ui/learnNoteData';
 import { TodaySection } from './TodaySection';
 import { ForecastSection, dayLabel, showsScore } from './ForecastSection';
 import { DataSection } from './DataSection';

@@ -22,11 +22,11 @@ export const MIN_POINTS = 12;                           // volumetricScene.ts:12
 export const MACRO_N = 128, EXTENT_KM = 768;            // 잡 옵션 macroN 128, 앱 extentKm 768 → cellKm 6
 export const STEP_SEC = 60;                             // volumetricScene.ts MACRO_STEP_SEC
 export const STEPS = 15;                                // 자 L748 "모드 2 는 AR(1) 15 걸음 사슬까지"
-export const TS_PATHS = ['src/utils/macroField.ts', 'src/components/VolumetricProbe/cloudFlow.ts'];
+export const TS_PATHS = ['src/utils/weather/macroField.ts', 'src/engine/volumetric/cloudFlow.ts'];
 // oro-base.mjs 의 ENTRY_TS 와 바이트까지 같음 — 같은 커밋이면 번들 sha256 이 oro-base 의 B 번들과 같아야 함(Q-45, build notes 1).
-export const ENTRY_B = "export { buildMacroField, samplesFromRing } from './src/utils/macroField.ts';\n";
+export const ENTRY_B = "export { buildMacroField, samplesFromRing } from './src/utils/weather/macroField.ts';\n";
 // 모드 2 사슬은 stepMacroState 가 필요(esbuild 가 B 번들에서는 털어 냄, build notes 1 '§8 (a)').
-export const ENTRY_CHAIN = "export { buildMacroField, samplesFromRing, stepMacroState } from './src/utils/macroField.ts';\n";
+export const ENTRY_CHAIN = "export { buildMacroField, samplesFromRing, stepMacroState } from './src/utils/weather/macroField.ts';\n";
 const ISOLATE = { 'tsconfig.json': '{}\n', 'package.json': '{}\n' };
 const FORBIDDEN_IN_BUNDLE = /require\(["'](three|react-native)["']\)|from\s*["'](three|react-native)["']/;
 const SCENE_RE = /^[A-Za-z0-9-]+_\d{4}-\d{2}-\d{2}$/;

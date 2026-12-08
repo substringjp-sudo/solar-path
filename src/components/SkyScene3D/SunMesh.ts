@@ -5,7 +5,7 @@
  * 스카이돔 및 천체 가이드라인 위에서도 태양의 물리적 3D 원반 형체가 선명하게 드러나도록 셰이더를 구성합니다.
  */
 import * as THREE from 'three';
-import { sunDiskColor, ATMOSPHERE_GLSL, type AtmosphereParams, makeTuningUniforms } from '../../utils/atmosphere';
+import { sunDiskColor, ATMOSPHERE_GLSL, type AtmosphereParams, makeTuningUniforms } from '../../utils/weather/atmosphere';
 
 /**
  * 실제 각반지름 0.267°(시직경 0.533°).

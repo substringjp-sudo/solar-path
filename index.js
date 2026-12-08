@@ -1,7 +1,7 @@
 import { registerRootComponent } from 'expo';
 import { registerWidgetTaskHandler } from 'react-native-android-widget';
 import { Image } from 'react-native';
-import { perfMark } from './src/utils/appPerf';
+import { perfMark } from './src/utils/perf/appPerf';
 import App from './App';
 import { widgetTaskHandler } from './src/widgets/widgetTaskHandler';
 

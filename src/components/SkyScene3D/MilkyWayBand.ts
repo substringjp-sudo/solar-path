@@ -18,7 +18,7 @@
  * 별과 같은 회전 행렬을 공유하므로 매 프레임 CPU 비용은 0입니다.
  */
 import * as THREE from 'three';
-import { galacticToEquatorial, foldLongitude } from '../../utils/galacticCoords';
+import { galacticToEquatorial, foldLongitude } from '../../utils/astronomy/galacticCoords';
 
 const BAND_RADIUS = 468; // 별(470) 바로 안쪽 — 별이 은하수 위에 찍히도록
 /** 은하 위도 방향 반폭 (도). 실제 밝기 감쇠는 이보다 좁고, 이 값은 그리는 범위입니다. */
