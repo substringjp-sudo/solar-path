@@ -2656,10 +2656,7 @@ const ckpt = (label: string) => {
       overcastGain(p, lastTrueSunAlt);   // cloudSkyT 균일변수 갱신 부수효과 유지
       return moonExp * Math.max(0.02, moonBlend);
     }
-    let base = autoExposure(lightAlt) * overcastGain(p, lastTrueSunAlt);
-    // 2026-12-03 두꺼운 흐린 덱: 맑은 하늘 표 × R^-0.7 는 해 −4~+1° 에서 하늘 휘도가 해 고도와 거꾸로(해 뜨기 전 밝고 뜬 뒤 어두움)였음 → 덱 하늘이 해 고도 따라 단조롭게 밝아지는 표로 섞음.
-    const wOvc = Math.max(0, Math.min(1, (0.35 - lastDeckT) / 0.23));
-    if (wOvc > 0) base = Math.exp(Math.log(base) * (1 - wOvc) + Math.log(overcastDeckExposure(lightAlt, base)) * wOvc);
+    const base = autoExposure(lightAlt) * overcastGain(p, lastTrueSunAlt);
     if (lastTrueSunAlt >= -10) return base;
     // 해 -10° -> -17° 구간(일몰 수십 분 뒤)까지 하늘·건물이 보이다가 한밤중에는 산속 포함 깊은 밤 노출로 부드럽게 수렴
     const nightBlend = Math.min(1, (-10 - lastTrueSunAlt) / 7);
@@ -2688,7 +2685,8 @@ const ckpt = (label: string) => {
     const ang = (Math.acos(Math.max(-1, Math.min(1, dir.dot(sun)))) * 180) / Math.PI;
     const wAng = Math.exp(-0.5 * Math.pow(ang / Math.max(0.5, 0.5 * fov), 2));
     const wSun = Math.max(0, Math.min(1, (lastTrueSunAlt + 2) / 4));
-    return Math.exp(Math.log(SPOT_MIN) * t * wAng * wSun);
+    const wClearSky = Math.max(0, Math.min(1, (lastDeckT - 0.15) / 0.55));
+    return Math.exp(Math.log(SPOT_MIN) * t * wAng * wSun * wClearSky);
   };
   const exposureFor = (lightAlt: number, p: VolumetricSceneInput) => {
     const scale = Math.max(0.015, Math.min(64, exposureScale)) * spotGain;

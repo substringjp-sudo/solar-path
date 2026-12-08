@@ -410,8 +410,8 @@ export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; 
   const op = aerosolOpticsFromObs(o);
   if (!op) return undefined;
   const rh = clamp(hazeLayerRh(o) ?? o.humidity ?? 50, 0, 98);
-  // 맑고 시정이 30~60km 인 날에도 해안·저층 수증기/해염에 의한 옅은 지평선 글로우(0.015~0.035 AOD)가 남도록 바닥을 부드럽게 둡니다.
-  const rhFloor = rh >= 40 ? 0.015 + 0.02 * ((rh - 40) / 55) : 0.01;
+  // 맑고 시정이 30~60km 인 날에도 해안·저층 수증기/해염에 의한 옅은 지평선 글로우(0.01~0.035 AOD)가 남도록 습도에 따라 연속적으로 바닥을 둡니다.
+  const rhFloor = 0.01 + 0.005 * smooth01(rh, 25, 45) + 0.02 * smooth01(rh, 40, 95);
   const precip = Math.max(0, o.precipitation ?? 0);
   // 1) 눈·진눈깨비(지상 기온 <= 2.5°C 또는 영하고도 <= 650m): 낙하하는 눈송이·빙정의 기하광학 산란
   const coldSnowFrac = precip > 0
@@ -432,7 +432,7 @@ export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; 
   const subCloudSat = Math.max(smooth01(rh, 85, 97), Number.isFinite(dewSpread) ? smooth01(2.2 - dewSpread, 0, 1.8) : 0);
   const rainMistExtra = warmRainDrive * (0.18 + 0.34 * clamp(Math.pow(precip, 0.72) / 2.4, 0, 1)) + subCloudSat * (0.04 + 0.14 * warmRainDrive);
   const hydrometeorW = clamp(coldSnowFrac + 0.85 * warmRainDrive + 0.45 * subCloudSat * warmRainDrive, 0, 1);
-  const extra = Math.max(op.aod - HAZE_BACKGROUND_AOD, op.aod >= 0.05 ? rhFloor : 0) + snowExtra + rainMistExtra;
+  const extra = Math.max(op.aod - HAZE_BACKGROUND_AOD, rhFloor * smooth01(op.aod, 0.02, 0.08)) + snowExtra + rainMistExtra;
   if (extra < 0.01) return undefined;
   const cap = precip >= 0.05 ? (0.65 + 0.75 * coldSnowFrac + 0.25 * warmRainDrive) : 3;
   // 빗방울·눈송이·구름 밑 수막(D >> λ)은 기하광학 Mie 산란이므로 파장 의존성(Ångström alpha)이 작아 하늘을 중성 회백색으로 뿌옇게 메웁니다.

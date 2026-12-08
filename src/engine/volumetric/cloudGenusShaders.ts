@@ -251,7 +251,7 @@ export function patchGenusShader(mat: PatchableMaterial): void {
       '        // (예전의 "붉은 가장자리 빛" 0.14·rim 항은 뺌 — 해 쪽 두께로 거의 줄지 않아 그늘까지 고른 주황으로 칠함. 계획 문서 §25)',
       '        float gSunL = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722));',
       '        vec3 gSunChroma = sunIrradiance / max(gSunL, 1e-6);',
-      '        float gRedness = clamp((gSunChroma.r - gSunChroma.b - 0.25) * 0.75, 0.0, 1.0) * dot(genusOn, media.weight);',
+      '        float gRedness = clamp((gSunChroma.r - gSunChroma.b - 0.25) * 0.75, 0.0, 1.0) * dot(genusOn, media.weight) * exp(-0.08 * gLastUpperSunOd);',
       '        vec3 gWarmRaw = clamp(vec3(gSunChroma.r * 0.85, gSunChroma.g * 0.90, max(gSunChroma.b, 0.80)), 0.70, 1.38);',
       '        float gWarmL = dot(gWarmRaw, vec3(0.2126, 0.7152, 0.0722));',
       '        vec3 gWarmNorm = gWarmRaw / max(gWarmL, 1.0);',
@@ -407,8 +407,7 @@ export function setGenusFrame(mat: PatchableMaterial, frame: { origin: Vector3; 
 }
 
 /** 층별 종류 손잡이를 셰이더에 넣습니다. 종류가 없는 층은 genusOn = 0(takram 그대로). */
-/** 판 확산 가중치 바닥 — 조각구름에도 두꺼운 구름 속 다중 산란(확산광)을 남김(시험값 0.4). */
-const DECK_W_FLOOR = 0.4;
+/** 층별 판 확산 가중치는 운량(deckWeight) 0→1을 그대로 따릅니다(조각구름은 cloudDiffuse3d가 담당). */
 /** 마지막으로 셰이더에 넣은 층별 판 확산 가중치(개발 패널 요약용). */
 export let lastGenusDeckW: number[] = [];
 
@@ -427,7 +426,7 @@ export function setGenusUniforms(mat: PatchableMaterial, layers: (GenusLayer | n
   set('genusBeamTop', lane(L => (L?.opts as any)?.beamTop ?? (L?.opts as any)?.beamTransmittance ?? 1));
   // 넓게 이어진 구름층(운량 높음)은 1차원 판 확산(두-흐름)이 맞고, 좁은 조각구름은 빛이 옆으로 새어 직선 추적 음영이 맞음 — 운량으로 섞음.
   {
-    const dw = [0, 1, 2, 3].map(i => (layers[i] ? Math.max(deckWeight(layers[i]!.visCover ?? layers[i]!.cover), DECK_W_FLOOR) : 0)) as [number, number, number, number];
+    const dw = [0, 1, 2, 3].map(i => (layers[i] ? deckWeight(layers[i]!.visCover ?? layers[i]!.cover) : 0)) as [number, number, number, number];
     lastGenusDeckW = dw;
     if (mat.uniforms.genusDeckW) (mat.uniforms.genusDeckW.value as Vector4).set(...dw);
   }
@@ -707,7 +706,10 @@ const DIFFUSE_FIELD_GLSL = [
   '        float gBeam = min(dot(max(genusBeamTop, vec4(0.0)), media.weight), exp(-0.65 * gLastUpperSunOd));',
   '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.50, 10.0));',
   '        float gDiffBacklit = mix(1.0, 0.25 + 0.75 * exp(-0.22 * max(0.0, gTt - 1.5)), smoothstep(0.15, 0.88, cosTheta));',
-  `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gDiffBacklit * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
+  '        float gSunLumJ = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722));',
+  '        float gThickCool = smoothstep(5.0, 28.0, gTt);',
+  '        vec3 gSunDiffSpec = mix(sunIrradiance, vec3(gSunLumJ) * vec3(0.94, 0.98, 1.04), 0.85 * gThickCool);',
+  `        vec3 gJ = (gSunDiffSpec * gBeam * gExtShadow * gDiffBacklit * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
   '        radiance += gJ * dot(genusOn, media.weight);',
   '      }',
 ].join('\n');
@@ -752,7 +754,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
     // 덱 아래 확산광(gUnderJ)은 역광 감쇠(직사광 실루엣용) 뒤에 더함 — 해를 마주볼 때 덱 τ 로 편운이 검게 되던 것.
     // 위키 optimization-review A4(2026-11-26): 확산장의 기둥 τ 는 하늘빛 블록(DIFF_SKY_FLOOR, 앞서 실행)이 같은 입력 · 같은 식(COLW)으로
     //   이미 구해 gTauAo · gTauTo 에 둔 값 — 다시 돌리지 않고 씀(8 걸음 × 4 레인 루프 한 번 절약, 값 동일).
-    src = src.replace(THRU_BLOCK, backlit + '      }\n      radiance += gUnderJ;\n' + DIFFUSE_FIELD_GLSL.replace(COLUMN_GLSL, '        vec4 gTauA = gTauAo;\n        vec4 gTauT = gTauTo;').replace('radiance += gJ * dot(genusOn, media.weight);', [
+    src = src.replace(THRU_BLOCK, backlit + '\n      {\n        float gDeckFwd = smoothstep(0.05, 0.85, cosTheta) * dot(genusOn * GENUS_DIFFW, media.weight);\n        float gDeckTau = dot(gTauTo, media.weight) + gLastUpperZenTau;\n        float gDeckDiffAtten = exp(-0.12 * max(0.0, gDeckTau - 5.0) * gDeckFwd);\n        radiance -= gSunPart * (1.0 - gDeckDiffAtten);\n        gSunPart *= gDeckDiffAtten;\n      }\n      }\n      radiance += gUnderJ;\n' + DIFFUSE_FIELD_GLSL.replace(COLUMN_GLSL, '        vec4 gTauA = gTauAo;\n        vec4 gTauT = gTauTo;').replace('radiance += gJ * dot(genusOn, media.weight);', [
       // 2026-11-12 방향 보정: J 는 4π 평균 휘도라 등방 산란원으로 쓰면 덱 밑에서 올려다볼 때(아래로 가는 빛을 봄) 절반쯤 어두움.
       // 두-흐름의 순 흐름 비 f = F_net/(F↓+F↑) ≈ T/D 로 L ≈ J·(1 + f·μ), μ = 빛 진행(아래)과 눈으로 오는 방향의 코사인 = dot(시선, 위).
       // 밑면(f≈1)을 올려다보면 2J = F↓/π, 위에서 내려다보면 0 쪽(아래로 빠져나간 빛은 안 보임).
@@ -785,7 +787,10 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       `        float gMu0d = ${DIFF_MU0};`,
       '        float gDs = genusDiffuseField(gDeckA, gDeckT, 1.0 / max(gMu0d, 0.03));',
       `        float gDk = genusDiffuseField(gDeckA, gDeckT, ${SKY_SECANT.toFixed(1)});`,
-      `        vec3 gJd = (sunIrradiance * max(genusBeamTop.x, 0.0) * gMu0d * genusSunWeight(gMu0d) * gDs + skyIrradiance * ${INV_2PI.toFixed(6)} * gDk) * ${INV_2PI.toFixed(6)};`,
+      '        float gSunLumJd = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722));',
+      '        float gThickCoolD = smoothstep(5.0, 28.0, gDeckT);',
+      '        vec3 gSunDiffSpecD = mix(sunIrradiance, vec3(gSunLumJd) * vec3(0.94, 0.98, 1.04), 0.85 * gThickCoolD);',
+      `        vec3 gJd = (gSunDiffSpecD * max(genusBeamTop.x, 0.0) * gMu0d * genusSunWeight(gMu0d) * gDs + skyIrradiance * ${INV_2PI.toFixed(6)} * gDk) * ${INV_2PI.toFixed(6)};`,
       '        float gUw = dot(vec4(1.0) - genusOn * GENUS_DIFFW, media.weight);',
       `        gSkyIrr = mix(skyIrradiance, skyIrradiance * exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gDeckA), gUw);`,
       // 고른 확산 빛 속의 두꺼운 구름은 다중 산란으로 그 빛의 평균 휘도에 가까워짐(takram 하늘빛 항은 단일 산란 E/4π·기울기·ao 라 너무 어두움).
@@ -815,9 +820,9 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      gSkyPhys *= gVertAmb * gAntiSolarAmb;',
       `      float gSkyOld = mix(RECIPROCAL_PI4, ${(0.5 * INV_2PI).toFixed(6)} * gSkyUncol, dot(genusOn * GENUS_DIFFW, media.weight)) * skyGradient * gAntiSolarAmb;`,
       '      float gBrokenW = genusSkyPhys * dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
-      // 조각구름 하늘빛 바닥: 상층에 두꺼운 구름(gLastUpperZenTau·gLastUpperSunOd)이 있거나 거시 빔이 낮을 때는 위쪽 맑은 하늘에서 들어오는 주변광 바닥(2.0 * gSkyOld)도 상층 투과율 제곱으로 감쇠합니다.
+      // 조각구름 하늘빛 바닥: 상층에 두꺼운 구름(gLastUpperZenTau·gLastUpperSunOd)이 있거나 거시 빔이 낮을 때는 위쪽 맑은 하늘에서 들어오는 주변광 바닥(gSkyOld)도 상층 투과율 제곱으로 감쇠합니다.
       '      float gOverSkyT = (1.0 / (1.0 + 0.14 * (gLastUpperZenTau + 0.45 * gLastUpperSunOd))) * mix(0.28, 1.0, dot(max(genusBeamTransmittance, vec4(0.0)), media.weight));',
-      '      float gSkyBr = max(gSkyPhys, 2.0 * gSkyOld * gOverSkyT * gOverSkyT);',
+      '      float gSkyBr = max(gSkyPhys, gSkyOld * gOverSkyT * gOverSkyT);',
       '      if (gLastUpperZenTau > 0.15) {',
       '        float gSkyLuma = dot(gSkyIrr, vec3(0.2126, 0.7152, 0.0722));',
       '        gSkyIrr = mix(gSkyIrr, vec3(gSkyLuma), clamp(gLastUpperZenTau / 14.0, 0.0, 0.65));',
