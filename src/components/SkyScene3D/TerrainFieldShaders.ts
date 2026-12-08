@@ -741,18 +741,19 @@ void main() {
   float moonShade = 0.0;
   bool useBakedShade = uBakedShadeValid > 0.5 && uShadow > 0.5 && uDemValid > 0.5 && dem_inside(vGround) > 0.5;
   vec4 bakedHzSample = vec4(0.0);
+  float sunShadowFade = smoothstep(-0.02, 0.015, uSunAltRad);
   if (useBakedShade && shadowDirectVis > 0.001) {
     bakedHzSample = texture2D(uBakedShadeTex, dem_uv(vGround));
-    if (uSunAltRad > -0.02) {
+    if (sunShadowFade > 0.001) {
       float hzSun = -0.10 + (bakedHzSample.r + bakedHzSample.g) * 0.60;
-      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun);
+      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun) * sunShadowFade;
     }
-  } else if (uShadow > 0.5 && uDemValid > 0.5 && uSunAltRad > -0.02 && shadowDirectVis > 0.001) {
+  } else if (uShadow > 0.5 && uDemValid > 0.5 && sunShadowFade > 0.001 && shadowDirectVis > 0.001) {
     vec2 sunHoriz = vec2(sun.x, sun.z);
     float sl = length(sunHoriz);
     if (sl > 1e-4) {
       float hz = terrainHorizonAngle(vGround, elevF, sunHoriz / sl);
-      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hz);
+      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hz) * sunShadowFade;
     }
   }
   // 도심 DEM의 미세 고도 둔덕이 평평한 도로 한가운데에 구불구불한 가짜 언덕 그림자를 드리우지 않도록 억제합니다.

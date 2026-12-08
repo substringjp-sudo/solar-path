@@ -862,9 +862,10 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const effAodForDni = aerosolOpticsFromObs(obs)?.aod ?? obs.aod550;
   const tauDni = cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, effAodForDni);
   // 2026-12-03 일사 보정: 땅에 닿은 직달(DNI/맑은 날 DNI = e^−τ_DNI)은 해 쪽 광선이 모든 높이를 지나온 값이므로, 어느 층 꼭대기에 닿는 빔도 이보다 작을 수 없음.
-  //   예보 고리가 먼 구름으로 해를 가린다고 해도 DNI 가 해가 났다고 하면 빔을 그만큼 올림(하한만 — 땅 값엔 그 층 자신의 소광도 들어 있어 상한은 못 정함).
+  //   단, METAR 관측이 저·중층을 짙은 흐림으로 덮어쓴 상태에서 예보(비위성) DNI 는 구 예보의 맑은 직달일 수 있으므로 관측 운량에 따라 연속 감쇠합니다.
   if (tauDni != null) {
-    const tDni = Math.exp(-Math.max(0, tauDni));
+    const obsBlockW = metarOv && dniPick.source !== 'sat' ? smooth01(Math.max(obs.low ?? 0, obs.mid ?? 0), 75, 94) : 0;
+    const tDni = Math.exp(-Math.max(0, tauDni)) * (1 - obsBlockW);
     const bt = macro.beamTransmittance;
     bt.low = Math.max(bt.low, tDni); bt.mid = Math.max(bt.mid, tDni); bt.high = Math.max(bt.high, tDni);
   }
@@ -1139,10 +1140,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     const ciKnobs = tileCiKnobs
       ? { ...liveCiKnobs, flowVeil: tileVeil, flowDPow: tileCiKnobs.flowDPow }
       : liveCiKnobs;
-    const highCover = promoteHigh
-      ? Math.max(obs.high / 100, 0.99)
-      : effectiveHighCoverOf(obs, Math.hypot(Wpat.high[0], Wpat.high[1]));
-    const baseHighHalo = promoteHigh ? GENUS_MICRO.cs.halo : GENUS_MICRO[highGenus].halo;
+    const veilPromoteW = tauDni != null && forecast.high === 'ci'
+      ? smoothStep01(tauDni, DNI_VEIL_TAU * 0.7, DNI_VEIL_TAU * 1.3) * smoothStep01(obs.high, 65, 90)
+      : 0;
+    const baseHighCover = effectiveHighCoverOf(obs, Math.hypot(Wpat.high[0], Wpat.high[1]));
+    const highCover = baseHighCover + (Math.max(obs.high / 100, 0.99) - baseHighCover) * veilPromoteW;
+    const baseHighHalo = GENUS_MICRO[highGenus].halo + (GENUS_MICRO.cs.halo - GENUS_MICRO[highGenus].halo) * veilPromoteW;
     const highHalo = Math.round(baseHighHalo * pStateHigh.haloScale * 20) / 20;
     layers.push({
       genus: highGenus,
@@ -1279,13 +1282,25 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       L.opts = { ...L.opts, beamTransmittance: nextBt, beamTop: nextBt };
     }
   }
-  // 2026-12-03 일사로 잰 덱(τ)과 해 직달 통과율은 모순이면 안 됨: 땅의 전천 일사가 맑은 날의 T 라면 직달은 그보다 클 수 없음(수원 09:16: 일사 T 9 % τ 86 인데 DNI 하한으로 빔 0.99 → 해빛이 연무를 데워 하늘이 누렇게 나왔음).
-  if (deckTau) {
+  // 2026-12-03 일사로 잰 덱(τ) 또는 저고도(<10°) 채우기 비구름 덱의 물리 광학두께와 해 직달 통과율은 모순이면 안 됨.
+  // 해가 10° 아래로 내려가 deckTau(GHI)가 null 이 되더라도, 채우기 덱(ns) 자체의 연속 투과율로 빔 상한을 이어받아 해질녘 붉어짐·빔 62% 튐을 방지합니다.
+  {
+    const sinAlt = Math.max(0.06, Math.sin((Math.max(0, sunAltDeg) * Math.PI) / 180));
     for (const L of layers) {
-      if (!L || !L.genus || !(L.opts as { wave?: unknown } | undefined)?.wave) continue;
+      const wv = (L?.opts as { wave?: { thickM?: number; cover?: number } } | undefined)?.wave;
+      if (!L || !L.genus || !wv) continue;
       const bt = L.opts?.beamTransmittance ?? 1;
-      // 덱 꼭대기 빔(beamTop)은 남겨 둠: 덱 확산장의 광원은 꼭대기에 닿는 빛이고, 덱 투과(≈T)는 확산장 식이 셈 — 자른 빔을 광원으로 쓰면 T² 로 어두운 청회색(2026-12-03).
-      if (bt > deckTau.T) L.opts = { ...L.opts, beamTop: bt, beamTransmittance: Math.round(deckTau.T * 1000) / 1000 };
+      const tauEst = deckTau?.tau ?? (FILL_DENSITY_SCALE * (wv.thickM ?? L.thicknessM ?? 2000) * 0.45);
+      const cov = clamp(wv.cover ?? L.cover, 0, 1);
+      const tDeckCap = deckTau ? deckTau.T : ((1 - cov) + cov * Math.exp(-Math.min(20, tauEst / sinAlt)));
+      const cap = Math.min(1, Math.max(0, tDeckCap));
+      // 덱 꼭대기 빔(beamTop)은 남겨 둠: 덱 확산장의 광원은 꼭대기에 닿는 빛이고, 덱 투과(≈T)는 확산장 식이 셈.
+      if (bt > cap) {
+        const nextBt = Math.round(cap * 1000) / 1000;
+        L.opts = { ...L.opts, beamTop: bt, beamTransmittance: nextBt };
+        macro.beamTransmittance.low = Math.min(macro.beamTransmittance.low, nextBt);
+        macro.beamTransmittance.mid = Math.min(macro.beamTransmittance.mid, nextBt);
+      }
     }
   }
   for (const L of layers) if (L && L.genus) L.driftKm = driftKm(L.band ?? (L.baseKm >= 7 ? 'high' : L.baseKm >= 2 ? 'mid' : 'low'));

@@ -135,7 +135,11 @@ export function syncDemAndSeaUniformsImpl(
   const sky = cachedSkyMeanRGBRef.current;
   const horizon = cachedHorizonRGBRef.current;
   const beam = beamAtAltitude(sunAltRef.current, 0, atmosphere);
-  const sunT = 1 - overcast;
+  // 실제 볼륨 하늘(구름 광학두께 τ · 원거리 가림 · 안개 소광)의 연속 투과율을 지형·건물·바다 직달광에 그대로 연결
+  const volSun = volRef.current?.surfaceSunTransmittance?.();
+  const sunT = volSun ? Math.min(1 - overcast, volSun.direct) : (1 - overcast);
+  const diffT = volSun ? volSun.diffuse : 1;
+  const effectiveOvercast = Math.max(overcast, 1 - sunT);
   const sinAlt = Math.max(0, Math.sin((sunAltRef.current * Math.PI) / 180));
   const direct = (sinAlt * sunT) / Math.PI;
   const surfaceIrr = {
@@ -145,7 +149,7 @@ export function syncDemAndSeaUniformsImpl(
   };
   const sunAzRad = (sunAzRef.current * Math.PI) / 180;
   const sunAltRad = (getApparentAltitude(sunAltRef.current) * Math.PI) / 180;
-  const lit = groundLighting(sunAltRef.current, sky, beam, sunT);
+  const lit = groundLighting(sunAltRef.current, sky, beam, sunT, diffT);
 
   const volFogExtNow = volRef.current?.surfaceFogExtinctionKm?.() ?? 0;
   const setSharedAtmosUniforms = (u: Record<string, THREE.IUniform>) => {
@@ -188,7 +192,7 @@ export function syncDemAndSeaUniformsImpl(
     u.uExposure.value = lit.exposure;
     u.uDiagRaw.value = skySettingsRef.current.diagRawTerrain ? 1 : 0;
     setSharedAtmosUniforms(u);
-    if (u.uOvercast) u.uOvercast.value = overcast;
+    if (u.uOvercast) u.uOvercast.value = effectiveOvercast;
     if (u.uSnowCover) u.uSnowCover.value = snowState.snowCover;
     if (u.uFlatGround) u.uFlatGround.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
     if (u.uSnowLineM) u.uSnowLineM.value = snowState.snowLineM;
@@ -207,7 +211,7 @@ export function syncDemAndSeaUniformsImpl(
   const cityDir = cachedCity ? cachedCity.dir : { x: 0, z: -1 };
   const nightT = Math.max(0, Math.min(1, (2.0 - sunAltRef.current) / 8.0));
   const nightFade = nightT * nightT * (3 - 2 * nightT);
-  const cloudBounce = 1.0 + 0.65 * Math.min(1, Math.max(0, overcast));
+  const cloudBounce = 1.0 + 0.65 * Math.min(1, Math.max(0, effectiveOvercast));
   const expComp = cityExpCompRef.current;
   const tzOffsetHours = useCelestialStore.getState().timezoneOffsetHours ?? (-targetDate.getTimezoneOffset() / 60);
   const localD = new Date(targetDate.getTime() + tzOffsetHours * 3600_000);

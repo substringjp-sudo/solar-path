@@ -3845,7 +3845,10 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const updateScene = useCallback((evalDate?: Date) => {
     const tUpdStart = performance.now();
     const targetDate = evalDate || new Date(renderedTimeMsRef.current);
-    const overcast = predictionRef.current?.factors?.overheadOvercast ?? 0;
+    const predOvercast = predictionRef.current?.factors?.overheadOvercast ?? 0;
+    const volSun = volRef.current?.surfaceSunTransmittance?.();
+    const sunT = volSun ? Math.min(1 - predOvercast, volSun.direct) : (1 - predOvercast);
+    const overcast = Math.max(predOvercast, 1 - sunT);
     const currentLayers = layersRef.current;
     const lat = locationRef.current?.coords?.latitude ?? 37.5;
     const lng = locationRef.current?.coords?.longitude ?? 127.0;
@@ -3953,7 +3956,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         waterTex2D: waterTexRef.current,
         windSpeedMs: layerWindsNow().low.speedKmh / 3.6,
         beam: beamAtAltitude(sunAltRef.current, 0, atmosphere),
-        sunTransmittance: 1 - overcast,
+        sunTransmittance: sunT,
         sunAzimuthDeg: sunAzRef.current,
         moonAltitudeDeg: mAltDegG,
         moonAzimuthDeg: mAzDegG,
@@ -4034,7 +4037,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             atmosphere
           ),
         beam: beamAtAltitude(sunAltRef.current, 0, atmosphere),
-        sunTransmittance: 1 - overcast,
+        sunTransmittance: sunT,
         betaMie: atmosphere.betaMie,
         angstrom: atmosphere.angstrom,
         elevScale: atmosphere.elevScale,

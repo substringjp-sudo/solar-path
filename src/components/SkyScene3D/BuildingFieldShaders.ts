@@ -734,7 +734,8 @@ uniform float uAngstrom;
 uniform float uElevScale;
 
 void main() {
-  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 8500.0 || uEyeHeightM > 900.0) discard;
+  float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 8500.0 || eyeWinFade <= 0.001) discard;
   if (vWallCoord.x < 0.0 || vWallCoord.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
   // 창고/산업 시설(style 3)은 야간 창문 점등 대폭 축소
   float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
@@ -797,7 +798,7 @@ void main() {
   vec3 finalWinCol = winTint * (paneCore * interiorGrad) + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore));
 
   // 2026-12-03: 먼 건물 불빛(×2.4)과 가까운 창문의 밝기를 일치시키되, 안개 시에는 Tfog로 거리에 따라 빠르게 흐려지며 감쇠합니다.
-  float lum = (0.48 + 0.34 * rTone) * 2.6 * uWinGlow;
+  float lum = (0.48 + 0.34 * rTone) * 2.6 * uWinGlow * eyeWinFade;
   float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
   vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85) * koschGate;
   gl_FragColor = vec4(finalWinCol * lum * Tfog * distFade, 1.0);
@@ -833,15 +834,18 @@ void main() {
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
-  if (ndl > 0.0 && shadowVis > 0.001 && uSunAltRad > 0.002 && moonShare < 0.995) {
-    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad, shadowVis);
+  float sunShadowFade = smoothstep(-0.005, 0.025, uSunAltRad);
+  if (ndl > 0.0 && shadowVis > 0.001 && sunShadowFade > 0.001 && moonShare < 0.995) {
+    ndl *= 1.0 - sunShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), max(0.002, uSunAltRad), shadowVis);
   }
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
-  float ndlMoon = uMoonAltRad > -0.02 ? max(0.0, dot(n, moon)) : 0.0;
-  if (ndlMoon > 0.0 && shadowVis > 0.001 && uMoonAltRad > 0.002 && moonShare > 0.005) {
-    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad, shadowVis);
+  float moonAltFade = smoothstep(-0.02, 0.02, uMoonAltRad);
+  float ndlMoon = max(0.0, dot(n, moon)) * moonAltFade;
+  float moonShadowFade = smoothstep(-0.005, 0.025, uMoonAltRad);
+  if (ndlMoon > 0.0 && shadowVis > 0.001 && moonShadowFade > 0.001 && moonShare > 0.005) {
+    ndlMoon *= 1.0 - moonShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), max(0.002, uMoonAltRad), shadowVis);
   }
 
   vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;

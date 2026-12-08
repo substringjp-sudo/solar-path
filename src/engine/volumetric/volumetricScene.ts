@@ -681,6 +681,8 @@ export interface VolumetricScene {
   exposureRel(): number;
   /** 볼륨 하늘이 현재 지형·3D 건물에 적용 중인 경계층 연무 + 저층 구름/비안개(ns·st·구름 속) 수평 소광 계수(km⁻¹). LAYER_MID 의 불빛·불빛건물에 그대로 동기화. */
   surfaceFogExtinctionKm?(): number;
+  /** 실제 볼륨 구름(광학두께 τ · 원거리 가림)과 안개(시정 소광)를 통과해 지표·건물에 닿는 연속 직달/확산 투과율(0~1). */
+  surfaceSunTransmittance?(): { direct: number; diffuse: number };
   /** 장노출 시 지형·건물 도시광 과노출 억제 배율(pow(gain, 0.65)/gain). */
   setCityTerrainExpScale?(s: number): void;
   /** 장노출 다중 스텝 누적 중 16프레임 TAA 잔상 고정(temporalUpscale)을 잠시 끄고 매 스텝 구름 이동을 즉시 반영합니다. */
@@ -3622,6 +3624,36 @@ const ckpt = (label: string) => {
       ) * shade;
       const kCloud = inCloud * 1.85;
       return kHaze + kCloud;
+    },
+    surfaceSunTransmittance: () => {
+      const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
+      const sinAlt = Math.max(0.06, Math.sin((Math.max(0, lastTrueSunAlt) * Math.PI) / 180));
+      // 1) 실제 렌더링 중인 볼륨 구름층(광학두께 τ · 덮임률)에 대한 Beer-Lambert 연속 직달 투과율
+      let tCloud = 1;
+      if (lastInput) {
+        for (let i = 0; i < Math.min(4, lastInput.layers.length); i++) {
+          const L = lastInput.layers[i];
+          const cl = clouds.cloudLayers[i];
+          if (!L || !(L.cover > 0) || !cl || !(cl.height > 0) || !(cl.densityScale > 0)) continue;
+          const isWave = i === 0 && !!(L.opts as { wave?: unknown } | undefined)?.wave;
+          const tauV = isWave && lastWaveInfo?.tauUsed != null
+            ? lastWaveInfo.tauUsed
+            : 0.04 * cl.densityScale * cl.height;
+          const cov = Math.max(0, Math.min(1, L.cover));
+          const tLayer = Math.exp(-Math.min(25, tauV / sinAlt));
+          tCloud *= (1 - cov) + cov * tLayer;
+        }
+      }
+      // 2) 원거리 구름 차폐(farAirShade)와 경계층 안개/연무 소광의 경사 경로 투과율
+      const tFar = Math.max(0, Math.min(1, 1 - farAirShadeV));
+      const hazeOnV = Number(au.get('hazeOn')?.value ?? 0) > 0.5;
+      const hazePV = au.get('hazeP')?.value as Vector4 | undefined;
+      const aod = hazeOnV && hazePV ? Math.max(0, hazePV.x) : 0;
+      const tHaze = Math.exp(-Math.min(20, aod / sinAlt));
+      return {
+        direct: Math.max(0, Math.min(1, tCloud * tFar * tHaze)),
+        diffuse: Math.max(0.05, Math.min(1, lastDeckT)),
+      };
     },
     render: dt => { stepSunBake(); stepSunSpot(dt); tonePass.renderToScreen = true; setCloudAlphaOut(false); composer.render(dt); },
     // 마지막 패스를 화면 대신 출력 버퍼로 — 패스가 끝나면 버퍼가 바뀌어 결과는 inputBuffer 에 있습니다(postprocessing 6).

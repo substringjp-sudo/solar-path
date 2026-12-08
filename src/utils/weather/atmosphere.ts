@@ -982,21 +982,29 @@ export function groundLighting(
   sunAltDeg: number,
   skyMean: RGB,
   beam: RGB,
-  sunTransmittance = 1
+  sunTransmittance = 1,
+  diffuseTransmittance = 1
 ): GroundLighting {
   const sunT = clamp01(sunTransmittance);
+  const diffT = clamp01(diffuseTransmittance);
   const sinAlt = Math.max(0, Math.sin((sunAltDeg * Math.PI) / 180));
   const direct = (sinAlt * sunT) / Math.PI;
   const lum = (c: RGB) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
   const S = SOLAR_BEAM_SCALE;
 
-  // 구름이 가린 직달의 일부는 사라지지 않고 구름 속에서 여러 번 산란해 하늘 전체에서 내려옴(확산). 옛 판은 가린 만큼 그냥 어두워져 흐린 날 그늘면(건물 · 지형)이
-  //   하늘빛(맑은 하늘 평균)만 받아 검푸르게 눌렸음. 가린 몫(1 − sunT)의 CLOUD_DIFFUSE_GAIN 을 하늘빛에 더함 — 색은 직달(약한 흰빛)을 따라감.
+  // 구름·안개가 가린 직달은 다중 산란을 거치며 방향성과 붉은 노을 채도를 연속적으로 잃고 무채색 확산광으로 내려옴.
+  // 두꺼운 비구름(diffT 작음)일수록 확산 투과 몫도 줄어들어 흐린 해질녘 바닥이 갑자기 붉고 환해지지 않음.
   const blocked = (sinAlt * (1 - sunT)) / Math.PI;
+  const beamL = lum(beam);
+  const desat = CLOUD_DIM_DESAT * (1 - sunT);
+  const diffGain = CLOUD_DIFFUSE_GAIN * (0.25 + 0.75 * diffT);
+  const scatR = beam.r + (beamL - beam.r) * desat;
+  const scatG = beam.g + (beamL - beam.g) * desat;
+  const scatB = beam.b + (beamL - beam.b) * desat;
   const sky: RGB = {
-    r: skyMean.r + CLOUD_DIFFUSE_GAIN * S * beam.r * blocked,
-    g: skyMean.g + CLOUD_DIFFUSE_GAIN * S * beam.g * blocked,
-    b: skyMean.b + CLOUD_DIFFUSE_GAIN * S * beam.b * blocked,
+    r: skyMean.r + diffGain * S * scatR * blocked,
+    g: skyMean.g + diffGain * S * scatG * blocked,
+    b: skyMean.b + diffGain * S * scatB * blocked,
   };
   const before = lum(skyMean) + lum(beam) * direct;
   const after = lum(sky) + S * lum(beam) * direct;
