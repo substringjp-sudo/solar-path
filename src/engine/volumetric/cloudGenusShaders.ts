@@ -194,8 +194,7 @@ const DIFF3D_GLSL = [
   '        float gW3 = dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
   '        float gBeam3D = min(dot(max(genusBeamTransmittance, vec4(0.0)), media.weight), exp(-0.75 * gLastUpperSunOd)) * exp(-0.35 * gLastUpperZenTau);',
   '        float gMu3D = smoothstep(-0.015, 0.20, dot(normalize(position), sunDirection));',
-  '        float gDiff3DBack = mix(1.0, 0.22 + 0.78 * exp(-0.45 * gSelfSunOd), smoothstep(0.10, 0.85, cosTheta));',
-  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gBeam3D * gMu3D * gDiff3DBack * gT3 * (1.0 - exp(-gSelfSunOd)) * gW3;',
+  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gBeam3D * gMu3D * gT3 * (1.0 - exp(-gSelfSunOd)) * gW3;',
   '      }',
   '',
 ].join('\n');
@@ -244,22 +243,7 @@ export function patchGenusShader(mat: PatchableMaterial): void {
       '      radiance *= mix(1.0, gUpperBeamT, dot(genusOn, media.weight));',
       '      vec3 gSunPart = radiance;',
     ].join('\n'));
-    src = src.replace(amb, amb + THRU_BLOCK + [
-      '',
-      '      {',
-      '        // 레일리 산란으로 붉어진 직사광일수록(적/청 휘도비 차이) ACES 탈색 보정 — **직사광 몫에만**(2026-11-25: 하늘빛까지 곱하면 그늘이 해 색으로 물듦).',
-      '        // (예전의 "붉은 가장자리 빛" 0.14·rim 항은 뺌 — 해 쪽 두께로 거의 줄지 않아 그늘까지 고른 주황으로 칠함. 계획 문서 §25)',
-      '        float gSunL = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722));',
-      '        vec3 gSunChroma = sunIrradiance / max(gSunL, 1e-6);',
-      '        float gRedness = clamp((gSunChroma.r - gSunChroma.b - 0.25) * 0.75, 0.0, 1.0) * dot(genusOn, media.weight) * exp(-0.08 * gLastUpperSunOd);',
-      '        vec3 gWarmRaw = clamp(vec3(gSunChroma.r * 0.85, gSunChroma.g * 0.90, max(gSunChroma.b, 0.80)), 0.70, 1.38);',
-      '        float gWarmL = dot(gWarmRaw, vec3(0.2126, 0.7152, 0.0722));',
-      '        vec3 gWarmNorm = gWarmRaw / max(gWarmL, 1.0);',
-      '        float gWarmW = gRedness * mix(0.42, 0.22 * exp(-0.45 * opticalDepth), smoothstep(0.05, 0.85, cosTheta));',
-      '        vec3 gWarmChroma = mix(vec3(1.0), gWarmNorm, gWarmW);',
-      '        radiance += gSunPart * (gWarmChroma - vec3(1.0));',
-      '      }',
-    ].join('\n'));
+    src = src.replace(amb, amb + THRU_BLOCK);
     const powOrig = 'radiance *= 1.0 - powderScale * exp(-media.extinction * powderExponent);';
     if (src.includes(powOrig)) {
       src = src.replace(powOrig, 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(0.90, 0.99, cosTheta) * exp(-1.2 * opticalDepth) * exp(-0.8 * max(-log(max(transmittanceIntegral, 1e-4)), 0.0))) * exp(-media.extinction * powderExponent);');
@@ -705,11 +689,10 @@ const DIFFUSE_FIELD_GLSL = [
   `        float gDsky = genusDiffuseField(gTa, gTt, ${SKY_SECANT.toFixed(1)});`,
   '        float gBeam = min(dot(max(genusBeamTop, vec4(0.0)), media.weight), exp(-0.65 * gLastUpperSunOd));',
   '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.50, 10.0));',
-  '        float gDiffBacklit = mix(1.0, 0.25 + 0.75 * exp(-0.22 * max(0.0, gTt - 1.5)), smoothstep(0.15, 0.88, cosTheta));',
   '        float gSunLumJ = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722));',
   '        float gThickCool = smoothstep(5.0, 28.0, gTt);',
   '        vec3 gSunDiffSpec = mix(sunIrradiance, vec3(gSunLumJ) * vec3(0.94, 0.98, 1.04), 0.85 * gThickCool);',
-  `        vec3 gJ = (gSunDiffSpec * gBeam * gExtShadow * gDiffBacklit * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
+  `        vec3 gJ = (gSunDiffSpec * gBeam * gExtShadow * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
   '        radiance += gJ * dot(genusOn, media.weight);',
   '      }',
 ].join('\n');
@@ -814,10 +797,8 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      float gTtS = max(gTaS, dot(gTauTo, media.weight) + gLastUpperZenTau);',
       `      float gSkyPhys = (genusDiffuseField(gTaS, gTtS, ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTaS)) * ${(INV_2PI * INV_2PI).toFixed(6)};`,
       '      float gHfMean = clamp(dot(weather.heightFraction, media.weight), 0.0, 0.96);',
-      '      float gAoTerm = dot(max(vec4(0.32), exp(-0.42 * genusAO * weather.depth)), media.weight);',
-      '      float gVertAmb = mix(0.48, 1.08, smoothstep(0.05, 0.85, gHfMean)) * mix(0.55, 1.0, gAoTerm);',
       '      float gAntiSolarAmb = mix(0.36, 1.0, exp(-0.24 * opticalDepth));',
-      '      gSkyPhys *= gVertAmb * gAntiSolarAmb;',
+      '      gSkyPhys *= gAntiSolarAmb;',
       `      float gSkyOld = mix(RECIPROCAL_PI4, ${(0.5 * INV_2PI).toFixed(6)} * gSkyUncol, dot(genusOn * GENUS_DIFFW, media.weight)) * skyGradient * gAntiSolarAmb;`,
       '      float gBrokenW = genusSkyPhys * dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
       // 조각구름 하늘빛 바닥: 상층에 두꺼운 구름(gLastUpperZenTau·gLastUpperSunOd)이 있거나 거시 빔이 낮을 때는 위쪽 맑은 하늘에서 들어오는 주변광 바닥(gSkyOld)도 상층 투과율 제곱으로 감쇠합니다.

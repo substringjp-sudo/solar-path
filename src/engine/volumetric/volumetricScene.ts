@@ -243,40 +243,28 @@ export const CLOUD_OWN_SHADOW_R_M = 1500;
  * 해 3° 아래: 사진 자가 없어 사용자 사진 세 장면의 손 노출(1.1° → 30, −2.7° → 100)을 그대로 둡니다.
  * 밤은 1000 에서 멈춥니다.
  */
-export const AUTO_EXPOSURE_POINTS: [number, number][] = [
-  [50, 5.8], [30, 7.2], [15, 8.0], [8, 9.4], [3, 16.1], [1.1, 23], [0.0, 38], [-0.8, 58], [-2.7, 165], [-4.0, 420], [-5.0, 850], [-8.0, 2400],
-];
-/**
- * 두꺼운 흐린 덱(τ≈55~140, 수원 12-03 덱 기준) 아래 하늘이 해 고도마다 같은 휘도 목표가 되도록 맞춘 노출(하네스 고정 노출 측정: 하늘 복사 r(고도) ↔ 목표 L).
- * 목표 L: −4° 0.03 → −1° 0.05 → 1° 0.12 → 5° 0.28 → 14° 0.42 → 25° 0.46 (해 뜨기 전 어둡고, 뜬 뒤 단조롭게 밝아짐; 흐린 낮 하늘은 카메라가 밝은 회백색으로 둠 — 12-03 폰 확인으로 올림).
- * 해 −4° 아래는 옛 값 × 0.48 에서 −8° 에 걸쳐 옛 값으로 돌아감.
- */
-export const OVERCAST_EXPOSURE_POINTS: [number, number][] = [
-  [25, 58], [20, 57], [14, 68], [9.5, 77], [5.45, 87], [3.09, 90], [1.19, 90], [-1.26, 98], [-4.1, 1760],
-];
-export function overcastDeckExposure(sunAltDeg: number, oldBase: number): number {
-  const pts = OVERCAST_EXPOSURE_POINTS;
-  if (sunAltDeg >= pts[0][0]) return pts[0][1] * Math.pow(autoExposure(sunAltDeg) / autoExposure(25), 1);
-  const last = pts[pts.length - 1];
-  if (sunAltDeg <= last[0]) {
-    const k = 0.48 + 0.52 * Math.max(0, Math.min(1, (last[0] - sunAltDeg) / 3.9));
-    return oldBase * k;
-  }
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const [a0, e0] = pts[i], [a1, e1] = pts[i + 1];
-    if (sunAltDeg <= a0 && sunAltDeg >= a1) return Math.exp(Math.log(e0) + ((Math.log(e1) - Math.log(e0)) * (a0 - sunAltDeg)) / (a0 - a1));
-  }
-  return oldBase;
+/** 시간대(현지 시각 0~24h)별 도시 조명 감쇠 단일 함수 — 볼륨·지형·건물 공용. */
+export function cityTimeScaleOf(localHour: number): number {
+  const h = ((localHour % 24) + 24) % 24;
+  if (h >= 22) return 1.0 - 0.32 * (h - 22) / 2;
+  if (h < 2) return 0.68 - 0.33 * (h / 2);
+  if (h < 5) return 0.35;
+  if (h < 7) return 0.35 + 0.40 * (h - 5) / 2;
+  if (h < 18) return 0.75;
+  return 0.75 + 0.25 * (h - 18) / 4;
 }
+
+/**
+ * 해 고도 기반 연속 물리 대기 조도 근사 노출 (고정 룩업 테이블 제거).
+ * 낮(α > 0°): 직사+산란 조도(sin^0.36), 박명(α ≤ 0°): 상층 대기 지수 감쇠(exp(0.62·α)).
+ * 실시간 metered 모드에서는 GPU 톤맵 전 HDR 측광(hdrAutoExposure)이 최종 노출을 정밀 보정합니다.
+ */
 export function autoExposure(sunAltDeg: number): number {
-  const pts = AUTO_EXPOSURE_POINTS;
-  if (sunAltDeg >= pts[0][0]) return pts[0][1];
-  if (sunAltDeg <= pts[pts.length - 1][0]) return pts[pts.length - 1][1];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const [a0, e0] = pts[i], [a1, e1] = pts[i + 1];
-    if (sunAltDeg <= a0 && sunAltDeg >= a1) return Math.exp(Math.log(e0) + ((Math.log(e1) - Math.log(e0)) * (a0 - sunAltDeg)) / (a0 - a1));
-  }
-  return pts[0][1];
+  const a = Math.max(-8, Math.min(90, sunAltDeg));
+  const sinPos = Math.max(0, Math.sin((a * Math.PI) / 180));
+  const dayL = 0.0355 * Math.pow(sinPos, 0.36);
+  const twiL = 0.0063 * Math.exp(0.62 * Math.min(0, a));
+  return Math.max(5.5, Math.min(2500, 0.24 / Math.max(dayL + twiL, 1e-5)));
 }
 
 export function presetToInput(p: VolumetricPreset): VolumetricSceneInput {
@@ -2521,15 +2509,8 @@ const ckpt = (label: string) => {
     (cu.cityShiftM.value as Vector2).set(tsunObsKm[0] * 1000, tsunObsKm[1] * 1000);
   };
   let cityState: { artCd: number; baseCd: number; adaptCd: number; timeF: number } | null = null;
-  const cityTimeF = (date: Date, lonDeg: number) => {
-    const h = ((date.getUTCHours() + date.getUTCMinutes() / 60 + lonDeg / 15) % 24 + 24) % 24;
-    if (h >= 22) return 1.0 - 0.32 * (h - 22) / 2;
-    if (h < 2) return 0.68 - 0.33 * (h / 2);
-    if (h < 5) return 0.35;
-    if (h < 7) return 0.35 + 0.40 * (h - 5) / 2;
-    if (h < 18) return 0.75;
-    return 0.75 + 0.25 * (h - 18) / 4;
-  };
+  const cityTimeF = (date: Date, lonDeg: number) =>
+    cityTimeScaleOf(date.getUTCHours() + date.getUTCMinutes() / 60 + lonDeg / 15);
   const updateCity = (p: VolumetricSceneInput | null, date: Date) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;

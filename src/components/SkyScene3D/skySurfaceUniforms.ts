@@ -38,6 +38,7 @@ import {
   type makeAtmosphereParams,
 } from '../../utils/weather/atmosphere';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
+import { cityTimeScaleOf } from '../../engine/volumetric/volumetricScene';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 
@@ -225,17 +226,7 @@ export function syncDemAndSeaUniformsImpl(
   const tzOffsetHours = useCelestialStore.getState().timezoneOffsetHours ?? (-targetDate.getTimezoneOffset() / 60);
   const localD = new Date(targetDate.getTime() + tzOffsetHours * 3600_000);
   const localHour = localD.getUTCHours() + localD.getUTCMinutes() / 60 + localD.getUTCSeconds() / 3600;
-  const cityTimeScale = localHour >= 22
-    ? 1.0 - 0.32 * (localHour - 22) / 2
-    : localHour < 2
-      ? 0.68 - 0.33 * (localHour / 2)
-      : localHour < 5
-        ? 0.35
-        : localHour < 7
-          ? 0.35 + 0.40 * (localHour - 5) / 2
-          : localHour < 18
-            ? 0.75
-            : 0.75 + 0.25 * (localHour - 18) / 4;
+  const cityTimeScale = cityTimeScaleOf(localHour);
   const baseCityTerrainGain = cityLightsOn ? 0.008 * cloudBounce * nightFade * expComp * cityTimeScale : 0;
   const cityTerrainGain = baseCityTerrainGain * skyGlow;
   const cityPatchScale = 0;
