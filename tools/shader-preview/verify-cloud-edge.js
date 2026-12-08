@@ -54,9 +54,11 @@ function build() {
   console.log('\n[4] 셰이더');
   const src = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudEdge.ts'), 'utf8');
   ok(src.includes("const ANCHOR = '  vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), localWeather);';"), '흐름 문장 앞에 끼움');
-  ok((src.match(/if \(localWeather\.[xyzw] > 0\.0\) eN\.[xyzw] = textureLod\(noiseTile/g) || []).length === 4, '날씨 값 0 인 레인은 읽지 않음(4 레인)');
+  // 2026-12-05(9f0b6c0) 거시 옥타브 합성으로 레인 블록이 `if (...) { ... textureLod(noiseTile ...) }` 꼴로 바뀜 — 의미(0 레인은 안 읽음)는 그대로.
+  ok((src.match(/if \(localWeather\.[xyzw] > 0\.0\) \{[^\n]*?textureLod\(noiseTile/g) || []).length === 4, '날씨 값 0 인 레인은 읽지 않음(4 레인)');
   ok((src.match(/genusDriftKmU\.[xyzw], genusDriftKmV\.[xyzw]/g) || []).length === 4, '층 표류를 따라감');
-  ok(/step\(vec4\(1e-6\), localWeather\)/.test(src), '맑은 하늘은 그대로(셰이더)');
+  // 맑은 칸(localWeather = 0)은 eRamp = smoothstep(0, ·, 0) = 0 이라 흔들림이 곱해지지 않음(예전 step(1e-6, ·) 과 같은 뜻).
+  ok(/vec4 eRamp = smoothstep\(vec4\(0\.0\), vec4\([0-9.]+\), localWeather\);/.test(src) && /edgeRough \* eRamp \* \(eN - vec4\(0\.5\)\)/.test(src), '맑은 하늘은 그대로(셰이더)');
 
   console.log('\n[5] 장면');
   const scene = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');

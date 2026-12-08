@@ -21,6 +21,7 @@
 - 원본 계획 문서에는 하던 대로 새 절을 쓰고(기록), 위키에는 결론만 옮김.
 
 ## 기본 점검
+- **한 번에: `npm run verify`**(타입 + 구름 판정 3종 + 세포 타일 + C++↔JS 바이트 비교 · 취소 · 분할 컴파일 · WASM, 약 20초). `npm run verify -- --bundle` 이면 Android 번들까지. 종료 코드 = 실패 단계 수. 구조 정리 · 최적화 커밋 전에 돌린다.
 - 타입: `npx tsc --noEmit -p .`
 - 구름 판정: `node tools/shader-preview/verify-cloud-light.js` · `verify-cloud-edge.js` · `verify-cloud-cells.js`
 - 볼륨 하네스: `bash tools/genus-ruler/volsky/build.sh` 후 `node tools/genus-ruler/volsky/run.js jobs.json outDir W H` — 함정은 `docs/wiki/harness-verification.md`.

@@ -118,7 +118,8 @@ function build() {
     ok(/'    localWeather = mix\(localWeather, cV, cellAmp\);',\s*'  }',\s*ANCHOR,/.test(cells), '세포 블록이 앵커 바로 앞에 들어감');
     const iFlow = vs.indexOf('patchFlowShader(clouds.shadowPass'), iCell = vs.indexOf('patchCellShader(clouds.cloudsPass'), iCell2 = vs.indexOf('patchCellShader(clouds.shadowPass');
     ok(iFlow > 0 && iCell > iFlow && iCell2 > iFlow, '볼륨 장면: 흐름 패치 뒤 두 패스에 세포 패치');
-    ok((vs.match(/setCellUniforms\(m, cellLanesOf\(/g) || []).length === 2 && /setCellUniforms\(m, null\)/.test(vs), '장면 두 경로에서 레인을 넣고, 구름 없는 경로에서 끔');
+    // 레인을 넣는 경로는 장면 생성 · 연속 갱신에 더해 품질 설정 재적용(lastInput, 2026-11-26)까지 셋 이상일 수 있음.
+    ok((vs.match(/setCellUniforms\(m, cellLanesOf\(/g) || []).length >= 2 && /setCellUniforms\(m, null\)/.test(vs), '장면 두 경로 이상에서 레인을 넣고, 구름 없는 경로에서 끔');
     ok(/cells: true/.test(vs), '기본 켬(VolumetricOptions.cells)');
   }
 

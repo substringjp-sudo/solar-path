@@ -62,6 +62,12 @@
 4. **큰 분해(⑦)는 점진적으로**, 한 번에 한 덩어리씩.
 5. 위생(⑭~⑰)은 틈날 때. `npm run verify` 묶음은 구조 정리 전에 먼저 만들어 두면 안전망이 됨.
 
+## 진행 — 0단계(안전망 · 기준값) 2026-12-09
+- `npm run verify`(`tools/verify-all.js`) 추가: 13단계(`--bundle` 포함) 약 28초, 종료 코드 = 실패 단계 수.
+- 판정 스크립트가 옛 글자 모양을 찾던 4건을 현재 코드에 맞춤(의미는 같음 확인): `verify-cloud-edge` 2건(레인 블록 꼴 · 맑은 칸 `eRamp`), `verify-cloud-cells` 1건(레인 넣는 경로 3곳), `verify-cloud-light` 1건(해 직사광 줄 치환이 배열 join 꼴).
+- **남은 실패 1건은 실제 코드 변경**: `verify-cloud-light` "노을색은 직사광 몫에만" — 커밋 `23a04ff`(제목은 cityTimeScale 분리 리팩터)가 `gWarmChroma`(노을색을 직사광 몫에만 곱하는 보정)와 함께 `649d1da` 의 역광 감쇠(`gDiff3DBack` · `gDiffBacklit`) · 세로 주변광(`gVertAmb`)을 지움. 되살릴지 판정을 바꿀지 사용자 결정 대기([남은 일](open-issues.md)).
+- 기준값(커밋 `cd7c05c` 기준): Android 번들 12.61 MB(소스맵 귀속 11.45 MiB — 자체 코드 3.51 · `lucide-react-native` 1.19 · `three` 1.05 · `react-native` 0.66 · `expo-2d-context` 0.66 · `react-native-reanimated` 0.65 · `text-encoding` 0.52 · Firebase 계열 0.63). 폰 시작 시간 기준값은 이 커밋 이후 빌드의 로딩 로그로 받을 것(대기).
+
 ## 다시 돌리기
 `node tools/audit/graph.js`(고아 · 순환 · 팬인/아웃 · 레이어) · `ast.js`(긴 함수 · 중복 본문 · 미사용 export · 값 순환 — `unused.json` 을 만듦) · `dead.js`(진짜 죽은 export, `ast.js` 뒤에) · `misc.js`(고아 후보 참조 · 헬퍼 중복 · 미사용 의존성 · 큰 추적 파일) · `hygiene.js`(`any` · 로그 · 스토어 구독) · `giants.js`(거대 함수 내부) · `who.js`(진입점별 도달 모듈 · `graph.js` 뒤에) · `bundle-size.js`(번들 소스맵 귀속 — 먼저 `npx expo export:embed --platform android --dev false --entry-file index.js --bundle-output "$AUDIT_OUT/bundle.js" --sourcemap-output "$AUDIT_OUT/bundle.map" --bundle-encoding utf8 --assets-dest "$AUDIT_OUT/assets"`). 산출물 폴더는 `AUDIT_OUT`(기본: 임시 폴더 `solar-audit`). 모두 읽기 전용.
 

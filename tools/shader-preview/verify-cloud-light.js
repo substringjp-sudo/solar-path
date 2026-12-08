@@ -52,7 +52,8 @@ function build() {
   console.log('\n[1] 하드코딩 제거 · [2] 앵커 보존');
   ok(!/float gRim\b|0\.14 \* gRim/.test(genus), '붉은 가장자리 항(gRim) 없음');
   ok(/radiance \+= gSunPart \* \(gWarmChroma - vec3\(1\.0\)\);/.test(genus) && !/radiance \*= mix\(vec3\(1\.0\), gWarmChroma/.test(genus), '노을색은 직사광 몫에만(하늘빛에는 곱하지 않음)');
-  ok(genus.includes("src.replace(sunLine, sunLine + '\\n      vec3 gSunPart = radiance;')") && !/opticalDepth \* dbg/.test(genus), '해 직사광 줄 원문 유지(ICE_RAD · T_sun I-2 앵커)');
+  // 치환이 배열 join 꼴로 바뀜(상층 빔 투과 줄 추가) — 해 직사광 줄은 첫 줄에 원문 그대로, 그 뒤에 gSunPart 를 잡음.
+  ok(/src\.replace\(sunLine, \[\s*sunLine,/.test(genus) && genus.includes("'      vec3 gSunPart = radiance;'") && !/opticalDepth \* dbg/.test(genus), '해 직사광 줄 원문 유지(ICE_RAD · T_sun I-2 앵커)');
   ok(!/\bdbg[A-Z]\w*/.test(genus), '진단 균일변수(dbg*) 없음');
 
   console.log('\n[3] 해 쪽 추적 걸음');

@@ -1,9 +1,11 @@
 # 남은 일 — 열린 문제 한곳에
 
-갱신: 2026-12-08. 끝내면 지우고 해당 쪽 · log 에 적을 것.
+갱신: 2026-12-09. 끝내면 지우고 해당 쪽 · log 에 적을 것.
 
 | 문제 | 상태 | 쪽 |
 |---|---|---|
+| 커밋 `23a04ff`(제목: cityTimeScale 분리 리팩터)가 구름 빛 항을 지움 — 노을색 직사광 보정 `gWarmChroma`, `649d1da` 의 역광 감쇠 `gDiff3DBack` · `gDiffBacklit`, 세로 주변광 `gVertAmb`. `npm run verify` 의 `cloud-light` 1건 실패 | 되살릴지(되돌리기) · 의도된 변경이면 판정 갱신할지 사용자 결정 대기 | [앱 구조 점검](structure-audit.md) · [구름 빛](cloud-lighting.md) |
+| 앱 갈무리(구조 정리) 0~5단계 — 0단계(검증 묶음 · 기준값) 완료, 폰 시작 시간 기준값 · 포털 잔재 결정 대기 | 진행 중 | [앱 구조 점검](structure-audit.md) |
 | 셰이더 바이너리 캐시 보강·분할 컴파일(1/프레임) 및 C++ atomic 세대 취소 토큰(날씨·파동장·캔버스·지형) 실기기 계측 | 구현·맥북 검증·release APK 빌드 완료(WebGL2 피크 프레임 9.90→3.80ms, C++ 취소 9/9 + JS 5/5, 0B 차이), 실기기 `EXGLProgCache` 로그 및 고속 날짜/장소 전환 프로파일링 대기 | [캔버스 네이티브 계획](canvas-native-plan.md) · [다음 작업](next-for-antigravity.md) |
 | (해결 2026-12-02) 폰에서 지구본 이미지 5종이 대체 화면 — 원인: 낡은 expo-updates 내장 자산 매니페스트. 릴리스 빌드는 `tools/android/make-release.sh` 로 | 폰 로그 · 화면 확인 완료 | [지구본](earth-globe.md) · [기기 디버깅](device-debugging.md) |
 | Adreno GPU 과부하 크래시(`log_gpu_snapshot` → `signal 9`, 프레임 3.4~6.1초) 및 드래그·핀치 버벅임 | 1단계 `takramSunLite` Adreno 실측 **175.1→16.1ms/f**(10.9배, 4걸음 확정) · 2단계 GPU 안전장치 구현 완료, 앱 실기기 확인 대기 | [성능](performance.md) · [기기 디버깅](device-debugging.md) |
