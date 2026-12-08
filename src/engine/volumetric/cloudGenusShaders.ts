@@ -86,9 +86,18 @@ const THRU_BLOCK = [
   '        // §168 구름 역광 및 태양 반대편 자기 그늘 감쇠 (Two-stream Similarity + Anti-Solar Self-Shadow):',
   '        // 태양 반대편(opticalDepth 가 큰 구름 뒷면·아랫면)과 역광 코어에서 다중 산란 과포화를 억제해 입체 음영을 만듭니다.',
   '        {',
-  '          float gFwdW = smoothstep(-0.35, 0.85, cosTheta);',
-  '          float gShadowK = mix(0.28, 0.16, gFwdW);',
-  '          float backlitDarken = 1.0 / (1.0 + gShadowK * opticalDepth + 0.045 * (1.0 - 0.55 * gFwdW) * opticalDepth * opticalDepth);',
+  '          // §168 구름 역광 및 태양 반대편 자기 그늘 감쇠 (Reflective Front vs Attenuated Backlit Core):',
+  '          // 태양 정면/측면 반사(cosTheta <= 0)는 상대적으로 유지하고, 태양을 등진 역광(cosTheta > 0)은 가장자리(thin rim)만 은빛 투과를 허용하며 두꺼운 내부는 급격히 어둡게 감쇠합니다.',
+  '          float gFwdW = smoothstep(0.05, 0.85, cosTheta);',
+  '          float gViewTau = -log(max(transmittanceIntegral, 1e-4));',
+  '          float gThinRim = exp(-0.55 * opticalDepth) * exp(-0.45 * gViewTau);',
+  '          float gFrontShadow = 1.0 / (1.0 + 0.18 * opticalDepth + 0.020 * opticalDepth * opticalDepth);',
+  '          float gBackShadow = mix(',
+  '            1.0 / (1.0 + 0.55 * opticalDepth + 0.18 * opticalDepth * opticalDepth + 0.35 * gViewTau),',
+  '            1.0 / (1.0 + 0.14 * opticalDepth),',
+  '            gThinRim',
+  '          );',
+  '          float backlitDarken = mix(gFrontShadow, gBackShadow, gFwdW);',
   '          float gSunAtten = mix(1.0, backlitDarken, dot(genusOn, media.weight));',
   '          radiance -= gSunPart * (1.0 - gSunAtten);',
   '          gSunPart *= gSunAtten;',
@@ -184,8 +193,9 @@ const DIFF3D_GLSL = [
   `        float gT3 = 1.0 / (1.0 + ${(0.75 * (1 - 0.85)).toFixed(4)} * gSelfSunOd);`,
   '        float gW3 = dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
   '        float gBeam3D = min(dot(max(genusBeamTransmittance, vec4(0.0)), media.weight), exp(-0.75 * gLastUpperSunOd)) * exp(-0.35 * gLastUpperZenTau);',
-  '        float gMu3D = clamp(0.12 + 0.88 * smoothstep(-0.02, 0.18, dot(normalize(position), sunDirection)), 0.0, 1.0);',
-  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gBeam3D * gMu3D * gT3 * (1.0 - exp(-gSelfSunOd)) * gW3;',
+  '        float gMu3D = smoothstep(-0.015, 0.20, dot(normalize(position), sunDirection));',
+  '        float gDiff3DBack = mix(1.0, 0.22 + 0.78 * exp(-0.45 * gSelfSunOd), smoothstep(0.10, 0.85, cosTheta));',
+  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gBeam3D * gMu3D * gDiff3DBack * gT3 * (1.0 - exp(-gSelfSunOd)) * gW3;',
   '      }',
   '',
 ].join('\n');
@@ -242,13 +252,17 @@ export function patchGenusShader(mat: PatchableMaterial): void {
       '        float gSunL = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722));',
       '        vec3 gSunChroma = sunIrradiance / max(gSunL, 1e-6);',
       '        float gRedness = clamp((gSunChroma.r - gSunChroma.b - 0.25) * 0.75, 0.0, 1.0) * dot(genusOn, media.weight);',
-      '        vec3 gWarmChroma = mix(vec3(1.0), clamp(vec3(gSunChroma.r * 0.85, gSunChroma.g * 0.90, max(gSunChroma.b, 0.80)), 0.70, 1.38), gRedness * (0.45 + 0.35 * max(0.0, cosTheta)));',
+      '        vec3 gWarmRaw = clamp(vec3(gSunChroma.r * 0.85, gSunChroma.g * 0.90, max(gSunChroma.b, 0.80)), 0.70, 1.38);',
+      '        float gWarmL = dot(gWarmRaw, vec3(0.2126, 0.7152, 0.0722));',
+      '        vec3 gWarmNorm = gWarmRaw / max(gWarmL, 1.0);',
+      '        float gWarmW = gRedness * mix(0.42, 0.22 * exp(-0.45 * opticalDepth), smoothstep(0.05, 0.85, cosTheta));',
+      '        vec3 gWarmChroma = mix(vec3(1.0), gWarmNorm, gWarmW);',
       '        radiance += gSunPart * (gWarmChroma - vec3(1.0));',
       '      }',
     ].join('\n'));
     const powOrig = 'radiance *= 1.0 - powderScale * exp(-media.extinction * powderExponent);';
     if (src.includes(powOrig)) {
-      src = src.replace(powOrig, 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(0.82, 0.97, cosTheta) * exp(-0.6 * opticalDepth)) * exp(-media.extinction * powderExponent);');
+      src = src.replace(powOrig, 'radiance *= 1.0 - powderScale * (1.0 - smoothstep(0.90, 0.99, cosTheta) * exp(-1.2 * opticalDepth) * exp(-0.8 * max(-log(max(transmittanceIntegral, 1e-4)), 0.0))) * exp(-media.extinction * powderExponent);');
     }
   }
   {
@@ -655,7 +669,7 @@ const IS_CLOUDS = 'radiance += skyIrradiance * RECIPROCAL_PI4 * skyGradient * sk
  * 실제 구름 윗면은 수백 m 울퉁불퉁해 솟은 곳의 옆면이 낮은 해를 정면으로 받음(해가 낮을수록 평면평행 근사가 투과·반사를 크게 과소평가하는
  * 3차원 효과). 윗면 기울기 약 15° 를 μ_r = 0.25 로 두고 μ_eff = √(μ0² + μ_r²) (2026-11-13; 해가 높으면 거의 그대로).
  */
-const DIFF_MU0 = `(sqrt(pow(max(0.0, dot(surfaceNormal, sunDirection)), 2.0) + 0.0625) * smoothstep(-0.030, 0.030, dot(surfaceNormal, sunDirection)))`;
+const DIFF_MU0 = `(sqrt(pow(max(0.0, dot(surfaceNormal, sunDirection)), 2.0) + 0.0625 * smoothstep(-0.015, 0.14, dot(surfaceNormal, sunDirection))) * smoothstep(-0.018, 0.035, dot(surfaceNormal, sunDirection)))`;
 /** 해석적 기둥 τ(표본 위·전체, vec4 층별) — L1·L2·L3 공통. gTauA(위), gTauT(전체) 를 둡니다. */
 const COLUMN_GLSL = [
   '        vec4 gLayerH = max(maxLayerHeights - minLayerHeights, vec4(1.0));',
@@ -691,8 +705,9 @@ const DIFFUSE_FIELD_GLSL = [
   '        float gDsun = genusDiffuseField(gTa, gTt, 1.0 / max(gMu0, 0.03));',
   `        float gDsky = genusDiffuseField(gTa, gTt, ${SKY_SECANT.toFixed(1)});`,
   '        float gBeam = min(dot(max(genusBeamTop, vec4(0.0)), media.weight), exp(-0.65 * gLastUpperSunOd));',
-  '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.42, 3.0));',
-  `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
+  '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.50, 10.0));',
+  '        float gDiffBacklit = mix(1.0, 0.25 + 0.75 * exp(-0.22 * max(0.0, gTt - 1.5)), smoothstep(0.15, 0.88, cosTheta));',
+  `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gDiffBacklit * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
   '        radiance += gJ * dot(genusOn, media.weight);',
   '      }',
 ].join('\n');
@@ -1059,14 +1074,39 @@ export const GRAIN_SUN_SAMPLE = [
   '    opticalDepth += media.extinction * stepSize;',
 ].join('\n');
 export const GRAIN_SUN_END = '    stepSize *= secondaryStepScale;\n  }\n  return opticalDepth;';
+const TAKRAM_SUN_ZERO_ANCHOR = [
+  '  if (iterationCount == 0) {',
+  '    // Fudge factor to approximate the mean optical depth.',
+  '    // TODO: Remove it.',
+  '    return 0.5;',
+  '  }',
+  '  float stepSize = minSecondaryStepSize / float(iterationCount);',
+  '  float nextDistance = stepSize * jitter;',
+].join('\n');
 const TAKRAM_SUN_LOOP = '  for (int i = 0; i < iterationCount; ++i) {';
 /**
  * Adreno takramSun 경량화(2026-12-01): marchOpticalDepth 안에서 무거운 sampleMedia(3D 모양·결·카빙·billow) 대신
- * 날씨 밀도 × 층 단면만 읽고, gLite 로 sampleWeather 의 결 비틀기·세포·가장자리 fBm 도 건너뛰며, τ > 24 조기 종료.
+ * 날씨 밀도 × 층 단면만 읽고, gLite 로 sampleWeather 의 결 비틀기·세포·가장자리 fBm 도 건너뛰며, τ > 80 조기 종료.
+ * 2026-12-08: mipLevel >= 1 에서 iterationCount==0 -> return 0.5 로 빠지던 구멍을 막고, 지평선 사선 거리(최대 8km + 18km 이웃 탐사)까지 행진합니다.
  */
 export function injectTakramSunLite(base: string): string {
   const hasLite = base.includes('float gLite = 0.0;');
-  let src = grainReplace(base, TAKRAM_SUN_LOOP, [
+  let src = grainReplace(base, TAKRAM_SUN_ZERO_ANCHOR, [
+    '  iterationCount = maxIterationCount <= 0 ? 0 : max(iterationCount, min(maxIterationCount, 2));',
+    '  float gLiteH0 = length(rayOrigin) - bottomRadius;',
+    '  float gLiteMu = max(dot(normalize(rayOrigin), rayDirection), 0.03);',
+    '  vec4 gLiteActL = genusOn * step(vec4(0.05), densityScales * max(maxLayerHeights - minLayerHeights, vec4(0.0)));',
+    '  vec4 gLiteInL = gLiteActL * step(minLayerHeights - vec4(120.0), vec4(gLiteH0)) * step(vec4(gLiteH0), maxLayerHeights + vec4(60.0));',
+    '  float gLiteLocalTop = max(max(maxLayerHeights.x * gLiteInL.x, maxLayerHeights.y * gLiteInL.y), max(maxLayerHeights.z * gLiteInL.z, maxLayerHeights.w * gLiteInL.w));',
+    '  float gLiteActTop = max(max(maxLayerHeights.x * gLiteActL.x, maxLayerHeights.y * gLiteActL.y), max(maxLayerHeights.z * gLiteActL.z, maxLayerHeights.w * gLiteActL.w));',
+    '  float gLiteTargetTop = gLiteLocalTop > gLiteH0 + 15.0 ? gLiteLocalTop : gLiteActTop;',
+    '  float gLiteDTopRaw = gLiteTargetTop > gLiteH0 + 15.0 ? (gLiteTargetTop - gLiteH0) / max(gLiteMu, 0.045) : max(minSecondaryStepSize * 3.5, 600.0);',
+    '  float gLiteDTop = clamp(gLiteDTopRaw, max(minSecondaryStepSize * 3.5, 600.0), min(genusSunMaxM, 8000.0));',
+    '  float gLiteScale = max(secondaryStepScale, pow(gLiteDTop / 65.0, 1.0 / float(max(iterationCount - 1, 1))));',
+    '  float stepSize = gLiteDTop * (gLiteScale - 1.0) / max(pow(gLiteScale, float(max(iterationCount, 1))) - 1.0, 1e-4);',
+    '  float nextDistance = stepSize * jitter;',
+  ].join('\n'), 'takramSunLite stepRange');
+  src = grainReplace(src, TAKRAM_SUN_LOOP, [
     ...(hasLite ? ['  gLite = 1.0;'] : []),
     '  genusEvalUpperLayers(rayOrigin, sunDirection, mipLevel, gLastUpperSunOd, gLastUpperZenTau);',
     '  opticalDepth += gLastUpperSunOd;',
@@ -1089,9 +1129,25 @@ export function injectTakramSunLite(base: string): string {
     '    vec4 gSunDl = saturate(weather.density * densityScales * gSunLd);',
     '    opticalDepth += (gSunDl.x + gSunDl.y + gSunDl.z + gSunDl.w) * (absorptionCoefficient + scatteringCoefficient) * stepSize;',
   ].join('\n'), 'takramSunLite sample');
-  if (hasLite) {
-    src = grainReplace(src, GRAIN_SUN_END, '    stepSize *= secondaryStepScale;\n  }\n  gLite = 0.0;\n  return opticalDepth;', 'takramSunLite end');
-  }
+  src = grainReplace(src, GRAIN_SUN_END, [
+    '    stepSize *= gLiteScale;',
+    '  }',
+    '  if (iterationCount > 0 && gLiteDTopRaw > gLiteDTop + 400.0 && opticalDepth < 16.0) {',
+    '    float dFarMax = min(gLiteDTopRaw, min(genusSunMaxM, 18000.0));',
+    '    if (dFarMax > gLiteDTop + 400.0) {',
+    '      float dN = mix(gLiteDTop, dFarMax, 0.55);',
+    '      vec3 pN = rayOrigin + rayDirection * dN;',
+    '      float hN = length(pN) - bottomRadius;',
+    '      if (hN <= gLiteTargetTop + 80.0) {',
+    '        WeatherSample wN = sampleWeather(getGlobeUv(pN), hN, mipLevel + 0.85);',
+    '        vec4 dlN = saturate(wN.density * densityScales * getLayerDensity(wN.heightFraction));',
+    '        opticalDepth += (dlN.x + dlN.y + dlN.z + dlN.w) * (absorptionCoefficient + scatteringCoefficient) * ((dFarMax - gLiteDTop) * 0.55);',
+    '      }',
+    '    }',
+    '  }',
+    ...(hasLite ? ['  gLite = 0.0;'] : []),
+    '  return opticalDepth;',
+  ].join('\n'), 'takramSunLite end');
   return src;
 }
 export function setTakramSunLite(mat: PatchableMaterial, on: boolean): void {
