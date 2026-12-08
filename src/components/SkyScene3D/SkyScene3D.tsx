@@ -371,7 +371,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     const map = fullLightMap();
     if (!field || !map) return;
     // 건물 불빛 타일이 이미 읽힌 곳은 틈 메우기 점을 비웁니다 — 읽힌 타일 수가 바뀌면 다시 만듭니다.
-    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${Math.floor(farLightTilesRef.current.size / 20)}|${farLightLoadingRef.current ? 1 : 0}|${farTilesRef.current.size}`;
+    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightLoadingRef.current ? 'loading' : farLightTilesRef.current.size}|${farTilesRef.current.size}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
     // 실제 건물 불빛(읽힌 타일의 건물 위치)이 있는 곳은 비웁니다. 타일 단위가 아니라 600 m 칸의 건물 수로 판단합니다 —
@@ -782,6 +782,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const prevLabelsRef = useRef<Array<{ id: string; name: string; x: number; y: number; color: string }>>([]);
   const lastSentAzElevRef = useRef<{ az: number; el: number }>({ az: -999, el: -999 });
   const volInteractingRef = useRef<boolean>(false);
+  const lastInteractionEndPerfRef = useRef<number>(0);
   const prevFrameEndPerfRef = useRef<number>(0);
   const prevCamPoseRef = useRef<{ az: number; el: number; fov: number; alt: number; eyeLat: number; eyeLon: number }>({
     az: -999, el: -999, fov: -999, alt: -999, eyeLat: -999, eyeLon: -999,
@@ -862,7 +863,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
     const key = `${p > P_FOV_END}|${p > P_MAP_MOUNT}|${p > P_FADE_START}|${p >= P_HANDOFF}|${mode}`;
     const now = Date.now();
-    if (opts.force || key !== zoomStateKeyRef.current || now - lastZoomStateMsRef.current > 120) {
+    if (opts.force || key !== zoomStateKeyRef.current || now - lastZoomStateMsRef.current > 220) {
       zoomStateKeyRef.current = key;
       lastZoomStateMsRef.current = now;
       markCameraEvent('reactZoom');
@@ -2954,7 +2955,10 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         // Phase 2: ±2시간 초기 프리워밍 완료 후, 당일 나머지 시간대를 배너 없이 유휴 시간에 조용히 미리 굽습니다.
         if (restBuckets.length > 0 && !aborted) {
           const restRemaining = restBuckets.slice();
-          const pauseBg = () => shouldPausePrewarm() || isSlidingRef.current;
+          const pauseBg = () =>
+            shouldPausePrewarm() ||
+            isSlidingRef.current ||
+            (performance.now() - lastInteractionEndPerfRef.current < 1500);
           while (restRemaining.length > 0) {
             if (aborted) return;
             while (pauseBg() && !aborted) {
@@ -2975,7 +2979,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
               );
             }
             if (aborted) return;
-            await new Promise(r => setTimeout(r, 120));
+            await new Promise(r => setTimeout(r, 220));
           }
         }
       })().catch(() => {
@@ -3129,6 +3133,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           vol.setInteracting?.(isInteractingNow, !isInteractingNow && volKeyChanged);
           composerNow.setInteracting?.(isInteractingNow);
           if (!isInteractingNow) {
+            lastInteractionEndPerfRef.current = performance.now();
             sceneDirtyRef.current = true;
             if (!volPendingRef.current && !volKeyChanged) {
               volSettleRef.current = Math.max(volSettleRef.current, 18);
@@ -3286,7 +3291,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           driftAnchorRef.current = syncDecision.nextAnchor;
           lastVolDateSyncRef.current = syncDecision.nextLastSync;
           const curMin = Math.floor(vMs / 60000);
-          const contThrottleOk = !isInteractingNow || nowPerf - lastVolContWallMsRef.current >= 150;
+          const contThrottleOk = !isInteractingNow || nowPerf - lastVolContWallMsRef.current >= 250;
           if (live && !volPendingRef.current && vol.updateContinuousScene && lastVolContMinRef.current !== curMin && contThrottleOk) {
             lastVolContMinRef.current = curMin;
             lastVolContWallMsRef.current = nowPerf;

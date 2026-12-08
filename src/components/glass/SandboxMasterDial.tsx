@@ -651,7 +651,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           ds.lastQuant = Math.floor(ms / (5 * MIN_MS));
           setScrubMs(ms);
           emitScrubTime(ms);
-          if (now - ds.lastEmitTs >= 40) {
+          if (now - ds.lastEmitTs >= 200) {
             ds.lastEmitTs = now;
             st.onTimeChange(ms);
           }
@@ -766,7 +766,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             ds.lastMs = ms;
             setScrubMs(ms);
             emitScrubTime(ms);
-            if (now - ds.lastEmitTs >= 40) {
+            if (now - ds.lastEmitTs >= 200) {
               ds.lastEmitTs = now;
               st.onTimeChange(ms);
             }

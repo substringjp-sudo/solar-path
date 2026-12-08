@@ -197,7 +197,11 @@ export const SunCamera: React.FC<SunCameraProps> = ({
   /** 방위 눈금 자리(무대 아래에서) */
   const RULER_FROM_BOTTOM = 44;
 
-  const { addMyPhoto, weatherCacheList, addWeatherCache, terrainCacheList, language } = useCelestialStore();
+  const addMyPhoto = useCelestialStore(s => s.addMyPhoto);
+  const weatherCacheList = useCelestialStore(s => s.weatherCacheList);
+  const addWeatherCache = useCelestialStore(s => s.addWeatherCache);
+  const terrainCacheList = useCelestialStore(s => s.terrainCacheList);
+  const language = useCelestialStore(s => s.language);
   // 3D 예측은 하늘 화면의 장면을 공유해 그립니다(primarySky.ts).
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions({ writeOnly: true });

@@ -134,6 +134,9 @@ export function backgroundWorkLabel(vol: VolumetricStatus, weatherLoading: boole
   if (pre && pre.total > 0 && pre.done < pre.total) {
     return L3(language, `주변 시간 준비 중 ${pre.done}/${pre.total}`, `Preparing hours ${pre.done}/${pre.total}`, `前後を準備中 ${pre.done}/${pre.total}`);
   }
+  if (vol.farLightsLoading) {
+    return L3(language, '야간 불빛 불러오는 중…', 'Loading night lights…', '夜景ライトを読み込み中…');
+  }
   if (vol.globePrewarming) {
     return L3(language, '우주 지도 준비 중…', 'Preparing globe…', '宇宙地図を準備中…');
   }

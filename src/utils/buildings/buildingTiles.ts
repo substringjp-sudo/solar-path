@@ -792,9 +792,17 @@ async function fetchBuildingsFromMvt(
   if (okTiles.length === 0) throw new Error('MVT building tiles unavailable');
 
   const elements: OsmBuildingElement[] = [];
+  let lastYield = Date.now();
   for (const { tc, bld } of okTiles) {
+    if (signal.aborted) throw new Error('aborted');
     if (!bld) continue;
+    let featIdx = 0;
     for (const f of bld.features) {
+      if ((++featIdx & 127) === 0 && Date.now() - lastYield >= 10) {
+        await new Promise<void>(r => setTimeout(r, 0));
+        lastYield = Date.now();
+        if (signal.aborted) throw new Error('aborted');
+      }
       if (f.type !== 3) continue;
       const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : 9;
       const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH));

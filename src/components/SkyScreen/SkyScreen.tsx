@@ -198,7 +198,14 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
     // 켜면 노을 · 일출 예보도 켭니다 — 거를 알림이 있어야 합니다(02 학습의 "좋음 이상 알림"과 같은 동작).
     if (next) { setNotifPref('sunsetForecast', true); setNotifPref('sunriseForecast', true); }
   };
-  const { location, weatherCacheList, terrainCacheList, addTerrainCache, addWeatherCache, language, timezoneOffsetHours, isCacheHydrated } = useCelestialStore();
+  const location = useCelestialStore(s => s.location);
+  const weatherCacheList = useCelestialStore(s => s.weatherCacheList);
+  const terrainCacheList = useCelestialStore(s => s.terrainCacheList);
+  const addTerrainCache = useCelestialStore(s => s.addTerrainCache);
+  const addWeatherCache = useCelestialStore(s => s.addWeatherCache);
+  const language = useCelestialStore(s => s.language);
+  const timezoneOffsetHours = useCelestialStore(s => s.timezoneOffsetHours);
+  const isCacheHydrated = useCelestialStore(s => s.isCacheHydrated);
   const [isLayerModalVisible, setLayerModalVisible] = useState(false);
   const [trackingTarget, setTrackingTarget] = useState<string | null>(null);
   // 레이어·하늘 설정은 스토어에 둡니다 — 촬영하기(카메라)의 3D 가 같은 값으로 그리게.
@@ -1211,7 +1218,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   useEffect(() => {
     if (!expertMode || isCameraOverlayActive || ascended) return undefined;
     const poll = () => {
-      if (longExpBusyRef.current) return;
+      if (longExpBusyRef.current || isSliding || isGestureBlocked) return;
       const v = sceneRef.current?.getRenderState?.()?.view;
       if (!v) return;
       setSandboxLiveView(prev => (
@@ -1221,13 +1228,13 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           ? prev
           : { az: v.az, el: v.el, fov: v.fov, roll: v.roll ?? 0 }
       ));
-      if (!isSliding && !isGestureBlocked && (sandboxShootMode === 'astro' || sandboxGearActive || wantPhotoLongExp)) {
+      if (sandboxShootMode === 'astro' || sandboxGearActive || wantPhotoLongExp) {
         const sig = `${Math.round(v.az)}_${Math.round(v.el)}_${Math.round(v.fov * 2)}`;
         setSandboxViewSig(prev => (prev === sig ? prev : sig));
       }
     };
     poll();
-    const id = setInterval(poll, 220);
+    const id = setInterval(poll, 400);
     return () => clearInterval(id);
   }, [expertMode, isCameraOverlayActive, ascended, sandboxShootMode, sandboxGearActive, wantPhotoLongExp, isSliding, isGestureBlocked]);
 

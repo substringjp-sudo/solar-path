@@ -83,7 +83,10 @@ const LOAD_IMAGES = [
 function AppContent() {
   const color = useThemeColors(); const styles = useStyles();
   const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
-  const { language, preloadInitialData, setTeleportTarget, statusBarIcon } = useCelestialStore();
+  const language = useCelestialStore(s => s.language);
+  const preloadInitialData = useCelestialStore(s => s.preloadInitialData);
+  const setTeleportTarget = useCelestialStore(s => s.setTeleportTarget);
+  const statusBarIcon = useCelestialStore(s => s.statusBarIcon);
   const {
     showDatePicker,
     setShowDatePicker,

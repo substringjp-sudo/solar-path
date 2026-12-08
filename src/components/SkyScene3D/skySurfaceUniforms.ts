@@ -33,6 +33,7 @@ import {
 } from '../../utils/weather/atmosphere';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { useCelestialStore } from '../../store/useCelestialStore';
+import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 
 export interface SkySurfaceUniformsContext {
   cachedSkyMeanRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;
@@ -288,6 +289,7 @@ export function syncDemAndSeaUniformsImpl(
             const ctl = new AbortController();
             farLightAbortRef.current = ctl;
             farLightLoadingRef.current = true;
+            setVolumetricStatus({ farLightsLoading: true });
             const cLat = center.lat;
             const cLng = center.lng;
             const lightMap = fullLightMap()!;
@@ -295,6 +297,7 @@ export function syncDemAndSeaUniformsImpl(
               farLightTilesRef.current = new Map();
               applyFarBuildingLights(cLat, cLng);
             }
+            let appliedMid = false;
             loadFarBuildings({
               lat: cLat,
               lon: cLng,
@@ -309,16 +312,28 @@ export function syncDemAndSeaUniformsImpl(
               maxTiles: 170,
               maxBytes: 36 * 1024 * 1024,
               perTileCap: 2000,
+              concurrency: 2,
+              shouldPause: () => useCelestialStore.getState().isGestureBlocked,
               signal: ctl.signal,
-              onProgress: () => {
-                const now = Date.now();
-                if (ctl.signal.aborted || !buildingFieldRef.current || now - farLightApplyAtRef.current < 1500) return;
-                farLightApplyAtRef.current = now;
-                applyFarBuildingLights(cLat, cLng);
-                requestRender(2);
+              onProgress: (p) => {
+                if (ctl.signal.aborted || !buildingFieldRef.current || appliedMid) return;
+                if (
+                  p.tilesTotal >= 20 &&
+                  p.tilesDone >= Math.ceil(p.tilesTotal * 0.5) &&
+                  !useCelestialStore.getState().isGestureBlocked
+                ) {
+                  appliedMid = true;
+                  applyFarBuildingLights(cLat, cLng);
+                  requestRender(2);
+                }
               },
             })
-              .then(() => {
+              .then(async () => {
+                let waited = 0;
+                while (useCelestialStore.getState().isGestureBlocked && !ctl.signal.aborted && waited < 1500) {
+                  await new Promise(r => setTimeout(r, 100));
+                  waited += 100;
+                }
                 if (ctl.signal.aborted || !buildingFieldRef.current) return;
                 farLightLocKeyRef.current = lightLocKey;
                 buildingFieldRef.current.setPatch(patch, patch, maskPatch);
@@ -330,6 +345,7 @@ export function syncDemAndSeaUniformsImpl(
               .finally(() => {
                 if (farLightAbortRef.current === ctl) {
                   farLightLoadingRef.current = false;
+                  setVolumetricStatus({ farLightsLoading: false });
                 }
               });
           }

@@ -1154,6 +1154,8 @@ const ckpt = (label: string) => {
    */
   let isAccumulating = false;
   let renderedFrames = 0;
+  let macroDirtyWhileInteracting = false;
+  let farSunDirtyWhileInteracting = false;
   let savedAccumResScale: number | null = null;
   let activeBillowOn = false;
   // Adreno 840 실측(2026-12-02): takramSunLite 4걸음 [4, 160, 2.0](총 600m) = 16.1ms/f, 3걸음 [3, 210, 2.3](총 601m) = 15.9ms/f.
@@ -3288,12 +3290,13 @@ const ckpt = (label: string) => {
     if (disposed || isInteracting) return;
     const tok = refineToken;
     const isStale = () => disposed || isInteracting || tok !== refineToken;
-    const needMacro = !!(macro && opt.macro === 1 && lastInput?.macro && (macro.texA.image.width < macro.n || macro.texB.image.width < macro.n));
-    const needFar = !!(opt.farSun && lastInput && farMap?.draft);
+    const needMacro = macroDirtyWhileInteracting || !!(macro && opt.macro === 1 && lastInput?.macro && (macro.texA.image.width < macro.n || macro.texB.image.width < macro.n));
+    const needFar = !!(opt.farSun && lastInput && (farMap?.draft || farSunDirtyWhileInteracting));
     if (!needMacro && !needFar) return;
     const stepFarAsync = async () => {
       if (isStale() || !lastInput) return;
-      if (opt.farSun && farMap?.draft) {
+      if (opt.farSun && (farMap?.draft || farSunDirtyWhileInteracting)) {
+        farSunDirtyWhileInteracting = false;
         await applyFarSunAsync(lastInput, lastSunAltForLight, isStale);
       }
     };
@@ -3319,11 +3322,12 @@ const ckpt = (label: string) => {
         if (isStale() || !macro || !lastInput) return;
         macro.texA = fullA;
         macro.texB = fullB;
+        macroDirtyWhileInteracting = false;
         const mix = macroMixAt(lastInput.date, macro.spanMs);
         const pairTex = getMacroPairTex(macro.texA, macro.texB, macro.n);
         for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut, pairTex });
         syncFar2DDrift();
-        if (opt.farSun && lastInput && farMap?.draft) {
+        if (opt.farSun && lastInput && (farMap?.draft || farSunDirtyWhileInteracting)) {
           await stepFarAsync();
         }
       })();
@@ -3418,22 +3422,35 @@ const ckpt = (label: string) => {
       const smB = cont.macroNext ? macroRingSamplesOf(cont.macroNext) : {};
       if (Object.keys(smA).length) {
         const hasB = Object.keys(smB).length > 0;
-        const fullCached = !isInteracting
-          && hasCachedMacroTex(smA, macro.n, macro.extentKm)
-          && (!hasB || hasCachedMacroTex(smB, macro.n, macro.extentKm));
+        const fullCached =
+          hasCachedMacroTex(smA, macro.n, macro.extentKm) &&
+          (!hasB || hasCachedMacroTex(smB, macro.n, macro.extentKm));
         const syncN = fullCached ? macro.n : Math.min(macro.n, 64);
-        if (!isInteracting && syncN < macro.n) needRefine = true;
-        const texA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm, syncN);
-        const texB = hasB ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm, syncN) : texA;
-        const spanChanged = !macro.spanMs || !cont.macroSpanMs || macro.spanMs[0] !== cont.macroSpanMs[0] || macro.spanMs[1] !== cont.macroSpanMs[1];
-        if (spanChanged || texA !== macro.texA || texB !== macro.texB) {
-          macro.samples = smA;
-          macro.texA = texA;
-          macro.texB = texB;
-          macro.spanMs = cont.macroSpanMs;
-          const mix = macroMixAt(cont.date, macro.spanMs);
-          const pairTex = getMacroPairTex(macro.texA, macro.texB, macro.n);
-          for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut, pairTex });
+        const draftCached =
+          fullCached ||
+          (hasCachedMacroTex(smA, syncN, macro.extentKm) &&
+            (!hasB || hasCachedMacroTex(smB, syncN, macro.extentKm)));
+        if (isInteracting && !draftCached) {
+          macroDirtyWhileInteracting = true;
+          needRefine = true;
+        } else {
+          if (syncN < macro.n) {
+            needRefine = true;
+          } else {
+            macroDirtyWhileInteracting = false;
+          }
+          const texA = getOrBuildCachedMacroTex(smA, macro.n, macro.extentKm, syncN);
+          const texB = hasB ? getOrBuildCachedMacroTex(smB, macro.n, macro.extentKm, syncN) : texA;
+          const spanChanged = !macro.spanMs || !cont.macroSpanMs || macro.spanMs[0] !== cont.macroSpanMs[0] || macro.spanMs[1] !== cont.macroSpanMs[1];
+          if (spanChanged || texA !== macro.texA || texB !== macro.texB) {
+            macro.samples = smA;
+            macro.texA = texA;
+            macro.texB = texB;
+            macro.spanMs = cont.macroSpanMs;
+            const mix = macroMixAt(cont.date, macro.spanMs);
+            const pairTex = getMacroPairTex(macro.texA, macro.texB, macro.n);
+            for (const mm of genusMats) setMacroUniforms(mm, { texA: macro.texA, texB: macro.texB, mix, extentKm: macro.extentKm, laneBand: macro.laneBand, lut: macro.lut, pairTex });
+          }
         }
       }
     }
@@ -3452,7 +3469,14 @@ const ckpt = (label: string) => {
     // 연속 갱신(updateContinuousScene)에서도 2D 원거리 지평선 고리 덱(farBaseKm, farThickKm, farTauV, farCoverFb)과 드리프트를 동기화해 천장(3D)과 지평선 고리 덱(2D)의 단절을 막습니다.
     const contPlan = weatherPlan(lastInput, false);
     applyFar2DState(contPlan, weather, curNue, curPos);
-    if (opt.farSun) applyFarSun(lastInput, lastSunAltForLight, true);
+    if (opt.farSun) {
+      if (isInteracting) {
+        farSunDirtyWhileInteracting = true;
+      } else {
+        farSunDirtyWhileInteracting = false;
+        applyFarSun(lastInput, lastSunAltForLight, true);
+      }
+    }
     applyHaze(lastInput.haze);
     applyCloudAir(lastInput);
     if (!isInteracting && (needRefine || farMap?.draft)) scheduleAsyncRefine();

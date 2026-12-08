@@ -36,9 +36,11 @@ export interface VolumetricStatus {
   prewarmDone?: boolean;
   /** 백그라운드 지구본(우주 지도) 지형/텍스처 준비 중 여부 */
   globePrewarming?: boolean;
+  /** 백그라운드 야간 원거리 불빛 타일 로딩 중 여부 */
+  farLightsLoading?: boolean;
 }
 
-let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false, globePrewarming: false };
+let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false, globePrewarming: false, farLightsLoading: false };
 const listeners = new Set<(s: VolumetricStatus) => void>();
 
 export function getVolumetricStatus(): VolumetricStatus {
@@ -66,6 +68,7 @@ export function setVolumetricStatus(patch: Partial<VolumetricStatus>): void {
     (next.weatherProgress ?? 0) === (status.weatherProgress ?? 0) &&
     next.prewarmDone === status.prewarmDone &&
     next.globePrewarming === status.globePrewarming &&
+    next.farLightsLoading === status.farLightsLoading &&
     samePrewarm
   ) {
     return;

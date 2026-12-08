@@ -297,17 +297,49 @@ export function useCelestialApp() {
   const { width } = Dimensions.get('window');
   
   const defaultCoords = { latitude: 37.5665, longitude: 126.9780 }; 
-  const { 
-    currentTime, location, timezoneOffsetHours, timezoneLabel, isTimeMachineEnabled, userRotation, isGyroEnabled, errorMsg, 
-    savedLocations, currentUser, myPhotos, globalPhotos,
-    locationPermission, cameraPermission, isSimulationLoading, language,
-    isAppReady, initialTab, isCacheHydrated,
-    setCurrentTime, setLocation, setTimeMachineEnabled, setUserRotation, setGyroEnabled, 
-    resetRotation, setErrorMsg, updateTime, pinTime, addSavedLocation, removeSavedLocation,
-    setCurrentUser, syncSavedLocations, addMyPhoto, removeMyPhoto, syncMyPhotos,
-    uploadAndPostPhoto, syncGlobalPhotos, removeGlobalPhoto, initializePendingUploads,
-    checkPermissions, requestLocationPermission, requestCameraPermission, notifPrefs: storedNotifPrefs
-  } = useCelestialStore();
+  const currentTime = useCelestialStore(s => s.currentTime);
+  const location = useCelestialStore(s => s.location);
+  const timezoneOffsetHours = useCelestialStore(s => s.timezoneOffsetHours);
+  const timezoneLabel = useCelestialStore(s => s.timezoneLabel);
+  const isTimeMachineEnabled = useCelestialStore(s => s.isTimeMachineEnabled);
+  const userRotation = useCelestialStore(s => s.userRotation);
+  const isGyroEnabled = useCelestialStore(s => s.isGyroEnabled);
+  const errorMsg = useCelestialStore(s => s.errorMsg);
+  const savedLocations = useCelestialStore(s => s.savedLocations);
+  const currentUser = useCelestialStore(s => s.currentUser);
+  const myPhotos = useCelestialStore(s => s.myPhotos);
+  const globalPhotos = useCelestialStore(s => s.globalPhotos);
+  const locationPermission = useCelestialStore(s => s.locationPermission);
+  const cameraPermission = useCelestialStore(s => s.cameraPermission);
+  const isSimulationLoading = useCelestialStore(s => s.isSimulationLoading);
+  const language = useCelestialStore(s => s.language);
+  const isAppReady = useCelestialStore(s => s.isAppReady);
+  const initialTab = useCelestialStore(s => s.initialTab);
+  const isCacheHydrated = useCelestialStore(s => s.isCacheHydrated);
+  const setCurrentTime = useCelestialStore(s => s.setCurrentTime);
+  const setLocation = useCelestialStore(s => s.setLocation);
+  const setTimeMachineEnabled = useCelestialStore(s => s.setTimeMachineEnabled);
+  const setUserRotation = useCelestialStore(s => s.setUserRotation);
+  const setGyroEnabled = useCelestialStore(s => s.setGyroEnabled);
+  const resetRotation = useCelestialStore(s => s.resetRotation);
+  const setErrorMsg = useCelestialStore(s => s.setErrorMsg);
+  const updateTime = useCelestialStore(s => s.updateTime);
+  const pinTime = useCelestialStore(s => s.pinTime);
+  const addSavedLocation = useCelestialStore(s => s.addSavedLocation);
+  const removeSavedLocation = useCelestialStore(s => s.removeSavedLocation);
+  const setCurrentUser = useCelestialStore(s => s.setCurrentUser);
+  const syncSavedLocations = useCelestialStore(s => s.syncSavedLocations);
+  const addMyPhoto = useCelestialStore(s => s.addMyPhoto);
+  const removeMyPhoto = useCelestialStore(s => s.removeMyPhoto);
+  const syncMyPhotos = useCelestialStore(s => s.syncMyPhotos);
+  const uploadAndPostPhoto = useCelestialStore(s => s.uploadAndPostPhoto);
+  const syncGlobalPhotos = useCelestialStore(s => s.syncGlobalPhotos);
+  const removeGlobalPhoto = useCelestialStore(s => s.removeGlobalPhoto);
+  const initializePendingUploads = useCelestialStore(s => s.initializePendingUploads);
+  const checkPermissions = useCelestialStore(s => s.checkPermissions);
+  const requestLocationPermission = useCelestialStore(s => s.requestLocationPermission);
+  const requestCameraPermission = useCelestialStore(s => s.requestCameraPermission);
+  const storedNotifPrefs = useCelestialStore(s => s.notifPrefs);
   // 저장된 설정에 새 항목이 없을 수 있어(앱 업데이트) 기본값 위에 얹습니다.
   const notifPrefs = { ...DEFAULT_NOTIF_PREFS, ...storedNotifPrefs };
 

@@ -172,6 +172,10 @@ export interface FarLoadArgs {
   perTileCap?: number;
   loadTile?: LoadTileFn;
   onProgress?: (p: { tilesDone: number; tilesTotal: number; bytes: number }) => void;
+  /** 진행 중 사용자 조작 시 잠시 양보하도록 일시정지 여부 반환 */
+  shouldPause?: () => boolean;
+  /** 동시 타일 디코드 수 (기본 CONCURRENCY) */
+  concurrency?: number;
 }
 
 export interface FarLoadResult {
@@ -207,8 +211,12 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   const todo = plan.tiles.filter(t => !tiles.has(tileKey(t)));
   let next = 0, done = 0, bytes = 0, fetched = 0, failed = 0, truncated = false;
 
+  const conc = Math.max(1, Math.min(args.concurrency ?? CONCURRENCY, Math.max(1, todo.length)));
   const worker = async () => {
     for (;;) {
+      while (args.shouldPause?.() && !signal?.aborted) {
+        await new Promise(r => setTimeout(r, 80));
+      }
       if (signal?.aborted) return;
       if (bytes >= maxBytes) { truncated = true; return; }
       const i = next++;
@@ -222,6 +230,9 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('far tile timeout')), 12000); }),
         ]).finally(() => { if (timer) clearTimeout(timer); });
         bytes += b;
+        while (args.shouldPause?.() && !signal?.aborted) {
+          await new Promise(r => setTimeout(r, 80));
+        }
         if (signal?.aborted) return;
         const cands = layer ? candidatesFromLayer(tc, layer, !!args.dropRings) : [];
         const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
@@ -240,9 +251,10 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
       }
       done++;
       args.onProgress?.({ tilesDone: done, tilesTotal: todo.length, bytes });
+      await new Promise(r => setTimeout(r, 0));
     }
   };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, todo.length)) }, worker));
+  await Promise.all(Array.from({ length: conc }, worker));
   if (next < todo.length && bytes >= maxBytes) truncated = true;
   return { tiles, plan, bytes, fetched, failed, truncated };
 }
