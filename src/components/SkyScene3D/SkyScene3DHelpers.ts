@@ -84,7 +84,7 @@ export const PIXEL_ART_CHOICES: { rows: number; label: string }[] = [
 
 export const VOLUMETRIC_SKY_ENABLED = true;
 export const REMOTE_SETTLE_FRAMES = 20;
-export const FAR_MAX_BUILDINGS_SHOWN = 3000;
+export const FAR_MAX_BUILDINGS_SHOWN = Number.POSITIVE_INFINITY;
 
 export type LongExposureSimMode = 'trails' | 'tracked' | 'tracked_fixed_ground';
 

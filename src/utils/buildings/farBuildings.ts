@@ -30,8 +30,8 @@ export const FAR_OUTER_M = 30000;
 export const FAR_MIN_VISIBLE_DEG = 0.12;
 /** 타일에 서 있을 수 있는 가장 높은 건물(m) — 이보다 낮은 것만 있다고 보고 타일을 거릅니다. 건물 높이 읽기의 상한과 같은 값이라야 높은 탑을 놓치지 않습니다. */
 export const FAR_H_CAP_M = MAX_RENDER_HEIGHT_M;
-export const FAR_MAX_TILES = 150;
-export const FAR_MAX_BUILDINGS = 3000;
+export const FAR_MAX_TILES = Number.POSITIVE_INFINITY;
+export const FAR_MAX_BUILDINGS = Number.POSITIVE_INFINITY;
 
 /**
  * 해발 groundM 의 땅에 높이 heightM 로 선 건물의 **보이는 각높이**(°). 0 이하면 땅에 가려 안 보입니다.
@@ -126,7 +126,8 @@ export function planFarTiles(
     if (best >= minVis) cand.push({ t, d: dMin }); else hidden++;
   }
   cand.sort((a, b) => a.d - b.d);
-  return { tiles: cand.slice(0, maxTiles).map(c => c.t), considered, hidden };
+  const kept = Number.isFinite(maxTiles) && cand.length > maxTiles ? cand.slice(0, maxTiles) : cand;
+  return { tiles: kept.map(c => c.t), considered, hidden };
 }
 
 /** 한 건물 후보 — 타일에서 읽은 바깥 링의 위경도와 높이. */
@@ -170,7 +171,7 @@ export function selectVisibleFar<T extends FarCandidate>(
     const v = visibleAngleDeg(profile, az, d, g, it.heightM);
     if (v >= minVis) out.push({ item: it, distM: d, azDeg: az, visibleDeg: v });
   }
-  if (opts.fairCap && out.length > cap) {
+  if (opts.fairCap && Number.isFinite(cap) && out.length > cap) {
     // 불빛용: 보이는 각 순으로 자르면 높은 건물만 남아 덩어리지고 듬성듬성해집니다 — 균등하게 건너뛰며 남깁니다.
     const step = out.length / cap;
     const kept: FarPick<T>[] = [];
@@ -178,5 +179,5 @@ export function selectVisibleFar<T extends FarCandidate>(
     return kept;
   }
   out.sort((a, b) => b.visibleDeg - a.visibleDeg);
-  return out.length > cap ? out.slice(0, cap) : out;
+  return Number.isFinite(cap) && out.length > cap ? out.slice(0, cap) : out;
 }

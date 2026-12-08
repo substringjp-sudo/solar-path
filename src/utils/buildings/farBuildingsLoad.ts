@@ -41,10 +41,10 @@ import {
   type FarTilePlan,
 } from './farBuildings';
 
-/** 한 번 부를 때 받는 바이트 한도(압축 전 타일 크기 합). 도심 타일 0.4 MB 기준 약 60 장. */
-export const FAR_MAX_BYTES = 24 * 1024 * 1024;
-/** 타일 하나에서 남기는 건물 수(보이는 각높이가 큰 순). */
-export const FAR_PER_TILE_CAP = 600;
+/** 한 번 부를 때 받는 바이트 한도(압축 전 타일 크기 합) — 갯수/바이트 제한 해제. */
+export const FAR_MAX_BYTES = Number.POSITIVE_INFINITY;
+/** 타일 하나에서 남기는 건물 수 상한 — 제한 해제. */
+export const FAR_PER_TILE_CAP = Number.POSITIVE_INFINITY;
 const CONCURRENCY = 4;
 const FAR_TILE_LAYERS = new Set(['building', 'transportation']);
 
@@ -350,7 +350,7 @@ export function picksToElements(tiles: Iterable<FarTileData>, cap = FAR_MAX_BUIL
   const all: Array<FarPick<FarBuildingCandidate>> = [];
   for (const t of tiles) for (const p of t.picks) all.push(p);
   all.sort((a, b) => b.visibleDeg - a.visibleDeg);
-  const keep = all.length > cap ? all.slice(0, cap) : all;
+  const keep = Number.isFinite(cap) && all.length > cap ? all.slice(0, cap) : all;
   return keep.map(p => ({
     tags: p.item.minHeightM > 0.2
       ? { height: p.item.heightM.toFixed(2), min_height: p.item.minHeightM.toFixed(2) }
@@ -389,8 +389,7 @@ export function buildFarBuildingLights(
 ): FarBuildingLightData | null {
   const floorHeightM = opts.floorHeightM ?? 3.2;
   const maxFloorsPerBldg = opts.maxFloorsPerBldg ?? 24;
-  // 2026-12-04 28000 → 60000: 보이는 각이 큰 건물부터 채우다 상한에 닿으면 중거리 낮은 건물이 통째로 빠져 틈이 생김(사용자 폰).
-  const maxPoints = opts.maxPoints ?? 110000;
+  const maxPoints = opts.maxPoints ?? Number.POSITIVE_INFINITY;
   const all: Array<FarPick<FarBuildingCandidate>> = [];
   for (const t of tiles) for (const p of t.picks) all.push(p);
   if (all.length === 0) return null;
@@ -404,7 +403,7 @@ export function buildFarBuildingLights(
   let count = 0;
   let silCount = 0;
   for (const pick of all) {
-    if (count >= maxPoints) break;
+    if (Number.isFinite(maxPoints) && count >= maxPoints) break;
     const b = pick.item;
     const [eastM, southM] = lonLatToEastSouth(lat0, lon0, b.lat, b.lon);
     const usableH = Math.max(floorHeightM, b.heightM - b.minHeightM);
