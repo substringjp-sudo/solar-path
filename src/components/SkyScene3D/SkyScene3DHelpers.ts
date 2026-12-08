@@ -56,6 +56,8 @@ export interface SkySettings {
   volumetricRefine?: boolean;
   /** 땅 알갱이(실험, 기본 0 끔): 1 켬(위치 표본) — 땅 · 건물을 구름과 같은 표본 방식으로(volumetricScene `GROUND_GRAIN_GLSL`). */
   volumetricGroundGrain?: number;
+  /** 개발모드 안티앨리어싱(FXAA, 기본 끔) */
+  volumetricAntiAlias?: boolean;
   volumetricSheetDiffuse?: boolean;
   /** 구름 이동 속도 배율(개발 패널): 1 = 예보 바람 그대로, 0.5 · 0.25 로 느리게. */
   volumetricCloudSpeed?: number;

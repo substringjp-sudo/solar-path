@@ -257,6 +257,50 @@ void main() {
 }
 `;
 
+/** 경량 모바일 FXAA(3.11 edge-blend) — 개발모드 안티앨리어싱 옵션용 최종 화면 패스. */
+export const FXAA_FRAG = `
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uInvRes;
+varying vec2 vUv;
+float fxaaLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+  vec3 rgbM  = texture2D(uTex, vUv).rgb;
+  vec3 rgbNW = texture2D(uTex, vUv + vec2(-1.0, -1.0) * uInvRes).rgb;
+  vec3 rgbNE = texture2D(uTex, vUv + vec2( 1.0, -1.0) * uInvRes).rgb;
+  vec3 rgbSW = texture2D(uTex, vUv + vec2(-1.0,  1.0) * uInvRes).rgb;
+  vec3 rgbSE = texture2D(uTex, vUv + vec2( 1.0,  1.0) * uInvRes).rgb;
+  float lumaM  = fxaaLuma(rgbM);
+  float lumaNW = fxaaLuma(rgbNW);
+  float lumaNE = fxaaLuma(rgbNE);
+  float lumaSW = fxaaLuma(rgbSW);
+  float lumaSE = fxaaLuma(rgbSE);
+  float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+  float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+  float lumaRange = lumaMax - lumaMin;
+  if (lumaRange < max(0.0312, lumaMax * 0.125)) {
+    gl_FragColor = vec4(rgbM, 1.0);
+    return;
+  }
+  vec2 dir;
+  dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+  dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+  float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
+  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+  dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * uInvRes;
+  vec3 rgbA = 0.5 * (
+    texture2D(uTex, vUv + dir * (1.0 / 3.0 - 0.5)).rgb +
+    texture2D(uTex, vUv + dir * (2.0 / 3.0 - 0.5)).rgb
+  );
+  vec3 rgbB = rgbA * 0.5 + 0.25 * (
+    texture2D(uTex, vUv + dir * -0.5).rgb +
+    texture2D(uTex, vUv + dir *  0.5).rgb
+  );
+  float lumaB = fxaaLuma(rgbB);
+  gl_FragColor = vec4((lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB, 1.0);
+}
+`;
+
 export const ACCUM_BLEND_FRAG = `
 precision highp float;
 uniform sampler2D uPrev;

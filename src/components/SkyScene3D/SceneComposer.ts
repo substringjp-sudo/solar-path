@@ -112,6 +112,7 @@ import {
   RAY_FRAG,
   BLOOM_COMPOSITE_FRAG,
   PIXEL_COPY_FRAG,
+  FXAA_FRAG,
   ACCUM_BLEND_FRAG,
   ACCUM_RESOLVE_FRAG,
 } from './SceneComposerShaders';
@@ -412,6 +413,8 @@ export interface SceneComposerHandle {
    * 프레임에서 나란히 재면 낡을 일이 없습니다.
    */
   setReconstruct: (mode: 'catmull' | 'bilinear') => void;
+  /** 개발모드 안티앨리어싱(FXAA) ON/OFF. */ 
+  setAntiAlias: (on: boolean) => void;
   /** 검증용 — 마지막 프레임에 실제로 들어간 광선 세기. 고도·화면 밖 감쇠가
    * 모두 곱해진 뒤의 값이라, 밤에 0인지 같은 것을 이걸로 잽니다.
    */
@@ -482,6 +485,7 @@ export function createSceneComposer(
   const bloom: BloomConfig = { ...bloomCfg };
   const rays: GodRayConfig = { ...rayCfg };
   let dither = Math.max(0, ditherAmount);
+  let antiAlias = false;
 
   let sunDirWorld: THREE.Vector3 | null = null;
   let sunAltDeg = 90;
@@ -696,11 +700,23 @@ export function createSceneComposer(
     depthTest: false,
     depthWrite: false,
   });
+  const fxaaMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTex: { value: null as THREE.Texture | null },
+      uInvRes: { value: new THREE.Vector2(1 / Math.max(1, w), 1 / Math.max(1, h)) },
+    },
+    vertexShader: BLIT_VERT,
+    fragmentShader: FXAA_FRAG,
+    depthTest: false,
+    depthWrite: false,
+  });
 
   const opaqueQuad = new THREE.Mesh(quad, opaqueMat);
   const overQuad = new THREE.Mesh(quad, overMat);
   const extMaskQuad = new THREE.Mesh(quad, extMaskMat);
   const extFrontQuad = new THREE.Mesh(quad, extFrontMat);
+  const fxaaQuad = new THREE.Mesh(quad, fxaaMat);
+  fxaaQuad.frustumCulled = false;
   extMaskQuad.frustumCulled = false;
   extFrontQuad.frustumCulled = false;
 
@@ -1126,7 +1142,8 @@ export function createSceneComposer(
     }
     // 도트 모드면 화면 대신 도트 버퍼가 마지막 출력입니다(끝에서 최근접으로 늘림).
     const finalTarget = targetOverride ?? (pixelRows > 0 ? rtPixel : null);
-    const sceneTarget = postOn ? rtScene : finalTarget;
+    const aaOn = antiAlias && pixelRows === 0;
+    const sceneTarget = (postOn || aaOn) ? rtScene : finalTarget;
 
     // §117 — 지형 거리 판(원해상도). 이번 프레임에 이미 그렸으면(prepareTerrainDistance) 건너뜁니다.
     if (terrainDistOn && !distPrepared) drawTerrainDistance(renderer, scene, camera);
@@ -1274,6 +1291,12 @@ export function createSceneComposer(
     if (postOn) {
       renderer.autoClear = false;
       runPost(renderer, camera, softPath, targetOverride ? finalTarget : undefined);
+    } else if (aaOn) {
+      rayGain = 0;
+      renderer.setRenderTarget(finalTarget);
+      renderer.autoClear = true;
+      fxaaMat.uniforms.uInvRes.value.set(1 / Math.max(1, rtScene.width), 1 / Math.max(1, rtScene.height));
+      blit(renderer, fxaaQuad, rtScene.texture);
     } else {
       rayGain = 0;
     }
@@ -1466,6 +1489,7 @@ export function createSceneComposer(
       extMaskMat.uniforms.uCatmull.value = baseCatmull;
       extFrontMat.uniforms.uCatmull.value = baseCatmull;
     },
+    setAntiAlias: (on: boolean) => { antiAlias = !!on; },
     setInteracting: (active: boolean) => {
       if (interacting === active) return;
       interacting = active;
@@ -1523,6 +1547,7 @@ export function createSceneComposer(
       blurMat.dispose();
       rayMat.dispose();
       bloomMat.dispose();
+      fxaaMat.dispose();
       accumBlendMat.dispose();
       accumResolveMat.dispose();
       endAccumulation();

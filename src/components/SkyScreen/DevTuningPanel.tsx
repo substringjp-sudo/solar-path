@@ -180,6 +180,7 @@ const VolumetricPerfRow: React.FC = () => {
   const cloudDebug = useCelestialStore(s => s.skySettings.volumetricCloudDebug ?? 0);
   const diff3d = useCelestialStore(s => s.skySettings.volumetricDiffuse3d ?? true);
   const groundGrain = useCelestialStore(s => s.skySettings.volumetricGroundGrain ?? 1);
+  const antiAlias = useCelestialStore(s => s.skySettings.volumetricAntiAlias ?? false);
   const cloudLife = useCelestialStore(s => s.skySettings.volumetricCloudLife ?? 1);
   const cloudSpeed = useCelestialStore(s => s.skySettings.volumetricCloudSpeed ?? 1);
   const expoMetered = useCelestialStore(s => (s.skySettings.volumetricExposureMode ?? 'metered') === 'metered');
@@ -284,6 +285,10 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 땅 알갱이(실험, 기본 끔): 땅 · 건물 윤곽을 구름 해상도 칸마다 확률적 위치 표본으로 */}
         <TouchableOpacity onPress={() => set({ volumetricGroundGrain: groundGrain > 0 ? 0 : 1 })} style={chip(groundGrain > 0)}>
           <Text style={styles.volChipText}>땅 알갱이</Text>
+        </TouchableOpacity>
+        {/* 경량 FXAA 안티앨리어싱 */}
+        <TouchableOpacity onPress={() => set({ volumetricAntiAlias: !antiAlias })} style={chip(antiAlias)}>
+          <Text style={styles.volChipText}>안티앨리어싱</Text>
         </TouchableOpacity>
         {/* 진단: 대기를 입히지 못한 원래 지형 화소를 분홍으로(기본 끔) */}
         <TouchableOpacity onPress={() => set({ diagRawTerrain: !diagRaw })} style={chip(diagRaw)}>

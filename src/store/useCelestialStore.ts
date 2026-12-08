@@ -505,6 +505,7 @@ export const useCelestialStore = create<CelestialState>()(
         volumetricClampInscatter: true,
         volumetricIrradianceLogMu: true,
         volumetricGroundGrain: 1,
+        volumetricAntiAlias: false,
       },
       setSkySettings: (patch) => set(state => ({ skySettings: { ...state.skySettings, ...patch } })),
       skyTimeline: null,

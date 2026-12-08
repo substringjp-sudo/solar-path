@@ -62,6 +62,7 @@ export const DEFAULT_SKY_SETTINGS: SkySettings = {
   volumetricClampInscatter: true,
   volumetricIrradianceLogMu: true,
   volumetricGroundGrain: 1,
+  volumetricAntiAlias: false,
 };
 
 export interface SkyScene3DProps {

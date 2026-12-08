@@ -900,8 +900,8 @@ void main() {
   float grainNear = 1.0 - smoothstep(8.0, 24.0, dotCell0 / pixG);
   float dotDistFade = (1.0 - smoothstep(2200.0, 5500.0, vDistM)) * (1.0 - 0.85 * waterMix) * grainNear * (1.0 - uFlatGround);
   float voxelGrain = crossWeave * dotDistFade;
-  float voxelPaveScale = mix(1.0, 0.45, paveAny);
-  alb *= 1.0 + voxelGrain * 0.14 * voxelPaveScale;
+  float voxelPaveScale = mix(1.0, 0.25, paveAny);
+  alb *= 1.0 + voxelGrain * 0.055 * voxelPaveScale;
 
   // ── 계절·고도별 설선(Snow line) 및 겨울철 적설 알베도 ─────────────────────────
   // 겨울철(또는 한파·강설 기상, 고산 설선 위)에는 산능선·평지·인도에 밝은 눈이 쌓이고,
@@ -972,7 +972,7 @@ void main() {
     alb = mix(alb, alb * 0.52, wet);
     alb = mix(alb, albUrban, urbanMask);
     alb = mix(mix(alb, albConcrete, paveC), albAsphalt, paveA);
-    alb *= 1.0 + voxelGrain * 0.14 * voxelPaveScale;
+    alb *= 1.0 + voxelGrain * 0.055 * voxelPaveScale;
     alb = mix(alb, albSnow, snowMask);
   }
 
@@ -1042,7 +1042,7 @@ void main() {
   float crackOcc = clamp(rockCrack * 0.55 * mix(0.4, 1.0, rockMaskHi), 0.0, 0.45);
   float microAo = mix(1.0, clamp(mix(0.76, 1.16, detailH) - crackOcc * 0.20, 0.60, 1.14), microStrength);
   float microDirect = mix(1.0, clamp(mix(0.80, 1.16, detailH) - crackOcc * 0.16, 0.64, 1.14), microStrength);
-  float litOut = clamp(litFactor * microDirect * (1.0 + voxelGrain * 0.08 * voxelPaveScale), 0.0, 1.0);
+  float litOut = clamp(litFactor * microDirect * (1.0 + voxelGrain * 0.03 * voxelPaveScale), 0.0, 1.0);
 
   // ── 하늘빛 몫: 지평선 가림(AO) × 사면 방향(반구) × Micro Cavity AO ────────
   // 수평면이 받는 하늘 조도(takram) 에 곱합니다. 직달이 구름에 가려진 날 땅의 형태를 보여 주는 것은 이것뿐입니다.
@@ -1054,7 +1054,7 @@ void main() {
   float terrainAzWrap = 1.0 + nightAzW * (0.34 * dot(nHorizT, cDirT) + 0.12 * dot(nHorizT, cPerpT));
   float ridgeOcc = 1.0 + 0.28 * (convex - 0.5) * (1.0 - paveAny);
   float amb = mix(1.0, aoV, uLookAo) * mix(1.0, 0.5 + 0.5 * n.y, uLookHemi) * uLookAmbGain * microAo * ridgeOcc * terrainAzWrap;
-  amb *= 1.0 + voxelGrain * 0.12 * voxelPaveScale;
+  amb *= 1.0 + voxelGrain * 0.045 * voxelPaveScale;
   // 구름 그늘의 땅에 닿는 **구름을 뚫은 햇빛**(확산) — 직달 투과가 막힌 만큼.
   // 구름을 뚫은 햇빛은 **해 쪽이 밝은 넓은 빛**입니다(해 둘레가 가장 밝은 구름 밑면) — 랩 램버트로 사면의 향을 보여 줍니다.
   // 평지의 값으로 나눠 평평한 벌판의 밝기는 그대로 둡니다.
@@ -1101,7 +1101,7 @@ void main() {
   vec3 urbLitAlb = vec3(0.056, 0.058, 0.062) * urbLumaScale;
   // 포장은 도시 평균 회색(urbLitAlb, 밝기 ±30% 로 묶임)을 거치지 않고 제 색을 씁니다.
   // 풀밭 0.05 안팎에 견줘 인도(시멘트)는 밝은 회백색, 차도(아스팔트)는 차가운 암회색이며 연석(curbLine)으로 경계를 또렷이 가릅니다.
-  float paveGrain = 1.0 + 0.04 * mot + voxelGrain * 0.09 + (nearW > 0.001 ? (detailGrain - 0.5) * 0.06 * nearW : 0.0);
+  float paveGrain = 1.0 + 0.018 * mot + voxelGrain * 0.025 + (nearW > 0.001 ? (detailGrain - 0.5) * 0.02 * nearW : 0.0);
   vec3 concreteLit = vec3(0.092, 0.091, 0.088) * paveGrain * (1.0 - 0.28 * curbLine);
   vec3 asphaltLit = vec3(0.023, 0.025, 0.029) * paveGrain;
   vec3 outLitAlb = mix(natLitAlb, urbLitAlb, urbanMask);

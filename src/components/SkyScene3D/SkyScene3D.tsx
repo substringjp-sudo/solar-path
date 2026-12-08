@@ -3457,6 +3457,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       if (sunRef.current) setSunCloudAlpha(sunRef.current, volTex);
       if (moonRef.current) setMoonCloudAlpha(moonRef.current, volTex);
       if (!volTex) composerNow.setTerrainLit(false);
+      composerNow.setAntiAlias(Boolean(skySettingsRef.current.volumetricAntiAlias));
       const volFogExtKm = volTex ? (volRef.current?.surfaceFogExtinctionKm?.() ?? 0) : 0;
       const isLowSpecNow = (skySettingsRef.current.pixelArtRows ?? 0) > 0;
       const grainOnNow = volTex && !isLowSpecNow && (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0 ? 1 : 0;

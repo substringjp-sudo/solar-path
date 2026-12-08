@@ -2641,13 +2641,14 @@ const ckpt = (label: string) => {
     lastDeckT = T;
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('cloudSkyT')!.value = Math.max(0.05, T);
     (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms.cloudSkyTC.value = Math.max(0.05, T);
-    // 물리적 직사광 비중 wDir(α) = sin(α)/(sin(α) + 0.015) 와 구름 확산 투과율 T 를 결합한 연속 노출 보정:
-    // 박명(α ≤ 0°)에는 맑은 날도 직사광이 없으므로 wDir = 0 → 보정 1.0×(일출 직전 과노출 방지),
-    // 해가 뜬 뒤(α > 0°)에는 직사광 비중만큼 줄어든 유효 조도 T_eff = 1 - wDir·(1 - T) 를 T_eff^-0.85 로 연속 보정합니다.
+    // 물리적 직사광 비중 wDir(α) = sin(α)/(sin(α) + 0.015) 와 구름 차폐율 (1 - T)^2 를 결합한 연속 노출 보정:
+    // 맑음·조각구름(T 0.65~1.0)은 직사광이 지면에 닿으므로 보정을 1.0~1.1× 로 억제해 낮 태양빛 과노출을 막고,
+    // 두꺼운 전천 흐림(T < 0.3)에서만 연속적으로 노출을 올립니다.
     const sinSun = Math.max(0, Math.sin((sunAlt * Math.PI) / 180));
     const wDir = sinSun / (sinSun + 0.015);
-    const tEff = Math.max(0.05, 1 - wDir * (1 - Math.max(0.05, Math.min(1, T))));
-    return Math.min(8, Math.pow(tEff, -0.85));
+    const occ = Math.pow(Math.max(0, 1 - Math.max(0.05, Math.min(1, T))), 2.0);
+    const tEff = Math.max(0.05, 1 - wDir * occ);
+    return Math.min(7, Math.pow(tEff, -0.78));
   };
   let exposureScale = 1;
   const baseExposureFor = (lightAlt: number, p: VolumetricSceneInput) => {
