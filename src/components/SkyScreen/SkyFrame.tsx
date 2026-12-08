@@ -16,6 +16,7 @@ import { belowHeader } from '../../utils/ui/headerLayout';
 import { color as DARK, mono as monoFont } from '../../theme/tokens';
 import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from '../glass/useGlassTone';
+import { MiniNorthCompass } from '../glass/MiniNorthCompass';
 import { SHELL_BORDER, RING } from '../../theme/glassTokens';
 import type { DockStage } from '../../utils/ui/dockStages';
 import { modeList, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/ui/modeStrip';
@@ -254,7 +255,8 @@ export const SkyFrame: React.FC<Props> = ({
 const styles = StyleSheet.create({
   // 머리줄이 하늘 위에 떠 있으므로 그 아래에서 시작합니다(`utils/headerLayout`).
   readout: { position: 'absolute', left: 10, right: 10, top: belowHeader(12), alignItems: 'center' },
-  readoutPill: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999, borderWidth: SHELL_BORDER },
+  readoutPill: { alignSelf: 'center', paddingLeft: 8, paddingRight: 12, paddingVertical: 4, borderRadius: 999, borderWidth: SHELL_BORDER },
+  readoutRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   readoutText: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '800', color: TEXT_DARK, letterSpacing: 0.3 },
   panel: { marginHorizontal: 0, marginBottom: 4 },
   panelScroll: { flexGrow: 0 },
@@ -277,7 +279,7 @@ const readoutShadow = {
 } as const;
 
 /** 지금 시선의 방위 · 앙각을 투명 글자 한 줄로. 읽을 만큼 바뀔 때만 이 줄만 다시 그립니다(`SandboxDials.ViewReadout` 과 같은 읽기). */
-export const LiveReadout: React.FC<LiveReadoutProps> = React.memo(({ getView, intervalMs = 330 }) => {
+export const LiveReadout: React.FC<LiveReadoutProps> = React.memo(({ getView, intervalMs = 120 }) => {
   const get = React.useRef(getView);
   get.current = getView;
   const ink = useGlassInk();
@@ -288,5 +290,10 @@ export const LiveReadout: React.FC<LiveReadoutProps> = React.memo(({ getView, in
     const id = setInterval(tick, intervalMs);
     return () => clearInterval(id);
   }, [intervalMs]);
-  return <Text style={[styles.readoutText, { color: ink.text }]}>{`${v ? `AZ ${fmtAz(v.az)}°` : 'AZ —'} · ${v ? `EL ${fmtEl(v.el)}°` : 'EL —'}`}</Text>;
+  return (
+    <View style={styles.readoutRow}>
+      <MiniNorthCompass azDeg={v?.az ?? null} size={18} />
+      <Text style={[styles.readoutText, { color: ink.text }]}>{`${v ? `AZ ${fmtAz(v.az)}°` : 'AZ —'} · ${v ? `EL ${fmtEl(v.el)}°` : 'EL —'}`}</Text>
+    </View>
+  );
 });

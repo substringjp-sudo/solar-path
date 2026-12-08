@@ -39,6 +39,7 @@ import { PressScale } from './ui';
 import { GlassSurface, glassTextShadow } from './glass/GlassSurface';
 import { TEXT as TEXT_DARK, SHELL_BORDER, RING } from '../theme/glassTokens';
 import { useGlassInk } from './glass/useGlassTone';
+import { MiniNorthCompass } from './glass/MiniNorthCompass';
 import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/ui/headerLayout';
 import { ForceScheme, makeStyles, useThemeColors } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
@@ -124,11 +125,12 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         <PressScale
           testID="hdr-az"
           onPress={cameraHud.onToggleTopInfo}
-          style={styles.pillBtn}
+          style={[styles.pillBtn, styles.cameraAzPill]}
           accessibilityLabel={L3(language, '촬영 정보 펼치기/접기', 'Toggle capture info', '撮影情報を開閉')}
           accessibilityRole="button"
         >
           <GlassSurface active={cameraHud.topInfoExpanded || cameraHud.frozenActive} style={StyleSheet.absoluteFill} />
+          <MiniNorthCompass azDeg={cameraHud.azDeg} size={18} />
           {cameraHud.isAstro ? <Moon size={12} color={TEXT} /> : <Sun size={12} color={TEXT} />}
           <Text style={[styles.pillText, { color: TEXT }, glassTextShadow]} numberOfLines={1}>
             {`AZ ${Math.round(cameraHud.azDeg)}° · ${cameraHud.elDeg >= 0 ? '+' : ''}${cameraHud.elDeg.toFixed(0)}°`}
@@ -355,6 +357,11 @@ const useStyles = makeStyles((color) => ({
     paddingHorizontal: 12,
     borderRadius: TOUCH / 2,
     overflow: 'hidden',
+  },
+  cameraAzPill: {
+    maxWidth: 184,
+    paddingLeft: 8,
+    paddingRight: 10,
   },
   pillText: { fontSize: 11.5, lineHeight: 14, fontWeight: '800', includeFontPadding: false, color: color.text, flexShrink: 1 },
   /** 우측 공용 원형 아이콘 버튼 규격 (전 모드 동일: 40×40 정원). */
