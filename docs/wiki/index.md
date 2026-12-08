@@ -36,3 +36,4 @@ BeforeGlow(solar-path) LLM 위키. 처음이면 [개요](overview.md) → [결�
 - [최적화 검토](optimization-review.md) — 중복 · 재사용 · 근사 · 낮은 복잡도 · 미리 만든 표, 항목별
 - [성능](performance.md) — 시간 스크롤 · 카메라 회전 때 도는 일과 비용, 개선 후보
 - [캔버스 네이티브 분리 계획](canvas-native-plan.md) — 합성기 2D 후처리 · 하늘 합성 · 타임랩스 캔버스 C++(NEON) 분리 계획 · 입출력 계약 · 검증 · 롤백
+- [앱 구조 점검](structure-audit.md) — 폴더 · 파일 · 함수 · import 순환 · 번들 구성 점검(2026-12-08), 우선순위별 권고, 다시 돌리는 법(`tools/audit/`)

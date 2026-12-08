@@ -1,0 +1,74 @@
+# 앱 구조 점검 (폴더 · 파일 · 함수 · 호출 · 번들)
+
+최적화가 한 고비 넘긴 시점의 정적 점검. 코드는 바꾸지 않았고, 숫자는 `tools/audit/*.js` 로 다시 뽑을 수 있다.
+갱신: 2026-12-08 · 기준 커밋 `bc61c0c` · 범위: 정적 분석(import 그래프 · AST · 번들 소스맵). **실행 중 호출 빈도는 범위 밖**(아래 남은 일).
+
+## 지금 상태 — 멀쩡한 것
+- `tsc` 0 오류(5초). 값(런타임) import 순환은 **2파일짜리 3쌍**뿐(아래 ⑩).
+- 도달 불가 파일은 `index.js` 에서 9개(그중 3개는 `.web`/`.native` 플랫폼 파일이라 정상). 비밀값 패턴 0건. `firestore.rules` · `storage.rules` 는 소유자 · 크기 · 형식 제한이 걸려 있음.
+- 스토어 구독: 선택자 있음 165 / 통째 구독 3(`MapPicker` · `PermissionRequestView` · `SettingsModal`). `any` 238개(그중 스토어 57), `TODO` 1개.
+- 레이어 방향은 대체로 맞음: components→utils 433, components→theme 166, engine→utils 44 … 거꾸로 가는 import 는 6건(⑧).
+- 네이티브 모듈 3개(`native-bake` · `astro-camera` · `mp4-encoder`)는 같은 모양(`expo-module.config.json` + `index.ts` + `android/`). `native-bake` 는 JNI 25 · Kotlin 함수 38 · TS 브리지 45, 바이트 비교 스크립트가 붙어 있음.
+
+## 핵심 수치
+| 항목 | 값 |
+|---|---|
+| 추적 파일 | 1,536개 · 78.7 MB (`tools` 952 · `src` 343 · `docs` 110 · `modules` 43) |
+| `src` | TS/TSX 343개 · 124,270줄 |
+| 번들(release, 최소화 뒤) | 12.6 MB · 모듈 약 4,020 · 자체 코드 3.5 MB(30.6 %) |
+| 화면 하나가 끌고 오는 모듈 | App 335 · SkyScreen 263 · SunCamera 262 · Learn 226 · 설정 201 · 지도 197 |
+| 최상위 함수 2,130개 길이 | ≥300줄 32개 · 150~299 46개 · 80~149 89개 |
+| 불필요 export | 어디서도 안 쓰이는 export 30개(진짜 죽은 것) · 파일 안에서만 쓰는데 export 만 된 것 969개 |
+
+## 문제와 권고 (우선순위순)
+
+### P1 — 시작 속도 · 번들 크기 (효과 미측정: 적용 전후 `앱:JS번들시작` → 마운트 시간으로 확인)
+1. **`inlineRequires` 꺼짐.** `metro.config.js` 가 Expo 기본값을 그대로 쓰고, 그 기본이 `inlineRequires: false`. `App.tsx` 가 `SunCamera` · `MapPicker` · `SettingsModal` 을(`TabNavigator` 경유로 `LearnScreen` 도) 정적으로 import 해서 앱이 뜰 때 화면 전부의 모듈(335개 + 그들의 npm 의존)이 한꺼번에 평가된다. → 켜고 측정. 위험: 모듈 최상위 부작용의 순서(`SplashScreen.preventAutoHideAsync` 등은 `App.tsx` 최상위라 영향이 작을 것으로 보이나 기기 확인 필요).
+2. **`lucide-react-native` 1.19 MB(번들의 10.4 %).** 42개 파일이 배럴(`from 'lucide-react-native'`)로 가져와서 아이콘 라이브러리 전체가 들어가고, `inlineRequires` 가 꺼져 있어 시작 때 전부 평가된다. → 쓰는 아이콘(수십 개)만 개별 경로로 가져오거나 한 파일(`src/components/ui/icons.ts`)에서 재수출.
+3. **지운 포털 기능의 잔재.** 커밋 `839619e`(계정 · 포털 기능 삭제) 뒤에도 남은 것: ① Firebase `auth · firestore · storage` 가 번들 0.63 MB(5.5 %)에 있고 `config/firebase.ts` 가 시작 때 `initializeAuth` 까지 실행 ② 어디에도 안 붙은 UI 파일 `PostDetailModal`(808줄) · `CompareChips` · `reportContent` · `snsShare` · `SettingsAccountSection`(281줄) · `SceneBar` · `accountDeletion` 중 `PRIVACY_URL` 이외 ③ 스토어의 클라우드 사진 코드(`currentUser` · `togglePhotoVisibility` · `removeGlobalPhoto` · 빈 `syncGlobalPhotos`/`syncSavedLocations`) ④ 이것들이 `useCelestialApp` 반환(67멤버) → `App.tsx` → `TabNavigator` props 로 계속 흘러감 ⑤ `functions/` · `firestore.rules` · `storage.rules`. → **사용자 결정 필요**(계정 삭제 · 신고 UI 는 스토어 정책과 엮였던 기능이라 지울지 되살릴지 먼저 정할 것). `tools/shader-preview/verify-record-ui.js` · `verify-result-ui.js` · `verify-scene-ui.js` 도 이 파일들을 읽으므로 같이 정리.
+4. **`expo-three` 가 끌어오는 폴리필 약 1.2 MB** — `expo-2d-context` 0.66 + `text-encoding` 0.52 + `@expo/browser-polyfill`. 코드가 쓰는 건 `Renderer` · `loadTextureAsync` 두 개(3개 파일). 대체 구현(`new THREE.WebGLRenderer({context})` + 직접 텍스처 로더)이 가능하지만 three 가 `document`/`canvas` 를 찾는 경로가 있어 기기 확인이 필수 → 후순위 후보.
+5. **`react-native-reanimated` 0.65 MB** — `src` 는 직접 안 씀. `@shopify/react-native-skia` 의 선택 의존으로 번들에 들어온 것으로 보임(확인 필요). 지우기 전에 skia 가 reanimated 경로를 실제로 타는지 확인.
+6. **직접 쓰지 않는 의존성**: `expo-image-picker` · `expo-status-bar` · `react-native-view-shot` · `expo-dev-client`(다른 패키지가 요구하지도 않음), 웹용 `react-dom` · `react-native-web`(웹 하네스가 쓰는지 확인). 네이티브 코드 · 권한이 APK 에 같이 들어감.
+
+### P2 — 구조
+7. **거대 함수 · 컴포넌트(상태가 한 함수에 몰림).**
+   | 함수 | 줄 | 특징 |
+   |---|---|---|
+   | `SkyScene3D` (컴포넌트) | 4,990 | `useRef` 243 · `useEffect` 43 · 훅 329 · 중첩 깊이 42 |
+   | `createVolumetricScene` | 2,860 | 최상위 `let` 89 · `const` 138 · 반환 객체 51멤버 |
+   | `SunCamera` | 2,788 | `useState` 67 · `useMemo` 37 · 훅 211 |
+   | `SkyScreen` | 2,217 | `useState` 46 · 훅 181 |
+   | `createSceneComposer` | 1,100 | `let` 33 · 반환 객체 37멤버 |
+   | `useCelestialApp` | 767 | 반환 객체 67멤버(포털 잔재 포함, ③) |
+   → 한 번에 가르기보다 **상태 덩어리별로 훅 · 서브 팩토리로 뽑기**(예: `SkyScene3D` 의 제스처 · 오버레이는 이미 `useSkyGestures` · `useSkyGlobeOverlays` 로 일부 분리됨). 기능은 그대로 두고 `tsc` + 하네스 판정으로 확인.
+8. **엔진과 컴포넌트의 경계가 반쯤만 정리됨.** `components/SkyScene3D` 32개 중 React 를 쓰는 건 7개뿐이고, 나머지 25개(약 15,100줄: `SceneComposer` · `CloudSlab` · `TerrainField` · `BuildingField` · `TerrainRing` · `StarField` · `MoonMesh` · 각 `*Shaders` …)는 순수 three.js · GLSL 이다. → `src/engine/` 으로 옮기는 게 이름에 맞음. 이미 거꾸로 가는 import 6건: `engine/volumetric/volumetricShaders.ts` → `SceneComposer` · `TerrainField` · `terrainLook`(3건), `utils/perf/loadingProgress` · `utils/ui/snsShare` · `utils/ui/teleport` → `store`(3건). 이동 + 상수(`TERRAIN_DIST_GLSL` 등) 위치 정리로 해소.
+9. **타입 위치 때문에 생기는 7파일 순환(타입 한정).** `useCelestialStore.ts` 가 `LayerState` · `SkySettings` 를 `components/SkyScene3D/SkyScene3D` 에서 가져오는데 실제 정의는 `SkyScene3DHelpers.ts`. → store 가 정의 파일(`SkyScene3DHelpers.ts`)에서 직접 가져오거나 두 타입을 `SkyScene3DTypes.ts` 로 옮기면 `MapGlobe ⇄ useSkyGestures ⇄ … ⇄ SkyScene3D ⇄ store` 순환이 끊김. 엔진 쪽 6파일 타입 순환(`cloudGenus` ⇄ `cloudFlow` ⇄ `cloudMorph` ⇄ `cloudPhysics` ⇄ `cloudSkeleton` ⇄ `cloudGenusShaders`)도 공유 타입 파일로 풀 수 있음.
+10. **값(런타임) 순환 3쌍**: `utils/terrain/presetTerrains` ⇄ `utils/weather/weather` · `demTileCache` ⇄ `demTiles` · `cloudGenus` ⇄ `cloudGenusShaders`. 지금 동작은 하지만 모듈 평가 순서에 기대는 상태(특히 `inlineRequires` 를 켜면 드러날 수 있음 → ①과 같이 처리).
+11. **폴더 · 이름 정리.** `utils/photo`(24) vs `utils/photoAlgorithms`(6) 구분이 모호, `utils/ui`(35)에 계산 · 데이터가 섞임(`calcSteps` · `learnNoteData` · `timeBriefing`), 캐시 모듈 5개(`binaryCache` · `jsonDiskCache` · `persistentCache` · `cachePolicy` · `debouncedPersist`)가 `utils/` 루트에 흩어짐, `components/` 루트에 `SunCamera.tsx` + `.styles.ts` + `Stamp.ts`(2,956줄 기능이 폴더 없이) · `SettingsModal*` · `PostDetailModal` 등.
+12. **작은 헬퍼 중복.** `clamp` 14개 파일 · `clamp01` 5 · `wrap180` 4 · `wrap360` 3 · `norm360` 3 · `nowMs` 5 · `lerp` 3 · `gauss` 3 … `utils/math.ts` 가 이미 있음. 단, `engine/volumetric` 안의 복사는 JS ↔ C++ **바이트 동일 검증** 때문에 의도된 것일 수 있어 그쪽은 손대기 전에 검증 스크립트로 확인. (같은 본문의 큰 함수 복붙은 0건.)
+13. **죽은 export 30개**(`cloudGenus.ts` 12 — `MULTI_SCATTER_ORIG` · `GENUS_LIGHT_DECL` · `SUN_BAKE_*` 등, `mvtTiles.ts` 4, `appPerf.ts` 3 …). 과한 export 969개는 가치가 낮아 둠.
+
+### P3 — 위생 · 문서
+14. **문서 낡음.** `WORKSPACE_GUIDE.md` 는 `engine/` · `hooks/` · `widgets/` 를 모르고, 없는 파일 5개(`CelestialChart.tsx` · `TimeSlider.tsx` · `SunsetSimulation.tsx` …)를 적어 둠. 위키 4쪽(`overview` · `cloud-lighting` · `cloud-microphysics` · `next-for-antigravity`)에 옛 경로 `VolumetricProbe` 가 남음.
+15. **스토어**: 한 스토어에 멤버 114개(상태 53 · 액션 61), `persist` 에 `version` · `migrate` 가 없음(저장 형식을 바꾸면 이전 설치와 충돌할 수 있음), `any` 57.
+16. **저장소 정리.** ① 루트의 이상한 폴더 `file:/Users/…`(`.harness` 산출물이 `file://` 경로로 잘못 써진 흔적, git 은 무시) ② `tools/` 에 추적 중인 로그 · 산출물 4개(`*.log` · `*.out`) ③ `.gitignore` 의 전역 `*.txt` 규칙에 예외가 계속 늘어남 ④ `google-services.json` 이 `.gitignore` 에 있는데도 추적됨(비밀값 패턴은 없었음) ⑤ `scratch/`(2개) · `tools/legacy/`(9개) 보관 파일.
+17. **자동 검증.** CI 없음(`.github` 없음) · 린터 없음(그런데 `eslint-disable` 주석 31개) · 한 번에 도는 검증 명령 없음(`verify:sky` 하나뿐, `verify-*.js` 는 CLAUDE.md 에 흩어져 있음). → `npm run verify` 로 `tsc` + 구름 판정 3종 + 바이트 비교(`verify-stratiform` · `verify-flow-bake` · `verify-wave` · `verify-canvas` · `verify-cancel` · `verify-shader-stagger`)를 묶기.
+18. **`tools/` 952개**(`genus-ruler` 501 · `shader-preview` 368). 자료 폴더라 문제는 아니나, 앱 구조 점검에서는 제외하고 색인만 유지.
+
+## 제안 순서
+1. **측정부터**: ①(`inlineRequires`)과 ②(아이콘 배럴)는 파일 몇 개만 건드리고 효과가 클 가능성이 높음 → 적용 전후 JS 번들 평가 시간과 번들 크기를 같은 방법으로 비교.
+2. **잔재 정리(③)는 사용자 결정 후** — 계정 · 신고 기능을 되살릴지 완전히 접을지에 따라 지우는 범위가 달라짐.
+3. **기계적 구조 정리**: ⑨ 타입 위치 → ⑩ 값 순환 → ⑧ 엔진 파일 이동 → ⑪ 폴더 이름. 동작이 안 바뀌고 `tsc` · 하네스로 확인 가능.
+4. **큰 분해(⑦)는 점진적으로**, 한 번에 한 덩어리씩.
+5. 위생(⑭~⑰)은 틈날 때. `npm run verify` 묶음은 구조 정리 전에 먼저 만들어 두면 안전망이 됨.
+
+## 다시 돌리기
+`node tools/audit/graph.js`(고아 · 순환 · 팬인/아웃 · 레이어) · `ast.js`(긴 함수 · 중복 본문 · 미사용 export · 값 순환 — `unused.json` 을 만듦) · `dead.js`(진짜 죽은 export, `ast.js` 뒤에) · `misc.js`(고아 후보 참조 · 헬퍼 중복 · 미사용 의존성 · 큰 추적 파일) · `hygiene.js`(`any` · 로그 · 스토어 구독) · `giants.js`(거대 함수 내부) · `who.js`(진입점별 도달 모듈 · `graph.js` 뒤에) · `bundle-size.js`(번들 소스맵 귀속 — 먼저 `npx expo export:embed --platform android --dev false --entry-file index.js --bundle-output "$AUDIT_OUT/bundle.js" --sourcemap-output "$AUDIT_OUT/bundle.map" --bundle-encoding utf8 --assets-dest "$AUDIT_OUT/assets"`). 산출물 폴더는 `AUDIT_OUT`(기본: 임시 폴더 `solar-audit`). 모두 읽기 전용.
+
+## 남은 일
+- **실행 중 호출 빈도**(어떤 함수가 몇 번 · 몇 ms 도는지)는 정적 분석으로 못 봄 → 기기에서 `앱:JS번들시작` · `날씨굽기` · `하늘:장면생성` 계측 로그([성능](performance.md) · [기기 디버깅](device-debugging.md))로 확인.
+- ①~⑥ 적용 후 번들 크기 · 시작 시간 전후 비교.
+- ③ 결정(계정 · 신고 UI 를 되살릴지 접을지).
+
+## 출처
+`tools/audit/*.js` 실행 결과(2026-12-08, 맥북). 포털 기능 삭제 커밋 `839619e`, 구조 리팩터 `05b3faf`, Expo 기본 `inlineRequires: false`(`@expo/metro-config` `ExpoMetroConfig.js`).
