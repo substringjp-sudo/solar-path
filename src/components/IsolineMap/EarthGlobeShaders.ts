@@ -215,6 +215,27 @@ uniform float uShadowOn;
 // 구름 줄이기 세기(0 = 위성 관측 그대로 ~ 1). 기본 0.6.
 uniform float uCloudLess;
 uniform float uLod;   // 1 = 움직이는 중(구름 단계 수 · 그림자 점 수를 줄임), 0 = 멈춤(전체 품질)
+uniform float uGroundGrain;
+uniform float uGroundGrainCell;
+vec2 eg_grainHash2(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+vec2 eg_grainDeltaPx(float radiusCells, float salt) {
+  if (uGroundGrain < 0.5) return vec2(0.0);
+  float cs = max(1.0, uGroundGrainCell);
+  vec2 cell = floor(gl_FragCoord.xy / cs);
+  vec2 r = eg_grainHash2(cell + vec2(salt * 17.3, salt * 31.7)) * 2.0 - 1.0;
+  vec2 samplePx = (cell + 0.5 + r * radiusCells) * cs;
+  return samplePx - gl_FragCoord.xy;
+}
+float eg_grainCellNoise(float salt) {
+  if (uGroundGrain < 0.5) return 0.0;
+  float cs = max(1.0, uGroundGrainCell);
+  vec2 cell = floor(gl_FragCoord.xy / cs);
+  return eg_grainHash2(cell + vec2(salt * 11.1, salt * 23.7)).x - 0.5;
+}
 float cloudClimAt(float m, vec2 uv) {
   float mi = mod(floor(m), 12.0);
   vec2 cell = vec2(mod(mi, 4.0), floor(mi / 4.0));
@@ -585,6 +606,14 @@ void main() {
 
   vec3 nEarth = normalize(vEarthPos);
   vec3 nSphere = normalize(vSphereCamNormal);
+  if (uGroundGrain > 0.5 && uMorph >= 0.999) {
+    vec2 dSurfPx = eg_grainDeltaPx(0.24, 0.0);
+    vec2 jSurfXY = nSphere.xy + dSurfPx / max(uRadiusPx, 1.0);
+    if (dot(jSurfXY, jSurfXY) < 0.995) {
+      vec3 jCam = normalize(vec3(jSurfXY, sqrt(max(1.0 - dot(jSurfXY, jSurfXY), 0.0))));
+      nEarth = normalize(vec3(dot(uEarthToCam[0], jCam), dot(uEarthToCam[1], jCam), dot(uEarthToCam[2], jCam)));
+    }
+  }
   vec3 nMesh = normalize(vCamNormal);
   vec3 L = normalize(uSunDir);
   vec3 V = vec3(0.0, 0.0, 1.0);
@@ -858,7 +887,13 @@ void main() {
     //   카메라 → 지구 좌표는 uEarthToCam 의 전치(회전 행렬).
     const float CLOUD_H_KM = 8.0;   // 구름 꼭대기 대표 높이(그림자를 드리우는 것은 꼭대기 — 층 중간 4 km 로 했던 첫 판은 시차 · 그림자 어긋남이 화소 미만)
     float Rc = 1.0 + uVertExag * CLOUD_H_KM / 6371.0;
-    vec3 pcCam = normalize(vec3(nSphere.xy, sqrt(max(Rc * Rc - dot(nSphere.xy, nSphere.xy), 0.0))));
+    vec2 cloudXY = nSphere.xy;
+    if (uGroundGrain > 0.5) {
+      vec2 dCloudPx = eg_grainDeltaPx(0.42, 1.0);
+      vec2 jXY = cloudXY + dCloudPx / max(uRadiusPx, 1.0);
+      if (dot(jXY, jXY) < Rc * Rc * 0.996) cloudXY = jXY;
+    }
+    vec3 pcCam = normalize(vec3(cloudXY, sqrt(max(Rc * Rc - dot(cloudXY, cloudXY), 0.0))));
     vec3 nCloudE = normalize(vec3(dot(uEarthToCam[0], pcCam), dot(uEarthToCam[1], pcCam), dot(uEarthToCam[2], pcCam)));
     float latC = asin(clamp(nCloudE.y, -1.0, 1.0));
     float absLatC = abs(latC) / RAD;
@@ -1023,6 +1058,9 @@ void main() {
   vec3 airglowRim = vec3(0.16, 0.68, 0.42) * airglowBand * 0.12;
   col += rayleighRim + terminatorRim + airglowRim;
   col += auroraEmission(nEarth, sunAltDeg, nz, uTimeHours);
+  if (uGroundGrain > 0.5) {
+    col *= 1.0 + eg_grainCellNoise(2.3) * 0.055;
+  }
 
   // 가장자리 안티에일리어싱 (정사영 구일 때만 가장자리 소프트 처리)
   float edgeAa = uMorph >= 0.999 ? smoothstep(0.0, 0.06, nz) : 1.0;
@@ -1057,6 +1095,16 @@ uniform vec3 uSunDir;
 uniform float uOpacity;
 uniform float uExposure;
 uniform float uMorph;
+uniform float uGroundGrain;
+uniform float uGroundGrainCell;
+float shellGrainNoise() {
+  if (uGroundGrain < 0.5) return 0.0;
+  float cs = max(1.0, uGroundGrainCell);
+  vec2 cell = floor(gl_FragCoord.xy / cs);
+  vec3 p3 = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z) - 0.5;
+}
 void main() {
   float rho = length(vLocal);
   float hKm = (rho - 1.0) * 6371.0;
@@ -1089,6 +1137,7 @@ void main() {
   float pinkProf = smoothstep(8.0, 40.0, hKm) * (1.0 - smoothstep(55.0, 100.0, hKm));
   float blueProf = 1.0 - smoothstep(0.0, 28.0, hKm);
   lin += wedge * (1.0 - exp(-tauT.g * 1.5)) * (vec3(0.95, 0.45, 0.58) * 0.10 * pinkProf + vec3(0.10, 0.20, 0.55) * 0.12 * blueProf);
+  if (uGroundGrain > 0.5) lin *= 1.0 + shellGrainNoise() * 0.06;
   vec3 xE = lin * uExposure;
   vec3 aces = clamp((xE * (2.51 * xE + 0.03)) / (xE * (2.43 * xE + 0.59) + 0.14), 0.0, 1.0);
   // 원반은 가장자리 ~11 km 를 투명해지게 그림(edgeAa) — 껍질을 안쪽 20 km 까지 깔아 그 틈(어두운 실선)을 메움.

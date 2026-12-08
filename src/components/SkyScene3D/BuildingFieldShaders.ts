@@ -309,7 +309,7 @@ void main() {
   if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
-    float distR = mix(0.32, 0.72, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));
+    float distR = mix(0.14, 0.30, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));
     float szR = distR * (0.40 + 0.60 * smoothstep(2.0, 7.0, vOrigPx));
     vec2 dPx = bf_grainDeltaPx(szR, 3.0);
     q += vec2(dPx.x, -dPx.y) * (2.0 / max(vOrigPx, 1.0));
@@ -331,7 +331,7 @@ void main() {
   float fade = smoothstep(900.0, 1250.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
   // 가시거리 한계(Koschmieder 문턱 T.g <= 0.018) 너머에서는 수천 개의 가산 합성(AdditiveBlending) 점들이 겹쳐 안개를 뚫고 나오지 않도록 완전 소거합니다.
   vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85) * koschGate;
-  float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.16, 0.84, 1.16) : 1.0;
+  float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
   gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * Tfog * fade * vDistGain * gLum, 1.0);
 }
 `;
@@ -390,7 +390,7 @@ void main() {
   if (vDistM < 900.0 || abs(vSide) > 0.92) discard;
   float sideSample = vSide;
   if (uGroundGrain > 0.5) {
-    float silR = mix(0.35, 0.85, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
+    float silR = mix(0.15, 0.35, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
     vec2 dPx = bf_grainDeltaPx(silR, 1.0);
     sideSample = vSide + dSideX * dPx.x + dSideY * dPx.y;
   }
@@ -412,12 +412,12 @@ void main() {
   vec3 daySrgb = mix(max(daySurfSrgb, dayHazeSrgb * 0.92), dayHazeSrgb, clamp(1.0 - T.g * 0.45, 0.0, 1.0));
   // 볼륨 구름·땅 알갱이와 동일한 셀 격자 디더(stipple)를 실어 낮이나 안개 속에서 매끈한 회색 판으로 튀지 않게 합니다.
   float dNoise = bf_grainCellNoise(1.7);
-  float stippleW = clamp(1.0 + dNoise * 0.42, 0.65, 1.35);
+  float stippleW = clamp(1.0 + dNoise * 0.18, 0.82, 1.18);
   float dayAlpha = 0.12 * fogTrans * stippleW;
   vec3 nightSrgb = vec3(0.010, 0.012, 0.016);
   float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.75);
-  float nightAlpha = nightVis * 0.76 * fogTrans * clamp(1.0 + dNoise * 0.24, 0.78, 1.22);
-  vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase) * clamp(1.0 + dNoise * 0.14, 0.86, 1.14);
+  float nightAlpha = nightVis * 0.76 * fogTrans * clamp(1.0 + dNoise * 0.10, 0.90, 1.10);
+  vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase) * clamp(1.0 + dNoise * 0.06, 0.94, 1.06);
   float alpha = mix(dayAlpha, nightAlpha, nightPhase) * coreEdge * fade;
   gl_FragColor = vec4(finalSrgb, alpha);
 }
@@ -755,7 +755,7 @@ void bf_facadeMaterial(
   outGlassMask = 0.0;
   outGroundAo = 1.0;
 
-  float massFade = (1.0 - smoothstep(950.0, 2400.0, vDistM)) * mix(1.0, 0.55, uFlatFacade);
+  float massFade = (1.0 - smoothstep(950.0, 2400.0, vDistM)) * mix(1.0, 0.22, uFlatFacade);
   float seedVal = bSeed.x * 1.31 + bSeed.y * 2.17;
   float elevSnowBld = smoothstep(uSnowLineM - uSnowBeltM, uSnowLineM + uSnowBeltM, uObsElevM) * 0.65;
   float rawBldSnow = clamp(max(uSnowCover, elevSnowBld), 0.0, 0.95);
@@ -777,11 +777,11 @@ void bf_facadeMaterial(
         : vec3(0.135, 0.145, 0.160));
     float roofCross = bf_crossWeave(vBuildPos + max(vec2(0.0), vWallCoord.xy), vDistM, seedVal + 7.1);
     outMatAlb = mix(flatRoofTone, slopedRoofTone, isSloped) * (0.93 + 0.14 * bTone);
-    outMatAlb *= 1.0 + roofCross * 0.11 * massFade;
+    outMatAlb *= 1.0 + roofCross * 0.055 * massFade;
     if (bldSnow > 0.001 && n.y > 0.25) {
       float roofHold = mix(0.92, 0.74, isSloped) * smoothstep(0.25, 0.72, n.y);
       float roofSnowMask = clamp(bldSnow * roofHold * (0.88 + 0.14 * bTone), 0.0, 0.94);
-      vec3 roofSnowAlb = vec3(0.42, 0.45, 0.50) * (0.96 + 0.06 * roofCross * massFade);
+      vec3 roofSnowAlb = vec3(0.42, 0.45, 0.50) * (0.96 + 0.03 * roofCross * massFade);
       outMatAlb = mix(outMatAlb, roofSnowAlb, roofSnowMask);
     }
     return;
@@ -791,7 +791,7 @@ void bf_facadeMaterial(
   float crossStipple = bf_crossWeave(rawWall, vDistM, seedVal);
 
   // 지면 접지 음영(1~4층 가로 협곡 그늘) + 상단 파라펫·처마 매스 음영에 십자(+) 디더링이 자연스럽게 스며듦
-  float wallY = max(0.0, rawWall.y + crossStipple * 0.85 * massFade);
+  float wallY = max(0.0, rawWall.y + crossStipple * 0.35 * massFade);
   outGroundAo = 0.62 + 0.38 * smoothstep(0.0, 15.0, wallY);   // (0.46 → 0.62: 거리 협곡 아래쪽도 지면 · 이웃 벽 반사가 들어와 그렇게까지 검지 않음)
   float wallHAll = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
   float topDistAll = max(0.0, wallHAll - max(0.0, vWallCoord.y));
@@ -813,7 +813,7 @@ void bf_facadeMaterial(
     outMatAlb = vec3(0.135, 0.140, 0.150) * (0.92 + 0.16 * bTone);
   }
 
-  outMatAlb *= 1.0 + crossStipple * 0.135 * massFade;
+  outMatAlb *= 1.0 + crossStipple * 0.065 * massFade;
   outMatAlb *= verticalLift * (1.0 + 0.18 * parapetRim - 0.16 * corniceShadow);
   if (bldSnow > 0.001) {
     float rimSnow = parapetRim * bldSnow * 0.55;
@@ -849,7 +849,7 @@ void main() {
 
   vec2 wallXY = vWallCoord.xy;
   if (uGroundGrain > 0.5) {
-    float grainR = mix(0.35, 1.0, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
+    float grainR = mix(0.10, 0.25, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
     vec2 dPx = bf_grainDeltaPx(grainR, 0.0);
     wallXY += dwx * dPx.x + dwy * dPx.y;
   }
@@ -914,7 +914,7 @@ void main() {
   float lum = (0.48 + 0.34 * rTone) * 2.6 * uWinGlow * eyeWinFade;
   float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
   vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85) * koschGate;
-  float winCellMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.18, 0.82, 1.18) : 1.0;
+  float winCellMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
   gl_FragColor = vec4(finalWinCol * lum * Tfog * distFade * winCellMod, 1.0);
 }
 #elif defined(TERRAIN_LIT_OUT)

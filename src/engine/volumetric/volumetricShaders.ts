@@ -630,7 +630,9 @@ export function patchAerialAtmosphereEffect(
       // 땅 알갱이(groundGrain): 전경(<2km)과 능선·건물 실루엣은 1.0 반경으로 흩뿌리고, 먼 산·건물 내부는 거리에 비례해 반경(1.0→0.25)을 줄여 원근감을 유지합니다.
       '      vec4 vtDist0 = texture(terrainDist, uv);',
       '      float vtKm0 = terrainDistDecodeKm(vtDist0);',
+      '      float vtIsBld0 = (vtDist0.b > 0.25 && vtDist0.b <= 0.5) ? 1.0 : 0.0;',
       '      float vtGrainR = vtKm0 >= 1e8 ? 1.0 : mix(0.25, 1.0, exp(-max(vtKm0 - 1.5, 0.0) / 4.5));',
+      '      vtGrainR *= mix(1.0, 0.22, vtIsBld0);',
       '      vec2 vtUv = volGrainUv(uv, vtGrainR, 0.0);',
       '      vec4 vtDistRaw = texture(terrainDist, vtUv);',
       // 건물 · 땅 화소인데 흩어진 표본이 하늘이면 원래 화소를 씁니다 — 윤곽 안쪽에 하늘이 파랗게 비치는 틈 방지.
@@ -804,7 +806,7 @@ export function patchAerialAtmosphereEffect(
       '              float bN = float(bH.x) / 4294967295.0 * 2.0 - 1.0;',
       '              bldCellGrain = bN * (1.0 - smoothstep(1.8, 7.0, vtKm));',
       '            }',
-      '            vtRad *= 1.0 + crossStipple * mix(0.09, 0.18, isBld) + bldCellGrain * 0.16;',
+      '            vtRad *= 1.0 + crossStipple * mix(0.09, 0.045, isBld) + bldCellGrain * 0.035;',
       '          }',
       '          #if defined(TRANSMITTANCE) || defined(INSCATTER)',
       '          vec3 vtT;',

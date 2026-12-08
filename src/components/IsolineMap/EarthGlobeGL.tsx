@@ -638,7 +638,7 @@ export function createAtmosphereShell(): AtmosphereShell {
     depthTest: false,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: { uSunDir: { value: new THREE.Vector3(0, 0, 1) }, uOpacity: { value: 1 }, uExposure: { value: 1.4 }, uMorph: { value: 1 } },
+    uniforms: { uSunDir: { value: new THREE.Vector3(0, 0, 1) }, uOpacity: { value: 1 }, uExposure: { value: 1.4 }, uMorph: { value: 1 }, uGroundGrain: { value: 1 }, uGroundGrainCell: { value: 2 } },
   });
   const ext = 1 + SHELL_TOP_KM / 6371 + 0.01;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2 * ext, 2 * ext), mat);
@@ -647,13 +647,15 @@ export function createAtmosphereShell(): AtmosphereShell {
   return { mesh, mat };
 }
 /** 원반과 같은 자리 · 크기(화면 px)로. sunCam = 원반 셰이더의 uSunDir(카메라 좌표). */
-export function updateAtmosphereShell(sh: AtmosphereShell, o: { x: number; y: number; radius: number; z: number; sunCam: THREE.Vector3; opacity: number; exposure: number; morph: number }): void {
+export function updateAtmosphereShell(sh: AtmosphereShell, o: { x: number; y: number; radius: number; z: number; sunCam: THREE.Vector3; opacity: number; exposure: number; morph: number; groundGrain?: number; groundGrainCell?: number }): void {
   sh.mesh.position.set(o.x, o.y, o.z);
   sh.mesh.scale.setScalar(Math.max(1, o.radius));
   (sh.mat.uniforms.uSunDir.value as THREE.Vector3).copy(o.sunCam);
   sh.mat.uniforms.uOpacity.value = o.opacity;
   sh.mat.uniforms.uExposure.value = o.exposure;
   sh.mat.uniforms.uMorph.value = o.morph;
+  sh.mat.uniforms.uGroundGrain.value = o.groundGrain ?? 1;
+  sh.mat.uniforms.uGroundGrainCell.value = o.groundGrainCell ?? 2;
   sh.mesh.visible = o.morph >= 0.5;
 }
 
@@ -677,6 +679,8 @@ interface Props {
   /** 오로라: Kp 지수와 켬/끔(우주 모드 표시 요소). */
   auroraKp?: number;
   showAurora?: boolean;
+  groundGrain?: boolean;
+  groundGrainCell?: number;
   onReadyChange?: (ready: boolean) => void;
 }
 
@@ -702,6 +706,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   moonFraction = 0.5,
   auroraKp = 2,
   showAurora = true,
+  groundGrain = true,
+  groundGrainCell = 2,
   onReadyChange,
 }) => {
   const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
@@ -725,8 +731,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const onReadyCbRef = useRef(onReadyChange);
   onReadyCbRef.current = onReadyChange;
 
-  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora });
-  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora };
+  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell });
+  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell };
 
   const renderNow = () => {
     const gl = glRef.current;
@@ -758,6 +764,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
     m.uniforms.uAuroraKp.value = p.auroraKp;
     m.uniforms.uAuroraOn.value = p.showAurora ? 1 : 0;
     m.uniforms.uShadowOn.value = p.showCloudShadow && p.showClouds ? 1 : 0;
+    m.uniforms.uGroundGrain.value = p.groundGrain ? 1 : 0;
+    m.uniforms.uGroundGrainCell.value = Math.max(1, p.groundGrainCell);
 
     r.setPixelRatio(1);
     r.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
@@ -829,6 +837,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
         x: mesh.position.x, y: mesh.position.y, z: -Math.max(10, p.radius * 2), radius: Math.max(1, p.radius),
         sunCam: m.uniforms.uSunDir.value as THREE.Vector3, opacity: p.opacity,
         exposure: m.uniforms.uExposure.value as number, morph: p.morph,
+        groundGrain: p.groundGrain ? 1 : 0, groundGrainCell: Math.max(1, p.groundGrainCell),
       });
     }
 
@@ -1017,6 +1026,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uElevTex: { value: null },
         uElevValid: { value: 0 },
         uVertExag: { value: GLOBE_VERT_EXAG },
+        uGroundGrain: { value: p.groundGrain ? 1 : 0 },
+        uGroundGrainCell: { value: Math.max(1, p.groundGrainCell) },
       },
     });
 
