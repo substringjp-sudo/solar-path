@@ -35,3 +35,4 @@ BeforeGlow(solar-path) LLM 위키. 처음이면 [개요](overview.md) → [결�
 - [계산 지도](compute-triggers.md) — 날짜 · 장소 / 시간 / 카메라가 바뀔 때 무엇이 계산되나
 - [최적화 검토](optimization-review.md) — 중복 · 재사용 · 근사 · 낮은 복잡도 · 미리 만든 표, 항목별
 - [성능](performance.md) — 시간 스크롤 · 카메라 회전 때 도는 일과 비용, 개선 후보
+- [캔버스 네이티브 분리 계획](canvas-native-plan.md) — 합성기 2D 후처리 · 하늘 합성 · 타임랩스 캔버스 C++(NEON) 분리 계획 · 입출력 계약 · 검증 · 롤백

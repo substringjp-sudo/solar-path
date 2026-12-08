@@ -33,6 +33,7 @@
  * 적어 두는 까닭입니다.
  */
 import * as THREE from 'three';
+import { nativeCanvasDownsample2x2Sync } from '../../../modules/native-bake';
 import {
   CLOUD_SLAB_GLSL, substituteSlabConstants, IDENTITY_COVER_REMAP, bakeCoverageData, coverageFromSamples, SLAB_TEX, SLAB_RANGE_KM,
 } from './CloudSlab';
@@ -274,6 +275,25 @@ export const TOP_VIEW_MESO_SIG: Record<'low' | 'mid' | 'high', number> = { low: 
 export const SKY_SHAPE_MEAN = { low: 0.597, mid: 0.377, high: 0.515 };
 export const SKY_SHAPE_SIG_RATIO = { low: 0.654, mid: 0.652, high: 0.986 };
 
+/** JS 참조 구현 — 2×2 미리곱 알파 축소(곧은 알파 RGBA8). C++ canvasDownsamplePremul2x2 와 바이트 동일. */
+export function downsamplePremulRgba2x2Js(raw: Uint8Array, out: Uint8Array, size: number): Uint8Array {
+  const big = size * 2;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+      const k = ((y * 2 + dy) * big + (x * 2 + dx)) * 4;
+      const al = raw[k + 3];
+      r += raw[k] * al; g += raw[k + 1] * al; b += raw[k + 2] * al; a += al;
+    }
+    const o = (y * size + x) * 4;
+    out[o] = a > 0 ? Math.round(r / a) : 0;
+    out[o + 1] = a > 0 ? Math.round(g / a) : 0;
+    out[o + 2] = a > 0 ? Math.round(b / a) : 0;
+    out[o + 3] = Math.round(a / 4);
+  }
+  return out;
+}
+
 export function createCloudTopView(
   size = TOP_VIEW_SIZE,
   opts: {
@@ -379,18 +399,11 @@ export function createCloudTopView(
       renderer.readRenderTargetPixels(target, 0, 0, big, big, raw);
       renderer.setRenderTarget(prev);
       // 2×2 평균 — 알파를 곱한 색으로 섞고 다시 나눕니다(곧은 알파 PNG 로 내보냄).
-      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-        let r = 0, g = 0, b = 0, a = 0;
-        for (let dy = 0; dy < SS; dy++) for (let dx = 0; dx < SS; dx++) {
-          const k = ((y * SS + dy) * big + (x * SS + dx)) * 4;
-          const al = raw[k + 3];
-          r += raw[k] * al; g += raw[k + 1] * al; b += raw[k + 2] * al; a += al;
-        }
-        const o = (y * size + x) * 4;
-        out[o] = a > 0 ? Math.round(r / a) : 0;
-        out[o + 1] = a > 0 ? Math.round(g / a) : 0;
-        out[o + 2] = a > 0 ? Math.round(b / a) : 0;
-        out[o + 3] = Math.round(a / (SS * SS));
+      const nativeOut = nativeCanvasDownsample2x2Sync(size, raw);
+      if (nativeOut) {
+        out.set(nativeOut);
+      } else {
+        downsamplePremulRgba2x2Js(raw, out, size);
       }
       return out;
     },

@@ -31,6 +31,7 @@
  */
 import * as THREE from 'three';
 import { LAYER_ALTITUDE_KM, type LayerKey, type LayerSample } from './skyColumn';
+import { nativeCanvasCloudShadowSync } from '../../../modules/native-bake';
 
 function sampleCoverAt(
   samples: LayerSample[],
@@ -159,6 +160,49 @@ export function cloudTransmittanceAt(
  * 기존 텍스처를 넘기면 화소만 갈아 끼우고 그대로 돌려줍니다 — 프레임마다
  * 새 텍스처를 만들면 GPU 자원이 샙니다.
  */
+/** 층별 표본을 네이티브 커널용 평탄 배열(3 × azSteps × elevCount)로 묶습니다. */
+export function packCloudShadowCovers(
+  samples: LayerSample[],
+  azSteps: number,
+  elevCount: number,
+): { hasLayer: [boolean, boolean, boolean]; covers: number[] } {
+  const stride = azSteps * elevCount;
+  const covers = new Array<number>(3 * stride).fill(0);
+  const counts = [0, 0, 0];
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const li = s.layer === 'low' ? 0 : s.layer === 'mid' ? 1 : 2;
+    const idx = counts[li];
+    if (idx < stride) covers[li * stride + idx] = s.cover;
+    counts[li] = idx + 1;
+  }
+  return { hasLayer: [counts[0] > 0, counts[1] > 0, counts[2] > 0], covers };
+}
+
+/** JS 참조 구현 — 구름 그림자 RGBA8 + 상대 투과율 float32 계산. C++ canvasCloudShadowMap 과 바이트 동일. */
+export function computeCloudShadowMapJs(
+  input: CloudShadowInput,
+  px: number = CLOUD_SHADOW_PX,
+  halfM: number = CLOUD_SHADOW_HALF_M,
+): { rgba: Uint8Array; relTrans: Float32Array } {
+  const rgba = new Uint8Array(px * px * 4);
+  const relTrans = new Float32Array(px * px);
+  const atObs = Math.max(0.05, cloudTransmittanceAt(0, 0, input));
+  const step = (2 * halfM) / px;
+  for (let j = 0; j < px; j++) {
+    const southM = -halfM + (j + 0.5) * step;
+    for (let i = 0; i < px; i++) {
+      const eastM = -halfM + (i + 0.5) * step;
+      const t = cloudTransmittanceAt(eastM, southM, input) / atObs;
+      relTrans[j * px + i] = t;
+      const o = (j * px + i) * 4;
+      const v = Math.round(Math.min(4, Math.max(0, t)) * (255 / 4));
+      rgba[o] = v; rgba[o + 1] = v; rgba[o + 2] = v; rgba[o + 3] = 255;
+    }
+  }
+  return { rgba, relTrans };
+}
+
 export function buildCloudShadowTexture(
   input: CloudShadowInput,
   reuse?: THREE.DataTexture | null,
@@ -171,21 +215,37 @@ export function buildCloudShadowTexture(
       : new THREE.DataTexture(new Uint8Array(px * px * 4), px, px, THREE.RGBAFormat);
   const data = tex.image.data as Uint8Array;
 
-  // 발밑의 절대 투과율. 이걸로 나눠 상대값을 만듭니다 (위 주석 참고).
-  const atObs = Math.max(0.05, cloudTransmittanceAt(0, 0, input));
+  const packed = packCloudShadowCovers(input.samples, input.azSteps, input.elevs.length);
+  const nativeRes = nativeCanvasCloudShadowSync({
+    px,
+    azSteps: input.azSteps,
+    elevs: input.elevs,
+    hasLayer: packed.hasLayer,
+    halfM,
+    sunAltDeg: input.sunAltDeg,
+    sunAzDeg: input.sunAzDeg,
+    tau: [input.tauFor('low'), input.tauFor('mid'), input.tauFor('high')],
+    covers: packed.covers,
+  });
+  if (nativeRes) {
+    data.set(nativeRes.rgba);
+  } else {
+    // 발밑의 절대 투과율. 이걸로 나눠 상대값을 만듭니다 (위 주석 참고).
+    const atObs = Math.max(0.05, cloudTransmittanceAt(0, 0, input));
 
-  const step = (2 * halfM) / px;
-  for (let j = 0; j < px; j++) {
-    // ⚠ 행 j 는 **남쪽** 축입니다. DataTexture 는 뒤집지 않으므로 행 0 이
-    //   v=0 이고, 셰이더의 uv.y = 남/(2·half) + 0.5 와 그대로 맞습니다.
-    const southM = -halfM + (j + 0.5) * step;
-    for (let i = 0; i < px; i++) {
-      const eastM = -halfM + (i + 0.5) * step;
-      const t = cloudTransmittanceAt(eastM, southM, input) / atObs;
-      const o = (j * px + i) * 4;
-      // 0~4 를 0~255 에 담습니다. 셰이더가 4 를 곱해 되돌립니다.
-      const v = Math.round(Math.min(4, Math.max(0, t)) * (255 / 4));
-      data[o] = v; data[o + 1] = v; data[o + 2] = v; data[o + 3] = 255;
+    const step = (2 * halfM) / px;
+    for (let j = 0; j < px; j++) {
+      // ⚠ 행 j 는 **남쪽** 축입니다. DataTexture 는 뒤집지 않으므로 행 0 이
+      //   v=0 이고, 셰이더의 uv.y = 남/(2·half) + 0.5 와 그대로 맞습니다.
+      const southM = -halfM + (j + 0.5) * step;
+      for (let i = 0; i < px; i++) {
+        const eastM = -halfM + (i + 0.5) * step;
+        const t = cloudTransmittanceAt(eastM, southM, input) / atObs;
+        const o = (j * px + i) * 4;
+        // 0~4 를 0~255 에 담습니다. 셰이더가 4 를 곱해 되돌립니다.
+        const v = Math.round(Math.min(4, Math.max(0, t)) * (255 / 4));
+        data[o] = v; data[o + 1] = v; data[o + 2] = v; data[o + 3] = 255;
+      }
     }
   }
   tex.colorSpace = THREE.NoColorSpace;   // 투과율입니다 — 색이 아닙니다.

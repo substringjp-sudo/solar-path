@@ -31,6 +31,13 @@ class NativeBakeModule : Module() {
   private external fun nativeRasterizeUrbanMask(ints: IntArray, scalars: DoubleArray, cmdMetaBytes: ByteArray, cmdCoordsBytes: ByteArray): ByteArray?
   private external fun nativeBuildNightTexture(ints: IntArray, srcBytes: ByteArray): ByteArray?
   private external fun nativeBuildEarthTerrainMesh(ints: IntArray, vertExag: Double, demElevBytes: ByteArray, lmRgbaBytes: ByteArray, posBytes: ByteArray, idxBytes: ByteArray): ByteArray?
+  private external fun nativeCanvasCompositeFrame(ints: IntArray, accumBytes: ByteArray, srcRgbaBytes: ByteArray): ByteArray?
+  private external fun nativeCanvasResolveAccum(ints: IntArray, scalars: DoubleArray, accumBytes: ByteArray, baseBytes: ByteArray): ByteArray?
+  private external fun nativeCanvasSkyPost(ints: IntArray, scalars: DoubleArray, sceneBytes: ByteArray, rayBytes: ByteArray): ByteArray?
+  private external fun nativeCanvasDownsample2x2(size: Int, rawRgbaBytes: ByteArray): ByteArray?
+  private external fun nativeCanvasCloudShadow(ints: IntArray, scalars: DoubleArray, elevs: DoubleArray, covers: DoubleArray): ByteArray?
+  private external fun nativeCanvasRgbaToLuma(ints: IntArray, rgbaBytes: ByteArray): ByteArray?
+  private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray): ByteArray?
 
   override fun definition() = ModuleDefinition {
     Name("NativeBake")
@@ -52,6 +59,12 @@ class NativeBakeModule : Module() {
     }
     Function("buildEarthTerrainMesh") { ints: List<Int>, vertExag: Double, demElevBytes: ByteArray, lmRgbaBytes: ByteArray, posBytes: ByteArray, idxBytes: ByteArray ->
       nativeBuildEarthTerrainMesh(ints.toIntArray(), vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes)
+    }
+    Function("canvasDownsample2x2") { size: Int, rawRgbaBytes: ByteArray ->
+      nativeCanvasDownsample2x2(size, rawRgbaBytes)
+    }
+    Function("canvasCloudShadow") { ints: List<Int>, scalars: List<Double>, elevs: List<Double>, covers: List<Double> ->
+      nativeCanvasCloudShadow(ints.toIntArray(), scalars.toDoubleArray(), elevs.toDoubleArray(), covers.toDoubleArray())
     }
     Function("decodePngRgba") { pngBytes: ByteArray ->
       val opts = BitmapFactory.Options().apply {
@@ -103,6 +116,27 @@ class NativeBakeModule : Module() {
     }
     AsyncFunction("rasterizeUrbanMask") { ints: List<Int>, scalars: List<Double>, cmdMetaBytes: ByteArray, cmdCoordsBytes: ByteArray ->
       nativeRasterizeUrbanMask(ints.toIntArray(), scalars.toDoubleArray(), cmdMetaBytes, cmdCoordsBytes)
+    }
+    AsyncFunction("canvasCompositeFrame") { ints: List<Int>, accumBytes: ByteArray, srcRgbaBytes: ByteArray ->
+      nativeCanvasCompositeFrame(ints.toIntArray(), accumBytes, srcRgbaBytes)
+    }
+    AsyncFunction("canvasResolveAccum") { ints: List<Int>, scalars: List<Double>, accumBytes: ByteArray, baseBytes: ByteArray ->
+      nativeCanvasResolveAccum(ints.toIntArray(), scalars.toDoubleArray(), accumBytes, baseBytes)
+    }
+    AsyncFunction("canvasSkyPost") { ints: List<Int>, scalars: List<Double>, sceneBytes: ByteArray, rayBytes: ByteArray ->
+      nativeCanvasSkyPost(ints.toIntArray(), scalars.toDoubleArray(), sceneBytes, rayBytes)
+    }
+    AsyncFunction("canvasDownsample2x2Async") { size: Int, rawRgbaBytes: ByteArray ->
+      nativeCanvasDownsample2x2(size, rawRgbaBytes)
+    }
+    AsyncFunction("canvasCloudShadowAsync") { ints: List<Int>, scalars: List<Double>, elevs: List<Double>, covers: List<Double> ->
+      nativeCanvasCloudShadow(ints.toIntArray(), scalars.toDoubleArray(), elevs.toDoubleArray(), covers.toDoubleArray())
+    }
+    AsyncFunction("canvasRgbaToLuma") { ints: List<Int>, rgbaBytes: ByteArray ->
+      nativeCanvasRgbaToLuma(ints.toIntArray(), rgbaBytes)
+    }
+    AsyncFunction("canvasPackOpticalMasks") { ints: List<Int>, horizonBytes: ByteArray, gridsBytes: ByteArray ->
+      nativeCanvasPackOpticalMasks(ints.toIntArray(), horizonBytes, gridsBytes)
     }
   }
 }

@@ -55,6 +55,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "terrain_bake.h"
 #include "urban_bake.h"
 #include "globe_bake.h"
+#include "canvas_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언).
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobject, jint S, jdouble tileKm, jdouble seed,
@@ -499,5 +500,225 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildEarthTerrainMesh(
 
   jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// ── 캔버스 2D 후처리 · 하늘 합성 커널 (canvas_bake.h) ──
+
+// 1) 프레임 캔버스 누적 합성 (average / lighten) → float32[pixelCount * 4].
+// ints = [pixelCount, mode(0=average,1=lighten), count]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasCompositeFrame(
+    JNIEnv* env, jobject, jintArray intsArr, jbyteArray accumBytes, jbyteArray srcRgbaBytes) {
+  if (!intsArr || !srcRgbaBytes || env->GetArrayLength(intsArr) < 3) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int pixelCount = iv[0], mode = iv[1], count = iv[2];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (pixelCount <= 0) return nullptr;
+  if (env->GetArrayLength(srcRgbaBytes) < (jsize)((size_t)pixelCount * 4)) return nullptr;
+
+  std::vector<uint8_t> srcRgba((size_t)pixelCount * 4);
+  env->GetByteArrayRegion(srcRgbaBytes, 0, (jsize)srcRgba.size(), reinterpret_cast<jbyte*>(srcRgba.data()));
+
+  std::vector<float> accumIn;
+  if (count > 0) {
+    if (!accumBytes || env->GetArrayLength(accumBytes) < (jsize)((size_t)pixelCount * 4 * sizeof(float))) return nullptr;
+    accumIn.resize((size_t)pixelCount * 4);
+    env->GetByteArrayRegion(accumBytes, 0, (jsize)(accumIn.size() * sizeof(float)), reinterpret_cast<jbyte*>(accumIn.data()));
+  }
+
+  std::vector<float> out((size_t)pixelCount * 4);
+  bake::canvasCompositeFrameStep(
+      pixelCount, mode, count,
+      accumIn.empty() ? nullptr : accumIn.data(),
+      srcRgba.data(), out.data());
+
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 2) 누적 캔버스 해소: mode 0 = float32(0..255) → RGBA8, mode 1 = ACCUM_RESOLVE_FRAG → float32 RGBA.
+// ints = [w, h, mode, encodeAccum, useFixedGround]
+// scalars = [gain, asinhK, shadowLift, dither]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasResolveAccum(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray accumBytes, jbyteArray baseBytes) {
+  if (!intsArr || !accumBytes || env->GetArrayLength(intsArr) < 5) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int w = iv[0], h = iv[1], mode = iv[2], encodeAccum = iv[3], useFixedGround = iv[4];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (w <= 0 || h <= 0) return nullptr;
+  const size_t nFloats = (size_t)w * h * 4;
+  if (env->GetArrayLength(accumBytes) < (jsize)(nFloats * sizeof(float))) return nullptr;
+
+  std::vector<float> accumIn(nFloats);
+  env->GetByteArrayRegion(accumBytes, 0, (jsize)(nFloats * sizeof(float)), reinterpret_cast<jbyte*>(accumIn.data()));
+
+  if (mode == 0) {
+    std::vector<uint8_t> out((size_t)w * h * 4);
+    bake::canvasFloatToRgba8(w, h, accumIn.data(), out.data());
+    jbyteArray arr = env->NewByteArray((jsize)out.size());
+    env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+    return arr;
+  }
+
+  if (!scalarsArr || env->GetArrayLength(scalarsArr) < 4) return nullptr;
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double gain = sc[0], asinhK = sc[1], shadowLift = sc[2], dither = sc[3];
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  std::vector<float> baseIn;
+  if (useFixedGround != 0 && baseBytes && env->GetArrayLength(baseBytes) >= (jsize)(nFloats * sizeof(float))) {
+    baseIn.resize(nFloats);
+    env->GetByteArrayRegion(baseBytes, 0, (jsize)(nFloats * sizeof(float)), reinterpret_cast<jbyte*>(baseIn.data()));
+  }
+
+  std::vector<float> out(nFloats);
+  bake::canvasResolveAccumF32(
+      w, h, encodeAccum, useFixedGround, gain, asinhK, shadowLift, dither,
+      accumIn.data(), baseIn.empty() ? nullptr : baseIn.data(), out.data());
+  jbyteArray arr = env->NewByteArray((jsize)(nFloats * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(nFloats * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 3) SceneComposer 2D 후처리 합성 파이프라인 → float32[w * h * 4].
+// ints = [w, h, bloomW, bloomH, encodeSrgb, hasRay]
+// scalars = [bloomStrength, threshold, knee, rayStrength, dither]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasSkyPost(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray sceneBytes, jbyteArray rayBytes) {
+  if (!intsArr || !scalarsArr || !sceneBytes) return nullptr;
+  if (env->GetArrayLength(intsArr) < 6 || env->GetArrayLength(scalarsArr) < 5) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int w = iv[0], h = iv[1], bloomW = iv[2], bloomH = iv[3], encodeSrgb = iv[4], hasRay = iv[5];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (w <= 0 || h <= 0) return nullptr;
+  const size_t nFloats = (size_t)w * h * 4;
+  if (env->GetArrayLength(sceneBytes) < (jsize)(nFloats * sizeof(float))) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double bloomStr = sc[0], thr = sc[1], knee = sc[2], rayStr = sc[3], dither = sc[4];
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  std::vector<float> sceneIn(nFloats);
+  env->GetByteArrayRegion(sceneBytes, 0, (jsize)(nFloats * sizeof(float)), reinterpret_cast<jbyte*>(sceneIn.data()));
+
+  std::vector<float> rayIn;
+  if (hasRay != 0 && rayBytes && env->GetArrayLength(rayBytes) >= (jsize)((size_t)w * h * sizeof(float))) {
+    rayIn.resize((size_t)w * h);
+    env->GetByteArrayRegion(rayBytes, 0, (jsize)(rayIn.size() * sizeof(float)), reinterpret_cast<jbyte*>(rayIn.data()));
+  }
+
+  std::vector<float> out(nFloats);
+  bake::canvasSkyPostProcess(
+      w, h, bloomW, bloomH, encodeSrgb, hasRay,
+      bloomStr, thr, knee, rayStr, dither,
+      sceneIn.data(), rayIn.empty() ? nullptr : rayIn.data(), out.data());
+  jbyteArray arr = env->NewByteArray((jsize)(nFloats * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(nFloats * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 4) CloudTopView 2×2 미리곱 알파 다운샘플링 → RGBA8[size * size * 4].
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasDownsample2x2(
+    JNIEnv* env, jobject, jint size, jbyteArray rawRgbaBytes) {
+  if (size <= 0 || !rawRgbaBytes) return nullptr;
+  const size_t inBytes = (size_t)(size * 2) * (size * 2) * 4;
+  if (env->GetArrayLength(rawRgbaBytes) < (jsize)inBytes) return nullptr;
+
+  std::vector<uint8_t> rawIn(inBytes);
+  env->GetByteArrayRegion(rawRgbaBytes, 0, (jsize)inBytes, reinterpret_cast<jbyte*>(rawIn.data()));
+  std::vector<uint8_t> out((size_t)size * size * 4);
+  bake::canvasDownsamplePremul2x2(size, rawIn.data(), out.data());
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 5) 지상 구름 그림자 투과율 캔버스 → RGBA8[px*px*4] + float32[px*px] (총 px*px*8 바이트).
+// ints = [px, azSteps, elevCount, hasLow, hasMid, hasHigh]
+// scalars = [halfM, sunAltDeg, sunAzDeg, tauLow, tauMid, tauHigh]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasCloudShadow(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray elevsArr, jdoubleArray coversArr) {
+  if (!intsArr || !scalarsArr || !elevsArr || !coversArr) return nullptr;
+  if (env->GetArrayLength(intsArr) < 6 || env->GetArrayLength(scalarsArr) < 6) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int px = iv[0], azSteps = iv[1], elevCount = iv[2];
+  int hasLayer[3] = { iv[3], iv[4], iv[5] };
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (px <= 0 || azSteps <= 0 || elevCount <= 0) return nullptr;
+  if (env->GetArrayLength(elevsArr) < elevCount) return nullptr;
+  if (env->GetArrayLength(coversArr) < 3 * azSteps * elevCount) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double halfM = sc[0], sunAlt = sc[1], sunAz = sc[2];
+  double tau[3] = { sc[3], sc[4], sc[5] };
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  jdouble* el = env->GetDoubleArrayElements(elevsArr, nullptr);
+  jdouble* cv = env->GetDoubleArrayElements(coversArr, nullptr);
+
+  const size_t rgbaLen = (size_t)px * px * 4;
+  const size_t floatLen = (size_t)px * px * sizeof(float);
+  std::vector<uint8_t> out(rgbaLen + floatLen);
+  std::vector<float> relF32((size_t)px * px);
+  bake::canvasCloudShadowMap(px, azSteps, elevCount, hasLayer, halfM, sunAlt, sunAz, tau, el, cv, out.data(), relF32.data());
+  std::memcpy(out.data() + rgbaLen, relF32.data(), floatLen);
+
+  env->ReleaseDoubleArrayElements(elevsArr, el, JNI_ABORT);
+  env->ReleaseDoubleArrayElements(coversArr, cv, JNI_ABORT);
+
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 6a) RGBA8 → Rec.709 휘도 float32[pixelCount].
+// ints = [pixelCount]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasRgbaToLuma(
+    JNIEnv* env, jobject, jintArray intsArr, jbyteArray rgbaBytes) {
+  if (!intsArr || !rgbaBytes || env->GetArrayLength(intsArr) < 1) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int pixelCount = iv[0];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (pixelCount <= 0 || env->GetArrayLength(rgbaBytes) < (jsize)((size_t)pixelCount * 4)) return nullptr;
+
+  std::vector<uint8_t> rgba((size_t)pixelCount * 4);
+  env->GetByteArrayRegion(rgbaBytes, 0, (jsize)rgba.size(), reinterpret_cast<jbyte*>(rgba.data()));
+  std::vector<float> out((size_t)pixelCount);
+  bake::canvasRgbaToLumaF32(pixelCount, rgba.data(), out.data());
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 6b) 광학 후처리 2D 마스크 3장(maskA, maskB, geom) RGBA8 패킹 → 3 * gridW * gridH * 4 바이트.
+// ints = [gridW, gridH, horizonCols, flagsMask]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasPackOpticalMasks(
+    JNIEnv* env, jobject, jintArray intsArr, jbyteArray horizonBytes, jbyteArray gridsBytes) {
+  if (!intsArr || !horizonBytes || !gridsBytes || env->GetArrayLength(intsArr) < 4) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int gridW = iv[0], gridH = iv[1], horizonCols = iv[2], flagsMask = iv[3];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (gridW <= 0 || gridH <= 0 || horizonCols <= 0) return nullptr;
+  const size_t nCells = (size_t)gridW * gridH;
+  if (env->GetArrayLength(horizonBytes) < (jsize)((size_t)horizonCols * sizeof(float))) return nullptr;
+  if (env->GetArrayLength(gridsBytes) < (jsize)(nCells * 10 * sizeof(float))) return nullptr;
+
+  std::vector<float> horizon((size_t)horizonCols);
+  env->GetByteArrayRegion(horizonBytes, 0, (jsize)(horizon.size() * sizeof(float)), reinterpret_cast<jbyte*>(horizon.data()));
+  std::vector<float> grids(nCells * 10);
+  env->GetByteArrayRegion(gridsBytes, 0, (jsize)(grids.size() * sizeof(float)), reinterpret_cast<jbyte*>(grids.data()));
+
+  std::vector<uint8_t> out(nCells * 12);
+  bake::canvasPackOpticalMasks(gridW, gridH, horizonCols, flagsMask, horizon.data(), grids.data(), out.data());
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }

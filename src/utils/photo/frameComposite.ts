@@ -7,15 +7,96 @@
  *  - 작업 크기: 첫 장의 긴 변을 `MAX_EDGE` 로 줄입니다(원본 1200 만 화소를 통째로 쌓으면 메모리가 위험하므로). 결과는 줄인 크기의 JPEG 입니다.
  * 한계: 실기기 확인 전. EXIF 회전을 Skia 가 알아서 적용한다고 보고 있고, 안 되면 사진이 눕습니다.
  */
-import { Skia, BlendMode, ImageFormat, rect, type SkSurface } from '@shopify/react-native-skia';
+import { Skia, AlphaType, ColorType, BlendMode, ImageFormat, rect, type SkSurface } from '@shopify/react-native-skia';
 import * as FileSystem from 'expo-file-system/legacy';
+import {
+  isNativeBakeAvailable,
+  nativeCanvasCompositeFrame,
+  nativeCanvasFloatToRgba8,
+} from '../../../modules/native-bake';
 
 export type AccumulateMode = 'average' | 'lighten';
 /** 합치는 그림의 긴 변(px). */
 export const MAX_EDGE = 2048;
 
+const NATIVE_STRIP_PIXELS = 262144;
+
+/** JS 참조 구현 — 프레임 캔버스 누적 합성 (average / lighten, float32 0..255). C++ canvasCompositeFrameStep 과 바이트 동일. */
+export function compositeFrameStepJs(
+  pixelCount: number,
+  mode: AccumulateMode,
+  count: number,
+  accumIn: Float32Array | null,
+  srcRgba: Uint8Array,
+): Float32Array {
+  const out = new Float32Array(pixelCount * 4);
+  const alpha = count > 0 ? Math.fround(1 / (count + 1)) : 1;
+  const invAlpha = count > 0 ? Math.fround(1 - alpha) : 0;
+  const isLighten = mode === 'lighten';
+  for (let p = 0; p < pixelCount; p++) {
+    const o = p * 4;
+    const sr = srcRgba[o];
+    const sg = srcRgba[o + 1];
+    const sb = srcRgba[o + 2];
+    if (count <= 0 || !accumIn) {
+      out[o] = sr;
+      out[o + 1] = sg;
+      out[o + 2] = sb;
+    } else if (!isLighten) {
+      out[o] = Math.fround(Math.fround(accumIn[o] * invAlpha) + Math.fround(sr * alpha));
+      out[o + 1] = Math.fround(Math.fround(accumIn[o + 1] * invAlpha) + Math.fround(sg * alpha));
+      out[o + 2] = Math.fround(Math.fround(accumIn[o + 2] * invAlpha) + Math.fround(sb * alpha));
+    } else {
+      out[o] = accumIn[o] > sr ? accumIn[o] : sr;
+      out[o + 1] = accumIn[o + 1] > sg ? accumIn[o + 1] : sg;
+      out[o + 2] = accumIn[o + 2] > sb ? accumIn[o + 2] : sb;
+    }
+    out[o + 3] = 255;
+  }
+  return out;
+}
+
+/** JS 참조 구현 — float32(0..255) 누적 캔버스 → RGBA8(Uint8) 변환. C++ canvasFloatToRgba8 과 바이트 동일. */
+export function floatCanvasToRgba8Js(w: number, h: number, accumIn: Float32Array): Uint8Array {
+  const n = w * h;
+  const out = new Uint8Array(n * 4);
+  for (let p = 0; p < n; p++) {
+    const o = p * 4;
+    out[o] = Math.round(Math.min(255, Math.max(0, accumIn[o])));
+    out[o + 1] = Math.round(Math.min(255, Math.max(0, accumIn[o + 1])));
+    out[o + 2] = Math.round(Math.min(255, Math.max(0, accumIn[o + 2])));
+    out[o + 3] = 255;
+  }
+  return out;
+}
+
+/** 스트립 단위로 C++ 네이티브 프레임 합성을 실행합니다(피크 JNI 메모리 ≤ 4MB). 실패 시 null. */
+async function compositeFrameNativeStriped(
+  pixelCount: number,
+  mode: AccumulateMode,
+  count: number,
+  accumIn: Float32Array | null,
+  srcRgba: Uint8Array,
+): Promise<Float32Array | null> {
+  const modeInt: 0 | 1 = mode === 'lighten' ? 1 : 0;
+  if (pixelCount <= NATIVE_STRIP_PIXELS) {
+    return nativeCanvasCompositeFrame(pixelCount, modeInt, count, accumIn, srcRgba);
+  }
+  const out = new Float32Array(pixelCount * 4);
+  for (let start = 0; start < pixelCount; start += NATIVE_STRIP_PIXELS) {
+    const len = Math.min(NATIVE_STRIP_PIXELS, pixelCount - start);
+    const accSlice = count > 0 && accumIn ? accumIn.subarray(start * 4, (start + len) * 4) : null;
+    const srcSlice = srcRgba.subarray(start * 4, (start + len) * 4);
+    const res = await nativeCanvasCompositeFrame(len, modeInt, count, accSlice, srcSlice);
+    if (!res) return null;
+    out.set(res, start * 4);
+  }
+  return out;
+}
+
 export class FrameAccumulator {
   private surface: SkSurface | null = null;
+  private accum: Float32Array | null = null;
   private w = 0;
   private h = 0;
   /** 지금까지 쌓은 장수 */
@@ -29,6 +110,41 @@ export class FrameAccumulator {
       const data = await Skia.Data.fromURI(uri);
       const img = Skia.Image.MakeImageFromEncoded(data);
       if (!img) return false;
+      const first = this.count === 0;
+      if (first) {
+        const scale = Math.min(1, MAX_EDGE / Math.max(img.width(), img.height()));
+        this.w = Math.max(1, Math.round(img.width() * scale));
+        this.h = Math.max(1, Math.round(img.height() * scale));
+      }
+      // 네이티브 float32 캔버스 누적 경로(실패·미지원 시 아래 기존 Skia 경로로 자동 폴백)
+      if (!this.surface && (this.accum !== null || (first && isNativeBakeAvailable()))) {
+        const tmpSurf = Skia.Surface.Make(this.w, this.h);
+        if (tmpSurf) {
+          tmpSurf.getCanvas().drawImageRect(img, rect(0, 0, img.width(), img.height()), rect(0, 0, this.w, this.h), Skia.Paint());
+          tmpSurf.flush();
+          const px = tmpSurf.makeImageSnapshot().readPixels(0, 0, {
+            width: this.w,
+            height: this.h,
+            colorType: ColorType.RGBA_8888,
+            alphaType: AlphaType.Unpremul,
+          });
+          if (px instanceof Uint8Array) {
+            const pixelCount = this.w * this.h;
+            const next = await compositeFrameNativeStriped(pixelCount, this.mode, this.count, this.accum, px);
+            if (next) {
+              this.accum = next;
+              this.count += 1;
+              return true;
+            }
+            if (this.accum) {
+              // 이미 네이티브 누적을 시작한 상태에서 중간 호출만 실패하면 동일 float32 JS 구현으로 이어서 누적
+              this.accum = compositeFrameStepJs(pixelCount, this.mode, this.count, this.accum, px);
+              this.count += 1;
+              return true;
+            }
+          }
+        }
+      }
       if (!this.surface) {
         const scale = Math.min(1, MAX_EDGE / Math.max(img.width(), img.height()));
         this.w = Math.max(1, Math.round(img.width() * scale));
@@ -37,7 +153,6 @@ export class FrameAccumulator {
         if (!this.surface) return false;
       }
       const paint = Skia.Paint();
-      const first = this.count === 0;
       if (this.mode === 'average') paint.setAlphaf(first ? 1 : 1 / (this.count + 1));
       else if (!first) paint.setBlendMode(BlendMode.Lighten);
       this.surface.getCanvas().drawImageRect(img, rect(0, 0, img.width(), img.height()), rect(0, 0, this.w, this.h), paint);
@@ -51,9 +166,24 @@ export class FrameAccumulator {
 
   /** 지금까지 쌓은 그림을 임시 JPEG 파일로 내보냅니다(경로). 쌓은 것이 없거나 실패하면 null. */
   async saveToFile(): Promise<string | null> {
-    if (!this.surface || this.count === 0) return null;
+    if ((!this.surface && !this.accum) || this.count === 0) return null;
     try {
-      const base64 = this.surface.makeImageSnapshot().encodeToBase64(ImageFormat.JPEG, 92);
+      let base64: string;
+      if (this.accum) {
+        const rgba =
+          (await nativeCanvasFloatToRgba8(this.w, this.h, this.accum)) ??
+          floatCanvasToRgba8Js(this.w, this.h, this.accum);
+        const skData = Skia.Data.fromBytes(rgba);
+        const skImg = Skia.Image.MakeImage(
+          { width: this.w, height: this.h, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Opaque },
+          skData,
+          this.w * 4,
+        );
+        if (!skImg) return null;
+        base64 = skImg.encodeToBase64(ImageFormat.JPEG, 92);
+      } else {
+        base64 = this.surface!.makeImageSnapshot().encodeToBase64(ImageFormat.JPEG, 92);
+      }
       const path = `${FileSystem.cacheDirectory}timelapse_${Date.now()}_${this.count}.jpg`;
       await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
       return path;
@@ -66,5 +196,6 @@ export class FrameAccumulator {
   reset(): void {
     this.surface = null;
     this.count = 0;
+    this.accum = null;
   }
 }

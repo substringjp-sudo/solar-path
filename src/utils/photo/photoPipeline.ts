@@ -19,6 +19,10 @@ import {
 } from '@shopify/react-native-skia';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
+  nativeCanvasPackOpticalMasks,
+  nativeCanvasRgbaToLuma,
+} from '../../../modules/native-bake';
+import {
   dirFromAzEl,
   project,
   type Attitude,
@@ -626,7 +630,128 @@ function estimateSkyRgbFromSkImage(
   return [rSum / count, gSum / count, bSum / count];
 }
 
-function sampleZoneHistogram(img: SkImage): ZoneHistogramResult | null {
+/** JS 참조 구현 — RGBA8 → Rec.709 휘도 float32 변환. C++ canvasRgbaToLumaF32 와 바이트 동일. */
+export function rgbaToLumaFloat32Js(px: Uint8Array, pixelCount: number): Float32Array {
+  const luma = new Float32Array(pixelCount);
+  for (let i = 0; i < pixelCount; i++) {
+    luma[i] = (0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]) / 255;
+  }
+  return luma;
+}
+
+export interface PackOpticalMasksArgs {
+  gridW: number;
+  gridH: number;
+  horizonYNorm: Float32Array;
+  gndGrid: Float32Array;
+  cplGrid?: Float32Array | null;
+  dehazeEffT?: Float32Array | null;
+  ridgeBandIndex?: Float32Array | null;
+  ridgeEdgeStrength?: Float32Array | null;
+  lpWeightGrid?: Float32Array | null;
+  dollyUvOffset?: Float32Array | null;
+  cocGrid?: Float32Array | null;
+  depthGrid?: Float32Array | null;
+}
+
+/** JS 참조 구현 — 광학 2D 후처리 마스크 3장(maskA, maskB, geom) RGBA8 패킹. C++ canvasPackOpticalMasks 와 바이트 동일. */
+export function packOpticalMasksJs(args: PackOpticalMasksArgs): {
+  maskA: Uint8Array;
+  maskB: Uint8Array;
+  geom: Uint8Array;
+} {
+  const { gridW, gridH, horizonYNorm, gndGrid, cplGrid, dehazeEffT, ridgeBandIndex, ridgeEdgeStrength, lpWeightGrid, dollyUvOffset, cocGrid, depthGrid } = args;
+  const cols = horizonYNorm.length;
+  const nCells = gridW * gridH;
+  const maskA = new Uint8Array(nCells * 4);
+  const maskB = new Uint8Array(nCells * 4);
+  const geom = new Uint8Array(nCells * 4);
+
+  const hyAtU = (u: number): number => {
+    const f = clamp(u, 0, 0.9999) * cols - 0.5;
+    const i0 = clamp(Math.floor(f), 0, cols - 1);
+    const i1 = clamp(i0 + 1, 0, cols - 1);
+    const t = clamp(f - i0, 0, 1);
+    const y0 = horizonYNorm[i0];
+    const y1 = horizonYNorm[i1];
+    if (!Number.isFinite(y0) && !Number.isFinite(y1)) return 0.55;
+    return !Number.isFinite(y0) ? y1 : !Number.isFinite(y1) ? y0 : y0 * (1 - t) + y1 * t;
+  };
+
+  for (let y = 0; y < gridH; y++) {
+    const v = (y + 0.5) / gridH;
+    for (let x = 0; x < gridW; x++) {
+      const u = (x + 0.5) / gridW;
+      const i = y * gridW + x;
+      const o = i * 4;
+
+      const hy = hyAtU(u);
+      const isGround = v > hy
+        ? true
+        : (depthGrid ? Number.isFinite(depthGrid[i]) && depthGrid[i] > 0 && v > hy - 0.02 : false);
+
+      maskA[o] = Math.round(clamp(gndGrid[i], 0, 1) * 255);
+      maskA[o + 1] = Math.round(clamp(cplGrid ? cplGrid[i] : 1, 0, 1) * 255);
+      maskA[o + 2] = Math.round(clamp(dehazeEffT ? dehazeEffT[i] : 1, 0, 1) * 255);
+      maskA[o + 3] = 255;
+
+      const bIdx = ridgeBandIndex ? ridgeBandIndex[i] : -1;
+      const bandNorm = bIdx < 0 ? 0 : clamp((bIdx + 1) / 5, 0.2, 1);
+      maskB[o] = Math.round(clamp(lpWeightGrid ? lpWeightGrid[i] : 0, 0, 1) * 255);
+      maskB[o + 1] = Math.round(clamp(ridgeEdgeStrength ? ridgeEdgeStrength[i] : 0, 0, 1) * 255);
+      maskB[o + 2] = Math.round((isGround ? Math.max(0.1, bandNorm) : 0) * 255);
+      maskB[o + 3] = 255;
+
+      const du = dollyUvOffset ? dollyUvOffset[i * 2] : 0;
+      const dv = dollyUvOffset ? dollyUvOffset[i * 2 + 1] : 0;
+      const coc = cocGrid ? cocGrid[i] : 0;
+      geom[o] = Math.round(clamp(0.5 + du / 0.8, 0, 1) * 255);
+      geom[o + 1] = Math.round(clamp(0.5 + dv / 0.8, 0, 1) * 255);
+      geom[o + 2] = Math.round(clamp(0.5 + coc / 0.08, 0, 1) * 255);
+      geom[o + 3] = isGround ? 0 : 255;
+    }
+  }
+  return { maskA, maskB, geom };
+}
+
+async function packOpticalMasksAsync(args: PackOpticalMasksArgs): Promise<{
+  maskA: Uint8Array;
+  maskB: Uint8Array;
+  geom: Uint8Array;
+}> {
+  const nCells = args.gridW * args.gridH;
+  let flagsMask = 0;
+  const grids = new Float32Array(nCells * 10);
+  grids.set(args.gndGrid, 0);
+  if (args.cplGrid) { flagsMask |= 1; grids.set(args.cplGrid, nCells); }
+  if (args.dehazeEffT) { flagsMask |= 2; grids.set(args.dehazeEffT, nCells * 2); }
+  if (args.ridgeBandIndex && args.ridgeEdgeStrength) {
+    flagsMask |= 4;
+    grids.set(args.ridgeBandIndex, nCells * 3);
+    grids.set(args.ridgeEdgeStrength, nCells * 4);
+  }
+  if (args.lpWeightGrid) { flagsMask |= 8; grids.set(args.lpWeightGrid, nCells * 5); }
+  if (args.dollyUvOffset) {
+    flagsMask |= 16;
+    for (let i = 0; i < nCells; i++) {
+      grids[nCells * 6 + i] = args.dollyUvOffset[i * 2];
+      grids[nCells * 7 + i] = args.dollyUvOffset[i * 2 + 1];
+    }
+  }
+  if (args.cocGrid) { flagsMask |= 32; grids.set(args.cocGrid, nCells * 8); }
+  if (args.depthGrid) { flagsMask |= 64; grids.set(args.depthGrid, nCells * 9); }
+
+  const nativeRes = await nativeCanvasPackOpticalMasks({
+    gridW: args.gridW,
+    gridH: args.gridH,
+    horizonYNorm: args.horizonYNorm,
+    flagsMask,
+    grids,
+  });
+  return nativeRes ?? packOpticalMasksJs(args);
+}
+
+async function sampleZoneHistogram(img: SkImage): Promise<ZoneHistogramResult | null> {
   const sw = 64;
   const sh = 64;
   const surf = Skia.Surface.Make(sw, sh);
@@ -648,10 +773,7 @@ function sampleZoneHistogram(img: SkImage): ZoneHistogramResult | null {
   });
   disposeSk(snap, paint, surf);
   if (!px || !(px instanceof Uint8Array)) return null;
-  const luma = new Float32Array(sw * sh);
-  for (let i = 0; i < sw * sh; i++) {
-    luma[i] = (0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]) / 255;
-  }
+  const luma = (await nativeCanvasRgbaToLuma(sw * sh, px)) ?? rgbaToLumaFloat32Js(px, sw * sh);
   return computeZoneSystemHistogram(luma);
 }
 
@@ -887,57 +1009,20 @@ export async function applyOpticalGearToPhoto(
       })
     : null;
 
-  const nCells = GRID_W * GRID_H;
-  const maskABytes = new Uint8Array(nCells * 4);
-  const maskBBytes = new Uint8Array(nCells * 4);
-  const geomBytes = new Uint8Array(nCells * 4);
-
-  const hyAtU = (u: number): number => {
-    const f = clamp(u, 0, 0.9999) * gndCurve.columns - 0.5;
-    const i0 = clamp(Math.floor(f), 0, gndCurve.columns - 1);
-    const i1 = clamp(i0 + 1, 0, gndCurve.columns - 1);
-    const t = clamp(f - i0, 0, 1);
-    const y0 = gndCurve.horizonYNorm[i0];
-    const y1 = gndCurve.horizonYNorm[i1];
-    if (!Number.isFinite(y0) && !Number.isFinite(y1)) return 0.55;
-    return !Number.isFinite(y0) ? y1 : !Number.isFinite(y1) ? y0 : y0 * (1 - t) + y1 * t;
-  };
-
-  for (let y = 0; y < GRID_H; y++) {
-    const v = (y + 0.5) / GRID_H;
-    for (let x = 0; x < GRID_W; x++) {
-      const u = (x + 0.5) / GRID_W;
-      const i = y * GRID_W + x;
-      const o = i * 4;
-
-      // 이미지에서 추론된 스카이라인(건물·실제 능선 포함)을 최우선 하늘/지상 경계로 사용
-      const hy = hyAtU(u);
-      const isGround = v > hy
-        ? true
-        : (depthGrid ? Number.isFinite(depthGrid[i]) && depthGrid[i] > 0 && v > hy - 0.02 : false);
-
-      maskABytes[o] = Math.round(clamp(gndGrid[i], 0, 1) * 255);
-      maskABytes[o + 1] = Math.round(clamp(cplGrid ? cplGrid[i] : 1, 0, 1) * 255);
-      maskABytes[o + 2] = Math.round(clamp(dehazeRes ? dehazeRes.effectiveTransmission[i] : 1, 0, 1) * 255);
-      maskABytes[o + 3] = 255;
-
-      const bIdx = ridgeRes ? ridgeRes.bandIndex[i] : -1;
-      const bandNorm = bIdx < 0 ? 0 : clamp((bIdx + 1) / 5, 0.2, 1);
-      maskBBytes[o] = Math.round(clamp(lpRes ? lpRes.pollutionWeightGrid[i] : 0, 0, 1) * 255);
-      maskBBytes[o + 1] = Math.round(clamp(ridgeRes ? ridgeRes.ridgeEdgeStrength[i] : 0, 0, 1) * 255);
-      maskBBytes[o + 2] = Math.round((isGround ? Math.max(0.1, bandNorm) : 0) * 255);
-      maskBBytes[o + 3] = 255;
-
-      const du = dollyRes ? dollyRes.uvOffset[i * 2] : 0;
-      const dv = dollyRes ? dollyRes.uvOffset[i * 2 + 1] : 0;
-      const coc = cocGrid ? cocGrid[i] : 0;
-      geomBytes[o] = Math.round(clamp(0.5 + du / 0.8, 0, 1) * 255);
-      geomBytes[o + 1] = Math.round(clamp(0.5 + dv / 0.8, 0, 1) * 255);
-      geomBytes[o + 2] = Math.round(clamp(0.5 + coc / 0.08, 0, 1) * 255);
-      // geomBytes.A = 하늘 여부(255=하늘, 0=지상)
-      geomBytes[o + 3] = isGround ? 0 : 255;
-    }
-  }
+  const { maskA: maskABytes, maskB: maskBBytes, geom: geomBytes } = await packOpticalMasksAsync({
+    gridW: GRID_W,
+    gridH: GRID_H,
+    horizonYNorm: gndCurve.horizonYNorm,
+    gndGrid,
+    cplGrid,
+    dehazeEffT: dehazeRes?.effectiveTransmission ?? null,
+    ridgeBandIndex: ridgeRes?.bandIndex ?? null,
+    ridgeEdgeStrength: ridgeRes?.ridgeEdgeStrength ?? null,
+    lpWeightGrid: lpRes?.pollutionWeightGrid ?? null,
+    dollyUvOffset: dollyRes?.uvOffset ?? null,
+    cocGrid,
+    depthGrid,
+  });
 
   const maskAImg = makeOpaqueRgbaImage(maskABytes, GRID_W, GRID_H);
   const maskBImg = makeOpaqueRgbaImage(maskBBytes, GRID_W, GRID_H);
@@ -1267,7 +1352,7 @@ export async function applyOpticalGearToPhoto(
     }
   }
 
-  const zoneHistogram = useMono || useWb ? sampleZoneHistogram(curImg) : null;
+  const zoneHistogram = useMono || useWb ? await sampleZoneHistogram(curImg) : null;
   const outUri = await saveSkImageToTempJpeg(curImg, 91, 'opt');
   disposeSk(curImg, maskAImg, maskBImg, geomImg);
 
@@ -1324,12 +1409,10 @@ export async function mergeLuckyDrizzleBurst(
       colorType: ColorType.RGBA_8888,
       alphaType: AlphaType.Unpremul,
     });
-    const lum = new Float32Array(tw * th);
-    if (px && px instanceof Uint8Array) {
-      for (let i = 0; i < tw * th; i++) {
-        lum[i] = (0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]) / 255;
-      }
-    }
+    const lum =
+      px && px instanceof Uint8Array
+        ? (await nativeCanvasRgbaToLuma(tw * th, px)) ?? rgbaToLumaFloat32Js(px, tw * th)
+        : new Float32Array(tw * th);
     lumas.push(lum);
     // 화면 중앙 70% 영역(타워+해/달 걸리는 영역)의 선명도 평가
     scores.push(

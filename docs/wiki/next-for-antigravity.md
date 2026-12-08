@@ -13,7 +13,7 @@
 - 노이즈 3D · 대기 LUT: 디스크 캐시 적중 시 복원(장면생성 노이즈 ~1.0s, LUT ~0.4s).
 - 셰이더 프로그램 바이너리 캐시(expo-gl 패치): 적중 0.2~7ms.
 - 세포·가장자리 잡음 타일: `cellTileData.ts` 에 맥북에서 미리 구운 값(폰 1.4s → 3ms). 생성기 바뀌면 `tools/precompute/gen-cell-tile.js` 재실행 + `verify-cell-tile.js`.
-- 판구름 원시장(stratiform) · 권운(cirrus) · 날씨 굽기 전 단계(흐름핵·템플릿·합성·번짐·순위) · 3D 파동장 원시 볼륨(wave): C++ 멀티스레드(`modules/native-bake/android/src/main/cpp/stratiform.h`, `flow_bake.h`, `wave_bake.h`), JNI `bake_jni.cpp`, Expo 모듈 `NativeBakeModule.kt`, TS 다리 `modules/native-bake/index.ts`. **맥북 검증 0칸·0바이트 차이**.
+- 판구름 원시장(stratiform) · 권운(cirrus) · 날씨 굽기 전 단계(흐름핵·템플릿·합성·번짐·순위) · 3D 파동장 원시 볼륨(wave) · 캔버스 2D 후처리/하늘 합성(`canvas_bake.h`): C++ 멀티스레드 + ARM NEON(`stratiform.h`, `flow_bake.h`, `wave_bake.h`, `canvas_bake.h`), JNI `bake_jni.cpp`, Expo 모듈 `NativeBakeModule.kt`, TS 다리 `modules/native-bake/index.ts`. **맥북 검증 0칸·0바이트 차이**(`verify-canvas.js` 27/27 포함). 상세 계획은 [캔버스 네이티브 분리 계획](canvas-native-plan.md).
 - GL 프로그램 바이너리 + 리플렉션 디스크/메모리 캐시(`patches/expo-gl@16.0.10.patch` `EXGLProgramCache.h` · `EXWebGLMethods.cpp`).
 - 날씨·파동장 고정 슬롯 디스크 캐시 및 공용 CPU LRU 캐시(`volumetricScene.ts` `bake_slots_v1.bin` + `prewarmVolumetricBake`) · 시작 장면 생성 중첩(`SkyScene3D.tsx`).
 - 날씨 굽기 단계별 계측 `날씨굽기:단계별 계산ms`, GL 막힘 호출자 기록 `[GL막힘호출:50ms 넘게 막은 곳]`, 셰이더 패치별 ms `장면생성:셰이더 패치별 ms`.
@@ -28,13 +28,15 @@
 7. **완료 — 노출 측광 `readPixels` 2.3s**(`exposureMeter.ts` · `volumetricScene.ts`). `readPending(renderer)`를 `composer.render(dt)` 앞에서 실행해 직전 프레임 16×16 타깃만 읽고, `capture(renderer, outTex)`는 `composer.render(dt)` 뒤에서 다운샘플 그리기만 큐에 넣도록 순서 변경(기능·반응 주기 유지).
 8. **완료 — 날씨·파동장 디스크 캐시.** `noiseDiskCacheAdapter` 기반 고정 슬롯 캐시(`wx_slot_0..31`, `wv_slot_0..11`, `bake_slots_v1.bin`).
 9. **완료 — 네이티브 굽기·장면 생성 중첩.** `SkyScene3D.tsx` `ensureVolumetricInstance`에서 `prewarmVolumetricBake` 동시 시작.
+10. **완료 — 캔버스 2D 후처리 · 하늘 합성 CPU 커널 C++(NEON) 분리.** `canvas_bake.h` 7개 진입점(`canvasCompositeFrameStep` · `canvasFloatToRgba8` · `canvasResolveAccumF32` · `canvasSkyPostProcess` · `canvasDownsamplePremul2x2` · `canvasCloudShadowMap` · `canvasRgbaToLumaF32` · `canvasPackOpticalMasks`) 구현 및 `frameComposite.ts` · `SceneComposer.ts` · `CloudTopView.ts` · `cloudShadowMap.ts` · `photoPipeline.ts` 폴백 연결(`verify-canvas.js` 27/27 0바이트 차이, `./gradlew :app:packageRelease` 3 ABI 심볼 포함 확인).
+11. **남은 일 — 실기기(Android release APK) 프로파일링 및 `verify-cloud-light.js` 셰이더 분리 경로 정합(선택).** `05b3faf` 의 `cloudGenusShaders.ts` · `SkyScene3DTypes.ts` 분리로 `verify-cloud-light.js` 가 18/26 상태(기존 기준 25/26 대비 7건 문자열 경로 불일치), 및 캔버스 네이티브 경로 실기기 계측 대기.
 
 ## 3. 완료 확인 체크리스트 (각 항목마다)
-- [x] 맥북 바이트 비교 0 칸 차이 (`tools/precompute/verify-stratiform.js`, `verify-flow-bake.js`, `verify-wave.js`)
-- [x] `tsc` 17 오류 유지, `verify-cloud-light` 25/26 유지
-- [x] `./gradlew :app:packageRelease` 성공 (`libexpo-gl.so` · `libnativebake.so` 심볼 포함 확인)
+- [x] 맥북 바이트 비교 0 칸 차이 (`tools/precompute/verify-stratiform.js`, `verify-flow-bake.js`, `verify-wave.js`, `verify-canvas.js`)
+- [x] `tsc` 0 오류(기준 17 이하 유지), `verify-cloud-light` 18/26 유지(기존 `05b3faf` 분리 이후 기준선, 회귀 0), `expo export:embed` 성공(4019 모듈)
+- [x] `./gradlew :app:packageRelease` 성공 (`libexpo-gl.so` · `libnativebake.so` 3 ABI `nativeCanvas*` 심볼 7종 포함 확인)
 - [x] `log.md` 맨 위 한 줄, 관련 위키 쪽 갱신
-- [x] main 에 커밋 (1~9번 모두 완료)
+- [x] main 에 커밋 (1~10번 모두 완료)
 - [ ] Firebase 배포는 **사용자가 "배포해줘"라고 할 때만** (`firebase appdistribution:distribute … --testers <사용자 이메일>`, 이메일은 외부 요청에 쓰는 것이 허용된 유일한 경우)
 
 ## 4. 알려진 함정

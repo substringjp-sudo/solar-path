@@ -34,6 +34,15 @@ interface NativeBakeNative {
   buildNightTexture?(ints: number[], srcBytes: Uint8Array): unknown;
   buildEarthTerrainMesh?(ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array, posBytes: Uint8Array, idxBytes: Uint8Array): unknown;
   decodePngRgba?(pngBytes: Uint8Array): unknown;
+  canvasCompositeFrame?(ints: number[], accumBytes: Uint8Array, srcRgbaBytes: Uint8Array): Promise<unknown>;
+  canvasResolveAccum?(ints: number[], scalars: number[], accumBytes: Uint8Array, baseBytes: Uint8Array): Promise<unknown>;
+  canvasSkyPost?(ints: number[], scalars: number[], sceneBytes: Uint8Array, rayBytes: Uint8Array): Promise<unknown>;
+  canvasDownsample2x2?(size: number, rawRgbaBytes: Uint8Array): unknown;
+  canvasDownsample2x2Async?(size: number, rawRgbaBytes: Uint8Array): Promise<unknown>;
+  canvasCloudShadow?(ints: number[], scalars: number[], elevs: number[], covers: number[]): unknown;
+  canvasCloudShadowAsync?(ints: number[], scalars: number[], elevs: number[], covers: number[]): Promise<unknown>;
+  canvasRgbaToLuma?(ints: number[], rgbaBytes: Uint8Array): Promise<unknown>;
+  canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array): Promise<unknown>;
 }
 
 const ExpoNative = loadExpoNative();
@@ -680,6 +689,248 @@ export function nativeDecodePngRgbaSync(pngBytes: Uint8Array): { w: number; h: n
     const rgba = new Uint8Array(w * h * 4);
     rgba.set(raw.subarray(8));
     return { w, h, rgba };
+  } catch {
+    return null;
+  }
+}
+
+// ── 캔버스 2D 후처리 · 하늘 합성 네이티브 브리지 (canvas_bake.h) ──
+
+/** 프레임 캔버스 누적 합성 (average=0 / lighten=1) → float32[pixelCount * 4]. 미지원/실패 시 null. */
+export async function nativeCanvasCompositeFrame(
+  pixelCount: number,
+  mode: 0 | 1,
+  count: number,
+  accumIn: Float32Array | null,
+  srcRgba: Uint8Array,
+): Promise<Float32Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.canvasCompositeFrame !== 'function' || pixelCount <= 0) return null;
+  try {
+    const accBytes =
+      count > 0 && accumIn
+        ? new Uint8Array(accumIn.buffer, accumIn.byteOffset, pixelCount * 16)
+        : EMPTY_U8;
+    const srcSlice =
+      srcRgba.byteOffset === 0 && srcRgba.byteLength === pixelCount * 4
+        ? srcRgba
+        : srcRgba.subarray(0, pixelCount * 4);
+    return toFloat32(
+      await b.canvasCompositeFrame([pixelCount, mode, count], accBytes, srcSlice),
+      pixelCount * 4,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** float32(0..255) 누적 캔버스 → RGBA8 변환. 미지원/실패 시 null. */
+export async function nativeCanvasFloatToRgba8(
+  w: number,
+  h: number,
+  accumIn: Float32Array,
+): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.canvasResolveAccum !== 'function' || w <= 0 || h <= 0) return null;
+  try {
+    const accBytes = new Uint8Array(accumIn.buffer, accumIn.byteOffset, w * h * 16);
+    const raw = toBytes(
+      await b.canvasResolveAccum([w, h, 0, 0, 0], [1, 0, 0, 0], accBytes, EMPTY_U8),
+      w * h * 4,
+    );
+    if (!raw) return null;
+    const out = new Uint8Array(raw.length);
+    out.set(raw);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** SceneComposer ACCUM_RESOLVE_FRAG CPU/네이티브 동치 → float32[w * h * 4]. 미지원/실패 시 null. */
+export async function nativeCanvasResolveAccum(args: {
+  w: number;
+  h: number;
+  encodeAccum: boolean;
+  useFixedGround: boolean;
+  gain: number;
+  asinhK: number;
+  shadowLift: number;
+  dither: number;
+  accumIn: Float32Array;
+  baseIn?: Float32Array | null;
+}): Promise<Float32Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.canvasResolveAccum !== 'function' || args.w <= 0 || args.h <= 0) return null;
+  try {
+    const nBytes = args.w * args.h * 16;
+    const accBytes = new Uint8Array(args.accumIn.buffer, args.accumIn.byteOffset, nBytes);
+    const baseBytes =
+      args.useFixedGround && args.baseIn
+        ? new Uint8Array(args.baseIn.buffer, args.baseIn.byteOffset, nBytes)
+        : EMPTY_U8;
+    return toFloat32(
+      await b.canvasResolveAccum(
+        [args.w, args.h, 1, args.encodeAccum ? 1 : 0, args.useFixedGround && args.baseIn ? 1 : 0],
+        [args.gain, args.asinhK, args.shadowLift, args.dither],
+        accBytes,
+        baseBytes,
+      ),
+      args.w * args.h * 4,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** SceneComposer 2D 후처리 합성 파이프라인(밝기 추출 → 5탭 가우시안 H+V → 블룸/광선 → sRGB+디더) → float32[w*h*4]. */
+export async function nativeCanvasSkyPost(args: {
+  w: number;
+  h: number;
+  bloomW: number;
+  bloomH: number;
+  encodeSrgb: boolean;
+  bloomStrength: number;
+  threshold: number;
+  knee: number;
+  rayStrength: number;
+  dither: number;
+  sceneIn: Float32Array;
+  rayIn?: Float32Array | null;
+}): Promise<Float32Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.canvasSkyPost !== 'function' || args.w <= 0 || args.h <= 0) return null;
+  try {
+    const sceneBytes = new Uint8Array(args.sceneIn.buffer, args.sceneIn.byteOffset, args.w * args.h * 16);
+    const hasRay = !!args.rayIn && args.rayIn.length >= args.w * args.h;
+    const rayBytes = hasRay
+      ? new Uint8Array(args.rayIn!.buffer, args.rayIn!.byteOffset, args.w * args.h * 4)
+      : EMPTY_U8;
+    return toFloat32(
+      await b.canvasSkyPost(
+        [args.w, args.h, args.bloomW, args.bloomH, args.encodeSrgb ? 1 : 0, hasRay ? 1 : 0],
+        [args.bloomStrength, args.threshold, args.knee, args.rayStrength, args.dither],
+        sceneBytes,
+        rayBytes,
+      ),
+      args.w * args.h * 4,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** CloudTopView 2×2 미리곱 알파 다운샘플링(동기 JSI). 미지원/실패 시 null. */
+export function nativeCanvasDownsample2x2Sync(size: number, rawRgba: Uint8Array): Uint8Array | null {
+  const b = getBackend();
+  if (typeof b?.canvasDownsample2x2 !== 'function' || size <= 0) return null;
+  try {
+    const raw = toBytes(b.canvasDownsample2x2(size, rawRgba), size * size * 4);
+    if (!raw) return null;
+    const out = new Uint8Array(raw.length);
+    out.set(raw);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeCloudShadowOut {
+  rgba: Uint8Array;
+  relTrans: Float32Array;
+}
+
+/** 지상 구름 그림자 투과율 캔버스(동기 JSI → RGBA8 + 상대 투과율 float32). 미지원/실패 시 null. */
+export function nativeCanvasCloudShadowSync(args: {
+  px: number;
+  azSteps: number;
+  elevs: readonly number[];
+  hasLayer: readonly [boolean, boolean, boolean];
+  halfM: number;
+  sunAltDeg: number;
+  sunAzDeg: number;
+  tau: readonly [number, number, number];
+  covers: readonly number[];
+}): NativeCloudShadowOut | null {
+  const b = getBackend();
+  if (typeof b?.canvasCloudShadow !== 'function' || args.px <= 0) return null;
+  try {
+    const rgbaLen = args.px * args.px * 4;
+    const floatLen = args.px * args.px * 4;
+    const raw = toBytes(
+      b.canvasCloudShadow(
+        [
+          args.px,
+          args.azSteps,
+          args.elevs.length,
+          args.hasLayer[0] ? 1 : 0,
+          args.hasLayer[1] ? 1 : 0,
+          args.hasLayer[2] ? 1 : 0,
+        ],
+        [args.halfM, args.sunAltDeg, args.sunAzDeg, args.tau[0], args.tau[1], args.tau[2]],
+        Array.from(args.elevs),
+        Array.from(args.covers),
+      ),
+      rgbaLen + floatLen,
+    );
+    if (!raw) return null;
+    const rgba = new Uint8Array(rgbaLen);
+    rgba.set(raw.subarray(0, rgbaLen));
+    const fCopy = new Uint8Array(floatLen);
+    fCopy.set(raw.subarray(rgbaLen, rgbaLen + floatLen));
+    return { rgba, relTrans: new Float32Array(fCopy.buffer) };
+  } catch {
+    return null;
+  }
+}
+
+/** RGBA8 → Rec.709 휘도 float32[pixelCount]. 미지원/실패 시 null. */
+export async function nativeCanvasRgbaToLuma(
+  pixelCount: number,
+  rgba: Uint8Array,
+): Promise<Float32Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.canvasRgbaToLuma !== 'function' || pixelCount <= 0) return null;
+  try {
+    const src = rgba.byteOffset === 0 && rgba.byteLength === pixelCount * 4 ? rgba : rgba.subarray(0, pixelCount * 4);
+    return toFloat32(await b.canvasRgbaToLuma([pixelCount], src), pixelCount);
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeOpticalMasksOut {
+  maskA: Uint8Array;
+  maskB: Uint8Array;
+  geom: Uint8Array;
+}
+
+/** 광학 후처리 2D 마스크 3장(maskA, maskB, geom) RGBA8 패킹. 미지원/실패 시 null. */
+export async function nativeCanvasPackOpticalMasks(args: {
+  gridW: number;
+  gridH: number;
+  horizonYNorm: Float32Array;
+  flagsMask: number;
+  grids: Float32Array;
+}): Promise<NativeOpticalMasksOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.canvasPackOpticalMasks !== 'function' || args.gridW <= 0 || args.gridH <= 0) return null;
+  try {
+    const nCells = args.gridW * args.gridH;
+    const hBytes = new Uint8Array(args.horizonYNorm.buffer, args.horizonYNorm.byteOffset, args.horizonYNorm.byteLength);
+    const gBytes = new Uint8Array(args.grids.buffer, args.grids.byteOffset, nCells * 10 * 4);
+    const raw = toBytes(
+      await b.canvasPackOpticalMasks([args.gridW, args.gridH, args.horizonYNorm.length, args.flagsMask], hBytes, gBytes),
+      nCells * 12,
+    );
+    if (!raw) return null;
+    const maskA = new Uint8Array(nCells * 4);
+    const maskB = new Uint8Array(nCells * 4);
+    const geom = new Uint8Array(nCells * 4);
+    maskA.set(raw.subarray(0, nCells * 4));
+    maskB.set(raw.subarray(nCells * 4, nCells * 8));
+    geom.set(raw.subarray(nCells * 8, nCells * 12));
+    return { maskA, maskB, geom };
   } catch {
     return null;
   }
