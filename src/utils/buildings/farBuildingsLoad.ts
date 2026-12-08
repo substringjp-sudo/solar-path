@@ -60,6 +60,8 @@ export interface FarTileData {
 
 export interface FarBuildingCandidate extends FarCandidate {
   minHeightM: number;
+  roofShape?: string;
+  roofHeight?: string;
 }
 
 const tileKey = (t: TileCoord) => `${t.z}/${t.x}/${t.y}`;
@@ -70,9 +72,22 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = fal
   const ext = layer.extent;
   for (const f of layer.features) {
     if (f.type !== 3) continue;
+    if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
     const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : 9;
     const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH));
     const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
+    const rShape = typeof f.props['roof:shape'] === 'string'
+      ? f.props['roof:shape']
+      : typeof f.props.roof_shape === 'string'
+        ? f.props.roof_shape
+        : undefined;
+    const rHeight = typeof f.props['roof:height'] === 'number'
+      ? String(f.props['roof:height'])
+      : typeof f.props['roof:height'] === 'string'
+        ? f.props['roof:height']
+        : typeof f.props.roof_height === 'number'
+          ? String(f.props.roof_height)
+          : undefined;
     for (const ring of extractOuterRings(f.rings)) {
       if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
       let sx = 0, sy = 0;
@@ -83,6 +98,7 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = fal
       const c = tilePointToLonLat(tc.x, tc.y, tc.z, cx, cy, ext);
       out.push({
         lat: c.lat, lon: c.lon, heightM: h, minHeightM: minH,
+        roofShape: rShape, roofHeight: rHeight,
         // 불빛 점만 쓰는 읽기는 윤곽이 필요 없어, 꼭짓점마다 좌표 환산하는 비용(타일 수천 채 × 수십 점)을 아낍니다.
         ring: noRing ? [] : ring.map(p => tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext)),
       });
@@ -351,12 +367,13 @@ export function picksToElements(tiles: Iterable<FarTileData>, cap = FAR_MAX_BUIL
   for (const t of tiles) for (const p of t.picks) all.push(p);
   all.sort((a, b) => b.visibleDeg - a.visibleDeg);
   const keep = Number.isFinite(cap) && all.length > cap ? all.slice(0, cap) : all;
-  return keep.map(p => ({
-    tags: p.item.minHeightM > 0.2
-      ? { height: p.item.heightM.toFixed(2), min_height: p.item.minHeightM.toFixed(2) }
-      : { height: p.item.heightM.toFixed(2) },
-    geometry: p.item.ring,
-  }));
+  return keep.map(p => {
+    const tags: Record<string, string | undefined> = { height: p.item.heightM.toFixed(2) };
+    if (p.item.minHeightM > 0.2) tags.min_height = p.item.minHeightM.toFixed(2);
+    if (p.item.roofShape) tags['roof:shape'] = p.item.roofShape;
+    if (p.item.roofHeight) tags['roof:height'] = p.item.roofHeight;
+    return { tags, geometry: p.item.ring };
+  });
 }
 
 /** 원거리 건물의 층별 야간 불빛 점 데이터(3D 메시 없이 점만 렌더링). */

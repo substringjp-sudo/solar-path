@@ -936,6 +936,7 @@ async function fetchBuildingsFromMvt(
         if (signal.aborted) throw new Error('aborted');
       }
       if (f.type !== 3) continue;
+      if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
       const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : 9;
       const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH));
       const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
