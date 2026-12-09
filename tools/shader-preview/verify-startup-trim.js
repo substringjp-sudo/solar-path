@@ -125,7 +125,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     const left = [];
     for (const f of files) { const s = strip(fs.readFileSync(f, 'utf8')); for (const n of names) if (s.includes(n)) left.push(`${path.relative(REPO_ROOT, f)}:${n}`); }
     ok(left.length === 0, `죽은 함수 · 필드가 코드로 남아 있지 않다${left.length ? ': ' + left.join(', ') : ''}`);
-    const app = fs.readFileSync(path.join(REPO_ROOT, 'src/hooks/useCelestialApp.ts'), 'utf8');
+    const app = fs.readFileSync(path.join(REPO_ROOT, 'src/hooks/useCelestialApp.ts'), 'utf8') + fs.readFileSync(path.join(REPO_ROOT, 'src/hooks/celestialAppNotifications.ts'), 'utf8');
     ok(/scheduleSunsetNotification\(/.test(app) && /scheduleSunriseNotification\(/.test(app) && /setAppIcon\(/.test(app), '알림 예약 · 앱 아이콘 갱신은 남아 있다');
     const upd = app.match(/updateSunsetWidgetData\(\{[\s\S]*?\}\);/g) || [];
     ok(upd.length >= 1 && upd.every(u => !/simulation(Small|Medium|Large)?Uri/.test(u)), `위젯 갱신이 그림 없이 글자만 넘긴다 (${upd.length} 곳)`);
