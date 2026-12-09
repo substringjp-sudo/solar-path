@@ -35,9 +35,32 @@ function fnv(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++)
     root.render(<Boundary onError={(e) => errors.push('render: ' + String(e && e.stack || e).slice(0, 300))}><SkyScreen {...props} /></Boundary>);
     await sleep(sc.settleMs ?? 400);
     for (const step of sc.steps || []) { await step(host); await sleep(250); }
+    const probe: Record<string, any> = {};
+    const hs: any[] = (window as any).__handles; const h = hs.length ? hs[hs.length - 1] : null;
+    if (h) {
+      const J = (v: any) => { try { return fnv(JSON.stringify(v, (k, x) => (typeof x === 'function' ? 'fn' : typeof x === 'number' && !isFinite(x) ? String(x) : x)) ?? 'undef'); } catch (e) { return 'err'; } };
+      const run = (name: string, fn: () => any) => { try { probe[name] = J(fn()); } catch (e: any) { probe[name] = 'throw:' + String(e && e.message).slice(0, 40); } };
+      probe.api = Object.keys(h).sort().join(',');
+      run('renderState0', () => h.getRenderState?.());
+      run('volReady', () => h.isVolumetricReady?.());
+      run('bufMean', () => h.getLastBufferMean?.());
+      run('eye0', () => h.getEyeState?.());
+      run('bldProg', () => h.getBuildingProgress?.());
+      run('horizon', () => h.getHorizonProfile?.());
+      run('skyline', () => { const f = h.getSkyline?.(); return f ? [0, 90, 180, 270].map(a => f(a)) : f; });
+      run('setView', () => { h.setCameraView?.(120, 20, 50, { rollDeg: 5 }); return h.getRenderState?.(); });
+      run('setView2', () => { h.setCameraView?.(300, 5, 25); return h.getRenderState?.(); });
+      run('clearLens', () => { h.clearCameraLensOverride?.(); return h.getRenderState?.(); });
+      run('target', () => h.targetFromLatLon?.(37.57, 126.98, 40));
+      run('setEye', () => { h.setEyeLocation?.(37.6, 127.0); return h.getEyeState?.(); });
+      run('clearEye', () => { h.clearEyeLocation?.(); return h.getEyeState?.(); });
+      await sleep(150);
+      run('afterRenderState', () => h.getRenderState?.());
+      (window as any).__handles.length = 0;
+    }
     const html = host.innerHTML.replace(/\s+/g, ' ');
     const st = plain(useCelestialStore.getState());
-    out[sc.name] = { html: fnv(html), htmlLen: html.length, store: fnv(JSON.stringify(st)), nodes: host.querySelectorAll('*').length, texts: fnv(host.innerText || ''), calls: calls.length ? fnv(calls.join('|')) : '', ncalls: calls.length };
+    out[sc.name] = { html: fnv(html), htmlLen: html.length, store: fnv(JSON.stringify(st)), nodes: host.querySelectorAll('*').length, texts: fnv(host.innerText || ''), calls: calls.length ? fnv(calls.join('|')) : '', ncalls: calls.length, probe: Object.keys(probe).length ? probe : undefined };
     (out as any).__calls = (out as any).__calls || {}; (out as any).__calls[sc.name] = calls;
     (out as any).__html = (out as any).__html || {}; (out as any).__html[sc.name] = html;
     root.unmount();

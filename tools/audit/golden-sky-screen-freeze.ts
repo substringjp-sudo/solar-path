@@ -51,4 +51,10 @@ function fakeHourly(url: string, i: number) {
 (window as any).__advanceClock = (ms: number) => { tick += ms; };
 // 고정 시계에서도 타이머는 진짜로 돕니다(효과 · 지연 호출이 끝나도록).
 (window as any).requestAnimationFrame = (cb: any) => setTimeout(() => cb(FIXED + tick), 16);
+// SkyScene3D 의 ref 핸들을 붙잡아 둡니다(진짜 장면을 올린 시험에서 getter · setter 를 찔러 봄).
+import * as ReactNS from 'react';
+const R: any = (ReactNS as any).default ?? ReactNS;
+(window as any).__handles = [] as any[];
+const origUIH = R.useImperativeHandle;
+R.useImperativeHandle = (ref: any, create: any, deps: any) => origUIH(ref, () => { const h = create(); if (h && typeof h.getRenderState === 'function') (window as any).__handles.push(h); return h; }, deps);
 export {};

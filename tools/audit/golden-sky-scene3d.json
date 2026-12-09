@@ -6,7 +6,24 @@
   "nodes": 196,
   "texts": "183428fe",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "weatherOffline": {
   "html": "0acba3a1",
@@ -15,7 +32,24 @@
   "nodes": 196,
   "texts": "343137cf",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "hydrated": {
   "html": "372cc4dd",
@@ -24,7 +58,24 @@
   "nodes": 200,
   "texts": "74f9298a",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "expert": {
   "html": "9837d778",
@@ -33,7 +84,24 @@
   "nodes": 439,
   "texts": "945cd119",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "expert-astro": {
   "html": "bec0b061",
@@ -42,7 +110,24 @@
   "nodes": 653,
   "texts": "86316ab9",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "expert-timelapse": {
   "html": "1d8531ff",
@@ -51,7 +136,24 @@
   "nodes": 609,
   "texts": "e85347c0",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "expert-gearBag": {
   "html": "b29f017e",
@@ -60,7 +162,24 @@
   "nodes": 439,
   "texts": "945cd119",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "expert-astro-then-photo": {
   "html": "b29f017e",
@@ -69,7 +188,24 @@
   "nodes": 439,
   "texts": "945cd119",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "expert-sandbox": {
   "html": "b29f017e",
@@ -78,7 +214,24 @@
   "nodes": 439,
   "texts": "945cd119",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "expert-photo": {
   "html": "b29f017e",
@@ -87,16 +240,50 @@
   "nodes": 439,
   "texts": "945cd119",
   "calls": "8c15bc30",
-  "ncalls": 1
+  "ncalls": 1,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "expert-simulation": {
-  "html": "38519968",
-  "htmlLen": 32629,
+  "html": "62308f3a",
+  "htmlLen": 24202,
   "store": "a6e25950",
-  "nodes": 265,
-  "texts": "d60d3391",
+  "nodes": 200,
+  "texts": "74f9298a",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "data-click": {
   "html": "372cc4dd",
@@ -105,16 +292,50 @@
   "nodes": 200,
   "texts": "74f9298a",
   "calls": "2af15156",
-  "ncalls": 1
+  "ncalls": 1,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "retry-offline": {
-  "html": "683e7394",
-  "htmlLen": 23027,
+  "html": "0acba3a1",
+  "htmlLen": 23398,
   "store": "89e1c6de",
-  "nodes": 191,
-  "texts": "d105cd18",
+  "nodes": 196,
+  "texts": "343137cf",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "inactive": {
   "html": "34b50fc8",
@@ -123,7 +344,24 @@
   "nodes": 196,
   "texts": "183428fe",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "timeMachineOff": {
   "html": "b4c4cb4d",
@@ -132,7 +370,24 @@
   "nodes": 200,
   "texts": "74f9298a",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "english": {
   "html": "12ce403e",
@@ -141,7 +396,24 @@
   "nodes": 200,
   "texts": "a900d12d",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "japanese-expert": {
   "html": "6116302a",
@@ -150,7 +422,24 @@
   "nodes": 439,
   "texts": "a9cdbf29",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  },
  "lowGraphics": {
   "html": "12203152",
@@ -159,6 +448,23 @@
   "nodes": 200,
   "texts": "74f9298a",
   "calls": "",
-  "ncalls": 0
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  }
 }
