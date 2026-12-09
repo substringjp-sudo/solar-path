@@ -1,5 +1,5 @@
 /**
- * **분리 해상도 합성** 합격 판정 (`src/components/SkyScene3D/SceneComposer.ts`).
+ * **분리 해상도 합성** 합격 판정 (`src/engine/scene/SceneComposer.ts`).
  *
  * 이 합성의 존재 이유는 **둘을 동시에** 얻는 것입니다:
  *  - 구름 덱은 저해상도로 그려 잔 파편을 뭉치고

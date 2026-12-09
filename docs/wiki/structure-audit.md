@@ -96,7 +96,8 @@
 - 방법은 한 가지: **정의를 import 없는 작은 파일로 옮기고, 옛 파일이 그대로 다시 내보낸다**(옛 import 경로 호환). `skySettingsTypes.ts`(`LayerState` · `SkySettings`) · `weather/terrainData.ts`(`TerrainData`) · `cloudPresets`(`LayerKey`) · `demTileCache`(`demTileUrl`) · `cloudGenusKey.ts`(`GenusKey`) · `primarySky` 는 핸들 타입을 정의 파일에서.
 - 예외 하나: `cloudGenus` 가 `cloudGenusShaders` 를 **다시 내보내던 것은 지움**(값 순환의 유일한 간선) — 가져다 쓰던 `volumetricScene` · `SkyScene3DTypes` 와 도구 스크립트 3개를 `cloudGenusShaders` 직접 import 로 바꿈. 앞으로 셰이더 함수는 `cloudGenusShaders` 에서 가져온다.
 - 효과: 지금은 동작 변화 0. `inlineRequires` 를 켤 때 모듈 평가 순서에 기대던 곳이 없어짐(① 선행 조건 충족).
-- 남은 구조 일: ⑧ 엔진 파일 이동(`components/SkyScene3D` 25개 → `engine/`) · ⑪ 폴더 이름 · ⑦ 거대 함수 분해 · ⑫ ⑬ 중복 · 죽은 export.
+- ⑧ 끝(같은 날): 순수 three.js · GLSL 23개를 `components/SkyScene3D` → `engine/scene/`(`git mv`). 앱 import · `verify` 3종 · 도구 118개 경로 · 위키 1곳 고침. 남은 `components/SkyScene3D` = React/UI + 공용 타입. 엔진 → 컴포넌트 거꾸로 import 5 → 2건(`utils` → `store` 두 건만 남음).
+- 남은 구조 일: ⑪ 폴더 이름 · ⑦ 거대 함수 분해 · ⑫ ⑬ 중복 · 죽은 export · 거꾸로 import 2건.
 
 ## 다시 돌리기
 `node tools/audit/graph.js`(고아 · 순환 · 팬인/아웃 · 레이어) · `ast.js`(긴 함수 · 중복 본문 · 미사용 export · 값 순환 — `unused.json` 을 만듦) · `dead.js`(진짜 죽은 export, `ast.js` 뒤에) · `misc.js`(고아 후보 참조 · 헬퍼 중복 · 미사용 의존성 · 큰 추적 파일) · `hygiene.js`(`any` · 로그 · 스토어 구독) · `giants.js`(거대 함수 내부) · `who.js`(진입점별 도달 모듈 · `graph.js` 뒤에) · `bundle-size.js`(번들 소스맵 귀속 — 먼저 `npx expo export:embed --platform android --dev false --entry-file index.js --bundle-output "$AUDIT_OUT/bundle.js" --sourcemap-output "$AUDIT_OUT/bundle.map" --bundle-encoding utf8 --assets-dest "$AUDIT_OUT/assets"`). 산출물 폴더는 `AUDIT_OUT`(기본: 임시 폴더 `solar-audit`). 모두 읽기 전용.

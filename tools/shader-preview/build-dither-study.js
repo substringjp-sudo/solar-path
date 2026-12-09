@@ -43,7 +43,7 @@ import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydom
 import {
   createSceneComposer, assignLayer, DEFAULT_BLOOM, DEFAULT_GOD_RAYS, DEFAULT_DITHER,
   LAYER_SOFT_SKY,
-} from './app/components/SkyScene3D/SceneComposer.js';
+} from './app/engine/scene/SceneComposer.js';
 import { makeAtmosphereParams } from './app/utils/atmosphere.js';
 
 const errors = [];

@@ -1,5 +1,5 @@
 /**
- * **블룸** 합격 판정 (`src/components/SkyScene3D/SceneComposer.ts`).
+ * **블룸** 합격 판정 (`src/engine/scene/SceneComposer.ts`).
  *
  * 블룸은 "밝은 곳만 번지게" 하는 효과입니다. 그래서 두 가지를 **동시에**
  * 단언해야 합니다:

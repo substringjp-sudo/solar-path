@@ -46,7 +46,7 @@ import * as THREE from './app/vendor/three.module.js';
 import { elevationGrid, LAYER_ALTITUDE_KM } from './app/utils/skyColumn.js';
 import { buildCloudShadowTexture, cloudTransmittanceAt, CLOUD_SHADOW_PX, CLOUD_SHADOW_HALF_M }
   from './app/utils/cloudShadowMap.js';
-import { createTerrainField, updateTerrainFieldEye } from './app/components/SkyScene3D/TerrainField.js';
+import { createTerrainField, updateTerrainFieldEye } from './app/engine/scene/TerrainField.js';
 
 const errors=[]; const oe=console.error; console.error=(...a)=>{errors.push(a.join(' ')); oe(...a);};
 window.addEventListener('error', e=>errors.push(String(e.message)));

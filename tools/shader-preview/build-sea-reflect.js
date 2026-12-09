@@ -81,7 +81,7 @@ const html = `<!doctype html>
 <div id="shots"></div><div id="out"></div></div>
 <script type="module">
 import * as THREE from './app/vendor/three.module.js';
-import { createSeaPlane, updateSeaPlaneEye } from './app/components/SkyScene3D/SeaPlane.js';
+import { createSeaPlane, updateSeaPlaneEye } from './app/engine/scene/SeaPlane.js';
 
 const errors=[]; const oe=console.error; console.error=(...a)=>{errors.push(a.join(' ')); oe(...a);};
 window.addEventListener('error', e=>errors.push(String(e.message)));

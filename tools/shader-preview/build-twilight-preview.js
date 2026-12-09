@@ -38,8 +38,8 @@ const subst = t => {
 };
 const SKY_V = tpl('src/components/SkyScene3D/Skydome.ts', 'VERT');
 const SKY_F = subst(tpl('src/components/SkyScene3D/Skydome.ts', 'FRAG'));
-const SUN_V = tpl('src/components/SkyScene3D/SunMesh.ts', 'VERT');
-const SUN_F = subst(tpl('src/components/SkyScene3D/SunMesh.ts', 'FRAG'));
+const SUN_V = tpl('src/engine/scene/SunMesh.ts', 'VERT');
+const SUN_F = subst(tpl('src/engine/scene/SunMesh.ts', 'FRAG'));
 
 const SUN_AZ = 270;
 const ALTS = [2, 0, -1, -2, -4, -6, -8, -12];

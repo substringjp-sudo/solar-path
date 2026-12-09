@@ -67,10 +67,10 @@ const html = `<!doctype html>
 <script type="module">
 import * as THREE from './app/vendor/three.module.js';
 import { createStarField, updateStarField, computeEquToHorizon, buildPlanetPoints }
-  from './app/components/SkyScene3D/StarField.js';
-import { createMilkyWayBand, updateMilkyWay } from './app/components/SkyScene3D/MilkyWayBand.js';
+  from './app/engine/scene/StarField.js';
+import { createMilkyWayBand, updateMilkyWay } from './app/engine/scene/MilkyWayBand.js';
 import { createCelestialPathsGroup, updateCelestialPaths }
-  from './app/components/SkyScene3D/CelestialPathMesh.js';
+  from './app/engine/scene/CelestialPathMesh.js';
 
 const SKY_V=${JSON.stringify(SKY_V)},SKY_F=${JSON.stringify(SKY_F)};
 const TUNE_UNIFORMS=${JSON.stringify(A.makeTuningUniforms())};

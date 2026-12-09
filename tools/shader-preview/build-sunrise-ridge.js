@@ -67,7 +67,7 @@ async function fetchBlock(radiusM) {
 import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch, clearDemCache } from './app/utils/demTiles.js';
 import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage }
-  from './app/components/SkyScene3D/CloudSlab.js';
+  from './app/engine/scene/CloudSlab.js';
 import { makeAtmosphereParams, beamAtAltitude } from './app/utils/atmosphere.js';
 
 const errors = [];

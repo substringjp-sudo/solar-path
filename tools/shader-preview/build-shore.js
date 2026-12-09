@@ -246,8 +246,8 @@ const get = (url) => new Promise((res, rej) => {
 <script type="module">
 import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch } from './app/utils/demTiles.js';
-import { createTerrainField, updateTerrainFieldEye } from './app/components/SkyScene3D/TerrainField.js';
-import { createSeaPlane, updateSeaPlaneEye } from './app/components/SkyScene3D/SeaPlane.js';
+import { createTerrainField, updateTerrainFieldEye } from './app/engine/scene/TerrainField.js';
+import { createSeaPlane, updateSeaPlaneEye } from './app/engine/scene/SeaPlane.js';
 
 const SUN_AZ_DEG=200;   // 카메라가 보는 쪽과 무관한 고정 방위
 const errors=[]; const oe=console.error; console.error=(...a)=>{errors.push(a.join(' ')); oe(...a);};

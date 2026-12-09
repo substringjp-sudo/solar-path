@@ -529,7 +529,7 @@ node tools/shader-preview/verify-device-repro.js       # 11개
   분리됩니다. 측정 결과 운량장을 완전히 균일하게 해도 방사성이 0.19 → 0.13
   으로 30%만 줄어, 원인이 운량 텍스처가 아니라 슬랩 잔무늬임이 갈렸습니다.
 - `build-slab-ab.js` — PR #14 슬랩과 현재 슬랩을 **같은 페이지에서 같은
-  입력으로** 나란히 그립니다. `src/components/SkyScene3D/CloudSlabPrev.ts`
+  입력으로** 나란히 그립니다. `src/engine/scene/CloudSlabPrev.ts`
   가 그때 사본이고, 앱은 임포트하지 않습니다. 이 비교가 "PR #14 은 밤에
   아무것도 안 그린다(휘도 0)"를 드러냈고, 되돌리기가 답이 아님을 정했습니다.
 

@@ -55,7 +55,7 @@ import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch, clearDemCache } from './app/utils/demTiles.js';
 import { createTerrainField, updateTerrainFieldEye,
          FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS, FIELD_SPOKES }
-  from './app/components/SkyScene3D/TerrainField.js';
+  from './app/engine/scene/TerrainField.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
 
 const errors=[]; const oe=console.error; console.error=(...a)=>{errors.push(a.join(' ')); oe(...a);};

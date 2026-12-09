@@ -55,10 +55,10 @@ import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch, clearDemCache } from './app/utils/demTiles.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
 import { createTerrainField, updateTerrainFieldEye, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS }
-  from './app/components/SkyScene3D/TerrainField.js';
-import { createGroundPlane, setGroundHorizon } from './app/components/SkyScene3D/TerrainRing.js';
-import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage } from './app/components/SkyScene3D/CloudSlab.js';
-import * as SC from './app/components/SkyScene3D/SceneComposer.js';
+  from './app/engine/scene/TerrainField.js';
+import { createGroundPlane, setGroundHorizon } from './app/engine/scene/TerrainRing.js';
+import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage } from './app/engine/scene/CloudSlab.js';
+import * as SC from './app/engine/scene/SceneComposer.js';
 import { makeAtmosphereParams, beamAtAltitude } from './app/utils/atmosphere.js';
 const errors=[];
 { const oe=console.error; console.error=(...a)=>{ errors.push(a.map(String).join(' ').slice(0,300)); oe(...a); }; }

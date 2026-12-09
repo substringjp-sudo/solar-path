@@ -239,9 +239,9 @@ const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1
 import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch } from './app/utils/demTiles.js';
 import { createTerrainField, updateTerrainFieldEye }
-  from './app/components/SkyScene3D/TerrainField.js';
+  from './app/engine/scene/TerrainField.js';
 import { createSeaPlane, updateSeaPlaneEye }
-  from './app/components/SkyScene3D/SeaPlane.js';
+  from './app/engine/scene/SeaPlane.js';
 
 const errors=[]; const oe=console.error; console.error=(...a)=>{errors.push(a.join(' ')); oe(...a);};
 window.addEventListener('error', e=>errors.push(String(e.message)));

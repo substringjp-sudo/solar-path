@@ -43,10 +43,10 @@ const TW = 320, TH = 240;
 const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module">
 import * as THREE from './app/vendor/three.module.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
-import * as V0 from './app/components/SkyScene3D/CloudSlabV_oldExact.js';
-import * as V1 from './app/components/SkyScene3D/CloudSlabV_oldGpu.js';
-import * as V2 from './app/components/SkyScene3D/CloudSlabV_newExact.js';
-import * as V3 from './app/components/SkyScene3D/CloudSlabV_newGpu.js';
+import * as V0 from './app/engine/scene/CloudSlabV_oldExact.js';
+import * as V1 from './app/engine/scene/CloudSlabV_oldGpu.js';
+import * as V2 from './app/engine/scene/CloudSlabV_newExact.js';
+import * as V3 from './app/engine/scene/CloudSlabV_newGpu.js';
 import { WeatherFan, buildSkyColumns } from './app/utils/skyColumn.js';
 import { makeAtmosphereParams, beamAtAltitude } from './app/utils/atmosphere.js';
 const errors=[]; window.addEventListener('error',e=>errors.push(e.message));

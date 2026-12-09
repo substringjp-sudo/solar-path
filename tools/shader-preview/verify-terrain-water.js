@@ -39,10 +39,10 @@ try {
   execFileSync('npx', ['tsc', '--module', 'commonjs', '--target', 'es2020',
     '--moduleResolution', 'node', '--skipLibCheck', '--esModuleInterop',
     '--allowSyntheticDefaultImports', '--resolveJsonModule',
-    '--outDir', OUT, 'src/components/SkyScene3D/TerrainRing.ts'],
+    '--outDir', OUT, 'src/engine/scene/TerrainRing.ts'],
     { cwd: SRC, stdio: 'pipe' });
 } catch (e) { /* tsc 는 타입 오류가 있어도 emit 합니다 — 산출물 존재로 판단 */ }
-const MOD = path.join(OUT, 'components/SkyScene3D/TerrainRing.js');
+const MOD = path.join(OUT, 'engine/scene/TerrainRing.js');
 if (!fs.existsSync(MOD)) throw new Error(`${MOD} 가 생기지 않았습니다`);
 const T = require(MOD);
 

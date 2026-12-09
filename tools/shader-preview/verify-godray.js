@@ -1,5 +1,5 @@
 /**
- * **박명광선** 합격 판정 (`src/components/SkyScene3D/SceneComposer.ts`).
+ * **박명광선** 합격 판정 (`src/engine/scene/SceneComposer.ts`).
  *
  * 이 효과는 빛을 더하지 않고 **그늘을 곱합니다**. 교과서식(밝은 부분을
  * 방사형으로 흐려 더하기)은 이 파이프라인이 톤매핑 뒤(LDR)라 포화만

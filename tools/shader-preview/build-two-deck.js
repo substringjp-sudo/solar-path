@@ -27,7 +27,7 @@ const html = `<!doctype html>
 <script type="module">
 import * as THREE from './app/vendor/three.module.js';
 import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage }
-  from './app/components/SkyScene3D/CloudSlab.js';
+  from './app/engine/scene/CloudSlab.js';
 import { makeAtmosphereParams, beamAtAltitude } from './app/utils/atmosphere.js';
 
 const errors = [];

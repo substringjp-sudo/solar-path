@@ -27,8 +27,8 @@ const balancedBraces = (s) => {
   fs.writeFileSync(entry, `
     import * as THREE from 'three';
     import SunCalc from 'suncalc';
-    import { createMoonGroup, updateMoonPosition, computeMoonLocalLightDir, MOON_ANGULAR_RADIUS_DEG } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/MoonMesh.ts'))};
-    import { createSun, updateSun, sunDisplayScale } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/SunMesh.ts'))};
+    import { createMoonGroup, updateMoonPosition, computeMoonLocalLightDir, MOON_ANGULAR_RADIUS_DEG } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/MoonMesh.ts'))};
+    import { createSun, updateSun, sunDisplayScale } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/SunMesh.ts'))};
     import { getSunPosition, getMoonPosition } from ${JSON.stringify(path.join(ROOT, 'src/utils/astronomy/celestial.ts'))};
     import { makeAtmosphereParams } from ${JSON.stringify(path.join(ROOT, 'src/utils/weather/atmosphere.ts'))};
     (globalThis as any).__MOON_MOD = { THREE, SunCalc, createMoonGroup, updateMoonPosition, computeMoonLocalLightDir, MOON_ANGULAR_RADIUS_DEG, createSun, updateSun, sunDisplayScale, getSunPosition, getMoonPosition, makeAtmosphereParams };

@@ -32,12 +32,12 @@ const SKY_F = (t => {
   if (r.includes('${')) throw new Error('미치환 보간: ' + r.match(/\$\{[^}]*\}/));
   return r;
 })(tpl('src/components/SkyScene3D/Skydome.ts', 'FRAG'));
-const SUN_V = tpl('src/components/SkyScene3D/SunMesh.ts', 'VERT');
+const SUN_V = tpl('src/engine/scene/SunMesh.ts', 'VERT');
 const SUN_F = (t => {
   const r = t.replace('${ATMOSPHERE_GLSL}', A.ATMOSPHERE_GLSL);
   if (r.includes('${')) throw new Error('미치환 보간: ' + r.match(/\$\{[^}]*\}/));
   return r;
-})(tpl('src/components/SkyScene3D/SunMesh.ts', 'FRAG'));
+})(tpl('src/engine/scene/SunMesh.ts', 'FRAG'));
 
 // 운량 × 태양고도 매트릭스. 운량은 저층 %.
 const SCENES = [

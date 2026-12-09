@@ -33,8 +33,8 @@ const balancedBraces = (s) => {
     import * as THREE from 'three';
     import { decodeGrayPng, cityLightField, estimateLightPollution, CITY_REF_LOCAL } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/cityLightMap.ts'))};
     import { effectiveMagLimit } from ${JSON.stringify(path.join(ROOT, 'src/utils/astronomy/moonlight.ts'))};
-    import { createStarField, updateStarField } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/StarField.ts'))};
-    import { createMilkyWayBand } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/MilkyWayBand.ts'))};
+    import { createStarField, updateStarField } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/StarField.ts'))};
+    import { createMilkyWayBand } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/MilkyWayBand.ts'))};
     (globalThis as any).__LP_MOD = { THREE, decodeGrayPng, cityLightField, estimateLightPollution, CITY_REF_LOCAL, effectiveMagLimit, createStarField, updateStarField, createMilkyWayBand };
   `);
   execFileSync(

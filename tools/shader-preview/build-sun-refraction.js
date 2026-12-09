@@ -25,8 +25,8 @@ const CASES = [
 
 const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module">
 import * as THREE from './app/vendor/three.module.js';
-import { createSeaPlane, updateSeaPlaneEye } from './app/components/SkyScene3D/SeaPlane.js';
-import { createSun, updateSun } from './app/components/SkyScene3D/SunMesh.js';
+import { createSeaPlane, updateSeaPlaneEye } from './app/engine/scene/SeaPlane.js';
+import { createSun, updateSun } from './app/engine/scene/SunMesh.js';
 import { sunPosition, sunTimes } from './app/utils/solarPosition.js';
 import { getApparentAltitude } from './app/utils/sunsetPhysics.js';
 import { makeAtmosphereParams, applyTuningUniforms } from './app/utils/atmosphere.js';

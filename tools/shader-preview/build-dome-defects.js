@@ -54,7 +54,7 @@ import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydom
 import { createCloudDeck, updateCloudDeck } from './app/components/SkyScene3D/CloudDeck.js';
 import { createTerrainRing, createGroundPlane, updateTerrainColors, updateGroundColors,
          setGroundHorizon }
-  from './app/components/SkyScene3D/TerrainRing.js';
+  from './app/engine/scene/TerrainRing.js';
 import { LAYER_ALTITUDE_KM } from './app/components/SkyScene3D/cloudPlacement.js';
 import { PRESET_OPTICS, blendedOpticsFromWeather } from './app/utils/cloudPresets.js';
 import { WeatherFan, buildSkyColumns, solveColumnOptics, solveDirectionalShade,

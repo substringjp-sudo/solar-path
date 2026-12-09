@@ -90,10 +90,10 @@ async function fetchBlock(site, radiusM) {
 import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch, clearDemCache } from './app/utils/demTiles.js';
 import { createTerrainField, updateTerrainFieldEye, FAR_FIELD_NEAR_M, FAR_FIELD_FAR_M, FAR_FIELD_RINGS }
-  from './app/components/SkyScene3D/TerrainField.js';
-import { createGroundPlane, setGroundHorizon, updateGroundColors } from './app/components/SkyScene3D/TerrainRing.js';
+  from './app/engine/scene/TerrainField.js';
+import { createGroundPlane, setGroundHorizon, updateGroundColors } from './app/engine/scene/TerrainRing.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
-import { createSun, updateSun } from './app/components/SkyScene3D/SunMesh.js';
+import { createSun, updateSun } from './app/engine/scene/SunMesh.js';
 import { makeAtmosphereParams, applyTuningUniforms } from './app/utils/atmosphere.js';
 import { getTuning, setTuning } from './app/utils/skyTuning.js';
 import { cameraBasis, intrinsicsFromHfov, project, dirFromAzEl } from './app/utils/arVision.js';

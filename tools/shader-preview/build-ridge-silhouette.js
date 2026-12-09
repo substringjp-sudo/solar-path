@@ -84,7 +84,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div
 import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch, clearDemCache } from './app/utils/demTiles.js';
 import { createTerrainField, updateTerrainFieldEye, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS, FIELD_SPOKES }
-  from './app/components/SkyScene3D/TerrainField.js';
+  from './app/engine/scene/TerrainField.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
 import { makeAtmosphereParams, skyRadiance, beamAtAltitude, groundLighting, applyTuningUniforms } from './app/utils/atmosphere.js';
 const errors=[]; window.addEventListener('error', e=>errors.push(String(e.message)));

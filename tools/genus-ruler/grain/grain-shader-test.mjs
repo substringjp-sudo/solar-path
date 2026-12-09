@@ -394,7 +394,7 @@ for (const q of ['low', 'high']) {
 const sec10 = RULER.slice(RULER.indexOf("## 10."), RULER.indexOf("## 11."));
 const frozen = [...sec10.matchAll(/`((?:grain|volsky|flow|clip|genus|shape)\/[^`]+)` ([0-9a-f]{64})/g)].map(m => [path.join('tools/genus-ruler', m[1]), m[2]]);
 const scm = sec10.match(/`SceneComposer\.ts` ([0-9a-f]{64})/), lock = sec10.match(/package-lock\.json ([0-9a-f]{64})/);
-if (scm) frozen.push(['src/components/SkyScene3D/SceneComposer.ts', scm[1]]);
+if (scm) frozen.push(['src/engine/scene/SceneComposer.ts', scm[1]]);
 if (lock) frozen.push(['package-lock.json', lock[1]]);
 const frozenBad = frozen.filter(([p, h]) => !fs.existsSync(path.join(ROOT, p)) || crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, p))).digest('hex') !== h);
 check(`RULER-grain §10 동결 파일 ${frozen.length} 개 sha256 그대로(entry.ts·capture.ts·grain.py·잡 목록 …)`, frozen.length >= 20 && frozen.some(([p]) => p.endsWith('volsky/entry.ts')) && frozenBad.length === 0,

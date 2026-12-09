@@ -89,12 +89,12 @@ const html = `<!doctype html>
 <script type="module">
 import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch, clearDemCache } from './app/utils/demTiles.js';
-import { createTerrainField, updateTerrainFieldEye } from './app/components/SkyScene3D/TerrainField.js';
+import { createTerrainField, updateTerrainFieldEye } from './app/engine/scene/TerrainField.js';
 import { createGroundPlane, setGroundHorizon, seaHorizonDipDeg, createTerrainBands }
-  from './app/components/SkyScene3D/TerrainRing.js';
-import { createSun, updateSun } from './app/components/SkyScene3D/SunMesh.js';
+  from './app/engine/scene/TerrainRing.js';
+import { createSun, updateSun } from './app/engine/scene/SunMesh.js';
 import { createSceneComposer, assignLayer, LAYER_MID, LAYER_SOFT_CLOUD }
-  from './app/components/SkyScene3D/SceneComposer.js';
+  from './app/engine/scene/SceneComposer.js';
 
 const errors=[]; const oe=console.error; console.error=(...a)=>{errors.push(a.join(' ')); oe(...a);};
 // ⚠ 모듈에서 예외가 터지면 아래 코드가 통째로 안 돌아 **제목이 안 세워집니다**.

@@ -62,14 +62,14 @@ import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch, clearDemCache } from './app/utils/demTiles.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
 import { createTerrainField, updateTerrainFieldEye, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS }
-  from './app/components/SkyScene3D/TerrainField.js';
+  from './app/engine/scene/TerrainField.js';
 import { createGroundPlane, setGroundHorizon, createTerrainBands, seaHorizonDipDeg, TERRAIN_MAX_ANGLE_DEG }
-  from './app/components/SkyScene3D/TerrainRing.js';
-import { createSun, updateSun } from './app/components/SkyScene3D/SunMesh.js';
+  from './app/engine/scene/TerrainRing.js';
+import { createSun, updateSun } from './app/engine/scene/SunMesh.js';
 import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage }
-  from './app/components/SkyScene3D/CloudSlab.js';
+  from './app/engine/scene/CloudSlab.js';
 // 이름공간으로 가져옵니다 — 옛 코드(음성 대조)에는 LAYER_CELESTIAL 이 없습니다.
-import * as SC from './app/components/SkyScene3D/SceneComposer.js';
+import * as SC from './app/engine/scene/SceneComposer.js';
 const { createSceneComposer, assignLayer, LAYER_SOFT_SKY, LAYER_MID, LAYER_SOFT_CLOUD } = SC;
 const LAYER_CELESTIAL = SC.LAYER_CELESTIAL;
 import { makeAtmosphereParams, beamAtAltitude } from './app/utils/atmosphere.js';

@@ -16,9 +16,9 @@ const { PREVIEW } = require('./paths');
 const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module">
 import * as THREE from './app/vendor/three.module.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
-import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage } from './app/components/SkyScene3D/CloudSlab.js';
-import { createGroundPlane, setGroundHorizon, updateGroundColors } from './app/components/SkyScene3D/TerrainRing.js';
-import * as SC from './app/components/SkyScene3D/SceneComposer.js';
+import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage } from './app/engine/scene/CloudSlab.js';
+import { createGroundPlane, setGroundHorizon, updateGroundColors } from './app/engine/scene/TerrainRing.js';
+import * as SC from './app/engine/scene/SceneComposer.js';
 import { makeAtmosphereParams, beamAtAltitude, moonLight, setSceneCityLight, applyTuningUniforms, skyRadiance, angularSeparationDeg } from './app/utils/atmosphere.js';
 import { layerTauScale } from './app/utils/cloudProfile.js';
 const errors=[]; window.addEventListener('error',e=>errors.push(e.message));

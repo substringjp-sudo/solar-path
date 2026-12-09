@@ -26,8 +26,8 @@ const sub = t => {
 
 const SKY_V = tpl('src/components/SkyScene3D/Skydome.ts', 'VERT');
 const SKY_F = sub(tpl('src/components/SkyScene3D/Skydome.ts', 'FRAG'));
-const SUN_V = tpl('src/components/SkyScene3D/SunMesh.ts', 'VERT');
-const SUN_F = sub(tpl('src/components/SkyScene3D/SunMesh.ts', 'FRAG'));
+const SUN_V = tpl('src/engine/scene/SunMesh.ts', 'VERT');
+const SUN_F = sub(tpl('src/engine/scene/SunMesh.ts', 'FRAG'));
 const CLD_V = sub(tpl('src/components/SkyScene3D/CloudField.ts', 'VERT'));
 const CLD_F = sub(tpl('src/components/SkyScene3D/CloudField.ts', 'FRAG'));
 

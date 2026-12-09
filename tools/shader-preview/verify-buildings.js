@@ -55,14 +55,14 @@ const balancedIfdefs = (s) => {
       fetchNearbyBuildings,
     } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/buildingTiles.ts'))};
     import { decodeMvtTile, fetchMvtTileRaw, fetchUrbanMask, lonLatToTileXY, extractOuterRings, tilePointToLonLat } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/mvtTiles.ts'))};
-    import { createTerrainField } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/TerrainField.ts'))};
+    import { createTerrainField } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/TerrainField.ts'))};
     import {
       createBuildingField,
       updateBuildingFieldEye,
       computeNightWindowRate,
       computeNightWindowGlow,
-    } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/BuildingField.ts'))};
-    import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/SceneComposer.ts'))};
+    } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/BuildingField.ts'))};
+    import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/SceneComposer.ts'))};
     (globalThis as any).__BLD_MOD = {
       THREE,
       BUILDING_RADIUS_M,
@@ -491,9 +491,9 @@ const balancedIfdefs = (s) => {
         updateBuildingFieldEye,
         computeNightWindowRate,
         computeNightWindowGlow,
-      } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/BuildingField.ts'))};
-      import { createTerrainField, updateTerrainFieldEye } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/TerrainField.ts'))};
-      import { createSceneComposer, LAYER_MID, LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, assignLayer } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/SceneComposer.ts'))};
+      } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/BuildingField.ts'))};
+      import { createTerrainField, updateTerrainFieldEye } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/TerrainField.ts'))};
+      import { createSceneComposer, LAYER_MID, LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, assignLayer } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/SceneComposer.ts'))};
       (window as any).__runGlVerify = async () => {
         const shaderLogs: string[] = [];
         const origErr = console.error;

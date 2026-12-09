@@ -20,37 +20,37 @@ const APP = path.join(PREVIEW, 'app');
 const ENTRIES = [
   'src/utils/math.ts',
   'src/utils/astronomy/galacticCoords.ts',
-  'src/components/SkyScene3D/StarField.ts',
-  'src/components/SkyScene3D/MilkyWayBand.ts',
-  'src/components/SkyScene3D/CelestialPathMesh.ts',
+  'src/engine/scene/StarField.ts',
+  'src/engine/scene/MilkyWayBand.ts',
+  'src/engine/scene/CelestialPathMesh.ts',
   'src/components/SkyScene3D/cloudPlacement.ts',
   'src/components/SkyScene3D/cloudAtlas.ts',
   'src/components/SkyScene3D/CloudField.ts',
   'src/components/SkyScene3D/CloudDeck.ts',
-  'src/components/SkyScene3D/SceneComposerShaders.ts',
-  'src/components/SkyScene3D/SceneComposer.ts',
-  'src/components/SkyScene3D/CloudSlabShaders.ts',
-  'src/components/SkyScene3D/CloudSlab.ts',
+  'src/engine/scene/SceneComposerShaders.ts',
+  'src/engine/scene/SceneComposer.ts',
+  'src/engine/scene/CloudSlabShaders.ts',
+  'src/engine/scene/CloudSlab.ts',
   // §120 B — 위에서 본 구름. 슬랩 셰이더를 그대로 불러 씁니다.
-  'src/components/SkyScene3D/CloudTopView.ts',
+  'src/engine/scene/CloudTopView.ts',
   // A/B 습작이 씁니다 — PR #14 시점 슬랩의 사본입니다. 앱은 임포트하지
   // 않습니다(번들에 안 들어갑니다). 지금 셰이더와 그때 셰이더를 **같은
   // 페이지에서 같은 입력**으로 나란히 그리려면 둘 다 있어야 합니다.
-  'src/components/SkyScene3D/CloudSlabPrev.ts',
+  'src/engine/scene/CloudSlabPrev.ts',
   'src/components/SkyScene3D/cloudCellTexture.ts',
   'src/components/SkyScene3D/Skydome.ts',
-  'src/components/SkyScene3D/TerrainRing.ts',
-  'src/components/SkyScene3D/groundProjection.ts',
-  'src/components/SkyScene3D/TerrainFieldShaders.ts',
-  'src/components/SkyScene3D/TerrainField.ts',
-  'src/components/SkyScene3D/BuildingField.ts',
-  'src/components/SkyScene3D/SeaPlane.ts',
+  'src/engine/scene/TerrainRing.ts',
+  'src/engine/scene/groundProjection.ts',
+  'src/engine/scene/TerrainFieldShaders.ts',
+  'src/engine/scene/TerrainField.ts',
+  'src/engine/scene/BuildingField.ts',
+  'src/engine/scene/SeaPlane.ts',
   'src/utils/buildings/mvtTiles.ts',
   'src/utils/buildings/buildingTiles.ts',
   // 박명광선 습작이 씁니다 — 광선의 원천(태양 원반)과, 끌려오면 안 되는
   // 밝은 것(달)이 화면에 없으면 무엇을 재는지 알 수 없습니다.
-  'src/components/SkyScene3D/SunMesh.ts',
-  'src/components/SkyScene3D/MoonMesh.ts',
+  'src/engine/scene/SunMesh.ts',
+  'src/engine/scene/MoonMesh.ts',
   // 2D 수역 마스크. main 이 지면 셰이더를 uWaterTex2D 로 바꾸면서 필요해졌는데
   // 여기 목록에 안 들어와 있었습니다 — 그래서 물 하네스가 낡은 1D 텍스처를
   // 계속 쓰고 있었습니다.

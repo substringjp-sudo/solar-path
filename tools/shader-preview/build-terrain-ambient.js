@@ -94,7 +94,7 @@ function cpuAmbient(elev, e, s, swapAxes) {
 <script type="module">
 import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch, clearDemCache, makeDemUniforms } from './app/utils/demTiles.js';
-import { createTerrainAmbientBake, AMBIENT_MAP_SIZE } from './app/components/SkyScene3D/terrainAmbient.js';
+import { createTerrainAmbientBake, AMBIENT_MAP_SIZE } from './app/engine/scene/terrainAmbient.js';
 
 const errors=[]; const oe=console.error; console.error=(...a)=>{errors.push(a.join(' ')); oe(...a);};
 window.addEventListener('error', e=>errors.push(String(e.message)));

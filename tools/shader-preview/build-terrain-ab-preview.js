@@ -55,7 +55,7 @@ import * as THREE from './app/vendor/three.module.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
 import { createTerrainRing, createGroundPlane, createTerrainBands,
          updateTerrainColors, updateGroundColors, updateTerrainBands }
-  from './app/components/SkyScene3D/TerrainRing.js';
+  from './app/engine/scene/TerrainRing.js';
 import { makeAtmosphereParams, skyRadiance, beamAtAltitude, angularSeparationDeg }
   from './app/utils/atmosphere.js';
 

@@ -58,7 +58,7 @@ import { createWaterMask2DTexture } from './app/utils/waterMask.js';
 import { createGroundPlane, createTerrainBands, makeWaterTexture,
          setGroundHorizon, seaHorizonDipDeg,
          updateGroundColors, updateTerrainBands }
-  from './app/components/SkyScene3D/TerrainRing.js';
+  from './app/engine/scene/TerrainRing.js';
 import { makeAtmosphereParams, skyRadiance, beamAtAltitude, angularSeparationDeg }
   from './app/utils/atmosphere.js';
 

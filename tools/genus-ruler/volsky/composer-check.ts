@@ -6,7 +6,7 @@
  * 저해상도 경로(배율 2)와 한 번에 그리기(배율 1) 둘 다 잽니다.
  */
 import * as THREE from 'three';
-import { createSceneComposer, assignLayer, LAYER_CELESTIAL, LAYER_MID, LAYER_TERRAIN_DIST, TERRAIN_DIST_GLSL } from '../../../src/components/SkyScene3D/SceneComposer';
+import { createSceneComposer, assignLayer, LAYER_CELESTIAL, LAYER_MID, LAYER_TERRAIN_DIST, TERRAIN_DIST_GLSL } from '../../../src/engine/scene/SceneComposer';
 
 const W = 64, H = 48;
 const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H; document.body.appendChild(canvas);

@@ -47,13 +47,13 @@ const html = `<!doctype html>
 import * as THREE from './app/vendor/three.module.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
 import { createTerrainRing, createGroundPlane, updateTerrainColors, updateGroundColors,
-         setGroundHorizon } from './app/components/SkyScene3D/TerrainRing.js';
+         setGroundHorizon } from './app/engine/scene/TerrainRing.js';
 import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage }
-  from './app/components/SkyScene3D/CloudSlab.js';
-import { createSun, updateSun } from './app/components/SkyScene3D/SunMesh.js';
+  from './app/engine/scene/CloudSlab.js';
+import { createSun, updateSun } from './app/engine/scene/SunMesh.js';
 import { createSceneComposer, assignLayer, LAYER_SOFT_SKY, LAYER_MID,
          LAYER_SOFT_CLOUD, DEFAULT_SOFT_SCALE }
-  from './app/components/SkyScene3D/SceneComposer.js';
+  from './app/engine/scene/SceneComposer.js';
 import { WeatherFan } from './app/utils/skyColumn.js';
 import { makeAtmosphereParams, beamAtAltitude } from './app/utils/atmosphere.js';
 

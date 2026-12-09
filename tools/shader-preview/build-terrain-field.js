@@ -179,7 +179,7 @@ const get = (url) => new Promise((res, rej) => {
 import * as THREE from './app/vendor/three.module.js';
 import { loadDemPatch } from './app/utils/demTiles.js';
 import { createTerrainField, updateTerrainFieldEye, FIELD_RINGS, FIELD_SPOKES }
-  from './app/components/SkyScene3D/TerrainField.js';
+  from './app/engine/scene/TerrainField.js';
 
 const errors=[]; const oe=console.error; console.error=(...a)=>{errors.push(a.join(' ')); oe(...a);};
 window.addEventListener('error', e => errors.push(String(e.message)));

@@ -3,7 +3,7 @@ const OUT = process.env.AUDIT_OUT || require('path').join(require('os').tmpdir()
 require('fs').mkdirSync(OUT, { recursive: true });
 const g = JSON.parse(require('fs').readFileSync(OUT + '/graph.json', 'utf8'));
 const rev = {}; for (const [f, outs] of g.edges) for (const t of outs) (rev[t] = rev[t] || []).push(f);
-for (const q of ['src/components/SkyScene3D/CloudSlab.ts', 'src/components/SkyScene3D/CloudSlabShaders.ts', 'src/components/SkyScene3D/CloudTopView.ts', 'src/components/SkyScene3D/SceneComposer.ts', 'src/components/SkyScene3D/TerrainField.ts', 'src/components/SkyScene3D/StarField.ts', 'src/components/SkyScene3D/SkyScene3DHelpers.ts', 'src/engine/volumetric/liveScene.ts', 'src/engine/volumetric/volumetricScene.ts', 'src/utils/ui/i18n.ts']) {
+for (const q of ['src/engine/scene/CloudSlab.ts', 'src/engine/scene/CloudSlabShaders.ts', 'src/engine/scene/CloudTopView.ts', 'src/engine/scene/SceneComposer.ts', 'src/engine/scene/TerrainField.ts', 'src/engine/scene/StarField.ts', 'src/engine/scene/SkyScene3DHelpers.ts', 'src/engine/volumetric/liveScene.ts', 'src/engine/volumetric/volumetricScene.ts', 'src/utils/ui/i18n.ts']) {
   console.log(q.split('/').slice(-2).join('/').padEnd(34), '← ', (rev[q] || []).length ? (rev[q] || []).map(x => x.split('/').slice(-2).join('/')).slice(0, 7).join(', ') + ((rev[q] || []).length > 7 ? ' …(' + rev[q].length + ')' : '') : '(없음)');
 }
 // 화면(탭) 단위로 끌어오는 모듈 수

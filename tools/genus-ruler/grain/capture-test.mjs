@@ -86,7 +86,7 @@ ok('half: NaN 유지', Number.isNaN(lut[C.toHalf(NaN)]));
 }
 // 9. 잡음 제거·캣멀롬 GLSL 사본 = SceneComposer 원문(글자 그대로)
 {
-  const sc = read('src/components/SkyScene3D/SceneComposer.ts'), cap = fs.readFileSync(path.join(HERE, 'capture.ts'), 'utf8');
+  const sc = read('src/engine/scene/SceneComposer.ts'), cap = fs.readFileSync(path.join(HERE, 'capture.ts'), 'utf8');
   const lit = (src, name) => (src.match(new RegExp('(?:export )?const ' + name + ' = `([\\s\\S]*?)`;')) || [])[1];
   ok('DENOISE_GLSL copy identical', lit(sc, 'DENOISE_GLSL') != null && lit(sc, 'DENOISE_GLSL') === lit(cap, 'DENOISE_GLSL_COPY'));
   ok('CATMULL_GLSL copy identical', lit(sc, 'CATMULL_GLSL') != null && lit(sc, 'CATMULL_GLSL') === lit(cap, 'CATMULL_GLSL_COPY'));

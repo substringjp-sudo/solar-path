@@ -45,9 +45,9 @@ const html = `<!doctype html>
 <script type="module">
 import * as THREE from './app/vendor/three.module.js';
 import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage }
-  from './app/components/SkyScene3D/CloudSlab.js';
+  from './app/engine/scene/CloudSlab.js';
 import { createPrevSlab, updatePrevSlab, bakePrevSlabCoverage }
-  from './app/components/SkyScene3D/CloudSlabPrev.js';
+  from './app/engine/scene/CloudSlabPrev.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
 import { WeatherFan } from './app/utils/skyColumn.js';
 import { makeAtmosphereParams, beamAtAltitude } from './app/utils/atmosphere.js';

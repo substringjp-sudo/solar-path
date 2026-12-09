@@ -26,7 +26,7 @@ const { PREVIEW } = require('./paths');
 
 const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module">
 import * as THREE from './app/vendor/three.module.js';
-import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage, IDENTITY_COVER_REMAP } from './app/components/SkyScene3D/CloudSlab.js';
+import { createCloudSlab, updateCloudSlab, bakeCloudSlabCoverage, IDENTITY_COVER_REMAP } from './app/engine/scene/CloudSlab.js';
 import { makeAtmosphereParams, beamAtAltitude, applyTuningUniforms } from './app/utils/atmosphere.js';
 const errors=[]; window.addEventListener('error',e=>errors.push(String(e.message)));
 try {

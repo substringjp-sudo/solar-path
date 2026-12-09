@@ -52,13 +52,13 @@ const html = `<!doctype html>
 import * as THREE from './app/vendor/three.module.js';
 import { createSkydome, updateSkydome } from './app/components/SkyScene3D/Skydome.js';
 import { createStarField, updateStarField, computeEquToHorizon }
-  from './app/components/SkyScene3D/StarField.js';
+  from './app/engine/scene/StarField.js';
 import { createCloudDeck, updateCloudDeck } from './app/components/SkyScene3D/CloudDeck.js';
 import { LAYER_ALTITUDE_KM } from './app/components/SkyScene3D/cloudPlacement.js';
 import {
   createSceneComposer, assignLayer, DEFAULT_BLOOM,
   LAYER_SOFT_SKY, LAYER_MID, LAYER_SOFT_CLOUD, LAYER_FRONT,
-} from './app/components/SkyScene3D/SceneComposer.js';
+} from './app/engine/scene/SceneComposer.js';
 import { PRESET_OPTICS, blendedOpticsFromWeather } from './app/utils/cloudPresets.js';
 import { WeatherFan, buildSkyColumns, solveColumnOptics, solveDirectionalShade,
          PLACEHOLDER_WIND_SPEED_KMH, PLACEHOLDER_WIND_BEARING_DEG }

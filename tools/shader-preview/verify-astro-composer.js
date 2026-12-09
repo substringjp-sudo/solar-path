@@ -52,8 +52,8 @@ const ok = (cond, label) => {
     entry,
     `
     import * as THREE from 'three';
-    import { createStarField, updateStarField, computeEquToHorizon } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/StarField.ts'))};
-    import { createTerrainField, updateTerrainFieldEye } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/TerrainField.ts'))};
+    import { createStarField, updateStarField, computeEquToHorizon } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/StarField.ts'))};
+    import { createTerrainField, updateTerrainFieldEye } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/TerrainField.ts'))};
     import {
       createSceneComposer,
       assignLayer,
@@ -61,7 +61,7 @@ const ok = (cond, label) => {
       LAYER_CELESTIAL,
       LAYER_TERRAIN_DIST,
       LAYER_TERRAIN_LIT,
-    } from ${JSON.stringify(path.join(ROOT, 'src/components/SkyScene3D/SceneComposer.ts'))};
+    } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/SceneComposer.ts'))};
     import { computeTrackedAttitudeAt } from ${JSON.stringify(path.join(ROOT, 'src/utils/photo/astroStackMath.ts'))};
 
     (window as any).__runAstroGl = async () => {

@@ -19,7 +19,7 @@ const { PREVIEW } = require('./paths');
 
 const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module">
 import * as THREE from './app/vendor/three.module.js';
-import * as CS from './app/components/SkyScene3D/CloudSlab.js';
+import * as CS from './app/engine/scene/CloudSlab.js';
 import { makeAtmosphereParams, beamAtAltitude } from './app/utils/atmosphere.js';
 import { beamGrazing } from './app/utils/grazingRay.js';
 const errors = [];

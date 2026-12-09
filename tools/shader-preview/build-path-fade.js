@@ -35,10 +35,10 @@ const html = `<!doctype html>
 <canvas id="c"></canvas><div id="labels"></div></div>
 <script type="module">
 import * as THREE from './app/vendor/three.module.js';
-import { createSun, updateSun } from './app/components/SkyScene3D/SunMesh.js';
-import { createMoonGroup, updateMoonPosition } from './app/components/SkyScene3D/MoonMesh.js';
+import { createSun, updateSun } from './app/engine/scene/SunMesh.js';
+import { createMoonGroup, updateMoonPosition } from './app/engine/scene/MoonMesh.js';
 import { createCelestialPathsGroup, updateCelestialPaths }
-  from './app/components/SkyScene3D/CelestialPathMesh.js';
+  from './app/engine/scene/CelestialPathMesh.js';
 import { makeAtmosphereParams } from './app/utils/atmosphere.js';
 import { getSunPosition, getMoonPosition } from './app/utils/celestial.js';
 
