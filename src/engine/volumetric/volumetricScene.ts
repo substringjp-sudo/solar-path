@@ -2097,6 +2097,22 @@ const ckpt = (label: string) => {
   ckpt('합성기:RenderPass 뒤');
   const mainEffectPass = new EffectPass(camera, clouds, aerial);
   ckpt('합성기:EffectPass(구름·대기) 만든 뒤');
+  // 진단: addPass 안의 단계별 시간(구름·대기 효과 initialize, 패스 updateMaterial)
+  {
+    const timed = (obj: any, name: string, label: string) => {
+      const orig = obj[name];
+      if (typeof orig !== 'function') return;
+      obj[name] = function (...a: any[]) {
+        const t = Date.now();
+        try { return orig.apply(this, a); } finally { perfMark(`합성기:${label}`, { ms: Date.now() - t }); }
+      };
+    };
+    timed(clouds, 'initialize', 'CloudsEffect.initialize');
+    timed(aerial, 'initialize', 'AerialPerspectiveEffect.initialize');
+    timed(mainEffectPass, 'updateMaterial', 'EffectPass.updateMaterial');
+    timed((clouds as any).shadowPass, 'initialize', 'shadowPass.initialize');
+    timed((clouds as any).cloudsPass, 'initialize', 'cloudsPass.initialize');
+  }
   composer.addPass(mainEffectPass);
   ckpt('합성기:구름·대기 패스 추가 뒤');
   const tonePass = new EffectPass(camera, toneMapping);

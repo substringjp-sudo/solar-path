@@ -946,10 +946,12 @@ export const EarthGlobeGL: React.FC<Props> = ({
   }, []);
 
   const onContextCreate = async (gl: ExpoWebGLRenderingContext) => {
+    perfMark("지구본:컨텍스트 시작");
     instrumentGlCalls(gl, 'globe');
     glRef.current = gl;
     const p = propsRef.current;
     const renderer = new Renderer({ gl });
+    perfMark("지구본:렌더러 만든 뒤");
     renderer.autoClear = false;
     renderer.setPixelRatio(1);
     renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
@@ -974,10 +976,12 @@ export const EarthGlobeGL: React.FC<Props> = ({
       1,
       1000,
     );
+    perfMark("지구본:카메라 뒤");
     const mw = createSpaceMilkyWay();
     const sf = createSpaceStarField(8);
     skyScene.add(mw.mesh);
     skyScene.add(sf.points);
+    perfMark("지구본:은하수·별 뒤");
     skySceneRef.current = skyScene;
     skyCameraRef.current = skyCamera;
     milkyWayRef.current = mw;
