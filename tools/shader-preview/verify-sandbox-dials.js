@@ -159,7 +159,7 @@ const RAD = Math.PI / 180;
     const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, 'src', ...p), 'utf8');
     const panel = read('components', 'SkyScreen', 'SandboxPanel.tsx');
     const dials = read('components', 'SkyScreen', 'SandboxDials.tsx');
-    const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => read('components', 'SkyScreen', f)).join('\n');
+    const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx', 'skyScreenViewScene.tsx', 'skyScreenViewOverlays.tsx', 'skyScreenViewFrame.tsx'].map((f) => read('components', 'SkyScreen', f)).join('\n');
     ok(/<ViewReadout[^>]*getView=\{getView\}/.test(panel) && /getView\?: \(\) => ViewAzEl \| null;/.test(panel), '(a) SandboxPanel 이 getView 를 읽음 줄 ViewReadout 에 넘긴다');
     ok(/const ref: HeadingRef = rel && getView \? 'view' : 'compass';/.test(panel) && /getHeading: \(\) => getView\?\.\(\)\?\.az \?\? null/.test(panel) && /useJoystickDriver\(\{[^}]*\bref\b/.test(panel),
        "(b) 시선 기준(토글 켜짐 그리고 getView 있음)일 때만 구동기 기준이 'view' 이고, 시선 방위는 getView() 의 az 에서(없으면 null) 읽는다");

@@ -430,7 +430,7 @@ const RAD = Math.PI / 180;
     const learn = read('components', 'LearnScreen', 'LearnScreen.tsx');
     const why = read('components', 'LearnScreen', 'WhySection.tsx');
     const topic = read('utils', 'learn', 'calcTopic.ts');
-    const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => read('components', 'SkyScreen', f)).join('\n');
+    const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx', 'skyScreenViewScene.tsx', 'skyScreenViewOverlays.tsx', 'skyScreenViewFrame.tsx'].map((f) => read('components', 'SkyScreen', f)).join('\n');
     const cloudMemo = (learn.match(/const cloudArgs = useMemo\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\);/) || [''])[0];
     ok(/if \(topic === 'cloud'\) \{\s*return a\.cloudArgs \? buildCloudShapeCards\(\{ \.\.\.a\.cloudArgs, language \}\) : null;/.test(topic) &&
        /getRenderState\?\.\(\)\?\.scene/.test(learn) && /layerWindsFrom\(obs\)/.test(cloudMemo) && /new Date\(st\.t\)/.test(cloudMemo) &&

@@ -27,7 +27,7 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
 
 const rc = read('src', 'components', 'ResultCompare.tsx');
 const iz = read('src', 'utils', 'photo', 'imageZones.ts');
-const cam = ['SunCameraShared.ts', 'SunCameraBase.tsx', 'SunCameraSense.tsx', 'SunCameraWeather.tsx', 'SunCameraVision.tsx', 'SunCameraPlan.tsx', 'SunCameraShoot.tsx', 'SunCameraLens.tsx', 'SunCamera.tsx'].map(n => read('src', 'components', 'AstroCamera', n)).join('\n');
+const cam = ['SunCameraShared.ts', 'SunCameraBase.tsx', 'SunCameraSense.tsx', 'SunCameraWeather.tsx', 'SunCameraVision.tsx', 'SunCameraPlan.tsx', 'SunCameraShoot.tsx', 'SunCameraLens.tsx', 'SunCameraViewTypes.ts', 'SunCameraPreview.tsx', 'SunCameraLive.tsx', 'SunCamera.tsx'].map(n => read('src', 'components', 'AstroCamera', n)).join('\n');
 
 console.log('[1] 방식 셋');
 ok(/COMPARE_MODES: readonly CompareMode\[\] = \['split', 'overlay', 'stack'\];/.test(rc) && /useState<CompareMode>\('split'\)/.test(rc), '반씩 · 겹침 · 위아래, 처음은 반씩');
