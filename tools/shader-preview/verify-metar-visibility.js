@@ -53,7 +53,7 @@ console.log('[3] 연무');
 const base = C.aerosolOpticsFromObs({ visibility: 24000 });
 const obs = C.aerosolOpticsFromObs({ visibility: 24000, visibilityObs: 5000 });
 ok(obs && base && obs.aod > base.aod * 2, '관측 시정 5 km 면 AOD 가 예보 시정 24 km 때의 2 배 넘게 (' + base.aod.toFixed(2) + ' → ' + obs.aod.toFixed(2) + ')');
-ok(Math.abs(obs.aod - (3.912 / 5) * 1.5) < 1e-9, 'Koschmieder ×1.5 km 와 일치');
+ok(Math.abs(obs.aod - (3.912 / 5 - 0.012) * 1.5) < 1e-9, 'Koschmieder (σ − 레일리 0.012) × 연무층 높이 1.5 km 와 일치');
 const clear = C.aerosolOpticsFromObs({ aod550: 0.5, visibilityObs: 40000 });
 ok(clear && clear.aod === 0.5, '관측이 더 맑아도 모형 AOD 를 줄이지 않음');
 const none = C.aerosolOpticsFromObs({ visibilityObs: 80000 });

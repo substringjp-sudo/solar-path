@@ -689,10 +689,7 @@ const DIFFUSE_FIELD_GLSL = [
   `        float gDsky = genusDiffuseField(gTa, gTt, ${SKY_SECANT.toFixed(1)});`,
   '        float gBeam = min(dot(max(genusBeamTop, vec4(0.0)), media.weight), exp(-0.65 * gLastUpperSunOd));',
   '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.50, 10.0));',
-  '        float gSunLumJ = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722));',
-  '        float gThickCool = smoothstep(5.0, 28.0, gTt);',
-  '        vec3 gSunDiffSpec = mix(sunIrradiance, vec3(gSunLumJ) * vec3(0.94, 0.98, 1.04), 0.85 * gThickCool);',
-  `        vec3 gJ = (gSunDiffSpec * gBeam * gExtShadow * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
+  `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
   '        radiance += gJ * dot(genusOn, media.weight);',
   '      }',
 ].join('\n');
@@ -770,10 +767,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       `        float gMu0d = ${DIFF_MU0};`,
       '        float gDs = genusDiffuseField(gDeckA, gDeckT, 1.0 / max(gMu0d, 0.03));',
       `        float gDk = genusDiffuseField(gDeckA, gDeckT, ${SKY_SECANT.toFixed(1)});`,
-      '        float gSunLumJd = dot(sunIrradiance, vec3(0.2126, 0.7152, 0.0722));',
-      '        float gThickCoolD = smoothstep(5.0, 28.0, gDeckT);',
-      '        vec3 gSunDiffSpecD = mix(sunIrradiance, vec3(gSunLumJd) * vec3(0.94, 0.98, 1.04), 0.85 * gThickCoolD);',
-      `        vec3 gJd = (gSunDiffSpecD * max(genusBeamTop.x, 0.0) * gMu0d * genusSunWeight(gMu0d) * gDs + skyIrradiance * ${INV_2PI.toFixed(6)} * gDk) * ${INV_2PI.toFixed(6)};`,
+      `        vec3 gJd = (sunIrradiance * max(genusBeamTop.x, 0.0) * gMu0d * genusSunWeight(gMu0d) * gDs + skyIrradiance * ${INV_2PI.toFixed(6)} * gDk) * ${INV_2PI.toFixed(6)};`,
       '        float gUw = dot(vec4(1.0) - genusOn * GENUS_DIFFW, media.weight);',
       `        gSkyIrr = mix(skyIrradiance, skyIrradiance * exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gDeckA), gUw);`,
       // 고른 확산 빛 속의 두꺼운 구름은 다중 산란으로 그 빛의 평균 휘도에 가까워짐(takram 하늘빛 항은 단일 산란 E/4π·기울기·ao 라 너무 어두움).

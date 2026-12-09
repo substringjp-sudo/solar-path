@@ -105,6 +105,7 @@ import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
 import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
+import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 import { glCallDelta, glLinkMark } from '../../utils/perf/glCallStats';
 import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
 import { cancelNativeBake, isNativeBakeGenStale, nextNativeBakeGen } from '../../../modules/native-bake';
@@ -229,7 +230,8 @@ export interface MacroRingPoint { distance: number; azimuthOffset: number; cover
  * g: 비대칭도(클수록 해 쪽으로 앞산란 — 조대 먼지) · omega: 단일 산란 반사율.
  */
 export interface HazeInput { aod: number; alpha: number; g: number; omega: number }
-export const HAZE_SCALE_HEIGHT_KM = 1.5;
+// 연무층 높이는 시정→AOD 환산과 같은 값이어야 하므로 한곳(sunVisibility)에 둡니다.
+export { HAZE_SCALE_HEIGHT_KM };
 /** 구름 자기 그림자 반폭(m) — 해 쪽으로 본 구름 앞 공기가 그 구름 그늘에 드는 길이 R/sinθ 의 R(2026-11-18). 층적운·적운 덩어리 반폭 정도. */
 export const CLOUD_OWN_SHADOW_R_M = 1500;
 
@@ -3729,12 +3731,12 @@ const ckpt = (label: string) => {
       const hazeOnV = Number(au.get('hazeOn')?.value ?? 0) > 0.5;
       const hazePV = au.get('hazeP')?.value as Vector4 | undefined;
       const aod = hazeOnV && hazePV ? Math.max(0, hazePV.x) : 0;
+      // 지표 연무 소광 = AOD/H(셰이더 연무와 같은 식 — 23a04ff 에서 셰이더의 ×1.85·hFogDense 가 빠졌으므로 여기도 맞춤).
+      const kHaze = aod / HAZE_SCALE_HEIGHT_KM;
       const sm = (v: number, e0: number, e1: number) => {
         const t = Math.max(0, Math.min(1, (v - e0) / Math.max(1e-6, e1 - e0)));
         return t * t * (3 - 2 * t);
       };
-      const fogDense = 1.0 + sm(aod, 0.06, 0.35) * 1.45;
-      const kHaze = (aod * 1.85 * fogDense) / HAZE_SCALE_HEIGHT_KM;
       const shade = Math.max(0, Math.min(1, Math.max(Number(au.get('cloudAirShade')?.value ?? 0), Number(au.get('farAirShade')?.value ?? 0))));
       const baseRelKm = Number(au.get('cloudAirBaseRelKm')?.value ?? 50);
       const inCloud = Math.max(

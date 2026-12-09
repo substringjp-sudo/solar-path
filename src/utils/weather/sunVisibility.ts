@@ -209,7 +209,7 @@ export function sunVisibility(apparentAltDeg: number, observerElevM: number, a: 
 
 /**
  * 예보 한 시각의 에어로졸 → 광학 입력. AOD(CAMS)가 있으면 그것, 없으면 PM(0.012·PM2.5 + 0.004·(PM10−PM2.5)),
- * 그것도 없으면 시정(3.912/vis·1.5 km). 초미세 비중 f 가 크면 Ångström 가 크고 앞산란이 약하며, 먼지·조대 입자가 많으면 반대.
+ * 그것도 없으면 시정(`aodFromKoschmieder`: (3.912/V − 0.012)·H, H = 연무층 높이). 초미세 비중 f 가 크면 Ångström 가 크고 앞산란이 약하며, 먼지·조대 입자가 많으면 반대.
  * 모르면 null.
  *
  * 2026-11-13 습윤 성장: 지표 PM 은 건조 질량이라, 습할수록 입자가 물을 머금어 커지고 빛을 더 막습니다(Hänel).
@@ -232,6 +232,17 @@ export function hazeLayerRh(o: { humidity?: number; profileRhPct?: number[] }): 
   }
   return o.humidity;
 }
+/**
+ * 연무(에어로졸) 층의 지수 감쇠 높이(km). 볼륨 하늘은 AOD 를 이 높이의 지수층 σ(z) = (AOD/H)·e^(−z/H) 로 펼쳐 그리므로,
+ * 시정에서 AOD 를 만들 때도 같은 H 를 곱해야 지표 소광(AOD/H)이 관측 시정과 같아짐(임의 배율이 아니라 단위 환산 km⁻¹ → 무차원).
+ */
+export const HAZE_SCALE_HEIGHT_KM = 1.5;
+/** 550 nm 공기 분자(레일리) 소광 계수(km⁻¹, 해면) — Koschmieder 소광에서 빼는 몫. */
+export const RAYLEIGH_EXT_550_PER_KM = 0.012;
+/** Koschmieder: 시정 V(m) → 지표 에어로졸 소광 σ = 3.912/V − σ_R → 기둥 AOD = ∫σ·e^(−z/H)dz = σ·H. */
+export function aodFromKoschmieder(visM: number): number {
+  return Math.max(0, 3.912 / (visM / 1000) - RAYLEIGH_EXT_550_PER_KM) * HAZE_SCALE_HEIGHT_KM;
+}
 export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[] }): AerosolOptics | null {
   const ok = (v: number | undefined): v is number => v != null && Number.isFinite(v) && v >= 0;
   const hg = hygroscopicGrowth(hazeLayerRh(o));
@@ -241,14 +252,14 @@ export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?:
     : null;
   if (ok(o.aod550)) aod = pmAod != null ? Math.max(o.aod550, pmAod) : o.aod550;
   else if (pmAod != null) aod = pmAod;
-  else if (ok(o.visibility) && o.visibility > 0 && o.visibility < 60000) aod = Math.max(0, 3.912 / (o.visibility / 1000) - 0.012);
+  else if (ok(o.visibility) && o.visibility > 0 && o.visibility < 60000) aod = aodFromKoschmieder(o.visibility);
   // 건조·흡습 에어로졸 기반 소광(particulateAod)을 기억해 두고, 시정 관측이 이를 초과하는 몫은 수적(안개·비안개) 비중으로 연속 혼합합니다.
   const particulateAod = aod;
-  // 공항이 잰 시정(박무 · 안개 · 연무)은 모형 AOD · 입자 농도가 놓치는 물방울 연무도 포함한 직접 소광 측정 — 더 탁하면 그쪽을 씁니다(Koschmieder, 층 두께 1.5 km).
+  // 공항이 잰 시정(박무 · 안개 · 연무)은 모형 AOD · 입자 농도가 놓치는 물방울 연무도 포함한 직접 소광 측정 — 더 탁하면 그쪽을 씁니다(`aodFromKoschmieder`, H = `HAZE_SCALE_HEIGHT_KM`).
   // 단, 주변 공항이 전부 계기 상한(9999 · 6+SM · CAVOK, visibilityObsCapped)만 보고한 경우는 ">= 10km 맑음"이라는 뜻이므로 10km 박무(AOD ~0.61)로 덮어쓰지 않습니다.
   // 관측 시각에서 멀어질수록 visibilityObsWeight(1 -> 0)로 예보/배경 AOD 와 부드럽게 보간해 특정 분(예: 14:29)에 하늘 색이 뚝 끊기는 현상을 막습니다.
   if (!o.visibilityObsCapped && ok(o.visibilityObs) && o.visibilityObs > 0 && o.visibilityObs < 60000) {
-    const obsAod = Math.max(0, 3.912 / (o.visibilityObs / 1000) - 0.012);
+    const obsAod = aodFromKoschmieder(o.visibilityObs);
     const w = o.visibilityObsWeight != null && Number.isFinite(o.visibilityObsWeight)
       ? Math.min(1, Math.max(0, o.visibilityObsWeight))
       : 1;

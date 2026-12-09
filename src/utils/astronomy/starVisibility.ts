@@ -27,6 +27,7 @@
  *
  * 순수 함수입니다. 달이 지는 시각은 부르는 쪽이 고도 함수를 넘겨 `findMoonSet` 으로 찾습니다.
  */
+import { aodFromKoschmieder } from '../weather/sunVisibility';
 
 const R2D = 180 / Math.PI;
 const D2R = Math.PI / 180;
@@ -96,8 +97,8 @@ export const EXTINCTION_CLEAN = 0.2;
 export const AOD_CLEAN = 0.05;
 export const AIRMASS_STAR = 1.5;
 
-/** 시정(m)으로 어림한 AOD(550 nm): 코시미더 σ = 3.912/V 에서 공기 분자 몫 0.012/km 를 빼고 경계층 높이 1.5 km 를 곱함. */
-export const aodFromVisibility = (visM: number): number => clamp((3.912 / Math.max(0.1, visM / 1000) - 0.012) * 1.5, 0, 2);
+/** 시정(m)으로 어림한 AOD(550 nm): `aodFromKoschmieder`(σ = 3.912/V − 0.012, × 연무층 높이) 와 같은 식, 0~2 로 묶음. */
+export const aodFromVisibility = (visM: number): number => clamp(aodFromKoschmieder(Math.max(100, visM)), 0, 2);
 
 /** 소광계수 k(V, 대기 질량당 등급). AOD 가 없으면 맑은 대기. */
 export const extinctionK = (aod: number | null | undefined): number =>
