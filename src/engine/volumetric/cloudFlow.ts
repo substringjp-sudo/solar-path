@@ -25,7 +25,7 @@
  * 정수 파수 모드 + 주기 보간뿐이라 f 는 **정확히** 주기적(§2.7). 셰이더 패치는 이 파일의 다른 부분(WP3)에 둡니다.
  * 시제품: scratchpad/flowB/flowcore.js(승자 B 핵)를 그대로 옮겼습니다.
  */
-import type { GenusKey } from './cloudGenus';
+import type { GenusKey } from './cloudGenusKey';
 import { mulberry32 as rng } from '../../utils/math';
 
 const TWO_PI = 2 * Math.PI;

@@ -99,8 +99,8 @@ import {
   patchCloudsNanAndAccum,
 } from './volumetricShaders';
 import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
-import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite } from './cloudGenus';
-import { patchMultiScatterCache, flowCamCellOffsetKm, flowCoverIn, genusCoverIn, genusEnvelope, genusLayerShape, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, patchGenusShader, planFlowScene, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
+import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite, patchMultiScatterCache, genusEnvelope, genusLayerShape, patchGenusShader, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh } from './cloudGenusShaders';
+import { flowCamCellOffsetKm, flowCoverIn, genusCoverIn, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, planFlowScene, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';

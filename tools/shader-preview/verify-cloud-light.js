@@ -33,7 +33,9 @@ function build() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-light-v-'));
   const entry = path.join(work, 'runner.ts'), stub = path.join(work, 'rn-stub.js'), bundle = path.join(work, 'runner.cjs');
   fs.writeFileSync(stub, 'module.exports = { Platform: { OS: "web" }, Asset: { fromModule: () => ({ downloadAsync: async () => {} }) } };');
-  fs.writeFileSync(entry, `import * as G from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'))};
+  fs.writeFileSync(entry, `import * as G0 from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'))};
+    import * as GS from ${JSON.stringify(path.join(ROOT, 'src/engine/volumetric/cloudGenusShaders.ts'))};
+    const G = { ...G0, ...GS };
     (globalThis as any).__G = G;`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', '--loader:.png=empty',
     `--alias:react-native=${stub}`, `--alias:expo-asset=${stub}`, `--outfile=${bundle}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });

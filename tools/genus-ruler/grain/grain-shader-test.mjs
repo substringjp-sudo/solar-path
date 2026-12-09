@@ -143,7 +143,7 @@ const renderer: any = { getSize: (v: Vector2) => v.set(W, H), getDrawingBufferSi
 })().catch(e => { console.error('ERR', e && e.stack || e); process.exit(1); });
 `;
 const NEW_EXTRA = {
-  imports: `import * as G from '${ROOT}/src/engine/volumetric/cloudGenus';`,
+  imports: `import * as G0 from '${ROOT}/src/engine/volumetric/cloudGenus'; import * as GS from '${ROOT}/src/engine/volumetric/cloudGenusShaders'; const G: any = { ...G0, ...GS };`,
   body: `
   // inject(base): 측정 번들 글자에 주입 함수를 §8.2 순서로(erode → refine → sunLowpass → jitter; 그림자 패스는 erode 만, 페이드 없음).
   const base = JSON.parse(fs.readFileSync(cfg.baseFile, 'utf8')).runs['C0_low'];

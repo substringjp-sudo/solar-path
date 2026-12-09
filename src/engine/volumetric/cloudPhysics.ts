@@ -21,7 +21,7 @@
  *
  * 열역학 입력이 없으면 표준대기(지표 15 °C, 6.5 K/km)로 물러납니다.
  */
-import type { GenusKey } from './cloudGenus';
+import type { GenusKey } from './cloudGenusKey';
 import { clamp } from '../../utils/math';
 
 const G = 9.80665, RD = 287.05, CP = 1004.6, EPS = 0.622, RHO_W = 1000, RHO_I = 917;

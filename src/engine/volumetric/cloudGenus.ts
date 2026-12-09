@@ -29,7 +29,8 @@ import { mulberry32 as rng, smoothstep } from '../../utils/math';
  * 종류 기호(§126): cu 적운 · cg 웅대적운 · cb 적란운 탑 · cbanvil 적란운 모루(별도 층) · sc 층적운 · st 층운 ·
  * ns 난층운 · ac 고적운 · as 고층운 · ci 권운 · cs 권층운.
  */
-export type GenusKey = 'cu' | 'cg' | 'cb' | 'cbanvil' | 'sc' | 'st' | 'ns' | 'ac' | 'as' | 'ci' | 'cs';
+import type { GenusKey } from './cloudGenusKey';
+export type { GenusKey };
 
 /**
  * §130 흐름 모형 손잡이(FlowLayerParams)도 같은 opts 로 다닙니다 — 전부 숫자라 `VolumetricLayerInput.opts` 를 거쳐 날씨 캐시 키에
@@ -1647,76 +1648,6 @@ export async function makeGenusWeatherAsync(
   return tex;
 }
 
-import { deckWeight } from './cloudGenusShaders';
-
-// ── GLSL 셰이더 패치 및 유니폼 계층 (cloudGenusShaders.ts에서 re-export) ──
-export {
-  MULTI_SCATTER_ORIG,
-  MULTI_SCATTER_FAST,
-  patchMultiScatterCache,
-  GENUS_LIGHT_DECL,
-  SUN_MARCH_EARLY_TAU,
-  TAKRAM_LITE_EARLY_TAU,
-  deckWeight,
-  diffuseTransmission,
-  SUN_MARCH_FIRST_MAX_M,
-  sunMarchGrowth,
-  sunMarchFirstStep,
-  setGenusLight,
-  CLOUD_DEBUG_VIEW_COUNT,
-  setGenusDiff3D,
-  setGenusDebugView,
-  patchGenusShader,
-  setGenusFrame,
-  lastGenusDeckW,
-  setGenusUniforms,
-  injectGenusIce,
-  applyGenusFloors,
-  withDeferredVariantRefresh,
-  injectGenusSkeleton,
-  setGenusSkeleton,
-  setGenusPhysics,
-  setGenusLightFloors,
-  injectGenusDiffuse,
-  setGenusDiffuse,
-  genusEnvelope,
-  SHAPE_FLOOR,
-  genusLayerShape,
-  GRAIN_KNOBS_OFF,
-  GRAIN_CLOUD_WITNESS,
-  GRAIN_KNOB,
-  GRAIN_ERODE_ANCHOR,
-  injectGrainErode,
-  GRAIN_REFINE_INIT,
-  GRAIN_REFINE_GAP,
-  GRAIN_REFINE_EMPTY,
-  GRAIN_REFINE_HIT,
-  GRAIN_REFINE_CLOUD,
-  injectGrainRefine,
-  GRAIN_SUN_SHAPE,
-  GRAIN_SUN_SAMPLE,
-  GRAIN_SUN_END,
-  injectTakramSunLite,
-  setTakramSunLite,
-  injectGrainSunLowpass,
-  GRAIN_JITTER_ANCHOR,
-  injectGrainJitter,
-  setTsunShader,
-  setTsunUniforms,
-  setLightingFix,
-  setGrainKnobs,
-  SUN_BAKE_N,
-  SUN_BAKE_S,
-  SUN_BAKE_HALF_M,
-  SUN_BAKE_STEPS,
-  SUN_BAKE_LOCAL,
-  patchSunBake,
-  patchSunMarchLite,
-} from './cloudGenusShaders';
-export type {
-  GrainKnobs,
-  SunMarchVariant,
-} from './cloudGenusShaders';
 
 /** 시험용(맥북 네이티브 비교·폰 자가 점검): 판구름 원시장 S×S 를 JS 로 계산. */
 export function stratiformRawJs(S: number, tileKm: number, seed: number, L: GenusLayer): Float32Array {

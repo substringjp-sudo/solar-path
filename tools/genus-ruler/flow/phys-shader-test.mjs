@@ -29,7 +29,7 @@ import { PerspectiveCamera } from 'three';
 import { CloudsEffect } from '@takram/three-clouds';
 import { patchGenusShader as patchOld } from './old/cloudGenus';
 import { patchFlowShader as patchFlowOld } from './old/cloudFlowShader';
-import { patchGenusShader as patchNew, setGenusPhysics, setGenusLightFloors, applyGenusFloors, setGenusDiffuse, injectGenusDiffuse, setGenusSkeleton, injectGenusSkeleton } from '${SRC}/cloudGenus';
+import { patchGenusShader as patchNew, setGenusPhysics, setGenusLightFloors, applyGenusFloors, setGenusDiffuse, injectGenusDiffuse, setGenusSkeleton, injectGenusSkeleton } from '${SRC}/cloudGenusShaders';
 import { patchFlowShader as patchFlowNew } from '${SRC}/cloudFlowShader';
 type M = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
 const mk = () => { const c = new CloudsEffect(new PerspectiveCamera()); return [c.cloudsPass.currentMaterial, c.shadowPass.currentMaterial] as unknown as M[]; };

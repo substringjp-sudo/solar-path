@@ -91,6 +91,13 @@
 - **번들 평가는 시작 시간의 병목이 아님**: JS 번들 시작 0.18 s · 첫 마운트 0.27 s. `inlineRequires` · 아이콘 묶음은 번들 크기 · 다운로드에는 도움이 되나 시작 시간은 많아야 0.1 s 안팎 → 우선순위를 뒤로.
 - 의문(원인 미확인): ① 첫 화면 뒤 +9.35 s 에 `파동장` 네이티브 2.84 s · JS 2.75 s 멈춤(진행 중 표식 없음) ② `파동장` 네이티브 계산이 16~20 s 에 약 0.3 s 간격으로 되풀이(1회 7~30 ms, 가끔 JS 0.4~0.7 s 멈춤) — 의도된 갱신인지 불필요한 재굽기인지 확인 필요 ③ 시작 직후 볼륨 프레임 0.44~0.76 s.
 
+## 진행 — 순환 import 정리(⑨ ⑩) 2026-12-09
+- 순환 그룹 **7파일 타입 순환 + 값 · 타입 5그룹 → 0그룹**(`node tools/audit/graph.js` 의 CIRCULAR 0).
+- 방법은 한 가지: **정의를 import 없는 작은 파일로 옮기고, 옛 파일이 그대로 다시 내보낸다**(옛 import 경로 호환). `skySettingsTypes.ts`(`LayerState` · `SkySettings`) · `weather/terrainData.ts`(`TerrainData`) · `cloudPresets`(`LayerKey`) · `demTileCache`(`demTileUrl`) · `cloudGenusKey.ts`(`GenusKey`) · `primarySky` 는 핸들 타입을 정의 파일에서.
+- 예외 하나: `cloudGenus` 가 `cloudGenusShaders` 를 **다시 내보내던 것은 지움**(값 순환의 유일한 간선) — 가져다 쓰던 `volumetricScene` · `SkyScene3DTypes` 와 도구 스크립트 3개를 `cloudGenusShaders` 직접 import 로 바꿈. 앞으로 셰이더 함수는 `cloudGenusShaders` 에서 가져온다.
+- 효과: 지금은 동작 변화 0. `inlineRequires` 를 켤 때 모듈 평가 순서에 기대던 곳이 없어짐(① 선행 조건 충족).
+- 남은 구조 일: ⑧ 엔진 파일 이동(`components/SkyScene3D` 25개 → `engine/`) · ⑪ 폴더 이름 · ⑦ 거대 함수 분해 · ⑫ ⑬ 중복 · 죽은 export.
+
 ## 다시 돌리기
 `node tools/audit/graph.js`(고아 · 순환 · 팬인/아웃 · 레이어) · `ast.js`(긴 함수 · 중복 본문 · 미사용 export · 값 순환 — `unused.json` 을 만듦) · `dead.js`(진짜 죽은 export, `ast.js` 뒤에) · `misc.js`(고아 후보 참조 · 헬퍼 중복 · 미사용 의존성 · 큰 추적 파일) · `hygiene.js`(`any` · 로그 · 스토어 구독) · `giants.js`(거대 함수 내부) · `who.js`(진입점별 도달 모듈 · `graph.js` 뒤에) · `bundle-size.js`(번들 소스맵 귀속 — 먼저 `npx expo export:embed --platform android --dev false --entry-file index.js --bundle-output "$AUDIT_OUT/bundle.js" --sourcemap-output "$AUDIT_OUT/bundle.map" --bundle-encoding utf8 --assets-dest "$AUDIT_OUT/assets"`). 산출물 폴더는 `AUDIT_OUT`(기본: 임시 폴더 `solar-audit`). 모두 읽기 전용.
 

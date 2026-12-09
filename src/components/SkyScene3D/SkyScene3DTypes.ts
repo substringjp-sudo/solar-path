@@ -1,7 +1,7 @@
 /**
  * SkyScene3DTypes.ts — SkyScene3D의 공개 인터페이스, 기본 설정, 상수 및 구름 광학 주석 헬퍼.
  */
-import { lastGenusDeckW } from '../../engine/volumetric/cloudGenus';
+import { lastGenusDeckW } from '../../engine/volumetric/cloudGenusShaders';
 import type { PickedTarget, TargetPoint } from '../../utils/terrain/demPick';
 import type { HorizonProfile } from '../../utils/terrain/horizon';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
