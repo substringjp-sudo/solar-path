@@ -19,7 +19,7 @@
 - 실제 층적운 LWP 50~150 g/m² → τ 약 7~22.
 
 ## 코드
-`src/components/VolumetricProbe/cloudPhysics.ts`(layerPhysics · adiabaticLWC · effRadiusLiquid · GENUS_MICRO), `volumetricScene.ts`(physShape · PHYS_RENDER_KEEP · physRenderComp),
+`src/engine/volumetric/cloudPhysics.ts`(layerPhysics · adiabaticLWC · effRadiusLiquid · GENUS_MICRO), `volumetricScene.ts`(physShape · PHYS_RENDER_KEEP · physRenderComp),
 예보 층 두께는 `liveScene.ts`(예보 덱 두께 clamp 300~3000 m), 상태 줄은 `SkyScene3D.tsx`(layerOpticsNote).
 
 ## 측정 요령

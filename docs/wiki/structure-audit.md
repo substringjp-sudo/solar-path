@@ -113,6 +113,7 @@
 - ①~⑥ 적용 후 번들 크기 · 시작 시간 전후 비교.
 - ③ 결정(계정 · 신고 UI 를 되살릴지 접을지).
 - ⑪ 끝(같은 날): `utils`→`store` 역방향 import 2건(`teleport.ts` · `loadingProgress.ts`) 제거 — 타입은 utils 로, store 구독은 `hooks/useAppLoadingProgress.ts` 로. `src/utils` 에서 store 를 가져오는 곳 0.
+- ⑭ 끝(같은 날): `WORKSPACE_GUIDE.md` 새로 씀 · 위키 옛 경로 정리. ⑯ ② 끝: 추적 중 로그 · 산출물 4개 추적 해제. 남은 ⑯: `google-services.json`(ignore 인데 추적됨 — 빌드에 쓰는지 사용자 확인 필요) · 루트 `file:` 폴더(ignore 됨) · `scratch/`. ⑮ 스토어 `persist` `version`/`migrate` 는 저장 형식 변경이라 사용자 결정 후.
 
 ## 출처
 `tools/audit/*.js` 실행 결과(2026-12-08, 맥북). 포털 기능 삭제 커밋 `839619e`, 구조 리팩터 `05b3faf`, Expo 기본 `inlineRequires: false`(`@expo/metro-config` `ExpoMetroConfig.js`).

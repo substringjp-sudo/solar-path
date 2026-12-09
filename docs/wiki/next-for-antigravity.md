@@ -5,7 +5,7 @@
 ## 0. 원칙 (어기면 안 되는 것)
 - **기능을 끄거나 생략하지 않습니다.** 줄이는 것은 계산 위치(네이티브·스레드)와 순서, 캐시뿐입니다. 품질이 하한입니다.
 - **네이티브 결과는 JS 와 바이트가 같아야 합니다.** 새 커널마다 `tools/precompute/verify-*.js` 비교 도구를 만들고 다른 칸 0 을 확인합니다(예: `verify-stratiform.js`).
-- 시작 흐름은 `src/components/VolumetricProbe/volumetricScene.ts` 의 `ckpt(...)` · `perfMark(...)` 로 계측합니다. 로딩 로그는 개발 패널 **로딩 로그 복사**.
+- 시작 흐름은 `src/engine/volumetric/volumetricScene.ts` 의 `ckpt(...)` · `perfMark(...)` 로 계측합니다. 로딩 로그는 개발 패널 **로딩 로그 복사**.
 - 기준 점검: `npx tsc --noEmit -p .` 는 **17 오류가 기존 기준**(늘리지 말 것). `node tools/shader-preview/verify-cloud-light.js` 는 **25/26 통과**가 기준.
 - 빌드: `cd android && ./gradlew :app:packageRelease --rerun-tasks -q` (맥북). APK: `android/app/build/outputs/apk/release/app-release.apk`.
 

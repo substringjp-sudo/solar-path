@@ -19,8 +19,8 @@
 | 영역 | 위치 |
 |---|---|
 | 하늘 3D 장면 · 옵션 · 개발 패널 연결 | `src/components/SkyScene3D/SkyScene3D.tsx` |
-| 볼륨 구름 엔진 | `src/components/VolumetricProbe/` — [구름 배치](cloud-placement.md) · [모양](cloud-shape.md) · [빛](cloud-lighting.md) · [미세물리](cloud-microphysics.md) |
-| 예보 → 장면 입력 | `src/components/VolumetricProbe/liveScene.ts`, `src/utils/weather.ts`, `src/utils/macroField.ts` |
+| 볼륨 구름 엔진 | `src/engine/volumetric/` — [구름 배치](cloud-placement.md) · [모양](cloud-shape.md) · [빛](cloud-lighting.md) · [미세물리](cloud-microphysics.md) |
+| 예보 → 장면 입력 | `src/engine/volumetric/liveScene.ts`, `src/utils/weather/weather.ts`, `src/utils/weather/macroField.ts` |
 | 화면 · 탭 · 패널 | `src/components/SkyScreen/`, `src/components/AppHeader.tsx` |
 | 상태 저장 | `src/store/useCelestialStore.ts`(zustand persist — skySettings 는 저장 안 함) |
 | 디자인 토큰 | `src/theme/tokens.ts` — [화면 · 디자인](ui-ia.md) |

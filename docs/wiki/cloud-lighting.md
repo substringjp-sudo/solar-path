@@ -46,7 +46,7 @@
 - 해 쪽 걸음 합 = 꼭대기까지 거리(상대 오차 1e-9) — `verify-cloud-light.js`.
 
 ## 코드
-`src/components/VolumetricProbe/cloudGenus.ts`(GENUS_LIGHT_DECL · genusMarchSun · patchSunMarchLite · injectGenusDiffuse mode 4 · deckWeight · diffuseTransmission · sunMarchGrowth),
+`src/engine/volumetric/cloudGenus.ts`(GENUS_LIGHT_DECL · genusMarchSun · patchSunMarchLite · injectGenusDiffuse mode 4 · deckWeight · diffuseTransmission · sunMarchGrowth),
 `volumetricScene.ts`(applyCloudLight · setSunMaxM · physLight), `cloudDiffuse.ts`, `farSun.ts`, `lightingFix.ts`(§178).
 
 ## 결정과 이유
