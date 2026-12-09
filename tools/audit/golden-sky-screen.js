@@ -13,7 +13,8 @@
  */
 const path = require('path'), fs = require('fs'), http = require('http'), os = require('os');
 const REPO = path.resolve(__dirname, '../..');
-const GOLD = path.join(__dirname, 'golden-sky-screen.json');
+const REAL3D = process.argv.includes('--real3d');   // SkyScene3D 를 껍데기 대신 진짜로(GL 문맥만 없이) 올립니다
+const GOLD = path.join(__dirname, REAL3D ? 'golden-sky-scene3d.json' : 'golden-sky-screen.json');
 const bases = [REPO, process.env.PW_DIR, '/tmp/pw', '/tmp/gs'].filter(Boolean);
 function load(names) {
   for (const base of bases) for (const name of names) { try { return require(require.resolve(name, { paths: [base] })); } catch { /* 다음 */ } }
@@ -48,7 +49,7 @@ const stubPlugin = {
   setup(b) {
     b.onResolve({ filter: /^react-native$/ }, () => b.resolve('react-native-web', { resolveDir: REPO, kind: 'import-statement' }));
     b.onResolve({ filter: /^react-native\/Libraries\// }, () => ({ path: path.join(S, 'empty.js') }));
-    b.onResolve({ filter: /SkyScene3D\/SkyScene3D$/ }, () => ({ path: path.join(S, 'SkyScene3D.tsx') }));
+    if (!REAL3D) b.onResolve({ filter: /SkyScene3D\/SkyScene3D$/ }, () => ({ path: path.join(S, 'SkyScene3D.tsx') }));
     b.onResolve({ filter: /^@react-native-async-storage\/async-storage$/ }, () => ({ path: path.join(REPO, 'tools/genus-ruler/shape/async-storage-stub.js') }));
     b.onResolve({ filter: STUB_RE }, (a) => (/^react-native-web($|\/)/.test(a.path) ? undefined : { path: 'stub', namespace: 'sky-stub' }));
     b.onLoad({ filter: /.*/, namespace: 'sky-stub' }, () => {

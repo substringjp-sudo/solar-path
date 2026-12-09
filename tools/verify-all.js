@@ -26,7 +26,7 @@ const args = process.argv.slice(2);
 const withBundle = args.includes('--bundle');
 const filters = args.filter((a) => !a.startsWith('--'));
 
-const node = (script) => ({ cmd: process.execPath, args: [script] });
+const node = (script, ...extra) => ({ cmd: process.execPath, args: [script, ...extra] });
 const STEPS = [
   { name: 'tsc', ...{ cmd: 'npx', args: ['tsc', '--noEmit', '-p', '.'] } },
   { name: 'cloud-light', ...node('tools/shader-preview/verify-cloud-light.js') },
@@ -43,6 +43,7 @@ const STEPS = [
   { name: 'live-scene(golden)', ...node('tools/audit/golden-live-scene.js') },
   { name: 'composer(golden)', ...node('tools/audit/golden-composer.js') },
   { name: 'sky-screen(golden)', ...node('tools/audit/golden-sky-screen.js') },
+  { name: 'sky-scene3d(golden)', ...node('tools/audit/golden-sky-screen.js', '--real3d') },
 ];
 
 if (withBundle) {
