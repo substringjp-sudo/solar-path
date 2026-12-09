@@ -7,7 +7,7 @@ import { PressScale, Chip } from './ui';
 import { Segmented, ToggleSwitch } from './ui/SettingsKit';
 import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../utils/ui/notificationPlan';
 import { hasNotificationPermission } from '../utils/ui/notificationScheduler';
-import { PRIVACY_URL } from '../utils/accountDeletion';
+import { PRIVACY_URL } from '../config/links';
 import Constants from 'expo-constants';
 import { springTo, timeTo } from '../theme/motion';
 import { useThemeColors } from '../theme/useTheme';

@@ -17,10 +17,6 @@ import {
   findEntry, MAX_CACHE_ENTRIES, MAX_RING_ENTRIES, sameBucket,
   canaryPrint, canarySaysSkip, canaryIsUsable,
 } from '../utils/cachePolicy';
-import { auth, db, storage } from '../config/firebase';
-import { doc, collection, setDoc, deleteDoc, onSnapshot, writeBatch, updateDoc, deleteField } from 'firebase/firestore';
-import { ref, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
-import { User } from 'firebase/auth';
 import { TerrainData, fetchTerrainProfile, fetchDayWeatherRing, fetchWeatherCanary, primeRingCache, setRingPersister, setRingFallbackFinder } from '../utils/weather/weather';
 import { encryptData, decryptData } from '../utils/security';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -78,8 +74,6 @@ export interface CameraHudState {
   onToggleAlignMenu: () => void;
   onSwitchCamera: () => void;
 }
-
-const uploadTimers: { [photoId: string]: any } = {};
 
 const generateUniqueId = () => {
   return Math.random().toString(36).substring(2, 15) + '_' + Date.now().toString(36);
@@ -154,27 +148,6 @@ export interface MyPhoto {
   compare?: PhotoCompare;
 }
 
-export interface GlobalPhoto {
-  id: string;
-  latitude: number;
-  longitude: number;
-  imageUrl: string;
-  storagePath: string;
-  timestamp: number;
-  locationName: string;
-  userId: string;
-  userName: string;
-  landscapeScore?: number;
-  weatherScore?: number;
-  weatherInfo?: any;
-  simulationSample?: any;
-  simulationImageUrl?: string;
-  simulationStoragePath?: string;
-  deviceAzimuth?: number;
-  devicePitch?: number;
-  scheduledUploadTime?: number;
-}
-
 export interface SavedLocation {
   id: string;
   name: string;
@@ -196,14 +169,7 @@ interface CelestialState extends ClockState {
   userRotation: number;
   isGyroEnabled: boolean;
   savedLocations: SavedLocation[];
-  currentUser: User | null;
   myPhotos: MyPhoto[];
-  globalPhotos: GlobalPhoto[];
-  /** 사용자 제작 콘텐츠 안전(Play 정책, 출시 점검 2026-09-30): 신고로 가린 사진 · 차단한 사용자 */
-  hiddenPhotoIds: string[];
-  blockedUserIds: string[];
-  hidePhoto: (photoId: string) => void;
-  blockUser: (userId: string) => void;
   locationPermission: string | null;
   cameraPermission: string | null;
   mediaPermission: string | null;
@@ -305,8 +271,6 @@ interface CelestialState extends ClockState {
   resetRotation: () => void;
   addSavedLocation: (name: string, latitude: number, longitude: number, terrainData?: TerrainData) => Promise<void>;
   removeSavedLocation: (id: string) => Promise<void>;
-  setCurrentUser: (user: User | null) => Promise<void>;
-  syncSavedLocations: () => () => void;
   addMyPhoto: (
     imageUrl: string, 
     latitude: number, 
@@ -320,11 +284,9 @@ interface CelestialState extends ClockState {
     photoId?: string
   ) => Promise<void>;
   removeMyPhoto: (id: string) => Promise<void>;
-  togglePhotoVisibility: (id: string, isPublic: boolean) => Promise<void>;
   setPhotoFeedback: (photoId: string, feedback: 'good' | 'bad' | null) => Promise<void>;
   /** 구름 양 · 색 피드백을 합쳐 저장합니다(같은 칩을 다시 누르면 꺼짐). */
   setPhotoCompare: (photoId: string, next: PhotoCompare) => Promise<void>;
-  syncMyPhotos: () => () => void;
   
   uploadAndPostPhoto: (
     localUri: string, 
@@ -339,8 +301,6 @@ interface CelestialState extends ClockState {
     deviceAzimuth?: number,
     devicePitch?: number
   ) => Promise<string>;
-  syncGlobalPhotos: () => () => void;
-  removeGlobalPhoto: (id: string) => Promise<void>;
   checkPermissions: () => Promise<void>;
   requestLocationPermission: () => Promise<void>;
   requestCameraPermission: () => Promise<void>;
@@ -368,7 +328,6 @@ interface CelestialState extends ClockState {
   setNotifPref: <K extends keyof NotifPrefs>(key: K, value: NotifPrefs[K]) => void;
   setAppReady: (ready: boolean) => void;
   preloadInitialData: () => Promise<void>;
-  initializePendingUploads: () => void;
   isGestureBlocked: boolean;
   setGestureBlocked: (blocked: boolean) => void;
   teleportTarget: TeleportTarget | null;
@@ -425,19 +384,7 @@ export const useCelestialStore = create<CelestialState>()(
       userRotation: 0,
       isGyroEnabled: false,
       savedLocations: [],
-      currentUser: null,
       myPhotos: [],
-      globalPhotos: [],
-      hiddenPhotoIds: [],
-      blockedUserIds: [],
-      hidePhoto: (photoId) => set((st) => ({
-        hiddenPhotoIds: st.hiddenPhotoIds.includes(photoId) ? st.hiddenPhotoIds : [...st.hiddenPhotoIds, photoId],
-        globalPhotos: st.globalPhotos.filter((p) => p.id !== photoId),
-      })),
-      blockUser: (userId) => set((st) => ({
-        blockedUserIds: st.blockedUserIds.includes(userId) ? st.blockedUserIds : [...st.blockedUserIds, userId],
-        globalPhotos: st.globalPhotos.filter((p) => p.userId !== userId),
-      })),
       locationPermission: null,
       cameraPermission: 'undetermined',
       mediaPermission: 'undetermined',
@@ -608,12 +555,6 @@ export const useCelestialStore = create<CelestialState>()(
           savedLocations: state.savedLocations.filter(loc => loc.id !== id)
         }));
       },
-      setCurrentUser: async (user) => {
-        set({ currentUser: user });
-      },
-      syncSavedLocations: () => {
-        return () => {};
-      },
       addMyPhoto: async (
         imageUrl, 
         latitude, 
@@ -647,18 +588,9 @@ export const useCelestialStore = create<CelestialState>()(
         }));
       },
       removeMyPhoto: async (id) => {
-        if (uploadTimers[id]) {
-          clearTimeout(uploadTimers[id]);
-          delete uploadTimers[id];
-        }
-
         set((state) => ({
           myPhotos: state.myPhotos.filter((p) => p.id !== id),
-          globalPhotos: state.globalPhotos.filter((p) => p.id !== id)
         }));
-      },
-      syncMyPhotos: () => {
-        return () => {};
       },
       uploadAndPostPhoto: async (
         localUri: string, 
@@ -700,163 +632,17 @@ export const useCelestialStore = create<CelestialState>()(
 
         return finalLocationName;
       },
-      togglePhotoVisibility: async (photoId: string, isPublic: boolean) => {
-        const user = get().currentUser || auth.currentUser;
-        // 1. 로컬 상태 갱신
-        set((state) => ({
-          myPhotos: state.myPhotos.map(p => p.id === photoId ? { ...p, isPublic } : p),
-        }));
-
-        // 2. Firestore 동기화
-        if (user) {
-          try {
-            const userPhotoRef = doc(db, `users/${user.uid}/photos`, photoId);
-            await updateDoc(userPhotoRef, { isPublic });
-          } catch (err) {
-            console.warn('[togglePhotoVisibility] Firestore update failed:', err);
-          }
-        }
-      },
       setPhotoFeedback: async (photoId: string, feedback: 'good' | 'bad' | null) => {
-        const user = get().currentUser || auth.currentUser;
         set((state) => ({
           myPhotos: state.myPhotos.map(p => p.id === photoId ? { ...p, userFeedback: feedback } : p),
         }));
-
-        if (user) {
-          try {
-            const userPhotoRef = doc(db, `users/${user.uid}/photos`, photoId);
-            await updateDoc(userPhotoRef, { userFeedback: feedback });
-          } catch (err) {
-            console.warn('[setPhotoFeedback] Firestore update failed:', err);
-          }
-        }
       },
       setPhotoCompare: async (photoId: string, next: PhotoCompare) => {
-        const user = get().currentUser || auth.currentUser;
         const prev = get().myPhotos.find(p => p.id === photoId)?.compare;
         const merged = mergeCompare(prev, next);
         set((state) => ({
           myPhotos: state.myPhotos.map(p => p.id === photoId ? { ...p, compare: merged } : p),
         }));
-        if (user) {
-          try {
-            const userPhotoRef = doc(db, `users/${user.uid}/photos`, photoId);
-            await updateDoc(userPhotoRef, { compare: merged });
-          } catch (err) {
-            console.warn('[setPhotoCompare] Firestore update failed:', err);
-          }
-        }
-      },
-      publishGlobalPhoto: async (photoId: string) => {
-        const user = get().currentUser || auth.currentUser;
-        if (!user) return;
-
-        // 로컬 리스트에서 업로드 완료된 CDN url 정보를 가져옴
-        const photo = get().myPhotos.find(p => p.id === photoId);
-        if (!photo) return;
-
-        try {
-          const ext = photo.imageUrl?.split('?')[0].split('.').pop() || 'jpg';
-          const storagePath = `photos/${user.uid}/${photo.id}.${ext}`;
-          let simulationStoragePath = '';
-          if (photo.simulationImageUrl) {
-            simulationStoragePath = `photos/${user.uid}/${photo.id}_sim.jpg`;
-          }
-
-          // A. global_photos 에 기재하여 전역 공개
-          // 이메일 앞부분을 공개 이름으로 쓰지 않습니다 — 전역 갤러리는 누구나 읽습니다(출시 점검 2026-09-30).
-        const userName = user.displayName || 'Anonymous';
-          const globalPhoto: GlobalPhoto = {
-            id: photo.id,
-            latitude: Number(photo.latitude.toFixed(2)),
-            longitude: Number(photo.longitude.toFixed(2)),
-            imageUrl: photo.imageUrl,
-            storagePath,
-            timestamp: photo.timestamp,
-            locationName: photo.locationName,
-            userId: user.uid,
-            userName,
-            landscapeScore: photo.landscapeScore,
-            weatherScore: photo.weatherScore,
-            weatherInfo: photo.weatherInfo,
-            simulationSample: photo.simulationSample,
-            simulationImageUrl: photo.simulationImageUrl,
-            simulationStoragePath,
-            deviceAzimuth: photo.deviceAzimuth,
-            devicePitch: photo.devicePitch
-          };
-
-          const cleanedGlobal = Object.entries(globalPhoto).reduce((acc, [key, val]) => {
-            if (val !== undefined) acc[key] = val;
-            return acc;
-          }, {} as any);
-
-          const globalDocRef = doc(db, 'global_photos', photo.id);
-          await setDoc(globalDocRef, cleanedGlobal);
-
-          // B. 내 개인 Firestore 사진에서도 scheduledUploadTime을 지움
-          const personalDocRef = doc(db, `users/${user.uid}/photos`, photo.id);
-          await updateDoc(personalDocRef, {
-            scheduledUploadTime: deleteField()
-          });
-
-          // C. 로컬 상태에서도 scheduledUploadTime을 제거하여 공개 대기 종료
-          set((state) => ({
-            myPhotos: state.myPhotos.map(p => 
-              p.id === photo.id 
-                ? { ...p, scheduledUploadTime: undefined }
-                : p
-            )
-          }));
-
-          delete uploadTimers[photo.id];
-          if (__DEV__) console.log(`[Pending Publish] Successfully published global photo ${photo.id}`);
-        } catch (err) {
-          console.error(`[Pending Publish] Failed to publish global photo ${photo.id}:`, err);
-        }
-      },
-      initializePendingUploads: () => {
-        // Instant upload with server-side scheduledUploadTime requires no client timers
-      },
-      syncGlobalPhotos: () => {
-        return () => {};
-      },
-      removeGlobalPhoto: async (id: string) => {
-        const user = get().currentUser || auth.currentUser;
-        if (!user) return;
-        
-        // Find photo metadata to get the storage path
-        const photo = get().globalPhotos.find(p => p.id === id);
-        
-        try {
-          // 1. Delete the actual image file from Firebase Storage first
-          if (photo && photo.storagePath) {
-            const fileRef = ref(storage, photo.storagePath);
-            await deleteObject(fileRef);
-          }
-
-          // Delete simulation image if it exists
-          if (photo && photo.simulationStoragePath) {
-            try {
-              const simFileRef = ref(storage, photo.simulationStoragePath);
-              await deleteObject(simFileRef);
-            } catch (simDelErr) {
-              console.warn('Failed to delete simulation image from storage:', simDelErr);
-            }
-          }
-
-          // 2. Delete Firestore document after storage file is successfully deleted
-          const docRef = doc(db, 'global_photos', id);
-          await deleteDoc(docRef);
-
-          // 3. Delete local user photo document as well to sync
-          const myPhotoDocRef = doc(db, `users/${user.uid}/photos`, id);
-          await deleteDoc(myPhotoDocRef).catch(e => console.warn('Failed to delete local copy:', e));
-        } catch (err) {
-          console.warn('Failed to remove global photo:', err);
-          Alert.alert('Error', 'Failed to delete photo from storage. Database document preserved.');
-        }
       },
       checkPermissions: async () => {
         try {
@@ -1279,8 +1065,6 @@ export const useCelestialStore = create<CelestialState>()(
         savedScenes: state.savedScenes,
         sampleScenesSeeded: state.sampleScenesSeeded,
         seenHints: state.seenHints,
-        hiddenPhotoIds: state.hiddenPhotoIds,
-        blockedUserIds: state.blockedUserIds,
       }),
     }
   )

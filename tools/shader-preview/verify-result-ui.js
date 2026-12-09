@@ -1,5 +1,6 @@
 /**
- * **촬영 결과 비교 화면의 이음새(소스 검사)** — `ResultCompare` · `imageZones` · `SunCamera` · `PostDetailModal`. 브라우저 · 네트워크 불필요.
+ * **촬영 결과 비교 화면의 이음새(소스 검사)** — `ResultCompare` · `imageZones` · `SunCamera`. 브라우저 · 네트워크 불필요.
+ * 2026-12-09: 포털 잔재 정리로 사진 상세(`PostDetailModal`)를 지워, 아래 6 번과 7 번의 상세 쪽 판정은 뺐다(되살릴 때 커밋 `839619e` 이전 기록 참고).
  * 계산은 `verify-result-compare.js` 가 잰다. 카메라와 Skia 는 실기기에서만 돌아 여기서는 연결이 끊기지 않았는지만 본다.
  *
  * ## ⚠ 재기 전에 정한 기준 (2026-11-20)
@@ -27,7 +28,6 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
 const rc = read('src', 'components', 'ResultCompare.tsx');
 const iz = read('src', 'utils', 'photo', 'imageZones.ts');
 const cam = read('src', 'components', 'SunCamera.tsx');
-const modal = read('src', 'components', 'PostDetailModal.tsx');
 
 console.log('[1] 방식 셋');
 ok(/COMPARE_MODES: readonly CompareMode\[\] = \['split', 'overlay', 'stack'\];/.test(rc) && /useState<CompareMode>\('split'\)/.test(rc), '반씩 · 겹침 · 위아래, 처음은 반씩');
@@ -48,12 +48,8 @@ console.log('\n[5] 촬영 직후 화면');
 ok(/<ResultCompare\s+language=\{language\}\s+photoUri=\{previewUri\}\s+simUri=\{simPreviewUri\}/.test(cam) && /forecast=\{forecastLine\(/.test(cam), 'ResultCompare 에 사진 · 예측 · 예보 한 줄');
 ok(/simNotReady/.test(cam.slice(cam.indexOf('<ResultCompare'), cam.indexOf('<ResultCompare') + 1800)) && /simPreviewError/.test(cam.slice(cam.indexOf('<ResultCompare'), cam.indexOf('<ResultCompare') + 1800)) && /GL \{simBufferMean\.toFixed\(0\)\}/.test(cam), '예측이 없을 때 안내와 GL 표식이 남아 있다');
 
-console.log('\n[6] 사진 상세');
-ok(/return pu && su \? <ResultCompare language=\{language\} photoUri=\{pu\} simUri=\{su\} sunXY=\{sunXY\}(?:\s+onOpenCalc=\{openCalcAt\})? \/> : null;/.test(modal) && /return photoUri && !hasSim \? \(/.test(modal) && /return simUri && !hasPhoto \? \(/.test(modal), '둘 다 있으면 ResultCompare, 사진만 · 예측만이면 낱장 그림');
-
 console.log('\n[7] 해 근처 연결');
-ok(/setCapturedSunXY\(visionSensor\s+\? sunFractionInPhoto\(currentSunPos\.azimuth, currentSunPos\.altitude, visionSensor, measuredHfov \?\? DEFAULT_SENSOR_SHORT_FOV_DEG, currentMagnification\)\s+: null\);/.test(cam) && /sunXY=\{capturedSunXY\}/.test(cam) && /cameraSimState, measuredHfov, currentMagnification\]\);/.test(cam), '촬영 직후: 자세가 있으면 해 자리를 구해 ResultCompare 에 넘기고, 의존 목록에 화각 · 배율');
-ok(/typeof photo\.deviceAzimuth === 'number' && typeof photo\.devicePitch === 'number' && smp\s+\? sunFractionInPhoto\(smp\.sunAzimuth, smp\.sunAltitude, \{ yawDeg: photo\.deviceAzimuth, pitchDeg: photo\.devicePitch, rollDeg: 0 \}, DEFAULT_SENSOR_SHORT_FOV_DEG, 1\)\s+: null;/.test(modal) && /sunXY=\{sunXY\}/.test(modal), '사진 상세: 방위 · 앙각이 숫자이고 예측 표본이 있을 때만(배율 1 · 롤 0)');
+ok(/setCapturedSunXY\(visionSensor\s+\? sunFractionInPhoto\(currentSunPos\.azimuth, currentSunPos\.altitude, visionSensor, measuredHfov \?\? DEFAULT_SENSOR_SHORT_FOV_DEG, currentMagnification\)\s+: null\);/.test(cam) && /sunXY=\{capturedSunXY\}/.test(cam) && /cameraSimState, measuredHfov, currentMagnification[,\]]/.test(cam), '촬영 직후: 자세가 있으면 해 자리를 구해 ResultCompare 에 넘기고, 의존 목록에 화각 · 배율');
 
 console.log(fail ? `\n실패 있음 — pass ${pass} / fail ${fail}` : `\n모두 통과 — pass ${pass} / fail ${fail}`);
 process.exit(fail ? 1 : 0);

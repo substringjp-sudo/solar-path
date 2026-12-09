@@ -37,9 +37,7 @@ interface TabNavigatorProps {
   setCurrentTime: (time: Date) => void;
   isTimeMachineEnabled: boolean;
   setTimeMachineEnabled: (enabled: boolean) => void;
-  globalPhotos: any[];
   myPhotos: any[];
-  removeGlobalPhoto: (id: string) => Promise<void>;
   setMapVisible: (visible: boolean) => void;
   onCameraPress?: () => void;
   /** 하단 막대의 날짜 글자를 누르면 여는 달력 창 */
@@ -59,9 +57,7 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
   setCurrentTime,
   isTimeMachineEnabled,
   setTimeMachineEnabled,
-  globalPhotos,
   myPhotos,
-  removeGlobalPhoto,
   setMapVisible,
   onCameraPress,
   onOpenDatePicker,

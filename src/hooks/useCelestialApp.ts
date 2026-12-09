@@ -306,9 +306,7 @@ export function useCelestialApp() {
   const isGyroEnabled = useCelestialStore(s => s.isGyroEnabled);
   const errorMsg = useCelestialStore(s => s.errorMsg);
   const savedLocations = useCelestialStore(s => s.savedLocations);
-  const currentUser = useCelestialStore(s => s.currentUser);
   const myPhotos = useCelestialStore(s => s.myPhotos);
-  const globalPhotos = useCelestialStore(s => s.globalPhotos);
   const locationPermission = useCelestialStore(s => s.locationPermission);
   const cameraPermission = useCelestialStore(s => s.cameraPermission);
   const isSimulationLoading = useCelestialStore(s => s.isSimulationLoading);
@@ -327,15 +325,9 @@ export function useCelestialApp() {
   const pinTime = useCelestialStore(s => s.pinTime);
   const addSavedLocation = useCelestialStore(s => s.addSavedLocation);
   const removeSavedLocation = useCelestialStore(s => s.removeSavedLocation);
-  const setCurrentUser = useCelestialStore(s => s.setCurrentUser);
-  const syncSavedLocations = useCelestialStore(s => s.syncSavedLocations);
   const addMyPhoto = useCelestialStore(s => s.addMyPhoto);
   const removeMyPhoto = useCelestialStore(s => s.removeMyPhoto);
-  const syncMyPhotos = useCelestialStore(s => s.syncMyPhotos);
   const uploadAndPostPhoto = useCelestialStore(s => s.uploadAndPostPhoto);
-  const syncGlobalPhotos = useCelestialStore(s => s.syncGlobalPhotos);
-  const removeGlobalPhoto = useCelestialStore(s => s.removeGlobalPhoto);
-  const initializePendingUploads = useCelestialStore(s => s.initializePendingUploads);
   const checkPermissions = useCelestialStore(s => s.checkPermissions);
   const requestLocationPermission = useCelestialStore(s => s.requestLocationPermission);
   const requestCameraPermission = useCelestialStore(s => s.requestCameraPermission);
@@ -374,10 +366,8 @@ export function useCelestialApp() {
       setActiveTabState(startTab);
       const toIdx = tabOrder.indexOf(startTab);
       contentTranslateX.setValue(-Math.max(0, toIdx) * width);
-      // 지연 업로드 대기 큐 복구 및 스케줄링 실행
-      initializePendingUploads();
     }
-  }, [isAppReady, initialTab, width, initializePendingUploads]);
+  }, [isAppReady, initialTab, width]);
 
   const setActiveTab = (tab: AppTab) => {
     if (tab !== prevTabRef.current) perfAction(`화면:탭 ${prevTabRef.current}→${tab}`);
@@ -1015,7 +1005,6 @@ export function useCelestialApp() {
     isGyroEnabled,
     errorMsg,
     savedLocations,
-    currentUser,
     setCurrentTime,
     setLocation,
     setTimeMachineEnabled,
@@ -1029,9 +1018,7 @@ export function useCelestialApp() {
     myPhotos,
     addMyPhoto,
     removeMyPhoto,
-    globalPhotos,
     uploadAndPostPhoto,
-    removeGlobalPhoto,
     locationPermission,
     cameraPermission,
     isSimulationLoading,

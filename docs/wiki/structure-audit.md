@@ -68,6 +68,15 @@
 - **남은 실패 1건은 실제 코드 변경**: `verify-cloud-light` "노을색은 직사광 몫에만" — 커밋 `23a04ff`(제목은 cityTimeScale 분리 리팩터)가 `gWarmChroma`(노을색을 직사광 몫에만 곱하는 보정)와 함께 `649d1da` 의 역광 감쇠(`gDiff3DBack` · `gDiffBacklit`) · 세로 주변광(`gVertAmb`)을 지움. → **2026-12-09 해결**: 의도된 변경(노을색은 계산으로만)으로 확인하고 판정을 바꿈([구름 빛](cloud-lighting.md)).
 - 기준값(커밋 `cd7c05c` 기준): Android 번들 12.61 MB(소스맵 귀속 11.45 MiB — 자체 코드 3.51 · `lucide-react-native` 1.19 · `three` 1.05 · `react-native` 0.66 · `expo-2d-context` 0.66 · `react-native-reanimated` 0.65 · `text-encoding` 0.52 · Firebase 계열 0.63). 폰 시작 시간 기준값은 이 커밋 이후 빌드의 로딩 로그로 받을 것(대기).
 
+## 진행 — 포털 잔재 정리(③) 2026-12-09
+사용자 결정: 포털 정리, 필요하면 나중에 다시 추가(삭제 커밋 `839619e` · 이번 정리 커밋이 git 기록에 남아 있음).
+- 지운 것: 소스 7개(`PostDetailModal` · `SettingsAccountSection` · `CompareChips` · `reportContent` · `snsShare` · `accountDeletion` · `config/firebase.ts`), 의존성 `firebase`(pnpm), 서버 쪽 `functions/` · `firestore.rules` · `storage.rules`, `eas.json` 의 `EXPO_PUBLIC_FIREBASE_*` 환경 변수(구글 지도 키는 그대로).
+- 스토어: Firebase import · `GlobalPhoto` · `currentUser` · `globalPhotos` · 신고 · 차단 상태와 빈 동기화 함수들 · `togglePhotoVisibility` · `publishGlobalPhoto` · `removeGlobalPhoto` · `initializePendingUploads` · `uploadTimers` 삭제. `setPhotoFeedback` · `setPhotoCompare` 는 로컬 저장만 남김. `useCelestialApp` · `App` · `TabNavigator` 의 `globalPhotos` · `removeGlobalPhoto` 전달도 삭제.
+- 남긴 것: 설정 창의 개인정보 링크(`PRIVACY_URL` → `config/links.ts`), `firebase.json` 의 **hosting**(`public/` — 개인정보 · 계정 삭제 안내 페이지), `.firebaserc`, `google-services.json` + Gradle 플러그인(Firebase App Distribution 배포용으로 보여 건드리지 않음).
+- 판정: `verify-record-ui`(칩 · 상세 판정 삭제, 저장소 판정은 서버 쓰기 없음으로) · `verify-result-ui`(상세 판정 삭제, 의존 목록 정규식은 낡아 있던 것을 현재 모양에 맞춤).
+- 결과: `tsc` 0 오류 · `npm run verify --bundle` 13/13 · Android 번들 **12.62 → 11.78 MB**(−0.84 MB).
+- 남은 것: `i18n.ts` 의 계정 · 신고 문구와 `SettingsModal.styles.ts` 의 계정 스타일(쓰이지 않음, 그대로 둠), `useCelestialApp` 반환 멤버 수 줄이기, 스토어 `persist` 의 옛 키(`hiddenPhotoIds` 등)는 이전 설치에 남아 있어도 해가 없음.
+
 ## 다시 돌리기
 `node tools/audit/graph.js`(고아 · 순환 · 팬인/아웃 · 레이어) · `ast.js`(긴 함수 · 중복 본문 · 미사용 export · 값 순환 — `unused.json` 을 만듦) · `dead.js`(진짜 죽은 export, `ast.js` 뒤에) · `misc.js`(고아 후보 참조 · 헬퍼 중복 · 미사용 의존성 · 큰 추적 파일) · `hygiene.js`(`any` · 로그 · 스토어 구독) · `giants.js`(거대 함수 내부) · `who.js`(진입점별 도달 모듈 · `graph.js` 뒤에) · `bundle-size.js`(번들 소스맵 귀속 — 먼저 `npx expo export:embed --platform android --dev false --entry-file index.js --bundle-output "$AUDIT_OUT/bundle.js" --sourcemap-output "$AUDIT_OUT/bundle.map" --bundle-encoding utf8 --assets-dest "$AUDIT_OUT/assets"`). 산출물 폴더는 `AUDIT_OUT`(기본: 임시 폴더 `solar-audit`). 모두 읽기 전용.
 

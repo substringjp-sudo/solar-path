@@ -111,8 +111,6 @@ function AppContent() {
     removeSavedLocation,
     addSavedLocation,
     myPhotos,
-    globalPhotos,
-    removeGlobalPhoto,
     
     isDay,
     events,
@@ -350,9 +348,7 @@ function AppContent() {
           setCurrentTime={handleTimeChange}
           isTimeMachineEnabled={isTimeMachineEnabled}
           setTimeMachineEnabled={handleToggleTimeMachine}
-          globalPhotos={globalPhotos}
           myPhotos={myPhotos}
-          removeGlobalPhoto={removeGlobalPhoto}
           setMapVisible={setMapVisible}
           onCameraPress={() => {
             setActiveTab('sky');

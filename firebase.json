@@ -1,20 +1,4 @@
 {
-  "firestore": [
-    {
-      "database": "(default)",
-      "rules": "firestore.rules"
-    },
-    {
-      "database": "beforeglow",
-      "rules": "firestore.rules"
-    }
-  ],
-  "storage": {
-    "rules": "storage.rules"
-  },
-  "functions": {
-    "source": "functions"
-  },
   "hosting": {
     "target": "beforeglow",
     "public": "public",
