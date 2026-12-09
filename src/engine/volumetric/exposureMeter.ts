@@ -129,6 +129,16 @@ const FRAG_HDR = [
   '}',
 ].join('\n');
 
+/**
+ * 느린 읽기 뒤로 미루기(앱 전용, 기본 꺼짐 — 하네스 · 판정은 프레임 간격이 결정적이어야 해서 켜지 않음).
+ * expo-gl 의 동기 읽기는 GL 스레드에 쌓인 일이 끝나길 기다려서(비동기 읽기 · fenceSync 미지원), 두 번째 GL 문맥(지구본)이나
+ * 첫 프레임 컴파일이 GPU 를 잡고 있으면 한 번에 100~350 ms 씩 JS 를 막습니다. 읽는 값은 느리게 변하는 화면 평균이라,
+ * 한 번 느렸으면(`SLOW_READ_MS` 넘게) 걸린 시간의 `HOLD_K` 배(최대 `MAX_HOLD_MS`)만큼 다음 측광을 미룹니다 — GPU 가 한가하면 늘 하던 대로.
+ */
+let adaptiveRead = false;
+export function setExposureMeterAdaptive(on: boolean): void { adaptiveRead = on; }
+const SLOW_READ_MS = 40, HOLD_K = 4, MAX_HOLD_MS = 2000;
+
 export interface ExposureMeter {
   /** 지난 프레임에 그려 둔 16×16 줄이기 결과만 읽습니다(`composer.render` 앞에 호출해 현재 프레임 GPU 패스 대기를 피함). */
   readPending(renderer: WebGLRenderer): void;
@@ -155,17 +165,23 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
   const scene = new Scene(); scene.add(quad);
   const cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const buf = new Uint8Array(METER_N * METER_N * 4);
-  let frame = 0, drawn = false, lum: number | null = null, fresh = false;
+  let frame = 0, drawn = false, lum: number | null = null, fresh = false, holdUntil = 0;
   const readPending = (renderer: WebGLRenderer) => {
     // 지난 프레임에 그려 둔 16×16 을 이번 프레임 처음에 읽습니다(동기 읽기이지만 GPU 가 이미 끝낸 뒤라 멈춤이 거의 없음).
     // 비동기 읽기(readRenderTargetPixelsAsync)는 맥북 Chrome(ANGLE Metal)에서 0 만 돌려줘 쓰지 않습니다.
     if (!drawn) return;
+    const t0 = adaptiveRead ? Date.now() : 0;
     renderer.readRenderTargetPixels(rt, 0, 0, METER_N, METER_N, buf);
+    if (adaptiveRead) {
+      const cost = Date.now() - t0;
+      if (cost > SLOW_READ_MS) holdUntil = t0 + cost + Math.min(MAX_HOLD_MS, cost * HOLD_K);
+    }
     drawn = false;
     lum = mode === 'hdr' ? hdrLumOf(buf) : meterLumOf(buf);
     fresh = true;
   };
   const capture = (renderer: WebGLRenderer, src: Texture, everyOverride?: number) => {
+    if (adaptiveRead && holdUntil && Date.now() < holdUntil) return;
     const step = Math.max(1, everyOverride ?? every);
     if ((frame++ % step) !== 0) return;
     const prevT = renderer.getRenderTarget(), prevAuto = renderer.autoClear;
@@ -184,7 +200,7 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
     },
     lastLum: () => lum,
     takeFresh: () => { const f = fresh; fresh = false; return f; },
-    reset() { lum = null; fresh = false; drawn = false; },
+    reset() { lum = null; fresh = false; drawn = false; holdUntil = 0; },
     dispose() { rt.dispose(); mat.dispose(); (quad.geometry as PlaneGeometry).dispose(); },
   };
 }

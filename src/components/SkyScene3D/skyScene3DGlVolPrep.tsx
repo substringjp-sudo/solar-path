@@ -13,6 +13,7 @@ import { getPrehydratedCityLightField } from '../../utils/buildings/cityLightMap
 import type { VolumetricOptions, VolumetricScene } from '../../engine/volumetric/volumetricScene';
 import { createResolutionGovernor, volumetricStats } from '../../utils/perf/volumetricGovernor';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { setExposureMeterAdaptive } from '../../engine/volumetric/exposureMeter';
 import { setSceneExportProvider } from '../../engine/volumetric/sceneExport';
 import { CLOUD_DIFFUSE_3D_APP } from './SkyScene3DTypes';
 import { buildDayPrewarmBuckets, nextPrewarmBucket } from '../../utils/time/sliderSettle';
@@ -163,6 +164,8 @@ export function glStage2(k: GK2) {
       const volInitOpts = buildVolInitOpts(s);
       maybePrewarmVolumetricBake(mod, volInitOpts, isLowSpecInit);
       const harnessVolOpts = (globalThis as unknown as { __volCreateOpts?: (r: THREE.WebGLRenderer) => Promise<Record<string, unknown>> }).__volCreateOpts;
+      // 앱에서만: 느린 동기 읽기(expo-gl) 뒤로 측광을 미룸. 하네스(`__volCreateOpts` 가 있는 경우)는 프레임 간격이 결정적이도록 끔.
+      setExposureMeterAdaptive(!harnessVolOpts);
       (harnessVolOpts ? harnessVolOpts(renderer as unknown as THREE.WebGLRenderer) : Promise.resolve({}))
         .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, {
           ...volInitOpts,
