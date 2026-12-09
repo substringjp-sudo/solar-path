@@ -1,0 +1,664 @@
+/**
+ * skyScene3DEffects.tsx — SkyScene3D 의 한 덩어리: 눈 · DEM · 건물 효과와 지도 · 지구본 겹침 계산.
+ *
+ * SkyScene3D.tsx 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 효과 · 훅 호출 순서는 원래와 같고, 앞 단계의 이름은 인자 `c` 로 받고
+ * 뒤 단계가 쓸 이름은 돌려줍니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js --real3d (GL 그리기 경로는 못 봄 — tsc 와 글자 그대로 옮김이 보증).
+ */
+import { useRef, useCallback, useEffect, useState, useMemo } from 'react';
+import { loadTextureAsync } from 'expo-three';
+import * as THREE from 'three';
+import { localOffsetM } from '../../utils/terrain/geoMove';
+import { blockCovers, denseRadiusM, moveObserver } from '../../utils/terrain/demGeometry';
+import { flattenDemForBuildingsAsync, mergeBuildings } from '../../engine/scene/SkyScene3DHelpers';
+import { createTerrainBands, setGroundHorizon, disposeTerrainRing, disposeGroundPlane, disposeCompassGroup } from '../../engine/scene/TerrainRing';
+import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
+import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
+import { loadDemPatch, clearDemCache } from '../../utils/terrain/demTiles';
+import { FIELD_FAR_M } from '../../engine/scene/TerrainField';
+import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
+import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
+import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
+import { SEA_MASK_RADIUS_M } from '../../engine/scene/SeaPlane';
+import { assignLayer, LAYER_MID } from '../../engine/scene/SceneComposer';
+import { globeRadiusForDelta, deltaForGlobeRadius } from '../../utils/terrain/mapProjection';
+import { P_MAP_MOUNT, P_HANDOFF, P_MAX, lonDeltaForProgress, progressForLonDelta } from '../../utils/navigation/zoomContinuum';
+import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
+import { sameBucket } from '../../utils/weather/weatherCacheKey';
+import type { C4 } from './skyScene3DContext';
+
+export function useSky3D4(c: C4) {
+  const { sceneRef, sim, location, bandCenterRef, terrainBandsRef, waterMaskHandleRef, waterTexRef, groundRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, glRef } = c;
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || !sim?.terrain?.bandAngles) return;
+    const lat = location?.coords?.latitude ?? 37.5;
+    const lng = location?.coords?.longitude ?? 127.0;
+    const prevBand = bandCenterRef.current;
+    if (
+      prevBand &&
+      prevBand.bandAngles === sim.terrain.bandAngles &&
+      terrainBandsRef.current &&
+      waterMaskHandleRef.current
+    ) {
+      const off = localOffsetM({ latitude: prevBand.lat, longitude: prevBand.lng }, lat, lng);
+      if (Math.hypot(off.eastM, off.northM) < 500) return;
+    }
+    bandCenterRef.current = { lat, lng, bandAngles: sim.terrain.bandAngles };
+
+    if (terrainBandsRef.current) {
+      scene.remove(terrainBandsRef.current.group);
+      terrainBandsRef.current.dispose();
+      terrainBandsRef.current = null;
+    }
+
+    const bands = createTerrainBands(
+      sim.terrain.bandAngles,
+      sim.terrain.bandDistancesKm,
+      undefined,
+      sim.terrain.waterFrac,
+      sim.terrain.observerElevation ?? 50
+    );
+    scene.add(bands.group);
+    // 지형은 다시 만들어질 수 있습니다 — 그때도 층 배정을 잊으면 안 됩니다.
+    assignLayer(bands.group, LAYER_MID);
+    terrainBandsRef.current = bands;
+
+    // 2D 수역 마스크(해안선·만·반도 + 강·호수)와 바다 수평선 각도 갱신
+    waterMaskHandleRef.current?.dispose();
+    const waterHandle = createWaterMask2DTexture({
+      latitude: lat,
+      longitude: lng,
+      observerElevation: sim.terrain.observerElevation ?? 50,
+      elevations: (sim.terrain as any).elevations,
+      waterFrac: sim.terrain.waterFrac,
+    });
+    waterMaskHandleRef.current = waterHandle;
+    waterTexRef.current = waterHandle.texture;
+
+    if (groundRef.current) {
+      setGroundHorizon(groundRef.current, sim.terrain.observerElevation ?? 0);
+      const mat = groundRef.current.material as THREE.ShaderMaterial;
+      if (mat?.uniforms?.uWaterTex2D) {
+        mat.uniforms.uWaterTex2D.value = waterHandle.texture;
+        mat.uniforms.uHasWater.value = 1.0;
+      }
+    }
+    lastSkyMeanSunAltRef.current = -999;
+    requestRender(10);
+  }, [sim?.terrain?.bandAngles, location, requestRender]);
+
+  /**
+   * **DEM 높이장 패치 요청** (docs/COASTLINE_PLAN.md 1단계).
+   *
+   * ⚠ `sim.terrain`(Open-Meteo 31방위 프로필)과는 **독립**입니다. 새 지형은
+   * 발밑 고도까지 DEM 자신이 정하므로(`TerrainField`·`SeaPlane` 의
+   * `groundAtEye`), 여기서는 위경도만 있으면 됩니다 — `observerElevation`
+   * 을 넘길 필요가 없습니다.
+   *
+   * 자리가 바뀌면(위경도가 눈에 띄게 달라지면) 다시 받습니다. 소수점
+   * 3자리(≈110m)면 같은 타일 블록 안에 머물 확률이 높아 재요청을
+   * 걸러내되, 도보로 이동하는 정도는 못 잡습니다 — `loadDemPatch` 자체가
+   * 같은 블록이면 캐시를 쓰므로 크게 문제되지 않습니다.
+   */
+  /** 눈의 현재 경위도: 조이스틱이 정한 것이 있으면 그것, 없으면 `location`. */
+  const isLowSpecMode = (skySettings.pixelArtRows ?? 0) > 0;
+  loadDemForRef.current = async (lat, lng, key, isCancelled) => {
+    demWantKeyRef.current = key;
+    const wantMask = (skySettingsRef.current.pixelArtRows ?? 0) === 0;
+    const needUpgradeMask = wantMask && demLoadedKeyRef.current === key && demPatchRef.current && !demMaskPatchRef.current;
+    if ((demLoadedKeyRef.current === key && !needUpgradeMask) || demLoadingKeyRef.current === key) return;
+    // 받아 둔 블록이 이 자리 둘레를 이미 덮으면(가운데 타일 안) 다시 받지 않고 눈 좌표만 맞춥니다 —
+    // 단, 저화질에서 고화질로 전환해 60km 물 마스크(demMaskPatchRef)가 비어 있다면 마스크만 추가로 받습니다.
+    const cur = demPatchRef.current;
+    if (cur && blockCovers(cur, lat, lng, denseRadiusM(cur), 0) && (!wantMask || demMaskPatchRef.current)) {
+      demLoadedKeyRef.current = key;
+      demLoadingKeyRef.current = null;
+      applyEye();
+      return;
+    }
+    demLoadingKeyRef.current = key;
+    const renderer = rendererRef.current;
+    if (!renderer) { demLoadingKeyRef.current = null; return; }
+    try {
+      const tDemTotal = perfStart('Location', `loadDemForRef(${key})`);
+      watchJsStall('LocationChange', 8000);
+      const load = (radiusM: number) => loadDemPatch(lat, lng, radiusM, {
+        renderer,
+        loadTexture: (url: string) => loadTextureAsync({ asset: url }),
+      });
+      const tNear = perfStart('Location', 'demNear');
+      const patch = (needUpgradeMask && cur) ? cur : await load(FIELD_FAR_M);
+      perfEnd(tNear);
+      // 물 마스크는 고화질 모드에서만 따로 받습니다(60km 광역 3×3 타일).
+      // 저화질 도트 모드에서는 생략해 네트워크·텍스처 연산을 아끼고, 고화질로 전환할 때 추가로 받습니다.
+      const tMask = wantMask ? perfStart('Location', 'demSeaMask60km') : null;
+      const maskPatch = wantMask ? await load(SEA_MASK_RADIUS_M).catch(() => null) : demMaskPatchRef.current;
+      if (tMask) perfEnd(tMask);
+      perfEnd(tDemTotal);
+      // ⚠ 직접 dispose 하지 않습니다. `loadDemPatch` 는 모듈 안에 블록
+      // 하나짜리 캐시를 두고, 자리를 옮겨 새로 받을 때 **이전 패치를
+      // 스스로 정리**합니다(demTiles.ts 참고). 같은 블록 안이면 오히려
+      // *같은 객체*를 돌려주므로, 여기서 "이전" 패치를 지운다며
+      // `demPatchRef.current`를 dispose 하면 방금 받은 새 패치를
+      // 지우는 꼴이 됩니다. 컴포넌트가 통째로 내려갈 때만
+      // `clearDemCache()` 로 정리합니다 (아래 정리 이펙트).
+      // 받는 사이에 GL 컨텍스트가 바뀌었으면 이 패치는 옛 컨텍스트의 것입니다 — 버립니다.
+      // (onContextCreate 가 다시 요청합니다.)
+      // 같은 좌표로 이펙트만 다시 돈 것(취소)이면 이 결과를 그대로 씁니다 — 버리면 다시 요청할 실행이 없습니다.
+      if (demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
+      // 아홉 장이 **전부** 실패했을 때만 null 입니다 — 한 장이라도 오면
+      // 구멍이 있는 채로 패치를 돌려줍니다.
+      if (!patch) throw new Error('DEM 타일을 한 장도 못 받았습니다');
+      demPatchRef.current = patch;
+      demMaskPatchRef.current = maskPatch;
+      if (
+        bldCoverRef.current &&
+        blockCovers(patch, bldCoverRef.current.lat, bldCoverRef.current.lng, denseRadiusM(patch), 0)
+      ) {
+        moveObserver(patch, bldCoverRef.current.lat, bldCoverRef.current.lng);
+        await flattenDemForBuildingsAsync(renderer, patch, bldCoverRef.current.cover, () => demWantKeyRef.current !== key || rendererRef.current !== renderer);
+        if (demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
+        moveObserver(patch, lat, lng);
+      }
+      // 한 격자가 셋을 다 받습니다 — 촘촘한 것, 발밑용(촘촘한 것), 성긴 것.
+      // ⚠ 발밑 고도는 **촘촘한** 패치로 짚습니다. 성긴 것으로 읽으면 같은
+      //   자리가 10.9m 낮아 이음매에 층계가 생깁니다.
+      terrainFieldRef.current?.setPatch(patch, patch, maskPatch);
+      buildingFieldRef.current?.setPatch(patch, patch, maskPatch);
+      seaPlaneRef.current?.setPatch(patch, maskPatch);
+      demSerialRef.current += 1;
+      volSettleRef.current = Math.max(volSettleRef.current, 18);
+      if (nearBuildingDataRef.current) prefetchTallLandmarks(bldCenterRef.current.lat, bldCenterRef.current.lng);
+      // 이제 진짜 자료가 있으니 켭니다 (마운트 직후의 발밑고도-0m
+      // 근사가 화면에 비칠 일이 없습니다 — 위 mesh.visible = false 참고).
+      if (patch && terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
+      if (patch && seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
+      demLoadedKeyRef.current = key;
+      applyEye();   // 받는 사이 눈이 더 갔을 수 있어, 새 블록에서 눈의 현재 자리로 맞춥니다
+      requestRender(10);
+      demRetryCountRef.current = 0;
+    } catch (e) {
+      if (__DEV__) console.warn('[DEM] 높이장을 못 받았습니다 — 기존 화면으로 물러납니다.', e);
+      demRecenterAfterRef.current = Date.now() + 2000;   // 눈 이동 중 새 블록 요청이 실패하면 2초 쉽니다
+      // ── 다시 걸어 봅니다 ────────────────────────────────────────────────
+      //
+      // 이 이펙트는 location 에만 걸려 있고 **성공했을 때만**
+      // demLoadedKeyRef 를 찍습니다. 재시도가 없으면 한 번 실패한 뒤로는
+      // 위치가 110m(소수점 3자리) 넘게 바뀌기 전까지 다시 안 받습니다 —
+      // 지하철에서 앱을 켜면 지상에 나와 네트워크가 돌아와도 옛 원반만
+      // 보입니다.
+      //
+      // 그동안 화면이 비지는 않습니다. 원반이 지면의 70% 를 이어받습니다
+      // (verify-disc-need.js). 다만 그건 대비책이지 보여 주려던 것이
+      // 아닙니다.
+      //
+      // 2·4·8·16·32초, 그다음은 60초로 묶습니다. 그래도 안 되면 네트워크나
+      // 서버 쪽 문제이므로 계속 두드리지 않고 60초 간격으로만 지켜봅니다 —
+      // 앱이 할 수 있는 일은 여기까지입니다.
+      if (!isCancelled() || demWantKeyRef.current === key) {
+        const n = demRetryCountRef.current + 1;
+        demRetryCountRef.current = n;
+        const waitMs = Math.min(60000, 1000 * 2 ** n);
+        if (demRetryTimerRef.current) clearTimeout(demRetryTimerRef.current);
+        demRetryTimerRef.current = setTimeout(() => {
+          demRetryTimerRef.current = null;
+          // 키를 지우면 위 가드가 풀려 이펙트가 다시 요청합니다.
+          demLoadingKeyRef.current = null;
+          setDemRetryTick(t => t + 1);
+        }, waitMs);
+      }
+    } finally {
+      if (demLoadingKeyRef.current === key) demLoadingKeyRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const lat = location?.coords?.latitude;
+    const lng = location?.coords?.longitude;
+    if (typeof lat !== 'number' || typeof lng !== 'number') return;
+
+    const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+    let cancelled = false;
+    void loadDemForRef.current(lat, lng, key, () => cancelled);
+
+    return () => { cancelled = true; };
+  }, [location, requestRender, demRetryTick, isLowSpecMode]);
+
+  const bldLat = location?.coords?.latitude ?? 37.5665;
+  const bldLng = location?.coords?.longitude ?? 126.9780;
+  if (buildingLoadedKeyRef.current === null) {
+    bldCenterRef.current = { lat: bldLat, lng: bldLng };
+  }
+  useEffect(() => {
+    if (!terrainFieldRef.current || isLowSpecMode) return;
+
+    const maskLat = Number(bldLat.toFixed(3));
+    const maskLng = Number(bldLng.toFixed(3));
+    const key = `${bldLat.toFixed(3)},${bldLng.toFixed(3)}`;
+    if (urbanLoadedKeyRef.current === key) return;
+    if (urbanCenterRef.current) {
+      const uOff = localOffsetM({ latitude: urbanCenterRef.current.lat, longitude: urbanCenterRef.current.lng }, maskLat, maskLng);
+      if (Math.hypot(uOff.eastM, uOff.northM) < 400) return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      if (controller.signal.aborted) return;
+      const tUrban = perfStart('Location', `urbanMaskEffect(${key})`);
+      fetchUrbanMask(maskLat, maskLng, { signal: controller.signal })
+        .then(async (mask) => {
+          if (controller.signal.aborted || !terrainFieldRef.current || !mask) return;
+          urbanLoadedKeyRef.current = key;
+          urbanCenterRef.current = { lat: maskLat, lng: maskLng };
+          terrainFieldRef.current.setUrbanMask(mask);
+          buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);
+          seaPlaneRef.current?.setWaterMask?.(terrainFieldRef.current.waterMaskTex(), mask.halfM);
+          urbanSerialRef.current += 1;
+          applyEye();
+          // 지도가 DEM 보다 늦게 왔으면 여기서 건물 자리 고도를 비동기 청크로 깎고 패치를 다시 꽂습니다.
+          let changed = false;
+          if (mask.bld) {
+            const cover: BuildingCover = {
+              ...mask.bld,
+              water: [
+                ...(mask.waterHi ? [mask.waterHi] : []),
+                ...(mask.water ? [{ size: mask.size, halfM: mask.halfM, data: mask.water }] : []),
+              ],
+              footprints: mask.footprints,
+              pave: mask.pave,
+            };
+            bldCoverRef.current = { key, lat: maskLat, lng: maskLng, cover };
+            const patch = demPatchRef.current, renderer = rendererRef.current;
+            if (patch && renderer && blockCovers(patch, maskLat, maskLng, denseRadiusM(patch), 0)) {
+              moveObserver(patch, maskLat, maskLng);
+              changed = await flattenDemForBuildingsAsync(renderer, patch, cover, () => controller.signal.aborted);
+              if (controller.signal.aborted || !terrainFieldRef.current) return;
+              if (changed) {
+                const maskPatch = demMaskPatchRef.current;
+                terrainFieldRef.current.setPatch(patch, patch, maskPatch);
+                buildingFieldRef.current?.setPatch(patch, patch, maskPatch);
+                seaPlaneRef.current?.setPatch(patch, maskPatch);
+                demSerialRef.current += 1;
+              }
+              applyEye();
+            }
+          }
+          perfEnd(tUrban, changed ? 'flattened' : 'noFlatten');
+          sceneDirtyRef.current = true;
+          requestRender(6);
+        })
+        .catch(() => {});
+    }, 400);
+
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [bldLat, bldLng, requestRender, buildingSyncTick, isLowSpecMode]);
+
+  const bldEnabled = Boolean(layers.buildings);
+  useEffect(() => {
+    if (!bldEnabled) {
+      if (buildingRetryTimerRef.current) {
+        clearTimeout(buildingRetryTimerRef.current);
+        buildingRetryTimerRef.current = null;
+      }
+      buildingRetryCountRef.current = 0;
+      buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+      terrainFieldRef.current?.setBuildingHeightMap?.(null);
+      if (buildingFieldRef.current) {
+        buildingFieldRef.current.setVisible(false);
+        sceneDirtyRef.current = true;
+        requestRender(3);
+      }
+      return;
+    }
+    if (!buildingFieldRef.current) return;
+
+    const key = `${bldLat.toFixed(3)},${bldLng.toFixed(3)}`;
+    const bldDistM = buildingLoadedKeyRef.current !== null
+      ? Math.hypot(
+          localOffsetM({ latitude: bldCenterRef.current.lat, longitude: bldCenterRef.current.lng }, bldLat, bldLng).eastM,
+          localOffsetM({ latitude: bldCenterRef.current.lat, longitude: bldCenterRef.current.lng }, bldLat, bldLng).northM,
+        )
+      : Infinity;
+    if ((buildingLoadedKeyRef.current === key || bldDistM < 350) && buildingFieldRef.current.hasGeometry()) {
+      buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+      if (demPatchRef.current) {
+        buildingFieldRef.current.setPatch(demPatchRef.current, demPatchRef.current, demMaskPatchRef.current);
+      }
+      buildingFieldRef.current.setVisible(true);
+      const hm = buildingFieldRef.current.heightMap();
+      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+      applyEye();
+      requestRender(4);
+      return;
+    }
+
+    const controller = new AbortController();
+    buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
+    const bldTimer = setTimeout(() => {
+      if (controller.signal.aborted) return;
+      const tBld = perfStart('Location', `fetchNearbyBuildings(${key})`);
+      fetchNearbyBuildings(bldLat, bldLng, {
+        radiusM: BUILDING_RADIUS_M,
+        signal: controller.signal,
+        onProgress: (p) => { if (!controller.signal.aborted) buildingProgressRef.current = { phase: 'loading', done: p.done, total: p.total }; },
+      })
+        .then((meshData) => {
+          if (controller.signal.aborted || !buildingFieldRef.current) return;
+          perfEnd(tBld, meshData ? `${meshData.buildingCount} blds, ${meshData.vertexCount} verts` : '0 blds');
+          buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+          buildingLoadedKeyRef.current = key;
+          bldCenterRef.current = { lat: bldLat, lng: bldLng };
+          buildingRetryCountRef.current = 0;
+          if (demPatchRef.current) {
+            buildingFieldRef.current.setPatch(demPatchRef.current, demPatchRef.current, demMaskPatchRef.current);
+          }
+          // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
+          if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
+          if (farLightLocKeyRef.current && farLightLocKeyRef.current !== key) {
+            farLightAbortRef.current?.abort();
+            farLightTilesRef.current = new Map();
+            farLightCachedDataRef.current = null;
+            farLightLocKeyRef.current = '';
+            farLightLoadingRef.current = false;
+            buildingFieldRef.current.setFarBuildingLights(null);
+            buildingFieldRef.current.setFarLamps(null);
+          }
+          nearBuildingDataRef.current = meshData;
+          const merged = mergeBuildings(meshData, farTilesRef.current, bldLat, bldLng);
+          mergedBuildingRef.current = merged;
+          buildingFieldRef.current.setBuildings(merged);
+          buildingFieldRef.current.setVisible(true);
+          const hm = buildingFieldRef.current.heightMap();
+          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+          applyEye();
+          demSerialRef.current += 1;
+          volSettleRef.current = Math.max(volSettleRef.current, 18);
+          if (__DEV__) {
+            console.log('[Buildings] 주변 건물 로드:', meshData ? `${meshData.buildingCount}채 / ${meshData.vertexCount}정점` : '0채', key);
+          }
+          sceneDirtyRef.current = true;
+          requestRender(10);
+          prefetchTallLandmarks(bldLat, bldLng);
+        })
+        .catch((e) => {
+          if (controller.signal.aborted) return;
+          if (__DEV__) console.warn('[Buildings] 주변 건물 데이터를 못 받았습니다.', e);
+          buildingProgressRef.current = { phase: 'retry', done: 0, total: 0 };
+          const n = buildingRetryCountRef.current;
+          buildingRetryCountRef.current = n + 1;
+          const waitMs = Math.min(30_000, 3000 * 2 ** n);
+          if (buildingRetryTimerRef.current) clearTimeout(buildingRetryTimerRef.current);
+          buildingRetryTimerRef.current = setTimeout(() => {
+            buildingRetryTimerRef.current = null;
+            setBuildingRetryTick((t) => t + 1);
+          }, waitMs);
+        });
+    }, 900);
+
+    return () => { clearTimeout(bldTimer); controller.abort(); };
+  }, [bldLat, bldLng, bldEnabled, requestRender, buildingSyncTick, buildingRetryTick]);
+
+  useEffect(() => {
+    return () => {
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = 0;
+      }
+
+      if (cloudRebuildTimerRef.current) {
+        clearTimeout(cloudRebuildTimerRef.current);
+        cloudRebuildTimerRef.current = null;
+      }
+      if (scrubSettleTimerRef.current) {
+        clearTimeout(scrubSettleTimerRef.current);
+        scrubSettleTimerRef.current = null;
+      }
+      if (volBakeDebounceTimerRef.current) {
+        clearTimeout(volBakeDebounceTimerRef.current);
+        volBakeDebounceTimerRef.current = null;
+      }
+      volBakeDebounceKeyRef.current = '';
+
+      volRef.current?.dispose();
+      volRef.current = null;
+      volHasSceneRef.current = false;
+      volPendingRef.current = false;
+
+      if (terrainBandsRef.current) {
+        terrainBandsRef.current.dispose();
+        terrainBandsRef.current = null;
+      }
+      if (terrainRef.current) {
+        disposeTerrainRing(terrainRef.current);
+        terrainRef.current = null;
+      }
+
+      if (groundRef.current) {
+        disposeGroundPlane(groundRef.current);
+        groundRef.current = null;
+      }
+
+      if (terrainFieldRef.current) {
+        terrainFieldRef.current.dispose();
+        terrainFieldRef.current = null;
+      }
+      urbanLoadedKeyRef.current = null;
+      farAbortRef.current?.abort();
+      tallPrefetchAbortRef.current?.abort();
+      farLightAbortRef.current?.abort();
+      if (buildingFieldRef.current) {
+        buildingFieldRef.current.dispose();
+        buildingFieldRef.current = null;
+      }
+      if (buildingRetryTimerRef.current) {
+        clearTimeout(buildingRetryTimerRef.current);
+        buildingRetryTimerRef.current = null;
+      }
+      buildingLoadedKeyRef.current = null;
+      if (seaPlaneRef.current) {
+        seaPlaneRef.current.dispose();
+        seaPlaneRef.current = null;
+      }
+      // DEM 은 모듈 안 캐시에 하나 살아 있습니다 — 씬이 통째로 내려갈 때만
+      // 지웁니다(다음 마운트에서 죽은 GL 컨텍스트의 텍스처를 들고 있지
+      // 않도록). 도중에 자리를 옮길 때는 loadDemPatch 자신이 정리합니다.
+      demPatchRef.current = null;
+      if (demRetryTimerRef.current) {
+        clearTimeout(demRetryTimerRef.current);
+        demRetryTimerRef.current = null;
+      }
+      demLoadingKeyRef.current = null;
+      demLoadedKeyRef.current = null;
+      demWantKeyRef.current = null;   // 내려간 뒤 끝난 요청이 결과를 꽂지 않게
+      // ⚠ **이 씬의 렌더러 몫만** 버립니다. 인자 없이 부르면 다른 씬(카메라를 닫을 때의
+      //   하늘 탭)이 쓰던 패치까지 지워 그쪽 지형이 사라집니다(§100).
+      if (rendererRef.current) clearDemCache(rendererRef.current);
+
+      waterMaskHandleRef.current?.dispose();
+      waterMaskHandleRef.current = null;
+      waterTexRef.current = null;
+
+      if (compassGroupRef.current) {
+        disposeCompassGroup(compassGroupRef.current);
+        compassGroupRef.current = null;
+      }
+
+      sunRef.current?.dispose();
+      sunRef.current = null;
+
+      moonRef.current?.dispose();
+      moonRef.current = null;
+
+      starFieldRef.current?.dispose();
+      starFieldRef.current = null;
+
+      milkyWayRef.current?.dispose();
+      milkyWayRef.current = null;
+
+      celestialPathsRef.current?.dispose();
+      celestialPathsRef.current = null;
+
+      // 합성기가 잡고 있는 렌더 타깃 두 장 — 화면 크기라 놓치면 큽니다.
+      composerRef.current?.dispose();
+      composerRef.current = null;
+
+      if (sceneRef.current) {
+        sceneRef.current.traverse(child => {
+          if (
+            child instanceof THREE.Mesh ||
+            child instanceof THREE.Points ||
+            child instanceof THREE.Line ||
+            child instanceof THREE.LineSegments ||
+            child instanceof THREE.InstancedMesh
+          ) {
+            child.geometry?.dispose();
+            if (Array.isArray(child.material)) {
+              child.material.forEach(m => m.dispose());
+            } else {
+              (child.material as THREE.Material)?.dispose();
+            }
+          }
+        });
+        sceneRef.current.clear();
+        sceneRef.current = null;
+      }
+
+      if (rendererRef.current) {
+        try {
+          rendererRef.current.dispose();
+        } catch (_) {}
+        rendererRef.current = null;
+      }
+
+      glRef.current = null;
+    };
+  }, []);
+
+
+  return { isLowSpecMode, bldLat, bldLng, bldEnabled };
+}
+export type C5 = C4 & ReturnType<typeof useSky3D4>;
+
+export function useSky3D5(c: C5) {
+  const { fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, homeRef, zoomProgressState, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, zoomProgressRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
+  const sceneW = fullScreen ? width : SCENE_WIDTH;
+  const sceneH = fullScreen ? height : SCENE_HEIGHT;
+
+  const curLat = location?.coords?.latitude ?? 37.5;
+  const curLon = location?.coords?.longitude ?? 127.0;
+
+  // 진행도 → 축척은 `applyZoomProgress` 가 프레임마다 손잡이로 넘깁니다. 여기 값들은
+  // 지도·구가 **처음 뜰 때**와 단계 판단(120 ms 상태)에만 씁니다.
+  viewSizeRef.current = { w: sceneW, h: sceneH };
+  // 관측점(3D 카메라 바로 아래). 착륙 애니메이션 중에는 목표가 먼저 들어가 있습니다.
+  if (!divingLocation) homeRef.current = { latitude: curLat, longitude: curLon };
+  const currentLonDelta = lonDeltaForProgress(zoomProgressState, homeRef.current.latitude, sceneW / sceneH);
+  /** 지도·구가 실제로 보이는(또는 보일) 중 — 미리 띄운 숨김 상태는 제외. */
+  const mapShown = overlayLive || zoomProgressState > P_MAP_MOUNT;
+  const mapMounted = mapShown || overlayPrewarm;
+  const isGlobeMode = overlayMode === 'globe';
+  useEffect(() => { onSpaceModeChange?.(isGlobeMode); }, [isGlobeMode, onSpaceModeChange]);
+  /**
+   * 구 겹은 지도 단계에 닿으면 미리 띄워(숨김) 두고, 지도가 내려갈 때까지 둡니다 — 타일 위로 오르기 시작하는
+   * 프레임에 새로 만들지 않게(§153). 숨은 동안은 손잡이 값을 기억만 합니다.
+   */
+  const globeMounted = mapMounted;
+
+  // 좁은 축척에서의 태양 수직면 & 방위각 부채꼴 오버레이 — **관측점** 기준.
+  // 축척은 2^(1/2) 단위로 끊어, 줌 중 매 상태 갱신마다 지도 위 선을 다시 만들지 않습니다.
+  const sunOverlayDelta = Math.pow(2, Math.round(Math.log2(currentLonDelta) * 2) / 2);
+  const sunOverlay = useMemo(() => {
+    if (!mapShown || isGlobeMode) return null;
+    return buildSunOverlay(new Date(overlayMinute * 60000), curLat, curLon, sunOverlayDelta);
+  }, [mapShown, isGlobeMode, curLat, curLon, sunOverlayDelta, overlayMinute]);
+
+  // 지도·구에 넘기는 값은 모두 고정 — 바뀌지 않으면 memo 된 지도가 다시 그려지지 않습니다.
+  // (예전에는 렌더마다 새 객체·새 함수라 줌 50 ms 마다 등시선 수백 줄이 다시 그려졌습니다.)
+  const mapStartRegion = useMemo(() => ({
+    latitude: mapCenterRef.current.latitude,
+    longitude: mapCenterRef.current.longitude,
+    longitudeDelta: lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH),
+  }), [mapMounted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const globeStart = useMemo(() => {
+    const c = mapCenterRef.current;
+    const d = lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH);
+    return { center: { latitude: c.latitude, longitude: c.longitude }, radius: globeRadiusForDelta(c.latitude, d, sceneW),
+      morph: globeMorphRef.current };
+  }, [globeMounted]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * 길게 누르기 → **자리만 고릅니다**(핀 + 확인 카드). 옮기기(관측점·날씨·지형 새로 받기·착륙)는
+   * 카드의 "여기로 이동" 을 눌러야 합니다. 줌·착륙 중이거나 줌·이동 직후 0.6 초 안의 길게
+   * 누르기는 손짓의 끝자락이라 버립니다.
+   */
+  const onMapLongPress = useCallback((coord: { latitude: number; longitude: number }) => {
+    if (zoomProgressRef.current < P_HANDOFF) return;
+    if (pinchDistRef.current !== null || divingAnimFrameRef.current !== null) return;
+    if (Date.now() - lastViewMoveMsRef.current < 600) return;
+    if (!Number.isFinite(coord.latitude) || !Number.isFinite(coord.longitude)) return;
+    const h = homeRef.current;
+    setPendingPick({
+      latitude: coord.latitude,
+      longitude: coord.longitude,
+      // 같은 날씨 칸(0.02°)이면 새로 받을 날씨가 없습니다 — 카드에 그렇게 적습니다.
+      sameCell: sameBucket(h.latitude, h.longitude, coord.latitude, coord.longitude),
+    });
+  }, []);
+  const confirmPick = useCallback(() => {
+    if (!pendingPick) return;
+    setPendingPick(null);
+    startDivingLanding(pendingPick.latitude, pendingPick.longitude);
+  }, [pendingPick, startDivingLanding]);
+  // 고른 채 두면 8 초 뒤 저절로 닫습니다. 지도 단계를 벗어나도 닫습니다.
+  const atMapStage = zoomProgressState >= P_HANDOFF;
+  useEffect(() => {
+    if (!pendingPick) return;
+    if (!atMapStage) { setPendingPick(null); return; }
+    const t = setTimeout(() => setPendingPick(null), 8000);
+    return () => clearTimeout(t);
+  }, [pendingPick, atMapStage]);
+  // 안내 문구는 지도 단계에 들어올 때 4 초만, 그것도 처음 두 번만 보입니다(늘 떠 있으면 가립니다).
+  const [hintOn, setHintOn] = useState(false);
+  const hintShownRef = useRef(0);
+  useEffect(() => {
+    if (!atMapStage || hintShownRef.current >= 2) { setHintOn(false); return; }
+    hintShownRef.current += 1;
+    setHintOn(true);
+    const t = setTimeout(() => setHintOn(false), 4000);
+    return () => clearTimeout(t);
+  }, [atMapStage]);
+  const pickPin = useMemo(
+    () => (pendingPick ? { latitude: pendingPick.latitude, longitude: pendingPick.longitude } : null),
+    [pendingPick],
+  );
+  /**
+   * 구의 반지름·한가운데 → 진행도. ⚠ 반지름은 **한가운데 위도**로 풉니다 — `applyZoomProgress` 가 진행도에서 구 반지름을
+   * 같은 식(`globeRadiusForDelta(한가운데 위도)`)으로 되돌리므로, 이렇게 해야 돌아온 반지름이 구가 가진 값과 같아 튀지 않습니다.
+   * 예전에는 관측점 위도로 풀어, 구를 남북으로 돌린 뒤 다음 줌에서 축척이 cos 비만큼 튀었습니다.
+   */
+  const progressForGlobe = useCallback((v: { latitude: number; radius: number }) => {
+    const vs = viewSizeRef.current;
+    const d = deltaForGlobeRadius(v.latitude, v.radius, vs.w);
+    return Math.min(P_MAX, Math.max(P_HANDOFF, progressForLonDelta(d, homeRef.current.latitude, vs.w / vs.h)));
+  }, []);
+  /** 구 안의 손짓(끌기·벌리기·관성) 중 프레임마다 — 형태·겹 불투명도·밑의 지도가 같이 갑니다(§153). */
+  const onGlobeViewChanging = useCallback((v: { latitude: number; longitude: number; radius: number }) => {
+    cancelSettle();
+    lastViewMoveMsRef.current = Date.now();
+    mapCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
+    applyZoomProgress(progressForGlobe(v), { keepCenter: true });
+  }, [applyZoomProgress, cancelSettle, progressForGlobe]);
+  const onGlobeViewChange = useCallback((v: { latitude: number; longitude: number; radius: number; zoomedIn?: boolean }) => {
+    // 구를 돌리거나(한가운데) 구 안에서 확대·축소했을 때(반지름) — 손을 뗀 자리를 받아 겹침 구간이면 끝으로 보냅니다.
+    const c0 = mapCenterRef.current;
+    if (Math.abs(c0.latitude - v.latitude) > 1e-6 || Math.abs(c0.longitude - v.longitude) > 1e-6) {
+      lastViewMoveMsRef.current = Date.now();
+    }
+    mapCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
+    zoomProgressRef.current = progressForGlobe(v);
+    settleZoom(0);
+  }, [settleZoom, progressForGlobe]);
+
+
+  return { sceneW, sceneH, curLat, curLon, currentLonDelta, mapShown, mapMounted, isGlobeMode, globeMounted, sunOverlayDelta, sunOverlay, mapStartRegion, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, setHintOn, hintShownRef, pickPin, progressForGlobe, onGlobeViewChanging, onGlobeViewChange };
+}
+export type C6 = C5 & ReturnType<typeof useSky3D5>;

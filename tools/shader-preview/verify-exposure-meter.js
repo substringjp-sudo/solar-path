@@ -48,7 +48,7 @@ const src = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricSce
 ok(/if \(p\.exposure == null && exposureMode === 'manual'\) return manualExposure \* scale;/.test(src), '수동은 표 대신 고정값 × 배율');
 ok(/exposureMode !== 'manual' && lastInput && lastInput\.exposure == null/.test(src), '수동이면 측광 안 함');
 ok(/let exposureMode: 'metered' \| 'table' \| 'manual' = 'metered'/.test(src), '시뮬레이션 기본은 측광');
-const sk = fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3D.tsx'), 'utf8');
+const sk = ['SkyScene3D.tsx', 'skyScene3DShared.ts', 'skyScene3DState.tsx', 'skyScene3DHandle.tsx', 'skyScene3DSync.tsx', 'skyScene3DContext.tsx', 'skyScene3DEffects.tsx'].map((f) => fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D', f), 'utf8')).join('\\n');
 ok(/sandboxManualExposure/.test(sk) && /vol\.setExposureMode\?\./.test(sk), '장면이 샌드박스 플래그를 읽어 노출 방식을 정함');
 const sc = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => fs.readFileSync(path.join(ROOT, 'src/components/SkyScreen', f), 'utf8')).join('\n');
 ok(/\.\.\.skySettings, sandboxManualExposure: true, sandboxAutoMeter: sandboxIso == null && sandboxShutterS == null/.test(sc), '샌드박스에서만 플래그를 켬(ISO · 셔터 둘 다 자동일 때 측광)');

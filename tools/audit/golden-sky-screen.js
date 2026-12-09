@@ -74,7 +74,7 @@ export default D;`;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'golden-sky-'));
   await esbuild.build({
     entryPoints: [path.join(__dirname, 'golden-sky-screen-entry.tsx')], bundle: true, format: 'esm', outfile: path.join(dir, 'app.js'),
-    define: { global: 'globalThis', __DEV__: 'false', 'process.env.NODE_ENV': process.env.GS_DEV ? '"development"' : '"production"' }, loader: { '.png': 'empty', '.jpg': 'empty', '.js': 'jsx' },
+    define: { global: 'globalThis', __DEV__: 'false', 'process.env.NODE_ENV': process.env.GS_DEV ? '"development"' : '"production"' }, loader: { '.png': 'empty', '.jpg': 'empty', '.js': 'jsx' }, jsx: 'automatic',
     external: ['node:*'], plugins: [stubPlugin], logLevel: 'error', absWorkingDir: REPO,
   });
   fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module" src="app.js"></script></body></html>');

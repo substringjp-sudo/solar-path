@@ -43,7 +43,7 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
   const dials = read('src', 'components', 'SkyScreen', 'SandboxDials.tsx');
   const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => read('src', 'components', 'SkyScreen', f)).join('\n');
   const hook = read('src', 'hooks', 'useJoystickDriver.ts');
-  const scene = read('src', 'components', 'SkyScene3D', 'SkyScene3D.tsx');
+  const scene = ['SkyScene3D.tsx', 'skyScene3DShared.ts', 'skyScene3DState.tsx', 'skyScene3DHandle.tsx', 'skyScene3DSync.tsx', 'skyScene3DContext.tsx', 'skyScene3DEffects.tsx'].map((f) => read('src', 'components', 'SkyScene3D', f)).join('\\n');
   const tiles = read('src', 'utils', 'buildings', 'buildingTiles.ts');
   const harness = read('tools', 'web-repro', 'App.tsx');
 
