@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as Location from 'expo-location';
-import { readJsonDiskCache, writeJsonDiskCache } from './jsonDiskCache';
+import { readJsonDiskCache, writeJsonDiskCache } from './cache/jsonDiskCache';
 
 const cache = new Map<string, string>();
 const REVGEO_TTL_MS = 30 * 86400_000;

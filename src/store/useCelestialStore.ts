@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { createDebouncedPersistStorage } from '../utils/debouncedPersist';
+import { createDebouncedPersistStorage } from '../utils/cache/debouncedPersist';
 import { startupTrace } from '../utils/perf/startupTrace';
 import { perfStart, perfEnd, watchJsStall } from '../utils/perf/perfTrace';
 import * as Location from 'expo-location';
@@ -11,12 +11,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   loadWeatherCache, loadTerrainCache, loadRingCache, loadPriorityWeatherEntry,
   saveWeatherCache, saveTerrainCache, saveRingCache,
-} from '../utils/persistentCache';
+} from '../utils/cache/persistentCache';
 import {
   weatherCacheKey, terrainCacheKey, needTerrainFetch, upsertEntry,
   findEntry, MAX_CACHE_ENTRIES, MAX_RING_ENTRIES, sameBucket,
   canaryPrint, canarySaysSkip, canaryIsUsable,
-} from '../utils/cachePolicy';
+} from '../utils/cache/cachePolicy';
 import { TerrainData, fetchTerrainProfile, fetchDayWeatherRing, fetchWeatherCanary, primeRingCache, setRingPersister, setRingFallbackFinder } from '../utils/weather/weather';
 import { encryptData, decryptData } from '../utils/security';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -31,7 +31,7 @@ import type { SkyTimeline } from '../utils/weather/skyTimeline';
 import { createClockSlice, type ClockState } from '../utils/ui/liveClock';
 import type { AstroSettingsState } from '../utils/photo/astroCameraUi';
 import type { TimelapsePlan } from '../utils/photo/timelapsePlan';
-import type { CameraGearBagState } from '../utils/photoAlgorithms';
+import type { CameraGearBagState } from '../utils/photo/algorithms';
 
 export interface SpaceLayers {
   /** 시간별 등시선(해뜨는/지는 선의 1시간 간격 가족) */

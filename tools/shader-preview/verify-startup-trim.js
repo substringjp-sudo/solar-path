@@ -2,7 +2,7 @@
  * **앱을 켤 때의 쓸데없는 일을 줄인 것(2026-11-23)이 맞는가** — 판정. 브라우저·네트워크가 필요 없습니다.
  *
  * 두 가지를 봅니다.
- *  (A) 저장 계층 — `src/utils/debouncedPersist.ts`. zustand persist 는 `set()` 이 불릴 때마다(나침반 · 로딩 상태 · 위치 …) 저장을 다시 하는데,
+ *  (A) 저장 계층 — `src/utils/cache/debouncedPersist.ts`. zustand persist 는 `set()` 이 불릴 때마다(나침반 · 로딩 상태 · 위치 …) 저장을 다시 하는데,
  *      그때마다 위치 · 저장한 곳 · 사진 목록 · 장면 전체를 JSON 으로 만들고 글자마다 XOR 암호화한 뒤 AsyncStorage 에 썼다.
  *      저장 대상 필드가 하나도 안 바뀌어도 그랬다. 이 부품은 (1) 저장 대상이 앞과 같은 참조면 아무것도 안 하고 (2) 바뀌면 잠깐 모았다가 마지막 것만 한 번 쓰고
  *      (3) 앱이 뒤로 가기 전에는 바로 쓴다(`flush`).
@@ -136,7 +136,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     const CP = await import('file://' + path.join(PREVIEW, 'app', 'utils', 'cachePolicy.js'));
     ok(CP.weatherTwinOfRingFile('ring_37.56_126.98_2026-11-23.dat') === 'w_37.56_126.98_2026-11-23.dat', '링 파일 → 날씨 쌍둥이 파일 이름');
     ok(CP.weatherTwinOfRingFile('w_x_2026-11-23.dat') === null && CP.weatherTwinOfRingFile('t_x.dat') === null, '링이 아닌 이름은 null');
-    const pc = fs.readFileSync(path.join(REPO_ROOT, 'src/utils/persistentCache.ts'), 'utf8');
+    const pc = fs.readFileSync(path.join(REPO_ROOT, 'src/utils/cache/persistentCache.ts'), 'utf8');
     const store = fs.readFileSync(path.join(REPO_ROOT, 'src/store/useCelestialStore.ts'), 'utf8');
     ok(/MAX_RING_ENTRIES/.test(pc) && /weatherTwinOfRingFile/.test(pc) && /Promise\.all/.test(pc.slice(pc.indexOf('const readFiles'), pc.indexOf('const writeFiles'))), 'persistentCache: 링 상한 · 쌍둥이 건너뛰기 · 한꺼번에 읽기');
     const pers = store.slice(store.indexOf('setRingPersister('), store.indexOf('setRingPersister(') + 1200);

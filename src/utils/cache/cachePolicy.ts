@@ -38,7 +38,7 @@
  * 안 건드립니다.** 재시뮬레이션도 다시 그리기도 안 일어납니다.
  */
 
-import { gridBucket, sameBucket, GRID_BUCKET_DEG } from './weather/weatherCacheKey';
+import { gridBucket, sameBucket, GRID_BUCKET_DEG } from '../weather/weatherCacheKey';
 
 export { gridBucket, sameBucket, GRID_BUCKET_DEG };
 

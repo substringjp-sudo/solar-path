@@ -11,9 +11,9 @@ import {
   setMvtDiskCacheAdapter,
   readAuxBinaryCache,
   writeAuxBinaryCache,
-} from '../binaryCache';
+} from '../cache/binaryCache';
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask } from '../../../modules/native-bake';
-import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
 

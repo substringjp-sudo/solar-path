@@ -13,9 +13,9 @@ import {
   wrap180,
   type Attitude,
   type Intrinsics,
-} from '../photo/arVision';
-import { mat3Mul, mat3Transpose, type Mat3 } from '../photo/astroStackMath';
-import { D2R, clamp } from '../math';
+} from '../arVision';
+import { mat3Mul, mat3Transpose, type Mat3 } from '../astroStackMath';
+import { D2R, clamp } from '../../math';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 내부 3×3 행렬·UV 유틸

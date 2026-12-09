@@ -33,7 +33,7 @@ import {
   type FrontFilterId,
   type MonochromeOpticalFilter,
   type OpticalLensMount,
-} from '../../utils/photoAlgorithms';
+} from '../../utils/photo/algorithms';
 import { RING } from '../../theme/glassTokens';
 
 export type SandboxShootMode = 'photo' | 'astro' | 'timelapse';

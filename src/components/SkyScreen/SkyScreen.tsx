@@ -38,7 +38,7 @@ import {
   sameBucket,
   shouldSkipWeatherDownload,
   canaryPrint,
-} from '../../utils/cachePolicy';
+} from '../../utils/cache/cachePolicy';
 import {
   isTimelineUsable,
   type SkyTimeline,
@@ -118,7 +118,7 @@ import {
   type GuidedSkylineResult,
   type WindLayerInput,
   type ZoneHistogramResult,
-} from '../../utils/photoAlgorithms';
+} from '../../utils/photo/algorithms';
 import { applyOpticalGearToPhoto } from '../../utils/photo/photoPipeline';
 import { intrinsicsFromHfov, type HorizonProfile as ArHorizonProfile } from '../../utils/photo/arVision';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';

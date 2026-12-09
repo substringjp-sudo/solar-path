@@ -25,8 +25,8 @@ import type {
   FilmBackMode,
   FrontFilterId,
   OpticalLensMount,
-} from '../../utils/photoAlgorithms/cameraGearBag';
-import type { MonochromeOpticalFilter } from '../../utils/photoAlgorithms/opticalFilters';
+} from '../../utils/photo/algorithms/cameraGearBag';
+import type { MonochromeOpticalFilter } from '../../utils/photo/algorithms/opticalFilters';
 
 /**
  * 1. 확장 렌즈 마운트 제품 일러스트 — 3/4 측면 원통형 카메라 렌즈 경통 데포르메

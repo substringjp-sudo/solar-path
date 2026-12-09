@@ -34,7 +34,7 @@ import {
   type FilmBackMode,
   type FrontFilterId,
   type OpticalLensMount,
-} from '../../utils/photoAlgorithms';
+} from '../../utils/photo/algorithms';
 
 type QuickMenu = 'lens' | 'filter' | 'film' | null;
 

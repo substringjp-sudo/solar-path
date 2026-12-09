@@ -25,7 +25,7 @@ import type { HeightSampler } from '../terrain/demPick';
 import { buildHorizonProfile, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
 import { concatPickIndex } from './buildingPick';
-import { readAuxBinaryCache, writeAuxBinaryCache } from '../binaryCache';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import {

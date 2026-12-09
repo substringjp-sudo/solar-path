@@ -22,8 +22,8 @@ import {
   type FilmBackMode,
   type FrontFilterId,
   type OpticalLensMount,
-} from '../../utils/photoAlgorithms/cameraGearBag';
-import type { MonochromeOpticalFilter } from '../../utils/photoAlgorithms/opticalFilters';
+} from '../../utils/photo/algorithms/cameraGearBag';
+import type { MonochromeOpticalFilter } from '../../utils/photo/algorithms/opticalFilters';
 import {
   CircularFilterArtwork,
   FilmBackArtwork,

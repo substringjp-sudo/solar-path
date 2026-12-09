@@ -32,11 +32,11 @@
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
-import { encryptData, decryptData } from './security';
+import { encryptData, decryptData } from '../security';
 import {
   CACHE_SCHEMA_VERSION, MAX_CACHE_ENTRIES, MAX_RING_ENTRIES, CacheEntry, weatherTwinOfRingFile,
 } from './cachePolicy';
-import { perfLog, perfStart, perfEnd } from './perf/perfTrace';
+import { perfLog, perfStart, perfEnd } from '../perf/perfTrace';
 
 const WEATHER_KEY = 'solar-path-cache-weather';
 const TERRAIN_KEY = 'solar-path-cache-terrain';

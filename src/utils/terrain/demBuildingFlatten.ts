@@ -23,7 +23,7 @@ import * as THREE from 'three';
 import { gunzipSync, gzipSync } from 'fflate';
 import type { DemPatch } from './demTiles';
 import { smoothstep } from '../math';
-import { readAuxBinaryCache, writeAuxBinaryCache } from '../binaryCache';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { nativeFlattenDemPatch, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 

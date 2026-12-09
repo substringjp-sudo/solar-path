@@ -24,7 +24,7 @@ import {
   type SkylineAnchor,
   type WindLayerInput,
   type ZoneHistogramResult,
-} from '../../utils/photoAlgorithms';
+} from '../../utils/photo/algorithms';
 import { color, mono, radius } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/ui/i18n';
 

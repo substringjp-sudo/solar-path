@@ -6,7 +6,7 @@
 import { findPresetTerrain } from '../terrain/presetTerrains';
 import { EARTH_RADIUS_KM, EARTH_RADIUS_EFFECTIVE_M, TERRAIN_CURVATURE_MODEL } from '../earth';
 import { BLEND_MODELS_PARAM, blendHourly } from './modelBlend';
-import { CANARY_VARIABLE, ringCacheKey } from '../cachePolicy';
+import { CANARY_VARIABLE, ringCacheKey } from '../cache/cachePolicy';
 import { localDateString } from '../localDate';
 import { fetchSatelliteIrradiance, attachSatelliteIrradiance } from './satelliteIrradiance';
 import { weatherSourceFor, archiveFallbackOf, isArchiveOrigin, isHistoricalForbidden, setHistoricalForbidden, ICON_ONLY_PARAM, type WeatherSource, type WeatherOrigin } from './weatherSource';
@@ -16,7 +16,7 @@ import { getSunPosition } from '../astronomy/celestial';
 import { clearSkyGHIMean, estimateBias, correctCloudAt, LOOKBACK_HOURS, MIN_CLEAR_GHI } from './satelliteBias';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
-import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 const AUX_WEATHER_DISK_TTL_MS = 3 * 3600_000;
 
 // 지구는 utils/earth.ts 한 곳에서만 정의합니다.

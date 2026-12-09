@@ -17,7 +17,7 @@ import { unzlibSync, gzipSync, gunzipSync } from 'fflate';
 import { BASE_DEM_PNG_B64 } from '../../utils/terrain/baseDemData';
 import { LAND_SDF_PNG_B64 } from '../../utils/terrain/landMaskData';
 import { fromBase64, getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
-import { readAuxBinaryCache, writeAuxBinaryCache } from '../../utils/binaryCache';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../../utils/cache/binaryCache';
 import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale';
 import type { NightLights } from '../../utils/buildings/cityLightMap';
 import {

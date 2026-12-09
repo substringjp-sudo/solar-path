@@ -14,7 +14,7 @@
  */
 import { gridBucket } from './weatherCacheKey';
 import { localDateString } from '../localDate';
-import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 
 export interface SatelliteIrradianceHourly {
   time: string[];

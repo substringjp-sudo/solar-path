@@ -16,7 +16,7 @@
  * 5) 행성 규모 정체 로스비 파동 (파수 k = 2, 3, 4; 로키산맥·동아시아 기압골 사행)
  */
 import * as THREE from 'three';
-import { readAuxBinaryCache, writeAuxBinaryCache } from '../binaryCache';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 
 const ATLAS_CELL_W = 360;
 const ATLAS_CELL_H = 180;

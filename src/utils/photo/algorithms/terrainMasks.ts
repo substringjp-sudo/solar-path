@@ -20,9 +20,9 @@ import {
   type GroundElevation,
   type HorizonProfile,
   type Intrinsics,
-} from '../photo/arVision';
+} from '../arVision';
 
-import { smoothstep } from '../math';
+import { smoothstep } from '../../math';
 
 const D2R = Math.PI / 180;
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));

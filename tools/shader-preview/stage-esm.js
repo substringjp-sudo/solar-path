@@ -97,7 +97,7 @@ const ENTRIES = [
   // 점수 · 한계등급 가감 막대 — verify-score-waterfall.js
   'src/utils/ui/scoreWaterfall.ts',
   // 저장 계층(지연 · 중복 쓰기 생략) — verify-startup-trim.js
-  'src/utils/debouncedPersist.ts',
+  'src/utils/cache/debouncedPersist.ts',
   'src/utils/xorHex.ts',
   'src/utils/perf/startupTrace.ts',
   // 선택 시각 해설 · 이어서 발생할 이벤트 문구 — verify-briefing-text.js
@@ -137,7 +137,7 @@ const ENTRIES = [
   'src/utils/terrain/mapProjection.ts',
   // 하늘 → 지도 → 구 줌의 한 줄 축척(verify-zoom-continuum.js).
   'src/utils/ui/zoomContinuum.ts',
-  'src/utils/cachePolicy.ts',
+  'src/utils/cache/cachePolicy.ts',
   'tools/legacy/cloudDeck.ts',
   // 샌드박스 세로 막대(높이·줌)와 이동 조이스틱 계산 — verify-sandbox-dials.js
   'src/utils/ui/sandboxDials.ts',

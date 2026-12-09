@@ -19,7 +19,7 @@ import * as Notifications from 'expo-notifications';
 import { cachedSunForecast, eventVerdict, hasDataAt, isGoodOrBetter, observerElevationFrom, type EventSide, type Quality } from '../utils/weather/sunForecast';
 import { fetchDayWeatherRing, getInterpolatedWeather, fetchTerrainProfile, type CloudPathData } from '../utils/weather/weather';
 import { localDateString } from '../utils/localDate';
-import { sameBucket } from '../utils/cachePolicy';
+import { sameBucket } from '../utils/cache/cachePolicy';
 import { setAppIcon, getAppIcon } from 'expo-dynamic-app-icon';
 import { t, translateSunsetDesc, Language } from '../utils/ui/i18n';
 import { airQualityNote } from '../utils/weather/airQuality';

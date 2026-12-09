@@ -7,7 +7,7 @@ import {
 import Constants from 'expo-constants';
 import { CameraView, useCameraPermissions, CameraType } from 'expo-camera';
 import { localDateString } from '../utils/localDate';
-import { weatherCacheKey, findEntry, findNearestEntry } from '../utils/cachePolicy';
+import { weatherCacheKey, findEntry, findNearestEntry } from '../utils/cache/cachePolicy';
 import { pickTerrainForLocation, fallbackTerrain } from '../utils/terrain/terrainPick';
 import { findPresetTerrain } from '../utils/terrain/presetTerrains';
 import { scenePrediction } from '../utils/ui/scenePrediction';
@@ -116,7 +116,7 @@ import {
   type SkylineAnchor,
   type WindLayerInput,
   type ZoneHistogramResult,
-} from '../utils/photoAlgorithms';
+} from '../utils/photo/algorithms';
 import {
   applyOpticalGearToPhoto,
   blendTimeShiftBlueHourAndNight,

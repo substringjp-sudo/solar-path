@@ -8,7 +8,7 @@
  *    비동기로 받아와 2D 수역 텍스처에 합성합니다 (네트워크 실패 시에도 0m 해안선 기본 유지).
  */
 import * as THREE from 'three';
-import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 
 type WaterwayGeom = Array<Array<{ lat: number; lon: number }>>;
 const waterwayMemCache = new Map<string, WaterwayGeom>();

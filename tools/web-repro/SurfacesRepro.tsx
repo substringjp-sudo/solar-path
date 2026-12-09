@@ -16,7 +16,7 @@ import { SpaceLayersPanel } from '../../src/components/SkyScreen/SpaceLayersPane
 import { LearnScreen } from '../../src/components/LearnScreen/LearnScreen';
 import { GlassSurface } from '../../src/components/glass/GlassSurface';
 import { OVERLAY_THEME } from '../../src/theme/useTheme';
-import { createDefaultGearBag } from '../../src/utils/photoAlgorithms';
+import { createDefaultGearBag } from '../../src/utils/photo/algorithms';
 import { planAstroShotSummary, createDefaultAstroSettings } from '../../src/utils/photo/astroCameraUi';
 import { adviseExposure } from '../../src/utils/photo/exposureAdvice';
 import { makeScene, nextSceneId } from '../../src/utils/ui/savedScenes';

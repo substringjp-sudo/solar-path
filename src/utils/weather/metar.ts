@@ -13,7 +13,7 @@
  */
 import type { CloudData } from './weather';
 import { gridBucket } from './weatherCacheKey';
-import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 
 export type MetarCover = 'FEW' | 'SCT' | 'BKN' | 'OVC' | 'VV';
 export interface MetarLayer { cover: MetarCover; baseFtAgl: number | null }

@@ -58,7 +58,7 @@ import {
   type GuidedSkylineResult,
   type WindLayerInput,
   type ZoneHistogramResult,
-} from '../photoAlgorithms';
+} from './algorithms';
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const GRID_W = 48;

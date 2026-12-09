@@ -14,7 +14,7 @@
 export type KpSource = 'observed' | 'estimated' | 'predicted' | 'climatology';
 export interface KpInfo { kp: number; source: KpSource }
 
-import { readJsonDiskCache, writeJsonDiskCache } from '../jsonDiskCache';
+import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 
 const URL = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json';
 const TTL_MS = 30 * 60_000;

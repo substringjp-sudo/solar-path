@@ -19,7 +19,7 @@ import {
 } from './mvtTiles';
 import { createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
 import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
-import { readAuxBinaryCache, writeAuxBinaryCache } from '../binaryCache';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 
 export const BUILDING_RADIUS_M = 1000;
