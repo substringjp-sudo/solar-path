@@ -71,8 +71,8 @@ const infoStr = cp.execFileSync(bin, ['info'], { encoding: 'utf8' }).trim();
 console.log(`[canvas_main] ${infoStr}`);
 
 const fc = require(path.join(root, 'src/utils/photo/frameComposite.ts'));
-const sc = require(path.join(root, 'src/components/SkyScene3D/SceneComposer.ts'));
-const ctv = require(path.join(root, 'src/components/SkyScene3D/CloudTopView.ts'));
+const sc = require(path.join(root, 'src/engine/scene/SceneComposer.ts'));
+const ctv = require(path.join(root, 'src/engine/scene/CloudTopView.ts'));
 const csm = require(path.join(root, 'src/utils/weather/cloudShadowMap.ts'));
 const skyCol = require(path.join(root, 'src/utils/weather/skyColumn.ts'));
 const pp = require(path.join(root, 'src/utils/photo/photoPipeline.ts'));

@@ -14,7 +14,7 @@ import type {
   LongExposureSimResult,
   SkyRenderState,
   SkySettings,
-} from './SkyScene3DHelpers';
+} from '../../engine/scene/SkyScene3DHelpers';
 
 export function layerOpticsNote(
   layers: readonly { genus?: string | null; thicknessM?: number | null }[] | undefined,

@@ -23,7 +23,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import NetInfo from '@react-native-community/netinfo';
 import type { LearnEntry } from '../utils/ui/learnSections';
 import { localDateString } from '../utils/localDate';
-import type { LayerState, SkySettings } from '../components/SkyScene3D/skySettingsTypes';
+import type { LayerState, SkySettings } from '../engine/scene/skySettingsTypes';
 import { DEFAULT_NOTIF_PREFS, type NotifPrefs } from '../utils/ui/notificationPlan';
 import { mergeCompare, type PhotoCompare, type PhotoKind } from '../utils/photo/recordCompare';
 import { addScene, mergeSampleScenes, removeScene, renameScene, sanitizeScenes, type AddResult, type SavedScene } from '../utils/ui/savedScenes';

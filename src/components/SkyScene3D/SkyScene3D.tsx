@@ -65,7 +65,7 @@ import {
   type VolumetricPhaseOf,
   type VolumetricSceneState,
   type SkyRenderState,
-} from './SkyScene3DHelpers';
+} from '../../engine/scene/SkyScene3DHelpers';
 export {
   PIXEL_ART_CHOICES,
   type LayerState,
@@ -93,8 +93,8 @@ import {
   disposeGroundPlane,
   disposeCompassGroup,
   seaHorizonDipDeg,
-} from './TerrainRing';
-import { createSun, updateSun, sunDisplayScale, setSunCloudAlpha, type SunHandle } from './SunMesh';
+} from '../../engine/scene/TerrainRing';
+import { createSun, updateSun, sunDisplayScale, setSunCloudAlpha, type SunHandle } from '../../engine/scene/SunMesh';
 import { sunVisibility, aerosolOpticsFromObs, displayPeakAt } from '../../utils/weather/sunVisibility';
 import { perfStart, perfEnd, perfLog, watchJsStall } from '../../utils/perf/perfTrace';
 import {
@@ -104,7 +104,7 @@ import {
   notifyReactComponentRenderEnd,
 } from '../../utils/perf/cameraPerfTrace';
 import { recordAscent, recordAscentState } from '../../utils/perf/ascentTrace';
-import { createMoonGroup, updateMoonPosition, setMoonCloudAlpha, type MoonHandle } from './MoonMesh';
+import { createMoonGroup, updateMoonPosition, setMoonCloudAlpha, type MoonHandle } from '../../engine/scene/MoonMesh';
 import { createWaterMask2DTexture, type WaterMaskHandle } from '../../utils/terrain/waterMask';
 import { loadDemPatch, clearDemCache, type DemPatch } from '../../utils/terrain/demTiles';
 import {
@@ -118,12 +118,12 @@ import {
   FAR_FIELD_RINGS,
   FIELD_RINGS,
   type TerrainFieldHandle,
-} from './TerrainField';
+} from '../../engine/scene/TerrainField';
 import {
   createBuildingField,
   updateBuildingFieldEye,
   type BuildingFieldHandle,
-} from './BuildingField';
+} from '../../engine/scene/BuildingField';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import {
@@ -144,16 +144,16 @@ import {
   SEA_MASK_RADIUS_M,
   updateSeaPlaneEye,
   type SeaPlaneHandle,
-} from './SeaPlane';
+} from '../../engine/scene/SeaPlane';
 import {
   createStarField,
   updateStarField,
   computeEquToHorizon,
   buildPlanetPoints,
   type StarFieldHandle,
-} from './StarField';
+} from '../../engine/scene/StarField';
 import { computeTrackedAttitudeAt } from '../../utils/photo/astroStackMath';
-import { createMilkyWayBand, updateMilkyWay, type MilkyWayHandle } from './MilkyWayBand';
+import { createMilkyWayBand, updateMilkyWay, type MilkyWayHandle } from '../../engine/scene/MilkyWayBand';
 import { ensureNightLightsForLocation, loadNightLights, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
 import {
   cityGlowDirection,
@@ -200,7 +200,7 @@ const loadLiveScene = (): typeof import('../../engine/volumetric/liveScene') | n
 // §165 장면 캐시 키(순수 모듈) — liveScene 과 같은 이유로 게을리 불러옵니다.
 const loadSceneKey = (): typeof import('../../engine/volumetric/sceneKey') | null =>
   (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:sceneKey', () => require('../../engine/volumetric/sceneKey')) : null);
-import { createCelestialPathsGroup, updateCelestialPaths, setCelestialPathsNow, setCelestialPathsNearFade, NEAR_FADE_INNER_HOURS, CelestialPathsGroup } from './CelestialPathMesh';
+import { createCelestialPathsGroup, updateCelestialPaths, setCelestialPathsNow, setCelestialPathsNearFade, NEAR_FADE_INNER_HOURS, CelestialPathsGroup } from '../../engine/scene/CelestialPathMesh';
 import { ViewfinderOverlay } from './ViewfinderOverlay';
 import { OffscreenSunEdgeIndicator, type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
 import { sampleTimeline, type SkyTimeline, type SampledSky } from '../../utils/weather/skyTimeline';
@@ -215,7 +215,7 @@ import {
   LAYER_TERRAIN_DIST,
   LAYER_TERRAIN_LIT,
   type SceneComposerHandle,
-} from './SceneComposer';
+} from '../../engine/scene/SceneComposer';
 import { MapCanvas, type MapCanvasHandle } from '../IsolineMap/MapCanvas';
 import { MapGlobe, type MapGlobeHandle } from '../IsolineMap/MapGlobe';
 import {

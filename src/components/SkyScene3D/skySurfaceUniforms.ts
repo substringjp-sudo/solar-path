@@ -6,14 +6,14 @@ import {
   sceneHeightSampler,
   type LayerState,
   type SkySettings,
-} from './SkyScene3DHelpers';
-import type { TerrainFieldHandle } from './TerrainField';
+} from '../../engine/scene/SkyScene3DHelpers';
+import type { TerrainFieldHandle } from '../../engine/scene/TerrainField';
 import {
   computeNightWindowGlow,
   computeNightWindowRate,
   type BuildingFieldHandle,
-} from './BuildingField';
-import type { SeaPlaneHandle } from './SeaPlane';
+} from '../../engine/scene/BuildingField';
+import type { SeaPlaneHandle } from '../../engine/scene/SeaPlane';
 import type { DemPatch } from '../../utils/terrain/demTiles';
 import {
   loadFarBuildings,

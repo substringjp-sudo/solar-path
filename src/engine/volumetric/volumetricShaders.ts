@@ -8,9 +8,9 @@ import type { CloudsEffect } from '@takram/three-clouds';
 import { applyLightingFixAerial, type LightingFixFlags } from './lightingFix';
 import { GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
 import { macroLutGlsl, macroLutVectors, macroPairGlsl } from './macroShader';
-import { TERRAIN_DIST_GLSL } from '../../components/SkyScene3D/SceneComposer';
-import { SUN_RIDGE_DECODE_GLSL } from '../../components/SkyScene3D/TerrainField';
-import { LIT2_AMB_RANGE } from '../../components/SkyScene3D/terrainLook';
+import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
+import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
+import { LIT2_AMB_RANGE } from '../scene/terrainLook';
 
 export const GROUND_GRAIN_GLSL = [
   'uniform float groundGrain;', 'uniform float groundGrainCell;',

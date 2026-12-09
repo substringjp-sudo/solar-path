@@ -162,7 +162,7 @@ async function runRealWebGL2Benchmark() {
   fs.writeFileSync(stub, 'module.exports = { Platform: { OS: "web" }, NativeModules: {}, requireOptionalNativeModule: () => null, isNativeBakeGenStale: () => false, nativeCanvasSkyPost: async () => null, nativeCanvasResolveAccum: async () => null };');
   fs.writeFileSync(entry, `
     import * as THREE from ${JSON.stringify(path.join(root, 'node_modules/three/build/three.module.js'))};
-    import { createSceneComposer } from ${JSON.stringify(path.join(root, 'src/components/SkyScene3D/SceneComposer.ts'))};
+    import { createSceneComposer } from ${JSON.stringify(path.join(root, 'src/engine/scene/SceneComposer.ts'))};
     import { instrumentGlCalls, glLinkStats, glLinkFrameBoundary, glResetStatsForTest, glCallReport } from ${JSON.stringify(path.join(root, 'src/utils/perf/glCallStats.ts'))};
     import { perfCopyText, setPerfTraceEnabled } from ${JSON.stringify(path.join(root, 'src/utils/perf/appPerf.ts'))};
     (window as any).__BENCH = {

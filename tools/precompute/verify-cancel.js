@@ -67,7 +67,7 @@ Module._load = function (request, ...rest) {
 };
 
 const nb = require(path.join(root, 'modules/native-bake/index.ts'));
-const sc = require(path.join(root, 'src/components/SkyScene3D/SceneComposer.ts'));
+const sc = require(path.join(root, 'src/engine/scene/SceneComposer.ts'));
 
 let jsPass = 0;
 let jsFail = 0;
