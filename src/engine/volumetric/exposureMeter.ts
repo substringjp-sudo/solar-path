@@ -143,6 +143,8 @@ let gpuActiveFlag = false;
 export function isExposureMeterGpuActive(): boolean { return gpuActiveFlag; }
 let adaptiveRead = false;
 export function setExposureMeterAdaptive(on: boolean): void { adaptiveRead = on; }
+/** 거울(배율 4바이트 읽기) 최소 간격 — 개발 패널·해 원반 밝기에만 쓰이므로 드물어도 됩니다. */
+const MIRROR_MIN_MS = 2000;
 const SLOW_READ_MS = 40, HOLD_K = 4, MAX_HOLD_MS = 2000;
 
 
@@ -257,6 +259,7 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
   let frame = 0, drawn = false, lum: number | null = null, fresh = false, holdUntil = 0;
   // GPU 결정용(attachGpu 뒤에만 만들어짐)
   let gpuOn = false, stepMat: ShaderMaterial | null = null, packMat: ShaderMaterial | null = null, stepQuad: Mesh | null = null, packQuad: Mesh | null = null;
+  let lastMirrorAt = 0;
   let gainRts: WebGLRenderTarget[] = [], packRt: WebGLRenderTarget | null = null, cur = 0, stepsSinceMirror = 0, mirrorHold = 0;
   let gainU: Uniform | null = null, onU: Uniform | null = null;
   const stepScene = new Scene(), packScene = new Scene();
@@ -354,7 +357,7 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
     },
     gpuDecay(renderer, k) { if (gpuOn) runStep(renderer, 1, { k }); },
     gpuReset(renderer) { if (gpuOn) { runStep(renderer, 2); drawn = false; stepsSinceMirror = 0; } },
-    gpuMirrorDue(steps = 8) { return gpuOn && stepsSinceMirror >= steps && Date.now() >= mirrorHold; },
+    gpuMirrorDue(steps = 8) { const now = Date.now(); return gpuOn && stepsSinceMirror >= steps && now >= mirrorHold && now - lastMirrorAt >= MIRROR_MIN_MS; },
     gpuMirror(renderer) {
       if (!gpuOn || !packMat || !packRt) return null;
       packMat.uniforms.tGain.value = gainRts[cur].texture;
@@ -363,8 +366,9 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
       const b = new Uint8Array(4);
       renderer.readRenderTargetPixels(packRt, 0, 0, 1, 1, b);
       const cost = Date.now() - t0;
-      stepsSinceMirror = 0;
-      mirrorHold = cost > SLOW_READ_MS ? t0 + cost + Math.min(MAX_HOLD_MS, cost * HOLD_K) : 0;
+      stepsSinceMirror = 0; lastMirrorAt = Date.now();
+      // 거울 읽기는 GPU 가 밀려 있으면 그만큼 JS 를 세웁니다(폰 실측 200 ms) — 느리면 훨씬 오래 미룹니다.
+      mirrorHold = cost > SLOW_READ_MS ? t0 + cost + Math.min(8000, cost * 12) : 0;
       return unpackMeterMirror(b);
     },
   };

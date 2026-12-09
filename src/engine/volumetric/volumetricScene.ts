@@ -349,7 +349,7 @@ export async function createVolumetricScene(
         const wt = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 8.5) / 4.0));
         const stepped = exposureMeter.gpuStep(renderer, { tableExp, w: wt * wt * (3 - 2 * wt), dt: Math.max(dt, 0.08), tau: vst.isInteracting ? 0.16 : 0.45 });
         // 화면 표시(개발 패널)·해 원반 밝기용 거울: 드물게만 4바이트 읽기(느린 기기에서는 adaptive 로 더 드물게).
-        if (stepped && exposureMeter.gpuMirrorDue(vst.isInteracting ? 16 : 8)) {
+        if (stepped && vst.renderedFrames >= 120 && exposureMeter.gpuMirrorDue(vst.isInteracting ? 16 : 8)) {
           const m = exposureMeter.gpuMirror(renderer);
           if (m) {
             vst.meterGain = m.gain;
