@@ -2,8 +2,6 @@ import { mono, radius, tint } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { makeStyles } from '../../theme/useTheme';
 export const useStyles = makeStyles((color) => ({
-  deleteAccountRow: { borderTopWidth: 1, paddingHorizontal: 14, paddingVertical: 12 },
-  deleteAccountText: { fontSize: 13, fontWeight: '700' },
   notifRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 11, gap: 12 },
   notifText: { flex: 1, minWidth: 0 },
   notifTitle: { fontSize: 13, fontWeight: '700' },

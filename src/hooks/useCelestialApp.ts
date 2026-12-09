@@ -7,7 +7,7 @@ function tracedSetter(set: (v: any) => void, name: string) {
 import { perfBeginLoad } from '../utils/perf/perfWatch';
 import { useThemeColors, useScheme } from '../theme/useTheme';
 import { useEffect, useState, useRef, useMemo } from 'react';
-import { Dimensions, Animated, Platform } from 'react-native';
+import { Dimensions, Animated } from 'react-native';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { getCelestialEvents } from '../utils/astronomy/celestial';
 import { localDayKey, clampMs } from '../utils/time/timeBar';
@@ -21,7 +21,7 @@ import { DEFAULT_NOTIF_PREFS } from '../utils/notify/notificationPlan';
 
 
 import { useSkyNotifications } from './celestialAppNotifications';
-import { usePermissionSync, useCompassHeading, useClockSync, saveCurrentLocation } from './celestialAppEffects';
+import { usePermissionSync, useCompassHeading, useClockSync } from './celestialAppEffects';
 
 export function useCelestialApp() {
   const { width } = Dimensions.get('window');
@@ -30,16 +30,11 @@ export function useCelestialApp() {
   const currentTime = useCelestialStore(s => s.currentTime);
   const location = useCelestialStore(s => s.location);
   const timezoneOffsetHours = useCelestialStore(s => s.timezoneOffsetHours);
-  const timezoneLabel = useCelestialStore(s => s.timezoneLabel);
   const isTimeMachineEnabled = useCelestialStore(s => s.isTimeMachineEnabled);
-  const userRotation = useCelestialStore(s => s.userRotation);
   const isGyroEnabled = useCelestialStore(s => s.isGyroEnabled);
-  const errorMsg = useCelestialStore(s => s.errorMsg);
   const savedLocations = useCelestialStore(s => s.savedLocations);
   const myPhotos = useCelestialStore(s => s.myPhotos);
   const locationPermission = useCelestialStore(s => s.locationPermission);
-  const cameraPermission = useCelestialStore(s => s.cameraPermission);
-  const isSimulationLoading = useCelestialStore(s => s.isSimulationLoading);
   const language = useCelestialStore(s => s.language);
   const isAppReady = useCelestialStore(s => s.isAppReady);
   const initialTab = useCelestialStore(s => s.initialTab);
@@ -48,29 +43,16 @@ export function useCelestialApp() {
   const setLocation = useCelestialStore(s => s.setLocation);
   const setTimeMachineEnabled = useCelestialStore(s => s.setTimeMachineEnabled);
   const setUserRotation = useCelestialStore(s => s.setUserRotation);
-  const setGyroEnabled = useCelestialStore(s => s.setGyroEnabled);
-  const resetRotation = useCelestialStore(s => s.resetRotation);
-  const setErrorMsg = useCelestialStore(s => s.setErrorMsg);
   const updateTime = useCelestialStore(s => s.updateTime);
   const pinTime = useCelestialStore(s => s.pinTime);
   const addSavedLocation = useCelestialStore(s => s.addSavedLocation);
   const removeSavedLocation = useCelestialStore(s => s.removeSavedLocation);
-  const addMyPhoto = useCelestialStore(s => s.addMyPhoto);
-  const removeMyPhoto = useCelestialStore(s => s.removeMyPhoto);
-  const uploadAndPostPhoto = useCelestialStore(s => s.uploadAndPostPhoto);
   const checkPermissions = useCelestialStore(s => s.checkPermissions);
-  const requestLocationPermission = useCelestialStore(s => s.requestLocationPermission);
-  const requestCameraPermission = useCelestialStore(s => s.requestCameraPermission);
   const storedNotifPrefs = useCelestialStore(s => s.notifPrefs);
   // 저장된 설정에 새 항목이 없을 수 있어(앱 업데이트) 기본값 위에 얹습니다.
   const notifPrefs = { ...DEFAULT_NOTIF_PREFS, ...storedNotifPrefs };
 
 
-
-  // 현지 기준 가상 시간 계산 (실제 법정 오프셋 반영)
-  const currentTimeLocal = useMemo(() => {
-    return getLocalTimeAtLocation(currentTime, timezoneOffsetHours);
-  }, [currentTime, timezoneOffsetHours]);
 
   const [animating, setAnimating] = useState(false);
   const animatingRef = useRef(animating);
@@ -178,7 +160,6 @@ export function useCelestialApp() {
   // AppState 리스너: 포그라운드 복귀 시 권한 실시간 동기화
   usePermissionSync(checkPermissions);
 
-  const isAndroid = Platform.OS === 'android';
 
   // ⚠ 테마는 `src/theme/tokens.ts` 에서 옵니다(2026-09-29 디자인 정리). 예전에는 강조색이 낮엔 주황,
   //   밤엔 하늘색으로 바뀌어 "누를 수 있는 것" 의 색이 시간대마다 달랐습니다. 이제 조작은 늘 하늘색이고,
@@ -311,18 +292,6 @@ export function useCelestialApp() {
     return new Date(l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate(), 12);
   })();
 
-  const handleCameraPress = () => {
-    if (isSimulationLoading) return;
-    setSunCameraVisible(true);
-  };
-
-  const handleCameraLongPress = () => {
-    if (isSimulationLoading) return;
-    setSunCameraVisible(true);
-  };
-
-  const handleSaveLocation = () => saveCurrentLocation({ location, savedLocations, addSavedLocation });
-
   const handleSelectSavedLocation = (saved: any) => {
     perfBeginLoad('장소');
     perfAction('기능:저장 장소 선택');
@@ -355,8 +324,6 @@ export function useCelestialApp() {
 
   return {
     width,
-    animating,
-    setAnimating,
     showDatePicker,
     setShowDatePicker: tracedSetter(setShowDatePicker, '날짜 선택창'),
     isMapVisible,
@@ -372,52 +339,25 @@ export function useCelestialApp() {
     contentOpacity,
     contentTranslateX,
     currentTime,
-    currentTimeLocal,
-    timezoneLabel,
     location,
     isTimeMachineEnabled,
-    userRotation,
-    isGyroEnabled,
-    errorMsg,
     savedLocations,
-    setCurrentTime,
     setLocation,
-    setTimeMachineEnabled,
-    setUserRotation,
-    setGyroEnabled,
-    resetRotation,
-    setErrorMsg,
-    updateTime,
     addSavedLocation,
     removeSavedLocation,
     myPhotos,
-    addMyPhoto,
-    removeMyPhoto,
-    uploadAndPostPhoto,
     locationPermission,
-    cameraPermission,
-    isSimulationLoading,
-    checkPermissions,
-    requestLocationPermission,
-    requestCameraPermission,
     
     isDay,
-    themeAnim,
     events,
     goldenTimeInfo,
-    isAndroid,
     dynamicTheme,
     theme,
     
-    animateContent,
-    animateTimeTo,
     handleToggleTimeMachine,
     handleTimeChange,
     handleDateChange,
     datePickerValue,
-    handleCameraPress,
-    handleCameraLongPress,
-    handleSaveLocation,
     handleSelectSavedLocation,
     defaultCoords,
   };

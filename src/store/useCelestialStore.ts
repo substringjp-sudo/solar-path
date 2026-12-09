@@ -20,7 +20,6 @@ import {
 } from '../utils/cache/cachePolicy';
 import { TerrainData, fetchTerrainProfile, fetchDayWeatherRing, fetchWeatherCanary, primeRingCache, setRingPersister, setRingFallbackFinder } from '../utils/weather/weather';
 import { encryptData, decryptData } from '../utils/security';
-import * as FileSystem from 'expo-file-system/legacy';
 import NetInfo from '@react-native-community/netinfo';
 import type { LearnEntry } from '../utils/learn/learnSections';
 import { localDateString } from '../utils/localDate';
@@ -288,20 +287,6 @@ interface CelestialState extends ClockState {
   setPhotoFeedback: (photoId: string, feedback: 'good' | 'bad' | null) => Promise<void>;
   /** 구름 양 · 색 피드백을 합쳐 저장합니다(같은 칩을 다시 누르면 꺼짐). */
   setPhotoCompare: (photoId: string, next: PhotoCompare) => Promise<void>;
-  
-  uploadAndPostPhoto: (
-    localUri: string, 
-    latitude: number, 
-    longitude: number, 
-    locationName: string,
-    landscapeScore?: number,
-    weatherScore?: number,
-    weatherInfo?: any,
-    simulationSample?: any,
-    simulationImageUri?: string,
-    deviceAzimuth?: number,
-    devicePitch?: number
-  ) => Promise<string>;
   checkPermissions: () => Promise<void>;
   requestLocationPermission: () => Promise<void>;
   requestCameraPermission: () => Promise<void>;
@@ -352,6 +337,9 @@ interface CelestialState extends ClockState {
 }
 
 export type { TeleportTarget };
+
+/** 디스크에 저장하는 상태 키(`persist` 의 partialize · migrate 가 같이 씀). */
+const PERSISTED_KEYS = ['location', 'timezoneOffsetHours', 'timezoneLabel', 'savedLocations', 'myPhotos', 'language', 'spaceLayers', 'sunBakePref', 'themeMode', 'statusBarIcon', 'graphicsQuality', 'notifPrefs', 'expertMode', 'onboardingSeen', 'homeCoords', 'savedScenes', 'sampleScenesSeeded', 'seenHints'] as const satisfies readonly (keyof CelestialState)[];
 
 const persistStorage = createDebouncedPersistStorage<any>({
   raw: AsyncStorage,
@@ -587,46 +575,6 @@ export const useCelestialStore = create<CelestialState>()(
         set((state) => ({
           myPhotos: state.myPhotos.filter((p) => p.id !== id),
         }));
-      },
-      uploadAndPostPhoto: async (
-        localUri: string, 
-        latitude: number, 
-        longitude: number, 
-        locationName: string,
-        landscapeScore?: number,
-        weatherScore?: number,
-        weatherInfo?: any,
-        simulationSample?: any,
-        simulationImageUri?: string,
-        deviceAzimuth?: number,
-        devicePitch?: number
-      ): Promise<string> => {
-        const finalLocationName = locationName || `${latitude.toFixed(4)}°, ${longitude.toFixed(4)}°`;
-        const photoId = generateUniqueId();
-        const now = Date.now();
-        const myPhotoRecord: MyPhoto = {
-          id: photoId,
-          latitude,
-          longitude,
-          imageUrl: localUri,
-          localUri,
-          timestamp: now,
-          locationName: finalLocationName,
-          landscapeScore,
-          weatherScore,
-          weatherInfo,
-          simulationSample,
-          simulationImageUrl: simulationImageUri || '',
-          simulationLocalUri: simulationImageUri,
-          deviceAzimuth,
-          devicePitch,
-        };
-
-        set((state) => ({
-          myPhotos: [myPhotoRecord, ...state.myPhotos.filter(p => p.id !== photoId)]
-        }));
-
-        return finalLocationName;
       },
       setPhotoFeedback: async (photoId: string, feedback: 'good' | 'bad' | null) => {
         set((state) => ({
@@ -1042,26 +990,20 @@ export const useCelestialStore = create<CelestialState>()(
           spaceLayers: { ...DEFAULT_SPACE_LAYERS, ...(p.spaceLayers ?? {}) },
         };
       },
-      partialize: (state) => ({ 
-        location: state.location,
-        timezoneOffsetHours: state.timezoneOffsetHours,
-        timezoneLabel: state.timezoneLabel,
-        savedLocations: state.savedLocations,
-        myPhotos: state.myPhotos,
-        language: state.language,
-        spaceLayers: state.spaceLayers,
-        sunBakePref: state.sunBakePref,
-        themeMode: state.themeMode,
-        statusBarIcon: state.statusBarIcon,
-        graphicsQuality: state.graphicsQuality,
-        notifPrefs: state.notifPrefs,
-        expertMode: state.expertMode,
-        onboardingSeen: state.onboardingSeen,
-        homeCoords: state.homeCoords,
-        savedScenes: state.savedScenes,
-        sampleScenesSeeded: state.sampleScenesSeeded,
-        seenHints: state.seenHints,
-      }),
+      // 저장 형식 버전. 키를 더하거나 의미를 바꾸면 올립니다. 이전 설치와의 호환은 요구하지 않으므로,
+      // 옛 버전이 남긴 키(지워진 포털 · 사진 클라우드 상태 등)는 읽을 때 버립니다.
+      version: 1,
+      migrate: (persisted) => {
+        const p = (persisted ?? {}) as Record<string, unknown>;
+        const kept: Record<string, unknown> = {};
+        for (const k of PERSISTED_KEYS) if (k in p) kept[k] = p[k];
+        return kept as Partial<CelestialState>;
+      },
+      partialize: (state) => {
+        const out: Record<string, unknown> = {};
+        for (const k of PERSISTED_KEYS) out[k] = state[k];
+        return out as Partial<CelestialState>;
+      },
     }
   )
 );

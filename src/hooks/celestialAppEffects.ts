@@ -1,16 +1,12 @@
 /**
  * celestialAppEffects.ts — useCelestialApp 안에 있던 독립 효과 · 동작(2026-12-09 분해; 본문은 줄 그대로).
- *   usePermissionSync · useCompassHeading · useClockSync · saveCurrentLocation
+ *   usePermissionSync · useCompassHeading · useClockSync
  * 각 훅은 예전 효과가 있던 자리에서 그대로 부르므로 효과 실행 순서는 같습니다.
  */
 import { useEffect, useRef } from 'react';
-import { Alert, AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 import * as Location from 'expo-location';
-import { fetchTerrainProfile } from '../utils/weather/weather';
 import { followClock } from '../utils/time/liveClock';
-import type { useCelestialStore } from '../store/useCelestialStore';
-
-type StoreState = ReturnType<typeof useCelestialStore.getState>;
 
 /** AppState 리스너: 포그라운드 복귀 시 권한 실시간 동기화 */
 export function usePermissionSync(checkPermissions: () => void) {
@@ -100,69 +96,4 @@ export function useClockSync(syncClock: () => void, isTimeMachineEnabled: boolea
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isTimeMachineEnabled]);
-}
-
-/** "이 장소 저장" 동작 — 이미 저장됐는지 보고, 지형을 조용히 받아 두고, 이름을 물어 저장합니다. */
-export async function saveCurrentLocation(p: {
-  location: StoreState['location'];
-  savedLocations: StoreState['savedLocations'];
-  addSavedLocation: StoreState['addSavedLocation'];
-}) {
-  const { location, savedLocations, addSavedLocation } = p;
-    if (!location) return;
-    
-    // Check if already saved
-    const isAlreadySaved = savedLocations.some(
-      loc => loc.latitude === location.coords.latitude && loc.longitude === location.coords.longitude
-    );
-    
-    if (isAlreadySaved) {
-      Alert.alert('Notification', 'This location is already saved.');
-      return;
-    }
-
-    // 백그라운드 지형 데이터 조용히 패치 (약 0.5초 소요)
-    let terrainData: any = undefined;
-    try {
-      terrainData = await fetchTerrainProfile(
-        location.coords.latitude,
-        location.coords.longitude,
-        0,
-        360
-      );
-    } catch (err) {
-      console.warn('Failed to fetch silent terrain profile during location save:', err);
-    }
-
-    const defaultName = `Place ${savedLocations.length + 1}`;
-
-    if (Platform.OS === 'web') {
-      const name = window.prompt('Please enter a name for this place.', defaultName);
-      if (name !== null) {
-        const finalName = name.trim() || defaultName;
-        addSavedLocation(finalName, location.coords.latitude, location.coords.longitude, terrainData);
-        Alert.alert('Success', 'Place saved successfully!');
-      }
-    } else if (Platform.OS === 'ios') {
-      Alert.prompt(
-        'Save Place',
-        'Please enter a name for this place.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { 
-            text: 'Save', 
-            onPress: (name: string | undefined) => {
-              const finalName = name?.trim() || defaultName;
-              addSavedLocation(finalName, location.coords.latitude, location.coords.longitude, terrainData);
-            } 
-          }
-        ],
-        'plain-text',
-        defaultName
-      );
-    } else {
-      // Android does not support Alert.prompt.
-      addSavedLocation(defaultName, location.coords.latitude, location.coords.longitude, terrainData);
-      Alert.alert('Save Place', `Place saved as '${defaultName}'!`);
-    }
 }

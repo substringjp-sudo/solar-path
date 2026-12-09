@@ -41,8 +41,8 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
 
   console.log('\n[1] 저장소');
   ok(/savedScenes: SavedScene\[\];/.test(store) && /savedScenes: \[\],/.test(store), '상태에 savedScenes 가 있고 처음은 빈 목록');
-  const part = (store.match(/partialize: \(state\) => \(\{[\s\S]*?\}\),/) || [''])[0];
-  ok(/savedScenes: state\.savedScenes,/.test(part), '저장 목록(partialize)에 들어간다');
+  const keysDecl = (store.match(/const PERSISTED_KEYS = \[[\s\S]*?\]/) || [''])[0];
+  ok(/'savedScenes'/.test(keysDecl) && /partialize: \(state\) => \{[\s\S]*?for \(const k of PERSISTED_KEYS\)/.test(store), '저장 목록(PERSISTED_KEYS → partialize)에 들어간다');
   ok(/addSavedScene: \(scene\) => \{\s*const r = addScene\(get\(\)\.savedScenes, scene\);\s*if \(r\.ok\) set\(\{ savedScenes: r\.list \}\);\s*return r;/.test(store), '추가: 순수 로직으로 하고 거절이면 저장소를 바꾸지 않은 채 이유를 돌려준다');
   ok(/renameSavedScene: \(id, name\) => set\(\(st\) => \(\{ savedScenes: renameScene\(st\.savedScenes, id, name\) \}\)\)/.test(store) && /removeSavedScene: \(id\) => set\(\(st\) => \(\{ savedScenes: removeScene\(st\.savedScenes, id\) \}\)\)/.test(store), '이름 바꾸기 · 지우기도 순수 로직으로');
   ok(/merge: \(persisted, current\) => \{\s*const p = \(persisted \?\? \{\}\) as Partial<CelestialState>;\s*return \{ \.\.\.current, \.\.\.p, savedScenes: sanitizeScenes\(p\.savedScenes\) \};/.test(store), '읽어 들일 때 정리하는 병합(나머지는 기본 병합과 같다)');
