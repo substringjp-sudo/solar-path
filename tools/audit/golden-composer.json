@@ -1,0 +1,565 @@
+{
+ "__gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+ "scale1": {
+  "px": "740e11a0776511e3:6912",
+  "softActive": false,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 96,
+   "height": 72
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "scale2": {
+  "px": "7631f552dac953a7:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "scale3-bilinear": {
+  "px": "4c437b152adea184:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 32,
+   "height": 24
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "scale2-catmull": {
+  "px": "7631f552dac953a7:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "scale2-ext": {
+  "px": "faf482c4344e1fd9:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "scale1-ext": {
+  "px": "39461cecad7c333:6912",
+  "softActive": false,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 96,
+   "height": 72
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "scale2-ext-denoise": {
+  "px": "22eb13fed3deef05:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "bloom1": {
+  "px": "b3cb86ff97887d1a:6912",
+  "softActive": false,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 96,
+   "height": 72
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0.9,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "bloom2": {
+  "px": "d44c713f4509affa:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0.9,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "rays-alt1": {
+  "px": "3a8de89158efc054:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0.8,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0.6,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0.8
+  }
+ },
+ "rays-alt0": {
+  "px": "3a8de89158efc054:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0.8,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0.6,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0.8
+  }
+ },
+ "rays-alt20": {
+  "px": "3a8de89158efc054:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0.6,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0.8
+  }
+ },
+ "rays2-bloom": {
+  "px": "3a8de89158efc054:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0.8,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0.6,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0.8
+  }
+ },
+ "aa-scale1": {
+  "px": "dfe50765211c79c0:6912",
+  "softActive": false,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 96,
+   "height": 72
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "aa-scale2": {
+  "px": "3a1a72e3a823c260:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "pixelArt24": {
+  "px": "c42633907e03926f:6912",
+  "softActive": false,
+  "render": {
+   "width": 32,
+   "height": 24
+  },
+  "soft": {
+   "width": 32,
+   "height": 24
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "pixelArt24-scale2": {
+  "px": "c42633907e03926f:6912",
+  "softActive": false,
+  "render": {
+   "width": 32,
+   "height": 24
+  },
+  "soft": {
+   "width": 16,
+   "height": 12
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "dither1": {
+  "px": "740e11a0776511e3:6912",
+  "softActive": false,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 96,
+   "height": 72
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 1,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "shimmer": {
+  "px": "3a8de89158efc054:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0.8,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0.6,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0.8
+  }
+ },
+ "interacting": {
+  "px": "3a8de89158efc054:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0.6,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0.8
+  }
+ },
+ "softScale-change": {
+  "px": "7631f552dac953a7:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "resize": {
+  "px": "7631f552dac953a7:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "staggered": {
+  "px": "7631f552dac953a7:6912",
+  "softActive": true,
+  "render": {
+   "width": 96,
+   "height": 72
+  },
+  "soft": {
+   "width": 48,
+   "height": 36
+  },
+  "rayGain": 0,
+  "deferred": "false,false,false,false,false,false",
+  "dither": 0,
+  "bloom": {
+   "strength": 0,
+   "threshold": 0.2,
+   "knee": 0.3,
+   "scale": 2
+  },
+  "rays": {
+   "strength": 0
+  }
+ },
+ "accum-plain": {
+  "px": "143b244c6bbb399:6912"
+ },
+ "accum-fixedGround": {
+  "px": "b0e0aeb73ccb42ba:6912"
+ },
+ "accum-lighten": {
+  "px": "143b244c6bbb399:6912"
+ },
+ "__api": "beginAccumulation,dispose,endAccumulation,getBloom,getDither,getGodRays,lastRayGain,prepareTerrainDistance,prewarmShadersStep,render,renderAccumStep,renderSize,resolveAccumulation,setAntiAlias,setBloom,setDither,setExternalSky,setGodRays,setInteracting,setPixelArt,setReconstruct,setShimmer,setSize,setSoftScale,setStaggeredCompile,setSun,setTerrainDistance,setTerrainLit,setVolumetricDenoise,softActive,softScale,softSize,terrainDistanceTexture,terrainLit2Texture,terrainLitTexture,wasDeferredForCompile"
+}
