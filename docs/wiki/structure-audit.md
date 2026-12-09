@@ -132,7 +132,7 @@
 - ③ 결정(계정 · 신고 UI 를 되살릴지 접을지).
 - ⑪ 끝(같은 날): `utils`→`store` 역방향 import 2건(`teleport.ts` · `loadingProgress.ts`) 제거 — 타입은 utils 로, store 구독은 `hooks/useAppLoadingProgress.ts` 로. `src/utils` 에서 store 를 가져오는 곳 0.
 - ⑭ 끝(같은 날): `WORKSPACE_GUIDE.md` 새로 씀 · 위키 옛 경로 정리. ⑯ ② 끝: 추적 중 로그 · 산출물 4개 추적 해제. 남은 ⑯: `google-services.json`(ignore 인데 추적됨 — 빌드에 쓰는지 사용자 확인 필요) · 루트 `file:` 폴더(ignore 됨) · `scratch/`. ⑮ 스토어 `persist` `version`/`migrate` 는 저장 형식 변경이라 사용자 결정 후.
-- 마무리(2026-12-09): ① `inlineRequires` 켬 · ② 아이콘 개별 경로(번들 11.78 → 10.22 MB) · ③ 포털 잔재(i18n · 스타일 · 훅 반환 · 죽은 액션) 정리 · ⑮ `persist` version/migrate. **남은 것**: ⑥ 안 쓰는 의존성 6개 제거(`pnpm remove expo-image-picker expo-status-bar react-native-view-shot expo-dev-client react-native-reanimated react-native-worklets` — 코드·설정·android 참조 없음 확인, `gradle.properties` 의 `libworklets.so` pickFirst 한 줄도 같이) · ④ expo-three 폴리필(기기 확인 필요, 보류) · `google-services.json` 은 Gradle 플러그인이 써서 유지.
+- 마무리(2026-12-09): ① `inlineRequires` 켬 · ② 아이콘 개별 경로(번들 11.78 → 10.22 MB) · ③ 포털 잔재(i18n · 스타일 · 훅 반환 · 죽은 액션) 정리 · ⑥ 안 쓰는 의존성 6개 제거 완료 · ⑪ `utils→store` 역방향 import 0건 확정 · ⑭ 문서 경로 현행화(`WORKSPACE_GUIDE.md` · `performance.md` · 위키 4쪽) · ⑮ `persist` version/migrate · ⑯ 추적 로그 4개(`tools/genus-ruler/oro/draft3/*.log, *.out`) 추적 해제 및 루트 `file:` 폴더 삭제(`google-services.json` 은 Gradle 플러그인용으로 유지, `scratch/` 2개는 보존). **유일하게 보류된 항목**: ④ expo-three 폴리필(기기 검증 필요).
 
 ## 출처
 `tools/audit/*.js` 실행 결과(2026-12-08, 맥북). 포털 기능 삭제 커밋 `839619e`, 구조 리팩터 `05b3faf`, Expo 기본 `inlineRequires: false`(`@expo/metro-config` `ExpoMetroConfig.js`).

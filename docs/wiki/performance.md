@@ -64,7 +64,7 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
      - 건물 간 그림자(`BuildingField.ts`): `moonShare`/`uSunAltRad` 가드로 낮 달그림자·밤 해그림자 상호 배제, `bf_neighborBuildingShadow` 750m 컷 + `tan(lightAlt)` 비교(`atan` 제거) + 고도 기반 탐색 거리 단축 + 14→8걸음 및 완전 차폐 `break`.
 
 ## 출처
-`src/components/SkyScene3D/SkyScene3D.tsx`(렌더 함수 · startDayPrewarmIfNeeded), `SceneComposer.ts`(prepareTerrainDistance · drawTerrainDistance), `volumetricScene.ts`(setDate · updateContinuousScene · applyFarSun · applyInteractionLod), `cloudGenus.ts`(COLUMN_GLSL · genusMarchSun), `farSun.ts`. 측정 스크립트는 `.harness/bench/`(저장소 밖 작업물).
+`src/components/SkyScene3D/skyScene3DGlFrame.tsx`(렌더 함수), `src/components/SkyScene3D/skyScene3DGlVolPrep.tsx`(startDayPrewarmIfNeeded), `src/engine/scene/SceneComposer.ts`(prepareTerrainDistance · drawTerrainDistance), `src/engine/volumetric/volumetricScene.ts`(setDate · updateContinuousScene · applyFarSun · applyInteractionLod), `src/engine/volumetric/cloudGenus.ts`(COLUMN_GLSL · genusMarchSun), `src/engine/volumetric/farSun.ts`. 측정 스크립트는 `.harness/bench/`(저장소 밖 작업물).
 
 ## 앱 전체 계측(2026-12-05)
 - 코드: `src/utils/appPerf.ts`(구간 · 표식 · 프레임 · JS 정지), `src/utils/perfWatch.ts`(볼륨 하늘 상태 → 로딩 에피소드). 기존 `perfTrace.ts`(__DEV__ 전용) · `cameraPerfTrace.ts`(카메라 프레임 단계) · `ascentTrace.ts`(상승)와 별개로 **릴리스에서도** 켜짐.
