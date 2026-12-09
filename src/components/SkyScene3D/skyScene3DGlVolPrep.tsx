@@ -266,6 +266,9 @@ export function glStage2(k: GK2) {
             const bMs = nextPrewarmBucket(remaining, focusBucketNow())!;
             remaining.splice(remaining.indexOf(bMs), 1);
             const input = buildBucketInput(bMs);
+            // buildBucketInput(날씨 보간 + 거시 마디 생성) 직후 한 프레임 양보해 prewarmScenesAsync 첫 슬라이스와 겹치지 않게 함
+            await new Promise(r => setTimeout(r, 0));
+            if (aborted) { perfEnd(tPrewarmAll, `aborted before bake ${idx + 1}/${totalHours}`); return; }
             const alreadyCached = vol.hasCachedScene?.(input, false) ?? false;
             if (!alreadyCached) {
               if (!reportedActive) {
@@ -318,6 +321,8 @@ export function glStage2(k: GK2) {
             if (bMs == null) break;
             restRemaining.splice(restRemaining.indexOf(bMs), 1);
             const input = buildBucketInput(bMs);
+            await new Promise(r => setTimeout(r, 0));
+            if (aborted) return;
             if (!(vol.hasCachedScene?.(input, false) ?? false)) {
               await vol.prewarmScenesAsync!(
                 [input],

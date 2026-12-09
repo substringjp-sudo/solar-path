@@ -40,6 +40,7 @@ const getShared = () => {
         instrumentGlCalls(gl, 'cloudTop');
         const tv = createCloudTopView();
         const renderer = new Renderer({ gl, width: tv.size, height: tv.size }) as unknown as THREE.WebGLRenderer;
+        renderer.debug.checkShaderErrors = false;
         return { renderer, tv, gl };
       } catch (e) {
         console.warn('위에서 본 구름: GL 을 못 만들었습니다', e);

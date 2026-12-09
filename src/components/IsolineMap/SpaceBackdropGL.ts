@@ -190,14 +190,17 @@ export interface SpaceMilkyWayHandle {
 }
 
 export function createSpaceMilkyWay(): SpaceMilkyWayHandle {
-  const positions: number[] = [];
-  const longT: number[] = [];
-  const latDeg: number[] = [];
-  const bright: number[] = [];
-  const widthDeg: number[] = [];
-  const indices: number[] = [];
+  const stride = ROWS + 1;
+  const vertCount = (SEGMENTS + 1) * stride;
+  const positions = new Float32Array(vertCount * 3);
+  const longT = new Float32Array(vertCount);
+  const latDeg = new Float32Array(vertCount);
+  const bright = new Float32Array(vertCount);
+  const widthDeg = new Float32Array(vertCount);
+  const indices = new Uint16Array(SEGMENTS * ROWS * 6);
   const v = new THREE.Vector3();
 
+  let vi = 0;
   for (let c = 0; c <= SEGMENTS; c++) {
     const t = c / SEGMENTS;
     const l = t * 360;
@@ -206,30 +209,39 @@ export function createSpaceMilkyWay(): SpaceMilkyWayHandle {
     for (let r = 0; r <= ROWS; r++) {
       const b = ((r / ROWS) * 2 - 1) * BAND_HALF_WIDTH_DEG;
       galacticToEquatorial(l, b, v);
-      positions.push(v.x, v.y, v.z);
-      longT.push(t);
-      latDeg.push(b);
-      bright.push(w);
-      widthDeg.push(sigma);
+      const p3 = vi * 3;
+      positions[p3] = v.x;
+      positions[p3 + 1] = v.y;
+      positions[p3 + 2] = v.z;
+      longT[vi] = t;
+      latDeg[vi] = b;
+      bright[vi] = w;
+      widthDeg[vi] = sigma;
+      vi++;
     }
   }
 
-  const stride = ROWS + 1;
+  let ii = 0;
   for (let c = 0; c < SEGMENTS; c++) {
     for (let r = 0; r < ROWS; r++) {
       const a = c * stride + r;
       const bIdx = (c + 1) * stride + r;
-      indices.push(a, bIdx, a + 1, bIdx, bIdx + 1, a + 1);
+      indices[ii++] = a;
+      indices[ii++] = bIdx;
+      indices[ii++] = a + 1;
+      indices[ii++] = bIdx;
+      indices[ii++] = bIdx + 1;
+      indices[ii++] = a + 1;
     }
   }
 
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('aLongT', new THREE.Float32BufferAttribute(longT, 1));
-  geometry.setAttribute('aLatDeg', new THREE.Float32BufferAttribute(latDeg, 1));
-  geometry.setAttribute('aBright', new THREE.Float32BufferAttribute(bright, 1));
-  geometry.setAttribute('aWidthDeg', new THREE.Float32BufferAttribute(widthDeg, 1));
-  geometry.setIndex(indices);
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aLongT', new THREE.BufferAttribute(longT, 1));
+  geometry.setAttribute('aLatDeg', new THREE.BufferAttribute(latDeg, 1));
+  geometry.setAttribute('aBright', new THREE.BufferAttribute(bright, 1));
+  geometry.setAttribute('aWidthDeg', new THREE.BufferAttribute(widthDeg, 1));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
 
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -361,33 +373,13 @@ const PLANET_COLORS: Record<PlanetKey, [number, number, number]> = {
   saturn: [1.0, 0.89, 0.68],
 };
 
-export function createSpaceStarField(maxPlanets = 8): SpaceStarFieldHandle {
-  const cat = getStarCatalog();
-  const total = cat.count + maxPlanets;
-  const positions = new Float32Array(total * 3);
-  const mags = new Float32Array(total);
-  const colors = new Float32Array(total * 3);
-  const kinds = new Float32Array(total);
-
-  for (let i = 0; i < cat.count; i++) {
-    const raRad = (cat.raHours[i] / 24) * Math.PI * 2;
-    const decRad = (cat.decDeg[i] * Math.PI) / 180;
-    const cd = Math.cos(decRad);
-    positions[i * 3] = cd * Math.cos(raRad);
-    positions[i * 3 + 1] = cd * Math.sin(raRad);
-    positions[i * 3 + 2] = Math.sin(decRad);
-    mags[i] = cat.magnitude[i];
-    const [r, g, b] = bvToLinearRGB(cat.colorIndex[i]);
-    colors[i * 3] = r;
-    colors[i * 3 + 1] = g;
-    colors[i * 3 + 2] = b;
-    kinds[i] = 0;
-  }
-  for (let i = cat.count; i < total; i++) {
-    mags[i] = 99;
-    kinds[i] = 1;
-  }
-
+function finishSpaceStarField(
+  positions: Float32Array,
+  mags: Float32Array,
+  colors: Float32Array,
+  kinds: Float32Array,
+  starCount: number,
+): SpaceStarFieldHandle {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('aMag', new THREE.BufferAttribute(mags, 1));
@@ -418,13 +410,80 @@ export function createSpaceStarField(maxPlanets = 8): SpaceStarFieldHandle {
   return {
     points,
     material,
-    starCount: cat.count,
+    starCount,
     lastPlanetKey: '',
     dispose: () => {
       geometry.dispose();
       material.dispose();
     },
   };
+}
+
+export function createSpaceStarField(maxPlanets = 8): SpaceStarFieldHandle {
+  const cat = getStarCatalog();
+  const total = cat.count + maxPlanets;
+  const positions = new Float32Array(total * 3);
+  const mags = new Float32Array(total);
+  const colors = new Float32Array(total * 3);
+  const kinds = new Float32Array(total);
+
+  for (let i = 0; i < cat.count; i++) {
+    const raRad = (cat.raHours[i] / 24) * Math.PI * 2;
+    const decRad = (cat.decDeg[i] * Math.PI) / 180;
+    const cd = Math.cos(decRad);
+    positions[i * 3] = cd * Math.cos(raRad);
+    positions[i * 3 + 1] = cd * Math.sin(raRad);
+    positions[i * 3 + 2] = Math.sin(decRad);
+    mags[i] = cat.magnitude[i];
+    const [r, g, b] = bvToLinearRGB(cat.colorIndex[i]);
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+    kinds[i] = 0;
+  }
+  for (let i = cat.count; i < total; i++) {
+    mags[i] = 99;
+    kinds[i] = 1;
+  }
+
+  return finishSpaceStarField(positions, mags, colors, kinds, cat.count);
+}
+
+/** 8,355개 항성 버퍼를 청크 단위로 양보하며 생성해 컨텍스트 초기화 시 JS 정지를 방지합니다. */
+export async function createSpaceStarFieldAsync(maxPlanets = 8): Promise<SpaceStarFieldHandle> {
+  const cat = getStarCatalog();
+  await new Promise<void>(r => setTimeout(r, 0));
+  const total = cat.count + maxPlanets;
+  const positions = new Float32Array(total * 3);
+  const mags = new Float32Array(total);
+  const colors = new Float32Array(total * 3);
+  const kinds = new Float32Array(total);
+  const CHUNK = 1500;
+
+  for (let start = 0; start < cat.count; start += CHUNK) {
+    const end = Math.min(cat.count, start + CHUNK);
+    for (let i = start; i < end; i++) {
+      const raRad = (cat.raHours[i] / 24) * Math.PI * 2;
+      const decRad = (cat.decDeg[i] * Math.PI) / 180;
+      const cd = Math.cos(decRad);
+      positions[i * 3] = cd * Math.cos(raRad);
+      positions[i * 3 + 1] = cd * Math.sin(raRad);
+      positions[i * 3 + 2] = Math.sin(decRad);
+      mags[i] = cat.magnitude[i];
+      const [r, g, b] = bvToLinearRGB(cat.colorIndex[i]);
+      colors[i * 3] = r;
+      colors[i * 3 + 1] = g;
+      colors[i * 3 + 2] = b;
+      kinds[i] = 0;
+    }
+    if (end < cat.count) await new Promise<void>(r => setTimeout(r, 0));
+  }
+  for (let i = cat.count; i < total; i++) {
+    mags[i] = 99;
+    kinds[i] = 1;
+  }
+
+  return finishSpaceStarField(positions, mags, colors, kinds, cat.count);
 }
 
 export function updateSpacePlanets(handle: SpaceStarFieldHandle, date: Date): void {

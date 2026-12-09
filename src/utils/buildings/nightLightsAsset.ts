@@ -35,6 +35,75 @@ const { Asset } = require('expo-asset') as {
 
 
 
+const DISK_WRITE_CHUNK_BYTES = 65536;
+const pendingBinaryWrites = new Map<string, Uint8Array>();
+let binaryWriteQueue: Promise<void> = Promise.resolve();
+
+/**
+ * ExpoFile.write(bytes)는 JSI 동기 호출이라 256KB~3MB 바이너리 캐시를 한 번에 쓰면 JS 스레드가 수십~수백 ms 정지합니다.
+ * 직렬 큐에서 64KB 청크 단위로 이벤트 루프에 양보하며 .tmp 파일에 기록한 뒤 원자적으로 교체하고,
+ * 쓰기 대기·진행 중 같은 경로를 읽으면 메모리 사본을 즉시 반환해 반쪽 파일 읽기를 방지합니다.
+ */
+function enqueueChunkedBinaryWrite(
+  targetPath: string,
+  bytes: Uint8Array,
+  ensureDir?: () => Promise<unknown>,
+): void {
+  pendingBinaryWrites.set(targetPath, bytes);
+  binaryWriteQueue = binaryWriteQueue.then(async () => {
+    const latest = pendingBinaryWrites.get(targetPath);
+    if (latest !== bytes) return;
+    try {
+      if (ensureDir) await ensureDir();
+      await new Promise<void>(r => setTimeout(r, 0));
+      if (pendingBinaryWrites.get(targetPath) !== bytes) return;
+
+      const tmpPath = `${targetPath}.tmp`;
+      const tmpFile = new ExpoFile(tmpPath);
+      tmpFile.create({ overwrite: true });
+      if (bytes.byteLength <= DISK_WRITE_CHUNK_BYTES || typeof tmpFile.open !== 'function') {
+        tmpFile.write(bytes);
+      } else {
+        const handle = tmpFile.open();
+        try {
+          for (let off = 0; off < bytes.byteLength; off += DISK_WRITE_CHUNK_BYTES) {
+            const end = Math.min(bytes.byteLength, off + DISK_WRITE_CHUNK_BYTES);
+            handle.writeBytes(bytes.subarray(off, end));
+            if (end < bytes.byteLength) {
+              await new Promise<void>(r => setTimeout(r, 0));
+            }
+          }
+        } finally {
+          handle.close();
+        }
+      }
+      const targetFile = new ExpoFile(targetPath);
+      if (targetFile.exists) {
+        try { targetFile.delete(); } catch { /* ignore */ }
+      }
+      tmpFile.move(targetFile);
+    } catch {
+      // ignore disk cache write failure
+    } finally {
+      if (pendingBinaryWrites.get(targetPath) === bytes) {
+        pendingBinaryWrites.delete(targetPath);
+      }
+    }
+  });
+}
+
+async function readBinaryFileAsync(path: string): Promise<Uint8Array | null> {
+  const pending = pendingBinaryWrites.get(path);
+  if (pending) return pending;
+  try {
+    const f = new ExpoFile(path);
+    if (!f.exists || !f.size) return null;
+    return await f.bytes();
+  } catch {
+    return null;
+  }
+}
+
 const STBN_BIN_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
   ? `${FileSystem.documentDirectory}stbn_3d_v1.bin`
   : null;
@@ -46,15 +115,15 @@ if (STBN_BIN_FILE) {
   setStbnDiskCacheAdapter({
     read: async () => {
       try {
-        const f = new ExpoFile(STBN_BIN_FILE);
-        if (f.exists && f.size > 0) return await f.bytes();
+        const hit = await readBinaryFileAsync(STBN_BIN_FILE);
+        if (hit && hit.byteLength > 0) return hit;
         if (STBN_LEGACY_B64_FILE) {
           const info = await FileSystem.getInfoAsync(STBN_LEGACY_B64_FILE);
           if (info.exists && info.size) {
             const b64 = await FileSystem.readAsStringAsync(STBN_LEGACY_B64_FILE);
             if (b64) {
               const decoded = fromBase64(b64);
-              try { const wf = new ExpoFile(STBN_BIN_FILE); wf.create({ overwrite: true }); wf.write(decoded); } catch { /* noop */ }
+              enqueueChunkedBinaryWrite(STBN_BIN_FILE, decoded);
               return decoded;
             }
           }
@@ -65,13 +134,7 @@ if (STBN_BIN_FILE) {
       }
     },
     write: (bytes: Uint8Array) => {
-      try {
-        const f = new ExpoFile(STBN_BIN_FILE);
-        f.create({ overwrite: true });
-        f.write(bytes);
-      } catch {
-        // ignore disk write failure
-      }
+      enqueueChunkedBinaryWrite(STBN_BIN_FILE, bytes);
     },
   });
 }
@@ -81,21 +144,14 @@ if (STBN_BIN_FILE) {
 if (Platform.OS !== 'web' && FileSystem.documentDirectory) {
   const dir = `${FileSystem.documentDirectory}gpu_bake_cache/`;
   let dirPromise: Promise<unknown> | null = null;
+  const ensureNoiseDir = () => {
+    if (!dirPromise) dirPromise = FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+    return dirPromise;
+  };
   setNoiseDiskCacheAdapter({
-    read: async (name: string) => {
-      try {
-        const f = new ExpoFile(dir + name);
-        if (!f.exists || !f.size) return null;
-        return await f.bytes();
-      } catch {
-        return null;
-      }
-    },
+    read: async (name: string) => readBinaryFileAsync(dir + name),
     write: (name: string, bytes: Uint8Array) => {
-      if (!dirPromise) dirPromise = FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
-      dirPromise.then(() => {
-        try { const f = new ExpoFile(dir + name); f.create({ overwrite: true }); f.write(bytes); } catch { /* 무시 */ }
-      });
+      enqueueChunkedBinaryWrite(dir + name, bytes, ensureNoiseDir);
     },
   });
 }
@@ -117,8 +173,8 @@ if (MVT_CACHE_DIR) {
       const safe = sanitizeCacheKey(key);
       try {
         const binPath = `${MVT_CACHE_DIR}${safe}.bin`;
-        const f = new ExpoFile(binPath);
-        if (f.exists && f.size > 0) return await f.bytes();
+        const hit = await readBinaryFileAsync(binPath);
+        if (hit && hit.byteLength > 0) return hit;
         // 구버전 .b64 파일 호환 읽기
         const legacyPath = `${MVT_CACHE_DIR}${safe}.b64`;
         const info = await FileSystem.getInfoAsync(legacyPath);
@@ -133,15 +189,7 @@ if (MVT_CACHE_DIR) {
     },
     write: (key: string, bytes: Uint8Array) => {
       const safe = sanitizeCacheKey(key);
-      void ensureMvtDir().then(() => {
-        try {
-          const f = new ExpoFile(`${MVT_CACHE_DIR}${safe}.bin`);
-          f.create({ overwrite: true });
-          f.write(bytes);
-        } catch {
-          // ignore disk cache write failure
-        }
-      });
+      enqueueChunkedBinaryWrite(`${MVT_CACHE_DIR}${safe}.bin`, bytes, ensureMvtDir);
     },
   });
 }
@@ -318,11 +366,7 @@ export function loadNightLights(): Promise<NightLights | null> {
         resolvedCache = decoded;
         perfEnd(tPng);
         if (RAW_BIN_CACHE_FILE && resolvedCache && resolvedCache.data.length === 3600 * 1800) {
-          try {
-            const wf = new ExpoFile(RAW_BIN_CACHE_FILE);
-            wf.create({ overwrite: true });
-            wf.write(resolvedCache.data);
-          } catch { /* ignore */ }
+          enqueueChunkedBinaryWrite(RAW_BIN_CACHE_FILE, resolvedCache.data);
         }
         return resolvedCache;
       } catch (e) {

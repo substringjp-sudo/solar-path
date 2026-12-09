@@ -23,7 +23,7 @@ import type { NightLights } from '../../utils/buildings/cityLightMap';
 import {
   computeEqToCamMatrix,
   createSpaceMilkyWay,
-  createSpaceStarField,
+  createSpaceStarFieldAsync,
   updateSpacePlanets,
   type SpaceMilkyWayHandle,
   type SpaceStarFieldHandle,
@@ -217,9 +217,12 @@ async function loadEarthImageTexture(asset: unknown, what: string, key?: GlobeAs
     step = 'readAsStringAsync';
     const b64 = await withTimeout(FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }), ASSET_TIMEOUT_MS, what + ' 읽기');
     console.warn(`${tag} 폴백: 읽음 base64 길이=${b64.length}`);
-    await new Promise(r => setTimeout(r, 0));   // 디코딩 전에 UI 에 양보
-    step = 'decodePngToRgba';
-    const { w, h, rgba } = decodePngToRgba(fromBase64(b64));
+    await yieldFrame();   // 디코딩 전에 UI 에 양보
+    step = 'fromBase64';
+    const pngBytes = fromBase64(b64);
+    await yieldFrame();
+    step = 'decodePngToRgbaAsync';
+    const { w, h, rgba } = await decodePngToRgbaAsync(pngBytes);
     step = 'DataTexture';
     const tex = new THREE.DataTexture(rgba, w, h, THREE.RGBAFormat);
     if (key) setGlobeAsset(key, 'ok', 'js — 네이티브 실패: ' + nativeErr);
@@ -477,13 +480,86 @@ function finishNightTexture(rgba: Uint8Array, dw: number, dh: number): THREE.Dat
 }
 
 const EARTH_TERRAIN_CACHE_MAGIC = 0x31525445; // 'ETR1'
+const EARTH_SPHERE_W = 360;
+const EARTH_SPHERE_H = 180;
+const EARTH_SPHERE_VERTS = (EARTH_SPHERE_W + 1) * (EARTH_SPHERE_H + 1);
+
+/**
+ * THREE.SphereGeometry(1, 360, 180)과 정점 순서·UV·인덱스가 1:1 동일한 구면 메시를
+ * JS Array.push() 없이 사전 할당 TypedArray + 청크 양보로 생성해 수백 ms JS 정지를 제거합니다.
+ */
+async function buildUnitSphereGeometryAsync(
+  widthSegments: number,
+  heightSegments: number,
+  needPositions: boolean,
+): Promise<{ geo: THREE.BufferGeometry; positions: Float32Array | null; indices: Uint32Array }> {
+  const stride = widthSegments + 1;
+  const vertCount = stride * (heightSegments + 1);
+  const positions = needPositions ? new Float32Array(vertCount * 3) : null;
+  const uvs = new Float32Array(vertCount * 2);
+  const twoPi = Math.PI * 2;
+
+  let vi = 0;
+  for (let iy = 0; iy <= heightSegments; iy++) {
+    const v = iy / heightSegments;
+    const uOffset = iy === 0 ? 0.5 / widthSegments : (iy === heightSegments ? -0.5 / widthSegments : 0);
+    const theta = v * Math.PI;
+    const sinTheta = Math.sin(theta);
+    const cosTheta = Math.cos(theta);
+    for (let ix = 0; ix <= widthSegments; ix++) {
+      const u = ix / widthSegments;
+      if (positions) {
+        const phi = u * twoPi;
+        const p3 = vi * 3;
+        positions[p3] = -Math.cos(phi) * sinTheta;
+        positions[p3 + 1] = cosTheta;
+        positions[p3 + 2] = Math.sin(phi) * sinTheta;
+      }
+      const uv2 = vi * 2;
+      uvs[uv2] = u + uOffset;
+      uvs[uv2 + 1] = 1 - v;
+      vi++;
+    }
+    if (iy > 0 && (iy & 15) === 0) await yieldFrame();
+  }
+
+  const indices = new Uint32Array((heightSegments - 1) * widthSegments * 6);
+  let ii = 0;
+  for (let iy = 0; iy < heightSegments; iy++) {
+    const rowA = iy * stride;
+    const rowB = (iy + 1) * stride;
+    for (let ix = 0; ix < widthSegments; ix++) {
+      const a = rowA + ix + 1;
+      const b = rowA + ix;
+      const c = rowB + ix;
+      const d = rowB + ix + 1;
+      if (iy !== 0) {
+        indices[ii++] = a;
+        indices[ii++] = b;
+        indices[ii++] = d;
+      }
+      if (iy !== heightSegments - 1) {
+        indices[ii++] = b;
+        indices[ii++] = c;
+        indices[ii++] = d;
+      }
+    }
+    if (iy > 0 && (iy & 31) === 0) await yieldFrame();
+  }
+
+  const geo = new THREE.BufferGeometry();
+  if (positions) {
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  return { geo, positions, indices };
+}
 
 async function getEarthTerrainGeometryAsync(dem: DecodedDem, lm: DecodedLandMask | null): Promise<THREE.BufferGeometry> {
   if (cachedSphereGeo) return cachedSphereGeo;
-  const geo = new THREE.SphereGeometry(1, 360, 180);
-  await yieldFrame();
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const count = pos.count;
+  const count = EARTH_SPHERE_VERTS;
+  // 디스크 캐시를 먼저 확인해 히트 시 정점 삼각함수 계산을 생략하고 UV·인덱스만 청크 생성합니다.
   try {
     const compressed = await readAuxBinaryCache('earth_terrain_v1');
     if (compressed && compressed.byteLength > 0) {
@@ -494,6 +570,8 @@ async function getEarthTerrainGeometryAsync(dem: DecodedDem, lm: DecodedLandMask
           : new Uint8Array(raw).buffer;
         const hdr = new Uint32Array(aligned, 0, 2);
         if (hdr[0] === EARTH_TERRAIN_CACHE_MAGIC && hdr[1] === count) {
+          await yieldFrame();
+          const { geo } = await buildUnitSphereGeometryAsync(EARTH_SPHERE_W, EARTH_SPHERE_H, false);
           let off = 8;
           const take = (n: number) => { const a = new Float32Array(aligned, off, n); off += n * 4; return a; };
           geo.setAttribute('position', new THREE.BufferAttribute(take(count * 3), 3));
@@ -507,9 +585,9 @@ async function getEarthTerrainGeometryAsync(dem: DecodedDem, lm: DecodedLandMask
     }
   } catch { /* fallback to compute */ }
 
-  const idxAttr = geo.index;
-  if (idxAttr && pos.array instanceof Float32Array) {
-    const idxU32 = idxAttr.array instanceof Uint32Array ? idxAttr.array : Uint32Array.from(idxAttr.array);
+  const { geo, positions: basePositions, indices: idxU32 } = await buildUnitSphereGeometryAsync(EARTH_SPHERE_W, EARTH_SPHERE_H, true);
+  await yieldFrame();
+  if (basePositions) {
     const nativeMesh = await nativeBuildEarthTerrainMeshAsync({
       vertCount: count,
       indexCount: idxU32.length,
@@ -520,7 +598,7 @@ async function getEarthTerrainGeometryAsync(dem: DecodedDem, lm: DecodedLandMask
       lmW: lm?.w ?? 0,
       lmH: lm?.h ?? 0,
       lmRgba: lm?.rgba ?? null,
-      posIn: pos.array,
+      posIn: basePositions,
       idxIn: idxU32,
     });
     if (nativeMesh) {
@@ -535,6 +613,7 @@ async function getEarthTerrainGeometryAsync(dem: DecodedDem, lm: DecodedLandMask
       cachedSphereGeo = geo;
       void (async () => {
         try {
+          await yieldFrame();
           const outBuf = new ArrayBuffer(8 + count * 10 * 4);
           const h = new Uint32Array(outBuf, 0, 2);
           h[0] = EARTH_TERRAIN_CACHE_MAGIC;
@@ -558,12 +637,18 @@ async function readEarthNightTexDiskCache(): Promise<THREE.DataTexture | null> {
     const compressed = await readAuxBinaryCache('earth_night_2048_v1');
     if (!compressed || compressed.byteLength === 0) return null;
     const gray = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
-    if (gray.byteLength !== 2048 * 1024) return null;
-    const rgba = new Uint8Array(2048 * 1024 * 4);
-    for (let i = 0; i < 2048 * 1024; i++) {
-      const v = gray[i];
-      const o = i * 4;
-      rgba[o] = v; rgba[o + 1] = v; rgba[o + 2] = v; rgba[o + 3] = 255;
+    const total = 2048 * 1024;
+    if (gray.byteLength !== total) return null;
+    const rgba = new Uint8Array(total * 4);
+    const CHUNK = 65536;
+    for (let start = 0; start < total; start += CHUNK) {
+      const end = Math.min(total, start + CHUNK);
+      for (let i = start; i < end; i++) {
+        const v = gray[i];
+        const o = i * 4;
+        rgba[o] = v; rgba[o + 1] = v; rgba[o + 2] = v; rgba[o + 3] = 255;
+      }
+      if (end < total) await yieldFrame();
     }
     return finishNightTexture(rgba, 2048, 1024);
   } catch {
@@ -584,8 +669,14 @@ async function buildNightTextureAsync(m: NightLights): Promise<THREE.DataTexture
   const rgba = nativeRgba ?? (buildNightTexture(m).image.data as Uint8Array);
   void (async () => {
     try {
-      const gray = new Uint8Array(dw * dh);
-      for (let i = 0; i < dw * dh; i++) gray[i] = rgba[i * 4];
+      const total = dw * dh;
+      const gray = new Uint8Array(total);
+      const CHUNK = 65536;
+      for (let start = 0; start < total; start += CHUNK) {
+        const end = Math.min(total, start + CHUNK);
+        for (let i = start; i < end; i++) gray[i] = rgba[i * 4];
+        if (end < total) await yieldFrame();
+      }
       const gz = (await nativeGzipAsync(gray)) ?? gzipSync(gray);
       writeAuxBinaryCache('earth_night_2048_v1', gz);
     } catch { /* ignore */ }
@@ -739,7 +830,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell });
   propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell };
 
-  const renderNow = () => {
+  const renderNow = (force = false) => {
     const gl = glRef.current;
     const r = rendererRef.current;
     const s = sceneRef.current;
@@ -748,6 +839,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
     const m = matRef.current;
     if (!gl || !r || !s || !c || !mesh || !m) return;
     const p = propsRef.current;
+    if (!force && p.opacity <= 0.001) return;
 
     // 움직임 감지: 돌리기 · 확대 · 시간 바꾸기로 값이 달라진 프레임은 가벼운 셰이더(uLod 1), 0.18 초 멈추면 전체 품질로 한 번 더 그림.
     const motionKey = `${p.rotate[0].toFixed(3)}|${p.rotate[1].toFixed(3)}|${(p.rotate[2] ?? 0).toFixed(3)}|${p.radius.toFixed(2)}|${p.morph.toFixed(4)}|${p.selectedDate?.getTime() ?? 0}`;
@@ -952,11 +1044,16 @@ export const EarthGlobeGL: React.FC<Props> = ({
     glRef.current = gl;
     const p = propsRef.current;
     const renderer = new Renderer({ gl });
+    // 링크 직후 getProgramInfoLog 동기 블로킹 방지(expo-gl 배치 대기 제거)
+    renderer.debug.checkShaderErrors = false;
     perfMark("지구본:렌더러 만든 뒤");
     renderer.autoClear = false;
     renderer.setPixelRatio(1);
     renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
     renderer.setClearColor(0x000000, 0);
+    rendererRef.current = renderer;
+    await yieldFrame();
+    if (glRef.current !== gl) return;
 
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(
@@ -979,14 +1076,20 @@ export const EarthGlobeGL: React.FC<Props> = ({
     );
     perfMark("지구본:카메라 뒤");
     const mw = createSpaceMilkyWay();
-    const sf = createSpaceStarField(8);
     skyScene.add(mw.mesh);
+    milkyWayRef.current = mw;
+    await yieldFrame();
+    if (glRef.current !== gl) { mw.dispose(); return; }
+
+    const sf = await createSpaceStarFieldAsync(8);
+    if (glRef.current !== gl) { sf.dispose(); return; }
     skyScene.add(sf.points);
     perfMark("지구본:은하수·별 뒤");
     skySceneRef.current = skyScene;
     skyCameraRef.current = skyCamera;
-    milkyWayRef.current = mw;
     starFieldRef.current = sf;
+    await yieldFrame();
+    if (glRef.current !== gl) return;
 
     const mat = new THREE.ShaderMaterial({
       vertexShader: EARTH_VERT,
@@ -1042,10 +1145,11 @@ export const EarthGlobeGL: React.FC<Props> = ({
       },
     });
 
-    rendererRef.current = renderer;
     sceneRef.current = scene;
     cameraRef.current = camera;
     matRef.current = mat;
+    await yieldFrame();
+    if (matRef.current !== mat) return;
 
     setVolumetricStatus({ globePrewarming: true });
     try {
@@ -1109,7 +1213,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
 
         readyRef.current = true;
         onReadyCbRef.current?.(true);
-        renderNow();
+        renderNow(true);
       }
     } finally {
       setVolumetricStatus({ globePrewarming: false });
@@ -1118,76 +1222,74 @@ export const EarthGlobeGL: React.FC<Props> = ({
 
     resetGlobeAssets();
     albedoMonthRef.current = (p.selectedDate ?? new Date()).getUTCMonth();
-    await Promise.all([
-      loadEarthAlbedoTexture(p.selectedDate ?? new Date()).then((albedo) => {
-        if (albedo && matRef.current !== mat) setGlobeAsset('albedo', 'dropped');
-        if (albedo && matRef.current === mat) {
-          mat.uniforms.uAlbedoTex.value = albedo;
-          mat.uniforms.uAlbedoValid.value = 1;
+    // 6개 고해상도 텍스처를 동시에 몰아 올리지 않고 1장씩 양보하며 순차 적재해 컨텍스트 생성 후 JS·GL 정지를 분산합니다.
+    const loadSeq = async <T extends THREE.Texture | null>(
+      loader: () => Promise<T>,
+      assetKey: GlobeAssetName,
+      apply: (tex: THREE.Texture) => void,
+    ) => {
+      if (matRef.current !== mat) return;
+      const tex = await loader();
+      if (tex && matRef.current !== mat) {
+        setGlobeAsset(assetKey, 'dropped');
+        tex.dispose();
+        return;
+      }
+      if (tex && matRef.current === mat) {
+        apply(tex);
+        renderNow();
+      }
+      await yieldFrame();
+    };
+
+    await loadSeq(() => loadEarthAlbedoTexture(propsRef.current.selectedDate ?? new Date()), 'albedo', (albedo) => {
+      mat.uniforms.uAlbedoTex.value = albedo;
+      mat.uniforms.uAlbedoValid.value = 1;
+    });
+    await loadSeq(() => loadEarthCloudClimTexture(), 'cloud', (clim) => {
+      mat.uniforms.uCloudClimTex.value = clim;
+      mat.uniforms.uCloudClimValid.value = 1;
+    });
+    await loadSeq(() => loadEarthElevTexture(), 'elev', (elev) => {
+      mat.uniforms.uElevTex.value = elev;
+      mat.uniforms.uElevValid.value = 1;
+    });
+    await loadSeq(() => loadEarthBathyTexture(), 'bathy', (bathy) => {
+      mat.uniforms.uBathyTex.value = bathy;
+      mat.uniforms.uBathyValid.value = 1;
+    });
+    await loadSeq(() => loadEarthLandSdfTexture(), 'sdf', (sdf) => {
+      mat.uniforms.uLandTex.value = sdf;
+      mat.uniforms.uLandValid.value = 1;
+    });
+    if (matRef.current !== mat) return;
+    const diskTex = await readEarthNightTexDiskCache();
+    if (diskTex) {
+      setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
+      if (matRef.current === mat) {
+        mat.uniforms.uNightTex.value = diskTex;
+        mat.uniforms.uNightValid.value = 1;
+        renderNow();
+      } else {
+        diskTex.dispose();
+      }
+    } else {
+      const cached = getCachedNightLights();
+      const nl = (cached && cached.data.length > 0)
+        ? cached
+        : await loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; });
+      if (nl) setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
+      if (nl && matRef.current === mat) {
+        const nightTex = await buildNightTextureAsync(nl);
+        if (matRef.current === mat) {
+          mat.uniforms.uNightTex.value = nightTex;
+          mat.uniforms.uNightValid.value = 1;
           renderNow();
+        } else {
+          nightTex.dispose();
         }
-      }),
-      loadEarthCloudClimTexture().then((clim) => {
-        if (clim && matRef.current !== mat) setGlobeAsset('cloud', 'dropped');
-        if (clim && matRef.current === mat) {
-          mat.uniforms.uCloudClimTex.value = clim;
-          mat.uniforms.uCloudClimValid.value = 1;
-          renderNow();
-        }
-      }),
-      loadEarthElevTexture().then((elev) => {
-        if (elev && matRef.current !== mat) setGlobeAsset('elev', 'dropped');
-        if (elev && matRef.current === mat) {
-          mat.uniforms.uElevTex.value = elev;
-          mat.uniforms.uElevValid.value = 1;
-          renderNow();
-        }
-      }),
-      loadEarthBathyTexture().then((bathy) => {
-        if (bathy && matRef.current !== mat) setGlobeAsset('bathy', 'dropped');
-        if (bathy && matRef.current === mat) {
-          mat.uniforms.uBathyTex.value = bathy;
-          mat.uniforms.uBathyValid.value = 1;
-          renderNow();
-        }
-      }),
-      loadEarthLandSdfTexture().then((sdf) => {
-        if (sdf && matRef.current !== mat) setGlobeAsset('sdf', 'dropped');
-        if (sdf && matRef.current === mat) {
-          mat.uniforms.uLandTex.value = sdf;
-          mat.uniforms.uLandValid.value = 1;
-          renderNow();
-        }
-      }),
-      readEarthNightTexDiskCache().then(async (diskTex) => {
-        if (diskTex) {
-          setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
-          if (matRef.current === mat) {
-            mat.uniforms.uNightTex.value = diskTex;
-            mat.uniforms.uNightValid.value = 1;
-            renderNow();
-          } else {
-            diskTex.dispose();
-          }
-          return;
-        }
-        const cached = getCachedNightLights();
-        const nl = (cached && cached.data.length > 0)
-          ? cached
-          : await loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; });
-        if (nl) setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');
-        if (nl && matRef.current === mat) {
-          const nightTex = await buildNightTextureAsync(nl);
-          if (matRef.current === mat) {
-            mat.uniforms.uNightTex.value = nightTex;
-            mat.uniforms.uNightValid.value = 1;
-            renderNow();
-          } else {
-            nightTex.dispose();
-          }
-        }
-      }),
-    ]);
+      }
+    }
   };
 
   return (

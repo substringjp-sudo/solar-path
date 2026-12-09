@@ -83,6 +83,8 @@ export function glStage0(k: GK0) {
     syncGlDrawingBufferSize(gl);
 
     const renderer = new Renderer({ gl });
+    // 링크 직후 getProgramInfoLog / getProgramParameter(LINK_STATUS) 동기 블로킹 방지(expo-gl 배치 대기 제거)
+    renderer.debug.checkShaderErrors = false;
     renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
     bufSizeRef.current = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`;
     renderer.setClearColor(0x000000, 1);
