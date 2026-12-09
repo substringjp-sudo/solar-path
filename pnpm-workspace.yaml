@@ -3,3 +3,4 @@ allowBuilds:
   protobufjs: true
 patchedDependencies:
   expo-gl@16.0.10: patches/expo-gl@16.0.10.patch
+  postprocessing@6.39.5: patches/postprocessing@6.39.5.patch

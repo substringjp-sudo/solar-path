@@ -1,0 +1,52 @@
+diff --git a/build/index.cjs b/build/index.cjs
+index 361cd308c34e577e217cecd3b257571785c134ee..435d5066f267a998960b963a131b7b840516698a 100644
+--- a/build/index.cjs
++++ b/build/index.cjs
+@@ -15436,6 +15436,21 @@ var DepthPickingPass = class extends DepthCopyPass {
+ // src/passes/EffectPass.js
+ var import_three77 = require("three");
+ function prefixSubstrings(prefix, substrings, strings) {
++  // solar-path 패치: 이름마다 셰이더 전체를 정규식으로 훑던 것(이름 수백 개 × 15만 자 = Hermes 에서 1.2 s)을 한 번 훑기로.
++  // 결과는 같다: 원래 식 `([^.])(\bname\b)` 가 이름 하나씩 차례로 같은 치환을 했고, 치환된 낱말(e0Name)은 다른 이름과 겹치지 않는다.
++  let simple = true;
++  for (const s of substrings) { if (!/^\w+$/.test(s)) { simple = false; break; } }
++  if (simple) {
++    const rep = new Map();
++    for (const s of substrings) rep.set(s, prefix + s.charAt(0).toUpperCase() + s.slice(1));
++    if (rep.size === 0) return;
++    const tokenRegExp = /([^.])(\b\w+\b)/g;
++    const swap = (m, c, tok) => { const r = rep.get(tok); return r === void 0 ? m : c + r; };
++    for (const entry of strings.entries()) {
++      if (entry[1] !== null) strings.set(entry[0], entry[1].replace(tokenRegExp, swap));
++    }
++    return;
++  }
+   for (const substring of substrings) {
+     const prefixed = "$1" + prefix + substring.charAt(0).toUpperCase() + substring.slice(1);
+     const regExp = new RegExp("([^\\.])(\\b" + substring + "\\b)", "g");
+diff --git a/build/index.js b/build/index.js
+index d4381e4f137fdfc421a8f3334fb3fe47bf279943..aea216cd416052856ceaae25a796804631b52dd4 100644
+--- a/build/index.js
++++ b/build/index.js
+@@ -15399,6 +15399,21 @@ var DepthPickingPass = class extends DepthCopyPass {
+ // src/passes/EffectPass.js
+ import { BasicDepthPacking as BasicDepthPacking19, NoColorSpace as NoColorSpace2, SRGBColorSpace as SRGBColorSpace14, UnsignedByteType as UnsignedByteType15 } from "three";
+ function prefixSubstrings(prefix, substrings, strings) {
++  // solar-path 패치: 이름마다 셰이더 전체를 정규식으로 훑던 것(이름 수백 개 × 15만 자 = Hermes 에서 1.2 s)을 한 번 훑기로.
++  // 결과는 같다: 원래 식 `([^.])(\bname\b)` 가 이름 하나씩 차례로 같은 치환을 했고, 치환된 낱말(e0Name)은 다른 이름과 겹치지 않는다.
++  let simple = true;
++  for (const s of substrings) { if (!/^\w+$/.test(s)) { simple = false; break; } }
++  if (simple) {
++    const rep = new Map();
++    for (const s of substrings) rep.set(s, prefix + s.charAt(0).toUpperCase() + s.slice(1));
++    if (rep.size === 0) return;
++    const tokenRegExp = /([^.])(\b\w+\b)/g;
++    const swap = (m, c, tok) => { const r = rep.get(tok); return r === void 0 ? m : c + r; };
++    for (const entry of strings.entries()) {
++      if (entry[1] !== null) strings.set(entry[0], entry[1].replace(tokenRegExp, swap));
++    }
++    return;
++  }
+   for (const substring of substrings) {
+     const prefixed = "$1" + prefix + substring.charAt(0).toUpperCase() + substring.slice(1);
+     const regExp = new RegExp("([^\\.])(\\b" + substring + "\\b)", "g");
