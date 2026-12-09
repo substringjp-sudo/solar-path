@@ -29,7 +29,7 @@ if (!process.env.NO_BUILD) {
   const stub = './tools/genus-ruler/volsky/stubs';
   const args = ['--yes', 'esbuild@0.28.2', 'tools/genus-ruler/volsky/entry.ts', '--bundle', '--format=esm', `--outfile=${path.join('.harness', 'volsky-desktop', 'app.js')}`,
     '--define:__DEV__=false', `--define:process.env.EXPO_PUBLIC_VOLUMETRIC_SKY='"1"'`,
-    `--alias:react-native=${stub}/react-native.js`, `--alias:expo-file-system=${stub}/expo-file-system`, '--loader:.png=empty', '--log-level=warning'];
+    `--alias:react-native=${stub}/react-native.js`, `--alias:expo-file-system=${stub}/expo-file-system`, `--alias:expo=${stub}/expo.js`, '--loader:.png=empty', '--external:node:*', '--log-level=warning'];
   console.log('묶는 중…');
   execFileSync('npx', args, { cwd: REPO, stdio: 'inherit', shell: process.platform === 'win32' });
 }

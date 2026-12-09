@@ -65,7 +65,7 @@
 ## 진행 — 0단계(안전망 · 기준값) 2026-12-09
 - `npm run verify`(`tools/verify-all.js`) 추가: 13단계(`--bundle` 포함) 약 28초, 종료 코드 = 실패 단계 수.
 - 판정 스크립트가 옛 글자 모양을 찾던 4건을 현재 코드에 맞춤(의미는 같음 확인): `verify-cloud-edge` 2건(레인 블록 꼴 · 맑은 칸 `eRamp`), `verify-cloud-cells` 1건(레인 넣는 경로 3곳), `verify-cloud-light` 1건(해 직사광 줄 치환이 배열 join 꼴).
-- **남은 실패 1건은 실제 코드 변경**: `verify-cloud-light` "노을색은 직사광 몫에만" — 커밋 `23a04ff`(제목은 cityTimeScale 분리 리팩터)가 `gWarmChroma`(노을색을 직사광 몫에만 곱하는 보정)와 함께 `649d1da` 의 역광 감쇠(`gDiff3DBack` · `gDiffBacklit`) · 세로 주변광(`gVertAmb`)을 지움. 되살릴지 판정을 바꿀지 사용자 결정 대기([남은 일](open-issues.md)).
+- **남은 실패 1건은 실제 코드 변경**: `verify-cloud-light` "노을색은 직사광 몫에만" — 커밋 `23a04ff`(제목은 cityTimeScale 분리 리팩터)가 `gWarmChroma`(노을색을 직사광 몫에만 곱하는 보정)와 함께 `649d1da` 의 역광 감쇠(`gDiff3DBack` · `gDiffBacklit`) · 세로 주변광(`gVertAmb`)을 지움. → **2026-12-09 해결**: 의도된 변경(노을색은 계산으로만)으로 확인하고 판정을 바꿈([구름 빛](cloud-lighting.md)).
 - 기준값(커밋 `cd7c05c` 기준): Android 번들 12.61 MB(소스맵 귀속 11.45 MiB — 자체 코드 3.51 · `lucide-react-native` 1.19 · `three` 1.05 · `react-native` 0.66 · `expo-2d-context` 0.66 · `react-native-reanimated` 0.65 · `text-encoding` 0.52 · Firebase 계열 0.63). 폰 시작 시간 기준값은 이 커밋 이후 빌드의 로딩 로그로 받을 것(대기).
 
 ## 다시 돌리기

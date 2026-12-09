@@ -329,7 +329,6 @@ export function patchAerialAtmosphereEffect(
       '  float ph = mix(mix(0.0795775, phF, 0.55), 0.0795775, fOvercastIso);',
       '  float fFwdW = smoothstep(0.10, 0.85, cosS);',
       '  float ms = exp(-min(tauRay * 0.25, 2.5));',
-      '  float fThinRim = exp(-0.55 * tauRay) * (1.0 - exp(-1.6 * tauRay));',
       '  float fBackT = mix(1.0, exp(-min(tauRay * 0.45, 5.0)), fFwdW);',
       '  float backlit = exp(-min(tauRay * 0.28, 3.2)) * mix(1.0, 0.25 + 0.75 * exp(-0.4 * tauRay), fFwdW);',
       '  vec3 sunTerm = sunE * sunLit * mix(0.008, ph, clamp(ms * backlit * fBackT, 0.0, 1.0)) * (1.0 - fAirShade);',

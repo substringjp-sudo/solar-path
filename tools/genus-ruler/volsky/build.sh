@@ -16,5 +16,5 @@ shift || true
 STUB=./tools/genus-ruler/volsky/stubs
 exec npx --yes esbuild@0.28.2 tools/genus-ruler/volsky/entry.ts --bundle --format=esm --outfile="$OUT" \
   --define:__DEV__=false --define:process.env.EXPO_PUBLIC_VOLUMETRIC_SKY='"1"' \
-  --alias:react-native=$STUB/react-native.js --alias:expo-file-system=$STUB/expo-file-system \
-  --loader:.png=empty "$@"
+  --alias:react-native=$STUB/react-native.js --alias:expo-file-system=$STUB/expo-file-system --alias:expo=$STUB/expo.js \
+  --loader:.png=empty "--external:node:*" "$@"

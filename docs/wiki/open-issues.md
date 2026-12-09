@@ -4,7 +4,9 @@
 
 | 문제 | 상태 | 쪽 |
 |---|---|---|
-| 커밋 `23a04ff`(제목: cityTimeScale 분리 리팩터)가 구름 빛 항을 지움 — 노을색 직사광 보정 `gWarmChroma`, `649d1da` 의 역광 감쇠 `gDiff3DBack` · `gDiffBacklit`, 세로 주변광 `gVertAmb`. `npm run verify` 의 `cloud-light` 1건 실패 | 되살릴지(되돌리기) · 의도된 변경이면 판정 갱신할지 사용자 결정 대기 | [앱 구조 점검](structure-audit.md) · [구름 빛](cloud-lighting.md) |
+| 밤사이(12-08~09) 빛 수정 뒤 구름이 전반적으로 어두워짐 — 고정 노출 한낮 구름 휘도 −23 %(`649d1da` −11 · `fbe2320` −10 · `387658d` −6 %), `23a04ff` 가 지형 · 건물 연출 항(차가운 하늘 · 따뜻한 반사 · 거리광 · 림라이트)도 지움 | 폰 확인 대기(하네스엔 지형 없음) | [구름 빛](cloud-lighting.md) |
+| 근거 약한 빛 · 노출 변경 3건 — ① `gThickCool`(두꺼운 구름 확산 햇빛을 푸른 회색으로, `fbe2320`) ② 시정→AOD 에서 층 두께 ×1.5 가 빠짐(`sunVisibility.ts` `23a04ff`, 주석은 1.5 km 그대로 — 레일리 0.012 빼기는 맞음) ③ 사진 맞춤 노출 표 → 맞춘 식(`23a04ff`, 측광 전 해 +1.5° 약 0.8 EV · −2.9° 약 0.9 EV 어두움, 앱은 HDR 측광이 덮음) | 사용자 결정 대기 | [구름 빛](cloud-lighting.md) · [하늘](sky-atmosphere.md) |
+| (해결 2026-12-09) `23a04ff` 의 노을색 문턱 보정(`gWarmChroma` · `fWarmChroma`) 삭제 — 의도된 변경(노을색은 계산으로만)으로 확인, 되살린 판과 R/B 차 ≤ 0.03. `verify-cloud-light` 판정 갱신(26/26) | 끝 | [구름 빛](cloud-lighting.md) |
 | 앱 갈무리(구조 정리) 0~5단계 — 0단계(검증 묶음 · 기준값) 완료, 폰 시작 시간 기준값 · 포털 잔재 결정 대기 | 진행 중 | [앱 구조 점검](structure-audit.md) |
 | 셰이더 바이너리 캐시 보강·분할 컴파일(1/프레임) 및 C++ atomic 세대 취소 토큰(날씨·파동장·캔버스·지형) 실기기 계측 | 구현·맥북 검증·release APK 빌드 완료(WebGL2 피크 프레임 9.90→3.80ms, C++ 취소 9/9 + JS 5/5, 0B 차이), 실기기 `EXGLProgCache` 로그 및 고속 날짜/장소 전환 프로파일링 대기 | [캔버스 네이티브 계획](canvas-native-plan.md) · [다음 작업](next-for-antigravity.md) |
 | (해결 2026-12-02) 폰에서 지구본 이미지 5종이 대체 화면 — 원인: 낡은 expo-updates 내장 자산 매니페스트. 릴리스 빌드는 `tools/android/make-release.sh` 로 | 폰 로그 · 화면 확인 완료 | [지구본](earth-globe.md) · [기기 디버깅](device-debugging.md) |

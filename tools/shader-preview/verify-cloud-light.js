@@ -6,7 +6,8 @@
  * 조각구름 그늘의 하늘빛 경험식(몬테카를로 대비 0.06~0.28 배)이 있었다.
  *
  * 먼저 정한 줄(실행 전):
- *  1. 하드코딩 제거 — 셰이더 패치에 붉은 가장자리 항(gRim)이 없고, 노을색(gWarmChroma)은 직사광 몫(gSunPart)에만 곱한다.
+ *  1. 하드코딩 제거 — 셰이더 패치에 붉은 가장자리 항(gRim)이 없고, 붉음 문턱 노을색 보정(gRedness · gWarmChroma, 먼 구름 fWarmChroma)도 없다
+ *     (2026-12-09 사용자 방향: 노을색은 분광 직달 sunIrradiance 계산으로만 — 되살린 판과 비교해 R/B 차 0.03 이하, docs/evidence/sunset-warm-2026-12-09-*.jpg).
  *  2. 다른 패치의 앵커 보존 — takram 해 직사광 줄(얼음 무리 ICE_RAD · T_sun I-2 앵커)이 원문 그대로 남는다.
  *  3. 해 쪽 추적 — 기하급수 N 걸음의 합이 꼭대기까지 거리와 같다(N = 6 · 8, 거리 0.5 · 6 · 30 km, 상대 오차 1e-9).
  *     첫 걸음은 40 m 이하(§25.8 — 해가 낮아 꼭대기까지가 멀면 배율을 키움), 가까우면 배율 1.6 그대로.
@@ -51,7 +52,11 @@ function build() {
 
   console.log('\n[1] 하드코딩 제거 · [2] 앵커 보존');
   ok(!/float gRim\b|0\.14 \* gRim/.test(genus), '붉은 가장자리 항(gRim) 없음');
-  ok(/radiance \+= gSunPart \* \(gWarmChroma - vec3\(1\.0\)\);/.test(genus) && !/radiance \*= mix\(vec3\(1\.0\), gWarmChroma/.test(genus), '노을색은 직사광 몫에만(하늘빛에는 곱하지 않음)');
+  {
+    const far = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricShaders.ts'), 'utf8');
+    ok(!/gRedness|gWarmChroma|gWarmRaw/.test(genus) && !/fRedness|fWarmChroma|fWarmRaw/.test(far) && !/radiance \*= mix\(vec3\(1\.0\), gWarmChroma/.test(genus),
+      '노을색은 계산으로만 — 붉음 문턱 색 보정(gWarmChroma · fWarmChroma) 없음, 직사광 색 = 분광 sunIrradiance');
+  }
   // 치환이 배열 join 꼴로 바뀜(상층 빔 투과 줄 추가) — 해 직사광 줄은 첫 줄에 원문 그대로, 그 뒤에 gSunPart 를 잡음.
   ok(/src\.replace\(sunLine, \[\s*sunLine,/.test(genus) && genus.includes("'      vec3 gSunPart = radiance;'") && !/opticalDepth \* dbg/.test(genus), '해 직사광 줄 원문 유지(ICE_RAD · T_sun I-2 앵커)');
   ok(!/\bdbg[A-Z]\w*/.test(genus), '진단 균일변수(dbg*) 없음');
