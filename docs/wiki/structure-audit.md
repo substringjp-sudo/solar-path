@@ -38,7 +38,7 @@
    | `createVolumetricScene` | ~~2,860~~ → 426(단계 함수 4개 + Core + Shared, 2026-12-09 분해) | 최상위 `let` 89 · `const` 138 · 반환 객체 51멤버 |
    | `SunCamera` | ~~2,788~~ → 훅 본문을 단계 훅 9개로 분해(2026-12-09), 본체 839줄(JSX 포함) | `useState` 67 · `useMemo` 37 · 훅 211 |
    | `SkyScreen` | 2,217 | `useState` 46 · 훅 181 |
-   | `createSceneComposer` | 1,100 | `let` 33 · 반환 객체 37멤버 |
+   | `createSceneComposer` | ~~1,100~~ → 본 함수 140줄 + 단계 함수 4개(2026-12-09 분해) | `let` 33 → `vst` 객체 · 반환 객체 37멤버 |
    | `useCelestialApp` | 767 | 반환 객체 67멤버(포털 잔재 포함, ③) |
    → 한 번에 가르기보다 **상태 덩어리별로 훅 · 서브 팩토리로 뽑기**(예: `SkyScene3D` 의 제스처 · 오버레이는 이미 `useSkyGestures` · `useSkyGlobeOverlays` 로 일부 분리됨). 기능은 그대로 두고 `tsc` + 하네스 판정으로 확인.
 8. **엔진과 컴포넌트의 경계가 반쯤만 정리됨.** `components/SkyScene3D` 32개 중 React 를 쓰는 건 7개뿐이고, 나머지 25개(약 15,100줄: `SceneComposer` · `CloudSlab` · `TerrainField` · `BuildingField` · `TerrainRing` · `StarField` · `MoonMesh` · 각 `*Shaders` …)는 순수 three.js · GLSL 이다. → `src/engine/` 으로 옮기는 게 이름에 맞음. 이미 거꾸로 가는 import 6건: `engine/volumetric/volumetricShaders.ts` → `SceneComposer` · `TerrainField` · `terrainLook`(3건), `utils/perf/loadingProgress` · `utils/ui/snsShare` · `utils/ui/teleport` → `store`(3건). 이동 + 상수(`TERRAIN_DIST_GLSL` 등) 위치 정리로 해소.
