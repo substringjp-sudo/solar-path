@@ -42,6 +42,7 @@ const STEPS = [
   { name: 'wasm', ...node('modules/native-bake/wasm/verify-wasm.mjs') },
   { name: 'live-scene(golden)', ...node('tools/audit/golden-live-scene.js') },
   { name: 'composer(golden)', ...node('tools/audit/golden-composer.js') },
+  { name: 'sky-screen(golden)', ...node('tools/audit/golden-sky-screen.js') },
 ];
 
 if (withBundle) {

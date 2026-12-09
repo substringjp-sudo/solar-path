@@ -1,0 +1,164 @@
+{
+ "default": {
+  "html": "ac5caa0e",
+  "htmlLen": 25622,
+  "store": "a22fde76",
+  "nodes": 194,
+  "texts": "183428fe",
+  "calls": "",
+  "ncalls": 0
+ },
+ "weatherOffline": {
+  "html": "62b4701b",
+  "htmlLen": 25135,
+  "store": "89e1c6de",
+  "nodes": 194,
+  "texts": "343137cf",
+  "calls": "",
+  "ncalls": 0
+ },
+ "hydrated": {
+  "html": "837f3986",
+  "htmlLen": 25937,
+  "store": "a6e25950",
+  "nodes": 198,
+  "texts": "74f9298a",
+  "calls": "",
+  "ncalls": 0
+ },
+ "expert": {
+  "html": "c11d00c7",
+  "htmlLen": 55455,
+  "store": "4ec18593",
+  "nodes": 437,
+  "texts": "945cd119",
+  "calls": "",
+  "ncalls": 0
+ },
+ "expert-astro": {
+  "html": "cb2b4824",
+  "htmlLen": 87720,
+  "store": "4ec18593",
+  "nodes": 651,
+  "texts": "86316ab9",
+  "calls": "",
+  "ncalls": 0
+ },
+ "expert-timelapse": {
+  "html": "9fae43bc",
+  "htmlLen": 80129,
+  "store": "4ec18593",
+  "nodes": 607,
+  "texts": "e85347c0",
+  "calls": "",
+  "ncalls": 0
+ },
+ "expert-gearBag": {
+  "html": "53631467",
+  "htmlLen": 55464,
+  "store": "4ec18593",
+  "nodes": 437,
+  "texts": "945cd119",
+  "calls": "",
+  "ncalls": 0
+ },
+ "expert-astro-then-photo": {
+  "html": "53631467",
+  "htmlLen": 55464,
+  "store": "4ec18593",
+  "nodes": 437,
+  "texts": "945cd119",
+  "calls": "",
+  "ncalls": 0
+ },
+ "expert-sandbox": {
+  "html": "53631467",
+  "htmlLen": 55464,
+  "store": "4ec18593",
+  "nodes": 437,
+  "texts": "945cd119",
+  "calls": "",
+  "ncalls": 0
+ },
+ "expert-photo": {
+  "html": "53631467",
+  "htmlLen": 55464,
+  "store": "4ec18593",
+  "nodes": 437,
+  "texts": "945cd119",
+  "calls": "8c15bc30",
+  "ncalls": 1
+ },
+ "expert-simulation": {
+  "html": "4fece4a9",
+  "htmlLen": 34366,
+  "store": "a6e25950",
+  "nodes": 263,
+  "texts": "d60d3391",
+  "calls": "",
+  "ncalls": 0
+ },
+ "data-click": {
+  "html": "837f3986",
+  "htmlLen": 25937,
+  "store": "a6e25950",
+  "nodes": 198,
+  "texts": "74f9298a",
+  "calls": "2af15156",
+  "ncalls": 1
+ },
+ "retry-offline": {
+  "html": "d10d6d0e",
+  "htmlLen": 24764,
+  "store": "89e1c6de",
+  "nodes": 189,
+  "texts": "d105cd18",
+  "calls": "",
+  "ncalls": 0
+ },
+ "inactive": {
+  "html": "132307ed",
+  "htmlLen": 25622,
+  "store": "a22fde76",
+  "nodes": 194,
+  "texts": "183428fe",
+  "calls": "",
+  "ncalls": 0
+ },
+ "timeMachineOff": {
+  "html": "8e6b0e74",
+  "htmlLen": 25940,
+  "store": "a6e25950",
+  "nodes": 198,
+  "texts": "74f9298a",
+  "calls": "",
+  "ncalls": 0
+ },
+ "english": {
+  "html": "78085cb7",
+  "htmlLen": 26024,
+  "store": "c8eb1756",
+  "nodes": 198,
+  "texts": "a900d12d",
+  "calls": "",
+  "ncalls": 0
+ },
+ "japanese-expert": {
+  "html": "59219003",
+  "htmlLen": 55420,
+  "store": "d4a8eeb2",
+  "nodes": 437,
+  "texts": "a9cdbf29",
+  "calls": "",
+  "ncalls": 0
+ },
+ "lowGraphics": {
+  "html": "e40dfe9d",
+  "htmlLen": 25939,
+  "store": "189160fc",
+  "nodes": 198,
+  "texts": "74f9298a",
+  "calls": "",
+  "ncalls": 0
+ }
+}
