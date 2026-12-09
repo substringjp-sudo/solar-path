@@ -369,8 +369,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     tallPrefetchKeyRef.current = key;
     const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
     const eye = ground + (eyeHeightRef.current ?? 1.6);
-    const profile = buildHorizonProfile(sample, eye);
-    const tiles = planTallLandmarkTiles(profile, sample, lat, lng);
+    const profile = perfSpan('랜드마크:지평선 프로필', () => buildHorizonProfile(sample, eye));
+    const tiles = perfSpan('랜드마크:타일 계획', () => planTallLandmarkTiles(profile, sample, lat, lng));
     if (tiles.length === 0) return;
     if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
     tallPrefetchAbortRef.current?.abort();
@@ -385,9 +385,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     }).then((res) => {
       if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
       if (res.fetched === 0) return;
-      const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng);
+      const merged = perfSpan('랜드마크:건물 합치기', () => mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng));
       mergedBuildingRef.current = merged;
-      buildingFieldRef.current.setBuildings(merged);
+      perfSpan('랜드마크:건물 필드 반영', () => buildingFieldRef.current!.setBuildings(merged));
       applyFarBuildingLights(lat, lng);
       const hm = buildingFieldRef.current.heightMap();
       terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);

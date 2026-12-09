@@ -2092,11 +2092,16 @@ const ckpt = (label: string) => {
   perfMark('장면생성:합성기(EffectComposer) 만들기 전');
   const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
   const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
+  ckpt('합성기:EffectComposer 만든 뒤');
   composer.addPass(new RenderPass(scene, camera));
+  ckpt('합성기:RenderPass 뒤');
   const mainEffectPass = new EffectPass(camera, clouds, aerial);
+  ckpt('합성기:EffectPass(구름·대기) 만든 뒤');
   composer.addPass(mainEffectPass);
+  ckpt('합성기:구름·대기 패스 추가 뒤');
   const tonePass = new EffectPass(camera, toneMapping);
   composer.addPass(tonePass);
+  ckpt('합성기:톤맵 패스 뒤');
   composer.setSize(width, height);
   ckpt('합성기 뒤');
 

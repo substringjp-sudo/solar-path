@@ -12,6 +12,7 @@ import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Renderer, loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
 import { setGlobeAsset, resetGlobeAssets, type GlobeAssetName } from './globeAssetStatus';
+import { perfMark, perfSpan } from '../../utils/perf/appPerf';
 import { unzlibSync, gzipSync, gunzipSync } from 'fflate';
 import { BASE_DEM_PNG_B64 } from '../../utils/terrain/baseDemData';
 import { LAND_SDF_PNG_B64 } from '../../utils/terrain/landMaskData';
@@ -69,6 +70,10 @@ async function decodePngToRgbaAsync(bytes: Uint8Array): Promise<{ w: number; h: 
 }
 
 function decodePngToRgba(bytes: Uint8Array): { w: number; h: number; rgba: Uint8Array } {
+  return perfSpan('지구본:PNG 디코드', () => decodePngToRgbaRaw(bytes), { 바이트: bytes.length });
+}
+
+function decodePngToRgbaRaw(bytes: Uint8Array): { w: number; h: number; rgba: Uint8Array } {
   const nativeDecoded = nativeDecodePngRgbaSync(bytes);
   if (nativeDecoded) return nativeDecoded;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1038,11 +1043,15 @@ export const EarthGlobeGL: React.FC<Props> = ({
 
     setVolumetricStatus({ globePrewarming: true });
     try {
+      perfMark('지구본:준비 시작');
       const dem = await getBaseDemAsync();
+      perfMark('지구본:DEM 준비됨');
       if (matRef.current !== mat) return;
       const lm = await getLandMaskAsync();
+      perfMark('지구본:육지 마스크 준비됨');
       if (dem && matRef.current === mat) {
         const geo = await getEarthTerrainGeometryAsync(dem, lm);
+        perfMark('지구본:지형 격자 준비됨');
         if (matRef.current !== mat) return;
         const mesh = new THREE.Mesh(geo, mat);
         scene.add(mesh);
