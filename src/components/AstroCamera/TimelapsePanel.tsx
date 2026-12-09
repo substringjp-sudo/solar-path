@@ -7,7 +7,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { X } from 'lucide-react-native';
+import { X } from '../ui/icons';
 import Svg, { Polyline } from 'react-native-svg';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';

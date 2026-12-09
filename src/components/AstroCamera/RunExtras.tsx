@@ -7,7 +7,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Polyline } from 'react-native-svg';
-import { MoonStar } from 'lucide-react-native';
+import { MoonStar } from '../ui/icons';
 import { mono } from '../../theme/tokens';
 import { GlassChip } from '../glass/GlassChip';
 import { glassTextShadow } from '../glass/GlassSurface';

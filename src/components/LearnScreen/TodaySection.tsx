@@ -9,7 +9,7 @@
 import React, { useState } from 'react';
 import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
-import { ChevronRight, Cloud, Compass, Moon, Sparkles, Sun, Wind } from 'lucide-react-native';
+import { ChevronRight, Cloud, Compass, Moon, Sparkles, Sun, Wind } from '../ui/icons';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors, useDataColors } from '../../theme/useTheme';

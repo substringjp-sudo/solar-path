@@ -28,7 +28,7 @@ import {
   Share,
   useWindowDimensions,
 } from 'react-native';
-import { RotateCcw, Code2, X, ChevronDown, ChevronUp } from 'lucide-react-native';
+import { RotateCcw, Code2, X, ChevronDown, ChevronUp } from '../ui/icons';
 import {
   getTuning,
   setTuning,

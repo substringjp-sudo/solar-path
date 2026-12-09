@@ -6,7 +6,7 @@
 import { StyleSheet, View, Text, Platform, ActivityIndicator, Pressable, Vibration } from 'react-native';
 import { CameraView } from 'expo-camera';
 import { apparentAltitude } from '../../utils/photo/arVision';
-import { X, RotateCcw, Sun, Moon, Lock, Unlock, Layers, Compass, Timer } from 'lucide-react-native';
+import { X, RotateCcw, Sun, Moon, Lock, Unlock, Layers, Compass, Timer } from '../ui/icons';
 import { styles } from './SunCamera.styles';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';

@@ -5,7 +5,7 @@
  */
 import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, Text, View } from 'react-native';
-import { X } from 'lucide-react-native';
+import { X } from './icons';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { radius, space, type, tint, TOUCH, icon as iconSize } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';

@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Moon, Sun, Timer } from 'lucide-react-native';
+import { Moon, Sun, Timer } from '../ui/icons';
 import { GlassChip } from '../glass/GlassChip';
 import { ValueDialStrip } from '../glass/ValueDialStrip';
 import { AstroSettingsPanel } from '../AstroCamera/AstroSettingsPanel';

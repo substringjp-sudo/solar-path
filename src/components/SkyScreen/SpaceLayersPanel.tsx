@@ -5,7 +5,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SectionLabel, ToggleRow } from '../ui/SettingsKit';
-import { Sunrise, Clock, MapPin, Wind, Cloud, Sparkles, CloudSun, type LucideIcon } from 'lucide-react-native';
+import { Sunrise, Clock, MapPin, Wind, Cloud, Sparkles, CloudSun, type LucideIcon } from '../ui/icons';
 import { useCelestialStore, type SpaceLayers } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';

@@ -13,7 +13,7 @@
 import React, { useEffect, useState } from 'react';
 import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
-import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, ChevronUp } from '../ui/icons';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { radius, space, type, TOUCH } from '../../theme/tokens';

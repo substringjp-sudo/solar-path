@@ -9,7 +9,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
 import {
   Aperture, CalendarDays, Clock, Compass, Gauge, Mountain, Sparkles, Star, Timer, ZoomIn,
   Cloud, Sun, Moon, Wind, Building2, MapPin, CloudSun, Sunrise,
-} from 'lucide-react-native';
+} from './icons';
 import { RING } from '../../theme/glassTokens';
 import { useGlassInk } from '../glass/useGlassTone';
 import { isRecentDrag } from '../glass/dragGuard';

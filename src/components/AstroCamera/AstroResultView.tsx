@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { AlertTriangle, Check, Download, RefreshCw } from 'lucide-react-native';
+import { AlertTriangle, Check, Download, RefreshCw } from '../ui/icons';
 import { color, radius, space, type } from '../../theme/tokens';
 import { PressScale } from '../ui';
 import { L3, type Language } from '../../utils/ui/i18n';

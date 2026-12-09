@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Polyline } from 'react-native-svg';
-import { Check, Target, Vibrate, VolumeX, X } from 'lucide-react-native';
+import { Check, Target, Vibrate, VolumeX, X } from '../ui/icons';
 import { color, radius, space, type } from '../../theme/tokens';
 import { PressScale } from '../ui';
 import { L3, type Language } from '../../utils/ui/i18n';

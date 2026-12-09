@@ -53,8 +53,17 @@ const stubPlugin = {
     b.onResolve({ filter: /^react-native\/Libraries\// }, () => ({ path: path.join(S, 'empty.js') }));
     if (!REAL3D) b.onResolve({ filter: /SkyScene3D\/SkyScene3D$/ }, () => ({ path: path.join(S, 'SkyScene3D.tsx') }));
     b.onResolve({ filter: /^@react-native-async-storage\/async-storage$/ }, () => ({ path: path.join(REPO, 'tools/genus-ruler/shape/async-storage-stub.js') }));
+    // 아이콘은 `ui/icons.ts` 가 개별 파일 경로(lucide-react-native/dist/esm/icons/x.js)에서 default 로 가져온다 →
+    // 파일 이름을 앱이 쓰는 이름(AlertCircle …)으로 되돌려 예전과 같은 `data-stub` 를 낸다.
+    b.onResolve({ filter: /^lucide-react-native\/dist\/esm\/icons\// }, (a) => ({ path: 'icon:' + a.path, namespace: 'sky-stub' }));
     b.onResolve({ filter: STUB_RE }, (a) => (/^react-native-web($|\/)/.test(a.path) ? undefined : { path: 'stub', namespace: 'sky-stub' }));
-    b.onLoad({ filter: /.*/, namespace: 'sky-stub' }, () => {
+    b.onLoad({ filter: /.*/, namespace: 'sky-stub' }, (args) => {
+      if (args.path.startsWith('icon:')) {
+        const iconsSrc = fs.readFileSync(path.join(REPO, 'src/components/ui/icons.ts'), 'utf8');
+        const hit = [...iconsSrc.matchAll(/default as (\w+) \} from '([^']+)'/g)].find((m) => m[2] === args.path.slice(5));
+        const nm = hit ? hit[1] : 'Icon';
+        return { contents: `import React from 'react';\nconst C = (props) => React.createElement('div', { 'data-stub': ${JSON.stringify(nm)} }, props && props.children);\nC.displayName = ${JSON.stringify(nm)};\nexport default C;`, loader: 'js', resolveDir: REPO };
+      }
       const names = stubNames();
       const body = `import React from 'react';
 const cache = {};

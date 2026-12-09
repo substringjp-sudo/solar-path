@@ -11,7 +11,7 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Line, Path, Rect, Stop } from 'react-native-svg';
-import { Check } from 'lucide-react-native';
+import { Check } from '../ui/icons';
 import { color as DARK, dataColor, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
 import { RING } from '../../theme/glassTokens';

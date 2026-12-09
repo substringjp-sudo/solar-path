@@ -1,7 +1,7 @@
 import { forwardRef } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, Animated } from 'react-native';
 import { GLView } from 'expo-gl';
-import { Target } from 'lucide-react-native';
+import { Target } from '../ui/icons';
 import { PIXEL_ART_CHOICES, resolveCelestialLabelY, type LayerState, type SkySettings, type LongExposureSimMode, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type FarBuildingsResult, type VolumetricPhaseOf, type VolumetricSceneState, type SkyRenderState } from '../../engine/scene/SkyScene3DHelpers';
 import { styles } from './SkyScene3D.styles';
 import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';

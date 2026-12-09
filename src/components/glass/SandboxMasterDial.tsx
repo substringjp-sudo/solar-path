@@ -9,7 +9,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import { Aperture, Calendar, CalendarDays, Clock, Gauge, Mountain, RotateCcw, Sparkles, Timer, ZoomIn } from 'lucide-react-native';
+import { Aperture, Calendar, CalendarDays, Clock, Gauge, Mountain, RotateCcw, Sparkles, Timer, ZoomIn } from '../ui/icons';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';

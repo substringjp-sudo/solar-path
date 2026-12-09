@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView, StatusBar, Animated, Platform, Modal, ScrollView, Image, Dimensions, Linking, AppState } from 'react-native';
 import Constants from 'expo-constants';
-import { MapPin, Star, Trash2, X } from 'lucide-react-native';
+import { MapPin, Star, Trash2, X } from './components/ui/icons';
 import * as SplashScreen from 'expo-splash-screen';
 
 import { useCelestialApp } from './hooks/useCelestialApp';

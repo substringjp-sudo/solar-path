@@ -4,7 +4,7 @@
  * SunCamera.tsx 의 JSX 에서 **그대로** 옮긴 조각 컴포넌트(2026-12-09 분해). 값은 `k`(JK) 하나로 받습니다. 렌더 고정 시험: tools/audit/golden-sun-camera.js.
  */
 import { View, Text, ActivityIndicator, ScrollView } from 'react-native';
-import { Sun, Check, RefreshCw, Star, QrCode } from 'lucide-react-native';
+import { Sun, Check, RefreshCw, Star, QrCode } from '../ui/icons';
 import { styles } from './SunCamera.styles';
 import { SimReportQR } from '../SkyScreen/SimReportQR';
 import { useCelestialStore } from '../../store/useCelestialStore';

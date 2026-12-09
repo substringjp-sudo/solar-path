@@ -10,7 +10,7 @@
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { BookmarkPlus, Camera } from 'lucide-react-native';
+import { BookmarkPlus, Camera } from '../ui/icons';
 import { OverlayButton } from '../ui';
 import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';

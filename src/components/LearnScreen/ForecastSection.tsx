@@ -8,7 +8,7 @@
 import React, { useMemo } from 'react';
 import { RING } from '../../theme/glassTokens';
 import { ActivityIndicator, Switch, Text, View } from 'react-native';
-import { RotateCw, Sunrise, Sunset } from 'lucide-react-native';
+import { RotateCw, Sunrise, Sunset } from '../ui/icons';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/ui/i18n';

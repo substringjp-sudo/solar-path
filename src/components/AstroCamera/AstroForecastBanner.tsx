@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { CloudAlert } from 'lucide-react-native';
+import { CloudAlert } from '../ui/icons';
 import { color, radius, space } from '../../theme/tokens';
 import { useThemeColors } from '../../theme/useTheme';
 import { TEXT } from '../../theme/glassTokens';

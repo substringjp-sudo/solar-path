@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Text, View, ScrollView } from 'react-native';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, X } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, X } from '../ui/icons';
 import { PressScale, PrimaryButton } from '../ui';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';

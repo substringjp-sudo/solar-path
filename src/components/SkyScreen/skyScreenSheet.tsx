@@ -7,7 +7,7 @@
 import { perfAction } from '../../utils/perf/appPerf';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { View, Text, Switch } from 'react-native';
-import { Sun, Sunset, Moon, ListChecks } from 'lucide-react-native';
+import { Sun, Sunset, Moon, ListChecks } from '../ui/icons';
 import { useLiveGpsFollow } from '../../hooks/useLiveGpsFollow';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { getInterpolatedWeather } from '../../utils/weather/weather';

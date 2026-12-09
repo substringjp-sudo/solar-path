@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Linking, Platform, SafeAreaView, StatusBar, ScrollView } from 'react-native';
-import { MapPin, Camera, Compass, ShieldAlert, CheckCircle2, ChevronRight } from 'lucide-react-native';
+import { MapPin, Camera, Compass, ShieldAlert, CheckCircle2, ChevronRight } from './ui/icons';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t } from '../utils/ui/i18n';
 import { PressScale } from './ui';

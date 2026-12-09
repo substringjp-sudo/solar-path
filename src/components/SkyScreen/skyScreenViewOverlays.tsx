@@ -4,7 +4,7 @@
  * SkyScreen.tsx 의 JSX 에서 **그대로** 옮긴 조각 컴포넌트(2026-12-09 분해). 값은 `k`(JK) 하나로 받습니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js.
  */
 import { View, Text, ActivityIndicator } from 'react-native';
-import { SlidersVertical, CloudOff, RefreshCw } from 'lucide-react-native';
+import { SlidersVertical, CloudOff, RefreshCw } from '../ui/icons';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadingStageLabel } from '../../utils/perf/loadingProgress';
 import { moonSemidiameterDeg } from '../../utils/astronomy/moonPosition';

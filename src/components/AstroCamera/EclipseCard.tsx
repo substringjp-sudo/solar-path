@@ -5,7 +5,7 @@
  */
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Moon } from 'lucide-react-native';
+import { Moon } from '../ui/icons';
 import { TEXT } from '../../theme/glassTokens';
 import { mono } from '../../theme/tokens';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';

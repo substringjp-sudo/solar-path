@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { X } from 'lucide-react-native';
+import { X } from '../ui/icons';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface, glassTextShadow } from '../glass/GlassSurface';
 import { TEXT } from '../../theme/glassTokens';

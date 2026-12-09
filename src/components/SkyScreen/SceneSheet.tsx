@@ -12,7 +12,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RING } from '../../theme/glassTokens';
 import { Animated, Dimensions, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
-import { Check, MoreHorizontal, X } from 'lucide-react-native';
+import { Check, MoreHorizontal, X } from '../ui/icons';
 import { PressScale } from '../ui';
 import { SheetHeader } from '../ui/SettingsKit';
 import { mono, radius } from '../../theme/tokens';

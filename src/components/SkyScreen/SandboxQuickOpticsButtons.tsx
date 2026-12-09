@@ -21,7 +21,7 @@ import {
   Stars,
   SunDim,
   Sunset,
-} from 'lucide-react-native';
+} from '../ui/icons';
 import { GlassSurface } from '../glass/GlassSurface';
 import { useGlassInk } from '../glass/useGlassTone';
 import type { GlassInk } from '../../theme/glassTokens';

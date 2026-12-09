@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Aperture, Camera, Check, Film, Layers, RotateCcw, Sliders, X } from 'lucide-react-native';
+import { Aperture, Camera, Check, Film, Layers, RotateCcw, Sliders, X } from '../ui/icons';
 import { GlassChip } from '../glass/GlassChip';
 import { OverlayButton } from '../ui';
 import { color as DARK, mono, radius } from '../../theme/tokens';

@@ -7,7 +7,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RING } from '../../theme/glassTokens';
 import { ActivityIndicator, Platform, ScrollView, Text, View } from 'react-native';
-import { Clock, RefreshCw } from 'lucide-react-native';
+import { Clock, RefreshCw } from '../ui/icons';
 import { getInterpolatedWeather, getLastRawWeather, layerWindsFrom, subscribeRawWeather, type CloudPathData, type RawWeatherSnapshot } from '../../utils/weather/weather';
 import { formatWeatherDownloadAge, formatWeatherDownloadClock, resolveWeatherDownloadInfo } from '../../utils/cache/cachePolicy';
 import { localDateString } from '../../utils/localDate';

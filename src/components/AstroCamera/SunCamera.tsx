@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text } from 'react-native';
 
 import { type Attitude } from '../../utils/photo/arVision';
-import { Camera } from 'lucide-react-native';
+import { Camera } from '../ui/icons';
 import { styles } from './SunCamera.styles';
 
 

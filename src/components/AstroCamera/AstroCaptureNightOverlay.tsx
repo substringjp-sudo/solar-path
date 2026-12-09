@@ -1,6 +1,6 @@
 import React from 'react';
 import { Image, Platform, StyleSheet, Text, View } from 'react-native';
-import { AlertTriangle, Eye, Square, X } from 'lucide-react-native';
+import { AlertTriangle, Eye, Square, X } from '../ui/icons';
 import { radius, space } from '../../theme/tokens';
 import { PressScale } from '../ui';
 import { L3, type Language } from '../../utils/ui/i18n';

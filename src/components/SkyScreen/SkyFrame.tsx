@@ -10,7 +10,7 @@
  */
 import React from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { Bookmark, Camera, LocateFixed } from 'lucide-react-native';
+import { Bookmark, Camera, LocateFixed } from '../ui/icons';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
 import { belowHeader } from '../../utils/ui/headerLayout';
 import { color as DARK, mono as monoFont } from '../../theme/tokens';

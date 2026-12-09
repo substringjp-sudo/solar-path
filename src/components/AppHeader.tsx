@@ -30,7 +30,7 @@
  */
 import React, { useMemo } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
-import { ChevronDown, ChevronUp, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from './ui/icons';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t, L3 } from '../utils/ui/i18n';
 import { space, TOUCH } from '../theme/tokens';

@@ -5,7 +5,7 @@
  */
 import { perfAction } from '../../utils/perf/appPerf';
 import { StyleSheet, View, Text, ActivityIndicator, Image, Dimensions } from 'react-native';
-import { Play, Square } from 'lucide-react-native';
+import { Play, Square } from '../ui/icons';
 import { SkyScene3D } from '../SkyScene3D/SkyScene3D';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
 import { L3 } from '../../utils/ui/i18n';
