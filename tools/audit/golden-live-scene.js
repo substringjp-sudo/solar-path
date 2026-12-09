@@ -24,7 +24,7 @@ function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>>
     `export { getInterpolatedWeather, PROFILE_LEVELS, THERMO_TEMP_LEVELS, THERMO_RH_LEVELS } from '${ROOT}/src/utils/weather/weather';`,
   ].join('\n'));
   const stub = path.join(__dirname, 'rn-stub.cjs');
-  execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', '--alias:react-native=' + stub, '--alias:expo-file-system/legacy=' + stub, '--alias:@react-native-async-storage/async-storage=' + path.join(ROOT, 'tools/genus-ruler/shape/async-storage-stub.js'), '--outfile=' + out], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', '--alias:react-native=' + stub, '--alias:expo-file-system/legacy=' + stub, '--alias:@react-native-async-storage/async-storage=' + path.join(ROOT, 'tools/genus-ruler/shape/async-storage-stub.js'), '--log-level=error', '--outfile=' + out], { cwd: ROOT, stdio: 'inherit' });
   const L = await import('file://' + out);
   const wrap = a => (a > 180 ? a - 360 : a);
   const ringPts = [{ distance: 0, azimuthOffset: 0 }];

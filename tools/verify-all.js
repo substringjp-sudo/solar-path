@@ -40,6 +40,7 @@ const STEPS = [
   { name: 'cancel', ...node('tools/precompute/verify-cancel.js') },
   { name: 'shader-stagger', ...node('tools/precompute/verify-shader-stagger.js') },
   { name: 'wasm', ...node('modules/native-bake/wasm/verify-wasm.mjs') },
+  { name: 'live-scene(golden)', ...node('tools/audit/golden-live-scene.js') },
 ];
 
 if (withBundle) {

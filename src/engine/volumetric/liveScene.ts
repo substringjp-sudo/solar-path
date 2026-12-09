@@ -664,8 +664,27 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
   return { ...r, input: { ...r.input, ...o, date: new Date(o.date) } as VolumetricSceneInput };
 }
 
-function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
-  // §175 해 위치는 엔진(NOAA, solarPosition)으로 — 렌더(takram)와 0.003° 안. 예전 SunCalc 는 0.19~0.21° 높아 요약 패널·빔·τ 가 렌더와 어긋났음.
+// ── buildLiveSceneImpl 의 단계들(2026-12-09 분해; 본문은 줄 그대로, 출력은 tools/audit/golden-live-scene.js 로 고정) ──
+
+type C1 = { a: LiveSceneArgs } & ReturnType<typeof observeScene> & { obs: CloudData };
+type C2 = C1 & ReturnType<typeof weatherStage>;
+type C3 = C2 & ReturnType<typeof windStage>;
+type C4 = C3 & ReturnType<typeof particleStage>;
+type C5 = C4 & ReturnType<typeof flowOptsStage>;
+type C6 = C5 & ReturnType<typeof layerSeedStage>;
+type C7 = C6 & ReturnType<typeof dniStage>;
+type C8 = C7 & ReturnType<typeof lowLayerStage>;
+type C9 = C8 & ReturnType<typeof deckThickStage>;
+type C10 = C9;
+type C11 = C10;
+type C12 = C11 & ReturnType<typeof fillStage>;
+type C13 = C12 & ReturnType<typeof mistStage>;
+type C14 = C13 & ReturnType<typeof adjustStage>;
+type C15 = C14 & ReturnType<typeof summaryStage>;
+type C16 = C15 & ReturnType<typeof macroRingStage>;
+
+/** 해 위치 · 관측(예보 + METAR + 시정) 고르기 — 관측이 없으면 obs 가 null. */
+function observeScene(a: LiveSceneArgs) {
   const sun = sunPosition(a.date, a.lat, a.lon);
   const sunAz = ((sun.azimuth * 180) / Math.PI + 180 + 360) % 360;
   const sunAltDeg = (sun.altitude * 180) / Math.PI;
@@ -685,8 +704,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     altitudeM: a.altitudeM,
     layers: [],
   };
-  if (!obs) return { input: base, forecast: null, obs: null, summary: '예보 없음', tauDni: null, genus: null };
+  return { sun, sunAz, sunAltDeg, obsRaw, skyFix, metarOv, visFix, obs0, obs, base };
+}
 
+/** 거시 상태장 · 층별 종류 판정(forecast · renderForecast). */
+function weatherStage(c: C1) {
+  const { a, sunAz, sunAltDeg, metarOv, obs } = c;
   // §132 거시 상태장: 주변 10여개 좌표로부터 동서/남북 1차 운량 기울기와 해 방향 직달광 차폐율 계산
   const interpolatedList = (a.interpolatedWeather && a.interpolatedWeather.length > 1)
     ? a.interpolatedWeather
@@ -707,7 +730,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     precipitationMm: obs.precipitation, humidityPct: obs.humidity,
     isDay: sunAltDeg > -1.5,
   });
+  return { interpolatedList, macro, forecast, renderForecast };
+}
 
+/** 층별 바람 · 하루 경로 통계 · 전단 · 흐름 시드 · 드리프트. */
+function windStage(c: C2) {
+  const { a, obs } = c;
   // §130 층별 바람(부는 방향 성분, km/h, 동·북) — 예보 기압면 바람(850/600/250 hPa)이 있으면 그것, 없으면 대용값(skyColumn).
   // 5 km/h 눈금, 전단 방향 10° 눈금으로 묶습니다 — 10분 예보 보간마다 날씨 타일(수 초)을 다시 만들지 않게. 흐름 시드는 자리·날짜 해시.
   const { winds } = resolveLayerWinds(obs);
@@ -756,6 +784,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     }
     return integratedDriftKm(a, band, W[band]);
   };
+  return { winds, q5, windOf, spd, sp, W, ptsAll, DAY, dayT0, dayT1, dLow, dMid, dHigh, dayBandMax, dayFairLowGenus, dayHighMeanPct, hasDayWind, Wpat, envCoverOf, tileCoverEnvelope, shearOf, flowSeed, driftKm };
+}
+
+/** 열역학 단면 · 층 밑면 추정 · 층별 입자 상태(pState). */
+function particleStage(c: C3) {
+  const { a, obs, forecast, Wpat, shearOf } = c;
   const thermo = thermoOf(obs, a.heightM);
   const lowBaseEstM = Math.max(a.heightM + 300, (forecast.lowBaseKm ?? (obs.layerAltLowKm ?? FALLBACK_ALT_KM.low)) * 1000);
   const midBaseEstM = Math.max(a.heightM + 1000, (forecast.midBaseKm ?? (obs.layerAltMidKm ?? FALLBACK_ALT_KM.mid)) * 1000);
@@ -793,7 +827,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     freezingLevelM: obs.freezingLevelM,
     cloudBaseM: highBaseEstM,
   });
+  return { thermo, lowBaseEstM, midBaseEstM, highBaseEstM, shLowU, shLowV, shMidU, shMidV, shHighU, shHighV, pStateLow, pStateMid, pStateHigh };
+}
 
+/** 층별 흐름 옵션(flowOpts) 만드는 함수. */
+function flowOptsStage(c: C4) {
+  const { macro, q5, hasDayWind, Wpat, shearOf, flowSeed, thermo, pStateLow, pStateMid, pStateHigh } = c;
   const NBAND: Record<'low' | 'mid' | 'high', [number, number]> = { low: [1000, 2500], mid: [3000, 6000], high: [7000, 11000] };
   const flowOpts = (band: 'low' | 'mid' | 'high') => {
     const [u, v] = Wpat[band], [su, sv] = shearOf(band);
@@ -817,7 +856,13 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       sunGap: macro.sunGap,
     };
   };
+  return { NBAND, flowOpts };
+}
 
+/** 층 목록 · 먼 구름 전용 레인(farOnlyLayer). */
+function layerSeedStage(c: C5) {
+  const { a, obs, interpolatedList, forecast, dayFairLowGenus, dayHighMeanPct, tileCoverEnvelope, flowOpts } = c;
+  const groundKm = a.heightM / 1000;
   const layers: VolumetricLayerInput[] = [];
   // 2026-11-19 먼 구름만 있는 층(서울 일출: 관측점 저층 0~11 %, 동쪽 70~130 km 저층 47~76 %). 관측점 운량이 0 이면 레인이 없어
   // 테두리 덱(50~385 km)이 그 층을 아예 그리지 못했음 → 고리 400 km 안 상위 분위수(p90)가 15 % 이상이거나 하루 중 그 띠에 구름이 있으면 작은 운량 레인을 유지합니다.
@@ -849,7 +894,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       : {};
     return { genus: 'ci', cover: FAR_ONLY_COVER, baseKm, band, opts: { ...baseOpts, ...ciKnobs, tileGenus: 'ci' } };
   };
-  let anvil: VolumetricLayerInput | null = null;
+  return { groundKm, layers, farRing, farCap, FAR_ONLY_MIN, farOnlyLayer };
+}
+
+/** 직달일사(DNI) 두께 · 빔 하한 · 두꺼운 상층 승격 · 응결고도 · 산 위 구름 속 판정. */
+function dniStage(c: C6) {
+  const { a, sunAltDeg, metarOv, obs, macro, forecast, W, thermo, groundKm } = c;
   /**
    * §158 직달일사(DNI)가 말하는 구름 두께. 운량 규칙은 상층 100 % 를 얇은 권운으로, 중층을 고적운으로 그리는데 DNI 가 맑은 날의 5 % 아래면
    * (해가 가려짐) 그 층은 두꺼운 **시트**입니다 — 상층 ci → cs(소광을 τ 에 맞춤), 중층 ac → as. 10/24 서울 "상층 100 %·DNI 29 W/m²"
@@ -873,7 +923,6 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const promoteMid = thickVeil && tauDni! >= DNI_SHEET_TAU && forecast.mid === 'ac' && obs.mid >= 50 && !(promoteHigh && obs.high >= 95);
   // §136 적운류 밑면 = 지면 + 응결고도(물리를 켰을 때만 volumetricScene 이 씀). 지상 이슬점이 없으면 없음.
   const lclKm = lclBaseKm(thermo);
-  const groundKm = a.heightM / 1000;
   const rhAtGround = (() => {
     const rl = thermo.rhLevels;
     if (!rl?.length) return obs.humidity ?? 0;
@@ -899,6 +948,13 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     return t * t * (3 - 2 * t);
   };
   const q05 = (x: number) => Math.round(x * 20) / 20;
+  return { dniPick, effAodForDni, tauDni, thickVeil, promoteHigh, promoteMid, lclKm, rhAtGround, dewSpread, inMountainCloud, smoothStep01, q05 };
+}
+
+/** 저층 레이어(cb 모루 · cg · 층적운/적운/층운 연속 보간). */
+function lowLayerStage(c: C7) {
+  const { sunAltDeg, obs, base, forecast, renderForecast, dayFairLowGenus, hasDayWind, pStateLow, pStateHigh, flowOpts, groundKm, layers, farOnlyLayer, lclKm, rhAtGround, dewSpread, inMountainCloud, smoothStep01, q05 } = c;
+  let anvil: VolumetricLayerInput | null = null;
   // 저층: 단면 덱이 있으면 밑면·두께를 그대로, 없으면 층 높이(가운데)에서 두께의 반을 뺀 밑면.
   if (obs.low > 0) {
     const thick = forecast.lowBaseKm != null && forecast.lowTopKm != null ? (forecast.lowTopKm - forecast.lowBaseKm) * 1000 : NaN;
@@ -1027,6 +1083,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       });
     }
   } else layers.push(farOnlyLayer('low') ?? { genus: null, cover: 0, baseKm: FALLBACK_ALT_KM.low, band: 'low' });
+  return { anvil };
+}
+
+/** 중 · 상층 단면 덱 두께. */
+function deckThickStage(c: C8) {
+  const { forecast } = c;
   // §165 중·상층 밑면·두께 — 단면 덱(반값 폭, `bandDeck`)이 있으면 저층과 같은 규칙(밑면 = 덱 밑면, 두께 = 덱 두께 300~3,000 m).
   // 없으면 예전대로: 밑면 = 운량 가중 평균 높이 − 0.3/0.2 km, 두께 = 종류 상수(GENUS.height).
   // 두께는 덱이 **두 면 이상**에 걸칠 때만 자료로 본다 — 한 면짜리 덱의 두께는 면 간격(700 → 600 hPa 1.2 km)의 산물이라, 얇은 고적운(상수 400 m)이
@@ -1035,6 +1097,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const midThicknessM = Number.isFinite(midDeckThick) ? clamp(midDeckThick, 300, 3000) : undefined;
   const highDeckThick = forecast.highBaseKm != null && forecast.highTopKm != null && forecast.highDeckLevels >= 2 ? (forecast.highTopKm - forecast.highBaseKm) * 1000 : NaN;
   const highThicknessM = Number.isFinite(highDeckThick) ? clamp(highDeckThick, 300, 3000) : undefined;
+  return { midDeckThick, midThicknessM, highDeckThick, highThicknessM };
+}
+
+/** 중층 레이어(ac ↔ as 연속 보간). */
+function midLayerStage(c: C9) {
+  const { a, obs, forecast, renderForecast, pStateMid, flowOpts, layers, farOnlyLayer, tauDni, promoteHigh, promoteMid, dewSpread, smoothStep01, q05, midThicknessM } = c;
   if (obs.mid > 0) {
     const centerKm = obs.layerAltMidKm ?? FALLBACK_ALT_KM.mid;
     const midGenus = (promoteMid ? 'as' : renderGenusFor(forecast.mid ?? renderForecast.mid ?? 'ac')) ?? 'ac';
@@ -1103,6 +1171,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       },
     });
   } else layers.push(farOnlyLayer('mid') ?? { genus: null, cover: 0, baseKm: FALLBACK_ALT_KM.mid, band: 'mid' });
+
+}
+
+/** 상층 레이어(권운 · 권층운 · 베일). */
+function highLayerStage(c: C10) {
+  const { obs, forecast, renderForecast, dayHighMeanPct, Wpat, thermo, pStateHigh, flowOpts, layers, farOnlyLayer, tauDni, smoothStep01, highThicknessM } = c;
   if (obs.high > 0) {
     const centerKm = obs.layerAltHighKm ?? FALLBACK_ALT_KM.high;
     const baseKm = Math.max(7.2, forecast.highBaseKm ?? (centerKm - 0.2));
@@ -1162,6 +1236,11 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     });
   } else layers.push(farOnlyLayer('high') ?? { genus: null, cover: 0, baseKm: FALLBACK_ALT_KM.high, band: 'high' });
 
+}
+
+/** 흐린 날 높이별 채우기(파동 장 한 층) · 편운. */
+function fillStage(c: C11) {
+  const { a, obs, hasDayWind, Wpat, flowSeed, thermo, pStateLow, flowOpts, layers, inMountainCloud, smoothStep01, q05, anvil } = c;
   // 흐린 날 높이별 채우기(docs/WAVE_FIELD_DESIGN.md §9): 저·중층 두 종류 층 대신 파동 장 한 층. 적란운 날은 쓰지 않음.
   const fillProf = a.fill !== false && !anvil ? fillProfileOf(obs) : null;
   let fillOn = false;
@@ -1244,6 +1323,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       fillOn = true;
     }
   }
+  return { fillProf, fillOn, fillRough, deckTau };
+}
+
+/** 습한 막 층 · 모루 합치기. */
+function mistStage(c: C12) {
+  const { a, sunAltDeg, obs, dayFairLowGenus, hasDayWind, thermo, flowOpts, layers, dniPick, anvil, fillOn } = c;
   // 습한 막(2026-11-13 수원 11:52): 역전층 아래 갇힌 습한 연무·걷히는 안개. 예보 운량은 포화가 아니라 0 % 지만 해가 젖빛 유리 너머처럼 보이고
   // 하늘이 어느 쪽이나 고른 회색 — 연무 셰이더(한 번 산란)로는 해 둘레만 넓게 희어져 못 그림. 구름 패스(다중산란)의 얇은 층운으로 그림.
   const mist = !fillOn && !anvil ? mistLayerOf(thermo, a.heightM, obs, sunAltDeg, dniPick.dni, dniPick.source ?? undefined) : null;
@@ -1259,6 +1344,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     };
   }
   if (anvil) layers.push(anvil);
+  return { mist };
+}
+
+/** 위층 덮개 직달광 감쇠 · 덱 빔 상한 · 드리프트 · 수명 보정(layers 를 그 자리에서 고침). */
+function adjustStage(c: C13) {
+  const { a, sunAltDeg, macro, driftKm, layers, deckTau } = c;
   // 위층 덮개 구름이 아래층으로 내려오는 직달 햇빛을 가릴 때(거시 15~360km 외 국지 다층 겹침) 두-흐름 확산광에 반영합니다.
   for (let i = 0; i < layers.length; i++) {
     const L = layers[i];
@@ -1310,6 +1401,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     const fls = (L?.opts as { flowLifeSec?: number } | undefined)?.flowLifeSec;
     if (L && L.genus && fls != null) L.opts = { ...L.opts, flowLifeSec: Math.round(fls * (GENUS_LIFE_SCALE[L.genus] ?? 1) * lifeUser / 300) * 300 };
   }
+  return { lifeUser };
+}
+
+/** 요약 글 · 습한 막 연무 감쇠 · 거시 고리 매듭. */
+function summaryStage(c: C14) {
+  const { a, sunAltDeg, skyFix, metarOv, visFix, obs, interpolatedList, macro, forecast, renderForecast, ptsAll, dniPick, tauDni, promoteHigh, promoteMid, fillOn, fillRough, deckTau, mist } = c;
   // 요약 텍스트의 층 표시도 실제 렌더링되는 층 종류와 일치시킵니다(예: 중층 19%가 minCover=20% 문턱 때문에 요약에선 '중 —'로 숨겨지고 실제로는 ac 19%가 그려지던 불일치 해소).
   const shownLowGenus = obs.low >= 1 ? (forecast.low ?? renderForecast.low) : null;
   const shownMidGenus = obs.mid >= 1 ? (promoteMid ? 'as' : (forecast.mid ?? renderForecast.mid)) : null;
@@ -1332,6 +1429,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     ? getCachedMacroKnot(ptsAll, k1Ms)
     : undefined;
   const genus = { low: shownLowGenus, mid: shownMidGenus, high: shownHighGenus };
+  return { shownLowGenus, shownMidGenus, shownHighGenus, name, beamPct, summary, rawHaze, mistFade, haze, MACRO_KNOT_MS, k0Ms, k1Ms, macroRing, macroRingNext, genus };
+}
+
+/** 공항 관측으로 거시 고리 보정 · 관측점 운량 정박. */
+function macroRingStage(c: C15) {
+  const { a, obs, mist, k0Ms, k1Ms, macroRing, macroRingNext } = c;
   // 공항 관측으로 거시 고리 보정(30 분 매듭마다 그 시각 기준 — 시간 무게가 매듭 사이에서 이어짐). 캐시된 고리는 바꾸지 않고 복사본을 씁니다.
   // 관측점(dist=0) 운량(METAR 공항 융합 obs.low / obs.mid)도 거시 고리의 안쪽 반경(0~30km)에 정박시켜, 관측점이 저 0% · 중 19% 일 때
   // 주변 20~40km 공항 하나(예: 성남 BKN 75%)나 외곽 예보 잔차가 머리 위~근거리 시야(3~15km)까지 구름을 밀어 넣지 않도록 합니다.
@@ -1363,6 +1466,31 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   };
   const macroRingUse = anchorObserverMacro(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing);
   const macroRingNextUse = anchorObserverMacro(ringNextFix && ringNextFix.used > 0 ? ringNextFix.ring : macroRingNext);
+  return { ringFix, ringNextFix, anchorObserverMacro, macroRingUse, macroRingNextUse };
+}
+
+function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
+  const o0 = observeScene(a);
+  if (!o0.obs) return { input: o0.base, forecast: null, obs: null, summary: '예보 없음', tauDni: null, genus: null };
+  const c1: C1 = { a, ...o0, obs: o0.obs };
+  const c2: C2 = { ...c1, ...weatherStage(c1) };
+  const c3: C3 = { ...c2, ...windStage(c2) };
+  const c4: C4 = { ...c3, ...particleStage(c3) };
+  const c5: C5 = { ...c4, ...flowOptsStage(c4) };
+  const c6: C6 = { ...c5, ...layerSeedStage(c5) };
+  const c7: C7 = { ...c6, ...dniStage(c6) };
+  const c8: C8 = { ...c7, ...lowLayerStage(c7) };
+  const c9: C9 = { ...c8, ...deckThickStage(c8) };
+  midLayerStage(c9);
+  const c10: C10 = c9;
+  highLayerStage(c10);
+  const c11: C11 = c10;
+  const c12: C12 = { ...c11, ...fillStage(c11) };
+  const c13: C13 = { ...c12, ...mistStage(c12) };
+  const c14: C14 = { ...c13, ...adjustStage(c13) };
+  const c15: C15 = { ...c14, ...summaryStage(c14) };
+  const c16: C16 = { ...c15, ...macroRingStage(c15) };
+  const { base, layers, thermo, haze, macroRingUse, macroRingNextUse, tileCoverEnvelope, k0Ms, k1Ms, forecast, obs, ringFix, summary, tauDni, genus } = c16;
   return {
     input: {
       ...base,
