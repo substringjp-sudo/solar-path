@@ -1,0 +1,227 @@
+{
+ "default": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "44584127",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "hydrated": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "16d2c736",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "expert": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "56383edd",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "hidden": {
+  "html": "811c9dc5",
+  "htmlLen": 0,
+  "store": "3c017e8a",
+  "nodes": 0,
+  "texts": "811c9dc5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "timeMachine": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "16d2c736",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "golden": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "16d2c736",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "english": {
+  "html": "6726c948",
+  "htmlLen": 31159,
+  "store": "e6128883",
+  "nodes": 268,
+  "texts": "baa3e003",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "japanese-expert": {
+  "html": "96c1ece5",
+  "htmlLen": 31070,
+  "store": "e6a5f474",
+  "nodes": 268,
+  "texts": "75ae4a1a",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "astro": {
+  "html": "750be7d1",
+  "htmlLen": 66307,
+  "store": "2e1f36f4",
+  "nodes": 510,
+  "texts": "07be7475",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "timelapse": {
+  "html": "475543d4",
+  "htmlLen": 57793,
+  "store": "56383edd",
+  "nodes": 459,
+  "texts": "ea470876",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "sandbox": {
+  "html": "bbbfd206",
+  "htmlLen": 31374,
+  "store": "56383edd",
+  "nodes": 280,
+  "texts": "f62b3fd5",
+  "calls": "2f1d83e6",
+  "ncalls": 2
+ },
+ "photo": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "56383edd",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "simulation": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "16d2c736",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "2f1d83e6",
+  "ncalls": 2
+ },
+ "data": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "16d2c736",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "5bcc8fb9",
+  "ncalls": 3
+ },
+ "sim-then-astro": {
+  "html": "750be7d1",
+  "htmlLen": 66307,
+  "store": "e013f58d",
+  "nodes": 510,
+  "texts": "07be7475",
+  "calls": "2f1d83e6",
+  "ncalls": 2
+ },
+ "astro-then-photo": {
+  "html": "8fe19a7e",
+  "htmlLen": 34808,
+  "store": "56383edd",
+  "nodes": 307,
+  "texts": "f195b6ec",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "offline": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "2c664279",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "ev-up": {
+  "html": "6e47b86f",
+  "htmlLen": 32731,
+  "store": "16d2c736",
+  "nodes": 275,
+  "texts": "2d74d352",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "astro-iso": {
+  "html": "9b22b63c",
+  "htmlLen": 64486,
+  "store": "2e1f36f4",
+  "nodes": 496,
+  "texts": "c82128b8",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "astro-startrack": {
+  "html": "79908d99",
+  "htmlLen": 64489,
+  "store": "2e1f36f4",
+  "nodes": 496,
+  "texts": "0d2d7d7b",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "timelapse-params": {
+  "html": "fe45a43e",
+  "htmlLen": 56283,
+  "store": "56383edd",
+  "nodes": 447,
+  "texts": "5c6c9123",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "timelapse-astro": {
+  "html": "35de1590",
+  "htmlLen": 56612,
+  "store": "56383edd",
+  "nodes": 450,
+  "texts": "aa9bf540",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "zoom-5x": {
+  "html": "b510303c",
+  "htmlLen": 33537,
+  "store": "16d2c736",
+  "nodes": 290,
+  "texts": "3d95b387",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "lens-wide": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "16d2c736",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ },
+ "lens-menu": {
+  "html": "d7f2436b",
+  "htmlLen": 31064,
+  "store": "56383edd",
+  "nodes": 268,
+  "texts": "f62b3fd5",
+  "calls": "70edf587",
+  "ncalls": 1
+ }
+}

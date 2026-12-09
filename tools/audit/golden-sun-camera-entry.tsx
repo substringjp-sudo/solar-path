@@ -1,0 +1,74 @@
+import './golden-sky-screen-freeze';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { SunCamera } from '../../src/components/AstroCamera/SunCamera';
+import { useCelestialStore } from '../../src/store/useCelestialStore';
+import scenarios from './golden-sun-camera-scenarios';
+
+class Boundary extends React.Component<{ children: any; onError: (e: any) => void }, { bad: boolean }> {
+  state = { bad: false };
+  static getDerivedStateFromError() { return { bad: true }; }
+  componentDidCatch(e: any) { this.props.onError(e); }
+  render() { return this.state.bad ? null : this.props.children; }
+}
+const GOLDEN: any = { isActive: false, type: null, eventTime: null, minutesToEvent: 0 };
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const plain = (o: any): any => JSON.parse(JSON.stringify(o, (k, v) => (typeof v === 'function' ? undefined : v)));
+// 해시(DOM 문자열 · 스토어 요약)는 러너가 계산합니다 — 여기서는 원문만 냅니다.
+function fnv(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, '0'); }
+
+(async () => {
+  const out: Record<string, any> = {};
+  const errors: string[] = [];
+  window.addEventListener('error', e => errors.push(String(e.message).slice(0, 160)));
+  const initial = plain(useCelestialStore.getState());
+  for (const sc of scenarios) {
+    useCelestialStore.setState(plain(initial), false);
+    if (sc.store) useCelestialStore.setState(sc.store as any, false);
+    (window as any).__weatherOk = !sc.offline;
+    const host = document.createElement('div');
+    host.style.cssText = 'width:390px;height:780px;position:relative';
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const calls: string[] = [];
+    const rec = (n: string) => (...a: any[]) => { calls.push(n + ':' + JSON.stringify(a, (k, v) => (typeof v === 'function' ? 'fn' : v))); };
+    const props: any = { visible: true, onClose: rec('onClose'), latitude: 37.5665, longitude: 126.978, currentTime: new Date(), onTimeChange: (t: Date) => calls.push('onTimeChange:' + +t), isTimeMachineEnabled: false, onResetTime: rec('onResetTime'), goldenTimeInfo: GOLDEN, onViewModeChange: rec('onViewModeChange'), onOpenData: rec('onOpenData'), ...(sc.props || {}) };
+    root.render(<Boundary onError={(e) => errors.push('render: ' + String(e && e.stack || e).slice(0, 300))}><SunCamera {...props} /></Boundary>);
+    await sleep(sc.settleMs ?? 400);
+    for (const step of sc.steps || []) { await step(host); await sleep(250); }
+    const probe: Record<string, any> = {};
+    const hs: any[] = (window as any).__handles; const h = hs.length ? hs[hs.length - 1] : null;
+    if (h) {
+      const J = (v: any) => { try { return fnv(JSON.stringify(v, (k, x) => (typeof x === 'function' ? 'fn' : typeof x === 'number' && !isFinite(x) ? String(x) : x)) ?? 'undef'); } catch (e) { return 'err'; } };
+      const run = (name: string, fn: () => any) => { try { probe[name] = J(fn()); } catch (e: any) { probe[name] = 'throw:' + String(e && e.message).slice(0, 40); } };
+      probe.api = Object.keys(h).sort().join(',');
+      run('renderState0', () => h.getRenderState?.());
+      run('volReady', () => h.isVolumetricReady?.());
+      run('bufMean', () => h.getLastBufferMean?.());
+      run('eye0', () => h.getEyeState?.());
+      run('bldProg', () => h.getBuildingProgress?.());
+      run('horizon', () => h.getHorizonProfile?.());
+      run('skyline', () => { const f = h.getSkyline?.(); return f ? [0, 90, 180, 270].map(a => f(a)) : f; });
+      run('setView', () => { h.setCameraView?.(120, 20, 50, { rollDeg: 5 }); return h.getRenderState?.(); });
+      run('setView2', () => { h.setCameraView?.(300, 5, 25); return h.getRenderState?.(); });
+      run('clearLens', () => { h.clearCameraLensOverride?.(); return h.getRenderState?.(); });
+      run('target', () => h.targetFromLatLon?.(37.57, 126.98, 40));
+      run('setEye', () => { h.setEyeLocation?.(37.6, 127.0); return h.getEyeState?.(); });
+      run('clearEye', () => { h.clearEyeLocation?.(); return h.getEyeState?.(); });
+      await sleep(150);
+      run('afterRenderState', () => h.getRenderState?.());
+      (window as any).__handles.length = 0;
+    }
+    const html = host.innerHTML.replace(/\s+/g, ' ');
+    const st = plain(useCelestialStore.getState());
+    out[sc.name] = { html: fnv(html), htmlLen: html.length, store: fnv(JSON.stringify(st)), nodes: host.querySelectorAll('*').length, texts: fnv(host.innerText || ''), calls: calls.length ? fnv(calls.join('|')) : '', ncalls: calls.length, probe: Object.keys(probe).length ? probe : undefined };
+    (out as any).__calls = (out as any).__calls || {}; (out as any).__calls[sc.name] = calls;
+    (out as any).__html = (out as any).__html || {}; (out as any).__html[sc.name] = html;
+    root.unmount();
+    host.remove();
+    await sleep(100);
+  }
+  (window as any).__golden = out;
+  (window as any).__errors = errors; (window as any).__fetches = (window as any).__fetchLog;
+  document.title = 'DONE';
+})().catch(e => { (window as any).__fatal = String(e && e.stack || e).slice(0, 600); document.title = 'DONE'; });
