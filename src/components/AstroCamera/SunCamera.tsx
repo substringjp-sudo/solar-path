@@ -1,46 +1,46 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { EARTH_RADIUS_M } from '../utils/earth';
+import { EARTH_RADIUS_M } from '../../utils/earth';
 import {
   StyleSheet, View, Text, BackHandler, InteractionManager,
   Dimensions, Platform, Alert, ActivityIndicator, PanResponder, ScrollView, Pressable, Vibration, StatusBar
 } from 'react-native';
 import Constants from 'expo-constants';
 import { CameraView, useCameraPermissions, CameraType } from 'expo-camera';
-import { localDateString } from '../utils/localDate';
-import { weatherCacheKey, findEntry, findNearestEntry } from '../utils/cache/cachePolicy';
-import { pickTerrainForLocation, fallbackTerrain } from '../utils/terrain/terrainPick';
-import { findPresetTerrain } from '../utils/terrain/presetTerrains';
-import { scenePrediction } from '../utils/ui/scenePrediction';
-import { canGlow, lowCloudWindow, peakWindow, sampleScores, scoreWindow } from '../utils/ui/scoreSeries';
-import { analyzeFrame, attitudeFromEuler, createVisionCalibrator, intrinsicsFromHfov, apparentAltitude, predictSkyline, wrap180, wrap360, type Attitude, type HorizonProfile } from '../utils/photo/arVision';
-import { loadHorizon, loadTerrainSampler, frameFromPhoto, hfovFromExif, type TerrainSamplerData } from '../utils/photo/arVisionNative';
+import { localDateString } from '../../utils/localDate';
+import { weatherCacheKey, findEntry, findNearestEntry } from '../../utils/cache/cachePolicy';
+import { pickTerrainForLocation, fallbackTerrain } from '../../utils/terrain/terrainPick';
+import { findPresetTerrain } from '../../utils/terrain/presetTerrains';
+import { scenePrediction } from '../../utils/ui/scenePrediction';
+import { canGlow, lowCloudWindow, peakWindow, sampleScores, scoreWindow } from '../../utils/ui/scoreSeries';
+import { analyzeFrame, attitudeFromEuler, createVisionCalibrator, intrinsicsFromHfov, apparentAltitude, predictSkyline, wrap180, wrap360, type Attitude, type HorizonProfile } from '../../utils/photo/arVision';
+import { loadHorizon, loadTerrainSampler, frameFromPhoto, hfovFromExif, type TerrainSamplerData } from '../../utils/photo/arVisionNative';
 import * as MediaLibrary from 'expo-media-library';
-import { useSunCameraSensors } from '../hooks/useSunCameraSensors';
+import { useSunCameraSensors } from '../../hooks/useSunCameraSensors';
 import { X, Camera, RotateCcw, Sun, Check, RefreshCw, Star, QrCode, Moon, Lock, Unlock, Layers, Compass, Timer } from 'lucide-react-native';
 import { stampPhoto } from './SunCameraStamp';
 import { styles, EXPOSURE_TRACK_H } from './SunCamera.styles';
-import { buildSimReportPayload, encodeSimReportPayload } from '../utils/ui/simReport';
-import { resolveLayerWinds } from '../utils/weather/skyColumn';
-import { SimReportQR } from './SkyScreen/SimReportQR';
+import { buildSimReportPayload, encodeSimReportPayload } from '../../utils/ui/simReport';
+import { resolveLayerWinds } from '../../utils/weather/skyColumn';
+import { SimReportQR } from '../SkyScreen/SimReportQR';
 
 
 import {
   analyzeScene,
   GoldenTimeInfo,
-} from '../utils/photo/sunCamera';
-import { getSunPosition, getMoonPosition, getCelestialEvents } from '../utils/astronomy/celestial';
+} from '../../utils/photo/sunCamera';
+import { getSunPosition, getMoonPosition, getCelestialEvents } from '../../utils/astronomy/celestial';
 import * as FileSystem from 'expo-file-system/legacy';
-import { useCelestialStore } from '../store/useCelestialStore';
-import { predictSunset } from '../utils/weather/sunsetPhysics';
-import { getInterpolatedWeather, fetchDayWeatherRing } from '../utils/weather/weather';
-import { t, translateSunsetDesc, L3 } from '../utils/ui/i18n';
-import { type SkyRenderState } from './SkyScene3D';
-import { getPrimarySky } from './SkyScene3D/primarySky';
-import { PressScale } from './ui';
-import { color, space } from '../theme/tokens';
-import { SunPathOverlay } from './SunPathOverlay';
-import { hapticShutter, hapticError } from '../utils/ui/haptics';
-import { previewOptics, sunDayPath, nextSunEvent, DEFAULT_SENSOR_SHORT_FOV_DEG } from '../utils/photo/cameraOverlay';
+import { useCelestialStore } from '../../store/useCelestialStore';
+import { predictSunset } from '../../utils/weather/sunsetPhysics';
+import { getInterpolatedWeather, fetchDayWeatherRing } from '../../utils/weather/weather';
+import { t, translateSunsetDesc, L3 } from '../../utils/ui/i18n';
+import { type SkyRenderState } from '../SkyScene3D';
+import { getPrimarySky } from '../SkyScene3D/primarySky';
+import { PressScale } from '../ui';
+import { color, space } from '../../theme/tokens';
+import { SunPathOverlay } from '../SunPathOverlay';
+import { hapticShutter, hapticError } from '../../utils/ui/haptics';
+import { previewOptics, sunDayPath, nextSunEvent, DEFAULT_SENSOR_SHORT_FOV_DEG } from '../../utils/photo/cameraOverlay';
 import {
   addAstroStackFrameAsync,
   beginAstroStackAsync,
@@ -54,14 +54,14 @@ import {
   stopAstroSessionAsync,
   type AstroCameraCapabilities,
   type RearLensInfo,
-} from '../../modules/astro-camera';
-import { analyzeAstroWindow, type AstroWindowAnalysis } from '../utils/astronomy/astroForecast';
-import { buildSkyTimeline, type SkyTimeline } from '../utils/weather/skyTimeline';
+} from '../../../modules/astro-camera';
+import { analyzeAstroWindow, type AstroWindowAnalysis } from '../../utils/astronomy/astroForecast';
+import { buildSkyTimeline, type SkyTimeline } from '../../utils/weather/skyTimeline';
 import {
   runAstroCaptureStack,
   type AstroCaptureProgress,
   type AstroCaptureRunResult,
-} from '../utils/photo/astroCapturePipeline';
+} from '../../utils/photo/astroCapturePipeline';
 import {
   computeAstroSimExposureParams,
   createDefaultAstroSettings,
@@ -71,40 +71,40 @@ import {
   type CameraTabMode,
   type DirectionGuideState,
   type DirectionTarget,
-} from '../utils/photo/astroCameraUi';
-import { AstroForecastBanner } from './AstroCamera/AstroForecastBanner';
-import { AstroSettingsPanel } from './AstroCamera/AstroSettingsPanel';
-import { AstroCaptureNightOverlay, type AstroNightPhase } from './AstroCamera/AstroCaptureNightOverlay';
-import { AstroResultView } from './AstroCamera/AstroResultView';
-import { DirectionGuideOverlay } from './AstroCamera/DirectionGuideOverlay';
-import { captureKeyFor, modeList } from '../utils/ui/modeStrip';
-import { TimelapsePanel, autoStackSize, kindLabel as timelapseKindLabel } from './AstroCamera/TimelapsePanel';
-import { ResultCompare } from './ResultCompare';
-import { forecastLine, sunFractionInPhoto } from '../utils/photo/resultCompare';
-import { useTimelapseRun } from '../hooks/useTimelapseRun';
-import { clockLabel, planTimelapse, savedSoFar, shotPlan, type TimelapseKind, type TimelapsePlan } from '../utils/photo/timelapsePlan';
-import { FrameAccumulator } from '../utils/photo/frameComposite';
-import { RunExtras, ScreenOffCover } from './AstroCamera/RunExtras';
-import { TimelapseRunCard } from './AstroCamera/TimelapseRunCard';
-import { GlassSurface } from './glass/GlassSurface';
-import { useRunDevice } from '../hooks/useRunDevice';
-import { readSmallRgba } from '../utils/photo/imageZones';
-import { lumaFromRgba, photoStops } from '../utils/photo/runCurve';
-import { exposureStops } from '../utils/photo/exposureCurve';
-import { tabForMode, type CaptureModeKey } from '../utils/photo/captureMode';
-import { sceneSummary } from '../utils/ui/savedScenes';
-import { sceneFit, sceneFitText } from '../utils/ui/sceneFit';
-import { ExposureCells } from './AstroCamera/ExposureCells';
-import { CornerExposureBadge } from './AstroCamera/CornerExposureBadge';
-import { CameraFrame } from './AstroCamera/CameraFrame';
-import { SandboxMasterDial, type SandboxDialParam } from './glass/SandboxMasterDial';
-import { RING } from '../theme/glassTokens';
+} from '../../utils/photo/astroCameraUi';
+import { AstroForecastBanner } from './AstroForecastBanner';
+import { AstroSettingsPanel } from './AstroSettingsPanel';
+import { AstroCaptureNightOverlay, type AstroNightPhase } from './AstroCaptureNightOverlay';
+import { AstroResultView } from './AstroResultView';
+import { DirectionGuideOverlay } from './DirectionGuideOverlay';
+import { captureKeyFor, modeList } from '../../utils/ui/modeStrip';
+import { TimelapsePanel, autoStackSize, kindLabel as timelapseKindLabel } from './TimelapsePanel';
+import { ResultCompare } from '../ResultCompare';
+import { forecastLine, sunFractionInPhoto } from '../../utils/photo/resultCompare';
+import { useTimelapseRun } from '../../hooks/useTimelapseRun';
+import { clockLabel, planTimelapse, savedSoFar, shotPlan, type TimelapseKind, type TimelapsePlan } from '../../utils/photo/timelapsePlan';
+import { FrameAccumulator } from '../../utils/photo/frameComposite';
+import { RunExtras, ScreenOffCover } from './RunExtras';
+import { TimelapseRunCard } from './TimelapseRunCard';
+import { GlassSurface } from '../glass/GlassSurface';
+import { useRunDevice } from '../../hooks/useRunDevice';
+import { readSmallRgba } from '../../utils/photo/imageZones';
+import { lumaFromRgba, photoStops } from '../../utils/photo/runCurve';
+import { exposureStops } from '../../utils/photo/exposureCurve';
+import { tabForMode, type CaptureModeKey } from '../../utils/photo/captureMode';
+import { sceneSummary } from '../../utils/ui/savedScenes';
+import { sceneFit, sceneFitText } from '../../utils/ui/sceneFit';
+import { ExposureCells } from './ExposureCells';
+import { CornerExposureBadge } from './CornerExposureBadge';
+import { CameraFrame } from './CameraFrame';
+import { SandboxMasterDial, type SandboxDialParam } from '../glass/SandboxMasterDial';
+import { RING } from '../../theme/glassTokens';
 
 const CAM_PHOTO_HIDDEN: readonly SandboxDialParam[] = ['date', 'time', 'height'];
 const CAM_SPECIAL_HIDDEN: readonly SandboxDialParam[] = ['date', 'time', 'height', 'shutter'];
-import { CameraLensZoomSection, type LensOption } from './AstroCamera/CameraLensZoomSection';
-import { VirtualCameraBagModal } from './AstroCamera/VirtualCameraBagModal';
-import { ViewfinderOpticsOverlay, ZoneSystemBar } from './AstroCamera/ViewfinderOpticsOverlay';
+import { CameraLensZoomSection, type LensOption } from './CameraLensZoomSection';
+import { VirtualCameraBagModal } from './VirtualCameraBagModal';
+import { ViewfinderOpticsOverlay, ZoneSystemBar } from './ViewfinderOpticsOverlay';
 import {
   computeSunsetBracketEv,
   createDefaultGearBag,
@@ -116,28 +116,28 @@ import {
   type SkylineAnchor,
   type WindLayerInput,
   type ZoneHistogramResult,
-} from '../utils/photo/algorithms';
+} from '../../utils/photo/algorithms';
 import {
   applyOpticalGearToPhoto,
   blendTimeShiftBlueHourAndNight,
   mergeAlignedBurstFrames,
   mergeLuckyDrizzleBurst,
-} from '../utils/photo/photoPipeline';
-import { Scrim } from './glass/Scrim';
-import { GlassChip } from './glass/GlassChip';
-import { TEXT } from '../theme/glassTokens';
+} from '../../utils/photo/photoPipeline';
+import { Scrim } from '../glass/Scrim';
+import { GlassChip } from '../glass/GlassChip';
+import { TEXT } from '../../theme/glassTokens';
 import {
   adviseExposure,
   computeManualEvOffset,
   wbGainsForPreset,
   wbTintColor,
   type PhotoWbPreset,
-} from '../utils/photo/exposureAdvice';
-import { autoStartDue, autoStartState } from '../utils/ui/autoStart';
-import { lensLine } from '../utils/photo/lensInfo';
-import { EclipseCard } from './AstroCamera/EclipseCard';
-import { eclipseEventFor } from '../utils/astronomy/eclipseEvent';
-import { stageAt } from '../utils/astronomy/eclipsePlan';
+} from '../../utils/photo/exposureAdvice';
+import { autoStartDue, autoStartState } from '../../utils/ui/autoStart';
+import { lensLine } from '../../utils/photo/lensInfo';
+import { EclipseCard } from './EclipseCard';
+import { eclipseEventFor } from '../../utils/astronomy/eclipseEvent';
+import { stageAt } from '../../utils/astronomy/eclipsePlan';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 /**

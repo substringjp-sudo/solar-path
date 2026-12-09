@@ -1,19 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, StyleSheet, Linking, Animated, Dimensions, PanResponder, TouchableWithoutFeedback } from 'react-native';
 import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink } from 'lucide-react-native';
-import { useCelestialStore } from '../store/useCelestialStore';
-import { t, L3 } from '../utils/ui/i18n';
-import { PressScale, Chip } from './ui';
-import { Segmented, ToggleSwitch } from './ui/SettingsKit';
-import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../utils/ui/notificationPlan';
-import { hasNotificationPermission } from '../utils/ui/notificationScheduler';
-import { PRIVACY_URL } from '../config/links';
+import { useCelestialStore } from '../../store/useCelestialStore';
+import { t, L3 } from '../../utils/ui/i18n';
+import { PressScale, Chip } from '../ui';
+import { Segmented, ToggleSwitch } from '../ui/SettingsKit';
+import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../../utils/ui/notificationPlan';
+import { hasNotificationPermission } from '../../utils/ui/notificationScheduler';
+import { PRIVACY_URL } from '../../config/links';
 import Constants from 'expo-constants';
-import { springTo, timeTo } from '../theme/motion';
-import { useThemeColors } from '../theme/useTheme';
+import { springTo, timeTo } from '../../theme/motion';
+import { useThemeColors } from '../../theme/useTheme';
 import { useStyles } from './SettingsModal.styles';
-import { RING } from '../theme/glassTokens';
-import { useGlassInk } from './glass/useGlassTone';
+import { RING } from '../../theme/glassTokens';
+import { useGlassInk } from '../glass/useGlassTone';
 
 interface SettingsModalProps {
   visible: boolean;

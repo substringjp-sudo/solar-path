@@ -27,7 +27,7 @@ let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fail++; console.log('  FAIL: ' + l); } };
 const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
 
-const cam = read('src', 'components', 'SunCamera.tsx');
+const cam = read('src', 'components', 'AstroCamera', 'SunCamera.tsx');
 const panel = read('src', 'components', 'AstroCamera', 'TimelapsePanel.tsx');
 const hook = read('src', 'hooks', 'useTimelapseRun.ts');
 

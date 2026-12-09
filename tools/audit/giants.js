@@ -3,7 +3,7 @@ const OUT = process.env.AUDIT_OUT || require('path').join(require('os').tmpdir()
 require('fs').mkdirSync(OUT, { recursive: true });
 const ts = require(require('path').resolve(__dirname, '..', '..', 'node_modules', 'typescript')); const fs = require('fs');
 const R = require('path').resolve(__dirname, '..', '..') + '/';
-const targets = [['src/engine/volumetric/volumetricScene.ts', 'createVolumetricScene'], ['src/components/SunCamera.tsx', 'SunCamera'], ['src/components/SkyScreen/SkyScreen.tsx', 'SkyScreen'], ['src/engine/scene/SceneComposer.ts', 'createSceneComposer'], ['src/hooks/useCelestialApp.ts', 'useCelestialApp'], ['src/engine/volumetric/liveScene.ts', 'buildLiveSceneImpl'], ['src/components/SkyScene3D/SkyScene3D.tsx', 'SkyScene3D']];
+const targets = [['src/engine/volumetric/volumetricScene.ts', 'createVolumetricScene'], ['src/components/AstroCamera/SunCamera.tsx', 'SunCamera'], ['src/components/SkyScreen/SkyScreen.tsx', 'SkyScreen'], ['src/engine/scene/SceneComposer.ts', 'createSceneComposer'], ['src/hooks/useCelestialApp.ts', 'useCelestialApp'], ['src/engine/volumetric/liveScene.ts', 'buildLiveSceneImpl'], ['src/components/SkyScene3D/SkyScene3D.tsx', 'SkyScene3D']];
 for (const [f, name] of targets) {
   const text = fs.readFileSync(R + f, 'utf8'); const sf = ts.createSourceFile(f, text, ts.ScriptTarget.ESNext, true, f.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   let fn = null;

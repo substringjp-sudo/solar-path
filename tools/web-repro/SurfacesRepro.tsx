@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { View } from 'react-native';
-import { SettingsModal } from '../../src/components/SettingsModal';
+import { SettingsModal } from '../../src/components/SettingsModal/SettingsModal';
 import { LayerControlModal } from '../../src/components/SunsetSimulation/LayerControlModal';
 import { DevTuningPanel } from '../../src/components/SkyScreen/DevTuningPanel';
 import { VirtualCameraBagModal } from '../../src/components/AstroCamera/VirtualCameraBagModal';

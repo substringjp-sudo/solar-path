@@ -1,7 +1,7 @@
 import { Platform, StyleSheet } from 'react-native';
-import { color, radius, space, type, TOUCH } from '../theme/tokens';
-import { TEXT } from '../theme/glassTokens';
-import { glassTextShadow } from './glass/GlassSurface';
+import { color, radius, space, type, TOUCH } from '../../theme/tokens';
+import { TEXT } from '../../theme/glassTokens';
+import { glassTextShadow } from '../glass/GlassSurface';
 
 /** 노출 막대 길이(px) — 끌기 계산과 스타일이 같은 값. */
 export const EXPOSURE_TRACK_H = 160;

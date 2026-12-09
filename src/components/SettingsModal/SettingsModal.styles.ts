@@ -1,6 +1,6 @@
-import { mono, radius, tint } from '../theme/tokens';
-import { RING } from '../theme/glassTokens';
-import { makeStyles } from '../theme/useTheme';
+import { mono, radius, tint } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
+import { makeStyles } from '../../theme/useTheme';
 export const useStyles = makeStyles((color) => ({
   deleteAccountRow: { borderTopWidth: 1, paddingHorizontal: 14, paddingVertical: 12 },
   deleteAccountText: { fontSize: 13, fontWeight: '700' },

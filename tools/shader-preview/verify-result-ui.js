@@ -27,7 +27,7 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
 
 const rc = read('src', 'components', 'ResultCompare.tsx');
 const iz = read('src', 'utils', 'photo', 'imageZones.ts');
-const cam = read('src', 'components', 'SunCamera.tsx');
+const cam = read('src', 'components', 'AstroCamera', 'SunCamera.tsx');
 
 console.log('[1] 방식 셋');
 ok(/COMPARE_MODES: readonly CompareMode\[\] = \['split', 'overlay', 'stack'\];/.test(rc) && /useState<CompareMode>\('split'\)/.test(rc), '반씩 · 겹침 · 위아래, 처음은 반씩');
