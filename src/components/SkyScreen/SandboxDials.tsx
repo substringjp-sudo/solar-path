@@ -22,9 +22,9 @@ import {
   type DialRange, type StickState, type ViewAzEl,
 } from '../../utils/scene/sandboxDials';
 import { RING } from '../../theme/glassTokens';
+import { clamp01 } from '../../utils/math';
 
 type Lang = 'ko' | 'en' | 'ja';
-const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const gestureBlock = (on: boolean) => useCelestialStore.getState().setGestureBlocked(on);
 
 /** 끄는 동안 값을 내보내는 가장 빠른 속도(ms). 마지막(손을 뗄 때) 값은 항상 내보냅니다. */

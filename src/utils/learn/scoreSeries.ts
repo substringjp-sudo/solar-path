@@ -12,10 +12,10 @@
  *  - **점수가 높은 때**(`peak`): 점수가 1 이상인 표본 가운데 가장 높은 것(같으면 먼저 오는 시각). 흐려서 내내 1 미만이면 없음.
  */
 import { L3 } from '../ui/i18n';
+import { clamp } from '../math';
 
 const MS_MIN = 60_000;
 const MS_HOUR = 3_600_000;
-const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
 export type GlowSide = 'sunset' | 'sunrise';
 type Lang = 'ko' | 'en' | 'ja';

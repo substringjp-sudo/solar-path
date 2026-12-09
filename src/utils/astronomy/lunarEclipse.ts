@@ -8,6 +8,7 @@
  * 시각은 UT(ms)입니다. 판정(`tools/shader-preview/verify-lunar-eclipse.js`)은 NASA 월식 목록 값을 기준으로 합니다.
  */
 import { moonGeocentric } from './moonPosition';
+import { wrap360 } from '../math';
 
 const RAD = Math.PI / 180;
 const MS_DAY = 86400000;
@@ -17,20 +18,19 @@ const FULL_MOON_REF_MS = Date.UTC(2000, 0, 21, 4, 40, 0);
 /** 본그림자 · 반그림자를 키우는 비율(지구 대기). 값의 근거는 판정 머리글 · 아래 상수 설명. */
 export const SHADOW_ENLARGE = 1.0118;
 const EARTH_EQ_RADIUS_KM = 6378.14;
-const norm360 = (d: number) => ((d % 360) + 360) % 360;
 
 /** 해의 지심 겉보기 황경(°)과 거리(AU) — Meeus 25 장 저정밀 식. */
 function sunLonAndR(ms: number): { lonDeg: number; r: number } {
   const T = (ms / MS_DAY + 2440587.5 - 2451545) / 36525;
-  const L0 = norm360(280.46646 + 36000.76983 * T + 0.0003032 * T * T);
-  const M = norm360(357.52911 + 35999.05029 * T - 0.0001537 * T * T) * RAD;
+  const L0 = wrap360(280.46646 + 36000.76983 * T + 0.0003032 * T * T);
+  const M = wrap360(357.52911 + 35999.05029 * T - 0.0001537 * T * T) * RAD;
   const e = 0.016708634 - 0.000042037 * T;
   const C = (1.914602 - 0.004817 * T - 0.000014 * T * T) * Math.sin(M) + (0.019993 - 0.000101 * T) * Math.sin(2 * M) + 0.000289 * Math.sin(3 * M);
   const lon = L0 + C;
   const nu = M + C * RAD;
   const r = (1.000001018 * (1 - e * e)) / (1 + e * Math.cos(nu));
   const omega = (125.04 - 1934.136 * T) * RAD;
-  return { lonDeg: norm360(lon - 0.00569 - 0.00478 * Math.sin(omega)), r };
+  return { lonDeg: wrap360(lon - 0.00569 - 0.00478 * Math.sin(omega)), r };
 }
 
 interface Geom { s: number; ru: number; rp: number; sm: number }

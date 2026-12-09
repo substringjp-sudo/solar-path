@@ -1,3 +1,4 @@
+import { wrap360 } from '../math';
 /**
  * 기기 자세에서 **카메라가 어디를 보는가**와 **나침반 값을 어떻게 읽어야 하는가**
  * 를 갈라 내는 순수 모듈.
@@ -47,7 +48,6 @@ export interface DevicePose {
 }
 
 const R2D = 180 / Math.PI;
-const norm360 = (d: number) => ((d % 360) + 360) % 360;
 
 /**
  * W3C 회전각(라디안)에서 자세를 뽑습니다. `R = Rz(α)Rx(β)Ry(γ)`, 월드축은
@@ -74,10 +74,10 @@ export function poseFromRotation(alphaRad: number, betaRad: number, gammaRad: nu
 
   const camHoriz = Math.hypot(fx, fy);
   return {
-    camAzDeg: norm360(Math.atan2(fx, fy) * R2D),
+    camAzDeg: wrap360(Math.atan2(fx, fy) * R2D),
     camHoriz,
     camElevDeg: Math.atan2(fz, camHoriz) * R2D,
-    topAzDeg: norm360(Math.atan2(ux, uy) * R2D),
+    topAzDeg: wrap360(Math.atan2(ux, uy) * R2D),
     topHoriz: Math.hypot(ux, uy),
   };
 }
@@ -100,5 +100,5 @@ export function compassToCameraHeading(
   if (pose.topHoriz < minTopHoriz) return null;
   // 카메라 전방이 거의 수직(천정·바닥)이면 옮겨 봐야 쓸 데가 없습니다.
   if (pose.camHoriz < 0.05) return null;
-  return norm360(compassHeadingDeg + (pose.camAzDeg - pose.topAzDeg));
+  return wrap360(compassHeadingDeg + (pose.camAzDeg - pose.topAzDeg));
 }

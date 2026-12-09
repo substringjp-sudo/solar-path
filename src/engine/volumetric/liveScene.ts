@@ -202,7 +202,6 @@ export interface LiveScene {
   genus: { low: ForecastGenus | null; mid: ForecastGenus | null; high: ForecastGenus | null } | null;
 }
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** §136 관측점 예보의 열역학 입력 → cloudPhysics 형식(기압면 높이·기온이 둘 다 있는 면만). */
 /**
@@ -250,6 +249,7 @@ export function thermoOf(obs: CloudData, groundM: number): ThermoInput {
 
 import { buildMacroWeatherField } from '../../utils/weather/macroWeatherField';
 import { dropSeamCopies } from '../../utils/weather/macroField';
+import { clamp } from '../../utils/math';
 
 /**
  * §146 예보의 에어로졸 → 연무 입력. 대기 표(takram)에는 에어로졸이 거의 없으므로 모형의 기준(HAZE_BACKGROUND_AOD, 사진으로 맞춘 노출·색이

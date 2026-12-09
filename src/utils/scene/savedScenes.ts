@@ -16,6 +16,7 @@ import { EYE_RANGE, ZOOM_RANGE, fmtEye, fmtZoom, roundEye, roundZoom } from './s
 import { targetPointOf } from '../terrain/pickedTarget';
 import { sunPosition } from '../astronomy/solarPosition';
 import type { BuildingInfo, PickedTarget, TargetPoint } from '../terrain/demPick';
+import { clamp } from '../math';
 
 export type SceneLang = 'ko' | 'en' | 'ja';
 
@@ -80,7 +81,6 @@ const normalizeAligned = (a: unknown, target: SceneTarget | null): SceneBody | n
 
 // ── 정리 ─────────────────────────────────────────────────────────────────────
 
-const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
 const r1 = (x: number) => Math.round(x * 10) / 10;
 /** 음의 0 을 0 으로(JSON 은 -0 을 "0" 으로 적으므로 읽었을 때 달라 보이지 않게). */

@@ -14,6 +14,7 @@ import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, Po
 import { useGlassInk } from './useGlassTone';
 import { color as DARK } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
+import { clamp01 } from '../../utils/math';
 
 export type SunsetShutterVariant = 'camera' | 'sun' | 'astro' | 'timelapse';
 
@@ -39,7 +40,6 @@ const DOME_PATH = 'M 13.1 41 A 26 26 0 1 1 64.9 41 Z';
 /** 화면 전환(스카이 ↔ 카메라 등) 직후 600ms 안에 셔터가 새로 마운트되면 직전 모양을 위로 올리고 새 모양을 등장시킵니다. */
 let lastShutterSnapshot: { variant: SunsetShutterVariant; ts: number } | null = null;
 
-const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
 const polar0 = (cx: number, cy: number, r: number, deg: number): string =>
   `${(cx + r * Math.cos((deg * Math.PI) / 180)).toFixed(2)},${(cy + r * Math.sin((deg * Math.PI) / 180)).toFixed(2)}`;
 /** 조리개 날개 6장: 열린 육각형(반지름 h, 회전 rot) 바깥을 6조각으로 나눠 채웁니다. h=0 이면 완전히 닫힘. */

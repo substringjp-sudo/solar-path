@@ -36,7 +36,8 @@ const EARTH_R_M = 6371008.8;
 const REFRACTION_K = 0.13;
 
 export const wrap180 = (d: number): number => ((((d + 180) % 360) + 360) % 360) - 180;
-export const wrap360 = (d: number): number => ((d % 360) + 360) % 360;
+import { wrap360 } from '../math';
+export { wrap360 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 카메라 모형

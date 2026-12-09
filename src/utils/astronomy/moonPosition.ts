@@ -1,3 +1,4 @@
+import { wrap360 } from '../math';
 /**
  * 정밀한 달 위치 (2026-11-19, docs/SANDBOX_MODE_PLAN.md 5 장 — 해·달을 대상에 거는 기능의 바탕).
  *
@@ -56,7 +57,6 @@ const B: ReadonlyArray<readonly [number, number, number, number, number]> = [
   [1, 0, 1, -1, -164], [4, 0, 1, -1, 132], [1, 0, -1, -1, -119], [4, -1, 0, -1, 115], [2, -2, 0, 1, 107],
 ];
 
-const norm360 = (d: number) => ((d % 360) + 360) % 360;
 
 export interface MoonGeocentric {
   /** 황경·황위(°), 지심 거리(km) */
@@ -76,14 +76,14 @@ export function moonGeocentric(date: Date): Readonly<MoonGeocentric> {
   const jd = ms / 86400000 + 2440587.5 + DELTA_T_S / 86400;
   const T = (jd - 2451545) / 36525;
   const T2 = T * T, T3 = T2 * T, T4 = T3 * T;
-  const Lp = norm360(218.3164477 + 481267.88123421 * T - 0.0015786 * T2 + T3 / 538841 - T4 / 65194000);
-  const D = norm360(297.8501921 + 445267.1114034 * T - 0.0018819 * T2 + T3 / 545868 - T4 / 113065000) * RAD;
-  const M = norm360(357.5291092 + 35999.0502909 * T - 0.0001536 * T2 + T3 / 24490000) * RAD;
-  const Mp = norm360(134.9633964 + 477198.8675055 * T + 0.0087414 * T2 + T3 / 69699 - T4 / 14712000) * RAD;
-  const F = norm360(93.272095 + 483202.0175233 * T - 0.0036539 * T2 - T3 / 3526000 + T4 / 863310000) * RAD;
-  const A1 = norm360(119.75 + 131.849 * T) * RAD;
-  const A2 = norm360(53.09 + 479264.29 * T) * RAD;
-  const A3 = norm360(313.45 + 481266.484 * T) * RAD;
+  const Lp = wrap360(218.3164477 + 481267.88123421 * T - 0.0015786 * T2 + T3 / 538841 - T4 / 65194000);
+  const D = wrap360(297.8501921 + 445267.1114034 * T - 0.0018819 * T2 + T3 / 545868 - T4 / 113065000) * RAD;
+  const M = wrap360(357.5291092 + 35999.0502909 * T - 0.0001536 * T2 + T3 / 24490000) * RAD;
+  const Mp = wrap360(134.9633964 + 477198.8675055 * T + 0.0087414 * T2 + T3 / 69699 - T4 / 14712000) * RAD;
+  const F = wrap360(93.272095 + 483202.0175233 * T - 0.0036539 * T2 - T3 / 3526000 + T4 / 863310000) * RAD;
+  const A1 = wrap360(119.75 + 131.849 * T) * RAD;
+  const A2 = wrap360(53.09 + 479264.29 * T) * RAD;
+  const A3 = wrap360(313.45 + 481266.484 * T) * RAD;
   const E = 1 - 0.002516 * T - 0.0000074 * T2;
   let sl = 0, sr = 0, sb = 0;
   for (const [d, m, mp, f, cl, cr] of LR) {
@@ -99,7 +99,7 @@ export function moonGeocentric(date: Date): Readonly<MoonGeocentric> {
   const LpR = Lp * RAD;
   sl += 3958 * Math.sin(A1) + 1962 * Math.sin(LpR - F) + 318 * Math.sin(A2);
   sb += -2235 * Math.sin(LpR) + 382 * Math.sin(A3) + 175 * Math.sin(A1 - F) + 175 * Math.sin(A1 + F) + 127 * Math.sin(LpR - Mp) - 115 * Math.sin(LpR + Mp);
-  const out: MoonGeocentric = { lonDeg: norm360(Lp + sl / 1e6), latDeg: sb / 1e6, distKm: 385000.56 + sr / 1000 };
+  const out: MoonGeocentric = { lonDeg: wrap360(Lp + sl / 1e6), latDeg: sb / 1e6, distKm: 385000.56 + sr / 1000 };
   memoMs = ms;
   memoVal = out;
   return out;
@@ -109,7 +109,7 @@ export function moonGeocentric(date: Date): Readonly<MoonGeocentric> {
 function gmstDeg(date: Date): number {
   const jd = date.getTime() / 86400000 + 2440587.5;
   const T = (jd - 2451545) / 36525;
-  return norm360(280.46061837 + 360.98564736629 * (jd - 2451545) + 0.000387933 * T * T - (T * T * T) / 38710000);
+  return wrap360(280.46061837 + 360.98564736629 * (jd - 2451545) + 0.000387933 * T * T - (T * T * T) / 38710000);
 }
 
 /**

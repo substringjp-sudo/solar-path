@@ -1,3 +1,4 @@
+import { clamp } from '../math';
 /**
  * timelapsePlan.ts — 타임랩스 계획(간격 · 총 시간 · 영상 길이)의 순수 계산 (docs/SANDBOX_MODE_PLAN.md 8.3.1, 목업 9).
  *
@@ -55,7 +56,6 @@ export interface TimelapsePlan {
 }
 
 const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
-const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 export function planTimelapse(input: PlanInput): TimelapsePlan {
   const totalMin = clamp(num(input.totalMin, DEFAULTS.totalMin), TOTAL_MIN_RANGE.min, TOTAL_MIN_RANGE.max);

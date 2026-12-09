@@ -47,10 +47,9 @@
 export function wrap180(deg: number): number {
   return ((deg + 540) % 360) - 180;
 }
-/** 각도를 0~360 으로 접습니다. */
-export function wrap360(deg: number): number {
-  return ((deg % 360) + 360) % 360;
-}
+/** 각도를 0~360 으로 접습니다. (본문은 utils/math 와 하나) */
+import { wrap360 } from '../math';
+export { wrap360 };
 
 export interface HeadingFusionOptions {
   /** 씨앗으로 삼을 표본 수. 기본 8. */

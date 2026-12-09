@@ -9,7 +9,7 @@ import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native';
 import Svg, { Defs, Path, RadialGradient, Stop } from 'react-native-svg';
 import * as THREE from 'three';
-import { smoothstep } from '../../utils/math';
+import { smoothstep, clamp01, lerp } from '../../utils/math';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 
 export interface OffscreenSunEdgeRenderData {
@@ -44,15 +44,9 @@ const tempSunWorld = new THREE.Vector3();
 const tempSunCam = new THREE.Vector3();
 const tempInvQuat = new THREE.Quaternion();
 
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
-}
 
 
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
 
 function rgbToHex(r: number, g: number, b: number): string {
   const to2 = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');

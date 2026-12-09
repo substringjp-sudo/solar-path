@@ -1,3 +1,4 @@
+import { clamp } from '../math';
 /**
  * sandboxDials.ts — 샌드박스의 **세로 막대(높이 · 줌)와 이동 조이스틱**(docs/SANDBOX_MODE_PLAN.md 2.2, 목업 2번)이 쓰는 계산. 순수 함수입니다.
  *
@@ -9,7 +10,6 @@
  *    (예전에는 누르고 있는 동안 걸음 크기만큼씩 끊어 움직였습니다. 순간이동처럼 보여 연속 이동으로 바꿨습니다 — 사용자 승인 2026-11-20.)
  */
 
-const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
 export interface DialRange { min: number; max: number }
 

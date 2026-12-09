@@ -26,6 +26,7 @@ import { sunPosition } from './solarPosition';
 import { getMoonPositionPrecise, moonSemidiameterDeg, refractionDeg } from './moonPosition';
 import { angularSeparationDeg } from '../terrain/demPick';
 import SunCalc from 'suncalc';
+import { wrap360 } from '../math';
 
 const R2D = 180 / Math.PI;
 /** 해·달의 하늘 속 최고 속도(°/분)에 여유를 둔 값 */
@@ -86,7 +87,6 @@ export interface AlignQuery {
 
 export interface Sky { azDeg: number; altDeg: number; diskDeg: number }
 
-const wrap360 = (d: number) => ((d % 360) + 360) % 360;
 
 /** 해·달의 겉보기 방위(북 0 시계)·고도(굴절 포함)·지름(°). 해와 달이 같은 굴절 식을 씁니다. */
 export function bodySky(body: AlignBody, ms: number, lat: number, lon: number, elevM: number): Sky {

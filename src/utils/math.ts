@@ -36,6 +36,11 @@ export function wrap180(deg: number): number {
   return d === -180 ? 180 : d;
 }
 
+/** 각도를 [0, 360) 으로 접습니다. */
+export function wrap360(deg: number): number {
+  return ((deg % 360) + 360) % 360;
+}
+
 /** 결정론적 32비트 Mulberry32 PRNG (구름·거시 상태장 공용). */
 export function mulberry32(seed: number): () => number {
   let s = seed | 0;

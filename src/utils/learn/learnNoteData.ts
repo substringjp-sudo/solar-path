@@ -16,6 +16,7 @@ import type { ForecastDay, ForecastEvent } from '../weather/sunForecast';
 import { L3, type Language } from '../ui/i18n';
 import { skyDirection } from './skyWords';
 import { moonPhaseWord, type UpcomingTimelineEvent } from './timeBriefing';
+import { clamp } from '../math';
 
 const DEG = 180 / Math.PI;
 const HOUR_MS = 3_600_000;
@@ -25,7 +26,6 @@ export const fmtLocalHHMM = (ms: number, tzHours: number): string => {
   return new Date(ms + tzHours * HOUR_MS).toISOString().slice(11, 16);
 };
 
-const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 const cover3 = (low: number, mid: number, high: number) =>
   1 - (1 - clamp(low, 0, 100) / 100) * (1 - clamp(mid, 0, 100) / 100) * (1 - clamp(high, 0, 100) / 100);
 

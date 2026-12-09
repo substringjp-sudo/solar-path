@@ -1,3 +1,4 @@
+import { clamp01 } from '../../utils/math';
 /**
  * cloudDiffuse.ts — 구름 속 **확산광**(여러 번 산란한 햇빛 + 하늘빛)의 두-흐름 근사. three.js 없음, 순수 함수.
  *
@@ -34,7 +35,6 @@ export const SKY_SECANT = 2;
 /** 기둥 적분의 중점 수. */
 export const COLUMN_N = 8;
 
-const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
 
 /** 보존 산란 판의 확산 투과율. 축척 안 한 τ 를 받습니다. */
 export const diffuseTransmittance = (tauTotal: number, g = DIFFUSE_G): number => {

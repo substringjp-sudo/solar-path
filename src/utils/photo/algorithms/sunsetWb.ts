@@ -9,6 +9,7 @@
  *    네이티브 카메라/셰이더 파이프라인에 넘깁니다.
  */
 import type { Mat3 } from '../astroStackMath';
+import { clamp } from '../../math';
 
 export interface SkyChromaticityInput {
   /** 태양 고도각(도). -6°(시민박명) ~ +90°(천정). */
@@ -62,7 +63,6 @@ export interface SunsetBracketPlan {
   mergeWeights: [number, number, number];
 }
 
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
 /**
  * 색온도(K, 1800~20000) → 선형 sRGB 기준광(최대 채널 1.0 정규화).

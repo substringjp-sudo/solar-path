@@ -28,10 +28,10 @@
  * 순수 함수입니다. 달이 지는 시각은 부르는 쪽이 고도 함수를 넘겨 `findMoonSet` 으로 찾습니다.
  */
 import { aodFromKoschmieder } from '../weather/sunVisibility';
+import { clamp } from '../math';
 
 const R2D = 180 / Math.PI;
 const D2R = Math.PI / 180;
-const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
 /** 자연 암천의 한계등급(앱의 빛 지도 상한과 같음) */
 export const NELM_DARK = 6.5;
