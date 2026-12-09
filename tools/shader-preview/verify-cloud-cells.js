@@ -112,7 +112,7 @@ function build() {
   {
     const cells = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudCells.ts'), 'utf8');
     const flow = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudFlowShader.ts'), 'utf8');
-    const vs = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
+    const vs = ['volumetricScene','volumetricSceneCore','volumetricSceneShared','volumetricSceneSetup','volumetricSceneBake','volumetricSceneWeather','volumetricSceneScene'].map(n => fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
     const anchor = "vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), localWeather);";
     ok(cells.includes(anchor) && flow.includes(anchor), '앵커(바닥 올리기 문장)가 흐름 패치와 세포 패치에 같은 글자로 있음');
     ok(/'    localWeather = mix\(localWeather, cV, cellAmp\);',\s*'  }',\s*ANCHOR,/.test(cells), '세포 블록이 앵커 바로 앞에 들어감');

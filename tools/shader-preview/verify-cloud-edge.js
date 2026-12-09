@@ -61,7 +61,7 @@ function build() {
   ok(/vec4 eRamp = smoothstep\(vec4\(0\.0\), vec4\([0-9.]+\), localWeather\);/.test(src) && /edgeRough \* eRamp \* \(eN - vec4\(0\.5\)\)/.test(src), '맑은 하늘은 그대로(셰이더)');
 
   console.log('\n[5] 장면');
-  const scene = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
+  const scene = ['volumetricScene','volumetricSceneCore','volumetricSceneShared','volumetricSceneSetup','volumetricSceneBake','volumetricSceneWeather','volumetricSceneScene'].map(n => fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
   const iCell = scene.indexOf('patchCellShader(clouds.shadowPass'), iEdge = scene.indexOf('patchEdgeShader(clouds.cloudsPass');
   ok(iCell > 0 && iEdge > iCell && scene.includes('patchEdgeShader(clouds.shadowPass'), '세포 다음, 두 패스 모두');
   ok(/edgeRough: EDGE_ROUGH_DEFAULT/.test(scene), '기본 세기 EDGE_ROUGH_DEFAULT');

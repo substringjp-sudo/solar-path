@@ -217,7 +217,7 @@ const ok = (cond, label) => {
        '인접 ±1시간 버킷이 그다음 우선순위');
 
     const repoRoot = path.resolve(__dirname, '../..');
-    const volSrc = fs.readFileSync(path.join(repoRoot, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
+    const volSrc = ['volumetricScene','volumetricSceneCore','volumetricSceneShared','volumetricSceneSetup','volumetricSceneBake','volumetricSceneWeather','volumetricSceneScene'].map(n => fs.readFileSync(path.join(repoRoot, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
     const waveSrc = fs.readFileSync(path.join(repoRoot, 'src/engine/volumetric/cloudWave.ts'), 'utf8');
     const weatherSize = volSrc.match(/const WEATHER_CACHE_SIZE\s*=\s*(\d+)/)?.[1];
     const waveSize = volSrc.match(/const WAVE_CACHE_SIZE\s*=\s*(\d+)/)?.[1];
@@ -237,7 +237,7 @@ const ok = (cond, label) => {
     ok(S.PREWARM_SLICE_MS.interacting < S.PREWARM_SLICE_MS.idle && S.PREWARM_SLICE_MS.interacting <= 4, `끄는 동안 조각 ${S.PREWARM_SLICE_MS.interacting} ms(평소 ${S.PREWARM_SLICE_MS.idle} ms)`);
     const repoRoot = path.resolve(__dirname, '../..');
     const sky = ['SkyScene3D.tsx', 'skyScene3DShared.ts', 'skyScene3DState.tsx', 'skyScene3DHandle.tsx', 'skyScene3DSync.tsx', 'skyScene3DContext.tsx', 'skyScene3DEffects.tsx'].map((f) => fs.readFileSync(path.join(repoRoot, 'src/components/SkyScene3D', f), 'utf8')).join('\\n');
-    const vol = fs.readFileSync(path.join(repoRoot, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
+    const vol = ['volumetricScene','volumetricSceneCore','volumetricSceneShared','volumetricSceneSetup','volumetricSceneBake','volumetricSceneWeather','volumetricSceneScene'].map(n => fs.readFileSync(path.join(repoRoot, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
     const pause = sky.match(/const shouldPausePrewarm = \(\) =>([\s\S]*?);\n/)?.[1] ?? '';
     ok(pause && !/isSlidingRef\.current \|\|/.test(pause) && /volSettleRef\.current > 0 && !isSlidingRef\.current/.test(pause), '끄는 중에는 멈추지 않음(정착 프레임도 끄는 중엔 무시), 지금 장면 굽기는 우선');
     ok(/nextPrewarmBucket\(remaining, focusBucketNow\(\)\)/.test(sky), '매 칸 지금 막대 위치로 순서를 다시 정함');

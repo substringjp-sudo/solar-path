@@ -35,7 +35,7 @@
    | 함수 | 줄 | 특징 |
    |---|---|---|
    | `SkyScene3D` (컴포넌트) | 4,990 | `useRef` 243 · `useEffect` 43 · 훅 329 · 중첩 깊이 42 |
-   | `createVolumetricScene` | 2,860 | 최상위 `let` 89 · `const` 138 · 반환 객체 51멤버 |
+   | `createVolumetricScene` | ~~2,860~~ → 426(단계 함수 4개 + Core + Shared, 2026-12-09 분해) | 최상위 `let` 89 · `const` 138 · 반환 객체 51멤버 |
    | `SunCamera` | 2,788 | `useState` 67 · `useMemo` 37 · 훅 211 |
    | `SkyScreen` | 2,217 | `useState` 46 · 훅 181 |
    | `createSceneComposer` | 1,100 | `let` 33 · 반환 객체 37멤버 |

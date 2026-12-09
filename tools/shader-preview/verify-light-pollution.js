@@ -124,7 +124,7 @@ const balancedBraces = (s) => {
   mw.dispose();
 
   console.log('\n[3] volumetricScene · SkyScene3D · LayerControlModal · i18n 통합 배선 확인');
-  const volSrc = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricScene.ts'), 'utf8');
+  const volSrc = ['volumetricScene','volumetricSceneCore','volumetricSceneShared','volumetricSceneSetup','volumetricSceneBake','volumetricSceneWeather','volumetricSceneScene'].map(n => fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
   const sceneSrc = fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3D.tsx'), 'utf8');
   const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/SunsetSimulation/LayerControlModal.tsx'), 'utf8');
   const i18nSrc = fs.readFileSync(path.join(ROOT, 'src/utils/ui/i18n.ts'), 'utf8');
