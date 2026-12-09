@@ -28,7 +28,7 @@ import {
   type SpaceMilkyWayHandle,
   type SpaceStarFieldHandle,
 } from './SpaceBackdropGL';
-import { getGlobalWindAtlasTexture } from '../../utils/weather/globalWindCirculation';
+import { peekGlobalWindAtlasTexture, loadGlobalWindAtlasTexture } from '../../utils/weather/globalWindCirculation';
 import {
   nativeBuildEarthTerrainMeshSync,
   nativeBuildEarthTerrainMeshAsync,
@@ -821,8 +821,9 @@ export const EarthGlobeGL: React.FC<Props> = ({
     m.uniforms.uTimeHours.value = (curDate.getTime() / 3600000) % 2400;
     m.uniforms.uCloudMonth.value = cloudMonthOf(curDate);
     m.uniforms.uSunEarth.value = sunEarthOf(p.subsolar.latitude, p.subsolar.longitude);
-    const windTex = getGlobalWindAtlasTexture(curDate.getUTCFullYear());
-    if (m.uniforms.uWindTex.value !== windTex) {
+    const windTex = peekGlobalWindAtlasTexture(curDate.getUTCFullYear());
+    if (!windTex) void loadGlobalWindAtlasTexture(curDate.getUTCFullYear()); // 같은 약속을 돌려받으므로 반복 호출 안전
+    else if (m.uniforms.uWindTex.value !== windTex) {
       m.uniforms.uWindTex.value = windTex;
       m.uniforms.uWindValid.value = 1;
     }
@@ -1020,8 +1021,9 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uCloudMonth: { value: cloudMonthOf(p.selectedDate ?? new Date()) },
         uSunEarth: { value: sunEarthOf(p.subsolar.latitude, p.subsolar.longitude) },
         uEarthToCam: { value: new THREE.Matrix3() },
-        uWindTex: { value: getGlobalWindAtlasTexture((p.selectedDate ?? new Date()).getUTCFullYear()) },
-        uWindValid: { value: 1 },
+        // 아틀라스는 디스크 캐시에서 읽거나 조각내어 계산(예전: 여기서 JS 를 3.4 s 붙잡았음). 준비되면 update 에서 연결.
+        uWindTex: { value: peekGlobalWindAtlasTexture((p.selectedDate ?? new Date()).getUTCFullYear()) },
+        uWindValid: { value: peekGlobalWindAtlasTexture((p.selectedDate ?? new Date()).getUTCFullYear()) ? 1 : 0 },
         uCloudsOn: { value: 1 },
         uMoonEarth: { value: new THREE.Vector3(1, 0, 0) },
         uMoonDir: { value: new THREE.Vector3(0, 0, 1) },

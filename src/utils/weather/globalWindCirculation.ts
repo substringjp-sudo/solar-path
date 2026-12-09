@@ -16,6 +16,7 @@
  * 5) 행성 규모 정체 로스비 파동 (파수 k = 2, 3, 4; 로키산맥·동아시아 기압골 사행)
  */
 import * as THREE from 'three';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../binaryCache';
 
 const ATLAS_CELL_W = 360;
 const ATLAS_CELL_H = 180;
@@ -396,46 +397,41 @@ export function evaluateMonthlyGlobalWind(
  * 12개월 전지구 대기 순환 아틀라스 DataTexture (1440×540 RGBA)를 생성·캐싱합니다.
  * 연도(온난화 추세)가 5년 이상 바뀌면 재계산합니다.
  */
-export function getGlobalWindAtlasTexture(year = 2026): THREE.DataTexture {
-  const decadeKey = Math.round(year / 5);
-  if (cachedWindTex && cachedDecadeKey === decadeKey) {
-    return cachedWindTex;
-  }
+type WarmingParams = ReturnType<typeof computeWarmingCirculationParams>;
 
-  const rgba = new Uint8Array(ATLAS_W * ATLAS_H * 4);
-  const warming = computeWarmingCirculationParams(year);
+/** 한 달(m)의 아틀라스 칸 중 위도 줄 [iy0, iy1) 만 채웁니다(동기·비동기 경로가 같은 식을 씁니다). */
+function fillWindAtlasRows(rgba: Uint8Array, m: number, warming: WarmingParams, iy0: number, iy1: number): void {
+  const cellCol = m % ATLAS_COLS;
+  const cellRow = Math.floor(m / ATLAS_COLS);
+  const xOffset = cellCol * ATLAS_CELL_W;
+  const yOffset = cellRow * ATLAS_CELL_H;
+  const centers = buildMonthlyActionCenters(m, warming.hadleyExpandDeg);
 
-  for (let m = 0; m < 12; m++) {
-    const cellCol = m % ATLAS_COLS;
-    const cellRow = Math.floor(m / ATLAS_COLS);
-    const xOffset = cellCol * ATLAS_CELL_W;
-    const yOffset = cellRow * ATLAS_CELL_H;
-    const centers = buildMonthlyActionCenters(m, warming.hadleyExpandDeg);
+  for (let iy = iy0; iy < iy1; iy++) {
+    // v = 0 (북극 +90°) ~ v = 1 (남극 -90°)
+    const latDeg = 90.0 - (iy + 0.5);
+    const rowBase = (yOffset + iy) * ATLAS_W;
 
-    for (let iy = 0; iy < ATLAS_CELL_H; iy++) {
-      // v = 0 (북극 +90°) ~ v = 1 (남극 -90°)
-      const latDeg = 90.0 - (iy + 0.5);
-      const rowBase = (yOffset + iy) * ATLAS_W;
+    for (let ix = 0; ix < ATLAS_CELL_W; ix++) {
+      // u = 0 (-180°) ~ u = 1 (+180°)
+      const lonDeg = -180.0 + (ix + 0.5);
+      const [u, v] = evaluateMonthlyGlobalWind(latDeg, lonDeg, m, warming, centers);
+      const spd = Math.hypot(u, v);
 
-      for (let ix = 0; ix < ATLAS_CELL_W; ix++) {
-        // u = 0 (-180°) ~ u = 1 (+180°)
-        const lonDeg = -180.0 + (ix + 0.5);
-        const [u, v] = evaluateMonthlyGlobalWind(latDeg, lonDeg, m, warming, centers);
-        const spd = Math.hypot(u, v);
+      const rByte = Math.max(0, Math.min(255, Math.round((spd / 25.0) * 255.0)));
+      const gByte = Math.max(0, Math.min(255, Math.round((0.5 + u / 50.0) * 255.0)));
+      const bByte = Math.max(0, Math.min(255, Math.round((0.5 + v / 50.0) * 255.0)));
 
-        const rByte = Math.max(0, Math.min(255, Math.round((spd / 25.0) * 255.0)));
-        const gByte = Math.max(0, Math.min(255, Math.round((0.5 + u / 50.0) * 255.0)));
-        const bByte = Math.max(0, Math.min(255, Math.round((0.5 + v / 50.0) * 255.0)));
-
-        const dst = (rowBase + xOffset + ix) * 4;
-        rgba[dst] = rByte;
-        rgba[dst + 1] = gByte;
-        rgba[dst + 2] = bByte;
-        rgba[dst + 3] = 255;
-      }
+      const dst = (rowBase + xOffset + ix) * 4;
+      rgba[dst] = rByte;
+      rgba[dst + 1] = gByte;
+      rgba[dst + 2] = bByte;
+      rgba[dst + 3] = 255;
     }
   }
+}
 
+function windAtlasTextureOf(rgba: Uint8Array, decadeKey: number): THREE.DataTexture {
   const tex = new THREE.DataTexture(rgba, ATLAS_W, ATLAS_H, THREE.RGBAFormat);
   tex.flipY = false;
   tex.colorSpace = THREE.NoColorSpace;
@@ -449,4 +445,76 @@ export function getGlobalWindAtlasTexture(year = 2026): THREE.DataTexture {
   cachedWindTex = tex;
   cachedDecadeKey = decadeKey;
   return tex;
+}
+
+/**
+ * 12개월 전지구 대기 순환 아틀라스 DataTexture (1440×540 RGBA)를 생성·캐싱합니다.
+ * 연도(온난화 추세)가 5년 이상 바뀌면 재계산합니다.
+ * 동기 계산(폰 Hermes 에서 약 3.4 s)이라 앱에서는 `loadGlobalWindAtlasTexture` 를 쓰고, 이것은 하네스 · 시험용입니다.
+ */
+export function getGlobalWindAtlasTexture(year = 2026): THREE.DataTexture {
+  const decadeKey = Math.round(year / 5);
+  if (cachedWindTex && cachedDecadeKey === decadeKey) {
+    return cachedWindTex;
+  }
+
+  const rgba = new Uint8Array(ATLAS_W * ATLAS_H * 4);
+  const warming = computeWarmingCirculationParams(year);
+  for (let m = 0; m < 12; m++) fillWindAtlasRows(rgba, m, warming, 0, ATLAS_CELL_H);
+  return windAtlasTextureOf(rgba, decadeKey);
+}
+
+/** 이미 만들어 둔 아틀라스(없으면 null). 렌더 루프에서 부르는 용. */
+export function peekGlobalWindAtlasTexture(year = 2026): THREE.DataTexture | null {
+  return cachedWindTex && cachedDecadeKey === Math.round(year / 5) ? cachedWindTex : null;
+}
+
+/** 물리식이 바뀌면 디스크 캐시 이름이 달라지도록, 고정 지점 몇 곳의 바람값으로 만든 지문. */
+function windAtlasFingerprint(year: number): string {
+  const warming = computeWarmingCirculationParams(year);
+  const pts: [number, number, number][] = [
+    [0, 10, -150], [3, -35, 20], [6, 25, 90], [9, 60, -30],
+    [11, -5, 130], [1, 45, 170], [7, 0, 0], [5, -60, -90],
+  ];
+  let h = 0;
+  for (const [m, lat, lon] of pts) {
+    const centers = buildMonthlyActionCenters(m, warming.hadleyExpandDeg);
+    const [u, v] = evaluateMonthlyGlobalWind(lat, lon, m, warming, centers);
+    h = (Math.imul(h, 31) + Math.round(u * 1000)) | 0;
+    h = (Math.imul(h, 31) + Math.round(v * 1000)) | 0;
+  }
+  return (h >>> 0).toString(36);
+}
+
+let windAtlasPromise: Promise<THREE.DataTexture> | null = null;
+let windAtlasPromiseKey = -9999;
+
+/**
+ * 아틀라스를 디스크 캐시에서 읽고, 없으면 위도 줄 조각으로 나눠(조각마다 JS 를 양보) 계산한 뒤 디스크에 저장합니다.
+ * 같은 식 · 같은 값 — 달라진 것은 JS 를 3.4 s 붙잡지 않는다는 것뿐입니다.
+ */
+export function loadGlobalWindAtlasTexture(year = 2026): Promise<THREE.DataTexture> {
+  const decadeKey = Math.round(year / 5);
+  const hit = peekGlobalWindAtlasTexture(year);
+  if (hit) return Promise.resolve(hit);
+  if (windAtlasPromise && windAtlasPromiseKey === decadeKey) return windAtlasPromise;
+  windAtlasPromiseKey = decadeKey;
+  windAtlasPromise = (async () => {
+    const need = ATLAS_W * ATLAS_H * 4;
+    const key = `wind_atlas_v1_${year}_${windAtlasFingerprint(year)}`;
+    const bytes = await readAuxBinaryCache(key);
+    if (bytes && bytes.length === need) return windAtlasTextureOf(bytes, decadeKey);
+    const rgba = new Uint8Array(need);
+    const warming = computeWarmingCirculationParams(year);
+    const SLICE = 30; // 위도 줄 30 개 ≈ 70 ms
+    for (let m = 0; m < 12; m++) {
+      for (let iy = 0; iy < ATLAS_CELL_H; iy += SLICE) {
+        fillWindAtlasRows(rgba, m, warming, iy, Math.min(ATLAS_CELL_H, iy + SLICE));
+        await new Promise<void>((r) => setTimeout(r, 0));
+      }
+    }
+    writeAuxBinaryCache(key, rgba);
+    return windAtlasTextureOf(rgba, decadeKey);
+  })();
+  return windAtlasPromise;
 }
