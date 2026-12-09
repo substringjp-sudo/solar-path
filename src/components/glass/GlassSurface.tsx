@@ -27,9 +27,6 @@ if (Platform.OS !== 'web') {
   }
 }
 
-/** expo-blur 의 흐림 세기(0~100). */
-export const BLUR_INTENSITY = 48;
-
 const TINT = `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha})`;
 
 // 플랫 매테리얼 색(칩 · 알약 · 버튼용): 단정하고 깊이감 있는 반투명 슬레이트 다크

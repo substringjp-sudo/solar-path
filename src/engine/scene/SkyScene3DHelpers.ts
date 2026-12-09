@@ -6,7 +6,7 @@ import { type DemPatch } from '../../utils/terrain/demTiles';
 import { buildMergedBuildingGeometry, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import { picksToElements, concatBuildingMeshData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { FAR_OUTER_M } from '../../utils/buildings/farBuildings';
-import { flattenDemPatchUnderBuildings, flattenDemPatchUnderBuildingsAsync, type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
+import { flattenDemPatchUnderBuildingsAsync, type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import { getPlanetEquatorialCoord, PlanetKey } from '../../utils/astronomy/celestialPlanets';
 import { skyRadiance, beamAtAltitude, angularSeparationDeg, moonLight, type AtmosphereParams } from '../../utils/weather/atmosphere';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
@@ -98,17 +98,6 @@ const projTempVec = new THREE.Vector3();
 const trackingMwVec = new THREE.Vector3();
 
 /** 건물 자리 고도 깎기 — 바뀌었으면 true(호출부가 패치를 다시 꽂음). */
-export function flattenDemForBuildings(renderer: any, patch: DemPatch, cover: BuildingCover): boolean {
-  try {
-    const st = flattenDemPatchUnderBuildings(renderer, patch, cover);
-    if (__DEV__ && st) console.log('[DEM] 건물 자리 고도 깎기', st.touched, '칸, 평균', st.meanDropM.toFixed(1), 'm, 최대', st.maxDropM.toFixed(1), 'm 낮춤');
-    return !!st && st.touched > 0;
-  } catch (e) {
-    if (__DEV__) console.warn('[DEM] 건물 자리 고도 깎기 실패', e);
-    return false;
-  }
-}
-
 export async function flattenDemForBuildingsAsync(
   renderer: any,
   patch: DemPatch,

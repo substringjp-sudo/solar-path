@@ -527,8 +527,6 @@ export interface UrbanMaskResult {
 export const ROAD_WIDTH_M: Record<string, number> = {
   motorway: 24, trunk: 20, primary: 16, secondary: 12, tertiary: 10, minor: 7, service: 5,
 };
-/** 도로 양옆 인도·갓길(시멘트) 폭(m) */
-export const ROAD_SIDEWALK_M = 3.5;
 /** 건물 둘레 시멘트 마당 폭(m) — 도로 인도 바깥으로 둥근 혹처럼 튀어나오지 않도록 건물 바로 둘레(3.5m)로 제한 */
 export const PAVE_BUILDING_APRON_M = 3.5;
 export const PAVE_HALF_M = 1600;
@@ -544,15 +542,10 @@ export const PAVE_SDF_HALF_PX = 2.75;
 export const LAMP_ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary']);
 /** 가로등 간격(m). 양쪽이 아니라 도로를 따라 한 개씩 일렬로 배치합니다. */
 export const LAMP_SPACING_M = 34;
-/** 빛 웅덩이 반지름(m) — 가로등 높이 9 m 안팎의 바닥 조도 퍼짐. */
-export const LAMP_POOL_R_M = 13;
-export const LAMP_MAX = 18000;
 /** 건물 덮개 격자 한 변 칸 수(±3200 m 에서 12.5 m 칸). */
 export const BLD_COVER_SIZE = 512;
 /** 발자국을 모으는 범위(m, 관측자 둘레) — 고도 패치가 덮는 안쪽만 있으면 됩니다. */
 export const FOOTPRINT_MAX_M = 1700;
-/** 이보다 작은 발자국(m², 대략)은 모으지 않습니다 — 창고 문짝·정자 같은 것. */
-export const FOOTPRINT_MIN_AREA_M2 = 12;
 
 const URBAN_LAYERS = new Set(['landuse', 'landcover', 'park', 'building', 'transportation', 'water', 'waterway', 'aeroway']);
 const URBAN_MASK_MAGIC = 0x324b4d55; // 'UMK2'

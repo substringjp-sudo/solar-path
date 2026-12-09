@@ -17,7 +17,7 @@ function walk(d, out, skipDirs) {
 const srcFiles = []; walk(path.join(ROOT, 'src'), srcFiles); srcFiles.push(path.join(ROOT, 'App.tsx'), path.join(ROOT, 'index.js'));
 walk(path.join(ROOT, 'modules'), srcFiles, ['android', 'wasm', 'test', 'ios', 'build']);
 const toolFiles = []; walk(path.join(ROOT, 'tools'), toolFiles);
-walk(path.join(ROOT, 'functions'), toolFiles);
+if (fs.existsSync(path.join(ROOT, 'functions'))) walk(path.join(ROOT, 'functions'), toolFiles); // 포털 정리로 functions/ 는 없어질 수 있음
 const all = [...srcFiles, ...toolFiles];
 const exts = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
 const fileSet = new Set(all);

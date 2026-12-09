@@ -97,7 +97,13 @@
 - 예외 하나: `cloudGenus` 가 `cloudGenusShaders` 를 **다시 내보내던 것은 지움**(값 순환의 유일한 간선) — 가져다 쓰던 `volumetricScene` · `SkyScene3DTypes` 와 도구 스크립트 3개를 `cloudGenusShaders` 직접 import 로 바꿈. 앞으로 셰이더 함수는 `cloudGenusShaders` 에서 가져온다.
 - 효과: 지금은 동작 변화 0. `inlineRequires` 를 켤 때 모듈 평가 순서에 기대던 곳이 없어짐(① 선행 조건 충족).
 - ⑧ 끝(같은 날): 순수 three.js · GLSL 23개를 `components/SkyScene3D` → `engine/scene/`(`git mv`). 앱 import · `verify` 3종 · 도구 118개 경로 · 위키 1곳 고침. 남은 `components/SkyScene3D` = React/UI + 공용 타입. 엔진 → 컴포넌트 거꾸로 import 5 → 2건(`utils` → `store` 두 건만 남음).
-- 남은 구조 일: ⑪ 폴더 이름 · ⑦ 거대 함수 분해 · ⑫ ⑬ 중복 · 죽은 export · 거꾸로 import 2건.
+- ⑬ 끝(같은 날): 진짜 죽은 export 19 → 9개(지운 것은 `mvtTiles` 상수 4 · `TSUN_ATLAS_MARK` · `BLUR_INTENSITY` · `BILLOW_SUN_MARCH` · 동기 `flattenDemForBuildings` · 폴더 `index.ts` 의 타입 재수출 2). **일부러 남긴 9개와 이유**:
+  - `appPerf` 의 `isPerfTraceEnabled` · `perfSinceStart` · `perfNoteAction`, `cameraPerfTrace.isCameraPerfEnabled` — 계측 모듈의 작은 공개 접근자. 특히 `perfNoteAction` 은 호출하는 곳이 없어 긴 정지 로그의 `직전동작` 이 늘 `-` 임(쓰이게 하려면 호출을 심어야 하는 **미완 연결**, 지우면 안 됨).
+  - `cloudGenusShaders` 의 `MULTI_SCATTER_ORIG`(takram 원문 — 위 FAST 판이 무엇을 줄였는지의 기준 문서) · `CLOUD_DEBUG_VIEW_COUNT`(위 디버그 보기 번호 설명 주석의 끝).
+  - `SceneComposer.resolveAccumCanvasAsync` — 장노출 누적 해소의 **C++ 우선 · JS 폴백** 진입점. 앱이 이 함수를 안 부르는 것으로 보임 = 네이티브 경로가 연결 안 됐을 수 있어 확인 필요(검증 `verify-canvas` 는 C++ ↔ JS 바이트 비교만 함).
+  - `globalWindCirculation.getGlobalWindAtlasTexture` — 동기판, 하네스 · 시험용으로 일부러 둠(앱은 `loadGlobalWindAtlasTexture`).
+  - `AdaptiveDatePicker.web.tsx` 의 `AdaptiveDatePicker` — 웹 전용 플랫폼 파일(번들러가 `.web` 로 고름), 죽은 것 아님.
+- 남은 구조 일: ⑪ 폴더 이름 · ⑦ 거대 함수 분해 · ⑫ 헬퍼 중복 · 거꾸로 import 2건 · `resolveAccumCanvasAsync` 연결 여부 확인.
 
 ## 다시 돌리기
 `node tools/audit/graph.js`(고아 · 순환 · 팬인/아웃 · 레이어) · `ast.js`(긴 함수 · 중복 본문 · 미사용 export · 값 순환 — `unused.json` 을 만듦) · `dead.js`(진짜 죽은 export, `ast.js` 뒤에) · `misc.js`(고아 후보 참조 · 헬퍼 중복 · 미사용 의존성 · 큰 추적 파일) · `hygiene.js`(`any` · 로그 · 스토어 구독) · `giants.js`(거대 함수 내부) · `who.js`(진입점별 도달 모듈 · `graph.js` 뒤에) · `bundle-size.js`(번들 소스맵 귀속 — 먼저 `npx expo export:embed --platform android --dev false --entry-file index.js --bundle-output "$AUDIT_OUT/bundle.js" --sourcemap-output "$AUDIT_OUT/bundle.map" --bundle-encoding utf8 --assets-dest "$AUDIT_OUT/assets"`). 산출물 폴더는 `AUDIT_OUT`(기본: 임시 폴더 `solar-audit`). 모두 읽기 전용.

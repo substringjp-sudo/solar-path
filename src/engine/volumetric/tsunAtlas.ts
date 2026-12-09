@@ -68,7 +68,6 @@ import {
   type TsunFixture,
 } from './tsunFixture';
 
-export const TSUN_ATLAS_MARK = '§179';
 /** 구축기 판(meta.builder) — 수식·격자가 바뀌면 올립니다. */
 export const TSUN_ATLAS_BUILDER = 'LP3-fixture-v2';   // §179 검토 반영: τ_c hf 7 마디 · λ̂ 단면 · 아치 네 조각
 /** LP3 설정 [from doc: 설계 v2 §6.1 K 8 (해 < 0° 16) · 시제품 dq 1 km · nc 256 · 칸 안 표본 16] — 이 단계에서 손잡이로 열지 않음. */
