@@ -112,6 +112,7 @@
 - **실행 중 호출 빈도**(어떤 함수가 몇 번 · 몇 ms 도는지)는 정적 분석으로 못 봄 → 기기에서 `앱:JS번들시작` · `날씨굽기` · `하늘:장면생성` 계측 로그([성능](performance.md) · [기기 디버깅](device-debugging.md))로 확인.
 - ①~⑥ 적용 후 번들 크기 · 시작 시간 전후 비교.
 - ③ 결정(계정 · 신고 UI 를 되살릴지 접을지).
+- ⑪ 끝(같은 날): `utils`→`store` 역방향 import 2건(`teleport.ts` · `loadingProgress.ts`) 제거 — 타입은 utils 로, store 구독은 `hooks/useAppLoadingProgress.ts` 로. `src/utils` 에서 store 를 가져오는 곳 0.
 
 ## 출처
 `tools/audit/*.js` 실행 결과(2026-12-08, 맥북). 포털 기능 삭제 커밋 `839619e`, 구조 리팩터 `05b3faf`, Expo 기본 `inlineRequires: false`(`@expo/metro-config` `ExpoMetroConfig.js`).

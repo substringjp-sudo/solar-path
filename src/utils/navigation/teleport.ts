@@ -1,5 +1,4 @@
 import * as Location from 'expo-location';
-import { TeleportTarget } from '../../store/useCelestialStore';
 
 export const TELEPORT_PRESETS: Record<string, { lat: number; lon: number; name: string }> = {
   daebu: { lat: 37.262579, lon: 126.559687, name: '대부도 방아머리' },
@@ -14,6 +13,14 @@ export const TELEPORT_PRESETS: Record<string, { lat: number; lon: number; name: 
   eurwangni: { lat: 37.4475, lon: 126.5936, name: '을왕리' },
   jeju: { lat: 33.5097, lon: 126.5219, name: '제주도' },
 };
+
+/** 카메라 순간이동 목표. 스토어가 이 타입을 가져다 씁니다(utils 는 store 를 모릅니다). */
+export interface TeleportTarget {
+  cameraAz?: number;
+  cameraElev?: number;
+  fov?: number;
+  nonce: number;
+}
 
 export interface TeleportParsedData {
   location?: Location.LocationObject;

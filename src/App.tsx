@@ -16,7 +16,8 @@ import { PermissionRequestView } from './components/PermissionRequestView';
 import { useCelestialStore } from './store/useCelestialStore';
 import { parseTeleportUrl } from './utils/navigation/teleport';
 import { t, L3 } from './utils/ui/i18n';
-import { useLoadingProgress, loadingStageLabel } from './utils/perf/loadingProgress';
+import { loadingStageLabel } from './utils/perf/loadingProgress';
+import { useAppLoadingProgress } from './hooks/useAppLoadingProgress';
 import { PressScale } from './components/ui';
 import { perfMark } from './utils/perf/appPerf';
 import { setStartupPrewarmBoost } from './utils/time/sliderSettle';
@@ -162,7 +163,7 @@ function AppContent() {
 
   // 스플래시가 닫힌 뒤에는 진행률 훅 구독과 루트 리렌더를 중단합니다.
   const [isSplashDismissed, setIsSplashDismissed] = React.useState(false);
-  const loading = useLoadingProgress(false, !isSplashDismissed);
+  const loading = useAppLoadingProgress(false, !isSplashDismissed);
   const [splashTimedOut, setSplashTimedOut] = React.useState(false);
   React.useEffect(() => {
     if (loading.startupDone) return;

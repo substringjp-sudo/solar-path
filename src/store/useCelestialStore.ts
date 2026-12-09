@@ -1,3 +1,4 @@
+import type { TeleportTarget } from '../utils/navigation/teleport';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createDebouncedPersistStorage } from '../utils/cache/debouncedPersist';
@@ -350,12 +351,7 @@ interface CelestialState extends ClockState {
   setSkyTimeline: (tl: SkyTimeline | null) => void;
 }
 
-export interface TeleportTarget {
-  cameraAz?: number;
-  cameraElev?: number;
-  fov?: number;
-  nonce: number;
-}
+export type { TeleportTarget };
 
 const persistStorage = createDebouncedPersistStorage<any>({
   raw: AsyncStorage,

@@ -13,7 +13,8 @@ import { findPresetTerrain } from '../../utils/terrain/presetTerrains';
 import { isCurrentTerrainModel } from '../../utils/terrain/terrainPick';
 import { weatherCacheKey, sameBucket, shouldSkipWeatherDownload, canaryPrint } from '../../utils/cache/cachePolicy';
 import { hapticError } from '../../utils/ui/haptics';
-import { useLoadingProgress, backgroundWorkLabel } from '../../utils/perf/loadingProgress';
+import { backgroundWorkLabel } from '../../utils/perf/loadingProgress';
+import { useAppLoadingProgress } from '../../hooks/useAppLoadingProgress';
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { sunPosition } from '../../utils/astronomy/solarPosition';
 import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
@@ -219,7 +220,7 @@ export function useSkyData(c: C1) {
   // 값은 더 이상 화면에 쓰이지 않고(옛 화면의 새로고침 줄) 설정자만 흐름 정리에 남습니다.
   const [, setIsForceRefreshing] = useState(false);
   const [, setWeatherRefreshError] = useState<string | null>(null);
-  const loading = useLoadingProgress(isWeatherLoading);
+  const loading = useAppLoadingProgress(isWeatherLoading);
   const bgWorkText =
     !weatherError && loading.startupDone && !!loading.vol.summary
       ? backgroundWorkLabel(loading.vol, isWeatherLoading, language)

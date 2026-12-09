@@ -6,7 +6,6 @@
  * 바는 뒤로 줄지 않으며 문구만 현재 단계로 바뀝니다.
  */
 import { useEffect, useRef, useState } from 'react';
-import { useCelestialStore } from '../../store/useCelestialStore';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { L3, type Language } from '../ui/i18n';
 
@@ -145,11 +144,15 @@ export function backgroundWorkLabel(vol: VolumetricStatus, weatherLoading: boole
 
 /**
  * 통합 진행률 훅. 한 번의 로딩(에피소드) 안에서는 값이 줄지 않고, 로딩이 끝나면(busy=false) 다음 에피소드를 위해 0으로 돌아갑니다.
- * 시작 로딩(스플래시)과 하늘 화면 배너가 같은 훅을 씁니다.
+ * 시작 로딩(스플래시)과 하늘 화면 배너가 같은 훅을 씁니다. 스토어 값(preloadStatus · sceneRendered)은 호출 쪽
+ * (`src/hooks/useAppLoadingProgress.ts`)이 읽어 넘깁니다 — utils 는 store 를 가져오지 않습니다.
  */
-export function useLoadingProgress(weatherLoading = false, enabled = true): LoadingState & { pct: number; vol: VolumetricStatus } {
-  const preloadStatus = useCelestialStore(s => (enabled ? s.preloadStatus : 'simulationReady'));
-  const sceneRendered = useCelestialStore(s => (enabled ? s.isAppReady : true));
+export function useLoadingProgress(
+  weatherLoading: boolean,
+  enabled: boolean,
+  preloadStatus: string,
+  sceneRendered: boolean,
+): LoadingState & { pct: number; vol: VolumetricStatus } {
   const [vol, setVol] = useState<VolumetricStatus>(() => getVolumetricStatus());
   useEffect(() => {
     if (!enabled) return;
