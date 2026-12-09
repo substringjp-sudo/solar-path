@@ -168,7 +168,7 @@ const hhmm = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(11, 16);
   console.log('\n[11] 앱 연결 (소스)');
   {
     const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, 'src', ...p), 'utf8');
-    const sky = read('components', 'SkyScreen', 'SkyScreen.tsx');
+    const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => read('components', 'SkyScreen', f)).join('\n');
     const cards = read('components', 'SkyScreen', 'UpcomingCards.tsx');
     const starBlock = (sky.match(/const star = useMemo\(\(\) => \{[\s\S]*?\}, \[[^\]]*\]\);/) || [''])[0];
     ok(starBlock !== '' && /const now = new Date\(\);/.test(starBlock) && /starArgsAt\(now\)/.test(starBlock) && /starMoment\(\{[^}]*nowMs: now\.getTime\(\)/.test(starBlock) && !/calcDate/.test(starBlock),

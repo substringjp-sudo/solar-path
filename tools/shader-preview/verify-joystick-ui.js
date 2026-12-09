@@ -41,7 +41,7 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
   const J = await import('file://' + path.join(PREVIEW, 'app', 'utils', 'joystickMotion.js'));
   const panel = read('src', 'components', 'SkyScreen', 'SandboxPanel.tsx');
   const dials = read('src', 'components', 'SkyScreen', 'SandboxDials.tsx');
-  const sky = read('src', 'components', 'SkyScreen', 'SkyScreen.tsx');
+  const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => read('src', 'components', 'SkyScreen', f)).join('\n');
   const hook = read('src', 'hooks', 'useJoystickDriver.ts');
   const scene = read('src', 'components', 'SkyScene3D', 'SkyScene3D.tsx');
   const tiles = read('src', 'utils', 'buildings', 'buildingTiles.ts');

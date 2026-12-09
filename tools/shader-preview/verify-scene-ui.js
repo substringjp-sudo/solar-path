@@ -34,7 +34,7 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
 (async () => {
   const S = await import('file://' + path.join(PREVIEW, 'app', 'utils', 'savedScenes.js'));
   const store = read('src', 'store', 'useCelestialStore.ts');
-  const sky = read('src', 'components', 'SkyScreen', 'SkyScreen.tsx') + read('src', 'components', 'SkyScreen', 'SkyScreen.styles.ts');
+  const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => read('src', 'components', 'SkyScreen', f)).join('\n');
   const sheet = read('src', 'components', 'SkyScreen', 'SceneSheet.tsx');
   const bar = read('src', 'components', 'SkyScreen', 'SceneBar.tsx');
   const harness = read('tools', 'web-repro', 'App.tsx');

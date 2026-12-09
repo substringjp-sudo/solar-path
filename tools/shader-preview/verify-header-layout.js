@@ -60,7 +60,7 @@ const near = (a, b, t = 0.02) => typeof a === 'number' && Math.abs(a - b) <= t;
     const hdr = read('src', 'components', 'AppHeader.tsx');
     const tabs = read('src', 'components', 'TabNavigator.tsx');
     const frame = read('src', 'components', 'SkyScreen', 'SkyFrame.tsx');
-    const sky = read('src', 'components', 'SkyScreen', 'SkyScreen.tsx') + read('src', 'components', 'SkyScreen', 'SkyScreen.styles.ts');
+    const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => read('src', 'components', 'SkyScreen', f)).join('\n');
     const scene = read('src', 'components', 'SkyScene3D', 'SkyScene3D.tsx');
     const vf = read('src', 'components', 'SkyScene3D', 'ViewfinderOverlay.tsx');
     ok(/header: \{\s+position: 'absolute',\s+top: 0,\s+left: 0,\s+right: 0,\s+zIndex: 100,\s+height: HEADER_HEIGHT,/.test(hdr) && /<View style=\{styles\.header\} pointerEvents="box-none">/.test(hdr), '머리줄: 절대 위치, 높이 HEADER_HEIGHT, 빈 곳은 손가락이 하늘로 통과(box-none)');

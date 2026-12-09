@@ -50,7 +50,7 @@ ok(/exposureMode !== 'manual' && lastInput && lastInput\.exposure == null/.test(
 ok(/let exposureMode: 'metered' \| 'table' \| 'manual' = 'metered'/.test(src), '시뮬레이션 기본은 측광');
 const sk = fs.readFileSync(path.join(ROOT, 'src/components/SkyScene3D/SkyScene3D.tsx'), 'utf8');
 ok(/sandboxManualExposure/.test(sk) && /vol\.setExposureMode\?\./.test(sk), '장면이 샌드박스 플래그를 읽어 노출 방식을 정함');
-const sc = fs.readFileSync(path.join(ROOT, 'src/components/SkyScreen/SkyScreen.tsx'), 'utf8');
+const sc = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx'].map((f) => fs.readFileSync(path.join(ROOT, 'src/components/SkyScreen', f), 'utf8')).join('\n');
 ok(/\.\.\.skySettings, sandboxManualExposure: true, sandboxAutoMeter: sandboxIso == null && sandboxShutterS == null/.test(sc), '샌드박스에서만 플래그를 켬(ISO · 셔터 둘 다 자동일 때 측광)');
 ok(/!skySettingsRef\.current\.sandboxAutoMeter/.test(sk), '자동(A)이면 샌드박스도 측광, 수동이면 고정 노출');
 console.log(`\n${pass} PASS / ${fail} FAIL`); process.exit(fail ? 1 : 0);
