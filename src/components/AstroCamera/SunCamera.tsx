@@ -10,8 +10,8 @@ import { localDateString } from '../../utils/localDate';
 import { weatherCacheKey, findEntry, findNearestEntry } from '../../utils/cache/cachePolicy';
 import { pickTerrainForLocation, fallbackTerrain } from '../../utils/terrain/terrainPick';
 import { findPresetTerrain } from '../../utils/terrain/presetTerrains';
-import { scenePrediction } from '../../utils/ui/scenePrediction';
-import { canGlow, lowCloudWindow, peakWindow, sampleScores, scoreWindow } from '../../utils/ui/scoreSeries';
+import { scenePrediction } from '../../utils/scene/scenePrediction';
+import { canGlow, lowCloudWindow, peakWindow, sampleScores, scoreWindow } from '../../utils/learn/scoreSeries';
 import { analyzeFrame, attitudeFromEuler, createVisionCalibrator, intrinsicsFromHfov, apparentAltitude, predictSkyline, wrap180, wrap360, type Attitude, type HorizonProfile } from '../../utils/photo/arVision';
 import { loadHorizon, loadTerrainSampler, frameFromPhoto, hfovFromExif, type TerrainSamplerData } from '../../utils/photo/arVisionNative';
 import * as MediaLibrary from 'expo-media-library';
@@ -19,7 +19,7 @@ import { useSunCameraSensors } from '../../hooks/useSunCameraSensors';
 import { X, Camera, RotateCcw, Sun, Check, RefreshCw, Star, QrCode, Moon, Lock, Unlock, Layers, Compass, Timer } from 'lucide-react-native';
 import { stampPhoto } from './SunCameraStamp';
 import { styles, EXPOSURE_TRACK_H } from './SunCamera.styles';
-import { buildSimReportPayload, encodeSimReportPayload } from '../../utils/ui/simReport';
+import { buildSimReportPayload, encodeSimReportPayload } from '../../utils/scene/simReport';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';
 import { SimReportQR } from '../SkyScreen/SimReportQR';
 
@@ -92,8 +92,8 @@ import { readSmallRgba } from '../../utils/photo/imageZones';
 import { lumaFromRgba, photoStops } from '../../utils/photo/runCurve';
 import { exposureStops } from '../../utils/photo/exposureCurve';
 import { tabForMode, type CaptureModeKey } from '../../utils/photo/captureMode';
-import { sceneSummary } from '../../utils/ui/savedScenes';
-import { sceneFit, sceneFitText } from '../../utils/ui/sceneFit';
+import { sceneSummary } from '../../utils/scene/savedScenes';
+import { sceneFit, sceneFitText } from '../../utils/scene/sceneFit';
 import { ExposureCells } from './ExposureCells';
 import { CornerExposureBadge } from './CornerExposureBadge';
 import { CameraFrame } from './CameraFrame';
@@ -133,7 +133,7 @@ import {
   wbTintColor,
   type PhotoWbPreset,
 } from '../../utils/photo/exposureAdvice';
-import { autoStartDue, autoStartState } from '../../utils/ui/autoStart';
+import { autoStartDue, autoStartState } from '../../utils/scene/autoStart';
 import { lensLine } from '../../utils/photo/lensInfo';
 import { EclipseCard } from './EclipseCard';
 import { eclipseEventFor } from '../../utils/astronomy/eclipseEvent';

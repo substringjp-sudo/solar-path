@@ -13,7 +13,7 @@ import { Pressable, Text, View, type GestureResponderEvent, type LayoutChangeEve
 import Svg, { Line, Path } from 'react-native-svg';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { color as DARK, space, type, type Palette } from '../../theme/tokens';
-import { axisTicks, graphLabel, scorePaths, timeAtX, xAtTime, type ScorePoint, type ScoreWindow } from '../../utils/ui/scoreSeries';
+import { axisTicks, graphLabel, scorePaths, timeAtX, xAtTime, type ScorePoint, type ScoreWindow } from '../../utils/learn/scoreSeries';
 
 type Lang = 'ko' | 'en' | 'ja';
 

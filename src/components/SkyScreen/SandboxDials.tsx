@@ -20,7 +20,7 @@ import {
   EYE_RANGE, EYE_TICKS, ZOOM_RANGE, ZOOM_TICKS,
   clampKnob, fmtAz, fmtEl, fmtEye, fmtZoom, roundEye, roundZoom, snapValue, stepToTick, stickState, tFromY, tToValue, valueToT, viewDiffers, yFromT,
   type DialRange, type StickState, type ViewAzEl,
-} from '../../utils/ui/sandboxDials';
+} from '../../utils/scene/sandboxDials';
 import { RING } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';

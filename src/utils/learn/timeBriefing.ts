@@ -10,7 +10,7 @@
  * 예보와 결합해 해설합니다.
  */
 import SunCalc from 'suncalc';
-import { L3, translateSunsetDesc, type Language } from './i18n';
+import { L3, translateSunsetDesc, type Language } from '../ui/i18n';
 import { getInterpolatedWeather, layerWindsFrom, type CloudData, type CloudPathData } from '../weather/weather';
 import { sunPosition, sunTimes } from '../astronomy/solarPosition';
 import { getMoonPositionPrecise, moonRiseSet } from '../astronomy/moonPosition';
@@ -18,7 +18,7 @@ import { getCalculatedPlanets } from '../astronomy/celestialPlanets';
 import { cloudSummary, skyDirection } from './skyWords';
 import { starLimit, seeLevel } from '../astronomy/starVisibility';
 import { hourlyCovers, starWeatherOf } from '../astronomy/starTonight';
-import { scenePrediction } from './scenePrediction';
+import { scenePrediction } from '../scene/scenePrediction';
 import { nextLunarEclipse } from '../astronomy/lunarEclipse';
 import { planEclipse } from '../astronomy/eclipsePlan';
 import type { ForecastDay, ForecastEvent } from '../weather/sunForecast';

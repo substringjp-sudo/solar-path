@@ -72,7 +72,7 @@ const ENTRIES = [
   'src/utils/weather/cloudProfile.ts',
   // 스치는 햇빛 광선 적분(§106). 구름 슬랩이 임포트하지만, 판정이 따로 부르므로 명시합니다.
   'src/utils/weather/grazingRay.ts',
-  'src/utils/ui/simReport.ts',
+  'src/utils/scene/simReport.ts',
   'src/utils/weather/weatherCacheKey.ts',
   'src/utils/weather/satelliteBias.ts',
   'src/utils/astronomy/solarGeometry.ts',
@@ -87,33 +87,33 @@ const ENTRIES = [
   'src/utils/astronomy/eclipseEvent.ts',
   // 카메라 노출 추천 칸 · 자동 시작 카운트다운 — verify-exposure-advice.js
   'src/utils/photo/exposureAdvice.ts',
-  'src/utils/ui/autoStart.ts',
+  'src/utils/scene/autoStart.ts',
   'src/utils/terrain/horizon.ts',
   'tools/legacy/refractionK.ts',
   'tools/legacy/mp4Plan.ts',
   // 지형에 가린 일출·일몰(해 뜨는 시각 계산 과정) — verify-terrain-sun.js
   'src/utils/terrain/terrainSun.ts',
-  'src/utils/ui/calcSteps.ts',
+  'src/utils/learn/calcSteps.ts',
   // 점수 · 한계등급 가감 막대 — verify-score-waterfall.js
-  'src/utils/ui/scoreWaterfall.ts',
+  'src/utils/learn/scoreWaterfall.ts',
   // 저장 계층(지연 · 중복 쓰기 생략) — verify-startup-trim.js
   'src/utils/cache/debouncedPersist.ts',
   'src/utils/xorHex.ts',
   'src/utils/perf/startupTrace.ts',
   // 선택 시각 해설 · 이어서 발생할 이벤트 문구 — verify-briefing-text.js
-  'src/utils/ui/timeBriefing.ts',
+  'src/utils/learn/timeBriefing.ts',
   // 학습 페이지(02 학습)의 접는 규칙 · 고른 날 · 줄 누름 연결 — verify-learn-sections.js
-  'src/utils/ui/learnSections.ts',
-  'src/utils/ui/calcTopic.ts',
+  'src/utils/learn/learnSections.ts',
+  'src/utils/learn/calcTopic.ts',
   // 학습 페이지 "오늘" 구역의 시간대별 점수 — verify-day-score-series.js
-  'src/utils/ui/dayScoreSeries.ts',
+  'src/utils/learn/dayScoreSeries.ts',
   // 01 하늘의 시간대별 점수 그래프(창 · 표본 · 경로 · 눈금) — verify-score-series.js
-  'src/utils/ui/scoreSeries.ts',
+  'src/utils/learn/scoreSeries.ts',
   'src/utils/astronomy/alignSearch.ts',
   // 고른 대상을 위경도로 기억했다가 새 눈 기준으로 다시 만들기(저장한 장면 열기) — verify-picked-target.js
   'src/utils/terrain/pickedTarget.ts',
   // 저장한 장면(이름 · 요약 글 · 목록 · 저장소에서 읽기 · 고른 대상 오가기) — verify-saved-scenes.js
-  'src/utils/ui/savedScenes.ts',
+  'src/utils/scene/savedScenes.ts',
   'src/utils/terrain/geoMove.ts',
   'src/utils/weather/sunsetPhysics.ts',
   // 먼 건물 가시성(지평선 프로필 · 타일 · 건물 고르기) — verify-far-buildings.js 가 합성 산으로 판정합니다.
@@ -131,23 +131,23 @@ const ENTRIES = [
   'src/utils/astronomy/skyEvents.ts',
   // 3D 라벨의 맨눈 가시성(2026-09-30) · 알림 계획 — 판정이 불러 씁니다.
   'src/utils/ui/labelVisibility.ts',
-  'src/utils/ui/notificationPlan.ts',
+  'src/utils/notify/notificationPlan.ts',
   'src/utils/weather/airQuality.ts',
   'src/utils/weather/cloudMatrix.ts',
   'src/utils/terrain/mapProjection.ts',
   // 하늘 → 지도 → 구 줌의 한 줄 축척(verify-zoom-continuum.js).
-  'src/utils/ui/zoomContinuum.ts',
+  'src/utils/navigation/zoomContinuum.ts',
   'src/utils/cache/cachePolicy.ts',
   'tools/legacy/cloudDeck.ts',
   // 샌드박스 세로 막대(높이·줌)와 이동 조이스틱 계산 — verify-sandbox-dials.js
-  'src/utils/ui/sandboxDials.ts',
+  'src/utils/scene/sandboxDials.ts',
   // 연속 이동 조이스틱의 이동 엔진(속도 곡선 · 부드러운 가감속 · 시선 기준 회전) — verify-joystick-motion.js
-  'src/utils/ui/joystickMotion.ts',
+  'src/utils/navigation/joystickMotion.ts',
   // 연속 이동 조이스틱의 구동기(프레임 이어 붙이기 · 멈춘 뒤 한 번 확정)와 건물 받기 진행 막대 — verify-joystick-driver.js
-  'src/utils/ui/joystickDriver.ts',
+  'src/utils/navigation/joystickDriver.ts',
   'src/utils/perf/loadProgress.ts',
   // 비행 모드 눈 높이와 "여기로 가기" 부드러운 이동 — verify-fly-glide.js
-  'src/utils/ui/flightAssist.ts',
+  'src/utils/navigation/flightAssist.ts',
   // 촬영 모드 고르기(권하는 모드 · 줄 · 글) — verify-capture-mode.js
   'src/utils/photo/captureMode.ts',
   // 모드 줄(시뮬레이션 · 샌드박스 · 사진 · 천체 · 타임랩스) 고르기 · 밀기 · 가이드 넘기기 — verify-mode-strip.js
@@ -157,7 +157,7 @@ const ENTRIES = [
   // 앱 머리줄 유리 자리 · 재질 — verify-header-layout.js
   'src/utils/ui/headerLayout.ts',
   // 시간 자(끌어서 시각 바꾸기 · 눈금 · 날짜 줄) — verify-time-ruler.js
-  'src/utils/ui/timeRuler.ts',
+  'src/utils/time/timeRuler.ts',
   // 타임랩스 예측 노출 곡선(해 고도 → 맑은 하늘 밝기 → 단 변화) — verify-exposure-curve.js
   'src/utils/photo/exposureCurve.ts',
   // 타임랩스 계획(간격 · 총 시간 · 영상 길이) — verify-timelapse-plan.js
@@ -180,13 +180,13 @@ const ENTRIES = [
   // (verify-ar-vision.js).
   'src/utils/photo/arVision.ts',
   // 01 하늘의 쉬운 말(구름 한 줄 · 해 방향) — verify-sky-words.js
-  'src/utils/ui/skyWords.ts',
+  'src/utils/learn/skyWords.ts',
   'src/utils/terrain/demCpu.ts',
   // 화면의 시각이 시계를 따라가는가(스토어의 시각 조각 + 1분 타이머·앱 복귀). 가짜 타이머로
   // 판정합니다(verify-live-clock.js).
-  'src/utils/ui/liveClock.ts',
+  'src/utils/time/liveClock.ts',
   // 하단 날짜·시간 막대 — 정확도 구간·데이터 기간·날짜 산술(verify-time-bar.js).
-  'src/utils/ui/timeBar.ts',
+  'src/utils/time/timeBar.ts',
   'tools/legacy/dateSlider.ts',
   // 02 예보 — 16일 해 쪽 줄 자료로 날마다 일출 · 일몰 판정(verify-sun-forecast.js).
   'src/utils/weather/sunForecast.ts',
@@ -198,7 +198,7 @@ const ENTRIES = [
   'src/utils/astronomy/astroForecast.ts',
   'src/utils/photo/astroStackMath.ts',
   // 시간 슬라이더 해제 후 단일 수렴 · 24시간 예열 버킷 (verify-slider-settle.js).
-  'src/utils/ui/sliderSettle.ts',
+  'src/utils/time/sliderSettle.ts',
   // 천체 촬영 뷰파인더 · 야간 적색 화면 · 흔들림 감지 · 노출 스케일 (verify-astro-camera-ui.js).
   'src/utils/photo/astroCameraUi.ts',
 ];

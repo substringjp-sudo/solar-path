@@ -12,14 +12,14 @@ import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type
 import { Sun } from 'lucide-react-native';
 import { color as DARK, mono } from '../../theme/tokens';
 import { TEXT, RING } from '../../theme/glassTokens';
-import { dateLabel, dragTimeMs, daySwipeSteps, edgeAutoScroll, EDGE_TIME_MAX_MS_PER_SEC, markerX, PX_PER_HOUR, rulerBand, rulerFade, rulerTicks, RULER_WIDTH, timeText, type ScoreSample } from '../../utils/ui/timeRuler';
+import { dateLabel, dragTimeMs, daySwipeSteps, edgeAutoScroll, EDGE_TIME_MAX_MS_PER_SEC, markerX, PX_PER_HOUR, rulerBand, rulerFade, rulerTicks, RULER_WIDTH, timeText, type ScoreSample } from '../../utils/time/timeRuler';
 import { L3 } from '../../utils/ui/i18n';
 import { DockCollapseContext } from './DockSheet';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
 import { useGlassInk } from './useGlassTone';
 import { isRecentDrag, markDragEnd } from './dragGuard';
-import { emitScrubTime } from '../../utils/ui/liveClock';
+import { emitScrubTime } from '../../utils/time/liveClock';
 import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
 
 type Lang = 'ko' | 'en' | 'ja';

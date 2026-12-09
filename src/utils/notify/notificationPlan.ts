@@ -22,7 +22,7 @@ import SunCalc from 'suncalc';
 import { moonRiseSet } from '../astronomy/moonPosition';
 import { sunCrossings, sunTimes } from '../astronomy/solarPosition';
 import { buildSkyEvents } from '../astronomy/skyEvents';
-import type { Language } from './i18n';
+import type { Language } from '../ui/i18n';
 
 export type SkyNotifKind = 'golden' | 'blue' | 'moonrise' | 'crescent' | 'milkyway' | 'planets';
 export const SKY_NOTIF_KINDS: SkyNotifKind[] = ['golden', 'blue', 'moonrise', 'crescent', 'milkyway', 'planets'];

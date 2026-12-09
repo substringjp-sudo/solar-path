@@ -17,7 +17,7 @@
  */
 import { localOffsetM, offsetLatLon } from '../terrain/geoMove';
 import { MODE_MAX_SPEED_MPS, speedOf, stepMotion, targetVelocity, toWorld, type HeadingRef, type MoveMode, type Vec2 } from './joystickMotion';
-import type { StickState } from './sandboxDials';
+import type { StickState } from '../scene/sandboxDials';
 
 export interface LatLon { latitude: number; longitude: number }
 

@@ -6,7 +6,7 @@ import {
   P_FOV_END,
   pinchRateFromSamples,
   progressFromPinch,
-} from '../../utils/ui/zoomContinuum';
+} from '../../utils/navigation/zoomContinuum';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { P_BASE, TELE_MAX, TELE_MIN } from './SkyScene3DTypes';

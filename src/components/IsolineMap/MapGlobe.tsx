@@ -8,7 +8,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { kpAt } from '../../utils/astronomy/auroraModel';
 import { L3 } from '../../utils/ui/i18n';
 import { IsochronePoint, getSubsolarPoint, getTerminatorSegments, getSublunarPoint, getMoonPhase } from '../../utils/astronomy/celestial';
-import { subscribeScrubTime } from '../../utils/ui/liveClock';
+import { subscribeScrubTime } from '../../utils/time/liveClock';
 import { RadarFrame, windArrow } from '../../utils/weather/cloudRadar';
 import { dataColor } from '../../theme/tokens';
 import {

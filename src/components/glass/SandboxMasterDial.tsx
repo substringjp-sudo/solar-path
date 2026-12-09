@@ -18,7 +18,7 @@ import { DockCollapseContext } from './DockSheet';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
 import { markDragEnd } from './dragGuard';
-import { emitScrubTime } from '../../utils/ui/liveClock';
+import { emitScrubTime } from '../../utils/time/liveClock';
 import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
 import {
   dateLabel,
@@ -33,7 +33,7 @@ import {
   RULER_WIDTH,
   timeText,
   type ScoreSample,
-} from '../../utils/ui/timeRuler';
+} from '../../utils/time/timeRuler';
 import {
   EYE_RANGE,
   fmtEye,
@@ -43,7 +43,7 @@ import {
   tToValue,
   valueToT,
   type DialRange,
-} from '../../utils/ui/sandboxDials';
+} from '../../utils/scene/sandboxDials';
 import {
   ISO_STEPS,
   SHUTTER_STEPS,

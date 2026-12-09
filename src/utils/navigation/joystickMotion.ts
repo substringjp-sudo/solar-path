@@ -14,7 +14,7 @@
  *
  * 판정: `tools/shader-preview/verify-joystick-motion.js`
  */
-import type { StickState } from './sandboxDials';
+import type { StickState } from '../scene/sandboxDials';
 
 export type MoveMode = 'walk' | 'bike' | 'car' | 'fly';
 export const MOVE_MODES: readonly MoveMode[] = ['walk', 'bike', 'car', 'fly'];

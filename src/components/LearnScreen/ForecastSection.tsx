@@ -19,9 +19,9 @@ import { localHHMM, verdictColor, verdictWord } from '../SunsetSimulation/Predic
 import type { ForecastDay } from '../../utils/weather/sunForecast';
 import type { CloudPathData } from '../../utils/weather/weather';
 import type { ForecastLoadState } from '../../hooks/useForecastDays';
-import type { AccuracyTier } from '../../utils/ui/timeBar';
-import { sameNoon, type LearnPick } from '../../utils/ui/learnSections';
-import { buildCalendarDays, type CalendarDayCell } from '../../utils/ui/learnNoteData';
+import type { AccuracyTier } from '../../utils/time/timeBar';
+import { sameNoon, type LearnPick } from '../../utils/learn/learnSections';
+import { buildCalendarDays, type CalendarDayCell } from '../../utils/learn/learnNoteData';
 import { Fold } from './Collapsible';
 
 interface Props {

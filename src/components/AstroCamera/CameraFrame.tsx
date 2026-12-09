@@ -17,7 +17,7 @@ import { ZoomDialPill } from '../glass/ZoomDialPill';
 import { CHIP_MIN_H } from '../glass/GlassChip';
 import type { DockStage } from '../../utils/ui/dockStages';
 import type { AppMode } from '../../utils/ui/modeStrip';
-import { dateShort, shiftDays, type ScoreSample } from '../../utils/ui/timeRuler';
+import { dateShort, shiftDays, type ScoreSample } from '../../utils/time/timeRuler';
 import { type Language } from '../../utils/ui/i18n';
 import { color as DARK } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';

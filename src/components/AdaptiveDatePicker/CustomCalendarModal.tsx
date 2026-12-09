@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, X } 
 import { PressScale, PrimaryButton } from '../ui';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
-import { DATA_START_MS, MS_HOUR, TIER_LEAD_HOURS } from '../../utils/ui/timeBar';
+import { DATA_START_MS, MS_HOUR, TIER_LEAD_HOURS } from '../../utils/time/timeBar';
 import { mono, radius, space, TOUCH, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { RING } from '../../theme/glassTokens';

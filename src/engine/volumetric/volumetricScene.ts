@@ -110,7 +110,7 @@ import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 import { glCallDelta, glLinkMark } from '../../utils/perf/glCallStats';
 import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
 import { cancelNativeBake, isNativeBakeGenStale, nextNativeBakeGen } from '../../../modules/native-bake';
-import { PREWARM_SLICE_MS, PREWARM_SLICE_MS_STARTUP, isStartupPrewarmBoost } from '../../utils/ui/sliderSettle';
+import { PREWARM_SLICE_MS, PREWARM_SLICE_MS_STARTUP, isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import { EDGE_ROUGH_DEFAULT, patchEdgeShader, setEdgePixelRad, setEdgeRough } from './cloudEdge';
 /**

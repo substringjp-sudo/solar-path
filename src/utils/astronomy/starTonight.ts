@@ -15,7 +15,7 @@ import SunCalc from 'suncalc';
 import { getMoonPositionPrecise } from './moonPosition';
 import { sunPosition, sunTimes } from './solarPosition';
 import { findMoonSet, type StarInput } from './starVisibility';
-import type { BuildStarArgs } from '../ui/calcSteps';
+import type { BuildStarArgs } from '../learn/calcSteps';
 
 const DEG = 180 / Math.PI;
 const HOUR_MS = 3600e3;

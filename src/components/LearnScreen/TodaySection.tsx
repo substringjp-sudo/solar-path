@@ -18,9 +18,9 @@ import { verdictColor, verdictWord, localHHMM } from '../SunsetSimulation/Predic
 import { SkyMapView, SunLineStrip } from '../CalcSteps/StepCards';
 import type { EventSide, ForecastEvent } from '../../utils/weather/sunForecast';
 import type { SkyEventItem } from '../../utils/astronomy/skyEvents';
-import type { ScorePoint, ScoreWindow } from '../../utils/ui/scoreSeries';
-import type { LearnTopic } from '../../utils/ui/learnSections';
-import type { TimeBriefing, UpcomingTimelineEvent } from '../../utils/ui/timeBriefing';
+import type { ScorePoint, ScoreWindow } from '../../utils/learn/scoreSeries';
+import type { LearnTopic } from '../../utils/learn/learnSections';
+import type { TimeBriefing, UpcomingTimelineEvent } from '../../utils/learn/timeBriefing';
 import type {
   CloudTrend6h,
   GaugeBandSpec,
@@ -28,7 +28,7 @@ import type {
   MoonStripInfo,
   StarGaugeSummary,
   Timeline24hChartData,
-} from '../../utils/ui/learnNoteData';
+} from '../../utils/learn/learnNoteData';
 import { ZoneHead } from './ZoneHead';
 import { Fold } from './Collapsible';
 import {

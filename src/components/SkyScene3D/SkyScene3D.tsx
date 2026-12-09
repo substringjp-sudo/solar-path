@@ -192,7 +192,7 @@ import {
   isStartupPrewarmBoost,
   nextPrewarmBucket,
   type VolDateSyncState,
-} from '../../utils/ui/sliderSettle';
+} from '../../utils/time/sliderSettle';
 const loadVolumetric = (): typeof import('../../engine/volumetric/volumetricScene') | null =>
   (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:volumetricScene', () => require('../../engine/volumetric/volumetricScene')) : null);
 const loadLiveScene = (): typeof import('../../engine/volumetric/liveScene') | null =>
@@ -226,7 +226,7 @@ import {
   altitudeForProgress, cameraPoseForProgress, lonDeltaForProgress, progressForLonDelta,
   mapOpacityForProgress, glVisibleForProgress, homeCenterStep,
   globeMorphForLonDelta, flingProgress, settleProgress, settleDurationMs, easeOutCubic,
-} from '../../utils/ui/zoomContinuum';
+} from '../../utils/navigation/zoomContinuum';
 import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
 import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
@@ -254,7 +254,7 @@ import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { DEFAULT_TUNING, getTuning, subscribeTuning } from '../../utils/weather/skyTuning';
 import { effectiveMagLimit } from '../../utils/astronomy/moonlight';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { subscribeScrubTime } from '../../utils/ui/liveClock';
+import { subscribeScrubTime } from '../../utils/time/liveClock';
 import { L3 } from '../../utils/ui/i18n';
 
 /** 박명광선의 기준점. 렌더 루프에서 매 프레임 다시 채웁니다. */

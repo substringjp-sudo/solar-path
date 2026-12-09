@@ -12,7 +12,7 @@ import {
 import { fetchDayWeatherRing, type CloudPathData } from '../../utils/weather/weather';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { P_FADE_START, P_MAP_MOUNT } from '../../utils/ui/zoomContinuum';
+import { P_FADE_START, P_MAP_MOUNT } from '../../utils/navigation/zoomContinuum';
 import { useCloudTopView } from '../IsolineMap/useCloudTopView';
 
 export interface UseSkyGlobeOverlaysParams {

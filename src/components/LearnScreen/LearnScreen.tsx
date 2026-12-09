@@ -23,20 +23,20 @@ import { getInterpolatedWeather, layerWindsFrom } from '../../utils/weather/weat
 import { sunPosition, sunTimes } from '../../utils/astronomy/solarPosition';
 import { getCelestialEvents } from '../../utils/astronomy/celestial';
 import { buildSkyEvents } from '../../utils/astronomy/skyEvents';
-import { skyDirection } from '../../utils/ui/skyWords';
-import { dayScoreSeries } from '../../utils/ui/dayScoreSeries';
+import { skyDirection } from '../../utils/learn/skyWords';
+import { dayScoreSeries } from '../../utils/learn/dayScoreSeries';
 import { starArgsFor, hourlyCovers, starWeatherOf } from '../../utils/astronomy/starTonight';
 import { estimateLightPollution, type NightLights } from '../../utils/buildings/cityLightMap';
 import { getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
-import { buildTopicResult, type TopicResult } from '../../utils/ui/calcTopic';
-import { cloudSceneUsable } from '../../utils/ui/calcSteps';
-import { buildTimeBriefing, buildUpcomingTimeline } from '../../utils/ui/timeBriefing';
+import { buildTopicResult, type TopicResult } from '../../utils/learn/calcTopic';
+import { cloudSceneUsable } from '../../utils/learn/calcSteps';
+import { buildTimeBriefing, buildUpcomingTimeline } from '../../utils/learn/timeBriefing';
 import type { EventSide, ForecastEvent } from '../../utils/weather/sunForecast';
 import type { HorizonProfile } from '../../utils/terrain/horizon';
 import {
   LEARN_SECTIONS, LEARN_TOPICS, defaultPick, pickedEvent, sameNoon,
   type LearnEntry, type LearnPick, type LearnSection, type LearnTopic,
-} from '../../utils/ui/learnSections';
+} from '../../utils/learn/learnSections';
 import {
   buildCloudTrend6h,
   buildComfortGauges,
@@ -44,7 +44,7 @@ import {
   buildMoonStripInfo,
   buildStarGaugeSummary,
   buildTimeline24hData,
-} from '../../utils/ui/learnNoteData';
+} from '../../utils/learn/learnNoteData';
 import { TodaySection } from './TodaySection';
 import { ForecastSection, dayLabel, showsScore } from './ForecastSection';
 import { DataSection } from './DataSection';

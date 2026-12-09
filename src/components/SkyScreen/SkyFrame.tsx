@@ -21,7 +21,7 @@ import { SHELL_BORDER, RING } from '../../theme/glassTokens';
 import type { DockStage } from '../../utils/ui/dockStages';
 import { modeList, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/ui/modeStrip';
 import { L3 } from '../../utils/ui/i18n';
-import { fmtAz, fmtEl, fmtEye, fmtZoom, viewDiffers, type ViewAzEl } from '../../utils/ui/sandboxDials';
+import { fmtAz, fmtEl, fmtEye, fmtZoom, viewDiffers, type ViewAzEl } from '../../utils/scene/sandboxDials';
 import { equivalentFocalMm } from '../../utils/photo/lensInfo';
 
 type Lang = 'ko' | 'en' | 'ja';

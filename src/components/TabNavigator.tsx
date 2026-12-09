@@ -18,7 +18,7 @@ import { SkyScreen } from './SkyScreen/SkyScreen';
 import { LearnScreen } from './LearnScreen/LearnScreen';
 import { TAB_ORDER, type AppTab } from './AppHeader';
 import { contentInsetTop } from '../utils/ui/headerLayout';
-import type { LearnEntry } from '../utils/ui/learnSections';
+import type { LearnEntry } from '../utils/learn/learnSections';
 import { springTo } from '../theme/motion';
 import { ModeStrip } from './glass/ModeStrip';
 import { modeList } from '../utils/ui/modeStrip';

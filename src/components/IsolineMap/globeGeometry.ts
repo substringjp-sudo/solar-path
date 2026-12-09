@@ -1,6 +1,6 @@
 import * as d3 from 'd3-geo';
 import type { IsochronePoint } from '../../utils/astronomy/celestial';
-import { morphRaw, morphClipAngle } from '../../utils/ui/globeMorph';
+import { morphRaw, morphClipAngle } from '../../utils/navigation/globeMorph';
 import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale';
 
 /**

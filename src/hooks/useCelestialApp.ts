@@ -11,7 +11,7 @@ import { Dimensions, Animated, Platform, Alert, AppState } from 'react-native';
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { getCelestialEvents } from '../utils/astronomy/celestial';
-import { localDayKey, clampMs } from '../utils/ui/timeBar';
+import { localDayKey, clampMs } from '../utils/time/timeBar';
 import { getGoldenTimeInfo } from '../utils/photo/sunCamera';
 import { TAB_ORDER, type AppTab } from '../components/AppHeader';
 import { getLocalTimeAtLocation, getSystemTimeFromLocationTime } from '../utils/timezone';
@@ -27,9 +27,9 @@ import { airQualityNote } from '../utils/weather/airQuality';
 const L3 = (lang: Language, ko: string, en: string, ja: string) => (lang === 'ko' ? ko : lang === 'ja' ? ja : en);
 import { updateSunsetWidgetData } from '../utils/ui/widgetStorage';
 import { springTo, timeTo } from '../theme/motion';
-import { DEFAULT_NOTIF_PREFS, SKY_NOTIF_KINDS, planSkyNotifications } from '../utils/ui/notificationPlan';
-import { cancelScheduledByPrefix, hasNotificationPermission, scheduleSkyPlan } from '../utils/ui/notificationScheduler';
-import { followClock } from '../utils/ui/liveClock';
+import { DEFAULT_NOTIF_PREFS, SKY_NOTIF_KINDS, planSkyNotifications } from '../utils/notify/notificationPlan';
+import { cancelScheduledByPrefix, hasNotificationPermission, scheduleSkyPlan } from '../utils/notify/notificationScheduler';
+import { followClock } from '../utils/time/liveClock';
 
 
 

@@ -32,7 +32,7 @@ import {
 } from '../../utils/weather/weather';
 import { findPresetTerrain } from '../../utils/terrain/presetTerrains';
 import { isCurrentTerrainModel } from '../../utils/terrain/terrainPick';
-import { scenePrediction } from '../../utils/ui/scenePrediction';
+import { scenePrediction } from '../../utils/scene/scenePrediction';
 import {
   weatherCacheKey,
   sameBucket,
@@ -45,11 +45,11 @@ import {
 } from '../../utils/weather/skyTimeline';
 import { PredictionCard } from '../SunsetSimulation/PredictionCard';
 import { findGlowPeak, type GlowPeak } from '../../utils/weather/glowPeak';
-import { scoreWindow, sampleScores, hasAnyScore, canGlow } from '../../utils/ui/scoreSeries';
+import { scoreWindow, sampleScores, hasAnyScore, canGlow } from '../../utils/learn/scoreSeries';
 import { ScoreGraph } from './ScoreGraph';
 import { hapticError } from '../../utils/ui/haptics';
 import { InfoCard } from '../InfoCard';
-import { cloudSummary, skyDirection } from '../../utils/ui/skyWords';
+import { cloudSummary, skyDirection } from '../../utils/learn/skyWords';
 import { DevTuningPanel } from './DevTuningPanel';
 import { useLoadingProgress, loadingStageLabel, backgroundWorkLabel } from '../../utils/perf/loadingProgress';
 import { getMoonPositionPrecise, moonSemidiameterDeg } from '../../utils/astronomy/moonPosition';
@@ -60,7 +60,7 @@ import { ensureNightLightsForLocation, getCachedNightLights, loadNightLights } f
 import { perfStart, perfEnd, perfLog, watchJsStall } from '../../utils/perf/perfTrace';
 import { upcomingMoments, starMoment } from '../../utils/astronomy/upcomingMoments';
 import { localNoons, type EventSide } from '../../utils/weather/sunForecast';
-import type { LearnEntry, LearnSection, LearnTopic } from '../../utils/ui/learnSections';
+import type { LearnEntry, LearnSection, LearnTopic } from '../../utils/learn/learnSections';
 import { useForecastDays } from '../../hooks/useForecastDays';
 import { UpcomingCards } from './UpcomingCards';
 import { t, L3 } from '../../utils/ui/i18n';
@@ -68,7 +68,7 @@ import { color, color as DARK, radius, mono, type } from '../../theme/tokens';
 import { makeStyles, OVERLAY_THEME, useThemeColors, useScheme } from '../../theme/useTheme';
 import { PressScale, OverlayButton, Reveal } from '../ui';
 import { distanceM } from '../../utils/terrain/geoMove';
-import type { MoveMode } from '../../utils/ui/joystickMotion';
+import type { MoveMode } from '../../utils/navigation/joystickMotion';
 import { type FarStatus } from './SandboxPanel';
 import { SkyFrame, LiveReadout } from './SkyFrame';
 import { GlassChip } from '../glass/GlassChip';
@@ -82,9 +82,9 @@ import { SandboxQuickOpticsButtons } from './SandboxQuickOpticsButtons';
 import { CornerExposureBadge } from '../AstroCamera/CornerExposureBadge';
 import { SceneSheet, type SaveResult } from './SceneSheet';
 import { SpaceLayersPanel } from './SpaceLayersPanel';
-import { makeScene, nextSceneId, pendingTargetFromScene, targetFromPicked, type SavedScene } from '../../utils/ui/savedScenes';
+import { makeScene, nextSceneId, pendingTargetFromScene, targetFromPicked, type SavedScene } from '../../utils/scene/savedScenes';
 import { rebuildPicked, targetPointOf } from '../../utils/terrain/pickedTarget';
-import { eyeForMode } from '../../utils/ui/flightAssist';
+import { eyeForMode } from '../../utils/navigation/flightAssist';
 import { useGlide } from '../../hooks/useGlide';
 import { MoveStick } from './SandboxDials';
 import { SimWeatherStrip } from './SimWeatherStrip';

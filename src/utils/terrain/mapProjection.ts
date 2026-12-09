@@ -49,7 +49,7 @@ export const GLOBE_STRETCH = 2.0;
 /** 이 늘어남을 넘으면 타일을 끄고 실루엣으로 갑니다. */
 export const SILHOUETTE_STRETCH = 1.5;
 
-import { MORPH_LO_DEG, MORPH_HI_DEG, globeMorphForLonDelta } from '../ui/zoomContinuum';
+import { MORPH_LO_DEG, MORPH_HI_DEG, globeMorphForLonDelta } from '../navigation/zoomContinuum';
 
 const RAD = Math.PI / 180;
 const sec = (latDeg: number) => 1 / Math.cos(Math.min(85, Math.abs(latDeg)) * RAD);

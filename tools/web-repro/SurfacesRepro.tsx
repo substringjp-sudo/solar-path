@@ -19,7 +19,7 @@ import { OVERLAY_THEME } from '../../src/theme/useTheme';
 import { createDefaultGearBag } from '../../src/utils/photo/algorithms';
 import { planAstroShotSummary, createDefaultAstroSettings } from '../../src/utils/photo/astroCameraUi';
 import { adviseExposure } from '../../src/utils/photo/exposureAdvice';
-import { makeScene, nextSceneId } from '../../src/utils/ui/savedScenes';
+import { makeScene, nextSceneId } from '../../src/utils/scene/savedScenes';
 import { useCelestialStore } from '../../src/store/useCelestialStore';
 import { DEFAULT_SKY_SETTINGS } from '../../src/components/SkyScene3D/SkyScene3D';
 import { sunPosition } from '../../src/utils/astronomy/solarPosition';

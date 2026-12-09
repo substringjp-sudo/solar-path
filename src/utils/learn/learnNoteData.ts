@@ -8,12 +8,12 @@ import { getInterpolatedWeather, type CloudData, type CloudPathData } from '../w
 import { alignRingToSun } from '../weather/sunsetPhysics';
 import { sunPosition } from '../astronomy/solarPosition';
 import { getMoonPositionPrecise, moonRiseSet } from '../astronomy/moonPosition';
-import { scenePrediction } from './scenePrediction';
+import { scenePrediction } from '../scene/scenePrediction';
 import { starLimit, NELM_DARK } from '../astronomy/starVisibility';
 import { hourlyCovers, starWeatherOf, starTimeFor } from '../astronomy/starTonight';
 import { sunLineProfile, sunLineGap, type SkyMap, type SkyMapCell } from './calcSteps';
 import type { ForecastDay, ForecastEvent } from '../weather/sunForecast';
-import { L3, type Language } from './i18n';
+import { L3, type Language } from '../ui/i18n';
 import { skyDirection } from './skyWords';
 import { moonPhaseWord, type UpcomingTimelineEvent } from './timeBriefing';
 

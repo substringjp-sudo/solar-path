@@ -14,7 +14,7 @@ import { BookmarkPlus, Camera } from 'lucide-react-native';
 import { OverlayButton } from '../ui';
 import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
-import type { SavedScene } from '../../utils/ui/savedScenes';
+import type { SavedScene } from '../../utils/scene/savedScenes';
 
 type Lang = 'ko' | 'en' | 'ja';
 

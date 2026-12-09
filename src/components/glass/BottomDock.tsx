@@ -24,7 +24,7 @@ import { RING } from '../../theme/glassTokens';
 const SHUTTER_INNER_SIZE = 78 - 2 * (RING.stroke + RING.gap);
 import type { DockStage } from '../../utils/ui/dockStages';
 import type { AppMode } from '../../utils/ui/modeStrip';
-import { dateShort, dayOffset, shiftDays, type ScoreSample } from '../../utils/ui/timeRuler';
+import { dateShort, dayOffset, shiftDays, type ScoreSample } from '../../utils/time/timeRuler';
 import type { Language } from '../../utils/ui/i18n';
 
 export interface BottomDockChip {

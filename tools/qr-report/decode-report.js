@@ -3,7 +3,7 @@
  * decode-report.js
  *
  * `SimReportQR`가 화면에 그린 QR을 캡처 이미지에서 되읽습니다.
- * `src/utils/ui/simReport.ts`의 `SimReportPayload`와 같은 스키마입니다 —
+ * `src/utils/scene/simReport.ts`의 `SimReportPayload`와 같은 스키마입니다 —
  * 스키마가 바뀌면 이 스크립트가 아니라 그 파일이 진실입니다.
  *
  * PNG·JPEG 둘 다 받습니다. 이미지 전체에서 QR을 찾으므로 크롭할 필요가

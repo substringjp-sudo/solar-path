@@ -11,7 +11,7 @@
  * 판정: `tools/shader-preview/verify-day-score-series.js`
  */
 import { sunPosition } from '../astronomy/solarPosition';
-import { scenePrediction } from './scenePrediction';
+import { scenePrediction } from '../scene/scenePrediction';
 import { getInterpolatedWeather, type CloudPathData } from '../weather/weather';
 import { hasDataAt, type EventSide } from '../weather/sunForecast';
 import { canGlow, hasAnyScore, sampleScores, scoreWindow, type ScorePoint, type ScoreWindow } from './scoreSeries';

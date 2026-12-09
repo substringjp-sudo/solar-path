@@ -16,8 +16,8 @@ import type {
   MoonStripInfo,
   StarGaugeSummary,
   Timeline24hChartData,
-} from '../../utils/ui/learnNoteData';
-import type { VisiblePlanetItem } from '../../utils/ui/timeBriefing';
+} from '../../utils/learn/learnNoteData';
+import type { VisiblePlanetItem } from '../../utils/learn/timeBriefing';
 
 // ── 1. 6시간 구름 추세 스파크라인 ─────────────────────────────────────────
 

@@ -9,7 +9,7 @@
  * 구간: ground(≤1.0) · lift(1.0~1.05) · mount(1.05~1.3, 지도·구 미리 뜸) · fade(1.3~1.38, 지도가 3D 위로 겹침) · map(≥1.38, 3D 멈춤).
  * 계측 자체 비용은 프레임당 덧셈 몇 번뿐이라 늘 켜 둡니다. 상공(p>0.9) 근처가 아니면 기록하지 않습니다.
  */
-import { P_FOV_END, P_MAP_MOUNT, P_FADE_START, P_HANDOFF } from '../ui/zoomContinuum';
+import { P_FOV_END, P_MAP_MOUNT, P_FADE_START, P_HANDOFF } from '../navigation/zoomContinuum';
 
 type Kind = 'gl' | 'call' | 'cost';
 const BAND_NAMES = ['ground', 'lift', 'mount', 'fade', 'map'] as const;

@@ -253,7 +253,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     const learn = read('components', 'LearnScreen', 'LearnScreen.tsx');
     const today = read('components', 'LearnScreen', 'TodaySection.tsx');
     const why = read('components', 'LearnScreen', 'WhySection.tsx');
-    const sections = read('utils', 'ui', 'learnSections.ts');
+    const sections = read('utils', 'learn', 'learnSections.ts');
     const inputFor = (hook.match(/const inputFor = useCallback\([\s\S]*?\}, \[[^\]]*\]\);/) || [''])[0];
     ok(/if \(lat == null \|\| lon == null \|\| !ev\.source\) return null;/.test(inputFor) && /scoreInputFor\(ev\.source === 'ring' \? ringFor\(ev\.at\) : forecast, ev\.at, ev\.side, lat, lon, elev\)/.test(inputFor) &&
        /return \{ days, forecast, fetchedAt, load, get, now, inputFor, pathFor, stampFor, ringFor, elevM: elev \};/.test(hook),

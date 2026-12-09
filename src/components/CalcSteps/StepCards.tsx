@@ -12,7 +12,7 @@ import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, Ra
 import { makeStyles } from '../../theme/useTheme';
 import { mono } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
-import { sunLineGap, type SkyMap, type SkyPicture, type StepCard } from '../../utils/ui/calcSteps';
+import { sunLineGap, type SkyMap, type SkyPicture, type StepCard } from '../../utils/learn/calcSteps';
 import { RING } from '../../theme/glassTokens';
 import { osc, useSvgClock, wrap } from '../LearnScreen/useSvgClock';
 

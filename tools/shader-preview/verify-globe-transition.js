@@ -20,9 +20,9 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'globetr-'));
   const entry = path.join(outDir, 'entry.ts');
   fs.writeFileSync(entry, [
-    `export * as Z from '${path.join(ROOT, 'src/utils/ui/zoomContinuum.ts')}';`,
+    `export * as Z from '${path.join(ROOT, 'src/utils/navigation/zoomContinuum.ts')}';`,
     `export * as M from '${path.join(ROOT, 'src/utils/terrain/mapProjection.ts')}';`,
-    `export * as G from '${path.join(ROOT, 'src/utils/ui/globeMorph.ts')}';`,
+    `export * as G from '${path.join(ROOT, 'src/utils/navigation/globeMorph.ts')}';`,
     `export * as d3 from 'd3-geo';`,
   ].join('\n'));
   const out = path.join(outDir, 'bundle.mjs');

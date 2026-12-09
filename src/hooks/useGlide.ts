@@ -7,7 +7,7 @@
  *  - `cancel()`: 확정 없이 접고 눈을 저장된 위치로 되돌립니다.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { glideAt, glidePlan, type LatLon } from '../utils/ui/flightAssist';
+import { glideAt, glidePlan, type LatLon } from '../utils/navigation/flightAssist';
 
 export interface GlideHost {
   getOrigin: () => LatLon;

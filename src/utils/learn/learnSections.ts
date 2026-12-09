@@ -19,7 +19,7 @@
  */
 import { bestUpcoming, type EventSide, type ForecastDay, type ForecastEvent } from '../weather/sunForecast';
 import { matchesFocus, type ForecastFocus } from '../astronomy/upcomingMoments';
-import type { AccuracyTier } from './timeBar';
+import type { AccuracyTier } from '../time/timeBar';
 import type { StepCard } from './calcSteps';
 
 export type LearnSection = 'today' | 'forecast' | 'data' | 'why' | 'globe';

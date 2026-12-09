@@ -35,13 +35,13 @@ import {
   type HourlyCloudData,
 } from './weather';
 import { sunPosition, sunTimes } from '../astronomy/solarPosition';
-import { scenePrediction } from '../ui/scenePrediction';
+import { scenePrediction } from '../scene/scenePrediction';
 import { findGlowPeak, type GlowPeak } from './glowPeak';
-import { tierAt, MS_DAY, MS_HOUR, FORECAST_DAYS, type AccuracyTier } from '../ui/timeBar';
+import { tierAt, MS_DAY, MS_HOUR, FORECAST_DAYS, type AccuracyTier } from '../time/timeBar';
 import { gridBucket } from './weatherCacheKey';
 import { localDateString } from '../localDate';
 import { alignRingToSun, type SunsetPrediction } from './sunsetPhysics';
-import type { BuildSunsetScoreArgs } from '../ui/calcSteps';
+import type { BuildSunsetScoreArgs } from '../learn/calcSteps';
 
 export type EventSide = 'sunrise' | 'sunset';
 export type Quality = SunsetPrediction['quality'];
