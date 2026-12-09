@@ -47,6 +47,7 @@ const STEPS = [
   { name: 'sky-gl(golden)', ...node('tools/audit/golden-sky-gl.js') },
   { name: 'sun-camera(golden)', ...node('tools/audit/golden-sun-camera.js') },
   { name: 'volumetric(golden)', ...node('tools/audit/golden-volsky.js') },
+  { name: 'gpu-meter(parity)', ...node('tools/audit/verify-gpu-meter.js') },
 ];
 
 if (withBundle) {

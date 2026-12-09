@@ -8,6 +8,7 @@
 import { decodeGrayPng, type NightLights } from '../../../src/utils/buildings/cityLightMap';
 import { DataTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderer, type Texture } from 'three';
 import { PrecomputedTexturesLoader } from '@takram/three-atmosphere';
+import { setExposureMeterGpu, isExposureMeterGpuActive } from '../../../src/engine/volumetric/exposureMeter';
 import { autoExposure, createVolumetricScene, getIlluminanceTable, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
 import { sunPosition } from '../../../src/utils/astronomy/solarPosition';
 import { volumetricStats } from '../../../src/utils/perf/volumetricGovernor';
@@ -82,6 +83,7 @@ for (const k of ['error', 'warn'] as const) {
   console[k] = (...a: unknown[]) => { consoleErrors.push(k + ': ' + a.map(x => String(x)).join(' ').slice(0, 1500)); orig(...a); };
 }
 const Q = new URLSearchParams(location.search);
+if (Q.get('gpumeter') === '0') setExposureMeterGpu(false);   // CPU 읽기 경로(시험용 비교)
 const W = Number(Q.get('w') ?? 390), H = Number(Q.get('h') ?? 584);
 const canvas = document.createElement('canvas');
 canvas.width = W; canvas.height = H;
@@ -269,6 +271,7 @@ const show = (tex: Texture, mode: number) => {
     };
   } catch (e) { errors.push('예외: ' + ((e as Error)?.stack ?? e)); }
   (window as unknown as Record<string, unknown>).__errors = errors;
+  (window as unknown as Record<string, unknown>).__gpuMeter = isExposureMeterGpuActive();
   document.title = 'READY::' + (errors.length ? 'ERR' : 'OK');
   // 폰 Chrome 진단(2026-11-30): ?jobUrl=jobs.json 이면 첫 잡을 그려 화면에 보이고 GL 정보를 아래에 적음.
   //   같은 Adreno GPU 에서 expo-gl · Hermes 만 뺀 경로 — 폰 앱과 맥북 하네스 사이의 차이를 반으로 가름(serve-phone.js).

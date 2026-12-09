@@ -440,6 +440,23 @@ export async function runVolStage1(c: VolC1) {
   if (!options.precomputed && generator !== null) await yieldGpuFrame();
   perfMark('장면생성:합성기(EffectComposer) 만들기 전');
   const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
+  // GPU 노출(2026-12-09): 측광기가 1×1 부동소수 텍스처에 쓴 배율을 톤맵 셰이더가 직접 곱합니다(읽기 없음).
+  // 꺼져 있으면(uMeterOn=0) 배율 1 — 기존 경로(renderer.toneMappingExposure 에 배율을 곱함)가 그대로 쓰입니다.
+  const meterGainTex = new Uniform<Texture | null>(null);
+  const meterGainOn = new Uniform(0);
+  {
+    const ph = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    ph.needsUpdate = true;
+    meterGainTex.value = ph;
+    const fx = toneMapping as any;
+    fx.uniforms.set('tMeterGain', meterGainTex);
+    fx.uniforms.set('uMeterOn', meterGainOn);
+    fx.defines.set('toneMapping(texel)', 'ACESFilmicToneMapping(applyMeterGain(texel))');
+    fx.fragmentShader = String(fx.fragmentShader).replace(
+      'void mainImage(',
+      'uniform sampler2D tMeterGain;\nuniform float uMeterOn;\nvec3 applyMeterGain(vec3 c){ return uMeterOn > 0.5 ? c * texture2D(tMeterGain, vec2(0.5)).r : c; }\nvoid mainImage(',
+    );
+  }
   const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
   ckpt('합성기:EffectComposer 만든 뒤');
   composer.addPass(new RenderPass(scene, camera));
@@ -549,6 +566,6 @@ export async function runVolStage1(c: VolC1) {
   };
   if (!options.precomputed && !isStartupPrewarmBoost()) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, stepSunBake, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, composer, mainEffectPass, tonePass, volDiag, collectVolPassTargets, precompileVolStep };
+  return { bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, stepSunBake, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, meterGainTex, meterGainOn, composer, mainEffectPass, tonePass, volDiag, collectVolPassTargets, precompileVolStep };
 }
 export type VolC2 = VolC1 & Awaited<ReturnType<typeof runVolStage1>>;

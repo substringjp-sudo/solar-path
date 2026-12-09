@@ -80,3 +80,6 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 - 해법: expo-gl 네이티브 패치(`patches/expo-gl@16.0.10.patch` → `node_modules/expo-gl/common/EXGLProgramCache.h`, `EXWebGLMethods.cpp` 의 shaderSource/compileShader/attach/bindAttrib/link/getShader* 가 거침). 키 = FNV-1a64(GL_RENDERER·GL_VERSION·셰이더 종류+원문·attrib 바인딩), 파일 머리에 두 번째 해시로 확인. 적중이면 셰이더는 컴파일하지 않고 COMPILE_STATUS=참·로그 빈 문자열로 답함.
 - 확인: `adb logcat -s EXGLProgCache` — 첫 실행 `miss … compile+link Nms, stored`, 두 번째 `hit … Nms`. 드라이버 갱신 시 키가 바뀌어 자동 재생성, 깨진 파일은 지우고 재컴파일.
 
+
+## 노출 결정 GPU 이전(2026-12-09)
+- 측광 → 순응 곡선 → 평활을 GLSL 1×1 텍스처로 옮겨 노출 때문의 동기 `readPixels` 를 없앰. 코드: `src/engine/volumetric/exposureMeter.ts`(`attachGpu` 등) · `volumetricSceneBake.ts`(톤맵 패치) · `volumetricScene.ts`(렌더 단계). 시험 `tools/audit/verify-gpu-meter.js`. 폰에서 `측광읽기` ms 확인 필요. 끄기: `setExposureMeterGpu(false)`.

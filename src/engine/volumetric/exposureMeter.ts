@@ -11,9 +11,9 @@
  *  - 읽을 때마다 보정을 시정수 TAU_SEC 로 부드럽게 따라가게 한다(카메라 순응).
  */
 import {
-  ClampToEdgeWrapping, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial,
+  ClampToEdgeWrapping, FloatType, HalfFloatType, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial,
   UnsignedByteType, WebGLRenderTarget,
-  type Texture, type WebGLRenderer,
+  type Texture, type Uniform, type WebGLRenderer,
 } from 'three';
 
 export const METER_N = 16;
@@ -135,9 +135,84 @@ const FRAG_HDR = [
  * 첫 프레임 컴파일이 GPU 를 잡고 있으면 한 번에 100~350 ms 씩 JS 를 막습니다. 읽는 값은 느리게 변하는 화면 평균이라,
  * 한 번 느렸으면(`SLOW_READ_MS` 넘게) 걸린 시간의 `HOLD_K` 배(최대 `MAX_HOLD_MS`)만큼 다음 측광을 미룹니다 — GPU 가 한가하면 늘 하던 대로.
  */
+/** GPU 안 노출 결정을 허용할지(기본 true). 하네스가 CPU 경로와 그림을 견줄 때만 끕니다. */
+let gpuAllowed = true;
+export function setExposureMeterGpu(on: boolean): void { gpuAllowed = on; }
+/** 마지막으로 만든 측광기가 GPU 결정을 켰는지(시험용). */
+let gpuActiveFlag = false;
+export function isExposureMeterGpuActive(): boolean { return gpuActiveFlag; }
 let adaptiveRead = false;
 export function setExposureMeterAdaptive(on: boolean): void { adaptiveRead = on; }
 const SLOW_READ_MS = 40, HOLD_K = 4, MAX_HOLD_MS = 2000;
+
+
+// ── GPU 안에서 노출 결정(2026-12-09) ───────────────────────────────────────────────────────────────────
+// 위 16×16 로그 휘도 코드(8비트)를 CPU 로 읽지 않고, 같은 계산(hdrLumOf → hdrAutoExposure → 표 대비 비 → 해 고도 가중 → meterSmooth)을
+// 1×1 부동소수 텍스처에서 셰이더로 돌립니다. 톤맵 셰이더는 그 텍스처의 값을 색에 곱합니다(`toneMapping` 효과, volumetricSceneBake).
+// 입력은 CPU 가 이미 아는 값(표 노출 · 가중 w · 프레임 dt · 시정수 τ)과 이전 배율 텍스처뿐입니다. 읽기가 없어 expo-gl 의 동기 readPixels 가 사라집니다.
+/** 셰이더 상수 — 위 TS 상수와 같은 값(한 곳에서 문자열로 만들어 어긋나지 않게). */
+const GPU_CONSTS = [
+  `const float LOG2_MIN = ${HDR_LOG2_MIN}.0;`,
+  `const float LOG2_SPAN = ${(HDR_LOG2_MAX - HDR_LOG2_MIN)}.0;`,
+  `const float KEY_DAY = ${HDR_KEY_DAY};`,
+  `const float ADAPT_LUM = ${HDR_ADAPT_LUM};`,
+  `const float ADAPT_GAMMA = ${HDR_ADAPT_GAMMA};`,
+  `const float N = ${METER_N}.0;`,
+].join('\n');
+const GPU_STEP_FRAG = [
+  'precision highp float;',
+  'varying vec2 vUv;',
+  'uniform sampler2D tCodes;   // 16×16 로그 휘도 코드(8비트, 빨강)',
+  'uniform sampler2D tPrev;    // 1×1 이전 배율(빨강) · 평균 코드(초록)',
+  'uniform float uMode;        // 0 = 측광+부드럽게 · 1 = 감쇠 · 2 = 1 로 되돌림',
+  'uniform float uTable;       // 표 노출(CPU)',
+  'uniform float uW;           // 해 고도 가중(0..1, CPU)',
+  'uniform float uDt;          // max(dt, 0.08) 초',
+  'uniform float uTau;         // 시정수(초)',
+  'uniform float uK;           // 감쇠 지수',
+  GPU_CONSTS,
+  'void main(){',
+  '  vec4 prev = texture2D(tPrev, vec2(0.5));',
+  '  float cur = max(prev.r, 1e-6);',
+  '  if (uMode > 1.5) { gl_FragColor = vec4(1.0, prev.g, 0.0, 1.0); return; }',
+  '  if (uMode > 0.5) { gl_FragColor = vec4(exp(log(cur) * uK), prev.g, 0.0, 1.0); return; }',
+  '  float acc = 0.0;',
+  `  for (int j = 0; j < ${METER_N}; j++) {`,
+  `    for (int i = 0; i < ${METER_N}; i++) {`,
+  '      acc += texture2D(tCodes, (vec2(float(i), float(j)) + 0.5) / N).r;',
+  '    }',
+  '  }',
+  '  float norm = acc / (N * N);',
+  '  float l = max(1e-6, exp2(LOG2_MIN + norm * LOG2_SPAN));',
+  '  float key = KEY_DAY * pow(l / (l + ADAPT_LUM), ADAPT_GAMMA);',
+  '  float phys = clamp(key / l, 0.25, 3500.0);',
+  '  float ratio = clamp(phys / max(1e-4, uTable), 0.12, 8.0);',
+  '  float goal = pow(ratio, uW);',
+  '  float a = 1.0 - exp(-max(0.0, uDt) / max(1e-3, uTau));',
+  '  float g = exp(log(cur) + (log(goal) - log(cur)) * a);',
+  '  gl_FragColor = vec4(g, norm, 0.0, 1.0);',
+  '}',
+].join('\n');
+/** CPU 가 가끔 읽는 거울(해 원반 밝기 · 개발 패널 · 내보내기용)을 위한 8비트 포장: 로그2(배율) ∈ [-4,4] 와 평균 코드 ∈ [0,1] 를 각각 16비트로. */
+const GPU_PACK_FRAG = [
+  'precision highp float;',
+  'varying vec2 vUv;',
+  'uniform sampler2D tGain;',
+  'void main(){',
+  '  vec4 s = texture2D(tGain, vec2(0.5));',
+  '  float a = clamp((log2(max(s.r, 1e-6)) + 4.0) / 8.0, 0.0, 1.0) * 65535.0;',
+  '  float b = clamp(s.g, 0.0, 1.0) * 65535.0;',
+  '  a = floor(a + 0.5); b = floor(b + 0.5);',
+  '  gl_FragColor = vec4(floor(a / 256.0), mod(a, 256.0), floor(b / 256.0), mod(b, 256.0)) / 255.0;',
+  '}',
+].join('\n');
+/** 포장된 4바이트 → { gain, hdrLum } (순수 함수 — 시험에서도 씀). */
+export function unpackMeterMirror(b: ArrayLike<number>): { gain: number; norm: number; hdrLum: number } {
+  const a = (b[0] * 256 + b[1]) / 65535, n = (b[2] * 256 + b[3]) / 65535;
+  return { gain: Math.pow(2, a * 8 - 4), norm: n, hdrLum: Math.pow(2, HDR_LOG2_MIN + n * (HDR_LOG2_MAX - HDR_LOG2_MIN)) };
+}
+
+export interface GpuMeterStep { tableExp: number; w: number; dt: number; tau: number }
 
 export interface ExposureMeter {
   /** 지난 프레임에 그려 둔 16×16 줄이기 결과만 읽습니다(`composer.render` 앞에 호출해 현재 프레임 GPU 패스 대기를 피함). */
@@ -152,6 +227,20 @@ export interface ExposureMeter {
   takeFresh(): boolean;
   reset(): void;
   dispose(): void;
+  /** GPU 안 결정이 켜졌는지(`attachGpu` 가 true 를 돌려준 뒤). 꺼져 있으면 위의 CPU 읽기 경로를 그대로 씁니다. */
+  readonly gpu: boolean;
+  /** GPU 결정을 켭니다 — 톤맵 효과의 배율 텍스처 · 켬/끔 균일변수를 이 측광기가 갱신하게 연결. 부동소수 렌더 타깃이 없으면 false(CPU 경로 유지). */
+  attachGpu(renderer: WebGLRenderer, gainTex: Uniform, gainOn: Uniform): boolean;
+  /** 지난 프레임에 그려 둔 16×16 이 있으면 GPU 에서 측광 + 부드럽게 한 번(읽기 없음). 했으면 true. */
+  gpuStep(renderer: WebGLRenderer, p: GpuMeterStep): boolean;
+  /** 배율을 로그 공간에서 `k` 제곱으로 1 쪽으로 감쇠(시간 이동으로 해 고도가 바뀔 때). */
+  gpuDecay(renderer: WebGLRenderer, k: number): void;
+  /** 배율을 1 로(수동 · 표 노출로 바꿀 때). */
+  gpuReset(renderer: WebGLRenderer): void;
+  /** 1×1 배율을 4바이트로 읽어 거울을 돌려줌(동기 읽기 1회 — 드물게만, `gpuMirrorDue` 로 시기를 정함). */
+  gpuMirror(renderer: WebGLRenderer): { gain: number; norm: number; hdrLum: number } | null;
+  /** 거울을 읽을 때가 됐는지: 마지막 읽기 뒤 `steps` 번 이상 측광했고, 느린 읽기 뒤 미루기(adaptive) 시간이 지났을 때. */
+  gpuMirrorDue(steps?: number): boolean;
 }
 
 export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): ExposureMeter {
@@ -166,6 +255,33 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
   const cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const buf = new Uint8Array(METER_N * METER_N * 4);
   let frame = 0, drawn = false, lum: number | null = null, fresh = false, holdUntil = 0;
+  // GPU 결정용(attachGpu 뒤에만 만들어짐)
+  let gpuOn = false, stepMat: ShaderMaterial | null = null, packMat: ShaderMaterial | null = null, stepQuad: Mesh | null = null, packQuad: Mesh | null = null;
+  let gainRts: WebGLRenderTarget[] = [], packRt: WebGLRenderTarget | null = null, cur = 0, stepsSinceMirror = 0, mirrorHold = 0;
+  let gainU: Uniform | null = null, onU: Uniform | null = null;
+  const stepScene = new Scene(), packScene = new Scene();
+  const drawTo = (renderer: WebGLRenderer, target: WebGLRenderTarget, sc: Scene) => {
+    const prevT = renderer.getRenderTarget(), prevAuto = renderer.autoClear;
+    renderer.setRenderTarget(target); renderer.autoClear = false;
+    renderer.render(sc, cam);
+    renderer.setRenderTarget(prevT); renderer.autoClear = prevAuto;
+  };
+  const runStep = (renderer: WebGLRenderer, mode: number, p?: Partial<GpuMeterStep> & { k?: number }) => {
+    if (!stepMat) return;
+    const u = stepMat.uniforms;
+    u.uMode.value = mode; u.tCodes.value = rt.texture; u.tPrev.value = gainRts[cur].texture;
+    if (p) {
+      if (p.tableExp !== undefined) u.uTable.value = p.tableExp;
+      if (p.w !== undefined) u.uW.value = p.w;
+      if (p.dt !== undefined) u.uDt.value = p.dt;
+      if (p.tau !== undefined) u.uTau.value = p.tau;
+      if (p.k !== undefined) u.uK.value = p.k;
+    }
+    const nxt = 1 - cur;
+    drawTo(renderer, gainRts[nxt], stepScene);
+    cur = nxt;
+    if (gainU) gainU.value = gainRts[cur].texture;
+  };
   const readPending = (renderer: WebGLRenderer) => {
     // 지난 프레임에 그려 둔 16×16 을 이번 프레임 처음에 읽습니다(동기 읽기이지만 GPU 가 이미 끝낸 뒤라 멈춤이 거의 없음).
     // 비동기 읽기(readRenderTargetPixelsAsync)는 맥북 Chrome(ANGLE Metal)에서 0 만 돌려줘 쓰지 않습니다.
@@ -201,6 +317,55 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
     lastLum: () => lum,
     takeFresh: () => { const f = fresh; fresh = false; return f; },
     reset() { lum = null; fresh = false; drawn = false; holdUntil = 0; },
-    dispose() { rt.dispose(); mat.dispose(); (quad.geometry as PlaneGeometry).dispose(); },
+    dispose() {
+      rt.dispose(); mat.dispose(); (quad.geometry as PlaneGeometry).dispose();
+      for (const r of gainRts) r.dispose();
+      packRt?.dispose(); stepMat?.dispose(); packMat?.dispose();
+      (stepQuad?.geometry as PlaneGeometry | undefined)?.dispose(); (packQuad?.geometry as PlaneGeometry | undefined)?.dispose();
+    },
+    get gpu() { return gpuOn; },
+    attachGpu(renderer, gainTex, gainOn) {
+      if (gpuOn) return true;
+      if (mode !== 'hdr' || !gpuAllowed) return false;
+      const ext = renderer.extensions;
+      const type = ext.has('EXT_color_buffer_float') ? FloatType : ext.has('EXT_color_buffer_half_float') ? HalfFloatType : null;
+      if (type === null) return false;
+      const mk = () => new WebGLRenderTarget(1, 1, { type, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, stencilBuffer: false });
+      gainRts = [mk(), mk()];
+      packRt = new WebGLRenderTarget(1, 1, { type: UnsignedByteType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, stencilBuffer: false });
+      stepMat = new ShaderMaterial({ vertexShader: VERT, fragmentShader: GPU_STEP_FRAG, depthTest: false, depthWrite: false, uniforms: {
+        tCodes: { value: rt.texture }, tPrev: { value: null }, uMode: { value: 0 }, uTable: { value: 1 }, uW: { value: 0 }, uDt: { value: 0.08 }, uTau: { value: METER_TAU_SEC }, uK: { value: 1 },
+      } });
+      packMat = new ShaderMaterial({ vertexShader: VERT, fragmentShader: GPU_PACK_FRAG, depthTest: false, depthWrite: false, uniforms: { tGain: { value: null } } });
+      stepQuad = new Mesh(new PlaneGeometry(2, 2), stepMat); stepQuad.frustumCulled = false; stepScene.add(stepQuad);
+      packQuad = new Mesh(new PlaneGeometry(2, 2), packMat); packQuad.frustumCulled = false; packScene.add(packQuad);
+      gainU = gainTex; onU = gainOn;
+      cur = 0;
+      // 두 장 모두 배율 1 로 시작
+      runStep(renderer, 2); runStep(renderer, 2);
+      gpuOn = true; gpuActiveFlag = true;
+      return true;
+    },
+    gpuStep(renderer, p) {
+      if (!gpuOn || !drawn) return false;
+      runStep(renderer, 0, p);
+      drawn = false; fresh = true; stepsSinceMirror++;
+      return true;
+    },
+    gpuDecay(renderer, k) { if (gpuOn) runStep(renderer, 1, { k }); },
+    gpuReset(renderer) { if (gpuOn) { runStep(renderer, 2); drawn = false; stepsSinceMirror = 0; } },
+    gpuMirrorDue(steps = 8) { return gpuOn && stepsSinceMirror >= steps && Date.now() >= mirrorHold; },
+    gpuMirror(renderer) {
+      if (!gpuOn || !packMat || !packRt) return null;
+      packMat.uniforms.tGain.value = gainRts[cur].texture;
+      drawTo(renderer, packRt, packScene);
+      const t0 = Date.now();
+      const b = new Uint8Array(4);
+      renderer.readRenderTargetPixels(packRt, 0, 0, 1, 1, b);
+      const cost = Date.now() - t0;
+      stepsSinceMirror = 0;
+      mirrorHold = cost > SLOW_READ_MS ? t0 + cost + Math.min(MAX_HOLD_MS, cost * HOLD_K) : 0;
+      return unpackMeterMirror(b);
+    },
   };
 }

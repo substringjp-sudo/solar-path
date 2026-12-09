@@ -28,7 +28,7 @@ import type { VolC3 } from './volumetricSceneWeather';
 import { VolumetricSceneInput, WeatherPlan, VolumetricLayerInput, physRenderComp, GENUS_TILE_KM, waveKey, bandOfInput, makeWeather, getOrBakeWeatherCpu, getOrBakeWaveCpu, VolumetricPreset, presetToInput } from './volumetricSceneCore';
 
 export function runVolStage3(c: VolC3) {
-  const { cancelRefine, invalidateBake, placeCamera, sunAltAt, aerial, sun, clouds, opt, applySunLight, CFW, applyCastMask, genusMats, applyLightingFix, applyTsun, atmosphereParams, cellLanesOf, waveCacheGet, waveCachePut, syncBillowInteractionUniform, applyFarSun, disposeMacro, macroRingSamplesOf, getOrBuildCachedMacroTex, macroBuildFields, macroMixAt, getMacroPairTex, baseWeatherRepeat, applyFar2DState, updateCity, exposureFor, applyHaze, applyCloudAir, renderer, weatherPlan, cacheGet, cachePut, weatherCache, waveCacheMap, MACRO_STEP_SEC, syncFar2DDrift, applyFarSunAsync, getOrBuildCachedMacroTexAsync, hasCachedMacroTex, ckpt, vst } = c;
+  const { cancelRefine, invalidateBake, placeCamera, sunAltAt, aerial, sun, clouds, opt, applySunLight, CFW, applyCastMask, genusMats, applyLightingFix, applyTsun, atmosphereParams, cellLanesOf, waveCacheGet, waveCachePut, syncBillowInteractionUniform, applyFarSun, disposeMacro, macroRingSamplesOf, getOrBuildCachedMacroTex, macroBuildFields, macroMixAt, getMacroPairTex, baseWeatherRepeat, applyFar2DState, updateCity, exposureFor, exposureMeter, applyHaze, applyCloudAir, renderer, weatherPlan, cacheGet, cachePut, weatherCache, waveCacheMap, MACRO_STEP_SEC, syncFar2DDrift, applyFarSunAsync, getOrBuildCachedMacroTexAsync, hasCachedMacroTex, ckpt, vst } = c;
 
   /** 날씨가 준비된 뒤 장면을 한 번에 겁니다(층·종류 균일변수·날씨·노출). */
   const applyScene = (p: VolumetricSceneInput, plan: WeatherPlan, tex: DataTexture) => {
@@ -421,7 +421,9 @@ export function runVolStage3(c: VolC3) {
     // 시간 이동(슬라이더 드래그 포함)으로 해 고도가 바뀌면 이전 시간대의 측광 배율(meterGain)을 로그 공간에서 1.0 쪽으로 연속 감쇠해 과노출·저노출 이월을 막습니다.
     const dAlt = Math.abs(vst.lastTrueSunAlt - prevTrueSunAlt);
     if (dAlt > 0.05 && Math.abs(vst.meterGain - 1) > 1e-3) {
-      vst.meterGain = Math.exp(Math.log(vst.meterGain) * Math.exp(-dAlt / 4.0));
+      const decayK = Math.exp(-dAlt / 4.0);
+      vst.meterGain = Math.exp(Math.log(vst.meterGain) * decayK);
+      exposureMeter.gpuDecay(renderer, decayK);
       volumetricStats.meterGain = vst.meterGain;
     }
     if ((sunAltDeg > opt.shadowMinSunDeg) !== vst.lastShadow) {

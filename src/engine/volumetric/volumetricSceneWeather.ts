@@ -544,6 +544,9 @@ export function runVolStage2(c: VolC2) {
   vst.manualExposure = MANUAL_EXPOSURE_BASE;
   vst.meterGain = 1;
   const exposureMeter = createExposureMeter(6, 'hdr');
+  // 노출 결정을 GPU 안에서(2026-12-09): 부동소수 렌더 타깃이 되면 측광 → 순응 곡선 → 부드럽게를 셰이더가 하고 톤맵이 배율 텍스처를 곱합니다.
+  // 안 되면 attachGpu 가 false → 기존 CPU 읽기 경로(readPixels)를 그대로 씁니다.
+  exposureMeter.attachGpu(renderer, c.meterGainTex, c.meterGainOn);
   // 해 쪽 확대 점측광(2026-12-03): 해를 크게 당겨 보면 카메라는 해 쪽을 재서 노출을 내린다 — 해 원반만 진해지고 둘레 공기 · 구름은
   // 그대로이면 어색(사용자). 노출 자체를 내리면 해 둘레 눈부심이 붉게 달아오르고 구름 테두리가 타듯 자글거린다. 화각(18°→4°) 과
   // 해-시선 각도의 부드러운 함수(분기 없음)로 최대 ×0.3(≈1.7 EV).
@@ -567,8 +570,11 @@ export function runVolStage2(c: VolC2) {
   const exposureFor = (lightAlt: number, p: VolumetricSceneInput) => {
     const scale = Math.max(0.015, Math.min(64, vst.exposureScale)) * vst.spotGain;
     const table = baseExposureFor(lightAlt, p);   // 밤 균일변수 등 부수효과가 있어 수동에서도 부릅니다
+    const metered = p.exposure == null && vst.exposureMode === 'metered';
+    // GPU 결정이면 배율은 톤맵 셰이더가 곱하므로 여기서는 뺍니다(두 번 곱하지 않게).
+    c.meterGainOn.value = exposureMeter.gpu && metered ? 1 : 0;
     if (p.exposure == null && vst.exposureMode === 'manual') return vst.manualExposure * scale;
-    return table * scale * (p.exposure == null && vst.exposureMode === 'metered' ? vst.meterGain : 1);
+    return table * scale * (metered && !exposureMeter.gpu ? vst.meterGain : 1);
   };
   const stepSunSpot = (dt: number) => {
     if (!vst.lastInput || vst.lastInput.exposure != null || vst.exposureMode === 'manual') return;

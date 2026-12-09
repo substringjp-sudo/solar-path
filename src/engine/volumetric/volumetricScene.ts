@@ -49,7 +49,13 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, stepSunBake, stepSunSpot, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, probeSamplers, setTerrainDistance, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { meterGainOn, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, stepSunBake, stepSunSpot, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, probeSamplers, setTerrainDistance, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
+  const syncMeterMirror = () => {
+    if (!exposureMeter.gpu) return;
+    const m = exposureMeter.gpuMirror(renderer);
+    if (m) vst.meterGain = m.gain;
+  };
 
   return {
     debug: { clouds, toneMapping },
@@ -138,7 +144,7 @@ export async function createVolumetricScene(
     setStaggeredCompile: (enabled: boolean) => { vst.staggeredVolCompile = !!enabled; },
     precompileStep: precompileVolStep,
     setView,
-    exportJob: () => (vst.lastInput ? JSON.stringify({ name: 'phone', glInfo: readGlInfo(renderer.getContext() as WebGL2RenderingContext), input: vst.lastInput, options: opt, exposureScale: vst.exposureScale * (vst.lastInput.exposure == null && vst.exposureMode === 'metered' ? vst.meterGain : 1), exposureInfo: { scale: vst.exposureScale, meterGain: vst.meterGain, mode: vst.exposureMode } }) : null),
+    exportJob: () => (vst.lastInput && (syncMeterMirror(), true) ? JSON.stringify({ name: 'phone', glInfo: readGlInfo(renderer.getContext() as WebGL2RenderingContext), input: vst.lastInput, options: opt, exposureScale: vst.exposureScale * (vst.lastInput.exposure == null && vst.exposureMode === 'metered' ? vst.meterGain : 1), exposureInfo: { scale: vst.exposureScale, meterGain: vst.meterGain, mode: vst.exposureMode } }) : null),
     setEyeOffset: (northM: number, eastM: number) => {
       const n = Number.isFinite(northM) ? northM : 0, e = Number.isFinite(eastM) ? eastM : 0;
       if (n === vst.eyeNorthM && e === vst.eyeEastM) return;
@@ -249,7 +255,7 @@ export async function createVolumetricScene(
       const man = MANUAL_EXPOSURE_BASE * Math.pow(2, Math.max(-8, Math.min(14, Number.isFinite(ev) ? ev : 0)));
       if (mode === vst.exposureMode && Math.abs(man - vst.manualExposure) < 1e-6) return;
       vst.exposureMode = mode; vst.manualExposure = man;
-      if (mode !== 'metered') { vst.meterGain = 1; exposureMeter.reset(); }
+      if (mode !== 'metered') { vst.meterGain = 1; exposureMeter.reset(); exposureMeter.gpuReset(renderer); }
       if (!vst.lastInput) return;
       const exposure = exposureFor(vst.lastSunAltForLight, vst.lastInput);
       renderer.toneMappingExposure = exposure;
@@ -336,7 +342,25 @@ export async function createVolumetricScene(
         vst.lastInput.exposure == null &&
         !vst.isAccumulating &&
         vst.renderedFrames >= 2;
-      if (meterActive) {
+      if (meterActive && exposureMeter.gpu) {
+        // GPU 안 결정: 직전 프레임에 구워 둔 16×16 을 셰이더가 측광 → 곡선 → 부드럽게(읽기 없음). 톤맵 셰이더가 결과 텍스처를 곱합니다.
+        meterGainOn.value = 1;
+        const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
+        const wt = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 8.5) / 4.0));
+        const stepped = exposureMeter.gpuStep(renderer, { tableExp, w: wt * wt * (3 - 2 * wt), dt: Math.max(dt, 0.08), tau: vst.isInteracting ? 0.16 : 0.45 });
+        // 화면 표시(개발 패널)·해 원반 밝기용 거울: 드물게만 4바이트 읽기(느린 기기에서는 adaptive 로 더 드물게).
+        if (stepped && exposureMeter.gpuMirrorDue(vst.isInteracting ? 16 : 8)) {
+          const m = exposureMeter.gpuMirror(renderer);
+          if (m) {
+            vst.meterGain = m.gain;
+            volumetricStats.hdrLum = m.hdrLum; volumetricStats.meterGain = m.gain;
+            const exposure = exposureFor(vst.lastSunAltForLight, vst.lastInput!);
+            volumetricStats.meterLum = Math.min(1, m.hdrLum * exposure * m.gain);
+            renderer.toneMappingExposure = exposure;
+            vst.last = { sunAltDeg: vst.lastSunAltForLight, exposure };
+          }
+        }
+      } else if (meterActive) {
         // 직전 프레임에 구워 둔 16×16 톤맵 전 순수 HDR 로그 휘도(L_hdr)를 읽어, 단일 물리 시각 순응 곡선(hdrAutoExposure)으로 노출을 직접 결정합니다.
         const dgR0 = performance.now();
         exposureMeter.readPending(renderer);
