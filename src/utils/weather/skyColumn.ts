@@ -24,7 +24,8 @@ import { PRESET_OPTICS, resolvePresetFromWeather } from './cloudPresets';
 const D2R = Math.PI / 180;
 const R2D = 180 / Math.PI;
 
-export type LayerKey = 'low' | 'mid' | 'high';
+import type { LayerKey } from './cloudPresets';
+export type { LayerKey };
 
 /** 층별 대표 고도 (km). 실제 운형 고도는 이 근처에서 결정됩니다. */
 export const LAYER_ALTITUDE_KM: Record<LayerKey, number> = {

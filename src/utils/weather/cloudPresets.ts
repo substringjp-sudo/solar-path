@@ -14,7 +14,7 @@
 
 import type { CloudData } from './weather';
 import { getTuning } from './skyTuning';
-import type { LayerKey } from './skyColumn';
+export type LayerKey = 'low' | 'mid' | 'high';
 import { layerTauScale } from './cloudProfile';
 
 export type CloudPresetName =

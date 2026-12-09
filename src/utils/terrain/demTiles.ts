@@ -48,7 +48,8 @@
  * 디코더를 붙이는 문제가 통째로 사라지고, 65,536점이 JS 를 거치지 않습니다.
  */
 import * as THREE from 'three';
-import { getDemTileUri } from './demTileCache';
+import { getDemTileUri, demTileUrl } from './demTileCache';
+export { demTileUrl };
 
 // 경위도 ↔ 타일 좌표와 타일의 지상 거리는 순수 기하라 `demGeometry.ts` 에 있습니다(Node 판정이 불러올 수 있게). 여기서는 같은 이름으로 다시 내보냅니다.
 import { lonLatToTileFloat, moveObserver, tileSpanMetres } from './demGeometry';
@@ -57,9 +58,6 @@ export { lonLatToTileFloat, tileSpanMetres };
 
 export const DEM_TILE_SIZE_PX = 256;
 
-/** 타일 한 장의 URL. */
-export const demTileUrl = (z: number, x: number, y: number): string =>
-  `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
 
 /**
  * 블록 한 변의 타일 수. **홀수여야** 관측자 타일이 정중앙에 옵니다.

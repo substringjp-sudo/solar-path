@@ -5,7 +5,7 @@
  * GPU 를 나눠 써서 몹시 끊겼고, 구름이 준비되기 전이라 "3D 준비 중" 만 떴습니다. 이제 이미 준비된 하늘 화면의 장면에
  * 카메라의 방위·고도·화각을 잠깐 걸어 한 장 그려 받습니다(SkyScene3DHandle.renderRemote).
  */
-import type { SkyScene3DHandle } from './SkyScene3D';
+import type { SkyScene3DHandle } from './SkyScene3DTypes';
 
 let primary: SkyScene3DHandle | null = null;
 export function setPrimarySky(h: SkyScene3DHandle | null): void { primary = h; }

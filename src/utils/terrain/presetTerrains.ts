@@ -1,4 +1,4 @@
-import { TerrainData } from '../weather/weather';
+import type { TerrainData } from '../weather/terrainData';
 
 /**
  * Open-Meteo 일일/분당 API 한도 초과(429) 시에도

@@ -1,6 +1,8 @@
 import { Platform, Image } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { demTileUrl } from './demTiles';
+/** 타일 한 장의 원격 URL(캐시가 내려받는 주소라 여기에 둠 — demTiles 가 다시 내보냄). */
+export const demTileUrl = (z: number, x: number, y: number): string =>
+  `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
 
 /** 디스크 캐시 디렉토리 (영구 보관을 위해 documentDirectory 사용) */
 const CACHE_DIR = Platform.OS !== 'web' && FileSystem.documentDirectory
