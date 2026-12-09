@@ -44,6 +44,7 @@ const STEPS = [
   { name: 'composer(golden)', ...node('tools/audit/golden-composer.js') },
   { name: 'sky-screen(golden)', ...node('tools/audit/golden-sky-screen.js') },
   { name: 'sky-scene3d(golden)', ...node('tools/audit/golden-sky-screen.js', '--real3d') },
+  { name: 'sky-gl(golden)', ...node('tools/audit/golden-sky-gl.js') },
   { name: 'sun-camera(golden)', ...node('tools/audit/golden-sun-camera.js') },
   { name: 'volumetric(golden)', ...node('tools/audit/golden-volsky.js') },
 ];

@@ -1,0 +1,344 @@
+/**
+ * skyScene3DGlSetup.tsx — SkyScene3D onContextCreate 의 한 덩어리: GL 문맥 · 장면 · 카메라 · 지형 · 건물 · 바다 · 해달 별 · 합성기 만들기.
+ *
+ * skyScene3DContext.tsx 의 onContextCreate 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 앞 단계의 이름은 인자 `k` 로 받고
+ * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
+ */
+import { perfMark } from '../../utils/perf/appPerf';
+import { instrumentGlCalls } from '../../utils/perf/glCallStats';
+import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
+import { PixelRatio } from 'react-native';
+import { Renderer } from 'expo-three';
+import * as THREE from 'three';
+import { createTerrainBands, createGroundPlane, createCompassGroup } from '../../engine/scene/TerrainRing';
+import { createSun } from '../../engine/scene/SunMesh';
+import { createMoonGroup } from '../../engine/scene/MoonMesh';
+import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
+import { clearDemCache } from '../../utils/terrain/demTiles';
+import { createTerrainField, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS } from '../../engine/scene/TerrainField';
+import { createBuildingField } from '../../engine/scene/BuildingField';
+import { cancelNativeBake } from '../../../modules/native-bake';
+import { createSeaPlane } from '../../engine/scene/SeaPlane';
+import { createStarField } from '../../engine/scene/StarField';
+import { createMilkyWayBand } from '../../engine/scene/MilkyWayBand';
+import { createCelestialPathsGroup } from '../../engine/scene/CelestialPathMesh';
+import { createSceneComposer, assignLayer, DEFAULT_SOFT_SCALE, LAYER_MID, LAYER_FRONT, LAYER_CELESTIAL, LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from '../../engine/scene/SceneComposer';
+import type { GK0, GlState } from './skyScene3DGlShared';
+
+export function glStage0(k: GK0) {
+  const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, terrainBandsRef, locationRef, waterMaskHandleRef, waterTexRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene } = k;
+  const gst = {} as GlState;
+
+    perfMark('GL:컨텍스트 받음');
+    instrumentGlCalls(gl, 'sky');
+    // GL 컨텍스트를 **다시** 받는 경우(앱을 내렸다 올렸을 때, SurfaceTexture 재생성 등):
+    // 1) 이전 컨텍스트 루프를 즉시 중단하고
+    // 2) 옛 렌더러에 묶여 있던 DEM 패치(demPatchRef)·볼륨 하늘(volRef)·구름 그림자·튜닝 캐시를 모두 비워
+    //    새 GL 컨텍스트에서 높이장과 볼륨 하늘이 정상 재생성되게 합니다.
+    //    (demPatchRef 나 volRef 가 남으면 loadDemForRef 가 blockCovers 조기 반환으로 새 terrainField 에 패치를
+    //     안 꽂아 평면 원반만 남고, volRef 는 죽은 컨텍스트의 텍스처를 반환해 하늘이 검게 됩니다.)
+    if (glRef.current && (glRef.current as any).__contextLostRef) {
+      (glRef.current as any).__contextLostRef(true);
+    }
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = 0;
+    }
+    isLoopRunningRef.current = false;
+    if (rendererRef.current) clearDemCache(rendererRef.current);
+    demPatchRef.current = null;
+    demMaskPatchRef.current = null;
+    demLoadedKeyRef.current = null;
+    demLoadingKeyRef.current = null;
+    urbanLoadedKeyRef.current = null;
+    buildingLoadedKeyRef.current = null;
+    buildingRetryCountRef.current = 0;
+    cloudShadowTexRef.current = null;
+    cloudShadowKeyRef.current = '';
+    prewarmCancelRef.current?.();
+    prewarmedDayKeyRef.current = '';
+    clearVolBakeDebounce();
+    ++volBuildSeqRef.current;
+    cancelNativeBake(['weather', 'wave', 'canvas', 'buildings', 'dem', 'urban']);
+    volRef.current = null;
+    volBusyRef.current = false;
+    volFailedRef.current = null;
+    volHasSceneRef.current = false;
+    volPendingRef.current = false;
+    volKeyRef.current = '';
+    volQualityRef.current = '';
+    volSizeRef.current = '';
+    volViewRef.current = '';
+    lastAppliedTuningRef.current = null;
+    lastCityLightValRef.current = -1;
+    lastVolCityLightRef.current = -1;
+    glRef.current = gl;
+    if (layoutSizeRef.current.w > 0 && gl.drawingBufferWidth > 0) {
+      glScaleRef.current = gl.drawingBufferWidth / layoutSizeRef.current.w;
+    } else if (layoutSizeRef.current.h > 0 && gl.drawingBufferHeight > 0) {
+      glScaleRef.current = gl.drawingBufferHeight / layoutSizeRef.current.h;
+    } else {
+      glScaleRef.current = PixelRatio.get() || 1;
+    }
+    syncGlDrawingBufferSize(gl);
+
+    const renderer = new Renderer({ gl });
+    renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
+    bufSizeRef.current = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`;
+    renderer.setClearColor(0x000000, 1);
+    rendererRef.current = renderer;
+
+    const scene = new THREE.Scene();
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(
+      fovRef.current,
+      gl.drawingBufferWidth / gl.drawingBufferHeight,
+      0.1,
+      1000
+    );
+    // 지면 위 160cm(1.6 유닛) 사람 눈높이 시점
+    camera.position.set(0, 1.6, 0);
+    cameraRef.current = camera;
+
+    // 2a. Ground Plane (3D 대지 원반) — 지금은 근거리(0~3km)의 **대비책**입니다.
+    // DEM 이 없거나 아직 못 받았을 때, 그리고 3km 밖에서 계속 이 자리를
+    // 채웁니다. 아래 2a′ 가 그 위에 실제 지형을 얹습니다.
+    const ground = createGroundPlane();
+    scene.add(ground);
+    assignLayer(ground, LAYER_MID);
+    groundRef.current = ground;
+
+    // 2a′. DEM 높이장 근거리 지형 · 해수면 (docs/COASTLINE_PLAN.md).
+    //
+    // ⚠ **원반보다 나중에** 그립니다 (−0.48 / −0.47 > 원반 −0.5).
+    //
+    // 처음엔 반대로 짰습니다 — 원반보다 **먼저**(−0.6/−0.55) 두고 "깊이로
+    // 겨루니 있는 곳에서는 새 메시가 이긴다"고 적었습니다. 틀렸습니다.
+    // 원반은 눈 아래 0.5 에 놓인 **평평한 판**이라, 내려다보는 각 θ 에서
+    // 깊이가 `0.5/sin θ` 입니다 — θ=1° 에서 29, θ=7° 에서 4.1. 새 지형과
+    // 해수면은 반지름 120~470 의 각도 돔 위에 있으니 **거의 언제나 원반이
+    // 더 가깝습니다.** 원반은 depthWrite:false 라 깊이를 안 쓰지만
+    // depthTest:true 로 이겨서 **색을 덮어씁니다.**
+    //
+    // 그래서 실기에서 새 지형이 거의 안 보였습니다: 수평선 바로 아래
+    // 얇은 띠(polygonOffset 이 스치는 각에서 크게 밀어 주는 자리)만 남고
+    // 나머지는 평평한 원반이었습니다. 사용자가 "내가 선 자리 둘레 땅이
+    // 전부 해발 0 처럼 평평하고 물이 고여 있다"고 본 것이 이것입니다.
+    // 하네스로 재 보니 원반을 빼는 것만으로 보이는 바다가 675 → 5,307화소
+    // (마니산 정상에서는 1,328 → 14,740화소, 띠 0.31° → 8.58°)였습니다.
+    //
+    // 고침은 순서 하나입니다. 원반이 **먼저** 배경을 칠하고, 새 메시가 그
+    // 위에 그립니다. 새 메시가 없거나 버리는 자리(뭍의 물, 3km 밖)에는
+    // 원반이 그대로 남아 이어받습니다. 하늘 천체(은하수 −0.6, 해·달
+    // −0.55, 별 −0.5)와 원반의 앞뒤는 **건드리지 않습니다** — 그걸 뒤집으면
+    // 지평선 아래로 진 해가 땅 위에 뜹니다.
+    // ⚠ **격자는 하나입니다** (구조 개편 ②). 예전에는 근거리(0.6m~3km, 줌 13)와
+    //   먼 지형(3km~55km, 줌 9) 둘이었고 3km 에서 딱 맞닿았습니다 — 서로 다른
+    //   자료로 그려진 하드 이음매였습니다. 이제 한 메시가 발밑부터 55km 까지
+    //   맡고, 촘촘한 패치가 보장하는 반지름의 30% 지점부터 가장자리까지
+    //   부드럽게 성긴 자료로 넘깁니다.
+    //
+    //   섞는 폭 0.30 은 훑어서 골랐습니다. 좁히면 나빠집니다 — 섞는 구간의
+    //   가짜 기울기가 w'(r)·Δh 인데 두 자료가 10.9m 어긋나므로, 폭이 좁으면
+    //   그 어긋남이 한 자리에 몰립니다(0.75 에서 이음매 0.84 → 1.35).
+    //
+    //   ⚠ 이음매가 **좋아지지는 않습니다** — 두 격자와 비슷합니다(평균 0.838
+    //     대 0.818). 얻는 것은 메시가 하나가 되는 것입니다: 자료 경계가
+    //     구조적으로 사라지고 드로우 콜이 하나 줄고, 실루엣 정확도는 동률
+    //     입니다(절대중앙 0.0872). verify-unified-field.js 참고.
+    const terrainField = createTerrainField({
+      eyeHeightM: 1.6,
+      farM: FAR_FIELD_FAR_M,
+      rings: FIELD_RINGS + FAR_FIELD_RINGS,
+    });
+    terrainField.mesh.renderOrder = -0.48;
+    // DEM 이 오기 전엔 발밑 고도를 모르니 uObsElevM 대비책(0m)으로
+    // 평평하게 그립니다 — 그 근사가 화면에 잠깐이라도 비치지 않도록,
+    // 패치가 실제로 들어올 때까지는 아예 숨겨 둡니다(아래 DEM 요청
+    // 이펙트가 켭니다). 그동안은 원반이 그 자리를 이어받습니다.
+    terrainField.mesh.visible = false;
+    scene.add(terrainField.mesh);
+    assignLayer(terrainField.mesh, LAYER_MID);
+    // §117 — 지형 거리 판의 쌍둥이(합성기가 구름 해상도로 따로 그림). 보임은 격자를 따라갑니다.
+    terrainField.distMesh.visible = false;
+    scene.add(terrainField.distMesh);
+    assignLayer(terrainField.distMesh, LAYER_TERRAIN_DIST);
+    // §129 — 지형 빛 판의 쌍둥이(볼륨 하늘일 때만 합성기가 그림).
+    terrainField.litMesh.visible = false;
+    scene.add(terrainField.litMesh);
+    assignLayer(terrainField.litMesh, LAYER_TERRAIN_LIT);
+    // 2026-11-18 가로등 빛 웅덩이(더하기) — 지형·건물 깊이 뒤에.
+    terrainField.lampMesh.renderOrder = -0.47;
+    scene.add(terrainField.lampMesh);
+    assignLayer(terrainField.lampMesh, LAYER_MID);
+    terrainFieldRef.current = terrainField;
+
+    const buildingField = createBuildingField({ eyeHeightM: 1.6 });
+    buildingField.mesh.renderOrder = -0.475;
+    scene.add(buildingField.mesh);
+    assignLayer(buildingField.mesh, LAYER_MID);
+    buildingField.windowMesh.renderOrder = -0.468;
+    scene.add(buildingField.windowMesh);
+    assignLayer(buildingField.windowMesh, LAYER_MID);
+    buildingField.lampMesh3D.renderOrder = -0.467;
+    scene.add(buildingField.lampMesh3D);
+    // 근거리 3D 가로등은 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
+    // 기존 깊이 버퍼(depthTest: true)를 유지한 채 자기 거리(vDistM)의 안개 투과율로 균일하게 블렌딩합니다.
+    assignLayer(buildingField.lampMesh3D, LAYER_FRONT);
+    // 원거리 건물 실루엣(depthWrite: true)을 가로등 점(lampPoints)보다 먼저 그려, 건물 뒤에 있는 먼 도로 불빛이 건물 깊이 버퍼에 정확히 가려지게 합니다.
+    buildingField.farLightSilhouettes.renderOrder = -0.466;
+    scene.add(buildingField.farLightSilhouettes);
+    assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
+    buildingField.lampPoints.renderOrder = -0.465;
+    scene.add(buildingField.lampPoints);
+    assignLayer(buildingField.lampPoints, LAYER_MID);
+    buildingField.farLightPoints.renderOrder = -0.464;
+    scene.add(buildingField.farLightPoints);
+    assignLayer(buildingField.farLightPoints, LAYER_MID);
+    buildingField.cityLightPoints.renderOrder = -0.463;
+    scene.add(buildingField.cityLightPoints);
+    assignLayer(buildingField.cityLightPoints, LAYER_MID);
+    scene.add(buildingField.distMesh);
+    assignLayer(buildingField.distMesh, LAYER_TERRAIN_DIST);
+    scene.add(buildingField.litMesh);
+    assignLayer(buildingField.litMesh, LAYER_TERRAIN_LIT);
+    buildingFieldRef.current = buildingField;
+    setBuildingSyncTick(t => t + 1);
+
+    const seaPlane = createSeaPlane({ eyeHeightM: 1.6 });
+    seaPlane.mesh.renderOrder = -0.47;
+    seaPlane.mesh.visible = false;
+    scene.add(seaPlane.mesh);
+    assignLayer(seaPlane.mesh, LAYER_MID);
+    // §129 — 바다도 거리 판(바다 표시)·빛 판에 쌍둥이를 둡니다(볼륨 하늘이 되비침을 칠함).
+    scene.add(seaPlane.distMesh);
+    assignLayer(seaPlane.distMesh, LAYER_TERRAIN_DIST);
+    scene.add(seaPlane.litMesh);
+    assignLayer(seaPlane.litMesh, LAYER_TERRAIN_LIT);
+    seaPlaneRef.current = seaPlane;
+    // 하네스 전용(tools/web-repro) — 지형·해수면 손잡이를 열어 한쪽만 끄거나 균일변수를 바꿔 원인을 가릅니다. 기기에서는 정의되지 않습니다.
+    if ((globalThis as unknown as { __volCreateOpts?: unknown }).__volCreateOpts) (globalThis as unknown as Record<string, unknown>).__skyDebug = { terrainField: terrainFieldRef.current, seaPlane };
+
+    // 2b. Compass Ring & Direction Markers (3D 지평선 방위 마커)
+    const compassGroup = createCompassGroup();
+    scene.add(compassGroup);
+    assignLayer(compassGroup, LAYER_FRONT);
+    compassGroupRef.current = compassGroup;
+
+    // 2c. 거리대별 능선.
+    //
+    // 예전에는 `createTerrainRing(panoramicAngles)` 하나였습니다. 그 배열은
+    // 5·15·40km 지형각의 **최댓값**이라 "가까운 언덕 뒤에 먼 산"이 사라지고,
+    // 게다가 재질이 FrontSide여서 안쪽에서 보면 통째로 컬링돼 **한 번도
+    // 화면에 안 나왔습니다** (docs/GROUND_PLAN.md 3단계).
+    const bandAngles = simRef.current?.terrain?.bandAngles;
+    const bandDist = simRef.current?.terrain?.bandDistancesKm;
+    if (bandAngles && bandDist && bandAngles.length > 0) {
+      const bands = createTerrainBands(
+        bandAngles,
+        bandDist,
+        undefined,
+        simRef.current?.terrain?.waterFrac,
+        simRef.current?.terrain?.observerElevation ?? 50
+      );
+      scene.add(bands.group);
+      assignLayer(bands.group, LAYER_MID);
+      terrainBandsRef.current = bands;
+    }
+
+    // 초기 2D 수역 마스크(해안선·만·반도·강·호수) 즉시 생성
+    const initLat = locationRef.current?.coords?.latitude ?? 37.5;
+    const initLng = locationRef.current?.coords?.longitude ?? 127.0;
+    const initWaterHandle = createWaterMask2DTexture({
+      latitude: initLat,
+      longitude: initLng,
+      observerElevation: simRef.current?.terrain?.observerElevation ?? 50,
+      elevations: (simRef.current?.terrain as any)?.elevations,
+      waterFrac: simRef.current?.terrain?.waterFrac,
+    });
+    waterMaskHandleRef.current = initWaterHandle;
+    waterTexRef.current = initWaterHandle.texture;
+
+    // 3. Sun
+    const sun = createSun();
+    scene.add(sun.mesh);
+    assignLayer(sun.mesh, LAYER_CELESTIAL);   // 구름 아래 (§94)
+    sunRef.current = sun;
+
+    // 4. Moon
+    const moon = createMoonGroup();
+    scene.add(moon.group);
+    assignLayer(moon.group, LAYER_CELESTIAL);   // 구름 아래 (§94)
+    moonRef.current = moon;
+
+    // 5a. 은하수
+    const milkyWay = createMilkyWayBand();
+    scene.add(milkyWay.mesh);
+    assignLayer(milkyWay.mesh, LAYER_CELESTIAL);   // 구름 아래 (§94)
+    milkyWayRef.current = milkyWay;
+
+    // 5b. 항성 + 행성
+    const starField = createStarField(8);
+    scene.add(starField.points);
+    // 별은 점 광원이라 **반드시 원해상도**입니다 (SceneComposer 주석).
+    assignLayer(starField.points, LAYER_CELESTIAL);   // 구름 아래 (§94)
+    assignLayer(starField.trails, LAYER_CELESTIAL);
+    starFieldRef.current = starField;
+
+    pixelRatioRef.current = Math.max(
+      1,
+      gl.drawingBufferWidth / Math.max(1, sceneWidthRef.current)
+    );
+
+    // 6. Celestial Paths & Standard Gnomon Shadow Pole (160cm/100cm)
+    const celPaths = createCelestialPathsGroup();
+    scene.add(celPaths.containerGroup);
+    assignLayer(celPaths.containerGroup, LAYER_FRONT);
+    celestialPathsRef.current = celPaths;
+
+    // ── 분리 해상도 합성 (docs 배율 훑기 결과) ──────────────────────────
+    //
+    // 하늘돔과 구름 덱만 절반 해상도로 그린 뒤 화면에 얹습니다. 별·태양·
+    // 지형·빌보드는 원해상도 그대로입니다 — 별은 점 광원이라 해상도를
+    // 낮추면 흐려지고 깜빡입니다.
+    //
+    // 프래그먼트 부하도 그 두 층에서 1/4이 됩니다.
+    const composer = createSceneComposer(
+      gl.drawingBufferWidth,
+      gl.drawingBufferHeight,
+      DEFAULT_SOFT_SCALE
+    );
+    composer.setStaggeredCompile?.(true);
+    composerRef.current = composer;
+    // §117·§127 지형 거리 판 — 볼륨 하늘이 이 판으로 구름 행진을 지형에서 멈춥니다(vol.setTerrainDistance).
+    // ⚠ 슬랩 전용이 아닙니다. 꺼지면 빈 판(0km)이 넘어가 하늘 전체가 "지형"으로 칠해져 검어집니다.
+    composer.setTerrainDistance(true);
+
+    // 씬 셰이더 분할 사전 컴파일: 지형·건물·바다·천체 셰이더를 프레임당 1개씩 나누어 링크합니다.
+    const sceneShaderCompiler = createStaggeredShaderCompiler('SkyScene3D');
+    sceneShaderCompiler.enqueueMany([
+      { id: 'ter:lit', label: 'terrain:lit', object: terrainField.litMesh, camera, targetScene: scene, priority: 10 },
+      { id: 'ter:dist', label: 'terrain:dist', object: terrainField.distMesh, camera, targetScene: scene, priority: 11 },
+      { id: 'ter:mesh', label: 'terrain:mesh', object: terrainField.mesh, camera, targetScene: scene, priority: 12 },
+      { id: 'ter:lamp', label: 'terrain:lamp', object: terrainField.lampMesh, camera, targetScene: scene, priority: 13 },
+      { id: 'sea:lit', label: 'sea:lit', object: seaPlane.litMesh, camera, targetScene: scene, priority: 14 },
+      { id: 'sea:dist', label: 'sea:dist', object: seaPlane.distMesh, camera, targetScene: scene, priority: 15 },
+      { id: 'sea:mesh', label: 'sea:mesh', object: seaPlane.mesh, camera, targetScene: scene, priority: 16 },
+      { id: 'bld:lit', label: 'bld:lit', object: buildingField.litMesh, camera, targetScene: scene, priority: 20 },
+      { id: 'bld:dist', label: 'bld:dist', object: buildingField.distMesh, camera, targetScene: scene, priority: 21 },
+      { id: 'bld:mesh', label: 'bld:mesh', object: buildingField.mesh, camera, targetScene: scene, priority: 22 },
+      { id: 'bld:win', label: 'bld:window', object: buildingField.windowMesh, camera, targetScene: scene, priority: 23 },
+      { id: 'bld:lamp3d', label: 'bld:lamp3d', object: buildingField.lampMesh3D, camera, targetScene: scene, priority: 24 },
+      { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
+      { id: 'bld:lampPt', label: 'bld:lampPt', object: buildingField.lampPoints, camera, targetScene: scene, priority: 26 },
+      { id: 'bld:farPt', label: 'bld:farPt', object: buildingField.farLightPoints, camera, targetScene: scene, priority: 27 },
+      { id: 'bld:cityPt', label: 'bld:cityPt', object: buildingField.cityLightPoints, camera, targetScene: scene, priority: 28 },
+    ]);
+
+    // 초기 업데이트
+    updateScene();
+
+  return { renderer, scene, camera, ground, terrainField, buildingField, seaPlane, compassGroup, bandAngles, bandDist, initLat, initLng, initWaterHandle, sun, moon, milkyWay, starField, celPaths, composer, sceneShaderCompiler, gst };
+}
+export type GK1 = GK0 & ReturnType<typeof glStage0>;
