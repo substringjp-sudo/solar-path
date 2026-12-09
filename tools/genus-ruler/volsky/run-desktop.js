@@ -91,6 +91,7 @@ const server = http.createServer((req, res) => {
     r.__samplers = big; results[job.name] = r;
     console.log(job.name, `${((Date.now() - t0) / 1000).toFixed(1)}s`, '큰 프로그램 샘플러', JSON.stringify(big));
   }
+  results.__illum = await p.evaluate(() => (window.__illum ? window.__illum() : null));
   fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(results, null, 1));
   console.log('끝 —', path.resolve(outDir));
   await b.close(); server.close();

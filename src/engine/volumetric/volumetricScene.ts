@@ -105,6 +105,7 @@ import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
 import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
+import { measureIlluminance, sampleIllum, type IlluminanceTable } from './illuminanceProbe';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 import { glCallDelta, glLinkMark } from '../../utils/perf/glCallStats';
 import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
@@ -235,16 +236,6 @@ export { HAZE_SCALE_HEIGHT_KM };
 /** 구름 자기 그림자 반폭(m) — 해 쪽으로 본 구름 앞 공기가 그 구름 그늘에 드는 길이 R/sinθ 의 R(2026-11-18). 층적운·적운 덩어리 반폭 정도. */
 export const CLOUD_OWN_SHADOW_R_M = 1500;
 
-/**
- * 해 고도 → 노출(§127 E2-3, 자 `tools/genus-ruler/genus/RULER-exposure.md`).
- *
- * 해 3° 위: 사진 312장의 맑은 하늘 휘도 중앙값(L 0.187, 사분위 0.112~0.280 — 카메라가 하늘을 약 18% 회색에 놓음)이
- * 되는 노출을 해 고도마다 잰 값(가나자와, 적운 30%, 시선 20°, 해 방위 +10·−80·−170° 의 중앙값, 하늘 화면과 같은
- * 텍스처 → sRGB 부호화 길). 이전 잠정값(해 20° 위 모두 10, 3° 약 27)은 해 50° 에서 L 0.349, 15° 0.326, 8° 0.403,
- * 3° 0.336 으로 사분위 위(너무 밝음)였습니다.
- * 해 3° 아래: 사진 자가 없어 사용자 사진 세 장면의 손 노출(1.1° → 30, −2.7° → 100)을 그대로 둡니다.
- * 밤은 1000 에서 멈춥니다.
- */
 /** 시간대(현지 시각 0~24h)별 도시 조명 감쇠 단일 함수 — 볼륨·지형·건물 공용. */
 export function cityTimeScaleOf(localHour: number): number {
   const h = ((localHour % 24) + 24) % 24;
@@ -257,16 +248,33 @@ export function cityTimeScaleOf(localHour: number): number {
 }
 
 /**
- * 해 고도 기반 연속 물리 대기 조도 근사 노출 (고정 룩업 테이블 제거).
- * 낮(α > 0°): 직사+산란 조도(sin^0.36), 박명(α ≤ 0°): 상층 대기 지수 감쇠(exp(0.62·α)).
- * 실시간 metered 모드에서는 GPU 톤맵 전 HDR 측광(hdrAutoExposure)이 최종 노출을 정밀 보정합니다.
+ * 해 고도 → 기본 노출(2026-12-09, 맞춘 곡선 0.0355·sin^0.36 + 0.0063·e^(0.62α) 를 바꿈).
+ *
+ * 1) 그리는 대기 표에서 잰 수평면 **하늘 확산 조도** E_sky(α)(illuminanceProbe — 다중 산란 포함, 15파장).
+ * 2) 장면 로그 평균 휘도 ≈ E_sky(α) 에 비례: 맥북 하네스(가나자와, 맑음, 시선 20°, 화각 60°)에서 측광 휘도 ÷ E_sky 가
+ *    해 −6°~75° 내내 0.13~0.15(직달 ÷ 확산이 0 → 14 로 바뀌어도) — 시선에 든 하늘 · 그늘진 땅이 하늘빛을 따르기 때문.
+ * 3) 그 휘도를 측광과 **같은** 시각 순응 곡선(hdrAutoExposure)에 넣음 → 측광이 꺼지는 해 −8.5° 아래에서도 이음매 없음.
+ * 맞춤값은 한낮 기준점 하나(NOON_SCENE_LUM) — 해 75° 같은 시선의 측광 휘도 실측.
+ * 측광(metered)은 그대로 화면 내용(구름 · 땅 · 해 쪽 시선)에 맞춰 이 값을 보정합니다.
  */
+/** 그리는 대기 표에서 잰 해 고도별 수평 조도(illuminanceProbe). 장면을 처음 만들 때 채워집니다. */
+let illuminanceTable: IlluminanceTable | null = null;
+export function getIlluminanceTable(): IlluminanceTable | null { return illuminanceTable; }
+/** 해 고도 α(°)의 수평면 조도(직달, 하늘 확산) — 상대 휘도 단위. 표가 없으면 null. */
+export function horizontalIlluminance(sunAltDeg: number): { sun: number; sky: number } | null {
+  const t = illuminanceTable;
+  if (!t) return null;
+  return { sun: sampleIllum(t.sun, t.altMin, t.step, sunAltDeg), sky: sampleIllum(t.sky, t.altMin, t.step, sunAltDeg) };
+}
+/** 한낮 기준점: 해 75°, 맑은 하늘, 시선 20°·화각 60° 의 HDR 측광 로그 평균 휘도(상대 단위, 맥북 하네스 2026-12-09). */
+export const NOON_SCENE_LUM = 0.0146;
+const NOON_REF_ALT = 75;
 export function autoExposure(sunAltDeg: number): number {
-  const a = Math.max(-8, Math.min(90, sunAltDeg));
-  const sinPos = Math.max(0, Math.sin((a * Math.PI) / 180));
-  const dayL = 0.0355 * Math.pow(sinPos, 0.36);
-  const twiL = 0.0063 * Math.exp(0.62 * Math.min(0, a));
-  return Math.max(5.5, Math.min(2500, 0.24 / Math.max(dayL + twiL, 1e-5)));
+  const a = Math.max(-18, Math.min(90, sunAltDeg));
+  const e = horizontalIlluminance(a), e0 = horizontalIlluminance(NOON_REF_ALT);
+  // 표가 없을 때(조도 셰이더 실패 — 대기 효과도 같은 함수라 사실상 없음)는 한낮 값.
+  if (!e || !e0 || !(e0.sky > 0)) return hdrAutoExposure(NOON_SCENE_LUM);
+  return hdrAutoExposure(NOON_SCENE_LUM * e.sky / e0.sky);
 }
 
 export function presetToInput(p: VolumetricPreset): VolumetricSceneInput {
@@ -2071,6 +2079,12 @@ const ckpt = (label: string) => {
   }
   Object.assign(aerial, atmosTextures);
   Object.assign(clouds, atmosTextures);
+  // 노출 근사식(autoExposure)이 쓸 해 고도별 수평 조도 — 그리는 대기 표와 같은 함수로 한 번 잽니다.
+  {
+    const tab = measureIlluminance(renderer, (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms);
+    if (tab) illuminanceTable = tab;
+    else console.warn('[volumetric] 조도 표가 없어 이전 표(또는 대체 근사)로 노출을 정합니다');
+  }
 
   // 표시 곡선(§125): 사진 밝기비 자에서 AgX 1/4 · ACES 2/4 · Neutral 2/4, 노을 '가장 붉은 곳의 색'에서
   // AgX 3/4 · ACES 3/4 · Neutral 1/4 → ACES. AgX 는 햇빛 받은 구름을 하늘의 4.2배 → 2.4배로 눌렀습니다.
@@ -2450,9 +2464,12 @@ const ckpt = (label: string) => {
    * 달빛 노출. 렌더는 달 방향에서 햇빛 세기 그대로 빛을 계산하므로 실제 휘도는 그 × moonGain. 눈이 밤에 맞춰진 노출 = 낮 노출 ÷ 보름 세기 × MOON_DIM
    * 이라 화면에 곱할 값은 낮 노출 × MOON_DIM × (moonGain / 보름 세기)^½.
    * 1차 하네스: 1/64·위상 그대로면 보름도 거의 검고 반달(보름의 1/10)은 완전히 검었음 → 보름 −3 단(1/8), 위상은 제곱근(눈이 위상에도 적응; 반달 ≈ −1.7 단 더).
+   * 2026-12-09: 낮 노출(autoExposure)을 맞춘 곡선에서 대기 표 조도 + 측광 순응 곡선으로 바꾸며 낮 기준이 측광 수준으로 올라감
+   * (해 45° 6.38 → 17.1, ×2.68 — 이전 곡선은 측광이 늘 ×1.8~4.3 으로 끌어올리던 값). 밤 화면을 그대로 두려고 0.13 ÷ 2.68.
+   * 같은 −3 단 판단을 실제 낮 노출 기준으로 다시 적은 것(−4.4 단)일 뿐 밤 노출 값은 같습니다.
    */
   const MOON_FULL = 2.5e-6;
-  const MOON_DIM = 0.13;
+  const MOON_DIM = 0.0485;
   const moonExposureOf = (mAlt: number, mGain: number, cityA: number) => {
     if (mGain <= 0) return 0;
     const La = MOONLIT_CLOUD_CD * (mGain / MOON_FULL) + cityA;
@@ -3806,6 +3823,7 @@ const ckpt = (label: string) => {
         if (hdrLum != null && exposureMeter.takeFresh()) {
           const tableExp = Math.max(1e-4, baseExposureFor(lastSunAltForLight, lastInput!));
           const physExp = hdrAutoExposure(hdrLum);
+          volumetricStats.hdrLum = hdrLum;
           const ratio = Math.max(0.12, Math.min(8.0, physExp / tableExp));
           const wt = Math.max(0, Math.min(1, (lastTrueSunAlt + 8.5) / 4.0));
           const w = wt * wt * (3 - 2 * wt);

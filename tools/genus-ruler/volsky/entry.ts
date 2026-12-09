@@ -8,8 +8,9 @@
 import { decodeGrayPng, type NightLights } from '../../../src/utils/buildings/cityLightMap';
 import { DataTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderer, type Texture } from 'three';
 import { PrecomputedTexturesLoader } from '@takram/three-atmosphere';
-import { autoExposure, createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
+import { autoExposure, createVolumetricScene, getIlluminanceTable, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
 import { sunPosition } from '../../../src/utils/astronomy/solarPosition';
+import { volumetricStats } from '../../../src/utils/perf/volumetricGovernor';
 import { applyNoiseSeed, checkGrainMaterial, grainBaseOptions, restoreGrainState, runGrain, type GrainJob } from '../grain/capture';
 
 type Job = {
@@ -125,6 +126,10 @@ const show = (tex: Texture, mode: number) => {
     (window as unknown as Record<string, unknown>).__spectral = vol.spectral;
     (window as unknown as Record<string, unknown>).__atmosMs = performance.now() - t0;
     (window as unknown as Record<string, unknown>).__vol = vol;
+    (window as unknown as Record<string, unknown>).__illum = () => {
+      const tb = getIlluminanceTable();
+      return tb ? { altMin: tb.altMin, step: tb.step, sun: Array.from(tb.sun), sky: Array.from(tb.sky) } : null;
+    };
     // 진단: 구름·그림자 패스 균일변수 중 NaN·무한대가 든 것의 이름.
     (window as unknown as Record<string, unknown>).__badUniforms = () => {
       const bad: string[] = [];
@@ -246,7 +251,8 @@ const show = (tex: Texture, mode: number) => {
       const warmMs = frames > 1 ? (performance.now() - ts) / (frames - 1) : firstMs;
       const ms = (firstMs + (frames > 1 ? warmMs * (frames - 1) : 0)) / frames;
       const out: Record<string, unknown> = { ms, firstMs, warmMs, scene: vol.lastScene(), weatherMs: vol.weatherMs(), flowInfo: vol.flowInfo(), waveInfo: vol.waveInfo(), farInfo: vol.farInfo(), airShade: vol.airShade(), city: vol.cityInfo(), physics: vol.physicsInfo(), glError: g.getError(),
-        bad: ((window as unknown as Record<string, unknown>).__badUniforms as () => string[])() };
+        bad: ((window as unknown as Record<string, unknown>).__badUniforms as () => string[])(),
+        meter: { hdrLum: volumetricStats.hdrLum, meterGain: volumetricStats.meterGain } };
       // §139 진단: fetch 레인 균일변수(구름·그림자 패스)
       {
         const c = vol.debug.clouds as unknown as { cloudsPass: { currentMaterial: { uniforms: Record<string, { value: unknown }> } }; shadowPass: { currentMaterial: { uniforms: Record<string, { value: unknown }> } } };
