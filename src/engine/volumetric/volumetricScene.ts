@@ -2117,6 +2117,30 @@ const ckpt = (label: string) => {
   ckpt('합성기:구름·대기 패스 추가 뒤');
   const tonePass = new EffectPass(camera, toneMapping);
   composer.addPass(tonePass);
+  // 진단: 시작 직후 볼륨 프레임 처음 10개에서 패스마다 제출 시간과 GPU 완료 대기(1픽셀 읽기로 동기)를 잰다.
+  // 측정하는 프레임은 평소보다 느려질 수 있다(패스마다 GPU 를 기다림). 10프레임 뒤 자동으로 꺼진다.
+  const volDiag = { on: true, frames: 0, acc: {} as Record<string, number> };
+  {
+    const diagBuf = new Uint8Array(4);
+    const wrapSync = (obj: any, name: string, label: string) => {
+      const orig = obj?.[name];
+      if (typeof orig !== 'function') return;
+      obj[name] = function (...a: any[]) {
+        if (!volDiag.on) return orig.apply(this, a);
+        const t0 = performance.now();
+        const r = orig.apply(this, a);
+        const t1 = performance.now();
+        try { const g = renderer.getContext() as WebGL2RenderingContext; g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, diagBuf); } catch { /* 무시 */ }
+        const t2 = performance.now();
+        volDiag.acc[`${label}:제출`] = (volDiag.acc[`${label}:제출`] ?? 0) + (t1 - t0);
+        volDiag.acc[`${label}:GPU대기`] = (volDiag.acc[`${label}:GPU대기`] ?? 0) + (t2 - t1);
+        return r;
+      };
+    };
+    (composer as any).passes.forEach((p: any, i: number) => wrapSync(p, 'render', `패스${i}(${p.constructor?.name ?? '?'})`));
+    wrapSync((clouds as any).shadowPass, 'render', '구름그림자');
+    wrapSync((clouds as any).cloudsPass, 'render', '구름본체');
+  }
   ckpt('합성기:톤맵 패스 뒤');
   composer.setSize(width, height);
   ckpt('합성기 뒤');
@@ -3829,8 +3853,10 @@ const ckpt = (label: string) => {
           return lastVolOutTex;
         }
       }
+      const dgT0 = performance.now();
       stepSunBake();
       stepSunSpot(dt);
+      if (volDiag.on) volDiag.acc['해굽기·해점'] = performance.now() - dgT0;
       const meterActive =
         exposureMode === 'metered' &&
         lastInput &&
@@ -3839,7 +3865,9 @@ const ckpt = (label: string) => {
         renderedFrames >= 2;
       if (meterActive) {
         // 직전 프레임에 구워 둔 16×16 톤맵 전 순수 HDR 로그 휘도(L_hdr)를 읽어, 단일 물리 시각 순응 곡선(hdrAutoExposure)으로 노출을 직접 결정합니다.
+        const dgR0 = performance.now();
         exposureMeter.readPending(renderer);
+        if (volDiag.on) volDiag.acc['측광읽기'] = performance.now() - dgR0;
         const hdrLum = exposureMeter.lastLum();
         if (hdrLum != null && exposureMeter.takeFresh()) {
           const tableExp = Math.max(1e-4, baseExposureFor(lastSunAltForLight, lastInput!));
@@ -3866,6 +3894,13 @@ const ckpt = (label: string) => {
       const hdrTex = (composer.outputBuffer as unknown as { texture: Texture }).texture;
       lastVolOutTex = outTex;
       renderedFrames++;
+      if (volDiag.on) {
+        const o: Record<string, number> = { 프레임: renderedFrames };
+        for (const k of Object.keys(volDiag.acc)) o[k] = Math.round(volDiag.acc[k]);
+        perfMark('볼륨패스GPU', o);
+        volDiag.acc = {};
+        if (++volDiag.frames >= 10) volDiag.on = false;
+      }
       if (meterActive) {
         exposureMeter.capture(renderer, hdrTex, isInteracting ? 2 : undefined);
       }
