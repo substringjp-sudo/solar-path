@@ -36,7 +36,7 @@
    |---|---|---|
    | `SkyScene3D` (컴포넌트) | 4,990 | `useRef` 243 · `useEffect` 43 · 훅 329 · 중첩 깊이 42 |
    | `createVolumetricScene` | ~~2,860~~ → 426(단계 함수 4개 + Core + Shared, 2026-12-09 분해) | 최상위 `let` 89 · `const` 138 · 반환 객체 51멤버 |
-   | `SunCamera` | 2,788 | `useState` 67 · `useMemo` 37 · 훅 211 |
+   | `SunCamera` | ~~2,788~~ → 훅 본문을 단계 훅 9개로 분해(2026-12-09), 본체 839줄(JSX 포함) | `useState` 67 · `useMemo` 37 · 훅 211 |
    | `SkyScreen` | 2,217 | `useState` 46 · 훅 181 |
    | `createSceneComposer` | 1,100 | `let` 33 · 반환 객체 37멤버 |
    | `useCelestialApp` | 767 | 반환 객체 67멤버(포털 잔재 포함, ③) |
