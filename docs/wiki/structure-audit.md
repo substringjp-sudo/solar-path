@@ -77,6 +77,20 @@
 - 결과: `tsc` 0 오류 · `npm run verify --bundle` 13/13 · Android 번들 **12.62 → 11.78 MB**(−0.84 MB).
 - 남은 것: `i18n.ts` 의 계정 · 신고 문구와 `SettingsModal.styles.ts` 의 계정 스타일(쓰이지 않음, 그대로 둠), `useCelestialApp` 반환 멤버 수 줄이기, 스토어 `persist` 의 옛 키(`hiddenPhotoIds` 등)는 이전 설치에 남아 있어도 해가 없음.
 
+## 기준값 — 폰 시작 시간(2026-12-09, 빌드 1.0.0 (42) = `ec44531`, Adreno 840, 개발 패널 "로딩 로그 복사")
+| 구간 | 첫 실행(셰이더 miss 4) | 두 번째 실행(miss 0) |
+|---|---|---|
+| JS 번들 시작 → 첫 마운트 | 0.19 s → 0.26 s | 0.18 s → 0.27 s |
+| GL 컨텍스트 받음 | 0.37 s | 0.68 s |
+| 장면 생성(`하늘:장면생성`) | 1.29 s | 1.22 s |
+| 시작 로딩 완료(startupDone) | 13.29 s | **6.09 s** |
+| 첫 화면 노출(스플래시 끝) | 13.64 s | **6.27 s** |
+| 셰이더 링크 대기 합 | 7.59 s(miss 4 = 6.9 s, 최대 5.2 s) | 0.54 s(hit 65 = 95 ms) |
+- 셰이더 캐시는 소스 해시로 찾으므로 **셰이더를 고친 빌드는 첫 실행에 miss 비용(약 7 s)을 한 번 낸다**(이번엔 구름 패스 211 KB 5.2 s · 142 KB 둘 0.8 s씩). 설치 뒤 두 번째 실행부터 기준값.
+- 두 번째 실행의 남은 시간(startupDone 6.1 s): `하늘:프리워밍` 3.97 s(4 fps, 최대 1.86 s 멈춤) · 합성기(`EffectComposer`) 만들기 0.73 s(JS 계산, GL 대기 3 ms) · 대기 표 복원 0.27 s · 첫 볼륨 프레임 0.76 s · 첫 `파동장` 네이티브 0.84 s(보통 20 ms).
+- **번들 평가는 시작 시간의 병목이 아님**: JS 번들 시작 0.18 s · 첫 마운트 0.27 s. `inlineRequires` · 아이콘 묶음은 번들 크기 · 다운로드에는 도움이 되나 시작 시간은 많아야 0.1 s 안팎 → 우선순위를 뒤로.
+- 의문(원인 미확인): ① 첫 화면 뒤 +9.35 s 에 `파동장` 네이티브 2.84 s · JS 2.75 s 멈춤(진행 중 표식 없음) ② `파동장` 네이티브 계산이 16~20 s 에 약 0.3 s 간격으로 되풀이(1회 7~30 ms, 가끔 JS 0.4~0.7 s 멈춤) — 의도된 갱신인지 불필요한 재굽기인지 확인 필요 ③ 시작 직후 볼륨 프레임 0.44~0.76 s.
+
 ## 다시 돌리기
 `node tools/audit/graph.js`(고아 · 순환 · 팬인/아웃 · 레이어) · `ast.js`(긴 함수 · 중복 본문 · 미사용 export · 값 순환 — `unused.json` 을 만듦) · `dead.js`(진짜 죽은 export, `ast.js` 뒤에) · `misc.js`(고아 후보 참조 · 헬퍼 중복 · 미사용 의존성 · 큰 추적 파일) · `hygiene.js`(`any` · 로그 · 스토어 구독) · `giants.js`(거대 함수 내부) · `who.js`(진입점별 도달 모듈 · `graph.js` 뒤에) · `bundle-size.js`(번들 소스맵 귀속 — 먼저 `npx expo export:embed --platform android --dev false --entry-file index.js --bundle-output "$AUDIT_OUT/bundle.js" --sourcemap-output "$AUDIT_OUT/bundle.map" --bundle-encoding utf8 --assets-dest "$AUDIT_OUT/assets"`). 산출물 폴더는 `AUDIT_OUT`(기본: 임시 폴더 `solar-audit`). 모두 읽기 전용.
 
