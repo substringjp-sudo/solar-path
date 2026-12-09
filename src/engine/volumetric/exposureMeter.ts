@@ -357,7 +357,12 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
     },
     gpuDecay(renderer, k) { if (gpuOn) runStep(renderer, 1, { k }); },
     gpuReset(renderer) { if (gpuOn) { runStep(renderer, 2); drawn = false; stepsSinceMirror = 0; } },
-    gpuMirrorDue(steps = 8) { const now = Date.now(); return gpuOn && stepsSinceMirror >= steps && now >= mirrorHold && now - lastMirrorAt >= MIRROR_MIN_MS; },
+    gpuMirrorDue(steps = 8) {
+      if (!gpuOn || stepsSinceMirror < steps) return false;
+      if (!adaptiveRead) return true;   // 하네스: 시계에 기대지 않고 프레임 수로만(그림 · 통계가 매번 같게)
+      const now = Date.now();
+      return now >= mirrorHold && now - lastMirrorAt >= MIRROR_MIN_MS;
+    },
     gpuMirror(renderer) {
       if (!gpuOn || !packMat || !packRt) return null;
       packMat.uniforms.tGain.value = gainRts[cur].texture;
@@ -368,7 +373,7 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
       const cost = Date.now() - t0;
       stepsSinceMirror = 0; lastMirrorAt = Date.now();
       // 거울 읽기는 GPU 가 밀려 있으면 그만큼 JS 를 세웁니다(폰 실측 200 ms) — 느리면 훨씬 오래 미룹니다.
-      mirrorHold = cost > SLOW_READ_MS ? t0 + cost + Math.min(8000, cost * 12) : 0;
+      mirrorHold = adaptiveRead && cost > SLOW_READ_MS ? t0 + cost + Math.min(8000, cost * 12) : 0;
       return unpackMeterMirror(b);
     },
   };
