@@ -26,7 +26,7 @@ import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared'
 import type { GK2 } from './skyScene3DGlFrame';
 
 export function glStage2(k: GK2) {
-  const { locationRef, getLightEst, terrainFieldRef, layersRef, skySettingsRef, nightLightsRef, zoomProgressRef, exposureScaleRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, lastAppliedExposureScaleRef, volRef, sunRef, groundRef, buildingFieldRef, seaPlaneRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, volPrewarmBakeKeyRef, cameraAzRef, cameraElevRef, camera, metarsRef, volBusyRef, volFailedRef, renderer, gl, volGovRef, volQualityRef, clearVolBakeDebounce, volKeyRef, volHasSceneRef, volPendingRef, volSizeRef, volSettleRef, requestRender, prewarmedDayKeyRef, prewarmCancelRef, isActiveRef, isSlidingRef, lastInteractionEndPerfRef } = k;
+  const { locationRef, getLightEst, terrainFieldRef, layersRef, skySettingsRef, nightLightsRef, zoomProgressRef, exposureScaleRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, lastAppliedExposureScaleRef, volRef, sunRef, groundRef, buildingFieldRef, seaPlaneRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, volPrewarmBakeKeyRef, cameraAzRef, cameraElevRef, camera, metarsRef, volBusyRef, volFailedRef, renderer, gl, volGovRef, volQualityRef, clearVolBakeDebounce, volKeyRef, volHasSceneRef, volPendingRef, volSizeRef, volSettleRef, requestRender, prewarmedDayKeyRef, prewarmCancelRef, isActiveRef, isSlidingRef, lastInteractionEndPerfRef, volInteractingRef } = k;
 
 
     const syncTuningAndCityLightUniforms = () => {
@@ -229,7 +229,7 @@ export function glStage2(k: GK2) {
         !isActiveRef.current ||
         !glVisibleForProgress(zoomProgressRef.current) ||
         useCelestialStore.getState().isGestureBlocked ||
-        volPendingRef.current;
+        (volInteractingRef.current && !isSlidingRef.current) || volPendingRef.current;
       const focusBucketNow = () => Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000;
       const buildBucketInput = (bMs: number) => {
         const bDate = new Date(bMs);

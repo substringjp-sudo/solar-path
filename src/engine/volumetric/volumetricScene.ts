@@ -328,9 +328,9 @@ export async function createVolumetricScene(
       if (vst.staggeredVolCompile && vst.lastVolOutTex) {
         const targets = collectVolPassTargets();
         const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
-        if (pending.length > 1) {
-          precompileVolStep(1);
-          return vst.lastVolOutTex;
+        if (pending.length > 0) {
+          const stepRes = precompileVolStep(1);
+          if (stepRes.compiled > 0) return vst.lastVolOutTex;
         }
       }
       const dgT0 = performance.now();
@@ -349,8 +349,8 @@ export async function createVolumetricScene(
         const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
         const wt = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 8.5) / 4.0));
         const stepped = exposureMeter.gpuStep(renderer, { tableExp, w: wt * wt * (3 - 2 * wt), dt: Math.max(dt, 0.08), tau: vst.isInteracting ? 0.16 : 0.45 });
-        // 화면 표시(개발 패널)·해 원반 밝기용 거울: 드물게만 4바이트 읽기(느린 기기에서는 adaptive 로 더 드물게).
-        if (stepped && vst.renderedFrames >= 120 && exposureMeter.gpuMirrorDue(vst.isInteracting ? 16 : 8)) {
+        // 화면 표시(개발 패널)·해 원반 밝기용 거울: 조작 중에는 건너뛰고 손을 뗀 뒤 4바이트 읽기.
+        if (stepped && !vst.isInteracting && vst.renderedFrames >= 120 && exposureMeter.gpuMirrorDue(8)) {
           const m = exposureMeter.gpuMirror(renderer);
           if (m) {
             vst.meterGain = m.gain;
@@ -383,7 +383,7 @@ export async function createVolumetricScene(
           vst.last = { sunAltDeg: vst.lastSunAltForLight, exposure };
         }
       }
-      if ((vst.samplerProbeN++ & 127) === 0) probeSamplers();
+      if (!vst.isInteracting && (vst.samplerProbeN++ & 127) === 0) probeSamplers();
       (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = 1 / Math.max(0.05, clouds.resolutionScale);
       const prevAutoClear = renderer.autoClear;
       tonePass.renderToScreen = false; setCloudAlphaOut(true); composer.render(dt);

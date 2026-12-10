@@ -8,13 +8,32 @@ import * as THREE from 'three';
 import { VOLUMETRIC_SKY_ENABLED } from '../../engine/scene/SkyScene3DHelpers';
 import { type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
 
-export const loadVolumetric = (): typeof import('../../engine/volumetric/volumetricScene') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:volumetricScene', () => require('../../engine/volumetric/volumetricScene')) : null);
-export const loadLiveScene = (): typeof import('../../engine/volumetric/liveScene') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:liveScene', () => require('../../engine/volumetric/liveScene')) : null);
+let cachedVolumetric: typeof import('../../engine/volumetric/volumetricScene') | null | undefined;
+let cachedLiveScene: typeof import('../../engine/volumetric/liveScene') | null | undefined;
+let cachedSceneKey: typeof import('../../engine/volumetric/sceneKey') | null | undefined;
+
+export const loadVolumetric = (): typeof import('../../engine/volumetric/volumetricScene') | null => {
+  if (!VOLUMETRIC_SKY_ENABLED) return null;
+  if (cachedVolumetric === undefined) {
+    cachedVolumetric = perfSpan('모듈로드:volumetricScene', () => require('../../engine/volumetric/volumetricScene'));
+  }
+  return cachedVolumetric ?? null;
+};
+export const loadLiveScene = (): typeof import('../../engine/volumetric/liveScene') | null => {
+  if (!VOLUMETRIC_SKY_ENABLED) return null;
+  if (cachedLiveScene === undefined) {
+    cachedLiveScene = perfSpan('모듈로드:liveScene', () => require('../../engine/volumetric/liveScene'));
+  }
+  return cachedLiveScene ?? null;
+};
 // §165 장면 캐시 키(순수 모듈) — liveScene 과 같은 이유로 게을리 불러옵니다.
-export const loadSceneKey = (): typeof import('../../engine/volumetric/sceneKey') | null =>
-  (VOLUMETRIC_SKY_ENABLED ? perfSpan('모듈로드:sceneKey', () => require('../../engine/volumetric/sceneKey')) : null);
+export const loadSceneKey = (): typeof import('../../engine/volumetric/sceneKey') | null => {
+  if (!VOLUMETRIC_SKY_ENABLED) return null;
+  if (cachedSceneKey === undefined) {
+    cachedSceneKey = perfSpan('모듈로드:sceneKey', () => require('../../engine/volumetric/sceneKey'));
+  }
+  return cachedSceneKey ?? null;
+};
 
 /** 박명광선의 기준점. 렌더 루프에서 매 프레임 다시 채웁니다. */
 export const sunDirRayVec = new THREE.Vector3();
