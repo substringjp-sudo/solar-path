@@ -73,6 +73,40 @@ const withRemoveUnusedPermissions = (config) => {
   });
 };
 
+/** prebuild 시에도 지도 앱 공유 수신(ACTION_SEND text/plain · geo:) 인텐트 필터 유지 */
+const withMapShareIntent = (config) => {
+  return withAndroidManifest(config, (config) => {
+    const app = config.modResults.manifest.application?.[0];
+    const mainAct = app?.activity?.find((a) => a.$?.['android:name'] === '.MainActivity');
+    if (!mainAct) return config;
+    mainAct['intent-filter'] = mainAct['intent-filter'] || [];
+    const hasSend = mainAct['intent-filter'].some((f) =>
+      f.action?.some((a) => a.$?.['android:name'] === 'android.intent.action.SEND')
+    );
+    if (!hasSend) {
+      mainAct['intent-filter'].push({
+        action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
+        category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+        data: [{ $: { 'android:mimeType': 'text/plain' } }],
+      });
+    }
+    const hasGeo = mainAct['intent-filter'].some((f) =>
+      f.data?.some((d) => d.$?.['android:scheme'] === 'geo')
+    );
+    if (!hasGeo) {
+      mainAct['intent-filter'].push({
+        action: [{ $: { 'android:name': 'android.intent.action.VIEW' } }],
+        category: [
+          { $: { 'android:name': 'android.intent.category.DEFAULT' } },
+          { $: { 'android:name': 'android.intent.category.BROWSABLE' } },
+        ],
+        data: [{ $: { 'android:scheme': 'geo' } }],
+      });
+    }
+    return config;
+  });
+};
+
 module.exports = {
   expo: {
     name: "BeforeGlow",
@@ -138,6 +172,7 @@ module.exports = {
     plugins: [
       withKotlinJvmTargetFix,
       withRemoveUnusedPermissions,
+      withMapShareIntent,
       "expo-splash-screen",
       "@react-native-community/datetimepicker",
       [

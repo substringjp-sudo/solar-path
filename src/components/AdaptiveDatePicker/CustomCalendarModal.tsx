@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Modal, Text, View, ScrollView } from 'react-native';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, X } from '../ui/icons';
 import { PressScale, PrimaryButton } from '../ui';
+import { PastWeatherBadge } from './PastWeatherBadge';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
 import { DATA_START_MS, MS_HOUR, TIER_LEAD_HOURS } from '../../utils/time/timeBar';
@@ -130,9 +131,7 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
     setViewMonth(nextM);
   };
 
-  const changeYear = (delta: number) => {
-    setViewYear((y) => y + delta);
-  };
+  const changeYear = (delta: number) => setViewYear((y) => y + delta);
 
   const goToday = () => {
     const t = new Date();
@@ -146,13 +145,11 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
     onClose();
   };
 
-  const isToday = (y: number, m: number, d: number) => {
-    return y === now.getFullYear() && m === now.getMonth() && d === now.getDate();
-  };
+  const isToday = (y: number, m: number, d: number) =>
+    y === now.getFullYear() && m === now.getMonth() && d === now.getDate();
 
-  const isSelected = (y: number, m: number, d: number) => {
-    return y === selected.getFullYear() && m === selected.getMonth() && d === selected.getDate();
-  };
+  const isSelected = (y: number, m: number, d: number) =>
+    y === selected.getFullYear() && m === selected.getMonth() && d === selected.getDate();
 
   const tierColors: Record<CalendarTier, string> = {
     high: '#10B981',     // 초록: 고정밀 예보 (~3일)
@@ -331,11 +328,14 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
           <View style={styles.infoCard}>
             <View style={styles.infoHeaderRow}>
               <Text style={styles.infoDateText}>{selectedDateStr}</Text>
-              <View style={[styles.tierBadge, { backgroundColor: color.fill, borderColor: tierColors[selectedTier] }]}>
-                <View style={[styles.tierBadgeDot, { backgroundColor: tierColors[selectedTier] }]} />
-                <Text style={[styles.tierBadgeText, { color: tierColors[selectedTier] }]}>
-                  {tierLabels[selectedTier].name}
-                </Text>
+              <View style={styles.infoBadgeGroup}>
+                <PastWeatherBadge visible={visible} isPast={selectedTier === 'past'} selected={selected} nowMs={nowMs} />
+                <View style={[styles.tierBadge, { backgroundColor: color.fill, borderColor: tierColors[selectedTier] }]}>
+                  <View style={[styles.tierBadgeDot, { backgroundColor: tierColors[selectedTier] }]} />
+                  <Text style={[styles.tierBadgeText, { color: tierColors[selectedTier] }]}>
+                    {tierLabels[selectedTier].name}
+                  </Text>
+                </View>
               </View>
             </View>
             <Text style={styles.infoDescText} numberOfLines={2}>
@@ -516,6 +516,13 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
+  },
+  infoBadgeGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 1,
   },
   infoDateText: {
     fontSize: 13,

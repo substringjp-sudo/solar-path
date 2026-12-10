@@ -27,6 +27,7 @@ export { default as Clock } from 'lucide-react-native/dist/esm/icons/clock.js';
 export { default as Cloud } from 'lucide-react-native/dist/esm/icons/cloud.js';
 export { default as CloudAlert } from 'lucide-react-native/dist/esm/icons/cloud-alert.js';
 export { default as CloudFog } from 'lucide-react-native/dist/esm/icons/cloud-fog.js';
+export { default as CloudLightning } from 'lucide-react-native/dist/esm/icons/cloud-lightning.js';
 export { default as CloudOff } from 'lucide-react-native/dist/esm/icons/cloud-off.js';
 export { default as CloudRain } from 'lucide-react-native/dist/esm/icons/cloud-rain.js';
 export { default as CloudSun } from 'lucide-react-native/dist/esm/icons/cloud-sun.js';

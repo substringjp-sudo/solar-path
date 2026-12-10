@@ -15,6 +15,7 @@ import { Onboarding } from './components/Onboarding/Onboarding';
 import { PermissionRequestView } from './components/PermissionRequestView';
 import { useCelestialStore } from './store/useCelestialStore';
 import { parseTeleportUrl } from './utils/navigation/teleport';
+import { isSharedPlaceUrl, resolveSharedPlaceLocation } from './utils/navigation/sharedPlace';
 import { t, L3 } from './utils/ui/i18n';
 import { loadingStageLabel } from './utils/perf/loadingProgress';
 import { useAppLoadingProgress } from './hooks/useAppLoadingProgress';
@@ -253,32 +254,30 @@ function AppContent() {
       const url = event.url;
       if (!url) return;
 
-      if (url.toLowerCase().includes('camera')) {
+      if (url.toLowerCase().includes('beforeglow://camera')) {
         setSunCameraVisible(true);
         return;
       }
 
+      const closeAllToSky = () => {
+        setMapVisible(false); setSavedListVisible(false); setShowDatePicker(false); setSettingsVisible(false); setSunCameraVisible(false); setActiveTab('sky');
+      };
+
       const teleportData = parseTeleportUrl(url, currentTimeRef.current);
       if (teleportData) {
-        if (__DEV__) console.log('[DeepLink] Teleport received:', teleportData);
-        // 열려있는 모달들을 모두 닫고 3D 씬 탭으로 즉시 워프
-        setMapVisible(false);
-        setSavedListVisible(false);
-        setShowDatePicker(false);
-        setSettingsVisible(false);
-        setSunCameraVisible(false);
-        setActiveTab('sky');
+        closeAllToSky();
+        if (teleportData.location) setLocation(teleportData.location);
+        if (teleportData.time) handleTimeChange(teleportData.time);
+        if (teleportData.camera) setTeleportTarget(teleportData.camera);
+        return;
+      }
 
-        if (teleportData.location) {
-          setLocation(teleportData.location);
-        }
-        if (teleportData.time) {
-          // 링크에 담긴 시각도 사용자가 고른 시각입니다 — 붙들어서 시계가 덮지 않게(utils/liveClock.ts).
-          handleTimeChange(teleportData.time);
-        }
-        if (teleportData.camera) {
-          setTeleportTarget(teleportData.camera);
-        }
+      if (isSharedPlaceUrl(url)) {
+        resolveSharedPlaceLocation(url).then((resolved) => {
+          if (!resolved) return;
+          closeAllToSky();
+          setLocation(resolved.location);
+        }).catch(() => {});
       }
     };
 

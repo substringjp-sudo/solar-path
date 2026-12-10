@@ -201,17 +201,12 @@ export function useSkyForecast(c: C7) {
     bg: panelC.bg, card: panelC.panel, glass: panelC.panel, text: panelC.text, subText: panelC.textDim, mute: panelC.textMute,
     border: panelC.border, accent: panelC.accent, overlay: panelC.overlay, scheme: panelScheme,
   }), [panelC, panelScheme]);
-  // "지금" 으로: 시간을 지금으로 돌리고(시뮬레이션은 실시간, 샌드박스는 지금에 고정), 자리도 내 위치로.
+  // "지금" 으로: 시간을 지금으로 돌립니다(시뮬레이션은 실시간, 샌드박스는 지금에 고정). 위치는 좌측 하단 버튼이 담당합니다.
   const goNow = () => {
     if (expertMode) {
       useCelestialStore.getState().pinTime(new Date());
     } else {
       setTimeMachineEnabled?.(false);
-    }
-    if (homeCoords && distanceM(homeCoords, { latitude, longitude }) > 20) {
-      glide.cancel();
-      sceneRef.current?.setEyeLocation?.(homeCoords.latitude, homeCoords.longitude);
-      setSpot(homeCoords);
     }
   };
 
