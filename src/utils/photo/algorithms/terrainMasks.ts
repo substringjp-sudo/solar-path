@@ -23,6 +23,7 @@ import {
 } from '../arVision';
 
 import { smoothstep } from '../../math';
+import { computeThinLensCoc, focalLengthFromIntrinsics, FULL_FRAME_35MM, type SensorSpec } from './lensOpticsModel';
 
 const D2R = Math.PI / 180;
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
@@ -596,8 +597,10 @@ export interface ScheimpflugOptions {
   tiltYawDeg?: number;
   /** 가상 조리개 F값(예: 1.4, 2.8, 5.6). 작을수록 보케가 강해짐. */
   apertureF?: number;
-  /** 35mm 환산 초점거리(mm). 기본 50. */
+  /** 35mm 환산 초점거리(mm). 생략 시 intrinsics·센서에서 자동 산출. */
   focal35mm?: number;
+  /** 센서 크기. 기본 35mm 풀프레임(36 × 24 mm). */
+  sensor?: SensorSpec;
   /** 최대 착란원 반경 상한(정규화 화면 폭 비율). 기본 0.035. */
   maxCocNorm?: number;
 }
@@ -614,23 +617,18 @@ export function computeScheimpflugCocGrid(
   intrinsics: Intrinsics,
   opts: ScheimpflugOptions,
 ): Float32Array {
+  const sensor = opts.sensor ?? FULL_FRAME_35MM;
   const focusD = Math.max(1, opts.focusDistM);
   const tp = (opts.tiltPitchDeg ?? 0) * D2R;
   const ty = (opts.tiltYawDeg ?? 0) * D2R;
   const fNum = Math.max(0.95, opts.apertureF ?? 2.0);
-  const focalM = Math.max(0.012, (opts.focal35mm ?? 50) / 1000);
+  const derivedFocal = focalLengthFromIntrinsics(intrinsics, sensor);
+  const focalMm = opts.focal35mm != null ? opts.focal35mm : derivedFocal.focalMm;
   const maxCoc = clamp(opts.maxCocNorm ?? 0.035, 0.002, 0.12);
 
-  // 카메라 좌표계(x=우, y=상, z=전방)에서 기울어진 초점 평면 법선
-  const nx = Math.sin(ty) * Math.cos(tp);
-  const ny = Math.sin(tp);
-  const nz = Math.cos(ty) * Math.cos(tp);
-  // 초점 평면은 (0, 0, focusD)를 통과 → n · P = nz * focusD
-  const planeD = nz * focusD;
-
-  // 35mm 풀프레임 센서 폭 0.036m 기준 정규화 착란원 스케일
-  const sensorWidthM = 0.036;
-  const cocScale = (focalM * focalM) / (fNum * sensorWidthM);
+  const VISUAL_COC_GAIN = 220;
+  const infModel = computeThinLensCoc({ focalMm, apertureF: fNum, sensor, focusDistM: focusD, subjectDistM: Number.POSITIVE_INFINITY });
+  const infCoc = clamp(infModel.signedCocNorm * VISUAL_COC_GAIN * 0.55, -maxCoc, maxCoc);
 
   const basis = cameraBasis(attitude);
   const out = new Float32Array(gridW * gridH);
@@ -642,9 +640,7 @@ export function computeScheimpflugCocGrid(
       const idx = y * gridW + x;
       const distM = depthGridM[idx];
       if (!Number.isFinite(distM) || distM <= 0) {
-        // 무한원(하늘): focusD 대비 무한대 편차로 계산
-        const infCoc = (cocScale / focusD) * 120;
-        out[idx] = clamp(infCoc, -maxCoc, maxCoc);
+        out[idx] = infCoc;
         continue;
       }
 
@@ -672,11 +668,8 @@ export function computeScheimpflugCocGrid(
       const dofHalfBand = 0.12 + 0.035 * fNum;
       const dofAtten = smoothstep(dofHalfBand * 0.45, dofHalfBand * 1.45, logDiff);
 
-      // 박막 렌즈 거리 편차: (zDist - effFocusD) / (zDist * effFocusD)
-      const signedErr = zDist - effFocusD;
-      const relErr = (signedErr / Math.max(1, zDist * effFocusD)) * dofAtten;
-      const coc = relErr * cocScale * 220;
-      out[idx] = clamp(coc, -maxCoc, maxCoc);
+      const cellCoc = computeThinLensCoc({ focalMm, apertureF: fNum, sensor, focusDistM: effFocusD, subjectDistM: zDist });
+      out[idx] = clamp(cellCoc.signedCocNorm * dofAtten * VISUAL_COC_GAIN, -maxCoc, maxCoc);
     }
   }
 

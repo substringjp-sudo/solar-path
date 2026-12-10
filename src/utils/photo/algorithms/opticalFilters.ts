@@ -19,6 +19,8 @@ import {
   type Intrinsics,
 } from '../arVision';
 
+import { computeDiffractionFlareFactors, focalLengthFromIntrinsics } from './lensOpticsModel';
+
 const D2R = Math.PI / 180;
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
@@ -54,7 +56,7 @@ export function predictBacklightGhosts(
   sunElDeg: number,
   attitude: Attitude,
   intrinsics: Intrinsics,
-  opts: { sunStrength?: number } = {},
+  opts: { sunStrength?: number; apertureF?: number; focalMm35?: number } = {},
 ): BacklightGhostResult {
   const dir = dirFromAzEl(sunAzDeg, sunElDeg);
   const pt = project(dir, attitude, intrinsics);
@@ -73,6 +75,8 @@ export function predictBacklightGhosts(
   }
 
   const strength = clamp(opts.sunStrength ?? 1.0, 0, 1);
+  const f35 = opts.focalMm35 ?? focalLengthFromIntrinsics(intrinsics).focalMm35;
+  const diff = computeDiffractionFlareFactors(f35, opts.apertureF ?? 2.0);
   // 스마트폰 멀티렌즈 반사 비율(대칭 계수 k, 반경, 상대 강도, 코팅 색조)
   const elements: ReadonlyArray<{ k: number; r: number; w: number; tint: [number, number, number] }> = [
     { k: -0.35, r: 0.022, w: 0.45, tint: [0.55, 0.95, 0.72] },
@@ -95,8 +99,8 @@ export function predictBacklightGhosts(
     ghosts.push({
       u: gu,
       v: gv,
-      radiusNorm: el.r * (0.85 + 0.35 * distFromCenter),
-      intensity: clamp(el.w * offAxisGain * strength, 0, 1),
+      radiusNorm: el.r * (0.85 + 0.35 * distFromCenter) * diff.ghostRadiusScale,
+      intensity: clamp(el.w * offAxisGain * strength * diff.veilingFlareGain, 0, 1),
       tintRgb: el.tint,
     });
   }
@@ -145,14 +149,18 @@ export function computeSunstarAndFlareParams(
     sunAngularRadiusDeg?: number;
     aod?: number;
     apertureBlades?: number;
+    apertureF?: number;
+    focalMm35?: number;
     proMistGrade?: 0.125 | 0.25 | 0.5 | 1;
   } = {},
 ): SunstarFlareParams {
   const dir = dirFromAzEl(sunAzDeg, sunElDeg);
   const pt = project(dir, attitude, intrinsics);
   const blades = opts.apertureBlades ?? 8;
+  const f35 = opts.focalMm35 ?? focalLengthFromIntrinsics(intrinsics).focalMm35;
+  const diff = computeDiffractionFlareFactors(f35, opts.apertureF ?? 2.8, blades);
   // 짝수 조리개 날 → 날 수만큼 광선, 홀수 날 → 2배 광선(광학 회절 법칙)
-  const rayCount = blades % 2 === 0 ? blades : blades * 2;
+  const rayCount = diff.rayCount;
 
   if (!pt) {
     return {
@@ -229,19 +237,19 @@ export function computeSunstarAndFlareParams(
   const opticalGain = fresnelGain * hoodVignette * fluxGate;
 
   const sunstarIntensity = visible
-    ? clamp((0.28 * exposed + 0.72 * grazingBoost) * clarity * fluxGate * hoodVignette, 0, 1)
+    ? clamp((0.28 * exposed + 0.72 * grazingBoost) * clarity * fluxGate * hoodVignette * diff.sunstarApertureGain, 0, 1)
     : 0;
   const sunstarLengthNorm = 0.09 + 0.18 * sunstarIntensity;
 
-  // 아나모픽 플레어는 실제 입사 광속 × 비축 프레넬 게인 × 모서리 회절에 비례
+  // 아나모픽 플레어는 실제 입사 광속 × 비축 프레넬 게인 × 모서리 회절 × 개방 조리개 글로우에 비례
   const anamorphicIntensity = visible
-    ? clamp(Math.pow(exposed, 0.55) * (0.55 + 0.45 * grazingBoost) * opticalGain, 0, 1)
+    ? clamp(Math.pow(exposed, 0.55) * (0.55 + 0.45 * grazingBoost) * opticalGain * diff.veilingFlareGain, 0, 1)
     : 0;
   const anamorphicHalfWidthNorm = 0.18 + 0.46 * anamorphicIntensity;
 
   // Pro-Mist 글로우는 필터 등급(1/8 ~ 1)과 대기 탁도(AOD)에 비례
   const grade = opts.proMistGrade ?? 0.25;
-  const proMistStrength = visible ? clamp(grade * (0.55 + 0.7 * aod) * exposed * fluxGate, 0, 1) : 0;
+  const proMistStrength = visible ? clamp(grade * (0.55 + 0.7 * aod) * exposed * fluxGate * diff.veilingFlareGain, 0, 1) : 0;
   const proMistRadiusNorm = 0.04 + 0.12 * grade * (1 + 0.5 * aod);
 
   return {

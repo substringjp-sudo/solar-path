@@ -226,16 +226,13 @@ interface CelestialState extends ClockState {
   /** 샌드박스에서 카메라로 넘기는 촬영 프리셋(모드 · 줌 · 노출 · 천체/타임랩스 세팅). 저장하지 않습니다. */
   cameraHandoff: CameraHandoff | null;
   setCameraHandoff: (handoff: CameraHandoff | null) => void;
-  /** 하늘 화면 상단 통합 버튼(레이어 설정 · 추적/피킹) 콜백. 저장하지 않습니다. */
+  /** 하늘 화면 상단 통합 버튼(레이어 설정 · 추적/피킹 · 시선) 콜백. 저장하지 않습니다. */
   skyHeaderActions: {
-    openLayers?: () => void;
-    openDev?: () => void;
-    trackingLabel?: string | null;
-    onClearTracking?: () => void;
-    pickedLabel?: string | null;
-    pickedDetailOpen?: boolean;
-    onTogglePickedDetail?: () => void;
-    onClearPicked?: () => void;
+    openLayers?: () => void; openDev?: () => void;
+    trackingLabel?: string | null; onClearTracking?: () => void;
+    pickedLabel?: string | null; pickedDetailOpen?: boolean;
+    onTogglePickedDetail?: () => void; onClearPicked?: () => void;
+    getView?: () => { az: number; el: number; fov?: number } | null;
   } | null;
   setSkyHeaderActions: (actions: CelestialState['skyHeaderActions']) => void;
   /** 카메라 오버레이 활성 시 루트 상단 HUD가 표시할 상태와 콜백. 저장하지 않습니다. */

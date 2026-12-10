@@ -2,6 +2,7 @@ import { forwardRef } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, Animated } from 'react-native';
 import { GLView } from 'expo-gl';
 import { Target } from '../ui/icons';
+import { GlassSurface } from '../glass/GlassSurface';
 import { PIXEL_ART_CHOICES, resolveCelestialLabelY, type LayerState, type SkySettings, type LongExposureSimMode, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type FarBuildingsResult, type VolumetricPhaseOf, type VolumetricSceneState, type SkyRenderState } from '../../engine/scene/SkyScene3DHelpers';
 import { styles } from './SkyScene3D.styles';
 import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
@@ -221,9 +222,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         </Animated.View>
       )}
 
-      {/* ── 무한 줌 상공 모드 및 우주 궤도 지구본 모드 HUD 뱃지 ── */}
+      {/* ── 무한 줌 상공 모드 및 우주 궤도 지구본 모드 HUD 뱃지 (하단 배치) ── */}
       {(zoomProgressState > P_FOV_END + 0.1 || divingLocation) && (
-        <View style={[styles.radarHudPill, { top: 50 + topInset }]}>
+        <GlassSurface blurred style={[styles.radarHudPill, { bottom: Math.max(16, bottomInset + 12) }]}>
           <View style={[styles.radarHudDot, isGlobeMode && { backgroundColor: '#F59E0B' }]} />
           <Text style={styles.radarHudTitle}>
             {divingLocation
@@ -249,12 +250,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           >
             <Text style={styles.radarHudResetText}>{L3(language, '착륙', 'Land', '着陸')}</Text>
           </TouchableOpacity>
-        </View>
+        </GlassSurface>
       )}
 
       {/* 길게 눌러 고른 자리 — 확인해야 옮깁니다 */}
       {pendingPick && atMapStage && !divingLocation && (
-        <View style={styles.pickCard}>
+        <View style={[styles.pickCard, { bottom: Math.max(68, bottomInset + 64) }]}>
           <Text style={styles.pickTitle}>
             {pendingPick.latitude.toFixed(2)}°, {pendingPick.longitude.toFixed(2)}°
           </Text>
@@ -276,7 +277,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
       {/* 안내 — 지도 단계에 들어올 때 잠깐만 */}
       {hintOn && !pendingPick && !divingLocation && (
-        <View style={styles.radarHintToast} pointerEvents="none">
+        <View style={[styles.radarHintToast, { bottom: Math.max(68, bottomInset + 64) }]} pointerEvents="none">
           <Text style={styles.radarHintText}>
             {L3(language, '길게 눌러 위치를 고르면, 확인 후 그곳으로 이동합니다', 'Long-press to pick a place, then confirm to go there', '長押しで場所を選び、確認するとそこへ移動します')}
           </Text>

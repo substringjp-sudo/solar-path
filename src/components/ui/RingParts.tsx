@@ -32,11 +32,11 @@ export const Ornament: React.FC<{ subject: OrnamentSubject; size?: number; activ
       pointerEvents="none"
       style={[
         styles.badge,
-        { width: size, height: size, borderRadius: size / 2, backgroundColor: ink.frostBg, borderColor: active ? ink.accent : ink.flatBorder },
+        { width: size, height: size, borderRadius: size / 2, backgroundColor: ink.flatGlassBg, borderColor: active ? ink.accent : 'transparent' },
         style,
       ]}
     >
-      <Icon size={Math.round(size * 0.58)} color={active ? ink.accent : ink.textDim} strokeWidth={RING.stroke} />
+      <Icon size={Math.round(size * 0.58)} color={active ? ink.accent : ink.icon} strokeWidth={RING.stroke} />
     </View>
   );
 };
@@ -57,11 +57,15 @@ export const RingButton: React.FC<{
     <View
       style={[
         styles.ring,
-        { width: size, height: size, borderRadius: size / 2, borderWidth: RING.stroke, borderColor: ink.text, backgroundColor: ink.frostBg },
+        { width: size, height: size, borderRadius: size / 2, backgroundColor: ink.flatGlassBg },
       ]}
     >
       {active ? <View style={[styles.core, { width: core, height: core, borderRadius: core / 2, backgroundColor: ink.accent }]} /> : null}
-      <View style={styles.iconBox} pointerEvents="none">{active && React.isValidElement(icon) ? React.cloneElement(icon as React.ReactElement<any>, { color: ink.onAccent }) : icon}</View>
+      <View style={styles.iconBox} pointerEvents="none">
+        {React.isValidElement(icon)
+          ? React.cloneElement(icon as React.ReactElement<any>, { color: active ? ink.onAccent : ink.icon })
+          : icon}
+      </View>
     </View>
   );
   const wrap = (
@@ -87,8 +91,8 @@ export const RingButton: React.FC<{
 };
 
 const styles = StyleSheet.create({
-  badge: { alignItems: 'center', justifyContent: 'center', borderWidth: RING.stroke },
-  ring: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  badge: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  ring: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 0 },
   core: { position: 'absolute' },
   iconBox: { alignItems: 'center', justifyContent: 'center' },
   corner: { position: 'absolute', top: -4, right: -4 },

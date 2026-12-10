@@ -33,7 +33,7 @@ import { computeAstroSimExposureParams } from '../../utils/photo/astroCameraUi';
 import { sunFractionInPhoto } from '../../utils/photo/resultCompare';
 import { planTimelapse } from '../../utils/photo/timelapsePlan';
 import { type LensOption } from './CameraLensZoomSection';
-import { computeSunsetBracketEv, createSkylineAnchor, hasActiveOpticalGear, matchSkylineAnchor, type CameraGearBagState, type WindLayerInput } from '../../utils/photo/algorithms';
+import { computeSunsetBracketEv, createSkylineAnchor, hasActiveOpticalGear, matchSkylineAnchor, resolveCameraQualityProfile, type CameraGearBagState, type WindLayerInput } from '../../utils/photo/algorithms';
 import { applyOpticalGearToPhoto, blendTimeShiftBlueHourAndNight, mergeAlignedBurstFrames, mergeLuckyDrizzleBurst } from '../../utils/photo/photoPipeline';
 import { adviseExposure, computeManualEvOffset, wbGainsForPreset, wbTintColor } from '../../utils/photo/exposureAdvice';
 import { autoStartDue } from '../../utils/scene/autoStart';
@@ -131,14 +131,16 @@ export function useSunShoot(c: C6) {
             await new Promise(r => setTimeout(r, 140));
           }
         }
+        const burstSunAlt = getSunPosition(visionWhen, latitude, longitude).altitude;
+        const isNdBurst = gear.frontFilters.includes('nd1000');
         let mergeW: readonly number[] | undefined;
         if (gear.filmBack === 'sunsetWb' && gear.sunsetBracket3Shot) {
-          const bracketSunAlt = getSunPosition(visionWhen, latitude, longitude).altitude;
           const bracketObs = camWeatherData ? getInterpolatedWeather(camWeatherData, visionWhen)[0] : undefined;
           const bracketCloud01 = typeof bracketObs?.total === 'number' ? bracketObs.total / 100 : 0.3;
-          mergeW = computeSunsetBracketEv(bracketSunAlt, bracketCloud01).mergeWeights;
+          mergeW = computeSunsetBracketEv(burstSunAlt, bracketCloud01).mergeWeights;
         }
-        rawInputUri = (await mergeAlignedBurstFrames(burstFrames, optics.k, mergeW)) ?? photo?.uri ?? '';
+        const burstProfile = resolveCameraQualityProfile({ mode: isNdBurst ? 'nd1000' : 'sunset_bracket', sunAltDeg: burstSunAlt, iso: manualPhotoIso ?? expoAdvice?.iso ?? 400 });
+        rawInputUri = (await mergeAlignedBurstFrames(burstFrames, optics.k, mergeW, { mode: isNdBurst ? 'nd1000' : 'hdr_bracket', profile: burstProfile })) ?? photo?.uri ?? '';
       } else {
         const hasManualOverride = manualPhotoIso != null
           || manualPhotoShutterS != null
@@ -147,30 +149,21 @@ export function useSunShoot(c: C6) {
           setNativePhotoBusy(true);
           await new Promise(r => setTimeout(r, 140));
           try {
-            await startAstroSessionAsync({
-              cameraId: activeLensId || undefined,
-              preferRaw: false,
-              maxLongEdge: 2048,
-            });
-            const frame = await captureAstroSubFrameAsync({
-              exposureMs: (manualPhotoShutterS ?? expoAdvice?.shutterS ?? 1 / 60) * 1000,
-              iso: manualPhotoIso ?? expoAdvice?.iso ?? 400,
-              lockFocusInfinity: false,
-              wbGains: wbGainsForPreset(manualPhotoWb),
-              zoomRatio: currentMagnification,
-            });
-            await beginAstroStackAsync(frame.width, frame.height);
-            await addAstroStackFrameAsync({
-              framePath: frame.framePath,
-              weight: 1.0,
-              homographyUv0ToK: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-            });
+            const reqShutterS = manualPhotoShutterS ?? expoAdvice?.shutterS ?? 1 / 60;
+            const reqIso = manualPhotoIso ?? expoAdvice?.iso ?? 400;
+            const manualProf = resolveCameraQualityProfile({ mode: 'photo', sunAltDeg: sunPos.altitude, iso: reqIso, shutterS: reqShutterS });
+            const mfnrCount = reqShutterS <= 0.5 ? manualProf.recommendedBurstFrames : 1;
+            await startAstroSessionAsync({ cameraId: activeLensId || undefined, preferRaw: false, maxLongEdge: 2048 });
+            for (let fi = 0; fi < mfnrCount; fi++) {
+              const frame = await captureAstroSubFrameAsync({ exposureMs: reqShutterS * 1000, iso: reqIso, lockFocusInfinity: false, wbGains: wbGainsForPreset(manualPhotoWb), zoomRatio: currentMagnification });
+              if (fi === 0) await beginAstroStackAsync(frame.width, frame.height);
+              await addAstroStackFrameAsync({ framePath: frame.framePath, weight: 1.0, homographyUv0ToK: [1, 0, 0, 0, 1, 0, 0, 0, 1], mfnrSigmaClip: manualProf.mfnrSigmaClip, ghostWeightFloor: manualProf.mfnrGhostWeightFloor });
+            }
             const res = await finalizeAstroStackAsync({
-              format: 'jpeg',
-              stretchGain: 1.0,
-              asinhStrength: 0.5,
-              subtractBlackPercentile: 0.0,
-              jpegQuality: 95,
+              format: 'jpeg', stretchGain: manualProf.stretchGain, asinhStrength: manualProf.asinhStrength,
+              subtractBlackPercentile: manualProf.subtractBlackPercentile, highlightRolloff: manualProf.highlightRolloff,
+              shadowLift: manualProf.shadowLift, chromaDenoise: manualProf.chromaDenoiseStrength,
+              starColorPreserve: manualProf.starColorPreserve, saturationBoost: manualProf.saturationBoost, jpegQuality: 95,
             });
             rawInputUri = res.uri;
             photo = { uri: res.uri };
@@ -577,12 +570,12 @@ export function useSunAstro(c: C7) {
     astroMonochromeRedRef.current = next;
     setAstroMonochromeRed(next);
     const sp = astroSimParamsRef.current;
+    const ap = resolveCameraQualityProfile({ mode: astroSettingsRef.current.mode === 'tracked' ? 'astro_tracked' : 'astro_trails', sunAltDeg: -18, iso: astroShotSummary.clampedIso, exposureGainHint: Math.min(2.6, sp.exposureGain * 0.85) });
     renderAstroStackPreviewAsync({
-      maxLongEdge: 640,
-      stretchGain: Math.min(2.6, sp.exposureGain * 0.85),
-      asinhStrength: 10.0,
-      subtractBlackPercentile: 0.2,
-      monochromeRed: next,
+      maxLongEdge: 640, stretchGain: ap.stretchGain, asinhStrength: ap.asinhStrength,
+      subtractBlackPercentile: ap.subtractBlackPercentile, highlightRolloff: ap.highlightRolloff,
+      shadowLift: ap.shadowLift, chromaDenoise: ap.chromaDenoiseStrength,
+      starColorPreserve: ap.starColorPreserve, saturationBoost: ap.saturationBoost, monochromeRed: next,
     })
       .then(res => {
         if (res?.uri) {
@@ -681,7 +674,6 @@ export function useSunAstro(c: C7) {
         rejectCloudyFrames: settingsSnap.rejectCloudyFrames,
         outputFormat: 'jpeg',
         stretchGain: Math.min(2.6, simParamsSnap.exposureGain * 0.85),
-        asinhStrength: 10.0,
         consumeGyroPeakDegPerSec: () => {
           const peak = gyroBurstPeakRef.current;
           gyroBurstPeakRef.current = 0;

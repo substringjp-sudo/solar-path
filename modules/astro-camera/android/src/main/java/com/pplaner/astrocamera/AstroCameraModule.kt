@@ -735,6 +735,8 @@ class AstroCameraModule : Module() {
             ?: throw CodedException("ERR_ARG", "framePath is required", null)
           val weight = (opts["weight"] as? Number)?.toFloat() ?: 1.0f
           val keepFixedGround = (opts["keepFixedGround"] as? Boolean) ?: false
+          val mfnrSigmaClip = (opts["mfnrSigmaClip"] as? Number)?.toFloat() ?: 0.0f
+          val ghostWeightFloor = (opts["ghostWeightFloor"] as? Number)?.toFloat() ?: 0.02f
 
           val hList = (opts["homographyUv0ToK"] as? List<*>) ?: emptyList<Any>()
           if (hList.size != 9) {
@@ -753,6 +755,8 @@ class AstroCameraModule : Module() {
             hUv0ToK = hArr,
             skyLimitNormY = skyArr,
             keepFixedGround = keepFixedGround,
+            mfnrSigmaClip = mfnrSigmaClip,
+            ghostWeightFloor = ghostWeightFloor,
           )
           promise.resolve(
             mapOf(
@@ -781,6 +785,11 @@ class AstroCameraModule : Module() {
           val blackPct = (opts["subtractBlackPercentile"] as? Number)?.toFloat() ?: 0.2f
           val jpegQuality = (opts["jpegQuality"] as? Number)?.toInt() ?: 82
           val monochromeRed = (opts["monochromeRed"] as? Boolean) ?: true
+          val highlightRolloff = (opts["highlightRolloff"] as? Number)?.toFloat() ?: 0.35f
+          val shadowLift = (opts["shadowLift"] as? Number)?.toFloat() ?: 0.0f
+          val chromaDenoise = (opts["chromaDenoise"] as? Number)?.toFloat() ?: 0.0f
+          val starColorPreserve = (opts["starColorPreserve"] as? Number)?.toFloat() ?: 0.75f
+          val saturationBoost = (opts["saturationBoost"] as? Number)?.toFloat() ?: 1.0f
 
           val seq = previewCounter.incrementAndGet()
           val outFile = File(ctx.cacheDir, "astro_preview_${seq}.jpg")
@@ -792,6 +801,11 @@ class AstroCameraModule : Module() {
             subtractBlackPercentile = blackPct,
             jpegQuality = jpegQuality,
             monochromeRed = monochromeRed,
+            highlightRolloff = highlightRolloff,
+            shadowLift = shadowLift,
+            chromaDenoise = chromaDenoise,
+            starColorPreserve = starColorPreserve,
+            saturationBoost = saturationBoost,
           )
           val prev = lastPreviewFile
           lastPreviewFile = outFile
@@ -813,6 +827,11 @@ class AstroCameraModule : Module() {
           val asinhStrength = (opts["asinhStrength"] as? Number)?.toFloat() ?: 10.0f
           val blackPct = (opts["subtractBlackPercentile"] as? Number)?.toFloat() ?: 0.2f
           val jpegQuality = (opts["jpegQuality"] as? Number)?.toInt() ?: 96
+          val highlightRolloff = (opts["highlightRolloff"] as? Number)?.toFloat() ?: 0.35f
+          val shadowLift = (opts["shadowLift"] as? Number)?.toFloat() ?: 0.0f
+          val chromaDenoise = (opts["chromaDenoise"] as? Number)?.toFloat() ?: 0.0f
+          val starColorPreserve = (opts["starColorPreserve"] as? Number)?.toFloat() ?: 0.75f
+          val saturationBoost = (opts["saturationBoost"] as? Number)?.toFloat() ?: 1.0f
 
           val ext = if (format.equals("png", ignoreCase = true)) "png" else "jpg"
           val outFile = File(ctx.cacheDir, "astro_stack_${System.currentTimeMillis()}.$ext")
@@ -823,6 +842,11 @@ class AstroCameraModule : Module() {
             asinhStrength = asinhStrength,
             subtractBlackPercentile = blackPct,
             jpegQuality = jpegQuality,
+            highlightRolloff = highlightRolloff,
+            shadowLift = shadowLift,
+            chromaDenoise = chromaDenoise,
+            starColorPreserve = starColorPreserve,
+            saturationBoost = saturationBoost,
           )
           stackSession = null
           clearFrameCache(ctx)

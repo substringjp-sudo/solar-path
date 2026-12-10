@@ -33,8 +33,8 @@ export const MiniNorthCompass: React.FC<MiniNorthCompassProps> = React.memo(({ a
         cx={12}
         cy={12}
         r={10.2}
-        stroke={ink.text}
-        strokeOpacity={0.32}
+        stroke={ink.icon}
+        strokeOpacity={0.42}
         strokeWidth={1.5}
         fill="none"
       />
@@ -43,8 +43,8 @@ export const MiniNorthCompass: React.FC<MiniNorthCompassProps> = React.memo(({ a
         y1={0.7}
         x2={12}
         y2={2.8}
-        stroke={ink.text}
-        strokeOpacity={0.75}
+        stroke={ink.icon}
+        strokeOpacity={0.85}
         strokeWidth={1.6}
         strokeLinecap="round"
       />

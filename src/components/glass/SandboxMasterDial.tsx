@@ -311,14 +311,14 @@ const DialTab: React.FC<{
         accessibilityState={{ selected, disabled }}
         style={[styles.paramTab, { width: '100%' }, disabled && { opacity: 0.35 }]}
       >
-        <Animated.View style={[styles.tabRing, { width: '100%', borderColor: ink.text, backgroundColor: ink.frostBg, padding: pad }]}>
+        <Animated.View style={[styles.tabRing, { width: '100%', backgroundColor: ink.flatGlassBg, padding: pad }]}>
           <View style={styles.tabCore}>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
               <Icon size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
-              <Icon size={13} color={tab.modified ? ink.accent : ink.textDim} strokeWidth={RING.stroke} />
+              <Icon size={13} color={tab.modified ? ink.accent : ink.icon} strokeWidth={RING.stroke} />
               <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? ink.accent : ink.text }]}>{tab.value}</Text>
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, styles.tabLayerSel, { opacity: sel }]}>
@@ -1603,7 +1603,7 @@ const styles = StyleSheet.create({
     minHeight: 42,
   },
   paramTab: { minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
-  tabRing: { flexGrow: 1, borderWidth: RING.stroke, borderRadius: 12, overflow: 'hidden' },
+  tabRing: { flexGrow: 1, borderWidth: 0, borderRadius: 12, overflow: 'hidden' },
   tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
   tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
   tabLayerSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },

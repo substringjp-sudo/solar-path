@@ -44,7 +44,16 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           eyeHeightM={eyeH}
           exposureScale={
             expertMode && !ascended && sandboxShootMode === 'photo'
-              ? Math.pow(2, sandboxExposure + computeManualEvOffset(sandboxExpoAdvice, sandboxIso, sandboxShutterS))
+              ? Math.pow(
+                  2,
+                  sandboxExposure +
+                    computeManualEvOffset(
+                      sandboxExpoAdvice,
+                      sandboxIso,
+                      sandboxShutterS,
+                      k.sandboxGearBag.lensMount === 'scheimpflug' ? k.sandboxGearBag.apertureF : null,
+                    ),
+                )
               : 1
           }
           shutterS={

@@ -7,7 +7,7 @@ import { View } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
 import { distanceM } from '../../utils/terrain/geoMove';
-import { SkyFrame, LiveReadout } from './SkyFrame';
+import { SkyFrame } from './SkyFrame';
 import { GlassChip } from '../glass/GlassChip';
 import { SandboxMasterDial } from '../glass/SandboxMasterDial';
 import { SpaceLayersPanel } from './SpaceLayersPanel';
@@ -53,7 +53,6 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
             onCameraPress?.();
           }}
           getView={frameGetView}
-          readout={<LiveReadout language={language} getView={() => { const v = sceneRef.current?.getRenderState?.()?.view; return v ? { az: v.az, el: v.el, fov: v.fov } : null; }} />}
           simBody={sheetOpen && spaceMode ? (
             <SpaceLayersPanel language={language} />
           ) : sheetOpen ? (

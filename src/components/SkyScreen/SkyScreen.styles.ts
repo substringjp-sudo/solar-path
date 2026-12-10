@@ -40,6 +40,7 @@ export const overlayStyles = StyleSheet.create({
   // 새 화면 틀: 아래는 유리 막대가 쓰므로 알림 줄은 위(읽음 줄 아래)로 올립니다.
   bannerTop: { bottom: undefined, top: belowHeader(56) },
   previewBannerWrap: { position: 'absolute', left: 16, right: 16, top: belowHeader(38), alignItems: 'center', zIndex: 28 },
+  bottomSpaceCueWrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center', zIndex: 28 },
   floatingJoystick: { position: 'absolute', left: 14, zIndex: 1 },
   floatingDials: { position: 'absolute', right: 10, zIndex: 15 },
   previewBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 },

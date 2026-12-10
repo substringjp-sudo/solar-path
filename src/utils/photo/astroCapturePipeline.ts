@@ -38,6 +38,7 @@ import {
   type FrameQualityResult,
   type StarPeak,
 } from './astroStackMath';
+import { resolveCameraQualityProfile } from './algorithms/cameraQualityProfiles';
 
 export type AstroCaptureMode = 'tracked' | 'trails';
 
@@ -61,8 +62,16 @@ export interface AstroCapturePlanInput {
   /** 구름 스쳐 지나간 프레임 자동 감쇠/탈락 (기본 tracked 시 true, trails 시 false). */
   rejectCloudyFrames?: boolean;
   outputFormat?: 'png' | 'jpeg';
+  bortleClass?: number;
   stretchGain?: number;
   asinhStrength?: number;
+  mfnrSigmaClip?: number;
+  highlightRolloff?: number;
+  shadowLift?: number;
+  chromaDenoise?: number;
+  starColorPreserve?: number;
+  saturationBoost?: number;
+  subtractBlackPercentile?: number;
   /** 서브프레임 촬영 동안 누적된 최대 자이로 회전 속도(°/s) 읽기 + 리셋 콜백. */
   consumeGyroPeakDegPerSec?: () => number;
   /** 중간 미리보기 적색 암적응 출력 여부 (기본 true). */
@@ -145,6 +154,29 @@ function withAbortAndTimeout<T>(
   });
 }
 
+function resolveAstroRenderOpts(input: AstroCapturePlanInput, iso: number) {
+  const p = resolveCameraQualityProfile({
+    mode: input.mode === 'tracked' ? 'astro_tracked' : 'astro_trails',
+    sunAltDeg: -18,
+    iso,
+    bortleClass: input.bortleClass ?? 6,
+    exposureGainHint: input.stretchGain,
+  });
+  return {
+    mfnr: { mfnrSigmaClip: input.mfnrSigmaClip ?? p.mfnrSigmaClip, ghostWeightFloor: p.mfnrGhostWeightFloor },
+    tone: {
+      stretchGain: input.stretchGain ?? p.stretchGain,
+      asinhStrength: input.asinhStrength ?? p.asinhStrength,
+      subtractBlackPercentile: input.subtractBlackPercentile ?? p.subtractBlackPercentile,
+      highlightRolloff: input.highlightRolloff ?? p.highlightRolloff,
+      shadowLift: input.shadowLift ?? p.shadowLift,
+      chromaDenoise: input.chromaDenoise ?? p.chromaDenoiseStrength,
+      starColorPreserve: input.starColorPreserve ?? p.starColorPreserve,
+      saturationBoost: input.saturationBoost ?? p.saturationBoost,
+    },
+  };
+}
+
 export async function runAstroCaptureStack(
   input: AstroCapturePlanInput,
 ): Promise<AstroCaptureRunResult> {
@@ -181,6 +213,7 @@ export async function runAstroCaptureStack(
   );
   const totalFrames = Math.max(1, Math.round(input.totalExposureSec / subExposureSecUsed));
   const iso = Math.max(caps.minIso, Math.min(caps.maxIso, input.iso ?? 1600));
+  const qOpts = resolveAstroRenderOpts(input, iso);
   const rejectCloudy = input.rejectCloudyFrames ?? input.mode === 'tracked';
   const keepFixedGround = input.keepFixedGround ?? input.mode === 'tracked';
 
@@ -395,6 +428,7 @@ export async function runAstroCaptureStack(
         homographyUv0ToK: Array.from(homographyUv),
         skyLimitNormY: skyMaskNormY,
         keepFixedGround,
+        ...qOpts.mfnr,
       });
 
       if (addRes.added && quality.accepted) {
@@ -412,9 +446,7 @@ export async function runAstroCaptureStack(
       ) {
         const previewRes = await renderAstroStackPreviewAsync({
           maxLongEdge: 640,
-          stretchGain: input.stretchGain ?? 1.8,
-          asinhStrength: input.asinhStrength ?? 10.0,
-          subtractBlackPercentile: 0.2,
+          ...qOpts.tone,
           monochromeRed: input.getPreviewMonochromeRed?.() ?? true,
         }).catch(() => null);
         if (previewRes?.uri) latestPreviewUri = previewRes.uri;
@@ -463,12 +495,7 @@ export async function runAstroCaptureStack(
       throw new Error('유효한 프레임이 누적되지 않았습니다 (구름 또는 촬영 중단).');
     }
 
-    const fin = await finalizeAstroStackAsync({
-      format: input.outputFormat ?? 'png',
-      stretchGain: input.stretchGain ?? 1.8,
-      asinhStrength: input.asinhStrength ?? 10.0,
-      subtractBlackPercentile: 0.2,
-    });
+    const fin = await finalizeAstroStackAsync({ format: input.outputFormat ?? 'png', ...qOpts.tone });
     stackStarted = false;
 
     return {

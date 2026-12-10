@@ -379,14 +379,12 @@ export function useSkySheet(c: C8) {
     : null;
   useEffect(() => {
     setSkyHeaderActions({
-      openLayers: () => setLayerModalVisible(true),
-      openDev: () => setDevPanelOpen(v => !v),
-      trackingLabel: headerTrackingLabel,
-      onClearTracking: () => setTrackingTarget(null),
-      pickedLabel: headerPickedLabel,
-      pickedDetailOpen,
+      openLayers: () => setLayerModalVisible(true), openDev: () => setDevPanelOpen(v => !v),
+      trackingLabel: headerTrackingLabel, onClearTracking: () => setTrackingTarget(null),
+      pickedLabel: headerPickedLabel, pickedDetailOpen,
       onTogglePickedDetail: () => setPickedDetailOpen(v => !v),
       onClearPicked: () => { pendingSceneTargetRef.current = null; setPicked(null); },
+      getView: () => { const v = sceneRef.current?.getRenderState?.()?.view; return v ? { az: v.az, el: v.el, fov: v.fov } : null; },
     });
     return () => setSkyHeaderActions(null);
   }, [setSkyHeaderActions, headerTrackingLabel, headerPickedLabel, pickedDetailOpen]);

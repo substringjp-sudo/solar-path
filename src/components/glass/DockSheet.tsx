@@ -91,12 +91,11 @@ const DockPlate: React.FC<{
   anim: Animated.Value;
   ink: GlassInk;
   blurPaused: boolean;
-}> = ({ fixedH, hideHandle, sheetSpan, sheetTranslateY, anim, ink, blurPaused }) => (
+}> = ({ fixedH, hideHandle, sheetSpan, sheetTranslateY, anim, blurPaused }) => (
   <Animated.View
     pointerEvents="none"
     style={[
       styles.dockPlate,
-      { borderColor: ink.frostGlassBorder },
       USE_NATIVE_SHEET
         ? { height: fixedH + (hideHandle ? 0 : HANDLE_ROW_H) + (hideHandle ? 0 : sheetSpan), transform: hideHandle ? undefined : [{ translateY: sheetTranslateY }] }
         : { height: Animated.add(anim, fixedH + (hideHandle ? 0 : HANDLE_ROW_H)) },
@@ -507,7 +506,7 @@ const styles = StyleSheet.create({
   backdropDim: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000' },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 40 },
   handleHit: { alignSelf: 'center', minHeight: HANDLE_ROW_H, minWidth: 80, alignItems: 'center', justifyContent: 'center' },
-  dockPlate: { position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden', borderTopWidth: 1, borderLeftWidth: 1, borderRightWidth: 1, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  dockPlate: { position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden', borderTopLeftRadius: 18, borderTopRightRadius: 18 },
   dockPlateGlass: { ...StyleSheet.absoluteFillObject, borderWidth: 0, borderRadius: 0 },
   handle: { width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.45)' },
   expanded: { overflow: 'hidden', position: 'relative' },

@@ -7,3 +7,5 @@ export * from './terrainMasks';
 export * from './opticalFilters';
 export * from './captureAlignment';
 export * from './cameraGearBag';
+export * from './lensOpticsModel';
+export * from './cameraQualityProfiles';

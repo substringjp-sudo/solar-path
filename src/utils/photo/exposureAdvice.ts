@@ -11,6 +11,7 @@
  * 판정은 `tools/shader-preview/verify-exposure-advice.js`(손계산 기준).
  */
 import { sceneLux } from './exposureCurve';
+import { computeExposureDeltaEv } from './algorithms/lensOpticsModel';
 
 export const APERTURE_N = 1.8;
 const HANDHELD_MAX_S = 1 / 30;
@@ -116,14 +117,22 @@ export function computeManualEvOffset(
   advice: ExposureAdvice | null,
   manualIso: number | null,
   manualShutterS: number | null,
+  manualApertureF: number | null = null,
 ): number {
-  if (!advice || (manualIso == null && manualShutterS == null)) return 0;
+  if (!advice || (manualIso == null && manualShutterS == null && manualApertureF == null)) return 0;
   const baseShutter = Math.min(1, advice.shutterS);
-  const effIso = manualIso ?? advice.iso;
-  const effShutter = manualShutterS ?? baseShutter;
-  const delta = Math.log2(Math.max(1, effIso) / Math.max(1, advice.iso))
-    + Math.log2(Math.max(1e-5, effShutter) / Math.max(1e-5, baseShutter));
-  return Math.max(-6, Math.min(6, delta));
+  return computeExposureDeltaEv(
+    {
+      apertureF: manualApertureF ?? APERTURE_N,
+      shutterS: manualShutterS ?? baseShutter,
+      iso: manualIso ?? advice.iso,
+    },
+    {
+      apertureF: APERTURE_N,
+      shutterS: baseShutter,
+      iso: advice.iso,
+    },
+  );
 }
 
 export function shutterLevelFor(shutterS: number): ExposureLevel {

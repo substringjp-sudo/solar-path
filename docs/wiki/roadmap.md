@@ -87,8 +87,8 @@
   - ~~#5~~ (완료 2026-12-10): `src/utils/buildings/roadLampAlign.ts` 단일 소스(SSOT) 오프셋을 도입하고 `urban_bake.h`(WASM 재빌드 · 캐시 `urban_mask_v3_`)의 가로등 배치를 아스팔트 안쪽에서 인도(`w/2 + 0.65m`)로 정합·전구 돌출 위치(`+1.45m`)에 `lampPool` 투사, `BuildingField`·`BuildingFieldShaders`·`SkyScene3D`에 `uUrbanEyeOffset` 및 `aLampFrame`을 도입해 `urbanCenterRef` vs `bldCenterRef` 원점 불일치로 인한 도로-가로등 표류 해소.
   - ~~#8~~ (완료 2026-12-10): `src/engine/scene/PrecipitationField.ts` 독립 모듈(`InstancedBufferGeometry` 단일 드로우콜 · 카메라 중심 토로이달 순환)을 신설해 강수량·습구 기온·결빙고도·바람 연동 3D 비·진눈깨비·눈 파티클과 고도/운저 컷오프를 구현하고 `SkyScene3D` `LAYER_FRONT`·정지 시 볼륨 텍스처 재사용 경로 및 `liveScene.ts::hazeFromObs` 에어로졸 미수신 강수 연무 AOD 폴백을 연동.
 - **4단계 (#13, #14)**:
-  - #13: 보케·플레어·왜곡·비네팅·노출 삼각형을 초점거리·조리개·센서 크기 기반의 일관된 광학 식으로 통합하고 기준 장면으로 회귀 고정.
-  - #14: `modules/astro-camera` + `native-bake` 위에서 다중 프레임 정렬·노이즈 억제(MFNR), HDR 톤매핑, 야경/천체 전용 프로파일 고도화.
+  - ~~#13~~ (완료 2026-12-10): `src/utils/photo/algorithms/lensOpticsModel.ts` 단일 물리·광학 모델(SSOT: 초점거리·조리개·센서 크기)을 신설하고, `terrainMasks.ts`(박막 렌즈 CoC), `opticalFilters.ts`(조리개·초점거리 회절 선스타·고스트 스케일), `photoPipeline.ts` + `photoPipelineShaders.ts`(Brown-Conrady 방사 왜곡 · 자연 $\cos^4\theta$+기계적 비네팅 SkSL 패스), `exposureAdvice.ts` + `skyScreenViewScene.tsx`(조리개 포함 노출 삼각형 EV100 ↔ `exposureScale`)에 통합 및 `tools/audit/verify-lens-optics.mjs` 기준 장면 회귀 시험 고정.
+  - ~~#14~~ (완료 2026-12-10): `src/utils/photo/algorithms/cameraQualityProfiles.ts` SSOT(장면별 5종 프로파일 `daylight_hdr`/`sunset_hdr`/`night_handheld`/`astro_tracked`/`astro_trails` · 로버스트 MFNR · 색상 보존형 Asinh+ACES HDR 톤매핑)를 신설하고, `AstroStackAccumulator.kt` + `AstroCameraModule.kt`(온라인 분산 기반 MFNR 아웃라이어/핫픽셀/위성 거부 · 에지-보존 암부 크로마 디노이즈 · 색보존 HDR 톤매핑), `photoBurstShaders.ts` + `photoPipeline.ts`(IMU+서브픽셀 정합 · Huber 고스트 억제/Mertens HDR 융합 SkSL), `astroCapturePipeline.ts` + `SunCameraShoot.tsx`(야간 핸드헬드 3~4프레임 MFNR 연사 · 천체 모드별 프로파일 자동 연동) 및 `tools/audit/verify-camera-quality.mjs` 회귀 시험 고정.
 
 ### 구조 유지 및 재발 방지 원칙
 1. **단방향 레이어 고정**: `components/` → `hooks/` → `engine/` → `utils/` 유지. 새 기능(#8, #13 등)은 독립 모듈로 분리해 `SkyScene3D`·`SkyScreen` 본체를 다시 키우지 않는다.

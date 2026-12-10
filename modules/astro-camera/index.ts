@@ -103,6 +103,8 @@ interface AstroCameraNative {
     homographyUv0ToK: number[];
     skyLimitNormY?: number[];
     keepFixedGround?: boolean;
+    mfnrSigmaClip?: number;
+    ghostWeightFloor?: number;
   }): Promise<{ added: boolean; acceptedFrames: number }>;
   finalizeStackAsync(opts: {
     format?: 'png' | 'jpeg';
@@ -110,6 +112,11 @@ interface AstroCameraNative {
     asinhStrength?: number;
     subtractBlackPercentile?: number;
     jpegQuality?: number;
+    highlightRolloff?: number;
+    shadowLift?: number;
+    chromaDenoise?: number;
+    starColorPreserve?: number;
+    saturationBoost?: number;
   }): Promise<AstroStackFinalizeResult>;
   renderStackPreviewAsync(opts: {
     maxLongEdge?: number;
@@ -118,6 +125,11 @@ interface AstroCameraNative {
     subtractBlackPercentile?: number;
     jpegQuality?: number;
     monochromeRed?: boolean;
+    highlightRolloff?: number;
+    shadowLift?: number;
+    chromaDenoise?: number;
+    starColorPreserve?: number;
+    saturationBoost?: number;
   }): Promise<AstroStackFinalizeResult | null>;
 }
 
@@ -216,6 +228,8 @@ export async function addAstroStackFrameAsync(opts: {
   homographyUv0ToK: number[];
   skyLimitNormY?: number[];
   keepFixedGround?: boolean;
+  mfnrSigmaClip?: number;
+  ghostWeightFloor?: number;
 }): Promise<{ added: boolean; acceptedFrames: number }> {
   if (!NativeAstroCamera) {
     throw new Error('AstroCamera native module is not available in this build');
@@ -230,6 +244,11 @@ export async function renderAstroStackPreviewAsync(opts: {
   subtractBlackPercentile?: number;
   jpegQuality?: number;
   monochromeRed?: boolean;
+  highlightRolloff?: number;
+  shadowLift?: number;
+  chromaDenoise?: number;
+  starColorPreserve?: number;
+  saturationBoost?: number;
 } = {}): Promise<AstroStackFinalizeResult | null> {
   if (!NativeAstroCamera) return null;
   return NativeAstroCamera.renderStackPreviewAsync(opts);
@@ -241,6 +260,11 @@ export async function finalizeAstroStackAsync(opts: {
   asinhStrength?: number;
   subtractBlackPercentile?: number;
   jpegQuality?: number;
+  highlightRolloff?: number;
+  shadowLift?: number;
+  chromaDenoise?: number;
+  starColorPreserve?: number;
+  saturationBoost?: number;
 } = {}): Promise<AstroStackFinalizeResult> {
   if (!NativeAstroCamera) {
     throw new Error('AstroCamera native module is not available in this build');

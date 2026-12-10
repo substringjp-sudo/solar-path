@@ -1,48 +1,25 @@
 /**
  * AppHeader.tsx
  *
- * 앱 맨 위 한 줄 — **탭 셋(01 하늘 · 02 학습 · 03 기록)** + 위치(장소 이름) · 설정.
- *
- * ## 달라진 것 (2026-11-21, 헤더 유리)
- *
- * - **머리줄이 하늘 위에 떠 있습니다**(절대 위치, 높이 `HEADER_HEIGHT` 48). 하늘 탭에서는 3D 하늘이 머리줄 뒤까지 이어지고 탭 · 장소 · 설정이 테두리 없는 유리(흐림 + 어두운 칠)이며 글자는 모두 #F1F5F9 입니다.
- *   학습 · 기록 탭은 불투명한 화면이라 내용이 머리줄 아래에서 시작하고(`TabNavigator`) 머리줄은 예전 테마 상자 그대로입니다(밝은 테마에서 유리 위 흰 글자 대비가 모자람, `utils/headerLayout.ts`).
- *
- * ## 달라진 것 (2026-11-20)
- *
- * - **02 예보가 02 학습이 됐습니다**(`LearnScreen`). 16일 예보 표는 그대로 있고, 시트의 이벤트 목록 · 기상 정보, 왜 그런가요 창이
- *   한 페이지로 모였습니다(docs/SANDBOX_MODE_PLAN.md 13 장).
- *
- * ## 달라진 것 (2026-10-25, 디자인 2단)
- *
- * - 탭 이름을 디자인 시스템 이름으로 바꿨습니다("시뮬레이션 · 갤러리" → "하늘 · 기록").
- * - 그 사이에 02 예보(16일 × 일출 · 일몰 판정)를 끼웠습니다. 기록은 03 입니다.
- * - 위치 버튼이 지금 장소를 이름으로 보여 줍니다(`placeLabel`). 예전에는 핀 아이콘만 있어 어느 하늘인지 알 수 없었습니다.
- *
- * ## 달라진 것 (§143)
- *
- * - **날짜 바를 뺐습니다.** 날짜 표시·앞뒤 하루·"오늘"·달력은 하단의 날짜·시간 막대(`TimeBar/DateTimeBar`)가
- *   전부 합니다. 같은 값을 위아래에서 두 번 보여 주고 있었습니다.
- * - **지도 탭을 뺐습니다.** 지도·구는 하늘 탭을 핀치로 줌아웃하면 같은 화면에서 이어집니다(`zoomContinuum.ts`).
- *   지도 탭의 등시선·구름 레이더는 그 줌 화면이 이미 그립니다.
- *
- * (옛 구조의 이력: docs/IA_REDESIGN.md — 카테고리 드롭다운 × 서브탭 → 평면 3탭 → 2탭 → 지금의 3탭.)
+ * 앱 맨 위 한 줄 — **위치(장소 이름) · 통합 나침반/방위/각도(또는 추적·선택 배지) · 설정**.
+ * 하늘 탭에서는 하나의 프로스트 블러 헤더 바로 통합되며, 테두리 없이 은은한 회색 아이콘을 씁니다.
  */
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 import { ChevronDown, ChevronUp, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from './ui/icons';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t, L3 } from '../utils/ui/i18n';
-import { space, TOUCH } from '../theme/tokens';
+import { mono as monoFont, space, TOUCH } from '../theme/tokens';
 import type { SavedLocation } from '../store/useCelestialStore';
 import { PressScale } from './ui';
 import { GlassSurface, glassTextShadow } from './glass/GlassSurface';
-import { TEXT as TEXT_DARK, SHELL_BORDER, RING } from '../theme/glassTokens';
+import { TEXT as TEXT_DARK, RING } from '../theme/glassTokens';
 import { useGlassInk } from './glass/useGlassTone';
 import { MiniNorthCompass } from './glass/MiniNorthCompass';
 import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/ui/headerLayout';
 import { ForceScheme, makeStyles, useThemeColors } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
+import { fmtAz, fmtEl, viewDiffers, type ViewAzEl } from '../utils/scene/sandboxDials';
 
 /** 앱의 최상위 화면. 데이터(-1 왼쪽) · 하늘(메인). */
 export type AppTab = 'learn' | 'sky';
@@ -51,6 +28,53 @@ export const APP_TABS: { id: AppTab; code: string; label: string }[] = [
   { id: 'learn', code: '01', label: 'DATA' },
   { id: 'sky', code: '02', label: 'SKY' },
 ];
+
+const CARDINAL_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+function azCardinal(az: number): string {
+  const norm = ((az % 360) + 360) % 360;
+  return CARDINAL_DIRS[Math.round(norm / 45) % 8];
+}
+
+const HeaderCompassReadout: React.FC<{
+  getView?: () => { az: number; el: number; fov?: number } | null;
+}> = React.memo(({ getView }) => {
+  const getRef = useRef(getView);
+  getRef.current = getView;
+  const ink = useGlassInk();
+  const [v, setV] = useState<ViewAzEl | null>(() => {
+    const cur = getRef.current?.();
+    return cur ? { az: cur.az, el: cur.el, fov: cur.fov ?? 60 } : null;
+  });
+
+  useEffect(() => {
+    const tick = () => {
+      const cur = getRef.current?.();
+      const next: ViewAzEl | null = cur ? { az: cur.az, el: cur.el, fov: cur.fov ?? 60 } : null;
+      setV((prev) => (viewDiffers(prev, next) ? next : prev));
+    };
+    tick();
+    const id = setInterval(tick, 120);
+    return () => clearInterval(id);
+  }, []);
+
+  const label = v
+    ? `${azCardinal(v.az)} ${fmtAz(v.az)}° · ${fmtEl(v.el)}°`
+    : '—° · —°';
+
+  return (
+    <View testID="hdr-compass" style={compassStyles.row} pointerEvents="none">
+      <MiniNorthCompass azDeg={v?.az ?? null} size={17} />
+      <Text style={[compassStyles.text, { color: ink.text }, glassTextShadow]} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+});
+
+const compassStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  text: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
+});
 
 /**
  * 헤더 위치 버튼에 적을 이름.
@@ -97,6 +121,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const color = useThemeColors(); const styles = useStyles();
   const ink = useGlassInk(!!isCameraActive);
   const TEXT = ink.text;
+  const ICON = ink.icon;
   const ACTIVE_CHIP_TEXT = ink.text;
   const language = useCelestialStore(s => s.language);
   const location = useCelestialStore(s => s.location);
@@ -116,9 +141,9 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const showCamera = !!isCameraActive && !!cameraHud;
   const glass = headerMaterial(activeTab) === 'glass';
   const isGlass = showCamera || glass;
+  const unifiedSkyBar = !showCamera && isGlass;
   const placeLabelText = `${L3(language, '위치 변경', 'Change location', '位置を変更')}${place ? ` — ${place}` : ''}`;
 
-  // 좌측 슬롯: 전 모드 동일 위치 · 동일 규격(40px 캡슐 알약).
   const renderLeft = () => {
     if (showCamera) {
       return (
@@ -129,13 +154,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           accessibilityLabel={L3(language, '촬영 정보 펼치기/접기', 'Toggle capture info', '撮影情報を開閉')}
           accessibilityRole="button"
         >
-          <GlassSurface active={cameraHud.topInfoExpanded || cameraHud.frozenActive} style={StyleSheet.absoluteFill} />
+          <GlassSurface blurred active={cameraHud.topInfoExpanded || cameraHud.frozenActive} style={StyleSheet.absoluteFill} />
           <MiniNorthCompass azDeg={cameraHud.azDeg} size={18} />
-          {cameraHud.isAstro ? <Moon size={12} color={TEXT} /> : <Sun size={12} color={TEXT} />}
+          {cameraHud.isAstro ? <Moon size={12} color={ICON} /> : <Sun size={12} color={ICON} />}
           <Text style={[styles.pillText, { color: TEXT }, glassTextShadow]} numberOfLines={1}>
             {`AZ ${Math.round(cameraHud.azDeg)}° · ${cameraHud.elDeg >= 0 ? '+' : ''}${cameraHud.elDeg.toFixed(0)}°`}
           </Text>
-          {cameraHud.topInfoExpanded ? <ChevronUp size={13} color={TEXT} /> : <ChevronDown size={13} color={TEXT} />}
+          {cameraHud.topInfoExpanded ? <ChevronUp size={13} color={ICON} /> : <ChevronDown size={13} color={ICON} />}
         </PressScale>
       );
     }
@@ -145,11 +170,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         key={isGlass ? 'place-g' : 'place-s'}
         testID="hdr-place"
         onPress={() => setMapVisible(true)}
-        style={[styles.pillBtn, isGlass ? [styles.glassFill, { backgroundColor: ink.flatBg, borderColor: ink.flatBorder }] : styles.solidSurface]}
+        style={[styles.pillBtn, unifiedSkyBar ? styles.barSlotBtn : styles.solidSurface]}
         accessibilityLabel={placeLabelText}
         accessibilityRole="button"
       >
-        <MapPin size={13} strokeWidth={RING.stroke} color={isGlass ? TEXT : color.accent} />
+        <MapPin size={13} strokeWidth={RING.stroke} color={isGlass ? ICON : color.accent} />
         <Text
           style={[styles.pillText, isGlass ? [{ color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }] : null]}
           numberOfLines={1}
@@ -160,125 +185,115 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     ) : <View />;
   };
 
-  const headerEl = (
-    <View style={styles.header} pointerEvents="box-none">
-      <View style={styles.headerTop} pointerEvents="box-none">
-        {renderLeft()}
+  const rowContent = (
+    <>
+      {renderLeft()}
+      <View style={styles.centerSlot} pointerEvents="box-none">
+        {unifiedSkyBar && skyHeaderActions?.trackingLabel ? (
+          <PressScale testID="hdr-tracking" onPress={skyHeaderActions.onClearTracking} style={styles.centerPill} accessibilityLabel={`${skyHeaderActions.trackingLabel} — ${t('trackRelease', language)}`} accessibilityRole="button">
+            <GlassSurface active style={StyleSheet.absoluteFill} />
+            <Target size={11} color={ACTIVE_CHIP_TEXT} />
+            <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>{skyHeaderActions.trackingLabel}</Text>
+            <X size={11} strokeWidth={RING.stroke} color={ICON} />
+          </PressScale>
+        ) : unifiedSkyBar && skyHeaderActions?.pickedLabel ? (
+          <View style={styles.centerPillGroup} pointerEvents="box-none">
+            <PressScale testID="hdr-picked" onPress={skyHeaderActions.onTogglePickedDetail} style={styles.centerPill} accessibilityLabel={skyHeaderActions.pickedLabel} accessibilityRole="button">
+              <GlassSurface active={!!skyHeaderActions.pickedDetailOpen} style={StyleSheet.absoluteFill} />
+              <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>{skyHeaderActions.pickedLabel}</Text>
+              {skyHeaderActions.pickedDetailOpen ? <ChevronUp size={12} color={ICON} /> : <ChevronDown size={12} color={ICON} />}
+            </PressScale>
+            {skyHeaderActions.onClearPicked ? (
+              <PressScale testID="hdr-picked-clear" onPress={skyHeaderActions.onClearPicked} style={styles.centerCloseBtn} accessibilityLabel={L3(language, '고른 대상 지우기', 'Clear target', '選択を消す')} accessibilityRole="button">
+                <GlassSurface style={StyleSheet.absoluteFill} />
+                <X size={12} strokeWidth={RING.stroke} color={ICON} />
+              </PressScale>
+            ) : null}
+          </View>
+        ) : unifiedSkyBar && skyHeaderActions?.getView ? (
+          <HeaderCompassReadout getView={skyHeaderActions.getView} />
+        ) : null}
+      </View>
 
-        {/* 중앙 슬롯: 현재 위치와 우측 버튼 사이에 추적 중 / 선택 객체 요약 배지 배치 */}
-        <View style={styles.centerSlot} pointerEvents="box-none">
-          {!showCamera && isGlass && skyHeaderActions?.trackingLabel ? (
+      {/* 우측 슬롯: 아이콘 버튼 */}
+      <View style={styles.rightButtons} pointerEvents="box-none">
+        {showCamera && (
+          <>
             <PressScale
-              testID="hdr-tracking"
-              onPress={skyHeaderActions.onClearTracking}
-              style={styles.centerPill}
-              accessibilityLabel={`${skyHeaderActions.trackingLabel} — ${t('trackRelease', language)}`}
+              testID="hdr-align"
+              onPress={cameraHud.onToggleAlignMenu}
+              style={styles.circleBtn}
+              accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・方位補正')}
               accessibilityRole="button"
             >
-              <GlassSurface active style={StyleSheet.absoluteFill} />
-              <Target size={11} color={ACTIVE_CHIP_TEXT} />
-              <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>
-                {skyHeaderActions.trackingLabel}
-              </Text>
-              <X size={11} strokeWidth={RING.stroke} color={TEXT} />
-            </PressScale>
-          ) : !showCamera && isGlass && skyHeaderActions?.pickedLabel ? (
-            <View style={styles.centerPillGroup} pointerEvents="box-none">
-              <PressScale
-                testID="hdr-picked"
-                onPress={skyHeaderActions.onTogglePickedDetail}
-                style={styles.centerPill}
-                accessibilityLabel={skyHeaderActions.pickedLabel}
-                accessibilityRole="button"
-              >
-                <GlassSurface active={!!skyHeaderActions.pickedDetailOpen} style={StyleSheet.absoluteFill} />
-                <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>
-                  {skyHeaderActions.pickedLabel}
-                </Text>
-                {skyHeaderActions.pickedDetailOpen
-                  ? <ChevronUp size={12} color={TEXT} />
-                  : <ChevronDown size={12} color={TEXT} />}
-              </PressScale>
-              {skyHeaderActions.onClearPicked ? (
-                <PressScale
-                  testID="hdr-picked-clear"
-                  onPress={skyHeaderActions.onClearPicked}
-                  style={styles.centerCloseBtn}
-                  accessibilityLabel={L3(language, '고른 대상 지우기', 'Clear target', '選択を消す')}
-                  accessibilityRole="button"
-                >
-                  <GlassSurface style={StyleSheet.absoluteFill} />
-                  <X size={12} strokeWidth={RING.stroke} color={TEXT} />
-                </PressScale>
+              <GlassSurface blurred active={cameraHud.alignMenuOpen} style={StyleSheet.absoluteFill} />
+              <Compass size={15} color={cameraHud.alignMenuOpen ? ACTIVE_CHIP_TEXT : ICON} />
+              {cameraHud.alignDotColor ? (
+                <View style={[styles.dotBadge, { backgroundColor: cameraHud.alignDotColor }]} />
               ) : null}
-            </View>
-          ) : null}
-        </View>
-
-        {/* 우측 슬롯: 전 모드 동일 규격의 40×40 원형 아이콘 버튼만 정렬 */}
-        <View style={styles.rightButtons} pointerEvents="box-none">
-          {showCamera && (
-            <>
+            </PressScale>
+            {cameraHud.canSwitchCamera && (
               <PressScale
-                testID="hdr-align"
-                onPress={cameraHud.onToggleAlignMenu}
+                testID="cam-switch"
+                onPress={cameraHud.onSwitchCamera}
                 style={styles.circleBtn}
-                accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・方位補正')}
+                accessibilityLabel={L3(language, '앞뒤 카메라 바꾸기', 'Switch camera', 'カメラ切替')}
                 accessibilityRole="button"
               >
-                <GlassSurface active={cameraHud.alignMenuOpen} style={StyleSheet.absoluteFill} />
-                <Compass size={15} color={cameraHud.alignMenuOpen ? ACTIVE_CHIP_TEXT : TEXT} />
-                {cameraHud.alignDotColor ? (
-                  <View style={[styles.dotBadge, { backgroundColor: cameraHud.alignDotColor }]} />
-                ) : null}
+                <GlassSurface blurred style={StyleSheet.absoluteFill} />
+                <RefreshCw size={16} strokeWidth={RING.stroke} color={ICON} />
               </PressScale>
-              {cameraHud.canSwitchCamera && (
-                <PressScale
-                  testID="cam-switch"
-                  onPress={cameraHud.onSwitchCamera}
-                  style={styles.circleBtn}
-                  accessibilityLabel={L3(language, '앞뒤 카메라 바꾸기', 'Switch camera', 'カメラ切替')}
-                  accessibilityRole="button"
-                >
-                  <GlassSurface style={StyleSheet.absoluteFill} />
-                  <RefreshCw size={16} strokeWidth={RING.stroke} color={TEXT} />
-                </PressScale>
-              )}
-            </>
-          )}
+            )}
+          </>
+        )}
 
-          {!showCamera && isGlass && expertMode && skyHeaderActions?.openLayers && (
-            <PressScale
-              testID="hdr-layers"
-              onPress={skyHeaderActions.openLayers}
-              onLongPress={skyHeaderActions.openDev}
-              style={[styles.circleBtn, styles.glassFill, { backgroundColor: ink.flatBg, borderColor: ink.flatBorder }]}
-              accessibilityLabel={t('layerTitle', language)}
-              accessibilityRole="button"
-            >
-              <SlidersHorizontal size={16} strokeWidth={RING.stroke} color={TEXT} />
-            </PressScale>
-          )}
-
+        {unifiedSkyBar && expertMode && skyHeaderActions?.openLayers && (
           <PressScale
-            key={isGlass ? 'set-g' : 'set-s'}
-            testID="hdr-settings"
-            onPress={() => setSettingsVisible(true)}
-            style={[styles.circleBtn, isGlass ? [styles.glassFill, { backgroundColor: ink.flatBg, borderColor: ink.flatBorder }] : styles.solidSurface]}
-            accessibilityLabel={t('settings', language)}
+            testID="hdr-layers"
+            onPress={skyHeaderActions.openLayers}
+            onLongPress={skyHeaderActions.openDev}
+            style={[styles.circleBtn, styles.barIconBtn]}
+            accessibilityLabel={t('layerTitle', language)}
             accessibilityRole="button"
           >
-            <Settings size={16} strokeWidth={RING.stroke} color={isGlass ? TEXT : color.text} />
+            <SlidersHorizontal size={16} strokeWidth={RING.stroke} color={ICON} />
           </PressScale>
-        </View>
+        )}
+
+        <PressScale
+          key={isGlass ? 'set-g' : 'set-s'}
+          testID="hdr-settings"
+          onPress={() => setSettingsVisible(true)}
+          style={[styles.circleBtn, unifiedSkyBar ? styles.barIconBtn : isGlass ? undefined : styles.solidSurface]}
+          accessibilityLabel={t('settings', language)}
+          accessibilityRole="button"
+        >
+          {showCamera ? <GlassSurface blurred style={StyleSheet.absoluteFill} /> : null}
+          <Settings size={16} strokeWidth={RING.stroke} color={isGlass ? ICON : color.textDim} />
+        </PressScale>
       </View>
+    </>
+  );
+
+  const headerEl = (
+    <View style={styles.header} pointerEvents="box-none">
+      {unifiedSkyBar ? (
+        <GlassSurface blurred style={styles.unifiedHeaderBar}>
+          <View style={styles.headerTop} pointerEvents="box-none">
+            {rowContent}
+          </View>
+        </GlassSurface>
+      ) : (
+        <View style={styles.headerTop} pointerEvents="box-none">
+          {rowContent}
+        </View>
+      )}
     </View>
   );
   return showCamera ? <ForceScheme scheme="dark">{headerEl}</ForceScheme> : headerEl;
 };
 
 const useStyles = makeStyles((color) => ({
-  // 하늘 위에 떠 있습니다(`HEADER_HEIGHT` = 위 여백 4 + 줄 40 + 아래 여백 4).
   header: {
     position: 'absolute',
     top: 0,
@@ -290,17 +305,23 @@ const useStyles = makeStyles((color) => ({
     paddingBottom: HEADER_PAD_BOTTOM,
     paddingHorizontal: space.md,
   },
+  unifiedHeaderBar: {
+    height: TOUCH,
+    borderRadius: TOUCH / 2,
+    paddingHorizontal: 4,
+    justifyContent: 'center',
+  },
   headerTop: {
     height: TOUCH,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
+    gap: 4,
   },
   rightButtons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   centerSlot: {
     flex: 1,
@@ -319,12 +340,12 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    height: TOUCH,
-    minHeight: TOUCH,
+    height: 32,
+    minHeight: 32,
     maxWidth: '100%',
     flexShrink: 1,
     paddingHorizontal: 10,
-    borderRadius: TOUCH / 2,
+    borderRadius: 16,
     overflow: 'hidden',
   },
   centerPillText: {
@@ -336,35 +357,38 @@ const useStyles = makeStyles((color) => ({
     flexShrink: 1,
   },
   centerCloseBtn: {
-    width: TOUCH,
-    height: TOUCH,
-    borderRadius: TOUCH / 2,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  /** 좌측 공용 알약 규격 (전 모드 동일: 높이 40, 반지름 20). */
   pillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     height: TOUCH,
     minHeight: TOUCH,
     minWidth: TOUCH,
-    maxWidth: 150,
+    maxWidth: 132,
     flexShrink: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderRadius: TOUCH / 2,
     overflow: 'hidden',
+  },
+  barSlotBtn: {
+    height: 34,
+    minHeight: 34,
+    paddingHorizontal: 8,
   },
   cameraAzPill: {
     maxWidth: 184,
     paddingLeft: 8,
     paddingRight: 10,
   },
-  pillText: { fontSize: 11.5, lineHeight: 14, fontWeight: '800', includeFontPadding: false, color: color.text, flexShrink: 1 },
-  /** 우측 공용 원형 아이콘 버튼 규격 (전 모드 동일: 40×40 정원). */
+  pillText: { fontSize: 11.5, lineHeight: 14, fontWeight: '700', includeFontPadding: false, color: color.text, flexShrink: 1 },
   circleBtn: {
     width: TOUCH,
     height: TOUCH,
@@ -373,15 +397,15 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  /** 불투명 화면(데이터 탭)에서만 쓰는 바탕 · 테두리. */
+  barIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+  },
   solidSurface: {
-    borderWidth: RING.stroke,
+    borderWidth: 1,
     borderColor: color.border,
     backgroundColor: color.panel,
-  },
-  /** 하늘 탭의 유리 바탕 — 자식 View 가 아니라 버튼 자신에 칠해, 데이터 탭을 다녀와도 투명해지지 않게 합니다. */
-  glassFill: {
-    borderWidth: SHELL_BORDER,
   },
   dotBadge: {
     position: 'absolute',

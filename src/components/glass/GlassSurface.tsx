@@ -29,13 +29,13 @@ if (Platform.OS !== 'web') {
 }
 
 const TINT = `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha})`;
-const DEFAULT_BLUR_INTENSITY = Platform.OS === 'ios' ? 42 : 28;
+const DEFAULT_BLUR_INTENSITY = Platform.OS === 'ios' ? 46 : 42;
 
 interface Props {
   style?: StyleProp<ViewStyle>;
   /** 켜진 칩: 하늘색 매테리얼 강조 */
   active?: boolean;
-  /** 큰 시트 · 패널 · 모달 컨테이너에만 true 로 켜서 하드웨어 프로스트 블러를 적용 */
+  /** 큰 시트 · 패널 · 헤더 · 모달 컨테이너에 하드웨어 프로스트 블러 적용 */
   blurred?: boolean;
   /** 드래그 · 스크롤 중 일시적으로 실시간 블러를 멈추고 반투명 매트로 폴백 */
   blurPaused?: boolean;
@@ -68,13 +68,12 @@ export const GlassSurface: React.FC<Props> = React.memo(({
       <View testID={testID} pointerEvents={pointerEvents} style={[styles.base, webBlur, style]}>
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: glassFill(true) }]} />
         {active ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: TINT }]} /> : null}
-        <View pointerEvents="none" style={styles.highlight} />
         {children}
       </View>
     );
   }
 
-  // 큰 패널/시트/모달: 하드웨어 프로스트 블러 + 틴트 + 상단 스펙큘러 하이라이트 (드래그 중 · 저사양 시 반투명 매트 폴백)
+  // 큰 패널/시트/헤더/모달: 하드웨어 프로스트 블러 + 가벼운 틴트 (드래그 중 · 저사양 시 반투명 매트 폴백)
   if (blurred) {
     const useLiveBlur = Boolean(BlurViewImpl) && graphicsQuality !== 'low' && !blurPaused;
     const intensity = blurIntensity ?? DEFAULT_BLUR_INTENSITY;
@@ -84,20 +83,17 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         pointerEvents={pointerEvents}
         style={[
           styles.frostBase,
-          {
-            backgroundColor: useLiveBlur ? 'transparent' : ink.frostFallbackBg,
-            borderColor: active ? ink.activeBorder : ink.frostGlassBorder,
-          },
+          { backgroundColor: useLiveBlur ? 'transparent' : ink.frostFallbackBg },
           style,
         ]}
       >
         {useLiveBlur && BlurViewImpl ? (
           <BlurViewImpl
             pointerEvents="none"
-            tint={ink.scheme === 'light' ? 'light' : 'dark'}
+            tint={ink.scheme === 'light' ? 'light' : 'default'}
             intensity={intensity}
             experimentalBlurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
-            blurReductionFactor={Platform.OS === 'android' ? 4 : undefined}
+            blurReductionFactor={Platform.OS === 'android' ? 3 : undefined}
             style={StyleSheet.absoluteFill}
           />
         ) : null}
@@ -105,13 +101,12 @@ export const GlassSurface: React.FC<Props> = React.memo(({
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.frostTintBg }]} />
         ) : null}
         {active ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: TINT }]} /> : null}
-        <View pointerEvents="none" style={[styles.frostTopEdge, { backgroundColor: ink.frostHighlight }]} />
         {children}
       </View>
     );
   }
 
-  // 기본(칩 · 버튼 · 알약): 개별 BlurView 없는 경량 반투명 글래스 매트
+  // 기본(칩 · 버튼 · 알약): 테두리 없는 가벼운 반투명 글래스 매트
   return (
     <View
       testID={testID}
@@ -119,12 +114,11 @@ export const GlassSurface: React.FC<Props> = React.memo(({
       style={[
         styles.flatBase,
         active
-          ? { backgroundColor: ink.activeBg, borderColor: ink.activeBorder }
-          : { backgroundColor: ink.flatGlassBg, borderColor: ink.flatGlassBorder },
+          ? { backgroundColor: ink.activeBg }
+          : { backgroundColor: ink.flatGlassBg },
         style,
       ]}
     >
-      <View pointerEvents="none" style={[styles.flatTopEdge, { backgroundColor: ink.frostHighlight }]} />
       {children}
     </View>
   );
@@ -132,31 +126,15 @@ export const GlassSurface: React.FC<Props> = React.memo(({
 
 const styles = StyleSheet.create({
   base: { overflow: 'hidden', borderWidth: 0, borderRadius: TOUCH / 2 },
-  highlight: { position: 'absolute', top: 0, left: 8, right: 8, height: 1, backgroundColor: GLASS.highlight },
   flatBase: {
     overflow: 'hidden',
     borderRadius: TOUCH / 2,
-    borderWidth: 1,
-  },
-  flatTopEdge: {
-    position: 'absolute',
-    top: 0,
-    left: 10,
-    right: 10,
-    height: StyleSheet.hairlineWidth,
-    opacity: 0.65,
+    borderWidth: 0,
   },
   frostBase: {
     overflow: 'hidden',
     borderRadius: TOUCH / 2,
-    borderWidth: 1,
-  },
-  frostTopEdge: {
-    position: 'absolute',
-    top: 0,
-    left: 14,
-    right: 14,
-    height: StyleSheet.hairlineWidth,
+    borderWidth: 0,
   },
 });
 

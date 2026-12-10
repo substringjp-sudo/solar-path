@@ -62,6 +62,7 @@ object AstroStackAccumulator {
     private val gAcc = FloatArray(n)
     private val bAcc = FloatArray(n)
     private val wAcc = FloatArray(n)
+    private val lumaSqAcc = FloatArray(n)
     private var fixedGroundCaptured = false
     private val scratchShort = ShortArray(n * 3)
     var acceptedCount = 0
@@ -74,6 +75,8 @@ object AstroStackAccumulator {
       hUv0ToK: FloatArray,
       skyLimitNormY: FloatArray?,
       keepFixedGround: Boolean,
+      mfnrSigmaClip: Float = 0f,
+      ghostWeightFloor: Float = 0.02f,
     ): Boolean {
       val file = File(framePath)
       if (!file.exists()) return false
@@ -100,6 +103,7 @@ object AstroStackAccumulator {
       val limitLen = skyLimitNormY?.size ?: 0
       val invW = 1.0f / width
       val invH = 1.0f / height
+      val floorClamp = max(0.005f, min(1.0f, ghostWeightFloor))
 
       for (y in 0 until height) {
         val v = (y + 0.5f) * invH
@@ -174,10 +178,29 @@ object AstroStackAccumulator {
               w11 * (scratchShort[i11 + 2].toInt() and 0xFFFF)
           )
 
-          rAcc[dstIdx] += r * weight
-          gAcc[dstIdx] += g * weight
-          bAcc[dstIdx] += b * weight
-          wAcc[dstIdx] += weight
+          val yNew = 0.2126f * r + 0.7152f * g + 0.0722f * b
+          var effW = weight
+          val prevW = wAcc[dstIdx]
+          // 온라인 MFNR 아웃라이어 거부: 핫픽셀·위성·항공기·이동 고스트를 Huber 역제곱 감쇠로 억제
+          if (mfnrSigmaClip > 0f && prevW >= 1.5f) {
+            val invPrevW = 1.0f / prevW
+            val meanY = (0.2126f * rAcc[dstIdx] + 0.7152f * gAcc[dstIdx] + 0.0722f * bAcc[dstIdx]) * invPrevW
+            val meanY2 = lumaSqAcc[dstIdx] * invPrevW
+            val varY = max(0f, meanY2 - meanY * meanY)
+            val noiseFloor = 0.015f + 0.04f * max(0f, meanY)
+            val sigma = max(noiseFloor, kotlin.math.sqrt(varY))
+            val residual = kotlin.math.abs(yNew - meanY) / sigma
+            if (residual > mfnrSigmaClip) {
+              val ratio = mfnrSigmaClip / residual
+              effW = weight * max(floorClamp, min(1.0f, ratio * ratio))
+            }
+          }
+
+          rAcc[dstIdx] += r * effW
+          gAcc[dstIdx] += g * effW
+          bAcc[dstIdx] += b * effW
+          lumaSqAcc[dstIdx] += yNew * yNew * effW
+          wAcc[dstIdx] += effW
         }
       }
 
@@ -205,6 +228,24 @@ object AstroStackAccumulator {
       return max(0f, lumaSamples[pIdx] * 0.75f)
     }
 
+    private fun toneMapScalarHdr(
+      linVal: Float,
+      k: Float,
+      invAsinhK: Float,
+      highlightRolloff: Float,
+      shadowLift: Float,
+    ): Float {
+      val x = max(0f, linVal)
+      if (x <= 0f) return 0f
+      val lift = max(0f, min(0.6f, shadowLift))
+      val lifted = x + lift * x / (x + 0.12f)
+      val stretched = asinh((k * lifted).toDouble()).toFloat() * invAsinhK
+      val roll = max(0f, min(1f, highlightRolloff))
+      if (roll <= 0.001f) return max(0f, min(1f, stretched))
+      val aces = (stretched * (2.51f * stretched + 0.03f)) / (stretched * (2.43f * stretched + 0.59f) + 0.14f)
+      return max(0f, min(1f, stretched * (1f - roll) + aces * roll))
+    }
+
     private fun renderToFile(
       outputFile: File,
       format: String,
@@ -214,6 +255,11 @@ object AstroStackAccumulator {
       jpegQuality: Int,
       maxLongEdge: Int,
       monochromeRed: Boolean,
+      highlightRolloff: Float = 0.35f,
+      shadowLift: Float = 0.0f,
+      chromaDenoise: Float = 0.0f,
+      starColorPreserve: Float = 0.75f,
+      saturationBoost: Float = 1.0f,
     ): Map<String, Any> {
       val longEdge = max(width, height)
       val stride = if (maxLongEdge > 0 && longEdge > maxLongEdge) {
@@ -228,6 +274,9 @@ object AstroStackAccumulator {
       val pixels = IntArray(outW * outH)
       val k = max(0.5f, asinhStrength)
       val invAsinhK = 1.0f / asinh(k.toDouble()).toFloat()
+      val cdStrength = max(0f, min(1f, chromaDenoise))
+      val pres = max(0f, min(1f, starColorPreserve))
+      val sat = max(0.5f, min(1.5f, saturationBoost))
 
       var dst = 0
       for (oy in 0 until outH) {
@@ -242,14 +291,88 @@ object AstroStackAccumulator {
             continue
           }
           val invW = 1.0f / w
-          val rLin = max(0f, rAcc[i] * invW - skyFloor) * stretchGain
-          val gLin = max(0f, gAcc[i] * invW - skyFloor) * stretchGain
-          val bLin = max(0f, bAcc[i] * invW - skyFloor) * stretchGain
+          var rLin = max(0f, rAcc[i] * invW - skyFloor) * stretchGain
+          var gLin = max(0f, gAcc[i] * invW - skyFloor) * stretchGain
+          var bLin = max(0f, bAcc[i] * invW - skyFloor) * stretchGain
 
-          // Asinh 천체 스트레칭: 어두운 은하수·미약한 별은 크게 당기고 밝은 별 코어 색상은 유지
-          val rOut = linearToSrgbByte(asinh(k * rLin.toDouble()).toFloat() * invAsinhK)
-          val gOut = linearToSrgbByte(asinh(k * gLin.toDouble()).toFloat() * invAsinhK)
-          val bOut = linearToSrgbByte(asinh(k * bLin.toDouble()).toFloat() * invAsinhK)
+          var yLin = 0.2126f * rLin + 0.7152f * gLin + 0.0722f * bLin
+
+          // 에지-보존 암부 크로마 노이즈 억제: 점광원 별·날카로운 능선은 건드리지 않고 어두운 하늘 색 얼룩만 완화
+          if (cdStrength > 0.02f && !monochromeRed && yLin < 0.28f && x > 0 && x < width - 1 && y > 0 && y < height - 1) {
+            val lumaGate = 0.05f + 0.25f * yLin
+            var crAcc = rLin - yLin
+            var cbAcc = bLin - yLin
+            var nW = 1.0f
+            val neighbors = intArrayOf(i - 1, i + 1, i - width, i + width)
+            for (ni in neighbors) {
+              val nw = wAcc[ni]
+              if (nw <= 1e-6f) continue
+              val invNw = 1.0f / nw
+              val nr = max(0f, rAcc[ni] * invNw - skyFloor) * stretchGain
+              val ng = max(0f, gAcc[ni] * invNw - skyFloor) * stretchGain
+              val nb = max(0f, bAcc[ni] * invNw - skyFloor) * stretchGain
+              val ny = 0.2126f * nr + 0.7152f * ng + 0.0722f * nb
+              val diff = kotlin.math.abs(ny - yLin)
+              if (diff < lumaGate) {
+                val ew = 1.0f - diff / lumaGate
+                crAcc += (nr - ny) * ew
+                cbAcc += (nb - ny) * ew
+                nW += ew
+              }
+            }
+            if (nW > 1.05f) {
+              val shadowW = max(0f, min(1f, (0.28f - yLin) / 0.24f)) * cdStrength
+              val crSmooth = crAcc / nW
+              val cbSmooth = cbAcc / nW
+              val crMix = (rLin - yLin) * (1f - shadowW) + crSmooth * shadowW
+              val cbMix = (bLin - yLin) * (1f - shadowW) + cbSmooth * shadowW
+              val cgMix = -(0.2126f * crMix + 0.0722f * cbMix) / 0.7152f
+              rLin = max(0f, yLin + crMix)
+              gLin = max(0f, yLin + cgMix)
+              bLin = max(0f, yLin + cbMix)
+              yLin = 0.2126f * rLin + 0.7152f * gLin + 0.0722f * bLin
+            }
+          }
+
+          // 색상 보존형 Asinh + Filmic/ACES HDR 톤매핑
+          val rMapped: Float
+          val gMapped: Float
+          val bMapped: Float
+          if (yLin <= 1e-7f) {
+            rMapped = 0f; gMapped = 0f; bMapped = 0f
+          } else {
+            val yOut = toneMapScalarHdr(yLin, k, invAsinhK, highlightRolloff, shadowLift)
+            val yScale = yOut / yLin
+            var rPres = rLin * yScale
+            var gPres = gLin * yScale
+            var bPres = bLin * yScale
+            val peak = max(rPres, max(gPres, bPres))
+            if (peak > 1.0f) {
+              val desat = max(0f, min(1f, (peak - 1.0f) / max(1e-5f, peak - yOut)))
+              rPres = rPres * (1f - desat) + yOut * desat
+              gPres = gPres * (1f - desat) + yOut * desat
+              bPres = bPres * (1f - desat) + yOut * desat
+            }
+            val rCh = toneMapScalarHdr(rLin, k, invAsinhK, highlightRolloff, shadowLift)
+            val gCh = toneMapScalarHdr(gLin, k, invAsinhK, highlightRolloff, shadowLift)
+            val bCh = toneMapScalarHdr(bLin, k, invAsinhK, highlightRolloff, shadowLift)
+            var rBlend = rCh * (1f - pres) + rPres * pres
+            var gBlend = gCh * (1f - pres) + gPres * pres
+            var bBlend = bCh * (1f - pres) + bPres * pres
+            if (kotlin.math.abs(sat - 1.0f) > 0.005f) {
+              val yb = 0.2126f * rBlend + 0.7152f * gBlend + 0.0722f * bBlend
+              rBlend = yb + (rBlend - yb) * sat
+              gBlend = yb + (gBlend - yb) * sat
+              bBlend = yb + (bBlend - yb) * sat
+            }
+            rMapped = max(0f, min(1f, rBlend))
+            gMapped = max(0f, min(1f, gBlend))
+            bMapped = max(0f, min(1f, bBlend))
+          }
+
+          val rOut = linearToSrgbByte(rMapped)
+          val gOut = linearToSrgbByte(gMapped)
+          val bOut = linearToSrgbByte(bMapped)
           pixels[dst++] = if (monochromeRed) {
             // 암적응 보호: G/B 방출 없이 R 채널에만 별/은하수 대비 표시
             val redVal = max(rOut, max(gOut, bOut))
@@ -294,6 +417,11 @@ object AstroStackAccumulator {
       subtractBlackPercentile: Float,
       jpegQuality: Int,
       monochromeRed: Boolean,
+      highlightRolloff: Float = 0.35f,
+      shadowLift: Float = 0.0f,
+      chromaDenoise: Float = 0.0f,
+      starColorPreserve: Float = 0.75f,
+      saturationBoost: Float = 1.0f,
     ): Map<String, Any> = renderToFile(
       outputFile = outputFile,
       format = "jpeg",
@@ -303,6 +431,11 @@ object AstroStackAccumulator {
       jpegQuality = jpegQuality,
       maxLongEdge = max(240, min(1024, maxLongEdge)),
       monochromeRed = monochromeRed,
+      highlightRolloff = highlightRolloff,
+      shadowLift = shadowLift,
+      chromaDenoise = chromaDenoise,
+      starColorPreserve = starColorPreserve,
+      saturationBoost = saturationBoost,
     )
 
     @Synchronized
@@ -313,6 +446,11 @@ object AstroStackAccumulator {
       asinhStrength: Float,
       subtractBlackPercentile: Float,
       jpegQuality: Int,
+      highlightRolloff: Float = 0.35f,
+      shadowLift: Float = 0.0f,
+      chromaDenoise: Float = 0.0f,
+      starColorPreserve: Float = 0.75f,
+      saturationBoost: Float = 1.0f,
     ): Map<String, Any> = renderToFile(
       outputFile = outputFile,
       format = format,
@@ -322,6 +460,11 @@ object AstroStackAccumulator {
       jpegQuality = jpegQuality,
       maxLongEdge = 0,
       monochromeRed = false,
+      highlightRolloff = highlightRolloff,
+      shadowLift = shadowLift,
+      chromaDenoise = chromaDenoise,
+      starColorPreserve = starColorPreserve,
+      saturationBoost = saturationBoost,
     )
   }
 

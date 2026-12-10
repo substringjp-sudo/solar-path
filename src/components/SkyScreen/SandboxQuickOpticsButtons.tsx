@@ -1,10 +1,14 @@
 /**
- * SandboxQuickOpticsButtons.tsx — 샌드박스 좌측 상단 세로 원형 빠른 확장 버튼(효과렌즈 · 필터 · 필름).
- * 위아래로 렌즈/필터/필름 3단 버튼을 배치하고, 누르면 오른쪽 옆으로 작은 원형 아이콘과 짧은 이름만 펼쳐집니다.
- * 세부 설정은 설정 시트에서 조절합니다.
+ * SandboxQuickOpticsButtons.tsx — 샌드박스 좌측 상단 통합 글래스 광학 레일 & 연속 확장 트레이(효과렌즈 · 필터 · 필름).
+ *
+ * 디자인 연속성:
+ *  - 접힌 상태: 3개 원형이 흩어지지 않고 단일 프로스트 글래스 세로 캡슐(레일)로 묶이며,
+ *    장착된 광학이 있으면 옆에 짧은 요약 배지로 현재 상태를 즉시 보여줍니다.
+ *  - 펼친 상태: 레일 옆으로 단일 프로스트 트레이가 스프링 슬라이드로 열리고,
+ *    상단 탭(렌즈·필터·필름) 전환 + 옵션 칩 + 하단 맥락형 세부 조절 바가 한 흐름으로 이어집니다.
  */
-import React, { useState } from 'react';
-import { Dimensions, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Dimensions, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   Aperture,
   CircleDot,
@@ -21,48 +25,36 @@ import {
   Stars,
   SunDim,
   Sunset,
+  X,
 } from '../ui/icons';
 import { GlassSurface } from '../glass/GlassSurface';
 import { useGlassInk } from '../glass/useGlassTone';
 import type { GlassInk } from '../../theme/glassTokens';
 import { MiniFilterRingIcon, MiniLensBarrelIcon } from '../AstroCamera/CameraLensZoomSection';
 import { mono } from '../../theme/tokens';
+import { hapticTick } from '../../utils/ui/haptics';
 import { L3, type Language } from '../../utils/ui/i18n';
 import {
+  summarizeGearForCell,
   toggleFrontFilter,
   type CameraGearBagState,
   type FilmBackMode,
   type FrontFilterId,
   type OpticalLensMount,
 } from '../../utils/photo/algorithms';
+import { QuickOpticsParamBar, type QuickOpticsTab } from './SandboxQuickOpticsParamBar';
 
-type QuickMenu = 'lens' | 'filter' | 'film' | null;
+type QuickMenu = QuickOpticsTab | null;
 
 const EFFECT_LENS_ITEMS: ReadonlyArray<{
   id: OpticalLensMount;
   label: (lang: Language) => string;
   renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
-  {
-    id: 'standard',
-    label: lang => L3(lang, '표준', 'Std', '標準'),
-    renderIcon: (a, ink) => <Aperture size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'scheimpflug',
-    label: lang => L3(lang, '틸트', 'Tilt', 'チルト'),
-    renderIcon: (a, ink) => <Layers size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'dolly',
-    label: lang => L3(lang, '원근압축', 'Dolly', '圧縮'),
-    renderIcon: (a, ink) => <Maximize2 size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'anamorphic',
-    label: lang => L3(lang, '아나모픽', 'Anamorp', 'アナモル'),
-    renderIcon: (a, ink) => <MoveHorizontal size={14} color={a ? ink.accent : ink.text} />,
-  },
+  { id: 'standard', label: l => L3(l, '표준', 'Std', '標準'), renderIcon: (a, ink) => <Aperture size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'scheimpflug', label: l => L3(l, '틸트', 'Tilt', 'チルト'), renderIcon: (a, ink) => <Layers size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'dolly', label: l => L3(l, '원근압축', 'Dolly', '圧縮'), renderIcon: (a, ink) => <Maximize2 size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'anamorphic', label: l => L3(l, '아나모픽', 'Anamorp', 'アナモル'), renderIcon: (a, ink) => <MoveHorizontal size={13} color={a ? ink.accent : ink.text} /> },
 ];
 
 const QUICK_FILTER_ITEMS: ReadonlyArray<{
@@ -70,41 +62,13 @@ const QUICK_FILTER_ITEMS: ReadonlyArray<{
   label: (lang: Language) => string;
   renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
-  {
-    id: 'gnd',
-    label: () => 'GND',
-    renderIcon: (a, ink) => <Contrast size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'cpl',
-    label: () => 'CPL',
-    renderIcon: (a, ink) => <Disc size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'nd1000',
-    label: () => 'ND1000',
-    renderIcon: (a, ink) => <SunDim size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'dehaze',
-    label: lang => L3(lang, '연무', 'Dehaze', '霞'),
-    renderIcon: (a, ink) => <Droplets size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'proMist',
-    label: () => 'Mist',
-    renderIcon: (a, ink) => <Sparkles size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'astroClear',
-    label: lang => L3(lang, '광해컷', 'Astro', '光害'),
-    renderIcon: (a, ink) => <Stars size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'ghostClean',
-    label: lang => L3(lang, '고스트', 'Ghost', 'ゴースト'),
-    renderIcon: (a, ink) => <Shield size={14} color={a ? ink.accent : ink.text} />,
-  },
+  { id: 'gnd', label: () => 'GND', renderIcon: (a, ink) => <Contrast size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'cpl', label: () => 'CPL', renderIcon: (a, ink) => <Disc size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'nd1000', label: () => 'ND1000', renderIcon: (a, ink) => <SunDim size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'dehaze', label: l => L3(l, '연무', 'Dehaze', '霞'), renderIcon: (a, ink) => <Droplets size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'proMist', label: () => 'Mist', renderIcon: (a, ink) => <Sparkles size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'astroClear', label: l => L3(l, '광해컷', 'Astro', '光害'), renderIcon: (a, ink) => <Stars size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'ghostClean', label: l => L3(l, '고스트', 'Ghost', 'ゴースト'), renderIcon: (a, ink) => <Shield size={13} color={a ? ink.accent : ink.text} /> },
 ];
 
 const QUICK_FILM_ITEMS: ReadonlyArray<{
@@ -112,21 +76,9 @@ const QUICK_FILM_ITEMS: ReadonlyArray<{
   label: (lang: Language) => string;
   renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
-  {
-    id: 'natural',
-    label: lang => L3(lang, '표준', 'Natural', '標準'),
-    renderIcon: (a, ink) => <CircleDot size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'sunsetWb',
-    label: lang => L3(lang, '노을', 'Sunset', '夕焼'),
-    renderIcon: (a, ink) => <Sunset size={14} color={a ? ink.accent : ink.text} />,
-  },
-  {
-    id: 'monoZone',
-    label: lang => L3(lang, '흑백', 'B&W', '白黒'),
-    renderIcon: (a, ink) => <Contrast size={14} color={a ? ink.accent : ink.text} />,
-  },
+  { id: 'natural', label: l => L3(l, '표준', 'Natural', '標準'), renderIcon: (a, ink) => <CircleDot size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'sunsetWb', label: l => L3(l, '노을', 'Sunset', '夕焼'), renderIcon: (a, ink) => <Sunset size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'monoZone', label: l => L3(l, '흑백', 'B&W', '白黒'), renderIcon: (a, ink) => <Contrast size={13} color={a ? ink.accent : ink.text} /> },
 ];
 
 interface Props {
@@ -140,6 +92,74 @@ interface Props {
   isLowSpec?: boolean;
 }
 
+const QuickOpticsOptionStrip: React.FC<{
+  openMenu: QuickOpticsTab;
+  gearBag: CameraGearBagState;
+  onChangeGearBag: React.Dispatch<React.SetStateAction<CameraGearBagState>>;
+  language: Language;
+  ink: GlassInk;
+}> = ({ openMenu, gearBag, onChangeGearBag, language, ink }) => (
+  <ScrollView
+    horizontal
+    showsHorizontalScrollIndicator={false}
+    contentContainerStyle={styles.optionRow}
+  >
+    {openMenu === 'lens' &&
+      EFFECT_LENS_ITEMS.map(item => {
+        const active = gearBag.lensMount === item.id;
+        return (
+          <Pressable
+            key={item.id}
+            onPress={() => { hapticTick(); onChangeGearBag(s => ({ ...s, lensMount: item.id })); }}
+            accessibilityRole="button"
+            style={[styles.optionChip, { backgroundColor: active ? ink.activeBg : 'rgba(255,255,255,0.07)' }]}
+          >
+            {item.renderIcon(active, ink)}
+            <Text style={[styles.optionLabel, { color: active ? ink.accent : ink.text }]} numberOfLines={1}>
+              {item.label(language)}
+            </Text>
+          </Pressable>
+        );
+      })}
+
+    {openMenu === 'filter' &&
+      QUICK_FILTER_ITEMS.map(f => {
+        const active = gearBag.frontFilters.includes(f.id);
+        return (
+          <Pressable
+            key={f.id}
+            onPress={() => { hapticTick(); onChangeGearBag(s => toggleFrontFilter(s, f.id)); }}
+            accessibilityRole="button"
+            style={[styles.optionChip, { backgroundColor: active ? ink.activeBg : 'rgba(255,255,255,0.07)' }]}
+          >
+            {f.renderIcon(active, ink)}
+            <Text style={[styles.optionLabel, { color: active ? ink.accent : ink.text }]} numberOfLines={1}>
+              {f.label(language)}
+            </Text>
+          </Pressable>
+        );
+      })}
+
+    {openMenu === 'film' &&
+      QUICK_FILM_ITEMS.map(item => {
+        const active = gearBag.filmBack === item.id;
+        return (
+          <Pressable
+            key={item.id}
+            onPress={() => { hapticTick(); onChangeGearBag(s => ({ ...s, filmBack: item.id })); }}
+            accessibilityRole="button"
+            style={[styles.optionChip, { backgroundColor: active ? ink.activeBg : 'rgba(255,255,255,0.07)' }]}
+          >
+            {item.renderIcon(active, ink)}
+            <Text style={[styles.optionLabel, { color: active ? ink.accent : ink.text }]} numberOfLines={1}>
+              {item.label(language)}
+            </Text>
+          </Pressable>
+        );
+      })}
+  </ScrollView>
+);
+
 export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   language,
   top,
@@ -149,12 +169,51 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   isLowSpec = false,
 }) => {
   const [openMenu, setOpenMenu] = useState<QuickMenu>(null);
+  const trayAnim = useRef(new Animated.Value(0)).current;
   const ink = useGlassInk();
 
   const lensActive = !isLowSpec && (gearBag.lensMount !== 'standard' || gearBag.verticalShift);
   const filterActive = gearBag.frontFilters.length > 0;
   const filmActive = gearBag.filmBack !== 'natural';
-  const expandMaxWidth = Math.max(200, Dimensions.get('window').width - left - 36 - 20);
+  const activeSummary = summarizeGearForCell(gearBag, language);
+  const trayMaxWidth = Math.max(220, Dimensions.get('window').width - left - 44 - 20);
+
+  useEffect(() => {
+    if (openMenu !== null) {
+      trayAnim.setValue(0);
+      Animated.spring(trayAnim, {
+        toValue: 1,
+        tension: 210,
+        friction: 22,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [openMenu !== null]);
+
+  const toggleTab = (tab: QuickOpticsTab) => {
+    hapticTick();
+    setOpenMenu(m => (m === tab ? null : tab));
+  };
+
+  const tabActiveReset =
+    (openMenu === 'lens' && lensActive) ||
+    (openMenu === 'filter' && filterActive) ||
+    (openMenu === 'film' && filmActive);
+
+  const handleResetTab = () => {
+    hapticTick();
+    if (openMenu === 'lens') onChangeGearBag(s => ({ ...s, lensMount: 'standard', verticalShift: false }));
+    else if (openMenu === 'filter') onChangeGearBag(s => ({ ...s, frontFilters: [] }));
+    else if (openMenu === 'film') onChangeGearBag(s => ({ ...s, filmBack: 'natural' }));
+  };
+
+  const tabs: ReadonlyArray<{ id: QuickOpticsTab; label: string; active: boolean }> = [
+    ...(!isLowSpec ? [{ id: 'lens' as const, label: L3(language, '렌즈', 'Lens', 'レンズ'), active: lensActive }] : []),
+    { id: 'filter', label: L3(language, '필터', 'Filter', 'フィルター'), active: filterActive },
+    { id: 'film', label: L3(language, '필름', 'Film', 'フィルム'), active: filmActive },
+  ];
+
+  const defaultOpenTab: QuickOpticsTab = lensActive ? 'lens' : filterActive ? 'filter' : 'film';
 
   return (
     <>
@@ -167,80 +226,32 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
       )}
 
       <View style={[styles.wrap, { top, left }]} pointerEvents="box-none">
-        {/* 1행: 효과렌즈 버튼 (위) + 옆으로 작은 원형 아이콘/이름 확장 */}
-        {!isLowSpec && (
-          <View style={styles.row} pointerEvents="box-none">
-            <Pressable
-              testID="sb-quick-lens-btn"
-              onPress={() => setOpenMenu(m => (m === 'lens' ? null : 'lens'))}
-              accessibilityRole="button"
-              accessibilityState={{ expanded: openMenu === 'lens' }}
-              accessibilityLabel={L3(language, '효과렌즈 빠른 선택', 'Quick effect lens selector', '効果レンズクイック選択')}
-              style={styles.circleBtn}
-            >
-              <GlassSurface active={openMenu === 'lens' || lensActive} style={StyleSheet.absoluteFill} />
-              <MiniLensBarrelIcon active={openMenu === 'lens' || lensActive} kind="wide" />
-            </Pressable>
-
-            {openMenu === 'lens' && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.expandRow}
-                style={{ maxWidth: expandMaxWidth }}
+        <GlassSurface blurred style={styles.rail}>
+          {!isLowSpec && (
+            <>
+              <Pressable
+                testID="sb-quick-lens-btn"
+                onPress={() => toggleTab('lens')}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: openMenu === 'lens' }}
+                accessibilityLabel={L3(language, '효과렌즈 빠른 선택', 'Quick effect lens selector', '効果レンズクイック選択')}
+                style={[styles.railBtn, openMenu === 'lens' && { backgroundColor: ink.activeBg }]}
               >
-                {lensActive && (
-                  <Pressable
-                    onPress={() => onChangeGearBag(s => ({ ...s, lensMount: 'standard', verticalShift: false }))}
-                    accessibilityRole="button"
-                    accessibilityLabel={L3(language, '초기화', 'Reset', 'リセット')}
-                    style={styles.itemCol}
-                  >
-                    <View style={styles.miniCircleBtn}>
-                      <GlassSurface blurred style={StyleSheet.absoluteFill} />
-                      <RotateCcw size={13} color={ink.textDim} />
-                    </View>
-                    <Text style={styles.itemLabel} numberOfLines={1}>
-                      {L3(language, '초기화', 'Reset', '戻す')}
-                    </Text>
-                  </Pressable>
-                )}
-                {EFFECT_LENS_ITEMS.map(item => {
-                  const active = gearBag.lensMount === item.id;
-                  return (
-                    <Pressable
-                      key={item.id}
-                      onPress={() => onChangeGearBag(s => ({ ...s, lensMount: item.id }))}
-                      accessibilityRole="button"
-                      accessibilityLabel={item.label(language)}
-                      style={styles.itemCol}
-                    >
-                      <View style={styles.miniCircleBtn}>
-                        <GlassSurface active={active} blurred style={StyleSheet.absoluteFill} />
-                        {item.renderIcon(active, ink)}
-                      </View>
-                      <Text style={[styles.itemLabel, active && styles.itemLabelActive]} numberOfLines={1}>
-                        {item.label(language)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            )}
-          </View>
-        )}
+                <MiniLensBarrelIcon active={openMenu === 'lens' || lensActive} kind="wide" />
+                {lensActive && <View style={[styles.activeDot, { backgroundColor: ink.accent }]} />}
+              </Pressable>
+              <View style={[styles.railDivider, { backgroundColor: ink.frostBorder }]} />
+            </>
+          )}
 
-        {/* 2행: 필터 버튼 (중간) + 옆으로 작은 원형 아이콘/이름 확장 */}
-        <View style={styles.row} pointerEvents="box-none">
           <Pressable
             testID="sb-quick-filter-btn"
-            onPress={() => setOpenMenu(m => (m === 'filter' ? null : 'filter'))}
+            onPress={() => toggleTab('filter')}
             accessibilityRole="button"
             accessibilityState={{ expanded: openMenu === 'filter' }}
             accessibilityLabel={L3(language, '필터 빠른 선택', 'Quick filter selector', 'フィルタークイック選択')}
-            style={styles.circleBtn}
+            style={[styles.railBtn, openMenu === 'filter' && { backgroundColor: ink.activeBg }]}
           >
-            <GlassSurface active={openMenu === 'filter' || filterActive} style={StyleSheet.absoluteFill} />
             <MiniFilterRingIcon active={openMenu === 'filter' || filterActive} />
             {gearBag.frontFilters.length > 0 && (
               <View style={[styles.countBadge, { backgroundColor: ink.accent }]}>
@@ -249,113 +260,96 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
             )}
           </Pressable>
 
-          {openMenu === 'filter' && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.expandRow}
-              style={{ maxWidth: expandMaxWidth }}
-            >
-              {filterActive && (
-                <Pressable
-                  onPress={() => onChangeGearBag(s => ({ ...s, frontFilters: [] }))}
-                  accessibilityRole="button"
-                  accessibilityLabel={L3(language, '초기화', 'Reset', 'リセット')}
-                  style={styles.itemCol}
-                >
-                  <View style={styles.miniCircleBtn}>
-                    <GlassSurface blurred style={StyleSheet.absoluteFill} />
-                    <RotateCcw size={13} color={ink.textDim} />
-                  </View>
-                  <Text style={styles.itemLabel} numberOfLines={1}>
-                    {L3(language, '초기화', 'Reset', '戻す')}
-                  </Text>
-                </Pressable>
-              )}
-              {QUICK_FILTER_ITEMS.map(f => {
-                const active = gearBag.frontFilters.includes(f.id);
-                return (
-                  <Pressable
-                    key={f.id}
-                    onPress={() => onChangeGearBag(s => toggleFrontFilter(s, f.id))}
-                    accessibilityRole="button"
-                    accessibilityLabel={f.label(language)}
-                    style={styles.itemCol}
-                  >
-                    <View style={styles.miniCircleBtn}>
-                      <GlassSurface active={active} blurred style={StyleSheet.absoluteFill} />
-                      {f.renderIcon(active, ink)}
-                    </View>
-                    <Text style={[styles.itemLabel, active && styles.itemLabelActive]} numberOfLines={1}>
-                      {f.label(language)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
-        </View>
+          <View style={[styles.railDivider, { backgroundColor: ink.frostBorder }]} />
 
-        {/* 3행: 필름 버튼 (아래) + 옆으로 작은 원형 아이콘/이름 확장 */}
-        <View style={styles.row} pointerEvents="box-none">
           <Pressable
             testID="sb-quick-film-btn"
-            onPress={() => setOpenMenu(m => (m === 'film' ? null : 'film'))}
+            onPress={() => toggleTab('film')}
             accessibilityRole="button"
             accessibilityState={{ expanded: openMenu === 'film' }}
             accessibilityLabel={L3(language, '필름 빠른 선택', 'Quick film selector', 'フィルムクイック選択')}
-            style={styles.circleBtn}
+            style={[styles.railBtn, openMenu === 'film' && { backgroundColor: ink.activeBg }]}
           >
-            <GlassSurface active={openMenu === 'film' || filmActive} style={StyleSheet.absoluteFill} />
-            <Film size={15} color={openMenu === 'film' || filmActive ? ink.accent : ink.text} />
+            <Film size={15} color={openMenu === 'film' || filmActive ? ink.accent : ink.icon} />
+            {filmActive && <View style={[styles.activeDot, { backgroundColor: ink.accent }]} />}
           </Pressable>
+        </GlassSurface>
 
-          {openMenu === 'film' && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.expandRow}
-              style={{ maxWidth: expandMaxWidth }}
-            >
-              {filmActive && (
-                <Pressable
-                  onPress={() => onChangeGearBag(s => ({ ...s, filmBack: 'natural' }))}
-                  accessibilityRole="button"
-                  accessibilityLabel={L3(language, '초기화', 'Reset', 'リセット')}
-                  style={styles.itemCol}
-                >
-                  <View style={styles.miniCircleBtn}>
-                    <GlassSurface blurred style={StyleSheet.absoluteFill} />
-                    <RotateCcw size={13} color={ink.textDim} />
-                  </View>
-                  <Text style={styles.itemLabel} numberOfLines={1}>
-                    {L3(language, '초기화', 'Reset', '戻す')}
-                  </Text>
-                </Pressable>
-              )}
-              {QUICK_FILM_ITEMS.map(item => {
-                const active = gearBag.filmBack === item.id;
-                return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => onChangeGearBag(s => ({ ...s, filmBack: item.id }))}
-                    accessibilityRole="button"
-                    accessibilityLabel={item.label(language)}
-                    style={styles.itemCol}
-                  >
-                    <View style={styles.miniCircleBtn}>
-                      <GlassSurface active={active} blurred style={StyleSheet.absoluteFill} />
-                      {item.renderIcon(active, ink)}
-                    </View>
-                    <Text style={[styles.itemLabel, active && styles.itemLabelActive]} numberOfLines={1}>
-                      {item.label(language)}
-                    </Text>
+        {openMenu === null && activeSummary.length > 0 && (
+          <Pressable onPress={() => toggleTab(defaultOpenTab)} accessibilityRole="button" style={styles.summaryWrap}>
+            <GlassSurface blurred style={styles.summaryPill}>
+              <View style={[styles.summaryDot, { backgroundColor: ink.accent }]} />
+              <Text style={[styles.summaryText, { color: ink.text }]} numberOfLines={1}>{activeSummary}</Text>
+            </GlassSurface>
+          </Pressable>
+        )}
+
+        {openMenu !== null && (
+          <Animated.View
+            style={[
+              styles.trayAnimWrap,
+              {
+                maxWidth: trayMaxWidth,
+                opacity: trayAnim,
+                transform: [
+                  { translateX: trayAnim.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) },
+                  { scale: trayAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
+                ],
+              },
+            ]}
+          >
+            <GlassSurface blurred style={styles.tray}>
+              <View style={styles.trayHeader}>
+                <View style={styles.tabGroup}>
+                  {tabs.map(t => {
+                    const selected = openMenu === t.id;
+                    return (
+                      <Pressable
+                        key={t.id}
+                        onPress={() => { hapticTick(); setOpenMenu(t.id); }}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected }}
+                        style={[styles.tabPill, selected && { backgroundColor: ink.activeBg }]}
+                      >
+                        <Text style={[styles.tabLabel, { color: selected ? ink.accent : ink.textDim }, selected && styles.tabLabelActive]}>
+                          {t.label}
+                        </Text>
+                        {t.active && !selected && <View style={[styles.tabMiniDot, { backgroundColor: ink.accent }]} />}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.headerActions}>
+                  {tabActiveReset && (
+                    <Pressable onPress={handleResetTab} accessibilityRole="button" accessibilityLabel={L3(language, '초기화', 'Reset', 'リセット')} style={styles.iconAction}>
+                      <RotateCcw size={13} color={ink.icon} />
+                    </Pressable>
+                  )}
+                  <Pressable onPress={() => setOpenMenu(null)} accessibilityRole="button" accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.iconAction}>
+                    <X size={13} color={ink.icon} />
                   </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
-        </View>
+                </View>
+              </View>
+
+              <QuickOpticsOptionStrip
+                openMenu={openMenu}
+                gearBag={gearBag}
+                onChangeGearBag={onChangeGearBag}
+                language={language}
+                ink={ink}
+              />
+
+              <QuickOpticsParamBar
+                tab={openMenu}
+                gearBag={gearBag}
+                onChangeGearBag={onChangeGearBag}
+                language={language}
+                ink={ink}
+              />
+            </GlassSurface>
+          </Animated.View>
+        )}
       </View>
     </>
   );
@@ -365,60 +359,39 @@ const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
     zIndex: 27,
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  row: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
   },
-  circleBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    overflow: 'hidden',
+  rail: {
+    width: 38,
+    borderRadius: 19,
+    paddingVertical: 3,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  expandRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    paddingRight: 12,
-  },
-  itemCol: {
-    alignItems: 'center',
-    gap: 3,
-    minWidth: 34,
-  },
-  miniCircleBtn: {
+  railBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  itemLabel: {
-    fontFamily: mono,
-    fontSize: 9,
-    fontWeight: '600',
-    color: '#F1F5F9',
-    textAlign: 'center',
-    textShadowColor: 'rgba(0,0,0,0.75)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+  railDivider: {
+    width: 18,
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 2,
   },
-  itemLabelActive: {
-    color: '#38BDF8',
-    fontWeight: '800',
+  activeDot: {
+    position: 'absolute',
+    bottom: 3,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
   },
   countBadge: {
     position: 'absolute',
-    top: 3,
-    right: 3,
+    top: 2,
+    right: 2,
     minWidth: 13,
     height: 13,
     borderRadius: 6.5,
@@ -430,5 +403,100 @@ const styles = StyleSheet.create({
     fontFamily: mono,
     fontSize: 8.5,
     fontWeight: '800',
+  },
+  summaryWrap: {
+    maxWidth: 190,
+    marginTop: 4,
+  },
+  summaryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+  },
+  summaryDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  summaryText: {
+    fontFamily: mono,
+    fontSize: 10.5,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  trayAnimWrap: {
+    minWidth: 210,
+  },
+  tray: {
+    borderRadius: 18,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  trayHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    marginBottom: 8,
+  },
+  tabGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  tabPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  tabLabel: {
+    fontFamily: mono,
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  tabLabelActive: {
+    fontWeight: '800',
+  },
+  tabMiniDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  iconAction: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 4,
+  },
+  optionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  optionLabel: {
+    fontFamily: mono,
+    fontSize: 10.5,
+    fontWeight: '700',
   },
 });

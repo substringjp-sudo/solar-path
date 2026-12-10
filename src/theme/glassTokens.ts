@@ -112,6 +112,8 @@ export interface GlassInk {
   scheme: Scheme;
   text: string;
   textDim: string;
+  /** 아이콘용 은은한 회색 톤(순백보다 눈부심을 줄임). */
+  icon: string;
   accent: string;
   onAccent: string;
   /** 눈금 · 가는 선에 쓰는 RGB(알파는 부른 쪽이 붙임). */
@@ -141,21 +143,22 @@ export function shellInk(c: Palette, scheme: Scheme): GlassInk {
     scheme,
     text: c.text,
     textDim: c.textDim,
+    icon: isLight ? '#475569' : '#B4C0D0',
     accent: c.accent,
     onAccent: c.onAccent,
-    lineRGB: isLight ? [15, 23, 42] : [241, 245, 249],
+    lineRGB: isLight ? [15, 23, 42] : [226, 232, 240],
     shadow: { color: 'rgba(0,0,0,0)' },
     flatBg: c.panelRaised,
-    flatBorder: c.text,
-    flatGlassBg: isLight ? 'rgba(244, 247, 252, 0.78)' : 'rgba(14, 20, 34, 0.66)',
-    flatGlassBorder: isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.18)',
+    flatBorder: isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.12)',
+    flatGlassBg: isLight ? 'rgba(244, 247, 252, 0.54)' : 'rgba(22, 30, 46, 0.34)',
+    flatGlassBorder: 'transparent',
     frostBg: c.panel,
-    frostBorder: c.text,
-    frostTintBg: isLight ? 'rgba(244, 247, 252, 0.62)' : 'rgba(11, 16, 28, 0.56)',
-    frostFallbackBg: isLight ? 'rgba(244, 247, 252, 0.88)' : 'rgba(12, 18, 30, 0.86)',
-    frostHighlight: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.22)',
-    frostGlassBorder: isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.16)',
-    activeBg: isLight ? 'rgba(223, 242, 254, 0.86)' : 'rgba(23, 48, 71, 0.82)',
-    activeBorder: c.accent,
+    frostBorder: isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.12)',
+    frostTintBg: isLight ? 'rgba(244, 247, 252, 0.34)' : 'rgba(18, 25, 40, 0.24)',
+    frostFallbackBg: isLight ? 'rgba(244, 247, 252, 0.72)' : 'rgba(18, 25, 40, 0.60)',
+    frostHighlight: 'transparent',
+    frostGlassBorder: 'transparent',
+    activeBg: isLight ? 'rgba(223, 242, 254, 0.72)' : 'rgba(30, 64, 96, 0.56)',
+    activeBorder: 'rgba(56, 189, 248, 0.45)',
   };
 }

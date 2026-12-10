@@ -51,8 +51,8 @@ interface Props {
   onSwitch: (sw: ModeSwitch) => void;
   /** 지금 보는 방향(가이드가 됨). 못 읽으면 null. */
   getView: () => { azDeg: number; elDeg: number } | null;
-  /** 맨 위 읽음 줄(글이면 유리 알약에 담고, 요소면 그대로) */
-  readout: React.ReactNode;
+  /** 맨 위 읽음 줄(생략 시 AppHeader 통합 헤더에 표시) */
+  readout?: React.ReactNode;
   /** 시뮬레이션을 끝까지 펼쳤을 때 보이는 내용 */
   simBody?: React.ReactNode;
   /** 샌드박스 칩별 펼친 내용 */
@@ -190,9 +190,11 @@ export const SkyFrame: React.FC<Props> = ({
 
   return (
     <>
-      <View testID="frame-readout" pointerEvents="none" style={styles.readout}>
-        <View style={[styles.readoutPill, { backgroundColor: ink.flatBg, borderColor: ink.flatBorder }]}>{typeof readout === 'string' ? <Text style={[styles.readoutText, { color: ink.text }]}>{readout}</Text> : readout}</View>
-      </View>
+      {readout != null ? (
+        <View testID="frame-readout" pointerEvents="none" style={styles.readout}>
+          <View style={[styles.readoutPill, { backgroundColor: ink.flatGlassBg }]}>{typeof readout === 'string' ? <Text style={[styles.readoutText, { color: ink.text }]}>{readout}</Text> : readout}</View>
+        </View>
+      ) : null}
       <BottomDock
         language={language}
         stage={stage}
@@ -228,14 +230,14 @@ export const SkyFrame: React.FC<Props> = ({
         }}
         leftAction={{
           testID: 'thumb',
-          icon: <LocateFixed size={20} strokeWidth={RING.stroke} color={ink.text} />,
+          icon: <LocateFixed size={20} strokeWidth={RING.stroke} color={ink.icon} />,
           disabled: !onAimHere,
           accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
           onPress: onAimHere,
         }}
         rightAction={{
           testID: 'scene-save',
-          icon: <Bookmark size={20} strokeWidth={RING.stroke} color={ink.text} />,
+          icon: <Bookmark size={20} strokeWidth={RING.stroke} color={ink.icon} />,
           accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
           onPress: onSaveScene,
         }}
@@ -255,7 +257,7 @@ export const SkyFrame: React.FC<Props> = ({
 const styles = StyleSheet.create({
   // 머리줄이 하늘 위에 떠 있으므로 그 아래에서 시작합니다(`utils/headerLayout`).
   readout: { position: 'absolute', left: 10, right: 10, top: belowHeader(12), alignItems: 'center' },
-  readoutPill: { alignSelf: 'center', paddingLeft: 8, paddingRight: 12, paddingVertical: 4, borderRadius: 999, borderWidth: SHELL_BORDER },
+  readoutPill: { alignSelf: 'center', paddingLeft: 8, paddingRight: 12, paddingVertical: 4, borderRadius: 999, borderWidth: 0 },
   readoutRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   readoutText: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '800', color: TEXT_DARK, letterSpacing: 0.3 },
   panel: { marginHorizontal: 0, marginBottom: 4 },

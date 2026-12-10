@@ -25,7 +25,7 @@ import { ALIGN_VIEW_OFFSET_Y } from './skyScreenShared';
 import type { C9 } from './skyScreenSheet';
 
 export function SkyPickedAndHints({ k }: { k: C9 }) {
-  const { isCameraOverlayActive, expertMode, ascended, picked, pickedDetailOpen, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen, teleX } = k;
+  const { isCameraOverlayActive, expertMode, ascended, picked, pickedDetailOpen, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen, teleX, dockInset } = k;
   const atMinZoom = teleX <= TELE_MIN + 0.02;
   return (
     <>
@@ -74,10 +74,10 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
             onClose={() => setSceneSheetOpen(false)}
           />
 
-          {/* 최소 줌(0.5×) 도달 시 우주 전환 안내 + 원탭 진입 배지 */}
+          {/* 최소 줌(0.5×) 도달 시 우주 전환 안내 + 원탭 진입 배지 (하단 독 위 배치) */}
           {!isCameraOverlayActive && !ascended && atMinZoom && (
-            <View testID="min-zoom-space-cue" style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
-              <GlassSurface style={overlayStyles.previewBanner}>
+            <View testID="min-zoom-space-cue" style={[overlayStyles.bottomSpaceCueWrap, { bottom: dockInset + 12 }]} pointerEvents="box-none">
+              <GlassSurface blurred style={overlayStyles.previewBanner}>
                 <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={1}>
                   {L3(language, '최소 줌 (0.5×) · 더 축소하면 우주로 이동', 'Min zoom (0.5×) · Zoom out for space', '最小ズーム (0.5×) · さらに縮小で宇宙へ')}
                 </Text>
