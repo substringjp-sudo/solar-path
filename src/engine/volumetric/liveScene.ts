@@ -407,7 +407,7 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
 export const GENUS_LIFE_SCALE: Partial<Record<GenusKey, number>> = { cu: 1, cg: 1, cb: 1, cbanvil: 1, sc: 2.5, ac: 2.5, ci: 2.5, cs: 4, as: 5, st: 6, ns: 6 };
 
 export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number }): HazeInput | undefined {
-  const op = aerosolOpticsFromObs(o);
+  const op = aerosolOpticsFromObs(o) ?? ((o.precipitation ?? 0) >= 0.05 ? { aod: HAZE_BACKGROUND_AOD, alpha: 1.3, g: 0.64, omega: 0.95 } : undefined);
   if (!op) return undefined;
   const rh = clamp(hazeLayerRh(o) ?? o.humidity ?? 50, 0, 98);
   const precip = Math.max(0, o.precipitation ?? 0);

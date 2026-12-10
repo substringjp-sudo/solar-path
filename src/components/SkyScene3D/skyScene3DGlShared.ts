@@ -2,7 +2,10 @@
  * skyScene3DGlShared.ts — onContextCreate 단계 함수들이 같이 쓰는 타입(첫 입력 · 루프 변수 상자).
  * skyScene3DContext.tsx 에서 옮김(2026-12-09 분해). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
+import type * as THREE from 'three';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
+import { assignLayer, LAYER_FRONT } from '../../engine/scene/SceneComposer';
+import { createPrecipitationField, type PrecipitationFieldHandle } from '../../engine/scene/PrecipitationField';
 import type { C3 } from './skyScene3DSync';
 
 /** onContextCreate 단계 함수들의 첫 입력 — 훅이 받은 문맥 + updateScene + GL 문맥. */
@@ -12,4 +15,23 @@ export type GK0 = C3 & { updateScene: (evalDate?: Date) => void; gl: ExpoWebGLRe
 export type GlState = {
   contextLost: boolean;
   consecutiveErrors: number;
+  precipitationField?: PrecipitationFieldHandle;
+  lastPrecipPerfMs?: number;
 };
+
+/** 3D 비·눈 파티클 필드를 LAYER_FRONT 에 붙이고 분할 셰이더 사전 컴파일 큐에 등록합니다. */
+export function attachPrecipitationField(
+  gst: GlState,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  shaderCompiler: { enqueueMany: (items: { id: string; label: string; object: THREE.Object3D; camera: THREE.Camera; targetScene: THREE.Scene; priority: number }[]) => void },
+): void {
+  const field = createPrecipitationField();
+  scene.add(field.mesh);
+  assignLayer(field.mesh, LAYER_FRONT);
+  gst.precipitationField = field;
+  gst.lastPrecipPerfMs = 0;
+  shaderCompiler.enqueueMany([
+    { id: 'precip', label: 'precip', object: field.mesh, camera, targetScene: scene, priority: 29 },
+  ]);
+}

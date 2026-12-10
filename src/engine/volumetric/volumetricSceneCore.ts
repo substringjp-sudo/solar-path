@@ -711,8 +711,9 @@ export interface VolumetricScene {
   setInteracting?(active: boolean, deferFarSun?: boolean): void;
   /** GPU 안전장치 단계(0 정상 · 1 경고 · 2 비상) — 유니폼/걸음 수만 낮춰 셰이더 재컴파일 없이 GPU 타임아웃을 방지합니다. */
   setGpuGuardLevel?(level: 0 | 1 | 2): void;
-  /** 표본 누적(`cloudAccum`)을 켜고 끔 — 가만히 있는 다듬기 동안만 켭니다. 균일변수 하나만 바꿔 가볍습니다. */
+  /** 표본 누적(`cloudAccum`) 토글(다듬기 전용) · 카메라 회전 잔상 억제 모션(0..1). */
   setCloudAccumActive(on: boolean): void;
+  setCamMotion?(motion: number): void;
   /** 땅 알갱이(실험): 0 끔(점묘 무늬), 1 위치 표본(A), 2 + 빛 표본(B). `GROUND_GRAIN_GLSL` 참고. */
   setGroundGrain(mode: number): void;
   /** 노출 방식. 'metered' 화면 평균 휘도 측광(기본) · 'table' 해 고도 표만 · 'manual' 고정(ev 는 MANUAL_EXPOSURE_BASE 기준 EV). */
@@ -1021,10 +1022,6 @@ export async function prewarmVolumetricBake(
   }
   await Promise.all(tasks);
 }
-
-/**
- * 장면을 만듭니다. 대기 표 생성이 끝날 때까지 기다립니다(실패하면 throw — float 렌더 타깃을 못 쓰는 기기).
- */
 
 /** 분해(2026-12-09): 단계 파일에서 모듈 수준 `illuminanceTable` 을 바꾸기 위한 setter(가져온 바인딩은 대입 불가). */
 export function setIlluminanceTable(v: IlluminanceTable | null): void { illuminanceTable = v; }

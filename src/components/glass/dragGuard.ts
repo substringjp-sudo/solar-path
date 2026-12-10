@@ -4,7 +4,7 @@
  */
 let lastDragEnd = 0;
 /** 이 시간(ms) 안의 누름은 끌기의 끝으로 보고 무시합니다. */
-export const DRAG_GUARD_MS = 300;
+export const DRAG_GUARD_MS = 180;
 
 export const markDragEnd = (): void => { lastDragEnd = Date.now(); };
 export const isRecentDrag = (): boolean => Date.now() - lastDragEnd < DRAG_GUARD_MS;

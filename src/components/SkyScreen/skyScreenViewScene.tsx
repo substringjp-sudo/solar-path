@@ -38,7 +38,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           theme={OVERLAY_THEME}
           layers={layers}
           skySettings={sceneSkySettings}
-          telephotoX={expertMode ? teleX : 1}
+          telephotoX={teleX}
           onChangeTelephoto={setTeleX}
           showLensInfo={expertMode}
           eyeHeightM={eyeH}

@@ -16,6 +16,7 @@ import {
   createEmptyBuildingHeightTexture,
   type BuildingMeshData,
 } from '../../utils/buildings/buildingTiles';
+import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { FarBuildingLightData } from '../../utils/buildings/farBuildingsLoad';
@@ -144,10 +145,9 @@ export interface BuildingFieldHandle {
   material: THREE.ShaderMaterial;
   setBuildings: (data: BuildingMeshData | null) => void;
   setPatch: (patch: DemPatch | null, eyePatch?: DemPatch | null, farPatch?: DemPatch | null) => void;
-  /** 눈이 (lat, lon) 으로 옮겨 갔다고 알립니다(`TerrainFieldHandle.setObserver` 와 같음). */
   setObserver: (lat: number, lon: number) => void;
-  /** 건물 기준점 대비 현재 눈의 오프셋(동쪽 m, 남쪽 m)을 셰이더에 전달해 이동 중에도 건물이 부드럽게 지나가게 합니다. */
   setEyeOffset: (eastM: number, southM: number) => void;
+  setUrbanEyeOffset: (eastM: number, southM: number) => void;
   setVisible: (v: boolean) => void;
   setWindowLighting: (rate: number, glow: number) => void;
   hasGeometry: () => boolean;
@@ -171,6 +171,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uEyeHeightM: { value: opts.eyeHeightM ?? 1.6 },
     uBlendInner: { value: 0.30 },
     uBldEyeOffset: { value: new THREE.Vector2(0, 0) },
+    uUrbanEyeOffset: { value: new THREE.Vector2(0, 0) },
     uBldHeightTex: { value: emptyBldHeightTex },
     uBldHeightValid: { value: 0 },
     uBldHeightHalfM: { value: BUILDING_HEIGHT_HALF_M },
@@ -422,19 +423,18 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     const nFar = rawFarLampXZ ? Math.floor(rawFarLampXZ.length / 2) : 0;
     if (nNear + nFar > 0) {
       const coords: number[] = [];
-      // 근거리(urbanMask ±3.2 km)와 원거리(farTiles 1~30 km) 겹침 구간에서 같은 도로 가로등이 두 번 찍히지 않게 22 m 격자로 중복 제거
+      const frames: number[] = [];
       const CELL = 22;
       const seen = nNear > 0 && nFar > 0 ? new Set<number>() : null;
       if (rawLampXZ) {
         for (let i = 0; i < nNear; i++) {
-          const x = rawLampXZ[i * 2];
-          const z = rawLampXZ[i * 2 + 1];
-          coords.push(x, 8.6, z);
-          if (seen) {
-            const gx = Math.floor(x / CELL);
-            const gz = Math.floor(z / CELL);
-            seen.add(gx * 100003 + gz);
-          }
+          const dx = rawLampDirs && rawLampDirs.length >= (i + 1) * 2 ? rawLampDirs[i * 2] : 0;
+          const dz = rawLampDirs && rawLampDirs.length >= (i + 1) * 2 ? rawLampDirs[i * 2 + 1] : 0;
+          const x = rawLampXZ[i * 2] + dx * LAMP_ARM_REACH_M;
+          const z = rawLampXZ[i * 2 + 1] + dz * LAMP_ARM_REACH_M;
+          coords.push(x, LAMP_POLE_HEIGHT_M, z);
+          frames.push(0);
+          if (seen) seen.add(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL));
         }
       }
       if (rawFarLampXZ) {
@@ -442,28 +442,19 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
           const x = rawFarLampXZ[i * 2];
           const z = rawFarLampXZ[i * 2 + 1];
           if (seen) {
-            const gx = Math.floor(x / CELL);
-            const gz = Math.floor(z / CELL);
-            if (
-              seen.has(gx * 100003 + gz) ||
-              seen.has((gx - 1) * 100003 + gz) ||
-              seen.has((gx + 1) * 100003 + gz) ||
-              seen.has(gx * 100003 + (gz - 1)) ||
-              seen.has(gx * 100003 + (gz + 1))
-            ) {
-              continue;
-            }
+            const gx = Math.floor(x / CELL), gz = Math.floor(z / CELL);
+            if (seen.has(gx * 100003 + gz) || seen.has((gx - 1) * 100003 + gz) || seen.has((gx + 1) * 100003 + gz) || seen.has(gx * 100003 + (gz - 1)) || seen.has(gx * 100003 + (gz + 1))) continue;
           }
-          coords.push(x, 8.6, z);
+          coords.push(x, LAMP_POLE_HEIGHT_M, z);
+          frames.push(1);
         }
       }
       if (coords.length > 0) {
         geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(coords), 3));
+        geo.setAttribute('aLampFrame', new THREE.BufferAttribute(new Float32Array(frames), 1));
       }
       hasLamps = coords.length > 0;
-    } else {
-      hasLamps = false;
-    }
+    } else { hasLamps = false; }
     lampPoints.geometry = geo;
     old.dispose();
     serial++;
@@ -544,7 +535,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       rawLampXZ = n > 0 && xz ? xz : null;
       rawLampDirs = n > 0 && dirs ? dirs : null;
       rebuildLampPointsGeometry();
-      const curOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
+      const curOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildNearLamps3D(curOff?.x ?? 0, curOff?.y ?? 0, true);
       syncVisibility();
     },
@@ -590,14 +581,15 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       for (const k of ['dem', 'demEye', 'demFar']) setDemObserver(material.uniforms, k, dp[k], lat, lon);
     },
     setEyeOffset: (eastM, southM) => {
+      const v = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
+      if (v) v.set(Number.isFinite(eastM) ? eastM : 0, Number.isFinite(southM) ? southM : 0);
+    },
+    setUrbanEyeOffset: (eastM, southM) => {
       const ex = Number.isFinite(eastM) ? eastM : 0;
       const sz = Number.isFinite(southM) ? southM : 0;
-      const v = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
+      const v = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       if (v) v.set(ex, sz);
-      if (hasLamps) {
-        rebuildNearLamps3D(ex, sz, false);
-        syncVisibility();
-      }
+      if (hasLamps) { rebuildNearLamps3D(ex, sz, false); syncVisibility(); }
     },
     setPatch: (patch, eyePatch, farPatch) => {
       const dp = (material.userData.demPatches ??= {}) as Record<string, DemPatch | null | undefined>;

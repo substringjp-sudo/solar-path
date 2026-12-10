@@ -12,8 +12,9 @@ import { dockExtraHeight, dragStage, tapNext, type DockStage } from '../../utils
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
 import { useGlassInk } from './useGlassTone';
+import { GlassSurface } from './GlassSurface';
 import { isRecentDrag, markDragEnd } from './dragGuard';
-import { RING } from '../../theme/glassTokens';
+import type { GlassInk } from '../../theme/glassTokens';
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -82,6 +83,29 @@ let lastMeasuredFixedH = 232;
 let lastMeasuredAboveH = DEFAULT_ABOVE_RULER_H;
 let lastMeasuredBelowH = DEFAULT_BELOW_RULER_H;
 
+const DockPlate: React.FC<{
+  fixedH: number;
+  hideHandle: boolean;
+  sheetSpan: number;
+  sheetTranslateY: Animated.AnimatedInterpolation<number>;
+  anim: Animated.Value;
+  ink: GlassInk;
+  blurPaused: boolean;
+}> = ({ fixedH, hideHandle, sheetSpan, sheetTranslateY, anim, ink, blurPaused }) => (
+  <Animated.View
+    pointerEvents="none"
+    style={[
+      styles.dockPlate,
+      { borderColor: ink.frostGlassBorder },
+      USE_NATIVE_SHEET
+        ? { height: fixedH + (hideHandle ? 0 : HANDLE_ROW_H) + (hideHandle ? 0 : sheetSpan), transform: hideHandle ? undefined : [{ translateY: sheetTranslateY }] }
+        : { height: Animated.add(anim, fixedH + (hideHandle ? 0 : HANDLE_ROW_H)) },
+    ]}
+  >
+    <GlassSurface blurred blurPaused={blurPaused} style={styles.dockPlateGlass} />
+  </Animated.View>
+);
+
 export const DockSheet: React.FC<Props> = ({
   stage,
   onStageChange,
@@ -104,6 +128,7 @@ export const DockSheet: React.FC<Props> = ({
   const [chipsH, setChipsH] = useState(0);
   const [aboveRulerH, setAboveRulerH] = useState(lastMeasuredAboveH);
   const [belowRulerH, setBelowRulerH] = useState(lastMeasuredBelowH);
+  const [isDragging, setIsDragging] = useState(false);
 
   const totalAboveH = Math.max(0, chipsH + aboveRulerH);
   const totalBelowH = Math.max(40, belowRulerH);
@@ -182,13 +207,14 @@ export const DockSheet: React.FC<Props> = ({
 
   const makePan = (capture: boolean) => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: capture ? undefined : (_, g) => Math.abs(g.dy) > 8 && Math.abs(g.dy) > Math.abs(g.dx) * 1.4,
+    onMoveShouldSetPanResponder: capture ? undefined : (_, g) => Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx) * 1.4,
     onMoveShouldSetPanResponderCapture: capture
       ? (_, g) => Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx) * 1.2
-      : (_, g) => Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx) * 1.6 && Math.abs(g.dx) < 10,
+      : (_, g) => Math.abs(g.dy) > 14 && Math.abs(g.dy) > Math.abs(g.dx) * 1.6 && Math.abs(g.dx) < 10,
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => {
       draggingRef.current = true;
+      setIsDragging(true);
       dragStartRef.current = animValRef.current;
       anim.stopAnimation();
       useCelestialStore.getState().setGestureBlocked(true);
@@ -202,6 +228,7 @@ export const DockSheet: React.FC<Props> = ({
     },
     onPanResponderRelease: (_, g) => {
       draggingRef.current = false;
+      setIsDragging(false);
       useCelestialStore.getState().setGestureBlocked(false);
       ref.current.onDraggingChange?.(false);
       markDragEnd();
@@ -263,6 +290,7 @@ export const DockSheet: React.FC<Props> = ({
     },
     onPanResponderTerminate: () => {
       draggingRef.current = false;
+      setIsDragging(false);
       useCelestialStore.getState().setGestureBlocked(false);
       ref.current.onDraggingChange?.(false);
       markDragEnd();
@@ -374,18 +402,7 @@ export const DockSheet: React.FC<Props> = ({
         <Animated.View pointerEvents="none" style={[styles.backdropDim, { opacity: dimOpacity }]} />
       )}
       <View testID="dock" pointerEvents="box-none" style={styles.dock}>
-        {/* 바닥 판: 시트가 올라올 때 판의 윗선(두꺼운 테두리 · 둥근 모서리)도 함께 올라가 "판 자체가 높아지는" 모양이 됩니다. */}
-        {USE_NATIVE_SHEET ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.dockPlate, { height: fixedH + (hideHandle ? 0 : HANDLE_ROW_H) + (hideHandle ? 0 : sheetSpan), backgroundColor: ink.frostBg, borderColor: ink.frostBorder, transform: hideHandle ? undefined : [{ translateY: sheetTranslateY }] }]}
-          />
-        ) : (
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.dockPlate, { height: Animated.add(anim, fixedH + (hideHandle ? 0 : HANDLE_ROW_H)), backgroundColor: ink.frostBg, borderColor: ink.frostBorder }]}
-          />
-        )}
+        <DockPlate fixedH={fixedH} hideHandle={hideHandle} sheetSpan={sheetSpan} sheetTranslateY={sheetTranslateY} anim={anim} ink={ink} blurPaused={isDragging} />
         {!hideHandle && (
           USE_NATIVE_SHEET ? (
             <>
@@ -490,7 +507,8 @@ const styles = StyleSheet.create({
   backdropDim: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000' },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 40 },
   handleHit: { alignSelf: 'center', minHeight: HANDLE_ROW_H, minWidth: 80, alignItems: 'center', justifyContent: 'center' },
-  dockPlate: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopWidth: RING.thin, borderLeftWidth: RING.thin, borderRightWidth: RING.thin, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  dockPlate: { position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden', borderTopWidth: 1, borderLeftWidth: 1, borderRightWidth: 1, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  dockPlateGlass: { ...StyleSheet.absoluteFillObject, borderWidth: 0, borderRadius: 0 },
   handle: { width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.45)' },
   expanded: { overflow: 'hidden', position: 'relative' },
   expandedMeasure: { position: 'absolute', left: 0, right: 0, bottom: 0 },

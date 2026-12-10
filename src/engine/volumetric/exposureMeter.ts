@@ -39,8 +39,9 @@ export const METER_TAU_SEC = 0.9;
 /** HDR 물리 로그 측광 범위 (24 EV: 2^-18 ≈ 3.8e-6 ~ 2^6 = 64). */
 export const HDR_LOG2_MIN = -18;
 export const HDR_LOG2_MAX = 6;
-/** 낮 기준 ACES 입력 키값(출력 ~18% 회색) 및 인간 시각 암순응 반치 휘도. */
+/** 낮 기준 ACES 입력 키값(출력 ~18% 회색) 및 인간 시각 암순응 하한·반치 휘도. */
 export const HDR_KEY_DAY = 0.24;
+export const HDR_KEY_SCOTOPIC = 0.055;
 export const HDR_ADAPT_LUM = 0.0012;
 export const HDR_ADAPT_GAMMA = 0.38;
 
@@ -53,10 +54,10 @@ export function hdrLumOf(codes: ArrayLike<number>, stride = 4): number {
   return Math.pow(2, HDR_LOG2_MIN + norm * (HDR_LOG2_MAX - HDR_LOG2_MIN));
 }
 
-/** 순수 함수 — 물리 HDR 평균 휘도(L_hdr) → 단일 시각 순응 곡선 기반 목표 노출(E). */
+/** 순수 함수 — 물리 HDR 평균 휘도(L_hdr) → 단일 시각 순응 곡선(암순응 하한 포함) 기반 목표 노출(E). */
 export function hdrAutoExposure(hdrLum: number): number {
   const l = Math.max(1e-6, hdrLum);
-  const key = HDR_KEY_DAY * Math.pow(l / (l + HDR_ADAPT_LUM), HDR_ADAPT_GAMMA);
+  const key = HDR_KEY_SCOTOPIC + (HDR_KEY_DAY - HDR_KEY_SCOTOPIC) * Math.pow(l / (l + HDR_ADAPT_LUM), HDR_ADAPT_GAMMA);
   return Math.max(0.25, Math.min(3500, key / l));
 }
 
@@ -157,6 +158,7 @@ const GPU_CONSTS = [
   `const float LOG2_MIN = ${HDR_LOG2_MIN}.0;`,
   `const float LOG2_SPAN = ${(HDR_LOG2_MAX - HDR_LOG2_MIN)}.0;`,
   `const float KEY_DAY = ${HDR_KEY_DAY};`,
+  `const float KEY_SCOTOPIC = ${HDR_KEY_SCOTOPIC};`,
   `const float ADAPT_LUM = ${HDR_ADAPT_LUM};`,
   `const float ADAPT_GAMMA = ${HDR_ADAPT_GAMMA};`,
   `const float N = ${METER_N}.0;`,
@@ -186,7 +188,7 @@ const GPU_STEP_FRAG = [
   '  }',
   '  float norm = acc / (N * N);',
   '  float l = max(1e-6, exp2(LOG2_MIN + norm * LOG2_SPAN));',
-  '  float key = KEY_DAY * pow(l / (l + ADAPT_LUM), ADAPT_GAMMA);',
+  '  float key = KEY_SCOTOPIC + (KEY_DAY - KEY_SCOTOPIC) * pow(l / (l + ADAPT_LUM), ADAPT_GAMMA);',
   '  float phys = clamp(key / l, 0.25, 3500.0);',
   '  float ratio = clamp(phys / max(1e-4, uTable), 0.12, 8.0);',
   '  float goal = pow(ratio, uW);',

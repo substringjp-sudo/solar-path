@@ -6,12 +6,12 @@ import { Matrix4, Uniform, Vector2, Vector3, Vector4 } from 'three';
 import type { AerialPerspectiveEffect } from '@takram/three-atmosphere';
 import type { CloudsEffect } from '@takram/three-clouds';
 import { applyLightingFixAerial, type LightingFixFlags } from './lightingFix';
+import { patchCloudsTemporalMotion } from './cloudTemporalPatch';
 import { GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
 import { macroLutGlsl, macroLutVectors, macroPairGlsl } from './macroShader';
 import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
 import { LIT2_AMB_RANGE } from '../scene/terrainLook';
-
 export const GROUND_GRAIN_GLSL = [
   'uniform float groundGrain;', 'uniform float groundGrainCell;',
   'uvec2 vgPcg(uvec2 v) {',
@@ -91,9 +91,9 @@ export function patchCloudsNanAndAccum(clouds: CloudsEffect): void {
         '      }',
         '    }',
       ].join('\n'));
-      rm.uniforms.cloudAccum = { value: 1 };
-      rm.needsUpdate = true;
+      rm.uniforms.cloudAccum = { value: 1 }; rm.needsUpdate = true;
     }
+    patchCloudsTemporalMotion(clouds);
   }
 }
 
@@ -802,7 +802,7 @@ export function patchAerialAtmosphereEffect(
       '          #endif',
       '          #ifdef INSCATTER',
       '          vtRad += vtIn;',
-      '          vtRad += cityTerrainIrr * (0.045 * volCityAzGain(rayDirection) * (1.0 - exp(-vtKm * 0.14)));',
+      '          vtRad += cityTerrainIrr * (0.045 * volCityAzGain(rayDirection) * (1.0 - exp(-vtKm * 0.14))) + nightAmbientIrr * (0.022 * (1.0 - exp(-vtKm * 0.10)));',
       '          #endif',
       '          #endif',
       '          outputColor.rgb = vtRad;',

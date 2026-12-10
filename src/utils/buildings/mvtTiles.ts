@@ -634,7 +634,7 @@ export async function fetchUrbanMask(
   const halfM = opts.halfM ?? 3200;
   const size = opts.size ?? 256;
   const z = 13;
-  const maskCacheKey = `urban_mask_v2_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v3_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
   const memHit = urbanMaskMemCache.get(maskCacheKey);
   if (memHit) {
     urbanMaskMemCache.delete(maskCacheKey);

@@ -98,8 +98,8 @@ const ALL_DIAL_PARAMS: readonly SandboxDialParam[] = [
   'tlVideoSec',
 ];
 
-const ZOOM_DIAL_RANGE: DialRange = { min: 0.6, max: 20 };
-const ZOOM_MAJOR_MARKS = [0.6, 1, 1.5, 2, 3, 5, 10, 20] as const;
+const ZOOM_DIAL_RANGE: DialRange = { min: 0.5, max: 20 };
+const ZOOM_MAJOR_MARKS = [0.5, 1, 1.5, 2, 3, 5, 10, 20] as const;
 const EYE_MAJOR_MARKS = [1.6, 5, 10, 30, 100, 300] as const;
 const DAY_MS = 24 * 3_600_000;
 const HOUR_MS = 3_600_000;
@@ -133,6 +133,8 @@ export interface SandboxMasterDialProps {
   onExposureChange: (ev: number) => void;
   zoomX: number;
   onZoomChange: (x: number) => void;
+  /** 최소 줌(0.5×)에서 더 축소할 때 우주 모드로 전환 */
+  onEnterSpace?: () => void;
   eyeHeightM: number;
   onEyeHeightChange: (m: number) => void;
   manualIso: number | null;
@@ -354,6 +356,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   onExposureChange,
   zoomX,
   onZoomChange,
+  onEnterSpace,
   eyeHeightM,
   onEyeHeightChange,
   manualIso,
@@ -512,6 +515,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     onDateCommit,
     onExposureChange,
     onZoomChange,
+    onEnterSpace,
     onEyeHeightChange,
     onIsoChange,
     onShutterChange,
@@ -546,6 +550,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     onDateCommit,
     onExposureChange,
     onZoomChange,
+    onEnterSpace,
     onEyeHeightChange,
     onIsoChange,
     onShutterChange,
@@ -570,6 +575,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     ev: number;
     zoomT: number;
     lastZoomVal: number;
+    spaceTriggered: boolean;
     eyeT: number;
     isoIdx: number;
     shutterIdx: number;
@@ -583,6 +589,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     ev: 0,
     zoomT: 0,
     lastZoomVal: 1,
+    spaceTriggered: false,
     eyeT: 0,
     isoIdx: 0,
     shutterIdx: 0,
@@ -714,6 +721,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             ev: st.exposure,
             zoomT: valueToT(st.zoomX, ZOOM_DIAL_RANGE),
             lastZoomVal: st.zoomX,
+            spaceTriggered: false,
             eyeT: valueToT(st.eyeHeightM, EYE_RANGE),
             isoIdx,
             shutterIdx,
@@ -831,6 +839,12 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           }
 
           if (ds.param === 'zoom') {
+            if (st.onEnterSpace && ds.zoomT <= 0.02 && g.dx > 52 && !ds.spaceTriggered) {
+              ds.spaceTriggered = true;
+              hapticTickMajor();
+              st.onEnterSpace();
+              return;
+            }
             const nextT = Math.max(0, Math.min(1, ds.zoomT - g.dx / 240));
             // 프리셋 줌 눈금 근처에서는 자석처럼 스냅
             let magnetPreset: number | null = null;
@@ -1130,6 +1144,17 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
     if (activeParam === 'zoom') {
       const curT = valueToT(zoomX, ZOOM_DIAL_RANGE);
+      if (onEnterSpace) {
+        const spaceU = (-0.11 - curT) / 0.45;
+        if (Math.abs(spaceU) <= 1.04) {
+          out.push({
+            key: 'z-space',
+            u: spaceU,
+            kind: 'major',
+            label: L3(language, '우주↗', 'Space↗', '宇宙↗'),
+          });
+        }
+      }
       const totalSub = 60;
       for (let i = 0; i <= totalSub; i++) {
         const t = i / totalSub;
@@ -1301,8 +1326,11 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     return Math.floor(unit * (sel ? SEL_WEIGHT : 1));
   };
 
-  const wCol = paramTrailing ? 60 : tabWidth(false);
-  const wSel = paramTrailing ? 112 : tabWidth(true);
+  const compactTrailing = Boolean(paramTrailing) && visibleParamTabs.length >= 3;
+  const trailingAvail = Math.max(180, width - 98 - 3 * (visibleParamTabs.length - 1));
+  const trailingUnit = trailingAvail / (visibleParamTabs.length - 1 + 1.9);
+  const wCol = compactTrailing ? Math.min(58, Math.floor(trailingUnit)) : (paramTrailing ? 60 : tabWidth(false));
+  const wSel = compactTrailing ? Math.min(110, Math.floor(trailingUnit * 1.9)) : (paramTrailing ? 112 : tabWidth(true));
   const visibleKey = visibleParamTabs.map(t => t.id).join(',');
 
   const [renderedTabs, setRenderedTabs] = useState<Array<{ tab: DialTabItem; visible: boolean; enter: boolean; initialW?: number }>>(() => {
@@ -1420,7 +1448,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         onLayout={(e: LayoutChangeEvent) => collapseCtx.reportAboveRulerH(e.nativeEvent.layout.height + 2)}
         style={[
           styles.paramStrip,
-          paramTrailing ? { justifyContent: 'center' } : null,
+          compactTrailing
+            ? { justifyContent: 'flex-start', paddingLeft: 8, paddingRight: 88 }
+            : (paramTrailing ? { justifyContent: 'center' } : null),
           {
             opacity: collapseCtx.collapseFadeOpacity,
             transform: [{ translateY: collapseCtx.aboveTranslateY }],

@@ -13,7 +13,7 @@ import { dragMode, modeName, pickMode, stripLayout, type AppMode } from '../../u
 import { L3 } from '../../utils/ui/i18n';
 import { glassTextShadow } from './GlassSurface';
 import { useGlassInk } from './useGlassTone';
-import { isRecentDrag, markDragEnd } from './dragGuard';
+import { markDragEnd } from './dragGuard';
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -79,11 +79,13 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
 
   const ref = useRef({ mode, modes, onPick });
   ref.current = { mode, modes, onPick };
+  /** 이 모드 줄 자체의 드래그가 끝난 시각(ms). 다른 슬라이더(시간 자·독 시트)의 드래그 직후 탭이 무시되지 않도록 분리합니다. */
+  const lastStripDragEndRef = useRef(0);
 
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    // 제스처 내비게이션에서는 하단 가장자리 근처 밀기에 세로 흔들림이 섞입니다 — 가로 우세 조건을 조금 느슨하게(0.75배).
-    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 5 && Math.abs(g.dx) > Math.abs(g.dy) * 0.75,
+    // 탭 중 미세한 손가락 흔들림(5~11px)이 드래그로 가로채여 onPress가 취소되지 않도록 최소 이동량 12px 이상 + 가로 우세 조건을 둡니다.
+    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.1,
     onPanResponderTerminationRequest: () => false,
     onPanResponderMove: (_, g) => {
       const clamped = Math.max(-ITEM_W * 1.5, Math.min(ITEM_W * 1.5, g.dx));
@@ -91,7 +93,10 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
       dragAnim.setValue(clamped);
     },
     onPanResponderRelease: (_, g) => {
-      markDragEnd();
+      if (Math.abs(g.dx) >= 12) {
+        lastStripDragEndRef.current = Date.now();
+        markDragEnd();
+      }
       const next = dragMode(ref.current.modes, ref.current.mode, g.dx, g.vx * 1000);
       if (next !== ref.current.mode) {
         ref.current.onPick(next);
@@ -119,7 +124,10 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
       }
     },
     onPanResponderTerminate: () => {
-      markDragEnd();
+      if (Math.abs(dragValRef.current) >= 12) {
+        lastStripDragEndRef.current = Date.now();
+        markDragEnd();
+      }
       dragValRef.current = 0;
       Animated.timing(dragAnim, {
         toValue: 0,
@@ -151,7 +159,14 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
               testID={`mode-${i.mode}`}
               accessibilityRole="tab"
               aria-selected={on}
-              onPress={() => { if (isRecentDrag()) return; const t = pickMode(modes, mode, i.mode); if (t !== mode) onPick(t); }}
+              hitSlop={{ top: TOUCH_EXTEND, bottom: 8, left: 4, right: 4 }}
+              pressRetentionOffset={{ top: 16, bottom: 16, left: 16, right: 16 }}
+              onPress={() => {
+                if (Date.now() - lastStripDragEndRef.current < 180) return;
+                const cur = ref.current;
+                const t = pickMode(cur.modes, cur.mode, i.mode);
+                if (t !== cur.mode) cur.onPick(t);
+              }}
               style={[styles.item, { left: i.x - ITEM_W / 2, opacity: i.visible ? i.opacity : 0.12 }]}
             >
               <Text style={[styles.label, { fontWeight: on ? '600' : '400', color: ink.text }, glassTextShadow, { textShadowColor: ink.shadow.color }]}>{modeName(i.mode, language)}</Text>

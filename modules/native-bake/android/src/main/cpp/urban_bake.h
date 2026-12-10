@@ -14,6 +14,8 @@ namespace bake {
 static constexpr uint32_t URBAN_MASK_MAGIC_CPP = 0x324b4d55u; // 'UMK2'
 static constexpr double PAVE_BUILDING_APRON_M_CPP = 3.5;
 static constexpr double ROAD_SIDEWALK_M_CPP = 3.5;
+static constexpr double LAMP_CURB_OFFSET_M_CPP = 0.65;
+static constexpr double LAMP_ARM_REACH_M_CPP = 1.45;
 static constexpr double PAVE_SDF_HALF_PX_CPP = 2.75;
 static constexpr double LAMP_SPACING_M_CPP = 34.0;
 static constexpr double LAMP_POOL_R_M_CPP = 13.0;
@@ -383,13 +385,11 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
       double len = std::hypot(dx, dz);
       if (len < 1e-3) continue;
       double nx = -dz / len, nz = dx / len;
-      double curbOff = std::max(1.0, w * 0.5 - 0.5);
+      double curbOff = std::max(0.5, w * 0.5) + LAMP_CURB_OFFSET_M_CPP;
       for (double t = LAMP_SPACING_M_CPP - carry; t <= len; t += LAMP_SPACING_M_CPP) {
         double cx = ax + (dx * t) / len;
         double cz = az + (dz * t) / len;
-        double d = std::hypot(cx, cz);
-        double off = d < 435.0 ? curbOff : 0.0;
-        double lx = cx + nx * off, lz = cz + nz * off;
+        double lx = cx + nx * curbOff, lz = cz + nz * curbOff;
         if (std::abs(lx) < halfM && std::abs(lz) < halfM && lampXZ.size() < LAMP_MAX_CPP * 2) {
           lampXZ.push_back((float)lx);
           lampXZ.push_back((float)lz);
@@ -401,7 +401,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     }
   }
 
-  // 가로등 빛 웅덩이(1024²) — 출력 행 구간별 병렬 처리
+  // 가로등 빛 웅덩이(1024²) — 전구 돌출 중심(pole + dir * LAMP_ARM_REACH_M_CPP) 기준으로 출력 행 구간별 병렬 처리
   if (!lampXZ.empty()) {
     double sc = (double)pSize / (2.0 * pHalf);
     double rPx = LAMP_POOL_R_M_CPP * sc;
@@ -415,7 +415,8 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
       if (outY0 > outY1) return;
       for (size_t k = 0; k < lampXZ.size(); k += 2) {
         if ((k & 254) == 0 && cancel.isCancelled()) return;
-        double lx = lampXZ[k], lz = lampXZ[k + 1];
+        double lx = lampXZ[k] + lampDirXZ[k] * LAMP_ARM_REACH_M_CPP;
+        double lz = lampXZ[k + 1] + lampDirXZ[k + 1] * LAMP_ARM_REACH_M_CPP;
         if (std::abs(lx) >= pHalf + LAMP_POOL_R_M_CPP || std::abs(lz) >= pHalf + LAMP_POOL_R_M_CPP) continue;
         double cx = (lx + pHalf) * sc, cy = (lz + pHalf) * sc;
         int y0 = std::max(outY0, (int)std::floor(cy - R));

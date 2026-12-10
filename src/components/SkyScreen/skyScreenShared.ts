@@ -8,7 +8,7 @@ import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
 
 /** 시간 자 · 날짜 줄을 끄는 종류(시간 자가 새 틀의 `SlideKind` 와 같은 값). */
 export type ScrubKind = 'date' | 'time';
-export const SIM_HIDDEN_PARAMS: readonly SandboxDialParam[] = ['ev', 'zoom', 'height', 'iso', 'shutter'];
+export const SIM_HIDDEN_PARAMS: readonly SandboxDialParam[] = ['ev', 'height', 'iso', 'shutter'];
 export const SANDBOX_ASTRO_CAPS: AstroCameraCapabilities = {
   available: false, cameraId: '', hardwareLevel: -1, rawSupported: false, manualSensorSupported: false,
   minExposureMs: 100, maxExposureMs: 30000, minIso: 100, maxIso: 6400,

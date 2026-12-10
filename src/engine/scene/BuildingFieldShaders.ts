@@ -30,6 +30,7 @@ uniform float uObsElevM;
 uniform float uEyeHeightM;
 uniform float uBlendInner;
 uniform vec2  uBldEyeOffset;
+uniform vec2  uUrbanEyeOffset;
 
 varying vec3  vNormalW;
 varying float vDistM;
@@ -135,6 +136,7 @@ float bf_grainCellNoise(float salt) {
  * 땅 위 position.y(9 m) 자리에 화면 크기 점으로 그립니다. 멀수록 작아지고(1.5~9 px) 대기에 잠깁니다.
  */
 export const LAMP_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+attribute float aLampFrame;
 uniform float uLampPx;
 uniform float uGroundGrain;
 uniform float uGroundGrainCell;
@@ -143,7 +145,7 @@ varying float vDistGain;
 varying float vOrigPx;
 varying float vDrawPx;
 void main() {
-  vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
+  vec2 g = vec2(position.x, position.z) - mix(uUrbanEyeOffset, uBldEyeOffset, aLampFrame);
   float d = max(length(g), 0.1);
   // 240 m 이내의 가까운 가로등은 3D 가로등 형태(lampMesh3D)가 전담하고, 30 km 밖은 생략합니다.
   if (d < 240.0 || d > 30500.0) {
@@ -533,11 +535,7 @@ void main() {
 }
 `;
 
-/**
- * 2026-11-23 근·중거리(400 m 이내, 300 m 까지 원형 유지)의 3D 가로등(기둥·팔·갓·전구) 셰이더.
- * 밤하늘 배경과 겹쳐도 기둥과 갓 실루엣이 뚜렷이 보여 별과 혼동되지 않으며,
- * 먼 거리(300~400 m)에서 서서히 자라나 근거리에서는 바닥에서 자라나는 느낌이 보이지 않습니다.
- */
+/** 근·중거리(400 m 이내) 3D 가로등(기둥·팔·갓·전구) 셰이더 — urbanMask 도로와 동일한 uUrbanEyeOffset 기준. */
 export const LAMP_3D_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
 attribute vec2 aLampXZ;
 attribute vec2 aLampDir;
@@ -545,7 +543,7 @@ attribute float aPart;
 varying float vPart;
 varying float vLocalY;
 void main() {
-  vec2 gCenter = aLampXZ - uBldEyeOffset;
+  vec2 gCenter = aLampXZ - uUrbanEyeOffset;
   float dCenter = length(gCenter);
   if (dCenter > 400.0 || dCenter < 0.4) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { markCameraEvent, recordCameraFrame } from '../../utils/perf/cameraPerfTrace';
 import { recordAscent } from '../../utils/perf/ascentTrace';
 import { DEFAULT_BLOOM } from '../../engine/scene/SceneComposer';
-import { glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
+import { P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { sunDirRayVec } from './skyScene3DShared';
@@ -143,7 +143,7 @@ export function glStage5(k: GK5) {
             if (sunU?.uShimmer) { sunU.uShimmer.value = shimmerAmt; sunU.uTime.value = shimmerSec % 600; }
           }
           const liveStaggerOk =
-            !rv && !accumDirectiveRef.current && !liveAccumRef.current?.started && !activeBatchAccumResolveRef.current;
+            !rv && zoomProgressRef.current <= P_FOV_END && !accumDirectiveRef.current && !liveAccumRef.current?.started && !activeBatchAccumResolveRef.current;
           composerNow.setStaggeredCompile?.(liveStaggerOk);
           volRef.current?.setStaggeredCompile?.(liveStaggerOk);
           const volRes = stepVolumetricScene(now, composerNow, altitudeM, effectiveAz, effectiveElev, rv);
@@ -195,7 +195,7 @@ export function glStage5(k: GK5) {
         }
         gst.consecutiveErrors = 0;
         const tLbl0 = performance.now();
-        refreshCelestialLabels(frameDate);
+        if (zoomProgressRef.current <= P_FOV_END + 0.05) refreshCelestialLabels(frameDate);
         labelsMs = performance.now() - tLbl0;
       } catch (e) {
         gst.consecutiveErrors++;
@@ -267,7 +267,7 @@ export function glStage5(k: GK5) {
       lastRenderedSceneTimeMsRef.current = targetTimeMsRef.current;
 
       if (framesToRenderRef.current > 0) framesToRenderRef.current--;
-      if (!isSceneReadyRef.current || framesToRenderRef.current > 0 || isTrackingMoving) {
+      if (!isSceneReadyRef.current || framesToRenderRef.current > 0 || isTrackingMoving || Boolean(gst.precipitationField?.isActive())) {
         animFrameRef.current = requestAnimationFrame(animate);
       } else {
         isLoopRunningRef.current = false;

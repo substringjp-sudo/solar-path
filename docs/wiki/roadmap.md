@@ -74,25 +74,25 @@
 
 ### 단계별 방향
 - **1단계 (#9, #6, #7, #10, #3)**:
-  - #9: `TabNavigator`와 `useSkyGestures` 간 제스처 점유(`isGestureBlocked` 잔류·터치 슬롭·`pointerEvents` 충돌) 해소.
-  - #6·#7: `zoomContinuum.ts`의 최소 줌 경계(`P_FOV_END`)를 단일 기준으로 줌 스크롤 컨트롤과 우주 전환 경계 안내(시각 힌트·햅틱) 통합.
-  - #10·#3: 레이어 패널 개편과 유리 블러를 함께 설계하되, 전체 화면 상시 블러 대신 열린 시트 영역으로 제한하고 드래그·시간 스크롤 중 반투명 폴백으로 성능 회귀 방지.
+  - ~~#9~~ (완료 2026-12-09): `ModeStrip` 드래그 임계값(5→12px)·로컬 드래그 가드 분리·`hitSlop` 확장 및 `DockSheet` 세로 캡처 임계값 상향(10→14px)으로 하단 메뉴 탭 누락 해소.
+  - ~~#6·#7~~ (완료 2026-12-09): 시뮬레이션 모드 하단 다이얼에 `줌`(0.5×~20×) 탭 노출 및 `SkyScene3D` `telephotoX` 연동, 최소 줌(0.5×) 도달 시 우주 전환 안내 배지 + 원탭/다이얼 초과 스와이프 우주 진입(`enterSpace`) 추가.
+  - ~~#10·#3~~ (완료 2026-12-09): `GlassSurface` 네이티브 프로스트 블러(`expo-blur` + Android `dimezisBlurView`)·드래그/저사양 폴백 복원 및 `DockSheet` 적용, `LayerControlModal` 카테고리별 2열 글래스 타일 그리드 + `SpaceLayersPanel` 그룹별 글래스 카드로 개편.
 - **2단계 (#1, #12, #4, #11)**:
-  - #1: 우주 전환 구간에서 SkyScene3D(볼륨)와 EarthGlobeGL 두 GL 컨텍스트의 GPU 동시 경합 완화(전환 중 볼륨 해상도/스텝 하강 + 전환 완료 즉시 SkyScene3D 루프 정지).
-  - #12: `cloudAccum` 시간 누적(TAA)에 회전 각속도(`Δaz`, `Δel`) 기반 외곽 disocclusion 가중치 즉시 리셋 적용(셰이더 재컴파일 없이 유니폼으로 처리).
-  - #4: 임의 연출 상수 대신 야간 대기광(airglow)·별빛 기본 조도 + `exposureMeter` 암순응 하한의 물리 경로로 암부 실루엣 확보.
-  - #11: 맑은 날(GPU 여유 구간) `volumetricGovernor` 하한 상향 및 정착 시 해상도 승격(×0.5→×0.75)과 그림자 밀도 개선.
+  - ~~#1~~ (완료 2026-12-09): 우주 상승 전환(`P_FOV_END..P_HANDOFF`) 중 볼륨 상호작용 저비용 모드 활성화·해상도 `<= 0.30` 캡(`skyScene3DVolMotion.ts`), 전환 구간 중 셰이더 분할 프리컴파일·천체 라벨 갱신 억제(`skyScene3DGlLoop.tsx`), `EarthGlobeGL` 카메라 선동기화 시점을 `P_FADE_START - 0.04`로 지연 및 전환 완료 후 불필요한 `requestRender` 차단(`skyScene3DState.tsx`).
+  - ~~#12~~ (완료 2026-12-09): `cloudTemporalPatch.ts`로 takram `CloudsResolveMaterial`에 `camMotion`(0..1) 런타임 유니폼 패치(셰이더 재컴파일 0)를 주입하고, `skyScene3DVolMotion.ts`에서 프레임당 `Δaz/Δel/Δfov` 각속도를 추적해 빠른 회전 시 외곽 disocclusion 패딩 확장·과대 모션 벡터 기각·분산 클리핑(`varianceGamma`) 강화 및 TAA 현재 프레임 가중치 즉시 상향 적용.
+  - ~~#4~~ (완료 2026-12-10): `exposureMeter.ts`(CPU/GPU 동시)에 인간 시각 암순응 하한(`HDR_KEY_SCOTOPIC = 0.055`)을 도입하고, `volumetricSceneWeather.ts`의 자연 야간 대기광·별빛 기본 조도(`STAR_SKY_CD`, `STAR_TERRAIN_CD`) 및 암순응 하한(`ADAPT_NATURAL_CD = 0.00085`)을 물리 경로로 보정하며 `volumetricShaders.ts` 원거리 지형에 야간 대기광 공기원근을 추가해 비도심 암부 실루엣 확보(도심 밝기 불변).
+  - ~~#11~~ (완료 2026-12-10): `volumetricGovernor.ts`에 `setMin`·`clearSkyMinScale`(맑은 날 하한 `0.25 → 0.35`)·`settlePromoteScale`(정착·GPU 여유 시 `0.5 → 0.75`, `0.35 → 0.5`)을 추가하고 `skyScene3DVolMotion.ts`·`skyScene3DGlVolStep.tsx`에 연동해 구름·그림자 및 지면 알갱이(`groundGrainCell`) 도트 밀도 개선.
 - **3단계 (#2, #5, #8)**:
-  - #2: `utils/buildings/`에서 높이·층수 태그 누락 저층 건물의 면적·주변 밀도 기반 기본 높이 추론(기존 25층/대면적 랜드마크 상세화 규칙과 계층 분리).
-  - #5: `BuildingField` 가로등과 `urbanMask`·`flattenDemPatch`가 도로 폴리라인 중심선 + 법선 인도 오프셋 단일 소스(SSOT)를 쓰도록 위치·고도 정합.
-  - #8: `src/engine/scene/PrecipitationField.ts` 독립 모듈로 분리해 기상 데이터(강수량·기온·결빙고도) 연동 3D 비·눈 파티클 + 시정(연무 AOD) 변화 구현.
+  - ~~#2~~ (완료 2026-12-10): `src/utils/buildings/buildingHeightInfer.ts` 순수 모듈을 신설해 높이·층수 태그 누락/5m 플랫 센티널 저층 건물의 면적·건물 유형·100m 격자 주변 밀도·주변 태그 건물 중앙값 기반 자연 높이 추론(4~32m 상한, 75m 랜드마크 계층 분리)을 `buildingTiles.ts`(캐시 `bldmesh_v2_`)와 `farBuildingsLoad.ts`에 연동.
+  - ~~#5~~ (완료 2026-12-10): `src/utils/buildings/roadLampAlign.ts` 단일 소스(SSOT) 오프셋을 도입하고 `urban_bake.h`(WASM 재빌드 · 캐시 `urban_mask_v3_`)의 가로등 배치를 아스팔트 안쪽에서 인도(`w/2 + 0.65m`)로 정합·전구 돌출 위치(`+1.45m`)에 `lampPool` 투사, `BuildingField`·`BuildingFieldShaders`·`SkyScene3D`에 `uUrbanEyeOffset` 및 `aLampFrame`을 도입해 `urbanCenterRef` vs `bldCenterRef` 원점 불일치로 인한 도로-가로등 표류 해소.
+  - ~~#8~~ (완료 2026-12-10): `src/engine/scene/PrecipitationField.ts` 독립 모듈(`InstancedBufferGeometry` 단일 드로우콜 · 카메라 중심 토로이달 순환)을 신설해 강수량·습구 기온·결빙고도·바람 연동 3D 비·진눈깨비·눈 파티클과 고도/운저 컷오프를 구현하고 `SkyScene3D` `LAYER_FRONT`·정지 시 볼륨 텍스처 재사용 경로 및 `liveScene.ts::hazeFromObs` 에어로졸 미수신 강수 연무 AOD 폴백을 연동.
 - **4단계 (#13, #14)**:
   - #13: 보케·플레어·왜곡·비네팅·노출 삼각형을 초점거리·조리개·센서 크기 기반의 일관된 광학 식으로 통합하고 기준 장면으로 회귀 고정.
   - #14: `modules/astro-camera` + `native-bake` 위에서 다중 프레임 정렬·노이즈 억제(MFNR), HDR 톤매핑, 야경/천체 전용 프로파일 고도화.
 
 ### 구조 유지 및 재발 방지 원칙
 1. **단방향 레이어 고정**: `components/` → `hooks/` → `engine/` → `utils/` 유지. 새 기능(#8, #13 등)은 독립 모듈로 분리해 `SkyScene3D`·`SkyScreen` 본체를 다시 키우지 않는다.
-2. **작업 끝마다 자동 검증 3종**: `npx tsc --noEmit`, `npm run verify`(또는 해당 `verify-*.js`), `node tools/audit/graph.js`(순환 0·역방향 0) 통과를 완료 조건으로 고정.
+2. **작업 끝마다 자동 검증**: `npx tsc --noEmit`, `npm run verify:structure`(`tools/audit/verify-structure.js` — 폴더·파일 구조, 파일/함수 크기·형태·위치 래칫, 순환 0·역방향 0), `npm run verify`(또는 해당 `verify-*.js`) 통과를 완료 조건으로 고정.
 3. **성능 예산 준수**: GPU/JS 비용이 늘 수 있는 항목(#1, #3, #8, #11)은 실기기 `perfMark`/프레임 로그 비교 후 기본값 승격. 동기 `readPixels`·JS 동기 파일 쓰기·불필요한 셰이더 재컴파일 재도입 금지.
 4. **물리·광학 일관성**: 야간 밝기(#4)·구름(#11)·렌즈(#13)에 임의 매직 넘버 보정 항을 덧대지 않고 단일 물리·광학 경로로 해결.
 5. **1주제 = 1작은 작업 + 위키 동기화**: 한 번에 1~2개 과제만 진행하고, 완료 시 `open-issues.md`와 해당 주제 위키를 함께 갱신.

@@ -15,7 +15,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import type { GK4 } from './skyScene3DGlVolStep';
 
 export function glStage4(k: GK4) {
-  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, bottomInsetRef, sunAltRef, sunAzRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels } = k;
+  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, bottomInsetRef, sunAltRef, sunAzRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundRef, lastCityLightValRef, gst } = k;
 
 
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null) => {
@@ -38,6 +38,25 @@ export function glStage4(k: GK4) {
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;
+      if (gst.precipitationField) {
+        const nowP = performance.now();
+        const dtP = gst.lastPrecipPerfMs && gst.lastPrecipPerfMs > 0 ? Math.min(0.1, Math.max(0.001, (nowP - gst.lastPrecipPerfMs) / 1000)) : 1 / 60;
+        gst.lastPrecipPerfMs = nowP;
+        const gY = groundRef.current ? groundRef.current.position.y : 0;
+        gst.precipitationField.update({
+          obs: observerWeather(),
+          altitudeM: Math.max(0, camera.position.y - gY),
+          observerElevM: simRef.current?.terrain?.observerElevation ?? 0,
+          cameraY: camera.position.y,
+          sunAltDeg: sunAltRef.current,
+          dtSec: dtP,
+          enabled: layersRef.current.clouds !== false && zoomProgressRef.current <= P_FOV_END + 0.05,
+          lowSpec: isLowSpecNow,
+          cityLightBoost: layersRef.current.cityLights !== false ? Math.max(0, lastCityLightValRef.current) : 0,
+          fogExtKm: volFogExtKm,
+          exposureRel: volRef.current?.exposureRel?.() ?? 1,
+        });
+      }
 
       const accumDir = accumDirectiveRef.current;
       if (accumDir) {

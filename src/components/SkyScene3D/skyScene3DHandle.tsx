@@ -17,12 +17,12 @@ import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import { loadFarBuildings } from '../../utils/buildings/farBuildingsLoad';
 import { computeTrackedAttitudeAt } from '../../utils/photo/astroStackMath';
-import { type SkyScene3DHandle } from './SkyScene3DTypes';
-import { P_FOV_END } from '../../utils/navigation/zoomContinuum';
+import { TELE_MIN, type SkyScene3DHandle } from './SkyScene3DTypes';
+import { easeOutCubic, P_FOV_END } from '../../utils/navigation/zoomContinuum';
 import type { C1 } from './skyScene3DState';
 
 export function useSky3D1(c: C1) {
-  const { pickedTargetRef, pickedViewRef, groundFrame, eyeCoords, simRef, eyeHeightRef, cameraAzRef, cameraElevRef, setCameraAzimuth, setCameraElevation, noiseOriginRef, urbanCenterRef, terrainFieldRef, seaPlaneRef, buildingFieldRef, bldCenterRef, skylineCacheRef, requestRender, ref, lastSnapshotErrorRef, lastBufferMeanRef, overrideSceneTimeMsRef, remoteViewRef, fovRef, zoomProgressRef, cameraRef, setCameraFov, teleRef, cameraRollRef, viewCenterOffsetYFracRef, trackingTargetRef, onSelectTrackingTargetRef, rendererRef, demPatchRef, demMaskPatchRef, farLocKeyRef, farTilesRef, layoutSizeRef, farAbortRef, farLightAbortRef, nearBuildingDataRef, mergedBuildingRef, applyFarBuildingLights, demSerialRef, volSettleRef, sceneDirtyRef, horizonCache, eyeRef, locationRef, eyeMovingRef, demRecenterAfterRef, buildingProgressRef, volFailedRef, volHasSceneRef, volDrewRef, volPendingRef, lastVolSceneRef, volFreshRef, isSnapshottingRef, animFrameRef, isLoopRunningRef, glRef, sceneRef, syncGlDrawingBufferSize, bufSizeRef, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, isActiveRef, remoteFramesRef, accumDirectiveRef, targetTimeMsRef, overrideStartBucketMsRef, starBoostOverrideRef, hidePathsForExposureRef, celestialPathsRef, cityExpCompRef, longExpSkipVolRef, activeBatchAccumResolveRef, layersRef, liveAccumRef } = c;
+  const { pickedTargetRef, pickedViewRef, groundFrame, eyeCoords, simRef, eyeHeightRef, cameraAzRef, cameraElevRef, setCameraAzimuth, setCameraElevation, noiseOriginRef, urbanCenterRef, terrainFieldRef, seaPlaneRef, buildingFieldRef, bldCenterRef, skylineCacheRef, requestRender, ref, lastSnapshotErrorRef, lastBufferMeanRef, overrideSceneTimeMsRef, remoteViewRef, fovRef, zoomProgressRef, cameraRef, setCameraFov, teleRef, cameraRollRef, viewCenterOffsetYFracRef, trackingTargetRef, onSelectTrackingTargetRef, rendererRef, demPatchRef, demMaskPatchRef, farLocKeyRef, farTilesRef, layoutSizeRef, farAbortRef, farLightAbortRef, nearBuildingDataRef, mergedBuildingRef, applyFarBuildingLights, demSerialRef, volSettleRef, sceneDirtyRef, horizonCache, eyeRef, locationRef, eyeMovingRef, demRecenterAfterRef, buildingProgressRef, volFailedRef, volHasSceneRef, volDrewRef, volPendingRef, lastVolSceneRef, volFreshRef, isSnapshottingRef, animFrameRef, isLoopRunningRef, glRef, sceneRef, syncGlDrawingBufferSize, bufSizeRef, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, isActiveRef, remoteFramesRef, accumDirectiveRef, targetTimeMsRef, overrideStartBucketMsRef, starBoostOverrideRef, hidePathsForExposureRef, celestialPathsRef, cityExpCompRef, longExpSkipVolRef, activeBatchAccumResolveRef, layersRef, liveAccumRef, cancelSettleRef, divingAnimFrameRef, settleFrameRef, applyZoomProgressRef, onChangeTelephotoRef } = c;
   const reaimPickedTarget = () => {
     const pk = pickedTargetRef.current;
     if (!pk) { pickedViewRef.current = null; return; }
@@ -66,7 +66,7 @@ export function useSky3D1(c: C1) {
     terrainFieldRef.current?.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
     seaPlaneRef.current?.setObserver(e.latitude, e.longitude);
     seaPlaneRef.current?.setWaterMaskEyeOffset?.(uOff.eastM, -uOff.northM);
-    buildingFieldRef.current?.setObserver(e.latitude, e.longitude);
+    buildingFieldRef.current?.setObserver(e.latitude, e.longitude); buildingFieldRef.current?.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
     const bc = bldCenterRef.current;
     const bOff = localOffsetM({ latitude: bc.lat, longitude: bc.lng }, e.latitude, e.longitude);
     buildingFieldRef.current?.setEyeOffset(bOff.eastM, -bOff.northM);
@@ -244,6 +244,36 @@ export function useSky3D1(c: C1) {
     // 준비 = 실패 아님 · 예보 장면이 적용됨(lastVolSceneRef, 예보 없는 빈 장면은 아님) · 다시 만드는 중 아님 · 적용 뒤 그려졌고 시간 업스케일이 반쯤 가라앉음.
     isVolumetricReady: () => !volFailedRef.current && volHasSceneRef.current && volDrewRef.current && !volPendingRef.current
       && lastVolSceneRef.current != null && volFreshRef.current && volSettleRef.current <= 8,
+    enterSpace: () => {
+      if (overrideSceneTimeMsRef.current !== null || remoteViewRef.current !== null) return;
+      cancelSettleRef.current();
+      if (divingAnimFrameRef.current !== null) {
+        cancelAnimationFrame(divingAnimFrameRef.current);
+        divingAnimFrameRef.current = null;
+      }
+      teleRef.current = TELE_MIN;
+      onChangeTelephotoRef.current?.(TELE_MIN);
+      const from = Math.max(P_FOV_END, zoomProgressRef.current);
+      const target = 1.55;
+      if (from >= target - 0.02) {
+        applyZoomProgressRef.current(target, { force: true, keepCenter: true });
+        return;
+      }
+      const t0 = performance.now();
+      const duration = 520;
+      const step = () => {
+        const t = Math.max(0, Math.min(1, (performance.now() - t0) / duration));
+        const p = from + (target - from) * easeOutCubic(t);
+        if (t < 1) {
+          applyZoomProgressRef.current(p);
+          settleFrameRef.current = requestAnimationFrame(step);
+        } else {
+          settleFrameRef.current = null;
+          applyZoomProgressRef.current(target, { force: true, keepCenter: true });
+        }
+      };
+      settleFrameRef.current = requestAnimationFrame(step);
+    },
     takeSnapshot: null as unknown as SkyScene3DHandle['takeSnapshot'],
   }) as SkyScene3DHandle;
 

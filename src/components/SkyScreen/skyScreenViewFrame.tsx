@@ -105,6 +105,7 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
               onExposureChange={setSandboxExposure}
               zoomX={teleX}
               onZoomChange={setTeleX}
+              onEnterSpace={() => sceneRef.current?.enterSpace?.()}
               eyeHeightM={eyeH}
               onEyeHeightChange={(h) => { userChangedEyeRef.current = true; setEyeH(h); }}
               manualIso={sandboxIso}

@@ -23,7 +23,7 @@ import { createStarField } from '../../engine/scene/StarField';
 import { createMilkyWayBand } from '../../engine/scene/MilkyWayBand';
 import { createCelestialPathsGroup } from '../../engine/scene/CelestialPathMesh';
 import { createSceneComposer, assignLayer, DEFAULT_SOFT_SCALE, LAYER_MID, LAYER_FRONT, LAYER_CELESTIAL, LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from '../../engine/scene/SceneComposer';
-import type { GK0, GlState } from './skyScene3DGlShared';
+import { attachPrecipitationField, type GK0, type GlState } from './skyScene3DGlShared';
 
 export function glStage0(k: GK0) {
   const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, terrainBandsRef, locationRef, waterMaskHandleRef, waterTexRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene } = k;
@@ -338,7 +338,7 @@ export function glStage0(k: GK0) {
       { id: 'bld:cityPt', label: 'bld:cityPt', object: buildingField.cityLightPoints, camera, targetScene: scene, priority: 28 },
     ]);
 
-    // 초기 업데이트
+    attachPrecipitationField(gst, scene, camera, sceneShaderCompiler);
     updateScene();
 
   return { renderer, scene, camera, ground, terrainField, buildingField, seaPlane, compassGroup, bandAngles, bandDist, initLat, initLng, initWaterHandle, sun, moon, milkyWay, starField, celPaths, composer, sceneShaderCompiler, gst };

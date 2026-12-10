@@ -218,6 +218,8 @@ export function glStage1(k: GK1) {
       );
 
       const curEye = eyeCoords();
+      const uc = urbanCenterRef.current;
+      const uOff = curEye && uc ? localOffsetM({ latitude: uc.lat, longitude: uc.lng }, curEye.latitude, curEye.longitude) : { eastM: 0, northM: 0 };
       if (terrainFieldRef.current) {
         updateTerrainFieldEye(terrainFieldRef.current, camera);
         terrainFieldRef.current.material.uniforms.uEyeHeightM.value = altitudeM;
@@ -234,8 +236,6 @@ export function glStage1(k: GK1) {
           const nOff = localOffsetM({ latitude: noiseOriginRef.current.lat, longitude: noiseOriginRef.current.lng }, curEye.latitude, curEye.longitude);
           terrainFieldRef.current.setNoiseEyeOffset?.(nOff.eastM, -nOff.northM);
         }
-        const uc = urbanCenterRef.current;
-        const uOff = curEye && uc ? localOffsetM({ latitude: uc.lat, longitude: uc.lng }, curEye.latitude, curEye.longitude) : { eastM: 0, northM: 0 };
         terrainFieldRef.current.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
         seaPlaneRef.current?.setWaterMaskEyeOffset?.(uOff.eastM, -uOff.northM);
       }
@@ -244,7 +244,7 @@ export function glStage1(k: GK1) {
         const bldFresh = buildingLoadedKeyRef.current !== null;
         const bOff = curEye ? localOffsetM({ latitude: bc.lat, longitude: bc.lng }, curEye.latitude, curEye.longitude) : { eastM: 0, northM: 0 };
         buildingFieldRef.current.material.uniforms.uEyeHeightM.value = altitudeM;
-        buildingFieldRef.current.setEyeOffset(bOff.eastM, -bOff.northM);
+        buildingFieldRef.current.setEyeOffset(bOff.eastM, -bOff.northM); buildingFieldRef.current.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
         const bldInRange = Math.hypot(bOff.eastM, bOff.northM) < 2500;
         const bldAerialVisible = altitudeM <= 900;
         buildingFieldRef.current.setVisible(Boolean(layersRef.current.buildings) && bldFresh && bldInRange && bldAerialVisible);

@@ -83,8 +83,10 @@ export function glassBackdrop(backdrop: RGB, scrim: number, blur: boolean): [num
 }
 
 /**
- * 하늘 위 조작부의 **매트 재질**(2026-12-04): 유리 · 투명 · 하늘 밝기 적응을 쓰지 않고, 칩 · 단추 · 아래 막대 · 패널이 모두
- * 테마 팔레트(`tokens.palettes`)의 불투명한 면 + 굵은 테두리(`SHELL_BORDER`)를 씁니다. 촬영 화면은 `ForceScheme dark` 로 어둡게 고정.
+ * 하늘 위 조작부의 **유리 · 프로스트 매트 재질**:
+ * - 큰 시트 · 패널 · 모달(`blurred={true}`): 하드웨어 프로스트 블러 + `frostTintBg` + 상단 하이라이트(`frostHighlight`)
+ * - 칩 · 버튼 · 알약(`blurred={false}`): 개별 블러 없는 반투명 글래스 매트(`flatGlassBg`)
+ * - 드래그 중 또는 저사양 모드: `frostFallbackBg` 로 폴백해 프레임 드롭을 방지.
  */
 import type { Palette, Scheme } from './tokens';
 
@@ -115,30 +117,45 @@ export interface GlassInk {
   /** 눈금 · 가는 선에 쓰는 RGB(알파는 부른 쪽이 붙임). */
   lineRGB: RGB;
   shadow: { color: string };
-  /** 칩 · 단추 · 칸 바탕. */
+  /** 칩 · 단추 · 칸 바탕(불투명 폴백). */
   flatBg: string;
   flatBorder: string;
-  /** 큰 패널 · 아래 막대 바탕. */
+  /** 칩 · 단추 · 알약용 반투명 글래스 매트 바탕·테두리. */
+  flatGlassBg: string;
+  flatGlassBorder: string;
+  /** 큰 패널 · 아래 막대 바탕(불투명 폴백). */
   frostBg: string;
   frostBorder: string;
+  /** 실제 BlurView 위에 얹히는 프로스트 글래스 틴트 · 폴백 · 하이라이트 · 테두리. */
+  frostTintBg: string;
+  frostFallbackBg: string;
+  frostHighlight: string;
+  frostGlassBorder: string;
   activeBg: string;
   activeBorder: string;
 }
 
 export function shellInk(c: Palette, scheme: Scheme): GlassInk {
+  const isLight = scheme === 'light';
   return {
     scheme,
     text: c.text,
     textDim: c.textDim,
     accent: c.accent,
     onAccent: c.onAccent,
-    lineRGB: scheme === 'light' ? [15, 23, 42] : [241, 245, 249],
+    lineRGB: isLight ? [15, 23, 42] : [241, 245, 249],
     shadow: { color: 'rgba(0,0,0,0)' },
     flatBg: c.panelRaised,
     flatBorder: c.text,
+    flatGlassBg: isLight ? 'rgba(244, 247, 252, 0.78)' : 'rgba(14, 20, 34, 0.66)',
+    flatGlassBorder: isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.18)',
     frostBg: c.panel,
     frostBorder: c.text,
-    activeBg: scheme === 'light' ? '#DFF2FE' : '#173047',
+    frostTintBg: isLight ? 'rgba(244, 247, 252, 0.62)' : 'rgba(11, 16, 28, 0.56)',
+    frostFallbackBg: isLight ? 'rgba(244, 247, 252, 0.88)' : 'rgba(12, 18, 30, 0.86)',
+    frostHighlight: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.22)',
+    frostGlassBorder: isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.16)',
+    activeBg: isLight ? 'rgba(223, 242, 254, 0.86)' : 'rgba(23, 48, 71, 0.82)',
     activeBorder: c.accent,
   };
 }

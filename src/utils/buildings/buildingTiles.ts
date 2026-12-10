@@ -18,6 +18,7 @@ import {
   tilePointToLonLat,
 } from './mvtTiles';
 import { createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
+import { applyLowRiseHeightInference, isUntaggedLowHeight } from './buildingHeightInfer';
 import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
@@ -853,24 +854,19 @@ export function unpackBuildingMeshData(raw: Uint8Array): BuildingMeshData | null
 }
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v1_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v2_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
     return unpackBuildingMeshData(raw);
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
 async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): Promise<void> {
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v1_${key}`, gz);
-  } catch {
-    // ignore disk write error
-  }
+    writeAuxBinaryCache(`bldmesh_v2_${key}`, gz);
+  } catch { /* ignore */ }
 }
 
 const buildingCache = new Map<string, BuildingMeshData | null>();
@@ -937,45 +933,33 @@ async function fetchBuildingsFromMvt(
       }
       if (f.type !== 3) continue;
       if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
-      const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : 9;
-      const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH));
+      const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : undefined;
+      const bClass = typeof f.props.building === 'string' ? f.props.building
+        : typeof f.props.class === 'string' ? f.props.class
+        : typeof f.props.type === 'string' ? f.props.type : undefined;
+      const needsInfer = isUntaggedLowHeight(rawH, bClass);
+      const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
       const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
-      const bClass = typeof f.props.building === 'string'
-        ? f.props.building
-        : typeof f.props.class === 'string'
-          ? f.props.class
-          : typeof f.props.type === 'string'
-            ? f.props.type
-            : undefined;
-      const rShape = typeof f.props['roof:shape'] === 'string'
-        ? f.props['roof:shape']
-        : typeof f.props.roof_shape === 'string'
-          ? f.props.roof_shape
-          : undefined;
-      const rHeight = typeof f.props['roof:height'] === 'number'
-        ? String(f.props['roof:height'])
-        : typeof f.props['roof:height'] === 'string'
-          ? f.props['roof:height']
-          : typeof f.props.roof_height === 'number'
-            ? String(f.props.roof_height)
-            : undefined;
+      const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape']
+        : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
+      const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height'])
+        : typeof f.props['roof:height'] === 'string' ? f.props['roof:height']
+        : typeof f.props.roof_height === 'number' ? String(f.props.roof_height) : undefined;
       for (const ring of extractOuterRings(f.rings)) {
         if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
-        // 타일 버퍼 영역에 걸친 중복 폴리곤은 중심이 속한 타일 1곳에서만 생성
         const { cx, cy } = ringCenterTile(ring);
         if (cx < 0 || cx >= bld.extent || cy < 0 || cy >= bld.extent) continue;
         const tags: Record<string, string | undefined> = { height: h.toFixed(2) };
+        if (needsInfer) tags._infer_low = '1';
         if (minH > 0.2) tags.min_height = minH.toFixed(2);
         if (bClass) tags.building = bClass;
         if (rShape) tags['roof:shape'] = rShape;
         if (rHeight) tags['roof:height'] = rHeight;
-        elements.push({
-          tags,
-          geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, bld.extent)),
-        });
+        elements.push({ tags, geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, bld.extent)) });
       }
     }
   }
+  applyLowRiseHeightInference(elements, lat, lon);
   return elements;
 }
 

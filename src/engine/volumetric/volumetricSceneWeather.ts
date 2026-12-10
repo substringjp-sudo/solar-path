@@ -337,26 +337,22 @@ export function runVolStage2(c: VolC2) {
    */
   const MOON_FULL = 2.5e-6;
   const MOON_DIM = 0.0485;
+  const ADAPT_NATURAL_CD = 0.00085; // 자연 암순응 기준 휘도(대기광+별빛) — 도심(0.009)은 불변, 농촌 암부 실루엣 확보
   const moonExposureOf = (mAlt: number, mGain: number, cityA: number) => {
     if (mGain <= 0) return 0;
-    const La = MOONLIT_CLOUD_CD * (mGain / MOON_FULL) + cityA;
+    const La = MOONLIT_CLOUD_CD * (mGain / MOON_FULL) + cityA + ADAPT_NATURAL_CD;
     const moonAltT = Math.max(0, Math.min(1, (mAlt + 0.5) / 12.0));
     const moonAltDim = 0.22 + 0.78 * moonAltT * moonAltT * (3 - 2 * moonAltT);
     return autoExposure(Math.max(15, mAlt)) * MOON_DIM * moonAltDim * (mGain / MOON_FULL) * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(La, 1e-4));
   };
-  /**
-   * 도시 불빛(2026-11-13). 광공해 설정 c(0~1, 6.5 → 3 등급) → 한계 등급 m = 6.5 − 3.5c → 천정 밝기 SQM ≈ 14.5 + 1.08m(mag/arcsec²)
-   * → 인공 천정 휘도 L_art = 10.8만·(10^(−0.4·SQM) − 10^(−0.4·21.6)) cd/m²(도심 3 등급 ≈ 0.009). 낮고 두꺼운 구름 밑면은 그 약 8 배
-   * (흐린 도시 밤이 맑은 밤보다 수 배 밝음 — 구름이 땅 빛을 되돌림). 밤 10 시부터 불이 꺼지며 줄어듦(새벽 2~5 시 0.6, 6 시 반까지 0.8).
-   * 렌더 단위 = 휘도 × 4.3·10⁻⁶ ÷ g(빛이 해면 1, 달이면 달빛 세기) — 낮 노출 7.2 가 맑은 하늘(약 6000 cd/m²)을 0.19 로 보이는 것에서.
-   */
+  /** 도시 불빛(2026-11-13): SQM ≈ 14.5 + 1.08·(6.5 − 3.5c), 렌더 단위 = cd/m² × 4.3e-6 ÷ g. */
   const CD_TO_RENDER = 4.3e-6;
   const MOONLIT_CLOUD_CD = 0.056;   // 보름달이 비춘 구름 휘도(0.25 lux × 0.7 / π)
   const CITY_COLOR = new Vector3(1.22, 0.96, 0.70);   // 흰빛에 가까운 호박색(휘도 1) — 옛 슬랩 §13-D 색
   const STARLIGHT_SKY_COLOR = new Vector3(0.76, 0.88, 1.16);
   const STARLIGHT_TERRAIN_COLOR = new Vector3(0.78, 0.90, 1.14);
-  const STAR_SKY_CD = 0.00022;
-  const STAR_TERRAIN_CD = 0.00028;
+  const STAR_SKY_CD = 0.00032;      // 자연 야간 대기광(OH/O₂ airglow) + 별빛 하늘 기본 휘도
+  const STAR_TERRAIN_CD = 0.00048;  // 반구 별빛·대기광·황도광 지표 기본 조도(~0.0015 lux)
   vst.cityLight = 0;
   vst.cityTerrainExpScale = 1;
   vst.cityMap = null;
@@ -428,7 +424,7 @@ export function runVolStage2(c: VolC2) {
     // 자연 박명 하늘 휘도는 태양 고도에 따라 지수적으로 증가하므로(해 −6° → −2° 에서 ~100배), 일정한 도시 광공해의 상대 비중은
     // 연속 로지스틱 곡선 1 / (1 + exp((alt + 5.2) * 1.15)) 으로 자연스럽게 감쇠합니다(−10° ≈ 1.0, −5.2° = 0.5, −1.9° ≈ 0.02).
     const sunsetFade = 1 / (1 + Math.exp((vst.lastTrueSunAlt + 5.2) * 1.15));
-    const nightExpBase = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(adaptCd, 0.0022));
+    const nightExpBase = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(adaptCd, ADAPT_NATURAL_CD));
     const curExpBase = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, p));
     const terrainIrrScale = ((nightExpBase / MOON_FULL) * sunsetFade) / curExpBase;
     const scaleC = CD_TO_RENDER * terrainIrrScale;
@@ -536,7 +532,7 @@ export function runVolStage2(c: VolC2) {
     // 해 -10° -> -17° 구간에서 로그 공간(EV 균등)으로 깊은 밤 노출에 부드럽게 수렴
     const nbRaw = Math.max(0, Math.min(1, (-10 - vst.lastTrueSunAlt) / 7));
     const nb = nbRaw * nbRaw * (3 - 2 * nbRaw);
-    const nightExp = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, 0.0022));
+    const nightExp = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, ADAPT_NATURAL_CD));
     return Math.exp(Math.log(Math.max(base, 1e-4)) * (1 - nb) + Math.log(Math.max(nightExp, 1e-4)) * nb);
   };
   // 노출 방식: 'metered' = 표 노출 × 화면 평균 휘도 측광 보정(시뮬레이션 기본), 'table' = 표만(옛 방식), 'manual' = 고정값(샌드박스: 사용자가 정함).

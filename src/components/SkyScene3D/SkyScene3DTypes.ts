@@ -168,6 +168,8 @@ export interface SkyScene3DHandle {
   getEyeState?: () => EyeState;
   getBuildingProgress?: () => LoadProgress;
   loadFarBuildings?: (opts?: { onProgress?: (p: { tilesDone: number; tilesTotal: number; bytes: number }) => void }) => Promise<FarBuildingsResult | null>;
+  /** 최소 줌에서 우주/상공 모드로 부드럽게 상승 진입 */
+  enterSpace?: () => void;
 }
 
 /** 망원/초광각 배율 범위 — 지상 시야각 30~120° 를 이 값으로 나눕니다(최소 0.5× 초광각 ~ 최대 20× 망원). */

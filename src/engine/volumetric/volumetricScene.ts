@@ -29,6 +29,7 @@ import { isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
 import { cancelNativeBake } from '../../../modules/native-bake';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import { BILLOW_DEFAULT, setBillowUniforms, type BillowParams } from './cloudBillow';
+import { setCloudsCamMotion } from './cloudTemporalPatch';
 import { checkTsunSamplerBudget, TSUN_OPTIONS_OFF, validateTsunAtlas, validateTsunOptions } from './cloudTsun';
 import { perfMark } from '../../utils/perf/appPerf';
 export * from './volumetricSceneCore';
@@ -246,11 +247,11 @@ export async function createVolumetricScene(
       if (vst.lastInput && reapply) setScene(vst.lastInput);
     },
     setCloudAccumActive: on => {
-      if (vst.accumActive === on) return;
-      vst.accumActive = on;
+      if (vst.accumActive === on) return; vst.accumActive = on;
       const rmU = (clouds.cloudsPass.resolveMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
       if (rmU.cloudAccum) rmU.cloudAccum.value = on ? Math.max(0.02, Math.min(1, opt.cloudAccum)) : 1;
     },
+    setCamMotion: m => setCloudsCamMotion(clouds, m),
     setExposureMode: (mode, ev = 0) => {
       const man = MANUAL_EXPOSURE_BASE * Math.pow(2, Math.max(-8, Math.min(14, Number.isFinite(ev) ? ev : 0)));
       if (mode === vst.exposureMode && Math.abs(man - vst.manualExposure) < 1e-6) return;

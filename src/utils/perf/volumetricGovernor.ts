@@ -52,6 +52,33 @@ export interface ResolutionGovernor {
   reportRenderMs(renderMs: number): GpuGuardResult;
   /** 최대 배율을 바꿉니다(설정). 지금 배율이 넘으면 곧바로 내려 새 배율을 돌려줍니다. */
   setMax(maxScale: number): number | null;
+  /** 최소 배율을 바꿉니다(맑은 날 GPU 여유 시 하한 상향). 지금 배율이 하한보다 낮고 가드 정상일 때 올려 돌려줍니다. */
+  setMin(minScale: number): number | null;
+}
+
+/** 맑은 날(운량 < 0.35) GPU 여유 구간에서 거버너 최소 해상도 하한을 0.25 → 0.35 로 상향합니다. */
+export function clearSkyMinScale(cloudCover: number, guardLevel: GpuGuardLevel): number {
+  if (guardLevel > 0) return DEFAULT_GOVERNOR.minScale;
+  return cloudCover < 0.35 ? 0.35 : DEFAULT_GOVERNOR.minScale;
+}
+
+/** 정착·다듬기 중 GPU 여유가 충분한 맑은/약간 흐린 날에 구름·그림자 해상도를 한 단계(0.5→0.75, 0.35→0.5) 승격합니다. */
+export function settlePromoteScale(opts: {
+  baseScale: number;
+  userMaxRes: number;
+  cloudCover: number;
+  emaRenderMs: number;
+  guardLevel: GpuGuardLevel;
+}): number {
+  const { baseScale, userMaxRes, cloudCover, emaRenderMs, guardLevel } = opts;
+  if (guardLevel > 0 || !(emaRenderMs > 0) || emaRenderMs >= 26) return baseScale;
+  if (baseScale >= 0.5 && cloudCover < 0.45 && emaRenderMs < 24) {
+    return Math.min(Math.max(userMaxRes, 0.75), 0.75);
+  }
+  if (baseScale >= 0.35 && baseScale < 0.5 && cloudCover < 0.35 && emaRenderMs < 22) {
+    return Math.min(Math.max(userMaxRes, 0.5), 0.5);
+  }
+  return baseScale;
 }
 
 export function createResolutionGovernor(cfg: Partial<GovernorConfig> = {}): ResolutionGovernor {
@@ -119,6 +146,17 @@ export function createResolutionGovernor(cfg: Partial<GovernorConfig> = {}): Res
       steps = allowed();
       if (steps.length === 0) steps = [maxScale];
       // 지금 배율이 새 범위 안이면 그 자리, 아니면 가장 가까운 허용 값
+      const j = steps.findIndex(s => s <= before + 1e-6);
+      idx = j < 0 ? steps.length - 1 : j;
+      return steps[idx] !== before ? steps[idx] : null;
+    },
+    setMin(minScale: number) {
+      const clamped = Math.min(c.maxScale, Math.max(0.25, minScale));
+      if (Math.abs(clamped - c.minScale) < 1e-6) return null;
+      const before = steps[idx];
+      c.minScale = clamped;
+      steps = allowed();
+      if (steps.length === 0) steps = [c.maxScale];
       const j = steps.findIndex(s => s <= before + 1e-6);
       idx = j < 0 ? steps.length - 1 : j;
       return steps[idx] !== before ? steps[idx] : null;

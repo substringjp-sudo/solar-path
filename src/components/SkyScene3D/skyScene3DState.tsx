@@ -667,7 +667,7 @@ export function useSky3D0(c: C0) {
       overlayFrameRef.current = requestAnimationFrame(() => {
         overlayFrameRef.current = null;
         const pp = zoomProgressRef.current;
-        if (pp <= P_MAP_MOUNT) return;
+        if (pp < P_FADE_START - 0.04) return;
         const cc = mapCenterRef.current;
         const vs = viewSizeRef.current;
         const d = lonDeltaForProgress(pp, homeRef.current.latitude, vs.w / vs.h);
@@ -686,7 +686,7 @@ export function useSky3D0(c: C0) {
       setAltitudeMState(altitudeForProgress(p, homeRef.current.latitude, aspect));
       recordAscentState(p);
     }
-    requestRender(2);
+    if (glVisibleForProgress(p)) requestRender(2);
     recordAscent('cost', p, performance.now() - traceT0);
   }, [requestRender]);
 

@@ -20,12 +20,12 @@ import { P_FOV_END } from '../../utils/navigation/zoomContinuum';
 import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared';
+import { createVolMotionState, recordVolRenderMs, syncVolMotionAndAscent } from './skyScene3DVolMotion';
 import type { GK3 } from './skyScene3DGlVolPrep';
 
 export function glStage3(k: GK3) {
   const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
-
-
+  const volMotionState = createVolMotionState();
     const stepVolumetricScene = (
       now: number,
       composerNow: SceneComposerHandle,
@@ -147,7 +147,7 @@ export function glStage3(k: GK3) {
         const nowPerf = performance.now();
         const isSlidingNow = !!isSlidingRef.current;
         const isTrackingActive = nowPerf < trackingActiveUntilRef.current;
-        const isInteractingNow = isSlidingNow || isTrackingActive || eyeMovingRef.current || useCelestialStore.getState().isGestureBlocked || settleFrameRef.current !== null || divingAnimFrameRef.current !== null;
+        const isInteractingNow = isSlidingNow || isTrackingActive || eyeMovingRef.current || useCelestialStore.getState().isGestureBlocked || settleFrameRef.current !== null || divingAnimFrameRef.current !== null || (!rv && zoomProgressRef.current > P_FOV_END);
         isInteractingOut = isInteractingNow;
         const altQuant = altitudeM > 50
           ? Math.round(altitudeM / Math.max(10, altitudeM * (isInteractingNow ? 0.06 : 0.02)))
@@ -411,16 +411,15 @@ export function glStage3(k: GK3) {
               : (skySettingsRef.current.volumetricExposureMode ?? 'metered'),
             skySettingsRef.current.sandboxExposureEv ?? 0,
           );
-          // 성능 로그: 이번 볼륨 렌더에서 셰이더가 새로 컴파일됐는지 · 텍스처(렌더 타깃)가 다시 할당됐는지(드래그 시작 때 volTex 300 ms 급 정체, 2026-12-01).
-          // three 는 새 프로그램을 만들면 옛것을 버려 개수는 같을 수 있음 → 프로그램 id 최댓값(새로 만들 때마다 증가)으로 셈.
+          syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: volSettleRef.current === 0 && !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov });
           const rInfo = rendererRef.current?.info as { programs?: { id: number }[]; memory?: { textures: number } } | undefined;
           const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
           const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
           const tVolTex0 = performance.now();
-          const cachedVolTex = longExpSkipVolRef.current ? vol.getLastOutputTexture?.() ?? null : null;
+          const cachedVolTex = (longExpSkipVolRef.current || (k.gst.precipitationField?.isActive() && framesToRenderRef.current === 0 && !isInteractingNow && !isSlidingNow && volSettleRef.current === 0 && volRefineRef.current === 0 && !volPendingRef.current && !syncDecision.shouldCallSetDate)) ? vol.getLastOutputTexture?.() ?? null : null;
           volTex = cachedVolTex ?? vol.renderToTexture(dtSec);
           volRenderMs = performance.now() - tVolTex0;
-          const dP = rInfo ? maxProgId() - progs0 : 0;
+          const dP = rInfo ? maxProgId() - progs0 : 0; recordVolRenderMs(volMotionState, volRenderMs, dP !== 0);
           const dT = rInfo ? (rInfo.memory?.textures ?? 0) - texs0 : 0;
           if (dP !== 0) markCameraEvent('volCompile', String(dP));
           if (volRenderMs >= 300 || dP !== 0) perfMark('볼륨렌더', { ms: Math.round(volRenderMs), 새셰이더: dP, 새텍스처: dT, 프로그램수: rInfo?.programs?.length ?? -1, 해상도: volGovRef.current?.scale });

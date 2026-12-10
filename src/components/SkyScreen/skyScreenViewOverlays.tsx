@@ -19,12 +19,14 @@ import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { MoveStick } from './SandboxDials';
 import { ObjectInfoPanel } from './ObjectInfoPanel';
 import { snapBuildingTarget } from '../../utils/terrain/demPick';
+import { TELE_MIN } from '../SkyScene3D/SkyScene3DTypes';
 import { overlayStyles } from './SkyScreen.styles';
 import { ALIGN_VIEW_OFFSET_Y } from './skyScreenShared';
 import type { C9 } from './skyScreenSheet';
 
 export function SkyPickedAndHints({ k }: { k: C9 }) {
-  const { isCameraOverlayActive, expertMode, ascended, picked, pickedDetailOpen, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen } = k;
+  const { isCameraOverlayActive, expertMode, ascended, picked, pickedDetailOpen, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen, teleX } = k;
+  const atMinZoom = teleX <= TELE_MIN + 0.02;
   return (
     <>
           {/* 고른 대상 상세 정보 (전문가 모드, 헤더 배지를 탭해 펼침) */}
@@ -72,8 +74,25 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
             onClose={() => setSceneSheetOpen(false)}
           />
 
+          {/* 최소 줌(0.5×) 도달 시 우주 전환 안내 + 원탭 진입 배지 */}
+          {!isCameraOverlayActive && !ascended && atMinZoom && (
+            <View testID="min-zoom-space-cue" style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
+              <GlassSurface style={overlayStyles.previewBanner}>
+                <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={1}>
+                  {L3(language, '최소 줌 (0.5×) · 더 축소하면 우주로 이동', 'Min zoom (0.5×) · Zoom out for space', '最小ズーム (0.5×) · さらに縮小で宇宙へ')}
+                </Text>
+                <GlassChip
+                  testID="min-zoom-enter-space"
+                  label={L3(language, '우주로', 'Space', '宇宙へ')}
+                  active
+                  onPress={() => sceneRef.current?.enterSpace?.()}
+                />
+              </GlassSurface>
+            </View>
+          )}
+
           {/* 맥락 기반 1회성 핵심 기능 발견 힌트 배너 (샌드박스 건물 피킹 · 해/달 걸기 · 우주 모드) */}
-          {!isCameraOverlayActive && !ascended && !picked && !weatherError && !isWeatherLoading && (
+          {!isCameraOverlayActive && !ascended && !atMinZoom && !picked && !weatherError && !isWeatherLoading && (
             expertMode && !seenHints?.sandboxPick ? (
               <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
                 <GlassSurface style={overlayStyles.previewBanner}>

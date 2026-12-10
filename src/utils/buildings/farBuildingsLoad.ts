@@ -24,6 +24,7 @@ import {
 import type { HeightSampler } from '../terrain/demPick';
 import { buildHorizonProfile, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
+import { inferLowRiseHeightM, isUntaggedLowHeight } from './buildingHeightInfer';
 import { concatPickIndex } from './buildingPick';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
@@ -70,36 +71,31 @@ const tileKey = (t: TileCoord) => `${t.z}/${t.x}/${t.y}`;
 export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = false): FarBuildingCandidate[] {
   const out: FarBuildingCandidate[] = [];
   const ext = layer.extent;
+  const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
+  const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
+  const areaScale = (Math.abs(se.lon - nw.lon) * 111320 * Math.cos(((nw.lat + se.lat) * Math.PI) / 360) * Math.abs(nw.lat - se.lat) * 111320) / (ext * ext);
   for (const f of layer.features) {
     if (f.type !== 3) continue;
     if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
-    const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : 9;
-    const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH));
+    const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : undefined;
+    const bClass = typeof f.props.building === 'string' ? f.props.building : typeof f.props.class === 'string' ? f.props.class : undefined;
+    const needsInfer = isUntaggedLowHeight(rawH, bClass);
+    const baseH = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
     const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
-    const rShape = typeof f.props['roof:shape'] === 'string'
-      ? f.props['roof:shape']
-      : typeof f.props.roof_shape === 'string'
-        ? f.props.roof_shape
-        : undefined;
-    const rHeight = typeof f.props['roof:height'] === 'number'
-      ? String(f.props['roof:height'])
-      : typeof f.props['roof:height'] === 'string'
-        ? f.props['roof:height']
-        : typeof f.props.roof_height === 'number'
-          ? String(f.props.roof_height)
-          : undefined;
+    const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape'] : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
+    const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height']) : typeof f.props['roof:height'] === 'string' ? f.props['roof:height'] : typeof f.props.roof_height === 'number' ? String(f.props.roof_height) : undefined;
     for (const ring of extractOuterRings(f.rings)) {
-      if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
+      const rArea = Math.abs(ringSignedArea(ring));
+      if (ring.length < 3 || rArea < 1) continue;
       let sx = 0, sy = 0;
       for (const p of ring) { sx += p.x; sy += p.y; }
       const cx = sx / ring.length, cy = sy / ring.length;
-      // 타일 버퍼 영역에 걸친 중복 폴리곤은 중심이 속한 타일 1곳에서만 (가까운 건물 읽기와 같은 규칙)
       if (cx < 0 || cx >= ext || cy < 0 || cy >= ext) continue;
       const c = tilePointToLonLat(tc.x, tc.y, tc.z, cx, cy, ext);
+      const h = needsInfer ? inferLowRiseHeightM({ areaM2: rArea * areaScale, neighborDensity: 0.45, bClass, seed: ((cx * 0.013 + cy * 0.037) % 1 + 1) % 1 }) : baseH;
       out.push({
         lat: c.lat, lon: c.lon, heightM: h, minHeightM: minH,
         roofShape: rShape, roofHeight: rHeight,
-        // 불빛 점만 쓰는 읽기는 윤곽이 필요 없어, 꼭짓점마다 좌표 환산하는 비용(타일 수천 채 × 수십 점)을 아낍니다.
         ring: noRing ? [] : ring.map(p => tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext)),
       });
     }
