@@ -39,7 +39,8 @@ if (!chromium) { console.log('건너뜀 — playwright 가 없습니다(머리�
   const soft = process.env.GPU === 'swiftshader';
   const opts = { headless: true, args: soft ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : ['--ignore-gpu-blocklist', '--enable-webgl'] };
   if (!soft) opts.channel = 'chrome';
-  const b = await chromium.launch(opts);
+  const b = await chromium.launch(opts).catch(() => null);
+  if (!b) { console.log('건너뜀 — Google Chrome 을 열 수 없습니다.'); server.close(); process.exit(0); }
   const p = await b.newPage({ viewport: { width: 200, height: 160 } });
   const errs = [];
   p.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });

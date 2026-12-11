@@ -147,12 +147,31 @@ console.log('\n=== [2] glCallStats & staggeredShaderCompiler 단위 검증 ===')
 }
 
 async function runRealWebGL2Benchmark() {
-  const pwPath = '/tmp/pwtool/node_modules/playwright';
   const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  if (!fs.existsSync(pwPath) || !fs.existsSync(chromePath)) {
+  let pwMod = null;
+  for (const base of [root, process.env.PW_DIR, '/tmp/pw', '/tmp/pwtool'].filter(Boolean)) {
+    for (const name of ['playwright', 'playwright-core']) {
+      try { pwMod = require(require.resolve(name, { paths: [base] })); break; } catch { /* next */ }
+    }
+    if (pwMod) break;
+  }
+  if (!pwMod || !fs.existsSync(chromePath)) {
     console.log('\n[3] Playwright/Chrome 미설치 — WebGL2 실측 건너뜀');
     return;
   }
+  const { chromium } = pwMod;
+  const launchFresh = () => chromium.launch({
+    executablePath: chromePath,
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist', '--disable-gpu-shader-disk-cache'],
+  });
+  const probe = await launchFresh().catch(() => null);
+  if (!probe) {
+    console.log('\n[3] Google Chrome 실행 불가 — WebGL2 실측 건너뜀');
+    return;
+  }
+  await probe.close();
+
   console.log('\n=== [3] 실제 WebGL2 GPU(ANGLE/Metal) SceneComposer 11종 셰이더 링크 전후 실측 ===');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shader-stagger-bench-'));
   const entry = path.join(tmpDir, 'entry.ts');
@@ -189,13 +208,6 @@ async function runRealWebGL2Benchmark() {
     ],
     { cwd: root, stdio: 'inherit' },
   );
-
-  const { chromium } = require(pwPath);
-  const launchFresh = () => chromium.launch({
-    executablePath: chromePath,
-    headless: true,
-    args: ['--use-gl=angle', '--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist', '--disable-gpu-shader-disk-cache'],
-  });
 
   async function measureIsolated(modeName) {
     const browser = await launchFresh();

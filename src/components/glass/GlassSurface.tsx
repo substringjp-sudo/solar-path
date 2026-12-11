@@ -6,9 +6,9 @@
  *    단일 View 의 반투명 글래스 매트(`ink.flatGlassBg`)와 미세한 테두리·상단 하이라이트만 그려
  *    오버드로우 없이 60fps 반응성을 유지합니다.
  * 2. 큰 패널/시트(`blurred={true}`): 펼쳐지는 하단 시트, 팝오버, 모달 컨테이너에
- *    `expo-blur`(iOS 네이티브 블러 + Android `dimezisBlurView`)와 프로스트 틴트, 상단 스펙큘러 하이라이트를 적용합니다.
- *    드래그 중(`blurPaused={true}`)이거나 저사양 모드(`graphicsQuality === 'low'`)에서는
- *    레이아웃 변화 없이 반투명 매트 폴백(`ink.frostFallbackBg`)으로 자동 전환해 프레임 드롭을 방지합니다.
+ *    iOS에서는 네이티브 `expo-blur` + 프로스트 틴트, Android에서는 `GLView(TextureView)` 위에서
+ *    `dimezisBlurView`가 불투명하게 막히는 문제를 피해 반투명 글래스 매트(`ink.frostFallbackBg`) +
+ *    상단 스펙큘러 하이라이트를 적용합니다.
  * 3. 웹 하네스(`Platform.OS === 'web'`)에서는 기존 CSS `backdrop-filter`와 픽셀 검증 호환을 그대로 유지합니다.
  */
 import React from 'react';
@@ -19,7 +19,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { useGlassInk } from './useGlassTone';
 
 let BlurViewImpl: React.ComponentType<any> | null = null;
-if (Platform.OS !== 'web') {
+if (Platform.OS === 'ios') {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     BlurViewImpl = require('expo-blur').BlurView ?? null;
@@ -29,11 +29,7 @@ if (Platform.OS !== 'web') {
 }
 
 const TINT = `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha})`;
-// Android dimezisBlurView는 overlay 알파가 intensity에 비례하고 실제 블러 반경은 intensity / blurReductionFactor(최대 25)입니다.
-// intensity를 낮추고 blurReductionFactor를 줄이면 탁한 덧칠 없이 최대치에 가까운 부드러운 블러와 높은 투명도를 동시에 얻을 수 있습니다.
-const DEFAULT_BLUR_INTENSITY = Platform.OS === 'ios' ? 68 : 26;
-const ANDROID_MAX_BLUR_RADIUS = 24;
-const ANDROID_MIN_BLUR_REDUCTION = 1.08;
+const DEFAULT_BLUR_INTENSITY = 68;
 
 interface Props {
   style?: StyleProp<ViewStyle>;
@@ -77,10 +73,16 @@ export const GlassSurface: React.FC<Props> = React.memo(({
     );
   }
 
-  // 큰 패널/시트/헤더/모달: 하드웨어 프로스트 블러 + 가벼운 틴트 (드래그 중 · 저사양 시 반투명 매트 폴백)
+  // 큰 패널/시트/헤더/모달:
+  // - iOS: UIVisualEffectView가 Metal/GLView 위에서도 실제 배경 블러를 합성하므로 네이티브 BlurView 사용.
+  // - Android: expo-blur(dimezisBlurView)는 View.draw(canvas) 기반이라 OpenGL ES TextureView(GLView)의
+  //   픽셀을 캡처하지 못하고 불투명한 decorView.background만 블러해 패널이 불투명하게 막혀 버립니다.
+  //   따라서 Android에서는 dimezisBlurView를 올리지 않고 반투명 글래스 매트(frostFallbackBg) +
+  //   상단 스펙큘러 하이라이트로 크기 변경/고정 상태 모두 일관된 반투명 유리를 유지합니다.
   if (blurred) {
-    const useLiveBlur = Boolean(BlurViewImpl) && graphicsQuality !== 'low' && !blurPaused;
+    const useLiveBlur = Platform.OS === 'ios' && Boolean(BlurViewImpl) && graphicsQuality !== 'low' && !blurPaused;
     const intensity = blurIntensity ?? DEFAULT_BLUR_INTENSITY;
+    const topSheen = ink.scheme === 'light' ? 'rgba(255, 255, 255, 0.42)' : GLASS.highlight;
     return (
       <View
         testID={testID}
@@ -96,14 +98,13 @@ export const GlassSurface: React.FC<Props> = React.memo(({
             pointerEvents="none"
             tint={ink.scheme === 'light' ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark'}
             intensity={intensity}
-            experimentalBlurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
-            blurReductionFactor={Platform.OS === 'android' ? Math.max(ANDROID_MIN_BLUR_REDUCTION, intensity / ANDROID_MAX_BLUR_RADIUS) : undefined}
             style={StyleSheet.absoluteFill}
           />
         ) : null}
         {useLiveBlur ? (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.frostTintBg }]} />
         ) : null}
+        <View pointerEvents="none" style={[styles.topSheen, { backgroundColor: topSheen }]} />
         {active ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: TINT }]} /> : null}
         {children}
       </View>
@@ -139,6 +140,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: TOUCH / 2,
     borderWidth: 0,
+  },
+  topSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: StyleSheet.hairlineWidth,
   },
 });
 

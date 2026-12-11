@@ -92,7 +92,7 @@ export function glStage3(k: GK3) {
             sunMarch: effBillow ? [6, 90, 1.75] : [4, 280, 2.0],
             clampInscatter: volSet.volumetricClampInscatter ?? true,
             irradianceLogMu: volSet.volumetricIrradianceLogMu ?? true,
-            cloudAccum: ((volSet.volumetricRefine ?? true) && !isLowSpec) ? 0.25 : 1,
+            cloudAccum: ((volSet.volumetricRefine ?? true) && !isLowSpec) ? 0.32 : 1,
             // 얼음 셰이더는 항상 처음부터 싣습니다(+0.6% 글자). 나중에 얼음 층이 나타나 셰이더가 바뀌면 기기에서 4초대 재컴파일 멈춤이 생김(2026-12-05 실측).
             keepIceShaderLoaded: true,
             cloudDebugView: volSet.volumetricCloudDebug ?? 0,
@@ -167,7 +167,7 @@ export function glStage3(k: GK3) {
             lastInteractionEndPerfRef.current = performance.now();
             sceneDirtyRef.current = true;
             if (!volPendingRef.current && !volKeyChanged) {
-              volSettleRef.current = Math.max(volSettleRef.current, 12);
+              volSettleRef.current = Math.max(volSettleRef.current, 4);
             }
           }
         }
@@ -389,7 +389,7 @@ export function glStage3(k: GK3) {
             vol.setEyeOffset?.(farFromOrigin ? 0 : rawEyeOff.northM, farFromOrigin ? 0 : rawEyeOff.eastM);
             vol.setView(effectiveAz, effectiveElev, camera.fov, altitudeM, volRollDeg, volOffY);
             volViewRef.current = viewKey;
-            if (overrideSceneTimeMsRef.current === null && !volPendingRef.current) volSettleRef.current = Math.max(volSettleRef.current, 12);
+            if (overrideSceneTimeMsRef.current === null && !volPendingRef.current) volSettleRef.current = Math.max(volSettleRef.current, 4);
           }
           const accumWant = volRefineRef.current > 0 && volSettleRef.current === 0 && !isInteractingNow && !isSlidingNow && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0;
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }

@@ -185,7 +185,7 @@ export function patchAerialAtmosphereEffect(
       GROUND_GRAIN_GLSL,
       TERRAIN_DIST_GLSL, SUN_RIDGE_DECODE_GLSL,
       // 구름 아래 공기 그늘 길이(km): 지형·지평선 시선만 — 지형까지(앱 지형 거리 텍스처) 또는 100 km 상한 × 그늘 비율.
-      'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float cloudSkyT;',
+      'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float farSoftShadow;', 'uniform float cloudSkyT;',
       'uniform float hazeOn;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
       // 구면 지수 연무층(경계층 H=1.5km 72% + 하부 대류권 H=3.2km 28%, 굴절 유효 반지름 Re=7320km)의 태양 입사 경로 Chapman 투과율
       'vec3 volSunHazeT(float hKm, float sinA, vec2 hp) {',
@@ -667,7 +667,7 @@ export function patchAerialAtmosphereEffect(
       '            vec3 tRefl;',
       '            vec3 refl = GetSkyRadiance(vtP, reflDir, 0.0, sunDirection, tRefl);',
       '            float seaSunBlock = clamp(1.0 - vtCloudEffT, 0.0, 1.0);',
-      '            float reflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtL2.a, max(cloudAirShade, farAirShade)), 0.0, 1.0);',
+      '            float reflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtL2.a, max(cloudAirShade, farAirShade)), 0.0, 1.0);',
       '            float seaOvercast = reflCloudA;',
       '            if (seaSunBlock > 0.01) {',
       '              vec3 sunHor = sunDirection - vtUp * dot(sunDirection, vtUp);',
@@ -751,7 +751,7 @@ export function patchAerialAtmosphereEffect(
       '              vec3 wReflDir = volWaterRippleReflDir(vtP, vtUp, rayDirection, 0.014, vtKm);',
       '              vec3 wT;',
       '              vec3 wRefl = GetSkyRadiance(vtP, wReflDir, 0.0, sunDirection, wT);',
-      '              float wReflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtL2.a, cloudAirShade), 0.0, 1.0);',
+      '              float wReflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtL2.a, cloudAirShade), 0.0, 1.0);',
       '              if (wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {',
       '                float zCamW = max(0.0, length(vCameraPosition) - 6360.0);',
       '                float zVtW = max(0.0, length(vtP) - 6360.0);',
@@ -1070,7 +1070,7 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('sunRidgeOn', new Uniform(0));
     fx.uniforms.set('cloudAirShade', new Uniform(0));
     fx.uniforms.set('cloudAirTopKm', new Uniform(2));
-    fx.uniforms.set('farAirShade', new Uniform(0));
+    fx.uniforms.set('farAirShade', new Uniform(0)); fx.uniforms.set('farSoftShadow', new Uniform(1));
     fx.uniforms.set('cloudAirBaseKm', new Uniform(50));
     fx.uniforms.set('cloudAirBaseRelKm', new Uniform(50));
     fx.uniforms.set('cityAir', new Uniform(new Vector3()));

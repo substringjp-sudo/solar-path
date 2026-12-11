@@ -20,10 +20,7 @@ import { TAB_ORDER, type AppTab } from './AppHeader';
 import { contentInsetTop } from '../utils/ui/headerLayout';
 import type { LearnEntry } from '../utils/learn/learnSections';
 import { springTo } from '../theme/motion';
-import { ModeStrip } from './glass/ModeStrip';
-import { modeList } from '../utils/ui/modeStrip';
-import { useThemeColors } from '../theme/useTheme';
-import { RING } from '../theme/glassTokens';
+import type { AppMode } from '../utils/ui/modeStrip';
 
 interface TabNavigatorProps {
   activeTab: AppTab;
@@ -64,7 +61,6 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
   isSuspended = false,
   isCameraOverlayActive = false,
 }) => {
-  const color = useThemeColors();
   const { width } = Dimensions.get('window');
 
   const activeIndex = TAB_ORDER.indexOf(activeTab);
@@ -149,14 +145,23 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
     })
   ).current;
 
-  const language = useCelestialStore(s => s.language);
-  const learnModes = useMemo(() => modeList(false), []);
+  const onCameraPressRef = useRef(onCameraPress);
+  onCameraPressRef.current = onCameraPress;
   const learnEl = useMemo(
     () => (
       <LearnScreen
         isActive={activeTab === 'learn' && !isSuspended}
         setCurrentTime={setCurrentTime}
         onOpenSky={() => setActiveTabRef.current('sky')}
+        onPickMode={(m: AppMode) => {
+          if (m === 'data') return;
+          if (m === 'simulation') { useCelestialStore.getState().setExpertMode(false); setActiveTabRef.current('sky'); return; }
+          if (m === 'sandbox') { useCelestialStore.getState().setExpertMode(true); setActiveTabRef.current('sky'); return; }
+          useCelestialStore.getState().setCameraScene(null);
+          useCelestialStore.getState().setCameraHandoff(null);
+          setActiveTabRef.current('sky');
+          onCameraPressRef.current?.();
+        }}
         entry={learnEntry}
       />
     ),
@@ -182,22 +187,6 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
           style={[styles.page, { width, backgroundColor: theme.bg, paddingTop: contentInsetTop('learn') }]}
         >
           {learnEl}
-          <View style={[styles.dataBottomBar, { backgroundColor: color.panel, borderTopWidth: RING.thin, borderTopColor: color.text }]}>
-            <ModeStrip
-              mode="data"
-              modes={learnModes}
-              language={language}
-              onPick={(m) => {
-                if (m === 'data') return;
-                if (m === 'simulation') { useCelestialStore.getState().setExpertMode(false); setActiveTabRef.current('sky'); return; }
-                if (m === 'sandbox') { useCelestialStore.getState().setExpertMode(true); setActiveTabRef.current('sky'); return; }
-                useCelestialStore.getState().setCameraScene(null);
-                useCelestialStore.getState().setCameraHandoff(null);
-                setActiveTabRef.current('sky');
-                onCameraPress?.();
-              }}
-            />
-          </View>
         </View>
         <View
           collapsable={false}
@@ -236,13 +225,5 @@ const styles = StyleSheet.create({
   page: {
     height: '100%',
     flexShrink: 0,
-  },
-  dataBottomBar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingTop: 6,
-    paddingBottom: 6,
   },
 });

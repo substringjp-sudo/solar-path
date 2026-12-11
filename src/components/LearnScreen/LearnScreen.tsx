@@ -6,7 +6,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RING } from '../../theme/glassTokens';
-import { InteractionManager, Platform, View, Text, ScrollView, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { InteractionManager, Platform, View, Text, ScrollView } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { Fold } from './Collapsible';
@@ -34,7 +34,7 @@ import { buildTimeBriefing, buildUpcomingTimeline } from '../../utils/learn/time
 import type { EventSide, ForecastEvent } from '../../utils/weather/sunForecast';
 import type { HorizonProfile } from '../../utils/terrain/horizon';
 import {
-  LEARN_SECTIONS, LEARN_TOPICS, defaultPick, pickedEvent, sameNoon,
+  LEARN_TOPICS, defaultPick, pickedEvent, sameNoon,
   type LearnEntry, type LearnPick, type LearnSection, type LearnTopic,
 } from '../../utils/learn/learnSections';
 import {
@@ -50,6 +50,8 @@ import { ForecastSection, dayLabel, showsScore } from './ForecastSection';
 import { DataSection } from './DataSection';
 import { WhySection } from './WhySection';
 import { ZoneHead } from './ZoneHead';
+import { DataBottomDock, useDataScrollState } from './DataScrollDial';
+import type { AppMode } from '../../utils/ui/modeStrip';
 
 interface LearnScreenProps {
   /** 탭이 보이는가 — 보일 때만 받고 셉니다. */
@@ -58,33 +60,15 @@ interface LearnScreenProps {
   setCurrentTime: (time: Date) => void;
   /** 01 하늘로 */
   onOpenSky: () => void;
+  /** 하단 네비게이터(ModeStrip)에서 다른 모드를 골랐을 때 */
+  onPickMode?: (mode: AppMode) => void;
   /** 다른 화면에서 들어온 길(구역 · 주제 · 날). 들어올 때마다 `nonce` 가 달라집니다. */
   entry?: LearnEntry | null;
 }
 
 type SceneState = NonNullable<NonNullable<ReturnType<SkyScene3DHandle['getRenderState']>>['scene']>;
 
-const sectionName = (s: LearnSection, language: Language) => {
-  switch (s) {
-    case 'today': return L3(language, '지금', 'Now', '今');
-    case 'forecast': return L3(language, '16일', '16d', '16日');
-    case 'why': return L3(language, '원리', 'Why', '仕組み');
-    case 'data': return L3(language, '근거', 'Data', '根拠');
-    default: return L3(language, '낮·밤', 'Day/Night', '昼夜');
-  }
-};
-
-const sectionSub = (s: LearnSection, language: Language) => {
-  switch (s) {
-    case 'today': return L3(language, '눈앞 하늘', 'Right now', '目の前の空');
-    case 'forecast': return L3(language, '길게', 'Outlook', '長期予報');
-    case 'why': return L3(language, '이유', 'Formula', '理由');
-    case 'data': return L3(language, '원본 수치', 'Raw data', '元データ');
-    default: return L3(language, '경계선', 'Terminator', '境界');
-  }
-};
-
-export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTime, onOpenSky, entry = null }) => {
+export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTime, onOpenSky, onPickMode, entry = null }) => {
   const color = useThemeColors();
   const styles = useStyles();
   const language = useCelestialStore(s => s.language);
@@ -372,21 +356,10 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry?.nonce]);
 
-  const scrollRef = useRef<ScrollView>(null);
-  const offsets = useRef<Partial<Record<LearnSection, number>>>({});
-  const [activeSection, setActiveSection] = useState<LearnSection>('today');
-  const scrollTo = useCallback((s: LearnSection) => {
-    const y = offsets.current[s];
-    if (y != null) scrollRef.current?.scrollTo({ y: Math.max(0, y - 8), animated: true });
-    setActiveSection(s);
-  }, []);
-  const onLayoutOf = (s: LearnSection) => (e: LayoutChangeEvent) => { offsets.current[s] = e.nativeEvent.layout.y; };
-  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = e.nativeEvent.contentOffset.y + 24;
-    let cur: LearnSection = 'today';
-    for (const s of LEARN_SECTIONS) if ((offsets.current[s] ?? Infinity) <= y) cur = s;
-    setActiveSection(prev => (prev === cur ? prev : cur));
-  };
+  const {
+    scrollRef, activeSection, scrollY, dockH, setDockH, setContentH, setViewportH,
+    scrollRatio, sectionRatios, scrollTo, handleScrubRatio, onLayoutOf, onScroll, scrollToTop,
+  } = useDataScrollState();
 
   // 원리 구역은 "원본 나열" 단계라 접어 둡니다. 다른 화면에서 주제를 짚어 들어오거나 원리 구역으로 오면 저절로 펼칩니다(docs/wiki/ui-guide.md).
   const [whyOpen, setWhyOpen] = useState(false);
@@ -420,47 +393,18 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
   const inspectedTimeLabel = fmtTime(inspectedTimeMs);
   const skyTimeLabel = `${dayLabel(currentTimeMs, tz, language)} ${fmtTime(currentTimeMs)}`;
   const hasLocation = lat != null && lon != null;
-
-  const legendTone = (s: LearnSection) => {
-    switch (s) {
-      case 'today': return { fg: color.accent, dashed: false };
-      case 'forecast': return { fg: color.moon, dashed: true };
-      case 'why': return { fg: color.success, dashed: false };
-      default: return { fg: color.textDim, dashed: true };
-    }
-  };
-
   const fetchedClock = fetchedAt != null ? fmtTime(fetchedAt) : null;
 
   return (
     <View style={styles.root}>
-      {/* 상단 4색 바로가기 스트립 (verify-calc-steps 가로 ScrollView 규칙 유지) */}
-      <View style={styles.chipBar}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          {LEARN_SECTIONS.map(s => {
-            const on = activeSection === s;
-            const { fg, dashed } = legendTone(s);
-            return (
-              <PressScale
-                key={s}
-                style={[
-                  styles.legendCard,
-                  { borderColor: on ? fg : color.borderStrong, borderStyle: dashed ? 'dashed' : 'solid' },
-                  on && { backgroundColor: color.fill },
-                ]}
-                onPress={() => scrollTo(s)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-              >
-                <Text style={[styles.legendTitle, { color: fg }]}>{sectionName(s, language)}</Text>
-                <Text style={styles.legendSub} numberOfLines={1}>{sectionSub(s, language)}</Text>
-              </PressScale>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} onScroll={onScroll} scrollEventThrottle={64}>
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={[styles.scroll, { paddingBottom: dockH + space.lg }]}
+        onLayout={(e) => setViewportH(Math.max(1, e.nativeEvent.layout.height))}
+        onContentSizeChange={(_w, h) => setContentH(Math.max(1, h))}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+      >
         {/* 제목줄 + clockbar */}
         <View style={styles.head}>
           <Text style={styles.pageTitle} accessibilityRole="header">{L3(language, '데이터', 'Data', 'データ')}</Text>
@@ -602,27 +546,30 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
           <Text style={[styles.sandboxText, { color: color.accent }]}>{L3(language, '샌드박스에서 바꿔 보기', 'Try it in the sandbox', 'サンドボックスで変えてみる')}</Text>
         </PressScale>
       </ScrollView>
+
+      <DataBottomDock
+        language={language}
+        activeSection={activeSection}
+        scrollRatio={scrollRatio}
+        sectionRatios={sectionRatios}
+        scrollY={scrollY}
+        refreshing={load.kind === 'loading'}
+        onSelectSection={scrollTo}
+        onScrubRatio={handleScrubRatio}
+        onScrollTop={scrollToTop}
+        onRefresh={() => get(true)}
+        onGoSimulation={() => { setExpertMode(false); openSky(); }}
+        onGoSandbox={openSandbox}
+        onPickMode={onPickMode}
+        onDockHeight={setDockH}
+      />
     </View>
   );
 };
 
 const useStyles = makeStyles((color) => ({
   root: { flex: 1, backgroundColor: color.bg },
-  chipBar: { borderBottomWidth: 1, borderBottomColor: color.border, backgroundColor: color.bg },
-  chips: { paddingHorizontal: space.md, paddingVertical: space.xs + 2, gap: 6 },
-  legendCard: {
-    minWidth: 74,
-    borderRadius: 10,
-    borderWidth: 1,
-    backgroundColor: color.panel,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    gap: 1,
-  },
-  legendTitle: { fontSize: 12, fontWeight: '700' },
-  legendSub: { fontSize: 10.5, color: color.textDim },
-
-  scroll: { paddingHorizontal: space.md, paddingTop: space.md, paddingBottom: space.xl * 3 + 20, gap: space.lg },
+  scroll: { paddingHorizontal: space.md, paddingTop: space.md, gap: space.lg },
   head: { gap: space.xs },
   pageTitle: { ...type.title, fontSize: 20, color: color.text },
   sub: { ...type.body, color: color.textDim },

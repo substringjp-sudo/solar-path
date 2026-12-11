@@ -187,7 +187,7 @@ export function runVolStage3(c: VolC3) {
         vst.activeBillowOn = !!bFirst && bLanes.some(x => x > 0);
         for (const m of genusMats) setBillowUniforms(m, bFirst, bLanes);
         syncBillowInteractionUniform();
-        applyFarSun(p, sunAltDeg);
+        if (vst.isInteracting) vst.farSunDirtyWhileInteracting = true; else applyFarSun(p, sunAltDeg);
       }
       // §156 거시 운량 격자 — 띠마다 고리 표본 → 격자(Barnes [+ 잡음]) → 텍스처, 타일 바이트 히스토그램 → 레인별 문턱 표.
       const getCachedMacroTable = (t: DataTexture, S: number, ch: number) => {
@@ -436,7 +436,7 @@ export function runVolStage3(c: VolC3) {
     clouds.sunDirection.copy(sun);
     vst.lastSunAltForLight = sunAltDeg;
     applySunLight();
-    if (opt.farSun && vst.lastInput) applyFarSun(vst.lastInput, sunAltDeg);
+    if (opt.farSun && vst.lastInput) { if (vst.isInteracting) vst.farSunDirtyWhileInteracting = true; else applyFarSun(vst.lastInput, sunAltDeg); }
     // §179 T_sun: 해 12° 건넘에 글자 넣기·빼기, 아치 무게 w(θ) 갱신(끄면 아무것도 안 함).
     if (opt.tsun === 1 || opt.tsunRef !== 0) applyTsun();
     // §130 C3 층별 바람 드리프트 — 두 재질 모두(빠뜨리면 해 > 12° 의 층 그림자가 시간이 가며 구름에서 떨어집니다).

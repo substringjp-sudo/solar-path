@@ -24,7 +24,7 @@ import { RING } from '../../theme/glassTokens';
 const SHUTTER_INNER_SIZE = 78 - 2 * (RING.stroke + RING.gap);
 import type { DockStage } from '../../utils/ui/dockStages';
 import type { AppMode } from '../../utils/ui/modeStrip';
-import { dateShort, dayOffset, shiftDays, type ScoreSample } from '../../utils/time/timeRuler';
+import { dateShort, shiftDays, type ScoreSample } from '../../utils/time/timeRuler';
 import type { Language } from '../../utils/ui/i18n';
 
 export interface BottomDockChip {
@@ -77,6 +77,8 @@ export interface BottomDockProps {
   expanded?: React.ReactNode | ((maxH: number) => React.ReactNode);
   midMaxH?: number;
   fitContent?: boolean;
+  /** true 면 손잡이와 펼침/접기 제스처를 숨겨 하단 네비게이터를 항상 고정합니다. */
+  hideHandle?: boolean;
   screenH?: number;
   onDockHeight?: (h: number) => void;
   onDraggingChange?: (dragging: boolean) => void;
@@ -87,8 +89,8 @@ export interface BottomDockProps {
   } | null;
   /** 1줄 칩 목록(모든 모드에서 1줄 유지) */
   chips: readonly BottomDockChip[];
-  /** 시간 자(모든 하늘/카메라 모드에서 동일한 모양으로 표시) */
-  ruler: BottomDockRulerProps;
+  /** 시간 자(모든 하늘/카메라 모드에서 동일한 모양으로 표시, customRuler 제공 시 생략 가능) */
+  ruler?: BottomDockRulerProps;
   /** 샌드박스 통합 다이얼 등 기본 TimeRuler 를 대체할 커스텀 슬라이더 */
   customRuler?: React.ReactNode;
   /** 셔터 줄 왼쪽 48×48 원형 유리 버튼 */
@@ -123,6 +125,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   expanded,
   midMaxH,
   fitContent = true,
+  hideHandle = false,
   screenH,
   onDockHeight,
   onDraggingChange,
@@ -232,16 +235,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     };
   }
 
-  const off = dayOffset(ruler.timeMs, ruler.nowMs, ruler.tz);
   const handleDayShift = (deltaDays: number) => {
+    if (!ruler) return;
     const nextMs = shiftDays(ruler.timeMs, deltaDays);
-    if (ruler.onDayShift) {
-      ruler.onDayShift(nextMs);
-    } else {
-      ruler.onDragStart?.();
-      ruler.onChange(nextMs);
-      ruler.onCommit?.(nextMs);
-    }
+    if (ruler.onDayShift) { ruler.onDayShift(nextMs); return; }
+    ruler.onDragStart?.(); ruler.onChange(nextMs); ruler.onCommit?.(nextMs);
   };
 
   return (
@@ -252,6 +250,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       expanded={expanded}
       midMaxH={midMaxH}
       fitContent={fitContent}
+      hideHandle={hideHandle}
       screenH={screenH}
       onFixedHeight={onDockHeight}
       onDraggingChange={onDraggingChange}
@@ -324,7 +323,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               </Animated.View>
             ) : null}
 
-            {customRuler ?? (
+            {customRuler ?? (ruler ? (
               <TimeRuler
                 timeMs={ruler.timeMs}
                 tz={ruler.tz}
@@ -339,17 +338,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 scoreSamples={ruler.scoreSamples}
                 dateText={dateShort(ruler.timeMs, ruler.tz, language)}
                 onDatePress={ruler.onDatePress}
-                onDayShift={(n) => {
-                  void off;
-                  handleDayShift(n);
-                }}
+                onDayShift={handleDayShift}
                 onDayDragStart={ruler.onDayDragStart}
                 onDayPreview={ruler.onDayPreview}
                 onDayCommit={ruler.onDayCommit}
                 showNow={ruler.showNow}
                 onNow={ruler.onNow}
               />
-            )}
+            ) : null)}
 
             <Animated.View
               pointerEvents={collapseCtx.collapsed ? 'none' : 'auto'}

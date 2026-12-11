@@ -1,11 +1,11 @@
 /**
  * LayerControlModal.tsx
  *
- * 3D 시뮬레이션 뷰의 천체 · 대기 · 도시 · 안내 레이어를 카테고리별 타일 그리드로
- * 한눈에 ON/OFF 하고, 별 밝기와 먼 건물(1~30 km) 로딩을 조절하는 프로스트 글래스 시트.
+ * 3D 시뮬레이션 뷰의 천체 · 대기 · 도시 · 안내 레이어를 다이얼 탭 스타일의 ON/OFF 타일로
+ * 제어하고, 별(별 밝기) · 주변 건물(먼 건물 불러오기)은 활성화된 상자 안에서 확장 조절하는 시트.
  */
-import React from 'react';
-import { StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Easing, Pressable, StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
 import type { LayerState, SkySettings } from '../../engine/scene/skySettingsTypes';
 import type { FarStatus } from '../SkyScreen/SandboxPanel';
 import { SheetHeader, SectionLabel } from '../ui/SettingsKit';
@@ -15,6 +15,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
 import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, Info, type LucideIcon } from '../ui/icons';
 import { dataColor as DARK_DATA, radius, mono, tint } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';
 import { OVERLAY_THEME, makeStyles, useThemeColors } from '../../theme/useTheme';
 
@@ -34,67 +35,153 @@ interface LayerTileDef {
   label: string;
   Icon: LucideIcon;
   tone: string;
+  fullWidth?: boolean;
+}
+
+interface ToneInk {
+  text: string;
+  subText: string;
+  watermark: string;
+  divider: string;
+  innerBg: string;
+  btnBg: string;
+  btnText: string;
+  sliderFill: string;
+  sliderKnob: string;
 }
 
 const fmtMB = (b: number) => `${(b / 1048576).toFixed(b >= 10485760 ? 0 : 1)} MB`;
 const BRIGHT_MIN = 0.2;
 const BRIGHT_MAX = 2.0;
 
+/** 배경색(hex)의 밝기에 맞춰 글자·워터마크·내부 컨트롤 대비색을 결정합니다. */
+function toneContrast(hex: string): ToneInk {
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (lum > 0.42) {
+    return {
+      text: '#0B1220',
+      subText: 'rgba(11, 18, 32, 0.72)',
+      watermark: lum > 0.72 ? 'rgba(11, 18, 32, 0.14)' : 'rgba(255, 255, 255, 0.34)',
+      divider: 'rgba(11, 18, 32, 0.14)',
+      innerBg: 'rgba(11, 18, 32, 0.10)',
+      btnBg: '#0B1220',
+      btnText: '#F8FAFC',
+      sliderFill: '#0B1220',
+      sliderKnob: '#0B1220',
+    };
+  }
+  return {
+    text: '#F8FAFC',
+    subText: 'rgba(248, 250, 252, 0.78)',
+    watermark: 'rgba(255, 255, 255, 0.26)',
+    divider: 'rgba(255, 255, 255, 0.20)',
+    innerBg: 'rgba(0, 0, 0, 0.18)',
+    btnBg: '#F8FAFC',
+    btnText: '#0B1220',
+    sliderFill: '#F8FAFC',
+    sliderKnob: '#F8FAFC',
+  };
+}
+
 const LayerTile: React.FC<{
   item: LayerTileDef;
   active: boolean;
   onToggle: () => void;
   onInfo?: () => void;
-}> = ({ item, active, onToggle, onInfo }) => {
+  children?: React.ReactNode;
+}> = ({ item, active, onToggle, onInfo, children }) => {
   const DARK = useThemeColors();
   const styles = useStyles();
   const Icon = item.Icon;
+  const toneInk = toneContrast(item.tone);
+
+  const sel = useRef(new Animated.Value(active ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(sel, {
+      toValue: active ? 1 : 0,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [active, sel]);
+
+  const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
+  const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  const markScale = sel.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] });
+  const markX = sel.interpolate({ inputRange: [0, 1], outputRange: [18, 0] });
+
   return (
-    <PressScale
-      testID={`layer-tile-${item.key}`}
-      onPress={onToggle}
-      accessibilityRole="switch"
-      accessibilityState={{ checked: active }}
-      accessibilityLabel={item.label}
-      style={[
-        styles.tile,
-        active
-          ? { backgroundColor: tint(item.tone, 0.16), borderColor: tint(item.tone, 0.55) }
-          : { backgroundColor: tint(DARK.text, 0.04), borderColor: tint(DARK.text, 0.12) },
-      ]}
-    >
-      <View style={styles.tileTop}>
-        <View
-          style={[
-            styles.iconBadge,
-            { backgroundColor: active ? tint(item.tone, 0.24) : tint(DARK.text, 0.08) },
-          ]}
-        >
-          <Icon size={16} color={active ? item.tone : DARK.textMute} />
-        </View>
-        <View style={styles.tileTopRight}>
-          {onInfo ? (
-            <PressScale onPress={onInfo} hitSlop={8} style={styles.infoBtn}>
-              <Info size={13} color={DARK.textDim} />
-            </PressScale>
-          ) : null}
-          <View
-            style={[
-              styles.statusDot,
-              active
-                ? { backgroundColor: item.tone, borderColor: tint(item.tone, 0.45) }
-                : { backgroundColor: 'transparent', borderColor: tint(DARK.text, 0.28) },
-            ]}
-          />
-        </View>
-      </View>
-      <Text
-        style={[styles.tileLabel, !active && { color: DARK.textMute }]}
-        numberOfLines={1}
+    <View style={[styles.tileOuter, item.fullWidth && styles.tileFullWidth]}>
+      <Animated.View
+        style={[
+          styles.tileRing,
+          {
+            backgroundColor: tint(DARK.text, 0.08),
+            borderColor: active ? tint(item.tone, 0.50) : tint(DARK.text, 0.12),
+            padding: pad,
+          },
+        ]}
       >
-        {item.label}
-      </Text>
-    </PressScale>
+        <View style={styles.tileCore}>
+          <Animated.View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: item.tone, opacity: sel }]}
+          />
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.tileWatermark,
+              { opacity: sel, transform: [{ translateX: markX }, { scale: markScale }] },
+            ]}
+          >
+            <Icon size={58} color={toneInk.watermark} strokeWidth={1.6} />
+          </Animated.View>
+
+          <Pressable
+            testID={`layer-tile-${item.key}`}
+            onPress={onToggle}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: active }}
+            accessibilityLabel={item.label}
+            style={({ pressed }) => [styles.tileHeader, pressed && { opacity: 0.86 }]}
+          >
+            <View style={styles.tileTitleSlot}>
+              <Animated.View pointerEvents="none" style={[styles.tileTitleOff, { opacity: off }]}>
+                <Icon size={15} color={DARK.textMute} strokeWidth={RING.stroke} />
+                <Text style={[styles.tileLabel, { color: DARK.textMute }]} numberOfLines={1}>
+                  {item.label}
+                </Text>
+              </Animated.View>
+              <Animated.View pointerEvents="none" style={[styles.tileTitleOn, { opacity: sel }]}>
+                <Text style={[styles.tileLabelOn, { color: toneInk.text }]} numberOfLines={1}>
+                  {item.label}
+                </Text>
+              </Animated.View>
+            </View>
+            {onInfo ? (
+              <PressScale
+                onPress={onInfo}
+                hitSlop={8}
+                style={[styles.infoBtn, active && { backgroundColor: toneInk.innerBg }]}
+              >
+                <Info size={13} color={active ? toneInk.text : DARK.textDim} />
+              </PressScale>
+            ) : null}
+          </Pressable>
+
+          {active && children ? (
+            <View style={[styles.tileBody, { borderTopColor: toneInk.divider, backgroundColor: toneInk.innerBg }]}>
+              {children}
+            </View>
+          ) : null}
+        </View>
+      </Animated.View>
+    </View>
   );
 };
 
@@ -119,9 +206,9 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
       items: [
         { key: 'sun', label: t('sunLabel', language), Icon: Sun, tone: DARK.sun },
         { key: 'moon', label: t('moonLabel', language), Icon: Moon, tone: DARK.moon },
-        { key: 'stars', label: t('layerStars', language), Icon: Sparkles, tone: DARK_DATA.stars },
         { key: 'milkyway', label: t('layerMilky', language), Icon: Milestone, tone: DARK_DATA.milkyway },
         { key: 'planets', label: t('layerPlanets', language), Icon: Star, tone: DARK_DATA.planets },
+        { key: 'stars', label: t('layerStars', language), Icon: Sparkles, tone: DARK_DATA.stars, fullWidth: true },
       ],
     },
     {
@@ -130,14 +217,14 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
       items: [
         { key: 'clouds', label: t('layerClouds', language), Icon: Cloud, tone: DARK.cloud },
         { key: 'cityLights', label: t('layerCity', language), Icon: Building2, tone: DARK_DATA.cityLights },
-        { key: 'buildings', label: t('layerBuildings', language), Icon: Building, tone: DARK_DATA.qOvercast },
+        { key: 'buildings', label: t('layerBuildings', language), Icon: Building, tone: DARK_DATA.qOvercast, fullWidth: true },
       ],
     },
     {
       id: 'guides',
       title: L3(language, '안내', 'Guides', 'ガイド'),
       items: [
-        { key: 'paths', label: t('layerPaths', language), Icon: Navigation, tone: DARK_DATA.paths },
+        { key: 'paths', label: t('layerPaths', language), Icon: Navigation, tone: DARK_DATA.paths, fullWidth: true },
       ],
     },
   ];
@@ -145,6 +232,8 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   const allKeys = groups.flatMap((g) => g.items.map((it) => it.key));
   const activeCount = allKeys.filter((k) => Boolean(layers[k])).length;
   const brightnessPct = ((skySettings.starBrightness - BRIGHT_MIN) / (BRIGHT_MAX - BRIGHT_MIN)) * 100;
+  const starsInk = toneContrast(DARK_DATA.stars);
+  const buildingsInk = toneContrast(DARK_DATA.qOvercast);
 
   const enableAll = () => {
     for (const k of allKeys) {
@@ -162,6 +251,71 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
         'おおよその建物分布を確認するための参考表示です。主要な建物のみ表示される場合があり、実際の建物の形や高さとは異なることがあります。',
       ),
     );
+  };
+
+  const renderTileExtra = (key: keyof LayerState): React.ReactNode => {
+    if (key === 'stars') {
+      return (
+        <View style={styles.innerControl}>
+          <View style={styles.innerHeader}>
+            <Text style={[styles.innerTitle, { color: starsInk.text }]}>{t('starBrightness', language)}</Text>
+            <Text style={[styles.innerValue, { color: starsInk.text }]}>×{skySettings.starBrightness.toFixed(2)}</Text>
+          </View>
+          <GenericSlider
+            value={Math.max(0, Math.min(100, brightnessPct))}
+            onChange={(p: number) =>
+              onChangeSkySettings({
+                starBrightness: BRIGHT_MIN + (p / 100) * (BRIGHT_MAX - BRIGHT_MIN),
+              })
+            }
+            theme={OVERLAY_THEME}
+            fillColor={starsInk.sliderFill}
+            knobColor={starsInk.sliderKnob}
+            thin
+          >
+            <Text style={[styles.knobText, { color: starsInk.btnText }]}>×{skySettings.starBrightness.toFixed(2)}</Text>
+          </GenericSlider>
+        </View>
+      );
+    }
+    if (key === 'buildings' && expertMode && far) {
+      const loading = far.status?.state === 'loading';
+      return (
+        <View style={styles.innerControl}>
+          <View style={styles.farTopRow}>
+            <Text style={[styles.innerTitle, { color: buildingsInk.text }]}>
+              {L3(language, '먼 건물 (1~30 km)', 'Far buildings (1–30 km)', '遠くの建物 (1〜30 km)')}
+            </Text>
+            <PressScale
+              onPress={loading ? undefined : far.onLoad}
+              activeOpacity={0.7}
+              style={[
+                styles.farBtn,
+                { backgroundColor: loading ? buildingsInk.divider : buildingsInk.btnBg },
+              ]}
+            >
+              <Text style={[styles.farBtnText, { color: loading ? buildingsInk.subText : buildingsInk.btnText }]}>
+                {loading
+                  ? L3(language, '받는 중…', 'Loading…', '読込中…')
+                  : far.status?.state === 'done'
+                    ? (far.status.truncated
+                      ? L3(language, '더 불러오기', 'Load more', 'さらに読む')
+                      : L3(language, '다시 받기', 'Reload', '再読込'))
+                    : L3(language, '보는 방향 불러오기', 'Load view', '視線方向を読む')}
+              </Text>
+            </PressScale>
+          </View>
+          <Text style={[styles.farStatus, { color: buildingsInk.subText }]} numberOfLines={2}>
+            {far.status?.state === 'loading' && `${far.status.tilesDone}/${far.status.tilesTotal}${L3(language, '장', ' tiles', '枚')} · ${fmtMB(far.status.bytes)}`}
+            {far.status?.state === 'done' && `${L3(language, '건물', 'Buildings', '建物')} ${far.status.buildings ?? 0}${L3(language, '채', '', '棟')} · ${fmtMB(far.status.bytes)}${far.status.truncated ? ` · ${L3(language, '한도에서 멈춤 (다시 누르면 이어 받아요)', 'paused at limit (tap again to continue)', '上限で停止（もう一度押すと続きを読みます）')}` : ''}${far.status.failed ? ` · ${L3(language, `실패 ${far.status.failed}장`, `${far.status.failed} failed`, `失敗${far.status.failed}枚`)}` : ''}`}
+            {far.status?.state === 'off' && L3(language, '지형을 아직 못 받았어요', 'Terrain is not loaded yet', '地形をまだ受信していません')}
+            {far.status?.state === 'error' && L3(language, '받지 못했어요', 'Could not load', '読み込めませんでした')}
+            {!far.status && L3(language, '샌드박스 전용 · 현재 보는 방향의 먼 랜드마크를 불러옵니다', 'Sandbox only · loads distant landmarks in the current view direction', 'サンドボックス専用・現在の視線方向の遠いランドマークを読み込みます')}
+          </Text>
+        </View>
+      );
+    }
+    return null;
   };
 
   return (
@@ -206,67 +360,11 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                         active={Boolean(layers[item.key])}
                         onToggle={() => onToggleLayer(item.key)}
                         onInfo={item.key === 'buildings' ? showBuildingInfo : undefined}
-                      />
+                      >
+                        {renderTileExtra(item.key)}
+                      </LayerTile>
                     ))}
                   </View>
-
-                  {group.id === 'celestial' && layers.stars ? (
-                    <View style={styles.subCard}>
-                      <View style={styles.subCardHeader}>
-                        <Text style={styles.subCardTitle}>{t('starBrightness', language)}</Text>
-                        <Text style={styles.subCardValue}>×{skySettings.starBrightness.toFixed(2)}</Text>
-                      </View>
-                      <GenericSlider
-                        value={Math.max(0, Math.min(100, brightnessPct))}
-                        onChange={(p: number) =>
-                          onChangeSkySettings({
-                            starBrightness: BRIGHT_MIN + (p / 100) * (BRIGHT_MAX - BRIGHT_MIN),
-                          })
-                        }
-                        theme={OVERLAY_THEME}
-                        fillColor={DARK.accent}
-                        knobColor={DARK.accent}
-                        thin
-                      >
-                        <Text style={styles.knobText}>×{skySettings.starBrightness.toFixed(2)}</Text>
-                      </GenericSlider>
-                    </View>
-                  ) : null}
-
-                  {group.id === 'environment' && layers.buildings && expertMode && far ? (
-                    <View style={styles.subCard}>
-                      <View style={styles.farTopRow}>
-                        <Text style={styles.subCardTitle}>
-                          {L3(language, '먼 건물 (1~30 km)', 'Far buildings (1–30 km)', '遠くの建物 (1〜30 km)')}
-                        </Text>
-                        <PressScale
-                          onPress={far.status?.state === 'loading' ? undefined : far.onLoad}
-                          activeOpacity={0.7}
-                          style={[
-                            styles.farBtn,
-                            { backgroundColor: far.status?.state === 'loading' ? DARK.fill : DARK.accent },
-                          ]}
-                        >
-                          <Text style={[styles.farBtnText, { color: far.status?.state === 'loading' ? DARK.textDim : DARK.onAccent }]}>
-                            {far.status?.state === 'loading'
-                              ? L3(language, '받는 중…', 'Loading…', '読込中…')
-                              : far.status?.state === 'done'
-                                ? (far.status.truncated
-                                  ? L3(language, '더 불러오기', 'Load more', 'さらに読む')
-                                  : L3(language, '다시 받기', 'Reload', '再読込'))
-                                : L3(language, '보는 방향 불러오기', 'Load view', '視線方向を読む')}
-                          </Text>
-                        </PressScale>
-                      </View>
-                      <Text style={styles.farStatus} numberOfLines={2}>
-                        {far.status?.state === 'loading' && `${far.status.tilesDone}/${far.status.tilesTotal}${L3(language, '장', ' tiles', '枚')} · ${fmtMB(far.status.bytes)}`}
-                        {far.status?.state === 'done' && `${L3(language, '건물', 'Buildings', '建物')} ${far.status.buildings ?? 0}${L3(language, '채', '', '棟')} · ${fmtMB(far.status.bytes)}${far.status.truncated ? ` · ${L3(language, '한도에서 멈춤 (다시 누르면 이어 받아요)', 'paused at limit (tap again to continue)', '上限で停止（もう一度押すと続きを読みます）')}` : ''}${far.status.failed ? ` · ${L3(language, `실패 ${far.status.failed}장`, `${far.status.failed} failed`, `失敗${far.status.failed}枚`)}` : ''}`}
-                        {far.status?.state === 'off' && L3(language, '지형을 아직 못 받았어요', 'Terrain is not loaded yet', '地形をまだ受信していません')}
-                        {far.status?.state === 'error' && L3(language, '받지 못했어요', 'Could not load', '読み込めませんでした')}
-                        {!far.status && L3(language, '샌드박스 전용 · 현재 보는 방향의 먼 랜드마크를 불러옵니다', 'Sandbox only · loads distant landmarks in the current view direction', 'サンドボックス専用・現在の視線方向の遠いランドマークを読み込みます')}
-                      </Text>
-                    </View>
-                  ) : null}
                 </View>
               ))}
             </ScrollView>
@@ -354,79 +452,93 @@ const useStyles = makeStyles((DARK) => ({
     flexWrap: 'wrap',
     gap: 8,
   },
-  tile: {
+  tileOuter: {
     width: '48.6%',
     flexGrow: 1,
     minWidth: 136,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    paddingHorizontal: 11,
-    paddingVertical: 10,
-    gap: 8,
   },
-  tileTop: {
+  tileFullWidth: {
+    width: '100%',
+  },
+  tileRing: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  tileCore: {
+    borderRadius: 11,
+    overflow: 'hidden',
+  },
+  tileWatermark: {
+    position: 'absolute',
+    right: -14,
+    top: -8,
+  },
+  tileHeader: {
+    minHeight: 48,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
-  tileTopRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  iconBadge: {
-    width: 30,
-    height: 30,
-    borderRadius: radius.sm,
-    alignItems: 'center',
+  tileTitleSlot: {
+    flex: 1,
+    minHeight: 20,
     justifyContent: 'center',
   },
-  infoBtn: {
-    padding: 2,
+  tileTitleOff: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
-  statusDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    borderWidth: 1.5,
+  tileTitleOn: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   tileLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: DARK.text,
   },
-  subCard: {
-    marginTop: 8,
+  tileLabelOn: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.1,
+  },
+  infoBtn: {
+    padding: 4,
+    borderRadius: radius.pill,
+    zIndex: 2,
+  },
+  tileBody: {
+    borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: tint(DARK.text, 0.14),
-    backgroundColor: tint(DARK.text, 0.05),
+  },
+  innerControl: {
     gap: 6,
   },
-  subCardHeader: {
+  innerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  subCardTitle: {
+  innerTitle: {
     fontSize: 12,
     fontWeight: '700',
-    color: DARK.text,
   },
-  subCardValue: {
+  innerValue: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
     fontFamily: mono,
-    color: DARK.accent,
   },
   knobText: {
     fontSize: 11,
     fontWeight: '700',
     fontFamily: mono,
     letterSpacing: -0.2,
-    color: DARK.accent,
   },
   farTopRow: {
     flexDirection: 'row',
@@ -446,6 +558,5 @@ const useStyles = makeStyles((DARK) => ({
   farStatus: {
     fontSize: 11,
     lineHeight: 15,
-    color: DARK.textDim,
   },
 }));

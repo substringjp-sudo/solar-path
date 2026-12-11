@@ -71,14 +71,14 @@ export function glStage5(k: GK5) {
         renderedTimeMsRef.current = effectiveTimeMs;
         const frameDate = new Date(renderedTimeMsRef.current);
         const isPureCameraDrag =
-          useCelestialStore.getState().isGestureBlocked &&
+          (useCelestialStore.getState().isGestureBlocked || k.settleFrameRef.current !== null) &&
           !isSlidingRef.current &&
           overrideSceneTimeMsRef.current === null;
         if (
           sceneDirtyRef.current ||
-          isSlidingRef.current ||
           overrideSceneTimeMsRef.current !== null ||
-          (!isPureCameraDrag && (
+          (isSlidingRef.current && now - lastUpdateSceneWallMsRef.current >= 45) ||
+          (!isPureCameraDrag && !isSlidingRef.current && (
             Math.abs(effectiveTimeMs - lastUpdateSceneTimeMsRef.current) >= 500 ||
             now - lastUpdateSceneWallMsRef.current >= 500
           ))

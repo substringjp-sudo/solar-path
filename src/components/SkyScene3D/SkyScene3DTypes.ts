@@ -34,9 +34,9 @@ export function layerOpticsNote(
 // §126.7 볼륨 하늘 — 메인 시뮬레이션 기본 경로로 활성화
 
 export const CLOUD_DIFFUSE_3D_APP = 0.4;
-export const VOL_REFINE_FRAMES = 40;
+export const VOL_REFINE_FRAMES = 28;
 /** 다듬기 시간 상한(ms) — 느린 기기에서 프레임 수를 다 못 채워도 여기서 멈춥니다. */
-export const VOL_REFINE_MAX_MS = 1150;
+export const VOL_REFINE_MAX_MS = 850;
 
 export const DEFAULT_SKY_SETTINGS: SkySettings = {
   starBrightness: 1.0,

@@ -65,6 +65,7 @@ export function syncVolMotionAndAscent(
     isInteracting = false, isSettled = false, autoRes = true, cloudCover = 1, gov = null,
   } = opts;
 
+  let instant = 0;
   if (Number.isFinite(state.prevAz)) {
     const dAzRaw = ((az - state.prevAz + 540) % 360) - 180;
     const cosEl = Math.max(0.2, Math.cos((el * Math.PI) / 180));
@@ -72,8 +73,10 @@ export function syncVolMotionAndAscent(
     const dFov = Math.abs(fov - state.prevFov);
     const degStep = Math.hypot(dAzRaw * cosEl, dEl) + dFov * 0.7;
     // 0.35°/frame 이하 미세 움직임은 0, 3.0°/frame 이상 빠른 회전은 1.0
-    const instant = Math.max(0, Math.min(1, (degStep - 0.35) / 2.65));
-    const decay = Math.exp(-Math.max(0.008, dtSec) / 0.14);
+    instant = Math.max(0, Math.min(1, (degStep - 0.35) / 2.65));
+    // 손에서 뗀 직후 카메라가 실제로 멈췄으면(instant=0) camMotion을 빠르게 0으로 감쇠(45ms)해 저해상도 누출과 중간 튐을 방지합니다.
+    const tau = !isInteracting && instant < 0.05 ? 0.045 : 0.14;
+    const decay = Math.exp(-Math.max(0.008, dtSec) / tau);
     state.motion = instant > state.motion ? instant : state.motion * decay;
     if (state.motion < 0.01) state.motion = 0;
   }
@@ -113,7 +116,8 @@ export function syncVolMotionAndAscent(
   if (minNext != null && state.promotedRes === null && Math.abs(vol.resolutionScale() - minNext) > 1e-3) {
     vol.setResolutionScale(minNext);
   }
-  const canPromote = isSettled && !isInteracting && state.motion < 0.08;
+  // 지수 감쇠 tail(state.motion)을 기다리지 않고 실제 카메라 정지(instant < 0.05) 첫 프레임에 바로 승격해 중간 이력 초기화(튐)를 제거합니다.
+  const canPromote = isSettled && !isInteracting && instant < 0.05;
   if (canPromote) {
     const want = settlePromoteScale({
       baseScale: gov.scale,

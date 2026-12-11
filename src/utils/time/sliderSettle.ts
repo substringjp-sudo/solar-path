@@ -105,7 +105,8 @@ export function evaluateVolDateSync(input: VolDateSyncInput): VolDateSyncDecisio
   const driftDue =
     isLiveClock &&
     !dateChanged &&
-    (isInteracting || volSettleRemaining <= 0) &&
+    !isInteracting &&
+    volSettleRemaining <= 0 &&
     nowWall - lastSync.wallMs >= DRIFT_SYNC_INTERVAL_MS;
 
   const shouldCallSetDate = dateChanged || driftDue;

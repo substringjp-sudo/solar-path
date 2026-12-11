@@ -304,7 +304,7 @@ const ckpt = (label: string) => {
       clouds.clouds.minStepSize = vst.baseMinStepSize;
       applySunMarch();
     }
-    syncBillowInteractionUniform();
+    const fss = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms?.get('farSoftShadow'); if (fss) fss.value = !vst.isInteracting && vst.gpuGuardLevel === 0 ? 1 : 0; syncBillowInteractionUniform();
     applyPrimaryMarch();
     applyCloudLight();
   };
