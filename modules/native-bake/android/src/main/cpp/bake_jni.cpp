@@ -70,6 +70,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "urban_bake.h"
 #include "globe_bake.h"
 #include "canvas_bake.h"
+#include "far_lights_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobject, jint S, jdouble tileKm, jdouble seed,
@@ -780,5 +781,85 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasPackOpticalMasks(
   if (cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 원거리 건물 불빛 + 실루엣 + 가로등 → FRL1 바이너리 번들. 취소 시 nullptr.
+// ints = [bldgCount, lampPairCount]
+// scalars = [lat0, lon0, floorHeightM, maxFloorsPerBldg, maxPoints, innerM, outerM, maxLamps]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildFarLights(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray bldgBytes, jbyteArray lampBytes, jlong gen) {
+  if (!intsArr || !scalarsArr || env->GetArrayLength(intsArr) < 2 || env->GetArrayLength(scalarsArr) < 8) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_BUILDINGS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int bldgCount = iv[0], lampPairCount = iv[1];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (bldgCount < 0 || lampPairCount < 0) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double scalars[8];
+  std::memcpy(scalars, sc, sizeof(scalars));
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  std::vector<float> bldgs;
+  if (bldgCount > 0 && bldgBytes && env->GetArrayLength(bldgBytes) >= (jsize)((size_t)bldgCount * 5 * sizeof(float))) {
+    bldgs.resize((size_t)bldgCount * 5);
+    env->GetByteArrayRegion(bldgBytes, 0, (jsize)(bldgs.size() * sizeof(float)), reinterpret_cast<jbyte*>(bldgs.data()));
+  }
+  std::vector<float> lamps;
+  if (lampPairCount > 0 && lampBytes && env->GetArrayLength(lampBytes) >= (jsize)((size_t)lampPairCount * 2 * sizeof(float))) {
+    lamps.resize((size_t)lampPairCount * 2);
+    env->GetByteArrayRegion(lampBytes, 0, (jsize)(lamps.size() * sizeof(float)), reinterpret_cast<jbyte*>(lamps.data()));
+  }
+
+  auto packed = bake::buildFarLightsAndLampsPacked(
+      bldgs.empty() ? 0 : bldgCount,
+      lamps.empty() ? 0 : lampPairCount,
+      scalars,
+      bldgs.empty() ? nullptr : bldgs.data(),
+      lamps.empty() ? nullptr : lamps.data(),
+      cancel);
+  if (packed.empty() || cancel.isCancelled()) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 원거리 + 틈메우기 도시 불빛 점 → CLP1 바이너리 번들.
+// ints = [mapW, mapH, maxPoints, occPtCount]
+// scalars = [lat0, lon0, minDistKm, maxDistKm, minL]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildCityLightPoints(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray mapBytes, jbyteArray occBytes, jlong gen) {
+  if (!intsArr || !scalarsArr || !mapBytes || env->GetArrayLength(intsArr) < 4 || env->GetArrayLength(scalarsArr) < 5) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_BUILDINGS, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int mapW = iv[0], mapH = iv[1], maxPoints = iv[2], occPtCount = iv[3];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (mapW <= 0 || mapH <= 0 || maxPoints <= 0 || occPtCount < 0) return nullptr;
+  if (env->GetArrayLength(mapBytes) < (jsize)((size_t)mapW * mapH)) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double scalars[5];
+  std::memcpy(scalars, sc, sizeof(scalars));
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  std::vector<uint8_t> mapData((size_t)mapW * mapH);
+  env->GetByteArrayRegion(mapBytes, 0, (jsize)mapData.size(), reinterpret_cast<jbyte*>(mapData.data()));
+  std::vector<float> occPts;
+  if (occPtCount > 0 && occBytes && env->GetArrayLength(occBytes) >= (jsize)((size_t)occPtCount * 2 * sizeof(float))) {
+    occPts.resize((size_t)occPtCount * 2);
+    env->GetByteArrayRegion(occBytes, 0, (jsize)(occPts.size() * sizeof(float)), reinterpret_cast<jbyte*>(occPts.data()));
+  }
+
+  auto packed = bake::buildCityLightPointsPacked(
+      mapW, mapH, maxPoints, occPts.empty() ? 0 : occPtCount,
+      scalars, mapData.data(), occPts.empty() ? nullptr : occPts.data(), cancel);
+  if (packed.empty() || cancel.isCancelled()) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
   return arr;
 }

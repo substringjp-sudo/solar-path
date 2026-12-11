@@ -342,18 +342,18 @@ const ckpt = (label: string) => {
   });
   const setTerrainDistance = (tex: Texture | null, lit: Texture | null = null, ridge: Texture | null = null, seaSlope = 0.03, lit2: Texture | null = null) => {
     const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
-    cu.terrainDistBuffer.value = tex;
-    cu.terrainDistOn.value = tex ? 1 : 0;
+    cu.terrainDistBuffer.value = tex; cu.terrainDistOn.value = tex ? 1 : 0;
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
-    au.get('terrainDist')!.value = tex;
-    au.get('terrainDistOn')!.value = tex ? 1 : 0;
-    au.get('terrainLit')!.value = tex ? lit : null;
-    au.get('terrainLit2')!.value = tex ? lit2 : null;
-    // 둘째 출력이 없으면(옛 호출) 지형 빛 판을 끕니다 — 하늘빛 몫을 모르면 알베도를 제대로 못 칠합니다.
+    au.get('terrainDist')!.value = tex; au.get('terrainDistOn')!.value = tex ? 1 : 0;
+    au.get('terrainLit')!.value = tex ? lit : null; au.get('terrainLit2')!.value = tex ? lit2 : null;
     au.get('terrainLitOn')!.value = tex && lit && lit2 ? 1 : 0;
-    au.get('sunRidgeTex')!.value = ridge;
-    au.get('sunRidgeOn')!.value = tex && lit && ridge ? 1 : 0;
-    au.get('seaSlopeVar')!.value = seaSlope;
+    au.get('sunRidgeTex')!.value = ridge; au.get('sunRidgeOn')!.value = tex && lit && ridge ? 1 : 0; au.get('seaSlopeVar')!.value = seaSlope;
+  };
+  const setWaterWind = (dirEast?: number, dirNorth?: number, speedMs?: number, phaseSec?: number) => {
+    const w = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('waterWind')?.value as Vector4 | undefined;
+    if (!w) return;
+    if (dirEast != null && Number.isFinite(dirEast)) w.x = dirEast; if (dirNorth != null && Number.isFinite(dirNorth)) w.y = dirNorth;
+    if (speedMs != null && Number.isFinite(speedMs)) w.z = Math.max(0, speedMs); if (phaseSec != null && Number.isFinite(phaseSec)) w.w = phaseSec;
   };
   /** 구름 아래 공기 그늘(싼 근사): 층마다 운량 × 종류별 불투명도로 햇빛이 공기에 닿는 비율 T 를 곱하고, 그늘 비율 1 − T 와 가장 높은 구름 꼭대기를 넘김. */
   const AIR_OPACITY: Record<string, number> = { cu: 0.9, cg: 0.95, cb: 1, sc: 0.85, st: 0.95, ns: 1, ac: 0.6, as: 0.85, ci: 0.1, cs: 0.3, cbanvil: 0.8 };
@@ -744,6 +744,6 @@ const ckpt = (label: string) => {
   });
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, TAKRAM_SUN_LITE_MARCH, TAKRAM_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, takramSun, takramSunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, AIR_OPACITY, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
+  return { opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, TAKRAM_SUN_LITE_MARCH, TAKRAM_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, takramSun, takramSunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, AIR_OPACITY, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
 }
 export type VolC1 = VolC0 & Awaited<ReturnType<typeof runVolStage0>>;

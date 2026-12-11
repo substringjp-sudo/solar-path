@@ -41,6 +41,7 @@ import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { cityTimeScaleOf } from '../../engine/volumetric/volumetricScene';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 
 export interface SkySurfaceUniformsContext {
   cachedSkyMeanRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;
@@ -72,7 +73,7 @@ export interface SkySurfaceUniformsContext {
   getCachedCityField: (lat: number, lon: number) => { field: CityLightField; dir: { x: number; z: number } } | null;
   applyCityLights: (lat: number, lng: number) => void;
   fullLightMap: () => NightLights | null;
-  applyFarBuildingLights: (lat: number, lng: number) => { lights: FarBuildingLightData | null; lamps: Float32Array | null };
+  applyFarBuildingLights: (lat: number, lng: number) => Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }>;
   applyEye: () => void;
   layerWindsNow: () => LayerWinds;
   requestRender: (frames?: number) => void;
@@ -262,13 +263,18 @@ export function syncDemAndSeaUniformsImpl(
     maybeLoadFarBuildingLights(ctx, cityLightsOn);
   }
 
+  const lowWind = layerWindsNow().low;
+  const lowWindSpeedMs = Math.max(0, lowWind.speedKmh / 3.6);
+  const lowWindToRad = ((lowWind.bearingDeg + 180) * Math.PI) / 180;
+  volRef.current?.setWaterWind?.(Math.sin(lowWindToRad), Math.cos(lowWindToRad), lowWindSpeedMs);
+
   if (seaPlaneRef.current) {
     const u = seaPlaneRef.current.material.uniforms;
     (u.uSurfaceIrr.value as THREE.Vector3).set(surfaceIrr.r, surfaceIrr.g, surfaceIrr.b);
     (u.uSunRadiance.value as THREE.Vector3).set(beam.r * sunT, beam.g * sunT, beam.b * sunT);
     (u.uMoonRadiance.value as THREE.Vector3).set(moonBeamRadiance.r, moonBeamRadiance.g, moonBeamRadiance.b);
     if (u.uSeaDipRad) u.uSeaDipRad.value = (seaDipDeg * Math.PI) / 180;
-    u.uSlopeVar.value = 0.003 + 0.00512 * Math.max(0, layerWindsNow().low.speedKmh / 3.6);
+    u.uSlopeVar.value = 0.003 + 0.00512 * lowWindSpeedMs;
     setSharedAtmosUniforms(u);
   }
 }
@@ -320,21 +326,26 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   if (farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) {
     farLightTilesRef.current = new Map();
     farLightCachedDataRef.current = null;
-    applyFarBuildingLights(cLat, cLng);
+    void applyFarBuildingLights(cLat, cLng);
   }
   void (async () => {
     let showedStatus = false;
+    const pTotal = perfBegin('원거리불빛:전체');
     try {
+      const pCacheRead = perfBegin('원거리불빛:캐시읽기');
       const cached = await readFarLightDiskCache(cLat, cLng);
+      perfEnd(pCacheRead);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (cached && (cached.lights || cached.lamps)) {
-        farLightCachedDataRef.current = cached.lights;
-        farLightLocKeyRef.current = lightLocKey;
-        buildingFieldRef.current.setPatch(patch, patch, maskPatch);
-        buildingFieldRef.current.setFarBuildingLights(cached.lights);
-        buildingFieldRef.current.setFarLamps(cached.lamps);
-        applyCityLights(cLat, cLng);
-        applyEye();
+        perfSpan('원거리불빛:캐시반영', () => {
+          farLightCachedDataRef.current = cached.lights;
+          farLightLocKeyRef.current = lightLocKey;
+          buildingFieldRef.current!.setPatch(patch, patch, maskPatch);
+          buildingFieldRef.current!.setFarBuildingLights(cached.lights);
+          buildingFieldRef.current!.setFarLamps(cached.lamps);
+          applyCityLights(cLat, cLng);
+          applyEye();
+        });
         requestRender(4);
         return;
       }
@@ -342,7 +353,9 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       showedStatus = true;
       setVolumetricStatus({ farLightsLoading: true });
       let appliedCount = 0;
+      let waveApplying = false;
       farLightApplyAtRef.current = 0;
+      const pLoadTiles = perfBegin('원거리불빛:타일로딩');
       await loadFarBuildings({
         lat: cLat,
         lon: cLng,
@@ -359,7 +372,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         shouldPause: () => useCelestialStore.getState().isGestureBlocked,
         signal: ctl.signal,
         onProgress: (p) => {
-          if (ctl.signal.aborted || !buildingFieldRef.current) return;
+          if (ctl.signal.aborted || !buildingFieldRef.current || waveApplying) return;
           if (useCelestialStore.getState().isGestureBlocked) return;
           const now = Date.now();
           // planFarTiles 가 가까운 타일(1~3 km)부터 정렬해 받으므로,
@@ -372,17 +385,25 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
             now - farLightApplyAtRef.current >= 3000;
           if (firstWave || secondWave || nextWave) {
             if (appliedCount === 0) {
-              buildingFieldRef.current.setPatch(patch, patch, maskPatch);
+              buildingFieldRef.current!.setPatch(patch, patch, maskPatch);
             }
             appliedCount = p.tilesDone;
             farLightApplyAtRef.current = now;
-            applyFarBuildingLights(cLat, cLng);
-            applyCityLights(cLat, cLng);
-            applyEye();
-            requestRender(3);
+            waveApplying = true;
+            const pWave = perfBegin(`원거리불빛:점진반영(${p.tilesDone}/${p.tilesTotal})`);
+            void applyFarBuildingLights(cLat, cLng).then(() => {
+              if (ctl.signal.aborted || !buildingFieldRef.current) return;
+              applyCityLights(cLat, cLng);
+              applyEye();
+              requestRender(3);
+            }).finally(() => {
+              waveApplying = false;
+              perfEnd(pWave);
+            });
           }
         },
       });
+      perfEnd(pLoadTiles);
       let waited = 0;
       while (useCelestialStore.getState().isGestureBlocked && !ctl.signal.aborted && waited < 1500) {
         await new Promise(r => setTimeout(r, 100));
@@ -390,15 +411,26 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       }
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       farLightLocKeyRef.current = lightLocKey;
-      buildingFieldRef.current.setPatch(patch, patch, maskPatch);
-      const built = applyFarBuildingLights(cLat, cLng);
+      const pFinal = perfBegin('원거리불빛:최종반영');
+      buildingFieldRef.current!.setPatch(patch, patch, maskPatch);
+      const built = await applyFarBuildingLights(cLat, cLng);
+      perfEnd(pFinal);
+      if (ctl.signal.aborted || !buildingFieldRef.current) return;
       applyCityLights(cLat, cLng);
       applyEye();
       requestRender(4);
-      void writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps);
+      void (async () => {
+        const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
+        try {
+          await writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps, built.raw);
+        } finally {
+          perfEnd(pCacheWrite);
+        }
+      })();
     } catch (e) {
       if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e);
     } finally {
+      perfEnd(pTotal);
       if (farLightAbortRef.current === ctl) {
         farLightLoadingRef.current = false;
         if (showedStatus) setVolumetricStatus({ farLightsLoading: false });

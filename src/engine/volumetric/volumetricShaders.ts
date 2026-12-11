@@ -11,7 +11,7 @@ import { GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
 import { macroLutGlsl, macroLutVectors, macroPairGlsl } from './macroShader';
 import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
-import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { VOL_SURFACE_CLOUD_SOFT_GLSL } from './volSurfaceCloudGlsl';
+import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL } from './volSurfaceCloudGlsl';
 export const GROUND_GRAIN_GLSL = [
   'uniform float groundGrain;', 'uniform float groundGrainCell;',
   'uvec2 vgPcg(uvec2 v) {',
@@ -179,7 +179,7 @@ export function patchAerialAtmosphereEffect(
     src = src.replace(head, [
       'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;',
       'uniform sampler2D terrainLit;', 'uniform sampler2D terrainLit2;', 'uniform float terrainLitOn;',
-      'uniform sampler2D sunRidgeTex;', 'uniform float sunRidgeOn;', 'uniform float seaSlopeVar;',
+      'uniform sampler2D sunRidgeTex;', 'uniform float sunRidgeOn;', 'uniform float seaSlopeVar;', 'uniform vec4 waterWind;',
       'float volTerrainLitHit = 0.0;',
       'float volSurfaceT = 1.0;',
       GROUND_GRAIN_GLSL,
@@ -658,11 +658,14 @@ export function patchAerialAtmosphereEffect(
       '          vtSky = mix(vtSky, vec3(dot(vtSky, vec3(0.2126, 0.7152, 0.0722))), 0.75 * max(vtLocalCloudy, cloudAirShade * 0.65));',
       '          vec3 vtRad;',
       '          if (vtDistRaw.b > 0.5) {',
-      // 바다(SeaPlane 쌍둥이, B=1): 수체·바닥·포말 = 알베도 × 수평면 조도(직달 × 3D 구름 그림자),
-      // 하늘 되비침 = 맑음(takram) → 반사 방향(reflDir) 3D 구름 투영(volEvalSurfaceCloudTrans + volEvalCloudShell) + 입사 경로 연무(volEvalHaze), 윤슬 = 3D 구름 그림자 마스킹.
+      // 바다·강·호수(B=1): 바람 연동 다중 옥타브 파도 법선(nWave)·프레넬·하늘/구름 반사·윤슬·강풍 포말
       '            float cosV = max(0.02, -dot(rayDirection, vtUp));',
-      '            float F = 0.02 + 0.98 * pow(1.0 - cosV, 5.0);',
-      '            vec3 reflDir = volWaterRippleReflDir(vtP, vtUp, rayDirection, seaSlopeVar, vtKm);',
+      '            vec3 nWave; float waveCrest;',
+      '            volWaterWaveSurface(vtP, vtUp, seaSlopeVar, vtKm, waterWind, nWave, waveCrest);',
+      '            float cosVWave = max(0.02, -dot(rayDirection, nWave));',
+      '            float F = 0.02 + 0.98 * pow(1.0 - mix(cosV, cosVWave, 0.65), 5.0);',
+      '            vec3 reflDir = reflect(rayDirection, nWave);',
+      '            float rUpW = dot(reflDir, vtUp); if (rUpW < 0.015) reflDir = normalize(reflDir + vtUp * (0.015 - rUpW));',
       '            vec3 nSun = normalize(sunDirection);',
       '            vec3 tRefl;',
       '            vec3 refl = GetSkyRadiance(vtP, reflDir, 0.0, sunDirection, tRefl);',
@@ -707,21 +710,7 @@ export function patchAerialAtmosphereEffect(
       '              volEvalHaze(reflDir, vtUp, nSun, rSunE, rSkyE, uRefl, rT, rL);',
       '              refl = refl * rT + rL;',
       '            }',
-      '            float vtSunH = max(0.0, sunElevSin);',
-      '            float seaDirectSun = vtLit.a * vtCloudEffT;',
-      '            vec3 body = vtAlb * (1.0 / 3.14159265) * (vtSun * vtSunH * (seaDirectSun + vtFill * (1.0 - 0.75 * seaSunBlock)) + vtSky * mix(0.76, 1.0, vtCloudEffT));',
-      '            vec3 V = -rayDirection;',
-      '            vec3 Hh = normalize(V + nSun);',
-      '            float cosN = max(dot(Hh, vtUp), 1e-3);',
-      '            float tan2 = max(0.0, 1.0 - cosN * cosN) / (cosN * cosN);',
-      '            float sv = clamp(seaSlopeVar, 1e-3, 0.025);',
-      '            float pg = min(exp(-min(tan2 / sv, 50.0)) / (3.14159265 * sv * pow(cosN, 4.0)), 220.0);',
-      '            float Fg = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, Hh), 0.0, 1.0), 5.0);',
-      // 해가 뜨기 전(지평선 아래)에는 윤슬을 끄고, 구름 그림자가 진 수면에서는 직달 윤슬을 끄며 구름 틈새 햇빛 아래에서만 윤슬이 반짝이게 합니다.
-      '            float sunVisSea = smoothstep(-0.005, 0.02, sunElevSin);',
-      '            float nearFade = smoothstep(0.45, 0.08, cosV) * smoothstep(0.04, 0.30, vtKm);',
-      '            vec3 glint = vtSun * (vtLit.a * pow(vtCloudEffT, 2.2)) * Fg * pg / (4.0 * cosV) * 0.65 * nearFade * sunVisSea;',
-      '            vtRad = mix(body, refl, F) + glint;',
+      ...VOL_WATER_BODY_GLINT_GLSL,
       '          } else {',
       '            // 해 직달(Lambert × 산 능선 그림자 × 3D 볼륨 구름 그림자 vtCloudRel) + 하늘빛과 구름을 뚫은 확산 햇빛(수평면 몫) × 하늘 보임·사면 방향.',
       '            float vtSunH = max(0.0, dot(vtUp, sunDirection));',
@@ -1085,6 +1074,7 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('cityNorth', new Uniform(new Vector3(1, 0, 0)));
     fx.uniforms.set('cityEast', new Uniform(new Vector3(0, 0, 1)));
     fx.uniforms.set('seaSlopeVar', new Uniform(0.03));
+    fx.uniforms.set('waterWind', new Uniform(new Vector4(0.866, 0.5, 3.0, 0.0)));
     fx.uniforms.set('farWeatherTex', new Uniform(null));
     fx.uniforms.set('farWeatherOn', new Uniform(0));
     fx.uniforms.set('farMacroTexAB', new Uniform(null));

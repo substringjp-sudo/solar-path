@@ -52,6 +52,8 @@ export interface NativeBakeNative {
   canvasCloudShadowAsync?(ints: number[], scalars: number[], elevs: number[], covers: number[], gen?: number): Promise<unknown>;
   canvasRgbaToLuma?(ints: number[], rgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
+  buildFarLights?(ints: number[], scalars: number[], bldgBytes: Uint8Array, lampBytes: Uint8Array, gen?: number): Promise<unknown>;
+  buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
 }
 
 const ExpoNative = loadExpoNative();
@@ -1374,6 +1376,123 @@ export async function nativeCanvasPackOpticalMasks(args: {
     maskB.set(raw.subarray(nCells * 4, nCells * 8));
     geom.set(raw.subarray(nCells * 8, nCells * 12));
     return { maskA, maskB, geom };
+  } catch {
+    return null;
+  }
+}
+
+/** 원거리 건물 야간 불빛·실루엣·가로등 FRL1 바이너리 번들(비동기 C++ 워커). 미지원/취소/실패 시 null. */
+export async function nativeBuildFarLightsRaw(args: {
+  bldgCount: number;
+  lampPairCount: number;
+  lat0: number;
+  lon0: number;
+  floorHeightM?: number;
+  maxFloorsPerBldg?: number;
+  maxPoints?: number;
+  innerM: number;
+  outerM: number;
+  maxLamps?: number;
+  bldgData: Float32Array;
+  lampData: Float32Array;
+  gen?: number;
+}): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildFarLights !== 'function') return null;
+  const activeGen = resolveActiveGen('buildings', args.gen ?? -1);
+  if (activeGen === null) return null;
+  try {
+    const bldgBytes = args.bldgCount > 0
+      ? new Uint8Array(args.bldgData.buffer, args.bldgData.byteOffset, args.bldgCount * 5 * 4)
+      : EMPTY_U8;
+    const lampBytes = args.lampPairCount > 0
+      ? new Uint8Array(args.lampData.buffer, args.lampData.byteOffset, args.lampPairCount * 2 * 4)
+      : EMPTY_U8;
+    const maxPts = args.maxPoints !== undefined && Number.isFinite(args.maxPoints) ? args.maxPoints : 0;
+    const scalars = [
+      args.lat0,
+      args.lon0,
+      args.floorHeightM ?? 3.2,
+      args.maxFloorsPerBldg ?? 24,
+      maxPts,
+      args.innerM,
+      args.outerM,
+      args.maxLamps ?? 120000,
+    ];
+    const res = await b.buildFarLights([args.bldgCount, args.lampPairCount], scalars, bldgBytes, lampBytes, activeGen);
+    if (activeGen > 0 && jsChannelGen.buildings !== activeGen) return null;
+    const raw = toRawBytes(res);
+    if (!raw || raw.byteLength < 16) return null;
+    const out = new Uint8Array(raw.byteLength);
+    out.set(raw);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeCityLightPointsOut {
+  positions: Float32Array;
+  seeds: Float32Array;
+  amps: Float32Array;
+  sizes: Float32Array;
+  mids: Float32Array;
+  count: number;
+}
+
+/** 원거리 + 틈메우기 도시 불빛 점(비동기 C++ 워커). 미지원/취소/실패 시 null. */
+export async function nativeBuildCityLightPointsAsync(args: {
+  mapW: number;
+  mapH: number;
+  mapData: Uint8Array;
+  lat0: number;
+  lon0: number;
+  minDistKm?: number;
+  maxDistKm?: number;
+  maxPoints?: number;
+  minL?: number;
+  occPts?: Float32Array | null;
+  gen?: number;
+}): Promise<NativeCityLightPointsOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildCityLightPoints !== 'function') return null;
+  const activeGen = resolveActiveGen('buildings', args.gen ?? -1);
+  if (activeGen === null) return null;
+  try {
+    const occPtCount = args.occPts ? Math.floor(args.occPts.length / 2) : 0;
+    const occBytes = occPtCount > 0 && args.occPts
+      ? new Uint8Array(args.occPts.buffer, args.occPts.byteOffset, occPtCount * 2 * 4)
+      : EMPTY_U8;
+    const mapSlice = args.mapData.byteOffset === 0 && args.mapData.byteLength === args.mapW * args.mapH
+      ? args.mapData
+      : args.mapData.subarray(0, args.mapW * args.mapH);
+    const res = await b.buildCityLightPoints(
+      [args.mapW, args.mapH, args.maxPoints ?? 14000, occPtCount],
+      [args.lat0, args.lon0, args.minDistKm ?? 24, args.maxDistKm ?? 330, args.minL ?? 0.012],
+      mapSlice,
+      occBytes,
+      activeGen,
+    );
+    if (activeGen > 0 && jsChannelGen.buildings !== activeGen) return null;
+    const raw = toRawBytes(res);
+    if (!raw || raw.byteLength < 8) return null;
+    const aligned = new Uint8Array(raw.byteLength);
+    aligned.set(raw);
+    const buf = aligned.buffer;
+    const hdr = new Uint32Array(buf, 0, 2);
+    if (hdr[0] !== 0x31504c43) return null;
+    const count = hdr[1];
+    if (count === 0 || aligned.byteLength !== 8 + count * 8 * 4) return null;
+    let off = 8;
+    const take = (n: number) => { const v = new Float32Array(buf, off, n); off += n * 4; return v; };
+    return {
+      positions: take(count * 3),
+      seeds: take(count * 2),
+      amps: take(count),
+      sizes: take(count),
+      mids: take(count),
+      count,
+    };
   } catch {
     return null;
   }

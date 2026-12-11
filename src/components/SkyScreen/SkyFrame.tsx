@@ -12,6 +12,7 @@ import React from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Bookmark, Camera, LocateFixed } from '../ui/icons';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
+import { FixedDockPortal } from '../glass/FixedDockHost';
 import { belowHeader } from '../../utils/ui/headerLayout';
 import { color as DARK, mono as monoFont } from '../../theme/tokens';
 import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
@@ -195,61 +196,63 @@ export const SkyFrame: React.FC<Props> = ({
           <View style={[styles.readoutPill, { backgroundColor: ink.flatGlassBg }]}>{typeof readout === 'string' ? <Text style={[styles.readoutText, { color: ink.text }]}>{readout}</Text> : readout}</View>
         </View>
       ) : null}
-      <BottomDock
-        language={language}
-        stage={stage}
-        onStageChange={setStageSafe}
-        onDraggingChange={setDragging}
-        onDockHeight={onDockHeight}
-        expanded={expanded}
-        fitContent
-        chips={dockChips}
-        customRuler={customRuler}
-        ruler={{
-          timeMs,
-          tz,
-          nowMs,
-          onDragStart: () => onSlideStart('time'),
-          onChange: (ms) => onPick(ms, 'time'),
-          onCommit: () => onSlideEnd('time'),
-          onDayShift: (nextMs) => {
-            onSlideStart('date');
-            onPick(nextMs, 'date');
-            onSlideEnd('date');
-          },
-          onDayDragStart: () => onSlideStart('date'),
-          onDayPreview: (ms) => onPick(ms, 'date'),
-          onDayCommit: () => onSlideEnd('date'),
-          onDatePress: onOpenCalendar,
-          sunsetMs,
-          sunsetLabel,
-          scoreSamples,
-          showNow: effectiveShowNow,
-          live,
-          onNow,
-        }}
-        leftAction={{
-          testID: 'thumb',
-          icon: <LocateFixed size={20} strokeWidth={RING.stroke} color={ink.icon} />,
-          disabled: !onAimHere,
-          accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
-          onPress: onAimHere,
-        }}
-        rightAction={{
-          testID: 'scene-save',
-          icon: <Bookmark size={20} strokeWidth={RING.stroke} color={ink.icon} />,
-          accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
-          onPress: onSaveScene,
-        }}
-        shutterLabel={L3(language, '이 장면 찍기', 'Shoot this scene', 'このシーンを撮る')}
-        shutterInner={<Camera size={22} strokeWidth={RING.stroke} color={DARK.onAccent} />}
-        shutterShape="sunset"
-        shutterVariant="camera"
-        onShutter={onShoot}
-        stripMode={mode}
-        stripModes={modes}
-        onPickMode={pickMode}
-      />
+      <FixedDockPortal tab="sky">
+        <BottomDock
+          language={language}
+          stage={stage}
+          onStageChange={setStageSafe}
+          onDraggingChange={setDragging}
+          onDockHeight={onDockHeight}
+          expanded={expanded}
+          fitContent
+          chips={dockChips}
+          customRuler={customRuler}
+          ruler={{
+            timeMs,
+            tz,
+            nowMs,
+            onDragStart: () => onSlideStart('time'),
+            onChange: (ms) => onPick(ms, 'time'),
+            onCommit: () => onSlideEnd('time'),
+            onDayShift: (nextMs) => {
+              onSlideStart('date');
+              onPick(nextMs, 'date');
+              onSlideEnd('date');
+            },
+            onDayDragStart: () => onSlideStart('date'),
+            onDayPreview: (ms) => onPick(ms, 'date'),
+            onDayCommit: () => onSlideEnd('date'),
+            onDatePress: onOpenCalendar,
+            sunsetMs,
+            sunsetLabel,
+            scoreSamples,
+            showNow: effectiveShowNow,
+            live,
+            onNow,
+          }}
+          leftAction={{
+            testID: 'thumb',
+            icon: <LocateFixed size={20} strokeWidth={RING.stroke} color={ink.icon} />,
+            disabled: !onAimHere,
+            accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
+            onPress: onAimHere,
+          }}
+          rightAction={{
+            testID: 'scene-save',
+            icon: <Bookmark size={20} strokeWidth={RING.stroke} color={ink.icon} />,
+            accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
+            onPress: onSaveScene,
+          }}
+          shutterLabel={L3(language, '이 장면 찍기', 'Shoot this scene', 'このシーンを撮る')}
+          shutterInner={<Camera size={22} strokeWidth={RING.stroke} color={DARK.onAccent} />}
+          shutterShape="sunset"
+          shutterVariant="camera"
+          onShutter={onShoot}
+          stripMode={mode}
+          stripModes={modes}
+          onPickMode={pickMode}
+        />
+      </FixedDockPortal>
     </>
   );
 };

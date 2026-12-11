@@ -483,10 +483,10 @@ export async function runVolStage1(c: VolC1) {
   ckpt('합성기:구름·대기 패스 추가 뒤');
   const tonePass = new EffectPass(camera, toneMapping);
   composer.addPass(tonePass);
-  // 진단: 시작 직후 볼륨 프레임 처음 10개에서 패스마다 제출 시간과 GPU 완료 대기(1픽셀 읽기로 동기)를 잰다.
-  // 측정하는 프레임은 평소보다 느려질 수 있다(패스마다 GPU 를 기다림). 10프레임 뒤 자동으로 꺼진다.
-  const volDiag = { on: true, frames: 0, acc: {} as Record<string, number> };
-  {
+  // 진단 전용: 패스마다 1픽셀 readPixels 로 GPU 완료 대기를 재면 초기 10프레임이 크게 멈추므로(최대 ~138ms/프레임)
+  // 평소에는 끄고 `globalThis.__volDiagGpu = true` 일 때만 활성화합니다.
+  const volDiag = { on: Boolean((globalThis as { __volDiagGpu?: boolean }).__volDiagGpu), frames: 0, acc: {} as Record<string, number> };
+  if (volDiag.on) {
     const diagBuf = new Uint8Array(4);
     const wrapSync = (obj: any, name: string, label: string) => {
       const orig = obj?.[name];

@@ -74,9 +74,9 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
             onClose={() => setSceneSheetOpen(false)}
           />
 
-          {/* 최소 줌(0.5×) 도달 시 우주 전환 안내 + 원탭 진입 배지 (하단 독 위 배치) */}
+          {/* 최소 줌(0.5×) 도달 시 우주 전환 안내 + 원탭 진입 배지 (샌드박스에서는 조이스틱 위에 배치) */}
           {!isCameraOverlayActive && !ascended && atMinZoom && (
-            <View testID="min-zoom-space-cue" style={[overlayStyles.bottomSpaceCueWrap, { bottom: dockInset + 12 }]} pointerEvents="box-none">
+            <View testID="min-zoom-space-cue" style={[overlayStyles.bottomSpaceCueWrap, { bottom: dockInset + (expertMode ? 108 : 12) }]} pointerEvents="box-none">
               <GlassSurface blurred style={overlayStyles.previewBanner}>
                 <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={1}>
                   {L3(language, '최소 줌 (0.5×) · 더 축소하면 우주로 이동', 'Min zoom (0.5×) · Zoom out for space', '最小ズーム (0.5×) · さらに縮小で宇宙へ')}

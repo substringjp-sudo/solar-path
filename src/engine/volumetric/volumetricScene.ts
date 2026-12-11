@@ -50,7 +50,7 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { meterGainOn, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, stepSunBake, stepSunSpot, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, probeSamplers, setTerrainDistance, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { meterGainOn, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, stepSunBake, stepSunSpot, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
   /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
   const syncMeterMirror = () => {
     if (!exposureMeter.gpu) return;
@@ -344,8 +344,8 @@ export async function createVolumetricScene(
         const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
         const wt = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 8.5) / 4.0));
         const stepped = exposureMeter.gpuStep(renderer, { tableExp, w: wt * wt * (3 - 2 * wt), dt: Math.max(dt, 0.08), tau: vst.isInteracting ? 0.16 : 0.45 });
-        // 화면 표시(개발 패널)·해 원반 밝기용 거울: 조작 중에는 건너뛰고 손을 뗀 뒤 4바이트 읽기.
-        if (stepped && !vst.isInteracting && vst.renderedFrames >= 120 && exposureMeter.gpuMirrorDue(8)) {
+        // 화면 표시(개발 패널)·해 원반 밝기용 거울: 조작 중에는 건너뛰고 초기 안정화 뒤 느슨한 주기로 4바이트 읽기.
+        if (stepped && !vst.isInteracting && vst.renderedFrames >= 240 && exposureMeter.gpuMirrorDue(24)) {
           const m = exposureMeter.gpuMirror(renderer);
           if (m) {
             vst.meterGain = m.gain;
@@ -378,7 +378,10 @@ export async function createVolumetricScene(
           vst.last = { sunAltDeg: vst.lastSunAltForLight, exposure };
         }
       }
-      if (!vst.isInteracting && (vst.samplerProbeN++ & 127) === 0) probeSamplers();
+      // 진단 전용: expo-gl/Adreno 에서 gl.getParameter/getActiveUniform 호출이 GPU 전체 flush(~1.9s)를 유발하므로 명시적 플래그일 때만 실행.
+      if ((globalThis as { __volProbeSamplers?: boolean }).__volProbeSamplers && !vst.isInteracting && (vst.samplerProbeN++ & 127) === 0) {
+        probeSamplers();
+      }
       (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = 1 / Math.max(0.05, clouds.resolutionScale);
       const prevAutoClear = renderer.autoClear;
       tonePass.renderToScreen = false; setCloudAlphaOut(true); composer.render(dt);
@@ -401,6 +404,7 @@ export async function createVolumetricScene(
     },
     getLastOutputTexture: () => vst.lastVolOutTex,
     setTerrainDistance,
+    setWaterWind,
     setTsunAtlas: atlas => {
       if (atlas) validateTsunAtlas(atlas, opt, vst.sceneSerial);
       vst.tsunAtlas = atlas;   // 텍스처는 부른 쪽 소유(dispose 하지 않음)

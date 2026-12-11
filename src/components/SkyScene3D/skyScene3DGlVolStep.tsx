@@ -382,6 +382,7 @@ export function glStage3(k: GK3) {
           terrainMrtMs = performance.now() - tTer0;
           const ridge = terrainOn ? terrainFieldRef.current!.sunRidge() : null;
           vol.setTerrainDistance(anyTerrainOn ? composerNow.terrainDistanceTexture() : null, anyTerrainOn ? composerNow.terrainLitTexture() : null, ridge?.valid ? ridge.texture : null, (seaPlaneRef.current?.material.uniforms.uSlopeVar?.value as number | undefined) ?? 0.03, anyTerrainOn ? composerNow.terrainLit2Texture() : null);
+          vol.setWaterWind?.(undefined, undefined, undefined, (now * 0.001) % 3600);
           if (viewKey !== volViewRef.current) {
             const volHere = volSceneOriginRef.current ?? locationRef.current?.coords;
             const rawEyeOff = curEyeForKey && volHere ? localOffsetM(volHere, curEyeForKey.latitude, curEyeForKey.longitude) : { eastM: 0, northM: 0 };

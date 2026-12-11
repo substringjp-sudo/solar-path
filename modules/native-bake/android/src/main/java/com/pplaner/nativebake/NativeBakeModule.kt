@@ -50,6 +50,8 @@ class NativeBakeModule : Module() {
   private external fun nativeCanvasCloudShadow(ints: IntArray, scalars: DoubleArray, elevs: DoubleArray, covers: DoubleArray, gen: Long): ByteArray?
   private external fun nativeCanvasRgbaToLuma(ints: IntArray, rgbaBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeBuildFarLights(ints: IntArray, scalars: DoubleArray, bldgBytes: ByteArray, lampBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeBuildCityLightPoints(ints: IntArray, scalars: DoubleArray, mapBytes: ByteArray, occBytes: ByteArray, gen: Long): ByteArray?
 
   /**
    * 세대 번호 기반 latest-wins 실행기:
@@ -243,6 +245,16 @@ class NativeBakeModule : Module() {
     AsyncFunction("canvasPackOpticalMasks") { ints: List<Int>, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Double ->
       runLatestWins(CH_CANVAS, gen) { activeGen ->
         nativeCanvasPackOpticalMasks(ints.toIntArray(), horizonBytes, gridsBytes, activeGen)
+      }
+    }
+    AsyncFunction("buildFarLights") { ints: List<Int>, scalars: List<Double>, bldgBytes: ByteArray, lampBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_BUILDINGS, gen) { activeGen ->
+        nativeBuildFarLights(ints.toIntArray(), scalars.toDoubleArray(), bldgBytes, lampBytes, activeGen)
+      }
+    }
+    AsyncFunction("buildCityLightPoints") { ints: List<Int>, scalars: List<Double>, mapBytes: ByteArray, occBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_BUILDINGS, gen) { activeGen ->
+        nativeBuildCityLightPoints(ints.toIntArray(), scalars.toDoubleArray(), mapBytes, occBytes, activeGen)
       }
     }
   }

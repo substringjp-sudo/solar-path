@@ -4,7 +4,7 @@
  * SkyScene3D.tsx 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 효과 · 훅 호출 순서는 원래와 같고, 앞 단계의 이름은 인자 `c` 로 받고
  * 뒤 단계가 쓸 이름은 돌려줍니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js --real3d (GL 그리기 경로는 못 봄 — tsc 와 글자 그대로 옮김이 보증).
  */
-import { perfSpan } from '../../utils/perf/appPerf';
+import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { useRef, useCallback, useEffect, useState } from 'react';
 import { useWindowDimensions, Animated, PixelRatio } from 'react-native';
 import { ExpoWebGLRenderingContext } from 'expo-gl';
@@ -24,10 +24,10 @@ import { type TerrainFieldHandle } from '../../engine/scene/TerrainField';
 import { type BuildingFieldHandle } from '../../engine/scene/BuildingField';
 import { type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
-import { buildFarBuildingLights, buildFarRoadLamps, loadFarBuildings, type FarBuildingLightData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import { loadFarBuildings, type FarBuildingLightData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { planTallLandmarkTiles } from '../../utils/buildings/tallLandmarkIndex';
-import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
-import { lonLatToEastSouth } from '../../utils/buildings/farBuildings';
+import { buildCityLightPointsAsync, collectCityLightOccPoints } from '../../utils/buildings/cityLightPoints';
 import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import { type SeaPlaneHandle } from '../../engine/scene/SeaPlane';
 import { type StarFieldHandle } from '../../engine/scene/StarField';
@@ -139,7 +139,7 @@ export function useSky3D0(c: C0) {
       const merged = perfSpan('랜드마크:건물 합치기', () => mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng));
       mergedBuildingRef.current = merged;
       perfSpan('랜드마크:건물 필드 반영', () => buildingFieldRef.current!.setBuildings(merged));
-      applyFarBuildingLights(lat, lng);
+      void applyFarBuildingLights(lat, lng);
       const hm = buildingFieldRef.current.heightMap();
       terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
       demSerialRef.current += 1;
@@ -155,20 +155,32 @@ export function useSky3D0(c: C0) {
   const farLightLoadingRef = useRef(false);
   const farLightApplyAtRef = useRef(0);
   const farLightAbortRef = useRef<AbortController | null>(null);
-  const applyFarBuildingLights = (lat: number, lng: number) => {
+  const farLightBuildSeqRef = useRef(0);
+  const applyFarBuildingLights = async (
+    lat: number,
+    lng: number,
+  ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }> => {
     const field = buildingFieldRef.current;
     if (!field) return { lights: null, lamps: null };
+    const seq = ++farLightBuildSeqRef.current;
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
-    const lights = buildFarBuildingLights(combined.values(), lat, lng);
-    const lamps = buildFarRoadLamps(combined.values(), lat, lng);
-    farLightCachedDataRef.current = lights;
-    field.setFarBuildingLights(lights);
-    field.setFarLamps(lamps);
-    return { lights, lamps };
+    const p = perfBegin('원거리불빛:건물·가로등빌드');
+    try {
+      const built = await buildFarLightsAndLampsAsync(combined.values(), lat, lng);
+      if (farLightBuildSeqRef.current !== seq || !buildingFieldRef.current) return built;
+      farLightCachedDataRef.current = built.lights;
+      buildingFieldRef.current.setFarBuildingLights(built.lights);
+      buildingFieldRef.current.setFarLamps(built.lamps);
+      requestRender(3);
+      return built;
+    } finally {
+      perfEnd(p);
+    }
   };
   /** 먼 도시(24~330 km) 불빛 점: 밤 불빛 지도와 건물 좌표 원점(bldCenterRef)이 같을 때만 다시 만듭니다. */
   const cityLightKeyRef = useRef('');
+  const cityLightBuildSeqRef = useRef(0);
   const applyCityLights = (lat: number, lng: number) => {
     const field = buildingFieldRef.current;
     const map = fullLightMap();
@@ -178,31 +190,18 @@ export function useSky3D0(c: C0) {
     const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightLoadingRef.current ? `loading:${farLightApplyAtRef.current}` : `${farLightTilesRef.current.size}:${cachedSil}`}|${farTilesRef.current.size}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
-    // 실제 건물 불빛(읽힌 타일의 건물 위치)이 있는 곳은 비웁니다. 타일 단위가 아니라 600 m 칸의 건물 수로 판단합니다 —
-    // 읽히지 못했거나 개수 한도·바이트 한도로 잘린 곳(도로만 보이고 비는 곳)은 빛지도 점이 채웁니다(사용자).
-    const CELL = 600;
-    const occ = new Map<number, number>();
-    for (const m of [farLightTilesRef.current, farTilesRef.current]) {
-      for (const t of m.values()) {
-        for (const p of t.picks) {
-          const [e, s2] = lonLatToEastSouth(lat, lng, p.item.lat, p.item.lon);
-          const kk = Math.floor(e / CELL) * 100003 + Math.floor(s2 / CELL);
-          occ.set(kk, (occ.get(kk) ?? 0) + 1);
-        }
-      }
-    }
-    if (occ.size === 0 && farLightCachedDataRef.current && farLightCachedDataRef.current.silCount > 0) {
-      const sil = farLightCachedDataRef.current.silPositions;
-      const nSil = farLightCachedDataRef.current.silCount;
-      for (let i = 0; i < nSil; i++) {
-        const e = sil[i * 12];
-        const s2 = sil[i * 12 + 2];
-        const kk = Math.floor(e / CELL) * 100003 + Math.floor(s2 / CELL);
-        occ.set(kk, (occ.get(kk) ?? 0) + 1);
-      }
-    }
-    const isCovered = occ.size === 0 ? undefined : (e: number, s2: number) => (occ.get(Math.floor(e / CELL) * 100003 + Math.floor(s2 / CELL)) ?? 0) >= 2;
-    field.setCityLights(buildCityLightPoints(map, lat, lng, { isCovered }));
+    const seq = ++cityLightBuildSeqRef.current;
+    const occPts = collectCityLightOccPoints(lat, lng, [farLightTilesRef.current, farTilesRef.current], farLightCachedDataRef.current);
+    const p = perfBegin('원거리불빛:도시점빌드');
+    void buildCityLightPointsAsync(map, lat, lng, { occPts }).then((pts) => {
+      if (cityLightBuildSeqRef.current !== seq || !buildingFieldRef.current) return;
+      buildingFieldRef.current.setCityLights(pts);
+      requestRender(3);
+    }).catch(() => {
+      if (cityLightKeyRef.current === key) cityLightKeyRef.current = '';
+    }).finally(() => {
+      perfEnd(p);
+    });
   };
   /** 핸들(한 번만 만들어짐)이 읽는 관측 중심 위경도 — 매 렌더 갱신 */
   const bldCenterRef = useRef<{ lat: number; lng: number }>({ lat: 0, lng: 0 });
@@ -334,33 +333,9 @@ export function useSky3D0(c: C0) {
     return () => clearTimeout(t);
   }, [ascended]);
   const overlayLive = ascended || overlayWarm;
-  /**
-   * 지도·구 **미리 띄우기**: 첫 상승 때 구(GL 컨텍스트·셰이더·4096 해안선 SDF)를 처음 만들면 3D 프레임 하나가 5 초까지 멈췄습니다
-   * (2026-12-05 기기 계측, `[상승계측]` mount 구간). 화면이 켜진 채 가만히 있을 때(손 안 댐) 숨겨 둔 채로 한 번 만들어 두고,
-   * 이후엔 내리지 않습니다. 숨은 동안(`visible=false`)에는 지도·구가 값만 기억하고 그리지 않습니다.
-   */
+  // 2026-12-11: 초기 6초 타이머로 지구본(EarthGlobeGL)을 백그라운드 사전 마운트하면 두 번째 GL 컨텍스트·DEM·셰이더 생성이
+  // 지상 카메라 회전 구간(+9s대)과 겹쳐 심한 끊김을 유발하므로, 실제 줌아웃 상승(mapShown) 시점에만 마운트합니다.
   const [overlayPrewarm, setOverlayPrewarm] = useState(false);
-  useEffect(() => {
-    if (!isActive || overlayPrewarm) return undefined;
-    let t: ReturnType<typeof setTimeout> | null = null;
-    const tryWarm = () => {
-      const vst = getVolumetricStatus();
-      if (
-        useCelestialStore.getState().isGestureBlocked ||
-        volBusyRef.current ||
-        volPendingRef.current ||
-        isStartupPrewarmBoost() ||
-        (VOLUMETRIC_SKY_ENABLED && !vst.prewarmDone && vst.phase !== 'off' && vst.phase !== 'failed')
-      ) {
-        t = setTimeout(tryWarm, 2500);
-        return;
-      }
-      prewarmMinuteRef.current = Math.floor(Date.now() / 60000);
-      setOverlayPrewarm(true);
-    };
-    t = setTimeout(tryWarm, 6000);
-    return () => { if (t) clearTimeout(t); };
-  }, [isActive, overlayPrewarm]);
   const prewarmMinuteRef = useRef(0);
   const [divingLocation, setDivingLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   /**

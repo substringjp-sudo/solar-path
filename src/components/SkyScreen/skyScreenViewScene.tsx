@@ -94,11 +94,11 @@ export function SkySceneLayer({ k }: { k: C9 }) {
 }
 
 export function SkySandboxOverlays({ k }: { k: C9 }) {
-  const { expertMode, isCameraOverlayActive, ascended, language, teleX, setTeleX, sandboxGearBag, setSandboxGearBag, graphicsQuality, sandboxLongExpUri, sandboxLongExpProgress, effectiveSandboxGearBag, sandboxOptics, sandboxLiveView, buildArHorizon, terrainData, eyeH, sunAzimuth, sunAltitude, sandboxWindLayers, sandboxSkyline, sandboxZoneHist, dockInset, sandboxLongExpBusy, sandboxShootMode, glassInk, glassLineRGB, panelC, sandboxGearBadge, wantPhotoLongExp, sandboxGearActive, setSandboxLongExpUri, setSandboxZoneHist, sandboxTlPreviewing, sandboxTlClock, stopSandboxTlPreview, sandboxTlPlan, currentTime, setCollapseNonce, startSandboxTlPreview } = k;
+  const { expertMode, isCameraOverlayActive, ascended, picked, pickedDetailOpen, language, teleX, setTeleX, sandboxGearBag, setSandboxGearBag, graphicsQuality, sandboxLongExpUri, sandboxLongExpProgress, effectiveSandboxGearBag, sandboxOptics, sandboxLiveView, buildArHorizon, terrainData, eyeH, sunAzimuth, sunAltitude, sandboxWindLayers, sandboxSkyline, sandboxZoneHist, dockInset, sandboxLongExpBusy, sandboxShootMode, glassInk, glassLineRGB, panelC, sandboxGearBadge, wantPhotoLongExp, sandboxGearActive, setSandboxLongExpUri, setSandboxZoneHist, sandboxTlPreviewing, sandboxTlClock, stopSandboxTlPreview, sandboxTlPlan, currentTime, setCollapseNonce, startSandboxTlPreview } = k;
   return (
     <>
-          {/* 샌드박스 좌측 상단 작은 원형 확장 버튼 (현재 설정값 줄 아래: 효과렌즈 · 필터 · 필름 빠른 선택 — 일반/천체/타임랩스 공통) */}
-          {expertMode && !isCameraOverlayActive && !ascended && (
+          {/* 샌드박스 좌측 상단 작은 원형 확장 버튼 (현재 설정값 줄 아래: 효과렌즈 · 필터 · 필름 빠른 선택 — 고른 대상 상세가 열리면 숨김) */}
+          {expertMode && !isCameraOverlayActive && !ascended && !(picked && pickedDetailOpen) && (
             <SandboxQuickOpticsButtons
               language={language}
               top={HEADER_HEIGHT + 38}
@@ -152,9 +152,9 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
             </View>
           )}
 
-          {/* 샌드박스 천체/광학 자동 합성 상태 & 타임랩스 메인화면 재생 컨트롤 */}
+          {/* 샌드박스 천체/광학 자동 합성 상태 & 타임랩스 메인화면 재생 컨트롤 (상단 광학 레일·객체 상세와 겹치지 않게 하단 우측 배치) */}
           {expertMode && !isCameraOverlayActive && (sandboxLongExpBusy || sandboxLongExpUri || sandboxShootMode === 'timelapse') && (
-            <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
+            <View style={[overlayStyles.opticsBannerWrap, { bottom: dockInset + 16 }, ascended && { left: 16, right: 16, alignItems: 'center' }]} pointerEvents="box-none">
               <GlassSurface style={overlayStyles.previewBanner}>
                 {sandboxLongExpBusy ? (
                   sandboxLongExpProgress ? (
@@ -193,14 +193,14 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
                   ) : (
                     <>
                       <ActivityIndicator size="small" color={sandboxShootMode === 'astro' ? panelC.moon : glassInk.accent} />
-                      <Text style={[overlayStyles.previewBannerText, { color: glassInk.text }]}>
+                      <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={1}>
                         {L3(language, `광학 렌즈·필터 시뮬레이션 중… (${sandboxGearBadge})`, `Simulating optics… (${sandboxGearBadge})`, `光学シミュレーション中… (${sandboxGearBadge})`)}
                       </Text>
                     </>
                   )
                 ) : sandboxLongExpUri ? (
                   <>
-                    <Text style={[overlayStyles.previewBannerText, { color: glassInk.text }]}>
+                    <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={1}>
                       {sandboxShootMode === 'astro' || (wantPhotoLongExp && !sandboxGearActive)
                         ? L3(language, '장노출 합성 결과', 'Long-exposure preview', '長露光プレビュー')
                         : `${L3(language, '광학 시뮬레이션', 'Optical preview', '光学プレビュー')}${sandboxGearBadge ? ` · ${sandboxGearBadge}` : ''}`}

@@ -497,6 +497,7 @@ export function buildFarRoadLamps(
   return count > 0 ? new Float32Array(out) : null;
 }
 
+
 const FAR_LIGHT_MAGIC = 0x314c5246; // 'FRL1'
 
 export function packFarLightBundle(
@@ -596,10 +597,11 @@ export async function writeFarLightDiskCache(
   lon: number,
   lights: FarBuildingLightData | null,
   lamps: Float32Array | null,
+  prepackedRaw?: Uint8Array,
 ): Promise<void> {
-  if (!lights && !lamps) return;
+  if (!lights && !lamps && !prepackedRaw) return;
   try {
-    const raw = packFarLightBundle(lights, lamps);
+    const raw = prepackedRaw ?? packFarLightBundle(lights, lamps);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
     writeAuxBinaryCache(farLightDiskCacheKey(lat, lon), gz);
   } catch {

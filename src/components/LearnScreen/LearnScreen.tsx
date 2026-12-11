@@ -51,6 +51,7 @@ import { DataSection } from './DataSection';
 import { WhySection } from './WhySection';
 import { ZoneHead } from './ZoneHead';
 import { DataBottomDock, useDataScrollState } from './DataScrollDial';
+import { FixedDockPortal } from '../glass/FixedDockHost';
 import type { AppMode } from '../../utils/ui/modeStrip';
 
 interface LearnScreenProps {
@@ -547,22 +548,24 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         </PressScale>
       </ScrollView>
 
-      <DataBottomDock
-        language={language}
-        activeSection={activeSection}
-        scrollRatio={scrollRatio}
-        sectionRatios={sectionRatios}
-        scrollY={scrollY}
-        refreshing={load.kind === 'loading'}
-        onSelectSection={scrollTo}
-        onScrubRatio={handleScrubRatio}
-        onScrollTop={scrollToTop}
-        onRefresh={() => get(true)}
-        onGoSimulation={() => { setExpertMode(false); openSky(); }}
-        onGoSandbox={openSandbox}
-        onPickMode={onPickMode}
-        onDockHeight={setDockH}
-      />
+      <FixedDockPortal tab="learn">
+        <DataBottomDock
+          language={language}
+          activeSection={activeSection}
+          scrollRatio={scrollRatio}
+          sectionRatios={sectionRatios}
+          scrollY={scrollY}
+          refreshing={load.kind === 'loading'}
+          onSelectSection={scrollTo}
+          onScrubRatio={handleScrubRatio}
+          onScrollTop={scrollToTop}
+          onRefresh={() => get(true)}
+          onGoSimulation={() => { setExpertMode(false); openSky(); }}
+          onGoSandbox={openSandbox}
+          onPickMode={onPickMode}
+          onDockHeight={setDockH}
+        />
+      </FixedDockPortal>
     </View>
   );
 };

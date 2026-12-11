@@ -21,6 +21,7 @@ import { contentInsetTop } from '../utils/ui/headerLayout';
 import type { LearnEntry } from '../utils/learn/learnSections';
 import { springTo } from '../theme/motion';
 import type { AppMode } from '../utils/ui/modeStrip';
+import { FixedDockOutlet, FixedDockProvider } from './glass/FixedDockHost';
 
 interface TabNavigatorProps {
   activeTab: AppTab;
@@ -169,7 +170,8 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
   );
 
   return (
-    <View collapsable={false} style={styles.container} {...panResponder.panHandlers}>
+    <FixedDockProvider>
+      <View collapsable={false} style={styles.container} {...panResponder.panHandlers}>
       {/* React Native Android(Fabric)에서 GLView 상위 View 의 pointerEvents 가 'auto' ↔ 'none' 으로 바뀌고
           collapsable={false} 가 없으면 View Flattening 상태가 바뀌며 네이티브 ViewGroup 에서 TextureView(GLView)가
           removeView → addView 되어 SurfaceTexture 와 GLContext 가 파괴·재생성됩니다.
@@ -209,7 +211,10 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
           />
         </View>
       </Animated.View>
-    </View>
+      {/* 하단 네비게이터는 슬라이드 트랙 바깥에 고정 — 탭 전환 시 본문만 가로로 넘어갑니다. */}
+      <FixedDockOutlet activeTab={activeTab} />
+      </View>
+    </FixedDockProvider>
   );
 };
 

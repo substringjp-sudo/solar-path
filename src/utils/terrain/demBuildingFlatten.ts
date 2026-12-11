@@ -26,6 +26,7 @@ import { smoothstep } from '../math';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { nativeFlattenDemPatch, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
+import { levelClosedLakes } from './demWaterLevel';
 
 /** demTiles.ts 의 DEM_TILE_SIZE_PX 와 같음(그 모듈은 앱 의존성을 끌어와 시험에서 못 읽으므로 값만). */
 const DEM_TILE_SIZE_PX = 256;
@@ -62,8 +63,8 @@ export const FOOTPRINT_LOW_Q = 0.25;
 export const WATER_MIN_HALF_M = 60;
 /** 수면 고도: 물 칸만의 평균 반폭(m) — 강을 따라 천천히 내려가는 수면만 남김. */
 export const WATER_MEAN_HALF_M = 250;
-/** 넓은 물 판정 반폭(m). 이보다 좁은 물길(개울·도랑)은 수면을 맞추지 않음. */
-export const WATER_WIDE_HALF_M = 20;
+/** 넓은 물 판정 반폭(m). 도심 중형 하천·공원 호수까지 포함하고 10 m 안팎 개울은 제외. */
+export const WATER_WIDE_HALF_M = 12;
 
 /** 형태학 창 반폭(m). 창 한 변 ≈ 2·이 값 + 칸 하나. 도심 건물(대개 한 변 100 m 아래)보다 크게. */
 export const FLATTEN_WINDOW_HALF_M = 70;
@@ -409,12 +410,10 @@ export function flattenWaterHeights(
   }
   const stats: FlattenStats = { touched: 0, meanDropM: 0, maxDropM: 0, maxRaiseM: 0 };
   if (x1 < 0) return { heights: h, stats };
-  // 넓은 물만(둘레 반폭 WATER_WIDE_HALF_M 의 60 % 이상이 물) — 산골 개울·도랑은 물길이 경사를 따라 흐르므로 건드리지 않음.
+  // 넓은 물만(반폭 WATER_WIDE_HALF_M 의 44% 이상이 물) — 도심 중형 하천·공원 호수는 평탄화하고 좁은 개울은 유지.
   {
-    const rw = Math.max(1, Math.round(WATER_WIDE_HALF_M / texelM));
-    const core = boxBlur(wm, n, rw);
-    for (let k = 0; k < n * n; k++) core[k] = core[k] >= 0.6 ? 1 : 0;
-    // 속(core)을 다시 같은 폭만큼 넓혀 굽은 강의 가장자리 칸도 되살림(열기).
+    const rw = Math.max(1, Math.round(WATER_WIDE_HALF_M / texelM)), core = boxBlur(wm, n, rw);
+    for (let k = 0; k < n * n; k++) core[k] = core[k] >= 0.44 ? 1 : 0;
     const keep = rankFilter(core, n, rw + 1, false, 0, n - 1, 0, n - 1);
     x0 = n; x1 = -1; y0 = n; y1 = -1;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -433,12 +432,13 @@ export function flattenWaterHeights(
   let level = new Float32Array(n * n);
   for (let k = 0; k < n * n; k++) level[k] = wm[k] ? mn[k] : 0;
   const wb = boxBlur(wm, n, rMean);
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < 3; pass++) {
     const num = boxBlur(level, n, rMean);
     const next = new Float32Array(n * n);
     for (let k = 0; k < n * n; k++) next[k] = wm[k] && wb[k] > 1e-6 ? num[k] / wb[k] : 0;
     level = next;
   }
+  levelClosedLakes(wm, mn, level, { n, texelM, x0, x1, y0, y1 }, quickSelect);
   const out = new Float32Array(h);
   let sumDrop = 0;
   for (let k = 0; k < n * n; k++) {
@@ -613,7 +613,7 @@ const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats 
 
 function makeDemFlatKey(patch: DemPatch, cover: BuildingCover, n: number): string {
   return (
-    `dem_flat_v1_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
+    `dem_flat_v2_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
     `${n}_${Math.round(patch.observerU * 256)}_${Math.round(patch.observerV * 256)}_` +
     `${cover.size}_${cover.footprints?.length ?? 0}_${cover.water?.length ?? 0}_${cover.pave ? 1 : 0}`
   );

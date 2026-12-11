@@ -14,6 +14,7 @@ import {
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
+import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 
 export const BUILDING_VERT = /* glsl */ `
 precision highp float;
@@ -135,58 +136,43 @@ float bf_grainCellNoise(float salt) {
  * 2026-11-18 가로등 머리(사용자 제안: 큰 도로에 가로등). 건물과 같은 지반 고도·투영 규약(BUILDING_VERT 머리)을 쓰고,
  * 땅 위 position.y(9 m) 자리에 화면 크기 점으로 그립니다. 멀수록 작아지고(1.5~9 px) 대기에 잠깁니다.
  */
-export const LAMP_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+export const LAMP_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + /* glsl */ `
 attribute float aLampFrame;
-uniform float uLampPx;
-uniform float uGroundGrain;
-uniform float uGroundGrainCell;
-varying float vElevSin;
-varying float vDistGain;
-varying float vOrigPx;
-varying float vDrawPx;
+uniform float uLampPx, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
+varying float vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
 void main() {
   vec2 g = vec2(position.x, position.z) - mix(uUrbanEyeOffset, uBldEyeOffset, aLampFrame);
   float d = max(length(g), 0.1);
-  // 240 m 이내의 가까운 가로등은 3D 가로등 형태(lampMesh3D)가 전담하고, 30 km 밖은 생략합니다.
   if (d < 240.0 || d > 30500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
-    vOrigPx = 1.0;
-    vDrawPx = 0.0;
+    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0;
     return;
   }
-  // 가로등 점 스프라이트(최대 8.5px)가 바로 앞의 3D 건물 외벽이나 원거리 건물 실루엣 앞으로 삐져나오지 않도록 깊이 반경을 살짝 뒤(+0.32)로 둡니다.
   float r = bf_ringRadius(d) + 0.32;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d;
   vElevSin = p.y / max(length(p), 0.001);
-  vec4 wp = modelMatrix * vec4(p, 1.0);
-  gl_Position = projectionMatrix * viewMatrix * wp;
+  gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float szRaw = uLampPx * 2400.0 / max(d, 260.0);
-  float origPx = clamp(szRaw, 1.85 * uLampPx, 8.5 * uLampPx);
+  float basePx = clamp(szRaw, 1.85 * uLampPx, 8.5 * uLampPx);
+  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.4), 16.0 * uLampPx);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 1.4, origPx * 0.85 + uGroundGrainCell * 0.6) : 0.0;
   gl_PointSize = origPx + padPx;
-  vOrigPx = origPx;
-  vDrawPx = gl_PointSize;
-  vDistGain = clamp(pow(szRaw / origPx, 0.35), 0.38, 1.0);
+  vOrigPx = origPx; vDrawPx = gl_PointSize;
+  vHazeSpread = origPx / max(basePx, 0.001);
+  vDistGain = clamp(pow(szRaw / basePx, 0.35), 0.38, 1.0);
 }
 `;
 export const LAMP_FRAG = /* glsl */ `
 precision highp float;
 ${ATMOSPHERE_GLSL}
 ${GRAIN_JITTER_GLSL}
-varying float vDistM;
-varying float vElevSin;
-varying float vDistGain;
-varying float vOrigPx;
-varying float vDrawPx;
-uniform float uLampGlow;
-uniform float uBeta;
-uniform float uFogExtKm;
-uniform float uAngstrom;
-uniform float uElevScale;
+${LIGHT_HAZE_FRAG_GLSL}
+varying float vDistM, vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
+uniform float uLampGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (vDistM < 240.0 || vDistM > 30500.0 || uLampGlow <= 0.001) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
@@ -198,32 +184,24 @@ void main() {
   }
   float r2Center = dot(q, q);
   if (r2Center > 1.0) discard;
-  // 지형 깊이 버퍼가 산 뒤를 가리지만, 높은 하늘 영역과 겹치는 예외를 막는 완만한 상단 가드
   float skyGuard = 1.0 - smoothstep(0.18, 0.28, vElevSin);
   if (skyGuard <= 0.002) discard;
-  // 근거리(240~1400 m)는 갓 아래 전구 비대칭 모양을 유지하고, 원거리(1.4~30 km)는 대칭 점광으로 전환해 일렬 도로 선이 끊기거나 깜빡이지 않게 함
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.2, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  if (hz.alive <= 0.001) discard;
   float hoodW = 1.0 - smoothstep(1100.0, 2400.0, vDistM);
-  vec2 bulb = mix(q, vec2(q.x * 0.85, (q.y + 0.42) * 1.35), hoodW);
+  vec2 qCore = q * vHazeSpread;
+  vec2 bulb = mix(qCore, vec2(qCore.x * 0.85, (qCore.y + 0.42) * 1.35), hoodW);
   float r2 = dot(bulb, bulb);
-  float hood = mix(1.0, smoothstep(-0.22, 0.04, q.y + 0.42), hoodW);
-  // 경계층 연무·안개 및 볼륨 저층 구름/비안개(uFogExtKm) 수평 소광을 지형·3D 건물과 정확히 동기화합니다.
-  float dKm = vDistM / 1000.0;
-  float fogExcess = max(0.0, uBeta - 0.026);
-  float effKm = dKm * (2.2 + fogExcess * 24.0);
-  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.55 * dKm);
-  float koschGate = smoothstep(0.005, 0.055, T.g);
-  if (koschGate <= 0.001) discard;
-  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-  float core = exp(-r2 * mix(18.0, 22.0, hoodW) * mix(1.0, 0.35, hazeAmt)) * hood * mix(1.0, 0.48, hazeAmt);
-  float halo = exp(-r2 * mix(mix(4.4, 1.6, hazeAmt), 5.2, hoodW)) * mix(0.2, 1.0, hood) * (1.0 + 0.35 * hazeAmt);
-  float intensity = core + halo * 0.72;
-  if (intensity <= 0.003) discard;
-  float nearIn = smoothstep(240.0, 330.0, vDistM);
-  float fade = (1.0 - smoothstep(26000.0, 30500.0, vDistM)) * nearIn;
-  vec3 Teff = T * koschGate;
-  vec3 col = vec3(1.00, 0.93, 0.78) * core + vec3(1.00, 0.56, 0.16) * halo * 0.72;
+  float hood = mix(1.0, smoothstep(-0.22, 0.04, qCore.y + 0.42), hoodW);
+  float core = exp(-r2 * mix(18.0, 22.0, hoodW) * mix(1.0, 0.35, hz.hazeAmt)) * hood * mix(1.0, 0.48, hz.hazeAmt);
+  float halo = exp(-r2 * mix(mix(4.4, 1.6, hz.hazeAmt), 5.2, hoodW)) * mix(0.2, 1.0, hood) * (1.0 + 0.35 * hz.hazeAmt);
+  float scHalo = lh_scatterProfile(r2Center, vHazeSpread) * 0.40;
+  vec3 col = (vec3(1.00, 0.93, 0.78) * core + vec3(1.00, 0.56, 0.16) * halo * 0.72) * hz.Tdirect
+           + vec3(1.00, 0.68, 0.32) * scHalo * hz.Tscatter;
+  if (dot(col, vec3(1.0)) <= 0.001) discard;
+  float fade = (1.0 - smoothstep(26000.0, 30500.0, vDistM)) * smoothstep(240.0, 330.0, vDistM);
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(2.7) * 0.16, 0.84, 1.16) : 1.0;
-  gl_FragColor = vec4(col * uLampGlow * Teff * fade * skyGuard * vDistGain * gLum, 1.0);
+  gl_FragColor = vec4(col * uLampGlow * fade * skyGuard * vDistGain * gLum, 1.0);
 }
 `;
 
@@ -253,43 +231,33 @@ vec3 bf_lightTint(float tone) {
 /**
  * 원거리(900 m ~ 30 km) 건물들의 층별 야간 불빛 점 스프라이트(낮에는 정점 셰이더에서 즉시 폐기).
  */
-export const FAR_BLD_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+export const FAR_BLD_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + /* glsl */ `
 attribute vec2 aLightSeed;
-uniform float uLampPx;
-uniform float uWinRate;
-uniform float uWinGlow;
-uniform float uGroundGrain;
-uniform float uGroundGrainCell;
-varying float vTone;
-varying float vDistGain;
-varying float vOrigPx;
-varying float vDrawPx;
+uniform float uLampPx, uWinRate, uWinGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
+varying float vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < 900.0 || d > 30500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
-    vOrigPx = 1.0;
-    vDrawPx = 0.0;
+    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0;
     return;
   }
   float r = bf_ringRadius(d);
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
-  vDistM = d;
-  vTone = aLightSeed.y;
-  vec4 wp = modelMatrix * vec4(p, 1.0);
-  gl_Position = projectionMatrix * viewMatrix * wp;
+  vDistM = d; vTone = aLightSeed.y;
+  gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float szRaw = uLampPx * 3400.0 / max(d, 900.0);
-  float origPx = clamp(szRaw, 2.0 * uLampPx, 5.4 * uLampPx);
+  float basePx = clamp(szRaw, 2.0 * uLampPx, 5.4 * uLampPx);
+  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.6), 13.0 * uLampPx);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 1.4, origPx * 0.85 + uGroundGrainCell * 0.6) : 0.0;
   gl_PointSize = origPx + padPx;
-  vOrigPx = origPx;
-  vDrawPx = gl_PointSize;
-  // 점광원의 겉보기 광속은 거리² 에 반비례 — 크기를 2px 로 막은 만큼 밝기를 (실제 크기/표시 크기)^1.2 로 줄입니다(눈의 어둠 적응 보정으로 제곱보다 완만).
-  vDistGain = clamp(pow(szRaw / origPx, 0.35), 0.42, 1.0);
+  vOrigPx = origPx; vDrawPx = gl_PointSize;
+  vHazeSpread = origPx / max(basePx, 0.001);
+  vDistGain = clamp(pow(szRaw / basePx, 0.35), 0.42, 1.0);
 }
 `;
 export const FAR_BLD_LIGHT_FRAG = /* glsl */ `
@@ -297,16 +265,9 @@ precision highp float;
 ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
-varying float vDistM;
-varying float vTone;
-varying float vDistGain;
-varying float vOrigPx;
-varying float vDrawPx;
-uniform float uWinGlow;
-uniform float uBeta;
-uniform float uFogExtKm;
-uniform float uAngstrom;
-uniform float uElevScale;
+${LIGHT_HAZE_FRAG_GLSL}
+varying float vDistM, vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
+uniform float uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
@@ -318,23 +279,17 @@ void main() {
   }
   float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  float dKm = vDistM / 1000.0;
-  float fogExcess = max(0.0, uBeta - 0.026);
-  float effKm = dKm * (2.2 + fogExcess * 24.0);
-  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.55 * dKm);
-  float koschGate = smoothstep(0.005, 0.055, T.g);
-  if (koschGate <= 0.001) discard;
-  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-  float core = exp(-r2 * mix(18.0, 5.2, hazeAmt)) * mix(1.0, 0.45, hazeAmt);
-  float halo = exp(-r2 * mix(4.5, 1.45, hazeAmt)) * (0.42 + 0.40 * hazeAmt);
-  float intensity = core + halo;
-  if (intensity <= 0.003) discard;
-  vec3 winTint = bf_lightTint(vTone);
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.2, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  if (hz.alive <= 0.001) discard;
+  float r2Core = r2 * vHazeSpread * vHazeSpread;
+  float core = exp(-r2Core * mix(18.0, 5.2, hz.hazeAmt)) * mix(1.0, 0.45, hz.hazeAmt);
+  float halo = exp(-r2Core * mix(4.5, 1.45, hz.hazeAmt)) * (0.42 + 0.40 * hz.hazeAmt);
+  float scHalo = lh_scatterProfile(r2, vHazeSpread) * 0.30;
+  vec3 Tsum = (core + halo) * hz.Tdirect + scHalo * hz.Tscatter;
+  if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
-  // 가시거리 한계(Koschmieder 문턱 T.g <= 0.005) 너머에서는 수천 개의 가산 합성(AdditiveBlending) 점들이 겹쳐 안개를 뚫고 나오지 않도록 완전 소거합니다.
-  vec3 Tfog = T * koschGate;
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
-  gl_FragColor = vec4(winTint * intensity * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * Tfog * fade * vDistGain * gLum, 1.0);
+  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * fade * vDistGain * gLum, 1.0);
 }
 `;
 
@@ -431,34 +386,19 @@ void main() {
  * 깊이 반경은 30 km 건물 반경(470)보다 살짝 뒤(471)라 가까운 땅·산이 가립니다. 지구 곡률 가림은 정점에서, 소광은 조각에서.
  * 밝기는 지역 빛지도 배율(uWinGlow)을 쓰지 않고 밤 정도(uCityGlow)만 씁니다 — 시골에서 멀리 보이는 도시가 어두워지면 안 됩니다.
  */
-export const CITY_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+export const CITY_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + /* glsl */ `
 attribute vec2 aLightSeed;
-attribute float aAmp;
-attribute float aSize;
-attribute float aMid;
-uniform float uLampPx;
-uniform float uWinRate;
-uniform float uCityGlow;
-uniform float uGroundGrain;
-uniform float uGroundGrainCell;
-varying float vTone;
-varying float vAmp;
-varying float vOrigPx;
-varying float vDrawPx;
+attribute float aAmp, aSize, aMid;
+uniform float uLampPx, uWinRate, uCityGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
+varying float vTone, vAmp, vOrigPx, vDrawPx, vHazeSpread;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  // 밤이 깊어 창문 점등률이 낮아져도 큰 도시는 대부분 켜져 있음(0.30~1.0)
   float keep = clamp(0.30 + 0.70 * uWinRate / 0.46, 0.0, 1.0);
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
-  // 틈 메우기 점(aMid=1)은 지형 고도를 따라가고, 6 km 밖에서 바다 위(고도 0.4 m 미만)는 지웁니다. 먼 도시 점은 해수면 기준.
   bool hasDem = uDemValid > 0.5 || uDemFarValid > 0.5;
   float gElev = aMid > 0.5 ? bf_groundElev(g) : 0.0;
-  // 바다 컷은 6 km 밖에서만: 거친 DEM 은 하코다테 지협 같은 낮은 땅을 0 m(바다)로 읽어 도심이 통째로 지워졌습니다(사용자 폰).
-  // 가까운 곳의 빛지도 번짐은 바다 위 항구 불빛처럼 보이는 정도라 두고, 먼 곳(번짐 폭 11 km)만 고도로 거릅니다.
   float seaCut = (aMid > 0.5 && hasDem && gElev < 0.4 && d > 6000.0) ? 0.0 : 1.0;
-  // 산 능선 · 비탈에는 점을 놓지 않습니다(사용자 폰): 빛지도 칸은 거칠어 산 위에도 불빛이 번져 있으므로,
-  // 이웃 지형과 비교해 가파르거나(경사) 주변보다 솟은 곳(봉우리·능선)은 지웁니다. 도시는 대개 낮고 평평한 곳에 있습니다.
   float mtn = 1.0;
   if (aMid > 0.5 && hasDem) {
     float st = clamp(d * 0.02, 120.0, 600.0);
@@ -478,23 +418,19 @@ void main() {
   if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
-    vOrigPx = 1.0;
-    vDrawPx = 0.0;
+    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0;
     return;
   }
-  // 틈 메우기 점(aMid=1, 1.2~30 km)은 지형·원거리 건물과 같은 깊이 반경(bf_ringRadius)에 두어 내려다볼 때 지형 뒤에 가려지지 않게 합니다.
   float r = aMid > 0.5 ? mix(bf_ringRadius(d), 471.0, smoothstep(26000.0, 32000.0, d)) : 471.0;
   vec3 p = gp_project(g, h, eyeElevM, r);
-  vDistM = d;
-  vTone = aLightSeed.y;
-  vAmp = aAmp * vis * nearIn;
-  vec4 wp = modelMatrix * vec4(p, 1.0);
-  gl_Position = projectionMatrix * viewMatrix * wp;
-  float origPx = clamp(uLampPx * aSize, 2.0 * uLampPx, 9.0 * uLampPx);
+  vDistM = d; vTone = aLightSeed.y; vAmp = aAmp * vis * nearIn;
+  gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
+  float basePx = clamp(uLampPx * aSize, 2.0 * uLampPx, 9.0 * uLampPx);
+  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.0, uBeta, uFogExtKm, 2.5), 18.0 * uLampPx);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 1.4, origPx * 0.85 + uGroundGrainCell * 0.6) : 0.0;
   gl_PointSize = origPx + padPx;
-  vOrigPx = origPx;
-  vDrawPx = gl_PointSize;
+  vOrigPx = origPx; vDrawPx = gl_PointSize;
+  vHazeSpread = origPx / max(basePx, 0.001);
 }
 `;
 export const CITY_LIGHT_FRAG = /* glsl */ `
@@ -502,16 +438,9 @@ precision highp float;
 ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
-varying float vDistM;
-varying float vTone;
-varying float vAmp;
-varying float vOrigPx;
-varying float vDrawPx;
-uniform float uCityGlow;
-uniform float uBeta;
-uniform float uFogExtKm;
-uniform float uAngstrom;
-uniform float uElevScale;
+${LIGHT_HAZE_FRAG_GLSL}
+varying float vDistM, vTone, vAmp, vOrigPx, vDrawPx, vHazeSpread;
+uniform float uCityGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uCityGlow <= 0.001 || vAmp <= 0.002) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
@@ -523,17 +452,15 @@ void main() {
   }
   float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  float dKm = vDistM / 1000.0;
-  float fogExcess = max(0.0, uBeta - 0.026);
-  float effKm = dKm * (2.0 + fogExcess * 24.0);
-  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.55 * dKm);
-  float koschGate = smoothstep(0.005, 0.055, T.g);
-  if (koschGate <= 0.001) discard;
-  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-  float intensity = exp(-r2 * mix(14.0, 4.8, hazeAmt)) * mix(1.0, 0.45, hazeAmt) + exp(-r2 * mix(4.0, 1.4, hazeAmt)) * (0.38 + 0.32 * hazeAmt);
-  vec3 Tfog = T * koschGate;
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.0, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  if (hz.alive <= 0.001) discard;
+  float r2Core = r2 * vHazeSpread * vHazeSpread;
+  float directI = exp(-r2Core * mix(14.0, 4.8, hz.hazeAmt)) * mix(1.0, 0.45, hz.hazeAmt) + exp(-r2Core * mix(4.0, 1.4, hz.hazeAmt)) * (0.38 + 0.32 * hz.hazeAmt);
+  float scHalo = lh_scatterProfile(r2, vHazeSpread) * 0.32;
+  vec3 Tsum = directI * hz.Tdirect + scHalo * hz.Tscatter;
+  if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(4.7) * 0.16, 0.84, 1.16) : 1.0;
-  gl_FragColor = vec4(bf_lightTint(vTone) * intensity * vAmp * 2.4 * (0.55 + 0.35 * vTone) * uCityGlow * Tfog * gLum, 1.0);
+  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * vAmp * 2.4 * (0.55 + 0.35 * vTone) * uCityGlow * gLum, 1.0);
 }
 `;
 
@@ -830,23 +757,15 @@ void main() {
 ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
-
-uniform float uWinRate;
-uniform float uWinGlow;
-uniform float uBeta;
-uniform float uFogExtKm;
-uniform float uAngstrom;
-uniform float uElevScale;
-
+${LIGHT_HAZE_FRAG_GLSL}
+uniform float uWinRate, uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   vec2 dwx = clamp(dFdx(vWallCoord.xy), vec2(-6.0), vec2(6.0));
   vec2 dwy = clamp(dFdy(vWallCoord.xy), vec2(-6.0), vec2(6.0));
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 8500.0 || eyeWinFade <= 0.001) discard;
   if (vWallCoord.x < 0.0 || vWallCoord.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
-  // 창고/산업 시설(style 3)은 야간 창문 점등 대폭 축소
   float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
-
   vec2 wallXY = vWallCoord.xy;
   if (uGroundGrain > 0.5) {
     float grainR = mix(0.10, 0.25, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
@@ -855,67 +774,43 @@ void main() {
   }
   float cellU = wallXY.x / ${WINDOW_CELL_M.toFixed(1)};
   float cellV = wallXY.y / ${WINDOW_CELL_M.toFixed(1)};
-  float colIdx = floor(cellU);
-  float rowIdx = floor(cellV);
+  float colIdx = floor(cellU), rowIdx = floor(cellV);
   if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx < 0.0 || rowIdx >= vWallCoord.w) discard;
-
-  // 건물 전체 창문 개수에 내림(floor) 적용 → 2시 이후 1%일 때 소형 시골 건물(<100칸)은 0개로 완전 소등
   float totalWin = vWallCoord.z * vWallCoord.w;
   float litQuota = floor(totalWin * clamp(styleRate, 0.0, 1.0));
   if (litQuota < 0.5) discard;
-
   vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
   float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
-  float rLit = bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ));
-  if (rLit >= litQuota / max(1.0, totalWin)) discard;
-
-  // 경계층 안개·연무 및 볼륨 저층 구름/비안개(uFogExtKm) 수평 투과율(T)을 3D 건물 외벽과 정확히 동기화합니다.
-  float dKm = vDistM / 1000.0;
-  float fogExcess = max(0.0, uBeta - 0.026);
-  float effKm = dKm * (2.2 + fogExcess * 24.0);
-  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.55 * dKm);
-  float koschGate = smoothstep(0.005, 0.055, T.g);
-  if (koschGate <= 0.001) discard;
-  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-
-  float uF = fract(cellU);
-  float vF = fract(cellV);
+  if (bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ)) >= litQuota / max(1.0, totalWin)) discard;
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.2, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  if (hz.alive <= 0.001) discard;
+  float hazeAmt = hz.hazeAmt;
+  float uF = fract(cellU), vF = fract(cellV);
   float farPad = smoothstep(500.0, 2600.0, vDistM) * 0.16;
   float aa = clamp(vDistM * 0.00065 + hazeAmt * 0.30, 0.02, 0.46);
-  float xLo = 0.25 - farPad, xHi = 0.75 + farPad;
-  float yLo = 0.30 - farPad, yHi = 0.74 + farPad;
+  float xLo = 0.25 - farPad, xHi = 0.75 + farPad, yLo = 0.30 - farPad, yHi = 0.74 + farPad;
   float wx = smoothstep(xLo - aa, xLo + aa, uF) * (1.0 - smoothstep(xHi - aa, xHi + aa, uF));
   float wy = smoothstep(yLo - aa, yLo + aa, vF) * (1.0 - smoothstep(yHi - aa, yHi + aa, vF));
   float paneCore = mix(wx * wy, 0.72, smoothstep(1200.0, 3200.0, vDistM)) * mix(1.0, 0.45, hazeAmt);
-
-  // Tiny Glade 스타일: 켜진 유리창 바깥 창틀·하단 창턱(Sill)·주변 외벽 및 안개 입자에 번지는 따뜻한 간접광(320m 이내 근거리 및 안개 시에만 계산)
-  float wallBleed = 0.0;
-  float sillBounce = 0.0;
+  float wallBleed = 0.0, sillBounce = 0.0;
   float bleedFade = max(1.0 - smoothstep(180.0, 320.0, vDistM), hazeAmt * 0.90);
   if (bleedFade > 0.005) {
-    float dxOut = max(0.0, max(xLo - uF, uF - xHi));
-    float dyOut = max(0.0, max(yLo - vF, vF - yHi));
-    float dPane = length(vec2(dxOut, dyOut * 1.15));
+    float dPane = length(vec2(max(0.0, max(xLo - uF, uF - xHi)), max(0.0, max(yLo - vF, vF - yHi)) * 1.15));
     wallBleed = exp(-dPane * mix(8.5, 2.8, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.34, 0.49, hazeAmt), dPane)) * mix(0.26, 0.52, hazeAmt) * bleedFade;
     sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
       * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.34 * bleedFade;
   }
-  float totalEmit = max(paneCore, wallBleed + sillBounce);
-  if (totalEmit < 0.006) discard;
-
+  if (max(paneCore, wallBleed + sillBounce) < 0.006) discard;
   float rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
   vec3 winTint = bf_lightTint(rTone);
-  // 실내 천장→바닥 음영 그라데이션 + 외벽·안개 번짐은 유리창보다 한 톤 더 따뜻한 호박색 반사광으로 분리
   float interiorGrad = 0.78 + 0.30 * clamp((vF - yLo) / max(0.05, yHi - yLo), 0.0, 1.0);
   vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
-  vec3 finalWinCol = winTint * (paneCore * interiorGrad) + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore));
-
-  // 2026-12-03: 먼 건물 불빛(×2.4)과 가까운 창문의 밝기를 일치시키되, 안개 시에는 Tfog로 거리에 따라 흐려지며 감쇠합니다.
+  vec3 finalWinCol = winTint * (paneCore * interiorGrad) * hz.Tdirect
+    + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore)) * (hz.Tdirect + hz.Tscatter * 0.45);
   float lum = (0.48 + 0.34 * rTone) * 2.6 * uWinGlow * eyeWinFade;
   float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
-  vec3 Tfog = T * koschGate;
   float winCellMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
-  gl_FragColor = vec4(finalWinCol * lum * Tfog * distFade * winCellMod, 1.0);
+  gl_FragColor = vec4(finalWinCol * lum * distFade * winCellMod, 1.0);
 }
 #elif defined(TERRAIN_LIT_OUT)
 ${TERRAIN_DIST_GLSL}

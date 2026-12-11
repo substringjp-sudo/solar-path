@@ -199,7 +199,7 @@ static DemFlattenStats flattenDemPatchRgba(
   constexpr double FOOTPRINT_LOW_Q = 0.25;
   constexpr double WATER_MIN_HALF_M = 60.0;
   constexpr double WATER_MEAN_HALF_M = 250.0;
-  constexpr double WATER_WIDE_HALF_M = 20.0;
+  constexpr double WATER_WIDE_HALF_M = 12.0;
 
   const size_t N2 = (size_t)n * n;
   const double texelM = tileSpanM / DEM_TILE_SIZE_PX;
@@ -324,7 +324,7 @@ static DemFlattenStats flattenDemPatchRgba(
     if (x1 >= 0) {
       int rw = std::max(1, (int)std::llround(WATER_WIDE_HALF_M / texelM));
       if (!boxBlurParallel(wm.data(), scratchB.data(), scratchA.data(), n, rw, cancel)) return aborted();
-      for (size_t k = 0; k < N2; k++) scratchB[k] = scratchB[k] >= 0.6f ? 1.0f : 0.0f;
+      for (size_t k = 0; k < N2; k++) scratchB[k] = scratchB[k] >= 0.44f ? 1.0f : 0.0f;
       if (!rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, rw + 1, false, 0, n - 1, 0, n - 1, cancel)) return aborted();
       x0 = n; x1 = -1; y0 = n; y1 = -1;
       for (int j = 0; j < n; j++) {
@@ -353,10 +353,51 @@ static DemFlattenStats flattenDemPatchRgba(
         std::vector<float> level(N2, 0.0f), wb(N2, 0.0f);
         for (size_t k = 0; k < N2; k++) level[k] = wm[k] > 0.0f ? scratchB[k] : 0.0f;
         if (!boxBlurParallel(wm.data(), wb.data(), scratchA.data(), n, rMean, cancel)) return aborted();
-        for (int pass = 0; pass < 2; pass++) {
+        for (int pass = 0; pass < 3; pass++) {
           if (!boxBlurParallel(level.data(), scratchC.data(), scratchA.data(), n, rMean, cancel)) return aborted();
           for (size_t k = 0; k < N2; k++) {
             level[k] = (wm[k] > 0.0f && wb[k] > 1e-6f) ? (scratchC[k] / wb[k]) : 0.0f;
+          }
+        }
+        // 닫힌 호수·저수지 연결 성분 단일 수위(20분위수) 고정
+        std::vector<uint8_t> vis(N2, 0);
+        std::vector<int32_t> q;
+        q.reserve(2048);
+        std::vector<float> vals;
+        vals.reserve(2048);
+        for (int j = y0; j <= y1; j++) {
+          for (int i = x0; i <= x1; i++) {
+            size_t s = (size_t)j * n + i;
+            if (wm[s] <= 0.0f || vis[s]) continue;
+            q.clear();
+            q.push_back((int32_t)s);
+            vis[s] = 1;
+            size_t hd = 0;
+            int bx0 = i, bx1 = i, by0 = j, by1 = j;
+            bool border = false;
+            while (hd < q.size()) {
+              int32_t c = q[hd++];
+              int cx = c % n, cy = c / n;
+              if (cx == 0 || cx == n - 1 || cy == 0 || cy == n - 1) border = true;
+              if (cx < bx0) bx0 = cx; if (cx > bx1) bx1 = cx;
+              if (cy < by0) by0 = cy; if (cy > by1) by1 = cy;
+              if (cx > 0 && wm[c - 1] > 0.0f && !vis[c - 1]) { vis[c - 1] = 1; q.push_back(c - 1); }
+              if (cx + 1 < n && wm[c + 1] > 0.0f && !vis[c + 1]) { vis[c + 1] = 1; q.push_back(c + 1); }
+              if (cy > 0 && wm[c - n] > 0.0f && !vis[c - n]) { vis[c - n] = 1; q.push_back(c - n); }
+              if (cy + 1 < n && wm[c + n] > 0.0f && !vis[c + n]) { vis[c + n] = 1; q.push_back(c + n); }
+            }
+            double bw = (bx1 - bx0 + 1) * texelM, bh = (by1 - by0 + 1) * texelM;
+            double longM = std::max(bw, bh), shortM = std::min(bw, bh);
+            double fill = ((double)q.size() * texelM * texelM) / std::max(1.0, bw * bh);
+            if (!border && longM <= 2500.0 && (longM / std::max(texelM, shortM) <= 3.5 || fill >= 0.35)) {
+              vals.clear();
+              vals.reserve(q.size());
+              for (int32_t idx : q) vals.push_back(scratchB[idx]);
+              size_t qIdx = std::min(vals.size() - 1, (size_t)std::floor(vals.size() * 0.2));
+              std::nth_element(vals.begin(), vals.begin() + qIdx, vals.end());
+              float flatH = vals[qIdx];
+              for (int32_t idx : q) level[idx] = flatH;
+            }
           }
         }
         for (size_t k = 0; k < N2; k++) {

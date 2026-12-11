@@ -447,16 +447,15 @@ void main() {
     }
     float pool = paveLamp(gSample);
     if (pool < 0.004 || uLampGlow < 0.001) discard;
-    float dKm = vDistM / 1000.0;
-    float fogExcess = max(0.0, uBeta - 0.026);
-    float effKm = dKm * (4.8 + fogExcess * 46.0);
-    vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * dKm);
-    float koschGate = smoothstep(0.018, 0.11, T.g);
-    if (koschGate <= 0.001) discard;
+    float dKm = vDistM / 1000.0, fogExcess = max(0.0, uBeta - 0.026);
+    vec3 T = atm_aerialTransmittance(dKm * (4.8 + fogExcess * 46.0), 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * dKm);
+    float directGate = smoothstep(0.018, 0.11, T.g), scatterGate = smoothstep(0.0015, 0.035, T.g);
+    if (max(directGate, scatterGate) <= 0.001) discard;
     float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-    vec3 Tfog = T * mix(vec3(1.0), T, hazeAmt * 0.85) * koschGate;
+    vec3 Tdirect = T * mix(vec3(1.0), T, hazeAmt * 0.85) * directGate;
+    vec3 Tscatter = pow(max(T, vec3(1e-5)), vec3(0.55)) * vec3(1.06, 0.88, 0.66) * smoothstep(0.10, 0.70, hazeAmt) * scatterGate;
     float fade = 1.0 - smoothstep(1350.0, 1580.0, vDistM);
-    gl_FragColor = vec4(uLampColor * (pool * pool) * uLampGlow * Tfog * fade * poolGrainMod, 1.0);
+    gl_FragColor = vec4(uLampColor * ((pool * pool) * Tdirect + pool * 0.24 * Tscatter) * uLampGlow * fade * poolGrainMod, 1.0);
     return;
   }
 #endif
@@ -1112,7 +1111,8 @@ void main() {
     amb = mix(amb, amb * 1.12, snowMask);
     sheen = mix(sheen, max(sheen, 0.18 * slopeFlat), snowMask * 0.5);
   }
-  outLitAlb = mix(outLitAlb, vec3(0.012, 0.042, 0.056), waterMix);
+  vec3 inlandWaterAlb = mix(vec3(0.024, 0.056, 0.058), vec3(0.010, 0.036, 0.054), smoothstep(0.35, 0.92, waterRaw));
+  outLitAlb = mix(outLitAlb, inlandWaterAlb, waterMix);
   amb = mix(amb, 1.0, waterMix);
   sheen = mix(sheen, 0.0, waterMix);
   gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);

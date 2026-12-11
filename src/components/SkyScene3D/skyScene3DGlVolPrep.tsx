@@ -25,6 +25,15 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared';
 import type { GK2 } from './skyScene3DGlFrame';
 
+async function waitQuietMs(ms: number, isAborted: () => boolean, isPaused: () => boolean): Promise<void> {
+  let left = ms;
+  while (left > 0 && !isAborted()) {
+    const step = Math.min(500, left);
+    await new Promise(r => setTimeout(r, step));
+    if (!isPaused()) left -= step;
+  }
+}
+
 export function glStage2(k: GK2) {
   const { locationRef, getLightEst, terrainFieldRef, layersRef, skySettingsRef, nightLightsRef, zoomProgressRef, exposureScaleRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, lastAppliedExposureScaleRef, volRef, sunRef, groundRef, buildingFieldRef, seaPlaneRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, volPrewarmBakeKeyRef, cameraAzRef, cameraElevRef, camera, metarsRef, volBusyRef, volFailedRef, renderer, gl, volGovRef, volQualityRef, clearVolBakeDebounce, volKeyRef, volHasSceneRef, volPendingRef, volSizeRef, volSettleRef, requestRender, prewarmedDayKeyRef, prewarmCancelRef, isActiveRef, isSlidingRef, lastInteractionEndPerfRef, volInteractingRef } = k;
 
@@ -304,18 +313,17 @@ export function glStage2(k: GK2) {
         }
         if (!aborted) setVolumetricStatus({ prewarm: null, prewarmDone: true });
 
-        // Phase 2: ±2시간 초기 프리워밍 완료 후, 당일 나머지 시간대를 배너 없이 유휴 시간에 조용히 미리 굽습니다.
+        // Phase 2: ±2시간 초기 프리워밍 완료 후, 초기 카메라 조작 구간을 피해 15초 유휴 대기 뒤 당일 나머지 시간대를 천천히 굽습니다.
         if (restBuckets.length > 0 && !aborted) {
           const restRemaining = restBuckets.slice();
           const pauseBg = () =>
             shouldPausePrewarm() ||
             isSlidingRef.current ||
-            (performance.now() - lastInteractionEndPerfRef.current < 1500);
+            (performance.now() - lastInteractionEndPerfRef.current < 3000);
+          await waitQuietMs(15_000, () => aborted, pauseBg);
           while (restRemaining.length > 0) {
             if (aborted) return;
-            while (pauseBg() && !aborted) {
-              await new Promise(r => setTimeout(r, 120));
-            }
+            while (pauseBg() && !aborted) await new Promise(r => setTimeout(r, 200));
             if (aborted) return;
             const bMs = nextPrewarmBucket(restRemaining, focusBucketNow());
             if (bMs == null) break;
@@ -333,7 +341,7 @@ export function glStage2(k: GK2) {
               );
             }
             if (aborted) return;
-            await new Promise(r => setTimeout(r, 220));
+            await new Promise(r => setTimeout(r, 450));
           }
         }
       })().catch(() => {

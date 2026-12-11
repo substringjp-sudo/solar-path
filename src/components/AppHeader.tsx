@@ -16,8 +16,8 @@ import { GlassSurface, glassTextShadow } from './glass/GlassSurface';
 import { TEXT as TEXT_DARK, RING } from '../theme/glassTokens';
 import { useGlassInk } from './glass/useGlassTone';
 import { MiniNorthCompass } from './glass/MiniNorthCompass';
-import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP, headerMaterial } from '../utils/ui/headerLayout';
-import { ForceScheme, makeStyles, useThemeColors } from '../theme/useTheme';
+import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP } from '../utils/ui/headerLayout';
+import { ForceScheme, makeStyles } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
 import { fmtAz, fmtEl, viewDiffers, type ViewAzEl } from '../utils/scene/sandboxDials';
 
@@ -118,7 +118,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   setMapVisible,
   isCameraActive = false,
 }) => {
-  const color = useThemeColors(); const styles = useStyles();
+  const styles = useStyles();
   const ink = useGlassInk(!!isCameraActive);
   const TEXT = ink.text;
   const ICON = ink.icon;
@@ -139,9 +139,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   if (isCameraActive && (!cameraHud || cameraHud.hidden)) return null;
 
   const showCamera = !!isCameraActive && !!cameraHud;
-  const glass = headerMaterial(activeTab) === 'glass';
-  const isGlass = showCamera || glass;
-  const unifiedSkyBar = !showCamera && isGlass;
+  const isSkyTab = activeTab === 'sky';
+  const unifiedBar = !showCamera;
   const placeLabelText = `${L3(language, '위치 변경', 'Change location', '位置を変更')}${place ? ` — ${place}` : ''}`;
 
   const renderLeft = () => {
@@ -167,16 +166,15 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
     return setMapVisible ? (
       <PressScale
-        key={isGlass ? 'place-g' : 'place-s'}
         testID="hdr-place"
         onPress={() => setMapVisible(true)}
-        style={[styles.pillBtn, unifiedSkyBar ? styles.barSlotBtn : styles.solidSurface]}
+        style={[styles.pillBtn, styles.barSlotBtn]}
         accessibilityLabel={placeLabelText}
         accessibilityRole="button"
       >
-        <MapPin size={13} strokeWidth={RING.stroke} color={isGlass ? ICON : color.accent} />
+        <MapPin size={13} strokeWidth={RING.stroke} color={ICON} />
         <Text
-          style={[styles.pillText, isGlass ? [{ color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }] : null]}
+          style={[styles.pillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]}
           numberOfLines={1}
         >
           {place ?? L3(language, '위치', 'Place', '場所')}
@@ -189,14 +187,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     <>
       {renderLeft()}
       <View style={styles.centerSlot} pointerEvents="box-none">
-        {unifiedSkyBar && skyHeaderActions?.trackingLabel ? (
+        {unifiedBar && isSkyTab && skyHeaderActions?.trackingLabel ? (
           <PressScale testID="hdr-tracking" onPress={skyHeaderActions.onClearTracking} style={styles.centerPill} accessibilityLabel={`${skyHeaderActions.trackingLabel} — ${t('trackRelease', language)}`} accessibilityRole="button">
             <GlassSurface active style={StyleSheet.absoluteFill} />
             <Target size={11} color={ACTIVE_CHIP_TEXT} />
             <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>{skyHeaderActions.trackingLabel}</Text>
             <X size={11} strokeWidth={RING.stroke} color={ICON} />
           </PressScale>
-        ) : unifiedSkyBar && skyHeaderActions?.pickedLabel ? (
+        ) : unifiedBar && isSkyTab && skyHeaderActions?.pickedLabel ? (
           <View style={styles.centerPillGroup} pointerEvents="box-none">
             <PressScale testID="hdr-picked" onPress={skyHeaderActions.onTogglePickedDetail} style={styles.centerPill} accessibilityLabel={skyHeaderActions.pickedLabel} accessibilityRole="button">
               <GlassSurface active={!!skyHeaderActions.pickedDetailOpen} style={StyleSheet.absoluteFill} />
@@ -210,7 +208,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               </PressScale>
             ) : null}
           </View>
-        ) : unifiedSkyBar && skyHeaderActions?.getView ? (
+        ) : unifiedBar && isSkyTab && skyHeaderActions?.getView ? (
           <HeaderCompassReadout getView={skyHeaderActions.getView} />
         ) : null}
       </View>
@@ -247,7 +245,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           </>
         )}
 
-        {unifiedSkyBar && expertMode && skyHeaderActions?.openLayers && (
+        {unifiedBar && isSkyTab && expertMode && skyHeaderActions?.openLayers && (
           <PressScale
             testID="hdr-layers"
             onPress={skyHeaderActions.openLayers}
@@ -261,15 +259,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         )}
 
         <PressScale
-          key={isGlass ? 'set-g' : 'set-s'}
           testID="hdr-settings"
           onPress={() => setSettingsVisible(true)}
-          style={[styles.circleBtn, unifiedSkyBar ? styles.barIconBtn : isGlass ? undefined : styles.solidSurface]}
+          style={[styles.circleBtn, unifiedBar ? styles.barIconBtn : undefined]}
           accessibilityLabel={t('settings', language)}
           accessibilityRole="button"
         >
           {showCamera ? <GlassSurface blurred style={StyleSheet.absoluteFill} /> : null}
-          <Settings size={16} strokeWidth={RING.stroke} color={isGlass ? ICON : color.textDim} />
+          <Settings size={16} strokeWidth={RING.stroke} color={ICON} />
         </PressScale>
       </View>
     </>
@@ -277,7 +274,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
   const headerEl = (
     <View style={styles.header} pointerEvents="box-none">
-      {unifiedSkyBar ? (
+      {unifiedBar ? (
         <GlassSurface blurred style={styles.unifiedHeaderBar}>
           <View style={styles.headerTop} pointerEvents="box-none">
             {rowContent}

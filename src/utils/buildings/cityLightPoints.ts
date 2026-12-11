@@ -8,6 +8,7 @@
  */
 import { lonLatToEastSouth } from './farBuildings';
 import { lightAt, type NightLights } from './cityLightMap';
+import { nativeBuildCityLightPointsAsync } from '../../../modules/native-bake';
 
 export interface CityLightPointData {
   /** [eastM, localY, southM] × count */
@@ -145,4 +146,79 @@ export function buildCityLightPoints(
     mids: new Float32Array(mids),
     count,
   };
+}
+
+/** 원거리 + 틈메우기 도시 불빛 점을 비동기 C++ 워커에서 빌드합니다(미지원 환경은 JS 폴백). */
+export async function buildCityLightPointsAsync(
+  map: NightLights,
+  lat0: number,
+  lon0: number,
+  opts: {
+    minDistKm?: number;
+    maxDistKm?: number;
+    maxPoints?: number;
+    minL?: number;
+    occPts?: Float32Array | null;
+    isCovered?: (eastM: number, southM: number) => boolean;
+  } = {},
+): Promise<CityLightPointData | null> {
+  const nativeRes = await nativeBuildCityLightPointsAsync({
+    mapW: map.w,
+    mapH: map.h,
+    mapData: map.data,
+    lat0,
+    lon0,
+    minDistKm: opts.minDistKm,
+    maxDistKm: opts.maxDistKm,
+    maxPoints: opts.maxPoints,
+    minL: opts.minL,
+    occPts: opts.occPts ?? null,
+  });
+  if (nativeRes) return nativeRes;
+  if (opts.occPts && opts.occPts.length >= 2 && !opts.isCovered) {
+    const occ = new Map<number, number>();
+    for (let i = 0; i + 1 < opts.occPts.length; i += 2) {
+      const kk = Math.floor(opts.occPts[i] / 600) * 100003 + Math.floor(opts.occPts[i + 1] / 600);
+      occ.set(kk, (occ.get(kk) ?? 0) + 1);
+    }
+    const isCovered = (e: number, s2: number) => (occ.get(Math.floor(e / 600) * 100003 + Math.floor(s2 / 600)) ?? 0) >= 2;
+    return buildCityLightPoints(map, lat0, lon0, { ...opts, isCovered });
+  }
+  return buildCityLightPoints(map, lat0, lon0, opts);
+}
+
+/** 읽힌 원거리 타일 또는 캐시된 실루엣에서 C++ 점유 격자용 [eastM, southM] 쌍을 추출합니다. */
+export function collectCityLightOccPoints(
+  lat: number,
+  lng: number,
+  tileMaps: ReadonlyArray<Map<string, { picks: ReadonlyArray<{ item: { lat: number; lon: number } }> }>>,
+  cachedSil?: { silPositions: Float32Array; silCount: number } | null,
+): Float32Array | null {
+  let nPicks = 0;
+  for (const m of tileMaps) for (const t of m.values()) nPicks += t.picks.length;
+  if (nPicks > 0) {
+    const out = new Float32Array(nPicks * 2);
+    let idx = 0;
+    for (const m of tileMaps) {
+      for (const t of m.values()) {
+        for (const p of t.picks) {
+          const [e, s2] = lonLatToEastSouth(lat, lng, p.item.lat, p.item.lon);
+          out[idx++] = e;
+          out[idx++] = s2;
+        }
+      }
+    }
+    return out;
+  }
+  if (cachedSil && cachedSil.silCount > 0) {
+    const nSil = cachedSil.silCount;
+    const sil = cachedSil.silPositions;
+    const out = new Float32Array(nSil * 2);
+    for (let i = 0; i < nSil; i++) {
+      out[i * 2] = sil[i * 12];
+      out[i * 2 + 1] = sil[i * 12 + 2];
+    }
+    return out;
+  }
+  return null;
 }
