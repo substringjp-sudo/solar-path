@@ -75,6 +75,57 @@ vec3 linearToSrgb(vec3 c) {
 }
 `;
 
+export const FXAA_SAMPLE_GLSL = `
+float fxaaSampleLuma(vec3 c, float encodeSrgb) {
+  vec3 s = encodeSrgb > 0.5 ? linearToSrgb(c) : c;
+  return dot(s, vec3(0.299, 0.587, 0.114));
+}
+vec4 fxaaSample(sampler2D tex, vec2 uv, vec2 invRes, float encodeSrgb) {
+  vec4 rgbaM = texture2D(tex, uv);
+  vec3 rgbM  = rgbaM.rgb;
+  vec3 rgbNW = texture2D(tex, uv + vec2(-1.0, -1.0) * invRes).rgb;
+  vec3 rgbNE = texture2D(tex, uv + vec2( 1.0, -1.0) * invRes).rgb;
+  vec3 rgbSW = texture2D(tex, uv + vec2(-1.0,  1.0) * invRes).rgb;
+  vec3 rgbSE = texture2D(tex, uv + vec2( 1.0,  1.0) * invRes).rgb;
+  float lumaM  = fxaaSampleLuma(rgbM, encodeSrgb);
+  float lumaNW = fxaaSampleLuma(rgbNW, encodeSrgb);
+  float lumaNE = fxaaSampleLuma(rgbNE, encodeSrgb);
+  float lumaSW = fxaaSampleLuma(rgbSW, encodeSrgb);
+  float lumaSE = fxaaSampleLuma(rgbSE, encodeSrgb);
+  float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+  float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+  float lumaRange = lumaMax - lumaMin;
+  if (lumaRange < max(0.025, lumaMax * 0.125)) return rgbaM;
+  vec2 dir;
+  dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+  dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+  float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
+  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+  dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * invRes;
+  vec3 rgbA = 0.5 * (
+    texture2D(tex, uv + dir * (1.0 / 3.0 - 0.5)).rgb +
+    texture2D(tex, uv + dir * (2.0 / 3.0 - 0.5)).rgb
+  );
+  vec3 rgbB = rgbA * 0.5 + 0.25 * (
+    texture2D(tex, uv + dir * -0.5).rgb +
+    texture2D(tex, uv + dir *  0.5).rgb
+  );
+  float lumaB = fxaaSampleLuma(rgbB, encodeSrgb);
+  return vec4((lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB, rgbaM.a);
+}
+`;
+
+export const TIMEWARP_UV_GLSL = `
+uniform float uTimewarpOn;
+uniform mat3 uTimewarpH;
+vec2 timewarpUv(vec2 uv) {
+  if (uTimewarpOn < 0.5) return uv;
+  vec3 h = uTimewarpH * vec3(uv * 2.0 - 1.0, 1.0);
+  if (h.z <= 1e-4) return clamp(uv, 0.001, 0.999);
+  return clamp((h.xy / h.z) * 0.5 + 0.5, 0.001, 0.999);
+}
+`;
+
 export const makeExtMaskFrag = (catmullGlsl: string, denoiseGlsl: string) => `
 precision highp float;
 uniform sampler2D uTex;
@@ -86,9 +137,11 @@ ${TERRAIN_DIST_GLSL}
 ${catmullGlsl}
 ${denoiseGlsl}
 ${SRGB_ENCODE_GLSL}
+${TIMEWARP_UV_GLSL}
 void main() {
-  vec4 t = texture2D(uTex, vUv);
-  float hasTer = (uDistOn > 0.5 && terrainDistDecodeKm(texture2D(uDist, vUv)) < 1e8) ? 1.0 : 0.0;
+  vec2 wuv = timewarpUv(vUv);
+  vec4 t = texture2D(uTex, wuv);
+  float hasTer = (uDistOn > 0.5 && terrainDistDecodeKm(texture2D(uDist, wuv)) < 1e8) ? 1.0 : 0.0;
   gl_FragColor = vec4(linearToSrgb(t.rgb), clamp(max(t.a, hasTer), 0.0, 1.0));
 }
 `;
@@ -99,14 +152,20 @@ uniform sampler2D uTex;
 uniform vec2 uTexSize;
 uniform sampler2D uDist;
 uniform float uTerrainLitOn;
+uniform float uAntiAlias;
 varying vec2 vUv;
 ${TERRAIN_DIST_GLSL}
 ${catmullGlsl}
 ${denoiseGlsl}
 ${SRGB_ENCODE_GLSL}
+${FXAA_SAMPLE_GLSL}
+${TIMEWARP_UV_GLSL}
 void main() {
-  if (uTerrainLitOn < 0.5 && terrainDistDecodeKm(texture2D(uDist, vUv)) > 1e8) discard;
-  vec4 t = texture2D(uTex, vUv);
+  vec2 wuv = timewarpUv(vUv);
+  if (uTerrainLitOn < 0.5 && terrainDistDecodeKm(texture2D(uDist, wuv)) > 1e8) discard;
+  vec4 t = uAntiAlias > 0.5
+    ? fxaaSample(uTex, wuv, 1.0 / max(uTexSize, vec2(1.0)), 1.0)
+    : texture2D(uTex, wuv);
   float a = clamp(t.a, 0.0, 1.0);
   if (a <= 0.002) discard;
   vec3 srgb = linearToSrgb(t.rgb);
@@ -128,6 +187,7 @@ uniform vec2 uTexSize;
 uniform float uDither;
 /** 1 이면 선형 값을 sRGB 로 부호화(§127 볼륨 하늘 텍스처). 하늘돔 버퍼는 이미 표시 값이라 0. */
 uniform float uEncodeSrgb;
+uniform float uAntiAlias;
 /** 해 둘레 아지랑이(2026-12-03): xy = 해 화면 좌표(0..1), z = 세기(0 이면 꺼짐), w = 시간(초). 해 쪽으로 크게 당길 때만 z > 0. */
 uniform vec4 uShimmer;
 varying vec2 vUv;
@@ -135,6 +195,8 @@ ${DITHER_GLSL}
 ${catmullGlsl}
 ${denoiseGlsl}
 ${SRGB_ENCODE_GLSL}
+${FXAA_SAMPLE_GLSL}
+${TIMEWARP_UV_GLSL}
 vec2 shimmerUv(vec2 uv) {
   if (uShimmer.z <= 0.0) return uv;
   vec2 asp = vec2(uTexSize.x / max(uTexSize.y, 1.0), 1.0);
@@ -148,9 +210,9 @@ vec2 shimmerUv(vec2 uv) {
   return uv + off * uShimmer.z * fall * 0.0045 / asp;
 }
 void main() {
-  vec2 suv = shimmerUv(vUv);
+  vec2 suv = timewarpUv(shimmerUv(vUv));
   vec3 c = (uEncodeSrgb > 0.5 && uDenoise < 0.5)
-    ? texture2D(uTex, suv).rgb
+    ? (uAntiAlias > 0.5 ? fxaaSample(uTex, suv, 1.0 / max(uTexSize, vec2(1.0)), 1.0).rgb : texture2D(uTex, suv).rgb)
     : skyDenoise(uTex, suv, uTexSize).rgb;
   if (uEncodeSrgb > 0.5) c = linearToSrgb(c);
   c += (ditherNoise(gl_FragCoord.xy) - 0.5) * uDither / 255.0;

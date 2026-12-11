@@ -161,23 +161,9 @@ export function setGenusLight(mat: PatchableMaterial, light: { sunTopN: number; 
   mat.uniforms.genusSkyPhys.value = light?.skyPhys ? 1 : 0;
   mat.uniforms.genusDeckOn.value = light?.deck ? 1 : 0;
 }
-/**
- * 구름 빛 진단 보기(2026-11-30, 기본 0 끔) — 폰 · 맥북을 같은 장면에서 단계별로 비교하려고 구름 빛(L4) 중간값만 화면에 냄.
- *  1 직사광 + 확산장(하늘빛 더하기 전) · 2 하늘빛 항만 · 3 지면 반사만 ·
- *  4 거짓색 R = 해 쪽 빔 투과, G = 위쪽 τ/30, B = 하늘빛 바닥 비(gSkyBr / 4·gSkyOld) ·
- *  5 이상값 표시: **최종** radiance 가 NaN · Inf · 음수 · 1e4 초과면 자홍, 아니면 0. · 6 구름 패스 출력 전체를 자홍(패스 결과가 화면까지 오는지) ·
- *  7 확산장 gJ 항만 · 8 나머지(최종 − 직사·하늘빛·지면·확산장 = 역광 감쇠 · 덱 아래 · 붉은빛 보정 · 도시 불빛).
- * 1~3 은 실제 단위라 같은 노출 · 톤매핑을 거침. 4 · 5 는 해 조도 × 1/4π 크기로 칠함.
- */
+/** 구름 빛 진단 보기(기본 0 끔): 1 직사+확산 · 2 하늘빛 · 3 지면 · 4 거짓색 · 5 이상값 · 6 자홍 · 7 gJ · 8 나머지. */
 export const CLOUD_DEBUG_VIEW_COUNT = 11;
-/**
- * 3차원 확산광 세기(2026-12-02, 0 = 끔). 조각구름(판 확산 비중 밖)에서 해 받는 면으로 들어간 빛이 구름 속으로 퍼지며 줄어드는 몫을
- * **해 쪽 경로 광학두께 τ_sun**(셰이더가 이미 걸은 3D 값)의 두-흐름 확산 투과로: J = E_sun · μ_eff · T(τ_sun) · (1 − e^(−τ_sun)) / π,
- * T(τ) = 1/(1 + 0.75(1−g)τ), g = 0.85, μ_eff = 0.5(울퉁불퉁한 해 받는 면의 평균 코사인). 이 값에 곱하는 배율.
- * 왜: 다중 산란 근사(gSimT)와 역광 감쇠가 겹쳐 τ_sun ≈ 5 를 넘으면 햇빛 몫이 0 → 구름 속은 기둥(수직) 확산장 · 하늘빛만 남아
- * 해 받는 가장자리만 밝고 안쪽은 고른 회색(사용자: "해에서 먼 덩어리를 어둡게 칠한 느낌", 2026-12-02).
- * 실제 적운: 그늘 면 휘도 ≈ 해 받는 면의 ~0.2(τ 40 지름 1 km: T ≈ 0.18) 이고 그 사이가 τ_sun 따라 서서히 바뀜.
- */
+/** 3차원 확산광 세기(0 = 끔): 조각구름에서 해 쪽 경로 τ_sun 의 두-흐름 확산 투과 J = E_sun·μ_eff·T(τ_sun)·(1−e^−τ_sun)/π. */
 export function setGenusDiff3D(mat: PatchableMaterial, k: number): void {
   if (mat.uniforms.genusDiff3D) mat.uniforms.genusDiff3D.value = k;
 }
@@ -194,7 +180,8 @@ const DIFF3D_GLSL = [
   '        float gW3 = dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
   '        float gBeam3D = min(dot(max(genusBeamTransmittance, vec4(0.0)), media.weight), exp(-0.75 * gLastUpperSunOd)) * exp(-0.35 * gLastUpperZenTau);',
   '        float gMu3D = smoothstep(-0.015, 0.20, dot(normalize(position), sunDirection));',
-  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gBeam3D * gMu3D * gT3 * (1.0 - exp(-gSelfSunOd)) * gW3;',
+  '        float gDiff3DBack = mix(1.0, 0.14 + 0.86 * exp(-0.55 * gSelfSunOd), smoothstep(0.10, 0.85, cosTheta));',
+  '        radiance += sunIrradiance * (genusDiff3D * 0.159155) * gBeam3D * gMu3D * gDiff3DBack * gT3 * (1.0 - exp(-gSelfSunOd)) * gW3;',
   '      }',
   '',
 ].join('\n');
@@ -689,7 +676,8 @@ const DIFFUSE_FIELD_GLSL = [
   `        float gDsky = genusDiffuseField(gTa, gTt, ${SKY_SECANT.toFixed(1)});`,
   '        float gBeam = min(dot(max(genusBeamTop, vec4(0.0)), media.weight), exp(-0.65 * gLastUpperSunOd));',
   '        float gExtShadow = exp(-min(max(0.0, opticalDepth - gTa * 0.85) * 0.50, 10.0));',
-  `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
+  '        float gDiffBacklit = mix(1.0, 0.22 + 0.78 * exp(-0.25 * max(0.0, gTt - 1.5)), smoothstep(0.15, 0.88, cosTheta));',
+  `        vec3 gJ = (sunIrradiance * gBeam * gExtShadow * gDiffBacklit * gMu0 * genusSunWeight(gMu0) * gDsun + skyIrradiance * ${INV_2PI.toFixed(6)} * gDsky) * ${INV_2PI.toFixed(6)};`,
   '        radiance += gJ * dot(genusOn, media.weight);',
   '      }',
 ].join('\n');
@@ -791,8 +779,10 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '      float gTtS = max(gTaS, dot(gTauTo, media.weight) + gLastUpperZenTau);',
       `      float gSkyPhys = (genusDiffuseField(gTaS, gTtS, ${SKY_SECANT.toFixed(1)}) + exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gTaS)) * ${(INV_2PI * INV_2PI).toFixed(6)};`,
       '      float gHfMean = clamp(dot(weather.heightFraction, media.weight), 0.0, 0.96);',
+      '      float gAoTerm = dot(max(vec4(0.32), exp(-0.42 * genusAO * weather.depth)), media.weight);',
+      '      float gVertAmb = mix(0.48, 1.08, smoothstep(0.05, 0.85, gHfMean)) * mix(0.55, 1.0, gAoTerm);',
       '      float gAntiSolarAmb = mix(0.36, 1.0, exp(-0.24 * opticalDepth));',
-      '      gSkyPhys *= gAntiSolarAmb;',
+      '      gSkyPhys *= gVertAmb * gAntiSolarAmb;',
       `      float gSkyOld = mix(RECIPROCAL_PI4, ${(0.5 * INV_2PI).toFixed(6)} * gSkyUncol, dot(genusOn * GENUS_DIFFW, media.weight)) * skyGradient * gAntiSolarAmb;`,
       '      float gBrokenW = genusSkyPhys * dot(genusOn * (vec4(1.0) - GENUS_DIFFW), media.weight);',
       // 조각구름 하늘빛 바닥: 상층에 두꺼운 구름(gLastUpperZenTau·gLastUpperSunOd)이 있거나 거시 빔이 낮을 때는 위쪽 맑은 하늘에서 들어오는 주변광 바닥(gSkyOld)도 상층 투과율 제곱으로 감쇠합니다.

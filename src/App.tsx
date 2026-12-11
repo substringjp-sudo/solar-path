@@ -26,6 +26,7 @@ import { glCallMark } from './utils/perf/glCallStats';
 import { startPerfWatch } from './utils/perf/perfWatch';
 import { springTo, timeTo } from './theme/motion';
 import { motion } from './theme/tokens';
+import { StartupLastFrameOverlay, useStartupLastFrameUri } from './components/StartupLastFrameOverlay';
 import { makeStyles, useThemeColors, ForceScheme } from './theme/useTheme';
 
 /** 가운데 창은 94% 에서 스프링으로 커지며 나타납니다(docs/DESIGN_SYSTEM.md §7). */
@@ -162,16 +163,12 @@ function AppContent() {
   const progressVal = React.useRef(new Animated.Value(0.05)).current;
   const contentFade = React.useRef(new Animated.Value(0)).current;
 
-  // 스플래시가 닫힌 뒤에는 진행률 훅 구독과 루트 리렌더를 중단합니다.
   const [isSplashDismissed, setIsSplashDismissed] = React.useState(false);
+  const lastFrameUri = useStartupLastFrameUri(), isAppReady = useCelestialStore(s => s.isAppReady);
   const loading = useAppLoadingProgress(false, !isSplashDismissed);
   const [splashTimedOut, setSplashTimedOut] = React.useState(false);
-  React.useEffect(() => {
-    if (loading.startupDone) return;
-    const id = setTimeout(() => setSplashTimedOut(true), STARTUP_LOADING_CAP_MS);
-    return () => clearTimeout(id);
-  }, [loading.startupDone]);
-  const splashReady = loading.startupDone || splashTimedOut;
+  React.useEffect(() => { if (loading.startupDone) return; const id = setTimeout(() => setSplashTimedOut(true), STARTUP_LOADING_CAP_MS); return () => clearTimeout(id); }, [loading.startupDone]);
+  const splashReady = loading.startupDone || splashTimedOut || (Boolean(lastFrameUri) && isAppReady && loading.vol.summary != null && !loading.vol.buildingScene);
   React.useEffect(() => { if (loading.startupDone) perfMark('앱:시작 로딩 완료(startupDone)', { stage: loading.stage }); }, [loading.startupDone]);
   React.useEffect(() => {
     if (splashTimedOut && !loading.startupDone) {
@@ -498,8 +495,8 @@ function AppContent() {
         onDone={() => { setOnboardingSeen(true); setGuideReopened(false); }}
       />
 
-      {/* 앱 초기 기동 스플래시 오버레이: 3D 씬이 백그라운드에서 완전히 준비될 때까지 유지되다 부드럽게 페이드아웃 */}
-      {!isSplashDismissed && (
+      {!isSplashDismissed && lastFrameUri && <StartupLastFrameOverlay uri={lastFrameUri} opacity={splashFadeAnim} progressVal={progressVal} statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm)} (${Math.round(loading.pct * 100)}%)`} pointerEvents={splashReady ? 'none' : 'auto'} />}
+      {!isSplashDismissed && !lastFrameUri && (
         <Animated.View
           style={[
             styles.loadingContainer,

@@ -149,7 +149,12 @@ export function createSceneComposer(
       extMaskMat.uniforms.uCatmull.value = vst.baseCatmull;
       extFrontMat.uniforms.uCatmull.value = vst.baseCatmull;
     },
-    setAntiAlias: (on: boolean) => { vst.antiAlias = !!on; },
+    setAntiAlias: (on: boolean) => {
+      const next = !!on;
+      vst.antiAlias = next;
+      opaqueMat.uniforms.uAntiAlias.value = next ? 1 : 0;
+      extFrontMat.uniforms.uAntiAlias.value = next ? 1 : 0;
+    },
     setInteracting: (active: boolean) => {
       if (vst.interacting === active) return;
       vst.interacting = active;
@@ -184,6 +189,13 @@ export function createSceneComposer(
     terrainLitTexture: () => (vst.terrainLitOn ? rtLit.texture : null),
     terrainLit2Texture: () => (vst.terrainLitOn ? rtLit.textures[1] : null),
     setExternalSky: (tex: THREE.Texture | null) => { vst.externalSky = tex; },
+    setExternalSkyTimewarp: (mat: THREE.Matrix3 | null) => {
+      const on = mat ? 1 : 0;
+      for (const m of [opaqueMat, extMaskMat, extFrontMat]) {
+        m.uniforms.uTimewarpOn.value = on;
+        if (mat) (m.uniforms.uTimewarpH.value as THREE.Matrix3).copy(mat);
+      }
+    },
     prepareTerrainDistance,
     terrainDistanceTexture: () => activeDistTex(),
     dispose: () => {

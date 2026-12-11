@@ -62,7 +62,7 @@ export function clearSkyMinScale(cloudCover: number, guardLevel: GpuGuardLevel):
   return cloudCover < 0.35 ? 0.35 : DEFAULT_GOVERNOR.minScale;
 }
 
-/** 정착·다듬기 중 GPU 여유가 충분한 맑은/약간 흐린 날에 구름·그림자 해상도를 한 단계(0.5→0.75, 0.35→0.5) 승격합니다. */
+/** 정착·다듬기 중 GPU 여유가 충분한 구간에서 구름·그림자 해상도를 한 단계(0.5→0.75, 0.35→0.5, 0.25→0.35) 승격합니다. */
 export function settlePromoteScale(opts: {
   baseScale: number;
   userMaxRes: number;
@@ -72,11 +72,14 @@ export function settlePromoteScale(opts: {
 }): number {
   const { baseScale, userMaxRes, cloudCover, emaRenderMs, guardLevel } = opts;
   if (guardLevel > 0 || !(emaRenderMs > 0) || emaRenderMs >= 26) return baseScale;
-  if (baseScale >= 0.5 && cloudCover < 0.45 && emaRenderMs < 24) {
+  if (baseScale >= 0.5 && ((cloudCover < 0.45 && emaRenderMs < 24) || (cloudCover < 0.85 && emaRenderMs < 18))) {
     return Math.min(Math.max(userMaxRes, 0.75), 0.75);
   }
-  if (baseScale >= 0.35 && baseScale < 0.5 && cloudCover < 0.35 && emaRenderMs < 22) {
+  if (baseScale >= 0.35 && baseScale < 0.5 && ((cloudCover < 0.35 && emaRenderMs < 22) || (cloudCover < 0.85 && emaRenderMs < 17))) {
     return Math.min(Math.max(userMaxRes, 0.5), 0.5);
+  }
+  if (baseScale >= 0.25 && baseScale < 0.35 && emaRenderMs < 16) {
+    return Math.min(Math.max(userMaxRes, 0.35), 0.35);
   }
   return baseScale;
 }

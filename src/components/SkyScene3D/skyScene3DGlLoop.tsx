@@ -13,6 +13,7 @@ import { P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomCont
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { sunDirRayVec } from './skyScene3DShared';
+import { captureLastFrameIdle } from '../../utils/cache/lastFrameCache';
 import type { GK5 } from './skyScene3DGlRender';
 
 export function glStage5(k: GK5) {
@@ -153,7 +154,7 @@ export function glStage5(k: GK5) {
           volRenderMs = volRes.volRenderMs;
           isInteractingFrame = volRes.isInteractingNow;
           const tComp0 = performance.now();
-          renderFrameWithComposer(composerNow, dw, dh, volRes.volTex);
+          renderFrameWithComposer(composerNow, dw, dh, volRes.volTex, volRes.timewarpMat);
           composerMs = performance.now() - tComp0;
           // 분할 사전 컴파일: 현재 프레임에 새 셰이더 링크가 없었으면 대기 중인 합성기·볼륨·씬 셰이더 중 최대 1개만 미리 링크합니다.
           if (liveStaggerOk) {
@@ -270,7 +271,7 @@ export function glStage5(k: GK5) {
       if (!isSceneReadyRef.current || framesToRenderRef.current > 0 || isTrackingMoving || Boolean(gst.precipitationField?.isActive())) {
         animFrameRef.current = requestAnimationFrame(animate);
       } else {
-        isLoopRunningRef.current = false;
+        isLoopRunningRef.current = false; if (isSceneReadyRef.current && !isInteractingFrame && !remoteViewRef.current && zoomProgressRef.current <= P_FOV_END) captureLastFrameIdle(gl);
       }
     };
 

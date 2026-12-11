@@ -1327,7 +1327,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   };
 
   const compactTrailing = Boolean(paramTrailing) && visibleParamTabs.length >= 3;
-  const trailingAvail = Math.max(180, width - 98 - 3 * (visibleParamTabs.length - 1));
+  const trailingAvail = Math.max(176, width - 160 - 3 * (visibleParamTabs.length - 1));
   const trailingUnit = trailingAvail / (visibleParamTabs.length - 1 + 1.9);
   const wCol = compactTrailing ? Math.min(58, Math.floor(trailingUnit)) : (paramTrailing ? 60 : tabWidth(false));
   const wSel = compactTrailing ? Math.min(110, Math.floor(trailingUnit * 1.9)) : (paramTrailing ? 112 : tabWidth(true));
@@ -1448,9 +1448,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         onLayout={(e: LayoutChangeEvent) => collapseCtx.reportAboveRulerH(e.nativeEvent.layout.height + 2)}
         style={[
           styles.paramStrip,
-          compactTrailing
-            ? { justifyContent: 'flex-start', paddingLeft: 8, paddingRight: 88 }
-            : (paramTrailing ? { justifyContent: 'center' } : null),
+          paramTrailing ? { justifyContent: 'center' } : null,
           {
             opacity: collapseCtx.collapseFadeOpacity,
             transform: [{ translateY: collapseCtx.aboveTranslateY }],

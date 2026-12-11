@@ -21,11 +21,12 @@ import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared';
 import { createVolMotionState, recordVolRenderMs, syncVolMotionAndAscent } from './skyScene3DVolMotion';
+import { createTimewarpState, recordTimewarpReference, tryComputeTimewarp } from '../../engine/scene/skyTimewarp';
 import type { GK3 } from './skyScene3DGlVolPrep';
 
 export function glStage3(k: GK3) {
   const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
-  const volMotionState = createVolMotionState();
+  const volMotionState = createVolMotionState(), timewarpState = createTimewarpState();
     const stepVolumetricScene = (
       now: number,
       composerNow: SceneComposerHandle,
@@ -33,20 +34,9 @@ export function glStage3(k: GK3) {
       effectiveAz: number,
       effectiveElev: number,
       rv: typeof remoteViewRef.current,
-    ): {
-      volTex: THREE.Texture | null;
-      terrainMrtMs: number;
-      terrainMrtRendered: boolean;
-      volSyncMs: number;
-      volRenderMs: number;
-      isInteractingNow: boolean;
-    } => {
-      let volTex: THREE.Texture | null = null;
-      let terrainMrtMs = 0;
-      let terrainMrtRendered = false;
-      let volSyncMs = 0;
-      let volRenderMs = 0;
-      let isInteractingOut = false;
+    ): { volTex: THREE.Texture | null; timewarpMat: THREE.Matrix3 | null; terrainMrtMs: number; terrainMrtRendered: boolean; volSyncMs: number; volRenderMs: number; isInteractingNow: boolean } => {
+      let volTex: THREE.Texture | null = null, timewarpMat: THREE.Matrix3 | null = null;
+      let terrainMrtMs = 0, terrainMrtRendered = false, volSyncMs = 0, volRenderMs = 0, isInteractingOut = false;
       const volSet = skySettingsRef.current;
       const volSetting = VOLUMETRIC_SKY_ENABLED;
       if (!volSetting && volFailedRef.current) { volFailedRef.current = null; }
@@ -58,7 +48,7 @@ export function glStage3(k: GK3) {
           const mod = loadVolumetric();
           if (mod) maybePrewarmVolumetricBake(mod, buildVolInitOpts(volSet), (volSet.pixelArtRows ?? 0) > 0);
         }
-        return { volTex: null, terrainMrtMs: 0, terrainMrtRendered: false, volSyncMs: 0, volRenderMs: 0, isInteractingNow: false };
+        return { volTex: null, timewarpMat: null, terrainMrtMs: 0, terrainMrtRendered: false, volSyncMs: 0, volRenderMs: 0, isInteractingNow: false };
       }
 
       const tVolStep0 = performance.now();
@@ -97,6 +87,8 @@ export function glStage3(k: GK3) {
             farSun: volSet.volumetricFarSun ?? true,
             diffuse: (volSet.volumetricSheetDiffuse ?? true) ? 4 : 0,
             sunLowpass: 1,
+            jitterMode: isLowSpec ? 0 : 1,
+            primaryStepScale: isLowSpec ? 1 : 0.55,
             sunMarch: effBillow ? [6, 90, 1.75] : [4, 280, 2.0],
             clampInscatter: volSet.volumetricClampInscatter ?? true,
             irradianceLogMu: volSet.volumetricIrradianceLogMu ?? true,
@@ -370,12 +362,16 @@ export function glStage3(k: GK3) {
           volumetricStats.resScale = vol.resolutionScale();
           volumetricStats.quality = q;
 
-          const terrainOn = !!terrainFieldRef.current?.mesh.visible;
-          const buildingsOn = !!buildingFieldRef.current?.mesh.visible;
-          const anyTerrainOn = terrainOn || buildingsOn;
+          const lastOutTex = vol.getLastOutputTexture?.() ?? null;
+          const canWarp = !!lastOutTex && !rv && !isLowSpec && !isSlidingNow && !eyeMovingRef.current && !volPendingRef.current && !syncDecision.shouldCallSetDate && !longExpSkipVolRef.current && overrideSceneTimeMsRef.current === null && zoomProgressRef.current <= P_FOV_END;
+          timewarpMat = tryComputeTimewarp(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key, isInteracting: isInteractingNow, motion: volMotionState.motion, canWarp });
+          if (timewarpMat && lastOutTex) {
+            volTex = lastOutTex;
+            if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
+          } else {
+          const terrainOn = !!terrainFieldRef.current?.mesh.visible, buildingsOn = !!buildingFieldRef.current?.mesh.visible, anyTerrainOn = terrainOn || buildingsOn;
           const qSunStep = isSlidingNow ? (1 / 1.5) : (isInteractingNow ? 4 : 20);
-          const qSunAlt = Math.round(sunAltRef.current * qSunStep);
-          const qSunAz = Math.round(sunAzRef.current * qSunStep);
+          const qSunAlt = Math.round(sunAltRef.current * qSunStep), qSunAz = Math.round(sunAzRef.current * qSunStep);
           const bldSerial = buildingsOn ? buildingFieldRef.current!.geomSerial() : -1;
           const qSnow = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowCover?.value as number | undefined) ?? 0) * 50);
           const qSnowLine = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowLineM?.value as number | undefined) ?? 6000) / 25);
@@ -385,10 +381,7 @@ export function glStage3(k: GK3) {
           terrainMrtRendered = composerNow.prepareTerrainDistance(renderer as unknown as THREE.WebGLRenderer, scene, camera, terrainPassKey);
           terrainMrtMs = performance.now() - tTer0;
           const ridge = terrainOn ? terrainFieldRef.current!.sunRidge() : null;
-          vol.setTerrainDistance(anyTerrainOn ? composerNow.terrainDistanceTexture() : null, anyTerrainOn ? composerNow.terrainLitTexture() : null,
-            ridge?.valid ? ridge.texture : null, (seaPlaneRef.current?.material.uniforms.uSlopeVar?.value as number | undefined) ?? 0.03,
-            anyTerrainOn ? composerNow.terrainLit2Texture() : null);
-
+          vol.setTerrainDistance(anyTerrainOn ? composerNow.terrainDistanceTexture() : null, anyTerrainOn ? composerNow.terrainLitTexture() : null, ridge?.valid ? ridge.texture : null, (seaPlaneRef.current?.material.uniforms.uSlopeVar?.value as number | undefined) ?? 0.03, anyTerrainOn ? composerNow.terrainLit2Texture() : null);
           if (viewKey !== volViewRef.current) {
             const volHere = volSceneOriginRef.current ?? locationRef.current?.coords;
             const rawEyeOff = curEyeForKey && volHere ? localOffsetM(volHere, curEyeForKey.latitude, curEyeForKey.longitude) : { eastM: 0, northM: 0 };
@@ -396,21 +389,12 @@ export function glStage3(k: GK3) {
             vol.setEyeOffset?.(farFromOrigin ? 0 : rawEyeOff.northM, farFromOrigin ? 0 : rawEyeOff.eastM);
             vol.setView(effectiveAz, effectiveElev, camera.fov, altitudeM, volRollDeg, volOffY);
             volViewRef.current = viewKey;
-            if (overrideSceneTimeMsRef.current === null && !volPendingRef.current) {
-              volSettleRef.current = Math.max(volSettleRef.current, 18);
-            }
+            if (overrideSceneTimeMsRef.current === null && !volPendingRef.current) volSettleRef.current = Math.max(volSettleRef.current, 18);
           }
-          // 표본 누적은 가만히 있는 다듬기 동안만(이번 프레임을 그리기 전에 정함) — 움직일 때 섞으면 구름이 일렁이고 끌립니다.
-          const accumWant = volRefineRef.current > 0 && volSettleRef.current === 0 && !isInteractingNow && !isSlidingNow
-            && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0;
+          const accumWant = volRefineRef.current > 0 && volSettleRef.current === 0 && !isInteractingNow && !isSlidingNow && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0;
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }
           vol.setGroundGrain?.(isLowSpec ? -1 : (skySettingsRef.current.volumetricGroundGrain ?? 1));
-          vol.setExposureMode?.(
-            skySettingsRef.current.sandboxManualExposure && !skySettingsRef.current.sandboxAutoMeter && zoomProgressRef.current <= P_FOV_END
-              ? 'table'
-              : (skySettingsRef.current.volumetricExposureMode ?? 'metered'),
-            skySettingsRef.current.sandboxExposureEv ?? 0,
-          );
+          vol.setExposureMode?.(skySettingsRef.current.sandboxManualExposure && !skySettingsRef.current.sandboxAutoMeter && zoomProgressRef.current <= P_FOV_END ? 'table' : (skySettingsRef.current.volumetricExposureMode ?? 'metered'), skySettingsRef.current.sandboxExposureEv ?? 0);
           syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: volSettleRef.current === 0 && !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov });
           const rInfo = rendererRef.current?.info as { programs?: { id: number }[]; memory?: { textures: number } } | undefined;
           const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
@@ -418,6 +402,7 @@ export function glStage3(k: GK3) {
           const tVolTex0 = performance.now();
           const cachedVolTex = (longExpSkipVolRef.current || (k.gst.precipitationField?.isActive() && framesToRenderRef.current === 0 && !isInteractingNow && !isSlidingNow && volSettleRef.current === 0 && volRefineRef.current === 0 && !volPendingRef.current && !syncDecision.shouldCallSetDate)) ? vol.getLastOutputTexture?.() ?? null : null;
           volTex = cachedVolTex ?? vol.renderToTexture(dtSec);
+          if (volTex && !cachedVolTex) recordTimewarpReference(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key });
           volRenderMs = performance.now() - tVolTex0;
           const dP = rInfo ? maxProgId() - progs0 : 0; recordVolRenderMs(volMotionState, volRenderMs, dP !== 0);
           const dT = rInfo ? (rInfo.memory?.textures ?? 0) - texs0 : 0;
@@ -448,10 +433,9 @@ export function glStage3(k: GK3) {
           } else if (volRefineRef.current > 0 && (isInteractingNow || isSlidingNow || performance.now() - volRefineStartRef.current > VOL_REFINE_MAX_MS)) {
             volRefineRef.current = 0;   // 손을 대거나 시간 상한을 넘기면 다듬기를 끝냄(느린 기기에서 오래 붙잡지 않게)
           } else if (volRefineRef.current > 0) {
-            // 정착 뒤 다듬기(2026-11-26 알갱이 잡음): 시간 업스케일은 화소마다 16 프레임에 표본 하나라, 정착(18 프레임)에서 멈추면
-            // 표본 1 개의 행진 잡음이 굳습니다. 손을 뗀 채로 몇 초 더 그려 구름 패스의 누적(cloudAccum)이 표본을 평균하게 합니다.
             volRefineRef.current--;
             if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
+          }
           }
         }
       } catch (e) {
@@ -465,7 +449,7 @@ export function glStage3(k: GK3) {
         console.warn('[SkyScene] 볼륨 하늘 프레임 실패:', (e as Error)?.stack ?? e);
       }
       volSyncMs = Math.max(0, performance.now() - tVolStep0 - terrainMrtMs - volRenderMs);
-      return { volTex, terrainMrtMs, terrainMrtRendered, volSyncMs, volRenderMs, isInteractingNow: isInteractingOut };
+      return { volTex, timewarpMat, terrainMrtMs, terrainMrtRendered, volSyncMs, volRenderMs, isInteractingNow: isInteractingOut };
     };
 
   return { stepVolumetricScene };

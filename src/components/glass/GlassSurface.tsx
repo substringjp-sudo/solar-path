@@ -29,7 +29,11 @@ if (Platform.OS !== 'web') {
 }
 
 const TINT = `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha})`;
-const DEFAULT_BLUR_INTENSITY = Platform.OS === 'ios' ? 46 : 42;
+// Android dimezisBlurView는 overlay 알파가 intensity에 비례하고 실제 블러 반경은 intensity / blurReductionFactor(최대 25)입니다.
+// intensity를 낮추고 blurReductionFactor를 줄이면 탁한 덧칠 없이 최대치에 가까운 부드러운 블러와 높은 투명도를 동시에 얻을 수 있습니다.
+const DEFAULT_BLUR_INTENSITY = Platform.OS === 'ios' ? 68 : 26;
+const ANDROID_MAX_BLUR_RADIUS = 24;
+const ANDROID_MIN_BLUR_REDUCTION = 1.08;
 
 interface Props {
   style?: StyleProp<ViewStyle>;
@@ -90,10 +94,10 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         {useLiveBlur && BlurViewImpl ? (
           <BlurViewImpl
             pointerEvents="none"
-            tint={ink.scheme === 'light' ? 'light' : 'default'}
+            tint={ink.scheme === 'light' ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark'}
             intensity={intensity}
             experimentalBlurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
-            blurReductionFactor={Platform.OS === 'android' ? 3 : undefined}
+            blurReductionFactor={Platform.OS === 'android' ? Math.max(ANDROID_MIN_BLUR_REDUCTION, intensity / ANDROID_MAX_BLUR_RADIUS) : undefined}
             style={StyleSheet.absoluteFill}
           />
         ) : null}

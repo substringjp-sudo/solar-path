@@ -96,7 +96,7 @@ export function glStage2(k: GK2) {
         shadowMinSunDeg: (s.volumetricLowSunShadow ?? true) ? -4 : 12,
         farSun: s.volumetricFarSun ?? true,
         diffuse: (s.volumetricSheetDiffuse ?? true) ? 4 : 0,
-        sunLowpass: 1,
+        sunLowpass: 1, jitterMode: isLowSpecInit ? 0 : 1, primaryStepScale: isLowSpecInit ? 1 : 0.55,
         sunMarch: (effBillowInit ? [6, 90, 1.75] : [4, 280, 2.0]) as [number, number, number],
         clampInscatter: s.volumetricClampInscatter ?? true,
         irradianceLogMu: s.volumetricIrradianceLogMu ?? true,

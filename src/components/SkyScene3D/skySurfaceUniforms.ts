@@ -113,21 +113,9 @@ export function syncDemAndSeaUniformsImpl(
     cityExpCompRef,
     lastCityPatchRef,
     bldCenterRef,
-    farLightLoadingRef,
-    farLightLocKeyRef,
-    farLightAbortRef,
-    farLightTilesRef,
-    farLightCachedDataRef,
-    farLightApplyAtRef,
-    rendererRef,
-    eyeHeightRef,
     getCachedCityField,
     applyCityLights,
-    fullLightMap,
-    applyFarBuildingLights,
-    applyEye,
     layerWindsNow,
-    requestRender,
   } = ctx;
 
   const {
@@ -271,105 +259,7 @@ export function syncDemAndSeaUniformsImpl(
     buildingFieldRef.current.setLampGlow(lampGlow, lampPxRatio);
     terrainFieldRef.current?.setLampGlow(lampGlow);
 
-    // 밤·박명(해 < 5°)이고 도시 불빛이 켜졌을 때만 3D 메시 없이 원거리 건물 층별 불빛 점 데이터를 자동 로드합니다.
-    if (sunAltRef.current < 5 && cityLightsOn && !farLightLoadingRef.current && demPatchRef.current && rendererRef.current && fullLightMap()) {
-      const center = bldCenterRef.current;
-      const hasCenter = Number.isFinite(center.lat) && Number.isFinite(center.lng) && (center.lat !== 0 || center.lng !== 0);
-      if (hasCenter) {
-        const lightLocKey = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
-        if (farLightLocKeyRef.current !== lightLocKey) {
-          const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
-          if (sample) {
-            const patch = demPatchRef.current;
-            const maskPatch = demMaskPatchRef.current;
-            const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
-            const eye = ground + (eyeHeightRef.current ?? 1.6);
-            farLightAbortRef.current?.abort();
-            const ctl = new AbortController();
-            farLightAbortRef.current = ctl;
-            farLightLoadingRef.current = true;
-            const cLat = center.lat;
-            const cLng = center.lng;
-            const lightMap = fullLightMap()!;
-            if (farLightTilesRef.current.size > 0) {
-              farLightTilesRef.current = new Map();
-              farLightCachedDataRef.current = null;
-              applyFarBuildingLights(cLat, cLng);
-            }
-            void (async () => {
-              let showedStatus = false;
-              try {
-                const cached = await readFarLightDiskCache(cLat, cLng);
-                if (ctl.signal.aborted || !buildingFieldRef.current) return;
-                if (cached && (cached.lights || cached.lamps)) {
-                  farLightCachedDataRef.current = cached.lights;
-                  farLightLocKeyRef.current = lightLocKey;
-                  buildingFieldRef.current.setPatch(patch, patch, maskPatch);
-                  buildingFieldRef.current.setFarBuildingLights(cached.lights);
-                  buildingFieldRef.current.setFarLamps(cached.lamps);
-                  applyCityLights(cLat, cLng);
-                  applyEye();
-                  requestRender(4);
-                  return;
-                }
-
-                showedStatus = true;
-                setVolumetricStatus({ farLightsLoading: true });
-                let appliedMid = false;
-                await loadFarBuildings({
-                  lat: cLat,
-                  lon: cLng,
-                  eyeM: eye,
-                  sample,
-                  existing: farLightTilesRef.current,
-                  outerM: 30000,
-                  minVisibleDeg: -2.0,
-                  pickMinVisibleDeg: -90,
-                  dropRings: true,
-                  keepTile: (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.02,
-                  concurrency: 2,
-                  fetchConcurrency: 6,
-                  shouldPause: () => useCelestialStore.getState().isGestureBlocked,
-                  signal: ctl.signal,
-                  onProgress: (p) => {
-                    if (ctl.signal.aborted || !buildingFieldRef.current || appliedMid) return;
-                    if (
-                      p.tilesTotal >= 20 &&
-                      p.tilesDone >= Math.ceil(p.tilesTotal * 0.5) &&
-                      !useCelestialStore.getState().isGestureBlocked
-                    ) {
-                      appliedMid = true;
-                      applyFarBuildingLights(cLat, cLng);
-                      requestRender(2);
-                    }
-                  },
-                });
-                let waited = 0;
-                while (useCelestialStore.getState().isGestureBlocked && !ctl.signal.aborted && waited < 1500) {
-                  await new Promise(r => setTimeout(r, 100));
-                  waited += 100;
-                }
-                if (ctl.signal.aborted || !buildingFieldRef.current) return;
-                farLightLocKeyRef.current = lightLocKey;
-                buildingFieldRef.current.setPatch(patch, patch, maskPatch);
-                const built = applyFarBuildingLights(cLat, cLng);
-                applyCityLights(cLat, cLng);
-                applyEye();
-                requestRender(4);
-                void writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps);
-              } catch (e) {
-                if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e);
-              } finally {
-                if (farLightAbortRef.current === ctl) {
-                  farLightLoadingRef.current = false;
-                  if (showedStatus) setVolumetricStatus({ farLightsLoading: false });
-                }
-              }
-            })();
-          }
-        }
-      }
-    }
+    maybeLoadFarBuildingLights(ctx, cityLightsOn);
   }
 
   if (seaPlaneRef.current) {
@@ -381,4 +271,185 @@ export function syncDemAndSeaUniformsImpl(
     u.uSlopeVar.value = 0.003 + 0.00512 * Math.max(0, layerWindsNow().low.speedKmh / 3.6);
     setSharedAtmosUniforms(u);
   }
+}
+
+function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn: boolean): void {
+  const {
+    sunAltRef,
+    simRef,
+    demPatchRef,
+    demMaskPatchRef,
+    buildingFieldRef,
+    bldCenterRef,
+    farLightLoadingRef,
+    farLightLocKeyRef,
+    farLightAbortRef,
+    farLightTilesRef,
+    farLightCachedDataRef,
+    farLightApplyAtRef,
+    rendererRef,
+    eyeHeightRef,
+    applyCityLights,
+    fullLightMap,
+    applyFarBuildingLights,
+    applyEye,
+    requestRender,
+  } = ctx;
+  // 밤·박명(해 < 5°)이고 도시 불빛이 켜졌을 때만 3D 메시 없이 원거리 건물 층별 불빛 점 데이터를 자동 로드합니다.
+  if (!(sunAltRef.current < 5 && cityLightsOn && !farLightLoadingRef.current && demPatchRef.current && rendererRef.current && fullLightMap())) {
+    return;
+  }
+  const center = bldCenterRef.current;
+  const hasCenter = Number.isFinite(center.lat) && Number.isFinite(center.lng) && (center.lat !== 0 || center.lng !== 0);
+  if (!hasCenter) return;
+  const lightLocKey = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
+  if (farLightLocKeyRef.current === lightLocKey) return;
+  const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
+  if (!sample) return;
+  const patch = demPatchRef.current;
+  const maskPatch = demMaskPatchRef.current;
+  const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
+  const eye = ground + (eyeHeightRef.current ?? 1.6);
+  farLightAbortRef.current?.abort();
+  const ctl = new AbortController();
+  farLightAbortRef.current = ctl;
+  farLightLoadingRef.current = true;
+  const cLat = center.lat;
+  const cLng = center.lng;
+  const lightMap = fullLightMap()!;
+  if (farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) {
+    farLightTilesRef.current = new Map();
+    farLightCachedDataRef.current = null;
+    applyFarBuildingLights(cLat, cLng);
+  }
+  void (async () => {
+    let showedStatus = false;
+    try {
+      const cached = await readFarLightDiskCache(cLat, cLng);
+      if (ctl.signal.aborted || !buildingFieldRef.current) return;
+      if (cached && (cached.lights || cached.lamps)) {
+        farLightCachedDataRef.current = cached.lights;
+        farLightLocKeyRef.current = lightLocKey;
+        buildingFieldRef.current.setPatch(patch, patch, maskPatch);
+        buildingFieldRef.current.setFarBuildingLights(cached.lights);
+        buildingFieldRef.current.setFarLamps(cached.lamps);
+        applyCityLights(cLat, cLng);
+        applyEye();
+        requestRender(4);
+        return;
+      }
+
+      showedStatus = true;
+      setVolumetricStatus({ farLightsLoading: true });
+      let appliedCount = 0;
+      farLightApplyAtRef.current = 0;
+      await loadFarBuildings({
+        lat: cLat,
+        lon: cLng,
+        eyeM: eye,
+        sample,
+        existing: farLightTilesRef.current,
+        outerM: 30000,
+        minVisibleDeg: -2.0,
+        pickMinVisibleDeg: -90,
+        dropRings: true,
+        keepTile: (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.02,
+        concurrency: 2,
+        fetchConcurrency: 6,
+        shouldPause: () => useCelestialStore.getState().isGestureBlocked,
+        signal: ctl.signal,
+        onProgress: (p) => {
+          if (ctl.signal.aborted || !buildingFieldRef.current) return;
+          if (useCelestialStore.getState().isGestureBlocked) return;
+          const now = Date.now();
+          // planFarTiles 가 가까운 타일(1~3 km)부터 정렬해 받으므로,
+          // 초반 4타일·12타일이 끝나면 즉시 반영해 1~3 km 공백을 없애고 이후엔 주기적으로 점진 반영합니다.
+          const firstWave = appliedCount === 0 && p.tilesDone >= Math.min(4, p.tilesTotal);
+          const secondWave = appliedCount > 0 && appliedCount < 12 && p.tilesDone >= Math.min(12, p.tilesTotal);
+          const nextWave =
+            appliedCount >= 12 &&
+            p.tilesDone - appliedCount >= 24 &&
+            now - farLightApplyAtRef.current >= 3000;
+          if (firstWave || secondWave || nextWave) {
+            if (appliedCount === 0) {
+              buildingFieldRef.current.setPatch(patch, patch, maskPatch);
+            }
+            appliedCount = p.tilesDone;
+            farLightApplyAtRef.current = now;
+            applyFarBuildingLights(cLat, cLng);
+            applyCityLights(cLat, cLng);
+            applyEye();
+            requestRender(3);
+          }
+        },
+      });
+      let waited = 0;
+      while (useCelestialStore.getState().isGestureBlocked && !ctl.signal.aborted && waited < 1500) {
+        await new Promise(r => setTimeout(r, 100));
+        waited += 100;
+      }
+      if (ctl.signal.aborted || !buildingFieldRef.current) return;
+      farLightLocKeyRef.current = lightLocKey;
+      buildingFieldRef.current.setPatch(patch, patch, maskPatch);
+      const built = applyFarBuildingLights(cLat, cLng);
+      applyCityLights(cLat, cLng);
+      applyEye();
+      requestRender(4);
+      void writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps);
+    } catch (e) {
+      if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e);
+    } finally {
+      if (farLightAbortRef.current === ctl) {
+        farLightLoadingRef.current = false;
+        if (showedStatus) setVolumetricStatus({ farLightsLoading: false });
+      }
+    }
+  })();
+}
+
+export function clearFarLightsIfStale(
+  c: Pick<SkySurfaceUniformsContext, 'farLightLocKeyRef' | 'farLightAbortRef' | 'farLightTilesRef' | 'farLightCachedDataRef' | 'farLightLoadingRef' | 'buildingFieldRef'>,
+  key: string,
+): void {
+  if (
+    c.farLightLocKeyRef.current !== key &&
+    (c.farLightLocKeyRef.current || c.farLightLoadingRef.current || c.farLightTilesRef.current.size > 0 || c.farLightCachedDataRef.current)
+  ) {
+    c.farLightAbortRef.current?.abort();
+    c.farLightTilesRef.current = new Map();
+    c.farLightCachedDataRef.current = null;
+    c.farLightLocKeyRef.current = '';
+    c.farLightLoadingRef.current = false;
+    setVolumetricStatus({ farLightsLoading: false });
+    c.buildingFieldRef.current?.setFarBuildingLights(null);
+    c.buildingFieldRef.current?.setFarLamps(null);
+  }
+}
+
+export function clearBuildingsForLocationJump(
+  c: Pick<SkySurfaceUniformsContext, 'farLightLocKeyRef' | 'farLightAbortRef' | 'farLightTilesRef' | 'farLightCachedDataRef' | 'farLightLoadingRef' | 'buildingFieldRef' | 'terrainFieldRef' | 'bldCenterRef' | 'requestRender'> & {
+    tallPrefetchAbortRef: React.MutableRefObject<AbortController | null>;
+    farAbortRef: React.MutableRefObject<AbortController | null>;
+    farTilesRef: React.MutableRefObject<Map<string, FarTileData>>;
+    farLocKeyRef: React.MutableRefObject<string>;
+    nearBuildingDataRef: React.MutableRefObject<any>;
+    mergedBuildingRef: React.MutableRefObject<any>;
+    sceneDirtyRef: React.MutableRefObject<boolean>;
+  },
+  lat: number,
+  lng: number,
+): void {
+  c.tallPrefetchAbortRef.current?.abort();
+  c.farAbortRef.current?.abort();
+  c.farTilesRef.current = new Map();
+  c.farLocKeyRef.current = '';
+  clearFarLightsIfStale(c, '__jump__');
+  c.nearBuildingDataRef.current = null;
+  c.mergedBuildingRef.current = null;
+  c.buildingFieldRef.current?.setBuildings(null);
+  c.buildingFieldRef.current?.setLamps(null);
+  c.terrainFieldRef.current?.setBuildingHeightMap?.(null);
+  c.bldCenterRef.current = { lat, lng };
+  c.sceneDirtyRef.current = true;
+  c.requestRender(2);
 }

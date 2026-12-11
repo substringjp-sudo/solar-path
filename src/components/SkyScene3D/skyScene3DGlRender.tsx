@@ -18,8 +18,9 @@ export function glStage4(k: GK4) {
   const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, bottomInsetRef, sunAltRef, sunAzRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundRef, lastCityLightValRef, gst } = k;
 
 
-    const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null) => {
+    const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null, timewarpMat: THREE.Matrix3 | null = null) => {
       composerNow.setExternalSky(volTex);
+      composerNow.setExternalSkyTimewarp?.(volTex ? timewarpMat : null);
       if (sunRef.current) setSunCloudAlpha(sunRef.current, volTex);
       if (moonRef.current) setMoonCloudAlpha(moonRef.current, volTex);
       if (!volTex) composerNow.setTerrainLit(false);

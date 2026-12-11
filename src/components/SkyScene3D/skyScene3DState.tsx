@@ -173,9 +173,9 @@ export function useSky3D0(c: C0) {
     const field = buildingFieldRef.current;
     const map = fullLightMap();
     if (!field || !map) return;
-    // 건물 불빛 타일이 이미 읽힌 곳은 틈 메우기 점을 비웁니다 — 읽힌 타일 수가 바뀌면 다시 만듭니다.
+    // 건물 불빛 타일이 이미 읽힌 곳은 틈 메우기 점을 비웁니다 — 점진 반영 시각이나 읽힌 타일 수가 바뀌면 다시 만듭니다.
     const cachedSil = farLightCachedDataRef.current?.silCount ?? 0;
-    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightLoadingRef.current ? 'loading' : `${farLightTilesRef.current.size}:${cachedSil}`}|${farTilesRef.current.size}`;
+    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightLoadingRef.current ? `loading:${farLightApplyAtRef.current}` : `${farLightTilesRef.current.size}:${cachedSil}`}|${farTilesRef.current.size}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
     // 실제 건물 불빛(읽힌 타일의 건물 위치)이 있는 곳은 비웁니다. 타일 단위가 아니라 600 m 칸의 건물 수로 판단합니다 —

@@ -333,6 +333,8 @@ export interface SceneComposerHandle {
    * 켜져 있으면 LAYER_SOFT_SKY 를 그리지 않고 이 텍스처를 배경으로 깝니다(구름 슬랩 층은 호출자가 숨깁니다).
    */
   setExternalSky: (tex: THREE.Texture | null) => void;
+  /** 하늘용 회전·줌 재투영 호모그래피(null 이면 꺼짐). */
+  setExternalSkyTimewarp?: (mat: THREE.Matrix3 | null) => void;
   /**
    * §127 지형 거리 판을 **지금** 그립니다(합성 전에 다른 패스가 같은 프레임의 판을 읽어야 할 때 — 볼륨 하늘의 구름
    * 행진). 그린 프레임에는 `render` 가 다시 그리지 않습니다. 지형 거리 판이 꺼져 있으면 아무것도 안 합니다.

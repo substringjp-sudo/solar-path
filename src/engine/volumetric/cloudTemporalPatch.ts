@@ -29,6 +29,48 @@ export function patchCloudsTemporalMotion(clouds: CloudsEffect): void {
 
   src = src.replace(gammaDecl, `${gammaDecl}\nuniform float camMotion;`);
 
+  // 깊이 불연속(건물·산 능선 실루엣 / 구름 층 경계) 감지: 추가 텍스처 샘플 없이 3×3 depthVelocityBuffer 순회에서 산출
+  const closestAnchor =
+    'vec4 getClosestFragment(const ivec2 coord) {\n' +
+    '  vec4 result = vec4(1e7, 0.0, 0.0, 0.0);\n' +
+    '  vec4 neighbor;\n' +
+    '  for ( int i = 0; i < 9; i ++ ) {\n' +
+    '    neighbor = texelFetchOffset(depthVelocityBuffer, coord, 0, neighborOffsets[i]);\n' +
+    '    if (neighbor.r < result.r) {\n' +
+    '      result = neighbor;\n' +
+    '    }\n' +
+    '  }\n' +
+    '  return result;\n' +
+    '}';
+  const closestHelper = [
+    'float gDepthEdge = 0.0;',
+    'vec4 getClosestFragment(const ivec2 coord) {',
+    '  vec4 result = vec4(1e7, 0.0, 0.0, 0.0);',
+    '  float maxD = 0.0;',
+    '  vec4 neighbor;',
+    '  for ( int i = 0; i < 9; i ++ ) {',
+    '    neighbor = texelFetchOffset(depthVelocityBuffer, coord, 0, neighborOffsets[i]);',
+    '    if (neighbor.r < result.r) result = neighbor;',
+    '    if (neighbor.r > maxD) maxD = neighbor.r;',
+    '  }',
+    '  float minD = result.r;',
+    '  float hasNear = step(minD, 5e5);',
+    '  float hasSky = step(5e5, maxD);',
+    '  float ratioEdge = smoothstep(2.2, 4.5, maxD / max(minD, 150.0)) * step(400.0, maxD - minD);',
+    '  gDepthEdge = clamp(max(hasNear * hasSky, ratioEdge), 0.0, 1.0);',
+    '  return result;',
+    '}',
+  ].join('\n');
+  if (src.includes(closestAnchor)) {
+    src = src.replace(closestAnchor, closestHelper);
+  } else {
+    // unrollLoops 형태가 다르거나 공백이 다를 경우 정규식으로 안전하게 치환
+    const fnRe = /vec4 getClosestFragment\(const ivec2 coord\)\s*\{[\s\S]*?return result;\s*\}/;
+    if (fnRe.test(src)) {
+      src = src.replace(fnRe, closestHelper);
+    }
+  }
+
   // temporalUpscale + temporalAntialiasing 공용: 외곽 여백 + 큰 UV 속도 점프 시 이력 거절
   const edgeAnchor =
     '  vec2 prevUv = vUv - velocity;\n' +
@@ -41,21 +83,22 @@ export function patchCloudsTemporalMotion(clouds: CloudsEffect): void {
     src = src.split(edgeAnchor).join(edgePatched);
   }
 
-  // temporalUpscale: 회전 속도에 따라 분산 클리핑 폭을 조이고 현재 프레임 비중을 올림
+  // temporalUpscale: 회전 속도 + 깊이 경계(건물·산 실루엣)에 따라 분산 클리핑 폭을 조이고 현재 프레임 비중을 올림
   const upscaleAnchor =
     '  vec4 clippedColor = varianceClipping(colorBuffer, vUv, currentColor, historyColor, varianceGamma);\n' +
     '  outputColor = clippedColor;';
   const upscalePatched =
-    '  float effGamma = mix(varianceGamma, 0.72, camMotion);\n' +
+    '  float ghostGuard = max(camMotion, gDepthEdge * 0.85);\n' +
+    '  float effGamma = mix(varianceGamma, 0.68, ghostGuard);\n' +
     '  vec4 clippedColor = varianceClipping(colorBuffer, vUv, currentColor, historyColor, effGamma);\n' +
-    '  outputColor = mix(clippedColor, currentColor, camMotion * 0.65);';
+    '  outputColor = mix(clippedColor, currentColor, max(camMotion * 0.65, gDepthEdge * 0.55));';
   if (src.includes(upscaleAnchor)) {
     src = src.replace(upscaleAnchor, upscalePatched);
   }
 
-  // temporalAntialiasing 폴백 경로: 회전 중 temporalAlpha 를 상향
+  // temporalAntialiasing 폴백 경로: 회전 및 깊이 경계 중 temporalAlpha 를 상향
   const taaAnchor = 'mix(clippedColor, currentColor, temporalAlpha)';
-  const taaPatched = 'mix(clippedColor, currentColor, mix(temporalAlpha, 0.85, camMotion))';
+  const taaPatched = 'mix(clippedColor, currentColor, mix(temporalAlpha, 0.85, max(camMotion, gDepthEdge * 0.7)))';
   if (src.includes(taaAnchor)) {
     src = src.replace(taaAnchor, taaPatched);
   }

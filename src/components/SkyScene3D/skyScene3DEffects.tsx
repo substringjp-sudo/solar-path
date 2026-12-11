@@ -24,6 +24,7 @@ import { globeRadiusForDelta, deltaForGlobeRadius } from '../../utils/terrain/ma
 import { P_MAP_MOUNT, P_HANDOFF, P_MAX, lonDeltaForProgress, progressForLonDelta } from '../../utils/navigation/zoomContinuum';
 import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
+import { clearBuildingsForLocationJump, clearFarLightsIfStale } from './skySurfaceUniforms';
 import type { C4 } from './skyScene3DContext';
 
 export function useSky3D4(c: C4) {
@@ -332,6 +333,7 @@ export function useSky3D4(c: C4) {
       return;
     }
 
+    if (buildingLoadedKeyRef.current !== null && bldDistM >= 1000) clearBuildingsForLocationJump(c, bldLat, bldLng);
     const controller = new AbortController();
     buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
     const bldTimer = setTimeout(() => {
@@ -352,17 +354,9 @@ export function useSky3D4(c: C4) {
           if (demPatchRef.current) {
             buildingFieldRef.current.setPatch(demPatchRef.current, demPatchRef.current, demMaskPatchRef.current);
           }
-          // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
+          // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면(이전 위치 로딩 중 포함) 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
           if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
-          if (farLightLocKeyRef.current && farLightLocKeyRef.current !== key) {
-            farLightAbortRef.current?.abort();
-            farLightTilesRef.current = new Map();
-            farLightCachedDataRef.current = null;
-            farLightLocKeyRef.current = '';
-            farLightLoadingRef.current = false;
-            buildingFieldRef.current.setFarBuildingLights(null);
-            buildingFieldRef.current.setFarLamps(null);
-          }
+          clearFarLightsIfStale(c, key);
           nearBuildingDataRef.current = meshData;
           const merged = mergeBuildings(meshData, farTilesRef.current, bldLat, bldLng);
           mergedBuildingRef.current = merged;

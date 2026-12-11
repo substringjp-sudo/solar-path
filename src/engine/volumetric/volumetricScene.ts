@@ -108,12 +108,11 @@ export async function createVolumetricScene(
           clouds.resolutionScale = vst.savedAccumResScale;
           vst.savedAccumResScale = null;
         }
-        clouds.clouds.minStepSize = vst.baseMinStepSize;
-        applySunMarch();
+        applyInteractionLod();
       }
       clouds.temporalUpscale = active ? false : opt.temporalUpscale;
       clouds.shadow.temporalPass = active ? false : opt.shadowTemporal;
-      applyPrimaryMarch();
+      if (active) applyPrimaryMarch();
       updateLod();
     },
     exposureRel: () => Math.max(0.015, Math.min(64, vst.exposureScale)) * vst.spotGain * (vst.exposureMode === 'metered' && !(vst.lastInput && vst.lastInput.exposure != null) ? vst.meterGain : 1),
@@ -181,9 +180,7 @@ export async function createVolumetricScene(
       baseMarch.n = clouds.clouds.maxIterationCountToSun;
       baseMarch.step = clouds.clouds.minSecondaryStepSize;
       baseMarch.scale = clouds.clouds.secondaryStepScale;
-      applySunMarch();
-      applyPrimaryMarch();
-      if (vst.isInteracting || vst.gpuGuardLevel > 0) applyInteractionLod();
+      applyInteractionLod();
       applyTsun();
     },
     setGpuGuardLevel: level => {
@@ -212,9 +209,7 @@ export async function createVolumetricScene(
       const isoptChangedDetail = ('billow' in o && o.billow !== opt.billow) || ('cells' in o && o.cells !== opt.cells);
       Object.assign(opt, o);
       withDeferredVariantRefresh(genusMats, () => {
-        applySunMarch();
-        applyCloudLight();
-        if (vst.isInteracting || vst.gpuGuardLevel > 0) applyInteractionLod();
+        applyInteractionLod();
         updateLod();
         clouds.temporalUpscale = opt.temporalUpscale;
         clouds.shadow.temporalPass = opt.shadowTemporal;

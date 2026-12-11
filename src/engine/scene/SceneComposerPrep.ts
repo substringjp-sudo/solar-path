@@ -10,7 +10,7 @@ import type { CmpC1 } from './SceneComposerSetup';
 import { ramp, RAY_ALT_OFF, RAY_ALT_FULL, RAY_ALT_HIGH_FULL, RAY_ALT_HIGH_OFF, RAY_OFFSCREEN_MARGIN } from './SceneComposerCore';
 
 export function runCmpStage1(c: CmpC1) {
-  const { opaqueQuad, blitCam, blitScene, opaqueMat, rtScene, extMaskQuad, extMaskMat, extFrontQuad, extFrontMat, brightQuad, brightMat, rtBloomA, blurQuad, blurMat, bloomQuad, bloomMat, rayQuad, rayMat, rtRay, overQuad, overMat, copyQuad, copyMat, accumBlendQuad, accumBlendMat, accumResolveQuad, accumResolveMat, bloom, rays, sunView, sunPoint, vst } = c;
+  const { opaqueQuad, blitCam, blitScene, opaqueMat, rtScene, extMaskQuad, extMaskMat, extFrontQuad, extFrontMat, fxaaQuad, fxaaMat, brightQuad, brightMat, rtBloomA, blurQuad, blurMat, bloomQuad, bloomMat, rayQuad, rayMat, rtRay, overQuad, overMat, copyQuad, copyMat, accumBlendQuad, accumBlendMat, accumResolveQuad, accumResolveMat, bloom, rays, sunView, sunPoint, vst } = c;
 
 
   // 분할 컴파일(Staggered Shader Compilation): 11개 2D 합성·후처리 셰이더를 프레임당 1개씩 나누어 링크합니다.
@@ -30,6 +30,7 @@ export function runCmpStage1(c: CmpC1) {
     { id: 'copy', label: 'composer:copy', object: copyQuad, camera: blitCam, targetScene: blitScene, material: copyMat, renderTarget: null, priority: 9 },
     { id: 'accumBlend', label: 'composer:accumBlend', object: accumBlendQuad, camera: blitCam, targetScene: blitScene, material: accumBlendMat, renderTarget: rtScene, priority: 10 },
     { id: 'accumResolve', label: 'composer:accumResolve', object: accumResolveQuad, camera: blitCam, targetScene: blitScene, material: accumResolveMat, renderTarget: null, priority: 11 },
+    { id: 'fxaa', label: 'composer:fxaa', object: fxaaQuad, camera: blitCam, targetScene: blitScene, material: fxaaMat, renderTarget: null, priority: 12 },
   ]);
 
   const prewarmShadersStep = (renderer: THREE.WebGLRenderer, maxPerFrame = 1) => {
@@ -40,7 +41,7 @@ export function runCmpStage1(c: CmpC1) {
   const quadRenderTarget = (q: THREE.Mesh, postOn: boolean): THREE.WebGLRenderTarget | null => {
     if (q === brightQuad || q === blurQuad) return rtBloomA;
     if (q === rayQuad) return rtRay;
-    if (q === bloomQuad || q === copyQuad || q === accumResolveQuad) return null;
+    if (q === bloomQuad || q === copyQuad || q === accumResolveQuad || q === fxaaQuad) return null;
     if (q === accumBlendQuad) return rtScene;
     return postOn ? rtScene : null;
   };
@@ -64,6 +65,7 @@ export function runCmpStage1(c: CmpC1) {
       if (softPath && !vst.interacting && rays.strength > 0.001 && vst.sunDirWorld !== null) needed.push(rayQuad);
     }
     if (vst.pixelRows > 0) needed.push(copyQuad);
+    if (!postOn && vst.antiAlias && vst.pixelRows === 0) needed.push(fxaaQuad);
     const pending: THREE.Mesh[] = [];
     for (let i = 0; i < needed.length; i++) {
       const q = needed[i];

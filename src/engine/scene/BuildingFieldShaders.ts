@@ -482,7 +482,9 @@ void main() {
     vDrawPx = 0.0;
     return;
   }
-  vec3 p = gp_project(g, h, eyeElevM, 471.0);
+  // 틈 메우기 점(aMid=1, 1.2~30 km)은 지형·원거리 건물과 같은 깊이 반경(bf_ringRadius)에 두어 내려다볼 때 지형 뒤에 가려지지 않게 합니다.
+  float r = aMid > 0.5 ? mix(bf_ringRadius(d), 471.0, smoothstep(26000.0, 32000.0, d)) : 471.0;
+  vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d;
   vTone = aLightSeed.y;
   vAmp = aAmp * vis * nearIn;
