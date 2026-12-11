@@ -239,10 +239,10 @@ const ckpt = (label: string) => {
     const elAbs = Math.abs(vst.lastViewElDeg);
     const elScale = elAbs <= 20 ? 1.0 : Math.max(0.68, 1.0 - ((elAbs - 20) / 70) * 0.32);
     const altScale = vst.lastViewAltM <= 180 ? 1.0 : Math.max(0.55, 1.0 - Math.min(1, Math.log(vst.lastViewAltM / 180) / Math.log(12000 / 180)) * 0.45);
-    const interactScale = vst.isInteracting ? 0.58 : 1.0;
+    const interactScale = vst.isInteracting ? Math.min(0.58, primaryStepBudget()) : 1.0;
     const accumScale = vst.isAccumulating ? 0.48 : 1.0;
     const guardScale = vst.gpuGuardLevel === 2 ? 0.50 : vst.gpuGuardLevel === 1 ? 0.72 : 1.0;
-    clouds.clouds.maxIterationCount = Math.max(28, Math.round(vst.baseMaxIter * primaryStepBudget() * elScale * altScale * interactScale * accumScale * guardScale));
+    clouds.clouds.maxIterationCount = Math.max(32, Math.round(vst.baseMaxIter * elScale * altScale * interactScale * accumScale * guardScale));
   };
   /** §25 물리 빛이 켜졌는가(종류 모형 필요). 켜지면 takram 의 짧은 해 쪽 행진은 0 걸음(셰이더의 genusMarchSun 이 대신). */
   const physLight = () => opt.cloudLight === 'physical' && opt.genus;
@@ -286,7 +286,7 @@ const ckpt = (label: string) => {
   };
   const applyInteractionLod = () => {
     const highAlt = vst.lastViewAltM > 250, guardStepScale = vst.gpuGuardLevel === 2 ? 1.5 : vst.gpuGuardLevel === 1 ? 1.25 : 1.0;
-    const b = primaryStepBudget(), stepMul = b < 0.99 ? 1 / Math.sqrt(b) : 1.0;
+    const b = primaryStepBudget(), stepMul = vst.isInteracting && b < 0.99 ? 1 / Math.sqrt(b) : 1.0;
     if (vst.isInteracting || highAlt || vst.gpuGuardLevel > 0) {
       const baseScale = vst.isInteracting && highAlt ? 2.1 : highAlt ? 1.5 : vst.isInteracting ? 1.6 : 1.0;
       clouds.clouds.minStepSize = Math.round(vst.baseMinStepSize * stepMul * baseScale * guardStepScale);
@@ -301,7 +301,7 @@ const ckpt = (label: string) => {
         clouds.clouds.maxIterationCountToSun = Math.max(3, Math.round((m ? m[0] : (baseMarch.n || 6)) * (vst.isInteracting ? 0.5 : 0.75)));
       }
     } else {
-      clouds.clouds.minStepSize = Math.round(vst.baseMinStepSize * stepMul);
+      clouds.clouds.minStepSize = vst.baseMinStepSize;
       applySunMarch();
     }
     syncBillowInteractionUniform();

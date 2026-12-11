@@ -12,8 +12,7 @@ import {
 import { fetchDayWeatherRing, type CloudPathData } from '../../utils/weather/weather';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { P_FADE_START, P_MAP_MOUNT } from '../../utils/navigation/zoomContinuum';
-import { useCloudTopView } from '../IsolineMap/useCloudTopView';
+import { P_MAP_MOUNT } from '../../utils/navigation/zoomContinuum';
 
 export interface UseSkyGlobeOverlaysParams {
   isActive: boolean;
@@ -130,13 +129,8 @@ export function useSkyGlobeOverlays(params: UseSkyGlobeOverlaysParams) {
     return () => { alive = false; };
   }, [isActive, zoomProgressState >= P_MAP_MOUNT, location?.coords?.latitude, location?.coords?.longitude, overlayDayKey]);
 
-  // 고리 중심 — 위에서 본 구름을 그 자리의 해·달 고도로 칠합니다(밤엔 어둡게, 2026-11-18).
-  const cloudRingCenter = cloudRingFetchRef.current
-    ?? (location?.coords ? { lat: location.coords.latitude, lon: location.coords.longitude } : null);
-  const topView = useCloudTopView(cloudRing, overlayMinute * 60000, zoomProgressState >= P_FADE_START - 0.08,
-    cloudRingCenter ? { lat: cloudRingCenter.lat, lon: cloudRingCenter.lon } : null);
-
-
+  const cRaw = cloudRingFetchRef.current ?? (location?.coords ? { lat: location.coords.latitude, lon: location.coords.longitude } : null);
+  const cloudRingCenter = cRaw ? { lat: cRaw.lat, lon: cRaw.lon } : null;
   return {
     overlayMinute,
     overlayDayKey,
@@ -144,6 +138,7 @@ export function useSkyGlobeOverlays(params: UseSkyGlobeOverlaysParams) {
     allTerminators,
     nightPolygonCoords,
     cloudRing,
-    topView,
+    cloudRingCenter,
+    topView: null,
   };
 }

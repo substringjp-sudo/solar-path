@@ -2,7 +2,7 @@
  * EarthGlobeShaders.ts — 우주 모드 3D 지구본 · 해양 · 대기 껍질 GLSL 셰이더 모음.
  * EarthGlobeGL.tsx 에서 GPU 셰이더 문자열을 분리해 관리합니다.
  */
-import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale';
+import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale'; import { LOCAL_DETAIL_GLSL } from './globeLocalDetail';
 
 /**
  * 해빛의 대기 투과율(2026-12-02) — 우주에서 본 낮밤 경계(노을)를 지상 일몰 식이 아니라 광선 적분으로.
@@ -256,7 +256,7 @@ float cloudClimAt(float m, vec2 uv) {
 }
 
 const float PI = 3.14159265359;
-const float RAD = 0.01745329252;
+const float RAD = 0.01745329252; ${LOCAL_DETAIL_GLSL}
 
 float hash3(vec3 p) {
   p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -463,7 +463,7 @@ float cloudFAt(vec3 q, float mCont, float mI, float wPrev, float wNext) {
   float fStreamAvg = f0 * 0.36 + f1 * 0.28 + f2 * 0.22 + f3 * 0.14;
   float fStreamPlume = max(fStreamAvg, max(f1, f2) * 0.78);
   float fq = mix(fStreamAvg, fStreamPlume, clamp((w0.w - 0.55) * 0.45, 0.0, 0.55));
-  return cloudLess(fq, uCloudLess);
+  float locCw = 0.0, locC = sampleLocalCloudAt(q, locCw); return mix(cloudLess(fq, uCloudLess), locC, locCw);
 }
 
 // 한 점의 구름 (불투명도, 두께 0~1, 꼭대기 높이 0~1).
@@ -509,12 +509,11 @@ uniform sampler2D uElevTex;
 uniform float uElevValid;
 uniform float uVertExag;
 float sampleElevAt(float lonRad, float latRad) {
+  float locW = 0.0, locH = sampleLocalDemAt(lonRad, latRad, locW); if (locW >= 0.995) return locH;
   if (uElevValid > 0.5) {
-    vec2 uvE = vec2(fract(lonRad / (2.0 * PI) + 0.5), clamp(0.5 - latRad / PI, 0.0, 1.0));
-    float ev = texture2D(uElevTex, uvE).r;
-    if (ev > 0.0) return 9000.0 * ev * ev;
-    if (uBathyValid > 0.5) { float bv = texture2D(uBathyTex, uvE).r; return -8000.0 * bv * bv; }
-    return 0.0;
+    vec2 uvE = vec2(fract(lonRad / (2.0 * PI) + 0.5), clamp(0.5 - latRad / PI, 0.0, 1.0)); float ev = texture2D(uElevTex, uvE).r;
+    float baseH = ev > 0.0 ? 9000.0 * ev * ev : (uBathyValid > 0.5 ? -8000.0 * pow(texture2D(uBathyTex, uvE).r, 2.0) : 0.0);
+    return locW > 0.001 ? mix(baseH, locH, locW) : baseH;
   }
   if (uDemValid < 0.5) return vElev;
   float u = fract(lonRad / (2.0 * PI) + 0.5);
@@ -634,8 +633,8 @@ void main() {
   float microN = closeZoom > 0.001 ? fbm3(nEarth * 1500.0) : 0.5;
   float sdfHalfW = clamp(pxKm0 / 9.8 * 0.007, 0.0012, 0.008);
   float coastMicro = ((mesoN - 0.5) * 0.0024 + (microN - 0.5) * 0.0012) * closeZoom;
-  float landMask = smoothstep(0.5 - sdfHalfW, 0.5 + sdfHalfW, landSdf + coastMicro);
-  float h = (landSdf + coastMicro) >= 0.5 ? max(hRaw, 25.0) : min(hRaw, -25.0);
+  float locDemW = 0.0, locDemH = sampleLocalDemAt(lonRad, latRad, locDemW); float landMask = mix(smoothstep(0.5 - sdfHalfW, 0.5 + sdfHalfW, landSdf + coastMicro), smoothstep(-2.0, 2.5, locDemH), locDemW);
+  float h = landMask >= 0.5 ? max(hRaw, 25.0) : min(hRaw, -25.0);
 
   float ndl = dot(nSphere, L);
   float nz = clamp(nSphere.z, 0.0, 1.0);
@@ -766,7 +765,7 @@ void main() {
     // ── 육지: 3D 폴리곤 지형 법선 + DEM 고해상도 기울기 + 위도/토질 기반 색상 ──
     float hLand = max(25.0, hRaw);
     float poleSafe = 1.0 - smoothstep(78.0, 86.0, absLat);
-    float dStep = uElevValid > 0.5 ? 0.004 : 0.012;   // 고도 지도 2048(~0.18°) · 내장 DEM 256
+    float dStep = mix(uElevValid > 0.5 ? 0.004 : 0.012, 6.2831853 / (exp2(uLocalDemZoomBlock.x) * 256.0), locDemW);
     float hE = sampleElevAt(lonRad + dStep, latRad);
     float hW = sampleElevAt(lonRad - dStep, latRad);
     float hN = sampleElevAt(lonRad, min(1.48, latRad + dStep));
@@ -785,8 +784,8 @@ void main() {
     vec3 nRelief = normalize(mix(nDetail, nMesh, 0.55 * poleSafe));
     if (uElevValid > 0.5) {
       float dM = 2.0 * dStep * 6371000.0;
-      float gE = (hE - hW) / (dM * max(cos(latRad), 0.05)) * uVertExag * poleSafe;
-      float gN = (hN - hS) / dM * uVertExag * poleSafe;
+      float effExag = mix(uVertExag, clamp(1.35 + pxKm0 * 1.4, 1.35, uVertExag), locDemW); float gE = (hE - hW) / (dM * max(cos(latRad), 0.05)) * effExag * poleSafe;
+      float gN = (hN - hS) / dM * effExag * poleSafe;
       nRelief = normalize(nSphere - eastCam * gE - northCam * gN);
     }
     if (closeZoom > 0.001) {
@@ -858,7 +857,7 @@ void main() {
 
     // 밤 영역 도시 불빛 (어두운 밤 배경 위로 또렷하게)
     if (uNightValid > 0.5 && day < 0.99) {
-      float cityQ = texture2D(uNightTex, vec2(eqU, eqV)).r;
+      float locNw = 0.0, locNq = sampleLocalNightAt(lonRad, latRad, locNw); float cityQ = mix(texture2D(uNightTex, vec2(eqU, eqV)).r, locNq, locNw);
       float cityL = cityQ * cityQ;
       float limbVis = smoothstep(0.05, 0.32, nz);
       landCol += vec3(1.0, 0.78, 0.42) * cityL * (1.0 - day) * limbVis * 0.98;

@@ -423,7 +423,7 @@ export function useSky3D2(c: C2) {
     globeCelestialData,
     allTerminators,
     nightPolygonCoords,
-    topView,
+    cloudRing, cloudRingCenter, topView,
   } = useSkyGlobeOverlays({
     isActive,
     overlayLive,
@@ -514,6 +514,6 @@ export function useSky3D2(c: C2) {
 
   // GLView 컨텍스트 초기화
 
-  return { cachedAtmosphereRef, cachedAtmosphereMsRef, cachedPlanetPointsRef, cachedPlanetPointsMsRef, cachedMoonMagLimitRef, cachedMoonMagMsRef, cachedMoonBaseMagRef, sunDiscRadiusDegRef, lastCelestialPathsMsRef, lastLabelUpdateMsRef, lastSkyMeanSunAltRef, lastSkyMeanSunAzRef, lastSkyMeanAtmosRef, cachedSkyMeanRGBRef, cachedHorizonRGBRef, metarLat, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, disableGesturesRef, hideHudOverlayRef, bottomInsetRef, sunEdgeRef, teleportTarget, language, startDivingLanding, overlayMinute, globeCelestialData, allTerminators, nightPolygonCoords, topView, observerWeather, windCacheRef, layerWindsNow, opticsForLayer, lastAzUpdateMsRef, panResponder };
+  return { cachedAtmosphereRef, cachedAtmosphereMsRef, cachedPlanetPointsRef, cachedPlanetPointsMsRef, cachedMoonMagLimitRef, cachedMoonMagMsRef, cachedMoonBaseMagRef, sunDiscRadiusDegRef, lastCelestialPathsMsRef, lastLabelUpdateMsRef, lastSkyMeanSunAltRef, lastSkyMeanSunAzRef, lastSkyMeanAtmosRef, cachedSkyMeanRGBRef, cachedHorizonRGBRef, metarLat, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, disableGesturesRef, hideHudOverlayRef, bottomInsetRef, sunEdgeRef, teleportTarget, language, startDivingLanding, overlayMinute, globeCelestialData, allTerminators, nightPolygonCoords, cloudRing, cloudRingCenter, topView, observerWeather, windCacheRef, layerWindsNow, opticsForLayer, lastAzUpdateMsRef, panResponder };
 }
 export type C3 = C2 & ReturnType<typeof useSky3D2>;

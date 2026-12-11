@@ -10,7 +10,7 @@ import { L3 } from '../../utils/ui/i18n';
 import { IsochronePoint, getSubsolarPoint, getTerminatorSegments, getSublunarPoint, getMoonPhase } from '../../utils/astronomy/celestial';
 import { subscribeScrubTime } from '../../utils/time/liveClock';
 import { RadarFrame, windArrow } from '../../utils/weather/cloudRadar';
-import { dataColor } from '../../theme/tokens';
+import type { CloudPathData } from '../../utils/weather/weather'; import { dataColor } from '../../theme/tokens';
 import {
   joinOnSphere,
   makeProjection,
@@ -43,7 +43,7 @@ interface MapGlobeProps {
   /** 손을 뗄 때마다 지금 보는 한가운데와 반지름을 알립니다(지도로 돌아갈지 여기서 정합니다). */
   onViewChange?: (v: { latitude: number; longitude: number; radius: number; zoomedIn: boolean }) => void;
   /** 구름 레이더 — 평면 지도와 **같은 칸**을 구 위에 씌웁니다(§120). */
-  radar?: RadarFrame | null;
+  radar?: RadarFrame | null; cloudRing?: CloudPathData[] | null; cloudRingCenter?: { lat: number; lon: number } | null;
   selectedDate?: Date;
   /** 특정 위치 롱프레스 시 해당 위경도 전달 */
   onSelectLocation?: (coord: { latitude: number; longitude: number }) => void;
@@ -97,7 +97,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   minRadius,
   maxRadius,
   onViewChange,
-  radar = null,
+  radar = null, cloudRing = null, cloudRingCenter = null,
   selectedDate: selectedDateProp,
   onSelectLocation,
   pickPin = null,
@@ -751,13 +751,13 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             rotate={rotate}
             subsolar={subsolar}
             selectedDate={selectedDate}
-            opacity={1}
+            opacity={visible ? 1 : 0}
             auroraKp={auroraKp}
             showAurora={layers.aurora}
             sublunar={sublunar}
             moonFraction={moonFraction}
             showClouds={layers.globalCloud}
-            showCloudShadow={layers.cloudShadow}
+            showCloudShadow={layers.cloudShadow} cloudRing={layers.localCloud ? cloudRing : null} cloudRingCenter={cloudRingCenter}
             groundGrain={groundGrainOn}
             groundGrainCell={1 / Math.max(0.15, volResForGrain)}
             onReadyChange={setGlGlobeReady}

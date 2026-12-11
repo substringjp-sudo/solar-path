@@ -40,7 +40,7 @@ import {
   nativeGunzipAsync,
 } from '../../../modules/native-bake';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
-import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders';
+import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders'; import { createGlobeLocalDetailController, createGlobeLocalDetailUniforms, type GlobeLocalDetailController } from './globeLocalDetail'; import type { CloudPathData } from '../../utils/weather/weather';
 import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
 
@@ -776,7 +776,7 @@ interface Props {
   auroraKp?: number;
   showAurora?: boolean;
   groundGrain?: boolean;
-  groundGrainCell?: number;
+  groundGrainCell?: number; cloudRing?: CloudPathData[] | null; cloudRingCenter?: { lat: number; lon: number } | null;
   onReadyChange?: (ready: boolean) => void;
 }
 
@@ -803,7 +803,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   auroraKp = 2,
   showAurora = true,
   groundGrain = true,
-  groundGrainCell = 2,
+  groundGrainCell = 2, cloudRing = null, cloudRingCenter = null,
   onReadyChange,
 }) => {
   const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
@@ -817,7 +817,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const eqToCamRef = useRef(new THREE.Matrix3());
   const meshRef = useRef<THREE.Mesh | null>(null);
   const shellRef = useRef<AtmosphereShell | null>(null);
-  const matRef = useRef<THREE.ShaderMaterial | null>(null);
+  const matRef = useRef<THREE.ShaderMaterial | null>(null); const localDetailRef = useRef<GlobeLocalDetailController | null>(null);
   const lastMotionKeyRef = useRef('');
   const lodRef = useRef(0);
   const albedoMonthRef = useRef(-1);
@@ -827,8 +827,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const onReadyCbRef = useRef(onReadyChange);
   onReadyCbRef.current = onReadyChange;
 
-  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell });
-  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell };
+  const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell, cloudRing, cloudRingCenter });
+  propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell, cloudRing, cloudRingCenter };
 
   const renderNow = (force = false) => {
     const gl = glRef.current;
@@ -929,7 +929,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
       m.uniforms.uMoonValid.value = 0;
     }
     mesh.updateMatrixWorld();
-    (m.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().extractRotation(mesh.matrixWorld));
+    (m.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().extractRotation(mesh.matrixWorld)); localDetailRef.current?.syncView({ renderer: r as unknown as THREE.WebGLRenderer, centerLat: -r1, centerLon: -r0, radiusPx: p.radius, visible: p.opacity > 0.001, isMoving: lodRef.current > 0, onUpdated: () => renderNow() }); localDetailRef.current?.syncLocalCloud({ ring: p.cloudRing ?? null, center: p.cloudRingCenter ?? null, timeMs: curDate.getTime(), onUpdated: () => renderNow() });
     if (shellRef.current) {
       updateAtmosphereShell(shellRef.current, {
         x: mesh.position.x, y: mesh.position.y, z: -Math.max(10, p.radius * 2), radius: Math.max(1, p.radius),
@@ -1021,7 +1021,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
     if (lodTimerRef.current) clearTimeout(lodTimerRef.current);
     setVolumetricStatus({ globePrewarming: false });
     readyRef.current = false;
-    onReadyCbRef.current?.(false);
+    onReadyCbRef.current?.(false); localDetailRef.current?.dispose(rendererRef.current as unknown as THREE.WebGLRenderer | null); localDetailRef.current = null;
     milkyWayRef.current?.dispose();
     starFieldRef.current?.dispose();
     matRef.current?.dispose();
@@ -1141,13 +1141,13 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uElevValid: { value: 0 },
         uVertExag: { value: GLOBE_VERT_EXAG },
         uGroundGrain: { value: p.groundGrain ? 1 : 0 },
-        uGroundGrainCell: { value: Math.max(1, p.groundGrainCell) },
+        uGroundGrainCell: { value: Math.max(1, p.groundGrainCell) }, ...createGlobeLocalDetailUniforms(),
       },
     });
 
     sceneRef.current = scene;
     cameraRef.current = camera;
-    matRef.current = mat;
+    matRef.current = mat; localDetailRef.current = createGlobeLocalDetailController(mat.uniforms);
     await yieldFrame();
     if (matRef.current !== mat) return;
 

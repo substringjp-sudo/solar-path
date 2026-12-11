@@ -80,7 +80,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const c4 = { ...c3, ...useSky3D3(c3) };
   const c5 = { ...c4, ...useSky3D4(c4) };
   const c6 = { ...c5, ...useSky3D5(c5) };
-  const { width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, cameraElevation, cameraFov, celestialLabels, glRef, altitudeMState, zoomProgressState, viewAdjusting, divingLocation, pendingPick, setPendingPick, mapGlobeRef, glOpacityAnim, mapOpacityAnim, cardRadiusAnim, sceneWidthRef, layoutSizeRef, syncGlDrawingBufferSize, requestRender, sunEdgeRef, language, startDivingLanding, globeCelestialData, allTerminators, panResponder, onContextCreate, sceneW, sceneH, curLat, curLon, mapShown, mapMounted, isGlobeMode, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, pickPin, onGlobeViewChanging, onGlobeViewChange } = c6;
+  const { width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, cameraElevation, cameraFov, celestialLabels, glRef, altitudeMState, zoomProgressState, viewAdjusting, divingLocation, pendingPick, setPendingPick, mapGlobeRef, glOpacityAnim, mapOpacityAnim, cardRadiusAnim, sceneWidthRef, layoutSizeRef, syncGlDrawingBufferSize, requestRender, sunEdgeRef, language, startDivingLanding, globeCelestialData, allTerminators, cloudRing, cloudRingCenter, panResponder, onContextCreate, sceneW, sceneH, curLat, curLon, mapShown, mapMounted, isGlobeMode, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, pickPin, onGlobeViewChanging, onGlobeViewChange } = c6;
 
   return (
     <View
@@ -216,7 +216,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             onSelectLocation={onMapLongPress}
             onViewChange={onGlobeViewChange}
             onViewChanging={onGlobeViewChanging}
-            pickPin={pickPin}
+            pickPin={pickPin} cloudRing={cloudRing} cloudRingCenter={cloudRingCenter}
             selectedDate={globeCelestialData.date}
           />
         </Animated.View>

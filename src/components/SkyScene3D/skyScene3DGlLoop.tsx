@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { markCameraEvent, recordCameraFrame } from '../../utils/perf/cameraPerfTrace';
 import { recordAscent } from '../../utils/perf/ascentTrace';
 import { DEFAULT_BLOOM } from '../../engine/scene/SceneComposer';
-import { P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
+import { P_FADE_START, P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { sunDirRayVec } from './skyScene3DShared';
@@ -29,7 +29,7 @@ export function glStage5(k: GK5) {
         isLoopRunningRef.current = false;
         return;
       }
-      if (!remoteViewRef.current && !glVisibleForProgress(zoomProgressRef.current)) {
+      if (!remoteViewRef.current && (!glVisibleForProgress(zoomProgressRef.current) || (zoomProgressRef.current >= P_FADE_START && isSceneReadyRef.current))) {
         isLoopRunningRef.current = false;
         return;
       }

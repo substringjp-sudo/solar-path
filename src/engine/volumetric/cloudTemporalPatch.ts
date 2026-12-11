@@ -83,22 +83,23 @@ export function patchCloudsTemporalMotion(clouds: CloudsEffect): void {
     src = src.split(edgeAnchor).join(edgePatched);
   }
 
-  // temporalUpscale: 회전 속도 + 깊이 경계(건물·산 실루엣)에 따라 분산 클리핑 폭을 조이고 현재 프레임 비중을 올림
+  // temporalUpscale: 회전 중에만 깊이 경계(건물·산 실루엣) 분산 클리핑 축소 + 현재 프레임 블렌딩 적용 (정지 시 100% 풀해상도 누적 유지)
   const upscaleAnchor =
     '  vec4 clippedColor = varianceClipping(colorBuffer, vUv, currentColor, historyColor, varianceGamma);\n' +
     '  outputColor = clippedColor;';
   const upscalePatched =
-    '  float ghostGuard = max(camMotion, gDepthEdge * 0.85);\n' +
+    '  float depthGuard = gDepthEdge * smoothstep(0.02, 0.25, camMotion);\n' +
+    '  float ghostGuard = max(camMotion, depthGuard * 0.85);\n' +
     '  float effGamma = mix(varianceGamma, 0.68, ghostGuard);\n' +
     '  vec4 clippedColor = varianceClipping(colorBuffer, vUv, currentColor, historyColor, effGamma);\n' +
-    '  outputColor = mix(clippedColor, currentColor, max(camMotion * 0.65, gDepthEdge * 0.55));';
+    '  outputColor = mix(clippedColor, currentColor, max(camMotion * 0.65, depthGuard * 0.55));';
   if (src.includes(upscaleAnchor)) {
     src = src.replace(upscaleAnchor, upscalePatched);
   }
 
-  // temporalAntialiasing 폴백 경로: 회전 및 깊이 경계 중 temporalAlpha 를 상향
+  // temporalAntialiasing 폴백 경로: 회전 중에만 깊이 경계 temporalAlpha 상향
   const taaAnchor = 'mix(clippedColor, currentColor, temporalAlpha)';
-  const taaPatched = 'mix(clippedColor, currentColor, mix(temporalAlpha, 0.85, max(camMotion, gDepthEdge * 0.7)))';
+  const taaPatched = 'mix(clippedColor, currentColor, mix(temporalAlpha, 0.85, max(camMotion, gDepthEdge * smoothstep(0.02, 0.25, camMotion) * 0.7)))';
   if (src.includes(taaAnchor)) {
     src = src.replace(taaAnchor, taaPatched);
   }
