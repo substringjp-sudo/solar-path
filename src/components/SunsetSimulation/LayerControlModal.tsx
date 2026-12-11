@@ -4,7 +4,7 @@
  * 3D 시뮬레이션 뷰의 천체 · 대기 · 도시 · 안내 레이어를 다이얼 탭 스타일의 ON/OFF 타일로
  * 제어하고, 별(별 밝기) · 주변 건물(먼 건물 불러오기)은 활성화된 상자 안에서 확장 조절하는 시트.
  */
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
 import type { LayerState, SkySettings } from '../../engine/scene/skySettingsTypes';
 import type { FarStatus } from '../SkyScreen/SandboxPanel';
@@ -100,23 +100,42 @@ const LayerTile: React.FC<{
   const Icon = item.Icon;
   const toneInk = toneContrast(item.tone);
 
+  // 색 · 여백 · 펼침 높이(레이아웃 속성이라 JS 구동) / 배경 아이콘 · 눌림(변형만이라 네이티브 구동)을 나눠 둡니다.
   const sel = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const pop = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const press = useRef(new Animated.Value(0)).current;
+  const hasBody = !!children;
+  const [bodyH, setBodyH] = useState(0);
+  const [bodyMounted, setBodyMounted] = useState(active && hasBody);
   useEffect(() => {
+    if (active && hasBody) setBodyMounted(true);
     Animated.timing(sel, {
       toValue: active ? 1 : 0,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
+      duration: active ? 320 : 240,
+      easing: active ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
       useNativeDriver: false,
-    }).start();
-  }, [active, sel]);
+    }).start(({ finished }) => { if (finished && !active) setBodyMounted(false); });
+    // 켤 때는 통통 튀며 들어오고, 끌 때는 빠르게 빠져나감
+    if (active) Animated.spring(pop, { toValue: 1, friction: 6, tension: 70, useNativeDriver: true }).start();
+    else Animated.timing(pop, { toValue: 0, duration: 200, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start();
+  }, [active, hasBody, sel, pop]);
+  const onPressIn = () => Animated.spring(press, { toValue: 1, friction: 7, tension: 160, useNativeDriver: true }).start();
+  const onPressOut = () => Animated.spring(press, { toValue: 0, friction: 5, tension: 120, useNativeDriver: true }).start();
 
   const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
   const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-  const markScale = sel.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] });
-  const markX = sel.interpolate({ inputRange: [0, 1], outputRange: [18, 0] });
+  const offX = sel.interpolate({ inputRange: [0, 1], outputRange: [0, -10] });
+  const onX = sel.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
+  const bodyHeight = sel.interpolate({ inputRange: [0, 1], outputRange: [0, bodyH] });
+  const markScale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
+  const markX = pop.interpolate({ inputRange: [0, 1], outputRange: [-90, 0] });
+  const markY = pop.interpolate({ inputRange: [0, 1], outputRange: [16, 0] });
+  const markRot = pop.interpolate({ inputRange: [0, 1], outputRange: ['-24deg', '0deg'] });
+  const markOpacity = pop.interpolate({ inputRange: [0, 0.35, 1], outputRange: [0, 0.6, 1], extrapolate: 'clamp' });
+  const tileScale = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.965] });
 
   return (
-    <View style={[styles.tileOuter, item.fullWidth && styles.tileFullWidth]}>
+    <Animated.View style={[styles.tileOuter, item.fullWidth && styles.tileFullWidth, { transform: [{ scale: tileScale }] }]}>
       <Animated.View
         style={[
           styles.tileRing,
@@ -136,7 +155,7 @@ const LayerTile: React.FC<{
             pointerEvents="none"
             style={[
               styles.tileWatermark,
-              { opacity: sel, transform: [{ translateX: markX }, { scale: markScale }] },
+              { opacity: markOpacity, transform: [{ translateX: markX }, { translateY: markY }, { rotate: markRot }, { scale: markScale }] },
             ]}
           >
             <Icon size={58} color={toneInk.watermark} strokeWidth={1.6} />
@@ -145,19 +164,21 @@ const LayerTile: React.FC<{
           <Pressable
             testID={`layer-tile-${item.key}`}
             onPress={onToggle}
+            onPressIn={onPressIn}
+            onPressOut={onPressOut}
             accessibilityRole="switch"
             accessibilityState={{ checked: active }}
             accessibilityLabel={item.label}
             style={({ pressed }) => [styles.tileHeader, pressed && { opacity: 0.86 }]}
           >
             <View style={styles.tileTitleSlot}>
-              <Animated.View pointerEvents="none" style={[styles.tileTitleOff, { opacity: off }]}>
+              <Animated.View pointerEvents="none" style={[styles.tileTitleOff, { opacity: off, transform: [{ translateX: offX }] }]}>
                 <Icon size={15} color={DARK.textMute} strokeWidth={RING.stroke} />
                 <Text style={[styles.tileLabel, { color: DARK.textMute }]} numberOfLines={1}>
                   {item.label}
                 </Text>
               </Animated.View>
-              <Animated.View pointerEvents="none" style={[styles.tileTitleOn, { opacity: sel }]}>
+              <Animated.View pointerEvents="none" style={[styles.tileTitleOn, { opacity: sel, transform: [{ translateX: onX }] }]}>
                 <Text style={[styles.tileLabelOn, { color: toneInk.text }]} numberOfLines={1}>
                   {item.label}
                 </Text>
@@ -174,14 +195,20 @@ const LayerTile: React.FC<{
             ) : null}
           </Pressable>
 
-          {active && children ? (
-            <View style={[styles.tileBody, { borderTopColor: toneInk.divider, backgroundColor: toneInk.innerBg }]}>
-              {children}
-            </View>
+          {bodyMounted && children ? (
+            // 펼침: 안쪽 내용 높이를 재서 0 ↔ 높이로 부드럽게(다른 타일도 같이 밀려 내려감)
+            <Animated.View style={{ height: bodyH ? bodyHeight : undefined, opacity: sel, overflow: 'hidden' }}>
+              <View
+                onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h > 0 && Math.abs(h - bodyH) > 1) setBodyH(h); }}
+                style={[styles.tileBody, { borderTopColor: toneInk.divider, backgroundColor: toneInk.innerBg }, bodyH ? styles.tileBodyMeasured : null]}
+              >
+                {children}
+              </View>
+            </Animated.View>
           ) : null}
         </View>
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 };
 
@@ -511,6 +538,12 @@ const useStyles = makeStyles((DARK) => ({
     padding: 4,
     borderRadius: radius.pill,
     zIndex: 2,
+  },
+  tileBodyMeasured: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
   },
   tileBody: {
     borderTopWidth: StyleSheet.hairlineWidth,
