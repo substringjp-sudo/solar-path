@@ -113,7 +113,7 @@ export function syncVolMotionAndAscent(
   if (minNext != null && state.promotedRes === null && Math.abs(vol.resolutionScale() - minNext) > 1e-3) {
     vol.setResolutionScale(minNext);
   }
-  const canPromote = isSettled && !isInteracting && state.motion < 0.02;
+  const canPromote = isSettled && !isInteracting && state.motion < 0.08;
   if (canPromote) {
     const want = settlePromoteScale({
       baseScale: gov.scale,

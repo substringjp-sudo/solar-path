@@ -11,7 +11,7 @@ import { GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
 import { macroLutGlsl, macroLutVectors, macroPairGlsl } from './macroShader';
 import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
-import { LIT2_AMB_RANGE } from '../scene/terrainLook';
+import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { VOL_SURFACE_CLOUD_SOFT_GLSL } from './volSurfaceCloudGlsl';
 export const GROUND_GRAIN_GLSL = [
   'uniform float groundGrain;', 'uniform float groundGrainCell;',
   'uvec2 vgPcg(uvec2 v) {',
@@ -490,7 +490,7 @@ export function patchAerialAtmosphereEffect(
       '    }',
       '  }',
       '  return mix(globalTr, tr, slabW);',
-      '}',
+      '}', ...VOL_SURFACE_CLOUD_SOFT_GLSL,
       // 구름·지형·건물·안개 공통 0.5x/0.28x 십자(+) 도트 스티플 질감 함수: 땅 알갱이 격자(groundGrainCell)와 연동해 화면 전체 화풍을 통일합니다.
       'float volCrossStipple(vec2 fragXY) {',
       '  float cellDiv = groundGrain > 0.5 ? max(1.0, groundGrainCell * 0.5) : 1.0;',
@@ -652,7 +652,7 @@ export function patchAerialAtmosphereEffect(
       // 3D 볼륨 구름 그림자(땅·물·건물): 표면 3D 위치 vtP에서 태양(또는 달) 방향 sunDirection으로 구름층을 투사한 실제 국소 구름 투과율(vtCloudT)을 평가합니다.
       // 지형/건물/바다 패스에 일괄 반영되어 있던 광역 평균 구름 투과율(avgMeanT) 대비 국소 비율(vtCloudRel)로 복원·변조해,
       // 구름 덩어리 그림자가 산 능선, 들판, 바다 수면과 윤슬, 도심 건물 옥상과 외벽 위를 구름 이동과 1:1로 동기화되어 흘러가게 합니다.
-      '          float vtCloudT = volEvalSurfaceCloudTrans(vtP, vtUp, sunDirection);',
+      '          float vtCloudT = volEvalSurfaceCloudTransSoft(vtP, vtUp, sunDirection);',
       '          float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '          float vtLocalCloudy = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : max(vtL2.a, cloudAirShade);',
       '          vtSky = mix(vtSky, vec3(dot(vtSky, vec3(0.2126, 0.7152, 0.0722))), 0.75 * max(vtLocalCloudy, cloudAirShade * 0.65));',
@@ -662,13 +662,13 @@ export function patchAerialAtmosphereEffect(
       // 하늘 되비침 = 맑음(takram) → 반사 방향(reflDir) 3D 구름 투영(volEvalSurfaceCloudTrans + volEvalCloudShell) + 입사 경로 연무(volEvalHaze), 윤슬 = 3D 구름 그림자 마스킹.
       '            float cosV = max(0.02, -dot(rayDirection, vtUp));',
       '            float F = 0.02 + 0.98 * pow(1.0 - cosV, 5.0);',
-      '            vec3 reflDir = reflect(rayDirection, vtUp);',
+      '            vec3 reflDir = volWaterRippleReflDir(vtP, vtUp, rayDirection, seaSlopeVar, vtKm);',
       '            vec3 nSun = normalize(sunDirection);',
       '            vec3 tRefl;',
       '            vec3 refl = GetSkyRadiance(vtP, reflDir, 0.0, sunDirection, tRefl);',
       '            float seaSunBlock = clamp(1.0 - vtCloudEffT, 0.0, 1.0);',
-      '            float reflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtL2.a, max(cloudAirShade, farAirShade)), 0.0, 1.0);',
-      '            float seaOvercast = clamp(max(reflCloudA, max(vtL2.a, max(cloudAirShade, farAirShade)) * 0.35), 0.0, 1.0);',
+      '            float reflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtL2.a, max(cloudAirShade, farAirShade)), 0.0, 1.0);',
+      '            float seaOvercast = reflCloudA;',
       '            if (seaSunBlock > 0.01) {',
       '              vec3 sunHor = sunDirection - vtUp * dot(sunDirection, vtUp);',
       '              float sunHorL = length(sunHor);',
@@ -694,7 +694,7 @@ export function patchAerialAtmosphereEffect(
       '              float reflBaseKm = clamp(cloudAirBaseKm + zCamV - zVt, 0.2, 20.0);',
       '              dRefl = clamp((sqrt(cosV * cosV + 2.0 * reflBaseKm / 6360.0) - cosV) * 6360.0, 0.2, 250.0);',
       '              vec3 reflStart = length(vtP) < 6360.002 ? vtUp * 6360.002 : vtP;',
-      '              vec3 cloudRefl = volEvalCloudShell(reflStart, reflDir, dRefl, seaSunBlock);',
+      '              vec3 cloudRefl = volEvalWaterCloudRefl(reflStart, reflDir, vtUp, dRefl, reflCloudA, seaSunBlock);',
       '              refl = mix(clearRefl, cloudRefl, seaCloudReflW);',
       '            } else {',
       '              refl = clearRefl;',
@@ -709,7 +709,7 @@ export function patchAerialAtmosphereEffect(
       '            }',
       '            float vtSunH = max(0.0, sunElevSin);',
       '            float seaDirectSun = vtLit.a * vtCloudEffT;',
-      '            vec3 body = vtAlb * (1.0 / 3.14159265) * (vtSun * vtSunH * (seaDirectSun + vtFill * (1.0 - 0.75 * seaSunBlock)) + vtSky);',
+      '            vec3 body = vtAlb * (1.0 / 3.14159265) * (vtSun * vtSunH * (seaDirectSun + vtFill * (1.0 - 0.75 * seaSunBlock)) + vtSky * mix(0.76, 1.0, vtCloudEffT));',
       '            vec3 V = -rayDirection;',
       '            vec3 Hh = normalize(V + nSun);',
       '            float cosN = max(dot(Hh, vtUp), 1e-3);',
@@ -748,17 +748,17 @@ export function patchAerialAtmosphereEffect(
       '            if (isBld < 0.5 && vtWet > 0.004) {',
       '              float wCosV = max(0.02, -dot(rayDirection, vtUp));',
       '              float wF = 0.02 + 0.98 * pow(1.0 - wCosV, 5.0);',
-      '              vec3 wReflDir = reflect(rayDirection, vtUp);',
+      '              vec3 wReflDir = volWaterRippleReflDir(vtP, vtUp, rayDirection, 0.014, vtKm);',
       '              vec3 wT;',
       '              vec3 wRefl = GetSkyRadiance(vtP, wReflDir, 0.0, sunDirection, wT);',
-      '              float wReflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtL2.a, cloudAirShade), 0.0, 1.0);',
+      '              float wReflCloudA = farWeatherOn > 0.5 ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtL2.a, cloudAirShade), 0.0, 1.0);',
       '              if (wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {',
       '                float zCamW = max(0.0, length(vCameraPosition) - 6360.0);',
       '                float zVtW = max(0.0, length(vtP) - 6360.0);',
       '                float wReflBaseKm = clamp(cloudAirBaseKm + zCamW - zVtW, 0.2, 20.0);',
       '                float wDRefl = clamp((sqrt(wCosV * wCosV + 2.0 * wReflBaseKm / 6360.0) - wCosV) * 6360.0, 0.2, 250.0);',
       '                vec3 wReflStart = length(vtP) < 6360.002 ? vtUp * 6360.002 : vtP;',
-      '                vec3 wCloudRefl = volEvalCloudShell(wReflStart, wReflDir, wDRefl, clamp(1.0 - vtCloudT, 0.0, 1.0));',
+      '                vec3 wCloudRefl = volEvalWaterCloudRefl(wReflStart, wReflDir, vtUp, wDRefl, wReflCloudA, clamp(1.0 - vtCloudT, 0.0, 1.0));',
       '                wRefl = mix(wRefl, wCloudRefl, wReflCloudA);',
       '              }',
       '              vtRad = mix(vtRad, wRefl, clamp(wF * vtWet, 0.0, 1.0));',
