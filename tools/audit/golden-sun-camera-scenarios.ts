@@ -35,7 +35,7 @@ const scenarios: Scenario[] = [
   { name: 'timelapse-params', store: EXP, steps: [click('타임랩스', 0), click('2시간'), click('30초'), click('궤적')] },
   { name: 'timelapse-astro', store: EXP, steps: [click('타임랩스', 0), click('천체', 1)] },
   { name: 'zoom-5x', store: H, steps: [click('5×', 0)] },
-  { name: 'lens-wide', store: H, steps: [click('0.6×')] },
+  { name: 'lens-wide', store: H, steps: [click('0.5×')] },
   { name: 'lens-menu', store: EXP, steps: [click('광학 렌즈·필터 ▾')] },
 ];
 export default scenarios;
