@@ -7,7 +7,17 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Dimensions, Platform, PanResponder, StatusBar } from 'react-native';
 import Constants from 'expo-constants';
-import { CameraView, useCameraPermissions, CameraType } from 'expo-camera';
+import { Camera, CameraView, useCameraPermissions, CameraType } from 'expo-camera';
+
+/** 카메라 권한 상태 캐시 — 사진 화면 마운트 직후 useCameraPermissions()가 null인 첫 프레임에 권한 화면이 깜빡이지 않도록 합니다. */
+let cachedCameraGranted: boolean | null = null;
+if (Platform.OS !== 'web') {
+  Camera.getCameraPermissionsAsync?.()
+    .then((res) => {
+      if (res) cachedCameraGranted = !!res.granted;
+    })
+    .catch(() => {});
+}
 import { attitudeFromEuler, type HorizonProfile } from '../../utils/photo/arVision';
 import { type TerrainSamplerData } from '../../utils/photo/arVisionNative';
 import * as MediaLibrary from 'expo-media-library';
@@ -48,6 +58,11 @@ export function useSunBase(c: C0) {
   const language = useCelestialStore(s => s.language);
   // 3D 예측은 하늘 화면의 장면을 공유해 그립니다(primarySky.ts).
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  useEffect(() => {
+    if (cameraPermission) cachedCameraGranted = !!cameraPermission.granted;
+  }, [cameraPermission]);
+  const cameraPermGranted = cameraPermission ? cameraPermission.granted : cachedCameraGranted === true;
+  const cameraPermPending = !cameraPermission && cachedCameraGranted !== true;
   const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions({ writeOnly: true });
   const cameraRef = useRef<CameraView>(null);
 
@@ -134,7 +149,7 @@ export function useSunBase(c: C0) {
     return Math.min(120, Math.max(10, (vRad * 180) / Math.PI));
   }, [optics.hFovDeg, rootH, W]);
 
-  return { W, H, androidStatusBarH, TOP_INSET, rootH, setRootH, dockInset, setDockInset, stageLayoutH, setStageLayoutH, stageLayoutHRef, RULER_FROM_BOTTOM, addMyPhoto, weatherCacheList, addWeatherCache, terrainCacheList, language, cameraPermission, requestCameraPermission, mediaPermission, requestMediaPermission, cameraRef, cameraFacing, setCameraFacing, cameraFacingRef, currentMagnification, setCurrentMagnification, exposure, setExposure, manualPhotoIso, setManualPhotoIso, manualPhotoShutterS, setManualPhotoShutterS, manualPhotoWb, setManualPhotoWb, nativePhotoBusy, setNativePhotoBusy, viewMode, setViewMode, viewModeRef, frozenView, setFrozenView, frozenViewRef, isInteracting, setIsInteracting, astroCaps, setAstroCaps, rearLenses, setRearLenses, iosLenses, setIosLenses, selectedLensId, setSelectedLensId, androidMaxZoomRatio, setAndroidMaxZoomRatio, hardwareMaxZoomRatio, maxUiMag, maxUiMagRef, magnificationRef, setMagnification, cameraViewZoom, initialZoom, initialDistance, panStartView, opticsRef, measuredHfov, setMeasuredHfov, centerOffsetYFrac, centerOffsetYFracRef, optics, simVFovDeg };
+  return { W, H, androidStatusBarH, TOP_INSET, rootH, setRootH, dockInset, setDockInset, stageLayoutH, setStageLayoutH, stageLayoutHRef, RULER_FROM_BOTTOM, addMyPhoto, weatherCacheList, addWeatherCache, terrainCacheList, language, cameraPermission, cameraPermGranted, cameraPermPending, requestCameraPermission, mediaPermission, requestMediaPermission, cameraRef, cameraFacing, setCameraFacing, cameraFacingRef, currentMagnification, setCurrentMagnification, exposure, setExposure, manualPhotoIso, setManualPhotoIso, manualPhotoShutterS, setManualPhotoShutterS, manualPhotoWb, setManualPhotoWb, nativePhotoBusy, setNativePhotoBusy, viewMode, setViewMode, viewModeRef, frozenView, setFrozenView, frozenViewRef, isInteracting, setIsInteracting, astroCaps, setAstroCaps, rearLenses, setRearLenses, iosLenses, setIosLenses, selectedLensId, setSelectedLensId, androidMaxZoomRatio, setAndroidMaxZoomRatio, hardwareMaxZoomRatio, maxUiMag, maxUiMagRef, magnificationRef, setMagnification, cameraViewZoom, initialZoom, initialDistance, panStartView, opticsRef, measuredHfov, setMeasuredHfov, centerOffsetYFrac, centerOffsetYFracRef, optics, simVFovDeg };
 }
 export type C1 = C0 & ReturnType<typeof useSunBase>;
 

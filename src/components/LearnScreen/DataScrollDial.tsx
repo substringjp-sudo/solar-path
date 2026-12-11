@@ -8,10 +8,9 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { CalendarDays, ChevronUp, Clock, Compass, Layers, RefreshCw, Sparkles, Sunset } from '../ui/icons';
+import { CalendarDays, ChevronUp, Clock, Compass, Layers, RefreshCw, Sparkles } from '../ui/icons';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
-import { useThemeColors } from '../../theme/useTheme';
 import { BottomDock } from '../glass/BottomDock';
 import { useGlassInk } from '../glass/useGlassTone';
 import { glassTextShadow } from '../glass/GlassSurface';
@@ -352,7 +351,6 @@ export const DataBottomDock: React.FC<DataBottomDockProps> = ({
   onPickMode,
   onDockHeight,
 }) => {
-  const color = useThemeColors();
   const ink = useGlassInk();
   const modes = useMemo(() => modeList(false), []);
   const handlePickMode = useCallback((m: AppMode) => {
@@ -395,9 +393,9 @@ export const DataBottomDock: React.FC<DataBottomDockProps> = ({
         onPress: onRefresh,
       }}
       shutterLabel={L3(language, '시뮬레이션으로 이동', 'Go to Simulation', 'シミュレーションへ')}
-      shutterInner={<Sunset size={26} strokeWidth={RING.stroke} color={color.onAccent} />}
-      shutterColor={color.accent}
-      shutterShape="circle"
+      shutterInner={null}
+      shutterShape="sunset"
+      shutterVariant="sim"
       onShutter={onGoSimulation}
       stripMode="data"
       stripModes={modes}

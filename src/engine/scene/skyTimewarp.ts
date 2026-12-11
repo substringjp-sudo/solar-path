@@ -118,8 +118,7 @@ export function tryComputeTimewarp(
   camera: THREE.PerspectiveCamera,
   inp: TimewarpEvalInput,
 ): THREE.Matrix3 | null {
-  if (!inp.canWarp || !st.hasRef) return null;
-  if (!inp.isInteracting && inp.motion < 0.02) return null;
+  if (!inp.canWarp || !st.hasRef || !inp.isInteracting) return null;
   if (inp.volKey !== st.refVolKey || inp.eyeKey !== st.refEyeKey) return null;
   if (Math.abs(inp.altM - st.refAltM) > 0.25) return null;
 

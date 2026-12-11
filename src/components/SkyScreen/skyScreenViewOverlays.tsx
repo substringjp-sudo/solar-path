@@ -25,8 +25,9 @@ import { ALIGN_VIEW_OFFSET_Y } from './skyScreenShared';
 import type { C9 } from './skyScreenSheet';
 
 export function SkyPickedAndHints({ k }: { k: C9 }) {
-  const { isCameraOverlayActive, expertMode, ascended, picked, pickedDetailOpen, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen, teleX, dockInset } = k;
+  const { isCameraOverlayActive, expertMode, ascended, picked, pickedDetailOpen, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen, teleX, dockInset, sandboxLongExpBusy, sandboxLongExpUri, sandboxShootMode } = k;
   const atMinZoom = teleX <= TELE_MIN + 0.02;
+  const hasSandboxOpticsBanner = expertMode && (sandboxLongExpBusy || !!sandboxLongExpUri || sandboxShootMode === 'timelapse');
   return (
     <>
           {/* 고른 대상 상세 정보 (전문가 모드, 헤더 배지를 탭해 펼침) */}
@@ -74,12 +75,23 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
             onClose={() => setSceneSheetOpen(false)}
           />
 
-          {/* 최소 줌(0.5×) 도달 시 우주 전환 안내 + 원탭 진입 배지 (샌드박스에서는 조이스틱 위에 배치) */}
+          {/* 최소 줌(0.5×) 도달 시 우주 전환 안내 + 원탭 진입 배지 (샌드박스에서는 조이스틱 우측 빈 공간·하단 독 가까이에 배치) */}
           {!isCameraOverlayActive && !ascended && atMinZoom && (
-            <View testID="min-zoom-space-cue" style={[overlayStyles.bottomSpaceCueWrap, { bottom: dockInset + (expertMode ? 108 : 12) }]} pointerEvents="box-none">
-              <GlassSurface blurred style={overlayStyles.previewBanner}>
+            <View
+              testID="min-zoom-space-cue"
+              style={[
+                overlayStyles.bottomSpaceCueWrap,
+                expertMode
+                  ? { left: 112, right: 14, bottom: dockInset + (hasSandboxOpticsBanner ? 60 : 12) }
+                  : { bottom: dockInset + 12 },
+              ]}
+              pointerEvents="box-none"
+            >
+              <GlassSurface blurred style={[overlayStyles.previewBanner, expertMode && { gap: 8, paddingHorizontal: 10 }]}>
                 <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={1}>
-                  {L3(language, '최소 줌 (0.5×) · 더 축소하면 우주로 이동', 'Min zoom (0.5×) · Zoom out for space', '最小ズーム (0.5×) · さらに縮小で宇宙へ')}
+                  {expertMode
+                    ? L3(language, '최소 줌 (0.5×)', 'Min zoom (0.5×)', '最小ズーム (0.5×)')
+                    : L3(language, '최소 줌 (0.5×) · 더 축소하면 우주로 이동', 'Min zoom (0.5×) · Zoom out for space', '最小ズーム (0.5×) · さらに縮小で宇宙へ')}
                 </Text>
                 <GlassChip
                   testID="min-zoom-enter-space"

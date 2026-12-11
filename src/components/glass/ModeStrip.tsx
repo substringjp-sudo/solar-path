@@ -5,7 +5,7 @@
  *
  * 모드를 실제로 바꾸는 일(가이드 걸기 포함)은 바깥이 합니다(`onPick` 으로 받은 모드를 `switchMode` 에 넘김).
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { color as DARK } from '../../theme/tokens';
 import { TEXT } from '../../theme/glassTokens';
@@ -51,7 +51,7 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
   const prevModeRef = useRef<AppMode | null>(lastGlobalMode);
   const translateX = useMemo(() => Animated.add(slideAnim, dragAnim), [slideAnim, dragAnim]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prev = prevModeRef.current;
     prevModeRef.current = mode;
     lastGlobalMode = mode;

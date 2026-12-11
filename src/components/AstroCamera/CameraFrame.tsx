@@ -11,6 +11,7 @@ import { GlassChip } from '../glass/GlassChip';
 import { DockCollapseContext, DockSheet } from '../glass/DockSheet';
 import { SunsetShutterGlyph, type SunsetShutterVariant } from '../glass/SunsetShutterGlyph';
 import { GlassSurface } from '../glass/GlassSurface';
+import { recordExternalDockSnapshot } from '../glass/BottomDock';
 import { ModeStrip } from '../glass/ModeStrip';
 import { TimeRuler } from '../glass/TimeRuler';
 import { ZoomDialPill } from '../glass/ZoomDialPill';
@@ -146,6 +147,19 @@ export const CameraFrame: React.FC<Props> = ({
   } : null;
 
   const visibleChips = zoomDial ? chips.filter(c => !c.id.startsWith('zoom-')) : chips;
+  const shutterVisual = shutterShape === 'sunset'
+    ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} />
+    : <View style={styles.shutterRing}><View style={[styles.shutterInner, shutterColor ? { backgroundColor: shutterColor } : null]}>{shutterInner}</View></View>;
+  React.useLayoutEffect(() => {
+    recordExternalDockSnapshot({
+      mode: stripMode,
+      hasChips: Boolean(zoomDial || visibleChips.length > 0),
+      chipsNode: null,
+      leftNode: left,
+      rightNode: right,
+      shutterNode: shutterVisual,
+    });
+  });
   const renderChip = (c: CameraChipSpec) => (
     <GlassChip
       key={c.id}

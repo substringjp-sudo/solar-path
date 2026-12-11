@@ -19,7 +19,7 @@ import { lensLine } from '../../utils/photo/lensInfo';
 import type { C8 } from './SunCameraShoot';
 
 export function useSunLens(c: C8) {
-  const { visible, cameraScene, setAutoStartAt, autoNowMs, latitude, longitude, deviceAzimuth, devicePitch, language, optics, W, stageLayoutH, setSelectedLensId, rearLenses, setMagnification, gearBag, camInterpolated, timeShiftAnchor, horizonRef, viewMode, previewUri, displayAz, displayEl, displayRoll, isCapturing, astroNightPhase, autoTriggerCooldownRef, handleCaptureRef, lensOptions, activeLensId, currentMagnification, maxUiMag, setGearBagOpen, setTopInfoExpanded, setAlignMenuOpen, setCameraFacing, cameraPermission, astroResult, screenOff, timelapse, hasInterference, headingStatus, frozenView, cameraTab, topInfoExpanded, alignMenuOpen } = c;
+  const { visible, cameraScene, setAutoStartAt, autoNowMs, latitude, longitude, deviceAzimuth, devicePitch, language, optics, W, stageLayoutH, setSelectedLensId, rearLenses, setMagnification, gearBag, camInterpolated, timeShiftAnchor, horizonRef, viewMode, previewUri, displayAz, displayEl, displayRoll, isCapturing, astroNightPhase, autoTriggerCooldownRef, handleCaptureRef, lensOptions, activeLensId, currentMagnification, maxUiMag, setGearBagOpen, setTopInfoExpanded, setAlignMenuOpen, setCameraFacing, cameraPermGranted, astroResult, screenOff, timelapse, hasInterference, headingStatus, frozenView, cameraTab, topInfoExpanded, alignMenuOpen } = c;
   useEffect(() => { if (!visible || !cameraScene) setAutoStartAt(null); }, [visible, cameraScene]);
   const autoState = cameraScene ? autoStartState(cameraScene.timeMs, autoNowMs) : null;
   // 저장한 장면의 자리·고도·방향이 지금과 맞는지(허용 오차: 방향 < 자리 < 고도). 고도는 두 자리의 DEM 지면 + 눈높이 차.
@@ -118,7 +118,7 @@ export function useSunLens(c: C8) {
   const toggleAlignMenu = useCallback(() => setAlignMenuOpen(v => !v), []);
   const switchCameraFacing = useCallback(() => setCameraFacing(prev => (prev === 'back' ? 'front' : 'back')), []);
 
-  const hudHidden = !visible || !cameraPermission?.granted || !!astroResult || astroNightPhase !== null || !!previewUri || !!(screenOff && timelapse.run?.running);
+  const hudHidden = !visible || !cameraPermGranted || !!astroResult || astroNightPhase !== null || !!previewUri || !!(screenOff && timelapse.run?.running);
   const hudAz = Math.round(displayAz);
   const hudEl = Number(displayEl.toFixed(0)) || 0;
   const hudAlignDot = hasInterference ? color.danger : (headingStatus && !headingStatus.trueNorth ? color.warning : null);

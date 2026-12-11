@@ -20,6 +20,7 @@ import { HEADER_HEIGHT, HEADER_PAD_BOTTOM, HEADER_PAD_TOP } from '../utils/ui/he
 import { ForceScheme, makeStyles } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
 import { fmtAz, fmtEl, viewDiffers, type ViewAzEl } from '../utils/scene/sandboxDials';
+import { AnimatedHeaderCenter, CollapsibleHeaderSlot, type HeaderCenterMode } from './AppHeaderTransitions';
 
 /** 앱의 최상위 화면. 데이터(-1 왼쪽) · 하늘(메인). */
 export type AppTab = 'learn' | 'sky';
@@ -183,18 +184,32 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     ) : <View />;
   };
 
+  const centerMode: HeaderCenterMode = unifiedBar && isSkyTab && skyHeaderActions?.trackingLabel
+    ? 'tracking'
+    : unifiedBar && isSkyTab && skyHeaderActions?.pickedLabel
+      ? 'picked'
+      : unifiedBar && isSkyTab && skyHeaderActions?.getView
+        ? 'compass'
+        : 'none';
+  const centerContentKey = centerMode === 'tracking'
+    ? skyHeaderActions?.trackingLabel ?? null
+    : centerMode === 'picked'
+      ? skyHeaderActions?.pickedLabel ?? null
+      : null;
+  const showLayersBtn = !!(unifiedBar && isSkyTab && expertMode && skyHeaderActions?.openLayers);
+
   const rowContent = (
     <>
       {renderLeft()}
-      <View style={styles.centerSlot} pointerEvents="box-none">
-        {unifiedBar && isSkyTab && skyHeaderActions?.trackingLabel ? (
+      <AnimatedHeaderCenter mode={centerMode} contentKey={centerContentKey} style={styles.centerSlot}>
+        {centerMode === 'tracking' && skyHeaderActions?.trackingLabel ? (
           <PressScale testID="hdr-tracking" onPress={skyHeaderActions.onClearTracking} style={styles.centerPill} accessibilityLabel={`${skyHeaderActions.trackingLabel} — ${t('trackRelease', language)}`} accessibilityRole="button">
             <GlassSurface active style={StyleSheet.absoluteFill} />
             <Target size={11} color={ACTIVE_CHIP_TEXT} />
             <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>{skyHeaderActions.trackingLabel}</Text>
             <X size={11} strokeWidth={RING.stroke} color={ICON} />
           </PressScale>
-        ) : unifiedBar && isSkyTab && skyHeaderActions?.pickedLabel ? (
+        ) : centerMode === 'picked' && skyHeaderActions?.pickedLabel ? (
           <View style={styles.centerPillGroup} pointerEvents="box-none">
             <PressScale testID="hdr-picked" onPress={skyHeaderActions.onTogglePickedDetail} style={styles.centerPill} accessibilityLabel={skyHeaderActions.pickedLabel} accessibilityRole="button">
               <GlassSurface active={!!skyHeaderActions.pickedDetailOpen} style={StyleSheet.absoluteFill} />
@@ -208,10 +223,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               </PressScale>
             ) : null}
           </View>
-        ) : unifiedBar && isSkyTab && skyHeaderActions?.getView ? (
+        ) : centerMode === 'compass' && skyHeaderActions?.getView ? (
           <HeaderCompassReadout getView={skyHeaderActions.getView} />
         ) : null}
-      </View>
+      </AnimatedHeaderCenter>
 
       {/* 우측 슬롯: 아이콘 버튼 */}
       <View style={styles.rightButtons} pointerEvents="box-none">
@@ -220,7 +235,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             <PressScale
               testID="hdr-align"
               onPress={cameraHud.onToggleAlignMenu}
-              style={styles.circleBtn}
+              style={[styles.circleBtn, styles.rightBtnGap]}
               accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・方位補正')}
               accessibilityRole="button"
             >
@@ -234,7 +249,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               <PressScale
                 testID="cam-switch"
                 onPress={cameraHud.onSwitchCamera}
-                style={styles.circleBtn}
+                style={[styles.circleBtn, styles.rightBtnGap]}
                 accessibilityLabel={L3(language, '앞뒤 카메라 바꾸기', 'Switch camera', 'カメラ切替')}
                 accessibilityRole="button"
               >
@@ -245,18 +260,18 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           </>
         )}
 
-        {unifiedBar && isSkyTab && expertMode && skyHeaderActions?.openLayers && (
+        <CollapsibleHeaderSlot visible={showLayersBtn} width={34} marginRight={4}>
           <PressScale
             testID="hdr-layers"
-            onPress={skyHeaderActions.openLayers}
-            onLongPress={skyHeaderActions.openDev}
+            onPress={skyHeaderActions?.openLayers}
+            onLongPress={skyHeaderActions?.openDev}
             style={[styles.circleBtn, styles.barIconBtn]}
             accessibilityLabel={t('layerTitle', language)}
             accessibilityRole="button"
           >
             <SlidersHorizontal size={16} strokeWidth={RING.stroke} color={ICON} />
           </PressScale>
-        )}
+        </CollapsibleHeaderSlot>
 
         <PressScale
           testID="hdr-settings"
@@ -318,7 +333,9 @@ const useStyles = makeStyles((color) => ({
   rightButtons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+  },
+  rightBtnGap: {
+    marginRight: 4,
   },
   centerSlot: {
     flex: 1,

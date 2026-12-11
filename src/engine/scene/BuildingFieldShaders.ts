@@ -682,7 +682,9 @@ void bf_facadeMaterial(
   outGlassMask = 0.0;
   outGroundAo = 1.0;
 
-  float massFade = (1.0 - smoothstep(950.0, 2400.0, vDistM)) * mix(1.0, 0.22, uFlatFacade);
+  float distFadeM = 1.0 - smoothstep(950.0, 2400.0, vDistM);
+  float massFade = distFadeM * mix(1.0, 0.22, uFlatFacade);
+  float crossFade = distFadeM * (1.0 - uFlatFacade);
   float seedVal = bSeed.x * 1.31 + bSeed.y * 2.17;
   float elevSnowBld = smoothstep(uSnowLineM - uSnowBeltM, uSnowLineM + uSnowBeltM, uObsElevM) * 0.65;
   float rawBldSnow = clamp(max(uSnowCover, elevSnowBld), 0.0, 0.95);
@@ -690,7 +692,6 @@ void bf_facadeMaterial(
   float bldSnow = rawBldSnow * mix(bldSnowPatch, 1.0, smoothstep(0.45, 0.85, rawBldSnow));
 
   if (abs(n.y) > 0.5) {
-    // 옥상/지붕면: 십자(+) 중첩 스티플이 은은하게 얹힌 슬레이트/테라코타 지붕 톤
     float isSloped = step(n.y, 0.99);
     vec3 flatRoofTone = vStyle < 0.5
       ? mix(vec3(0.115, 0.122, 0.130), vec3(0.108, 0.128, 0.120), bWarm)
@@ -702,24 +703,23 @@ void bf_facadeMaterial(
       : (vStyle < 2.5
         ? mix(vec3(0.172, 0.105, 0.085), vec3(0.132, 0.145, 0.132), bWarm)
         : vec3(0.135, 0.145, 0.160));
-    float roofCross = bf_crossWeave(vBuildPos + max(vec2(0.0), vWallCoord.xy), vDistM, seedVal + 7.1);
+    float roofCross = crossFade > 0.001 ? bf_crossWeave(vBuildPos + max(vec2(0.0), vWallCoord.xy), vDistM, seedVal + 7.1) : 0.0;
     outMatAlb = mix(flatRoofTone, slopedRoofTone, isSloped) * (0.93 + 0.14 * bTone);
-    outMatAlb *= 1.0 + roofCross * 0.055 * massFade;
+    outMatAlb *= 1.0 + roofCross * 0.055 * crossFade;
     if (bldSnow > 0.001 && n.y > 0.25) {
       float roofHold = mix(0.92, 0.74, isSloped) * smoothstep(0.25, 0.72, n.y);
       float roofSnowMask = clamp(bldSnow * roofHold * (0.88 + 0.14 * bTone), 0.0, 0.94);
-      vec3 roofSnowAlb = vec3(0.42, 0.45, 0.50) * (0.96 + 0.03 * roofCross * massFade);
+      vec3 roofSnowAlb = vec3(0.42, 0.45, 0.50) * (0.96 + 0.03 * roofCross * crossFade);
       outMatAlb = mix(outMatAlb, roofSnowAlb, roofSnowMask);
     }
     return;
   }
 
   vec2 rawWall = max(vec2(0.0), vWallCoord.xy);
-  float crossStipple = bf_crossWeave(rawWall, vDistM, seedVal);
+  float crossStipple = crossFade > 0.001 ? bf_crossWeave(rawWall, vDistM, seedVal) : 0.0;
 
-  // 지면 접지 음영(1~4층 가로 협곡 그늘) + 상단 파라펫·처마 매스 음영에 십자(+) 디더링이 자연스럽게 스며듦
-  float wallY = max(0.0, rawWall.y + crossStipple * 0.35 * massFade);
-  outGroundAo = 0.62 + 0.38 * smoothstep(0.0, 15.0, wallY);   // (0.46 → 0.62: 거리 협곡 아래쪽도 지면 · 이웃 벽 반사가 들어와 그렇게까지 검지 않음)
+  float wallY = max(0.0, rawWall.y + crossStipple * 0.35 * crossFade);
+  outGroundAo = 0.62 + 0.38 * smoothstep(0.0, 15.0, wallY);
   float wallHAll = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
   float topDistAll = max(0.0, wallHAll - max(0.0, vWallCoord.y));
   float parapetRim = (1.0 - smoothstep(0.0, 0.55, topDistAll)) * massFade;
@@ -727,20 +727,16 @@ void bf_facadeMaterial(
   float verticalLift = 0.74 + 0.30 * smoothstep(0.0, min(32.0, wallHAll), wallY);
 
   if (vStyle < 0.5) {
-    // 0: 아파트·주거 — 따뜻한 아이보리/스톤 매스
     outMatAlb = mix(vec3(0.248, 0.238, 0.222), vec3(0.202, 0.208, 0.218), bWarm) * (0.92 + 0.16 * bTone);
   } else if (vStyle < 1.5) {
-    // 1: 오피스·타워 — 차분한 슬레이트 블루/실버 매스
     outMatAlb = mix(vec3(0.125, 0.148, 0.178), vec3(0.138, 0.158, 0.172), bWarm) * (0.92 + 0.16 * bTone);
   } else if (vStyle < 2.5) {
-    // 2: 저층 상가·석재 — 따뜻한 샌드스톤/테라코타 매스
     outMatAlb = mix(vec3(0.232, 0.162, 0.128), vec3(0.242, 0.205, 0.168), bWarm) * (0.90 + 0.20 * bTone);
   } else {
-    // 3: 산업·창고 — 그래파이트 매스
     outMatAlb = vec3(0.135, 0.140, 0.150) * (0.92 + 0.16 * bTone);
   }
 
-  outMatAlb *= 1.0 + crossStipple * 0.065 * massFade;
+  outMatAlb *= 1.0 + crossStipple * 0.065 * crossFade;
   outMatAlb *= verticalLift * (1.0 + 0.18 * parapetRim - 0.16 * corniceShadow);
   if (bldSnow > 0.001) {
     float rimSnow = parapetRim * bldSnow * 0.55;

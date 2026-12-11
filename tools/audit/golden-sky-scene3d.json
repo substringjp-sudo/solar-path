@@ -1,9 +1,9 @@
 {
  "default": {
-  "html": "6cd344b6",
-  "htmlLen": 24818,
+  "html": "e5ce45e3",
+  "htmlLen": 25273,
   "store": "a22fde76",
-  "nodes": 201,
+  "nodes": 208,
   "texts": "1891a59d",
   "calls": "",
   "ncalls": 0,
@@ -26,10 +26,10 @@
   }
  },
  "weatherOffline": {
-  "html": "244d52ec",
-  "htmlLen": 24512,
+  "html": "48ba8659",
+  "htmlLen": 24967,
   "store": "89e1c6de",
-  "nodes": 203,
+  "nodes": 210,
   "texts": "9064ef24",
   "calls": "",
   "ncalls": 0,
@@ -52,10 +52,10 @@
   }
  },
  "hydrated": {
-  "html": "5977f48b",
-  "htmlLen": 25133,
+  "html": "04141688",
+  "htmlLen": 25588,
   "store": "a6e25950",
-  "nodes": 205,
+  "nodes": 212,
   "texts": "72def62f",
   "calls": "",
   "ncalls": 0,
@@ -78,10 +78,10 @@
   }
  },
  "expert": {
-  "html": "9c0cfe0d",
-  "htmlLen": 50058,
+  "html": "a1caf6f3",
+  "htmlLen": 51972,
   "store": "4ec18593",
-  "nodes": 403,
+  "nodes": 422,
   "texts": "4710ed6e",
   "calls": "",
   "ncalls": 0,
@@ -104,10 +104,10 @@
   }
  },
  "expert-astro": {
-  "html": "e9a252aa",
-  "htmlLen": 81181,
+  "html": "0e1cff5f",
+  "htmlLen": 81690,
   "store": "4ec18593",
-  "nodes": 605,
+  "nodes": 612,
   "texts": "e034bd4e",
   "calls": "",
   "ncalls": 0,
@@ -130,10 +130,10 @@
   }
  },
  "expert-timelapse": {
-  "html": "41e69fa8",
-  "htmlLen": 74088,
+  "html": "1c98b555",
+  "htmlLen": 74597,
   "store": "4ec18593",
-  "nodes": 566,
+  "nodes": 573,
   "texts": "a65e5ed1",
   "calls": "",
   "ncalls": 0,
@@ -156,10 +156,10 @@
   }
  },
  "expert-gearBag": {
-  "html": "9635d79b",
-  "htmlLen": 50065,
+  "html": "041f6f48",
+  "htmlLen": 50574,
   "store": "4ec18593",
-  "nodes": 403,
+  "nodes": 410,
   "texts": "4710ed6e",
   "calls": "",
   "ncalls": 0,
@@ -182,10 +182,10 @@
   }
  },
  "expert-astro-then-photo": {
-  "html": "9635d79b",
-  "htmlLen": 50065,
+  "html": "041f6f48",
+  "htmlLen": 50574,
   "store": "4ec18593",
-  "nodes": 403,
+  "nodes": 410,
   "texts": "4710ed6e",
   "calls": "",
   "ncalls": 0,
@@ -208,10 +208,10 @@
   }
  },
  "expert-sandbox": {
-  "html": "9635d79b",
-  "htmlLen": 50065,
+  "html": "041f6f48",
+  "htmlLen": 50574,
   "store": "4ec18593",
-  "nodes": 403,
+  "nodes": 410,
   "texts": "4710ed6e",
   "calls": "",
   "ncalls": 0,
@@ -234,10 +234,10 @@
   }
  },
  "expert-photo": {
-  "html": "9635d79b",
-  "htmlLen": 50065,
+  "html": "041f6f48",
+  "htmlLen": 50574,
   "store": "4ec18593",
-  "nodes": 403,
+  "nodes": 410,
   "texts": "4710ed6e",
   "calls": "8c15bc30",
   "ncalls": 1,
@@ -260,10 +260,10 @@
   }
  },
  "expert-simulation": {
-  "html": "832c3678",
-  "htmlLen": 25135,
+  "html": "70f3a4f2",
+  "htmlLen": 26997,
   "store": "a6e25950",
-  "nodes": 205,
+  "nodes": 224,
   "texts": "72def62f",
   "calls": "",
   "ncalls": 0,
@@ -286,10 +286,10 @@
   }
  },
  "data-click": {
-  "html": "5977f48b",
-  "htmlLen": 25133,
+  "html": "04141688",
+  "htmlLen": 25588,
   "store": "a6e25950",
-  "nodes": 205,
+  "nodes": 212,
   "texts": "72def62f",
   "calls": "2af15156",
   "ncalls": 1,
@@ -312,10 +312,10 @@
   }
  },
  "retry-offline": {
-  "html": "244d52ec",
-  "htmlLen": 24512,
+  "html": "48ba8659",
+  "htmlLen": 24967,
   "store": "89e1c6de",
-  "nodes": 203,
+  "nodes": 210,
   "texts": "9064ef24",
   "calls": "",
   "ncalls": 0,
@@ -338,10 +338,10 @@
   }
  },
  "inactive": {
-  "html": "6cd344b6",
-  "htmlLen": 24818,
+  "html": "e5ce45e3",
+  "htmlLen": 25273,
   "store": "a22fde76",
-  "nodes": 201,
+  "nodes": 208,
   "texts": "1891a59d",
   "calls": "",
   "ncalls": 0,
@@ -364,10 +364,10 @@
   }
  },
  "timeMachineOff": {
-  "html": "f044d2db",
-  "htmlLen": 25136,
+  "html": "76a41d58",
+  "htmlLen": 25591,
   "store": "a6e25950",
-  "nodes": 205,
+  "nodes": 212,
   "texts": "72def62f",
   "calls": "",
   "ncalls": 0,
@@ -390,10 +390,10 @@
   }
  },
  "english": {
-  "html": "f44ab69d",
-  "htmlLen": 25223,
+  "html": "d97954ca",
+  "htmlLen": 25678,
   "store": "c8eb1756",
-  "nodes": 205,
+  "nodes": 212,
   "texts": "e682886f",
   "calls": "",
   "ncalls": 0,
@@ -416,10 +416,10 @@
   }
  },
  "japanese-expert": {
-  "html": "434708a5",
-  "htmlLen": 50023,
+  "html": "2099e1c1",
+  "htmlLen": 51963,
   "store": "d4a8eeb2",
-  "nodes": 403,
+  "nodes": 422,
   "texts": "412a1f16",
   "calls": "",
   "ncalls": 0,
@@ -442,10 +442,10 @@
   }
  },
  "lowGraphics": {
-  "html": "60f056b8",
-  "htmlLen": 25135,
+  "html": "70f33384",
+  "htmlLen": 26990,
   "store": "189160fc",
-  "nodes": 205,
+  "nodes": 224,
   "texts": "72def62f",
   "calls": "",
   "ncalls": 0,

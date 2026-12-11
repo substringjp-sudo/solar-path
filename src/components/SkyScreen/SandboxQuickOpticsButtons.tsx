@@ -32,6 +32,7 @@ import { useGlassInk } from '../glass/useGlassTone';
 import type { GlassInk } from '../../theme/glassTokens';
 import { MiniFilterRingIcon, MiniLensBarrelIcon } from '../AstroCamera/CameraLensZoomSection';
 import { mono } from '../../theme/tokens';
+import { NATIVE, timeTo } from '../../theme/motion';
 import { hapticTick } from '../../utils/ui/haptics';
 import { L3, type Language } from '../../utils/ui/i18n';
 import {
@@ -169,8 +170,13 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   isLowSpec = false,
 }) => {
   const [openMenu, setOpenMenu] = useState<QuickMenu>(null);
+  const mountAnim = useRef(new Animated.Value(0)).current;
   const trayAnim = useRef(new Animated.Value(0)).current;
   const ink = useGlassInk();
+
+  useEffect(() => {
+    timeTo(mountAnim, 1, 'base', 'enter', { useNativeDriver: NATIVE }).start();
+  }, [mountAnim]);
 
   const lensActive = !isLowSpec && (gearBag.lensMount !== 'standard' || gearBag.verticalShift);
   const filterActive = gearBag.frontFilters.length > 0;
@@ -225,7 +231,21 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
         />
       )}
 
-      <View style={[styles.wrap, { top, left }]} pointerEvents="box-none">
+      <Animated.View
+        style={[
+          styles.wrap,
+          {
+            top,
+            left,
+            opacity: mountAnim,
+            transform: [
+              { translateX: mountAnim.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) },
+              { scale: mountAnim.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) },
+            ],
+          },
+        ]}
+        pointerEvents="box-none"
+      >
         <GlassSurface blurred style={styles.rail}>
           {!isLowSpec && (
             <>
@@ -350,7 +370,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
             </GlassSurface>
           </Animated.View>
         )}
-      </View>
+      </Animated.View>
     </>
   );
 };

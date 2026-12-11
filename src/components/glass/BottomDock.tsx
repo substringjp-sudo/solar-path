@@ -15,6 +15,7 @@ import { SunsetShutterGlyph, type SunsetShutterVariant } from './SunsetShutterGl
 import { useGlassInk } from './useGlassTone';
 import { RingButton, type OrnamentSubject } from '../ui/RingParts';
 import { CHIP_MIN_H, GlassChip } from './GlassChip';
+import { DockRulerSlideWrap, DockSlideSlot } from './DockSlideSlot';
 import { getLastModeSlideDir, ModeStrip } from './ModeStrip';
 import { TimeRuler } from './TimeRuler';
 import { ZoomDialPill } from './ZoomDialPill';
@@ -110,13 +111,21 @@ export interface BottomDockProps {
   onPickMode: (m: AppMode) => void;
 }
 
-let lastDockSnapshot: {
+export interface DockSnapshot {
   mode: AppMode;
   hasChips: boolean;
   chipsNode: React.ReactNode;
+  leftNode: React.ReactNode;
+  rightNode: React.ReactNode;
   shutterNode: React.ReactNode;
-  shutterBg: string;
-} | null = null;
+}
+
+let lastDockSnapshot: DockSnapshot | null = null;
+
+/** CameraFrame 등 별도 하단 독에서 데이터/하늘 탭으로 넘어올 때도 버튼 전환 애니메이션이 이어지도록 직전 스냅샷을 기록합니다. */
+export function recordExternalDockSnapshot(snapshot: DockSnapshot): void {
+  lastDockSnapshot = snapshot;
+}
 
 export const BottomDock: React.FC<BottomDockProps> = ({
   language,
@@ -176,18 +185,50 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     </>
   );
 
+  const leftBtnNode = (
+    <RingButton
+      testID={leftAction.testID}
+      active={leftAction.active}
+      icon={leftAction.icon}
+      ornament={leftAction.ornament}
+      accessibilityLabel={leftAction.accessibilityLabel}
+      onPress={leftAction.disabled ? undefined : leftAction.onPress}
+    />
+  );
+  const rightBtnNode = (
+    <RingButton
+      testID={rightAction.testID}
+      active={rightAction.active}
+      icon={rightAction.icon}
+      ornament={rightAction.ornament}
+      accessibilityLabel={rightAction.accessibilityLabel}
+      onPress={rightAction.disabled ? undefined : rightAction.onPress}
+    />
+  );
+  const shutterVisual = shutterShape === 'sunset' ? (
+    <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} />
+  ) : (
+    <View style={[styles.shutterRing, { borderColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.9)` }]}>
+      <View style={[styles.shutterInner, { backgroundColor: curShutterBg }]}>
+        {shutterInner}
+      </View>
+    </View>
+  );
+
   const [slideState, setSlideState] = React.useState<{
     dir: -1 | 1;
+    prevMode: AppMode;
     hasPrevChips: boolean;
     prevChips: React.ReactNode;
+    prevLeft: React.ReactNode;
+    prevRight: React.ReactNode;
     prevShutter: React.ReactNode;
-    prevShutterBg: string;
   } | null>(null);
   const hasChips = Boolean(zoomDial || chips.length > 0);
-  const latestRef = React.useRef({ mode: stripMode, hasChips, chipsContent, shutterInner, shutterBg: curShutterBg });
-  latestRef.current = { mode: stripMode, hasChips, chipsContent, shutterInner, shutterBg: curShutterBg };
+  const latestRef = React.useRef({ mode: stripMode, hasChips, chipsContent, leftBtnNode, rightBtnNode, shutterVisual });
+  latestRef.current = { mode: stripMode, hasChips, chipsContent, leftBtnNode, rightBtnNode, shutterVisual };
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const prev = lastDockSnapshot;
     const cur = latestRef.current;
     if (prev && prev.mode !== stripMode) {
@@ -200,11 +241,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       if (dir !== 0) {
         setSlideState({
           dir,
+          prevMode: prev.mode,
           hasPrevChips: prev.hasChips,
           prevChips: prev.chipsNode,
+          prevLeft: prev.leftNode,
+          prevRight: prev.rightNode,
           prevShutter: prev.shutterNode,
-          prevShutterBg: prev.shutterBg,
         });
+        slideAnim.stopAnimation();
         slideAnim.setValue(0);
         Animated.timing(slideAnim, {
           toValue: 1,
@@ -220,8 +264,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       mode: cur.mode,
       hasChips: cur.hasChips,
       chipsNode: cur.chipsContent,
-      shutterNode: cur.shutterInner,
-      shutterBg: cur.shutterBg,
+      leftNode: cur.leftBtnNode,
+      rightNode: cur.rightBtnNode,
+      shutterNode: cur.shutterVisual,
     };
   }, [stripMode, stripModes, slideAnim]);
 
@@ -230,8 +275,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       mode: stripMode,
       hasChips,
       chipsNode: chipsContent,
-      shutterNode: shutterInner,
-      shutterBg: curShutterBg,
+      leftNode: leftBtnNode,
+      rightNode: rightBtnNode,
+      shutterNode: shutterVisual,
     };
   }
 
@@ -323,7 +369,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               </Animated.View>
             ) : null}
 
-            {customRuler ?? (ruler ? (
+            {customRuler ? (
+              <DockRulerSlideWrap slideAnim={slideAnim} dir={slideState && (slideState.prevMode === 'data' || stripMode === 'data') ? slideState.dir : null}>
+                {customRuler}
+              </DockRulerSlideWrap>
+            ) : ruler ? (
               <TimeRuler
                 timeMs={ruler.timeMs}
                 tz={ruler.tz}
@@ -345,7 +395,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 showNow={ruler.showNow}
                 onNow={ruler.onNow}
               />
-            ) : null)}
+            ) : null}
 
             <Animated.View
               pointerEvents={collapseCtx.collapsed ? 'none' : 'auto'}
@@ -353,16 +403,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               onLayout={(e) => collapseCtx.reportBelowRulerH(e.nativeEvent.layout.height)}
             >
               <View testID="shutter-row" style={styles.shutterRow}>
-                <View style={[styles.sideWrap, leftAction.disabled && styles.disabled]}>
-                  <RingButton
-                    testID={leftAction.testID}
-                    active={leftAction.active}
-                    icon={leftAction.icon}
-                    ornament={leftAction.ornament}
-                    accessibilityLabel={leftAction.accessibilityLabel}
-                    onPress={leftAction.disabled ? undefined : leftAction.onPress}
-                  />
-                </View>
+                <DockSlideSlot size={48} slidePx={26} minScale={0.78} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevLeft} disabled={leftAction.disabled}>
+                  {leftBtnNode}
+                </DockSlideSlot>
 
                 <Pressable
                   testID="shutter"
@@ -370,62 +413,20 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   accessibilityLabel={shutterLabel}
                   disabled={shutterBusy}
                   onPress={onShutter}
-                  style={[shutterShape === 'sunset' ? styles.shutterSunset : styles.shutterRing, shutterShape !== 'sunset' && { borderColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.9)` }, shutterBusy && styles.disabled]}
+                  style={[styles.shutterSunset, shutterBusy && styles.disabled]}
                 >
-                  {shutterShape === 'sunset' ? <SunsetShutterGlyph variant={shutterVariant} busy={shutterBusy} /> : (
-                  <View style={styles.shutterClip}>
-                    {slideState ? (
-                      <Animated.View
-                        pointerEvents="none"
-                        style={[
-                          styles.shutterInner,
-                          styles.shutterCircleAbs,
-                          { backgroundColor: slideState.prevShutterBg },
-                          {
-                            transform: [{
-                              translateX: slideAnim.interpolate({
-                                inputRange: [0, 1],
-                                outputRange: [0, -slideState.dir * SHUTTER_SLIDE_PX],
-                              }),
-                            }],
-                          },
-                        ]}
-                      >
-                        {slideState.prevShutter}
-                      </Animated.View>
-                    ) : null}
-                    <Animated.View
-                      style={[
-                        styles.shutterInner,
-                        { backgroundColor: curShutterBg },
-                        slideState
-                          ? {
-                              transform: [{
-                                translateX: slideAnim.interpolate({
-                                  inputRange: [0, 1],
-                                  outputRange: [slideState.dir * SHUTTER_SLIDE_PX, 0],
-                                }),
-                              }],
-                            }
-                          : null,
-                      ]}
-                    >
-                      {shutterInner}
-                    </Animated.View>
-                  </View>
+                  {shutterShape === 'sunset' ? (
+                    shutterVisual
+                  ) : (
+                    <DockSlideSlot size={78} slidePx={SHUTTER_SLIDE_PX * 0.58} minScale={0.8} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevShutter}>
+                      {shutterVisual}
+                    </DockSlideSlot>
                   )}
                 </Pressable>
 
-                <View style={[styles.sideWrap, rightAction.disabled && styles.disabled]}>
-                  <RingButton
-                    testID={rightAction.testID}
-                    active={rightAction.active}
-                    icon={rightAction.icon}
-                    ornament={rightAction.ornament}
-                    accessibilityLabel={rightAction.accessibilityLabel}
-                    onPress={rightAction.disabled ? undefined : rightAction.onPress}
-                  />
-                </View>
+                <DockSlideSlot size={48} slidePx={26} minScale={0.78} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevRight} disabled={rightAction.disabled}>
+                  {rightBtnNode}
+                </DockSlideSlot>
               </View>
 
               <ModeStrip mode={stripMode} modes={stripModes} language={language} onPick={onPickMode} />
@@ -470,6 +471,25 @@ const styles = StyleSheet.create({
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  sideInner: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slotAbs: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shutterStage: {
+    width: 78,
+    height: 78,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   round48: {
     width: 48,

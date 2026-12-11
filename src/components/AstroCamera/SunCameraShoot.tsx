@@ -876,13 +876,13 @@ export function useSunAstro(c: C7) {
     }
   }, [previewUri, simPreviewUri, landscapeScore, weatherScore, capturedWeatherInfo, capturedSimSample, mediaPermission, requestMediaPermission, latitude, longitude, addMyPhoto, isUploading, language]);
 
-  // 권한 요청
+  // 권한 요청: 권한 확인이 끝난 뒤 실제로 미허용 상태일 때만 1회 요청
   const scrubDayStartRef = useRef(0);
+  const permRequestedRef = useRef(false);
   useEffect(() => {
-    if (visible && !cameraPermission?.granted) {
-      requestCameraPermission();
-    }
-  }, [visible]);
+    if (!visible) { permRequestedRef.current = false; return; }
+    if (cameraPermission && !cameraPermission.granted && !permRequestedRef.current) { permRequestedRef.current = true; requestCameraPermission(); }
+  }, [visible, cameraPermission, requestCameraPermission]);
 
   // 장면 줄의 "자동 시작": 사용자가 한 번 눌러 예약하면, 샌드박스에서 고른 시각에 현재 모드(사진 · 천체 · 타임랩스) 촬영을 자동 시작합니다.
   const [autoStartAt, setAutoStartAt] = useState<number | null>(null);

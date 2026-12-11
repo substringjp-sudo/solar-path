@@ -66,11 +66,15 @@ export const SunCamera: React.FC<SunCameraProps> = ({
   const c7 = { ...c6, ...useSunShoot(c6) };
   const c8 = { ...c7, ...useSunAstro(c7) };
   const c9 = { ...c8, ...useSunLens(c8) };
-  const { androidStatusBarH, rootH, setRootH, stageLayoutH, setStageLayoutH, language, cameraPermission, requestCameraPermission, viewMode, isInteracting, gearBag, setGearBag, gearBagOpen, setGearBagOpen, timeShiftAnchor, setTimeShiftAnchor, setIsCapturing, astroSettings, setAstroSettings, astroNightPhase, setAstroNightPhase, astroCountdownSec, astroProgress, astroMonochromeRed, astroStopEarlyReq, setAstroStopEarlyReq, astroAbortRef, astroStopEarlyRef, astroCountdownSkipRef, astroResult, setAstroResult, astroResultIso, astroSaving, astroSaved, setAstroSaved, screenOff, setScreenOff, timelapse, previewUri, simPreviewUri, setSimPreviewUri, simPreviewError, setSimPreviewError, displayAz, displayEl, displayRoll, tzHours, astroShotSummary, markerEvent, handleCapture, handleAstroToggleRed, handleSaveAstroPng, scrubDayStartRef } = c9;
+  const { androidStatusBarH, rootH, setRootH, stageLayoutH, setStageLayoutH, language, cameraPermGranted, cameraPermPending, requestCameraPermission, viewMode, isInteracting, gearBag, setGearBag, gearBagOpen, setGearBagOpen, timeShiftAnchor, setTimeShiftAnchor, setIsCapturing, astroSettings, setAstroSettings, astroNightPhase, setAstroNightPhase, astroCountdownSec, astroProgress, astroMonochromeRed, astroStopEarlyReq, setAstroStopEarlyReq, astroAbortRef, astroStopEarlyRef, astroCountdownSkipRef, astroResult, setAstroResult, astroResultIso, astroSaving, astroSaved, setAstroSaved, screenOff, setScreenOff, timelapse, previewUri, simPreviewUri, setSimPreviewUri, simPreviewError, setSimPreviewError, displayAz, displayEl, displayRoll, tzHours, astroShotSummary, markerEvent, handleCapture, handleAstroToggleRed, handleSaveAstroPng, scrubDayStartRef } = c9;
 
   if (!visible) return null;
 
-  if (!cameraPermission?.granted) {
+  if (cameraPermPending) {
+    return <View style={[styles.overlayRoot, androidStatusBarH > 0 && { top: androidStatusBarH }]} />;
+  }
+
+  if (!cameraPermGranted) {
     return (
       <View style={[styles.overlayRoot, androidStatusBarH > 0 && { top: androidStatusBarH }]}>
         <View style={styles.permissionContainer}>

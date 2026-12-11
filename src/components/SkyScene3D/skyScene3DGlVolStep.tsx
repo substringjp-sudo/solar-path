@@ -21,7 +21,7 @@ import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared';
 import { createVolMotionState, recordVolRenderMs, syncVolMotionAndAscent } from './skyScene3DVolMotion';
-import { createTimewarpState, recordTimewarpReference, tryComputeTimewarp } from '../../engine/scene/skyTimewarp';
+import { createTimewarpState, invalidateTimewarp, recordTimewarpReference, tryComputeTimewarp } from '../../engine/scene/skyTimewarp';
 import type { GK3 } from './skyScene3DGlVolPrep';
 
 export function glStage3(k: GK3) {
@@ -164,10 +164,11 @@ export function glStage3(k: GK3) {
           vol.setInteracting?.(isInteractingNow, !isInteractingNow && volKeyChanged);
           composerNow.setInteracting?.(isInteractingNow);
           if (!isInteractingNow) {
+            invalidateTimewarp(timewarpState);
             lastInteractionEndPerfRef.current = performance.now();
             sceneDirtyRef.current = true;
             if (!volPendingRef.current && !volKeyChanged) {
-              volSettleRef.current = Math.max(volSettleRef.current, 4);
+              volSettleRef.current = Math.max(volSettleRef.current, 16);
             }
           }
         }
@@ -390,13 +391,13 @@ export function glStage3(k: GK3) {
             vol.setEyeOffset?.(farFromOrigin ? 0 : rawEyeOff.northM, farFromOrigin ? 0 : rawEyeOff.eastM);
             vol.setView(effectiveAz, effectiveElev, camera.fov, altitudeM, volRollDeg, volOffY);
             volViewRef.current = viewKey;
-            if (overrideSceneTimeMsRef.current === null && !volPendingRef.current) volSettleRef.current = Math.max(volSettleRef.current, 4);
+            if (overrideSceneTimeMsRef.current === null && !volPendingRef.current) volSettleRef.current = Math.max(volSettleRef.current, isInteractingNow ? 4 : 16);
           }
           const accumWant = volRefineRef.current > 0 && volSettleRef.current === 0 && !isInteractingNow && !isSlidingNow && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0;
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }
           vol.setGroundGrain?.(isLowSpec ? -1 : (skySettingsRef.current.volumetricGroundGrain ?? 1));
           vol.setExposureMode?.(skySettingsRef.current.sandboxManualExposure && !skySettingsRef.current.sandboxAutoMeter && zoomProgressRef.current <= P_FOV_END ? 'table' : (skySettingsRef.current.volumetricExposureMode ?? 'metered'), skySettingsRef.current.sandboxExposureEv ?? 0);
-          syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov });
+          if (syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov })) { invalidateTimewarp(timewarpState); volSettleRef.current = Math.max(volSettleRef.current, 16); }
           const rInfo = rendererRef.current?.info as { programs?: { id: number }[]; memory?: { textures: number } } | undefined;
           const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
           const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
