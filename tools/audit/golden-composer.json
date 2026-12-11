@@ -561,5 +561,5 @@
  "accum-lighten": {
   "px": "143b244c6bbb399:6912"
  },
- "__api": "beginAccumulation,dispose,endAccumulation,getBloom,getDither,getGodRays,lastRayGain,prepareTerrainDistance,prewarmShadersStep,render,renderAccumStep,renderSize,resolveAccumulation,setAntiAlias,setBloom,setDither,setExternalSky,setGodRays,setInteracting,setPixelArt,setReconstruct,setShimmer,setSize,setSoftScale,setStaggeredCompile,setSun,setTerrainDistance,setTerrainLit,setVolumetricDenoise,softActive,softScale,softSize,terrainDistanceTexture,terrainLit2Texture,terrainLitTexture,wasDeferredForCompile"
+ "__api": "beginAccumulation,dispose,endAccumulation,getBloom,getDither,getGodRays,lastRayGain,prepareTerrainDistance,prewarmShadersStep,render,renderAccumStep,renderSize,resolveAccumulation,setAntiAlias,setBloom,setDither,setExternalSky,setExternalSkyTimewarp,setGodRays,setInteracting,setPixelArt,setReconstruct,setShimmer,setSize,setSoftScale,setStaggeredCompile,setSun,setTerrainDistance,setTerrainLit,setVolumetricDenoise,softActive,softScale,softSize,terrainDistanceTexture,terrainLit2Texture,terrainLitTexture,wasDeferredForCompile"
 }

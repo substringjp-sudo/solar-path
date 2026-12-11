@@ -172,7 +172,7 @@ async function runRealWebGL2Benchmark() {
   }
   await probe.close();
 
-  console.log('\n=== [3] 실제 WebGL2 GPU(ANGLE/Metal) SceneComposer 11종 셰이더 링크 전후 실측 ===');
+  console.log('\n=== [3] 실제 WebGL2 GPU(ANGLE/Metal) SceneComposer 셰이더 링크 전후 실측 ===');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shader-stagger-bench-'));
   const entry = path.join(tmpDir, 'entry.ts');
   const stub = path.join(tmpDir, 'stub.js');
@@ -335,8 +335,10 @@ async function runRealWebGL2Benchmark() {
     console.log(`  [개선폭] 프레임당 최대 링크 수 ${before.stats.maxLinksInFrame} → ${after.stats.maxLinksInFrame}, 피크 프레임 시간 ${before.peakFrameMs.toFixed(2)}ms → ${after.peakFrameMs.toFixed(2)}ms (${peakReductionPct.toFixed(1)}% 감소)`);
     console.log(`  [직전 프레임 유지] deferredFrames=${deferCheck.deferredFrames}, finalRendered=${deferCheck.finalRendered}, totalLinks=${deferCheck.totalLinks}`);
 
-    ok(before.stats.links === 11 && after.stats.links === 11, `실제 SceneComposer 11종 셰이더 중복 링크 없음 (before=${before.stats.links}, after=${after.stats.links}, postRenderExtra=${after.postRenderExtraLinks})`);
-    ok(before.stats.maxLinksInFrame === 11 && after.stats.maxLinksInFrame === 1, `프레임당 최대 링크 수 ${before.stats.maxLinksInFrame} → ${after.stats.maxLinksInFrame}`);
+    // 기댓값은 박아 두지 않고 '일괄 기준(before)' 실측 링크 수에서 가져옵니다(셰이더가 늘어도 중복 검사는 같은 뜻으로 유지).
+    const nPrograms = before.stats.links;
+    ok(nPrograms > 0 && after.stats.links === nPrograms && after.postRenderExtraLinks === 0, `SceneComposer ${nPrograms}종 셰이더 중복 링크 없음 (before=${before.stats.links}, after=${after.stats.links}, postRenderExtra=${after.postRenderExtraLinks})`);
+    ok(before.stats.maxLinksInFrame === nPrograms && after.stats.maxLinksInFrame === 1, `프레임당 최대 링크 수 ${before.stats.maxLinksInFrame} → ${after.stats.maxLinksInFrame}`);
     ok(after.peakFrameMs < before.peakFrameMs, `피크 프레임 컴파일/링크 스파이크 감소 (${before.peakFrameMs.toFixed(2)}ms → ${after.peakFrameMs.toFixed(2)}ms)`);
     ok(deferCheck.deferredFrames >= 1 && deferCheck.finalRendered, `미컴파일 다중 패스 전환 시 직전 프레임 유지 후 완료 (deferred=${deferCheck.deferredFrames}f)`);
   } finally {
