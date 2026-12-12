@@ -36,6 +36,7 @@ import {
   applyMeshToTerrainSlot,
   buildCloudCanopyGeometry,
   buildOuterEarthGeometry,
+  screenRayToEarthKm,
   createGlobalMaskTexture,
   createTerrainSlot,
   refreshSlotUrbanChannel,
@@ -54,6 +55,7 @@ export interface BridgeCameraState {
 }
 
 const CAMERA_FOV_DEG = 46;
+const CAMERA_FOV_WIDE_DEG = 62; // 비행기 시점(기울기 ≥ ~70°)에서 세로 화각을 넓혀 하늘 · 지평선을 더 담는다
 const CROSSFADE_MS = 240;
 
 function computeSunDir(altDeg: number, azDeg: number): THREE.Vector3 {
@@ -336,7 +338,9 @@ export class SatelliteBridgeScene {
     const targetLon = ((((lon + Math.sin(yawRad) * forwardDeg) + 180) % 360) + 360) % 360 - 180;
 
     const cur = this.activeBlock();
-    const next = buildRegionalBlockSpec(targetLat, targetLon, lonDelta, cur?.zoom);
+    // 기울기가 크면 카메라가 낮아 땅이 가까우므로 줌을 한 단계쯤 더 세밀하게(폭이 같아도 바로 앞 땅 화소가 작다)
+    const zoomLonDelta = lonDelta * Math.sqrt(Math.max(0.3, Math.cos(this.camState.tiltDeg * D2R)));
+    const next = buildRegionalBlockSpec(targetLat, targetLon, zoomLonDelta, cur?.zoom);
     if (cur) {
       const pos = latLonToBlockKm(cur, targetLat, targetLon);
       const insideMargin = pos.u > 0.40 && pos.u < 0.60 && pos.v > 0.40 && pos.v < 0.60;
@@ -437,7 +441,13 @@ export class SatelliteBridgeScene {
     const halfFovV = (CAMERA_FOV_DEG * 0.5) * D2R;
     const distKm = Math.max(12, Math.min(3600, viewWidthKm / (2 * Math.tan(halfFovV) * aspect)));
 
-    const tiltRad = Math.max(0, Math.min(64, tiltDeg)) * D2R;
+    const wideT = Math.max(0, Math.min(1, (tiltDeg - 50) / 25));
+    const fov = CAMERA_FOV_DEG + (CAMERA_FOV_WIDE_DEG - CAMERA_FOV_DEG) * (wideT * wideT * (3 - 2 * wideT));
+    if (Math.abs(this.camera.fov - fov) > 1e-3) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+    const tiltRad = Math.max(0, Math.min(82, tiltDeg)) * D2R;
     const yawRad = yawDeg * D2R;
     const sinT = Math.sin(tiltRad);
     const cosT = Math.cos(tiltRad);
@@ -461,15 +471,10 @@ export class SatelliteBridgeScene {
     }
   }
 
+  /** 화면 점 → 지면(구) 교점(km, 미세 블록 좌표). 지평선 너머면 null. */
   private screenToGroundKm(px: number, py: number): THREE.Vector3 | null {
     if (this.camState.width <= 0 || this.camState.height <= 0) return null;
-    const ndcX = (px / this.camState.width) * 2 - 1;
-    const ndcY = 1 - (py / this.camState.height) * 2;
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
-    if (raycaster.ray.direction.y >= -0.05) return null;
-    const hit = new THREE.Vector3();
-    return raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit) ? hit : null;
+    return screenRayToEarthKm(this.camera, (px / this.camState.width) * 2 - 1, 1 - (py / this.camState.height) * 2);
   }
 
   public panByScreenDelta(x0: number, y0: number, x1: number, y1: number): { lat: number; lon: number } | null {

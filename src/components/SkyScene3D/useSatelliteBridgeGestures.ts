@@ -34,7 +34,7 @@ export interface SatelliteBridgeGestureCtx {
 
 const MIN_LON_DELTA = 0.08;
 const MAX_LON_DELTA = 14.0;
-const MAX_TILT_DEG = 62;
+const MAX_TILT_DEG = 80; // 80° 근처 = 비행기 창 시점(지평선 · 곡률 · 대기 띠가 보임)
 
 function touchMetrics(touches: any[]) {
   const a = touches[0];

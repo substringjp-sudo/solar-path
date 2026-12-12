@@ -144,6 +144,21 @@ export function buildOuterEarthGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+/** 화면 NDC 점의 시선이 지구 구면(중심 (0,−R,0))과 만나는 점(km). 평면이 아니라 구면이라 높은 기울기에서도 맞는다. 지평선 너머면 null. */
+export function screenRayToEarthKm(camera: THREE.Camera, ndcX: number, ndcY: number): THREE.Vector3 | null {
+  const R = 6371;
+  const rc = new THREE.Raycaster();
+  rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+  const d = rc.ray.direction;
+  const o = rc.ray.origin.clone();
+  o.y += R;
+  const bq = o.dot(d);
+  const disc = bq * bq - (o.dot(o) - R * R);
+  if (disc < 0) return null;
+  const t = -bq - Math.sqrt(disc);
+  return t > 0 ? rc.ray.origin.clone().addScaledVector(d, t) : null;
+}
+
 const CLOUD_GRID_N = 48;
 
 /** 구름 캐노피 평면 격자(spanKm 정사각, 높이는 정점 셰이더가 구면 곡률에 맞춰 올림). */

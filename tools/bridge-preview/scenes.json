@@ -2,5 +2,9 @@
   { "name": "seoul_handoff", "lat": 37.55, "lon": 127.0, "ld": 0.21, "tilt": 45, "salt": 35, "saz": 200 },
   { "name": "seoul_z9", "lat": 37.55, "lon": 127.0, "ld": 1.0, "tilt": 45, "salt": 35, "saz": 200 },
   { "name": "alps_tilt62", "lat": 46.5, "lon": 8.0, "ld": 0.4, "tilt": 62, "salt": 25, "saz": 150 },
-  { "name": "jiri_lowsun", "lat": 35.33, "lon": 127.73, "ld": 0.3, "tilt": 45, "salt": 12, "saz": 240 }
+  { "name": "jiri_lowsun", "lat": 35.33, "lon": 127.73, "ld": 0.3, "tilt": 45, "salt": 12, "saz": 240 },
+  { "name": "plane_seoul_75", "lat": 37.55, "lon": 127.0, "ld": 0.5, "tilt": 75, "salt": 35, "saz": 200 },
+  { "name": "plane_seoul_80", "lat": 37.55, "lon": 127.0, "ld": 1.2, "tilt": 80, "salt": 30, "saz": 200 },
+  { "name": "plane_alps_78", "lat": 46.5, "lon": 8.0, "ld": 0.8, "tilt": 78, "salt": 20, "saz": 150 },
+  { "name": "plane_sunset", "lat": 37.55, "lon": 127.0, "ld": 0.6, "tilt": 78, "yaw": 250, "salt": 4, "saz": 250 }
 ]
