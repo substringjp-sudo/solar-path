@@ -108,7 +108,7 @@ export class SatelliteBridgeScene {
     const windTex = peekGlobalWindAtlasTexture(new Date(this.selectedDateMs).getUTCFullYear());
     const monthF = new Date(this.selectedDateMs).getUTCMonth();
 
-    // 1) 고공 대기 스카이 돔 + 태양 원반/코로나
+    // 1) 물리 구면 대기 스카이 돔 + 태양 원반/코로나
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: REGIONAL_SKY_VERT,
       fragmentShader: REGIONAL_SKY_FRAG,
@@ -118,6 +118,7 @@ export class SatelliteBridgeScene {
       uniforms: {
         uSunDir: { value: sunDir.clone() },
         uSunAltDeg: { value: this.sunAltDeg },
+        uCamPosKm: { value: new THREE.Vector3(0, 120, 0) },
       },
     });
     this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 20), this.skyMat);
@@ -131,6 +132,7 @@ export class SatelliteBridgeScene {
     this.outerEarthMat = new THREE.ShaderMaterial({
       vertexShader: REGIONAL_OUTER_EARTH_VERT,
       fragmentShader: REGIONAL_OUTER_EARTH_FRAG,
+      side: THREE.DoubleSide,
       transparent: true,
       depthWrite: false,
       uniforms: {
@@ -297,11 +299,18 @@ export class SatelliteBridgeScene {
   }
 
   private ensureBlockForView(lat: number, lon: number, lonDelta: number): void {
-    const next = buildRegionalBlockSpec(lat, lon, lonDelta);
+    const tiltFactor = Math.max(0, Math.min(1, this.camState.tiltDeg / 60));
+    const yawRad = this.camState.yawDeg * D2R;
+    const cosLat = Math.max(0.2, Math.cos(lat * D2R));
+    const forwardDeg = lonDelta * 0.28 * tiltFactor;
+    const targetLat = Math.max(-82, Math.min(82, lat + Math.cos(yawRad) * forwardDeg * cosLat));
+    const targetLon = ((((lon + Math.sin(yawRad) * forwardDeg) + 180) % 360) + 360) % 360 - 180;
+
+    const next = buildRegionalBlockSpec(targetLat, targetLon, lonDelta);
     const cur = this.activeBlock();
     if (cur) {
-      const pos = latLonToBlockKm(cur, lat, lon);
-      const insideMargin = pos.u > 0.28 && pos.u < 0.72 && pos.v > 0.28 && pos.v < 0.72;
+      const pos = latLonToBlockKm(cur, targetLat, targetLon);
+      const insideMargin = pos.u > 0.40 && pos.u < 0.60 && pos.v > 0.40 && pos.v < 0.60;
       if (cur.zoom === next.zoom && insideMargin) return;
       if (cur.key === next.key || this.pendingBlockKey === next.key) return;
     }
@@ -367,6 +376,7 @@ export class SatelliteBridgeScene {
     this.camera.updateMatrixWorld();
 
     this.skyMesh.position.copy(this.camera.position);
+    this.skyMat.uniforms.uCamPosKm.value.copy(this.camera.position);
     this.outerEarthMat.uniforms.uCamPosKm.value.copy(this.camera.position);
     const tiltFrac = Math.min(1, tiltDeg / 48);
     for (const s of this.slots) {

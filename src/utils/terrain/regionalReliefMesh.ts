@@ -16,18 +16,18 @@ import { getDemTileUri } from './demTileCache';
 import { D2R } from '../math';
 import { latLonToMercatorTile } from './satelliteBridgeTiles';
 
-export const REGIONAL_GRID_W = 112;
-export const REGIONAL_GRID_H = 112;
-export const REGIONAL_BLOCK_SIDE = 5;
+export const REGIONAL_GRID_W = 160;
+export const REGIONAL_GRID_H = 160;
+export const REGIONAL_BLOCK_SIDE = 7;
 export const REGIONAL_TILE_PX = 256;
 export const REGIONAL_DEFAULT_EXAG = 3.2;
 
-/** 줌 레벨에 따라 근역은 사실적으로(2.2x), 광역은 입체감이 살아나게(4.4x) 과장 배율을 자동 조절합니다. */
+/** 줌 레벨에 따라 근역은 사실적으로(2.0x), 광역은 입체감이 살아나게(4.0x) 과장 배율을 자동 조절합니다. */
 export function regionalExagForZoom(zoom: number): number {
-  if (zoom >= 10) return 2.2;
-  if (zoom === 9) return 2.8;
-  if (zoom === 8) return 3.6;
-  return 4.4;
+  if (zoom >= 10) return 2.0;
+  if (zoom === 9) return 2.6;
+  if (zoom === 8) return 3.3;
+  return 4.0;
 }
 
 export interface RegionalBlockSpec {
@@ -62,9 +62,9 @@ export function mercatorTileToLatLon(mx: number, my: number, zoom: number): { la
   return { lat: latRad / D2R, lon };
 }
 
-/** 현재 중심 위경도와 가로 경도 폭(°)에 알맞은 3×3 광역 지형 블록 사양을 계산합니다. */
+/** 현재 중심 위경도와 가로 경도 폭(°)에 알맞은 7×7 광역 지형 블록 사양을 계산합니다. */
 export function buildRegionalBlockSpec(lat: number, lon: number, lonDeltaDeg: number): RegionalBlockSpec {
-  const zoom = lonDeltaDeg < 0.45 ? 10 : lonDeltaDeg < 1.1 ? 9 : lonDeltaDeg < 2.6 ? 8 : 7;
+  const zoom = lonDeltaDeg < 0.65 ? 10 : lonDeltaDeg < 1.55 ? 9 : lonDeltaDeg < 3.4 ? 8 : 7;
   const n = Math.pow(2, zoom);
   const half = Math.floor(REGIONAL_BLOCK_SIDE / 2);
   const { mx, my } = latLonToMercatorTile(lat, lon, zoom);
@@ -184,7 +184,7 @@ async function readUriBytes(uri: string): Promise<Uint8Array | null> {
 type DecodedDemTile = { w: number; h: number; rgba: Uint8Array };
 const decodedDemTileCache = new Map<string, DecodedDemTile>();
 const inFlightDemTile = new Map<string, Promise<DecodedDemTile | null>>();
-const MAX_DEM_TILE_CACHE = 128;
+const MAX_DEM_TILE_CACHE = 192;
 
 function demTileKey(z: number, tx: number, ty: number): string {
   return `${z}_${tx}_${ty}`;

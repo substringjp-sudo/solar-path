@@ -750,7 +750,7 @@ export function useSky3D0(c: C0) {
     }
   }, [isSliding, requestRender]);
 
-  // 볼륨 하늘 실시간 구름 유영 및 LIVE 시계 진행: 현재시간 자동재생 중일 때만 1초 간격으로 가볍게 갱신합니다.
+  // 볼륨 하늘 실시간 구름 유영 및 LIVE 시계 진행: 현재시간 자동재생 중일 때만 4초 간격으로 가볍게 갱신해 유휴 GPU/발열을 식힙니다.
   useEffect(() => {
     if (!isActive) return;
     const timer = setInterval(() => {
@@ -766,7 +766,7 @@ export function useSky3D0(c: C0) {
       ) {
         requestRender(1);
       }
-    }, 1000);
+    }, 4000);
     return () => clearInterval(timer);
   }, [isActive, requestRender]);
 

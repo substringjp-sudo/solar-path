@@ -18,17 +18,18 @@ export function runCmpStage1(c: CmpC1) {
   vst.hasRenderedToScreen = false;
   vst.deferredLastFrame = false;
   const shaderPrewarmer = createStaggeredShaderCompiler('SceneComposer');
+  // 기본 볼륨 하늘 경로에서 쓰지 않는 rtScene/rtBloomA/rtRay(~25MB+)가 예열만으로 GPU에 강제 할당되지 않도록 renderTarget: null로 컴파일합니다.
   shaderPrewarmer.enqueueMany([
-    { id: 'opaque', label: 'composer:opaque', object: opaqueQuad, camera: blitCam, targetScene: blitScene, material: opaqueMat, renderTarget: rtScene, priority: 1 },
-    { id: 'extMask', label: 'composer:extMask', object: extMaskQuad, camera: blitCam, targetScene: blitScene, material: extMaskMat, renderTarget: rtScene, priority: 2 },
-    { id: 'extFront', label: 'composer:extFront', object: extFrontQuad, camera: blitCam, targetScene: blitScene, material: extFrontMat, renderTarget: rtScene, priority: 3 },
-    { id: 'bright', label: 'composer:bright', object: brightQuad, camera: blitCam, targetScene: blitScene, material: brightMat, renderTarget: rtBloomA, priority: 4 },
-    { id: 'blur', label: 'composer:blur', object: blurQuad, camera: blitCam, targetScene: blitScene, material: blurMat, renderTarget: rtBloomA, priority: 5 },
+    { id: 'opaque', label: 'composer:opaque', object: opaqueQuad, camera: blitCam, targetScene: blitScene, material: opaqueMat, renderTarget: null, priority: 1 },
+    { id: 'extMask', label: 'composer:extMask', object: extMaskQuad, camera: blitCam, targetScene: blitScene, material: extMaskMat, renderTarget: null, priority: 2 },
+    { id: 'extFront', label: 'composer:extFront', object: extFrontQuad, camera: blitCam, targetScene: blitScene, material: extFrontMat, renderTarget: null, priority: 3 },
+    { id: 'bright', label: 'composer:bright', object: brightQuad, camera: blitCam, targetScene: blitScene, material: brightMat, renderTarget: null, priority: 4 },
+    { id: 'blur', label: 'composer:blur', object: blurQuad, camera: blitCam, targetScene: blitScene, material: blurMat, renderTarget: null, priority: 5 },
     { id: 'bloom', label: 'composer:bloom', object: bloomQuad, camera: blitCam, targetScene: blitScene, material: bloomMat, renderTarget: null, priority: 6 },
-    { id: 'ray', label: 'composer:ray', object: rayQuad, camera: blitCam, targetScene: blitScene, material: rayMat, renderTarget: rtRay, priority: 7 },
-    { id: 'over', label: 'composer:over', object: overQuad, camera: blitCam, targetScene: blitScene, material: overMat, renderTarget: rtScene, priority: 8 },
+    { id: 'ray', label: 'composer:ray', object: rayQuad, camera: blitCam, targetScene: blitScene, material: rayMat, renderTarget: null, priority: 7 },
+    { id: 'over', label: 'composer:over', object: overQuad, camera: blitCam, targetScene: blitScene, material: overMat, renderTarget: null, priority: 8 },
     { id: 'copy', label: 'composer:copy', object: copyQuad, camera: blitCam, targetScene: blitScene, material: copyMat, renderTarget: null, priority: 9 },
-    { id: 'accumBlend', label: 'composer:accumBlend', object: accumBlendQuad, camera: blitCam, targetScene: blitScene, material: accumBlendMat, renderTarget: rtScene, priority: 10 },
+    { id: 'accumBlend', label: 'composer:accumBlend', object: accumBlendQuad, camera: blitCam, targetScene: blitScene, material: accumBlendMat, renderTarget: null, priority: 10 },
     { id: 'accumResolve', label: 'composer:accumResolve', object: accumResolveQuad, camera: blitCam, targetScene: blitScene, material: accumResolveMat, renderTarget: null, priority: 11 },
     { id: 'fxaa', label: 'composer:fxaa', object: fxaaQuad, camera: blitCam, targetScene: blitScene, material: fxaaMat, renderTarget: null, priority: 12 },
   ]);

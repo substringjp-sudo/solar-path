@@ -32,10 +32,11 @@ export function createVolMotionState(): VolMotionState {
   };
 }
 
-/** 셰이더 컴파일이 없는 일반 프레임의 볼륨 렌더 시간(ms) 지수 평균을 갱신합니다. */
+/** 셰이더 컴파일이 없는 일반 프레임의 실측 프레임·볼륨 렌더 시간(ms) 지수 평균을 갱신합니다. */
 export function recordVolRenderMs(state: VolMotionState, renderMs: number, compiled: boolean): void {
-  if (compiled || !(renderMs > 0) || !Number.isFinite(renderMs) || renderMs > 250) return;
-  state.renderEmaMs = state.renderEmaMs === 0 ? renderMs : state.renderEmaMs + (renderMs - state.renderEmaMs) * 0.15;
+  if (compiled || !(renderMs > 0) || !Number.isFinite(renderMs) || renderMs > 2500) return;
+  const clamped = Math.min(renderMs, 500);
+  state.renderEmaMs = state.renderEmaMs === 0 ? clamped : state.renderEmaMs + (clamped - state.renderEmaMs) * 0.15;
 }
 
 /**

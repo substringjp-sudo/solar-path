@@ -28,8 +28,8 @@ export interface TerrainSlot {
   block: RegionalBlockSpec | null;
 }
 
-const SAT_TARGET_PX = 1024;
-const MAX_SAT_TILE_CACHE = 90;
+const SAT_TARGET_PX = 2048;
+const MAX_SAT_TILE_CACHE = 120;
 const GLOBAL_MASK_W = 720;
 const GLOBAL_MASK_H = 360;
 
@@ -105,11 +105,12 @@ export function updateGlobalMaskUrbanChannel(tex: THREE.DataTexture): boolean {
   return true;
 }
 
-/** 반경 4,200km 지구 곡면 스커트 메쉬(극좌표 비선형 링 배치로 근경~지평선까지 부드럽게 연속). */
+/** 반경 5,800km 실제 구면 지구 곡면 스커트 메쉬(+Y 위쪽 법선 와인딩, 지평선 끝까지 검은 여백 0%). */
 export function buildOuterEarthGeometry(): THREE.BufferGeometry {
-  const RINGS = 32;
-  const SEGS = 64;
-  const MAX_R_KM = 4200;
+  const RINGS = 48;
+  const SEGS = 72;
+  const R_EARTH = 6371;
+  const MAX_R_KM = 5800;
   const verts = (RINGS + 1) * (SEGS + 1);
   const pos = new Float32Array(verts * 3);
   const idx: number[] = [];
@@ -117,7 +118,7 @@ export function buildOuterEarthGeometry(): THREE.BufferGeometry {
   for (let r = 0; r <= RINGS; r++) {
     const t = r / RINGS;
     const radKm = MAX_R_KM * t * t;
-    const yKm = -(radKm * radKm) / (2 * 6371) - 0.18;
+    const yKm = Math.sqrt(Math.max(0, R_EARTH * R_EARTH - radKm * radKm)) - R_EARTH - 0.14;
     for (let s = 0; s <= SEGS; s++) {
       const ang = (s / SEGS) * Math.PI * 2;
       const vi = r * (SEGS + 1) + s;
@@ -132,7 +133,8 @@ export function buildOuterEarthGeometry(): THREE.BufferGeometry {
       const b = a + 1;
       const c = (r + 1) * (SEGS + 1) + s;
       const d = c + 1;
-      idx.push(a, c, b, b, c, d);
+      // +Y 상향 법선(CCW) 와인딩
+      idx.push(a, b, c, b, d, c);
     }
   }
   const geo = new THREE.BufferGeometry();

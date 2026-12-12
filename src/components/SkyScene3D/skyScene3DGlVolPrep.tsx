@@ -235,10 +235,9 @@ export function glStage2(k: GK2) {
       // 같은 텍스처를 미리 만드는 것뿐이라 손을 뗐을 때 그림은 그대로(근사 없음). 지금 장면 굽기(volPending)가 우선.
       // volSettleRef(> 0)를 일시정지 조건에 넣으면, 초기 로딩 시 렌더 루프가 멈춘 상태(framesToRenderRef=0)에서 volSettleRef=18 이 0 으로 줄지 않아 프리워밍이 80%에서 영구 대기(데드락)합니다.
       const shouldPausePrewarm = () =>
-        !isActiveRef.current ||
-        !glVisibleForProgress(zoomProgressRef.current) ||
-        useCelestialStore.getState().isGestureBlocked ||
-        (volInteractingRef.current && !isSlidingRef.current) || volPendingRef.current;
+        !isActiveRef.current || !glVisibleForProgress(zoomProgressRef.current) ||
+        useCelestialStore.getState().isGestureBlocked || (volInteractingRef.current && !isSlidingRef.current) ||
+        (!isSlidingRef.current && lastInteractionEndPerfRef.current > 0 && performance.now() - lastInteractionEndPerfRef.current < 1500) || volPendingRef.current;
       const focusBucketNow = () => Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000;
       const buildBucketInput = (bMs: number) => {
         const bDate = new Date(bMs);

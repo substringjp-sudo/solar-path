@@ -4,7 +4,7 @@
  */
 
 export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
-  // 경량 페넘브라 외곽 탭(1~2 fetch): 중심 매크로 운량(mCov)·시트 혼합 가중치(sheetW)·대규모 변조(lsExp)를 재사용해 Sheet A/B 및 생애 위상 불일치 없이 경계를 흐립니다.
+  // 경량 페넘브라 외곽 탭(우세 시트 1-fetch): 중심 매크로 운량(mCov)·시트 혼합 가중치(sheetW)·대규모 변조(lsExp)를 재사용해 텍스처 부하를 절반으로 줄이면서 경계를 흐립니다.
   'float volSampleShadowFast(vec2 planeKm, int slot, float mCov, vec2 dKm, float sheetW, float lsExp) {',
   '  float tauV = slot == 0 ? farTauV.x : slot == 1 ? farTauV.y : slot == 2 ? farTauV.z : farTauV.w;',
   '  float dp = slot == 0 ? farDensPow.x : slot == 1 ? farDensPow.y : slot == 2 ? farDensPow.z : farDensPow.w;',
@@ -13,9 +13,8 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '  vec4 wM = farWeatherMask[slot];',
   '  float invTile = 1.0 / max(farTileKm, 0.5);',
   '  vec2 lifeOff = farLifeW > 0.5 ? farLife.zw : farLife.xy;',
-  '  float densA = sheetW < 0.99 ? dot(texture(farWeatherTex, planeKm * invTile + wDr + lifeOff), wM) : 0.0;',
-  '  float densB = sheetW > 0.01 ? dot(texture(farWeatherTex, genusSheetB((planeKm + dKm) * invTile) + lifeOff), wM) : densA;',
-  '  float dens = sheetW <= 0.01 ? densA : (sheetW >= 0.99 ? densB : genusSheetMix(vec4(densA), vec4(densB), vec4(sheetW)).x);',
+  '  vec2 uvTap = sheetW < 0.5 ? (planeKm * invTile + wDr + lifeOff) : (genusSheetB((planeKm + dKm) * invTile) + lifeOff);',
+  '  float dens = dot(texture(farWeatherTex, uvTap), wM);',
   '  if (farLsAmt > 0.0) dens = pow(clamp(dens, 0.0, 1.0), lsExp);',
   '  if (farMacroOn > 0.5) {',
   '    if (lCol >= -0.5) {',

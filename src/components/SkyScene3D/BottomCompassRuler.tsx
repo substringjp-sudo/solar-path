@@ -5,7 +5,7 @@
  * 순수 React Native View/Text + Animated.Value(translateX)로 고정 눈금 띠를 이동시키고,
  * 중앙 숫자 배지만 별도 경량 컴포넌트로 분리·쓰로틀해 카메라 회전 중 본체 리렌더 0건을 유지합니다.
  */
-import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import * as THREE from 'three';
 
@@ -92,6 +92,13 @@ const CenterDegBadge = React.memo(
         }
       },
     }), []);
+
+    useEffect(() => () => {
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    }, []);
 
     return (
       <View style={styles.centerOverlay}>

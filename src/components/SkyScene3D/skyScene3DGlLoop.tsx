@@ -156,8 +156,8 @@ export function glStage5(k: GK5) {
           const tComp0 = performance.now();
           renderFrameWithComposer(composerNow, dw, dh, volRes.volTex, volRes.timewarpMat);
           composerMs = performance.now() - tComp0;
-          // 분할 사전 컴파일: 현재 프레임에 새 셰이더 링크가 없었으면 대기 중인 합성기·볼륨·씬 셰이더 중 최대 1개만 미리 링크합니다.
-          if (liveStaggerOk) {
+          // 분할 사전 컴파일: 카메라 드래그 중·직후(400ms)에는 셰이더 링크를 미뤄 드래그 버벅임과 GPU watchdog 스톨을 막습니다.
+          if (liveStaggerOk && !isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= 400) {
             const threeR = renderer as unknown as THREE.WebGLRenderer;
             let didPrecompile = false;
             const cStep = composerNow.prewarmShadersStep?.(threeR, 1);

@@ -46,8 +46,8 @@ export interface ResolutionGovernor {
   readonly scale: number;
   readonly emaMs: number;
   readonly guardLevel: GpuGuardLevel;
-  /** 프레임 간격 한 표본. 배율이 바뀌면 새 배율, 아니면 null. */
-  sample(intervalMs: number): number | null;
+  /** 프레임 간격 한 표본. continuous=true 면 연속 렌더 구간(드래그·정착)의 250ms+ 느린 프레임도 반영합니다. */
+  sample(intervalMs: number, continuous?: boolean): number | null;
   /** 실제 볼륨 렌더 시간(ms, 셰이더 컴파일 프레임 제외)으로 GPU 스톨을 감지해 즉시 해상도·가드 단계를 조절합니다. */
   reportRenderMs(renderMs: number): GpuGuardResult;
   /** 최대 배율을 바꿉니다(설정). 지금 배율이 넘으면 곧바로 내려 새 배율을 돌려줍니다. */
@@ -62,7 +62,7 @@ export function clearSkyMinScale(cloudCover: number, guardLevel: GpuGuardLevel):
   return cloudCover < 0.35 ? 0.35 : DEFAULT_GOVERNOR.minScale;
 }
 
-/** 정착·다듬기 중 GPU 여유가 충분한 구간에서 구름·그림자 해상도를 한 단계(0.5→0.75, 0.35→0.5, 0.25→0.35) 승격합니다. */
+/** 정착·다듬기 중 GPU 여유가 충분한 구간에서 구름·그림자 해상도를 한 단계 승격합니다(사용자 최대 배율 userMaxRes 상한 준수). */
 export function settlePromoteScale(opts: {
   baseScale: number;
   userMaxRes: number;
@@ -71,15 +71,15 @@ export function settlePromoteScale(opts: {
   guardLevel: GpuGuardLevel;
 }): number {
   const { baseScale, userMaxRes, cloudCover, emaRenderMs, guardLevel } = opts;
-  if (guardLevel > 0 || !(emaRenderMs > 0) || emaRenderMs >= 26) return baseScale;
+  if (guardLevel > 0 || !(emaRenderMs > 0) || emaRenderMs >= 26 || baseScale >= userMaxRes - 1e-3) return baseScale;
   if (baseScale >= 0.5 && ((cloudCover < 0.45 && emaRenderMs < 24) || (cloudCover < 0.85 && emaRenderMs < 18))) {
-    return Math.min(Math.max(userMaxRes, 0.75), 0.75);
+    return Math.min(userMaxRes, 0.75);
   }
   if (baseScale >= 0.35 && baseScale < 0.5 && ((cloudCover < 0.35 && emaRenderMs < 22) || (cloudCover < 0.85 && emaRenderMs < 17))) {
-    return Math.min(Math.max(userMaxRes, 0.5), 0.5);
+    return Math.min(userMaxRes, 0.5);
   }
   if (baseScale >= 0.25 && baseScale < 0.35 && emaRenderMs < 16) {
-    return Math.min(Math.max(userMaxRes, 0.35), 0.35);
+    return Math.min(userMaxRes, 0.35);
   }
   return baseScale;
 }
@@ -97,9 +97,11 @@ export function createResolutionGovernor(cfg: Partial<GovernorConfig> = {}): Res
     get scale() { return steps[idx] ?? c.maxScale; },
     get emaMs() { return ema; },
     get guardLevel() { return guardLevel; },
-    sample(ms: number) {
-      if (!(ms > 0) || ms >= 250) return null;   // 쉬었다 다시 그린 프레임은 빼기
-      ema = ema === 0 ? ms : ema + (ms - ema) * 0.1;
+    sample(ms: number, continuous = false) {
+      const maxGap = continuous ? 5000 : 250;
+      if (!(ms > 0) || ms >= maxGap) return null;   // 쉬었다 다시 그린 프레임은 빼기(연속 렌더 구간은 느린 프레임도 반영)
+      const clamped = Math.min(ms, 500);
+      ema = ema === 0 ? clamped : ema + (clamped - ema) * 0.1;
       if (ema > c.slowMs) { slow++; fast = 0; }
       else if (ema < c.fastMs && upHold === 0) { fast++; slow = 0; }
       else { slow = 0; fast = 0; }
