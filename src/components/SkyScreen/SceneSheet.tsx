@@ -14,8 +14,9 @@ import { RING } from '../../theme/glassTokens';
 import { Animated, Dimensions, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Check, MoreHorizontal, X } from '../ui/icons';
 import { PressScale } from '../ui';
+import { GlassSurface } from '../glass/GlassSurface';
 import { SheetHeader } from '../ui/SettingsKit';
-import { mono, radius } from '../../theme/tokens';
+import { mono, radius, tint } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { isReducedMotion } from '../../theme/motion';
 import { L3 } from '../../utils/ui/i18n';
@@ -124,7 +125,8 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
         <Pressable style={StyleSheet.absoluteFill} onPress={closeAll} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} />
       </Animated.View>
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none">
-        <Animated.View style={[styles.sheet, { transform: [{ translateY: slideY }] }]}>
+        <Animated.View style={[styles.sheetWrap, { transform: [{ translateY: slideY }] }]}>
+          <GlassSurface blurred style={styles.sheet}>
           <View style={styles.dragHandleWrap}>
             <View style={styles.dragHandle} />
           </View>
@@ -256,6 +258,7 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
               </View>
             ))}
           </ScrollView>
+          </GlassSurface>
         </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
@@ -263,58 +266,60 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
 };
 
 const useStyles = makeStyles((DARK) => ({
-  fill: { flex: 1, justifyContent: 'flex-end' },
+  fill: { flex: 1, justifyContent: 'flex-end', alignItems: 'center' },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: DARK.scrim },
+  sheetWrap: { width: '100%', maxWidth: 520, maxHeight: '86%' },
   sheet: {
-    maxHeight: '86%', backgroundColor: DARK.panel, borderColor: DARK.text, borderWidth: RING.thin,
-    borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingTop: 8,
+    width: '100%', maxHeight: '100%', borderRadius: 0,
+    borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 10,
+    shadowColor: '#000', shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.35, shadowRadius: 20, elevation: 14,
   },
-  dragHandleWrap: { alignItems: 'center', paddingBottom: 6 },
-  dragHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: DARK.textMute },
+  dragHandleWrap: { alignItems: 'center', paddingBottom: 8 },
+  dragHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: tint(DARK.text, 0.28) },
   header: { paddingHorizontal: 16 },
   title: { fontSize: 16, fontWeight: '800', color: DARK.text },
   closeBtn: { width: 32, height: 32 },
   scroll: { flexGrow: 0 },
-  scrollContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 6 },
-  info: { fontSize: 12, lineHeight: 17, color: DARK.textDim, marginBottom: 8 },
-  label: { fontFamily: mono, fontSize: 9, letterSpacing: 0.8, color: DARK.textMute },
-  listHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 },
-  sampleBtn: { width: 'auto', height: 26, paddingHorizontal: 10 },
+  scrollContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 8 },
+  info: { fontSize: 12, lineHeight: 17, color: DARK.textDim, marginBottom: 6 },
+  label: { fontFamily: mono, fontSize: 10, fontWeight: '700', letterSpacing: 0.8, color: DARK.textMute },
+  listHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+  sampleBtn: { width: 'auto', height: 28, paddingHorizontal: 11, borderRadius: radius.pill },
   sampleBtnText: { fontSize: 11, fontWeight: '700', color: DARK.accent },
-  card: { gap: 8, padding: 10, backgroundColor: DARK.fill, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.md },
+  card: { gap: 8, padding: 12, backgroundColor: tint(DARK.text, 0.06), borderColor: tint(DARK.text, 0.12), borderWidth: 1, borderRadius: 14 },
   input: {
-    height: 38, paddingHorizontal: 10, fontSize: 14, color: DARK.text,
-    backgroundColor: DARK.panelRaised, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.sm,
+    height: 38, paddingHorizontal: 11, fontSize: 14, color: DARK.text,
+    backgroundColor: tint(DARK.text, 0.07), borderColor: tint(DARK.text, 0.14), borderWidth: 1, borderRadius: 10,
   },
   editInput: { flex: 1, minWidth: 0, height: 34 },
   summary: { fontFamily: mono, fontSize: 11, color: DARK.textDim },
   note: { fontSize: 11, color: DARK.textMute },
   saveRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   status: { flex: 1, minWidth: 0, fontSize: 11, color: DARK.textDim },
-  saveBtn: { width: 'auto', minWidth: 64, height: 34, paddingHorizontal: 14 },
+  saveBtn: { width: 'auto', minWidth: 64, height: 34, paddingHorizontal: 14, borderRadius: radius.pill },
   saveText: { fontSize: 13, fontWeight: '800', color: DARK.accent },
   empty: { fontSize: 12, color: DARK.textMute, paddingVertical: 12 },
-  row: { gap: 3, padding: 10, backgroundColor: DARK.fill, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.md },
+  row: { gap: 4, padding: 12, backgroundColor: tint(DARK.text, 0.06), borderColor: tint(DARK.text, 0.12), borderWidth: 1, borderRadius: 14 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { flex: 1, minWidth: 0, fontSize: 14, fontWeight: '700', color: DARK.text },
-  openBtn: { width: 'auto', minWidth: 52, height: 30, paddingHorizontal: 10 },
+  openBtn: { width: 'auto', minWidth: 52, height: 30, paddingHorizontal: 11, borderRadius: radius.pill },
   openText: { fontSize: 12, fontWeight: '800', color: DARK.accent },
-  smallBtn: { width: 32, height: 30 },
+  smallBtn: { width: 32, height: 30, borderRadius: 10 },
   menu: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
-  menuBtn: { width: 'auto', minWidth: 72, height: 30, paddingHorizontal: 10 },
+  menuBtn: { width: 'auto', minWidth: 72, height: 30, paddingHorizontal: 11, borderRadius: radius.pill },
   menuText: { fontSize: 12, fontWeight: '700', color: DARK.text },
   confirmText: { fontSize: 12, color: DARK.textDim },
   sheetBtn: {
-    backgroundColor: DARK.panelRaised,
-    borderColor: DARK.text,
-    borderWidth: RING.thin,
-    borderRadius: radius.xs,
+    backgroundColor: tint(DARK.text, 0.08),
+    borderColor: tint(DARK.text, 0.14),
+    borderWidth: 1,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
   },
   sheetBtnOn: {
-    backgroundColor: DARK.accentSoft,
-    borderColor: DARK.accent,
+    backgroundColor: tint(DARK.accent, 0.18),
+    borderColor: tint(DARK.accent, 0.45),
   },
 }));

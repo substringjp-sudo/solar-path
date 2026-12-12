@@ -30,6 +30,8 @@ export interface WasmBakeNativeLike {
     ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array,
     posBytes: Uint8Array, idxBytes: Uint8Array,
   ): Uint8Array | null;
+  bakeGlobalCloudGrid(ints: number[], scalars: number[], samples: number[]): Uint8Array | null;
+  buildRegionalTerrainMesh(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): Uint8Array | null;
 }
 
 interface EmscriptenBakeModule {
@@ -61,6 +63,8 @@ interface EmscriptenBakeModule {
   _wasm_build_earth_terrain_mesh(
     ivPtr: number, vertExag: number, demPtr: number, lmPtr: number, posPtr: number, idxPtr: number,
   ): number;
+  _wasm_bake_global_cloud_grid(ivPtr: number, scPtr: number, smPtr: number): number;
+  _wasm_build_regional_terrain_mesh(ivPtr: number, scPtr: number, demPtr: number): number;
 }
 
 let cachedAdapter: WasmBakeNativeLike | null = null;
@@ -205,6 +209,20 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       const iPtr = allocU8(idxBytes);
       try { return readOut(mod._wasm_build_earth_terrain_mesh(ivPtr, vertExag, dPtr, lPtr, pPtr, iPtr)); }
       finally { freeAll(ivPtr, dPtr, lPtr, pPtr, iPtr); }
+    },
+    bakeGlobalCloudGrid: (ints, scalars, samples) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const smPtr = allocF64(samples);
+      try { return readOut(mod._wasm_bake_global_cloud_grid(ivPtr, scPtr, smPtr)); }
+      finally { freeAll(ivPtr, scPtr, smPtr); }
+    },
+    buildRegionalTerrainMesh: (ints, scalars, demRgbaBytes) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const dPtr = allocU8(demRgbaBytes);
+      try { return readOut(mod._wasm_build_regional_terrain_mesh(ivPtr, scPtr, dPtr)); }
+      finally { freeAll(ivPtr, scPtr, dPtr); }
     },
   };
 }

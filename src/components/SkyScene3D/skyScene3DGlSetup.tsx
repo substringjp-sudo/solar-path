@@ -10,7 +10,7 @@ import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderC
 import { PixelRatio } from 'react-native';
 import { Renderer } from 'expo-three';
 import * as THREE from 'three';
-import { createTerrainBands, createGroundPlane, createCompassGroup } from '../../engine/scene/TerrainRing';
+import { createTerrainBands, createGroundPlane } from '../../engine/scene/TerrainRing';
 import { createSun } from '../../engine/scene/SunMesh';
 import { createMoonGroup } from '../../engine/scene/MoonMesh';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
@@ -222,11 +222,9 @@ export function glStage0(k: GK0) {
     // 하네스 전용(tools/web-repro) — 지형·해수면 손잡이를 열어 한쪽만 끄거나 균일변수를 바꿔 원인을 가릅니다. 기기에서는 정의되지 않습니다.
     if ((globalThis as unknown as { __volCreateOpts?: unknown }).__volCreateOpts) (globalThis as unknown as Record<string, unknown>).__skyDebug = { terrainField: terrainFieldRef.current, seaPlane };
 
-    // 2b. Compass Ring & Direction Markers (3D 지평선 방위 마커)
-    const compassGroup = createCompassGroup();
-    scene.add(compassGroup);
-    assignLayer(compassGroup, LAYER_FRONT);
-    compassGroupRef.current = compassGroup;
+    // 2b. 3D 지평선 파란 원형 선·방위 점 제거 — 뷰 영역 하단 방위 눈금자(BottomCompassRuler)로 대체
+    const compassGroup: THREE.Group | null = null;
+    compassGroupRef.current = null;
 
     // 2c. 거리대별 능선.
     //

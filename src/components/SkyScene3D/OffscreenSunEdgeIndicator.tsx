@@ -36,9 +36,16 @@ export interface OffscreenSunEdgeIndicatorHandle {
     bottomInset: number;
     sunAltDeg: number;
     sunAzDeg: number;
+    moonAltDeg?: number;
+    moonAzDeg?: number;
+    sunVisible?: boolean;
+    moonVisible?: boolean;
     visible: boolean;
   }) => void;
 }
+
+/** 지평선 아래 판정 임계 고도각(대기 굴절 + 시반경 포함). */
+const HORIZON_EDGE_MIN_ALT_DEG = -0.833;
 
 const tempSunWorld = new THREE.Vector3();
 const tempSunCam = new THREE.Vector3();
@@ -123,6 +130,22 @@ export function computeSunEdgePalette(sunAltDeg: number): {
     midColor: lerpRgbHex(NIGHT_MID, TWILIGHT_MID, t),
     edgeColor: lerpRgbHex(NIGHT_EDGE, TWILIGHT_EDGE, t),
     baseOpacity: lerp(0.34, 0.46, t),
+  };
+}
+
+/** 달이 지평선 위에 있을 때 사용하는 은은한 은청색 가장자리 팔레트. */
+function computeMoonEdgePalette(moonAltDeg: number): {
+  coreColor: string;
+  midColor: string;
+  edgeColor: string;
+  baseOpacity: number;
+} {
+  const t = smoothstep(-0.833, 12, moonAltDeg);
+  return {
+    coreColor: '#F1F5F9',
+    midColor: '#BAE6FD',
+    edgeColor: '#60A5FA',
+    baseOpacity: lerp(0.38, 0.52, t),
   };
 }
 
@@ -327,16 +350,34 @@ export function computeOffscreenSunEdgeData(args: {
   bottomInset: number;
   sunAltDeg: number;
   sunAzDeg: number;
+  moonAltDeg?: number;
+  moonAzDeg?: number;
+  sunVisible?: boolean;
+  moonVisible?: boolean;
   visible: boolean;
-}): OffscreenSunEdgeRenderData | null {
-  const { camera, vw, vh, bottomInset, sunAltDeg, sunAzDeg, visible } = args;
+  prevKeySig?: string;
+}): OffscreenSunEdgeRenderData | 'UNCHANGED' | null {
+  const { camera, vw, vh, bottomInset, sunAltDeg, sunAzDeg, moonAltDeg, moonAzDeg, sunVisible = true, moonVisible = true, visible } = args;
   if (!visible || vw < 80 || vh < 80) return null;
 
+  // 태양·달 모두 지평선 아래에 있으면(밤 등) 테두리 글로우를 표시하지 않음
+  const sunAbove = sunVisible && sunAltDeg >= HORIZON_EDGE_MIN_ALT_DEG;
+  const moonAbove =
+    moonVisible &&
+    moonAltDeg !== undefined &&
+    moonAzDeg !== undefined &&
+    Number.isFinite(moonAltDeg) &&
+    Number.isFinite(moonAzDeg) &&
+    moonAltDeg >= HORIZON_EDGE_MIN_ALT_DEG;
+  if (!sunAbove && !moonAbove) return null;
+
+  const targetAltDeg = sunAbove ? sunAltDeg : moonAltDeg!;
+  const targetAzDeg = sunAbove ? sunAzDeg : moonAzDeg!;
   const visH = Math.max(120, Math.min(vh, vh - Math.max(0, bottomInset)));
 
-  // 1. 월드 공간의 태양 방향 단위 벡터 (겉보기 고도 기준)
-  const appAltRad = (getApparentAltitude(sunAltDeg) * Math.PI) / 180;
-  const azRad = (sunAzDeg * Math.PI) / 180;
+  // 1. 월드 공간의 대상 천체(태양 또는 달) 방향 단위 벡터 (겉보기 고도 기준)
+  const appAltRad = (getApparentAltitude(targetAltDeg) * Math.PI) / 180;
+  const azRad = (targetAzDeg * Math.PI) / 180;
   tempSunWorld.set(
     Math.cos(appAltRad) * Math.sin(azRad),
     Math.sin(appAltRad),
@@ -410,18 +451,23 @@ export function computeOffscreenSunEdgeData(args: {
   const s0 = arcLengthForBoxHit(metrics, hitX, hitY);
   const centerPt = sampleRoundedRectAtArc(metrics, s0);
 
-  // 6. 태양 고도에 맞춘 색상 및 은은한 불투명도 계산
-  const palette = computeSunEdgePalette(sunAltDeg);
+  // 6. 대상 천체 고도에 맞춘 색상 및 은은한 불투명도 계산
+  const palette = sunAbove ? computeSunEdgePalette(sunAltDeg) : computeMoonEdgePalette(moonAltDeg!);
   const peakOpacity = Number((palette.baseOpacity * edgeFade).toFixed(3));
   if (peakOpacity <= 0.015) return null;
 
-  // 7. 가장자리를 따라 살짝 굵기와 색이 살아나는 3중 테이퍼드 리본 Path 생성
-  const halfLen = Math.min(56, Math.max(38, Math.min(vw, visH) * 0.145));
-  const haloPath = buildTaperedEdgeRibbonPath(metrics, s0, halfLen, 3.6, 0.5, 16);
-  const mainPath = buildTaperedEdgeRibbonPath(metrics, s0, halfLen * 0.85, 2.2, 0.5, 16);
-  const corePath = buildTaperedEdgeRibbonPath(metrics, s0, halfLen * 0.42, 2.7, 0.5, 10);
+  const qS0 = Math.round(s0 / 4) * 4;
+  const qOp = Math.round(peakOpacity * 25);
+  const keySig = `${qS0}|${Math.round(visH)}|${qOp}|${palette.coreColor}|${palette.midColor}`;
+  if (args.prevKeySig && keySig === args.prevKeySig) {
+    return 'UNCHANGED';
+  }
 
-  const keySig = `${Math.round(s0)}|${Math.round(visH)}|${Math.round(peakOpacity * 100)}|${palette.coreColor}|${palette.midColor}`;
+  // 7. 가장자리를 따라 살짝 굵기와 색이 살아나는 3중 테이퍼드 리본 Path 생성 (변경 시에만 조립)
+  const halfLen = Math.min(56, Math.max(38, Math.min(vw, visH) * 0.145));
+  const haloPath = buildTaperedEdgeRibbonPath(metrics, qS0, halfLen, 3.6, 0.5, 10);
+  const mainPath = buildTaperedEdgeRibbonPath(metrics, qS0, halfLen * 0.85, 2.2, 0.5, 10);
+  const corePath = buildTaperedEdgeRibbonPath(metrics, qS0, halfLen * 0.42, 2.7, 0.5, 6);
 
   return {
     keySig,
@@ -440,17 +486,25 @@ export function computeOffscreenSunEdgeData(args: {
   };
 }
 
+const EDGE_UPDATE_THROTTLE_MS = 50;
+
 export const OffscreenSunEdgeIndicator = forwardRef<OffscreenSunEdgeIndicatorHandle, object>(
   (_props, ref) => {
     const [data, setData] = useState<OffscreenSunEdgeRenderData | null>(null);
     const lastSigRef = useRef<string>('');
+    const lastUpdateMsRef = useRef<number>(0);
 
     useImperativeHandle(ref, () => ({
       updateFromCamera: (args) => {
-        const next = computeOffscreenSunEdgeData(args);
+        const now = Date.now();
+        const hadEdge = lastSigRef.current !== '';
+        if (hadEdge && now - lastUpdateMsRef.current < EDGE_UPDATE_THROTTLE_MS) return;
+        const next = computeOffscreenSunEdgeData({ ...args, prevKeySig: lastSigRef.current });
+        if (next === 'UNCHANGED') return;
         const nextSig = next?.keySig ?? '';
         if (nextSig === lastSigRef.current) return;
         lastSigRef.current = nextSig;
+        lastUpdateMsRef.current = now;
         setData(next);
       },
     }), []);

@@ -54,6 +54,10 @@ export interface NativeBakeNative {
   canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildFarLights?(ints: number[], scalars: number[], bldgBytes: Uint8Array, lampBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
+  bakeGlobalCloudGrid?(ints: number[], scalars: number[], samples: number[]): unknown;
+  bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
+  buildRegionalTerrainMesh?(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): unknown;
+  buildRegionalTerrainMeshAsync?(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): Promise<unknown>;
 }
 
 const ExpoNative = loadExpoNative();
@@ -1496,4 +1500,93 @@ export async function nativeBuildCityLightPointsAsync(args: {
   } catch {
     return null;
   }
+}
+
+/** 전지구 성긴 기상 격자 → 정방도법 RGBA8(dstW*dstH*4, 동기 JSI). samples=[lat,lon,low,mid,high,total,...]. */
+export function nativeBakeGlobalCloudGridSync(
+  dstW: number, dstH: number, samples: readonly number[], sigmaDeg = 22.0, gamma = 0.35,
+): Uint8Array | null {
+  const b = getBackend();
+  if (typeof b?.bakeGlobalCloudGrid !== 'function' || dstW <= 0 || dstH <= 0) return null;
+  const n = Math.floor(samples.length / 6);
+  try {
+    const raw = toBytes(b.bakeGlobalCloudGrid([dstW, dstH, n], [sigmaDeg, gamma], Array.from(samples)), dstW * dstH * 4);
+    if (!raw) return null;
+    const out = new Uint8Array(raw.length); out.set(raw); return out;
+  } catch { return null; }
+}
+
+/** 전지구 성긴 기상 격자 → 정방도법 RGBA8(dstW*dstH*4, 비동기 C++ 워커). 미지원 시 동기 폴백. */
+export async function nativeBakeGlobalCloudGridAsync(
+  dstW: number, dstH: number, samples: readonly number[], sigmaDeg = 22.0, gamma = 0.35,
+): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.bakeGlobalCloudGridAsync !== 'function') {
+    return nativeBakeGlobalCloudGridSync(dstW, dstH, samples, sigmaDeg, gamma);
+  }
+  const n = Math.floor(samples.length / 6);
+  try {
+    const raw = toBytes(await b.bakeGlobalCloudGridAsync([dstW, dstH, n], [sigmaDeg, gamma], Array.from(samples)), dstW * dstH * 4);
+    if (!raw) return null;
+    const out = new Uint8Array(raw.length); out.set(raw); return out;
+  } catch { return null; }
+}
+
+export interface NativeRegionalTerrainOut {
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+  elevs: Float32Array;
+}
+
+function unpackRegionalTerrainOut(rawRes: unknown, vertCount: number): NativeRegionalTerrainOut | null {
+  const raw = toFloat32(rawRes, vertCount * 9);
+  if (!raw) return null;
+  const v3 = vertCount * 3;
+  return {
+    positions: raw.subarray(0, v3),
+    normals: raw.subarray(v3, v3 * 2),
+    uvs: raw.subarray(v3 * 2, v3 * 2 + vertCount * 2),
+    elevs: raw.subarray(v3 * 2 + vertCount * 2, v3 * 2 + vertCount * 3),
+  };
+}
+
+/** 광역 3D 과장 지형 메시(동기 JSI). 미지원/실패 시 null. */
+export function nativeBuildRegionalTerrainMeshSync(args: {
+  gridW: number; gridH: number; spanKm: number; vertExag: number; curvatureStrength?: number;
+  demW: number; demH: number; demRgba: Uint8Array | null;
+}): NativeRegionalTerrainOut | null {
+  const b = getBackend();
+  if (typeof b?.buildRegionalTerrainMesh !== 'function' || args.gridW < 2 || args.gridH < 2) return null;
+  try {
+    const hasDem = !!args.demRgba && args.demW > 0 && args.demH > 0;
+    return unpackRegionalTerrainOut(
+      b.buildRegionalTerrainMesh(
+        [args.gridW, args.gridH, hasDem ? args.demW : 0, hasDem ? args.demH : 0],
+        [args.spanKm, args.vertExag, args.curvatureStrength ?? 1.0],
+        hasDem ? args.demRgba! : EMPTY_U8,
+      ),
+      args.gridW * args.gridH,
+    );
+  } catch { return null; }
+}
+
+/** 광역 3D 과장 지형 메시(비동기 C++ 워커). 미지원 시 동기 폴백. */
+export async function nativeBuildRegionalTerrainMeshAsync(args: {
+  gridW: number; gridH: number; spanKm: number; vertExag: number; curvatureStrength?: number;
+  demW: number; demH: number; demRgba: Uint8Array | null;
+}): Promise<NativeRegionalTerrainOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildRegionalTerrainMeshAsync !== 'function') return nativeBuildRegionalTerrainMeshSync(args);
+  try {
+    const hasDem = !!args.demRgba && args.demW > 0 && args.demH > 0;
+    return unpackRegionalTerrainOut(
+      await b.buildRegionalTerrainMeshAsync(
+        [args.gridW, args.gridH, hasDem ? args.demW : 0, hasDem ? args.demH : 0],
+        [args.spanKm, args.vertExag, args.curvatureStrength ?? 1.0],
+        hasDem ? args.demRgba! : EMPTY_U8,
+      ),
+      args.gridW * args.gridH,
+    );
+  } catch { return null; }
 }

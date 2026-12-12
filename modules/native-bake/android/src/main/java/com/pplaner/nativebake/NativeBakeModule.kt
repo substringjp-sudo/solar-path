@@ -52,6 +52,8 @@ class NativeBakeModule : Module() {
   private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildFarLights(ints: IntArray, scalars: DoubleArray, bldgBytes: ByteArray, lampBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildCityLightPoints(ints: IntArray, scalars: DoubleArray, mapBytes: ByteArray, occBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeBakeGlobalCloudGrid(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
+  private external fun nativeBuildRegionalTerrainMesh(ints: IntArray, scalars: DoubleArray, demRgbaBytes: ByteArray): ByteArray?
 
   /**
    * 세대 번호 기반 latest-wins 실행기:
@@ -256,6 +258,18 @@ class NativeBakeModule : Module() {
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->
         nativeBuildCityLightPoints(ints.toIntArray(), scalars.toDoubleArray(), mapBytes, occBytes, activeGen)
       }
+    }
+    Function("bakeGlobalCloudGrid") { ints: List<Int>, scalars: List<Double>, samples: List<Double> ->
+      nativeBakeGlobalCloudGrid(ints.toIntArray(), scalars.toDoubleArray(), samples.toDoubleArray())
+    }
+    AsyncFunction("bakeGlobalCloudGridAsync") { ints: List<Int>, scalars: List<Double>, samples: List<Double> ->
+      nativeBakeGlobalCloudGrid(ints.toIntArray(), scalars.toDoubleArray(), samples.toDoubleArray())
+    }
+    Function("buildRegionalTerrainMesh") { ints: List<Int>, scalars: List<Double>, demRgbaBytes: ByteArray ->
+      nativeBuildRegionalTerrainMesh(ints.toIntArray(), scalars.toDoubleArray(), demRgbaBytes)
+    }
+    AsyncFunction("buildRegionalTerrainMeshAsync") { ints: List<Int>, scalars: List<Double>, demRgbaBytes: ByteArray ->
+      nativeBuildRegionalTerrainMesh(ints.toIntArray(), scalars.toDoubleArray(), demRgbaBytes)
     }
   }
 }

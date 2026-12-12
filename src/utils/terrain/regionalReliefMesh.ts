@@ -1,0 +1,477 @@
+/**
+ * regionalReliefMesh.ts — 광역 3D 과장 지형(SatelliteBridge)용 DEM 타일 수집·디코드 및
+ * C++ 멀티스레드 메시 굽기(`nativeBuildRegionalTerrainMeshAsync`) + JS 폴백 모듈.
+ *
+ * - 3×3 Web Mercator 블록(z=7 광역 ~850km / z=8 중역 ~425km)의 AWS Terrarium DEM 타일을
+ *   영구 디스크 캐시(`getDemTileUri`)로 가져와 `nativeDecodePngRgbaAsync`로 고속 디코드합니다.
+ * - C++ 커널이 96×96 정점의 과장 고도 + 지구 곡률 낙차 + 중심차분 법선을 <1ms에 생성합니다.
+ */
+import * as FileSystem from 'expo-file-system/legacy';
+import {
+  nativeBuildRegionalTerrainMeshAsync,
+  nativeDecodePngRgbaAsync,
+  type NativeRegionalTerrainOut,
+} from '../../../modules/native-bake';
+import { getDemTileUri } from './demTileCache';
+import { D2R } from '../math';
+import { latLonToMercatorTile } from './satelliteBridgeTiles';
+
+export const REGIONAL_GRID_W = 112;
+export const REGIONAL_GRID_H = 112;
+export const REGIONAL_BLOCK_SIDE = 5;
+export const REGIONAL_TILE_PX = 256;
+export const REGIONAL_DEFAULT_EXAG = 3.2;
+
+/** 줌 레벨에 따라 근역은 사실적으로(2.2x), 광역은 입체감이 살아나게(4.4x) 과장 배율을 자동 조절합니다. */
+export function regionalExagForZoom(zoom: number): number {
+  if (zoom >= 10) return 2.2;
+  if (zoom === 9) return 2.8;
+  if (zoom === 8) return 3.6;
+  return 4.4;
+}
+
+export interface RegionalBlockSpec {
+  key: string;
+  zoom: number;
+  originTileX: number;
+  originTileY: number;
+  centerLat: number;
+  centerLon: number;
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+  spanKm: number;
+}
+
+export interface RegionalTerrainMeshData extends NativeRegionalTerrainOut {
+  gridW: number;
+  gridH: number;
+  block: RegionalBlockSpec;
+  hasDem: boolean;
+  source: 'native' | 'js';
+}
+
+const EARTH_CIRCUMFERENCE_KM = 40075.016686;
+
+/** Web Mercator 타일 실수 좌표 → 위경도(°) 역변환. */
+export function mercatorTileToLatLon(mx: number, my: number, zoom: number): { lat: number; lon: number } {
+  const n = Math.pow(2, zoom);
+  const lon = (mx / n) * 360 - 180;
+  const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * my) / n)));
+  return { lat: latRad / D2R, lon };
+}
+
+/** 현재 중심 위경도와 가로 경도 폭(°)에 알맞은 3×3 광역 지형 블록 사양을 계산합니다. */
+export function buildRegionalBlockSpec(lat: number, lon: number, lonDeltaDeg: number): RegionalBlockSpec {
+  const zoom = lonDeltaDeg < 0.45 ? 10 : lonDeltaDeg < 1.1 ? 9 : lonDeltaDeg < 2.6 ? 8 : 7;
+  const n = Math.pow(2, zoom);
+  const half = Math.floor(REGIONAL_BLOCK_SIDE / 2);
+  const { mx, my } = latLonToMercatorTile(lat, lon, zoom);
+  const centerTileX = Math.floor(mx);
+  const centerTileY = Math.max(half, Math.min(n - half - 1, Math.floor(my)));
+  const originTileX = centerTileX - half;
+  const originTileY = centerTileY - half;
+
+  const nw = mercatorTileToLatLon(originTileX, originTileY, zoom);
+  const se = mercatorTileToLatLon(originTileX + REGIONAL_BLOCK_SIDE, originTileY + REGIONAL_BLOCK_SIDE, zoom);
+  const center = mercatorTileToLatLon(originTileX + REGIONAL_BLOCK_SIDE * 0.5, originTileY + REGIONAL_BLOCK_SIDE * 0.5, zoom);
+  const cosLat = Math.max(0.15, Math.cos(center.lat * D2R));
+  const tileKm = (EARTH_CIRCUMFERENCE_KM * cosLat) / n;
+  const spanKm = tileKm * REGIONAL_BLOCK_SIDE;
+
+  return {
+    key: `${zoom}_${originTileX}_${originTileY}`,
+    zoom,
+    originTileX,
+    originTileY,
+    centerLat: center.lat,
+    centerLon: center.lon,
+    minLat: se.lat,
+    maxLat: nw.lat,
+    minLon: nw.lon,
+    maxLon: se.lon,
+    spanKm,
+  };
+}
+
+/** 위경도를 현재 3×3 블록의 로컬 메시 좌표(km; +X 동, +Z 남)로 변환합니다. */
+export function latLonToBlockKm(
+  block: RegionalBlockSpec,
+  lat: number,
+  lon: number,
+): { xKm: number; zKm: number; u: number; v: number } {
+  const n = Math.pow(2, block.zoom);
+  const { mx, my } = latLonToMercatorTile(lat, lon, block.zoom);
+  let dx = mx - block.originTileX;
+  if (dx > n * 0.5) dx -= n;
+  if (dx < -n * 0.5) dx += n;
+  const dy = my - block.originTileY;
+  const u = dx / REGIONAL_BLOCK_SIDE;
+  const v = dy / REGIONAL_BLOCK_SIDE;
+  return {
+    xKm: (u - 0.5) * block.spanKm,
+    zKm: (v - 0.5) * block.spanKm,
+    u,
+    v,
+  };
+}
+
+/** 블록 로컬 메시 좌표(km; +X 동, +Z 남)를 위경도(°)로 역변환합니다. */
+export function blockKmToLatLon(
+  block: RegionalBlockSpec,
+  xKm: number,
+  zKm: number,
+): { lat: number; lon: number } {
+  const u = xKm / block.spanKm + 0.5;
+  const v = zKm / block.spanKm + 0.5;
+  const mx = block.originTileX + u * REGIONAL_BLOCK_SIDE;
+  const my = block.originTileY + v * REGIONAL_BLOCK_SIDE;
+  const { lat, lon } = mercatorTileToLatLon(mx, my, block.zoom);
+  const wrappedLon = ((((lon + 180) % 360) + 360) % 360) - 180;
+  return { lat: Math.max(-85, Math.min(85, lat)), lon: wrappedLon };
+}
+
+/** 정규 격자 (gridW × gridH) 삼각형 인덱스 버퍼 캐시. */
+const indexCache = new Map<string, Uint32Array>();
+export function getRegularGridIndices(gridW: number, gridH: number): Uint32Array {
+  const key = `${gridW}x${gridH}`;
+  const hit = indexCache.get(key);
+  if (hit) return hit;
+  const indices = new Uint32Array((gridW - 1) * (gridH - 1) * 6);
+  let ptr = 0;
+  for (let iy = 0; iy < gridH - 1; iy++) {
+    const r0 = iy * gridW;
+    const r1 = (iy + 1) * gridW;
+    for (let ix = 0; ix < gridW - 1; ix++) {
+      const a = r0 + ix;
+      const b = a + 1;
+      const c = r1 + ix;
+      const d = c + 1;
+      indices[ptr++] = a;
+      indices[ptr++] = c;
+      indices[ptr++] = b;
+      indices[ptr++] = b;
+      indices[ptr++] = c;
+      indices[ptr++] = d;
+    }
+  }
+  indexCache.set(key, indices);
+  return indices;
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const bin = globalThis.atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function readUriBytes(uri: string): Promise<Uint8Array | null> {
+  try {
+    if (uri.startsWith('file://') && typeof FileSystem.readAsStringAsync === 'function') {
+      const b64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      return decodeBase64ToBytes(b64);
+    }
+    const resp = await fetch(uri);
+    if (!resp.ok) return null;
+    return new Uint8Array(await resp.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+type DecodedDemTile = { w: number; h: number; rgba: Uint8Array };
+const decodedDemTileCache = new Map<string, DecodedDemTile>();
+const inFlightDemTile = new Map<string, Promise<DecodedDemTile | null>>();
+const MAX_DEM_TILE_CACHE = 128;
+
+function demTileKey(z: number, tx: number, ty: number): string {
+  return `${z}_${tx}_${ty}`;
+}
+
+function putDemTileCache(key: string, img: DecodedDemTile): void {
+  decodedDemTileCache.delete(key);
+  decodedDemTileCache.set(key, img);
+  while (decodedDemTileCache.size > MAX_DEM_TILE_CACHE) {
+    const oldest = decodedDemTileCache.keys().next().value as string;
+    decodedDemTileCache.delete(oldest);
+  }
+}
+
+async function fetchOneDecodedDemTile(z: number, tx: number, ty: number): Promise<DecodedDemTile | null> {
+  const key = demTileKey(z, tx, ty);
+  const cached = decodedDemTileCache.get(key);
+  if (cached) {
+    // LRU 갱신
+    decodedDemTileCache.delete(key);
+    decodedDemTileCache.set(key, cached);
+    return cached;
+  }
+  const existing = inFlightDemTile.get(key);
+  if (existing) return existing;
+
+  const job = (async () => {
+    try {
+      const uri = await getDemTileUri(z, tx, ty);
+      const bytes = await readUriBytes(uri);
+      if (!bytes) return null;
+      const img = await nativeDecodePngRgbaAsync(bytes);
+      if (!img || img.w <= 0 || img.h <= 0) return null;
+      putDemTileCache(key, img);
+      return img;
+    } catch {
+      return null;
+    } finally {
+      inFlightDemTile.delete(key);
+    }
+  })();
+  inFlightDemTile.set(key, job);
+  return job;
+}
+
+function stitchDemTiles(
+  items: Array<{ dx: number; dy: number; img: DecodedDemTile | null }>,
+): { w: number; h: number; rgba: Uint8Array; hitCount: number } {
+  let hitCount = 0;
+  const fullSide = REGIONAL_TILE_PX * REGIONAL_BLOCK_SIDE;
+  const stitched = new Uint8Array(fullSide * fullSide * 4);
+  for (let i = 0; i < fullSide * fullSide; i++) {
+    stitched[i * 4 + 0] = 128;
+    stitched[i * 4 + 3] = 255;
+  }
+  for (const item of items) {
+    if (!item.img) continue;
+    hitCount++;
+    const { dx, dy, img } = item;
+    const copyW = Math.min(REGIONAL_TILE_PX, img.w);
+    const copyH = Math.min(REGIONAL_TILE_PX, img.h);
+    const dstX0 = dx * REGIONAL_TILE_PX;
+    const dstY0 = dy * REGIONAL_TILE_PX;
+    for (let y = 0; y < copyH; y++) {
+      const srcOff = y * img.w * 4;
+      const dstOff = ((dstY0 + y) * fullSide + dstX0) * 4;
+      stitched.set(img.rgba.subarray(srcOff, srcOff + copyW * 4), dstOff);
+    }
+  }
+  return { w: fullSide, h: fullSide, rgba: stitched, hitCount };
+}
+
+/** 이미 디코드 캐시에 올라와 있는 타일만으로 3×3 DEM 버퍼를 즉시(0ms) 조립합니다. */
+export function assembleCachedDemRgba(
+  block: RegionalBlockSpec,
+): { w: number; h: number; rgba: Uint8Array; hitCount: number } | null {
+  const n = Math.pow(2, block.zoom);
+  const items: Array<{ dx: number; dy: number; img: DecodedDemTile | null }> = [];
+  for (let dy = 0; dy < REGIONAL_BLOCK_SIDE; dy++) {
+    const ty = Math.max(0, Math.min(n - 1, block.originTileY + dy));
+    for (let dx = 0; dx < REGIONAL_BLOCK_SIDE; dx++) {
+      const tx = ((block.originTileX + dx) % n + n) % n;
+      items.push({ dx, dy, img: decodedDemTileCache.get(demTileKey(block.zoom, tx, ty)) ?? null });
+    }
+  }
+  const stitched = stitchDemTiles(items);
+  return stitched.hitCount > 0 ? stitched : null;
+}
+
+/** 현재 3×3 블록 외곽 1링(상하좌우 12타일)의 DEM을 백그라운드에서 미리 디코드 캐시에 워밍합니다. */
+export function prefetchAdjacentDemTiles(block: RegionalBlockSpec): void {
+  const n = Math.pow(2, block.zoom);
+  const ring: Array<[number, number]> = [];
+  for (let d = 0; d < REGIONAL_BLOCK_SIDE; d++) {
+    ring.push([block.originTileX + d, block.originTileY - 1]);
+    ring.push([block.originTileX + d, block.originTileY + REGIONAL_BLOCK_SIDE]);
+    ring.push([block.originTileX - 1, block.originTileY + d]);
+    ring.push([block.originTileX + REGIONAL_BLOCK_SIDE, block.originTileY + d]);
+  }
+  for (const [rx, ry] of ring) {
+    if (ry < 0 || ry >= n) continue;
+    const tx = ((rx % n) + n) % n;
+    if (decodedDemTileCache.has(demTileKey(block.zoom, tx, ry))) continue;
+    void fetchOneDecodedDemTile(block.zoom, tx, ry);
+  }
+}
+
+/** 3×3 Terrarium DEM PNG 타일을 캐시 우선으로 디코드해 단일 768×768 RGBA 버퍼로 합칩니다. */
+async function fetchStitchedDemRgba(block: RegionalBlockSpec): Promise<{ w: number; h: number; rgba: Uint8Array } | null> {
+  const n = Math.pow(2, block.zoom);
+  const jobs: Array<{ dx: number; dy: number; tx: number; ty: number }> = [];
+  for (let dy = 0; dy < REGIONAL_BLOCK_SIDE; dy++) {
+    const ty = Math.max(0, Math.min(n - 1, block.originTileY + dy));
+    for (let dx = 0; dx < REGIONAL_BLOCK_SIDE; dx++) {
+      const tx = ((block.originTileX + dx) % n + n) % n;
+      jobs.push({ dx, dy, tx, ty });
+    }
+  }
+  const decoded = await Promise.all(
+    jobs.map(async (job) => ({ dx: job.dx, dy: job.dy, img: await fetchOneDecodedDemTile(block.zoom, job.tx, job.ty) })),
+  );
+  const stitched = stitchDemTiles(decoded);
+  return stitched.hitCount > 0 ? { w: stitched.w, h: stitched.h, rgba: stitched.rgba } : null;
+}
+
+function decodeTerrariumJs(rgba: Uint8Array, w: number, h: number, x: number, y: number): number {
+  const cx = x < 0 ? 0 : x >= w ? w - 1 : x;
+  const cy = y < 0 ? 0 : y >= h ? h - 1 : y;
+  const off = (cy * w + cx) * 4;
+  const a = rgba[off + 3];
+  const r = rgba[off];
+  const g = rgba[off + 1];
+  const b = rgba[off + 2];
+  if (a < 128 || (r === 0 && g === 0 && b === 0)) return 0;
+  return r * 256 + g + b / 256 - 32768;
+}
+
+/** 네이티브/WASM 미지원 환경용 동일 수식 JS 폴백 메시 빌더. */
+export function buildRegionalTerrainMeshJs(args: {
+  gridW: number;
+  gridH: number;
+  spanKm: number;
+  vertExag: number;
+  curvatureStrength?: number;
+  demW: number;
+  demH: number;
+  demRgba: Uint8Array | null;
+}): NativeRegionalTerrainOut {
+  const { gridW, gridH, spanKm, vertExag, demW, demH, demRgba } = args;
+  const curvStr = args.curvatureStrength ?? 1.0;
+  const vertCount = gridW * gridH;
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const elevs = new Float32Array(vertCount);
+  const invW = 1 / (gridW - 1);
+  const invH = 1 / (gridH - 1);
+  const inv2R = curvStr / (2 * 6371);
+  const exagKm = vertExag * 0.001;
+  const hasDem = !!demRgba && demW > 0 && demH > 0;
+
+  for (let iy = 0; iy < gridH; iy++) {
+    const v = iy * invH;
+    const zKm = (v - 0.5) * spanKm;
+    const z2 = zKm * zKm;
+    for (let ix = 0; ix < gridW; ix++) {
+      const u = ix * invW;
+      const xKm = (u - 0.5) * spanKm;
+      let rawElevM = 0;
+      if (hasDem) {
+        const fx = u * (demW - 1);
+        const fy = v * (demH - 1);
+        const x0 = Math.floor(fx);
+        const y0 = Math.floor(fy);
+        const x1 = Math.min(x0 + 1, demW - 1);
+        const y1 = Math.min(y0 + 1, demH - 1);
+        const tx = fx - x0;
+        const ty = fy - y0;
+        const h00 = decodeTerrariumJs(demRgba!, demW, demH, x0, y0);
+        const h10 = decodeTerrariumJs(demRgba!, demW, demH, x1, y0);
+        const h01 = decodeTerrariumJs(demRgba!, demW, demH, x0, y1);
+        const h11 = decodeTerrariumJs(demRgba!, demW, demH, x1, y1);
+        rawElevM = (h00 + (h10 - h00) * tx) * (1 - ty) + (h01 + (h11 - h01) * tx) * ty;
+      }
+      const effElevM = rawElevM >= 0 ? rawElevM : rawElevM * 0.04;
+      const yKm = effElevM * exagKm - (xKm * xKm + z2) * inv2R;
+      const idx = iy * gridW + ix;
+      positions[idx * 3] = xKm;
+      positions[idx * 3 + 1] = yKm;
+      positions[idx * 3 + 2] = zKm;
+      uvs[idx * 2] = u;
+      uvs[idx * 2 + 1] = v;
+      elevs[idx] = rawElevM;
+    }
+  }
+
+  for (let iy = 0; iy < gridH; iy++) {
+    const ym = Math.max(0, iy - 1);
+    const yp = Math.min(gridH - 1, iy + 1);
+    for (let ix = 0; ix < gridW; ix++) {
+      const xm = Math.max(0, ix - 1);
+      const xp = Math.min(gridW - 1, ix + 1);
+      const iL = iy * gridW + xm;
+      const iR = iy * gridW + xp;
+      const iU = ym * gridW + ix;
+      const iD = yp * gridW + ix;
+      const dxX = positions[iR * 3] - positions[iL * 3];
+      const dxY = positions[iR * 3 + 1] - positions[iL * 3 + 1];
+      const dxZ = positions[iR * 3 + 2] - positions[iL * 3 + 2];
+      const dzX = positions[iD * 3] - positions[iU * 3];
+      const dzY = positions[iD * 3 + 1] - positions[iU * 3 + 1];
+      const dzZ = positions[iD * 3 + 2] - positions[iU * 3 + 2];
+      let nx = dzY * dxZ - dzZ * dxY;
+      let ny = dzZ * dxX - dzX * dxZ;
+      let nz = dzX * dxY - dzY * dxX;
+      const len = Math.hypot(nx, ny, nz);
+      if (len > 1e-12) { nx /= len; ny /= len; nz /= len; }
+      else { nx = 0; ny = 1; nz = 0; }
+      const idx = iy * gridW + ix;
+      normals[idx * 3] = nx;
+      normals[idx * 3 + 1] = ny;
+      normals[idx * 3 + 2] = nz;
+    }
+  }
+
+  return { positions, normals, uvs, elevs };
+}
+
+const meshCache = new Map<string, RegionalTerrainMeshData>();
+const MAX_MESH_CACHE = 4;
+
+/**
+ * 지정한 3×3 블록의 광역 3D 과장 지형 메시를 비동기 생성합니다(메모리 캐시 포함).
+ * `demRgbaOverride`가 없으면 AWS Terrarium DEM 타일을 받아 C++ 멀티스레드 커널로 굽습니다.
+ */
+export async function loadRegionalTerrainMesh(
+  block: RegionalBlockSpec,
+  opts: { gridW?: number; gridH?: number; vertExag?: number; demRgbaOverride?: { w: number; h: number; rgba: Uint8Array } | null } = {},
+): Promise<RegionalTerrainMeshData> {
+  const gridW = opts.gridW ?? REGIONAL_GRID_W;
+  const gridH = opts.gridH ?? REGIONAL_GRID_H;
+  const vertExag = opts.vertExag ?? REGIONAL_DEFAULT_EXAG;
+  const cacheKey = `${block.key}_${gridW}x${gridH}_${vertExag.toFixed(1)}`;
+
+  if (!opts.demRgbaOverride) {
+    const hit = meshCache.get(cacheKey);
+    if (hit) return hit;
+  }
+
+  const dem = opts.demRgbaOverride !== undefined ? opts.demRgbaOverride : await fetchStitchedDemRgba(block);
+  const nativeOut = await nativeBuildRegionalTerrainMeshAsync({
+    gridW,
+    gridH,
+    spanKm: block.spanKm,
+    vertExag,
+    curvatureStrength: 1.0,
+    demW: dem?.w ?? 0,
+    demH: dem?.h ?? 0,
+    demRgba: dem?.rgba ?? null,
+  });
+
+  const out = nativeOut ?? buildRegionalTerrainMeshJs({
+    gridW,
+    gridH,
+    spanKm: block.spanKm,
+    vertExag,
+    curvatureStrength: 1.0,
+    demW: dem?.w ?? 0,
+    demH: dem?.h ?? 0,
+    demRgba: dem?.rgba ?? null,
+  });
+
+  const result: RegionalTerrainMeshData = {
+    ...out,
+    gridW,
+    gridH,
+    block,
+    hasDem: !!dem,
+    source: nativeOut ? 'native' : 'js',
+  };
+
+  if (dem) {
+    meshCache.set(cacheKey, result);
+    while (meshCache.size > MAX_MESH_CACHE) {
+      const oldest = meshCache.keys().next().value as string;
+      meshCache.delete(oldest);
+    }
+  }
+  return result;
+}

@@ -1,0 +1,327 @@
+/**
+ * OptionToggleTile.tsx
+ *
+ * 공용 온오프(ON/OFF) 옵션 버튼 컴포넌트.
+ * - OFF: 회색 반투명 바탕 + 이름 옆에 작은 아이콘 표시
+ * - ON: 지정한 강조색(기본 accent)으로 배경이 채워지며, 아이콘이 오른쪽 배경 워터마크로
+ *       스프링 애니메이션과 함께 확대·회전 배치되고 글자가 대비색으로 전환됨
+ * - 선택적으로 하단 확장 영역(children)과 정보 버튼(onInfo), 부제목(subtitle)을 지원합니다.
+ */
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Info, type LucideIcon } from '../ui/icons';
+import { radius, tint } from '../../theme/tokens';
+import { RING } from '../../theme/glassTokens';
+import { PressScale } from '../ui';
+import { makeStyles, useThemeColors } from '../../theme/useTheme';
+
+export interface ToneInk {
+  text: string;
+  subText: string;
+  watermark: string;
+  divider: string;
+  innerBg: string;
+  btnBg: string;
+  btnText: string;
+  sliderFill: string;
+  sliderKnob: string;
+}
+
+/** 배경색(hex)의 밝기에 맞춰 글자·워터마크·내부 컨트롤 대비색을 결정합니다. */
+export function toneContrast(hex: string): ToneInk {
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (lum > 0.42) {
+    return {
+      text: '#0B1220',
+      subText: 'rgba(11, 18, 32, 0.72)',
+      watermark: lum > 0.72 ? 'rgba(11, 18, 32, 0.14)' : 'rgba(255, 255, 255, 0.34)',
+      divider: 'rgba(11, 18, 32, 0.14)',
+      innerBg: 'rgba(11, 18, 32, 0.10)',
+      btnBg: '#0B1220',
+      btnText: '#F8FAFC',
+      sliderFill: '#0B1220',
+      sliderKnob: '#0B1220',
+    };
+  }
+  return {
+    text: '#F8FAFC',
+    subText: 'rgba(248, 250, 252, 0.78)',
+    watermark: 'rgba(255, 255, 255, 0.26)',
+    divider: 'rgba(255, 255, 255, 0.20)',
+    innerBg: 'rgba(0, 0, 0, 0.18)',
+    btnBg: '#F8FAFC',
+    btnText: '#0B1220',
+    sliderFill: '#F8FAFC',
+    sliderKnob: '#F8FAFC',
+  };
+}
+
+export interface OptionToggleTileProps {
+  /** 옵션 이름 */
+  label: string;
+  /** 옵션 아이콘 (OFF 시 이름 옆, ON 시 배경 워터마크로 자동 전환) */
+  Icon: LucideIcon;
+  /** 켜짐/꺼짐 상태 */
+  active: boolean;
+  /** 토글 콜백 */
+  onPress: () => void;
+  /** ON 상태 배경색 (hex). 생략 시 테마 기본 강조색(accent)을 사용합니다. */
+  tone?: string;
+  /** 이름 아래 보조 설명 (선택) */
+  subtitle?: string;
+  /** 2열 그리드 안에서 한 줄 전체 너비를 차지할지 여부 */
+  fullWidth?: boolean;
+  /** 우측 정보(i) 버튼 콜백 (선택) */
+  onInfo?: () => void;
+  /** ON 상태에서 타일 안쪽으로 부드럽게 펼쳐지는 추가 컨트롤 (선택) */
+  children?: React.ReactNode;
+  testID?: string;
+  style?: StyleProp<ViewStyle>;
+}
+
+export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
+  label,
+  Icon,
+  active,
+  onPress,
+  tone,
+  subtitle,
+  fullWidth = false,
+  onInfo,
+  children,
+  testID,
+  style,
+}) => {
+  const DARK = useThemeColors();
+  const styles = useStyles();
+  const activeTone = tone ?? DARK.accent;
+  const toneInk = toneContrast(activeTone);
+
+  const sel = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const pop = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const press = useRef(new Animated.Value(0)).current;
+  const hasBody = !!children;
+  const [bodyH, setBodyH] = useState(0);
+  const [bodyMounted, setBodyMounted] = useState(active && hasBody);
+
+  useEffect(() => {
+    if (active && hasBody) setBodyMounted(true);
+    Animated.timing(sel, {
+      toValue: active ? 1 : 0,
+      duration: active ? 320 : 240,
+      easing: active ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
+      useNativeDriver: false,
+    }).start(({ finished }) => {
+      if (finished && !active) setBodyMounted(false);
+    });
+    if (active) {
+      Animated.spring(pop, { toValue: 1, friction: 6, tension: 70, useNativeDriver: true }).start();
+    } else {
+      Animated.timing(pop, { toValue: 0, duration: 200, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start();
+    }
+  }, [active, hasBody, sel, pop]);
+
+  const onPressIn = () => Animated.spring(press, { toValue: 1, friction: 7, tension: 160, useNativeDriver: true }).start();
+  const onPressOut = () => Animated.spring(press, { toValue: 0, friction: 5, tension: 120, useNativeDriver: true }).start();
+
+  const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
+  const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  const offX = sel.interpolate({ inputRange: [0, 1], outputRange: [0, -10] });
+  const onX = sel.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
+  const bodyHeight = sel.interpolate({ inputRange: [0, 1], outputRange: [0, bodyH] });
+  const markScale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
+  const markX = pop.interpolate({ inputRange: [0, 1], outputRange: [-90, 0] });
+  const markY = pop.interpolate({ inputRange: [0, 1], outputRange: [16, 0] });
+  const markRot = pop.interpolate({ inputRange: [0, 1], outputRange: ['-24deg', '0deg'] });
+  const markOpacity = pop.interpolate({ inputRange: [0, 0.35, 1], outputRange: [0, 0.6, 1], extrapolate: 'clamp' });
+  const tileScale = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.965] });
+
+  return (
+    <Animated.View style={[styles.tileOuter, fullWidth && styles.tileFullWidth, { transform: [{ scale: tileScale }] }, style]}>
+      <Animated.View
+        style={[
+          styles.tileRing,
+          {
+            backgroundColor: tint(DARK.text, 0.08),
+            borderColor: active ? tint(activeTone, 0.50) : tint(DARK.text, 0.12),
+            padding: pad,
+          },
+        ]}
+      >
+        <View style={styles.tileCore}>
+          <Animated.View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: activeTone, opacity: sel }]}
+          />
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.tileWatermark,
+              { opacity: markOpacity, transform: [{ translateX: markX }, { translateY: markY }, { rotate: markRot }, { scale: markScale }] },
+            ]}
+          >
+            <Icon size={58} color={toneInk.watermark} strokeWidth={1.6} />
+          </Animated.View>
+
+          <Pressable
+            testID={testID}
+            onPress={onPress}
+            onPressIn={onPressIn}
+            onPressOut={onPressOut}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: active }}
+            accessibilityLabel={label}
+            style={({ pressed }) => [styles.tileHeader, subtitle && styles.tileHeaderTall, pressed && { opacity: 0.86 }]}
+          >
+            <View style={styles.tileTitleSlot}>
+              <Animated.View pointerEvents="none" style={[styles.tileTitleOff, { opacity: off, transform: [{ translateX: offX }] }]}>
+                <Icon size={15} color={DARK.textMute} strokeWidth={RING.stroke} />
+                <View style={styles.labelCol}>
+                  <Text style={[styles.tileLabel, { color: DARK.textMute }]} numberOfLines={1}>
+                    {label}
+                  </Text>
+                  {subtitle ? (
+                    <Text style={[styles.tileSub, { color: DARK.textMute }]} numberOfLines={1}>
+                      {subtitle}
+                    </Text>
+                  ) : null}
+                </View>
+              </Animated.View>
+              <Animated.View pointerEvents="none" style={[styles.tileTitleOn, { opacity: sel, transform: [{ translateX: onX }] }]}>
+                <View style={styles.labelCol}>
+                  <Text style={[styles.tileLabelOn, { color: toneInk.text }]} numberOfLines={1}>
+                    {label}
+                  </Text>
+                  {subtitle ? (
+                    <Text style={[styles.tileSub, { color: toneInk.subText }]} numberOfLines={1}>
+                      {subtitle}
+                    </Text>
+                  ) : null}
+                </View>
+              </Animated.View>
+            </View>
+            {onInfo ? (
+              <PressScale
+                onPress={onInfo}
+                hitSlop={8}
+                style={[styles.infoBtn, active && { backgroundColor: toneInk.innerBg }]}
+              >
+                <Info size={13} color={active ? toneInk.text : DARK.textDim} />
+              </PressScale>
+            ) : null}
+          </Pressable>
+
+          {bodyMounted && children ? (
+            <Animated.View style={{ height: bodyH ? bodyHeight : undefined, opacity: sel, overflow: 'hidden' }}>
+              <View
+                onLayout={(e) => {
+                  const h = Math.ceil(e.nativeEvent.layout.height);
+                  if (h > 0 && Math.abs(h - bodyH) > 1) setBodyH(h);
+                }}
+                style={[
+                  styles.tileBody,
+                  { borderTopColor: toneInk.divider, backgroundColor: toneInk.innerBg },
+                  bodyH ? styles.tileBodyMeasured : null,
+                ]}
+              >
+                {children}
+              </View>
+            </Animated.View>
+          ) : null}
+        </View>
+      </Animated.View>
+    </Animated.View>
+  );
+};
+
+const useStyles = makeStyles(() => ({
+  tileOuter: {
+    width: '48.6%',
+    flexGrow: 1,
+    minWidth: 136,
+  },
+  tileFullWidth: {
+    width: '100%',
+  },
+  tileRing: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  tileCore: {
+    borderRadius: 11,
+    overflow: 'hidden',
+  },
+  tileWatermark: {
+    position: 'absolute',
+    right: -14,
+    top: -8,
+  },
+  tileHeader: {
+    minHeight: 48,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  tileHeaderTall: {
+    minHeight: 54,
+    paddingVertical: 10,
+  },
+  tileTitleSlot: {
+    flex: 1,
+    minHeight: 20,
+    justifyContent: 'center',
+  },
+  tileTitleOff: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  tileTitleOn: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  labelCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  tileLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  tileLabelOn: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.1,
+  },
+  tileSub: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  infoBtn: {
+    padding: 4,
+    borderRadius: radius.pill,
+    zIndex: 2,
+  },
+  tileBodyMeasured: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+  },
+  tileBody: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+}));

@@ -8,6 +8,8 @@ import { styles } from './SkyScene3D.styles';
 import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
 import { ViewfinderOverlay } from './ViewfinderOverlay';
 import { OffscreenSunEdgeIndicator } from './OffscreenSunEdgeIndicator';
+import { BottomCompassRuler } from './BottomCompassRuler';
+import { SatelliteBridge } from './SatelliteBridge';
 import { MapGlobe } from '../IsolineMap/MapGlobe';
 import { P_FOV_END, P_HANDOFF } from '../../utils/navigation/zoomContinuum';
 import { L3 } from '../../utils/ui/i18n';
@@ -80,7 +82,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const c4 = { ...c3, ...useSky3D3(c3) };
   const c5 = { ...c4, ...useSky3D4(c4) };
   const c6 = { ...c5, ...useSky3D5(c5) };
-  const { width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, cameraElevation, cameraFov, celestialLabels, glRef, altitudeMState, zoomProgressState, viewAdjusting, divingLocation, pendingPick, setPendingPick, mapGlobeRef, glOpacityAnim, mapOpacityAnim, cardRadiusAnim, sceneWidthRef, layoutSizeRef, syncGlDrawingBufferSize, requestRender, sunEdgeRef, language, startDivingLanding, globeCelestialData, allTerminators, cloudRing, cloudRingCenter, panResponder, onContextCreate, sceneW, sceneH, curLat, curLon, mapShown, mapMounted, isGlobeMode, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, pickPin, onGlobeViewChanging, onGlobeViewChange } = c6;
+  const { width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, cameraElevation, cameraFov, celestialLabels, glRef, altitudeMState, zoomProgressState, viewAdjusting, divingLocation, pendingPick, setPendingPick, mapGlobeRef, satelliteBridgeRef, onGlobeReadyChange, glOpacityAnim, bridgeOpacityAnim, mapOpacityAnim, cardRadiusAnim, sceneWidthRef, layoutSizeRef, syncGlDrawingBufferSize, requestRender, sunEdgeRef, compassRulerRef, language, startDivingLanding, globeCelestialData, allTerminators, cloudRing, cloudRingCenter, panResponder, onContextCreate, sceneW, sceneH, curLat, curLon, mapMounted, globeVisible, bridgeMounted, bridgeStart, isGlobeMode, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, pickPin, onGlobeViewChanging, onGlobeViewChange } = c6;
 
   return (
     <View
@@ -123,9 +125,9 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         />
       )}
 
-      {/* ── 화면 밖 태양 방향 가장자리 미세 선 인디케이터 (시뮬레이션 · 샌드박스 공통) ── */}
+      {/* ── 화면 밖 천체 방향 테두리 인디케이터 · 뷰 하단 방위 눈금자 ── */}
       {!hideHudOverlay && zoomProgressState <= P_FOV_END + 0.1 && (
-        <OffscreenSunEdgeIndicator ref={sunEdgeRef} />
+        <><OffscreenSunEdgeIndicator ref={sunEdgeRef} /><BottomCompassRuler ref={compassRulerRef} /></>
       )}
 
       {/* 3D 천체 위치 2D 스크린 오버레이 라벨 핀 (지상 관측 뷰에서만 표시) */}
@@ -178,65 +180,31 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         });
       })()}
 
-      {/* ── 2~3단계: 기존 지도 뷰(IsolineMap) 파이프라인 (평면 구글 지도 -> 육지 실루엣 -> 구형 지구본 유기적 모핑) ── */}
+      {bridgeMounted && <SatelliteBridge ref={satelliteBridgeRef} homeLat={curLat} homeLon={curLon} width={sceneW} height={sceneH} sunAltitude={sunAltitude} sunAzimuth={sunAzimuth} selectedDateMs={currentTime.getTime()} opacity={bridgeOpacityAnim} initialLat={bridgeStart.lat} initialLon={bridgeStart.lon} initialLonDelta={bridgeStart.lonDelta} interactive={atMapStage && !globeVisible} onViewChanging={onGlobeViewChanging} onViewChange={onGlobeViewChange} onSelectLocation={onMapLongPress} />}
       {mapMounted && globeCelestialData && (
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFillObject,
-            {
-              opacity: mapOpacityAnim,
-              borderRadius: cardRadiusAnim,
-              overflow: 'hidden',
-              backgroundColor: '#02040A',
-            },
-          ]}
-          pointerEvents={atMapStage ? 'auto' : 'none'}
-        >
+        <Animated.View style={[StyleSheet.absoluteFillObject, { opacity: mapOpacityAnim, borderRadius: cardRadiusAnim, overflow: 'hidden', backgroundColor: '#02040A' }]} pointerEvents={globeVisible ? 'auto' : 'none'}>
           <MapGlobe
-            ref={mapGlobeRef}
-            subsolar={globeCelestialData.subsolar}
-            terminator={globeCelestialData.terminator}
-            allTerminators={allTerminators}
-            sublunar={globeCelestialData.sublunar}
-            moonFraction={globeCelestialData.moonFraction}
-            visible={mapShown}
-            lat={curLat}
-            lon={curLon}
-            hasLocation={!!location}
-            theme={theme}
-            isActive={isActive && mapMounted}
-            interactive={atMapStage}
-            width={sceneW}
-            height={sceneH}
-            initialCenter={globeStart.center}
-            initialRadius={globeStart.radius}
-            initialMorph={globeStart.morph}
-            minRadius={40}
-            maxRadius={1e7}
-            onSelectLocation={onMapLongPress}
-            onViewChange={onGlobeViewChange}
-            onViewChanging={onGlobeViewChanging}
-            pickPin={pickPin} cloudRing={cloudRing} cloudRingCenter={cloudRingCenter}
-            selectedDate={globeCelestialData.date}
+            ref={mapGlobeRef} subsolar={globeCelestialData.subsolar} terminator={globeCelestialData.terminator} allTerminators={allTerminators} sublunar={globeCelestialData.sublunar} moonFraction={globeCelestialData.moonFraction}
+            visible={globeVisible} lat={curLat} lon={curLon} hasLocation={!!location} theme={theme} isActive={isActive && mapMounted} interactive={globeVisible} width={sceneW} height={sceneH}
+            initialCenter={globeStart.center} initialRadius={globeStart.radius} initialMorph={globeStart.morph} minRadius={40} maxRadius={1e7}
+            onSelectLocation={onMapLongPress} onViewChange={onGlobeViewChange} onViewChanging={onGlobeViewChanging} onGlobeReadyChange={onGlobeReadyChange}
+            pickPin={pickPin} cloudRing={cloudRing} cloudRingCenter={cloudRingCenter} selectedDate={globeCelestialData.date}
           />
         </Animated.View>
       )}
-
-      {/* ── 무한 줌 상공 모드 및 우주 궤도 지구본 모드 HUD 뱃지 (하단 배치) ── */}
       {(zoomProgressState > P_FOV_END + 0.1 || divingLocation) && (
         <GlassSurface blurred style={[styles.radarHudPill, { bottom: Math.max(16, bottomInset + 12) }]}>
           <View style={[styles.radarHudDot, isGlobeMode && { backgroundColor: '#F59E0B' }]} />
           <Text style={styles.radarHudTitle}>
             {divingLocation
-              ? L3(language,
-                  `(${divingLocation.latitude.toFixed(2)}°, ${divingLocation.longitude.toFixed(2)}°) 착륙 중`,
-                  `Landing at (${divingLocation.latitude.toFixed(2)}°, ${divingLocation.longitude.toFixed(2)}°)`,
-                  `(${divingLocation.latitude.toFixed(2)}°, ${divingLocation.longitude.toFixed(2)}°) に着陸中`)
+              ? L3(language, `(${divingLocation.latitude.toFixed(2)}°, ${divingLocation.longitude.toFixed(2)}°) 착륙 중`, `Landing at (${divingLocation.latitude.toFixed(2)}°, ${divingLocation.longitude.toFixed(2)}°)`, `(${divingLocation.latitude.toFixed(2)}°, ${divingLocation.longitude.toFixed(2)}°) に着陸中`)
               : isGlobeMode
               ? L3(language, '지구본 · 노을 등시선', 'Globe · sunset isolines', '地球儀 · 夕焼け等時線')
               : (() => {
                   const alt = altitudeMState >= 1000 ? `${(altitudeMState / 1000).toFixed(1)}km` : `${Math.round(altitudeMState)}m`;
-                  return L3(language, `상공 ${alt} · 구름 레이더`, `${alt} up · cloud radar`, `上空 ${alt} · 雲レーダー`);
+                  return zoomProgressState >= P_HANDOFF
+                    ? L3(language, `상공 ${alt} · 위성 지도`, `${alt} up · satellite view`, `上空 ${alt} · 衛星マップ`)
+                    : L3(language, `상공 ${alt} · 구름 레이더`, `${alt} up · cloud radar`, `上空 ${alt} · 雲レーダー`);
                 })()}
           </Text>
           <TouchableOpacity

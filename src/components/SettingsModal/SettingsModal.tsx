@@ -1,19 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, StyleSheet, Linking, Animated, Dimensions, PanResponder, TouchableWithoutFeedback } from 'react-native';
-import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink } from '../ui/icons';
+import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink, Sunset, Sunrise, Sparkles, Sun, SunDim, Moon, MoonStar, Milestone, Star, Code2 } from '../ui/icons';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
 import { PressScale, Chip } from '../ui';
-import { Segmented, ToggleSwitch } from '../ui/SettingsKit';
+import { Segmented } from '../ui/SettingsKit';
+import { GlassSurface } from '../glass/GlassSurface';
+import { OptionToggleTile } from '../glass/OptionToggleTile';
 import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../../utils/notify/notificationPlan';
 import { hasNotificationPermission } from '../../utils/notify/notificationScheduler';
 import { PRIVACY_URL } from '../../config/links';
 import Constants from 'expo-constants';
 import { springTo, timeTo } from '../../theme/motion';
+import { dataColor as DARK_DATA, tint } from '../../theme/tokens';
 import { useThemeColors } from '../../theme/useTheme';
 import { useStyles } from './SettingsModal.styles';
 import { RING } from '../../theme/glassTokens';
-import { useGlassInk } from '../glass/useGlassTone';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -32,7 +34,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenGuide,
 }) => {
   const color = useThemeColors(); const styles = useStyles();
-  const ink = useGlassInk();
   const [windowHeight] = useState(Dimensions.get('window').height);
   const slideAnim = useRef(new Animated.Value(windowHeight)).current;
 
@@ -162,56 +163,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       <PressScale 
-        style={styles.overlay} 
+        style={[styles.overlay, { backgroundColor: color.scrim }]} 
         activeOpacity={1} 
         onPress={handleClose}
       >
         <TouchableWithoutFeedback>
-          <Animated.View style={[
-            styles.modalContainer, 
-            { 
-              backgroundColor: ink.frostBg, 
-              borderColor: ink.frostBorder,
-              transform: [{ translateY: slideAnim }]
-            }
-          ]}>
+          <Animated.View style={[styles.modalWrap, { transform: [{ translateY: slideAnim }] }]}>
+            <GlassSurface blurred style={styles.modalContainer}>
             {/* 드래그 닫기 핸들 바 */}
             <View style={styles.dragHandleWrapper} {...panResponder.panHandlers}>
-              <View style={[styles.dragHandle, { backgroundColor: theme.border }]} />
+              <View style={[styles.dragHandle, { backgroundColor: tint(color.text, 0.28) }]} />
             </View>
 
             {/* Header */}
-            <View style={[styles.header, { borderBottomColor: theme.border, paddingTop: 4 }]}>
+            <View style={[styles.header, { borderBottomColor: tint(color.text, 0.12), paddingTop: 4 }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Text style={[styles.headerTitle, { color: theme.text }]}>
+                <Text style={[styles.headerTitle, { color: color.text }]}>
                   {t('settings', language)}
                 </Text>
               </View>
-              <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill }]}>
-                <X size={18} color={theme.subText} strokeWidth={RING.stroke} />
+              <PressScale onPress={handleClose} style={styles.closeBtn}>
+                <X size={18} color={color.text} strokeWidth={RING.stroke} />
               </PressScale>
             </View>
 
             <ScrollView style={styles.scrollContent} contentContainerStyle={styles.scrollPadding}>
               {/* 1. 언어 — 가장 자주 바꾸는 것부터(디자인 정리 2026-09-29) */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: theme.subText }]}>{t('languageSetting', language)}</Text>
-                <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
+                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('languageSetting', language)}</Text>
+                <View style={styles.card}>
                   <Segmented value={language} onChange={setLanguage} options={[{ value: 'ko', label: '한국어' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }]} />
                 </View>
               </View>
 
               {/* 1-b. 화면 모드 — 밝게는 패널·창·기록 탭·헤더만 밝힙니다. 하늘·지도 위와 촬영 화면은 늘 어둡습니다. */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: theme.subText }]}>{L3(language, '화면 모드', 'Appearance', '表示モード')}</Text>
-                <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
+                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{L3(language, '화면 모드', 'Appearance', '表示モード')}</Text>
+                <View style={styles.card}>
                   <Segmented value={themeMode} onChange={setThemeMode} options={[
                     { value: 'dark', label: L3(language, '어둡게', 'Dark', 'ダーク') },
                     { value: 'light', label: L3(language, '밝게', 'Light', 'ライト') },
                     { value: 'system', label: L3(language, '시스템', 'System', 'システム') },
                   ]} />
                 </View>
-                <Text style={[styles.modeHint, { color: theme.subText }]}>
+                <Text style={[styles.modeHint, { color: color.textDim }]}>
                   {L3(language,
                     '하늘·지도 위와 촬영 화면은 그림 위에서 읽혀야 해서 늘 어둡습니다.',
                     'The sky, the map and the camera stay dark so their labels stay readable over the picture.',
@@ -221,8 +216,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 1-b2. 상단 알림바 아이콘 색 (배경은 검은색 고정) */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: theme.subText }]}>{L3(language, '상단 알림바 아이콘', 'Status bar icons', 'ステータスバーアイコン')}</Text>
-                <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
+                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{L3(language, '상단 알림바 아이콘', 'Status bar icons', 'ステータスバーアイコン')}</Text>
+                <View style={styles.card}>
                   <Segmented value={statusBarIcon} onChange={setStatusBarIcon} options={[
                     { value: 'light', label: L3(language, '흰색 (밝게)', 'White', '白 (明るく)') },
                     { value: 'dark', label: L3(language, '검은색 (어둡게)', 'Black', '黒 (暗く)') },
@@ -232,14 +227,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 1-b3. 시뮬레이션 화질 (고화질 / 저사양 도트 모드) */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: theme.subText }]}>{L3(language, '시뮬레이션 화질', 'Simulation quality', 'シミュレーション画質')}</Text>
-                <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
+                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{L3(language, '시뮬레이션 화질', 'Simulation quality', 'シミュレーション画質')}</Text>
+                <View style={styles.card}>
                   <Segmented value={graphicsQuality} onChange={setGraphicsQuality} options={[
                     { value: 'high', label: L3(language, '고화질', 'High quality', '高画質') },
                     { value: 'low', label: L3(language, '저화질 (도트)', 'Low spec (Pixel)', '低画質 (ドット)') },
                   ]} />
                 </View>
-                <Text style={[styles.modeHint, { color: theme.subText }]}>
+                <Text style={[styles.modeHint, { color: color.textDim }]}>
                   {L3(
                     language,
                     '저화질 모드는 도트 그래픽으로 그리며 구름 미세 결·추가 지형 마스크 연산과 데이터를 생략해 배터리와 데이터를 아낍니다.',
@@ -249,40 +244,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </Text>
               </View>
 
-              {/* 1-c. 알림 — 노을·일출 예보 + 천체력으로 정해지는 하늘 이벤트(utils/notificationPlan.ts) */}
+              {/* 1-c. 알림 — 공용 OptionToggleTile 그리드 */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: theme.subText }]}>{L3(language, '알림', 'Notifications', '通知')}</Text>
-                <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
+                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{L3(language, '알림', 'Notifications', '通知')}</Text>
+                <View style={styles.tileGrid}>
                   {([
-                    ['sunsetForecast', L3(language, '노을 예보', 'Sunset forecast', '夕焼け予報'), L3(language, '일몰 2시간 전 · 구름·색 예측', '2 h before sunset · clouds and colour', '日没2時間前・雲と色の予測')],
-                    ['sunriseForecast', L3(language, '일출 예보', 'Sunrise forecast', '日の出予報'), L3(language, '전날 밤 10시 · 구름·색 예측', '10 pm the night before · clouds and colour', '前夜22時・雲と色の予測')],
-                    ['goodOnly', L3(language, '좋음 이상만', 'Good days only', '良い日だけ'), L3(language, '노을·일출 예보를 좋음 이상으로 판정된 날만 · 02 학습과 같은 판정', 'Sunset and sunrise forecasts only when rated Good or better · same verdict as 02 Learn', '夕焼け・日の出予報を「良い」以上の日だけ・02 学習と同じ判定')],
-                    ['golden', L3(language, '골든아워', 'Golden hour', 'ゴールデンアワー'), L3(language, '아침 일출 · 저녁 해 6°', 'Sunrise · evening sun at 6°', '朝の日の出・夕方の太陽6°')],
-                    ['blue', L3(language, '블루아워', 'Blue hour', 'ブルーアワー'), L3(language, '해뜨기 전 · 해진 뒤 푸른 하늘', 'Blue sky before sunrise and after sunset', '日の出前・日没後の青い空')],
-                    ['moonrise', L3(language, '월출', 'Moonrise', '月の出'), L3(language, '달이 뜰 때 · 밝기와 함께', 'When the Moon rises, with its phase', '月が昇るとき・輝面と一緒に')],
-                    ['crescent', L3(language, '가는 달', 'Thin crescent', '細い月'), L3(language, '저녁 초승달 · 새벽 그믐달', 'Evening crescent · morning crescent', '夕方の三日月・明け方の有明月')],
-                    ['milkyway', L3(language, '은하수', 'Milky Way', '天の川'), L3(language, '달빛 없는 어두운 밤', 'Dark, moonless nights', '月明かりのない暗い夜')],
-                    ['planets', L3(language, '보이는 행성', 'Planets up', '見える惑星'), L3(language, '박명 뒤 떠 있는 행성', 'Planets above the horizon after dusk', '薄明後に昇っている惑星')],
-                  ] as const).map(([key, title, desc], idx) => {
-                    const on = notifPrefs[key];
-                    return (
-                      <PressScale
-                        key={key}
-                        style={[styles.notifRow, idx > 0 && { borderTopWidth: 1, borderTopColor: theme.border }]}
-                        onPress={() => toggleNotif(key)}
-                        accessibilityRole="switch"
-                        accessibilityState={{ checked: on }}
-                      >
-                        <View style={styles.notifText}>
-                          <Text style={[styles.notifTitle, { color: theme.text }]}>{title}</Text>
-                          <Text style={[styles.notifDesc, { color: theme.subText }]} numberOfLines={2}>{desc}</Text>
-                        </View>
-                        <ToggleSwitch value={!!on} onChange={() => toggleNotif(key)} label={title} />
-                      </PressScale>
-                    );
-                  })}
-                  <View style={[styles.notifLeadRow, { borderTopColor: theme.border }]}>
-                    <Text style={[styles.notifDesc, { color: theme.subText, marginBottom: 8 }]}>
+                    ['sunsetForecast', L3(language, '노을 예보', 'Sunset forecast', '夕焼け予報'), L3(language, '일몰 2시간 전 예측', '2 h before sunset', '日没2時間前予測'), Sunset, color.sun, false],
+                    ['sunriseForecast', L3(language, '일출 예보', 'Sunrise forecast', '日の出予報'), L3(language, '전날 밤 10시 예측', '10 pm night before', '前夜22時予測'), Sunrise, color.sun, false],
+                    ['goodOnly', L3(language, '좋음 이상만', 'Good days only', '良い日だけ'), L3(language, '좋음 이상 판정된 날만', 'Rated Good or better', '「良い」以上の日だけ'), Sparkles, '#10B981', true],
+                    ['golden', L3(language, '골든아워', 'Golden hour', 'ゴールデンアワー'), L3(language, '일출 · 저녁 해 6°', 'Sunrise · sun at 6°', '日の出・夕方6°'), Sun, '#F59E0B', false],
+                    ['blue', L3(language, '블루아워', 'Blue hour', 'ブルーアワー'), L3(language, '해 전후 푸른 하늘', 'Before/after sun', '前後青い空'), SunDim, '#38BDF8', false],
+                    ['moonrise', L3(language, '월출', 'Moonrise', '月の出'), L3(language, '달이 뜰 때 알림', 'When Moon rises', '月が昇るとき'), Moon, color.moon, false],
+                    ['crescent', L3(language, '가는 달', 'Thin crescent', '細い月'), L3(language, '초승달 · 그믐달', 'Thin crescent', '三日月・有明月'), MoonStar, color.moon, false],
+                    ['milkyway', L3(language, '은하수', 'Milky Way', '天の川'), L3(language, '달 없는 어두운 밤', 'Moonless dark sky', '月明かりない夜'), Milestone, DARK_DATA.milkyway, false],
+                    ['planets', L3(language, '보이는 행성', 'Planets up', '見える惑星'), L3(language, '박명 뒤 떠 있는 행성', 'Visible after dusk', '薄明後の惑星'), Star, DARK_DATA.planets, false],
+                  ] as const).map(([key, title, desc, Icon, tone, full]) => (
+                    <OptionToggleTile
+                      key={key}
+                      label={title}
+                      subtitle={desc}
+                      Icon={Icon}
+                      tone={tone}
+                      fullWidth={full}
+                      active={!!notifPrefs[key]}
+                      onPress={() => toggleNotif(key)}
+                    />
+                  ))}
+                </View>
+                <View style={[styles.card, { marginTop: 4 }]}>
+                  <View style={[styles.notifLeadRow, { borderTopWidth: 0 }]}>
+                    <Text style={[styles.notifDesc, { color: color.textDim, marginBottom: 8 }]}>
                       {L3(language, '하늘 이벤트 알림 시점', 'Sky event alerts', '空のイベント通知のタイミング')}
                     </Text>
                     <View style={styles.notifLeadChips}>
@@ -310,19 +301,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* 2. 앱 권한 */}
               <View style={styles.section}>
                 <View style={styles.sectionHeaderRow}>
-                  <Text style={[styles.sectionTitle, { color: theme.subText }]}>{t('appPermissions', language)}</Text>
+                  <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('appPermissions', language)}</Text>
                 </View>
 
-                <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
+                <View style={styles.card}>
                   {/* Camera Permission */}
                   <PressScale 
-                    style={[styles.permissionRow, { borderBottomColor: theme.border, borderBottomWidth: 0.5 }]}
+                    style={[styles.permissionRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}
                     onPress={handleCameraPress}
                     activeOpacity={0.7}
                   >
                     <View style={styles.permIconContainer}>
-                      <Camera size={16} color={theme.text} />
-                      <Text style={[styles.permLabel, { color: theme.text }]}>{t('camera', language)}</Text>
+                      <Camera size={16} color={color.text} />
+                      <Text style={[styles.permLabel, { color: color.text }]}>{t('camera', language)}</Text>
                     </View>
                     <View style={styles.statusRow}>
                       {cameraPermission === 'granted' ? (
@@ -343,13 +334,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   {/* Storage & Media Permission */}
                   <PressScale 
-                    style={[styles.permissionRow, { borderBottomColor: theme.border, borderBottomWidth: 0.5 }]}
+                    style={[styles.permissionRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}
                     onPress={handleMediaPress}
                     activeOpacity={0.7}
                   >
                     <View style={styles.permIconContainer}>
-                      <Image size={16} color={theme.text} />
-                      <Text style={[styles.permLabel, { color: theme.text }]}>{t('storageMedia', language)}</Text>
+                      <Image size={16} color={color.text} />
+                      <Text style={[styles.permLabel, { color: color.text }]}>{t('storageMedia', language)}</Text>
                     </View>
                     <View style={styles.statusRow}>
                       {mediaPermission === 'granted' ? (
@@ -377,8 +368,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     activeOpacity={0.7}
                   >
                     <View style={styles.permIconContainer}>
-                      <MapPin size={16} color={theme.text} />
-                      <Text style={[styles.permLabel, { color: theme.text }]}>{t('location', language)}</Text>
+                      <MapPin size={16} color={color.text} />
+                      <Text style={[styles.permLabel, { color: color.text }]}>{t('location', language)}</Text>
                     </View>
                     <View style={styles.statusRow}>
                       {locationPermission === 'granted' ? (
@@ -400,73 +391,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* System Settings Button */}
                   <PressScale 
                     onPress={openSystemSettings}
-                    style={[styles.settingsBtn, { backgroundColor: theme.border }]}
+                    style={[styles.settingsBtn, { backgroundColor: tint(color.text, 0.08), borderWidth: 1, borderColor: tint(color.text, 0.14) }]}
                   >
-                    <Shield size={14} color={theme.text} />
-                    <Text style={[styles.settingsBtnText, { color: theme.text }]}>{t('manageSystemSettings', language)}</Text>
+                    <Shield size={14} color={color.text} />
+                    <Text style={[styles.settingsBtnText, { color: color.text }]}>{t('manageSystemSettings', language)}</Text>
                   </PressScale>
                 </View>
               </View>
 
               {/* 3. 앱 정보 */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: theme.subText }]}>{t('aboutApp', language)}</Text>
-                <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
+                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('aboutApp', language)}</Text>
+                <View style={styles.card}>
                   {/* 처음 실행 안내(8번 화면)를 다시 엽니다 */}
                   {onOpenGuide && (
                     <PressScale
-                      style={[styles.infoRow, { borderBottomColor: theme.border, borderBottomWidth: 0.5 }]}
+                      style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}
                       onPress={onOpenGuide}
                       accessibilityLabel={L3(language, '안내 다시 보기', 'Replay the guide', '案内をもう一度見る')}
                     >
-                      <Text style={[styles.infoLabel, { color: theme.subText }]}>{L3(language, '안내 다시 보기', 'Replay the guide', '案内をもう一度見る')}</Text>
-                      <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '700' }}>{L3(language, '열기', 'Open', '開く')}</Text>
+                      <Text style={[styles.infoLabel, { color: color.textDim }]}>{L3(language, '안내 다시 보기', 'Replay the guide', '案内をもう一度見る')}</Text>
+                      <Text style={{ color: color.accent, fontSize: 13, fontWeight: '700' }}>{L3(language, '열기', 'Open', '開く')}</Text>
                     </PressScale>
                   )}
-                  <View style={[styles.infoRow, { borderBottomColor: theme.border, borderBottomWidth: 0.5 }]}>
-                    <Text style={[styles.infoLabel, { color: theme.subText }]}>{t('version', language)}</Text>
-                    <Text style={[styles.infoValue, { color: theme.text }]}>{Constants.expoConfig?.version ?? '—'}</Text>
+                  <View style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                    <Text style={[styles.infoLabel, { color: color.textDim }]}>{t('version', language)}</Text>
+                    <Text style={[styles.infoValue, { color: color.text }]}>{Constants.expoConfig?.version ?? '—'}</Text>
                   </View>
 
-                  <View style={styles.infoRow}>
-                    <Text style={[styles.infoLabel, { color: theme.subText }]}>{t('identifier', language)}</Text>
-                    <Text style={[styles.infoValue, { color: theme.text }]}>com.pplaner.beforeglow</Text>
+                  <View style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                    <Text style={[styles.infoLabel, { color: color.textDim }]}>{t('identifier', language)}</Text>
+                    <Text style={[styles.infoValue, { color: color.text }]}>com.pplaner.beforeglow</Text>
                   </View>
 
                   {/* 개인정보처리방침(웹) — 스토어 등록 정보와 같은 주소 */}
-                  <PressScale style={[styles.infoRow, { borderBottomColor: theme.border, borderBottomWidth: 0.5 }]} onPress={() => Linking.openURL(PRIVACY_URL)}>
-                    <Text style={[styles.infoLabel, { color: theme.subText }]}>{L3(language, '개인정보처리방침', 'Privacy policy', 'プライバシーポリシー')}</Text>
-                    <ExternalLink size={14} color={theme.subText} />
+                  <PressScale style={styles.infoRow} onPress={() => Linking.openURL(PRIVACY_URL)}>
+                    <Text style={[styles.infoLabel, { color: color.textDim }]}>{L3(language, '개인정보처리방침', 'Privacy policy', 'プライバシーポリシー')}</Text>
+                    <ExternalLink size={14} color={color.textDim} />
                   </PressScale>
 
                   {/* Open Source Licenses Trigger */}
                   <PressScale 
                     onPress={() => setShowLicenses(prev => !prev)}
-                    style={[styles.licensesToggle, { borderTopColor: theme.border, borderTopWidth: 0.5 }]}
+                    style={[styles.licensesToggle, { borderTopColor: tint(color.text, 0.1), borderTopWidth: StyleSheet.hairlineWidth }]}
                   >
                     <View style={styles.licensesLabelRow}>
-                      <Info size={14} color={theme.text} />
-                      <Text style={[styles.licensesToggleText, { color: theme.text }]}>{t('openSourceLicenses', language)}</Text>
+                      <Info size={14} color={color.text} />
+                      <Text style={[styles.licensesToggleText, { color: color.text }]}>{t('openSourceLicenses', language)}</Text>
                     </View>
-                    <Text style={{ color: theme.accent, fontSize: 11, fontWeight: '700' }}>
+                    <Text style={{ color: color.accent, fontSize: 11, fontWeight: '700' }}>
                       {showLicenses ? 'HIDE' : 'SHOW'}
                     </Text>
                   </PressScale>
 
                   {/* Licenses List Accordion */}
                   {showLicenses && (
-                    <View style={[styles.licensesContainer, { backgroundColor: color.fill }]}>
+                    <View style={[styles.licensesContainer, { backgroundColor: tint(color.text, 0.05) }]}>
                       {licenses.map((lib, idx) => (
                         <View 
                           key={lib.name} 
                           style={[
                             styles.licenseItem, 
-                            idx < licenses.length - 1 && { borderBottomColor: theme.border, borderBottomWidth: 0.5 }
+                            idx < licenses.length - 1 && { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }
                           ]}
                         >
                           <View style={styles.licenseItemHeader}>
-                            <Text style={[styles.libName, { color: theme.text }]}>{lib.name}</Text>
-                            <Text style={[styles.libVersion, { color: theme.subText }]}>v{lib.version}</Text>
+                            <Text style={[styles.libName, { color: color.text }]}>{lib.name}</Text>
+                            <Text style={[styles.libVersion, { color: color.textDim }]}>v{lib.version}</Text>
                           </View>
                           <Text style={styles.libLicense}>License: {lib.license}</Text>
                         </View>
@@ -479,35 +470,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* 개발자 옵션 — 개발 빌드에서만, 맨 아래 */}
               {__DEV__ && (
                 <View style={styles.section}>
-                  <Text style={[styles.sectionTitle, { color: theme.subText }]}>{t('developerOptions', language)}</Text>
-                  <View style={[styles.card, { backgroundColor: theme.glass, borderColor: theme.border }]}>
-                    <PressScale 
-                      style={styles.permissionRow}
-                      onPress={() => setDebugMode(!isDebugMode)}
-                      activeOpacity={0.7}
-                    >
-                      <View style={styles.permIconContainer}>
-                        <Info size={16} color={theme.text} />
-                        <Text style={[styles.permLabel, { color: theme.text }]}>{t('simulationDebugMode', language)}</Text>
-                      </View>
-                      <View style={styles.statusRow}>
-                        {isDebugMode ? (
-                          <View style={styles.badgeGranted}>
-                            <CheckCircle2 size={12} color={color.success} />
-                            <Text style={styles.badgeTextGranted}>ON</Text>
-                          </View>
-                        ) : (
-                          <View style={styles.badgeDenied}>
-                            <AlertCircle size={12} color={color.danger} />
-                            <Text style={styles.badgeTextDenied}>OFF</Text>
-                          </View>
-                        )}
-                      </View>
-                    </PressScale>
-                  </View>
+                  <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('developerOptions', language)}</Text>
+                  <OptionToggleTile
+                    label={t('simulationDebugMode', language)}
+                    Icon={Code2}
+                    tone={color.accent}
+                    fullWidth
+                    active={Boolean(isDebugMode)}
+                    onPress={() => setDebugMode(!isDebugMode)}
+                  />
                 </View>
               )}
             </ScrollView>
+            </GlassSurface>
           </Animated.View>
         </TouchableWithoutFeedback>
       </PressScale>

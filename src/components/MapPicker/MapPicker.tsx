@@ -21,8 +21,10 @@ import { MapPin, X, Navigation, LocateFixed, Save, Trash2, Star, Check } from '.
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
-import { color as DARK, radius, mono, type } from '../../theme/tokens';
+import { radius, mono, type, tint } from '../../theme/tokens';
+import { useThemeColors } from '../../theme/useTheme';
 import { RING } from '../../theme/glassTokens';
+import { GlassSurface } from '../glass/GlassSurface';
 import { PressScale } from '../ui';
 import { springTo, timeTo } from '../../theme/motion';
 import { useAdministrativeArea } from '../../utils/reverseGeocode';
@@ -38,7 +40,7 @@ export const MapPicker = ({
   addSavedLocation,
   removeSavedLocation,
 }: any) => {
-  const color = DARK;
+  const color = useThemeColors();
   const { language, homeCoords, setHomeCoords } = useCelestialStore();
   const [windowHeight, setWindowHeight] = useState(Dimensions.get('window').height || INITIAL_WINDOW_HEIGHT);
   const [overlayHeight, setOverlayHeight] = useState(windowHeight);
@@ -403,24 +405,23 @@ export const MapPicker = ({
             {
               height: modalBaseHeight,
               maxHeight: Math.max(300, overlayHeight - 16),
-              backgroundColor: color.panelRaised,
-              borderColor: color.text,
               transform: [{ translateY: slideAnim }],
             },
           ]}
         >
+          <GlassSurface blurred style={styles.sheetGlass}>
           <View style={styles.dragHandleWrapper} {...panResponder.panHandlers}>
-            <View style={styles.dragHandle} />
+            <View style={[styles.dragHandle, { backgroundColor: tint(color.text, 0.28) }]} />
           </View>
 
           {/* 상단 헤더 (좌표 텍스트를 탭하면 인라인으로 직접 입력 가능, 입력 중에는 창 닫기 X 대신 입력 완료/취소 버튼 표시) */}
-          <View style={[styles.header, { borderBottomColor: color.border }]}>
+          <View style={[styles.header, { borderBottomColor: tint(color.text, 0.12) }]}>
             <View style={styles.headerTextCol}>
               <Text style={[styles.headerTitle, { color: color.text }]}>{t('changeLocation', language)}</Text>
               {isEditingCoords ? (
                 <View style={styles.headerCoordEditRow}>
                   <TextInput
-                    style={[styles.coordInput, { color: color.text, borderColor: color.text, backgroundColor: color.fill }]}
+                    style={[styles.coordInput, { color: color.text, borderColor: tint(color.text, 0.18), backgroundColor: tint(color.text, 0.08) }]}
                     value={latInput}
                     onFocus={() => {
                       focusedTargetRef.current = 'coords';
@@ -436,7 +437,7 @@ export const MapPicker = ({
                     autoFocus
                   />
                   <TextInput
-                    style={[styles.coordInput, { color: color.text, borderColor: color.text, backgroundColor: color.fill }]}
+                    style={[styles.coordInput, { color: color.text, borderColor: tint(color.text, 0.18), backgroundColor: tint(color.text, 0.08) }]}
                     value={lonInput}
                     onFocus={() => {
                       focusedTargetRef.current = 'coords';
@@ -462,7 +463,7 @@ export const MapPicker = ({
                   </PressScale>
                   <PressScale
                     onPress={handleCancelEditingCoords}
-                    style={[styles.coordCancelBtn, { backgroundColor: color.fill, borderColor: color.text }]}
+                    style={[styles.coordCancelBtn, { backgroundColor: tint(color.text, 0.08), borderColor: tint(color.text, 0.16) }]}
                     activeOpacity={0.75}
                   >
                     <X size={15} color={color.textDim} strokeWidth={RING.stroke} />
@@ -479,7 +480,7 @@ export const MapPicker = ({
               )}
             </View>
             {!isEditingCoords && (
-              <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: color.fill, borderColor: color.text }]}>
+              <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: tint(color.text, 0.08), borderColor: tint(color.text, 0.16) }]}>
                 <X size={18} color={color.text} strokeWidth={RING.stroke} />
               </PressScale>
             )}
@@ -500,7 +501,7 @@ export const MapPicker = ({
           >
             {/* 1. 상단: 큼지막한 지도 (내 위치 버튼은 지도 우측 하단 하나로 통합) */}
             <View
-              style={[styles.mapCard, { backgroundColor: color.panel, borderColor: color.text }]}
+              style={[styles.mapCard, { backgroundColor: tint(color.text, 0.06), borderColor: tint(color.text, 0.14) }]}
               onTouchStart={() => {
                 if (isEditingCoords) {
                   handleSyncTypedCoordsToMap();
@@ -551,8 +552,8 @@ export const MapPicker = ({
                   style={[
                     styles.locateMeBtn,
                     {
-                      backgroundColor: color.panelRaised,
-                      borderColor: color.text,
+                      backgroundColor: 'rgba(11, 18, 32, 0.78)',
+                      borderColor: tint(color.text, 0.22),
                     },
                   ]}
                   activeOpacity={0.75}
@@ -582,12 +583,12 @@ export const MapPicker = ({
               </View>
 
               {savedLocations.length === 0 ? (
-                <View style={[styles.emptyCard, { backgroundColor: color.panel, borderColor: color.text }]}>
+                <View style={[styles.emptyCard, { backgroundColor: tint(color.text, 0.06), borderColor: tint(color.text, 0.12) }]}>
                   <Star size={14} color={color.textMute} />
                   <Text style={[styles.emptyText, { color: color.textDim }]}>{t('noSavedPlaces', language)}</Text>
                 </View>
               ) : (
-                <View style={[styles.card, { backgroundColor: color.panel, borderColor: color.text }]}>
+                <View style={[styles.card, { backgroundColor: tint(color.text, 0.06), borderColor: tint(color.text, 0.12) }]}>
                   {savedLocations.map((loc: any, idx: number) => {
                     const selected = isCloseTo(loc.latitude, loc.longitude);
                     return (
@@ -595,8 +596,8 @@ export const MapPicker = ({
                         key={loc.id}
                         style={[
                           styles.savedRow,
-                          idx > 0 && { borderTopWidth: 1, borderTopColor: color.border },
-                          selected && { backgroundColor: color.accentSoft },
+                          idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tint(color.text, 0.12) },
+                          selected && { backgroundColor: tint(color.accent, 0.14) },
                         ]}
                       >
                         <PressScale style={styles.savedRowMain} onPress={() => handleSelectSaved(loc)}>
@@ -604,8 +605,8 @@ export const MapPicker = ({
                             style={[
                               styles.savedIconBox,
                               {
-                                backgroundColor: selected ? color.accent : color.fill,
-                                borderColor: selected ? color.accent : color.border,
+                                backgroundColor: selected ? color.accent : tint(color.text, 0.08),
+                                borderColor: selected ? color.accent : tint(color.text, 0.14),
                               },
                             ]}
                           >
@@ -627,7 +628,7 @@ export const MapPicker = ({
                           </View>
                         </PressScale>
                         <PressScale
-                          style={styles.applySavedChip}
+                          style={[styles.applySavedChip, { backgroundColor: tint(color.accent, 0.18), borderColor: tint(color.accent, 0.42) }]}
                           onPress={() => {
                             onSelect({
                               coords: {
@@ -664,8 +665,8 @@ export const MapPicker = ({
             style={[
               styles.footerBar,
               {
-                backgroundColor: color.panelRaised,
-                borderTopColor: color.border,
+                backgroundColor: tint(color.text, 0.05),
+                borderTopColor: tint(color.text, 0.12),
                 paddingBottom: isKeyboardOpen ? 10 : 14,
                 marginBottom: keyboardPadAnim,
               },
@@ -673,7 +674,7 @@ export const MapPicker = ({
           >
             <View style={styles.saveRow}>
               <TextInput
-                style={[styles.nameInput, { color: color.text, borderColor: color.text, backgroundColor: color.fill }]}
+                style={[styles.nameInput, { color: color.text, borderColor: tint(color.text, 0.16), backgroundColor: tint(color.text, 0.08) }]}
                 placeholder={
                   pickedAdminName
                     ? `${pickedAdminName} (${t('enterPlaceName', language)})`
@@ -702,11 +703,11 @@ export const MapPicker = ({
                 returnKeyType="done"
               />
               <PressScale
-                style={[styles.saveBtn, { backgroundColor: color.accent, borderColor: color.text }]}
+                style={[styles.saveBtn, { backgroundColor: tint(color.accent, 0.18), borderColor: tint(color.accent, 0.45) }]}
                 onPress={handleSaveLocation}
               >
-                <Save size={15} color={color.onAccent} />
-                <Text style={[styles.saveBtnText, { color: color.onAccent }]}>
+                <Save size={15} color={color.accent} />
+                <Text style={[styles.saveBtnText, { color: color.accent }]}>
                   {L3(language, '장소 저장', 'Save', '保存')}
                 </Text>
               </PressScale>
@@ -724,6 +725,7 @@ export const MapPicker = ({
               </Text>
             </PressScale>
           </Animated.View>
+          </GlassSurface>
         </Animated.View>
       </View>
     </Modal>
@@ -731,42 +733,25 @@ export const MapPicker = ({
 };
 
 const styles = StyleSheet.create({
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'transparent',
-    justifyContent: 'flex-end',
-  },
+  modalOverlay: { flex: 1, backgroundColor: 'transparent', justifyContent: 'flex-end' },
   modalContainer: {
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    borderWidth: RING.thin,
+    backgroundColor: 'transparent',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
+    shadowOpacity: 0.32,
+    shadowRadius: 16,
     elevation: 20,
-    overflow: 'hidden',
   },
-  dragHandleWrapper: {
-    width: '100%',
-    height: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingTop: 6,
-  },
-  dragHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.28)',
-  },
+  sheetGlass: { flex: 1, borderRadius: 0, borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: 'hidden' },
+  dragHandleWrapper: { width: '100%', height: 20, justifyContent: 'center', alignItems: 'center', paddingTop: 6 },
+  dragHandle: { width: 36, height: 4, borderRadius: 2 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 10,
     paddingHorizontal: 16,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
   },
   headerTextCol: {
@@ -790,7 +775,7 @@ const styles = StyleSheet.create({
   coordConfirmBtn: {
     height: 30,
     paddingHorizontal: 10,
-    borderRadius: radius.sm,
+    borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -803,16 +788,16 @@ const styles = StyleSheet.create({
   coordCancelBtn: {
     width: 30,
     height: 30,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
+    borderRadius: 10,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
   closeBtn: {
     width: 32,
     height: 32,
-    borderRadius: radius.md,
-    borderWidth: RING.thin,
+    borderRadius: radius.pill,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -843,8 +828,8 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   mapCard: {
-    borderRadius: radius.md,
-    borderWidth: RING.thin,
+    borderRadius: 14,
+    borderWidth: 1,
     overflow: 'hidden',
   },
   mapWrapper: {
@@ -870,8 +855,8 @@ const styles = StyleSheet.create({
     right: 10,
     width: 36,
     height: 36,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
+    borderRadius: radius.pill,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
@@ -883,8 +868,8 @@ const styles = StyleSheet.create({
   coordInput: {
     flex: 1,
     height: 30,
-    borderWidth: RING.thin,
-    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderRadius: 10,
     paddingHorizontal: 8,
     paddingVertical: 0,
     fontSize: 12,
@@ -892,14 +877,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   card: {
-    borderRadius: radius.md,
-    borderWidth: RING.thin,
+    borderRadius: 14,
+    borderWidth: 1,
     overflow: 'hidden',
   },
   emptyCard: {
     height: 44,
-    borderRadius: radius.md,
-    borderWidth: RING.thin,
+    borderRadius: 14,
+    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -926,8 +911,8 @@ const styles = StyleSheet.create({
   savedIconBox: {
     width: 30,
     height: 30,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
+    borderRadius: 10,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -944,12 +929,10 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   applySavedChip: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     height: 26,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: DARK.text,
-    backgroundColor: DARK.accentSoft,
+    borderRadius: radius.pill,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -965,7 +948,7 @@ const styles = StyleSheet.create({
   footerBar: {
     paddingHorizontal: 14,
     paddingTop: 10,
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     gap: 8,
   },
   saveRow: {
@@ -976,16 +959,16 @@ const styles = StyleSheet.create({
   nameInput: {
     flex: 1,
     height: 38,
-    borderWidth: RING.thin,
-    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderRadius: 10,
     paddingHorizontal: 11,
     fontSize: 13,
   },
   saveBtn: {
     height: 38,
     paddingHorizontal: 12,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
+    borderRadius: 10,
+    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -996,7 +979,7 @@ const styles = StyleSheet.create({
   },
   confirmBtn: {
     height: 44,
-    borderRadius: radius.md,
+    borderRadius: 14,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',

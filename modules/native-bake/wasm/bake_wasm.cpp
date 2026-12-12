@@ -24,6 +24,8 @@
 #include "../android/src/main/cpp/terrain_bake.h"
 #include "../android/src/main/cpp/urban_bake.h"
 #include "../android/src/main/cpp/globe_bake.h"
+#include "../android/src/main/cpp/global_cloud_bake.h"
+#include "../android/src/main/cpp/regional_terrain_bake.h"
 
 namespace {
 std::vector<uint8_t> g_out;
@@ -274,5 +276,25 @@ WASM_EXPORT uint32_t wasm_build_earth_terrain_mesh(
       (lmW > 0 && lmH > 0 && lmRgbaBytes) ? lmH : 0,
       (lmW > 0 && lmH > 0 && lmRgbaBytes) ? lmRgbaBytes : nullptr,
       posIn.data(), idxIn.data(), posOut, normOut, sphereNormOut, elevOut);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_bake_global_cloud_grid(const int32_t* iv, const double* sc, const double* sm) {
+  if (!iv || !sc) { g_out.clear(); return 0; }
+  int dstW = iv[0], dstH = iv[1], sampleCount = iv[2];
+  if (dstW <= 0 || dstH <= 0 || sampleCount < 0) { g_out.clear(); return 0; }
+  g_out.resize((size_t)dstW * dstH * 4);
+  if (!bake::bakeGlobalCloudGridRgba(dstW, dstH, sampleCount, sc[0], sc[1], sm, g_out.data())) { g_out.clear(); return 0; }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_build_regional_terrain_mesh(const int32_t* iv, const double* sc, const uint8_t* demRgba) {
+  if (!iv || !sc) { g_out.clear(); return 0; }
+  int gridW = iv[0], gridH = iv[1], demW = iv[2], demH = iv[3];
+  if (gridW < 2 || gridH < 2) { g_out.clear(); return 0; }
+  g_out.resize((size_t)gridW * gridH * 9 * sizeof(float));
+  if (!bake::buildRegionalTerrainMeshCpp(gridW, gridH, sc[0], sc[1], sc[2], demW, demH, (demW > 0 && demH > 0) ? demRgba : nullptr, reinterpret_cast<float*>(g_out.data()))) {
+    g_out.clear(); return 0;
+  }
   return (uint32_t)g_out.size();
 }

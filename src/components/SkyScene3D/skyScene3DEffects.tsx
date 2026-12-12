@@ -21,8 +21,9 @@ import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import { SEA_MASK_RADIUS_M } from '../../engine/scene/SeaPlane';
 import { assignLayer, LAYER_MID } from '../../engine/scene/SceneComposer';
 import { globeRadiusForDelta, deltaForGlobeRadius } from '../../utils/terrain/mapProjection';
-import { P_MAP_MOUNT, P_HANDOFF, P_MAX, lonDeltaForProgress, progressForLonDelta } from '../../utils/navigation/zoomContinuum';
+import { P_MAP_MOUNT, P_HANDOFF, P_GLOBE_FADE_START, P_GLOBE_FADE_END, P_MAX, lonDeltaForProgress, progressForLonDelta } from '../../utils/navigation/zoomContinuum';
 import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
+import { useSatelliteBridgePrefetch } from './SatelliteBridge';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
 import { clearBuildingsForLocationJump, clearFarLightsIfStale } from './skySurfaceUniforms';
 import type { C4 } from './skyScene3DContext';
@@ -534,45 +535,28 @@ export function useSky3D4(c: C4) {
 export type C5 = C4 & ReturnType<typeof useSky3D4>;
 
 export function useSky3D5(c: C5) {
-  const { fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, homeRef, zoomProgressState, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, zoomProgressRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
+  const { isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, zoomProgressRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
   const sceneW = fullScreen ? width : SCENE_WIDTH;
   const sceneH = fullScreen ? height : SCENE_HEIGHT;
 
   const curLat = location?.coords?.latitude ?? 37.5;
   const curLon = location?.coords?.longitude ?? 127.0;
 
-  // 진행도 → 축척은 `applyZoomProgress` 가 프레임마다 손잡이로 넘깁니다. 여기 값들은
-  // 지도·구가 **처음 뜰 때**와 단계 판단(120 ms 상태)에만 씁니다.
+  useSatelliteBridgePrefetch(isActive && ascended, curLat, curLon);
   viewSizeRef.current = { w: sceneW, h: sceneH };
-  // 관측점(3D 카메라 바로 아래). 착륙 애니메이션 중에는 목표가 먼저 들어가 있습니다.
   if (!divingLocation) homeRef.current = { latitude: curLat, longitude: curLon };
   const currentLonDelta = lonDeltaForProgress(zoomProgressState, homeRef.current.latitude, sceneW / sceneH);
-  /** 지도·구가 실제로 보이는(또는 보일) 중 — 미리 띄운 숨김 상태는 제외. */
-  const mapShown = overlayLive || zoomProgressState > P_MAP_MOUNT;
+  const mapShown = overlayLive || zoomProgressState >= P_MAP_MOUNT;
   const mapMounted = mapShown || overlayPrewarm;
+  const globeVisible = mapMounted && zoomProgressState >= P_GLOBE_FADE_START;
+  const bridgeMounted = isActive && (ascended || bridgeWarm) && (zoomProgressState < P_GLOBE_FADE_END + 0.06 || !globeReady);
   const isGlobeMode = overlayMode === 'globe';
   useEffect(() => { onSpaceModeChange?.(isGlobeMode); }, [isGlobeMode, onSpaceModeChange]);
-  /**
-   * 구 겹은 지도 단계에 닿으면 미리 띄워(숨김) 두고, 지도가 내려갈 때까지 둡니다 — 타일 위로 오르기 시작하는
-   * 프레임에 새로 만들지 않게(§153). 숨은 동안은 손잡이 값을 기억만 합니다.
-   */
   const globeMounted = mapMounted;
-
-  // 좁은 축척에서의 태양 수직면 & 방위각 부채꼴 오버레이 — **관측점** 기준.
-  // 축척은 2^(1/2) 단위로 끊어, 줌 중 매 상태 갱신마다 지도 위 선을 다시 만들지 않습니다.
   const sunOverlayDelta = Math.pow(2, Math.round(Math.log2(currentLonDelta) * 2) / 2);
-  const sunOverlay = useMemo(() => {
-    if (!mapShown || isGlobeMode) return null;
-    return buildSunOverlay(new Date(overlayMinute * 60000), curLat, curLon, sunOverlayDelta);
-  }, [mapShown, isGlobeMode, curLat, curLon, sunOverlayDelta, overlayMinute]);
-
-  // 지도·구에 넘기는 값은 모두 고정 — 바뀌지 않으면 memo 된 지도가 다시 그려지지 않습니다.
-  // (예전에는 렌더마다 새 객체·새 함수라 줌 50 ms 마다 등시선 수백 줄이 다시 그려졌습니다.)
-  const mapStartRegion = useMemo(() => ({
-    latitude: mapCenterRef.current.latitude,
-    longitude: mapCenterRef.current.longitude,
-    longitudeDelta: lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH),
-  }), [mapMounted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sunOverlay = useMemo(() => (!mapShown || isGlobeMode ? null : buildSunOverlay(new Date(overlayMinute * 60000), curLat, curLon, sunOverlayDelta)), [mapShown, isGlobeMode, curLat, curLon, sunOverlayDelta, overlayMinute]);
+  const mapStartRegion = useMemo(() => ({ latitude: mapCenterRef.current.latitude, longitude: mapCenterRef.current.longitude, longitudeDelta: lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH) }), [mapMounted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bridgeStart = useMemo(() => ({ lat: mapCenterRef.current.latitude, lon: mapCenterRef.current.longitude, lonDelta: lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH) }), [bridgeMounted]); // eslint-disable-line react-hooks/exhaustive-deps
   const globeStart = useMemo(() => {
     const c = mapCenterRef.current;
     const d = lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH);
@@ -653,6 +637,6 @@ export function useSky3D5(c: C5) {
   }, [settleZoom, progressForGlobe]);
 
 
-  return { sceneW, sceneH, curLat, curLon, currentLonDelta, mapShown, mapMounted, isGlobeMode, globeMounted, sunOverlayDelta, sunOverlay, mapStartRegion, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, setHintOn, hintShownRef, pickPin, progressForGlobe, onGlobeViewChanging, onGlobeViewChange };
+  return { sceneW, sceneH, curLat, curLon, currentLonDelta, mapShown, mapMounted, globeVisible, bridgeMounted, bridgeStart, isGlobeMode, globeMounted, sunOverlayDelta, sunOverlay, mapStartRegion, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, setHintOn, hintShownRef, pickPin, progressForGlobe, onGlobeViewChanging, onGlobeViewChange };
 }
 export type C6 = C5 & ReturnType<typeof useSky3D5>;

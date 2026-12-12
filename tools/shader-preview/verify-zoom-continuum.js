@@ -33,16 +33,16 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     const pose = Z.cameraPoseForProgress(Z.P_HANDOFF, 13, 200, c.lat, c.aspect);
     const w3d = Z.footprintWidthKm(pose.altitudeM, pose.fovDeg, c.aspect);
     const wMap = Z.lonDeltaForProgress(Z.P_HANDOFF, c.lat, c.aspect) * 111.32 * Math.cos(c.lat * Math.PI / 180);
-    ok(Math.abs(w3d / wMap - 1) < 1e-6 && Math.abs(pose.elevDeg + 90) < 1e-9 && Math.abs(pose.fovDeg - 90) < 1e-9,
+    ok(Math.abs(w3d / wMap - 1) < 1e-6 && Math.abs(pose.elevDeg - Z.HANDOFF_ELEV_DEG) < 1e-9 && Math.abs(pose.fovDeg - 90) < 1e-9,
       `${c.name}: 3D ${w3d.toFixed(2)} km · 지도 ${wMap.toFixed(2)} km · 시선 ${pose.elevDeg}° · 시야각 ${pose.fovDeg}°`);
-    // 겹치는 구간 내내 같아야 함(3D 는 이미 내려다보는 중)
+    // 겹치는 구간 내내 같아야 함(3D 는 이미 45° 사선 시점으로 내려다보는 중)
     let worst = 0;
     for (let p = Z.P_FADE_START; p <= Z.P_HANDOFF; p += 0.002) {
       const q = Z.cameraPoseForProgress(p, 13, 200, c.lat, c.aspect);
       const a = Z.footprintWidthKm(q.altitudeM, q.fovDeg, c.aspect);
       const b = Z.lonDeltaForProgress(p, c.lat, c.aspect) * 111.32 * Math.cos(c.lat * Math.PI / 180);
       worst = Math.max(worst, Math.abs(a / b - 1));
-      if (Math.abs(q.elevDeg + 90) > 1e-9 || Math.abs(q.azDeg) > 1e-9 && Math.abs(q.azDeg - 360) > 1e-9) worst = Infinity;
+      if (Math.abs(q.elevDeg - Z.HANDOFF_ELEV_DEG) > 1e-9 || Math.abs(q.azDeg) > 1e-9 && Math.abs(q.azDeg - 360) > 1e-9) worst = Infinity;
     }
     ok(worst < 1e-6, `${c.name}: 겹치는 동안(${Z.P_FADE_START}~${Z.P_HANDOFF}) 내려다보기·북쪽 위·폭 일치 (최대 차 ${worst.toExponential(1)})`);
   }
@@ -101,7 +101,8 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
         prev = u;
       }
       const end = Z.cameraPoseForProgress(Z.P_TILT_END, 13, az, 37.5, 0.46).up;
-      if (Math.hypot(end[0], end[1], end[2] + 1) > 1e-9) worstDot = Infinity;
+      const expUp = Z.cameraUp(Z.HANDOFF_ELEV_DEG, 0);
+      if (Math.hypot(end[0] - expUp[0], end[1] - expUp[1], end[2] - expUp[2]) > 1e-9) worstDot = Infinity;
     }
     ok(worstDot < 1e-9, `위쪽 ⟂ 시선, 길이 1, 내려다보기 끝에서 북쪽(−Z) (최대 오차 ${worstDot.toExponential(1)})`);
     ok(worstStep < 0.02, `진행도 0.0005 걸음마다 위쪽 벡터 변화 ≤ ${worstStep.toFixed(4)} (예전 −85° 에서는 한 걸음에 최대 2)`);

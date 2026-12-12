@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Modal, Text, View, ScrollView } from 'react-native';
+import { Modal, StyleSheet, Text, View, ScrollView } from 'react-native';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, X } from '../ui/icons';
 import { PressScale, PrimaryButton } from '../ui';
+import { GlassSurface } from '../glass/GlassSurface';
 import { PastWeatherBadge } from './PastWeatherBadge';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
 import { DATA_START_MS, MS_HOUR, TIER_LEAD_HOURS } from '../../utils/time/timeBar';
-import { mono, radius, space, TOUCH, type } from '../../theme/tokens';
+import { mono, radius, space, tint, TOUCH, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { RING } from '../../theme/glassTokens';
 
@@ -213,7 +214,8 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={styles.container}>
+        <PressScale style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
+        <GlassSurface blurred style={styles.container}>
           <ScrollView
             bounces={false}
             showsVerticalScrollIndicator={false}
@@ -293,7 +295,7 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
                       style={[
                         styles.dayCell,
                         selectedCell && { backgroundColor: color.accent },
-                        todayCell && !selectedCell && { borderColor: color.text, borderWidth: RING.thin },
+                        todayCell && !selectedCell && { borderColor: tint(color.accent, 0.65), borderWidth: 1, backgroundColor: tint(color.accent, 0.14) },
                       ]}
                       onPress={() => setSelected(new Date(cell.year, cell.month, cell.day))}
                     >
@@ -330,7 +332,7 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
               <Text style={styles.infoDateText}>{selectedDateStr}</Text>
               <View style={styles.infoBadgeGroup}>
                 <PastWeatherBadge visible={visible} isPast={selectedTier === 'past'} selected={selected} nowMs={nowMs} />
-                <View style={[styles.tierBadge, { backgroundColor: color.fill, borderColor: tierColors[selectedTier] }]}>
+                <View style={[styles.tierBadge, { backgroundColor: tint(tierColors[selectedTier], 0.14), borderColor: tint(tierColors[selectedTier], 0.45) }]}>
                   <View style={[styles.tierBadgeDot, { backgroundColor: tierColors[selectedTier] }]} />
                   <Text style={[styles.tierBadgeText, { color: tierColors[selectedTier] }]}>
                     {tierLabels[selectedTier].name}
@@ -379,7 +381,7 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
             />
           </View>
         </ScrollView>
-        </View>
+        </GlassSurface>
       </View>
     </Modal>
   );
@@ -388,7 +390,7 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
 const useStyles = makeStyles((color) => ({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: color.scrim,
     justifyContent: 'center',
     alignItems: 'center',
     padding: space.md,
@@ -397,15 +399,15 @@ const useStyles = makeStyles((color) => ({
     width: '100%',
     maxWidth: 380,
     maxHeight: '92%',
-    backgroundColor: color.panel,
-    borderRadius: radius.md,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: tint(color.text, 0.14),
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOpacity: 0.4,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.38,
+    shadowRadius: 22,
+    elevation: 14,
   },
   scrollContent: {
     padding: space.md,
@@ -424,10 +426,10 @@ const useStyles = makeStyles((color) => ({
     height: 32,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.md,
-    backgroundColor: color.fill,
-    borderWidth: RING.stroke,
-    borderColor: color.text,
+    borderRadius: radius.pill,
+    backgroundColor: tint(color.text, 0.08),
+    borderWidth: 1,
+    borderColor: tint(color.text, 0.14),
   },
 
   navRow: {
@@ -437,14 +439,14 @@ const useStyles = makeStyles((color) => ({
     marginBottom: space.xs,
     paddingVertical: 4,
   },
-  navGroup: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  navGroup: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   navBtn: {
     width: 32,
     height: 32,
-    borderRadius: radius.xs,
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    backgroundColor: color.fill,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: tint(color.text, 0.12),
+    backgroundColor: tint(color.text, 0.07),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -455,19 +457,19 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     gap: 4,
     height: 32,
-    paddingHorizontal: 8,
-    borderRadius: radius.xs,
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    backgroundColor: color.accentSoft,
+    paddingHorizontal: 9,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: tint(color.accent, 0.42),
+    backgroundColor: tint(color.accent, 0.16),
     marginLeft: 3,
   },
   todayBtnText: { ...type.micro, color: color.accent, fontWeight: '700' },
 
   weekdayRow: {
     flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderColor: color.text,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: tint(color.text, 0.16),
     paddingBottom: 6,
     marginBottom: 4,
   },
@@ -487,7 +489,7 @@ const useStyles = makeStyles((color) => ({
     height: 38,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.xs,
+    borderRadius: 10,
     marginHorizontal: 1,
   },
   dayText: {
@@ -504,10 +506,10 @@ const useStyles = makeStyles((color) => ({
   },
 
   infoCard: {
-    backgroundColor: color.fill,
-    borderRadius: radius.xs,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    backgroundColor: tint(color.text, 0.06),
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: tint(color.text, 0.12),
     padding: space.sm,
     gap: 4,
     marginBottom: space.xs,
@@ -534,9 +536,9 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: radius.xs,
+    borderRadius: radius.pill,
     borderWidth: 1,
   },
   tierBadgeDot: { width: 6, height: 6, borderRadius: 3 },
@@ -563,10 +565,10 @@ const useStyles = makeStyles((color) => ({
   cancelBtn: {
     height: TOUCH,
     paddingHorizontal: space.md,
-    borderRadius: radius.xs,
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    backgroundColor: color.fill,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: tint(color.text, 0.14),
+    backgroundColor: tint(color.text, 0.08),
     alignItems: 'center',
     justifyContent: 'center',
   },

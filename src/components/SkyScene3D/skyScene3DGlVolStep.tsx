@@ -267,6 +267,7 @@ export function glStage3(k: GK3) {
                     genus: g ? `${g.low ?? '-'}/${g.mid ?? '-'}/${g.high ?? '-'}` : '-',
                     tau: built.tauDni != null ? Math.round(built.tauDni * 10) / 10 : undefined,
                   } : null;
+                  invalidateTimewarp(timewarpState);
                   volViewRef.current = '';
                   lastVolDateSyncRef.current.targetMs = null;
                   volSettleRef.current = 18;
@@ -364,7 +365,7 @@ export function glStage3(k: GK3) {
           volumetricStats.quality = q;
 
           const lastOutTex = vol.getLastOutputTexture?.() ?? null;
-          const canWarp = !!lastOutTex && !rv && !isLowSpec && !isSlidingNow && !eyeMovingRef.current && !volPendingRef.current && !syncDecision.shouldCallSetDate && !longExpSkipVolRef.current && overrideSceneTimeMsRef.current === null && zoomProgressRef.current <= P_FOV_END;
+          const canWarp = !!lastOutTex && !rv && !isLowSpec && !isSlidingNow && !eyeMovingRef.current && !syncDecision.shouldCallSetDate && !longExpSkipVolRef.current && overrideSceneTimeMsRef.current === null && zoomProgressRef.current <= P_FOV_END;
           timewarpMat = tryComputeTimewarp(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key, isInteracting: isInteractingNow, motion: volMotionState.motion, canWarp });
           if (timewarpMat && lastOutTex) {
             volTex = lastOutTex;

@@ -4,13 +4,19 @@
  */
 
 export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
-  // 경량 페넘브라 외곽 탭(1-fetch): 메인 텍스처 1회만 읽고 중심 매크로 운량(mCov)을 재사용해 프레임 저하 없이 경계를 흐립니다.
-  'float volSampleShadowFast(vec2 planeKm, int slot, float mCov) {',
+  // 경량 페넘브라 외곽 탭(1~2 fetch): 중심 매크로 운량(mCov)·시트 혼합 가중치(sheetW)·대규모 변조(lsExp)를 재사용해 Sheet A/B 및 생애 위상 불일치 없이 경계를 흐립니다.
+  'float volSampleShadowFast(vec2 planeKm, int slot, float mCov, vec2 dKm, float sheetW, float lsExp) {',
   '  float tauV = slot == 0 ? farTauV.x : slot == 1 ? farTauV.y : slot == 2 ? farTauV.z : farTauV.w;',
   '  float dp = slot == 0 ? farDensPow.x : slot == 1 ? farDensPow.y : slot == 2 ? farDensPow.z : farDensPow.w;',
   '  float lCol = slot == 0 ? farLutCol.x : slot == 1 ? farLutCol.y : slot == 2 ? farLutCol.z : farLutCol.w;',
   '  vec2 wDr = slot == 0 ? vec2(farDriftU.x, farDriftV.x) : slot == 1 ? vec2(farDriftU.y, farDriftV.y) : slot == 2 ? vec2(farDriftU.z, farDriftV.z) : vec2(farDriftU.w, farDriftV.w);',
-  '  float dens = dot(texture(farWeatherTex, planeKm / max(farTileKm, 0.5) + wDr + farLife.xy), farWeatherMask[slot]);',
+  '  vec4 wM = farWeatherMask[slot];',
+  '  float invTile = 1.0 / max(farTileKm, 0.5);',
+  '  vec2 lifeOff = farLifeW > 0.5 ? farLife.zw : farLife.xy;',
+  '  float densA = sheetW < 0.99 ? dot(texture(farWeatherTex, planeKm * invTile + wDr + lifeOff), wM) : 0.0;',
+  '  float densB = sheetW > 0.01 ? dot(texture(farWeatherTex, genusSheetB((planeKm + dKm) * invTile) + lifeOff), wM) : densA;',
+  '  float dens = sheetW <= 0.01 ? densA : (sheetW >= 0.99 ? densB : genusSheetMix(vec4(densA), vec4(densB), vec4(sheetW)).x);',
+  '  if (farLsAmt > 0.0) dens = pow(clamp(dens, 0.0, 1.0), lsExp);',
   '  if (farMacroOn > 0.5) {',
   '    if (lCol >= -0.5) {',
   '      vec4 sVec = farMacroLutVec(mCov);',
@@ -23,7 +29,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '  if (dens <= 0.005) return 1.0;',
   '  return exp(-min(tauV * pow(dens, clamp(dp, 0.4, 2.0)) * 1.35, 6.0));',
   '}',
-  // 지표·수면 구름 그림자 소프트 페넘브라(중심 1 full + 120° 대칭 3 fast): 텍스처 비용을 ~8배 줄이면서 부드러운 반음영을 유지합니다.
+  // 지표·수면 구름 그림자 소프트 페넘브라(중심 1 full + 120° 대칭 3 fast): 텍스처 비용을 줄이면서 부드러운 반음영을 유지합니다.
   'float volEvalSurfaceCloudTransSoft(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',
   '  if (farWeatherOn < 0.5) return 1.0;',
   '  float sinL = dot(lightDir, upDir);',
@@ -51,10 +57,13 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '        vec2 mUv = (planeKm + mDr) / max(farMacroExtentKm, 1.0) + 0.5;',
   '        mCov = (mUv.x < 0.0 || mUv.x > 1.0 || mUv.y < 0.0 || mUv.y > 1.0) ? cFb : dot(farMacroPairAt(mUv, farMacroMix), farMacroMask[sl]);',
   '      }',
+  '      vec2 dKm = sl == 0 ? vec2(farDriftKmU.x, farDriftKmV.x) : sl == 1 ? vec2(farDriftKmU.y, farDriftKmV.y) : sl == 2 ? vec2(farDriftKmU.z, farDriftKmV.z) : vec2(farDriftKmU.w, farDriftKmV.w);',
+  '      float sheetW = genusSheetW(planeKm + dKm);',
+  '      float lsExp = farLsAmt > 0.0 ? exp(-farLsAmt * 0.85 * (2.0 * farLsField(planeKm + dKm) - 1.0)) : 1.0;',
   '      float rKm = clamp(0.20 + tKm * 0.05, 0.22, 1.35);',
-  '      float sS = (volSampleShadowFast(planeKm + vec2(rKm, 0.0), sl, mCov)',
-  '                + volSampleShadowFast(planeKm + vec2(-0.5 * rKm, 0.866 * rKm), sl, mCov)',
-  '                + volSampleShadowFast(planeKm + vec2(-0.5 * rKm, -0.866 * rKm), sl, mCov)) * 0.3333;',
+  '      float sS = (volSampleShadowFast(planeKm + vec2(rKm, 0.0), sl, mCov, dKm, sheetW, lsExp)',
+  '                + volSampleShadowFast(planeKm + vec2(-0.5 * rKm, 0.866 * rKm), sl, mCov, dKm, sheetW, lsExp)',
+  '                + volSampleShadowFast(planeKm + vec2(-0.5 * rKm, -0.866 * rKm), sl, mCov, dKm, sheetW, lsExp)) * 0.3333;',
   '      float trSl = sC * 0.34 + sS * 0.66;',
   '      trSl = mix(trSl, smoothstep(0.0, 1.0, trSl), 0.35);',
   '      tr *= trSl;',

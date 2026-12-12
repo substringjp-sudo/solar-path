@@ -28,7 +28,7 @@ import {
   type SpaceMilkyWayHandle,
   type SpaceStarFieldHandle,
 } from './SpaceBackdropGL';
-import { peekGlobalWindAtlasTexture, loadGlobalWindAtlasTexture } from '../../utils/weather/globalWindCirculation';
+import { peekGlobalWindAtlasTexture, loadGlobalWindAtlasTexture } from '../../utils/weather/globalWindCirculation'; import { createGlobalCloudUniforms, syncGlobalCloudUniforms } from '../../utils/weather/globalCloudGrid';
 import {
   nativeBuildEarthTerrainMeshSync,
   nativeBuildEarthTerrainMeshAsync,
@@ -918,7 +918,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
     else if (m.uniforms.uWindTex.value !== windTex) {
       m.uniforms.uWindTex.value = windTex;
       m.uniforms.uWindValid.value = 1;
-    }
+    } syncGlobalCloudUniforms(m.uniforms, curDate.getTime(), () => renderNow());
     if (p.sublunar) {
       const [mx, my, mz] = camDirOf(p.sublunar.latitude, p.sublunar.longitude);
       (m.uniforms.uMoonDir.value as THREE.Vector3).set(mx, my, mz).normalize();
@@ -1141,7 +1141,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uElevValid: { value: 0 },
         uVertExag: { value: GLOBE_VERT_EXAG },
         uGroundGrain: { value: p.groundGrain ? 1 : 0 },
-        uGroundGrainCell: { value: Math.max(1, p.groundGrainCell) }, ...createGlobeLocalDetailUniforms(),
+        uGroundGrainCell: { value: Math.max(1, p.groundGrainCell) }, ...createGlobeLocalDetailUniforms(), ...createGlobalCloudUniforms(),
       },
     });
 

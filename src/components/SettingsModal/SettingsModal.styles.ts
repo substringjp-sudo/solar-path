@@ -1,7 +1,9 @@
+import { StyleSheet } from 'react-native';
 import { mono, radius, tint } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { makeStyles } from '../../theme/useTheme';
 export const useStyles = makeStyles((color) => ({
+  tileGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   notifRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 11, gap: 12 },
   notifText: { flex: 1, minWidth: 0 },
   notifTitle: { fontSize: 13, fontWeight: '700' },
@@ -34,26 +36,30 @@ export const useStyles = makeStyles((color) => ({
     height: 4,
     borderRadius: 2,
   },
+  modalWrap: {
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    height: '78%',
+  },
   modalContainer: {
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    borderTopWidth: RING.thin,
-    borderLeftWidth: RING.thin,
-    borderRightWidth: RING.thin,
-    height: '72%',
+    flex: 1,
+    borderRadius: 0,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 20,
+    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 20,
+    elevation: 14,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 14,
+    paddingVertical: 12,
     paddingHorizontal: 16,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerTitle: {
     fontSize: 16,
@@ -63,9 +69,10 @@ export const useStyles = makeStyles((color) => ({
   closeBtn: {
     width: 32,
     height: 32,
-    borderRadius: radius.md,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: tint(color.text, 0.14),
+    backgroundColor: tint(color.text, 0.08),
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -73,7 +80,7 @@ export const useStyles = makeStyles((color) => ({
     flex: 1,
   },
   scrollPadding: {
-    padding: 14,
+    padding: 16,
     paddingBottom: 40,
     gap: 16,
   },
@@ -94,8 +101,10 @@ export const useStyles = makeStyles((color) => ({
     fontFamily: mono,
   },
   card: {
-    borderRadius: radius.md,
+    borderRadius: 14,
     borderWidth: 1,
+    borderColor: tint(color.text, 0.12),
+    backgroundColor: tint(color.text, 0.06),
     overflow: 'hidden',
   },
   profileRow: {

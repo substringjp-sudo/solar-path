@@ -2,7 +2,7 @@
  * EarthGlobeShaders.ts — 우주 모드 3D 지구본 · 해양 · 대기 껍질 GLSL 셰이더 모음.
  * EarthGlobeGL.tsx 에서 GPU 셰이더 문자열을 분리해 관리합니다.
  */
-import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale'; import { LOCAL_DETAIL_GLSL } from './globeLocalDetail';
+import { GLOBE_ATMOS_KM, GLOBE_VERT_EXAG } from './globeScale'; import { LOCAL_DETAIL_GLSL } from './globeLocalDetail'; import { GLOBAL_CLOUD_GLSL } from '../../utils/weather/globalCloudGrid';
 
 /**
  * 해빛의 대기 투과율(2026-12-02) — 우주에서 본 낮밤 경계(노을)를 지상 일몰 식이 아니라 광선 적분으로.
@@ -256,7 +256,7 @@ float cloudClimAt(float m, vec2 uv) {
 }
 
 const float PI = 3.14159265359;
-const float RAD = 0.01745329252; ${LOCAL_DETAIL_GLSL}
+const float RAD = 0.01745329252; ${LOCAL_DETAIL_GLSL} ${GLOBAL_CLOUD_GLSL}
 
 float hash3(vec3 p) {
   p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -371,8 +371,8 @@ vec4 cloudWindAt(vec3 pE, float mCont) {
 // 국소 잡음에 의한 좌표 왜곡을 넣지 않고 순수 거시 대기 흐름 유선을 따라 이동시켜 나무결·등고선 고리 아티팩트를 원천 방지.
 vec3 cloudStreamAdvect(vec3 pE, float mCont, float timeHoursShift, out vec3 outWindV, out float outWindStr, out float outCurv) {
   vec4 w0 = cloudWindAt(pE, mCont);
-  // 시간 스크롤(timeHoursShift, -36~+36시간)과 기본 기단 이류 거리를 합산해 실제 2차원 대기 대순환 유선을 따라 구름 기단을 이동
-  float advStep = 0.052 + 0.0022 * timeHoursShift;
+  // 시간 스크롤(timeHoursShift)을 따라 대기 대순환 유선으로 이류 (실시간 스냅샷 활성 시 기준 시각 오프셋 0)
+  float advStep = mix(0.052, 0.0, uGlobalCloudValid * uGlobalCloudWeight) + 0.0030 * timeHoursShift;
   vec3 pMid = normalize(pE - w0.xyz * (advStep * 0.55 * w0.w));
   vec4 w1 = cloudWindAt(pMid, mCont);
   vec3 pEnd = normalize(pE - w1.xyz * (advStep * w1.w));
@@ -435,18 +435,18 @@ float cloudFieldU(float n, float sd) {
   return 0.5 * (1.0 + tanh(0.7978845 * (x + 0.044715 * x * x * x)));
 }
 
-// 한 위치의 운량 조회 (인접 월 부드러운 전환 포함)
+// 한 위치의 운량 조회 (인접 월 전환 + 실시간 전지구 84점 구면 보간 스냅샷 혼합)
 float sampleCloudClimMonth(vec3 p, float mI, float wPrev, float wNext) {
   float lat = asin(clamp(p.y, -1.0, 1.0));
   vec2 uv = vec2(fract(atan(p.x, p.z) / (2.0 * PI) + 0.5), clamp(0.5 - lat / PI, 0.0, 1.0));
-  float f = cloudClimAt(mI, uv);
-  if (wPrev > 0.001) f = mix(f, cloudClimAt(mI - 1.0 + 12.0, uv), 0.5 * wPrev);
-  if (wNext > 0.001) f = mix(f, cloudClimAt(mI + 1.0, uv), 0.5 * wNext);
+  float f = uCloudClimValid > 0.5 ? cloudClimAt(mI, uv) : 0.35;
+  if (uCloudClimValid > 0.5 && wPrev > 0.001) f = mix(f, cloudClimAt(mI - 1.0 + 12.0, uv), 0.5 * wPrev);
+  if (uCloudClimValid > 0.5 && wNext > 0.001) f = mix(f, cloudClimAt(mI + 1.0, uv), 0.5 * wNext);
+  if (uGlobalCloudValid > 0.5 && uGlobalCloudWeight > 0.001) f = mix(f, sampleGlobalCloudRgbaAt(uv).a, uGlobalCloudWeight);
   return f;
 }
 
-// 지구 전체 단위의 대기 대순환 유선(~1,800 km 라그랑주 궤적)을 따라 MODIS 운량을 4점 적분하여,
-// 하루짜리 스냅샷의 국소 구름 조각들을 행성 규모의 무역풍 구름대·몬순 수증기 강·중위도 한랭전선·거대 온대저기압 콤마 구름띠로 이어 줌
+// 지구 전체 단위의 대기 대순환 유선(~1,800 km 라그랑주 궤적)을 따라 운량을 4점 적분해 거시 기단·전선 구름띠로 연결
 float cloudFAt(vec3 q, float mCont, float mI, float wPrev, float wNext) {
   vec4 w0 = cloudWindAt(q, mCont);
   vec3 q1 = normalize(q - w0.xyz * (0.065 * w0.w));
@@ -463,7 +463,7 @@ float cloudFAt(vec3 q, float mCont, float mI, float wPrev, float wNext) {
   float fStreamAvg = f0 * 0.36 + f1 * 0.28 + f2 * 0.22 + f3 * 0.14;
   float fStreamPlume = max(fStreamAvg, max(f1, f2) * 0.78);
   float fq = mix(fStreamAvg, fStreamPlume, clamp((w0.w - 0.55) * 0.45, 0.0, 0.55));
-  float locCw = 0.0, locC = sampleLocalCloudAt(q, locCw); return mix(cloudLess(fq, uCloudLess), locC, locCw);
+  float effLess = uCloudLess * (1.0 - 0.72 * uGlobalCloudValid * uGlobalCloudWeight); float locCw = 0.0, locC = sampleLocalCloudAt(q, locCw); return mix(cloudLess(fq, effLess), locC, locCw);
 }
 
 // 한 점의 구름 (불투명도, 두께 0~1, 꼭대기 높이 0~1).
@@ -897,9 +897,8 @@ void main() {
     float latC = asin(clamp(nCloudE.y, -1.0, 1.0));
     float absLatC = abs(latC) / RAD;
     float latDeg = latC / RAD;
-    // 구름 이동(2026-12-04): 단순 위도별 동서 회전이 아니라 월별·계절별 전지구 2차원 대기 대순환 유선(uWindTex)을 따라 기단과 구름이 함께 흘러감.
-    //   시간은 72 시간 삼각파(−36 ~ +36 시간)로 날짜 경계에서 튀지 않고 연속 이류.
-    float tri = abs(mod(uTimeHours, 144.0) - 72.0) - 36.0;
+    // 구름 이동: 월별·계절별 전지구 2차원 대기 대순환 유선(uWindTex)을 따라 실시간 스냅샷(±24h) 또는 기후 구름이 연속 이류
+    float tri = mix(abs(mod(uTimeHours, 144.0) - 72.0) - 36.0, uGlobalCloudAgeH, uGlobalCloudValid * uGlobalCloudWeight);
     float mCont = uCloudMonth;
     float mI0 = floor(mCont);
     vec3 windV = vec3(1.0, 0.0, 0.0);
@@ -919,7 +918,7 @@ void main() {
     float cloudThick = 1.0;   // 두께(0 얇음 ~ 1 짙음) — 아래 구름 색 밝기
     float cloudBump = 1.0;    // 구름 꼭대기 비탈의 해 받이(평평 = 1)
     float cloudShadow = uShadowOn > 0.5 ? cloudAlpha * 0.55 : 0.0;
-    if (uCloudClimValid > 0.5) {
+    if (uCloudClimValid > 0.5 || (uGlobalCloudValid > 0.5 && uGlobalCloudWeight > 0.001)) {
       float mI = mI0, mF = mCont - mI;
       float wPrev = 1.0 - smoothstep(0.0, 0.07, mF), wNext = smoothstep(0.93, 1.0, mF);
       // 1,800 km 전지구 대기 대순환 유선을 따라 운량을 4점 적분하여 하루짜리 구름 조각들을 거시 기단·전선 구름대로 연결

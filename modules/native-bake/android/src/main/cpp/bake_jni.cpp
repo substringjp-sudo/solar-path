@@ -69,6 +69,8 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "terrain_bake.h"
 #include "urban_bake.h"
 #include "globe_bake.h"
+#include "global_cloud_bake.h"
+#include "regional_terrain_bake.h"
 #include "canvas_bake.h"
 #include "far_lights_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
@@ -861,5 +863,58 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildCityLightPoints(
   if (packed.empty() || cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 전지구 성긴 기상 격자(구면 Barnes 2-pass) → RGBA8(dstW*dstH*4). ints=[dstW,dstH,sampleCount], scalars=[sigmaDeg,gamma].
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBakeGlobalCloudGrid(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray samplesArr) {
+  if (!intsArr || !scalarsArr || !samplesArr) return nullptr;
+  if (env->GetArrayLength(intsArr) < 3 || env->GetArrayLength(scalarsArr) < 2) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int dstW = iv[0], dstH = iv[1], sampleCount = iv[2];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (dstW <= 0 || dstH <= 0 || sampleCount < 0) return nullptr;
+  if (sampleCount > 0 && env->GetArrayLength(samplesArr) < sampleCount * 6) return nullptr;
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double sigmaDeg = sc[0], gamma = sc[1];
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+  jdouble* sm = sampleCount > 0 ? env->GetDoubleArrayElements(samplesArr, nullptr) : nullptr;
+  std::vector<uint8_t> out((size_t)dstW * dstH * 4);
+  bool ok = bake::bakeGlobalCloudGridRgba(dstW, dstH, sampleCount, sigmaDeg, gamma, sm, out.data());
+  if (sm) env->ReleaseDoubleArrayElements(samplesArr, sm, JNI_ABORT);
+  if (!ok) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 광역 3D 과장 지형 메시 생성 → packed float32[gridW*gridH*9] (pos3, norm3, uv2, elev1).
+// ints=[gridW, gridH, demW, demH], scalars=[spanKm, vertExag, curvatureStrength].
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildRegionalTerrainMesh(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray demRgbaBytes) {
+  if (!intsArr || !scalarsArr || env->GetArrayLength(intsArr) < 4 || env->GetArrayLength(scalarsArr) < 3) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int gridW = iv[0], gridH = iv[1], demW = iv[2], demH = iv[3];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (gridW < 2 || gridH < 2) return nullptr;
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double spanKm = sc[0], vertExag = sc[1], curvStr = sc[2];
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+  std::vector<uint8_t> demBuf;
+  if (demW > 0 && demH > 0 && demRgbaBytes && env->GetArrayLength(demRgbaBytes) >= (jsize)((size_t)demW * demH * 4)) {
+    demBuf.resize((size_t)demW * demH * 4);
+    env->GetByteArrayRegion(demRgbaBytes, 0, (jsize)demBuf.size(), reinterpret_cast<jbyte*>(demBuf.data()));
+  }
+  std::vector<float> out((size_t)gridW * gridH * 9);
+  bool ok = bake::buildRegionalTerrainMeshCpp(
+      gridW, gridH, spanKm, vertExag, curvStr,
+      demBuf.empty() ? 0 : demW, demBuf.empty() ? 0 : demH, demBuf.empty() ? nullptr : demBuf.data(),
+      out.data());
+  if (!ok) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }

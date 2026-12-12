@@ -1,0 +1,359 @@
+/**
+ * SatelliteBridge.tsx — 지상 3D 시뮬레이션과 우주 지구본(EarthGlobeGL) 사이의 3D 과장 지형 위성 브릿지.
+ *
+ * - 지상에서 상승해 브릿지에 도착하면 자동으로 36° 입체 시점으로 부드럽게 기울어지고,
+ *   지상이나 지구본으로 빠져나갈 때는 수직·북쪽 정렬로 자연스럽게 복귀합니다.
+ * - C++ 멀티스레드 커널(`loadRegionalTerrainMesh`) + DEM 타일 캐시·프리패치로 빠른 이동에도 즉시 3D를 유지합니다.
+ */
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Animated, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
+import { Compass, Layers, RotateCw } from '../ui/icons';
+import { GlassSurface } from '../glass/GlassSurface';
+import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, clamp01, easeOutCubic, globeOpacityForProgress } from '../../utils/navigation/zoomContinuum';
+import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
+import { buildSatelliteBridgeLayers } from '../../utils/terrain/satelliteBridgeTiles';
+import { SatelliteBridgeScene } from './SatelliteBridgeScene';
+import { useSatelliteBridgeGestures, type BridgeGestureView } from './useSatelliteBridgeGestures';
+
+export interface SatelliteBridgeHandle {
+  setView: (v: { lat: number; lon: number; lonDelta: number; width: number }) => void;
+}
+
+interface SatelliteBridgeProps {
+  homeLat: number;
+  homeLon: number;
+  width: number;
+  height: number;
+  sunAltitude: number;
+  sunAzimuth?: number;
+  selectedDateMs?: number;
+  opacity: Animated.Value;
+  initialLat: number;
+  initialLon: number;
+  initialLonDelta: number;
+  interactive?: boolean;
+  onViewChanging?: (v: { latitude: number; longitude: number; radius: number }) => void;
+  onViewChange?: (v: { latitude: number; longitude: number; radius: number }) => void;
+  onSelectLocation?: (coord: { latitude: number; longitude: number }) => void;
+}
+
+const TOGGLE_3D_TILT_DEG = HANDOFF_TILT_DEG;
+const GLOBE_STRAIGHTEN_LO_DEG = 1.2;
+const GLOBE_STRAIGHTEN_HI_DEG = 3.6;
+
+function crossfadeTargetTilt(lonDelta: number): number {
+  if (lonDelta <= GLOBE_STRAIGHTEN_LO_DEG) return HANDOFF_TILT_DEG;
+  const t = clamp01((lonDelta - GLOBE_STRAIGHTEN_LO_DEG) / (GLOBE_STRAIGHTEN_HI_DEG - GLOBE_STRAIGHTEN_LO_DEG));
+  return HANDOFF_TILT_DEG * (1 - t);
+}
+
+/** 위치가 바뀔 때 무료 위성 타일을 백그라운드에서 미리 캐시해 상승 시 즉시 표시되도록 합니다. */
+export function prefetchSatelliteBridgeTiles(lat: number, lon: number): void {
+  const layers = buildSatelliteBridgeLayers(lat, lon);
+  for (const layer of layers) {
+    for (const tile of layer.tiles) {
+      Image.prefetch(tile.url).catch(() => {});
+    }
+  }
+}
+
+/** 위성 브릿지·지구본 배타 전환 상태(온기 타이머·준비 콜백·Opacity Animated)를 묶어 관리합니다. */
+export function useSatelliteBridgeState(
+  ascended: boolean,
+  reachedBridge: boolean,
+  zoomProgressRef: React.MutableRefObject<number>,
+  mapOpacityAnim: Animated.Value,
+) {
+  const [bridgeWarm, setBridgeWarm] = useState(false);
+  useEffect(() => {
+    if (ascended) { setBridgeWarm(true); return; }
+    const t = setTimeout(() => setBridgeWarm(false), 4000);
+    return () => clearTimeout(t);
+  }, [ascended]);
+  const [overlayWarm, setOverlayWarm] = useState(false);
+  useEffect(() => {
+    if (reachedBridge) { setOverlayWarm(true); return; }
+    const t = setTimeout(() => setOverlayWarm(false), 6000);
+    return () => clearTimeout(t);
+  }, [reachedBridge]);
+  const satelliteBridgeRef = useRef<SatelliteBridgeHandle>(null);
+  const bridgeOpacityAnim = useRef(new Animated.Value(0)).current;
+  const globeReadyRef = useRef(false);
+  const [globeReady, setGlobeReady] = useState(false);
+  const onGlobeReadyChange = useCallback((ready: boolean) => {
+    globeReadyRef.current = ready;
+    setGlobeReady(ready);
+    const p = zoomProgressRef.current;
+    if (ready && p >= P_GLOBE_FADE_START) {
+      Animated.timing(mapOpacityAnim, { toValue: globeOpacityForProgress(p), duration: 220, useNativeDriver: false }).start();
+    } else if (!ready) {
+      mapOpacityAnim.setValue(0);
+    }
+  }, [mapOpacityAnim, zoomProgressRef]);
+  return { bridgeWarm, overlayWarm, setOverlayWarm, satelliteBridgeRef, bridgeOpacityAnim, globeReadyRef, globeReady, onGlobeReadyChange };
+}
+
+/** 위치 정착 2.5초 후 무료 위성 브릿지 타일을 유휴 시점에 미리 캐시합니다. */
+export function useSatelliteBridgePrefetch(isActive: boolean, lat: number, lon: number): void {
+  const keyRef = useRef('');
+  useEffect(() => {
+    if (!isActive) return;
+    const key = `${Math.round(lat * 20) / 20},${Math.round(lon * 20) / 20}`;
+    if (keyRef.current === key) return;
+    const t = setTimeout(() => { keyRef.current = key; prefetchSatelliteBridgeTiles(lat, lon); }, 2500);
+    return () => clearTimeout(t);
+  }, [isActive, lat, lon]);
+}
+
+function shortestYawDelta(from: number, to: number): number {
+  return ((((to - from) % 360) + 540) % 360) - 180;
+}
+
+function useBridgePoseAnimator(
+  viewRef: React.MutableRefObject<BridgeGestureView>,
+  applyPose: (next: BridgeGestureView, notifyParent: boolean) => void,
+) {
+  const animRafRef = useRef<number | null>(null);
+  const stopPoseAnim = useCallback(() => {
+    if (animRafRef.current !== null) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+  }, []);
+  const animateTiltYaw = useCallback((targetTilt: number, targetYaw: number | null, durationMs: number) => {
+    stopPoseAnim();
+    const startTilt = viewRef.current.tiltDeg;
+    const startYaw = viewRef.current.yawDeg;
+    const yawDelta = targetYaw === null ? 0 : shortestYawDelta(startYaw, targetYaw);
+    if (Math.abs(targetTilt - startTilt) < 0.2 && Math.abs(yawDelta) < 0.2) return;
+    const t0 = Date.now();
+    const tick = () => {
+      const k = easeOutCubic(Math.min(1, (Date.now() - t0) / Math.max(1, durationMs)));
+      const cur = viewRef.current;
+      const nextYaw = targetYaw === null ? cur.yawDeg : (((startYaw + yawDelta * k) % 360) + 360) % 360;
+      applyPose({ ...cur, tiltDeg: startTilt + (targetTilt - startTilt) * k, yawDeg: nextYaw }, false);
+      if (k < 1) animRafRef.current = requestAnimationFrame(tick);
+      else animRafRef.current = null;
+    };
+    animRafRef.current = requestAnimationFrame(tick);
+  }, [applyPose, stopPoseAnim, viewRef]);
+  return { stopPoseAnim, animateTiltYaw };
+}
+
+export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle, SatelliteBridgeProps>(({
+  width,
+  height,
+  sunAltitude,
+  sunAzimuth = 180,
+  selectedDateMs,
+  opacity,
+  initialLat,
+  initialLon,
+  initialLonDelta,
+  interactive = false,
+  onViewChanging,
+  onViewChange,
+  onSelectLocation,
+}, ref) => {
+  const sceneRef = useRef<SatelliteBridgeScene | null>(null);
+  const sizeRef = useRef({ w: Math.max(1, width), h: Math.max(1, height) });
+  sizeRef.current = { w: Math.max(1, width), h: Math.max(1, height) };
+
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
+  const onViewChangingRef = useRef(onViewChanging);
+  onViewChangingRef.current = onViewChanging;
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  const onSelectLocationRef = useRef(onSelectLocation);
+  onSelectLocationRef.current = onSelectLocation;
+
+  const [orbitMode, setOrbitMode] = useState(false);
+  const orbitModeRef = useRef(false);
+  orbitModeRef.current = orbitMode;
+  const initialTilt = crossfadeTargetTilt(initialLonDelta);
+  const [isTilted, setIsTilted] = useState(initialTilt > 6);
+  const [isRotated, setIsRotated] = useState(false);
+  const viewRef = useRef<BridgeGestureView>({ lat: initialLat, lon: initialLon, lonDelta: initialLonDelta, yawDeg: 0, tiltDeg: initialTilt });
+
+  const applyPose = useCallback((next: BridgeGestureView, notifyParent: boolean) => {
+    viewRef.current = next;
+    const { w, h } = sizeRef.current;
+    sceneRef.current?.setView({ ...next, width: w, height: h });
+    const tilted = next.tiltDeg > 6;
+    const rotated = Math.min(next.yawDeg, 360 - next.yawDeg) > 2;
+    setIsTilted((prev) => (prev === tilted ? prev : tilted));
+    setIsRotated((prev) => (prev === rotated ? prev : rotated));
+    if (notifyParent) {
+      onViewChangingRef.current?.({
+        latitude: next.lat,
+        longitude: next.lon,
+        radius: globeRadiusForDelta(next.lat, next.lonDelta, w),
+      });
+    }
+  }, []);
+
+  const { stopPoseAnim, animateTiltYaw } = useBridgePoseAnimator(viewRef, applyPose);
+
+  // 브릿지 이탈 시(지상 쪽은 45°, 지구본 쪽은 0°) 자연스럽게 전환 각도를 맞춤
+  useEffect(() => {
+    if (interactive) return;
+    setOrbitMode(false);
+    animateTiltYaw(crossfadeTargetTilt(viewRef.current.lonDelta), 0, 240);
+  }, [interactive, animateTiltYaw]);
+
+  const notifySettled = useCallback((final: BridgeGestureView) => {
+    const { w } = sizeRef.current;
+    onViewChangeRef.current?.({
+      latitude: final.lat,
+      longitude: final.lon,
+      radius: globeRadiusForDelta(final.lat, final.lonDelta, w),
+    });
+  }, []);
+
+  const panByScreenDelta = useCallback(
+    (x0: number, y0: number, x1: number, y1: number) => sceneRef.current?.panByScreenDelta(x0, y0, x1, y1) ?? null,
+    [],
+  );
+  const pickLatLon = useCallback((x: number, y: number) => sceneRef.current?.pickLatLonAtScreen(x, y) ?? null, []);
+  const onUserAdjustTilt = useCallback(() => stopPoseAnim(), [stopPoseAnim]);
+
+  const panResponder = useSatelliteBridgeGestures({
+    interactiveRef,
+    orbitModeRef,
+    viewRef,
+    sizeRef,
+    applyPose,
+    notifySettled,
+    panByScreenDelta,
+    pickLatLon,
+    onUserAdjustTilt,
+    onSelectLocationRef,
+  });
+
+  useImperativeHandle(ref, () => ({
+    setView: ({ lat, lon, lonDelta, width: w }) => {
+      const cur = viewRef.current;
+      const next: BridgeGestureView = interactiveRef.current
+        ? { ...cur, lat, lon, lonDelta }
+        : { lat, lon, lonDelta, yawDeg: 0, tiltDeg: crossfadeTargetTilt(lonDelta) };
+      viewRef.current = next;
+      sceneRef.current?.setView({ ...next, width: Math.max(1, w || sizeRef.current.w), height: sizeRef.current.h });
+    },
+  }), []);
+
+  useEffect(() => {
+    sceneRef.current?.setView({ ...viewRef.current, width: Math.max(1, width), height: Math.max(1, height) });
+  }, [width, height]);
+
+  useEffect(() => {
+    sceneRef.current?.setEnvironment(sunAltitude, sunAzimuth, selectedDateMs ?? Date.now());
+  }, [sunAltitude, sunAzimuth, selectedDateMs]);
+
+  useEffect(() => () => {
+    stopPoseAnim();
+    sceneRef.current?.dispose();
+    sceneRef.current = null;
+  }, [stopPoseAnim]);
+
+  const onContextCreate = useCallback((gl: ExpoWebGLRenderingContext) => {
+    sceneRef.current?.dispose();
+    const sc = new SatelliteBridgeScene(gl, { ...viewRef.current, width: sizeRef.current.w, height: sizeRef.current.h });
+    sc.setEnvironment(sunAltitude, sunAzimuth, selectedDateMs ?? Date.now());
+    sceneRef.current = sc;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggle2D3D = useCallback(() => {
+    if (viewRef.current.tiltDeg > 10) {
+      setOrbitMode(false);
+      animateTiltYaw(0, null, 320);
+    } else {
+      animateTiltYaw(TOGGLE_3D_TILT_DEG, null, 360);
+    }
+  }, [animateTiltYaw]);
+
+  const toggleOrbitMode = useCallback(() => {
+    setOrbitMode((prev) => {
+      const nextMode = !prev;
+      if (nextMode && viewRef.current.tiltDeg < 14) animateTiltYaw(TOGGLE_3D_TILT_DEG, null, 320);
+      return nextMode;
+    });
+  }, [animateTiltYaw]);
+
+  const resetNorth = useCallback(() => {
+    animateTiltYaw(viewRef.current.tiltDeg, 0, 300);
+  }, [animateTiltYaw]);
+
+  return (
+    <Animated.View
+      pointerEvents={interactive ? 'auto' : 'none'}
+      collapsable={false}
+      style={[StyleSheet.absoluteFillObject, styles.root, { opacity }]}
+    >
+      <View style={StyleSheet.absoluteFillObject} {...panResponder.panHandlers}>
+        <GLView style={StyleSheet.absoluteFillObject} onContextCreate={onContextCreate} />
+      </View>
+      {interactive && (
+        <SatelliteBridgeControls
+          isTilted={isTilted}
+          orbitMode={orbitMode}
+          isRotated={isRotated}
+          onToggle2D3D={toggle2D3D}
+          onToggleOrbit={toggleOrbitMode}
+          onResetNorth={resetNorth}
+        />
+      )}
+    </Animated.View>
+  );
+}));
+
+function SatelliteBridgeControls({
+  isTilted,
+  orbitMode,
+  isRotated,
+  onToggle2D3D,
+  onToggleOrbit,
+  onResetNorth,
+}: {
+  isTilted: boolean;
+  orbitMode: boolean;
+  isRotated: boolean;
+  onToggle2D3D: () => void;
+  onToggleOrbit: () => void;
+  onResetNorth: () => void;
+}) {
+  return (
+    <View style={styles.controlsCol} pointerEvents="box-none">
+      <TouchableOpacity activeOpacity={0.8} onPress={onToggle2D3D}>
+        <GlassSurface blurred style={[styles.pillBtn, isTilted && styles.pillBtnActive]}>
+          <Layers size={14} color={isTilted ? '#38BDF8' : '#E2E8F0'} />
+          <Text style={[styles.pillText, isTilted && styles.pillTextActive]}>{isTilted ? '3D' : '2D'}</Text>
+        </GlassSurface>
+      </TouchableOpacity>
+      <TouchableOpacity activeOpacity={0.8} onPress={onToggleOrbit}>
+        <GlassSurface blurred style={[styles.pillBtn, orbitMode && styles.pillBtnActive]}>
+          <RotateCw size={14} color={orbitMode ? '#38BDF8' : '#E2E8F0'} />
+          <Text style={[styles.pillText, orbitMode && styles.pillTextActive]}>회전</Text>
+        </GlassSurface>
+      </TouchableOpacity>
+      {isRotated && (
+        <TouchableOpacity activeOpacity={0.8} onPress={onResetNorth}>
+          <GlassSurface blurred style={styles.pillBtn}>
+            <Compass size={14} color="#E2E8F0" />
+            <Text style={styles.pillText}>북쪽</Text>
+          </GlassSurface>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { backgroundColor: '#061121', overflow: 'hidden' },
+  controlsCol: { position: 'absolute', top: 64, right: 12, gap: 8, alignItems: 'flex-end' },
+  pillBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 16 },
+  pillBtnActive: { borderColor: 'rgba(56, 189, 248, 0.55)', backgroundColor: 'rgba(14, 116, 144, 0.35)' },
+  pillText: { color: '#E2E8F0', fontSize: 12, fontWeight: '600' },
+  pillTextActive: { color: '#38BDF8' },
+});

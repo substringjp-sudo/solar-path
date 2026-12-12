@@ -9,10 +9,10 @@
  * 구간: ground(≤1.0) · lift(1.0~1.05) · mount(1.05~1.3, 지도·구 미리 뜸) · fade(1.3~1.38, 지도가 3D 위로 겹침) · map(≥1.38, 3D 멈춤).
  * 계측 자체 비용은 프레임당 덧셈 몇 번뿐이라 늘 켜 둡니다. 상공(p>0.9) 근처가 아니면 기록하지 않습니다.
  */
-import { P_FOV_END, P_MAP_MOUNT, P_FADE_START, P_HANDOFF } from '../navigation/zoomContinuum';
+import { P_FOV_END, P_FADE_START, P_HANDOFF, P_GLOBE_FADE_START } from '../navigation/zoomContinuum';
 
 type Kind = 'gl' | 'call' | 'cost';
-const BAND_NAMES = ['ground', 'lift', 'mount', 'fade', 'map'] as const;
+const BAND_NAMES = ['ground', 'lift', 'fade', 'bridge', 'globe'] as const;
 
 interface Acc { n: number; sum: number; max: number; slow: number }
 const mk = (): Acc => ({ n: 0, sum: 0, max: 0, slow: 0 });
@@ -20,7 +20,7 @@ let bands = BAND_NAMES.map(() => ({ gl: mk(), call: mk(), cost: mk(), state: 0 }
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let seq = 0;
 
-const bandOf = (p: number): number => (p <= P_FOV_END ? 0 : p <= P_MAP_MOUNT ? 1 : p <= P_FADE_START ? 2 : p < P_HANDOFF ? 3 : 4);
+const bandOf = (p: number): number => (p <= P_FOV_END ? 0 : p <= P_FADE_START ? 1 : p < P_HANDOFF ? 2 : p < P_GLOBE_FADE_START ? 3 : 4);
 
 export function recordAscent(kind: Kind, p: number, ms: number): void {
   if (p < 0.9 || !Number.isFinite(ms) || ms < 0) return;

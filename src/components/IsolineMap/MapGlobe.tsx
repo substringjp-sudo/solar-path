@@ -66,8 +66,8 @@ interface MapGlobeProps {
   interactive?: boolean;
   /** 처음 형태 — 0 = 타일과 같은 메르카토르, 1 = 정사영 구(§153). */
   initialMorph?: number;
-  /** 구 안의 손짓(끌기·벌리기·관성) 동안 프레임마다 지금 한가운데·반지름을 알립니다 — 부모가 형태·겹·밑의 지도를 같이 옮깁니다. */
   onViewChanging?: (v: { latitude: number; longitude: number; radius: number }) => void;
+  onGlobeReadyChange?: (ready: boolean) => void;
 }
 
 /** `joinOnSphere` — `globeGeometry.ts`로 추출. */
@@ -105,8 +105,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   moonFraction: moonFractionProp = 0.5,
   visible = true,
   interactive,
-  initialMorph = 1,
-  onViewChanging,
+  initialMorph = 1, onViewChanging, onGlobeReadyChange,
 }, ref) => {
   // 2026-11-18 시간 막대를 끄는 동안에도 해·달·밤 경계가 따라 움직이게(사용자 요청). 막대는 손을 뗄 때만
   // 시각을 커밋하므로(createIdleCommit) 그동안은 emitScrubTime 의 시각으로 직접 셉니다. 분이 바뀔 때만,
@@ -760,7 +759,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             showCloudShadow={layers.cloudShadow} cloudRing={layers.localCloud ? cloudRing : null} cloudRingCenter={cloudRingCenter}
             groundGrain={groundGrainOn}
             groundGrainCell={1 / Math.max(0.15, volResForGrain)}
-            onReadyChange={setGlGlobeReady}
+            onReadyChange={(r) => { setGlGlobeReady(r); onGlobeReadyChange?.(r); }}
           />
         )}
         <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>

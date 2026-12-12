@@ -15,7 +15,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import type { GK4 } from './skyScene3DGlVolStep';
 
 export function glStage4(k: GK4) {
-  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, bottomInsetRef, sunAltRef, sunAzRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundRef, lastCityLightValRef, gst } = k;
+  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundRef, lastCityLightValRef, gst } = k;
 
 
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null, timewarpMat: THREE.Matrix3 | null = null) => {
@@ -111,6 +111,11 @@ export function glStage4(k: GK4) {
       const ratio = pixelRatioRef.current || 1;
       const curVw = layoutSizeRef.current.w || sceneWidthRef.current || gl.drawingBufferWidth / ratio;
       const curVh = layoutSizeRef.current.h || viewSizeRef.current.h || gl.drawingBufferHeight / ratio;
+      const groundHudVisible = !hideHudOverlayRef.current && zoomProgressRef.current <= P_FOV_END + 0.05 && remoteViewRef.current === null;
+      const moonPos = moonRef.current?.group?.position;
+      const moonLen = moonPos ? moonPos.length() : 0;
+      const moonAltDeg = moonLen > 1e-4 ? (Math.asin(Math.max(-1, Math.min(1, moonPos!.y / moonLen))) * 180) / Math.PI : undefined;
+      const moonAzDeg = moonLen > 1e-4 ? ((Math.atan2(moonPos!.x, -moonPos!.z) * 180) / Math.PI + 360) % 360 : undefined;
       sunEdgeRef.current?.updateFromCamera({
         camera,
         vw: curVw,
@@ -118,11 +123,18 @@ export function glStage4(k: GK4) {
         bottomInset: bottomInsetRef.current,
         sunAltDeg: sunAltRef.current,
         sunAzDeg: sunAzRef.current,
-        visible:
-          !hideHudOverlayRef.current &&
-          layersRef.current.sun !== false &&
-          zoomProgressRef.current <= P_FOV_END + 0.05 &&
-          remoteViewRef.current === null,
+        moonAltDeg,
+        moonAzDeg,
+        sunVisible: layersRef.current.sun !== false,
+        moonVisible: layersRef.current.moon !== false,
+        visible: groundHudVisible,
+      });
+      compassRulerRef.current?.updateFromCamera({
+        camera,
+        vw: curVw,
+        vh: curVh,
+        bottomInset: bottomInsetRef.current,
+        visible: groundHudVisible,
       });
       const nowForLabel = Date.now();
       if (layersRef.current.labels === false || nowForLabel - lastLabelUpdateMsRef.current < 250) return;

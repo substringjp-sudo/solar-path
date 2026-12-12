@@ -21,6 +21,7 @@ import { useSkyGlobeOverlays } from './useSkyGlobeOverlays';
 import { useSkyGestures } from './useSkyGestures';
 
 import { type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
+import { type BottomCompassRulerHandle } from './BottomCompassRuler';
 import { P_FOV_END, P_HANDOFF, lonDeltaForProgress, progressForLonDelta } from '../../utils/navigation/zoomContinuum';
 import { fetchMetarReports, nearestStationLatest } from '../../utils/weather/metar';
 import { PRESET_OPTICS, representativePresetForObserver } from '../../utils/weather/cloudPresets';
@@ -213,6 +214,7 @@ export function useSky3D2(c: C2) {
     requestRender(2);
   }
   const sunEdgeRef = useRef<OffscreenSunEdgeIndicatorHandle | null>(null);
+  const compassRulerRef = useRef<BottomCompassRulerHandle | null>(null);
 
   useEffect(() => {
     cameraAzimuthPropRef.current = cameraAzimuthProp;
@@ -513,7 +515,6 @@ export function useSky3D2(c: C2) {
   });
 
   // GLView 컨텍스트 초기화
-
-  return { cachedAtmosphereRef, cachedAtmosphereMsRef, cachedPlanetPointsRef, cachedPlanetPointsMsRef, cachedMoonMagLimitRef, cachedMoonMagMsRef, cachedMoonBaseMagRef, sunDiscRadiusDegRef, lastCelestialPathsMsRef, lastLabelUpdateMsRef, lastSkyMeanSunAltRef, lastSkyMeanSunAzRef, lastSkyMeanAtmosRef, cachedSkyMeanRGBRef, cachedHorizonRGBRef, metarLat, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, disableGesturesRef, hideHudOverlayRef, bottomInsetRef, sunEdgeRef, teleportTarget, language, startDivingLanding, overlayMinute, globeCelestialData, allTerminators, nightPolygonCoords, cloudRing, cloudRingCenter, topView, observerWeather, windCacheRef, layerWindsNow, opticsForLayer, lastAzUpdateMsRef, panResponder };
+  return { cachedAtmosphereRef, cachedAtmosphereMsRef, cachedPlanetPointsRef, cachedPlanetPointsMsRef, cachedMoonMagLimitRef, cachedMoonMagMsRef, cachedMoonBaseMagRef, sunDiscRadiusDegRef, lastCelestialPathsMsRef, lastLabelUpdateMsRef, lastSkyMeanSunAltRef, lastSkyMeanSunAzRef, lastSkyMeanAtmosRef, cachedSkyMeanRGBRef, cachedHorizonRGBRef, metarLat, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, disableGesturesRef, hideHudOverlayRef, bottomInsetRef, sunEdgeRef, compassRulerRef, teleportTarget, language, startDivingLanding, overlayMinute, globeCelestialData, allTerminators, nightPolygonCoords, cloudRing, cloudRingCenter, topView, observerWeather, windCacheRef, layerWindsNow, opticsForLayer, lastAzUpdateMsRef, panResponder };
 }
 export type C3 = C2 & ReturnType<typeof useSky3D2>;

@@ -1,0 +1,363 @@
+/**
+ * SatelliteBridgeSlotPool.ts — 3D 위성 브릿지용 더블버퍼 지형 슬롯 생성·고도/육지바다/도시맵 패킹·위성 타일 LRU 스티칭·외곽 곡면 지구 메쉬 헬퍼.
+ */
+import * as THREE from 'three';
+import { loadTextureAsync } from 'expo-three';
+import { LAND_SDF_PNG_B64 } from '../../utils/terrain/landMaskData';
+import { decodeGrayPng, lightAt, type NightLights } from '../../utils/buildings/cityLightMap';
+import { fromBase64, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
+import { esriWorldImageryUrl } from '../../utils/terrain/satelliteBridgeTiles';
+import {
+  REGIONAL_BLOCK_SIDE,
+  REGIONAL_GRID_H,
+  REGIONAL_GRID_W,
+  getRegularGridIndices,
+  regionalExagForZoom,
+  type RegionalBlockSpec,
+  type RegionalTerrainMeshData,
+} from '../../utils/terrain/regionalReliefMesh';
+import { createGlobalCloudUniforms } from '../../utils/weather/globalCloudGrid';
+import { REGIONAL_TERRAIN_FRAG, REGIONAL_TERRAIN_VERT } from './SatelliteBridgeShaders';
+
+export interface TerrainSlot {
+  geo: THREE.BufferGeometry;
+  mat: THREE.ShaderMaterial;
+  mesh: THREE.Mesh;
+  satTarget: THREE.WebGLRenderTarget;
+  elevTex: THREE.DataTexture;
+  block: RegionalBlockSpec | null;
+}
+
+const SAT_TARGET_PX = 1024;
+const MAX_SAT_TILE_CACHE = 90;
+const GLOBAL_MASK_W = 720;
+const GLOBAL_MASK_H = 360;
+
+let cachedLandSdf: NightLights | null = null;
+
+function getLandSdfMap(): NightLights | null {
+  if (cachedLandSdf) return cachedLandSdf;
+  try {
+    cachedLandSdf = decodeGrayPng(fromBase64(LAND_SDF_PNG_B64));
+  } catch {
+    cachedLandSdf = null;
+  }
+  return cachedLandSdf;
+}
+
+function sampleGrayBilinear(m: NightLights, lat: number, lon: number): number {
+  const fx = ((lon + 180) / 360) * m.w - 0.5;
+  const fy = ((90 - lat) / 180) * m.h - 0.5;
+  const x0 = Math.floor(fx);
+  const y0 = Math.max(0, Math.min(m.h - 2, Math.floor(fy)));
+  const u = fx - x0;
+  const v = Math.min(1, Math.max(0, fy - y0));
+  const at = (x: number, y: number) => m.data[y * m.w + (((x % m.w) + m.w) % m.w)];
+  const top = at(x0, y0) * (1 - u) + at(x0 + 1, y0) * u;
+  const bot = at(x0, y0 + 1) * (1 - u) + at(x0 + 1, y0 + 1) * u;
+  return top * (1 - v) + bot * v;
+}
+
+function activeNightLights(): NightLights | null {
+  const nl = getCachedNightLights();
+  return nl && nl.data.length > 0 ? nl : null;
+}
+
+/** 720×360 전역 육지/바다 SDF(R) + 도시 밀도(G) 텍스처 생성 (외곽 곡면 지구 지평선 스커트용). */
+export function createGlobalMaskTexture(): { tex: THREE.DataTexture; valid: boolean } {
+  const buf = new Uint8Array(GLOBAL_MASK_W * GLOBAL_MASK_H * 4);
+  const sdf = getLandSdfMap();
+  const nl = activeNightLights();
+  for (let y = 0; y < GLOBAL_MASK_H; y++) {
+    const lat = 90 - ((y + 0.5) / GLOBAL_MASK_H) * 180;
+    for (let x = 0; x < GLOBAL_MASK_W; x++) {
+      const lon = -180 + ((x + 0.5) / GLOBAL_MASK_W) * 360;
+      const i = (y * GLOBAL_MASK_W + x) * 4;
+      buf[i] = sdf ? Math.round(sampleGrayBilinear(sdf, lat, lon)) : 128;
+      buf[i + 1] = nl ? Math.min(255, Math.round(Math.sqrt(lightAt(nl, lat, lon)) * 255)) : 0;
+      buf[i + 2] = 0;
+      buf[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(buf, GLOBAL_MASK_W, GLOBAL_MASK_H, THREE.RGBAFormat);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  return { tex, valid: Boolean(sdf) };
+}
+
+/** 비동기 로드된 NightLights 도시 밀도를 외곽 지구 마스크 텍스처의 G 채널에 갱신. */
+export function updateGlobalMaskUrbanChannel(tex: THREE.DataTexture): boolean {
+  const nl = activeNightLights();
+  if (!nl) return false;
+  const buf = tex.image.data as Uint8Array;
+  for (let y = 0; y < GLOBAL_MASK_H; y++) {
+    const lat = 90 - ((y + 0.5) / GLOBAL_MASK_H) * 180;
+    for (let x = 0; x < GLOBAL_MASK_W; x++) {
+      const lon = -180 + ((x + 0.5) / GLOBAL_MASK_W) * 360;
+      buf[(y * GLOBAL_MASK_W + x) * 4 + 1] = Math.min(255, Math.round(Math.sqrt(lightAt(nl, lat, lon)) * 255));
+    }
+  }
+  tex.needsUpdate = true;
+  return true;
+}
+
+/** 반경 4,200km 지구 곡면 스커트 메쉬(극좌표 비선형 링 배치로 근경~지평선까지 부드럽게 연속). */
+export function buildOuterEarthGeometry(): THREE.BufferGeometry {
+  const RINGS = 32;
+  const SEGS = 64;
+  const MAX_R_KM = 4200;
+  const verts = (RINGS + 1) * (SEGS + 1);
+  const pos = new Float32Array(verts * 3);
+  const idx: number[] = [];
+
+  for (let r = 0; r <= RINGS; r++) {
+    const t = r / RINGS;
+    const radKm = MAX_R_KM * t * t;
+    const yKm = -(radKm * radKm) / (2 * 6371) - 0.18;
+    for (let s = 0; s <= SEGS; s++) {
+      const ang = (s / SEGS) * Math.PI * 2;
+      const vi = r * (SEGS + 1) + s;
+      pos[vi * 3] = Math.cos(ang) * radKm;
+      pos[vi * 3 + 1] = yKm;
+      pos[vi * 3 + 2] = Math.sin(ang) * radKm;
+    }
+  }
+  for (let r = 0; r < RINGS; r++) {
+    for (let s = 0; s < SEGS; s++) {
+      const a = r * (SEGS + 1) + s;
+      const b = a + 1;
+      const c = (r + 1) * (SEGS + 1) + s;
+      const d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  return geo;
+}
+
+export function createTerrainSlot(
+  maxAniso: number,
+  sunDir: THREE.Vector3,
+  sunAltDeg: number,
+  windTex: THREE.Texture | null,
+  monthF: number,
+): TerrainSlot {
+  const satTarget = new THREE.WebGLRenderTarget(SAT_TARGET_PX, SAT_TARGET_PX, {
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    format: THREE.RGBAFormat,
+    type: THREE.UnsignedByteType,
+    depthBuffer: false,
+    stencilBuffer: false,
+  });
+  satTarget.texture.generateMipmaps = true;
+  satTarget.texture.anisotropy = Math.min(8, maxAniso);
+  satTarget.texture.wrapS = THREE.ClampToEdgeWrapping;
+  satTarget.texture.wrapT = THREE.ClampToEdgeWrapping;
+
+  const elevTex = new THREE.DataTexture(
+    new Uint8Array(REGIONAL_GRID_W * REGIONAL_GRID_H * 4),
+    REGIONAL_GRID_W,
+    REGIONAL_GRID_H,
+    THREE.RGBAFormat,
+  );
+  elevTex.minFilter = THREE.LinearFilter;
+  elevTex.magFilter = THREE.LinearFilter;
+  elevTex.wrapS = THREE.ClampToEdgeWrapping;
+  elevTex.wrapT = THREE.ClampToEdgeWrapping;
+  elevTex.flipY = false;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setIndex(new THREE.BufferAttribute(getRegularGridIndices(REGIONAL_GRID_W, REGIONAL_GRID_H), 1));
+
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: REGIONAL_TERRAIN_VERT,
+    fragmentShader: REGIONAL_TERRAIN_FRAG,
+    transparent: true,
+    depthWrite: true,
+    uniforms: {
+      uSatTex: { value: satTarget.texture },
+      uSatValid: { value: 0 },
+      uElevTex: { value: elevTex },
+      uElevValid: { value: 0 },
+      uVertExag: { value: 3.2 },
+      uCloudAltKm: { value: 14.0 },
+      uLayerAlpha: { value: 1.0 },
+      uSunDir: { value: sunDir.clone() },
+      uSunAltDeg: { value: sunAltDeg },
+      uCamPosKm: { value: new THREE.Vector3(0, 120, 0) },
+      uSpanKm: { value: 400 },
+      uTiltFrac: { value: 0.7 },
+      uWindTex: { value: windTex },
+      uWindValid: { value: windTex ? 1 : 0 },
+      uMonthF: { value: monthF },
+      uBlockLatRange: { value: new THREE.Vector2(35, 39) },
+      uBlockLonRange: { value: new THREE.Vector2(125, 129) },
+      ...createGlobalCloudUniforms(),
+    },
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  return { geo, mat, mesh, satTarget, elevTex, block: null };
+}
+
+/** 슬롯 elevTex 의 B 채널(도시 밀도)만 빠르게 갱신. */
+export function refreshSlotUrbanChannel(slot: TerrainSlot): boolean {
+  const nl = activeNightLights();
+  const b = slot.block;
+  if (!nl || !b) return false;
+  const elevBuf = slot.elevTex.image.data as Uint8Array;
+  const invW = 1 / (REGIONAL_GRID_W - 1);
+  const invH = 1 / (REGIONAL_GRID_H - 1);
+  for (let iy = 0; iy < REGIONAL_GRID_H; iy++) {
+    const lat = b.maxLat - iy * invH * (b.maxLat - b.minLat);
+    for (let ix = 0; ix < REGIONAL_GRID_W; ix++) {
+      const lon = b.minLon + ix * invW * (b.maxLon - b.minLon);
+      const i = iy * REGIONAL_GRID_W + ix;
+      elevBuf[i * 4 + 2] = Math.min(255, Math.round(Math.sqrt(lightAt(nl, lat, lon)) * 255));
+    }
+  }
+  slot.elevTex.needsUpdate = true;
+  return true;
+}
+
+export function applyMeshToTerrainSlot(slot: TerrainSlot, data: RegionalTerrainMeshData): void {
+  slot.geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+  slot.geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+  slot.geo.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
+  slot.geo.setAttribute('aElev', new THREE.BufferAttribute(data.elevs, 1));
+  slot.geo.computeBoundingSphere();
+
+  const b = data.block;
+  const elevBuf = slot.elevTex.image.data as Uint8Array;
+  const scale = 65535 / 9000;
+  const sdf = getLandSdfMap();
+  const nl = activeNightLights();
+  const invW = 1 / (REGIONAL_GRID_W - 1);
+  const invH = 1 / (REGIONAL_GRID_H - 1);
+
+  for (let iy = 0; iy < REGIONAL_GRID_H; iy++) {
+    const lat = b.maxLat - iy * invH * (b.maxLat - b.minLat);
+    for (let ix = 0; ix < REGIONAL_GRID_W; ix++) {
+      const lon = b.minLon + ix * invW * (b.maxLon - b.minLon);
+      const i = iy * REGIONAL_GRID_W + ix;
+      const q = Math.max(0, Math.min(65535, Math.round(data.elevs[i] * scale)));
+      elevBuf[i * 4] = (q >> 8) & 0xff;
+      elevBuf[i * 4 + 1] = q & 0xff;
+      elevBuf[i * 4 + 2] = nl ? Math.min(255, Math.round(Math.sqrt(lightAt(nl, lat, lon)) * 255)) : 0;
+      elevBuf[i * 4 + 3] = sdf ? Math.round(sampleGrayBilinear(sdf, lat, lon)) : 140;
+    }
+  }
+  slot.elevTex.needsUpdate = true;
+
+  const cloudAltKm = Math.max(8, Math.min(24, b.spanKm * 0.032));
+  slot.block = b;
+  slot.mat.uniforms.uElevValid.value = data.hasDem ? 1 : 0;
+  slot.mat.uniforms.uSpanKm.value = b.spanKm;
+  slot.mat.uniforms.uVertExag.value = regionalExagForZoom(b.zoom);
+  slot.mat.uniforms.uCloudAltKm.value = cloudAltKm;
+  slot.mat.uniforms.uBlockLatRange.value.set(b.minLat, b.maxLat);
+  slot.mat.uniforms.uBlockLonRange.value.set(b.minLon, b.maxLon);
+}
+
+/** 개별 Esri 위성 타일 텍스처 LRU 캐시 + 5×5 GPU 스티칭 컨트롤러. */
+export class SatelliteTileStitcher {
+  private cache = new Map<string, THREE.Texture>();
+  private inFlight = new Map<string, Promise<THREE.Texture | null>>();
+  private disposed = false;
+
+  private getOrLoad(z: number, tx: number, ty: number): Promise<THREE.Texture | null> {
+    const key = `${z}_${tx}_${ty}`;
+    const hit = this.cache.get(key);
+    if (hit) {
+      this.cache.delete(key);
+      this.cache.set(key, hit);
+      return Promise.resolve(hit);
+    }
+    const existing = this.inFlight.get(key);
+    if (existing) return existing;
+
+    const job = loadTextureAsync({ asset: esriWorldImageryUrl(z, tx, ty) })
+      .then((tex) => {
+        if (this.disposed) { tex.dispose(); return null; }
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.flipY = false;
+        tex.needsUpdate = true;
+        this.cache.set(key, tex);
+        while (this.cache.size > MAX_SAT_TILE_CACHE) {
+          const oldestKey = this.cache.keys().next().value as string;
+          const oldTex = this.cache.get(oldestKey);
+          this.cache.delete(oldestKey);
+          oldTex?.dispose();
+        }
+        return tex;
+      })
+      .catch(() => null)
+      .finally(() => { this.inFlight.delete(key); });
+    this.inFlight.set(key, job);
+    return job;
+  }
+
+  public async stitchToSlot(
+    renderer: THREE.WebGLRenderer,
+    slot: TerrainSlot,
+    block: RegionalBlockSpec,
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    const n = Math.pow(2, block.zoom);
+    const jobs: Array<{ dx: number; dy: number; tx: number; ty: number }> = [];
+    for (let dy = 0; dy < REGIONAL_BLOCK_SIDE; dy++) {
+      const ty = Math.max(0, Math.min(n - 1, block.originTileY + dy));
+      for (let dx = 0; dx < REGIONAL_BLOCK_SIDE; dx++) {
+        const tx = ((block.originTileX + dx) % n + n) % n;
+        jobs.push({ dx, dy, tx, ty });
+      }
+    }
+    const loaded = await Promise.all(
+      jobs.map(async (j) => ({ ...j, tex: await this.getOrLoad(block.zoom, j.tx, j.ty) })),
+    );
+    if (this.disposed || !isCurrent()) return false;
+
+    const stitchScene = new THREE.Scene();
+    const ortho = new THREE.OrthographicCamera(0, REGIONAL_BLOCK_SIDE, REGIONAL_BLOCK_SIDE, 0, -1, 1);
+    let gotAny = false;
+    for (const item of loaded) {
+      if (!item.tex) continue;
+      gotAny = true;
+      const quad = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ map: item.tex, depthTest: false }),
+      );
+      quad.position.set(item.dx + 0.5, item.dy + 0.5, 0);
+      stitchScene.add(quad);
+    }
+    if (gotAny) {
+      const prevTarget = renderer.getRenderTarget();
+      renderer.setRenderTarget(slot.satTarget);
+      renderer.render(stitchScene, ortho);
+      renderer.setRenderTarget(prevTarget);
+      slot.mat.uniforms.uSatValid.value = 1;
+    }
+    stitchScene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      if (m.material) (m.material as THREE.Material).dispose();
+    });
+    return gotAny;
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.cache.forEach((tex) => tex.dispose());
+    this.cache.clear();
+  }
+}

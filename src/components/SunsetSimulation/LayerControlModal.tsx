@@ -1,21 +1,21 @@
 /**
  * LayerControlModal.tsx
  *
- * 3D 시뮬레이션 뷰의 천체 · 대기 · 도시 · 안내 레이어를 다이얼 탭 스타일의 ON/OFF 타일로
+ * 3D 시뮬레이션 뷰의 천체 · 대기 · 도시 · 안내 레이어를 공용 OptionToggleTile로
  * 제어하고, 별(별 밝기) · 주변 건물(먼 건물 불러오기)은 활성화된 상자 안에서 확장 조절하는 시트.
  */
-import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
+import React from 'react';
+import { StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
 import type { LayerState, SkySettings } from '../../engine/scene/skySettingsTypes';
 import type { FarStatus } from '../SkyScreen/SandboxPanel';
 import { SheetHeader, SectionLabel } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { GlassSurface } from '../glass/GlassSurface';
+import { OptionToggleTile, toneContrast } from '../glass/OptionToggleTile';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
-import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, Info, type LucideIcon } from '../ui/icons';
+import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, type LucideIcon } from '../ui/icons';
 import { dataColor as DARK_DATA, radius, mono, tint } from '../../theme/tokens';
-import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';
 import { OVERLAY_THEME, makeStyles, useThemeColors } from '../../theme/useTheme';
 
@@ -38,179 +38,9 @@ interface LayerTileDef {
   fullWidth?: boolean;
 }
 
-interface ToneInk {
-  text: string;
-  subText: string;
-  watermark: string;
-  divider: string;
-  innerBg: string;
-  btnBg: string;
-  btnText: string;
-  sliderFill: string;
-  sliderKnob: string;
-}
-
 const fmtMB = (b: number) => `${(b / 1048576).toFixed(b >= 10485760 ? 0 : 1)} MB`;
 const BRIGHT_MIN = 0.2;
 const BRIGHT_MAX = 2.0;
-
-/** 배경색(hex)의 밝기에 맞춰 글자·워터마크·내부 컨트롤 대비색을 결정합니다. */
-function toneContrast(hex: string): ToneInk {
-  const h = hex.replace('#', '');
-  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  if (lum > 0.42) {
-    return {
-      text: '#0B1220',
-      subText: 'rgba(11, 18, 32, 0.72)',
-      watermark: lum > 0.72 ? 'rgba(11, 18, 32, 0.14)' : 'rgba(255, 255, 255, 0.34)',
-      divider: 'rgba(11, 18, 32, 0.14)',
-      innerBg: 'rgba(11, 18, 32, 0.10)',
-      btnBg: '#0B1220',
-      btnText: '#F8FAFC',
-      sliderFill: '#0B1220',
-      sliderKnob: '#0B1220',
-    };
-  }
-  return {
-    text: '#F8FAFC',
-    subText: 'rgba(248, 250, 252, 0.78)',
-    watermark: 'rgba(255, 255, 255, 0.26)',
-    divider: 'rgba(255, 255, 255, 0.20)',
-    innerBg: 'rgba(0, 0, 0, 0.18)',
-    btnBg: '#F8FAFC',
-    btnText: '#0B1220',
-    sliderFill: '#F8FAFC',
-    sliderKnob: '#F8FAFC',
-  };
-}
-
-const LayerTile: React.FC<{
-  item: LayerTileDef;
-  active: boolean;
-  onToggle: () => void;
-  onInfo?: () => void;
-  children?: React.ReactNode;
-}> = ({ item, active, onToggle, onInfo, children }) => {
-  const DARK = useThemeColors();
-  const styles = useStyles();
-  const Icon = item.Icon;
-  const toneInk = toneContrast(item.tone);
-
-  // 색 · 여백 · 펼침 높이(레이아웃 속성이라 JS 구동) / 배경 아이콘 · 눌림(변형만이라 네이티브 구동)을 나눠 둡니다.
-  const sel = useRef(new Animated.Value(active ? 1 : 0)).current;
-  const pop = useRef(new Animated.Value(active ? 1 : 0)).current;
-  const press = useRef(new Animated.Value(0)).current;
-  const hasBody = !!children;
-  const [bodyH, setBodyH] = useState(0);
-  const [bodyMounted, setBodyMounted] = useState(active && hasBody);
-  useEffect(() => {
-    if (active && hasBody) setBodyMounted(true);
-    Animated.timing(sel, {
-      toValue: active ? 1 : 0,
-      duration: active ? 320 : 240,
-      easing: active ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
-      useNativeDriver: false,
-    }).start(({ finished }) => { if (finished && !active) setBodyMounted(false); });
-    // 켤 때는 통통 튀며 들어오고, 끌 때는 빠르게 빠져나감
-    if (active) Animated.spring(pop, { toValue: 1, friction: 6, tension: 70, useNativeDriver: true }).start();
-    else Animated.timing(pop, { toValue: 0, duration: 200, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start();
-  }, [active, hasBody, sel, pop]);
-  const onPressIn = () => Animated.spring(press, { toValue: 1, friction: 7, tension: 160, useNativeDriver: true }).start();
-  const onPressOut = () => Animated.spring(press, { toValue: 0, friction: 5, tension: 120, useNativeDriver: true }).start();
-
-  const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
-  const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-  const offX = sel.interpolate({ inputRange: [0, 1], outputRange: [0, -10] });
-  const onX = sel.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
-  const bodyHeight = sel.interpolate({ inputRange: [0, 1], outputRange: [0, bodyH] });
-  const markScale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
-  const markX = pop.interpolate({ inputRange: [0, 1], outputRange: [-90, 0] });
-  const markY = pop.interpolate({ inputRange: [0, 1], outputRange: [16, 0] });
-  const markRot = pop.interpolate({ inputRange: [0, 1], outputRange: ['-24deg', '0deg'] });
-  const markOpacity = pop.interpolate({ inputRange: [0, 0.35, 1], outputRange: [0, 0.6, 1], extrapolate: 'clamp' });
-  const tileScale = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.965] });
-
-  return (
-    <Animated.View style={[styles.tileOuter, item.fullWidth && styles.tileFullWidth, { transform: [{ scale: tileScale }] }]}>
-      <Animated.View
-        style={[
-          styles.tileRing,
-          {
-            backgroundColor: tint(DARK.text, 0.08),
-            borderColor: active ? tint(item.tone, 0.50) : tint(DARK.text, 0.12),
-            padding: pad,
-          },
-        ]}
-      >
-        <View style={styles.tileCore}>
-          <Animated.View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { backgroundColor: item.tone, opacity: sel }]}
-          />
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.tileWatermark,
-              { opacity: markOpacity, transform: [{ translateX: markX }, { translateY: markY }, { rotate: markRot }, { scale: markScale }] },
-            ]}
-          >
-            <Icon size={58} color={toneInk.watermark} strokeWidth={1.6} />
-          </Animated.View>
-
-          <Pressable
-            testID={`layer-tile-${item.key}`}
-            onPress={onToggle}
-            onPressIn={onPressIn}
-            onPressOut={onPressOut}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: active }}
-            accessibilityLabel={item.label}
-            style={({ pressed }) => [styles.tileHeader, pressed && { opacity: 0.86 }]}
-          >
-            <View style={styles.tileTitleSlot}>
-              <Animated.View pointerEvents="none" style={[styles.tileTitleOff, { opacity: off, transform: [{ translateX: offX }] }]}>
-                <Icon size={15} color={DARK.textMute} strokeWidth={RING.stroke} />
-                <Text style={[styles.tileLabel, { color: DARK.textMute }]} numberOfLines={1}>
-                  {item.label}
-                </Text>
-              </Animated.View>
-              <Animated.View pointerEvents="none" style={[styles.tileTitleOn, { opacity: sel, transform: [{ translateX: onX }] }]}>
-                <Text style={[styles.tileLabelOn, { color: toneInk.text }]} numberOfLines={1}>
-                  {item.label}
-                </Text>
-              </Animated.View>
-            </View>
-            {onInfo ? (
-              <PressScale
-                onPress={onInfo}
-                hitSlop={8}
-                style={[styles.infoBtn, active && { backgroundColor: toneInk.innerBg }]}
-              >
-                <Info size={13} color={active ? toneInk.text : DARK.textDim} />
-              </PressScale>
-            ) : null}
-          </Pressable>
-
-          {bodyMounted && children ? (
-            // 펼침: 안쪽 내용 높이를 재서 0 ↔ 높이로 부드럽게(다른 타일도 같이 밀려 내려감)
-            <Animated.View style={{ height: bodyH ? bodyHeight : undefined, opacity: sel, overflow: 'hidden' }}>
-              <View
-                onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h > 0 && Math.abs(h - bodyH) > 1) setBodyH(h); }}
-                style={[styles.tileBody, { borderTopColor: toneInk.divider, backgroundColor: toneInk.innerBg }, bodyH ? styles.tileBodyMeasured : null]}
-              >
-                {children}
-              </View>
-            </Animated.View>
-          ) : null}
-        </View>
-      </Animated.View>
-    </Animated.View>
-  );
-};
 
 export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   visible,
@@ -348,7 +178,6 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        {/* 배경 닫기 영역은 형제로 분리: 패널을 터치 가능 부모로 감싸면 목록 스크롤이 토글 영역에서만 먹힙니다 */}
         <PressScale style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
         <GlassSurface blurred style={styles.modalContainer}>
           <View style={styles.grabber} />
@@ -381,15 +210,19 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                   </SectionLabel>
                   <View style={styles.grid}>
                     {group.items.map((item) => (
-                      <LayerTile
+                      <OptionToggleTile
                         key={item.key}
-                        item={item}
+                        testID={`layer-tile-${item.key}`}
+                        label={item.label}
+                        Icon={item.Icon}
+                        tone={item.tone}
+                        fullWidth={item.fullWidth}
                         active={Boolean(layers[item.key])}
-                        onToggle={() => onToggleLayer(item.key)}
+                        onPress={() => onToggleLayer(item.key)}
                         onInfo={item.key === 'buildings' ? showBuildingInfo : undefined}
                       >
                         {renderTileExtra(item.key)}
-                      </LayerTile>
+                      </OptionToggleTile>
                     ))}
                   </View>
                 </View>
@@ -478,77 +311,6 @@ const useStyles = makeStyles((DARK) => ({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-  },
-  tileOuter: {
-    width: '48.6%',
-    flexGrow: 1,
-    minWidth: 136,
-  },
-  tileFullWidth: {
-    width: '100%',
-  },
-  tileRing: {
-    borderRadius: 14,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  tileCore: {
-    borderRadius: 11,
-    overflow: 'hidden',
-  },
-  tileWatermark: {
-    position: 'absolute',
-    right: -14,
-    top: -8,
-  },
-  tileHeader: {
-    minHeight: 48,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  tileTitleSlot: {
-    flex: 1,
-    minHeight: 20,
-    justifyContent: 'center',
-  },
-  tileTitleOff: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  tileTitleOn: {
-    ...StyleSheet.absoluteFillObject,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  tileLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  tileLabelOn: {
-    fontSize: 13.5,
-    fontWeight: '800',
-    letterSpacing: -0.1,
-  },
-  infoBtn: {
-    padding: 4,
-    borderRadius: radius.pill,
-    zIndex: 2,
-  },
-  tileBodyMeasured: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-  },
-  tileBody: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
   },
   innerControl: {
     gap: 6,

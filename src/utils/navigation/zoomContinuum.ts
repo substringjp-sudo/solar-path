@@ -38,16 +38,23 @@ export { clamp01, smoothstep, wrap180 };
 export const P_FOV_END = 1.0;
 /** 이 진행도에서 내려다보기(시선 −90°·시야각 90°·북쪽 위)가 끝납니다. */
 export const P_TILT_END = 1.28;
-/** 지도를 미리 띄우는 진행도(타일이 넘기기 전에 받아지도록). 아직 투명합니다. */
-export const P_MAP_MOUNT = 1.05;
-/** 지도가 3D 위로 겹쳐 오르기 시작. */
+/** 위성 브릿지가 3D 위로 겹쳐 오르기 시작. */
 export const P_FADE_START = 1.3;
-/** 넘기는 점 — 지도가 다 덮고 3D 는 멈춥니다. 고도 = `HANDOFF_ALT_M`. */
+/** 넘기는 점 — 위성 브릿지가 다 덮고 3D 는 멈춥니다. 고도 = `HANDOFF_ALT_M`. */
 export const P_HANDOFF = 1.38;
+/** 지구본(GL)을 마운트하는 진행도 — 3D가 완전히 정지한 뒤(P_HANDOFF) 단독 초기화해 양쪽 GL 경합을 막습니다. */
+export const P_MAP_MOUNT = P_HANDOFF;
+/** 위성 브릿지 위로 지구본(EarthGlobeGL)이 겹쳐 오르기 시작(~215km 폭, 메르카토르 구간). */
+export const P_GLOBE_FADE_START = 1.92;
+/** 지구본이 위성 브릿지를 완전히 덮는 진행도(~510km 폭). */
+export const P_GLOBE_FADE_END = 2.12;
 export const P_MAX = 3.0;
 
 export const EYE_ALT_M = 1.6;
 export const HANDOFF_ALT_M = 20000;
+/** 상공·3D 위성 브릿지 핸드오프 시선 고도각(°) 및 대응 기울기(°). */
+export const HANDOFF_ELEV_DEG = -45;
+export const HANDOFF_TILT_DEG = 45;
 /** 내려다볼 때의 세로 시야각(°). */
 export const NADIR_FOV_DEG = 90;
 /** 진행도 끝(P_MAX)의 지도 폭(경도, °) — 지구본을 더 멀리 줌아웃해 우주 거리 천체를 볼 수 있게 260°까지 허용. */
@@ -120,7 +127,7 @@ export const cameraPoseForProgress = (
   groundFov: number = 30 + clamp01(p) * 90,
 ): CameraPose => {
   const t = tiltBlend(p);
-  const elevDeg = groundElev + (-90 - groundElev) * t;
+  const elevDeg = groundElev + (HANDOFF_ELEV_DEG - groundElev) * t;
   const fovDeg = p <= P_FOV_END ? groundFov : 120 + (NADIR_FOV_DEG - 120) * t;
   // 방위는 북(0)으로 섞입니다. `groundAz` 는 **끊기지 않는 값**이어야 합니다(상공에서 손으로 돌리면 ±180 을 넘어 커져도 됨).
   // 예전에는 wrap180(-groundAz) 로 가까운 쪽을 골라 정남(180°)에서 섞는 방향이 뒤집혀, 정남↔정서 사이가 한 번에 넘어갔습니다.
@@ -150,9 +157,14 @@ export const progressForLonDelta = (lonDelta: number, latDeg: number, aspect: nu
   return Math.min(P_MAX, p);
 };
 
-/** 지도 층 불투명도 — 3D 위로 겹쳐 오릅니다. */
-export const mapOpacityForProgress = (p: number) => smoothstep((p - P_FADE_START) / (P_HANDOFF - P_FADE_START));
-/** 3D 를 그릴 필요가 있는가 — 지도가 완전히 덮으면 멈춥니다. */
+/** 위성 브릿지 층 불투명도 — 3D 위로 겹쳐 오릅니다(1.30 → 1.38). */
+export const bridgeOpacityForProgress = (p: number) => smoothstep((p - P_FADE_START) / (P_HANDOFF - P_FADE_START));
+/** 지구본 층 불투명도 — 위성 브릿지 위로 겹쳐 오릅니다(1.92 → 2.12). */
+export const globeOpacityForProgress = (p: number) =>
+  smoothstep((p - P_GLOBE_FADE_START) / (P_GLOBE_FADE_END - P_GLOBE_FADE_START));
+/** 기존 호환 별칭: 브릿지/지도 층 진입 불투명도. */
+export const mapOpacityForProgress = bridgeOpacityForProgress;
+/** 3D 를 그릴 필요가 있는가 — 위성 브릿지가 완전히 덮으면 멈춥니다. */
 export const glVisibleForProgress = (p: number) => p < P_HANDOFF;
 /**
  * ## 평면 지도 → 구 (§153)
@@ -188,11 +200,12 @@ export const globeMorphForLonDelta = (lonDelta: number) => logBand(lonDelta, MOR
  * 두 겹이 반쯤 겹친 상태(3D ↔ 우주 지면)에서 손을 떼면 가까운 쪽 끝으로 마저 갑니다.
  * 형태 바꾸기 구간(메르카토르 ↔ 구)은 어디서 멈춰도 한 장의 연속된 우주 지면이라 그대로 둡니다.
  */
-export const FLING_TAU_S = 0.26;
-export const FLING_MAX_RATE = 3;
-/** 겹치는 구간들(진행도) — 3D 하늘과 우주 지면이 반투명하게 교차하는 구간에서만 중간에 멈추지 않게 합니다. */
+export const FLING_TAU_S = 0.24;
+export const FLING_MAX_RATE = 2.2;
+/** 겹치는 구간들(진행도) — 3D↔브릿지, 브릿지↔우주 지면이 반투명하게 교차하는 구간에서만 중간에 멈추지 않게 합니다. */
 export const crossfadeBands = (_latDeg: number, _aspect: number): Array<[number, number]> => [
   [P_FADE_START, P_HANDOFF],
+  [P_GLOBE_FADE_START, P_GLOBE_FADE_END],
 ];
 /** 관성으로 미끄러진 끝 — 속도(진행도/초)를 상한으로 자르고 τ 만큼 더 갑니다. */
 export const flingProgress = (p: number, rate: number) => {
@@ -253,7 +266,10 @@ export const homeCenterStep = (
   };
 };
 
-/** 손짓 배율 → 진행도 변화. 오므리기(ratio > 1)가 줌아웃입니다. */
+/** 손짓 배율 → 진행도 변화. 오므리기(ratio > 1)가 줌아웃입니다. 상공·위성 브릿지 구간은 속도를 완만하게 낮춰 준비 시간을 확보합니다. */
 export const PINCH_GAIN = 0.28;
-export const progressFromPinch = (startProgress: number, distRatio: number) =>
-  Math.max(0, Math.min(P_MAX, startProgress + Math.log(distRatio) * PINCH_GAIN));
+export const PINCH_GAIN_ASCENT = 0.19;
+export const progressFromPinch = (startProgress: number, distRatio: number) => {
+  const gain = startProgress >= P_FOV_END ? PINCH_GAIN_ASCENT : PINCH_GAIN;
+  return Math.max(0, Math.min(P_MAX, startProgress + Math.log(distRatio) * gain));
+};
