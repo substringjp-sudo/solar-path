@@ -144,6 +144,34 @@ export function buildOuterEarthGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+const CLOUD_GRID_N = 48;
+
+/** 구름 캐노피 평면 격자(spanKm 정사각, 높이는 정점 셰이더가 구면 곡률에 맞춰 올림). */
+export function buildCloudCanopyGeometry(spanKm: number): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const vc = CLOUD_GRID_N * CLOUD_GRID_N;
+  const pos = new Float32Array(vc * 3);
+  const uv = new Float32Array(vc * 2);
+  const inv = 1 / (CLOUD_GRID_N - 1);
+  for (let iy = 0; iy < CLOUD_GRID_N; iy++) {
+    const v = iy * inv;
+    const z = (v - 0.5) * spanKm;
+    for (let ix = 0; ix < CLOUD_GRID_N; ix++) {
+      const u = ix * inv;
+      const idx = iy * CLOUD_GRID_N + ix;
+      pos[idx * 3] = (u - 0.5) * spanKm;
+      pos[idx * 3 + 1] = 0;
+      pos[idx * 3 + 2] = z;
+      uv[idx * 2] = u;
+      uv[idx * 2 + 1] = v;
+    }
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(new THREE.BufferAttribute(getRegularGridIndices(CLOUD_GRID_N, CLOUD_GRID_N), 1));
+  return geo;
+}
+
 export function createTerrainSlot(
   maxAniso: number,
   sunDir: THREE.Vector3,

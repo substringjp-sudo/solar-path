@@ -14,7 +14,6 @@ import {
   blockKmToLatLon,
   buildRegionalBlockSpec,
   buildRegionalBlockSpecAtZoom,
-  getRegularGridIndices,
   latLonToBlockKm,
   loadRegionalTerrainMesh,
   prefetchAdjacentDemTiles,
@@ -35,6 +34,7 @@ import {
 import {
   SatelliteTileStitcher,
   applyMeshToTerrainSlot,
+  buildCloudCanopyGeometry,
   buildOuterEarthGeometry,
   createGlobalMaskTexture,
   createTerrainSlot,
@@ -54,7 +54,6 @@ export interface BridgeCameraState {
 }
 
 const CAMERA_FOV_DEG = 46;
-const CLOUD_GRID_N = 48;
 const CROSSFADE_MS = 240;
 
 function computeSunDir(altDeg: number, azDeg: number): THREE.Vector3 {
@@ -174,7 +173,7 @@ export class SatelliteBridgeScene {
     this.applyExag();
 
     // 3) 실시간 대기 이류 구름 캐노피
-    this.cloudGeo = this.buildCloudGeometry(400);
+    this.cloudGeo = buildCloudCanopyGeometry(400);
     this.cloudMat = new THREE.ShaderMaterial({
       vertexShader: REGIONAL_CLOUD_VERT,
       fragmentShader: REGIONAL_CLOUD_FRAG,
@@ -229,31 +228,6 @@ export class SatelliteBridgeScene {
     this.baseSlot.mesh.position.set(o.xKm, 0, o.zKm);
     this.baseSlot.mat.uniforms.uBlockOffsetKm.value.set(o.xKm, o.zKm);
     this.baseSlot.mesh.visible = true;
-  }
-
-  private buildCloudGeometry(spanKm: number): THREE.BufferGeometry {
-    const geo = new THREE.BufferGeometry();
-    const vc = CLOUD_GRID_N * CLOUD_GRID_N;
-    const pos = new Float32Array(vc * 3);
-    const uv = new Float32Array(vc * 2);
-    const inv = 1 / (CLOUD_GRID_N - 1);
-    for (let iy = 0; iy < CLOUD_GRID_N; iy++) {
-      const v = iy * inv;
-      const z = (v - 0.5) * spanKm;
-      for (let ix = 0; ix < CLOUD_GRID_N; ix++) {
-        const u = ix * inv;
-        const idx = iy * CLOUD_GRID_N + ix;
-        pos[idx * 3] = (u - 0.5) * spanKm;
-        pos[idx * 3 + 1] = 0;
-        pos[idx * 3 + 2] = z;
-        uv[idx * 2] = u;
-        uv[idx * 2 + 1] = v;
-      }
-    }
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(new THREE.BufferAttribute(getRegularGridIndices(CLOUD_GRID_N, CLOUD_GRID_N), 1));
-    return geo;
   }
 
   private ensureWindAtlas(): void {
@@ -330,7 +304,7 @@ export class SatelliteBridgeScene {
     this.cloudMat.uniforms.uBlockLonRange.value.set(nextBlock.minLon, nextBlock.maxLon);
     this.cloudMat.uniforms.uCloudAltKm.value = cloudAltKm;
     const prevCloud = this.cloudGeo;
-    this.cloudGeo = this.buildCloudGeometry(nextBlock.spanKm);
+    this.cloudGeo = buildCloudCanopyGeometry(nextBlock.spanKm);
     this.cloudMesh.geometry = this.cloudGeo;
     prevCloud.dispose();
 
