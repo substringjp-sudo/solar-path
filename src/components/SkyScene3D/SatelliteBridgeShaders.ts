@@ -101,6 +101,7 @@ export const REGIONAL_SKY_FRAG = /* glsl */ `
 precision highp float;
 
 uniform vec3 uSunDir;
+uniform float uSunCosR; // 태양 겉보기 반지름의 cos(날짜별 지구–태양 거리)
 uniform float uSunAltDeg;
 uniform vec3 uCamPosKm;
 varying vec3 vDir;
@@ -128,8 +129,11 @@ void main() {
 
   if (!hitsPlanet) {
     float cosS = max(0.0, dot(dir, L));
-    float sunDisc = smoothstep(0.99935, 0.99982, cosS) * 3.8;
-    float sunCorona = pow(cosS, 140.0) * 0.55;
+    // 실제 크기 원반(반지름 ≈ 0.266°) + 좁은 후광. 가장자리 번짐은 반지름의 ~12%
+    float sunAng = acos(min(1.0, cosS));
+    float sunR = acos(uSunCosR);
+    float sunDisc = (1.0 - smoothstep(sunR * 0.94, sunR * 1.06, sunAng)) * 3.8 * (1.0 - 0.25 * (sunAng / sunR) * (sunAng / sunR));
+    float sunCorona = pow(cosS, 4000.0) * 0.55;
     skyCol += vec3(1.0, 0.98, 0.94) * trans * (sunDisc + sunCorona);
 
     // 대기 산란 밝기가 낮을수록(고고도·천정·야간) 별이 물리적으로 드러남

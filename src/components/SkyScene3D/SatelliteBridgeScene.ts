@@ -31,6 +31,7 @@ import {
   REGIONAL_SKY_FRAG,
   REGIONAL_SKY_VERT,
 } from './SatelliteBridgeShaders';
+import { sunAngularRadiusRad } from '../../utils/sunAngularRadius';
 import { SatelliteCityLayer } from './SatelliteCityLayer';
 import {
   SatelliteTileStitcher,
@@ -130,7 +131,7 @@ export class SatelliteBridgeScene {
       depthWrite: false,
       depthTest: false,
       uniforms: {
-        uSunDir: { value: sunDir.clone() },
+        uSunCosR: { value: Math.cos(sunAngularRadiusRad(this.selectedDateMs)) }, uSunDir: { value: sunDir.clone() },
         uSunAltDeg: { value: this.sunAltDeg },
         uCamPosKm: { value: new THREE.Vector3(0, 120, 0) },
       },
@@ -510,7 +511,7 @@ export class SatelliteBridgeScene {
     this.selectedDateMs = selectedDateMs;
 
     const dir = computeSunDir(sunAltDeg, sunAzDeg);
-    this.skyMat.uniforms.uSunDir.value.copy(dir);
+    this.skyMat.uniforms.uSunDir.value.copy(dir); this.skyMat.uniforms.uSunCosR.value = Math.cos(sunAngularRadiusRad(selectedDateMs));
     this.skyMat.uniforms.uSunAltDeg.value = sunAltDeg;
     this.outerEarthMat.uniforms.uSunDir.value.copy(dir);
     this.outerEarthMat.uniforms.uSunAltDeg.value = sunAltDeg;
