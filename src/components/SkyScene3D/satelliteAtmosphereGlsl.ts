@@ -13,9 +13,10 @@ export const PHYSICAL_ATMOSPHERE_GLSL = /* glsl */ `
 const float ATM_RE = 6371.0;
 const float ATM_RA = 6471.0;
 const float ATM_HR = 8.0;
-const float ATM_HM = 1.2;
+const float ATM_HM = 1.5;
 const vec3 ATM_BETA_R = vec3(5.8e-3, 13.5e-3, 33.1e-3);
-const vec3 ATM_BETA_M = vec3(3.2e-3);
+// 에어로졸(연무): 광학 두께(AOD) ≈ 0.07 — 한국·동아시아 맑은~약한 연무 날. 옛 값 3.2e-3 은 AOD 0.004 로 사실상 없었음.
+const vec3 ATM_BETA_M = vec3(0.040);
 const vec3 ATM_BETA_O = vec3(0.65e-3, 1.88e-3, 0.085e-3);
 
 vec2 atmRaySphere(vec3 ro, vec3 rd, float rad) {
@@ -182,6 +183,9 @@ void evalAerialPerspective(vec3 roWorld, vec3 targetWorld, vec3 sunDir, out vec3
   vec2 hitA = atmRaySphere(ro, rd, ATM_RA);
   float t0 = max(0.0, hitA.x);
   float t1 = min(dist, hitA.y);
+  // 지구 본체를 뚫고 가는 광선(지평선 너머 뒷면)은 땅에서 끊는다 — 땅속 공기 밀도 폭주(회색 얼룩) 방지
+  vec2 hitE = atmRaySphere(ro, rd, ATM_RE);
+  if (hitE.x > 0.0 && hitE.x < t1 - 0.5) t1 = hitE.x;
   if (t1 <= t0) {
     outInscatter = vec3(0.0);
     outTransmittance = vec3(1.0);

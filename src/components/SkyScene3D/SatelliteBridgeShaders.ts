@@ -187,6 +187,9 @@ void main() {
   vec3 L = normalize(uSunDir);
   vec3 V = normalize(uCamPosKm - vWorldPos);
 
+  // 지평선 너머(카메라에서 안 보이는 뒷면)는 그리지 않는다 — 앞면 위에 회색 얼룩으로 덧칠되던 문제
+  if (dot(N, V) < 0.0) discard;
+
   vec3 sunAtSurf = atmSunTransmittance(vWorldPos + vec3(0.0, ATM_RE, 0.0), L);
   float ndl = max(0.0, dot(N, L));
   float dayT = smoothstep(-8.0, 10.0, uSunAltDeg);
@@ -214,7 +217,7 @@ void main() {
   evalAerialPerspective(uCamPosKm, vWorldPos, L, inscatter, trans);
   vec3 linSurf = pow(max(surfCol, vec3(0.0)), vec3(2.2));
   vec3 linCol = linSurf * trans + inscatter;
-  vec3 col = pow(clamp(linCol / (vec3(1.0) + linCol * 0.28), 0.0, 1.0), vec3(1.0 / 2.2));
+  vec3 col = pow(clamp(linCol / (vec3(1.0) + linCol * 0.25), 0.0, 1.0), vec3(1.0 / 2.2));
 
   float outerFade = 1.0 - smoothstep(5200.0, 5800.0, vDistKm);
   if (outerFade < 0.01) discard;
@@ -224,6 +227,8 @@ void main() {
 
 export const REGIONAL_TERRAIN_VERT = /* glsl */ `
 attribute float aElev;
+uniform float uVertExag;
+uniform vec2 uBlockOffsetKm; // 이 블록 중심이 미세 블록(카메라 기준) 중심에서 떨어진 거리(km)
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vWorldPos;
@@ -233,7 +238,13 @@ void main() {
   vUv = uv;
   vElevM = aElev;
   vNormalW = normalize(normal);
-  vec4 wp = modelMatrix * vec4(position, 1.0);
+  // 메시는 과장 배율 1 로 구워져 있다 — 배율은 여기서 연속으로 키운다(블록이 바뀌어도 높이가 튀지 않음).
+  float effElevM = aElev >= 0.0 ? aElev : aElev * 0.04;
+  vec3 pos = position;
+  pos.y += effElevM * 0.001 * (uVertExag - 1.0);
+  vec4 wp = modelMatrix * vec4(pos, 1.0);
+  // 구면 곡률 보정: 블록은 자기 중심 기준으로 휘어 구워졌으므로, 기준 블록 좌표계로 옮길 때의 기울기 · 높이 차를 바로잡는다.
+  wp.y -= (2.0 * (position.x * uBlockOffsetKm.x + position.z * uBlockOffsetKm.y) + dot(uBlockOffsetKm, uBlockOffsetKm)) / (2.0 * 6371.0);
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -246,6 +257,8 @@ uniform sampler2D uSatTex;
 uniform float uSatValid;
 uniform sampler2D uElevTex; // R,G=16bit elev(0..9000m), B=urban(0..1), A=landSdf(0.5=coast)
 uniform float uElevValid;
+uniform sampler2D uHiElevTex; // R,G=16bit elev(0..9000m) 896² — 법선 · 골짜기 어둠 · 그림자용 고해상
+uniform float uHiValid;
 uniform float uVertExag;
 uniform float uCloudAltKm;
 uniform float uLayerAlpha;
@@ -263,6 +276,10 @@ varying vec3 vWorldPos;
 varying float vElevM;
 
 float sampleDemElevM(vec2 uv) {
+  if (uHiValid > 0.5) {
+    vec2 hg = texture2D(uHiElevTex, uv).rg;
+    return (hg.r * 255.0 + hg.g) * (9000.0 / 256.0);
+  }
   vec2 rg = texture2D(uElevTex, uv).rg;
   return (rg.r * 255.0 + rg.g) * (9000.0 / 256.0);
 }
@@ -329,8 +346,11 @@ void main() {
   float terrainSlope = 0.0;
   float valleyAO = 1.0;
   float silhouetteEdge = 0.0;
+  float cavity = 1.0;
   if (uElevValid > 0.5 && isOcean < 0.85) {
-    float texStep = 1.0 / 159.0;
+    // 고해상(896²) 고도로 법선 재구성 — 없으면 160² 로 폴백
+    float nTex = uHiValid > 0.5 ? 896.0 : 159.0;
+    float texStep = 1.0 / nTex;
     float eL = sampleDemElevM(clamp(vUv + vec2(-texStep, 0.0), 0.0, 1.0));
     float eR = sampleDemElevM(clamp(vUv + vec2(texStep, 0.0), 0.0, 1.0));
     float eU = sampleDemElevM(clamp(vUv + vec2(0.0, -texStep), 0.0, 1.0));
@@ -342,10 +362,30 @@ void main() {
     vec3 curvUp = normalize(vWorldPos + vec3(0.0, ATM_RE, 0.0));
     N = normalize(curvUp + vec3(-dHdX, 0.0, -dHdZ));
 
-    // 계곡 미세 AO
-    float avgN = 0.25 * (eL + eR + eU + eD);
-    float curv = vElevM - avgN;
-    valleyAO = clamp(1.0 + min(0.0, curv) / 480.0, 0.80, 1.0);
+    // 골짜기 · 능선 구분(하늘이 얼마나 열려 있나): 두 반경(≈1 · 3 km 급)에서 주변 고도가 중심보다 얼마나 높은지.
+    // 정오처럼 해가 높아 음영 대비가 약할 때도 산의 형태(능선 밝게 · 골짜기 어둡게)가 읽히게 한다.
+    float r1 = (uHiValid > 0.5 ? 4.0 : 1.0) * texStep;
+    float r2 = (uHiValid > 0.5 ? 13.0 : 3.0) * texStep;
+    float d1M = r1 * uSpanKm * 1000.0;
+    float d2M = r2 * uSpanKm * 1000.0;
+    float s1 = sampleDemElevM(clamp(vUv + vec2(r1, 0.0), 0.0, 1.0));
+    float s2 = sampleDemElevM(clamp(vUv + vec2(-r1, 0.0), 0.0, 1.0));
+    float s3 = sampleDemElevM(clamp(vUv + vec2(0.0, r1), 0.0, 1.0));
+    float s4 = sampleDemElevM(clamp(vUv + vec2(0.0, -r1), 0.0, 1.0));
+    float q1 = sampleDemElevM(clamp(vUv + vec2(r2, r2) * 0.7071, 0.0, 1.0));
+    float q2 = sampleDemElevM(clamp(vUv + vec2(-r2, r2) * 0.7071, 0.0, 1.0));
+    float q3 = sampleDemElevM(clamp(vUv + vec2(r2, -r2) * 0.7071, 0.0, 1.0));
+    float q4 = sampleDemElevM(clamp(vUv + vec2(-r2, -r2) * 0.7071, 0.0, 1.0));
+    float h0 = vElevM;
+    float exg = max(1.0, uVertExag);
+    float occ = (clamp((s1 - h0) / d1M * exg * 1.8, 0.0, 1.0) + clamp((s2 - h0) / d1M * exg * 1.8, 0.0, 1.0)
+               + clamp((s3 - h0) / d1M * exg * 1.8, 0.0, 1.0) + clamp((s4 - h0) / d1M * exg * 1.8, 0.0, 1.0)
+               + clamp((q1 - h0) / d2M * exg * 1.8, 0.0, 1.0) + clamp((q2 - h0) / d2M * exg * 1.8, 0.0, 1.0)
+               + clamp((q3 - h0) / d2M * exg * 1.8, 0.0, 1.0) + clamp((q4 - h0) / d2M * exg * 1.8, 0.0, 1.0)) * 0.125;
+    float convex = (clamp((h0 - s1) / d1M * exg * 1.8, 0.0, 1.0) + clamp((h0 - s2) / d1M * exg * 1.8, 0.0, 1.0)
+                  + clamp((h0 - s3) / d1M * exg * 1.8, 0.0, 1.0) + clamp((h0 - s4) / d1M * exg * 1.8, 0.0, 1.0)) * 0.25;
+    valleyAO = clamp(1.0 - 0.62 * occ, 0.32, 1.0);
+    cavity = clamp(1.0 - 0.50 * occ + 0.22 * convex, 0.45, 1.18);
 
     // 진짜 3D 모델링 실루엣 외곽선(Contour/Silhouette):
     // 시선 벡터(V)와 표면 법선(N)이 직교에 가까워지는 3D 윤곽선(fwidth로 화면상 일정한 ~1.5px 두께 유지)
@@ -405,13 +445,21 @@ void main() {
 
   // 5) 육지 셰이딩 (태양 투과광 + 하늘 환경광 + 3D 실루엣 외곽선)
   float ndl = max(0.0, dot(N, L));
-  float reliefContrast = mix(0.34, 0.66, uTiltFrac);
+  // 음영 대비는 시점과 무관하게 강하게(예전엔 바로 위에서 볼수록 약해서 산이 다 비슷해 보였음)
+  float reliefContrast = 0.90;
   float hemi = 0.5 + 0.5 * N.y;
   vec3 sunColor = mix(vec3(1.0, 0.96, 0.90), sunAtSurf * 1.45, 0.65);
   vec3 ambTint = mix(vec3(0.05, 0.09, 0.18), vec3(0.24, 0.36, 0.56), dayT);
   vec3 directTerm = sunColor * (ndl * reliefContrast + (1.0 - reliefContrast) * 0.44) * directLit * dayT;
   vec3 ambientTerm = ambTint * (0.42 + 0.58 * hemi) * valleyAO;
-  vec3 landCol = satCol * mix(vec3(0.10, 0.14, 0.24), (ambientTerm + directTerm * 1.18) * 1.18, dayT);
+  vec3 landCol = satCol * mix(vec3(0.10, 0.14, 0.24), (ambientTerm + directTerm * 1.18) * 1.18 * cavity, dayT);
+  // 가파른 비탈은 바위색 쪽으로, 높은 곳은 살짝 옅고 차갑게 — 숲으로 덮인 산이 모두 같은 질감으로 보이지 않게
+  float realSlope = terrainSlope / max(1.0, uVertExag);
+  float rockT = smoothstep(0.35, 0.85, realSlope) * (1.0 - isOcean);
+  vec3 rockCol = vec3(0.46, 0.41, 0.35) * (0.55 + 0.9 * satLum);
+  landCol = mix(landCol, rockCol * (ambientTerm + directTerm) * 1.1, rockT * 0.28);
+  float altT = smoothstep(500.0, 2600.0, vElevM) * (1.0 - isOcean);
+  landCol = mix(landCol, landCol * vec3(0.94, 1.0, 1.08) + vec3(0.02), altT * 0.22);
   landCol += sunColor * citySpec;
 
   // 3D 실루엣 외곽선: 겹치는 산 봉우리 경계에 또렷하고 얇은 1.5px 다크 잉크 윤곽선
@@ -464,7 +512,9 @@ void main() {
   // 7) 물리 구면 대기 원근감: 선형 공간에서 투과율 + 산란광 합성 후 감마 인코딩(과노출 방지)
   vec3 inscatter;
   vec3 trans;
-  evalAerialPerspective(uCamPosKm, vWorldPos, L, inscatter, trans);
+  // 대기 밀도는 과장되지 않은 실제 높이로 계산(봉우리가 과장된 만큼 맑은 공기에 들어가 너무 선명해지던 문제)
+  vec3 apPos = vWorldPos - vec3(0.0, max(vElevM, 0.0) * 0.001 * (uVertExag - 1.0), 0.0);
+  evalAerialPerspective(uCamPosKm, apPos, L, inscatter, trans);
   vec3 linSurf = pow(max(surfCol, vec3(0.0)), vec3(2.2));
   vec3 linCol = linSurf * trans + inscatter;
   vec3 col = pow(clamp(linCol / (vec3(1.0) + linCol * 0.25), 0.0, 1.0), vec3(1.0 / 2.2));
@@ -501,7 +551,9 @@ precision highp float;
 uniform vec3 uSunDir;
 uniform float uSunAltDeg;
 uniform float uCloudOpacity;
+uniform vec3 uCamPosKm;
 ${REGIONAL_WIND_AND_CLOUD_GLSL}
+${PHYSICAL_ATMOSPHERE_GLSL}
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -523,6 +575,12 @@ void main() {
   vec3 nightCol = vec3(0.11, 0.16, 0.27);
   vec3 cloudCol = mix(nightCol, mix(dayCol, twiCol, twilightT), dayT);
 
-  gl_FragColor = vec4(cloudCol, clamp(alpha * 0.84, 0.0, 0.88));
+  // 구름도 땅과 같은 대기 원근(먼 구름은 하늘빛으로 옅어짐)
+  vec3 cInscatter;
+  vec3 cTrans;
+  evalAerialPerspective(uCamPosKm, vWorldPos, normalize(uSunDir), cInscatter, cTrans);
+  vec3 cLin = pow(max(cloudCol, vec3(0.0)), vec3(2.2)) * cTrans + cInscatter;
+  vec3 cOut = pow(clamp(cLin / (vec3(1.0) + cLin * 0.25), 0.0, 1.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(cOut, clamp(alpha * 0.84, 0.0, 0.88));
 }
 `;

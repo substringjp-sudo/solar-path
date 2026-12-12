@@ -1,8 +1,8 @@
 /**
  * SatelliteBridgeScene.ts — 3D 과장 지형 위성 브릿지(SatelliteBridge)의 Three.js 씬·더블버퍼·대기 돔 컨트롤러.
  *
- * - 5×5 광역 블록(지구 곡선이 보이는 범위)을 더블버퍼 지형 슬롯 2개로 운용해, 이동·줌 전환 시
- *   백그라운드에서 DEM+위성 타일이 모두 준비된 뒤 240ms 부드럽게 크로스페이드(깜빡임 0%).
+ * - 7×7 타일 미세 블록을 더블버퍼 지형 슬롯 2개로 운용(이동·줌 전환 시 DEM+위성이 준비된 뒤 240ms 크로스페이드)하고,
+ *   그 아래에 줌 2 단계 넓은 기반 블록(실영상 · 지형)을 깔아 새 영역이 오기 전에도 빈 평면이 보이지 않게 한다.
  * - 카메라를 따라다니는 고공 대기 스카이 돔 + 태양 원반/Mie 코로나 셰이더로 하늘과 지평선을 자연스럽게 잇습니다.
  */
 import * as THREE from 'three';
@@ -13,11 +13,12 @@ import {
   assembleCachedDemRgba,
   blockKmToLatLon,
   buildRegionalBlockSpec,
+  buildRegionalBlockSpecAtZoom,
   getRegularGridIndices,
   latLonToBlockKm,
   loadRegionalTerrainMesh,
   prefetchAdjacentDemTiles,
-  regionalExagForZoom,
+  regionalExagForLonDelta,
   type RegionalBlockSpec,
 } from '../../utils/terrain/regionalReliefMesh';
 import { createGlobalCloudUniforms, syncGlobalCloudUniforms } from '../../utils/weather/globalCloudGrid';
@@ -66,6 +67,8 @@ function computeSunDir(altDeg: number, azDeg: number): THREE.Vector3 {
 export class SatelliteBridgeScene {
   private gl: ExpoWebGLRenderingContext;
   private renderer: THREE.WebGLRenderer;
+  /** 먼저 그리는 층: 하늘 · 외곽 지구 · 기반(넓고 거친) 지형. 그 뒤 깊이만 비우고 미세 지형 · 구름을 얹는다. */
+  private baseScene = new THREE.Scene();
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
 
@@ -75,6 +78,11 @@ export class SatelliteBridgeScene {
   private outerEarthMat: THREE.ShaderMaterial;
   private outerEarthMesh: THREE.Mesh;
   private slots: [TerrainSlot, TerrainSlot];
+  /** 미세 블록보다 줌 2 단계(4 배) 넓은 실영상 · 지형 기반 — 새 영역이 올 때까지 빈 평면 대신 흐릿한 실제 땅이 깔려 있게 한다. */
+  private baseSlot: TerrainSlot;
+  private baseLoading = false;
+  private loading = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stitcher = new SatelliteTileStitcher();
   private activeSlotIdx = 0;
   private fadeStartMs = 0;
@@ -85,6 +93,8 @@ export class SatelliteBridgeScene {
 
   private pendingBlockKey: string | null = null;
   private loadSeq = 0;
+  private lastPanDirX = 0;
+  private lastPanDirY = 0;
   private disposed = false;
   private dirty = true;
   private rafId: number | null = null;
@@ -100,6 +110,7 @@ export class SatelliteBridgeScene {
     this.renderer = new Renderer({ gl }) as unknown as THREE.WebGLRenderer;
     this.renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
     this.renderer.setClearColor(0x061121, 1);
+    this.renderer.autoClear = false;
 
     const aspect = Math.max(0.3, initial.width / Math.max(1, initial.height));
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, aspect, 0.5, 14000);
@@ -124,7 +135,7 @@ export class SatelliteBridgeScene {
     this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 20), this.skyMat);
     this.skyMesh.frustumCulled = false;
     this.skyMesh.renderOrder = -10;
-    this.scene.add(this.skyMesh);
+    this.baseScene.add(this.skyMesh);
 
     // 1.5) 반경 4,200km 곡면 외곽 지구 스커트 (카메라를 낮춰도 블록 경계/검은 여백 없이 곡면 지평선까지 연속)
     const gm = createGlobalMaskTexture();
@@ -147,7 +158,7 @@ export class SatelliteBridgeScene {
     this.outerEarthMesh = new THREE.Mesh(buildOuterEarthGeometry(), this.outerEarthMat);
     this.outerEarthMesh.frustumCulled = false;
     this.outerEarthMesh.renderOrder = 0;
-    this.scene.add(this.outerEarthMesh);
+    this.baseScene.add(this.outerEarthMesh);
 
     // 2) 더블버퍼 지형 슬롯 2개 (무깜빡임 블록·줌 크로스페이드)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -157,6 +168,10 @@ export class SatelliteBridgeScene {
     ];
     this.scene.add(this.slots[0].mesh);
     this.scene.add(this.slots[1].mesh);
+    this.baseSlot = createTerrainSlot(maxAniso, sunDir, this.sunAltDeg, windTex, monthF);
+    this.baseSlot.mesh.renderOrder = 1;
+    this.baseScene.add(this.baseSlot.mesh);
+    this.applyExag();
 
     // 3) 실시간 대기 이류 구름 캐노피
     this.cloudGeo = this.buildCloudGeometry(400);
@@ -168,6 +183,7 @@ export class SatelliteBridgeScene {
       uniforms: {
         uCloudAltKm: { value: 18.0 },
         uCloudOpacity: { value: 0.92 },
+        uCamPosKm: { value: new THREE.Vector3(0, 120, 0) },
         uSunDir: { value: sunDir.clone() },
         uSunAltDeg: { value: this.sunAltDeg },
         uWindTex: { value: windTex },
@@ -192,6 +208,27 @@ export class SatelliteBridgeScene {
 
   private activeBlock(): RegionalBlockSpec | null {
     return this.slots[this.activeSlotIdx].block;
+  }
+
+  private allSlots(): TerrainSlot[] {
+    return [this.slots[0], this.slots[1], this.baseSlot];
+  }
+
+  /** 세로 과장 배율은 확대 폭의 연속 함수 — 모든 층이 같은 값을 쓴다(블록이 바뀌어도 높이가 튀지 않음). */
+  private applyExag(): void {
+    const k = regionalExagForLonDelta(this.camState.lonDelta);
+    for (const s of this.allSlots()) s.mat.uniforms.uVertExag.value = k;
+  }
+
+  /** 기반 블록의 위치를 미세 블록 기준 좌표계로 맞춘다(곡률 보정은 정점 셰이더의 uBlockOffsetKm). */
+  private placeBase(): void {
+    const fine = this.activeBlock();
+    const b = this.baseSlot.block;
+    if (!fine || !b) return;
+    const o = latLonToBlockKm(fine, b.centerLat, b.centerLon);
+    this.baseSlot.mesh.position.set(o.xKm, 0, o.zKm);
+    this.baseSlot.mat.uniforms.uBlockOffsetKm.value.set(o.xKm, o.zKm);
+    this.baseSlot.mesh.visible = true;
   }
 
   private buildCloudGeometry(spanKm: number): THREE.BufferGeometry {
@@ -224,7 +261,7 @@ export class SatelliteBridgeScene {
     if (peekGlobalWindAtlasTexture(year)) return;
     void loadGlobalWindAtlasTexture(year).then((tex) => {
       if (this.disposed) return;
-      for (const s of this.slots) {
+      for (const s of this.allSlots()) {
         s.mat.uniforms.uWindTex.value = tex;
         s.mat.uniforms.uWindValid.value = 1;
       }
@@ -240,7 +277,7 @@ export class SatelliteBridgeScene {
     void loadNightLights().then((nl) => {
       if (this.disposed || !nl || nl.data.length === 0) return;
       updateGlobalMaskUrbanChannel(this.globalMaskTex);
-      for (const s of this.slots) refreshSlotUrbanChannel(s);
+      for (const s of this.allSlots()) refreshSlotUrbanChannel(s);
       this.requestRender();
     }).catch(() => {});
   }
@@ -254,7 +291,7 @@ export class SatelliteBridgeScene {
     };
     const d = new Date(this.selectedDateMs);
     const monthF = d.getUTCMonth() + (d.getUTCDate() - 1) / 30.5;
-    for (const s of this.slots) {
+    for (const s of this.allSlots()) {
       syncGlobalCloudUniforms(s.mat.uniforms, this.selectedDateMs, onLoaded);
       s.mat.uniforms.uMonthF.value = monthF;
     }
@@ -268,18 +305,21 @@ export class SatelliteBridgeScene {
     this.activeSlotIdx = nextIdx;
 
     nextSlot.mesh.position.set(0, 0, 0);
+    nextSlot.mat.uniforms.uBlockOffsetKm.value.set(0, 0);
     nextSlot.mesh.visible = true;
     nextSlot.mesh.renderOrder = 2;
 
     if (animateFade && prevSlot.block && prevSlot.mesh.visible) {
       const offset = latLonToBlockKm(nextBlock, prevSlot.block.centerLat, prevSlot.block.centerLon);
       prevSlot.mesh.position.set(offset.xKm, -0.05, offset.zKm);
+      prevSlot.mat.uniforms.uBlockOffsetKm.value.set(offset.xKm, offset.zKm);
       prevSlot.mesh.renderOrder = 1;
       prevSlot.mat.uniforms.uLayerAlpha.value = 1.0;
       nextSlot.mat.uniforms.uLayerAlpha.value = 0.01;
       this.fadeStartMs = Date.now();
     } else {
-      prevSlot.mesh.visible = false;
+      // 첫 로드(빠른 메시 → 완성 메시)는 같은 슬롯을 두 번 올리므로, 자기 자신을 숨기지 않게 함
+      if (prevSlot !== nextSlot) prevSlot.mesh.visible = false;
       nextSlot.mat.uniforms.uLayerAlpha.value = 1.0;
       this.fadeStartMs = 0;
     }
@@ -294,10 +334,25 @@ export class SatelliteBridgeScene {
     this.cloudMesh.geometry = this.cloudGeo;
     prevCloud.dispose();
 
+    this.placeBase();
     this.updateCamera();
     this.requestRender();
   }
 
+  private scheduleRetry(): void {
+    if (this.retryTimer !== null || this.disposed) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.disposed) return;
+      this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta);
+    }, CROSSFADE_MS + 40);
+  }
+
+  /**
+   * 현재 시점에 맞는 미세 블록을 보장한다.
+   * 한 번에 하나만 불러오고, 불러오는 동안 시점이 더 움직였어도 도착한 블록은 버리지 않고 올린 뒤(시점이 아직 그 안에 있으면 충분히 쓸 만함)
+   * 곧바로 다음 블록을 이어서 요청한다 — 옛 방식은 움직이는 동안 결과를 계속 버려서 멈춰야 한꺼번에 툭 바뀌었다.
+   */
   private ensureBlockForView(lat: number, lon: number, lonDelta: number): void {
     const tiltFactor = Math.max(0, Math.min(1, this.camState.tiltDeg / 60));
     const yawRad = this.camState.yawDeg * D2R;
@@ -306,21 +361,24 @@ export class SatelliteBridgeScene {
     const targetLat = Math.max(-82, Math.min(82, lat + Math.cos(yawRad) * forwardDeg * cosLat));
     const targetLon = ((((lon + Math.sin(yawRad) * forwardDeg) + 180) % 360) + 360) % 360 - 180;
 
-    const next = buildRegionalBlockSpec(targetLat, targetLon, lonDelta);
     const cur = this.activeBlock();
+    const next = buildRegionalBlockSpec(targetLat, targetLon, lonDelta, cur?.zoom);
     if (cur) {
       const pos = latLonToBlockKm(cur, targetLat, targetLon);
       const insideMargin = pos.u > 0.40 && pos.u < 0.60 && pos.v > 0.40 && pos.v < 0.60;
-      if (cur.zoom === next.zoom && insideMargin) return;
-      if (cur.key === next.key || this.pendingBlockKey === next.key) return;
+      if (cur.zoom === next.zoom && insideMargin) { this.ensureBaseForView(); return; }
+      if (cur.key === next.key) { this.ensureBaseForView(); return; }
     }
+    if (this.loading) return; // 끝나면 같은 함수를 다시 불러 이어서 처리
+    if (this.fadeStartMs > 0) { this.scheduleRetry(); return; } // 크로스페이드 중인 슬롯을 덮어쓰지 않게
 
-    const seq = ++this.loadSeq;
-    this.pendingBlockKey = next.key;
-    const vertExag = regionalExagForZoom(next.zoom);
     const isFirstLoad = !cur;
+    this.loading = true;
+    this.pendingBlockKey = next.key;
+    const vertExag = 1.0;
     const targetIdx = isFirstLoad ? this.activeSlotIdx : 1 - this.activeSlotIdx;
     const targetSlot = this.slots[targetIdx];
+    let fullDone = false;
 
     if (isFirstLoad) {
       const cachedDem = assembleCachedDemRgba(next);
@@ -328,22 +386,65 @@ export class SatelliteBridgeScene {
         vertExag,
         demRgbaOverride: cachedDem ? { w: cachedDem.w, h: cachedDem.h, rgba: cachedDem.rgba } : null,
       }).then((quickMesh) => {
-        if (this.disposed || this.loadSeq !== seq) return;
+        if (this.disposed || fullDone) return;
         applyMeshToTerrainSlot(targetSlot, quickMesh);
         this.promoteSlot(targetIdx, next, false);
-      });
+      }).catch(() => {});
     }
 
+    const prevCenter = cur ? { lat: cur.centerLat, lon: cur.centerLon } : null;
     void Promise.all([
       loadRegionalTerrainMesh(next, { vertExag }),
-      this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => this.loadSeq === seq),
+      this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => !this.disposed),
     ]).then(([demMesh]) => {
-      if (this.disposed || this.loadSeq !== seq) return;
+      fullDone = true;
+      if (this.disposed) return;
+      this.loading = false;
       this.pendingBlockKey = null;
       applyMeshToTerrainSlot(targetSlot, demMesh);
       this.promoteSlot(targetIdx, next, !isFirstLoad);
       prefetchAdjacentDemTiles(next);
+      if (prevCenter) {
+        this.lastPanDirX = (next.centerLon - prevCenter.lon) * Math.cos(next.centerLat * D2R);
+        this.lastPanDirY = -(next.centerLat - prevCenter.lat);
+      }
+      this.stitcher.prefetchRing(next, this.lastPanDirX, this.lastPanDirY);
+      // 불러오는 사이 시점이 더 움직였다면 바로 다음 블록을 이어서
+      this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta);
+    }).catch(() => {
+      fullDone = true;
+      this.loading = false;
+      this.pendingBlockKey = null;
     });
+  }
+
+  /** 기반 블록(미세보다 줌 −2)을 보장한다. 미세 블록이 있어야 위치를 맞출 수 있으므로 그 뒤에 시작. */
+  private ensureBaseForView(): void {
+    const fine = this.activeBlock();
+    if (!fine || this.baseLoading) return;
+    const wantZoom = Math.max(6, fine.zoom - 2);
+    const { lat, lon } = this.camState;
+    const cur = this.baseSlot.block;
+    if (cur) {
+      const pos = latLonToBlockKm(cur, lat, lon);
+      if (cur.zoom === wantZoom && pos.u > 0.30 && pos.u < 0.70 && pos.v > 0.30 && pos.v < 0.70) { this.placeBase(); return; }
+    }
+    const next = buildRegionalBlockSpecAtZoom(Math.max(-82, Math.min(82, lat)), lon, wantZoom);
+    if (cur && cur.key === next.key) return;
+    this.baseLoading = true;
+    void Promise.all([
+      loadRegionalTerrainMesh(next, { vertExag: 1.0 }),
+      this.stitcher.stitchToSlot(this.renderer, this.baseSlot, next, () => !this.disposed),
+    ]).then(([mesh]) => {
+      this.baseLoading = false;
+      if (this.disposed) return;
+      applyMeshToTerrainSlot(this.baseSlot, mesh);
+      this.baseSlot.mat.uniforms.uLayerAlpha.value = 1.0;
+      this.baseSlot.mesh.renderOrder = 1;
+      this.placeBase();
+      this.requestRender();
+      this.ensureBaseForView(); // 그새 시점이 크게 움직였으면 이어서
+    }).catch(() => { this.baseLoading = false; });
   }
 
   private updateCamera(): void {
@@ -378,8 +479,9 @@ export class SatelliteBridgeScene {
     this.skyMesh.position.copy(this.camera.position);
     this.skyMat.uniforms.uCamPosKm.value.copy(this.camera.position);
     this.outerEarthMat.uniforms.uCamPosKm.value.copy(this.camera.position);
+    this.cloudMat.uniforms.uCamPosKm.value.copy(this.camera.position);
     const tiltFrac = Math.min(1, tiltDeg / 48);
-    for (const s of this.slots) {
+    for (const s of this.allSlots()) {
       s.mat.uniforms.uCamPosKm.value.copy(this.camera.position);
       s.mat.uniforms.uTiltFrac.value = tiltFrac;
     }
@@ -412,6 +514,7 @@ export class SatelliteBridgeScene {
   public setView(next: Partial<BridgeCameraState>): void {
     if (this.disposed) return;
     Object.assign(this.camState, next);
+    this.applyExag();
     this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta);
     this.updateCamera();
     this.requestRender();
@@ -431,7 +534,7 @@ export class SatelliteBridgeScene {
     this.skyMat.uniforms.uSunAltDeg.value = sunAltDeg;
     this.outerEarthMat.uniforms.uSunDir.value.copy(dir);
     this.outerEarthMat.uniforms.uSunAltDeg.value = sunAltDeg;
-    for (const s of this.slots) {
+    for (const s of this.allSlots()) {
       s.mat.uniforms.uSunDir.value.copy(dir);
       s.mat.uniforms.uSunAltDeg.value = sunAltDeg;
     }
@@ -476,6 +579,9 @@ export class SatelliteBridgeScene {
       const bw = this.gl.drawingBufferWidth;
       const bh = this.gl.drawingBufferHeight;
       if (bw > 0 && bh > 0) this.renderer.setSize(bw, bh, false);
+      this.renderer.clear();
+      this.renderer.render(this.baseScene, this.camera);
+      this.renderer.clearDepth();
       this.renderer.render(this.scene, this.camera);
       this.gl.endFrameEXP();
       if (keepAnimating) this.requestRender();
@@ -494,11 +600,13 @@ export class SatelliteBridgeScene {
     this.outerEarthMesh.geometry.dispose();
     this.outerEarthMat.dispose();
     this.globalMaskTex.dispose();
-    for (const s of this.slots) {
+    if (this.retryTimer !== null) { clearTimeout(this.retryTimer); this.retryTimer = null; }
+    for (const s of this.allSlots()) {
       s.geo.dispose();
       s.mat.dispose();
       s.satTarget.dispose();
       s.elevTex.dispose();
+      s.hiTex.dispose();
     }
     this.stitcher.dispose();
     this.cloudGeo.dispose();

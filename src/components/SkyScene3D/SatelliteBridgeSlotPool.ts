@@ -8,11 +8,11 @@ import { decodeGrayPng, lightAt, type NightLights } from '../../utils/buildings/
 import { fromBase64, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
 import { esriWorldImageryUrl } from '../../utils/terrain/satelliteBridgeTiles';
 import {
+  HI_HEIGHT_PX,
   REGIONAL_BLOCK_SIDE,
   REGIONAL_GRID_H,
   REGIONAL_GRID_W,
   getRegularGridIndices,
-  regionalExagForZoom,
   type RegionalBlockSpec,
   type RegionalTerrainMeshData,
 } from '../../utils/terrain/regionalReliefMesh';
@@ -25,11 +25,12 @@ export interface TerrainSlot {
   mesh: THREE.Mesh;
   satTarget: THREE.WebGLRenderTarget;
   elevTex: THREE.DataTexture;
+  hiTex: THREE.DataTexture;
   block: RegionalBlockSpec | null;
 }
 
 const SAT_TARGET_PX = 2048;
-const MAX_SAT_TILE_CACHE = 120;
+const MAX_SAT_TILE_CACHE = 220;
 const GLOBAL_MASK_W = 720;
 const GLOBAL_MASK_H = 360;
 
@@ -175,6 +176,14 @@ export function createTerrainSlot(
   elevTex.wrapT = THREE.ClampToEdgeWrapping;
   elevTex.flipY = false;
 
+  const hiTex = new THREE.DataTexture(new Uint8Array(HI_HEIGHT_PX * HI_HEIGHT_PX * 4), HI_HEIGHT_PX, HI_HEIGHT_PX, THREE.RGBAFormat);
+  hiTex.minFilter = THREE.LinearFilter;
+  hiTex.magFilter = THREE.LinearFilter;
+  hiTex.wrapS = THREE.ClampToEdgeWrapping;
+  hiTex.wrapT = THREE.ClampToEdgeWrapping;
+  hiTex.generateMipmaps = false;
+  hiTex.flipY = false;
+
   const geo = new THREE.BufferGeometry();
   geo.setIndex(new THREE.BufferAttribute(getRegularGridIndices(REGIONAL_GRID_W, REGIONAL_GRID_H), 1));
 
@@ -188,7 +197,10 @@ export function createTerrainSlot(
       uSatValid: { value: 0 },
       uElevTex: { value: elevTex },
       uElevValid: { value: 0 },
-      uVertExag: { value: 3.2 },
+      uHiElevTex: { value: hiTex },
+      uHiValid: { value: 0 },
+      uVertExag: { value: 2.0 },
+      uBlockOffsetKm: { value: new THREE.Vector2(0, 0) },
       uCloudAltKm: { value: 14.0 },
       uLayerAlpha: { value: 1.0 },
       uSunDir: { value: sunDir.clone() },
@@ -207,7 +219,7 @@ export function createTerrainSlot(
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.visible = false;
-  return { geo, mat, mesh, satTarget, elevTex, block: null };
+  return { geo, mat, mesh, satTarget, elevTex, hiTex, block: null };
 }
 
 /** 슬롯 elevTex 의 B 채널(도시 밀도)만 빠르게 갱신. */
@@ -259,17 +271,25 @@ export function applyMeshToTerrainSlot(slot: TerrainSlot, data: RegionalTerrainM
   }
   slot.elevTex.needsUpdate = true;
 
+  const hi = data.hiHeight;
+  if (hi && hi.rgba.length === (slot.hiTex.image.data as Uint8Array).length) {
+    (slot.hiTex.image.data as Uint8Array).set(hi.rgba);
+    slot.hiTex.needsUpdate = true;
+    slot.mat.uniforms.uHiValid.value = 1;
+  } else {
+    slot.mat.uniforms.uHiValid.value = 0;
+  }
+
   const cloudAltKm = Math.max(8, Math.min(24, b.spanKm * 0.032));
   slot.block = b;
   slot.mat.uniforms.uElevValid.value = data.hasDem ? 1 : 0;
   slot.mat.uniforms.uSpanKm.value = b.spanKm;
-  slot.mat.uniforms.uVertExag.value = regionalExagForZoom(b.zoom);
   slot.mat.uniforms.uCloudAltKm.value = cloudAltKm;
   slot.mat.uniforms.uBlockLatRange.value.set(b.minLat, b.maxLat);
   slot.mat.uniforms.uBlockLonRange.value.set(b.minLon, b.maxLon);
 }
 
-/** 개별 Esri 위성 타일 텍스처 LRU 캐시 + 5×5 GPU 스티칭 컨트롤러. */
+/** 개별 Esri 위성 타일 텍스처 LRU 캐시 + 7×7 GPU 스티칭 컨트롤러. */
 export class SatelliteTileStitcher {
   private cache = new Map<string, THREE.Texture>();
   private inFlight = new Map<string, Promise<THREE.Texture | null>>();
@@ -307,6 +327,24 @@ export class SatelliteTileStitcher {
       .finally(() => { this.inFlight.delete(key); });
     this.inFlight.set(key, job);
     return job;
+  }
+
+  /** 블록 둘레 1 타일 고리 중 이동 방향 쪽(없으면 전체)을 미리 받아 캐시에 올린다 — 이동 중 새 블록이 바로 준비되게. */
+  public prefetchRing(block: RegionalBlockSpec, dirX: number, dirY: number): void {
+    const n = Math.pow(2, block.zoom);
+    const S = REGIONAL_BLOCK_SIDE;
+    const mid = (S - 1) / 2;
+    const dl = Math.hypot(dirX, dirY);
+    for (let ry = -1; ry <= S; ry++) {
+      for (let rx = -1; rx <= S; rx++) {
+        if (rx >= 0 && rx < S && ry >= 0 && ry < S) continue;
+        if (dl > 1e-3 && ((rx - mid) * dirX + (ry - mid) * dirY) / dl < 0) continue;
+        const ty = block.originTileY + ry;
+        if (ty < 0 || ty >= n) continue;
+        const tx = (((block.originTileX + rx) % n) + n) % n;
+        void this.getOrLoad(block.zoom, tx, ty);
+      }
+    }
   }
 
   public async stitchToSlot(

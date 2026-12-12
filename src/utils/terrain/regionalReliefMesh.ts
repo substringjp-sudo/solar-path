@@ -22,12 +22,22 @@ export const REGIONAL_BLOCK_SIDE = 7;
 export const REGIONAL_TILE_PX = 256;
 export const REGIONAL_DEFAULT_EXAG = 3.2;
 
-/** 줌 레벨에 따라 근역은 사실적으로(2.0x), 광역은 입체감이 살아나게(4.0x) 과장 배율을 자동 조절합니다. */
+/**
+ * 세로 과장 배율 — 확대 폭(lonDelta°)의 연속 함수. 블록 · 줌 단계가 바뀌어도 높이가 튀지 않고, 미세/기반 블록이 같은 값을 공유한다.
+ * (메시는 배율 1 로 굽고 정점 셰이더가 `uVertExag` 로 키운다.)
+ */
+export function regionalExagForLonDelta(lonDelta: number): number {
+  const t = Math.max(0, Math.min(1, Math.log(Math.max(0.05, lonDelta) / 0.2) / Math.log(4.0 / 0.2)));
+  return 2.0 + 1.8 * t;
+}
+
+/** 옛 호출부용: 줌 단계 → 대표 배율(블록 중심 확대 폭 기준). */
 export function regionalExagForZoom(zoom: number): number {
-  if (zoom >= 10) return 2.0;
+  if (zoom >= 11) return 2.0;
+  if (zoom === 10) return 2.1;
   if (zoom === 9) return 2.6;
   if (zoom === 8) return 3.3;
-  return 4.0;
+  return 3.8;
 }
 
 export interface RegionalBlockSpec {
@@ -50,6 +60,8 @@ export interface RegionalTerrainMeshData extends NativeRegionalTerrainOut {
   block: RegionalBlockSpec;
   hasDem: boolean;
   source: 'native' | 'js';
+  /** 고해상 고도(896², RG=16비트). DEM 이 없으면 undefined. */
+  hiHeight?: { w: number; h: number; rgba: Uint8Array };
 }
 
 const EARTH_CIRCUMFERENCE_KM = 40075.016686;
@@ -62,9 +74,32 @@ export function mercatorTileToLatLon(mx: number, my: number, zoom: number): { la
   return { lat: latRad / D2R, lon };
 }
 
+/** 확대 폭(°) → 미세 블록 줌. 현재 줌(curZoom)이 있으면 경계에서 8 % 여유(히스테리시스)를 둬 왔다 갔다 하지 않게 한다. */
+export function regionalZoomForLonDelta(lonDeltaDeg: number, curZoom?: number): number {
+  const edges = [0.10, 0.30, 0.65, 1.55, 3.4]; // 12 | 11 | 10 | 9 | 8 | 7
+  const zooms = [12, 11, 10, 9, 8, 7];
+  let k = 0;
+  while (k < edges.length && lonDeltaDeg >= edges[k]) k++;
+  let z = zooms[k];
+  if (curZoom !== undefined && curZoom !== z) {
+    const ci = zooms.indexOf(curZoom);
+    if (ci >= 0) {
+      // 현재 줌 구간의 양 끝을 8 % 넓혀서 벗어나기 전에는 유지
+      const lo = ci > 0 ? edges[ci - 1] * 0.92 : 0;
+      const hi = ci < edges.length ? edges[ci] * 1.08 : Infinity;
+      if (lonDeltaDeg >= lo && lonDeltaDeg < hi) z = curZoom;
+    }
+  }
+  return z;
+}
+
 /** 현재 중심 위경도와 가로 경도 폭(°)에 알맞은 7×7 광역 지형 블록 사양을 계산합니다. */
-export function buildRegionalBlockSpec(lat: number, lon: number, lonDeltaDeg: number): RegionalBlockSpec {
-  const zoom = lonDeltaDeg < 0.65 ? 10 : lonDeltaDeg < 1.55 ? 9 : lonDeltaDeg < 3.4 ? 8 : 7;
+export function buildRegionalBlockSpec(lat: number, lon: number, lonDeltaDeg: number, curZoom?: number): RegionalBlockSpec {
+  return buildRegionalBlockSpecAtZoom(lat, lon, regionalZoomForLonDelta(lonDeltaDeg, curZoom));
+}
+
+/** 줌을 지정해 7×7 블록 사양을 만든다(기반 블록 = 미세 블록 줌 − 2 로 4 배 넓게). */
+export function buildRegionalBlockSpecAtZoom(lat: number, lon: number, zoom: number): RegionalBlockSpec {
   const n = Math.pow(2, zoom);
   const half = Math.floor(REGIONAL_BLOCK_SIDE / 2);
   const { mx, my } = latLonToMercatorTile(lat, lon, zoom);
@@ -181,7 +216,10 @@ async function readUriBytes(uri: string): Promise<Uint8Array | null> {
   }
 }
 
-type DecodedDemTile = { w: number; h: number; rgba: Uint8Array };
+/** hi: 2×2 평균으로 줄인 128² 고도(RG = 16비트 고도 상·하 바이트, 0..9000 m) — 셰이더 법선 · 골짜기 어둠 · 그림자용. */
+type DecodedDemTile = { w: number; h: number; rgba: Uint8Array; hi?: Uint8Array };
+export const HI_TILE_PX = 128;
+export const HI_HEIGHT_PX = HI_TILE_PX * REGIONAL_BLOCK_SIDE;
 const decodedDemTileCache = new Map<string, DecodedDemTile>();
 const inFlightDemTile = new Map<string, Promise<DecodedDemTile | null>>();
 const MAX_DEM_TILE_CACHE = 192;
@@ -218,8 +256,9 @@ async function fetchOneDecodedDemTile(z: number, tx: number, ty: number): Promis
       if (!bytes) return null;
       const img = await nativeDecodePngRgbaAsync(bytes);
       if (!img || img.w <= 0 || img.h <= 0) return null;
-      putDemTileCache(key, img);
-      return img;
+      const withHi: DecodedDemTile = { ...img, hi: packHiTile(img) };
+      putDemTileCache(key, withHi);
+      return withHi;
     } catch {
       return null;
     } finally {
@@ -228,6 +267,58 @@ async function fetchOneDecodedDemTile(z: number, tx: number, ty: number): Promis
   })();
   inFlightDemTile.set(key, job);
   return job;
+}
+
+
+/** Terrarium 타일(256²) → 2×2 평균 128² 고도를 16비트(상·하 바이트)로 포장. 바다(음수)는 0 으로 눌러 둔다. */
+function packHiTile(img: { w: number; h: number; rgba: Uint8Array }): Uint8Array {
+  const out = new Uint8Array(HI_TILE_PX * HI_TILE_PX * 4);
+  const { w, h, rgba } = img;
+  const sx = w / HI_TILE_PX, sy = h / HI_TILE_PX;
+  const scale = 65535 / 9000;
+  for (let y = 0; y < HI_TILE_PX; y++) {
+    const y0 = Math.floor(y * sy);
+    for (let x = 0; x < HI_TILE_PX; x++) {
+      const x0 = Math.floor(x * sx);
+      let sum = 0;
+      for (let dy = 0; dy < 2; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          sum += decodeTerrariumJs(rgba, w, h, x0 + dx, y0 + dy);
+        }
+      }
+      const e = sum * 0.25;
+      const q = e <= 0 ? 0 : e >= 9000 ? 65535 : Math.round(e * scale);
+      const o = (y * HI_TILE_PX + x) * 4;
+      out[o] = (q >> 8) & 0xff;
+      out[o + 1] = q & 0xff;
+      out[o + 3] = 255;
+    }
+  }
+  return out;
+}
+
+/** 디코드 캐시에 있는 타일들로 블록 전체 고해상 고도(896²) 를 조립(없는 타일은 0 m). 타일마다 행 복사뿐이라 빠르다. */
+export function assembleHiHeight(block: RegionalBlockSpec, into?: Uint8Array): { w: number; h: number; rgba: Uint8Array; hitCount: number } {
+  const n = Math.pow(2, block.zoom);
+  const side = HI_HEIGHT_PX;
+  const rgba = into && into.length === side * side * 4 ? into : new Uint8Array(side * side * 4);
+  // 빈 곳은 고도 0(hi=lo=0), 불투명
+  for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255;
+  let hitCount = 0;
+  for (let dy = 0; dy < REGIONAL_BLOCK_SIDE; dy++) {
+    const ty = Math.max(0, Math.min(n - 1, block.originTileY + dy));
+    for (let dx = 0; dx < REGIONAL_BLOCK_SIDE; dx++) {
+      const tx = ((block.originTileX + dx) % n + n) % n;
+      const tile = decodedDemTileCache.get(demTileKey(block.zoom, tx, ty));
+      if (!tile?.hi) continue;
+      hitCount++;
+      for (let y = 0; y < HI_TILE_PX; y++) {
+        const src = y * HI_TILE_PX * 4;
+        rgba.set(tile.hi.subarray(src, src + HI_TILE_PX * 4), ((dy * HI_TILE_PX + y) * side + dx * HI_TILE_PX) * 4);
+      }
+    }
+  }
+  return { w: side, h: side, rgba, hitCount };
 }
 
 function stitchDemTiles(
@@ -426,7 +517,8 @@ export async function loadRegionalTerrainMesh(
 ): Promise<RegionalTerrainMeshData> {
   const gridW = opts.gridW ?? REGIONAL_GRID_W;
   const gridH = opts.gridH ?? REGIONAL_GRID_H;
-  const vertExag = opts.vertExag ?? REGIONAL_DEFAULT_EXAG;
+  // 메시는 배율 1 로 굽고 정점 셰이더(uVertExag)가 키운다 — 블록이 바뀌어도 배율이 튀지 않음.
+  const vertExag = opts.vertExag ?? 1.0;
   const cacheKey = `${block.key}_${gridW}x${gridH}_${vertExag.toFixed(1)}`;
 
   if (!opts.demRgbaOverride) {
@@ -464,6 +556,7 @@ export async function loadRegionalTerrainMesh(
     block,
     hasDem: !!dem,
     source: nativeOut ? 'native' : 'js',
+    hiHeight: dem ? assembleHiHeight(block) : undefined,
   };
 
   if (dem) {

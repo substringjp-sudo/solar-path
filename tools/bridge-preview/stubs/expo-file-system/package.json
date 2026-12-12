@@ -1,0 +1,1 @@
+{ "name": "expo-file-system", "main": "index.js", "exports": { ".": "./index.js", "./legacy": "./legacy.js" } }
