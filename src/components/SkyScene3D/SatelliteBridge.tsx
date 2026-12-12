@@ -10,7 +10,7 @@ import { Animated, Image, StyleSheet, Text, TouchableOpacity, View } from 'react
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Compass, Layers, RotateCw } from '../ui/icons';
 import { GlassSurface } from '../glass/GlassSurface';
-import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, clamp01, easeOutCubic, globeOpacityForProgress } from '../../utils/navigation/zoomContinuum';
+import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, P_HANDOFF, clamp01, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
 import { buildSatelliteBridgeLayers } from '../../utils/terrain/satelliteBridgeTiles';
 import { SatelliteBridgeScene } from './SatelliteBridgeScene';
@@ -142,6 +142,7 @@ function useBridgePoseAnimator(
 }
 
 export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle, SatelliteBridgeProps>(({
+  homeLat,
   width,
   height,
   sunAltitude,
@@ -219,7 +220,10 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   const pickLatLon = useCallback((x: number, y: number) => sceneRef.current?.pickLatLonAtScreen(x, y) ?? null, []);
   const onUserAdjustTilt = useCallback(() => stopPoseAnim(), [stopPoseAnim]);
 
+  const minLonDeltaRef = useRef(0);
+  minLonDeltaRef.current = lonDeltaForProgress(P_HANDOFF, homeLat, sizeRef.current.w / sizeRef.current.h);
   const panResponder = useSatelliteBridgeGestures({
+    minLonDeltaRef,
     interactiveRef,
     orbitModeRef,
     viewRef,

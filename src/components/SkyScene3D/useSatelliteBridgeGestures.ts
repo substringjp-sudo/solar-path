@@ -29,6 +29,8 @@ export interface SatelliteBridgeGestureCtx {
   panByScreenDelta: (x0: number, y0: number, x1: number, y1: number) => { lat: number; lon: number } | null;
   pickLatLon: (x: number, y: number) => { latitude: number; longitude: number } | null;
   onUserAdjustTilt?: () => void;
+  /** 부모(줌 진행도 하한 P_HANDOFF)가 허용하는 가장 작은 지도 폭(°). 이보다 더 확대하면 부모가 되돌려 깜빡입니다. */
+  minLonDeltaRef?: React.MutableRefObject<number>;
   onSelectLocationRef: React.MutableRefObject<((coord: { latitude: number; longitude: number }) => void) | undefined>;
 }
 
@@ -140,7 +142,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
           }
           const base = twoRef.current;
           const scaleRatio = base.dist / m.dist;
-          const nextLonDelta = Math.max(MIN_LON_DELTA, Math.min(MAX_LON_DELTA, base.lonDelta * scaleRatio));
+          const nextLonDelta = Math.max(MIN_LON_DELTA, c.minLonDeltaRef?.current ?? 0, Math.min(MAX_LON_DELTA, base.lonDelta * scaleRatio));
 
           let dAngle = m.angle - base.angle;
           if (dAngle > Math.PI) dAngle -= Math.PI * 2;
@@ -182,18 +184,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
             const hit = c.panByScreenDelta(prev.lx, prev.ly, t.locationX, t.locationY);
             if (hit) {
               c.applyPose({ ...v, lat: hit.lat, lon: hit.lon }, true);
-            } else {
-              const degPerPx = v.lonDelta / Math.max(120, w);
-              const cosLat = Math.max(0.2, Math.cos(v.lat * D2R));
-              const yawRad = v.yawDeg * D2R;
-              const dEastDeg = (-dx * Math.cos(yawRad) + dy * Math.sin(yawRad)) * degPerPx;
-              const dNorthDeg = (dx * Math.sin(yawRad) + dy * Math.cos(yawRad)) * degPerPx * cosLat;
-              c.applyPose({
-                ...v,
-                lat: Math.max(-80, Math.min(80, v.lat + dNorthDeg)),
-                lon: wrap180(v.lon + dEastDeg),
-              }, true);
-            }
+            } // 광선이 지평선 너머로 빗나가면 움직이지 않는다(예전 근사 이동은 화면 가장자리에서 위치를 튀게 함)
           }
         }
       },

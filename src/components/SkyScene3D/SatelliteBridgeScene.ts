@@ -344,7 +344,7 @@ export class SatelliteBridgeScene {
     const next = buildRegionalBlockSpec(targetLat, targetLon, zoomLonDelta, cur?.zoom);
     if (cur) {
       const pos = latLonToBlockKm(cur, targetLat, targetLon);
-      const insideMargin = pos.u > 0.40 && pos.u < 0.60 && pos.v > 0.40 && pos.v < 0.60;
+      const insideMargin = pos.u > 0.30 && pos.u < 0.70 && pos.v > 0.30 && pos.v < 0.70;
       if (cur.zoom === next.zoom && insideMargin) { this.ensureBaseForView(); return; }
       if (cur.key === next.key) { this.ensureBaseForView(); return; }
     }
