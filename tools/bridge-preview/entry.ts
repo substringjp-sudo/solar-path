@@ -30,7 +30,7 @@ const scene = new SatelliteBridgeScene(gl as never, {
   lat: +(Q.get('lat') ?? 37.55), lon: +(Q.get('lon') ?? 127.0), lonDelta: +(Q.get('ld') ?? 0.21),
   yawDeg: +(Q.get('yaw') ?? 0), tiltDeg: +(Q.get('tilt') ?? 45), width: W, height: H,
 });
-scene.setEnvironment(+(Q.get('salt') ?? 35), +(Q.get('saz') ?? 200), Date.parse(Q.get('date') ?? '2026-10-15T03:00:00Z'));
+scene.setEnvironment(+(Q.get('salt') ?? 35), +(Q.get('saz') ?? 200), Date.parse(Q.get("date") ?? "2026-10-15T03:00:00Z"));
 const s = scene as unknown as { baseSlot: { block: unknown }; baseLoading: boolean; loading: boolean; slots: Array<{ mat: { uniforms: Record<string, { value: number }> }; block: unknown }>; activeSlotIdx: number; fadeStartMs: number; pendingBlockKey: string | null; requestRender: () => void };
 (window as unknown as { __scene: unknown }).__scene = scene;
 const t0 = performance.now();

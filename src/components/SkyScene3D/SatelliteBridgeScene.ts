@@ -31,6 +31,7 @@ import {
   REGIONAL_SKY_FRAG,
   REGIONAL_SKY_VERT,
 } from './SatelliteBridgeShaders';
+import { SatelliteCityLayer } from './SatelliteCityLayer';
 import {
   SatelliteTileStitcher,
   applyMeshToTerrainSlot,
@@ -82,6 +83,7 @@ export class SatelliteBridgeScene {
   /** 미세 블록보다 줌 2 단계(4 배) 넓은 실영상 · 지형 기반 — 새 영역이 올 때까지 빈 평면 대신 흐릿한 실제 땅이 깔려 있게 한다. */
   private baseSlot: TerrainSlot;
   private baseLoading = false;
+  private city = new SatelliteCityLayer();
   private loading = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stitcher = new SatelliteTileStitcher();
@@ -310,11 +312,10 @@ export class SatelliteBridgeScene {
     this.cloudMesh.geometry = this.cloudGeo;
     prevCloud.dispose();
 
-    this.placeBase();
-    this.updateCamera();
-    this.requestRender();
+    this.placeBase(); this.syncCity(); this.updateCamera(); this.requestRender();
   }
-
+  /** 도시 높이 격자(줌 ≥ 10)를 시점에 맞춰 받고 미세 슬롯에 반영. */
+  private syncCity = (): void => this.city.sync(this.camState.lat, this.camState.lon, this.activeBlock()?.zoom ?? 0, [this.slots[0], this.slots[1]], () => this.requestRender());
   private scheduleRetry(): void {
     if (this.retryTimer !== null || this.disposed) return;
     this.retryTimer = setTimeout(() => {
@@ -494,7 +495,7 @@ export class SatelliteBridgeScene {
     if (this.disposed) return;
     Object.assign(this.camState, next);
     this.applyExag();
-    this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta);
+    this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta); this.syncCity();
     this.updateCamera();
     this.requestRender();
   }
@@ -588,6 +589,7 @@ export class SatelliteBridgeScene {
       s.hiTex.dispose();
     }
     this.stitcher.dispose();
+    this.city.dispose();
     this.cloudGeo.dispose();
     this.cloudMat.dispose();
     try { this.renderer.dispose(); } catch { /* ignore */ }

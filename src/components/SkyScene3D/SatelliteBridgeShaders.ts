@@ -4,6 +4,7 @@
  */
 import { GLOBAL_CLOUD_GLSL } from '../../utils/weather/globalCloudGrid';
 import { PHYSICAL_ATMOSPHERE_GLSL } from './satelliteAtmosphereGlsl';
+import { CITY_GLSL } from './satelliteCityGlsl';
 
 /** 행성 대기 대순환 바람장 샘플러 (월별 4×3 아틀라스 + 해석적 무역풍/편서풍 폴백) */
 const REGIONAL_WIND_AND_CLOUD_GLSL = /* glsl */ `
@@ -269,6 +270,7 @@ uniform float uSpanKm;
 uniform float uTiltFrac;
 ${REGIONAL_WIND_AND_CLOUD_GLSL}
 ${PHYSICAL_ATMOSPHERE_GLSL}
+${CITY_GLSL}
 
 varying vec2 vUv;
 varying vec3 vNormalW;
@@ -406,12 +408,17 @@ void main() {
     }
   }
 
+  // 2.5) 도시: 건물 높이 격자를 시선 · 해 방향으로 걸어 지붕 · 벽 · 그림자 · 창문 불빛을 만든다(물 위는 제외)
+  float cityLit = 1.0;
+  vec3 cityEmis = vec3(0.0);
+  if (isOcean < 0.5) cityShade(vUv, V, L, nightT, sunAbove, satCol, N, cityLit, cityEmis);
+
   // 3) 지형 + 구름 그림자
   float terrainLit = mix(1.0, computeTerrainShadow(vUv, vElevM, L), sunAbove * (1.0 - isOcean * 0.85));
   vec2 cloudShiftUv = vec2(L.x, L.z) * (uCloudAltKm / max(0.22, L.y)) / max(1.0, uSpanKm);
   vec4 cloudSh = sampleAdvectedRegionalCloud(clamp(vUv + cloudShiftUv, 0.0, 1.0));
   float cloudLit = 1.0 - cloudSh.a * 0.58 * sunAbove;
-  float directLit = terrainLit * cloudLit;
+  float directLit = terrainLit * cloudLit * cityLit;
 
   // 4) 실제 위성 영상 + DEM 기반 정밀 도시 판별 (가짜 격자 모자이크 완전 제거, 산림·경사지·강 완벽 배제)
   float satMax = max(satCol.r, max(satCol.g, satCol.b));
@@ -475,6 +482,8 @@ void main() {
     float glow = realUrban * (0.28 + 0.85 * streetSpark) * nightT;
     landCol += lightCol * glow * 0.95;
   }
+
+  landCol += cityEmis;
 
   // 6) 바다 셰이딩 (물리 대기 프레넬 반사 + 미세 파랑 + 태양 글린트 + 연안 얕은 바다 톤)
   vec3 oceanCol = satCol;
