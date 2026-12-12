@@ -31,6 +31,8 @@ export interface TerrainSlot {
 
 const SAT_TARGET_PX = 2048;
 const MAX_SAT_TILE_CACHE = 220;
+/** 타일 한 장이 이만큼 늦으면 빼고 그린다(느린 한 장이 블록 전체를 붙잡지 않게). 늦은 타일은 캐시에 들어가 다음 기회에 쓰인다. */
+const TILE_WAIT_MS = 4000;
 const GLOBAL_MASK_W = 720;
 const GLOBAL_MASK_H = 360;
 
@@ -409,18 +411,19 @@ export class SatelliteTileStitcher {
       }
     }
     const loaded = await Promise.all(
-      jobs.map(async (j) => ({ ...j, tex: await this.getOrLoad(block.zoom, j.tx, j.ty) })),
+      jobs.map(async (j) => ({ ...j, tex: await Promise.race([this.getOrLoad(block.zoom, j.tx, j.ty), new Promise<null>((r) => setTimeout(() => r(null), TILE_WAIT_MS))]) })),
     );
     if (this.disposed || !isCurrent()) return false;
 
     const stitchScene = new THREE.Scene();
     const ortho = new THREE.OrthographicCamera(0, REGIONAL_BLOCK_SIDE, REGIONAL_BLOCK_SIDE, 0, -1, 1);
     let gotAny = false;
+    const quadGeo = new THREE.PlaneGeometry(1, 1);
     for (const item of loaded) {
       if (!item.tex) continue;
       gotAny = true;
       const quad = new THREE.Mesh(
-        new THREE.PlaneGeometry(1, 1),
+        quadGeo,
         new THREE.MeshBasicMaterial({ map: item.tex, depthTest: false }),
       );
       quad.position.set(item.dx + 0.5, item.dy + 0.5, 0);
@@ -433,9 +436,9 @@ export class SatelliteTileStitcher {
       renderer.setRenderTarget(prevTarget);
       slot.mat.uniforms.uSatValid.value = 1;
     }
+    quadGeo.dispose();
     stitchScene.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
       if (m.material) (m.material as THREE.Material).dispose();
     });
     return gotAny;

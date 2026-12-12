@@ -13,7 +13,7 @@ import {
 import { inferLowRiseHeightM, isUntaggedLowHeight } from './buildingHeightInfer';
 
 export const CITY_Z = 14;
-export const CITY_TILES = 6;
+export const CITY_TILES = 4;
 export const CITY_TILE_PX = 256;
 export const CITY_PX = CITY_TILES * CITY_TILE_PX;
 const LAYERS = new Set(['building', 'transportation']);
@@ -41,21 +41,27 @@ export function cityTileFrac(lat: number, lon: number): { x: number; y: number }
   };
 }
 
-/** 짝홀(even-odd) 규칙 스캔라인 채우기. rings 는 이미 격자 화소 좌표. 기존 값보다 클 때만 씀(max 합성). */
+/** 짝홀(even-odd) 규칙 스캔라인 채우기. 변마다 걸치는 줄에만 교점을 넣어(줄 × 변 전수 검사 없음) 큰 다각형도 빠르다. max 합성. */
 function fillPolygon(rings: MvtRingPoint[][], out: Uint8Array, val: number): void {
-  let ymin = Infinity, ymax = -Infinity;
-  for (const r of rings) for (const p of r) { if (p.y < ymin) ymin = p.y; if (p.y > ymax) ymax = p.y; }
+  let ymin = Infinity, ymax = -Infinity, xmin = Infinity, xmax = -Infinity;
+  for (const r of rings) for (const p of r) { if (p.y < ymin) ymin = p.y; if (p.y > ymax) ymax = p.y; if (p.x < xmin) xmin = p.x; if (p.x > xmax) xmax = p.x; }
+  if (ymax < 0 || ymin > CITY_PX || xmax < 0 || xmin > CITY_PX) return;
   const y0 = Math.max(0, Math.ceil(ymin - 0.5)), y1 = Math.min(CITY_PX - 1, Math.floor(ymax - 0.5));
-  const xs: number[] = [];
-  for (let y = y0; y <= y1; y++) {
-    const yc = y + 0.5;
-    xs.length = 0;
-    for (const r of rings) {
-      for (let i = 0, n = r.length; i < n; i++) {
-        const a = r[i], b = r[(i + 1) % n];
-        if ((a.y <= yc && b.y > yc) || (b.y <= yc && a.y > yc)) xs.push(a.x + ((yc - a.y) / (b.y - a.y)) * (b.x - a.x));
-      }
+  if (y1 < y0) return;
+  const rows: number[][] = new Array(y1 - y0 + 1);
+  for (const r of rings) {
+    for (let i = 0, n = r.length; i < n; i++) {
+      const a = r[i], b = r[(i + 1) % n];
+      if (a.y === b.y) continue;
+      const lo = a.y < b.y ? a : b, hi = a.y < b.y ? b : a;
+      const ys = Math.max(y0, Math.ceil(lo.y - 0.5)), ye = Math.min(y1, Math.ceil(hi.y - 0.5) - 1);
+      const k = (hi.x - lo.x) / (hi.y - lo.y);
+      for (let y = ys; y <= ye; y++) (rows[y - y0] ??= []).push(lo.x + (y + 0.5 - lo.y) * k);
     }
+  }
+  for (let y = y0; y <= y1; y++) {
+    const xs = rows[y - y0];
+    if (!xs) continue;
     xs.sort((p, q) => p - q);
     for (let k = 0; k + 1 < xs.length; k += 2) {
       const xa = Math.max(0, Math.ceil(xs[k] - 0.5)), xb = Math.min(CITY_PX - 1, Math.floor(xs[k + 1] - 0.5));
@@ -127,19 +133,20 @@ export async function buildCityRaster(winX: number, winY: number, latForScale: n
   for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255;
   const mPerPx = 9.5546 * Math.cos((latForScale * Math.PI) / 180);
   let ok = 0;
-  const jobs: Array<Promise<void>> = [];
+  const yieldUi = () => new Promise<void>((r) => setTimeout(r, 0));
+  // 타일을 받는 것은 동시에, 디코드 · 그리기(JS 스레드)는 한 장씩 하고 사이마다 양보한다(터치 · 블록 승격이 끊기지 않게).
+  const fetched = [] as Array<Promise<{ tc: TileCoord; raw: Uint8Array } | null>>;
   for (let dy = 0; dy < CITY_TILES; dy++) {
     for (let dx = 0; dx < CITY_TILES; dx++) {
       const tc: TileCoord = { z: CITY_Z, x: winX + dx, y: winY + dy };
-      jobs.push((async () => {
-        try {
-          const raw = await fetchMvtTileRaw(tc, { signal });
-          rasterizeCityTile(tc, decodeMvtTile(raw, LAYERS), winX, winY, mPerPx, rgba);
-          ok++;
-        } catch { /* 타일 하나 실패는 건너뜀 */ }
-      })());
+      fetched.push(fetchMvtTileRaw(tc, { signal }).then((raw) => ({ tc, raw })).catch(() => null));
     }
   }
-  await Promise.all(jobs);
+  for (const f of fetched) {
+    const r = await f;
+    if (!r || signal?.aborted) continue;
+    await yieldUi();
+    try { rasterizeCityTile(r.tc, decodeMvtTile(r.raw, LAYERS), winX, winY, mPerPx, rgba); ok++; } catch { /* 타일 하나 실패는 건너뜀 */ }
+  }
   return ok > 0 ? { winX, winY, rgba } : null;
 }

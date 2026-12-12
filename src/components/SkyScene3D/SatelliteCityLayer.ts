@@ -13,6 +13,7 @@ export class SatelliteCityLayer {
   public readonly tex: THREE.DataTexture;
   private win: { x: number; y: number } | null = null;
   private loading = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
 
   constructor() {
@@ -32,6 +33,13 @@ export class SatelliteCityLayer {
     const f = cityTileFrac(lat, lon);
     const m = CITY_TILES / 2 - 1;
     if (this.win && f.x >= this.win.x + m && f.x <= this.win.x + m + 2 && f.y >= this.win.y + m && f.y <= this.win.y + m + 2) return;
+    // 손을 움직이는 동안에는 받지 않고, 0.7 초 멈춘 뒤 한 번만 받는다(JS 스레드를 지형 불러오기에 양보).
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = null; this.load(lat, lon, fineZoom, slots, onChanged); }, 700);
+  }
+
+  private load(lat: number, lon: number, fineZoom: number, slots: TerrainSlot[], onChanged: () => void): void {
+    if (this.disposed || this.loading) return;
     const o = cityWindowOrigin(lat, lon);
     this.loading = true;
     void buildCityRaster(o.winX, o.winY, lat).then((r) => {
@@ -63,6 +71,7 @@ export class SatelliteCityLayer {
 
   public dispose(): void {
     this.disposed = true;
+    if (this.timer) clearTimeout(this.timer);
     this.tex.dispose();
   }
 }

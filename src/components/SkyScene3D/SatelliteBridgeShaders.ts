@@ -76,12 +76,13 @@ vec4 sampleAdvectedRegionalCloud(vec2 blockUv) {
   vec2 advEqUv = latLonToEqUv(clamp(latDeg + dLatDeg, -86.0, 86.0), lonDeg + dLonDeg);
   vec4 c = sampleGlobalCloudRgbaAt(advEqUv);
 
+  float cover = max(c.a, max(c.r, max(c.g * 0.9, c.b * 0.75)));
+  if (cover < 0.04) return vec4(0.0);
   vec2 flowCoord = vec2((lonDeg + dLonDeg * 0.72) * 1.45, (latDeg + dLatDeg * 0.72) * 1.45);
   float nMacro = regionalFbm(flowCoord);
   float nFine = regionalFbm(flowCoord * 2.85 + vec2(3.1, -4.7));
   float detail = mix(nMacro, nFine, 0.42);
 
-  float cover = max(c.a, max(c.r, max(c.g * 0.9, c.b * 0.75)));
   float density = smoothstep(1.0 - cover * 1.18 - 0.12, 1.0 - cover * 0.42 + 0.14, detail);
   density *= smoothstep(0.04, 0.22, cover) * uGlobalCloudWeight;
   return vec4(c.rgb, clamp(density, 0.0, 1.0));
@@ -101,7 +102,7 @@ export const REGIONAL_SKY_FRAG = /* glsl */ `
 precision highp float;
 
 uniform vec3 uSunDir;
-uniform float uSunCosR; // 태양 겉보기 반지름의 cos(날짜별 지구–태양 거리)
+uniform float uSunCosR;
 uniform float uSunAltDeg;
 uniform vec3 uCamPosKm;
 varying vec3 vDir;
@@ -129,7 +130,6 @@ void main() {
 
   if (!hitsPlanet) {
     float cosS = max(0.0, dot(dir, L));
-    // 실제 크기 원반(반지름 ≈ 0.266°) + 좁은 후광. 가장자리 번짐은 반지름의 ~12%
     float sunAng = acos(min(1.0, cosS));
     float sunR = acos(uSunCosR);
     float sunDisc = (1.0 - smoothstep(sunR * 0.94, sunR * 1.06, sunAng)) * 3.8 * (1.0 - 0.25 * (sunAng / sunR) * (sunAng / sunR));
@@ -306,8 +306,8 @@ float computeTerrainShadow(vec2 uv, float baseElevM, vec3 L) {
 
   float occ = 0.0;
   float startElev = max(0.0, baseElevM);
-  for (int i = 1; i <= 18; i++) {
-    float f = float(i) / 18.0;
+  for (int i = 1; i <= 10; i++) {
+    float f = float(i) / 10.0;
     float dUv = maxRayUv * (f * f * 0.75 + f * 0.25);
     vec2 sUv = uv + uvDir * dUv;
     if (sUv.x < 0.0 || sUv.x > 1.0 || sUv.y < 0.0 || sUv.y > 1.0) break;
