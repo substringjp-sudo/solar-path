@@ -179,6 +179,16 @@ export function createSceneComposer(
       if (vst.terrainDistOn !== !!on) vst.lastTerrainPassKey = '';
       vst.terrainDistOn = !!on;
     },
+    setTerrainScale: (scale: number) => {
+      const next = Math.max(0.25, Math.min(1, Number.isFinite(scale) ? scale : 1));
+      if (Math.abs(vst.terrainScale - next) < 0.005) return;
+      vst.terrainScale = next;
+      vst.lastTerrainPassKey = '';
+      const terW = Math.max(1, Math.round(vst.w * vst.terrainScale));
+      const terH = Math.max(1, Math.round(vst.h * vst.terrainScale));
+      rtDist.setSize(terW, terH);
+      rtLit.setSize(terW, terH);
+    },
     setTerrainLit: (on: boolean) => { vst.terrainLitOn = !!on; },
     setVolumetricDenoise: (on: boolean) => {
       vst.volumetricDenoise = !!on;

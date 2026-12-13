@@ -21,8 +21,10 @@ export function runCmpStage3(c: CmpC3) {
     rtSky.setSize(softW(), softH());
     rtCloud.setSize(softW(), softH());
     rtCloudBelow.setSize(softW(), softH());
-    rtDist.setSize(vst.w, vst.h);
-    rtLit.setSize(vst.w, vst.h);
+    const terW = Math.max(1, Math.round(vst.w * vst.terrainScale));
+    const terH = Math.max(1, Math.round(vst.h * vst.terrainScale));
+    rtDist.setSize(terW, terH);
+    rtLit.setSize(terW, terH);
     rtScene.setSize(vst.w, vst.h);
     rtBloomA.setSize(bloomW(), bloomH());
     rtBloomB.setSize(bloomW(), bloomH());

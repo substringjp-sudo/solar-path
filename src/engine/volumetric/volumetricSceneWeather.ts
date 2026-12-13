@@ -472,6 +472,7 @@ export function runVolStage2(c: VolC2) {
     (au.get('cityUplightIrr')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(localUplightCd * 34.0 * cloudBounce * vst.cityTerrainExpScale * scaleC);
     au.get('cityAirOn')!.value = (sunsetFade > 1e-4 || lunarScale > 1e-7 || twilightScale > 1e-7) ? 1 : 0;
+    au.get('moonLightW')!.value = moonGain > 0 ? moonBlend : 0;
   };
   /**
    * 노출. 해: 해 고도 표. 밤(달 또는 도시 불빛): 눈이 맞춘 휘도 L_a(달빛 구름 + 도시)로 낮 노출 × MOON_DIM × (g/보름)·√(0.056/L_a)

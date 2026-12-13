@@ -63,6 +63,13 @@ export interface FarBuildingCandidate extends FarCandidate {
   minHeightM: number;
   roofShape?: string;
   roofHeight?: string;
+  /** 발자국 실효 반폭(m) */
+  halfWidthM?: number;
+  /** 발자국 장축 반경(m) */
+  majorHalfM?: number;
+  /** 발자국 주축 단위 벡터 (동, 남) */
+  axisE?: number;
+  axisS?: number;
 }
 
 const tileKey = (t: TileCoord) => `${t.z}/${t.x}/${t.y}`;
@@ -73,7 +80,10 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = fal
   const ext = layer.extent;
   const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
   const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
-  const areaScale = (Math.abs(se.lon - nw.lon) * 111320 * Math.cos(((nw.lat + se.lat) * Math.PI) / 360) * Math.abs(nw.lat - se.lat) * 111320) / (ext * ext);
+  const midLatRad = ((nw.lat + se.lat) * 0.5 * Math.PI) / 180;
+  const mPerUnitX = (Math.abs(se.lon - nw.lon) * 111320 * Math.cos(midLatRad)) / ext;
+  const mPerUnitY = (Math.abs(nw.lat - se.lat) * 110574) / ext;
+  const areaScale = mPerUnitX * mPerUnitY;
   for (const f of layer.features) {
     if (f.type !== 3) continue;
     if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
@@ -91,11 +101,33 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = fal
       for (const p of ring) { sx += p.x; sy += p.y; }
       const cx = sx / ring.length, cy = sy / ring.length;
       if (cx < 0 || cx >= ext || cy < 0 || cy >= ext) continue;
+      // 고리를 버리는(dropRings) 경우에도 2x2 공분산으로 발자국 폭·장축·방향을 가볍게 보존합니다.
+      let cxx = 0, cyy = 0, cxy = 0;
+      for (const p of ring) {
+        const dx = (p.x - cx) * mPerUnitX;
+        const dy = (p.y - cy) * mPerUnitY;
+        cxx += dx * dx;
+        cyy += dy * dy;
+        cxy += dx * dy;
+      }
+      const theta = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+      const axisE = Math.cos(theta);
+      const axisS = Math.sin(theta);
+      let majMin = Infinity, majMax = -Infinity;
+      for (const p of ring) {
+        const proj = (p.x - cx) * mPerUnitX * axisE + (p.y - cy) * mPerUnitY * axisS;
+        if (proj < majMin) majMin = proj;
+        if (proj > majMax) majMax = proj;
+      }
+      const majorHalfM = Math.max(3.0, Math.min(120.0, (majMax - majMin) * 0.5));
+      const areaM2 = rArea * areaScale;
+      const halfWidthM = Math.max(4.5, Math.min(60.0, Math.sqrt(areaM2) * 0.52));
       const c = tilePointToLonLat(tc.x, tc.y, tc.z, cx, cy, ext);
-      const h = needsInfer ? inferLowRiseHeightM({ areaM2: rArea * areaScale, neighborDensity: 0.45, bClass, seed: ((cx * 0.013 + cy * 0.037) % 1 + 1) % 1 }) : baseH;
+      const h = needsInfer ? inferLowRiseHeightM({ areaM2, neighborDensity: 0.45, bClass, seed: ((cx * 0.013 + cy * 0.037) % 1 + 1) % 1 }) : baseH;
       out.push({
         lat: c.lat, lon: c.lon, heightM: h, minHeightM: minH,
         roofShape: rShape, roofHeight: rHeight,
+        halfWidthM, majorHalfM, axisE, axisS,
         ring: noRing ? [] : ring.map(p => tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext)),
       });
     }
@@ -428,31 +460,125 @@ export function buildFarBuildingLights(
     const dM = Math.hypot(eastM, southM);
     const floors = Math.max(1, Math.min(maxFloorsPerBldg, Math.round((usableH / floorHeightM) * Math.min(1, 3500 / Math.max(dM, 1)))));
     const stepY = usableH / floors;
-    const countBefore = count;
-    for (let f = 0; f < floors && count < maxPoints; f++) {
-      const h1 = hash01(eastM, southM, f + 1);
-      const h2 = hash01(eastM + 17.3, southM - 11.7, f + 5);
-      const h3 = hash01(eastM - 9.1, southM + 23.4, f + 13);
-      // 실루엣 띠 안쪽에 불빛이 놓이도록 좌우 흔들림을 좁힙니다.
-      const jx = (h1 - 0.5) * 0.8;
-      const jz = (h2 - 0.5) * 0.8;
-      const localY = b.minHeightM + (f + 0.5) * stepY;
-      posList.push(eastM + jx, localY, southM + jz);
-      seedList.push(h3, h2);
-      count++;
+
+    // 1안+2안: 발자국 크기·방향 및 지붕 형태를 반영해 다중 수직 기둥(rib)과 상·하단 폭 테이퍼를 만듭니다.
+    const baseHalfW = Math.max(
+      6.0,
+      Math.min(46.0, b.halfWidthM ?? Math.max(9.5, Math.min(22.0, 8.0 + usableH * 0.16))),
+    );
+    const majorHalf = b.majorHalfM ?? baseHalfW;
+    const axisE = b.axisE ?? 1;
+    const axisS = b.axisS ?? 0;
+
+    // 다중 기둥 배치: 높거나(>=48m) 넓은(장축 반경>=22m) 건물만 2~4열로 분할하고 일반 건물은 1열 유지
+    let colOffsets: number[] = [0];
+    if (majorHalf >= 65) {
+      const span = Math.min(60.0, majorHalf * 0.64);
+      colOffsets = [-span, -span * 0.34, span * 0.34, span];
+    } else if (majorHalf >= 40 || (usableH >= 95 && majorHalf >= 24)) {
+      const span = Math.min(52.0, majorHalf * 0.62);
+      colOffsets = [-span, 0, span];
+    } else if (usableH >= 48 || majorHalf >= 22) {
+      const span = Math.max(7.5, Math.min(40.0, majorHalf * 0.56));
+      colOffsets = [-span, span];
     }
-    if (count > countBefore) {
+    const numCols = colOffsets.length;
+    const ribBaseHalfW = numCols === 1
+      ? baseHalfW
+      : Math.max(5.2, Math.min(18.0, (baseHalfW / numCols) * 1.18));
+
+    const rs = (b.roofShape ?? '').toLowerCase().trim();
+    const parsedRoofH = b.roofHeight ? parseFloat(b.roofHeight) : NaN;
+    const isPointedRoof = rs === 'pyramidal' || rs === 'cone' || rs === 'onion' || rs === 'spire';
+    const isDomeRoof = rs === 'dome' || rs === 'round';
+    const isSlopedRoof = rs === 'gabled' || rs === 'hipped' || rs === 'mansard' || rs === 'gambrel' || rs === 'skillion' || rs === 'saltbox';
+    const hasShapedRoof = isPointedRoof || isDomeRoof || isSlopedRoof;
+    const rawRoofH = Number.isFinite(parsedRoofH) && parsedRoofH > 0.5
+      ? parsedRoofH
+      : (hasShapedRoof ? Math.max(3.0, Math.min(usableH * 0.28, baseHalfW * 0.65)) : 0);
+    const roofH = Math.min(usableH * 0.45, rawRoofH);
+
+    const emitSilSegment = (cx: number, cz: number, y0: number, y1: number, w0: number, w1: number) => {
+      if (y1 - y0 < 0.5) return;
       const base = silCount * 4;
-      const halfWidthM = Math.max(9.5, Math.min(22.0, 8.0 + usableH * 0.16));
       silPos.push(
-        eastM, b.minHeightM, southM,
-        eastM, b.minHeightM, southM,
-        eastM, b.heightM, southM,
-        eastM, b.heightM, southM,
+        cx, y0, cz,
+        cx, y0, cz,
+        cx, y1, cz,
+        cx, y1, cz,
       );
-      silSides.push(-halfWidthM, halfWidthM, halfWidthM, -halfWidthM);
+      silSides.push(-w0, w0, w1, -w1);
       silIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       silCount++;
+    };
+
+    for (let ci = 0; ci < numCols; ci++) {
+      const off = colOffsets[ci];
+      const colE = eastM + axisE * off;
+      const colS = southM + axisS * off;
+      // 3~4열 대형 랜드마크의 바깥 날개는 높이를 살짝 낮춰 계단식 셋백 실루엣을 표현합니다.
+      const isOuterWing = numCols >= 3 && (ci === 0 || ci === numCols - 1);
+      const wingScale = isOuterWing && usableH >= 75 ? 0.80 : 1.0;
+      const colTopY = b.minHeightM + usableH * wingScale;
+      const colUsableH = Math.max(floorHeightM, colTopY - b.minHeightM);
+      const colFloors = isOuterWing
+        ? Math.max(1, Math.round(floors * wingScale))
+        : floors;
+      const guaranteedFloor = Math.floor(hash01(colE + 3.1, colS + 7.7, 99 + ci) * colFloors);
+
+      const countBefore = count;
+      for (let f = 0; f < colFloors && count < maxPoints; f++) {
+        const h1 = hash01(colE, colS, f + 1);
+        const h2 = hash01(colE + 17.3, colS - 11.7, f + 5);
+        const h3 = hash01(colE - 9.1, colS + 23.4, f + 13);
+        const jx = (h1 - 0.5) * 0.8;
+        const jz = (h2 - 0.5) * 0.8;
+        const localY = b.minHeightM + (f + 0.5) * stepY;
+        if (localY > colTopY) break;
+        const turnOff = f === guaranteedFloor ? h3 * 0.14 : h3;
+        posList.push(colE + jx, localY, colS + jz);
+        seedList.push(turnOff, h2);
+        count++;
+      }
+
+      if (count > countBefore) {
+        const wBase = isOuterWing ? ribBaseHalfW * 0.88 : ribBaseHalfW;
+        if (isPointedRoof) {
+          if (colUsableH > 18 && roofH >= 2.5 && !isOuterWing) {
+            const eaveY = colTopY - roofH;
+            const eaveW = wBase * 0.90;
+            emitSilSegment(colE, colS, b.minHeightM, eaveY, wBase, eaveW);
+            emitSilSegment(colE, colS, eaveY, colTopY, eaveW, 0.12);
+          } else {
+            emitSilSegment(colE, colS, b.minHeightM, colTopY, wBase, 0.12);
+          }
+        } else if (isDomeRoof) {
+          if (colUsableH > 18 && roofH >= 2.5 && !isOuterWing) {
+            const eaveY = colTopY - roofH;
+            const eaveW = wBase * 0.92;
+            emitSilSegment(colE, colS, b.minHeightM, eaveY, wBase, eaveW);
+            emitSilSegment(colE, colS, eaveY, colTopY, eaveW, wBase * 0.28);
+          } else {
+            emitSilSegment(colE, colS, b.minHeightM, colTopY, wBase, wBase * 0.34);
+          }
+        } else if (isSlopedRoof) {
+          if (colUsableH > 22 && roofH >= 2.5 && !isOuterWing) {
+            const eaveY = colTopY - roofH;
+            emitSilSegment(colE, colS, b.minHeightM, eaveY, wBase, wBase * 0.96);
+            emitSilSegment(colE, colS, eaveY, colTopY, wBase * 0.96, wBase * 0.48);
+          } else {
+            emitSilSegment(colE, colS, b.minHeightM, colTopY, wBase, wBase * 0.55);
+          }
+        } else if (colUsableH >= 80 && !isOuterWing) {
+          // 초고층 평지붕 랜드마크: 상층부 셋백(setback) 2단 실루엣
+          const stepYSetback = b.minHeightM + colUsableH * 0.68;
+          emitSilSegment(colE, colS, b.minHeightM, stepYSetback, wBase, wBase * 0.94);
+          emitSilSegment(colE, colS, stepYSetback, colTopY, wBase * 0.78, wBase * 0.68);
+        } else {
+          const topW = colUsableH >= 40 ? wBase * 0.88 : wBase;
+          emitSilSegment(colE, colS, b.minHeightM, colTopY, wBase, topW);
+        }
+      }
     }
   }
   if (count === 0) return null;
@@ -575,7 +701,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v3_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v5_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(

@@ -232,6 +232,9 @@ export function useSky3D4(c: C4) {
   if (buildingLoadedKeyRef.current === null) {
     bldCenterRef.current = { lat: bldLat, lng: bldLng };
   }
+  const urbanRetryCountRef = useRef(0);
+  const urbanRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [urbanRetryTick, setUrbanRetryTick] = useState(0);
   useEffect(() => {
     if (!terrainFieldRef.current || isLowSpecMode) return;
 
@@ -244,13 +247,29 @@ export function useSky3D4(c: C4) {
       if (Math.hypot(uOff.eastM, uOff.northM) < 400) return;
     }
 
+    const scheduleUrbanRetry = () => {
+      const n = urbanRetryCountRef.current;
+      urbanRetryCountRef.current = n + 1;
+      const waitMs = Math.min(30_000, 2000 * 2 ** n);
+      if (urbanRetryTimerRef.current) clearTimeout(urbanRetryTimerRef.current);
+      urbanRetryTimerRef.current = setTimeout(() => {
+        urbanRetryTimerRef.current = null;
+        setUrbanRetryTick((t) => t + 1);
+      }, waitMs);
+    };
+
     const controller = new AbortController();
     const timer = setTimeout(() => {
       if (controller.signal.aborted) return;
       const tUrban = perfStart('Location', `urbanMaskEffect(${key})`);
       fetchUrbanMask(maskLat, maskLng, { signal: controller.signal })
         .then(async (mask) => {
-          if (controller.signal.aborted || !terrainFieldRef.current || !mask) return;
+          if (controller.signal.aborted || !terrainFieldRef.current) return;
+          if (!mask) {
+            scheduleUrbanRetry();
+            return;
+          }
+          urbanRetryCountRef.current = 0;
           urbanLoadedKeyRef.current = key;
           urbanCenterRef.current = { lat: maskLat, lng: maskLng };
           terrainFieldRef.current.setUrbanMask(mask);
@@ -290,11 +309,21 @@ export function useSky3D4(c: C4) {
           sceneDirtyRef.current = true;
           requestRender(6);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          scheduleUrbanRetry();
+        });
     }, 400);
 
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [bldLat, bldLng, requestRender, buildingSyncTick, isLowSpecMode]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      if (urbanRetryTimerRef.current) {
+        clearTimeout(urbanRetryTimerRef.current);
+        urbanRetryTimerRef.current = null;
+      }
+    };
+  }, [bldLat, bldLng, requestRender, buildingSyncTick, isLowSpecMode, urbanRetryTick]);
 
   const bldEnabled = Boolean(layers.buildings);
   useEffect(() => {

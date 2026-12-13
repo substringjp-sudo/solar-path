@@ -18,6 +18,7 @@ export function runCmpStage0(c: CmpC0) {
   pixelFactor: number;
   w: number;
   h: number;
+  terrainScale: number;
   scale: number;
   dither: number;
   antiAlias: boolean;
@@ -47,6 +48,7 @@ export function runCmpStage0(c: CmpC0) {
   vst.pixelFactor = 1;
   vst.w = vst.fullW;
   vst.h = vst.fullH;
+  vst.terrainScale = 1;
   // 도트 한 칸 = 화면 **정수** 화소(pixelFactor). 화면 높이가 줄 수의 배수가 아니면 그냥 늘릴 때
   // 도트가 4·5화소로 섞여 줄무늬가 생깁니다. 줄 수는 요청에 가장 가까운 정수 배율에서 나옵니다.
   const fitInternal = () => {

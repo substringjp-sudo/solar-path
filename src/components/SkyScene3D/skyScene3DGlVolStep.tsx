@@ -380,6 +380,8 @@ export function glStage3(k: GK3) {
           const qSnow = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowCover?.value as number | undefined) ?? 0) * 50);
           const qSnowLine = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowLineM?.value as number | undefined) ?? 6000) / 25);
           const terrainPassKey = `${viewKey}|${qSunAlt}|${qSunAz}|${terrainFieldRef.current?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${urbanSerialRef.current}|${demSerialRef.current}|${qSnow}|${qSnowLine}`;
+          const terrainScaleTarget = (!isLowSpec && (volSet.volumetricGroundGrain ?? 1) > 0) ? Math.max(0.35, Math.min(0.75, effRes)) : 1.0;
+          composerNow.setTerrainScale?.(terrainScaleTarget);
           composerNow.setTerrainLit(true);
           const tTer0 = performance.now();
           terrainMrtRendered = composerNow.prepareTerrainDistance(renderer as unknown as THREE.WebGLRenderer, scene, camera, terrainPassKey);

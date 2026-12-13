@@ -167,8 +167,8 @@ void main() {
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
-  float distRatio = clamp(szRaw / max(basePx, 0.001), 0.0, 1.0);
-  vDistGain = max(0.015, pow(distRatio, 1.75));
+  float farAtten = clamp(4000.0 / max(d, 4000.0), 0.0, 1.0);
+  vDistGain = max(0.03, pow(farAtten, 1.45));
 }
 `;
 export const LAMP_FRAG = /* glsl */ `
@@ -280,7 +280,8 @@ void main() {
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
-  vDistGain = max(0.012, pow(clamp(szRaw / max(basePx, 0.001), 0.0, 1.0), 1.8));
+  float farAtten = clamp(5500.0 / max(d, 5500.0), 0.0, 1.0);
+  vDistGain = max(0.025, pow(farAtten, 1.45));
 }
 `;
 export const FAR_BLD_LIGHT_FRAG = /* glsl */ `
@@ -312,7 +313,7 @@ void main() {
   if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
-  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * (0.60 + 0.35 * vTone) * 2.2 * uWinGlow * fade * vDistGain * gLum, 1.0);
+  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * (0.60 + 0.35 * vTone) * 2.9 * uWinGlow * fade * vDistGain * gLum, 1.0);
 }
 `;
 
@@ -336,9 +337,10 @@ void main() {
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   float sideSign = aSide < 0.0 ? -1.0 : 1.0;
-  float halfWidthM = abs(aSide) > 1.5 ? abs(aSide) : 12.0;
+  float halfWidthM = abs(aSide) > 0.01 ? abs(aSide) : 12.0;
   float pxDiam = clamp(3400.0 / max(d, 900.0), 2.0, 5.4);
-  float halfRad = max(halfWidthM / max(d, 900.0), pxDiam * 0.00058);
+  float minPxScale = smoothstep(0.0, 4.0, halfWidthM);
+  float halfRad = max(halfWidthM / max(d, 900.0), pxDiam * 0.00058 * minPxScale);
   vec3 right = normalize(vec3(-p.z, 0.0, p.x) + vec3(0.0, 0.0, 1e-5));
   p += right * (sideSign * length(p) * halfRad);
   vDistM = d;

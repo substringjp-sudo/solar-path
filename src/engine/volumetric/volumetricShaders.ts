@@ -28,7 +28,7 @@ export const GROUND_GRAIN_GLSL = [
   '  vec2 cell = floor(uv * tsz);',
   '  uvec2 h = vgPcg(uvec2(ivec2(cell) + ivec2(4096)) + uvec2(uint(salt) * 7919u, uint(salt) * 104729u));',
   '  vec2 r = vec2(h) / 4294967295.0 * 2.0 - 1.0;',
-  '  vec2 c = cell + 0.5 + r * min(radiusCells, 0.45);',
+  '  vec2 c = cell + 0.5 + r * min(radiusCells, 0.90);',
   '  return clamp(c / tsz, vec2(0.0), vec2(1.0));',
   '}',
 ].join('\n');
@@ -186,7 +186,7 @@ export function patchAerialAtmosphereEffect(
       TERRAIN_DIST_GLSL, SUN_RIDGE_DECODE_GLSL,
       // 구름 아래 공기 그늘 길이(km): 지형·지평선 시선만 — 지형까지(앱 지형 거리 텍스처) 또는 100 km 상한 × 그늘 비율.
       'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float farSoftShadow;', 'uniform float cloudSkyT;',
-      'uniform float hazeOn;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
+      'uniform float hazeOn;', 'uniform float moonLightW;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
       // 구면 지수 연무층(경계층 H=1.5km 72% + 하부 대류권 H=3.2km 28%, 굴절 유효 반지름 Re=7320km)의 태양 입사 경로 Chapman 투과율
       'vec3 volSunHazeT(float hKm, float sinA, vec2 hp) {',
       '  if (hp.x <= 0.005) return vec3(1.0);',
@@ -364,11 +364,12 @@ export function patchAerialAtmosphereEffect(
       '  float cosS = dot(dir, sunDir);',
       '  float thickW = smoothstep(0.03, 0.28, hazeP.x);',
       '  float g = mix(min(0.84, hazeP.z + 0.14), hazeP.z, thickW);',
+      '  g = mix(g, min(g, 0.52), moonLightW);',
       '  float phBody = (1.0 - g * g) / (12.5663706 * pow(max(1.0 + g * g - 2.0 * g * cosS, 1e-3), 1.5));',
       '  float gFwd = min(0.96, g + 0.25);',
       '  float phFwd = (1.0 - gFwd * gFwd) / (12.5663706 * pow(max(1.0 + gFwd * gFwd - 2.0 * gFwd * cosS, 1e-3), 1.5));',
       '  float hOvercastIso = smoothstep(0.55, 0.95, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * smoothstep(0.65, 0.25, cloudSkyT);',
-      '  float fwdMix = mix(0.28, 0.12, thickW) * (1.0 - hOvercastIso);',
+      '  float fwdMix = mix(0.28, 0.12, thickW) * (1.0 - hOvercastIso) * (1.0 - 0.78 * moonLightW);',
       '  float isoMix = mix(mix(0.04, 0.22, thickW), 1.0, hOvercastIso);',
       '  float ph = mix((1.0 - fwdMix) * phBody + fwdMix * phFwd, 0.0795775, isoMix);',
       '  vec3 tau0 = hazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hazeP.y));',
@@ -384,7 +385,7 @@ export function patchAerialAtmosphereEffect(
       // 기존 0.115~0.175 는 배경 레일리 하늘보다 연무 자체 휘도가 절반 이하로 어두워 지평선 위(EL 2°~15°)에 탁하고 어두운 띠를 만들었습니다.
       '  float msBoost = mix(0.28, 0.36, 1.0 - exp(-hazeP.x * 2.2));',
       // 2026-12-03: 해 방향 지평선 연무 강조는 직사광이 공기에 닿는 비율만큼만 적용.
-      '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10 * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
+      '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10 * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * (1.0 - 0.75 * moonLightW);',
       // 2026-12-03 덱 아래: 빛장이 위(밑면 휘도 E/π)와 아래(땅, 알베도 ~0.1)로 갈려 공 평균 휘도가 E·(1 + 0.1)/(2π) ≈ 0.175·E — 연무의 평형 휘도는 그 평균.
       //   맑은 날 계수(0.28~0.36, 하늘 + 다중 산란)를 그대로 쓰면 지평선 연무가 밑면보다 두 배 밝은 흰 띠가 됐음(CIE 흐린 하늘: 지평선은 천정의 1/3).
       '  float skyMs = mix(msBoost, 0.175, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
@@ -609,7 +610,7 @@ export function patchAerialAtmosphereEffect(
       '      vec4 vtDist0 = texture(terrainDist, uv);',
       '      float vtKm0 = terrainDistDecodeKm(vtDist0);',
       '      float vtIsBld0 = (vtDist0.b > 0.25 && vtDist0.b <= 0.5) ? 1.0 : 0.0;',
-      '      float vtGrainR = vtKm0 >= 1e8 ? 0.35 : mix(0.08, 0.35, exp(-max(vtKm0 - 1.5, 0.0) / 4.5));',
+      '      float vtGrainR = vtKm0 >= 1e8 ? 0.85 : mix(0.20, 0.85, exp(-max(vtKm0 - 1.5, 0.0) / 4.5));',
       '      vtGrainR *= mix(1.0, 0.35, vtIsBld0);',
       '      vec2 vtUv = volGrainUv(uv, vtGrainR, 0.0);',
       '      vec4 vtDistRaw = texture(terrainDist, vtUv);',
@@ -894,6 +895,23 @@ export function patchAerialAtmosphereEffect(
       '    cG *= volCityAzGain(cRd);',
       '    outputColor.rgb += cityAir * cG * (1.0 - cOv.a) * (1.0 - fCloudAlpha) * (1.0 - cTer) * step(-0.02, cSin);',
       '  }',
+      '  if (moonLightW > 0.001) {',
+      '    vec3 mRd = normalize(vRayDirection);',
+      '    vec3 mNSun = normalize(sunDirection);',
+      '    float mTer = 0.0;',
+      '    if (terrainDistOn > 0.5) { float mk = terrainDistDecodeKm(texture(terrainDist, uv)); if (mk < 1e8) mTer = 1.0; }',
+      '    if (mTer < 0.5) {',
+      '      vec4 mOv = vec4(0.0);',
+      '      #ifdef HAS_OVERLAY',
+      '      mOv = texture(overlayBuffer, uv);',
+      '      #endif',
+      '      float mCos = max(0.0, dot(mRd, mNSun));',
+      '      float mGlare = pow(mCos, 14.0);',
+      '      float mDamp = 1.0 / (1.0 + moonLightW * 5.0 * mGlare);',
+      '      vec3 mBg = max(outputColor.rgb - mOv.rgb, vec3(0.0));',
+      '      outputColor.rgb = mOv.rgb + mBg * mDamp;',
+      '    }',
+      '  }',
       '  if (hazeOn < 0.5) {',
       '    if (cloudAlphaOut > 0.5) {',
       '      float baseCloudA = clamp(outputColor.a, 0.0, 1.0);',
@@ -971,7 +989,8 @@ export function patchAerialAtmosphereEffect(
       '  volHazeIrradiance(vCameraPosition, hUp, hNSun, hSunE, hSkyE);',
       '  float hCityGain = volCityAzGain(hRd);',
       '  float hElevFade = 1.0 - 0.72 * smoothstep(0.06, 0.62, abs(hS));',
-      '  vec3 hNightSkyE = cityAir * 0.65 * hCityGain * hElevFade + nightAmbientIrr * 0.45;',
+      '  float hNightAerosol = mix(1.8, 4.4, smoothstep(0.10, 0.70, hazeP.x));',
+      '  vec3 hNightSkyE = cityAir * hNightAerosol * hCityGain * hElevFade + nightAmbientIrr * 0.55;',
       '  hSkyE += hNightSkyE;',
       // 구름에 의해 일괄 감쇠된 평균 직사광(hSunE)을 이 시선 공기 기둥의 실제 3D 빛커튼 투과율(hCurtainLit)로 복원·변조합니다.
       '  float hEffShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
@@ -1031,13 +1050,14 @@ export function patchAerialAtmosphereEffect(
       '      float vAmtSkyFront = vInCloud > 0.001 ? vInCloud * (1.0 - exp(-1.5 / 2.2)) : 0.0;',
       '      effCloudFogT = clamp((1.0 - clamp(hOv.a + fCloudAlpha, 0.0, 1.0)) * (1.0 - vAmtSkyFront), 0.0, 1.0);',
       '    }',
-      '    float hazeKeep = mix(1.0, clamp(volSurfaceT * effHazeT, 0.0, 1.0), 0.22);',
+      '    float hazeKeep = mix(1.0, clamp(volSurfaceT * effHazeT, 0.0, 1.0), mix(0.22, 0.48, smoothstep(0.10, 0.65, hazeP.x)));',
       '    float lightKeep = clamp(effCloudFogT * hazeKeep, 0.0, 1.0);',
       '    outputColor.a = clamp(1.0 - lightKeep, 0.0, 1.0);',
       '  }',
       '}',
     ].join('\n');
     fx.uniforms.set('hazeOn', new Uniform(0));
+    fx.uniforms.set('moonLightW', new Uniform(0));
     fx.uniforms.set('hazeP', new Uniform(new Vector4(0, 1, 0.7, 0.95)));
     fx.uniforms.set('terrainDist', new Uniform(null));
     fx.uniforms.set('terrainDistOn', new Uniform(0));

@@ -82,8 +82,11 @@ export function runCmpStage2(c: CmpC2) {
   vst.distPrepared = false;
   const distClear = new THREE.Color();
   const DIST_CLEAR_VEC = new Float32Array([1, 1, 1, 1]);
-  // 드래그 시작/종료마다 0.5×↔1.0×로 rtLit(MRT×3+Depth ~39MB)을 파괴·재할당하면 Adreno in-flight 텍스처 적체가 발생하므로 고정 해상도를 유지합니다.
-  const terrainMrtSize = (): [number, number] => [vst.w, vst.h];
+  // 드래그 시작/종료마다 0.5×↔1.0×로 rtLit(MRT×3+Depth)을 파괴·재할당하면 Adreno in-flight 텍스처 적체가 발생하므로 설정 기반 고정 배율만 사용합니다.
+  const terrainMrtSize = (): [number, number] => [
+    Math.max(1, Math.round(vst.w * vst.terrainScale)),
+    Math.max(1, Math.round(vst.h * vst.terrainScale)),
+  ];
 
   const drawTerrainDistance = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => {
     renderer.getClearColor(distClear);

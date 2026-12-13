@@ -328,6 +328,7 @@ export interface SceneComposerHandle {
    * `terrainDistanceTexture()` 를 넘겨 스스로 가리게 해야 합니다. 끄면 예전 순서(§94·§96) 그대로입니다.
    */
   setTerrainDistance: (on: boolean) => void;
+  setTerrainScale?: (scale: number) => void;
   /**
    * §126.7 — 하늘 층을 밖에서 그린 텍스처(takram 볼륨 하늘+구름, **선형** 색 — 합성기가 sRGB 로 부호화, §127)로 바꿉니다. null 이면 하늘돔.
    * 켜져 있으면 LAYER_SOFT_SKY 를 그리지 않고 이 텍스처를 배경으로 깝니다(구름 슬랩 층은 호출자가 숨깁니다).
