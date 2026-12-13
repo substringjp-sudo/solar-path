@@ -23,9 +23,9 @@ export class BridgeFrameRenderer {
   private blitMat = new THREE.ShaderMaterial({ vertexShader: BLIT_VERT, fragmentShader: BLIT_FRAG, uniforms: { uTex: { value: null } }, depthTest: false, depthWrite: false });
   private blitScene = new THREE.Scene();
   private blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
-  private scale = 1;
+  private scale = 0.75;
   private lastMs = 0;
-  private emaMs = 16;
+  private emaMs = 20;
   private refineTimer: ReturnType<typeof setTimeout> | null = null;
   private refine = false;
   /** 다른 GL 층(지상 3D · 지구본)과 겹쳐 그리는 전환 구간에서 배율 상한 — 두 컨텍스트가 동시에 GPU 를 쓰는 동안 이쪽 비용을 줄인다. */
@@ -47,10 +47,12 @@ export class BridgeFrameRenderer {
     const continuous = dt < 120 && !this.refine;
     if (continuous) {
       this.emaMs += (dt - this.emaMs) * 0.25;
-      if (this.emaMs > SLOW_MS) this.scale = Math.max(MIN_SCALE, this.scale - 0.1);
-      else if (this.emaMs < FAST_MS) this.scale = Math.min(1, this.scale + 0.05);
+      if (this.emaMs > SLOW_MS) this.scale = MIN_SCALE;
+      else if (this.emaMs < FAST_MS) this.scale = this.scale < 0.75 ? 0.75 : 1;
     }
-    const s = Math.min(this.maxScale, this.refine ? 1 : this.scale);
+    const rawS = Math.min(this.maxScale, this.refine ? 1 : this.scale);
+    // 이산 버킷(0.5 / 0.75 / 1.0)으로 묶어 연속 프레임 중 WebGLRenderTarget 파괴·재할당을 막는다.
+    const s = rawS >= 0.95 ? 1 : rawS >= 0.68 ? 0.75 : 0.5;
     this.refine = false;
 
     this.baker.bakeIfNeeded(this.renderer, slots);

@@ -643,7 +643,7 @@ export function useSky3D0(c: C0) {
 
     const key = `${p > P_FOV_END}|${p > P_FADE_START}|${p >= P_HANDOFF}|${p >= P_GLOBE_FADE_START}|${p >= P_GLOBE_FADE_END}|${mode}`;
     const now = Date.now();
-    if (opts.force || key !== zoomStateKeyRef.current || now - lastZoomStateMsRef.current > 220) {
+    if (opts.force || key !== zoomStateKeyRef.current || now - lastZoomStateMsRef.current > 450) {
       zoomStateKeyRef.current = key;
       lastZoomStateMsRef.current = now;
       markCameraEvent('reactZoom');
