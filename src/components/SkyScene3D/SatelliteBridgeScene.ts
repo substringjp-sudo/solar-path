@@ -20,6 +20,7 @@ import {
   regionalExagForLonDelta,
   type RegionalBlockSpec,
 } from '../../utils/terrain/regionalReliefMesh';
+import { prefetchZoomNeighborBlocks } from '../../utils/terrain/satTileCache';
 import { createGlobalCloudUniforms, syncGlobalCloudUniforms } from '../../utils/weather/globalCloudGrid';
 import { loadGlobalWindAtlasTexture, peekGlobalWindAtlasTexture } from '../../utils/weather/globalWindCirculation';
 import { getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
@@ -326,11 +327,7 @@ export class SatelliteBridgeScene {
     }, CROSSFADE_MS + 40);
   }
 
-  /**
-   * 현재 시점에 맞는 미세 블록을 보장한다.
-   * 한 번에 하나만 불러오고, 불러오는 동안 시점이 더 움직였어도 도착한 블록은 버리지 않고 올린 뒤(시점이 아직 그 안에 있으면 충분히 쓸 만함)
-   * 곧바로 다음 블록을 이어서 요청한다 — 옛 방식은 움직이는 동안 결과를 계속 버려서 멈춰야 한꺼번에 툭 바뀌었다.
-   */
+  /** 현재 시점에 맞는 미세 블록을 보장(로드 중 도착한 블록도 버리지 않고 올린 뒤 이어서 다음 블록 요청). */
   private ensureBlockForView(lat: number, lon: number, lonDelta: number): void {
     const tiltFactor = Math.max(0, Math.min(1, this.camState.tiltDeg / 60));
     const yawRad = this.camState.yawDeg * D2R;
@@ -345,7 +342,7 @@ export class SatelliteBridgeScene {
     const next = buildRegionalBlockSpec(targetLat, targetLon, zoomLonDelta, cur?.zoom);
     if (cur) {
       const pos = latLonToBlockKm(cur, targetLat, targetLon);
-      const insideMargin = pos.u > 0.30 && pos.u < 0.70 && pos.v > 0.30 && pos.v < 0.70;
+      const insideMargin = pos.u > 0.38 && pos.u < 0.62 && pos.v > 0.38 && pos.v < 0.62;
       if (cur.zoom === next.zoom && insideMargin) { this.ensureBaseForView(); return; }
       if (cur.key === next.key) { this.ensureBaseForView(); return; }
     }
@@ -375,7 +372,7 @@ export class SatelliteBridgeScene {
     const prevCenter = cur ? { lat: cur.centerLat, lon: cur.centerLon } : null;
     void Promise.all([
       loadRegionalTerrainMesh(next, { vertExag }),
-      this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => !this.disposed),
+      this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => !this.disposed, this.baseSlot),
     ]).then(([demMesh]) => {
       fullDone = true;
       if (this.disposed) return;
@@ -384,11 +381,13 @@ export class SatelliteBridgeScene {
       applyMeshToTerrainSlot(targetSlot, demMesh);
       this.promoteSlot(targetIdx, next, !isFirstLoad);
       prefetchAdjacentDemTiles(next);
+      prefetchZoomNeighborBlocks(next, this.camState.lat, this.camState.lon);
       if (prevCenter) {
         this.lastPanDirX = (next.centerLon - prevCenter.lon) * Math.cos(next.centerLat * D2R);
         this.lastPanDirY = -(next.centerLat - prevCenter.lat);
       }
       this.stitcher.prefetchRing(next, this.lastPanDirX, this.lastPanDirY);
+      this.stitcher.prefetchZoomNeighbors(this.camState.lat, this.camState.lon, next.zoom);
       // 불러오는 사이 시점이 더 움직였다면 바로 다음 블록을 이어서
       this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta);
     }).catch(() => {

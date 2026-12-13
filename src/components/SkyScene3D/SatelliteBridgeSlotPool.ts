@@ -6,12 +6,13 @@ import { loadTextureAsync } from 'expo-three';
 import { LAND_SDF_PNG_B64 } from '../../utils/terrain/landMaskData';
 import { decodeGrayPng, lightAt, type NightLights } from '../../utils/buildings/cityLightMap';
 import { fromBase64, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
-import { esriWorldImageryUrl } from '../../utils/terrain/satelliteBridgeTiles';
+import { getSatTileUri } from '../../utils/terrain/satTileCache';
 import {
   HI_HEIGHT_PX,
   REGIONAL_BLOCK_SIDE,
   REGIONAL_GRID_H,
   REGIONAL_GRID_W,
+  buildRegionalBlockSpecAtZoom,
   getRegularGridIndices,
   type RegionalBlockSpec,
   type RegionalTerrainMeshData,
@@ -31,8 +32,8 @@ export interface TerrainSlot {
 
 const SAT_TARGET_PX = 2048;
 const MAX_SAT_TILE_CACHE = 220;
-/** 타일 한 장이 이만큼 늦으면 빼고 그린다(느린 한 장이 블록 전체를 붙잡지 않게). 늦은 타일은 캐시에 들어가 다음 기회에 쓰인다. */
-const TILE_WAIT_MS = 4000;
+/** 블록을 보이기 전 타일을 기다리는 최대 시간. 넘으면 먼저 보이고 늦은 타일은 도착하는 대로 덧그린다. */
+const WAIT_FIRST_MS = 1200;
 const GLOBAL_MASK_W = 720;
 const GLOBAL_MASK_H = 360;
 
@@ -341,7 +342,11 @@ export function applyMeshToTerrainSlot(slot: TerrainSlot, data: RegionalTerrainM
 export class SatelliteTileStitcher {
   private cache = new Map<string, THREE.Texture>();
   private inFlight = new Map<string, Promise<THREE.Texture | null>>();
+  private prefetchQueue: Array<{ z: number; tx: number; ty: number }> = [];
+  private prefetchQueuedKeys = new Set<string>();
+  private prefetchWorkers = 0;
   private disposed = false;
+  private stitchSeq = new WeakMap<TerrainSlot, number>();
 
   private getOrLoad(z: number, tx: number, ty: number): Promise<THREE.Texture | null> {
     const key = `${z}_${tx}_${ty}`;
@@ -354,7 +359,8 @@ export class SatelliteTileStitcher {
     const existing = this.inFlight.get(key);
     if (existing) return existing;
 
-    const job = loadTextureAsync({ asset: esriWorldImageryUrl(z, tx, ty) })
+    const job = getSatTileUri(z, tx, ty)
+      .then((uri) => loadTextureAsync({ asset: uri }))
       .then((tex) => {
         if (this.disposed) { tex.dispose(); return null; }
         tex.minFilter = THREE.LinearFilter;
@@ -377,12 +383,44 @@ export class SatelliteTileStitcher {
     return job;
   }
 
-  /** 블록 둘레 1 타일 고리 중 이동 방향 쪽(없으면 전체)을 미리 받아 캐시에 올린다 — 이동 중 새 블록이 바로 준비되게. */
+  private enqueuePrefetch(items: Array<{ z: number; tx: number; ty: number }>): void {
+    for (const item of items) {
+      const key = `${item.z}_${item.tx}_${item.ty}`;
+      if (this.cache.has(key) || this.inFlight.has(key) || this.prefetchQueuedKeys.has(key)) continue;
+      this.prefetchQueuedKeys.add(key);
+      this.prefetchQueue.push(item);
+    }
+    while (this.prefetchQueue.length > 140) {
+      const dropped = this.prefetchQueue.shift();
+      if (dropped) this.prefetchQueuedKeys.delete(`${dropped.z}_${dropped.tx}_${dropped.ty}`);
+    }
+    while (this.prefetchWorkers < 4 && this.prefetchQueue.length > 0) {
+      this.prefetchWorkers++;
+      void this.runPrefetchWorker();
+    }
+  }
+
+  private async runPrefetchWorker(): Promise<void> {
+    try {
+      while (!this.disposed && this.prefetchQueue.length > 0) {
+        const item = this.prefetchQueue.shift()!;
+        const key = `${item.z}_${item.tx}_${item.ty}`;
+        this.prefetchQueuedKeys.delete(key);
+        if (this.cache.has(key)) continue;
+        await this.getOrLoad(item.z, item.tx, item.ty);
+      }
+    } finally {
+      this.prefetchWorkers = Math.max(0, this.prefetchWorkers - 1);
+    }
+  }
+
+  /** 블록 둘레 1 타일 고리 중 이동 방향 쪽(없으면 전체)을 동시성 제한 큐로 미리 캐시에 올린다. */
   public prefetchRing(block: RegionalBlockSpec, dirX: number, dirY: number): void {
     const n = Math.pow(2, block.zoom);
     const S = REGIONAL_BLOCK_SIDE;
     const mid = (S - 1) / 2;
     const dl = Math.hypot(dirX, dirY);
+    const items: Array<{ z: number; tx: number; ty: number }> = [];
     for (let ry = -1; ry <= S; ry++) {
       for (let rx = -1; rx <= S; rx++) {
         if (rx >= 0 && rx < S && ry >= 0 && ry < S) continue;
@@ -390,9 +428,31 @@ export class SatelliteTileStitcher {
         const ty = block.originTileY + ry;
         if (ty < 0 || ty >= n) continue;
         const tx = (((block.originTileX + rx) % n) + n) % n;
-        void this.getOrLoad(block.zoom, tx, ty);
+        items.push({ z: block.zoom, tx, ty });
       }
     }
+    this.enqueuePrefetch(items);
+  }
+
+  /** 인접 줌(curZoom+1, curZoom-1) 중심 5×5 위성 타일을 백그라운드에서 미리 디스크+GPU 캐시에 워밍한다. */
+  public prefetchZoomNeighbors(centerLat: number, centerLon: number, curZoom: number): void {
+    const clampedLat = Math.max(-82, Math.min(82, centerLat));
+    const zooms: number[] = [];
+    if (curZoom < 12) zooms.push(curZoom + 1);
+    if (curZoom > 7) zooms.push(curZoom - 1);
+    const items: Array<{ z: number; tx: number; ty: number }> = [];
+    for (const z of zooms) {
+      const spec = buildRegionalBlockSpecAtZoom(clampedLat, centerLon, z);
+      const n = Math.pow(2, z);
+      for (let dy = 1; dy <= REGIONAL_BLOCK_SIDE - 2; dy++) {
+        const ty = Math.max(0, Math.min(n - 1, spec.originTileY + dy));
+        for (let dx = 1; dx <= REGIONAL_BLOCK_SIDE - 2; dx++) {
+          const tx = (((spec.originTileX + dx) % n) + n) % n;
+          items.push({ z, tx, ty });
+        }
+      }
+    }
+    this.enqueuePrefetch(items);
   }
 
   public async stitchToSlot(
@@ -400,6 +460,7 @@ export class SatelliteTileStitcher {
     slot: TerrainSlot,
     block: RegionalBlockSpec,
     isCurrent: () => boolean,
+    backdrop?: TerrainSlot,
   ): Promise<boolean> {
     const n = Math.pow(2, block.zoom);
     const jobs: Array<{ dx: number; dy: number; tx: number; ty: number }> = [];
@@ -410,38 +471,66 @@ export class SatelliteTileStitcher {
         jobs.push({ dx, dy, tx, ty });
       }
     }
-    const loaded = await Promise.all(
-      jobs.map(async (j) => ({ ...j, tex: await Promise.race([this.getOrLoad(block.zoom, j.tx, j.ty), new Promise<null>((r) => setTimeout(() => r(null), TILE_WAIT_MS))]) })),
-    );
-    if (this.disposed || !isCurrent()) return false;
-
-    const stitchScene = new THREE.Scene();
+    const seq = (this.stitchSeq.get(slot) ?? 0) + 1;
+    this.stitchSeq.set(slot, seq);
+    const stillMine = () => !this.disposed && this.stitchSeq.get(slot) === seq;
     const ortho = new THREE.OrthographicCamera(0, REGIONAL_BLOCK_SIDE, REGIONAL_BLOCK_SIDE, 0, -1, 1);
-    let gotAny = false;
     const quadGeo = new THREE.PlaneGeometry(1, 1);
-    for (const item of loaded) {
-      if (!item.tex) continue;
-      gotAny = true;
-      const quad = new THREE.Mesh(
-        quadGeo,
-        new THREE.MeshBasicMaterial({ map: item.tex, depthTest: false }),
-      );
-      quad.position.set(item.dx + 0.5, item.dy + 0.5, 0);
-      stitchScene.add(quad);
-    }
-    if (gotAny) {
-      const prevTarget = renderer.getRenderTarget();
+    const draw = (items: Array<{ dx: number; dy: number; tex: THREE.Texture }>, backdropQuad?: THREE.Mesh) => {
+      const sc = new THREE.Scene();
+      if (backdropQuad) sc.add(backdropQuad);
+      const mats: THREE.Material[] = [];
+      for (const it of items) {
+        const m = new THREE.MeshBasicMaterial({ map: it.tex, depthTest: false });
+        mats.push(m);
+        const q = new THREE.Mesh(quadGeo, m);
+        q.position.set(it.dx + 0.5, it.dy + 0.5, 0);
+        sc.add(q);
+      }
+      const prev = renderer.getRenderTarget();
       renderer.setRenderTarget(slot.satTarget);
-      renderer.render(stitchScene, ortho);
-      renderer.setRenderTarget(prevTarget);
+      renderer.render(sc, ortho);
+      renderer.setRenderTarget(prev);
+      mats.forEach((m) => m.dispose());
       slot.mat.uniforms.uSatValid.value = 1;
+    };
+
+    { const pr = renderer.getRenderTarget(); renderer.setRenderTarget(slot.satTarget); renderer.clear(); renderer.setRenderTarget(pr); } // 이전 블록 그림 지우기
+    // 1) 바탕: 이미 있는 더 넓은(낮은 줌) 블록의 영상을 이 블록 범위만큼 먼저 깔아, 늦는 타일 자리도 흐릿하게나마 바로 보이게
+    if (backdrop?.block && backdrop.block.zoom < block.zoom) {
+      const f = Math.pow(2, block.zoom - backdrop.block.zoom);
+      const S = REGIONAL_BLOCK_SIDE;
+      const u0 = (block.originTileX / f - backdrop.block.originTileX) / S;
+      const v0 = (block.originTileY / f - backdrop.block.originTileY) / S;
+      const d = 1 / f;
+      if (u0 >= 0 && v0 >= 0 && u0 + d <= 1 && v0 + d <= 1) {
+        const geo = new THREE.PlaneGeometry(S, S);
+        const uv = geo.attributes.uv as THREE.BufferAttribute;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * d, v0 + uv.getY(i) * d);
+        const bm = new THREE.MeshBasicMaterial({ map: backdrop.satTarget.texture, depthTest: false });
+        const bq = new THREE.Mesh(geo, bm);
+        bq.position.set(S / 2, S / 2, 0);
+        draw([], bq);
+        geo.dispose(); bm.dispose();
+      }
     }
-    quadGeo.dispose();
-    stitchScene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.material) (m.material as THREE.Material).dispose();
-    });
-    return gotAny;
+
+    // 2) 타일: 도착하는 대로 그린다. 처음 WAIT_FIRST_MS 안에 온 것까지만 기다렸다 반환하고, 나머지는 뒤에서 이어서 그림.
+    const pending = jobs.map((j) => this.getOrLoad(block.zoom, j.tx, j.ty).then((tex) => ({ ...j, tex })));
+    const early: Array<{ dx: number; dy: number; tex: THREE.Texture }> = [];
+    let closed = false;
+    const settled = pending.map((pr) => pr.then((r) => {
+      if (!r.tex) return;
+      if (!closed) early.push({ dx: r.dx, dy: r.dy, tex: r.tex });
+      else if (stillMine()) draw([{ dx: r.dx, dy: r.dy, tex: r.tex }]);
+    }));
+    await Promise.race([Promise.all(settled), new Promise<void>((r) => setTimeout(r, WAIT_FIRST_MS))]);
+    closed = true;
+    if (!stillMine() || !isCurrent()) { quadGeo.dispose(); return false; }
+    if (early.length) draw(early);
+    // quadGeo 는 뒤늦은 그리기가 쓰므로 모두 끝난 뒤 해제
+    void Promise.all(settled).then(() => quadGeo.dispose());
+    return early.length > 0 || slot.mat.uniforms.uSatValid.value > 0.5;
   }
 
   public dispose(): void {

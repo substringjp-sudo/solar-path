@@ -222,7 +222,7 @@ export const HI_TILE_PX = 128;
 export const HI_HEIGHT_PX = HI_TILE_PX * REGIONAL_BLOCK_SIDE;
 const decodedDemTileCache = new Map<string, DecodedDemTile>();
 const inFlightDemTile = new Map<string, Promise<DecodedDemTile | null>>();
-const MAX_DEM_TILE_CACHE = 192;
+const MAX_DEM_TILE_CACHE = 260;
 
 function demTileKey(z: number, tx: number, ty: number): string {
   return `${z}_${tx}_${ty}`;
@@ -505,7 +505,8 @@ export function buildRegionalTerrainMeshJs(args: {
 }
 
 const meshCache = new Map<string, RegionalTerrainMeshData>();
-const MAX_MESH_CACHE = 4;
+const MAX_MESH_CACHE = 12;
+export function isRegionalMeshCached(cacheKey: string): boolean { return meshCache.has(cacheKey); }
 
 /**
  * 지정한 3×3 블록의 광역 3D 과장 지형 메시를 비동기 생성합니다(메모리 캐시 포함).

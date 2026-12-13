@@ -12,7 +12,7 @@ import { Compass, Layers, RotateCw } from '../ui/icons';
 import { GlassSurface } from '../glass/GlassSurface';
 import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, P_HANDOFF, clamp01, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
-import { buildSatelliteBridgeLayers } from '../../utils/terrain/satelliteBridgeTiles';
+import { prewarmRegionalBridge } from '../../utils/terrain/satTileCache';
 import { SatelliteBridgeScene } from './SatelliteBridgeScene';
 import { useSatelliteBridgeGestures, type BridgeGestureView } from './useSatelliteBridgeGestures';
 
@@ -48,14 +48,9 @@ function crossfadeTargetTilt(lonDelta: number): number {
   return HANDOFF_TILT_DEG * (1 - t);
 }
 
-/** 위치가 바뀔 때 무료 위성 타일을 백그라운드에서 미리 캐시해 상승 시 즉시 표시되도록 합니다. */
+/** 지상 유휴 시점에 위성 브릿지 진입용 DEM·C++ 지형 메시와 Esri 위성 타일을 로컬 캐시에 미리 구워둡니다. */
 export function prefetchSatelliteBridgeTiles(lat: number, lon: number): void {
-  const layers = buildSatelliteBridgeLayers(lat, lon);
-  for (const layer of layers) {
-    for (const tile of layer.tiles) {
-      Image.prefetch(tile.url).catch(() => {});
-    }
-  }
+  prewarmRegionalBridge(lat, lon);
 }
 
 /** 위성 브릿지·지구본 배타 전환 상태(온기 타이머·준비 콜백·Opacity Animated)를 묶어 관리합니다. */
