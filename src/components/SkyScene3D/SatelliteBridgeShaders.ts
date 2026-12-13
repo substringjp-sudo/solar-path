@@ -235,6 +235,12 @@ export const REGIONAL_TERRAIN_VERT = /* glsl */ `
 attribute float aElev;
 uniform float uVertExag;
 uniform vec2 uBlockOffsetKm; // 이 블록 중심이 미세 블록(카메라 기준) 중심에서 떨어진 거리(km)
+uniform vec3 uCamPosKm;
+uniform vec3 uSunDir;
+// 대기 원근감은 거리에 따라 부드럽게 변하므로 꼭짓점(약 0.7 km 간격)에서 계산해 보간 — 화소마다 하던 산란 반복을 없앰
+varying vec3 vInscatter;
+varying vec3 vTrans;
+${PHYSICAL_ATMOSPHERE_GLSL}
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vWorldPos;
@@ -252,6 +258,11 @@ void main() {
   // 구면 곡률 보정: 블록은 자기 중심 기준으로 휘어 구워졌으므로, 기준 블록 좌표계로 옮길 때의 기울기 · 높이 차를 바로잡는다.
   wp.y -= (2.0 * (position.x * uBlockOffsetKm.x + position.z * uBlockOffsetKm.y) + dot(uBlockOffsetKm, uBlockOffsetKm)) / (2.0 * 6371.0);
   vWorldPos = wp.xyz;
+  // 대기 밀도는 과장되지 않은 실제 높이로 계산(봉우리가 과장된 만큼 맑은 공기에 들어가 너무 선명해지던 문제)
+  vec3 apPos = wp.xyz - vec3(0.0, max(aElev, 0.0) * 0.001 * (uVertExag - 1.0), 0.0);
+  evalAerialPerspective(uCamPosKm, apPos, normalize(uSunDir), vInscatter, vTrans);
+  float nearK = smoothstep(6.0, 130.0, distance(wp.xyz, uCamPosKm)); // 가까운 땅은 맑게, 먼 곳일수록 뿌옇게
+  vInscatter *= nearK; vTrans = mix(vec3(1.0), vTrans, nearK);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -283,6 +294,8 @@ varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vWorldPos;
 varying float vElevM;
+varying vec3 vInscatter;
+varying vec3 vTrans;
 
 ${TERRAIN_LIGHT_GLSL}
 
@@ -465,13 +478,8 @@ void main() {
   vec3 surfCol = mix(landCol, oceanCol, isOcean);
 
   // 7) 물리 구면 대기 원근감: 선형 공간에서 투과율 + 산란광 합성 후 감마 인코딩(과노출 방지)
-  vec3 inscatter;
-  vec3 trans;
-  // 대기 밀도는 과장되지 않은 실제 높이로 계산(봉우리가 과장된 만큼 맑은 공기에 들어가 너무 선명해지던 문제)
-  vec3 apPos = vWorldPos - vec3(0.0, max(vElevM, 0.0) * 0.001 * (uVertExag - 1.0), 0.0);
-  evalAerialPerspective(uCamPosKm, apPos, L, inscatter, trans);
-  float nearK = smoothstep(6.0, 130.0, distance(vWorldPos, uCamPosKm)); // 가까운 땅은 맑게, 먼 곳일수록 뿌옇게
-  inscatter *= nearK; trans = mix(vec3(1.0), trans, nearK);
+  vec3 inscatter = vInscatter;
+  vec3 trans = vTrans;
   vec3 linSurf = pow(max(surfCol, vec3(0.0)), vec3(2.2));
   vec3 linCol = linSurf * trans + inscatter;
   vec3 col = pow(clamp(linCol / (vec3(1.0) + linCol * 0.25), 0.0, 1.0), vec3(1.0 / 2.2));
