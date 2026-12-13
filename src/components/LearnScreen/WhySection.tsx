@@ -32,8 +32,6 @@ interface Props {
   onOpenData?: () => void;
   /** 원리 학습 5종 · 용어 4종에 넘기는 live 문맥 */
   conceptContext?: ConceptContext;
-  /** 3D 하늘 화면 열기 */
-  onOpenSky?: () => void;
 }
 
 const nameOf = (t: LearnTopic, language: Language) => {
@@ -64,7 +62,6 @@ export const WhySection: React.FC<Props> = ({
   notes,
   onOpenData,
   conceptContext,
-  onOpenSky,
 }) => {
   const color = useThemeColors();
   const styles = useStyles();
@@ -184,7 +181,7 @@ export const WhySection: React.FC<Props> = ({
       })}
 
       {/* 원리 학습 5종 탭 · ? 용어 칩 4종 · 오늘의 하늘 공부 */}
-      <LearnConceptCards language={language} ctx={conceptContext} onOpenSky={onOpenSky} />
+      <LearnConceptCards language={language} ctx={conceptContext} />
     </View>
   );
 };

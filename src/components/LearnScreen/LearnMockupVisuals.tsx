@@ -24,8 +24,7 @@ import type { VisiblePlanetItem } from '../../utils/learn/timeBriefing';
 export const CloudTrendBanner: React.FC<{
   trend: CloudTrend6h;
   language: Language;
-  onOpenSky: () => void;
-}> = ({ trend, language, onOpenSky }) => {
+}> = ({ trend, language }) => {
   const color = useThemeColors();
   const styles = useStyles();
   const W = 84;
@@ -55,9 +54,6 @@ export const CloudTrendBanner: React.FC<{
           <Polyline points={pts} fill="none" stroke={color.accent} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
           <Circle cx={W - 3} cy={lastY} r={3} fill={color.accent} />
         </Svg>
-        <PressScale style={styles.goBtn} onPress={onOpenSky} accessibilityRole="button">
-          <Text style={[styles.goBtnText, { color: color.accent }]}>{L3(language, '3D 하늘 ▸', '3D Sky ▸', '3D空 ▸')}</Text>
-        </PressScale>
       </View>
     </View>
   );

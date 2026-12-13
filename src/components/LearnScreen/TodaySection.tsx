@@ -65,8 +65,6 @@ interface Props {
   briefing: TimeBriefing | null;
   /** 선택 시각 이후 발생할 기상·천체 이벤트 타임라인 */
   upcomingEvents: UpcomingTimelineEvent[];
-  /** 01 하늘을 그 시각으로 엽니다 */
-  onOpenSky: (ms?: number) => void;
   onOpenTopic: (t: LearnTopic) => void;
   /** 목업 기반 시각화 확장 데이터 */
   cloudTrend?: CloudTrend6h | null;
@@ -88,7 +86,6 @@ export const TodaySection: React.FC<Props> = ({
   event,
   briefing,
   upcomingEvents,
-  onOpenSky,
   onOpenTopic,
   cloudTrend,
   moonStrip,
@@ -152,14 +149,6 @@ export const TodaySection: React.FC<Props> = ({
         </PressScale>
 
         <View style={styles.evSideActions}>
-          <PressScale
-            style={styles.go3dBtn}
-            onPress={() => onOpenSky(ev.timeMs)}
-            accessibilityRole="button"
-            accessibilityLabel={`${evTimeStr} ${ev.title} — ${L3(language, '이 시각 하늘 보기', 'View sky at this time', 'この時刻の空を見る')}`}
-          >
-            <Text style={[styles.go3dText, { color: dataColor.sunrise }]}>3D ▸</Text>
-          </PressScale>
           <PressScale
             style={styles.calcMiniBtn}
             onPress={() => onOpenTopic(ev.topic)}
@@ -254,20 +243,6 @@ export const TodaySection: React.FC<Props> = ({
                   <SunLineStrip map={liveSkyMap.map} language={language} />
                 )}
                 <Text style={styles.figMech}>{liveSkyMap.summaryText}</Text>
-                <View style={styles.link3d}>
-                  <Text style={styles.link3dText}>
-                    {L3(language, '선택 시각의 3D 하늘에서 확인', 'Verify in 3D Sky at this time', '選択時刻の3D空で確認')}
-                  </Text>
-                  <PressScale
-                    style={styles.goBtn}
-                    onPress={() => onOpenSky(briefing.timeMs)}
-                    accessibilityRole="button"
-                  >
-                    <Text style={[styles.goBtnText, { color: color.accent }]}>
-                      {L3(language, '3D 하늘 ▸', '3D Sky ▸', '3D空 ▸')}
-                    </Text>
-                  </PressScale>
-                </View>
               </View>
             </Fold>
           )}
@@ -276,7 +251,6 @@ export const TodaySection: React.FC<Props> = ({
             <CloudTrendBanner
               trend={cloudTrend}
               language={language}
-              onOpenSky={() => onOpenSky(briefing.timeMs)}
             />
           )}
 
@@ -325,12 +299,6 @@ export const TodaySection: React.FC<Props> = ({
                 </View>
               )}
               <View style={styles.detailActions}>
-                <PressScale style={styles.topicLinkBtn} onPress={() => onOpenSky()}>
-                  <Cloud size={13} color={color.accent} />
-                  <Text style={[styles.topicLinkText, { color: color.accent }]}>
-                    {L3(language, '하늘 화면에서 보기', 'Open in Sky', '空画面で見る')}
-                  </Text>
-                </PressScale>
                 <PressScale style={styles.topicLinkBtn} onPress={() => onOpenTopic('cloud')}>
                   <Wind size={13} color={color.textDim} />
                   <Text style={styles.topicLinkText}>

@@ -44,8 +44,7 @@ type TermKey = 'vis' | 'dew' | 'layers' | 'twilight';
 export const LearnConceptCards: React.FC<{
   language: Language;
   ctx?: ConceptContext;
-  onOpenSky?: () => void;
-}> = ({ language, ctx, onOpenSky }) => {
+}> = ({ language, ctx }) => {
   const color = useThemeColors();
   const dataColor = useDataColors();
   const styles = useStyles();
@@ -221,16 +220,6 @@ export const LearnConceptCards: React.FC<{
                 'High ice clouds catch soft color while thicker low/mid decks block direct light. Stronger winds stretch clouds into bands.',
                 '上層の氷晶雲は薄く染まり、低・中層雲は厚く光を遮ります。風が強いほど雲は長く伸びます。')}
             </Text>
-            {onOpenSky && (
-              <View style={styles.linkBox}>
-                <Text style={styles.linkText}>
-                  {L3(language, '3D 하늘에서 현재 구름 층과 반사 색 확인', 'Inspect cloud layers and glow in 3D Sky', '3D空で雲層と反射を確認')}
-                </Text>
-                <PressScale style={styles.goPill} onPress={onOpenSky}>
-                  <Text style={[styles.goText, { color: color.success }]}>{L3(language, '3D ▸', '3D ▸', '3D ▸')}</Text>
-                </PressScale>
-              </View>
-            )}
           </View>
         );
       }
@@ -459,16 +448,6 @@ export const LearnConceptCards: React.FC<{
                 `Terrain ridges hide low sunlight—making sunset earlier and sunrise later.${ctx?.sunDeltaLabel ? ` (${ctx.sunDeltaLabel})` : ''}`,
                 `実際の山の稜線が太陽を遮ると日没は早まり、日の出は遅くなります。${ctx?.sunDeltaLabel ? `(${ctx.sunDeltaLabel})` : ''}`)}
             </Text>
-            {onOpenSky && (
-              <View style={styles.linkBox}>
-                <Text style={styles.linkText}>
-                  {L3(language, '3D 하늘에서 내 위치 지평선 능선 보기', 'View real DEM skyline in 3D Sky', '3D空で地形の稜線を見る')}
-                </Text>
-                <PressScale style={styles.goPill} onPress={onOpenSky}>
-                  <Text style={[styles.goText, { color: color.success }]}>{L3(language, '3D ▸', '3D ▸', '3D ▸')}</Text>
-                </PressScale>
-              </View>
-            )}
           </View>
         );
       }

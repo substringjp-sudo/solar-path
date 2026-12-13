@@ -456,7 +456,6 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
             graph={graph}
             briefing={briefing}
             upcomingEvents={upcomingEvents}
-            onOpenSky={openSky}
             onOpenTopic={openTopic}
             cloudTrend={cloudTrend}
             moonStrip={moonStrip}
@@ -474,7 +473,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
             days={days} load={load} hasForecast={!!forecast} onRetry={() => get(true)}
             pick={pick} onPick={onPickDay} tz={tz} language={language}
             forecast={forecast} ringFor={ringFor} lat={lat} lon={lon} elevM={elevM ?? 0}
-            lightPollutionMag={lightPollutionMag} onOpenSky={openSky}
+            lightPollutionMag={lightPollutionMag}
           />
         </View>
 
@@ -490,7 +489,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
             <WhySection
               language={language} results={results} openTopic={topicReq.topic} entryNonce={topicReq.nonce}
               notes={notes} onOpenData={() => scrollTo('data')}
-              conceptContext={conceptContext} onOpenSky={() => openSky(inspectedTimeMs)}
+              conceptContext={conceptContext}
             />
           </Fold>
         </View>
@@ -522,16 +521,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
               'The Earth is always lit on one half. Sunrise and sunset happen where the day and night boundary passes. In the Sky screen, pinch in with two fingers to see the globe, that boundary and where the sun shines now.',
               '地球は常に半分だけが日を受けています。昼と夜の境目が通るところで日の出と日の入りが起こります。空の画面で二本指でつまむように縮めると地球儀が出て、その境目と今太陽が照らす場所を見られます。')}
           </Text>
-          <PressScale style={styles.outlineBtn} onPress={() => onOpenSky()} accessibilityRole="button"
-            accessibilityLabel={L3(language, '하늘에서 지구본 보기', 'See the globe in the sky', '空で地球儀を見る')}>
-            <Text style={styles.outlineBtnText}>{L3(language, '하늘에서 지구본 보기', 'See the globe in the sky', '空で地球儀を見る')}</Text>
-          </PressScale>
         </View>
-
-        <PressScale style={styles.sandboxBtn} onPress={openSandbox} accessibilityRole="button"
-          accessibilityLabel={L3(language, '샌드박스에서 바꿔 보기', 'Try it in the sandbox', 'サンドボックスで変えてみる')}>
-          <Text style={[styles.sandboxText, { color: color.accent }]}>{L3(language, '샌드박스에서 바꿔 보기', 'Try it in the sandbox', 'サンドボックスで変えてみる')}</Text>
-        </PressScale>
           </>
         )}
       </ScrollView>

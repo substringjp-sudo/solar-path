@@ -38,7 +38,6 @@ interface Props {
   lon?: number;
   elevM?: number;
   lightPollutionMag?: number | null;
-  onOpenSky?: (ms: number) => void;
 }
 
 const WEEKDAYS_FULL: Record<'ko' | 'en' | 'ja', string[]> = {
@@ -77,7 +76,6 @@ export const ForecastSection: React.FC<Props> = ({
   lon,
   elevM = 0,
   lightPollutionMag = null,
-  onOpenSky,
 }) => {
   const color = useThemeColors();
   const dataColor = useDataColors();
@@ -283,14 +281,6 @@ export const ForecastSection: React.FC<Props> = ({
                   <Text style={styles.selSideTime}>{time}</Text>
                   <Text style={[styles.selSideVerdict, { color: tone }]}>{`${word} ${score}`}</Text>
                 </PressScale>
-                {ev && onOpenSky && (
-                  <PressScale
-                    style={styles.go3dBtn}
-                    onPress={() => onOpenSky((ev.peakAt ?? ev.at).getTime())}
-                  >
-                    <Text style={[styles.go3dText, { color: color.moon }]}>3D ▸</Text>
-                  </PressScale>
-                )}
               </View>
             );
           })}
