@@ -14,7 +14,7 @@ export const API_DATA_ATTRIBUTIONS: readonly AttributionEntry[] = [
   {
     name: 'Open-Meteo API',
     meta: 'Weather, Cloud & Elevation',
-    license: 'CC BY-NC 4.0 (Attribution Required)',
+    license: 'CC BY 4.0 (Free API: Non-Commercial Use)',
     url: 'https://open-meteo.com',
   },
   {

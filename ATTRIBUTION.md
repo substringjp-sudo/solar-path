@@ -6,7 +6,7 @@
 
 ### Open-Meteo API
 * **제공 데이터**: 기상 예측 데이터(운량, 시정, 습도, 강수, 대기 프로파일), 대기질, 고도 데이터
-* **라이선스 및 준수**: Creative Commons Attribution-NonCommercial 4.0 International (**CC BY-NC 4.0**) — 비상업적 용도 및 공정 사용 정책 준수(상업화 시 Commercial Plan 계약 필요)
+* **라이선스 및 준수**: 데이터 자체는 Creative Commons Attribution 4.0 International (**CC BY 4.0**) 라이선스로 제공되며, 무료 API는 비상업적 용도 및 공정 사용 정책을 준수해야 합니다(상업화 시 Commercial Plan 계약 필요)
 * **출처**: Weather and elevation data provided by [Open-Meteo.com](https://open-meteo.com/)
 
 ### Copernicus Atmosphere Monitoring Service (CAMS)
