@@ -10,11 +10,12 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Animated, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { NATIVE, timeTo } from '../theme/motion';
 
-export type HeaderCenterMode = 'tracking' | 'picked' | 'compass' | 'none';
+export type HeaderCenterMode = 'tracking' | 'picked' | 'compass' | 'dataTime' | 'none';
 
 const MODE_RANK: Record<HeaderCenterMode, number> = {
   none: 0,
   compass: 1,
+  dataTime: 1,
   picked: 2,
   tracking: 3,
 };

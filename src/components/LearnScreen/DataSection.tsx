@@ -5,8 +5,7 @@
  * 먼저 요약해 보여주고, 상세 고리 정보와 전체 원본 JSON은 접어 둡니다.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { RING } from '../../theme/glassTokens';
-import { ActivityIndicator, Platform, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Clock, RefreshCw } from '../ui/icons';
 import { getInterpolatedWeather, getLastRawWeather, layerWindsFrom, subscribeRawWeather, type CloudPathData, type RawWeatherSnapshot } from '../../utils/weather/weather';
 import { formatWeatherDownloadAge, formatWeatherDownloadClock, resolveWeatherDownloadInfo } from '../../utils/cache/cachePolicy';
@@ -289,7 +288,7 @@ const useStyles = makeStyles((color) => ({
   syncInfo: { flex: 1, gap: 2 },
   syncTitleRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
   syncValue: { ...type.bodyStrong, color: color.text },
-  pill: { borderWidth: RING.thin, borderColor: color.text, borderRadius: radius.pill, paddingHorizontal: 6, paddingVertical: 1 },
+  pill: { backgroundColor: color.panel, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 },
   pillText: { ...type.micro, color: color.textDim },
   refreshBtn: {
     minHeight: TOUCH,
@@ -297,9 +296,7 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     gap: space.xs,
     paddingHorizontal: space.md,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    borderRadius: radius.pill,
     backgroundColor: color.accentSoft,
   },
   refreshBtnOff: { opacity: 0.6 },
@@ -310,13 +307,13 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: space.md,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: color.border,
     paddingBottom: 4,
   },
   tableLabel: { ...type.body, fontSize: 12.5, color: color.textDim, flexShrink: 1 },
   tableVal: { fontFamily: mono, fontSize: 12, color: color.text, flexShrink: 0, maxWidth: '58%', textAlign: 'right' },
-  jsonViewer: { maxHeight: 260, borderRadius: radius.sm, borderWidth: RING.thin, borderColor: color.text, backgroundColor: '#05070D', padding: 10 },
+  jsonViewer: { maxHeight: 260, borderRadius: radius.md, backgroundColor: '#05070D', padding: 10 },
   jsonText: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 10, color: '#A5B4FC', lineHeight: 15 },
   sourceFoot: { fontSize: 11.5, color: color.textMute },
 }));

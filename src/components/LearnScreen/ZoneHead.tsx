@@ -18,30 +18,21 @@ export const ZoneHead: React.FC<{ zone: ZoneKey; language: Language }> = ({ zone
   const spec = (() => {
     switch (zone) {
       case 'today':
-        return { bg: color.accent, fg: color.onAccent, bd: color.accent, dashed: false };
+        return { bg: color.accent, fg: color.onAccent };
       case 'hours':
-        return { bg: color.glowSoft, fg: dataColor.sunrise, bd: dataColor.sunrise, dashed: true };
+        return { bg: color.glowSoft, fg: dataColor.sunrise };
       case 'forecast':
-        return { bg: color.fill, fg: color.moon, bd: color.moon, dashed: true };
+        return { bg: color.fill, fg: color.moon };
       case 'why':
-        return { bg: color.fill, fg: color.success, bd: color.success, dashed: false };
+        return { bg: color.fill, fg: color.success };
       default:
-        return { bg: color.fill, fg: color.textDim, bd: color.borderStrong, dashed: false };
+        return { bg: color.fill, fg: color.textDim };
     }
   })();
 
   return (
     <View style={styles.row}>
-      <View
-        style={[
-          styles.pill,
-          {
-            backgroundColor: spec.bg,
-            borderColor: spec.bd,
-            borderStyle: spec.dashed ? 'dashed' : 'solid',
-          },
-        ]}
-      >
+      <View style={[styles.pill, { backgroundColor: spec.bg }]}>
         <Text style={[styles.pillText, { color: spec.fg }]}>{zoneBadge(zone, language)}</Text>
       </View>
       <Text style={styles.range}>{zoneRange(zone, language)}</Text>
@@ -51,7 +42,7 @@ export const ZoneHead: React.FC<{ zone: ZoneKey; language: Language }> = ({ zone
 
 const useStyles = makeStyles((color) => ({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, flexWrap: 'wrap' },
-  pill: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: radius.pill, borderWidth: 1.5 },
+  pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
   pillText: { ...type.label, fontWeight: '700' },
   range: { ...type.label, color: color.textMute },
 }));

@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { PanResponder } from 'react-native';
 import {
   P_FADE_START,
@@ -57,12 +57,85 @@ function getTouchDist(touches: any[]): number {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
+type VelSample = { t: number; dAz: number; dEl: number };
+
+/** 세로 화면에서 일반/광각은 1.75× 회전 감도를, 초망원(<20°)은 정밀 조준을 위해 1.15×로 완만히 낮춥니다. */
+function computeDragDegPerPx(fovDeg: number, vh: number): number {
+  const tGain = Math.max(0, Math.min(1, (fovDeg - 8) / 22));
+  return ((2 * Math.tan((fovDeg * Math.PI) / 360)) / vh) * (180 / Math.PI) * (1.15 + 0.6 * tGain);
+}
+
+function applySingleFingerDrag(c: SkyGesturesContext, dx: number, dy: number, vSamples: VelSample[]): void {
+  if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) markCameraEvent('drag');
+  const degPerPx = computeDragDegPerPx(Math.max(1, Math.min(120, c.fovRef.current || 60)), Math.max(200, c.viewSizeRef.current.h || 844));
+  const dAz = -(dx * degPerPx) / Math.max(0.25, Math.cos((c.cameraElevRef.current * Math.PI) / 180));
+  const rawAz = c.cameraAzRef.current + dAz;
+  c.cameraAzRef.current = c.zoomProgressRef.current > P_FOV_END ? rawAz : ((rawAz % 360) + 360) % 360;
+  let dEl = 0;
+  if (c.zoomProgressRef.current <= P_FOV_END) {
+    const prevEl = c.cameraElevRef.current;
+    c.cameraElevRef.current = Math.max(-45, Math.min(85, prevEl + dy * degPerPx));
+    dEl = c.cameraElevRef.current - prevEl;
+    c.savedGroundElevRef.current = c.cameraElevRef.current;
+  }
+  const tNow = Date.now();
+  vSamples.push({ t: tNow, dAz, dEl });
+  while (vSamples.length > 2 && tNow - vSamples[0].t > 90) vSamples.shift();
+}
+
+function launchDragInertia(
+  ctxRef: React.MutableRefObject<SkyGesturesContext>,
+  samplesRef: React.MutableRefObject<VelSample[]>,
+  rafRef: React.MutableRefObject<number | null>,
+): void {
+  if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+  const c = ctxRef.current;
+  const samples = samplesRef.current;
+  samplesRef.current = [];
+  if (samples.length < 2 || c.zoomProgressRef.current >= P_FADE_START) return;
+  const last = samples[samples.length - 1];
+  if (Date.now() - last.t > 70) return;
+  const dtSec = Math.max(0.016, (last.t - samples[0].t) / 1000);
+  let sumAz = 0, sumEl = 0;
+  for (let i = 1; i < samples.length; i++) { sumAz += samples[i].dAz; sumEl += samples[i].dEl; }
+  let vAz = Math.max(-420, Math.min(420, sumAz / dtSec));
+  let vEl = Math.max(-420, Math.min(420, sumEl / dtSec));
+  if (Math.hypot(vAz, vEl) < 28) return;
+  let prevMs = performance.now();
+  const tick = () => {
+    const cur = ctxRef.current;
+    if (cur.zoomProgressRef.current >= P_FADE_START || cur.trackingTargetRef.current) { rafRef.current = null; return; }
+    const tMs = performance.now();
+    const stepSec = Math.min(0.05, Math.max(0.001, (tMs - prevMs) / 1000));
+    prevMs = tMs;
+    const decay = Math.exp(-stepSec / 0.17);
+    const rawAz = cur.cameraAzRef.current + vAz * stepSec;
+    cur.cameraAzRef.current = cur.zoomProgressRef.current > P_FOV_END ? rawAz : ((rawAz % 360) + 360) % 360;
+    if (cur.zoomProgressRef.current <= P_FOV_END) {
+      cur.cameraElevRef.current = Math.max(-45, Math.min(85, cur.cameraElevRef.current + vEl * stepSec));
+      cur.savedGroundElevRef.current = cur.cameraElevRef.current;
+    }
+    vAz *= decay; vEl *= decay;
+    cur.requestRender(2);
+    if (Math.hypot(vAz, vEl) > 6) { rafRef.current = requestAnimationFrame(tick); return; }
+    rafRef.current = null;
+    cur.lastSentAzElevRef.current.az = cur.cameraAzRef.current;
+    cur.lastSentAzElevRef.current.el = cur.cameraElevRef.current;
+    cur.setCameraAzimuth(cur.cameraAzRef.current);
+    cur.setCameraElevation(cur.cameraElevRef.current);
+  };
+  rafRef.current = requestAnimationFrame(tick);
+}
+
 export function useSkyGestures(ctx: SkyGesturesContext) {
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
-
   const pinchSkyRef = useRef(false);
   const pinchAtMinRef = useRef(false);
+  const dragVelSamplesRef = useRef<VelSample[]>([]);
+  const inertiaRafRef = useRef<number | null>(null);
+  const stopInertia = () => { if (inertiaRafRef.current !== null) { cancelAnimationFrame(inertiaRafRef.current); inertiaRafRef.current = null; } };
+  useEffect(() => stopInertia, []);
 
   const beginPinch = (dist: number) => {
     const c = ctxRef.current;
@@ -101,6 +174,8 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (evt) => {
         const c = ctxRef.current;
+        stopInertia();
+        dragVelSamplesRef.current = [];
         useCelestialStore.getState().setGestureBlocked(true);
         c.markAdjustingRef.current(true);
         c.requestRender(4);
@@ -133,6 +208,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         c.requestRender(2);
         const touches = evt.nativeEvent.touches;
         if (touches.length >= 2) {
+          dragVelSamplesRef.current = [];
           if (c.longPressTimerRef.current) {
             clearTimeout(c.longPressTimerRef.current);
             c.longPressTimerRef.current = null;
@@ -203,21 +279,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
             }
           }
           if (c.lastTouchRef.current && c.zoomProgressRef.current < P_FADE_START) {
-            const dx = touches[0].pageX - c.lastTouchRef.current.x;
-            const dy = touches[0].pageY - c.lastTouchRef.current.y;
-            if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) markCameraEvent('drag');
-            const vh = Math.max(200, c.viewSizeRef.current.h || 844);
-            const fovDeg = Math.max(1, Math.min(120, c.fovRef.current || 60));
-            const degPerPx = ((2 * Math.tan((fovDeg * Math.PI) / 360)) / vh) * (180 / Math.PI);
-            const cosEl = Math.max(0.25, Math.cos((c.cameraElevRef.current * Math.PI) / 180));
-            const rawAz = c.cameraAzRef.current - (dx * degPerPx) / cosEl;
-            const nextAz = c.zoomProgressRef.current > P_FOV_END ? rawAz : (rawAz + 360) % 360;
-            c.cameraAzRef.current = nextAz;
-            if (c.zoomProgressRef.current <= P_FOV_END) {
-              const minElev = -45;
-              c.cameraElevRef.current = Math.max(minElev, Math.min(85, c.cameraElevRef.current + dy * degPerPx));
-              c.savedGroundElevRef.current = c.cameraElevRef.current;
-            }
+            applySingleFingerDrag(c, touches[0].pageX - c.lastTouchRef.current.x, touches[0].pageY - c.lastTouchRef.current.y, dragVelSamplesRef.current);
           }
           c.lastTouchRef.current = { x: touches[0].pageX, y: touches[0].pageY };
           c.pinchDistRef.current = null;
@@ -263,6 +325,8 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         if (hadPinchOrOverlay) {
           c.setCameraFov(c.fovRef.current);
           if (c.zoomProgressRef.current > P_FOV_END) c.settleZoomRef.current(pinchRateFromSamples(c.pinchSamplesRef.current));
+        } else if (!wasTap) {
+          launchDragInertia(ctxRef, dragVelSamplesRef, inertiaRafRef);
         }
         c.pinchSamplesRef.current = [];
         c.requestRender(5);
@@ -271,6 +335,8 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
       },
       onPanResponderTerminate: () => {
         const c = ctxRef.current;
+        stopInertia();
+        dragVelSamplesRef.current = [];
         if (c.longPressTimerRef.current) {
           clearTimeout(c.longPressTimerRef.current);
           c.longPressTimerRef.current = null;

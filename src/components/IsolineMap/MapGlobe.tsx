@@ -196,9 +196,10 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     if (movingRef.current) setSettled(false);
     setRotate(live.current.rotate);
     setScale(live.current.scale); setFovZoom(live.current.fovZoom); setMorph(live.current.morph);
+    if (live.current.selfDriving) notifyChanging();
   };
   const schedule = () => {
-    if (!live.current.visible) { hiddenDirty.current = true; return; }
+    if (!live.current.visible) { hiddenDirty.current = true; if (live.current.selfDriving) notifyChanging(); return; }
     if (frame.current !== null) return;
     frame.current = typeof requestAnimationFrame === 'function'
       ? requestAnimationFrame(flush)
@@ -331,7 +332,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
       live.current.rotate = [l0 + vl * INERTIA_TAU_S * (1 - decay), Math.max(-89, Math.min(89, p0 + vp * INERTIA_TAU_S * (1 - decay)))];
       vl *= decay; vp *= decay;
       schedule();
-      notifyChanging();
       if (Math.hypot(vl * cosPhi, vp) * pxPerDeg < 12) {
         inertiaFrame.current = null;
         finishView();
@@ -408,7 +408,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             live.current.scale = Math.max(live.current.minRadius,
               Math.min(live.current.maxRadius, initialScaleRef.current * ratio));
             schedule();
-            notifyChanging();
           }
         } else {
           if (initialPinchDist.current !== null) {
@@ -438,7 +437,6 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
           live.current.rotate = [nextLambda, nextPhi];
           pushSample();
           schedule();
-          notifyChanging();
         }
       },
       onPanResponderRelease: endGesture,
@@ -453,15 +451,14 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   }
 
   const projection = useMemo(() => makeProjection(morph, rotate, RADIUS, CX, CY), [morph, rotate, RADIUS, CX, CY]);
-  /** 구의 둘레(보이는 반구의 테두리) — 형태가 메르카토르 쪽이면 원이 아니라 넓게 펴진 모양입니다. */
-  const spherePath = useMemo(() => geoPathFor(projection)({ type: 'Sphere' } as any) || '', [projection]);
-
   const geoPath = useMemo(() => geoPathFor(projection), [projection]);
 
   const [glGlobeReady, setGlGlobeReady] = useState(false);
   const showGlGlobe = isActive;
   const useGlGlobe = showGlGlobe && glGlobeReady;
-  /** GL 지구본이 움직이는 동안(끌기 · 줌 · 시간 바꾸기)은 해안선 · 격자 SVG 경로를 프레임마다 다시 풀지 않음 — 멈추면 한 번 그림. */
+  /** 구의 둘레(보이는 반구의 테두리) — 정사영 구(morph>=1)는 <Circle>을 쓰므로 불필요한 d3 경로 생성을 건너뜁니다. */
+  const spherePath = useMemo(() => (morph >= 1 ? '' : geoPath({ type: 'Sphere' } as any) || ''), [morph, geoPath]);
+  /** GL 지구본이 움직이는 동안(끌기 · 줌 · 시간 바꾸기)은 해안선 · 격자 · 일출일몰선 SVG 경로를 프레임마다 다시 풀지 않음 — 멈추면 한 번 그림. */
   const hideStaticPaths = useGlGlobe && (!settled || isInteracting);
   const graticulePath = useMemo(() => {
     if (!visible || hideStaticPaths) return null;
@@ -523,16 +520,17 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     return `${hours}:${minutes}`;
   }, [tzHours]);
 
-  const sunrisePath = useMemo(() => (visible ? makeTerminatorPath(terminator.sunrise) : null), [visible, terminator.sunrise, makeTerminatorPath]);
-  const sunsetPath = useMemo(() => (visible ? makeTerminatorPath(terminator.sunset) : null), [visible, terminator.sunset, makeTerminatorPath]);
+  const showMainLines = visible && layers.mainLines && !hideStaticPaths;
+  const sunrisePath = useMemo(() => (showMainLines ? makeTerminatorPath(terminator.sunrise) : null), [showMainLines, terminator.sunrise, makeTerminatorPath]);
+  const sunsetPath = useMemo(() => (showMainLines ? makeTerminatorPath(terminator.sunset) : null), [showMainLines, terminator.sunset, makeTerminatorPath]);
 
   const mainSunriseLabelPt = useMemo(
-    () => (visible ? pickTerminatorMainLabelPt(terminator.sunrise, projection, rotate, morph, RADIUS, CX, CY) : null),
-    [visible, terminator.sunrise, projection, rotate, morph, RADIUS, CX, CY],
+    () => (showMainLines ? pickTerminatorMainLabelPt(terminator.sunrise, projection, rotate, morph, RADIUS, CX, CY) : null),
+    [showMainLines, terminator.sunrise, projection, rotate, morph, RADIUS, CX, CY],
   );
   const mainSunsetLabelPt = useMemo(
-    () => (visible ? pickTerminatorMainLabelPt(terminator.sunset, projection, rotate, morph, RADIUS, CX, CY) : null),
-    [visible, terminator.sunset, projection, rotate, morph, RADIUS, CX, CY],
+    () => (showMainLines ? pickTerminatorMainLabelPt(terminator.sunset, projection, rotate, morph, RADIUS, CX, CY) : null),
+    [showMainLines, terminator.sunset, projection, rotate, morph, RADIUS, CX, CY],
   );
 
   const showSubTerminators = settled && !isInteracting && visible && layers.subLines;

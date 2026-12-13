@@ -137,10 +137,9 @@ export const Chip: React.FC<{
     timeTo(t, on ? 1 : 0, 'fast', 'standard', { useNativeDriver: false, keepWhenReduced: true }).start();
   }, [on, t]);
   const bg = t.interpolate({ inputRange: [0, 1], outputRange: [color.fill, color.accentSoft] });
-  const bd = t.interpolate({ inputRange: [0, 1], outputRange: [color.border, color.accentLine] });
   return (
     <PressScale onPress={onPress} accessibilityState={{ selected: !!on }} style={style}>
-      <Animated.View style={[styles.chip, { backgroundColor: bg, borderColor: bd }]}>
+      <Animated.View style={[styles.chip, { backgroundColor: bg }]}>
         {leading}
         <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>{label}</Text>
       </Animated.View>
@@ -159,14 +158,15 @@ export const Reveal: React.FC<{ style?: StyleProp<ViewStyle>; children: React.Re
 /** 떠 있는 버튼 — 하늘·지도 위라서 화면 모드와 상관없이 어둡습니다. */
 const overlayStyles = StyleSheet.create({
   overlayBtn: {
-    ...material.overlay,
+    backgroundColor: color.overlay,
+    borderWidth: 0,
     width: OVERLAY_BTN,
     height: OVERLAY_BTN,
-    borderRadius: radius.xs,
+    borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  overlayBtnOn: { backgroundColor: color.accentSoft, borderColor: color.text },
+  overlayBtnOn: { backgroundColor: color.accentSoft },
 });
 
 /** 패널·창 안의 부품 — 화면 모드를 따릅니다. */
@@ -177,17 +177,17 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'center',
     gap: space.sm,
     height: TOUCH,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     paddingHorizontal: space.lg,
   },
   primaryText: { ...type.bodyStrong, color: color.onAccent },
   chip: {
-    borderWidth: RING.stroke,
-    borderRadius: radius.xs,
+    borderWidth: 0,
+    borderRadius: radius.pill,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.xs,
-    paddingHorizontal: space.sm,
+    paddingHorizontal: space.md,
     minHeight: TOUCH,
   },
   chipText: { ...type.label, color: color.textDim },

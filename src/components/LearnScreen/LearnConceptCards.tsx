@@ -4,7 +4,6 @@
  * 현재 관측지·시각의 기온/이슬점/구름/바람/달 수치가 있으면 그 값을 그림과 설명에 그대로 반영합니다.
  */
 import React, { useState } from 'react';
-import { RING } from '../../theme/glassTokens';
 import { ScrollView, Text, View } from 'react-native';
 import Svg, {
   Circle,
@@ -227,7 +226,7 @@ export const LearnConceptCards: React.FC<{
                 <Text style={styles.linkText}>
                   {L3(language, '3D 하늘에서 현재 구름 층과 반사 색 확인', 'Inspect cloud layers and glow in 3D Sky', '3D空で雲層と反射を確認')}
                 </Text>
-                <PressScale style={[styles.goPill, { borderColor: color.success }]} onPress={onOpenSky}>
+                <PressScale style={styles.goPill} onPress={onOpenSky}>
                   <Text style={[styles.goText, { color: color.success }]}>{L3(language, '3D ▸', '3D ▸', '3D ▸')}</Text>
                 </PressScale>
               </View>
@@ -465,7 +464,7 @@ export const LearnConceptCards: React.FC<{
                 <Text style={styles.linkText}>
                   {L3(language, '3D 하늘에서 내 위치 지평선 능선 보기', 'View real DEM skyline in 3D Sky', '3D空で地形の稜線を見る')}
                 </Text>
-                <PressScale style={[styles.goPill, { borderColor: color.success }]} onPress={onOpenSky}>
+                <PressScale style={styles.goPill} onPress={onOpenSky}>
                   <Text style={[styles.goText, { color: color.success }]}>{L3(language, '3D ▸', '3D ▸', '3D ▸')}</Text>
                 </PressScale>
               </View>
@@ -858,7 +857,7 @@ export const LearnConceptCards: React.FC<{
             return (
               <PressScale
                 key={tItem.k}
-                style={[styles.tabPill, on && { backgroundColor: color.success, borderColor: color.success }]}
+                style={[styles.tabPill, on && { backgroundColor: color.success }]}
                 onPress={() => setTab(tItem.k)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: on }}
@@ -882,7 +881,7 @@ export const LearnConceptCards: React.FC<{
                 key={tm.k}
                 style={[
                   styles.termChip,
-                  { borderColor: color.success, backgroundColor: on ? color.success : color.fill },
+                  { backgroundColor: on ? color.success : color.fill },
                 ]}
                 onPress={() => setTerm(on ? null : tm.k)}
                 accessibilityRole="button"
@@ -897,7 +896,7 @@ export const LearnConceptCards: React.FC<{
       </View>
 
       {/* 오늘의 하늘 공부 */}
-      <View style={[styles.studyBox, { borderColor: color.success }]}>
+      <View style={styles.studyBox}>
         <Text style={[styles.studyKicker, { color: color.success }]}>
           {L3(language, '오늘의 하늘 공부', "Today's sky note", '今日の空メモ')}
         </Text>
@@ -914,9 +913,7 @@ const useStyles = makeStyles((color) => ({
   secLabel: { fontSize: 12, fontWeight: '700', color: color.textMute, letterSpacing: 0.4 },
   pillRow: { gap: 6, paddingVertical: 2 },
   tabPill: {
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    backgroundColor: color.panel,
+    backgroundColor: color.fill,
     borderRadius: radius.pill,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -932,26 +929,22 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: space.sm,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: color.success,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     paddingHorizontal: 10,
     paddingVertical: 8,
     backgroundColor: color.panel,
   },
   linkText: { flex: 1, fontSize: 12, color: color.text },
-  goPill: { borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3 },
+  goPill: { backgroundColor: color.fill, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
   goText: { fontSize: 11, fontWeight: '700' },
 
   termWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  termChip: { borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 5, minHeight: 32, justifyContent: 'center' },
+  termChip: { borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 5, minHeight: 32, justifyContent: 'center' },
   termText: { fontSize: 12, fontWeight: '700' },
   glCard: { backgroundColor: color.fill, borderRadius: radius.md, padding: space.md, gap: space.xs },
   glTitle: { ...type.bodyStrong, fontSize: 13, color: color.text },
 
   studyBox: {
-    borderWidth: 1,
     borderRadius: radius.md,
     backgroundColor: color.fill,
     padding: space.md,

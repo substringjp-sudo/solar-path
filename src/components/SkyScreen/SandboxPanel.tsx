@@ -213,8 +213,8 @@ export const SandboxPanel: React.FC<Props> = ({ language, eyeHeightM, onEyeHeigh
 const styles = StyleSheet.create({
   wrap: { gap: 6 },
   toolCard: {
-    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin,
-    borderRadius: radius.sm, padding: 10, gap: 6,
+    backgroundColor: DARK.overlay, borderWidth: 0,
+    borderRadius: radius.md, padding: 10, gap: 6,
   },
   label: { fontFamily: mono, fontSize: 9, letterSpacing: 1, color: DARK.textMute, marginTop: 4 },
   chipRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -226,7 +226,7 @@ const styles = StyleSheet.create({
   // 지금 속도: 글꼴이 등폭이라 숫자가 바뀌어도 폭이 흔들리지 않습니다("120 m/s" 가 가장 깁니다).
   speedBox: {
     width: 76, height: 44, alignItems: 'center', justifyContent: 'center', gap: 1,
-    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.xs,
+    backgroundColor: DARK.overlay, borderWidth: 0, borderRadius: radius.sm,
   },
   speedLabel: { fontFamily: mono, fontSize: 9, letterSpacing: 0.6, color: DARK.textMute },
   speedValue: { fontFamily: mono, fontSize: 14, fontWeight: '700', color: DARK.text },
@@ -238,7 +238,7 @@ const styles = StyleSheet.create({
   hint: { fontFamily: mono, fontSize: 10, color: DARK.textDim },
   loadBar: {
     alignSelf: 'stretch', gap: 4, paddingHorizontal: 8, paddingVertical: 6,
-    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.xs,
+    backgroundColor: DARK.overlay, borderWidth: 0, borderRadius: radius.sm,
   },
   loadHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   loadTitle: { fontSize: 11, fontWeight: '700', color: DARK.text, flexShrink: 1 },

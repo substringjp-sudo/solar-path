@@ -5,7 +5,6 @@ import React from 'react';
 import { Text, View } from 'react-native';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { radius } from '../../theme/tokens';
-import { RING } from '../../theme/glassTokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -32,7 +31,7 @@ export const StageDataBar: React.FC<{
         return (
           <PressScale
             key={stageId}
-            style={[styles.stagePill, active && { backgroundColor: color.accent, borderColor: color.accent }]}
+            style={[styles.stagePill, active && { backgroundColor: color.accent }]}
             onPress={() => onSelect(stageId)}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
@@ -88,9 +87,7 @@ const useStyles = makeStyles((color) => ({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: radius.pill,
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    backgroundColor: color.panel,
+    backgroundColor: color.fill,
   },
   stagePillText: { fontSize: 12, fontWeight: '600', color: color.textDim },
 }));

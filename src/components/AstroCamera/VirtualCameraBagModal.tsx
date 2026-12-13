@@ -8,8 +8,9 @@ import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Aperture, Camera, Check, Film, Layers, RotateCcw, Sliders, X } from '../ui/icons';
 import { GlassChip } from '../glass/GlassChip';
+import { GlassSurface } from '../glass/GlassSurface';
 import { OverlayButton } from '../ui';
-import { color as DARK, mono, radius } from '../../theme/tokens';
+import { color as DARK, mono, radius, tint } from '../../theme/tokens';
 import { ForceScheme } from '../../theme/useTheme';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -204,7 +205,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
       <ForceScheme scheme="dark">
       <View style={styles.fill}>
         <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} />
-        <View style={styles.sheet}>
+        <GlassSurface blurred style={styles.sheet}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <Aperture size={18} color={DARK.accent} />
@@ -569,7 +570,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
               />
             </View>
           </ScrollView>
-        </View>
+        </GlassSurface>
       </View>
       </ForceScheme>
     </Modal>
@@ -581,19 +582,18 @@ const styles = StyleSheet.create({
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: DARK.scrim },
   sheet: {
     maxHeight: '86%',
-    backgroundColor: DARK.panel,
-    borderColor: DARK.text,
-    borderWidth: RING.thin,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
+    borderRadius: 0,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     paddingTop: 10,
+    borderWidth: 0,
   },
   handle: {
     alignSelf: 'center',
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: DARK.borderStrong,
+    backgroundColor: tint(DARK.text, 0.28),
     marginBottom: 8,
   },
   header: {
@@ -602,7 +602,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 16,
     paddingBottom: 10,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: DARK.border,
   },
   title: { fontSize: 15, fontWeight: '800', color: DARK.text },
@@ -611,14 +611,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: DARK.text,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 0,
+    backgroundColor: tint(DARK.text, 0.08),
   },
-  resetText: { fontSize: 11, color: DARK.textDim, fontWeight: '600' },
-  closeBtn: { width: 32, height: 32 },
+  resetText: { fontSize: 11, color: DARK.textDim, fontWeight: '700' },
+  closeBtn: { width: 34, height: 34, borderRadius: radius.pill, backgroundColor: tint(DARK.text, 0.08) },
   scroll: { flexGrow: 0 },
   scrollContent: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 28, gap: 8 },
   secHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
@@ -647,15 +647,13 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 9,
     paddingHorizontal: 6,
-    borderRadius: radius.md,
-    borderWidth: RING.thin,
-    borderColor: DARK.text,
-    backgroundColor: DARK.panelRaised,
+    borderRadius: 14,
+    borderWidth: 0,
+    backgroundColor: tint(DARK.text, 0.06),
     position: 'relative',
   },
   tileOn: {
-    borderColor: DARK.accent,
-    backgroundColor: DARK.accentSoft,
+    backgroundColor: tint(DARK.accent, 0.22),
   },
   tilePressed: { opacity: 0.82 },
   artWrap: {
@@ -700,17 +698,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 6,
     right: 6,
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 6,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    borderWidth: RING.thin,
-    borderColor: DARK.text,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+    borderWidth: 0,
     zIndex: 2,
   },
   badgePillOn: {
     backgroundColor: DARK.accent,
-    borderColor: DARK.accent,
   },
   badgePillText: {
     fontFamily: mono,
@@ -722,11 +718,10 @@ const styles = StyleSheet.create({
     color: '#03111B',
   },
   detailBox: {
-    padding: 10,
-    borderRadius: radius.md,
-    borderWidth: RING.thin,
-    borderColor: DARK.text,
-    backgroundColor: DARK.overlay,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 0,
+    backgroundColor: tint(DARK.text, 0.06),
     gap: 7,
   },
   detailTitle: { fontFamily: mono, fontSize: 10.5, color: DARK.textDim, fontWeight: '600' },
@@ -743,15 +738,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 7,
     paddingHorizontal: 4,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: DARK.text,
-    backgroundColor: DARK.panelRaised,
+    borderRadius: 10,
+    borderWidth: 0,
+    backgroundColor: tint(DARK.text, 0.07),
     gap: 3,
   },
   monoDiscBtnOn: {
-    borderColor: DARK.accent,
-    backgroundColor: DARK.accentSoft,
+    backgroundColor: tint(DARK.accent, 0.22),
   },
   monoDiscLabel: {
     fontFamily: mono,

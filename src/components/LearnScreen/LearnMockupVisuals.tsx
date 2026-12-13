@@ -55,7 +55,7 @@ export const CloudTrendBanner: React.FC<{
           <Polyline points={pts} fill="none" stroke={color.accent} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
           <Circle cx={W - 3} cy={lastY} r={3} fill={color.accent} />
         </Svg>
-        <PressScale style={[styles.goBtn, { borderColor: color.text }]} onPress={onOpenSky} accessibilityRole="button">
+        <PressScale style={styles.goBtn} onPress={onOpenSky} accessibilityRole="button">
           <Text style={[styles.goBtnText, { color: color.accent }]}>{L3(language, '3D 하늘 ▸', '3D Sky ▸', '3D空 ▸')}</Text>
         </PressScale>
       </View>
@@ -557,7 +557,7 @@ const useStyles = makeStyles((color) => ({
   trendBold: { fontFamily: mono, fontWeight: '700', color: color.text },
   trendRight: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   goBtn: {
-    borderWidth: 1,
+    backgroundColor: color.accentSoft,
     borderRadius: radius.pill,
     paddingHorizontal: 10,
     paddingVertical: 4,

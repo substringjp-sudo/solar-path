@@ -11,7 +11,6 @@
  * 해당 줄이 펼쳐진 채 시작할 수 있습니다. 손으로 접고 펼친 것은 `onOpenChange` 로 알려 줍니다.
  */
 import React, { useEffect, useState } from 'react';
-import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
 import { ChevronDown, ChevronRight, ChevronUp } from '../ui/icons';
 import { PressScale } from '../ui';
@@ -97,7 +96,7 @@ export const Fold: React.FC<FoldProps> = ({ label, closeLabel = '접기', defaul
 
 const useStyles = makeStyles((color) => ({
   card: { backgroundColor: color.panel, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.xs },
-  accent: { borderWidth: RING.thin, borderColor: color.text },
+  accent: { backgroundColor: color.accentSoft },
   head: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: space.sm },
   title: { ...type.bodyStrong, flex: 1, color: color.text },
   titleBig: { ...type.title, flex: 1, color: color.text, fontSize: 16 },
@@ -107,7 +106,7 @@ const useStyles = makeStyles((color) => ({
   foldWrap: { gap: space.sm },
   foldBtn: {
     minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs,
-    borderRadius: radius.sm, borderWidth: RING.thin, borderStyle: 'dashed', borderColor: color.text,
+    borderRadius: radius.pill, backgroundColor: color.fill,
   },
   foldText: { ...type.body, color: color.textDim },
 }));

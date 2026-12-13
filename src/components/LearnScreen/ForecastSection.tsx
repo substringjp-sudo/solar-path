@@ -6,7 +6,6 @@
  * - 칸을 누르면 상세 카드가 열리고 페이지 전체(지금 · 원리 · 근거)가 그 날로 전환됩니다.
  */
 import React, { useMemo } from 'react';
-import { RING } from '../../theme/glassTokens';
 import { ActivityIndicator, Switch, Text, View } from 'react-native';
 import { RotateCw, Sunrise, Sunset } from '../ui/icons';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -199,7 +198,7 @@ export const ForecastSection: React.FC<Props> = ({
                 const confOp = cell.tier === 'high' ? 1 : cell.tier === 'medium' ? 0.72 : 0.48;
                 const rVal = cell.sunrise?.score != null ? Math.round(cell.sunrise.score) : null;
                 const sVal = cell.sunset?.score != null ? Math.round(cell.sunset.score) : null;
-                const tintOp = cell.maxGlowScore != null ? Math.min(0.28, (cell.maxGlowScore / 100) * 0.24 * confOp + 0.04) : 0.04;
+                const tintOp = cell.maxGlowScore != null ? Math.min(0.32, (cell.maxGlowScore / 100) * 0.26 * confOp + (cell.isTop ? 0.1 : 0.05)) : 0.05;
 
                 return (
                   <PressScale
@@ -207,9 +206,7 @@ export const ForecastSection: React.FC<Props> = ({
                     style={[
                       styles.cell,
                       {
-                        backgroundColor: `rgba(165, 180, 252, ${tintOp.toFixed(2)})`,
-                        borderColor: picked ? color.accent : cell.isTop ? color.moon : cell.isToday ? color.accentLine : color.border,
-                        borderWidth: picked || cell.isTop ? 1.8 : 1,
+                        backgroundColor: picked ? color.accentSoft : `rgba(165, 180, 252, ${tintOp.toFixed(2)})`,
                       },
                     ]}
                     onPress={() => {
@@ -257,7 +254,7 @@ export const ForecastSection: React.FC<Props> = ({
 
       {/* 선택된 날 상세 카드 (일출 · 일몰 둘 다 표시) */}
       {selectedCell && (
-        <View style={[styles.selCard, { borderColor: color.moon }]}>
+        <View style={styles.selCard}>
           <View style={styles.selHead}>
             <Text style={styles.selTitle}>{`${selectedCell.label} (${selectedCell.dowLabel})`}</Text>
             <Text style={styles.selMeta}>{reliabilityText(selectedCell.tier)}</Text>
@@ -275,7 +272,7 @@ export const ForecastSection: React.FC<Props> = ({
             return (
               <View
                 key={side}
-                style={[styles.selSideRow, activeSide && { borderColor: color.text, backgroundColor: color.accentSoft }]}
+                style={[styles.selSideRow, activeSide && { backgroundColor: color.accentSoft }]}
               >
                 <PressScale
                   style={styles.selSideInfo}
@@ -288,7 +285,7 @@ export const ForecastSection: React.FC<Props> = ({
                 </PressScale>
                 {ev && onOpenSky && (
                   <PressScale
-                    style={[styles.go3dBtn, { borderColor: color.moon }]}
+                    style={styles.go3dBtn}
                     onPress={() => onOpenSky((ev.peakAt ?? ev.at).getTime())}
                   >
                     <Text style={[styles.go3dText, { color: color.moon }]}>3D ▸</Text>
@@ -361,9 +358,7 @@ const useStyles = makeStyles((color) => ({
     gap: space.xs,
     height: TOUCH,
     paddingHorizontal: space.md,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    borderRadius: radius.pill,
     backgroundColor: color.fill,
   },
   retryText: { ...type.bodyStrong, color: color.text },
@@ -375,7 +370,7 @@ const useStyles = makeStyles((color) => ({
   cell: {
     flex: 1,
     minWidth: 0,
-    borderRadius: 8,
+    borderRadius: 10,
     paddingVertical: 5,
     paddingHorizontal: 2,
     alignItems: 'center',
@@ -389,8 +384,6 @@ const useStyles = makeStyles((color) => ({
   starMiniVal: { fontFamily: mono, fontSize: 9.5, color: color.textDim },
 
   selCard: {
-    borderWidth: 1,
-    borderStyle: 'dashed',
     borderRadius: radius.md,
     backgroundColor: color.fill,
     padding: space.sm + 2,
@@ -403,18 +396,16 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    borderWidth: RING.thin,
-    borderColor: color.text,
     borderRadius: radius.sm,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     backgroundColor: color.panel,
   },
   selSideInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
   selSideLabel: { fontSize: 12, fontWeight: '700', color: color.text },
   selSideTime: { fontFamily: mono, fontSize: 12, color: color.textDim },
   selSideVerdict: { fontSize: 12, fontWeight: '700', marginLeft: 'auto' },
-  go3dBtn: { borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 3 },
+  go3dBtn: { backgroundColor: color.accentSoft, borderRadius: radius.pill, paddingHorizontal: 9, paddingVertical: 4 },
   go3dText: { fontSize: 11, fontWeight: '700' },
 
   confBlock: { gap: 4, marginTop: 2 },

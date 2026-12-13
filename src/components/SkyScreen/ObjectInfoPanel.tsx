@@ -92,7 +92,7 @@ export const ObjectInfoPanel: React.FC<Props> = ({ language, target, sun, moon, 
               <Text style={styles.compactBtnText}>{L3(language, '여기로', 'Go', 'ここへ')}</Text>
             </OverlayButton>
           )}
-          <OverlayButton onPress={() => setExpanded(true)} style={[styles.compactBtn, { borderColor: DARK.text }]}>
+          <OverlayButton onPress={() => setExpanded(true)} style={styles.compactBtn}>
             <Text style={[styles.compactBtnText, { color: DARK.accent }]}>{L3(language, '상세 ▾', 'Details ▾', '詳細 ▾')}</Text>
           </OverlayButton>
           <OverlayButton onPress={onClear} accessibilityLabel={L3(language, '고른 대상 지우기', 'Clear target', '選択を消す')} style={styles.close}>
@@ -186,17 +186,16 @@ export const ObjectInfoPanel: React.FC<Props> = ({ language, target, sun, moon, 
 const styles = StyleSheet.create({
   wrap: {
     backgroundColor: DARK.overlay,
-    borderColor: DARK.text,
-    borderWidth: RING.thin,
-    borderRadius: radius.xs,
-    padding: 8,
+    borderWidth: 0,
+    borderRadius: radius.md,
+    padding: 10,
     gap: 6,
   },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { flex: 1, minWidth: 0, fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.text },
   close: { width: 28, height: 28 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
-  cell: { width: '24%', flexGrow: 1, backgroundColor: DARK.fill, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 5 },
+  cell: { width: '24%', flexGrow: 1, backgroundColor: DARK.fill, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 5 },
   cellLabel: { fontFamily: mono, fontSize: 9, color: DARK.textMute },
   cellValue: { fontFamily: mono, fontSize: 13, fontWeight: '700' },
   elevLine: { width: '100%', fontFamily: mono, fontSize: 10, color: DARK.textMute },
@@ -209,8 +208,8 @@ const styles = StyleSheet.create({
   snapText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.text },
   summaryBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin,
-    borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 8,
+    backgroundColor: DARK.overlay, borderWidth: 0,
+    borderRadius: radius.md, paddingHorizontal: 10, paddingVertical: 8,
   },
   summaryLeft: { flex: 1, minWidth: 0, gap: 2 },
   summarySub: { fontFamily: mono, fontSize: 10, color: DARK.textDim },

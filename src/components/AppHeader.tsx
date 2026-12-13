@@ -6,7 +6,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
-import { ChevronDown, ChevronUp, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from './ui/icons';
+import { ChevronDown, ChevronUp, Clock, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from './ui/icons';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t, L3 } from '../utils/ui/i18n';
 import { mono as monoFont, space, TOUCH } from '../theme/tokens';
@@ -77,6 +77,30 @@ const compassStyles = StyleSheet.create({
   text: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
 });
 
+const HeaderDataTimeReadout: React.FC<{
+  timeLabel: string; isCustomPicked: boolean; onResetTime?: () => void;
+  language: 'ko' | 'en' | 'ja'; pillStyle: any;
+}> = React.memo(({ timeLabel, isCustomPicked, onResetTime, language, pillStyle }) => {
+  const ink = useGlassInk();
+  const shadowStyle = [glassTextShadow, { textShadowColor: ink.shadow.color }];
+  if (isCustomPicked && onResetTime) {
+    return (
+      <PressScale testID="hdr-data-time" onPress={onResetTime} style={pillStyle} accessibilityLabel={L3(language, '선택 시각 초기화', 'Reset selected time', '選択時刻をリセット')} accessibilityRole="button">
+        <GlassSurface active style={StyleSheet.absoluteFill} />
+        <Clock size={12} strokeWidth={RING.stroke} color={ink.text} />
+        <Text style={[compassStyles.text, { color: ink.text }, ...shadowStyle]} numberOfLines={1}>{timeLabel}</Text>
+        <X size={11} strokeWidth={RING.stroke} color={ink.icon} />
+      </PressScale>
+    );
+  }
+  return (
+    <View testID="hdr-data-time" style={compassStyles.row} pointerEvents="none">
+      <Clock size={12} strokeWidth={RING.stroke} color={ink.icon} />
+      <Text style={[compassStyles.text, { color: ink.text }, ...shadowStyle]} numberOfLines={1}>{timeLabel}</Text>
+    </View>
+  );
+});
+
 /**
  * 헤더 위치 버튼에 적을 이름.
  * 1. 저장한 장소와 1km 안이면 그 이름(별칭)
@@ -129,6 +153,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const savedLocations = useCelestialStore(s => s.savedLocations);
   const expertMode = useCelestialStore(s => s.expertMode);
   const skyHeaderActions = useCelestialStore(s => s.skyHeaderActions);
+  const learnHeaderActions = useCelestialStore(s => s.learnHeaderActions);
   const cameraHud = useCelestialStore(s => s.cameraHud);
   const adminName = useAdministrativeArea(location?.coords?.latitude, location?.coords?.longitude);
   const place = useMemo(
@@ -184,19 +209,25 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     ) : <View />;
   };
 
+  const isLearnTab = activeTab === 'learn';
   const centerMode: HeaderCenterMode = unifiedBar && isSkyTab && skyHeaderActions?.trackingLabel
     ? 'tracking'
     : unifiedBar && isSkyTab && skyHeaderActions?.pickedLabel
       ? 'picked'
       : unifiedBar && isSkyTab && skyHeaderActions?.getView
         ? 'compass'
-        : 'none';
+        : unifiedBar && isLearnTab && learnHeaderActions?.timeLabel
+          ? 'dataTime'
+          : 'none';
   const centerContentKey = centerMode === 'tracking'
     ? skyHeaderActions?.trackingLabel ?? null
     : centerMode === 'picked'
       ? skyHeaderActions?.pickedLabel ?? null
-      : null;
+      : centerMode === 'dataTime'
+        ? `${learnHeaderActions?.isCustomPicked ? 'p' : 'n'}:${learnHeaderActions?.timeLabel ?? ''}`
+        : null;
   const showLayersBtn = !!(unifiedBar && isSkyTab && expertMode && skyHeaderActions?.openLayers);
+  const showLearnRefresh = !!(unifiedBar && isLearnTab && learnHeaderActions?.onRefresh);
 
   const rowContent = (
     <>
@@ -225,6 +256,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           </View>
         ) : centerMode === 'compass' && skyHeaderActions?.getView ? (
           <HeaderCompassReadout getView={skyHeaderActions.getView} />
+        ) : centerMode === 'dataTime' && learnHeaderActions ? (
+          <HeaderDataTimeReadout timeLabel={learnHeaderActions.timeLabel} isCustomPicked={learnHeaderActions.isCustomPicked} onResetTime={learnHeaderActions.onResetTime} language={language} pillStyle={styles.centerPill} />
         ) : null}
       </AnimatedHeaderCenter>
 
@@ -232,27 +265,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       <View style={styles.rightButtons} pointerEvents="box-none">
         {showCamera && (
           <>
-            <PressScale
-              testID="hdr-align"
-              onPress={cameraHud.onToggleAlignMenu}
-              style={[styles.circleBtn, styles.rightBtnGap]}
-              accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・方位補正')}
-              accessibilityRole="button"
-            >
+            <PressScale testID="hdr-align" onPress={cameraHud.onToggleAlignMenu} style={[styles.circleBtn, styles.rightBtnGap]} accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・方位補正')} accessibilityRole="button">
               <GlassSurface blurred active={cameraHud.alignMenuOpen} style={StyleSheet.absoluteFill} />
               <Compass size={15} color={cameraHud.alignMenuOpen ? ACTIVE_CHIP_TEXT : ICON} />
-              {cameraHud.alignDotColor ? (
-                <View style={[styles.dotBadge, { backgroundColor: cameraHud.alignDotColor }]} />
-              ) : null}
+              {cameraHud.alignDotColor ? <View style={[styles.dotBadge, { backgroundColor: cameraHud.alignDotColor }]} /> : null}
             </PressScale>
             {cameraHud.canSwitchCamera && (
-              <PressScale
-                testID="cam-switch"
-                onPress={cameraHud.onSwitchCamera}
-                style={[styles.circleBtn, styles.rightBtnGap]}
-                accessibilityLabel={L3(language, '앞뒤 카메라 바꾸기', 'Switch camera', 'カメラ切替')}
-                accessibilityRole="button"
-              >
+              <PressScale testID="cam-switch" onPress={cameraHud.onSwitchCamera} style={[styles.circleBtn, styles.rightBtnGap]} accessibilityLabel={L3(language, '앞뒤 카메라 바꾸기', 'Switch camera', 'カメラ切替')} accessibilityRole="button">
                 <GlassSurface blurred style={StyleSheet.absoluteFill} />
                 <RefreshCw size={16} strokeWidth={RING.stroke} color={ICON} />
               </PressScale>
@@ -261,15 +280,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         )}
 
         <CollapsibleHeaderSlot visible={showLayersBtn} width={34} marginRight={4}>
-          <PressScale
-            testID="hdr-layers"
-            onPress={skyHeaderActions?.openLayers}
-            onLongPress={skyHeaderActions?.openDev}
-            style={[styles.circleBtn, styles.barIconBtn]}
-            accessibilityLabel={t('layerTitle', language)}
-            accessibilityRole="button"
-          >
+          <PressScale testID="hdr-layers" onPress={skyHeaderActions?.openLayers} onLongPress={skyHeaderActions?.openDev} style={[styles.circleBtn, styles.barIconBtn]} accessibilityLabel={t('layerTitle', language)} accessibilityRole="button">
             <SlidersHorizontal size={16} strokeWidth={RING.stroke} color={ICON} />
+          </PressScale>
+        </CollapsibleHeaderSlot>
+
+        <CollapsibleHeaderSlot visible={showLearnRefresh} width={34} marginRight={4}>
+          <PressScale testID="hdr-refresh" onPress={learnHeaderActions?.onRefresh} disabled={!!learnHeaderActions?.refreshing} style={[styles.circleBtn, styles.barIconBtn, learnHeaderActions?.refreshing ? { opacity: 0.45 } : undefined]} accessibilityLabel={learnHeaderActions?.fetchedClock ? `${L3(language, '새로고침', 'Refresh', '更新')} · ${learnHeaderActions.fetchedClock}` : L3(language, '새로고침', 'Refresh', '更新')} accessibilityRole="button">
+            <RefreshCw size={15} strokeWidth={RING.stroke} color={ICON} />
           </PressScale>
         </CollapsibleHeaderSlot>
 

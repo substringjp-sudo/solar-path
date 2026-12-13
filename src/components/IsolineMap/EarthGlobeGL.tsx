@@ -40,7 +40,7 @@ import {
   nativeGunzipAsync,
 } from '../../../modules/native-bake';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
-import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders'; import { createGlobeLocalDetailController, createGlobeLocalDetailUniforms, type GlobeLocalDetailController } from './globeLocalDetail'; import type { CloudPathData } from '../../utils/weather/weather';
+import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders'; import { createGlobeLocalDetailController, createGlobeLocalDetailUniforms, type GlobeLocalDetailController } from './globeLocalDetail'; import { GLOBE_LOD_RENDER_SCALE, GlobeScaledBlitter } from './globeScaledBlit'; import type { CloudPathData } from '../../utils/weather/weather';
 import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
 
@@ -814,7 +814,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const skyCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const milkyWayRef = useRef<SpaceMilkyWayHandle | null>(null);
   const starFieldRef = useRef<SpaceStarFieldHandle | null>(null);
-  const eqToCamRef = useRef(new THREE.Matrix3());
+  const eqToCamRef = useRef(new THREE.Matrix3()), tmpRotMat4Ref = useRef(new THREE.Matrix4()), blitterRef = useRef(new GlobeScaledBlitter());
   const meshRef = useRef<THREE.Mesh | null>(null);
   const shellRef = useRef<AtmosphereShell | null>(null);
   const matRef = useRef<THREE.ShaderMaterial | null>(null); const localDetailRef = useRef<GlobeLocalDetailController | null>(null);
@@ -929,7 +929,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
       m.uniforms.uMoonValid.value = 0;
     }
     mesh.updateMatrixWorld();
-    (m.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().extractRotation(mesh.matrixWorld)); localDetailRef.current?.syncView({ renderer: r as unknown as THREE.WebGLRenderer, centerLat: -r1, centerLon: -r0, radiusPx: p.radius, visible: p.opacity > 0.001, isMoving: lodRef.current > 0, onUpdated: () => renderNow() }); localDetailRef.current?.syncLocalCloud({ ring: p.cloudRing ?? null, center: p.cloudRingCenter ?? null, timeMs: curDate.getTime(), onUpdated: () => renderNow() });
+    (m.uniforms.uEarthToCam.value as THREE.Matrix3).setFromMatrix4(tmpRotMat4Ref.current.extractRotation(mesh.matrixWorld)); localDetailRef.current?.syncView({ renderer: r as unknown as THREE.WebGLRenderer, centerLat: -r1, centerLon: -r0, radiusPx: p.radius, visible: p.opacity > 0.001, isMoving: lodRef.current > 0, onUpdated: () => renderNow() }); localDetailRef.current?.syncLocalCloud({ ring: p.cloudRing ?? null, center: p.cloudRingCenter ?? null, timeMs: curDate.getTime(), onUpdated: () => renderNow() });
     if (shellRef.current) {
       updateAtmosphereShell(shellRef.current, {
         x: mesh.position.x, y: mesh.position.y, z: -Math.max(10, p.radius * 2), radius: Math.max(1, p.radius),
@@ -939,6 +939,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
       });
     }
 
+    const useScaledRt = blitterRef.current.begin(r as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, lodRef.current > 0);
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
 
@@ -972,7 +973,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
       }
       const totalLight = Math.min(1, earthGlare * 0.45 + sunInView * 0.55);
       const exposure = 1.25 * (1 - totalLight) + 0.68 * totalLight;
-      const dpr = Math.max(1, gl.drawingBufferWidth / Math.max(1, p.width));
+      const dpr = Math.max(1, gl.drawingBufferWidth / Math.max(1, p.width)) * (useScaledRt ? GLOBE_LOD_RENDER_SCALE : 1);
 
       (mw.material.uniforms.uEqToCam.value as THREE.Matrix3).copy(eqToCamRef.current);
       mw.material.uniforms.uExposure.value = exposure;
@@ -993,6 +994,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
     // Pass 2: 3D 지구본 (심우주 배경을 깊이 버퍼 초기화 후 정확히 가림)
     r.clearDepth();
     r.render(s, c);
+    blitterRef.current.end(r as unknown as THREE.WebGLRenderer);
     gl.endFrameEXP();
   };
 
@@ -1022,20 +1024,14 @@ export const EarthGlobeGL: React.FC<Props> = ({
     setVolumetricStatus({ globePrewarming: false });
     readyRef.current = false;
     onReadyCbRef.current?.(false); localDetailRef.current?.dispose(rendererRef.current as unknown as THREE.WebGLRenderer | null); localDetailRef.current = null;
+    blitterRef.current.dispose();
     milkyWayRef.current?.dispose();
     starFieldRef.current?.dispose();
     matRef.current?.dispose();
     rendererRef.current?.dispose();
-    glRef.current = null;
-    rendererRef.current = null;
-    sceneRef.current = null;
-    cameraRef.current = null;
-    skySceneRef.current = null;
-    skyCameraRef.current = null;
-    milkyWayRef.current = null;
-    starFieldRef.current = null;
-    meshRef.current = null;
-    matRef.current = null;
+    glRef.current = rendererRef.current = sceneRef.current = cameraRef.current = null;
+    skySceneRef.current = skyCameraRef.current = milkyWayRef.current = starFieldRef.current = null;
+    meshRef.current = matRef.current = null;
   }, []);
 
   const onContextCreate = async (gl: ExpoWebGLRenderingContext) => {

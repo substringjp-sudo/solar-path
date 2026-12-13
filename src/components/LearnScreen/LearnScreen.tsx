@@ -10,11 +10,9 @@ import { InteractionManager, Platform, View, Text, ScrollView } from 'react-nati
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { Fold } from './Collapsible';
-import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
+import { radius, space, tint, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
-import { placeLabel } from '../AppHeader';
-import { useAdministrativeArea } from '../../utils/reverseGeocode';
 import { localHHMM, verdictWord } from '../SunsetSimulation/PredictionCard';
 import { useForecastDays } from '../../hooks/useForecastDays';
 import { getPrimarySky } from '../SkyScene3D/primarySky';
@@ -77,8 +75,8 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
   const language = useCelestialStore(s => s.language);
   const location = useCelestialStore(s => s.location);
   const tz = useCelestialStore(s => s.timezoneOffsetHours) ?? 0;
-  const savedLocations = useCelestialStore(s => s.savedLocations);
   const setExpertMode = useCelestialStore(s => s.setExpertMode);
+  const setLearnHeaderActions = useCelestialStore(s => s.setLearnHeaderActions);
   const currentTime = useCelestialStore(s => s.currentTime);
   const viewStage = useCelestialStore(s => s.viewStage);
   const [dataStage, setDataStage] = useState<ViewStage>(viewStage);
@@ -86,8 +84,6 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
 
   const lat = location?.coords?.latitude;
   const lon = location?.coords?.longitude;
-  const adminName = useAdministrativeArea(lat, lon);
-  const place = placeLabel(lat, lon, savedLocations, adminName);
 
   const [computeReady, setComputeReady] = useState(Platform.OS === 'web' ? isActive : false);
   useEffect(() => {
@@ -400,6 +396,22 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
   const skyTimeLabel = `${dayLabel(currentTimeMs, tz, language)} ${fmtTime(currentTimeMs)}`;
   const hasLocation = lat != null && lon != null;
   const fetchedClock = fetchedAt != null ? fmtTime(fetchedAt) : null;
+  const headerTimeLabel = `${inspectedDateLabel} ${inspectedTimeLabel}`;
+  const refreshForecast = useCallback(() => { get(true); }, [get]);
+  const isRefreshing = load.kind === 'loading';
+
+  useEffect(() => {
+    if (!isActive) { setLearnHeaderActions(null); return; }
+    setLearnHeaderActions({
+      timeLabel: headerTimeLabel,
+      isCustomPicked,
+      onResetTime: onResetToSkyTime,
+      onRefresh: refreshForecast,
+      refreshing: isRefreshing,
+      fetchedClock,
+    });
+    return () => setLearnHeaderActions(null);
+  }, [isActive, headerTimeLabel, isCustomPicked, onResetToSkyTime, refreshForecast, isRefreshing, fetchedClock, setLearnHeaderActions]);
 
   return (
     <View style={styles.root}>
@@ -411,46 +423,10 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         onScroll={onScroll}
         scrollEventThrottle={16}
       >
-        {/* 제목줄 + 단계 전환 칩 + clockbar */}
+        {/* 제목줄 + 단계 전환 칩 */}
         <View style={styles.head}>
           <Text style={styles.pageTitle} accessibilityRole="header">{L3(language, '데이터', 'Data', 'データ')}</Text>
-          <Text style={styles.sub}>
-            {[place, `${inspectedDateLabel} ${inspectedTimeLabel}`].filter(Boolean).join(' · ')}
-          </Text>
           <StageDataBar language={language} dataStage={dataStage} onSelect={setDataStage} />
-          <View style={styles.clockbar}>
-            <View style={[styles.selpill, isCustomPicked && { backgroundColor: color.fill, borderColor: color.moon }]}>
-              <Text style={[styles.selpillText, { color: isCustomPicked ? color.moon : color.accent }]}>
-                {isCustomPicked
-                  ? `${L3(language, '선택', 'Picked', '選択')} · ${inspectedDateLabel} ${inspectedTimeLabel}`
-                  : `${L3(language, '선택 시각 · 지금', 'Time · Now', '時刻・今')} ${inspectedTimeLabel}`}
-              </Text>
-            </View>
-            <PressScale
-              style={styles.miniBtn}
-              onPress={isCustomPicked ? onResetToSkyTime : () => openSky(currentTimeMs)}
-              accessibilityRole="button"
-            >
-              <Text style={styles.miniBtnText}>
-                {isCustomPicked
-                  ? L3(language, '01 하늘 시각으로', 'Sync 01 Sky', '01 空の時刻へ')
-                  : L3(language, '01 하늘에서 보기', 'Open in 01 Sky', '01 空で見る')}
-              </Text>
-            </PressScale>
-            <PressScale
-              style={styles.miniBtn}
-              onPress={() => get(true)}
-              accessibilityRole="button"
-            >
-              <Text style={styles.miniBtnText}>
-                {load.kind === 'loading'
-                  ? L3(language, '받는 중…', 'Refreshing…', '取得中…')
-                  : fetchedClock
-                    ? `${L3(language, '새로고침', 'Refresh', '更新')} · ${fetchedClock}`
-                    : L3(language, '새로고침', 'Refresh', '更新')}
-              </Text>
-            </PressScale>
-          </View>
         </View>
 
         {dataStage !== 'ground' ? (
@@ -462,7 +438,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         )}
 
         {/* ① 지금 · ② 24시간 */}
-        <View onLayout={onLayoutOf('today')} style={[styles.zoneCard, { borderColor: color.accent }]}>
+        <View onLayout={onLayoutOf('today')} style={styles.zoneCard}>
           <ZoneHead zone="today" language={language} />
           <TodaySection
             language={language}
@@ -492,7 +468,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         </View>
 
         {/* ③ 16일 달력 */}
-        <View onLayout={onLayoutOf('forecast')} style={[styles.zoneCard, styles.zoneDashed, { borderColor: color.moon }]}>
+        <View onLayout={onLayoutOf('forecast')} style={styles.zoneCard}>
           <ZoneHead zone="forecast" language={language} />
           <ForecastSection
             days={days} load={load} hasForecast={!!forecast} onRetry={() => get(true)}
@@ -503,7 +479,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         </View>
 
         {/* ④ 원리 · 워터폴 · 학습 탭 · 용어 칩 */}
-        <View onLayout={onLayoutOf('why')} style={[styles.zoneCard, { borderColor: color.success }]}>
+        <View onLayout={onLayoutOf('why')} style={styles.zoneCard}>
           <ZoneHead zone="why" language={language} />
           <Fold
             label={L3(language, '점수가 나온 과정 · 원리 학습', 'How the score is made · Learn', 'スコアの過程・原理学習')}
@@ -520,7 +496,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         </View>
 
         {/* ⑤ 근거 데이터 · 출처 */}
-        <View onLayout={onLayoutOf('data')} style={[styles.zoneCard, styles.zoneSubtle, { borderColor: color.text }]}>
+        <View onLayout={onLayoutOf('data')} style={styles.zoneCard}>
           <ZoneHead zone="data" language={language} />
           {hasLocation && (
             <DataSection
@@ -538,7 +514,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         </View>
 
         {/* 낮과 밤의 경계 */}
-        <View onLayout={onLayoutOf('globe')} style={[styles.zoneCard, styles.zoneSubtle, { borderColor: color.text }]}>
+        <View onLayout={onLayoutOf('globe')} style={styles.zoneCard}>
           <Text style={styles.sectionTitle} accessibilityRole="header">{L3(language, '낮과 밤의 경계', 'Day and night', '昼と夜の境目')}</Text>
           <Text style={styles.sub}>
             {L3(language,
@@ -588,54 +564,30 @@ const useStyles = makeStyles((color) => ({
   head: { gap: space.xs },
   pageTitle: { ...type.title, fontSize: 20, color: color.text },
   sub: { ...type.body, color: color.textDim },
-  clockbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 2 },
-  selpill: {
-    paddingHorizontal: 11,
-    paddingVertical: 4,
-    borderRadius: radius.pill,
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    backgroundColor: color.accentSoft,
-  },
-  selpillText: { fontFamily: mono, fontSize: 11.5, fontWeight: '700' },
-  miniBtn: {
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    backgroundColor: color.panel,
-    borderRadius: radius.pill,
-    paddingHorizontal: 11,
-    paddingVertical: 4,
-    minHeight: 28,
-    justifyContent: 'center',
-  },
-  miniBtnText: { fontSize: 11.5, color: color.textDim, fontWeight: '600' },
 
   zoneCard: {
     backgroundColor: color.panel,
-    borderWidth: 2,
-    borderRadius: 16,
+    borderWidth: 0,
+    borderRadius: 18,
     padding: space.md + 2,
     gap: space.md,
   },
-  zoneDashed: { borderStyle: 'dashed' },
-  zoneSubtle: { borderWidth: 1 },
 
   sectionTitle: { ...type.title, color: color.text },
   outlineBtn: {
     minHeight: TOUCH,
     alignSelf: 'flex-start',
     justifyContent: 'center',
-    paddingHorizontal: space.md,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    paddingHorizontal: space.md + 2,
+    borderRadius: radius.pill,
+    borderWidth: 0,
+    backgroundColor: tint(color.text, 0.08),
   },
   outlineBtnText: { ...type.bodyStrong, color: color.text },
   sandboxBtn: {
     minHeight: 44,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    borderRadius: radius.md,
+    borderWidth: 0,
     backgroundColor: color.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',

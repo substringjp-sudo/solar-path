@@ -48,7 +48,7 @@ export type ToggleGlyph = { Icon: GlyphIcon; color: string; Deco?: GlyphIcon };
 /** 켜진 알약 왼쪽 빈 곳에 놓일 장식 [왼쪽, 위, 크기, 투명도] */
 const DECO: ReadonlyArray<readonly [number, number, number, number]> = [[4, 2, 7, 0.8], [13, 9, 5, 0.6], [6, 11, 4, 0.5]];
 
-const SWITCH_TRAVEL_X = 56 - RING.stroke * 2 - RING.gap * 2 - 30;
+const SWITCH_TRAVEL_X = 56 - RING.gap * 2 - 30;
 
 export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => void; label: string; testID?: string; glyph?: ToggleGlyph }> = ({ value, onChange, label, testID, glyph }) => {
   const s = useStyles();
@@ -169,13 +169,13 @@ const useStyles = makeStyles((color) => ({
   header: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingBottom: space.md },
   headerTitle: { ...type.title, color: color.text },
   headerSub: { ...type.body, color: color.textDim, marginTop: space.xs },
-  close: { width: TOUCH, height: TOUCH, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: color.fill, borderWidth: RING.stroke, borderColor: color.text },
+  close: { width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: tint(color.text, 0.08), borderWidth: 0 },
   sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: space.lg, marginBottom: space.sm },
   sectionText: { ...type.label, color: color.textDim },
   sectionTrail: { ...type.label, color: color.textMute },
-  toggle: { width: 56, height: 24, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', borderWidth: RING.stroke, paddingHorizontal: RING.gap },
-  toggleOn: { backgroundColor: color.panel, borderColor: color.text },
-  toggleOff: { backgroundColor: color.panel, borderColor: color.text },
+  toggle: { width: 56, height: 26, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', borderWidth: 0, paddingHorizontal: RING.gap },
+  toggleOn: { backgroundColor: tint(color.accent, 0.22) },
+  toggleOff: { backgroundColor: tint(color.text, 0.12) },
   knobOn: { width: 30, height: 17, borderRadius: 8.5, backgroundColor: color.accent },
   knobOnAnim: { position: 'absolute', width: 30, height: 17, borderRadius: 8.5, backgroundColor: color.accent },
   onFill: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderRadius: radius.pill, overflow: 'hidden' },
@@ -190,7 +190,7 @@ const useStyles = makeStyles((color) => ({
   rowTextCompact: { flexGrow: 0, flexShrink: 1, flexBasis: 132, minWidth: 0 },
   rowLabel: { ...type.bodyStrong, color: color.text },
   rowHint: { fontSize: 11, color: color.textDim, marginTop: 1 },
-  seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: RING.stroke, borderColor: color.text, backgroundColor: color.panel, padding: RING.gap, gap: 3 },
+  seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: 0, backgroundColor: tint(color.text, 0.07), padding: 3, gap: 3 },
   segItem: { flex: 1, minHeight: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
   segItemOn: { backgroundColor: color.accent },
   segText: { ...type.bodyStrong, color: color.textDim },

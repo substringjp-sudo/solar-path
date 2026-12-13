@@ -300,7 +300,7 @@ const styles = StyleSheet.create({
   },
   dialBox: {
     paddingHorizontal: 5, paddingVertical: 5,
-    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.sm,
+    backgroundColor: DARK.overlay, borderWidth: 0, borderRadius: radius.md,
     alignItems: 'center',
   },
   dialCol: { alignItems: 'center', gap: 2, minWidth: 28 },
@@ -309,22 +309,22 @@ const styles = StyleSheet.create({
   track: { position: 'absolute', top: 0, width: 4, borderRadius: 2, backgroundColor: DARK.border },
   trackFill: { position: 'absolute', width: 4, borderRadius: 2, backgroundColor: DARK.accentLine },
   tick: { position: 'absolute', left: 5, right: 5, height: 1, backgroundColor: DARK.borderStrong },
-  knob: { position: 'absolute', width: KNOB, height: KNOB, borderRadius: KNOB / 2, backgroundColor: DARK.accent, borderColor: '#04121C', borderWidth: 2 },
+  knob: { position: 'absolute', width: KNOB, height: KNOB, borderRadius: KNOB / 2, backgroundColor: DARK.accent },
   stick: {
     width: STICK, height: STICK, borderRadius: STICK / 2,
-    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin,
+    backgroundColor: DARK.overlay, borderWidth: 0,
   },
   crossV: { position: 'absolute', left: STICK / 2 - 0.5, top: 10, bottom: 10, width: 1, backgroundColor: DARK.border },
   crossH: { position: 'absolute', top: STICK / 2 - 0.5, left: 10, right: 10, height: 1, backgroundColor: DARK.border },
   readout: {
     flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 8,
-    paddingHorizontal: 6, paddingVertical: 4,
-    backgroundColor: DARK.overlay, borderColor: DARK.text, borderWidth: RING.thin, borderRadius: radius.xs,
+    paddingHorizontal: 8, paddingVertical: 5,
+    backgroundColor: DARK.overlay, borderWidth: 0, borderRadius: radius.pill,
   },
   readoutText: { fontFamily: mono, fontSize: 11, color: DARK.text },
   // 숫자 길이가 달라도 줄 폭이 흔들리지 않게(등폭 글꼴 기준 9 글자)
   readoutAz: { minWidth: 62 },
   readoutEl: { minWidth: 62 },
   north: { position: 'absolute', top: 2, left: 0, right: 0, textAlign: 'center', fontFamily: mono, fontSize: 9, fontWeight: '700', color: DARK.textDim },
-  stickKnob: { position: 'absolute', width: STICK_KNOB, height: STICK_KNOB, borderRadius: STICK_KNOB / 2, backgroundColor: DARK.accent, borderColor: '#04121C', borderWidth: 2, opacity: 0.92 },
+  stickKnob: { position: 'absolute', width: STICK_KNOB, height: STICK_KNOB, borderRadius: STICK_KNOB / 2, backgroundColor: DARK.accent, opacity: 0.92 },
 });

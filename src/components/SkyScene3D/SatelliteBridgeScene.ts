@@ -43,6 +43,7 @@ import {
   applyMeshToTerrainSlot,
   buildCloudCanopyGeometry,
   buildOuterEarthGeometry,
+  computeClampedGroundPanKm,
   screenRayToEarthKm,
   createGlobalMaskTexture,
   createTerrainSlot,
@@ -475,13 +476,16 @@ export class SatelliteBridgeScene {
 
   public panByScreenDelta(x0: number, y0: number, x1: number, y1: number): { lat: number; lon: number } | null {
     const b = this.activeBlock();
-    if (!b) return null;
-    const p0 = this.screenToGroundKm(x0, y0);
-    const p1 = this.screenToGroundKm(x1, y1);
-    if (!p0 || !p1) return null;
-    const maxStep = Math.max(40, b.spanKm * 0.45);
-    const dx = Math.max(-maxStep, Math.min(maxStep, p0.x - p1.x));
-    const dz = Math.max(-maxStep, Math.min(maxStep, p0.z - p1.z));
+    if (!b || Math.hypot(x1 - x0, y1 - y0) < 1e-4) return null;
+    const { width, height, yawDeg, lonDelta, fovZoom } = this.camState;
+    const aspect = Math.max(0.3, width / Math.max(1, height));
+    const viewWidthKm = Math.max(8, lonDelta * 111.32 * Math.max(0.15, Math.cos(b.centerLat * D2R)));
+    const distKm = Math.max(12, Math.min(3600, viewWidthKm / (2 * Math.tan(CAMERA_FOV_DEG * 0.5 * D2R) * aspect)));
+    const targetKmPerPx = (2 * distKm * Math.tan(Math.max(10, Math.min(95, this.camera.fov)) * 0.5 * D2R)) / Math.max(1, height);
+    const { dx, dz } = computeClampedGroundPanKm(
+      this.screenToGroundKm(x0, y0), this.screenToGroundKm(x1, y1),
+      x1 - x0, y1 - y0, targetKmPerPx, yawDeg * D2R, fovZoom ?? 1, Math.max(40, b.spanKm * 0.45),
+    );
     const cur = latLonToBlockKm(b, this.camState.lat, this.camState.lon);
     return blockKmToLatLon(b, cur.xKm + dx, cur.zKm + dz);
   }

@@ -621,13 +621,24 @@ export function useSky3D5(c: C5) {
     return Math.min(P_MAX, Math.max(P_HANDOFF, progressForLonDelta(d, homeRef.current.latitude, vs.w / vs.h)));
   }, []);
   /** 구 안의 손짓(끌기·벌리기·관성) 중 프레임마다 — 형태·겹 불투명도·밑의 지도가 같이 갑니다(§153). */
+  const lastGlobeStoreSyncMsRef = useRef(0);
   const onGlobeViewChanging = useCallback((v: { latitude: number; longitude: number; radius: number }) => {
     cancelSettle();
-    lastViewMoveMsRef.current = Date.now();
+    const now = Date.now();
+    lastViewMoveMsRef.current = now;
     mapCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
     const p = progressForGlobe(v);
-    applyZoomProgress(p, { keepCenter: true });
-    if (p >= P_GLOBE_FADE_START) syncStageToStore(p, true, homeRef.current.latitude, viewSizeRef.current.w / Math.max(1, viewSizeRef.current.h), mapCenterRef.current);
+    const inDeepSpace = zoomProgressRef.current >= P_GLOBE_FADE_END + 0.02 && p >= P_GLOBE_FADE_END + 0.02;
+    if (inDeepSpace && Math.abs(p - zoomProgressRef.current) < 0.025) {
+      // 우주 모드에서 단순 회전 중에는 SkyScene3D 상태 리렌더를 건너뛰고 진행도 ref만 동기화
+      zoomProgressRef.current = p;
+    } else {
+      applyZoomProgress(p, { keepCenter: true });
+    }
+    if (p >= P_GLOBE_FADE_START && now - lastGlobeStoreSyncMsRef.current >= 150) {
+      lastGlobeStoreSyncMsRef.current = now;
+      syncStageToStore(p, true, homeRef.current.latitude, viewSizeRef.current.w / Math.max(1, viewSizeRef.current.h), mapCenterRef.current);
+    }
   }, [applyZoomProgress, cancelSettle, progressForGlobe]);
   const onGlobeViewChange = useCallback((v: { latitude: number; longitude: number; radius: number; zoomedIn?: boolean }) => {
     // 구를 돌리거나(한가운데) 구 안에서 확대·축소했을 때(반지름) — 손을 뗀 자리를 받아 겹침 구간이면 끝으로 보냅니다.
@@ -636,7 +647,12 @@ export function useSky3D5(c: C5) {
       lastViewMoveMsRef.current = Date.now();
     }
     mapCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
-    zoomProgressRef.current = progressForGlobe(v);
+    const p = progressForGlobe(v);
+    zoomProgressRef.current = p;
+    if (p >= P_GLOBE_FADE_START) {
+      lastGlobeStoreSyncMsRef.current = Date.now();
+      syncStageToStore(p, true, homeRef.current.latitude, viewSizeRef.current.w / Math.max(1, viewSizeRef.current.h), mapCenterRef.current);
+    }
     settleZoom(0);
   }, [settleZoom, progressForGlobe]);
 

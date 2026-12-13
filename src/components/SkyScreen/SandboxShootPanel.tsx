@@ -12,7 +12,7 @@ import { AstroSettingsPanel } from '../AstroCamera/AstroSettingsPanel';
 import { AstroForecastBanner } from '../AstroCamera/AstroForecastBanner';
 import { TimelapsePanel } from '../AstroCamera/TimelapsePanel';
 import { MiniFilterRingIcon } from '../AstroCamera/CameraLensZoomSection';
-import { space, type } from '../../theme/tokens';
+import { space, tint, type } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
@@ -675,24 +675,25 @@ const useStyles = makeStyles((DARK) => ({
   root: { maxHeight: '100%', flexShrink: 1 },
   tabBar: {
     flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: DARK.border,
-    paddingHorizontal: 8,
-    paddingTop: 4,
+    marginHorizontal: 10,
+    marginTop: 6,
+    padding: 3,
+    borderRadius: 12,
+    backgroundColor: tint(DARK.text, 0.06),
     gap: 4,
   },
   tabItem: {
     flex: 1,
-    height: 40,
+    height: 36,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    borderRadius: 10,
+    borderRadius: 9,
     position: 'relative',
   },
   tabItemActive: {
-    backgroundColor: DARK.accentSoft,
+    backgroundColor: tint(DARK.accent, 0.22),
   },
   tabText: {
     color: DARK.text,
@@ -702,16 +703,11 @@ const useStyles = makeStyles((DARK) => ({
   },
   tabTextActive: {
     opacity: 1,
+    fontWeight: '800',
     color: DARK.text,
   },
   tabIndicator: {
-    position: 'absolute',
-    bottom: 0,
-    left: 16,
-    right: 16,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: DARK.accent,
+    display: 'none',
   },
   bodyScroll: { flexGrow: 0, flexShrink: 1 },
   bodyContent: { padding: 12, gap: 10 },
@@ -722,18 +718,16 @@ const useStyles = makeStyles((DARK) => ({
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   gearCard: {
     marginTop: 4,
-    padding: 10,
-    borderRadius: 12,
-    borderWidth: RING.thin,
-    borderColor: DARK.text,
-    backgroundColor: DARK.panelRaised,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 0,
+    backgroundColor: tint(DARK.text, 0.06),
     gap: 8,
   },
   tuneBox: {
-    padding: 8,
-    borderRadius: 10,
-    borderWidth: RING.thin,
-    borderColor: DARK.text,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 0,
     backgroundColor: DARK.accentSoft,
     gap: 6,
   },

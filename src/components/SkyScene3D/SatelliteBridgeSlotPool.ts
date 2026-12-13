@@ -169,6 +169,36 @@ export function screenRayToEarthKm(camera: THREE.Camera, ndcX: number, ndcY: num
   return t > 0 ? rc.ray.origin.clone().addScaledVector(d, t) : null;
 }
 
+/** 3D 지면 레이캐스트 팬 델타를 카메라 중심 거리 축척 기준으로 축별 상한 제한해 낮은 각도 원근 폭주를 막습니다. */
+export function computeClampedGroundPanKm(
+  p0: THREE.Vector3 | null,
+  p1: THREE.Vector3 | null,
+  dxPx: number,
+  dyPx: number,
+  targetKmPerPx: number,
+  yawRad: number,
+  fovZoom: number,
+  maxStep: number,
+): { dx: number; dz: number } {
+  const dPx = Math.hypot(dxPx, dyPx);
+  const sinY = Math.sin(yawRad), cosY = Math.cos(yawRad);
+  const rightX = cosY, rightZ = sinY, fwdX = sinY, fwdZ = -cosY;
+  const sRight = -dxPx * targetKmPerPx, sFwd = dyPx * targetKmPerPx;
+  let cRight = sRight, cFwd = sFwd;
+  if (p0 && p1) {
+    const rx = p0.x - p1.x, rz = p0.z - p1.z;
+    const baseFloor = (dPx * targetKmPerPx * 0.25) / Math.sqrt(Math.max(0.5, Math.min(4.0, fovZoom)));
+    const limRight = Math.max(Math.abs(sRight) * 1.25, baseFloor);
+    const limFwd = Math.max(Math.abs(sFwd) * 1.35, baseFloor);
+    cRight = Math.max(-limRight, Math.min(limRight, rx * rightX + rz * rightZ));
+    cFwd = Math.max(-limFwd, Math.min(limFwd, rx * fwdX + rz * fwdZ));
+  }
+  return {
+    dx: Math.max(-maxStep, Math.min(maxStep, cRight * rightX + cFwd * fwdX)),
+    dz: Math.max(-maxStep, Math.min(maxStep, cRight * rightZ + cFwd * fwdZ)),
+  };
+}
+
 const CLOUD_GRID_N = 48;
 
 /** 구름 캐노피 평면 격자(spanKm 정사각, 높이는 정점 셰이더가 구면 곡률에 맞춰 올림). */

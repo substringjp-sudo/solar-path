@@ -442,7 +442,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* System Settings Button */}
                   <PressScale 
                     onPress={openSystemSettings}
-                    style={[styles.settingsBtn, { backgroundColor: tint(color.text, 0.08), borderWidth: 1, borderColor: tint(color.text, 0.14) }]}
+                    style={[styles.settingsBtn, { backgroundColor: tint(color.text, 0.08) }]}
                   >
                     <Shield size={14} color={color.text} />
                     <Text style={[styles.settingsBtnText, { color: color.text }]}>{t('manageSystemSettings', language)}</Text>

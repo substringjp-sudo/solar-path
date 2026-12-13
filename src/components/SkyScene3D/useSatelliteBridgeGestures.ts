@@ -167,7 +167,9 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
           const prev = lastSingleRef.current;
           const dx = t.pageX - prev.x;
           const dy = t.pageY - prev.y;
-          lastSingleRef.current = { x: t.pageX, y: t.pageY, lx: t.locationX, ly: t.locationY };
+          const nextLx = prev.lx + dx;
+          const nextLy = prev.ly + dy;
+          lastSingleRef.current = { x: t.pageX, y: t.pageY, lx: nextLx, ly: nextLy };
 
           if (startLocRef.current && Math.hypot(t.pageX - startLocRef.current.x, t.pageY - startLocRef.current.y) > 10) {
             clearLongPress();
@@ -180,11 +182,11 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
             const nextTilt = Math.max(0, Math.min(MAX_TILT_DEG, v.tiltDeg - dy * 0.25));
             c.applyPose({ ...v, yawDeg: nextYaw, tiltDeg: nextTilt }, false);
           } else {
-            // 3D 지면 레이캐스트로 회전·기울기·원근과 무관하게 손가락 아래 지형을 1:1 고정 이동
-            const hit = c.panByScreenDelta(prev.lx, prev.ly, t.locationX, t.locationY);
+            // 3D 지면 레이캐스트(낮은 각도 원근 폭주 상한 포함)로 손가락 이동량에 맞춰 이동
+            const hit = c.panByScreenDelta(prev.lx, prev.ly, nextLx, nextLy);
             if (hit) {
               c.applyPose({ ...v, lat: hit.lat, lon: hit.lon }, true);
-            } // 광선이 지평선 너머로 빗나가면 움직이지 않는다(예전 근사 이동은 화면 가장자리에서 위치를 튀게 함)
+            }
           }
         }
       },

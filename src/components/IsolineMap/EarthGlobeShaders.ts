@@ -17,7 +17,7 @@ const float TW_R = 6371.0;
 const vec3 TW_TAU_R = vec3(0.045, 0.097, 0.235);
 const vec3 TW_TAU_A = vec3(0.046, 0.060, 0.080);
 const vec3 TW_TAU_O = vec3(0.019, 0.034, 0.005);
-vec3 sunTransmit(float hKm, float elevDeg) {
+vec3 sunTransmitLod(float hKm, float elevDeg, float lod) {
   float a = radians(elevDeg);
   float sa = sin(a), ca = cos(a);
   float r0 = TW_R + hKm;
@@ -30,12 +30,11 @@ vec3 sunTransmit(float hKm, float elevDeg) {
   float b = r0 * sa;
   float sExit = -b + sqrt(max(b * b - (r0 * r0 - rTop * rTop), 0.0));
   float s = 0.0, cR = 0.0, cA = 0.0, cO = 0.0;
+  bool fast = lod > 0.5;
   for (int i = 0; i < 48; i++) {
-    if (s >= sExit) break;
+    if (s >= sExit || (fast && i >= 12)) break;
     float alt0 = length(vec2(s * ca, r0 + s * sa)) - TW_R;
-    // 에어로졸 저층(H=1.5 km)을 과소/과대적분하지 않도록 고도 기반 스텝 상한을 둔다.
-    float ds = clamp(0.12 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 0.5, 45.0);
-    ds = min(ds, max(0.8, (max(alt0, 0.0) + 0.6) / max(abs(sa), 0.04)));
+    float ds = fast ? clamp(0.36 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 2.5, 95.0) : min(clamp(0.12 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 0.5, 45.0), max(0.8, (max(alt0, 0.0) + 0.6) / max(abs(sa), 0.04)));
     ds = min(ds, sExit - s);
     float sm = s + 0.5 * ds;
     float altM = max(length(vec2(sm * ca, r0 + sm * sa)) - TW_R, 0.0);
@@ -53,11 +52,13 @@ vec3 sunTransmit(float hKm, float elevDeg) {
   float w = smoothstep(20.0, 26.0, elevDeg);
   return mix(rayT, exp(-tauZen / sa), w);
 }
+vec3 sunTransmit(float hKm, float elevDeg) { return sunTransmitLod(hKm, elevDeg, 0.0); }
 // 같은 높이에서 해가 천정에 있을 때 대비 투과율(높은 해 = 흰색 1).
-vec3 sunTintAt(float hKm, float elevDeg) {
+vec3 sunTintAtLod(float hKm, float elevDeg, float lod) {
   vec3 tauZen = TW_TAU_R * exp(-hKm / 8.0) + TW_TAU_A * exp(-hKm / 1.5) + TW_TAU_O;
-  return sunTransmit(hKm, elevDeg) / exp(-tauZen);
+  return sunTransmitLod(hKm, elevDeg, lod) / exp(-tauZen);
 }
+vec3 sunTintAt(float hKm, float elevDeg) { return sunTintAtLod(hKm, elevDeg, 0.0); }
 `;
 
 export const EARTH_VERT = /* glsl */ `
@@ -345,7 +346,7 @@ vec4 cloudWindAt(vec3 pE, float mCont) {
 
   // 행성·종관 규모(~1,100 km, 10° 간격) 운량 구배에서만 완만한 지균풍 회전(거대 온대 저기압 콤마 팔 휘어짐)을 더해,
   // 200~300 km 국소 구름 조각마다 잔소용돌이가 생기지 않고 대양 단위의 거시 흐름을 유지하도록 함
-  if (uCloudClimValid > 0.5) {
+  if (uCloudClimValid > 0.5 && uLod < 0.5) {
     float mI = floor(mCont);
     float dU = 10.0 / 360.0;
     float dV = 10.0 / 180.0;
@@ -373,6 +374,7 @@ vec3 cloudStreamAdvect(vec3 pE, float mCont, float timeHoursShift, out vec3 outW
   vec4 w0 = cloudWindAt(pE, mCont);
   // 시간 스크롤(timeHoursShift)을 따라 대기 대순환 유선으로 이류 (실시간 스냅샷 활성 시 기준 시각 오프셋 0)
   float advStep = mix(0.052, 0.0, uGlobalCloudValid * uGlobalCloudWeight) + 0.0030 * timeHoursShift;
+  if (uLod > 0.5) { outWindV = w0.xyz; outWindStr = w0.w; outCurv = 0.0; return normalize(pE - w0.xyz * (advStep * w0.w)); }
   vec3 pMid = normalize(pE - w0.xyz * (advStep * 0.55 * w0.w));
   vec4 w1 = cloudWindAt(pMid, mCont);
   vec3 pEnd = normalize(pE - w1.xyz * (advStep * w1.w));
@@ -397,6 +399,7 @@ float cloudFieldN(vec3 p, vec3 w, float windStr, float curv, float nOct, out flo
   // 기본 주파수를 20.0 → 9.5로 넓혀 대양을 가로지르는 거시 구름 띠부터 시작
   vec3 q = p * 9.5;
   float str = clamp(windStr, 0.38, 1.90);
+  bool fastLic = uLod > 0.5;
   for (int i = 0; i < 11; i++) {
     if (float(i) >= nOct) break;
     float fi = float(i);
@@ -404,17 +407,14 @@ float cloudFieldN(vec3 p, vec3 w, float windStr, float curv, float nOct, out flo
     // 거시 규모(i=0..4)일수록 대기 유선 방향으로 더 길게 적분해 행성 단위 구름 흐름을 형성
     float macroBoost = mix(1.45, 0.82, fi / 10.0);
     float span = (0.92 + 0.88 * str) * macroBoost;
-    // 유선 곡률(curv)을 반영한 곡선 선적분 오프셋 (상류·하류 5점)
+    // 유선 곡률(curv)을 반영한 곡선 선적분 오프셋 (정지 5점 / 회전 3점)
     vec3 dW1 = w * (span * 0.55) + c * (curv * span * 0.16);
-    vec3 dW2 = w * (span * 1.22) + c * (curv * span * 0.42);
     float n0 = noise3(q);
     float n1 = noise3(q + dW1);
     float n2 = noise3(q - dW1);
-    float n3 = noise3(q + dW2);
-    float n4 = noise3(q - dW2);
-    float nv = n0 * 0.28 + (n1 + n2) * 0.24 + (n3 + n4) * 0.12;
+    float nv = n0 * 0.40 + (n1 + n2) * 0.30, streamGrad = abs(n1 - n2) * 1.25;
+    if (!fastLic) { vec3 dW2 = w * (span * 1.22) + c * (curv * span * 0.42); float n3 = noise3(q + dW2), n4 = noise3(q - dW2); nv = n0 * 0.28 + (n1 + n2) * 0.24 + (n3 + n4) * 0.12; streamGrad = abs(n1 - n2) + 0.6 * abs(n3 - n4); }
     // 유선 상·하류 전단 차이와 직각 능선으로부터 바람에 찢긴 섬유질 결(streak) 추출 (좌표 왜곡 없이 순수 값으로만 추출)
-    float streamGrad = abs(n1 - n2) + 0.6 * abs(n3 - n4);
     float filament = clamp((nv - 0.36) * 1.35 + (0.32 - streamGrad) * 0.85, 0.0, 1.0);
     if (i >= 1 && i <= 7) {
       float tw = a * fade;
@@ -448,6 +448,8 @@ float sampleCloudClimMonth(vec3 p, float mI, float wPrev, float wNext) {
 
 // 지구 전체 단위의 대기 대순환 유선(~1,800 km 라그랑주 궤적)을 따라 운량을 4점 적분해 거시 기단·전선 구름띠로 연결
 float cloudFAt(vec3 q, float mCont, float mI, float wPrev, float wNext) {
+  float effLess = uCloudLess * (1.0 - 0.72 * uGlobalCloudValid * uGlobalCloudWeight), locCw = 0.0, locC = sampleLocalCloudAt(q, locCw);
+  if (uLod > 0.5) return mix(cloudLess(sampleCloudClimMonth(q, mI, wPrev, wNext), effLess), locC, locCw);
   vec4 w0 = cloudWindAt(q, mCont);
   vec3 q1 = normalize(q - w0.xyz * (0.065 * w0.w));
   vec4 w1 = cloudWindAt(q1, mCont);
@@ -463,7 +465,7 @@ float cloudFAt(vec3 q, float mCont, float mI, float wPrev, float wNext) {
   float fStreamAvg = f0 * 0.36 + f1 * 0.28 + f2 * 0.22 + f3 * 0.14;
   float fStreamPlume = max(fStreamAvg, max(f1, f2) * 0.78);
   float fq = mix(fStreamAvg, fStreamPlume, clamp((w0.w - 0.55) * 0.45, 0.0, 0.55));
-  float effLess = uCloudLess * (1.0 - 0.72 * uGlobalCloudValid * uGlobalCloudWeight); float locCw = 0.0, locC = sampleLocalCloudAt(q, locCw); return mix(cloudLess(fq, effLess), locC, locCw);
+  return mix(cloudLess(fq, effLess), locC, locCw);
 }
 
 // 한 점의 구름 (불투명도, 두께 0~1, 꼭대기 높이 0~1).
@@ -627,10 +629,11 @@ void main() {
   float landSdf = uLandValid > 0.5 ? texture2D(uLandTex, vec2(eqU, eqV)).r : (hRaw >= 0.0 ? 0.6 : 0.4);
   float pxKm0 = 6371.0 / max(uRadiusPx, 1.0);
   float closeZoom = 1.0 - smoothstep(0.4, 16.0, pxKm0);
-  float detailN = fbm3(nEarth * 16.0);
-  float fineN = fbm3(nEarth * 46.0);
-  float mesoN = closeZoom > 0.001 ? fbm3(nEarth * 360.0) : 0.5;
-  float microN = closeZoom > 0.001 ? fbm3(nEarth * 1500.0) : 0.5;
+  bool fastLod = uLod > 0.5;
+  float detailN = (fastLod && uAlbedoValid > 0.5) ? 0.5 : fbm3(nEarth * 16.0);
+  float fineN = fastLod ? 0.5 : fbm3(nEarth * 46.0);
+  float mesoN = (!fastLod && closeZoom > 0.001) ? fbm3(nEarth * 360.0) : 0.5;
+  float microN = (!fastLod && closeZoom > 0.001) ? fbm3(nEarth * 1500.0) : 0.5;
   float sdfHalfW = clamp(pxKm0 / 9.8 * 0.007, 0.0012, 0.008);
   float coastMicro = ((mesoN - 0.5) * 0.0024 + (microN - 0.5) * 0.0012) * closeZoom;
   float locDemW = 0.0, locDemH = sampleLocalDemAt(lonRad, latRad, locDemW); float landMask = mix(smoothstep(0.5 - sdfHalfW, 0.5 + sdfHalfW, landSdf + coastMicro), smoothstep(-2.0, 2.5, locDemH), locDemW);
@@ -647,7 +650,7 @@ void main() {
   float civilTw = smoothstep(-5.5, -0.5, sunAltDeg);
   float twilightBell = exp(-pow((sunAltDeg + 1.5) / 2.8, 2.0));
   float nightDeep = smoothstep(0.0, -10.0, sunAltDeg);
-  vec3 sunTint = sunTintAt(0.0, sunAltDeg);
+  vec3 sunTint = sunTintAtLod(0.0, sunAltDeg, uLod);
   // 박명 하늘의 푸른 산란광(해가 진 뒤에도 땅 · 바다 · 구름 아랫면을 비춤) — 오존이 붉은 쪽을 먹어 청보라. 해 고도 −0.8° 에서 ~0.05, 약 3.7° 내려갈 때마다 10 배 줄어듦.
   vec3 ambTw = vec3(0.30, 0.42, 0.80) * 0.05 * exp(min(sunAltDeg + 0.8, 0.0) / 1.6);
 
@@ -681,7 +684,7 @@ void main() {
       windEN = (wt.gb - 0.5) * 50.0;
     }
     // 돌풍 · 잔잔한 띠(수십 km): 같은 바다 안에서도 바람이 오르내려 윤슬 속에 매끈한 띠와 거친 얼룩이 생김 — 확대했을 때의 지역 질감.
-    float gust = fbm3(nEarth * 260.0 + vec3(5.3, 1.1, 7.7));
+    float gust = fastLod ? 0.5 : fbm3(nEarth * 260.0 + vec3(5.3, 1.1, 7.7));
     windU = max(0.5, windU * (0.55 + 0.9 * gust));
     vec3 windCam = uEarthToCam * normalize(eastE * windEN.x + northE * windEN.y + vec3(1e-6));
     // 카메라 쪽 수면 접선 틀: 바람 방향(upwind) · 그 직각(crosswind).
@@ -905,75 +908,52 @@ void main() {
     float windStr = 1.0;
     float windCurv = 0.0;
     vec3 pW = cloudStreamAdvect(nCloudE, mCont, tri, windV, windStr, windCurv);
-    float tearFallback = 0.5;
-    float cRaw = cloudFieldN(pW, windV, windStr, windCurv, 6.0, tearFallback);
-
-    // 위도별 대기 순환 가중치 (실측 운량 텍스처 로드 전 폴백 경로)
-    float itczLat = uSunDeclDeg * 0.25;
-    float itcz = exp(-pow((latDeg - itczLat) / 8.5, 2.0)) * 0.16;
-    float subtropDry = exp(-pow((absLatC - 26.5) / 8.0, 2.0)) * 0.14;
-    float midStorm = exp(-pow((absLatC - 50.0) / 12.5, 2.0)) * 0.13;
-    float cCover = clamp(cRaw + (tearFallback - 0.5) * 0.22 + itcz + midStorm - subtropDry, 0.0, 1.0);
-    float cloudAlpha = smoothstep(0.46, 0.78, cCover) * 0.88;
-    float cloudThick = 1.0;   // 두께(0 얇음 ~ 1 짙음) — 아래 구름 색 밝기
-    float cloudBump = 1.0;    // 구름 꼭대기 비탈의 해 받이(평평 = 1)
-    float cloudShadow = uShadowOn > 0.5 ? cloudAlpha * 0.55 : 0.0;
+    float cloudAlpha = 0.0, cloudThick = 1.0, cloudBump = 1.0, cloudShadow = 0.0;
     if (uCloudClimValid > 0.5 || (uGlobalCloudValid > 0.5 && uGlobalCloudWeight > 0.001)) {
-      float mI = mI0, mF = mCont - mI;
-      float wPrev = 1.0 - smoothstep(0.0, 0.07, mF), wNext = smoothstep(0.93, 1.0, mF);
-      // 1,800 km 전지구 대기 대순환 유선을 따라 운량을 4점 적분하여 하루짜리 구름 조각들을 거시 기단·전선 구름대로 연결
+      float mI = mI0, mF = mCont - mI, wPrev = 1.0 - smoothstep(0.0, 0.07, mF), wNext = smoothstep(0.93, 1.0, mF);
       float f = cloudFAt(pW, mCont, mI, wPrev, wNext);
-      // 화소 크기(km) → 쓸 단계 수: 전지구 보기에서도 바람에 찢긴 줄무늬와 전선 결이 살아 있도록 최소 7.0 단계 보장
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
-      float nOct = clamp(log2(40030.0 / 9.5 / (2.2 * pxKm)) / log2(2.03) + 1.8, 7.0, 11.0);
-      float nOctFull = nOct;
-      if (uLod > 0.5) nOct = min(nOct, max(5.0, nOctFull - 2.0));
+      float nOctFull = clamp(log2(40030.0 / 9.5 / (2.2 * pxKm)) / log2(2.03) + 1.8, 7.0, 11.0);
+      float nOct = fastLod ? min(nOctFull, 3.5) : nOctFull;
       float wC = 0.08 * clamp((7.0 - nOctFull) / 4.0, 0.0, 1.0);
       vec3 at = cloudAT(pW, windV, windStr, windCurv, nOct, f, wC);
       cloudAlpha = clamp(smoothstep(0.08, 0.88, at.x) * (0.72 + 0.28 * smoothstep(0.15, 0.70, at.y)), 0.0, 0.96);
       cloudThick = at.y;
-      cloudShadow = 0.0;
-
-      // ── 구름 음영 · 땅 그림자 ──
       vec3 sunE = normalize(uSunEarth);
       float sinA = dot(sunE, nCloudE);
-      vec3 sT = sunE - nCloudE * sinA;
-      float sTl = length(sT);
-      if (sinA > -0.05 && sTl > 1e-4 && day > 0.01) {
-        sT /= sTl;
-        float cosA = sqrt(max(0.0, 1.0 - sinA * sinA));
-        float nOctS = min(nOct, uLod > 0.5 ? 3.5 : 7.0);
-        // (1) 구름 자체 음영: 대기 유선 결을 따라 뻗은 구름 꼭대기 능선의 입체 요철
-        if (cloudAlpha > 0.02 && uLod < 0.5) {
-          float dKm = max(2.0 * pxKm, 4.0);
-          float hHere = nOctS < nOct ? cloudAT(pW, windV, windStr, windCurv, nOctS, f, wC).z : at.z;
-          vec3 cNext = normalize(nCloudE + sT * (dKm / 6371.0));
-          vec3 wV2 = windV;
-          float wS2 = windStr;
-          float wC2 = windCurv;
-          vec3 pW2 = cloudStreamAdvect(cNext, mCont, tri, wV2, wS2, wC2);
-          float f2 = cloudFAt(pW2, mCont, mI, wPrev, wNext);
-          vec3 at2 = cloudAT(pW2, wV2, wS2, wC2, nOctS, f2, wC);
-          float bumpH = min(uVertExag * CLOUD_H_KM, 4.5 + 0.28 * dKm);
-          float slope = (at2.z - hHere) * bumpH / dKm;
-          float sinAe = max(sinA, 0.06);
-          cloudBump = clamp((sinAe - slope * cosA) / (sqrt(1.0 + slope * slope) * sinAe), 0.42, 1.32);
-        }
-        // (2) 땅·바다 그림자
-        if (uShadowOn > 0.5) {
-          float effCloudHKm = CLOUD_H_KM * (1.0 + 0.15 * min(uVertExag, 6.0));
-          float offKm = min(effCloudHKm * cosA / max(sinA, 0.14), 45.0);
-          vec3 cSh = normalize(nEarth + sT * (offKm / 6371.0));
-          vec3 wVs = windV;
-          float wSs = windStr;
-          float wCs = windCurv;
-          vec3 pGs = cloudStreamAdvect(cSh, mCont, tri, wVs, wSs, wCs);
-          float fS2 = cloudFAt(pGs, mCont, mI, wPrev, wNext);
-          vec3 atS2 = cloudAT(pGs, wVs, wSs, wCs, nOctS, fS2, wC);
-          float shDen = atS2.x * (0.45 + 0.55 * atS2.y);
-          cloudShadow = clamp(shDen * 1.15, 0.0, 0.72);
+      if (fastLod) {
+        if (uShadowOn > 0.5 && day > 0.01) cloudShadow = clamp(cloudAlpha * 0.45 * smoothstep(0.05, 0.35, sinA), 0.0, 0.45);
+      } else {
+        vec3 sT = sunE - nCloudE * sinA;
+        float sTl = length(sT);
+        if (sinA > -0.05 && sTl > 1e-4 && day > 0.01) {
+          sT /= sTl;
+          float cosA = sqrt(max(0.0, 1.0 - sinA * sinA)), nOctS = min(nOct, 7.0);
+          if (cloudAlpha > 0.02) {
+            float dKm = max(2.0 * pxKm, 4.0);
+            float hHere = nOctS < nOct ? cloudAT(pW, windV, windStr, windCurv, nOctS, f, wC).z : at.z;
+            vec3 wV2 = windV; float wS2 = windStr, wC2 = windCurv;
+            vec3 pW2 = cloudStreamAdvect(normalize(nCloudE + sT * (dKm / 6371.0)), mCont, tri, wV2, wS2, wC2);
+            vec3 at2 = cloudAT(pW2, wV2, wS2, wC2, nOctS, cloudFAt(pW2, mCont, mI, wPrev, wNext), wC);
+            float slope = (at2.z - hHere) * min(uVertExag * CLOUD_H_KM, 4.5 + 0.28 * dKm) / dKm;
+            float sinAe = max(sinA, 0.06);
+            cloudBump = clamp((sinAe - slope * cosA) / (sqrt(1.0 + slope * slope) * sinAe), 0.42, 1.32);
+          }
+          if (uShadowOn > 0.5) {
+            float offKm = min(CLOUD_H_KM * (1.0 + 0.15 * min(uVertExag, 6.0)) * cosA / max(sinA, 0.14), 45.0);
+            vec3 wVs = windV; float wSs = windStr, wCs = windCurv;
+            vec3 pGs = cloudStreamAdvect(normalize(nEarth + sT * (offKm / 6371.0)), mCont, tri, wVs, wSs, wCs);
+            vec3 atS2 = cloudAT(pGs, wVs, wSs, wCs, nOctS, cloudFAt(pGs, mCont, mI, wPrev, wNext), wC);
+            cloudShadow = clamp(atS2.x * (0.45 + 0.55 * atS2.y) * 1.15, 0.0, 0.72);
+          }
         }
       }
+    } else {
+      float tearFallback = 0.5, cRaw = cloudFieldN(pW, windV, windStr, windCurv, fastLod ? 3.5 : 6.0, tearFallback);
+      float itcz = exp(-pow((latDeg - uSunDeclDeg * 0.25) / 8.5, 2.0)) * 0.16;
+      float subtropDry = exp(-pow((absLatC - 26.5) / 8.0, 2.0)) * 0.14, midStorm = exp(-pow((absLatC - 50.0) / 12.5, 2.0)) * 0.13;
+      cloudAlpha = smoothstep(0.46, 0.78, clamp(cRaw + (tearFallback - 0.5) * 0.22 + itcz + midStorm - subtropDry, 0.0, 1.0)) * 0.88;
+      cloudShadow = uShadowOn > 0.5 ? cloudAlpha * 0.55 : 0.0;
     }
 
     // 땅 · 바다 그림자: 직사광 몫(맑을 때 ~65 %)을 가린 구름만큼 뺌 — 하늘빛 몫은 남음.
@@ -989,7 +969,7 @@ void main() {
       // 구름이 받는 햇빛: 꼭대기(CLOUD_H_KM 실제 높이)에서 해 쪽 광선을 구면 기하로 적분한 투과율(sunTransmit) — 해가 지평선 아래로 처져도
       //   기하가 정함(옛 판은 지평선 처짐 2.5° 를 손으로 더했음). 지표가 어두워진 뒤에도 구름 꼭대기는 붉게 빛나다 꺼짐.
       //   색만 맞추고(높은 해 = 흰색) 밝기는 직접 투과율 · 해 받는 각(구름 옆면은 비스듬히도 받음).
-      vec3 Tc = sunTintAt(CLOUD_H_KM, sunAltDeg);
+      vec3 Tc = sunTintAtLod(CLOUD_H_KM, sunAltDeg, uLod);
       float cloudNdl = 0.6 + 0.4 * max(0.0, sin(radians(max(sunAltDeg + 2.9, 0.0))));
       vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * Tc * cloudNdl * (0.80 + 0.20 * cloudThick) * cloudBump;
       // 해가 완전히 진 뒤: 박명 하늘빛(푸른) + 아주 어두운 밤 색. 구름 아랫면 · 그늘진 쪽은 직사광 대신 이 빛.
@@ -1037,7 +1017,7 @@ void main() {
       pathR *= 1.15;
       float sunUp = smoothstep(-0.08, 0.06, muS);
       // 대기 빛의 색: 산란이 많이 일어나는 높이(~4 km)에 닿는 해빛의 색도만 — 밝기는 슬랩 식이 이미 해 쪽 경로 감쇠를 가짐(이중 감쇠 방지).
-      vec3 Ta = sunTintAt(4.0, sunAltDeg);
+      vec3 Ta = sunTintAtLod(4.0, sunAltDeg, uLod);
       vec3 chroma = Ta / max(dot(Ta, vec3(0.3, 0.5, 0.2)), 1e-4);
       chroma = mix(chroma, vec3(1.0), smoothstep(12.0, 30.0, sunAltDeg));   // 높은 해: 흰색
       colLin += pathR * mix(vec3(1.0), clamp(chroma, vec3(0.0), vec3(4.0)), 0.85) * sunUp;

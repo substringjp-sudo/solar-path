@@ -6,7 +6,6 @@
  * - 이어서 5개 주제(`LEARN_TOPICS`) 상세 카드, 원리 학습 5종 탭, ? 용어 칩 4종, 오늘의 하늘 공부로 이어집니다.
  */
 import React, { useEffect, useState } from 'react';
-import { RING } from '../../theme/glassTokens';
 import { Text, View } from 'react-native';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { radius, space, type } from '../../theme/tokens';
@@ -197,12 +196,11 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignSelf: 'flex-start',
     borderRadius: radius.pill,
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    overflow: 'hidden',
+    padding: 3,
+    gap: 2,
     backgroundColor: color.fill,
   },
-  segBtn: { paddingHorizontal: 14, paddingVertical: 6, minHeight: 32, justifyContent: 'center' },
+  segBtn: { paddingHorizontal: 14, paddingVertical: 6, minHeight: 32, borderRadius: radius.pill, justifyContent: 'center' },
   segText: { fontSize: 12, fontWeight: '700', color: color.textDim },
   wfCard: { backgroundColor: color.fill, borderRadius: radius.md, padding: space.md, gap: space.xs },
   head: { marginTop: space.xs },
@@ -220,9 +218,7 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'center',
     alignSelf: 'flex-start',
     paddingHorizontal: space.md,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    borderRadius: radius.pill,
     backgroundColor: color.accentSoft,
   },
   dataBtnText: { ...type.bodyStrong },

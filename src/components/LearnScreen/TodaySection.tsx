@@ -7,8 +7,7 @@
  *   최고 순간 배너 · 탭 연동 이벤트 목록.
  */
 import React, { useState } from 'react';
-import { RING } from '../../theme/glassTokens';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { ChevronRight, Cloud, Compass, Moon, Sparkles, Sun, Wind } from '../ui/icons';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
@@ -127,7 +126,7 @@ export const TodaySection: React.FC<Props> = ({
         <PressScale
           style={[
             styles.evBtn,
-            active && { borderColor: dataColor.sunrise, borderStyle: 'dashed', backgroundColor: color.glowSoft },
+            active && { backgroundColor: color.glowSoft },
           ]}
           onPress={() => setSelectedEvIdx(no)}
           accessibilityRole="button"
@@ -154,7 +153,7 @@ export const TodaySection: React.FC<Props> = ({
 
         <View style={styles.evSideActions}>
           <PressScale
-            style={[styles.go3dBtn, { borderColor: dataColor.sunrise }]}
+            style={styles.go3dBtn}
             onPress={() => onOpenSky(ev.timeMs)}
             accessibilityRole="button"
             accessibilityLabel={`${evTimeStr} ${ev.title} — ${L3(language, '이 시각 하늘 보기', 'View sky at this time', 'この時刻の空を見る')}`}
@@ -260,7 +259,7 @@ export const TodaySection: React.FC<Props> = ({
                     {L3(language, '선택 시각의 3D 하늘에서 확인', 'Verify in 3D Sky at this time', '選択時刻の3D空で確認')}
                   </Text>
                   <PressScale
-                    style={[styles.goBtn, { borderColor: color.accent }]}
+                    style={styles.goBtn}
                     onPress={() => onOpenSky(briefing.timeMs)}
                     accessibilityRole="button"
                   >
@@ -355,7 +354,7 @@ export const TodaySection: React.FC<Props> = ({
 
       {/* ── ② 앞으로 24시간 (주황 점선 프레임) ── */}
       {(upcomingEvents.length > 0 || timeline24h) && (
-        <View style={[styles.zoneSoon, { borderColor: dataColor.sunrise }]}>
+        <View style={styles.zoneSoon}>
           <ZoneHead zone="hours" language={language} />
 
           {timeline24h?.bestSummary && (
@@ -372,7 +371,7 @@ export const TodaySection: React.FC<Props> = ({
           )}
 
           {timeline24h?.bestSummary && (
-            <View style={[styles.bestBanner, { borderColor: dataColor.sunrise, backgroundColor: color.glowSoft }]}>
+            <View style={[styles.bestBanner, { backgroundColor: color.glowSoft }]}>
               <Text style={[styles.bestBannerText, { color: color.text }]}>
                 <Text style={{ fontWeight: '700', color: dataColor.sunrise }}>★ </Text>
                 {timeline24h.bestSummary}
@@ -420,11 +419,9 @@ const useStyles = makeStyles((color) => ({
 
   resetSkyTimeBtn: {
     alignSelf: 'flex-start',
-    paddingHorizontal: space.sm,
-    paddingVertical: 5,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    paddingHorizontal: space.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
     backgroundColor: color.accentSoft,
   },
   resetSkyTimeText: { fontSize: 12, fontWeight: '700', color: color.accent },
@@ -437,23 +434,20 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: space.sm,
-    borderWidth: RING.thin,
-    borderStyle: 'dashed',
-    borderColor: color.text,
     backgroundColor: color.accentSoft,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
   link3dText: { flex: 1, fontSize: 12, color: color.text },
-  goBtn: { borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3, minHeight: 26, justifyContent: 'center' },
+  goBtn: { backgroundColor: color.panel, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4, minHeight: 26, justifyContent: 'center' },
   goBtnText: { fontSize: 11, fontWeight: '700' },
 
   gaugesSection: { gap: space.xs + 2 },
   emptyBox: { backgroundColor: color.fill, borderRadius: radius.md, padding: space.md },
 
   detailStack: { gap: space.sm },
-  detailItem: { gap: 3, paddingBottom: space.xs, borderBottomWidth: 1, borderBottomColor: color.border },
+  detailItem: { gap: 3, paddingBottom: space.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
   detailHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   detailTitle: { ...type.bodyStrong, fontSize: 12.5, color: color.text },
   detailBody: { fontSize: 12, color: color.textDim, lineHeight: 17 },
@@ -473,28 +467,22 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: space.sm,
+    paddingHorizontal: space.md,
     paddingVertical: 6,
-    borderRadius: radius.sm,
-    borderWidth: RING.thin,
-    borderColor: color.text,
-    backgroundColor: color.panel,
+    borderRadius: radius.pill,
+    backgroundColor: color.fill,
   },
   topicLinkText: { fontSize: 12, fontWeight: '600', color: color.textDim },
 
   zoneSoon: {
     marginTop: space.xs,
-    borderWidth: 2,
-    borderStyle: 'dashed',
-    borderRadius: 16,
+    borderRadius: 18,
     backgroundColor: color.panel,
     padding: space.md + 2,
     gap: space.md,
   },
   soonHeadline: { fontSize: 17, fontWeight: '700', lineHeight: 24, color: color.text },
   bestBanner: {
-    borderWidth: 1,
-    borderStyle: 'dashed',
     borderRadius: radius.md,
     paddingHorizontal: space.md,
     paddingVertical: space.sm + 2,
@@ -513,8 +501,6 @@ const useStyles = makeStyles((color) => ({
     padding: 8,
     borderRadius: radius.md,
     backgroundColor: color.fill,
-    borderWidth: 1,
-    borderColor: 'transparent',
   },
   evNo: {
     width: 22,
@@ -534,7 +520,7 @@ const useStyles = makeStyles((color) => ({
   evDesc: { fontSize: 12, color: color.textDim, lineHeight: 16 },
   evSideActions: { gap: 4, alignItems: 'center' },
   go3dBtn: {
-    borderWidth: 1,
+    backgroundColor: color.glowSoft,
     borderRadius: radius.pill,
     paddingHorizontal: 9,
     paddingVertical: 4,

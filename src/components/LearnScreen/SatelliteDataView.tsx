@@ -3,10 +3,9 @@
  * 화면 가운데 지점의 위치·시야, 태양·박명, 주변 지형·산 그림자, 위성/지형 자료 출처를 카드로 표시합니다.
  */
 import React, { useMemo } from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { L3, type Language } from '../../utils/ui/i18n';
-import { mono, radius, space, type } from '../../theme/tokens';
-import { RING } from '../../theme/glassTokens';
+import { mono, space, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import {
   cardinalLabel,
@@ -185,20 +184,20 @@ const useStyles = makeStyles((color) => ({
   wrap: { gap: space.md },
   card: {
     backgroundColor: color.panel,
-    borderWidth: 2,
-    borderRadius: 16,
+    borderWidth: 0,
+    borderRadius: 18,
     padding: space.md + 2,
     gap: space.sm,
   },
-  cardSubtle: { borderWidth: 1 },
+  cardSubtle: { borderWidth: 0 },
   cardTitle: { ...type.title, color: color.text, marginBottom: 2 },
   row: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: space.sm,
-    paddingVertical: 5,
-    borderBottomWidth: RING.thin,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: color.border,
   },
   rowLabel: { ...type.body, color: color.textDim, flex: 1 },

@@ -228,14 +228,9 @@ interface CelestialState extends ClockState {
   cameraHandoff: CameraHandoff | null;
   setCameraHandoff: (handoff: CameraHandoff | null) => void;
   /** 하늘 화면 상단 통합 버튼(레이어 설정 · 추적/피킹 · 시선) 콜백. 저장하지 않습니다. */
-  skyHeaderActions: {
-    openLayers?: () => void; openDev?: () => void;
-    trackingLabel?: string | null; onClearTracking?: () => void;
-    pickedLabel?: string | null; pickedDetailOpen?: boolean;
-    onTogglePickedDetail?: () => void; onClearPicked?: () => void;
-    getView?: () => { az: number; el: number; fov?: number } | null;
-  } | null;
+  skyHeaderActions: { openLayers?: () => void; openDev?: () => void; trackingLabel?: string | null; onClearTracking?: () => void; pickedLabel?: string | null; pickedDetailOpen?: boolean; onTogglePickedDetail?: () => void; onClearPicked?: () => void; getView?: () => { az: number; el: number; fov?: number } | null } | null;
   setSkyHeaderActions: (actions: CelestialState['skyHeaderActions']) => void;
+  learnHeaderActions: { timeLabel: string; isCustomPicked: boolean; onResetTime?: () => void; onRefresh?: () => void; refreshing?: boolean; fetchedClock?: string | null } | null; setLearnHeaderActions: (actions: CelestialState['learnHeaderActions']) => void;
   /** 카메라 오버레이 활성 시 루트 상단 HUD가 표시할 상태와 콜백. 저장하지 않습니다. */
   cameraHud: CameraHudState | null;
   setCameraHud: (hud: CameraHudState | null) => void;
@@ -393,8 +388,8 @@ export const useCelestialStore = create<CelestialState>()(
       setCameraScene: (scene) => set({ cameraScene: scene }),
       cameraHandoff: null,
       setCameraHandoff: (handoff) => set({ cameraHandoff: handoff }),
-      skyHeaderActions: null,
-      setSkyHeaderActions: (actions) => set({ skyHeaderActions: actions }),
+      skyHeaderActions: null, setSkyHeaderActions: (actions) => set({ skyHeaderActions: actions }),
+      learnHeaderActions: null, setLearnHeaderActions: (actions) => set({ learnHeaderActions: actions }),
       cameraHud: null,
       setCameraHud: (hud) => set({ cameraHud: hud }),
       pendingLearnEntry: null,

@@ -13,7 +13,6 @@ import { makeStyles } from '../../theme/useTheme';
 import { mono } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
 import { sunLineGap, type SkyMap, type SkyPicture, type StepCard } from '../../utils/learn/calcSteps';
-import { RING } from '../../theme/glassTokens';
 import { osc, useSvgClock, wrap } from '../LearnScreen/useSvgClock';
 
 type Lang = 'ko' | 'en' | 'ja';
@@ -343,8 +342,8 @@ export const SunLineStrip: React.FC<{ map: SkyMap; language: Lang }> = ({ map, l
 
 const useStyles = makeStyles((color) => ({
   card: { backgroundColor: color.panel, borderRadius: 10, padding: 10 },
-  cardInset: { backgroundColor: color.fill, borderWidth: RING.thin, borderColor: color.text },
-  cardKey: { borderWidth: RING.thin, borderColor: color.text },
+  cardInset: { backgroundColor: color.fill },
+  cardKey: { backgroundColor: color.accentSoft },
   cardRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   cardRowTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   cardMain: { flex: 1, minWidth: 0, gap: 6 },
