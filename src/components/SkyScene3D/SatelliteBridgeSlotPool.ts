@@ -258,7 +258,7 @@ export function createTerrainSlot(
       uBlockOffsetKm: { value: new THREE.Vector2(0, 0) },
       uCityTex: { value: hiTex },
       uCityWin: { value: new THREE.Vector3(0, 0, 1) },
-      uCityOn: { value: 0 },
+      uCityOn: { value: 0 }, uCityShadowTex: { value: null }, uCityShadowValid: { value: 0 },
       uLightTex: { value: lightTarget.texture },
       uLightValid: { value: 0 },
       uCloudAltKm: { value: 14.0 },

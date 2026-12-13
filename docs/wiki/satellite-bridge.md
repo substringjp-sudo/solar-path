@@ -45,3 +45,4 @@
 - GL 겹침: 부모가 `setView({qualityCap})` 로 겹침 구간 배율 0.6 상한(`BridgeFrameRenderer.maxScale`). 지구본은 opacity 0 이면 원래 안 그림.
 - 남은 일: GL 컨텍스트 하나로 합치기(큰 갈아엎기), DEM 처리 추가 C++ 이전, 폰 실측.
 - 대기 원근감은 지형 꼭짓점 셰이더에서 계산(`vInscatter`/`vTrans` 보간). 화소 셰이더에는 대기 반복이 없음. 도시 따라가기(10+8 걸음)는 아직 화소 단위 — 다음 후보는 도시 그림자 굽기.
+- 도시 그림자는 `SatelliteCityLayer.bakeShadow`가 미리 굽고(`uCityShadowTex`), 지형 셰이더는 한 번 읽음. 화소 단위로 남은 도시 계산은 시선 따라가기 10걸음뿐.

@@ -2,7 +2,7 @@
  * satelliteCityGlsl.ts — 위성 브릿지 지형 셰이더용 "도시 높이 격자" 광선 걷기(2026-12-13).
  *
  * 건물 메시 없이 격자(R = 높이/2 m, G = 도로)를 시선 방향으로 걸어(시차 가림 매핑) 지붕 · 벽을 찾고,
- * 해 방향으로 걸어 그림자를 만든다. 지붕 색은 지붕 위치의 위성 영상, 벽은 그 어둡힌 색 + 벽 법선, 밤에는 창문 · 도로 불빛.
+ * 해 방향 그림자는 미리 구운 텍스처(uCityShadowTex)에서 한 번 읽는다. 지붕 색은 지붕 위치의 위성 영상, 벽은 그 어둡힌 색 + 벽 법선, 밤에는 창문 · 도로 불빛.
  * 지형 프래그먼트 셰이더(uSpanKm · uSatTex · uSatValid 선언 뒤)에 끼워 넣는다.
  */
 import { CITY_PX } from '../../utils/buildings/cityHeightRaster';
@@ -11,6 +11,8 @@ export const CITY_GLSL = /* glsl */ `
 uniform sampler2D uCityTex;
 uniform vec3 uCityWin; // (창 북서 모서리 u, v, 창 한 변 길이 uv) — 이 블록 기준
 uniform float uCityOn;
+uniform sampler2D uCityShadowTex; // 미리 구운 건물 그림자(R = 그림자 0..1, 그 칸 지붕 높이 기준) — SatelliteCityLayer.bakeShadow
+uniform float uCityShadowValid;
 const float CITY_PX_F = ${CITY_PX}.0;
 
 float cityHeightM(vec2 q) { return texture2D(uCityTex, q).r * 510.0; }
@@ -61,13 +63,7 @@ void cityShade(vec2 uv, vec3 V, vec3 L, float nightT, float sunAbove, inout vec3
     vec3 wallCol = mix(sc, vec3(lum), 0.45) * (0.76 + 0.24 * smoothstep(0.0, 60.0, hitH));
     outCol = mix(wallCol, sc * 1.05, roofT);
     outN = normalize(mix(wn + vec3(0.0, 0.15, 0.0), N, roofT));
-    // 해 쪽 그림자: 이 지점에서 해 방향으로 걸어 더 높은 건물이 막는지
-    vec2 sunStep = (L.xz / max(L.y, 0.10)) * uvPerM;
-    float sh = 0.0;
-    for (int j = 1; j <= 8; j++) {
-      float dh = float(j) * 11.0;
-      if (cityHeightM(hitUv + sunStep * dh) > hitH + dh) { sh = 1.0; break; }
-    }
+    float sh = uCityShadowValid > 0.5 ? texture2D(uCityShadowTex, hitUv).r : 0.0;
     cityLit = 1.0 - 0.55 * sh * sunAbove;
     // 밤: 벽의 창문(격자 3.5 m 칸, 무작위로 켜짐)
     float wall = 1.0 - roofT;
@@ -75,13 +71,8 @@ void cityShade(vec2 uv, vec3 V, vec3 L, float nightT, float sunAbove, inout vec3
     float lit = step(0.58, cityHash(cell)) * step(2.5, hitH);
     emis = vec3(1.0, 0.78, 0.45) * lit * wall * nightT * 0.85;
   } else {
-    // 땅: 건물 그림자(땅 위 한 점에서 해 쪽으로)
-    vec2 sunStep = (L.xz / max(L.y, 0.10)) * uvPerM;
-    float sh = 0.0;
-    for (int j = 1; j <= 8; j++) {
-      float dh = float(j) * 11.0;
-      if (cityHeightM(c0 + sunStep * dh) > dh) { sh = 1.0; break; }
-    }
+    // 땅: 건물 그림자(미리 구운 것)
+    float sh = uCityShadowValid > 0.5 ? texture2D(uCityShadowTex, c0).r : 0.0;
     cityLit = 1.0 - 0.6 * sh * sunAbove;
     outCol = satCol * mix(1.0, 0.86, roadM);
     emis = vec3(1.0, 0.72, 0.38) * roadM * nightT * 0.22;
@@ -90,5 +81,27 @@ void cityShade(vec2 uv, vec3 V, vec3 L, float nightT, float sunAbove, inout vec3
   N = normalize(mix(N, outN, wEdge));
   cityLit = mix(1.0, cityLit, wEdge);
   emis *= wEdge;
+}
+`;
+
+/** 그림자 굽기: 격자 한 칸(지붕 높이 h0)에서 해 쪽으로 16 걸음(5.5 m 씩, 88 m 까지) 걸어 더 높은 건물이 막는지. */
+export const CITY_SHADOW_BAKE_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }
+`;
+export const CITY_SHADOW_BAKE_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uCityTex;
+uniform vec2 uSunStep; // 높이 1 m 당 해 쪽 수평 이동(창 uv)
+varying vec2 vUv;
+float cityHeightM(vec2 q) { return texture2D(uCityTex, q).r * 510.0; }
+void main() {
+  float h0 = cityHeightM(vUv);
+  float sh = 0.0;
+  for (int j = 1; j <= 16; j++) {
+    float dh = float(j) * 5.5;
+    if (cityHeightM(vUv + uSunStep * dh) > h0 + dh) { sh = 1.0; break; }
+  }
+  gl_FragColor = vec4(sh, 0.0, 0.0, 1.0);
 }
 `;

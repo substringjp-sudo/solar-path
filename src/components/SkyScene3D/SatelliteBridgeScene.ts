@@ -118,7 +118,7 @@ export class SatelliteBridgeScene {
     this.renderer = new Renderer({ gl }) as unknown as THREE.WebGLRenderer;
     this.renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
     this.renderer.setClearColor(0x061121, 1);
-    this.renderer.autoClear = false; this.frame = new BridgeFrameRenderer(this.renderer, () => this.requestRender());
+    this.renderer.autoClear = false; this.frame = new BridgeFrameRenderer(this.renderer, () => this.requestRender(), (r) => this.city.bakeShadow(r, [this.slots[0], this.slots[1]]));
 
     const aspect = Math.max(0.3, initial.width / Math.max(1, initial.height));
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, aspect, 0.5, 14000);

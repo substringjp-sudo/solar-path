@@ -31,7 +31,7 @@ export class BridgeFrameRenderer {
   /** 다른 GL 층(지상 3D · 지구본)과 겹쳐 그리는 전환 구간에서 배율 상한 — 두 컨텍스트가 동시에 GPU 를 쓰는 동안 이쪽 비용을 줄인다. */
   public maxScale = 1;
 
-  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly onNeedFrame: () => void) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly onNeedFrame: () => void, private readonly preBake?: (r: THREE.WebGLRenderer) => void) {
     const q = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.blitMat);
     q.frustumCulled = false;
     this.blitScene.add(q);
@@ -54,6 +54,7 @@ export class BridgeFrameRenderer {
     this.refine = false;
 
     this.baker.bakeIfNeeded(this.renderer, slots);
+    this.preBake?.(this.renderer);
     this.renderer.setSize(bw, bh, false);
     if (s >= 0.999) {
       this.renderer.setRenderTarget(null);
