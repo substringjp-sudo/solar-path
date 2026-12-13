@@ -29,7 +29,7 @@ float computeTerrainShadow(vec2 uv, float baseElevM, vec3 L) {
 
   vec2 uvDir = horiz / hLen;
   float slopeMPerUv = (L.y / hLen) * (uSpanKm * 1000.0) / max(0.5, uVertExag);
-  float maxRayUv = clamp((3800.0 / max(150.0, slopeMPerUv)), 0.015, 0.16);
+  float maxRayUv = clamp((3800.0 / max(150.0, slopeMPerUv)), 0.015, 0.32);
 
   float occ = 0.0;
   float startElev = max(0.0, baseElevM);
@@ -51,12 +51,12 @@ float computeTerrainShadow(vec2 uv, float baseElevM, vec3 L) {
 }
 
 void terrainOcclusion(vec2 vUv, float h0, float texStep, out float valleyAO, out float cavity) {
-    // 골짜기 · 능선 구분(하늘이 얼마나 열려 있나): 두 반경(≈1 · 3 km 급)에서 주변 고도가 중심보다 얼마나 높은지.
-    // 정오처럼 해가 높아 음영 대비가 약할 때도 산의 형태(능선 밝게 · 골짜기 어둡게)가 읽히게 한다.
-    float r1 = (uHiValid > 0.5 ? 4.0 : 1.0) * texStep;
-    float r2 = (uHiValid > 0.5 ? 13.0 : 3.0) * texStep;
-    float d1M = r1 * uSpanKm * 1000.0;
-    float d2M = r2 * uSpanKm * 1000.0;
+    // 골짜기 · 능선 구분: 줌이 바뀌어도 음영이 튀지 않도록 고정 물리 반경(900 m · 2.8 km)으로 샘플링한다.
+    float spanM = max(1000.0, uSpanKm * 1000.0);
+    float r1 = max(texStep * 1.5, 900.0 / spanM);
+    float r2 = max(texStep * 3.5, 2800.0 / spanM);
+    float d1M = r1 * spanM;
+    float d2M = r2 * spanM;
     float s1 = sampleDemElevM(clamp(vUv + vec2(r1, 0.0), 0.0, 1.0));
     float s2 = sampleDemElevM(clamp(vUv + vec2(-r1, 0.0), 0.0, 1.0));
     float s3 = sampleDemElevM(clamp(vUv + vec2(0.0, r1), 0.0, 1.0));

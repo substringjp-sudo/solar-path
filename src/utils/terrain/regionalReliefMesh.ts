@@ -671,11 +671,9 @@ export async function loadRegionalTerrainMesh(
     hiHeight: dem ? assembleHiHeight(block) : undefined,
   };
 
-  if (dem) {
+  if (dem && opts.demRgbaOverride === undefined) {
     putMeshRamCache(cacheKey, result);
-    if (opts.demRgbaOverride === undefined) {
-      writeRegionalMeshDiskCache(cacheKey, result);
-    }
+    writeRegionalMeshDiskCache(cacheKey, result);
   }
   return result;
 }

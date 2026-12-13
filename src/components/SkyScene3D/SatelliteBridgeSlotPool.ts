@@ -481,6 +481,7 @@ export class SatelliteTileStitcher {
     block: RegionalBlockSpec,
     isCurrent: () => boolean,
     backdrop?: TerrainSlot,
+    opts?: { waitMs?: number; onLateTile?: () => void },
   ): Promise<boolean> {
     const n = Math.pow(2, block.zoom);
     const jobs: Array<{ dx: number; dy: number; tx: number; ty: number }> = [];
@@ -530,20 +531,20 @@ export class SatelliteTileStitcher {
       }
     }
 
-    // 2) 타일: 도착하는 대로 그린다. 처음 WAIT_FIRST_MS 안에 온 것까지만 기다렸다 반환하고, 나머지는 뒤에서 이어서 그림.
+    // 2) 타일: 이동 교체 시에는 대기 시간을 넉넉히(opts.waitMs) 줘 타일이 다 모인 뒤 한 번에 깔끔하게 바꾼다.
+    const waitMs = opts?.waitMs ?? WAIT_FIRST_MS;
     const pending = jobs.map((j) => this.getOrLoad(block.zoom, j.tx, j.ty).then((tex) => ({ ...j, tex })));
     const early: Array<{ dx: number; dy: number; tex: THREE.Texture }> = [];
     let closed = false;
     const settled = pending.map((pr) => pr.then((r) => {
       if (!r.tex) return;
       if (!closed) early.push({ dx: r.dx, dy: r.dy, tex: r.tex });
-      else if (stillMine()) draw([{ dx: r.dx, dy: r.dy, tex: r.tex }]);
+      else if (stillMine()) { draw([{ dx: r.dx, dy: r.dy, tex: r.tex }]); opts?.onLateTile?.(); }
     }));
-    await Promise.race([Promise.all(settled), new Promise<void>((r) => setTimeout(r, WAIT_FIRST_MS))]);
+    await Promise.race([Promise.all(settled), new Promise<void>((r) => setTimeout(r, waitMs))]);
     closed = true;
     if (!stillMine() || !isCurrent()) { quadGeo.dispose(); return false; }
     if (early.length) draw(early);
-    // quadGeo 는 뒤늦은 그리기가 쓰므로 모두 끝난 뒤 해제
     void Promise.all(settled).then(() => quadGeo.dispose());
     return early.length > 0 || slot.mat.uniforms.uSatValid.value > 0.5;
   }

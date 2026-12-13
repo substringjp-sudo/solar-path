@@ -298,18 +298,20 @@ export class SatelliteBridgeScene {
     nextSlot.mat.uniforms.uBlockOffsetKm.value.set(0, 0);
     nextSlot.mesh.visible = true;
     nextSlot.mesh.renderOrder = 2;
-
-    if (animateFade && prevSlot.block && prevSlot.mesh.visible) {
+    // 같은 줌 이동은 겹치는 영역의 고도·영상·조명이 동일하므로 즉시 교체(고도 들썩임·잔상 0). 줌이 바뀔 때만 크로스페이드.
+    const shouldFade = animateFade && prevSlot !== nextSlot && prevSlot.block && prevSlot.mesh.visible && prevSlot.block.zoom !== nextBlock.zoom;
+    if (shouldFade && prevSlot.block) {
       const offset = latLonToBlockKm(nextBlock, prevSlot.block.centerLat, prevSlot.block.centerLon);
-      prevSlot.mesh.position.set(offset.xKm, -0.05, offset.zKm);
+      prevSlot.mesh.position.set(offset.xKm, 0, offset.zKm);
       prevSlot.mat.uniforms.uBlockOffsetKm.value.set(offset.xKm, offset.zKm);
-      prevSlot.mesh.renderOrder = 1;
+      prevSlot.mesh.renderOrder = 1; prevSlot.mat.depthWrite = true;
       prevSlot.mat.uniforms.uLayerAlpha.value = 1.0;
+      nextSlot.mat.depthWrite = false;
       nextSlot.mat.uniforms.uLayerAlpha.value = 0.01;
       this.fadeStartMs = Date.now();
     } else {
-      // 첫 로드(빠른 메시 → 완성 메시)는 같은 슬롯을 두 번 올리므로, 자기 자신을 숨기지 않게 함
       if (prevSlot !== nextSlot) prevSlot.mesh.visible = false;
+      nextSlot.mat.depthWrite = true;
       nextSlot.mat.uniforms.uLayerAlpha.value = 1.0;
       this.fadeStartMs = 0;
     }
@@ -326,39 +328,31 @@ export class SatelliteBridgeScene {
   private syncCity = (): void => this.city.sync(this.camState.lat, this.camState.lon, this.activeBlock()?.zoom ?? 0, [this.slots[0], this.slots[1]], () => this.requestRender());
   private scheduleRetry(): void {
     if (this.retryTimer !== null || this.disposed) return;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      if (this.disposed) return;
-      this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta);
-    }, CROSSFADE_MS + 40);
+    this.retryTimer = setTimeout(() => { this.retryTimer = null; if (!this.disposed) this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta); }, CROSSFADE_MS + 40);
   }
 
-  /** 현재 시점에 맞는 미세 블록을 보장(로드 중 도착한 블록도 버리지 않고 올린 뒤 이어서 다음 블록 요청). */
+  /** 현재 시점에 맞는 미세 블록을 보장(실제 시점 기준 선택 · 이동 중엔 완성 블록이 준비된 뒤 한 번에 교체). */
   private ensureBlockForView(lat: number, lon: number, lonDelta: number): void {
     const tiltFactor = Math.max(0, Math.min(1, this.camState.tiltDeg / 60));
-    const yawRad = this.camState.yawDeg * D2R;
-    const cosLat = Math.max(0.2, Math.cos(lat * D2R));
-    const forwardDeg = lonDelta * 0.28 * tiltFactor;
-    const ahead = this.pan.predict(lat + Math.cos(yawRad) * forwardDeg * cosLat, lon + Math.sin(yawRad) * forwardDeg, 0.9, lonDelta * 0.8); // 빠르게 끌면 0.9초 뒤 자리를 본다
-    const targetLat = ahead.lat, targetLon = ahead.lon;
+    const yawRad = this.camState.yawDeg * D2R, cosLat = Math.max(0.2, Math.cos(lat * D2R));
+    const forwardDeg = lonDelta * 0.22 * tiltFactor;
+    const targetLat = Math.max(-82, Math.min(82, lat + Math.cos(yawRad) * forwardDeg * cosLat));
+    const targetLon = ((lon + Math.sin(yawRad) * forwardDeg + 540) % 360) - 180;
 
     const cur = this.activeBlock();
     if (cur && this.pan.prefetchDue(Date.now())) { const d = this.pan.dir(); this.stitcher.prefetchRing(cur, d.x, d.y); prefetchAdjacentDemTiles(cur); }
-    // 기울기가 크면 카메라가 낮아 땅이 가까우므로 줌을 한 단계쯤 더 세밀하게(폭이 같아도 바로 앞 땅 화소가 작다)
     const zoomLonDelta = lonDelta * Math.sqrt(Math.max(0.3, Math.cos(this.camState.tiltDeg * D2R)));
     const next = buildRegionalBlockSpec(targetLat, targetLon, zoomLonDelta, cur?.zoom);
     if (cur) {
       const pos = latLonToBlockKm(cur, targetLat, targetLon);
-      const insideMargin = pos.u > 0.38 && pos.u < 0.62 && pos.v > 0.38 && pos.v < 0.62;
-      if (cur.zoom === next.zoom && insideMargin) { this.ensureBaseForView(); return; }
+      if (cur.zoom === next.zoom && pos.u > 0.28 && pos.u < 0.72 && pos.v > 0.28 && pos.v < 0.72) { this.ensureBaseForView(); return; }
       if (cur.key === next.key) { this.ensureBaseForView(); return; }
     }
-    if (this.loading) return; // 끝나면 같은 함수를 다시 불러 이어서 처리
-    if (this.fadeStartMs > 0) { this.scheduleRetry(); return; } // 크로스페이드 중인 슬롯을 덮어쓰지 않게
+    if (this.loading) return;
+    if (this.fadeStartMs > 0) { this.scheduleRetry(); return; }
 
     const isFirstLoad = !cur;
-    this.loading = true;
-    this.pendingBlockKey = next.key;
+    this.loading = true; this.pendingBlockKey = next.key;
     const vertExag = 1.0;
     const targetIdx = isFirstLoad ? this.activeSlotIdx : 1 - this.activeSlotIdx;
     const targetSlot = this.slots[targetIdx];
@@ -366,42 +360,32 @@ export class SatelliteBridgeScene {
 
     if (isFirstLoad) {
       const cachedDem = assembleCachedDemRgba(next);
-      void loadRegionalTerrainMesh(next, {
-        vertExag,
-        demRgbaOverride: cachedDem ? { w: cachedDem.w, h: cachedDem.h, rgba: cachedDem.rgba } : null,
-      }).then((quickMesh) => {
+      void loadRegionalTerrainMesh(next, { vertExag, demRgbaOverride: cachedDem ? { w: cachedDem.w, h: cachedDem.h, rgba: cachedDem.rgba } : null }).then((quickMesh) => {
         if (this.disposed || fullDone) return;
-        applyMeshToTerrainSlot(targetSlot, quickMesh);
-        this.promoteSlot(targetIdx, next, false);
+        applyMeshToTerrainSlot(targetSlot, quickMesh); this.promoteSlot(targetIdx, next, false);
       }).catch(() => {});
     }
 
     const prevCenter = cur ? { lat: cur.centerLat, lon: cur.centerLon } : null;
+    const meshPromise = isFirstLoad
+      ? loadMeshProgressive(next, vertExag, (m) => { if (!this.disposed && targetSlot.block?.key === next.key) { applyMeshToTerrainSlot(targetSlot, m); this.requestRender(); } })
+      : loadRegionalTerrainMesh(next, { vertExag });
     void Promise.all([
-      loadMeshProgressive(next, vertExag, (m) => { if (!this.disposed && targetSlot.block?.key === next.key) { applyMeshToTerrainSlot(targetSlot, m); this.requestRender(); } }),
-      this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => !this.disposed, this.baseSlot),
+      meshPromise,
+      this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => !this.disposed, this.baseSlot, { waitMs: isFirstLoad ? 1200 : 3200, onLateTile: () => this.requestRender() }),
     ]).then(([demMesh]) => {
       fullDone = true;
       if (this.disposed) return;
-      this.loading = false;
-      this.pendingBlockKey = null;
+      this.loading = false; this.pendingBlockKey = null;
       applyMeshToTerrainSlot(targetSlot, demMesh);
       this.promoteSlot(targetIdx, next, !isFirstLoad);
       prefetchAdjacentDemTiles(next);
       prefetchZoomNeighborBlocks(next, this.camState.lat, this.camState.lon);
-      if (prevCenter) {
-        this.lastPanDirX = (next.centerLon - prevCenter.lon) * Math.cos(next.centerLat * D2R);
-        this.lastPanDirY = -(next.centerLat - prevCenter.lat);
-      }
+      if (prevCenter) { this.lastPanDirX = (next.centerLon - prevCenter.lon) * Math.cos(next.centerLat * D2R); this.lastPanDirY = -(next.centerLat - prevCenter.lat); }
       this.stitcher.prefetchRing(next, this.lastPanDirX, this.lastPanDirY);
       this.stitcher.prefetchZoomNeighbors(this.camState.lat, this.camState.lon, next.zoom);
-      // 불러오는 사이 시점이 더 움직였다면 바로 다음 블록을 이어서
       this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta);
-    }).catch(() => {
-      fullDone = true;
-      this.loading = false;
-      this.pendingBlockKey = null;
-    });
+    }).catch(() => { fullDone = true; this.loading = false; this.pendingBlockKey = null; });
   }
 
   /** 기반 블록(미세보다 줌 −2)을 보장한다. 미세 블록이 있어야 위치를 맞출 수 있으므로 그 뒤에 시작. */
@@ -458,18 +442,17 @@ export class SatelliteBridgeScene {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
-    const tiltRad = Math.max(0, Math.min(82, tiltDeg)) * D2R;
-    const yawRad = yawDeg * D2R;
-    const sinT = Math.sin(tiltRad);
-    const cosT = Math.cos(tiltRad);
-    const sinY = Math.sin(yawRad);
-    const cosY = Math.cos(yawRad);
-    const horiz = distKm * sinT;
-    const vert = Math.max(5, distKm * cosT);
-    this.lastCamAltKm = vert;
-    this.lastViewWidthKm = viewWidthKm / fovZoom;
-    this.camera.position.set(xKm - horiz * sinY, vert - dropKm, zKm + horiz * cosY);
-    this.camera.up.set(sinY * cosT, sinT, -cosY * cosT).normalize();
+    const tiltRad = Math.max(0, Math.min(82, tiltDeg)) * D2R, yawRad = yawDeg * D2R;
+    const sinT = Math.sin(tiltRad), cosT = Math.cos(tiltRad), sinY = Math.sin(yawRad), cosY = Math.cos(yawRad);
+    const horiz = distKm * sinT, vert = Math.max(5, distKm * cosT);
+    this.lastCamAltKm = vert; this.lastViewWidthKm = viewWidthKm / fovZoom;
+    // 지구 곡면의 실제 법선(localUp)을 기준으로 카메라를 배치해 블록 중심이 바뀌어도 기울기·각도가 튀지 않게 한다.
+    const localUp = new THREE.Vector3(xKm, 6371 - dropKm, zKm).normalize();
+    const localEast = new THREE.Vector3(0, 0, -1).cross(localUp).normalize();
+    const localNorth = localUp.clone().cross(localEast).normalize();
+    const backX = -localEast.x * sinY - localNorth.x * cosY, backY = -localEast.y * sinY - localNorth.y * cosY, backZ = -localEast.z * sinY - localNorth.z * cosY;
+    this.camera.position.set(xKm + backX * horiz + localUp.x * vert, -dropKm + backY * horiz + localUp.y * vert, zKm + backZ * horiz + localUp.z * vert);
+    this.camera.up.set(-backX * cosT + localUp.x * sinT, -backY * cosT + localUp.y * sinT, -backZ * cosT + localUp.z * sinT).normalize();
     this.camera.lookAt(xKm, -dropKm, zKm);
     this.camera.updateMatrixWorld();
 
@@ -570,7 +553,7 @@ export class SatelliteBridgeScene {
         const t = Math.min(1, (Date.now() - this.fadeStartMs) / CROSSFADE_MS);
         const curSlot = this.slots[this.activeSlotIdx], prevSlot = this.slots[1 - this.activeSlotIdx];
         curSlot.mat.uniforms.uLayerAlpha.value = t * t * (3 - 2 * t);
-        if (t >= 1) { prevSlot.mesh.visible = false; this.fadeStartMs = 0; } else keepAnimating = true;
+        if (t >= 1) { prevSlot.mesh.visible = false; curSlot.mat.depthWrite = true; this.fadeStartMs = 0; } else keepAnimating = true;
       }
       const bw = this.gl.drawingBufferWidth, bh = this.gl.drawingBufferHeight;
       if (bw > 0 && bh > 0) this.frame.render(bw, bh, this.baseScene, this.scene, this.camera, this.allSlots()); // 조명 굽기 + 동적 해상도
