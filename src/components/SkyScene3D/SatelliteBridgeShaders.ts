@@ -221,10 +221,20 @@ void main() {
   vec3 inscatter;
   vec3 trans;
   evalAerialPerspective(uCamPosKm, vWorldPos, L, inscatter, trans);
+  float dKm = distance(vWorldPos, uCamPosKm); // 지형 블록과 같은 '가까움' 규칙(경계 이음매 방지)
+  float nearK = smoothstep(6.0, 130.0, dKm) * smoothstep(1.3, 4.5, dKm / max(uCamPosKm.y, 1.0));
+  inscatter *= nearK; trans = mix(vec3(1.0), trans, nearK);
   vec3 linSurf = pow(max(surfCol, vec3(0.0)), vec3(2.2));
   vec3 linCol = linSurf * trans + inscatter;
   vec3 col = pow(clamp(linCol / (vec3(1.0) + linCol * 0.25), 0.0, 1.0), vec3(1.0 / 2.2));
 
+  // 지평선 가장자리: 땅이 하늘로 칼같이 끊기지 않게, 시선이 땅을 스치듯 볼수록 그 방향 하늘(지평선 대기빛)로 섞는다
+  float limbT = 1.0 - smoothstep(0.0, 0.22, dot(N, V));
+  if (limbT > 0.001) {
+    vec3 hTrans;
+    vec3 hSky = evalPhysicalSky(uCamPosKm, normalize(vec3(-V.x, max(-V.y, 0.004), -V.z)), L, hTrans);
+    col = mix(col, hSky, limbT * limbT * 0.85);
+  }
   float outerFade = 1.0 - smoothstep(5200.0, 5800.0, vDistKm);
   if (outerFade < 0.01) discard;
   gl_FragColor = vec4(col, outerFade);
@@ -240,6 +250,7 @@ uniform vec3 uSunDir;
 // 대기 원근감은 거리에 따라 부드럽게 변하므로 꼭짓점(약 0.7 km 간격)에서 계산해 보간 — 화소마다 하던 산란 반복을 없앰
 varying vec3 vInscatter;
 varying vec3 vTrans;
+varying vec4 vLimb; // 지평선 가장자리 하늘빛(rgb)과 섞는 정도(a)
 ${PHYSICAL_ATMOSPHERE_GLSL}
 varying vec2 vUv;
 varying vec3 vNormalW;
@@ -261,8 +272,21 @@ void main() {
   // 대기 밀도는 과장되지 않은 실제 높이로 계산(봉우리가 과장된 만큼 맑은 공기에 들어가 너무 선명해지던 문제)
   vec3 apPos = wp.xyz - vec3(0.0, max(aElev, 0.0) * 0.001 * (uVertExag - 1.0), 0.0);
   evalAerialPerspective(uCamPosKm, apPos, normalize(uSunDir), vInscatter, vTrans);
-  float nearK = smoothstep(6.0, 130.0, distance(wp.xyz, uCamPosKm)); // 가까운 땅은 맑게, 먼 곳일수록 뿌옇게
+  // 가까운 땅은 맑게, 먼 곳일수록 뿌옇게 — '가까움'은 카메라 고도에 대한 비율로(높이 날 때 바로 아래 땅까지 뿌옇던 문제)
+  float dKm = distance(wp.xyz, uCamPosKm);
+  float nearK = smoothstep(6.0, 130.0, dKm) * smoothstep(1.3, 4.5, dKm / max(uCamPosKm.y, 1.0));
   vInscatter *= nearK; vTrans = mix(vec3(1.0), vTrans, nearK);
+  vec3 Vv = normalize(uCamPosKm - wp.xyz);
+  float limbT = 1.0 - smoothstep(0.0, 0.22, dot(normalize(wp.xyz + vec3(0.0, ATM_RE, 0.0)), Vv));
+  vLimb = vec4(0.0);
+  if (limbT > 0.001) {
+    vec3 hTrans;
+    // 같은 방위의 기하 지평선 바로 위 하늘(밝은 대기 띠) 빛을 가져온다
+    float dip = acos(clamp(ATM_RE / (ATM_RE + max(uCamPosKm.y, 0.01)), -1.0, 1.0)) - 0.004;
+    vec2 hz = normalize(-Vv.xz + vec2(1e-6));
+    vLimb.rgb = evalPhysicalSky(uCamPosKm, vec3(hz.x * cos(dip), -sin(dip), hz.y * cos(dip)), normalize(uSunDir), hTrans);
+    vLimb.a = limbT * limbT * 0.85;
+  }
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -296,6 +320,7 @@ varying vec3 vWorldPos;
 varying float vElevM;
 varying vec3 vInscatter;
 varying vec3 vTrans;
+varying vec4 vLimb;
 
 ${TERRAIN_LIGHT_GLSL}
 
@@ -483,6 +508,7 @@ void main() {
   vec3 linSurf = pow(max(surfCol, vec3(0.0)), vec3(2.2));
   vec3 linCol = linSurf * trans + inscatter;
   vec3 col = pow(clamp(linCol / (vec3(1.0) + linCol * 0.25), 0.0, 1.0), vec3(1.0 / 2.2));
+  col = mix(col, vLimb.rgb, vLimb.a); // 지평선 가장자리는 하늘빛으로 스며들게
 
   // 블록 외곽 8%를 외곽 구면 지구 스커트 위로 부드럽게 알파 페이드 + 더블버퍼 전환 알파
   float edge = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
