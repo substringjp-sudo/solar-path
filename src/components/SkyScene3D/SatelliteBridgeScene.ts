@@ -87,8 +87,7 @@ export class SatelliteBridgeScene {
   /** 미세 블록보다 줌 2 단계(4 배) 넓은 실영상 · 지형 기반 — 새 영역이 올 때까지 빈 평면 대신 흐릿한 실제 땅이 깔려 있게 한다. */
   private baseSlot: TerrainSlot;
   private baseLoading = false;
-  private city = new SatelliteCityLayer();
-  private pan = new PanPredictor();
+  private city = new SatelliteCityLayer(); private pan = new PanPredictor();
   private loading = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stitcher = new SatelliteTileStitcher();
@@ -205,7 +204,7 @@ export class SatelliteBridgeScene {
     this.cloudMesh = new THREE.Mesh(this.cloudGeo, this.cloudMat);
     this.cloudMesh.frustumCulled = false;
     this.cloudMesh.renderOrder = 4;
-    this.cloudMesh.visible = false; // 구름 임시 제거(새 방식이 나오기 전까지) — 캐노피 · 구름 그림자 모두 끔
+    this.cloudMesh.visible = false; // 구름 임시 제거
     this.scene.add(this.cloudMesh);
 
     this.ensureWindAtlas();
@@ -438,7 +437,8 @@ export class SatelliteBridgeScene {
     }
 
     const { xKm, zKm } = latLonToBlockKm(b, lat, lon);
-    const cosLat = Math.max(0.15, Math.cos(lat * D2R));
+    const dropKm = (xKm * xKm + zKm * zKm) / (2 * 6371); // 블록은 자기 중심 기준으로 휘어 구워짐 → 바라보는 땅의 높이가 블록마다 달라 시선이 어긋나지 않게 보정
+    const cosLat = Math.max(0.15, Math.cos(b.centerLat * D2R)); // 블록 축척(타일 km)은 블록 중심 위도 기준 — 같은 폭이 블록이 바뀌어도 같은 화면 폭이 되게
     const viewWidthKm = Math.max(8, lonDelta * 111.32 * cosLat);
     const halfFovV = (CAMERA_FOV_DEG * 0.5) * D2R;
     const distKm = Math.max(12, Math.min(3600, viewWidthKm / (2 * Math.tan(halfFovV) * aspect)));
@@ -457,9 +457,9 @@ export class SatelliteBridgeScene {
     const cosY = Math.cos(yawRad);
     const horiz = distKm * sinT;
     const vert = Math.max(5, distKm * cosT);
-    this.camera.position.set(xKm - horiz * sinY, vert, zKm + horiz * cosY);
+    this.camera.position.set(xKm - horiz * sinY, vert - dropKm, zKm + horiz * cosY);
     this.camera.up.set(sinY * cosT, sinT, -cosY * cosT).normalize();
-    this.camera.lookAt(xKm, 0, zKm);
+    this.camera.lookAt(xKm, -dropKm, zKm);
     this.camera.updateMatrixWorld();
 
     this.skyMesh.position.copy(this.camera.position);
