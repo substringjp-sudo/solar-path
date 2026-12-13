@@ -1114,18 +1114,25 @@ export async function fetchNearbyBuildings(
   }
 
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 12_000);
+  const timer = setTimeout(() => ctl.abort(), 24_000);
   const onAbort = () => ctl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
     let elements: OsmBuildingElement[];
+    const mvtCtl = new AbortController();
+    const mvtTimer = setTimeout(() => mvtCtl.abort(), 12_000);
+    const onOuterAbort = () => mvtCtl.abort();
+    ctl.signal.addEventListener('abort', onOuterAbort, { once: true });
     try {
-      elements = await fetchBuildingsFromMvt(lat, lon, radiusM, ctl.signal, opts.onProgress);
+      elements = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress);
     } catch (mvtErr) {
       if (ctl.signal.aborted) throw mvtErr;
       opts.onProgress?.({ done: 0, total: 0 });   // 예비 경로는 한 번에 받으므로 전체를 모릅니다
       elements = await fetchBuildingsFromOverpass(lat, lon, radiusM, ctl.signal);
+    } finally {
+      clearTimeout(mvtTimer);
+      ctl.signal.removeEventListener('abort', onOuterAbort);
     }
     const data = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);
     buildingCache.set(key, data);

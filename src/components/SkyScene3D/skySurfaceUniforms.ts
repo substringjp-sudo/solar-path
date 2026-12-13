@@ -15,6 +15,7 @@ import {
 } from '../../engine/scene/BuildingField';
 import type { SeaPlaneHandle } from '../../engine/scene/SeaPlane';
 import type { DemPatch } from '../../utils/terrain/demTiles';
+import { blockCovers, denseRadiusM } from '../../utils/terrain/demGeometry';
 import {
   loadFarBuildings,
   readFarLightDiskCache,
@@ -310,6 +311,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   if (!hasCenter) return;
   const lightLocKey = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
   if (farLightLocKeyRef.current === lightLocKey) return;
+  if (!blockCovers(demPatchRef.current, center.lat, center.lng, denseRadiusM(demPatchRef.current), 0)) return;
   const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
   if (!sample) return;
   const patch = demPatchRef.current;

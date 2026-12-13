@@ -161,13 +161,14 @@ void main() {
   float zoomBoost = clamp(sqrt(max(1.0, projectionMatrix[1][1] / 1.57)), 1.0, 1.85);
   float lampPxZ = uLampPx * zoomBoost;
   float szRaw = isDayRoad ? (lampPxZ * 2100.0 / max(d, 900.0)) : (lampPxZ * 2600.0 / max(d, 260.0));
-  float basePx = isDayRoad ? clamp(szRaw, 1.75 * lampPxZ, 4.4 * lampPxZ) : clamp(szRaw, 1.85 * lampPxZ, 8.5 * lampPxZ);
+  float basePx = isDayRoad ? clamp(szRaw, 1.75 * lampPxZ, 4.4 * lampPxZ) : clamp(szRaw, 1.5 * lampPxZ, 8.5 * lampPxZ);
   float origPx = isDayRoad ? basePx : min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.4), 16.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
-  vDistGain = clamp(pow(szRaw / basePx, 0.35), 0.38, 1.0);
+  float distRatio = clamp(szRaw / max(basePx, 0.001), 0.0, 1.0);
+  vDistGain = max(0.015, pow(distRatio, 1.75));
 }
 `;
 export const LAMP_FRAG = /* glsl */ `
@@ -272,14 +273,14 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomBoost = clamp(sqrt(max(1.0, projectionMatrix[1][1] / 1.57)), 1.0, 1.85);
   float lampPxZ = uLampPx * zoomBoost;
-  float szRaw = lampPxZ * 4200.0 / max(d, 900.0);
-  float basePx = clamp(szRaw, 2.2 * lampPxZ, 6.2 * lampPxZ);
+  float szRaw = lampPxZ * 3400.0 / max(d, 900.0);
+  float basePx = clamp(szRaw, 1.5 * lampPxZ, 5.4 * lampPxZ);
   float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.6), 13.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
-  vDistGain = clamp(pow(szRaw / basePx, 0.35), 0.42, 1.0);
+  vDistGain = max(0.012, pow(clamp(szRaw / max(basePx, 0.001), 0.0, 1.0), 1.8));
 }
 `;
 export const FAR_BLD_LIGHT_FRAG = /* glsl */ `
@@ -311,7 +312,7 @@ void main() {
   if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
-  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * (0.60 + 0.35 * vTone) * 3.0 * uWinGlow * fade * vDistGain * gLum, 1.0);
+  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * (0.60 + 0.35 * vTone) * 2.2 * uWinGlow * fade * vDistGain * gLum, 1.0);
 }
 `;
 
@@ -412,7 +413,7 @@ export const CITY_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('voi
 attribute vec2 aLightSeed;
 attribute float aAmp, aSize, aMid;
 uniform float uLampPx, uWinRate, uCityGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
-varying float vTone, vAmp, vOrigPx, vDrawPx, vHazeSpread;
+varying float vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
@@ -449,12 +450,13 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomBoost = clamp(sqrt(max(1.0, projectionMatrix[1][1] / 1.57)), 1.0, 1.85);
   float lampPxZ = uLampPx * zoomBoost;
-  float basePx = clamp(lampPxZ * aSize, 2.0 * lampPxZ, 9.0 * lampPxZ);
+  float basePx = clamp(lampPxZ * aSize, 1.4 * lampPxZ, 9.0 * lampPxZ);
   float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.0, uBeta, uFogExtKm, 2.5), 18.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
+  vDistGain = aMid > 0.5 ? clamp(pow(3000.0 / max(d, 3000.0), 1.35), 0.04, 1.0) : clamp(pow(30000.0 / max(d, 30000.0), 0.9), 0.08, 1.0);
 }
 `;
 export const CITY_LIGHT_FRAG = /* glsl */ `
@@ -463,7 +465,7 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-varying float vDistM, vTone, vAmp, vOrigPx, vDrawPx, vHazeSpread;
+varying float vDistM, vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
 uniform float uCityGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uCityGlow <= 0.001 || vAmp <= 0.002) discard;
@@ -484,7 +486,7 @@ void main() {
   vec3 Tsum = directI * hz.Tdirect + scHalo * hz.Tscatter;
   if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(4.7) * 0.16, 0.84, 1.16) : 1.0;
-  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * vAmp * 2.4 * (0.55 + 0.35 * vTone) * uCityGlow * gLum, 1.0);
+  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * vAmp * 1.35 * vDistGain * (0.55 + 0.35 * vTone) * uCityGlow * gLum, 1.0);
 }
 `;
 

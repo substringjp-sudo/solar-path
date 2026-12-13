@@ -326,11 +326,22 @@ export function tilePointToLonLat(
   return { lat, lon };
 }
 
+let forceRefreshTileTemplate = false;
+
+function invalidateTileUrlTemplate(): void {
+  cachedTemplatePromise = null;
+  forceRefreshTileTemplate = true;
+}
+
 async function getTileUrlTemplate(): Promise<string> {
   if (!cachedTemplatePromise) {
+    const skipDisk = forceRefreshTileTemplate;
+    forceRefreshTileTemplate = false;
     cachedTemplatePromise = (async () => {
-      const diskTpl = await readJsonDiskCache<string>('tilejson_planet_v1');
-      if (diskTpl && diskTpl.includes('{z}')) return diskTpl;
+      if (!skipDisk) {
+        const diskTpl = await readJsonDiskCache<string>('tilejson_planet_v1');
+        if (diskTpl && diskTpl.includes('{z}')) return diskTpl;
+      }
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 4500);
       try {
@@ -446,11 +457,11 @@ export async function fetchMvtTileRaw(
     } catch { /* ignore disk read error */ }
   }
 
-  const tpl = await getTileUrlTemplate();
-  const url = tpl
-    .replace('{z}', String(tile.z))
-    .replace('{x}', String(tile.x))
-    .replace('{y}', String(tile.y));
+  const buildUrl = (tpl: string) =>
+    tpl
+      .replace('{z}', String(tile.z))
+      .replace('{x}', String(tile.x))
+      .replace('{y}', String(tile.y));
 
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TILE_TIMEOUT_MS);
@@ -458,7 +469,25 @@ export async function fetchMvtTileRaw(
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    const rawBytes = await fetchBinaryBytes(url, ctl.signal);
+    let tpl = await getTileUrlTemplate();
+    let rawBytes: Uint8Array;
+    try {
+      rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if ((msg.includes('HTTP 404') || msg.includes('HTTP 410')) && !ctl.signal.aborted) {
+        invalidateTileUrlTemplate();
+        const nextTpl = await getTileUrlTemplate();
+        if (nextTpl !== tpl) {
+          tpl = nextTpl;
+          rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal);
+        } else {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
     const bytes = await maybeGunzipAsync(rawBytes);
     if (opts.cache !== false) {
       rawTileCache.set(key, bytes);
