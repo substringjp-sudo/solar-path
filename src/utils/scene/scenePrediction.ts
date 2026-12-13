@@ -66,7 +66,7 @@ function computePrediction(
       sunAzDeg
     );
   } catch (err) {
-    console.log('3D prediction error:', err);
+    if (__DEV__) console.log('3D prediction error:', err);
     return null;
   }
 }

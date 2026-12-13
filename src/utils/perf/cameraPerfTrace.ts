@@ -149,7 +149,7 @@ function notify() {
 }
 
 function pushLogLine(line: string, toConsole = true) {
-  if (toConsole) {
+  if (toConsole && typeof __DEV__ !== 'undefined' && __DEV__) {
     console.log(line);
   }
   recentLogs.push(line);

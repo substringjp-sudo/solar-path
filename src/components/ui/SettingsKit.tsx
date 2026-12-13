@@ -9,10 +9,14 @@ import { X } from './icons';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { radius, space, type, tint, TOUCH, icon as iconSize } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
+import { useCelestialStore } from '../../store/useCelestialStore';
+import { L3 } from '../../utils/ui/i18n';
 
 /** 창 제목 줄: 제목(16/800) · 한 줄 설명(13) · 오른쪽 닫기(40). 시트와 가운데 창이 같은 머리를 씁니다. */
-export const SheetHeader: React.FC<{ title: string; subtitle?: string; onClose?: () => void; closeLabel?: string; right?: React.ReactNode }> = ({ title, subtitle, onClose, closeLabel = '닫기', right }) => {
+export const SheetHeader: React.FC<{ title: string; subtitle?: string; onClose?: () => void; closeLabel?: string; right?: React.ReactNode }> = ({ title, subtitle, onClose, closeLabel, right }) => {
   const color = useThemeColors(); const s = useStyles();
+  const language = useCelestialStore((st) => st.language);
+  const resolvedCloseLabel = closeLabel ?? L3(language, '닫기', 'Close', '閉じる');
   return (
     <View style={s.header}>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -21,7 +25,7 @@ export const SheetHeader: React.FC<{ title: string; subtitle?: string; onClose?:
       </View>
       {right}
       {onClose ? (
-        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel={closeLabel} style={s.close}>
+        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel={resolvedCloseLabel} style={s.close}>
           <X size={iconSize.button} color={color.text} strokeWidth={RING.stroke} />
         </Pressable>
       ) : null}

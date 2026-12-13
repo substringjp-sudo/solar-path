@@ -139,15 +139,15 @@ module.exports = {
       },
       infoPlist: {
         NSLocationWhenInUseUsageDescription: "ForeScape requires location access to calculate accurate sunrise/sunset times and display isochrone maps for your current spot.",
-        NSCameraUsageDescription: "ForeScape requires camera access to take beautiful photos of the sunset and share them with the community.",
-        NSPhotoLibraryUsageDescription: "ForeScape requires photo library access to select and upload your saved sunset photos.",
+        NSCameraUsageDescription: "ForeScape requires camera access to capture sunset and sky photos with real-time solar path overlays.",
+        NSPhotoLibraryUsageDescription: "ForeScape requires photo library access to save your sunset photos and solar overlay captures.",
         NSPhotoLibraryAddUsageDescription: "ForeScape requires permission to save beautiful sunset photos to your photo library.",
         ITSAppUsesNonExemptEncryption: false
       }
     },
     android: {
       package: "com.pplaner.forescape",
-      versionCode: 23,
+      versionCode: 43,
       // ForeScape 아이콘(2026-12-13): 노을 띠 배경 + 해 · 점선 태양 궤적 전경 + 테마 아이콘용 단색. 원본 assets/brand/*.svg → tools/brand/render-icons.py.
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",

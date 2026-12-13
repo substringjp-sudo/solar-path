@@ -10,6 +10,7 @@ import { OptionToggleTile } from '../glass/OptionToggleTile';
 import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../../utils/notify/notificationPlan';
 import { hasNotificationPermission } from '../../utils/notify/notificationScheduler';
 import { PRIVACY_URL } from '../../config/links';
+import { API_DATA_ATTRIBUTIONS, ALGORITHM_CREDITS, OPEN_SOURCE_LICENSES, type AttributionEntry } from '../../config/attributions';
 import Constants from 'expo-constants';
 import { springTo, timeTo } from '../../theme/motion';
 import { dataColor as DARK_DATA, tint } from '../../theme/tokens';
@@ -196,17 +197,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     Linking.openSettings();
   };
 
-  const licenses = [
-    { name: 'React', version: '19.1.0', license: 'MIT', url: 'https://react.dev' },
-    { name: 'React Native', version: '0.81.5', license: 'MIT', url: 'https://reactnative.dev' },
-    { name: 'Expo', version: '54.0.35', license: 'MIT', url: 'https://expo.dev' },
-    { name: 'Lucide React Native', version: '0.473.0', license: 'ISC', url: 'https://lucide.dev' },
-    { name: 'Zustand', version: '5.0.3', license: 'MIT', url: 'https://zustand-demo.pmnd.rs' },
-    { name: 'SunCalc', version: '1.9.0', license: 'BSD-2-Clause', url: 'https://github.com/mourner/suncalc' },
-    { name: 'Date-fns', version: '4.1.0', license: 'MIT', url: 'https://date-fns.org' },
-    { name: 'Open-Meteo API', version: 'Weather & Terrain Data', license: 'CC BY-NC 4.0 (Attribution Required)', url: 'https://open-meteo.com' },
-    { name: 'Copernicus Atmosphere Monitoring Service (CAMS)', version: 'Air quality via Open-Meteo', license: 'Contains modified Copernicus Atmosphere Monitoring Service information', url: 'https://atmosphere.copernicus.eu' },
-    { name: 'Google Maps API', version: 'Map SDK', license: 'Google Maps Terms of Service', url: 'https://developers.google.com/maps' },
+  const attributionGroups: ReadonlyArray<{ title: string; items: readonly AttributionEntry[] }> = [
+    { title: L3(language, '외부 API · 공공 데이터', 'APIs & Public Data', '外部API・公開データ'), items: API_DATA_ATTRIBUTIONS },
+    { title: L3(language, '알고리즘 · 천문 카탈로그', 'Algorithms & Catalogs', 'アルゴリズム・星表'), items: ALGORITHM_CREDITS },
+    { title: L3(language, '오픈소스 라이브러리', 'Open Source Libraries', 'オープンソースライブラリ'), items: OPEN_SOURCE_LICENSES },
   ];
 
   // 별도 팝업이 아니라, 아래 패널(독)이 그대로 위로 높아지는 모양: 어둡게 덮는 막 없이 같은 매트 판 · 같은 두꺼운 윗선.
@@ -574,26 +568,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <Text style={[styles.licensesToggleText, { color: color.text }]}>{t('openSourceLicenses', language)}</Text>
                     </View>
                     <Text style={{ color: color.accent, fontSize: 11, fontWeight: '700' }}>
-                      {showLicenses ? 'HIDE' : 'SHOW'}
+                      {showLicenses ? L3(language, '접기', 'HIDE', '閉じる') : L3(language, '보기', 'SHOW', '表示')}
                     </Text>
                   </PressScale>
 
-                  {/* Licenses List Accordion */}
+                  {/* Licenses & Attributions Accordion */}
                   {showLicenses && (
                     <View style={[styles.licensesContainer, { backgroundColor: tint(color.text, 0.05) }]}>
-                      {licenses.map((lib, idx) => (
-                        <View 
-                          key={lib.name} 
-                          style={[
-                            styles.licenseItem, 
-                            idx < licenses.length - 1 && { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }
-                          ]}
-                        >
-                          <View style={styles.licenseItemHeader}>
-                            <Text style={[styles.libName, { color: color.text }]}>{lib.name}</Text>
-                            <Text style={[styles.libVersion, { color: color.textDim }]}>v{lib.version}</Text>
-                          </View>
-                          <Text style={styles.libLicense}>License: {lib.license}</Text>
+                      {attributionGroups.map((group, gIdx) => (
+                        <View key={group.title} style={gIdx > 0 ? { marginTop: 12 } : undefined}>
+                          <Text style={[styles.sectionTitle, { color: color.accent, marginBottom: 4, fontSize: 11 }]}>
+                            {group.title}
+                          </Text>
+                          {group.items.map((lib, idx) => (
+                            <PressScale
+                              key={lib.name}
+                              onPress={() => Linking.openURL(lib.url)}
+                              style={[
+                                styles.licenseItem,
+                                idx < group.items.length - 1 && { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth },
+                              ]}
+                            >
+                              <View style={styles.licenseItemHeader}>
+                                <Text style={[styles.libName, { color: color.text, flex: 1, marginRight: 8 }]}>{lib.name}</Text>
+                                <Text style={[styles.libVersion, { color: color.textDim }]}>{lib.meta}</Text>
+                              </View>
+                              <Text style={styles.libLicense}>{lib.license}</Text>
+                            </PressScale>
+                          ))}
                         </View>
                       ))}
                     </View>

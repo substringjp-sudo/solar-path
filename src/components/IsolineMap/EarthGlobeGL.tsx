@@ -172,7 +172,7 @@ function finishEarthTexture(tex: THREE.Texture): THREE.Texture {
 const ASSET_TIMEOUT_MS = 12000;
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(what + ' 시간 초과 ' + ms + 'ms')), ms);
+    const t = setTimeout(() => reject(new Error(`${what} timeout (${ms}ms)`)), ms);
     p.then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
   });
 }

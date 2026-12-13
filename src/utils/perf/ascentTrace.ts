@@ -53,6 +53,8 @@ export function flushAscent(): void {
   if (!lines.length) return;
   seq += 1;
   const text = `[상승계측] #${seq}\n${lines.join('\n')}`;
-  console.log(text);
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    console.log(text);
+  }
   (globalThis as any).__ascentTraceLast = text;
 }

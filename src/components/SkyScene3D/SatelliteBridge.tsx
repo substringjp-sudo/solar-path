@@ -14,6 +14,7 @@ import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, P_HANDOFF, clamp01, lonDeltaForPr
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
 import { prewarmRegionalBridge } from '../../utils/terrain/satTileCache';
 import { useCelestialStore } from '../../store/useCelestialStore';
+import { L3 } from '../../utils/ui/i18n';
 import { SatelliteBridgeScene } from './SatelliteBridgeScene';
 import { useSatelliteBridgeGestures, type BridgeGestureView } from './useSatelliteBridgeGestures';
 
@@ -350,6 +351,7 @@ function SatelliteBridgeControls({
   onToggleOrbit: () => void;
   onResetNorth: () => void;
 }) {
+  const language = useCelestialStore((s) => s.language);
   return (
     <View style={styles.controlsCol} pointerEvents="box-none">
       <TouchableOpacity activeOpacity={0.8} onPress={onToggle2D3D}>
@@ -361,14 +363,18 @@ function SatelliteBridgeControls({
       <TouchableOpacity activeOpacity={0.8} onPress={onToggleOrbit}>
         <GlassSurface blurred style={[styles.pillBtn, orbitMode && styles.pillBtnActive]}>
           <RotateCw size={14} color={orbitMode ? '#38BDF8' : '#E2E8F0'} />
-          <Text style={[styles.pillText, orbitMode && styles.pillTextActive]}>회전</Text>
+          <Text style={[styles.pillText, orbitMode && styles.pillTextActive]}>
+            {L3(language, '회전', 'Rotate', '回転')}
+          </Text>
         </GlassSurface>
       </TouchableOpacity>
       {isRotated && (
         <TouchableOpacity activeOpacity={0.8} onPress={onResetNorth}>
           <GlassSurface blurred style={styles.pillBtn}>
             <Compass size={14} color="#E2E8F0" />
-            <Text style={styles.pillText}>북쪽</Text>
+            <Text style={styles.pillText}>
+              {L3(language, '북쪽', 'North', '北')}
+            </Text>
           </GlassSurface>
         </TouchableOpacity>
       )}
@@ -380,7 +386,7 @@ const styles = StyleSheet.create({
   root: { backgroundColor: '#061121', overflow: 'hidden' },
   controlsCol: { position: 'absolute', top: 64, right: 12, gap: 8, alignItems: 'flex-end' },
   pillBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 16 },
-  pillBtnActive: { borderColor: 'rgba(56, 189, 248, 0.55)', backgroundColor: 'rgba(14, 116, 144, 0.35)' },
+  pillBtnActive: { backgroundColor: 'rgba(14, 116, 144, 0.35)' },
   pillText: { color: '#E2E8F0', fontSize: 12, fontWeight: '600' },
   pillTextActive: { color: '#38BDF8' },
 });

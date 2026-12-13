@@ -591,10 +591,16 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, R
 
   render() {
     if (this.state.hasError) {
+      const language = useCelestialStore.getState().language;
       return (
         <View style={{ flex: 1, backgroundColor: '#0A0E17', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Text style={{ color: '#F8FAFC', fontSize: 18, fontWeight: '700', marginBottom: 8 }}>
-            화면을 표시하는 중 문제가 생겼습니다
+          <Text style={{ color: '#F8FAFC', fontSize: 18, fontWeight: '700', marginBottom: 8, textAlign: 'center' }}>
+            {L3(
+              language,
+              '화면을 표시하는 중 문제가 생겼습니다',
+              'Something went wrong while rendering the screen',
+              '画面の表示中に問題が発生しました',
+            )}
           </Text>
           <Text style={{ color: '#94A3B8', fontSize: 13, textAlign: 'center', marginBottom: 20 }} numberOfLines={3}>
             {this.state.errorMessage}
@@ -604,7 +610,9 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, R
             activeOpacity={0.8}
             style={{ backgroundColor: '#2563EB', paddingHorizontal: 20, paddingVertical: 11, borderRadius: 10 }}
           >
-            <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '600' }}>다시 불러오기</Text>
+            <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '600' }}>
+              {L3(language, '다시 불러오기', 'Reload', '再読み込み')}
+            </Text>
           </TouchableOpacity>
         </View>
       );

@@ -179,7 +179,7 @@ export function useSkyHead(c: C0) {
           }
         })
         .catch((err) => {
-          console.log('3D terrain profile fetch error:', err);
+          if (__DEV__) console.log('3D terrain profile fetch error:', err);
         });
     }
   }, [isCacheHydrated, latitude, longitude, terrainCacheList, addTerrainCache]);

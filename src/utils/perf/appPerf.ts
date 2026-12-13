@@ -94,8 +94,10 @@ function metaText(m?: Meta): string {
 function emit(line: string): void {
   lines.push(line);
   if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
-  // eslint-disable-next-line no-console
-  console.log(line);
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    // eslint-disable-next-line no-console
+    console.log(line);
+  }
 }
 
 function record(name: string, ms: number, frames: number, slow: number): void {
@@ -244,8 +246,10 @@ export function perfReport(): string {
   const out = ['[성능요약] 이름 | 횟수 | 평균ms | p95 | 최대 | 느린프레임%'];
   for (const r of rows) out.push(`  ${r.name} | ${r.n} | ${Math.round(r.avg)} | ${Math.round(r.p95)} | ${Math.round(r.max)} | ${r.slowPct.toFixed(0)}`);
   const text = out.join('\n');
-  // eslint-disable-next-line no-console
-  console.log(text);
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    // eslint-disable-next-line no-console
+    console.log(text);
+  }
   return text;
 }
 

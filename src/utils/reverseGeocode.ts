@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { readJsonDiskCache, writeJsonDiskCache } from './cache/jsonDiskCache';
+import { useCelestialStore } from '../store/useCelestialStore';
 
 const cache = new Map<string, string>();
 const REVGEO_TTL_MS = 30 * 86400_000;
@@ -62,8 +63,9 @@ function formatAddress(addr: Location.LocationGeocodedAddress): string {
 export async function getAdministrativeAreaName(lat: number, lon: number): Promise<string | null> {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
 
-  // 약 1km 격자 키
-  const cacheKey = `${lat.toFixed(2)}_${lon.toFixed(2)}`;
+  // 약 1km 격자 키 (웹에서는 앱 언어별로 분리 캐시)
+  const webLang = Platform.OS === 'web' ? (useCelestialStore.getState().language || 'en') : '';
+  const cacheKey = webLang ? `${lat.toFixed(2)}_${lon.toFixed(2)}_${webLang}` : `${lat.toFixed(2)}_${lon.toFixed(2)}`;
   if (cache.has(cacheKey)) {
     return cache.get(cacheKey) || null;
   }
@@ -86,8 +88,8 @@ export async function getAdministrativeAreaName(lat: number, lon: number): Promi
         }
       }
     } else {
-      // 2. 웹(Web) 환경 무료 클라이언트 역지오코딩
-      const res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=ko`);
+      // 2. 웹(Web) 환경 무료 클라이언트 역지오코딩 (앱 언어 설정 반영)
+      const res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=${encodeURIComponent(webLang)}`);
       if (res.ok) {
         const data = await res.json();
         const city = data.city || data.locality || data.principalSubdivision;

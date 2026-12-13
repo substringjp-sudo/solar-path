@@ -16,6 +16,8 @@ import { ChevronDown, ChevronRight, ChevronUp } from '../ui/icons';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { radius, space, type, TOUCH } from '../../theme/tokens';
+import { useCelestialStore } from '../../store/useCelestialStore';
+import { L3 } from '../../utils/ui/i18n';
 
 interface CollapsibleProps {
   title: string;
@@ -37,6 +39,7 @@ interface CollapsibleProps {
 export const Collapsible: React.FC<CollapsibleProps> = ({ title, right, peek, big, accent, defaultOpen = false, open, onOpenChange, children }) => {
   const color = useThemeColors();
   const styles = useStyles();
+  const language = useCelestialStore((s) => s.language);
   const [isOpen, setOpen] = useState(open ?? defaultOpen);
   useEffect(() => { if (open != null) setOpen(open); }, [open]);
   const toggle = () => { const next = !isOpen; setOpen(next); onOpenChange?.(next); };
@@ -48,7 +51,9 @@ export const Collapsible: React.FC<CollapsibleProps> = ({ title, right, peek, bi
         accessibilityRole="button"
         accessibilityState={{ expanded: isOpen }}
         accessibilityLabel={title}
-        accessibilityHint={isOpen ? '누르면 접습니다' : '누르면 자세한 내용이 펼쳐집니다'}
+        accessibilityHint={isOpen
+          ? L3(language, '누르면 접습니다', 'Tap to collapse', 'タップして折りたたむ')
+          : L3(language, '누르면 자세한 내용이 펼쳐집니다', 'Tap to expand details', 'タップして詳細を開く')}
       >
         {isOpen ? <ChevronDown size={14} color={color.accent} /> : <ChevronRight size={14} color={color.textMute} />}
         <Text style={big ? styles.titleBig : styles.title} numberOfLines={1}>{title}</Text>
@@ -71,9 +76,11 @@ interface FoldProps {
   children?: React.ReactNode;
 }
 
-export const Fold: React.FC<FoldProps> = ({ label, closeLabel = '접기', defaultOpen = false, open, onOpenChange, children }) => {
+export const Fold: React.FC<FoldProps> = ({ label, closeLabel, defaultOpen = false, open, onOpenChange, children }) => {
   const color = useThemeColors();
   const styles = useStyles();
+  const language = useCelestialStore((s) => s.language);
+  const resolvedCloseLabel = closeLabel ?? L3(language, '접기', 'Collapse', '折りたたむ');
   const [isOpen, setOpen] = useState(open ?? defaultOpen);
   useEffect(() => { if (open != null) setOpen(open); }, [open]);
   const set = (next: boolean) => { setOpen(next); onOpenChange?.(next); };
@@ -85,9 +92,9 @@ export const Fold: React.FC<FoldProps> = ({ label, closeLabel = '접기', defaul
         onPress={() => set(!isOpen)}
         accessibilityRole="button"
         accessibilityState={{ expanded: isOpen }}
-        accessibilityLabel={isOpen ? closeLabel : label}
+        accessibilityLabel={isOpen ? resolvedCloseLabel : label}
       >
-        <Text style={styles.foldText}>{isOpen ? closeLabel : label}</Text>
+        <Text style={styles.foldText}>{isOpen ? resolvedCloseLabel : label}</Text>
         {isOpen ? <ChevronUp size={14} color={color.textDim} /> : <ChevronDown size={14} color={color.textDim} />}
       </PressScale>
     </View>

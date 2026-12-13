@@ -12,6 +12,8 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 import { lensLine } from '../../utils/photo/lensInfo';
+import { useCelestialStore } from '../../store/useCelestialStore';
+import { L3 } from '../../utils/ui/i18n';
 
 interface ViewfinderOverlayProps {
   cameraAzimuth: number;    // 0 ~ 360°
@@ -158,14 +160,16 @@ export const ViewfinderOverlay: React.FC<ViewfinderOverlayProps> = ({
     return ticks;
   }, [roundedElev]);
 
+  const language = useCelestialStore((s) => s.language);
+
   // 좌측 수직 FOV 눈금자 틱 생성 (-20° ~ +20° 범위)
   const fovHint = useMemo(() => {
-    if (roundedFov >= 82) return '0.6x · 인간 시야';
-    if (roundedFov >= 65) return '1x 카메라';
-    if (roundedFov >= 48) return '유의미한 시야';
-    if (roundedFov >= 30) return '2x 망원';
-    return '3x 망원';
-  }, [roundedFov]);
+    if (roundedFov >= 82) return L3(language, '0.6x · 인간 시야', '0.6x · Wide view', '0.6x · 広角視野');
+    if (roundedFov >= 65) return L3(language, '1x 카메라', '1x Camera', '1x カメラ');
+    if (roundedFov >= 48) return L3(language, '유의미한 시야', 'Standard view', '標準視野');
+    if (roundedFov >= 30) return L3(language, '2x 망원', '2x Telephoto', '2x 望遠');
+    return L3(language, '3x 망원', '3x Telephoto', '3x 望遠');
+  }, [roundedFov, language]);
 
   const fovTicks = useMemo(() => {
     const ticks = [];
@@ -226,7 +230,7 @@ export const ViewfinderOverlay: React.FC<ViewfinderOverlayProps> = ({
       );
     }
     return ticks;
-  }, [roundedFov]);
+  }, [roundedFov, fovHint]);
 
   const lens = useMemo(() => (lensAspect != null ? lensLine(cameraFov, lensAspect) : null), [cameraFov, lensAspect]);
   const fovText = cameraFov < 10 ? cameraFov.toFixed(1) : String(roundedFov);
