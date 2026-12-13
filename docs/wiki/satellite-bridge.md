@@ -38,3 +38,9 @@
 - `bridgeFrameRenderer.ts`: 매 프레임 ① `LightBaker.bakeIfNeeded`(바뀐 슬롯만 조명 굽기) ② 동적 해상도(연속 렌더 중 프레임 간격으로 0.5~1.0) ③ 기반 장면 → 깊이 지움 → 미세 장면 ④ 배율 < 1 이면 확대 복사, 0.3초 뒤 원래 해상도로 다시.
 - `satelliteLightBake.ts`: `TERRAIN_LIGHT_GLSL`(고도 읽기 · 그림자 · 골짜기 어둠) 공용, 조명 텍스처 R=해 빛 · G=골짜기 어둠 · B=볼록함/1.2.
 - 남은 큰 일: GL 컨텍스트 하나로 합치기(지상 3D · 브릿지 · 지구본), 도시 격자 · 고도 처리 C++ 이전, 폰 실측.
+
+
+### 2026-12-13 근본 대책 C·D(일부)
+- 도시 격자: `collectCityTile`(JS, 디코드·모양 수집) → `nativeCityRasterAsync`(C++ `city_raster_bake.h`, JS 스레드 밖) → 없으면 `fillCityShapes`(JS). `tools/precompute/verify-city-raster.js` 로 0 바이트 차이 확인.
+- GL 겹침: 부모가 `setView({qualityCap})` 로 겹침 구간 배율 0.6 상한(`BridgeFrameRenderer.maxScale`). 지구본은 opacity 0 이면 원래 안 그림.
+- 남은 일: GL 컨텍스트 하나로 합치기(큰 갈아엎기), DEM 처리 추가 C++ 이전, 폰 실측.

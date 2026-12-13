@@ -58,6 +58,7 @@ export interface NativeBakeNative {
   bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
   buildRegionalTerrainMesh?(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): unknown;
   buildRegionalTerrainMeshAsync?(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): Promise<unknown>;
+  cityRasterAsync?(ints: number[], polyBytes: Uint8Array, roadBytes: Uint8Array): Promise<unknown>;
 }
 
 const ExpoNative = loadExpoNative();
@@ -1589,4 +1590,23 @@ export async function nativeBuildRegionalTerrainMeshAsync(args: {
       args.gridW * args.gridH,
     );
   } catch { return null; }
+}
+
+/**
+ * 위성 브릿지 도시 높이 격자 채우기(C++, JS 스레드 밖). 백엔드에 없으면 null → JS `fillCityShapes` 로 대신.
+ * polys/roads 형식은 src/utils/buildings/cityHeightRaster.ts 의 `CityShapes`.
+ */
+export async function nativeCityRasterAsync(px: number, polys: Float32Array, roads: Float32Array): Promise<Uint8Array | null> {
+  const b = getBackend();
+  if (typeof b?.cityRasterAsync !== 'function') return null;
+  try {
+    const raw = toRawBytes(await b.cityRasterAsync(
+      [px],
+      new Uint8Array(polys.buffer, polys.byteOffset, polys.byteLength),
+      new Uint8Array(roads.buffer, roads.byteOffset, roads.byteLength),
+    ));
+    return raw && raw.byteLength === px * px * 4 ? new Uint8Array(raw) : null;
+  } catch {
+    return null;
+  }
 }

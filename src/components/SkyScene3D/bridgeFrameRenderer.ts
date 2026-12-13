@@ -28,6 +28,8 @@ export class BridgeFrameRenderer {
   private emaMs = 16;
   private refineTimer: ReturnType<typeof setTimeout> | null = null;
   private refine = false;
+  /** 다른 GL 층(지상 3D · 지구본)과 겹쳐 그리는 전환 구간에서 배율 상한 — 두 컨텍스트가 동시에 GPU 를 쓰는 동안 이쪽 비용을 줄인다. */
+  public maxScale = 1;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly onNeedFrame: () => void) {
     const q = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.blitMat);
@@ -48,7 +50,7 @@ export class BridgeFrameRenderer {
       if (this.emaMs > SLOW_MS) this.scale = Math.max(MIN_SCALE, this.scale - 0.1);
       else if (this.emaMs < FAST_MS) this.scale = Math.min(1, this.scale + 0.05);
     }
-    const s = this.refine ? 1 : this.scale;
+    const s = Math.min(this.maxScale, this.refine ? 1 : this.scale);
     this.refine = false;
 
     this.baker.bakeIfNeeded(this.renderer, slots);
@@ -68,7 +70,8 @@ export class BridgeFrameRenderer {
       this.renderer.setRenderTarget(null);
       this.blitMat.uniforms.uTex.value = this.rt.texture;
       this.renderer.render(this.blitScene, this.blitCam);
-      // 손을 뗀 뒤 원래 해상도로 한 번 더(낮은 배율로 멈춰 흐려 보이지 않게)
+      // 손을 뗀 뒤 원래 해상도로 한 번 더(낮은 배율로 멈춰 흐려 보이지 않게). 겹침 구간 상한 때문이면 다시 그려도 같으니 생략
+      if (this.maxScale < 0.999 && s >= this.maxScale - 1e-3) return;
       if (this.refineTimer) clearTimeout(this.refineTimer);
       this.refineTimer = setTimeout(() => { this.refineTimer = null; this.refine = true; this.onNeedFrame(); }, REFINE_MS);
     }

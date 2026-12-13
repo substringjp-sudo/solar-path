@@ -17,7 +17,7 @@ import { SatelliteBridgeScene } from './SatelliteBridgeScene';
 import { useSatelliteBridgeGestures, type BridgeGestureView } from './useSatelliteBridgeGestures';
 
 export interface SatelliteBridgeHandle {
-  setView: (v: { lat: number; lon: number; lonDelta: number; width: number }) => void;
+  setView: (v: { lat: number; lon: number; lonDelta: number; width: number; qualityCap?: number }) => void;
 }
 
 interface SatelliteBridgeProps {
@@ -232,7 +232,8 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   });
 
   useImperativeHandle(ref, () => ({
-    setView: ({ lat, lon, lonDelta, width: w }) => {
+    setView: ({ lat, lon, lonDelta, width: w, qualityCap }) => {
+      sceneRef.current?.setQualityCap(qualityCap ?? 1);
       const cur = viewRef.current;
       const next: BridgeGestureView = interactiveRef.current
         ? { ...cur, lat, lon, lonDelta }

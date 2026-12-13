@@ -38,6 +38,7 @@ const STEPS = [
   { name: 'flow-bake(C++↔JS)', ...node('tools/precompute/verify-flow-bake.js') },
   { name: 'wave(C++↔JS)', ...node('tools/precompute/verify-wave.js') },
   { name: 'canvas(C++↔JS)', ...node('tools/precompute/verify-canvas.js') },
+  { name: 'city-raster(C++↔JS)', ...node('tools/precompute/verify-city-raster.js') },
   { name: 'cancel', ...node('tools/precompute/verify-cancel.js') },
   { name: 'shader-stagger', ...node('tools/precompute/verify-shader-stagger.js') },
   { name: 'wasm', ...node('modules/native-bake/wasm/verify-wasm.mjs') },

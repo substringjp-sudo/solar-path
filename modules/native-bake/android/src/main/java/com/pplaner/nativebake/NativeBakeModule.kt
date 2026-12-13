@@ -54,6 +54,7 @@ class NativeBakeModule : Module() {
   private external fun nativeBuildCityLightPoints(ints: IntArray, scalars: DoubleArray, mapBytes: ByteArray, occBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBakeGlobalCloudGrid(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
   private external fun nativeBuildRegionalTerrainMesh(ints: IntArray, scalars: DoubleArray, demRgbaBytes: ByteArray): ByteArray?
+  private external fun nativeCityRaster(ints: IntArray, polyBytes: ByteArray, roadBytes: ByteArray): ByteArray?
 
   /**
    * 세대 번호 기반 latest-wins 실행기:
@@ -270,6 +271,9 @@ class NativeBakeModule : Module() {
     }
     AsyncFunction("buildRegionalTerrainMeshAsync") { ints: List<Int>, scalars: List<Double>, demRgbaBytes: ByteArray ->
       nativeBuildRegionalTerrainMesh(ints.toIntArray(), scalars.toDoubleArray(), demRgbaBytes)
+    }
+    AsyncFunction("cityRasterAsync") { ints: List<Int>, polyBytes: ByteArray, roadBytes: ByteArray ->
+      nativeCityRaster(ints.toIntArray(), polyBytes, roadBytes)
     }
   }
 }

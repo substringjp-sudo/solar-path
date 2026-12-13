@@ -536,6 +536,8 @@ export class SatelliteBridgeScene {
     return { latitude: ll.lat, longitude: ll.lon };
   }
 
+  /** 전환 겹침 구간에서 렌더 배율 상한(1 = 제한 없음). */
+  public setQualityCap(cap: number): void { if (Math.abs(this.frame.maxScale - cap) > 1e-3) { this.frame.maxScale = cap; this.requestRender(); } }
   public requestRender(): void {
     if (this.disposed) return;
     this.dirty = true;

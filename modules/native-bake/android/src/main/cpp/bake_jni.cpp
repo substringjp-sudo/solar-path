@@ -71,6 +71,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "globe_bake.h"
 #include "global_cloud_bake.h"
 #include "regional_terrain_bake.h"
+#include "city_raster_bake.h"
 #include "canvas_bake.h"
 #include "far_lights_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
@@ -916,5 +917,25 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildRegionalTerrainMesh(
   if (!ok) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
   env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 위성 브릿지 도시 높이 격자 채우기 → RGBA8(px*px*4). ints=[px], polyBytes/roadBytes = float32 LE 배열(city_raster_bake.h).
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeCityRaster(
+    JNIEnv* env, jobject, jintArray intsArr, jbyteArray polyBytes, jbyteArray roadBytes) {
+  if (!intsArr || !polyBytes || !roadBytes || env->GetArrayLength(intsArr) < 1) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  const int px = iv[0];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (px <= 0 || px > 4096) return nullptr;
+  std::vector<float> polys((size_t)env->GetArrayLength(polyBytes) / sizeof(float));
+  std::vector<float> roads((size_t)env->GetArrayLength(roadBytes) / sizeof(float));
+  if (!polys.empty()) env->GetByteArrayRegion(polyBytes, 0, (jsize)(polys.size() * sizeof(float)), reinterpret_cast<jbyte*>(polys.data()));
+  if (!roads.empty()) env->GetByteArrayRegion(roadBytes, 0, (jsize)(roads.size() * sizeof(float)), reinterpret_cast<jbyte*>(roads.data()));
+  std::vector<uint8_t> out((size_t)px * px * 4, 0);
+  bake::fillCityShapesCpp(px, polys.data(), polys.size(), roads.data(), roads.size(), out.data());
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }

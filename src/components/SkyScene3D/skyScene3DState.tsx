@@ -631,7 +631,9 @@ export function useSky3D0(c: C0) {
         const vs = viewSizeRef.current;
         const d = lonDeltaForProgress(pp, homeRef.current.latitude, vs.w / vs.h);
         if (pp <= P_GLOBE_FADE_END + 0.08 || !globeReadyRef.current) {
-          satelliteBridgeRef.current?.setView({ lat: cc.latitude, lon: cc.longitude, lonDelta: d, width: vs.w });
+          // 다른 GL 층과 겹치는 전환 구간(3D↔브릿지, 브릿지↔지구본)에서는 브릿지 렌더 배율을 0.6 으로 묶어 동시 GPU 부하를 줄임(2026-12-13 GPU 행)
+          const overlap = pp < P_HANDOFF || (globeReadyRef.current && pp > P_GLOBE_FADE_START);
+          satelliteBridgeRef.current?.setView({ lat: cc.latitude, lon: cc.longitude, lonDelta: d, width: vs.w, qualityCap: overlap ? 0.6 : 1 });
         }
         if (pp >= P_HANDOFF) {
           mapGlobeRef.current?.setView({ radius: globeRadiusForDelta(cc.latitude, d, vs.w), center: cc, morph: globeMorphRef.current });
