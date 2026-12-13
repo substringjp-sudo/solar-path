@@ -13,11 +13,13 @@ import { GlassSurface } from '../glass/GlassSurface';
 import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, P_HANDOFF, clamp01, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
 import { prewarmRegionalBridge } from '../../utils/terrain/satTileCache';
+import { useCelestialStore } from '../../store/useCelestialStore';
 import { SatelliteBridgeScene } from './SatelliteBridgeScene';
 import { useSatelliteBridgeGestures, type BridgeGestureView } from './useSatelliteBridgeGestures';
 
 export interface SatelliteBridgeHandle {
   setView: (v: { lat: number; lon: number; lonDelta: number; width: number; qualityCap?: number }) => void;
+  setDialView?: (patch: { tiltDeg?: number; yawDeg?: number; fovZoom?: number; exagScale?: number }) => void;
 }
 
 interface SatelliteBridgeProps {
@@ -136,21 +138,23 @@ function useBridgePoseAnimator(
   return { stopPoseAnim, animateTiltYaw };
 }
 
+function pushBridgeTelemetry(
+  v: BridgeGestureView,
+  scene: SatelliteBridgeScene | null,
+  fovZoom: number,
+  exagScale: number,
+): void {
+  const t = scene?.getTelemetry();
+  useCelestialStore.getState().patchStageTelemetry({
+    satLat: v.lat, satLon: v.lon, satTiltDeg: v.tiltDeg, satYawDeg: v.yawDeg, satZoomX: fovZoom, satExagScale: exagScale,
+    ...(t ? { satAltKm: t.camAltKm, satSpanKm: t.viewWidthKm, satBlockZoom: t.blockZoom, satGroundElevM: t.groundElevM, satPeakElevM: t.peakElevM, satPeakDistKm: t.peakDistKm, satPeakAzDeg: t.peakAzDeg, satWestHorizonDeg: t.westHorizonDeg } : {}),
+  });
+}
+
 export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle, SatelliteBridgeProps>(({
-  homeLat,
-  width,
-  height,
-  sunAltitude,
-  sunAzimuth = 180,
-  selectedDateMs,
-  opacity,
-  initialLat,
-  initialLon,
-  initialLonDelta,
-  interactive = false,
-  onViewChanging,
-  onViewChange,
-  onSelectLocation,
+  homeLat, width, height, sunAltitude, sunAzimuth = 180, selectedDateMs, opacity,
+  initialLat, initialLon, initialLonDelta, interactive = false,
+  onViewChanging, onViewChange, onSelectLocation,
 }, ref) => {
   const sceneRef = useRef<SatelliteBridgeScene | null>(null);
   const sizeRef = useRef({ w: Math.max(1, width), h: Math.max(1, height) });
@@ -172,15 +176,26 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   const [isTilted, setIsTilted] = useState(initialTilt > 6);
   const [isRotated, setIsRotated] = useState(false);
   const viewRef = useRef<BridgeGestureView>({ lat: initialLat, lon: initialLon, lonDelta: initialLonDelta, yawDeg: 0, tiltDeg: initialTilt });
+  const fovZoomRef = useRef(1);
+  const exagScaleRef = useRef(1);
+  const lastTelMsRef = useRef(0);
+
+  const emitTelemetry = useCallback((force = false) => {
+    const now = Date.now();
+    if (!force && now - lastTelMsRef.current < 160) return;
+    lastTelMsRef.current = now;
+    pushBridgeTelemetry(viewRef.current, sceneRef.current, fovZoomRef.current, exagScaleRef.current);
+  }, []);
 
   const applyPose = useCallback((next: BridgeGestureView, notifyParent: boolean) => {
     viewRef.current = next;
     const { w, h } = sizeRef.current;
-    sceneRef.current?.setView({ ...next, width: w, height: h });
+    sceneRef.current?.setView({ ...next, width: w, height: h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
     const tilted = next.tiltDeg > 6;
     const rotated = Math.min(next.yawDeg, 360 - next.yawDeg) > 2;
     setIsTilted((prev) => (prev === tilted ? prev : tilted));
     setIsRotated((prev) => (prev === rotated ? prev : rotated));
+    emitTelemetry(false);
     if (notifyParent) {
       onViewChangingRef.current?.({
         latitude: next.lat,
@@ -188,7 +203,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
         radius: globeRadiusForDelta(next.lat, next.lonDelta, w),
       });
     }
-  }, []);
+  }, [emitTelemetry]);
 
   const { stopPoseAnim, animateTiltYaw } = useBridgePoseAnimator(viewRef, applyPose);
 
@@ -218,17 +233,8 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   const minLonDeltaRef = useRef(0);
   minLonDeltaRef.current = lonDeltaForProgress(P_HANDOFF, homeLat, sizeRef.current.w / sizeRef.current.h);
   const panResponder = useSatelliteBridgeGestures({
-    minLonDeltaRef,
-    interactiveRef,
-    orbitModeRef,
-    viewRef,
-    sizeRef,
-    applyPose,
-    notifySettled,
-    panByScreenDelta,
-    pickLatLon,
-    onUserAdjustTilt,
-    onSelectLocationRef,
+    minLonDeltaRef, interactiveRef, orbitModeRef, viewRef, sizeRef,
+    applyPose, notifySettled, panByScreenDelta, pickLatLon, onUserAdjustTilt, onSelectLocationRef,
   });
 
   useImperativeHandle(ref, () => ({
@@ -239,12 +245,32 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
         ? { ...cur, lat, lon, lonDelta }
         : { lat, lon, lonDelta, yawDeg: 0, tiltDeg: crossfadeTargetTilt(lonDelta) };
       viewRef.current = next;
-      sceneRef.current?.setView({ ...next, width: Math.max(1, w || sizeRef.current.w), height: sizeRef.current.h });
+      sceneRef.current?.setView({ ...next, width: Math.max(1, w || sizeRef.current.w), height: sizeRef.current.h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
+      emitTelemetry(false);
     },
-  }), []);
+    setDialView: (patch) => {
+      stopPoseAnim();
+      const cur = viewRef.current;
+      if (patch.fovZoom !== undefined) fovZoomRef.current = Math.max(0.5, Math.min(4.0, patch.fovZoom));
+      if (patch.exagScale !== undefined) exagScaleRef.current = Math.max(0.5, Math.min(3.0, patch.exagScale));
+      applyPose({
+        ...cur,
+        tiltDeg: patch.tiltDeg !== undefined ? Math.max(0, Math.min(80, patch.tiltDeg)) : cur.tiltDeg,
+        yawDeg: patch.yawDeg !== undefined ? (((patch.yawDeg % 360) + 360) % 360) : cur.yawDeg,
+      }, false);
+      emitTelemetry(true);
+    },
+  }), [applyPose, emitTelemetry, stopPoseAnim]);
 
   useEffect(() => {
-    sceneRef.current?.setView({ ...viewRef.current, width: Math.max(1, width), height: Math.max(1, height) });
+    if (!interactive) return;
+    emitTelemetry(true);
+    const t = setTimeout(() => emitTelemetry(true), 1200);
+    return () => clearTimeout(t);
+  }, [interactive, emitTelemetry]);
+
+  useEffect(() => {
+    sceneRef.current?.setView({ ...viewRef.current, width: Math.max(1, width), height: Math.max(1, height), fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
   }, [width, height]);
 
   useEffect(() => {
@@ -259,9 +285,10 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
 
   const onContextCreate = useCallback((gl: ExpoWebGLRenderingContext) => {
     sceneRef.current?.dispose();
-    const sc = new SatelliteBridgeScene(gl, { ...viewRef.current, width: sizeRef.current.w, height: sizeRef.current.h });
+    const sc = new SatelliteBridgeScene(gl, { ...viewRef.current, width: sizeRef.current.w, height: sizeRef.current.h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
     sc.setEnvironment(sunAltitude, sunAzimuth, selectedDateMs ?? Date.now());
     sceneRef.current = sc;
+    setTimeout(() => emitTelemetry(true), 500);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggle2D3D = useCallback(() => {

@@ -22,6 +22,7 @@ import { SEA_MASK_RADIUS_M } from '../../engine/scene/SeaPlane';
 import { assignLayer, LAYER_MID } from '../../engine/scene/SceneComposer';
 import { globeRadiusForDelta, deltaForGlobeRadius } from '../../utils/terrain/mapProjection';
 import { P_MAP_MOUNT, P_HANDOFF, P_GLOBE_FADE_START, P_GLOBE_FADE_END, P_MAX, lonDeltaForProgress, progressForLonDelta } from '../../utils/navigation/zoomContinuum';
+import { syncStageToStore } from './stageDialActions';
 import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
 import { useSatelliteBridgePrefetch } from './SatelliteBridge';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
@@ -552,6 +553,7 @@ export function useSky3D5(c: C5) {
   const bridgeMounted = isActive && (ascended || bridgeWarm) && (zoomProgressState < P_GLOBE_FADE_END + 0.06 || !globeReady);
   const isGlobeMode = overlayMode === 'globe';
   useEffect(() => { onSpaceModeChange?.(isGlobeMode); }, [isGlobeMode, onSpaceModeChange]);
+  useEffect(() => { syncStageToStore(zoomProgressState, isGlobeMode, homeRef.current.latitude, sceneW / Math.max(1, sceneH), mapCenterRef.current); }, [zoomProgressState, isGlobeMode, sceneW, sceneH]);
   const globeMounted = mapMounted;
   const sunOverlayDelta = Math.pow(2, Math.round(Math.log2(currentLonDelta) * 2) / 2);
   const sunOverlay = useMemo(() => (!mapShown || isGlobeMode ? null : buildSunOverlay(new Date(overlayMinute * 60000), curLat, curLon, sunOverlayDelta)), [mapShown, isGlobeMode, curLat, curLon, sunOverlayDelta, overlayMinute]);
@@ -623,7 +625,9 @@ export function useSky3D5(c: C5) {
     cancelSettle();
     lastViewMoveMsRef.current = Date.now();
     mapCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
-    applyZoomProgress(progressForGlobe(v), { keepCenter: true });
+    const p = progressForGlobe(v);
+    applyZoomProgress(p, { keepCenter: true });
+    if (p >= P_GLOBE_FADE_START) syncStageToStore(p, true, homeRef.current.latitude, viewSizeRef.current.w / Math.max(1, viewSizeRef.current.h), mapCenterRef.current);
   }, [applyZoomProgress, cancelSettle, progressForGlobe]);
   const onGlobeViewChange = useCallback((v: { latitude: number; longitude: number; radius: number; zoomedIn?: boolean }) => {
     // 구를 돌리거나(한가운데) 구 안에서 확대·축소했을 때(반지름) — 손을 뗀 자리를 받아 겹침 구간이면 끝으로 보냅니다.

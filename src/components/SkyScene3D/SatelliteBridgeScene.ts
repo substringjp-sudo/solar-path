@@ -37,6 +37,7 @@ import { PanPredictor } from './panPredictor';
 import { BridgeFrameRenderer } from './bridgeFrameRenderer';
 import { loadMeshProgressive } from './satelliteBlockLoad';
 import { SatelliteCityLayer } from './SatelliteCityLayer';
+import { sampleDemTelemetry } from '../../utils/learn/stageDataCalc';
 import {
   SatelliteTileStitcher,
   applyMeshToTerrainSlot,
@@ -58,6 +59,8 @@ export interface BridgeCameraState {
   tiltDeg: number;
   width: number;
   height: number;
+  fovZoom?: number;
+  exagScale?: number;
 }
 
 const CAMERA_FOV_DEG = 46;
@@ -111,6 +114,8 @@ export class SatelliteBridgeScene {
   private sunAltDeg = 35;
   private sunAzDeg = 180;
   private selectedDateMs = Date.now();
+  private lastCamAltKm = 50;
+  private lastViewWidthKm = 60;
 
   constructor(gl: ExpoWebGLRenderingContext, initial: BridgeCameraState) {
     this.gl = gl;
@@ -223,9 +228,10 @@ export class SatelliteBridgeScene {
     return [this.slots[0], this.slots[1], this.baseSlot];
   }
 
-  /** 세로 과장 배율은 확대 폭의 연속 함수 — 모든 층이 같은 값을 쓴다(블록이 바뀌어도 높이가 튀지 않음). */
+  /** 세로 과장 배율은 확대 폭의 연속 함수 × 사용자 과장 배율 — 모든 층이 같은 값을 쓴다. */
   private applyExag(): void {
-    const k = regionalExagForLonDelta(this.camState.lonDelta);
+    const scale = Math.max(0.5, Math.min(3.0, this.camState.exagScale ?? 1));
+    const k = regionalExagForLonDelta(this.camState.lonDelta) * scale;
     for (const s of this.allSlots()) s.mat.uniforms.uVertExag.value = k;
   }
 
@@ -445,7 +451,9 @@ export class SatelliteBridgeScene {
     const distKm = Math.max(12, Math.min(3600, viewWidthKm / (2 * Math.tan(halfFovV) * aspect)));
 
     const wideT = Math.max(0, Math.min(1, (tiltDeg - 50) / 25));
-    const fov = CAMERA_FOV_DEG + (CAMERA_FOV_WIDE_DEG - CAMERA_FOV_DEG) * (wideT * wideT * (3 - 2 * wideT));
+    const baseFov = CAMERA_FOV_DEG + (CAMERA_FOV_WIDE_DEG - CAMERA_FOV_DEG) * (wideT * wideT * (3 - 2 * wideT));
+    const fovZoom = Math.max(0.5, Math.min(4.0, this.camState.fovZoom ?? 1));
+    const fov = Math.max(10, Math.min(95, baseFov / fovZoom));
     if (Math.abs(this.camera.fov - fov) > 1e-3) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -458,6 +466,8 @@ export class SatelliteBridgeScene {
     const cosY = Math.cos(yawRad);
     const horiz = distKm * sinT;
     const vert = Math.max(5, distKm * cosT);
+    this.lastCamAltKm = vert;
+    this.lastViewWidthKm = viewWidthKm / fovZoom;
     this.camera.position.set(xKm - horiz * sinY, vert - dropKm, zKm + horiz * cosY);
     this.camera.up.set(sinY * cosT, sinT, -cosY * cosT).normalize();
     this.camera.lookAt(xKm, -dropKm, zKm);
@@ -536,6 +546,14 @@ export class SatelliteBridgeScene {
     return { latitude: ll.lat, longitude: ll.lon };
   }
 
+  /** 현재 위성 시점의 카메라 · 지형(DEM) 요약 텔레메트리를 반환합니다. */
+  public getTelemetry() {
+    const b = this.activeBlock(), cached = b ? assembleCachedDemRgba(b) : null;
+    const pos = b && cached ? latLonToBlockKm(b, this.camState.lat, this.camState.lon) : null;
+    const d = b && cached && pos ? sampleDemTelemetry(b.spanKm, pos.u, pos.v, cached.w, cached.h, cached.rgba) : null;
+    return { camAltKm: this.lastCamAltKm, viewWidthKm: this.lastViewWidthKm, blockZoom: b?.zoom ?? 10, groundElevM: d?.groundElevM ?? null, peakElevM: d?.peakElevM ?? null, peakDistKm: d?.peakDistKm ?? null, peakAzDeg: d?.peakAzDeg ?? null, westHorizonDeg: d?.westHorizonDeg ?? null };
+  }
+
   /** 전환 겹침 구간에서 렌더 배율 상한(1 = 제한 없음). */
   public setQualityCap(cap: number): void { if (Math.abs(this.frame.maxScale - cap) > 1e-3) { this.frame.maxScale = cap; this.requestRender(); } }
   public requestRender(): void {
@@ -550,19 +568,11 @@ export class SatelliteBridgeScene {
       let keepAnimating = false;
       if (this.fadeStartMs > 0) {
         const t = Math.min(1, (Date.now() - this.fadeStartMs) / CROSSFADE_MS);
-        const curSlot = this.slots[this.activeSlotIdx];
-        const prevSlot = this.slots[1 - this.activeSlotIdx];
+        const curSlot = this.slots[this.activeSlotIdx], prevSlot = this.slots[1 - this.activeSlotIdx];
         curSlot.mat.uniforms.uLayerAlpha.value = t * t * (3 - 2 * t);
-        if (t >= 1) {
-          prevSlot.mesh.visible = false;
-          this.fadeStartMs = 0;
-        } else {
-          keepAnimating = true;
-        }
+        if (t >= 1) { prevSlot.mesh.visible = false; this.fadeStartMs = 0; } else keepAnimating = true;
       }
-
-      const bw = this.gl.drawingBufferWidth;
-      const bh = this.gl.drawingBufferHeight;
+      const bw = this.gl.drawingBufferWidth, bh = this.gl.drawingBufferHeight;
       if (bw > 0 && bh > 0) this.frame.render(bw, bh, this.baseScene, this.scene, this.camera, this.allSlots()); // 조명 굽기 + 동적 해상도
       this.gl.endFrameEXP();
       if (keepAnimating) this.requestRender();
@@ -570,29 +580,14 @@ export class SatelliteBridgeScene {
   }
 
   public dispose(): void {
-    this.disposed = true;
-    this.loadSeq++;
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-    this.skyMesh.geometry.dispose();
-    this.skyMat.dispose();
-    this.outerEarthMesh.geometry.dispose();
-    this.outerEarthMat.dispose();
-    this.globalMaskTex.dispose();
+    this.disposed = true; this.loadSeq++;
+    if (this.rafId !== null) { cancelAnimationFrame(this.rafId); this.rafId = null; }
     if (this.retryTimer !== null) { clearTimeout(this.retryTimer); this.retryTimer = null; }
-    for (const s of this.allSlots()) {
-      s.geo.dispose();
-      s.mat.dispose();
-      s.satTarget.dispose();
-      s.elevTex.dispose();
-      s.hiTex.dispose();
-    }
-    this.stitcher.dispose();
-    this.city.dispose(); this.frame.dispose();
-    this.cloudGeo.dispose();
-    this.cloudMat.dispose();
+    this.skyMesh.geometry.dispose(); this.skyMat.dispose();
+    this.outerEarthMesh.geometry.dispose(); this.outerEarthMat.dispose(); this.globalMaskTex.dispose();
+    for (const s of this.allSlots()) { s.geo.dispose(); s.mat.dispose(); s.satTarget.dispose(); s.elevTex.dispose(); s.hiTex.dispose(); }
+    this.stitcher.dispose(); this.city.dispose(); this.frame.dispose();
+    this.cloudGeo.dispose(); this.cloudMat.dispose();
     try { this.renderer.dispose(); } catch { /* ignore */ }
   }
 }

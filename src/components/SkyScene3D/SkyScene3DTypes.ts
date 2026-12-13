@@ -168,8 +168,16 @@ export interface SkyScene3DHandle {
   getEyeState?: () => EyeState;
   getBuildingProgress?: () => LoadProgress;
   loadFarBuildings?: (opts?: { onProgress?: (p: { tilesDone: number; tilesTotal: number; bytes: number }) => void }) => Promise<FarBuildingsResult | null>;
-  /** 최소 줌에서 우주/상공 모드로 부드럽게 상승 진입 */
+  /** 최소 줌/고도 끝에서 위성 지도로 부드럽게 상승 진입 */
   enterSpace?: () => void;
+  /** 위성 지도에서 우주(지구본)로 부드럽게 상승 진입 */
+  enterSpaceFromSatellite?: () => void;
+  /** 위성 지도/우주에서 지상으로 착륙 */
+  landToGround?: () => void;
+  /** 위성 지도 단계 다이얼 조절(고도·화각 줌·기울기·방위·지형 과장) */
+  setSatelliteDial?: (patch: { altKm?: number; fovZoom?: number; tiltDeg?: number; yawDeg?: number; exagScale?: number }) => void;
+  /** 우주(지구본) 단계 다이얼 조절(거리·화각 줌·시점 경도·위도) */
+  setGlobeDial?: (patch: { distKm?: number; fovZoom?: number; lat?: number; lon?: number; latDeg?: number; lonDeg?: number }) => void;
 }
 
 /** 망원/초광각 배율 범위 — 지상 시야각 30~120° 를 이 값으로 나눕니다(최소 0.5× 초광각 ~ 최대 20× 망원). */

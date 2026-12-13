@@ -50,9 +50,11 @@ import { ForecastSection, dayLabel, showsScore } from './ForecastSection';
 import { DataSection } from './DataSection';
 import { WhySection } from './WhySection';
 import { ZoneHead } from './ZoneHead';
+import { NonGroundDataView, StageDataBar } from './StageDataSwitch';
 import { DataBottomDock, useDataScrollState } from './DataScrollDial';
 import { FixedDockPortal } from '../glass/FixedDockHost';
 import type { AppMode } from '../../utils/ui/modeStrip';
+import type { ViewStage } from '../../utils/scene/stageDialConfig';
 
 interface LearnScreenProps {
   /** 탭이 보이는가 — 보일 때만 받고 셉니다. */
@@ -78,6 +80,9 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
   const savedLocations = useCelestialStore(s => s.savedLocations);
   const setExpertMode = useCelestialStore(s => s.setExpertMode);
   const currentTime = useCelestialStore(s => s.currentTime);
+  const viewStage = useCelestialStore(s => s.viewStage);
+  const [dataStage, setDataStage] = useState<ViewStage>(viewStage);
+  useEffect(() => { setDataStage(viewStage); }, [viewStage]);
 
   const lat = location?.coords?.latitude;
   const lon = location?.coords?.longitude;
@@ -406,12 +411,13 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         onScroll={onScroll}
         scrollEventThrottle={16}
       >
-        {/* 제목줄 + clockbar */}
+        {/* 제목줄 + 단계 전환 칩 + clockbar */}
         <View style={styles.head}>
           <Text style={styles.pageTitle} accessibilityRole="header">{L3(language, '데이터', 'Data', 'データ')}</Text>
           <Text style={styles.sub}>
             {[place, `${inspectedDateLabel} ${inspectedTimeLabel}`].filter(Boolean).join(' · ')}
           </Text>
+          <StageDataBar language={language} dataStage={dataStage} onSelect={setDataStage} />
           <View style={styles.clockbar}>
             <View style={[styles.selpill, isCustomPicked && { backgroundColor: color.fill, borderColor: color.moon }]}>
               <Text style={[styles.selpillText, { color: isCustomPicked ? color.moon : color.accent }]}>
@@ -447,6 +453,10 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
           </View>
         </View>
 
+        {dataStage !== 'ground' ? (
+          <NonGroundDataView stage={dataStage} language={language} lat={lat ?? 37.5665} lon={lon ?? 126.978} date={inspectedTime} tzHours={tz} />
+        ) : (
+          <>
         {!hasLocation && (
           <Text style={styles.sub}>{L3(language, '위치를 먼저 정해 주세요. 위쪽 장소 버튼으로 고를 수 있어요.', 'Pick a location first with the place button at the top.', '先に場所を決めてください。上の場所ボタンで選べます。')}</Text>
         )}
@@ -546,6 +556,8 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
           accessibilityLabel={L3(language, '샌드박스에서 바꿔 보기', 'Try it in the sandbox', 'サンドボックスで変えてみる')}>
           <Text style={[styles.sandboxText, { color: color.accent }]}>{L3(language, '샌드박스에서 바꿔 보기', 'Try it in the sandbox', 'サンドボックスで変えてみる')}</Text>
         </PressScale>
+          </>
+        )}
       </ScrollView>
 
       <FixedDockPortal tab="learn">
@@ -576,7 +588,6 @@ const useStyles = makeStyles((color) => ({
   head: { gap: space.xs },
   pageTitle: { ...type.title, fontSize: 20, color: color.text },
   sub: { ...type.body, color: color.textDim },
-
   clockbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 2 },
   selpill: {
     paddingHorizontal: 11,

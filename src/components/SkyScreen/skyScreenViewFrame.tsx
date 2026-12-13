@@ -12,11 +12,14 @@ import { GlassChip } from '../glass/GlassChip';
 import { SandboxMasterDial } from '../glass/SandboxMasterDial';
 import { SpaceLayersPanel } from './SpaceLayersPanel';
 import { SimWeatherStrip } from './SimWeatherStrip';
-import { SIM_HIDDEN_PARAMS } from './skyScreenShared';
+import { hiddenParamsForStage } from '../../utils/scene/stageDialConfig';
 import type { C9 } from './skyScreenSheet';
 
 export function SkyFrameLayer({ k }: { k: C9 }) {
+  const viewStage = useCelestialStore(s => s.viewStage);
+  const stageTelemetry = useCelestialStore(s => s.stageTelemetry);
   const { isCameraOverlayActive, language, tz, currentTime, handleBarSlidingStart, handleBarPick, handleBarSlidingComplete, isTimeMachineEnabled, homeCoords, latitude, longitude, expertMode, goNow, events, sunsetText, scoreGraph, onOpenData, setExpertMode, onCameraPress, frameGetView, sceneRef, sheetOpen, spaceMode, cloudCaption, learnAt, isSunriseSide, sheetContent, frameSandbox, collapseNonce, setDockInset, readScene, shootScene, setSceneSheetOpen, aimHere, onOpenDatePicker, setSheetOpen, setSandboxSheetOpen, interpolatedWeather, sandboxExposure, setSandboxExposure, teleX, setTeleX, eyeH, userChangedEyeRef, setEyeH, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxExpoAdvice, sandboxShootMode } = k;
+  const hiddenDialParams = hiddenParamsForStage(viewStage, expertMode);
   return (
     <>
       {/* ── 새 화면 틀(실험): 시간 자 · 칩 · 셔터 · 모드 줄이 한 막대에 ─────────── */}
@@ -87,7 +90,7 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
               }
               onOpenCalendar={onOpenDatePicker}
               onNow={goNow}
-              paramTrailing={expertMode ? undefined : <SimWeatherStrip language={language} obs={interpolatedWeather?.[0]} />}
+              paramTrailing={!expertMode && viewStage === 'ground' ? <SimWeatherStrip language={language} obs={interpolatedWeather?.[0]} /> : undefined}
               onTimeDragStart={() => handleBarSlidingStart('time')}
               onTimeChange={(ms) => handleBarPick(new Date(ms), { scrub: 'time' })}
               onTimeCommit={() => handleBarSlidingComplete('time')}
@@ -104,6 +107,11 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
               zoomX={teleX}
               onZoomChange={setTeleX}
               onEnterSpace={() => sceneRef.current?.enterSpace?.()}
+              onEnterSpaceFromSatellite={() => sceneRef.current?.enterSpaceFromSatellite?.()}
+              onLandToGround={() => sceneRef.current?.landToGround?.()}
+              stageTelemetry={stageTelemetry}
+              onSatelliteDial={(patch) => sceneRef.current?.setSatelliteDial?.(patch)}
+              onGlobeDial={(patch) => sceneRef.current?.setGlobeDial?.(patch)}
               eyeHeightM={eyeH}
               onEyeHeightChange={(h) => { userChangedEyeRef.current = true; setEyeH(h); }}
               manualIso={sandboxIso}
@@ -112,7 +120,7 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
               onShutterChange={setSandboxShutterS}
               expoAdvice={sandboxExpoAdvice}
               shutterDisabled={sandboxShootMode !== 'photo'}
-              hiddenParams={expertMode ? undefined : SIM_HIDDEN_PARAMS}
+              hiddenParams={hiddenDialParams}
               initialParam="time"
               autoResetToTimeMs={5000}
             />

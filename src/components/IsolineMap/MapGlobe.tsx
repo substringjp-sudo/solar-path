@@ -77,7 +77,7 @@ interface MapGlobeProps {
  * 축척)과 한가운데를 넘깁니다. 구 안의 손짓처럼 한 프레임에 한 번으로 모아 그립니다.
  */
 export interface MapGlobeHandle {
-  setView: (v: { radius?: number; center?: { latitude: number; longitude: number }; morph?: number }) => void;
+  setView: (v: { radius?: number; center?: { latitude: number; longitude: number }; morph?: number; fovZoom?: number }) => void;
   stopMotion?: () => void;
 }
 
@@ -140,7 +140,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
 
   const clampR = (r: number) => Math.max(minRadius, Math.min(maxRadius, r));
   const [scale, setScale] = useState(() => clampR(initialRadius));
-  const RADIUS = scale;
+  const [fovZoom, setFovZoom] = useState(1); const RADIUS = scale * fovZoom;
   const clampMorph = (m: number) => (m <= 0.001 ? 0 : m >= 0.999 ? 1 : m);
   const [morph, setMorph] = useState(() => clampMorph(initialMorph));
 
@@ -155,7 +155,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   // ⚠ PanResponder 는 한 번만 만듭니다. 그 안에서 props·상태를 직접 읽으면
   //   **처음 그린 때의 값**에 묶입니다(탭이 비활성일 때 떠 있던 구는 영영
   //   손을 안 받았습니다). 모두 ref 로 읽습니다.
-  const live = useRef({ rotate, scale, morph, isActive, onViewChange, onViewChanging, minRadius, maxRadius, onSelectLocation, visible,
+  const live = useRef({ rotate, scale, fovZoom, morph, isActive, onViewChange, onViewChanging, minRadius, maxRadius, onSelectLocation, visible,
     /** 구 자신의 손짓·관성이 움직이는 중 — 그동안 부모의 `setView` 는 형태만 받습니다(한 프레임 늦은 자리로 되돌려 떨지 않게). */
     selfDriving: false });
   live.current.isActive = isActive && (interactive ?? visible);
@@ -195,8 +195,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     hiddenDirty.current = false;
     if (movingRef.current) setSettled(false);
     setRotate(live.current.rotate);
-    setScale(live.current.scale);
-    setMorph(live.current.morph);
+    setScale(live.current.scale); setFovZoom(live.current.fovZoom); setMorph(live.current.morph);
   };
   const schedule = () => {
     if (!live.current.visible) { hiddenDirty.current = true; return; }
@@ -216,8 +215,9 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useImperativeHandle(ref, () => ({
-    setView: ({ radius, center, morph: m }) => {
+    setView: ({ radius, center, morph: m, fovZoom: fz }) => {
       if (m !== undefined && Number.isFinite(m)) live.current.morph = clampMorph(m);
+      if (fz !== undefined && Number.isFinite(fz)) live.current.fovZoom = Math.max(0.5, Math.min(3.0, fz));
       if (!live.current.selfDriving) {
         if (radius !== undefined && Number.isFinite(radius)) {
           live.current.scale = Math.max(live.current.minRadius, Math.min(live.current.maxRadius, radius));

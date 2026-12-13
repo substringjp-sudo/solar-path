@@ -19,10 +19,11 @@ import { loadFarBuildings } from '../../utils/buildings/farBuildingsLoad';
 import { computeTrackedAttitudeAt } from '../../utils/photo/astroStackMath';
 import { TELE_MIN, type SkyScene3DHandle } from './SkyScene3DTypes';
 import { easeOutCubic, P_FOV_END } from '../../utils/navigation/zoomContinuum';
+import { buildStageDialActions } from './stageDialActions';
 import type { C1 } from './skyScene3DState';
 
 export function useSky3D1(c: C1) {
-  const { pickedTargetRef, pickedViewRef, groundFrame, eyeCoords, simRef, eyeHeightRef, cameraAzRef, cameraElevRef, setCameraAzimuth, setCameraElevation, noiseOriginRef, urbanCenterRef, terrainFieldRef, seaPlaneRef, buildingFieldRef, bldCenterRef, skylineCacheRef, requestRender, ref, lastSnapshotErrorRef, lastBufferMeanRef, overrideSceneTimeMsRef, remoteViewRef, fovRef, zoomProgressRef, cameraRef, setCameraFov, teleRef, cameraRollRef, viewCenterOffsetYFracRef, trackingTargetRef, onSelectTrackingTargetRef, rendererRef, demPatchRef, demMaskPatchRef, farLocKeyRef, farTilesRef, layoutSizeRef, farAbortRef, farLightAbortRef, nearBuildingDataRef, mergedBuildingRef, applyFarBuildingLights, demSerialRef, volSettleRef, sceneDirtyRef, horizonCache, eyeRef, locationRef, eyeMovingRef, demRecenterAfterRef, buildingProgressRef, volFailedRef, volHasSceneRef, volDrewRef, volPendingRef, lastVolSceneRef, volFreshRef, isSnapshottingRef, animFrameRef, isLoopRunningRef, glRef, sceneRef, syncGlDrawingBufferSize, bufSizeRef, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, isActiveRef, remoteFramesRef, accumDirectiveRef, targetTimeMsRef, overrideStartBucketMsRef, starBoostOverrideRef, hidePathsForExposureRef, celestialPathsRef, cityExpCompRef, longExpSkipVolRef, activeBatchAccumResolveRef, layersRef, liveAccumRef, cancelSettleRef, divingAnimFrameRef, settleFrameRef, applyZoomProgressRef, onChangeTelephotoRef } = c;
+  const { pickedTargetRef, pickedViewRef, groundFrame, eyeCoords, simRef, eyeHeightRef, cameraAzRef, cameraElevRef, setCameraAzimuth, setCameraElevation, noiseOriginRef, urbanCenterRef, terrainFieldRef, seaPlaneRef, buildingFieldRef, bldCenterRef, skylineCacheRef, requestRender, ref, lastSnapshotErrorRef, lastBufferMeanRef, overrideSceneTimeMsRef, remoteViewRef, fovRef, zoomProgressRef, cameraRef, setCameraFov, teleRef, cameraRollRef, viewCenterOffsetYFracRef, trackingTargetRef, onSelectTrackingTargetRef, rendererRef, demPatchRef, demMaskPatchRef, farLocKeyRef, farTilesRef, layoutSizeRef, farAbortRef, farLightAbortRef, nearBuildingDataRef, mergedBuildingRef, applyFarBuildingLights, demSerialRef, volSettleRef, sceneDirtyRef, horizonCache, eyeRef, locationRef, eyeMovingRef, demRecenterAfterRef, buildingProgressRef, volFailedRef, volHasSceneRef, volDrewRef, volPendingRef, lastVolSceneRef, volFreshRef, isSnapshottingRef, animFrameRef, isLoopRunningRef, glRef, sceneRef, syncGlDrawingBufferSize, bufSizeRef, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, isActiveRef, remoteFramesRef, accumDirectiveRef, targetTimeMsRef, overrideStartBucketMsRef, starBoostOverrideRef, hidePathsForExposureRef, celestialPathsRef, cityExpCompRef, longExpSkipVolRef, activeBatchAccumResolveRef, layersRef, liveAccumRef, cancelSettleRef, divingAnimFrameRef, settleFrameRef, applyZoomProgressRef, onChangeTelephotoRef, satelliteBridgeRef, mapGlobeRef, mapCenterRef, viewSizeRef, homeRef } = c;
   const reaimPickedTarget = () => {
     const pk = pickedTargetRef.current;
     if (!pk) { pickedViewRef.current = null; return; }
@@ -274,6 +275,7 @@ export function useSky3D1(c: C1) {
       };
       settleFrameRef.current = requestAnimationFrame(step);
     },
+    ...buildStageDialActions(c),
     takeSnapshot: null as unknown as SkyScene3DHandle['takeSnapshot'],
   }) as SkyScene3DHandle;
 
@@ -711,16 +713,11 @@ export function useSky3D1(c: C1) {
       requestRender(1);
     };
     h.endLiveAccum = () => {
-      liveAccumRef.current = null;
-      accumDirectiveRef.current = null;
-      overrideSceneTimeMsRef.current = null;
-      starBoostOverrideRef.current = 1;
-      hidePathsForExposureRef.current = false;
+      liveAccumRef.current = null; accumDirectiveRef.current = null; overrideSceneTimeMsRef.current = null;
+      starBoostOverrideRef.current = 1; hidePathsForExposureRef.current = false;
       if (celestialPathsRef.current) celestialPathsRef.current.containerGroup.visible = layersRef.current.paths;
-      volRef.current?.setAccumulating?.(false);
-      composerRef.current?.endAccumulation();
-      sceneDirtyRef.current = true;
-      requestRender(3);
+      volRef.current?.setAccumulating?.(false); composerRef.current?.endAccumulation();
+      sceneDirtyRef.current = true; requestRender(3);
     };
     return h;
   }, [requestRender]);

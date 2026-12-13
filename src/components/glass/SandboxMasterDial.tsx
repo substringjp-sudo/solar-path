@@ -9,7 +9,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import { Aperture, Calendar, CalendarDays, Clock, Gauge, Mountain, RotateCcw, Sparkles, Timer, ZoomIn } from '../ui/icons';
+import { Aperture, Calendar, CalendarDays, Clock, Compass, Gauge, Layers, Mountain, Navigation, RotateCcw, RotateCw, Sliders, Sparkles, Timer, ZoomIn } from '../ui/icons';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
@@ -61,42 +61,22 @@ import {
   durationLabel,
 } from '../AstroCamera/TimelapsePanel';
 import { L3, type Language } from '../../utils/ui/i18n';
+import { buildStageDialTicks, DEFAULT_STAGE_TELEMETRY, type StageDialParamId, type StageViewTelemetry } from '../../utils/scene/stageDialConfig';
+import { buildStageParamTabs, formatStageHeadline, handleStageDialMove, handleStageDialRelease, initialStageDragVal, resetStageParam, type GlobeDialPatch, type SatDialPatch } from '../../utils/scene/stageDialHandlers';
 
 /** 탭 아이콘: 평소엔 작게 값 위에, 선택되면 뒤로 가서 큰 무늬(배경)가 됩니다. */
 const TAB_ICON: Record<string, React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>> = {
   date: CalendarDays, time: Clock, ev: Aperture, zoom: ZoomIn, height: Mountain, iso: Sparkles, shutter: Gauge,
   astroDuration: Timer, astroSubShutter: Gauge, tlDuration: Timer, tlVideoSec: Timer,
+  satAlt: Mountain, satZoom: ZoomIn, satTilt: Sliders, satYaw: Compass, satExag: Layers,
+  spaceDist: Mountain, spaceZoom: ZoomIn, spaceLon: RotateCw, spaceLat: Navigation,
 };
 /** 선택된 탭이 다른 탭보다 몇 배 넓은지. */
 const SEL_WEIGHT = 2.4;
 
-export type SandboxDialParam =
-  | 'date'
-  | 'time'
-  | 'ev'
-  | 'zoom'
-  | 'height'
-  | 'iso'
-  | 'shutter'
-  | 'astroDuration'
-  | 'astroSubShutter'
-  | 'tlDuration'
-  | 'tlVideoSec';
-
+export type SandboxDialParam = StageDialParamId | 'astroDuration' | 'astroSubShutter' | 'tlDuration' | 'tlVideoSec';
 const ASTRO_SUB_STEPS_SEC = [1, 2, 3, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30] as const;
-const ALL_DIAL_PARAMS: readonly SandboxDialParam[] = [
-  'date',
-  'time',
-  'ev',
-  'zoom',
-  'height',
-  'iso',
-  'shutter',
-  'astroDuration',
-  'astroSubShutter',
-  'tlDuration',
-  'tlVideoSec',
-];
+const ALL_DIAL_PARAMS: readonly SandboxDialParam[] = ['date', 'time', 'ev', 'zoom', 'height', 'iso', 'shutter', 'astroDuration', 'astroSubShutter', 'tlDuration', 'tlVideoSec', 'satAlt', 'satZoom', 'satTilt', 'satYaw', 'satExag', 'spaceDist', 'spaceZoom', 'spaceLon', 'spaceLat'];
 
 const ZOOM_DIAL_RANGE: DialRange = { min: 0.5, max: 20 };
 const ZOOM_MAJOR_MARKS = [0.5, 1, 1.5, 2, 3, 5, 10, 20] as const;
@@ -133,8 +113,12 @@ export interface SandboxMasterDialProps {
   onExposureChange: (ev: number) => void;
   zoomX: number;
   onZoomChange: (x: number) => void;
-  /** 최소 줌(0.5×)에서 더 축소할 때 우주 모드로 전환 */
   onEnterSpace?: () => void;
+  onEnterSpaceFromSatellite?: () => void;
+  onLandToGround?: () => void;
+  stageTelemetry?: StageViewTelemetry;
+  onSatelliteDial?: (patch: SatDialPatch) => void;
+  onGlobeDial?: (patch: GlobeDialPatch) => void;
   eyeHeightM: number;
   onEyeHeightChange: (m: number) => void;
   manualIso: number | null;
@@ -333,51 +317,15 @@ const DialTab: React.FC<{
 };
 
 export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
-  language,
-  timeMs,
-  tz,
-  nowMs,
-  live = false,
-  showNow = false,
-  onNow,
-  onOpenCalendar,
-  onTimeDragStart,
-  onTimeChange,
-  onTimeCommit,
-  onDateDragStart,
-  onDatePreview,
-  onDateCommit,
-  sunsetMs = null,
-  sunsetLabel,
-  sunriseMs = null,
-  sunriseLabel,
-  scoreSamples = null,
-  exposure,
-  onExposureChange,
-  zoomX,
-  onZoomChange,
-  onEnterSpace,
-  eyeHeightM,
-  onEyeHeightChange,
-  manualIso,
-  onIsoChange,
-  manualShutterS,
-  onShutterChange,
-  expoAdvice,
-  shutterDisabled = false,
-  hiddenParams,
-  initialParam = 'time',
-  paramTrailing,
-  autoResetToTimeMs,
-  astroDurationSec = 180,
-  onAstroDurationChange,
-  astroSubShutterSec = null,
-  astroAutoSubShutterSec = 10,
-  onAstroSubShutterChange,
-  tlDurationMin = 60,
-  onTlDurationChange,
-  tlVideoSec = 10,
-  onTlVideoSecChange,
+  language, timeMs, tz, nowMs, live = false, showNow = false, onNow, onOpenCalendar,
+  onTimeDragStart, onTimeChange, onTimeCommit, onDateDragStart, onDatePreview, onDateCommit,
+  sunsetMs = null, sunsetLabel, sunriseMs = null, sunriseLabel, scoreSamples = null,
+  exposure, onExposureChange, zoomX, onZoomChange,
+  onEnterSpace, onEnterSpaceFromSatellite, onLandToGround, stageTelemetry = DEFAULT_STAGE_TELEMETRY, onSatelliteDial, onGlobeDial,
+  eyeHeightM, onEyeHeightChange, manualIso, onIsoChange, manualShutterS, onShutterChange, expoAdvice,
+  shutterDisabled = false, hiddenParams, initialParam = 'time', paramTrailing, autoResetToTimeMs,
+  astroDurationSec = 180, onAstroDurationChange, astroSubShutterSec = null, astroAutoSubShutterSec = 10, onAstroSubShutterChange,
+  tlDurationMin = 60, onTlDurationChange, tlVideoSec = 10, onTlVideoSecChange,
 }) => {
   const [width, setWidth] = useState(RULER_WIDTH);
   const ink = useGlassInk();
@@ -390,8 +338,10 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     if (p === 'astroSubShutter') return !!onAstroSubShutterChange;
     if (p === 'tlDuration') return !!onTlDurationChange;
     if (p === 'tlVideoSec') return !!onTlVideoSecChange;
+    if (p === 'satAlt' || p === 'satZoom' || p === 'satTilt' || p === 'satYaw' || p === 'satExag') return !!onSatelliteDial;
+    if (p === 'spaceDist' || p === 'spaceZoom' || p === 'spaceLon' || p === 'spaceLat') return !!onGlobeDial;
     return true;
-  }, [hiddenParams, shutterDisabled, onAstroDurationChange, onAstroSubShutterChange, onTlDurationChange, onTlVideoSecChange]);
+  }, [hiddenParams, shutterDisabled, onAstroDurationChange, onAstroSubShutterChange, onTlDurationChange, onTlVideoSecChange, onSatelliteDial, onGlobeDial]);
 
   const firstVisibleParam = useMemo<SandboxDialParam>(() => {
     if (isParamAvailable(initialParam)) return initialParam;
@@ -489,76 +439,15 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const effShutterS = manualShutterS ?? expoAdvice?.shutterS ?? (1 / 125);
   const effAstroSubS = astroSubShutterSec ?? astroAutoSubShutterSec;
 
-  const stateRef = useRef({
-    activeParam,
-    displayMs,
-    timeMs,
-    live,
-    exposure,
-    zoomX,
-    eyeHeightM,
-    effIso,
-    effShutterS,
-    manualIso,
-    manualShutterS,
-    astroDurationSec,
-    astroSubShutterSec,
-    effAstroSubS,
-    tlDurationMin,
-    tlVideoSec,
-    bumpInteraction,
-    onTimeDragStart,
-    onTimeChange,
-    onTimeCommit,
-    onDateDragStart,
-    onDatePreview,
-    onDateCommit,
-    onExposureChange,
-    onZoomChange,
-    onEnterSpace,
-    onEyeHeightChange,
-    onIsoChange,
-    onShutterChange,
-    onAstroDurationChange,
-    onAstroSubShutterChange,
-    onTlDurationChange,
-    onTlVideoSecChange,
-  });
-  stateRef.current = {
-    activeParam,
-    displayMs,
-    timeMs,
-    live,
-    exposure,
-    zoomX,
-    eyeHeightM,
-    effIso,
-    effShutterS,
-    manualIso,
-    manualShutterS,
-    astroDurationSec,
-    astroSubShutterSec,
-    effAstroSubS,
-    tlDurationMin,
-    tlVideoSec,
-    bumpInteraction,
-    onTimeDragStart,
-    onTimeChange,
-    onTimeCommit,
-    onDateDragStart,
-    onDatePreview,
-    onDateCommit,
-    onExposureChange,
-    onZoomChange,
-    onEnterSpace,
-    onEyeHeightChange,
-    onIsoChange,
-    onShutterChange,
-    onAstroDurationChange,
-    onAstroSubShutterChange,
-    onTlDurationChange,
-    onTlVideoSecChange,
+  const curState = {
+    activeParam, displayMs, timeMs, live, exposure, zoomX, eyeHeightM, effIso, effShutterS, manualIso, manualShutterS,
+    astroDurationSec, astroSubShutterSec, effAstroSubS, tlDurationMin, tlVideoSec, bumpInteraction,
+    onTimeDragStart, onTimeChange, onTimeCommit, onDateDragStart, onDatePreview, onDateCommit, onExposureChange, onZoomChange,
+    onEnterSpace, onEnterSpaceFromSatellite, onLandToGround, stageTelemetry, onSatelliteDial, onGlobeDial,
+    onEyeHeightChange, onIsoChange, onShutterChange, onAstroDurationChange, onAstroSubShutterChange, onTlDurationChange, onTlVideoSecChange,
   };
+  const stateRef = useRef(curState);
+  stateRef.current = curState;
 
   const trackRef = useRef<View>(null);
   const trackRectRef = useRef({ left: 0, width: RULER_WIDTH });
@@ -577,6 +466,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     lastZoomVal: number;
     spaceTriggered: boolean;
     eyeT: number;
+    stageVal: number;
+    stageLastVal: number;
     isoIdx: number;
     shutterIdx: number;
     stepIdx: number;
@@ -591,6 +482,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     lastZoomVal: 1,
     spaceTriggered: false,
     eyeT: 0,
+    stageVal: 0,
+    stageLastVal: 0,
     isoIdx: 0,
     shutterIdx: 0,
     stepIdx: 0,
@@ -714,6 +607,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                   : st.activeParam === 'tlVideoSec'
                     ? nearestStepIndex(VIDEO_SEC_CHOICES, st.tlVideoSec)
                     : 0;
+          const stageVal = initialStageDragVal(st.activeParam, st.stageTelemetry);
           dragStartRef.current = {
             param: st.activeParam,
             ms: startMs,
@@ -723,6 +617,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             lastZoomVal: st.zoomX,
             spaceTriggered: false,
             eyeT: valueToT(st.eyeHeightM, EYE_RANGE),
+            stageVal,
+            stageLastVal: stageVal,
             isoIdx,
             shutterIdx,
             stepIdx,
@@ -741,7 +637,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                           ? isoIdx
                           : st.activeParam === 'shutter'
                             ? shutterIdx
-                            : stepIdx,
+                            : Math.round(stageVal * 40) || stepIdx,
             lastEmitTs: 0,
           };
           setDialDragging(true);
@@ -839,12 +735,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           }
 
           if (ds.param === 'zoom') {
-            if (st.onEnterSpace && ds.zoomT <= 0.02 && g.dx > 52 && !ds.spaceTriggered) {
-              ds.spaceTriggered = true;
-              hapticTickMajor();
-              st.onEnterSpace();
-              return;
-            }
             const nextT = Math.max(0, Math.min(1, ds.zoomT - g.dx / 240));
             // 프리셋 줌 눈금 근처에서는 자석처럼 스냅
             let magnetPreset: number | null = null;
@@ -878,6 +768,12 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           }
 
           if (ds.param === 'height') {
+            if (st.onEnterSpace && ds.eyeT >= 0.98 && -g.dx > 52 && !ds.spaceTriggered) {
+              ds.spaceTriggered = true;
+              hapticTickMajor();
+              st.onEnterSpace();
+              return;
+            }
             const nextT = Math.max(0, Math.min(1, ds.eyeT - g.dx / 240));
             const q = Math.round(nextT * 45);
             if (q !== ds.lastQuant) {
@@ -892,6 +788,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             }
             return;
           }
+
+          if (handleStageDialMove(ds, g.dx, now, st, hapticTick, hapticTickMajor)) return;
 
           if (ds.param === 'iso') {
             const deltaSteps = Math.round(-g.dx / 18);
@@ -954,10 +852,10 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             st.onDateCommit?.(finalMs);
           } else if (ds.param === 'zoom') {
             st.onZoomChange(ds.lastZoomVal);
-          } else if (ds.param === 'height') {
+          } else if (ds.param === 'height' && !ds.spaceTriggered) {
             const nextT = Math.max(0, Math.min(1, ds.eyeT - g.dx / 240));
             st.onEyeHeightChange(roundEye(tToValue(nextT, EYE_RANGE)));
-          }
+          } else { handleStageDialRelease(ds, st.stageTelemetry, st); }
         },
         onPanResponderTerminate: () => {
           stopAutoScroll();
@@ -1080,6 +978,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       modified: Math.round(tlVideoSec) !== 10,
     });
   }
+  if (onSatelliteDial || onGlobeDial) paramTabs.push(...buildStageParamTabs(language, stageTelemetry, !!onSatelliteDial, !!onGlobeDial));
   const visibleParamTabs = hiddenParams && hiddenParams.length > 0
     ? paramTabs.filter(tab => !hiddenParams.includes(tab.id))
     : paramTabs;
@@ -1142,19 +1041,11 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       return out;
     }
 
+    const stageTicks = buildStageDialTicks(activeParam as StageDialParamId, stageTelemetry, language);
+    if (stageTicks) return stageTicks;
+
     if (activeParam === 'zoom') {
       const curT = valueToT(zoomX, ZOOM_DIAL_RANGE);
-      if (onEnterSpace) {
-        const spaceU = (-0.11 - curT) / 0.45;
-        if (Math.abs(spaceU) <= 1.04) {
-          out.push({
-            key: 'z-space',
-            u: spaceU,
-            kind: 'major',
-            label: L3(language, '우주↗', 'Space↗', '宇宙↗'),
-          });
-        }
-      }
       const totalSub = 60;
       for (let i = 0; i <= totalSub; i++) {
         const t = i / totalSub;
@@ -1179,6 +1070,17 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
     if (activeParam === 'height') {
       const curT = valueToT(eyeHeightM, EYE_RANGE);
+      if (onEnterSpace) {
+        const spaceU = (1.11 - curT) / 0.45;
+        if (Math.abs(spaceU) <= 1.04) {
+          out.push({
+            key: 'h-space',
+            u: spaceU,
+            kind: 'major',
+            label: L3(language, '우주↗', 'Space↗', '宇宙↗'),
+          });
+        }
+      }
       const totalSub = 60;
       for (let i = 0; i <= totalSub; i++) {
         const t = i / totalSub;
@@ -1255,7 +1157,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       });
     }
     return out;
-  }, [activeParam, displayMs, tz, isLiveTicking, language, lang, exposure, zoomX, eyeHeightM, effIso, effShutterS, astroDurationSec, effAstroSubS, tlDurationMin, tlVideoSec]);
+  }, [activeParam, displayMs, tz, isLiveTicking, language, lang, exposure, zoomX, eyeHeightM, effIso, effShutterS, astroDurationSec, effAstroSubS, tlDurationMin, tlVideoSec, onEnterSpace, stageTelemetry]);
 
   const trackCenterMs = isLiveTicking ? displayMs : Math.round(displayMs / MIN_MS) * MIN_MS;
   // 눈금 아래 띠: 노을 점수(밝아짐) 띠 + 일출 · 일몰 표시. 눈금과 같은 원통 투영(±2.5시간)으로 위치를 맞춥니다.
@@ -1315,8 +1217,10 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         return `${L3(language, '촬영 시간', 'Capture Window', '撮影時間')} ${durationLabel(tlDurationMin, language)}`;
       case 'tlVideoSec':
         return `${L3(language, '영상 길이', 'Video Length', '動画の長さ')} ${Math.round(tlVideoSec)}${L3(language, '초', 's', '秒')}`;
+      default:
+        return formatStageHeadline(activeParam, stageTelemetry, language) ?? '';
     }
-  }, [activeParam, displayMs, nowMs, tz, language, lang, isLiveTicking, exposure, zoomX, eyeHeightM, effIso, manualIso, effShutterS, manualShutterS, astroDurationSec, effAstroSubS, astroSubShutterSec, tlDurationMin, tlVideoSec]);
+  }, [activeParam, displayMs, nowMs, tz, language, lang, isLiveTicking, exposure, zoomX, eyeHeightM, effIso, manualIso, effShutterS, manualShutterS, astroDurationSec, effAstroSubS, astroSubShutterSec, tlDurationMin, tlVideoSec, stageTelemetry]);
 
   const tabWidth = (sel: boolean): number => {
     const n = visibleParamTabs.length;
@@ -1489,6 +1393,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                   case 'astroSubShutter': onAstroSubShutterChange?.(null); break;
                   case 'tlDuration': onTlDurationChange?.(60); break;
                   case 'tlVideoSec': onTlVideoSecChange?.(10); break;
+                  default: resetStageParam(tab.id, stateRef.current); break;
                 }
               }}
             />
