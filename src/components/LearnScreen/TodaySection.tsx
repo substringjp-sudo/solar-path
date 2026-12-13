@@ -174,9 +174,9 @@ export const TodaySection: React.FC<Props> = ({
           <Text style={styles.resetSkyTimeText}>
             {L3(
               language,
-              `01 하늘 선택 시각(${skyTimeLabel ?? ''})으로 돌아가기`,
-              `Return to 01 Sky time (${skyTimeLabel ?? ''})`,
-              `01 空の選択時刻(${skyTimeLabel ?? ''})に戻る`,
+              `하늘 선택 시각(${skyTimeLabel ?? ''})으로 돌아가기`,
+              `Return to Sky time (${skyTimeLabel ?? ''})`,
+              `空の選択時刻(${skyTimeLabel ?? ''})に戻る`,
             )}
           </Text>
         </PressScale>
@@ -234,9 +234,9 @@ export const TodaySection: React.FC<Props> = ({
                 <Text style={styles.figHint}>
                   {L3(
                     language,
-                    '읽는 법: 가운데가 나, 바깥으로 갈수록 먼 곳. 원이 크고 진할수록 구름 많음. 주황 선이 해 방향.',
-                    'How to read: you are at center, farther rings are farther out. Larger, darker circles mean denser cloud; orange line points to Sun.',
-                    '読み方: 中央が自分、外ほど遠く。丸が大きく濃いほど雲が多め。オレンジ線が太陽方向。',
+                    '가운데가 관측자, 바깥일수록 먼 곳이며 원이 크고 진할수록 구름이 많습니다. 주황 선은 해 방향입니다.',
+                    'Center is observer, outer rings are farther away; larger, darker circles mean denser cloud. The orange line points toward the sun.',
+                    '中央が観測者、外ほど遠方で、円が大きく濃いほど雲が多くなります。オレンジの線は太陽方向です。',
                   )}
                 </Text>
                 {liveSkyMap.map.sunLine && liveSkyMap.map.sunLine.length > 1 && (
@@ -314,7 +314,7 @@ export const TodaySection: React.FC<Props> = ({
           <Text style={styles.lead}>
             {`${dateLabel} ${timeLabel} · `}
             {event
-              ? L3(language, '이 시각의 데이터를 불러오는 중이에요.', 'Loading data for this time.', 'この時刻のデータを読み込み中です。')
+              ? L3(language, '이 시각의 데이터를 불러오는 중입니다.', 'Loading data for this time.', 'この時刻のデータを読み込み中です。')
               : L3(language, '위치를 먼저 선택해 주세요.', 'Pick a location first.', '先に場所を選択してください。')}
           </Text>
         </View>
@@ -341,7 +341,6 @@ export const TodaySection: React.FC<Props> = ({
           {timeline24h?.bestSummary && (
             <View style={[styles.bestBanner, { backgroundColor: color.glowSoft }]}>
               <Text style={[styles.bestBannerText, { color: color.text }]}>
-                <Text style={{ fontWeight: '700', color: dataColor.sunrise }}>★ </Text>
                 {timeline24h.bestSummary}
               </Text>
             </View>

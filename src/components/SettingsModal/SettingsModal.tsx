@@ -253,9 +253,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </View>
                 <Text style={[styles.modeHint, { color: color.textDim }]}>
                   {L3(language,
-                    '하늘·지도 위와 촬영 화면은 그림 위에서 읽혀야 해서 늘 어둡습니다.',
-                    'The sky, the map and the camera stay dark so their labels stay readable over the picture.',
-                    '空・地図の上とカメラ画面は、絵の上で読めるよう常に暗いままです。')}
+                    '하늘·지도·카메라 화면은 시인성을 위해 항상 어둡게 유지됩니다.',
+                    'The sky, map, and camera views stay dark for legibility.',
+                    '空・地図・カメラ画面は視認性のため常にダーク表示になります。')}
                 </Text>
               </View>
 
@@ -282,8 +282,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Text style={[styles.modeHint, { color: color.textDim }]}>
                   {L3(
                     language,
-                    '저화질 모드는 도트 그래픽으로 그리며 구름 미세 결·추가 지형 마스크 연산과 데이터를 생략해 배터리와 데이터를 아낍니다.',
-                    'Low-spec mode renders in pixel art and skips fine cloud detail & extra terrain mask downloads to save battery and data.',
+                    '저화질 모드는 도트 그래픽으로 렌더링하며, 구름 세밀 표현과 추가 지형 마스크 연산·다운로드를 생략해 배터리와 데이터를 절약합니다.',
+                    'Low-spec mode renders in pixel art and skips fine cloud detail and extra terrain mask downloads to save battery and data.',
                     '低画質モードはドット絵で描画し、雲の細部計算や追加データの取得を省略して負荷を抑えます。',
                   )}
                 </Text>

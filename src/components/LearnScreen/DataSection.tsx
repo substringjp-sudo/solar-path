@@ -235,7 +235,7 @@ export const DataSection: React.FC<Props> = ({
       ) : (
         <View style={styles.card}>
           <Text style={styles.sub}>
-            {L3(language, '이 시각을 계산한 예보 자료가 아직 없어요.', 'No forecast data loaded for this time yet.', 'この時刻の予報データはまだありません。')}
+            {L3(language, '이 시각을 계산한 예보 자료가 아직 없습니다.', 'No forecast data loaded for this time yet.', 'この時刻の予報データはまだありません。')}
           </Text>
         </View>
       )}
@@ -260,7 +260,7 @@ export const DataSection: React.FC<Props> = ({
           >
             <ScrollView style={styles.jsonViewer} horizontal showsHorizontalScrollIndicator>
               <Text style={styles.jsonText} selectable>
-                {rawJson ?? L3(language, '받은 자료가 없어요', 'No data received', '受信したデータがありません')}
+                {rawJson ?? L3(language, '수신된 자료가 없습니다.', 'No data received', '受信したデータがありません')}
               </Text>
             </ScrollView>
           </Fold>

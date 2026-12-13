@@ -78,7 +78,7 @@ export const StepCardView: React.FC<{ index: number; card: StepCard; language: L
           {card.shape === 'map' && card.map && (
             <>
               <SkyMapView map={card.map} language={language} />
-              <Text style={styles.hint}>{L3(language, '읽는 법: 가운데가 나, 바깥일수록 먼 곳. 원이 크고 진할수록 구름이 많아요. 주황 점선이 해 방향이에요.', 'How to read: you are in the middle, farther out is farther away. Bigger, darker circles mean more cloud. The orange dashed line points to the sun.', '読み方: 真ん中が自分で、外ほど遠くです。丸が大きく濃いほど雲が多いです。オレンジの点線が太陽の方向です。')}</Text>
+              <Text style={styles.hint}>{L3(language, '가운데가 관측자, 바깥일수록 먼 곳이며 원이 크고 진할수록 구름이 많습니다. 주황 점선은 해 방향입니다.', 'Center is observer, outer rings are farther away; larger, darker circles mean more cloud. The orange dashed line points toward the sun.', '中央が観測者、外ほど遠方で、円が大きく濃いほど雲が多くなります。オレンジの点線は太陽方向です。')}</Text>
               {card.map.sunLine && card.map.sunLine.length > 1 && <SunLineStrip map={card.map} language={language} />}
             </>
           )}
@@ -333,8 +333,8 @@ export const SunLineStrip: React.FC<{ map: SkyMap; language: Lang }> = ({ map, l
       </Svg>
       <Text style={styles.hint}>
         {gap && nearThick
-          ? L3(language, `해 쪽 ${gap.fromKm}–${gap.toKm} km 에 구름 틈이 있어요. 낮은 해의 빛이 그 틈으로 들어와 가까운 구름 밑면을 비춰요.`, `There is a gap ${gap.fromKm}–${gap.toKm} km toward the sun. Low sunlight comes through it and lights the underside of the nearer clouds.`, `太陽方向${gap.fromKm}〜${gap.toKm} kmに雲の切れ間があります。低い太陽の光がそこから入り、近くの雲の底を照らします。`)
-          : L3(language, '해 쪽에 빛이 들어올 구름 틈이 없어요. 구름이 있으면 빛이 막혀 회색으로 보여요.', 'There is no gap toward the sun for light to come through. Cloud blocks the light and looks grey.', '太陽方向に光が入る切れ間がありません。雲があると光が遮られて灰色に見えます。')}
+          ? L3(language, `해 쪽 ${gap.fromKm}–${gap.toKm} km 구간에 구름 틈이 있어 낮은 해의 빛이 가까운 구름 밑면을 비춥니다.`, `There is a gap ${gap.fromKm}–${gap.toKm} km toward the sun. Low sunlight passes through and lights the underside of the nearer clouds.`, `太陽方向${gap.fromKm}〜${gap.toKm} kmに雲の切れ間があり、低い太陽の光が近くの雲の底を照らします。`)
+          : L3(language, '해 쪽에 빛이 들어올 구름 틈이 없어 구름이 빛을 가려 회색으로 보입니다.', 'There is no gap toward the sun for light to come through. Cloud blocks the light and looks grey.', '太陽方向に光が入る切れ間がなく、雲が光を遮って灰色に見えます。')}
       </Text>
     </View>
   );

@@ -330,9 +330,9 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
     const same = cloudSceneUsable(scene.st.t, atMs);
     return {
       cloud: L3(language,
-        `01 하늘이 지금 그린 ${when} 의 구름이에요.${same ? '' : ' 고른 칸의 시각과는 달라요.'}`,
-        `The clouds the 01 Sky drew for ${when}.${same ? '' : ' That is not the time of the cell you picked.'}`,
-        `01 空が描いた ${when} の雲です。${same ? '' : ' 選んだマスの時刻とは異なります。'}`),
+        `하늘 화면이 지금 그린 ${when}의 구름입니다.${same ? '' : ' 고른 칸의 시각과는 다릅니다.'}`,
+        `The clouds the Sky screen drew for ${when}.${same ? '' : ' That differs from the selected cell time.'}`,
+        `空画面が描いた ${when} の雲です。${same ? '' : ' 選んだマスの時刻とは異なります。'}`),
     };
   }, [scene.st, language, fmtTime, atMs]);
 
@@ -434,7 +434,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         ) : (
           <>
         {!hasLocation && (
-          <Text style={styles.sub}>{L3(language, '위치를 먼저 정해 주세요. 위쪽 장소 버튼으로 고를 수 있어요.', 'Pick a location first with the place button at the top.', '先に場所を決めてください。上の場所ボタンで選べます。')}</Text>
+          <Text style={styles.sub}>{L3(language, '위치를 먼저 정해 주세요. 위쪽 장소 버튼으로 고를 수 있습니다.', 'Pick a location first with the place button at the top.', '先に場所を決めてください。上の場所ボタンで選べます。')}</Text>
         )}
 
         {/* ① 지금 · ② 24시간 */}
@@ -517,9 +517,9 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
           <Text style={styles.sectionTitle} accessibilityRole="header">{L3(language, '낮과 밤의 경계', 'Day and night', '昼と夜の境目')}</Text>
           <Text style={styles.sub}>
             {L3(language,
-              '지구는 늘 반쪽만 해를 받아요. 낮과 밤의 경계선이 지나는 곳에서 해가 뜨고 져요. 하늘 화면에서 두 손가락을 오므리면 지구본이 나오고, 그 경계선과 지금 해가 비추는 곳을 볼 수 있어요.',
-              'The Earth is always lit on one half. Sunrise and sunset happen where the day and night boundary passes. In the Sky screen, pinch in with two fingers to see the globe, that boundary and where the sun shines now.',
-              '地球は常に半分だけが日を受けています。昼と夜の境目が通るところで日の出と日の入りが起こります。空の画面で二本指でつまむように縮めると地球儀が出て、その境目と今太陽が照らす場所を見られます。')}
+              '지구는 항상 반쪽만 빛을 받으며, 낮과 밤의 경계선이 지나는 곳에서 해가 뜨고 집니다. 하늘 화면에서 두 손가락을 오므리면 지구본으로 전환되어 경계선과 현재 햇빛이 비추는 영역을 볼 수 있습니다.',
+              'The Earth is always lit on one half, and sunrise/sunset occur along the day-night terminator. Pinch in with two fingers on the Sky screen to switch to the globe view and inspect the terminator and sunlit region.',
+              '地球は常に半分だけが日を受けており、昼と夜の境目が通る場所で日の出と日の入りが起こります。空画面で二本指を縮めると地球儀に切り替わり、境目と現在日が照らす領域を確認できます。')}
           </Text>
         </View>
           </>

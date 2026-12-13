@@ -122,7 +122,7 @@ export const AlignFinder: React.FC<Props> = ({ language, latitude, longitude, ey
         <Text style={styles.sectionLabel}>{L3(language, '해·달 걸기 — 언제 이 방향에 오나', 'Align sun / moon — when does it line up', '太陽・月を重ねる日を探す')}</Text>
         {!alignHintSeen && (
           <Text style={styles.hintBadge} numberOfLines={1}>
-            {L3(language, '✦ 눌러서 걸리는 날 찾기', '✦ Tap to find alignment dates', '✦ タップして重なる日を探す')}
+            {L3(language, '눌러서 걸리는 날 찾기', 'Tap to find alignment dates', 'タップして重なる日を探す')}
           </Text>
         )}
       </View>
@@ -158,7 +158,7 @@ export const AlignFinder: React.FC<Props> = ({ language, latitude, longitude, ey
           <Text style={styles.empty}>
             {L3(
               language,
-              `앞으로 ${ALIGN_SEARCH_DAYS}일 안에 ${eps}° 안으로 드는 날이 없어요. 허용을 넓히거나 자리를 옮겨 보세요.`,
+              `앞으로 ${ALIGN_SEARCH_DAYS}일 안에 ${eps}° 안으로 드는 날이 없습니다. 허용 각도를 넓히거나 위치를 옮겨 보세요.`,
               `No date within ${eps}° in the next ${ALIGN_SEARCH_DAYS} days. Widen the tolerance or move.`,
               `今後${ALIGN_SEARCH_DAYS}日に${eps}°以内に入る日はありません。許容を広げるか場所を動かしてください。`,
             )}
@@ -194,7 +194,7 @@ export const AlignFinder: React.FC<Props> = ({ language, latitude, longitude, ey
               <Text style={styles.empty}>
                 {L3(
                   language,
-                  `찾은 ${hiddenCount}건이 모두 그 방향의 능선 뒤로 가려져요. "가려진 ${hiddenCount}건 숨김"을 눌러 보면 날짜를 볼 수 있어요.`,
+                  `찾은 ${hiddenCount}건이 모두 그 방향의 능선 뒤로 가려집니다. "가려진 ${hiddenCount}건 숨김"을 누르면 날짜를 확인할 수 있습니다.`,
                   `All ${hiddenCount} approaches are hidden behind the ridge in that direction. Tap the hidden toggle to see the dates.`,
                   `見つかった${hiddenCount}件はすべてその方向の稜線の裏に隠れます。「隠れた${hiddenCount}件」を押すと日付を確認できます。`,
                 )}
