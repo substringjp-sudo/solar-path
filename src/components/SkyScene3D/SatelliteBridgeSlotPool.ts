@@ -28,10 +28,16 @@ export interface TerrainSlot {
   satTarget: THREE.WebGLRenderTarget;
   elevTex: THREE.DataTexture;
   hiTex: THREE.DataTexture;
+  /** 미리 구운 조명(satelliteLightBake.ts) */
+  lightTarget: THREE.WebGLRenderTarget;
+  /** 메시(고도)를 바꿀 때마다 1 증가 — 조명 다시 굽기 판단용 */
+  meshVer: number;
   block: RegionalBlockSpec | null;
 }
 
 const SAT_TARGET_PX = 2048;
+/** 미리 구운 조명 텍스처 한 변(satelliteLightBake.ts) */
+const LIGHT_BAKE_PX = 512;
 const MAX_SAT_TILE_CACHE = 220;
 /** 블록을 보이기 전 타일을 기다리는 최대 시간. 넘으면 먼저 보이고 늦은 타일은 도착하는 대로 덧그린다. */
 const WAIT_FIRST_MS = 1200;
@@ -231,6 +237,8 @@ export function createTerrainSlot(
   hiTex.generateMipmaps = false;
   hiTex.flipY = false;
 
+  const lightTarget = new THREE.WebGLRenderTarget(LIGHT_BAKE_PX, LIGHT_BAKE_PX, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, stencilBuffer: false });
+  lightTarget.texture.generateMipmaps = false;
   const geo = new THREE.BufferGeometry();
   geo.setIndex(new THREE.BufferAttribute(getRegularGridIndices(REGIONAL_GRID_W, REGIONAL_GRID_H), 1));
 
@@ -251,6 +259,8 @@ export function createTerrainSlot(
       uCityTex: { value: hiTex },
       uCityWin: { value: new THREE.Vector3(0, 0, 1) },
       uCityOn: { value: 0 },
+      uLightTex: { value: lightTarget.texture },
+      uLightValid: { value: 0 },
       uCloudAltKm: { value: 14.0 },
       uLayerAlpha: { value: 1.0 },
       uSunDir: { value: sunDir.clone() },
@@ -269,7 +279,7 @@ export function createTerrainSlot(
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.visible = false;
-  return { geo, mat, mesh, satTarget, elevTex, hiTex, block: null };
+  return { geo, mat, mesh, satTarget, elevTex, hiTex, lightTarget, meshVer: 0, block: null };
 }
 
 /** 슬롯 elevTex 의 B 채널(도시 밀도)만 빠르게 갱신. */
@@ -293,6 +303,7 @@ export function refreshSlotUrbanChannel(slot: TerrainSlot): boolean {
 }
 
 export function applyMeshToTerrainSlot(slot: TerrainSlot, data: RegionalTerrainMeshData): void {
+  slot.meshVer++;
   slot.geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
   slot.geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
   slot.geo.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));

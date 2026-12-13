@@ -5,6 +5,7 @@
 import { GLOBAL_CLOUD_GLSL } from '../../utils/weather/globalCloudGrid';
 import { PHYSICAL_ATMOSPHERE_GLSL } from './satelliteAtmosphereGlsl';
 import { CITY_GLSL } from './satelliteCityGlsl';
+import { TERRAIN_LIGHT_GLSL } from './satelliteLightBake';
 
 /** 행성 대기 대순환 바람장 샘플러 (월별 4×3 아틀라스 + 해석적 무역풍/편서풍 폴백) */
 const REGIONAL_WIND_AND_CLOUD_GLSL = /* glsl */ `
@@ -272,6 +273,8 @@ uniform float uSunAltDeg;
 uniform vec3 uCamPosKm;
 uniform float uSpanKm;
 uniform float uTiltFrac;
+uniform sampler2D uLightTex;
+uniform float uLightValid;
 ${REGIONAL_WIND_AND_CLOUD_GLSL}
 ${PHYSICAL_ATMOSPHERE_GLSL}
 ${CITY_GLSL}
@@ -281,46 +284,10 @@ varying vec3 vNormalW;
 varying vec3 vWorldPos;
 varying float vElevM;
 
-float sampleDemElevM(vec2 uv) {
-  if (uHiValid > 0.5) {
-    vec2 hg = texture2D(uHiElevTex, uv).rg;
-    return (hg.r * 255.0 + hg.g) * (9000.0 / 256.0);
-  }
-  vec2 rg = texture2D(uElevTex, uv).rg;
-  return (rg.r * 255.0 + rg.g) * (9000.0 / 256.0);
-}
+${TERRAIN_LIGHT_GLSL}
 
 float satLuminance(vec3 c) {
   return dot(c, vec3(0.2126, 0.7152, 0.0722));
-}
-
-float computeTerrainShadow(vec2 uv, float baseElevM, vec3 L) {
-  if (uElevValid < 0.5 || L.y <= 0.015) return 0.0;
-  vec2 horiz = vec2(L.x, L.z);
-  float hLen = length(horiz);
-  if (hLen < 0.005) return 1.0;
-
-  vec2 uvDir = horiz / hLen;
-  float slopeMPerUv = (L.y / hLen) * (uSpanKm * 1000.0) / max(0.5, uVertExag);
-  float maxRayUv = clamp((3800.0 / max(150.0, slopeMPerUv)), 0.015, 0.16);
-
-  float occ = 0.0;
-  float startElev = max(0.0, baseElevM);
-  for (int i = 1; i <= 10; i++) {
-    float f = float(i) / 10.0;
-    float dUv = maxRayUv * (f * f * 0.75 + f * 0.25);
-    vec2 sUv = uv + uvDir * dUv;
-    if (sUv.x < 0.0 || sUv.x > 1.0 || sUv.y < 0.0 || sUv.y > 1.0) break;
-    float h = sampleDemElevM(sUv);
-    float rayH = startElev + slopeMPerUv * dUv;
-    float excess = h - rayH;
-    if (excess > 0.0) {
-      float penumbra = clamp(excess / max(45.0, dUv * slopeMPerUv * 0.45), 0.0, 1.0);
-      occ = max(occ, penumbra);
-      if (occ > 0.96) break;
-    }
-  }
-  return 1.0 - occ;
 }
 
 void main() {
@@ -368,30 +335,9 @@ void main() {
     vec3 curvUp = normalize(vWorldPos + vec3(0.0, ATM_RE, 0.0));
     N = normalize(curvUp + vec3(-dHdX, 0.0, -dHdZ));
 
-    // 골짜기 · 능선 구분(하늘이 얼마나 열려 있나): 두 반경(≈1 · 3 km 급)에서 주변 고도가 중심보다 얼마나 높은지.
-    // 정오처럼 해가 높아 음영 대비가 약할 때도 산의 형태(능선 밝게 · 골짜기 어둡게)가 읽히게 한다.
-    float r1 = (uHiValid > 0.5 ? 4.0 : 1.0) * texStep;
-    float r2 = (uHiValid > 0.5 ? 13.0 : 3.0) * texStep;
-    float d1M = r1 * uSpanKm * 1000.0;
-    float d2M = r2 * uSpanKm * 1000.0;
-    float s1 = sampleDemElevM(clamp(vUv + vec2(r1, 0.0), 0.0, 1.0));
-    float s2 = sampleDemElevM(clamp(vUv + vec2(-r1, 0.0), 0.0, 1.0));
-    float s3 = sampleDemElevM(clamp(vUv + vec2(0.0, r1), 0.0, 1.0));
-    float s4 = sampleDemElevM(clamp(vUv + vec2(0.0, -r1), 0.0, 1.0));
-    float q1 = sampleDemElevM(clamp(vUv + vec2(r2, r2) * 0.7071, 0.0, 1.0));
-    float q2 = sampleDemElevM(clamp(vUv + vec2(-r2, r2) * 0.7071, 0.0, 1.0));
-    float q3 = sampleDemElevM(clamp(vUv + vec2(r2, -r2) * 0.7071, 0.0, 1.0));
-    float q4 = sampleDemElevM(clamp(vUv + vec2(-r2, -r2) * 0.7071, 0.0, 1.0));
-    float h0 = vElevM;
-    float exg = max(1.0, uVertExag);
-    float occ = (clamp((s1 - h0) / d1M * exg * 1.8, 0.0, 1.0) + clamp((s2 - h0) / d1M * exg * 1.8, 0.0, 1.0)
-               + clamp((s3 - h0) / d1M * exg * 1.8, 0.0, 1.0) + clamp((s4 - h0) / d1M * exg * 1.8, 0.0, 1.0)
-               + clamp((q1 - h0) / d2M * exg * 1.8, 0.0, 1.0) + clamp((q2 - h0) / d2M * exg * 1.8, 0.0, 1.0)
-               + clamp((q3 - h0) / d2M * exg * 1.8, 0.0, 1.0) + clamp((q4 - h0) / d2M * exg * 1.8, 0.0, 1.0)) * 0.125;
-    float convex = (clamp((h0 - s1) / d1M * exg * 1.8, 0.0, 1.0) + clamp((h0 - s2) / d1M * exg * 1.8, 0.0, 1.0)
-                  + clamp((h0 - s3) / d1M * exg * 1.8, 0.0, 1.0) + clamp((h0 - s4) / d1M * exg * 1.8, 0.0, 1.0)) * 0.25;
-    valleyAO = clamp(1.0 - 0.62 * occ, 0.32, 1.0);
-    cavity = clamp(1.0 - 0.50 * occ + 0.22 * convex, 0.45, 1.18);
+    vec3 lightS = texture2D(uLightTex, vUv).rgb; // 미리 구운 조명(satelliteLightBake.ts)
+    valleyAO = uLightValid > 0.5 ? lightS.g : 1.0;
+    cavity = uLightValid > 0.5 ? lightS.b * 1.2 : 1.0;
 
     // 진짜 3D 모델링 실루엣 외곽선(Contour/Silhouette):
     // 시선 벡터(V)와 표면 법선(N)이 직교에 가까워지는 3D 윤곽선(fwidth로 화면상 일정한 ~1.5px 두께 유지)
@@ -418,7 +364,7 @@ void main() {
   if (isOcean < 0.5) cityShade(vUv, V, L, nightT, sunAbove, satCol, N, cityLit, cityEmis);
 
   // 3) 지형 + 구름 그림자
-  float terrainLit = mix(1.0, distance(vWorldPos, uCamPosKm) < 70.0 ? computeTerrainShadow(vUv, vElevM, L) : 1.0, sunAbove * (1.0 - isOcean * 0.85)); // 70 km 밖은 그림자 걸음 생략
+  float terrainLit = mix(1.0, uLightValid > 0.5 ? texture2D(uLightTex, vUv).r : 1.0, sunAbove * (1.0 - isOcean * 0.85));
   float directLit = terrainLit * cityLit; // 구름 그림자 임시 제거
 
   // 4) 실제 위성 영상 + DEM 기반 정밀 도시 판별 (가짜 격자 모자이크 완전 제거, 산림·경사지·강 완벽 배제)

@@ -34,6 +34,7 @@ import {
 } from './SatelliteBridgeShaders';
 import { sunAngularRadiusRad } from '../../utils/sunAngularRadius';
 import { PanPredictor } from './panPredictor';
+import { BridgeFrameRenderer } from './bridgeFrameRenderer';
 import { loadMeshProgressive } from './satelliteBlockLoad';
 import { SatelliteCityLayer } from './SatelliteCityLayer';
 import {
@@ -87,7 +88,7 @@ export class SatelliteBridgeScene {
   /** 미세 블록보다 줌 2 단계(4 배) 넓은 실영상 · 지형 기반 — 새 영역이 올 때까지 빈 평면 대신 흐릿한 실제 땅이 깔려 있게 한다. */
   private baseSlot: TerrainSlot;
   private baseLoading = false;
-  private city = new SatelliteCityLayer(); private pan = new PanPredictor();
+  private city = new SatelliteCityLayer(); private pan = new PanPredictor(); private frame!: BridgeFrameRenderer;
   private loading = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stitcher = new SatelliteTileStitcher();
@@ -117,7 +118,7 @@ export class SatelliteBridgeScene {
     this.renderer = new Renderer({ gl }) as unknown as THREE.WebGLRenderer;
     this.renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
     this.renderer.setClearColor(0x061121, 1);
-    this.renderer.autoClear = false;
+    this.renderer.autoClear = false; this.frame = new BridgeFrameRenderer(this.renderer, () => this.requestRender());
 
     const aspect = Math.max(0.3, initial.width / Math.max(1, initial.height));
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, aspect, 0.5, 14000);
@@ -560,11 +561,7 @@ export class SatelliteBridgeScene {
 
       const bw = this.gl.drawingBufferWidth;
       const bh = this.gl.drawingBufferHeight;
-      if (bw > 0 && bh > 0) this.renderer.setSize(bw, bh, false);
-      this.renderer.clear();
-      this.renderer.render(this.baseScene, this.camera);
-      this.renderer.clearDepth();
-      this.renderer.render(this.scene, this.camera);
+      if (bw > 0 && bh > 0) this.frame.render(bw, bh, this.baseScene, this.scene, this.camera, this.allSlots()); // 조명 굽기 + 동적 해상도
       this.gl.endFrameEXP();
       if (keepAnimating) this.requestRender();
     });
@@ -591,7 +588,7 @@ export class SatelliteBridgeScene {
       s.hiTex.dispose();
     }
     this.stitcher.dispose();
-    this.city.dispose();
+    this.city.dispose(); this.frame.dispose();
     this.cloudGeo.dispose();
     this.cloudMat.dispose();
     try { this.renderer.dispose(); } catch { /* ignore */ }
