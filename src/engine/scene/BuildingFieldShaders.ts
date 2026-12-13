@@ -144,7 +144,7 @@ void main() {
   vec2 g = vec2(position.x, position.z) - mix(uUrbanEyeOffset, uBldEyeOffset, aLampFrame);
   float d = max(length(g), 0.1);
   bool isDayRoad = uLampGlow <= 0.02;
-  if (d < (isDayRoad ? 1350.0 : 240.0) || d > 30500.0 || (isDayRoad && aLampFrame < 0.5)) {
+  if (d < (isDayRoad ? 900.0 : 240.0) || d > 30500.0 || (isDayRoad && aLampFrame < 0.5)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vLampFrame = aLampFrame;
@@ -160,8 +160,8 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomBoost = clamp(sqrt(max(1.0, projectionMatrix[1][1] / 1.57)), 1.0, 1.85);
   float lampPxZ = uLampPx * zoomBoost;
-  float szRaw = isDayRoad ? (lampPxZ * 1700.0 / max(d, 900.0)) : (lampPxZ * 2400.0 / max(d, 260.0));
-  float basePx = isDayRoad ? clamp(szRaw, 1.35 * lampPxZ, 3.8 * lampPxZ) : clamp(szRaw, 1.85 * lampPxZ, 8.5 * lampPxZ);
+  float szRaw = isDayRoad ? (lampPxZ * 2100.0 / max(d, 900.0)) : (lampPxZ * 2600.0 / max(d, 260.0));
+  float basePx = isDayRoad ? clamp(szRaw, 1.75 * lampPxZ, 4.4 * lampPxZ) : clamp(szRaw, 1.85 * lampPxZ, 8.5 * lampPxZ);
   float origPx = isDayRoad ? basePx : min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.4), 16.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
@@ -193,17 +193,17 @@ void main() {
   float skyGuard = 1.0 - smoothstep(0.18, 0.28, vElevSin);
   if (skyGuard <= 0.002) discard;
   if (uLampGlow <= 0.02) {
-    if (vDistM < 1350.0 || vLampFrame < 0.5) discard;
+    if (vDistM < 900.0 || vLampFrame < 0.5) discard;
     float dKm = vDistM / 1000.0;
-    float effKm = dKm * (2.2 + max(0.0, uBeta - 0.026) * 24.0);
-    vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.55 * dKm);
+    float effKm = dKm * (1.1 + max(0.0, uBeta - 0.026) * 6.0);
+    vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.35 * dKm);
     if (T.g <= 0.015) discard;
-    vec3 roadSurf = atm_display_ground(vec3(0.028, 0.030, 0.035) * uSurfaceIrr * uExposure, uSaturation, uSunAltDeg);
+    vec3 roadSurf = atm_display_ground(vec3(0.018, 0.020, 0.024) * uSurfaceIrr * uExposure, uSaturation, uSunAltDeg);
     vec3 roadHaze = atm_display(uHazeRadiance * 1.12, uSaturation, uSunAltDeg);
     vec3 roadCol = mix(roadSurf, roadHaze, clamp(1.0 - T.g * 0.65, 0.0, 1.0));
     float dotA = smoothstep(1.0, 0.22, r2Center);
-    float dayFade = smoothstep(1350.0, 1650.0, vDistM) * (1.0 - smoothstep(24000.0, 30500.0, vDistM));
-    gl_FragColor = vec4(roadCol, dotA * dayFade * skyGuard * 0.68 * T.g);
+    float dayFade = smoothstep(900.0, 1120.0, vDistM) * (1.0 - smoothstep(24000.0, 30500.0, vDistM));
+    gl_FragColor = vec4(roadCol, dotA * dayFade * skyGuard * 0.85 * T.g);
     return;
   }
   LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.2, uBeta, uFogExtKm, uAngstrom, uElevScale);
@@ -272,8 +272,8 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomBoost = clamp(sqrt(max(1.0, projectionMatrix[1][1] / 1.57)), 1.0, 1.85);
   float lampPxZ = uLampPx * zoomBoost;
-  float szRaw = lampPxZ * 3400.0 / max(d, 900.0);
-  float basePx = clamp(szRaw, 2.0 * lampPxZ, 5.4 * lampPxZ);
+  float szRaw = lampPxZ * 4200.0 / max(d, 900.0);
+  float basePx = clamp(szRaw, 2.2 * lampPxZ, 6.2 * lampPxZ);
   float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.6), 13.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
@@ -311,7 +311,7 @@ void main() {
   if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
-  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * (0.55 + 0.35 * vTone) * 2.4 * uWinGlow * fade * vDistGain * gLum, 1.0);
+  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * (0.60 + 0.35 * vTone) * 3.0 * uWinGlow * fade * vDistGain * gLum, 1.0);
 }
 `;
 
@@ -376,26 +376,26 @@ void main() {
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(25000.0, 30500.0, vDistM));
   // 시각적 실루엣 색상은 불빛 점 열이 놓이는 중앙 코어(|sideSample| <= 0.58)에 남기고,
   // 바깥 날개(|vSide| 0.58..0.92)는 alpha = 0 으로 깊이 버퍼만 기록해 뒤쪽 먼 도로 가로등을 가립니다.
-  float coreEdge = 1.0 - smoothstep(0.24, 0.58, abs(sideSample));
+  float coreEdge = 1.0 - smoothstep(0.32, 0.72, abs(sideSample));
   float dKm = vDistM / 1000.0;
   float fogExcess = max(0.0, uBeta - 0.026);
-  float effKm = dKm * (2.2 + fogExcess * 24.0);
-  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.55 * dKm);
-  float koschGate = smoothstep(0.005, 0.055, T.g);
+  float effKm = dKm * (1.1 + fogExcess * 6.0);
+  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.35 * dKm);
+  float koschGate = smoothstep(0.005, 0.045, T.g);
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-  float fogTrans = T.g * mix(1.0, 0.45, hazeAmt) * koschGate;
+  float fogTrans = T.g * mix(1.0, 0.55, hazeAmt) * koschGate;
   float nightPhase = smoothstep(3.0, -4.5, uSunAltDeg);
-  vec3 daySurfRad = (uSurfaceIrr * 0.52 + uHazeRadiance * 0.18) * uExposure;
+  vec3 daySurfRad = (uSurfaceIrr * 0.38 + uHazeRadiance * 0.14) * uExposure;
   vec3 daySurfSrgb = atm_display_ground(daySurfRad, uSaturation, uSunAltDeg);
   vec3 dayHazeSrgb = atm_display(uHazeRadiance * 1.18, uSaturation, uSunAltDeg);
   vec3 daySrgb = mix(daySurfSrgb, dayHazeSrgb, clamp(1.0 - T.g * 0.68, 0.0, 1.0));
   // 볼륨 구름·땅 알갱이와 동일한 셀 격자 디더(stipple)를 실어 낮이나 안개 속에서 매끈한 회색 판으로 튀지 않게 합니다.
   float dNoise = bf_grainCellNoise(1.7);
   float stippleW = clamp(1.0 + dNoise * 0.18, 0.82, 1.18);
-  float dayAlpha = 0.68 * fogTrans * stippleW;
-  vec3 nightSrgb = vec3(0.010, 0.012, 0.016);
-  float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.75);
-  float nightAlpha = nightVis * 0.76 * fogTrans * clamp(1.0 + dNoise * 0.10, 0.90, 1.10);
+  float dayAlpha = 0.84 * fogTrans * stippleW;
+  vec3 nightSrgb = vec3(0.020, 0.024, 0.034);
+  float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.80);
+  float nightAlpha = nightVis * 0.86 * fogTrans * clamp(1.0 + dNoise * 0.10, 0.90, 1.10);
   vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase) * clamp(1.0 + dNoise * 0.06, 0.94, 1.06);
   float alpha = mix(dayAlpha, nightAlpha, nightPhase) * coreEdge * fade;
   gl_FragColor = vec4(finalSrgb, alpha);

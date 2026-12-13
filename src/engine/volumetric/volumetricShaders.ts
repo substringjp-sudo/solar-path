@@ -714,7 +714,7 @@ export function patchAerialAtmosphereEffect(
       '            vec3 groundBounce = (vtSky + vtSun * vtSunH * vtCloudEffT) * 0.12 * (1.0 - 0.50 * wallH) * isWall;',
       '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((vtSky + vtSun * vtSunH * vtFillLocal) * vtAmb + groundBounce) * contactAo);',
       // 야간 스카이글로우 간접광과 자연 야간광(별빛·달·박명 전환)을 중복 없이 적용
-      '            vtRad += (vtAlb * albedoScale * mix(0.20, 1.45, spatialCity) + vec3(0.036, 0.026, 0.014) * pow(spatialCity, 1.35) * nightMask * (1.0 - isBld)) * cityTerrainIrr * ambCurve * contactAo;',
+      '            vtRad += (vtAlb * albedoScale * mix(0.24, 1.65, spatialCity) + vec3(0.052, 0.038, 0.020) * pow(spatialCity, 1.25) * nightMask * (1.0 - isBld)) * cityTerrainIrr * ambCurve * contactAo;',
       '            vtRad += vtAlb * albedoScale * nightAmbientIrr * ambCurve * contactAo;',
       '            if (isBld > 0.5) {',
       '              float wallUplight = mix(1.0, 0.35, wallH);',
@@ -897,8 +897,7 @@ export function patchAerialAtmosphereEffect(
       '  if (hazeOn < 0.5) {',
       '    if (cloudAlphaOut > 0.5) {',
       '      float baseCloudA = clamp(outputColor.a, 0.0, 1.0);',
-      '      float t0 = clamp(volSurfaceT * (1.0 - baseCloudA), 0.0, 1.0);',
-      '      float keep0 = t0 * smoothstep(0.10, 0.34, t0);',
+      '      float keep0 = clamp(volSurfaceT * (1.0 - baseCloudA), 0.0, 1.0);',
       '      outputColor.a = clamp(1.0 - keep0, 0.0, 1.0);',
       '    }',
       '    return;',
@@ -925,8 +924,8 @@ export function patchAerialAtmosphereEffect(
       // 먼 거리 건물과 지면이 거리에 비례해 충분히 안개에 잠기도록 적분합니다(기존 abs(hS)는 하강 시선을 상승 시선으로 오인해 광학 깊이가 1/abs(hS)에서 멈췄음).
       '  float zCam = max(0.0, length(vCameraPosition) - 6360.0);',
       '  float zTgt = hKm < 1e8 ? max(0.0, length(vCameraPosition + hRd * hKm) - 6360.0) : zCam;',
-      '  float dzDown = clamp(zCam - zTgt, 0.0, 4.0);',
-      '  float downScale = dzDown > 1e-3 ? (exp(dzDown / hH) - 1.0) / (dzDown / hH) : 1.0;',
+      '  float downScale = hKm < 1e8 ? exp(-0.5 * (zCam + zTgt) / hH) : 1.0;',
+      '  float hTerPathScale = hKm < 1e8 ? mix(0.42, 1.0, smoothstep(0.25, 0.85, hazeP.x)) : 1.0;',
       '  float hSurfFog = 1.0;',
       // 2026-12-03 구름 밑면을 판(껍질)으로 보는 근사는 눈이 밑면 아래일 때만 맞음 — 눈이 밑면 위나 구름 속이면 껍질이 아래에 깔려 지상을 통째로 가리는 어두운 판이 됐음(수원 눈높이 260 m).
       // 분기 대신 연속: 눈 높이가 밑면 ±100 m 안에서 껍질 비중을 부드럽게 줄임(거리는 로그 공간에서 섞음).
@@ -936,7 +935,7 @@ export function patchAerialAtmosphereEffect(
       // 2026-12-03 덱 아래 하늘 픽셀의 연무는 밑면까지만: 부피 구름(덱)은 배경(hBgPart)에 섞여 들어오므로, 대기 전체 기둥으로 연무를 깔면
       //   600 m 앞 밑면이 짙은 연무에 묻혀 덱이 안 보였음(하네스: 연무 끄면 덱 무늬, 켜면 한 가지 색). 그늘(운량 × 불투명도)만큼 끝 거리를 밑면 껍질로 연속 이동(로그 공간).
       '  float hBgEndKm = exp(mix(log(max(min(hKm, 1e4), 1e-3)), log(max(min(hKm, dBaseCl), 1e-3)), clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)));',
-      '  float hUBg = exp(-min(hBgEndKm * downScale * hSurfFog * hGrainMod, 1e4) * hSin / hH);',
+      '  float hUBg = exp(-min(hBgEndKm * downScale * hTerPathScale * hSurfFog * hGrainMod, 1e4) * hSin / hH);',
       '  float hClKm = mix(dClHorizon, max(dClHorizon, fCloudDist), fCloudAlpha);',
       '  float hUCl = exp(-min(hClKm * hGrainMod, 1e4) * hSin / hH);',
       // 지형·건물·산 능선 앞의 공기 구간(0 .. hKm)이 실제로 태양/달 직사광을 받는 비율을 계산합니다.
@@ -1000,6 +999,10 @@ export function patchAerialAtmosphereEffect(
       '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
       '  vec3 hFogPart = ((1.0 - hClMix) * hLBg + hClMix * hLCl) * (1.0 + hStipple * 0.025);',
       '  outputColor.rgb = hBgPart * hTBg + hClPart * hTCl + hFogPart;',
+      '  if (hKm < 1e8 && terrainLitOn > 0.5) {',
+      '    float hCityT = clamp(dot(hTBg, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);',
+      '    outputColor.rgb += cityTerrainIrr * (0.055 * hCityGain * (1.0 - exp(-hKm * 0.08)) * (0.35 + 0.65 * hCityT));',
+      '  }',
       // 2026-12-03 구름 · 안개 속: 내가 있는 곳은 하얗게 뿌옇고 멀어질수록 회색(구름 두께가 쌓임). 눈이 실제 구름 밑면 안쪽(+15 m 이하)으로 들어왔거나 낮은 층운/난층운 덱 아래일 때 연속 적용.
       //   색 = 구름 그늘로 줄기 전 하늘 조도의 등방 휘도(≈E/π), 거리 d 에 따라 근거리 흰색 → 원거리 회색(0.5). 가시거리 약 2.5 km.
       '  float vShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
@@ -1028,8 +1031,8 @@ export function patchAerialAtmosphereEffect(
       '      float vAmtSkyFront = vInCloud > 0.001 ? vInCloud * (1.0 - exp(-1.5 / 2.2)) : 0.0;',
       '      effCloudFogT = clamp((1.0 - clamp(hOv.a + fCloudAlpha, 0.0, 1.0)) * (1.0 - vAmtSkyFront), 0.0, 1.0);',
       '    }',
-      '    float totalVolT = clamp(volSurfaceT * effHazeT * effCloudFogT, 0.0, 1.0);',
-      '    float lightKeep = totalVolT * smoothstep(0.10, 0.34, totalVolT);',
+      '    float hazeKeep = mix(1.0, clamp(volSurfaceT * effHazeT, 0.0, 1.0), 0.22);',
+      '    float lightKeep = clamp(effCloudFogT * hazeKeep, 0.0, 1.0);',
       '    outputColor.a = clamp(1.0 - lightKeep, 0.0, 1.0);',
       '  }',
       '}',

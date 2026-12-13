@@ -12,8 +12,8 @@
 export const LIGHT_HAZE_VERT_GLSL = /* glsl */ `
 float lh_hazeSpread(float dKm, float distScale, float beta, float fogExtKm, float maxSpread) {
   float fogExcess = max(0.0, beta - 0.026);
-  float effKm = dKm * (distScale + fogExcess * 24.0);
-  float tau = effKm * (0.012 + max(beta, 0.0) * 0.95) + fogExtKm * 0.55 * dKm;
+  float effKm = dKm * (min(distScale, 1.25) + fogExcess * 6.0);
+  float tau = effKm * (0.012 + max(beta, 0.0) * 0.85) + fogExtKm * 0.35 * dKm;
   float hazeEst = 1.0 - exp(-tau);
   return mix(1.0, maxSpread, smoothstep(0.12, 0.92, hazeEst));
 }
@@ -31,8 +31,8 @@ struct LightHazeAtten {
 LightHazeAtten lh_eval(float dKm, float distScale, float beta, float fogExtKm, float angstrom, float elevScale) {
   LightHazeAtten res;
   float fogExcess = max(0.0, beta - 0.026);
-  float effKm = dKm * (distScale + fogExcess * 24.0);
-  vec3 T = atm_aerialTransmittance(effKm, 0.0, beta, angstrom, elevScale) * exp(-fogExtKm * 0.55 * dKm);
+  float effKm = dKm * (min(distScale, 1.25) + fogExcess * 6.0);
+  vec3 T = atm_aerialTransmittance(effKm, 0.0, beta, angstrom, elevScale) * exp(-fogExtKm * 0.35 * dKm);
   float directGate = smoothstep(0.005, 0.055, T.g);
   float scatterGate = smoothstep(0.0004, 0.016, T.g);
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
