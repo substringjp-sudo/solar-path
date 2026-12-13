@@ -3,6 +3,7 @@
  */
 import * as THREE from 'three';
 import { loadTextureAsync } from 'expo-three';
+import { NetGate } from '../../utils/netGate';
 import { LAND_SDF_PNG_B64 } from '../../utils/terrain/landMaskData';
 import { decodeGrayPng, lightAt, type NightLights } from '../../utils/buildings/cityLightMap';
 import { fromBase64, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
@@ -348,7 +349,8 @@ export class SatelliteTileStitcher {
   private disposed = false;
   private stitchSeq = new WeakMap<TerrainSlot, number>();
 
-  private getOrLoad(z: number, tx: number, ty: number): Promise<THREE.Texture | null> {
+  private gate = new NetGate(8);
+  private getOrLoad(z: number, tx: number, ty: number, prio: 'hi' | 'lo' = 'hi'): Promise<THREE.Texture | null> {
     const key = `${z}_${tx}_${ty}`;
     const hit = this.cache.get(key);
     if (hit) {
@@ -357,10 +359,9 @@ export class SatelliteTileStitcher {
       return Promise.resolve(hit);
     }
     const existing = this.inFlight.get(key);
-    if (existing) return existing;
+    if (existing) { if (prio === 'hi') this.gate.bump(key); return existing; }
 
-    const job = getSatTileUri(z, tx, ty)
-      .then((uri) => loadTextureAsync({ asset: uri }))
+    const job = this.gate.run(key, prio, () => getSatTileUri(z, tx, ty).then((uri) => loadTextureAsync({ asset: uri })))
       .then((tex) => {
         if (this.disposed) { tex.dispose(); return null; }
         tex.minFilter = THREE.LinearFilter;
@@ -407,7 +408,7 @@ export class SatelliteTileStitcher {
         const key = `${item.z}_${item.tx}_${item.ty}`;
         this.prefetchQueuedKeys.delete(key);
         if (this.cache.has(key)) continue;
-        await this.getOrLoad(item.z, item.tx, item.ty);
+        await this.getOrLoad(item.z, item.tx, item.ty, 'lo');
       }
     } finally {
       this.prefetchWorkers = Math.max(0, this.prefetchWorkers - 1);

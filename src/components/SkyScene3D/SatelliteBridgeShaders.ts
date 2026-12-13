@@ -418,7 +418,7 @@ void main() {
   if (isOcean < 0.5) cityShade(vUv, V, L, nightT, sunAbove, satCol, N, cityLit, cityEmis);
 
   // 3) 지형 + 구름 그림자
-  float terrainLit = mix(1.0, computeTerrainShadow(vUv, vElevM, L), sunAbove * (1.0 - isOcean * 0.85));
+  float terrainLit = mix(1.0, distance(vWorldPos, uCamPosKm) < 70.0 ? computeTerrainShadow(vUv, vElevM, L) : 1.0, sunAbove * (1.0 - isOcean * 0.85)); // 70 km 밖은 그림자 걸음 생략
   vec2 cloudShiftUv = vec2(L.x, L.z) * (uCloudAltKm / max(0.22, L.y)) / max(1.0, uSpanKm);
   vec4 cloudSh = sampleAdvectedRegionalCloud(clamp(vUv + cloudShiftUv, 0.0, 1.0));
   float cloudLit = 1.0 - cloudSh.a * 0.58 * sunAbove;

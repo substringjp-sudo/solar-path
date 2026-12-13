@@ -6,6 +6,7 @@
  *   영구 디스크 캐시(`getDemTileUri`)로 가져와 `nativeDecodePngRgbaAsync`로 고속 디코드합니다.
  * - C++ 커널이 96×96 정점의 과장 고도 + 지구 곡률 낙차 + 중심차분 법선을 <1ms에 생성합니다.
  */
+import { NetGate } from '../netGate';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   nativeBuildRegionalTerrainMeshAsync,
@@ -237,7 +238,8 @@ function putDemTileCache(key: string, img: DecodedDemTile): void {
   }
 }
 
-async function fetchOneDecodedDemTile(z: number, tx: number, ty: number): Promise<DecodedDemTile | null> {
+const demGate = new NetGate(6);
+async function fetchOneDecodedDemTile(z: number, tx: number, ty: number, prio: 'hi' | 'lo' = 'hi'): Promise<DecodedDemTile | null> {
   const key = demTileKey(z, tx, ty);
   const cached = decodedDemTileCache.get(key);
   if (cached) {
@@ -247,12 +249,11 @@ async function fetchOneDecodedDemTile(z: number, tx: number, ty: number): Promis
     return cached;
   }
   const existing = inFlightDemTile.get(key);
-  if (existing) return existing;
+  if (existing) { if (prio === 'hi') demGate.bump(key); return existing; }
 
   const job = (async () => {
     try {
-      const uri = await getDemTileUri(z, tx, ty);
-      const bytes = await readUriBytes(uri);
+      const bytes = await demGate.run(key, prio, async () => readUriBytes(await getDemTileUri(z, tx, ty)));
       if (!bytes) return null;
       const img = await nativeDecodePngRgbaAsync(bytes);
       if (!img || img.w <= 0 || img.h <= 0) return null;
@@ -379,7 +380,7 @@ export function prefetchAdjacentDemTiles(block: RegionalBlockSpec): void {
     if (ry < 0 || ry >= n) continue;
     const tx = ((rx % n) + n) % n;
     if (decodedDemTileCache.has(demTileKey(block.zoom, tx, ry))) continue;
-    void fetchOneDecodedDemTile(block.zoom, tx, ry);
+    void fetchOneDecodedDemTile(block.zoom, tx, ry, 'lo');
   }
 }
 
