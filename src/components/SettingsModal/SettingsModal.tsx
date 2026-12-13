@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, StyleSheet, Linking, Animated, Dimensions, PanResponder, TouchableWithoutFeedback } from 'react-native';
-import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink, Sunset, Sunrise, Sparkles, Sun, SunDim, Moon, MoonStar, Milestone, Star, Code2 } from '../ui/icons';
+import { View, Text, ScrollView, StyleSheet, Linking, Animated, Dimensions, PanResponder, TouchableWithoutFeedback, Alert } from 'react-native';
+import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink, Sunset, Sunrise, Sparkles, Sun, SunDim, Moon, MoonStar, Milestone, Star, Code2, Trash2 } from '../ui/icons';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
 import { PressScale, Chip } from '../ui';
@@ -16,6 +16,13 @@ import { dataColor as DARK_DATA, tint } from '../../theme/tokens';
 import { useThemeColors } from '../../theme/useTheme';
 import { useStyles } from './SettingsModal.styles';
 import { RING } from '../../theme/glassTokens';
+import {
+  clearCachedStorage,
+  formatStorageBytes,
+  measureCachedStorage,
+  type ClearCacheScope,
+  type StorageCacheStats,
+} from '../../utils/cache/storageCleanup';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -107,6 +114,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const [showLicenses, setShowLicenses] = useState(false);
+  const [cacheStats, setCacheStats] = useState<StorageCacheStats | null>(null);
+  const [clearingScope, setClearingScope] = useState<ClearCacheScope | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    measureCachedStorage().then((stats) => {
+      if (!cancelled) setCacheStats(stats);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [visible]);
+
+  const handleClearStorage = (scope: ClearCacheScope) => {
+    if (clearingScope) return;
+    const title = scope === 'map'
+      ? L3(language, '위성·지형 캐시 비우기', 'Clear map & terrain cache', '衛星・地形キャッシュを削除')
+      : L3(language, '전체 캐시 비우기', 'Clear all cached data', 'すべてのキャッシュを削除');
+    const message = scope === 'map'
+      ? L3(
+          language,
+          '저장된 위성사진, 지형 고도(DEM), 건물·지형 메시 캐시를 삭제합니다. 저장한 장소와 설정은 유지됩니다.',
+          'Deletes cached satellite imagery, terrain elevation (DEM), and building/terrain meshes. Saved places and settings are kept.',
+          'キャッシュされた衛星写真、地形標高(DEM)、建物・地形メッシュを削除します。保存した場所と設定は維持されます。',
+        )
+      : L3(
+          language,
+          '위성사진, 지형·건물, 날씨, 셰이더, 임시 캐시 파일을 모두 삭제합니다. 저장한 장소와 설정은 유지되며 다음 실행 시 필요한 데이터만 다시 받습니다.',
+          'Deletes all cached satellite, terrain, building, weather, shader, and temporary files. Saved places and settings are kept.',
+          '衛星写真、地形・建物、天気、シェーダー、一時ファイルをすべて削除します。保存した場所と設定は維持されます。',
+        );
+    Alert.alert(title, message, [
+      { text: L3(language, '취소', 'Cancel', 'キャンセル'), style: 'cancel' },
+      {
+        text: L3(language, '비우기', 'Clear', '削除'),
+        style: 'destructive',
+        onPress: () => {
+          setClearingScope(scope);
+          void clearCachedStorage(scope)
+            .then((next) => setCacheStats(next))
+            .finally(() => setClearingScope(null));
+        },
+      },
+    ]);
+  };
 
   const handleLocationPress = () => {
     if (locationPermission === 'granted') return;
@@ -399,7 +450,90 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </View>
               </View>
 
-              {/* 3. 앱 정보 */}
+              {/* 3. 저장 데이터 정리 */}
+              <View style={styles.section}>
+                <Text style={[styles.sectionTitle, { color: color.textDim }]}>
+                  {L3(language, '저장 데이터', 'Stored Data', '保存データ')}
+                </Text>
+                <View style={styles.card}>
+                  <View style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                    <Text style={[styles.infoLabel, { color: color.textDim }]}>
+                      {L3(language, '위성 · 지형 · 건물', 'Satellite · Terrain · Buildings', '衛星・地形・建物')}
+                    </Text>
+                    <Text style={[styles.infoValue, { color: color.text }]}>
+                      {cacheStats ? formatStorageBytes(cacheStats.mapTerrainBytes) : '—'}
+                    </Text>
+                  </View>
+                  <View style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                    <Text style={[styles.infoLabel, { color: color.textDim }]}>
+                      {L3(language, '날씨 · 렌더링 · 임시', 'Weather · Render · Temp', '天気・描画・一時')}
+                    </Text>
+                    <Text style={[styles.infoValue, { color: color.text }]}>
+                      {cacheStats ? formatStorageBytes(cacheStats.renderWeatherBytes) : '—'}
+                    </Text>
+                  </View>
+                  <View style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                    <Text style={[styles.infoLabel, { color: color.textDim }]}>
+                      {L3(language, '캐시 합계', 'Total cache', 'キャッシュ合計')}
+                    </Text>
+                    <Text style={[styles.infoValue, { color: color.accent, fontWeight: '800' }]}>
+                      {cacheStats ? formatStorageBytes(cacheStats.totalBytes) : '—'}
+                    </Text>
+                  </View>
+                  <View style={styles.storageActionsRow}>
+                    <PressScale
+                      testID="settings-clear-map-cache"
+                      onPress={() => handleClearStorage('map')}
+                      disabled={clearingScope !== null || !cacheStats || cacheStats.mapTerrainBytes === 0}
+                      style={[
+                        styles.storageActionBtn,
+                        {
+                          backgroundColor: tint(color.text, 0.08),
+                          borderColor: tint(color.text, 0.14),
+                          opacity: clearingScope !== null || !cacheStats || cacheStats.mapTerrainBytes === 0 ? 0.45 : 1,
+                        },
+                      ]}
+                    >
+                      <Trash2 size={13} color={color.text} />
+                      <Text style={[styles.storageActionText, { color: color.text }]}>
+                        {clearingScope === 'map'
+                          ? L3(language, '정리 중...', 'Clearing...', '削除中...')
+                          : L3(language, '위성·지형 비우기', 'Clear map', '地図を削除')}
+                      </Text>
+                    </PressScale>
+                    <PressScale
+                      testID="settings-clear-all-cache"
+                      onPress={() => handleClearStorage('all')}
+                      disabled={clearingScope !== null || !cacheStats || cacheStats.totalBytes === 0}
+                      style={[
+                        styles.storageActionBtn,
+                        {
+                          backgroundColor: color.dangerSoft,
+                          borderColor: tint(color.danger, 0.28),
+                          opacity: clearingScope !== null || !cacheStats || cacheStats.totalBytes === 0 ? 0.45 : 1,
+                        },
+                      ]}
+                    >
+                      <Trash2 size={13} color={color.danger} />
+                      <Text style={[styles.storageActionText, { color: color.danger }]}>
+                        {clearingScope === 'all'
+                          ? L3(language, '정리 중...', 'Clearing...', '削除中...')
+                          : L3(language, '전체 캐시 비우기', 'Clear all', 'すべて削除')}
+                      </Text>
+                    </PressScale>
+                  </View>
+                </View>
+                <Text style={[styles.modeHint, { color: color.textDim }]}>
+                  {L3(
+                    language,
+                    '저장한 장소와 앱 설정은 유지되며, 지운 위성·지형·날씨 데이터는 다시 볼 때 자동으로 내려받습니다.',
+                    'Saved places and settings are kept. Cleared map, weather, and render data will re-download automatically when needed.',
+                    '保存した場所と設定は維持され、削除したデータは再度表示する際に自動で再取得されます。',
+                  )}
+                </Text>
+              </View>
+
+              {/* 4. 앱 정보 */}
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('aboutApp', language)}</Text>
                 <View style={styles.card}>

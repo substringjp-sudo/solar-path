@@ -1,6 +1,7 @@
 /**
  * satTileCache.ts — Esri World Imagery 위성 타일 로컬 디스크 캐시 및 인접 줌 DEM·메시·위성 선제 프리패치.
  */
+import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { esriWorldImageryUrl } from './satelliteBridgeTiles';
 import {
@@ -13,13 +14,31 @@ import {
   type RegionalBlockSpec,
 } from './regionalReliefMesh';
 
-const SAT_CACHE_DIR = typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+const SAT_CACHE_DIR = Platform.OS !== 'web' && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+  ? `${FileSystem.documentDirectory}sat_tiles/`
+  : (Platform.OS !== 'web' && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+      ? `${FileSystem.cacheDirectory}sat_tiles/`
+      : null);
+
+const LEGACY_SAT_CACHE_DIR = Platform.OS !== 'web'
+  && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+  && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
   ? `${FileSystem.cacheDirectory}sat_tiles/`
   : null;
 
+const MAX_SAT_DISK_TILES = 1200;
+const PRUNE_EVERY_SAVES = 40;
+
 let dirEnsured = false;
+let savesSincePrune = 0;
+let pruneRunning = false;
 const inFlightDownload = new Map<string, Promise<string>>();
 const prewarmMeshInFlight = new Set<string>();
+
+export function resetSatCacheDirFlag(): void {
+  dirEnsured = false;
+  savesSincePrune = 0;
+}
 
 async function ensureSatCacheDir(): Promise<void> {
   if (!SAT_CACHE_DIR || dirEnsured) return;
@@ -30,7 +49,34 @@ async function ensureSatCacheDir(): Promise<void> {
   } catch { /* ignore */ }
 }
 
-/** 로컬 디스크 캐시에서 위성 타일 URI를 반환(없으면 다운로드 후 캐싱). */
+async function pruneSatDiskCacheIfNeeded(): Promise<void> {
+  if (!SAT_CACHE_DIR || pruneRunning) return;
+  pruneRunning = true;
+  try {
+    const names = await FileSystem.readDirectoryAsync(SAT_CACHE_DIR);
+    if (names.length <= MAX_SAT_DISK_TILES) return;
+    const entries: Array<{ uri: string; mtime: number }> = [];
+    for (let i = 0; i < names.length; i++) {
+      const uri = `${SAT_CACHE_DIR}${names[i]}`;
+      try {
+        const info = await FileSystem.getInfoAsync(uri);
+        if (info.exists && !info.isDirectory) {
+          entries.push({ uri, mtime: (info as { modificationTime?: number }).modificationTime ?? 0 });
+        }
+      } catch { /* ignore */ }
+    }
+    if (entries.length <= MAX_SAT_DISK_TILES) return;
+    entries.sort((a, b) => a.mtime - b.mtime);
+    const keepCount = Math.floor(MAX_SAT_DISK_TILES * 0.85);
+    const removeCount = entries.length - keepCount;
+    for (let i = 0; i < removeCount; i++) {
+      await FileSystem.deleteAsync(entries[i].uri, { idempotent: true }).catch(() => {});
+    }
+  } catch { /* ignore */ }
+  finally { pruneRunning = false; }
+}
+
+/** 로컬 디스크 캐시에서 위성 타일 URI를 반환(없으면 다운로드 후 영구 캐싱). */
 export async function getSatTileUri(z: number, tx: number, ty: number): Promise<string> {
   const remoteUrl = esriWorldImageryUrl(z, tx, ty);
   if (!SAT_CACHE_DIR) return remoteUrl;
@@ -40,15 +86,33 @@ export async function getSatTileUri(z: number, tx: number, ty: number): Promise<
   if (existing) return existing;
 
   const job = (async () => {
+    const localUri = `${SAT_CACHE_DIR}${key}.jpg`;
     try {
       await ensureSatCacheDir();
-      const localUri = `${SAT_CACHE_DIR}${key}.jpg`;
       const info = await FileSystem.getInfoAsync(localUri);
       if (info.exists && info.size && info.size > 512) return localUri;
+      if (LEGACY_SAT_CACHE_DIR) {
+        const legacyUri = `${LEGACY_SAT_CACHE_DIR}${key}.jpg`;
+        const legacyInfo = await FileSystem.getInfoAsync(legacyUri);
+        if (legacyInfo.exists && legacyInfo.size && legacyInfo.size > 512) return legacyUri;
+      }
       const res = await FileSystem.downloadAsync(remoteUrl, localUri);
-      if (res.status === 200) return localUri;
-    } catch { /* fallback to remoteUrl */ }
-    finally { inFlightDownload.delete(key); }
+      if (res.status === 200) {
+        const saved = await FileSystem.getInfoAsync(localUri);
+        if (saved.exists && saved.size && saved.size > 512) {
+          if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
+            savesSincePrune = 0;
+            void pruneSatDiskCacheIfNeeded();
+          }
+          return localUri;
+        }
+      }
+      await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+    } catch {
+      await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+    } finally {
+      inFlightDownload.delete(key);
+    }
     return remoteUrl;
   })();
 

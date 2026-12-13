@@ -10,6 +10,9 @@ const CACHE_DIR = Platform.OS !== 'web' && FileSystem.documentDirectory
   : null;
 
 let dirEnsured = false;
+export function resetDemCacheDirFlag(): void {
+  dirEnsured = false;
+}
 async function ensureCacheDir(): Promise<void> {
   if (!CACHE_DIR || dirEnsured) return;
   try {

@@ -469,4 +469,24 @@ export const useStyles = makeStyles((color) => ({
     fontWeight: '800',
     fontFamily: mono,
   },
+  storageActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    padding: 12,
+  },
+  storageActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+  },
+  storageActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
 }));

@@ -11,8 +11,12 @@ import * as FileSystem from 'expo-file-system/legacy';
 import {
   nativeBuildRegionalTerrainMeshAsync,
   nativeDecodePngRgbaAsync,
+  nativeGunzipAsync,
+  nativeGzipAsync,
   type NativeRegionalTerrainOut,
 } from '../../../modules/native-bake';
+import { gzipSync, gunzipSync } from 'fflate';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { getDemTileUri } from './demTileCache';
 import { D2R } from '../math';
 import { latLonToMercatorTile } from './satelliteBridgeTiles';
@@ -507,10 +511,111 @@ export function buildRegionalTerrainMeshJs(args: {
 
 const meshCache = new Map<string, RegionalTerrainMeshData>();
 const MAX_MESH_CACHE = 12;
+const REG_MESH_MAGIC = 0x524d5348; // 'RMSH'
+const REG_MESH_DISK_VERSION = 1;
+
 export function isRegionalMeshCached(cacheKey: string): boolean { return meshCache.has(cacheKey); }
 
+export function clearRegionalMeshCache(): void {
+  meshCache.clear();
+  decodedDemTileCache.clear();
+}
+
+function putMeshRamCache(cacheKey: string, result: RegionalTerrainMeshData): void {
+  meshCache.set(cacheKey, result);
+  while (meshCache.size > MAX_MESH_CACHE) {
+    const oldest = meshCache.keys().next().value as string;
+    meshCache.delete(oldest);
+  }
+}
+
+export function packRegionalMeshData(data: RegionalTerrainMeshData): Uint8Array {
+  const hiW = data.hiHeight?.w ?? 0;
+  const hiH = data.hiHeight?.h ?? 0;
+  const hiBytes = hiW > 0 && hiH > 0 && data.hiHeight ? data.hiHeight.rgba.byteLength : 0;
+  const posB = data.positions.byteLength;
+  const normB = data.normals.byteLength;
+  const uvB = data.uvs.byteLength;
+  const elevB = data.elevs.byteLength;
+  const totalBytes = 24 + posB + normB + uvB + elevB + hiBytes;
+  const out = new Uint8Array(totalBytes);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, REG_MESH_MAGIC, true);
+  dv.setUint32(4, REG_MESH_DISK_VERSION, true);
+  dv.setUint32(8, data.gridW, true);
+  dv.setUint32(12, data.gridH, true);
+  dv.setUint32(16, hiW, true);
+  dv.setUint32(20, hiH, true);
+  let off = 24;
+  out.set(new Uint8Array(data.positions.buffer, data.positions.byteOffset, posB), off); off += posB;
+  out.set(new Uint8Array(data.normals.buffer, data.normals.byteOffset, normB), off); off += normB;
+  out.set(new Uint8Array(data.uvs.buffer, data.uvs.byteOffset, uvB), off); off += uvB;
+  out.set(new Uint8Array(data.elevs.buffer, data.elevs.byteOffset, elevB), off); off += elevB;
+  if (hiBytes > 0 && data.hiHeight) {
+    out.set(data.hiHeight.rgba, off);
+  }
+  return out;
+}
+
+export function unpackRegionalMeshData(raw: Uint8Array, block: RegionalBlockSpec): RegionalTerrainMeshData | null {
+  if (raw.byteLength < 24) return null;
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (dv.getUint32(0, true) !== REG_MESH_MAGIC || dv.getUint32(4, true) !== REG_MESH_DISK_VERSION) return null;
+  const gridW = dv.getUint32(8, true);
+  const gridH = dv.getUint32(12, true);
+  const hiW = dv.getUint32(16, true);
+  const hiH = dv.getUint32(20, true);
+  if (gridW <= 0 || gridH <= 0 || gridW > 2048 || gridH > 2048) return null;
+  const nVerts = gridW * gridH;
+  const posB = nVerts * 3 * 4;
+  const normB = nVerts * 3 * 4;
+  const uvB = nVerts * 2 * 4;
+  const elevB = nVerts * 4;
+  const hiBytes = hiW > 0 && hiH > 0 ? hiW * hiH * 4 : 0;
+  if (raw.byteLength !== 24 + posB + normB + uvB + elevB + hiBytes) return null;
+  let off = 24;
+  const positions = new Float32Array(raw.slice(off, off + posB).buffer); off += posB;
+  const normals = new Float32Array(raw.slice(off, off + normB).buffer); off += normB;
+  const uvs = new Float32Array(raw.slice(off, off + uvB).buffer); off += uvB;
+  const elevs = new Float32Array(raw.slice(off, off + elevB).buffer); off += elevB;
+  const hiHeight = hiBytes > 0 ? { w: hiW, h: hiH, rgba: raw.slice(off, off + hiBytes) } : undefined;
+  return {
+    positions,
+    normals,
+    uvs,
+    elevs,
+    gridW,
+    gridH,
+    block,
+    hasDem: true,
+    source: 'native',
+    hiHeight,
+  };
+}
+
+async function readRegionalMeshDiskCache(cacheKey: string, block: RegionalBlockSpec): Promise<RegionalTerrainMeshData | null> {
+  try {
+    const gz = await readAuxBinaryCache(`regmesh_v1_${cacheKey}`);
+    if (!gz || gz.byteLength < 12) return null;
+    const raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);
+    return raw ? unpackRegionalMeshData(raw, block) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRegionalMeshDiskCache(cacheKey: string, data: RegionalTerrainMeshData): void {
+  void (async () => {
+    try {
+      const raw = packRegionalMeshData(data);
+      const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw, { level: 1 });
+      writeAuxBinaryCache(`regmesh_v1_${cacheKey}`, gz);
+    } catch { /* ignore */ }
+  })();
+}
+
 /**
- * 지정한 3×3 블록의 광역 3D 과장 지형 메시를 비동기 생성합니다(메모리 캐시 포함).
+ * 지정한 3×3 블록의 광역 3D 과장 지형 메시를 비동기 생성합니다(메모리 · 디스크 캐시 포함).
  * `demRgbaOverride`가 없으면 AWS Terrarium DEM 타일을 받아 C++ 멀티스레드 커널로 굽습니다.
  */
 export async function loadRegionalTerrainMesh(
@@ -526,6 +631,11 @@ export async function loadRegionalTerrainMesh(
   if (!opts.demRgbaOverride) {
     const hit = meshCache.get(cacheKey);
     if (hit) return hit;
+    const diskHit = await readRegionalMeshDiskCache(cacheKey, block);
+    if (diskHit) {
+      putMeshRamCache(cacheKey, diskHit);
+      return diskHit;
+    }
   }
 
   const dem = opts.demRgbaOverride !== undefined ? opts.demRgbaOverride : await fetchStitchedDemRgba(block);
@@ -562,10 +672,9 @@ export async function loadRegionalTerrainMesh(
   };
 
   if (dem) {
-    meshCache.set(cacheKey, result);
-    while (meshCache.size > MAX_MESH_CACHE) {
-      const oldest = meshCache.keys().next().value as string;
-      meshCache.delete(oldest);
+    putMeshRamCache(cacheKey, result);
+    if (opts.demRgbaOverride === undefined) {
+      writeRegionalMeshDiskCache(cacheKey, result);
     }
   }
   return result;
