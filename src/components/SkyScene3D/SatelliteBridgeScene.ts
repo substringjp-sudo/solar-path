@@ -33,6 +33,7 @@ import {
   REGIONAL_SKY_VERT,
 } from './SatelliteBridgeShaders';
 import { sunAngularRadiusRad } from '../../utils/sunAngularRadius';
+import { loadMeshProgressive } from './satelliteBlockLoad';
 import { SatelliteCityLayer } from './SatelliteCityLayer';
 import {
   SatelliteTileStitcher,
@@ -371,7 +372,7 @@ export class SatelliteBridgeScene {
 
     const prevCenter = cur ? { lat: cur.centerLat, lon: cur.centerLon } : null;
     void Promise.all([
-      loadRegionalTerrainMesh(next, { vertExag }),
+      loadMeshProgressive(next, vertExag, (m) => { if (!this.disposed && targetSlot.block?.key === next.key) { applyMeshToTerrainSlot(targetSlot, m); this.requestRender(); } }),
       this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => !this.disposed, this.baseSlot),
     ]).then(([demMesh]) => {
       fullDone = true;
