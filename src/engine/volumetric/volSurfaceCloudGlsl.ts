@@ -84,6 +84,12 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '}',
   // 바람 방향·풍속·위상(waterWind = vec4(dirE, dirN, speedMs, phaseSec))에 연동한 거리 적응형 수면 법선과 마루(crest)를 계산합니다.
   'void volWaterWaveSurface(vec3 worldPosKm, vec3 upDir, float slopeVar, float distKm, vec4 waterWind, out vec3 nWave, out float crest) {',
+  '  float waveMaxKm = farSoftShadow < 0.5 ? 1.5 : 4.0;',
+  '  if (distKm > waveMaxKm) {',
+  '    nWave = upDir;',
+  '    crest = 0.0;',
+  '    return;',
+  '  }',
   '  vec3 dRel = worldPosKm - farOriginKm;',
   '  vec2 pM = vec2(dot(dRel, farEast), dot(dRel, farNorth)) * 1000.0;',
   '  vec2 wDir = length(waterWind.xy) > 1e-3 ? normalize(waterWind.xy) : vec2(0.866, 0.5);',

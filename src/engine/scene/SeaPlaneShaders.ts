@@ -310,14 +310,17 @@ void main() {
   //   (TerrainField 의 같은 주석 · COASTLINE_PLAN 13절).
   float depthM = vDepthM;
   float bedSlope = vBedSlope;
-  if (uShoreMode > 0.5 && uDemValid > 0.5 && dem_inside(vGround.xz) > 0.5) {
-    float hbS; vec2 grS;
-    float hsS = dem_shoreField(vGround.xz, hbS, grS);
-    // 정점 셰이더의 식(위 main 의 수심 주석)과 같은 뜻입니다.
-    bedSlope = length(grS);
-    float trust = smoothstep(0.0, 0.002, bedSlope);
-    if (uShoreLegacy > 0.5) { depthM = hsS < 0.0 ? -hsS : 999.0; bedSlope = 1.0; }
-    else depthM = mix(30.0, max(0.0, -hsS), trust);
+  if (uShoreMode > 0.5 && vDistM < 1800.0 && uDemValid > 0.5 && dem_inside(vGround.xz) > 0.5) {
+    float hsFast = dem_elevationAt(vGround.xz);
+    if (hsFast > -12.0) {
+      float hbS; vec2 grS;
+      float hsS = dem_shoreField(vGround.xz, hbS, grS);
+      // 정점 셰이더의 식(위 main 의 수심 주석)과 같은 뜻입니다.
+      bedSlope = length(grS);
+      float trust = smoothstep(0.0, 0.002, bedSlope);
+      if (uShoreLegacy > 0.5) { depthM = hsS < 0.0 ? -hsS : 999.0; bedSlope = 1.0; }
+      else depthM = mix(30.0, max(0.0, -hsS), trust);
+    }
   }
 
   // 왕복 경로라 수심의 두 배를 지납니다.
