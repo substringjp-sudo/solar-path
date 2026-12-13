@@ -4,14 +4,20 @@
 
 ---
 
-## 1. 외부 API 데이터 출처 고지 (API Attribution)
+## 1. 외부 API 및 지리·기상 데이터 출처 고지 (Data Attribution)
+
+### OpenStreetMap (Overpass / Vector & Building Data)
+* **제공 데이터**: 건물 형상·높이, 수역, 도로 및 지명 데이터
+* **라이선스 및 준수**:
+  * **Open Database License (ODbL 1.0)** 하에 제공됩니다.
+  * 출처 표기: "© OpenStreetMap contributors ([openstreetmap.org/copyright](https://www.openstreetmap.org/copyright))"
 
 ### Open-Meteo API
-* **제공 데이터**: 기상 예측 데이터(Cloud Cover, Visibility, Humidity, Precipitation) 및 디지털 지형 표고 프로파일 데이터(Elevation profile)
+* **제공 데이터**: 기상 예측 데이터(Cloud Cover, Visibility, Humidity, Precipitation), 대기질 및 디지털 지형 표고 프로파일 데이터(Elevation profile)
 * **라이선스 및 준수**: 
-  * Open-Meteo API는 **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** 라이선스에 의거하여 배포 및 사용됩니다.
-  * 본 서비스는 Open-Meteo의 공정 사용 정책(Fair Use guidelines)을 준수하며, 비상업적 기상 관측 용도로 무료 데이터 엔드포인트를 사용합니다.
-  * 출처 표기: "Weather and elevation data provided by [Open-Meteo.com](https://open-meteo.com/)"
+  * Open-Meteo API 데이터는 **Creative Commons Attribution 4.0 International (CC BY 4.0)** 라이선스([open-meteo.com/en/licence](https://open-meteo.com/en/licence)) 하에 제공됩니다.
+  * 무료 API 엔드포인트(`api.open-meteo.com`)는 Open-Meteo 이용 약관([open-meteo.com/en/terms](https://open-meteo.com/en/terms))의 **비상업적 이용(Non-Commercial Use)** 및 공정 사용 정책(Fair Use)을 준수하여 사용합니다. (상업적 배포 시 유료 플랜 전환 필요)
+  * 출처 표기: "Weather and elevation data provided by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0)"
 
 ### Google Maps API (Google Maps Platform)
 * **제공 데이터**: 지도 시각화 뷰포트 SDK 및 위치 기반 주소 지정(Geocoding) 서비스
@@ -19,6 +25,38 @@
   * Google Maps Platform 이용 약관(Terms of Service)을 준수합니다.
   * 본 앱 내의 지도 오버레이 및 상호작용은 Google Maps SDK를 통해 합법적으로 로드 및 표기됩니다.
   * 출처 표기: "Map tiles and geocoding services provided by Google"
+
+### Esri World Imagery
+* **제공 데이터**: 위성 영상 타일 (지형 및 해안선 시각화)
+* **라이선스 및 준수**: Esri Master License Agreement / ArcGIS Online 이용 약관을 준수합니다. (Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community)
+
+### OpenFreeMap
+* **제공 데이터**: 오픈 벡터 지도 타일
+* **라이선스 및 준수**: OpenFreeMap ([openfreemap.org](https://openfreemap.org/)) 및 OpenStreetMap 데이터(ODbL) 출처 표기 규정을 준수합니다.
+
+### AWS / Mapzen Terrarium Terrain Tiles
+* **제공 데이터**: 디지털 표고 모델(DEM) 지형 타일
+* **라이선스 및 준수**: AWS Open Data Registry의 Terrain Tiles (Mapzen / Tilezen 및 원천 DEM 데이터셋별 라이선스 준수)
+
+### NASA Blue Marble / GIBS
+* **제공 데이터**: 전 지구 위성 배경 영상 및 지구 관측 타일(GIBS)
+* **라이선스 및 준수**: NASA Open Data Policy (Public Domain, 출처: NASA Earth Observatory / NASA GIBS)
+
+### NOAA SWPC (Space Weather Prediction Center)
+* **제공 데이터**: 지자기(Kp 지수) 및 오로라 예보 데이터
+* **라이선스 및 준수**: 미국 연방정부 공공 데이터 (U.S. Government Public Domain, NOAA/SWPC)
+
+### AviationWeather.gov (METAR)
+* **제공 데이터**: 공항 실시간 기상 관측 전문(METAR)
+* **라이선스 및 준수**: 미국 국립기상청 항공기상센터 공공 데이터 (NOAA/NWS Aviation Weather Center, Public Domain)
+
+### Copernicus Atmosphere Monitoring Service (CAMS)
+* **제공 데이터**: 대기 에어로졸(AOD) 및 대기질 분석·예보 데이터
+* **라이선스 및 준수**: Copernicus License 준수 ("Generated using Copernicus Atmosphere Monitoring Service information")
+
+### BigDataCloud
+* **제공 데이터**: 좌표 기반 역지오코딩(Reverse Geocoding) 행정구역 정보
+* **라이선스 및 준수**: BigDataCloud API 이용 약관 준수
 
 ---
 
