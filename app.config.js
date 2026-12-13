@@ -109,7 +109,7 @@ const withMapShareIntent = (config) => {
 
 module.exports = {
   expo: {
-    name: "BeforeGlow",
+    name: "ForeScape",
     slug: "beforeglow",
     scheme: "beforeglow",
     version: "1.0.0",
@@ -138,19 +138,22 @@ module.exports = {
         googleMapsApiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY
       },
       infoPlist: {
-        NSLocationWhenInUseUsageDescription: "BeforeGlow requires location access to calculate accurate sunrise/sunset times and display isochrone maps for your current spot.",
-        NSCameraUsageDescription: "BeforeGlow requires camera access to take beautiful photos of the sunset and share them with the community.",
-        NSPhotoLibraryUsageDescription: "BeforeGlow requires photo library access to select and upload your saved sunset photos.",
-        NSPhotoLibraryAddUsageDescription: "BeforeGlow requires permission to save beautiful sunset photos to your photo library.",
+        NSLocationWhenInUseUsageDescription: "ForeScape requires location access to calculate accurate sunrise/sunset times and display isochrone maps for your current spot.",
+        NSCameraUsageDescription: "ForeScape requires camera access to take beautiful photos of the sunset and share them with the community.",
+        NSPhotoLibraryUsageDescription: "ForeScape requires photo library access to select and upload your saved sunset photos.",
+        NSPhotoLibraryAddUsageDescription: "ForeScape requires permission to save beautiful sunset photos to your photo library.",
         ITSAppUsesNonExemptEncryption: false
       }
     },
     android: {
       package: "com.pplaner.beforeglow",
       versionCode: 23,
+      // ForeScape 아이콘(2026-12-13): 노을 띠 배경 + 해 · 점선 태양 궤적 전경 + 테마 아이콘용 단색. 원본 assets/brand/*.svg → tools/brand/render-icons.py.
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
-        backgroundColor: "#D49A1F"
+        backgroundImage: "./assets/adaptive-icon-background.png",
+        monochromeImage: "./assets/adaptive-icon-monochrome.png",
+        backgroundColor: "#2B2350"
       },
       googleServicesFile: "./google-services.json",
       config: {
@@ -178,8 +181,8 @@ module.exports = {
       [
         "expo-media-library",
         {
-          "photosPermission": "Allow BeforeGlow to access your photos.",
-          "savePhotosPermission": "Allow BeforeGlow to save photos to your library."
+          "photosPermission": "Allow ForeScape to access your photos.",
+          "savePhotosPermission": "Allow ForeScape to save photos to your library."
         }
       ]
     ],
