@@ -113,13 +113,15 @@
             <i data-lucide="play" class="btn-icon"></i>
             <span>Google Play 다운로드</span>
           </a>
+          <!-- 출시 전 또는 APK 파일 업로드 전까지 숨김 처리
           <a href="./BeforeGlow_preview.apk" class="btn btn-secondary btn-apk-download" download="BeforeGlow.apk">
             <i data-lucide="download" class="btn-icon"></i>
             <span>Android APK 다운로드</span>
           </a>
+          -->
         </div>
 
-        <!-- APK 수동 설치 글라스모피즘 가이드 카드 -->
+        <!-- APK 수동 설치 글라스모피즘 가이드 카드 (APK 배포 시 활성화)
         <div class="apk-install-guide">
           <div class="guide-badge">안드로이드 설치 안내</div>
           <p class="guide-intro">스토어 외부 다운로드 특성상 최초 1회 보안 설정이 필요합니다.</p>
@@ -138,6 +140,7 @@
             </div>
           </div>
         </div>
+        -->
       </div>
       
       <!-- Interactive Phone Mockup Simulator -->
@@ -1120,20 +1123,56 @@
     
     <div class="credits-container">
       <div class="credit-item">
+        <h4><i data-lucide="map" class="credit-icon"></i> OpenStreetMap</h4>
+        <p>건물 및 수역·지명 데이터에 활용됩니다. &copy; OpenStreetMap contributors (<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">ODbL</a>).</p>
+      </div>
+      <div class="credit-item">
         <h4><i data-lucide="database" class="credit-icon"></i> Open-Meteo API</h4>
-        <p>전 지구 대기 기상 데이터 모델과 기상 위성 관측 데이터를 CC BY 4.0 라이선스 규정에 의거하여 제공받고 있습니다.</p>
+        <p>전 지구 기상 예보 및 대기질 데이터를 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 라이선스(무료 API 비상업적 이용 약관 준수)에 따라 제공받고 있습니다.</p>
       </div>
       <div class="credit-item">
         <h4><i data-lucide="map-pin" class="credit-icon"></i> Google Maps Platform</h4>
-        <p>위경도 기반 지오코딩 및 맵 타일 렌더링을 위해 Google Maps API의 사용 규격 및 정책을 철저하게 준수합니다.</p>
+        <p>위경도 기반 지오코딩 및 맵 타일 렌더링을 위해 Google Maps API의 사용 규격 및 정책을 준수합니다.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="globe" class="credit-icon"></i> Esri World Imagery</h4>
+        <p>지형 및 해안선 시각화를 위한 고해상도 위성 영상 타일(Esri, Maxar, Earthstar Geographics 등)을 활용합니다.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="layers" class="credit-icon"></i> OpenFreeMap</h4>
+        <p>OpenStreetMap 기반의 오픈 벡터 지도 타일 서비스(<a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>)를 지도 표시에 활용합니다.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="mountain" class="credit-icon"></i> AWS / Mapzen Terrarium</h4>
+        <p>AWS Open Data의 Terrarium 지형 표고 타일(DEM)을 3D 지형 및 수평선 가림 계산에 활용합니다.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="satellite" class="credit-icon"></i> NASA Blue Marble / GIBS</h4>
+        <p>NASA 지구 관측(GIBS) 및 Blue Marble 전 지구 위성 배경 데이터를 시뮬레이션과 지구본 뷰에 활용합니다.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="sparkles" class="credit-icon"></i> NOAA SWPC</h4>
+        <p>미국 국립해양대기청 우주기상예측센터(SWPC)의 지자기·오로라 예보 데이터를 활용합니다.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="cloud-sun" class="credit-icon"></i> AviationWeather (METAR)</h4>
+        <p>NOAA/NWS 항공기상센터의 실시간 공항 기상 관측 전문(METAR) 데이터를 시정·운량 보정에 활용합니다.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="wind" class="credit-icon"></i> Copernicus CAMS</h4>
+        <p>유럽 코페르니쿠스 대기모니터링서비스(CAMS)의 에어로졸·대기질 데이터를 대기 산란 계산에 활용합니다.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="compass" class="credit-icon"></i> BigDataCloud</h4>
+        <p>위치 기반 행정구역 명칭 조회를 위한 역지오코딩(Reverse Geocoding) API를 활용합니다.</p>
       </div>
       <div class="credit-item">
         <h4><i data-lucide="code-xml" class="credit-icon"></i> React Native / Expo Ecosystem</h4>
-        <p>Expo SDK 및 크로스 플랫폼 프레임워크와 천문 천체 분석 라이브러리인 SunCalc를 탑재하여 구동됩니다.</p>
+        <p>Expo SDK, React Native Skia, Zustand, Date-fns 및 천문 궤적 계산 라이브러리 SunCalc(BSD-2-Clause)를 탑재하여 구동됩니다.</p>
       </div>
     </div>
     <div class="credits-footnote">
-      상세한 라이선스 전문 및 타 기여 명세는 루트 [ATTRIBUTION.md](file:///Users/yunhyeongseob/dev/solar-path/ATTRIBUTION.md) 문서에 등재되어 있습니다.
+      상세한 라이선스 전문 및 전체 기여 명세는 <a href="https://github.com/substringjp-sudo/solar-path/blob/main/ATTRIBUTION.md" target="_blank" rel="noopener noreferrer">GitHub ATTRIBUTION.md</a> 문서에서 확인하실 수 있습니다.
     </div>
   </section>
   </div><!-- /page-credits -->
