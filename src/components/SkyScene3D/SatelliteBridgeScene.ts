@@ -33,6 +33,7 @@ import {
   REGIONAL_SKY_VERT,
 } from './SatelliteBridgeShaders';
 import { sunAngularRadiusRad } from '../../utils/sunAngularRadius';
+import { PanPredictor } from './panPredictor';
 import { loadMeshProgressive } from './satelliteBlockLoad';
 import { SatelliteCityLayer } from './SatelliteCityLayer';
 import {
@@ -87,6 +88,7 @@ export class SatelliteBridgeScene {
   private baseSlot: TerrainSlot;
   private baseLoading = false;
   private city = new SatelliteCityLayer();
+  private pan = new PanPredictor();
   private loading = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stitcher = new SatelliteTileStitcher();
@@ -203,6 +205,7 @@ export class SatelliteBridgeScene {
     this.cloudMesh = new THREE.Mesh(this.cloudGeo, this.cloudMat);
     this.cloudMesh.frustumCulled = false;
     this.cloudMesh.renderOrder = 4;
+    this.cloudMesh.visible = false; // 구름 임시 제거(새 방식이 나오기 전까지) — 캐노피 · 구름 그림자 모두 끔
     this.scene.add(this.cloudMesh);
 
     this.ensureWindAtlas();
@@ -310,10 +313,6 @@ export class SatelliteBridgeScene {
     this.cloudMat.uniforms.uBlockLatRange.value.set(nextBlock.minLat, nextBlock.maxLat);
     this.cloudMat.uniforms.uBlockLonRange.value.set(nextBlock.minLon, nextBlock.maxLon);
     this.cloudMat.uniforms.uCloudAltKm.value = cloudAltKm;
-    const prevCloud = this.cloudGeo;
-    this.cloudGeo = buildCloudCanopyGeometry(nextBlock.spanKm);
-    this.cloudMesh.geometry = this.cloudGeo;
-    prevCloud.dispose();
 
     this.placeBase(); this.syncCity(); this.updateCamera(); this.requestRender();
   }
@@ -334,10 +333,11 @@ export class SatelliteBridgeScene {
     const yawRad = this.camState.yawDeg * D2R;
     const cosLat = Math.max(0.2, Math.cos(lat * D2R));
     const forwardDeg = lonDelta * 0.28 * tiltFactor;
-    const targetLat = Math.max(-82, Math.min(82, lat + Math.cos(yawRad) * forwardDeg * cosLat));
-    const targetLon = ((((lon + Math.sin(yawRad) * forwardDeg) + 180) % 360) + 360) % 360 - 180;
+    const ahead = this.pan.predict(lat + Math.cos(yawRad) * forwardDeg * cosLat, lon + Math.sin(yawRad) * forwardDeg, 0.9, lonDelta * 0.8); // 빠르게 끌면 0.9초 뒤 자리를 본다
+    const targetLat = ahead.lat, targetLon = ahead.lon;
 
     const cur = this.activeBlock();
+    if (cur && this.pan.prefetchDue(Date.now())) { const d = this.pan.dir(); this.stitcher.prefetchRing(cur, d.x, d.y); prefetchAdjacentDemTiles(cur); }
     // 기울기가 크면 카메라가 낮아 땅이 가까우므로 줌을 한 단계쯤 더 세밀하게(폭이 같아도 바로 앞 땅 화소가 작다)
     const zoomLonDelta = lonDelta * Math.sqrt(Math.max(0.3, Math.cos(this.camState.tiltDeg * D2R)));
     const next = buildRegionalBlockSpec(targetLat, targetLon, zoomLonDelta, cur?.zoom);
@@ -495,6 +495,7 @@ export class SatelliteBridgeScene {
   public setView(next: Partial<BridgeCameraState>): void {
     if (this.disposed) return;
     Object.assign(this.camState, next);
+    this.pan.update(this.camState.lat, this.camState.lon, Date.now());
     this.applyExag();
     this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta); this.syncCity();
     this.updateCamera();

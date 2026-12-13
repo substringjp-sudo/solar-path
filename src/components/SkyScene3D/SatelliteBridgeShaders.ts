@@ -419,10 +419,7 @@ void main() {
 
   // 3) 지형 + 구름 그림자
   float terrainLit = mix(1.0, distance(vWorldPos, uCamPosKm) < 70.0 ? computeTerrainShadow(vUv, vElevM, L) : 1.0, sunAbove * (1.0 - isOcean * 0.85)); // 70 km 밖은 그림자 걸음 생략
-  vec2 cloudShiftUv = vec2(L.x, L.z) * (uCloudAltKm / max(0.22, L.y)) / max(1.0, uSpanKm);
-  vec4 cloudSh = sampleAdvectedRegionalCloud(clamp(vUv + cloudShiftUv, 0.0, 1.0));
-  float cloudLit = 1.0 - cloudSh.a * 0.58 * sunAbove;
-  float directLit = terrainLit * cloudLit * cityLit;
+  float directLit = terrainLit * cityLit; // 구름 그림자 임시 제거
 
   // 4) 실제 위성 영상 + DEM 기반 정밀 도시 판별 (가짜 격자 모자이크 완전 제거, 산림·경사지·강 완벽 배제)
   float satMax = max(satCol.r, max(satCol.g, satCol.b));
@@ -509,7 +506,6 @@ void main() {
     vec3 shallowSeaTint = mix(vec3(0.02, 0.06, 0.11), vec3(0.09, 0.30, 0.40), dayT);
     vec3 seaBody = mix(satCol * mix(vec3(0.15, 0.22, 0.34), vec3(0.76, 0.88, 1.0), dayT), deepSeaTint, 0.48);
     seaBody = mix(seaBody, shallowSeaTint, coastBand * 0.38);
-    seaBody *= 0.48 + 0.52 * cloudLit;
 
     oceanCol = mix(seaBody, skyRefl, clamp(fresnel * (0.72 + 0.18 * uTiltFrac), 0.04, 0.88));
 
@@ -528,6 +524,8 @@ void main() {
   // 대기 밀도는 과장되지 않은 실제 높이로 계산(봉우리가 과장된 만큼 맑은 공기에 들어가 너무 선명해지던 문제)
   vec3 apPos = vWorldPos - vec3(0.0, max(vElevM, 0.0) * 0.001 * (uVertExag - 1.0), 0.0);
   evalAerialPerspective(uCamPosKm, apPos, L, inscatter, trans);
+  float nearK = smoothstep(6.0, 130.0, distance(vWorldPos, uCamPosKm)); // 가까운 땅은 맑게, 먼 곳일수록 뿌옇게
+  inscatter *= nearK; trans = mix(vec3(1.0), trans, nearK);
   vec3 linSurf = pow(max(surfCol, vec3(0.0)), vec3(2.2));
   vec3 linCol = linSurf * trans + inscatter;
   vec3 col = pow(clamp(linCol / (vec3(1.0) + linCol * 0.25), 0.0, 1.0), vec3(1.0 / 2.2));

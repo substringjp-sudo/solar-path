@@ -16,7 +16,7 @@ const float ATM_HR = 8.0;
 const float ATM_HM = 1.5;
 const vec3 ATM_BETA_R = vec3(5.8e-3, 13.5e-3, 33.1e-3);
 // 에어로졸(연무): 광학 두께(AOD) ≈ 0.07 — 한국·동아시아 맑은~약한 연무 날. 옛 값 3.2e-3 은 AOD 0.004 로 사실상 없었음.
-const vec3 ATM_BETA_M = vec3(0.040);
+const vec3 ATM_BETA_M = vec3(0.030);
 const vec3 ATM_BETA_O = vec3(0.65e-3, 1.88e-3, 0.085e-3);
 
 vec2 atmRaySphere(vec3 ro, vec3 rd, float rad) {
