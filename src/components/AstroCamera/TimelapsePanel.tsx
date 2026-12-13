@@ -57,9 +57,9 @@ export const kindLabel = (k: TimelapseKind, l: Language): string => {
   return L3(l, '궤적', 'Trails', '軌跡');
 };
 const kindDesc = (k: TimelapseKind, l: Language): string => {
-  if (k === 'plain') return L3(l, '한 장이 영상 한 프레임이에요.', 'Each photo is one video frame.', '1枚が動画の1フレームです。');
-  if (k === 'stacked') return L3(l, '구간과 영상 길이에 맞춰 여러 장을 한 프레임으로 자동 합성해 밤하늘을 밝고 깨끗하게 만들어요.', 'Automatically merges multiple shots per frame based on window and video length for bright, clean night skies.', '区間と動画の長さに合わせて複数枚を1フレームに自動合成し、夜空を明るくきれいにします。');
-  return L3(l, '처음 장부터 계속 쌓아 별 궤적이 점점 그려져요. 마지막 프레임이 별 일주 사진이에요.', 'Photos keep stacking so star trails draw in; the last frame is the star-trail photo.', '最初から積み重ねて星の軌跡が少しずつ描かれます。最後のフレームが星の軌跡写真です。');
+  if (k === 'plain') return L3(l, '사진 1장이 영상 1프레임으로 저장됩니다.', 'Each photo is one video frame.', '写真1枚が動画の1フレームになります。');
+  if (k === 'stacked') return L3(l, '구간과 영상 길이에 맞춰 여러 장을 1프레임으로 자동 합성해 밤하늘을 밝고 선명하게 담습니다.', 'Automatically merges multiple shots per frame based on window and video length for bright, clean night skies.', '区間と動画の長さに合わせて複数枚を1フレームに自動合成し、夜空を明るく鮮明に記録します。');
+  return L3(l, '첫 장부터 계속 누적 합성해 별 궤적을 그립니다. 마지막 프레임이 최종 별 일주 사진입니다.', 'Photos keep stacking so star trails draw in; the last frame is the star-trail photo.', '最初の1枚から累積合成して星の軌跡を描きます。最後のフレームが完成写真です。');
 };
 
 export const durationLabel = (min: number, l: Language): string => {
@@ -215,14 +215,14 @@ export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, langu
           <Text style={[styles.peakLine, { color: ink.text, textShadowColor: ink.shadow.color }]}>{`${L3(language, '가장 붉을 때', 'Reddest', '最も赤い時')} ${windowLabel(peak.fromMs, peak.toMs, tzHours)}`}</Text>
         ) : null}
         {plan.clamped === 'interval' ? (
-          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, '간격이 너무 짧아 2초로 맞췄어요. 영상이 조금 짧아져요.', 'Interval raised to 2 s, so the video comes out shorter.', '間隔が短すぎるため2秒にしました。動画は少し短くなります。')}</Text>
+          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, '최소 촬영 간격(2초) 제한으로 영상 길이가 줄어듭니다.', 'Interval raised to 2 s, so the video comes out shorter.', '最小間隔(2秒)の制限により動画が少し短くなります。')}</Text>
         ) : null}
         {kind === 'stacked' ? (
-          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, `${plan.stackSize}장씩 합쳐 ${plan.savedFrames}장을 앨범에 저장해요. 찍은 원본은 합친 뒤 지워요.`, `Every ${plan.stackSize} shots merge into one; ${plan.savedFrames} images go to your album. The raw shots are discarded after merging.`, `${plan.stackSize}枚ずつ合成して${plan.savedFrames}枚をアルバムに保存します。元の写真は合成後に消します。`)}</Text>
+          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, `${plan.stackSize}장씩 합성해 ${plan.savedFrames}장을 앨범에 저장하며, 원본은 합성 후 삭제됩니다.`, `Every ${plan.stackSize} shots merge into one; ${plan.savedFrames} images go to your album. The raw shots are discarded after merging.`, `${plan.stackSize}枚ずつ合成して${plan.savedFrames}枚をアルバムに保存し、元画像は合成後に削除されます。`)}</Text>
         ) : kind === 'trail' ? (
-          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, `찍을 때마다 겹친 누적 그림 ${plan.savedFrames}장을 앨범에 저장해요. 마지막 장이 별 일주 사진이에요.`, `A cumulative image is saved to your album after every shot (${plan.savedFrames}); the last one is the star-trail photo.`, `撮影のたびに累積画像を保存します(${plan.savedFrames}枚)。最後の1枚が星の軌跡写真です。`)}</Text>
+          <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, `촬영마다 누적 합성본(${plan.savedFrames}장)을 앨범에 저장합니다. 마지막 장이 최종 궤적 사진입니다.`, `A cumulative image is saved to your album after every shot (${plan.savedFrames}); the last one is the star-trail photo.`, `撮影ごとに累積画像(${plan.savedFrames}枚)をアルバムに保存します。最後の1枚が軌跡写真です。`)}</Text>
         ) : null}
-        <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, '사진 묶음으로 앨범에 저장해요. 영상 만들기는 준비 중이에요.', 'Saved to your album as a photo set. Video export is coming soon.', 'アルバムに写真の束として保存します。動画化は準備中です。')}</Text>
+        <Text style={[styles.note, { color: ink.text, textShadowColor: ink.shadow.color }]}>{L3(language, '사진 묶음 형태로 앨범에 저장됩니다. (영상 변환 기능 준비 중)', 'Saved to your album as a photo set. Video export is coming soon.', '写真セットとしてアルバムに保存されます（動画書き出しは準備中）。')}</Text>
       </View>
       {(onPreview || onStart) && (
         <View style={styles.actions}>

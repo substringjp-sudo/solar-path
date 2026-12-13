@@ -5,7 +5,7 @@ import { useCelestialStore } from '../store/useCelestialStore';
 import { t } from '../utils/ui/i18n';
 import { PressScale } from './ui';
 import { makeStyles, useScheme, useThemeColors } from '../theme/useTheme';
-import { RING } from '../theme/glassTokens';
+import { radius, tint } from '../theme/tokens';
 
 interface PermissionRequestViewProps {
   theme?: any;
@@ -13,12 +13,12 @@ interface PermissionRequestViewProps {
 
 export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () => {
   const color = useThemeColors(); const scheme = useScheme(); const styles = useStyles();
-  const { 
-    locationPermission, 
-    cameraPermission, 
-    requestLocationPermission, 
+  const {
+    locationPermission,
+    cameraPermission,
+    requestLocationPermission,
     requestCameraPermission,
-    language
+    language,
   } = useCelestialStore();
 
   const handleOpenSettings = () => {
@@ -32,11 +32,11 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle={scheme === 'light' ? 'dark-content' : 'light-content'} backgroundColor={color.bg} />
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        
+
         {/* Top Branding Section */}
         <View style={styles.header}>
           <View style={styles.logoBadge}>
-            <Compass size={32} color={color.sun} style={styles.logoIcon} />
+            <Compass size={30} color={color.sun} style={styles.logoIcon} />
           </View>
           <Text style={styles.title}>{t('permissionTitle', language)}</Text>
           <Text style={styles.subtitle}>
@@ -46,12 +46,12 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
 
         {/* Permission Cards Container */}
         <View style={styles.cardsContainer}>
-          
+
           {/* 1. Location Permission Card (Required) */}
           <View style={[styles.card, isLocationDenied && styles.cardDenied]}>
             <View style={styles.cardHeader}>
-              <View style={[styles.iconContainer, { backgroundColor: 'rgba(255, 215, 0, 0.1)' }]}>
-                <MapPin size={22} color={color.sun} />
+              <View style={[styles.iconContainer, { backgroundColor: 'rgba(245, 158, 11, 0.14)' }]}>
+                <MapPin size={20} color={color.sun} />
               </View>
               <View style={styles.cardTitleInfo}>
                 <View style={styles.row}>
@@ -90,7 +90,7 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
           <View style={[styles.card, isCameraDenied && styles.cardDenied]}>
             <View style={styles.cardHeader}>
               <View style={[styles.iconContainer, { backgroundColor: color.fill }]}>
-                <Camera size={22} color={color.text} />
+                <Camera size={20} color={color.text} />
               </View>
               <View style={styles.cardTitleInfo}>
                 <View style={styles.row}>
@@ -160,25 +160,23 @@ const useStyles = makeStyles((color) => ({
   },
   scrollContent: {
     flexGrow: 1,
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingTop: Platform.OS === 'android' ? 40 : 20,
-    paddingBottom: 40,
+    paddingBottom: 36,
     justifyContent: 'center',
   },
   header: {
     alignItems: 'center',
-    marginBottom: 40,
+    marginBottom: 32,
   },
   logoBadge: {
     width: 56,
     height: 56,
-    borderRadius: 4,
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    borderRadius: 16,
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.35)',
+    marginBottom: 14,
   },
   logoIcon: {
     transform: [{ rotate: '45deg' }],
@@ -187,17 +185,15 @@ const useStyles = makeStyles((color) => ({
     fontSize: 22,
     fontWeight: '800',
     color: color.text,
-    letterSpacing: 0.5,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    letterSpacing: 0.2,
     marginBottom: 8,
   },
   subtitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     color: color.textDim,
     textAlign: 'center',
-    lineHeight: 19,
-    paddingHorizontal: 10,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    lineHeight: 20,
+    paddingHorizontal: 12,
   },
   cardsContainer: {
     gap: 12,
@@ -205,25 +201,20 @@ const useStyles = makeStyles((color) => ({
   },
   card: {
     backgroundColor: color.panel,
-    borderRadius: 4,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    borderRadius: radius.lg,
     padding: 16,
   },
   cardDenied: {
-    borderColor: 'rgba(255, 82, 82, 0.35)',
-    backgroundColor: 'rgba(255, 82, 82, 0.05)',
+    backgroundColor: color.dangerSoft,
   },
   cardHeader: {
     flexDirection: 'row',
-    gap: 14,
+    gap: 12,
   },
   iconContainer: {
     width: 40,
     height: 40,
-    borderRadius: 4,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -237,43 +228,36 @@ const useStyles = makeStyles((color) => ({
     gap: 8,
   },
   cardTitle: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 14.5,
+    fontWeight: '700',
     color: color.text,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   requiredBadge: {
     backgroundColor: 'rgba(245, 158, 11, 0.18)',
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 2,
-    borderWidth: 0.5,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
   },
   requiredBadgeText: {
     color: '#F59E0B',
-    fontSize: 9,
-    fontWeight: '800',
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   optionalBadge: {
-    backgroundColor: color.border,
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 2,
-    borderWidth: 0.5,
-    borderColor: color.text,
+    backgroundColor: tint(color.text, 0.08),
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
   },
   optionalBadgeText: {
     color: color.textDim,
-    fontSize: 9,
-    fontWeight: '800',
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   cardDesc: {
     fontSize: 13,
     color: color.textDim,
-    lineHeight: 18,
+    lineHeight: 18.5,
     marginTop: 2,
   },
   cardFooter: {
@@ -288,43 +272,36 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     gap: 4,
     backgroundColor: '#F59E0B',
-    paddingVertical: 7,
+    paddingVertical: 8,
     paddingHorizontal: 14,
-    borderRadius: 4,
+    borderRadius: radius.pill,
   },
   actionBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
     color: '#04121C',
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   actionBtnSecondary: {
-    backgroundColor: color.border,
-    borderWidth: RING.thin,
-    borderColor: color.text,
+    backgroundColor: tint(color.text, 0.08),
   },
   actionBtnTextSecondary: {
     color: color.text,
-    fontSize: 11,
-    fontWeight: '800',
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    fontWeight: '700',
   },
   actionBtnSettings: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     backgroundColor: color.dangerSoft,
-    borderWidth: 1,
-    borderColor: color.dangerSoft,
-    paddingVertical: 7,
+    paddingVertical: 8,
     paddingHorizontal: 14,
-    borderRadius: 4,
+    borderRadius: radius.pill,
   },
   actionBtnSettingsText: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
     color: color.danger,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   statusGranted: {
     flexDirection: 'row',
@@ -334,48 +311,37 @@ const useStyles = makeStyles((color) => ({
   },
   statusTextGranted: {
     color: '#34D399',
-    fontSize: 11,
-    fontWeight: '800',
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    fontWeight: '700',
   },
   warningAlert: {
     flexDirection: 'row',
-    gap: 12,
-    backgroundColor: 'rgba(255, 82, 82, 0.08)',
+    gap: 10,
+    backgroundColor: color.dangerSoft,
     padding: 14,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: color.dangerSoft,
-    marginBottom: 24,
+    borderRadius: radius.md,
+    marginBottom: 20,
   },
   warningText: {
     flex: 1,
-    fontSize: 11,
+    fontSize: 12,
     color: color.danger,
-    lineHeight: 17,
-    fontWeight: '700',
+    lineHeight: 18,
+    fontWeight: '600',
   },
   primaryLaunchBtn: {
     backgroundColor: color.accent,
-    height: 46,
-    borderRadius: 4,
+    height: 48,
+    borderRadius: radius.pill,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#38BDF8',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 6,
-    elevation: 4,
   },
   primaryLaunchBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '700',
     color: color.onAccent,
-    letterSpacing: 0.5,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   settingsLaunchBtn: {
     backgroundColor: color.danger,
-    shadowColor: '#FF5252',
   },
 }));

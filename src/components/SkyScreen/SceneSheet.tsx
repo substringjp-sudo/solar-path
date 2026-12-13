@@ -114,9 +114,9 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
   const commitEdit = () => { if (editId) onRename(editId, editText); setEditId(null); };
 
   const statusText: Record<SaveResult, string> = {
-    saved: L3(language, '저장했어요', 'Saved', '保存しました'),
-    full: L3(language, `장면이 가득 찼어요(${SAVED_SCENE_MAX}개). 하나를 지우고 다시 저장해요.`, `The list is full (${SAVED_SCENE_MAX}). Delete one and try again.`, `いっぱいです(${SAVED_SCENE_MAX}件)。1つ削除してからもう一度保存してください。`),
-    unavailable: L3(language, '지금 장면을 읽지 못했어요. 잠시 뒤에 다시 눌러 주세요.', "Couldn't read the current scene. Try again in a moment.", '現在のシーンを読めませんでした。少ししてからもう一度。'),
+    saved: L3(language, '저장했습니다', 'Saved', '保存しました'),
+    full: L3(language, `최대 ${SAVED_SCENE_MAX}개까지 저장됩니다. 기존 장면을 삭제한 뒤 다시 시도하세요.`, `The list is full (${SAVED_SCENE_MAX}). Delete one and try again.`, `上限(${SAVED_SCENE_MAX}件)に達しました。1件削除してから再保存してください。`),
+    unavailable: L3(language, '현재 장면을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.', "Couldn't read the current scene. Try again in a moment.", '現在のシーンを読み込めませんでした。少し経ってから再試行してください。'),
   };
 
   return (
@@ -141,9 +141,9 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
             <Text style={styles.info}>
               {L3(
                 language,
-                '자리, 눈 높이, 보는 방향, 줌, 날짜와 시각, 고른 대상을 그대로 저장해요. 이 기기에만 있어요.',
+                '위치, 눈 높이, 시선 방향, 줌, 시각, 선택한 대상을 이 기기에만 저장합니다.',
                 'Saves the place, eye height, view direction, zoom, date and time, and the picked target. Stays on this device only.',
-                '場所・目の高さ・見る方向・ズーム・日時・選んだ対象をそのまま保存します。この端末にだけ保存されます。',
+                '場所・目の高さ・視線方向・ズーム・日時・選択した対象をこの端末にのみ保存します。',
               )}
             </Text>
 
@@ -190,7 +190,7 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
                 </SheetBtn>
               )}
             </View>
-            {rows.length === 0 && <Text style={styles.empty}>{L3(language, '저장한 장면이 아직 없어요', 'No saved scenes yet', '保存したシーンはまだありません')}</Text>}
+            {rows.length === 0 && <Text style={styles.empty}>{L3(language, '저장된 장면이 없습니다', 'No saved scenes yet', '保存したシーンはありません')}</Text>}
             {rows.map(({ s, summary, note }) => (
               <View key={s.id} style={styles.row}>
                 <View style={styles.rowTop}>

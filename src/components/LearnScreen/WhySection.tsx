@@ -47,10 +47,10 @@ const nameOf = (t: LearnTopic, language: Language) => {
 /** 입력이 없어 만들지 못했을 때의 이유(verify-calc-steps 검사와 동일한 문구 유지). */
 const missingOf = (t: LearnTopic, language: Language) => {
   switch (t) {
-    case 'score': return L3(language, '이 칸의 예보가 아직 없어서 점수가 나온 단계를 보여 줄 수 없어요.', 'There is no forecast for this cell yet, so the steps of the score cannot be shown.', 'このマスの予報がまだないので、スコアが出た段階を表示できません。');
-    case 'stars': return L3(language, '이 날 밤의 별 보기 조건을 셀 자료가 아직 없어요.', 'There is not enough data yet to work out stargazing conditions for that night.', 'その夜の星空の条件を計算するデータがまだありません。');
-    case 'cloud': return L3(language, '01 하늘이 아직 구름을 그리지 않았어요. 01 하늘을 한 번 열어 주세요.', 'The 01 Sky has not drawn clouds yet. Open 01 Sky once.', '01 空がまだ雲を描いていません。01 空を一度開いてください。');
-    default: return L3(language, '이 날 이 위치에서는 해가 뜨거나 지는 순간이 없어요(백야 또는 극야).', 'No sunrise or sunset here on this day (midnight sun or polar night).', 'この日この場所では日の出・日の入りがありません(白夜または極夜)。');
+    case 'score': return L3(language, '해당 시간대의 예보 데이터가 없어 점수 산출 단계를 표시할 수 없습니다.', 'There is no forecast for this cell yet, so the steps of the score cannot be shown.', 'このマスの予報がないため、スコア算出過程を表示できません。');
+    case 'stars': return L3(language, '해당 날짜의 별 관측 조건을 계산할 데이터가 부족합니다.', 'There is not enough data yet to work out stargazing conditions for that night.', 'その夜の星空条件を計算するデータが不足しています。');
+    case 'cloud': return L3(language, '하늘 화면의 구름 데이터가 아직 생성되지 않았습니다. 하늘 화면을 먼저 열어 주세요.', 'The Sky view has not drawn clouds yet. Open Sky view once.', '空画面の雲データがまだ生成されていません。先に空画面を開いてください。');
+    default: return L3(language, '선택한 날짜·위치에서는 해가 뜨거나 지지 않습니다 (백야 또는 극야).', 'No sunrise or sunset here on this day (midnight sun or polar night).', 'この日この場所では日の出・日の入りがありません（白夜または極夜）。');
   }
 };
 

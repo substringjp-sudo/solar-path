@@ -35,16 +35,16 @@ interface Step { title: string; sub: string }
 
 const stepsOf = (lang: Lang): Step[] => [
   {
-    title: L3(lang, '점수 하나로 오늘 노을을 알려 줘요', 'One score tells you about today\'s sunset', '点数ひとつで今日の夕焼けがわかります'),
+    title: L3(lang, '오늘의 노을 점수', 'Today\'s sunset glow score', '今日の夕焼けスコア'),
     sub: '',
   },
   {
-    title: L3(lang, '슬라이더로 시간을 옮겨 봐요', 'Slide through the day', 'スライダーで時間を動かしてみましょう'),
-    sub: L3(lang, '그래프가 높은 곳이 좋은 시간이에요.', 'Where the graph is high, the sky is good.', 'グラフが高いところが良い時間です。'),
+    title: L3(lang, '타임라인으로 시간 이동', 'Slide through the day', 'タイムラインで時間移動'),
+    sub: L3(lang, '그래프가 높을수록 노을 조건이 좋습니다.', 'Higher points on the graph indicate better sky conditions.', 'グラフが高い時間帯ほど好条件です。'),
   },
   {
-    title: L3(lang, '촬영 버튼은 상황에 맞춰 권해요', 'The shoot button suggests what fits', '撮影ボタンは状況に合わせて提案します'),
-    sub: L3(lang, '밤에 맑으면 별 장노출을 권해요.', 'On a clear night it suggests a star long exposure.', '晴れた夜には星の長時間露光を提案します。'),
+    title: L3(lang, '상황별 촬영 모드 추천', 'Context-aware shoot suggestions', '状況別の撮影モード提案'),
+    sub: L3(lang, '맑은 밤에는 별 장노출 모드를 제안합니다.', 'On clear nights, it suggests star long exposure.', '晴れた夜には星の長時間露光を提案します。'),
   },
 ];
 
@@ -104,9 +104,9 @@ export const Onboarding: React.FC<OnboardingProps> = ({ visible, language, goodO
                   <Text style={styles.text}>
                     {L3(
                       language,
-                      '칸이 많을수록 붉게 물들 가능성이 커요. 판정 아래 한 문장이 이유예요. 먼 날일수록 점수를 숨겨 실제보다 정확해 보이지 않게 해요.',
-                      'More bars mean a better chance of a red sky. The sentence under the verdict is the reason. Scores for far-off days are hidden so they do not look more accurate than they are.',
-                      'マスが多いほど赤く染まる可能性が高いです。判定の下の一文が理由です。遠い日ほど点数を隠し、実際より正確に見えないようにします。',
+                      '막대가 많을수록 붉은 노을 가능성이 높습니다. 먼 날짜는 예측 정확도를 고려해 점수를 숨깁니다.',
+                      'More bars indicate a higher chance of vivid sunset colors. Distant dates hide numeric scores to reflect lower forecast certainty.',
+                      'バーが多いほど赤く染まる可能性が高まります。遠い日付は予測精度を考慮し点数を非表示にします。',
                     )}
                   </Text>
                 </>

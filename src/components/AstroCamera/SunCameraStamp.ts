@@ -76,7 +76,7 @@ export const stampPhoto = async (
       const stepY = fontSize * 1.35;
 
       paintText.setColor(Skia.Color(color.sun));
-      canvas.drawText('SOLAR PATH HUD', boxX + 16, currY, paintText, fontHeader);
+      canvas.drawText('FORESCAPE HUD', boxX + 16, currY, paintText, fontHeader);
 
       currY += stepY * 1.1;
       paintText.setColor(Skia.Color(color.text));
