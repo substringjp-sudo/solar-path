@@ -348,6 +348,14 @@ export class SatelliteTileStitcher {
   private prefetchWorkers = 0;
   private disposed = false;
   private stitchSeq = new WeakMap<TerrainSlot, number>();
+  /** 스티치용 재질을 버리지 않고 다시 쓴다 — 매번 만들고 버리면 three 가 셰이더 프로그램까지 지웠다 다시 링크해(폰에서 수백 ms JS 정지 · GPU 부담) 앱이 멈췄다. */
+  private matPool: THREE.MeshBasicMaterial[] = [];
+  private poolMat(i: number, map: THREE.Texture): THREE.MeshBasicMaterial {
+    let m = this.matPool[i];
+    if (!m) { m = new THREE.MeshBasicMaterial({ map, depthTest: false }); this.matPool[i] = m; }
+    m.map = map;
+    return m;
+  }
 
   private gate = new NetGate(8);
   private getOrLoad(z: number, tx: number, ty: number, prio: 'hi' | 'lo' = 'hi'): Promise<THREE.Texture | null> {
@@ -480,19 +488,15 @@ export class SatelliteTileStitcher {
     const draw = (items: Array<{ dx: number; dy: number; tex: THREE.Texture }>, backdropQuad?: THREE.Mesh) => {
       const sc = new THREE.Scene();
       if (backdropQuad) sc.add(backdropQuad);
-      const mats: THREE.Material[] = [];
-      for (const it of items) {
-        const m = new THREE.MeshBasicMaterial({ map: it.tex, depthTest: false });
-        mats.push(m);
-        const q = new THREE.Mesh(quadGeo, m);
+      items.forEach((it, i) => {
+        const q = new THREE.Mesh(quadGeo, this.poolMat(i, it.tex));
         q.position.set(it.dx + 0.5, it.dy + 0.5, 0);
         sc.add(q);
-      }
+      });
       const prev = renderer.getRenderTarget();
       renderer.setRenderTarget(slot.satTarget);
       renderer.render(sc, ortho);
       renderer.setRenderTarget(prev);
-      mats.forEach((m) => m.dispose());
       slot.mat.uniforms.uSatValid.value = 1;
     };
 
@@ -508,11 +512,10 @@ export class SatelliteTileStitcher {
         const geo = new THREE.PlaneGeometry(S, S);
         const uv = geo.attributes.uv as THREE.BufferAttribute;
         for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * d, v0 + uv.getY(i) * d);
-        const bm = new THREE.MeshBasicMaterial({ map: backdrop.satTarget.texture, depthTest: false });
-        const bq = new THREE.Mesh(geo, bm);
+        const bq = new THREE.Mesh(geo, this.poolMat(REGIONAL_BLOCK_SIDE * REGIONAL_BLOCK_SIDE, backdrop.satTarget.texture));
         bq.position.set(S / 2, S / 2, 0);
         draw([], bq);
-        geo.dispose(); bm.dispose();
+        geo.dispose();
       }
     }
 
@@ -538,5 +541,6 @@ export class SatelliteTileStitcher {
     this.disposed = true;
     this.cache.forEach((tex) => tex.dispose());
     this.cache.clear();
+    this.matPool.forEach((m) => m.dispose());
   }
 }

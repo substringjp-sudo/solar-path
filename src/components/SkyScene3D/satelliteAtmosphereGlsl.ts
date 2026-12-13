@@ -54,8 +54,8 @@ vec3 atmSunTransmittance(vec3 pPlanet, vec3 sunDir) {
 
   vec3 od = vec3(0.0);
   float prevT = 0.0;
-  for (int i = 1; i <= 6; i++) {
-    float f = float(i) / 6.0;
+  for (int i = 1; i <= 4; i++) {
+    float f = float(i) / 4.0;
     float curT = tMax * (f * f * 0.65 + f * 0.35);
     float midT = 0.5 * (prevT + curT);
     float ds = curT - prevT;
@@ -201,7 +201,7 @@ void evalAerialPerspective(vec3 roWorld, vec3 targetWorld, vec3 sunDir, out vec3
   vec3 lum = vec3(0.0);
   vec3 throughput = vec3(1.0);
 
-  const int STEPS = 8;
+  const int STEPS = 5;
   float prevT = t0;
   for (int i = 1; i <= STEPS; i++) {
     float f = float(i) / float(STEPS);

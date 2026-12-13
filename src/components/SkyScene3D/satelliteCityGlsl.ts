@@ -34,7 +34,7 @@ void cityShade(vec2 uv, vec3 V, vec3 L, float nightT, float sunAbove, inout vec3
   float uvPerM = 1.0 / (uSpanKm * 1000.0 * uCityWin.z);
   vec2 rayStep = (V.xz / max(V.y, 0.12)) * uvPerM; // 높이 1 m 오를 때 시선의 수평 이동
   const float HMAX = 150.0;
-  const int STEPS = 14;
+  const int STEPS = 10;
   float stepH = HMAX / float(STEPS);
   float hitH = -1.0;
   vec2 hitUv = c0;
