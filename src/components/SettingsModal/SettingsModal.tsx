@@ -555,7 +555,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <View style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}>
                     <Text style={[styles.infoLabel, { color: color.textDim }]}>{t('identifier', language)}</Text>
-                    <Text style={[styles.infoValue, { color: color.text }]}>com.pplaner.beforeglow</Text>
+                    <Text style={[styles.infoValue, { color: color.text }]}>com.pplaner.forescape</Text>
                   </View>
 
                   {/* 개인정보처리방침(웹) — 스토어 등록 정보와 같은 주소 */}

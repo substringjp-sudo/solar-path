@@ -133,7 +133,7 @@ module.exports = {
     },
     ios: {
       supportsTablet: true,
-      bundleIdentifier: "com.pplaner.beforeglow",
+      bundleIdentifier: "com.pplaner.forescape",
       config: {
         googleMapsApiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY
       },
@@ -146,7 +146,7 @@ module.exports = {
       }
     },
     android: {
-      package: "com.pplaner.beforeglow",
+      package: "com.pplaner.forescape",
       versionCode: 23,
       // ForeScape 아이콘(2026-12-13): 노을 띠 배경 + 해 · 점선 태양 궤적 전경 + 테마 아이콘용 단색. 원본 assets/brand/*.svg → tools/brand/render-icons.py.
       adaptiveIcon: {

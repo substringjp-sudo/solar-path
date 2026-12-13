@@ -1,4 +1,4 @@
-// BeforeGlow Web Application Interactive Controller
+// ForeScape Web Application Interactive Controller
 
 document.addEventListener('DOMContentLoaded', () => {
   // Initialize Lucide Icons
@@ -8,33 +8,33 @@ document.addEventListener('DOMContentLoaded', () => {
   // 페이지별 SEO 메타 태그 정의
   const PAGE_META = {
     home: {
-      title: 'BeforeGlow - 스마트 노을 & 일출 예보 트래커 | Sunset & Sunrise Tracker',
-      description: 'BeforeGlow와 함께 인생 최고의 골든아워를 만나보세요. 3D 지형 노을 시뮬레이션, 실시간 AR 태양 추적, 정밀 기상 분석 및 글로벌 갤러리 공유 서비스를 제공합니다.',
+      title: 'ForeScape - 스마트 노을 & 일출 예보 트래커 | Sunset & Sunrise Tracker',
+      description: 'ForeScape와 함께 인생 최고의 골든아워를 만나보세요. 3D 지형 노을 시뮬레이션, 실시간 AR 태양 추적, 정밀 기상 분석 및 글로벌 갤러리 공유 서비스를 제공합니다.',
       canonical: 'https://bglow.pplaner.com/',
     },
     features: {
-      title: 'BeforeGlow 주요 기능 - Features | 3D 지형 시뮬레이션, AR 태양 추적',
-      description: '3D 실제 지형 기반 노을 시뮬레이션, AR 카메라 태양 궤적 추적, 기상 노을 점수 예측, 골든아워 알림 등 BeforeGlow의 핵심 기능을 확인하세요.',
+      title: 'ForeScape 주요 기능 - Features | 3D 지형 시뮬레이션, AR 태양 추적',
+      description: '3D 실제 지형 기반 노을 시뮬레이션, AR 카메라 태양 궤적 추적, 기상 노을 점수 예측, 골든아워 알림 등 ForeScape의 핵심 기능을 확인하세요.',
       canonical: 'https://bglow.pplaner.com/#features',
     },
     gallery: {
-      title: 'BeforeGlow 갤러리 - 글로벌 노을 사진 Gallery | 전 세계 노을',
-      description: 'BeforeGlow 사용자들이 기록하고 공유한 전 세계의 실시간 노을 & 일출 사진. 사생활 보호를 위해 업로드 1시간 후 공개됩니다.',
+      title: 'ForeScape 갤러리 - 글로벌 노을 사진 Gallery | 전 세계 노을',
+      description: 'ForeScape 사용자들이 기록하고 공유한 전 세계의 실시간 노을 & 일출 사진. 사생활 보호를 위해 업로드 1시간 후 공개됩니다.',
       canonical: 'https://bglow.pplaner.com/#gallery',
     },
     guides: {
-      title: 'BeforeGlow 가이드 - 노을 시뮬레이션 & 기상 가이드 Guides',
+      title: 'ForeScape 가이드 - 노을 시뮬레이션 & 기상 가이드 Guides',
       description: '아름다운 노을을 포착하기 위한 기상 산란 법칙, 구름 종류별 노을 효과, 3D 지형 시뮬레이션 활용 가이드를 소개합니다.',
       canonical: 'https://bglow.pplaner.com/#guides',
     },
     isolain: {
-      title: 'Isolain - 등시선 태양 지도 시뮬레이터 | BeforeGlow Solar Map',
+      title: 'Isolain - 등시선 태양 지도 시뮬레이터 | ForeScape Solar Map',
       description: '전 세계 어디서든 태양의 일출·일몰 등시선(Isolain)을 3D 지구본 위에서 시각화합니다. 실시간 터미네이터 라인, 태양 위치, 위치별 상세 태양 정보를 확인하세요.',
       canonical: 'https://bglow.pplaner.com/#isolain',
     },
     credits: {
-      title: 'BeforeGlow 크레딧 - 오픈소스 라이선스 & 기여 Credits',
-      description: 'BeforeGlow에서 활용한 오픈소스 라이브러리, 공공 지리데이터 서비스, API 출처 및 라이선스 정보를 확인하세요.',
+      title: 'ForeScape 크레딧 - 오픈소스 라이선스 & 기여 Credits',
+      description: 'ForeScape에서 활용한 오픈소스 라이브러리, 공공 지리데이터 서비스, API 출처 및 라이선스 정보를 확인하세요.',
       canonical: 'https://bglow.pplaner.com/#credits',
     },
   };
@@ -804,7 +804,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="gallery-empty-placeholder">
           <i data-lucide="image" style="width: 48px; height: 48px;"></i>
           <h4>아직 공개된 사진이 없습니다</h4>
-          <p>BeforeGlow 앱에서 공유된 사진들은 사생활 보호를 위해 업로드 1시간 후에 이곳에 노출됩니다.</p>
+          <p>ForeScape 앱에서 공유된 사진들은 사생활 보호를 위해 업로드 1시간 후에 이곳에 노출됩니다.</p>
         </div>
       `;
       if (typeof lucide !== 'undefined') lucide.createIcons();

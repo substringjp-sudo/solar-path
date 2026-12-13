@@ -7,25 +7,25 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:860206623180:android:3ee8be5071cb7a8e579569",
+        "mobilesdk_app_id": "1:860206623180:android:97dd1ea9db20293e579569",
         "android_client_info": {
-          "package_name": "com.pplaner.beforeglow"
+          "package_name": "com.pplaner.forescape"
         }
       },
       "oauth_client": [
         {
-          "client_id": "860206623180-aceglilnqs7lsh4l4tqefbrm7dbpr2bi.apps.googleusercontent.com",
+          "client_id": "860206623180-1i6p4iecqrrav68onn03bafk1rt0qpvv.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.pplaner.beforeglow",
+            "package_name": "com.pplaner.forescape",
             "certificate_hash": "4172731adce7e470ee6045c85f04e99b8a24c9ab"
           }
         },
         {
-          "client_id": "860206623180-m01480ungpqmcqqh4a1rcdtlj402tlfo.apps.googleusercontent.com",
+          "client_id": "860206623180-lv1dcah81cmut5iprngtkihag281p80m.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.pplaner.beforeglow",
+            "package_name": "com.pplaner.forescape",
             "certificate_hash": "c87ce864a2057c1432e9fcca00cf079e3a26b7e0"
           }
         },
@@ -36,6 +36,9 @@
       ],
       "api_key": [
         {
+          "current_key": "AIzaSyDNVXgsWaoBWedLoPyt-EbqwJilkD0pdjk"
+        },
+        {
           "current_key": "AIzaSyB97hW7XeVYTFqNSk01XL0dl0pYN915B1g"
         }
       ],
@@ -45,6 +48,13 @@
             {
               "client_id": "860206623180-8pbbb7pvp95kb3g023j7tsc74g2hu55b.apps.googleusercontent.com",
               "client_type": 3
+            },
+            {
+              "client_id": "860206623180-8m98vlk7iqa109mchfn6ttl4b1fgt5kf.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.pplaner.forescape"
+              }
             }
           ]
         }

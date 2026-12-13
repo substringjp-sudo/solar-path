@@ -529,7 +529,7 @@ function AppContent() {
 
           <SafeAreaView style={styles.loadingOverlay}>
             <Animated.View style={[styles.loadingHeader, { opacity: contentFade }]}>
-              <Text style={styles.appNameText}>BeforeGlow</Text>
+              <Text style={styles.appNameText}>ForeScape</Text>
               <Text style={styles.appSubtitleText}>The Solar & Sunset Tracker</Text>
             </Animated.View>
 
