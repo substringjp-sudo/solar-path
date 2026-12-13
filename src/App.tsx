@@ -332,7 +332,7 @@ function AppContent() {
           backgroundColor="#000000"
         />
         
-        <Animated.View style={[styles.mainContent, { backgroundColor: dynamicTheme.bg }]}>
+        <Animated.View style={[styles.mainContent, { backgroundColor: '#000000' }]}>
         <TabNavigator
           activeTab={activeTab as AppTab}
           setActiveTab={setActiveTab}

@@ -161,9 +161,9 @@ export function ValueDialStrip<T extends number | string>({
                   }}
                   style={[
                     styles.item,
-                    { backgroundColor: ink.frostBg, borderColor: `rgba(${lr},0.18)` },
+                    { backgroundColor: ink.flatBg },
                     active && styles.itemActive,
-                    active && { backgroundColor: ink.activeBg, borderColor: ink.activeBorder },
+                    active && { backgroundColor: ink.accent },
                     opt.disabled && styles.itemDisabled,
                   ]}
                 >
@@ -173,9 +173,7 @@ export function ValueDialStrip<T extends number | string>({
                       styles.itemText,
                       { color: ink.text },
                       active && styles.itemTextActive,
-                      active && { color: ink.text },
-                      glassTextShadow,
-                      { textShadowColor: ink.shadow.color },
+                      active && { color: ink.onAccent },
                     ]}
                   >
                     {opt.label}
@@ -252,13 +250,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.08)',
-    backgroundColor: 'rgba(15, 23, 42, 0.35)',
+    borderWidth: 0,
+    backgroundColor: DARK.panelRaised,
   },
   itemActive: {
-    borderColor: 'rgba(56, 189, 248, 0.65)',
-    backgroundColor: `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha * 0.85})`,
+    backgroundColor: DARK.accent,
   },
   itemDisabled: {
     opacity: 0.38,

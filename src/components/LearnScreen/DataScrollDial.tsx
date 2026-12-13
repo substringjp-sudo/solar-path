@@ -99,7 +99,6 @@ const QuickTab: React.FC<{
   }, [targetW, widthAnim]);
 
   const Icon = SECTION_ICON[section];
-  const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
   const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
   const mark = sel.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] });
   const markX = sel.interpolate({ inputRange: [0, 1], outputRange: [18, 0] });
@@ -113,7 +112,7 @@ const QuickTab: React.FC<{
         accessibilityState={{ selected }}
         style={styles.paramTab}
       >
-        <Animated.View style={[styles.tabRing, { backgroundColor: ink.flatGlassBg, padding: pad }]}>
+        <View style={[styles.tabRing, { backgroundColor: ink.flatBg }]}>
           <View style={styles.tabCore}>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
@@ -128,7 +127,7 @@ const QuickTab: React.FC<{
               <Text numberOfLines={1} style={[styles.tabSubActive, { color: ink.onAccent }]}>{sub}</Text>
             </Animated.View>
           </View>
-        </Animated.View>
+        </View>
       </Pressable>
     </Animated.View>
   );
@@ -409,7 +408,7 @@ const styles = StyleSheet.create({
   paramStrip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6.5, overflow: 'hidden', marginBottom: 2, minHeight: 42 },
   paramTab: { width: '100%', minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
   tabRing: { flexGrow: 1, width: '100%', borderWidth: 0, borderRadius: 12, overflow: 'hidden' },
-  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
+  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 12, gap: 1, overflow: 'hidden' },
   tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
   tabLayerSel: { flexDirection: 'row', gap: 4, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -16, bottom: -14 },

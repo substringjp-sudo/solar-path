@@ -87,7 +87,7 @@ const useStyles = makeStyles((color) => ({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: radius.pill,
-    backgroundColor: color.fill,
+    backgroundColor: color.panel,
   },
   stagePillText: { fontSize: 12, fontWeight: '600', color: color.textDim },
 }));

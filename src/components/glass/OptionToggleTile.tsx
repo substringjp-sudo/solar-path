@@ -129,7 +129,6 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
   const onPressIn = () => Animated.spring(press, { toValue: 1, friction: 7, tension: 160, useNativeDriver: true }).start();
   const onPressOut = () => Animated.spring(press, { toValue: 0, friction: 5, tension: 120, useNativeDriver: true }).start();
 
-  const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
   const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
   const offX = sel.interpolate({ inputRange: [0, 1], outputRange: [0, -10] });
   const onX = sel.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
@@ -143,12 +142,11 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
 
   return (
     <Animated.View style={[styles.tileOuter, fullWidth && styles.tileFullWidth, { transform: [{ scale: tileScale }] }, style]}>
-      <Animated.View
+      <View
         style={[
           styles.tileRing,
           {
-            backgroundColor: tint(DARK.text, 0.08),
-            padding: pad,
+            backgroundColor: DARK.panel,
           },
         ]}
       >
@@ -233,7 +231,7 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
             </Animated.View>
           ) : null}
         </View>
-      </Animated.View>
+      </View>
     </Animated.View>
   );
 };
@@ -253,7 +251,7 @@ const useStyles = makeStyles(() => ({
     overflow: 'hidden',
   },
   tileCore: {
-    borderRadius: 11,
+    borderRadius: 14,
     overflow: 'hidden',
   },
   tileWatermark: {

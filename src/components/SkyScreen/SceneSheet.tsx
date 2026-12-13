@@ -211,7 +211,7 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
                   {editId === s.id ? (
                     <>
                       <SheetBtn active onPress={commitEdit} accessibilityLabel={L3(language, '확인', 'OK', 'OK')} style={styles.smallBtn}>
-                        <Check size={14} color={DARK.accent} />
+                        <Check size={14} color={DARK.onAccent} />
                       </SheetBtn>
                       <SheetBtn onPress={() => setEditId(null)} accessibilityLabel={L3(language, '취소', 'Cancel', 'キャンセル')} style={styles.smallBtn}>
                         <X size={14} color={DARK.text} strokeWidth={RING.stroke} />
@@ -286,10 +286,10 @@ const useStyles = makeStyles((DARK) => ({
   listHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
   sampleBtn: { width: 'auto', height: 28, paddingHorizontal: 11, borderRadius: radius.pill },
   sampleBtnText: { fontSize: 11, fontWeight: '700', color: DARK.accent },
-  card: { gap: 8, padding: 12, backgroundColor: tint(DARK.text, 0.06), borderWidth: 0, borderRadius: 14 },
+  card: { gap: 8, padding: 12, backgroundColor: DARK.panel, borderWidth: 0, borderRadius: 14 },
   input: {
     height: 38, paddingHorizontal: 11, fontSize: 14, color: DARK.text,
-    backgroundColor: tint(DARK.text, 0.08), borderWidth: 0, borderRadius: 10,
+    backgroundColor: DARK.panelRaised, borderWidth: 0, borderRadius: 10,
   },
   editInput: { flex: 1, minWidth: 0, height: 34 },
   summary: { fontFamily: mono, fontSize: 11, color: DARK.textDim },
@@ -297,20 +297,20 @@ const useStyles = makeStyles((DARK) => ({
   saveRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   status: { flex: 1, minWidth: 0, fontSize: 11, color: DARK.textDim },
   saveBtn: { width: 'auto', minWidth: 64, height: 34, paddingHorizontal: 14, borderRadius: radius.pill },
-  saveText: { fontSize: 13, fontWeight: '800', color: DARK.accent },
+  saveText: { fontSize: 13, fontWeight: '800', color: DARK.onAccent },
   empty: { fontSize: 12, color: DARK.textMute, paddingVertical: 12 },
-  row: { gap: 4, padding: 12, backgroundColor: tint(DARK.text, 0.06), borderWidth: 0, borderRadius: 14 },
+  row: { gap: 4, padding: 12, backgroundColor: DARK.panel, borderWidth: 0, borderRadius: 14 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { flex: 1, minWidth: 0, fontSize: 14, fontWeight: '700', color: DARK.text },
   openBtn: { width: 'auto', minWidth: 52, height: 30, paddingHorizontal: 11, borderRadius: radius.pill },
-  openText: { fontSize: 12, fontWeight: '800', color: DARK.accent },
+  openText: { fontSize: 12, fontWeight: '800', color: DARK.onAccent },
   smallBtn: { width: 32, height: 30, borderRadius: radius.pill },
   menu: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
   menuBtn: { width: 'auto', minWidth: 72, height: 30, paddingHorizontal: 11, borderRadius: radius.pill },
   menuText: { fontSize: 12, fontWeight: '700', color: DARK.text },
   confirmText: { fontSize: 12, color: DARK.textDim },
   sheetBtn: {
-    backgroundColor: tint(DARK.text, 0.08),
+    backgroundColor: DARK.panelRaised,
     borderWidth: 0,
     borderRadius: 10,
     alignItems: 'center',
@@ -318,6 +318,6 @@ const useStyles = makeStyles((DARK) => ({
     flexDirection: 'row',
   },
   sheetBtnOn: {
-    backgroundColor: tint(DARK.accent, 0.20),
+    backgroundColor: DARK.accent,
   },
 }));

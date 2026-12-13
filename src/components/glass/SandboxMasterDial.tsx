@@ -269,7 +269,6 @@ const DialTab: React.FC<{
   }, [visible, targetW, presence, widthAnim]);
 
   const Icon = TAB_ICON[tab.id] ?? Clock;
-  const pad = sel.interpolate({ inputRange: [0, 1], outputRange: [0, RING.gap] });
   const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
   const mark = sel.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] });
   const markX = sel.interpolate({ inputRange: [0, 1], outputRange: [20, 0] });
@@ -295,7 +294,7 @@ const DialTab: React.FC<{
         accessibilityState={{ selected, disabled }}
         style={[styles.paramTab, { width: '100%' }, disabled && { opacity: 0.35 }]}
       >
-        <Animated.View style={[styles.tabRing, { width: '100%', backgroundColor: ink.flatGlassBg, padding: pad }]}>
+        <View style={[styles.tabRing, { width: '100%', backgroundColor: ink.flatBg }]}>
           <View style={styles.tabCore}>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
@@ -310,7 +309,7 @@ const DialTab: React.FC<{
               <Text numberOfLines={1} style={[styles.paramValue, styles.paramValueActive, { color: ink.onAccent }]}>{tab.value}</Text>
             </Animated.View>
           </View>
-        </Animated.View>
+        </View>
       </Pressable>
     </Animated.View>
   );
@@ -1507,17 +1506,13 @@ const styles = StyleSheet.create({
   },
   paramTab: { minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
   tabRing: { flexGrow: 1, borderWidth: 0, borderRadius: 12, overflow: 'hidden' },
-  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 9, gap: 1, overflow: 'hidden' },
+  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 12, gap: 1, overflow: 'hidden' },
   tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
   tabLayerSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -18, bottom: -14 },
   paramValueSmall: { fontFamily: mono, fontSize: 9.5, fontWeight: '700' },
   paramTabFixed: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 60 },
   paramTrailingCorner: { position: 'absolute', right: 10, top: -2, alignItems: 'flex-end' },
-  paramTabActive: {
-    borderColor: 'rgba(56, 189, 248, 0.75)',
-    backgroundColor: `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha * 0.9})`,
-  },
   paramLabel: {
     fontSize: 9,
     fontWeight: '600',

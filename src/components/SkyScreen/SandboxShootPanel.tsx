@@ -116,9 +116,9 @@ export const SandboxShootPanel: React.FC<Props> = ({
   const graphicsQuality = useCelestialStore(s => s.graphicsQuality);
   const isLowSpec = graphicsQuality === 'low';
   const tabs: Array<{ key: SandboxShootMode; label: string; icon: React.ReactNode }> = [
-    { key: 'photo', label: L3(language, '일반', 'Normal', '通常'), icon: <Sun size={13} color={mode === 'photo' ? DARK.accent : DARK.text} /> },
-    { key: 'astro', label: L3(language, '천체', 'Astro', '天体'), icon: <Moon size={13} color={mode === 'astro' ? DARK.accent : DARK.text} /> },
-    { key: 'timelapse', label: L3(language, '타임랩스', 'Timelapse', 'タイムラプス'), icon: <Timer size={13} color={mode === 'timelapse' ? DARK.accent : DARK.text} /> },
+    { key: 'photo', label: L3(language, '일반', 'Normal', '通常'), icon: <Sun size={13} color={mode === 'photo' ? DARK.onAccent : DARK.text} /> },
+    { key: 'astro', label: L3(language, '천체', 'Astro', '天体'), icon: <Moon size={13} color={mode === 'astro' ? DARK.onAccent : DARK.text} /> },
+    { key: 'timelapse', label: L3(language, '타임랩스', 'Timelapse', 'タイムラプス'), icon: <Timer size={13} color={mode === 'timelapse' ? DARK.onAccent : DARK.text} /> },
   ];
 
   const inlineGearSection = gearBag && onChangeGearBag ? (
@@ -679,7 +679,7 @@ const useStyles = makeStyles((DARK) => ({
     marginTop: 6,
     padding: 3,
     borderRadius: 12,
-    backgroundColor: tint(DARK.text, 0.06),
+    backgroundColor: DARK.panel,
     gap: 4,
   },
   tabItem: {
@@ -693,7 +693,7 @@ const useStyles = makeStyles((DARK) => ({
     position: 'relative',
   },
   tabItemActive: {
-    backgroundColor: tint(DARK.accent, 0.22),
+    backgroundColor: DARK.accent,
   },
   tabText: {
     color: DARK.text,
@@ -704,7 +704,7 @@ const useStyles = makeStyles((DARK) => ({
   tabTextActive: {
     opacity: 1,
     fontWeight: '800',
-    color: DARK.text,
+    color: DARK.onAccent,
   },
   tabIndicator: {
     display: 'none',
@@ -721,14 +721,14 @@ const useStyles = makeStyles((DARK) => ({
     padding: 12,
     borderRadius: 14,
     borderWidth: 0,
-    backgroundColor: tint(DARK.text, 0.06),
+    backgroundColor: DARK.panel,
     gap: 8,
   },
   tuneBox: {
     padding: 10,
     borderRadius: 12,
     borderWidth: 0,
-    backgroundColor: DARK.accentSoft,
+    backgroundColor: DARK.panelRaised,
     gap: 6,
   },
   tuneDesc: {
