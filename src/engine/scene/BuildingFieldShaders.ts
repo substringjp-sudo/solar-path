@@ -138,29 +138,31 @@ float bf_grainCellNoise(float salt) {
  */
 export const LAMP_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + /* glsl */ `
 attribute float aLampFrame;
-uniform float uLampPx, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
-varying float vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
+uniform float uLampPx, uLampGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
+varying float vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vLampFrame;
 void main() {
   vec2 g = vec2(position.x, position.z) - mix(uUrbanEyeOffset, uBldEyeOffset, aLampFrame);
   float d = max(length(g), 0.1);
-  if (d < 240.0 || d > 30500.0) {
+  bool isDayRoad = uLampGlow <= 0.02;
+  if (d < (isDayRoad ? 1350.0 : 240.0) || d > 30500.0 || (isDayRoad && aLampFrame < 0.5)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
-    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0;
+    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vLampFrame = aLampFrame;
     return;
   }
-  float r = bf_ringRadius(d) + 0.32;
+  float r = bf_ringRadius(d) - 0.02;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d;
+  vLampFrame = aLampFrame;
   vElevSin = p.y / max(length(p), 0.001);
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomBoost = clamp(sqrt(max(1.0, projectionMatrix[1][1] / 1.57)), 1.0, 1.85);
   float lampPxZ = uLampPx * zoomBoost;
-  float szRaw = lampPxZ * 2400.0 / max(d, 260.0);
-  float basePx = clamp(szRaw, 1.85 * lampPxZ, 8.5 * lampPxZ);
-  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.4), 16.0 * lampPxZ);
+  float szRaw = isDayRoad ? (lampPxZ * 1700.0 / max(d, 900.0)) : (lampPxZ * 2400.0 / max(d, 260.0));
+  float basePx = isDayRoad ? clamp(szRaw, 1.35 * lampPxZ, 3.8 * lampPxZ) : clamp(szRaw, 1.85 * lampPxZ, 8.5 * lampPxZ);
+  float origPx = isDayRoad ? basePx : min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.4), 16.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
@@ -171,12 +173,14 @@ void main() {
 export const LAMP_FRAG = /* glsl */ `
 precision highp float;
 ${ATMOSPHERE_GLSL}
+${GROUND_DISPLAY_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-varying float vDistM, vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
-uniform float uLampGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
+varying float vDistM, vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vLampFrame;
+uniform float uLampGlow, uBeta, uFogExtKm, uAngstrom, uElevScale, uSunAltDeg, uExposure, uSaturation;
+uniform vec3 uHazeRadiance, uSurfaceIrr;
 void main() {
-  if (vDistM < 240.0 || vDistM > 30500.0 || uLampGlow <= 0.001) discard;
+  if (vDistM < 240.0 || vDistM > 30500.0) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
     float distR = mix(0.32, 0.72, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));
@@ -188,6 +192,20 @@ void main() {
   if (r2Center > 1.0) discard;
   float skyGuard = 1.0 - smoothstep(0.18, 0.28, vElevSin);
   if (skyGuard <= 0.002) discard;
+  if (uLampGlow <= 0.02) {
+    if (vDistM < 1350.0 || vLampFrame < 0.5) discard;
+    float dKm = vDistM / 1000.0;
+    float effKm = dKm * (2.2 + max(0.0, uBeta - 0.026) * 24.0);
+    vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.55 * dKm);
+    if (T.g <= 0.015) discard;
+    vec3 roadSurf = atm_display_ground(vec3(0.028, 0.030, 0.035) * uSurfaceIrr * uExposure, uSaturation, uSunAltDeg);
+    vec3 roadHaze = atm_display(uHazeRadiance * 1.12, uSaturation, uSunAltDeg);
+    vec3 roadCol = mix(roadSurf, roadHaze, clamp(1.0 - T.g * 0.65, 0.0, 1.0));
+    float dotA = smoothstep(1.0, 0.22, r2Center);
+    float dayFade = smoothstep(1350.0, 1650.0, vDistM) * (1.0 - smoothstep(24000.0, 30500.0, vDistM));
+    gl_FragColor = vec4(roadCol, dotA * dayFade * skyGuard * 0.68 * T.g);
+    return;
+  }
   LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.2, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float hoodW = 1.0 - smoothstep(1100.0, 2400.0, vDistM);
@@ -246,7 +264,7 @@ void main() {
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0;
     return;
   }
-  float r = bf_ringRadius(d);
+  float r = bf_ringRadius(d) - 0.14;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
@@ -311,8 +329,8 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  // 자기 건물 불빛 점(bf_ringRadius)보다는 미세하게 뒤(+0.08)에 두고, 건물 뒤 도로 가로등(+0.32 및 더 먼 거리)은 확실히 가리도록 깊이를 기록합니다.
-  float r = bf_ringRadius(d) + 0.08;
+  // 지형(bf_ringRadius)보다 앞(-0.08), 자기 불빛 점(-0.14)보다는 뒤, 건물 뒤 도로 가로등(-0.02)보다는 앞에 배치합니다.
+  float r = bf_ringRadius(d) - 0.08;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
@@ -356,9 +374,9 @@ void main() {
     sideSample = vSide + dSideX * dPx.x + dSideY * dPx.y;
   }
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(25000.0, 30500.0, vDistM));
-  // 시각적 실루엣 색상은 불빛 점 열이 놓이는 중앙 코어(|sideSample| <= 0.42)에만 부드럽게 남기고,
-  // 바깥 날개(|vSide| 0.42..0.92)는 alpha = 0 으로 색상 변화 없이 깊이 버퍼(depthWrite: true)만 기록해 뒤쪽 먼 도로 가로등을 가립니다.
-  float coreEdge = 1.0 - smoothstep(0.14, 0.42, abs(sideSample));
+  // 시각적 실루엣 색상은 불빛 점 열이 놓이는 중앙 코어(|sideSample| <= 0.58)에 남기고,
+  // 바깥 날개(|vSide| 0.58..0.92)는 alpha = 0 으로 깊이 버퍼만 기록해 뒤쪽 먼 도로 가로등을 가립니다.
+  float coreEdge = 1.0 - smoothstep(0.24, 0.58, abs(sideSample));
   float dKm = vDistM / 1000.0;
   float fogExcess = max(0.0, uBeta - 0.026);
   float effKm = dKm * (2.2 + fogExcess * 24.0);
@@ -367,14 +385,14 @@ void main() {
   float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
   float fogTrans = T.g * mix(1.0, 0.45, hazeAmt) * koschGate;
   float nightPhase = smoothstep(3.0, -4.5, uSunAltDeg);
-  vec3 daySurfRad = (uSurfaceIrr * 0.85 + uHazeRadiance * 0.65) * uExposure;
+  vec3 daySurfRad = (uSurfaceIrr * 0.52 + uHazeRadiance * 0.18) * uExposure;
   vec3 daySurfSrgb = atm_display_ground(daySurfRad, uSaturation, uSunAltDeg);
   vec3 dayHazeSrgb = atm_display(uHazeRadiance * 1.18, uSaturation, uSunAltDeg);
-  vec3 daySrgb = mix(max(daySurfSrgb, dayHazeSrgb * 0.92), dayHazeSrgb, clamp(1.0 - T.g * 0.45, 0.0, 1.0));
+  vec3 daySrgb = mix(daySurfSrgb, dayHazeSrgb, clamp(1.0 - T.g * 0.68, 0.0, 1.0));
   // 볼륨 구름·땅 알갱이와 동일한 셀 격자 디더(stipple)를 실어 낮이나 안개 속에서 매끈한 회색 판으로 튀지 않게 합니다.
   float dNoise = bf_grainCellNoise(1.7);
   float stippleW = clamp(1.0 + dNoise * 0.18, 0.82, 1.18);
-  float dayAlpha = 0.12 * fogTrans * stippleW;
+  float dayAlpha = 0.68 * fogTrans * stippleW;
   vec3 nightSrgb = vec3(0.010, 0.012, 0.016);
   float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.75);
   float nightAlpha = nightVis * 0.76 * fogTrans * clamp(1.0 + dNoise * 0.10, 0.90, 1.10);

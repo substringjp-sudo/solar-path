@@ -714,7 +714,7 @@ export function patchAerialAtmosphereEffect(
       '            vec3 groundBounce = (vtSky + vtSun * vtSunH * vtCloudEffT) * 0.12 * (1.0 - 0.50 * wallH) * isWall;',
       '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((vtSky + vtSun * vtSunH * vtFillLocal) * vtAmb + groundBounce) * contactAo);',
       // 야간 스카이글로우 간접광과 자연 야간광(별빛·달·박명 전환)을 중복 없이 적용
-      '            vtRad += vtAlb * albedoScale * cityTerrainIrr * mix(0.20, 1.0, spatialCity) * ambCurve * contactAo;',
+      '            vtRad += (vtAlb * albedoScale * mix(0.20, 1.45, spatialCity) + vec3(0.036, 0.026, 0.014) * pow(spatialCity, 1.35) * nightMask * (1.0 - isBld)) * cityTerrainIrr * ambCurve * contactAo;',
       '            vtRad += vtAlb * albedoScale * nightAmbientIrr * ambCurve * contactAo;',
       '            if (isBld > 0.5) {',
       '              float wallUplight = mix(1.0, 0.35, wallH);',

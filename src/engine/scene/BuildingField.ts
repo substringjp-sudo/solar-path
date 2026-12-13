@@ -468,7 +468,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     litMesh.visible = show;
     uniforms.uBldHeightValid.value = show && activeBldHeightTex ? 1 : 0;
     windowMesh.visible = show && eyeH <= 650 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
-    lampPoints.visible = hasLamps && eyeH <= 1800 && Number(uniforms.uLampGlow.value) > 0.001;
+    lampPoints.visible = hasLamps && eyeH <= 1800;
     farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     farLightSilhouettes.visible = hasFarLights && eyeH <= 1800;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
@@ -546,7 +546,13 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       syncVisibility();
     },
     setLampGlow: (glow, pixelRatio) => {
-      uniforms.uLampGlow.value = Math.max(0, Math.min(1.5, Number.isFinite(glow) ? glow : 0));
+      const g = Math.max(0, Math.min(1.5, Number.isFinite(glow) ? glow : 0));
+      uniforms.uLampGlow.value = g;
+      const nextBlend = g > 0.02 ? THREE.AdditiveBlending : THREE.NormalBlending;
+      if (lampMaterial.blending !== nextBlend) {
+        lampMaterial.blending = nextBlend;
+        lampMaterial.needsUpdate = true;
+      }
       if (pixelRatio != null && Number.isFinite(pixelRatio)) uniforms.uLampPx.value = Math.max(1, pixelRatio);
       syncVisibility();
     },

@@ -301,8 +301,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     applyEye,
     requestRender,
   } = ctx;
-  // 밤·박명(해 < 5°)이고 도시 불빛이 켜졌을 때만 3D 메시 없이 원거리 건물 층별 불빛 점 데이터를 자동 로드합니다.
-  if (!(sunAltRef.current < 5 && cityLightsOn && !farLightLoadingRef.current && demPatchRef.current && rendererRef.current && fullLightMap())) {
+  // 낮·박명·밤 구분 없이 원거리 건물 실루엣·도로선·층별 불빛 점 데이터를 자동 로드합니다.
+  if (!(!farLightLoadingRef.current && demPatchRef.current && rendererRef.current)) {
     return;
   }
   const center = bldCenterRef.current;
@@ -322,7 +322,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   farLightLoadingRef.current = true;
   const cLat = center.lat;
   const cLng = center.lng;
-  const lightMap = fullLightMap()!;
+  const lightMap = fullLightMap();
   if (farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) {
     farLightTilesRef.current = new Map();
     farLightCachedDataRef.current = null;
@@ -366,7 +366,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         minVisibleDeg: -2.0,
         pickMinVisibleDeg: -90,
         dropRings: true,
-        keepTile: (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.02,
+        keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
         concurrency: 2,
         fetchConcurrency: 6,
         shouldPause: () => useCelestialStore.getState().isGestureBlocked,

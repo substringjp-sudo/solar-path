@@ -20,7 +20,7 @@ import {
   type PastWeatherKind,
 } from '../../utils/weather/pastDayWeather';
 
-const PAST_WEATHER_ICONS: Record<PastWeatherKind, { Icon: typeof Sun; color: string }> = {
+export const PAST_WEATHER_ICONS: Record<PastWeatherKind, { Icon: typeof Sun; color: string }> = {
   clear: { Icon: Sun, color: '#F59E0B' },
   partly_cloudy: { Icon: CloudSun, color: '#FBBF24' },
   cloudy: { Icon: Cloud, color: '#94A3B8' },
@@ -35,7 +35,8 @@ export const PastWeatherBadge: React.FC<{
   isPast: boolean;
   selected: Date;
   nowMs: number;
-}> = ({ visible, isPast, selected, nowMs }) => {
+  summaryOverride?: PastDayWeatherSummary | null;
+}> = ({ visible, isPast, selected, nowMs, summaryOverride }) => {
   const color = useThemeColors();
   const language = useCelestialStore((s) => s.language);
   const location = useCelestialStore((s) => s.location);
@@ -49,6 +50,11 @@ export const PastWeatherBadge: React.FC<{
   useEffect(() => {
     if (!visible || !isPast) {
       setSummary(null);
+      setLoading(false);
+      return;
+    }
+    if (summaryOverride !== undefined) {
+      setSummary(summaryOverride);
       setLoading(false);
       return;
     }
@@ -76,7 +82,7 @@ export const PastWeatherBadge: React.FC<{
       clearTimeout(timer);
       ac.abort();
     };
-  }, [visible, isPast, ymd, lat, lon, nowMs]);
+  }, [visible, isPast, ymd, lat, lon, nowMs, summaryOverride]);
 
   if (!isPast) return null;
 

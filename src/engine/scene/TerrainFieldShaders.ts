@@ -1089,7 +1089,7 @@ void main() {
     float lampPool = paveLamp(vGround);
     float cityPresence = smoothstep(0.02, 0.25, max(localCity, uFarUrban));
     float streetBounce = clamp(lampPool * 0.70 + paveAny * 0.38 + urbanMask * 0.22, 0.0, 1.0) * cityPresence * (1.0 - waterMix);
-    float spatialCity = clamp(mtnCity * 0.72 + streetBounce * 0.48, 0.0, 1.0) * (1.0 - 0.55 * waterMix);
+    float spatialCity = clamp(mtnCity * 0.90 + streetBounce * 0.48, 0.0, 1.0) * (1.0 - 0.55 * waterMix);
     fill = mix(fill, spatialCity, nightW);
   }
   // 젖은 면의 하늘 되비침: 갯벌(wet) 중 평평한 곳, 덩어리로 얼룩(고인 물 자리).

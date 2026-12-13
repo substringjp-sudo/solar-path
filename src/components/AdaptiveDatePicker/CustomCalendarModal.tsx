@@ -3,8 +3,13 @@ import { Modal, StyleSheet, Text, View, ScrollView } from 'react-native';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, X } from '../ui/icons';
 import { PressScale, PrimaryButton } from '../ui';
 import { GlassSurface } from '../glass/GlassSurface';
-import { PastWeatherBadge } from './PastWeatherBadge';
+import { PAST_WEATHER_ICONS, PastWeatherBadge } from './PastWeatherBadge';
 import { useCelestialStore } from '../../store/useCelestialStore';
+import {
+  fetchDateRangeWeatherSummaries,
+  getCachedPastDayWeatherSummary,
+  type PastDayWeatherSummary,
+} from '../../utils/weather/pastDayWeather';
 import { L3 } from '../../utils/ui/i18n';
 import { DATA_START_MS, MS_HOUR, TIER_LEAD_HOURS } from '../../utils/time/timeBar';
 import { mono, radius, space, tint, TOUCH, type } from '../../theme/tokens';
@@ -42,6 +47,9 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
   const color = useThemeColors();
   const styles = useStyles();
   const language = useCelestialStore((s) => s.language);
+  const location = useCelestialStore((s) => s.location);
+  const lat = location?.coords.latitude ?? 37.5665;
+  const lon = location?.coords.longitude ?? 126.978;
 
   // 현재 기준 시각
   const [now] = useState(() => new Date());
@@ -117,6 +125,36 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
     }
     return rows;
   }, [calendarDays]);
+
+  const ymdOf = (y: number, m: number, d: number) =>
+    `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  const gridDates = useMemo(
+    () => calendarDays.map((c) => ymdOf(c.year, c.month, c.day)),
+    [calendarDays],
+  );
+
+  const [weatherMap, setWeatherMap] = useState<Record<string, PastDayWeatherSummary | null>>({});
+
+  React.useEffect(() => {
+    if (!visible) return;
+    const initial: Record<string, PastDayWeatherSummary | null> = {};
+    for (const d of gridDates) {
+      const cached = getCachedPastDayWeatherSummary(lat, lon, d);
+      if (cached !== undefined) initial[d] = cached;
+    }
+    setWeatherMap(initial);
+
+    const ac = new AbortController();
+    fetchDateRangeWeatherSummaries(lat, lon, gridDates, ac.signal, nowMs)
+      .then((res) => {
+        if (!ac.signal.aborted) {
+          setWeatherMap((prev) => ({ ...prev, ...res }));
+        }
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [visible, gridDates, lat, lon, nowMs]);
 
   const changeMonth = (delta: number) => {
     let nextM = viewMonth + delta;
@@ -288,6 +326,9 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
                   const todayCell = isToday(cell.year, cell.month, cell.day);
                   const tier = getCalendarTier(cell.year, cell.month, cell.day, nowMs);
                   const dotColor = tierColors[tier];
+                  const cellYmd = ymdOf(cell.year, cell.month, cell.day);
+                  const cellWx = tier !== 'none' ? weatherMap[cellYmd] : null;
+                  const wxIcon = cellWx ? PAST_WEATHER_ICONS[cellWx.kind] : null;
 
                   return (
                     <PressScale
@@ -299,6 +340,16 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
                       ]}
                       onPress={() => setSelected(new Date(cell.year, cell.month, cell.day))}
                     >
+                      {/* 데이터 등급 도트 */}
+                      <View
+                        style={[
+                          styles.tierDot,
+                          {
+                            backgroundColor: selectedCell ? color.onAccent : dotColor,
+                            opacity: cell.isCurrentMonth ? (selectedCell ? 0.85 : 1) : 0.25,
+                          },
+                        ]}
+                      />
                       <Text
                         style={[
                           styles.dayText,
@@ -309,16 +360,15 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
                       >
                         {cell.day}
                       </Text>
-                      {/* 데이터 등급 도트 */}
-                      <View
-                        style={[
-                          styles.tierDot,
-                          {
-                            backgroundColor: dotColor,
-                            opacity: cell.isCurrentMonth ? (selectedCell ? 0.9 : 1) : 0.25,
-                          },
-                        ]}
-                      />
+                      <View style={[styles.weatherIconSlot, !cell.isCurrentMonth && { opacity: 0.35 }]}>
+                        {wxIcon ? (
+                          <wxIcon.Icon
+                            size={11}
+                            color={selectedCell ? color.onAccent : wxIcon.color}
+                            strokeWidth={2.2}
+                          />
+                        ) : null}
+                      </View>
                     </PressScale>
                   );
                 })}
@@ -331,7 +381,13 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
             <View style={styles.infoHeaderRow}>
               <Text style={styles.infoDateText}>{selectedDateStr}</Text>
               <View style={styles.infoBadgeGroup}>
-                <PastWeatherBadge visible={visible} isPast={selectedTier === 'past'} selected={selected} nowMs={nowMs} />
+                <PastWeatherBadge
+                  visible={visible}
+                  isPast={selectedTier !== 'none'}
+                  selected={selected}
+                  nowMs={nowMs}
+                  summaryOverride={weatherMap[ymdOf(selected.getFullYear(), selected.getMonth(), selected.getDate())]}
+                />
                 <View style={[styles.tierBadge, { backgroundColor: tint(tierColors[selectedTier], 0.14), borderColor: tint(tierColors[selectedTier], 0.45) }]}>
                   <View style={[styles.tierBadgeDot, { backgroundColor: tierColors[selectedTier] }]} />
                   <Text style={[styles.tierBadgeText, { color: tierColors[selectedTier] }]}>
@@ -486,11 +542,12 @@ const useStyles = makeStyles((color) => ({
   },
   dayCell: {
     flex: 1,
-    height: 38,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,
     marginHorizontal: 1,
+    paddingTop: 2,
   },
   dayText: {
     fontSize: 13,
@@ -498,11 +555,19 @@ const useStyles = makeStyles((color) => ({
     fontWeight: '600',
     color: color.text,
   },
+  weatherIconSlot: {
+    height: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
   tierDot: {
+    position: 'absolute',
+    top: 5,
+    right: 6,
     width: 4,
     height: 4,
     borderRadius: 2,
-    marginTop: 2,
   },
 
   infoCard: {
