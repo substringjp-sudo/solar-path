@@ -113,21 +113,8 @@
             <i data-lucide="play" class="btn-icon"></i>
             <span>Google Play 다운로드</span>
           </a>
-          <a href="./ForeScape_preview.apk" class="btn btn-secondary btn-apk-download" download="ForeScape.apk">
-            <i data-lucide="download" class="btn-icon"></i>
-            <span>Android APK 다운로드</span>
-          </a>
         </div>
 
-        <!-- APK 수동 설치 글라스모피즘 가이드 카드 -->
-        <div class="apk-install-guide">
-          <div class="guide-badge">안드로이드 설치 안내</div>
-          <p class="guide-intro">스토어 외부 다운로드 특성상 최초 1회 보안 설정이 필요합니다.</p>
-          <div class="guide-steps">
-            <div class="step-item">
-              <span class="step-num">1</span>
-              <span class="step-text"><strong>APK 다운로드</strong> 버튼을 눌러 설치 파일을 받습니다.</span>
-            </div>
             <div class="step-item">
               <span class="step-num">2</span>
               <span class="step-text">설치 시 경고가 뜨면 <strong>'설정'</strong>으로 이동해 <strong>'이 출처의 앱 허용'</strong>을 켭니다.</span>
@@ -1120,20 +1107,52 @@
     
     <div class="credits-container">
       <div class="credit-item">
-        <h4><i data-lucide="database" class="credit-icon"></i> Open-Meteo API</h4>
-        <p>전 지구 대기 기상 데이터 모델과 기상 위성 관측 데이터를 CC BY 4.0 라이선스 규정에 의거하여 제공받고 있습니다.</p>
+        <h4><i data-lucide="database" class="credit-icon"></i> Open-Meteo</h4>
+        <p>날씨·대기질·고도 데이터. Weather and elevation data provided by Open-Meteo.com (데이터 CC BY 4.0, 무료 API는 비상업적 이용 조건).</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="wind" class="credit-icon"></i> Copernicus Atmosphere Monitoring Service</h4>
+        <p>Open-Meteo를 통해 받는 대기질(에어로졸) 정보. Contains modified Copernicus Atmosphere Monitoring Service information.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="map" class="credit-icon"></i> OpenStreetMap contributors</h4>
+        <p>건물 외곽선·높이, 수역·해안선 데이터 (Overpass API). © OpenStreetMap contributors, ODbL 1.0.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="map" class="credit-icon"></i> OpenFreeMap · OpenMapTiles</h4>
+        <p>벡터 지도 타일. © OpenFreeMap © OpenMapTiles Data from OpenStreetMap.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="satellite" class="credit-icon"></i> Esri World Imagery</h4>
+        <p>위성 영상 타일. Powered by Esri. Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community.</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="mountain" class="credit-icon"></i> AWS Open Data · Terrain Tiles (Terrarium)</h4>
+        <p>전 지구 지형 고도·해저 수심 타일. SRTM, GMTED, NED, ETOPO1 등 (Public Domain / CC BY / ODbL).</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="globe" class="credit-icon"></i> NASA Earth Observatory · MODIS GIBS</h4>
+        <p>우주 모드의 지표 알베도·야간 불빛·구름 영상. NASA Blue Marble Next Generation (Public Domain).</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="zap" class="credit-icon"></i> NOAA SWPC · AviationWeather.gov</h4>
+        <p>오로라 예보용 Kp 지수와 공항 기상 관측(METAR). 미국 정부 공공 데이터.</p>
       </div>
       <div class="credit-item">
         <h4><i data-lucide="map-pin" class="credit-icon"></i> Google Maps Platform</h4>
-        <p>위경도 기반 지오코딩 및 맵 타일 렌더링을 위해 Google Maps API의 사용 규격 및 정책을 철저하게 준수합니다.</p>
+        <p>장소 선택 지도. Google Maps Terms of Service 및 정책을 준수합니다.</p>
       </div>
       <div class="credit-item">
-        <h4><i data-lucide="code-xml" class="credit-icon"></i> React Native / Expo Ecosystem</h4>
-        <p>Expo SDK 및 크로스 플랫폼 프레임워크와 천문 천체 분석 라이브러리인 SunCalc를 탑재하여 구동됩니다.</p>
+        <h4><i data-lucide="map-pin" class="credit-icon"></i> BigDataCloud</h4>
+        <p>웹 환경의 좌표 → 지명 역지오코딩 (Free Client API).</p>
+      </div>
+      <div class="credit-item">
+        <h4><i data-lucide="code-xml" class="credit-icon"></i> React Native · Expo · Three.js · takram</h4>
+        <p>앱은 Expo SDK, Three.js, @takram/three-atmosphere·three-clouds(MIT), Bruneton 대기 산란 모델, Jean Meeus의 천문 알고리즘, Yale Bright Star Catalog 등을 사용합니다.</p>
       </div>
     </div>
     <div class="credits-footnote">
-      상세한 라이선스 전문 및 타 기여 명세는 루트 [ATTRIBUTION.md](file:///Users/yunhyeongseob/dev/solar-path/ATTRIBUTION.md) 문서에 등재되어 있습니다.
+      각 데이터의 라이선스와 오픈소스 라이브러리 전체 목록은 앱의 설정 → 오픈소스 라이선스 화면에서 확인할 수 있습니다.
     </div>
   </section>
   </div><!-- /page-credits -->
