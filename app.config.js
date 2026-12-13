@@ -62,6 +62,13 @@ const withRemoveUnusedPermissions = (config) => {
         'tools:node': 'remove'
       }
     });
+    // Remove READ_MEDIA_VISUAL_USER_SELECTED
+    androidManifest.manifest['uses-permission'].push({
+      $: {
+        'android:name': 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+        'tools:node': 'remove'
+      }
+    });
     // Remove READ_MEDIA_AUDIO
     androidManifest.manifest['uses-permission'].push({
       $: {
