@@ -28,7 +28,7 @@ export function glStage4(k: GK4) {
       const volFogExtKm = volTex ? (volRef.current?.surfaceFogExtinctionKm?.() ?? 0) : 0;
       const isLowSpecNow = (skySettingsRef.current.pixelArtRows ?? 0) > 0;
       const grainOnNow = volTex && !isLowSpecNow && (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0 ? 1 : 0;
-      const grainCellNow = volTex && volRef.current ? 1 / Math.max(0.05, volRef.current.resolutionScale()) : 2;
+      const grainCellNow = volTex && volRef.current ? Math.min(1.5, Math.max(1.0, 0.5 / Math.max(0.25, volRef.current.resolutionScale()))) : 1;
       for (const h of [terrainFieldRef.current, buildingFieldRef.current, seaPlaneRef.current]) {
         if (!h) continue;
         h.material.colorWrite = !volTex;

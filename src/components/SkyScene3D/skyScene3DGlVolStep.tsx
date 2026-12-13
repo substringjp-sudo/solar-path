@@ -410,17 +410,16 @@ export function glStage3(k: GK3) {
           if (volTex && !cachedVolTex) recordTimewarpReference(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key });
           volRenderMs = performance.now() - tVolTex0;
           const dP = rInfo ? maxProgId() - progs0 : 0;
-          // expo-gl 비동기 제출 특성상 volRenderMs는 2~4ms로만 잡히므로 연속 렌더 구간의 실프레임 간격(intervalMs)을 함께 반영합니다.
+          // expo-gl 비동기 제출 특성상 volRenderMs는 2~4ms로만 잡히므로 모션 추적에는 프레임 간격을 반영하되,
+          // GPU 안전장치(resolutionScale 강등)는 실제 GPU 렌더 시간(volRenderMs) 기준으로만 동작시켜 JS 지터로 0.25× 고정을 막습니다.
           const effectiveVolMs = (isContinuousFrame && wasRecentFrame) ? Math.max(volRenderMs, intervalMs) : volRenderMs;
           recordVolRenderMs(volMotionState, effectiveVolMs, dP !== 0);
           const dT = rInfo ? (rInfo.memory?.textures ?? 0) - texs0 : 0;
           if (dP !== 0) markCameraEvent('volCompile', String(dP));
           if (volRenderMs >= 300 || dP !== 0) perfMark('볼륨렌더', { ms: Math.round(volRenderMs), 새셰이더: dP, 새텍스처: dT, 프로그램수: rInfo?.programs?.length ?? -1, 해상도: volGovRef.current?.scale });
           if (dT !== 0) markCameraEvent('volTexAlloc', String(dT));
-          // GPU 안전장치: 셰이더 컴파일 프레임(dP !== 0)은 빼고, 연속 프레임의 실제 소요 시간(effectiveVolMs)이 250ms/700ms를 넘으면
-          // GPU watchdog(log_gpu_snapshot → signal 9)에 걸리기 전에 즉시 해상도·행진 걸음 수를 낮춥니다.
-          if (gov && !isLowSpec && dP === 0 && (isContinuousFrame || volRenderMs >= 250)) {
-            const guard = gov.reportRenderMs(effectiveVolMs);
+          if (gov && !isLowSpec && dP === 0 && volRenderMs >= 250) {
+            const guard = gov.reportRenderMs(volRenderMs);
             if (guard.scale != null && (volSet.volumetricAutoRes ?? true)) {
               markCameraEvent('resScaleChange', `guard:${guard.scale.toFixed(2)}`);
               vol.setResolutionScale(guard.scale);

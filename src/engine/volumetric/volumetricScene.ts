@@ -366,7 +366,7 @@ export async function createVolumetricScene(
           const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
           const physExp = hdrAutoExposure(hdrLum);
           volumetricStats.hdrLum = hdrLum;
-          const ratio = Math.max(0.12, Math.min(8.0, physExp / tableExp));
+          const ratio = Math.max(0.15, Math.min(2.0, physExp / tableExp));
           const wt = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 8.5) / 4.0));
           const w = wt * wt * (3 - 2 * wt);
           const goal = Math.pow(ratio, w);
@@ -382,7 +382,7 @@ export async function createVolumetricScene(
       if ((globalThis as { __volProbeSamplers?: boolean }).__volProbeSamplers && !vst.isInteracting && (vst.samplerProbeN++ & 127) === 0) {
         probeSamplers();
       }
-      (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = 1 / Math.max(0.05, clouds.resolutionScale);
+      (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = Math.min(1.5, Math.max(1.0, 0.5 / Math.max(0.25, clouds.resolutionScale)));
       const prevAutoClear = renderer.autoClear;
       tonePass.renderToScreen = false; setCloudAlphaOut(true); composer.render(dt);
       renderer.autoClear = prevAutoClear;

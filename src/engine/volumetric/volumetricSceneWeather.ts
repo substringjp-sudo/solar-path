@@ -465,7 +465,7 @@ export function runVolStage2(c: VolC2) {
     (au.get('cityTerrainIrr')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(artCd * 16.0 * cloudBounce * vst.cityTerrainExpScale * scaleC);
     (au.get('nightAmbientIrr')!.value as Vector3)
-      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * 12.0 * scaleC)
+      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * 4.5 * scaleC)
       .addScaledVector(MOON_TERRAIN_COLOR, lunarScale * skyDeckAtten * vst.cityTerrainExpScale)
       .addScaledVector(TWILIGHT_TERRAIN_COLOR, twilightScale * vst.cityTerrainExpScale);
     const localUplightCd = refArtCd * Math.pow(Math.max(0, cloudLocalScale), 1.35);

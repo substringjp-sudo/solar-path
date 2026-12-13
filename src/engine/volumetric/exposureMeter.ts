@@ -47,6 +47,19 @@ export const HDR_ADAPT_GAMMA = 0.38;
 
 /** 순수 함수 — 16×16 로그-HDR 8비트 코드 → 장면 기하평균 물리 휘도(L_hdr). */
 export function hdrLumOf(codes: ArrayLike<number>, stride = 4): number {
+  if (codes.length === 0) return 0.02;
+  if (codes.length === METER_N * METER_N * stride) {
+    let s = 0, wSum = 0;
+    for (let j = 0; j < METER_N; j++) {
+      const wy = 0.55 + 0.90 * ((j + 0.5) / METER_N);
+      for (let i = 0; i < METER_N; i++) {
+        s += (codes[(j * METER_N + i) * stride] / 255) * wy;
+        wSum += wy;
+      }
+    }
+    const norm = s / wSum;
+    return Math.pow(2, HDR_LOG2_MIN + norm * (HDR_LOG2_MAX - HDR_LOG2_MIN));
+  }
   let s = 0, n = 0;
   for (let i = 0; i < codes.length; i += stride) { s += codes[i] / 255; n++; }
   if (n === 0) return 0.02;
@@ -181,16 +194,19 @@ const GPU_STEP_FRAG = [
   '  if (uMode > 1.5) { gl_FragColor = vec4(1.0, prev.g, 0.0, 1.0); return; }',
   '  if (uMode > 0.5) { gl_FragColor = vec4(exp(log(cur) * uK), prev.g, 0.0, 1.0); return; }',
   '  float acc = 0.0;',
+  '  float wSum = 0.0;',
   `  for (int j = 0; j < ${METER_N}; j++) {`,
+  '    float wy = mix(0.55, 1.45, (float(j) + 0.5) / N);',
   `    for (int i = 0; i < ${METER_N}; i++) {`,
-  '      acc += texture2D(tCodes, (vec2(float(i), float(j)) + 0.5) / N).r;',
+  '      acc += texture2D(tCodes, (vec2(float(i), float(j)) + 0.5) / N).r * wy;',
+  '      wSum += wy;',
   '    }',
   '  }',
-  '  float norm = acc / (N * N);',
+  '  float norm = acc / wSum;',
   '  float l = max(1e-6, exp2(LOG2_MIN + norm * LOG2_SPAN));',
   '  float key = KEY_SCOTOPIC + (KEY_DAY - KEY_SCOTOPIC) * pow(l / (l + ADAPT_LUM), ADAPT_GAMMA);',
   '  float phys = clamp(key / l, 0.25, 3500.0);',
-  '  float ratio = clamp(phys / max(1e-4, uTable), 0.12, 8.0);',
+  '  float ratio = clamp(phys / max(1e-4, uTable), 0.15, 2.0);',
   '  float goal = pow(ratio, uW);',
   '  float a = 1.0 - exp(-max(0.0, uDt) / max(1e-3, uTau));',
   '  float g = exp(log(cur) + (log(goal) - log(cur)) * a);',
