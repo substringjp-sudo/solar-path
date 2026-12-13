@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "860206623180-ioleb0sp76b0l3kpeivolo57hhe93mnl.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.pplaner.forescape",
+            "certificate_hash": "ed537a7c14e9a52826fd774fa7f830552ec5a829"
+          }
+        },
+        {
           "client_id": "860206623180-lv1dcah81cmut5iprngtkihag281p80m.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
