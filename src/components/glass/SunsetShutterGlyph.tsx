@@ -11,12 +11,13 @@
  */
 import React from 'react';
 import { Animated, Easing } from 'react-native';
-import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, ClipPath, Defs, G, Line, Path, Polygon, Rect } from 'react-native-svg';
 import { useGlassInk } from './useGlassTone';
 import { color as DARK } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { clamp01 } from '../../utils/math';
 import { useAppActive } from '../../hooks/useAppActive';
+import { buildDitherDome, CELL, ShutterDitherDome, type DitherDome } from './ShutterDitherDome';
 
 export type SunsetShutterVariant = 'camera' | 'sun' | 'astro' | 'timelapse' | 'sim';
 
@@ -55,16 +56,6 @@ function irisBlades(h: number, rot: number): string[] {
   return out;
 }
 
-function starPoints(x: number, y: number, R: number): string {
-  const pts: string[] = [];
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const r = i % 2 ? R * 0.42 : R;
-    pts.push(`${(x + r * Math.cos(a)).toFixed(2)},${(y + r * Math.sin(a)).toFixed(2)}`);
-  }
-  return pts.join(' ');
-}
-
 const ASTRO_CX = 39;
 const ASTRO_CY = 41;
 const polar = (r: number, deg: number): [string, string] => [
@@ -85,46 +76,86 @@ const simArcPt = (t: number): [number, number] => {
   return [u * u * 14 + 2 * u * t * 39 + t * t * 64, u * u * 42 + 2 * u * t * 10 + t * t * 42];
 };
 
-/** 데이터 → 시뮬레이션 셔터 돔: 다른 모양과 같은 납작한 돔 — 하늘 그라데이션 + 태양 궤적 점선 호 + 궤적을 따라 가끔 지나가는 해(사진 모드의 구름 스침과 같은 리듬). */
-const SimDomeBody: React.FC<{ t: number }> = ({ t }) => {
+/** 정적 디더 돔(ForeScape 아이콘과 같은 Bayer 8×8 하늘). 타임랩스만 강조색이라 컴포넌트 안에서 만듭니다. */
+const DOME_SUN = buildDitherDome([[0, '#FDE047'], [0.52, '#FB923C'], [1, '#EF4444']], 5);
+const DOME_SIM = buildDitherDome([[0, '#0369A1'], [0.54, '#38BDF8'], [1, '#FDBA74']], 5);
+const DOME_ASTRO = buildDitherDome([[0, '#070B22'], [1, '#26398C']], 5);
+const DOME_CAMERA = buildDitherDome([[0, '#475569'], [1, '#0F172A']], 4);
+const DOT = '0.01 3.6';
+const DOT_FILL = 'rgba(12,20,40,0.5)';
+/** 색 하나를 밝게 섞어 위쪽 색으로 씁니다(# 6자리만, 아니면 그대로). */
+const lightenHex = (h: string, k: number) =>
+  /^#[0-9a-f]{6}$/i.test(h) ? `#${[1, 3, 5].map((i) => Math.round(parseInt(h.substr(i, 2), 16) + (255 - parseInt(h.substr(i, 2), 16)) * k).toString(16).padStart(2, '0')).join('')}` : h;
+/** 하늘 돔 위 도트 장식: 어두운 후광 + 밝은 점이라 디더 배경 위에서도 또렷합니다. */
+const DotsAlong: React.FC<{ pts: ReadonlyArray<readonly [number, number]>; r: number; fill: string }> = ({ pts, r, fill }) => (
+  <>
+    {pts.map(([x, y], i) => (
+      <G key={i}>
+        <Circle cx={x} cy={y} r={r + 1} fill={DOT_FILL} />
+        <Circle cx={x} cy={y} r={r} fill={fill} />
+      </G>
+    ))}
+  </>
+);
+const SIM_DOTS: ReadonlyArray<readonly [number, number]> = Array.from({ length: 13 }, (_, i) => simArcPt(i / 12));
+
+/** 시뮬레이션 돔 위: 태양 궤적 도트 호 + 궤적을 따라 가끔 지나가는 해(어두운 테두리). */
+const SimOverlay: React.FC<{ t: number }> = ({ t }) => {
   const [sx, sy] = simArcPt(t);
   return (
-    <>
-      <Path d={DOME_PATH} fill="url(#ssgSimGrad)" stroke="url(#ssgSimGrad)" strokeWidth={10} strokeLinejoin="round" />
-      <G clipPath="url(#ssgDome)">
-        <Path d="M 14 42 Q 39 10 64 42" fill="none" stroke="rgba(255,255,255,0.8)" strokeWidth={RING.stroke} strokeDasharray="2.4 3.2" strokeLinecap="round" />
-        <Circle cx={sx} cy={sy} r={5} fill="#FACC15" />
-      </G>
-    </>
+    <G clipPath="url(#ssgDome)">
+      <DotsAlong pts={SIM_DOTS} r={1.5} fill="rgba(255,255,255,0.95)" />
+      <Circle cx={sx} cy={sy} r={5.8} fill={DOT_FILL} />
+      <Circle cx={sx} cy={sy} r={4.8} fill="#FACC15" />
+    </G>
   );
 };
 
-const AstroDomeBody: React.FC<{ rot: number }> = ({ rot }) => (
-  <>
-    <Path d={DOME_PATH} fill={NIGHT} stroke={NIGHT} strokeWidth={10} strokeLinejoin="round" />
-    <G clipPath="url(#ssgDome)">
-      <G transform={`rotate(${rot} ${ASTRO_CX} ${ASTRO_CY})`}>
-        {ASTRO_TRAILS.map(([r, d0, d1], i) => {
-          const p0 = polar(r, d0), p1 = polar(r, d1);
-          return (
-            <Path
-              key={r}
-              d={`M ${p0[0]} ${p0[1]} A ${r} ${r} 0 0 1 ${p1[0]} ${p1[1]}`}
-              fill="none"
-              stroke={`rgba(190,205,255,${(0.95 - i * 0.2).toFixed(2)})`}
-              strokeWidth={2.2}
-              strokeLinecap="round"
-            />
-          );
-        })}
-        {ASTRO_STARS.map(([r, deg, R]) => {
-          const [x, y] = polar(r, deg);
-          return <Polygon key={`${r}-${deg}`} points={starPoints(Number(x), Number(y), R)} fill="#FFFFFF" stroke="#FFFFFF" strokeWidth={0.8} strokeLinejoin="round" />;
-        })}
-      </G>
+/** 천체 돔 위: 도트 별 궤적 + 픽셀 십자 별(회전). */
+const AstroOverlay: React.FC<{ rot: number }> = ({ rot }) => (
+  <G clipPath="url(#ssgDome)">
+    <G transform={`rotate(${rot} ${ASTRO_CX} ${ASTRO_CY})`}>
+      {ASTRO_TRAILS.map(([r, d0, d1], i) => {
+        const p0 = polar(r, d0), p1 = polar(r, d1);
+        return (
+          <Path
+            key={r}
+            d={`M ${p0[0]} ${p0[1]} A ${r} ${r} 0 0 1 ${p1[0]} ${p1[1]}`}
+            fill="none"
+            stroke={`rgba(190,205,255,${(0.95 - i * 0.2).toFixed(2)})`}
+            strokeWidth={2.2}
+            strokeDasharray={DOT}
+            strokeLinecap="round"
+          />
+        );
+      })}
+      {ASTRO_STARS.map(([r, deg, R]) => {
+        const [x, y] = polar(r, deg);
+        const cs = Math.max(1.5, R * 0.42), cx = Number(x), cy = Number(y);
+        return (
+          <Path
+            key={`${r}-${deg}`}
+            d={`M ${cx - cs * 1.5} ${cy - cs / 2} h ${cs * 3} v ${cs} h ${-cs * 3} z M ${cx - cs / 2} ${cy - cs * 1.5} h ${cs} v ${cs * 3} h ${-cs} z`}
+            fill="#FFFFFF"
+          />
+        );
+      })}
     </G>
-  </>
+  </G>
 );
+
+/** 사진(노을) 돔 위: 칸에 맞춘 픽셀 구름이 한 칸씩 끊겨 스쳐 갑니다. */
+const CLOUD_ROWS: ReadonlyArray<readonly [number, number, number]> = [[1, 3, 0], [0, 5, 1], [-1, 7, 2]];
+const SunOverlay: React.FC<{ tx: number }> = ({ tx }) => {
+  const sx = Math.round(tx / CELL) * CELL;
+  return (
+    <G clipPath="url(#ssgDome)" transform={`translate(${sx} 0)`}>
+      {CLOUD_ROWS.map(([c0, n, row]) => (
+        <Rect key={row} x={c0 * CELL} y={24 + row * CELL} width={n * CELL} height={CELL + 0.1} fill="rgba(255,250,240,0.78)" />
+      ))}
+    </G>
+  );
+};
 
 export const SunsetShutterGlyph: React.FC<{
   variant: SunsetShutterVariant;
@@ -176,7 +207,7 @@ export const SunsetShutterGlyph: React.FC<{
       ]);
     }
     enterProg.setValue(0);
-    return Animated.timing(enterProg, { toValue: 1, duration: 340, easing: Easing.out(Easing.cubic), useNativeDriver: false });
+    return Animated.timing(enterProg, { toValue: 1, duration: 440, easing: Easing.out(Easing.quad), useNativeDriver: false });
   }, [enterProg, tlFly0, tlFly1, tlFly2]);
 
   // 화면 전환 직후 마운트 시(스카이 ↔ 카메라): 직전 모양 위로 조리개가 닫히고, 닫힌 틈에 새 모양으로 바뀐 뒤 열립니다.
@@ -281,9 +312,7 @@ export const SunsetShutterGlyph: React.FC<{
   const pulseN = useVal(pulse);
   const cloudN = useVal(cloudX);
   const irisN = useVal(iris);
-  const sunRiseY = lerp(enterN, 44, 0);
-  const camScale = lerp(enterN, 0.55, 1);
-  const astroEnterRot = lerp(enterN, -110, 0);
+    const astroEnterRot = lerp(enterN, -110, 0);
   const astroExitRot = lerp(exitN, 0, 110);
   const cloudTx = lerp(cloudN, -36, 84);
   /** 해가 궤적 위 쉬는 자리(0.58)에서 오른쪽 수평선 너머로 졌다가 왼쪽에서 다시 떠 제자리로 — 양 끝은 돔 밖이라 보이지 않음. */
@@ -294,59 +323,61 @@ export const SunsetShutterGlyph: React.FC<{
   const tlOp0 = lerp(fly0, 0, 0.22);
   const tlOp1 = lerp(fly1, 0, 0.45);
 
+  /** 타임랩스 3겹: 같은 강조색 디더 돔을 옅은 칸 비율(0.28 · 0.55 · 1)로 겹쳐 잔상처럼 보이게 합니다. */
+  const tlDomes = React.useMemo<DitherDome[]>(
+    () => [0.28, 0.55, 1].map((den) => buildDitherDome([[0, lightenHex(sunColor, 0.35)], [1, sunColor]], 5, den)),
+    [sunColor],
+  );
+
   const renderInner = (v: SunsetShutterVariant, isExit: boolean) => {
     // 퇴장은 개념별: 해 = 수평선 아래로 지기 / 천체 = 계속 돌며 흐려짐 / 카메라 = 렌즈가 오므라듦 / 타임랩스 = 층마다 옆으로 날아감.
     const cs = (k: number) => `translate(39 39) scale(${k}) translate(-39 -39)`;
-    const enterProps: { transform?: string; opacity: number } = isExit
-      ? v === 'sun' || v === 'sim'
-        ? { transform: `translate(0 ${lerp(exitN, 0, 46)})`, opacity: exitN < 0.7 ? 1 : lerp((exitN - 0.7) / 0.3, 1, 0) }
-        : v === 'astro'
-          ? { opacity: 1 - exitN * exitN }
-          : v === 'camera'
-            ? { transform: cs(lerp(exitN, 1, 0.5)), opacity: 1 - exitN }
-            : { opacity: 1 }
-      : v === 'astro'
-        ? { opacity: enterN }
-        : v === 'camera'
-          ? { transform: cs(camScale), opacity: enterN }
-          : v === 'timelapse'
-            ? { opacity: pulseN }
-            : { transform: `translate(0 ${sunRiseY})`, opacity: enterN };
+    // 돔 모양은 디더 디졸브(칸이 켜지고 꺼짐)가 등장·퇴장을 맡고, 도트 장식은 늦게 켜지고 일찍 꺼집니다. 타임랩스만 날아오기.
+    const enterProps: { opacity: number } = v === 'timelapse' ? { opacity: isExit ? 1 : pulseN } : { opacity: 1 };
+    const dp = isExit ? exitN : enterN;
+    const dmode = isExit ? 'exit' : 'enter';
+    const ov = isExit ? 1 - clamp01(exitN / 0.6) : clamp01((enterN - 0.35) / 0.65);
     // 타임랩스 퇴장: 앞 층부터 차례로 오른쪽으로 날아가 사라짐.
     const tlOut = (delay: number) => clamp01((exitN - delay) / (1 - delay));
 
     const body = (
       <G {...enterProps}>
         {v === 'camera' ? (
-          <G>
-            {/* 다른 모양과 같은 반원 돔: 단색 렌즈 + 푸른 안쪽 링 + 코어, 반사광은 흰 호와 점(수평선 아래는 잘림) */}
-            <Path d={DOME_PATH} fill="#1E293B" stroke="#1E293B" strokeWidth={10} strokeLinejoin="round" />
-            <Circle cx="39" cy="41" r="19" fill="#0F172A" stroke="#60A5FA" strokeWidth={RING.stroke} />
-            <Circle cx="39" cy="41" r="8" fill="#3B82F6" />
-            <Path d={`M ${polar(19, 200).join(' ')} A 19 19 0 0 1 ${polar(19, 248).join(' ')}`} fill="none" stroke="#FFFFFF" strokeWidth={3.2} strokeLinecap="round" />
-            <Circle cx="54" cy="31" r="2.4" fill="#FFFFFF" />
-          </G>
+          <>
+            <ShutterDitherDome dome={DOME_CAMERA} kind="radial" mode={dmode} p={dp} />
+            <G opacity={ov}>
+              {/* 렌즈: 단색 안쪽 원 + 도트 링 + 코어, 반사광은 흰 도트 */}
+              <Circle cx="39" cy="41" r="19" fill="#0F172A" />
+              <Circle cx="39" cy="41" r="19" fill="none" stroke="#60A5FA" strokeWidth={2.6} strokeDasharray={DOT} strokeLinecap="round" />
+              <Circle cx="39" cy="41" r="8" fill="#3B82F6" />
+              {[204, 222, 240].map((deg) => {
+                const [x, y] = polar(19, deg);
+                return <Circle key={deg} cx={x} cy={y} r={1.6} fill="#FFFFFF" />;
+              })}
+              <Circle cx="54" cy="31" r="2.4" fill="#FFFFFF" />
+            </G>
+          </>
         ) : null}
 
         {v === 'sun' ? (
           <>
-            <Path d={DOME_PATH} fill="url(#ssgSunsetGrad)" stroke="url(#ssgSunsetGrad)" strokeWidth={10} strokeLinejoin="round" />
-            {!isExit ? (
-              <G clipPath="url(#ssgDome)">
-                <G transform={`translate(${cloudTx} 0)`}>
-                  <Ellipse cx="0" cy="28" rx="11" ry="4.4" fill="rgba(255,250,240,0.72)" />
-                  <Circle cx="-4.5" cy="26.5" r="4.2" fill="rgba(255,250,240,0.72)" />
-                  <Circle cx="3.2" cy="26.8" r="3.6" fill="rgba(255,250,240,0.72)" />
-                </G>
-              </G>
-            ) : null}
+            <ShutterDitherDome dome={DOME_SUN} kind="rise" mode={dmode} p={dp} />
+            {!isExit ? <G opacity={ov}><SunOverlay tx={cloudTx} /></G> : null}
           </>
         ) : null}
 
-        {v === 'astro' ? <AstroDomeBody rot={isExit ? astroExitRot : astroEnterRot} /> : null}
+        {v === 'astro' ? (
+          <>
+            <ShutterDitherDome dome={DOME_ASTRO} kind="radial" mode={dmode} p={dp} />
+            <G opacity={ov}><AstroOverlay rot={isExit ? astroExitRot : astroEnterRot} /></G>
+          </>
+        ) : null}
 
         {v === 'sim' ? (
-          <SimDomeBody t={simSunT} />
+          <>
+            <ShutterDitherDome dome={DOME_SIM} kind="rise" mode={dmode} p={dp} />
+            <G opacity={ov}><SimOverlay t={simSunT} /></G>
+          </>
         ) : null}
 
         {v === 'timelapse' ? (
@@ -354,17 +385,17 @@ export const SunsetShutterGlyph: React.FC<{
             {/* 링과 간격을 두려고 돔을 줄이고(0.8), 해 3겹이 왼쪽 옆에서 하나씩 날아와 겹칩니다(모든 층이 링 안으로 클립됨) */}
             <G transform={`translate(${isExit ? lerp(tlOut(0.4), 0, 48) : tlTx0} 0)`} opacity={isExit ? 0.22 * (1 - tlOut(0.4)) : tlOp0}>
               <G transform="translate(39 41) scale(0.8) translate(-39 -41) translate(-15 0)">
-                <Path d={DOME_PATH} fill={sunColor} stroke={sunColor} strokeWidth={10} strokeLinejoin="round" />
+                <ShutterDitherDome dome={tlDomes[0]} kind="rise" mode="enter" p={1} />
               </G>
             </G>
             <G transform={`translate(${isExit ? lerp(tlOut(0.2), 0, 48) : tlTx1} 0)`} opacity={isExit ? 0.45 * (1 - tlOut(0.2)) : tlOp1}>
               <G transform="translate(39 41) scale(0.8) translate(-39 -41) translate(-8 0)">
-                <Path d={DOME_PATH} fill={sunColor} stroke={sunColor} strokeWidth={10} strokeLinejoin="round" />
+                <ShutterDitherDome dome={tlDomes[1]} kind="rise" mode="enter" p={1} />
               </G>
             </G>
             <G transform={`translate(${isExit ? lerp(tlOut(0), 0, 48) : tlTx2} 0)`} opacity={isExit ? 1 - tlOut(0) : fly2}>
               <G transform="translate(39 41) scale(0.8) translate(-39 -41)">
-                <Path d={DOME_PATH} fill={sunColor} stroke={sunColor} strokeWidth={10} strokeLinejoin="round" />
+                <ShutterDitherDome dome={tlDomes[2]} kind="rise" mode="enter" p={1} />
               </G>
             </G>
           </G>
@@ -386,16 +417,6 @@ export const SunsetShutterGlyph: React.FC<{
         <ClipPath id="ssgIris"><Circle cx="39" cy="40" r="33" /></ClipPath>
         <ClipPath id="ssgDome"><Path d={DOME_PATH} /></ClipPath>
         <ClipPath id="ssgGhost"><Circle cx="39" cy="39" r="31" /></ClipPath>
-        <LinearGradient id="ssgSunsetGrad" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0%" stopColor="#FDE047" />
-          <Stop offset="52%" stopColor="#FB923C" />
-          <Stop offset="100%" stopColor="#EF4444" />
-        </LinearGradient>
-        <LinearGradient id="ssgSimGrad" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0%" stopColor="#0369A1" />
-          <Stop offset="54%" stopColor="#38BDF8" />
-          <Stop offset="100%" stopColor="#FDBA74" />
-        </LinearGradient>
       </Defs>
 
       {/* 바깥 링: 카메라는 닫힌 원형 링, 타임랩스는 흐르는 점선 호, 나머지는 열린 노을 호 */}
@@ -410,7 +431,7 @@ export const SunsetShutterGlyph: React.FC<{
           strokeDashoffset={dashOffset as unknown as number}
         />
       ) : (
-        <Path d="M 3.7 50 A 37 37 0 1 1 74.3 50" fill="none" stroke={ringColor} strokeWidth={RING.stroke} strokeLinecap="round" />
+        <Path d="M 3.7 50 A 37 37 0 1 1 74.3 50" fill="none" stroke={ringColor} strokeWidth={RING.stroke} strokeLinecap="round" strokeDasharray="0.01 4.2" />
       )}
 
       <G opacity={busy && !exiting ? pulseN : 1}>
