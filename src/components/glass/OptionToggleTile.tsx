@@ -14,7 +14,7 @@ import { radius, tint } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
-import { TileDitherFill } from './TileDitherFill';
+import { TileDitherFill, WatermarkDither } from './TileDitherFill';
 
 export interface ToneInk {
   text: string;
@@ -172,8 +172,11 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
               { opacity: markOpacity, transform: [{ translateX: markX }, { translateY: markY }, { rotate: markRot }, { scale: markScale }] },
             ]}
           >
-            {/* 도트 룩: 실선 대신 점으로 찍은 아이콘 윤곽 */}
-            <Icon size={58} color={toneInk.watermark} strokeWidth={1.5} strokeDasharray="0.01 1.75" strokeLinecap="round" />
+            {/* 도트 룩: 굵은 아이콘 위에 배경색 칸을 디더로 깔아 오른쪽 위로 지터를 내며 사라지게 함 */}
+            <View style={{ width: 58, height: 58 }}>
+              <Icon size={58} color={toneInk.watermark} strokeWidth={2.2} />
+              <WatermarkDither tone={activeTone} size={58} />
+            </View>
           </Animated.View>
 
           <Pressable

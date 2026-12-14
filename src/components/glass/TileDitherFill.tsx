@@ -54,3 +54,32 @@ export const TileDitherFill: React.FC<{
     </Svg>
   );
 };
+
+/**
+ * 워터마크 아이콘 위에 덮는 디더 구멍: 타일 배경색(tone) 칸을 아이콘 위에 Bayer 문턱으로 깔아, 아이콘이 오른쪽 위(타일 바깥쪽)로 갈수록
+ * 칸 단위로 지터를 내며 사라지는 모양으로 만듭니다. 아이콘 자체는 굵은 실선 그대로라 어떤 아이콘이든 같은 방식으로 먹힙니다.
+ */
+const WM_CELL = 3;
+const wmPathCache = new Map<number, string>();
+function watermarkHoles(size: number): string {
+  const cached = wmPathCache.get(size);
+  if (cached) return cached;
+  const n = Math.ceil(size / WM_CELL);
+  const e = WM_CELL + 0.2;
+  let d = '';
+  for (let r = 0; r < n; r++) {
+    for (let q = 0; q < n; q++) {
+      const th = (B8[r & 7][q & 7] + 0.5) / 64;
+      // 왼쪽 아래 0(온전) → 오른쪽 위 1(전부 구멍)
+      const fade = (q / n) * 0.55 + (1 - r / n) * 0.55 - 0.25;
+      if (th < fade) d += `M${q * WM_CELL} ${r * WM_CELL}h${e}v${e}h${-e}z`;
+    }
+  }
+  wmPathCache.set(size, d);
+  return d;
+}
+export const WatermarkDither: React.FC<{ tone: string; size: number }> = ({ tone, size }) => (
+  <Svg pointerEvents="none" width={size} height={size} style={StyleSheet.absoluteFill}>
+    <Path d={watermarkHoles(size)} fill={tone} />
+  </Svg>
+);
