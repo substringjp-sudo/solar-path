@@ -15,6 +15,7 @@ import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { TileDitherFill, WatermarkDither } from './TileDitherFill';
+import { PixelIcon, pixelKindFor, type PixelKind } from './pixelIcons';
 
 export interface ToneInk {
   text: string;
@@ -71,6 +72,8 @@ export interface OptionToggleTileProps {
   active: boolean;
   /** 토글 콜백 */
   onPress: () => void;
+  /** 배경 워터마크로 쓸 도트 룩 아이콘(생략하면 Icon 에 맞는 것을 자동 선택, 없으면 Icon 을 디더로 깎아 그림). */
+  pixel?: PixelKind;
   /** ON 상태 배경색 (hex). 생략 시 테마 기본 강조색(accent)을 사용합니다. */
   tone?: string;
   /** 이름 아래 보조 설명 (선택) */
@@ -88,6 +91,7 @@ export interface OptionToggleTileProps {
 export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
   label,
   Icon,
+  pixel,
   active,
   onPress,
   tone,
@@ -102,6 +106,7 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
   const styles = useStyles();
   const activeTone = tone ?? DARK.accent;
   const toneInk = toneContrast(activeTone);
+  const pixelKind = pixel ?? pixelKindFor(Icon);
 
   const sel = useRef(new Animated.Value(active ? 1 : 0)).current;
   const pop = useRef(new Animated.Value(active ? 1 : 0)).current;
@@ -172,11 +177,15 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
               { opacity: markOpacity, transform: [{ translateX: markX }, { translateY: markY }, { rotate: markRot }, { scale: markScale }] },
             ]}
           >
-            {/* 도트 룩: 굵은 아이콘 위에 배경색 칸을 디더로 깔아 오른쪽 위로 지터를 내며 사라지게 함 */}
-            <View style={{ width: 58, height: 58 }}>
-              <Icon size={58} color={toneInk.watermark} strokeWidth={2.2} />
-              <WatermarkDither tone={activeTone} size={58} />
-            </View>
+            {/* 도트 룩: 항목의 뜻을 16×16 칸으로 새로 그린 아이콘(없는 아이콘은 굵은 선 아이콘을 디더로 깎아 대체) */}
+            {pixelKind ? (
+              <PixelIcon kind={pixelKind} size={58} color={toneInk.watermark} />
+            ) : (
+              <View style={{ width: 58, height: 58 }}>
+                <Icon size={58} color={toneInk.watermark} strokeWidth={2.2} />
+                <WatermarkDither tone={activeTone} size={58} />
+              </View>
+            )}
           </Animated.View>
 
           <Pressable

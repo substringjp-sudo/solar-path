@@ -92,6 +92,7 @@ export const SpaceLayersPanel: React.FC<{ language: Lang }> = ({ language }) => 
                   label={label}
                   subtitle={subtitle}
                   Icon={r.Icon}
+                  pixel={r.key === 'aurora' ? 'aurora' : undefined}
                   tone={r.tone}
                   fullWidth={r.fullWidth}
                   active={on}
