@@ -172,7 +172,8 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
               { opacity: markOpacity, transform: [{ translateX: markX }, { translateY: markY }, { rotate: markRot }, { scale: markScale }] },
             ]}
           >
-            <Icon size={58} color={toneInk.watermark} strokeWidth={1.6} />
+            {/* 도트 룩: 실선 대신 점으로 찍은 아이콘 윤곽 */}
+            <Icon size={58} color={toneInk.watermark} strokeWidth={1.5} strokeDasharray="0.01 1.75" strokeLinecap="round" />
           </Animated.View>
 
           <Pressable

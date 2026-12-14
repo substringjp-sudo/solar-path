@@ -1,7 +1,7 @@
 /**
  * TileDitherFill.tsx — 온오프 타일(OptionToggleTile)의 도트 룩 배경.
  *
- *  - OFF(꺼짐): 바탕 위에 아주 옅은 도트가 성기게 깔린 '대기' 질감.
+ *  - OFF(꺼짐): 바탕 위에 아주 옅은 규칙 도트 격자(3칸마다 1개)의 '대기' 질감.
  *  - 전환 중: 강조색이 Bayer 8×8 디더로 왼쪽(아이콘 워터마크 쪽)에서 오른쪽으로 칸 단위로 번지며 켜지고, 끌 땐 그 역순으로 꺼짐.
  *  - ON(켜짐 완료): 단색 면(렌더 비용 0).
  * 칸 크기 4px 고정, 같은 색 칸은 Path 하나로 묶어 그립니다.
@@ -15,7 +15,6 @@ const B8 = [
   [0, 32, 8, 40, 2, 34, 10, 42], [48, 16, 56, 24, 50, 18, 58, 26], [12, 44, 4, 36, 14, 46, 6, 38], [60, 28, 52, 20, 62, 30, 54, 22],
   [3, 35, 11, 43, 1, 33, 9, 41], [51, 19, 59, 27, 49, 17, 57, 25], [15, 47, 7, 39, 13, 45, 5, 37], [63, 31, 55, 23, 61, 29, 53, 21],
 ];
-const IDLE_DENSITY = 0.07;
 
 export const TileDitherFill: React.FC<{
   sel: Animated.Value;
@@ -45,12 +44,12 @@ export const TileDitherFill: React.FC<{
       const order = th * 0.6 + (q / cols) * 0.4;
       const cell = `M${q * C} ${r * C}h${e}v${e}h${-e}z`;
       if (order < n) on += cell;
-      else if (th < IDLE_DENSITY) dots += cell;
+      else if (q % 3 === 1 && r % 3 === 1) dots += cell;
     }
   }
   return (
     <Svg pointerEvents="none" width={w} height={h} style={StyleSheet.absoluteFill}>
-      {dots ? <Path d={dots} fill={idle} fillOpacity={0.2} /> : null}
+      {dots ? <Path d={dots} fill={idle} fillOpacity={0.16} /> : null}
       {on ? <Path d={on} fill={tone} /> : null}
     </Svg>
   );
