@@ -150,24 +150,23 @@ export function glStage0(k: GK0) {
     //     구조적으로 사라지고 드로우 콜이 하나 줄고, 실루엣 정확도는 동률
     //     입니다(절대중앙 0.0872). verify-unified-field.js 참고.
     const terrainField = createTerrainField({
+      observerElevM: simRef.current?.terrain?.observerElevation ?? 0,
       eyeHeightM: 1.6,
       farM: FAR_FIELD_FAR_M,
       rings: FIELD_RINGS + FAR_FIELD_RINGS,
     });
     terrainField.mesh.renderOrder = -0.48;
-    // DEM 이 오기 전엔 발밑 고도를 모르니 uObsElevM 대비책(0m)으로
-    // 평평하게 그립니다 — 그 근사가 화면에 잠깐이라도 비치지 않도록,
-    // 패치가 실제로 들어올 때까지는 아예 숨겨 둡니다(아래 DEM 요청
-    // 이펙트가 켭니다). 그동안은 원반이 그 자리를 이어받습니다.
-    terrainField.mesh.visible = false;
+    // DEM 도착 전에도 55km 평면 대비책(uDemValid=0, uObsElevM)으로 표시해 볼륨 하늘·건물 깊이·연무와 어우러지게 합니다.
+    // (숨기고 옛 480m 원반으로 물러나면 고도 300m 에서 −32° 원형 절단·저해상도 물띠·3D 건물 덮어쓰기가 발생합니다.)
+    terrainField.mesh.visible = true;
     scene.add(terrainField.mesh);
     assignLayer(terrainField.mesh, LAYER_MID);
     // §117 — 지형 거리 판의 쌍둥이(합성기가 구름 해상도로 따로 그림). 보임은 격자를 따라갑니다.
-    terrainField.distMesh.visible = false;
+    terrainField.distMesh.visible = true;
     scene.add(terrainField.distMesh);
     assignLayer(terrainField.distMesh, LAYER_TERRAIN_DIST);
     // §129 — 지형 빛 판의 쌍둥이(볼륨 하늘일 때만 합성기가 그림).
-    terrainField.litMesh.visible = false;
+    terrainField.litMesh.visible = true;
     scene.add(terrainField.litMesh);
     assignLayer(terrainField.litMesh, LAYER_TERRAIN_LIT);
     // 2026-11-18 가로등 빛 웅덩이(더하기) — 지형·건물 깊이 뒤에.

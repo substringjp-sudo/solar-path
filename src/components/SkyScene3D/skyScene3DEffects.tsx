@@ -114,6 +114,8 @@ export function useSky3D4(c: C4) {
     // 단, 저화질에서 고화질로 전환해 60km 물 마스크(demMaskPatchRef)가 비어 있다면 마스크만 추가로 받습니다.
     const cur = demPatchRef.current;
     if (cur && blockCovers(cur, lat, lng, denseRadiusM(cur), 0) && (!wantMask || demMaskPatchRef.current)) {
+      if (terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
+      if (seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       demLoadedKeyRef.current = key;
       demLoadingKeyRef.current = null;
       applyEye();
@@ -130,29 +132,37 @@ export function useSky3D4(c: C4) {
         loadTexture: (url: string) => loadTextureAsync({ asset: url }),
       });
       const tNear = perfStart('Location', 'demNear');
-      const patch = (needUpgradeMask && cur) ? cur : await load(FIELD_FAR_M);
-      perfEnd(tNear);
-      // 물 마스크는 고화질 모드에서만 따로 받습니다(60km 광역 3×3 타일).
-      // 저화질 도트 모드에서는 생략해 네트워크·텍스처 연산을 아끼고, 고화질로 전환할 때 추가로 받습니다.
+      const nearPromise = (needUpgradeMask && cur) ? Promise.resolve(cur) : load(FIELD_FAR_M);
+      // 물 마스크(60km 광역 3×3 타일)는 근거리 DEM과 병렬로 요청해 대기 시간을 절반으로 줄이고,
+      // 근거리 DEM이 먼저 도착하면 즉시 지형을 표시한 뒤 광역 패치를 이어 붙입니다.
       const tMask = wantMask ? perfStart('Location', 'demSeaMask60km') : null;
-      const maskPatch = wantMask ? await load(SEA_MASK_RADIUS_M).catch(() => null) : demMaskPatchRef.current;
+      const maskPromise = wantMask
+        ? load(SEA_MASK_RADIUS_M).catch(() => null)
+        : Promise.resolve(demMaskPatchRef.current);
+
+      const patch = await nearPromise;
+      perfEnd(tNear);
+      if (demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
+      if (!patch) throw new Error('DEM 타일을 한 장도 못 받았습니다');
+
+      // 근거리 DEM이 도착하는 즉시 지형·건물·해수면에 먼저 반영합니다(광역 60km/평탄화 대기 중 공백 방지).
+      demPatchRef.current = patch;
+      const prevMask = demMaskPatchRef.current;
+      terrainFieldRef.current?.setPatch(patch, patch, prevMask);
+      buildingFieldRef.current?.setPatch(patch, patch, prevMask);
+      seaPlaneRef.current?.setPatch(patch, prevMask);
+      if (terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
+      if (seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
+      demSerialRef.current += 1;
+      volSettleRef.current = Math.max(volSettleRef.current, 18);
+      applyEye();
+      sceneDirtyRef.current = true;
+      requestRender(8);
+
+      const maskPatch = await maskPromise;
       if (tMask) perfEnd(tMask);
       perfEnd(tDemTotal);
-      // ⚠ 직접 dispose 하지 않습니다. `loadDemPatch` 는 모듈 안에 블록
-      // 하나짜리 캐시를 두고, 자리를 옮겨 새로 받을 때 **이전 패치를
-      // 스스로 정리**합니다(demTiles.ts 참고). 같은 블록 안이면 오히려
-      // *같은 객체*를 돌려주므로, 여기서 "이전" 패치를 지운다며
-      // `demPatchRef.current`를 dispose 하면 방금 받은 새 패치를
-      // 지우는 꼴이 됩니다. 컴포넌트가 통째로 내려갈 때만
-      // `clearDemCache()` 로 정리합니다 (아래 정리 이펙트).
-      // 받는 사이에 GL 컨텍스트가 바뀌었으면 이 패치는 옛 컨텍스트의 것입니다 — 버립니다.
-      // (onContextCreate 가 다시 요청합니다.)
-      // 같은 좌표로 이펙트만 다시 돈 것(취소)이면 이 결과를 그대로 씁니다 — 버리면 다시 요청할 실행이 없습니다.
       if (demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
-      // 아홉 장이 **전부** 실패했을 때만 null 입니다 — 한 장이라도 오면
-      // 구멍이 있는 채로 패치를 돌려줍니다.
-      if (!patch) throw new Error('DEM 타일을 한 장도 못 받았습니다');
-      demPatchRef.current = patch;
       demMaskPatchRef.current = maskPatch;
       if (
         bldCoverRef.current &&
@@ -172,12 +182,11 @@ export function useSky3D4(c: C4) {
       demSerialRef.current += 1;
       volSettleRef.current = Math.max(volSettleRef.current, 18);
       if (nearBuildingDataRef.current) prefetchTallLandmarks(bldCenterRef.current.lat, bldCenterRef.current.lng);
-      // 이제 진짜 자료가 있으니 켭니다 (마운트 직후의 발밑고도-0m
-      // 근사가 화면에 비칠 일이 없습니다 — 위 mesh.visible = false 참고).
       if (patch && terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
       if (patch && seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       demLoadedKeyRef.current = key;
       applyEye();   // 받는 사이 눈이 더 갔을 수 있어, 새 블록에서 눈의 현재 자리로 맞춥니다
+      sceneDirtyRef.current = true;
       requestRender(10);
       demRetryCountRef.current = 0;
     } catch (e) {

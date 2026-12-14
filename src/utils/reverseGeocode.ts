@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { readJsonDiskCache, writeJsonDiskCache } from './cache/jsonDiskCache';
-import { useCelestialStore } from '../store/useCelestialStore';
 
 const cache = new Map<string, string>();
 const REVGEO_TTL_MS = 30 * 86400_000;
@@ -60,11 +59,12 @@ function formatAddress(addr: Location.LocationGeocodedAddress): string {
 /**
  * 좌표(위도, 경도)를 친숙한 행정구역 이름으로 역지오코딩
  */
-export async function getAdministrativeAreaName(lat: number, lon: number): Promise<string | null> {
+/** `language` 는 웹 캐시 분리용(utils 는 store 를 읽지 않으므로 호출하는 쪽이 넘김). */
+export async function getAdministrativeAreaName(lat: number, lon: number, language?: string): Promise<string | null> {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
 
   // 약 1km 격자 키 (웹에서는 앱 언어별로 분리 캐시)
-  const webLang = Platform.OS === 'web' ? (useCelestialStore.getState().language || 'en') : '';
+  const webLang = Platform.OS === 'web' ? (language || 'en') : '';
   const cacheKey = webLang ? `${lat.toFixed(2)}_${lon.toFixed(2)}_${webLang}` : `${lat.toFixed(2)}_${lon.toFixed(2)}`;
   if (cache.has(cacheKey)) {
     return cache.get(cacheKey) || null;
@@ -110,7 +110,7 @@ export async function getAdministrativeAreaName(lat: number, lon: number): Promi
 /**
  * 행정구역 이름 실시간 연동 React Hook
  */
-export function useAdministrativeArea(lat?: number, lon?: number): string | null {
+export function useAdministrativeArea(lat?: number, lon?: number, language?: string): string | null {
   const [areaName, setAreaName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -119,13 +119,13 @@ export function useAdministrativeArea(lat?: number, lon?: number): string | null
       return;
     }
     let cancelled = false;
-    getAdministrativeAreaName(lat, lon).then((name) => {
+    getAdministrativeAreaName(lat, lon, language).then((name) => {
       if (!cancelled && name) setAreaName(name);
     });
     return () => {
       cancelled = true;
     };
-  }, [lat, lon]);
+  }, [lat, lon, language]);
 
   return areaName;
 }

@@ -234,6 +234,7 @@ export function syncDemAndSeaUniformsImpl(
     if (tu.uCityPatchScale) tu.uCityPatchScale.value = cityPatchScale;
     if (tu.uCityTimeScale) tu.uCityTimeScale.value = cityTimeScale;
     if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
+    if (tu.uObsElevM) tu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
   }
 
   if (buildingFieldRef.current) {

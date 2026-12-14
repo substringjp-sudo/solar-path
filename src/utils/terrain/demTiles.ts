@@ -48,7 +48,7 @@
  * 디코더를 붙이는 문제가 통째로 사라지고, 65,536점이 JS 를 거치지 않습니다.
  */
 import * as THREE from 'three';
-import { getDemTileUri, demTileUrl } from './demTileCache';
+import { getDemTileUri, demTileUrl, invalidateDemTileCache } from './demTileCache';
 export { demTileUrl };
 
 // 경위도 ↔ 타일 좌표와 타일의 지상 거리는 순수 기하라 `demGeometry.ts` 에 있습니다(Node 판정이 불러올 수 있게). 여기서는 같은 이름으로 다시 내보냅니다.
@@ -540,7 +540,18 @@ export async function loadDemPatch(
           : deps.tileUri
           ? await deps.tileUri(zoom, tx, ty)
           : await getDemTileUri(zoom, tx, ty);
-        const tex = await deps.loadTexture(url);
+        let tex: THREE.Texture;
+        try {
+          tex = await deps.loadTexture(url);
+        } catch (err) {
+          if (!deps.tileUrl && !deps.tileUri && url.startsWith('file://')) {
+            await invalidateDemTileCache(zoom, tx, ty);
+            const retryUrl = await getDemTileUri(zoom, tx, ty);
+            tex = await deps.loadTexture(retryUrl);
+          } else {
+            throw err;
+          }
+        }
         // ⚠ 고도 자료입니다 — 색이 아닙니다. 감마를 걸면 안 됩니다.
         tex.colorSpace = THREE.NoColorSpace;
         tex.minFilter = THREE.NearestFilter;

@@ -73,7 +73,7 @@ export const MapPicker = ({
     const v = parseFloat(lonInput);
     return Number.isFinite(v) ? v : undefined;
   }, [lonInput]);
-  const pickedAdminName = useAdministrativeArea(parsedLat, parsedLon);
+  const pickedAdminName = useAdministrativeArea(parsedLat, parsedLon, language);
 
   const modalBaseHeight = Math.min(Math.round(windowHeight * 0.88), 760);
   // 헤더(~74px) + 하단 저장/선택 도크(~132px)를 제외한 스크롤뷰 초기 가시 높이에서

@@ -155,7 +155,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const skyHeaderActions = useCelestialStore(s => s.skyHeaderActions);
   const learnHeaderActions = useCelestialStore(s => s.learnHeaderActions);
   const cameraHud = useCelestialStore(s => s.cameraHud);
-  const adminName = useAdministrativeArea(location?.coords?.latitude, location?.coords?.longitude);
+  const adminName = useAdministrativeArea(location?.coords?.latitude, location?.coords?.longitude, language);
   const place = useMemo(
     () => placeLabel(location?.coords?.latitude, location?.coords?.longitude, savedLocations, adminName),
     [location?.coords?.latitude, location?.coords?.longitude, savedLocations, adminName],
