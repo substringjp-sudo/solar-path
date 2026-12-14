@@ -130,12 +130,37 @@ export function planFarTiles(
   return { tiles: kept.map(c => c.t), considered, hidden };
 }
 
-/** 한 건물 후보 — 타일에서 읽은 바깥 링의 위경도와 높이. */
+/** 부피 기준 선별에서 제외할 단순 대형 창고·공장·부속시설 분류 */
+export const FAR_LOW_VOLUME_EXCLUDED_CLASSES = new Set([
+  'warehouse', 'industrial', 'factory', 'shed', 'greenhouse', 'hangar', 'barn', 'farm_auxiliary', 'garages', 'garage',
+]);
+/** 부피(높이 × 면적) 기준 랜드마크 선별을 적용할 최소 높이(m) */
+export const FAR_MIN_VOLUME_HEIGHT_M = 11;
+/** 부피(바닥 면적 × 높이) 기준 대형 저층 랜드마크 임계치(m³) — 예: 10,000m² × 12m, 4,000m² × 30m */
+export const FAR_LANDMARK_VOLUME_M3 = 120_000;
+
+/** 한 건물 후보 — 타일에서 읽은 바깥 링의 위경도와 높이·면적·형상 복잡도. */
 export interface FarCandidate {
   lat: number;
   lon: number;
   heightM: number;
   ring: Array<{ lat: number; lon: number }>;
+  /** 바닥 면적(m²) */
+  areaM2?: number;
+  /** 발자국 장축 반경(m) */
+  majorHalfM?: number;
+  /** OSM 건물 분류 */
+  bClass?: string;
+  /** 멀티파트(`hide_3d` 내부 / `min_height > 0`) · 특수 지붕 · 고복잡도 폴리곤 여부 */
+  isComplexShape?: boolean;
+}
+
+/** 저층이라도 면적×높이 부피가 큰 비산업 대형 랜드마크(오페라하우스·경기장·궁궐·의사당 등)인지 판정합니다. */
+export function isVolumeLandmark(c: Pick<FarCandidate, 'heightM' | 'areaM2' | 'bClass'>): boolean {
+  if (c.heightM < FAR_MIN_VOLUME_HEIGHT_M || !c.areaM2 || c.areaM2 <= 0) return false;
+  const cls = (c.bClass ?? '').trim().toLowerCase();
+  if (cls && FAR_LOW_VOLUME_EXCLUDED_CLASSES.has(cls)) return false;
+  return c.areaM2 * c.heightM >= FAR_LANDMARK_VOLUME_M3;
 }
 
 export interface FarPick<T extends FarCandidate> {
@@ -146,7 +171,10 @@ export interface FarPick<T extends FarCandidate> {
 }
 
 /**
- * 후보 중 보이는 각높이가 `minVisibleDeg` 이상인 것을 큰 것부터 `maxBuildings` 개. 거리 범위 밖은 뺍니다.
+ * 후보 중 지평선 위로 보이는 건물을 선별합니다.
+ * - 기본: 보이는 각높이(`visibleDeg`) >= `minVisibleDeg`
+ * - 복잡한 형태(`isComplexShape`): 지평선에 가리지 않으면 높이·부피 기준을 대폭 완화해 우선 통과
+ * - 대형 저층 부피 랜드마크: 높이가 낮아도 화면 점유 각면적(`각높이 × 각너비`) 또는 부피(`areaM2 × heightM`)가 충분하면 통과
  */
 export function selectVisibleFar<T extends FarCandidate>(
   profile: HorizonProfile,
@@ -160,7 +188,7 @@ export function selectVisibleFar<T extends FarCandidate>(
   const outerM = opts.outerM ?? FAR_OUTER_M;
   const minVis = opts.minVisibleDeg ?? FAR_MIN_VISIBLE_DEG;
   const cap = opts.maxBuildings ?? FAR_MAX_BUILDINGS;
-  const out: FarPick<T>[] = [];
+  const out: Array<FarPick<T> & { score: number }> = [];
   for (const it of items) {
     const [e, s] = lonLatToEastSouth(lat0, lon0, it.lat, it.lon);
     const d = Math.hypot(e, s);
@@ -169,15 +197,46 @@ export function selectVisibleFar<T extends FarCandidate>(
     if (g == null) continue;
     const az = azOf(e, s);
     const v = visibleAngleDeg(profile, az, d, g, it.heightM);
-    if (v >= minVis) out.push({ item: it, distM: d, azDeg: az, visibleDeg: v });
+    let pass = v >= minVis;
+    let score = v;
+
+    if (minVis > 0 && v > 0) {
+      if (it.isComplexShape) {
+        if (!pass && v >= Math.min(minVis, 0.03)) pass = true;
+        score += 0.16;
+      }
+      if (it.areaM2 && it.areaM2 > 0 && it.heightM >= FAR_MIN_VOLUME_HEIGHT_M) {
+        const cls = (it.bClass ?? '').trim().toLowerCase();
+        if (!cls || !FAR_LOW_VOLUME_EXCLUDED_CLASSES.has(cls)) {
+          const halfSpanM = it.majorHalfM ?? Math.sqrt(it.areaM2) * 0.56;
+          const widthDeg = ((2 * halfSpanM) / Math.max(d, 1)) / RAD;
+          const appAreaDeg2 = v * widthDeg;
+          const volM3 = it.areaM2 * it.heightM;
+          if (
+            !pass &&
+            ((appAreaDeg2 >= minVis * minVis * 2.5 && v >= minVis * 0.35) ||
+              (volM3 >= FAR_LANDMARK_VOLUME_M3 && v >= minVis * 0.30))
+          ) {
+            pass = true;
+          }
+          if (pass) score += Math.min(0.25, Math.sqrt(Math.max(0, appAreaDeg2)) * 0.35);
+        }
+      }
+    }
+
+    if (pass) out.push({ item: it, distM: d, azDeg: az, visibleDeg: v, score });
   }
   if (opts.fairCap && Number.isFinite(cap) && out.length > cap) {
     // 불빛용: 보이는 각 순으로 자르면 높은 건물만 남아 덩어리지고 듬성듬성해집니다 — 균등하게 건너뛰며 남깁니다.
     const step = out.length / cap;
     const kept: FarPick<T>[] = [];
-    for (let i = 0; i < cap; i++) kept.push(out[Math.floor(i * step)]);
+    for (let i = 0; i < cap; i++) {
+      const p = out[Math.floor(i * step)];
+      kept.push({ item: p.item, distM: p.distM, azDeg: p.azDeg, visibleDeg: p.visibleDeg });
+    }
     return kept;
   }
-  out.sort((a, b) => b.visibleDeg - a.visibleDeg);
-  return Number.isFinite(cap) && out.length > cap ? out.slice(0, cap) : out;
+  out.sort((a, b) => b.score - a.score);
+  const sliced = Number.isFinite(cap) && out.length > cap ? out.slice(0, cap) : out;
+  return sliced.map(({ item, distM, azDeg, visibleDeg }) => ({ item, distM, azDeg, visibleDeg }));
 }

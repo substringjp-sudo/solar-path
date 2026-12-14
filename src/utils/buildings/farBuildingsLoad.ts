@@ -34,6 +34,7 @@ import {
   FAR_MAX_BUILDINGS,
   FAR_MAX_TILES,
   FAR_OUTER_M,
+  isVolumeLandmark,
   lonLatToEastSouth,
   planFarTiles,
   selectVisibleFar,
@@ -75,7 +76,12 @@ export interface FarBuildingCandidate extends FarCandidate {
 const tileKey = (t: TileCoord) => `${t.z}/${t.x}/${t.y}`;
 
 /** 타일의 building 레이어 → 후보(바깥 링 하나가 건물 하나). 가까운 건물 읽기와 같은 높이 규칙·중복 규칙을 씁니다. */
-export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = false): FarBuildingCandidate[] {
+export function candidatesFromLayer(
+  tc: TileCoord,
+  layer: MvtLayer,
+  noRing = false,
+  keepPromotedRings = false,
+): FarBuildingCandidate[] {
   const out: FarBuildingCandidate[] = [];
   const ext = layer.extent;
   const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
@@ -84,6 +90,25 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = fal
   const mPerUnitX = (Math.abs(se.lon - nw.lon) * 111320 * Math.cos(midLatRad)) / ext;
   const mPerUnitY = (Math.abs(nw.lat - se.lat) * 110574) / ext;
   const areaScale = mPerUnitX * mPerUnitY;
+
+  // 1차 패스: hide_3d 기반 발자국(오페라하우스·대성당·의사당 등 다중 building:part 랜드마크)의 경계 상자를 수집합니다.
+  const hide3dBoxes: Array<[number, number, number, number]> = [];
+  for (const f of layer.features) {
+    if (f.type !== 3) continue;
+    if (!(f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true')) continue;
+    for (const ring of extractOuterRings(f.rings)) {
+      if (ring.length < 3) continue;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of ring) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      if (maxX > minX && maxY > minY) hide3dBoxes.push([minX - 2, maxX + 2, minY - 2, maxY + 2]);
+    }
+  }
+
   for (const f of layer.features) {
     if (f.type !== 3) continue;
     if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
@@ -94,6 +119,8 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = fal
     const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
     const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape'] : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
     const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height']) : typeof f.props['roof:height'] === 'string' ? f.props['roof:height'] : typeof f.props.roof_height === 'number' ? String(f.props.roof_height) : undefined;
+    const rShapeNorm = (rShape ?? '').toLowerCase().trim();
+    const hasSpecialRoof = rShapeNorm.length > 0 && rShapeNorm !== 'flat';
     for (const ring of extractOuterRings(f.rings)) {
       const rArea = Math.abs(ringSignedArea(ring));
       if (ring.length < 3 || rArea < 1) continue;
@@ -124,11 +151,22 @@ export function candidatesFromLayer(tc: TileCoord, layer: MvtLayer, noRing = fal
       const halfWidthM = Math.max(4.5, Math.min(60.0, Math.sqrt(areaM2) * 0.52));
       const c = tilePointToLonLat(tc.x, tc.y, tc.z, cx, cy, ext);
       const h = needsInfer ? inferLowRiseHeightM({ areaM2, neighborDensity: 0.45, bClass, seed: ((cx * 0.013 + cy * 0.037) % 1 + 1) % 1 }) : baseH;
+      let inHide3d = false;
+      for (let bi = 0; bi < hide3dBoxes.length; bi++) {
+        const box = hide3dBoxes[bi];
+        if (cx >= box[0] && cx <= box[1] && cy >= box[2] && cy <= box[3]) {
+          inHide3d = true;
+          break;
+        }
+      }
+      const isComplexShape = inHide3d || minH > 0.2 || hasSpecialRoof || (ring.length >= 16 && areaM2 >= 600);
+      const keepRing = !noRing || (keepPromotedRings && (isComplexShape || isVolumeLandmark({ heightM: h, areaM2, bClass })));
       out.push({
         lat: c.lat, lon: c.lon, heightM: h, minHeightM: minH,
         roofShape: rShape, roofHeight: rHeight,
         halfWidthM, majorHalfM, axisE, axisS,
-        ring: noRing ? [] : ring.map(p => tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext)),
+        areaM2, bClass, isComplexShape,
+        ring: keepRing ? ring.map(p => tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext)) : [],
       });
     }
   }
@@ -214,6 +252,8 @@ export interface FarLoadArgs {
   keepTile?: (lat: number, lon: number) => boolean;
   /** 불빛 점만 쓸 때: 건물 윤곽(고리)을 버려 메모리를 아낍니다(건물 7만 채 × 고리 수십 점). */
   dropRings?: boolean;
+  /** dropRings 모드에서도 이 거리(m) 이내의 복합 형태·대부피 랜드마크는 3D 메시 승격을 위해 윤곽 고리를 유지합니다. */
+  promoteComplex3DMaxDistM?: number;
   maxTiles?: number;
   maxBytes?: number;
   perTileCap?: number;
@@ -266,6 +306,16 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
 
   const conc = Math.max(1, Math.min(args.concurrency ?? CONCURRENCY, Math.max(1, todo.length)));
   const fetchConc = !args.loadTile ? Math.max(conc, Math.min(args.fetchConcurrency ?? 0, Math.max(1, todo.length))) : 0;
+  const promoteDistM = args.dropRings ? (args.promoteComplex3DMaxDistM ?? 0) : 0;
+  const keepPromoted = promoteDistM > 0;
+  const stripOrPromote = (picks: Array<FarPick<FarBuildingCandidate>>) => {
+    if (!args.dropRings) return picks;
+    if (!keepPromoted) return picks.map(p => ({ ...p, item: { ...p.item, ring: [] } }));
+    return picks.map(p => {
+      const keep = p.item.ring.length >= 3 && p.distM <= promoteDistM && p.visibleDeg > 0.02 && (p.item.isComplexShape || isVolumeLandmark(p.item));
+      return keep ? p : { ...p, item: { ...p.item, ring: [] } };
+    });
+  };
 
   if (fetchConc > conc) {
     // 네트워크(N병렬)와 JS protobuf 디코드(M병렬)를 분리해 다운로드 대기와 JS 점유를 겹치지 않게 합니다.
@@ -321,14 +371,14 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           const layers = decodeMvtTile(item.raw, FAR_TILE_LAYERS);
           const layer = layers.building ?? null;
           const transportLayer = layers.transportation ?? null;
-          const cands = layer ? candidatesFromLayer(item.tc, layer, !!args.dropRings) : [];
+          const cands = layer ? candidatesFromLayer(item.tc, layer, !!args.dropRings, keepPromoted) : [];
           const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
             outerM: args.outerM,
             minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
             maxBuildings: perTileCap,
             fairCap: args.dropRings,
           });
-          const kept = args.dropRings ? picks.map(p => ({ ...p, item: { ...p.item, ring: [] } })) : picks;
+          const kept = stripOrPromote(picks);
           const roadLamps = transportLayer ? roadLampsFromLayer(item.tc, transportLayer) : undefined;
           tiles.set(tileKey(item.tc), { key: tileKey(item.tc), picks: kept, roadLamps, bytes: item.raw.length });
           fetched++;
@@ -367,14 +417,14 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
             await new Promise(r => setTimeout(r, 80));
           }
           if (signal?.aborted) return;
-          const cands = layer ? candidatesFromLayer(tc, layer, !!args.dropRings) : [];
+          const cands = layer ? candidatesFromLayer(tc, layer, !!args.dropRings, keepPromoted) : [];
           const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
             outerM: args.outerM,
             minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
             maxBuildings: perTileCap,
             fairCap: args.dropRings,
           });
-          const kept = args.dropRings ? picks.map(p => ({ ...p, item: { ...p.item, ring: [] } })) : picks;
+          const kept = stripOrPromote(picks);
           const roadLamps = transportLayer ? roadLampsFromLayer(tc, transportLayer) : undefined;
           tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, roadLamps, bytes: b });
           fetched++;
@@ -396,14 +446,19 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
 /** 읽은 타일들의 보이는 건물을 큰 것부터 `cap` 채까지 건물 요소로 바꿉니다(병합 기하의 입력). */
 export function picksToElements(tiles: Iterable<FarTileData>, cap = FAR_MAX_BUILDINGS): OsmBuildingElement[] {
   const all: Array<FarPick<FarBuildingCandidate>> = [];
-  for (const t of tiles) for (const p of t.picks) all.push(p);
-  all.sort((a, b) => b.visibleDeg - a.visibleDeg);
+  for (const t of tiles) {
+    for (const p of t.picks) {
+      if (p.item.ring.length >= 3) all.push(p);
+    }
+  }
+  all.sort((a, b) => (b.visibleDeg + (b.item.isComplexShape ? 0.25 : 0)) - (a.visibleDeg + (a.item.isComplexShape ? 0.25 : 0)));
   const keep = Number.isFinite(cap) && all.length > cap ? all.slice(0, cap) : all;
   return keep.map(p => {
     const tags: Record<string, string | undefined> = { height: p.item.heightM.toFixed(2) };
     if (p.item.minHeightM > 0.2) tags.min_height = p.item.minHeightM.toFixed(2);
     if (p.item.roofShape) tags['roof:shape'] = p.item.roofShape;
     if (p.item.roofHeight) tags['roof:height'] = p.item.roofHeight;
+    if (p.item.bClass) tags.building = p.item.bClass;
     return { tags, geometry: p.item.ring };
   });
 }
@@ -541,7 +596,7 @@ export function buildFarBuildingLights(
         count++;
       }
 
-      if (count > countBefore) {
+      if (count > countBefore && b.ring.length < 3) {
         const wBase = isOuterWing ? ribBaseHalfW * 0.88 : ribBaseHalfW;
         if (isPointedRoof) {
           if (colUsableH > 18 && roofH >= 2.5 && !isOuterWing) {

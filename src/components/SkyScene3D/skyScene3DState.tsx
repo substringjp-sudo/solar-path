@@ -137,7 +137,7 @@ export function useSky3D0(c: C0) {
     }).then((res) => {
       if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
       if (res.fetched === 0) return;
-      const merged = perfSpan('랜드마크:건물 합치기', () => mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng));
+      const merged = perfSpan('랜드마크:건물 합치기', () => mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current));
       mergedBuildingRef.current = merged;
       perfSpan('랜드마크:건물 필드 반영', () => buildingFieldRef.current!.setBuildings(merged));
       void applyFarBuildingLights(lat, lng);

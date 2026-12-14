@@ -3,10 +3,12 @@ import { PixelRatio } from 'react-native';
 import * as THREE from 'three';
 import {
   computeSeasonalSnowState,
+  mergeBuildings,
   sceneHeightSampler,
   type LayerState,
   type SkySettings,
 } from '../../engine/scene/SkyScene3DHelpers';
+import type { BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { TerrainFieldHandle } from '../../engine/scene/TerrainField';
 import {
   computeNightWindowGlow,
@@ -42,6 +44,7 @@ import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { cityTimeScaleOf } from '../../engine/volumetric/volumetricScene';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 
 export interface SkySurfaceUniformsContext {
@@ -69,6 +72,12 @@ export interface SkySurfaceUniformsContext {
   farLightTilesRef: React.MutableRefObject<Map<string, FarTileData>>;
   farLightCachedDataRef: React.MutableRefObject<FarBuildingLightData | null>;
   farLightApplyAtRef: React.MutableRefObject<number>;
+  nearBuildingDataRef: React.MutableRefObject<BuildingMeshData | null>;
+  farTilesRef: React.MutableRefObject<Map<string, FarTileData>>;
+  mergedBuildingRef: React.MutableRefObject<BuildingMeshData | null>;
+  demSerialRef: React.MutableRefObject<number>;
+  volSettleRef: React.MutableRefObject<number>;
+  sceneDirtyRef: React.MutableRefObject<boolean>;
   rendererRef: React.MutableRefObject<any>;
   eyeHeightRef: React.MutableRefObject<number | undefined>;
   getCachedCityField: (lat: number, lon: number) => { field: CityLightField; dir: { x: number; z: number } } | null;
@@ -265,6 +274,28 @@ export function syncDemAndSeaUniformsImpl(
     maybeLoadFarBuildingLights(ctx, cityLightsOn);
   }
 
+  // UI 유리 재질(GlassSurface)에 현재 태양·달·도시빛·하늘 광원 상태 공급
+  const moonGainForUi = moonBeamRadiance.r + moonBeamRadiance.g + moonBeamRadiance.b;
+  updateGlassWorldLighting({
+    sunAzDeg: sunAzRef.current,
+    sunAltDeg: sunAltRef.current,
+    sunBeamRGB: beam,
+    sunTransmittance: sunT,
+    overcast: effectiveOvercast,
+    moonAzDeg: (moonAzRad * 180) / Math.PI,
+    moonAltDeg: (moonApparentAltRad * 180) / Math.PI,
+    moonGain: moonGainForUi,
+    cityLocalNorm: localNorm,
+    citySkyGlow: skyGlow,
+    cityDirX: cityDir.x,
+    cityDirZ: cityDir.z,
+    cityNightFade: nightFade,
+    cityTimeScale,
+    cityCloudBounce: cloudBounce,
+    cityLightsOn,
+    skyMeanRGB: sky,
+  });
+
   const lowWind = layerWindsNow().low;
   const lowWindSpeedMs = Math.max(0, lowWind.speedKmh / 3.6);
   const lowWindToRad = ((lowWind.bearingDeg + 180) * Math.PI) / 180;
@@ -287,6 +318,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     simRef,
     demPatchRef,
     demMaskPatchRef,
+    terrainFieldRef,
     buildingFieldRef,
     bldCenterRef,
     farLightLoadingRef,
@@ -295,6 +327,12 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     farLightTilesRef,
     farLightCachedDataRef,
     farLightApplyAtRef,
+    nearBuildingDataRef,
+    farTilesRef,
+    mergedBuildingRef,
+    demSerialRef,
+    volSettleRef,
+    sceneDirtyRef,
     rendererRef,
     eyeHeightRef,
     applyCityLights,
@@ -371,6 +409,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         minVisibleDeg: -2.0,
         pickMinVisibleDeg: -90,
         dropRings: true,
+        promoteComplex3DMaxDistM: 6000,
         keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
         concurrency: 2,
         fetchConcurrency: 4,
@@ -418,6 +457,23 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       farLightLocKeyRef.current = lightLocKey;
       const pFinal = perfBegin('원거리불빛:최종반영');
       buildingFieldRef.current!.setPatch(patch, patch, maskPatch);
+      let hasPromoted3D = false;
+      for (const t of farLightTilesRef.current.values()) {
+        for (const p of t.picks) {
+          if (p.item.ring.length >= 3) { hasPromoted3D = true; break; }
+        }
+        if (hasPromoted3D) break;
+      }
+      if (hasPromoted3D) {
+        const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, cLat, cLng, farLightTilesRef.current);
+        mergedBuildingRef.current = merged;
+        buildingFieldRef.current!.setBuildings(merged);
+        const hm = buildingFieldRef.current!.heightMap();
+        terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+        demSerialRef.current += 1;
+        volSettleRef.current = Math.max(volSettleRef.current, 18);
+        sceneDirtyRef.current = true;
+      }
       const built = await applyFarBuildingLights(cLat, cLng);
       perfEnd(pFinal);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;

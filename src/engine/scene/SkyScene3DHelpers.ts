@@ -143,9 +143,24 @@ export function sceneHeightSampler(renderer: THREE.WebGLRenderer, patch: DemPatc
   return fn;
 }
 
-export function mergeBuildings(near: BuildingMeshData | null, farTiles: Map<string, FarTileData>, lat: number, lng: number): BuildingMeshData | null {
-  if (farTiles.size === 0) return near;
-  const els = picksToElements(farTiles.values(), FAR_MAX_BUILDINGS_SHOWN);
+export function mergeBuildings(
+  near: BuildingMeshData | null,
+  farTiles: Map<string, FarTileData>,
+  lat: number,
+  lng: number,
+  extraFarLightTiles?: Map<string, FarTileData>,
+): BuildingMeshData | null {
+  const els = farTiles.size > 0 ? picksToElements(farTiles.values(), FAR_MAX_BUILDINGS_SHOWN) : [];
+  if (extraFarLightTiles && extraFarLightTiles.size > 0) {
+    const extra: FarTileData[] = [];
+    for (const [k, t] of extraFarLightTiles) {
+      if (!farTiles.has(k)) extra.push(t);
+    }
+    if (extra.length > 0) {
+      const promoted = picksToElements(extra, 900);
+      for (let i = 0; i < promoted.length; i++) els.push(promoted[i]);
+    }
+  }
   if (els.length === 0) return near;
   return concatBuildingMeshData(near, buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M));
 }

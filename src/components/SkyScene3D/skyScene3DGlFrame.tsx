@@ -11,6 +11,7 @@ import { updateTerrainFieldEye } from '../../engine/scene/TerrainField';
 import { updateBuildingFieldEye } from '../../engine/scene/BuildingField';
 import { updateSeaPlaneEye } from '../../engine/scene/SeaPlane';
 import { P_FOV_END, cameraPoseForProgress } from '../../utils/navigation/zoomContinuum';
+import { updateGlassCameraView } from '../glass/glassLightingStore';
 import type { GK1 } from './skyScene3DGlSetup';
 
 export function glStage1(k: GK1) {
@@ -175,6 +176,7 @@ export function glStage1(k: GK1) {
       if (compassGroupRef.current) compassGroupRef.current.position.set(0, cameraY, 0);
       const effectiveElev = pose.elevDeg;
       const effectiveAz = pose.azDeg;
+      updateGlassCameraView(effectiveAz, effectiveElev, pose.fovDeg);
       if (Math.abs(camera.fov - pose.fovDeg) > 0.05) {
         camera.fov = pose.fovDeg;
         camera.updateProjectionMatrix();
