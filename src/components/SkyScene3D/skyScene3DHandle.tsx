@@ -12,10 +12,10 @@ import { targetPointAt } from '../../utils/terrain/demPick';
 import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { offsetLatLon, localOffsetM } from '../../utils/terrain/geoMove';
 import { blockCovers, denseRadiusM } from '../../utils/terrain/demGeometry';
-import { VOLUMETRIC_SKY_ENABLED, REMOTE_SETTLE_FRAMES, FAR_MAX_BUILDINGS_SHOWN, sceneHeightSampler, mergeBuildings, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type VolumetricPhaseOf } from '../../engine/scene/SkyScene3DHelpers';
+import { VOLUMETRIC_SKY_ENABLED, REMOTE_SETTLE_FRAMES, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type VolumetricPhaseOf } from '../../engine/scene/SkyScene3DHelpers';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
-import { loadFarBuildings } from '../../utils/buildings/farBuildingsLoad';
+import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
 import { computeTrackedAttitudeAt } from '../../utils/photo/astroStackMath';
 import { TELE_MIN, type SkyScene3DHandle } from './SkyScene3DTypes';
 import { easeInOutCubic, P_FOV_END } from '../../utils/navigation/zoomContinuum';
@@ -23,7 +23,7 @@ import { buildStageDialActions } from './stageDialActions';
 import type { C1 } from './skyScene3DState';
 
 export function useSky3D1(c: C1) {
-  const { pickedTargetRef, pickedViewRef, groundFrame, eyeCoords, simRef, eyeHeightRef, cameraAzRef, cameraElevRef, setCameraAzimuth, setCameraElevation, noiseOriginRef, urbanCenterRef, terrainFieldRef, seaPlaneRef, buildingFieldRef, bldCenterRef, skylineCacheRef, requestRender, ref, lastSnapshotErrorRef, lastBufferMeanRef, overrideSceneTimeMsRef, remoteViewRef, fovRef, zoomProgressRef, cameraRef, setCameraFov, teleRef, cameraRollRef, viewCenterOffsetYFracRef, trackingTargetRef, onSelectTrackingTargetRef, rendererRef, demPatchRef, demMaskPatchRef, farLocKeyRef, farTilesRef, farLightTilesRef, layoutSizeRef, farAbortRef, farLightAbortRef, nearBuildingDataRef, mergedBuildingRef, applyFarBuildingLights, demSerialRef, volSettleRef, sceneDirtyRef, horizonCache, eyeRef, locationRef, eyeMovingRef, demRecenterAfterRef, buildingProgressRef, volFailedRef, volHasSceneRef, volDrewRef, volPendingRef, lastVolSceneRef, volFreshRef, isSnapshottingRef, animFrameRef, isLoopRunningRef, glRef, sceneRef, syncGlDrawingBufferSize, bufSizeRef, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, isActiveRef, remoteFramesRef, accumDirectiveRef, targetTimeMsRef, overrideStartBucketMsRef, starBoostOverrideRef, hidePathsForExposureRef, celestialPathsRef, cityExpCompRef, longExpSkipVolRef, activeBatchAccumResolveRef, layersRef, liveAccumRef, cancelSettleRef, divingAnimFrameRef, settleFrameRef, applyZoomProgressRef, onChangeTelephotoRef, satelliteBridgeRef, mapGlobeRef, mapCenterRef, viewSizeRef, homeRef } = c;
+  const { pickedTargetRef, pickedViewRef, groundFrame, eyeCoords, simRef, eyeHeightRef, cameraAzRef, cameraElevRef, setCameraAzimuth, setCameraElevation, noiseOriginRef, urbanCenterRef, terrainFieldRef, seaPlaneRef, buildingFieldRef, bldCenterRef, skylineCacheRef, requestRender, ref, lastSnapshotErrorRef, lastBufferMeanRef, overrideSceneTimeMsRef, remoteViewRef, fovRef, zoomProgressRef, cameraRef, setCameraFov, teleRef, cameraRollRef, viewCenterOffsetYFracRef, trackingTargetRef, onSelectTrackingTargetRef, rendererRef, demPatchRef, demMaskPatchRef, farLocKeyRef, farTilesRef, farLightTilesRef, farLightCachedDataRef, farLightLocKeyRef, farLightLoadingRef, farAbortRef, farLightAbortRef, tallPrefetchKeyRef, tallPrefetchAbortRef, prefetchTallLandmarks, cityLightKeyRef, applyCityLights, nearBuildingDataRef, mergedBuildingRef, buildingLoadedKeyRef, buildingRetryTimerRef, buildingRetryCountRef, demSerialRef, volSettleRef, sceneDirtyRef, horizonCache, eyeRef, locationRef, eyeMovingRef, demRecenterAfterRef, buildingProgressRef, volFailedRef, volHasSceneRef, volDrewRef, volPendingRef, lastVolSceneRef, volFreshRef, isSnapshottingRef, animFrameRef, isLoopRunningRef, glRef, sceneRef, syncGlDrawingBufferSize, bufSizeRef, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, isActiveRef, remoteFramesRef, accumDirectiveRef, targetTimeMsRef, overrideStartBucketMsRef, starBoostOverrideRef, hidePathsForExposureRef, celestialPathsRef, cityExpCompRef, longExpSkipVolRef, activeBatchAccumResolveRef, layersRef, liveAccumRef, cancelSettleRef, divingAnimFrameRef, settleFrameRef, applyZoomProgressRef, onChangeTelephotoRef, satelliteBridgeRef, mapGlobeRef, mapCenterRef, viewSizeRef, homeRef } = c;
   const reaimPickedTarget = () => {
     const pk = pickedTargetRef.current;
     if (!pk) { pickedViewRef.current = null; return; }
@@ -128,38 +128,88 @@ export function useSky3D1(c: C1) {
       requestRender(8);
     },
     loadFarBuildings: async (opts) => {
-      const renderer = rendererRef.current, patch = demPatchRef.current, field = buildingFieldRef.current;
-      const { lat, lng } = bldCenterRef.current;
-      if (!renderer || !patch || !field) return null;
-      const sample = sceneHeightSampler(renderer, patch, demMaskPatchRef.current);
-      if (!sample) return null;
-      const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
-      const eye = ground + (eyeHeightRef.current ?? 1.6);
-      const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
-      if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
-      // 보는 방향: 카메라 방위 ± (가로 화각 / 2 + 6°). 가로 화각은 세로 화각과 화면 비로 구합니다.
-      const { w, h } = layoutSizeRef.current;
-      const hfov = (2 * Math.atan(Math.tan((fovRef.current * Math.PI) / 360) * (w > 0 && h > 0 ? w / h : 1)) * 180) / Math.PI;
-      const sector = { azDeg: cameraAzRef.current, halfWidthDeg: Math.min(90, hfov / 2 + 6) };
+      const field = buildingFieldRef.current;
+      const here = eyeCoords() ?? locationRef.current?.coords;
+      const lat = here?.latitude ?? bldCenterRef.current.lat;
+      const lng = here?.longitude ?? bldCenterRef.current.lng;
+      if (!field || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
       farAbortRef.current?.abort();
+      tallPrefetchAbortRef.current?.abort();
       farLightAbortRef.current?.abort();
+      if (buildingRetryTimerRef.current) {
+        clearTimeout(buildingRetryTimerRef.current);
+        buildingRetryTimerRef.current = null;
+      }
+      buildingRetryCountRef.current = 0;
+
       const ctl = new AbortController();
       farAbortRef.current = ctl;
-      const res = await loadFarBuildings({ lat, lon: lng, eyeM: eye, sample, sector, existing: farTilesRef.current, signal: ctl.signal, onProgress: opts?.onProgress });
-      if (ctl.signal.aborted) return null;
-      const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current);
-      mergedBuildingRef.current = merged;
-      field.setBuildings(merged);
-      applyFarBuildingLights(lat, lng);
-      const hm = field.heightMap();
-      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
-      demSerialRef.current += 1;
-      volSettleRef.current = Math.max(volSettleRef.current, 18);
-      sceneDirtyRef.current = true;
-      requestRender(10);
-      let buildings = 0;
-      for (const t of farTilesRef.current.values()) buildings += t.picks.length;
-      return { planned: res.plan.tiles.length, fetched: res.fetched, failed: res.failed, bytes: res.bytes, truncated: res.truncated, tilesTotal: farTilesRef.current.size, buildings: Math.min(buildings, FAR_MAX_BUILDINGS_SHOWN) };
+      let lastDone = 0;
+      let lastTotal = 0;
+      buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
+      try {
+        const meshData = await fetchNearbyBuildings(lat, lng, {
+          radiusM: BUILDING_RADIUS_M,
+          forceRefresh: true,
+          signal: ctl.signal,
+          onProgress: (p) => {
+            if (ctl.signal.aborted) return;
+            lastDone = p.done;
+            lastTotal = p.total;
+            buildingProgressRef.current = { phase: 'loading', done: p.done, total: p.total };
+            opts?.onProgress?.({ tilesDone: p.done, tilesTotal: p.total, bytes: 0 });
+          },
+        });
+        if (ctl.signal.aborted || !buildingFieldRef.current) return null;
+        const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+        buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+        buildingLoadedKeyRef.current = key;
+        bldCenterRef.current = { lat, lng };
+        farLocKeyRef.current = key;
+        farTilesRef.current = new Map();
+        tallPrefetchKeyRef.current = '';
+        farLightTilesRef.current = new Map();
+        farLightCachedDataRef.current = null;
+        farLightLocKeyRef.current = '';
+        farLightLoadingRef.current = false;
+        cityLightKeyRef.current = '';
+        nearBuildingDataRef.current = meshData;
+        mergedBuildingRef.current = meshData;
+        if (demPatchRef.current) {
+          field.setPatch(demPatchRef.current, demPatchRef.current, demMaskPatchRef.current);
+        }
+        field.setBuildings(meshData);
+        field.setVisible(true);
+        field.setFarBuildingLights(null);
+        field.setFarLamps(null);
+        const hm = field.heightMap();
+        terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+        applyEye();
+        demSerialRef.current += 1;
+        volSettleRef.current = Math.max(volSettleRef.current, 18);
+        sceneDirtyRef.current = true;
+        requestRender(10);
+        prefetchTallLandmarks(lat, lng);
+        applyCityLights(lat, lng);
+        const bytes = meshData
+          ? meshData.positions.byteLength + meshData.normals.byteLength + meshData.groundPos.byteLength + meshData.wallCoords.byteLength
+          : 0;
+        return {
+          planned: lastTotal,
+          fetched: lastDone,
+          failed: 0,
+          bytes,
+          truncated: false,
+          tilesTotal: lastTotal,
+          buildings: meshData?.buildingCount ?? 0,
+        };
+      } catch (err) {
+        if (!ctl.signal.aborted) {
+          buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+        }
+        throw err;
+      }
     },
     getSkyline: () => horizonCache()?.fn ?? null,
     getHorizonProfile: () => horizonCache()?.prof ?? null,

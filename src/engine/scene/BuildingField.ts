@@ -19,11 +19,12 @@ import {
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
-import type { FarBuildingLightData } from '../../utils/buildings/farBuildingsLoad';
+import type { FarBuildingLightData, FarRoadMeshData } from '../../utils/buildings/farBuildingsLoad';
 import type { CityLightPointData } from '../../utils/buildings/cityLightPoints';
 import {
   BUILDING_VERT, BUILDING_FRAG,
   LAMP_VERT, LAMP_FRAG,
+  FAR_ROAD_VERT, FAR_ROAD_FRAG,
   FAR_BLD_LIGHT_VERT, FAR_BLD_LIGHT_FRAG,
   FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG,
   CITY_LIGHT_VERT, CITY_LIGHT_FRAG,
@@ -128,7 +129,10 @@ export interface BuildingFieldHandle {
   farLightPoints: THREE.Points;
   /** 원거리 건물 세로 실루엣 띠(불빛 점 사이가 투명해 보이지 않게 가림). */
   farLightSilhouettes: THREE.Mesh;
+  /** 주간 중·원거리(820 m ~ 26 km) 연속 도로 리본 메시. */
+  farRoadMesh: THREE.Mesh;
   setFarBuildingLights: (data: FarBuildingLightData | null) => void;
+  setFarRoads: (data: FarRoadMeshData | null) => void;
   /** 먼 도시(24~330 km) 불빛 점(밤 불빛 지도에서). 부르는 쪽이 씬의 LAYER_MID 에 넣습니다. */
   cityLightPoints: THREE.Points;
   setCityLights: (data: CityLightPointData | null) => void;
@@ -309,6 +313,21 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   farLightSilhouettes.frustumCulled = false;
   farLightSilhouettes.visible = false;
 
+  const farRoadMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: FAR_ROAD_VERT,
+    fragmentShader: FAR_ROAD_FRAG,
+    side: THREE.DoubleSide,
+    transparent: true,
+    blending: THREE.NormalBlending,
+    depthWrite: false,
+    depthTest: true,
+  });
+  const farRoadMesh = new THREE.Mesh(new THREE.BufferGeometry(), farRoadMaterial);
+  farRoadMesh.name = 'farRoadMesh';
+  farRoadMesh.frustumCulled = false;
+  farRoadMesh.visible = false;
+
   const cityLightMaterial = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: CITY_LIGHT_VERT,
@@ -346,6 +365,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
 
   let hasLamps = false;
   let hasFarLights = false;
+  let hasFarRoads = false;
   let hasCityLights = false;
   let nearLampCount = 0;
   let rawLampXZ: Float32Array | null = null;
@@ -462,15 +482,17 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
 
   const syncVisibility = () => {
     const eyeH = Number(uniforms.uEyeHeightM?.value ?? 1.6);
+    const sunAltDeg = Number(uniforms.uSunAltDeg?.value ?? 30);
     const show = enabled && hasData;
     mesh.visible = show;
     distMesh.visible = show;
     litMesh.visible = show;
     uniforms.uBldHeightValid.value = show && activeBldHeightTex ? 1 : 0;
     windowMesh.visible = show && eyeH <= 650 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
-    lampPoints.visible = hasLamps && eyeH <= 1800;
+    lampPoints.visible = hasLamps && eyeH <= 1800 && Number(uniforms.uLampGlow.value) > 0.005;
     farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     farLightSilhouettes.visible = hasFarLights && eyeH <= 1800;
+    farRoadMesh.visible = hasFarRoads && eyeH <= 1800 && sunAltDeg >= -5.5;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
   };
@@ -483,6 +505,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     lampPoints,
     farLightPoints,
     farLightSilhouettes,
+    farRoadMesh,
     cityLightPoints,
     setCityLights: (data) => {
       const old = cityLightPoints.geometry;
@@ -530,6 +553,21 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       oldSil.dispose();
       syncVisibility();
     },
+    setFarRoads: (data) => {
+      const oldRoad = farRoadMesh.geometry;
+      const roadGeo = new THREE.BufferGeometry();
+      if (data && data.segCount > 0) {
+        roadGeo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+        roadGeo.setAttribute('aRoadOffset', new THREE.BufferAttribute(data.offsets, 3));
+        roadGeo.setIndex(new THREE.BufferAttribute(data.indices, 1));
+        hasFarRoads = true;
+      } else {
+        hasFarRoads = false;
+      }
+      farRoadMesh.geometry = roadGeo;
+      oldRoad.dispose();
+      syncVisibility();
+    },
     setLamps: (xz, dirs) => {
       const n = xz ? Math.floor(xz.length / 2) : 0;
       rawLampXZ = n > 0 && xz ? xz : null;
@@ -548,11 +586,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     setLampGlow: (glow, pixelRatio) => {
       const g = Math.max(0, Math.min(1.5, Number.isFinite(glow) ? glow : 0));
       uniforms.uLampGlow.value = g;
-      const nextBlend = g > 0.02 ? THREE.AdditiveBlending : THREE.NormalBlending;
-      if (lampMaterial.blending !== nextBlend) {
-        lampMaterial.blending = nextBlend;
-        lampMaterial.needsUpdate = true;
-      }
       if (pixelRatio != null && Number.isFinite(pixelRatio)) uniforms.uLampPx.value = Math.max(1, pixelRatio);
       syncVisibility();
     },
@@ -644,6 +677,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       farLightMaterial.dispose();
       farLightSilhouettes.geometry.dispose();
       farSilMaterial.dispose();
+      farRoadMesh.geometry.dispose();
+      farRoadMaterial.dispose();
       cityLightPoints.geometry.dispose();
       cityLightMaterial.dispose();
       lampMesh3D.geometry.dispose();
@@ -662,6 +697,7 @@ export function updateBuildingFieldEye(handle: BuildingFieldHandle, camera: THRE
   handle.litMesh.position.copy(camera.position);
   handle.windowMesh.position.copy(camera.position);
   handle.lampPoints.position.copy(camera.position);
+  handle.farRoadMesh.position.copy(camera.position);
   handle.farLightSilhouettes.position.copy(camera.position);
   handle.farLightPoints.position.copy(camera.position);
   handle.cityLightPoints.position.copy(camera.position);

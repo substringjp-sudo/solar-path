@@ -50,12 +50,14 @@ export const FAR_PER_TILE_CAP = Number.POSITIVE_INFINITY;
 const CONCURRENCY = 4;
 const FAR_TILE_LAYERS = new Set(['building', 'transportation']);
 
-/** 한 타일을 읽은 결과 — 보이는 건물과 큰 도로(LAMP_ROAD_CLASSES) 일렬 가로등 좌표. */
+/** 한 타일을 읽은 결과 — 보이는 건물과 큰 도로(LAMP_ROAD_CLASSES) 일렬 가로등·도로 선분 좌표. */
 export interface FarTileData {
   key: string;
   picks: Array<FarPick<FarBuildingCandidate>>;
   /** 큰 도로 중심선을 따라 한 개씩 일렬로 찍은 가로등 위경도 [lat, lon, ...] 쌍 */
   roadLamps?: Float32Array;
+  /** 주간 원거리 연속 도로 띠용 선분 [lat0, lon0, lat1, lon1, halfWidthM, ...] */
+  roadSegs?: Float32Array;
   /** 받은 바이트(0 = 시험용 가짜 타일) */
   bytes: number;
 }
@@ -212,6 +214,72 @@ export function roadLampsFromLayer(tc: TileCoord, layer: MvtLayer, spacingM = LA
           if (out.length >= MAX_PER_TILE * 2) return new Float32Array(out);
         }
         carry = (carry + len) % spacingM;
+      }
+    }
+  }
+  return new Float32Array(out);
+}
+
+const FAR_ROAD_HALF_WIDTH_M: Record<string, number> = {
+  motorway: 13.0,
+  trunk: 11.0,
+  primary: 9.0,
+  secondary: 7.0,
+  tertiary: 5.5,
+};
+
+/**
+ * 타일의 transportation 레이어에서 주간 원거리 연속 도로 리본용 선분 [lat0, lon0, lat1, lon1, halfWidthM, ...] 을 추출합니다.
+ * 간선도로(motorway~secondary)를 우선 담고 여유분으로 tertiary 를 채워 도심 주요 도로망이 끊김 없이 이어지게 합니다.
+ */
+export function roadSegmentsFromLayer(tc: TileCoord, layer: MvtLayer): Float32Array {
+  const ext = layer.extent || 4096;
+  const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
+  const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
+  const midLatRad = ((nw.lat + se.lat) * 0.5 * Math.PI) / 180;
+  const mPerUnitX = (Math.abs(se.lon - nw.lon) * 111320 * Math.cos(midLatRad)) / ext;
+  const mPerUnitY = (Math.abs(nw.lat - se.lat) * 110574) / ext;
+  const out: number[] = [];
+  const MAX_SEGS_PER_TILE = 1600;
+  const MIN_SEG_M = 10.0;
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const f of layer.features) {
+      if (f.type !== 2) continue;
+      const cls = String(f.props.class ?? '').toLowerCase();
+      const halfW = FAR_ROAD_HALF_WIDTH_M[cls];
+      if (!halfW) continue;
+      const isTertiary = cls === 'tertiary';
+      if ((pass === 0 && isTertiary) || (pass === 1 && !isTertiary)) continue;
+      if (String(f.props.brunnel ?? '') === 'tunnel') continue;
+      for (const line of f.rings) {
+        if (line.length < 2) continue;
+        let ax = line[0].x;
+        let ay = line[0].y;
+        for (let i = 1; i < line.length; i++) {
+          const bx = line[i].x;
+          const by = line[i].y;
+          const dxM = (bx - ax) * mPerUnitX;
+          const dyM = (by - ay) * mPerUnitY;
+          const segLen = Math.hypot(dxM, dyM);
+          const isLast = i === line.length - 1;
+          if (segLen < MIN_SEG_M && !isLast) continue;
+          if (segLen < 4.0) {
+            ax = bx;
+            ay = by;
+            continue;
+          }
+          const mx = (ax + bx) * 0.5;
+          const my = (ay + by) * 0.5;
+          if (mx >= 0 && mx < ext && my >= 0 && my < ext) {
+            const ca = tilePointToLonLat(tc.x, tc.y, tc.z, ax, ay, ext);
+            const cb = tilePointToLonLat(tc.x, tc.y, tc.z, bx, by, ext);
+            out.push(ca.lat, ca.lon, cb.lat, cb.lon, halfW);
+            if (out.length >= MAX_SEGS_PER_TILE * 5) return new Float32Array(out);
+          }
+          ax = bx;
+          ay = by;
+        }
       }
     }
   }
@@ -380,7 +448,8 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           });
           const kept = stripOrPromote(picks);
           const roadLamps = transportLayer ? roadLampsFromLayer(item.tc, transportLayer) : undefined;
-          tiles.set(tileKey(item.tc), { key: tileKey(item.tc), picks: kept, roadLamps, bytes: item.raw.length });
+          const roadSegs = transportLayer ? roadSegmentsFromLayer(item.tc, transportLayer) : undefined;
+          tiles.set(tileKey(item.tc), { key: tileKey(item.tc), picks: kept, roadLamps, roadSegs, bytes: item.raw.length });
           fetched++;
         } catch {
           if (signal?.aborted) return;
@@ -426,7 +495,8 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           });
           const kept = stripOrPromote(picks);
           const roadLamps = transportLayer ? roadLampsFromLayer(tc, transportLayer) : undefined;
-          tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, roadLamps, bytes: b });
+          const roadSegs = transportLayer ? roadSegmentsFromLayer(tc, transportLayer) : undefined;
+          tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, roadLamps, roadSegs, bytes: b });
           fetched++;
         } catch {
           if (signal?.aborted) return;
@@ -679,23 +749,105 @@ export function buildFarRoadLamps(
 }
 
 
-const FAR_LIGHT_MAGIC = 0x314c5246; // 'FRL1'
+/** 원거리 주간 도로 리본 메시 데이터 (지면 밀착 연속 쿼드). */
+export interface FarRoadMeshData {
+  /** [eastM, 0, southM] × (segCount * 4) */
+  positions: Float32Array;
+  /** [perpE, perpS, signedHalfWidthM] × (segCount * 4) */
+  offsets: Float32Array;
+  /** 삼각형 인덱스 (Uint32Array, 선분당 6개) */
+  indices: Uint32Array;
+  segCount: number;
+}
+
+/**
+ * 읽은 원거리 타일들에서 주간 중·원거리 연속 도로 리본 메시를 만듭니다.
+ * 근거리 uPaveTex(±1.6 km)와 자연스럽게 이어지도록 800 m ~ 26 km 구간을 덮습니다.
+ */
+export function buildFarRoadMeshData(
+  tiles: Iterable<FarTileData>,
+  lat0: number,
+  lon0: number,
+  opts: { innerM?: number; outerM?: number; maxSegs?: number } = {},
+): FarRoadMeshData | null {
+  const innerM = opts.innerM ?? 800;
+  const outerM = opts.outerM ?? 26000;
+  const maxSegs = opts.maxSegs ?? 28000;
+  const posList: number[] = [];
+  const offList: number[] = [];
+  const idxList: number[] = [];
+  let segCount = 0;
+
+  for (const t of tiles) {
+    const rs = t.roadSegs;
+    if (!rs || rs.length < 5) continue;
+    for (let i = 0; i + 4 < rs.length; i += 5) {
+      const [e0, s0] = lonLatToEastSouth(lat0, lon0, rs[i], rs[i + 1]);
+      const [e1, s1] = lonLatToEastSouth(lat0, lon0, rs[i + 2], rs[i + 3]);
+      const dMid = Math.hypot((e0 + e1) * 0.5, (s0 + s1) * 0.5);
+      if (dMid < innerM || dMid > outerM) continue;
+      const dx = e1 - e0;
+      const dz = s1 - s0;
+      const len = Math.hypot(dx, dz);
+      if (len < 2.0) continue;
+      const tx = dx / len;
+      const tz = dz / len;
+      const px = -tz;
+      const pz = tx;
+      const halfW = rs[i + 4];
+      const cap = Math.min(halfW * 0.45, 6.0);
+      const ae = e0 - tx * cap;
+      const as = s0 - tz * cap;
+      const be = e1 + tx * cap;
+      const bs = s1 + tz * cap;
+      const base = segCount * 4;
+      posList.push(
+        ae, 0, as,
+        ae, 0, as,
+        be, 0, bs,
+        be, 0, bs,
+      );
+      offList.push(
+        px, pz, -halfW,
+        px, pz, halfW,
+        px, pz, halfW,
+        px, pz, -halfW,
+      );
+      idxList.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      segCount++;
+      if (segCount >= maxSegs) break;
+    }
+    if (segCount >= maxSegs) break;
+  }
+  if (segCount === 0) return null;
+  return {
+    positions: new Float32Array(posList),
+    offsets: new Float32Array(offList),
+    indices: new Uint32Array(idxList),
+    segCount,
+  };
+}
+
+const FAR_LIGHT_MAGIC = 0x324c5246; // 'FRL2'
 
 export function packFarLightBundle(
   lights: FarBuildingLightData | null,
   lamps: Float32Array | null,
+  roads: FarRoadMeshData | null = null,
 ): Uint8Array {
   const count = lights?.count ?? 0;
   const silCount = lights?.silCount ?? 0;
   const lampFloats = lamps?.length ?? 0;
-  const totalBytes = 16 + (count * 3 + count * 2 + silCount * 12 + silCount * 4 + silCount * 6 + lampFloats) * 4;
+  const roadSegs = roads?.segCount ?? 0;
+  const totalBytes = 20 + (count * 5 + silCount * 22 + lampFloats + roadSegs * 30) * 4;
   const buf = new ArrayBuffer(totalBytes);
-  const u32 = new Uint32Array(buf, 0, 4);
+  const u32 = new Uint32Array(buf, 0, 5);
   u32[0] = FAR_LIGHT_MAGIC;
   u32[1] = count;
   u32[2] = silCount;
   u32[3] = lampFloats;
-  let off = 16;
+  u32[4] = roadSegs;
+  let off = 20;
   const putF32 = (src: Float32Array | undefined, len: number) => {
     if (len > 0 && src) new Float32Array(buf, off, len).set(src.subarray(0, len));
     off += len * 4;
@@ -710,25 +862,29 @@ export function packFarLightBundle(
   putF32(lights?.silSides, silCount * 4);
   putU32(lights?.silIndices, silCount * 6);
   putF32(lamps ?? undefined, lampFloats);
+  putF32(roads?.positions, roadSegs * 12);
+  putF32(roads?.offsets, roadSegs * 12);
+  putU32(roads?.indices, roadSegs * 6);
   return new Uint8Array(buf);
 }
 
 export function unpackFarLightBundle(
   raw: Uint8Array,
-): { lights: FarBuildingLightData | null; lamps: Float32Array | null } | null {
+): { lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null } | null {
   try {
-    if (raw.byteLength < 16) return null;
+    if (raw.byteLength < 20) return null;
     const aligned = raw.byteOffset % 4 === 0
       ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
       : new Uint8Array(raw).buffer;
-    const hdr = new Uint32Array(aligned, 0, 4);
+    const hdr = new Uint32Array(aligned, 0, 5);
     if (hdr[0] !== FAR_LIGHT_MAGIC) return null;
     const count = hdr[1];
     const silCount = hdr[2];
     const lampFloats = hdr[3];
-    const expected = 16 + (count * 5 + silCount * 22 + lampFloats) * 4;
+    const roadSegs = hdr[4];
+    const expected = 20 + (count * 5 + silCount * 22 + lampFloats + roadSegs * 30) * 4;
     if (aligned.byteLength !== expected) return null;
-    let off = 16;
+    let off = 20;
     const takeF32 = (len: number) => {
       const view = new Float32Array(aligned, off, len);
       off += len * 4;
@@ -745,24 +901,30 @@ export function unpackFarLightBundle(
     const silSides = takeF32(silCount * 4);
     const silIndices = takeU32(silCount * 6);
     const lampsRaw = takeF32(lampFloats);
+    const roadPositions = takeF32(roadSegs * 12);
+    const roadOffsets = takeF32(roadSegs * 12);
+    const roadIndices = takeU32(roadSegs * 6);
     const lights: FarBuildingLightData | null = count > 0
       ? { positions, seeds, count, silPositions, silSides, silIndices, silCount }
       : null;
     const lamps: Float32Array | null = lampFloats > 0 ? lampsRaw : null;
-    return { lights, lamps };
+    const roads: FarRoadMeshData | null = roadSegs > 0
+      ? { positions: roadPositions, offsets: roadOffsets, indices: roadIndices, segCount: roadSegs }
+      : null;
+    return { lights, lamps, roads };
   } catch {
     return null;
   }
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v5_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v6_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(
   lat: number,
   lon: number,
-): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null } | null> {
+): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null } | null> {
   const compressed = await readAuxBinaryCache(farLightDiskCacheKey(lat, lon));
   if (!compressed || compressed.byteLength === 0) return null;
   try {
@@ -778,11 +940,12 @@ export async function writeFarLightDiskCache(
   lon: number,
   lights: FarBuildingLightData | null,
   lamps: Float32Array | null,
+  roads: FarRoadMeshData | null = null,
   prepackedRaw?: Uint8Array,
 ): Promise<void> {
-  if (!lights && !lamps && !prepackedRaw) return;
+  if (!lights && !lamps && !roads && !prepackedRaw) return;
   try {
-    const raw = prepackedRaw ?? packFarLightBundle(lights, lamps);
+    const raw = prepackedRaw ?? packFarLightBundle(lights, lamps, roads);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
     writeAuxBinaryCache(farLightDiskCacheKey(lat, lon), gz);
   } catch {

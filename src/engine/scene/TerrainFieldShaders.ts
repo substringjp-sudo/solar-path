@@ -729,8 +729,8 @@ void main() {
   // 3.125 m 텍셀 격자의 물결(Scalloping) 없이 대각선 도로 경계를 칼날처럼 곧은 직선으로 복원합니다.
   vec2 pvN = paveRaw(vGround);
   float paveSlopeW = (1.0 - smoothstep(2.5, 4.0, slope)) * (1.0 - ((uDemValid > 0.5 && isSeaZone) ? 1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF) : 0.0));
-  // SDF 1단위 = 2 * PAVE_SDF_HALF_PX(2.75) * 3.125m ≈ 17.19m. 화면 1.2 픽셀 폭만큼만 부드럽게 전환.
-  float pvAa = clamp(pixG * 0.075, 0.008, 0.11);
+  // SDF 1단위 = 2 * PAVE_SDF_HALF_PX(2.75) * 3.125m ≈ 17.19m. 고도 시점에서도 도로 경계가 뭉개지지 않게 AA 폭을 조임.
+  float pvAa = clamp(pixG * 0.055, 0.008, 0.075);
   float paveC = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.r) * paveSlopeW;
   float paveA = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.g) * paveSlopeW;
   float paveAny = max(paveC, paveA);
@@ -1198,8 +1198,8 @@ void main() {
   // 포장은 도시 평균 회색(urbLitAlb, 밝기 ±30% 로 묶임)을 거치지 않고 제 색을 씁니다.
   // 풀밭 0.05 안팎에 견줘 인도(시멘트)는 밝은 회백색, 차도(아스팔트)는 차가운 암회색이며 연석(curbLine)으로 경계를 또렷이 가릅니다.
   float paveGrain = 1.0 + 0.018 * mot + voxelGrain * 0.025 + (nearW > 0.001 ? (detailGrain - 0.5) * 0.02 * nearW : 0.0);
-  vec3 concreteLit = vec3(0.092, 0.091, 0.088) * paveGrain * (1.0 - 0.28 * curbLine);
-  vec3 asphaltLit = vec3(0.023, 0.025, 0.029) * paveGrain;
+  vec3 concreteLit = vec3(0.110, 0.108, 0.104) * paveGrain * (1.0 - 0.28 * curbLine);
+  vec3 asphaltLit = vec3(0.017, 0.019, 0.024) * paveGrain;
   vec3 outLitAlb = mix(natLitAlb, urbLitAlb, urbanMask);
   outLitAlb = mix(mix(outLitAlb, concreteLit, paveC), asphaltLit, paveA);
   if (snowMask > 0.001) {

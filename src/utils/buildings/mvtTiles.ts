@@ -423,14 +423,16 @@ async function fetchBinaryBytes(url: string, signal: AbortSignal): Promise<Uint8
  */
 export async function fetchMvtTileRaw(
   tile: TileCoord,
-  opts: { signal?: AbortSignal; cache?: boolean } = {},
+  opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean } = {},
 ): Promise<Uint8Array> {
   const key = `${tile.z}/${tile.x}/${tile.y}`;
-  const hit = rawTileCache.get(key);
-  if (hit) {
-    rawTileCache.delete(key);
-    rawTileCache.set(key, hit);
-    return hit;
+  if (!opts.forceRefresh) {
+    const hit = rawTileCache.get(key);
+    if (hit) {
+      rawTileCache.delete(key);
+      rawTileCache.set(key, hit);
+      return hit;
+    }
   }
 
   const maybeGunzipAsync = async (b: Uint8Array): Promise<Uint8Array> =>
@@ -439,7 +441,7 @@ export async function fetchMvtTileRaw(
       : b;
 
   const diskCache = getMvtDiskCacheAdapter();
-  if (diskCache) {
+  if (!opts.forceRefresh && diskCache) {
     try {
       const diskRaw = await diskCache.read(key);
       if (diskRaw && diskRaw.length > 0) {

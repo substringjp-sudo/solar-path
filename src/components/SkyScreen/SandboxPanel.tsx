@@ -190,21 +190,25 @@ export const SandboxPanel: React.FC<Props> = ({ language, eyeHeightM, onEyeHeigh
 
       {activeTool === 'tools' && far && (
         <View style={styles.toolCard}>
-          <Text style={styles.label}>{L3(language, '먼 건물', 'Far buildings', '遠くの建物')}</Text>
+          <Text style={styles.label}>{L3(language, '현재 위치 건물 정보', 'Current location buildings', '現在地の建物情報')}</Text>
           <View style={styles.farRow}>
             <OverlayButton
               onPress={far.status?.state === 'loading' ? undefined : far.onLoad}
-              accessibilityLabel={L3(language, '보는 방향의 먼 건물 불러오기', 'Load far buildings in view', '視線方向の遠い建物を読む')}
+              accessibilityLabel={L3(language, '현재 위치 기준 건물 정보 새로 받기', 'Reload buildings for current location', '現在地基準で建物情報を再取得')}
               style={styles.farBtn}
             >
-              <Text style={styles.farBtnText}>{far.status?.state === 'loading' ? L3(language, '받는 중…', 'Loading…', '読込中…') : L3(language, '보는 방향 불러오기', 'Load view', '視線方向を読む')}</Text>
+              <Text style={styles.farBtnText}>{far.status?.state === 'loading' ? L3(language, '새로 받는 중…', 'Reloading…', '再取得中…') : L3(language, '건물 정보 새로 받기', 'Reload buildings', '建物情報を再取得')}</Text>
             </OverlayButton>
             <Text style={styles.farStatus} numberOfLines={2}>
-              {far.status?.state === 'loading' && `${far.status.tilesDone}/${far.status.tilesTotal}${L3(language, '장', ' tiles', '枚')} · ${fmtMB(far.status.bytes)}`}
-              {far.status?.state === 'done' && `${L3(language, '건물', 'Buildings', '建物')} ${far.status.buildings ?? 0}${L3(language, '채', '', '棟')} · ${fmtMB(far.status.bytes)}${far.status.truncated ? ` · ${L3(language, '한도에서 멈춤', 'stopped at the limit', '上限で停止')}` : ''}${far.status.failed ? ` · ${L3(language, `실패 ${far.status.failed}장`, `${far.status.failed} failed`, `失敗${far.status.failed}枚`)}` : ''}`}
-              {far.status?.state === 'off' && L3(language, '지형을 아직 못 받았어요', 'Terrain is not loaded yet', '地形をまだ受信していません')}
+              {far.status?.state === 'loading' && (far.status.tilesTotal > 0
+                ? `${far.status.tilesDone}/${far.status.tilesTotal}${L3(language, '장 받는 중…', ' tiles…', '枚…')}`
+                : L3(language, '건물 정보를 새로 받는 중…', 'Reloading buildings…', '建物情報を再取得中…'))}
+              {far.status?.state === 'done' && ((far.status.buildings ?? 0) > 0
+                ? `${L3(language, '건물', 'Buildings', '建物')} ${far.status.buildings}${L3(language, '채 덮어씀', ' updated', '棟を更新')}${far.status.bytes > 0 ? ` · ${fmtMB(far.status.bytes)}` : ''}`
+                : L3(language, '주변에 등록된 건물이 없어요', 'No buildings found nearby', '周辺に登録された建物がありません'))}
+              {far.status?.state === 'off' && L3(language, '3D 장면이 아직 준비되지 않았어요', '3D scene is not ready yet', '3Dシーンの準備ができていません')}
               {far.status?.state === 'error' && L3(language, '받지 못했어요', 'Could not load', '読み込めませんでした')}
-              {!far.status && L3(language, '도심은 한 장이 약 0.4 MB 라 보는 방향만 받아요', 'Downtown tiles are ~0.4 MB each, so only the view direction is loaded', '市街地は1枚約0.4MBなので視線方向だけ読みます')}
+              {!far.status && L3(language, '현재 위치 기준으로 주변 건물 정보를 새로 받아 덮어씁니다', 'Reloads and overwrites building data for the current location', '現在地基準で周辺の建物情報を再取得して上書きします')}
             </Text>
           </View>
           <Text style={styles.hint}>{L3(language, `끝까지 밀면 ${MODE_MAX_SPEED_MPS[mode]} m/s`, `Full push = ${MODE_MAX_SPEED_MPS[mode]} m/s`, `いっぱいに倒すと ${MODE_MAX_SPEED_MPS[mode]} m/s`)}</Text>

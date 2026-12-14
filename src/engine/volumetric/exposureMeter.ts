@@ -39,11 +39,14 @@ export const METER_TAU_SEC = 0.9;
 /** HDR 물리 로그 측광 범위 (24 EV: 2^-18 ≈ 3.8e-6 ~ 2^6 = 64). */
 export const HDR_LOG2_MIN = -18;
 export const HDR_LOG2_MAX = 6;
-/** 낮 기준 ACES 입력 키값(출력 ~18% 회색) 및 인간 시각 암순응 하한·반치 휘도. */
+/** 낮 기준 ACES 입력 키값(출력 ~18% 회색) 및 인간 시각 명순응·암순응 연속 곡선 상수. */
 export const HDR_KEY_DAY = 0.24;
 export const HDR_KEY_SCOTOPIC = 0.055;
+export const HDR_KEY_DARK = 0.0012;
 export const HDR_ADAPT_LUM = 0.0012;
 export const HDR_ADAPT_GAMMA = 0.38;
+export const HDR_SCOTOPIC_LUM = 4e-5;
+export const HDR_SCOTOPIC_GAMMA = 0.48;
 
 /** 순수 함수 — 16×16 로그-HDR 8비트 코드 → 장면 기하평균 물리 휘도(L_hdr). */
 export function hdrLumOf(codes: ArrayLike<number>, stride = 4): number {
@@ -67,11 +70,14 @@ export function hdrLumOf(codes: ArrayLike<number>, stride = 4): number {
   return Math.pow(2, HDR_LOG2_MIN + norm * (HDR_LOG2_MAX - HDR_LOG2_MIN));
 }
 
-/** 순수 함수 — 물리 HDR 평균 휘도(L_hdr) → 단일 시각 순응 곡선(암순응 하한 포함) 기반 목표 노출(E). */
-export function hdrAutoExposure(hdrLum: number): number {
+/** 순수 함수 — HDR 버퍼 평균 휘도(hdrLum)와 물리 휘도 환산 배율(physScale) → 낮·박명·달밤·무월야 단일 연속 시각 순응 곡선 기반 목표 노출(E). */
+export function hdrAutoExposure(hdrLum: number, physScale = 1): number {
   const l = Math.max(1e-6, hdrLum);
-  const key = HDR_KEY_SCOTOPIC + (HDR_KEY_DAY - HDR_KEY_SCOTOPIC) * Math.pow(l / (l + HDR_ADAPT_LUM), HDR_ADAPT_GAMMA);
-  return Math.max(0.25, Math.min(3500, key / l));
+  const lPhys = Math.max(1e-12, l * Math.max(1e-10, physScale));
+  const scotopic = HDR_KEY_DARK + (HDR_KEY_SCOTOPIC - HDR_KEY_DARK) * Math.pow(lPhys / (lPhys + HDR_SCOTOPIC_LUM), HDR_SCOTOPIC_GAMMA);
+  const photopic = (HDR_KEY_DAY - HDR_KEY_SCOTOPIC) * Math.pow(lPhys / (lPhys + HDR_ADAPT_LUM), HDR_ADAPT_GAMMA);
+  const key = scotopic + photopic;
+  return Math.max(0.08, Math.min(3500, key / l));
 }
 
 
@@ -172,8 +178,11 @@ const GPU_CONSTS = [
   `const float LOG2_SPAN = ${(HDR_LOG2_MAX - HDR_LOG2_MIN)}.0;`,
   `const float KEY_DAY = ${HDR_KEY_DAY};`,
   `const float KEY_SCOTOPIC = ${HDR_KEY_SCOTOPIC};`,
+  `const float KEY_DARK = ${HDR_KEY_DARK};`,
   `const float ADAPT_LUM = ${HDR_ADAPT_LUM};`,
   `const float ADAPT_GAMMA = ${HDR_ADAPT_GAMMA};`,
+  `const float SCOTOPIC_LUM = ${HDR_SCOTOPIC_LUM};`,
+  `const float SCOTOPIC_GAMMA = ${HDR_SCOTOPIC_GAMMA};`,
   `const float N = ${METER_N}.0;`,
 ].join('\n');
 const GPU_STEP_FRAG = [
@@ -183,7 +192,8 @@ const GPU_STEP_FRAG = [
   'uniform sampler2D tPrev;    // 1×1 이전 배율(빨강) · 평균 코드(초록)',
   'uniform float uMode;        // 0 = 측광+부드럽게 · 1 = 감쇠 · 2 = 1 로 되돌림',
   'uniform float uTable;       // 표 노출(CPU)',
-  'uniform float uW;           // 해 고도 가중(0..1, CPU)',
+  'uniform float uPhysScale;   // 버퍼 휘도 → 물리 태양 단위 휘도 환산 배율(낮=1, 밤=달빛/야간 배율)',
+  'uniform float uW;           // 측광 가중(0..1, CPU)',
   'uniform float uDt;          // max(dt, 0.08) 초',
   'uniform float uTau;         // 시정수(초)',
   'uniform float uK;           // 감쇠 지수',
@@ -204,8 +214,11 @@ const GPU_STEP_FRAG = [
   '  }',
   '  float norm = acc / wSum;',
   '  float l = max(1e-6, exp2(LOG2_MIN + norm * LOG2_SPAN));',
-  '  float key = KEY_SCOTOPIC + (KEY_DAY - KEY_SCOTOPIC) * pow(l / (l + ADAPT_LUM), ADAPT_GAMMA);',
-  '  float phys = clamp(key / l, 0.25, 3500.0);',
+  '  float lPhys = max(1e-12, l * max(uPhysScale, 1e-10));',
+  '  float scotopic = KEY_DARK + (KEY_SCOTOPIC - KEY_DARK) * pow(lPhys / (lPhys + SCOTOPIC_LUM), SCOTOPIC_GAMMA);',
+  '  float photopic = (KEY_DAY - KEY_SCOTOPIC) * pow(lPhys / (lPhys + ADAPT_LUM), ADAPT_GAMMA);',
+  '  float key = scotopic + photopic;',
+  '  float phys = clamp(key / l, 0.08, 3500.0);',
   '  float ratio = clamp(phys / max(1e-4, uTable), 0.15, 2.0);',
   '  float goal = pow(ratio, uW);',
   '  float a = 1.0 - exp(-max(0.0, uDt) / max(1e-3, uTau));',
@@ -232,7 +245,7 @@ export function unpackMeterMirror(b: ArrayLike<number>): { gain: number; norm: n
   return { gain: Math.pow(2, a * 8 - 4), norm: n, hdrLum: Math.pow(2, HDR_LOG2_MIN + n * (HDR_LOG2_MAX - HDR_LOG2_MIN)) };
 }
 
-export interface GpuMeterStep { tableExp: number; w: number; dt: number; tau: number }
+export interface GpuMeterStep { tableExp: number; physScale?: number; w: number; dt: number; tau: number }
 
 export interface ExposureMeter {
   /** 지난 프레임에 그려 둔 16×16 줄이기 결과만 읽습니다(`composer.render` 앞에 호출해 현재 프레임 GPU 패스 대기를 피함). */
@@ -293,6 +306,7 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
     u.uMode.value = mode; u.tCodes.value = rt.texture; u.tPrev.value = gainRts[cur].texture;
     if (p) {
       if (p.tableExp !== undefined) u.uTable.value = p.tableExp;
+      if (p.physScale !== undefined) u.uPhysScale.value = p.physScale;
       if (p.w !== undefined) u.uW.value = p.w;
       if (p.dt !== undefined) u.uDt.value = p.dt;
       if (p.tau !== undefined) u.uTau.value = p.tau;
@@ -355,7 +369,7 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
       gainRts = [mk(), mk()];
       packRt = new WebGLRenderTarget(1, 1, { type: UnsignedByteType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, stencilBuffer: false });
       stepMat = new ShaderMaterial({ vertexShader: VERT, fragmentShader: GPU_STEP_FRAG, depthTest: false, depthWrite: false, uniforms: {
-        tCodes: { value: rt.texture }, tPrev: { value: null }, uMode: { value: 0 }, uTable: { value: 1 }, uW: { value: 0 }, uDt: { value: 0.08 }, uTau: { value: METER_TAU_SEC }, uK: { value: 1 },
+        tCodes: { value: rt.texture }, tPrev: { value: null }, uMode: { value: 0 }, uTable: { value: 1 }, uPhysScale: { value: 1 }, uW: { value: 0 }, uDt: { value: 0.08 }, uTau: { value: METER_TAU_SEC }, uK: { value: 1 },
       } });
       packMat = new ShaderMaterial({ vertexShader: VERT, fragmentShader: GPU_PACK_FRAG, depthTest: false, depthWrite: false, uniforms: { tGain: { value: null } } });
       stepQuad = new Mesh(new PlaneGeometry(2, 2), stepMat); stepQuad.frustumCulled = false; stepScene.add(stepQuad);

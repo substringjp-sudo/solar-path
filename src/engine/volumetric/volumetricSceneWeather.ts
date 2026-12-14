@@ -336,7 +336,8 @@ export function runVolStage2(c: VolC2) {
    * 같은 −3 단 판단을 실제 낮 노출 기준으로 다시 적은 것(−4.4 단)일 뿐 밤 노출 값은 같습니다.
    */
   const MOON_FULL = 2.5e-6;
-  const MOON_DIM = 0.0485;
+  const NIGHT_REF_DIM = 0.0485;
+  const MOON_DIM = 0.036;
   const ADAPT_NATURAL_CD = 0.00085; // 자연 암순응 기준 휘도(대기광+별빛) — 도심(0.009)은 불변, 농촌 암부 실루엣 확보
   const moonExposureOf = (mAlt: number, mGain: number, cityA: number) => {
     if (mGain <= 0) return 0;
@@ -344,6 +345,14 @@ export function runVolStage2(c: VolC2) {
     const moonAltT = Math.max(0, Math.min(1, (mAlt + 0.5) / 12.0));
     const moonAltDim = 0.22 + 0.78 * moonAltT * moonAltT * (3 - 2 * moonAltT);
     return autoExposure(Math.max(15, mAlt)) * MOON_DIM * moonAltDim * (mGain / MOON_FULL) * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(La, 1e-4));
+  };
+  /** 현재 HDR 버퍼 휘도 → 실제 물리(태양 단위) 휘도 환산 배율: 낮=1, 달밤=moonGain×moonBlend, 무월야=1→MOON_FULL 연속 보간. */
+  const meterPhysScaleFor = () => {
+    if (moonGain > 0) return Math.max(1e-10, moonGain * Math.max(0.02, moonBlend));
+    if (vst.lastTrueSunAlt >= -10) return 1;
+    const nbRaw = Math.max(0, Math.min(1, (-10 - vst.lastTrueSunAlt) / 7));
+    const nb = nbRaw * nbRaw * (3 - 2 * nbRaw);
+    return Math.exp(Math.log(MOON_FULL) * nb);
   };
   /** 도시 불빛(2026-11-13): SQM ≈ 14.5 + 1.08·(6.5 − 3.5c), 렌더 단위 = cd/m² × 4.3e-6 ÷ g. */
   const CD_TO_RENDER = 4.3e-6;
@@ -424,7 +433,7 @@ export function runVolStage2(c: VolC2) {
     // 자연 박명 하늘 휘도는 태양 고도에 따라 지수적으로 증가하므로(해 −6° → −2° 에서 ~100배), 일정한 도시 광공해의 상대 비중은
     // 연속 로지스틱 곡선 1 / (1 + exp((alt + 5.2) * 1.15)) 으로 자연스럽게 감쇠합니다(−10° ≈ 1.0, −5.2° = 0.5, −1.9° ≈ 0.02).
     const sunsetFade = 1 / (1 + Math.exp((vst.lastTrueSunAlt + 5.2) * 1.15));
-    const nightExpBase = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(adaptCd, ADAPT_NATURAL_CD));
+    const nightExpBase = autoExposure(45) * NIGHT_REF_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(adaptCd, ADAPT_NATURAL_CD));
     const curExpBase = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, p));
     const terrainIrrScale = ((nightExpBase / MOON_FULL) * sunsetFade) / curExpBase;
     const scaleC = CD_TO_RENDER * terrainIrrScale;
@@ -533,7 +542,7 @@ export function runVolStage2(c: VolC2) {
     // 해 -10° -> -17° 구간에서 로그 공간(EV 균등)으로 깊은 밤 노출에 부드럽게 수렴
     const nbRaw = Math.max(0, Math.min(1, (-10 - vst.lastTrueSunAlt) / 7));
     const nb = nbRaw * nbRaw * (3 - 2 * nbRaw);
-    const nightExp = autoExposure(45) * MOON_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, ADAPT_NATURAL_CD));
+    const nightExp = autoExposure(45) * NIGHT_REF_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, ADAPT_NATURAL_CD));
     return Math.exp(Math.log(Math.max(base, 1e-4)) * (1 - nb) + Math.log(Math.max(nightExp, 1e-4)) * nb);
   };
   // 노출 방식: 'metered' = 표 노출 × 화면 평균 휘도 측광 보정(시뮬레이션 기본), 'table' = 표만(옛 방식), 'manual' = 고정값(샌드박스: 사용자가 정함).
@@ -725,6 +734,6 @@ export function runVolStage2(c: VolC2) {
     syncFar2DDrift();
   };
 
-  return { MACRO_STEP_SEC, macroTexCache, MACRO_TEX_CACHE_MAX, macroRingSamplesOf, macroSigOf, hasCachedMacroTex, getOrBuildCachedMacroTex, getOrBuildCachedMacroTexAsync, macroMixAt, disposeMacro, macroBuildFields, layerU, applyCastMask, rollAxis, applyRollToUp, placeCamera, moonVec, altOf, MOON_SKY_COLOR, MOON_TERRAIN_COLOR, MOON_CLOUD_COLOR, TWILIGHT_SKY_COLOR, TWILIGHT_TERRAIN_COLOR, TWILIGHT_CLOUD_COLOR, sunAltAt, MOON_FULL, MOON_DIM, moonExposureOf, CD_TO_RENDER, MOONLIT_CLOUD_CD, CITY_COLOR, STARLIGHT_SKY_COLOR, STARLIGHT_TERRAIN_COLOR, STAR_SKY_CD, STAR_TERRAIN_CD, applyCityMap, cityTimeF, updateCity, TD_GENUS, overcastGain, baseExposureFor, exposureMeter, SPOT_MIN, sunSpotGoal, exposureFor, stepSunSpot, weatherCache, cellLanesOf, weatherPlan, GPU_WEATHER_TEX_MAX, cacheGet, cachePut, syncFar2DDrift, applyFar2DState };
+  return { MACRO_STEP_SEC, macroTexCache, MACRO_TEX_CACHE_MAX, macroRingSamplesOf, macroSigOf, hasCachedMacroTex, getOrBuildCachedMacroTex, getOrBuildCachedMacroTexAsync, macroMixAt, disposeMacro, macroBuildFields, layerU, applyCastMask, rollAxis, applyRollToUp, placeCamera, moonVec, altOf, MOON_SKY_COLOR, MOON_TERRAIN_COLOR, MOON_CLOUD_COLOR, TWILIGHT_SKY_COLOR, TWILIGHT_TERRAIN_COLOR, TWILIGHT_CLOUD_COLOR, sunAltAt, MOON_FULL, MOON_DIM, moonExposureOf, meterPhysScaleFor, CD_TO_RENDER, MOONLIT_CLOUD_CD, CITY_COLOR, STARLIGHT_SKY_COLOR, STARLIGHT_TERRAIN_COLOR, STAR_SKY_CD, STAR_TERRAIN_CD, applyCityMap, cityTimeF, updateCity, TD_GENUS, overcastGain, baseExposureFor, exposureMeter, SPOT_MIN, sunSpotGoal, exposureFor, stepSunSpot, weatherCache, cellLanesOf, weatherPlan, GPU_WEATHER_TEX_MAX, cacheGet, cachePut, syncFar2DDrift, applyFar2DState };
 }
 export type VolC3 = VolC2 & ReturnType<typeof runVolStage2>;

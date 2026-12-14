@@ -898,14 +898,15 @@ async function fetchBuildingsFromMvt(
   radiusM: number,
   signal: AbortSignal,
   onProgress?: (p: BuildingFetchProgress) => void,
-): Promise<OsmBuildingElement[]> {
+  forceRefresh = false,
+): Promise<{ elements: OsmBuildingElement[]; partial: boolean }> {
   const tiles = tileListForRadius(lat, lon, radiusM, 14);
   let done = 0;
   onProgress?.({ done, total: tiles.length });
   const results = await Promise.all(
     tiles.map(async (tc) => {
       try {
-        const raw = await fetchMvtTileRaw(tc, { signal });
+        const raw = await fetchMvtTileRaw(tc, { signal, forceRefresh });
         const layers = decodeMvtTile(raw, BUILDING_MVT_LAYERS);
         return { tc, bld: layers.building ?? null };
       } catch {
@@ -960,7 +961,7 @@ async function fetchBuildingsFromMvt(
     }
   }
   applyLowRiseHeightInference(elements, lat, lon);
-  return elements;
+  return { elements, partial: okTiles.length < tiles.length };
 }
 
 async function fetchBuildingsFromOverpass(
@@ -1092,25 +1093,28 @@ async function buildMergedBuildingGeometryNative(
 export async function fetchNearbyBuildings(
   lat: number,
   lon: number,
-  opts: { radiusM?: number; signal?: AbortSignal; onProgress?: (p: BuildingFetchProgress) => void } = {},
+  opts: { radiusM?: number; signal?: AbortSignal; forceRefresh?: boolean; onProgress?: (p: BuildingFetchProgress) => void } = {},
 ): Promise<BuildingMeshData | null> {
   const radiusM = opts.radiusM ?? BUILDING_RADIUS_M;
   const key = cacheKey(lat, lon, radiusM);
-  if (buildingCache.has(key)) {
+  const forceRefresh = Boolean(opts.forceRefresh);
+  if (!forceRefresh && buildingCache.has(key)) {
     const hit = buildingCache.get(key)!;
     buildingCache.delete(key);
     buildingCache.set(key, hit);
     return hit;
   }
 
-  const diskHit = await readBuildingMeshDiskCache(key);
-  if (diskHit) {
-    buildingCache.set(key, diskHit);
-    while (buildingCache.size > CACHE_MAX) {
-      const oldest = buildingCache.keys().next().value;
-      if (oldest !== undefined) buildingCache.delete(oldest);
+  if (!forceRefresh) {
+    const diskHit = await readBuildingMeshDiskCache(key);
+    if (diskHit) {
+      buildingCache.set(key, diskHit);
+      while (buildingCache.size > CACHE_MAX) {
+        const oldest = buildingCache.keys().next().value;
+        if (oldest !== undefined) buildingCache.delete(oldest);
+      }
+      return diskHit;
     }
-    return diskHit;
   }
 
   const ctl = new AbortController();
@@ -1120,12 +1124,15 @@ export async function fetchNearbyBuildings(
 
   try {
     let elements: OsmBuildingElement[];
+    let partialMvt = false;
     const mvtCtl = new AbortController();
     const mvtTimer = setTimeout(() => mvtCtl.abort(), 12_000);
     const onOuterAbort = () => mvtCtl.abort();
     ctl.signal.addEventListener('abort', onOuterAbort, { once: true });
     try {
-      elements = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress);
+      const mvtRes = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress, forceRefresh);
+      elements = mvtRes.elements;
+      partialMvt = mvtRes.partial;
     } catch (mvtErr) {
       if (ctl.signal.aborted) throw mvtErr;
       opts.onProgress?.({ done: 0, total: 0 });   // 예비 경로는 한 번에 받으므로 전체를 모릅니다
@@ -1135,8 +1142,14 @@ export async function fetchNearbyBuildings(
       ctl.signal.removeEventListener('abort', onOuterAbort);
     }
     const data = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);
-    buildingCache.set(key, data);
-    if (data && data.vertexCount > 0) void writeBuildingMeshDiskCache(key, data);
+    if (!partialMvt) {
+      buildingCache.set(key, data);
+      if (data && data.vertexCount > 0) void writeBuildingMeshDiskCache(key, data);
+    } else if (data && data.vertexCount > 0) {
+      buildingCache.set(key, data);
+    } else {
+      buildingCache.delete(key);
+    }
     while (buildingCache.size > CACHE_MAX) {
       const oldest = buildingCache.keys().next().value;
       if (oldest !== undefined) buildingCache.delete(oldest);

@@ -54,7 +54,6 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
   const DARK = useThemeColors();
   const styles = useStyles();
   const language = useCelestialStore((st) => st.language);
-  const expertMode = useCelestialStore((st) => st.expertMode);
 
   const groups: { id: string; title: string; items: LayerTileDef[] }[] = [
     {
@@ -135,13 +134,13 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
         </View>
       );
     }
-    if (key === 'buildings' && expertMode && far) {
+    if (key === 'buildings' && far) {
       const loading = far.status?.state === 'loading';
       return (
         <View style={styles.innerControl}>
           <View style={styles.farTopRow}>
             <Text style={[styles.innerTitle, { color: buildingsInk.text }]}>
-              {L3(language, '먼 건물 (1~30 km)', 'Far buildings (1–30 km)', '遠くの建物 (1〜30 km)')}
+              {L3(language, '현재 위치 건물 정보', 'Current location buildings', '現在地の建物情報')}
             </Text>
             <PressScale
               onPress={loading ? undefined : far.onLoad}
@@ -153,21 +152,21 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
             >
               <Text style={[styles.farBtnText, { color: loading ? buildingsInk.subText : buildingsInk.btnText }]}>
                 {loading
-                  ? L3(language, '받는 중…', 'Loading…', '読込中…')
-                  : far.status?.state === 'done'
-                    ? (far.status.truncated
-                      ? L3(language, '더 불러오기', 'Load more', 'さらに読む')
-                      : L3(language, '다시 받기', 'Reload', '再読込'))
-                    : L3(language, '보는 방향 불러오기', 'Load view', '視線方向を読む')}
+                  ? L3(language, '새로 받는 중…', 'Reloading…', '再取得中…')
+                  : L3(language, '건물 정보 새로 받기', 'Reload buildings', '建物情報を再取得')}
               </Text>
             </PressScale>
           </View>
           <Text style={[styles.farStatus, { color: buildingsInk.subText }]} numberOfLines={2}>
-            {far.status?.state === 'loading' && `${far.status.tilesDone}/${far.status.tilesTotal}${L3(language, '장', ' tiles', '枚')} · ${fmtMB(far.status.bytes)}`}
-            {far.status?.state === 'done' && `${L3(language, '건물', 'Buildings', '建物')} ${far.status.buildings ?? 0}${L3(language, '채', '', '棟')} · ${fmtMB(far.status.bytes)}${far.status.truncated ? ` · ${L3(language, '한도에서 멈춤 (다시 누르면 이어 받아요)', 'paused at limit (tap again to continue)', '上限で停止（もう一度押すと続きを読みます）')}` : ''}${far.status.failed ? ` · ${L3(language, `실패 ${far.status.failed}장`, `${far.status.failed} failed`, `失敗${far.status.failed}枚`)}` : ''}`}
-            {far.status?.state === 'off' && L3(language, '지형을 아직 못 받았어요', 'Terrain is not loaded yet', '地形をまだ受信していません')}
-            {far.status?.state === 'error' && L3(language, '받지 못했어요', 'Could not load', '読み込めませんでした')}
-            {!far.status && L3(language, '샌드박스 전용 · 현재 보는 방향의 먼 랜드마크를 불러옵니다', 'Sandbox only · loads distant landmarks in the current view direction', 'サンドボックス専用・現在の視線方向の遠いランドマークを読み込みます')}
+            {far.status?.state === 'loading' && (far.status.tilesTotal > 0
+              ? `${far.status.tilesDone}/${far.status.tilesTotal}${L3(language, '장 받는 중…', ' tiles loading…', '枚を受信中…')}`
+              : L3(language, '현재 위치의 건물 정보를 새로 받는 중…', 'Reloading buildings for current location…', '現在地の建物情報を再取得中…'))}
+            {far.status?.state === 'done' && ((far.status.buildings ?? 0) > 0
+              ? `${L3(language, '건물', 'Buildings', '建物')} ${far.status.buildings}${L3(language, '채 덮어씀', ' updated', '棟を更新')}${far.status.bytes > 0 ? ` · ${fmtMB(far.status.bytes)}` : ''}`
+              : L3(language, '주변에 등록된 건물이 없어요', 'No buildings found nearby', '周辺に登録された建物がありません'))}
+            {far.status?.state === 'off' && L3(language, '3D 장면이 아직 준비되지 않았어요', '3D scene is not ready yet', '3Dシーンの準備ができていません')}
+            {far.status?.state === 'error' && L3(language, '건물 정보를 받지 못했어요 · 다시 시도해 주세요', 'Could not reload buildings · please try again', '建物情報を取得できませんでした・再試行してください')}
+            {!far.status && L3(language, '현재 위치 기준으로 주변 건물 정보를 새로 받아 덮어씁니다', 'Fetches fresh building data for the current location and overwrites cached data', '現在地基準で周辺の建物情報を再取得して上書きします')}
           </Text>
         </View>
       );

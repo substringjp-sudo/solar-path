@@ -24,7 +24,7 @@ import { type TerrainFieldHandle } from '../../engine/scene/TerrainField';
 import { type BuildingFieldHandle } from '../../engine/scene/BuildingField';
 import { type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
-import { loadFarBuildings, type FarBuildingLightData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import { loadFarBuildings, type FarBuildingLightData, type FarRoadMeshData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { planTallLandmarkTiles } from '../../utils/buildings/tallLandmarkIndex';
 import { buildCityLightPointsAsync, collectCityLightOccPoints } from '../../utils/buildings/cityLightPoints';
@@ -160,9 +160,9 @@ export function useSky3D0(c: C0) {
   const applyFarBuildingLights = async (
     lat: number,
     lng: number,
-  ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }> => {
+  ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null; raw?: Uint8Array }> => {
     const field = buildingFieldRef.current;
-    if (!field) return { lights: null, lamps: null };
+    if (!field) return { lights: null, lamps: null, roads: null };
     const seq = ++farLightBuildSeqRef.current;
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
@@ -173,6 +173,7 @@ export function useSky3D0(c: C0) {
       farLightCachedDataRef.current = built.lights;
       buildingFieldRef.current.setFarBuildingLights(built.lights);
       buildingFieldRef.current.setFarLamps(built.lamps);
+      buildingFieldRef.current.setFarRoads(built.roads);
       requestRender(3);
       return built;
     } finally {

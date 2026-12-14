@@ -187,6 +187,14 @@ export function glStage0(k: GK0) {
     // 근거리 3D 가로등은 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
     // 기존 깊이 버퍼(depthTest: true)를 유지한 채 자기 거리(vDistM)의 안개 투과율로 균일하게 블렌딩합니다.
     assignLayer(buildingField.lampMesh3D, LAYER_FRONT);
+    // 주간 중·원거리 연속 도로 리본은 원거리 건물 실루엣(-0.466)보다 먼저 그려 건물 사이·뒤로 자연스럽게 이어지게 합니다.
+    buildingField.farRoadMesh.renderOrder = -0.467;
+    scene.add(buildingField.farRoadMesh);
+    assignLayer(buildingField.farRoadMesh, LAYER_MID);
+    // 주간 중·원거리 연속 도로 리본은 원거리 건물 실루엣(-0.466)보다 먼저 그려 건물 사이·뒤로 자연스럽게 이어지게 합니다.
+    buildingField.farRoadMesh.renderOrder = -0.467;
+    scene.add(buildingField.farRoadMesh);
+    assignLayer(buildingField.farRoadMesh, LAYER_MID);
     // 원거리 건물 실루엣(depthWrite: true)을 가로등 점(lampPoints)보다 먼저 그려, 건물 뒤에 있는 먼 도로 불빛이 건물 깊이 버퍼에 정확히 가려지게 합니다.
     buildingField.farLightSilhouettes.renderOrder = -0.466;
     scene.add(buildingField.farLightSilhouettes);
@@ -329,6 +337,8 @@ export function glStage0(k: GK0) {
       { id: 'bld:mesh', label: 'bld:mesh', object: buildingField.mesh, camera, targetScene: scene, priority: 22 },
       { id: 'bld:win', label: 'bld:window', object: buildingField.windowMesh, camera, targetScene: scene, priority: 23 },
       { id: 'bld:lamp3d', label: 'bld:lamp3d', object: buildingField.lampMesh3D, camera, targetScene: scene, priority: 24 },
+      { id: 'bld:farRoad', label: 'bld:farRoad', object: buildingField.farRoadMesh, camera, targetScene: scene, priority: 25 },
+      { id: 'bld:farRoad', label: 'bld:farRoad', object: buildingField.farRoadMesh, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
       { id: 'bld:lampPt', label: 'bld:lampPt', object: buildingField.lampPoints, camera, targetScene: scene, priority: 26 },
       { id: 'bld:farPt', label: 'bld:farPt', object: buildingField.farLightPoints, camera, targetScene: scene, priority: 27 },

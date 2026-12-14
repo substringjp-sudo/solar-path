@@ -101,7 +101,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
         })}
         skySettings={skySettings}
         onChangeSkySettings={(next) => setSkySettings(next)}
-        far={expertMode ? { status: farStatus, onLoad: loadFarBuildings } : undefined}
+        far={{ status: farStatus, onLoad: loadFarBuildings }}
         theme={theme}
       />
     </View>

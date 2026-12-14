@@ -50,7 +50,7 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { meterGainOn, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, stepSunBake, stepSunSpot, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { meterGainOn, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, stepSunBake, stepSunSpot, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
   /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
   const syncMeterMirror = () => {
     if (!exposureMeter.gpu) return;
@@ -342,8 +342,8 @@ export async function createVolumetricScene(
         // GPU 안 결정: 직전 프레임에 구워 둔 16×16 을 셰이더가 측광 → 곡선 → 부드럽게(읽기 없음). 톤맵 셰이더가 결과 텍스처를 곱합니다.
         meterGainOn.value = 1;
         const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
-        const wt = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 8.5) / 4.0));
-        const stepped = exposureMeter.gpuStep(renderer, { tableExp, w: wt * wt * (3 - 2 * wt), dt: Math.max(dt, 0.08), tau: vst.isInteracting ? 0.16 : 0.45 });
+        const physScale = meterPhysScaleFor();
+        const stepped = exposureMeter.gpuStep(renderer, { tableExp, physScale, w: 1, dt: Math.max(dt, 0.08), tau: vst.isInteracting ? 0.16 : 0.45 });
         // 화면 표시(개발 패널)·해 원반 밝기용 거울: 조작 중에는 건너뛰고 초기 안정화 뒤 느슨한 주기로 4바이트 읽기.
         if (stepped && !vst.isInteracting && vst.renderedFrames >= 240 && exposureMeter.gpuMirrorDue(24)) {
           const m = exposureMeter.gpuMirror(renderer);
@@ -357,20 +357,18 @@ export async function createVolumetricScene(
           }
         }
       } else if (meterActive) {
-        // 직전 프레임에 구워 둔 16×16 톤맵 전 순수 HDR 로그 휘도(L_hdr)를 읽어, 단일 물리 시각 순응 곡선(hdrAutoExposure)으로 노출을 직접 결정합니다.
+        // 직전 프레임에 구워 둔 16×16 톤맵 전 순수 HDR 로그 휘도(L_hdr)를 읽어, 낮·박명·달밤·무월야 단일 물리 시각 순응 곡선(hdrAutoExposure)으로 노출을 연속 결정합니다.
         const dgR0 = performance.now();
         exposureMeter.readPending(renderer);
         if (volDiag.on) volDiag.acc['측광읽기'] = performance.now() - dgR0;
         const hdrLum = exposureMeter.lastLum();
         if (hdrLum != null && exposureMeter.takeFresh()) {
           const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
-          const physExp = hdrAutoExposure(hdrLum);
+          const physScale = meterPhysScaleFor();
+          const physExp = hdrAutoExposure(hdrLum, physScale);
           volumetricStats.hdrLum = hdrLum;
           const ratio = Math.max(0.15, Math.min(2.0, physExp / tableExp));
-          const wt = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 8.5) / 4.0));
-          const w = wt * wt * (3 - 2 * wt);
-          const goal = Math.pow(ratio, w);
-          vst.meterGain = meterSmooth(vst.meterGain, goal, Math.max(dt, 0.08), vst.isInteracting ? 0.16 : 0.45);
+          vst.meterGain = meterSmooth(vst.meterGain, ratio, Math.max(dt, 0.08), vst.isInteracting ? 0.16 : 0.45);
           volumetricStats.meterGain = vst.meterGain;
           const exposure = exposureFor(vst.lastSunAltForLight, vst.lastInput!);
           volumetricStats.meterLum = Math.min(1, hdrLum * exposure);

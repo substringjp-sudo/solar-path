@@ -5,7 +5,9 @@
 import {
   buildFarBuildingLights,
   buildFarRoadLamps,
+  buildFarRoadMeshData,
   type FarBuildingLightData,
+  type FarRoadMeshData,
   type FarTileData,
 } from './farBuildingsLoad';
 
@@ -21,19 +23,24 @@ export async function buildFarLightsAndLampsAsync(
     outerM?: number;
     maxLamps?: number;
   } = {},
-): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }> {
+): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null; raw?: Uint8Array }> {
   const tileArr = Array.isArray(tiles) ? tiles : Array.from(tiles);
   let hasAny = false;
   for (let i = 0; i < tileArr.length; i++) {
-    if (tileArr[i].picks.length > 0 || (tileArr[i].roadLamps && tileArr[i].roadLamps!.length >= 2)) {
+    if (
+      tileArr[i].picks.length > 0 ||
+      (tileArr[i].roadLamps && tileArr[i].roadLamps!.length >= 2) ||
+      (tileArr[i].roadSegs && tileArr[i].roadSegs!.length >= 5)
+    ) {
       hasAny = true;
       break;
     }
   }
-  if (!hasAny) return { lights: null, lamps: null };
+  if (!hasAny) return { lights: null, lamps: null, roads: null };
 
   return {
     lights: buildFarBuildingLights(tileArr, lat0, lon0, opts),
     lamps: buildFarRoadLamps(tileArr, lat0, lon0, opts),
+    roads: buildFarRoadMeshData(tileArr, lat0, lon0),
   };
 }
