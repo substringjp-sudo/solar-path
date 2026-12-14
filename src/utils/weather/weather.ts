@@ -733,7 +733,7 @@ export const fetchAirQuality = async (
   const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
     `&hourly=aerosol_optical_depth,dust,pm2_5,pm10&start_date=${dateStr}&end_date=${dateStr}&timezone=auto`;
   try {
-    const response = await fetchWithTimeout(url, { signal }, 8000);
+    const response = await fetchWithTimeout(url, { signal }, 6000);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
     const data = await response.json();
@@ -851,14 +851,14 @@ export const fetchThermoProfile = async (
     `&hourly=${vList}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}`;
 
   try {
-    let response = await fetchWithTimeout(urlFor(src, varsWithSnow), { signal }, 12000);
+    let response = await fetchWithTimeout(urlFor(src, varsWithSnow), { signal }, 8000);
     if (response.status === 403 && src.origin.startsWith('historical')) {
       setHistoricalForbidden(true);
       src = archiveFallbackOf(src);
-      response = await fetchWithTimeout(urlFor(src, varsWithSnow), { signal }, 12000);
+      response = await fetchWithTimeout(urlFor(src, varsWithSnow), { signal }, 8000);
     }
     if (response.status === 400) {
-      response = await fetchWithTimeout(urlFor(src, varsNoSnow), { signal }, 12000);
+      response = await fetchWithTimeout(urlFor(src, varsNoSnow), { signal }, 8000);
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
@@ -1005,11 +1005,11 @@ export const fetchLayerWinds = async (
     `&hourly=${vars}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}`;
 
   try {
-    let response = await fetchWithTimeout(urlFor(src), { signal }, 12000);
+    let response = await fetchWithTimeout(urlFor(src), { signal }, 8000);
     if (response.status === 403 && src.origin.startsWith('historical')) {
       setHistoricalForbidden(true);
       src = archiveFallbackOf(src);
-      response = await fetchWithTimeout(urlFor(src), { signal }, 12000);
+      response = await fetchWithTimeout(urlFor(src), { signal }, 8000);
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
@@ -1268,6 +1268,22 @@ export const fetchDayWeatherRing = async (
     let response: Response;
     setVolumetricStatus({ weatherProgress: 0.08 });
     const tMainRing = perfStart('Weather', `mainRingFetch(${targetDateStr})`);
+    // 메인 360° 링과 관측점 보조 API 4종(바람·대기질·열역학·위성일사)을 병렬로 시작해 새 지역 진입 대기 시간을 단축합니다.
+    const tAux = perfStart('Weather', 'auxApis(winds+air+thermo+sat)');
+    let auxDone = 0;
+    let mainRingDone = false;
+    const stepAux = <T>(p: Promise<T>): Promise<T> =>
+      p.finally(() => {
+        auxDone++;
+        const base = mainRingDone ? 0.46 : 0.10;
+        setVolumetricStatus({ weatherProgress: Math.min(0.94, base + auxDone * 0.12) });
+      });
+    const auxPromise = Promise.all([
+      stepAux(fetchLayerWinds(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
+      stepAux(fetchAirQuality(lat, lon, targetDate, signal, forceRefresh).catch(() => null)),
+      stepAux(fetchThermoProfile(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
+      stepAux(fetchSatelliteIrradiance(lat, lon, targetDate, signal, forceRefresh).catch(() => null)),
+    ]);
     try {
       const first = await attemptRingFetch(src, 10000);
       src = first.usedSrc;
@@ -1306,10 +1322,11 @@ export const fetchDayWeatherRing = async (
       throw new Error(`HTTP_ERROR: 날씨 데이터를 가져오지 못했습니다. (${response.status})`);
     }
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
-    setVolumetricStatus({ weatherProgress: 0.36 });
+    setVolumetricStatus({ weatherProgress: Math.max(0.36, 0.10 + auxDone * 0.12) });
     const data = await response.json();
     perfEnd(tRingJson);
-    setVolumetricStatus({ weatherProgress: 0.46 });
+    mainRingDone = true;
+    setVolumetricStatus({ weatherProgress: Math.min(0.94, 0.46 + auxDone * 0.12) });
     if (data?.error) {
       if (data?.reason && (data.reason.includes('limit reached') || data.reason.includes('Hourly limit') || data.reason.includes('Minutely usage'))) {
         const stale = staleRealRing(cacheKey, lat, lon, targetDateStr);
@@ -1323,20 +1340,7 @@ export const fetchDayWeatherRing = async (
       throw new Error(`HTTP_ERROR: ${data.reason || 'Unknown'}`);
     }
 
-    // 2) 메인 링이 성공했을 때만 바람 및 대기질을 이어서 요청 (429일 때 불필요한 추가 요청 폭주 방지)
-    const tAux = perfStart('Weather', 'auxApis(winds+air+thermo+sat)');
-    let auxDone = 0;
-    const stepAux = <T>(p: Promise<T>): Promise<T> =>
-      p.finally(() => {
-        auxDone++;
-        setVolumetricStatus({ weatherProgress: Math.min(0.94, 0.46 + auxDone * 0.12) });
-      });
-    const [winds, air, thermo, satIrr] = await Promise.all([
-      stepAux(fetchLayerWinds(lat, lon, targetDate, signal, nowMs, forceRefresh)),
-      stepAux(fetchAirQuality(lat, lon, targetDate, signal, forceRefresh)),
-      stepAux(fetchThermoProfile(lat, lon, targetDate, signal, nowMs, forceRefresh)),
-      stepAux(fetchSatelliteIrradiance(lat, lon, targetDate, signal, forceRefresh)),
-    ]);
+    const [winds, air, thermo, satIrr] = await auxPromise;
     perfEnd(tAux);
     setVolumetricStatus({ weatherProgress: 0.98 });
     const tBuildRing = perfStart('Weather', 'ringBuild+Blend');

@@ -117,11 +117,14 @@ export class SatelliteBridgeScene {
   private selectedDateMs = Date.now();
   private lastCamAltKm = 50;
   private lastViewWidthKm = 60;
+  private lastDemTelKey = '';
+  private lastDemTel: ReturnType<typeof sampleDemTelemetry> | null = null;
 
   constructor(gl: ExpoWebGLRenderingContext, initial: BridgeCameraState) {
     this.gl = gl;
     this.camState = { ...initial };
     this.renderer = new Renderer({ gl }) as unknown as THREE.WebGLRenderer;
+    this.renderer.debug.checkShaderErrors = false;
     this.renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
     this.renderer.setClearColor(0x061121, 1);
     this.renderer.autoClear = false; this.frame = new BridgeFrameRenderer(this.renderer, () => this.requestRender(), (r) => this.city.bakeShadow(r, [this.slots[0], this.slots[1]]));
@@ -182,7 +185,7 @@ export class SatelliteBridgeScene {
     ];
     this.scene.add(this.slots[0].mesh);
     this.scene.add(this.slots[1].mesh);
-    this.baseSlot = createTerrainSlot(maxAniso, sunDir, this.sunAltDeg, windTex, monthF);
+    this.baseSlot = createTerrainSlot(maxAniso, sunDir, this.sunAltDeg, windTex, monthF, 1024);
     this.baseSlot.mesh.renderOrder = 1;
     this.baseScene.add(this.baseSlot.mesh);
     this.applyExag();
@@ -475,9 +478,23 @@ export class SatelliteBridgeScene {
   }
 
   public panByScreenDelta(x0: number, y0: number, x1: number, y1: number): { lat: number; lon: number } | null {
+    if (Math.hypot(x1 - x0, y1 - y0) < 1e-4) return null;
+    const { width, height, yawDeg, lonDelta, fovZoom, lat, lon } = this.camState;
     const b = this.activeBlock();
-    if (!b || Math.hypot(x1 - x0, y1 - y0) < 1e-4) return null;
-    const { width, height, yawDeg, lonDelta, fovZoom } = this.camState;
+    if (!b) {
+      const safeW = Math.max(1, width);
+      const degPerPx = lonDelta / (safeW * Math.max(0.5, fovZoom ?? 1));
+      const cosLat = Math.max(0.15, Math.cos(lat * D2R));
+      const yawRad = yawDeg * D2R;
+      const sinY = Math.sin(yawRad), cosY = Math.cos(yawRad);
+      const rightPx = -(x1 - x0), fwdPx = y1 - y0;
+      const dEastDeg = (rightPx * cosY + fwdPx * sinY) * degPerPx;
+      const dNorthDeg = (-rightPx * sinY + fwdPx * cosY) * degPerPx * cosLat;
+      return {
+        lat: Math.max(-82, Math.min(82, lat + dNorthDeg)),
+        lon: (((lon + dEastDeg) + 540) % 360) - 180,
+      };
+    }
     const aspect = Math.max(0.3, width / Math.max(1, height));
     const viewWidthKm = Math.max(8, lonDelta * 111.32 * Math.max(0.15, Math.cos(b.centerLat * D2R)));
     const distKm = Math.max(12, Math.min(3600, viewWidthKm / (2 * Math.tan(CAMERA_FOV_DEG * 0.5 * D2R) * aspect)));
@@ -486,7 +503,7 @@ export class SatelliteBridgeScene {
       this.screenToGroundKm(x0, y0), this.screenToGroundKm(x1, y1),
       x1 - x0, y1 - y0, targetKmPerPx, yawDeg * D2R, fovZoom ?? 1, Math.max(40, b.spanKm * 0.45),
     );
-    const cur = latLonToBlockKm(b, this.camState.lat, this.camState.lon);
+    const cur = latLonToBlockKm(b, lat, lon);
     return blockKmToLatLon(b, cur.xKm + dx, cur.zKm + dz);
   }
 
@@ -533,11 +550,19 @@ export class SatelliteBridgeScene {
     return { latitude: ll.lat, longitude: ll.lon };
   }
 
-  /** 현재 위성 시점의 카메라 · 지형(DEM) 요약 텔레메트리를 반환합니다. */
-  public getTelemetry() {
-    const b = this.activeBlock(), cached = b ? assembleCachedDemRgba(b) : null;
-    const pos = b && cached ? latLonToBlockKm(b, this.camState.lat, this.camState.lon) : null;
-    const d = b && cached && pos ? sampleDemTelemetry(b.spanKm, pos.u, pos.v, cached.w, cached.h, cached.rgba) : null;
+  /** 현재 위성 시점의 카메라 · 지형(DEM) 요약 텔레메트리를 반환합니다. 드래그 중에는 12.8MB DEM 재조립을 생략하고 정착 시에만 갱신합니다. */
+  public getTelemetry(includeDem = false) {
+    const b = this.activeBlock();
+    if (includeDem && b) {
+      const qKey = `${b.key}|${this.camState.lat.toFixed(3)}|${this.camState.lon.toFixed(3)}`;
+      if (qKey !== this.lastDemTelKey) {
+        const cached = assembleCachedDemRgba(b);
+        const pos = cached ? latLonToBlockKm(b, this.camState.lat, this.camState.lon) : null;
+        this.lastDemTel = cached && pos ? sampleDemTelemetry(b.spanKm, pos.u, pos.v, cached.w, cached.h, cached.rgba) : null;
+        this.lastDemTelKey = qKey;
+      }
+    }
+    const d = this.lastDemTel;
     return { camAltKm: this.lastCamAltKm, viewWidthKm: this.lastViewWidthKm, blockZoom: b?.zoom ?? 10, groundElevM: d?.groundElevM ?? null, peakElevM: d?.peakElevM ?? null, peakDistKm: d?.peakDistKm ?? null, peakAzDeg: d?.peakAzDeg ?? null, westHorizonDeg: d?.westHorizonDeg ?? null };
   }
 
@@ -572,7 +597,7 @@ export class SatelliteBridgeScene {
     if (this.retryTimer !== null) { clearTimeout(this.retryTimer); this.retryTimer = null; }
     this.skyMesh.geometry.dispose(); this.skyMat.dispose();
     this.outerEarthMesh.geometry.dispose(); this.outerEarthMat.dispose(); this.globalMaskTex.dispose();
-    for (const s of this.allSlots()) { s.geo.dispose(); s.mat.dispose(); s.satTarget.dispose(); s.elevTex.dispose(); s.hiTex.dispose(); }
+    for (const s of this.allSlots()) { s.geo.dispose(); s.mat.dispose(); s.satTarget.dispose(); s.lightTarget.dispose(); s.elevTex.dispose(); s.hiTex.dispose(); }
     this.stitcher.dispose(); this.city.dispose(); this.frame.dispose();
     this.cloudGeo.dispose(); this.cloudMat.dispose();
     try { this.renderer.dispose(); } catch { /* ignore */ }

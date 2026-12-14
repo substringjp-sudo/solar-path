@@ -35,10 +35,10 @@ export interface TerrainSlot {
   block: RegionalBlockSpec | null;
 }
 
-const SAT_TARGET_PX = 2048;
+const SAT_TARGET_PX = 1536;
 /** 미리 구운 조명 텍스처 한 변(satelliteLightBake.ts) */
 const LIGHT_BAKE_PX = 512;
-const MAX_SAT_TILE_CACHE = 220;
+const MAX_SAT_TILE_CACHE = 96;
 /** 블록을 보이기 전 타일을 기다리는 최대 시간. 넘으면 먼저 보이고 늦은 타일은 도착하는 대로 덧그린다. */
 const WAIT_FIRST_MS = 1200;
 const GLOBAL_MASK_W = 720;
@@ -233,8 +233,9 @@ export function createTerrainSlot(
   sunAltDeg: number,
   windTex: THREE.Texture | null,
   monthF: number,
+  satTargetPx: number = SAT_TARGET_PX,
 ): TerrainSlot {
-  const satTarget = new THREE.WebGLRenderTarget(SAT_TARGET_PX, SAT_TARGET_PX, {
+  const satTarget = new THREE.WebGLRenderTarget(satTargetPx, satTargetPx, {
     minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
@@ -389,6 +390,7 @@ export class SatelliteTileStitcher {
   private prefetchWorkers = 0;
   private disposed = false;
   private stitchSeq = new WeakMap<TerrainSlot, number>();
+  private quadGeo = new THREE.PlaneGeometry(1, 1);
   /** 스티치용 재질을 버리지 않고 다시 쓴다 — 매번 만들고 버리면 three 가 셰이더 프로그램까지 지웠다 다시 링크해(폰에서 수백 ms JS 정지 · GPU 부담) 앱이 멈췄다. */
   private matPool: THREE.MeshBasicMaterial[] = [];
   private poolMat(i: number, map: THREE.Texture): THREE.MeshBasicMaterial {
@@ -526,12 +528,11 @@ export class SatelliteTileStitcher {
     this.stitchSeq.set(slot, seq);
     const stillMine = () => !this.disposed && this.stitchSeq.get(slot) === seq;
     const ortho = new THREE.OrthographicCamera(0, REGIONAL_BLOCK_SIDE, REGIONAL_BLOCK_SIDE, 0, -1, 1);
-    const quadGeo = new THREE.PlaneGeometry(1, 1);
     const draw = (items: Array<{ dx: number; dy: number; tex: THREE.Texture }>, backdropQuad?: THREE.Mesh) => {
       const sc = new THREE.Scene();
       if (backdropQuad) sc.add(backdropQuad);
       items.forEach((it, i) => {
-        const q = new THREE.Mesh(quadGeo, this.poolMat(i, it.tex));
+        const q = new THREE.Mesh(this.quadGeo, this.poolMat(i, it.tex));
         q.position.set(it.dx + 0.5, it.dy + 0.5, 0);
         sc.add(q);
       });
@@ -573,16 +574,20 @@ export class SatelliteTileStitcher {
     }));
     await Promise.race([Promise.all(settled), new Promise<void>((r) => setTimeout(r, waitMs))]);
     closed = true;
-    if (!stillMine() || !isCurrent()) { quadGeo.dispose(); return false; }
+    if (!stillMine() || !isCurrent()) return false;
     if (early.length) draw(early);
-    void Promise.all(settled).then(() => quadGeo.dispose());
     return early.length > 0 || slot.mat.uniforms.uSatValid.value > 0.5;
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.prefetchQueue.length = 0;
+    this.prefetchQueuedKeys.clear();
+    this.inFlight.clear();
     this.cache.forEach((tex) => tex.dispose());
     this.cache.clear();
     this.matPool.forEach((m) => m.dispose());
+    this.matPool.length = 0;
+    this.quadGeo.dispose();
   }
 }

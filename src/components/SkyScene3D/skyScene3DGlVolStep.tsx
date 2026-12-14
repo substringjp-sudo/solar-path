@@ -237,13 +237,14 @@ export function glStage3(k: GK3) {
             if (framesToRenderRef.current > 1) framesToRenderRef.current = 1;
             const myBuildSeq = ++volBuildSeqRef.current;
             volBakeDebounceKeyRef.current = debounceKey;
+            const debounceDelayMs = isFirstCloudScene ? 0 : VOL_BAKE_DEBOUNCE_MS;
             volBakeDebounceTimerRef.current = setTimeout(() => {
               volBakeDebounceTimerRef.current = null;
               volBakeDebounceKeyRef.current = '';
               if (volBuildSeqRef.current !== myBuildSeq || volRef.current !== vol) return;
               volKeyRef.current = key;
               const tW = Date.now();
-              const asyncSliceMs = isFirstCloudScene ? 8 : (isSlidingRef.current ? 4 : 10);
+              const asyncSliceMs = isFirstCloudScene ? 12 : (isSlidingRef.current ? 4 : 10);
               const nativeGen = nextNativeBakeGen(['weather', 'wave']);
               vol.setSceneAsync(built.input, isFast, asyncSliceMs, frac => {
                 if (volBuildSeqRef.current === myBuildSeq) {
@@ -288,7 +289,7 @@ export function glStage3(k: GK3) {
                 setVolumetricStatus({ phase: 'failed', buildingScene: false, error: volFailedRef.current });
                 console.warn('[SkyScene] 볼륨 층 생성 실패:', (e as Error)?.stack ?? e); requestRender(2);
               });
-            }, VOL_BAKE_DEBOUNCE_MS);
+            }, debounceDelayMs);
           } else if (volBakeDebounceTimerRef.current) {
             clearVolBakeDebounce();
             ++volBuildSeqRef.current;

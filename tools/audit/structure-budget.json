@@ -19,6 +19,7 @@
     "src/components/LearnScreen/LearnMockupVisuals.tsx": 637,
     "src/components/MapPicker/MapPicker.tsx": 992,
     "src/components/SettingsModal/SettingsModal.tsx": 628,
+    "src/components/SkyScene3D/SatelliteBridgeScene.ts": 606,
     "src/components/SkyScene3D/skyScene3DEffects.tsx": 701,
     "src/components/SkyScene3D/skyScene3DHandle.tsx": 728,
     "src/components/SkyScene3D/skyScene3DState.tsx": 813,
@@ -64,7 +65,7 @@
     "src/utils/weather/macroField.ts": 621,
     "src/utils/weather/skyColumn.ts": 1114,
     "src/utils/weather/sunsetPhysics.ts": 1021,
-    "src/utils/weather/weather.ts": 1877
+    "src/utils/weather/weather.ts": 1881
   },
   "funcLines": {
     "src/App.tsx::AppContent": 483,
@@ -95,16 +96,17 @@
     "src/components/LearnScreen/TodaySection.tsx::TodaySection": 301,
     "src/components/MapPicker/MapPicker.tsx::MapPicker": 700,
     "src/components/SettingsModal/SettingsModal.tsx::SettingsModal": 591,
+    "src/components/SkyScene3D/SatelliteBridge.tsx::SatelliteBridge": 201,
     "src/components/SkyScene3D/SkyScene3D.tsx::SkyScene3D": 220,
     "src/components/SkyScene3D/skyScene3DEffects.tsx::useSky3D4": 542,
     "src/components/SkyScene3D/skyScene3DGlFrame.tsx::glStage1": 260,
     "src/components/SkyScene3D/skyScene3DGlLoop.tsx::glStage5": 269,
     "src/components/SkyScene3D/skyScene3DGlSetup.tsx::glStage0": 315,
     "src/components/SkyScene3D/skyScene3DGlVolPrep.tsx::glStage2": 316,
-    "src/components/SkyScene3D/skyScene3DGlVolStep.tsx::glStage3": 439,
+    "src/components/SkyScene3D/skyScene3DGlVolStep.tsx::glStage3": 440,
     "src/components/SkyScene3D/skyScene3DHandle.tsx::useSky3D1": 702,
     "src/components/SkyScene3D/skyScene3DState.tsx::useSky3D0": 756,
-    "src/components/SkyScene3D/skyScene3DSync.tsx::useSky3D2": 483,
+    "src/components/SkyScene3D/skyScene3DSync.tsx::useSky3D2": 484,
     "src/components/SkyScene3D/useSkyGestures.ts::useSkyGestures": 234,
     "src/components/SkyScene3D/ViewfinderOverlay.tsx::ViewfinderOverlay": 246,
     "src/components/SkyScreen/SandboxQuickOpticsButtons.tsx::SandboxQuickOpticsButtons": 213,
@@ -138,7 +140,7 @@
     "src/utils/weather/atmosphere.ts::skyRadiance": 269,
     "src/utils/weather/skyColumn.ts::buildSkyColumns": 269,
     "src/utils/weather/sunsetPhysics.ts::predictSunset": 333,
-    "src/utils/weather/weather.ts::fetchDayWeatherRing": 303
+    "src/utils/weather/weather.ts::fetchDayWeatherRing": 307
   },
   "funcParams": {
     "src/components/AstroCamera/SunCameraStamp.ts::stampPhoto": 10,

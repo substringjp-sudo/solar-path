@@ -144,8 +144,9 @@ function pushBridgeTelemetry(
   scene: SatelliteBridgeScene | null,
   fovZoom: number,
   exagScale: number,
+  includeDem: boolean,
 ): void {
-  const t = scene?.getTelemetry();
+  const t = scene?.getTelemetry(includeDem);
   useCelestialStore.getState().patchStageTelemetry({
     satLat: v.lat, satLon: v.lon, satTiltDeg: v.tiltDeg, satYawDeg: v.yawDeg, satZoomX: fovZoom, satExagScale: exagScale,
     ...(t ? { satAltKm: t.camAltKm, satSpanKm: t.viewWidthKm, satBlockZoom: t.blockZoom, satGroundElevM: t.groundElevM, satPeakElevM: t.peakElevM, satPeakDistKm: t.peakDistKm, satPeakAzDeg: t.peakAzDeg, satWestHorizonDeg: t.westHorizonDeg } : {}),
@@ -185,7 +186,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
     const now = Date.now();
     if (!force && now - lastTelMsRef.current < 160) return;
     lastTelMsRef.current = now;
-    pushBridgeTelemetry(viewRef.current, sceneRef.current, fovZoomRef.current, exagScaleRef.current);
+    pushBridgeTelemetry(viewRef.current, sceneRef.current, fovZoomRef.current, exagScaleRef.current, force);
   }, []);
 
   const applyPose = useCallback((next: BridgeGestureView, notifyParent: boolean) => {
@@ -216,16 +217,34 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   }, [interactive, animateTiltYaw]);
 
   const notifySettled = useCallback((final: BridgeGestureView) => {
+    emitTelemetry(true);
     const { w } = sizeRef.current;
     onViewChangeRef.current?.({
       latitude: final.lat,
       longitude: final.lon,
       radius: globeRadiusForDelta(final.lat, final.lonDelta, w),
     });
-  }, []);
+  }, [emitTelemetry]);
 
   const panByScreenDelta = useCallback(
-    (x0: number, y0: number, x1: number, y1: number) => sceneRef.current?.panByScreenDelta(x0, y0, x1, y1) ?? null,
+    (x0: number, y0: number, x1: number, y1: number) => {
+      const sc = sceneRef.current;
+      if (sc) return sc.panByScreenDelta(x0, y0, x1, y1);
+      if (Math.hypot(x1 - x0, y1 - y0) < 1e-4) return null;
+      const v = viewRef.current;
+      const safeW = Math.max(1, sizeRef.current.w);
+      const degPerPx = v.lonDelta / (safeW * Math.max(0.5, fovZoomRef.current));
+      const cosLat = Math.max(0.15, Math.cos((v.lat * Math.PI) / 180));
+      const yawRad = (v.yawDeg * Math.PI) / 180;
+      const sinY = Math.sin(yawRad), cosY = Math.cos(yawRad);
+      const rightPx = -(x1 - x0), fwdPx = y1 - y0;
+      const dEastDeg = (rightPx * cosY + fwdPx * sinY) * degPerPx;
+      const dNorthDeg = (-rightPx * sinY + fwdPx * cosY) * degPerPx * cosLat;
+      return {
+        lat: Math.max(-82, Math.min(82, v.lat + dNorthDeg)),
+        lon: (((v.lon + dEastDeg) + 540) % 360) - 180,
+      };
+    },
     [],
   );
   const pickLatLon = useCallback((x: number, y: number) => sceneRef.current?.pickLatLonAtScreen(x, y) ?? null, []);

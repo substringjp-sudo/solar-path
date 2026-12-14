@@ -20,6 +20,7 @@ export class SatelliteCityLayer {
   /** 미리 구운 건물 그림자(격자와 같은 창). 셰이더가 화소마다 해 쪽으로 걷던 8 걸음을 텍스처 한 번 읽기로 바꾼다. */
   private readonly shadowRT = new THREE.WebGLRenderTarget(CITY_PX, CITY_PX, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false });
   private readonly bakeMat = new THREE.ShaderMaterial({ vertexShader: CITY_SHADOW_BAKE_VERT, fragmentShader: CITY_SHADOW_BAKE_FRAG, depthTest: false, depthWrite: false, uniforms: { uCityTex: { value: null }, uSunStep: { value: new THREE.Vector2() } } });
+  private readonly bakeQuadGeo = new THREE.PlaneGeometry(1, 1);
   private readonly bakeScene = new THREE.Scene();
   private readonly bakeCam = new THREE.Camera();
   private baked = { ver: -1, sun: new THREE.Vector3(), km: 0 };
@@ -33,7 +34,7 @@ export class SatelliteCityLayer {
     this.tex.generateMipmaps = false;
     this.tex.flipY = false;
     this.bakeMat.uniforms.uCityTex.value = this.tex;
-    const q = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.bakeMat);
+    const q = new THREE.Mesh(this.bakeQuadGeo, this.bakeMat);
     q.frustumCulled = false;
     this.bakeScene.add(q);
   }
@@ -108,6 +109,7 @@ export class SatelliteCityLayer {
     if (this.timer) clearTimeout(this.timer);
     this.tex.dispose();
     this.shadowRT.dispose();
+    this.bakeQuadGeo.dispose();
     this.bakeMat.dispose();
   }
 }

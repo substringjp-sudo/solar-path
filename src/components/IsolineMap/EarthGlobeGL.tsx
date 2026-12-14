@@ -939,7 +939,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
       });
     }
 
-    const useScaledRt = blitterRef.current.begin(r as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, lodRef.current > 0);
+    const renderScale = blitterRef.current.begin(r as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, lodRef.current > 0, p.groundGrain, p.groundGrainCell);
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
 
@@ -973,7 +973,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
       }
       const totalLight = Math.min(1, earthGlare * 0.45 + sunInView * 0.55);
       const exposure = 1.25 * (1 - totalLight) + 0.68 * totalLight;
-      const dpr = Math.max(1, gl.drawingBufferWidth / Math.max(1, p.width)) * (useScaledRt ? GLOBE_LOD_RENDER_SCALE : 1);
+      const dpr = Math.max(1, gl.drawingBufferWidth / Math.max(1, p.width)) * renderScale;
 
       (mw.material.uniforms.uEqToCam.value as THREE.Matrix3).copy(eqToCamRef.current);
       mw.material.uniforms.uExposure.value = exposure;

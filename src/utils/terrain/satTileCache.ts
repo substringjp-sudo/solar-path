@@ -76,6 +76,24 @@ async function pruneSatDiskCacheIfNeeded(): Promise<void> {
   finally { pruneRunning = false; }
 }
 
+const SAT_DOWNLOAD_TIMEOUT_MS = 10_000;
+let satTmpSeq = 0;
+
+function downloadWithTimeout(remoteUrl: string, targetUri: string, timeoutMs: number): Promise<FileSystem.FileSystemDownloadResult> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`sat tile download timeout (${timeoutMs}ms)`));
+    }, timeoutMs);
+    FileSystem.downloadAsync(remoteUrl, targetUri).then(
+      (res) => { if (!settled) { settled = true; clearTimeout(timer); resolve(res); } },
+      (err) => { if (!settled) { settled = true; clearTimeout(timer); reject(err); } },
+    );
+  });
+}
+
 /** 로컬 디스크 캐시에서 위성 타일 URI를 반환(없으면 다운로드 후 영구 캐싱). */
 export async function getSatTileUri(z: number, tx: number, ty: number): Promise<string> {
   const remoteUrl = esriWorldImageryUrl(z, tx, ty);
@@ -87,6 +105,7 @@ export async function getSatTileUri(z: number, tx: number, ty: number): Promise<
 
   const job = (async () => {
     const localUri = `${SAT_CACHE_DIR}${key}.jpg`;
+    const tmpUri = `${SAT_CACHE_DIR}.tmp_${key}_${++satTmpSeq}.jpg`;
     try {
       await ensureSatCacheDir();
       const info = await FileSystem.getInfoAsync(localUri);
@@ -96,10 +115,12 @@ export async function getSatTileUri(z: number, tx: number, ty: number): Promise<
         const legacyInfo = await FileSystem.getInfoAsync(legacyUri);
         if (legacyInfo.exists && legacyInfo.size && legacyInfo.size > 512) return legacyUri;
       }
-      const res = await FileSystem.downloadAsync(remoteUrl, localUri);
+      const res = await downloadWithTimeout(remoteUrl, tmpUri, SAT_DOWNLOAD_TIMEOUT_MS);
       if (res.status === 200) {
-        const saved = await FileSystem.getInfoAsync(localUri);
+        const saved = await FileSystem.getInfoAsync(tmpUri);
         if (saved.exists && saved.size && saved.size > 512) {
+          await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+          await FileSystem.moveAsync({ from: tmpUri, to: localUri });
           if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
             savesSincePrune = 0;
             void pruneSatDiskCacheIfNeeded();
@@ -107,9 +128,9 @@ export async function getSatTileUri(z: number, tx: number, ty: number): Promise<
           return localUri;
         }
       }
-      await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+      await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
     } catch {
-      await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+      await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
     } finally {
       inFlightDownload.delete(key);
     }
