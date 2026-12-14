@@ -78,7 +78,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
       </View>
 
       <SkyFrameLayer k={c9} />
-      <DevTuningPanel visible={isDevPanelOpen} onClose={() => setDevPanelOpen(false)} />
+      {__DEV__ ? <DevTuningPanel visible={isDevPanelOpen} onClose={() => setDevPanelOpen(false)} /> : null}
 
       <VirtualCameraBagModal
         visible={sandboxGearBagOpen}

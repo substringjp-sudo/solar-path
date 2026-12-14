@@ -51,6 +51,7 @@ import { ZoneHead } from './ZoneHead';
 import { NonGroundDataView, StageDataBar } from './StageDataSwitch';
 import { DataBottomDock, useDataScrollState } from './DataScrollDial';
 import { FixedDockPortal } from '../glass/FixedDockHost';
+import { SvgClockActiveProvider } from './useSvgClock';
 import type { AppMode } from '../../utils/ui/modeStrip';
 import type { ViewStage } from '../../utils/scene/stageDialConfig';
 
@@ -414,6 +415,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
   }, [isActive, headerTimeLabel, isCustomPicked, onResetToSkyTime, refreshForecast, isRefreshing, fetchedClock, setLearnHeaderActions]);
 
   return (
+    <SvgClockActiveProvider active={isActive}>
     <View style={styles.root}>
       <ScrollView
         ref={scrollRef}
@@ -499,6 +501,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
           <ZoneHead zone="data" language={language} />
           {hasLocation && (
             <DataSection
+              isActive={isActive}
               language={language} tz={tz} latitude={lat as number} longitude={lon as number} at={at} path={path}
               prediction={event && eventInput && showsScore(event.tier) ? { score: eventInput.prediction.score, quality: eventInput.prediction.quality } : null}
               downloadedAtMs={event ? stampFor(event) : null}
@@ -545,6 +548,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         />
       </FixedDockPortal>
     </View>
+    </SvgClockActiveProvider>
   );
 };
 

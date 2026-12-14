@@ -17,6 +17,7 @@ import { SHELL_BORDER } from '../../theme/glassTokens';
 import { DockCollapseContext } from './DockSheet';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
+import { useAppActive } from '../../hooks/useAppActive';
 import { markDragEnd } from './dragGuard';
 import { emitScrubTime } from '../../utils/time/liveClock';
 import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
@@ -327,6 +328,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   tlDurationMin = 60, onTlDurationChange, tlVideoSec = 10, onTlVideoSecChange,
 }) => {
   const [width, setWidth] = useState(RULER_WIDTH);
+  const appActive = useAppActive();
   const ink = useGlassInk();
   const accent = ink.accent;
   const lr = ink.lineRGB.map(Math.round).join(',');
@@ -394,7 +396,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const riseY = rise.interpolate({ inputRange: [0, 1], outputRange: [LABEL_DROP, 0] });
   const fallOpacity = rise.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
 
-  const isLiveTicking = live && scrubMs === null && Math.abs(timeMs - liveNowMs) <= 65_000;
+  const isLiveTicking = appActive && live && scrubMs === null && Math.abs(timeMs - liveNowMs) <= 65_000;
 
   useEffect(() => {
     if (!isLiveTicking) return;
@@ -1226,7 +1228,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     const hasSel = true;
     const avail = width - 16 - 3 * (n - 1);
     const unit = avail / (hasSel ? n - 1 + SEL_WEIGHT : n);
-    return Math.floor(unit * (sel ? SEL_WEIGHT : 1));
+    return Math.min(sel ? 114 : 58, Math.floor(unit * (sel ? SEL_WEIGHT : 1)));
   };
 
   const compactTrailing = Boolean(paramTrailing) && visibleParamTabs.length >= 3;

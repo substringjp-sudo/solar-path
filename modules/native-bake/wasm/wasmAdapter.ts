@@ -32,6 +32,10 @@ export interface WasmBakeNativeLike {
   ): Uint8Array | null;
   bakeGlobalCloudGrid(ints: number[], scalars: number[], samples: number[]): Uint8Array | null;
   buildRegionalTerrainMesh(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): Uint8Array | null;
+  buildGlobalWindAtlas(year: number): Uint8Array | null;
+  connectedSeaMask(size: number, rgbaBytes: Uint8Array): Uint8Array | null;
+  arHorizonProfile(ints: number[], scalars: number[], fineRgba: Uint8Array, coarseRgba: Uint8Array): Uint8Array | null;
+  rasterizeUrbanMaskFromPbf(ints: number[], scalars: number[], tileMeta: number[], tileBytes: Uint8Array): Promise<Uint8Array | null>;
 }
 
 interface EmscriptenBakeModule {
@@ -65,6 +69,10 @@ interface EmscriptenBakeModule {
   ): number;
   _wasm_bake_global_cloud_grid(ivPtr: number, scPtr: number, smPtr: number): number;
   _wasm_build_regional_terrain_mesh(ivPtr: number, scPtr: number, demPtr: number): number;
+  _wasm_build_global_wind_atlas(year: number): number;
+  _wasm_connected_sea_mask(size: number, rgbaPtr: number): number;
+  _wasm_ar_horizon_profile(ivPtr: number, scPtr: number, finePtr: number, coarsePtr: number): number;
+  _wasm_rasterize_urban_mask_from_pbf(ivPtr: number, scPtr: number, metaPtr: number, tilePtr: number, totalLen: number): number;
 }
 
 let cachedAdapter: WasmBakeNativeLike | null = null;
@@ -223,6 +231,30 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       const dPtr = allocU8(demRgbaBytes);
       try { return readOut(mod._wasm_build_regional_terrain_mesh(ivPtr, scPtr, dPtr)); }
       finally { freeAll(ivPtr, scPtr, dPtr); }
+    },
+    buildGlobalWindAtlas: (year) => {
+      return readOut(mod._wasm_build_global_wind_atlas(year));
+    },
+    connectedSeaMask: (size, rgbaBytes) => {
+      const rPtr = allocU8(rgbaBytes);
+      try { return readOut(mod._wasm_connected_sea_mask(size, rPtr)); }
+      finally { freeAll(rPtr); }
+    },
+    arHorizonProfile: (ints, scalars, fineRgba, coarseRgba) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const fiPtr = allocU8(fineRgba);
+      const coPtr = allocU8(coarseRgba);
+      try { return readOut(mod._wasm_ar_horizon_profile(ivPtr, scPtr, fiPtr, coPtr)); }
+      finally { freeAll(ivPtr, scPtr, fiPtr, coPtr); }
+    },
+    rasterizeUrbanMaskFromPbf: async (ints, scalars, tileMeta, tileBytes) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const mPtr = allocI32(tileMeta);
+      const bPtr = allocU8(tileBytes);
+      try { return readOut(mod._wasm_rasterize_urban_mask_from_pbf(ivPtr, scPtr, mPtr, bPtr, tileBytes.byteLength)); }
+      finally { freeAll(ivPtr, scPtr, mPtr, bPtr); }
     },
   };
 }

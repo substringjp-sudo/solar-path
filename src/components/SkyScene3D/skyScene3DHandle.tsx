@@ -18,7 +18,7 @@ import type { LoadProgress } from '../../utils/perf/loadProgress';
 import { loadFarBuildings } from '../../utils/buildings/farBuildingsLoad';
 import { computeTrackedAttitudeAt } from '../../utils/photo/astroStackMath';
 import { TELE_MIN, type SkyScene3DHandle } from './SkyScene3DTypes';
-import { easeOutCubic, P_FOV_END } from '../../utils/navigation/zoomContinuum';
+import { easeInOutCubic, P_FOV_END } from '../../utils/navigation/zoomContinuum';
 import { buildStageDialActions } from './stageDialActions';
 import type { C1 } from './skyScene3DState';
 
@@ -254,17 +254,17 @@ export function useSky3D1(c: C1) {
       }
       teleRef.current = TELE_MIN;
       onChangeTelephotoRef.current?.(TELE_MIN);
-      const from = Math.max(P_FOV_END, zoomProgressRef.current);
+      const from = Math.max(0, zoomProgressRef.current);
       const target = 1.55;
       if (from >= target - 0.02) {
         applyZoomProgressRef.current(target, { force: true, keepCenter: true });
         return;
       }
       const t0 = performance.now();
-      const duration = 520;
+      const duration = Math.round(1100 + 550 * Math.max(0, target - from));
       const step = () => {
         const t = Math.max(0, Math.min(1, (performance.now() - t0) / duration));
-        const p = from + (target - from) * easeOutCubic(t);
+        const p = from + (target - from) * easeInOutCubic(t);
         if (t < 1) {
           applyZoomProgressRef.current(p);
           settleFrameRef.current = requestAnimationFrame(step);

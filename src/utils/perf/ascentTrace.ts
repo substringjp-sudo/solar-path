@@ -22,15 +22,17 @@ let seq = 0;
 
 const bandOf = (p: number): number => (p <= P_FOV_END ? 0 : p <= P_FADE_START ? 1 : p < P_HANDOFF ? 2 : p < P_GLOBE_FADE_START ? 3 : 4);
 
+const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
+
 export function recordAscent(kind: Kind, p: number, ms: number): void {
-  if (p < 0.9 || !Number.isFinite(ms) || ms < 0) return;
+  if (!IS_DEV || p < 0.9 || !Number.isFinite(ms) || ms < 0) return;
   const a = bands[bandOf(p)][kind];
   a.n += 1; a.sum += ms; if (ms > a.max) a.max = ms; if (ms > 33) a.slow += 1;
   arm();
 }
 
 export function recordAscentState(p: number): void {
-  if (p < 0.9) return;
+  if (!IS_DEV || p < 0.9) return;
   bands[bandOf(p)].state += 1;
 }
 
@@ -43,6 +45,7 @@ const f = (n: number) => n.toFixed(1);
 const fmt = (a: Acc) => (a.n ? `n=${a.n} avg=${f(a.sum / a.n)} max=${f(a.max)} >33ms=${a.slow}` : 'n=0');
 
 export function flushAscent(): void {
+  if (!IS_DEV) return;
   idleTimer = null;
   const lines: string[] = [];
   bands.forEach((b, i) => {
@@ -53,8 +56,6 @@ export function flushAscent(): void {
   if (!lines.length) return;
   seq += 1;
   const text = `[상승계측] #${seq}\n${lines.join('\n')}`;
-  if (typeof __DEV__ !== 'undefined' && __DEV__) {
-    console.log(text);
-  }
+  console.log(text);
   (globalThis as any).__ascentTraceLast = text;
 }

@@ -38,7 +38,8 @@ interface Span {
 
 interface Stat { n: number; sum: number; max: number; list: number[]; slowFrames: number; frames: number; }
 
-let enabled = true;
+const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
+let enabled = IS_DEV;
 let seq = 0;
 const open = new Map<number, Span>();
 const stats = new Map<string, Stat>();
@@ -109,7 +110,7 @@ function record(name: string, ms: number, frames: number, slow: number): void {
 }
 
 // ── 공개 API ─────────────────────────────────────────────────────────────────
-export function setPerfTraceEnabled(on: boolean): void { enabled = on; }
+export function setPerfTraceEnabled(on: boolean): void { enabled = IS_DEV && on; }
 export function isPerfTraceEnabled(): boolean { return enabled; }
 
 /** 프로세스(JS 엔진) 시작부터 경과(ms). */
@@ -190,7 +191,7 @@ let stallStarted = false;
 let lastAction = '';
 export function perfNoteAction(name: string): void { lastAction = name; }
 export function perfStartStallWatch(): void {
-  if (stallStarted) return;
+  if (!IS_DEV || !enabled || stallStarted) return;
   stallStarted = true;
   const STEP = 100;
   let last = nowMs();
@@ -214,7 +215,7 @@ function shortStack(st: string | undefined): string {
   return st.split('\n').slice(2, 7).map(l => l.trim().replace(/^at /, '').slice(0, 90)).join(' < ');
 }
 export function perfPatchTimersForLongTasks(): void {
-  if (taskPatched) return;
+  if (!IS_DEV || !enabled || taskPatched) return;
   taskPatched = true;
   const g = globalThis as any;
   const wrap = (kind: string, orig: any) => (fn: any, ...rest: any[]) => {
@@ -258,5 +259,7 @@ export function perfCopyText(): string {
   return `${lines.join('\n')}\n\n${perfReport()}`;
 }
 
-(globalThis as any).__perfReport = perfReport;
-(globalThis as any).__perfLines = lines;
+if (IS_DEV) {
+  (globalThis as any).__perfReport = perfReport;
+  (globalThis as any).__perfLines = lines;
+}

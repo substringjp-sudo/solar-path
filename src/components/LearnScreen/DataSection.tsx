@@ -15,6 +15,7 @@ import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
 import { localHHMM, verdictWord } from '../SunsetSimulation/PredictionCard';
+import { useAppActive } from '../../hooks/useAppActive';
 import { Collapsible, Fold } from './Collapsible';
 
 interface Props {
@@ -30,6 +31,7 @@ interface Props {
   isRefreshing: boolean;
   refreshError: string | null;
   onForceRefresh?: () => void;
+  isActive?: boolean;
 }
 
 const dash = '—';
@@ -49,9 +51,11 @@ export const DataSection: React.FC<Props> = ({
   isRefreshing,
   refreshError,
   onForceRefresh,
+  isActive = true,
 }) => {
   const color = useThemeColors();
   const styles = useStyles();
+  const appActive = useAppActive();
   const [rawSnapshot, setRawSnapshot] = useState<RawWeatherSnapshot | null>(getLastRawWeather());
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -63,9 +67,11 @@ export const DataSection: React.FC<Props> = ({
     });
   }, []);
   useEffect(() => {
+    if (!isActive || !appActive) return;
+    setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(id);
-  }, []);
+  }, [isActive, appActive]);
 
   const dateStr = useMemo(() => localDateString(at), [at]);
   const info = useMemo(

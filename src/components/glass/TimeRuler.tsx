@@ -17,6 +17,7 @@ import { L3 } from '../../utils/ui/i18n';
 import { DockCollapseContext } from './DockSheet';
 import { GlassChip } from './GlassChip';
 import { glassTextShadow } from './GlassSurface';
+import { useAppActive } from '../../hooks/useAppActive';
 import { useGlassInk } from './useGlassTone';
 import { isRecentDrag, markDragEnd } from './dragGuard';
 import { emitScrubTime } from '../../utils/time/liveClock';
@@ -66,6 +67,7 @@ const TICK_H = { hour: 16, half: 10, quarter: 6 } as const;
 const TICK_A = { hour: 0.95, half: 0.7, quarter: 0.4 } as const;
 
 export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, language, onChange, onCommit, onDragStart, sunsetMs = null, sunsetLabel, scoreSamples = null, dateText, onDatePress, onDayShift, onDayDragStart, onDayPreview, onDayCommit, showNow = true, onNow, live = false, sunTracked = false, onToggleTrackSun }) => {
+  const appActive = useAppActive();
   const [width, setWidth] = useState(RULER_WIDTH);
   const [rulerActive, setRulerActive] = useState(false);
   const [dayDragY, setDayDragY] = useState(0);
@@ -153,7 +155,7 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
   }, [stopAutoScroll]);
 
   // 현재시간일 때만 자동재생(isLiveTicking = true)으로 동작하며, 다른 시각으로 이동하거나 드래그하는 즉시 멈춥니다.
-  const isLiveTicking = live && scrubMs === null && dayDragY === 0 && Math.abs(timeMs - liveNowMs) <= 65_000;
+  const isLiveTicking = appActive && live && scrubMs === null && dayDragY === 0 && Math.abs(timeMs - liveNowMs) <= 65_000;
 
   // '지금' 실시간 추종 중일 때는 전체 화면을 리렌더하지 않고 TimeRuler 내부에서만 매초 시각과 눈금을 진행합니다.
   useEffect(() => {

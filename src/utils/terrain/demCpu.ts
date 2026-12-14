@@ -17,12 +17,22 @@ const TILE_PX = 256;
 /** 타일 하나의 RGBA 화소(256×256×4, 위에서부터). 못 받았으면 null. */
 export type TileDecoder = (url: string) => Promise<Uint8Array | null>;
 
+export interface CpuDemPatchData {
+  rgba: Uint8Array;
+  n: number;
+  spanM: number;
+  obsU: number;
+  obsV: number;
+}
+
 export interface CpuDemBlock {
   zoom: number;
   /** 관측자 기준 지상 좌표(+동, +남, m)의 고도. 블록 밖이면 null. */
   elevAtGround: GroundElevation;
   /** 받은 타일 수 / 요청한 타일 수. */
   coverage: number;
+  /** C++ 지평선 계산용 병합 RGBA 버퍼 (block*256 정사각, 결측 타일은 알파 0). */
+  patch?: CpuDemPatchData;
 }
 
 /** 이미 푼 타일들로 고도 함수를 만듭니다. `tiles` 의 키는 `${z}_${x}_${y}`. */
@@ -72,7 +82,29 @@ export async function loadCpuDemBlock(
   }
   await Promise.all(jobs);
   if (got === 0) return null;
-  return { zoom, elevAtGround: makeTerrariumSampler(tiles, zoom, lat, lon), coverage: got / (block * block) };
+  const n = block * TILE_PX;
+  const stitched = new Uint8Array(n * n * 4);
+  for (let dy = 0; dy < block; dy++) {
+    for (let dx = 0; dx < block; dx++) {
+      const px = tiles.get(`${zoom}_${originX + dx}_${originY + dy}`);
+      if (!px) continue;
+      const dstX = dx * TILE_PX;
+      const dstY = dy * TILE_PX;
+      for (let row = 0; row < TILE_PX; row++) {
+        const srcOff = row * TILE_PX * 4;
+        const dstOff = ((dstY + row) * n + dstX) * 4;
+        stitched.set(px.subarray(srcOff, srcOff + TILE_PX * 4), dstOff);
+      }
+    }
+  }
+  const patch: CpuDemPatchData = {
+    rgba: stitched,
+    n,
+    spanM: tileSpanMetres(zoom, lat),
+    obsU: t.x - originX,
+    obsV: t.y - originY,
+  };
+  return { zoom, elevAtGround: makeTerrariumSampler(tiles, zoom, lat, lon), coverage: got / (block * block), patch };
 }
 
 /** 촘촘한 블록(발밑~수 km) → 없으면 성긴 블록(~60km). 앱의 지형 격자와 같은 배치입니다. */

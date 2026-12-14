@@ -55,6 +55,10 @@ class NativeBakeModule : Module() {
   private external fun nativeBakeGlobalCloudGrid(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
   private external fun nativeBuildRegionalTerrainMesh(ints: IntArray, scalars: DoubleArray, demRgbaBytes: ByteArray): ByteArray?
   private external fun nativeCityRaster(ints: IntArray, polyBytes: ByteArray, roadBytes: ByteArray): ByteArray?
+  private external fun nativeBuildGlobalWindAtlas(year: Int): ByteArray?
+  private external fun nativeConnectedSeaMask(size: Int, rgbaBytes: ByteArray): ByteArray?
+  private external fun nativeArHorizonProfile(ints: IntArray, scalars: DoubleArray, fineRgba: ByteArray, coarseRgba: ByteArray): ByteArray?
+  private external fun nativeRasterizeUrbanMaskFromPbf(ints: IntArray, scalars: DoubleArray, tileMeta: IntArray, tileBytes: ByteArray, gen: Long): ByteArray?
 
   /**
    * 세대 번호 기반 latest-wins 실행기:
@@ -274,6 +278,29 @@ class NativeBakeModule : Module() {
     }
     AsyncFunction("cityRasterAsync") { ints: List<Int>, polyBytes: ByteArray, roadBytes: ByteArray ->
       nativeCityRaster(ints.toIntArray(), polyBytes, roadBytes)
+    }
+    Function("buildGlobalWindAtlas") { year: Int ->
+      nativeBuildGlobalWindAtlas(year)
+    }
+    AsyncFunction("buildGlobalWindAtlasAsync") { year: Int ->
+      nativeBuildGlobalWindAtlas(year)
+    }
+    Function("connectedSeaMask") { size: Int, rgbaBytes: ByteArray ->
+      nativeConnectedSeaMask(size, rgbaBytes)
+    }
+    AsyncFunction("connectedSeaMaskAsync") { size: Int, rgbaBytes: ByteArray ->
+      nativeConnectedSeaMask(size, rgbaBytes)
+    }
+    Function("arHorizonProfile") { ints: List<Int>, scalars: List<Double>, fineRgba: ByteArray, coarseRgba: ByteArray ->
+      nativeArHorizonProfile(ints.toIntArray(), scalars.toDoubleArray(), fineRgba, coarseRgba)
+    }
+    AsyncFunction("arHorizonProfileAsync") { ints: List<Int>, scalars: List<Double>, fineRgba: ByteArray, coarseRgba: ByteArray ->
+      nativeArHorizonProfile(ints.toIntArray(), scalars.toDoubleArray(), fineRgba, coarseRgba)
+    }
+    AsyncFunction("rasterizeUrbanMaskFromPbf") { ints: List<Int>, scalars: List<Double>, tileMeta: List<Int>, tileBytes: ByteArray, gen: Double ->
+      runLatestWins(CH_URBAN, gen) { activeGen ->
+        nativeRasterizeUrbanMaskFromPbf(ints.toIntArray(), scalars.toDoubleArray(), tileMeta.toIntArray(), tileBytes, activeGen)
+      }
     }
   }
 }

@@ -163,4 +163,197 @@ static void buildEarthTerrainMeshCpp(
   });
 }
 
+// 3. 전지구 대기 대순환 12개월 바람장 아틀라스 (1440×540 RGBA8, globalWindCirculation.ts 와 동일 수식)
+static inline double windWrapLonDeg(double dlon) {
+  double d = std::fmod(dlon + 180.0, 360.0);
+  if (d < 0.0) d += 360.0;
+  return d - 180.0;
+}
+
+static inline double windGauss(double x, double sigma) {
+  double t = x / sigma;
+  return std::exp(-0.5 * t * t);
+}
+
+static inline double windItczLatDeg(double lonDeg, double seasonNH) {
+  double baseOceanItcz = 5.0 + 4.5 * seasonNH;
+  double asiaMonsoonSector = windGauss(windWrapLonDeg(lonDeg - 95.0), 34.0);
+  double africaSector = windGauss(windWrapLonDeg(lonDeg - 10.0), 22.0);
+  double americaSector = windGauss(windWrapLonDeg(lonDeg + 82.0), 24.0);
+  return baseOceanItcz +
+         asiaMonsoonSector * (11.5 * seasonNH - 1.5) +
+         africaSector * (6.5 * seasonNH + 2.0) +
+         americaSector * (4.0 * seasonNH - 1.0);
+}
+
+struct WindActionCenter {
+  double lat, lon, rxLon, ryLat, vMax, inflow;
+};
+
+static inline void buildMonthlyWindCenters(int monthIndex, double hadleyExpandDeg, WindActionCenter out[14]) {
+  constexpr double PI = 3.14159265358979323846;
+  double phase = ((monthIndex + 0.5 - 6.5) / 12.0) * 2.0 * PI;
+  double seasonNH = std::cos(phase);
+  double winterNH = std::max(0.0, -seasonNH);
+  double summerNH = std::max(0.0, seasonNH);
+  double winterSH = summerNH;
+  double summerSH = winterNH;
+  double nhSubtropShift = 4.5 * seasonNH + hadleyExpandDeg;
+  double shSubtropShift = 4.0 * seasonNH - hadleyExpandDeg;
+
+  out[0]  = { 31.0 + nhSubtropShift, -145.0 - 8.0 * seasonNH, 38.0 + 8.0 * summerNH, 16.0 + 3.0 * summerNH, -(7.5 + 4.5 * summerNH), -0.22 };
+  out[1]  = { 32.0 + nhSubtropShift,  -36.0 - 6.0 * seasonNH, 30.0 + 6.0 * summerNH, 15.0 + 2.5 * summerNH, -(7.0 + 4.0 * summerNH), -0.22 };
+  out[2]  = { 51.5 + 3.0 * seasonNH + hadleyExpandDeg * 0.7, 176.0 + 10.0 * seasonNH, 34.0, 14.5, 8.5 + 7.5 * winterNH, 0.28 };
+  out[3]  = { 50.0 + 2.5 * seasonNH + hadleyExpandDeg * 0.7, -140.0, 24.0, 13.0, 7.5 + 4.5 * winterNH, 0.26 };
+  out[4]  = { 61.0 + 2.0 * seasonNH + hadleyExpandDeg * 0.6,  -28.0, 28.0, 13.5, 8.5 + 6.8 * winterNH, 0.28 };
+  out[5]  = { 49.0, 96.0, 28.0, 14.0, -8.5 * winterNH, -0.32 };
+  out[6]  = { 24.0 + hadleyExpandDeg * 0.5, 82.0, 32.0, 12.5, 8.0 * summerNH, 0.35 };
+  out[7]  = { -28.5 + shSubtropShift, -105.0, 36.0 + 5.0 * summerSH, 15.5, -(8.0 + 3.0 * summerSH), -0.22 };
+  out[8]  = { -26.5 + shSubtropShift,  -14.0, 26.0, 14.5, -(7.5 + 2.5 * summerSH), -0.22 };
+  out[9]  = { -30.0 + shSubtropShift,   74.0, 30.0, 14.5, -(8.5 + 3.5 * winterSH), -0.22 };
+  out[10] = { -56.0 - hadleyExpandDeg * 0.6,   25.0 + monthIndex * 12.0, 28.0, 12.0,  9.5 + 3.5 * winterSH, 0.25 };
+  out[11] = { -57.5 - hadleyExpandDeg * 0.6,  118.0 + monthIndex * 12.0, 28.0, 12.0,  9.5 + 3.5 * winterSH, 0.25 };
+  out[12] = { -56.5 - hadleyExpandDeg * 0.6, -152.0 + monthIndex * 12.0, 30.0, 12.5, 10.0 + 3.5 * winterSH, 0.25 };
+  out[13] = { -58.0 - hadleyExpandDeg * 0.6,  -58.0 + monthIndex * 12.0, 28.0, 12.0,  9.5 + 3.5 * winterSH, 0.25 };
+}
+
+static void buildGlobalWindAtlasRgba(int year, uint8_t* rgbaOut) {
+  if (!rgbaOut) return;
+  constexpr int CELL_W = 360;
+  constexpr int CELL_H = 180;
+  constexpr int COLS = 4;
+  constexpr int ATLAS_W = CELL_W * COLS; // 1440
+  constexpr double PI = 3.14159265358979323846;
+  constexpr double DEG2RAD = PI / 180.0;
+
+  double clampedYear = std::max(1960.0, std::min(2100.0, (double)year));
+  double decadesSince1980 = (clampedYear - 1980.0) / 10.0;
+  double hadleyExpandDeg = decadesSince1980 * 0.55;
+  double monsoonBoost = 1.0 + std::max(-0.08, std::min(0.35, decadesSince1980 * 0.045));
+  double rossbyAmpBoost = 1.0 + std::max(-0.05, std::min(0.30, decadesSince1980 * 0.038));
+
+  WindActionCenter allCenters[12][14];
+  double seasonNHArr[12], winterNHArr[12], summerNHArr[12];
+  for (int m = 0; m < 12; m++) {
+    double phase = ((m + 0.5 - 6.5) / 12.0) * 2.0 * PI;
+    seasonNHArr[m] = std::cos(phase);
+    winterNHArr[m] = std::max(0.0, -seasonNHArr[m]);
+    summerNHArr[m] = std::max(0.0, seasonNHArr[m]);
+    buildMonthlyWindCenters(m, hadleyExpandDeg, allCenters[m]);
+  }
+
+  parallelFor(12 * CELL_H, [&](int taskIdx) {
+    int m = taskIdx / CELL_H;
+    int iy = taskIdx % CELL_H;
+    int cellCol = m % COLS;
+    int cellRow = m / COLS;
+    int xOffset = cellCol * CELL_W;
+    int yOffset = cellRow * CELL_H;
+    double seasonNH = seasonNHArr[m];
+    double winterNH = winterNHArr[m];
+    double summerNH = summerNHArr[m];
+    const WindActionCenter* centers = allCenters[m];
+
+    double latDeg = 90.0 - (iy + 0.5);
+    double nhSubtropLat = 29.0 + 4.5 * seasonNH + hadleyExpandDeg;
+    double shSubtropLat = -28.5 + 3.8 * seasonNH - hadleyExpandDeg;
+    double nhJetLat = 45.5 + 5.5 * seasonNH + hadleyExpandDeg;
+    double shJetLat = -48.5 + 3.0 * seasonNH - hadleyExpandDeg;
+    double nhJetEnv = windGauss(latDeg - nhJetLat, 13.5);
+    double shJetEnv = windGauss(latDeg - shJetLat, 13.5);
+    double uWesterly = (13.2 + 4.8 * winterNH) * nhJetEnv + (15.8 + 2.8 * summerNH) * shJetEnv;
+    double vFerrel = 1.6 * nhJetEnv - 1.6 * shJetEnv;
+    double nhPolarEnv = windGauss(latDeg - 74.0, 9.5);
+    double shPolarEnv = windGauss(latDeg + 73.0, 9.5);
+    double uPolar = -5.2 * (nhPolarEnv + shPolarEnv);
+    double vPolar = -1.2 * nhPolarEnv + 1.2 * shPolarEnv;
+    double hemiSign = latDeg >= 0.0 ? 1.0 : -1.0;
+
+    size_t rowBase = (size_t)(yOffset + iy) * ATLAS_W;
+    for (int ix = 0; ix < CELL_W; ix++) {
+      double lonDeg = -180.0 + (ix + 0.5);
+      double itczLat = windItczLatDeg(lonDeg, seasonNH);
+      double dLatItcz = latDeg - itczLat;
+
+      double tradeEnvNH = latDeg >= itczLat - 4.0
+          ? windGauss(latDeg - 0.5 * (itczLat + nhSubtropLat), 0.55 * (nhSubtropLat - itczLat))
+          : 0.0;
+      double tradeEnvSH = latDeg <= itczLat + 4.0
+          ? windGauss(latDeg - 0.5 * (itczLat + shSubtropLat), 0.55 * (itczLat - shSubtropLat))
+          : 0.0;
+      double uTrade = -(8.8 + 1.8 * winterNH) * tradeEnvNH - (9.4 + 1.8 * summerNH) * tradeEnvSH;
+      double dItczNorm = dLatItcz / 24.0;
+      double vHadley = -3.8 * std::tanh(dLatItcz / 7.5) * std::exp(-(dItczNorm * dItczNorm));
+
+      double u = uTrade + uWesterly + uPolar;
+      double v = vHadley + vFerrel + vPolar;
+
+      double lonRad = lonDeg * DEG2RAD;
+      double nhWave = (std::sin(2.0 * lonRad - 0.8 + seasonNH * 0.35) * 0.55 +
+                       std::cos(3.0 * lonRad + 1.15 - seasonNH * 0.4) * 0.65 +
+                       std::sin(4.0 * lonRad - 0.45) * 0.32) *
+                      (3.8 + 2.4 * winterNH) * rossbyAmpBoost * nhJetEnv;
+      double shWave = (std::sin(3.0 * lonRad + 0.6 - seasonNH * 0.3) * 0.55 +
+                       std::cos(4.0 * lonRad - 1.1 + seasonNH * 0.4) * 0.62) *
+                      4.6 * rossbyAmpBoost * shJetEnv;
+      v += nhWave + shWave;
+
+      for (int i = 0; i < 14; i++) {
+        const auto& c = centers[i];
+        if (std::abs(c.vMax) < 0.05) continue;
+        double dx = windWrapLonDeg(lonDeg - c.lon) / c.rxLon;
+        double dy = (latDeg - c.lat) / c.ryLat;
+        double r2 = dx * dx + dy * dy;
+        if (r2 > 5.5) continue;
+        double r = std::sqrt(r2 + 0.08);
+        double env = (r / 0.85) * std::exp(-0.55 * r2);
+        double tx = -dy / r;
+        double ty = dx / r;
+        double rot = c.vMax * hemiSign * env;
+        double radIn = -c.inflow * std::abs(c.vMax) * env;
+        u += rot * tx + radIn * (dx / r);
+        v += rot * ty + radIn * (dy / r);
+      }
+
+      if (summerNH > 0.05) {
+        double somaliJet = windGauss(windWrapLonDeg(lonDeg - 56.0), 12.0) * windGauss(latDeg - 6.0, 11.0) * summerNH * monsoonBoost;
+        u += 7.5 * somaliJet;
+        v += 9.5 * somaliJet;
+        double southAsiaSw = windGauss(windWrapLonDeg(lonDeg - 82.0), 24.0) * windGauss(latDeg - 15.0, 10.0) * summerNH * monsoonBoost;
+        u += 9.2 * southAsiaSw;
+        v += 4.8 * southAsiaSw;
+        double eastAsiaSw = windGauss(windWrapLonDeg(lonDeg - 122.0), 18.0) * windGauss(latDeg - 26.0, 12.0) * summerNH * monsoonBoost;
+        u += 5.2 * eastAsiaSw;
+        v += 6.4 * eastAsiaSw;
+      }
+
+      if (winterNH > 0.05) {
+        double eastAsiaWinter = windGauss(windWrapLonDeg(lonDeg - 124.0), 18.0) * windGauss(latDeg - 34.0, 12.0) * winterNH * monsoonBoost;
+        u += 5.5 * eastAsiaWinter;
+        v -= 6.8 * eastAsiaWinter;
+        double scsNeMonsoon = windGauss(windWrapLonDeg(lonDeg - 114.0), 16.0) * windGauss(latDeg - 12.0, 10.0) * winterNH * monsoonBoost;
+        u -= 6.5 * scsNeMonsoon;
+        v -= 5.8 * scsNeMonsoon;
+        double ausNwMonsoon = windGauss(windWrapLonDeg(lonDeg - 128.0), 22.0) * windGauss(latDeg + 11.0, 8.0) * winterNH * monsoonBoost;
+        u += 6.8 * ausNwMonsoon;
+        v -= 4.2 * ausNwMonsoon;
+      }
+
+      double spd = std::hypot(u, v);
+      int rByte = (int)std::floor((spd / 25.0) * 255.0 + 0.5);
+      int gByte = (int)std::floor((0.5 + u / 50.0) * 255.0 + 0.5);
+      int bByte = (int)std::floor((0.5 + v / 50.0) * 255.0 + 0.5);
+      rByte = std::max(0, std::min(255, rByte));
+      gByte = std::max(0, std::min(255, gByte));
+      bByte = std::max(0, std::min(255, bByte));
+
+      size_t dst = (rowBase + (size_t)(xOffset + ix)) * 4;
+      rgbaOut[dst] = (uint8_t)rByte;
+      rgbaOut[dst + 1] = (uint8_t)gByte;
+      rgbaOut[dst + 2] = (uint8_t)bByte;
+      rgbaOut[dst + 3] = 255;
+    }
+  });
+}
+
 } // namespace bake

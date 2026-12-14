@@ -298,3 +298,47 @@ WASM_EXPORT uint32_t wasm_build_regional_terrain_mesh(const int32_t* iv, const d
   }
   return (uint32_t)g_out.size();
 }
+
+WASM_EXPORT uint32_t wasm_build_global_wind_atlas(int year) {
+  g_out.resize(1440ULL * 540ULL * 4ULL);
+  bake::buildGlobalWindAtlasRgba(year, g_out.data());
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_connected_sea_mask(int size, const uint8_t* rgba) {
+  if (size <= 0 || !rgba) { g_out.clear(); return 0; }
+  g_out.resize((size_t)size * (size_t)size);
+  if (!bake::computeConnectedSeaMaskCpp(rgba, size, g_out.data())) {
+    g_out.clear(); return 0;
+  }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_ar_horizon_profile(
+    const int32_t* iv, const double* sc, const uint8_t* fineRgba, const uint8_t* coarseRgba) {
+  if (!iv || !sc) { g_out.clear(); return 0; }
+  int nFine = iv[0], nCoarse = iv[1];
+  double stepDeg = sc[7];
+  if (stepDeg <= 0.0 || ((!fineRgba || nFine <= 0) && (!coarseRgba || nCoarse <= 0))) { g_out.clear(); return 0; }
+  int n = (int)std::llround(360.0 / stepDeg);
+  if (n <= 0 || n > 14400) { g_out.clear(); return 0; }
+  g_out.resize((size_t)n * sizeof(float));
+  int written = bake::arHorizonProfileCpp(
+      nFine > 0 ? fineRgba : nullptr, nFine, sc[0], sc[1], sc[2],
+      nCoarse > 0 ? coarseRgba : nullptr, nCoarse, sc[3], sc[4], sc[5],
+      sc[6], stepDeg, sc[8], sc[9], sc[10],
+      reinterpret_cast<float*>(g_out.data()));
+  if (written != n) { g_out.clear(); return 0; }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_rasterize_urban_mask_from_pbf(
+    const int32_t* iv, const double* sc, const int32_t* tileMeta, const uint8_t* tileBytes, uint32_t totalLen) {
+  if (!iv || !sc || !tileMeta || !tileBytes) { g_out.clear(); return 0; }
+  int size = iv[0], pSize = iv[1], bldSize = iv[2], tileCount = iv[3];
+  if (size <= 0 || pSize <= 0 || bldSize <= 0 || tileCount <= 0) { g_out.clear(); return 0; }
+  g_out = bake::rasterizeUrbanMaskFromPbfPacked(
+      size, pSize, bldSize, sc[0], sc[1], sc[2], sc[3],
+      tileCount, tileMeta, tileBytes, (size_t)totalLen);
+  return (uint32_t)g_out.size();
+}

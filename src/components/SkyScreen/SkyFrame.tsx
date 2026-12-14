@@ -18,6 +18,7 @@ import { color as DARK, mono as monoFont } from '../../theme/tokens';
 import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from '../glass/useGlassTone';
 import { MiniNorthCompass } from '../glass/MiniNorthCompass';
+import { useAppActive } from '../../hooks/useAppActive';
 import { SHELL_BORDER, RING } from '../../theme/glassTokens';
 import type { DockStage } from '../../utils/ui/dockStages';
 import { modeList, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/ui/modeStrip';
@@ -287,14 +288,16 @@ const readoutShadow = {
 export const LiveReadout: React.FC<LiveReadoutProps> = React.memo(({ getView, intervalMs = 120 }) => {
   const get = React.useRef(getView);
   get.current = getView;
+  const appActive = useAppActive();
   const ink = useGlassInk();
   const [v, setV] = React.useState<ViewAzEl | null>(() => get.current());
   React.useEffect(() => {
+    if (!appActive) return;
     const tick = () => { const n = get.current(); setV(p => (viewDiffers(p, n) ? (n ? { az: n.az, el: n.el, fov: n.fov } : null) : p)); };
     tick();
     const id = setInterval(tick, intervalMs);
     return () => clearInterval(id);
-  }, [intervalMs]);
+  }, [intervalMs, appActive]);
   return (
     <View style={styles.readoutRow}>
       <MiniNorthCompass azDeg={v?.az ?? null} size={18} />

@@ -680,4 +680,190 @@ static void buildHorizonProfileCpp(
   });
 }
 
+// Terrarium DEM 엄격 4코너 쌍선형 샘플러 (demCpu.ts makeTerrariumSampler 와 동일: 하나라도 결측이면 false).
+static inline bool sampleTerrariumPatchStrict(
+    const uint8_t* rgba, int n, double spanM, double obsU, double obsV,
+    double eastM, double southM, double& outH) {
+  if (!rgba || n <= 0) return false;
+  auto cell = [&](int i, int j, double& val) -> bool {
+    if (i < 0 || j < 0 || i >= n || j >= n) return false;
+    size_t o = ((size_t)j * n + i) * 4;
+    if (rgba[o + 3] < 128) return false;
+    val = rgba[o] * 256.0 + rgba[o + 1] + rgba[o + 2] / 256.0 - 32768.0;
+    return true;
+  };
+  double fi = (eastM / spanM + obsU) * 256.0 - 0.5;
+  double fj = (southM / spanM + obsV) * 256.0 - 0.5;
+  int i0 = (int)std::floor(fi);
+  int j0 = (int)std::floor(fj);
+  double a = 0, b = 0, c = 0, d = 0;
+  if (!cell(i0, j0, a) || !cell(i0 + 1, j0, b) || !cell(i0, j0 + 1, c) || !cell(i0 + 1, j0 + 1, d)) {
+    return false;
+  }
+  double tx = fi - i0;
+  double ty = fj - j0;
+  outH = (a * (1.0 - tx) + b * tx) * (1.0 - ty) + (c * (1.0 - tx) + d * tx) * ty;
+  return true;
+}
+
+// AR/Photo 360° 지평선 프로필 병렬 계산 (arVision.ts horizonProfile 와 동일 수식·거리 격자).
+static int arHorizonProfileCpp(
+    const uint8_t* fineRgba, int nFine, double fineSpanM, double fineObsU, double fineObsV,
+    const uint8_t* coarseRgba, int nCoarse, double coarseSpanM, double coarseObsU, double coarseObsV,
+    double eyeElevM, double stepDeg, double nearM, double farM, double growth,
+    float* elevDegOut) {
+  if ((!fineRgba || nFine <= 0) && (!coarseRgba || nCoarse <= 0)) return 0;
+  if (stepDeg <= 0.0 || farM < nearM || !elevDegOut) return 0;
+  constexpr double PI = 3.14159265358979323846;
+  constexpr double D2R = PI / 180.0;
+  constexpr double R2D = 180.0 / PI;
+  constexpr double EARTH_R_M = 6371008.8;
+  constexpr double REFRACTION_K = 0.13;
+
+  int n = (int)std::llround(360.0 / stepDeg);
+  if (n <= 0) return 0;
+
+  std::vector<double> dists;
+  dists.reserve(512);
+  for (double d = nearM; d <= farM; d = std::max(d * growth, d + 15.0)) {
+    dists.push_back(d);
+  }
+  std::vector<double> drop(dists.size());
+  const double curvFactor = (1.0 - REFRACTION_K) / (2.0 * EARTH_R_M);
+  for (size_t j = 0; j < dists.size(); j++) {
+    drop[j] = dists[j] * dists[j] * curvFactor;
+  }
+
+  parallelFor(n, [&](int i) {
+    double az = i * stepDeg * D2R;
+    double se = std::sin(az);
+    double ce = std::cos(az);
+    double best = -90.0;
+    for (size_t j = 0; j < dists.size(); j++) {
+      double d = dists[j];
+      double eastM = d * se;
+      double southM = -d * ce;
+      double h = 0.0;
+      bool ok = false;
+      if (fineRgba && nFine > 0) {
+        ok = sampleTerrariumPatchStrict(fineRgba, nFine, fineSpanM, fineObsU, fineObsV, eastM, southM, h);
+      }
+      if (!ok && coarseRgba && nCoarse > 0) {
+        ok = sampleTerrariumPatchStrict(coarseRgba, nCoarse, coarseSpanM, coarseObsU, coarseObsV, eastM, southM, h);
+      }
+      if (!ok) continue;
+      double e = std::atan2(h - drop[j] - eyeElevM, d) * R2D;
+      if (e > best) best = e;
+    }
+    elevDegOut[i] = (float)best;
+  });
+  return n;
+}
+
+// 외해 연결 바다 마스크 BFS + 3×3 팽창 (demTiles.ts computeConnectedSeaMask 와 동일).
+static bool computeConnectedSeaMaskCpp(const uint8_t* rgba, int size, uint8_t* outMask) {
+  if (!rgba || !outMask || size <= 0) return false;
+  constexpr double SEA_FLOOD_MAX_ELEV_M = 0.05;
+  constexpr double SEA_BORDER_MIN_DEPTH_M = -2.0;
+  constexpr double SEA_ENCLOSED_MIN_DEPTH_M = -15.0;
+  constexpr int SEA_ENCLOSED_MIN_PIXELS = 400;
+
+  const size_t total = (size_t)size * (size_t)size;
+  std::vector<uint8_t> passable(total, 0);
+  size_t validCount = 0;
+  for (size_t i = 0; i < total; i++) {
+    size_t o = i * 4;
+    uint8_t a = rgba[o + 3];
+    uint8_t r = rgba[o];
+    uint8_t g = rgba[o + 1];
+    uint8_t b = rgba[o + 2];
+    if (a < 128 || (r == 0 && g == 0 && b == 0)) continue;
+    validCount++;
+    double elev = r * 256.0 + g + b / 256.0 - 32768.0;
+    if (elev <= SEA_FLOOD_MAX_ELEV_M) passable[i] = 1;
+  }
+  if (validCount == 0) return false;
+
+  std::vector<uint8_t> visited(total, 0);
+  std::vector<uint8_t> sea(total, 0);
+  std::vector<int32_t> queue(total);
+  std::vector<int32_t> component(total);
+  bool hasAnySea = false;
+
+  for (size_t start = 0; start < total; start++) {
+    if (!passable[start] || visited[start]) continue;
+    visited[start] = 1;
+    size_t head = 0, tail = 0, compLen = 0;
+    bool touchesBorder = false;
+    double minElev = std::numeric_limits<double>::infinity();
+    queue[tail++] = (int32_t)start;
+
+    while (head < tail) {
+      int32_t curr = queue[head++];
+      component[compLen++] = curr;
+      size_t o = (size_t)curr * 4;
+      double elev = rgba[o] * 256.0 + rgba[o + 1] + rgba[o + 2] / 256.0 - 32768.0;
+      if (elev < minElev) minElev = elev;
+
+      int x = curr % size;
+      int y = curr / size;
+      if (x == 0 || x == size - 1 || y == 0 || y == size - 1) touchesBorder = true;
+
+      if (x > 0) {
+        int32_t nIdx = curr - 1;
+        if (passable[nIdx] && !visited[nIdx]) { visited[nIdx] = 1; queue[tail++] = nIdx; }
+      }
+      if (x + 1 < size) {
+        int32_t nIdx = curr + 1;
+        if (passable[nIdx] && !visited[nIdx]) { visited[nIdx] = 1; queue[tail++] = nIdx; }
+      }
+      if (y > 0) {
+        int32_t nIdx = curr - size;
+        if (passable[nIdx] && !visited[nIdx]) { visited[nIdx] = 1; queue[tail++] = nIdx; }
+      }
+      if (y + 1 < size) {
+        int32_t nIdx = curr + size;
+        if (passable[nIdx] && !visited[nIdx]) { visited[nIdx] = 1; queue[tail++] = nIdx; }
+      }
+    }
+
+    bool isOcean =
+        (touchesBorder && minElev <= SEA_BORDER_MIN_DEPTH_M) ||
+        ((int)compLen >= SEA_ENCLOSED_MIN_PIXELS && minElev <= SEA_ENCLOSED_MIN_DEPTH_M);
+    if (!isOcean) continue;
+
+    hasAnySea = true;
+    for (size_t k = 0; k < compLen; k++) sea[(size_t)component[k]] = 255;
+  }
+
+  if (!hasAnySea) {
+    std::memset(outMask, 0, total);
+    return true;
+  }
+
+  // 3×3 팽창 병렬 처리
+  parallelFor(size, [&](int y) {
+    int y0 = std::max(0, y - 1);
+    int y1 = std::min(size - 1, y + 1);
+    size_t outRow = (size_t)y * size;
+    for (int x = 0; x < size; x++) {
+      if (sea[outRow + x] > 0) {
+        outMask[outRow + x] = 255;
+        continue;
+      }
+      int x0 = std::max(0, x - 1);
+      int x1 = std::min(size - 1, x + 1);
+      bool hit = false;
+      for (int ny = y0; ny <= y1 && !hit; ny++) {
+        size_t rOff = (size_t)ny * size;
+        for (int nx = x0; nx <= x1; nx++) {
+          if (sea[rOff + nx] > 0) { hit = true; break; }
+        }
+      }
+      outMask[outRow + x] = hit ? 255 : 0;
+    }
+  });
+  return true;
+}
+
 } // namespace bake

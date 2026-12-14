@@ -43,6 +43,7 @@ import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders'; import { createGlobeLocalDetailController, createGlobeLocalDetailUniforms, type GlobeLocalDetailController } from './globeLocalDetail'; import { GLOBE_LOD_RENDER_SCALE, GlobeScaledBlitter } from './globeScaledBlit'; import type { CloudPathData } from '../../utils/weather/weather';
 import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
+import { isAppForeground, useAppActive, waitForAppActive } from '../../hooks/useAppActive';
 
 interface DecodedDem {
   w: number;
@@ -61,7 +62,11 @@ let cachedDem: DecodedDem | null = null;
 let cachedLandMask: DecodedLandMask | null = null;
 let cachedSphereGeo: THREE.BufferGeometry | null = null;
 
-const yieldFrame = (): Promise<void> => new Promise(r => setTimeout(r, 0));
+const yieldFrame = async (): Promise<void> => {
+  await waitForAppActive();
+  await new Promise<void>(r => setTimeout(r, 0));
+  await waitForAppActive();
+};
 
 async function decodePngToRgbaAsync(bytes: Uint8Array): Promise<{ w: number; h: number; rgba: Uint8Array }> {
   const nativeDecoded = await nativeDecodePngRgbaAsync(bytes);
@@ -830,7 +835,10 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const propsRef = useRef({ width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell, cloudRing, cloudRingCenter });
   propsRef.current = { width, height, cx, cy, radius, morph, rotate, subsolar, selectedDate, opacity, showClouds, showCloudShadow, sublunar, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell, cloudRing, cloudRingCenter };
 
+  const appActive = useAppActive();
+
   const renderNow = (force = false) => {
+    if (!isAppForeground()) return;
     const gl = glRef.current;
     const r = rendererRef.current;
     const s = sceneRef.current;
@@ -997,6 +1005,14 @@ export const EarthGlobeGL: React.FC<Props> = ({
     blitterRef.current.end(r as unknown as THREE.WebGLRenderer);
     gl.endFrameEXP();
   };
+
+  useEffect(() => {
+    if (!appActive) {
+      if (lodTimerRef.current) { clearTimeout(lodTimerRef.current); lodTimerRef.current = null; }
+      return;
+    }
+    renderNow();
+  }, [appActive]);
 
   useEffect(() => {
     renderNow();
@@ -1198,6 +1214,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
         ]);
         const threeRenderer = renderer as unknown as THREE.WebGLRenderer;
         while (globeCompiler.hasPending() && matRef.current === mat) {
+          await waitForAppActive();
+          if (matRef.current !== mat) break;
           globeCompiler.step(threeRenderer, 1);
           gl.endFrameEXP();
           await new Promise<void>(r => {

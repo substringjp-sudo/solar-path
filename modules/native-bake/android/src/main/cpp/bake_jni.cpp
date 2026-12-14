@@ -939,3 +939,113 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCityRaster(
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
+
+// 전지구 대기 대순환 12개월 바람장 아틀라스 → 1440×540×4 RGBA8.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildGlobalWindAtlas(
+    JNIEnv* env, jobject, jint year) {
+  constexpr size_t bytes = 1440ULL * 540ULL * 4ULL;
+  std::vector<uint8_t> out(bytes);
+  bake::buildGlobalWindAtlasRgba((int)year, out.data());
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 외해 연결 바다 마스크 BFS + 3×3 팽창 → size*size uint8(0/255).
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeConnectedSeaMask(
+    JNIEnv* env, jobject, jint size, jbyteArray rgbaBytes) {
+  if (size <= 0 || !rgbaBytes) return nullptr;
+  const size_t needIn = (size_t)size * (size_t)size * 4;
+  if ((size_t)env->GetArrayLength(rgbaBytes) < needIn) return nullptr;
+  std::vector<uint8_t> rgba(needIn);
+  env->GetByteArrayRegion(rgbaBytes, 0, (jsize)needIn, reinterpret_cast<jbyte*>(rgba.data()));
+  std::vector<uint8_t> out((size_t)size * (size_t)size, 0);
+  if (!bake::computeConnectedSeaMaskCpp(rgba.data(), (int)size, out.data())) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// AR/Photo 360° 지평선 프로필 병렬 계산 → float32[n].
+// ints = [nFine, nCoarse]
+// scalars = [fineSpanM, fineObsU, fineObsV, coarseSpanM, coarseObsU, coarseObsV, eyeElevM, stepDeg, nearM, farM, growth]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeArHorizonProfile(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray fineRgba, jbyteArray coarseRgba) {
+  if (!intsArr || !scalarsArr) return nullptr;
+  if (env->GetArrayLength(intsArr) < 2 || env->GetArrayLength(scalarsArr) < 11) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int nFine = iv[0], nCoarse = iv[1];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double fineSpan = sc[0], fineU = sc[1], fineV = sc[2];
+  double coarseSpan = sc[3], coarseU = sc[4], coarseV = sc[5];
+  double eyeElevM = sc[6], stepDeg = sc[7], nearM = sc[8], farM = sc[9], growth = sc[10];
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+  if (stepDeg <= 0.0) return nullptr;
+  int n = (int)std::llround(360.0 / stepDeg);
+  if (n <= 0 || n > 14400) return nullptr;
+
+  std::vector<uint8_t> fineBuf;
+  if (nFine > 0 && fineRgba && (size_t)env->GetArrayLength(fineRgba) >= (size_t)nFine * nFine * 4) {
+    fineBuf.resize((size_t)nFine * nFine * 4);
+    env->GetByteArrayRegion(fineRgba, 0, (jsize)fineBuf.size(), reinterpret_cast<jbyte*>(fineBuf.data()));
+  }
+  std::vector<uint8_t> coarseBuf;
+  if (nCoarse > 0 && coarseRgba && (size_t)env->GetArrayLength(coarseRgba) >= (size_t)nCoarse * nCoarse * 4) {
+    coarseBuf.resize((size_t)nCoarse * nCoarse * 4);
+    env->GetByteArrayRegion(coarseRgba, 0, (jsize)coarseBuf.size(), reinterpret_cast<jbyte*>(coarseBuf.data()));
+  }
+  if (fineBuf.empty() && coarseBuf.empty()) return nullptr;
+
+  std::vector<float> out((size_t)n);
+  int written = bake::arHorizonProfileCpp(
+      fineBuf.empty() ? nullptr : fineBuf.data(), fineBuf.empty() ? 0 : nFine, fineSpan, fineU, fineV,
+      coarseBuf.empty() ? nullptr : coarseBuf.data(), coarseBuf.empty() ? 0 : nCoarse, coarseSpan, coarseU, coarseV,
+      eyeElevM, stepDeg, nearM, farM, growth, out.data());
+  if (written != n) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(float)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(float)), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 비압축 MVT(.pbf) 타일 묶음에서 직접 Protobuf 디코드 + 도시 마스크 UMK2 원스톱 래스터화. 취소 시 nullptr.
+// ints = [size, pSize, bldSize, tileCount]
+// scalars = [centerLat, centerLon, halfM, pHalf]
+// tileMeta = [z0, x0, y0, len0, ...]
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeRasterizeUrbanMaskFromPbf(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jintArray tileMetaArr, jbyteArray tileBytes, jlong gen) {
+  if (!intsArr || !scalarsArr || !tileMetaArr || !tileBytes) return nullptr;
+  if (env->GetArrayLength(intsArr) < 4 || env->GetArrayLength(scalarsArr) < 4) return nullptr;
+  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_URBAN, gen > 0 ? (uint64_t)gen : 0ULL);
+  if (cancel.isCancelled()) return nullptr;
+
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  int size = iv[0], pSize = iv[1], bldSize = iv[2], tileCount = iv[3];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  if (size <= 0 || pSize <= 0 || bldSize <= 0 || tileCount <= 0) return nullptr;
+  if (env->GetArrayLength(tileMetaArr) < tileCount * 4) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  double centerLat = sc[0], centerLon = sc[1], halfM = sc[2], pHalf = sc[3];
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+
+  std::vector<int32_t> meta((size_t)tileCount * 4);
+  env->GetIntArrayRegion(tileMetaArr, 0, tileCount * 4, reinterpret_cast<jint*>(meta.data()));
+  jsize totalLen = env->GetArrayLength(tileBytes);
+  if (totalLen <= 0) return nullptr;
+  std::vector<uint8_t> raw((size_t)totalLen);
+  env->GetByteArrayRegion(tileBytes, 0, totalLen, reinterpret_cast<jbyte*>(raw.data()));
+
+  auto packed = bake::rasterizeUrbanMaskFromPbfPacked(
+      size, pSize, bldSize, centerLat, centerLon, halfM, pHalf,
+      tileCount, meta.data(), raw.data(), raw.size(), cancel);
+  if (packed.empty() || cancel.isCancelled()) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}

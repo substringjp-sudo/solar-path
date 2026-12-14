@@ -59,6 +59,13 @@ export interface NativeBakeNative {
   buildRegionalTerrainMesh?(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): unknown;
   buildRegionalTerrainMeshAsync?(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): Promise<unknown>;
   cityRasterAsync?(ints: number[], polyBytes: Uint8Array, roadBytes: Uint8Array): Promise<unknown>;
+  buildGlobalWindAtlas?(year: number): unknown;
+  buildGlobalWindAtlasAsync?(year: number): Promise<unknown>;
+  connectedSeaMask?(size: number, rgbaBytes: Uint8Array): unknown;
+  connectedSeaMaskAsync?(size: number, rgbaBytes: Uint8Array): Promise<unknown>;
+  arHorizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, coarseRgba: Uint8Array): unknown;
+  arHorizonProfileAsync?(ints: number[], scalars: number[], fineRgba: Uint8Array, coarseRgba: Uint8Array): Promise<unknown>;
+  rasterizeUrbanMaskFromPbf?(ints: number[], scalars: number[], tileMeta: number[], tileBytes: Uint8Array, gen?: number): Promise<unknown>;
 }
 
 const ExpoNative = loadExpoNative();
@@ -1606,6 +1613,147 @@ export async function nativeCityRasterAsync(px: number, polys: Float32Array, roa
       new Uint8Array(roads.buffer, roads.byteOffset, roads.byteLength),
     ));
     return raw && raw.byteLength === px * px * 4 ? new Uint8Array(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+const WIND_ATLAS_BYTES = 1440 * 540 * 4;
+
+/** 전지구 대기 대순환 12개월 바람장 아틀라스(1440×540 RGBA8, 동기 JSI/WASM). 미지원/실패 시 null. */
+export function nativeBuildGlobalWindAtlasSync(year = 2026): Uint8Array | null {
+  const b = getBackend();
+  if (typeof b?.buildGlobalWindAtlas !== 'function') return null;
+  try {
+    const raw = toBytes(b.buildGlobalWindAtlas(Math.round(year)), WIND_ATLAS_BYTES);
+    if (!raw) return null;
+    const out = new Uint8Array(raw.length);
+    out.set(raw);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** 전지구 대기 대순환 12개월 바람장 아틀라스(1440×540 RGBA8, 비동기 C++ 멀티스레드). 미지원 시 동기 폴백. */
+export async function nativeBuildGlobalWindAtlasAsync(year = 2026): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildGlobalWindAtlasAsync !== 'function') {
+    return nativeBuildGlobalWindAtlasSync(year);
+  }
+  try {
+    const raw = toBytes(await b.buildGlobalWindAtlasAsync(Math.round(year)), WIND_ATLAS_BYTES);
+    if (!raw) return null;
+    const out = new Uint8Array(raw.length);
+    out.set(raw);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** 외해 연결 바다 마스크 BFS + 3×3 팽창(동기 JSI/WASM). 미지원/실패 시 null. */
+export function nativeConnectedSeaMaskSync(rgba: Uint8Array, size: number): Uint8Array | null {
+  const b = getBackend();
+  if (typeof b?.connectedSeaMask !== 'function' || size <= 0 || rgba.byteLength < size * size * 4) return null;
+  try {
+    const slice = rgba.byteOffset === 0 && rgba.byteLength === size * size * 4
+      ? rgba
+      : rgba.subarray(0, size * size * 4);
+    const raw = toBytes(b.connectedSeaMask(size, slice), size * size);
+    if (!raw) return null;
+    const out = new Uint8Array(raw.length);
+    out.set(raw);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** AR/Photo 360° 지평선 프로필 병렬 계산(비동기 C++ 워커). 미지원/실패 시 null. */
+export async function nativeArHorizonProfileAsync(args: {
+  fine?: { rgba: Uint8Array; n: number; spanM: number; obsU: number; obsV: number } | null;
+  coarse?: { rgba: Uint8Array; n: number; spanM: number; obsU: number; obsV: number } | null;
+  eyeElevM: number;
+  stepDeg?: number;
+  nearM?: number;
+  farM?: number;
+  growth?: number;
+}): Promise<Float32Array | null> {
+  const b = await getBackendAsync();
+  const fn = b?.arHorizonProfileAsync ?? b?.arHorizonProfile;
+  if (typeof fn !== 'function') return null;
+  if (!args.fine && !args.coarse) return null;
+  const stepDeg = args.stepDeg ?? 0.25;
+  const nearM = args.nearM ?? 30;
+  const farM = args.farM ?? 55000;
+  const growth = args.growth ?? 1.015;
+  const n = Math.round(360 / stepDeg);
+  if (n <= 0) return null;
+  try {
+    const fi = args.fine;
+    const co = args.coarse;
+    const ints = [fi?.n ?? 0, co?.n ?? 0];
+    const scalars = [
+      fi?.spanM ?? 1, fi?.obsU ?? 0, fi?.obsV ?? 0,
+      co?.spanM ?? 1, co?.obsU ?? 0, co?.obsV ?? 0,
+      args.eyeElevM, stepDeg, nearM, farM, growth,
+    ];
+    const res = await fn.call(b, ints, scalars, fi?.rgba ?? EMPTY_U8, co?.rgba ?? EMPTY_U8);
+    return toFloat32(res, n);
+  } catch {
+    return null;
+  }
+}
+
+/** 비압축 MVT(.pbf) 타일 묶음에서 직접 Protobuf 디코드 + 도시 마스크 UMK2 원스톱 래스터화(비동기 C++). 미지원/취소/실패 시 null. */
+export async function nativeRasterizeUrbanMaskFromPbf(args: {
+  size: number;
+  pSize: number;
+  bldSize: number;
+  centerLat: number;
+  centerLon: number;
+  halfM: number;
+  pHalf: number;
+  tiles: Array<{ z: number; x: number; y: number; bytes: Uint8Array }>;
+  gen?: number;
+}): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.rasterizeUrbanMaskFromPbf !== 'function' || args.tiles.length === 0) return null;
+  const activeGen = resolveActiveGen('urban', args.gen);
+  if (activeGen === null) return null;
+  try {
+    let totalBytes = 0;
+    const tileMeta: number[] = new Array(args.tiles.length * 4);
+    for (let i = 0; i < args.tiles.length; i++) {
+      const t = args.tiles[i];
+      tileMeta[i * 4] = t.z;
+      tileMeta[i * 4 + 1] = t.x;
+      tileMeta[i * 4 + 2] = t.y;
+      tileMeta[i * 4 + 3] = t.bytes.byteLength;
+      totalBytes += t.bytes.byteLength;
+    }
+    if (totalBytes === 0) return null;
+    const packedTiles = new Uint8Array(totalBytes);
+    let off = 0;
+    for (let i = 0; i < args.tiles.length; i++) {
+      const tb = args.tiles[i].bytes;
+      packedTiles.set(tb, off);
+      off += tb.byteLength;
+    }
+    const res = await b.rasterizeUrbanMaskFromPbf(
+      [args.size, args.pSize, args.bldSize, args.tiles.length],
+      [args.centerLat, args.centerLon, args.halfM, args.pHalf],
+      tileMeta,
+      packedTiles,
+      activeGen,
+    );
+    if (activeGen > 0 && jsChannelGen.urban !== activeGen) return null;
+    const raw = toRawBytes(res);
+    if (!raw || raw.byteLength < 32) return null;
+    const copy = new Uint8Array(raw.byteLength);
+    copy.set(raw);
+    return copy;
   } catch {
     return null;
   }

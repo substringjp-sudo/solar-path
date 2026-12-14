@@ -10,6 +10,7 @@
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { perfBegin, perfEnd, perfMark, perfStartStallWatch, perfPatchTimersForLongTasks } from './appPerf';
 
+const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
 const NO_LOAD_MS = 4000;
 
 let started = false;
@@ -25,7 +26,7 @@ function toggleSky(key: string, on: boolean, extra?: Record<string, number | str
 }
 
 export function perfBeginLoad(name: string): void {
-  if (pending) return;
+  if (!IS_DEV || pending) return;
   const id = perfBegin(`로딩:${name}`);
   pending = {
     name, id, sawBusy: isBusy(getVolumetricStatus()),
@@ -36,7 +37,7 @@ export function perfBeginLoad(name: string): void {
 }
 
 export function startPerfWatch(): void {
-  if (started) return;
+  if (!IS_DEV || started) return;
   started = true;
   perfStartStallWatch();
   perfPatchTimersForLongTasks();

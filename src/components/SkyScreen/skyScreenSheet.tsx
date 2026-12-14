@@ -374,7 +374,7 @@ export function useSkySheet(c: C8) {
     : null;
   useEffect(() => {
     setSkyHeaderActions({
-      openLayers: () => setLayerModalVisible(true), openDev: () => setDevPanelOpen(v => !v),
+      openLayers: () => setLayerModalVisible(true), openDev: __DEV__ ? () => setDevPanelOpen(v => !v) : undefined,
       trackingLabel: headerTrackingLabel, onClearTracking: () => setTrackingTarget(null),
       pickedLabel: headerPickedLabel, pickedDetailOpen,
       onTogglePickedDetail: () => setPickedDetailOpen(v => !v),

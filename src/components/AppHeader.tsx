@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 import { ChevronDown, ChevronUp, Clock, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from './ui/icons';
 import { useCelestialStore } from '../store/useCelestialStore';
+import { useAppActive } from '../hooks/useAppActive';
 import { t, L3 } from '../utils/ui/i18n';
 import { mono as monoFont, space, TOUCH } from '../theme/tokens';
 import type { SavedLocation } from '../store/useCelestialStore';
@@ -42,12 +43,14 @@ const HeaderCompassReadout: React.FC<{
   const getRef = useRef(getView);
   getRef.current = getView;
   const ink = useGlassInk();
+  const appActive = useAppActive();
   const [v, setV] = useState<ViewAzEl | null>(() => {
     const cur = getRef.current?.();
     return cur ? { az: cur.az, el: cur.el, fov: cur.fov ?? 60 } : null;
   });
 
   useEffect(() => {
+    if (!appActive) return undefined;
     const tick = () => {
       const cur = getRef.current?.();
       const next: ViewAzEl | null = cur ? { az: cur.az, el: cur.el, fov: cur.fov ?? 60 } : null;
@@ -56,7 +59,7 @@ const HeaderCompassReadout: React.FC<{
     tick();
     const id = setInterval(tick, 120);
     return () => clearInterval(id);
-  }, []);
+  }, [appActive]);
 
   const label = v
     ? `${azCardinal(v.az)} ${fmtAz(v.az)}° · ${fmtEl(v.el)}°`
@@ -280,7 +283,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         )}
 
         <CollapsibleHeaderSlot visible={showLayersBtn} width={34} marginRight={4}>
-          <PressScale testID="hdr-layers" onPress={skyHeaderActions?.openLayers} onLongPress={skyHeaderActions?.openDev} style={[styles.circleBtn, styles.barIconBtn]} accessibilityLabel={t('layerTitle', language)} accessibilityRole="button">
+          <PressScale testID="hdr-layers" onPress={skyHeaderActions?.openLayers} onLongPress={__DEV__ ? skyHeaderActions?.openDev : undefined} style={[styles.circleBtn, styles.barIconBtn]} accessibilityLabel={t('layerTitle', language)} accessibilityRole="button">
             <SlidersHorizontal size={16} strokeWidth={RING.stroke} color={ICON} />
           </PressScale>
         </CollapsibleHeaderSlot>

@@ -12,7 +12,7 @@ import {
   readAuxBinaryCache,
   writeAuxBinaryCache,
 } from '../cache/binaryCache';
-import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask } from '../../../modules/native-bake';
+import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRasterizeUrbanMaskFromPbf } from '../../../modules/native-bake';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
@@ -698,12 +698,12 @@ export async function fetchUrbanMask(
   const mPerDegLat = 111320;
   const mPerDegLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
 
-  const tFetch = perfStart('MVT', `fetch+decodeUrban(${tiles.length} tiles)`);
-  const decoded = await Promise.all(
+  const tFetch = perfStart('MVT', `fetchUrbanRaw(${tiles.length} tiles)`);
+  const fetched = await Promise.all(
     tiles.map(async (tc) => {
       try {
         const raw = await fetchMvtTileRaw(tc, { signal: opts.signal });
-        return { tc, layers: decodeMvtTile(raw, URBAN_LAYERS) };
+        return { tc, raw };
       } catch {
         return null;
       }
@@ -711,126 +711,140 @@ export async function fetchUrbanMask(
   );
   perfEnd(tFetch);
   if (opts.signal?.aborted) return null;
-  const okTiles = decoded.filter((t): t is NonNullable<typeof t> => t !== null);
+  const okTiles = fetched.filter((t): t is NonNullable<typeof t> => t !== null);
   if (okTiles.length === 0) return null;
-  const tRaster = perfStart('MVT', `rasterizeUrban(size=${size}, pave=${PAVE_SIZE})`);
+  const tRaster = perfStart('MVT', `decode+rasterizeUrban(size=${size}, pave=${PAVE_SIZE})`);
 
-  const toLocal = (tc: TileCoord, u: number, v: number, ext: number) => {
-    const ll = tilePointToLonLat(tc.x, tc.y, tc.z, u, v, ext);
-    return {
-      x: (ll.lon - lon) * mPerDegLon,
-      z: -(ll.lat - lat) * mPerDegLat,
+  // 1순위: C++ 원스톱 경로 (Protobuf 디코드 + 좌표 변환 + 도시 마스크/SDF/가로등 래스터화를 백그라운드에서 일괄 수행)
+  let packedRaw = await nativeRasterizeUrbanMaskFromPbf({
+    size,
+    pSize: PAVE_SIZE,
+    bldSize: BLD_COVER_SIZE,
+    centerLat: lat,
+    centerLon: lon,
+    halfM,
+    pHalf: PAVE_HALF_M,
+    tiles: okTiles.map(({ tc, raw }) => ({ z: tc.z, x: tc.x, y: tc.y, bytes: raw })),
+  });
+
+  // 2순위 폴백: 구버전 네이티브/WASM 환경에서는 JS MVT 디코드 후 명령 버퍼를 전달
+  if (!packedRaw && !opts.signal?.aborted) {
+    const toLocal = (tc: TileCoord, u: number, v: number, ext: number) => {
+      const ll = tilePointToLonLat(tc.x, tc.y, tc.z, u, v, ext);
+      return {
+        x: (ll.lon - lon) * mPerDegLon,
+        z: -(ll.lat - lat) * mPerDegLat,
+      };
     };
-  };
-
-  // C++(Android JNI / Node·Web WASM) 도시 마스크 · 포장 SDF(1024²) · 가로등 빛 웅덩이 래스터화
-  const WATERWAY_HALF_M_NATIVE: Record<string, number> = {
-    river: 18, canal: 10, stream: 3.5, drain: 2.2, ditch: 2.0,
-  };
-  const metaArr: number[] = [];
-  const coordArr: number[] = [];
-  const pushCmd = (op: number, p0: number, p1: number, tc: TileCoord, ext: number, ring: MvtRingPoint[]) => {
-    const n = ring.length;
-    if (n < 2) return;
-    metaArr.push(op, p0, p1, n);
-    for (let i = 0; i < n; i++) {
-      const p = toLocal(tc, ring[i].x, ring[i].y, ext);
-      coordArr.push(p.x, p.z);
-    }
-  };
-  for (const { tc, layers } of okTiles) {
-    const lu = layers.landuse;
-    if (lu) {
-      for (const f of lu.features) {
-        if (f.type !== 3) continue;
-        const cls = String(f.props.class ?? '').toLowerCase();
-        if (URBAN_LANDUSE.has(cls)) {
-          for (const r of extractOuterRings(f.rings)) pushCmd(0, 0, 0, tc, lu.extent, r);
-        } else if (NATURAL_LANDUSE.has(cls)) {
-          for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, lu.extent, r);
+    const WATERWAY_HALF_M_NATIVE: Record<string, number> = {
+      river: 18, canal: 10, stream: 3.5, drain: 2.2, ditch: 2.0,
+    };
+    const metaArr: number[] = [];
+    const coordArr: number[] = [];
+    const pushCmd = (op: number, p0: number, p1: number, tc: TileCoord, ext: number, ring: MvtRingPoint[]) => {
+      const n = ring.length;
+      if (n < 2) return;
+      metaArr.push(op, p0, p1, n);
+      for (let i = 0; i < n; i++) {
+        const p = toLocal(tc, ring[i].x, ring[i].y, ext);
+        coordArr.push(p.x, p.z);
+      }
+    };
+    for (const { tc, raw } of okTiles) {
+      const layers = decodeMvtTile(raw, URBAN_LAYERS);
+      const lu = layers.landuse;
+      if (lu) {
+        for (const f of lu.features) {
+          if (f.type !== 3) continue;
+          const cls = String(f.props.class ?? '').toLowerCase();
+          if (URBAN_LANDUSE.has(cls)) {
+            for (const r of extractOuterRings(f.rings)) pushCmd(0, 0, 0, tc, lu.extent, r);
+          } else if (NATURAL_LANDUSE.has(cls)) {
+            for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, lu.extent, r);
+          }
         }
       }
-    }
-    const lc = layers.landcover;
-    if (lc) {
-      for (const f of lc.features) {
-        if (f.type !== 3) continue;
-        const cls = String(f.props.class ?? '').toLowerCase();
-        if (!NATURAL_LANDCOVER.has(cls)) continue;
-        for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, lc.extent, r);
+      const lc = layers.landcover;
+      if (lc) {
+        for (const f of lc.features) {
+          if (f.type !== 3) continue;
+          const cls = String(f.props.class ?? '').toLowerCase();
+          if (!NATURAL_LANDCOVER.has(cls)) continue;
+          for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, lc.extent, r);
+        }
       }
-    }
-    const pk = layers.park;
-    if (pk) {
-      for (const f of pk.features) {
-        if (f.type !== 3) continue;
-        for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, pk.extent, r);
+      const pk = layers.park;
+      if (pk) {
+        for (const f of pk.features) {
+          if (f.type !== 3) continue;
+          for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, pk.extent, r);
+        }
       }
-    }
-    const bld = layers.building;
-    if (bld) {
-      for (const f of bld.features) {
-        if (f.type !== 3) continue;
-        for (const r of extractOuterRings(f.rings)) pushCmd(2, 0, 0, tc, bld.extent, r);
+      const bld = layers.building;
+      if (bld) {
+        for (const f of bld.features) {
+          if (f.type !== 3) continue;
+          for (const r of extractOuterRings(f.rings)) pushCmd(2, 0, 0, tc, bld.extent, r);
+        }
       }
-    }
-    const tr = layers.transportation;
-    if (tr) {
-      for (const f of tr.features) {
-        if (f.type !== 2) continue;
-        const cls = String(f.props.class ?? '').toLowerCase();
-        const w = ROAD_WIDTH_M[cls];
-        if (!w || String(f.props.brunnel ?? '') === 'tunnel') continue;
-        const lit = LAMP_ROAD_CLASSES.has(cls) ? 1 : 0;
-        for (const line of f.rings) pushCmd(5, w, lit, tc, tr.extent, line);
+      const tr = layers.transportation;
+      if (tr) {
+        for (const f of tr.features) {
+          if (f.type !== 2) continue;
+          const cls = String(f.props.class ?? '').toLowerCase();
+          const w = ROAD_WIDTH_M[cls];
+          if (!w || String(f.props.brunnel ?? '') === 'tunnel') continue;
+          const lit = LAMP_ROAD_CLASSES.has(cls) ? 1 : 0;
+          for (const line of f.rings) pushCmd(5, w, lit, tc, tr.extent, line);
+        }
       }
-    }
-    const wt = layers.water;
-    if (wt) {
-      for (const f of wt.features) {
-        if (f.type !== 3) continue;
-        for (const r of extractOuterRings(f.rings)) pushCmd(3, 0, 0, tc, wt.extent, r);
+      const wt = layers.water;
+      if (wt) {
+        for (const f of wt.features) {
+          if (f.type !== 3) continue;
+          for (const r of extractOuterRings(f.rings)) pushCmd(3, 0, 0, tc, wt.extent, r);
+        }
       }
-    }
-    const ww = layers.waterway;
-    if (ww) {
-      for (const f of ww.features) {
-        if (f.type !== 2) continue;
-        const br = String(f.props.brunnel ?? '');
-        if (br === 'tunnel' || br === 'culvert') continue;
-        const cls = String(f.props.class ?? '').toLowerCase();
-        const rM = WATERWAY_HALF_M_NATIVE[cls] ?? 4;
-        for (const line of f.rings) pushCmd(6, rM, 0, tc, ww.extent, line);
+      const ww = layers.waterway;
+      if (ww) {
+        for (const f of ww.features) {
+          if (f.type !== 2) continue;
+          const br = String(f.props.brunnel ?? '');
+          if (br === 'tunnel' || br === 'culvert') continue;
+          const cls = String(f.props.class ?? '').toLowerCase();
+          const rM = WATERWAY_HALF_M_NATIVE[cls] ?? 4;
+          for (const line of f.rings) pushCmd(6, rM, 0, tc, ww.extent, line);
+        }
       }
-    }
-    const aero = layers.aeroway;
-    if (aero) {
-      for (const f of aero.features) {
-        const cls = String(f.props.class ?? '').toLowerCase();
-        const isRunway = cls === 'runway';
-        if (f.type === 3) {
-          const sub = isRunway ? 1 : (cls === 'taxiway' || cls === 'apron') ? 2 : 0;
-          for (const r of extractOuterRings(f.rings)) pushCmd(4, sub, 0, tc, aero.extent, r);
-        } else if (f.type === 2) {
-          const rM = isRunway ? 22.5 : cls === 'taxiway' ? 9 : 0;
-          if (rM > 0) {
-            const ch = isRunway ? 1 : 0;
-            for (const line of f.rings) pushCmd(7, rM, ch, tc, aero.extent, line);
+      const aero = layers.aeroway;
+      if (aero) {
+        for (const f of aero.features) {
+          const cls = String(f.props.class ?? '').toLowerCase();
+          const isRunway = cls === 'runway';
+          if (f.type === 3) {
+            const sub = isRunway ? 1 : (cls === 'taxiway' || cls === 'apron') ? 2 : 0;
+            for (const r of extractOuterRings(f.rings)) pushCmd(4, sub, 0, tc, aero.extent, r);
+          } else if (f.type === 2) {
+            const rM = isRunway ? 22.5 : cls === 'taxiway' ? 9 : 0;
+            if (rM > 0) {
+              const ch = isRunway ? 1 : 0;
+              for (const line of f.rings) pushCmd(7, rM, ch, tc, aero.extent, line);
+            }
           }
         }
       }
     }
+    packedRaw = await nativeRasterizeUrbanMask({
+      size,
+      pSize: PAVE_SIZE,
+      bldSize: BLD_COVER_SIZE,
+      halfM,
+      pHalf: PAVE_HALF_M,
+      cmdCount: metaArr.length / 4,
+      cmdMeta: Float32Array.from(metaArr),
+      cmdCoords: Float32Array.from(coordArr),
+    });
   }
-  const packedRaw = await nativeRasterizeUrbanMask({
-    size,
-    pSize: PAVE_SIZE,
-    bldSize: BLD_COVER_SIZE,
-    halfM,
-    pHalf: PAVE_HALF_M,
-    cmdCount: metaArr.length / 4,
-    cmdMeta: Float32Array.from(metaArr),
-    cmdCoords: Float32Array.from(coordArr),
-  });
   if (opts.signal?.aborted || !packedRaw) {
     perfEnd(tRaster, 'unavailable');
     return null;

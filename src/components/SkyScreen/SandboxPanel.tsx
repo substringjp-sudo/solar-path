@@ -15,6 +15,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { LocateFixed } from '../ui/icons';
 import { OverlayButton } from '../ui';
+import { useAppActive } from '../../hooks/useAppActive';
 import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
 import { MoveStick, ViewReadout } from './SandboxDials';
@@ -86,13 +87,15 @@ const sameBar = (a: LoadBar | null, b: LoadBar | null) => a === b || (!!a && !!b
 const LoadBarView: React.FC<{ language: 'ko' | 'en' | 'ja'; getLoad: () => LoadProgress | null }> = ({ language, getLoad }) => {
   const get = React.useRef(getLoad);
   get.current = getLoad;
+  const appActive = useAppActive();
   const [bar, setBar] = React.useState<LoadBar | null>(null);
   React.useEffect(() => {
+    if (!appActive) return;
     const tick = () => { const b = loadBar(get.current(), language); setBar(p => (sameBar(p, b) ? p : b)); };
     tick();
     const id = setInterval(tick, 250);
     return () => clearInterval(id);
-  }, [language]);
+  }, [language, appActive]);
   if (!bar) return null;
   const retry = bar.tone === 'retry';
   return (

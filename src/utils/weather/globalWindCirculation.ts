@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
+import { nativeBuildGlobalWindAtlasSync, nativeBuildGlobalWindAtlasAsync } from '../../../modules/native-bake';
 
 const ATLAS_CELL_W = 360;
 const ATLAS_CELL_H = 180;
@@ -458,6 +459,11 @@ export function getGlobalWindAtlasTexture(year = 2026): THREE.DataTexture {
     return cachedWindTex;
   }
 
+  const nativeRgba = nativeBuildGlobalWindAtlasSync(year);
+  if (nativeRgba && nativeRgba.length === ATLAS_W * ATLAS_H * 4) {
+    return windAtlasTextureOf(nativeRgba, decadeKey);
+  }
+
   const rgba = new Uint8Array(ATLAS_W * ATLAS_H * 4);
   const warming = computeWarmingCirculationParams(year);
   for (let m = 0; m < 12; m++) fillWindAtlasRows(rgba, m, warming, 0, ATLAS_CELL_H);
@@ -490,8 +496,7 @@ let windAtlasPromise: Promise<THREE.DataTexture> | null = null;
 let windAtlasPromiseKey = -9999;
 
 /**
- * 아틀라스를 디스크 캐시에서 읽고, 없으면 위도 줄 조각으로 나눠(조각마다 JS 를 양보) 계산한 뒤 디스크에 저장합니다.
- * 같은 식 · 같은 값 — 달라진 것은 JS 를 3.4 s 붙잡지 않는다는 것뿐입니다.
+ * 아틀라스를 디스크 캐시에서 읽고, 없으면 C++ 멀티스레드(미지원 시 위도 줄 조각 JS 폴백)로 계산한 뒤 디스크에 저장합니다.
  */
 export function loadGlobalWindAtlasTexture(year = 2026): Promise<THREE.DataTexture> {
   const decadeKey = Math.round(year / 5);
@@ -504,6 +509,13 @@ export function loadGlobalWindAtlasTexture(year = 2026): Promise<THREE.DataTextu
     const key = `wind_atlas_v1_${year}_${windAtlasFingerprint(year)}`;
     const bytes = await readAuxBinaryCache(key);
     if (bytes && bytes.length === need) return windAtlasTextureOf(bytes, decadeKey);
+
+    const nativeRgba = await nativeBuildGlobalWindAtlasAsync(year);
+    if (nativeRgba && nativeRgba.length === need) {
+      writeAuxBinaryCache(key, nativeRgba);
+      return windAtlasTextureOf(nativeRgba, decadeKey);
+    }
+
     const rgba = new Uint8Array(need);
     const warming = computeWarmingCirculationParams(year);
     const SLICE = 30; // 위도 줄 30 개 ≈ 70 ms

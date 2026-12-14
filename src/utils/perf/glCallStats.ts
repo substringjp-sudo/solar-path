@@ -18,6 +18,8 @@ export interface GlLinkStatsSnapshot {
   byContext: Record<string, { links: number; syncMs: number; waitMs: number; maxLinkMs: number; maxLinksInFrame: number }>;
 }
 
+const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
+
 const stats = new Map<string, Stat>();
 /** 50ms 넘게 막은 호출을 부른 쪽(함수 이름 사슬)별로 모음. */
 const slow = new Map<string, Stat>();
@@ -105,6 +107,7 @@ const PROGRAM_QUERY_METHODS = new Set<string>([
 ]);
 
 export function instrumentGlCalls(gl: unknown, contextLabel = 'sky'): void {
+  if (!IS_DEV) return;
   if (!gl || typeof gl !== 'object') return;
   if (instrumented.has(gl)) return;
   instrumented.add(gl);
@@ -230,6 +233,7 @@ export function instrumentGlCalls(gl: unknown, contextLabel = 'sky'): void {
 
 /** 수동 프레임 경계 통지(endFrameEXP 가 없는 WebGL / 테스트 환경용). */
 export function glLinkFrameBoundary(): void {
+  if (!IS_DEV) return;
   for (const tr of linkTrackers) flushFrameCounter(tr);
 }
 
@@ -269,6 +273,7 @@ export function glLinkStats(): GlLinkStatsSnapshot {
 }
 
 export function glLinkMark(label: string, extra?: Record<string, string | number | boolean>): void {
+  if (!IS_DEV) return;
   const s = glLinkStats();
   perfMark(`GL셰이더링크:${label}`, {
     링크수: s.links,
@@ -322,6 +327,7 @@ export function glCallReport(): string {
 
 /** 시작 로딩이 끝날 때 한 번 로그로. */
 export function glCallMark(label: string): void {
+  if (!IS_DEV) return;
   let n = 0, ms = 0;
   for (const s of stats.values()) { n += s.n; ms += s.ms; }
   perfMark(`GL막힘호출:${label}`, { 횟수: n, ms: Math.round(ms) });

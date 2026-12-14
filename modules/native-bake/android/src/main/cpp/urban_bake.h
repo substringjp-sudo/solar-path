@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 #include "parallel.h"
+#include "mvt_decode.h"
 
 namespace bake {
 
@@ -561,6 +562,61 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     std::memcpy(packed.data() + fOff, fpData.data(), fpData.size() * 4);
   }
   return packed;
+}
+
+// 비압축 MVT(.pbf) 타일 묶음에서 직접 Protobuf 디코드 + 도시 마스크 UMK2 래스터화까지 원스톱 처리.
+// tileMeta: tileCount * 4 int32 [z, x, y, byteLen]
+static std::vector<uint8_t> rasterizeUrbanMaskFromPbfPacked(
+    int size, int pSize, int bldSize,
+    double centerLat, double centerLon, double halfM, double pHalf,
+    int tileCount, const int32_t* tileMeta, const uint8_t* tileBytes, size_t totalBytes,
+    const CancelToken& cancel = CancelToken::none()) {
+  if (cancel.isCancelled() || tileCount <= 0 || !tileMeta || !tileBytes) return {};
+  constexpr double PI = 3.14159265358979323846;
+  const double mPerDegLat = 111320.0;
+  const double mPerDegLon = 111320.0 * std::max(0.2, std::cos(centerLat * PI / 180.0));
+
+  std::vector<size_t> tileOff((size_t)tileCount, 0);
+  size_t cur = 0;
+  for (int t = 0; t < tileCount; t++) {
+    tileOff[t] = cur;
+    int len = tileMeta[t * 4 + 3];
+    if (len > 0) cur += (size_t)len;
+  }
+  if (cur > totalBytes) return {};
+
+  // 타일별 병렬 Protobuf 디코드 → 결정적 순서로 병합
+  std::vector<mvt::UrbanCmdBuffer> perTile((size_t)tileCount);
+  if (!parallelFor(tileCount, [&](int t) {
+    int z = tileMeta[t * 4 + 0];
+    int tx = tileMeta[t * 4 + 1];
+    int ty = tileMeta[t * 4 + 2];
+    int len = tileMeta[t * 4 + 3];
+    if (len <= 0) return;
+    mvt::extractUrbanCommandsFromPbfTile(
+        tileBytes + tileOff[t], (size_t)len,
+        z, tx, ty, centerLat, centerLon, mPerDegLat, mPerDegLon, perTile[t]);
+  }, cancel)) return {};
+  if (cancel.isCancelled()) return {};
+
+  size_t totalMeta = 0, totalCoords = 0;
+  for (int t = 0; t < tileCount; t++) {
+    totalMeta += perTile[t].meta.size();
+    totalCoords += perTile[t].coords.size();
+  }
+  std::vector<float> allMeta;
+  std::vector<float> allCoords;
+  allMeta.reserve(totalMeta);
+  allCoords.reserve(totalCoords);
+  for (int t = 0; t < tileCount; t++) {
+    allMeta.insert(allMeta.end(), perTile[t].meta.begin(), perTile[t].meta.end());
+    allCoords.insert(allCoords.end(), perTile[t].coords.begin(), perTile[t].coords.end());
+  }
+
+  int cmdCount = (int)(allMeta.size() / 4);
+  return rasterizeUrbanMaskPacked(
+      size, pSize, bldSize, halfM, pHalf,
+      cmdCount, allMeta.data(), allCoords.data(), allCoords.size(), cancel);
 }
 
 } // namespace bake

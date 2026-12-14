@@ -105,7 +105,9 @@ const SESSION_IDLE_TIMEOUT_MS = 480;
 const SPIKE_DT_MS = 33.5;
 const SPIKE_CPU_MS = 18.0;
 
-let enabled = true;
+const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
+
+let enabled = IS_DEV;
 let sessionIdCounter = 0;
 let frameSeq = 0;
 
@@ -494,9 +496,10 @@ export function isCameraPerfEnabled(): boolean {
 }
 
 export function setCameraPerfEnabled(on: boolean): void {
-  if (enabled === on) return;
-  enabled = on;
-  if (!on && activeSamples.length > 0) {
+  const next = IS_DEV && on;
+  if (enabled === next) return;
+  enabled = next;
+  if (!next && activeSamples.length > 0) {
     flushCameraSession('disabled');
   }
   notify();

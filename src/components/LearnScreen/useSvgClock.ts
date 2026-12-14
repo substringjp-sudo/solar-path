@@ -3,14 +3,28 @@
  *
  * Android/Web의 react-native-svg에서 Animated.Value를 SVG 속성에 직접 바인딩할 때
  * 갱신이 누락되는 문제를 피하기 위해, 목표 fps로 스로틀링된 경과 시간(초)을 제공합니다.
+ *
+ * 탭이 비활성(`SvgClockActiveProvider` = false)이거나 앱이 백그라운드(`useAppActive` = false)일 때는
+ * requestAnimationFrame 루프를 즉시 정지해 불필요한 CPU/배터리 소모를 막습니다.
  */
-import { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useAppActive } from '../../hooks/useAppActive';
+
+const SvgClockActiveContext = createContext<boolean>(true);
+
+export const SvgClockActiveProvider: React.FC<{ active: boolean; children: React.ReactNode }> = ({
+  active,
+  children,
+}) => React.createElement(SvgClockActiveContext.Provider, { value: active }, children);
 
 export function useSvgClock(fps = 24, active = true): number {
   const [t, setT] = useState(0);
+  const ctxActive = useContext(SvgClockActiveContext);
+  const appActive = useAppActive();
+  const isRunning = active && ctxActive && appActive;
 
   useEffect(() => {
-    if (!active) return undefined;
+    if (!isRunning) return undefined;
     let raf = 0;
     let start: number | null = null;
     let lastEmit = -Infinity;
@@ -27,7 +41,7 @@ export function useSvgClock(fps = 24, active = true): number {
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [fps, active]);
+  }, [fps, isRunning]);
 
   return t;
 }

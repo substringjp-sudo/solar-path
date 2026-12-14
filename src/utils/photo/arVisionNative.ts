@@ -15,6 +15,7 @@ import {
   type GroundElevation, type HorizonProfile, type RgbFrame,
 } from './arVision';
 import { loadCpuDemBlock, combineSamplers, type TileDecoder } from '../terrain/demCpu';
+import { nativeArHorizonProfileAsync } from '../../../modules/native-bake';
 
 /** 분석 화면 가로 화소. 판정과 같은 크기(240 × 세로 비율)입니다. */
 export const VISION_FRAME_WIDTH = 240;
@@ -69,7 +70,14 @@ export function loadTerrainSampler(lat: number, lon: number): Promise<TerrainSam
     const elev = combineSamplers(fine?.elevAtGround ?? null, coarse?.elevAtGround ?? null);
     const ground = elev(0, 0);
     const eyeElevM = Math.max(0, ground ?? 0) + EYE_HEIGHT_M;
-    const horizon = await horizonProfileAsync(elev, eyeElevM);
+    const nativeElevDeg = await nativeArHorizonProfileAsync({
+      fine: fine?.patch ?? null,
+      coarse: coarse?.patch ?? null,
+      eyeElevM,
+    });
+    const horizon: HorizonProfile = nativeElevDeg
+      ? { stepDeg: 0.25, elevDeg: nativeElevDeg }
+      : await horizonProfileAsync(elev, eyeElevM);
     return { horizon, elev, eyeElevM };
   })().catch(() => null);
   terrainCache.set(key, job);

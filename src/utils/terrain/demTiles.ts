@@ -54,6 +54,7 @@ export { demTileUrl };
 // 경위도 ↔ 타일 좌표와 타일의 지상 거리는 순수 기하라 `demGeometry.ts` 에 있습니다(Node 판정이 불러올 수 있게). 여기서는 같은 이름으로 다시 내보냅니다.
 import { lonLatToTileFloat, moveObserver, tileSpanMetres } from './demGeometry';
 import { perfStart, perfEnd } from '../perf/perfTrace';
+import { nativeConnectedSeaMaskSync } from '../../../modules/native-bake';
 export { lonLatToTileFloat, tileSpanMetres };
 
 export const DEM_TILE_SIZE_PX = 256;
@@ -703,6 +704,8 @@ function dilateMask3x3(src: Uint8Array, size: number): Uint8Array {
  */
 export function computeConnectedSeaMask(rgba: Uint8Array, size: number): Uint8Array | null {
   if (size <= 0 || rgba.length < size * size * 4) return null;
+  const nativeMask = nativeConnectedSeaMaskSync(rgba, size);
+  if (nativeMask) return nativeMask;
   const total = size * size;
   const passable = new Uint8Array(total);
   let validCount = 0;

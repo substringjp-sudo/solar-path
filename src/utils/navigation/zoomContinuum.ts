@@ -234,6 +234,10 @@ export const settleDurationMs = (from: number, to: number, rate: number) => {
   return Math.max(160, Math.min(650, (3 * Math.abs(d)) / Math.abs(rate) * 1000));
 };
 export const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp01(t), 3);
+export const easeInOutCubic = (t: number) => {
+  const x = clamp01(t);
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+};
 /**
  * 두 손가락 줌의 최근 표본(ms, 진행도)에서 손을 뗀 순간의 속도(진행도/초). 표본이 0.1 초 안에 없거나
  * 마지막 표본이 오래됐으면(손가락을 멈춘 뒤 뗌) 0.

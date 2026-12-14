@@ -131,7 +131,7 @@ function AppContent() {
 
   // 앱 마운트 시 백그라운드 데이터(날씨, 지형 캐시 등) 프리로드 실행
   React.useEffect(() => {
-    startPerfWatch();
+    if (__DEV__) startPerfWatch();
     perfMark('앱:첫 마운트(AppContent)');
     preloadInitialData();
   }, [preloadInitialData]);

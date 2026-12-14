@@ -15,6 +15,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { color as DARK, mono, radius } from '../../theme/tokens';
+import { useAppActive } from '../../hooks/useAppActive';
 import { L3 } from '../../utils/ui/i18n';
 import {
   EYE_RANGE, EYE_TICKS, ZOOM_RANGE, ZOOM_TICKS,
@@ -263,8 +264,10 @@ interface ReadoutProps {
 export const ViewReadout: React.FC<ReadoutProps> = ({ language, getView, eyeHeightM, intervalMs = 200 }) => {
   const get = useRef(getView);
   get.current = getView;
+  const appActive = useAppActive();
   const [v, setV] = useState<ViewAzEl | null>(() => get.current());
   useEffect(() => {
+    if (!appActive) return;
     const tick = () => {
       const n = get.current();
       setV(p => (viewDiffers(p, n) ? (n ? { az: n.az, el: n.el } : null) : p));
@@ -272,7 +275,7 @@ export const ViewReadout: React.FC<ReadoutProps> = ({ language, getView, eyeHeig
     tick();
     const id = setInterval(tick, intervalMs);
     return () => clearInterval(id);
-  }, [intervalMs]);
+  }, [intervalMs, appActive]);
   const azT = v ? fmtAz(v.az) : '—';
   const elT = v ? fmtEl(v.el) : '—';
   const eyeLabel = L3(language, '높이', 'HGT', '高さ');

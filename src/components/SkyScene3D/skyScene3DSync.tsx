@@ -6,6 +6,7 @@
  */
 import { getPrimarySky, setPrimarySky } from './primarySky';
 import React, { useRef, useCallback, useEffect } from 'react';
+import { AppState } from 'react-native';
 
 import * as THREE from 'three';
 import { pickTargetAt } from '../../utils/terrain/pickTarget';
@@ -159,7 +160,7 @@ export function useSky3D2(c: C2) {
       if ((before?.icao ?? '') !== (m?.icao ?? '') || (before?.timeMs ?? 0) !== (m?.timeMs ?? 0) || prevSig !== sig) { requestRender(3); }
     }).catch(() => {});
     pull();
-    const id = setInterval(pull, 10 * 60_000);
+    const id = setInterval(() => { if (AppState.currentState === 'active') pull(); }, 10 * 60_000);
     return () => { alive = false; ctl.abort(); clearInterval(id); };
   }, [metarLat, metarLon, requestRender]);
   useEffect(() => { layersRef.current = layers; sceneDirtyRef.current = true; lastAppliedTuningRef.current = null; requestRender(3); }, [layers, requestRender]);
@@ -390,8 +391,8 @@ export function useSky3D2(c: C2) {
     const startProgress = zoomProgressRef.current;
     const targetProgress = (60 - 30) / 90; // 지상 1인칭 관측 FOV 60° (0.333)
     const startTime = performance.now();
-    // 멀리서 내려올수록 조금 더 길게(지구본 3.0 → 1.5 s, 상공 1.3 → 0.8 s).
-    const duration = 600 + 340 * Math.max(0, startProgress - targetProgress);
+    // 멀리서 내려올수록 더 여유 있게(지구본 3.0 → ~3.0 s, 우주 2.35 → ~2.6 s, 위성 1.5 → ~2.1 s).
+    const duration = Math.round(1300 + 650 * Math.max(0, startProgress - targetProgress));
 
     const animateDive = () => {
       const nowTime = performance.now();

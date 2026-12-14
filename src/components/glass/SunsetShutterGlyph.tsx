@@ -16,6 +16,7 @@ import { useGlassInk } from './useGlassTone';
 import { color as DARK } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { clamp01 } from '../../utils/math';
+import { useAppActive } from '../../hooks/useAppActive';
 
 export type SunsetShutterVariant = 'camera' | 'sun' | 'astro' | 'timelapse' | 'sim';
 
@@ -131,6 +132,7 @@ export const SunsetShutterGlyph: React.FC<{
   sunColor?: string;
   busy?: boolean;
 }> = ({ variant, sunColor = DARK.accent, busy = false }) => {
+  const appActive = useAppActive();
   const initialSnap = React.useRef<SunsetShutterVariant | null>(
     lastShutterSnapshot && Date.now() - lastShutterSnapshot.ts < 600 && lastShutterSnapshot.variant !== variant
       ? lastShutterSnapshot.variant
@@ -153,12 +155,13 @@ export const SunsetShutterGlyph: React.FC<{
 
   React.useEffect(() => {
     lastShutterSnapshot = { variant, ts: Date.now() };
+    if (!appActive) return undefined;
     // 새 화면의 글리프는 옛 글리프가 사라지기 '전'에 렌더되므로, 떠 있는 동안 시각을 계속 갱신해 둡니다(직전 모양 판별용).
     const id = setInterval(() => {
       lastShutterSnapshot = { variant, ts: Date.now() };
     }, 250);
     return () => clearInterval(id);
-  }, [variant]);
+  }, [variant, appActive]);
 
   const runEnterAnim = React.useCallback((next: SunsetShutterVariant) => {
     if (next === 'timelapse') {
@@ -228,16 +231,16 @@ export const SunsetShutterGlyph: React.FC<{
 
   // 타임랩스 눈금이 흐릅니다(촬영 중엔 3배 빠르게).
   React.useEffect(() => {
-    if (shown !== 'timelapse') return undefined;
+    if (!appActive || shown !== 'timelapse') return undefined;
     flow.setValue(0);
     const loop = Animated.loop(Animated.timing(flow, { toValue: 1, duration: busy ? 700 : 2000, easing: Easing.linear, useNativeDriver: false }));
     loop.start();
     return () => loop.stop();
-  }, [shown, busy, flow]);
+  }, [shown, busy, flow, appActive]);
 
   // 사진(노을) 모드: 원 안에서 가끔 구름이 스쳐 지나감 / sim 모드: 해가 궤적 위를 가끔 지나감(같은 리듬).
   React.useEffect(() => {
-    if (shown !== 'sun' && shown !== 'sim') {
+    if (!appActive || (shown !== 'sun' && shown !== 'sim')) {
       cloudX.setValue(0);
       return undefined;
     }
@@ -252,18 +255,18 @@ export const SunsetShutterGlyph: React.FC<{
     );
     loop.start();
     return () => loop.stop();
-  }, [shown, cloudX]);
+  }, [shown, cloudX, appActive]);
 
   // 촬영 중: 돔이 숨 쉬듯.
   React.useEffect(() => {
-    if (!busy) { pulse.setValue(1); return undefined; }
+    if (!appActive || !busy) { pulse.setValue(1); return undefined; }
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 0.45, duration: 450, useNativeDriver: false }),
       Animated.timing(pulse, { toValue: 1, duration: 450, useNativeDriver: false }),
     ]));
     loop.start();
     return () => loop.stop();
-  }, [busy, pulse]);
+  }, [busy, pulse, appActive]);
 
   const ink = useGlassInk();
   const WHITE = ink.scheme === 'light' ? 'rgba(15,23,42,0.9)' : 'rgba(255,255,255,0.9)';

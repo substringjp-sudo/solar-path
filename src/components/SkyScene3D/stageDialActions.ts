@@ -4,7 +4,7 @@
 import { P_BASE } from './SkyScene3DTypes';
 import {
   altitudeForProgress,
-  easeOutCubic,
+  easeInOutCubic,
   HANDOFF_ALT_M,
   mapZoomRate,
   P_GLOBE_FADE_END,
@@ -17,10 +17,14 @@ import type { C1 } from './skyScene3DState';
 
 export function buildStageDialActions(c: C1) {
   const animateProgress = (from: number, target: number, duration: number, keepCenter: boolean) => {
+    if (Math.abs(target - from) < 1e-4 || duration <= 0) {
+      c.applyZoomProgressRef.current(target, keepCenter ? { force: true, keepCenter: true } : { force: true });
+      return;
+    }
     const t0 = performance.now();
     const step = () => {
       const t = Math.max(0, Math.min(1, (performance.now() - t0) / duration));
-      const p = from + (target - from) * easeOutCubic(t);
+      const p = from + (target - from) * easeInOutCubic(t);
       if (t < 1) {
         c.applyZoomProgressRef.current(p, keepCenter ? { keepCenter: true } : undefined);
         c.settleFrameRef.current = requestAnimationFrame(step);
@@ -36,12 +40,17 @@ export function buildStageDialActions(c: C1) {
     enterSpaceFromSatellite: () => {
       if (c.overrideSceneTimeMsRef.current !== null || c.remoteViewRef.current !== null) return;
       c.cancelSettleRef.current();
-      animateProgress(Math.max(P_HANDOFF, c.zoomProgressRef.current), 2.35, 520, true);
+      const from = Math.max(P_HANDOFF, c.zoomProgressRef.current);
+      const target = 2.35;
+      const duration = Math.round(1150 + 550 * Math.max(0, target - from));
+      animateProgress(from, target, duration, true);
     },
     landToGround: () => {
       if (c.overrideSceneTimeMsRef.current !== null || c.remoteViewRef.current !== null) return;
       c.cancelSettleRef.current();
-      animateProgress(c.zoomProgressRef.current, P_BASE, 540, false);
+      const from = c.zoomProgressRef.current;
+      const duration = Math.round(1300 + 650 * Math.max(0, from - P_BASE));
+      animateProgress(from, P_BASE, duration, false);
     },
     setSatelliteDial: (patch: { altKm?: number; fovZoom?: number; tiltDeg?: number; yawDeg?: number; exagScale?: number }) => {
       if (patch.altKm !== undefined && Number.isFinite(patch.altKm)) {
