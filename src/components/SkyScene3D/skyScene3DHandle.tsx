@@ -355,12 +355,14 @@ export function useSky3D1(c: C1) {
             const dw = glRef.current.drawingBufferWidth;
             const dh = glRef.current.drawingBufferHeight;
             const bufKey = `${dw}x${dh}`;
-            if (dw > 0 && dh > 0 && bufKey !== bufSizeRef.current) {
-              bufSizeRef.current = bufKey;
+            if (dw > 0 && dh > 0) {
               rendererRef.current.setSize(dw, dh, false);
               rendererRef.current.setViewport(0, 0, dw, dh);
               rendererRef.current.setScissor(0, 0, dw, dh);
               rendererRef.current.setScissorTest(false);
+            }
+            if (dw > 0 && dh > 0 && bufKey !== bufSizeRef.current) {
+              bufSizeRef.current = bufKey;
               cameraRef.current.aspect = dw / Math.max(1, dh);
               cameraRef.current.updateProjectionMatrix();
               composerRef.current?.setSize(dw, dh);
@@ -400,6 +402,7 @@ export function useSky3D1(c: C1) {
             const snapshot = await GLView.takeSnapshotAsync(glRef.current, {
               format: options.format ?? 'jpeg',
               compress: options.compress ?? 0.85,
+              ...(dw > 0 && dh > 0 ? { rect: { x: 0, y: 0, width: dw, height: dh } } : {}),
             });
             const uriStr = snapshot
               ? (typeof snapshot.uri === 'string' ? snapshot.uri : snapshot.localUri || '')

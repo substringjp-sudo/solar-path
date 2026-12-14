@@ -337,7 +337,7 @@ export function runVolStage2(c: VolC2) {
    */
   const MOON_FULL = 2.5e-6;
   const NIGHT_REF_DIM = 0.0485;
-  const MOON_DIM = 0.036;
+  const MOON_DIM = 0.0315;
   const ADAPT_NATURAL_CD = 0.00085; // 자연 암순응 기준 휘도(대기광+별빛) — 도심(0.009)은 불변, 농촌 암부 실루엣 확보
   const moonExposureOf = (mAlt: number, mGain: number, cityA: number) => {
     if (mGain <= 0) return 0;
@@ -346,13 +346,16 @@ export function runVolStage2(c: VolC2) {
     const moonAltDim = 0.22 + 0.78 * moonAltT * moonAltT * (3 - 2 * moonAltT);
     return autoExposure(Math.max(15, mAlt)) * MOON_DIM * moonAltDim * (mGain / MOON_FULL) * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(La, 1e-4));
   };
-  /** 현재 HDR 버퍼 휘도 → 실제 물리(태양 단위) 휘도 환산 배율: 낮=1, 달밤=moonGain×moonBlend, 무월야=1→MOON_FULL 연속 보간. */
-  const meterPhysScaleFor = () => {
+  /** 현재 HDR 버퍼 휘도 → 실제 물리(태양 단위) 휘도 환산 배율: updateCity의 terrainIrrScale 역수와 일치시켜 박명→밤 전 구간 단차 제거. */
+  const meterPhysScaleFor = (tableExp: number) => {
     if (moonGain > 0) return Math.max(1e-10, moonGain * Math.max(0.02, moonBlend));
-    if (vst.lastTrueSunAlt >= -10) return 1;
-    const nbRaw = Math.max(0, Math.min(1, (-10 - vst.lastTrueSunAlt) / 7));
-    const nb = nbRaw * nbRaw * (3 - 2 * nbRaw);
-    return Math.exp(Math.log(MOON_FULL) * nb);
+    if (vst.lastTrueSunAlt >= -7.5) return 1;
+    const cityA = vst.cityState?.adaptCd ?? 0;
+    const nightExpBase = autoExposure(45) * NIGHT_REF_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, ADAPT_NATURAL_CD));
+    const cityPhysScale = Math.min(1, Math.max(1e-10, (Math.max(1e-4, tableExp) * MOON_FULL) / Math.max(1e-4, nightExpBase)));
+    const ntRaw = Math.max(0, Math.min(1, (-7.5 - vst.lastTrueSunAlt) / 2.5));
+    const nt = ntRaw * ntRaw * (3 - 2 * ntRaw);
+    return Math.exp(Math.log(cityPhysScale) * nt);
   };
   /** 도시 불빛(2026-11-13): SQM ≈ 14.5 + 1.08·(6.5 − 3.5c), 렌더 단위 = cd/m² × 4.3e-6 ÷ g. */
   const CD_TO_RENDER = 4.3e-6;

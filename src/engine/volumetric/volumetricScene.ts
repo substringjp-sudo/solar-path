@@ -342,7 +342,7 @@ export async function createVolumetricScene(
         // GPU 안 결정: 직전 프레임에 구워 둔 16×16 을 셰이더가 측광 → 곡선 → 부드럽게(읽기 없음). 톤맵 셰이더가 결과 텍스처를 곱합니다.
         meterGainOn.value = 1;
         const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
-        const physScale = meterPhysScaleFor();
+        const physScale = meterPhysScaleFor(tableExp);
         const stepped = exposureMeter.gpuStep(renderer, { tableExp, physScale, w: 1, dt: Math.max(dt, 0.08), tau: vst.isInteracting ? 0.16 : 0.45 });
         // 화면 표시(개발 패널)·해 원반 밝기용 거울: 조작 중에는 건너뛰고 초기 안정화 뒤 느슨한 주기로 4바이트 읽기.
         if (stepped && !vst.isInteracting && vst.renderedFrames >= 240 && exposureMeter.gpuMirrorDue(24)) {
@@ -364,7 +364,7 @@ export async function createVolumetricScene(
         const hdrLum = exposureMeter.lastLum();
         if (hdrLum != null && exposureMeter.takeFresh()) {
           const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
-          const physScale = meterPhysScaleFor();
+          const physScale = meterPhysScaleFor(tableExp);
           const physExp = hdrAutoExposure(hdrLum, physScale);
           volumetricStats.hdrLum = hdrLum;
           const ratio = Math.max(0.15, Math.min(2.0, physExp / tableExp));

@@ -73,7 +73,13 @@ export function captureLastFrameIdle(
   lastCaptureWallMs = now;
   void (async () => {
     try {
-      const snap = await GLView.takeSnapshotAsync(gl, { format: 'jpeg', compress: 0.72 });
+      const dw = gl.drawingBufferWidth;
+      const dh = gl.drawingBufferHeight;
+      const snap = await GLView.takeSnapshotAsync(gl, {
+        format: 'jpeg',
+        compress: 0.72,
+        ...(dw > 0 && dh > 0 ? { rect: { x: 0, y: 0, width: dw, height: dh } } : {}),
+      });
       const srcUri = snap ? (typeof snap.uri === 'string' ? snap.uri : snap.localUri || '') : '';
       if (!srcUri) return;
       await FileSystem.copyAsync({ from: srcUri, to: paths.img });

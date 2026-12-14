@@ -69,7 +69,17 @@ export function glStage3(k: GK3) {
               height: Math.max(1, Math.round(gl.drawingBufferHeight * volSurfaceScale)),
             };
         const szKey = `${volTarget.width}x${volTarget.height}`;
-        if (szKey !== volSizeRef.current) { vol.setSize(volTarget.width, volTarget.height); volSizeRef.current = szKey; }
+        if (szKey !== volSizeRef.current) {
+          vol.setSize(volTarget.width, volTarget.height);
+          volSizeRef.current = szKey;
+          // postprocessing EffectComposer.setSize 가 공유 renderer 의 크기·뷰포트를 절반 해상도로 덮어쓰므로 즉시 원본 드로잉 버퍼 크기로 복원합니다.
+          if (gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0) {
+            renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
+            renderer.setViewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+            renderer.setScissor(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+            renderer.setScissorTest(false);
+          }
+        }
         const effBillow = isLowSpec ? false : (volSet.volumetricBillow ?? true);
         const effCells = !isLowSpec;
         const effEdgeRough = isLowSpec ? 0 : 0.5;

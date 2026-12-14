@@ -36,17 +36,17 @@ export const METER_GAIN_MIN = 0.125;
 export const METER_GAIN_MAX = 4;
 /** 순응 시정수(초). */
 export const METER_TAU_SEC = 0.9;
-/** HDR 물리 로그 측광 범위 (24 EV: 2^-18 ≈ 3.8e-6 ~ 2^6 = 64). */
-export const HDR_LOG2_MIN = -18;
+/** HDR 물리 로그 측광 범위 (28 EV: 2^-22 ≈ 2.4e-7 ~ 2^6 = 64 — 박명·야간 극저휘도 클리핑 방지). */
+export const HDR_LOG2_MIN = -22;
 export const HDR_LOG2_MAX = 6;
 /** 낮 기준 ACES 입력 키값(출력 ~18% 회색) 및 인간 시각 명순응·암순응 연속 곡선 상수. */
-export const HDR_KEY_DAY = 0.24;
-export const HDR_KEY_SCOTOPIC = 0.055;
-export const HDR_KEY_DARK = 0.0012;
+export const HDR_KEY_DAY = 0.175;
+export const HDR_KEY_SCOTOPIC = 0.036;
+export const HDR_KEY_DARK = 0.0007;
 export const HDR_ADAPT_LUM = 0.0012;
 export const HDR_ADAPT_GAMMA = 0.38;
-export const HDR_SCOTOPIC_LUM = 4e-5;
-export const HDR_SCOTOPIC_GAMMA = 0.48;
+export const HDR_SCOTOPIC_LUM = 6e-5;
+export const HDR_SCOTOPIC_GAMMA = 0.5;
 
 /** 순수 함수 — 16×16 로그-HDR 8비트 코드 → 장면 기하평균 물리 휘도(L_hdr). */
 export function hdrLumOf(codes: ArrayLike<number>, stride = 4): number {
@@ -72,7 +72,7 @@ export function hdrLumOf(codes: ArrayLike<number>, stride = 4): number {
 
 /** 순수 함수 — HDR 버퍼 평균 휘도(hdrLum)와 물리 휘도 환산 배율(physScale) → 낮·박명·달밤·무월야 단일 연속 시각 순응 곡선 기반 목표 노출(E). */
 export function hdrAutoExposure(hdrLum: number, physScale = 1): number {
-  const l = Math.max(1e-6, hdrLum);
+  const l = Math.max(1e-7, hdrLum);
   const lPhys = Math.max(1e-12, l * Math.max(1e-10, physScale));
   const scotopic = HDR_KEY_DARK + (HDR_KEY_SCOTOPIC - HDR_KEY_DARK) * Math.pow(lPhys / (lPhys + HDR_SCOTOPIC_LUM), HDR_SCOTOPIC_GAMMA);
   const photopic = (HDR_KEY_DAY - HDR_KEY_SCOTOPIC) * Math.pow(lPhys / (lPhys + HDR_ADAPT_LUM), HDR_ADAPT_GAMMA);
@@ -140,7 +140,7 @@ const FRAG_HDR = [
   `    for (int i = 0; i < ${METER_TAPS}; i++) {`,
   '      vec2 uv = (cell + (vec2(float(i), float(j)) + 0.5) / TAPS) / N;',
   '      vec3 c = max(texture2D(tSrc, uv).rgb, vec3(0.0));',
-  '      float l = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-6, 64.0);',
+  '      float l = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-7, 64.0);',
   '      acc += clamp((log2(l) - LOG2_MIN) / LOG2_SPAN, 0.0, 1.0);',
   '    }',
   '  }',
@@ -213,7 +213,7 @@ const GPU_STEP_FRAG = [
   '    }',
   '  }',
   '  float norm = acc / wSum;',
-  '  float l = max(1e-6, exp2(LOG2_MIN + norm * LOG2_SPAN));',
+  '  float l = max(1e-7, exp2(LOG2_MIN + norm * LOG2_SPAN));',
   '  float lPhys = max(1e-12, l * max(uPhysScale, 1e-10));',
   '  float scotopic = KEY_DARK + (KEY_SCOTOPIC - KEY_DARK) * pow(lPhys / (lPhys + SCOTOPIC_LUM), SCOTOPIC_GAMMA);',
   '  float photopic = (KEY_DAY - KEY_SCOTOPIC) * pow(lPhys / (lPhys + ADAPT_LUM), ADAPT_GAMMA);',

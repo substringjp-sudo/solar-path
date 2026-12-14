@@ -60,6 +60,10 @@ export function glStage4(k: GK4) {
         });
       }
 
+      renderer.setViewport(0, 0, dw, dh);
+      renderer.setScissor(0, 0, dw, dh);
+      renderer.setScissorTest(false);
+
       const accumDir = accumDirectiveRef.current;
       if (accumDir) {
         const threeRenderer = renderer as unknown as THREE.WebGLRenderer;
@@ -73,6 +77,8 @@ export function glStage4(k: GK4) {
           });
         }
         if (accumDir.pendingResolve) {
+          renderer.setViewport(0, 0, dw, dh);
+          renderer.setScissorTest(false);
           composerNow.resolveAccumulation(threeRenderer, {
             exposureGain: accumDir.pendingResolve.gain,
             shadowLift: accumDir.pendingResolve.shadowLift,
@@ -95,8 +101,6 @@ export function glStage4(k: GK4) {
           useFixedGround: batchAcc.fixedGround,
         });
       } else {
-        renderer.setViewport(0, 0, dw, dh);
-        renderer.setScissorTest(false);
         composerNow.render(renderer as unknown as THREE.WebGLRenderer, scene, camera);
       }
 
