@@ -242,7 +242,9 @@ export const fetchMetarReports = async (lat: number, lon: number, signal?: Abort
   const url = `https://aviationweather.gov/api/data/metar?bbox=${(lat - d).toFixed(2)},${(lon - d).toFixed(2)},${(lat + d).toFixed(2)},${(lon + d).toFixed(2)}&format=json&hours=6`;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 8000);
-  signal?.addEventListener('abort', () => ctl.abort());
+  const onAbort = () => ctl.abort();
+  if (signal?.aborted) ctl.abort();
+  else signal?.addEventListener('abort', onAbort, { once: true });
   try {
     const res = await fetch(url, { signal: ctl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -257,6 +259,7 @@ export const fetchMetarReports = async (lat: number, lon: number, signal?: Abort
     return [];
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 };
 

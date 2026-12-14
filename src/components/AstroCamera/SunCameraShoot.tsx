@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { EARTH_RADIUS_M } from '../../utils/earth';
 import { Platform, Alert, Vibration } from 'react-native';
+import { useAppActive } from '../../hooks/useAppActive';
 
 import { localDateString } from '../../utils/localDate';
 import { weatherCacheKey } from '../../utils/cache/cachePolicy';
@@ -565,6 +566,7 @@ export type C7 = C6 & ReturnType<typeof useSunShoot>;
 
 export function useSunAstro(c: C7) {
   const { astroMonochromeRedRef, setAstroMonochromeRed, astroSimParamsRef, setAstroProgress, previewUri, isCapturing, astroBusyRef, language, astroAbortRef, astroStopEarlyRef, astroCountdownSkipRef, setAstroStopEarlyReq, setAstroResult, setSimPreviewUri, setSimPreviewError, setAstroSaved, setIsCapturing, astroSettingsRef, astroShotSummary, setAstroNightPhase, setAstroCountdownSec, gyroBurstPeakRef, sensorAttitudeNow, effectiveAz, effectivePitch, currentTime, horizonRef, latitude, longitude, selectedLensId, simVFovDeg, gearBagRef, camInterpolated, optics, terrainSamplerRef, setAstroResultIso, astroResult, astroSaving, astroSaved, setAstroSaving, mediaPermission, requestMediaPermission, isUploading, setIsUploading, addMyPhoto, landscapeScore, weatherScore, capturedWeatherInfo, capturedSimSample, simPreviewUri, setPreviewUri, setCapturedQrData, setCapturedZoneHist, visible, cameraPermission, requestCameraPermission, handleCapture, startTimelapse, timelapseMode, activeTlPlanRef, cameraTab, cameraScene } = c;
+  const appActive = useAppActive();
   const handleAstroToggleRed = useCallback(() => {
     const next = !astroMonochromeRedRef.current;
     astroMonochromeRedRef.current = next;
@@ -906,11 +908,11 @@ export function useSunAstro(c: C7) {
   const runScheduledCaptureRef = useRef(runScheduledCapture);
   runScheduledCaptureRef.current = runScheduledCapture;
   useEffect(() => {
-    if (!visible || !cameraScene) return undefined;
+    if (!visible || !cameraScene || !appActive) return undefined;
     setAutoNowMs(Date.now());
     const id = setInterval(() => setAutoNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [visible, cameraScene]);
+  }, [visible, cameraScene, appActive]);
   useEffect(() => {
     if (autoStartAt != null && autoStartDue(autoStartAt, autoNowMs)) {
       setAutoStartAt(null);

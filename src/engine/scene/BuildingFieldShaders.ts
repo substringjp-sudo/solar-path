@@ -384,23 +384,22 @@ void main() {
   float fogExcess = max(0.0, uBeta - 0.026);
   float effKm = dKm * (1.1 + fogExcess * 6.0);
   vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.35 * dKm);
-  float koschGate = smoothstep(0.005, 0.045, T.g);
-  float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-  float fogTrans = T.g * mix(1.0, 0.55, hazeAmt) * koschGate;
+  float KoschDead = smoothstep(0.005, 0.045, T.g);
+  float hazeMix = clamp(1.0 - T.g * 0.72 * KoschDead, 0.0, 1.0);
   float nightPhase = smoothstep(3.0, -4.5, uSunAltDeg);
   vec3 daySurfRad = (uSurfaceIrr * 0.38 + uHazeRadiance * 0.14) * uExposure;
   vec3 daySurfSrgb = atm_display_ground(daySurfRad, uSaturation, uSunAltDeg);
-  vec3 dayHazeSrgb = atm_display(uHazeRadiance * 1.18, uSaturation, uSunAltDeg);
-  vec3 daySrgb = mix(daySurfSrgb, dayHazeSrgb, clamp(1.0 - T.g * 0.68, 0.0, 1.0));
+  vec3 hazeSrgb = atm_display(uHazeRadiance * 1.18, uSaturation, uSunAltDeg);
+  vec3 daySrgb = mix(daySurfSrgb, hazeSrgb, hazeMix);
   // 볼륨 구름·땅 알갱이와 동일한 셀 격자 디더(stipple)를 실어 낮이나 안개 속에서 매끈한 회색 판으로 튀지 않게 합니다.
   float dNoise = bf_grainCellNoise(1.7);
-  float stippleW = clamp(1.0 + dNoise * 0.18, 0.82, 1.18);
-  float dayAlpha = 0.84 * fogTrans * stippleW;
-  vec3 nightSrgb = vec3(0.020, 0.024, 0.034);
-  float nightVis = max(clamp(uWinGlow * 1.6, 0.0, 1.0), nightPhase * 0.80);
-  float nightAlpha = nightVis * 0.86 * fogTrans * clamp(1.0 + dNoise * 0.10, 0.90, 1.10);
-  vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase) * clamp(1.0 + dNoise * 0.06, 0.94, 1.06);
-  float alpha = mix(dayAlpha, nightAlpha, nightPhase) * coreEdge * fade;
+  float stippleW = clamp(1.0 + dNoise * 0.14, 0.86, 1.14);
+  vec3 nightSurfSrgb = vec3(0.020, 0.024, 0.034);
+  vec3 nightSrgb = mix(nightSurfSrgb, hazeSrgb, hazeMix * 0.85);
+  vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase) * clamp(1.0 + dNoise * 0.05, 0.95, 1.05);
+  // 헤이즈 때문에 건물을 투명하게 만들지 않고 실루엣은 그대로 존재하되(색만 헤이즈로 수렴), 코어 가장자리와 25~30km 경계만 페이드합니다.
+  float baseAlpha = mix(0.88 * stippleW, 0.92 * clamp(1.0 + dNoise * 0.08, 0.92, 1.08), nightPhase);
+  float alpha = clamp(baseAlpha, 0.0, 1.0) * coreEdge * fade;
   gl_FragColor = vec4(finalSrgb, alpha);
 }
 `;

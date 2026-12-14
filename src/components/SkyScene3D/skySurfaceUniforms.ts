@@ -323,6 +323,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const ctl = new AbortController();
   farLightAbortRef.current = ctl;
   farLightLoadingRef.current = true;
+  farLightLocKeyRef.current = lightLocKey;
   const cLat = center.lat;
   const cLng = center.lng;
   const lightMap = fullLightMap();
@@ -432,11 +433,17 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         }
       })();
     } catch (e) {
+      if (farLightAbortRef.current === ctl && farLightLocKeyRef.current === lightLocKey) {
+        farLightLocKeyRef.current = '';
+      }
       if (__DEV__) console.warn('[FarLights] 불빛 타일 읽기 실패', e);
     } finally {
       perfEnd(pTotal);
       if (farLightAbortRef.current === ctl) {
         farLightLoadingRef.current = false;
+        if (ctl.signal.aborted && farLightLocKeyRef.current === lightLocKey) {
+          farLightLocKeyRef.current = '';
+        }
         if (showedStatus) setVolumetricStatus({ farLightsLoading: false });
       }
     }

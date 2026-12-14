@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { Renderer } from 'expo-three';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
+import { isAppForeground } from '../../hooks/useAppActive';
 import { D2R } from '../../utils/math';
 import {
   assembleCachedDemRgba,
@@ -569,12 +570,12 @@ export class SatelliteBridgeScene {
   /** 전환 겹침 구간에서 렌더 배율 상한(1 = 제한 없음). */
   public setQualityCap(cap: number): void { if (Math.abs(this.frame.maxScale - cap) > 1e-3) { this.frame.maxScale = cap; this.requestRender(); } }
   public requestRender(): void {
-    if (this.disposed) return;
+    if (this.disposed || !isAppForeground()) return;
     this.dirty = true;
     if (this.rafId !== null) return;
     this.rafId = requestAnimationFrame(() => {
       this.rafId = null;
-      if (this.disposed || !this.dirty) return;
+      if (this.disposed || !this.dirty || !isAppForeground()) return;
       this.dirty = false;
 
       let keepAnimating = false;

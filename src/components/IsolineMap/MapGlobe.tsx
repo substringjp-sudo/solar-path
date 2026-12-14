@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo, useCallback, useImperativeHandle } from 'react';
 import { StyleSheet, View, PanResponder } from 'react-native';
+import { useAppActive } from '../../hooks/useAppActive';
 import Svg, { Circle, Path, G, Defs, RadialGradient, LinearGradient, Stop, Text as SvgText, TSpan, Rect, ClipPath } from 'react-native-svg';
 import * as d3 from 'd3-geo';
 import { WORLD_LAND } from '../../utils/terrain/worldLand';
@@ -155,10 +156,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   // ⚠ PanResponder 는 한 번만 만듭니다. 그 안에서 props·상태를 직접 읽으면
   //   **처음 그린 때의 값**에 묶입니다(탭이 비활성일 때 떠 있던 구는 영영
   //   손을 안 받았습니다). 모두 ref 로 읽습니다.
+  const appActive = useAppActive();
   const live = useRef({ rotate, scale, fovZoom, morph, isActive, onViewChange, onViewChanging, minRadius, maxRadius, onSelectLocation, visible,
     /** 구 자신의 손짓·관성이 움직이는 중 — 그동안 부모의 `setView` 는 형태만 받습니다(한 프레임 늦은 자리로 되돌려 떨지 않게). */
     selfDriving: false });
-  live.current.isActive = isActive && (interactive ?? visible);
+  live.current.isActive = isActive && appActive && (interactive ?? visible);
   live.current.visible = visible;
   /** 숨은 동안 손잡이로 받은 값이 아직 그려지지 않았는가 — 그동안은 상태로 live 를 덮어쓰지 않습니다. */
   const hiddenDirty = useRef(false);
@@ -300,6 +302,16 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     if (inertiaFrame.current !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(inertiaFrame.current);
     inertiaFrame.current = null;
   };
+  useEffect(() => {
+    if (!isActive || !visible || !appActive) {
+      live.current.selfDriving = false;
+      stopInertia();
+      if (frame.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(frame.current);
+        frame.current = null;
+      }
+    }
+  }, [isActive, visible, appActive]);
   const pushSample = () => {
     const now = Date.now();
     const arr = dragSamples.current;
@@ -323,6 +335,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     if (speedPx > maxPx) { vl *= maxPx / speedPx; vp *= maxPx / speedPx; }
     let last = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const step = () => {
+      if (!live.current.isActive || !live.current.visible) {
+        inertiaFrame.current = null;
+        live.current.selfDriving = false;
+        return;
+      }
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const h = Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
@@ -558,6 +575,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   const [lineFade, setLineFade] = useState(1);
   const lineFadeRef = useRef(1);
   useEffect(() => {
+    if (!isActive || !visible || !appActive) {
+      lineFadeRef.current = lineTarget;
+      setLineFade(lineTarget);
+      return;
+    }
     let raf = 0;
     let last = Date.now();
     const step = () => {
@@ -572,7 +594,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     };
     if (lineFadeRef.current !== lineTarget) raf = requestAnimationFrame(step);
     return () => { if (raf) cancelAnimationFrame(raf); };
-  }, [lineTarget]);
+  }, [lineTarget, isActive, visible, appActive]);
   const subTerminatorPaths = lineFade > 0.01 ? (subTerminatorPathsLive.length > 0 ? subTerminatorPathsLive : subTerminatorPathsLast.current) : subTerminatorPathsLive;
 
   const sunMarker = useMemo(() => {

@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { InteractionManager } from 'react-native';
+import { useAppActive } from '../../hooks/useAppActive';
 import { localDateString } from '../../utils/localDate';
 import { weatherCacheKey, findEntry, findNearestEntry } from '../../utils/cache/cachePolicy';
 import { pickTerrainForLocation, fallbackTerrain } from '../../utils/terrain/terrainPick';
@@ -23,6 +24,7 @@ import type { C3 } from './SunCameraSense';
 
 export function useSunWeather(c: C3) {
   const { currentTime, latitude, longitude, setEclipseOn, eclipseOn, setEclipseTick, eclipseTick, weatherCacheList, visible, cameraTab, addWeatherCache, terrainCacheList, goldenTimeInfo, terrainSamplerRef, horizonRef, rawRotationRef, fusionRef } = c;
+  const appActive = useAppActive();
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [simPreviewUri, setSimPreviewUri] = useState<string | null>(null);
   /** 3D 썸네일을 못 만든 이유. 칸을 조용히 지우지 않고 여기 적습니다. */
@@ -60,11 +62,11 @@ export function useSunWeather(c: C3) {
   );
   useEffect(() => { if (!eclipseBase) setEclipseOn(false); }, [eclipseBase]);
   useEffect(() => {
-    if (!eclipseOn) return;
+    if (!eclipseOn || !visible || !appActive) return;
     setEclipseTick(Date.now());
     const id = setInterval(() => setEclipseTick(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [eclipseOn]);
+  }, [eclipseOn, visible, appActive]);
   const eclipseEvent = eclipseBase ? { ...eclipseBase, now: stageAt(eclipseBase.plan, eclipseTick) } : null;
 
   // ── 동적 일몰/일출 방위각 계산 (현재 날짜 & 위도/경도 물리계산 기준) ──

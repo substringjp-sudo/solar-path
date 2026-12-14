@@ -12,6 +12,8 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { P_BASE, TELE_MAX, TELE_MIN } from './SkyScene3DTypes';
 
 export interface SkyGesturesContext {
+  isActive: boolean;
+  isActiveRef: React.MutableRefObject<boolean>;
   disableGesturesRef: React.MutableRefObject<boolean>;
   cameraAzimuthPropRef: React.MutableRefObject<number | undefined>;
   markAdjustingRef: React.MutableRefObject<(on: boolean) => void>;
@@ -104,7 +106,7 @@ function launchDragInertia(
   let prevMs = performance.now();
   const tick = () => {
     const cur = ctxRef.current;
-    if (cur.zoomProgressRef.current >= P_FADE_START || cur.trackingTargetRef.current) { rafRef.current = null; return; }
+    if (!cur.isActiveRef.current || cur.zoomProgressRef.current >= P_FADE_START || cur.trackingTargetRef.current) { rafRef.current = null; return; }
     const tMs = performance.now();
     const stepSec = Math.min(0.05, Math.max(0.001, (tMs - prevMs) / 1000));
     prevMs = tMs;
@@ -136,6 +138,9 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
   const inertiaRafRef = useRef<number | null>(null);
   const stopInertia = () => { if (inertiaRafRef.current !== null) { cancelAnimationFrame(inertiaRafRef.current); inertiaRafRef.current = null; } };
   useEffect(() => stopInertia, []);
+  useEffect(() => {
+    if (!ctx.isActive) stopInertia();
+  }, [ctx.isActive]);
 
   const beginPinch = (dist: number) => {
     const c = ctxRef.current;

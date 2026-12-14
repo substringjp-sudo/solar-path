@@ -722,6 +722,19 @@ export function useSky3D0(c: C0) {
         cancelAnimationFrame(animFrameRef.current);
         animFrameRef.current = 0;
       }
+      if (overlayFrameRef.current !== null) {
+        cancelAnimationFrame(overlayFrameRef.current);
+        overlayFrameRef.current = null;
+      }
+      if (settleFrameRef.current !== null) {
+        cancelAnimationFrame(settleFrameRef.current);
+        settleFrameRef.current = null;
+      }
+      if (divingAnimFrameRef.current !== null) {
+        cancelAnimationFrame(divingAnimFrameRef.current);
+        divingAnimFrameRef.current = null;
+        setDivingLocation(null);
+      }
     }
   }, [isActive, requestRender]);
 

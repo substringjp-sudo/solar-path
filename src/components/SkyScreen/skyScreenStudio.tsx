@@ -8,6 +8,7 @@ import { perfAction, perfBegin as appPerfBegin, perfEnd as appPerfEnd } from '..
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Dimensions } from 'react-native';
 import { barometricAltitudeM } from '../../hooks/useBarometerAltitude';
+import { useAppActive } from '../../hooks/useAppActive';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { getInterpolatedWeather } from '../../utils/weather/weather';
 import { isTimelineUsable, type SkyTimeline } from '../../utils/weather/skyTimeline';
@@ -231,6 +232,7 @@ export type C5 = C4 & ReturnType<typeof useSkyStudioA>;
 
 export function useSkyStudioB(c: C5) {
   const { sceneRef, sandboxShootMode, sandboxGearActive, sandboxTlPreviewing, wantPhotoLongExp, longExpAbortRef, longExpReqRef, longExpBusyRef, setSandboxLongExpBusy, sandboxAstroSettings, sandboxAstroSummary, setSandboxLongExpProgress, currentTimeRef, sandboxEffShutterS, interpolatedWeather, effectiveSandboxGearBag, buildArHorizon, terrainData, eyeH, sunAzimuth, sunAltitude, sandboxWindLayers, setSandboxZoneHist, setSandboxSkyline, setSandboxLongExpUri, expertMode, isCameraOverlayActive, ascended, isSliding, setSandboxLiveView, isTimeMachineEnabled, setTimeMachineEnabled, sandboxLongExpUri, currentTime, sandboxGearBagOpen } = c;
+  const appActive = useAppActive();
   const runSandboxLongExp = useCallback(async () => {
     const sky = sceneRef.current;
     const st = sky?.getRenderState?.();
@@ -379,7 +381,7 @@ export function useSkyStudioB(c: C5) {
   const isGestureBlocked = useCelestialStore(s => s.isGestureBlocked);
   const [sandboxViewSig, setSandboxViewSig] = useState<string>('');
   useEffect(() => {
-    if (!expertMode || isCameraOverlayActive || ascended) return undefined;
+    if (!appActive || !expertMode || isCameraOverlayActive || ascended) return undefined;
     const poll = () => {
       if (longExpBusyRef.current || isSliding || isGestureBlocked) return;
       const v = sceneRef.current?.getRenderState?.()?.view;
@@ -399,7 +401,7 @@ export function useSkyStudioB(c: C5) {
     poll();
     const id = setInterval(poll, 400);
     return () => clearInterval(id);
-  }, [expertMode, isCameraOverlayActive, ascended, sandboxShootMode, sandboxGearActive, wantPhotoLongExp, isSliding, isGestureBlocked]);
+  }, [appActive, expertMode, isCameraOverlayActive, ascended, sandboxShootMode, sandboxGearActive, wantPhotoLongExp, isSliding, isGestureBlocked]);
 
   // 샌드박스 모드에서는 현재 시각 자동 흐름(초·분 시계 진행)이 발생하지 않도록 시각을 고정합니다.
   useEffect(() => {
@@ -421,6 +423,7 @@ export function useSkyStudioB(c: C5) {
   );
   useEffect(() => {
     const shouldSynthesize =
+      appActive &&
       expertMode &&
       !isCameraOverlayActive &&
       !ascended &&
@@ -484,7 +487,7 @@ export function useSkyStudioB(c: C5) {
       longExpAbortRef.current?.abort();
       sceneRef.current?.cancelLongExposure?.();
     };
-  }, [expertMode, isCameraOverlayActive, ascended, sandboxTlPreviewing, sandboxShootMode, sandboxGearActive, wantPhotoLongExp, sandboxEffShutterS, effectiveSandboxGearBag, sandboxGearBagOpen, isSliding, isGestureBlocked, sandboxViewSig, currentTime, sandboxSheetOpen, astroSynthKey, runSandboxLongExp]);
+  }, [appActive, expertMode, isCameraOverlayActive, ascended, sandboxTlPreviewing, sandboxShootMode, sandboxGearActive, wantPhotoLongExp, sandboxEffShutterS, effectiveSandboxGearBag, sandboxGearBagOpen, isSliding, isGestureBlocked, sandboxViewSig, currentTime, sandboxSheetOpen, astroSynthKey, runSandboxLongExp]);
 
 
   return { runSandboxLongExp, isGestureBlocked, sandboxViewSig, setSandboxViewSig, sandboxSheetOpen, setSandboxSheetOpen, sandboxLongExpUriRef, astroSynthDoneKeyRef, astroSynthKey };
