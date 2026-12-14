@@ -26,6 +26,7 @@ import { applyOpticalGearToPhoto } from '../../utils/photo/photoPipeline';
 import { hasViewfinderOpticsOverlay } from '../AstroCamera/ViewfinderOpticsOverlay';
 import { intrinsicsFromHfov, type HorizonProfile as ArHorizonProfile } from '../../utils/photo/arVision';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';
+import type { ToyboxMode } from '../../engine/scene/ToyboxTypes';
 import type { C4 } from './skyScreenScene';
 import { ALIGN_VIEW_OFFSET_Y, SANDBOX_ASTRO_CAPS } from './skyScreenShared';
 
@@ -45,6 +46,7 @@ export function useSkyStudioA(c: C4) {
   const [sandboxWb, setSandboxWb] = useState<PhotoWbPreset | null>(null);
   const [sandboxGearBag, setSandboxGearBag] = useState<CameraGearBagState>(() => createDefaultGearBag());
   const [sandboxGearBagOpen, setSandboxGearBagOpen] = useState<boolean>(false);
+  const [toyboxMode, setToyboxMode] = useState<ToyboxMode>(null);
   const [sandboxZoneHist, setSandboxZoneHist] = useState<ZoneHistogramResult | null>(null);
   const [sandboxSkyline, setSandboxSkyline] = useState<GuidedSkylineResult | null>(null);
   const [sandboxLiveView, setSandboxLiveView] = useState<{ az: number; el: number; fov: number; roll: number }>({
@@ -227,7 +229,7 @@ export function useSkyStudioA(c: C4) {
   const wantPhotoLongExp = sandboxShootMode === 'photo' && sandboxShutterS != null && sandboxShutterS >= 4;
 
 
-  return { sandboxExposure, setSandboxExposure, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sceneSkySettings, sandboxWb, setSandboxWb, sandboxGearBag, setSandboxGearBag, sandboxGearBagOpen, setSandboxGearBagOpen, sandboxZoneHist, setSandboxZoneHist, sandboxSkyline, setSandboxSkyline, sandboxLiveView, setSandboxLiveView, graphicsQuality, effectiveSandboxGearBag, sandboxGearActive, sandboxGearBadge, sandboxAstroSettings, setSandboxAstroSettings, sandboxTlPlan, setSandboxTlPlan, collapseNonce, setCollapseNonce, sandboxLongExpUri, setSandboxLongExpUri, sandboxLongExpBusy, setSandboxLongExpBusy, sandboxLongExpProgress, setSandboxLongExpProgress, sandboxTlPreviewing, setSandboxTlPreviewing, sandboxTlClock, setSandboxTlClock, sbPreviewTimerRef, sbPreviewOriginRef, stopSandboxTlPreview, startSandboxTlPreview, sandboxAstroSummary, longExpReqRef, longExpBusyRef, longExpAbortRef, weatherEvalMs, interpolatedWeather, baroCalibDoneRef, buildArHorizon, sandboxWindLayers, sandboxOptics, sandboxExpoAdvice, sandboxEffShutterS, wantPhotoLongExp };
+  return { sandboxExposure, setSandboxExposure, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sceneSkySettings, sandboxWb, setSandboxWb, sandboxGearBag, setSandboxGearBag, sandboxGearBagOpen, setSandboxGearBagOpen, toyboxMode, setToyboxMode, sandboxZoneHist, setSandboxZoneHist, sandboxSkyline, setSandboxSkyline, sandboxLiveView, setSandboxLiveView, graphicsQuality, effectiveSandboxGearBag, sandboxGearActive, sandboxGearBadge, sandboxAstroSettings, setSandboxAstroSettings, sandboxTlPlan, setSandboxTlPlan, collapseNonce, setCollapseNonce, sandboxLongExpUri, setSandboxLongExpUri, sandboxLongExpBusy, setSandboxLongExpBusy, sandboxLongExpProgress, setSandboxLongExpProgress, sandboxTlPreviewing, setSandboxTlPreviewing, sandboxTlClock, setSandboxTlClock, sbPreviewTimerRef, sbPreviewOriginRef, stopSandboxTlPreview, startSandboxTlPreview, sandboxAstroSummary, longExpReqRef, longExpBusyRef, longExpAbortRef, weatherEvalMs, interpolatedWeather, baroCalibDoneRef, buildArHorizon, sandboxWindLayers, sandboxOptics, sandboxExpoAdvice, sandboxEffShutterS, wantPhotoLongExp };
 }
 export type C5 = C4 & ReturnType<typeof useSkyStudioA>;
 

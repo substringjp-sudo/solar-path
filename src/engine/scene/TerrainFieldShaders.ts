@@ -428,6 +428,27 @@ vec3 hazeLitWeight(vec3 dir, float distM) {
   return vec3(w / 8.0);
 }
 
+/**
+ * Oren-Nayar 거친 확산 반사 계수(Lambert 대비 배율) — 산 표면 유형별 거칠기(σ, rad) 반영.
+ * 숲(σ≈0.85)은 역광·사광에서 수관 내부 그림자로 반사가 크게 줄고, 바위(σ≈0.52)는 선명한 광물 대비,
+ * 눈(σ≈0.20)은 다중산란으로 부드럽게 퍼집니다.
+ */
+float mountainOrenNayarRatio(vec3 N, vec3 L, vec3 V, float sigma) {
+  float s2 = sigma * sigma;
+  float A = 1.0 - 0.5 * s2 / (s2 + 0.33);
+  float B = 0.45 * s2 / (s2 + 0.09);
+  float ndl = max(0.0, dot(N, L));
+  float ndv = max(0.001, dot(N, V));
+  vec3 Lp = L - N * ndl;
+  vec3 Vp = V - N * ndv;
+  float lpLen = length(Lp);
+  float vpLen = length(Vp);
+  float cosPhi = (lpLen > 1e-4 && vpLen > 1e-4) ? max(0.0, dot(Lp, Vp) / (lpLen * vpLen)) : 0.0;
+  float sinAlpha = sqrt(max(0.0, 1.0 - min(ndl, ndv) * min(ndl, ndv)));
+  float tanBeta = sqrt(max(0.0, 1.0 - max(ndl, ndv) * max(ndl, ndv))) / max(max(ndl, ndv), 0.05);
+  return clamp(A + B * cosPhi * sinAlpha * min(tanBeta, 2.0), 0.25, 1.25);
+}
+
 void main() {
 #ifdef TERRAIN_LAMP_OUT
   // 근거리(~1.58km) 가로등 빛 웅덩이 + 원거리(12.5~55km) 빛지도 기반 고밀도 도시 빛알갱이
@@ -839,7 +860,9 @@ void main() {
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
-  float ndl = max(0.0, dot(n, sun));
+  float ndlSunDot = dot(n, sun);
+  float ndlSunRaw = max(0.0, ndlSunDot);
+  float ndl = ndlSunRaw;
 
   // ── 산이 드리우는 그림자 ────────────────────────────────────────────────
   //
@@ -887,20 +910,20 @@ void main() {
     shade = max(shade, bldShade);
   }
   shade *= shadowDirectVis;
-  ndl *= 1.0 - shade;
-
   // ── 구름이 드리우는 그림자 ──────────────────────────────────────────────
   // 지상 좌표별 직달 투과율을 구운 지도에서 읽습니다 (utils/cloudShadowMap).
   // 여기서도 깎는 것은 직달뿐입니다 — 구름 그늘도 하늘은 봅니다.
   float cloudT = cloudShadowAt(vGround);   // 직달 투과율 — 구름 그늘이면 0 쪽
-  ndl *= cloudT;
+  float sunVis = (1.0 - shade) * cloudT;
+  ndl = ndlSunRaw * sunVis;
 
   // ── 달빛 입체 음영 및 산 그림자 ──────────────────────────────────────────
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float moonUp = max(0.0, sin(uMoonAltRad));
-  float ndlMoon = max(0.0, dot(n, moon));
+  float ndlMoonDot = dot(n, moon);
+  float ndlMoonRaw = max(0.0, ndlMoonDot);
   if (useBakedShade) {
     if (shadowDirectVis > 0.001 && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
       float hzMoon = -0.10 + (bakedHzSample.b + bakedHzSample.a) * 0.60;
@@ -921,20 +944,32 @@ void main() {
     moonShade = max(moonShade, bldMoonShade);
   }
   moonShade *= shadowDirectVis;
-  ndlMoon *= 1.0 - moonShade;
-  ndlMoon *= cloudT;
+  float moonVis = (1.0 - moonShade) * cloudT;
+  float ndlMoon = ndlMoonRaw * moonVis;
 
-  // ── 경사: 급하면 암반(밝고 회색), 완만하면 흙·수풀(어둡고 따뜻) ──────────
+  // 지형 하늘 보임(AO)·볼록도(능선>0.5, 골짜기<0.5): 암반·숲 분류 및 양 경로 조명에서 공유
+  float convex = 0.5, aoV = 1.0;
+  if (hasAmbSample) {
+    float rp = dem_probeRadiusM();
+    float fadeAmb = 1.0 - smoothstep(rp * 0.6, rp * 0.97, length(vGround));
+    aoV = mix(0.93, ambSample.r, fadeAmb);
+    convex = mix(0.5, ambSample.g, fadeAmb);
+  }
+
+  // ── 산 표면 분류: 숲(나무 산) · 돌산(급경사/능선/수목한계선 위 암반) · 저지대 흙/초지 ──
   //
-  // ⚠ 경사는 **기울기(rise/run = tanθ)** 로 재야 합니다. 흔히 쓰는
-  //   1 − n.y 는 전혀 다른 값입니다 — 작은 각에서 θ²/2 라서, 기울기 0.21
-  //   (12°) 인 사면도 0.022 밖에 안 됩니다. 그걸 기울기 기준 문턱
-  //   (0.10~0.50) 에 넣으면 **이 항이 통째로 죽습니다.** 실제로 그렇게 짰다가
-  //   화소 11,366 개의 색조가 0.5918 **하나로 고정**돼 나왔습니다.
-  //   땅이 판지처럼 보이던 원인이 이것입니다.
-  float rockMask = smoothstep(0.10, 0.50, slope);
-  vec3 albRock = uAlbedo * vec3(1.10, 1.18, 1.32);
-  vec3 albSoil = uAlbedo * vec3(1.00, 0.90, 0.76);
+  // 기존 rockMask = smoothstep(0.10, 0.50, slope) 은 6°~26° 일반 숲 사면까지 모두 밝은 암반으로
+  // 처리해 나무로 덮인 산이 햇빛을 과도하게 반사했습니다. 실제 산림은 ~32°~38°(tanθ≈0.62~0.78)까지
+  // 수관이 덮이며, 돌산/암벽은 급경사·볼록한 암릉·수목한계선(treelineM) 이상에서 드러납니다.
+  float treelineM = min(1750.0, max(950.0, uSnowLineM - 350.0));
+  float alpineRock = smoothstep(treelineM - 250.0, treelineM + 350.0, vElevM);
+  float steepRock = smoothstep(0.48, 0.96, slope);
+  float ridgeRock = smoothstep(0.54, 0.72, convex) * smoothstep(0.28, 0.62, slope) * 0.70;
+  float outcropRock = smoothstep(0.58, 0.78, tn_noise(wGround / 280.0 + vec2(13.7, 29.1))) * smoothstep(0.30, 0.65, slope) * 0.60;
+  float rockMask = clamp(max(max(steepRock, ridgeRock), max(outcropRock, alpineRock * 0.85)), 0.0, 1.0);
+  vec3 albRock = uAlbedo * vec3(1.12, 1.18, 1.28);
+  vec3 albSoil = uAlbedo * vec3(0.95, 0.90, 0.76);
+  vec3 albForest = uAlbedo * vec3(0.42, 0.62, 0.40);
   vec3 alb = mix(albSoil, albRock, rockMask);
 
   // ── 조간대: 젖은 모래는 마른 것의 절반쯤 밝기 ────────────────────────────
@@ -1048,8 +1083,57 @@ void main() {
     snowDrift = clamp(0.88 + 0.24 * tn_noise(wGround / 24.0 + 11.4) + 0.08 * voxelGrain, 0.72, 1.15);
     snowMask = clamp(baseSnow * slopeHold * roadClear * shoreMelt * (1.0 - waterMix), 0.0, 0.96);
   }
+  // ── 산림(나무로 덮인 산) 마스크 및 물리적 흡수·산란 BRDF ──────────────────────
+  // 도시·포장·조간대·내륙수면·암반·설원을 제외한 구릉·산지 사면을 수관(forestMask)으로 분류합니다.
+  float hillOrUpland = clamp(max(smoothstep(0.035, 0.14, slope), smoothstep(10.0, 45.0, elevF)), 0.0, 1.0);
+  float shoreClear = smoothstep(1.8, 7.0, elevF);
+  float nonNat = clamp(max(max(urbanMask, paveAny), max(wet, waterMix)), 0.0, 1.0);
+  float forestMask = clamp(hillOrUpland * shoreClear * (1.0 - rockMask) * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0);
+  float rockNatMask = clamp(rockMask * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0);
+  float canopyVar = 0.86 + 0.28 * tn_noise(wGround / 180.0 + vec2(7.3, 19.1));
+  // 비볼륨(폴백) 경로용 알베도에 숲 흡수 반영
+  alb = mix(alb, albForest * canopyVar, forestMask);
   vec3 albSnow = vec3(0.28, 0.31, 0.36) * snowDrift;
   alb = mix(alb, albSnow, snowMask);
+
+  // 표면별 물리 산란 거칠기(Oren-Nayar σ) 및 수관 자기그림자/다중산란 계수:
+  //   - 숲(나무 산): σ=0.85, 역광 시 나무 수관 뒤쪽 그림자가 보여 반사 급감(0.54×), 정광 시 핫스팟(1.06×), 하늘빛 수관 내부 포획(0.72×)
+  //   - 돌산(암반): σ=0.52, 거친 광물 확산(역광 0.88× ~ 정광 1.04×), 하늘빛 개방(0.96×)
+  //   - 눈 덮인 산: σ=0.20, 적설 내부 다중산란(wrap) + 역광 전방산란(1.08×), 높은 하늘빛 되반사(1.15×)
+  vec3 viewToEye = -normalize(vViewDir);
+  float surfSigma = mix(0.45, 0.52, rockNatMask);
+  surfSigma = mix(surfSigma, 0.85, forestMask);
+  surfSigma = mix(surfSigma, 0.20, snowMask);
+  surfSigma = mix(surfSigma, 0.30, nonNat);
+
+  float vDotSun = dot(viewToEye, sun);
+  float onSun = mountainOrenNayarRatio(n, sun, viewToEye, surfSigma);
+  float forestPhaseSun = mix(0.54, 1.06, smoothstep(-0.85, 0.85, vDotSun)) * mix(0.70, 1.0, smoothstep(0.05, 0.55, ndlSunRaw));
+  float rockPhaseSun = mix(0.88, 1.04, smoothstep(-0.85, 0.85, vDotSun));
+  float snowPhaseSun = mix(1.08, 0.96, smoothstep(-0.85, 0.85, vDotSun));
+  float phaseSun = mix(1.0, rockPhaseSun, rockNatMask);
+  phaseSun = mix(phaseSun, forestPhaseSun, forestMask);
+  phaseSun = mix(phaseSun, snowPhaseSun, snowMask);
+  phaseSun = mix(phaseSun, 1.0, nonNat);
+  float snowWrapSun = clamp((ndlSunDot + 0.16) / 1.16, 0.0, 1.0) * sunVis;
+  float ndlScatSun = mix(ndl * onSun * phaseSun, max(ndl * onSun * phaseSun, snowWrapSun * 0.92), snowMask * 0.34);
+
+  float vDotMoon = dot(viewToEye, moon);
+  float onMoon = mountainOrenNayarRatio(n, moon, viewToEye, surfSigma);
+  float forestPhaseMoon = mix(0.56, 1.05, smoothstep(-0.85, 0.85, vDotMoon)) * mix(0.72, 1.0, smoothstep(0.05, 0.55, ndlMoonRaw));
+  float rockPhaseMoon = mix(0.88, 1.04, smoothstep(-0.85, 0.85, vDotMoon));
+  float snowPhaseMoon = mix(1.08, 0.96, smoothstep(-0.85, 0.85, vDotMoon));
+  float phaseMoon = mix(1.0, rockPhaseMoon, rockNatMask);
+  phaseMoon = mix(phaseMoon, forestPhaseMoon, forestMask);
+  phaseMoon = mix(phaseMoon, snowPhaseMoon, snowMask);
+  phaseMoon = mix(phaseMoon, 1.0, nonNat);
+  float snowWrapMoon = clamp((ndlMoonDot + 0.16) / 1.16, 0.0, 1.0) * moonVis;
+  float ndlScatMoon = mix(ndlMoon * onMoon * phaseMoon, max(ndlMoon * onMoon * phaseMoon, snowWrapMoon * 0.92), snowMask * 0.34);
+
+  // 확산 하늘빛에 대한 표면별 흡수/다중산란 배율 (숲 수관 내부 포획 vs 암반 vs 적설)
+  float ambTrapScale = mix(1.0, 0.96, rockNatMask);
+  ambTrapScale = mix(ambTrapScale, 0.72, forestMask);
+  ambTrapScale = mix(ambTrapScale, 1.15, snowMask);
 
 #ifdef TERRAIN_LIT_OUT
   // §129 볼륨 하늘 — 색 대신 **알베도(선형)와 햇빛 몫**을 적습니다. §157 부터 둘째 출력에 하늘빛 몫·젖음·구름 투과를 더합니다.
@@ -1061,10 +1145,12 @@ void main() {
   float surfLum = dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722));
   float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
   float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
-  float litFactor = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
+  float litFactor = clamp(mix(ndlScatSun, ndlScatMoon, moonShare), 0.0, 1.0);
   float rockMaskHi = nearW > 0.001 ? mix(rockMask, tn_hblend(rockMask, detailH, detailRockH), nearW) : rockMask;
+  float forestMaskHi = clamp(hillOrUpland * shoreClear * (1.0 - rockMaskHi) * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0);
   if (nearW > 0.001) {
     alb = mix(albSoil, albRock, rockMaskHi);
+    alb = mix(alb, albForest * canopyVar, forestMaskHi);
     alb = mix(alb, alb * 0.52, wet);
     alb = mix(alb, albUrban, urbanMask);
     alb = mix(mix(alb, albConcrete, paveC), albAsphalt, paveA);
@@ -1094,13 +1180,6 @@ void main() {
   }
   float slopeFlat = 1.0 - smoothstep(0.03, 0.18, slope);
   float slopeFlat0 = 1.0 - smoothstep(0.35, 0.8, slope);   // 군락은 급사면(암반)만 아니면 어디서나
-  float convex = 0.5, aoV = 1.0;
-  if (hasAmbSample) {
-    float rp = dem_probeRadiusM();
-    float fadeAmb = 1.0 - smoothstep(rp * 0.6, rp * 0.97, length(vGround));   // 촘촘한 패치 밖은 평균값으로
-    aoV = mix(0.93, ambSample.r, fadeAmb);
-    convex = mix(0.5, ambSample.g, fadeAmb);
-  }
   // 지형 고도·볼록도(능선/계곡)에 따른 깨끗한 그라데이션만 부여하고 노이즈 얼룩은 배제
   float elevTint = clamp(vElevM / 650.0, 0.0, 1.0);
   vec3 albL = mix(alb, alb * vec3(0.92, 0.98, 1.06), elevTint * (1.0 - urbanMask) * (1.0 - paveAny));
@@ -1140,7 +1219,7 @@ void main() {
   float microDirect = mix(1.0, clamp(mix(0.80, 1.16, detailH) - crackOcc * 0.16, 0.64, 1.14), microStrength);
   float litOut = clamp(litFactor * microDirect * (1.0 + voxelGrain * 0.03 * voxelPaveScale), 0.0, 1.0);
 
-  // ── 하늘빛 몫: 지평선 가림(AO) × 사면 방향(반구) × Micro Cavity AO ────────
+  // ── 하늘빛 몫: 지평선 가림(AO) × 사면 방향(반구) × Micro Cavity AO × 수관/암반/설원 포획률 ──
   // 수평면이 받는 하늘 조도(takram) 에 곱합니다. 직달이 구름에 가려진 날 땅의 형태를 보여 주는 것은 이것뿐입니다.
   // 야간에는 사면 방위(uCityDirXZ 기준)와 능선 볼록도(convex) 차이를 더해 달이 없는 밤에도 산 능선·계곡 음영이 살도록 합니다.
   float nightAzW = smoothstep(2.0, -6.0, uSunAltDeg) * smoothstep(0.05, 0.35, slope) * (1.0 - paveAny);
@@ -1149,14 +1228,14 @@ void main() {
   vec2 nHorizT = normalize(vec2(n.x, n.z) + vec2(1e-5));
   float terrainAzWrap = 1.0 + nightAzW * (0.34 * dot(nHorizT, cDirT) + 0.12 * dot(nHorizT, cPerpT));
   float ridgeOcc = 1.0 + 0.28 * (convex - 0.5) * (1.0 - paveAny);
-  float amb = mix(1.0, aoV, uLookAo) * mix(1.0, 0.5 + 0.5 * n.y, uLookHemi) * uLookAmbGain * microAo * ridgeOcc * terrainAzWrap;
+  float amb = mix(1.0, aoV, uLookAo) * mix(1.0, 0.5 + 0.5 * n.y, uLookHemi) * uLookAmbGain * microAo * ridgeOcc * terrainAzWrap * ambTrapScale;
   amb *= 1.0 + voxelGrain * 0.045 * voxelPaveScale;
   // 구름 그늘의 땅에 닿는 **구름을 뚫은 햇빛**(확산) — 직달 투과가 막힌 만큼.
   // 구름을 뚫은 햇빛은 **해 쪽이 밝은 넓은 빛**입니다(해 둘레가 가장 밝은 구름 밑면) — 랩 램버트로 사면의 향을 보여 줍니다.
   // 평지의 값으로 나눠 평평한 벌판의 밝기는 그대로 둡니다.
   float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
   float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
-  float fill = (1.0 - cloudT) * uLookFill * clamp(fillGeo / fillFlat, 0.0, 2.0);
+  float fill = (1.0 - cloudT) * uLookFill * clamp(fillGeo / fillFlat, 0.0, 2.0) * mix(1.0, 0.72, forestMask);
   // 야간(해 +2°→-6°): lit2.b(fill)에 실제 광원 지도 3종(±60 km 도시 분포 + 가로등 빛 웅덩이 + 도시 방향 산 사면)의 공간별 간접광 계수를 인코딩
   float nightW = smoothstep(0.035, -0.105, uSunAltRad);
   if (nightW > 0.001) {
@@ -1189,10 +1268,19 @@ void main() {
     float spatialCity = clamp(mtnCity * 0.90 + streetBounce * 0.48, 0.0, 1.0) * (1.0 - 0.55 * waterMix);
     fill = mix(fill, spatialCity, nightW);
   }
-  // 젖은 면의 하늘 되비침: 갯벌(wet) 중 평평한 곳, 덩어리로 얼룩(고인 물 자리).
-  float sheen = wet * slopeFlat * uLookSheen;
+  // 젖은 면의 하늘 되비침: 갯벌(wet) 중 평평한 곳. 숲·건조 암반은 거울 반사(sheen)가 없어야 합니다.
+  float sheen = wet * slopeFlat * uLookSheen * (1.0 - forestMask);
 
+  // 볼륨 경로 선형 가시광 알베도 (실측 흡수율 반영):
+  //   - 숲(나무 산): 흡수율 ~96~97% → 선형 반사율 (0.022, 0.036, 0.020)
+  //   - 돌산(암반): 흡수율 ~82~86% → 선형 반사율 (0.072, 0.076, 0.082)
+  //   - 저지대 흙/초지: uLitAlbedo 기반 (~0.045~0.058)
   vec3 natLitAlb = albL * (uLitAlbedo / max(uAlbedo, vec3(1e-4)));
+  float ridgeShade = 1.0 + 0.16 * (convex - 0.5) + voxelGrain * 0.04 * voxelPaveScale;
+  vec3 forestLitAlb = vec3(0.022, 0.036, 0.020) * canopyVar * ridgeShade * mix(vec3(1.0), vec3(0.90, 0.96, 1.04), elevTint);
+  vec3 rockLitAlb = vec3(0.072, 0.076, 0.082) * (0.92 + 0.18 * (convex - 0.5) + 0.08 * smoothstep(0.45, 1.1, slope)) * (1.0 + voxelGrain * 0.05 * voxelPaveScale);
+  natLitAlb = mix(natLitAlb, forestLitAlb, forestMaskHi);
+  natLitAlb = mix(natLitAlb, rockLitAlb, clamp(rockMaskHi * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0));
   float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11)) / max(dot(uAlbedo, vec3(0.30, 0.59, 0.11)), 1e-4), 0.70, 1.30);
   vec3 urbLitAlb = vec3(0.056, 0.058, 0.062) * urbLumaScale;
   // 포장은 도시 평균 회색(urbLitAlb, 밝기 ±30% 로 묶임)을 거치지 않고 제 색을 씁니다.
@@ -1205,8 +1293,7 @@ void main() {
   if (snowMask > 0.001) {
     vec3 snowLit = vec3(0.46, 0.50, 0.57) * snowDrift * (0.94 + 0.12 * (convex - 0.5));
     outLitAlb = mix(outLitAlb, snowLit, snowMask);
-    amb = mix(amb, amb * 1.12, snowMask);
-    sheen = mix(sheen, max(sheen, 0.18 * slopeFlat), snowMask * 0.5);
+    sheen = mix(sheen, max(sheen, 0.16 * slopeFlat), snowMask * 0.45);
   }
   vec3 inlandWaterAlb = mix(vec3(0.024, 0.056, 0.058), vec3(0.010, 0.036, 0.054), smoothstep(0.35, 0.92, waterRaw));
   outLitAlb = mix(outLitAlb, inlandWaterAlb, waterMix);
@@ -1238,8 +1325,8 @@ void main() {
   // 면은 ndl = sin(고도) 라 값이 정확히 같고, 기울어진 곳만 달라집니다.
   float sunUp = max(0.0, sin(uSunAltRad));
   vec3 directFlat = (uSunRadiance * sunUp + uMoonRadiance * moonUp) / 3.14159265;
-  vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat);
-  vec3 directLit = (uSunRadiance * ndl + uMoonRadiance * ndlMoon) / 3.14159265;
+  vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat) * ambTrapScale;
+  vec3 directLit = (uSunRadiance * ndlScatSun + uMoonRadiance * ndlScatMoon) / 3.14159265;
   vec3 col = alb * (skyIrr + directLit);
   if (waterMix > 0.01) {
     vec3 wV = normalize(vViewDir);
@@ -1250,14 +1337,14 @@ void main() {
   }
 
   // ── 달빛 반사광 (Moon Specular Sheen) ──────────────────────────────────
-  // 달을 향한 사면 및 젖은 모래/암반의 스펙큘러 하이라이트
+  // 달을 향한 사면 및 젖은 모래/암반/설원의 스펙큘러 하이라이트 (숲은 수관 흡수로 감쇠)
   if (moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
     vec3 V = -normalize(vViewDir);
     vec3 H = normalize(V + moon);
     float ndh = max(0.0, dot(n, H));
-    float specPower = mix(16.0, 48.0, wet + 0.5 * smoothstep(0.15, 0.5, slope));
+    float specPower = mix(16.0, 48.0, wet + 0.5 * rockNatMask + 0.35 * snowMask);
     float spec = pow(ndh, specPower) * (1.0 - moonShade) * cloudShadowAt(vGround);
-    float f0 = mix(0.04, 0.15, wet);
+    float f0 = mix(0.03, 0.15, wet) * (1.0 - forestMask * 0.88) + snowMask * 0.05;
     col += uMoonRadiance * spec * f0 * 1.5;
   }
 

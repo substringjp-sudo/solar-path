@@ -23,7 +23,7 @@ import { createStarField } from '../../engine/scene/StarField';
 import { createMilkyWayBand } from '../../engine/scene/MilkyWayBand';
 import { createCelestialPathsGroup } from '../../engine/scene/CelestialPathMesh';
 import { createSceneComposer, assignLayer, DEFAULT_SOFT_SCALE, LAYER_MID, LAYER_FRONT, LAYER_CELESTIAL, LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from '../../engine/scene/SceneComposer';
-import { attachPrecipitationField, type GK0, type GlState } from './skyScene3DGlShared';
+import { attachPrecipitationField, attachToyboxField, type GK0, type GlState } from './skyScene3DGlShared';
 
 export function glStage0(k: GK0) {
   const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, terrainBandsRef, locationRef, waterMaskHandleRef, waterTexRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene } = k;
@@ -179,26 +179,23 @@ export function glStage0(k: GK0) {
     buildingField.mesh.renderOrder = -0.475;
     scene.add(buildingField.mesh);
     assignLayer(buildingField.mesh, LAYER_MID);
-    buildingField.windowMesh.renderOrder = -0.468;
-    scene.add(buildingField.windowMesh);
-    assignLayer(buildingField.windowMesh, LAYER_MID);
+    // 주간 중·원거리 연속 도로 리본은 원거리 건물 실루엣(-0.470)보다 먼저 그려 건물 사이·뒤로 자연스럽게 이어지게 합니다.
+    buildingField.farRoadMesh.renderOrder = -0.472;
+    scene.add(buildingField.farRoadMesh);
+    assignLayer(buildingField.farRoadMesh, LAYER_MID);
+    // 원거리 건물 실루엣(depthWrite: true)을 3D 창문(windowMesh)과 모든 원거리 불빛 점보다 먼저 그려,
+    // 가까운 막대 건물 뒤에 있는 먼 3D 랜드마크 창문이나 도로 불빛이 앞 건물을 뚫고 비치지 않게 깊이 버퍼로 정확히 가립니다.
+    buildingField.farLightSilhouettes.renderOrder = -0.470;
+    scene.add(buildingField.farLightSilhouettes);
+    assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
     buildingField.lampMesh3D.renderOrder = -0.467;
     scene.add(buildingField.lampMesh3D);
     // 근거리 3D 가로등은 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
     // 기존 깊이 버퍼(depthTest: true)를 유지한 채 자기 거리(vDistM)의 안개 투과율로 균일하게 블렌딩합니다.
     assignLayer(buildingField.lampMesh3D, LAYER_FRONT);
-    // 주간 중·원거리 연속 도로 리본은 원거리 건물 실루엣(-0.466)보다 먼저 그려 건물 사이·뒤로 자연스럽게 이어지게 합니다.
-    buildingField.farRoadMesh.renderOrder = -0.467;
-    scene.add(buildingField.farRoadMesh);
-    assignLayer(buildingField.farRoadMesh, LAYER_MID);
-    // 주간 중·원거리 연속 도로 리본은 원거리 건물 실루엣(-0.466)보다 먼저 그려 건물 사이·뒤로 자연스럽게 이어지게 합니다.
-    buildingField.farRoadMesh.renderOrder = -0.467;
-    scene.add(buildingField.farRoadMesh);
-    assignLayer(buildingField.farRoadMesh, LAYER_MID);
-    // 원거리 건물 실루엣(depthWrite: true)을 가로등 점(lampPoints)보다 먼저 그려, 건물 뒤에 있는 먼 도로 불빛이 건물 깊이 버퍼에 정확히 가려지게 합니다.
-    buildingField.farLightSilhouettes.renderOrder = -0.466;
-    scene.add(buildingField.farLightSilhouettes);
-    assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
+    buildingField.windowMesh.renderOrder = -0.466;
+    scene.add(buildingField.windowMesh);
+    assignLayer(buildingField.windowMesh, LAYER_MID);
     buildingField.lampPoints.renderOrder = -0.465;
     scene.add(buildingField.lampPoints);
     assignLayer(buildingField.lampPoints, LAYER_MID);
@@ -338,7 +335,6 @@ export function glStage0(k: GK0) {
       { id: 'bld:win', label: 'bld:window', object: buildingField.windowMesh, camera, targetScene: scene, priority: 23 },
       { id: 'bld:lamp3d', label: 'bld:lamp3d', object: buildingField.lampMesh3D, camera, targetScene: scene, priority: 24 },
       { id: 'bld:farRoad', label: 'bld:farRoad', object: buildingField.farRoadMesh, camera, targetScene: scene, priority: 25 },
-      { id: 'bld:farRoad', label: 'bld:farRoad', object: buildingField.farRoadMesh, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
       { id: 'bld:lampPt', label: 'bld:lampPt', object: buildingField.lampPoints, camera, targetScene: scene, priority: 26 },
       { id: 'bld:farPt', label: 'bld:farPt', object: buildingField.farLightPoints, camera, targetScene: scene, priority: 27 },
@@ -346,6 +342,7 @@ export function glStage0(k: GK0) {
     ]);
 
     attachPrecipitationField(gst, scene, camera, sceneShaderCompiler);
+    attachToyboxField(gst, scene, camera, sceneShaderCompiler);
     updateScene();
 
   return { renderer, scene, camera, ground, terrainField, buildingField, seaPlane, compassGroup, bandAngles, bandDist, initLat, initLng, initWaterHandle, sun, moon, milkyWay, starField, celPaths, composer, sceneShaderCompiler, gst };

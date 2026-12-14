@@ -15,7 +15,7 @@ import { findPresetTerrain } from '../../utils/terrain/presetTerrains';
 import { attitudeFromEuler, type Attitude } from '../../utils/photo/arVision';
 import { loadTerrainSampler } from '../../utils/photo/arVisionNative';
 import { analyzeScene } from '../../utils/photo/sunCamera';
-import { getSunPosition, getCelestialEvents } from '../../utils/astronomy/celestial';
+import { getSunPosition, getMoonPosition, getCelestialEvents } from '../../utils/astronomy/celestial';
 import { getInterpolatedWeather, fetchDayWeatherRing } from '../../utils/weather/weather';
 
 import { eclipseEventFor } from '../../utils/astronomy/eclipseEvent';
@@ -50,9 +50,12 @@ export function useSunWeather(c: C3) {
 
 
 
-  // 현재 태양 위치
+  // 현재 태양·달 위치
   const sunPos = useMemo(() => {
     return getSunPosition(currentTime, latitude, longitude);
+  }, [currentTime, latitude, longitude]);
+  const moonPos = useMemo(() => {
+    return getMoonPosition(currentTime, latitude, longitude);
   }, [currentTime, latitude, longitude]);
   const eclipseBucket = Math.floor(currentTime.getTime() / 600000);
   const eclipseLat = Math.round(latitude * 10) / 10, eclipseLon = Math.round(longitude * 10) / 10;
@@ -213,6 +216,6 @@ export function useSunWeather(c: C3) {
    *   센서 축이 어긋납니다. 1배율만 씁니다(EXIF 초점거리가 디지털 줌을 반영하지 않을 수 있음).
    */
 
-  return { previewUri, setPreviewUri, simPreviewUri, setSimPreviewUri, simPreviewError, setSimPreviewError, simNotReady, setSimNotReady, simBufferMean, setSimBufferMean, capturedQrData, setCapturedQrData, landscapeScore, setLandscapeScore, weatherScore, setWeatherScore, isUploading, setIsUploading, capturedWeatherInfo, setCapturedWeatherInfo, capturedSimSample, setCapturedSimSample, capturedSunXY, setCapturedSunXY, sunPos, eclipseBucket, eclipseLat, eclipseBase, eclipseEvent, dynamicEventAzimuths, camDateStr, camExactWeather, camWeatherData, camWeatherInflightRef, camWeatherFailedAtRef, camWeatherRetryTimerRef, camWeatherRetryTick, setCamWeatherRetryTick, prevCamDateStrRef, prevCamLocRef, cameraSimState, camInterpolated, currentEnhancement, sensorAttitudeNow };
+  return { previewUri, setPreviewUri, simPreviewUri, setSimPreviewUri, simPreviewError, setSimPreviewError, simNotReady, setSimNotReady, simBufferMean, setSimBufferMean, capturedQrData, setCapturedQrData, landscapeScore, setLandscapeScore, weatherScore, setWeatherScore, isUploading, setIsUploading, capturedWeatherInfo, setCapturedWeatherInfo, capturedSimSample, setCapturedSimSample, capturedSunXY, setCapturedSunXY, sunPos, moonPos, eclipseBucket, eclipseLat, eclipseBase, eclipseEvent, dynamicEventAzimuths, camDateStr, camExactWeather, camWeatherData, camWeatherInflightRef, camWeatherFailedAtRef, camWeatherRetryTimerRef, camWeatherRetryTick, setCamWeatherRetryTick, prevCamDateStrRef, prevCamLocRef, cameraSimState, camInterpolated, currentEnhancement, sensorAttitudeNow };
 }
 export type C4 = C3 & ReturnType<typeof useSunWeather>;

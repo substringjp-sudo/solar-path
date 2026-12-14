@@ -86,8 +86,10 @@ export interface HeadingFusionStatus {
   hasMagnetic: boolean;
   /** 진북을 받고 있는가. false 면 자북이라 편각만큼 어긋납니다. */
   trueNorth: boolean;
+  /** 사용자가 수동/천체/비전 보정으로 방위를 잠갔는지(자기계 끌림 차단). */
+  manualLocked: boolean;
   /** 마지막으로 자기 표본을 **버린** 이유. 안 버렸으면 null. */
-  lastReject: 'no-gyro' | 'ill-pose' | 'outlier' | null;
+  lastReject: 'no-gyro' | 'ill-pose' | 'outlier' | 'manual-locked' | null;
 }
 
 export interface HeadingFusion {
@@ -103,8 +105,8 @@ export interface HeadingFusion {
   status(): HeadingFusionStatus;
   /** 다시 잡습니다 — 사용자가 '보정' 을 누를 때. */
   reset(): void;
-  /** 태양 스냅처럼 **정답을 아는** 경우 오프셋을 바로 못 박습니다. */
-  snapTo(trueHeadingDeg: number): void;
+  /** 태양 스냅처럼 **정답을 아는** 경우 오프셋을 바로 못 박습니다. lock=true면 자기계 끌림을 차단합니다. */
+  snapTo(trueHeadingDeg: number, opts?: { lock?: boolean }): void;
 }
 
 export function createHeadingFusion(opts: HeadingFusionOptions = {}): HeadingFusion {
@@ -124,6 +126,7 @@ export function createHeadingFusion(opts: HeadingFusionOptions = {}): HeadingFus
 
   let offset = 0;
   let seeded = false;
+  let manualLocked = false;
   // 씨앗 표본은 원형 평균이라 벡터로 모읍니다 — 0°/360° 경계에서 평균이
   // 180° 로 튀는 것을 막습니다.
   let seedX = 0, seedY = 0, seedCount = 0;
@@ -143,6 +146,10 @@ export function createHeadingFusion(opts: HeadingFusionOptions = {}): HeadingFus
     pushMagnetic(headingDeg, isTrue) {
       hasMagnetic = true;
       trueNorth = isTrue;
+
+      // ⓪ 수동/천체/비전 보정으로 잠긴 상태에서는 자기계 간섭이 오프셋을
+      //    끌어가지 못하게 차단하고 자이로 상대 회전만 유지합니다.
+      if (manualLocked) { lastReject = 'manual-locked'; return; }
 
       // ① 자이로가 아직 없으면 못 씁니다. 예전 코드는 여기서 rawGyro 를
       //    0 으로 읽어 오프셋을 통째로 잘못 잡았습니다.
@@ -203,22 +210,23 @@ export function createHeadingFusion(opts: HeadingFusionOptions = {}): HeadingFus
       return {
         seeded, seedCount, trackCount,
         offsetDeg: +wrap180(offset).toFixed(2),
-        hasGyro, hasMagnetic, trueNorth, lastReject,
+        hasGyro, hasMagnetic, trueNorth, manualLocked, lastReject,
       };
     },
 
     reset() {
-      offset = 0; seeded = false;
+      offset = 0; seeded = false; manualLocked = false;
       seedX = 0; seedY = 0; seedCount = 0; trackCount = 0;
       outlierRun = 0; outlierSumX = 0; outlierSumY = 0;
       lastReject = null;
     },
 
-    snapTo(trueHeadingDeg) {
+    snapTo(trueHeadingDeg, snapOpts) {
       offset = wrap180(trueHeadingDeg - rawGyro);
       seeded = true;
       seedCount = seedSamples;
-      // 스냅 뒤에는 자기계가 천천히만 끌어가게 둡니다.
+      manualLocked = !!snapOpts?.lock;
+      // 스냅 뒤에는 자기계가 천천히만 끌어가게 둡니다(lock=true이면 차단).
       trackCount = fastSamples;
       outlierRun = 0; outlierSumX = 0; outlierSumY = 0;
       lastReject = null;

@@ -121,7 +121,9 @@ export function useSunLens(c: C8) {
   const hudHidden = !visible || !cameraPermGranted || !!astroResult || astroNightPhase !== null || !!previewUri || !!(screenOff && timelapse.run?.running);
   const hudAz = Math.round(displayAz);
   const hudEl = Number(displayEl.toFixed(0)) || 0;
-  const hudAlignDot = hasInterference ? color.danger : (headingStatus && !headingStatus.trueNorth ? color.warning : null);
+  const hudAlignDot = headingStatus?.manualLocked
+    ? color.accent
+    : (hasInterference ? color.danger : (headingStatus && !headingStatus.trueNorth ? color.warning : null));
   const hudFrozen = viewMode !== 'camera' && !!frozenView;
   const hudCanSwitch = viewMode !== 'sim';
   const hudIsAstro = cameraTab === 'astro';

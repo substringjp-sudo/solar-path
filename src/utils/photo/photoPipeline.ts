@@ -598,14 +598,16 @@ export async function applyOpticalGearToPhoto(
     : null;
   const ridgeRes = useDehaze && depthGrid ? computeRidgeLayerBands(depthGrid, GRID_W, GRID_H) : null;
 
-  const useLp = gear.frontFilters.includes('astroClear');
+  // 광해 컷(나트륨·수은 노치) 필터는 해가 지평선 아래로 내려간 박명/야간(-0.5° 이하)에서만 활성화
+  const lpTwilightGate = ctx.sunAltDeg < -0.5 ? clamp((-0.5 - ctx.sunAltDeg) / 5.5, 0, 1) : 0;
+  const useLp = gear.frontFilters.includes('astroClear') && lpTwilightGate > 0.01;
   const lpRes = useLp
     ? computeLightPollutionNotchGrid(ctx.attitude, ctx.intrinsics, GRID_W, GRID_H, {
         bortleClass: ctx.bortleClass ?? 7,
         aod,
         horizon: ctx.horizon,
         skylineYNorm: activeSkylineYNorm,
-        strength: gear.lightPollutionStrength,
+        strength: gear.lightPollutionStrength * lpTwilightGate,
       })
     : null;
 
@@ -933,9 +935,8 @@ export async function applyOpticalGearToPhoto(
     }
   }
 
-  // Pass D: 2.39:1 아나모픽 시네마 디스퀴즈(Desqueeze) & 레터박스
-  // 단순히 상하를 검은 바로 가리는 것이 아니라, 더 넓은 세로 화각 구간을 2.39:1 프레임 안으로 압축하고
-  // 가로 방향으로 1.18배 당겨(총 ~1.55× 아나모픽 수평 스트레치) 시네마 아나모픽 특유의 공간감을 만듭니다.
+  // Pass D: 2.39:1 아나모픽 시네마 레터박스
+  // 1:1 비율을 유지한 채 중앙 2.39:1 밴드만 크롭해 레터박스를 적용 (건물 찌그러짐 방지)
   if (useAnamorphic) {
     const targetH = Math.max(16, Math.round(workW / 2.39));
     if (targetH < workH - 8) {
@@ -947,16 +948,10 @@ export async function applyOpticalGearToPhoto(
         bgPaint.setColor(Skia.Color('#000000'));
         canvas.drawRect(rect(0, 0, workW, workH), bgPaint);
 
-        // 세로는 targetH의 1.38배 영역을 담고, 가로는 중앙 86%(1.16× 수평 스트레치)를 전체 폭으로 당김
-        const srcH = Math.min(workH, Math.round(targetH * 1.38));
-        const srcY = Math.round((workH - srcH) / 2);
-        const srcW = Math.max(16, Math.round(workW / 1.16));
-        const srcX = Math.round((workW - srcW) / 2);
-
         const drawP = Skia.Paint();
         canvas.drawImageRect(
           curImg,
-          rect(srcX, srcY, srcW, srcH),
+          rect(0, barH, workW, targetH),
           rect(0, barH, workW, targetH),
           drawP,
         );

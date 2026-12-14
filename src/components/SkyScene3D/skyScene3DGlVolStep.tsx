@@ -426,7 +426,7 @@ export function glStage3(k: GK3) {
           const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
           const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
           const tVolTex0 = performance.now();
-          const cachedVolTex = (longExpSkipVolRef.current || (k.gst.precipitationField?.isActive() && framesToRenderRef.current === 0 && !isInteractingNow && !isSlidingNow && volSettleRef.current === 0 && volRefineRef.current === 0 && !volPendingRef.current && !syncDecision.shouldCallSetDate)) ? vol.getLastOutputTexture?.() ?? null : null;
+          const cachedVolTex = (longExpSkipVolRef.current || ((k.gst.precipitationField?.isActive() || k.gst.toyboxField?.isActive()) && framesToRenderRef.current === 0 && !isInteractingNow && !isSlidingNow && volSettleRef.current === 0 && volRefineRef.current === 0 && !volPendingRef.current && !syncDecision.shouldCallSetDate)) ? vol.getLastOutputTexture?.() ?? null : null;
           volTex = cachedVolTex ?? vol.renderToTexture(dtSec);
           if (volTex && !cachedVolTex) recordTimewarpReference(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key });
           volRenderMs = performance.now() - tVolTex0;

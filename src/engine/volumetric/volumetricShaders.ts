@@ -303,7 +303,7 @@ export function patchAerialAtmosphereEffect(
       '  float underAtten = mix(0.30, 0.88, exp(-min(tauV * dens * 0.45, 3.0)));',
       '  vec3 sunTerm = sunE * sunLit * mix(0.008, ph, clamp(ms * backlit * fBackT, 0.0, 1.0)) * (1.0 - fAirShade) * mix(1.0, 0.65, moonLightW);',
       '  vec3 skyTerm = skyE * (1.0 / 12.5663706) * mix(0.25, 1.0, fUpperCloudT) * underAtten;',
-      '  float farCityFade = exp(-max(d - 60.0, 0.0) / 75.0) * exp(-max(baseKm - 1.0, 0.0) / 4.0);',
+      '  float farCityFade = exp(-max(d - 60.0, 0.0) / 75.0) * exp(-max(baseKm - 1.0, 0.0) / 9.5);',
       '  vec3 cloudLit = (sunTerm + skyTerm) * (0.55 + 0.45 * ms) + farCityUp * (0.28 * farCityFade);',
       '  accRgb = mix(accRgb, cloudLit, alpha);',
       '  accAlpha = 1.0 - (1.0 - accAlpha) * (1.0 - alpha);',
@@ -1172,7 +1172,7 @@ export function patchCloudsHazeAndCity(clouds: CloudsEffect): void {
       '}',
       'vec4 getLayerDensity',
     ].join('\n'))
-      .replace(fin, '      radiance += cityUp * cityF(position) * exp(-0.15 * media.extinction * dot(weather.heightFraction * max(maxLayerHeights - minLayerHeights, vec4(1.0)), media.weight)) * exp(-(max(height, 0.0) - 1000.0) / 4000.0);\n' + fin);
+      .replace(fin, '      radiance += cityUp * cityF(position) * exp(-0.15 * media.extinction * dot(weather.heightFraction * max(maxLayerHeights - minLayerHeights, vec4(1.0)), media.weight)) * exp(-(max(height, 0.0) - 1000.0) / 9500.0);\n' + fin);
     cm.uniforms.cityUp = { value: new Vector3() };
     cm.uniforms.cityTex = { value: null };
     cm.uniforms.cityTexOn = { value: 0 };

@@ -151,16 +151,18 @@ export function closedBandCoverOf(
   const c0 = Math.min(1, Math.max(0, rawPct / 100));
   if (c0 <= 0) return 0;
   const precipW = Math.min(1, Math.max(0, precipMm / 0.25));
-  const rhW = smooth01(rhPct, 82, 97);
-  const dewW = Number.isFinite(dewSpreadC) ? smooth01(3.2 - dewSpreadC, 0, 2.4) : 0;
-  const multiW = Math.max(smooth01(otherBandPct, 50, 88), smooth01(totalPct, 90, 98));
+  const rhW = smooth01(rhPct, 75, 97);
+  const dewW = Number.isFinite(dewSpreadC) ? smooth01(3.8 - dewSpreadC, 0, 2.8) : 0;
+  const multiW = Math.max(smooth01(otherBandPct, 45, 88), smooth01(totalPct, 70, 98));
   const wetSheetW = Math.min(1, Math.max(0, Math.max(precipW * 0.85, Math.max(rhW, dewW) * (0.45 + 0.55 * multiW) + 0.35 * precipW)));
-  const closeW = Math.max(
-    smooth01(rawPct, 92, 98),
-    wetSheetW * smooth01(rawPct, 72, 86),
-    precipW * smooth01(rawPct, 80, 91),
-    smooth01(totalPct, 93, 99) * smooth01(rawPct, 84, 92) * (0.35 + 0.65 * Math.max(precipW, rhW)),
-  );
+  const dryBaseCloseW = 0.72 * smooth01(rawPct, 58, 96) + 0.28 * smooth01(rawPct, 82, 98);
+  const totalAssistW = smooth01(totalPct, 68, 98) * smooth01(rawPct, 52, 88) * (0.45 + 0.55 * multiW);
+  const closeW = Math.min(1, Math.max(
+    dryBaseCloseW,
+    totalAssistW,
+    wetSheetW * smooth01(rawPct, 60, 86),
+    precipW * smooth01(rawPct, 68, 90),
+  ));
   return c0 * (1 - closeW) + 1.0 * closeW;
 }
 
@@ -997,11 +999,11 @@ function lowLayerStage(c: C7) {
         0,
         1,
       );
-      const rhSatW = Math.max(smoothStep01(rhAtGround, 83, 97), Number.isFinite(dewSpread) ? smoothStep01(2.8 - dewSpread, 0, 2.2) : 0);
+      const rhSatW = Math.max(smoothStep01(rhAtGround, 76, 97), Number.isFinite(dewSpread) ? smoothStep01(3.5 - dewSpread, 0, 2.6) : 0);
       const sheetW = clamp(
         Math.max(
-          smoothStep01(obs.low, 68, 94) * (0.45 + 0.55 * (1 - convW)),
-          rainWeight * 0.8 + pStateLow.snowFlakeFrac * 0.75 + pStateLow.largeDropFrac * 0.45 + rhSatW * smoothStep01(obs.low, 72, 92) * 0.55,
+          smoothStep01(obs.low, 56, 94) * (0.45 + 0.55 * (1 - convW)),
+          rainWeight * 0.8 + pStateLow.snowFlakeFrac * 0.75 + pStateLow.largeDropFrac * 0.45 + rhSatW * smoothStep01(obs.low, 62, 90) * 0.55,
         ),
         0,
         1,
@@ -1017,9 +1019,9 @@ function lowLayerStage(c: C7) {
       const tileGenusLow: GenusKey = hasDayWind ? (dayFairLowGenus ?? 'sc') : g;
       const spacingKm = aspectSpacingKm(tileGenusLow, thicknessM ?? GENUS[g].height);
       const closeWeight = Math.max(
-        smoothStep01(obs.low, 92, 98),
-        sheetW * smoothStep01(obs.low, 72, 86),
-        rainWeight * smoothStep01(obs.low, 80, 91),
+        0.75 * smoothStep01(obs.low, 58, 96) + 0.25 * smoothStep01(obs.low, 84, 98),
+        sheetW * smoothStep01(obs.low, 60, 86),
+        rainWeight * smoothStep01(obs.low, 70, 90),
       );
       const lowCover = Math.max(
         (obs.low / 100) * (1 - closeWeight) + 1.0 * closeWeight,
@@ -1031,9 +1033,9 @@ function lowLayerStage(c: C7) {
         const cuSc = vSc + (vCu - vSc) * convW;
         return cuSc + (vSt - cuSc) * sheetW;
       };
-      const lowSatClose = smoothStep01(lowCover, 0.75, 0.98);
+      const lowSatClose = smoothStep01(lowCover, 0.55, 0.96);
       const lowFlowMode = q05(lerp3(2.0, 2.0 - 0.55 * lowSatClose, 1.0));
-      const lowFlowFloor = q05(clamp(lowSatClose * (0.16 + 0.26 * sheetW) + pStateLow.satFloor * lowSatClose, 0, 0.45));
+      const lowFlowFloor = q05(clamp(lowSatClose * (0.18 + 0.26 * sheetW) + pStateLow.satFloor * lowSatClose, 0, 0.45));
       const lowBase = q05(lerp3(GENUS.cu.base, GENUS.sc.base, 0.08));
       const lowTop = q05(lerp3(GENUS.cu.top, GENUS.sc.top, 1.8));
       const lowFlowTop = q05(lerp3(GENUS_FLOW.cu?.flowTop ?? 1.8, GENUS_FLOW.sc?.flowTop ?? 1.6, 2.2));
@@ -1110,12 +1112,13 @@ function midLayerStage(c: C9) {
     // ── 확장 2: 중층 고적운(ac) ↔ 고층운(as) 전환 경계의 연속 형태·광학 블렌딩 ──
     const highClearW = promoteHigh ? 1 - smoothStep01(obs.high, 80, 98) : 1;
     const tauMidW = tauDni != null ? smoothStep01(tauDni, 1.2, DNI_SHEET_TAU + 0.4) * highClearW : 0;
-    const coverMidW = smoothStep01(obs.mid, 52, 88);
+    const coverMidW = smoothStep01(obs.mid, 45, 92);
+    const totalMidW = smoothStep01(obs.total ?? obs.mid, 65, 98);
     const iceMidW = clamp(pStateMid.snowFlakeFrac * 0.85 + pStateMid.iceCrystalFrac * 0.45, 0, 1);
     const midSheetW = clamp(
       midGenus === 'as'
-        ? Math.max(0.65, 0.5 * coverMidW + 0.5 * Math.max(tauMidW, iceMidW))
-        : 0.45 * coverMidW * Math.max(tauMidW, iceMidW * 0.8),
+        ? Math.max(0.65, 0.55 * coverMidW + 0.45 * Math.max(tauMidW, iceMidW))
+        : coverMidW * (0.35 + 0.40 * totalMidW + 0.25 * Math.max(tauMidW, iceMidW)),
       0,
       1,
     );
@@ -1125,7 +1128,7 @@ function midLayerStage(c: C9) {
     const baseMidEdge = lerpMid(GENUS.ac.edge, GENUS.as.edge);
     const midEdge = q05(baseMidEdge * pStateMid.edgeScale);
     const midAO = q05(lerpMid(GENUS.ac.ao, GENUS.as.ao) * pStateMid.aoScale);
-    const midCloseW = midSheetW * smoothStep01(obs.mid, 76, 92);
+    const midCloseW = Math.max(midSheetW * smoothStep01(obs.mid, 58, 92), smoothStep01(obs.mid, 72, 96) * (0.5 + 0.5 * totalMidW));
     const midThru = q05(clamp((midGenus === 'as' ? lerpMid(0.35, 1) : midCloseW * 0.75) + pStateMid.thruBoost * 0.35 * midCloseW, 0, 1));
     const midDensPow = q05(lerpMid(GENUS_FLOW.ac?.densPow ?? 0.72, 0.55));
     const midCarve = q05(lerpMid(GENUS_FLOW.ac?.flowCarve ?? 1.15, 0.55) * Math.max(0.75, pStateMid.carveScale));
@@ -1135,8 +1138,8 @@ function midLayerStage(c: C9) {
       (obs.mid / 100) * (1 - midCloseW) + Math.max(obs.mid / 100, 0.99) * midCloseW,
       closedBandCoverOf(obs.mid, Math.max(obs.low ?? 0, obs.high ?? 0), obs.precipitation ?? 0, obs.humidity ?? 70, dewSpread, obs.total ?? 0),
     );
-    const midSatClose = smoothStep01(midCover, 0.78, 0.98);
-    const midFlowFloor = q05(clamp(midSatClose * (0.14 + 0.20 * midSheetW) + pStateMid.satFloor * midSatClose, 0, 0.38));
+    const midSatClose = smoothStep01(midCover, 0.55, 0.96);
+    const midFlowFloor = q05(clamp(midSatClose * (0.16 + 0.22 * midSheetW) + pStateMid.satFloor * midSatClose, 0, 0.40));
     // 단일 기압면일 때도 중층 운량·고층운 전이 비중(midSheetW)에 비례해 물리 두께를 연속 보간하되,
     // 700-600 hPa 성긴 기압면 간격(~1.4km)이 세포형 고적운(ac, 폭 350m)을 1407m 수직 굴뚝으로 늘리지 않도록 midSheetW 비례 상한(480~1600m)을 적용합니다.
     const midCapM = Math.round((480 + 1120 * midSheetW) / 25) * 25;

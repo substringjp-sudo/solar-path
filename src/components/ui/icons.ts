@@ -56,8 +56,10 @@ export { default as MoreHorizontal } from 'lucide-react-native/dist/esm/icons/el
 export { default as Mountain } from 'lucide-react-native/dist/esm/icons/mountain.js';
 export { default as MoveHorizontal } from 'lucide-react-native/dist/esm/icons/move-horizontal.js';
 export { default as Navigation } from 'lucide-react-native/dist/esm/icons/navigation.js';
+export { default as Plane } from 'lucide-react-native/dist/esm/icons/plane.js';
 export { default as Play } from 'lucide-react-native/dist/esm/icons/play.js';
 export { default as QrCode } from 'lucide-react-native/dist/esm/icons/qr-code.js';
+export { default as Rainbow } from 'lucide-react-native/dist/esm/icons/rainbow.js';
 export { default as RefreshCw } from 'lucide-react-native/dist/esm/icons/refresh-cw.js';
 export { default as RotateCcw } from 'lucide-react-native/dist/esm/icons/rotate-ccw.js';
 export { default as RotateCw } from 'lucide-react-native/dist/esm/icons/rotate-cw.js';
@@ -83,7 +85,9 @@ export { default as Trash2 } from 'lucide-react-native/dist/esm/icons/trash-2.js
 export { default as Unlock } from 'lucide-react-native/dist/esm/icons/lock-open.js';
 export { default as Vibrate } from 'lucide-react-native/dist/esm/icons/vibrate.js';
 export { default as VolumeX } from 'lucide-react-native/dist/esm/icons/volume-x.js';
+export { default as WandSparkles } from 'lucide-react-native/dist/esm/icons/wand-sparkles.js';
 export { default as Wind } from 'lucide-react-native/dist/esm/icons/wind.js';
 export { default as X } from 'lucide-react-native/dist/esm/icons/x.js';
+export { default as Zap } from 'lucide-react-native/dist/esm/icons/zap.js';
 export { default as ZoomIn } from 'lucide-react-native/dist/esm/icons/zoom-in.js';
 export type { LucideIcon } from 'lucide-react-native';

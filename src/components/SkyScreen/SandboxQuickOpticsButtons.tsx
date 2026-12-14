@@ -1,13 +1,13 @@
 /**
- * SandboxQuickOpticsButtons.tsx — 샌드박스 좌측 상단 통합 글래스 광학 레일 & 연속 확장 트레이(효과렌즈 · 필터 · 필름).
+ * SandboxQuickOpticsButtons.tsx — 샌드박스 좌측 상단 통합 글래스 광학 레일 & 토이박스(주기적 하늘 이벤트) 확장 트레이.
  *
  * 디자인 연속성:
- *  - 접힌 상태: 3개 원형이 흩어지지 않고 단일 프로스트 글래스 세로 캡슐(레일)로 묶이며,
- *    장착된 광학이 있으면 옆에 짧은 요약 배지로 현재 상태를 즉시 보여줍니다.
- *  - 펼친 상태: 레일 옆으로 단일 프로스트 트레이가 스프링 슬라이드로 열리고,
- *    상단 탭(렌즈·필터·필름) 전환 + 옵션 칩 + 하단 맥락형 세부 조절 바가 한 흐름으로 이어집니다.
+ *  - 접힌 상태: 렌즈·필터·필름 단일 프로스트 세로 캡슐(레일) 바로 아래에 토이박스 원형 버튼이 위치하며,
+ *    장착된 광학이나 실행 중인 토이박스 이벤트가 있으면 옆에 짧은 요약 배지로 현재 상태를 즉시 보여줍니다.
+ *  - 펼친 상태: 광학 레일 또는 토이박스 옆으로 단일 프로스트 트레이가 스프링 슬라이드로 열립니다.
+ *    토이박스는 단일 선택(라디오) 방식이며, 방금 누른 항목 1개만 주기적으로 동작합니다.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Dimensions, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   Aperture,
@@ -19,13 +19,17 @@ import {
   Layers,
   Maximize2,
   MoveHorizontal,
+  Plane,
+  Rainbow,
   RotateCcw,
   Shield,
   Sparkles,
   Stars,
   SunDim,
   Sunset,
+  WandSparkles,
   X,
+  Zap,
 } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
@@ -44,9 +48,18 @@ import {
   type FrontFilterId,
   type OpticalLensMount,
 } from '../../utils/photo/algorithms';
+import {
+  evaluateToyboxAvailability,
+  TOYBOX_ITEMS,
+  toyboxDisabledReason,
+  toyboxLabel,
+  type ToyboxItemId,
+  type ToyboxMode,
+  type ToyboxWeatherInput,
+} from '../../engine/scene/ToyboxTypes';
 import { QuickOpticsParamBar, type QuickOpticsTab } from './SandboxQuickOpticsParamBar';
 
-type QuickMenu = QuickOpticsTab | null;
+type QuickMenu = QuickOpticsTab | 'toybox' | null;
 
 const EFFECT_LENS_ITEMS: ReadonlyArray<{
   id: OpticalLensMount;
@@ -83,6 +96,22 @@ const QUICK_FILM_ITEMS: ReadonlyArray<{
   { id: 'monoZone', label: l => L3(l, '흑백', 'B&W', '白黒'), renderIcon: (a, ink) => <Contrast size={13} color={a ? ink.accent : ink.text} /> },
 ];
 
+function renderToyboxIcon(id: ToyboxItemId, active: boolean, ink: GlassInk): React.ReactNode {
+  const color = active ? ink.accent : ink.text;
+  switch (id) {
+    case 'meteor':
+      return <Sparkles size={13} color={color} />;
+    case 'airplane':
+      return <Plane size={13} color={color} />;
+    case 'fireworks':
+      return <Stars size={13} color={color} />;
+    case 'lightning':
+      return <Zap size={13} color={color} />;
+    case 'rainbow':
+      return <Rainbow size={13} color={color} />;
+  }
+}
+
 interface Props {
   language: Language;
   top: number;
@@ -91,6 +120,10 @@ interface Props {
   onChangeTeleX?: (x: number) => void;
   gearBag: CameraGearBagState;
   onChangeGearBag: React.Dispatch<React.SetStateAction<CameraGearBagState>>;
+  toyboxMode?: ToyboxMode;
+  onChangeToyboxMode?: (next: ToyboxMode) => void;
+  sunAltitude?: number;
+  weatherObs?: ToyboxWeatherInput | null;
   isLowSpec?: boolean;
 }
 
@@ -168,9 +201,14 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   left = 12,
   gearBag,
   onChangeGearBag,
+  toyboxMode = null,
+  onChangeToyboxMode,
+  sunAltitude = 15,
+  weatherObs = null,
   isLowSpec = false,
 }) => {
   const [openMenu, setOpenMenu] = useState<QuickMenu>(null);
+  const [toyboxHint, setToyboxHint] = useState<string | null>(null);
   const mountAnim = useRef(new Animated.Value(0)).current;
   const trayAnim = useRef(new Animated.Value(0)).current;
   const ink = useGlassInk();
@@ -178,6 +216,12 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   useEffect(() => {
     timeTo(mountAnim, 1, 'base', 'enter', { useNativeDriver: NATIVE }).start();
   }, [mountAnim]);
+
+  const toyboxAvail = useMemo(
+    () => evaluateToyboxAvailability(weatherObs, sunAltitude),
+    [weatherObs, sunAltitude],
+  );
+  const toyboxActiveAvailable = toyboxMode !== null && toyboxAvail[toyboxMode].available;
 
   const lensActive = !isLowSpec && (gearBag.lensMount !== 'standard' || gearBag.verticalShift);
   const filterActive = gearBag.frontFilters.length > 0;
@@ -194,24 +238,32 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
         friction: 22,
         useNativeDriver: true,
       }).start();
+    } else {
+      setToyboxHint(null);
     }
   }, [openMenu !== null]);
 
-  const toggleTab = (tab: QuickOpticsTab) => {
+  const toggleTab = (tab: Exclude<QuickMenu, null>) => {
     hapticTick();
+    setToyboxHint(null);
     setOpenMenu(m => (m === tab ? null : tab));
   };
 
   const tabActiveReset =
     (openMenu === 'lens' && lensActive) ||
     (openMenu === 'filter' && filterActive) ||
-    (openMenu === 'film' && filmActive);
+    (openMenu === 'film' && filmActive) ||
+    (openMenu === 'toybox' && toyboxMode !== null);
 
   const handleResetTab = () => {
     hapticTick();
     if (openMenu === 'lens') onChangeGearBag(s => ({ ...s, lensMount: 'standard', verticalShift: false }));
     else if (openMenu === 'filter') onChangeGearBag(s => ({ ...s, frontFilters: [] }));
     else if (openMenu === 'film') onChangeGearBag(s => ({ ...s, filmBack: 'natural' }));
+    else if (openMenu === 'toybox') {
+      setToyboxHint(null);
+      onChangeToyboxMode?.(null);
+    }
   };
 
   const tabs: ReadonlyArray<{ id: QuickOpticsTab; label: string; active: boolean }> = [
@@ -221,6 +273,14 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   ];
 
   const defaultOpenTab: QuickOpticsTab = lensActive ? 'lens' : filterActive ? 'filter' : 'film';
+  const isToyboxOpen = openMenu === 'toybox';
+
+  const summaryText = useMemo(() => {
+    const parts: string[] = [];
+    if (activeSummary.length > 0) parts.push(activeSummary);
+    if (toyboxMode !== null) parts.push(toyboxLabel(toyboxMode, language));
+    return parts.join(' · ');
+  }, [activeSummary, toyboxMode, language]);
 
   return (
     <>
@@ -247,60 +307,90 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
         ]}
         pointerEvents="box-none"
       >
-        <GlassSurface blurred style={styles.rail}>
-          {!isLowSpec && (
-            <>
-              <Pressable
-                testID="sb-quick-lens-btn"
-                onPress={() => toggleTab('lens')}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: openMenu === 'lens' }}
-                accessibilityLabel={L3(language, '효과렌즈 빠른 선택', 'Quick effect lens selector', '効果レンズクイック選択')}
-                style={[styles.railBtn, openMenu === 'lens' && { backgroundColor: ink.activeBg }]}
-              >
-                <MiniLensBarrelIcon active={openMenu === 'lens' || lensActive} kind="wide" />
-                {lensActive && <View style={[styles.activeDot, { backgroundColor: ink.accent }]} />}
-              </Pressable>
-              <View style={[styles.railDivider, { backgroundColor: ink.frostBorder }]} />
-            </>
-          )}
-
-          <Pressable
-            testID="sb-quick-filter-btn"
-            onPress={() => toggleTab('filter')}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: openMenu === 'filter' }}
-            accessibilityLabel={L3(language, '필터 빠른 선택', 'Quick filter selector', 'フィルタークイック選択')}
-            style={[styles.railBtn, openMenu === 'filter' && { backgroundColor: ink.activeBg }]}
-          >
-            <MiniFilterRingIcon active={openMenu === 'filter' || filterActive} />
-            {gearBag.frontFilters.length > 0 && (
-              <View style={[styles.countBadge, { backgroundColor: ink.accent }]}>
-                <Text style={[styles.countBadgeText, { color: ink.onAccent }]}>{gearBag.frontFilters.length}</Text>
-              </View>
+        <View style={styles.leftColumn}>
+          <GlassSurface blurred style={styles.rail}>
+            {!isLowSpec && (
+              <>
+                <Pressable
+                  testID="sb-quick-lens-btn"
+                  onPress={() => toggleTab('lens')}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: openMenu === 'lens' }}
+                  accessibilityLabel={L3(language, '효과렌즈 빠른 선택', 'Quick effect lens selector', '効果レンズクイック選択')}
+                  style={[styles.railBtn, openMenu === 'lens' && { backgroundColor: ink.activeBg }]}
+                >
+                  <MiniLensBarrelIcon active={openMenu === 'lens' || lensActive} kind="wide" />
+                  {lensActive && <View style={[styles.activeDot, { backgroundColor: ink.accent }]} />}
+                </Pressable>
+                <View style={[styles.railDivider, { backgroundColor: ink.frostBorder }]} />
+              </>
             )}
-          </Pressable>
 
-          <View style={[styles.railDivider, { backgroundColor: ink.frostBorder }]} />
+            <Pressable
+              testID="sb-quick-filter-btn"
+              onPress={() => toggleTab('filter')}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: openMenu === 'filter' }}
+              accessibilityLabel={L3(language, '필터 빠른 선택', 'Quick filter selector', 'フィルタークイック選択')}
+              style={[styles.railBtn, openMenu === 'filter' && { backgroundColor: ink.activeBg }]}
+            >
+              <MiniFilterRingIcon active={openMenu === 'filter' || filterActive} />
+              {gearBag.frontFilters.length > 0 && (
+                <View style={[styles.countBadge, { backgroundColor: ink.accent }]}>
+                  <Text style={[styles.countBadgeText, { color: ink.onAccent }]}>{gearBag.frontFilters.length}</Text>
+                </View>
+              )}
+            </Pressable>
 
+            <View style={[styles.railDivider, { backgroundColor: ink.frostBorder }]} />
+
+            <Pressable
+              testID="sb-quick-film-btn"
+              onPress={() => toggleTab('film')}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: openMenu === 'film' }}
+              accessibilityLabel={L3(language, '필름 빠른 선택', 'Quick film selector', 'フィルムクイック選択')}
+              style={[styles.railBtn, openMenu === 'film' && { backgroundColor: ink.activeBg }]}
+            >
+              <Film size={15} color={openMenu === 'film' || filmActive ? ink.accent : ink.icon} />
+              {filmActive && <View style={[styles.activeDot, { backgroundColor: ink.accent }]} />}
+            </Pressable>
+          </GlassSurface>
+
+          {/* 렌즈·필터·필름 레일 아래 독립 토이박스 버튼 */}
+          {onChangeToyboxMode && (
+            <GlassSurface blurred style={styles.toyboxRail}>
+              <Pressable
+                testID="sb-quick-toybox-btn"
+                onPress={() => toggleTab('toybox')}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: isToyboxOpen }}
+                accessibilityLabel={L3(language, '토이박스 이벤트 선택', 'Toybox sky events', 'トイボックスイベント選択')}
+                style={[styles.railBtn, (isToyboxOpen || toyboxMode !== null) && { backgroundColor: ink.activeBg }]}
+              >
+                <WandSparkles size={15} color={isToyboxOpen || toyboxMode !== null ? ink.accent : ink.icon} />
+                {toyboxMode !== null && (
+                  <View
+                    style={[
+                      styles.activeDot,
+                      { backgroundColor: toyboxActiveAvailable ? ink.accent : ink.textDim },
+                    ]}
+                  />
+                )}
+              </Pressable>
+            </GlassSurface>
+          )}
+        </View>
+
+        {openMenu === null && summaryText.length > 0 && (
           <Pressable
-            testID="sb-quick-film-btn"
-            onPress={() => toggleTab('film')}
+            onPress={() => toggleTab(activeSummary.length > 0 ? defaultOpenTab : 'toybox')}
             accessibilityRole="button"
-            accessibilityState={{ expanded: openMenu === 'film' }}
-            accessibilityLabel={L3(language, '필름 빠른 선택', 'Quick film selector', 'フィルムクイック選択')}
-            style={[styles.railBtn, openMenu === 'film' && { backgroundColor: ink.activeBg }]}
+            style={styles.summaryWrap}
           >
-            <Film size={15} color={openMenu === 'film' || filmActive ? ink.accent : ink.icon} />
-            {filmActive && <View style={[styles.activeDot, { backgroundColor: ink.accent }]} />}
-          </Pressable>
-        </GlassSurface>
-
-        {openMenu === null && activeSummary.length > 0 && (
-          <Pressable onPress={() => toggleTab(defaultOpenTab)} accessibilityRole="button" style={styles.summaryWrap}>
             <GlassSurface blurred style={styles.summaryPill}>
               <View style={[styles.summaryDot, { backgroundColor: ink.accent }]} />
-              <Text style={[styles.summaryText, { color: ink.text }]} numberOfLines={1}>{activeSummary}</Text>
+              <Text style={[styles.summaryText, { color: ink.text }]} numberOfLines={1}>{summaryText}</Text>
             </GlassSurface>
           </Pressable>
         )}
@@ -321,25 +411,36 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
           >
             <GlassSurface blurred style={styles.tray}>
               <View style={styles.trayHeader}>
-                <View style={styles.tabGroup}>
-                  {tabs.map(t => {
-                    const selected = openMenu === t.id;
-                    return (
-                      <Pressable
-                        key={t.id}
-                        onPress={() => { hapticTick(); setOpenMenu(t.id); }}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected }}
-                        style={[styles.tabPill, selected && { backgroundColor: ink.activeBg }]}
-                      >
-                        <Text style={[styles.tabLabel, { color: selected ? ink.accent : ink.textDim }, selected && styles.tabLabelActive]}>
-                          {t.label}
-                        </Text>
-                        {t.active && !selected && <View style={[styles.tabMiniDot, { backgroundColor: ink.accent }]} />}
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                {isToyboxOpen ? (
+                  <View style={styles.tabGroup}>
+                    <View style={[styles.tabPill, { backgroundColor: ink.activeBg }]}>
+                      <WandSparkles size={11} color={ink.accent} />
+                      <Text style={[styles.tabLabel, styles.tabLabelActive, { color: ink.accent }]}>
+                        {L3(language, '토이박스', 'Toybox', 'トイボックス')}
+                      </Text>
+                    </View>
+                  </View>
+                ) : (
+                  <View style={styles.tabGroup}>
+                    {tabs.map(t => {
+                      const selected = openMenu === t.id;
+                      return (
+                        <Pressable
+                          key={t.id}
+                          onPress={() => { hapticTick(); setOpenMenu(t.id); }}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected }}
+                          style={[styles.tabPill, selected && { backgroundColor: ink.activeBg }]}
+                        >
+                          <Text style={[styles.tabLabel, { color: selected ? ink.accent : ink.textDim }, selected && styles.tabLabelActive]}>
+                            {t.label}
+                          </Text>
+                          {t.active && !selected && <View style={[styles.tabMiniDot, { backgroundColor: ink.accent }]} />}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
 
                 <View style={styles.headerActions}>
                   {tabActiveReset && (
@@ -353,21 +454,83 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                 </View>
               </View>
 
-              <QuickOpticsOptionStrip
-                openMenu={openMenu}
-                gearBag={gearBag}
-                onChangeGearBag={onChangeGearBag}
-                language={language}
-                ink={ink}
-              />
+              {isToyboxOpen ? (
+                <>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.optionRow}
+                  >
+                    {TOYBOX_ITEMS.map(id => {
+                      const status = toyboxAvail[id];
+                      const selected = toyboxMode === id;
+                      const disabled = !status.available;
+                      return (
+                        <Pressable
+                          key={id}
+                          testID={`sb-toybox-${id}`}
+                          onPress={() => {
+                            hapticTick();
+                            if (disabled) {
+                              setToyboxHint(
+                                `${toyboxLabel(id, language)} · ${toyboxDisabledReason(status.reasonKey, language)}`,
+                              );
+                              return;
+                            }
+                            setToyboxHint(null);
+                            onChangeToyboxMode?.(selected ? null : id);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected, disabled }}
+                          style={[
+                            styles.optionChip,
+                            {
+                              backgroundColor: selected ? ink.activeBg : 'rgba(255,255,255,0.07)',
+                              opacity: disabled ? 0.4 : 1,
+                            },
+                          ]}
+                        >
+                          {renderToyboxIcon(id, selected, ink)}
+                          <Text
+                            style={[styles.optionLabel, { color: selected ? ink.accent : ink.text }]}
+                            numberOfLines={1}
+                          >
+                            {toyboxLabel(id, language)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
 
-              <QuickOpticsParamBar
-                tab={openMenu}
-                gearBag={gearBag}
-                onChangeGearBag={onChangeGearBag}
-                language={language}
-                ink={ink}
-              />
+                  {toyboxHint ? (
+                    <Text style={[styles.toyboxHint, { color: ink.textDim }]} numberOfLines={1}>
+                      {toyboxHint}
+                    </Text>
+                  ) : toyboxMode !== null && !toyboxActiveAvailable ? (
+                    <Text style={[styles.toyboxHint, { color: ink.textDim }]} numberOfLines={1}>
+                      {`${toyboxLabel(toyboxMode, language)} · ${toyboxDisabledReason(toyboxAvail[toyboxMode].reasonKey, language)}`}
+                    </Text>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <QuickOpticsOptionStrip
+                    openMenu={openMenu}
+                    gearBag={gearBag}
+                    onChangeGearBag={onChangeGearBag}
+                    language={language}
+                    ink={ink}
+                  />
+
+                  <QuickOpticsParamBar
+                    tab={openMenu}
+                    gearBag={gearBag}
+                    onChangeGearBag={onChangeGearBag}
+                    language={language}
+                    ink={ink}
+                  />
+                </>
+              )}
             </GlassSurface>
           </Animated.View>
         )}
@@ -384,11 +547,22 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 8,
   },
+  leftColumn: {
+    alignItems: 'center',
+    gap: 8,
+  },
   rail: {
     width: 38,
     borderRadius: 19,
     paddingVertical: 3,
     alignItems: 'center',
+  },
+  toyboxRail: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   railBtn: {
     width: 32,
@@ -519,5 +693,12 @@ const styles = StyleSheet.create({
     fontFamily: mono,
     fontSize: 10.5,
     fontWeight: '700',
+  },
+  toyboxHint: {
+    fontFamily: mono,
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 7,
+    paddingHorizontal: 2,
   },
 });

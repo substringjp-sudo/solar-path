@@ -562,7 +562,7 @@ export function buildFarBuildingLights(
   opts: { floorHeightM?: number; maxFloorsPerBldg?: number; maxPoints?: number } = {},
 ): FarBuildingLightData | null {
   const floorHeightM = opts.floorHeightM ?? 3.2;
-  const maxFloorsPerBldg = opts.maxFloorsPerBldg ?? 24;
+  const maxFloorsPerBldg = opts.maxFloorsPerBldg ?? 28;
   const maxPoints = opts.maxPoints ?? Number.POSITIVE_INFINITY;
   const all: Array<FarPick<FarBuildingCandidate>> = [];
   for (const t of tiles) for (const p of t.picks) all.push(p);
@@ -581,9 +581,12 @@ export function buildFarBuildingLights(
     const b = pick.item;
     const [eastM, southM] = lonLatToEastSouth(lat0, lon0, b.lat, b.lon);
     const usableH = Math.max(floorHeightM, b.heightM - b.minHeightM);
-    // 멀수록 층별 점을 솎습니다(3.5 km 밖에서 거리에 반비례) — 점 수를 아껴 더 먼 건물까지 채움.
+    // 멀수록 층별 점을 솎습니다(4.5 km 밖에서 거리에 반비례) — 중거리(0.9~4.5 km) 창문 밀도를 충분히 유지.
     const dM = Math.hypot(eastM, southM);
-    const floors = Math.max(1, Math.min(maxFloorsPerBldg, Math.round((usableH / floorHeightM) * Math.min(1, 3500 / Math.max(dM, 1)))));
+    const isPromoted3D = b.ring.length >= 3;
+    // 4.8 km 이내 3D 승격 랜드마크는 windowMesh가 이미 창문을 그리므로 중복 원거리 점을 생략합니다.
+    if (isPromoted3D && dM < 4800) continue;
+    const floors = Math.max(1, Math.min(maxFloorsPerBldg, Math.round((usableH / floorHeightM) * Math.min(1, 4500 / Math.max(dM, 1)))));
     const stepY = usableH / floors;
 
     // 1안+2안: 발자국 크기·방향 및 지붕 형태를 반영해 다중 수직 기둥(rib)과 상·하단 폭 테이퍼를 만듭니다.
@@ -649,25 +652,49 @@ export function buildFarBuildingLights(
       const colFloors = isOuterWing
         ? Math.max(1, Math.round(floors * wingScale))
         : floors;
+      const wBase = isOuterWing ? ribBaseHalfW * 0.88 : ribBaseHalfW;
+      // 중거리(0.9~5.5 km) 막대 건물도 실제 건물 폭에 맞춰 가로 2~4열 창문 점을 배치해 3D 건물과의 밀도 단차를 줄입니다.
+      let subCols = 1;
+      if (dM < 2800) {
+        subCols = wBase >= 14 ? 4 : wBase >= 8.5 ? 3 : wBase >= 5.2 ? 2 : 1;
+      } else if (dM < 5500) {
+        subCols = wBase >= 12 ? 3 : wBase >= 6.5 ? 2 : 1;
+      }
       const guaranteedFloor = Math.floor(hash01(colE + 3.1, colS + 7.7, 99 + ci) * colFloors);
+      const perpE = -axisS;
+      const perpS = axisE;
+      // 시선과 평행한 축에 놓여도 창문이 한 줄로 겹치지 않도록, 건물 장축이 시선과 가까울수록 가로(수직) 축으로 펼칩니다.
+      const viewE = dM > 1 ? eastM / dM : 1;
+      const viewS = dM > 1 ? southM / dM : 0;
+      const axisAlign = Math.abs(axisE * viewE + axisS * viewS);
+      const spreadE = axisAlign > 0.72 ? perpE : axisE;
+      const spreadS = axisAlign > 0.72 ? perpS : axisS;
 
       const countBefore = count;
-      for (let f = 0; f < colFloors && count < maxPoints; f++) {
-        const h1 = hash01(colE, colS, f + 1);
-        const h2 = hash01(colE + 17.3, colS - 11.7, f + 5);
-        const h3 = hash01(colE - 9.1, colS + 23.4, f + 13);
-        const jx = (h1 - 0.5) * 0.8;
-        const jz = (h2 - 0.5) * 0.8;
-        const localY = b.minHeightM + (f + 0.5) * stepY;
-        if (localY > colTopY) break;
-        const turnOff = f === guaranteedFloor ? h3 * 0.14 : h3;
-        posList.push(colE + jx, localY, colS + jz);
-        seedList.push(turnOff, h2);
-        count++;
+      for (let si = 0; si < subCols && count < maxPoints; si++) {
+        const uCol = subCols === 1 ? 0 : (-0.66 + (1.32 * si) / (subCols - 1));
+        const subOff = uCol * wBase;
+        const baseE = colE + spreadE * subOff;
+        const baseS = colS + spreadS * subOff;
+        const subGuaranteed = si === 0
+          ? guaranteedFloor
+          : Math.floor(hash01(baseE + 5.3, baseS - 4.1, 71 + si) * colFloors);
+        for (let f = 0; f < colFloors && count < maxPoints; f++) {
+          const h1 = hash01(baseE, baseS, f + 1 + si * 37);
+          const h2 = hash01(baseE + 17.3, baseS - 11.7, f + 5 + si * 53);
+          const h3 = hash01(baseE - 9.1, baseS + 23.4, f + 13 + si * 79);
+          const jx = (h1 - 0.5) * 0.7;
+          const jz = (h2 - 0.5) * 0.7;
+          const localY = b.minHeightM + (f + 0.5) * stepY;
+          if (localY > colTopY) break;
+          const turnOff = (f === subGuaranteed && si < 2) ? h3 * 0.14 : h3;
+          posList.push(baseE + jx, localY, baseS + jz);
+          seedList.push(turnOff, h2);
+          count++;
+        }
       }
 
-      if (count > countBefore && b.ring.length < 3) {
-        const wBase = isOuterWing ? ribBaseHalfW * 0.88 : ribBaseHalfW;
+      if (count > countBefore && !isPromoted3D) {
         if (isPointedRoof) {
           if (colUsableH > 18 && roofH >= 2.5 && !isOuterWing) {
             const eaveY = colTopY - roofH;
@@ -918,7 +945,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v6_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v7_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(

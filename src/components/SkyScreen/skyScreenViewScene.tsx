@@ -21,7 +21,7 @@ import { overlayStyles } from './SkyScreen.styles';
 import type { C9 } from './skyScreenSheet';
 
 export function SkySceneLayer({ k }: { k: C9 }) {
-  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, isCameraOverlayActive, pendingSceneTargetRef, setPicked, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb } = k;
+  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb } = k;
   return (
     <>
         <SkyScene3D
@@ -61,6 +61,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
               ? (sandboxShutterS ?? sandboxExpoAdvice?.shutterS ?? null)
               : null
           }
+          toyboxMode={expertMode && !ascended && !isCameraOverlayActive ? toyboxMode : null}
           pickEnabled={expertMode && !isCameraOverlayActive}
           onPickTarget={(t) => { pendingSceneTargetRef.current = null; setPicked(t); }}
           pickedTarget={picked}
@@ -94,10 +95,10 @@ export function SkySceneLayer({ k }: { k: C9 }) {
 }
 
 export function SkySandboxOverlays({ k }: { k: C9 }) {
-  const { expertMode, isCameraOverlayActive, ascended, picked, pickedDetailOpen, language, teleX, setTeleX, sandboxGearBag, setSandboxGearBag, graphicsQuality, sandboxLongExpUri, sandboxLongExpProgress, effectiveSandboxGearBag, sandboxOptics, sandboxLiveView, buildArHorizon, terrainData, eyeH, sunAzimuth, sunAltitude, sandboxWindLayers, sandboxSkyline, sandboxZoneHist, dockInset, sandboxLongExpBusy, sandboxShootMode, glassInk, glassLineRGB, panelC, sandboxGearBadge, wantPhotoLongExp, sandboxGearActive, setSandboxLongExpUri, setSandboxZoneHist, sandboxTlPreviewing, sandboxTlClock, stopSandboxTlPreview, sandboxTlPlan, currentTime, setCollapseNonce, startSandboxTlPreview } = k;
+  const { expertMode, isCameraOverlayActive, ascended, picked, pickedDetailOpen, language, teleX, setTeleX, sandboxGearBag, setSandboxGearBag, toyboxMode, setToyboxMode, interpolatedWeather, graphicsQuality, sandboxLongExpUri, sandboxLongExpProgress, effectiveSandboxGearBag, sandboxOptics, sandboxLiveView, buildArHorizon, terrainData, eyeH, sunAzimuth, sunAltitude, sandboxWindLayers, sandboxSkyline, sandboxZoneHist, dockInset, sandboxLongExpBusy, sandboxShootMode, glassInk, glassLineRGB, panelC, sandboxGearBadge, wantPhotoLongExp, sandboxGearActive, setSandboxLongExpUri, setSandboxZoneHist, sandboxTlPreviewing, sandboxTlClock, stopSandboxTlPreview, sandboxTlPlan, currentTime, setCollapseNonce, startSandboxTlPreview } = k;
   return (
     <>
-          {/* 샌드박스 좌측 상단 작은 원형 확장 버튼 (현재 설정값 줄 아래: 효과렌즈 · 필터 · 필름 빠른 선택 — 고른 대상 상세가 열리면 숨김) */}
+          {/* 샌드박스 좌측 상단 작은 원형 확장 버튼 (현재 설정값 줄 아래: 효과렌즈 · 필터 · 필름 + 토이박스 빠른 선택 — 고른 대상 상세가 열리면 숨김) */}
           {expertMode && !isCameraOverlayActive && !ascended && !(picked && pickedDetailOpen) && (
             <SandboxQuickOpticsButtons
               language={language}
@@ -107,6 +108,10 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
               onChangeTeleX={setTeleX}
               gearBag={sandboxGearBag}
               onChangeGearBag={setSandboxGearBag}
+              toyboxMode={toyboxMode}
+              onChangeToyboxMode={setToyboxMode}
+              sunAltitude={sunAltitude}
+              weatherObs={interpolatedWeather?.[0] ?? null}
               isLowSpec={graphicsQuality === 'low'}
             />
           )}
@@ -138,6 +143,7 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
               sunAltDeg={sunAltitude}
               windLayers={sandboxWindLayers}
               refinedSkyline={sandboxSkyline}
+              hideAnamorphicBars={Boolean(sandboxLongExpUri && !sandboxLongExpProgress)}
               language={language}
             />
           )}

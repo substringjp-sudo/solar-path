@@ -6,6 +6,7 @@ import type { PickedTarget, TargetPoint } from '../../utils/terrain/demPick';
 import type { HorizonProfile } from '../../utils/terrain/horizon';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import type { SkyTimeline } from '../../utils/weather/skyTimeline';
+import type { ToyboxMode } from '../../engine/scene/ToyboxTypes';
 import type {
   EyeState,
   FarBuildingsResult,
@@ -133,6 +134,8 @@ export interface SkyScene3DProps {
   exposureScale?: number;
   /** 샌드박스: 셔터 시간(초, 기본 null). 0.8초 이상일 때 실시간 별 궤적을 그립니다. */
   shutterS?: number | null;
+  /** 샌드박스 토이박스: 현재 선택된 주기적 3D 하늘 이벤트 모드 (단일 선택, null=끄기). */
+  toyboxMode?: ToyboxMode;
   /** 하늘 화면의 장면을 다른 화면(촬영)이 renderRemote 로 빌려 쓰게 등록합니다(primarySky.ts). */
   registerPrimary?: boolean;
 }

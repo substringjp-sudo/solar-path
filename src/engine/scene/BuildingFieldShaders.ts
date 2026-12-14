@@ -323,17 +323,17 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
   float zoomMaxBoost = clamp(sqrt(max(1.0, zoomScale)), 1.0, 1.85);
-  float szRaw = uLampPx * (3400.0 / max(d, 900.0)) * zoomScale;
-  float minPx = 1.5 * uLampPx;
-  float maxPx = 5.4 * uLampPx * zoomMaxBoost;
+  float szRaw = uLampPx * (4000.0 / max(d, 900.0)) * zoomScale;
+  float minPx = 1.65 * uLampPx;
+  float maxPx = 5.8 * uLampPx * zoomMaxBoost;
   float basePx = clamp(szRaw, minPx, maxPx);
-  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 1.25, uBeta, uFogExtKm, 2.6), 13.0 * uLampPx * zoomMaxBoost);
+  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 1.25, uBeta, uFogExtKm, 2.6), 13.5 * uLampPx * zoomMaxBoost);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
   // 줌 배율(0.5x~3x) 및 원거리에서 최소 픽셀 하한에 걸린 스프라이트의 가산 에너지 밀도 보존
-  vPxAreaScale = pow(min(1.0, szRaw / max(basePx, 0.001)), 1.80);
+  vPxAreaScale = pow(min(1.0, szRaw / max(basePx, 0.001)), 1.30);
   vDistGain = lh_distFalloff(d);
 }
 `;
@@ -359,14 +359,15 @@ void main() {
   LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float r2Core = r2 * vHazeSpread * vHazeSpread;
-  float core = exp(-r2Core * mix(18.0, 5.2, hz.hazeAmt)) * mix(1.0, 0.45, hz.hazeAmt);
-  float halo = exp(-r2Core * mix(4.5, 1.45, hz.hazeAmt)) * (0.42 + 0.40 * hz.hazeAmt);
-  float scHalo = lh_scatterProfile(r2, vHazeSpread) * 0.30;
+  float core = exp(-r2Core * mix(10.5, 4.2, hz.hazeAmt)) * mix(1.0, 0.48, hz.hazeAmt);
+  float halo = exp(-r2Core * mix(3.6, 1.35, hz.hazeAmt)) * (0.50 + 0.38 * hz.hazeAmt);
+  float scHalo = lh_scatterProfile(r2, vHazeSpread) * 0.34;
   vec3 Tsum = (core + halo) * hz.Tdirect + scHalo * hz.Tscatter;
   if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
+  float midBoost = mix(1.45, 1.15, smoothstep(1200.0, 6500.0, vDistM));
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
-  gl_FragColor = vec4(lh_lightTint(vTone) * Tsum * lh_toneLuminance(vTone) * uWinGlow * fade * vDistGain * vPxAreaScale * gLum, 1.0);
+  gl_FragColor = vec4(lh_lightTint(vTone) * Tsum * lh_toneLuminance(vTone) * uWinGlow * midBoost * fade * vDistGain * vPxAreaScale * gLum, 1.0);
 }
 `;
 
@@ -488,8 +489,8 @@ void main() {
   float dNoise = bf_grainCellNoise(1.7);
   float stippleW = clamp(1.0 + dNoise * 0.14, 0.86, 1.14);
   float cityWarm = clamp(uWinGlow, 0.0, 1.0);
-  vec3 nightSurfSrgb = mix(vec3(0.012, 0.013, 0.016), vec3(0.022, 0.018, 0.014), cityWarm * 0.65);
-  vec3 nightHazeSrgb = mix(vec3(0.014, 0.015, 0.019), vec3(0.028, 0.023, 0.018), cityWarm * 0.75);
+  vec3 nightSurfSrgb = mix(vec3(0.020, 0.021, 0.025), vec3(0.038, 0.032, 0.026), cityWarm * 0.70);
+  vec3 nightHazeSrgb = mix(vec3(0.022, 0.023, 0.028), vec3(0.046, 0.038, 0.030), cityWarm * 0.80);
   vec3 nightSrgb = mix(nightSurfSrgb, nightHazeSrgb, hazeMix * 0.65);
   vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase) * clamp(1.0 + dNoise * 0.05, 0.95, 1.05);
   // 헤이즈 때문에 건물을 투명하게 만들지 않고 실루엣은 그대로 존재하되(색만 헤이즈로 수렴), 코어 가장자리와 25~30km 경계만 페이드합니다.
@@ -912,21 +913,22 @@ void main() {
   float uF = fract(cellU), vF = fract(cellV);
   vec2 cellFw = clamp(vec2(length(dwx), length(dwy)) / ${WINDOW_CELL_M.toFixed(1)}, vec2(0.02), vec2(0.85));
   float fwMax = max(cellFw.x, cellFw.y);
-  float farPad = clamp(smoothstep(500.0, 2600.0, vDistM) * 0.16 + fwMax * 0.24, 0.0, 0.22);
-  float aaX = clamp(max(vDistM * 0.00065, cellFw.x * 0.65) + hazeAmt * 0.30, 0.02, 0.46);
-  float aaY = clamp(max(vDistM * 0.00065, cellFw.y * 0.65) + hazeAmt * 0.30, 0.02, 0.46);
+  float farPad = clamp(smoothstep(600.0, 2600.0, vDistM) * 0.06 + fwMax * 0.10, 0.0, 0.10);
+  float aaX = clamp(max(vDistM * 0.00055, cellFw.x * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
+  float aaY = clamp(max(vDistM * 0.00055, cellFw.y * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
   float xLo = 0.20 - farPad, xHi = 0.80 + farPad, yLo = 0.26 - farPad, yHi = 0.78 + farPad;
   float wx = smoothstep(xLo - aaX, xLo + aaX, uF) * (1.0 - smoothstep(xHi - aaX, xHi + aaX, uF));
   float wy = smoothstep(yLo - aaY, yLo + aaY, vF) * (1.0 - smoothstep(yHi - aaY, yHi + aaY, vF));
-  float subPxFill = max(smoothstep(1200.0, 3200.0, vDistM), smoothstep(0.30, 0.80, fwMax));
-  float paneCore = mix(wx * wy, 0.78, subPxFill) * mix(1.0, 0.45, hazeAmt);
+  // 실제 창문 면적비(0.60 × 0.52 ≈ 0.31)를 보존해 400~1200 m에서 건물 전체가 흰 덩어리로 과노출되지 않게 합니다.
+  float subPxFill = max(smoothstep(1400.0, 3400.0, vDistM), smoothstep(0.38, 0.88, fwMax));
+  float paneCore = mix(wx * wy, 0.34, subPxFill) * mix(1.0, 0.45, hazeAmt);
   float wallBleed = 0.0, sillBounce = 0.0;
-  float bleedFade = max(1.0 - smoothstep(320.0, 900.0, vDistM), hazeAmt * 0.90);
+  float bleedFade = max(1.0 - smoothstep(320.0, 900.0, vDistM), hazeAmt * 0.85);
   if (bleedFade > 0.005) {
     float dPane = length(vec2(max(0.0, max(xLo - uF, uF - xHi)), max(0.0, max(yLo - vF, vF - yHi)) * 1.15));
-    wallBleed = exp(-dPane * mix(8.5, 2.8, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.34, 0.49, hazeAmt), dPane)) * mix(0.26, 0.52, hazeAmt) * bleedFade;
+    wallBleed = exp(-dPane * mix(9.0, 3.0, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.30, 0.46, hazeAmt), dPane)) * mix(0.16, 0.36, hazeAmt) * bleedFade;
     sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
-      * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.34 * bleedFade;
+      * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.20 * bleedFade;
   }
   if (max(paneCore, wallBleed + sillBounce) < 0.006) discard;
   float rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
@@ -935,7 +937,8 @@ void main() {
   vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
   vec3 finalWinCol = winTint * (paneCore * interiorGrad) * (hz.Tdirect + hz.Tscatter * 0.25)
     + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore)) * (hz.Tdirect + hz.Tscatter * 0.55);
-  float lum = lh_toneLuminance(rTone) * uWinGlow * 1.75 * eyeWinFade * lh_distFalloff(vDistM);
+  float far3dBalance = mix(0.88, 0.62, smoothstep(900.0, 2600.0, vDistM));
+  float lum = lh_toneLuminance(rTone) * uWinGlow * far3dBalance * eyeWinFade * lh_distFalloff(vDistM);
   float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
   float winCellMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
   gl_FragColor = vec4(finalWinCol * lum * distFade * winCellMod, 1.0);

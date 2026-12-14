@@ -814,13 +814,14 @@ export function weatherPlanForOptions(opt: VolumetricOptions, p: VolumetricScene
     const merged = mergeFlowOpts({ genus: L.genus, cover: flowCoverIn(L.genus, qc), opts: { ...L.opts, shearDzKm } });
     const origCover = quantCover(p.layers[i]?.cover ?? L.cover);
     const rawCarve = (merged.opts as { flowCarve?: number } | undefined)?.flowCarve;
-    if (typeof rawCarve === 'number' && rawCarve > 0 && origCover > 0.8) {
-      const carveScale = Math.max(0, Math.min(1, (0.96 - origCover) / 0.16));
+    if (typeof rawCarve === 'number' && rawCarve > 0) {
+      const tCarve = Math.max(0, Math.min(1, (origCover - 0.55) / 0.41));
+      const carveScale = 1 - tCarve * tCarve * (3 - 2 * tCarve);
       merged.opts = { ...merged.opts, flowCarve: Math.round(rawCarve * carveScale * 100) / 100 };
     }
-    if (origCover > 0.82 && L.genus !== 'ci') {
-      const tFl = Math.min(1, (origCover - 0.82) / 0.16);
-      const autoFl = Math.round(tFl * tFl * (3 - 2 * tFl) * 0.32 * 20) / 20;
+    if (L.genus !== 'ci') {
+      const tFl = Math.max(0, Math.min(1, (origCover - 0.55) / 0.41));
+      const autoFl = Math.round(tFl * tFl * (3 - 2 * tFl) * 0.36 * 20) / 20;
       const curFl = (merged.opts as { flowFloor?: number } | undefined)?.flowFloor ?? 0;
       if (autoFl > curFl) merged.opts = { ...merged.opts, flowFloor: autoFl };
     }

@@ -15,7 +15,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import type { GK4 } from './skyScene3DGlVolStep';
 
 export function glStage4(k: GK4) {
-  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundRef, lastCityLightValRef, gst } = k;
+  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, cameraAzRef, toyboxModeRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundRef, lastCityLightValRef, gst } = k;
 
 
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null, timewarpMat: THREE.Matrix3 | null = null) => {
@@ -57,6 +57,21 @@ export function glStage4(k: GK4) {
           cityLightBoost: layersRef.current.cityLights !== false ? Math.max(0, lastCityLightValRef.current) : 0,
           fogExtKm: volFogExtKm,
           exposureRel: volRef.current?.exposureRel?.() ?? 1,
+        });
+      }
+      if (gst.toyboxField) {
+        const nowT = performance.now();
+        const dtT = gst.lastToyboxPerfMs && gst.lastToyboxPerfMs > 0 ? Math.min(0.1, Math.max(0.001, (nowT - gst.lastToyboxPerfMs) / 1000)) : 1 / 60;
+        gst.lastToyboxPerfMs = nowT;
+        gst.toyboxField.update({
+          mode: toyboxModeRef.current,
+          obs: observerWeather(),
+          sunAltDeg: sunAltRef.current,
+          sunAzDeg: sunAzRef.current,
+          cameraAzDeg: remoteViewRef.current?.az ?? cameraAzRef.current,
+          cameraY: camera.position.y,
+          dtSec: dtT,
+          enabled: zoomProgressRef.current <= P_FOV_END + 0.05 && remoteViewRef.current === null,
         });
       }
 

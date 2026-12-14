@@ -16,10 +16,11 @@ import { getInterpolatedWeather } from '../../utils/weather/weather';
 import { L3 } from '../../utils/ui/i18n';
 import { photoStops } from '../../utils/photo/runCurve';
 import { exposureStops } from '../../utils/photo/exposureCurve';
+import { getPrimarySky } from '../SkyScene3D/primarySky';
 import type { C4 } from './SunCameraWeather';
 
 export function useSunVision(c: C4) {
-  const { cameraFacing, language, currentMagnification, setMeasuredHfov, latitude, longitude, horizonRef, fusionRef, visionCalibratorRef, setHeadingStatus, visionStatus, isVisionRunning, setVisionStatus, cameraRef, isCapturing, setIsVisionRunning, sensorAttitudeNow, angularSpeedRef, sunPos, deviceAzimuth, devicePitch, frozenView, rawRotationRef, centerOffsetYFracRef, centerOffsetYFrac, goldenTimeInfo, timelapseMode, camWeatherData, cameraSimState, timelapse, tlLumas, opticsRef, optics, simVFovDeg } = c;
+  const { cameraFacing, cameraFacingRef, language, currentMagnification, setMeasuredHfov, latitude, longitude, horizonRef, fusionRef, visionCalibratorRef, setHeadingStatus, visionStatus, isVisionRunning, setVisionStatus, cameraRef, isCapturing, setIsVisionRunning, sensorAttitudeNow, angularSpeedRef, sunPos, deviceAzimuth, devicePitch, deviceAzimuthRef, devicePitchRef, frozenView, setFrozenView, rawRotationRef, centerOffsetYFracRef, centerOffsetYFrac, goldenTimeInfo, timelapseMode, camWeatherData, cameraSimState, timelapse, tlLumas, opticsRef, optics, simVFovDeg, arDragYawOffsetRef, setAlignMenuOpen, arCalDoneRef, dragPreViewModeRef, viewModeRef, setViewMode } = c;
   const runVisionOnPhoto = useCallback(async (
     uri: string, exif: Record<string, unknown> | undefined, sensor: Attitude, speedDegS: number, when: Date,
   ): Promise<string> => {
@@ -56,7 +57,8 @@ export function useSunVision(c: C4) {
       ? wrap180(visionCalibratorRef.current.correction().dYaw - curOffset)
       : r.dYaw;
     // 찍은 뒤 폰이 돌아갔어도 됩니다 — 보정은 방위 **오프셋**에 대한 것이라 지금 방위에 더합니다.
-    fusionRef.current.snapTo(wrap360(now + applyYaw));
+    fusionRef.current.snapTo(wrap360(now + applyYaw), { lock: true });
+    arCalDoneRef.current = true;
     setHeadingStatus(fusionRef.current.status());
     const sunW = L3(language, '해', 'Sun', '太陽'), moonW = L3(language, '달', 'Moon', '月'), ridgeW = L3(language, '능선', 'ridgeline', '稜線'), glowW = L3(language, '하늘 산란광', 'sky glow', '空の散乱光');
     const by = a.body
@@ -97,10 +99,9 @@ export function useSunVision(c: C4) {
   // 실제 천문학적 태양 방위각(sunPos.azimuth)으로 AR 오버레이를 ±1° 이내로 정밀 맞춤.
   const handleSunSnap = useCallback(() => {
     const trueSunAz = sunPos.azimuth; // SunCalc 계산 방위각
-    // 정답을 아는 경우라 오프셋을 바로 못 박습니다. 그 뒤로는 자기계가
-    // 천천히만 끌어갑니다(융합이 그렇게 잡아 둡니다).
     visionCalibratorRef.current.reset();
-    fusionRef.current.snapTo(trueSunAz);
+    fusionRef.current.snapTo(trueSunAz, { lock: true });
+    arCalDoneRef.current = true;
     setHeadingStatus(fusionRef.current.status());
 
     Alert.alert(
@@ -112,6 +113,55 @@ export function useSunVision(c: C4) {
       [{ text: L3(language, '확인', 'OK', 'OK') }]
     );
   }, [sunPos.azimuth, language]);
+
+  // ── 통합 AR 위치보정 마법사 콜백 ──
+  const handlePreviewDragYaw = useCallback((deltaDeg: number) => {
+    arDragYawOffsetRef.current = deltaDeg;
+    if (viewModeRef.current !== 'camera') {
+      const baseAz = cameraFacingRef.current === 'front' ? (deviceAzimuthRef.current + 180) % 360 : deviceAzimuthRef.current;
+      const liveAz = ((baseAz + deltaDeg) % 360 + 360) % 360;
+      const liveEl = cameraFacingRef.current === 'front' ? -devicePitchRef.current : devicePitchRef.current;
+      const raw = rawRotationRef.current;
+      const liveRoll = raw ? attitudeFromEuler(raw.a, raw.b, raw.g).rollDeg : 0;
+      getPrimarySky()?.setCameraView?.(liveAz, liveEl, opticsRef.current.simVFovDeg, {
+        rollDeg: liveRoll,
+        centerOffsetYFrac: centerOffsetYFracRef.current,
+      });
+    }
+  }, []);
+
+  const handleRequestBlendForDrag = useCallback((active: boolean) => {
+    if (active) {
+      if (viewModeRef.current !== 'blend') {
+        dragPreViewModeRef.current = viewModeRef.current;
+        setViewMode('blend');
+      }
+      setFrozenView(null);
+    } else if (dragPreViewModeRef.current !== null) {
+      const prev = dragPreViewModeRef.current;
+      dragPreViewModeRef.current = null;
+      if (!arCalDoneRef.current) setViewMode(prev);
+    }
+  }, [setViewMode, setFrozenView]);
+
+  const handleCommitArCalibration = useCallback((trueAzDeg: number, methodLabel: string) => {
+    const wrapped = wrap360(trueAzDeg);
+    arDragYawOffsetRef.current = 0;
+    visionCalibratorRef.current.reset();
+    fusionRef.current.snapTo(wrapped, { lock: true });
+    setHeadingStatus(fusionRef.current.status());
+    arCalDoneRef.current = true;
+    dragPreViewModeRef.current = null;
+    setAlignMenuOpen(false);
+    setVisionStatus(
+      L3(
+        language,
+        `${methodLabel} 완료 · ${Math.round(wrapped)}° (자이로 고정)`,
+        `${methodLabel} locked · ${Math.round(wrapped)}°`,
+        `${methodLabel} 完了 · ${Math.round(wrapped)}°`,
+      ),
+    );
+  }, [language]);
 
   // 오프셋 없이 물리 장치 방위각/고도각 사용 (전면 카메라 전환 시 전면 렌즈 시점에 맞춤)
   const effectiveAz = useMemo(() => {
@@ -200,6 +250,6 @@ export function useSunVision(c: C4) {
 
   // 'blend' 또는 'sim' 모드에서 고정 시선/배율/스테이지 중심 변화 시 SkyScene3D 카메라 동기화
 
-  return { runVisionOnPhoto, handleVisionCalibrate, handleSunSnap, effectiveAz, effectivePitch, displayAz, displayEl, displayRoll, remoteViewNowRef, remoteViewNow, tzHours, tlSunsetMs, tlPeak, tlLowCloud, tlSunAltAt, runPred, runActual };
+  return { runVisionOnPhoto, handleVisionCalibrate, handleSunSnap, handlePreviewDragYaw, handleRequestBlendForDrag, handleCommitArCalibration, effectiveAz, effectivePitch, displayAz, displayEl, displayRoll, remoteViewNowRef, remoteViewNow, tzHours, tlSunsetMs, tlPeak, tlLowCloud, tlSunAltAt, runPred, runActual };
 }
 export type C5 = C4 & ReturnType<typeof useSunVision>;

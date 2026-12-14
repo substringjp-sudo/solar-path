@@ -548,15 +548,16 @@ export function runVolStage3(c: VolC3) {
         const rawCarve = (cL.opts as { flowCarve?: number } | undefined)?.flowCarve
           ?? (GENUS_FLOW[cL.genus] as { flowCarve?: number } | undefined)?.flowCarve
           ?? (nextOpts as { flowCarve?: number }).flowCarve;
-        if (typeof rawCarve === 'number' && rawCarve > 0 && origCover > 0.8) {
-          const carveScale = Math.max(0, Math.min(1, (0.96 - origCover) / 0.16));
+        if (typeof rawCarve === 'number' && rawCarve > 0) {
+          const tCarve = Math.max(0, Math.min(1, (origCover - 0.55) / 0.41));
+          const carveScale = 1 - tCarve * tCarve * (3 - 2 * tCarve);
           nextOpts = { ...nextOpts, flowCarve: Math.round(rawCarve * carveScale * 100) / 100 };
         } else if (typeof rawCarve === 'number') {
           nextOpts = { ...nextOpts, flowCarve: rawCarve };
         }
-        if (origCover > 0.82 && cL.genus !== 'ci') {
-          const tFl = Math.min(1, (origCover - 0.82) / 0.16);
-          const autoFl = Math.round(tFl * tFl * (3 - 2 * tFl) * 0.32 * 20) / 20;
+        if (cL.genus !== 'ci') {
+          const tFl = Math.max(0, Math.min(1, (origCover - 0.55) / 0.41));
+          const autoFl = Math.round(tFl * tFl * (3 - 2 * tFl) * 0.36 * 20) / 20;
           const curFl = (nextOpts as { flowFloor?: number }).flowFloor ?? 0;
           if (autoFl > curFl) nextOpts = { ...nextOpts, flowFloor: autoFl };
         }

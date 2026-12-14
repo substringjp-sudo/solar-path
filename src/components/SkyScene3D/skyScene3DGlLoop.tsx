@@ -268,7 +268,7 @@ export function glStage5(k: GK5) {
       lastRenderedSceneTimeMsRef.current = targetTimeMsRef.current;
 
       if (framesToRenderRef.current > 0) framesToRenderRef.current--;
-      if (!isSceneReadyRef.current || framesToRenderRef.current > 0 || isTrackingMoving || Boolean(gst.precipitationField?.isActive())) {
+      if (!isSceneReadyRef.current || framesToRenderRef.current > 0 || isTrackingMoving || Boolean(gst.precipitationField?.isActive()) || Boolean(gst.toyboxField?.isActive())) {
         animFrameRef.current = requestAnimationFrame(animate);
       } else {
         isLoopRunningRef.current = false; if (isSceneReadyRef.current && !isInteractingFrame && !remoteViewRef.current && zoomProgressRef.current <= P_FOV_END) captureLastFrameIdle(gl);

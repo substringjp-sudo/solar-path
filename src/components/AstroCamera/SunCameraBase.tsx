@@ -252,11 +252,15 @@ export function useSunGesture(c: C1) {
     }
   }), []);
 
+  // AR 윤곽 드래그 보정 중 임시 방위 오프셋 (60fps 실시간 반영, 리렌더 없음)
+  const arDragYawOffsetRef = useRef(0);
+
   // ── 센서 융합: Rotation Matrix 기반 정밀 Heading + Pitch + One Euro Filter (`useSunCameraSensors.ts`) ──
   const handleMotionSample = useCallback((azDeg: number, pitchDeg: number, aRad: number, bRad: number, gRad: number) => {
     // 'blend' / 'sim' 모드에서 방향 고정이 켜져 있지 않으면 60fps로 SkyScene3D 시선 즉시 동기화
     if (viewModeRef.current !== 'camera' && !frozenViewRef.current) {
-      const liveAz = cameraFacingRef.current === 'front' ? (azDeg + 180) % 360 : azDeg;
+      const baseAz = cameraFacingRef.current === 'front' ? (azDeg + 180) % 360 : azDeg;
+      const liveAz = ((baseAz + arDragYawOffsetRef.current) % 360 + 360) % 360;
       const liveEl = cameraFacingRef.current === 'front' ? -pitchDeg : pitchDeg;
       const liveRoll = attitudeFromEuler(aRad, bRad, gRad).rollDeg;
       getPrimarySky()?.setCameraView?.(liveAz, liveEl, opticsRef.current.simVFovDeg, {
@@ -284,6 +288,6 @@ export function useSunGesture(c: C1) {
   const horizonRef = useRef<HorizonProfile | null>(null);
   const terrainSamplerRef = useRef<TerrainSamplerData | null>(null);
 
-  return { stagePanResponder, EXPOSURE_SLIDER_HEIGHT, startExposure, exposurePanResponder, handleMotionSample, deviceAzimuth, devicePitch, hasInterference, headingStatus, setHeadingStatus, deviceAzimuthRef, devicePitchRef, fusionRef, rawRotationRef, angularSpeedRef, gyroBurstPeakRef, handleCalibrate, horizonRef, terrainSamplerRef };
+  return { stagePanResponder, EXPOSURE_SLIDER_HEIGHT, startExposure, exposurePanResponder, arDragYawOffsetRef, handleMotionSample, deviceAzimuth, devicePitch, hasInterference, headingStatus, setHeadingStatus, deviceAzimuthRef, devicePitchRef, fusionRef, rawRotationRef, angularSpeedRef, gyroBurstPeakRef, handleCalibrate, horizonRef, terrainSamplerRef };
 }
 export type C2 = C1 & ReturnType<typeof useSunGesture>;

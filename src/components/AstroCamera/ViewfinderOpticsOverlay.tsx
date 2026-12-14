@@ -43,6 +43,7 @@ interface OverlayProps {
   timeShiftAnchor?: SkylineAnchor | null;
   anchorMatch?: AnchorMatchResult | null;
   refinedSkyline?: GuidedSkylineResult | null;
+  hideAnamorphicBars?: boolean;
   language: Language;
 }
 
@@ -104,12 +105,13 @@ export const ViewfinderOpticsOverlay: React.FC<OverlayProps> = ({
   timeShiftAnchor,
   anchorMatch,
   refinedSkyline,
+  hideAnamorphicBars = false,
   language,
 }) => {
   const showGnd = gear.frontFilters.includes('gnd');
   const showSkylineCompare = gear.showSkylineCompare || showGnd;
   const showGhost = gear.frontFilters.includes('ghostClean');
-  const showAnamorphic = gear.lensMount === 'anamorphic';
+  const showAnamorphic = gear.lensMount === 'anamorphic' && !hideAnamorphicBars;
   const showScheimpflug = gear.lensMount === 'scheimpflug';
   const showShift = gear.verticalShift || showScheimpflug;
   const showNdHint = gear.frontFilters.includes('nd1000') && gear.showCloudDurationHint;

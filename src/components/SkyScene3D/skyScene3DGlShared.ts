@@ -6,6 +6,7 @@ import type * as THREE from 'three';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
 import { assignLayer, LAYER_FRONT } from '../../engine/scene/SceneComposer';
 import { createPrecipitationField, type PrecipitationFieldHandle } from '../../engine/scene/PrecipitationField';
+import { createToyboxField, type ToyboxFieldHandle } from '../../engine/scene/ToyboxField';
 import type { C3 } from './skyScene3DSync';
 
 /** onContextCreate 단계 함수들의 첫 입력 — 훅이 받은 문맥 + updateScene + GL 문맥. */
@@ -17,6 +18,8 @@ export type GlState = {
   consecutiveErrors: number;
   precipitationField?: PrecipitationFieldHandle;
   lastPrecipPerfMs?: number;
+  toyboxField?: ToyboxFieldHandle;
+  lastToyboxPerfMs?: number;
 };
 
 /** 3D 비·눈 파티클 필드를 LAYER_FRONT 에 붙이고 분할 셰이더 사전 컴파일 큐에 등록합니다. */
@@ -33,5 +36,22 @@ export function attachPrecipitationField(
   gst.lastPrecipPerfMs = 0;
   shaderCompiler.enqueueMany([
     { id: 'precip', label: 'precip', object: field.mesh, camera, targetScene: scene, priority: 29 },
+  ]);
+}
+
+/** 샌드박스 토이박스 3D 이벤트 그룹을 LAYER_FRONT 에 붙이고 사전 컴파일 큐에 등록합니다. */
+export function attachToyboxField(
+  gst: GlState,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  shaderCompiler: { enqueueMany: (items: { id: string; label: string; object: THREE.Object3D; camera: THREE.Camera; targetScene: THREE.Scene; priority: number }[]) => void },
+): void {
+  const field = createToyboxField();
+  scene.add(field.group);
+  assignLayer(field.group, LAYER_FRONT);
+  gst.toyboxField = field;
+  gst.lastToyboxPerfMs = 0;
+  shaderCompiler.enqueueMany([
+    { id: 'toybox', label: 'toybox', object: field.group, camera, targetScene: scene, priority: 30 },
   ]);
 }

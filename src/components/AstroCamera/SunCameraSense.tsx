@@ -24,6 +24,7 @@ import { lumaFromRgba } from '../../utils/photo/runCurve';
 import { tabForMode, type CaptureModeKey } from '../../utils/photo/captureMode';
 import { createDefaultGearBag, type CameraGearBagState, type SkylineAnchor, type ZoneHistogramResult } from '../../utils/photo/algorithms';
 import type { C2 } from './SunCameraBase';
+import type { CameraViewMode } from './SunCameraShared';
 
 export function useSunSense(c: C2) {
   const { visible, setMagnification, setExposure, cameraRef, mediaPermission, requestMediaPermission, language, setViewMode, setFrozenView, onClose } = c;
@@ -83,6 +84,8 @@ export function useSunSense(c: C2) {
   const activeTlPlanRef = useRef<TimelapsePlan | null>(null);
   const [topInfoExpanded, setTopInfoExpanded] = useState(false);
   const [alignMenuOpen, setAlignMenuOpen] = useState(false);
+  const arCalDoneRef = useRef(false);
+  const dragPreViewModeRef = useRef<CameraViewMode | null>(null);
   const [timelapseMode, setTimelapseMode] = useState(false);
   const [camStage, setCamStage] = useState<'min' | 'mid' | 'full'>('min');
   // 월식 이벤트 모드: 켜짐 계산은 10 분 · 위경도 0.1° 단위로만 다시 하고, 남은 시간만 매초 갱신한다.
@@ -200,6 +203,9 @@ export function useSunSense(c: C2) {
       astroAbortRef.current = true;
       setViewMode('camera');
       setFrozenView(null);
+      arCalDoneRef.current = false;
+      dragPreViewModeRef.current = null;
+      setAlignMenuOpen(false);
     }
   }, [visible]);
   useEffect(() => () => { astroAbortRef.current = true; Vibration.cancel(); }, []);
@@ -219,6 +225,6 @@ export function useSunSense(c: C2) {
 
   // 촬영 후 미리보기 상태
 
-  return { gearBag, setGearBag, gearBagRef, gearBagOpen, setGearBagOpen, capturedZoneHist, setCapturedZoneHist, timeShiftAnchor, setTimeShiftAnchor, timeShiftAnchorRef, autoTriggerCooldownRef, visionStatus, setVisionStatus, isVisionRunning, setIsVisionRunning, visionCalibratorRef, isCapturing, setIsCapturing, isCapturingRef, cameraTab, setCameraTab, astroSettings, setAstroSettings, astroNightPhase, setAstroNightPhase, astroCountdownSec, setAstroCountdownSec, astroProgress, setAstroProgress, astroMonochromeRed, setAstroMonochromeRed, astroMonochromeRedRef, astroStopEarlyReq, setAstroStopEarlyReq, astroAbortRef, astroStopEarlyRef, astroCountdownSkipRef, astroResult, setAstroResult, astroResultIso, setAstroResultIso, astroSaving, setAstroSaving, astroSaved, setAstroSaved, astroTimeline, setAstroTimeline, cameraTabRef, astroSettingsRef, astroBusyRef, lockedTarget, setLockedTarget, cameraScene, cameraHandoff, handoffTlPlan, setHandoffTlPlan, tlPlan, setTlPlan, activeTlPlanRef, topInfoExpanded, setTopInfoExpanded, alignMenuOpen, setAlignMenuOpen, timelapseMode, setTimelapseMode, camStage, setCamStage, eclipseOn, setEclipseOn, eclipseTick, setEclipseTick, tlKindRef, tlAccRef, saveComposite, tlLumas, setTlLumas, screenOff, setScreenOff, shootFrame, endTimelapse, timelapse, runBattery, startTimelapse, pickMode, vibrationGuideOn, setVibrationGuideOn, guideState, setGuideState, onTargetHystRef };
+  return { gearBag, setGearBag, gearBagRef, gearBagOpen, setGearBagOpen, capturedZoneHist, setCapturedZoneHist, timeShiftAnchor, setTimeShiftAnchor, timeShiftAnchorRef, autoTriggerCooldownRef, visionStatus, setVisionStatus, isVisionRunning, setIsVisionRunning, visionCalibratorRef, isCapturing, setIsCapturing, isCapturingRef, cameraTab, setCameraTab, astroSettings, setAstroSettings, astroNightPhase, setAstroNightPhase, astroCountdownSec, setAstroCountdownSec, astroProgress, setAstroProgress, astroMonochromeRed, setAstroMonochromeRed, astroMonochromeRedRef, astroStopEarlyReq, setAstroStopEarlyReq, astroAbortRef, astroStopEarlyRef, astroCountdownSkipRef, astroResult, setAstroResult, astroResultIso, setAstroResultIso, astroSaving, setAstroSaving, astroSaved, setAstroSaved, astroTimeline, setAstroTimeline, cameraTabRef, astroSettingsRef, astroBusyRef, lockedTarget, setLockedTarget, cameraScene, cameraHandoff, handoffTlPlan, setHandoffTlPlan, tlPlan, setTlPlan, activeTlPlanRef, topInfoExpanded, setTopInfoExpanded, alignMenuOpen, setAlignMenuOpen, arCalDoneRef, dragPreViewModeRef, timelapseMode, setTimelapseMode, camStage, setCamStage, eclipseOn, setEclipseOn, eclipseTick, setEclipseTick, tlKindRef, tlAccRef, saveComposite, tlLumas, setTlLumas, screenOff, setScreenOff, shootFrame, endTimelapse, timelapse, runBattery, startTimelapse, pickMode, vibrationGuideOn, setVibrationGuideOn, guideState, setGuideState, onTargetHystRef };
 }
 export type C3 = C2 & ReturnType<typeof useSunSense>;

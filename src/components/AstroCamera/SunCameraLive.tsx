@@ -32,6 +32,7 @@ import { Scrim } from '../glass/Scrim';
 import { GlassChip } from '../glass/GlassChip';
 import { TEXT } from '../../theme/glassTokens';
 import { EclipseCard } from './EclipseCard';
+import { ArCalibrationOverlay } from './ArCalibrationOverlay';
 import { CAMERA_STRIP_MODES, CAMERA_STRIP_MODES_EVENT, CAM_PHOTO_HIDDEN, CAM_SPECIAL_HIDDEN } from './SunCameraShared';
 import type { JK } from './SunCameraViewTypes';
 
@@ -133,39 +134,12 @@ export function SunCameraStageLayers({ k }: { k: JK }) {
 }
 
 export function SunCameraStageHud({ k }: { k: JK }) {
-  const { alignMenuOpen, TOP_INSET, viewMode, setAlignMenuOpen, handleVisionCalibrate, handleSunSnap, isVisionRunning, language, visionCalibratorRef, handleCalibrate, eclipseOn, eclipseEvent, tzHours, topInfoExpanded, cameraTab, optics, countdown, astroAnalysis, astroSettings, cameraScene, sceneFitLine, autoState, setAutoStartAt, autoStartAt, runScheduledCapture, setLockedTarget, timelapse, runPred, runActual, runBattery, setScreenOff, hasInterference, visionStatus, measuredHfov, lockedTarget, guideState, overlayAttitude, vibrationGuideOn, setVibrationGuideOn, W, stageLayoutH, dockInset } = k;
+  const { alignMenuOpen, TOP_INSET, viewMode, setAlignMenuOpen, handleVisionCalibrate, isVisionRunning, language, visionCalibratorRef, handleCalibrate, eclipseOn, eclipseEvent, tzHours, topInfoExpanded, cameraTab, optics, countdown, astroAnalysis, astroSettings, cameraScene, sceneFitLine, autoState, setAutoStartAt, autoStartAt, runScheduledCapture, setLockedTarget, timelapse, runPred, runActual, runBattery, setScreenOff, hasInterference, headingStatus, visionStatus, measuredHfov, lockedTarget, guideState, overlayAttitude, vibrationGuideOn, setVibrationGuideOn, W, stageLayoutH, dockInset, latitude, longitude, sunPos, moonPos, displayAz, displayEl, displayRoll, angularSpeedRef, handlePreviewDragYaw, handleRequestBlendForDrag, handleCommitArCalibration, arCalDoneRef } = k;
   return (
     <>
               {/* 무대 위 상단 스크림 및 보조 패널 (상단 줄 자체는 루트 단일 AppHeader 가 담당) */}
               <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
                 <Scrim edge="top" height={180} />
-
-                {alignMenuOpen && (
-                  <GlassSurface blurred style={[styles.alignPopover, { top: TOP_INSET + 46 }]}>
-                    {viewMode !== 'sim' && (
-                      <PressScale
-                        style={styles.alignPopoverBtn}
-                        onPress={() => { setAlignMenuOpen(false); handleVisionCalibrate(); }}
-                        onLongPress={() => { setAlignMenuOpen(false); handleSunSnap(); }}
-                        disabled={isVisionRunning}
-                      >
-                        {isVisionRunning ? <ActivityIndicator size="small" color={TEXT} /> : <Sun size={14} color={TEXT} />}
-                        <Text style={styles.alignPopoverText}>
-                          {L3(language, '화면 보정 (길게: 해 맞춤)', 'Auto-align (hold: Sun)', '画面補正 (長押し: 太陽)')}
-                        </Text>
-                      </PressScale>
-                    )}
-                    <PressScale
-                      style={styles.alignPopoverBtn}
-                      onPress={() => { setAlignMenuOpen(false); visionCalibratorRef.current.reset(); handleCalibrate(); }}
-                    >
-                      <RotateCcw size={14} color={TEXT} />
-                      <Text style={styles.alignPopoverText}>
-                        {L3(language, '방위 맞춤 (나침반)', 'Calibrate heading', '方位補正')}
-                      </Text>
-                    </PressScale>
-                  </GlassSurface>
-                )}
 
                 <View style={[styles.statusCol, { top: TOP_INSET + 38 + space.sm }]} pointerEvents="box-none">
                   {eclipseOn && eclipseEvent ? (
@@ -256,7 +230,7 @@ export function SunCameraStageHud({ k }: { k: JK }) {
                       />
                     </TimelapseRunCard>
                   )}
-                  {hasInterference && viewMode !== 'sim' && (
+                  {hasInterference && viewMode !== 'sim' && !headingStatus?.manualLocked && (
                     <View style={styles.banner}>
                       <Text style={[styles.bannerText, { color: color.warning }]}>
                         {L3(language, '자기 간섭! 폰을 8자로 움직여 주세요', 'Magnetic interference! Move the phone in a figure 8', '磁気干渉!スマホを8の字に動かしてください')}
@@ -273,7 +247,7 @@ export function SunCameraStageHud({ k }: { k: JK }) {
                 </View>
 
                 {/* 목표 방향 각도 맞추기 진동·원형 타깃 가이드 HUD */}
-                {lockedTarget && guideState && viewMode === 'camera' && (
+                {lockedTarget && guideState && viewMode === 'camera' && !alignMenuOpen && (
                   <DirectionGuideOverlay
                     target={lockedTarget}
                     guide={guideState}
@@ -292,13 +266,47 @@ export function SunCameraStageHud({ k }: { k: JK }) {
                   />
                 )}
 
+                <ArCalibrationOverlay
+                  visible={alignMenuOpen}
+                  language={language}
+                  topInset={TOP_INSET}
+                  bottomInset={dockInset}
+                  latitude={latitude}
+                  longitude={longitude}
+                  sunAzDeg={sunPos.azimuth}
+                  sunAltDeg={apparentAltitude(sunPos.altitude)}
+                  moonAzDeg={moonPos.azimuth}
+                  moonAltDeg={moonPos.altitude}
+                  deviceAzDeg={displayAz}
+                  devicePitchDeg={displayEl}
+                  deviceRollDeg={displayRoll}
+                  angularSpeedRef={angularSpeedRef}
+                  hFovDeg={optics.hFovDeg}
+                  stageWidth={W}
+                  manualLocked={!!headingStatus?.manualLocked}
+                  isVisionRunning={isVisionRunning}
+                  onPreviewDragYaw={handlePreviewDragYaw}
+                  onRequestBlendForDrag={handleRequestBlendForDrag}
+                  onCommitHeading={handleCommitArCalibration}
+                  onRunVisionAuto={handleVisionCalibrate}
+                  onResetToCompass={() => {
+                    visionCalibratorRef.current.reset();
+                    arCalDoneRef.current = false;
+                    handleCalibrate();
+                  }}
+                  onClose={() => {
+                    arCalDoneRef.current = true;
+                    setAlignMenuOpen(false);
+                  }}
+                />
+
               </View>
     </>
   );
 }
 
 export function SunCameraDock({ k }: { k: JK }) {
-  const { language, timelapseMode, timelapse, lensZoomSection, goldenTimeInfo, currentTime, tzHours, tlPeak, tlLowCloud, tlSunAltAt, tlPlan, activeTlPlanRef, setTlPlan, onClose, setCamStage, cameraTab, astroSettings, setAstroSettings, astroShotSummary, astroCaps, exposure, setExposure, currentMagnification, setMagnification, manualPhotoIso, setManualPhotoIso, manualPhotoShutterS, setManualPhotoShutterS, expoAdvice, viewMode, setViewMode, lockedTarget, frozenView, handleToggleFreeze, isCapturing, startTimelapse, gearBagRef, handleAstroStart, handleCapturePress, camStage, eclipseOn, eclipseBase, onOpenData, pickMode, setDockInset } = k;
+  const { language, timelapseMode, timelapse, lensZoomSection, goldenTimeInfo, currentTime, tzHours, tlPeak, tlLowCloud, tlSunAltAt, tlPlan, activeTlPlanRef, setTlPlan, onClose, setCamStage, cameraTab, astroSettings, setAstroSettings, astroShotSummary, astroCaps, exposure, setExposure, currentMagnification, setMagnification, manualPhotoIso, setManualPhotoIso, manualPhotoShutterS, setManualPhotoShutterS, expoAdvice, viewMode, setViewMode, lockedTarget, frozenView, handleToggleFreeze, isCapturing, startTimelapse, gearBagRef, handleAstroStart, handleCapturePress, camStage, eclipseOn, eclipseBase, onOpenData, pickMode, setDockInset, arCalDoneRef, headingStatus, setAlignMenuOpen } = k;
   return (
     <>
             {/* 카메라의 새 틀: 실시간 촬영 전용 — 확장 막대(핸들 바) 하나로 해당 모드의 설정 패널(렌즈·배율 포함)을 여닫습니다 */}
@@ -427,7 +435,11 @@ export function SunCameraDock({ k }: { k: JK }) {
                   accessibilityLabel={L3(language, '실사 / 겹침 전환', 'Toggle live / AR blend', '実写 / 重ね表示切替')}
                   onPress={() => {
                     Vibration.cancel();
-                    setViewMode(viewMode === 'camera' ? 'blend' : 'camera');
+                    const nextMode = viewMode === 'camera' ? 'blend' : 'camera';
+                    setViewMode(nextMode);
+                    if (nextMode === 'blend' && !arCalDoneRef.current && !headingStatus?.manualLocked) {
+                      setAlignMenuOpen(true);
+                    }
                   }}
                   style={{ width: 48, minHeight: 48, borderRadius: 24, paddingHorizontal: 0 }}
                 />
