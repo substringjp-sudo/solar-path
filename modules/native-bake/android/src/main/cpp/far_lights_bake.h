@@ -243,13 +243,12 @@ static inline std::vector<uint8_t> buildCityLightPointsPacked(
       const double dKm = std::hypot(eKm, sKm);
       if (dKm < minDistKm || dKm > maxDistKm) continue;
       const double rel = L * areaF;
-      const double df = std::pow(30.0 / dKm, 0.7);
-      const double amp = (0.6 + 2.6 * std::sqrt(rel)) * df;
+      const double amp = 0.45 + 0.95 * std::sqrt(rel);
       if (amp < 0.04) continue;
       const double size = std::min(8.0, 2.4 + 3.6 * std::sqrt(rel)) * std::pow(30.0 / dKm, 0.25);
-      int k = (int)std::llround(1.5 + std::sqrt(L) * 14.0);
-      if (k < 1) k = 1;
-      if (k > 14) k = 14;
+      int k = (int)std::llround(3.0 + std::sqrt(L) * 32.0);
+      if (k < 2) k = 2;
+      if (k > 36) k = 36;
       cells.push_back({ amp, size, lat, lon, k, xm, y });
     }
   }

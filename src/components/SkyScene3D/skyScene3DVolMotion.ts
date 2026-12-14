@@ -59,16 +59,22 @@ export function syncVolMotionAndAscent(
     autoRes?: boolean;
     cloudCover?: number;
     gov?: ResolutionGovernor | null;
+    surfaceScale?: number;
   },
 ): boolean {
   const {
     az, el, fov, dtSec, isAscending, isLowSpec, userMaxRes,
     isInteracting = false, isSettled = false, autoRes = true, cloudCover = 1, gov = null,
+    surfaceScale = 1,
   } = opts;
   let resChanged = false;
-  const setRes = (next: number) => {
-    if (Math.abs(vol.resolutionScale() - next) > 1e-3) {
-      vol.setResolutionScale(next);
+  const effSurfScale = Math.max(0.25, Math.min(1, surfaceScale));
+  const toCloudScale = (screenScale: number) => Math.max(0.25, Math.min(1, screenScale / effSurfScale));
+  const curScreenScale = () => Math.min(1, vol.resolutionScale() * effSurfScale);
+  const setRes = (nextScreen: number) => {
+    const nextCloud = toCloudScale(nextScreen);
+    if (Math.abs(vol.resolutionScale() - nextCloud) > 1e-3) {
+      vol.setResolutionScale(nextCloud);
       resChanged = true;
     }
   };
@@ -106,10 +112,10 @@ export function syncVolMotionAndAscent(
   if (isAscending) {
     state.promotedRes = null;
     if (state.savedAscentRes === null) {
-      state.savedAscentRes = gov ? gov.scale : vol.resolutionScale();
+      state.savedAscentRes = gov ? gov.scale : curScreenScale();
     }
     const capped = Math.min(state.savedAscentRes, 0.3);
-    if (vol.resolutionScale() > capped + 1e-3) setRes(capped);
+    if (curScreenScale() > capped + 1e-3) setRes(capped);
     return resChanged;
   }
   if (state.savedAscentRes !== null) {

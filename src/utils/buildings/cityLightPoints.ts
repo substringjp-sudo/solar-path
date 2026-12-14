@@ -37,9 +37,9 @@ export function buildCityLightPoints(
   lon0: number,
   opts: { minDistKm?: number; maxDistKm?: number; maxPoints?: number; minL?: number; isCovered?: (eastM: number, southM: number) => boolean } = {},
 ): CityLightPointData | null {
-  const minDistKm = opts.minDistKm ?? 24;
+  const minDistKm = opts.minDistKm ?? 48;
   const maxDistKm = opts.maxDistKm ?? 330;
-  const maxPoints = opts.maxPoints ?? 14000;
+  const maxPoints = opts.maxPoints ?? 22000;
   const minL = opts.minL ?? 0.012;
   const cosLat = Math.max(0.05, Math.cos((lat0 * Math.PI) / 180));
   const dLat = maxDistKm / 111.2;
@@ -66,11 +66,10 @@ export function buildCityLightPoints(
       // 거리 감쇠는 점광원 d⁻² 가 아니라 완만하게(d⁻⁰·⁷): 가까운 도시는 면으로 번져 보이고 멀리서도 작은 점으로는 남습니다.
       const areaF = Math.cos((lat * Math.PI) / 180) / cosLat;
       const rel = L * areaF;
-      const df = Math.pow(30 / dKm, 0.7);
-      const amp = (0.6 + 2.6 * Math.sqrt(rel)) * df;
+      const amp = 0.45 + 0.95 * Math.sqrt(rel);
       const size = Math.min(8, (2.4 + 3.6 * Math.sqrt(rel))) * Math.pow(30 / dKm, 0.25);
       if (amp < 0.04) continue;
-      const k = Math.max(1, Math.min(14, Math.round(1.5 + Math.sqrt(L) * 14)));
+      const k = Math.max(2, Math.min(36, Math.round(3 + Math.sqrt(L) * 32)));
       cells.push({ amp, size, k, lat, lon, dKm, ix: xm, iy: y });
     }
   }
@@ -168,9 +167,9 @@ export async function buildCityLightPointsAsync(
     mapData: map.data,
     lat0,
     lon0,
-    minDistKm: opts.minDistKm,
+    minDistKm: opts.minDistKm ?? 48,
     maxDistKm: opts.maxDistKm,
-    maxPoints: opts.maxPoints,
+    maxPoints: opts.maxPoints ?? 22000,
     minL: opts.minL,
     occPts: opts.occPts ?? null,
   });

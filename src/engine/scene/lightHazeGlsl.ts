@@ -1,15 +1,18 @@
 /**
- * lightHazeGlsl.ts — 연무·안개 속 광원의 2성분 대기 산란(직달 코어 + 전방산란 후광) GLSL 공용 헬퍼.
+ * lightHazeGlsl.ts — 야간 광원 공통 감광 곡선(거리 절대 밝기 감소 + 날씨·연무·안개 2성분 대기 산란 + 공통 색 팔레트).
  *
- * 물리 모델(Narasimhan & Nayar Atmospheric PSF):
- * - 맑은 공기(T ≈ 1): 산란 후광이 0 이므로 기존처럼 또렷한 점광원을 유지합니다.
- * - 중~짙은 연무(T ≈ 0.015..0.55): 직달 코어는 T 로 어두워지되, 에어로졸·안개 입자에 전방 산란된
- *   따뜻한 확산광(Tscatter)이 광원 주위를 부드럽게 밝히고 도심 밀집 구역에서 자연스럽게 겹쳐집니다.
- * - 극원거리·초고농도 안개(T.g <= 0.0004): 산란광도 scatterGate 로 0 에 수렴해 완전히 가려집니다.
+ * 가까운 3D 건물 창문 · 중간 막대 건물 · 가로등 · 원거리 빛지도 지형 알갱이 · 초원거리 도시 점이
+ * 모두 동일한 거리 감쇠(`lh_distFalloff`)와 동일한 기상 감쇠(`lh_eval`)를 공유해
+ * 관측자 위치에서 지평선까지 절대 밝기가 매끄럽게 감소하고 날씨(연무·안개)에 따라 일관되게 흐려집니다.
  */
 
-/** 정점 셰이더용: 연무 광학두께를 빠르게 근사해 산란 후광 스프라이트 확장 배율(1.0..maxSpread)을 계산합니다. */
+/** 정점 셰이더용: 공통 거리 감쇠 + 연무 산란 후광 스프라이트 확장 배율(1.0..maxSpread). */
 export const LIGHT_HAZE_VERT_GLSL = /* glsl */ `
+float lh_distFalloff(float dM) {
+  float dKm = max(dM, 0.0) * 0.001;
+  return 1.0 / pow(1.0 + dKm / 3.2, 0.88);
+}
+
 float lh_hazeSpread(float dKm, float distScale, float beta, float fogExtKm, float maxSpread) {
   float fogExcess = max(0.0, beta - 0.026);
   float effKm = dKm * (min(distScale, 1.25) + fogExcess * 6.0);
@@ -19,8 +22,34 @@ float lh_hazeSpread(float dKm, float distScale, float beta, float fogExtKm, floa
 }
 `;
 
-/** 프래그먼트 셰이더용: 직달 투과율(Tdirect)과 연무·안개 전방산란 투과율(Tscatter)을 분리 계산합니다. */
+/** 프래그먼트 셰이더용: 공통 거리 감쇠 · 공통 색 팔레트 · 기준 휘도 · 직달/전방산란 투과율. */
 export const LIGHT_HAZE_FRAG_GLSL = /* glsl */ `
+float lh_distFalloff(float dM) {
+  float dKm = max(dM, 0.0) * 0.001;
+  return 1.0 / pow(1.0 + dKm / 3.2, 0.88);
+}
+
+float lh_toneLuminance(float tone) {
+  return (0.55 + 0.35 * tone) * 2.4;
+}
+
+vec3 lh_lightTint(float tone) {
+  vec3 colWarm = vec3(1.00, 0.68, 0.30);
+  vec3 colSoft = vec3(1.00, 0.86, 0.62);
+  vec3 colCool = vec3(0.84, 0.91, 1.00);
+  vec3 base = tone < 0.58 ? mix(colWarm, colSoft, tone / 0.58)
+                          : mix(colSoft, colCool, ((tone - 0.58) / 0.42) * 0.65);
+  float pick = fract(tone * 91.7 + 0.37);
+  float sel = fract(tone * 517.3 + 0.11);
+  float accentW = 1.0 - smoothstep(0.070, 0.090, pick);
+  vec3 acc = sel < 0.20 ? vec3(0.55, 0.80, 1.00)
+           : sel < 0.40 ? vec3(0.62, 1.00, 0.72)
+           : sel < 0.58 ? vec3(1.00, 0.34, 0.24)
+           : sel < 0.78 ? vec3(1.00, 0.50, 0.82)
+           :              vec3(0.78, 0.62, 1.00);
+  return mix(base, acc, accentW);
+}
+
 struct LightHazeAtten {
   vec3 Tdirect;
   vec3 Tscatter;

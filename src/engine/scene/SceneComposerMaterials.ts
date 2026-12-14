@@ -42,6 +42,9 @@ export function createComposerMaterials(init: ComposerMaterialsInit) {
     uniforms: {
       uTex: { value: null as THREE.Texture | null },
       uTexSize: { value: new THREE.Vector2(1, 1) },
+      uDist: { value: null as THREE.Texture | null },
+      uDistOn: { value: 0 },
+      uSurfaceDither: { value: 0 },
       uCatmull: { value: 1 },
       uDenoise: { value: 0 },
       uDither: { value: dither },

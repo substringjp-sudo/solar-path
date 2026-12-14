@@ -93,9 +93,14 @@ export function runCmpStage3(c: CmpC3) {
         opaqueMat.uniforms.uDither.value = vst.dither;
         opaqueMat.uniforms.uEncodeSrgb.value = 1;
         opaqueMat.uniforms.uDenoise.value = vst.pixelRows > 0 ? 0 : (vst.volumetricDenoise ? 1 : 0);
+        opaqueMat.uniforms.uDist.value = activeDistTex();
+        opaqueMat.uniforms.uDistOn.value = vst.terrainDistOn ? 1 : 0;
+        opaqueMat.uniforms.uSurfaceDither.value = (vst.terrainDistOn && vst.pixelRows === 0 && vst.terrainScale < 0.99) ? 1 : 0;
         blit(renderer, opaqueQuad, vst.externalSky);
         opaqueMat.uniforms.uEncodeSrgb.value = 0;
         opaqueMat.uniforms.uDenoise.value = 0;
+        opaqueMat.uniforms.uDistOn.value = 0;
+        opaqueMat.uniforms.uSurfaceDither.value = 0;
         camera.layers.set(LAYER_CELESTIAL);
         renderer.render(scene, camera);
         extMaskMat.uniforms.uTex.value = vst.externalSky;
@@ -150,9 +155,14 @@ export function runCmpStage3(c: CmpC3) {
       opaqueMat.uniforms.uDither.value = vst.dither;
       opaqueMat.uniforms.uEncodeSrgb.value = vst.externalSky ? 1 : 0;
       opaqueMat.uniforms.uDenoise.value = vst.externalSky && vst.volumetricDenoise ? 1 : 0;
+      opaqueMat.uniforms.uDist.value = activeDistTex();
+      opaqueMat.uniforms.uDistOn.value = (vst.externalSky && vst.terrainDistOn) ? 1 : 0;
+      opaqueMat.uniforms.uSurfaceDither.value = (vst.externalSky && vst.terrainDistOn && vst.pixelRows === 0 && vst.terrainScale < 0.99) ? 1 : 0;
       blit(renderer, opaqueQuad, vst.externalSky ?? rtSky.texture);
       opaqueMat.uniforms.uEncodeSrgb.value = 0;
       opaqueMat.uniforms.uDenoise.value = 0;
+      opaqueMat.uniforms.uDistOn.value = 0;
+      opaqueMat.uniforms.uSurfaceDither.value = 0;
 
       renderer.autoClear = false;
 

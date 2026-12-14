@@ -56,17 +56,24 @@ export function glStage3(k: GK3) {
         const vol = volRef.current;
         const live = loadLiveScene();
         const isLowSpec = (volSet.pixelArtRows ?? 0) > 0;
-        const volTarget = isLowSpec
-          ? composerNow.renderSize()
-          : { width: gl.drawingBufferWidth, height: gl.drawingBufferHeight };
-        const szKey = `${volTarget.width}x${volTarget.height}`;
-        if (szKey !== volSizeRef.current) { vol.setSize(volTarget.width, volTarget.height); volSizeRef.current = szKey; }
         const q = volSet.volumetricQuality ?? 'medium';
         const effRes = isLowSpec ? 1.0 : (volSet.volumetricRes ?? 0.5);
+        // 지형·건물·바다 셰이딩(AerialPerspectiveEffect)과 rtLit을 저해상도(기본 0.5×)로 맞춰 1:1 렌더링한 뒤, SceneComposer에서 디더 업스케일합니다.
+        const surfaceDitherOn = !isLowSpec && (volSet.volumetricGroundGrain ?? 1) > 0;
+        const volSurfaceScale = surfaceDitherOn ? Math.max(0.45, Math.min(0.65, effRes)) : 1.0;
+        const toCloudScale = (screenScale: number) => Math.max(0.25, Math.min(1.0, screenScale / volSurfaceScale));
+        const volTarget = isLowSpec
+          ? composerNow.renderSize()
+          : {
+              width: Math.max(1, Math.round(gl.drawingBufferWidth * volSurfaceScale)),
+              height: Math.max(1, Math.round(gl.drawingBufferHeight * volSurfaceScale)),
+            };
+        const szKey = `${volTarget.width}x${volTarget.height}`;
+        if (szKey !== volSizeRef.current) { vol.setSize(volTarget.width, volTarget.height); volSizeRef.current = szKey; }
         const effBillow = isLowSpec ? false : (volSet.volumetricBillow ?? true);
         const effCells = !isLowSpec;
         const effEdgeRough = isLowSpec ? 0 : 0.5;
-        const qKey = `${q}|${effRes}|${isLowSpec ? 1 : 0}|${(volSet.volumetricFlow ?? true) ? 1 : 0}|${(volSet.volumetricFlowUv ?? true) ? 1 : 0}|${volSet.volumetricPhysics ? 1 : 0}|${volSet.volumetricPhysicsIce ? 1 : 0}|${volSet.volumetricMacro ?? 1}|${volSet.volumetricMorph ? 1 : 0}|${effBillow ? 1 : 0}|${volSet.volumetricFill ?? true ? 1 : 0}|${volSet.volumetricAccurateSun ?? true ? 1 : 0}|${volSet.volumetricLowSunShadow ?? true ? 1 : 0}|${volSet.volumetricFarSun ?? true ? 1 : 0}|${volSet.volumetricSheetDiffuse ?? true ? 1 : 0}|${volSet.volumetricClampInscatter ?? true ? 1 : 0}|${volSet.volumetricIrradianceLogMu ?? true ? 1 : 0}|${(volSet.volumetricRefine ?? true) && !isLowSpec ? 1 : 0}|${volSet.volumetricCloudSpeed ?? 1}|${volSet.volumetricCloudLife ?? 1}|${volSet.volumetricCloudDebug ?? 0}|${volSet.volumetricDiffuse3d ?? true ? 1 : 0}`;
+        const qKey = `${q}|${effRes}|${volSurfaceScale.toFixed(2)}|${isLowSpec ? 1 : 0}|${(volSet.volumetricFlow ?? true) ? 1 : 0}|${(volSet.volumetricFlowUv ?? true) ? 1 : 0}|${volSet.volumetricPhysics ? 1 : 0}|${volSet.volumetricPhysicsIce ? 1 : 0}|${volSet.volumetricMacro ?? 1}|${volSet.volumetricMorph ? 1 : 0}|${effBillow ? 1 : 0}|${volSet.volumetricFill ?? true ? 1 : 0}|${volSet.volumetricAccurateSun ?? true ? 1 : 0}|${volSet.volumetricLowSunShadow ?? true ? 1 : 0}|${volSet.volumetricFarSun ?? true ? 1 : 0}|${volSet.volumetricSheetDiffuse ?? true ? 1 : 0}|${volSet.volumetricClampInscatter ?? true ? 1 : 0}|${volSet.volumetricIrradianceLogMu ?? true ? 1 : 0}|${(volSet.volumetricRefine ?? true) && !isLowSpec ? 1 : 0}|${volSet.volumetricCloudSpeed ?? 1}|${volSet.volumetricCloudLife ?? 1}|${volSet.volumetricCloudDebug ?? 0}|${volSet.volumetricDiffuse3d ?? true ? 1 : 0}`;
         if (qKey !== volQualityRef.current) {
           const prevKey = volQualityRef.current;
           vol.setQuality(q);
@@ -111,7 +118,8 @@ export function glStage3(k: GK3) {
             vol.setResolutionScale(1.0);
           } else {
             const changed = volGovRef.current?.setMax(effRes);
-            vol.setResolutionScale(changed ?? Math.min(effRes, vol.resolutionScale()));
+            const targetScreenScale = changed ?? Math.min(effRes, volGovRef.current?.scale ?? effRes);
+            vol.setResolutionScale(toCloudScale(targetScreenScale));
           }
           volQualityRef.current = qKey; volSettleRef.current = Math.max(volSettleRef.current, isLowSpec ? 8 : 12);
         }
@@ -359,12 +367,12 @@ export function glStage3(k: GK3) {
             const next = gov.sample(intervalMs, true);
             if (next != null) {
               markCameraEvent('resScaleChange', next.toFixed(2));
-              vol.setResolutionScale(next);
+              vol.setResolutionScale(toCloudScale(next));
               volSettleRef.current = Math.max(volSettleRef.current, 18);
             }
           }
           volumetricStats.frameMs = gov?.emaMs ?? 0;
-          volumetricStats.resScale = vol.resolutionScale();
+          volumetricStats.resScale = Math.min(1, vol.resolutionScale() * volSurfaceScale);
           volumetricStats.quality = q;
 
           const lastOutTex = vol.getLastOutputTexture?.() ?? null;
@@ -381,7 +389,7 @@ export function glStage3(k: GK3) {
           const qSnow = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowCover?.value as number | undefined) ?? 0) * 50);
           const qSnowLine = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowLineM?.value as number | undefined) ?? 6000) / 25);
           const terrainPassKey = `${viewKey}|${qSunAlt}|${qSunAz}|${terrainFieldRef.current?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${urbanSerialRef.current}|${demSerialRef.current}|${qSnow}|${qSnowLine}`;
-          const terrainScaleTarget = (!isLowSpec && (volSet.volumetricGroundGrain ?? 1) > 0) ? Math.max(0.35, Math.min(0.75, effRes)) : 1.0;
+          const terrainScaleTarget = surfaceDitherOn ? volSurfaceScale : 1.0;
           composerNow.setTerrainScale?.(terrainScaleTarget);
           composerNow.setTerrainLit(true);
           const tTer0 = performance.now();
@@ -403,7 +411,7 @@ export function glStage3(k: GK3) {
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }
           vol.setGroundGrain?.(isLowSpec ? -1 : (skySettingsRef.current.volumetricGroundGrain ?? 1));
           vol.setExposureMode?.(skySettingsRef.current.sandboxManualExposure && !skySettingsRef.current.sandboxAutoMeter && zoomProgressRef.current <= P_FOV_END ? 'table' : (skySettingsRef.current.volumetricExposureMode ?? 'metered'), skySettingsRef.current.sandboxExposureEv ?? 0);
-          if (syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov })) { invalidateTimewarp(timewarpState); volSettleRef.current = Math.max(volSettleRef.current, 16); }
+          if (syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov, surfaceScale: volSurfaceScale })) { invalidateTimewarp(timewarpState); volSettleRef.current = Math.max(volSettleRef.current, 16); }
           const rInfo = rendererRef.current?.info as { programs?: { id: number }[]; memory?: { textures: number } } | undefined;
           const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
           const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
@@ -425,7 +433,7 @@ export function glStage3(k: GK3) {
             const guard = gov.reportRenderMs(volRenderMs);
             if (guard.scale != null && (volSet.volumetricAutoRes ?? true)) {
               markCameraEvent('resScaleChange', `guard:${guard.scale.toFixed(2)}`);
-              vol.setResolutionScale(guard.scale);
+              vol.setResolutionScale(toCloudScale(guard.scale));
               volSettleRef.current = Math.max(volSettleRef.current, 18);
             }
             if (guard.guardChanged) {
@@ -433,7 +441,7 @@ export function glStage3(k: GK3) {
               vol.setGpuGuardLevel?.(guard.guardLevel);
             }
             volumetricStats.gpuGuard = guard.guardLevel;
-            volumetricStats.resScale = vol.resolutionScale();
+            volumetricStats.resScale = Math.min(1, vol.resolutionScale() * volSurfaceScale);
           }
           if (volSettleRef.current > 0) {
             volSettleRef.current--;

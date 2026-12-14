@@ -178,12 +178,37 @@ export const DITHER_GLSL = `
 float ditherNoise(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
+float bayer4(vec2 p) {
+  vec2 m = mod(floor(p), 4.0);
+  int x = int(m.x);
+  int y = int(m.y);
+  int idx = y * 4 + x;
+  if (idx == 0) return 0.5 / 16.0;
+  if (idx == 1) return 8.5 / 16.0;
+  if (idx == 2) return 2.5 / 16.0;
+  if (idx == 3) return 10.5 / 16.0;
+  if (idx == 4) return 12.5 / 16.0;
+  if (idx == 5) return 4.5 / 16.0;
+  if (idx == 6) return 14.5 / 16.0;
+  if (idx == 7) return 6.5 / 16.0;
+  if (idx == 8) return 3.5 / 16.0;
+  if (idx == 9) return 11.5 / 16.0;
+  if (idx == 10) return 1.5 / 16.0;
+  if (idx == 11) return 9.5 / 16.0;
+  if (idx == 12) return 15.5 / 16.0;
+  if (idx == 13) return 7.5 / 16.0;
+  if (idx == 14) return 13.5 / 16.0;
+  return 5.5 / 16.0;
+}
 `;
 
 export const makeUpscaleFrag = (catmullGlsl: string, denoiseGlsl: string) => `
 precision highp float;
 uniform sampler2D uTex;
 uniform vec2 uTexSize;
+uniform sampler2D uDist;
+uniform float uDistOn;
+uniform float uSurfaceDither;
 uniform float uDither;
 /** 1 이면 선형 값을 sRGB 로 부호화(§127 볼륨 하늘 텍스처). 하늘돔 버퍼는 이미 표시 값이라 0. */
 uniform float uEncodeSrgb;
@@ -191,6 +216,7 @@ uniform float uAntiAlias;
 /** 해 둘레 아지랑이(2026-12-03): xy = 해 화면 좌표(0..1), z = 세기(0 이면 꺼짐), w = 시간(초). 해 쪽으로 크게 당길 때만 z > 0. */
 uniform vec4 uShimmer;
 varying vec2 vUv;
+${TERRAIN_DIST_GLSL}
 ${DITHER_GLSL}
 ${catmullGlsl}
 ${denoiseGlsl}
@@ -211,10 +237,44 @@ vec2 shimmerUv(vec2 uv) {
 }
 void main() {
   vec2 suv = timewarpUv(shimmerUv(vUv));
-  vec3 c = (uEncodeSrgb > 0.5 && uDenoise < 0.5)
-    ? (uAntiAlias > 0.5 ? fxaaSample(uTex, suv, 1.0 / max(uTexSize, vec2(1.0)), 1.0).rgb : texture2D(uTex, suv).rgb)
-    : skyDenoise(uTex, suv, uTexSize).rgb;
+  bool didSurfaceDither = false;
+  float surfToneDither = 0.0;
+  vec3 c;
+  if (uSurfaceDither > 0.5 && uDistOn > 0.5) {
+    vec4 d0 = texture2D(uDist, suv);
+    float km0 = terrainDistDecodeKm(d0);
+    if (km0 < 1e8) {
+      didSurfaceDither = true;
+      float isSea = d0.b > 0.5 ? 1.0 : 0.0;
+      float isBld = (d0.b > 0.25 && d0.b <= 0.5) ? 1.0 : 0.0;
+      vec2 pTex = suv * uTexSize;
+      vec2 cell = floor(pTex);
+      float b0 = bayer4(gl_FragCoord.xy) - 0.5;
+      float b1 = bayer4(gl_FragCoord.xy + vec2(2.0, 1.0)) - 0.5;
+      float spread = isBld > 0.5 ? 0.58 : (isSea > 0.5 ? 0.74 : 0.68);
+      vec2 dCell = floor(pTex + vec2(b0, b1) * spread);
+      vec2 dUv = clamp((dCell + 0.5) / uTexSize, vec2(0.0), vec2(1.0));
+      vec4 d1 = texture2D(uDist, dUv);
+      float km1 = terrainDistDecodeKm(d1);
+      bool sameType = abs(d1.b - d0.b) < 0.15;
+      bool sameDepth = km1 < 1e8 && abs(log2(max(km1, 1e-3)) - log2(max(km0, 1e-3))) < 0.35;
+      vec2 pickUv = (sameType && sameDepth) ? dUv : clamp((cell + 0.5) / uTexSize, vec2(0.0), vec2(1.0));
+      c = texture2D(uTex, pickUv).rgb;
+      float distFade = mix(0.24, 1.0, exp(-max(km0 - 1.2, 0.0) / 5.5));
+      float toneAmp = (isBld > 0.5 ? 0.026 : (isSea > 0.5 ? 0.032 : 0.030)) * distFade;
+      surfToneDither = b0 * toneAmp;
+    }
+  }
+  if (!didSurfaceDither) {
+    c = (uEncodeSrgb > 0.5 && uDenoise < 0.5)
+      ? (uAntiAlias > 0.5 ? fxaaSample(uTex, suv, 1.0 / max(uTexSize, vec2(1.0)), 1.0).rgb : texture2D(uTex, suv).rgb)
+      : skyDenoise(uTex, suv, uTexSize).rgb;
+  }
   if (uEncodeSrgb > 0.5) c = linearToSrgb(c);
+  if (didSurfaceDither) {
+    float lumaGate = smoothstep(0.02, 0.14, max(c.r, max(c.g, c.b)));
+    c = clamp(c + surfToneDither * lumaGate, 0.0, 1.0);
+  }
   c += (ditherNoise(gl_FragCoord.xy) - 0.5) * uDither / 255.0;
   gl_FragColor = vec4(c, 1.0);
 }

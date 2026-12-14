@@ -7,6 +7,7 @@ import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, TERRAIN_NOISE_GLSL } from './groundProjection';
+import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
 export const FIELD_VERT = /* glsl */ `
 precision highp float;
@@ -237,6 +238,7 @@ ${DEM_GLSL}
 ${demGlsl('demFar')}
 ${CLOUD_SHADOW_GLSL}
 ${TERRAIN_NOISE_GLSL}
+${LIGHT_HAZE_FRAG_GLSL}
 uniform float uBlendInner;    // 촘촘→성김 넘기기를 시작하는 반지름 비율
 uniform float uDepthOnly;     // 1 이면 깊이만 기록(볼륨 하늘 시 LAYER_MID 용) — 조명·노이즈 조기 종료
 uniform float uShoreOverlapM; // 물가에서 겹쳐 그릴 폭 (m). 0 이면 예전처럼 딱 맞닿음
@@ -428,34 +430,129 @@ vec3 hazeLitWeight(vec3 dir, float distM) {
 
 void main() {
 #ifdef TERRAIN_LAMP_OUT
-  // 2026-11-18 가로등 빛 웅덩이 — 지형 위에 더하기로 얹습니다(창문 불빛과 같은 방식). 밤에만(uLampGlow).
+  // 근거리(~1.58km) 가로등 빛 웅덩이 + 원거리(12.5~55km) 빛지도 기반 고밀도 도시 빛알갱이
   {
     vec2 dgx = clamp(dFdx(vGround), vec2(-8.0), vec2(8.0));
     vec2 dgy = clamp(dFdy(vGround), vec2(-8.0), vec2(8.0));
-    vec2 gSample = vGround;
-    float poolGrainMod = 1.0;
+    float pixFar = max(1.0, 0.5 * length(fwidth(vGround)));
+    if (uLampGlow < 0.001) discard;
+
+    if (vDistM <= 1580.0) {
+      vec2 gSample = vGround;
+      float poolGrainMod = 1.0;
+      if (uGroundGrain > 0.5) {
+        float cs = max(1.0, uGroundGrainCell);
+        vec2 cell = floor(gl_FragCoord.xy / cs);
+        vec3 p3 = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yzx + 33.33);
+        vec2 h2 = fract((p3.xx + p3.yz) * p3.zy);
+        vec2 r = h2 * 2.0 - 1.0;
+        vec2 dPx = (cell + 0.5 + r * 0.85) * cs - gl_FragCoord.xy;
+        gSample += dgx * dPx.x + dgy * dPx.y;
+        poolGrainMod = clamp(1.0 + (h2.x - 0.5) * 0.18, 0.82, 1.18);
+      }
+      float pool = paveLamp(gSample);
+      if (pool < 0.004) discard;
+      LightHazeAtten hzNear = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
+      if (hzNear.alive <= 0.001) discard;
+      float fade = 1.0 - smoothstep(1350.0, 1580.0, vDistM);
+      float nearDistGain = lh_distFalloff(vDistM);
+      gl_FragColor = vec4(uLampColor * ((pool * pool) * hzNear.Tdirect + pool * 0.28 * hzNear.Tscatter) * uLampGlow * nearDistGain * fade * poolGrainMod, 1.0);
+      return;
+    }
+
+    // 원거리 건물 타일(~14km) 너머 지형(12.5~55km): uCityPatchTex 빛지도 기반 고밀도 도시 빛알갱이
+    if (vDistM < 12000.0 || uCityPatchValid < 0.5) discard;
+    bool isSeaFar =
+        uDemFarSeaValid > 0.5 ? (demFar_seaAt(vGround) > 0.5)
+      : uDemSeaValid > 0.5    ? (dem_seaAt(vGround) > 0.5)
+      :                         true;
+    if (uDemValid > 0.5 && isSeaFar && vElevM <= 0.4) discard;
+
+    vec2 cUv = vec2(vGround.x, -vGround.y) / max(1.0, 2.0 * uCityPatchHalfM) + 0.5;
+    if (cUv.x <= 0.005 || cUv.x >= 0.995 || cUv.y <= 0.005 || cUv.y >= 0.995) discard;
+    float cityL = texture2D(uCityPatchTex, cUv).r * 1.25;
+    if (cityL < 0.014) discard;
+
+    // 급경사 산 사면과 고산 봉우리는 어둡게 비워두고 평지·분지·계곡에 빛알갱이를 집중 배치
+    vec3 nF = normalize(vNormal);
+    float nyF = max(nF.y, 1e-3);
+    float slopeF = sqrt(max(0.0, 1.0 - nyF * nyF)) / nyF;
+    float flatMask = (1.0 - smoothstep(0.10, 0.28, slopeF)) * (1.0 - smoothstep(260.0, 620.0, vElevM) * 0.82);
+    if (flatMask <= 0.01) discard;
+
+    LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
+    if (hz.alive <= 0.001) discard;
+
+    // 연속 2옥타브 LOD 격자(96m~): 거리가 멀어져도 픽셀 에일리어싱 없이 촘촘한 빛알갱이를 유지
+    vec2 wG = vGround + uNoiseEyeOffset;
+    float lodC = clamp(log2(max(96.0, pixFar * 1.55)), 6.5, 9.2);
+    float lodLo = floor(lodC);
+    float lodFr = fract(lodC);
+    float cell0 = exp2(lodLo);
+    float cell1 = cell0 * 2.0;
+
+    // Layer 0 (주 도시 알갱이)
+    vec2 p0 = wG / cell0;
+    vec2 id0 = floor(p0);
+    vec2 fr0 = fract(p0);
+    vec2 h0 = tn_hash2(id0);
+    float r0 = tn_hash(id0 + vec2(37.1, 17.9));
+    float t0 = tn_hash(id0 + vec2(91.3, 53.7));
+    vec2 pt0 = 0.18 + 0.64 * h0;
+    vec2 d0 = (fr0 - pt0) / 0.22;
+    float d0Sq = dot(d0, d0);
+    float prob0 = clamp(pow(cityL, 0.62) * 1.18, 0.0, 0.96);
+    float on0 = step(r0, prob0);
+    float core0 = exp(-d0Sq * mix(8.5, 3.2, hz.hazeAmt)) * on0 * (0.55 + 0.65 * h0.x);
+    float halo0 = exp(-d0Sq * mix(2.2, 0.95, hz.hazeAmt)) * on0 * 0.40;
+
+    // Layer 1 (회전된 2차 성단·간선 알갱이 — 격자감 완전 제거)
+    vec2 p1 = (TN_ROT * wG) / cell1 + vec2(19.7, 43.1);
+    vec2 id1 = floor(p1);
+    vec2 fr1 = fract(p1);
+    vec2 h1 = tn_hash2(id1 + vec2(11.3, 29.7));
+    float r1 = tn_hash(id1 + vec2(61.9, 83.1));
+    float t1 = tn_hash(id1 + vec2(13.7, 71.3));
+    vec2 pt1 = 0.18 + 0.64 * h1;
+    vec2 d1 = (fr1 - pt1) / 0.24;
+    float d1Sq = dot(d1, d1);
+    float prob1 = clamp(pow(cityL, 0.72) * 0.95, 0.0, 0.90);
+    float on1 = step(r1, prob1);
+    float core1 = exp(-d1Sq * mix(7.5, 2.8, hz.hazeAmt)) * on1 * (0.65 + 0.65 * h1.y);
+    float halo1 = exp(-d1Sq * mix(2.0, 0.90, hz.hazeAmt)) * on1 * 0.45;
+
+    float w0 = 1.0 - lodFr * 0.45;
+    float w1 = 0.55 + lodFr * 0.45;
+    float core = core0 * w0 + core1 * w1;
+    float halo = halo0 * w0 + halo1 * w1;
+
+    // 도심 밀집 구역의 은은한 바닥 빛 웅덩이 (알갱이 사이를 자연스럽게 연결)
+    float bedNoise = 0.65 + 0.55 * tn_noise(wG / 620.0 + vec2(3.1, 7.4));
+    float softBed = pow(cityL, 1.15) * 0.11 * bedNoise;
+
+    float tone = mix(t0, t1, step(core0 * w0, core1 * w1));
+    vec3 grainTint = lh_lightTint(tone);
+
+    vec3 directCol = grainTint * (core * mix(1.0, 0.52, hz.hazeAmt) + halo * 0.55) * hz.Tdirect
+                   + vec3(1.00, 0.74, 0.42) * softBed * (0.45 * hz.Tdirect + 0.85 * hz.Tscatter);
+    vec3 scatterCol = grainTint * (halo * 0.65 + core * 0.25) * hz.Tscatter;
+    vec3 finalCol = directCol + scatterCol;
+    if (dot(finalCol, vec3(1.0)) <= 0.0008) discard;
+
+    float farFade = smoothstep(12500.0, 15500.0, vDistM) * (1.0 - smoothstep(49000.0, 55000.0, vDistM));
+    float distGain = lh_distFalloff(vDistM);
+    float cityLightsOn = step(0.0001, uLampGlow);
+    float ct = clamp((6.0 - uSunAltDeg) / 10.0, 0.0, 1.0);
+    float cityNight = smoothstep(0.0, 1.0, ct) * (0.65 + 0.35 * uCityTimeScale) * cityLightsOn;
+    float gLum = 1.0;
     if (uGroundGrain > 0.5) {
       float cs = max(1.0, uGroundGrainCell);
-      vec2 cell = floor(gl_FragCoord.xy / cs);
-      vec3 p3 = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
-      p3 += dot(p3, p3.yzx + 33.33);
-      vec2 h2 = fract((p3.xx + p3.yz) * p3.zy);
-      vec2 r = h2 * 2.0 - 1.0;
-      vec2 dPx = (cell + 0.5 + r * 0.85) * cs - gl_FragCoord.xy;
-      gSample += dgx * dPx.x + dgy * dPx.y;
-      poolGrainMod = clamp(1.0 + (h2.x - 0.5) * 0.18, 0.82, 1.18);
+      gLum = clamp(1.0 + (tn_hash(floor(gl_FragCoord.xy / cs) + vec2(17.3, 41.9)) - 0.5) * 0.16, 0.90, 1.10);
     }
-    float pool = paveLamp(gSample);
-    if (pool < 0.004 || uLampGlow < 0.001) discard;
-    float dKm = vDistM / 1000.0, fogExcess = max(0.0, uBeta - 0.026);
-    vec3 T = atm_aerialTransmittance(dKm * (4.8 + fogExcess * 46.0), 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * dKm);
-    float directGate = smoothstep(0.018, 0.11, T.g), scatterGate = smoothstep(0.0015, 0.035, T.g);
-    if (max(directGate, scatterGate) <= 0.001) discard;
-    float hazeAmt = clamp(1.0 - T.g, 0.0, 1.0);
-    vec3 Tdirect = T * mix(vec3(1.0), T, hazeAmt * 0.85) * directGate;
-    vec3 Tscatter = pow(max(T, vec3(1e-5)), vec3(0.55)) * vec3(1.06, 0.88, 0.66) * smoothstep(0.10, 0.70, hazeAmt) * scatterGate;
-    float fade = 1.0 - smoothstep(1350.0, 1580.0, vDistM);
-    gl_FragColor = vec4(uLampColor * ((pool * pool) * Tdirect + pool * 0.24 * Tscatter) * uLampGlow * fade * poolGrainMod, 1.0);
+    float cityScale = clamp(pow(cityL, 0.55) * 1.15, 0.05, 1.25);
+    float intensity = lh_toneLuminance(tone) * cityScale * farFade * distGain * flatMask * cityNight * gLum;
+    gl_FragColor = vec4(finalCol * intensity, 1.0);
     return;
   }
 #endif

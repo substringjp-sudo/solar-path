@@ -162,13 +162,12 @@ void main() {
   float lampPxZ = uLampPx * zoomBoost;
   float szRaw = isDayRoad ? (lampPxZ * 2100.0 / max(d, 900.0)) : (lampPxZ * 2600.0 / max(d, 260.0));
   float basePx = isDayRoad ? clamp(szRaw, 1.75 * lampPxZ, 4.4 * lampPxZ) : clamp(szRaw, 1.5 * lampPxZ, 8.5 * lampPxZ);
-  float origPx = isDayRoad ? basePx : min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.4), 16.0 * lampPxZ);
+  float origPx = isDayRoad ? basePx : min(basePx * lh_hazeSpread(d * 0.001, 1.25, uBeta, uFogExtKm, 2.4), 16.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
-  float farAtten = clamp(4000.0 / max(d, 4000.0), 0.0, 1.0);
-  vDistGain = max(0.03, pow(farAtten, 1.45));
+  vDistGain = lh_distFalloff(d);
 }
 `;
 export const LAMP_FRAG = /* glsl */ `
@@ -207,7 +206,7 @@ void main() {
     gl_FragColor = vec4(roadCol, dotA * dayFade * skyGuard * 0.85 * T.g);
     return;
   }
-  LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.2, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float hoodW = 1.0 - smoothstep(1100.0, 2400.0, vDistM);
   vec2 qCore = q * vHazeSpread;
@@ -255,14 +254,14 @@ vec3 bf_lightTint(float tone) {
 export const FAR_BLD_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + /* glsl */ `
 attribute vec2 aLightSeed;
 uniform float uLampPx, uWinRate, uWinGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
-varying float vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
+varying float vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < 900.0 || d > 30500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
-    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0;
+    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
   float r = bf_ringRadius(d) - 0.14;
@@ -275,13 +274,14 @@ void main() {
   float lampPxZ = uLampPx * zoomBoost;
   float szRaw = lampPxZ * 3400.0 / max(d, 900.0);
   float basePx = clamp(szRaw, 1.5 * lampPxZ, 5.4 * lampPxZ);
-  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.2, uBeta, uFogExtKm, 2.6), 13.0 * lampPxZ);
+  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 1.25, uBeta, uFogExtKm, 2.6), 13.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
-  float farAtten = clamp(5500.0 / max(d, 5500.0), 0.0, 1.0);
-  vDistGain = max(0.025, pow(farAtten, 1.45));
+  // 최소 픽셀 하한(1.5*lampPxZ)에 걸려 면적이 더 줄지 못하는 원거리 스프라이트의 가산 에너지 보정
+  vPxAreaScale = pow(min(1.0, szRaw / max(basePx, 0.001)), 1.65);
+  vDistGain = lh_distFalloff(d);
 }
 `;
 export const FAR_BLD_LIGHT_FRAG = /* glsl */ `
@@ -290,7 +290,7 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-varying float vDistM, vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
+varying float vDistM, vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
@@ -303,7 +303,7 @@ void main() {
   }
   float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.2, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float r2Core = r2 * vHazeSpread * vHazeSpread;
   float core = exp(-r2Core * mix(18.0, 5.2, hz.hazeAmt)) * mix(1.0, 0.45, hz.hazeAmt);
@@ -313,7 +313,7 @@ void main() {
   if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
-  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * (0.60 + 0.35 * vTone) * 2.9 * uWinGlow * fade * vDistGain * gLum, 1.0);
+  gl_FragColor = vec4(lh_lightTint(vTone) * Tsum * lh_toneLuminance(vTone) * uWinGlow * fade * vDistGain * vPxAreaScale * gLum, 1.0);
 }
 `;
 
@@ -414,7 +414,7 @@ export const CITY_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('voi
 attribute vec2 aLightSeed;
 attribute float aAmp, aSize, aMid;
 uniform float uLampPx, uWinRate, uCityGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
-varying float vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
+varying float vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
@@ -437,27 +437,29 @@ void main() {
   float h = position.y + gElev;
   float dHor = sqrt(2.0 * GP_R_EARTH * max(eyeElevM, 0.0)) + sqrt(2.0 * GP_R_EARTH * max(h, 0.0));
   float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut * mtn;
-  float nearIn = mix(smoothstep(24000.0, 34000.0, d),
-                     smoothstep(900.0, 1500.0, d) * (1.0 - smoothstep(26000.0, 38000.0, d)), aMid);
+  float nearIn = mix(smoothstep(48000.0, 56000.0, d),
+                     smoothstep(900.0, 1500.0, d) * (1.0 - smoothstep(12000.0, 15500.0, d)), aMid);
   if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
-    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0;
+    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
-  float r = aMid > 0.5 ? mix(bf_ringRadius(d), 471.0, smoothstep(26000.0, 32000.0, d)) : 471.0;
+  float r = aMid > 0.5 ? bf_ringRadius(d) - 0.06 : 471.0;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d; vTone = aLightSeed.y; vAmp = aAmp * vis * nearIn;
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomBoost = clamp(sqrt(max(1.0, projectionMatrix[1][1] / 1.57)), 1.0, 1.85);
   float lampPxZ = uLampPx * zoomBoost;
-  float basePx = clamp(lampPxZ * aSize, 1.4 * lampPxZ, 9.0 * lampPxZ);
-  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 2.0, uBeta, uFogExtKm, 2.5), 18.0 * lampPxZ);
+  float szRaw = lampPxZ * aSize;
+  float basePx = clamp(szRaw, 1.4 * lampPxZ, 9.0 * lampPxZ);
+  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 1.25, uBeta, uFogExtKm, 2.5), 18.0 * lampPxZ);
   float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
-  vDistGain = aMid > 0.5 ? clamp(pow(3000.0 / max(d, 3000.0), 1.35), 0.04, 1.0) : clamp(pow(30000.0 / max(d, 30000.0), 0.9), 0.08, 1.0);
+  vPxAreaScale = pow(min(1.0, szRaw / max(basePx, 0.001)), 1.65);
+  vDistGain = lh_distFalloff(d);
 }
 `;
 export const CITY_LIGHT_FRAG = /* glsl */ `
@@ -466,7 +468,7 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-varying float vDistM, vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread;
+varying float vDistM, vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uCityGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uCityGlow <= 0.001 || vAmp <= 0.002) discard;
@@ -479,7 +481,7 @@ void main() {
   }
   float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.0, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float r2Core = r2 * vHazeSpread * vHazeSpread;
   float directI = exp(-r2Core * mix(14.0, 4.8, hz.hazeAmt)) * mix(1.0, 0.45, hz.hazeAmt) + exp(-r2Core * mix(4.0, 1.4, hz.hazeAmt)) * (0.38 + 0.32 * hz.hazeAmt);
@@ -487,7 +489,7 @@ void main() {
   vec3 Tsum = directI * hz.Tdirect + scHalo * hz.Tscatter;
   if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(4.7) * 0.16, 0.84, 1.16) : 1.0;
-  gl_FragColor = vec4(bf_lightTint(vTone) * Tsum * vAmp * 1.35 * vDistGain * (0.55 + 0.35 * vTone) * uCityGlow * gLum, 1.0);
+  gl_FragColor = vec4(lh_lightTint(vTone) * Tsum * lh_toneLuminance(vTone) * clamp(vAmp, 0.0, 2.0) * vDistGain * vPxAreaScale * uCityGlow * gLum, 1.0);
 }
 `;
 
@@ -805,7 +807,7 @@ void main() {
   vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
   float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
   if (bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ)) >= litQuota / max(1.0, totalWin)) discard;
-  LightHazeAtten hz = lh_eval(vDistM * 0.001, 2.2, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float hazeAmt = hz.hazeAmt;
   float uF = fract(cellU), vF = fract(cellV);
@@ -825,12 +827,12 @@ void main() {
   }
   if (max(paneCore, wallBleed + sillBounce) < 0.006) discard;
   float rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
-  vec3 winTint = bf_lightTint(rTone);
+  vec3 winTint = lh_lightTint(rTone);
   float interiorGrad = 0.78 + 0.30 * clamp((vF - yLo) / max(0.05, yHi - yLo), 0.0, 1.0);
   vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
-  vec3 finalWinCol = winTint * (paneCore * interiorGrad) * hz.Tdirect
-    + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore)) * (hz.Tdirect + hz.Tscatter * 0.45);
-  float lum = (0.48 + 0.34 * rTone) * 2.6 * uWinGlow * eyeWinFade;
+  vec3 finalWinCol = winTint * (paneCore * interiorGrad) * (hz.Tdirect + hz.Tscatter * 0.25)
+    + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore)) * (hz.Tdirect + hz.Tscatter * 0.55);
+  float lum = lh_toneLuminance(rTone) * uWinGlow * eyeWinFade * lh_distFalloff(vDistM);
   float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
   float winCellMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
   gl_FragColor = vec4(finalWinCol * lum * distFade * winCellMod, 1.0);
