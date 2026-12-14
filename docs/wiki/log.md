@@ -1,3 +1,4 @@
+- 2026-12-14 · ForeScape 아이콘을 블루 노이즈 디더 하늘로 교체(`tools/brand/render-icons.py` 에 디더 캔버스 추가: 앱 아이콘 · favicon · public/icon* · 적응형 배경 · ic_launcher(_round). 전경/단색/알림 아이콘은 실루엣이라 그대로). 칸 ≈ size/96×1.7, 12단, 점선 궤적·해에 어두운 테두리.
 - 2026-12-14 chore: 위성 다리 · 지구본 스케일 블릿 · 하늘 3D 동기화 · 위성 타일 캐시 · 날씨 미커밋 작업 일괄 커밋, 구조 동결 상한 재기록(파일 >600줄 60개 · 함수 >200줄 73개 유예, fetchDayWeatherRing 307줄이 새로 유예에 들어감 — 나눌 후보). npm run verify 22단계 통과. (Claude)
 - 2026-12-14 refactor: 구조 검사 정리 — `patchAerialAtmosphereEffect` 순수 GLSL 40줄을 `volSurfaceHazeGlsl.ts` 로 분리, `reverseGeocode` 의 store 직접 읽기를 없애고(utils→store 역방향) 언어를 호출하는 쪽(AppHeader · MapPicker)이 넘기게 함, 크기 동결 상한(structure-budget.json)을 현재 크기로 재기록(파일 >600줄 59개 · 함수 >200줄 72개 유예 — 앞으로 더 커지는 것만 막음). 함께 커밋: 하늘 3D 효과 · DEM 타일 캐시 미커밋 작업. npm run verify 22단계 통과. (Claude)
 - 2026-12-13 brand: 스토어 문구(store.config.json ko/en/ja)를 ForeScape 기능 범위로 다시 씀 — 제목 "3D 하늘·날씨 시뮬레이터", 지상→항공→우주 · 365일 24시 · 촬영 준비 3묶음. Google Play 한도(제목 30 · 짧은 설명 80 · 전체 4000) 안. (Claude)
