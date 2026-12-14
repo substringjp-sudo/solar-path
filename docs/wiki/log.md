@@ -1,3 +1,4 @@
+- 2026-12-14 · 온오프 타일(`OptionToggleTile`)을 도트 룩으로: 꺼짐 = 옅은 성긴 도트 질감, 전환 = 강조색이 Bayer 8×8 디더로 왼쪽→오른쪽 번지며 켜지고 역순으로 꺼짐, 켜짐 완료 = 단색(`TileDitherFill.tsx`, 칸 4px). SettingsKit 스위치 · StageDataSwitch 는 그대로. (Claude)
 - 2026-12-14 · 촬영 버튼(셔터) 글리프를 도트 룩으로 다시 디자인: 돔을 Bayer 8×8 디더 칠(`ShutterDitherDome.tsx` — 사진 노을 · 시뮬레이션 하늘 · 천체 밤하늘 · 카메라 슬레이트 · 타임랩스 잔상 3겹), 바깥 링 · 궤적 · 렌즈 링은 도트, 구름은 칸에 맞춘 픽셀, 별은 픽셀 십자. 등장/퇴장은 디더 디졸브(해 돔은 수평선에서 위로 켜지고 아래부터 꺼짐, 카메라 · 천체는 가운데에서 바깥으로). golden-sky-screen 은 이 변경과 별개로 HEAD 에서도 18/18 다름(원인 미확인) — 재기록 보류. (Claude)
 - 2026-12-14 · ForeScape 아이콘을 Bayer 8×8 디더 하늘(1차 ②)로 교체(`tools/brand/render-icons.py` 에 디더 캔버스 추가: 앱 아이콘 · favicon · public/icon* · 적응형 배경 · ic_launcher(_round). 전경/단색/알림 아이콘은 실루엣이라 그대로). 칸 ≈ size/96×2.4, 7단, 테두리 없음.
 - 2026-12-14 chore: 위성 다리 · 지구본 스케일 블릿 · 하늘 3D 동기화 · 위성 타일 캐시 · 날씨 미커밋 작업 일괄 커밋, 구조 동결 상한 재기록(파일 >600줄 60개 · 함수 >200줄 73개 유예, fetchDayWeatherRing 307줄이 새로 유예에 들어감 — 나눌 후보). npm run verify 22단계 통과. (Claude)

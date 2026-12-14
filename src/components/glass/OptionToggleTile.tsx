@@ -14,6 +14,7 @@ import { radius, tint } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
+import { TileDitherFill } from './TileDitherFill';
 
 export interface ToneInk {
   text: string;
@@ -108,6 +109,7 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
   const hasBody = !!children;
   const [bodyH, setBodyH] = useState(0);
   const [bodyMounted, setBodyMounted] = useState(active && hasBody);
+  const [box, setBox] = useState({ w: 0, h: 0 });
 
   useEffect(() => {
     if (active && hasBody) setBodyMounted(true);
@@ -150,11 +152,19 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
           },
         ]}
       >
-        <View style={styles.tileCore}>
-          <Animated.View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { backgroundColor: activeTone, opacity: sel }]}
-          />
+        <View
+          style={styles.tileCore}
+          onLayout={(e) => {
+            const { width, height } = e.nativeEvent.layout;
+            if (Math.abs(width - box.w) > 0.5 || Math.abs(height - box.h) > 0.5) setBox({ w: width, h: height });
+          }}
+        >
+          {/* 도트 룩: 꺼짐 = 성긴 대기 도트, 전환 = 디더로 번지며 켜짐/꺼짐, 켜짐 = 단색 면 */}
+          {box.w > 0 ? (
+            <TileDitherFill sel={sel} tone={activeTone} idle={DARK.textMute} w={box.w} h={box.h} />
+          ) : (
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: activeTone, opacity: sel }]} />
+          )}
           <Animated.View
             pointerEvents="none"
             style={[
