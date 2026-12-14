@@ -6,11 +6,12 @@
  */
 import React from 'react';
 import Svg, { Path } from 'react-native-svg';
-import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, Sunrise, Sunset, SunDim, MoonStar, Clock, MapPin, Wind, CloudSun, Code2 } from '../ui/icons';
+import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, Sunrise, Sunset, SunDim, MoonStar, Clock, MapPin, Wind, CloudSun, Code2, Settings, SlidersHorizontal, Sliders, Layers, Calendar, CalendarDays, Timer, Aperture, ZoomIn, Mountain, Gauge, Compass, RotateCw, RotateCcw, RefreshCw } from '../ui/icons';
 
 export type PixelKind =
   | 'sun' | 'moon' | 'crescent' | 'milkyway' | 'planet' | 'stars' | 'aurora' | 'cloud' | 'cloudShadow'
-  | 'city' | 'building' | 'path' | 'sunrise' | 'sunset' | 'dim' | 'clock' | 'pin' | 'wind' | 'code';
+  | 'city' | 'building' | 'path' | 'sunrise' | 'sunset' | 'dim' | 'clock' | 'pin' | 'wind' | 'code'
+  | 'gear' | 'sliders' | 'layers' | 'calendar' | 'timer' | 'aperture' | 'zoom' | 'mountain' | 'gauge' | 'compass' | 'rotate' | 'refresh';
 
 const N = 16;
 type Grid = number[][];
@@ -38,6 +39,118 @@ const star4 = (g: Grid, cx: number, cy: number, arm: number) => {
 };
 
 const BUILD: Record<PixelKind, () => Grid> = {
+  gear: () => {
+    const g = blank();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const dx = x - 7.5, dy = y - 7.5, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+      if (d <= 5.6) g[y][x] = 1;
+      else if (d <= 7.5 && Math.cos(a * 8) > 0.1) g[y][x] = 1;
+    }
+    disc(g, 7.5, 7.5, 2.3, 0);
+    return g;
+  },
+  sliders: () => {
+    const g = blank();
+    for (const [y, k] of [[3, 11], [8, 5], [13, 9]] as const) {
+      rect(g, 1, y, 14, 1, 0.5);
+      rect(g, k - 1, y - 2, 3, 5, 1);
+    }
+    return g;
+  },
+  layers: () => {
+    const g = blank();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const top = Math.abs(x - 7.5) / 6.5 + Math.abs(y - 4.5) / 3.4;
+      if (top <= 1) g[y][x] = 1;
+      for (const [cy, v] of [[9, 0.5], [12.5, 0.25]] as const) {
+        const k = Math.abs(x - 7.5) / 6.5 + Math.abs(y - cy) / 3.4;
+        if (k <= 1 && k > 0.6) g[y][x] = v === 0.5 ? 1 : 0.5;
+      }
+    }
+    return g;
+  },
+  calendar: () => {
+    const g = blank();
+    rect(g, 1, 3, 14, 12, 0.25);
+    rect(g, 1, 3, 14, 3, 1);
+    rect(g, 1, 3, 14, 12, 0);
+    rect(g, 1, 3, 14, 1, 1); rect(g, 1, 14, 14, 1, 1); rect(g, 1, 3, 1, 12, 1); rect(g, 14, 3, 1, 12, 1);
+    rect(g, 1, 6, 14, 1, 1);
+    rect(g, 4, 1, 1, 3, 1); rect(g, 11, 1, 1, 3, 1);
+    for (const y of [8, 11]) for (const x of [4, 7, 10]) rect(g, x, y, 2, 2, 1);
+    return g;
+  },
+  timer: () => {
+    const g = blank();
+    ring(g, 7.5, 8.5, 5.8, 1);
+    rect(g, 6, 0, 3, 2, 1);
+    disc(g, 7.5, 8.5, 1.1, 1);
+    line(g, 7.5, 8.5, 7.5, 5.5, 1);
+    line(g, 7.5, 8.5, 9.8, 10.3, 1);
+    shade(g, (x, y) => x > 10 && y < 6, 0.5);
+    return g;
+  },
+  aperture: () => {
+    const g = blank();
+    ring(g, 7.5, 7.5, 6.5, 1);
+    for (let k = 0; k < 6; k++) { const a = (k * Math.PI) / 3 + 0.5; line(g, 7.5 + 2 * Math.cos(a), 7.5 + 2 * Math.sin(a), 7.5 + 6 * Math.cos(a + 0.6), 7.5 + 6 * Math.sin(a + 0.6), 1); }
+    disc(g, 7.5, 7.5, 1.6, 0.5);
+    return g;
+  },
+  zoom: () => {
+    const g = blank();
+    ring(g, 6.5, 6.5, 4.8, 1);
+    disc(g, 6.5, 6.5, 3.6, 0.25);
+    line(g, 10, 10, 14.5, 14.5, 1);
+    rect(g, 4, 6, 5, 1, 1); rect(g, 6, 4, 1, 5, 1);
+    return g;
+  },
+  mountain: () => {
+    const g = blank();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const p1 = y >= 3 + Math.abs(x - 5) * 1.05, p2 = y >= 7 + Math.abs(x - 11.5) * 1.1;
+      if ((p1 || p2) && y <= 14) g[y][x] = x > (p1 && !p2 ? 5 : 11) ? 0.5 : 1;
+    }
+    return g;
+  },
+  gauge: () => {
+    const g = blank();
+    for (let y = 0; y < 10; y++) for (let x = 0; x < N; x++) {
+      const d = Math.hypot(x - 7.5, y - 9.5);
+      if (Math.abs(d - 6.4) < 1.1) g[y][x] = 1;
+    }
+    line(g, 7.5, 9.5, 11.5, 5, 1);
+    disc(g, 7.5, 9.5, 1.3, 1);
+    return g;
+  },
+  compass: () => {
+    const g = blank();
+    ring(g, 7.5, 7.5, 6.5, 1);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const dx = x - 7.5, dy = y - 7.5;
+      if (Math.abs(dx) * 2.4 <= Math.max(0, 5 - Math.abs(dy))) { if (dy < 0) g[y][x] = 1; else if (dy > 0) g[y][x] = 0.5; }
+    }
+    return g;
+  },
+  rotate: () => {
+    const g = blank();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const d = Math.hypot(x - 7.5, y - 7.5), a = (Math.atan2(y - 7.5, x - 7.5) * 180) / Math.PI;
+      if (Math.abs(d - 5.8) < 0.8 && !(a > -80 && a < 10)) g[y][x] = 1;
+    }
+    line(g, 12.5, 2, 13.5, 6, 1); line(g, 13.5, 6, 9.5, 5.5, 1);
+    return g;
+  },
+  refresh: () => {
+    const g = blank();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const d = Math.hypot(x - 7.5, y - 7.5), a = (Math.atan2(y - 7.5, x - 7.5) * 180) / Math.PI;
+      if (Math.abs(d - 5.8) < 0.8 && !(a > -60 && a < 60) && !(a > 120 && a < 240)) g[y][x] = a > 0 ? 1 : 0.5;
+    }
+    line(g, 12, 3, 12.5, 6.5, 1); line(g, 12.5, 6.5, 9, 5.5, 1);
+    line(g, 3, 12, 2.5, 8.5, 1); line(g, 2.5, 8.5, 6, 9.5, 1);
+    return g;
+  },
   sun: () => {
     const g = blank();
     disc(g, 7.5, 7.5, 3.7, 1);
@@ -215,6 +328,9 @@ const BY_ICON = new Map<unknown, PixelKind>([
   [Sun, 'sun'], [Moon, 'moon'], [MoonStar, 'crescent'], [Milestone, 'milkyway'], [Star, 'planet'], [Sparkles, 'stars'],
   [Cloud, 'cloud'], [CloudSun, 'cloudShadow'], [Building2, 'city'], [Building, 'building'], [Navigation, 'path'],
   [Sunrise, 'sunrise'], [Sunset, 'sunset'], [SunDim, 'dim'], [Clock, 'clock'], [MapPin, 'pin'], [Wind, 'wind'], [Code2, 'code'],
+  [Settings, 'gear'], [SlidersHorizontal, 'sliders'], [Sliders, 'sliders'], [Layers, 'layers'], [Calendar, 'calendar'], [CalendarDays, 'calendar'],
+  [Timer, 'timer'], [Aperture, 'aperture'], [ZoomIn, 'zoom'], [Mountain, 'mountain'], [Gauge, 'gauge'], [Compass, 'compass'],
+  [RotateCw, 'rotate'], [RotateCcw, 'rotate'], [RefreshCw, 'refresh'],
 ]);
 export const pixelKindFor = (Icon: unknown): PixelKind | undefined => BY_ICON.get(Icon);
 
@@ -223,3 +339,9 @@ export const PixelIcon: React.FC<{ kind: PixelKind; size: number; color: string 
     <Path d={pixelPath(kind)} fill={color} />
   </Svg>
 );
+
+/** 도트 룩 아이콘이 있으면 그걸, 없으면 원래 아이콘을 그대로 그립니다(버튼 아이콘을 한 줄로 바꿔 끼우기 위함). */
+export const DotIcon: React.FC<{ Icon: any; size: number; color: string; strokeWidth?: number }> = ({ Icon, size, color, strokeWidth }) => {
+  const kind = pixelKindFor(Icon);
+  return kind ? <PixelIcon kind={kind} size={size} color={color} /> : <Icon size={size} color={color} strokeWidth={strokeWidth} />;
+};

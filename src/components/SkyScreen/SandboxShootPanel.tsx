@@ -6,6 +6,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Moon, Sun, Timer } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { GlassChip } from '../glass/GlassChip';
 import { ValueDialStrip } from '../glass/ValueDialStrip';
 import { AstroSettingsPanel } from '../AstroCamera/AstroSettingsPanel';
@@ -118,7 +119,7 @@ export const SandboxShootPanel: React.FC<Props> = ({
   const tabs: Array<{ key: SandboxShootMode; label: string; icon: React.ReactNode }> = [
     { key: 'photo', label: L3(language, '일반', 'Normal', '通常'), icon: <Sun size={13} color={mode === 'photo' ? DARK.onAccent : DARK.text} /> },
     { key: 'astro', label: L3(language, '천체', 'Astro', '天体'), icon: <Moon size={13} color={mode === 'astro' ? DARK.onAccent : DARK.text} /> },
-    { key: 'timelapse', label: L3(language, '타임랩스', 'Timelapse', 'タイムラプス'), icon: <Timer size={13} color={mode === 'timelapse' ? DARK.onAccent : DARK.text} /> },
+    { key: 'timelapse', label: L3(language, '타임랩스', 'Timelapse', 'タイムラプス'), icon: <DotIcon Icon={Timer} size={13} color={mode === 'timelapse' ? DARK.onAccent : DARK.text} /> },
   ];
 
   const inlineGearSection = gearBag && onChangeGearBag ? (

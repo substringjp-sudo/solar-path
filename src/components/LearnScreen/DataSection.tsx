@@ -7,6 +7,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Clock, RefreshCw } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { getInterpolatedWeather, getLastRawWeather, layerWindsFrom, subscribeRawWeather, type CloudPathData, type RawWeatherSnapshot } from '../../utils/weather/weather';
 import { formatWeatherDownloadAge, formatWeatherDownloadClock, resolveWeatherDownloadInfo } from '../../utils/cache/cachePolicy';
 import { localDateString } from '../../utils/localDate';
@@ -170,7 +171,7 @@ export const DataSection: React.FC<Props> = ({
         <View style={styles.syncRow}>
           <View style={styles.syncInfo}>
             <View style={styles.syncTitleRow}>
-              <Clock size={12} color={color.accent} />
+              <DotIcon Icon={Clock} size={12} color={color.accent} />
               <Text style={styles.micro}>{L3(language, '수신 시각', 'Downloaded', '取得時刻')}</Text>
               {!!badge && (
                 <View style={styles.pill}>

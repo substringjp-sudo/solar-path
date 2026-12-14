@@ -10,6 +10,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Aperture, Calendar, CalendarDays, Clock, Compass, Gauge, Layers, Mountain, Navigation, RotateCcw, RotateCw, Sliders, Sparkles, Timer, ZoomIn } from '../ui/icons';
+import { DotIcon } from './pixelIcons';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
@@ -299,10 +300,10 @@ const DialTab: React.FC<{
           <View style={styles.tabCore}>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
-              <Icon size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
+              <DotIcon Icon={Icon} size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
-              <Icon size={13} color={tab.modified ? ink.accent : ink.icon} strokeWidth={RING.stroke} />
+              <DotIcon Icon={Icon} size={13} color={tab.modified ? ink.accent : ink.icon} strokeWidth={RING.stroke} />
               <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? ink.accent : ink.text }]}>{tab.value}</Text>
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, styles.tabLayerSel, { opacity: sel }]}>

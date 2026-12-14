@@ -7,6 +7,7 @@ import { StyleSheet, View, Text, Platform, ActivityIndicator, Pressable, Vibrati
 import { CameraView } from 'expo-camera';
 import { apparentAltitude } from '../../utils/photo/arVision';
 import { X, RotateCcw, Sun, Moon, Lock, Unlock, Layers, Compass, Timer } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { styles } from './SunCamera.styles';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
@@ -172,7 +173,7 @@ export function SunCameraStageHud({ k }: { k: JK }) {
                   ) : null}
                   {topInfoExpanded && viewMode !== 'camera' && (
                     <View style={styles.badge}>
-                      <Layers size={12} color={cameraTab === 'astro' ? color.moon : color.accent} />
+                      <DotIcon Icon={Layers} size={12} color={cameraTab === 'astro' ? color.moon : color.accent} />
                       <Text style={[styles.badgeText, cameraTab === 'astro' && { color: color.moon }]}>
                         {L3(language, '카메라+3D 겹침', 'Camera + 3D Blend', 'カメラ+3D')}
                       </Text>
@@ -422,7 +423,7 @@ export function SunCameraDock({ k }: { k: JK }) {
                 <GlassChip
                   label=""
                   active={viewMode !== 'camera'}
-                  icon={<Layers size={20} strokeWidth={RING.stroke} color={TEXT} />}
+                  icon={<DotIcon Icon={Layers} size={20} strokeWidth={RING.stroke} color={TEXT} />}
                   accessibilityLabel={L3(language, '실사 / 겹침 전환', 'Toggle live / AR blend', '実写 / 重ね表示切替')}
                   onPress={() => {
                     Vibration.cancel();
@@ -461,7 +462,7 @@ export function SunCameraDock({ k }: { k: JK }) {
                 isCapturing ? (
                   <ActivityIndicator size="small" color={color.onAccent} />
                 ) : timelapseMode ? (
-                  <Timer size={22} color={color.onAccent} />
+                  <DotIcon Icon={Timer} size={22} color={color.onAccent} />
                 ) : cameraTab === 'astro' ? (
                   <Moon size={22} color={color.onAccent} />
                 ) : null

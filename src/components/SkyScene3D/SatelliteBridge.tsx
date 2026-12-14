@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } 
 import { Animated, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Compass, Layers, RotateCw } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
 import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, P_HANDOFF, clamp01, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
@@ -375,7 +376,7 @@ function SatelliteBridgeControls({
     <View style={styles.controlsCol} pointerEvents="box-none">
       <TouchableOpacity activeOpacity={0.8} onPress={onToggle2D3D}>
         <GlassSurface blurred style={[styles.pillBtn, isTilted && styles.pillBtnActive]}>
-          <Layers size={14} color={isTilted ? '#38BDF8' : '#E2E8F0'} />
+          <DotIcon Icon={Layers} size={14} color={isTilted ? '#38BDF8' : '#E2E8F0'} />
           <Text style={[styles.pillText, isTilted && styles.pillTextActive]}>{isTilted ? '3D' : '2D'}</Text>
         </GlassSurface>
       </TouchableOpacity>

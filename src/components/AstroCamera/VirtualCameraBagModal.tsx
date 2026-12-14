@@ -7,6 +7,7 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Aperture, Camera, Check, Film, Layers, RotateCcw, Sliders, X } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
 import { OverlayButton } from '../ui';
@@ -337,7 +338,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
 
             {/* 2. 전면 원형 필터 슬롯 (최대 2개 — 원 안에 실제 유리 그라데이션·색상 표현) */}
             <View style={[styles.secHead, { marginTop: 14 }]}>
-              <Layers size={13} color={DARK.textDim} />
+              <DotIcon Icon={Layers} size={13} color={DARK.textDim} />
               <Text style={styles.secLabel}>
                 {L3(
                   language,

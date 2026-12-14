@@ -7,6 +7,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 import { ChevronDown, ChevronUp, Clock, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from './ui/icons';
+import { DotIcon } from './glass/pixelIcons';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { useAppActive } from '../hooks/useAppActive';
 import { t, L3 } from '../utils/ui/i18n';
@@ -90,7 +91,7 @@ const HeaderDataTimeReadout: React.FC<{
     return (
       <PressScale testID="hdr-data-time" onPress={onResetTime} style={pillStyle} accessibilityLabel={L3(language, '선택 시각 초기화', 'Reset selected time', '選択時刻をリセット')} accessibilityRole="button">
         <GlassSurface active style={StyleSheet.absoluteFill} />
-        <Clock size={12} strokeWidth={RING.stroke} color={ink.text} />
+        <DotIcon Icon={Clock} size={12} strokeWidth={RING.stroke} color={ink.text} />
         <Text style={[compassStyles.text, { color: ink.text }, ...shadowStyle]} numberOfLines={1}>{timeLabel}</Text>
         <X size={11} strokeWidth={RING.stroke} color={ink.icon} />
       </PressScale>
@@ -98,7 +99,7 @@ const HeaderDataTimeReadout: React.FC<{
   }
   return (
     <View testID="hdr-data-time" style={compassStyles.row} pointerEvents="none">
-      <Clock size={12} strokeWidth={RING.stroke} color={ink.icon} />
+      <DotIcon Icon={Clock} size={12} strokeWidth={RING.stroke} color={ink.icon} />
       <Text style={[compassStyles.text, { color: ink.text }, ...shadowStyle]} numberOfLines={1}>{timeLabel}</Text>
     </View>
   );
@@ -284,7 +285,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
         <CollapsibleHeaderSlot visible={showLayersBtn} width={34} marginRight={4}>
           <PressScale testID="hdr-layers" onPress={skyHeaderActions?.openLayers} onLongPress={__DEV__ ? skyHeaderActions?.openDev : undefined} style={[styles.circleBtn, styles.barIconBtn]} accessibilityLabel={t('layerTitle', language)} accessibilityRole="button">
-            <SlidersHorizontal size={16} strokeWidth={RING.stroke} color={ICON} />
+            <DotIcon Icon={SlidersHorizontal} size={16} strokeWidth={RING.stroke} color={ICON} />
           </PressScale>
         </CollapsibleHeaderSlot>
 
@@ -302,7 +303,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           accessibilityRole="button"
         >
           {showCamera ? <GlassSurface blurred style={StyleSheet.absoluteFill} /> : null}
-          <Settings size={16} strokeWidth={RING.stroke} color={ICON} />
+          <DotIcon Icon={Settings} size={16} strokeWidth={RING.stroke} color={ICON} />
         </PressScale>
       </View>
     </>

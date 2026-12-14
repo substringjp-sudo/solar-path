@@ -27,6 +27,7 @@ import {
   Sunset,
   X,
 } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
 import { useGlassInk } from '../glass/useGlassTone';
 import type { GlassInk } from '../../theme/glassTokens';
@@ -53,7 +54,7 @@ const EFFECT_LENS_ITEMS: ReadonlyArray<{
   renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
   { id: 'standard', label: l => L3(l, '표준', 'Std', '標準'), renderIcon: (a, ink) => <Aperture size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'scheimpflug', label: l => L3(l, '틸트', 'Tilt', 'チルト'), renderIcon: (a, ink) => <Layers size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'scheimpflug', label: l => L3(l, '틸트', 'Tilt', 'チルト'), renderIcon: (a, ink) => <DotIcon Icon={Layers} size={13} color={a ? ink.accent : ink.text} /> },
   { id: 'dolly', label: l => L3(l, '원근압축', 'Dolly', '圧縮'), renderIcon: (a, ink) => <Maximize2 size={13} color={a ? ink.accent : ink.text} /> },
   { id: 'anamorphic', label: l => L3(l, '아나모픽', 'Anamorp', 'アナモル'), renderIcon: (a, ink) => <MoveHorizontal size={13} color={a ? ink.accent : ink.text} /> },
 ];
