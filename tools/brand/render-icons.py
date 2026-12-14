@@ -23,17 +23,15 @@ def svg(name):
         return f.read()
 
 
-# ── 디더 하늘(2026-12-14): 노을 띠 대신 블루 노이즈 디더 그라데이션(앱 결과물의 하늘 지터와 같은 결) ──
+# ── 디더 하늘(2026-12-14): 노을 띠 대신 Bayer 8×8 디더 그라데이션(앱 결과물의 하늘 지터와 같은 결) ──
 DITHER_JS = """
-const N=64;let seed=12345;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
-const pts=[],rank=new Float32Array(N*N).fill(-1);
-for(let n=0;n<N*N;n++){let best=-1,bd=-1;const K=n<1?1:12;for(let k=0;k<K;k++){let c;do{c=Math.floor(rnd()*N*N)}while(rank[c]>=0);const cx=c%N,cy=(c/N)|0;let md=1e9;for(const q of pts){let dx=Math.abs(q[0]-cx),dy=Math.abs(q[1]-cy);dx=Math.min(dx,N-dx);dy=Math.min(dy,N-dy);const d=dx*dx+dy*dy;if(d<md)md=d}if(md>bd){bd=md;best=c}}rank[best]=n/(N*N);pts.push([best%N,(best/N)|0])}
+const B8=[[0,32,8,40,2,34,10,42],[48,16,56,24,50,18,58,26],[12,44,4,36,14,46,6,38],[60,28,52,20,62,30,54,22],[3,35,11,43,1,33,9,41],[51,19,59,27,49,17,57,25],[15,47,7,39,13,45,5,37],[63,31,55,23,61,29,53,21]];
 const hex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
 const stops=[[0,'#2B2350'],[42,'#6B3A6E'],[56,'#C4566A'],[64,'#F08A4B'],[70,'#FFB86B']];
-const sc=SIZE/SPAN,cs=Math.max(1,Math.round(SIZE/96*1.7)),L=12;
+const sc=SIZE/SPAN,cs=Math.max(1,Math.round(SIZE/96*2.4)),L=7;
 const g=document.getElementById('c').getContext('2d');const img=g.createImageData(SIZE,SIZE),p=img.data;
 for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++){
-  const sy=y/sc+Y0,th=rank[(Math.floor(y/cs)&63)*N+(Math.floor(x/cs)&63)];let col;
+  const sy=y/sc+Y0,th=(B8[Math.floor(y/cs)&7][Math.floor(x/cs)&7]+.5)/64;let col;
   if(sy>=70) col=hex('#1A1530');
   else{let a=stops[0],b=stops[1];for(let q=0;q<stops.length-1;q++)if(sy>=stops[q][0]){a=stops[q];b=stops[q+1]}
     const u=Math.min(1,Math.max(0,(sy-a[0])/(b[0]-a[0])));const ca=hex(a[1]),cb=hex(b[1]);
@@ -41,7 +39,7 @@ for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++){
   const i=(y*SIZE+x)*4;p[i]=col[0];p[i+1]=col[1];p[i+2]=col[2];p[i+3]=255}
 g.putImageData(img,0,0);
 """
-SHADOW = 'filter:drop-shadow(0 0 3px rgba(20,12,40,.9)) drop-shadow(0 0 1.5px rgba(20,12,40,.9))'
+SHADOW = ''
 
 
 def dither_page(size, y0, span, fg_svg=''):
@@ -73,7 +71,7 @@ def render(svg_text, size, out, round_mask=False, dither=None):
 
 
 def app_dither(size):
-    """전체 앱 아이콘(보이는 창 18..90): 디더 하늘 + 점선 궤적 · 해(어두운 테두리)."""
+    """전체 앱 아이콘(보이는 창 18..90): 디더 하늘 + 점선 궤적 · 해."""
     fg = [l for l in svg('app_icon_1024').split('\n') if not l.startswith('<rect')]
     fg = '\n'.join(fg).replace('<svg ', f'<svg style="position:absolute;left:0;top:0;{SHADOW}" ', 1)
     return dither_page(size, 18, 72, fg)
