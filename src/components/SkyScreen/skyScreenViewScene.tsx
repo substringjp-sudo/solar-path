@@ -16,7 +16,7 @@ import { GlassSurface } from '../glass/GlassSurface';
 import { SandboxQuickOpticsButtons } from './SandboxQuickOpticsButtons';
 import { computeManualEvOffset, wbTintColor } from '../../utils/photo/exposureAdvice';
 import { planTimelapse } from '../../utils/photo/timelapsePlan';
-import { ViewfinderOpticsOverlay, ZoneSystemBar } from '../AstroCamera/ViewfinderOpticsOverlay';
+import { hasViewfinderOpticsOverlay, ViewfinderOpticsOverlay, ZoneSystemBar } from '../AstroCamera/ViewfinderOpticsOverlay';
 import { overlayStyles } from './SkyScreen.styles';
 import type { C9 } from './skyScreenSheet';
 
@@ -123,8 +123,8 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
             </View>
           )}
 
-          {/* 샌드박스 라이브 뷰파인더 광학 가이드 오버레이 (일반/천체/타임랩스 공통) */}
-          {expertMode && !isCameraOverlayActive && !ascended && (
+          {/* 샌드박스 라이브 뷰파인더 광학 가이드 오버레이 — 실제 광학 가이드가 켜진 경우에만 마운트·지평선 계산 */}
+          {expertMode && !isCameraOverlayActive && !ascended && hasViewfinderOpticsOverlay(effectiveSandboxGearBag) && (
             <ViewfinderOpticsOverlay
               width={Dimensions.get('window').width}
               height={Dimensions.get('window').height}

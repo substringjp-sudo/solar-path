@@ -252,7 +252,7 @@ export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, langu
             </View>
             <GlassChip testID="tl-close" label="" icon={<X size={18} color={ink.text} strokeWidth={RING.stroke} />} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.closeBtn} />
           </View>
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} nestedScrollEnabled>
             {body}
           </ScrollView>
         </GlassSurface>
@@ -265,7 +265,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1, justifyContent: 'flex-end' },
   inlineWrap: { gap: 4 },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
-  sheet: { maxHeight: '80%', borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingTop: 12 },
+  sheet: { maxHeight: '80%', flexShrink: 1, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingTop: 12 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
   title: { fontSize: 16, fontWeight: '800', color: TEXT, ...glassTextShadow },
   subtitle: { fontFamily: mono, fontSize: 11, color: TEXT, ...glassTextShadow },
@@ -274,7 +274,7 @@ const styles = StyleSheet.create({
   cellLabel: { fontFamily: mono, fontSize: 10, color: TEXT, ...glassTextShadow },
   cellValue: { fontFamily: mono, fontSize: 13, fontWeight: '700', color: TEXT, ...glassTextShadow },
   closeBtn: { width: 44, minHeight: 44, borderRadius: 22, paddingHorizontal: 0 },
-  scroll: { flexGrow: 0 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   scrollContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 6 },
   label: { fontFamily: mono, fontSize: 10, letterSpacing: 0.8, color: TEXT, ...glassTextShadow },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

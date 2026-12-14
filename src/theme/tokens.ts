@@ -224,7 +224,7 @@ export const material = {
  *  - "동작 줄이기" 가 켜져 있으면 크기·위치 움직임은 즉시 끝나고 흐림(dim)만 남습니다.
  */
 export const motion = {
-  duration: { tap: 90, fast: 160, base: 240, slow: 480 },
+  duration: { tap: 100, fast: 260, base: 340, slow: 560 },
   easing: {
     /** 들어올 때 — 빨리 시작해 부드럽게 멈춤 */
     enter: Easing.out(Easing.cubic),
@@ -235,8 +235,8 @@ export const motion = {
   },
   spring: {
     press: { damping: 14, stiffness: 420, mass: 0.6 },
-    sheet: { damping: 20, stiffness: 170, mass: 0.9 },
-    page: { damping: 20, stiffness: 130, mass: 0.9 },
+    sheet: { damping: 22, stiffness: 115, mass: 1.0 },
+    page: { damping: 22, stiffness: 82, mass: 1.05 },
   },
   press: {
     /** 누르면 가장자리가 이만큼(px) 들어갑니다 — 큰 줄은 살짝, 작은 버튼은 또렷하게. */

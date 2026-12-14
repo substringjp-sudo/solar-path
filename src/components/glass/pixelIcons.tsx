@@ -6,12 +6,13 @@
  */
 import React from 'react';
 import Svg, { Path } from 'react-native-svg';
-import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, Sunrise, Sunset, SunDim, MoonStar, Clock, MapPin, Wind, CloudSun, Code2, Settings, SlidersHorizontal, Sliders, Layers, Calendar, CalendarDays, Timer, Aperture, ZoomIn, Mountain, Gauge, Compass, RotateCw, RotateCcw, RefreshCw } from '../ui/icons';
+import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, Sunrise, Sunset, SunDim, MoonStar, Clock, MapPin, Wind, CloudSun, Code2, Settings, SlidersHorizontal, Sliders, Layers, Calendar, CalendarDays, Timer, Aperture, ZoomIn, Mountain, Gauge, Compass, RotateCw, RotateCcw, RefreshCw, Bookmark, BookmarkPlus, Save, LocateFixed, Trash2 } from '../ui/icons';
 
 export type PixelKind =
   | 'sun' | 'moon' | 'crescent' | 'milkyway' | 'planet' | 'stars' | 'aurora' | 'cloud' | 'cloudShadow'
   | 'city' | 'building' | 'path' | 'sunrise' | 'sunset' | 'dim' | 'clock' | 'pin' | 'wind' | 'code'
-  | 'gear' | 'sliders' | 'layers' | 'calendar' | 'timer' | 'aperture' | 'zoom' | 'mountain' | 'gauge' | 'compass' | 'rotate' | 'refresh';
+  | 'gear' | 'sliders' | 'layers' | 'calendar' | 'timer' | 'aperture' | 'zoom' | 'mountain' | 'gauge' | 'compass' | 'rotate' | 'refresh'
+  | 'bookmark' | 'bookmarkPlus' | 'save' | 'locate' | 'trash' | 'goArrow';
 
 const N = 16;
 type Grid = number[][];
@@ -305,6 +306,64 @@ const BUILD: Record<PixelKind, () => Grid> = {
     line(g, 9, 3, 6, 13, 0.5);
     return g;
   },
+  bookmark: () => {
+    const g = blank();
+    rect(g, 3, 1, 10, 14, 1);
+    for (let i = 0; i < 4; i++) rect(g, 7 - i, 11 + i, 2 + i * 2, 1, 0);
+    shade(g, (x, y) => x >= 9 && y >= 2, 0.5);
+    return g;
+  },
+  bookmarkPlus: () => {
+    const g = blank();
+    rect(g, 2, 2, 9, 13, 1);
+    rect(g, 6, 12, 1, 1, 0); rect(g, 5, 13, 3, 1, 0); rect(g, 4, 14, 5, 1, 0);
+    shade(g, (x, y) => x >= 8 && y >= 7, 0.5);
+    rect(g, 9, 0, 7, 7, 0);
+    rect(g, 10, 3, 5, 1, 1); rect(g, 12, 1, 1, 5, 1);
+    return g;
+  },
+  save: () => {
+    const g = blank();
+    rect(g, 1, 1, 14, 14, 1);
+    put(g, 13, 1, 0); put(g, 14, 1, 0); put(g, 14, 2, 0);
+    rect(g, 4, 1, 7, 5, 0); rect(g, 8, 2, 2, 3, 1);
+    rect(g, 4, 9, 8, 6, 0); rect(g, 5, 11, 6, 1, 0.5); rect(g, 5, 13, 6, 1, 0.5);
+    shade(g, (x, y) => x >= 12 && y >= 4, 0.5);
+    return g;
+  },
+  locate: () => {
+    const g = blank();
+    ring(g, 7.5, 7.5, 4.8, 1);
+    disc(g, 7.5, 7.5, 1.9, 1);
+    rect(g, 7, 0, 2, 3, 1); rect(g, 7, 13, 2, 3, 1);
+    rect(g, 0, 7, 3, 2, 1); rect(g, 13, 7, 3, 2, 1);
+    shade(g, (x, y) => x > 8 && y > 8 && Math.hypot(x - 7.5, y - 7.5) > 3, 0.5);
+    return g;
+  },
+  trash: () => {
+    const g = blank();
+    rect(g, 6, 1, 4, 1, 1); put(g, 5, 2, 1); put(g, 10, 2, 1);
+    rect(g, 2, 3, 12, 2, 1);
+    rect(g, 3, 6, 10, 9, 1); put(g, 3, 14, 0); put(g, 12, 14, 0);
+    rect(g, 6, 7, 1, 6, 0); rect(g, 9, 7, 1, 6, 0);
+    shade(g, (x, y) => x >= 10 && y >= 6, 0.5);
+    return g;
+  },
+  goArrow: () => {
+    const g = blank();
+    const inTri = (px: number, py: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => {
+      const s1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+      const s2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+      const s3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+      return !((s1 < 0 || s2 < 0 || s3 < 0) && (s1 > 0 || s2 > 0 || s3 > 0));
+    };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      if (inTri(x, y, 14, 1, 1, 7, 7, 8)) g[y][x] = 1;
+      else if (inTri(x, y, 14, 1, 7, 8, 8, 14)) g[y][x] = 0.5;
+    }
+    line(g, 14, 1, 8, 14, 1);
+    return g;
+  },
 };
 
 const cellCache = new Map<PixelKind, string>();
@@ -331,6 +390,7 @@ const BY_ICON = new Map<unknown, PixelKind>([
   [Settings, 'gear'], [SlidersHorizontal, 'sliders'], [Sliders, 'sliders'], [Layers, 'layers'], [Calendar, 'calendar'], [CalendarDays, 'calendar'],
   [Timer, 'timer'], [Aperture, 'aperture'], [ZoomIn, 'zoom'], [Mountain, 'mountain'], [Gauge, 'gauge'], [Compass, 'compass'],
   [RotateCw, 'rotate'], [RotateCcw, 'rotate'], [RefreshCw, 'refresh'],
+  [Bookmark, 'bookmark'], [BookmarkPlus, 'bookmarkPlus'], [Save, 'save'], [LocateFixed, 'locate'], [Trash2, 'trash'],
 ]);
 export const pixelKindFor = (Icon: unknown): PixelKind | undefined => BY_ICON.get(Icon);
 

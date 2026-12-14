@@ -7,7 +7,7 @@
  *  3. 하단 원통형 다이얼 트랙: 위에서 내려다본 카메라 다이얼처럼 촘촘한 눈금이 원통 투영(sin 압축 + cos^2.4 투명도 감쇠)으로
  *     그려지며, 좌우 스와이프로 선택된 항목을 드르륵(햅틱) 조절합니다.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Aperture, Calendar, CalendarDays, Clock, Compass, Gauge, Layers, Mountain, Navigation, RotateCcw, RotateCw, Sliders, Sparkles, Timer, ZoomIn } from '../ui/icons';
 import { DotIcon } from './pixelIcons';
@@ -224,73 +224,53 @@ interface DialTabItem {
   disabled?: boolean;
 }
 
-interface DialSnapshot {
-  tabs: DialTabItem[];
-  widths: Partial<Record<SandboxDialParam, number>>;
-  ts: number;
-}
-
-/** 화면 전환(스카이 ↔ 카메라 등) 직후 600ms 안에 새 다이얼이 마운트될 때 탭 추가·제거·리사이즈를 이어서 애니메이션하기 위한 스냅샷. */
-let lastDialSnapshot: DialSnapshot | null = null;
-
-/** 탭 하나: 선택 정도(0~1)와 존재/폭 전환을 부드럽게 움직여 모드 전환 시에도 버튼들이 유기적으로 추가·제거·리사이즈됩니다. */
+/** 탭 하나: 선택 강조(opacity/transform)는 네이티브 드라이버로, 같은 모드 내 탭 선택 폭 변경만 부드럽게 보간합니다. */
 const DialTab: React.FC<{
   tab: DialTabItem;
   selected: boolean;
   disabled: boolean;
-  visible: boolean;
-  animateEnter: boolean;
-  initialW?: number;
   targetW: number;
+  staticOnly?: boolean;
   ink: ReturnType<typeof useGlassInk>;
-  onPress: () => void;
-}> = ({ tab, selected, disabled, visible, animateEnter, initialW, targetW, ink, onPress }) => {
+  onPress?: () => void;
+}> = React.memo(({ tab, selected, disabled, targetW, staticOnly = false, ink, onPress }) => {
   const sel = useRef(new Animated.Value(selected ? 1 : 0)).current;
-  const presence = useRef(new Animated.Value(animateEnter ? 0 : (visible ? 1 : 0))).current;
-  const widthAnim = useRef(new Animated.Value(animateEnter ? 0 : (initialW ?? (visible ? targetW : 0)))).current;
+  const widthAnim = useRef(new Animated.Value(targetW)).current;
+  const prevTargetWRef = useRef(targetW);
 
   useEffect(() => {
-    Animated.timing(sel, { toValue: selected ? 1 : 0, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
-  }, [selected, sel]);
+    if (staticOnly) return;
+    Animated.timing(sel, { toValue: selected ? 1 : 0, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [selected, sel, staticOnly]);
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.timing(widthAnim, {
-        toValue: visible ? targetW : 0,
-        duration: 260,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }),
-      Animated.timing(presence, {
-        toValue: visible ? 1 : 0,
-        duration: visible ? 240 : 180,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }),
-    ]).start();
-  }, [visible, targetW, presence, widthAnim]);
+    if (staticOnly) return;
+    if (prevTargetWRef.current === targetW) return;
+    prevTargetWRef.current = targetW;
+    Animated.timing(widthAnim, {
+      toValue: targetW,
+      duration: 320,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [targetW, widthAnim, staticOnly]);
 
   const Icon = TAB_ICON[tab.id] ?? Clock;
   const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
   const mark = sel.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] });
   const markX = sel.interpolate({ inputRange: [0, 1], outputRange: [20, 0] });
-  const wrapMargin = presence.interpolate({ inputRange: [0, 1], outputRange: [0, 1.5] });
-  const wrapScale = presence.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
 
   return (
     <Animated.View
-      pointerEvents={visible ? 'auto' : 'none'}
       style={{
-        width: widthAnim,
-        marginHorizontal: wrapMargin,
-        opacity: presence,
+        width: staticOnly ? targetW : widthAnim,
+        marginHorizontal: 1.5,
         overflow: 'hidden',
-        transform: [{ scale: wrapScale }],
       }}
     >
       <Pressable
-        testID={`sb-dial-tab-${tab.id}`}
-        disabled={disabled || !visible}
+        testID={staticOnly ? undefined : `sb-dial-tab-${tab.id}`}
+        disabled={disabled || staticOnly}
         onPress={onPress}
         accessibilityRole="tab"
         accessibilityState={{ selected, disabled }}
@@ -315,7 +295,7 @@ const DialTab: React.FC<{
       </Pressable>
     </Animated.View>
   );
-};
+});
 
 export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   language, timeMs, tz, nowMs, live = false, showNow = false, onNow, onOpenCalendar,
@@ -1239,94 +1219,81 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const wSel = compactTrailing ? Math.min(110, Math.floor(trailingUnit * 1.9)) : (paramTrailing ? 112 : tabWidth(true));
   const visibleKey = visibleParamTabs.map(t => t.id).join(',');
 
-  const [renderedTabs, setRenderedTabs] = useState<Array<{ tab: DialTabItem; visible: boolean; enter: boolean; initialW?: number }>>(() => {
-    const snap = lastDialSnapshot && Date.now() - lastDialSnapshot.ts < 600 ? lastDialSnapshot : null;
-    if (!snap) {
-      return visibleParamTabs.map(tab => ({ tab, visible: true, enter: false }));
-    }
-    const prevIds = new Set(snap.tabs.map(t => t.id));
-    const nextIds = new Set(visibleParamTabs.map(t => t.id));
-    const merged: Array<{ tab: DialTabItem; visible: boolean; enter: boolean; initialW?: number }> = [];
-    for (const prev of snap.tabs) {
-      if (!nextIds.has(prev.id)) {
-        merged.push({ tab: prev, visible: false, enter: false, initialW: snap.widths[prev.id] });
-      }
-    }
-    for (const tab of visibleParamTabs) {
-      const survived = prevIds.has(tab.id);
-      merged.push({
-        tab,
-        visible: true,
-        enter: !survived,
-        initialW: survived ? snap.widths[tab.id] : undefined,
-      });
-    }
-    return merged;
+  // 모드 전환(시뮬레이션 ↔ 샌드박스 등 visibleKey 변경) 시 7개 탭의 JS width 레이아웃 재계산 대신
+  // 네이티브 드라이버 기반 크로스페이드 + 미세 슬라이드/스케일로 60fps 전환을 유지합니다.
+  const stripEnterAnim = useRef(new Animated.Value(1)).current;
+  const stripExitAnim = useRef(new Animated.Value(0)).current;
+  const [stripEnterDir, setStripEnterDir] = useState<1 | -1>(1);
+  const [exitingStrip, setExitingStrip] = useState<{
+    tabs: DialTabItem[];
+    activeParam: SandboxDialParam;
+    wCol: number;
+    wSel: number;
+    trailing: React.ReactNode;
+    dir: 1 | -1;
+  } | null>(null);
+  const prevStripRef = useRef({
+    key: visibleKey,
+    tabs: visibleParamTabs,
+    activeParam,
+    wCol,
+    wSel,
+    trailing: paramTrailing,
   });
 
-  const latestTabSnapRef = useRef({ tabs: visibleParamTabs, activeParam, wCol, wSel });
-  latestTabSnapRef.current = { tabs: visibleParamTabs, activeParam, wCol, wSel };
-
-  useEffect(() => {
-    const widths: Partial<Record<SandboxDialParam, number>> = {};
-    for (const t of latestTabSnapRef.current.tabs) {
-      widths[t.id] = t.id === latestTabSnapRef.current.activeParam ? latestTabSnapRef.current.wSel : latestTabSnapRef.current.wCol;
+  useLayoutEffect(() => {
+    const prev = prevStripRef.current;
+    if (prev.key !== visibleKey) {
+      const dir: 1 | -1 = visibleParamTabs.length >= prev.tabs.length ? 1 : -1;
+      setStripEnterDir(dir);
+      setExitingStrip({
+        tabs: prev.tabs,
+        activeParam: prev.activeParam,
+        wCol: prev.wCol,
+        wSel: prev.wSel,
+        trailing: prev.trailing,
+        dir,
+      });
+      stripExitAnim.stopAnimation();
+      stripExitAnim.setValue(1);
+      Animated.timing(stripExitAnim, {
+        toValue: 0,
+        duration: 280,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setExitingStrip(null);
+      });
+      stripEnterAnim.stopAnimation();
+      stripEnterAnim.setValue(0);
+      Animated.timing(stripEnterAnim, {
+        toValue: 1,
+        duration: 380,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
     }
-    lastDialSnapshot = { tabs: latestTabSnapRef.current.tabs, widths, ts: Date.now() };
-  }, [visibleKey, activeParam, wCol, wSel]);
+    prevStripRef.current = {
+      key: visibleKey,
+      tabs: visibleParamTabs,
+      activeParam,
+      wCol,
+      wSel,
+      trailing: paramTrailing,
+    };
+  }, [visibleKey, stripEnterAnim, stripExitAnim]);
 
-  const prevVisibleKeyRef = useRef(visibleKey);
-  useEffect(() => {
-    const curTabs = latestTabSnapRef.current.tabs;
-    const isInitialMountWithSnapshot = prevVisibleKeyRef.current === visibleKey && renderedTabs.some(r => !r.visible || r.enter);
-    if (prevVisibleKeyRef.current !== visibleKey || isInitialMountWithSnapshot) {
-      prevVisibleKeyRef.current = visibleKey;
-      if (!isInitialMountWithSnapshot) {
-        setRenderedTabs(prev => {
-          const nextById = new Map(curTabs.map(t => [t.id, t]));
-          const prevById = new Map(prev.map(r => [r.tab.id, r]));
-          const merged: Array<{ tab: DialTabItem; visible: boolean; enter: boolean; initialW?: number }> = [];
-          const pushed = new Set<SandboxDialParam>();
-          let curIdx = 0;
-          // 직전 탭 순서를 최대한 유지해 퇴장하는 탭이 제자리에서 부드럽게 줄어들도록 합칩니다.
-          for (const prevItem of prev) {
-            const id = prevItem.tab.id;
-            const nextTab = nextById.get(id);
-            if (!nextTab) {
-              merged.push({ tab: prevItem.tab, visible: false, enter: false });
-              pushed.add(id);
-            } else {
-              while (curIdx < curTabs.length && curTabs[curIdx].id !== id) {
-                const insertTab = curTabs[curIdx];
-                if (!prevById.has(insertTab.id) && !pushed.has(insertTab.id)) {
-                  merged.push({ tab: insertTab, visible: true, enter: true });
-                  pushed.add(insertTab.id);
-                }
-                curIdx++;
-              }
-              if (!pushed.has(id)) {
-                merged.push({ tab: nextTab, visible: true, enter: false });
-                pushed.add(id);
-              }
-              if (curIdx < curTabs.length && curTabs[curIdx].id === id) curIdx++;
-            }
-          }
-          for (; curIdx < curTabs.length; curIdx++) {
-            const tab = curTabs[curIdx];
-            if (!pushed.has(tab.id)) {
-              merged.push({ tab, visible: true, enter: !prevById.has(tab.id) });
-              pushed.add(tab.id);
-            }
-          }
-          return merged;
-        });
-      }
-      const timer = setTimeout(() => {
-        setRenderedTabs(prev => prev.filter(r => r.visible).map(r => (r.enter ? { ...r, enter: false } : r)));
-      }, 280);
-      return () => clearTimeout(timer);
-    }
-  }, [visibleKey]);
+  // 같은 모드 안에서 값만 바뀔 때도 직전 스냅샷이 최신 상태를 유지하도록 동기화
+  if (prevStripRef.current.key === visibleKey) {
+    prevStripRef.current = {
+      key: visibleKey,
+      tabs: visibleParamTabs,
+      activeParam,
+      wCol,
+      wSel,
+      trailing: paramTrailing,
+    };
+  }
 
   const collapseCtx = React.useContext(DockCollapseContext);
   useEffect(() => {
@@ -1335,7 +1302,10 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     }
   }, [collapseCtx.collapsed, activeParam]);
 
-  const liveTabById = new Map(visibleParamTabs.map(t => [t.id, t]));
+  const enterTranslateX = stripEnterAnim.interpolate({ inputRange: [0, 1], outputRange: [stripEnterDir * 16, 0] });
+  const enterScale = stripEnterAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] });
+  const exitTranslateX = stripExitAnim.interpolate({ inputRange: [0, 1], outputRange: [-(exitingStrip?.dir ?? 1) * 14, 0] });
+  const exitScale = stripExitAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] });
 
   return (
     <View
@@ -1354,54 +1324,89 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         onLayout={(e: LayoutChangeEvent) => collapseCtx.reportAboveRulerH(e.nativeEvent.layout.height + 2)}
         style={[
           styles.paramStrip,
-          paramTrailing ? { justifyContent: 'center' } : null,
           {
             opacity: collapseCtx.collapseFadeOpacity,
             transform: [{ translateY: collapseCtx.aboveTranslateY }],
           },
         ]}
       >
-        {renderedTabs.map(entry => {
-          const tab = liveTabById.get(entry.tab.id) ?? entry.tab;
-          const selected = activeParam === tab.id && entry.visible;
-          const isDisabled = !!tab.disabled;
-          const targetW = selected ? wSel : wCol;
-          return (
-            <DialTab
-              key={tab.id}
-              tab={tab}
-              selected={selected}
-              disabled={isDisabled}
-              visible={entry.visible}
-              animateEnter={entry.enter}
-              initialW={entry.initialW}
-              targetW={targetW}
-              ink={ink}
-              onPress={() => {
-                if (isDisabled || !entry.visible) return;
-                hapticTick();
-                bumpInteraction();
-                if (tab.id !== activeParam) { setActiveParam(tab.id); return; }
-                // 이미 고른 칸을 다시 누르면: 날짜 = 달력, 시간 = 지금, 나머지 = 자동(기본) 값으로.
-                switch (tab.id) {
-                  case 'date': onOpenCalendar?.(); break;
-                  case 'time': onNow?.(); break;
-                  case 'ev': onExposureChange(0); break;
-                  case 'zoom': onZoomChange(1); break;
-                  case 'height': onEyeHeightChange(1.6); break;
-                  case 'iso': onIsoChange(null); break;
-                  case 'shutter': onShutterChange(null); break;
-                  case 'astroDuration': onAstroDurationChange?.(180); break;
-                  case 'astroSubShutter': onAstroSubShutterChange?.(null); break;
-                  case 'tlDuration': onTlDurationChange?.(60); break;
-                  case 'tlVideoSec': onTlVideoSecChange?.(10); break;
-                  default: resetStageParam(tab.id, stateRef.current); break;
-                }
-              }}
-            />
-          );
-        })}
-        {paramTrailing ? <View pointerEvents="none" style={styles.paramTrailingCorner}>{paramTrailing}</View> : null}
+        {exitingStrip ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.paramStripRow,
+              styles.paramStripExiting,
+              {
+                opacity: stripExitAnim,
+                transform: [{ translateX: exitTranslateX }, { scale: exitScale }],
+              },
+            ]}
+          >
+            {exitingStrip.tabs.map(tab => {
+              const selected = exitingStrip.activeParam === tab.id;
+              return (
+                <DialTab
+                  key={`exit-${tab.id}`}
+                  tab={tab}
+                  selected={selected}
+                  disabled={!!tab.disabled}
+                  targetW={selected ? exitingStrip.wSel : exitingStrip.wCol}
+                  staticOnly
+                  ink={ink}
+                />
+              );
+            })}
+            {exitingStrip.trailing ? <View pointerEvents="none" style={styles.paramTrailingCorner}>{exitingStrip.trailing}</View> : null}
+          </Animated.View>
+        ) : null}
+        <Animated.View
+          key={visibleKey}
+          style={[
+            styles.paramStripRow,
+            {
+              opacity: stripEnterAnim,
+              transform: [{ translateX: enterTranslateX }, { scale: enterScale }],
+            },
+          ]}
+        >
+          {visibleParamTabs.map(tab => {
+            const selected = activeParam === tab.id;
+            const isDisabled = !!tab.disabled;
+            const targetW = selected ? wSel : wCol;
+            return (
+              <DialTab
+                key={tab.id}
+                tab={tab}
+                selected={selected}
+                disabled={isDisabled}
+                targetW={targetW}
+                ink={ink}
+                onPress={() => {
+                  if (isDisabled) return;
+                  hapticTick();
+                  bumpInteraction();
+                  if (tab.id !== activeParam) { setActiveParam(tab.id); return; }
+                  // 이미 고른 칸을 다시 누르면: 날짜 = 달력, 시간 = 지금, 나머지 = 자동(기본) 값으로.
+                  switch (tab.id) {
+                    case 'date': onOpenCalendar?.(); break;
+                    case 'time': onNow?.(); break;
+                    case 'ev': onExposureChange(0); break;
+                    case 'zoom': onZoomChange(1); break;
+                    case 'height': onEyeHeightChange(1.6); break;
+                    case 'iso': onIsoChange(null); break;
+                    case 'shutter': onShutterChange(null); break;
+                    case 'astroDuration': onAstroDurationChange?.(180); break;
+                    case 'astroSubShutter': onAstroSubShutterChange?.(null); break;
+                    case 'tlDuration': onTlDurationChange?.(60); break;
+                    case 'tlVideoSec': onTlVideoSecChange?.(10); break;
+                    default: resetStageParam(tab.id, stateRef.current); break;
+                  }
+                }}
+              />
+            );
+          })}
+          {paramTrailing ? <View pointerEvents="none" style={styles.paramTrailingCorner}>{paramTrailing}</View> : null}
+        </Animated.View>
       </Animated.View>
 
       {/* 3. 위에서 본 원통형 다이얼 트랙 (촘촘한 눈금 + 양끝 코사인 투명도 감쇠) */}
@@ -1499,13 +1504,27 @@ const styles = StyleSheet.create({
     paddingTop: 2,
   },
   paramStrip: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    marginBottom: 2,
+    minHeight: 42,
+  },
+  paramStripRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 6.5,
-    overflow: 'hidden',
-    marginBottom: 2,
     minHeight: 42,
+  },
+  paramStripExiting: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
   },
   paramTab: { minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
   tabRing: { flexGrow: 1, borderWidth: 0, borderRadius: 12, overflow: 'hidden' },

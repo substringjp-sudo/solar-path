@@ -255,8 +255,10 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
         <PressScale style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
         <GlassSurface blurred style={styles.container}>
           <ScrollView
+            style={styles.scroll}
             bounces={false}
             showsVerticalScrollIndicator={false}
+            nestedScrollEnabled
             contentContainerStyle={styles.scrollContent}
           >
             {/* ── 헤더: 타이틀 & 닫기 ──────────────────────────── */}
@@ -455,6 +457,7 @@ const useStyles = makeStyles((color) => ({
     width: '100%',
     maxWidth: 380,
     maxHeight: '92%',
+    flexShrink: 1,
     borderRadius: 22,
     borderWidth: 1,
     borderColor: tint(color.text, 0.14),
@@ -464,6 +467,10 @@ const useStyles = makeStyles((color) => ({
     shadowOpacity: 0.38,
     shadowRadius: 22,
     elevation: 14,
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   scrollContent: {
     padding: space.md,

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, StyleSheet, Linking, Animated, Dimensions, PanResponder, TouchableWithoutFeedback, Alert } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Linking, Animated, Dimensions, PanResponder, Pressable, Platform, Alert } from 'react-native';
 import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink, Sunset, Sunrise, Sparkles, Sun, SunDim, Moon, MoonStar, Milestone, Star, Code2, Trash2 } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
 import { PressScale, Chip } from '../ui';
@@ -206,15 +207,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // 별도 팝업이 아니라, 아래 패널(독)이 그대로 위로 높아지는 모양: 어둡게 덮는 막 없이 같은 매트 판 · 같은 두꺼운 윗선.
   if (!visible) return null;
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <PressScale 
-        style={[styles.overlay, { backgroundColor: color.scrim }]} 
-        activeOpacity={1} 
-        onPress={handleClose}
-      >
-        <TouchableWithoutFeedback>
-          <Animated.View style={[styles.modalWrap, { transform: [{ translateY: slideAnim }] }]}>
-            <GlassSurface blurred style={styles.modalContainer}>
+    <View
+      style={[StyleSheet.absoluteFill, { zIndex: 700, elevation: Platform.OS === 'android' ? 110 : 0 }]}
+      pointerEvents="box-none"
+    >
+      <View style={styles.overlay}>
+        <Pressable
+          style={[StyleSheet.absoluteFill, { backgroundColor: color.scrim }]}
+          onPress={handleClose}
+          accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')}
+        />
+        <Animated.View style={[styles.modalWrap, { transform: [{ translateY: slideAnim }] }]}>
+          <GlassSurface blurred style={styles.modalContainer}>
             {/* 드래그 닫기 핸들 바 */}
             <View style={styles.dragHandleWrapper} {...panResponder.panHandlers}>
               <View style={[styles.dragHandle, { backgroundColor: tint(color.text, 0.28) }]} />
@@ -232,7 +236,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </PressScale>
             </View>
 
-            <ScrollView style={styles.scrollContent} contentContainerStyle={styles.scrollPadding}>
+            <ScrollView
+              style={styles.scrollContent}
+              contentContainerStyle={styles.scrollPadding}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+            >
               {/* 1. 언어 — 가장 자주 바꾸는 것부터(디자인 정리 2026-09-29) */}
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('languageSetting', language)}</Text>
@@ -413,7 +422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     activeOpacity={0.7}
                   >
                     <View style={styles.permIconContainer}>
-                      <MapPin size={16} color={color.text} />
+                      <DotIcon Icon={MapPin} size={16} color={color.text} />
                       <Text style={[styles.permLabel, { color: color.text }]}>{t('location', language)}</Text>
                     </View>
                     <View style={styles.statusRow}>
@@ -488,7 +497,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         },
                       ]}
                     >
-                      <Trash2 size={13} color={color.text} />
+                      <DotIcon Icon={Trash2} size={13} color={color.text} />
                       <Text style={[styles.storageActionText, { color: color.text }]}>
                         {clearingScope === 'map'
                           ? L3(language, '정리 중...', 'Clearing...', '削除中...')
@@ -508,7 +517,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         },
                       ]}
                     >
-                      <Trash2 size={13} color={color.danger} />
+                      <DotIcon Icon={Trash2} size={13} color={color.danger} />
                       <Text style={[styles.storageActionText, { color: color.danger }]}>
                         {clearingScope === 'all'
                           ? L3(language, '정리 중...', 'Clearing...', '削除中...')
@@ -618,10 +627,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </View>
               )}
             </ScrollView>
-            </GlassSurface>
-          </Animated.View>
-        </TouchableWithoutFeedback>
-      </PressScale>
+          </GlassSurface>
+        </Animated.View>
+      </View>
     </View>
   );
 };

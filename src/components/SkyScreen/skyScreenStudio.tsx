@@ -23,6 +23,7 @@ import { previewTimeAt, videoClock, type TimelapsePlan } from '../../utils/photo
 import { analyzeAstroWindow, type AstroWindowAnalysis } from '../../utils/astronomy/astroForecast';
 import { createDefaultGearBag, hasActiveOpticalGear, summarizeGearForCell, type CameraGearBagState, type GuidedSkylineResult, type WindLayerInput, type ZoneHistogramResult } from '../../utils/photo/algorithms';
 import { applyOpticalGearToPhoto } from '../../utils/photo/photoPipeline';
+import { hasViewfinderOpticsOverlay } from '../AstroCamera/ViewfinderOpticsOverlay';
 import { intrinsicsFromHfov, type HorizonProfile as ArHorizonProfile } from '../../utils/photo/arVision';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';
 import type { C4 } from './skyScreenScene';
@@ -380,8 +381,9 @@ export function useSkyStudioB(c: C5) {
 
   const isGestureBlocked = useCelestialStore(s => s.isGestureBlocked);
   const [sandboxViewSig, setSandboxViewSig] = useState<string>('');
+  const needsSandboxLiveView = sandboxShootMode === 'astro' || sandboxGearActive || wantPhotoLongExp || hasViewfinderOpticsOverlay(effectiveSandboxGearBag);
   useEffect(() => {
-    if (!appActive || !expertMode || isCameraOverlayActive || ascended) return undefined;
+    if (!appActive || !expertMode || isCameraOverlayActive || ascended || !needsSandboxLiveView) return undefined;
     const poll = () => {
       if (longExpBusyRef.current || isSliding || isGestureBlocked) return;
       const v = sceneRef.current?.getRenderState?.()?.view;
@@ -398,10 +400,10 @@ export function useSkyStudioB(c: C5) {
         setSandboxViewSig(prev => (prev === sig ? prev : sig));
       }
     };
-    poll();
+    // 모드 전환 애니메이션(260ms) 중 추가 전체 리렌더를 막기 위해 첫 폴링은 interval 주기에 실행
     const id = setInterval(poll, 400);
     return () => clearInterval(id);
-  }, [appActive, expertMode, isCameraOverlayActive, ascended, sandboxShootMode, sandboxGearActive, wantPhotoLongExp, isSliding, isGestureBlocked]);
+  }, [appActive, expertMode, isCameraOverlayActive, ascended, needsSandboxLiveView, sandboxShootMode, sandboxGearActive, wantPhotoLongExp, isSliding, isGestureBlocked]);
 
   // 샌드박스 모드에서는 현재 시각 자동 흐름(초·분 시계 진행)이 발생하지 않도록 시각을 고정합니다.
   useEffect(() => {

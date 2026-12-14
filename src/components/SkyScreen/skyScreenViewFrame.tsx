@@ -48,7 +48,12 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
           mode={expertMode ? 'sandbox' : 'simulation'}
           onSwitch={(sw) => {
             if (sw.mode === 'data') { onOpenData?.(); return; }
-            if (sw.mode === 'simulation' || sw.mode === 'sandbox') { setExpertMode(sw.mode === 'sandbox'); return; }
+            if (sw.mode === 'simulation' || sw.mode === 'sandbox') {
+              const nextExpert = sw.mode === 'sandbox';
+              if (nextExpert && !isTimeMachineEnabled) k.setTimeMachineEnabled?.(true);
+              setExpertMode(nextExpert);
+              return;
+            }
             // 모드 줄로 카메라에 들어가면 방향 · 세팅을 고정하지 않습니다(촬영 버튼을 누를 때만 고정).
             useCelestialStore.getState().setCameraScene(null);
             useCelestialStore.getState().setCameraHandoff(null);

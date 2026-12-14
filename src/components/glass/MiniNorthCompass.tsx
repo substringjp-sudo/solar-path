@@ -1,8 +1,8 @@
 /**
- * MiniNorthCompass.tsx — 현재 카메라 시선(12시 방향) 기준으로 북쪽(N) 방향을 가리키는 미니 나침반.
+ * MiniNorthCompass.tsx — 현재 카메라 시선(12시 방향) 기준으로 북쪽(N) 방향을 가리키는 도트/디더 미니 나침반.
  */
 import React from 'react';
-import Svg, { Circle, G, Line, Polygon } from 'react-native-svg';
+import Svg, { G, Path } from 'react-native-svg';
 import { useThemeColors } from '../../theme/useTheme';
 import { useGlassInk } from './useGlassTone';
 
@@ -12,6 +12,37 @@ export interface MiniNorthCompassProps {
   /** Rendered square size in dp (default 18). */
   size?: number;
 }
+
+const N = 16;
+const cell = (x: number, y: number) => `M${x} ${y}h1.04v1.04h-1.04z`;
+
+const { RING_D, TICK_D, NORTH_D, SOUTH_D, HUB_D } = (() => {
+  let ringD = '';
+  let tickD = '';
+  let northD = '';
+  let southD = '';
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const dx = x - 7.5;
+      const dy = y - 7.5;
+      const d = Math.hypot(dx, dy);
+      if (Math.abs(d - 6.7) < 0.72) {
+        if ((x + y) % 2 === 0) ringD += cell(x, y);
+      }
+      // 12시 방향 정면 눈금
+      if ((x === 7 || x === 8) && y <= 1) tickD += cell(x, y);
+      // 바늘 (중심 7.5,7.5 기준 상단 북쪽 / 하단 남쪽)
+      const adx = Math.abs(dx);
+      const ady = Math.abs(dy);
+      if (adx * 2.1 <= Math.max(0, 5.2 - ady)) {
+        if (dy < 0 && y >= 2) northD += cell(x, y);
+        else if (dy > 0 && y <= 13 && (x + y) % 2 === 0) southD += cell(x, y);
+      }
+    }
+  }
+  const hubD = cell(7, 7) + cell(8, 7) + cell(7, 8) + cell(8, 8);
+  return { RING_D: ringD, TICK_D: tickD, NORTH_D: northD, SOUTH_D: southD, HUB_D: hubD };
+})();
 
 export const MiniNorthCompass: React.FC<MiniNorthCompassProps> = React.memo(({ azDeg, size = 18 }) => {
   const color = useThemeColors();
@@ -24,38 +55,21 @@ export const MiniNorthCompass: React.FC<MiniNorthCompassProps> = React.memo(({ a
     <Svg
       width={size}
       height={size}
-      viewBox="0 0 24 24"
+      viewBox={`0 0 ${N} ${N}`}
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <Circle
-        cx={12}
-        cy={12}
-        r={10.2}
-        stroke={ink.icon}
-        strokeOpacity={0.42}
-        strokeWidth={1.5}
-        fill="none"
-      />
-      <Line
-        x1={12}
-        y1={0.7}
-        x2={12}
-        y2={2.8}
-        stroke={ink.icon}
-        strokeOpacity={0.85}
-        strokeWidth={1.6}
-        strokeLinecap="round"
-      />
+      <Path d={RING_D} fill={ink.icon} fillOpacity={0.65} />
+      <Path d={TICK_D} fill={ink.icon} fillOpacity={0.92} />
       {hasAz ? (
-        <G rotation={rot} originX={12} originY={12}>
-          <Polygon points="12,3.4 15.1,12 8.9,12" fill={color.danger} />
-          <Polygon points="12,20.6 15.1,12 8.9,12" fill={ink.textDim} fillOpacity={0.55} />
-          <Circle cx={12} cy={12} r={1.35} fill={ink.flatBg} />
+        <G rotation={rot} originX={8} originY={8}>
+          <Path d={NORTH_D} fill={color.danger} />
+          <Path d={SOUTH_D} fill={ink.textDim} fillOpacity={0.8} />
+          <Path d={HUB_D} fill={ink.flatBg} />
         </G>
       ) : (
-        <Circle cx={12} cy={12} r={1.6} fill={ink.textDim} fillOpacity={0.5} />
+        <Path d={HUB_D} fill={ink.textDim} fillOpacity={0.6} />
       )}
     </Svg>
   );

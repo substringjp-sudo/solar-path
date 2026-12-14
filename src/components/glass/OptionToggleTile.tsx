@@ -120,16 +120,16 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
     if (active && hasBody) setBodyMounted(true);
     Animated.timing(sel, {
       toValue: active ? 1 : 0,
-      duration: active ? 320 : 240,
+      duration: active ? 520 : 400,
       easing: active ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
       useNativeDriver: false,
     }).start(({ finished }) => {
       if (finished && !active) setBodyMounted(false);
     });
     if (active) {
-      Animated.spring(pop, { toValue: 1, friction: 6, tension: 70, useNativeDriver: true }).start();
+      Animated.spring(pop, { toValue: 1, friction: 7, tension: 38, useNativeDriver: true }).start();
     } else {
-      Animated.timing(pop, { toValue: 0, duration: 200, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start();
+      Animated.timing(pop, { toValue: 0, duration: 340, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
     }
   }, [active, hasBody, sel, pop]);
 

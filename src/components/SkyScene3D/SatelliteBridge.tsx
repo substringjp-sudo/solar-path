@@ -382,7 +382,7 @@ function SatelliteBridgeControls({
       </TouchableOpacity>
       <TouchableOpacity activeOpacity={0.8} onPress={onToggleOrbit}>
         <GlassSurface blurred style={[styles.pillBtn, orbitMode && styles.pillBtnActive]}>
-          <RotateCw size={14} color={orbitMode ? '#38BDF8' : '#E2E8F0'} />
+          <DotIcon Icon={RotateCw} size={14} color={orbitMode ? '#38BDF8' : '#E2E8F0'} />
           <Text style={[styles.pillText, orbitMode && styles.pillTextActive]}>
             {L3(language, '회전', 'Rotate', '回転')}
           </Text>
@@ -391,7 +391,7 @@ function SatelliteBridgeControls({
       {isRotated && (
         <TouchableOpacity activeOpacity={0.8} onPress={onResetNorth}>
           <GlassSurface blurred style={styles.pillBtn}>
-            <Compass size={14} color="#E2E8F0" />
+            <DotIcon Icon={Compass} size={14} color="#E2E8F0" />
             <Text style={styles.pillText}>
               {L3(language, '북쪽', 'North', '北')}
             </Text>

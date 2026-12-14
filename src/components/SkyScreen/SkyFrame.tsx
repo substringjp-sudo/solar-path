@@ -11,6 +11,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Bookmark, Camera, LocateFixed } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
 import { FixedDockPortal } from '../glass/FixedDockHost';
 import { belowHeader } from '../../utils/ui/headerLayout';
@@ -233,14 +234,14 @@ export const SkyFrame: React.FC<Props> = ({
           }}
           leftAction={{
             testID: 'thumb',
-            icon: <LocateFixed size={20} strokeWidth={RING.stroke} color={ink.icon} />,
+            icon: <DotIcon Icon={LocateFixed} size={20} color={ink.icon} />,
             disabled: !onAimHere,
             accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
             onPress: onAimHere,
           }}
           rightAction={{
             testID: 'scene-save',
-            icon: <Bookmark size={20} strokeWidth={RING.stroke} color={ink.icon} />,
+            icon: <DotIcon Icon={Bookmark} size={20} color={ink.icon} />,
             accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
             onPress: onSaveScene,
           }}

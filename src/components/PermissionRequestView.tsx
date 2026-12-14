@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, Linking, Platform, SafeAreaView, StatusBar, ScrollView } from 'react-native';
 import { MapPin, Camera, Compass, ShieldAlert, CheckCircle2, ChevronRight } from './ui/icons';
+import { DotIcon } from './glass/pixelIcons';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { t } from '../utils/ui/i18n';
 import { PressScale } from './ui';
@@ -36,7 +37,9 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
         {/* Top Branding Section */}
         <View style={styles.header}>
           <View style={styles.logoBadge}>
-            <Compass size={30} color={color.sun} style={styles.logoIcon} />
+            <View style={styles.logoIcon}>
+              <DotIcon Icon={Compass} size={30} color={color.sun} />
+            </View>
           </View>
           <Text style={styles.title}>{t('permissionTitle', language)}</Text>
           <Text style={styles.subtitle}>
@@ -51,7 +54,7 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
           <View style={[styles.card, isLocationDenied && styles.cardDenied]}>
             <View style={styles.cardHeader}>
               <View style={[styles.iconContainer, { backgroundColor: 'rgba(245, 158, 11, 0.14)' }]}>
-                <MapPin size={20} color={color.sun} />
+                <DotIcon Icon={MapPin} size={20} color={color.sun} />
               </View>
               <View style={styles.cardTitleInfo}>
                 <View style={styles.row}>

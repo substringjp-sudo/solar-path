@@ -9,6 +9,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ChevronRight, Cloud, Compass, Moon, Sparkles, Sun, Wind } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors, useDataColors } from '../../theme/useTheme';
@@ -283,7 +284,7 @@ export const TodaySection: React.FC<Props> = ({
               </View>
               <View style={styles.detailItem}>
                 <View style={styles.detailHead}>
-                  <Compass size={14} color={color.accent} />
+                  <DotIcon Icon={Compass} size={14} color={color.accent} />
                   <Text style={styles.detailTitle}>{briefing.planetsTitle}</Text>
                 </View>
                 <Text style={styles.detailBody}>{briefing.planetsNarrative}</Text>

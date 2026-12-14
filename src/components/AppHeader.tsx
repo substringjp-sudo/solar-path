@@ -202,7 +202,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         accessibilityLabel={placeLabelText}
         accessibilityRole="button"
       >
-        <MapPin size={13} strokeWidth={RING.stroke} color={ICON} />
+        <DotIcon Icon={MapPin} size={13} color={ICON} />
         <Text
           style={[styles.pillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]}
           numberOfLines={1}
@@ -271,7 +271,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           <>
             <PressScale testID="hdr-align" onPress={cameraHud.onToggleAlignMenu} style={[styles.circleBtn, styles.rightBtnGap]} accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・方位補正')} accessibilityRole="button">
               <GlassSurface blurred active={cameraHud.alignMenuOpen} style={StyleSheet.absoluteFill} />
-              <Compass size={15} color={cameraHud.alignMenuOpen ? ACTIVE_CHIP_TEXT : ICON} />
+              <DotIcon Icon={Compass} size={15} color={cameraHud.alignMenuOpen ? ACTIVE_CHIP_TEXT : ICON} />
               {cameraHud.alignDotColor ? <View style={[styles.dotBadge, { backgroundColor: cameraHud.alignDotColor }]} /> : null}
             </PressScale>
             {cameraHud.canSwitchCamera && (

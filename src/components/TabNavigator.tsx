@@ -100,8 +100,8 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
         // 하단 컨트롤(타임 슬라이더·peek 시트) 영역은 양보합니다.
         if (pageY > height - 200) return false;
 
-        const isHorizontal = Math.abs(gestureState.dx) > Math.abs(gestureState.dy);
-        return isHorizontal && Math.abs(gestureState.dx) > 12;
+        const isHorizontal = Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 1.6;
+        return isHorizontal && Math.abs(gestureState.dx) > 18;
       },
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {

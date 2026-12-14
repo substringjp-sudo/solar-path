@@ -75,6 +75,20 @@ function ridgeDistanceAtAz(
   return bestD > 0 ? bestD : null;
 }
 
+export function hasViewfinderOpticsOverlay(gear: CameraGearBagState): boolean {
+  return (
+    gear.showSkylineCompare ||
+    gear.showDipHorizon ||
+    gear.showPeakLabels ||
+    gear.verticalShift ||
+    gear.lensMount === 'anamorphic' ||
+    gear.lensMount === 'scheimpflug' ||
+    gear.frontFilters.includes('gnd') ||
+    gear.frontFilters.includes('ghostClean') ||
+    (gear.frontFilters.includes('nd1000') && gear.showCloudDurationHint)
+  );
+}
+
 export const ViewfinderOpticsOverlay: React.FC<OverlayProps> = ({
   width,
   height,

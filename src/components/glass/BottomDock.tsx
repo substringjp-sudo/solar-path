@@ -231,7 +231,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   React.useLayoutEffect(() => {
     const prev = lastDockSnapshot;
     const cur = latestRef.current;
-    if (prev && prev.mode !== stripMode) {
+    const isSimSandboxToggle =
+      prev != null &&
+      !prev.hasChips &&
+      !cur.hasChips &&
+      ((prev.mode === 'simulation' && stripMode === 'sandbox') ||
+        (prev.mode === 'sandbox' && stripMode === 'simulation'));
+    if (prev && prev.mode !== stripMode && !isSimSandboxToggle) {
       const prevIdx = stripModes.indexOf(prev.mode);
       const curIdx = stripModes.indexOf(stripMode);
       const dir: -1 | 0 | 1 =
@@ -252,7 +258,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         slideAnim.setValue(0);
         Animated.timing(slideAnim, {
           toValue: 1,
-          duration: 280,
+          duration: 420,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }).start(({ finished }) => {

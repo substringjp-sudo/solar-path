@@ -14,6 +14,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { LocateFixed } from '../ui/icons';
+import { DotIcon } from '../glass/pixelIcons';
 import { OverlayButton } from '../ui';
 import { useAppActive } from '../../hooks/useAppActive';
 import { color as DARK, mono, radius } from '../../theme/tokens';
@@ -138,7 +139,7 @@ export const SandboxPanel: React.FC<Props> = ({ language, eyeHeightM, onEyeHeigh
             </Text>
           </View>
           <OverlayButton onPress={() => { driver.cancel(); onHome(); }} accessibilityLabel={L3(language, '내 위치로', 'Back to my location', '現在地へ')} style={styles.homeBtn}>
-            <LocateFixed size={14} color={DARK.accent} />
+            <DotIcon Icon={LocateFixed} size={14} color={DARK.accent} />
             <Text style={styles.homeText}>{L3(language, '내 위치로', 'Home', '現在地へ')}</Text>
           </OverlayButton>
         </View>

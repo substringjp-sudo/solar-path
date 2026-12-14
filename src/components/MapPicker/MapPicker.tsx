@@ -17,7 +17,8 @@ import {
 } from 'react-native';
 import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
 import Svg, { Circle, Line } from 'react-native-svg';
-import { MapPin, X, Navigation, LocateFixed, Save, Trash2, Star, Check } from '../ui/icons';
+import { MapPin, X, LocateFixed, Save, Trash2, Star, Check } from '../ui/icons';
+import { DotIcon, PixelIcon } from '../glass/pixelIcons';
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
@@ -492,6 +493,7 @@ export const MapPicker = ({
             style={styles.scrollContent}
             contentContainerStyle={styles.scrollPadding}
             showsVerticalScrollIndicator={true}
+            nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
             onScrollBeginDrag={() => {
               if (isEditingCoords) {
@@ -561,7 +563,7 @@ export const MapPicker = ({
                   {isLocating ? (
                     <ActivityIndicator size="small" color={color.accent} />
                   ) : (
-                    <LocateFixed size={18} color={color.accent} />
+                    <DotIcon Icon={LocateFixed} size={18} color={color.accent} />
                   )}
                 </PressScale>
               </View>
@@ -610,7 +612,7 @@ export const MapPicker = ({
                               },
                             ]}
                           >
-                            <MapPin size={14} color={selected ? color.onAccent : color.accent} />
+                            <DotIcon Icon={MapPin} size={14} color={selected ? color.onAccent : color.accent} />
                           </View>
                           <View style={styles.savedTextCol}>
                             <Text
@@ -650,7 +652,7 @@ export const MapPicker = ({
                           </Text>
                         </PressScale>
                         <PressScale style={styles.deleteBtn} onPress={() => removeSavedLocation(loc.id)}>
-                          <Trash2 size={15} color={color.danger} />
+                          <DotIcon Icon={Trash2} size={15} color={color.danger} />
                         </PressScale>
                       </View>
                     );
@@ -706,7 +708,7 @@ export const MapPicker = ({
                 style={[styles.saveBtn, { backgroundColor: tint(color.accent, 0.18), borderColor: tint(color.accent, 0.45) }]}
                 onPress={handleSaveLocation}
               >
-                <Save size={15} color={color.accent} />
+                <DotIcon Icon={Save} size={15} color={color.accent} />
                 <Text style={[styles.saveBtnText, { color: color.accent }]}>
                   {L3(language, '장소 저장', 'Save', '保存')}
                 </Text>
@@ -717,7 +719,7 @@ export const MapPicker = ({
               onPress={handleManualSelect}
               style={[styles.confirmBtn, { backgroundColor: color.accent }]}
             >
-              <Navigation size={16} color={color.onAccent} />
+              <PixelIcon kind="goArrow" size={16} color={color.onAccent} />
               <Text style={[styles.confirmBtnText, { color: color.onAccent }]} numberOfLines={1}>
                 {pickedAdminName
                   ? `${pickedAdminName} · ${t('selectThisLocation', language)}`

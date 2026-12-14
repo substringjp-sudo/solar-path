@@ -236,7 +236,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
             </OverlayButton>
           </View>
 
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} nestedScrollEnabled>
             {/* 1. 확장 렌즈 마운트 (고화질 모드 전용 — 저화질 모드에서는 표준 광학으로 고정) */}
             {!isLowSpec && (
             <>
@@ -583,6 +583,7 @@ const styles = StyleSheet.create({
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: DARK.scrim },
   sheet: {
     maxHeight: '86%',
+    flexShrink: 1,
     borderRadius: 0,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
@@ -620,7 +621,7 @@ const styles = StyleSheet.create({
   },
   resetText: { fontSize: 11, color: DARK.textDim, fontWeight: '700' },
   closeBtn: { width: 34, height: 34, borderRadius: radius.pill, backgroundColor: DARK.panelRaised },
-  scroll: { flexGrow: 0 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   scrollContent: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 28, gap: 8 },
   secHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
   secLabel: {

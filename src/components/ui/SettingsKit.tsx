@@ -66,9 +66,9 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
     }
     Animated.spring(prog, {
       toValue: value ? 1 : 0,
-      stiffness: 320,
-      damping: 23,
-      mass: 0.75,
+      stiffness: 150,
+      damping: 18,
+      mass: 1.0,
       useNativeDriver: true,
     }).start();
   }, [value, prog]);

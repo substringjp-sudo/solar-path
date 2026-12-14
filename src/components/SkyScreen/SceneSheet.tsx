@@ -81,10 +81,10 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
     if (visible) {
       setMounted(true);
       if (isReducedMotion()) { anim.setValue(1); return; }
-      Animated.timing(anim, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      Animated.timing(anim, { toValue: 1, duration: 340, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
     } else if (mounted) {
       if (isReducedMotion()) { anim.setValue(0); setMounted(false); return; }
-      Animated.timing(anim, { toValue: 0, duration: 190, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
+      Animated.timing(anim, { toValue: 0, duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
         if (finished) setMounted(false);
       });
     }
@@ -137,7 +137,7 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
               closeLabel={L3(language, '닫기', 'Close', '閉じる')}
             />
           </View>
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
             <Text style={styles.info}>
               {L3(
                 language,
@@ -268,9 +268,9 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
 const useStyles = makeStyles((DARK) => ({
   fill: { flex: 1, justifyContent: 'flex-end', alignItems: 'center' },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: DARK.scrim },
-  sheetWrap: { width: '100%', maxWidth: 520, maxHeight: '86%' },
+  sheetWrap: { width: '100%', maxWidth: 520, maxHeight: '86%', flexShrink: 1 },
   sheet: {
-    width: '100%', maxHeight: '100%', borderRadius: 0,
+    width: '100%', maxHeight: '100%', flexShrink: 1, borderRadius: 0,
     borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 10,
     shadowColor: '#000', shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.35, shadowRadius: 20, elevation: 14,
   },
@@ -279,7 +279,7 @@ const useStyles = makeStyles((DARK) => ({
   header: { paddingHorizontal: 16 },
   title: { fontSize: 16, fontWeight: '800', color: DARK.text },
   closeBtn: { width: 32, height: 32 },
-  scroll: { flexGrow: 0 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   scrollContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 8 },
   info: { fontSize: 12, lineHeight: 17, color: DARK.textDim, marginBottom: 6 },
   label: { fontFamily: mono, fontSize: 10, fontWeight: '700', letterSpacing: 0.8, color: DARK.textMute },

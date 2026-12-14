@@ -66,7 +66,7 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
         slideAnim.setValue(startOffset);
         Animated.timing(slideAnim, {
           toValue: 0,
-          duration: 240,
+          duration: 380,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }).start();
@@ -107,7 +107,7 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
             dragValRef.current = 0;
             Animated.timing(dragAnim, {
               toValue: 0,
-              duration: 180,
+              duration: 260,
               easing: Easing.out(Easing.cubic),
               useNativeDriver: true,
             }).start();
@@ -117,7 +117,7 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
         dragValRef.current = 0;
         Animated.timing(dragAnim, {
           toValue: 0,
-          duration: 180,
+          duration: 260,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }).start();
@@ -131,7 +131,7 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
       dragValRef.current = 0;
       Animated.timing(dragAnim, {
         toValue: 0,
-        duration: 180,
+        duration: 260,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();

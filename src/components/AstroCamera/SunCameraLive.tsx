@@ -438,7 +438,7 @@ export function SunCameraDock({ k }: { k: JK }) {
                   <GlassChip
                     label=""
                     active={isAngleLocked}
-                    icon={isAngleLocked ? (viewMode === 'camera' ? <Unlock size={20} strokeWidth={RING.stroke} color={TEXT} /> : <Compass size={20} strokeWidth={RING.stroke} color={TEXT} />) : <Lock size={20} strokeWidth={RING.stroke} color={TEXT} />}
+                    icon={isAngleLocked ? (viewMode === 'camera' ? <Unlock size={20} strokeWidth={RING.stroke} color={TEXT} /> : <DotIcon Icon={Compass} size={20} color={TEXT} />) : <Lock size={20} strokeWidth={RING.stroke} color={TEXT} />}
                     accessibilityLabel={
                       viewMode === 'camera'
                         ? lockedTarget

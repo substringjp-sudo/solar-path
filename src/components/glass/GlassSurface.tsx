@@ -13,6 +13,7 @@
  */
 import React from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import Svg, { Defs, LinearGradient, Polygon, Rect, Stop } from 'react-native-svg';
 import { GLASS, glassFill } from '../../theme/glassTokens';
 import { TOUCH } from '../../theme/tokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -30,6 +31,56 @@ if (Platform.OS === 'ios') {
 
 const TINT = `rgba(${GLASS.tintRGB.join(', ')}, ${GLASS.tintAlpha})`;
 const DEFAULT_BLUR_INTENSITY = 68;
+
+/**
+ * 반투명 유리 표면에 은은한 대각선 깊이 그라데이션 + 좌상단 반사광(glint) + 상단 스펙큘러 림을 얹습니다.
+ * 모든 레이어는 `pointerEvents="none"` 이므로 내부 스크롤·터치 제스처를 전혀 가로채지 않습니다.
+ */
+const GlassSheenOverlay: React.FC<{ scheme: 'dark' | 'light' }> = React.memo(({ scheme }) => {
+  const isLight = scheme === 'light';
+  const gradId = isLight ? 'glass-depth-light' : 'glass-depth-dark';
+  const glintId = isLight ? 'glass-glint-light' : 'glass-glint-dark';
+  const rimId = isLight ? 'glass-rim-light' : 'glass-rim-dark';
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Svg
+        pointerEvents="none"
+        width="100%"
+        height="100%"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        style={StyleSheet.absoluteFill}
+      >
+        <Defs>
+          {/* 유리 두께감: 좌상단이 은은하게 밝고 우하단으로 갈수록 차분하게 가라앉는 그라데이션 */}
+          <LinearGradient id={gradId} x1="0" y1="0" x2="0.88" y2="1">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={isLight ? 0.34 : 0.11} />
+            <Stop offset="38%" stopColor={isLight ? '#FFFFFF' : '#CBD5E1'} stopOpacity={isLight ? 0.12 : 0.03} />
+            <Stop offset="100%" stopColor={isLight ? '#94A3B8' : '#020617'} stopOpacity={isLight ? 0.14 : 0.18} />
+          </LinearGradient>
+          {/* 유리면 사선 반사광: 좌상단 모서리에서 부드럽게 스쳐 지나가는 광택 */}
+          <LinearGradient id={glintId} x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="18%" stopColor="#FFFFFF" stopOpacity={isLight ? 0.28 : 0.09} />
+            <Stop offset="34%" stopColor="#E2E8F0" stopOpacity={isLight ? 0.10 : 0.03} />
+            <Stop offset="56%" stopColor="#FFFFFF" stopOpacity={0} />
+          </LinearGradient>
+          {/* 상단 가장자리 반사 림: 중앙~좌측 상단이 가장 밝고 양끝으로 자연스럽게 감쇠 */}
+          <LinearGradient id={rimId} x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={isLight ? 0.25 : 0.06} />
+            <Stop offset="24%" stopColor="#FFFFFF" stopOpacity={isLight ? 0.78 : 0.34} />
+            <Stop offset="62%" stopColor="#FFFFFF" stopOpacity={isLight ? 0.45 : 0.16} />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={isLight ? 0.15 : 0.04} />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradId})`} />
+        <Polygon points="0,0 74,0 26,100 0,100" fill={`url(#${glintId})`} />
+        <Rect x="0" y="0" width="100" height="1.2" fill={`url(#${rimId})`} />
+      </Svg>
+    </View>
+  );
+});
 
 interface Props {
   style?: StyleProp<ViewStyle>;
@@ -58,15 +109,22 @@ export const GlassSurface: React.FC<Props> = React.memo(({
 }) => {
   const ink = useGlassInk();
   const graphicsQuality = useCelestialStore((st) => st.graphicsQuality);
+  const isLight = ink.scheme === 'light';
 
   if (Platform.OS === 'web') {
     const webBlur: any = {
       backdropFilter: `blur(${GLASS.blurPx}px) saturate(${GLASS.saturate * 100}%)`,
       WebkitBackdropFilter: `blur(${GLASS.blurPx}px) saturate(${GLASS.saturate * 100}%)`,
     };
+    const webSheen: any = {
+      backgroundImage: isLight
+        ? 'linear-gradient(135deg, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0.12) 38%, rgba(148,163,184,0.14) 100%)'
+        : 'linear-gradient(135deg, rgba(255,255,255,0.12) 0%, rgba(203,213,225,0.03) 38%, rgba(2,6,23,0.18) 100%)',
+    };
     return (
       <View testID={testID} pointerEvents={pointerEvents} style={[styles.base, webBlur, style]}>
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: glassFill(true) }]} />
+        {blurred ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, webSheen]} /> : null}
         {active ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: TINT }]} /> : null}
         {children}
       </View>
@@ -78,25 +136,29 @@ export const GlassSurface: React.FC<Props> = React.memo(({
   // - Android: expo-blur(dimezisBlurView)는 View.draw(canvas) 기반이라 OpenGL ES TextureView(GLView)의
   //   픽셀을 캡처하지 못하고 불투명한 decorView.background만 블러해 패널이 불투명하게 막혀 버립니다.
   //   따라서 Android에서는 dimezisBlurView를 올리지 않고 반투명 글래스 매트(frostFallbackBg) +
-  //   상단 스펙큘러 하이라이트로 크기 변경/고정 상태 모두 일관된 반투명 유리를 유지합니다.
+  //   대각선 그라데이션·반사광 오버레이로 크기 변경/고정 상태 모두 일관된 반투명 유리를 유지합니다.
   if (blurred) {
     const useLiveBlur = Platform.OS === 'ios' && Boolean(BlurViewImpl) && graphicsQuality !== 'low' && !blurPaused;
     const intensity = blurIntensity ?? DEFAULT_BLUR_INTENSITY;
-    const topSheen = ink.scheme === 'light' ? 'rgba(255, 255, 255, 0.42)' : GLASS.highlight;
+    const topSheen = isLight ? 'rgba(255, 255, 255, 0.55)' : 'rgba(255, 255, 255, 0.22)';
+    const rimBorder = isLight ? 'rgba(255, 255, 255, 0.44)' : 'rgba(255, 255, 255, 0.13)';
     return (
       <View
         testID={testID}
         pointerEvents={pointerEvents}
         style={[
           styles.frostBase,
-          { backgroundColor: useLiveBlur ? 'transparent' : ink.frostFallbackBg },
+          {
+            backgroundColor: useLiveBlur ? 'transparent' : ink.frostFallbackBg,
+            borderColor: rimBorder,
+          },
           style,
         ]}
       >
         {useLiveBlur && BlurViewImpl ? (
           <BlurViewImpl
             pointerEvents="none"
-            tint={ink.scheme === 'light' ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark'}
+            tint={isLight ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark'}
             intensity={intensity}
             style={StyleSheet.absoluteFill}
           />
@@ -104,14 +166,20 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         {useLiveBlur ? (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.frostTintBg }]} />
         ) : null}
-        <View pointerEvents="none" style={[styles.topSheen, { backgroundColor: topSheen }]} />
+        {graphicsQuality !== 'low' ? (
+          <GlassSheenOverlay scheme={ink.scheme} />
+        ) : (
+          <View pointerEvents="none" style={[styles.topSheen, { backgroundColor: topSheen }]} />
+        )}
         {active ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: TINT }]} /> : null}
         {children}
       </View>
     );
   }
 
-  // 기본(칩 · 버튼 · 알약): 테두리 없는 가벼운 반투명 글래스 매트
+  // 기본(칩 · 버튼 · 알약): 가벼운 반투명 글래스 매트 + 미세한 상단 반사 림
+  const flatRim = isLight ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.14)';
+  const flatTopSheen = isLight ? 'rgba(255, 255, 255, 0.52)' : 'rgba(255, 255, 255, 0.16)';
   return (
     <View
       testID={testID}
@@ -119,11 +187,12 @@ export const GlassSurface: React.FC<Props> = React.memo(({
       style={[
         styles.flatBase,
         active
-          ? { backgroundColor: ink.activeBg }
-          : { backgroundColor: ink.flatGlassBg },
+          ? { backgroundColor: ink.activeBg, borderColor: ink.activeBorder }
+          : { backgroundColor: ink.flatGlassBg, borderColor: flatRim },
         style,
       ]}
     >
+      <View pointerEvents="none" style={[styles.topSheen, { backgroundColor: flatTopSheen }]} />
       {children}
     </View>
   );
@@ -134,12 +203,12 @@ const styles = StyleSheet.create({
   flatBase: {
     overflow: 'hidden',
     borderRadius: TOUCH / 2,
-    borderWidth: 0,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   frostBase: {
     overflow: 'hidden',
     borderRadius: TOUCH / 2,
-    borderWidth: 0,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   topSheen: {
     position: 'absolute',

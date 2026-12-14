@@ -299,10 +299,11 @@ const useStyles = makeStyles((DARK) => ({
     color: DARK.accent,
   },
   layerListContainer: {
-    maxHeight: 540,
+    flexShrink: 1,
   },
   layerScrollList: {
     flexGrow: 0,
+    flexShrink: 1,
   },
   firstSection: {
     marginTop: -8,
