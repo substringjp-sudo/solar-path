@@ -26,7 +26,6 @@ import { TOUCH } from '../../theme/tokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { useGlassInk } from './useGlassTone';
 import { useGlassLighting, type GlassLightingState } from './glassLightingStore';
-import { GlassSkiaOverlay, isSkiaGlassAvailable } from './GlassSkiaOverlay';
 
 let BlurViewImpl: React.ComponentType<any> | null = null;
 if (Platform.OS === 'ios') {
@@ -289,22 +288,8 @@ export const GlassSurface: React.FC<Props> = React.memo(({
   const dynamicEnabled = graphicsQuality !== 'low';
   const lighting = useGlassLighting(dynamicEnabled);
 
-  const [layoutSize, setLayoutSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-  const useSkiaBevel = blurred && dynamicEnabled && Platform.OS !== 'web' && isSkiaGlassAvailable();
-
-  const handleLayout = useCallback((e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
-    setLayoutSize((prev) =>
-      Math.abs(prev.w - width) > 1 || Math.abs(prev.h - height) > 1
-        ? { w: width, h: height }
-        : prev,
-    );
-  }, []);
-
-  const resolvedRadius = useMemo(() => {
-    const flat = StyleSheet.flatten(style);
-    return typeof flat?.borderRadius === 'number' ? flat.borderRadius : 0;
-  }, [style]);
+  // Skia GPU <Canvas> 베벨은 Android expo-gl과 공존 시 librnskia OpsTask::recordOp SIGSEGV를 유발해 비활성화하고 반투명/SVG 폴백을 씁니다.
+  const useSkiaBevel = false;
 
   const rims = useMemo(
     () => (dynamicEnabled ? computeFourEdgeRims(lighting, isLight) : null),
@@ -389,7 +374,6 @@ export const GlassSurface: React.FC<Props> = React.memo(({
       <View
         testID={testID}
         pointerEvents={pointerEvents}
-        onLayout={useSkiaBevel ? handleLayout : undefined}
         style={[
           styles.frostBase,
           { backgroundColor: useLiveBlur ? 'transparent' : ink.frostFallbackBg },
@@ -409,17 +393,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.frostTintBg }]} />
         ) : null}
         {dynamicEnabled ? (
-          useSkiaBevel && layoutSize.w >= 4 && layoutSize.h >= 4 ? (
-            <GlassSkiaOverlay
-              width={layoutSize.w}
-              height={layoutSize.h}
-              borderRadius={resolvedRadius}
-              scheme={ink.scheme}
-              lighting={lighting}
-            />
-          ) : (
-            <GlassDynamicSvgOverlay scheme={ink.scheme} lighting={lighting} />
-          )
+          <GlassDynamicSvgOverlay scheme={ink.scheme} lighting={lighting} />
         ) : (
           <View pointerEvents="none" style={[styles.topSheen, { backgroundColor: topSheen }]} />
         )}
