@@ -211,12 +211,12 @@ static inline double roadWidthM(std::string_view cls, bool& isLit) {
 }
 
 static inline double waterwayHalfM(std::string_view cls) {
-  if (iequalsAscii(cls, "river")) return 18.0;
-  if (iequalsAscii(cls, "canal")) return 10.0;
-  if (iequalsAscii(cls, "stream")) return 3.5;
-  if (iequalsAscii(cls, "drain")) return 2.2;
-  if (iequalsAscii(cls, "ditch")) return 2.0;
-  return 4.0;
+  if (iequalsAscii(cls, "river")) return 7.0;
+  if (iequalsAscii(cls, "canal")) return 5.5;
+  if (iequalsAscii(cls, "stream")) return 2.2;
+  if (iequalsAscii(cls, "drain")) return 1.6;
+  if (iequalsAscii(cls, "ditch")) return 1.4;
+  return 2.5;
 }
 
 struct UrbanCmdBuffer {

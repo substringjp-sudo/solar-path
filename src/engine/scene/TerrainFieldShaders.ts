@@ -316,12 +316,12 @@ float paveLamp(vec2 g) {
 }
 uniform float uLampGlow;
 uniform vec3  uLampColor;
-float waterHiRaw(vec2 g) {
-  if (uPaveValid < 0.5) return 0.0;
+vec2 waterHiSample(vec2 g) {
+  if (uPaveValid < 0.5) return vec2(0.0);
   vec2 pUv = (g + uUrbanEyeOffset + uPaveHalfM) / max(1.0, 2.0 * uPaveHalfM);
-  if (pUv.x <= 0.0 || pUv.x >= 1.0 || pUv.y <= 0.0 || pUv.y >= 1.0) return 0.0;
+  if (pUv.x <= 0.0 || pUv.x >= 1.0 || pUv.y <= 0.0 || pUv.y >= 1.0) return vec2(0.0);
   float edge = 1.0 - smoothstep(0.85, 0.99, max(abs(pUv.x * 2.0 - 1.0), abs(pUv.y * 2.0 - 1.0)));
-  return texture2D(uPaveTex, pUv).b * edge;
+  return vec2(texture2D(uPaveTex, pUv).b, edge);
 }
 uniform float uFarUrban;
 uniform float uCityTerrainGain;
@@ -1002,7 +1002,8 @@ void main() {
   vec3 albConcrete = albUrban * vec3(1.75, 1.72, 1.66) * (1.0 - 0.25 * curbLine);
   vec3 albAsphalt = albUrban * vec3(0.46, 0.48, 0.54);
   alb = mix(mix(alb, albConcrete, paveC), albAsphalt, paveA);
-  float waterRaw = max(waterHiRaw(vGround), max(0.0, mvtWaterHere));
+  vec2 wHi = waterHiSample(vGround);
+  float waterRaw = mix(max(0.0, mvtWaterHere), wHi.x, wHi.y);
   waterRaw *= (1.0 - smoothstep(0.45, 0.75, paveAny)) * (1.0 - smoothstep(0.8, 1.8, slope));
   float waterMix = smoothstep(0.25, 0.65, waterRaw);
 

@@ -665,7 +665,7 @@ export async function fetchUrbanMask(
   const halfM = opts.halfM ?? 3200;
   const size = opts.size ?? 256;
   const z = 13;
-  const maskCacheKey = `urban_mask_v3_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v4_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
   const memHit = urbanMaskMemCache.get(maskCacheKey);
   if (memHit) {
     urbanMaskMemCache.delete(maskCacheKey);
@@ -739,7 +739,7 @@ export async function fetchUrbanMask(
       };
     };
     const WATERWAY_HALF_M_NATIVE: Record<string, number> = {
-      river: 18, canal: 10, stream: 3.5, drain: 2.2, ditch: 2.0,
+      river: 7.0, canal: 5.5, stream: 2.2, drain: 1.6, ditch: 1.4,
     };
     const metaArr: number[] = [];
     const coordArr: number[] = [];
@@ -814,7 +814,7 @@ export async function fetchUrbanMask(
           const br = String(f.props.brunnel ?? '');
           if (br === 'tunnel' || br === 'culvert') continue;
           const cls = String(f.props.class ?? '').toLowerCase();
-          const rM = WATERWAY_HALF_M_NATIVE[cls] ?? 4;
+          const rM = WATERWAY_HALF_M_NATIVE[cls] ?? 2.5;
           for (const line of f.rings) pushCmd(6, rM, 0, tc, ww.extent, line);
         }
       }

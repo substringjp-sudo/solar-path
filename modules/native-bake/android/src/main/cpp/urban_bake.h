@@ -165,12 +165,13 @@ static void stampSegmentCpp(
 
 static void stampSegmentMonoCpp(
     uint8_t* buf, int size, double halfM,
-    double axM, double azM, double bxM, double bzM, double rM, uint8_t value) {
+    double axM, double azM, double bxM, double bzM, double rM, uint8_t value,
+    double sdfHalfPx = PAVE_SDF_HALF_PX_CPP) {
   double scale = (double)size / (2.0 * halfM);
   double ax = (axM + halfM) * scale, az = (azM + halfM) * scale;
   double bx = (bxM + halfM) * scale, bz = (bzM + halfM) * scale;
   double r = rM * scale;
-  double sdfW = value > 0 ? PAVE_SDF_HALF_PX_CPP : 0.5;
+  double sdfW = value > 0 ? sdfHalfPx : 0.5;
   double rOut = value == 0 ? r : r + sdfW;
   double rOut2 = rOut * rOut;
   double r2 = r * r;
@@ -456,13 +457,14 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
       fillPolygonXZCpp(waterGrid.data(), size, halfM, pts, n, 255, xs);
       fillPolygonXZCpp(waterHi.data(), pSize, pHalf, pts, n, 255, xs);
     } else if (op == 6 && n >= 2) {
+      // 선형 하천(개울·상류 하천)은 고해상도 waterHi(3.125 m/px)에만 얇은 AA(1 px)로 기록합니다.
+      // 저해상도 waterGrid(25 m/px)에 최소 14 m + 2.75 px SDF 로 강제 확장하면 좁은 개울이
+      // 수십 m 폭의 강으로 부풀고 DEM 수면 평탄화까지 걸려 지형이 과도하게 깎입니다.
       double rM = (double)cmdMeta[c * 4 + 1];
-      double rGrid = std::max(rM, 14.0);
       for (int i = 1; i < n; i++) {
         double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
         double bx = pts[i * 2], bz = pts[i * 2 + 1];
-        stampSegmentMonoCpp(waterHi.data(), pSize, pHalf, ax, az, bx, bz, rM, 255);
-        stampSegmentMonoCpp(waterGrid.data(), size, halfM, ax, az, bx, bz, rGrid, 255);
+        stampSegmentMonoCpp(waterHi.data(), pSize, pHalf, ax, az, bx, bz, rM, 255, 1.0);
       }
     } else if (op == 4 && n >= 3) {
       int sub = (int)cmdMeta[c * 4 + 1];
