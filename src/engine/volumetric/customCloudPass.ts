@@ -112,7 +112,9 @@ uniform float uGrowthStrength;
 uniform mat4 uInvProj;
 uniform mat4 uCamToEcef;
 uniform vec3 uCamPosEcef;         // 고도 보정된 카메라 위치 (m)
-uniform vec3 uSunDir;             // 정규화 태양/달 방향 (ECEF)
+uniform vec3 uSunDir;             // 정규화 주광원 방향 (ECEF)
+uniform vec3 uMoonDir;            // 정규화 달 방향 (ECEF, 동시 복사 전달)
+uniform float uMoonIrrRatio;      // 태양 대비 달의 물리 복사조도 비 (연속 위상함수)
 uniform float uEarthRadiusM;      // 6360000.0
 uniform float uAtmosTopM;         // 6420000.0
 uniform vec2 uFullSize;           // 풀해상도 구름 버퍼 크기 (px)
@@ -204,7 +206,6 @@ uniform vec3 uCityUp;
 uniform vec2 uHazeP;              // (aod, alpha)
 uniform float uCloudAirShade;
 uniform float uCloudSkyT;
-uniform float uMoonLightW;
 uniform float uDiff3D;
 uniform float uSkyLightScale;
 uniform float uGroundBounceScale;
@@ -360,7 +361,8 @@ mediump float hgPhase(mediump float cosTheta, mediump float g) {
 }
 
 mediump float cloudPhase(mediump float cosTheta, mediump float atten, mediump float iceF) {
-  mediump float g1 = mix(mix(0.85, 0.38, uMoonLightW), mix(0.78, 0.35, uMoonLightW), iceF) * atten;
+  // 물방울·빙정의 Mie 산란 위상함수는 광원(태양/달) 종류와 무관한 순수 매질 고유 특성
+  mediump float g1 = mix(0.85, 0.78, iceF) * atten;
   mediump float g2 = mix(-0.32, -0.24, iceF) * atten;
   mediump float mixW = mix(0.28, 0.32, iceF);
   return mix(hgPhase(cosTheta, g1), hgPhase(cosTheta, g2), mixW);
@@ -859,10 +861,10 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
     mediump float gEnv = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeM));
     mediump float gMix = clamp(uGrowthStrength * gEnv, 0.0, 0.85);
     if (gMix > 0.001) {
-      if (inLayer.x > 0.5 && !lane0Wave) { mediump vec4 gr = sampleGrowthLane(planeM, 0); cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58), gMix), 0.0, 1.0); sGrowW.x = gr.b; sGrowM.x = gr.a; }
-      if (inLayer.y > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 1); cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58), gMix), 0.0, 1.0); sGrowW.y = gr.b; sGrowM.y = gr.a; }
-      if (inLayer.z > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 2); cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58), gMix), 0.0, 1.0); sGrowW.z = gr.b; sGrowM.z = gr.a; }
-      if (inLayer.w > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 3); cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58), gMix), 0.0, 1.0); sGrowW.w = gr.b; sGrowM.w = gr.a; }
+      if (inLayer.x > 0.5 && !lane0Wave) { mediump vec4 gr = sampleGrowthLane(planeM, 0); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0); sGrowW.x = gr.b; sGrowM.x = gr.a; }
+      if (inLayer.y > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 1); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0); sGrowW.y = gr.b; sGrowM.y = gr.a; }
+      if (inLayer.z > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 2); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0); sGrowW.z = gr.b; sGrowM.z = gr.a; }
+      if (inLayer.w > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 3); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0); sGrowW.w = gr.b; sGrowM.w = gr.a; }
     }
   }
 
@@ -960,12 +962,24 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
         mediump float gMS = dot(texture(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5)), wMask);
         uCov = clamp((uCov - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
       }
+      mediump float uGrowMul = 1.0;
+      if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
+        mediump float gEnvU = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeU));
+        mediump float gMixU = clamp(uGrowthStrength * gEnvU, 0.0, 0.85);
+        if (gMixU > 0.001) {
+          mediump vec4 grU = sampleGrowthLane(planeU, k);
+          mediump float dryCutU = mix(0.84, 1.08, smoothstep(0.22, 0.78, grU.r));
+          uCov = clamp(mix(uCov, mix(uCov, grU.g, 0.58) * dryCutU, gMixU), 0.0, 1.0);
+          mediump float wLiftU = max(0.0, (grU.b - 0.5) * 2.0);
+          uGrowMul = 1.0 + (0.20 * wLiftU + 0.32 * grU.a) * gMixU;
+        }
+      }
       if (uCov > 0.02) {
         mediump float dpU = k == 0 ? uDensPow.x : k == 1 ? uDensPow.y : k == 2 ? uDensPow.z : uDensPow.w;
         mediump float iceU = k == 0 ? uIceFrac.x : k == 1 ? uIceFrac.y : k == 2 ? uIceFrac.z : uIceFrac.w;
         mediump float uThickPath = (hi - lo) / max(muSun, 0.22);
         mediump float iceSoft = mix(0.42, 0.16, iceU);
-        tau += pow(uCov, dpU) * ds * uExtUnit * uThickPath * iceSoft;
+        tau += pow(uCov, dpU) * ds * uExtUnit * uThickPath * iceSoft * uGrowMul;
       }
     }
   }
@@ -1071,6 +1085,24 @@ void main() {
   mediump float cosTheta = dot(rayDir, uSunDir);
   mediump float fwdW = smoothstep(0.05, 0.85, cosTheta);
   mediump float jit = ignJitter(gl_FragCoord.xy);
+
+  // 동시 복사 전달: 달빛(uMoonDir, uMoonIrrRatio)을 각도 문턱 없이 물리 조도비로 연속 합산
+  float muMoon = dot(camUp, uMoonDir);
+  mediump vec3 moonIrrBase = vec3(0.0);
+  mediump vec3 moonSkyIrr = vec3(0.0);
+  mediump float moonPhaseW = RECIPROCAL_PI4;
+  if (uMoonIrrRatio > 1e-9 && muMoon > -0.08) {
+    mediump vec3 mTrans = sampleTransmittanceLut(rMidKm, muMoon);
+    if (uHazeP.x > 0.005 && muMoon > 0.01) {
+      mediump vec3 tauHM = uHazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-uHazeP.y));
+      mTrans *= exp(-min(tauHM * exp(-midAltKm / 1.5) / max(muMoon, 0.04), vec3(12.0)));
+    }
+    mediump float mVis = smoothstep(-0.04, 0.03, muMoon);
+    moonIrrBase = uSolarIrradiance * (uMoonIrrRatio * mVis) * mTrans * uSunRadToLum;
+    moonSkyIrr = sampleIrradianceLut(rMidKm, muMoon) * (2.0 * PI * uMoonIrrRatio * mVis) * uSkyRadToLum;
+    mediump float cosMoon = dot(rayDir, uMoonDir);
+    moonPhaseW = mix(RECIPROCAL_PI4, hgPhase(cosMoon, 0.55), 0.52);
+  }
 
   // 화소당 8옥타브 물방울/빙정 위상함수 레지스터 사전 계산 (전역 배열 제거)
   mediump vec4 phW0 = vec4(cloudPhase(cosTheta, 1.0, 0.0), cloudPhase(cosTheta, 0.5, 0.0), cloudPhase(cosTheta, 0.25, 0.0), cloudPhase(cosTheta, 0.125, 0.0));
@@ -1248,8 +1280,8 @@ void main() {
           farT = mix(1.0, clamp(fChan, 0.04, 1.0), uFarSunWeight);
         }
 
-        // 저고도·원거리 산맥/구름 스침 시 단파장 선소광으로 직사광(따뜻함)과 그늘(차가운 하늘빛) 색온도 분리
-        mediump float lowSunTintW = smoothstep(0.28, -0.02, muLocal) * (1.0 - uMoonLightW);
+        // 저고도·원거리 산맥/구름 스침 시 단파장 선소광(태양·달 동일 대기 물리)
+        mediump float lowSunTintW = smoothstep(0.28, -0.02, muLocal);
         mediump float farGrazing = (1.0 - farT) * uFarSunWeight;
         mediump vec3 directTint = mix(vec3(1.0), vec3(1.08, 0.96, 0.80), clamp(0.45 * lowSunTintW + 0.55 * farGrazing, 0.0, 0.85));
         mediump vec3 sunIrrDirect = sunIrr * directTint;
@@ -1321,7 +1353,14 @@ void main() {
         mediump vec3 gGndIrr = 0.055 * (sunIrr * max(0.0, muLocal) * (cBeamT * 0.50) + skyIrr * 0.159155) * 0.159155;
         mediump vec3 groundBounce = gGndIrr * (gGndTrans * (1.0 - isWaveDeck) * uSkyLightScale * uGroundBounceScale);
         mediump vec3 cityTerm = uCityUp * exp(-max(h - 1000.0, 0.0) / 9500.0) * (1.0 - 0.65 * hClamped);
-        mediump vec3 sampleLit = sunIrrDirect * (ms * powder * farT * effBeamT * sunSelfAtten) + diff3DTerm + deckDiffTerm + skyTerm + groundBounce + cityTerm;
+        // 동시 달빛 복사 항 (박명·야간 연속 전이; 낮에는 uMoonIrrRatio <= 2.5e-6 으로 자연 묻힘)
+        mediump vec3 moonTerm = vec3(0.0);
+        if (uMoonIrrRatio > 1e-9 && muMoon > -0.08) {
+          mediump float mTau = tauAbove / max(muMoon, 0.14);
+          mediump float mAtten = exp(-min(mTau * 0.45, 6.0));
+          moonTerm = moonIrrBase * (moonPhaseW * mAtten * powder * effBeamT) + moonSkyIrr * (RECIPROCAL_PI4 * gVertAmb * uSkyLightScale);
+        }
+        mediump vec3 sampleLit = sunIrrDirect * (ms * powder * farT * effBeamT * sunSelfAtten) + diff3DTerm + deckDiffTerm + skyTerm + groundBounce + cityTerm + moonTerm;
 
         // 구름 내부 번개 3D 볼륨 점광원 산란 (In-Cloud Lightning)
         if (uLightningColor.w > 0.001) {
@@ -1401,6 +1440,13 @@ void main() {
           vec2 pMR = vec2(dot(dRelR, uEast), dot(dRelR, uNorth));
           mediump vec4 wR = textureLod(tWeather, pMR * invTileSub + vec2(uDriftU.x, uDriftV.x) + uLife.xy, 1.5);
           mediump float rainMask = uWaveOn > 0.5 ? 0.85 : smoothstep(0.42, 0.82, max(wR.r, wR.g));
+          // 성숙한 응결 구름(tGrowth: qc * m) 아래에 국지적 강수 기둥/비꼬리(virga) 집중
+          if (uGrowthOn > 0.5) {
+            mediump vec4 gr0 = sampleGrowthLane(pMR, 0);
+            mediump vec4 gr1 = sampleGrowthLane(pMR, 1);
+            mediump float growthRain = max(gr0.g * (0.35 + 0.65 * gr0.a), gr1.g * (0.35 + 0.65 * gr1.a));
+            rainMask = mix(rainMask, clamp(growthRain * 1.35, 0.0, 1.0), 0.65);
+          }
           if (rainMask > 0.01) {
             mediump float streak = 0.62 + 0.38 * textureLod(tNoiseTile, vec2((pMR.x + pMR.y) * 0.00055, hS * 0.00012), 0.0).r;
             mediump float baseFade = smoothstep(uRainBaseM, uRainBaseM * 0.76, hS) * smoothstep(0.0, max(uRainBaseM * 0.12, 80.0), hS);
@@ -1501,15 +1547,15 @@ void main() {
       mediump vec3 fSkyE = sampleIrradianceLut(uEarthRadiusM * 0.001 + hHitKm, muHit) * (2.0 * PI) * uSkyRadToLum;
       mediump float sunLit = smoothstep(-0.062, 0.045, muHit);
       mediump float isIce = k == 0 ? uIceFrac.x : k == 1 ? uIceFrac.y : k == 2 ? uIceFrac.z : uIceFrac.w;
-      mediump float gP = mix(mix(0.45, 0.65, isIce), min(mix(0.45, 0.65, isIce), 0.36), uMoonLightW);
+      mediump float gP = mix(0.45, 0.65, isIce);
       mediump float phF = hgPhase(cosTheta, gP);
       mediump float fOverIso = smoothstep(0.55, 0.95, uCloudAirShade) * smoothstep(0.65, 0.25, uCloudSkyT);
-      mediump float ph = mix(mix(RECIPROCAL_PI4, phF, 0.55 * (1.0 - 0.55 * uMoonLightW)), RECIPROCAL_PI4, fOverIso);
+      mediump float ph = mix(mix(RECIPROCAL_PI4, phF, 0.55), RECIPROCAL_PI4, fOverIso);
       mediump float fMs = exp(-min(tauRay * 0.25, 2.5));
       mediump float fBackT = mix(1.0, exp(-min(tauRay * 0.45, 5.0)), fwdW);
       mediump float fBacklit = exp(-min(tauRay * 0.28, 3.2)) * mix(1.0, 0.25 + 0.75 * exp(-0.4 * tauRay), fwdW);
       mediump float fUnder = mix(0.30, 0.88, exp(-min(tauV * dens * 0.45, 3.0)));
-      mediump vec3 fSunTerm = fSunE * sunLit * mix(0.008, ph, clamp(fMs * fBacklit * fBackT, 0.0, 1.0)) * (1.0 - uCloudAirShade) * mix(1.0, 0.65, uMoonLightW);
+      mediump vec3 fSunTerm = fSunE * sunLit * mix(0.008, ph, clamp(fMs * fBacklit * fBackT, 0.0, 1.0)) * (1.0 - uCloudAirShade);
       mediump vec3 fSkyTerm = fSkyE * (RECIPROCAL_PI4 * fUnder * uSkyLightScale);
       mediump float fCityFade = exp(-max(d * 0.001 - 60.0, 0.0) / 75.0) * exp(-max(hHitKm - 1.0, 0.0) / 9.5);
       mediump vec3 cloudLit = (fSunTerm + fSkyTerm) * (0.55 + 0.45 * fMs) + uCityUp * (0.28 * fCityFade);
@@ -1686,6 +1732,8 @@ export interface CustomCloudRenderInput {
   invProj: Matrix4;
   viewProjEcef: Matrix4;
   sunDir: Vector3;
+  moonDir?: Vector3;
+  moonIrrRatio?: number;
   earthRadiusM: number;
   atmosTopM: number;
   originM: Vector3;
@@ -1763,7 +1811,7 @@ export interface CustomCloudRenderInput {
   hazeP: Vector2;
   cloudAirShade: number;
   cloudSkyT: number;
-  moonLightW: number;
+  moonLightW?: number;
   diff3D?: number;
   skyLightScale?: number;
   groundBounceScale?: number;
@@ -1913,6 +1961,8 @@ export function createCustomCloudPass(
       uCamToEcef: { value: new Matrix4() },
       uCamPosEcef: { value: new Vector3() },
       uSunDir: { value: new Vector3(0, 1, 0) },
+      uMoonDir: { value: new Vector3(0, -1, 0) },
+      uMoonIrrRatio: { value: 0 },
       uEarthRadiusM: { value: 6360000 },
       uAtmosTopM: { value: 6420000 },
       uFullSize: { value: new Vector2(fullW, fullH) },
@@ -1994,7 +2044,6 @@ export function createCustomCloudPass(
       uHazeP: { value: new Vector2(0, 1) },
       uCloudAirShade: { value: 0 },
       uCloudSkyT: { value: 1 },
-      uMoonLightW: { value: 0 },
       uDiff3D: { value: 0 },
       uSkyLightScale: { value: 1 },
       uGroundBounceScale: { value: 1 },
@@ -2160,6 +2209,8 @@ export function createCustomCloudPass(
       (u.uCamToEcef.value as Matrix4).copy(input.camToEcef);
       (u.uCamPosEcef.value as Vector3).copy(input.camPosEcef);
       (u.uSunDir.value as Vector3).copy(input.sunDir);
+      if (input.moonDir) (u.uMoonDir.value as Vector3).copy(input.moonDir);
+      u.uMoonIrrRatio.value = input.moonIrrRatio ?? 0;
       u.uEarthRadiusM.value = input.earthRadiusM;
       u.uAtmosTopM.value = input.atmosTopM;
       (u.uFullSize.value as Vector2).set(fullW, fullH);
@@ -2275,7 +2326,6 @@ export function createCustomCloudPass(
       (u.uHazeP.value as Vector2).copy(input.hazeP);
       u.uCloudAirShade.value = input.cloudAirShade;
       u.uCloudSkyT.value = input.cloudSkyT;
-      u.uMoonLightW.value = input.moonLightW;
       u.uDiff3D.value = input.diff3D ?? 0;
       u.uSkyLightScale.value = input.skyLightScale ?? 1;
       u.uGroundBounceScale.value = input.groundBounceScale ?? 1;

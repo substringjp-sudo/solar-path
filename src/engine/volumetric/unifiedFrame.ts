@@ -55,6 +55,7 @@ export interface UnifiedFrameState {
   readonly driftU: Vector4;
   readonly driftV: Vector4;
   readonly macroBand: Vector4;
+  readonly moonDir: Vector3;
   readonly cityUp: Vector3;
   readonly hazeP: Vector2;
   readonly lightningPos: Vector4;
@@ -101,6 +102,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
   const driftU = new Vector4();
   const driftV = new Vector4();
   const macroBand = new Vector4(-1, -1, -1, -1);
+  const moonDir = new Vector3(0, -1, 0);
   const cityUp = new Vector3();
   const hazeP = new Vector2(0, 1);
   const lightningPos = new Vector4(0, 0, 0, 1200);
@@ -115,6 +117,8 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     invProj,
     viewProjEcef,
     sunDir,
+    moonDir,
+    moonIrrRatio: 0,
     earthRadiusM: 6360000,
     atmosTopM: 6420000,
     originM,
@@ -261,6 +265,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     driftU,
     driftV,
     macroBand,
+    moonDir,
     cityUp,
     hazeP,
     lightningPos,

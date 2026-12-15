@@ -202,6 +202,7 @@ export function patchAerialAtmosphereEffect(
       ...SUN_HAZE_AND_CLOUD_SHELL_GLSL,
       'uniform sampler2D farWeatherTex;', 'uniform float farWeatherOn;', 'uniform float farHorizonOn;',
       'uniform sampler2D farMacroTexAB;', macroPairGlsl('farMacroTexAB', 'farMacroPairAt'), 'uniform float farMacroMix;', macroLutGlsl('farMacroLutU', 'farMacroLutVec'), 'uniform float farMacroOn;', 'uniform float farMacroExtentKm;',
+      'uniform sampler2D farGrowthTex;', 'uniform float farGrowthOn;', 'uniform float farGrowthExtentKm;', 'uniform float farGrowthStrength;', 'uniform vec4 farGrowthLane;',
       'uniform mat4 farWeatherMask;', 'uniform mat4 farMacroMask;',
       'uniform vec3 farOriginKm;', 'uniform vec3 farEast;', 'uniform vec3 farNorth;', 'uniform float farTileKm;',
       'uniform vec4 farBaseKm;', 'uniform vec4 farThickKm;', 'uniform vec4 farTauV;', 'uniform vec4 farDensPow;', 'uniform vec4 farIce;', 'uniform vec4 farCoverFb;',
@@ -412,6 +413,16 @@ export function patchAerialAtmosphereEffect(
       // 시선 위 경계층 에어로졸 구간(0 .. spanKm)을 6 스텝으로 적분하며 각 지점 P(s)에서 태양(또는 밤의 달) 방향(sunDir)으로 광선을 쏘아
       // 구름 슬랩 밑면(farBaseKm / cloudAirBaseKm)과의 3D 교차점 구름 투과율 및 산 능선 그림자(terShKm)를 평가합니다.
       // 구름 틈새로 쏟아지는 직사광 빔과 구름 그림자 사이의 공간 명암비(outContrast)를 함께 산출해 에어로졸 전방 산란 장막을 형성합니다.
+      'vec4 volSampleGrowthSlot(vec2 planeKm, int slot) {',
+      '  float laneF = slot == 0 ? farGrowthLane.x : slot == 1 ? farGrowthLane.y : slot == 2 ? farGrowthLane.z : farGrowthLane.w;',
+      '  if (laneF < -0.5) return vec4(0.5, 0.0, 0.5, 0.0);',
+      '  int lane = int(laneF + 0.5);',
+      '  float col = (lane == 1 || lane == 3) ? 1.0 : 0.0;',
+      '  float row = (lane >= 2) ? 1.0 : 0.0;',
+      '  vec2 localUv = fract(planeKm / max(farGrowthExtentKm, 1.0) + 0.5);',
+      '  vec2 atlasUv = vec2(col, row) * 0.5 + (vec2(0.5 / 128.0) + localUv * (127.0 / 128.0)) * 0.5;',
+      '  return texture(farGrowthTex, atlasUv);',
+      '}',
       'float volSampleCurtainSlot(vec2 planeKm, int slot) {',
       '  float bKm = slot == 0 ? farBaseKm.x : slot == 1 ? farBaseKm.y : slot == 2 ? farBaseKm.z : farBaseKm.w;',
       '  float tauV = slot == 0 ? farTauV.x : slot == 1 ? farTauV.y : slot == 2 ? farTauV.z : farTauV.w;',
@@ -445,9 +456,21 @@ export function patchAerialAtmosphereEffect(
       '      dens *= mCov;',
       '    }',
       '  }',
+      '  float growTauMul = 1.0;',
+      '  if (farGrowthOn > 0.5 && farGrowthStrength > 0.001) {',
+      '    float gEnv = 1.0 - smoothstep(0.65 * farGrowthExtentKm, 1.35 * farGrowthExtentKm, length(planeKm));',
+      '    float gMix = clamp(farGrowthStrength * gEnv, 0.0, 0.85);',
+      '    if (gMix > 0.001) {',
+      '      vec4 gr = volSampleGrowthSlot(planeKm, slot);',
+      '      float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));',
+      '      dens = clamp(mix(dens, mix(dens, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);',
+      '      float wLift = max(0.0, (gr.b - 0.5) * 2.0);',
+      '      growTauMul = 1.0 + (0.20 * wLift + 0.32 * gr.a) * gMix;',
+      '    }',
+      '  }',
       '  if (dens <= 0.005) return 1.0;',
       '  dens = pow(dens, clamp(dp, 0.4, 2.0));',
-      '  return exp(-min(tauV * dens * 1.35, 6.0));',
+      '  return exp(-min(tauV * growTauMul * dens * 1.35, 6.0));',
       '}',
       // 지표면(땅·물·건물 옥상/외벽) 3D 위치 worldPosKm에서 광원(sunDirection) 또는 반사 방향(reflDir)으로 광선을 쏘아
       // 실제 3D 구름 슬랩(슬롯 0..3)을 통과하는 국소 구름 투과율(0..1)을 계산합니다.
@@ -1082,6 +1105,11 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('farMacroLutU', new Uniform(macroLutVectors(null)));
     fx.uniforms.set('farMacroOn', new Uniform(0));
     fx.uniforms.set('farMacroExtentKm', new Uniform(768));
+    fx.uniforms.set('farGrowthTex', new Uniform(null));
+    fx.uniforms.set('farGrowthOn', new Uniform(0));
+    fx.uniforms.set('farGrowthExtentKm', new Uniform(genusTileKm));
+    fx.uniforms.set('farGrowthStrength', new Uniform(0.55));
+    fx.uniforms.set('farGrowthLane', new Uniform(new Vector4(-1, -1, -1, -1)));
     fx.uniforms.set('farWeatherMask', new Uniform(new Matrix4()));
     fx.uniforms.set('farMacroMask', new Uniform(new Matrix4()));
     fx.uniforms.set('farOriginKm', new Uniform(new Vector3()));

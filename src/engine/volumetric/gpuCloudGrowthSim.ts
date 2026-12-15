@@ -1,7 +1,7 @@
 /**
- * gpuCloudGrowthSim.ts — 모바일 GPU 핑퐁 FBO 기반 4층 근거리 구름 생성·성장 PDE 솔버.
+ * gpuCloudGrowthSim.ts — 모바일 GPU 핑퐁 FBO 기반 4층 근거리 구름 생성·성장 연속 열역학 PDE 솔버.
  *
- * ## 물리 모형 (구름씨 → 수증기 결집 → 잠열 부력·상승기류 → 구름 성장·소멸)
+ * ## 물리 모형 (단일 연속 방정식 — 운종별 `if/step` 레짐 분기 없음)
  * 단일 `256×256` RGBA HalfFloat 핑퐁 `WebGLRenderTarget` 을 **2×2 사분면 아틀라스(층당 `128×128`)** 로 분할해
  * 근거리 도메인(`tileKm`, 기본 24 km) 위 4개 구름층의 생성·성장을 매 프레임 0.1~0.25 ms 내에 병렬 계산합니다.
  *
@@ -11,11 +11,11 @@
  * - `B = w`   : 연직 상승기류 / 부력 (`0.5` 중립, `> 0.5` 상승, `< 0.5` 하강)
  * - `A = m`   : 구름 성장 성숙도 / 연직 탑 발달 지수 `[0..1]`
  *
- * 운종 레짐(`uRegime[0..3]`)별로 동일한 수증기·응결·확산 방정식의 계수만 달라집니다:
- * - `0 = convective` (`cu/cg/cb/cbanvil`): 강한 수증기 수렴, 잠열 부력 상승, 탑/모루 성장, 측면 유입·증발
- * - `1 = cellular`   (`sc/ac`)           : 중간 부력, 세포 간 수증기 경쟁·정렬
- * - `2 = stratiform` (`st/as/ns`)        : 높은 수평 확산, 완만한 층상 응결·지형 강제 상승 반응
- * - `3 = cirrus`     (`ci/cs`)           : 약한 부력, 바람 방향 전단 연신과 완만한 빙정 승화/응결
+ * 모든 운형(적운·적란운·층적운·층운·권운)은 별도 분기 없이 **연속 물리량**만으로 자연 분화합니다:
+ * - `uStability` `[0..1]`: 정적 불안정도(CAPE + 기온감률). 낮으면 역전층 아래 층상 확산, 높으면 잠열 부력·대류 탑 성장.
+ * - `uIceFrac`   `[0..1]`: 온도 기반 빙정 분율($0^\circ\text{C} \to -38^\circ\text{C}$ 연속 전이). 높을수록 빙정 승화·전단 연신 우세.
+ * - `uShearU/V`  `(km/h)`: 연직 바람 시어 $\Delta\mathbf{u}$. 성숙한 상단(`m`)과 빙정층(`iceFrac`)을 풍하측으로 자연스럽게 뻗어 모루·권운결 형성.
+ * - Kessler형 연속 자동변환($q_c^2 \to$ 강수 소모 + 하강기류): 과밀 응결핵이 자연스럽게 강수와 하강기류 생애주기를 형성.
  *
  * **Zero `readPixels`**, **Zero per-frame GC allocation**, `customCloudPass.ts` 에 단일 `tGrowth` 샘플러로 직결됩니다.
  */
@@ -67,11 +67,13 @@ uniform float uBaseMoisture;      // 동화된 열역학 기저 수증기 [0..1]
 uniform float uInstability;       // 대기 불안정도 (CAPE 기반) [0..1]
 uniform float uConvectionPhase;   // 일중 대류 위상 [0..1]
 
-// 4개 레인별 파라미터 (x=lane0, y=lane1, z=lane2, w=lane3)
+// 4개 레인별 연속 물리 파라미터 (x=lane0, y=lane1, z=lane2, w=lane3)
 uniform vec4 uWindU;              // 동쪽 바람 (km/h)
 uniform vec4 uWindV;              // 북쪽 바람 (km/h)
-uniform vec4 uRegime;             // 0=convective, 1=cellular, 2=stratiform, 3=cirrus
-uniform vec4 uBuoyancy;           // 레인별 대류 부력 가중치 [0..1]
+uniform vec4 uShearU;             // 상-하층 동쪽 바람 시어 (km/h)
+uniform vec4 uShearV;             // 상-하층 북쪽 바람 시어 (km/h)
+uniform vec4 uStability;          // 레인별 연속 대류 불안정도 [0=안정 층운 .. 1=강한 대류]
+uniform vec4 uIceFrac;            // 레인별 온도 기반 빙정 분율 [0=액상 물방울 .. 1=빙정]
 uniform vec4 uTargetCover;        // 레인별 예보 목표 운량 [0..1]
 uniform vec4 uActive;             // 레인별 활성 (0/1)
 
@@ -151,10 +153,13 @@ void main() {
     return;
   }
 
-  float regime = pickLane(uRegime, laneIdx);
-  float buoyGain = pickLane(uBuoyancy, laneIdx);
+  // 연속 물리 파라미터 (이산 운종 분기 없음)
+  float instab = clamp(pickLane(uStability, laneIdx), 0.0, 1.0);
+  float iceF = clamp(pickLane(uIceFrac, laneIdx), 0.0, 1.0);
+  float liqF = 1.0 - iceF;
   float targetCov = pickLane(uTargetCover, laneIdx);
   vec2 windKmH = vec2(pickLane(uWindU, laneIdx), pickLane(uWindV, laneIdx));
+  vec2 shearKmH = vec2(pickLane(uShearU, laneIdx), pickLane(uShearV, laneIdx));
 
   // 구름씨(응결핵) 분포: 4층 날씨 타일의 해당 채널
   vec4 seedAll = texture2D(uSeedTex, localUv);
@@ -170,36 +175,35 @@ void main() {
     qMeso = clamp(mix(uBaseMoisture, macQ, 0.65), 0.0, 1.0);
   }
 
-  // 레짐별 물리 계수 설정
-  // 0=convective, 1=cellular, 2=stratiform, 3=cirrus
-  float isConv = 1.0 - step(0.5, regime);
-  float isCell = step(0.5, regime) * (1.0 - step(1.5, regime));
-  float isStrat = step(1.5, regime) * (1.0 - step(2.5, regime));
-  float isCirr = step(2.5, regime);
-
-  float diffQv = isConv * 0.14 + isCell * 0.16 + isStrat * 0.22 + isCirr * 0.18;
-  float diffQc = isConv * 0.06 + isCell * 0.10 + isStrat * 0.18 + isCirr * 0.14;
-  float diffW  = isConv * 0.10 + isCell * 0.12 + isStrat * 0.16 + isCirr * 0.14;
-  float qSatBase = isConv * 0.42 + isCell * 0.46 + isStrat * 0.48 + isCirr * 0.52;
+  // 연속 열역학 확산·포화 계수: 안정/빙정일수록 수평 확산이 크고, 불안정 액상일수록 국소 집중
+  float convW = instab * liqF;
+  float diffQv = mix(0.22, 0.13, convW);
+  float diffQc = mix(0.18, 0.06, convW);
+  float diffW  = mix(0.16, 0.09, convW);
+  float qSatBase = mix(0.48, 0.41, convW) + 0.05 * iceF;
 
   if (uInitMode > 0.5) {
     float qc0 = clamp(seedVal * (0.65 + 0.35 * qMeso), 0.0, 1.0);
     float qv0 = clamp(mix(qMeso, 0.35 + 0.65 * seedVal, 0.35) - qc0 * 0.18, 0.0, 1.0);
-    float w0 = clamp(0.5 + (qc0 - 0.35) * (0.18 * isConv + 0.08 * isCell) * (0.5 + 0.5 * uInstability), 0.35, 0.72);
-    float m0 = clamp(qc0 * (0.55 * isConv + 0.35 * isCell + 0.20 * isStrat + 0.15 * isCirr), 0.0, 1.0);
+    float w0 = clamp(0.5 + (qc0 - 0.35) * (0.18 * convW + 0.04 * (1.0 - convW)) * (0.5 + 0.5 * uInstability), 0.35, 0.72);
+    float m0 = clamp(qc0 * mix(0.18, 0.58, convW), 0.0, 1.0);
     gl_FragColor = vec4(qv0, qc0, w0, m0);
     return;
   }
 
-  // 1. Semi-Lagrangian RK2 이류 (바람 + 근거리 미세 와도, 타일 주기 경계)
+  // 1. Semi-Lagrangian RK2 이류 (기본 바람 + 연직 바람 시어 + 근거리 미세 와도)
+  //    성숙한 상단(m)과 빙정층(iceF)이 상층 시어(shearKmH)에 밀려 모루와 권운결이 자연스럽게 뻗음
   float dtH = clamp(uDtSec, 0.0, 12.0) / 3600.0;
-  float dtS = clamp(uDtSec, 0.0, 2.0);
-  // 구름 성장 시뮬레이션은 시각적으로 자연스러운 호흡 속도로 스케일
-  float dtPhys = clamp(dtS * 0.35, 0.002, 0.25);
+  float dtS = clamp(uDtSec, 0.0, 3.0);
+  float dtPhys = clamp(dtS * 0.35, 0.002, 0.35);
 
-  vec2 v0 = windKmH + microCurlKmH(localUv, uSimPhase, laneIdx);
+  vec4 sC = texture2D(uStateTex, toAtlasUv(localUv, quadOrigin));
+  float shearWeight = clamp(0.55 * sC.a + 0.45 * iceF, 0.0, 1.0);
+  vec2 effWind = windKmH + shearKmH * shearWeight;
+
+  vec2 v0 = effWind + microCurlKmH(localUv, uSimPhase, laneIdx);
   vec2 locMid = localUv - (v0 * (0.5 * dtH)) / max(uTileKm, 1.0);
-  vec2 vMid = windKmH + microCurlKmH(locMid, uSimPhase, laneIdx);
+  vec2 vMid = effWind + microCurlKmH(locMid, uSimPhase, laneIdx);
   vec2 locBack = localUv - (vMid * dtH) / max(uTileKm, 1.0);
 
   vec4 adv = texture2D(uStateTex, toAtlasUv(locBack, quadOrigin));
@@ -207,7 +211,6 @@ void main() {
   // 2. 사분면 내부 5점 라플라시안 확산 및 주변 수증기 수렴
   vec2 dLocX = vec2(1.0 / LANE_N, 0.0);
   vec2 dLocY = vec2(0.0, 1.0 / LANE_N);
-  vec4 sC = texture2D(uStateTex, toAtlasUv(localUv, quadOrigin));
   vec4 sN = texture2D(uStateTex, toAtlasUv(localUv + dLocY, quadOrigin));
   vec4 sS = texture2D(uStateTex, toAtlasUv(localUv - dLocY, quadOrigin));
   vec4 sE = texture2D(uStateTex, toAtlasUv(localUv + dLocX, quadOrigin));
@@ -219,9 +222,10 @@ void main() {
   float w  = adv.b + diffW  * lap.b;
   float m  = adv.a + 0.08   * lap.a;
 
-  // 3. 선택적 지형 강제 상승(DEM) → 국소 상승기류 및 수증기 공급
+  // 3. 선택적 지형 강제 상승(DEM) → 고도(빙정 분율)에 따라 연속 감쇠
   float wOro = 0.0;
-  if (uDemOn > 0.5 && uOroStrength > 1e-4 && (isConv + isCell + isStrat) > 0.5) {
+  float oroCoupling = liqF;
+  if (uDemOn > 0.5 && uOroStrength > 1e-4 && oroCoupling > 0.02) {
     float cellM = max(100.0, (uTileKm * 1000.0) / LANE_N);
     float fE = 0.0, fW = 0.0, fN = 0.0, fS = 0.0;
     float dKm = uTileKm / LANE_N;
@@ -234,41 +238,41 @@ void main() {
       vec2 gradH = vec2(hE - hW, hN - hS) / (2.0 * cellM);
       float rawOro = dot(windKmH / 3.6, gradH);
       float xO = clamp(rawOro * 3.0, -5.0, 5.0);
-      wOro = (xO / sqrt(1.0 + xO * xO)) * inW * uOroStrength;
+      wOro = (xO / sqrt(1.0 + xO * xO)) * inW * uOroStrength * oroCoupling;
     }
   }
 
-  // 4. 구름씨 응결 · 잠열 부력 · 주변 수증기 결집(Coalescence) · 유입/증발
+  // 4. 연속 응결 · 잠열 부력 · 주변 수증기 결집 · Kessler 연속 강수 소모/하강기류
   float wSigned = (w - 0.5) * 2.0; // [-1..1]
-  // 포화 문턱: 구름씨(seedVal)가 높고 상승기류가 강할수록 낮은 수증기에서도 응결 개시
+  // 포화비습 근사: 응결핵(seedVal)과 단열 팽창 냉각(wSigned, wOro)이 클수록 낮은 수증기에서 응결
   float qSat = clamp(qSatBase - 0.22 * seedVal - 0.14 * max(wSigned, 0.0) - 0.08 * wOro, 0.12, 0.78);
   float excess = qv - qSat;
 
-  // 응결(condensation): 과포화 시 수증기가 구름 질량으로 전환
-  float condCoeff = (0.58 * isConv + 0.44 * isCell + 0.36 * isStrat + 0.26 * isCirr) * (0.45 + 0.55 * seedVal);
+  float condCoeff = mix(0.32, 0.60, convW) * (1.0 - 0.28 * iceF) * (0.45 + 0.55 * seedVal);
   float cond = max(excess, 0.0) * condCoeff * dtPhys;
-  // 증발(evaporation/entrainment): 미포화 영역에서 가장자리 소멸
-  float evapCoeff = 0.42 * isConv + 0.32 * isCell + 0.22 * isStrat + 0.18 * isCirr;
+  float evapCoeff = mix(0.20, 0.42, convW) * (1.0 - 0.22 * iceF);
   float evap = max(-excess, 0.0) * qc * evapCoeff * dtPhys;
 
-  // 대류/세포 핵심부의 주변 수증기 끌어모으기 (국소 수렴)
+  // 대류 핵심부의 주변 수증기 수렴 (불안정도에 비례해 연속 작동)
   float neighborQv = 0.25 * (sN.r + sS.r + sE.r + sW.r);
-  float gather = max(neighborQv - qv, 0.0) * smoothstep(0.18, 0.65, qc) * (0.28 * isConv + 0.14 * isCell) * dtPhys;
+  float gather = max(neighborQv - qv, 0.0) * (qc * qc) * (0.34 * convW) * dtPhys;
 
-  qc = clamp(qc + cond + gather * 0.65 - evap, 0.0, 1.0);
+  // Kessler형 연속 자동변환(Autoconversion): 과밀 액상 구름(qc^2)이 강수로 소모되며 하강기류 유도
+  float autoConv = (qc * qc) * (0.30 + 0.70 * m) * (0.14 * liqF) * dtPhys;
+
+  qc = clamp(qc + cond + gather * 0.65 - evap - autoConv, 0.0, 1.0);
   qv = clamp(qv - cond * 0.72 + evap * 0.55 - gather * 0.45, 0.0, 1.0);
 
-  // 잠열 방출 → 부력 상승기류(w), 일중 대류 위상 + CAPE 불안정도 + 지형 상승 반영
+  // 잠열 방출 → 부력 상승기류(w), 강수 질량 하중 → 연속 하강기류(rainDrag)
   float diurnalBoost = 0.55 + 0.75 * uConvectionPhase;
-  float latentLift = cond * (2.6 * isConv + 1.2 * isCell + 0.45 * isStrat + 0.15 * isCirr)
-                   * (0.45 + 0.85 * uInstability) * buoyGain * diurnalBoost;
-  // 과도하게 성숙한 탑(m > 0.78)은 강수 하강기류(downdraft)로 전환해 자연스러운 생애주기 형성
-  float rainDrag = smoothstep(0.76, 0.98, m) * qc * (0.26 * isConv + 0.08 * isCell) * dtPhys;
-  float wDamp = (0.5 - w) * (0.35 * isConv + 0.45 * isCell + 0.65 * isStrat + 0.75 * isCirr) * dtPhys;
+  float latentLift = cond * mix(0.35, 2.7, convW) * (1.0 - 0.55 * iceF)
+                   * (0.45 + 0.85 * uInstability) * diurnalBoost;
+  float rainDrag = autoConv * mix(0.45, 1.85, convW);
+  float wDamp = (0.5 - w) * mix(0.72, 0.34, convW) * dtPhys;
   w = clamp(w + latentLift + wOro * 0.32 * dtPhys - rainDrag + wDamp, 0.05, 0.98);
 
-  // 성장 성숙도(m): 상승기류가 지속되면 연직 탑/모루 발달, 하강·증발 시 서서히 감쇠
-  float mGrow = max(w - 0.5, 0.0) * 2.0 * qc * (0.95 * isConv + 0.55 * isCell + 0.25 * isStrat + 0.18 * isCirr) * dtPhys;
+  // 성장 성숙도(m): 상승기류 지속 시 연직 탑/모루 발달, 하강·증발 시 연속 감쇠
+  float mGrow = max(w - 0.5, 0.0) * 2.0 * qc * mix(0.22, 0.98, convW) * dtPhys;
   float mDecay = (0.14 + 0.32 * max(0.5 - w, 0.0) * 2.0) * m * dtPhys;
   m = clamp(m + mGrow - mDecay, 0.0, 1.0);
 
@@ -277,7 +281,7 @@ void main() {
   qv = mix(qv, qSupplyTarget, clamp(0.18 * dtPhys, 0.0, 0.15));
 
   float qcAnchor = clamp(seedVal * (0.55 + 0.45 * max(targetCov, 0.15)) * (0.72 + 0.42 * qMeso), 0.0, 1.0);
-  float anchorRate = (0.12 * isConv + 0.16 * isCell + 0.22 * isStrat + 0.24 * isCirr) * dtPhys;
+  float anchorRate = mix(0.24, 0.12, convW) * dtPhys;
   qc = mix(qc, qcAnchor, clamp(anchorRate, 0.0, 0.18));
 
   gl_FragColor = vec4(clamp(qv, 0.0, 1.0), clamp(qc, 0.0, 1.0), clamp(w, 0.0, 1.0), clamp(m, 0.0, 1.0));
@@ -304,16 +308,21 @@ export interface GpuCloudGrowthStepParams {
   /** 4개 레인별 동/북 바람 (km/h) */
   windU: readonly [number, number, number, number];
   windV: readonly [number, number, number, number];
-  /** 4개 레인별 운종 레짐 (0=convective, 1=cellular, 2=stratiform, 3=cirrus) */
-  regime: readonly [number, number, number, number];
-  /** 4개 레인별 부력 가중치 [0..1] */
-  buoyancy: readonly [number, number, number, number];
+  /** 4개 레인별 연직 바람 시어 (상층-하층, km/h) */
+  shearU: readonly [number, number, number, number];
+  shearV: readonly [number, number, number, number];
+  /** 4개 레인별 연속 대류 불안정도 [0=안정 .. 1=강한 대류] */
+  stability: readonly [number, number, number, number];
+  /** 4개 레인별 온도 기반 연속 빙정 분율 [0=물방울 .. 1=빙정] */
+  iceFrac: readonly [number, number, number, number];
   /** 4개 레인별 목표 운량 [0..1] */
   targetCover: readonly [number, number, number, number];
   /** 4개 레인별 활성 플래그 (0/1) */
   activeLanes: readonly [number, number, number, number];
   /** 강제 초기화 여부 (장면 전환/위치 점프 시) */
   forceReset?: boolean;
+  /** 초기화 직후 즉시 성숙 상태로 워밍업할 스텝 수 (기본 8) */
+  prewarmSteps?: number;
 }
 
 export interface GpuCloudGrowthSim {
@@ -389,8 +398,10 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
         uConvectionPhase: { value: 0.5 },
         uWindU: { value: new Vector4() },
         uWindV: { value: new Vector4() },
-        uRegime: { value: new Vector4() },
-        uBuoyancy: { value: new Vector4(0.5, 0.5, 0.5, 0.5) },
+        uShearU: { value: new Vector4() },
+        uShearV: { value: new Vector4() },
+        uStability: { value: new Vector4(0.5, 0.5, 0.5, 0.5) },
+        uIceFrac: { value: new Vector4() },
         uTargetCover: { value: new Vector4() },
         uActive: { value: new Vector4() },
         uDemOn: { value: 0 },
@@ -451,14 +462,9 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
       if (!active || !rtA || !rtB || !simScene || !simCam || !simMat) return null;
 
       const doInit = !initialized || !!params.forceReset;
-      const src = ping === 0 ? rtA : rtB;
-      const dst = ping === 0 ? rtB : rtA;
-
       const dtSec = Math.max(0, Math.min(12, Number.isFinite(params.dtSec) ? params.dtSec : 0));
-      simPhase = (simPhase + dtSec * 0.06) % 628.3185;
 
       const u = simMat.uniforms;
-      u.uStateTex.value = src.texture;
       u.uSeedTex.value = params.seedTex;
       u.uMacroTex.value = params.macroTex;
       u.uMacroOn.value = params.macroTex ? 1 : 0;
@@ -467,32 +473,56 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
       u.uMacroMix.value = Math.max(0, Math.min(1, params.macroMix));
       u.uMacroExtentKm.value = Math.max(64, params.macroExtentKm);
 
-      u.uInitMode.value = doInit ? 1.0 : 0.0;
       u.uTileKm.value = Math.max(4, params.tileKm);
-      u.uDtSec.value = dtSec;
-      u.uSimPhase.value = simPhase;
       u.uBaseMoisture.value = Math.max(0, Math.min(1, params.baseMoisture));
       u.uInstability.value = Math.max(0, Math.min(1, params.instability));
       u.uConvectionPhase.value = Math.max(0, Math.min(1, params.convectionPhase));
 
       (u.uWindU.value as Vector4).set(params.windU[0], params.windU[1], params.windU[2], params.windU[3]);
       (u.uWindV.value as Vector4).set(params.windV[0], params.windV[1], params.windV[2], params.windV[3]);
-      (u.uRegime.value as Vector4).set(params.regime[0], params.regime[1], params.regime[2], params.regime[3]);
-      (u.uBuoyancy.value as Vector4).set(params.buoyancy[0], params.buoyancy[1], params.buoyancy[2], params.buoyancy[3]);
+      (u.uShearU.value as Vector4).set(params.shearU[0], params.shearU[1], params.shearU[2], params.shearU[3]);
+      (u.uShearV.value as Vector4).set(params.shearV[0], params.shearV[1], params.shearV[2], params.shearV[3]);
+      (u.uStability.value as Vector4).set(params.stability[0], params.stability[1], params.stability[2], params.stability[3]);
+      (u.uIceFrac.value as Vector4).set(params.iceFrac[0], params.iceFrac[1], params.iceFrac[2], params.iceFrac[3]);
       (u.uTargetCover.value as Vector4).set(params.targetCover[0], params.targetCover[1], params.targetCover[2], params.targetCover[3]);
       (u.uActive.value as Vector4).set(params.activeLanes[0], params.activeLanes[1], params.activeLanes[2], params.activeLanes[3]);
 
       const prevTarget = r.getRenderTarget();
       const prevAutoClear = r.autoClear;
       r.autoClear = false;
-      r.setRenderTarget(dst);
-      r.render(simScene, simCam);
-      r.setRenderTarget(prevTarget);
-      r.autoClear = prevAutoClear;
 
-      ping = 1 - ping;
-      initialized = true;
-      return dst.texture;
+      const runPass = (initFlag: boolean, stepDt: number) => {
+        const src = ping === 0 ? rtA! : rtB!;
+        const dst = ping === 0 ? rtB! : rtA!;
+        simPhase = (simPhase + stepDt * 0.06) % 628.3185;
+        u.uStateTex.value = src.texture;
+        u.uInitMode.value = initFlag ? 1.0 : 0.0;
+        u.uDtSec.value = stepDt;
+        u.uSimPhase.value = simPhase;
+        r.setRenderTarget(dst);
+        r.render(simScene!, simCam!);
+        ping = 1 - ping;
+        return dst.texture;
+      };
+
+      let outTex: Texture;
+      try {
+        if (doInit) {
+          outTex = runPass(true, 0);
+          // 시간 스크럽·장면 전환 직후 첫 프레임부터 성숙한 구름 상태를 보여주도록 즉시 워밍업(Zero-GC)
+          const prewarm = Math.max(0, Math.min(16, params.prewarmSteps ?? 8));
+          for (let k = 0; k < prewarm; k++) {
+            outTex = runPass(false, 2.5);
+          }
+        } else {
+          outTex = runPass(false, dtSec);
+        }
+        initialized = true;
+      } finally {
+        r.setRenderTarget(prevTarget);
+        r.autoClear = prevAutoClear;
+      }
+      return outTex;
     },
     dispose() {
       active = false;

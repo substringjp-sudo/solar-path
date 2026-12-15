@@ -251,10 +251,13 @@ export function runVolStage2(c: VolC2) {
    *   세기 = 2.5·10⁻⁶(보름달/해, 14 등급) × 10^(−0.4·(0.026α + 4·10⁻⁹α⁴)), α = 위상각 ≈ 180° − 이각(Allen).
    */
   const moonVec = new Vector3();
+  const altInvNue = new Matrix4();
+  const altLocalVec = new Vector3();
   let moonGain = 0;   // 0 이면 해가 빛, 아니면 달빛 세기(해 대비)
   const altOf = (v: Vector3) => {
-    const local = v.clone().transformDirection(vst.curNue.clone().invert());
-    return (Math.asin(Math.max(-1, Math.min(1, local.y))) * 180) / Math.PI;
+    altInvNue.copy(vst.curNue).invert();
+    altLocalVec.copy(v).transformDirection(altInvNue);
+    return (Math.asin(Math.max(-1, Math.min(1, altLocalVec.y))) * 180) / Math.PI;
   };
   vst.lastTrueSunAlt = 90;
   let moonBlend = 0;
@@ -278,13 +281,14 @@ export function runVolStage2(c: VolC2) {
       const appAlt = sunAlt + (getApparentAltitude(sunAlt) - sunAlt) * refW;
       const dAltRad = ((appAlt - sunAlt) * Math.PI) / 180;
       if (Math.abs(dAltRad) > 1e-5) {
-        const local = sun.clone().transformDirection(vst.curNue.clone().invert());
-        const hLen = Math.hypot(local.x, local.z);
+        altInvNue.copy(vst.curNue).invert();
+        altLocalVec.copy(sun).transformDirection(altInvNue);
+        const hLen = Math.hypot(altLocalVec.x, altLocalVec.z);
         if (hLen > 1e-6) {
           const appRad = (appAlt * Math.PI) / 180;
           const c = Math.cos(appRad) / hLen;
-          local.set(local.x * c, Math.sin(appRad), local.z * c).transformDirection(vst.curNue).normalize();
-          sun.copy(local);
+          altLocalVec.set(altLocalVec.x * c, Math.sin(appRad), altLocalVec.z * c).transformDirection(vst.curNue).normalize();
+          sun.copy(altLocalVec);
         }
       }
     }
@@ -292,9 +296,9 @@ export function runVolStage2(c: VolC2) {
     moonBlend = 0;
     rawMoonGain = 0;
     rawMoonAlt = -90;
-    // 시민박명(-6°)과 항해박명(-11.5°) 동안에도 달이 떠 있으면 잔류 달빛을 추적해
-    // -11.5° 광원 전환 경계에서 하늘·구름·건물 조도가 뚝 떨어지지 않고 연속 이어지게 합니다.
-    if (opt.moonLight && sunAlt < -4.0) {
+    // 각도 문턱(sunAlt < -4°) 없이 달의 위치와 물리 조도비를 항상 연속 계산합니다.
+    // 낮에는 태양 복사량이 6자릿수 크므로 달빛이 자연히 묻히고, 박명·야간에 연속 전이합니다.
+    if (opt.moonLight) {
       const obsElevM = vst.lastInput ? Math.max(0, (vst.lastInput.heightM ?? 0) + (vst.lastInput.altitudeM ?? 2)) : 0;
       if (vst.lastInput) {
         const mp = getMoonPositionPrecise(date, vst.lastInput.lat, vst.lastInput.lon, obsElevM);
@@ -681,6 +685,12 @@ export function runVolStage2(c: VolC2) {
     au.get('farMacroLutU')!.value = macroLutVectors(vst.macro ? vst.macro.lut : null);
     au.get('farMacroOn')!.value = vst.macro ? 1 : 0;
     au.get('farMacroExtentKm')!.value = vst.macro ? vst.macro.extentKm : 768;
+    const growthTex = opt.cloudEngine === 'custom' && gpuCloudGrowthSim.active ? gpuCloudGrowthSim.texture : null;
+    if (au.get('farGrowthTex')) au.get('farGrowthTex')!.value = growthTex;
+    if (au.get('farGrowthOn')) au.get('farGrowthOn')!.value = growthTex ? 1 : 0;
+    if (au.get('farGrowthExtentKm')) au.get('farGrowthExtentKm')!.value = GENUS_TILE_KM;
+    if (au.get('farGrowthStrength')) au.get('farGrowthStrength')!.value = 0.55;
+    if (au.get('farGrowthLane')) (au.get('farGrowthLane')!.value as Vector4).set(s[0], s[1], s[2], s[3]);
   };
   const fillBandWind = (band: MacroBand, out: [number, number]) => {
     out[0] = 0;
@@ -785,18 +795,26 @@ export function runVolStage2(c: VolC2) {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (au?.get('farMacroTexAB')) au.get('farMacroTexAB')!.value = simTex;
   };
-  // Zero-GC 스크래치 버퍼 (4층 근거리 구름 성장 PDE 입력용)
+  // Zero-GC 스크래치 버퍼 (4층 근거리 구름 성장 연속 열역학 PDE 입력용)
   const growthWindU: [number, number, number, number] = [0, 0, 0, 0];
   const growthWindV: [number, number, number, number] = [0, 0, 0, 0];
-  const growthRegime: [number, number, number, number] = [0, 0, 0, 0];
-  const growthBuoyancy: [number, number, number, number] = [0.5, 0.5, 0.5, 0.5];
+  const growthShearU: [number, number, number, number] = [0, 0, 0, 0];
+  const growthShearV: [number, number, number, number] = [0, 0, 0, 0];
+  const growthStability: [number, number, number, number] = [0.5, 0.5, 0.5, 0.5];
+  const growthIceFrac: [number, number, number, number] = [0, 0, 0, 0];
   const growthCover: [number, number, number, number] = [0, 0, 0, 0];
   const growthActive: [number, number, number, number] = [0, 0, 0, 0];
-  /** 매 프레임 GPU 핑퐁 FBO(2×2 아틀라스)에서 4층 근거리 구름 생성·성장 PDE 를 1스텝 실행합니다 (readPixels 0회). */
+  /** 매 프레임 GPU 핑퐁 FBO(2×2 아틀라스)에서 4층 근거리 구름 성장 연속 PDE 를 실행합니다 (readPixels 0회). */
   const stepGpuCloudGrowth = (dtSec: number, forceReset = false) => {
-    if (opt.cloudEngine !== 'custom' || !gpuCloudGrowthSim.active || !vst.weather || !vst.lastInput) return;
+    const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
+    if (opt.cloudEngine !== 'custom' || !gpuCloudGrowthSim.active || !vst.weather || !vst.lastInput) {
+      if (au?.get('farGrowthOn')) au.get('farGrowthOn')!.value = 0;
+      return;
+    }
     if (!forceReset && vst.isInteracting) return;
-    const tm = thermoMoistureOf(vst.lastInput.thermo);
+    const th = vst.lastInput.thermo;
+    const tm = thermoMoistureOf(th);
+    const tSurfC = (typeof th?.t2mC === 'number' && Number.isFinite(th.t2mC)) ? th.t2mC : 15.0;
     const fx = vst.customFx;
     let convPhase = 0.5;
     if (fx.convectionPhase === 'auto') {
@@ -814,26 +832,41 @@ export function runVolStage2(c: VolC2) {
       const act = !!(cl && inp && cl.height > 0 && cl.densityScale > 0 && inp.cover > 0);
       growthActive[i] = act ? 1 : 0;
       if (!act) {
-        growthWindU[i] = 0; growthWindV[i] = 0; growthRegime[i] = 2; growthBuoyancy[i] = 0.2; growthCover[i] = 0;
+        growthWindU[i] = 0; growthWindV[i] = 0; growthShearU[i] = 0; growthShearV[i] = 0;
+        growthStability[i] = 0.2; growthIceFrac[i] = 0; growthCover[i] = 0;
         continue;
       }
       anyActive = true;
-      growthWindU[i] = g ? flowParam(g, 'windU', 0) : 0;
-      growthWindV[i] = g ? flowParam(g, 'windV', 0) : 0;
+      const wu = g ? flowParam(g, 'windU', 0) : 0;
+      const wv = g ? flowParam(g, 'windV', 0) : 0;
+      growthWindU[i] = wu;
+      growthWindV[i] = wv;
+      // 상층 바람과의 연속 연직 시어 (2→7 km 고도 연속 보간으로 모루·권운결의 풍하측 연신 구동)
+      const midAltKm = (cl.altitude + 0.5 * cl.height) * 0.001;
+      const shearAltT = Math.max(0, Math.min(1, (midAltKm - 2.0) / 5.0));
+      const shearAltW = shearAltT * shearAltT * (3 - 2 * shearAltT);
+      const upperU = uFrame.windMid[0] + (uFrame.windHigh[0] - uFrame.windMid[0]) * shearAltW;
+      const upperV = uFrame.windMid[1] + (uFrame.windHigh[1] - uFrame.windMid[1]) * shearAltW;
+      growthShearU[i] = Math.max(-40, Math.min(40, (upperU - wu) * 0.45));
+      growthShearV[i] = Math.max(-40, Math.min(40, (upperV - wv) * 0.45));
       growthCover[i] = Math.max(0, Math.min(1, inp.cover));
-      const gen = g?.genus;
-      if (gen === 'cb' || gen === 'cbanvil') { growthRegime[i] = 0; growthBuoyancy[i] = 1.0; }
-      else if (gen === 'cg') { growthRegime[i] = 0; growthBuoyancy[i] = 0.85; }
-      else if (gen === 'cu') { growthRegime[i] = 0; growthBuoyancy[i] = 0.65; }
-      else if (gen === 'sc' || gen === 'ac') { growthRegime[i] = 1; growthBuoyancy[i] = 0.45; }
-      else if (gen === 'ci' || gen === 'cs') { growthRegime[i] = 3; growthBuoyancy[i] = 0.15; }
-      else { growthRegime[i] = 2; growthBuoyancy[i] = 0.25; }
+      // 연속 온도 기반 빙정 분율 (표준 감률 6.5°C/km, 0°C → -38°C Wegener-Bergeron-Findeisen 전이)
+      const tLayerC = tSurfC - 6.5 * midAltKm;
+      const iceT = Math.max(0, Math.min(1, -tLayerC / 38.0));
+      growthIceFrac[i] = iceT * iceT * (3 - 2 * iceT);
+      // 연속 대류 불안정도: CAPE 기반 대기 불안정도 + 구름 연직 두께(발달 깊이)로 연속 산출 (운종 if 분기 제거)
+      const depthInstab = Math.max(0, Math.min(1, (cl.height - 600) / 5200));
+      const lowBaseW = 1 - Math.max(0, Math.min(1, (midAltKm - 1.5) / 6.5));
+      growthStability[i] = Math.max(0.05, Math.min(1, 0.35 * tm.instability + 0.45 * depthInstab + 0.20 * lowBaseW * tm.instability));
     }
-    if (!anyActive) return;
+    if (!anyActive) {
+      if (au?.get('farGrowthOn')) au.get('farGrowthOn')!.value = 0;
+      return;
+    }
     const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
     const macroMix = uFrame.macroOn ? uFrame.macroMix : (vst.macro?.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0);
     const macroExtentKm = vst.macro ? vst.macro.extentKm : 768;
-    gpuCloudGrowthSim.step(renderer, {
+    const gTex = gpuCloudGrowthSim.step(renderer, {
       seedTex: vst.weather,
       macroTex,
       macroMix,
@@ -845,14 +878,19 @@ export function runVolStage2(c: VolC2) {
       convectionPhase: convPhase,
       windU: growthWindU,
       windV: growthWindV,
-      regime: growthRegime,
-      buoyancy: growthBuoyancy,
+      shearU: growthShearU,
+      shearV: growthShearV,
+      stability: growthStability,
+      iceFrac: growthIceFrac,
       targetCover: growthCover,
       activeLanes: growthActive,
       forceReset,
+      prewarmSteps: 8,
     });
+    if (au?.get('farGrowthTex')) au.get('farGrowthTex')!.value = gTex;
+    if (au?.get('farGrowthOn')) au.get('farGrowthOn')!.value = gTex ? 1 : 0;
   };
-  // Zero-GC 스크래치 버퍼 (매 프레임 GPU 원거리 태양광 추적기 입력용)
+  // Zero-GC 스크래치 버퍼 (매 프레임 GPU 원거리 광선 추적기 입력용)
   const farSunInvNue = new Matrix4();
   const farSunSl = new Vector3();
   const farSunObs: [number, number, number] = [0, 0, 0];
@@ -861,11 +899,10 @@ export function runVolStage2(c: VolC2) {
     mid: [2.5, 6.0],
     high: [7.0, 11.0],
   };
-  /** 저고도 태양(< 12°)일 때 GPU FBO(64×64)에서 실시간 PDE 구름 + 광역 DEM 산맥 차폐를 함께 추적합니다 (readPixels 0회). */
+  /** 각도 컷오프(12°) 없이 GPU FBO(64×64)에서 실시간 PDE 구름 + 광역 DEM 산맥 차폐를 연속 추적합니다 (readPixels 0회). */
   const stepGpuFarSun = () => {
     if (opt.cloudEngine !== 'custom' || !opt.farSun || !gpuFarSun.active || !vst.lastInput) return;
-    const farSunT = Math.min(1, Math.max(0, (12 - vst.lastSunAltForLight) / 4.0));
-    if (farSunT <= 0) return;
+    if (vst.lastSunAltForLight <= -18) return;
     const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
     if (!macroTex && !gpuFarSun.hasDem) return;
 
@@ -1014,11 +1051,11 @@ export function runVolStage2(c: VolC2) {
     const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
     const macroMix = uFrame.macroOn ? uFrame.macroMix : (vst.macro?.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0);
     const terrainDistTex = Number(cu.terrainDistOn?.value ?? 0) > 0.5 ? (cu.terrainDistBuffer?.value as Texture | null) : null;
-    const farSunT = Math.min(1, Math.max(0, (12 - vst.lastSunAltForLight) / 4.0));
-    const farSunW = farSunT * farSunT * (3 - 2 * farSunT);
+    // 각도 문턱(12°) 없이 연속 투과율 맵 적용: gpuFarSun 은 고고도에서 자연히 T → 1.0 으로 수렴합니다.
     const gpuFarTex = gpuFarSun.active && (uFrame.macroOn || gpuFarSun.hasDem) ? gpuFarSun.texture : null;
-    const farSunTex = opt.farSun && farSunW > 0 ? (gpuFarTex ?? (vst.farMap ? vst.farMap.map.tex : null)) : null;
-    const farSunWeight = farSunTex ? farSunW : 0;
+    const cpuFarT = Math.min(1, Math.max(0, (12 - vst.lastSunAltForLight) / 4.0));
+    const farSunTex = opt.farSun ? (gpuFarTex ?? (cpuFarT > 0 && vst.farMap ? vst.farMap.map.tex : null)) : null;
+    const farSunWeight = farSunTex ? (gpuFarTex ? 1.0 : cpuFarT * cpuFarT * (3 - 2 * cpuFarT)) : 0;
     if (cu.cityUp?.value) uFrame.cityUp.copy(cu.cityUp.value as Vector3);
     else uFrame.cityUp.set(0, 0, 0);
     if (cu.cloudHazeP?.value) uFrame.hazeP.copy(cu.cloudHazeP.value as Vector2);
@@ -1091,6 +1128,10 @@ export function runVolStage2(c: VolC2) {
     ci.cloudAirShade = Number(au?.get('cloudAirShade')?.value ?? 0);
     ci.cloudSkyT = Number(au?.get('cloudSkyT')?.value ?? 1);
     ci.moonLightW = Number(au?.get('moonLightW')?.value ?? 0);
+    uFrame.moonDir.copy(moonVec);
+    ci.moonDir = uFrame.moonDir;
+    // 태양 단위 버퍼(moonGain == 0)에서는 달의 물리 복사비(rawMoonGain)를 각도 문턱 없이 동시 합산
+    ci.moonIrrRatio = moonGain > 0 ? 0 : rawMoonGain;
     ci.diff3D = Number(cu.genusDiff3D?.value ?? 0);
     ci.skyLightScale = clouds.skyLightScale;
     ci.groundBounceScale = clouds.groundBounceScale;
@@ -1229,17 +1270,21 @@ export function runVolStage2(c: VolC2) {
     stepGpuFarSun();
     stepCustomClouds(dt);
   };
+  const far2dNorth = new Vector3();
+  const far2dUp = new Vector3();
+  const far2dEast = new Vector3();
+  const far2dAltCorr = new Vector3();
+  const far2dOrigin = new Vector3();
   const applyFar2DState = (plan: WeatherPlan, tex: Texture, nue: Matrix4, position: Vector3) => {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (!au) return;
-    const north = new Vector3(), up = new Vector3(), east = new Vector3();
-    nue.extractBasis(north, up, east);
-    const altCorr = getAltitudeCorrectionOffset(position, atmosphereParams.bottomRadius, Ellipsoid.WGS84, new Vector3());
+    nue.extractBasis(far2dNorth, far2dUp, far2dEast);
+    getAltitudeCorrectionOffset(position, atmosphereParams.bottomRadius, Ellipsoid.WGS84, far2dAltCorr);
     const [ox, oy] = plan.useGenus ? vst.tsunObsKm : [0, 0];
-    const origin = position.clone().add(altCorr).addScaledVector(east, -ox * 1000).addScaledVector(north, -oy * 1000);
-    (au.get('farOriginKm')!.value as Vector3).copy(origin).multiplyScalar(0.001);
-    (au.get('farEast')!.value as Vector3).copy(east).normalize();
-    (au.get('farNorth')!.value as Vector3).copy(north).normalize();
+    far2dOrigin.copy(position).add(far2dAltCorr).addScaledVector(far2dEast, -ox * 1000).addScaledVector(far2dNorth, -oy * 1000);
+    (au.get('farOriginKm')!.value as Vector3).copy(far2dOrigin).multiplyScalar(0.001);
+    (au.get('farEast')!.value as Vector3).copy(far2dEast).normalize();
+    (au.get('farNorth')!.value as Vector3).copy(far2dNorth).normalize();
     au.get('farTileKm')!.value = GENUS_TILE_KM;
     au.get('farWeatherTex')!.value = tex ?? null;
     au.get('farWeatherOn')!.value = tex ? 1 : 0;
