@@ -1009,21 +1009,24 @@ export function patchAerialAtmosphereEffect(
       '  float hFwdBeam = smoothstep(-0.15, 0.92, hCosS);',
       '  float hBrokenGate = smoothstep(0.95, 0.68, hEffShade);',
       '  float hCurtainGain = mix(1.0, hCurtainLit * hAvgUnshade, 0.65 * hAerosolVis * hBrokenGate) * (1.0 + max(0.0, hCurtainContrast) * (0.50 + 0.65 * hFwdBeam) * hAerosolVis);',
-      '  vec3 hSunEBg = hSunE * hTerSunVis * clamp(hCurtainGain, 0.10, 1.8);',
+      // 태양 방향(hCosS→1) 시선이 불투명 구름(hClCov→1)에 막히면 카메라~구름 사이 공기 기둥도 그 구름의 본영(umbra) 안에 들어가므로
+      // 구름 조금(전역 shade 낮음) 상태에서도 구름 중심 위로 거짓 하얀 태양 글로우(gFwd=0.96)가 덮이지 않도록 국소 차폐합니다.
+      '  float hSelfSunOcc = smoothstep(0.68, 0.985, hCosS) * smoothstep(0.28, 0.86, hClCov);',
+      '  vec3 hSunEBg = hSunE * hTerSunVis * clamp(hCurtainGain, 0.10, 1.8) * (1.0 - 0.88 * hSelfSunOcc);',
       '  volEvalHaze(hRd, hUp, hNSun, hSunEBg, hSkyE, hUBg, hTBg, hLBg);',
-      // 구름 앞 연무: 구름 덮개(hClCov)와 3D 빛커튼 투과율(hCurtainLit)만 반영해 물리적 단일산란·확산산란을 계산합니다.
+      // 구름 앞 연무: 구름 덮개(hClCov), 3D 빛커튼 투과율(hCurtainLit), 국소 구름 본영(hSelfSunOcc)을 반영해 물리적 단일산란·확산산란을 계산합니다.
       '  float hCloudTopEff = min(max(cloudAirTopKm, 1.2), 2.6);',
       '  float hOwnFrac = clamp((hCloudTopEff / max(hClKm, 0.4)) * hClCov * (1.0 - 0.85 * hCurtainLit), 0.0, 0.42);',
-      '  float hFwdBlock = smoothstep(0.25, 0.92, hCosS) * smoothstep(0.30, 0.88, hClCov) * (1.0 - smoothstep(0.15, 0.65, hCurtainLit));',
+      '  float hFwdBlock = max(smoothstep(0.25, 0.92, hCosS) * smoothstep(0.30, 0.88, hClCov) * (1.0 - smoothstep(0.15, 0.65, hCurtainLit)), hSelfSunOcc);',
       '  vec3 hSkyECl = hSkyE * mix(1.0, cloudSkyT, 0.45 * hOwnFrac);',
-      '  vec3 hSunECl = hSunEBg * (1.0 - 0.35 * hOwnFrac) * (1.0 - 0.78 * hFwdBlock);',
+      '  vec3 hSunECl = hSunEBg * (1.0 - 0.35 * hOwnFrac) * (1.0 - 0.95 * hFwdBlock);',
       '  volEvalHaze(hRd, hUp, hNSun, hSunECl, hSkyECl, hUCl, hTCl, hLCl);',
       // 빛커튼 쉬머: 구름 틈새가 있을 때(hBrokenGate)만 에어로졸 농도와 전방 산란각에 비례해 가산합니다.
       '  float hCurtainShaft = max(0.0, hCurtainLit - 0.25 * hClCov) * smoothstep(0.02, 0.28, hEffShade) * hBrokenGate;',
       '  float hVeilPhase = (0.22 + 0.78 * pow(max(0.0, hCosS), 2.2)) * smoothstep(-0.08, 0.38, hS) * (1.0 - smoothstep(0.45, 0.92, hS));',
       '  vec3 hCurtainGlow = hSunE * hAvgUnshade * hTerSunVis * (hCurtainShaft * (0.45 + 0.75 * max(0.0, hCurtainContrast))) * hVeilPhase * (1.0 - hTBg) * (0.035 * hAerosolVis);',
-      '  hLBg += hCurtainGlow;',
-      '  hLCl += hCurtainGlow * (1.0 - 0.55 * hOwnFrac) * (1.0 - 0.85 * hFwdBlock);',
+      '  hLBg += hCurtainGlow * (1.0 - 0.85 * hSelfSunOcc);',
+      '  hLCl += hCurtainGlow * (1.0 - 0.55 * hOwnFrac) * (1.0 - 0.92 * hFwdBlock);',
       '  vec3 hBgPart = max(outputColor.rgb - hClPart, vec3(0.0));',
       '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
       '  vec3 hFogPart = ((1.0 - hClMix) * hLBg + hClMix * hLCl) * (1.0 + hStipple * 0.025);',

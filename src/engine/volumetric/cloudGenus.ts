@@ -118,6 +118,10 @@ export interface GenusParams extends Partial<FlowLayerParams> {
   topQuantile?: number;
   /** §141 takram 세로 밀도 단면의 밑면 값(constantTerm; 선형항 = 1 − 이 값). 기본 0.25(takram) — 밑면 밀도가 꼭대기의 ¼ 이라 모양 잡음에 깎여 '버섯 줄기'가 됨. */
   profileBase?: number;
+  /** 대기 안정도 기반 난류 지수 (0 = 강한 안정 성층·잔잔함, 0.5 = 중립 혼합, 1 = 강한 대류·전단·돌풍 난류) */
+  turbulence?: number;
+  /** 중력파/파상운 결맞음 지수 (0 = 비조직적 등방 난류, 1 = 안정 성층 + 적정 연직 시어에서 국지 파상운 발현) */
+  waveCoherence?: number;
 }
 
 /**

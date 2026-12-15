@@ -57,12 +57,15 @@ export interface UnifiedFrameState {
   readonly macroBand: Vector4;
   readonly moonDir: Vector3;
   readonly cityUp: Vector3;
+  readonly nightCloudAmb: Vector3;
+  readonly cityShiftM: Vector2;
   readonly hazeP: Vector2;
   readonly jitterGrid: Vector2;
   readonly lightningPos: Vector4;
   readonly lightningColor: Vector4;
   readonly orographicP: Vector4;
   readonly anvilLanes: Vector4;
+  readonly turbulence: Vector4;
   readonly overlay: { map: Texture };
   readonly cloudInput: CustomCloudRenderInput;
 
@@ -105,12 +108,15 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
   const macroBand = new Vector4(-1, -1, -1, -1);
   const moonDir = new Vector3(0, -1, 0);
   const cityUp = new Vector3();
+  const nightCloudAmb = new Vector3();
+  const cityShiftM = new Vector2();
   const hazeP = new Vector2(0, 1);
   const jitterGrid = new Vector2(480, 480);
   const lightningPos = new Vector4(0, 0, 0, 1200);
   const lightningColor = new Vector4(0.82, 0.90, 1.0, 0);
   const orographicP = new Vector4(0, 450, 0, 320);
   const anvilLanes = new Vector4(0, 0, 0, 0);
+  const turbulence = new Vector4(0.45, 0.45, 0.45, 0.45);
   const overlay = { map: initialOverlayTex };
 
   const cloudInput: CustomCloudRenderInput = {
@@ -183,6 +189,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     cellAmp: undefined,
     cellLamKm: undefined,
     cellDir: undefined,
+    turbulence,
     billowOn: false,
     billowLanes: undefined,
     billowP: undefined,
@@ -195,6 +202,12 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     sunRadToLum: undefined,
     skyRadToLum: undefined,
     cityUp,
+    nightCloudAmb,
+    cityTex: null,
+    cityTexOn: false,
+    cityExtentM: 120000,
+    cityShiftM,
+    cityFallback: 0,
     hazeP,
     cloudAirShade: 0,
     cloudSkyT: 1,
@@ -270,12 +283,15 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     macroBand,
     moonDir,
     cityUp,
+    nightCloudAmb,
+    cityShiftM,
     hazeP,
     jitterGrid,
     lightningPos,
     lightningColor,
     orographicP,
     anvilLanes,
+    turbulence,
     overlay,
     cloudInput,
 

@@ -21,7 +21,7 @@ import type { MetarObs } from '../../utils/weather/metar';
 import { visibilityFromReports } from '../../utils/weather/metarRing';
 import { assimilateObserverWeather, assimilateMacroRing, type AssimilationDiagnostics } from '../../utils/weather/dataAssimilation';
 import type { HazeInput, VolumetricLayerInput, VolumetricSceneInput } from './volumetricScene';
-import { GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt, type ThermoInput } from './cloudPhysics';
+import { atmosphericStabilityState, GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt, type ThermoInput } from './cloudPhysics';
 
 /**
  * 예보 종류 → 렌더 종류. 아직 렌더에 없는 종류는 가장 가까운 것으로 물러나고(§126 D3 에서 채움),
@@ -845,15 +845,27 @@ function particleStage(c: C3) {
 
 /** 층별 흐름 옵션(flowOpts) 만드는 함수. */
 function flowOptsStage(c: C4) {
-  const { macro, q5, hasDayWind, Wpat, shearOf, flowSeed, thermo, pStateLow, pStateMid, pStateHigh } = c;
+  const { obs, macro, q5, hasDayWind, Wpat, shearOf, flowSeed, thermo, pStateLow, pStateMid, pStateHigh } = c;
   const NBAND: Record<'low' | 'mid' | 'high', [number, number]> = { low: [1000, 2500], mid: [3000, 6000], high: [7000, 11000] };
   const flowOpts = (band: 'low' | 'mid' | 'high') => {
     const [u, v] = Wpat[band], [su, sv] = shearOf(band);
     const nB = !hasDayWind ? bruntN(thermo, NBAND[band][0], NBAND[band][1]) : (band === 'high' ? 0.014 : 0.012);
     const mGrad = macro[band];
     const pBand = band === 'low' ? pStateLow : band === 'mid' ? pStateMid : pStateHigh;
+    const stab = atmosphericStabilityState({
+      thermo,
+      zLoM: NBAND[band][0],
+      zHiM: NBAND[band][1],
+      windSpeedMps: Math.hypot(u, v) / 3.6,
+      shearPerSec: Math.hypot(su, sv) / 3.6 / (band === 'low' ? 2500 : band === 'mid' ? 3500 : 4000),
+      gustKmh: obs.gustKmh,
+      showersMm: obs.showers,
+      band,
+    });
     return {
       windU: q5(u), windV: q5(v), shearU: su, shearV: sv, flowSeed,
+      turbulence: stab.turbulence,
+      waveCoherence: stab.waveCoherence,
       ...(nB != null ? { flowN: nB } : {}),
       ...(pBand && pBand.spectralSigmaKm > 0 ? { spectralSigmaKm: pBand.spectralSigmaKm } : {}),
       ...(pBand ? { flowLifeSec: pBand.lifeSec, effectiveG: pBand.effectiveG } : {}),

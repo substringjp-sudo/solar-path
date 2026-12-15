@@ -92,7 +92,7 @@ in vec2 vUv;
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragDepth;
 
-// ── 11개 고정 샘플러 (모바일 16유닛 한도 대비 5유닛 여유) ──
+// ── 12개 고정 샘플러 (모바일 16유닛 한도 대비 4유닛 여유) ──
 uniform sampler2D tWeather;       // 1. 4층 로컬 날씨 타일 (RGBA)
 uniform sampler2D tMacro;         // 2. 256x256 GPU PDE 또는 2N×N A|B 거시 기상장 (RGBA)
 uniform sampler2D tMacroLut;      // 3. 64×1 매크로 히스토그램 문턱 LUT (RGBA, LinearFilter)
@@ -104,6 +104,7 @@ uniform sampler2D tIrradiance;    // 8. Bruneton 대기 하늘 조도 LUT
 uniform sampler2D tNoiseTile;     // 9. 세포 무늬(RGB) + 가장자리 거칠기(A) 256² 타일
 uniform sampler3D tWave;          // 10. 흐린 날/비구름 3D 파동장 (R16F, 레인 0)
 uniform sampler2D tGrowth;        // 11. 4층 근거리 구름 성장 PDE 2x2 아틀라스 (R=qv, G=qc, B=w, A=m)
+uniform sampler2D tCity;          // 12. 관측점 주변 ±60km 야간 도시광 지도 (R16F, 바다/암천=0)
 uniform float uGrowthOn;
 uniform float uGrowthExtentM;
 uniform float uGrowthStrength;
@@ -190,6 +191,7 @@ uniform vec4 uGrainDir;           // 바람 방향 (rad)
 uniform vec4 uCellAmp;            // 레인별 세포 세기 (0=끔)
 uniform vec4 uCellLamKm;          // 레인별 세포 파장 (km)
 uniform vec4 uCellDir;            // 레인별 바람 방향 (rad)
+uniform vec4 uTurbulence;         // 레인별 대기 불안정·시어 기반 난류 강도 [0..1]
 uniform float uBillowOn;          // 뭉게구름 혹 활성 (0/1)
 uniform vec4 uBillowLanes;        // 레인별 혹 활성 (0/1)
 uniform vec4 uBillowP;            // (lambdaM, amp, bias, carve)
@@ -204,6 +206,11 @@ uniform vec3 uSolarIrradiance;
 uniform vec3 uSunRadToLum;
 uniform vec3 uSkyRadToLum;
 uniform vec3 uCityUp;
+uniform vec3 uNightCloudAmb;
+uniform float uCityTexOn;
+uniform float uCityExtentM;
+uniform vec2 uCityShiftM;
+uniform float uCityFallback;
 uniform vec2 uHazeP;              // (aod, alpha)
 uniform float uCloudAirShade;
 uniform float uCloudSkyT;
@@ -296,23 +303,26 @@ mediump float genusSheetW(vec2 pKm) {
   return smoothstep(-0.45, 0.45, 0.6 * a + 0.4 * b);
 }
 
-mediump vec4 genusSheetMix(mediump vec4 a, mediump vec4 b, mediump vec4 w) {
-  mediump vec4 m = mix(a, b, w);
-  mediump vec4 s = max(sqrt((vec4(1.0) - w) * (vec4(1.0) - w) + w * w), vec4(1e-4));
-  mediump vec4 dryMix = clamp(vec4(0.5) + (m - vec4(0.5)) / s, vec4(0.0), vec4(1.0));
-  mediump vec4 ua = sqrt(max(a, vec4(0.0)));
-  mediump vec4 ub = sqrt(max(b, vec4(0.0)));
-  mediump vec4 mu = mix(ua, ub, w);
-  mediump vec4 al = min(w, vec4(1.0) - w);
-  mediump vec4 be = max(vec4(1.0) - al, vec4(1e-4));
-  mediump vec4 denom = max(2.0 * al * be, vec4(1e-5));
-  mediump vec4 fLo = (mu * mu) / denom;
-  mediump vec4 fMid = (mu - 0.5 * al) / be;
-  mediump vec4 fHi = vec4(1.0) - ((vec4(1.0) - mu) * (vec4(1.0) - mu)) / denom;
-  mediump vec4 uCdf = mix(mix(fLo, fMid, step(al, mu)), fHi, step(be, mu));
-  mediump vec4 uSat = mix(mu, clamp(uCdf, vec4(0.0), vec4(1.0)), step(vec4(1e-3), al));
-  mediump vec4 satMix = max(uSat * uSat, min(a, b) * vec4(0.85));
-  mediump vec4 bothSat = smoothstep(vec4(0.0), vec4(1.5 / 255.0), min(a, b));
+mediump vec4 genusSheetMix(mediump vec4 aIn, mediump vec4 bIn, mediump vec4 wIn) {
+  vec4 a = clamp(vec4(aIn), vec4(0.0), vec4(1.0));
+  vec4 b = clamp(vec4(bIn), vec4(0.0), vec4(1.0));
+  vec4 w = clamp(vec4(wIn), vec4(0.0), vec4(1.0));
+  vec4 m = mix(a, b, w);
+  vec4 s = max(sqrt((vec4(1.0) - w) * (vec4(1.0) - w) + w * w), vec4(1e-3));
+  vec4 dryMix = clamp(vec4(0.5) + (m - vec4(0.5)) / s, vec4(0.0), vec4(1.0));
+  vec4 ua = sqrt(a);
+  vec4 ub = sqrt(b);
+  vec4 mu = clamp(mix(ua, ub, w), vec4(0.0), vec4(1.0));
+  vec4 al = min(w, vec4(1.0) - w);
+  vec4 be = max(vec4(1.0) - al, vec4(1e-3));
+  vec4 denom = max(2.0 * al * be, vec4(1e-3));
+  vec4 fLo = clamp((mu * mu) / denom, vec4(0.0), vec4(1.0));
+  vec4 fMid = clamp((mu - 0.5 * al) / be, vec4(0.0), vec4(1.0));
+  vec4 fHi = clamp(vec4(1.0) - ((vec4(1.0) - mu) * (vec4(1.0) - mu)) / denom, vec4(0.0), vec4(1.0));
+  vec4 uCdf = mix(mix(fLo, fMid, step(al, mu)), fHi, step(be, mu));
+  vec4 uSat = mix(mu, uCdf, step(vec4(1e-3), al));
+  vec4 satMix = max(uSat * uSat, min(a, b) * vec4(0.85));
+  vec4 bothSat = smoothstep(vec4(0.0), vec4(1.5 / 255.0), min(a, b));
   return clamp(mix(dryMix, satMix, bothSat), vec4(0.0), vec4(1.0));
 }
 
@@ -323,6 +333,25 @@ mediump float genusLsField(vec2 pKm) {
   float c = sin(dot(pKm, vec2(0.9945, -0.1045)) * (6.2831853 / 144.0) + 2.7);
   float d = sin(dot(pKm, vec2(0.4695, -0.8829)) * (6.2831853 / 37.0) + 0.6);
   return 0.5 + 0.5 * (0.38 * a + 0.28 * b + 0.18 * c + 0.16 * d);
+}
+
+// 비압축성(발산 0) 3옥타브 컬(curl) 난류 왜곡장: 이동 좌표(pAdvKm) 기준 구름·구멍의 면적을 보존하면서
+// 시간에 따라 형태가 뒤틀리고 늘어나고 섞이게 함 (언래핑 driftDistKm 구동으로 시간 스크럽 100% 결정론적)
+vec2 cloudCurlWarpKm(vec2 pAdvKm, float driftDistKm, float salt) {
+  float p1 = dot(pAdvKm, vec2(0.8290, 0.5592)) * 0.34907 + driftDistKm * 0.24 + salt * 1.73;
+  float p2 = dot(pAdvKm, vec2(-0.4384, 0.8988)) * 0.86071 - driftDistKm * 0.46 + salt * 3.11;
+  float p3 = dot(pAdvKm, vec2(0.9511, -0.3090)) * 2.16662 + driftDistKm * 0.82 + salt * 5.27;
+  vec2 c1 = vec2(0.5592, -0.8290) * (0.85 * cos(p1));
+  vec2 c2 = vec2(0.8988,  0.4384) * (0.42 * cos(p2));
+  vec2 c3 = vec2(-0.3090, -0.9511) * (0.19 * cos(p3));
+  return c1 + c2 + c3;
+}
+
+// 영평균 2파 호흡장(-1..1): 전체 운량을 치우치게 하지 않으면서 개별 구름 구멍 크기가 서서히 열리고 닫히게 함
+mediump float cloudHoleBreath(vec2 pAdvKm, float driftDistKm, float salt) {
+  float a = sin(dot(pAdvKm, vec2(0.5878, 0.8090)) * 0.41888 + driftDistKm * 0.29 + salt * 1.91);
+  float b = sin(dot(pAdvKm, vec2(-0.8660, 0.5000)) * 1.01342 - driftDistKm * 0.53 + salt * 3.73);
+  return 0.62 * a + 0.38 * b;
 }
 
 // Bruneton LUT UV 매핑 (tTransmittance: [mu, r] -> 256x64)
@@ -392,8 +421,9 @@ mediump float cloudPhase(mediump float cosTheta, mediump float atten, mediump fl
   return mix(hgPhase(cosTheta, g1), hgPhase(cosTheta, g2), mixW);
 }
 
-mediump float approxMS(mediump float tau, mediump float cosTheta, mediump vec4 ph0, mediump vec4 ph1) {
+mediump float approxMS(mediump float tauIn, mediump float cosTheta, mediump vec4 ph0, mediump vec4 ph1) {
   // ForeScape MULTI_SCATTER_FAST: exp(-tau * 0.5^o) = sqrt 체인으로 exp 8회 → 1회 축소 (수치 완전 동일)
+  mediump float tau = clamp(tauIn, 0.0, 64.0);
   mediump float gC1 = mix(1.25, 2.15, smoothstep(-0.45, 0.75, cosTheta));
   mediump float gC2 = mix(0.28, 0.62, smoothstep(-0.45, 0.75, cosTheta));
   mediump float gSimT = 1.0 / (1.0 + gC1 * tau + gC2 * tau * tau);
@@ -414,17 +444,18 @@ mediump float approxMS(mediump float tau, mediump float cosTheta, mediump vec4 p
 mediump float genusDiffuseField(mediump float tauAbove, mediump float tauTotal, mediump float k) {
   mediump float ta = max(0.0, tauAbove) * 0.15;
   mediump float tt = max(ta, max(0.0, tauTotal) * 0.15);
-  if (tt <= 0.0) return 0.0;
+  if (tt <= 1e-4) return 0.0;
   mediump float T = 1.0 / (1.0 + 0.75 * tt);
   mediump float x = clamp(ta / tt, 0.0, 1.0);
   return max(0.0, (2.0 - T) * (1.0 - x) + T * x - exp(-ta * k));
 }
 
-// 고적운·층적운 Voronoi 세포 변조 (cloudCells.ts 동일 수식, mediump)
-mediump float evalCellLane(vec2 pKm, float lam, float dir, mediump float lw, float footM) {
+// 고적운·층적운 Voronoi 세포 변조 (난류 강도에 따라 풍향 연신 완화 및 등방성 붕괴)
+mediump float evalCellLane(vec2 pKm, float lam, float dir, mediump float lw, float footM, float turb) {
   vec2 w = vec2(sin(dir), cos(dir));
   vec2 n = vec2(-w.y, w.x);
-  vec2 q = vec2(dot(pKm, w) / 1.5, dot(pKm, n)) / (8.0 * max(lam, 0.25));
+  float aniso = mix(1.42, 1.03, clamp(turb, 0.0, 1.0));
+  vec2 q = vec2(dot(pKm, w) / aniso, dot(pKm, n)) / (8.0 * max(lam, 0.25));
   float texelM = 8.0 * max(lam, 0.25) * 1000.0 / 256.0;
   float lod = max(0.0, log2(max(footM, 1.0) / max(texelM, 1.0)) - 1.0);
   mediump vec3 t = textureLod(tNoiseTile, q, lod).rgb;
@@ -455,6 +486,18 @@ mediump float evalBillowField(vec3 qM, float footM) {
     amp *= 0.55;
   }
   return b;
+}
+
+// 관측점 기준 2D 야간 도시광 지도 샘플링 (바다·암천·60km 밖은 0으로 자연 감쇠)
+mediump float sampleCityLight(vec2 planeM) {
+  vec2 relM = planeM - uCityShiftM;
+  if (uCityTexOn > 0.5) {
+    vec2 cUv = relM / max(uCityExtentM, 1000.0) + 0.5;
+    mediump float edgeFade = smoothstep(0.50, 0.42, max(abs(cUv.x - 0.5), abs(cUv.y - 0.5)));
+    if (edgeFade <= 0.001) return 0.0;
+    return clamp(texture(tCity, clamp(cUv, vec2(0.0), vec2(1.0))).r, 0.0, 1.5) * edgeFade;
+  }
+  return uCityFallback * exp(-length(relM) / 25000.0);
 }
 
 // 4층 통합 밀도 평가 (ForeScape Takram 패치 체인 순서 1:1 일치:
@@ -490,16 +533,27 @@ mediump float evalCloudDensity(
   vec2 baseUv = planeM * invTileM;
   mediump vec4 hf = clamp(hFrac, vec4(0.0), vec4(1.0));
 
-  // 1) 로컬 날씨 타일 A + 둘째 무늬판 B(37°·1.618×, 3D 높이 전이)
+  // 1) 로컬 날씨 타일 A + 둘째 무늬판 B(37°·1.618×, 3D 높이 전이) + 차등 컬 난류 변형
   mediump vec4 gLA = vec4(0.0);
   mediump vec4 gSheetDiff = vec4(0.0);
   bool lane0Wave = uWaveOn > 0.5 && inLayer.x > 0.5;
   float mipW = max(0.0, log2(max(footM, 1.0) / max(uTileM / 512.0, 1.0)));
+  float invTileKm = 1000.0 * invTileM;
+  vec2 k0 = vec2(uDriftKmU.x, uDriftKmV.x);
+  vec2 k1 = vec2(uDriftKmU.y, uDriftKmV.y);
+  vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z);
+  vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w);
+  float d0 = length(k0), d1 = length(k1), d2 = length(k2), d3 = length(k3);
+  vec4 tScale = mix(vec4(0.55), vec4(1.65), clamp(uTurbulence, vec4(0.0), vec4(1.0)));
+  vec2 cw0 = (inLayer.x > 0.5) ? cloudCurlWarpKm(pKm + k0, d0, 1.1) * tScale.x : vec2(0.0);
+  vec2 cw1 = (inLayer.y > 0.5) ? cloudCurlWarpKm(pKm + k1, d1, 2.8) * tScale.y : vec2(0.0);
+  vec2 cw2 = (inLayer.z > 0.5) ? cloudCurlWarpKm(pKm + k2, d2, 4.5) * tScale.z : vec2(0.0);
+  vec2 cw3 = (inLayer.w > 0.5) ? cloudCurlWarpKm(pKm + k3, d3, 6.2) * tScale.w : vec2(0.0);
 
-  vec2 u0 = baseUv + vec2(uDriftU.x, uDriftV.x);
-  vec2 u1 = baseUv + vec2(uDriftU.y, uDriftV.y);
-  vec2 u2 = baseUv + vec2(uDriftU.z, uDriftV.z);
-  vec2 u3 = baseUv + vec2(uDriftU.w, uDriftV.w);
+  vec2 u0 = baseUv + vec2(uDriftU.x, uDriftV.x) + cw0 * (0.38 * invTileKm);
+  vec2 u1 = baseUv + vec2(uDriftU.y, uDriftV.y) + cw1 * (0.38 * invTileKm);
+  vec2 u2 = baseUv + vec2(uDriftU.z, uDriftV.z) + cw2 * (0.38 * invTileKm);
+  vec2 u3 = baseUv + vec2(uDriftU.w, uDriftV.w) + cw3 * (0.38 * invTileKm);
   if (inLayer.x > 0.5 && !lane0Wave) gLA.x = textureLod(tWeather, u0 + uLife.xy, mipW).r;
   if (inLayer.y > 0.5) gLA.y = textureLod(tWeather, u1 + uLife.xy, mipW).g;
   if (inLayer.z > 0.5) gLA.z = textureLod(tWeather, u2 + uLife.xy, mipW).b;
@@ -516,19 +570,18 @@ mediump float evalCloudDensity(
   if (uSheetOn > 0.5) {
     mediump vec4 gLB = vec4(0.0);
     mediump vec4 gSw = vec4(0.0);
-    float invTileKm = 1000.0 * invTileM;
-    vec2 k0 = vec2(uDriftKmU.x, uDriftKmV.x);
-    vec2 k1 = vec2(uDriftKmU.y, uDriftKmV.y);
-    vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z);
-    vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w);
-    vec2 b0 = genusSheetB(baseUv + k0 * invTileKm);
-    vec2 b1 = genusSheetB(baseUv + k1 * invTileKm);
-    vec2 b2 = genusSheetB(baseUv + k2 * invTileKm);
-    vec2 b3 = genusSheetB(baseUv + k3 * invTileKm);
-    if (inLayer.x > 0.5 && !lane0Wave) { gLB.x = textureLod(tWeather, b0 + uLife.xy, mipW).r; gSw.x = genusSheetW(pKm + k0); }
-    if (inLayer.y > 0.5) { gLB.y = textureLod(tWeather, b1 + uLife.xy, mipW).g; gSw.y = genusSheetW(pKm + k1); }
-    if (inLayer.z > 0.5) { gLB.z = textureLod(tWeather, b2 + uLife.xy, mipW).b; gSw.z = genusSheetW(pKm + k2); }
-    if (inLayer.w > 0.5) { gLB.w = textureLod(tWeather, b3 + uLife.xy, mipW).a; gSw.w = genusSheetW(pKm + k3); }
+    vec2 cwB0 = (inLayer.x > 0.5 && !lane0Wave) ? cloudCurlWarpKm(pKm + k0, d0, 4.3) * tScale.x : vec2(0.0);
+    vec2 cwB1 = (inLayer.y > 0.5) ? cloudCurlWarpKm(pKm + k1, d1, 6.2) * tScale.y : vec2(0.0);
+    vec2 cwB2 = (inLayer.z > 0.5) ? cloudCurlWarpKm(pKm + k2, d2, 8.1) * tScale.z : vec2(0.0);
+    vec2 cwB3 = (inLayer.w > 0.5) ? cloudCurlWarpKm(pKm + k3, d3, 10.0) * tScale.w : vec2(0.0);
+    vec2 b0 = genusSheetB(baseUv + (k0 + cwB0 * 0.55) * invTileKm);
+    vec2 b1 = genusSheetB(baseUv + (k1 + cwB1 * 0.55) * invTileKm);
+    vec2 b2 = genusSheetB(baseUv + (k2 + cwB2 * 0.55) * invTileKm);
+    vec2 b3 = genusSheetB(baseUv + (k3 + cwB3 * 0.55) * invTileKm);
+    if (inLayer.x > 0.5 && !lane0Wave) { gLB.x = textureLod(tWeather, b0 + uLife.xy, mipW).r; gSw.x = genusSheetW(pKm + k0 + cw0 * 0.5); }
+    if (inLayer.y > 0.5) { gLB.y = textureLod(tWeather, b1 + uLife.xy, mipW).g; gSw.y = genusSheetW(pKm + k1 + cw1 * 0.5); }
+    if (inLayer.z > 0.5) { gLB.z = textureLod(tWeather, b2 + uLife.xy, mipW).b; gSw.z = genusSheetW(pKm + k2 + cw2 * 0.5); }
+    if (inLayer.w > 0.5) { gLB.w = textureLod(tWeather, b3 + uLife.xy, mipW).a; gSw.w = genusSheetW(pKm + k3 + cw3 * 0.5); }
     if (uLifeW > 0.002) {
       mediump vec4 gLB2 = vec4(0.0);
       if (inLayer.x > 0.5 && !lane0Wave) gLB2.x = textureLod(tWeather, b0 + uLife.zw, mipW).r;
@@ -547,66 +600,90 @@ mediump float evalCloudDensity(
   // 2) 장파장 비주기 변조 (genusLsField)
   if (uLsAmt > 0.001) {
     mediump vec4 gLs = vec4(
-      inLayer.x > 0.5 ? genusLsField(pKm + vec2(uDriftKmU.x, uDriftKmV.x)) : 0.5,
-      inLayer.y > 0.5 ? genusLsField(pKm + vec2(uDriftKmU.y, uDriftKmV.y)) : 0.5,
-      inLayer.z > 0.5 ? genusLsField(pKm + vec2(uDriftKmU.z, uDriftKmV.z)) : 0.5,
-      inLayer.w > 0.5 ? genusLsField(pKm + vec2(uDriftKmU.w, uDriftKmV.w)) : 0.5
+      inLayer.x > 0.5 ? genusLsField(pKm + k0 + cw0 * 0.65) : 0.5,
+      inLayer.y > 0.5 ? genusLsField(pKm + k1 + cw1 * 0.65) : 0.5,
+      inLayer.z > 0.5 ? genusLsField(pKm + k2 + cw2 * 0.65) : 0.5,
+      inLayer.w > 0.5 ? genusLsField(pKm + k3 + cw3 * 0.65) : 0.5
     );
     mediump vec4 gLsExp = exp(-uLsAmt * (vec4(1.0) - 0.65 * uGenusFloor) * 0.75 * (2.0 * gLs - 1.0));
     mediump vec4 covC = clamp(cov, vec4(0.0), vec4(1.0));
-    cov = pow(max(covC, vec4(1e-5)), gLsExp) * step(vec4(1e-5), covC);
+    cov = pow(max(covC, vec4(1e-4)), gLsExp) * step(vec4(1e-4), covC);
   }
 
-  // 3) 매크로 히스토그램 문턱 LUT 컷 (하드웨어 선형 보간 sampler2D tMacroLut — 컴파일 폭증 0)
+  // 3) 매크로 히스토그램 문턱 LUT 컷 + 컬 왜곡·구멍 경계 다중스케일 프랙탈 파쇄 (3km 텍셀 매끈한 타원 제거)
   if (uMacroOn > 0.5) {
     float extKm = max(uMacroExtentM * 0.001, 1.0);
     mediump vec4 gMC = vec4(1.0);
     mediump vec4 gMS = vec4(0.0);
     if (inLayer.x > 0.5 && uMacroBandIdx.x >= -0.5) {
-      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.x, uMacroDriftV.x)) / extKm + 0.5, vec2(0.0), vec2(1.0));
+      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.x, uMacroDriftV.x) + cw0 * 1.35) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.x = uMacroBandIdx.x < 0.5 ? ms.r : uMacroBandIdx.x < 1.5 ? ms.g : ms.b;
       gMS.x = texture(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5)).r;
+      if (gMS.x > 0.015 && gMS.x < 0.985) {
+        mediump float rimW = smoothstep(0.015, 0.14, gMS.x) * (1.0 - smoothstep(0.84, 0.985, gMS.x));
+        vec2 eUv = (pKm + k0 + cw0 * 0.55) * 0.26 + vec2(d0 * 0.014, -d0 * 0.011);
+        mediump float eN = (textureLod(tNoiseTile, eUv, 0.0).a - 0.5) * 0.70 + (textureLod(tNoiseTile, eUv * 2.75 + vec2(0.31, 0.67), 0.0).a - 0.5) * 0.45;
+        gMS.x = clamp(gMS.x + rimW * (cloudHoleBreath(pKm + k0, d0, 2.7) * 0.09 + eN * 0.44), 0.0, 1.0);
+      }
     }
     if (inLayer.y > 0.5 && uMacroBandIdx.y >= -0.5) {
-      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.y, uMacroDriftV.y)) / extKm + 0.5, vec2(0.0), vec2(1.0));
+      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.y, uMacroDriftV.y) + cw1 * 1.35) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.y = uMacroBandIdx.y < 0.5 ? ms.r : uMacroBandIdx.y < 1.5 ? ms.g : ms.b;
       gMS.y = texture(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5)).g;
+      if (gMS.y > 0.015 && gMS.y < 0.985) {
+        mediump float rimW = smoothstep(0.015, 0.14, gMS.y) * (1.0 - smoothstep(0.84, 0.985, gMS.y));
+        vec2 eUv = (pKm + k1 + cw1 * 0.55) * 0.26 + vec2(d1 * 0.014, -d1 * 0.011);
+        mediump float eN = (textureLod(tNoiseTile, eUv, 0.0).a - 0.5) * 0.70 + (textureLod(tNoiseTile, eUv * 2.75 + vec2(0.31, 0.67), 0.0).a - 0.5) * 0.45;
+        gMS.y = clamp(gMS.y + rimW * (cloudHoleBreath(pKm + k1, d1, 3.7) * 0.09 + eN * 0.44), 0.0, 1.0);
+      }
     }
     if (inLayer.z > 0.5 && uMacroBandIdx.z >= -0.5) {
-      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.z, uMacroDriftV.z)) / extKm + 0.5, vec2(0.0), vec2(1.0));
+      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.z, uMacroDriftV.z) + cw2 * 1.35) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.z = uMacroBandIdx.z < 0.5 ? ms.r : uMacroBandIdx.z < 1.5 ? ms.g : ms.b;
       gMS.z = texture(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5)).b;
+      if (gMS.z > 0.015 && gMS.z < 0.985) {
+        mediump float rimW = smoothstep(0.015, 0.14, gMS.z) * (1.0 - smoothstep(0.84, 0.985, gMS.z));
+        vec2 eUv = (pKm + k2 + cw2 * 0.55) * 0.26 + vec2(d2 * 0.014, -d2 * 0.011);
+        mediump float eN = (textureLod(tNoiseTile, eUv, 0.0).a - 0.5) * 0.70 + (textureLod(tNoiseTile, eUv * 2.75 + vec2(0.31, 0.67), 0.0).a - 0.5) * 0.45;
+        gMS.z = clamp(gMS.z + rimW * (cloudHoleBreath(pKm + k2, d2, 4.7) * 0.09 + eN * 0.44), 0.0, 1.0);
+      }
     }
     if (inLayer.w > 0.5 && uMacroBandIdx.w >= -0.5) {
-      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.w, uMacroDriftV.w)) / extKm + 0.5, vec2(0.0), vec2(1.0));
+      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.w, uMacroDriftV.w) + cw3 * 1.35) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.w = uMacroBandIdx.w < 0.5 ? ms.r : uMacroBandIdx.w < 1.5 ? ms.g : ms.b;
       gMS.w = texture(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5)).a;
+      if (gMS.w > 0.015 && gMS.w < 0.985) {
+        mediump float rimW = smoothstep(0.015, 0.14, gMS.w) * (1.0 - smoothstep(0.84, 0.985, gMS.w));
+        vec2 eUv = (pKm + k3 + cw3 * 0.55) * 0.26 + vec2(d3 * 0.014, -d3 * 0.011);
+        mediump float eN = (textureLod(tNoiseTile, eUv, 0.0).a - 0.5) * 0.70 + (textureLod(tNoiseTile, eUv * 2.75 + vec2(0.31, 0.67), 0.0).a - 0.5) * 0.45;
+        gMS.w = clamp(gMS.w + rimW * (cloudHoleBreath(pKm + k3, d3, 5.7) * 0.09 + eN * 0.44), 0.0, 1.0);
+      }
     }
     mediump vec4 gLin = clamp((cov - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), vec4(0.0), vec4(1.0));
     mediump vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(uWisp, vec4(0.0), vec4(1.0)));
     mediump vec4 gMacroEdgePow = mix(vec4(1.0), gEdgeTargetPow, clamp(gMS * 1.25, 0.0, 1.0) * (vec4(1.0) - smoothstep(vec4(0.72), vec4(0.96), gMC)));
-    mediump vec4 cutCov = pow(max(gLin, vec4(1e-5)), gMacroEdgePow) * step(vec4(1e-5), gLin);
+    mediump vec4 cutCov = pow(max(gLin, vec4(1e-4)), gMacroEdgePow) * step(vec4(1e-4), gLin);
     mediump vec4 hasMacro = step(vec4(-0.5), uMacroBandIdx);
     cov = mix(cov, cutCov, hasMacro);
   }
 
-  // 4) 네이티브 세포 무늬 (ac/sc): 매크로 LUT 컷 **직후** 적용 (cloudCells.ts ANCHOR 일치)
+  // 4) 네이티브 세포 무늬 (ac/sc): 매크로 LUT 컷 **직후** 적용 (난류 비례 컬 워프로 일방향 정렬 완화)
   if (dot(uCellAmp, inLayer) > 0.001) {
     if (inLayer.x > 0.5 && !lane0Wave && uCellAmp.x > 0.001) {
-      cov.x = mix(cov.x, evalCellLane(pKm + vec2(uDriftKmU.x, uDriftKmV.x), uCellLamKm.x, uCellDir.x, cov.x, footM), uCellAmp.x);
+      cov.x = mix(cov.x, evalCellLane(pKm + vec2(uDriftKmU.x, uDriftKmV.x) + cw0 * (0.28 + 0.42 * uTurbulence.x), uCellLamKm.x, uCellDir.x, cov.x, footM, uTurbulence.x), uCellAmp.x);
     }
     if (inLayer.y > 0.5 && uCellAmp.y > 0.001) {
-      cov.y = mix(cov.y, evalCellLane(pKm + vec2(uDriftKmU.y, uDriftKmV.y), uCellLamKm.y, uCellDir.y, cov.y, footM), uCellAmp.y);
+      cov.y = mix(cov.y, evalCellLane(pKm + vec2(uDriftKmU.y, uDriftKmV.y) + cw1 * (0.28 + 0.42 * uTurbulence.y), uCellLamKm.y, uCellDir.y, cov.y, footM, uTurbulence.y), uCellAmp.y);
     }
     if (inLayer.z > 0.5 && uCellAmp.z > 0.001) {
-      cov.z = mix(cov.z, evalCellLane(pKm + vec2(uDriftKmU.z, uDriftKmV.z), uCellLamKm.z, uCellDir.z, cov.z, footM), uCellAmp.z);
+      cov.z = mix(cov.z, evalCellLane(pKm + vec2(uDriftKmU.z, uDriftKmV.z) + cw2 * (0.28 + 0.42 * uTurbulence.z), uCellLamKm.z, uCellDir.z, cov.z, footM, uTurbulence.z), uCellAmp.z);
     }
     if (inLayer.w > 0.5 && uCellAmp.w > 0.001) {
-      cov.w = mix(cov.w, evalCellLane(pKm + vec2(uDriftKmU.w, uDriftKmV.w), uCellLamKm.w, uCellDir.w, cov.w, footM), uCellAmp.w);
+      cov.w = mix(cov.w, evalCellLane(pKm + vec2(uDriftKmU.w, uDriftKmV.w) + cw3 * (0.28 + 0.42 * uTurbulence.w), uCellLamKm.w, uCellDir.w, cov.w, footM, uTurbulence.w), uCellAmp.w);
     }
   }
 
@@ -648,7 +725,7 @@ mediump float evalCloudDensity(
   mediump float gTn = clamp((texture(tShape, vec3(baseUv.x * 2.0, heightM * 0.0022 + 0.31, baseUv.y * 2.0)).r - 0.7906) / 0.157, -1.5, 1.5);
   mediump vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), cov);
   mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
-  mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-6)), max(uGenusTop, vec4(0.05)));
+  mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-4)), max(uGenusTop, vec4(0.05)));
   mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28 + (0.18 * gSheetDiff + 0.10 * gTn), vec4(0.16), vec4(0.72));
   mediump vec4 gCoreElevW = exp(-6.5 * (hf - gCoreH) * (hf - gCoreH));
   cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.06), vec4(0.46), cov) * gCoreElevW * uGenusOn);
@@ -656,11 +733,11 @@ mediump float evalCloudDensity(
   mediump vec4 gCenter1 = clamp(vec4(0.50) + (0.24 * gSheetDiff + 0.12 * gTn), vec4(0.20), vec4(0.80));
   mediump vec4 gHalfSpan1 = max(vec4(0.20) + vec4(0.32) * cov, vec4(0.14));
   mediump vec4 gDist1 = clamp(abs(hf - gCenter1) / gHalfSpan1, vec4(0.0), vec4(1.0));
-  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-6)), vec4(0.80)) + 0.10 * gTn * (vec4(1.0) - cov * 0.5), vec4(0.0), vec4(1.0));
+  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-4)), vec4(0.80)) + 0.10 * gTn * (vec4(1.0) - cov * 0.5), vec4(0.0), vec4(1.0));
 
   mediump vec4 gUp = clamp((hf - gCoreH) / max(vec4(1.0) - gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
   mediump vec4 gDn = clamp((gCoreH - hf) / max(gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
-  mediump vec4 gWedge = vec4(1.0) - max(pow(max(gUp, vec4(1e-6)), vec4(0.78)), pow(max(gDn, vec4(1e-6)), vec4(0.86)) * 0.96) + 0.12 * gTn * (vec4(1.0) - cov * 0.45);
+  mediump vec4 gWedge = vec4(1.0) - max(pow(max(gUp, vec4(1e-4)), vec4(0.78)), pow(max(gDn, vec4(1e-4)), vec4(0.86)) * 0.96) + 0.12 * gTn * (vec4(1.0) - cov * 0.45);
   mediump vec4 gDomeL = gRamp * clamp(gWedge, vec4(0.0), vec4(1.0));
   mediump vec4 gHs = mix(mix(gDome, gLens, clamp(uGenusMode, vec4(0.0), vec4(1.0))), gDomeL, clamp(uGenusMode - vec4(1.0), vec4(0.0), vec4(1.0)));
 
@@ -701,24 +778,31 @@ mediump float evalCloudDensity(
   mediump vec4 gSpanUp = max((vec4(1.0) - hf) * 0.72, vec4(0.0));
   mediump vec4 depthVec = (0.95 * gColDens * gSpanUp * thick * uDensityScales * 0.25) * inLayer;
 
-  // 6) 네이티브 3D 파동장 (레인 0 흐린 날/비구름 채우기)
+  // 6) 네이티브 3D 파동장 (레인 0 흐린 날/비구름 채우기) + 컬 변형·연직 시어·구멍 호흡·다중스케일 너덜경계
   if (lane0Wave) {
-    vec2 wxy = planeM + uWaveDriftM;
+    vec2 wWindDir = d0 > 1e-3 ? (k0 / d0) : vec2(1.0, 0.0);
+    vec2 wShearM = wWindDir * ((hf.x - 0.5) * 520.0);
+    vec2 wxy = planeM + uWaveDriftM + cw0 * 1000.0 + wShearM;
     vec3 wuv = vec3(wxy / max(2.0 * uWaveBox.x, 1000.0) + 0.5, hf.x);
     mediump float wv = texture(tWave, wuv).r;
-    mediump float ws = wv - uWaveP.x;
-    if (detailed && abs(ws) < 1.2) {
-      vec3 rPos = vec3(wxy.x, heightM * 1.1, wxy.y) * 0.00048;
-      mediump float wr = texture(tShape, rPos).r - texture(tShape, rPos + vec3(0.37, 0.61, 0.23)).r;
-      ws += (1.15 * wr) / max(uWaveP.z, 1.0) * exp(-ws * ws * 2.0);
+    mediump float ws = wv - uWaveP.x + cloudHoleBreath(pKm + k0, d0, 1.3) * 0.16;
+    if (detailed && abs(ws) < 1.8) {
+      vec3 rPos1 = vec3(wxy.x, heightM * 1.15, wxy.y) * 0.00038 + vec3(d0 * 0.055, 0.0, -d0 * 0.041);
+      mediump float wr1 = clamp((texture(tShape, rPos1).r - 0.7906) / 0.157, -1.5, 1.5);
+      mediump float wr2 = (textureLod(tNoiseTile, wxy * 0.00042 + vec2(d0 * 0.028, -d0 * 0.022), 0.0).a - 0.5) * 2.0;
+      mediump float wr3 = clamp((texture(tShape, rPos1 * 2.35 + vec3(0.37, 0.61, 0.23)).r - 0.7906) / 0.157, -1.5, 1.5);
+      ws += (0.42 * wr1 + 0.26 * wr2 + 0.20 * wr3) / max(sqrt(max(uWaveP.z, 1.0)), 1.0) * exp(-ws * ws * 1.15);
     }
     mediump float wfb = clamp((heightM - uWaveBox.y) / max(uWaveBox.z, 1.0), 0.0, 1.0);
-    mediump float wprof = 0.25 + 0.75 * pow(max(wfb, 1e-5), 0.6667) * step(1e-5, wfb);
+    mediump float wprof = 0.25 + 0.75 * pow(max(wfb, 1e-4), 0.6667) * step(1e-4, wfb);
     mediump float wc = clamp(uWaveP.z * ws, 0.0, 1.0);
     if (detailed && wc > 0.001 && wc < 0.999) {
-      mediump float wsh = texture(tShape, vec3(wxy.x, heightM * 1.15, wxy.y) * 0.00018).r;
-      mediump float wCarveFloor = clamp(uWaveP.z * 0.22, 0.14, 0.4);
-      mediump float carve = (1.0 - wsh) * mix(wCarveFloor, 1.0, uWaveP.y);
+      mediump float wshRaw = texture(tShape, vec3(wxy.x, heightM * 1.15, wxy.y) * 0.00022 + vec3(d0 * 0.032, 0.0, d0 * 0.024)).r;
+      mediump float wshN = clamp(0.5 + (wshRaw - 0.7906) / 0.24, 0.0, 1.0);
+      mediump float wFine = textureLod(tNoiseTile, wxy * 0.00032 + vec2(d0 * 0.018, -d0 * 0.013), 0.0).a;
+      mediump float wshMix = mix(wshN, wFine, 0.38);
+      mediump float wCarveFloor = clamp(uWaveP.z * 0.26, 0.24, 0.56);
+      mediump float carve = (1.0 - wshMix) * mix(wCarveFloor, 1.0, uWaveP.y);
       wc = clamp((wc - carve) / max(1.0 - carve, 0.15), 0.0, 1.0);
     }
     rawDens.x = wprof * wc * (1.0 + 0.3 * (1.0 - uWaveP.y) * tanh(clamp(wv, -4.0, 4.0)));
@@ -768,7 +852,7 @@ mediump float evalCloudDensity(
       float cw = gC + bend * (620.0 + 520.0 * highDeckW);
       float sW1 = clamp((texture(tShape, vec3(gA / (6.0 + 5.0 * highDeckW), hfAct * 1850.0, cw) * uShapeRepeat * 2.8 + uShapeOffset).r - 0.7906) / 0.157, -1.0, 1.0);
       mediump float rBase = clamp(1.0 - abs(sW1), 0.0, 1.0);
-      mediump float ridge = pow(max(rBase, 1e-5), 1.42) * step(1e-5, rBase);
+      mediump float ridge = pow(max(rBase, 1e-4), 1.42) * step(1e-4, rBase);
       shapeN = mix(shapeN, vec4(clamp(0.68 * ridge + 0.32 * shapeZero, 0.0, 1.0)), clamp(uWisp, vec4(0.0), vec4(1.0)));
     }
 
@@ -780,14 +864,15 @@ mediump float evalCloudDensity(
     mediump vec4 erodeAmt = uErode * erodeFade;
     mediump vec4 carved = rawDens * clamp(vec4(1.0) + erodeAmt * (2.0 * shapeN - 1.0), vec4(0.0), vec4(2.0));
 
-    // 조건부 카빙 (cloudFlowShader.ts S7 일치: 저층 적운에 강제 0.38 구멍 금지, uCarve 또는 상층 고도에서만)
+    // 조건부 카빙: 고체 구름 내부(rawSum > 0.78)는 건드리지 않고, 구름·구멍 경계(rimMask)에만 3D 너덜 카빙 자동 적용
+    mediump float rimMask = smoothstep(0.01, 0.14, rawSum) * (1.0 - smoothstep(0.32, 0.78, rawSum));
     mediump float carveFade = max(highDeckW, max(1.0 - smoothstep(4500.0, 22000.0, footM), 0.44 * exp(-max(footM - 2200.0, 0.0) / 14000.0)));
-    mediump vec4 carveAmt = max(uCarve, vec4(0.32 * highDeckW)) * carveFade;
+    mediump vec4 carveAmt = max(uCarve, vec4(max(0.32 * highDeckW, 0.34 * rimMask))) * carveFade;
     if (dot(carveAmt, dw) > 0.01) {
       mediump float hfAct = dot(hf, dw);
       mediump float vertEdge = smoothstep(0.38, 0.0, hfAct) * 0.98 + smoothstep(0.34, 0.98, hfAct) * 1.15;
       mediump vec4 invShape = clamp(vec4(1.0) - shapeN, vec4(0.0), vec4(1.0));
-      mediump vec4 gLo = carveAmt * (0.82 + 0.48 * vertEdge) * pow(max(invShape, vec4(1e-5)), vec4(1.12)) * step(vec4(1e-5), invShape);
+      mediump vec4 gLo = carveAmt * (0.82 + 0.48 * vertEdge) * pow(max(invShape, vec4(1e-4)), vec4(1.12)) * step(vec4(1e-4), invShape);
       carved *= smoothstep(gLo * 0.28, gLo * 0.94 + vec4(1e-3), carved);
     }
 
@@ -814,17 +899,17 @@ mediump float evalCloudDensity(
     seaDens = uOrographicP.x * seaVert * seaBillow * 0.12;
   }
 
-  mediump float totalDens = densSum + seaDens;
-  if (totalDens <= 1e-6) return 0.0;
+  float totalDens = float(densSum) + float(seaDens);
+  if (isnan(totalDens) || isinf(totalDens) || totalDens <= 1e-5) return 0.0;
 
-  mediump float invSum = 1.0 / max(totalDens, 1e-6);
-  outIce = dot(layerDens, uIceFrac) * invSum;
-  outHFrac = (dot(layerDens, hf) + seaDens * seaHf) * invSum;
-  outDepth = (dot(layerDens, depthVec) + seaDens * (1.0 - seaHf) * 0.6) * invSum;
-  outAO = (dot(layerDens, uGenusAO) + seaDens * 0.85) * invSum;
-  outBeamT = (dot(layerDens, max(uBeamTrans, vec4(0.0))) + seaDens) * invSum;
+  float invSum = 1.0 / max(totalDens, 1e-5);
+  outIce = clamp(float(dot(layerDens, uIceFrac)) * invSum, 0.0, 1.0);
+  outHFrac = clamp((float(dot(layerDens, hf)) + float(seaDens * seaHf)) * invSum, 0.0, 1.0);
+  outDepth = clamp((float(dot(layerDens, depthVec)) + float(seaDens * (1.0 - seaHf) * 0.6)) * invSum, 0.0, 1.0);
+  outAO = clamp((float(dot(layerDens, uGenusAO)) + float(seaDens) * 0.85) * invSum, 0.0, 1.0);
+  outBeamT = clamp((float(dot(layerDens, max(uBeamTrans, vec4(0.0)))) + float(seaDens)) * invSum, 0.0, 1.0);
 
-  return totalDens * uExtUnit;
+  return float(totalDens) * uExtUnit;
 }
 
 // 태양 행진 전용 밀도 평가 (단일 매크로 샘플로 IR 축소, 분산 보존 genusSheetMix·3종 운종 단면 유지)
@@ -842,20 +927,31 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   mediump vec4 hf = clamp(hFrac, vec4(0.0), vec4(1.0));
   bool lane0Wave = uWaveOn > 0.5 && inLayer.x > 0.5;
 
+  float invTileKm = 1000.0 * invTileM;
+  vec2 k0 = vec2(uDriftKmU.x, uDriftKmV.x);
+  vec2 k1 = vec2(uDriftKmU.y, uDriftKmV.y);
+  vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z);
+  vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w);
+  float d0 = length(k0), d1 = length(k1), d2 = length(k2), d3 = length(k3);
+  vec4 tScaleS = mix(vec4(0.55), vec4(1.65), clamp(uTurbulence, vec4(0.0), vec4(1.0)));
+  vec2 cw0 = (inLayer.x > 0.5) ? cloudCurlWarpKm(pKm + k0, d0, 1.1) * tScaleS.x : vec2(0.0);
+  vec2 cw1 = (inLayer.y > 0.5) ? cloudCurlWarpKm(pKm + k1, d1, 2.8) * tScaleS.y : vec2(0.0);
+  vec2 cw2 = (inLayer.z > 0.5) ? cloudCurlWarpKm(pKm + k2, d2, 4.5) * tScaleS.z : vec2(0.0);
+  vec2 cw3 = (inLayer.w > 0.5) ? cloudCurlWarpKm(pKm + k3, d3, 6.2) * tScaleS.w : vec2(0.0);
+
   mediump vec4 cov = vec4(0.0);
-  if (inLayer.x > 0.5 && !lane0Wave) cov.x = textureLod(tWeather, baseUv + vec2(uDriftU.x, uDriftV.x) + uLife.xy, 2.0).r;
-  if (inLayer.y > 0.5) cov.y = textureLod(tWeather, baseUv + vec2(uDriftU.y, uDriftV.y) + uLife.xy, 2.0).g;
-  if (inLayer.z > 0.5) cov.z = textureLod(tWeather, baseUv + vec2(uDriftU.z, uDriftV.z) + uLife.xy, 2.0).b;
-  if (inLayer.w > 0.5) cov.w = textureLod(tWeather, baseUv + vec2(uDriftU.w, uDriftV.w) + uLife.xy, 2.0).a;
+  if (inLayer.x > 0.5 && !lane0Wave) cov.x = textureLod(tWeather, baseUv + vec2(uDriftU.x, uDriftV.x) + cw0 * (0.38 * invTileKm) + uLife.xy, 2.0).r;
+  if (inLayer.y > 0.5) cov.y = textureLod(tWeather, baseUv + vec2(uDriftU.y, uDriftV.y) + cw1 * (0.38 * invTileKm) + uLife.xy, 2.0).g;
+  if (inLayer.z > 0.5) cov.z = textureLod(tWeather, baseUv + vec2(uDriftU.z, uDriftV.z) + cw2 * (0.38 * invTileKm) + uLife.xy, 2.0).b;
+  if (inLayer.w > 0.5) cov.w = textureLod(tWeather, baseUv + vec2(uDriftU.w, uDriftV.w) + cw3 * (0.38 * invTileKm) + uLife.xy, 2.0).a;
 
   if (uSheetOn > 0.5) {
     mediump vec4 gLB = vec4(0.0);
     mediump vec4 gSw = vec4(0.0);
-    float invTileKm = 1000.0 * invTileM;
-    if (inLayer.x > 0.5 && !lane0Wave) { vec2 k0 = vec2(uDriftKmU.x, uDriftKmV.x); gLB.x = textureLod(tWeather, genusSheetB(baseUv + k0 * invTileKm) + uLife.xy, 2.0).r; gSw.x = genusSheetW(pKm + k0); }
-    if (inLayer.y > 0.5) { vec2 k1 = vec2(uDriftKmU.y, uDriftKmV.y); gLB.y = textureLod(tWeather, genusSheetB(baseUv + k1 * invTileKm) + uLife.xy, 2.0).g; gSw.y = genusSheetW(pKm + k1); }
-    if (inLayer.z > 0.5) { vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z); gLB.z = textureLod(tWeather, genusSheetB(baseUv + k2 * invTileKm) + uLife.xy, 2.0).b; gSw.z = genusSheetW(pKm + k2); }
-    if (inLayer.w > 0.5) { vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w); gLB.w = textureLod(tWeather, genusSheetB(baseUv + k3 * invTileKm) + uLife.xy, 2.0).a; gSw.w = genusSheetW(pKm + k3); }
+    if (inLayer.x > 0.5 && !lane0Wave) { gLB.x = textureLod(tWeather, genusSheetB(baseUv + (k0 + cw0 * 0.45) * invTileKm) + uLife.xy, 2.0).r; gSw.x = genusSheetW(pKm + k0 + cw0 * 0.5); }
+    if (inLayer.y > 0.5) { gLB.y = textureLod(tWeather, genusSheetB(baseUv + (k1 + cw1 * 0.45) * invTileKm) + uLife.xy, 2.0).g; gSw.y = genusSheetW(pKm + k1 + cw1 * 0.5); }
+    if (inLayer.z > 0.5) { gLB.z = textureLod(tWeather, genusSheetB(baseUv + (k2 + cw2 * 0.45) * invTileKm) + uLife.xy, 2.0).b; gSw.z = genusSheetW(pKm + k2 + cw2 * 0.5); }
+    if (inLayer.w > 0.5) { gLB.w = textureLod(tWeather, genusSheetB(baseUv + (k3 + cw3 * 0.45) * invTileKm) + uLife.xy, 2.0).a; gSw.w = genusSheetW(pKm + k3 + cw3 * 0.5); }
     mediump vec4 gSheetDiff = clamp(cov - gLB, vec4(-1.0), vec4(1.0));
     mediump vec4 gSw3D = clamp(mix(gSw, clamp(gSw * 0.44 + 0.56 * hf + 0.14 * gSheetDiff, vec4(0.0), vec4(1.0)), 0.74 * uGenusOn), vec4(0.0), vec4(1.0));
     cov = genusSheetMix(cov, gLB, gSw3D);
@@ -863,7 +959,8 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
 
   if (uMacroOn > 0.5) {
     float invExtKm = 1.0 / max(uMacroExtentM * 0.001, 1.0);
-    mediump vec4 ms = sampleMacroPair(clamp((pKm + vec2(uMacroDriftU.x, uMacroDriftV.x)) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
+    vec2 cwM = inLayer.x > 0.5 ? cw0 : (inLayer.y > 0.5 ? cw1 : (inLayer.z > 0.5 ? cw2 : cw3));
+    mediump vec4 ms = sampleMacroPair(clamp((pKm + vec2(uMacroDriftU.x, uMacroDriftV.x) + cwM * 1.35) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
     mediump vec4 gMC = vec4(
       uMacroBandIdx.x < 0.5 ? ms.r : uMacroBandIdx.x < 1.5 ? ms.g : ms.b,
       uMacroBandIdx.y < 0.5 ? ms.r : uMacroBandIdx.y < 1.5 ? ms.g : ms.b,
@@ -879,7 +976,7 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
     mediump vec4 gLin = clamp((cov - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), vec4(0.0), vec4(1.0));
     mediump vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(uWisp, vec4(0.0), vec4(1.0)));
     mediump vec4 gMacroEdgePow = mix(vec4(1.0), gEdgeTargetPow, clamp(gMS * 1.25, 0.0, 1.0) * (vec4(1.0) - smoothstep(vec4(0.72), vec4(0.96), gMC)));
-    cov = mix(cov, pow(max(gLin, vec4(1e-5)), gMacroEdgePow) * step(vec4(1e-5), gLin), step(vec4(-0.5), uMacroBandIdx));
+    cov = mix(cov, pow(max(gLin, vec4(1e-4)), gMacroEdgePow) * step(vec4(1e-4), gLin), step(vec4(-0.5), uMacroBandIdx));
   }
 
   mediump vec4 sGrowW = vec4(0.5);
@@ -896,14 +993,14 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   }
 
   mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
-  mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-6)), max(uGenusTop, vec4(0.05)));
+  mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-4)), max(uGenusTop, vec4(0.05)));
   mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28, vec4(0.16), vec4(0.72));
   cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.06), vec4(0.46), cov) * exp(-6.5 * (hf - gCoreH) * (hf - gCoreH)) * uGenusOn);
   mediump vec4 gDist1 = clamp(abs(hf - vec4(0.50)) / max(vec4(0.20) + vec4(0.32) * cov, vec4(0.14)), vec4(0.0), vec4(1.0));
-  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-6)), vec4(0.80)), vec4(0.0), vec4(1.0));
+  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-4)), vec4(0.80)), vec4(0.0), vec4(1.0));
   mediump vec4 gUp = clamp((hf - gCoreH) / max(vec4(1.0) - gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
   mediump vec4 gDn = clamp((gCoreH - hf) / max(gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
-  mediump vec4 gDomeL = gRamp * clamp(vec4(1.0) - max(pow(max(gUp, vec4(1e-6)), vec4(0.78)), pow(max(gDn, vec4(1e-6)), vec4(0.86)) * 0.96), vec4(0.0), vec4(1.0));
+  mediump vec4 gDomeL = gRamp * clamp(vec4(1.0) - max(pow(max(gUp, vec4(1e-4)), vec4(0.78)), pow(max(gDn, vec4(1e-4)), vec4(0.86)) * 0.96), vec4(0.0), vec4(1.0));
   mediump vec4 gHs = mix(mix(gDome, gLens, clamp(uGenusMode, vec4(0.0), vec4(1.0))), gDomeL, clamp(uGenusMode - vec4(1.0), vec4(0.0), vec4(1.0)));
   if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
     mediump vec4 wLift = clamp((sGrowW - vec4(0.5)) * 2.0, vec4(-0.6), vec4(1.0));
@@ -917,15 +1014,18 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   mediump vec4 rawDens = mix(covPow * step(vec4(1e-4), cov) * vBox, gDens, uGenusOn) * inLayer;
 
   if (lane0Wave) {
-    vec2 wxy = planeM + uWaveDriftM;
+    vec2 wWindDir = d0 > 1e-3 ? (k0 / d0) : vec2(1.0, 0.0);
+    vec2 wxy = planeM + uWaveDriftM + cw0 * 1000.0 + wWindDir * ((hf.x - 0.5) * 520.0);
     mediump float wv = texture(tWave, vec3(wxy / max(2.0 * uWaveBox.x, 1000.0) + 0.5, hf.x)).r;
+    mediump float ws = wv - uWaveP.x + cloudHoleBreath(pKm + k0, d0, 1.3) * 0.16;
     mediump float wfb = clamp((heightM - uWaveBox.y) / max(uWaveBox.z, 1.0), 0.0, 1.0);
-    rawDens.x = (0.25 + 0.75 * pow(max(wfb, 1e-5), 0.6667) * step(1e-5, wfb)) * clamp(uWaveP.z * (wv - uWaveP.x), 0.0, 1.0);
+    rawDens.x = (0.25 + 0.75 * pow(max(wfb, 1e-4), 0.6667) * step(1e-4, wfb)) * clamp(uWaveP.z * ws, 0.0, 1.0);
   }
 
   mediump vec4 ld = getLayerDensity(hf);
   if (lane0Wave) ld.x = 1.0;
-  return dot(clamp(rawDens * uDensityScales * ld, vec4(0.0), vec4(1.0)), vec4(1.0)) * uExtUnit;
+  mediump float sunDens = dot(clamp(rawDens * uDensityScales * ld, vec4(0.0), vec4(1.0)), vec4(1.0)) * uExtUnit;
+  return (isnan(sunDens) || isinf(sunDens)) ? 0.0 : max(0.0, sunDens);
 }
 
 // 3~4스텝 미세 자기음영 기하 보폭 태양 행진 + 상층 구름 3D 투영 그림자 (추가 샘플러 0개)
@@ -948,13 +1048,14 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
   float ratio = sunN > 1 ? max(1.85, pow(dTop / 24.0, 1.0 / (nF - 1.0))) : 1.0;
   float stepM = sunN > 1 ? dTop * (ratio - 1.0) / max(pow(ratio, nF) - 1.0, 1e-4) : dTop;
   float dStart = 0.0;
-  mediump float tau = 0.0;
+  float tau = 0.0;
   for (int i = 0; i < sunN; i++) {
     float dSample = dStart + stepM * (0.25 + 0.50 * jitter);
     vec3 p = startPos + uSunDir * dSample;
     float h = length(p) - uEarthRadiusM;
     if (h < 0.0 || h > 18000.0) break;
-    tau += evalSunDensity(p, h) * stepM;
+    float sd = float(evalSunDensity(p, h));
+    if (!isnan(sd) && !isinf(sd)) tau += max(0.0, sd) * stepM;
     if (tau > 32.0) break;
     dStart += stepM;
     stepM *= ratio;
@@ -979,12 +1080,15 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
       vec2 planeU = vec2(dot(dRelU, uEast), dot(dRelU, uNorth));
       vec2 pKmU = planeU * 0.001;
       vec2 wDr = k == 0 ? vec2(uDriftU.x, uDriftV.x) : k == 1 ? vec2(uDriftU.y, uDriftV.y) : k == 2 ? vec2(uDriftU.z, uDriftV.z) : vec2(uDriftU.w, uDriftV.w);
+      vec2 kDrU = k == 0 ? vec2(uDriftKmU.x, uDriftKmV.x) : k == 1 ? vec2(uDriftKmU.y, uDriftKmV.y) : k == 2 ? vec2(uDriftKmU.z, uDriftKmV.z) : vec2(uDriftKmU.w, uDriftKmV.w);
+      float turbU = k == 0 ? uTurbulence.x : k == 1 ? uTurbulence.y : k == 2 ? uTurbulence.z : uTurbulence.w;
+      vec2 cwU = cloudCurlWarpKm(pKmU + kDrU, length(kDrU), 1.1 + float(k) * 1.7) * mix(0.55, 1.65, clamp(turbU, 0.0, 1.0));
       mediump vec4 wMask = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
-      mediump float uCov = dot(textureLod(tWeather, planeU * invTileM + wDr + uLife.xy, 2.0), wMask);
+      mediump float uCov = dot(textureLod(tWeather, planeU * invTileM + wDr + cwU * (380.0 * invTileM) + uLife.xy, 2.0), wMask);
       float mBand = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
       if (uMacroOn > 0.5 && mBand >= -0.5) {
         vec2 mDr = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
-        mediump vec4 ms = sampleMacroPair(clamp((pKmU + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
+        mediump vec4 ms = sampleMacroPair(clamp((pKmU + mDr + cwU * 1.35) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
         mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
         mediump float gMS = dot(texture(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5)), wMask);
         uCov = clamp((uCov - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
@@ -1004,13 +1108,14 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
       if (uCov > 0.02) {
         mediump float dpU = k == 0 ? uDensPow.x : k == 1 ? uDensPow.y : k == 2 ? uDensPow.z : uDensPow.w;
         mediump float iceU = k == 0 ? uIceFrac.x : k == 1 ? uIceFrac.y : k == 2 ? uIceFrac.z : uIceFrac.w;
-        mediump float uThickPath = (hi - lo) / max(muSun, 0.22);
-        mediump float iceSoft = mix(0.42, 0.16, iceU);
-        tau += pow(uCov, dpU) * ds * uExtUnit * uThickPath * iceSoft * uGrowMul;
+        float uThickPath = (hi - lo) / max(muSun, 0.22);
+        float iceSoft = mix(0.42, 0.16, float(iceU));
+        float uAdd = pow(max(float(uCov), 1e-4), float(dpU)) * float(ds) * float(uExtUnit) * uThickPath * iceSoft * float(uGrowMul);
+        if (!isnan(uAdd) && !isinf(uAdd)) tau += max(0.0, uAdd);
       }
     }
   }
-  return tau;
+  return clamp(tau, 0.0, 64.0);
 }
 
 void main() {
@@ -1182,7 +1287,9 @@ void main() {
         if (hChk.x > 0.5) {
           if (uMacroBandIdx.x < -0.5) anyMacro = true;
           else {
-            mediump vec4 ms = sampleMacroPair(clamp((pKmM + vec2(uMacroDriftU.x, uMacroDriftV.x)) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
+            vec2 kM = vec2(uDriftKmU.x, uDriftKmV.x);
+            vec2 cwM = cloudCurlWarpKm(pKmM + kM, length(kM), 1.1) * mix(0.55, 1.65, clamp(uTurbulence.x, 0.0, 1.0));
+            mediump vec4 ms = sampleMacroPair(clamp((pKmM + vec2(uMacroDriftU.x, uMacroDriftV.x) + cwM * 1.35) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
             mediump float mc = uMacroBandIdx.x < 0.5 ? ms.r : uMacroBandIdx.x < 1.5 ? ms.g : ms.b;
             if (mc >= 0.004) anyMacro = true;
           }
@@ -1190,7 +1297,9 @@ void main() {
         if (!anyMacro && hChk.y > 0.5) {
           if (uMacroBandIdx.y < -0.5) anyMacro = true;
           else {
-            mediump vec4 ms = sampleMacroPair(clamp((pKmM + vec2(uMacroDriftU.y, uMacroDriftV.y)) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
+            vec2 kM = vec2(uDriftKmU.y, uDriftKmV.y);
+            vec2 cwM = cloudCurlWarpKm(pKmM + kM, length(kM), 2.8) * mix(0.55, 1.65, clamp(uTurbulence.y, 0.0, 1.0));
+            mediump vec4 ms = sampleMacroPair(clamp((pKmM + vec2(uMacroDriftU.y, uMacroDriftV.y) + cwM * 1.35) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
             mediump float mc = uMacroBandIdx.y < 0.5 ? ms.r : uMacroBandIdx.y < 1.5 ? ms.g : ms.b;
             if (mc >= 0.004) anyMacro = true;
           }
@@ -1198,7 +1307,9 @@ void main() {
         if (!anyMacro && hChk.z > 0.5) {
           if (uMacroBandIdx.z < -0.5) anyMacro = true;
           else {
-            mediump vec4 ms = sampleMacroPair(clamp((pKmM + vec2(uMacroDriftU.z, uMacroDriftV.z)) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
+            vec2 kM = vec2(uDriftKmU.z, uDriftKmV.z);
+            vec2 cwM = cloudCurlWarpKm(pKmM + kM, length(kM), 4.5) * mix(0.55, 1.65, clamp(uTurbulence.z, 0.0, 1.0));
+            mediump vec4 ms = sampleMacroPair(clamp((pKmM + vec2(uMacroDriftU.z, uMacroDriftV.z) + cwM * 1.35) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
             mediump float mc = uMacroBandIdx.z < 0.5 ? ms.r : uMacroBandIdx.z < 1.5 ? ms.g : ms.b;
             if (mc >= 0.004) anyMacro = true;
           }
@@ -1206,7 +1317,9 @@ void main() {
         if (!anyMacro && hChk.w > 0.5) {
           if (uMacroBandIdx.w < -0.5) anyMacro = true;
           else {
-            mediump vec4 ms = sampleMacroPair(clamp((pKmM + vec2(uMacroDriftU.w, uMacroDriftV.w)) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
+            vec2 kM = vec2(uDriftKmU.w, uDriftKmV.w);
+            vec2 cwM = cloudCurlWarpKm(pKmM + kM, length(kM), 6.2) * mix(0.55, 1.65, clamp(uTurbulence.w, 0.0, 1.0));
+            mediump vec4 ms = sampleMacroPair(clamp((pKmM + vec2(uMacroDriftU.w, uMacroDriftV.w) + cwM * 1.35) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
             mediump float mc = uMacroBandIdx.w < 0.5 ? ms.r : uMacroBandIdx.w < 1.5 ? ms.g : ms.b;
             if (mc >= 0.004) anyMacro = true;
           }
@@ -1284,7 +1397,7 @@ void main() {
         int sunStepCap = (iceF > 0.7 && density * curStep < 0.015) ? 2 : 4;
         mediump float hasUpperShadow = 0.0;
         mediump float sunTau = marchSunOpticalDepth(pos, h, maxAlt, muSun, jit, sunStepCap, hasUpperShadow);
-        if (isnan(sunTau) || isinf(sunTau)) sunTau = 0.0;
+        sunTau = (isnan(sunTau) || isinf(sunTau)) ? 8.0 : clamp(sunTau, 0.0, 64.0);
         // 상층 3D 투영 그림자가 작동하면 균일 스칼라 감쇠(cBeamT)를 완화해 햇빛 틈새와 그림자 대비를 자연스럽게 유지
         mediump float effBeamT = hasUpperShadow > 0.5 ? mix(cBeamT, 1.0, 0.72) : cBeamT;
 
@@ -1311,36 +1424,37 @@ void main() {
           : max(0.0, cDepth * uExtUnit * 4.0);
         mediump float tauTotal = tauAbove / max(1.0 - hClamped, 0.12);
 
-        // 복사전달 확산 극한(Diffusion Limit): 광학두께가 두꺼워질수록 다중산란 위상함수가 연속적으로 등방(1/4π)화되어 흐린 날 태양 방향 핫스팟 제거
+        // 복사전달 확산 극한(Diffusion Limit): 광학두께가 두꺼워질수록 다중산란 위상함수가 연속적으로 등방(1/4π)화되어 두꺼운 구름 중심의 역광 핫스팟을 막고 얇은 가장자리 은테(silver lining)만 살림
         mediump float viewTau = -log(max(transmittance, 1e-4));
         mediump float tauPath = sunTau + viewTau + 0.35 * tauTotal;
-        mediump float dirFrac = exp(-0.18 * tauPath);
+        mediump float dirFrac = exp(-mix(0.18, 0.34, fwdW) * tauPath);
         mediump vec4 effPh0 = mix(vec4(RECIPROCAL_PI4), mix(phW0, phI0, iceF), dirFrac);
         mediump vec4 effPh1 = mix(vec4(RECIPROCAL_PI4), mix(phW1, phI1, iceF), dirFrac);
 
         // Oz Volumes 8옥타브 다중산란(gSimT 클램프) + 역광/자기 그늘 대비(THRU_BLOCK 1:1) + Takram 파우더
         mediump float ms = approxMS(sunTau, cosTheta, effPh0, effPh1);
         mediump float thinRim = exp(-0.55 * sunTau) * exp(-0.45 * viewTau);
-        mediump float frontShadow = 1.0 / (1.0 + 0.18 * sunTau + 0.020 * sunTau * sunTau);
+        mediump float frontShadow = 1.0 / (1.0 + 0.14 * sunTau + 0.010 * sunTau * sunTau);
+        // approxMS 내부 gSimT가 이미 2차 감쇠를 수행하므로 역광 자기음영은 과도한 이중 제곱 감쇠를 피해 밑면 흑화를 방지
         mediump float backShadow = mix(
-          1.0 / (1.0 + 0.55 * sunTau + 0.18 * sunTau * sunTau + 0.35 * viewTau),
-          1.0 / (1.0 + 0.14 * sunTau),
+          max(0.24, 1.0 / (1.0 + 0.24 * sunTau + 0.14 * viewTau)),
+          1.0 / (1.0 + 0.12 * sunTau),
           thinRim
         );
-        mediump float sunSelfAtten = mix(frontShadow, backShadow, fwdW) * mix(1.0, exp(-0.08 * tauTotal), fwdW * (1.0 - dirFrac));
+        mediump float sunSelfAtten = mix(frontShadow, backShadow, fwdW) * mix(1.0, max(0.48, exp(-0.05 * max(0.0, tauTotal - 2.0))), fwdW * (1.0 - dirFrac));
         mediump float powderMask = 1.0 - smoothstep(0.90, 0.99, cosTheta) * exp(-1.2 * sunTau) * exp(-0.8 * viewTau);
         mediump float powder = mix(1.0, 1.0 - 0.80 * powderMask * exp(-density * 150.0), 1.0 - iceF);
 
-        // ForeScape DIFF3D (cloudGenusShaders.ts DIFF3D_GLSL 1:1 일치 — 강제 바닥값 제거, 파동 덱 제외)
+        // ForeScape DIFF3D (두-흐름 다중산란 투과광은 구름 내부에서 등방화되므로 역광 시에도 밑면 확산광 바닥을 유지)
         mediump vec3 diff3DTerm = vec3(0.0);
         if (uDiff3D > 0.0 && isWaveDeck < 0.5) {
           mediump float gT3 = 1.0 / (1.0 + 0.1125 * sunTau);
           mediump float gMu3D = smoothstep(-0.015, 0.20, muLocal);
-          mediump float gDiff3DBack = mix(1.0, 0.14 + 0.86 * exp(-0.55 * sunTau), smoothstep(0.10, 0.85, cosTheta));
+          mediump float gDiff3DBack = mix(1.0, 0.52 + 0.48 * exp(-0.28 * sunTau), smoothstep(0.10, 0.85, cosTheta));
           diff3DTerm = sunIrrDirect * (uDiff3D * 0.159155 * farT * effBeamT * gMu3D * gDiff3DBack * gT3 * (1.0 - exp(-sunTau)));
         }
 
-        // 파동장 덱(rain_wave_deck) 전용 두-흐름 확산장 gJ (cloudGenusShaders.ts mode 4 일치)
+        // 파동장 덱(rain_wave_deck) 전용 두-흐름 확산장 gJ (경사 광학두께 보정으로 저고도 태양 밑면 과암화 방지)
         mediump vec3 deckDiffTerm = vec3(0.0);
         if (isWaveDeck > 0.5 && tauTotal > 0.01) {
           mediump float muPos = max(0.0, muLocal);
@@ -1348,31 +1462,41 @@ void main() {
           mediump float gDsun = genusDiffuseField(tauAbove, tauTotal, 1.0 / max(gMu0, 0.03));
           mediump float gDsky = genusDiffuseField(tauAbove, tauTotal, 2.0);
           mediump float gSunW = 0.428571 * (1.0 + 2.0 * max(0.05, gMu0));
-          mediump float gExtShadow = exp(-min(max(0.0, sunTau - tauAbove * 0.85) * 0.50, 10.0));
-          mediump float gDiffBacklit = mix(1.0, 0.22 + 0.78 * exp(-0.25 * max(0.0, tauTotal - 1.5)), smoothstep(0.15, 0.88, cosTheta));
+          // sunTau는 경사 경로이므로 수직 tauAbove를 경사 보정(1/mu)한 값과 비교해 외부 구름 그림자만 분리
+          mediump float selfSlantTau = tauAbove / max(gMu0, 0.22);
+          mediump float gExtShadow = max(0.32, exp(-min(max(0.0, sunTau - selfSlantTau * 0.95) * 0.25, 6.0)));
+          mediump float gDiffBacklit = mix(1.0, 0.58 + 0.42 * exp(-0.18 * max(0.0, tauTotal - 1.5)), smoothstep(0.15, 0.88, cosTheta));
           mediump vec3 gJ = (sunIrrDirect * (effBeamT * gExtShadow * gDiffBacklit * gMu0 * gSunW * gDsun) + skyIrr * (0.159155 * gDsky)) * 0.159155;
           mediump float gTn = 1.0 / (1.0 + 0.1125 * tauTotal);
           mediump float gDir = max(0.0, 1.0 + clamp(gTn / max(gDsun, 1e-3), 0.0, 1.0) * dot(rayDir, camUp));
           deckDiffTerm = gJ * gDir;
         }
 
-        // 하늘 확산광 (cloudGenusShaders.ts gSkyPhys + 풍부한 밑면 수직 AO + gAntiSolarAmb)
-        mediump float gAoTerm = max(0.32, exp(-0.42 * cAO * cDepth));
-        mediump float gVertAmb = mix(0.42, 1.10, smoothstep(0.04, 0.82, hClamped)) * mix(0.52, 1.0, gAoTerm);
-        mediump float gAntiSolarAmb = mix(0.36, 1.0, exp(-0.24 * sunTau));
+        // 하늘 확산광 (밑면 AO·반태양 감쇠 바닥을 완화해 두꺼운 구름 아래 과도한 검푸른 그림자 방지)
+        mediump float gAoTerm = max(0.48, exp(-0.34 * cAO * cDepth));
+        mediump float gVertAmb = mix(0.58, 1.08, smoothstep(0.04, 0.82, hClamped)) * mix(0.65, 1.0, gAoTerm);
+        mediump float gAntiSolarAmb = mix(0.62, 1.0, exp(-0.18 * sunTau));
         mediump float gSkyPhys = (genusDiffuseField(tauAbove, tauTotal, 2.0) + exp(-0.3 * tauAbove)) * 0.025330 * gVertAmb * gAntiSolarAmb;
-        mediump float skyGrad = (0.5 + 0.5 * hClamped) * max(0.35, exp(-cAO * cDepth));
-        mediump float gSkyOld = mix(RECIPROCAL_PI4, 0.079577 * exp(-0.3 * tauAbove), isWaveDeck) * skyGrad * gAntiSolarAmb;
-        mediump float gOverSkyT = mix(0.28, 1.0, cBeamT);
-        mediump float gSkyBr = max(gSkyPhys, gSkyOld * gOverSkyT * gOverSkyT);
+        mediump float skyGrad = (0.58 + 0.42 * hClamped) * max(0.50, exp(-0.75 * cAO * cDepth));
+        mediump float gSkyOld = mix(RECIPROCAL_PI4, 0.079577 * exp(-0.24 * tauAbove), isWaveDeck) * skyGrad * gAntiSolarAmb;
+        mediump float gOverSkyT = mix(0.48, 1.0, cBeamT);
+        mediump float gSkyBr = max(gSkyPhys, gSkyOld * gOverSkyT);
         mediump vec3 skyTerm = skyIrr * mix(gSkyBr, gSkyOld, isWaveDeck) * uSkyLightScale;
 
-        // 지표면 반사 상향광 (Lambertian ground albedo 0.055 — cloudGenusShaders.ts 일치) + 야간 도시광
+        // 지표면 반사 상향광 (구름 밑면은 지표에서 직접 조사되므로 위쪽 tauAbove가 아닌 아래쪽 gTbS로만 감쇠, 파동 덱에도 반영)
         mediump float gTbS = tauAbove * (hClamped / max(1.0 - hClamped, 0.12));
-        mediump float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, tauTotal), 2.0) + exp(-0.3 * gTbS)) * 0.5 * exp(-0.22 * tauAbove) * gAntiSolarAmb;
-        mediump vec3 gGndIrr = 0.055 * (sunIrr * max(0.0, muLocal) * (cBeamT * 0.50) + skyIrr * 0.159155) * 0.159155;
-        mediump vec3 groundBounce = gGndIrr * (gGndTrans * (1.0 - isWaveDeck) * uSkyLightScale * uGroundBounceScale);
-        mediump vec3 cityTerm = uCityUp * exp(-max(h - 1000.0, 0.0) / 9500.0) * (1.0 - 0.65 * hClamped);
+        mediump float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, tauTotal), 2.0) + exp(-0.35 * gTbS)) * 0.5;
+        mediump vec3 gGndIrr = 0.14 * (sunIrr * max(0.0, muLocal) * (0.25 + 0.55 * cBeamT) + skyIrr * 0.22) * 0.159155;
+        mediump vec3 groundBounce = gGndIrr * (gGndTrans * mix(1.0, 0.65, isWaveDeck) * uSkyLightScale * uGroundBounceScale);
+        mediump vec3 cityTerm = vec3(0.0);
+        if (dot(uCityUp, vec3(1.0)) > 1e-6) {
+          vec3 cRel = pos - uOriginM;
+          mediump float cMap = sampleCityLight(vec2(dot(cRel, uEast), dot(cRel, uNorth)));
+          mediump float cAltFade = exp(-max(h - 1000.0, 0.0) / 4500.0);
+          mediump float cBaseFade = exp(-min(0.22 * gTbS, 5.0)) * (1.0 - 0.72 * hClamped);
+          cityTerm = uCityUp * (cMap * cAltFade * cBaseFade);
+        }
+        mediump vec3 nightAmbTerm = uNightCloudAmb * (0.45 + 0.55 * hClamped);
         // 동시 달빛 복사 항 (박명·야간 연속 전이; 낮에는 uMoonIrrRatio <= 2.5e-6 으로 자연 묻힘)
         mediump vec3 moonTerm = vec3(0.0);
         if (uMoonIrrRatio > 1e-9 && muMoon > -0.08) {
@@ -1380,7 +1504,7 @@ void main() {
           mediump float mAtten = exp(-min(mTau * 0.45, 6.0));
           moonTerm = moonIrrBase * (moonPhaseW * mAtten * powder * effBeamT) + moonSkyIrr * (RECIPROCAL_PI4 * gVertAmb * uSkyLightScale);
         }
-        mediump vec3 sampleLit = sunIrrDirect * (ms * powder * farT * effBeamT * sunSelfAtten) + diff3DTerm + deckDiffTerm + skyTerm + groundBounce + cityTerm + moonTerm;
+        mediump vec3 sampleLit = sunIrrDirect * (ms * powder * farT * effBeamT * sunSelfAtten) + diff3DTerm + deckDiffTerm + skyTerm + groundBounce + cityTerm + nightAmbTerm + moonTerm;
 
         // 구름 내부 번개 3D 볼륨 점광원 산란 (In-Cloud Lightning)
         if (uLightningColor.w > 0.001) {
@@ -1422,44 +1546,77 @@ void main() {
     float airHorMu = -sqrt(max(0.0, 2.0 * hMidKm / (uEarthRadiusM * 0.001)));
     mediump float airSunVis = smoothstep(airHorMu - 0.009, airHorMu + 0.009, muSun);
     mediump float airShade = clamp(uCloudAirShade, 0.0, 1.0);
+    mediump float localSunOcc = smoothstep(0.65, 0.985, cosTheta) * smoothstep(0.28, 0.88, alpha);
     mediump vec3 inscatterDirect = sunIrrBase * ((vec3(1.0) - exp(-optR)) * phaseR + vec3(1.0 - exp(-optM)) * phaseM)
-                                 * (airSunVis * (1.0 - airShade));
+                                 * (airSunVis * (1.0 - airShade) * (1.0 - 0.94 * localSunOcc));
     mediump vec3 inscatterDiffuse = skyIrr * (RECIPROCAL_PI4 * 0.65) * (vec3(1.0) - exp(-optR))
                                   * mix(1.0, uCloudSkyT, airShade);
     accumLight = accumLight * atmTrans + (inscatterDirect + inscatterDiffuse) * alpha;
   }
 
-  // 구름 하부 6스텝 볼륨 빛내림(God Rays) + 비기둥/미류운(Rain Shafts/Virga) (추가 샘플러 0개)
+  // 구름 하부 볼륨 빛내림(Crepuscular Rays: 8스텝, 활성 구름층+매크로 LUT 틈새 정렬) + 비기둥/미류운(Rain Shafts/Virga) (추가 샘플러 0개)
   if (wantSubCloud) {
+    bool doGodRay = uGodRayIntensity > 0.001 && muSun > 0.02 && cosTheta > 0.15;
+    bool doRain = uRainShaftIntensity > 0.001;
     float tSubCap = min(terM, 26000.0);
     float tSubEnd = tStart > 120.0 ? min(tStart, tSubCap) : tSubCap;
-    if (tSubEnd > 120.0) {
+    if ((doGodRay || doRain) && tSubEnd > 120.0) {
       mediump vec3 subLight = vec3(0.0);
       mediump float subTrans = 1.0;
-      float dsSub = tSubEnd / 6.0;
+      int subN = doGodRay ? 8 : 6;
+      float dsSub = tSubEnd / float(subN);
       float invTileSub = 1.0 / max(uTileM, 500.0);
-      mediump float shaftPhase = hgPhase(cosTheta, 0.72) * 0.85 + RECIPROCAL_PI4 * 0.15;
+      float invExtKmSub = 1.0 / max(uMacroExtentM * 0.001, 1.0);
+      mediump float shaftPhase = (min(hgPhase(cosTheta, 0.76), 1.65) * 0.86 + RECIPROCAL_PI4 * 0.14) * smoothstep(0.15, 0.72, cosTheta);
       mediump float rainPhase = hgPhase(cosTheta, 0.55) * 0.18 + 0.06;
-      for (int s = 0; s < 6; s++) {
+      for (int s = 0; s < 8; s++) {
+        if (s >= subN) break;
         float tS = dsSub * (float(s) + 0.25 + 0.50 * jit);
         vec3 pS = uCamPosEcef + rayDir * tS;
         float hS = length(pS) - uEarthRadiusM;
         if (hS < -50.0) break;
-        if (uGodRayIntensity > 0.001 && muSun > 0.02) {
-          float dToBase = clamp((max(cloudBaseAlt, 600.0) - hS) / max(muSun, 0.08), 0.0, 45000.0);
-          vec3 pC = pS + uSunDir * dToBase;
-          vec3 dRelC = pC - uOriginM;
-          vec2 uvC = vec2(dot(dRelC, uEast), dot(dRelC, uNorth)) * invTileSub + vec2(uDriftU.x, uDriftV.x) + uLife.xy;
-          mediump vec4 wC = textureLod(tWeather, uvC, 1.5);
-          mediump float gap = smoothstep(0.66, 0.14, max(max(wC.r, wC.g), max(wC.b, wC.a)));
-          if (uFarSunOn > 0.5 && uFarSunWeight > 0.01) {
-            vec2 fUvS = clamp(vec2(dot(dRelC, uEast), dot(dRelC, uNorth)) / max(2.0 * uFarSunHalfM, 1000.0) + 0.5, vec2(0.0), vec2(1.0));
-            gap *= mix(1.0, texture(tFarSun, fUvS).r, uFarSunWeight * 0.65);
+        if (doGodRay) {
+          mediump float sunBeamT = 1.0;
+          for (int k = 0; k < 4; k++) {
+            float dsK = k == 0 ? uDensityScales.x : k == 1 ? uDensityScales.y : k == 2 ? uDensityScales.z : uDensityScales.w;
+            if (dsK <= 1e-6) continue;
+            float loK = k == 0 ? uMinHeightsM.x : k == 1 ? uMinHeightsM.y : k == 2 ? uMinHeightsM.z : uMinHeightsM.w;
+            float hiK = k == 0 ? uMaxHeightsM.x : k == 1 ? uMaxHeightsM.y : k == 2 ? uMaxHeightsM.z : uMaxHeightsM.w;
+            if (hiK <= loK) continue;
+            float hCloudK = loK + 0.22 * (hiK - loK);
+            if (hCloudK <= hS + 20.0) continue;
+            float dToK = clamp((hCloudK - hS) / max(muSun, 0.07), 0.0, 48000.0);
+            vec3 pC = pS + uSunDir * dToK;
+            vec3 dRelC = pC - uOriginM;
+            vec2 planeC = vec2(dot(dRelC, uEast), dot(dRelC, uNorth));
+            vec2 wDrK = k == 0 ? vec2(uDriftU.x, uDriftV.x) : k == 1 ? vec2(uDriftU.y, uDriftV.y) : k == 2 ? vec2(uDriftU.z, uDriftV.z) : vec2(uDriftU.w, uDriftV.w);
+            mediump vec4 wMaskK = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
+            mediump float covK = dot(textureLod(tWeather, planeC * invTileSub + wDrK + uLife.xy, 1.5), wMaskK);
+            float mBandK = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
+            if (uMacroOn > 0.5 && mBandK >= -0.5) {
+              vec2 mDrK = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
+              mediump vec4 msK = sampleMacroPair(clamp((planeC * 0.001 + mDrK) * invExtKmSub + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
+              mediump float mCovK = mBandK < 0.5 ? msK.r : mBandK < 1.5 ? msK.g : msK.b;
+              mediump float gMSK = dot(texture(tMacroLut, vec2(clamp(mCovK, 0.0, 1.0), 0.5)), wMaskK);
+              covK = clamp((covK - gMSK) / max(1.0 - gMSK, 1e-3), 0.0, 1.0);
+            }
+            if (covK > 0.02) {
+              mediump float iceK = k == 0 ? uIceFrac.x : k == 1 ? uIceFrac.y : k == 2 ? uIceFrac.z : uIceFrac.w;
+              mediump float tauK = covK * covK * mix(3.4, 0.85, iceK) * min(2.2, (hiK - loK) / 1400.0 + 0.55);
+              sunBeamT *= exp(-tauK);
+              if (sunBeamT < 0.02) break;
+            }
           }
-          mediump float rayHaze = exp(-max(hS, 0.0) / 2200.0);
-          subLight += subTrans * sunIrrBase * (uGodRayIntensity * 0.00016 * gap * rayHaze * shaftPhase * dsSub);
+          if (uFarSunOn > 0.5 && uFarSunWeight > 0.01 && sunBeamT > 0.02) {
+            float dToBase = clamp((max(cloudBaseAlt, 600.0) - hS) / max(muSun, 0.08), 0.0, 45000.0);
+            vec3 dRelBase = (pS + uSunDir * dToBase) - uOriginM;
+            vec2 fUvS = clamp(vec2(dot(dRelBase, uEast), dot(dRelBase, uNorth)) / max(2.0 * uFarSunHalfM, 1000.0) + 0.5, vec2(0.0), vec2(1.0));
+            sunBeamT *= mix(1.0, texture(tFarSun, fUvS).r, uFarSunWeight * 0.55);
+          }
+          mediump float rayHaze = exp(-max(hS, 0.0) / 2600.0) * exp(-tS / 22000.0);
+          subLight += subTrans * sunIrrBase * (uGodRayIntensity * 0.000018 * sunBeamT * rayHaze * shaftPhase * dsSub);
         }
-        if (uRainShaftIntensity > 0.001 && hS < uRainBaseM) {
+        if (doRain && hS < uRainBaseM) {
           vec3 dRelR = pS - uOriginM;
           vec2 pMR = vec2(dot(dRelR, uEast), dot(dRelR, uNorth));
           mediump vec4 wR = textureLod(tWeather, pMR * invTileSub + vec2(uDriftU.x, uDriftV.x) + uLife.xy, 1.5);
@@ -1519,34 +1676,37 @@ void main() {
       vec2 pKm = planeM * 0.001;
       vec2 wDr = k == 0 ? vec2(uDriftU.x, uDriftV.x) : k == 1 ? vec2(uDriftU.y, uDriftV.y) : k == 2 ? vec2(uDriftU.z, uDriftV.z) : vec2(uDriftU.w, uDriftV.w);
       vec2 kDr = k == 0 ? vec2(uDriftKmU.x, uDriftKmV.x) : k == 1 ? vec2(uDriftKmU.y, uDriftKmV.y) : k == 2 ? vec2(uDriftKmU.z, uDriftKmV.z) : vec2(uDriftKmU.w, uDriftKmV.w);
+      float dFar = length(kDr);
+      float turbF = k == 0 ? uTurbulence.x : k == 1 ? uTurbulence.y : k == 2 ? uTurbulence.z : uTurbulence.w;
+      vec2 cwF = cloudCurlWarpKm(pKm + kDr, dFar, 1.1 + float(k) * 1.7) * mix(0.55, 1.65, clamp(turbF, 0.0, 1.0));
       vec2 baseUv = planeM * invTileM;
-      vec2 wUv = baseUv + wDr;
+      vec2 wUv = baseUv + wDr + cwF * (0.38 * invTileKm);
       mediump vec4 wMask = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
       mediump float fA = dot(textureLod(tWeather, wUv + uLife.xy, 2.0), wMask);
       mediump float fB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUv + uLife.zw, 2.0), wMask) : fA;
       mediump float dens = uLifeW > 0.002 ? genusSheetMix(vec4(fA), vec4(fB), vec4(uLifeW)).x : fA;
       if (uSheetOn > 0.5) {
-        vec2 wUvB = genusSheetB(baseUv + kDr * invTileKm);
+        vec2 wUvB = genusSheetB(baseUv + (kDr + cwF * 0.45) * invTileKm);
         mediump float fBA = dot(textureLod(tWeather, wUvB + uLife.xy, 2.0), wMask);
         mediump float fBB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUvB + uLife.zw, 2.0), wMask) : fBA;
         mediump float densB = uLifeW > 0.002 ? genusSheetMix(vec4(fBA), vec4(fBB), vec4(uLifeW)).x : fBA;
-        dens = genusSheetMix(vec4(dens), vec4(densB), vec4(genusSheetW(pKm + kDr))).x;
+        dens = genusSheetMix(vec4(dens), vec4(densB), vec4(genusSheetW(pKm + kDr + cwF * 0.5))).x;
       }
       if (uLsAmt > 0.001) {
         mediump float densC = clamp(dens, 0.0, 1.0);
-        dens = pow(max(densC, 1e-5), exp(-uLsAmt * 0.85 * (2.0 * genusLsField(pKm + kDr) - 1.0))) * step(1e-5, densC);
+        dens = pow(max(densC, 1e-4), exp(-uLsAmt * 0.85 * (2.0 * genusLsField(pKm + kDr + cwF * 0.65) - 1.0))) * step(1e-4, densC);
       }
       mediump float covRef = 0.5;
       float mBand = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
       if (uMacroOn > 0.5 && mBand >= -0.5) {
         vec2 mDr = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
-        vec2 mUv = clamp((pKm + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0));
+        vec2 mUv = clamp((pKm + mDr + cwF * 1.35) * invExtKm + 0.5, vec2(0.0), vec2(1.0));
         mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
         mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
         covRef = mCov;
         mediump float gMS = dot(texture(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5)), wMask);
         dens = clamp((dens - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
-        dens = pow(max(dens, 1e-5), mix(1.0, 1.85, clamp(gMS * 1.25, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.96, mCov)))) * step(1e-5, dens);
+        dens = pow(max(dens, 1e-4), mix(1.0, 1.85, clamp(gMS * 1.25, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.96, mCov)))) * step(1e-4, dens);
       }
       if (dens <= 0.005) continue;
       mediump float fErode = mix(0.26, 0.02, smoothstep(0.60, 0.94, covRef));
@@ -1554,7 +1714,7 @@ void main() {
       if (dens <= 0.005) continue;
       mediump float dp = k == 0 ? uDensPow.x : k == 1 ? uDensPow.y : k == 2 ? uDensPow.z : uDensPow.w;
       mediump float effDp = mix(max(1.15, clamp(dp, 0.35, 2.2)), clamp(dp, 0.65, 2.2), smoothstep(0.55, 0.94, dens));
-      dens = pow(max(dens, 1e-5), effDp);
+      dens = pow(max(dens, 1e-4), effDp);
       mediump float tauV = min(8.0, uExtUnit * ds * (hi - lo));
       mediump float sinEl = max(abs(dot(rayDir, hitUp)), 0.16);
       mediump float tauRay = tauV * dens * min(3.2, 0.65 / sinEl);
@@ -1573,14 +1733,15 @@ void main() {
       mediump float phF = hgPhase(cosTheta, gP);
       mediump float fDirFrac = exp(-0.22 * tauRay) * (1.0 - clamp(uCloudAirShade, 0.0, 1.0));
       mediump float ph = mix(RECIPROCAL_PI4, phF, 0.55 * fDirFrac);
-      mediump float fMs = exp(-min(tauRay * 0.25, 2.5));
-      mediump float fBackT = mix(1.0, exp(-min(tauRay * 0.45, 5.0)), fwdW);
-      mediump float fBacklit = exp(-min(tauRay * 0.28, 3.2)) * mix(1.0, 0.25 + 0.75 * exp(-0.4 * tauRay), fwdW);
-      mediump float fUnder = mix(0.30, 0.88, exp(-min(tauV * dens * 0.45, 3.0)));
-      mediump vec3 fSunTerm = fSunE * sunLit * mix(0.008, ph, clamp(fMs * fBacklit * fBackT, 0.0, 1.0)) * (1.0 - clamp(uCloudAirShade, 0.0, 1.0));
+      mediump float fMs = exp(-min(tauRay * 0.22, 2.2));
+      mediump float fBackT = mix(1.0, max(0.32, exp(-min(tauRay * 0.26, 3.2))), fwdW);
+      mediump float fBacklit = exp(-min(tauRay * 0.20, 2.4)) * mix(1.0, 0.50 + 0.50 * exp(-0.28 * tauRay), fwdW);
+      mediump float fUnder = mix(0.52, 0.90, exp(-min(tauV * dens * 0.35, 2.5)));
+      mediump vec3 fSunTerm = fSunE * sunLit * mix(0.022, ph, clamp(fMs * fBacklit * fBackT, 0.0, 1.0)) * (1.0 - clamp(uCloudAirShade, 0.0, 1.0));
       mediump vec3 fSkyTerm = fSkyE * (RECIPROCAL_PI4 * fUnder * uSkyLightScale);
-      mediump float fCityFade = exp(-max(d * 0.001 - 60.0, 0.0) / 75.0) * exp(-max(hHitKm - 1.0, 0.0) / 9.5);
-      mediump vec3 cloudLit = (fSunTerm + fSkyTerm) * (0.55 + 0.45 * fMs) + uCityUp * (0.28 * fCityFade);
+      mediump float fCityW = dot(uCityUp, vec3(1.0)) > 1e-6 ? sampleCityLight(planeM) : 0.0;
+      mediump float fCityFade = exp(-max(hHitKm - 1.0, 0.0) / 4.5);
+      mediump vec3 cloudLit = (fSunTerm + fSkyTerm) * (0.72 + 0.28 * fMs) + uCityUp * (fCityW * 0.28 * fCityFade) + uNightCloudAmb * 0.55;
       farRgb = mix(farRgb, cloudLit, farA);
       farAccA = 1.0 - (1.0 - farAccA) * (1.0 - farA);
       if (farFirstHit <= 0.0 || d < farFirstHit) {
@@ -1600,8 +1761,9 @@ void main() {
       float fAirHorMu = -sqrt(max(0.0, 2.0 * fHMidKm / (uEarthRadiusM * 0.001)));
       mediump float fAirSunVis = smoothstep(fAirHorMu - 0.009, fAirHorMu + 0.009, muSun);
       mediump float fAirShade = clamp(uCloudAirShade, 0.0, 1.0);
+      mediump float fLocalSunOcc = smoothstep(0.65, 0.985, cosTheta) * smoothstep(0.28, 0.88, farAccA);
       mediump vec3 fInscatterDirect = sunIrrBase * ((vec3(1.0) - exp(-fOptR)) * fPhaseR + vec3(1.0 - exp(-fOptM)) * fPhaseM)
-                                    * (fAirSunVis * (1.0 - fAirShade));
+                                    * (fAirSunVis * (1.0 - fAirShade) * (1.0 - 0.94 * fLocalSunOcc));
       mediump vec3 fInscatterDiffuse = skyIrr * (RECIPROCAL_PI4 * 0.65) * (vec3(1.0) - exp(-fOptR))
                                      * mix(1.0, uCloudSkyT, fAirShade);
       farRgb = farRgb * fAtmT + (fInscatterDirect + fInscatterDiffuse) * farAccA;
@@ -1833,6 +1995,7 @@ export interface CustomCloudRenderInput {
   cellAmp?: Vector4;
   cellLamKm?: Vector4;
   cellDir?: Vector4;
+  turbulence?: Vector4;
   billowOn?: boolean;
   billowLanes?: Vector4;
   billowP?: Vector4;
@@ -1845,6 +2008,12 @@ export interface CustomCloudRenderInput {
   sunRadToLum?: Vector3;
   skyRadToLum?: Vector3;
   cityUp: Vector3;
+  nightCloudAmb?: Vector3;
+  cityTex?: Texture | null;
+  cityTexOn?: boolean;
+  cityExtentM?: number;
+  cityShiftM?: Vector2;
+  cityFallback?: number;
   hazeP: Vector2;
   cloudAirShade: number;
   cloudSkyT: number;
@@ -1992,6 +2161,7 @@ export function createCustomCloudPass(
       tNoiseTile: { value: fallbackOne },
       tWave: { value: fallbackWave3D },
       tGrowth: { value: fallbackZero },
+      tCity: { value: fallbackZero },
       uGrowthOn: { value: 0 },
       uGrowthExtentM: { value: 24000 },
       uGrowthStrength: { value: 0.55 },
@@ -2068,6 +2238,7 @@ export function createCustomCloudPass(
       uCellAmp: { value: new Vector4() },
       uCellLamKm: { value: new Vector4(1, 1, 1, 1) },
       uCellDir: { value: new Vector4() },
+      uTurbulence: { value: new Vector4(0.45, 0.45, 0.45, 0.45) },
       uBillowOn: { value: 0 },
       uBillowLanes: { value: new Vector4() },
       uBillowP: { value: new Vector4(400, 0.3, 0, 1) },
@@ -2080,6 +2251,11 @@ export function createCustomCloudPass(
       uSunRadToLum: { value: new Vector3(1.2974946, 0.9238893, 0.8779369) },
       uSkyRadToLum: { value: new Vector3(1.5184762, 0.9417393, 0.8625578) },
       uCityUp: { value: new Vector3() },
+      uNightCloudAmb: { value: new Vector3() },
+      uCityTexOn: { value: 0 },
+      uCityExtentM: { value: 120000 },
+      uCityShiftM: { value: new Vector2() },
+      uCityFallback: { value: 0 },
       uHazeP: { value: new Vector2(0, 1) },
       uCloudAirShade: { value: 0 },
       uCloudSkyT: { value: 1 },
@@ -2241,6 +2417,7 @@ export function createCustomCloudPass(
       u.tNoiseTile.value = input.noiseTileTex ?? fallbackOne;
       u.tWave.value = input.waveTex ?? fallbackWave3D;
       u.tGrowth.value = input.growthTex ?? fallbackZero;
+      u.tCity.value = input.cityTex ?? fallbackZero;
       u.uGrowthOn.value = input.growthOn && input.growthTex ? 1 : 0;
       u.uGrowthExtentM.value = input.growthExtentM ?? 24000;
       u.uGrowthStrength.value = input.growthStrength ?? 0.55;
@@ -2347,6 +2524,8 @@ export function createCustomCloudPass(
       else (u.uCellLamKm.value as Vector4).set(1, 1, 1, 1);
       if (input.cellDir) (u.uCellDir.value as Vector4).copy(input.cellDir);
       else (u.uCellDir.value as Vector4).set(0, 0, 0, 0);
+      if (input.turbulence) (u.uTurbulence.value as Vector4).copy(input.turbulence);
+      else (u.uTurbulence.value as Vector4).set(0.45, 0.45, 0.45, 0.45);
       u.uBillowOn.value = input.billowOn ? 1 : 0;
       if (input.billowLanes) (u.uBillowLanes.value as Vector4).copy(input.billowLanes);
       else (u.uBillowLanes.value as Vector4).set(0, 0, 0, 0);
@@ -2363,6 +2542,13 @@ export function createCustomCloudPass(
       if (input.sunRadToLum) (u.uSunRadToLum.value as Vector3).copy(input.sunRadToLum);
       if (input.skyRadToLum) (u.uSkyRadToLum.value as Vector3).copy(input.skyRadToLum);
       (u.uCityUp.value as Vector3).copy(input.cityUp);
+      if (input.nightCloudAmb) (u.uNightCloudAmb.value as Vector3).copy(input.nightCloudAmb);
+      else (u.uNightCloudAmb.value as Vector3).set(0, 0, 0);
+      u.uCityTexOn.value = input.cityTexOn && input.cityTex ? 1 : 0;
+      u.uCityExtentM.value = input.cityExtentM ?? 120000;
+      if (input.cityShiftM) (u.uCityShiftM.value as Vector2).copy(input.cityShiftM);
+      else (u.uCityShiftM.value as Vector2).set(0, 0);
+      u.uCityFallback.value = input.cityFallback ?? 0;
       (u.uHazeP.value as Vector2).copy(input.hazeP);
       u.uCloudAirShade.value = input.cloudAirShade;
       u.uCloudSkyT.value = input.cloudSkyT;

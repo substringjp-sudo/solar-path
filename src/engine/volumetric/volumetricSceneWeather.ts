@@ -378,6 +378,9 @@ export function runVolStage2(c: VolC2) {
   vst.cityTerrainExpScale = 1;
   vst.cityMap = null;
   vst.cityField = null;
+  const cityUpPure = new Vector3();
+  const nightCloudAmb = new Vector3();
+  let cityLocalFallback = 0;
   const applyCityMap = (p: VolumetricSceneInput) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
@@ -418,7 +421,7 @@ export function runVolStage2(c: VolC2) {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
     if (!p) {
-      vst.cityState = null; au.get('cityAirOn')!.value = 0; (au.get('cityTerrainIrr')!.value as Vector3).set(0, 0, 0); (au.get('cityUplightIrr')!.value as Vector3).set(0, 0, 0); (au.get('nightAmbientIrr')!.value as Vector3).set(0, 0, 0); (cu.cityUp.value as Vector3).set(0, 0, 0); (au.get('farCityUp')!.value as Vector3).set(0, 0, 0); return;
+      vst.cityState = null; au.get('cityAirOn')!.value = 0; (au.get('cityTerrainIrr')!.value as Vector3).set(0, 0, 0); (au.get('cityUplightIrr')!.value as Vector3).set(0, 0, 0); (au.get('nightAmbientIrr')!.value as Vector3).set(0, 0, 0); (cu.cityUp.value as Vector3).set(0, 0, 0); (au.get('farCityUp')!.value as Vector3).set(0, 0, 0); cityUpPure.set(0, 0, 0); nightCloudAmb.set(0, 0, 0); cityLocalFallback = 0; return;
     }
     const hasCity = vst.cityLight > 0.01;
     if (hasCity) applyCityMap(p);
@@ -466,17 +469,17 @@ export function runVolStage2(c: VolC2) {
     const skyDeckAtten = Math.max(0.22, vst.lastDeckT);
     const twilightScale = (twRise * twFade * skyDeckAtten) / curExpBase;
 
-    // 3D 구름 밑면은 cityTex(patch = 절대 도시 비율)가 자리마다 곱해주므로 3등급 기준 refBaseCd 를 넘깁니다.
-    (cu.cityUp.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(refBaseCd * 1.1 * scaleC)
-      .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * 1.8 * scaleC)
+    // 3D 구름 밑면: 도시 상향광(cityUpPure, tCity 공간 변조)과 자연 야간광(별빛·달·박명, 전역)을 분리
+    cityUpPure.copy(CITY_COLOR).multiplyScalar(refBaseCd * 0.62 * scaleC);
+    nightCloudAmb
+      .copy(STARLIGHT_SKY_COLOR).multiplyScalar(STAR_SKY_CD * 1.8 * scaleC)
       .addScaledVector(MOON_CLOUD_COLOR, lunarScale)
       .addScaledVector(TWILIGHT_CLOUD_COLOR, twilightScale);
+    cityLocalFallback = cloudLocalScale;
+    (cu.cityUp.value as Vector3).copy(cityUpPure).add(nightCloudAmb);
     (au.get('farCityUp')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(refBaseCd * glowScale * 1.1 * scaleC)
-      .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * 1.8 * scaleC)
-      .addScaledVector(MOON_CLOUD_COLOR, lunarScale)
-      .addScaledVector(TWILIGHT_CLOUD_COLOR, twilightScale);
+      .copy(CITY_COLOR).multiplyScalar(refBaseCd * glowScale * 0.62 * scaleC)
+      .add(nightCloudAmb);
     (au.get('cityAir')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(artCd * 1.35 * scaleC)
       .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * scaleC)
@@ -1046,6 +1049,8 @@ export function runVolStage2(c: VolC2) {
       const band = vst.macro?.laneBand[i] ?? null;
       const hasBand = !!(vst.macro && band && vst.macro.samples[band]);
       uFrame.macroBand.setComponent(i, hasBand ? (band === 'low' ? 0 : band === 'mid' ? 1 : 2) : -1);
+      const turbVal = g?.opts?.turbulence;
+      uFrame.turbulence.setComponent(i, typeof turbVal === 'number' && Number.isFinite(turbVal) ? turbVal : 0.45);
     }
 
     const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
@@ -1056,8 +1061,8 @@ export function runVolStage2(c: VolC2) {
     const cpuFarT = Math.min(1, Math.max(0, (12 - vst.lastSunAltForLight) / 4.0));
     const farSunTex = opt.farSun ? (gpuFarTex ?? (cpuFarT > 0 && vst.farMap ? vst.farMap.map.tex : null)) : null;
     const farSunWeight = farSunTex ? (gpuFarTex ? 1.0 : cpuFarT * cpuFarT * (3 - 2 * cpuFarT)) : 0;
-    if (cu.cityUp?.value) uFrame.cityUp.copy(cu.cityUp.value as Vector3);
-    else uFrame.cityUp.set(0, 0, 0);
+    uFrame.cityUp.copy(cityUpPure);
+    uFrame.nightCloudAmb.copy(nightCloudAmb);
     if (cu.cloudHazeP?.value) uFrame.hazeP.copy(cu.cloudHazeP.value as Vector2);
     else uFrame.hazeP.set(0, 1);
 
@@ -1084,6 +1089,12 @@ export function runVolStage2(c: VolC2) {
     ci.irradianceTex = (atmosTextures.irradianceTexture as Texture | null | undefined) ?? null;
     ci.noiseTileTex = (cu.noiseTile?.value as Texture | null | undefined) ?? null;
     ci.waveTex = Number(cu.waveOn?.value ?? 0) > 0.5 ? ((cu.waveTex?.value as Texture | null | undefined) ?? null) : null;
+    ci.cityTex = Number(cu.cityTexOn?.value ?? 0) > 0.5 ? (vst.cityField?.tex ?? null) : null;
+    ci.cityTexOn = !!ci.cityTex;
+    ci.cityExtentM = vst.cityField ? vst.cityField.f.halfKm * 2000 : 120000;
+    uFrame.cityShiftM.set(vst.tsunObsKm[0] * 1000, vst.tsunObsKm[1] * 1000);
+    ci.cityShiftM = uFrame.cityShiftM;
+    ci.cityFallback = cityLocalFallback;
     ci.profExpTerms = uFrame.profExpTerms;
     ci.profExponents = uFrame.profExponents;
     ci.profLinearTerms = uFrame.profLinearTerms;
@@ -1171,14 +1182,16 @@ export function runVolStage2(c: VolC2) {
       convPhase = Math.max(0, Math.min(1, fx.convectionPhase));
     }
 
-    // 구름 틈 빛내림 (God Rays): 저고도 태양(2°..32°) + 조각구름(0.25..0.85)에서 보수적 자동 발현
+    // 구름 틈 빛내림 (God Rays): 태양 고도(1.5°..48°) + 조각/산재 구름(0.14..0.92)에서 자동 발현
     let godRayInt = 0;
     if (fx.godRays === 'auto') {
       const sa = vst.lastTrueSunAlt;
-      if (sa > 2.0 && sa < 32.0 && maxCover > 0.25 && maxCover < 0.88 && vst.lastDeckT > 0.15 && vst.lastDeckT < 0.88) {
-        const sunW = Math.min(1, (sa - 2.0) / 6.0) * Math.min(1, (32.0 - sa) / 10.0);
-        const gapW = Math.sin(Math.min(1, Math.max(0, (maxCover - 0.25) / 0.63)) * Math.PI);
-        godRayInt = Math.min(0.35, 0.35 * sunW * gapW);
+      if (sa > 1.5 && sa < 48.0 && maxCover > 0.14 && maxCover < 0.92 && vst.lastDeckT > 0.10 && vst.lastDeckT < 0.95) {
+        const sunW = Math.min(1, (sa - 1.5) / 5.5) * Math.min(1, (48.0 - sa) / 16.0);
+        const gapW = Math.sin(Math.min(1, Math.max(0, (maxCover - 0.14) / 0.78)) * Math.PI);
+        const aod = Math.max(0, uFrame.hazeP.x);
+        const hazeW = 0.72 + 0.48 * Math.min(1, Math.max(0, (aod - 0.03) / 0.32));
+        godRayInt = Math.min(0.85, 0.78 * sunW * gapW * hazeW);
       }
     } else if (Number.isFinite(fx.godRays)) {
       godRayInt = Math.max(0, Math.min(2.0, fx.godRays));

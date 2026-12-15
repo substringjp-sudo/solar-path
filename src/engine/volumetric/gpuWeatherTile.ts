@@ -71,6 +71,8 @@ uniform vec4 uWindSin;    // 바람 방향 sin(rad)
 uniform vec4 uScale;      // 기본 공간 주기(정수 근사, 타일당 반복 횟수)
 uniform vec4 uDPow;       // 활성 밀도 지수 (domePow / densPow)
 uniform vec4 uVeil;       // 권운/층운 베일 혼합 비중 [0..1]
+uniform vec4 uTurb;       // 대기 불안정·시어 기반 난류 강도 [0..1]
+uniform vec4 uWaveCoh;    // 안정·적정 시어 기반 국지 파상운 정렬도 [0..1]
 
 const float TAU = 6.28318530718;
 
@@ -169,23 +171,30 @@ float directionalWaveP(vec2 uv, vec2 dir, float freq, float phase) {
   return 0.5 + 0.5 * sin(TAU * dot(uv, k) + phase);
 }
 
-float evalChannel(vec2 uv, float cover, int gType, float seed, vec2 windDir, float scale, float dPow, float veil) {
+float evalChannel(vec2 uv, float cover, int gType, float seed, vec2 windDir, float scale, float dPow, float veil, float turb, float waveCoh) {
   if (cover <= 0.001) return 0.0;
 
   vec2 wPerp = vec2(-windDir.y, windDir.x);
+  float turbN = clamp(turb, 0.0, 1.0);
+  float warpScale = mix(0.65, 2.20, turbN);
+  // 국지 중력파 패킷 봉투: 파상운 조건이 맞아도 하늘 전체에 평행 줄무늬를 깔지 않고 국지 패치에서만 발현
+  float wavePatch = smoothstep(0.36, 0.72, fbm4P(uv + vec2(0.19, 0.43), 2.0, seed + 163.0));
+  float effWave = clamp(waveCoh, 0.0, 1.0) * (0.18 + 0.82 * wavePatch);
+  vec2 turbShift = domainWarpP(uv + vec2(0.53, 0.27), 5.0, seed + 191.0, 0.045 * turbN);
+
   float raw = 0.5;
   float meanV = 0.5;
   float stdV = 0.125;
 
   if (gType == 0) {
     // Plain fBm
-    raw = fbm4P(uv, scale, seed);
+    raw = fbm4P(uv + turbShift * 0.6, scale, seed);
     meanV = 0.50;
     stdV = 0.120;
   } else if (gType == 1) {
-    // cu: 적운 — 중규모 보로노이 돔 + 도메인 워프된 뭉게 로브 + 수분장 변조
-    vec2 wuv = uv + domainWarpP(uv, 3.0, seed + 5.0, 0.08);
-    float dome = voronoiDomeP(wuv, scale, seed, 0.85);
+    // cu: 적운 — 중규모 보로노이 돔 + 난류 비례 도메인 워프된 뭉게 로브 + 수분장 변조
+    vec2 wuv = uv + domainWarpP(uv, 3.0, seed + 5.0, 0.08 * warpScale) + turbShift;
+    float dome = voronoiDomeP(wuv, scale, seed, mix(0.78, 0.96, turbN));
     float lobe = fbm4P(wuv, scale, seed + 31.0);
     float moist = fbm4P(uv, 2.0, seed + 67.0);
     raw = dome * 0.52 + lobe * 0.28 + moist * 0.20;
@@ -193,92 +202,107 @@ float evalChannel(vec2 uv, float cover, int gType, float seed, vec2 windDir, flo
     stdV = 0.145;
   } else if (gType == 2) {
     // cg: 웅대적운 — 더 굵은 대류 탑 + 강한 다중 로브 워프
-    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 9.0, 0.10);
-    float dome = voronoiDomeP(wuv, max(3.0, scale * 0.78), seed, 0.88);
-    float turret = voronoiDomeP(wuv, scale * 1.5, seed + 19.0, 0.85);
+    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 9.0, 0.10 * warpScale) + turbShift;
+    float dome = voronoiDomeP(wuv, max(3.0, scale * 0.78), seed, mix(0.82, 0.98, turbN));
+    float turret = voronoiDomeP(wuv, scale * 1.5, seed + 19.0, mix(0.78, 0.96, turbN));
     float lobe = fbm4P(wuv, scale, seed + 43.0);
     raw = dome * 0.48 + turret * 0.22 + lobe * 0.30;
     meanV = 0.49;
     stdV = 0.140;
   } else if (gType == 3) {
     // cb: 적란운 — 거대 대류 코어 + 광역 유입 수분 띠
-    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 13.0, 0.11);
-    float core = voronoiDomeP(wuv, max(2.0, scale * 0.55), seed, 0.78);
+    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 13.0, 0.11 * warpScale) + turbShift;
+    float core = voronoiDomeP(wuv, max(2.0, scale * 0.55), seed, mix(0.74, 0.94, turbN));
     float shelf = fbm4P(wuv, 3.0, seed + 53.0);
     raw = core * 0.62 + shelf * 0.38;
     meanV = 0.47;
     stdV = 0.165;
   } else if (gType == 4) {
-    // cbanvil: 적란운 모루 — 바람 방향으로 길게 뻗은 상층 플룸
-    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 13.0, 0.09);
-    float core = voronoiDomeP(wuv, max(2.0, scale * 0.55), seed, 0.78);
+    // cbanvil: 적란운 모루 — 안정·시어 조건에서만 상층 플룸 줄무늬가 살아나고, 평소엔 등방성 난류 에디로 대체
+    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 13.0, 0.09 * warpScale) + turbShift * 0.8;
+    float core = voronoiDomeP(wuv, max(2.0, scale * 0.55), seed, mix(0.72, 0.92, turbN));
     float plume = directionalWaveP(wuv, wPerp, 3.0, seed * 1.7);
+    float eddy = fbm4P(wuv + vec2(0.23, 0.17), 4.0, seed + 173.0);
     float wisp = fbm4P(wuv, 4.0, seed + 83.0);
-    raw = core * 0.50 + plume * 0.20 + wisp * 0.30;
+    float wPlume = 0.20 * effWave;
+    raw = core * 0.50 + plume * wPlume + eddy * (0.20 - wPlume) + wisp * 0.30;
     meanV = 0.49;
     stdV = 0.150;
   } else if (gType == 5) {
-    // sc: 층적운 — 바람 결을 따른 세포형 롤 + 부드러운 틈새
-    vec2 wuv = uv + domainWarpP(uv, 3.0, seed + 23.0, 0.07);
-    float cell = voronoiDomeP(wuv, scale, seed, 0.72);
+    // sc: 층적운 — 기본은 난류로 뒤섞인 등방성 세포, 안정·적정 시어 패치에서만 파상 롤 발현
+    vec2 wuv = uv + domainWarpP(uv, 3.0, seed + 23.0, 0.075 * warpScale) + turbShift;
+    float cell = voronoiDomeP(wuv, scale, seed, mix(0.68, 0.95, turbN));
     float roll = directionalWaveP(wuv, wPerp, max(4.0, scale * 0.85), seed * 2.1);
-    float sheet = fbm4P(uv, 3.0, seed + 47.0);
-    raw = cell * 0.45 + roll * 0.20 + sheet * 0.35;
+    float eddy = fbm4P(wuv + vec2(0.31, 0.19), max(4.0, scale * 0.85), seed + 149.0);
+    float sheet = fbm4P(uv + turbShift * 0.5, 3.0, seed + 47.0);
+    float wRoll = 0.20 * effWave;
+    raw = cell * 0.45 + roll * wRoll + eddy * (0.20 - wRoll) + sheet * 0.35;
     meanV = 0.50;
     stdV = 0.135;
   } else if (gType == 6) {
-    // ac: 고적운 — 잔잔한 양떼구름 세포 물결 + 교차 파동
-    vec2 wuv = uv + domainWarpP(uv, 4.0, seed + 29.0, 0.05);
-    float cell = voronoiDomeP(wuv, scale, seed, 0.68);
+    // ac: 고적운 — 평소엔 불규칙한 양떼구름 패치, 정적 안정+적정 시어 패치에서만 잔물결(undulatus) 발현
+    vec2 wuv = uv + domainWarpP(uv, 4.0, seed + 29.0, 0.06 * warpScale) + turbShift;
+    float cell = voronoiDomeP(wuv, scale, seed, mix(0.64, 0.95, turbN));
     float ripple = directionalWaveP(wuv, wPerp, max(6.0, scale * 1.1), seed * 1.3);
-    float patchM = fbm4P(uv, 3.0, seed + 61.0);
-    raw = cell * 0.44 + ripple * 0.24 + patchM * 0.32;
+    float eddy = fbm4P(wuv + vec2(0.41, 0.29), max(5.0, scale * 0.9), seed + 157.0);
+    float patchM = fbm4P(uv + turbShift * 0.5, 3.0, seed + 61.0);
+    float wRip = 0.24 * effWave;
+    raw = cell * 0.44 + ripple * wRip + eddy * (0.24 - wRip) + patchM * 0.32;
     meanV = 0.50;
     stdV = 0.132;
   } else if (gType == 7) {
-    // ci: 권운 — S자 곡선 도메인 워프 + 바람 정렬 깃털 줄무늬 + 베일 혼합
-    vec2 swarp = domainWarpP(uv, 2.0, seed + 37.0, 0.14);
-    vec2 wuv = uv + swarp;
+    // ci: 권운 — S자 곡선 도메인 워프 + 난류·파동 정렬도에 따라 깃털 줄무늬 강도 조절 + 베일 혼합
+    vec2 swarp = domainWarpP(uv, 2.0, seed + 37.0, 0.14 * mix(0.85, 1.55, turbN));
+    vec2 wuv = uv + swarp + turbShift * 0.7;
     float streak1 = directionalWaveP(wuv, wPerp, max(5.0, scale * 1.15), seed * 3.1);
     float streak2 = directionalWaveP(wuv + swarp * 0.5, wPerp, max(9.0, scale * 2.1), seed * 5.7);
     float along = directionalWaveP(wuv, windDir, 2.0, seed * 1.9);
     float fibril = fbm4P(wuv, max(4.0, scale * 0.85), seed + 89.0);
-    float feather = (streak1 * 0.40 + streak2 * 0.22 + fibril * 0.38) * (0.72 + 0.28 * along);
+    float ciCoh = mix(0.38, 0.92, clamp(0.32 + 0.68 * effWave - 0.32 * turbN, 0.0, 1.0));
+    float wS1 = 0.40 * ciCoh;
+    float wS2 = 0.22 * ciCoh;
+    float feather = (streak1 * wS1 + streak2 * wS2 + fibril * (1.0 - wS1 - wS2)) * (0.72 + 0.28 * mix(0.5, along, ciCoh));
     float veilSheet = fbm4P(uv, 2.0, seed + 131.0);
     raw = mix(feather, veilSheet, clamp(veil, 0.0, 0.75));
     meanV = 0.46;
     stdV = 0.135;
   } else if (gType == 8) {
     // st: 층운 — 부드러운 광역 수분 시트 + 완만한 저주파 기복
-    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 41.0, 0.06);
+    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 41.0, 0.06 * warpScale) + turbShift * 0.6;
     float base = fbm4P(wuv, 2.0, seed);
-    float fine = fbm4P(uv, 5.0, seed + 73.0);
+    float fine = fbm4P(uv + turbShift * 0.4, 5.0, seed + 73.0);
     raw = base * 0.72 + fine * 0.28;
     meanV = 0.50;
     stdV = 0.115;
   } else if (gType == 9) {
-    // as: 고층운 — 매끈한 광역 시트 + 은은한 바람 결 줄무늬
-    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 59.0, 0.07);
+    // as: 고층운 — 매끈한 광역 시트 + 안정 조건에서만 은은한 바람 결 줄무늬
+    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 59.0, 0.07 * warpScale) + turbShift * 0.6;
     float base = fbm4P(wuv, 3.0, seed);
     float stria = directionalWaveP(wuv, wPerp, 4.0, seed * 2.3);
-    raw = base * 0.80 + stria * 0.20;
+    float eddy = fbm4P(wuv + vec2(0.17, 0.39), 4.0, seed + 179.0);
+    float wStria = 0.20 * effWave;
+    raw = base * 0.80 + stria * wStria + eddy * (0.20 - wStria);
     meanV = 0.50;
     stdV = 0.118;
   } else if (gType == 10) {
-    // ns: 난층운 — 두꺼운 광역 비구름 시트 + 내재 강수 띠 변조
-    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 79.0, 0.08);
+    // ns: 난층운 — 두꺼운 광역 비구름 시트 + 국지 강수 띠 / 등방성 난류 변조
+    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 79.0, 0.08 * warpScale) + turbShift * 0.8;
     float base = fbm4P(wuv, 2.0, seed);
     float band = directionalWaveP(wuv, wPerp, 3.0, seed * 1.1);
-    float cell = voronoiDomeP(wuv, 4.0, seed + 97.0, 0.75);
-    raw = base * 0.58 + band * 0.22 + cell * 0.20;
+    float eddy = fbm4P(wuv + vec2(0.29, 0.13), 4.0, seed + 181.0);
+    float cell = voronoiDomeP(wuv, 4.0, seed + 97.0, mix(0.72, 0.94, turbN));
+    float wBand = 0.22 * effWave;
+    raw = base * 0.58 + band * wBand + eddy * (0.22 - wBand) + cell * 0.20;
     meanV = 0.50;
     stdV = 0.125;
   } else {
     // cs (11): 권층운 — 극도로 부드러운 상층 막 + 미세 바람 결
-    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 109.0, 0.05);
+    vec2 wuv = uv + domainWarpP(uv, 2.0, seed + 109.0, 0.05 * warpScale) + turbShift * 0.5;
     float base = fbm4P(wuv, 2.0, seed);
     float sheen = directionalWaveP(wuv, wPerp, 3.0, seed * 2.9);
-    raw = base * 0.85 + sheen * 0.15;
+    float eddy = fbm4P(wuv + vec2(0.37, 0.11), 3.0, seed + 193.0);
+    float wSheen = 0.15 * effWave;
+    raw = base * 0.85 + sheen * wSheen + eddy * (0.15 - wSheen);
     meanV = 0.50;
     stdV = 0.112;
   }
@@ -292,10 +316,10 @@ float evalChannel(vec2 uv, float cover, int gType, float seed, vec2 windDir, flo
 }
 
 void main() {
-  float r = evalChannel(vUv, uCover.x, int(uGenusType.x + 0.5), uSeed.x, vec2(uWindCos.x, uWindSin.x), uScale.x, uDPow.x, uVeil.x);
-  float g = evalChannel(vUv, uCover.y, int(uGenusType.y + 0.5), uSeed.y, vec2(uWindCos.y, uWindSin.y), uScale.y, uDPow.y, uVeil.y);
-  float b = evalChannel(vUv, uCover.z, int(uGenusType.z + 0.5), uSeed.z, vec2(uWindCos.z, uWindSin.z), uScale.z, uDPow.z, uVeil.z);
-  float a = evalChannel(vUv, uCover.w, int(uGenusType.w + 0.5), uSeed.w, vec2(uWindCos.w, uWindSin.w), uScale.w, uDPow.w, uVeil.w);
+  float r = evalChannel(vUv, uCover.x, int(uGenusType.x + 0.5), uSeed.x, vec2(uWindCos.x, uWindSin.x), uScale.x, uDPow.x, uVeil.x, uTurb.x, uWaveCoh.x);
+  float g = evalChannel(vUv, uCover.y, int(uGenusType.y + 0.5), uSeed.y, vec2(uWindCos.y, uWindSin.y), uScale.y, uDPow.y, uVeil.y, uTurb.y, uWaveCoh.y);
+  float b = evalChannel(vUv, uCover.z, int(uGenusType.z + 0.5), uSeed.z, vec2(uWindCos.z, uWindSin.z), uScale.z, uDPow.z, uVeil.z, uTurb.z, uWaveCoh.z);
+  float a = evalChannel(vUv, uCover.w, int(uGenusType.w + 0.5), uSeed.w, vec2(uWindCos.w, uWindSin.w), uScale.w, uDPow.w, uVeil.w, uTurb.w, uWaveCoh.w);
   gl_FragColor = vec4(r, g, b, a);
 }
 `;
@@ -378,6 +402,8 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
   const uScale = new Vector4(6, 6, 6, 6);
   const uDPow = new Vector4(0.7, 0.7, 0.7, 0.7);
   const uVeil = new Vector4(0, 0, 0, 0);
+  const uTurb = new Vector4(0.45, 0.45, 0.45, 0.45);
+  const uWaveCoh = new Vector4(0.15, 0.15, 0.15, 0.15);
 
   try {
     rt = new WebGLRenderTarget(tileSize, tileSize, {
@@ -409,6 +435,8 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
         uScale: { value: uScale },
         uDPow: { value: uDPow },
         uVeil: { value: uVeil },
+        uTurb: { value: uTurb },
+        uWaveCoh: { value: uWaveCoh },
       },
     });
     tileQuad = new Mesh(new PlaneGeometry(2, 2), tileMat);
@@ -447,6 +475,8 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
           const windDeg = g.opts?.windDeg ?? 270;
           const windRad = (windDeg * Math.PI) / 180;
           const veil = Number((g.opts as { flowVeil?: number } | undefined)?.flowVeil ?? (g.genus === 'ci' ? 0.15 : 0));
+          const turb = Number(g.opts?.turbulence ?? 0.45);
+          const waveCoh = Number(g.opts?.waveCoherence ?? 0.15);
           uCover.setComponent(i, Math.max(0, Math.min(1, g.cover)));
           uGenusType.setComponent(i, gId);
           uSeed.setComponent(i, seed);
@@ -455,6 +485,8 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
           uScale.setComponent(i, defaultScaleForGenus(g.genus));
           uDPow.setComponent(i, gpuTileDPowOf(g, useFlow));
           uVeil.setComponent(i, Math.max(0, Math.min(1, Number.isFinite(veil) ? veil : 0)));
+          uTurb.setComponent(i, Math.max(0, Math.min(1, Number.isFinite(turb) ? turb : 0.45)));
+          uWaveCoh.setComponent(i, Math.max(0, Math.min(1, Number.isFinite(waveCoh) ? waveCoh : 0.15)));
         } else {
           const plainC = plan.plain[i] ?? 0;
           uCover.setComponent(i, Math.max(0, Math.min(1, plainC)));
@@ -465,6 +497,8 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
           uScale.setComponent(i, Math.max(2, Math.min(16, Math.round(weatherPeriod * 0.5))));
           uDPow.setComponent(i, 0.85);
           uVeil.setComponent(i, 0);
+          uTurb.setComponent(i, 0.45);
+          uWaveCoh.setComponent(i, 0.15);
         }
       }
 

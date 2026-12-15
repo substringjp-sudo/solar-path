@@ -525,3 +525,89 @@ export function particleCloudState(input: {
     satFloor,
   };
 }
+
+/**
+ * 대기 안정도(Brunt–Väisälä 진동수 N², 연직 풍속 시어 / 벌크 리처드슨 수 Ri, CAPE, 돌풍·소나기·PBL)에서
+ * 구름 난류 강도(turbulence, 0.1~1.0)와 국지 중력파·파상운 정렬도(waveCoherence, 0~0.85)를 유도합니다.
+ * - 불안정하거나 강풍·돌풍·대류가 강하면 turbulence↑, waveCoherence↓ (파동이 깨지고 등방성 난류 에디 우세)
+ * - 정적으로 안정(N 큼)하고 적당한 연직 시어(0.3 < Ri < 2.5)가 겹칠 때만 국지 파상운(waveCoherence)이 살아납니다.
+ */
+export interface AtmosphericStabilityState {
+  bruntN: number;
+  richardson: number;
+  turbulence: number;
+  waveCoherence: number;
+}
+
+export function atmosphericStabilityState(input: {
+  thermo?: ThermoInput | null;
+  zLoM: number;
+  zHiM: number;
+  windSpeedMps: number;
+  shearPerSec: number;
+  gustKmh?: number;
+  showersMm?: number;
+  band: 'low' | 'mid' | 'high';
+}): AtmosphericStabilityState {
+  const th = input.thermo;
+  const lv = (th?.levels ?? [])
+    .filter(l => fin(l.zM) && fin(l.tC) && fin(l.pHPa) && l.pHPa > 0)
+    .sort((a, b) => a.zM - b.zM);
+
+  let n2 = 0.0115 * 0.0115;
+  if (lv.length >= 2) {
+    const mid = 0.5 * (input.zLoM + input.zHiM);
+    let i = lv.findIndex(l => l.zM >= mid);
+    if (i <= 0) i = i === 0 ? 1 : lv.length - 1;
+    const a = lv[i - 1], b = lv[i];
+    const dz = b.zM - a.zM;
+    if (dz > 50) {
+      const th1 = (a.tC + 273.15) * Math.pow(1000 / a.pHPa, 0.286);
+      const th2 = (b.tC + 273.15) * Math.pow(1000 / b.pHPa, 0.286);
+      n2 = (G / (0.5 * (th1 + th2))) * ((th2 - th1) / dz);
+    }
+  }
+
+  const N = Math.sqrt(Math.max(n2, 0));
+  const S = Math.max(0, Number.isFinite(input.shearPerSec) ? input.shearPerSec : 0);
+  const Ri = n2 / Math.max(S * S, 1e-6);
+
+  // 1) 정적 감률 불안정 (N < 0.0118 s⁻¹ 또는 역감률 N² < 0)
+  const lapseInstab = clamp((0.0118 - N) / 0.0075, 0, 1) + (n2 < 0 ? clamp(-n2 / 6e-5, 0, 0.35) : 0);
+  // 2) 켈빈–헬름홀츠 시어 불안정 (Ri < 0.85 이고 시어가 유의미할 때)
+  const khInstab = (1 - smooth(0.20, 0.85, Ri)) * smooth(0.0012, 0.0045, S);
+  // 3) 대류 불안정 (CAPE: 저층 1.0, 중층 0.72, 상층 0.35 가중)
+  const cape = fin(th?.capeJkg) ? Math.max(0, th!.capeJkg!) : 0;
+  const bandCapeW = input.band === 'low' ? 1.0 : input.band === 'mid' ? 0.72 : 0.35;
+  const convInstab = smooth(60, 900, cape) * bandCapeW;
+  // 4) 기계적 난류 (풍속 · 돌풍 초과 · 소나기 · 저층 PBL 혼합 깊이)
+  const wind = Math.max(0, Number.isFinite(input.windSpeedMps) ? input.windSpeedMps : 0);
+  const gustMps = fin(input.gustKmh) ? Math.max(0, input.gustKmh! / 3.6) : wind * 1.25;
+  const gustExcess = Math.max(0, gustMps - wind);
+  const mechTurb = clamp(smooth(5, 22, wind) * 0.45 + smooth(2.5, 11, gustExcess) * 0.55, 0, 1);
+  const showerTurb = fin(input.showersMm) ? smooth(0.15, 2.0, Math.max(0, input.showersMm!)) : 0;
+  const pblTurb = input.band === 'low' && fin(th?.pblM) ? smooth(700, 2200, Math.max(0, th!.pblM!)) * 0.22 : 0;
+  // 강한 정적 안정도(역전·등온)는 연직 혼합을 억제
+  const staticDamp = smooth(0.0135, 0.021, N) * 0.28;
+
+  const rawTurb = clamp(
+    0.26 + 0.38 * lapseInstab + 0.26 * khInstab + 0.32 * convInstab + 0.24 * mechTurb + 0.18 * showerTurb + pblTurb - staticDamp,
+    0.10,
+    1.0,
+  );
+
+  // 국지 파상운·중력파 정렬도: 정적 안정(N↑) × 적당한 시어 × 안정-중립 전이 Ri 구간 × 낮은 난류
+  const stableGate = smooth(0.0110, 0.0165, N);
+  const shearGate = smooth(0.0012, 0.0032, S) * (1 - smooth(0.0075, 0.0145, S));
+  const riGate = smooth(0.30, 0.70, Ri) * (1 - smooth(2.2, 5.5, Ri));
+  const calmGate = 1 - smooth(0.30, 0.65, rawTurb);
+  const rawWave = clamp(stableGate * shearGate * riGate * calmGate * 1.15, 0, 0.85);
+
+  const q05 = (v: number) => Math.round(v * 20) / 20;
+  return {
+    bruntN: Math.round(N * 10000) / 10000,
+    richardson: Math.round(clamp(Ri, -10, 100) * 100) / 100,
+    turbulence: q05(rawTurb),
+    waveCoherence: q05(rawWave),
+  };
+}
