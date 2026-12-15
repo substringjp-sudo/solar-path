@@ -79,13 +79,17 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
 
   const ref = useRef({ mode, modes, onPick });
   ref.current = { mode, modes, onPick };
+  const stripRef = useRef<View>(null);
+  const stripPageXRef = useRef<number | null>(null);
+  const widthRef = useRef(width);
+  widthRef.current = width;
   /** 이 모드 줄 자체의 드래그가 끝난 시각(ms). 다른 슬라이더(시간 자·독 시트)의 드래그 직후 탭이 무시되지 않도록 분리합니다. */
   const lastStripDragEndRef = useRef(0);
 
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    // 탭 중 미세한 손가락 흔들림(5~11px)이 드래그로 가로채여 onPress가 취소되지 않도록 최소 이동량 12px 이상 + 가로 우세 조건을 둡니다.
-    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.1,
+    // 탭 중 미세한 손가락 흔들림(16px 미만)이 드래그로 가로채여 onPress가 취소되지 않도록 임계값을 넉넉히 둡니다.
+    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 16 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
     onPanResponderTerminationRequest: () => false,
     onPanResponderMove: (_, g) => {
       const clamped = Math.max(-ITEM_W * 1.5, Math.min(ITEM_W * 1.5, g.dx));
@@ -93,13 +97,24 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
       dragAnim.setValue(clamped);
     },
     onPanResponderRelease: (_, g) => {
-      if (Math.abs(g.dx) >= 12) {
+      if (Math.abs(g.dx) >= 16) {
         lastStripDragEndRef.current = Date.now();
         markDragEnd();
       }
-      const next = dragMode(ref.current.modes, ref.current.mode, g.dx, g.vx * 1000);
-      if (next !== ref.current.mode) {
-        ref.current.onPick(next);
+      const cur = ref.current;
+      let next = dragMode(cur.modes, cur.mode, g.dx, g.vx * 1000);
+      // 16~39px 사이의 애매한 끌림은 스와이프 기준(40px)에 못 미치므로 시작 위치가 다른 모드 위였으면 탭으로 처리합니다.
+      if (next === cur.mode && Math.abs(g.dx) < 28 && stripPageXRef.current !== null) {
+        const localX = g.x0 - stripPageXRef.current;
+        const hit = stripLayout(cur.modes, cur.mode, widthRef.current, ITEM_W).find(
+          it => it.visible && Math.abs(localX - it.x) <= ITEM_W * 0.5,
+        );
+        if (hit && hit.mode !== cur.mode) {
+          next = pickMode(cur.modes, cur.mode, hit.mode);
+        }
+      }
+      if (next !== cur.mode) {
+        cur.onPick(next);
         // 탭이나 오버레이 전환(예: 데이터 ↔ 시뮬레이션, 시뮬레이션 → 카메라)처럼 이 인스턴스의 mode prop 자체가
         // 바뀌지 않는 경우에도 다음 프레임에 dragAnim 을 0 으로 되돌려 줄이 밀린 채로 굳지 않게 합니다.
         requestAnimationFrame(() => {
@@ -141,16 +156,22 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
   const ink = useGlassInk();
   const items = stripLayout(modes, mode, width, ITEM_W);
   return (
-    // 터치 영역을 막대 위로 TOUCH_EXTEND 만큼 넓힙니다(레이아웃은 그대로 — 음수 마진). 하단 제스처 막대와 겹치는 가장자리를 피해 조금 위에서 밀어도 됩니다.
-    <View {...pan.panHandlers} style={styles.touchZone}>
+    // overflow: 'hidden' 경계가 위쪽 TOUCH_EXTEND hitSlop을 자르지 않도록 strip 자체가 상단 여백을 포함합니다.
     <View
+      ref={stripRef}
+      {...pan.panHandlers}
       testID="mode-strip"
       accessibilityRole="tablist"
       accessibilityLabel={L3(language, '모드, 좌우로 밀거나 눌러 바꾸기', 'Mode, swipe sideways or tap', 'モード、左右にスワイプまたはタップ')}
-      onLayout={(e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width) || 390)}
+      onLayout={(e: LayoutChangeEvent) => {
+        setWidth(Math.round(e.nativeEvent.layout.width) || 390);
+        stripRef.current?.measureInWindow((x) => {
+          if (Number.isFinite(x)) stripPageXRef.current = x;
+        });
+      }}
       style={styles.strip}
     >
-      <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { transform: [{ translateX }] }]}>
+      <Animated.View pointerEvents="box-none" style={[styles.itemsLayer, { transform: [{ translateX }] }]}>
         {items.map(i => {
           const on = i.mode === mode;
           return (
@@ -176,13 +197,12 @@ export const ModeStrip: React.FC<Props> = ({ mode, modes, language, onPick }) =>
       </Animated.View>
       <View pointerEvents="none" style={[styles.dot, { left: width / 2 - 2 }]} />
     </View>
-    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  touchZone: { alignSelf: 'stretch', paddingTop: TOUCH_EXTEND, marginTop: -TOUCH_EXTEND },
-  strip: { height: H, alignSelf: 'stretch', overflow: 'hidden' },
+  strip: { height: H + TOUCH_EXTEND, paddingTop: TOUCH_EXTEND, marginTop: -TOUCH_EXTEND, alignSelf: 'stretch', overflow: 'hidden' },
+  itemsLayer: { position: 'absolute', left: 0, right: 0, top: TOUCH_EXTEND, bottom: 0 },
   item: { position: 'absolute', top: 0, width: ITEM_W, height: H, alignItems: 'center', justifyContent: 'center' },
   label: { fontSize: 11, letterSpacing: 0.3, color: TEXT },
   dot: { position: 'absolute', bottom: 3, width: 4, height: 4, borderRadius: 2, backgroundColor: DARK.accent },
