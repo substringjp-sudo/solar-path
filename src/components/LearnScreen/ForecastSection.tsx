@@ -8,7 +8,9 @@
 import React, { useMemo } from 'react';
 import { ActivityIndicator, Switch, Text, View } from 'react-native';
 import { RotateCw, Sunrise, Sunset } from '../ui/icons';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Path, Rect } from 'react-native-svg';
+import { DotIcon } from '../glass/pixelIcons';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
@@ -22,6 +24,28 @@ import type { AccuracyTier } from '../../utils/time/timeBar';
 import { sameNoon, type LearnPick } from '../../utils/learn/learnSections';
 import { buildCalendarDays, type CalendarDayCell } from '../../utils/learn/learnNoteData';
 import { Fold } from './Collapsible';
+
+const CONF_BAYER4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+] as const;
+
+/** 왼쪽 100% → 오른쪽 12%로 연속 옅어지는 320×8 2px Bayer 디더 그라데이션 경로. */
+const CONF_BAYER_D = (() => {
+  const w = 320, h = 8, c = 2;
+  const cols = w / c, rows = h / c;
+  let d = '';
+  for (let r = 0; r < rows; r++) {
+    for (let q = 0; q < cols; q++) {
+      const density = 1 - (q / (cols - 1)) * 0.86;
+      const th = (CONF_BAYER4[r & 3][q & 3] + 0.5) / 16;
+      if (th < density) d += `M${q * c} ${r * c}h${c}v${c}h${-c}z`;
+    }
+  }
+  return d;
+})();
 
 interface Props {
   days: ForecastDay[];
@@ -173,7 +197,8 @@ export const ForecastSection: React.FC<Props> = ({
               : L3(language, '16일 예보를 받지 못했습니다.', "Couldn't fetch the 16-day forecast.", '16日予報を取得できませんでした。')}
           </Text>
           <PressScale style={styles.retry} onPress={onRetry} accessibilityRole="button">
-            <RotateCw size={14} color={color.text} />
+            <ChamferBorder strokeWidth={2} color={color.borderStrong} fill={color.fill} />
+            <DotIcon Icon={RotateCw} size={14} color={color.text} />
             <Text style={styles.retryText}>{L3(language, '다시 받기', 'Retry', '再取得')}</Text>
           </PressScale>
         </View>
@@ -201,12 +226,7 @@ export const ForecastSection: React.FC<Props> = ({
                 return (
                   <PressScale
                     key={cell.noonMs}
-                    style={[
-                      styles.cell,
-                      {
-                        backgroundColor: picked ? color.accentSoft : `rgba(165, 180, 252, ${tintOp.toFixed(2)})`,
-                      },
-                    ]}
+                    style={styles.cell}
                     onPress={() => {
                       const defaultSide = (sVal ?? -1) >= (rVal ?? -1) ? 'sunset' : 'sunrise';
                       onPick({ noonMs: cell.noonMs, side: defaultSide });
@@ -215,6 +235,11 @@ export const ForecastSection: React.FC<Props> = ({
                     accessibilityState={{ selected: picked }}
                     accessibilityLabel={`${cell.label} ${riseShort} ${rVal ?? '-'} ${setShort} ${sVal ?? '-'}`}
                   >
+                    <ChamferBorder
+                      strokeWidth={2}
+                      color={picked ? color.accent : color.borderStrong}
+                      fill={picked ? color.accentSoft : `rgba(165, 180, 252, ${tintOp.toFixed(2)})`}
+                    />
                     <Text style={[styles.cellDate, cell.isToday && { color: color.accent, fontWeight: '700' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
                       {cell.label}
                     </Text>
@@ -253,14 +278,15 @@ export const ForecastSection: React.FC<Props> = ({
       {/* 선택된 날 상세 카드 (일출 · 일몰 둘 다 표시) */}
       {selectedCell && (
         <View style={styles.selCard}>
+          <ChamferBorder strokeWidth={2} color={color.borderStrong} fill={color.fill} />
           <View style={styles.selHead}>
             <Text style={styles.selTitle}>{`${selectedCell.label} (${selectedCell.dowLabel})`}</Text>
             <Text style={styles.selMeta}>{reliabilityText(selectedCell.tier)}</Text>
           </View>
 
           {([
-            { ev: selectedCell.sunrise, side: 'sunrise' as const, label: L3(language, '일출', 'Sunrise', '日の出'), icon: <Sunrise size={13} color={dataColor.sunrise} /> },
-            { ev: selectedCell.sunset, side: 'sunset' as const, label: L3(language, '일몰', 'Sunset', '日の入り'), icon: <Sunset size={13} color={dataColor.sunset} /> },
+            { ev: selectedCell.sunrise, side: 'sunrise' as const, label: L3(language, '일출', 'Sunrise', '日の出'), icon: <DotIcon Icon={Sunrise} size={13} color={dataColor.sunrise} /> },
+            { ev: selectedCell.sunset, side: 'sunset' as const, label: L3(language, '일몰', 'Sunset', '日の入り'), icon: <DotIcon Icon={Sunset} size={13} color={dataColor.sunset} /> },
           ]).map(({ ev, side, label, icon }) => {
             const activeSide = pick?.side === side;
             const time = ev ? localHHMM(ev.peakAt ?? ev.at, tz) : '—';
@@ -270,8 +296,13 @@ export const ForecastSection: React.FC<Props> = ({
             return (
               <View
                 key={side}
-                style={[styles.selSideRow, activeSide && { backgroundColor: color.accentSoft }]}
+                style={styles.selSideRow}
               >
+                <ChamferBorder
+                  strokeWidth={2}
+                  color={activeSide ? color.accent : color.borderStrong}
+                  fill={activeSide ? color.accentSoft : color.panel}
+                />
                 <PressScale
                   style={styles.selSideInfo}
                   onPress={() => onPick({ noonMs: selectedCell.noonMs, side })}
@@ -287,20 +318,15 @@ export const ForecastSection: React.FC<Props> = ({
         </View>
       )}
 
-      {/* 신뢰도 막대 */}
+      {/* 신뢰도 막대 (2px Bayer 디더 연속 그라데이션) */}
       <View style={styles.confBlock}>
         <View style={styles.confLab}>
           <Text style={styles.confText}>{L3(language, '예보 신뢰도', 'Forecast confidence', '予報信頼度')}</Text>
           <Text style={styles.confText}>{L3(language, '높음(3일) → 낮음(16일)', 'High (3d) → Low (16d)', '高(3日) → 低(16日)')}</Text>
         </View>
-        <Svg width="100%" height={8} viewBox="0 0 320 8">
-          <Defs>
-            <LinearGradient id="confGrad" x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0" stopColor={color.moon} stopOpacity={1} />
-              <Stop offset="1" stopColor={color.moon} stopOpacity={0.18} />
-            </LinearGradient>
-          </Defs>
-          <Rect width={320} height={8} rx={4} fill="url(#confGrad)" />
+        <Svg width="100%" height={8} viewBox="0 0 320 8" preserveAspectRatio="none">
+          <Rect width={320} height={8} fill={color.moon} opacity={0.14} />
+          <Path d={CONF_BAYER_D} fill={color.moon} opacity={0.92} />
         </Svg>
       </View>
 
@@ -348,8 +374,8 @@ const useStyles = makeStyles((color) => ({
     gap: space.xs,
     height: TOUCH,
     paddingHorizontal: space.md,
-    borderRadius: radius.pill,
-    backgroundColor: color.fill,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
   },
   retryText: { ...type.bodyStrong, color: color.text },
 
@@ -370,12 +396,12 @@ const useStyles = makeStyles((color) => ({
   dualScoreRow: { alignItems: 'center', gap: 1 },
   dualVal: { fontFamily: mono, fontSize: 10.5, fontWeight: '700', lineHeight: 13 },
   starMiniRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 1 },
-  starDot: { width: 5, height: 5, borderRadius: 2.5 },
+  starDot: { width: 5, height: 5, borderRadius: 0 },
   starMiniVal: { fontFamily: mono, fontSize: 9.5, color: color.textDim },
 
   selCard: {
-    borderRadius: radius.md,
-    backgroundColor: color.fill,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
     padding: space.sm + 2,
     gap: 6,
   },
@@ -386,10 +412,10 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    borderRadius: radius.sm,
+    borderRadius: 0,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    backgroundColor: color.panel,
+    backgroundColor: 'transparent',
   },
   selSideInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
   selSideLabel: { fontSize: 12, fontWeight: '700', color: color.text },

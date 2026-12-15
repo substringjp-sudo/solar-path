@@ -5,7 +5,7 @@
  */
 import React, { useMemo, useState } from 'react';
 import { ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle, Defs, Ellipse, G, Line, Path, Pattern, Polyline, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { ClipPath, Defs, G, Line, LinearGradient, Path, Pattern, Polyline, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
@@ -32,6 +32,62 @@ const toSteppedPoints = (coords: Array<[number, number]>): string => {
   }
   return out.join(' ');
 };
+
+const toSmoothPoints = (coords: Array<[number, number]>): string =>
+  coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+
+const TL_BAYER4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+] as const;
+
+/** 차트 세로 영역(top..bot)에 상단(짙음) → 하단(옅음)으로 연속 밀도가 변하는 2px Bayer 디더 경로를 생성합니다. */
+function buildVerticalBayerGradientPath(x0: number, y0: number, w: number, h: number): string {
+  const cell = 2;
+  const cols = Math.ceil(w / cell);
+  const rows = Math.ceil(h / cell);
+  let d = '';
+  for (let r = 0; r < rows; r++) {
+    const tTop = 1 - r / Math.max(1, rows - 1); // 1(위) → 0(아래)
+    const density = 0.08 + tTop * tTop * 0.72;
+    const py = y0 + r * cell;
+    for (let q = 0; q < cols; q++) {
+      const th = (TL_BAYER4[r & 3][q & 3] + 0.5) / 16;
+      if (th < density) d += `M${x0 + q * cell} ${py}h${cell}v${cell}h${-cell}z`;
+    }
+  }
+  return d;
+}
+
+/** 구름 층별 짙기 1줄을 운량(0~1)에 비례하는 2px Bayer 디더 경로로 생성합니다. */
+function buildCloudStripDitherPath(
+  samples: ReadonlyArray<{ tRel: number; high: number; mid: number; low: number }>,
+  key: 'high' | 'mid' | 'low',
+  X: (t: number) => number,
+  colW: number,
+  y0: number,
+  h: number,
+): string {
+  const cell = 2;
+  const rows = Math.floor(h / cell);
+  let d = '';
+  for (let i = 0; i < samples.length - 1; i++) {
+    const cov = Math.max(0, Math.min(1, samples[i][key] / 100));
+    if (cov < 0.04) continue;
+    const xStart = Math.round(X(samples[i].tRel) / cell) * cell;
+    const cols = Math.max(1, Math.round(colW / cell));
+    for (let r = 0; r < rows; r++) {
+      const py = y0 + r * cell;
+      for (let q = 0; q < cols; q++) {
+        const th = (TL_BAYER4[r & 3][(i * 3 + q) & 3] + 0.5) / 16;
+        if (th < cov) d += `M${xStart + q * cell} ${py}h${cell}v${cell}h${-cell}z`;
+      }
+    }
+  }
+  return d;
+}
 
 export const CloudTrendBanner: React.FC<{
   trend: CloudTrend6h;
@@ -403,20 +459,28 @@ export const Timeline24hChart: React.FC<{
       starFutureCoords.push([px, pyStar]);
     }
   }
-  const sunsetFutureStep = toSteppedPoints(sunsetFutureCoords);
-  const sunsetPastStep = toSteppedPoints(sunsetPastCoords);
-  const sunsetStepAll = toSteppedPoints(sunsetAllCoords);
-  const starFutureStep = toSteppedPoints(starFutureCoords);
-  const starPastStep = toSteppedPoints(starPastCoords);
-  const starStepAll = toSteppedPoints(starAllCoords);
-  const sunsetAreaD = sunsetStepAll
-    ? `M ${X(T0).toFixed(1)} ${CHART_BOT} L ${sunsetStepAll.replace(/ /g, ' L ')} L ${X(T1).toFixed(1)} ${CHART_BOT} Z`
+  const sunsetFutureLine = toSmoothPoints(sunsetFutureCoords);
+  const sunsetPastLine = toSmoothPoints(sunsetPastCoords);
+  const sunsetAllLine = toSmoothPoints(sunsetAllCoords);
+  const starFutureLine = toSmoothPoints(starFutureCoords);
+  const starPastLine = toSmoothPoints(starPastCoords);
+  const starAllLine = toSmoothPoints(starAllCoords);
+  const sunsetAreaD = sunsetAllLine
+    ? `M ${X(T0).toFixed(1)} ${CHART_BOT} L ${sunsetAllLine.replace(/ /g, ' L ')} L ${X(T1).toFixed(1)} ${CHART_BOT} Z`
     : '';
-  const starAreaD = starStepAll
-    ? `M ${X(T0).toFixed(1)} ${CHART_BOT} L ${starStepAll.replace(/ /g, ' L ')} L ${X(T1).toFixed(1)} ${CHART_BOT} Z`
+  const starAreaD = starAllLine
+    ? `M ${X(T0).toFixed(1)} ${CHART_BOT} L ${starAllLine.replace(/ /g, ' L ')} L ${X(T1).toFixed(1)} ${CHART_BOT} Z`
     : '';
-
+  const vertDitherPath = useMemo(
+    () => buildVerticalBayerGradientPath(L, CHART_TOP, PW, CHART_H),
+    [L, CHART_TOP, PW, CHART_H],
+  );
   const cloudColW = Math.max(4, PW / Math.max(1, samples.length) + 0.5);
+  const cloudLayerPaths = useMemo(() => ({
+    high: buildCloudStripDitherPath(samples, 'high', X, cloudColW, CLOUD_Y, 14),
+    mid: buildCloudStripDitherPath(samples, 'mid', X, cloudColW, CLOUD_Y + 19, 14),
+    low: buildCloudStripDitherPath(samples, 'low', X, cloudColW, CLOUD_Y + 38, 14),
+  }), [samples, PW, cloudColW]);
   const phaseFill = (ph: 'day' | 'dusk' | 'night') =>
     ph === 'day' ? color.accentSoft : ph === 'dusk' ? color.glowSoft : color.panelRaised;
 
@@ -462,14 +526,26 @@ export const Timeline24hChart: React.FC<{
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
           <Defs>
-            <Pattern id="tl-sun-dither" width={4} height={4} patternUnits="userSpaceOnUse">
-              <Rect x={0} y={0} width={2} height={2} fill={dataColor.sunrise} opacity={0.34} />
-              <Rect x={2} y={2} width={2} height={2} fill={dataColor.sunrise} opacity={0.22} />
-            </Pattern>
-            <Pattern id="tl-star-dither" width={4} height={4} patternUnits="userSpaceOnUse">
-              <Rect x={0} y={0} width={2} height={2} fill={dataColor.stars} opacity={0.30} />
-              <Rect x={2} y={2} width={2} height={2} fill={dataColor.stars} opacity={0.18} />
-            </Pattern>
+            <LinearGradient id="tl-sun-grad" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={dataColor.sunrise} stopOpacity={0.42} />
+              <Stop offset="60%" stopColor={dataColor.sunrise} stopOpacity={0.14} />
+              <Stop offset="100%" stopColor={dataColor.sunrise} stopOpacity={0.02} />
+            </LinearGradient>
+            <LinearGradient id="tl-star-grad" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={dataColor.stars} stopOpacity={0.38} />
+              <Stop offset="60%" stopColor={dataColor.stars} stopOpacity={0.12} />
+              <Stop offset="100%" stopColor={dataColor.stars} stopOpacity={0.02} />
+            </LinearGradient>
+            {starAreaD ? (
+              <ClipPath id="tl-star-clip">
+                <Path d={starAreaD} />
+              </ClipPath>
+            ) : null}
+            {sunsetAreaD ? (
+              <ClipPath id="tl-sun-clip">
+                <Path d={sunsetAreaD} />
+              </ClipPath>
+            ) : null}
           </Defs>
           {/* 낮 · 박명 · 밤 띠 */}
           <SvgText x={L} y={12} fontSize={9.5} fill={color.textMute}>
@@ -513,28 +589,37 @@ export const Timeline24hChart: React.FC<{
               y={CHART_TOP - 4}
               width={16}
               height={MARKER_Y - CHART_TOP - 8}
-              rx={2}
               fill={dataColor.sunrise}
               opacity={0.18}
             />
           )}
 
-          {/* 별 점수 Bayer 디더 면 + 2px 계단 선 */}
-          {starAreaD ? <Path d={starAreaD} fill="url(#tl-star-dither)" /> : null}
+          {/* 별 점수 연속 그라데이션 + 세로 Bayer 디더 + 선 */}
+          {starAreaD ? (
+            <>
+              <Path d={starAreaD} fill="url(#tl-star-grad)" />
+              <Path d={vertDitherPath} fill={dataColor.stars} opacity={0.34} clipPath="url(#tl-star-clip)" />
+            </>
+          ) : null}
           {starPastCoords.length > 1 && (
-            <Polyline points={starPastStep} fill="none" stroke={dataColor.stars} strokeWidth={1.6} strokeDasharray="4 2" opacity={0.75} />
+            <Polyline points={starPastLine} fill="none" stroke={dataColor.stars} strokeWidth={1.6} strokeDasharray="4 2" opacity={0.75} />
           )}
           {starFutureCoords.length > 1 && (
-            <Polyline points={starFutureStep} fill="none" stroke={dataColor.stars} strokeWidth={2} />
+            <Polyline points={starFutureLine} fill="none" stroke={dataColor.stars} strokeWidth={2} />
           )}
 
-          {/* 노을 점수 Bayer 디더 면 + 2px 계단 선 */}
-          {sunsetAreaD ? <Path d={sunsetAreaD} fill="url(#tl-sun-dither)" /> : null}
+          {/* 노을 점수 연속 그라데이션 + 세로 Bayer 디더 + 선 */}
+          {sunsetAreaD ? (
+            <>
+              <Path d={sunsetAreaD} fill="url(#tl-sun-grad)" />
+              <Path d={vertDitherPath} fill={dataColor.sunrise} opacity={0.38} clipPath="url(#tl-sun-clip)" />
+            </>
+          ) : null}
           {sunsetPastCoords.length > 1 && (
-            <Polyline points={sunsetPastStep} fill="none" stroke={dataColor.sunrise} strokeWidth={1.6} strokeDasharray="4 2" opacity={0.75} />
+            <Polyline points={sunsetPastLine} fill="none" stroke={dataColor.sunrise} strokeWidth={1.6} strokeDasharray="4 2" opacity={0.75} />
           )}
           {sunsetFutureCoords.length > 1 && (
-            <Polyline points={sunsetFutureStep} fill="none" stroke={dataColor.sunrise} strokeWidth={2} />
+            <Polyline points={sunsetFutureLine} fill="none" stroke={dataColor.sunrise} strokeWidth={2} />
           )}
 
           {/* 최고 노을 점 숫자 라벨 */}
@@ -552,7 +637,7 @@ export const Timeline24hChart: React.FC<{
             </SvgText>
           )}
 
-          {/* 구름 층별 짙기 히트맵 (높은 · 중간 · 낮은) */}
+          {/* 구름 층별 짙기 2px Bayer 디더 히트맵 (높은 · 중간 · 낮은) */}
           <SvgText x={L} y={CLOUD_Y - 5} fontSize={9.5} fill={color.textMute}>
             {L3(language, '구름 층별 짙기 (과거 포함)', 'Cloud density by altitude', '層別の雲の濃さ')}
           </SvgText>
@@ -564,25 +649,14 @@ export const Timeline24hChart: React.FC<{
             ]
           ).map(layer => {
             const yy = CLOUD_Y + layer.row * 19;
+            const ditherD = cloudLayerPaths[layer.key];
             return (
               <G key={layer.key}>
                 <SvgText x={L - 4} y={yy + 11} fontSize={9.5} fill={color.textMute} textAnchor="end">
                   {layer.label}
                 </SvgText>
-                {samples.slice(0, -1).map((s, i) => {
-                  const cov = s[layer.key] / 100;
-                  return (
-                    <Rect
-                      key={`${layer.key}-${i}`}
-                      x={X(s.tRel)}
-                      y={yy}
-                      width={cloudColW}
-                      height={14}
-                      fill={color.cloud}
-                      opacity={0.07 + cov * 0.78}
-                    />
-                  );
-                })}
+                <Rect x={L} y={yy} width={PW} height={14} fill={color.cloud} opacity={0.08} />
+                {ditherD ? <Path d={ditherD} fill={color.cloud} opacity={0.82} /> : null}
               </G>
             );
           })}
@@ -612,7 +686,6 @@ export const Timeline24hChart: React.FC<{
                   y={MARKER_Y - (active ? 10 : 8.5)}
                   width={active ? 20 : 17}
                   height={active ? 20 : 17}
-                  rx={2}
                   fill={active ? color.accent : dataColor.sunrise}
                 />
                 <SvgText x={mx + dx} y={MARKER_Y + 3.5} fontSize={9.5} fontFamily={mono} fontWeight="700" fill="#FFFFFF" textAnchor="middle">

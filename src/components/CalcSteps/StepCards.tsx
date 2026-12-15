@@ -152,6 +152,31 @@ export const SkyPictureView: React.FC<{ sky: SkyPicture; language: Lang }> = ({ 
  * 주변 구름 지도(북쪽이 위): 관측점에서 본 방위·거리의 구름을 칸마다 구름 덩어리로(구름이 많을수록 크고 진하게), 거리 고리와
  * 해 방향 점선을 함께. 거리는 √ 눈금이라 가까운 곳이 너무 좁아지지 않습니다. 하늘 위에 그리므로 화면 모드와 상관없이 어둡습니다.
  */
+const STEP_BAYER4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+] as const;
+
+function buildStepBayerDither(vw: number, vh: number): string {
+  const cell = 2;
+  const cols = Math.ceil(vw / cell);
+  const rows = Math.ceil(vh / cell);
+  let d = '';
+  for (let r = 0; r < rows; r++) {
+    for (let q = 0; q < cols; q++) {
+      const th = (STEP_BAYER4[r & 3][q & 3] + 0.5) / 16;
+      const u = (r / rows) * 0.42 + 0.10;
+      if (th < u) d += `M${q * cell} ${r * cell}h${cell}v${cell}h${-cell}z`;
+    }
+  }
+  return d;
+}
+
+const STEP_SKYMAP_DITHER = buildStepBayerDither(320, 150);
+const STEP_SUNLINE_DITHER = buildStepBayerDither(320, 84);
+
 export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, language }) => {
   const t = useSvgClock(20);
   const W = 320, H = 150, cx = W / 2, cy = H / 2, R = 62;
@@ -183,7 +208,7 @@ export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, lan
     <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 0 }}>
       <Defs>
         <ClipPath id="sc-skymap-clip">
-          <Rect x={0} y={0} width={W} height={H} rx={6} />
+          <Rect x={0} y={0} width={W} height={H} />
         </ClipPath>
         <RadialGradient id="sc-skymap-bg" cx="50%" cy="50%" r="60%">
           <Stop offset="0%" stopColor="#16213A" />
@@ -224,6 +249,7 @@ export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, lan
           );
         })}
         <SvgText x={W - 4} y={H - 5} fill="#778699" fontSize={8} fontFamily={mono} textAnchor="end">km</SvgText>
+        <Path d={STEP_SKYMAP_DITHER} fill="#020617" opacity={0.22} />
       </G>
     </Svg>
   );
@@ -251,7 +277,7 @@ export const SunLineStrip: React.FC<{ map: SkyMap; language: Lang }> = ({ map, l
       <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 0 }}>
         <Defs>
           <ClipPath id="sc-sunline-clip">
-            <Rect x={0} y={0} width={W} height={H} rx={6} />
+            <Rect x={0} y={0} width={W} height={H} />
           </ClipPath>
           <LinearGradient id="sc-sunline-sky" x1="0" y1="0" x2="1" y2="0.8">
             <Stop offset="0%" stopColor="#0F172A" />
@@ -329,6 +355,7 @@ export const SunLineStrip: React.FC<{ map: SkyMap; language: Lang }> = ({ map, l
           <Circle cx={X0} cy={GY - 3} r={3} fill="#38BDF8" />
           <SvgText x={X0} y={H - 3} fill="#94A3B8" fontSize={8} fontFamily={mono} textAnchor="middle">{L3(language, '나', 'You', '自分')}</SvgText>
           <SvgText x={W - 8} y={H - 3} fill="#94A3B8" fontSize={8} fontFamily={mono} textAnchor="end">{`${map.maxKm} km`}</SvgText>
+          <Path d={STEP_SUNLINE_DITHER} fill="#020617" opacity={0.20} />
         </G>
       </Svg>
       <Text style={styles.hint}>

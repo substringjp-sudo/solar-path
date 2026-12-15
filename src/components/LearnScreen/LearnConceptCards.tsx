@@ -23,7 +23,39 @@ import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { osc, useSvgClock, wrap } from './useSvgClock';
+
+/** 2px 격자 기반 Bayer 4×4 디더 오버레이 — 원리·용어 도해에 픽셀 계기판 질감을 입힙니다. */
+const CONCEPT_BAYER4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+] as const;
+
+const conceptDitherCache = new Map<string, string>();
+function getConceptDitherPath(vw: number, vh: number, cell = 2): string {
+  const key = `${vw}x${vh}_${cell}`;
+  const hit = conceptDitherCache.get(key);
+  if (hit) return hit;
+  const cols = Math.ceil(vw / cell);
+  const rows = Math.ceil(vh / cell);
+  let d = '';
+  for (let r = 0; r < rows; r++) {
+    for (let q = 0; q < cols; q++) {
+      const th = (CONCEPT_BAYER4[r & 3][q & 3] + 0.5) / 16;
+      const u = (r / rows) * 0.45 + 0.12;
+      if (th < u) d += `M${q * cell} ${r * cell}h${cell}v${cell}h${-cell}z`;
+    }
+  }
+  conceptDitherCache.set(key, d);
+  return d;
+}
+
+const ConceptBayerDither: React.FC<{ vw: number; vh: number }> = ({ vw, vh }) => (
+  <Path d={getConceptDitherPath(vw, vh, 2)} fill="#020617" opacity={0.18} />
+);
 
 export interface ConceptContext {
   lowPct?: number | null;
@@ -213,6 +245,7 @@ export const LearnConceptCards: React.FC<{
                   </React.Fragment>
                 ))}
               </G>
+              <ConceptBayerDither vw={320} vh={138} />
             </Svg>
             <Text style={styles.cap}>
               {L3(language,
@@ -343,6 +376,7 @@ export const LearnConceptCards: React.FC<{
                   {L3(language, '밑면이 붉게', 'Red base', '雲底が赤く')}
                 </SvgText>
               </G>
+              <ConceptBayerDither vw={320} vh={138} />
             </Svg>
             <Text style={styles.cap}>
               {L3(language,
@@ -441,6 +475,7 @@ export const LearnConceptCards: React.FC<{
                   {L3(language, '실제 능선 기준 해', 'Sun on ridge', '稜線の太陽')}
                 </SvgText>
               </G>
+              <ConceptBayerDither vw={320} vh={138} />
             </Svg>
             <Text style={styles.cap}>
               {L3(language,
@@ -525,6 +560,7 @@ export const LearnConceptCards: React.FC<{
                   {L3(language, '차이 2°C 아래 → 안개 · 렌즈 결로 위험', 'Spread < 2°C → Fog & lens condensation', '差2°C以下 → 霧・レンズ結露に注意')}
                 </SvgText>
               </G>
+              <ConceptBayerDither vw={320} vh={138} />
             </Svg>
             <Text style={styles.cap}>
               {spread != null
@@ -635,6 +671,7 @@ export const LearnConceptCards: React.FC<{
                   {L3(language, '낮·밤 경계', 'Terminator', '昼夜境界')}
                 </SvgText>
               </G>
+              <ConceptBayerDither vw={320} vh={138} />
             </Svg>
             <Text style={styles.cap}>
               {L3(language,
@@ -682,6 +719,7 @@ export const LearnConceptCards: React.FC<{
               <SvgText key={lb} x={px} y={63} fontSize={9} fontFamily={mono} fill={color.textDim} textAnchor="middle">{lb}</SvgText>
             ))}
           </G>
+          <ConceptBayerDither vw={300} vh={68} />
         </Svg>
       );
     } else if (k === 'dew') {
@@ -713,6 +751,7 @@ export const LearnConceptCards: React.FC<{
               {td2m != null ? `${td2m.toFixed(1)}°` : L3(language, '이슬점', 'Dew', '露点')}
             </SvgText>
           </G>
+          <ConceptBayerDither vw={300} vh={68} />
         </Svg>
       );
     } else if (k === 'layers') {
@@ -748,6 +787,7 @@ export const LearnConceptCards: React.FC<{
               {L3(language, '낮은 구름: 지평선 자체를 가림', 'Low: hides low horizon & Sun', '下層: 地平線そのものを隠す')}
             </SvgText>
           </G>
+          <ConceptBayerDither vw={300} vh={68} />
         </Svg>
       );
     } else {
@@ -800,11 +840,13 @@ export const LearnConceptCards: React.FC<{
               {L3(language, '−6° 아래 밝은 별 · −18° 아래 은하수', 'Stars below -6° · Milky Way below -18°', '-6°以下で星・-18°以下で天の川')}
             </SvgText>
           </G>
+          <ConceptBayerDither vw={300} vh={68} />
         </Svg>
       );
     }
     return (
       <View style={styles.glCard}>
+        <ChamferBorder strokeWidth={2} color={color.borderStrong} fill={color.fill} />
         <Text style={styles.glTitle}>{title}</Text>
         {svgEl}
       </View>
@@ -836,17 +878,25 @@ export const LearnConceptCards: React.FC<{
             return (
               <PressScale
                 key={tItem.k}
-                style={[styles.tabPill, on && { backgroundColor: color.success }]}
+                style={styles.tabPill}
                 onPress={() => setTab(tItem.k)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: on }}
               >
+                <ChamferBorder
+                  strokeWidth={2}
+                  color={on ? color.onAccent : color.borderStrong}
+                  fill={on ? color.success : color.fill}
+                />
                 <Text style={[styles.tabPillText, on && { color: color.onAccent }]}>{tItem.label}</Text>
               </PressScale>
             );
           })}
         </ScrollView>
-        <View style={styles.panel}>{renderLessonSvg()}</View>
+        <View style={styles.panel}>
+          <ChamferBorder strokeWidth={2} color={color.borderStrong} fill={color.fill} />
+          {renderLessonSvg()}
+        </View>
       </View>
 
       {/* 용어 4종 칩 */}
@@ -858,14 +908,16 @@ export const LearnConceptCards: React.FC<{
             return (
               <PressScale
                 key={tm.k}
-                style={[
-                  styles.termChip,
-                  { backgroundColor: on ? color.success : color.fill },
-                ]}
+                style={styles.termChip}
                 onPress={() => setTerm(on ? null : tm.k)}
                 accessibilityRole="button"
                 accessibilityState={{ selected: on }}
               >
+                <ChamferBorder
+                  strokeWidth={2}
+                  color={on ? color.onAccent : color.borderStrong}
+                  fill={on ? color.success : color.fill}
+                />
                 <Text style={[styles.termText, { color: on ? color.onAccent : color.success }]}>{tm.label}</Text>
               </PressScale>
             );
@@ -876,6 +928,7 @@ export const LearnConceptCards: React.FC<{
 
       {/* 오늘의 하늘 공부 */}
       <View style={styles.studyBox}>
+        <ChamferBorder strokeWidth={2} color={color.borderStrong} fill={color.fill} />
         <Text style={[styles.studyKicker, { color: color.success }]}>
           {L3(language, '오늘의 하늘 공부', "Today's sky note", '今日の空メモ')}
         </Text>
@@ -892,15 +945,15 @@ const useStyles = makeStyles((color) => ({
   secLabel: { fontSize: 12, fontWeight: '700', color: color.textMute, letterSpacing: 0.4 },
   pillRow: { gap: 6, paddingVertical: 2 },
   tabPill: {
-    backgroundColor: color.fill,
-    borderRadius: radius.pill,
+    backgroundColor: 'transparent',
+    borderRadius: 0,
     paddingHorizontal: 12,
     paddingVertical: 6,
     minHeight: 32,
     justifyContent: 'center',
   },
   tabPillText: { fontSize: 12, fontWeight: '700', color: color.textDim },
-  panel: { backgroundColor: color.fill, borderRadius: radius.md, padding: space.md },
+  panel: { backgroundColor: 'transparent', borderRadius: 0, padding: space.md },
   panelBody: { gap: space.sm },
   cap: { fontSize: 12, color: color.textDim, lineHeight: 18 },
   linkBox: {
@@ -918,14 +971,14 @@ const useStyles = makeStyles((color) => ({
   goText: { fontSize: 11, fontWeight: '700' },
 
   termWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  termChip: { borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 5, minHeight: 32, justifyContent: 'center' },
+  termChip: { borderRadius: 0, paddingHorizontal: 12, paddingVertical: 5, minHeight: 32, justifyContent: 'center' },
   termText: { fontSize: 12, fontWeight: '700' },
-  glCard: { backgroundColor: color.fill, borderRadius: radius.md, padding: space.md, gap: space.xs },
+  glCard: { backgroundColor: 'transparent', borderRadius: 0, padding: space.md, gap: space.xs },
   glTitle: { ...type.bodyStrong, fontSize: 13, color: color.text },
 
   studyBox: {
-    borderRadius: radius.md,
-    backgroundColor: color.fill,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
     padding: space.md,
     gap: 4,
   },
