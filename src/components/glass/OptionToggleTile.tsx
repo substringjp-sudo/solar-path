@@ -84,6 +84,8 @@ export interface OptionToggleTileProps {
   onInfo?: () => void;
   /** ON 상태에서 타일 안쪽으로 부드럽게 펼쳐지는 추가 컨트롤 (선택) */
   children?: React.ReactNode;
+  /** 애니메이션 길이 배율(기본 1). 1보다 크면 더 여유 있게 전환합니다. */
+  durationScale?: number;
   testID?: string;
   style?: StyleProp<ViewStyle>;
 }
@@ -99,6 +101,7 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
   fullWidth = false,
   onInfo,
   children,
+  durationScale = 1,
   testID,
   style,
 }) => {
@@ -118,20 +121,21 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
 
   useEffect(() => {
     if (active && hasBody) setBodyMounted(true);
+    const scale = durationScale > 0 ? durationScale : 1;
     Animated.timing(sel, {
       toValue: active ? 1 : 0,
-      duration: active ? 520 : 400,
+      duration: Math.round((active ? 520 : 400) * scale),
       easing: active ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
       useNativeDriver: false,
     }).start(({ finished }) => {
       if (finished && !active) setBodyMounted(false);
     });
     if (active) {
-      Animated.spring(pop, { toValue: 1, friction: 7, tension: 38, useNativeDriver: true }).start();
+      Animated.spring(pop, { toValue: 1, friction: 7, tension: Math.round(38 / scale), useNativeDriver: true }).start();
     } else {
-      Animated.timing(pop, { toValue: 0, duration: 340, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
+      Animated.timing(pop, { toValue: 0, duration: Math.round(340 * scale), easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
     }
-  }, [active, hasBody, sel, pop]);
+  }, [active, hasBody, durationScale, sel, pop]);
 
   const onPressIn = () => Animated.spring(press, { toValue: 1, friction: 7, tension: 160, useNativeDriver: true }).start();
   const onPressOut = () => Animated.spring(press, { toValue: 0, friction: 5, tension: 120, useNativeDriver: true }).start();

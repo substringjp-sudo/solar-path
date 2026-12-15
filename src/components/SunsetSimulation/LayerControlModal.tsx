@@ -216,6 +216,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                         Icon={item.Icon}
                         tone={item.tone}
                         fullWidth={item.fullWidth}
+                        durationScale={1.35}
                         active={Boolean(layers[item.key])}
                         onPress={() => onToggleLayer(item.key)}
                         onInfo={item.key === 'buildings' ? showBuildingInfo : undefined}
