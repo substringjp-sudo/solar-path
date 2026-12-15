@@ -25,7 +25,7 @@ import { createTimewarpState, invalidateTimewarp, recordTimewarpReference, tryCo
 import type { GK3 } from './skyScene3DGlVolPrep';
 
 export function glStage3(k: GK3) {
-  const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
+  const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, dragInertiaActiveRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
   const volMotionState = createVolMotionState(), timewarpState = createTimewarpState();
   let lastVolScrubbing = false;
   let lastDemPdeKey = '';
@@ -161,7 +161,7 @@ export function glStage3(k: GK3) {
         const nowPerf = performance.now();
         const isSlidingNow = !!isSlidingRef.current;
         const isTrackingActive = nowPerf < trackingActiveUntilRef.current;
-        const isInteractingNow = isSlidingNow || isTrackingActive || eyeMovingRef.current || useCelestialStore.getState().isGestureBlocked || settleFrameRef.current !== null || divingAnimFrameRef.current !== null || (!rv && zoomProgressRef.current > P_FOV_END);
+        const isInteractingNow = isSlidingNow || isTrackingActive || eyeMovingRef.current || dragInertiaActiveRef.current || useCelestialStore.getState().isGestureBlocked || settleFrameRef.current !== null || divingAnimFrameRef.current !== null || (!rv && zoomProgressRef.current > P_FOV_END);
         isInteractingOut = isInteractingNow;
         const altQuant = altitudeM > 50
           ? Math.round(altitudeM / Math.max(10, altitudeM * (isInteractingNow ? 0.06 : 0.02)))
@@ -323,8 +323,8 @@ export function glStage3(k: GK3) {
             setVolumetricStatus({ buildingScene: false });
           }
         }
-        // 시간 막대를 끄는 중에도 시작(다른 날로 넘어가면 그날을 곧바로 굽기 시작) — 저화질(도트) 모드에서는 24시간 백그라운드 사전 합성을 생략합니다.
-        if (!isLowSpec && live && volHasSceneRef.current && !volPendingRef.current && vPath.length > 0 && vol.prewarmScenesAsync) {
+        // 날짜·시간 슬라이딩 중에는 중간 날짜의 백그라운드 프리워밍을 시작하지 않고, 손을 뗀 뒤 확정된 날만 굽습니다 — 저화질(도트) 모드에서는 24시간 백그라운드 사전 합성을 생략합니다.
+        if (!isLowSpec && !isSlidingNow && live && volHasSceneRef.current && !volPendingRef.current && vPath.length > 0 && vol.prewarmScenesAsync) {
           startDayPrewarmIfNeeded(live, vol, vLat, vLon, vElev, vDate, vBucketMs, vPath, effectiveAz, effectiveElev, altitudeM);
         }
         // 프리워밍이 아예 돌지 않는 환경(저화질 · 날씨 없음 · 프리워밍 미지원)은 시작 로딩이 영원히 기다리지 않게 "끝남"으로 표시.
@@ -402,11 +402,26 @@ export function glStage3(k: GK3) {
           } else {
           const terrainOn = !!terrainFieldRef.current?.mesh.visible, buildingsOn = !!buildingFieldRef.current?.mesh.visible, anyTerrainOn = terrainOn || buildingsOn;
           const qSunStep = isSlidingNow ? (1 / 1.5) : (isInteractingNow ? 4 : 20);
-          const qSunAlt = Math.round(sunAltRef.current * qSunStep), qSunAz = Math.round(sunAzRef.current * qSunStep);
+          let lightDirKey: string;
+          if (sunAltRef.current < -6.5) {
+            // 깊은 밤(해 고도 < -6.5°)에는 직달 햇빛이 0이라 해 각도 변화로 rtLit을 다시 그리지 않습니다. 달이 떠서 밝을 때만 달 각도를 키에 넣습니다.
+            const tu = terrainFieldRef.current?.material.uniforms ?? buildingFieldRef.current?.material.uniforms;
+            const mAltRad = (tu?.uMoonAltRad?.value as number | undefined) ?? -1;
+            const mRadVec = tu?.uMoonRadiance?.value as THREE.Vector3 | undefined;
+            if (mAltRad > -0.02 && mRadVec && mRadVec.lengthSq() > 1e-8) {
+              const mAltDeg = (mAltRad * 180) / Math.PI;
+              const mAzDeg = (((tu?.uMoonAzRad?.value as number | undefined) ?? 0) * 180) / Math.PI;
+              lightDirKey = `night|m:${Math.round(mAltDeg * qSunStep)}|${Math.round(mAzDeg * qSunStep)}`;
+            } else {
+              lightDirKey = 'night|0';
+            }
+          } else {
+            lightDirKey = `${Math.round(sunAltRef.current * qSunStep)}|${Math.round(sunAzRef.current * qSunStep)}`;
+          }
           const bldSerial = buildingsOn ? buildingFieldRef.current!.geomSerial() : -1;
           const qSnow = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowCover?.value as number | undefined) ?? 0) * 50);
           const qSnowLine = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowLineM?.value as number | undefined) ?? 6000) / 25);
-          const terrainPassKey = `${viewKey}|${qSunAlt}|${qSunAz}|${terrainFieldRef.current?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${urbanSerialRef.current}|${demSerialRef.current}|${qSnow}|${qSnowLine}`;
+          const terrainPassKey = `${viewKey}|${lightDirKey}|${terrainFieldRef.current?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${urbanSerialRef.current}|${demSerialRef.current}|${qSnow}|${qSnowLine}`;
           const terrainScaleTarget = surfaceDitherOn ? volSurfaceScale : 1.0;
           composerNow.setTerrainScale?.(terrainScaleTarget);
           composerNow.setTerrainLit(true);

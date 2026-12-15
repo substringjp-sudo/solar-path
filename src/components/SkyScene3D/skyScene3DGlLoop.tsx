@@ -71,7 +71,7 @@ export function glStage5(k: GK5) {
         renderedTimeMsRef.current = effectiveTimeMs;
         const frameDate = new Date(renderedTimeMsRef.current);
         const isPureCameraDrag =
-          (useCelestialStore.getState().isGestureBlocked || k.settleFrameRef.current !== null) &&
+          (useCelestialStore.getState().isGestureBlocked || k.dragInertiaActiveRef.current || k.settleFrameRef.current !== null) &&
           !isSlidingRef.current &&
           overrideSceneTimeMsRef.current === null;
         if (
@@ -196,7 +196,7 @@ export function glStage5(k: GK5) {
         }
         gst.consecutiveErrors = 0;
         const tLbl0 = performance.now();
-        if (zoomProgressRef.current <= P_FOV_END + 0.05) refreshCelestialLabels(frameDate);
+        if (zoomProgressRef.current <= P_FOV_END + 0.05) refreshCelestialLabels(frameDate, isInteractingFrame);
         labelsMs = performance.now() - tLbl0;
       } catch (e) {
         gst.consecutiveErrors++;

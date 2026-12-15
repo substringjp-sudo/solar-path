@@ -485,17 +485,21 @@ export function createTerrainField(opts: {
         bakedKey = '';
         shadeBakedKey = '';
       } else {
-        // 해 **방위**가 움직이면 다시 굽습니다 — 슬라이더·추적 등 고속 조작 중(skipShadeBake)에는 0.35°(6e-3 rad) 단위로 양자화해 매 프레임 FBO 렌더를 막고, 정지 시에는 0.0017°(3e-5 rad) 정밀도로 굽습니다.
-        const ridgeStepRad = skipShadeBake ? 6e-3 : 3e-5;
-        const q = (x: number) => Math.round(x / ridgeStepRad);
-        // 눈 자리(uDemObs)도 넣습니다 — 연속 이동으로 눈이 옮겨 가면 해 쪽 능선(그 자리에서 본 산 그림자 경계)을 다시 굽습니다. 약 10 m 마다.
-        const obs = u.uDemObs?.value as { x: number; y: number } | undefined;
-        const qo = (x: number) => Math.round(x / 0.0025);
-        key = `${patchSerial}|${q(u.uSunAzRad.value)}|${u.uEyeHeightM.value}|${obs ? `${qo(obs.x)},${qo(obs.y)}` : ''}`;
+        // 해가 깊은 밤(uSunAltRad <= -0.12, 약 -6.9°)이면 직달 햇빛·황혼 능선 그림자가 모두 0이므로 shadowRT FBO 재굽기를 건너뜁니다.
+        const ridgeActive = u.uSunAltRad.value > -0.12;
+        if (ridgeActive) {
+          // 해 **방위**가 움직이면 다시 굽습니다 — 슬라이더·추적 등 고속 조작 중(skipShadeBake)에는 0.35°(6e-3 rad) 단위로 양자화해 매 프레임 FBO 렌더를 막고, 정지 시에는 0.0017°(3e-5 rad) 정밀도로 굽습니다.
+          const ridgeStepRad = skipShadeBake ? 6e-3 : 3e-5;
+          const q = (x: number) => Math.round(x / ridgeStepRad);
+          // 눈 자리(uDemObs)도 넣습니다 — 연속 이동으로 눈이 옮겨 가면 해 쪽 능선(그 자리에서 본 산 그림자 경계)을 다시 굽습니다. 약 10 m 마다.
+          const obs = u.uDemObs?.value as { x: number; y: number } | undefined;
+          const qo = (x: number) => Math.round(x / 0.0025);
+          key = `${patchSerial}|${q(u.uSunAzRad.value)}|${u.uEyeHeightM.value}|${obs ? `${qo(obs.x)},${qo(obs.y)}` : ''}`;
+          needRidge = key !== bakedKey;
+        }
         shadeKey = u.uDemValid?.value > 0.5 && anyDirectShadow
           ? `${patchSerial}|${u.uShadow.value > 0.5 ? 1 : 0}|${sunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`
           : '';
-        needRidge = key !== bakedKey;
         needShadeMap = shadeKey !== '' && shadeKey !== shadeBakedKey;
         if (u.uDemValid?.value <= 0.5 || !anyDirectShadow) {
           u.uBakedShadeValid.value = 0;

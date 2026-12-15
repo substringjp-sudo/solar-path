@@ -41,6 +41,7 @@ export interface OffscreenSunEdgeIndicatorHandle {
     sunVisible?: boolean;
     moonVisible?: boolean;
     visible: boolean;
+    isInteracting?: boolean;
   }) => void;
 }
 
@@ -487,18 +488,24 @@ export function computeOffscreenSunEdgeData(args: {
 }
 
 const EDGE_UPDATE_THROTTLE_MS = 50;
+const EDGE_UPDATE_THROTTLE_INTERACTING_MS = 160;
 
 export const OffscreenSunEdgeIndicator = forwardRef<OffscreenSunEdgeIndicatorHandle, object>(
   (_props, ref) => {
     const [data, setData] = useState<OffscreenSunEdgeRenderData | null>(null);
     const lastSigRef = useRef<string>('');
     const lastUpdateMsRef = useRef<number>(0);
+    const wasInteractingRef = useRef<boolean>(false);
 
     useImperativeHandle(ref, () => ({
       updateFromCamera: (args) => {
         const now = Date.now();
+        const interacting = Boolean(args.isInteracting);
+        const justSettled = wasInteractingRef.current && !interacting;
+        wasInteractingRef.current = interacting;
         const hadEdge = lastSigRef.current !== '';
-        if (hadEdge && now - lastUpdateMsRef.current < EDGE_UPDATE_THROTTLE_MS) return;
+        const throttleMs = interacting ? EDGE_UPDATE_THROTTLE_INTERACTING_MS : EDGE_UPDATE_THROTTLE_MS;
+        if (hadEdge && !justSettled && now - lastUpdateMsRef.current < throttleMs) return;
         const next = computeOffscreenSunEdgeData({ ...args, prevKeySig: lastSigRef.current });
         if (next === 'UNCHANGED') return;
         const nextSig = next?.keySig ?? '';

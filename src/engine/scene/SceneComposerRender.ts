@@ -109,7 +109,13 @@ export function runCmpStage3(c: CmpC3) {
     const sceneTarget = (postOn || aaOn) ? rtScene : finalTarget;
 
     // §117 — 지형 거리 판(원해상도). 이번 프레임에 이미 그렸으면(prepareTerrainDistance) 건너뜁니다.
-    if (vst.terrainDistOn && !vst.distPrepared) drawTerrainDistance(renderer, scene, camera);
+    // Sky Timewarp 프레임은 직전 기준 프레임의 externalSky + rtLit/rtDist 를 uTimewarpH 로 함께 재투영하므로
+    // 현재 카메라 기준으로 drawTerrainDistance 를 다시 그리면 중복 MRT 비용과 이중 시프트가 발생합니다.
+    const timewarpActive =
+      !!vst.externalSky &&
+      Number(opaqueMat.uniforms.uTimewarpOn?.value ?? 0) > 0.5 &&
+      vst.lastTerrainPassKey !== '';
+    if (vst.terrainDistOn && !vst.distPrepared && !timewarpActive) drawTerrainDistance(renderer, scene, camera);
     vst.distPrepared = false;
 
     if (!softPath) {

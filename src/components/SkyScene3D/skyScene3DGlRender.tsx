@@ -130,7 +130,7 @@ export function glStage4(k: GK4) {
       }
     };
 
-    const refreshCelestialLabels = (frameDate: Date) => {
+    const refreshCelestialLabels = (frameDate: Date, isInteracting = false) => {
       const ratio = pixelRatioRef.current || 1;
       const curVw = layoutSizeRef.current.w || sceneWidthRef.current || gl.drawingBufferWidth / ratio;
       const curVh = layoutSizeRef.current.h || viewSizeRef.current.h || gl.drawingBufferHeight / ratio;
@@ -151,6 +151,7 @@ export function glStage4(k: GK4) {
         sunVisible: layersRef.current.sun !== false,
         moonVisible: layersRef.current.moon !== false,
         visible: groundHudVisible,
+        isInteracting,
       });
       compassRulerRef.current?.updateFromCamera({
         camera,

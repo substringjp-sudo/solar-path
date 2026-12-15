@@ -47,6 +47,7 @@ export interface SkyGesturesContext {
   savedGroundElevRef: React.MutableRefObject<number>;
   pickEnabledRef: React.MutableRefObject<boolean>;
   doPickRef: React.MutableRefObject<(x: number, y: number) => void>;
+  dragInertiaActiveRef?: React.MutableRefObject<boolean>;
   setCameraFov: (fov: number) => void;
   setCameraAzimuth: (az: number) => void;
   setCameraElevation: (el: number) => void;
@@ -92,6 +93,7 @@ function launchDragInertia(
 ): void {
   if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
   const c = ctxRef.current;
+  if (c.dragInertiaActiveRef) c.dragInertiaActiveRef.current = false;
   const samples = samplesRef.current;
   samplesRef.current = [];
   if (samples.length < 2 || c.zoomProgressRef.current >= P_FADE_START) return;
@@ -103,10 +105,15 @@ function launchDragInertia(
   let vAz = Math.max(-420, Math.min(420, sumAz / dtSec));
   let vEl = Math.max(-420, Math.min(420, sumEl / dtSec));
   if (Math.hypot(vAz, vEl) < 28) return;
+  if (c.dragInertiaActiveRef) c.dragInertiaActiveRef.current = true;
   let prevMs = performance.now();
   const tick = () => {
     const cur = ctxRef.current;
-    if (!cur.isActiveRef.current || cur.zoomProgressRef.current >= P_FADE_START || cur.trackingTargetRef.current) { rafRef.current = null; return; }
+    if (!cur.isActiveRef.current || cur.zoomProgressRef.current >= P_FADE_START || cur.trackingTargetRef.current) {
+      rafRef.current = null;
+      if (cur.dragInertiaActiveRef) cur.dragInertiaActiveRef.current = false;
+      return;
+    }
     const tMs = performance.now();
     const stepSec = Math.min(0.05, Math.max(0.001, (tMs - prevMs) / 1000));
     prevMs = tMs;
@@ -121,10 +128,12 @@ function launchDragInertia(
     cur.requestRender(2);
     if (Math.hypot(vAz, vEl) > 6) { rafRef.current = requestAnimationFrame(tick); return; }
     rafRef.current = null;
+    if (cur.dragInertiaActiveRef) cur.dragInertiaActiveRef.current = false;
     cur.lastSentAzElevRef.current.az = cur.cameraAzRef.current;
     cur.lastSentAzElevRef.current.el = cur.cameraElevRef.current;
     cur.setCameraAzimuth(cur.cameraAzRef.current);
     cur.setCameraElevation(cur.cameraElevRef.current);
+    cur.requestRender(4);
   };
   rafRef.current = requestAnimationFrame(tick);
 }
@@ -136,7 +145,10 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
   const pinchAtMinRef = useRef(false);
   const dragVelSamplesRef = useRef<VelSample[]>([]);
   const inertiaRafRef = useRef<number | null>(null);
-  const stopInertia = () => { if (inertiaRafRef.current !== null) { cancelAnimationFrame(inertiaRafRef.current); inertiaRafRef.current = null; } };
+  const stopInertia = () => {
+    if (inertiaRafRef.current !== null) { cancelAnimationFrame(inertiaRafRef.current); inertiaRafRef.current = null; }
+    if (ctxRef.current.dragInertiaActiveRef) ctxRef.current.dragInertiaActiveRef.current = false;
+  };
   useEffect(() => stopInertia, []);
   useEffect(() => {
     if (!ctx.isActive) stopInertia();

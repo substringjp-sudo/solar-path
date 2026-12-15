@@ -262,9 +262,9 @@ export function updateGlassWorldLighting(input: WorldLightingInput): void {
 export function updateGlassCameraView(azDeg: number, elevDeg: number, fovDeg: number): void {
   if (!Number.isFinite(azDeg) || !Number.isFinite(elevDeg)) return;
   if (
-    Math.abs(wrapDeltaDeg(azDeg, camAzDeg)) < 1.2 &&
-    Math.abs(elevDeg - camElevDeg) < 1.2 &&
-    Math.abs(fovDeg - camFovDeg) < 2.0
+    Math.abs(wrapDeltaDeg(azDeg, camAzDeg)) < 4.0 &&
+    Math.abs(elevDeg - camElevDeg) < 4.0 &&
+    Math.abs(fovDeg - camFovDeg) < 4.0
   ) {
     return;
   }

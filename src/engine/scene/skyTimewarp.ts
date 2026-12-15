@@ -9,10 +9,10 @@
  */
 import * as THREE from 'three';
 
-/** 볼륨 재렌더 없이 재투영을 유지하는 최대 시간(ms) — ~16~18fps 볼륨 갱신. */
-export const TIMEWARP_MAX_AGE_MS = 64;
+/** 볼륨 재렌더 없이 재투영을 유지하는 최대 시간(ms) — 순수 회전 중 GPU 부하 경감. */
+export const TIMEWARP_MAX_AGE_MS = 85;
 /** 가장자리 클램핑이 눈에 띄기 전에 강제 재렌더를 트리거하는 최대 누적 회전각(°). */
-export const TIMEWARP_MAX_ANGLE_DEG = 9.5;
+export const TIMEWARP_MAX_ANGLE_DEG = 12.5;
 /** 강제 재렌더를 트리거하는 최대 FOV 변화율(12%). */
 export const TIMEWARP_MAX_FOV_RATIO = 0.12;
 

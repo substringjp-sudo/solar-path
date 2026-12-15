@@ -129,15 +129,22 @@ float sampleDemMeters(vec2 relKm, out float insideW) {
   return max(0.0, h);
 }
 
-// 근거리 미세 비발산 와도 섭동 (km/h)
-vec2 microCurlKmH(vec2 loc, float phase, float seedOff) {
+// 근거리 미세 비발산 와도 섭동 (km/h) — 시간 진행 시 2D PDE 패스에서만 1회 계산 (카메라 회전 시 비용 0)
+vec2 microCurlKmH(vec2 loc, float phase, float seedOff, float instab) {
   vec2 p = loc * 6.2831853 * 2.0 + vec2(seedOff * 1.37, -seedOff * 0.91);
   float c1 = cos(p.y + phase * 0.45);
   float s1 = sin(p.x - phase * 0.38);
   vec2 q = loc * 6.2831853 * 5.0 + vec2(seedOff * 2.1, seedOff * 1.7);
   float c2 = cos(q.y - phase * 0.72) * 0.45;
   float s2 = sin(q.x + phase * 0.63) * 0.45;
-  return vec2(c1 + c2, -(s1 + s2)) * 2.4;
+  return vec2(c1 + c2, -(s1 + s2)) * (2.6 * (0.55 + 1.45 * instab));
+}
+
+// 영평균 구름 구멍 호흡 섭동 (-1..1) — 시간 진행 시에만 2D 수증기장 변조
+float microHoleBreath(vec2 loc, float phase, float seedOff) {
+  float a = sin(dot(loc, vec2(0.5878, 0.8090)) * 6.2831853 * 2.0 + phase * 0.35 + seedOff * 1.91);
+  float b = sin(dot(loc, vec2(-0.8660, 0.5000)) * 6.2831853 * 4.0 - phase * 0.58 + seedOff * 3.73);
+  return 0.62 * a + 0.38 * b;
 }
 
 void main() {
@@ -201,9 +208,9 @@ void main() {
   float shearWeight = clamp(0.55 * sC.a + 0.45 * iceF, 0.0, 1.0);
   vec2 effWind = windKmH + shearKmH * shearWeight;
 
-  vec2 v0 = effWind + microCurlKmH(localUv, uSimPhase, laneIdx);
+  vec2 v0 = effWind + microCurlKmH(localUv, uSimPhase, laneIdx, instab);
   vec2 locMid = localUv - (v0 * (0.5 * dtH)) / max(uTileKm, 1.0);
-  vec2 vMid = effWind + microCurlKmH(locMid, uSimPhase, laneIdx);
+  vec2 vMid = effWind + microCurlKmH(locMid, uSimPhase, laneIdx, instab);
   vec2 locBack = localUv - (vMid * dtH) / max(uTileKm, 1.0);
 
   vec4 adv = texture2D(uStateTex, toAtlasUv(locBack, quadOrigin));
@@ -244,8 +251,9 @@ void main() {
 
   // 4. 연속 응결 · 잠열 부력 · 주변 수증기 결집 · Kessler 연속 강수 소모/하강기류
   float wSigned = (w - 0.5) * 2.0; // [-1..1]
-  // 포화비습 근사: 응결핵(seedVal)과 단열 팽창 냉각(wSigned, wOro)이 클수록 낮은 수증기에서 응결
-  float qSat = clamp(qSatBase - 0.22 * seedVal - 0.14 * max(wSigned, 0.0) - 0.08 * wOro, 0.12, 0.78);
+  // 포화비습 근사: 응결핵(seedVal)·단열 팽창 냉각(wSigned, wOro)·영평균 구멍 호흡 섭동 반영
+  float breath = microHoleBreath(localUv, uSimPhase, laneIdx) * (0.025 + 0.035 * instab);
+  float qSat = clamp(qSatBase - 0.22 * seedVal - 0.14 * max(wSigned, 0.0) - 0.08 * wOro + breath, 0.12, 0.78);
   float excess = qv - qSat;
 
   float condCoeff = mix(0.32, 0.60, convW) * (1.0 - 0.28 * iceF) * (0.45 + 0.55 * seedVal);

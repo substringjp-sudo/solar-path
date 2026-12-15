@@ -98,6 +98,14 @@ export function useSky3D3(c: C3) {
   }, [location]);
 
   const rebuildCloudsForDate = useCallback((targetDate: Date, sampled?: SampledSky | null) => {
+    if (volDrewRef.current) {
+      if (sunRef.current) {
+        sunRef.current.material.uniforms.uOcclusion.value = layersRef.current.clouds
+          ? (volRef.current?.surfaceSunTransmittance?.()?.direct ?? 1)
+          : 1;
+      }
+      return;
+    }
     let builtSamples;
     let builtOptics: ColumnOptics;
     // 성능 로그(2026-12-01): 시간 바꾼 뒤 이 함수가 ~570 ms — 어느 부분인지.

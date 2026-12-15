@@ -16,7 +16,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import type { UK2 } from './skyScene3DUpdBase';
 
 export function updStage2(k: UK2) {
-  const { sunRef, sunAltRef, fovRef, observerWeather, eyeHeightRef, simRef, volRef, currentLayers, lastCloudOpticsRef, sunAzRef, atmosphere, targetDate, sunDiscRadiusDegRef, moonRef, lat, lng, equToHorizonRef, skySettingsRef, cachedPlanetPointsRef, cachedPlanetPointsMsRef, getLightEst, cachedMoonMagMsRef, cachedMoonBaseMagRef, cachedMoonMagLimitRef, mAltDegG, moonIllum, starBoostOverrideRef, exposureScaleRef, starFieldRef, pixelRatioRef, shutterSRef, milkyWayRef, celestialPathsRef, lastCelestialPathsMsRef, hidePathsForExposureRef } = k;
+  const { sunRef, sunAltRef, fovRef, observerWeather, eyeHeightRef, simRef, volRef, volDrewRef, currentLayers, lastCloudOpticsRef, sunAzRef, atmosphere, targetDate, sunDiscRadiusDegRef, moonRef, lat, lng, equToHorizonRef, skySettingsRef, cachedPlanetPointsRef, cachedPlanetPointsMsRef, getLightEst, cachedMoonMagMsRef, cachedMoonBaseMagRef, cachedMoonMagLimitRef, mAltDegG, moonIllum, starBoostOverrideRef, exposureScaleRef, starFieldRef, pixelRatioRef, shutterSRef, milkyWayRef, celestialPathsRef, lastCelestialPathsMsRef, hidePathsForExposureRef } = k;
 
 
     if (sunRef.current) {
@@ -30,8 +30,10 @@ export function updStage2(k: UK2) {
       const sunVisBase = sunVisibility(sunPlaceAlt, (simRef.current?.terrain?.observerElevation ?? 0) + eyeOffsetM, sunOptics);
       // 원반 밝기는 하늘과 같은 노출 단위로: 지금 화면 노출(EV · ISO · 셔터 · 측광)이 표 노출의 몇 배인지를 반영.
       const sunVis = { ...sunVisBase, displayPeak: displayPeakAt(sunVisBase, volRef.current?.exposureRel?.() ?? 1) };
-      const cloudOcc = (currentLayers.clouds && lastCloudOpticsRef.current)
-        ? lastCloudOpticsRef.current.sunTransmittance
+      const cloudOcc = currentLayers.clouds
+        ? (volDrewRef.current
+            ? (volRef.current?.surfaceSunTransmittance?.()?.direct ?? 1)
+            : (lastCloudOpticsRef.current ? lastCloudOpticsRef.current.sunTransmittance : 1))
         : 1;
       updateSun(sunRef.current, sunAltRef.current, sunAzRef.current, atmosphere, cloudOcc, sunPlaceAlt, sunScale.scale, sunVis, {
         fovDeg: fovRef.current,
@@ -153,7 +155,17 @@ export function updStage3(k: UK3) {
     // 타임라인이 있으면 재빌드가 fBm 없이 조명만 다시 계산하는 수준이라
     // 훨씬 촘촘히 갱신해도 됩니다 (씬 시각 1분 = 실제 구름 변화 한 칸).
     const sceneThresholdMin = sampled ? 0.5 : 2;
-    if (weatherChanged || sceneDeltaMin > sceneThresholdMin || altDelta > 1.0 || wallDeltaSec > 30) {
+    if (volDrewRef.current) {
+      // 볼륨 하늘이 활성화된 상태에서는 숨겨진 레거시 2D 구름(576방위 fBm + 4096 그림자 맵)을 재빌드하지 않습니다.
+      if (cloudRebuildTimerRef.current) {
+        clearTimeout(cloudRebuildTimerRef.current);
+        cloudRebuildTimerRef.current = null;
+      }
+      if (scrubSettleTimerRef.current) {
+        clearTimeout(scrubSettleTimerRef.current);
+        scrubSettleTimerRef.current = null;
+      }
+    } else if (weatherChanged || sceneDeltaMin > sceneThresholdMin || altDelta > 1.0 || wallDeltaSec > 30) {
       const isScrubbing = isSlidingRef.current || useCelestialStore.getState().isGestureBlocked;
 
       if (cloudRebuildTimerRef.current) {
@@ -173,12 +185,7 @@ export function updStage3(k: UK3) {
         lastCloudWeatherRef.current = weatherRef.current;
       };
 
-      // 볼륨 하늘이 켜진 상태에서 슬라이더를 끄는 중에는 숨겨진 레거시 구름(576방위 fBm + 4096 그림자 맵) 재빌드를 미룹니다.
-      if (isSlidingRef.current && volDrewRef.current) {
-        cloudRebuildTimerRef.current = setTimeout(executeRebuild, 180);
-      } else if (isScrubbing && volDrewRef.current) {
-        cloudRebuildTimerRef.current = setTimeout(executeRebuild, 250);
-      } else if (isScrubbing && !sampled) {
+      if (isScrubbing && !sampled) {
         cloudRebuildTimerRef.current = setTimeout(executeRebuild, 70);
       } else {
         executeRebuild();

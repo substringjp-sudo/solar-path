@@ -130,24 +130,6 @@ export function updStage1(k: UK1) {
   const { groundRef, sunAltRef, overcast, cachedSkyMeanRGBRef, atmosphere, waterTexRef, layerWindsNow, sunT, sunAzRef, mAltDegG, mAzDegG, moonIllum, moonIrr, syncDemAndSeaUniforms, targetDate, currentLayers, seaDipDeg, moonApparentAltRad, moonAzRad, moonBeamRadiance, terrainFieldRef, terrainBandsRef } = k;
 
 
-    if (groundRef.current) {
-      updateGroundColors(groundRef.current, sunAltRef.current, overcast, {
-        skyMean: cachedSkyMeanRGBRef.current,
-        betaMie: atmosphere.betaMie,
-        angstrom: atmosphere.angstrom,
-        elevScale: atmosphere.elevScale,
-        waterTex2D: waterTexRef.current,
-        windSpeedMs: layerWindsNow().low.speedKmh / 3.6,
-        beam: beamAtAltitude(sunAltRef.current, 0, atmosphere),
-        sunTransmittance: sunT,
-        sunAzimuthDeg: sunAzRef.current,
-        moonAltitudeDeg: mAltDegG,
-        moonAzimuthDeg: mAzDegG,
-        moonFraction: moonIllum.fraction,
-        moonIrradiance: moonIrr,
-      });
-    }
-
     // ── DEM 근거리 지형 · 해수면 물빛 · 야간 도시 조명 ─────────────────────────────
     syncDemAndSeaUniforms({
       targetDate, overcast, currentLayers, atmosphere, seaDipDeg,
@@ -207,6 +189,24 @@ export function updStage1(k: UK1) {
     if (groundRef.current) groundRef.current.visible = !demOn;
     if (terrainBandsRef.current) {
       terrainBandsRef.current.group.visible = !demOn;
+    }
+
+    if (groundRef.current && groundRef.current.visible) {
+      updateGroundColors(groundRef.current, sunAltRef.current, overcast, {
+        skyMean: cachedSkyMeanRGBRef.current,
+        betaMie: atmosphere.betaMie,
+        angstrom: atmosphere.angstrom,
+        elevScale: atmosphere.elevScale,
+        waterTex2D: waterTexRef.current,
+        windSpeedMs: layerWindsNow().low.speedKmh / 3.6,
+        beam: beamAtAltitude(sunAltRef.current, 0, atmosphere),
+        sunTransmittance: sunT,
+        sunAzimuthDeg: sunAzRef.current,
+        moonAltitudeDeg: mAltDegG,
+        moonAzimuthDeg: mAzDegG,
+        moonFraction: moonIllum.fraction,
+        moonIrradiance: moonIrr,
+      });
     }
 
     if (terrainBandsRef.current && terrainBandsRef.current.group.visible) {

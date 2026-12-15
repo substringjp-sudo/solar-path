@@ -469,16 +469,22 @@ export function runVolStage2(c: VolC2) {
     const skyDeckAtten = Math.max(0.22, vst.lastDeckT);
     const twilightScale = (twRise * twFade * skyDeckAtten) / curExpBase;
 
-    // 3D 구름 밑면: 도시 상향광(cityUpPure, tCity 공간 변조)과 자연 야간광(별빛·달·박명, 전역)을 분리
-    cityUpPure.copy(CITY_COLOR).multiplyScalar(refBaseCd * 0.62 * scaleC);
+    // 3D 구름 밑면: tCity(f.patch)가 이미 대도시 기준(CITY_REF_LOCAL) 절대 비율이므로
+    // f가 있을 때는 3등급 기준(m=3.0)에 사용자 광해 스케일만 반영해 중소도시 이중 감쇠를 방지합니다.
+    const tier3ArtCd = cityActive ? Math.max(0, 10.8e4 * (Math.pow(10, -0.4 * 17.74) - Math.pow(10, -0.4 * 21.6))) * timeF : 0;
+    const userCityGain = f ? Math.min(1.2, Math.max(0, vst.cityLight / Math.max(0.08, f.pollution))) : 1;
+    const cloudCityBaseCd = f ? (8 * tier3ArtCd * userCityGain) : refBaseCd;
+    cityUpPure.copy(CITY_COLOR).multiplyScalar(cloudCityBaseCd * 0.45 * scaleC);
+    // 자연 야간광(별빛·대기광 + 주변 하늘 확산광 + 달·박명): 바다·암천 위 구름도 노출을 올리면 자연스럽게 드러나도록 바닥 확보
     nightCloudAmb
-      .copy(STARLIGHT_SKY_COLOR).multiplyScalar(STAR_SKY_CD * 1.8 * scaleC)
+      .copy(STARLIGHT_SKY_COLOR).multiplyScalar(STAR_SKY_CD * 6.5 * scaleC)
+      .addScaledVector(CITY_COLOR, artCd * 0.26 * scaleC)
       .addScaledVector(MOON_CLOUD_COLOR, lunarScale)
       .addScaledVector(TWILIGHT_CLOUD_COLOR, twilightScale);
     cityLocalFallback = cloudLocalScale;
     (cu.cityUp.value as Vector3).copy(cityUpPure).add(nightCloudAmb);
     (au.get('farCityUp')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(refBaseCd * glowScale * 0.62 * scaleC)
+      .copy(CITY_COLOR).multiplyScalar(cloudCityBaseCd * glowScale * 0.45 * scaleC)
       .add(nightCloudAmb);
     (au.get('cityAir')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(artCd * 1.35 * scaleC)
@@ -905,6 +911,7 @@ export function runVolStage2(c: VolC2) {
   /** 각도 컷오프(12°) 없이 GPU FBO(64×64)에서 실시간 PDE 구름 + 광역 DEM 산맥 차폐를 연속 추적합니다 (readPixels 0회). */
   const stepGpuFarSun = () => {
     if (opt.cloudEngine !== 'custom' || !opt.farSun || !gpuFarSun.active || !vst.lastInput) return;
+    if (vst.isInteracting && gpuFarSun.texture) return;
     if (vst.lastSunAltForLight <= -18) return;
     const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
     if (!macroTex && !gpuFarSun.hasDem) return;
@@ -1262,8 +1269,10 @@ export function runVolStage2(c: VolC2) {
     const baseMaxSteps = Math.max(48, Math.min(112, Math.round(clouds.clouds.maxIterationCount * 0.75)));
     ci.maxRayM = clouds.clouds.maxRayDistance;
     ci.minStepM = Math.max(40, clouds.clouds.minStepSize);
-    ci.maxSteps = vst.isScrubbing ? Math.max(32, Math.round(baseMaxSteps * 0.6)) : baseMaxSteps;
-    ci.sunSteps = vst.isScrubbing ? 2 : (vst.isInteracting || vst.gpuGuardLevel > 0 ? 3 : 4);
+    ci.maxSteps = vst.isScrubbing
+      ? Math.max(32, Math.round(baseMaxSteps * 0.6))
+      : (vst.isInteracting ? Math.max(36, Math.round(baseMaxSteps * 0.72)) : baseMaxSteps);
+    ci.sunSteps = (vst.isScrubbing || vst.isInteracting) ? 2 : (vst.gpuGuardLevel > 0 ? 3 : 4);
     ci.temporalUpscale = clouds.temporalUpscale;
     ci.temporalAlpha = vst.accumActive ? Math.max(0.06, Math.min(0.4, opt.cloudAccum)) : 0.25;
     ci.camMotion = vst.customCamMotion;
