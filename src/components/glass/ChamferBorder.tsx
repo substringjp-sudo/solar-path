@@ -1,10 +1,12 @@
 /**
  * ChamferBorder.tsx — 안쪽은 90° 직각 사각형이고 바깥 4개 모서리의 끝 2px만 비우는 픽셀 계기판 테두리 오버레이와
  * 2px 픽셀 격자 기반 닫기(X) 아이콘.
+ *
+ * 순수 React Native View 절대배치로 그려 onLayout/SVG 재측정 없이 폭 애니메이션 중에도 깜빡임이 없습니다.
  */
-import React, { useCallback, useState } from 'react';
-import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Path, Rect } from 'react-native-svg';
+import React from 'react';
+import { StyleSheet, View } from 'react-native';
+import Svg, { Rect } from 'react-native-svg';
 
 export interface ChamferBorderProps {
   /** (호환용 유지 — 실제 모서리 비움 크기는 외곽선 두께 2px에 맞춰 자동 결정됩니다) */
@@ -27,46 +29,40 @@ export const ChamferBorder: React.FC<ChamferBorderProps> = React.memo(({
   fill = 'none',
   topOnly = false,
 }) => {
-  const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-  const onLayout = useCallback((e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
-    const w = Math.round(width);
-    const h = Math.round(height);
-    setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
-  }, []);
-
-  const { w, h } = size;
   const s = strokeWidth > 0 ? Math.max(2, Math.round(strokeWidth)) : 0;
   const n = s > 0 ? s : 2;
-  const valid = w > n * 2 + 1 && h > n * 2 + 1;
-
-  const fillPath = valid && fill && fill !== 'none'
-    ? (topOnly
-        ? `M${n},0 H${w - n} V${n} H${w} V${h} H0 V${n} H${n} Z`
-        : `M${n},0 H${w - n} V${n} H${w} V${h - n} H${w - n} V${h} H${n} V${h - n} H0 V${n} H${n} Z`)
-    : '';
+  const hasFill = Boolean(fill && fill !== 'none');
 
   return (
-    <View pointerEvents="none" onLayout={onLayout} style={StyleSheet.absoluteFill}>
-      {valid ? (
-        <Svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={StyleSheet.absoluteFill}>
-          {fillPath ? <Path d={fillPath} fill={fill} /> : null}
-          {s > 0 ? (
-            <>
-              {/* 상단 2px (양끝 2px 비움) */}
-              <Rect x={n} y={0} width={w - n * 2} height={s} fill={color} />
-              {/* 하단 2px (topOnly면 양끝 포함, 아니면 양끝 2px 비움) */}
-              <Rect x={topOnly ? 0 : n} y={h - s} width={topOnly ? w : w - n * 2} height={s} fill={color} />
-              {/* 좌측 2px (안쪽 90° 직각) */}
-              <Rect x={0} y={n} width={s} height={topOnly ? h - n : h - n * 2} fill={color} />
-              {/* 우측 2px (안쪽 90° 직각) */}
-              <Rect x={w - s} y={n} width={s} height={topOnly ? h - n : h - n * 2} fill={color} />
-            </>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {hasFill ? (
+        <>
+          {/* 겹침 없는 3조각 직교 채우기 (반투명 fill에서도 겹침 음영 없음) */}
+          <View style={[styles.abs, { top: 0, left: n, right: n, height: n, backgroundColor: fill }]} />
+          <View style={[styles.abs, { top: n, bottom: topOnly ? 0 : n, left: 0, right: 0, backgroundColor: fill }]} />
+          {!topOnly ? (
+            <View style={[styles.abs, { bottom: 0, left: n, right: n, height: n, backgroundColor: fill }]} />
           ) : null}
-        </Svg>
+        </>
+      ) : null}
+      {s > 0 ? (
+        <>
+          {/* 상단 2px (양끝 2px 비움) */}
+          <View style={[styles.abs, { top: 0, left: n, right: n, height: s, backgroundColor: color }]} />
+          {/* 하단 2px (topOnly면 양끝 포함, 아니면 양끝 2px 비움) */}
+          <View style={[styles.abs, { bottom: 0, left: topOnly ? 0 : n, right: topOnly ? 0 : n, height: s, backgroundColor: color }]} />
+          {/* 좌측 2px (안쪽 90° 직각) */}
+          <View style={[styles.abs, { left: 0, top: n, bottom: topOnly ? 0 : n, width: s, backgroundColor: color }]} />
+          {/* 우측 2px (안쪽 90° 직각) */}
+          <View style={[styles.abs, { right: 0, top: n, bottom: topOnly ? 0 : n, width: s, backgroundColor: color }]} />
+        </>
       ) : null}
     </View>
   );
+});
+
+const styles = StyleSheet.create({
+  abs: { position: 'absolute' },
 });
 
 /** 16×16 픽셀 격자 기반 도트 X 닫기 아이콘 — Lucide <X />와 동일한 props 인터페이스. */

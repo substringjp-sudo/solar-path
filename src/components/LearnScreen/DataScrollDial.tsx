@@ -14,7 +14,7 @@ import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, RING, TEXT as TEXT_DARK } from '../../
 import { BottomDock } from '../glass/BottomDock';
 import { ChamferBorder } from '../glass/ChamferBorder';
 import { DotIcon } from '../glass/pixelIcons';
-import { WatermarkDither } from '../glass/TileDitherFill';
+import { TileDitherFill, WatermarkDither } from '../glass/TileDitherFill';
 import { useGlassInk } from '../glass/useGlassTone';
 import { glassTextShadow } from '../glass/GlassSurface';
 import { markDragEnd } from '../glass/dragGuard';
@@ -87,18 +87,22 @@ const QuickTab: React.FC<{
   sub: string;
   selected: boolean;
   targetW: number;
+  fillW: number;
   ink: ReturnType<typeof useGlassInk>;
-  onPress: () => void;
-}> = ({ section, label, sub, selected, targetW, ink, onPress }) => {
+  onSelect: (s: LearnSection) => void;
+}> = React.memo(({ section, label, sub, selected, targetW, fillW, ink, onSelect }) => {
   const sel = useRef(new Animated.Value(selected ? 1 : 0)).current;
   const widthAnim = useRef(new Animated.Value(targetW)).current;
+  const prevTargetWRef = useRef(targetW);
 
   useEffect(() => {
-    Animated.timing(sel, { toValue: selected ? 1 : 0, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    Animated.timing(sel, { toValue: selected ? 1 : 0, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [selected, sel]);
 
   useEffect(() => {
-    Animated.timing(widthAnim, { toValue: targetW, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    if (prevTargetWRef.current === targetW) return;
+    prevTargetWRef.current = targetW;
+    Animated.timing(widthAnim, { toValue: targetW, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [targetW, widthAnim]);
 
   const Icon = SECTION_ICON[section];
@@ -110,19 +114,21 @@ const QuickTab: React.FC<{
     <Animated.View style={{ width: widthAnim, marginHorizontal: 1.5, overflow: 'hidden' }}>
       <Pressable
         testID={`data-quick-${section}`}
-        onPress={onPress}
+        onPress={() => onSelect(section)}
         accessibilityRole="tab"
         accessibilityState={{ selected }}
         style={styles.paramTab}
       >
         <View style={[styles.tabRing, { backgroundColor: 'transparent' }]}>
           <ChamferBorder
-            cut={4}
             strokeWidth={0}
             color="transparent"
-            fill={selected ? ink.accent : ink.flatBg}
+            fill={ink.flatBg}
           />
           <View style={styles.tabCore}>
+            <View pointerEvents="none" style={styles.ditherClip}>
+              <TileDitherFill sel={sel} tone={ink.accent} idle={ink.text} w={fillW} h={38} />
+            </View>
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
               <View style={{ width: 54, height: 54 }}>
                 <DotIcon Icon={Icon} size={54} color="rgba(255,255,255,0.38)" strokeWidth={1.6} />
@@ -139,15 +145,14 @@ const QuickTab: React.FC<{
             </Animated.View>
           </View>
           <ChamferBorder
-            cut={4}
-            strokeWidth={1.5}
+            strokeWidth={2}
             color={selected ? 'rgba(4,18,28,0.58)' : 'rgba(241,245,249,0.24)'}
           />
         </View>
       </Pressable>
     </Animated.View>
   );
-};
+});
 
 const ScrollRulerTrack: React.FC<{
   language: Language;
@@ -300,6 +305,11 @@ export const DataScrollDial: React.FC<DataScrollDialProps> = React.memo(({
   const wCol = Math.floor(unit);
   const wSel = Math.floor(unit * SEL_WEIGHT);
 
+  const handleSelectSection = useCallback((s: LearnSection) => {
+    hapticTick();
+    onSelectSection(s);
+  }, [onSelectSection]);
+
   return (
     <View
       testID="data-scroll-dial"
@@ -320,8 +330,9 @@ export const DataScrollDial: React.FC<DataScrollDialProps> = React.memo(({
               sub={sectionShortSub(s, language)}
               selected={selected}
               targetW={selected ? wSel : wCol}
+              fillW={wSel}
               ink={ink}
-              onPress={() => { hapticTick(); onSelectSection(s); }}
+              onSelect={handleSelectSection}
             />
           );
         })}
@@ -425,6 +436,7 @@ const styles = StyleSheet.create({
   paramTab: { width: '100%', minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
   tabRing: { flexGrow: 1, width: '100%', borderWidth: 0, borderRadius: 0, overflow: 'hidden' },
   tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 0, gap: 1, overflow: 'hidden' },
+  ditherClip: { position: 'absolute', top: 2, bottom: 2, left: 2, right: 2, overflow: 'hidden' },
   tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
   tabLayerSel: { flexDirection: 'row', gap: 4, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -16, bottom: -14 },
@@ -461,12 +473,16 @@ export function useDataScrollState() {
     }
     return out;
   }, [maxScroll, offsetsVer]);
+  const scrollLockUntilRef = useRef(0);
   const scrollTo = useCallback((s: LearnSection) => {
     const y = offsets.current[s];
+    // 부드러운 스크롤이 중간 섹션을 지나가는 동안 onScroll이 activeSection을 덮어써 버튼이 깜빡이지 않도록 잠금
+    scrollLockUntilRef.current = Date.now() + 700;
     if (y != null) scrollRef.current?.scrollTo({ y: Math.max(0, y - 8), animated: true });
     setActiveSection(s);
   }, []);
   const handleScrubRatio = useCallback((ratio: number) => {
+    scrollLockUntilRef.current = 0;
     const y = Math.max(0, Math.min(maxScroll, ratio * maxScroll));
     scrollRef.current?.scrollTo({ y, animated: false });
     setScrollY(y);
@@ -484,6 +500,7 @@ export function useDataScrollState() {
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const rawY = e.nativeEvent.contentOffset.y;
     setScrollY(rawY);
+    if (Date.now() < scrollLockUntilRef.current) return;
     const y = rawY + 24;
     let cur: LearnSection = 'today';
     for (const s of LEARN_SECTIONS) if ((offsets.current[s] ?? Infinity) <= y) cur = s;

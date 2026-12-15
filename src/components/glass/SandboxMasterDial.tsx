@@ -12,6 +12,7 @@ import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type
 import { Aperture, Calendar, CalendarDays, Clock, Compass, Gauge, Layers, Mountain, Navigation, RotateCcw, RotateCw, Sliders, Sparkles, Timer, ZoomIn } from '../ui/icons';
 import { DotIcon } from './pixelIcons';
 import { ChamferBorder } from './ChamferBorder';
+import { TileDitherFill, WatermarkDither } from './TileDitherFill';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
@@ -231,17 +232,18 @@ const DialTab: React.FC<{
   selected: boolean;
   disabled: boolean;
   targetW: number;
+  fillW: number;
   staticOnly?: boolean;
   ink: ReturnType<typeof useGlassInk>;
   onPress?: () => void;
-}> = React.memo(({ tab, selected, disabled, targetW, staticOnly = false, ink, onPress }) => {
+}> = React.memo(({ tab, selected, disabled, targetW, fillW, staticOnly = false, ink, onPress }) => {
   const sel = useRef(new Animated.Value(selected ? 1 : 0)).current;
   const widthAnim = useRef(new Animated.Value(targetW)).current;
   const prevTargetWRef = useRef(targetW);
 
   useEffect(() => {
     if (staticOnly) return;
-    Animated.timing(sel, { toValue: selected ? 1 : 0, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    Animated.timing(sel, { toValue: selected ? 1 : 0, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [selected, sel, staticOnly]);
 
   useEffect(() => {
@@ -250,7 +252,7 @@ const DialTab: React.FC<{
     prevTargetWRef.current = targetW;
     Animated.timing(widthAnim, {
       toValue: targetW,
-      duration: 320,
+      duration: 280,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
@@ -279,14 +281,19 @@ const DialTab: React.FC<{
       >
         <View style={[styles.tabRing, { width: '100%', backgroundColor: 'transparent' }]}>
           <ChamferBorder
-            cut={4}
             strokeWidth={0}
             color="transparent"
-            fill={selected ? ink.accent : ink.flatBg}
+            fill={ink.flatBg}
           />
           <View style={styles.tabCore}>
+            <View pointerEvents="none" style={styles.ditherClip}>
+              <TileDitherFill sel={sel} tone={ink.accent} idle={ink.text} w={fillW} h={38} />
+            </View>
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
-              <DotIcon Icon={Icon} size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
+              <View style={{ width: 58, height: 58 }}>
+                <DotIcon Icon={Icon} size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
+                <WatermarkDither tone={ink.accent} size={58} />
+              </View>
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
               <DotIcon Icon={Icon} size={13} color={tab.modified ? ink.accent : ink.icon} strokeWidth={RING.stroke} />
@@ -298,8 +305,7 @@ const DialTab: React.FC<{
             </Animated.View>
           </View>
           <ChamferBorder
-            cut={4}
-            strokeWidth={1.5}
+            strokeWidth={2}
             color={selected ? 'rgba(4,18,28,0.58)' : 'rgba(241,245,249,0.24)'}
           />
         </View>
@@ -1362,6 +1368,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                   selected={selected}
                   disabled={!!tab.disabled}
                   targetW={selected ? exitingStrip.wSel : exitingStrip.wCol}
+                  fillW={exitingStrip.wSel}
                   staticOnly
                   ink={ink}
                 />
@@ -1391,6 +1398,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                 selected={selected}
                 disabled={isDisabled}
                 targetW={targetW}
+                fillW={wSel}
                 ink={ink}
                 onPress={() => {
                   if (isDisabled) return;
@@ -1540,6 +1548,7 @@ const styles = StyleSheet.create({
   paramTab: { minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
   tabRing: { flexGrow: 1, borderWidth: 0, borderRadius: 0, overflow: 'hidden' },
   tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 0, gap: 1, overflow: 'hidden' },
+  ditherClip: { position: 'absolute', top: 2, bottom: 2, left: 2, right: 2, overflow: 'hidden' },
   tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
   tabLayerSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -18, bottom: -14 },
