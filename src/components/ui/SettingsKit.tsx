@@ -6,6 +6,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, Text, View } from 'react-native';
 import { X } from './icons';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { radius, space, type, tint, TOUCH, icon as iconSize } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
@@ -27,6 +28,7 @@ export const SheetHeader: React.FC<{ title: string; subtitle?: string; onClose?:
       {onClose ? (
         <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel={resolvedCloseLabel} style={s.close}>
           <X size={iconSize.button} color={color.text} strokeWidth={RING.stroke} />
+          <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
         </Pressable>
       ) : null}
     </View>
@@ -154,6 +156,7 @@ export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; iconBg
 
 /** 둘~넷 중 하나 고르기: 같은 폭 분할, 고른 칸은 accentSoft + accent 글자. */
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: ReadonlyArray<{ value: T; label: string }>; onChange: (v: T) => void }) {
+  const color = useThemeColors();
   const s = useStyles();
   return (
     <View style={s.seg} accessibilityRole="tablist">
@@ -162,9 +165,11 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
         return (
           <Pressable key={o.value} onPress={() => onChange(o.value)} accessibilityRole="tab" accessibilityState={{ selected: on }} style={[s.segItem, on && s.segItemOn]}>
             <Text style={[s.segText, on && s.segTextOn]} numberOfLines={1}>{o.label}</Text>
+            {on ? <ChamferBorder cut={4} strokeWidth={1.5} color={color.onAccent} /> : null}
           </Pressable>
         );
       })}
+      <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
     </View>
   );
 }

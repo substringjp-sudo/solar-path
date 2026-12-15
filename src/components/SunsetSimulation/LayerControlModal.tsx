@@ -11,6 +11,7 @@ import type { FarStatus } from '../SkyScreen/SandboxPanel';
 import { SheetHeader, SectionLabel } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { GlassSurface } from '../glass/GlassSurface';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { OptionToggleTile, toneContrast } from '../glass/OptionToggleTile';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
@@ -188,10 +189,12 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
               <View style={styles.headerMeta}>
                 <View style={styles.countBadge}>
                   <Text style={styles.countText}>{activeCount}/{allKeys.length}</Text>
+                  <ChamferBorder cut={3} strokeWidth={1.5} color={tint(DARK.text, 0.28)} />
                 </View>
                 {activeCount < allKeys.length ? (
                   <PressScale onPress={enableAll} style={styles.allOnBtn}>
                     <Text style={styles.allOnText}>{L3(language, '모두 켜기', 'All on', 'すべてON')}</Text>
+                    <ChamferBorder cut={3} strokeWidth={1.5} color={tint(DARK.accent, 0.65)} />
                   </PressScale>
                 ) : null}
               </View>
@@ -274,10 +277,9 @@ const useStyles = makeStyles((DARK) => ({
   countBadge: {
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: radius.pill,
+    borderRadius: 0,
     backgroundColor: tint(DARK.text, 0.08),
-    borderWidth: 1.5,
-    borderColor: tint(DARK.text, 0.22),
+    borderWidth: 0,
   },
   countText: {
     fontSize: 11,
@@ -288,10 +290,9 @@ const useStyles = makeStyles((DARK) => ({
   allOnBtn: {
     paddingHorizontal: 9,
     paddingVertical: 5,
-    borderRadius: radius.pill,
+    borderRadius: 0,
     backgroundColor: tint(DARK.accent, 0.18),
-    borderWidth: 1.5,
-    borderColor: tint(DARK.accent, 0.55),
+    borderWidth: 0,
   },
   allOnText: {
     fontSize: 11,

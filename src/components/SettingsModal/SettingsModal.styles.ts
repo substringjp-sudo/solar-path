@@ -69,9 +69,8 @@ export const useStyles = makeStyles((color) => ({
   closeBtn: {
     width: 34,
     height: 34,
-    borderRadius: radius.pill,
-    borderWidth: 1.5,
-    borderColor: color.borderStrong,
+    borderRadius: 0,
+    borderWidth: 0,
     backgroundColor: color.panelRaised,
     justifyContent: 'center',
     alignItems: 'center',

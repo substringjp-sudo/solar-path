@@ -26,6 +26,7 @@ import { TOUCH, radius } from '../../theme/tokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { useGlassInk } from './useGlassTone';
 import { useGlassLighting, type GlassLightingState } from './glassLightingStore';
+import { ChamferBorder } from './ChamferBorder';
 
 let BlurViewImpl: React.ComponentType<any> | null = null;
 if (Platform.OS === 'ios') {
@@ -370,6 +371,8 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         }
       : { borderColor: isLight ? 'rgba(255, 255, 255, 0.44)' : 'rgba(255, 255, 255, 0.13)' };
 
+    const chamferStroke = isLight ? 'rgba(15, 23, 42, 0.28)' : 'rgba(241, 245, 249, 0.28)';
+
     return (
       <View
         testID={testID}
@@ -377,7 +380,6 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         style={[
           styles.frostBase,
           { backgroundColor: useLiveBlur ? 'transparent' : ink.frostFallbackBg },
-          rimStyle,
           style,
         ]}
       >
@@ -399,6 +401,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         )}
         {active ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: TINT }]} /> : null}
         {children}
+        <ChamferBorder cut={6} strokeWidth={2} color={chamferStroke} />
       </View>
     );
   }
@@ -425,32 +428,39 @@ export const GlassSurface: React.FC<Props> = React.memo(({
       : 'rgba(255, 255, 255, 0.16)';
   const showCityBottomRim = Boolean(rims && lighting.city.intensity > 0.08);
 
+  const flatChamferStroke = active
+    ? ink.activeBorder
+    : isLight
+      ? 'rgba(15, 23, 42, 0.28)'
+      : 'rgba(241, 245, 249, 0.24)';
+
   return (
     <View
       testID={testID}
       pointerEvents={pointerEvents}
-      style={[styles.flatBase, flatRimStyle, style]}
+      style={[styles.flatBase, { backgroundColor: active ? ink.activeBg : ink.flatGlassBg }, style]}
     >
       <View pointerEvents="none" style={[styles.topSheen, { backgroundColor: flatTopSheen }]} />
       {showCityBottomRim && rims ? (
         <View pointerEvents="none" style={[styles.bottomSheen, { backgroundColor: rims.bottom }]} />
       ) : null}
       {children}
+      <ChamferBorder cut={4} strokeWidth={1.5} color={flatChamferStroke} />
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  base: { overflow: 'hidden', borderWidth: 1.5, borderRadius: radius.md },
+  base: { overflow: 'hidden', borderWidth: 0, borderRadius: 0 },
   flatBase: {
     overflow: 'hidden',
-    borderRadius: radius.md,
-    borderWidth: 1.5,
+    borderRadius: 0,
+    borderWidth: 0,
   },
   frostBase: {
     overflow: 'hidden',
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
+    borderRadius: 0,
+    borderWidth: 0,
   },
   topSheen: {
     position: 'absolute',

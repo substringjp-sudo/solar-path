@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Aperture, Calendar, CalendarDays, Clock, Compass, Gauge, Layers, Mountain, Navigation, RotateCcw, RotateCw, Sliders, Sparkles, Timer, ZoomIn } from '../ui/icons';
 import { DotIcon } from './pixelIcons';
+import { ChamferBorder } from './ChamferBorder';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
@@ -291,6 +292,11 @@ const DialTab: React.FC<{
               <Text numberOfLines={1} style={[styles.paramValue, styles.paramValueActive, { color: ink.onAccent }]}>{tab.value}</Text>
             </Animated.View>
           </View>
+          <ChamferBorder
+            cut={4}
+            strokeWidth={1.5}
+            color={selected ? 'rgba(4,18,28,0.58)' : 'rgba(241,245,249,0.24)'}
+          />
         </View>
       </Pressable>
     </Animated.View>

@@ -87,7 +87,7 @@ export { default as Vibrate } from 'lucide-react-native/dist/esm/icons/vibrate.j
 export { default as VolumeX } from 'lucide-react-native/dist/esm/icons/volume-x.js';
 export { default as WandSparkles } from 'lucide-react-native/dist/esm/icons/wand-sparkles.js';
 export { default as Wind } from 'lucide-react-native/dist/esm/icons/wind.js';
-export { default as X } from 'lucide-react-native/dist/esm/icons/x.js';
+export { PixelCloseIcon as X } from '../glass/ChamferBorder';
 export { default as Zap } from 'lucide-react-native/dist/esm/icons/zap.js';
 export { default as ZoomIn } from 'lucide-react-native/dist/esm/icons/zoom-in.js';
 export type { LucideIcon } from 'lucide-react-native';

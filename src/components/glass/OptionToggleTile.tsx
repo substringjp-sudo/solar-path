@@ -15,6 +15,7 @@ import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { TileDitherFill, WatermarkDither } from './TileDitherFill';
+import { ChamferBorder } from './ChamferBorder';
 import { PixelIcon, pixelKindFor, type PixelKind } from './pixelIcons';
 
 export interface ToneInk {
@@ -158,7 +159,6 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
           styles.tileRing,
           {
             backgroundColor: DARK.panel,
-            borderColor: active ? activeTone : DARK.borderStrong,
           },
         ]}
       >
@@ -259,6 +259,11 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
             </Animated.View>
           ) : null}
         </View>
+        <ChamferBorder
+          cut={5}
+          strokeWidth={2}
+          color={active ? (toneInk.text === '#FFFFFF' ? 'rgba(255,255,255,0.62)' : 'rgba(7,10,18,0.55)') : DARK.borderStrong}
+        />
       </View>
     </Animated.View>
   );
@@ -274,12 +279,12 @@ const useStyles = makeStyles(() => ({
     width: '100%',
   },
   tileRing: {
-    borderRadius: 3,
-    borderWidth: 1.5,
+    borderRadius: 0,
+    borderWidth: 0,
     overflow: 'hidden',
   },
   tileCore: {
-    borderRadius: 2,
+    borderRadius: 0,
     overflow: 'hidden',
   },
   tileWatermark: {

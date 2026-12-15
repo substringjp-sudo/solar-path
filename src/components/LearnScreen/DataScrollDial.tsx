@@ -12,6 +12,9 @@ import { CalendarDays, ChevronUp, Clock, Compass, Layers, RefreshCw, Sparkles } 
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { BottomDock } from '../glass/BottomDock';
+import { ChamferBorder } from '../glass/ChamferBorder';
+import { DotIcon } from '../glass/pixelIcons';
+import { WatermarkDither } from '../glass/TileDitherFill';
 import { useGlassInk } from '../glass/useGlassTone';
 import { glassTextShadow } from '../glass/GlassSurface';
 import { markDragEnd } from '../glass/dragGuard';
@@ -116,10 +119,13 @@ const QuickTab: React.FC<{
           <View style={styles.tabCore}>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
-              <Icon size={54} color="rgba(255,255,255,0.32)" strokeWidth={1.6} />
+              <View style={{ width: 54, height: 54 }}>
+                <DotIcon Icon={Icon} size={54} color="rgba(255,255,255,0.38)" strokeWidth={1.6} />
+                <WatermarkDither tone={ink.accent} size={54} />
+              </View>
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
-              <Icon size={13} color={ink.icon} strokeWidth={RING.stroke} />
+              <DotIcon Icon={Icon} size={13} color={ink.icon} strokeWidth={RING.stroke} />
               <Text numberOfLines={1} style={[styles.tabLabelSmall, { color: ink.text }]}>{label}</Text>
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, styles.tabLayerSel, { opacity: sel }]}>
@@ -127,6 +133,11 @@ const QuickTab: React.FC<{
               <Text numberOfLines={1} style={[styles.tabSubActive, { color: ink.onAccent }]}>{sub}</Text>
             </Animated.View>
           </View>
+          <ChamferBorder
+            cut={4}
+            strokeWidth={1.5}
+            color={selected ? 'rgba(4,18,28,0.58)' : 'rgba(241,245,249,0.24)'}
+          />
         </View>
       </Pressable>
     </Animated.View>

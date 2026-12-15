@@ -10,6 +10,7 @@ import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import type {
   CloudTrend6h,
   GaugeBandSpec,
@@ -85,6 +86,7 @@ export const CloudTrendBanner: React.FC<{
           <Rect x={W - 6} y={lastY - 2.5} width={5} height={5} fill={color.accent} />
         </Svg>
       </View>
+      <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
     </View>
   );
 };
@@ -145,6 +147,7 @@ export const ScoreRingsRow: React.FC<{
           </Text>
           <Text style={styles.scoreSub} numberOfLines={1}>{`${glowWord} · ${glowSubLabel}`}</Text>
         </View>
+        <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
       </PressScale>
 
       <PressScale style={styles.scoreCard} onPress={onPressStar} disabled={!onPressStar} accessibilityRole={onPressStar ? 'button' : 'summary'}>
@@ -157,12 +160,66 @@ export const ScoreRingsRow: React.FC<{
           </Text>
           <Text style={styles.scoreSub} numberOfLines={1}>{star.subLabel}</Text>
         </View>
+        <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
       </PressScale>
     </View>
   );
 };
 
-// ── 3. 달 · 행성 컴팩트 칩 ───────────────────────────────────────────────
+// ── 3. 달 · 행성 컴팩트 칩 (2px 픽셀 격자 + 디더 음영) ────────────────────
+
+const PixelMoonIcon: React.FC<{ phase: number; litColor: string; darkColor: string }> = ({ phase, litColor, darkColor }) => {
+  const { litD, darkD } = useMemo(() => {
+    const phi = phase * Math.PI * 2;
+    const sx = Math.sin(phi);
+    const sz = -Math.cos(phi);
+    let lit = '';
+    let dark = '';
+    const r = 6.2;
+    for (let gy = -6; gy <= 6; gy++) {
+      for (let gx = -6; gx <= 6; gx++) {
+        const d2 = gx * gx + gy * gy;
+        if (d2 > r * r) continue;
+        const nx = gx / r;
+        const nz = Math.sqrt(Math.max(0, 1 - d2 / (r * r)));
+        const ndl = nx * sx + nz * sz;
+        const bayer = (((gx & 1) ^ (gy & 1)) * 0.14) - 0.07;
+        const px = (gx + 6) * 2 + 1;
+        const py = (gy + 6) * 2 + 1;
+        const cell = `M${px} ${py}h2v2h-2z`;
+        if (ndl > bayer) lit += cell;
+        else dark += cell;
+      }
+    }
+    return { litD: lit, darkD: dark };
+  }, [phase]);
+  return (
+    <Svg width={28} height={28} viewBox="0 0 28 28">
+      {darkD ? <Path d={darkD} fill={darkColor} /> : null}
+      {litD ? <Path d={litD} fill={litColor} /> : null}
+    </Svg>
+  );
+};
+
+const PixelPlanetIcon: React.FC<{ tone: string }> = ({ tone }) => (
+  <Svg width={28} height={28} viewBox="0 0 28 28">
+    {/* 2px 픽셀 토성 고리(뒤) */}
+    <Rect x={2} y={16} width={4} height={2} fill={tone} opacity={0.75} />
+    <Rect x={4} y={14} width={4} height={2} fill={tone} opacity={0.85} />
+    <Rect x={20} y={10} width={4} height={2} fill={tone} opacity={0.85} />
+    <Rect x={22} y={8} width={4} height={2} fill={tone} opacity={0.75} />
+    {/* 2px 픽셀 구체 본체 */}
+    <Rect x={10} y={8} width={8} height={12} fill={tone} />
+    <Rect x={8} y={10} width={12} height={8} fill={tone} />
+    {/* 디더 하이라이트 */}
+    <Rect x={10} y={10} width={2} height={2} fill="#FFFFFF" opacity={0.45} />
+    <Rect x={12} y={12} width={2} height={2} fill="#FFFFFF" opacity={0.28} />
+    {/* 2px 픽셀 고리(앞) */}
+    <Rect x={6} y={14} width={4} height={2} fill={tone} />
+    <Rect x={10} y={12} width={6} height={2} fill="#FFFFFF" opacity={0.55} />
+    <Rect x={16} y={12} width={4} height={2} fill={tone} />
+  </Svg>
+);
 
 export const MoonPlanetStrip: React.FC<{
   moon: MoonStripInfo;
@@ -172,14 +229,6 @@ export const MoonPlanetStrip: React.FC<{
   const color = useThemeColors();
   const dataColor = useDataColors();
   const styles = useStyles();
-
-  // 위상 SVG: 배경 원 + 밝은 반원/타원 조합
-  const r = 11;
-  const waxing = moon.phase < 0.5;
-  const rx = Math.max(0.5, Math.abs(Math.cos(moon.phase * 2 * Math.PI)) * r);
-  const sweepOuter = waxing ? 1 : 0;
-  const sweepInner = moon.fraction > 0.5 ? (waxing ? 1 : 0) : (waxing ? 0 : 1);
-  const moonPath = `M 0 ${-r} A ${r} ${r} 0 0 ${sweepOuter} 0 ${r} A ${rx.toFixed(1)} ${r} 0 0 ${sweepInner} 0 ${-r} Z`;
 
   const altStr = `${moon.altDeg >= 0 ? '+' : ''}${moon.altDeg}°`;
   const moonMeta = [
@@ -193,21 +242,16 @@ export const MoonPlanetStrip: React.FC<{
   return (
     <View style={styles.moonStack}>
       <View style={styles.mchip}>
-        <Svg width={28} height={28} viewBox="-14 -14 28 28">
-          <Circle r={r} fill={color.borderStrong} />
-          <Path d={moonPath} fill={color.sun} />
-        </Svg>
+        <PixelMoonIcon phase={moon.phase} litColor={color.sun} darkColor={color.borderStrong} />
         <View style={styles.mchipText}>
           <Text style={styles.mchipTitle}>{`${L3(language, '달', 'Moon', '月')} · ${moon.name} ${moon.pct}%`}</Text>
           <Text style={styles.mchipSub}>{moonMeta}</Text>
         </View>
+        <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
       </View>
 
       <View style={styles.mchip}>
-        <Svg width={28} height={28} viewBox="-14 -14 28 28">
-          <Circle r={6.5} fill={dataColor.sunrise} />
-          <Ellipse rx={12.5} ry={3.2} fill="none" stroke={dataColor.sunrise} strokeWidth={1.6} transform="rotate(-18)" />
-        </Svg>
+        <PixelPlanetIcon tone={dataColor.sunrise} />
         <View style={styles.mchipText}>
           <Text style={styles.mchipTitle}>{L3(language, '보이는 행성', 'Visible planets', '見えている惑星')}</Text>
           {planets.length > 0 ? (
@@ -220,12 +264,13 @@ export const MoonPlanetStrip: React.FC<{
             </Text>
           )}
         </View>
+        <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
       </View>
     </View>
   );
 };
 
-// ── 4. 기준 띠 3색 게이지 (구름 · 시정 · 습도 · 이슬점 차) ─────────────────
+// ── 4. 기준 띠 3색 디더 게이지 (구름 · 시정 · 습도 · 이슬점 차) ───────────
 
 export const ComfortGaugesView: React.FC<{ gauges: GaugeBandSpec[] }> = ({ gauges }) => {
   const color = useThemeColors();
@@ -238,6 +283,8 @@ export const ComfortGaugesView: React.FC<{ gauges: GaugeBandSpec[] }> = ({ gauge
     <View style={styles.gaugesWrap}>
       {gauges.map(g => {
         const pct = g.value != null ? Math.max(0, Math.min(100, (g.value / g.max) * 100)) : null;
+        const W = 200;
+        const H = 12;
         return (
           <View key={g.id} style={styles.gaugeCard}>
             <View style={styles.gaugeTopRow}>
@@ -251,22 +298,26 @@ export const ComfortGaugesView: React.FC<{ gauges: GaugeBandSpec[] }> = ({ gauge
                   <Text style={styles.gaugeValText}>{g.valueLabel}</Text>
                 </View>
                 <View style={styles.barRow}>
-                  {g.segs.map((s, idx) => (
-                    <View
-                      key={idx}
-                      style={[
-                        styles.barSeg,
-                        {
-                          width: `${((s.to - s.from) / g.max) * 100}%`,
-                          backgroundColor: toneColor(s.tone),
-                          borderTopLeftRadius: 0,
-                          borderBottomLeftRadius: 0,
-                          borderTopRightRadius: 0,
-                          borderBottomRightRadius: 0,
-                        },
-                      ]}
-                    />
-                  ))}
+                  <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+                    <Defs>
+                      <Pattern id={`cg-dither-${g.id}`} width={4} height={4} patternUnits="userSpaceOnUse">
+                        <Rect x={2} y={0} width={2} height={2} fill={color.panel} opacity={0.34} />
+                        <Rect x={0} y={2} width={2} height={2} fill={color.panel} opacity={0.22} />
+                      </Pattern>
+                    </Defs>
+                    {g.segs.map((s, idx) => {
+                      const x0 = Math.round((s.from / g.max) * W);
+                      const x1 = Math.round((s.to / g.max) * W);
+                      const sw = Math.max(2, x1 - x0 - (idx < g.segs.length - 1 ? 2 : 0));
+                      const fill = toneColor(s.tone);
+                      return (
+                        <G key={idx}>
+                          <Rect x={x0} y={1} width={sw} height={H - 2} fill={fill} opacity={0.82} />
+                          <Rect x={x0} y={1} width={sw} height={H - 2} fill={`url(#cg-dither-${g.id})`} />
+                        </G>
+                      );
+                    })}
+                  </Svg>
                   {pct != null && (
                     <View
                       style={[
@@ -288,6 +339,7 @@ export const ComfortGaugesView: React.FC<{ gauges: GaugeBandSpec[] }> = ({ gauge
               </View>
             </View>
             <Text style={styles.gaugeRead}>{g.read}</Text>
+            <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
           </View>
         );
       })}
@@ -586,6 +638,7 @@ export const Timeline24hChart: React.FC<{
           ))}
         </Svg>
       </ScrollView>
+      <ChamferBorder cut={5} strokeWidth={1.5} color={color.borderStrong} />
     </View>
   );
 };
@@ -598,9 +651,7 @@ const useStyles = makeStyles((color) => ({
     flexWrap: 'wrap',
     gap: space.sm,
     backgroundColor: color.fill,
-    borderWidth: 1.5,
-    borderColor: color.borderStrong,
-    borderRadius: radius.md,
+    borderRadius: 0,
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
   },
@@ -625,9 +676,7 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     gap: space.sm,
     backgroundColor: color.fill,
-    borderWidth: 1.5,
-    borderColor: color.borderStrong,
-    borderRadius: radius.md,
+    borderRadius: 0,
     padding: space.sm + 2,
   },
   scoreTextCol: { flex: 1, minWidth: 0, gap: 1 },
@@ -642,9 +691,7 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     gap: space.sm + 2,
     backgroundColor: color.fill,
-    borderWidth: 1.5,
-    borderColor: color.borderStrong,
-    borderRadius: radius.md,
+    borderRadius: 0,
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
   },
@@ -655,9 +702,7 @@ const useStyles = makeStyles((color) => ({
   gaugesWrap: { gap: space.sm },
   gaugeCard: {
     backgroundColor: color.fill,
-    borderWidth: 1.5,
-    borderColor: color.borderStrong,
-    borderRadius: radius.md,
+    borderRadius: 0,
     paddingHorizontal: space.md,
     paddingVertical: space.sm + 2,
     gap: 6,
@@ -686,9 +731,7 @@ const useStyles = makeStyles((color) => ({
 
   tlCard: {
     backgroundColor: color.fill,
-    borderWidth: 1.5,
-    borderColor: color.borderStrong,
-    borderRadius: radius.md,
+    borderRadius: 0,
     padding: space.sm,
     gap: space.xs,
   },

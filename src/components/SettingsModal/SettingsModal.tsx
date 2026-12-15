@@ -9,6 +9,7 @@ import { Segmented } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { GlassSurface } from '../glass/GlassSurface';
 import { OptionToggleTile } from '../glass/OptionToggleTile';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../../utils/notify/notificationPlan';
 import { hasNotificationPermission } from '../../utils/notify/notificationScheduler';
 import { PRIVACY_URL } from '../../config/links';
@@ -236,6 +237,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </View>
               <PressScale onPress={handleClose} style={styles.closeBtn}>
                 <X size={18} color={color.text} strokeWidth={RING.stroke} />
+                <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
               </PressScale>
             </View>
 
