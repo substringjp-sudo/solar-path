@@ -1049,7 +1049,7 @@ export function runVolStage2(c: VolC2) {
     stepGpuWeather(dt);
     stepCustomClouds(dt);
   };
-  const applyFar2DState = (plan: WeatherPlan, tex: DataTexture, nue: Matrix4, position: Vector3) => {
+  const applyFar2DState = (plan: WeatherPlan, tex: Texture, nue: Matrix4, position: Vector3) => {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (!au) return;
     const north = new Vector3(), up = new Vector3(), east = new Vector3();
@@ -1061,8 +1061,8 @@ export function runVolStage2(c: VolC2) {
     (au.get('farEast')!.value as Vector3).copy(east).normalize();
     (au.get('farNorth')!.value as Vector3).copy(north).normalize();
     au.get('farTileKm')!.value = GENUS_TILE_KM;
-    au.get('farWeatherTex')!.value = plan.useGenus ? tex : null;
-    au.get('farWeatherOn')!.value = plan.useGenus ? 1 : 0;
+    au.get('farWeatherTex')!.value = tex ?? null;
+    au.get('farWeatherOn')!.value = tex ? 1 : 0;
     au.get('farCutKm')!.value = clouds.clouds.maxRayDistance / 1000;
 
     type FarSlot = {

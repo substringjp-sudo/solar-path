@@ -696,8 +696,10 @@ export function patchAerialAtmosphereEffect(
       '            float spatialCity = mix(1.0, vtFill, nightMask);',
       '            float ambCurve = 0.08 + 0.92 * pow(clamp(vtAmb, 0.0, 1.5), 1.25);',
       '            float contactAo = mix(1.0, mix(0.70, 1.0, smoothstep(0.0, 0.42, wallH)), isWall);',
-      '            vec3 groundBounce = (vtSky + vtSun * vtSunH * vtCloudEffT) * 0.12 * (1.0 - 0.50 * wallH) * isWall;',
-      '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((vtSky + vtSun * vtSunH * vtFillLocal) * vtAmb + groundBounce) * contactAo);',
+      '            float vtSkyCloudMod = mix(0.74, 1.0, vtCloudEffT);',
+      '            float vtFillCloudMod = mix(0.45, 1.0, vtCloudEffT);',
+      '            vec3 groundBounce = (vtSky * vtSkyCloudMod + vtSun * vtSunH * vtCloudEffT) * 0.12 * (1.0 - 0.50 * wallH) * isWall;',
+      '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((vtSky * vtSkyCloudMod + vtSun * vtSunH * vtFillLocal * vtFillCloudMod) * vtAmb + groundBounce) * contactAo);',
       // 야간 스카이글로우 간접광과 자연 야간광(별빛·달·박명 전환)을 중복 없이 적용
       '            vtRad += (vtAlb * albedoScale * mix(0.24, 1.65, spatialCity) + vec3(0.052, 0.038, 0.020) * pow(spatialCity, 1.25) * nightMask * (1.0 - isBld)) * cityTerrainIrr * ambCurve * contactAo;',
       '            vtRad += vtAlb * albedoScale * nightAmbientIrr * ambCurve * contactAo;',

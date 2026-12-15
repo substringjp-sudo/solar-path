@@ -73,8 +73,11 @@ uniform float uCurlAmpKmH;      // 중규모 비발산 와도 섭동 진폭 (km/
 // 선택적 DEM 지형 강제 상승/푄 효과
 uniform float uDemOn;
 uniform sampler2D uDemTex;      // R/G/B Terrarium 또는 R 정규화 고도
-uniform float uDemScaleM;       // 고도 스케일 (m)
+uniform float uDemScaleM;       // <= 0 이면 Terrarium RGB, > 0 이면 R * uDemScaleM
 uniform float uOroStrength;     // 지형 응결/건조 강도
+uniform vec2 uDemObs;           // 관측자의 DEM 블록 내 소수 타일 좌표 (0..uDemBlock)
+uniform float uDemSpanKm;       // DEM 타일 1장의 지상 폭 (km). <= 0 이면 전체 도메인 매핑
+uniform float uDemBlock;        // DEM 블록 한 변의 타일 수 (예: 3)
 
 vec3 sampleNwp(vec2 uv) {
   ivec2 sz = textureSize(uNwpPairTex, 0);
@@ -110,12 +113,23 @@ vec2 backtraceUv(vec2 uv, vec2 windKmH, float dtH) {
   return clamp(uv - (vMid * dtH) / max(1.0, uExtentKm), vec2(0.002), vec2(0.998));
 }
 
-float sampleDemMeters(vec2 uv) {
-  vec4 d = texture2D(uDemTex, clamp(uv, vec2(0.002), vec2(0.998)));
-  // Terrarium 인코딩((R*256 + G + B/256) - 32768) 또는 단일 채널 정규화 고도 지원
-  return uDemScaleM > 0.0
-    ? d.r * uDemScaleM
-    : ((d.r * 255.0 * 256.0 + d.g * 255.0 + d.b * 255.0 / 256.0) - 32768.0);
+// PDE 도메인 UV (+x=동, +y=북) → Web Mercator DEM 패치 UV (+x=동, +y=남) 변환 및 해발 고도(m) 디코드
+float sampleDemMeters(vec2 simUv, out float insideW) {
+  vec2 demUv = simUv;
+  insideW = 1.0;
+  if (uDemSpanKm > 0.01 && uDemBlock > 0.5) {
+    vec2 relKm = (simUv - 0.5) * uExtentKm;
+    demUv = (uDemObs + vec2(relKm.x, -relKm.y) / uDemSpanKm) / uDemBlock;
+    vec2 e = min(demUv, 1.0 - demUv);
+    insideW = smoothstep(0.01, 0.08, min(e.x, e.y));
+    if (insideW <= 1e-4) return 0.0;
+  }
+  vec4 d = texture2D(uDemTex, clamp(demUv, vec2(0.002), vec2(0.998)));
+  if (uDemScaleM > 0.0) return max(0.0, d.r * uDemScaleM);
+  // Terrarium 정수 반올림 복원 (fp16 오차 방지) + 해저 수심(음수)은 해수면 0m 로 클램프
+  vec3 c = floor(d.rgb * 255.0 + 0.5);
+  float h = c.r * 256.0 + c.g + c.b / 256.0 - 32768.0;
+  return max(0.0, h);
 }
 
 void main() {
@@ -158,24 +172,44 @@ void main() {
   // 4. 선택적 지형 강제 상승(풍상 응결) 및 푄(풍하 건조) 항
   if (uDemOn > 0.5 && uOroStrength > 1e-4) {
     float cellM = max(500.0, (uExtentKm * 1000.0) * uTexelSize.x);
-    float hE = sampleDemMeters(vUv + dx);
-    float hW = sampleDemMeters(vUv - dx);
-    float hN = sampleDemMeters(vUv + dy);
-    float hS = sampleDemMeters(vUv - dy);
-    vec2 gradH = vec2(hE - hW, hN - hS) / (2.0 * cellM);
-    // w_oro = v_low(m/s) · ∇h (m/s 상승기류)
-    vec2 windLowMs = uWindLow / 3.6;
-    float wOro = dot(windLowMs, gradH);
-    // 연속 tanh 포화로 급격한 단차 없이 지형성 구름 증강(+)/건조(-)
-    float oroDelta = tanh(wOro * 3.5) * uOroStrength * clamp(uDtHours * 4.0, 0.0, 1.0);
-    // 수증기가 어느 정도 있을 때 응결이 잘 일어나도록 저·중층에 차등 적용
-    nextC.r += oroDelta * (0.35 + 0.65 * nextC.r);
-    nextC.g += oroDelta * 0.45 * (0.25 + 0.75 * nextC.g);
+    float wE = 0.0, wW = 0.0, wN = 0.0, wS = 0.0;
+    float hE = sampleDemMeters(vUv + dx, wE);
+    float hW = sampleDemMeters(vUv - dx, wW);
+    float hN = sampleDemMeters(vUv + dy, wN);
+    float hS = sampleDemMeters(vUv - dy, wS);
+    float insideW = min(min(wE, wW), min(wN, wS));
+    if (insideW > 1e-4) {
+      vec2 gradH = vec2(hE - hW, hN - hS) / (2.0 * cellM);
+      // w_oro = v_low(m/s) · ∇h (m/s 상승기류)
+      vec2 windLowMs = uWindLow / 3.6;
+      float wOro = dot(windLowMs, gradH);
+      // GLSL ES 1.00/3.00 공용 부드러운 홀함수 포화 (x / sqrt(1 + x^2))
+      float xOro = clamp(wOro * 3.5, -6.0, 6.0);
+      float oroSat = xOro / sqrt(1.0 + xOro * xOro);
+      float oroDelta = oroSat * insideW * uOroStrength * clamp(uDtHours * 4.0, 0.0, 1.0);
+      // 수증기가 어느 정도 있을 때 응결이 잘 일어나도록 저·중층에 차등 적용
+      nextC.r += oroDelta * (0.35 + 0.65 * nextC.r);
+      nextC.g += oroDelta * 0.45 * (0.25 + 0.75 * nextC.g);
+    }
   }
 
   gl_FragColor = vec4(clamp(nextC, 0.0, 1.0), 1.0);
 }
 `;
+
+export interface GpuWeatherDemConfig {
+  /** <= 0 이면 Terrarium RGB, > 0 이면 R 채널 정규화 고도(m) */
+  scaleM?: number;
+  /** 지형 응결/푄 강도 (기본 0.16, 범위 0..0.4) */
+  strength?: number;
+  /** 관측자의 DEM 블록 내 소수 타일 좌표 (0..blockTiles) */
+  observerU?: number;
+  observerV?: number;
+  /** DEM 타일 1장의 지상 폭 (km) */
+  tileSpanKm?: number;
+  /** DEM 블록 한 변의 타일 수 */
+  blockTiles?: number;
+}
 
 export interface GpuWeatherStepParams {
   /** 동화된 NWP 거시 쌍 텍스처 (`2n×n` 또는 `n×n`) */
@@ -206,7 +240,7 @@ export interface GpuWeatherSim {
   /** 최신 시뮬레이션 결과 텍스처 (`256×256` RGBA, `genusMacroTexAB` 에 직접 바인딩 가능) */
   readonly texture: Texture | null;
   /** 선택적 광역 DEM 텍스처 연결 (null 이면 지형 항 비활성) */
-  setDemTexture(tex: Texture | null, scaleM?: number, strength?: number): void;
+  setDemTexture(tex: Texture | null, scaleMOrConfig?: number | GpuWeatherDemConfig, strength?: number): void;
   /** NWP 배경장으로 즉시 초기화 예약 */
   reset(): void;
   /** GPU 핑퐁 FBO 에서 1 스텝(또는 초기화 패스) 실행. readPixels 0회. */
@@ -279,7 +313,10 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWea
         uDemOn: { value: 0 },
         uDemTex: { value: null },
         uDemScaleM: { value: 0 },
-        uOroStrength: { value: 0.14 },
+        uOroStrength: { value: 0.16 },
+        uDemObs: { value: new Vector2(1.5, 1.5) },
+        uDemSpanKm: { value: 0 },
+        uDemBlock: { value: 0 },
       },
     });
     simQuad = new Mesh(new PlaneGeometry(2, 2), simMat);
@@ -306,12 +343,23 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWea
     get texture() {
       return active && initialized ? (currentOutTarget()?.texture ?? null) : null;
     },
-    setDemTexture(tex, scaleM = 0, strength = 0.14) {
+    setDemTexture(tex, scaleMOrConfig = 0, strength = 0.16) {
       if (!simMat) return;
-      simMat.uniforms.uDemTex.value = tex;
-      simMat.uniforms.uDemOn.value = tex ? 1 : 0;
-      simMat.uniforms.uDemScaleM.value = scaleM;
-      simMat.uniforms.uOroStrength.value = Math.max(0, Math.min(0.4, strength));
+      const u = simMat.uniforms;
+      u.uDemTex.value = tex;
+      u.uDemOn.value = tex ? 1 : 0;
+      if (typeof scaleMOrConfig === 'object' && scaleMOrConfig !== null) {
+        u.uDemScaleM.value = scaleMOrConfig.scaleM ?? 0;
+        u.uOroStrength.value = Math.max(0, Math.min(0.4, scaleMOrConfig.strength ?? 0.16));
+        (u.uDemObs.value as Vector2).set(scaleMOrConfig.observerU ?? 1.5, scaleMOrConfig.observerV ?? 1.5);
+        u.uDemSpanKm.value = Math.max(0, scaleMOrConfig.tileSpanKm ?? 0);
+        u.uDemBlock.value = Math.max(0, scaleMOrConfig.blockTiles ?? 0);
+      } else {
+        u.uDemScaleM.value = scaleMOrConfig ?? 0;
+        u.uOroStrength.value = Math.max(0, Math.min(0.4, strength));
+        u.uDemSpanKm.value = 0;
+        u.uDemBlock.value = 0;
+      }
     },
     reset() {
       initialized = false;

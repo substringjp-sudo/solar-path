@@ -4,7 +4,7 @@
  * volumetricScene.ts 의 createVolumetricScene 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 여러 단계에 걸쳐 바뀌는 `let` 상태는 `st` 객체의
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
-import { DataTexture, Matrix4, Vector3, Vector4 } from 'three';
+import { DataTexture, Matrix4, Texture, Vector3, Vector4 } from 'three';
 import { getAltitudeCorrectionOffset } from '@takram/three-atmosphere';
 import { CloudLayer } from '@takram/three-clouds';
 import { Ellipsoid, Geodetic, radians } from '@takram/three-geospatial';
@@ -22,16 +22,18 @@ import { GENUS_FLOW } from './cloudFlow';
 import { layerPhysics, particleOpticalLane, type LayerPhysics } from './cloudPhysics';
 import { flowParam, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt } from './cloudFlowShader';
 import { makeMacroLutTexture, macroThresholdTable, setMacroDrift, setMacroMix, setMacroUniforms } from './macroShader';
+import { analyticalMacroThresholdTable, gpuTileDPowOf } from './gpuWeatherTile';
 import { stepMacroState } from '../../utils/weather/macroField';
 import { perfBegin, perfEnd } from '../../utils/perf/appPerf';
 import type { VolC3 } from './volumetricSceneWeather';
-import { VolumetricSceneInput, WeatherPlan, VolumetricLayerInput, physRenderComp, GENUS_TILE_KM, waveKey, bandOfInput, makeWeather, getOrBakeWeatherCpu, getOrBakeWaveCpu, VolumetricPreset, presetToInput } from './volumetricSceneCore';
+import { VolumetricSceneInput, WeatherPlan, VolumetricLayerInput, physRenderComp, GENUS_TILE_KM, waveKey, bandOfInput, makeWeather, getOrBakeWeatherCpu, getOrBakeWaveCpu, shouldUseGpuWeatherTile, VolumetricPreset, presetToInput } from './volumetricSceneCore';
 
 export function runVolStage3(c: VolC3) {
-  const { cancelRefine, invalidateBake, placeCamera, sunAltAt, aerial, sun, clouds, opt, applySunLight, CFW, applyCastMask, genusMats, applyLightingFix, applyTsun, atmosphereParams, cellLanesOf, waveCacheGet, waveCachePut, syncBillowInteractionUniform, applyFarSun, disposeMacro, macroRingSamplesOf, getOrBuildCachedMacroTex, macroBuildFields, macroMixAt, getMacroPairTex, gpuWeatherSim, customCloudPass, baseWeatherRepeat, applyFar2DState, updateCity, exposureFor, exposureMeter, applyHaze, applyCloudAir, renderer, weatherPlan, cacheGet, cachePut, weatherCache, waveCacheMap, MACRO_STEP_SEC, syncFar2DDrift, applyFarSunAsync, getOrBuildCachedMacroTexAsync, hasCachedMacroTex, ckpt, vst } = c;
+  const { cancelRefine, invalidateBake, placeCamera, sunAltAt, aerial, sun, clouds, opt, applySunLight, CFW, applyCastMask, genusMats, applyLightingFix, applyTsun, atmosphereParams, cellLanesOf, waveCacheGet, waveCachePut, syncBillowInteractionUniform, applyFarSun, disposeMacro, macroRingSamplesOf, getOrBuildCachedMacroTex, macroBuildFields, macroMixAt, getMacroPairTex, gpuWeatherSim, gpuWeatherTile, customCloudPass, baseWeatherRepeat, applyFar2DState, updateCity, exposureFor, exposureMeter, applyHaze, applyCloudAir, renderer, weatherPlan, cacheGet, cachePut, weatherCache, waveCacheMap, MACRO_STEP_SEC, syncFar2DDrift, applyFarSunAsync, getOrBuildCachedMacroTexAsync, hasCachedMacroTex, ckpt, vst } = c;
+  const canUseGpuWeatherTile = (plan: WeatherPlan) => gpuWeatherTile.active && shouldUseGpuWeatherTile(opt, plan);
 
   /** 날씨가 준비된 뒤 장면을 한 번에 겁니다(층·종류 균일변수·날씨·노출). */
-  const applyScene = (p: VolumetricSceneInput, plan: WeatherPlan, tex: DataTexture) => {
+  const applyScene = (p: VolumetricSceneInput, plan: WeatherPlan, tex: Texture) => {
     cancelRefine();
     customCloudPass.resetHistory();
     vst.lastInput = p;
@@ -133,7 +135,8 @@ export function runVolStage3(c: VolC3) {
       nue.extractBasis(north, up, east);
       clouds.localWeatherRepeat.setScalar(1);
       // §131 K: 관측점을 국소 운량 ≈ 전역 운량인 칸으로(타일 바이트는 그대로). 장면 입력이 오프셋을 주면 그것이 우선.
-      const camKm = plan.flow && opt.flowCamCell && !p.weatherOffsetKm ? flowCamCellOffsetKm(tex.image.data as Uint8Array, tex.image.width, gl, GENUS_TILE_KM) : null;
+      const hasCpuData = tex instanceof DataTexture && tex.image?.data instanceof Uint8Array;
+      const camKm = hasCpuData && plan.flow && opt.flowCamCell && !p.weatherOffsetKm ? flowCamCellOffsetKm(tex.image.data as Uint8Array, tex.image.width, gl, GENUS_TILE_KM) : null;
       vst.lastCamKm = camKm;
       // §173 takram 은 광선을 '고도 보정' 공간(ECEF + altitudeCorrection, 타원체 → 구)에서 걷습니다. 날씨 좌표 원점도 같은 공간에 둬야
       // 관측점이 무늬 원점에 놓입니다 — 보정 벡터의 북쪽 성분이 위도 36° 에서 ~20 km 라, 예전에는 거시 격자(고리 자료)가 그만큼 남쪽에 그려졌습니다.
@@ -190,16 +193,20 @@ export function runVolStage3(c: VolC3) {
         syncBillowInteractionUniform();
         if (vst.isInteracting) vst.farSunDirtyWhileInteracting = true; else applyFarSun(p, sunAltDeg);
       }
-      // §156 거시 운량 격자 — 띠마다 고리 표본 → 격자(Barnes [+ 잡음]) → 텍스처, 타일 바이트 히스토그램 → 레인별 문턱 표.
-      const getCachedMacroTable = (t: DataTexture, S: number, ch: number) => {
-        const ud = (t.userData ?? (t.userData = {})) as { macroTables?: (Float32Array | null)[] };
-        if (!ud.macroTables) ud.macroTables = [null, null, null, null];
-        if (!ud.macroTables[ch]) ud.macroTables[ch] = macroThresholdTable(t.image.data as Uint8Array, S, ch);
-        return ud.macroTables[ch];
+      // §156 거시 운량 격자 — 띠마다 고리 표본 → 격자(Barnes [+ 잡음]) → 텍스처, 타일 바이트 히스토그램(또는 GPU 타일 해석적 역함수) → 레인별 문턱 표.
+      const getCachedMacroTable = (t: Texture, ch: number) => {
+        if (t instanceof DataTexture && t.image?.data instanceof Uint8Array) {
+          const ud = (t.userData ?? (t.userData = {})) as { macroTables?: (Float32Array | null)[] };
+          if (!ud.macroTables) ud.macroTables = [null, null, null, null];
+          if (!ud.macroTables[ch]) ud.macroTables[ch] = macroThresholdTable(t.image.data as Uint8Array, t.image.width, ch);
+          return ud.macroTables[ch];
+        }
+        const g = gl[ch];
+        const cover = g ? g.cover : (plan.plain[ch] ?? 0);
+        return analyticalMacroThresholdTable(cover, gpuTileDPowOf(g, !!plan.flow));
       };
       if (opt.macro > 0 && p.macro) {
         const laneBand = [0, 1, 2, 3].map(i => (inputs[i] ? bandOfInput(inputs[i]) : null));
-        const S = tex.image.width;
         disposeMacro();
         const samples = macroRingSamplesOf(p.macro);
         const samplesNext = p.macroNext ? macroRingSamplesOf(p.macroNext) : {};
@@ -220,7 +227,7 @@ export function runVolStage3(c: VolC3) {
             const tex0 = macroBuildFields(m, opt.macro === 2);
             m.texA = tex0; m.texB = tex0;
           }
-          m.lut = makeMacroLutTexture([0, 1, 2, 3].map(i => (inputs[i] && laneBand[i] && samples[laneBand[i]!] ? getCachedMacroTable(tex, S, i) : null)));
+          m.lut = makeMacroLutTexture([0, 1, 2, 3].map(i => (inputs[i] && laneBand[i] && samples[laneBand[i]!] ? getCachedMacroTable(tex, i) : null)));
           vst.macro = m;
           const initMix = useCachedDual ? macroMixAt(p.date, p.macroSpanMs) : 0;
           const pairTex = getMacroPairTex(m.texA, m.texB, n);
@@ -258,6 +265,15 @@ export function runVolStage3(c: VolC3) {
     vst.sceneToken++;   // 진행 중인 비동기 생성은 버립니다
     cancelNativeBake(['weather', 'wave']);
     const plan = weatherPlan(p, false);
+    if (canUseGpuWeatherTile(plan)) {
+      const t0 = performance.now();
+      const gpuTex = gpuWeatherTile.render(renderer, plan, opt.weatherPeriod);
+      if (gpuTex) {
+        vst.weatherMs = Math.max(0, performance.now() - t0);
+        applyScene(p, plan, gpuTex);
+        return;
+      }
+    }
     let tex = cacheGet(plan.key);
     if (!tex) {
       const t0 = Date.now();
@@ -278,7 +294,8 @@ export function runVolStage3(c: VolC3) {
     const isCancelledWx = () => my !== vst.sceneToken || vst.disposed || isNativeBakeGenStale('weather', activeGen);
     const isCancelledWv = () => my !== vst.sceneToken || vst.disposed || isNativeBakeGenStale('wave', activeGen);
     const planFull = weatherPlan(p, false);
-    const plan = isFast && (weatherCache.has(planFull.key) || sharedWeatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast);
+    const useGpuTile = canUseGpuWeatherTile(planFull);
+    const plan = useGpuTile ? planFull : (isFast && (weatherCache.has(planFull.key) || sharedWeatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast));
     const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
     const needWave = !!(wp && !waveCacheGet(waveKey(wp)));
     const tileShare = needWave ? 0.72 : 1.0;
@@ -286,19 +303,30 @@ export function runVolStage3(c: VolC3) {
     if (needWave && wp) prefetchWaveRaw(wp);
     // 시작 로딩 화면이 떠 있는 동안은 조각을 키워 빨리 굽기(화면 열리면 원래 조각).
     const sliceEff = () => (isStartupPrewarmBoost() ? Math.max(sliceMs, PREWARM_SLICE_MS_STARTUP) : sliceMs);
-    let tex = cacheGet(plan.key);
+    let tex: Texture | null = null;
+    if (useGpuTile) {
+      const t0 = performance.now();
+      tex = gpuWeatherTile.render(renderer, plan, opt.weatherPeriod);
+      if (tex) {
+        vst.weatherMs = Math.max(0, performance.now() - t0);
+        onProgress?.(tileShare);
+      }
+    }
     if (!tex) {
-      const t0 = Date.now();
-      const pWx = perfBegin('구름굽기:날씨 텍스처');
-      const cpuEntry = await getOrBakeWeatherCpu(plan, opt, sliceEff, isCancelledWx, isFast, undefined, f => onProgress?.(f * tileShare), activeGen);
-      perfEnd(pWx, { 빠른모드: isFast });
-      if (!cpuEntry) return false;
-      if (isCancelledWx()) return false;
       tex = cacheGet(plan.key);
-      if (!tex) return false;
-      vst.weatherMs = Date.now() - t0;
-    } else {
-      onProgress?.(tileShare);
+      if (!tex) {
+        const t0 = Date.now();
+        const pWx = perfBegin('구름굽기:날씨 텍스처');
+        const cpuEntry = await getOrBakeWeatherCpu(plan, opt, sliceEff, isCancelledWx, isFast, undefined, f => onProgress?.(f * tileShare), activeGen);
+        perfEnd(pWx, { 빠른모드: isFast });
+        if (!cpuEntry) return false;
+        if (isCancelledWx()) return false;
+        tex = cacheGet(plan.key);
+        if (!tex) return false;
+        vst.weatherMs = Date.now() - t0;
+      } else {
+        onProgress?.(tileShare);
+      }
     }
     if (my !== vst.sceneToken || vst.disposed) return false;
     // 파동 장(흐린 날 채우기 등)은 굽는 데 수 초 — 여기서 조각내 미리 구워 두면 applyScene 이 캐시를 씁니다.
@@ -324,8 +352,9 @@ export function runVolStage3(c: VolC3) {
   };
   const hasCachedScene = (p: VolumetricSceneInput, isFast = false): boolean => {
     const planFull = weatherPlan(p, false);
-    const plan = isFast && (weatherCache.has(planFull.key) || sharedWeatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast);
-    if (!weatherCache.has(plan.key) && !sharedWeatherCpuCache.has(plan.key)) return false;
+    const useGpuTile = canUseGpuWeatherTile(planFull);
+    const plan = useGpuTile ? planFull : (isFast && (weatherCache.has(planFull.key) || sharedWeatherCpuCache.has(planFull.key)) ? planFull : weatherPlan(p, isFast));
+    if (!useGpuTile && !weatherCache.has(plan.key) && !sharedWeatherCpuCache.has(plan.key)) return false;
     const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
     if (wp) {
       const wKey = waveKey(wp);
@@ -353,13 +382,14 @@ export function runVolStage3(c: VolC3) {
       }
       if (shouldAbort?.() || vst.disposed) return doneCount;
       const plan = weatherPlan(p, false);
+      const useGpuTile = canUseGpuWeatherTile(plan);
       const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
       const wKeyCheck = wp ? waveKey(wp) : '';
       const needWave = !!(wp && !waveCacheMap.has(wKeyCheck) && !sharedWaveCpuCache.has(wKeyCheck));
       const tileShare = needWave ? 0.72 : 1.0;
       if (needWave && wp) prefetchWaveRaw(wp);
       let didWork = false;
-      if (!seenKeys.has(plan.key)) {
+      if (!useGpuTile && !seenKeys.has(plan.key)) {
         seenKeys.add(plan.key);
         if (!weatherCache.has(plan.key) && !sharedWeatherCpuCache.has(plan.key)) {
           didWork = true;

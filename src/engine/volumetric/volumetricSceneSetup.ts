@@ -28,6 +28,7 @@ import { type LayerPhysics } from './cloudPhysics';
 import { patchFlowShader } from './cloudFlowShader';
 import { patchMacroShader, updateMacroPairTexture } from './macroShader';
 import { createGpuWeatherSim } from './gpuWeatherSim';
+import { createGpuWeatherTile } from './gpuWeatherTile';
 import { createCustomCloudPass } from './customCloudPass';
 import { type MacroField, type MacroSample, type MacroState } from '../../utils/weather/macroField';
 import { hasNativeFarSunMap } from '../../../modules/native-bake';
@@ -77,7 +78,7 @@ export async function runVolStage0(c: VolC0) {
   samplerProbeN: number;
   staggeredVolCompile: boolean;
   lastVolOutTex: Texture | null;
-  weather: DataTexture | null;
+  weather: Texture | null;
   weatherMs: number;
   genLayers: (GenusLayer | null)[];
   genDate: Date | null;
@@ -498,6 +499,8 @@ const ckpt = (label: string) => {
   };
   // 256×256 GPU 핑퐁 FBO 중규모 기상 PDE 다운스케일러 (추가 텍스처 유닛 0개)
   const gpuWeatherSim = createGpuWeatherSim(renderer, 256);
+  // 256×256 GPU FBO 2D 날씨 타일(tWeather) 실시간 합성기 (CPU→GPU 업로드 0회, readPixels 0회)
+  const gpuWeatherTile = createGpuWeatherTile(renderer, 256);
   // 1~3단계 자체 모바일 최적화 2패스 볼륨 구름 렌더러 (Takram 기본 모드에서는 1×1 휴면 상태로 VRAM 절감)
   const customCloudPass = createCustomCloudPass(width, height, clouds.resolutionScale, opt.cloudEngine === 'custom');
   vst.refineToken = 0;
@@ -825,6 +828,6 @@ const ckpt = (label: string) => {
   });
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, TAKRAM_SUN_LITE_MARCH, TAKRAM_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, takramSun, takramSunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, AIR_OPACITY, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, gpuWeatherSim, customCloudPass, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, ensureTakramShadowPatched, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
+  return { opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, TAKRAM_SUN_LITE_MARCH, TAKRAM_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, takramSun, takramSunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, AIR_OPACITY, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, gpuWeatherSim, gpuWeatherTile, customCloudPass, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, ensureTakramShadowPatched, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
 }
 export type VolC1 = VolC0 & Awaited<ReturnType<typeof runVolStage0>>;

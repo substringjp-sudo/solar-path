@@ -617,6 +617,8 @@ export interface VolumetricOptions extends TsunOptions {
   primaryStepScale: number;
   /** 볼륨 구름 렌더 엔진 선택: 'custom'(기본, 자체 모바일 경량 2패스 엔진) | 'takram'. */
   cloudEngine: 'takram' | 'custom';
+  /** 2D 날씨 타일(`tWeather`) GPU FBO 합성: 'auto'(기본, custom 엔진에서 자동 활성) | true | false(CPU/C++). */
+  gpuWeatherTile: boolean | 'auto';
   // §179 T_sun·아치 빛 손잡이(tsun·tsunN·tsunRangeKm·archLight·archNoT·tsunRef·tsunRefStepM·tsunDebug·tsunSync)는 cloudTsun.ts TsunOptions —
   // 하네스 전용, 기본 끔(TSUN_OPTIONS_OFF), 앱은 넘기지 않음. 끄면 셰이더 글자·균일변수·텍스처가 이 손잡이가 없던 트리와 같음.
 }
@@ -632,7 +634,7 @@ export const MANUAL_EXPOSURE_BASE = 7.2;
  * 칸 안 표본 자리는 화면 칸에 고정(시간에 따라 안 바뀜) — 땅은 이력 버퍼가 없어 바꾸면 끓습니다.
  */
 export { GROUND_GRAIN_GLSL } from './volumetricShaders';
-export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, cloudDiffuse3d: 0, debugSunTopN: null, takramSun: 'auto', takramSunLite: 'auto', sunBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, primaryStepScale: 1, cloudEngine: 'custom', ...TSUN_OPTIONS_OFF };
+export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, cloudDiffuse3d: 0, debugSunTopN: null, takramSun: 'auto', takramSunLite: 'auto', sunBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, primaryStepScale: 1, cloudEngine: 'custom', gpuWeatherTile: 'auto', ...TSUN_OPTIONS_OFF };
 
 /** 자체 2패스 볼륨 구름 엔진 전용 확장 물리 효과 제어 옵션. */
 export interface CustomCloudFxOptions {
@@ -743,6 +745,8 @@ export interface VolumetricScene {
    * 대기 원근으로 칠하고 알파 1 로 냅니다(합성기의 지형 앞 덮기가 지형을 통째로 바꿈).
    */
   setTerrainDistance(tex: Texture | null, lit?: Texture | null, sunRidge?: Texture | null, seaSlopeVar?: number, lit2?: Texture | null): void;
+  /** 광역 DEM 텍스처를 GPU 중규모 기상 PDE(풍상 응결·풍하 푄)에 실시간 연결합니다. null 이면 지형 항 비활성. */
+  setTerrainDem?(tex: Texture | null, opts?: { scaleM?: number; strength?: number; observerU?: number; observerV?: number; tileSpanKm?: number; blockTiles?: number }): void;
   setWaterWind?(dirEast?: number, dirNorth?: number, speedMs?: number, phaseSec?: number): void;
   /** 마지막으로 그린 장면의 해 고도(°)와 쓴 노출 — 시험 화면 표시용. */
   lastScene(): { sunAltDeg: number; exposure: number } | null;
@@ -1042,6 +1046,16 @@ export async function getOrBakeWaveCpu(
   }
 }
 
+/** 현재 옵션·장면 계획에서 GPU FBO 2D 날씨 타일 합성을 사용할지 판별합니다(특수 CPU 바이트 의존 모드는 자동 폴백). */
+export function shouldUseGpuWeatherTile(opt: VolumetricOptions, plan: WeatherPlan): boolean {
+  const want = opt.gpuWeatherTile === true || (opt.gpuWeatherTile === 'auto' && opt.cloudEngine === 'custom');
+  if (!want) return false;
+  if (opt.skeleton || opt.morph) return false;
+  if (plan.flow && opt.flowCamCell) return false;
+  if (opt.tsun === 1 || opt.tsunRef !== 0) return false;
+  return true;
+}
+
 /**
  * createVolumetricScene 이 GL/노이즈/LUT 를 준비하는 동안 백그라운드 스레드 풀(C++)과 디스크 캐시로
  * 첫 장면의 날씨 텍스처 · 3D 파동장을 미리 구워 공용 CPU 캐시에 올려둡니다.
@@ -1055,14 +1069,15 @@ export async function prewarmVolumetricBake(
   const plan = weatherPlanForOptions(opt, p, isFast);
   const wp = (plan.gl?.[0]?.opts as { wave?: WaveParams } | undefined)?.wave;
   const gen = nextNativeBakeGen(['weather', 'wave']);
-  const tasks: Promise<unknown>[] = [
-    getOrBakeWeatherCpu(plan, opt, () => PREWARM_SLICE_MS_STARTUP, () => isNativeBakeGenStale('weather', gen), isFast, undefined, undefined, gen),
-  ];
+  const tasks: Promise<unknown>[] = [];
+  if (!shouldUseGpuWeatherTile(opt, plan)) {
+    tasks.push(getOrBakeWeatherCpu(plan, opt, () => PREWARM_SLICE_MS_STARTUP, () => isNativeBakeGenStale('weather', gen), isFast, undefined, undefined, gen));
+  }
   if (wp) {
     const wKey = waveKey(wp);
     tasks.push(getOrBakeWaveCpu(wp, wKey, () => PREWARM_SLICE_MS_STARTUP, () => isNativeBakeGenStale('wave', gen), isFast, undefined, gen));
   }
-  await Promise.all(tasks);
+  if (tasks.length > 0) await Promise.all(tasks);
 }
 
 /** 분해(2026-12-09): 단계 파일에서 모듈 수준 `illuminanceTable` 을 바꾸기 위한 setter(가져온 바인딩은 대입 불가). */

@@ -128,6 +128,8 @@ export interface TerrainFieldHandle {
   setLampGlow: (glow: number) => void;
   /** §129 해 쪽 능선 굽기(한 화소, `SUN_RIDGE_DECODE_GLSL` 로 읽음)와 그것이 지금 해·지형으로 구운 값인지. */
   sunRidge: () => { texture: THREE.Texture; valid: boolean };
+  /** 광역 DEM 패치(없으면 근거리 패치) 반환 — GPU 기상 PDE 지형 강제 상승/푄 결합용. */
+  demFarPatch?: () => DemPatch | null;
   material: THREE.ShaderMaterial;
   /** DEM 패치를 갈아 끼웁니다. null 이면 평평하게 물러납니다. */
   /** 둘째는 **발밑 고도용**, 셋째는 **성긴(먼 거리)** 패치입니다. 안 주면 그대로 둡니다. */
@@ -454,6 +456,10 @@ export function createTerrainField(opts: {
     },
     material,
     sunRidge: () => ({ texture: shadowRT.texture, valid: material.uniforms.uSunShadowValid.value > 0.5 }),
+    demFarPatch: () => {
+      const dp = material.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
+      return dp?.demFar ?? dp?.dem ?? null;
+    },
     bakeSunShadow: (renderer, skipShadeBake = false) => {
       const u = material.uniforms;
       const hasDem = u.uDemValid?.value > 0.5 || u.uDemFarValid?.value > 0.5;
