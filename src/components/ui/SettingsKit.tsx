@@ -160,7 +160,7 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
   const s = useStyles();
   return (
     <View style={s.seg} accessibilityRole="tablist">
-      <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} fill={color.panelRaised} />
+      <ChamferBorder cut={4} strokeWidth={2} bevel="inset" color={color.borderStrong} fill={color.panelRaised} />
       {options.map(o => {
         const on = o.value === value;
         return (
