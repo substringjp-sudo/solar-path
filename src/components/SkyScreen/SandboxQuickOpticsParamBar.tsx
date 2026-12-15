@@ -6,6 +6,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { GlassInk } from '../../theme/glassTokens';
 import { mono } from '../../theme/tokens';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { hapticTick } from '../../utils/ui/haptics';
 import { L3, type Language } from '../../utils/ui/i18n';
 import type { CameraGearBagState, MonochromeOpticalFilter } from '../../utils/photo/algorithms';
@@ -229,13 +230,13 @@ export const QuickOpticsParamBar: React.FC<Props> = ({
               ch.onPress();
             }}
             accessibilityRole="button"
-            style={[
-              styles.chip,
-              {
-                backgroundColor: ch.active ? ink.activeBg : 'rgba(255,255,255,0.08)',
-              },
-            ]}
+            style={styles.chip}
           >
+            <ChamferBorder
+              strokeWidth={2}
+              color={ch.active ? ink.accent : 'rgba(241,245,249,0.22)'}
+              fill={ch.active ? ink.activeBg : 'rgba(255,255,255,0.08)'}
+            />
             <Text style={[styles.chipText, { color: ch.active ? ink.accent : ink.text }]}>
               {ch.label}
             </Text>

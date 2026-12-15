@@ -8,6 +8,7 @@ import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Aperture, Camera, Check, Film, Layers, RotateCcw, Sliders, X } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
 import { GenericSlider } from '../GenericSlider';
@@ -59,17 +60,21 @@ const ProductTile: React.FC<{
     accessibilityState={{ selected }}
     style={({ pressed }) => [
       styles.tile,
-      selected && styles.tileOn,
       pressed && styles.tilePressed,
     ]}
   >
+    <ChamferBorder
+      strokeWidth={2}
+      color={selected ? DARK.accent : DARK.borderStrong}
+      fill={selected ? '#0E273B' : DARK.panel}
+    />
     {slotBadge ? (
       <View style={[styles.badgePill, selected && styles.badgePillOn]}>
         <Text style={[styles.badgePillText, selected && styles.badgePillTextOn]}>{slotBadge}</Text>
       </View>
     ) : selected ? (
       <View style={styles.checkCorner}>
-        <Check size={12} color="#03111B" strokeWidth={RING.stroke} />
+        <DotIcon Icon={Check} size={12} color="#03111B" strokeWidth={RING.stroke} />
       </View>
     ) : null}
 
@@ -210,7 +215,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
         <GlassSurface blurred style={styles.sheet}>
           <View style={styles.handle} />
           <View style={styles.header}>
-            <Aperture size={18} color={DARK.accent} />
+            <DotIcon Icon={Aperture} size={18} color={DARK.accent} />
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>
                 {L3(language, '가상 광학 가방 · 렌즈 & 필터', 'Virtual Camera Bag · Optics', '仮想カメラバッグ · 光学')}
@@ -228,11 +233,13 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
                 accessibilityRole="button"
                 accessibilityLabel={L3(language, '장비 초기화', 'Reset optical gear', '光学設定をリセット')}
               >
-                <RotateCcw size={13} color={DARK.textDim} />
+                <ChamferBorder strokeWidth={2} color={DARK.borderStrong} fill={DARK.panelRaised} />
+                <DotIcon Icon={RotateCcw} size={13} color={DARK.textDim} />
                 <Text style={styles.resetText}>{L3(language, '초기화', 'Reset', 'リセット')}</Text>
               </Pressable>
             )}
             <OverlayButton onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.closeBtn}>
+              <ChamferBorder strokeWidth={2} color={DARK.borderStrong} fill={DARK.panelRaised} />
               <X size={16} color={DARK.text} strokeWidth={RING.stroke} />
             </OverlayButton>
           </View>
@@ -242,7 +249,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
             {!isLowSpec && (
             <>
             <View style={styles.secHead}>
-              <Camera size={13} color={DARK.textDim} />
+              <DotIcon Icon={Camera} size={13} color={DARK.textDim} />
               <Text style={styles.secLabel}>
                 {L3(language, '렌즈 마운트 (1개 장착)', 'OPTICAL LENS MOUNT (PICK 1)', 'レンズマウント (1つ装着)')}
               </Text>
@@ -469,7 +476,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
 
             {/* 3. 필름 / 센서 촬영 백 */}
             <View style={[styles.secHead, { marginTop: 14 }]}>
-              <Film size={13} color={DARK.textDim} />
+              <DotIcon Icon={Film} size={13} color={DARK.textDim} />
               <Text style={styles.secLabel}>{L3(language, '필름 · 센서 백 (1개 장착)', 'FILM & SENSOR BACK (PICK 1)', 'フィルム・センサーバック (1つ)')}</Text>
             </View>
             <View style={styles.filterGrid}>
@@ -516,8 +523,13 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
                       <Pressable
                         key={mc.id}
                         onPress={() => onChange(s => ({ ...s, monoFilter: mc.id }))}
-                        style={[styles.monoDiscBtn, active && styles.monoDiscBtnOn]}
+                        style={styles.monoDiscBtn}
                       >
+                        <ChamferBorder
+                          strokeWidth={2}
+                          color={active ? DARK.accent : DARK.borderStrong}
+                          fill={active ? '#0E273B' : DARK.panelRaised}
+                        />
                         <MonoFilterDiscSvg id={mc.id} size={28} active={active} />
                         <Text style={[styles.monoDiscLabel, active && styles.monoDiscLabelOn]}>{mc.label}</Text>
                         <Text style={styles.monoDiscSub} numberOfLines={1}>{mc.sub}</Text>
@@ -565,7 +577,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
 
             {/* 4. 구도 & 뷰파인더 보조 */}
             <View style={[styles.secHead, { marginTop: 14 }]}>
-              <Sliders size={13} color={DARK.textDim} />
+              <DotIcon Icon={Sliders} size={13} color={DARK.textDim} />
               <Text style={styles.secLabel}>{L3(language, '구도 · 뷰파인더 보조 HUD', 'GEOMETRY & VIEWFINDER ASSISTS', '構図・HUD補助')}</Text>
             </View>
             <View style={styles.chipRow}>
@@ -635,12 +647,12 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: radius.pill,
+    borderRadius: 0,
     borderWidth: 0,
-    backgroundColor: DARK.panelRaised,
+    backgroundColor: 'transparent',
   },
   resetText: { fontSize: 11, color: DARK.textDim, fontWeight: '700' },
-  closeBtn: { width: 34, height: 34, borderRadius: radius.pill, backgroundColor: DARK.panelRaised },
+  closeBtn: { width: 34, height: 34, borderRadius: 0, backgroundColor: 'transparent' },
   scroll: { flexGrow: 0, flexShrink: 1 },
   scrollContent: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 28, gap: 8 },
   secHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
@@ -671,7 +683,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     borderRadius: 0,
     borderWidth: 0,
-    backgroundColor: DARK.panel,
+    backgroundColor: 'transparent',
     position: 'relative',
   },
   tileOn: {
@@ -722,7 +734,7 @@ const styles = StyleSheet.create({
     right: 6,
     paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: radius.pill,
+    borderRadius: 0,
     backgroundColor: DARK.panelRaised,
     borderWidth: 0,
     zIndex: 2,
@@ -742,7 +754,11 @@ const styles = StyleSheet.create({
   detailBox: {
     padding: 12,
     borderRadius: 0,
-    borderWidth: 0,
+    borderWidth: 2,
+    borderTopColor: 'rgba(4,10,20,0.48)',
+    borderLeftColor: 'rgba(4,10,20,0.48)',
+    borderRightColor: 'rgba(241,245,249,0.22)',
+    borderBottomColor: 'rgba(241,245,249,0.22)',
     backgroundColor: DARK.panel,
     gap: 7,
   },
@@ -765,7 +781,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     borderRadius: 0,
     borderWidth: 0,
-    backgroundColor: DARK.panelRaised,
+    backgroundColor: 'transparent',
     gap: 3,
   },
   monoDiscBtnOn: {

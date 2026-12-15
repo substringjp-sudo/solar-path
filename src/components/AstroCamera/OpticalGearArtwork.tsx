@@ -28,6 +28,49 @@ import type {
 } from '../../utils/photo/algorithms/cameraGearBag';
 import type { MonochromeOpticalFilter } from '../../utils/photo/algorithms/opticalFilters';
 
+/** 2px 격자 기반 Bayer 4×4 디더 음영 오버레이 — 광학 일러스트에 16비트 픽셀 계기판 질감을 입힙니다. */
+const BAYER_4X4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+] as const;
+
+const gearDitherCache = new Map<string, { dark: string; light: string }>();
+function getGearDitherPaths(vw: number, vh: number, cell: number): { dark: string; light: string } {
+  const key = `${vw}x${vh}_${cell}`;
+  const hit = gearDitherCache.get(key);
+  if (hit) return hit;
+  const cols = Math.ceil(vw / cell);
+  const rows = Math.ceil(vh / cell);
+  let dark = '';
+  let light = '';
+  for (let r = 0; r < rows; r++) {
+    for (let q = 0; q < cols; q++) {
+      const th = (BAYER_4X4[r & 3][q & 3] + 0.5) / 16;
+      const u = (q / cols + r / rows) * 0.5; // 0(좌상단) → 1(우하단)
+      if (th < u * 0.42) {
+        dark += `M${q * cell} ${r * cell}h${cell}v${cell}h${-cell}z`;
+      } else if (th < (1 - u) * 0.22) {
+        light += `M${q * cell} ${r * cell}h${cell}v${cell}h${-cell}z`;
+      }
+    }
+  }
+  const res = { dark, light };
+  gearDitherCache.set(key, res);
+  return res;
+}
+
+const GearBayerDither: React.FC<{ vw: number; vh: number; cell?: number }> = ({ vw, vh, cell = 2 }) => {
+  const { dark, light } = getGearDitherPaths(vw, vh, cell);
+  return (
+    <G opacity={0.28}>
+      {dark ? <Path d={dark} fill="#020617" /> : null}
+      {light ? <Path d={light} fill="#E0F2FE" opacity={0.55} /> : null}
+    </G>
+  );
+};
+
 /**
  * 1. 확장 렌즈 마운트 제품 일러스트 — 3/4 측면 원통형 카메라 렌즈 경통 데포르메
  * (왼쪽: 타원형 전면 대물렌즈 + 볼록 코팅 유리 / 중앙: 널링 포커스 링 + 배지 + AF/MF 스위치 + 조리개 눈금 링 / 오른쪽: 테이퍼드 후면 콘 + E-마운트 베이요넷)
@@ -356,6 +399,7 @@ export const LensMountArtwork: React.FC<{
           <Circle cx="16.5" cy="35" r="2.1" fill="#FFFFFF" />
         </G>
       )}
+      <GearBayerDither vw={88} vh={72} cell={2} />
     </Svg>
   );
 };
@@ -708,6 +752,7 @@ export const CircularFilterArtwork: React.FC<{
       >
         72mm
       </SvgText>
+      <GearBayerDither vw={76} vh={72} cell={2} />
     </Svg>
   );
 };
@@ -765,6 +810,7 @@ export const MonoFilterDiscSvg: React.FC<{
       <Ellipse cx="17.2" cy="15.5" rx="8.2" ry="10.0" fill={`url(#${uid})`} />
       {/* 유리 반사 하이라이트 */}
       <Path d="M13 10 C15 7.5, 18.5 7, 21 8.5" fill="none" stroke="#FFFFFF" strokeWidth="1.3" strokeLinecap="round" opacity="0.45" />
+      <GearBayerDither vw={32} vh={32} cell={2} />
     </Svg>
   );
 };
@@ -916,6 +962,7 @@ export const FilmBackArtwork: React.FC<{
           </SvgText>
         </G>
       )}
+      <GearBayerDither vw={76} vh={68} cell={2} />
     </Svg>
   );
 };

@@ -33,6 +33,7 @@ import {
 } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { useGlassInk } from '../glass/useGlassTone';
 import type { GlassInk } from '../../theme/glassTokens';
 import { MiniFilterRingIcon, MiniLensBarrelIcon } from '../AstroCamera/CameraLensZoomSection';
@@ -66,10 +67,10 @@ const EFFECT_LENS_ITEMS: ReadonlyArray<{
   label: (lang: Language) => string;
   renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
-  { id: 'standard', label: l => L3(l, '표준', 'Std', '標準'), renderIcon: (a, ink) => <Aperture size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'standard', label: l => L3(l, '표준', 'Std', '標準'), renderIcon: (a, ink) => <DotIcon Icon={Aperture} size={13} color={a ? ink.accent : ink.text} /> },
   { id: 'scheimpflug', label: l => L3(l, '틸트', 'Tilt', 'チルト'), renderIcon: (a, ink) => <DotIcon Icon={Layers} size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'dolly', label: l => L3(l, '원근압축', 'Dolly', '圧縮'), renderIcon: (a, ink) => <Maximize2 size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'anamorphic', label: l => L3(l, '아나모픽', 'Anamorp', 'アナモル'), renderIcon: (a, ink) => <MoveHorizontal size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'dolly', label: l => L3(l, '원근압축', 'Dolly', '圧縮'), renderIcon: (a, ink) => <DotIcon Icon={Maximize2} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'anamorphic', label: l => L3(l, '아나모픽', 'Anamorp', 'アナモル'), renderIcon: (a, ink) => <DotIcon Icon={MoveHorizontal} size={13} color={a ? ink.accent : ink.text} /> },
 ];
 
 const QUICK_FILTER_ITEMS: ReadonlyArray<{
@@ -77,13 +78,13 @@ const QUICK_FILTER_ITEMS: ReadonlyArray<{
   label: (lang: Language) => string;
   renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
-  { id: 'gnd', label: () => 'GND', renderIcon: (a, ink) => <Contrast size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'cpl', label: () => 'CPL', renderIcon: (a, ink) => <Disc size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'nd1000', label: () => 'ND1000', renderIcon: (a, ink) => <SunDim size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'dehaze', label: l => L3(l, '연무', 'Dehaze', '霞'), renderIcon: (a, ink) => <Droplets size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'proMist', label: () => 'Mist', renderIcon: (a, ink) => <Sparkles size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'astroClear', label: l => L3(l, '광해컷', 'Astro', '光害'), renderIcon: (a, ink) => <Stars size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'ghostClean', label: l => L3(l, '고스트', 'Ghost', 'ゴースト'), renderIcon: (a, ink) => <Shield size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'gnd', label: () => 'GND', renderIcon: (a, ink) => <DotIcon Icon={Contrast} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'cpl', label: () => 'CPL', renderIcon: (a, ink) => <DotIcon Icon={Disc} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'nd1000', label: () => 'ND1000', renderIcon: (a, ink) => <DotIcon Icon={SunDim} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'dehaze', label: l => L3(l, '연무', 'Dehaze', '霞'), renderIcon: (a, ink) => <DotIcon Icon={Droplets} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'proMist', label: () => 'Mist', renderIcon: (a, ink) => <DotIcon Icon={Sparkles} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'astroClear', label: l => L3(l, '광해컷', 'Astro', '光害'), renderIcon: (a, ink) => <DotIcon Icon={Stars} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'ghostClean', label: l => L3(l, '고스트', 'Ghost', 'ゴースト'), renderIcon: (a, ink) => <DotIcon Icon={Shield} size={13} color={a ? ink.accent : ink.text} /> },
 ];
 
 const QUICK_FILM_ITEMS: ReadonlyArray<{
@@ -91,24 +92,24 @@ const QUICK_FILM_ITEMS: ReadonlyArray<{
   label: (lang: Language) => string;
   renderIcon: (active: boolean, ink: GlassInk) => React.ReactNode;
 }> = [
-  { id: 'natural', label: l => L3(l, '표준', 'Natural', '標準'), renderIcon: (a, ink) => <CircleDot size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'sunsetWb', label: l => L3(l, '노을', 'Sunset', '夕焼'), renderIcon: (a, ink) => <Sunset size={13} color={a ? ink.accent : ink.text} /> },
-  { id: 'monoZone', label: l => L3(l, '흑백', 'B&W', '白黒'), renderIcon: (a, ink) => <Contrast size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'natural', label: l => L3(l, '표준', 'Natural', '標準'), renderIcon: (a, ink) => <DotIcon Icon={CircleDot} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'sunsetWb', label: l => L3(l, '노을', 'Sunset', '夕焼'), renderIcon: (a, ink) => <DotIcon Icon={Sunset} size={13} color={a ? ink.accent : ink.text} /> },
+  { id: 'monoZone', label: l => L3(l, '흑백', 'B&W', '白黒'), renderIcon: (a, ink) => <DotIcon Icon={Contrast} size={13} color={a ? ink.accent : ink.text} /> },
 ];
 
 function renderToyboxIcon(id: ToyboxItemId, active: boolean, ink: GlassInk): React.ReactNode {
   const color = active ? ink.accent : ink.text;
   switch (id) {
     case 'meteor':
-      return <Sparkles size={13} color={color} />;
+      return <DotIcon Icon={Sparkles} size={13} color={color} />;
     case 'airplane':
-      return <Plane size={13} color={color} />;
+      return <DotIcon Icon={Plane} size={13} color={color} />;
     case 'fireworks':
-      return <Stars size={13} color={color} />;
+      return <DotIcon Icon={Stars} size={13} color={color} />;
     case 'lightning':
-      return <Zap size={13} color={color} />;
+      return <DotIcon Icon={Zap} size={13} color={color} />;
     case 'rainbow':
-      return <Rainbow size={13} color={color} />;
+      return <DotIcon Icon={Rainbow} size={13} color={color} />;
   }
 }
 
@@ -147,8 +148,13 @@ const QuickOpticsOptionStrip: React.FC<{
             key={item.id}
             onPress={() => { hapticTick(); onChangeGearBag(s => ({ ...s, lensMount: item.id })); }}
             accessibilityRole="button"
-            style={[styles.optionChip, { backgroundColor: active ? ink.activeBg : 'rgba(255,255,255,0.07)' }]}
+            style={styles.optionChip}
           >
+            <ChamferBorder
+              strokeWidth={2}
+              color={active ? ink.accent : 'rgba(241,245,249,0.22)'}
+              fill={active ? ink.activeBg : 'rgba(255,255,255,0.07)'}
+            />
             {item.renderIcon(active, ink)}
             <Text style={[styles.optionLabel, { color: active ? ink.accent : ink.text }]} numberOfLines={1}>
               {item.label(language)}
@@ -165,8 +171,13 @@ const QuickOpticsOptionStrip: React.FC<{
             key={f.id}
             onPress={() => { hapticTick(); onChangeGearBag(s => toggleFrontFilter(s, f.id)); }}
             accessibilityRole="button"
-            style={[styles.optionChip, { backgroundColor: active ? ink.activeBg : 'rgba(255,255,255,0.07)' }]}
+            style={styles.optionChip}
           >
+            <ChamferBorder
+              strokeWidth={2}
+              color={active ? ink.accent : 'rgba(241,245,249,0.22)'}
+              fill={active ? ink.activeBg : 'rgba(255,255,255,0.07)'}
+            />
             {f.renderIcon(active, ink)}
             <Text style={[styles.optionLabel, { color: active ? ink.accent : ink.text }]} numberOfLines={1}>
               {f.label(language)}
@@ -183,8 +194,13 @@ const QuickOpticsOptionStrip: React.FC<{
             key={item.id}
             onPress={() => { hapticTick(); onChangeGearBag(s => ({ ...s, filmBack: item.id })); }}
             accessibilityRole="button"
-            style={[styles.optionChip, { backgroundColor: active ? ink.activeBg : 'rgba(255,255,255,0.07)' }]}
+            style={styles.optionChip}
           >
+            <ChamferBorder
+              strokeWidth={2}
+              color={active ? ink.accent : 'rgba(241,245,249,0.22)'}
+              fill={active ? ink.activeBg : 'rgba(255,255,255,0.07)'}
+            />
             {item.renderIcon(active, ink)}
             <Text style={[styles.optionLabel, { color: active ? ink.accent : ink.text }]} numberOfLines={1}>
               {item.label(language)}
@@ -352,7 +368,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
               accessibilityLabel={L3(language, '필름 빠른 선택', 'Quick film selector', 'フィルムクイック選択')}
               style={[styles.railBtn, openMenu === 'film' && { backgroundColor: ink.activeBg }]}
             >
-              <Film size={15} color={openMenu === 'film' || filmActive ? ink.accent : ink.icon} />
+              <DotIcon Icon={Film} size={15} color={openMenu === 'film' || filmActive ? ink.accent : ink.icon} />
               {filmActive && <View style={[styles.activeDot, { backgroundColor: ink.accent }]} />}
             </Pressable>
           </GlassSurface>
@@ -368,7 +384,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                 accessibilityLabel={L3(language, '토이박스 이벤트 선택', 'Toybox sky events', 'トイボックスイベント選択')}
                 style={[styles.railBtn, (isToyboxOpen || toyboxMode !== null) && { backgroundColor: ink.activeBg }]}
               >
-                <WandSparkles size={15} color={isToyboxOpen || toyboxMode !== null ? ink.accent : ink.icon} />
+                <DotIcon Icon={WandSparkles} size={15} color={isToyboxOpen || toyboxMode !== null ? ink.accent : ink.icon} />
                 {toyboxMode !== null && (
                   <View
                     style={[
@@ -413,8 +429,9 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
               <View style={styles.trayHeader}>
                 {isToyboxOpen ? (
                   <View style={styles.tabGroup}>
-                    <View style={[styles.tabPill, { backgroundColor: ink.activeBg }]}>
-                      <WandSparkles size={11} color={ink.accent} />
+                    <View style={styles.tabPill}>
+                      <ChamferBorder strokeWidth={2} color={ink.accent} fill={ink.activeBg} />
+                      <DotIcon Icon={WandSparkles} size={11} color={ink.accent} />
                       <Text style={[styles.tabLabel, styles.tabLabelActive, { color: ink.accent }]}>
                         {L3(language, '토이박스', 'Toybox', 'トイボックス')}
                       </Text>
@@ -430,8 +447,13 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                           onPress={() => { hapticTick(); setOpenMenu(t.id); }}
                           accessibilityRole="tab"
                           accessibilityState={{ selected }}
-                          style={[styles.tabPill, selected && { backgroundColor: ink.activeBg }]}
+                          style={styles.tabPill}
                         >
+                          <ChamferBorder
+                            strokeWidth={2}
+                            color={selected ? ink.accent : 'rgba(241,245,249,0.18)'}
+                            fill={selected ? ink.activeBg : 'rgba(255,255,255,0.05)'}
+                          />
                           <Text style={[styles.tabLabel, { color: selected ? ink.accent : ink.textDim }, selected && styles.tabLabelActive]}>
                             {t.label}
                           </Text>
@@ -445,11 +467,13 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                 <View style={styles.headerActions}>
                   {tabActiveReset && (
                     <Pressable onPress={handleResetTab} accessibilityRole="button" accessibilityLabel={L3(language, '초기화', 'Reset', 'リセット')} style={styles.iconAction}>
-                      <RotateCcw size={13} color={ink.icon} />
+                      <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.08)" />
+                      <DotIcon Icon={RotateCcw} size={12} color={ink.icon} />
                     </Pressable>
                   )}
                   <Pressable onPress={() => setOpenMenu(null)} accessibilityRole="button" accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} style={styles.iconAction}>
-                    <X size={13} color={ink.icon} />
+                    <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.08)" />
+                    <X size={12} color={ink.icon} />
                   </Pressable>
                 </View>
               </View>
@@ -484,12 +508,14 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                           accessibilityState={{ selected, disabled }}
                           style={[
                             styles.optionChip,
-                            {
-                              backgroundColor: selected ? ink.activeBg : 'rgba(255,255,255,0.07)',
-                              opacity: disabled ? 0.4 : 1,
-                            },
+                            { opacity: disabled ? 0.4 : 1 },
                           ]}
                         >
+                          <ChamferBorder
+                            strokeWidth={2}
+                            color={selected ? ink.accent : 'rgba(241,245,249,0.22)'}
+                            fill={selected ? ink.activeBg : 'rgba(255,255,255,0.07)'}
+                          />
                           {renderToyboxIcon(id, selected, ink)}
                           <Text
                             style={[styles.optionLabel, { color: selected ? ink.accent : ink.text }]}

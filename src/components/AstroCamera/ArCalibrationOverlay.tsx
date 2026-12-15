@@ -20,7 +20,7 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import Svg, { Circle, Line } from 'react-native-svg';
+import Svg, { Circle, Line, Rect } from 'react-native-svg';
 import {
   Check,
   ChevronLeft,
@@ -34,6 +34,8 @@ import {
   X,
 } from '../ui/icons';
 import { GlassSurface } from '../glass/GlassSurface';
+import { ChamferBorder } from '../glass/ChamferBorder';
+import { DotIcon } from '../glass/pixelIcons';
 import { PressScale } from '../ui';
 import { color, radius, space } from '../../theme/tokens';
 import { TEXT } from '../../theme/glassTokens';
@@ -268,17 +270,19 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
     <View style={[s.topBar, { top: topInset + 4 }]}>
       {mode !== 'choose' ? (
         <PressScale style={s.iconBtn} onPress={() => setMode('choose')}>
+          <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.28)" fill="rgba(12, 16, 26, 0.72)" />
           <ChevronLeft size={18} color={TEXT} />
         </PressScale>
       ) : (
         <View style={s.iconBtnPlaceholder} />
       )}
       <GlassSurface blurred style={s.titlePill}>
-        <Compass size={14} color={color.accent} />
+        <DotIcon Icon={Compass} size={14} color={color.accent} />
         <Text style={s.titleText}>{title}</Text>
       </GlassSurface>
       <PressScale style={s.iconBtn} onPress={onClose}>
-        <X size={18} color={TEXT} />
+        <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.28)" fill="rgba(12, 16, 26, 0.72)" />
+        <X size={16} color={TEXT} />
       </PressScale>
     </View>
   );
@@ -304,8 +308,10 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
             <ScrollView style={s.optionList} contentContainerStyle={s.optionListContent} showsVerticalScrollIndicator={false}>
               {canSun && (
                 <PressScale style={s.optionCard} onPress={() => setMode('sun')}>
-                  <View style={[s.optionIcon, { backgroundColor: 'rgba(255, 196, 70, 0.20)' }]}>
-                    <Sun size={18} color={color.sun} />
+                  <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.07)" />
+                  <View style={s.optionIcon}>
+                    <ChamferBorder strokeWidth={2} color="rgba(255,196,70,0.45)" fill="rgba(255, 196, 70, 0.20)" />
+                    <DotIcon Icon={Sun} size={18} color={color.sun} />
                   </View>
                   <View style={s.optionBody}>
                     <View style={s.optionTitleRow}>
@@ -321,8 +327,10 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
 
               {canMoon && (
                 <PressScale style={s.optionCard} onPress={() => setMode('moon')}>
-                  <View style={[s.optionIcon, { backgroundColor: 'rgba(170, 205, 255, 0.20)' }]}>
-                    <Moon size={18} color={color.moon} />
+                  <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.07)" />
+                  <View style={s.optionIcon}>
+                    <ChamferBorder strokeWidth={2} color="rgba(170,205,255,0.45)" fill="rgba(170, 205, 255, 0.20)" />
+                    <DotIcon Icon={Moon} size={18} color={color.moon} />
                   </View>
                   <View style={s.optionBody}>
                     <View style={s.optionTitleRow}>
@@ -337,8 +345,10 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
               )}
 
               <PressScale style={s.optionCard} onPress={() => setMode('drag')}>
-                <View style={[s.optionIcon, { backgroundColor: 'rgba(94, 212, 255, 0.20)' }]}>
-                  <MoveHorizontal size={18} color={color.accent} />
+                <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.07)" />
+                <View style={s.optionIcon}>
+                  <ChamferBorder strokeWidth={2} color="rgba(94,212,255,0.45)" fill="rgba(94, 212, 255, 0.20)" />
+                  <DotIcon Icon={MoveHorizontal} size={18} color={color.accent} />
                 </View>
                 <View style={s.optionBody}>
                   <View style={s.optionTitleRow}>
@@ -354,8 +364,10 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
               </PressScale>
 
               <PressScale style={s.optionCard} onPress={() => setMode('map')}>
-                <View style={[s.optionIcon, { backgroundColor: 'rgba(130, 224, 150, 0.20)' }]}>
-                  <MapPin size={18} color="#7CE396" />
+                <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.07)" />
+                <View style={s.optionIcon}>
+                  <ChamferBorder strokeWidth={2} color="rgba(130,224,150,0.45)" fill="rgba(130, 224, 150, 0.20)" />
+                  <DotIcon Icon={MapPin} size={18} color="#7CE396" />
                 </View>
                 <View style={s.optionBody}>
                   <View style={s.optionTitleRow}>
@@ -369,8 +381,10 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
               </PressScale>
 
               <PressScale style={s.optionCard} onPress={() => setMode('north')}>
-                <View style={[s.optionIcon, { backgroundColor: 'rgba(255, 255, 255, 0.12)' }]}>
-                  <Compass size={18} color={TEXT} />
+                <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.07)" />
+                <View style={s.optionIcon}>
+                  <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.28)" fill="rgba(255, 255, 255, 0.12)" />
+                  <DotIcon Icon={Compass} size={18} color={TEXT} />
                 </View>
                 <View style={s.optionBody}>
                   <View style={s.optionTitleRow}>
@@ -390,8 +404,10 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                   void onRunVisionAuto().then(() => onClose());
                 }}
               >
-                <View style={[s.optionIcon, { backgroundColor: 'rgba(195, 160, 255, 0.20)' }]}>
-                  {isVisionRunning ? <ActivityIndicator size="small" color="#D2B6FF" /> : <Sparkles size={18} color="#D2B6FF" />}
+                <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.07)" />
+                <View style={s.optionIcon}>
+                  <ChamferBorder strokeWidth={2} color="rgba(195,160,255,0.45)" fill="rgba(195, 160, 255, 0.20)" />
+                  {isVisionRunning ? <ActivityIndicator size="small" color="#D2B6FF" /> : <DotIcon Icon={Sparkles} size={18} color="#D2B6FF" />}
                 </View>
                 <View style={s.optionBody}>
                   <Text style={s.optionTitle}>{L3(language, '자동 화면 보정 (한 장 촬영)', 'Auto-align from camera', '自動画面補正 (1枚解析)')}</Text>
@@ -411,13 +427,14 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                     onClose();
                   }}
                 >
-                  <RotateCcw size={14} color={TEXT_MUTED} />
+                  <DotIcon Icon={RotateCcw} size={14} color={TEXT_MUTED} />
                   <Text style={s.footerGhostText}>{L3(language, '나침반 자동 복귀', 'Reset to compass', 'コンパスに戻す')}</Text>
                 </PressScale>
               ) : (
                 <View />
               )}
               <PressScale style={s.footerSkipBtn} onPress={onClose}>
+                <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.26)" fill="rgba(255,255,255,0.10)" />
                 <Text style={s.footerSkipText}>{L3(language, '건너뛰기', 'Skip', 'スキップ')}</Text>
               </PressScale>
             </View>
@@ -468,7 +485,8 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                 );
               }}
             >
-              <Check size={16} color={color.onAccent} />
+              <ChamferBorder strokeWidth={2} color={color.onAccent} fill={color.accent} />
+              <DotIcon Icon={Check} size={16} color={color.onAccent} />
               <Text style={s.primaryBtnText}>
                 {L3(language, `중앙에 맞췄어요 (${Math.round(wrap360(targetBodyAz))}°)`, `Confirm alignment (${Math.round(wrap360(targetBodyAz))}°)`, `合わせました (${Math.round(wrap360(targetBodyAz))}°)`)}
               </Text>
@@ -501,11 +519,11 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
               </Text>
             </View>
             <View style={s.nudgeRow}>
-              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(-1)}><Text style={s.nudgeText}>-1°</Text></PressScale>
-              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(-0.2)}><Text style={s.nudgeText}>-0.2°</Text></PressScale>
-              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(-dragYawRef.current)}><Text style={s.nudgeText}>0°</Text></PressScale>
-              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(0.2)}><Text style={s.nudgeText}>+0.2°</Text></PressScale>
-              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(1)}><Text style={s.nudgeText}>+1°</Text></PressScale>
+              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(-1)}><ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.10)" /><Text style={s.nudgeText}>-1°</Text></PressScale>
+              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(-0.2)}><ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.10)" /><Text style={s.nudgeText}>-0.2°</Text></PressScale>
+              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(-dragYawRef.current)}><ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.10)" /><Text style={s.nudgeText}>0°</Text></PressScale>
+              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(0.2)}><ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.10)" /><Text style={s.nudgeText}>+0.2°</Text></PressScale>
+              <PressScale style={s.nudgeBtn} onPress={() => nudgeDrag(1)}><ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.10)" /><Text style={s.nudgeText}>+1°</Text></PressScale>
             </View>
             <PressScale
               style={s.primaryBtn}
@@ -517,7 +535,8 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                 );
               }}
             >
-              <Check size={16} color={color.onAccent} />
+              <ChamferBorder strokeWidth={2} color={color.onAccent} fill={color.accent} />
+              <DotIcon Icon={Check} size={16} color={color.onAccent} />
               <Text style={s.primaryBtnText}>{L3(language, '이 위치로 확정', 'Lock alignment', 'この位置で確定')}</Text>
             </PressScale>
           </GlassSurface>
@@ -546,6 +565,7 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                   setMapTap(null);
                 }}
               >
+                <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.26)" fill="rgba(255,255,255,0.12)" />
                 <Text style={s.zoomToggleText}>
                   {mapZoom === 15
                     ? L3(language, '넓게 2km', 'Wide 2km', '広域 2km')
@@ -604,8 +624,10 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                 )}
               </Svg>
               <View style={s.mapNorthBadge} pointerEvents="none">
+                <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.26)" fill="rgba(10,16,24,0.78)" />
                 <Text style={s.mapNorthText}>N</Text>
               </View>
+              <ChamferBorder strokeWidth={2} bevel="inset" color="rgba(241,245,249,0.22)" />
             </Pressable>
 
             <PressScale
@@ -620,7 +642,8 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                 );
               }}
             >
-              <Check size={16} color={color.onAccent} />
+              <ChamferBorder strokeWidth={2} color={color.onAccent} fill={color.accent} />
+              <DotIcon Icon={Check} size={16} color={color.onAccent} />
               <Text style={s.primaryBtnText}>
                 {mapTap
                   ? L3(
@@ -642,21 +665,24 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
           {renderHeader(L3(language, '정북 맞추기', 'Face True North', '真北合わせ'))}
           <View style={s.reticleCenter} pointerEvents="none">
             <View style={s.northRingWrap}>
-              <Svg width={132} height={132}>
-                <Circle cx={66} cy={66} r={56} stroke="rgba(255,255,255,0.22)" strokeWidth={5} fill="rgba(10,14,22,0.35)" />
-                <Circle
-                  cx={66}
-                  cy={66}
-                  r={56}
-                  stroke={color.accent}
-                  strokeWidth={5}
-                  fill="none"
-                  strokeDasharray={`${2 * Math.PI * 56}`}
-                  strokeDashoffset={`${2 * Math.PI * 56 * (1 - northProgress)}`}
-                  strokeLinecap="round"
-                  rotation={-90}
-                  origin="66, 66"
-                />
+              {/* 24칸 도트 블록 프로그레스 링 */}
+              <Svg width={132} height={132} viewBox="0 0 132 132">
+                {Array.from({ length: 24 }, (_, i) => {
+                  const ang = ((i / 24) * 360 - 90) * (Math.PI / 180);
+                  const cx = Math.round((66 + Math.cos(ang) * 54) / 2) * 2 - 3;
+                  const cy = Math.round((66 + Math.sin(ang) * 54) / 2) * 2 - 3;
+                  const filled = i / 24 < northProgress;
+                  return (
+                    <Rect
+                      key={i}
+                      x={cx}
+                      y={cy}
+                      width={6}
+                      height={6}
+                      fill={filled ? color.accent : 'rgba(255,255,255,0.22)'}
+                    />
+                  );
+                })}
               </Svg>
               <View style={s.northCenterTextWrap}>
                 <Text style={s.northN}>N</Text>
@@ -695,7 +721,8 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                 onCommitHeading(0, L3(language, '정북 보정', 'True North', '真北補正'));
               }}
             >
-              <Check size={16} color={color.onAccent} />
+              <ChamferBorder strokeWidth={2} color={color.onAccent} fill={color.accent} />
+              <DotIcon Icon={Check} size={16} color={color.onAccent} />
               <Text style={s.primaryBtnText}>{L3(language, '지금 정북(0°)으로 확정', 'Confirm True North (0°)', '今すぐ真北(0°)で確定')}</Text>
             </PressScale>
           </GlassSurface>
@@ -725,11 +752,8 @@ const s = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 0,
-    backgroundColor: 'rgba(12, 16, 26, 0.62)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
   },
   iconBtnPlaceholder: { width: 36, height: 36 },
   titlePill: {
@@ -746,7 +770,7 @@ const s = StyleSheet.create({
     fontWeight: '700',
   },
   chooseSheet: {
-    borderRadius: radius.lg,
+    borderRadius: 0,
     padding: space.md,
     maxHeight: '76%',
   },
@@ -776,10 +800,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     padding: 12,
-    borderRadius: radius.md,
-    backgroundColor: 'rgba(255,255,255,0.07)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.10)',
+    borderRadius: 0,
   },
   optionIcon: {
     width: 38,
@@ -846,7 +867,6 @@ const s = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 14,
     borderRadius: 0,
-    backgroundColor: 'rgba(255,255,255,0.10)',
   },
   footerSkipText: {
     color: TEXT,
@@ -862,7 +882,7 @@ const s = StyleSheet.create({
   reticleRing: {
     width: 88,
     height: 88,
-    borderRadius: 44,
+    borderRadius: 0,
     borderWidth: 2,
     borderColor: 'rgba(255,255,255,0.82)',
     alignItems: 'center',
@@ -875,19 +895,19 @@ const s = StyleSheet.create({
   reticleLineH: {
     position: 'absolute',
     width: 116,
-    height: 1.5,
+    height: 2,
     backgroundColor: 'rgba(255,255,255,0.45)',
   },
   reticleLineV: {
     position: 'absolute',
-    width: 1.5,
+    width: 2,
     height: 116,
     backgroundColor: 'rgba(255,255,255,0.45)',
   },
   reticleDot: {
     width: 8,
     height: 8,
-    borderRadius: 4,
+    borderRadius: 0,
   },
   pitchPill: {
     flexDirection: 'row',
@@ -913,7 +933,7 @@ const s = StyleSheet.create({
     position: 'absolute',
     left: space.md,
     right: space.md,
-    borderRadius: radius.lg,
+    borderRadius: 0,
     padding: space.md,
     gap: 10,
   },
@@ -932,9 +952,8 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    backgroundColor: color.accent,
     paddingVertical: 12,
-    borderRadius: radius.md,
+    borderRadius: 0,
   },
   primaryBtnDisabled: {
     opacity: 0.45,
@@ -967,8 +986,7 @@ const s = StyleSheet.create({
   nudgeBtn: {
     flex: 1,
     paddingVertical: 8,
-    borderRadius: radius.sm,
-    backgroundColor: 'rgba(255,255,255,0.10)',
+    borderRadius: 0,
     alignItems: 'center',
   },
   nudgeText: {
@@ -986,7 +1004,7 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   mapSightLine: {
-    width: 1.5,
+    width: 2,
     height: '72%',
     backgroundColor: 'rgba(94, 212, 255, 0.78)',
   },
@@ -994,7 +1012,7 @@ const s = StyleSheet.create({
     position: 'absolute',
     width: 10,
     height: 10,
-    borderRadius: 5,
+    borderRadius: 0,
     borderWidth: 2,
     borderColor: color.accent,
     backgroundColor: 'rgba(10,16,24,0.6)',
@@ -1003,7 +1021,7 @@ const s = StyleSheet.create({
     position: 'absolute',
     left: space.md,
     right: space.md,
-    borderRadius: radius.lg,
+    borderRadius: 0,
     padding: space.sm,
     gap: 8,
   },
@@ -1016,7 +1034,6 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 0,
-    backgroundColor: 'rgba(255,255,255,0.12)',
   },
   zoomToggleText: {
     color: TEXT,
@@ -1025,11 +1042,9 @@ const s = StyleSheet.create({
   },
   mapViewport: {
     height: MAP_H,
-    borderRadius: radius.md,
+    borderRadius: 0,
     overflow: 'hidden',
     backgroundColor: '#16202C',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
   },
   mapNorthBadge: {
     position: 'absolute',
@@ -1038,7 +1053,6 @@ const s = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 0,
-    backgroundColor: 'rgba(10,16,24,0.72)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1084,6 +1098,6 @@ const s = StyleSheet.create({
   levelBubble: {
     width: 12,
     height: 12,
-    borderRadius: 6,
+    borderRadius: 0,
   },
 });

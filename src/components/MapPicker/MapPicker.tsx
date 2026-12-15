@@ -16,9 +16,10 @@ import {
   Easing,
 } from 'react-native';
 import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
-import Svg, { Circle, Line } from 'react-native-svg';
+import Svg, { Rect } from 'react-native-svg';
 import { MapPin, X, LocateFixed, Save, Trash2, Star, Check } from '../ui/icons';
 import { DotIcon, PixelIcon } from '../glass/pixelIcons';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
@@ -421,52 +422,60 @@ export const MapPicker = ({
               <Text style={[styles.headerTitle, { color: color.text }]}>{t('changeLocation', language)}</Text>
               {isEditingCoords ? (
                 <View style={styles.headerCoordEditRow}>
-                  <TextInput
-                    style={[styles.coordInput, { color: color.text, borderColor: tint(color.text, 0.18), backgroundColor: tint(color.text, 0.08) }]}
-                    value={latInput}
-                    onFocus={() => {
-                      focusedTargetRef.current = 'coords';
-                      isEditingCoordsRef.current = true;
-                      syncKeyboardOffset(0, overlayHeight, 100);
-                    }}
-                    onChangeText={(val) => setLatInput(val.replace(/[^0-9.-]/g, ''))}
-                    onSubmitEditing={handleSyncTypedCoordsToMap}
-                    placeholder={t('latitude', language)}
-                    placeholderTextColor={color.textMute}
-                    keyboardType="decimal-pad"
-                    returnKeyType="done"
-                    autoFocus
-                  />
-                  <TextInput
-                    style={[styles.coordInput, { color: color.text, borderColor: tint(color.text, 0.18), backgroundColor: tint(color.text, 0.08) }]}
-                    value={lonInput}
-                    onFocus={() => {
-                      focusedTargetRef.current = 'coords';
-                      isEditingCoordsRef.current = true;
-                      syncKeyboardOffset(0, overlayHeight, 100);
-                    }}
-                    onChangeText={(val) => setLonInput(val.replace(/[^0-9.-]/g, ''))}
-                    onSubmitEditing={handleSyncTypedCoordsToMap}
-                    placeholder={t('longitude', language)}
-                    placeholderTextColor={color.textMute}
-                    keyboardType="decimal-pad"
-                    returnKeyType="done"
-                  />
+                  <View style={styles.coordInputWrap}>
+                    <ChamferBorder strokeWidth={2} bevel="inset" color={tint(color.text, 0.22)} fill={tint(color.text, 0.08)} />
+                    <TextInput
+                      style={[styles.coordInput, { color: color.text }]}
+                      value={latInput}
+                      onFocus={() => {
+                        focusedTargetRef.current = 'coords';
+                        isEditingCoordsRef.current = true;
+                        syncKeyboardOffset(0, overlayHeight, 100);
+                      }}
+                      onChangeText={(val) => setLatInput(val.replace(/[^0-9.-]/g, ''))}
+                      onSubmitEditing={handleSyncTypedCoordsToMap}
+                      placeholder={t('latitude', language)}
+                      placeholderTextColor={color.textMute}
+                      keyboardType="decimal-pad"
+                      returnKeyType="done"
+                      autoFocus
+                    />
+                  </View>
+                  <View style={styles.coordInputWrap}>
+                    <ChamferBorder strokeWidth={2} bevel="inset" color={tint(color.text, 0.22)} fill={tint(color.text, 0.08)} />
+                    <TextInput
+                      style={[styles.coordInput, { color: color.text }]}
+                      value={lonInput}
+                      onFocus={() => {
+                        focusedTargetRef.current = 'coords';
+                        isEditingCoordsRef.current = true;
+                        syncKeyboardOffset(0, overlayHeight, 100);
+                      }}
+                      onChangeText={(val) => setLonInput(val.replace(/[^0-9.-]/g, ''))}
+                      onSubmitEditing={handleSyncTypedCoordsToMap}
+                      placeholder={t('longitude', language)}
+                      placeholderTextColor={color.textMute}
+                      keyboardType="decimal-pad"
+                      returnKeyType="done"
+                    />
+                  </View>
                   <PressScale
                     onPress={handleSyncTypedCoordsToMap}
-                    style={[styles.coordConfirmBtn, { backgroundColor: color.accent }]}
+                    style={styles.coordConfirmBtn}
                     activeOpacity={0.8}
                   >
-                    <Check size={14} color={color.onAccent} />
+                    <ChamferBorder strokeWidth={2} color={color.onAccent} fill={color.accent} />
+                    <DotIcon Icon={Check} size={14} color={color.onAccent} />
                     <Text style={[styles.coordConfirmBtnText, { color: color.onAccent }]}>
                       {L3(language, '완료', 'Done', '完了')}
                     </Text>
                   </PressScale>
                   <PressScale
                     onPress={handleCancelEditingCoords}
-                    style={[styles.coordCancelBtn, { backgroundColor: tint(color.text, 0.08), borderColor: tint(color.text, 0.16) }]}
+                    style={styles.coordCancelBtn}
                     activeOpacity={0.75}
                   >
+                    <ChamferBorder strokeWidth={2} color={tint(color.text, 0.22)} fill={tint(color.text, 0.08)} />
                     <X size={15} color={color.textDim} strokeWidth={RING.stroke} />
                   </PressScale>
                 </View>
@@ -481,8 +490,9 @@ export const MapPicker = ({
               )}
             </View>
             {!isEditingCoords && (
-              <PressScale onPress={handleClose} style={[styles.closeBtn, { backgroundColor: tint(color.text, 0.08), borderColor: tint(color.text, 0.16) }]}>
-                <X size={18} color={color.text} strokeWidth={RING.stroke} />
+              <PressScale onPress={handleClose} style={styles.closeBtn}>
+                <ChamferBorder strokeWidth={2} color={tint(color.text, 0.24)} fill={tint(color.text, 0.08)} />
+                <X size={16} color={color.text} strokeWidth={RING.stroke} />
               </PressScale>
             )}
           </View>
@@ -503,7 +513,7 @@ export const MapPicker = ({
           >
             {/* 1. 상단: 큼지막한 지도 (내 위치 버튼은 지도 우측 하단 하나로 통합) */}
             <View
-              style={[styles.mapCard, { backgroundColor: tint(color.text, 0.06), borderColor: tint(color.text, 0.14) }]}
+              style={[styles.mapCard, { backgroundColor: tint(color.text, 0.06) }]}
               onTouchStart={() => {
                 if (isEditingCoords) {
                   handleSyncTypedCoordsToMap();
@@ -535,15 +545,21 @@ export const MapPicker = ({
                   showsMyLocationButton={false}
                 />
 
-                {/* 중앙 십자선 오버레이 */}
+                {/* 중앙 2px 픽셀 격자 십자선 오버레이 */}
                 <View style={styles.crosshairContainer} pointerEvents="none">
-                  <Svg width="36" height="36" viewBox="0 0 40 40" fill="none">
-                    <Circle cx="20" cy="20" r="8" stroke={color.accent} strokeWidth="2.5" opacity={0.85} />
-                    <Circle cx="20" cy="20" r="1.8" fill={color.accent} />
-                    <Line x1="20" y1="2" x2="20" y2="9" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
-                    <Line x1="20" y1="31" x2="20" y2="38" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
-                    <Line x1="2" y1="20" x2="9" y2="20" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
-                    <Line x1="31" y1="20" x2="38" y2="20" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" />
+                  <Svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+                    {/* 외곽 2px 픽셀 사각 링 (모서리 2px 비움) */}
+                    <Rect x={12} y={10} width={12} height={2} fill={color.accent} />
+                    <Rect x={12} y={24} width={12} height={2} fill={color.accent} />
+                    <Rect x={10} y={12} width={2} height={12} fill={color.accent} />
+                    <Rect x={24} y={12} width={2} height={12} fill={color.accent} />
+                    {/* 중앙 2×2 도트 */}
+                    <Rect x={17} y={17} width={2} height={2} fill={color.accent} />
+                    {/* 상하좌우 2px 십자선 */}
+                    <Rect x={17} y={2} width={2} height={6} fill={color.accent} />
+                    <Rect x={17} y={28} width={2} height={6} fill={color.accent} />
+                    <Rect x={2} y={17} width={6} height={2} fill={color.accent} />
+                    <Rect x={28} y={17} width={6} height={2} fill={color.accent} />
                   </Svg>
                 </View>
 
@@ -551,15 +567,10 @@ export const MapPicker = ({
                 <PressScale
                   onPress={handleCurrentLocation}
                   disabled={isLocating}
-                  style={[
-                    styles.locateMeBtn,
-                    {
-                      backgroundColor: 'rgba(11, 18, 32, 0.78)',
-                      borderColor: tint(color.text, 0.22),
-                    },
-                  ]}
+                  style={styles.locateMeBtn}
                   activeOpacity={0.75}
                 >
+                  <ChamferBorder strokeWidth={2} color={tint(color.text, 0.28)} fill="rgba(11, 18, 32, 0.84)" />
                   {isLocating ? (
                     <ActivityIndicator size="small" color={color.accent} />
                   ) : (
@@ -567,6 +578,7 @@ export const MapPicker = ({
                   )}
                 </PressScale>
               </View>
+              <ChamferBorder strokeWidth={2} bevel="inset" color={tint(color.text, 0.22)} />
             </View>
 
             {/* 2. 지도 아래: 저장된 장소 목록 (초기 화면에 첫 1~2개 노출, 스크롤 시 지도와 함께 전체 목록 탐색) */}
@@ -585,12 +597,14 @@ export const MapPicker = ({
               </View>
 
               {savedLocations.length === 0 ? (
-                <View style={[styles.emptyCard, { backgroundColor: tint(color.text, 0.06), borderColor: tint(color.text, 0.12) }]}>
-                  <Star size={14} color={color.textMute} />
+                <View style={styles.emptyCard}>
+                  <ChamferBorder strokeWidth={2} color={tint(color.text, 0.20)} fill={tint(color.text, 0.06)} />
+                  <DotIcon Icon={Star} size={14} color={color.textMute} />
                   <Text style={[styles.emptyText, { color: color.textDim }]}>{t('noSavedPlaces', language)}</Text>
                 </View>
               ) : (
-                <View style={[styles.card, { backgroundColor: tint(color.text, 0.06), borderColor: tint(color.text, 0.12) }]}>
+                <View style={styles.card}>
+                  <ChamferBorder strokeWidth={2} color={tint(color.text, 0.20)} fill={tint(color.text, 0.06)} />
                   {savedLocations.map((loc: any, idx: number) => {
                     const selected = isCloseTo(loc.latitude, loc.longitude);
                     return (
@@ -603,15 +617,12 @@ export const MapPicker = ({
                         ]}
                       >
                         <PressScale style={styles.savedRowMain} onPress={() => handleSelectSaved(loc)}>
-                          <View
-                            style={[
-                              styles.savedIconBox,
-                              {
-                                backgroundColor: selected ? color.accent : tint(color.text, 0.08),
-                                borderColor: selected ? color.accent : tint(color.text, 0.14),
-                              },
-                            ]}
-                          >
+                          <View style={styles.savedIconBox}>
+                            <ChamferBorder
+                              strokeWidth={2}
+                              color={selected ? color.onAccent : tint(color.text, 0.20)}
+                              fill={selected ? color.accent : tint(color.text, 0.08)}
+                            />
                             <DotIcon Icon={MapPin} size={14} color={selected ? color.onAccent : color.accent} />
                           </View>
                           <View style={styles.savedTextCol}>
@@ -630,7 +641,7 @@ export const MapPicker = ({
                           </View>
                         </PressScale>
                         <PressScale
-                          style={[styles.applySavedChip, { backgroundColor: tint(color.accent, 0.18), borderColor: tint(color.accent, 0.42) }]}
+                          style={styles.applySavedChip}
                           onPress={() => {
                             onSelect({
                               coords: {
@@ -647,6 +658,7 @@ export const MapPicker = ({
                             handleClose();
                           }}
                         >
+                          <ChamferBorder strokeWidth={2} color={tint(color.accent, 0.45)} fill={tint(color.accent, 0.18)} />
                           <Text style={[styles.applySavedChipText, { color: color.accent }]}>
                             {L3(language, '이동', 'Go', '移動')}
                           </Text>
@@ -675,39 +687,43 @@ export const MapPicker = ({
             ]}
           >
             <View style={styles.saveRow}>
-              <TextInput
-                style={[styles.nameInput, { color: color.text, borderColor: tint(color.text, 0.16), backgroundColor: tint(color.text, 0.08) }]}
-                placeholder={
-                  pickedAdminName
-                    ? `${pickedAdminName} (${t('enterPlaceName', language)})`
-                    : t('enterPlaceName', language)
-                }
-                placeholderTextColor={color.textMute}
-                value={saveName}
-                onFocus={() => {
-                  if (isEditingCoordsRef.current) {
-                    isEditingCoordsRef.current = false;
-                    setIsEditingCoords(false);
+              <View style={styles.nameInputWrap}>
+                <ChamferBorder strokeWidth={2} bevel="inset" color={tint(color.text, 0.22)} fill={tint(color.text, 0.08)} />
+                <TextInput
+                  style={[styles.nameInput, { color: color.text }]}
+                  placeholder={
+                    pickedAdminName
+                      ? `${pickedAdminName} (${t('enterPlaceName', language)})`
+                      : t('enterPlaceName', language)
                   }
-                  focusedTargetRef.current = 'saveName';
-                  if (rawKeyboardHeightRef.current > 0) {
-                    setIsKeyboardOpen(true);
-                    syncKeyboardOffset(rawKeyboardHeightRef.current, overlayHeight, 160);
-                  }
-                }}
-                onBlur={() => {
-                  if (focusedTargetRef.current === 'saveName') {
-                    focusedTargetRef.current = null;
-                  }
-                }}
-                onChangeText={setSaveName}
-                onSubmitEditing={handleSaveLocation}
-                returnKeyType="done"
-              />
+                  placeholderTextColor={color.textMute}
+                  value={saveName}
+                  onFocus={() => {
+                    if (isEditingCoordsRef.current) {
+                      isEditingCoordsRef.current = false;
+                      setIsEditingCoords(false);
+                    }
+                    focusedTargetRef.current = 'saveName';
+                    if (rawKeyboardHeightRef.current > 0) {
+                      setIsKeyboardOpen(true);
+                      syncKeyboardOffset(rawKeyboardHeightRef.current, overlayHeight, 160);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (focusedTargetRef.current === 'saveName') {
+                      focusedTargetRef.current = null;
+                    }
+                  }}
+                  onChangeText={setSaveName}
+                  onSubmitEditing={handleSaveLocation}
+                  returnKeyType="done"
+                />
+              </View>
               <PressScale
-                style={[styles.saveBtn, { backgroundColor: tint(color.accent, 0.18), borderColor: tint(color.accent, 0.45) }]}
+                style={styles.saveBtn}
                 onPress={handleSaveLocation}
               >
+                <ChamferBorder strokeWidth={2} color={tint(color.accent, 0.45)} fill={tint(color.accent, 0.18)} />
                 <DotIcon Icon={Save} size={15} color={color.accent} />
                 <Text style={[styles.saveBtnText, { color: color.accent }]}>
                   {L3(language, '장소 저장', 'Save', '保存')}
@@ -717,8 +733,9 @@ export const MapPicker = ({
 
             <PressScale
               onPress={handleManualSelect}
-              style={[styles.confirmBtn, { backgroundColor: color.accent }]}
+              style={styles.confirmBtn}
             >
+              <ChamferBorder strokeWidth={2} color={color.onAccent} fill={color.accent} />
               <PixelIcon kind="goArrow" size={16} color={color.onAccent} />
               <Text style={[styles.confirmBtnText, { color: color.onAccent }]} numberOfLines={1}>
                 {pickedAdminName
@@ -791,15 +808,13 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 0,
-    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.pill,
-    borderWidth: 1,
+    width: 34,
+    height: 34,
+    borderRadius: 0,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -831,7 +846,6 @@ const styles = StyleSheet.create({
   },
   mapCard: {
     borderRadius: 0,
-    borderWidth: 1,
     overflow: 'hidden',
   },
   mapWrapper: {
@@ -855,23 +869,20 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 10,
     right: 10,
-    width: 36,
-    height: 36,
-    borderRadius: radius.pill,
-    borderWidth: 1,
+    width: 38,
+    height: 38,
+    borderRadius: 0,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 4,
+  },
+  coordInputWrap: {
+    flex: 1,
+    height: 30,
+    justifyContent: 'center',
   },
   coordInput: {
     flex: 1,
     height: 30,
-    borderWidth: 1,
-    borderRadius: 0,
     paddingHorizontal: 8,
     paddingVertical: 0,
     fontSize: 12,
@@ -880,13 +891,11 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: 0,
-    borderWidth: 1,
     overflow: 'hidden',
   },
   emptyCard: {
     height: 44,
     borderRadius: 0,
-    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -914,7 +923,6 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 0,
-    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -932,9 +940,8 @@ const styles = StyleSheet.create({
   },
   applySavedChip: {
     paddingHorizontal: 10,
-    height: 26,
-    borderRadius: radius.pill,
-    borderWidth: 1,
+    height: 28,
+    borderRadius: 0,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -958,11 +965,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  nameInputWrap: {
+    flex: 1,
+    height: 38,
+    justifyContent: 'center',
+  },
   nameInput: {
     flex: 1,
     height: 38,
-    borderWidth: 1,
-    borderRadius: 0,
     paddingHorizontal: 11,
     fontSize: 13,
   },
@@ -970,7 +980,6 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 12,
     borderRadius: 0,
-    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
