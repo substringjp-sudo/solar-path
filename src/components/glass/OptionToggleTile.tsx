@@ -174,23 +174,25 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
           {box.w > 0 ? (
             <TileDitherFill sel={sel} tone={activeTone} idle={DARK.textMute} w={box.w} h={box.h} cut={5} />
           ) : null}
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.tileWatermark,
-              { opacity: markOpacity, transform: [{ translateX: markX }, { translateY: markY }, { rotate: markRot }, { scale: markScale }] },
-            ]}
-          >
-            {/* 도트 룩: 항목의 뜻을 16×16 칸으로 새로 그린 아이콘(없는 아이콘은 굵은 선 아이콘을 디더로 깎아 대체) */}
-            {pixelKind ? (
-              <PixelIcon kind={pixelKind} size={58} color={toneInk.watermark} />
-            ) : (
-              <View style={{ width: 58, height: 58 }}>
-                <Icon size={58} color={toneInk.watermark} strokeWidth={2.2} />
-                <WatermarkDither tone={activeTone} size={58} />
-              </View>
-            )}
-          </Animated.View>
+          <View pointerEvents="none" style={styles.watermarkClip}>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.tileWatermark,
+                { opacity: markOpacity, transform: [{ translateX: markX }, { translateY: markY }, { rotate: markRot }, { scale: markScale }] },
+              ]}
+            >
+              {/* 도트 룩: 항목의 뜻을 16×16 칸으로 새로 그린 아이콘(없는 아이콘은 굵은 선 아이콘을 디더로 깎아 대체) */}
+              {pixelKind ? (
+                <PixelIcon kind={pixelKind} size={58} color={toneInk.watermark} />
+              ) : (
+                <View style={{ width: 58, height: 58 }}>
+                  <Icon size={58} color={toneInk.watermark} strokeWidth={2.2} />
+                  <WatermarkDither tone={activeTone} size={58} />
+                </View>
+              )}
+            </Animated.View>
+          </View>
 
           <Pressable
             testID={testID}
@@ -288,6 +290,14 @@ const useStyles = makeStyles(() => ({
   },
   tileCore: {
     borderRadius: 0,
+    overflow: 'hidden',
+  },
+  watermarkClip: {
+    position: 'absolute',
+    top: 2,
+    bottom: 2,
+    left: 2,
+    right: 2,
     overflow: 'hidden',
   },
   tileWatermark: {

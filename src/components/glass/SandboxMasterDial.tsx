@@ -288,13 +288,13 @@ const DialTab: React.FC<{
           <View style={styles.tabCore}>
             <View pointerEvents="none" style={styles.ditherClip}>
               <TileDitherFill sel={sel} tone={ink.accent} idle={ink.text} w={fillW} h={38} />
+              <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
+                <View style={{ width: 58, height: 58 }}>
+                  <DotIcon Icon={Icon} size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
+                  <WatermarkDither tone={ink.accent} size={58} />
+                </View>
+              </Animated.View>
             </View>
-            <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
-              <View style={{ width: 58, height: 58 }}>
-                <DotIcon Icon={Icon} size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
-                <WatermarkDither tone={ink.accent} size={58} />
-              </View>
-            </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
               <DotIcon Icon={Icon} size={13} color={tab.modified ? ink.accent : ink.icon} strokeWidth={RING.stroke} />
               <Text numberOfLines={1} style={[styles.paramValueSmall, { color: tab.modified ? ink.accent : ink.text }]}>{tab.value}</Text>

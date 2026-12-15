@@ -128,13 +128,13 @@ const QuickTab: React.FC<{
           <View style={styles.tabCore}>
             <View pointerEvents="none" style={styles.ditherClip}>
               <TileDitherFill sel={sel} tone={ink.accent} idle={ink.text} w={fillW} h={38} />
+              <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
+                <View style={{ width: 54, height: 54 }}>
+                  <DotIcon Icon={Icon} size={54} color="rgba(255,255,255,0.38)" strokeWidth={1.6} />
+                  <WatermarkDither tone={ink.accent} size={54} />
+                </View>
+              </Animated.View>
             </View>
-            <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
-              <View style={{ width: 54, height: 54 }}>
-                <DotIcon Icon={Icon} size={54} color="rgba(255,255,255,0.38)" strokeWidth={1.6} />
-                <WatermarkDither tone={ink.accent} size={54} />
-              </View>
-            </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.tabLayer, { opacity: off }]}>
               <DotIcon Icon={Icon} size={13} color={ink.icon} strokeWidth={RING.stroke} />
               <Text numberOfLines={1} style={[styles.tabLabelSmall, { color: ink.text }]}>{label}</Text>
