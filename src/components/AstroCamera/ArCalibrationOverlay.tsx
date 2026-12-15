@@ -12,6 +12,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Image,
+  Modal,
   PanResponder,
   Pressable,
   ScrollView,
@@ -288,12 +289,13 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
   );
 
   return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       {/* ── 1. 보정 방식 선택 화면 ── */}
       {mode === 'choose' && (
         <View style={s.chooseBackdrop}>
           {renderHeader(L3(language, 'AR 방향 보정', 'AR Heading Calibration', 'AR 方位補正'))}
-          <GlassSurface blurred style={[s.chooseSheet, { marginBottom: Math.max(20, bottomInset * 0.45) }]}>
+          <GlassSurface blurred style={[s.chooseSheet, { marginBottom: 24 }]}>
             <View style={s.sheetHead}>
               <Text style={s.sheetTitle}>
                 {L3(language, '지금 가능한 보정 방법을 고르세요', 'Pick a calibration method', '今できる補正方法を選んでください')}
@@ -467,7 +469,7 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
             </GlassSurface>
           </View>
 
-          <GlassSurface blurred style={[s.actionDock, { bottom: Math.max(24, bottomInset * 0.45) }]}>
+          <GlassSurface blurred style={[s.actionDock, { bottom: 24 }]}>
             <Text style={s.dockHint}>
               {mode === 'sun'
                 ? L3(language, '태양을 가운데 원에 맞추고 아래 버튼을 누르세요.', 'Place the Sun inside the center circle and tap confirm.', '太陽を中央の円に合わせて確定を押してください。')
@@ -511,7 +513,7 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
             </GlassSurface>
           </View>
 
-          <GlassSurface blurred style={[s.actionDock, { bottom: Math.max(24, bottomInset * 0.45) }]}>
+          <GlassSurface blurred style={[s.actionDock, { bottom: 24 }]}>
             <View style={s.dragReadoutRow}>
               <Text style={s.dragReadoutLabel}>{L3(language, '방위 보정값', 'Yaw offset', '方位オフセット')}</Text>
               <Text style={s.dragReadoutVal}>
@@ -553,7 +555,7 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
             <View style={s.mapSightCenterDot} />
           </View>
 
-          <GlassSurface blurred style={[s.mapDock, { bottom: Math.max(18, bottomInset * 0.35) }]}>
+          <GlassSurface blurred style={[s.mapDock, { bottom: 20 }]}>
             <View style={s.mapDockHead}>
               <Text style={s.dockHintLeft}>
                 {L3(language, '눈앞 건물·봉우리를 중앙선에 맞추고 지도에서 탭하세요', 'Aim at a landmark, then tap it on the map', '目の前の目標を中央線に合わせ、地図でタップ')}
@@ -713,7 +715,7 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
             </GlassSurface>
           </View>
 
-          <GlassSurface blurred style={[s.actionDock, { bottom: Math.max(24, bottomInset * 0.45) }]}>
+          <GlassSurface blurred style={[s.actionDock, { bottom: 24 }]}>
             <PressScale
               style={s.primaryBtn}
               onPress={() => {
@@ -729,6 +731,7 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
         </View>
       )}
     </View>
+    </Modal>
   );
 };
 
