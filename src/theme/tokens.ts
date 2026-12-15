@@ -173,7 +173,7 @@ export const palettes: Record<Scheme, { color: Palette; data: DataPalette }> = {
   light: { color: lightColor, data: lightDataColor },
 };
 
-export const radius = { xs: 0, sm: 0, md: 0, lg: 0, pill: 0 } as const;
+export const radius = { xs: 2, sm: 2, md: 3, lg: 4, pill: 2 } as const;
 export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const;
 
 /** 엄지로 누르는 최소 크기(px). 이보다 작은 버튼은 hitSlop 으로 넓힙니다. */
@@ -205,11 +205,11 @@ export const type = {
 
 /** 재질 — 스타일 조각으로 바로 펼쳐 씁니다. */
 export const material = {
-  panel: { backgroundColor: color.panel, borderColor: color.border, borderWidth: 1, borderRadius: radius.lg },
-  overlay: { backgroundColor: color.overlay, borderColor: color.border, borderWidth: 1, borderRadius: radius.sm },
-  modal: { backgroundColor: color.panelRaised, borderColor: color.borderStrong, borderWidth: 1, borderRadius: radius.lg },
-  chip: { backgroundColor: 'rgba(255,255,255,0.04)', borderColor: color.border, borderWidth: 1, borderRadius: radius.xs },
-  chipOn: { backgroundColor: color.accentSoft, borderColor: color.accentLine, borderWidth: 1, borderRadius: radius.xs },
+  panel: { backgroundColor: color.panel, borderColor: color.borderStrong, borderWidth: 1.5, borderRadius: radius.lg },
+  overlay: { backgroundColor: color.overlay, borderColor: color.borderStrong, borderWidth: 1.5, borderRadius: radius.sm },
+  modal: { backgroundColor: color.panelRaised, borderColor: color.borderStrong, borderWidth: 1.5, borderRadius: radius.lg },
+  chip: { backgroundColor: 'rgba(255,255,255,0.04)', borderColor: color.border, borderWidth: 1.5, borderRadius: radius.xs },
+  chipOn: { backgroundColor: color.accentSoft, borderColor: color.accentLine, borderWidth: 1.5, borderRadius: radius.xs },
 } as const;
 
 /**

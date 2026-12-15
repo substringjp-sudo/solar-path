@@ -5,7 +5,7 @@
  */
 import React, { useMemo, useState } from 'react';
 import { ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle, Ellipse, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, G, Line, Path, Pattern, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
@@ -19,7 +19,18 @@ import type {
 } from '../../utils/learn/learnNoteData';
 import type { VisiblePlanetItem } from '../../utils/learn/timeBriefing';
 
-// ── 1. 6시간 구름 추세 스파크라인 ─────────────────────────────────────────
+// ── 1. 6시간 구름 추세 스파크라인 (2px 계단 + 디더 채움) ───────────────────
+
+const toSteppedPoints = (coords: Array<[number, number]>): string => {
+  if (coords.length === 0) return '';
+  const out: string[] = [];
+  for (let i = 0; i < coords.length; i++) {
+    const [x, y] = coords[i];
+    if (i > 0) out.push(`${x.toFixed(1)},${coords[i - 1][1].toFixed(1)}`);
+    out.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  return out.join(' ');
+};
 
 export const CloudTrendBanner: React.FC<{
   trend: CloudTrend6h;
@@ -27,20 +38,32 @@ export const CloudTrendBanner: React.FC<{
 }> = ({ trend, language }) => {
   const color = useThemeColors();
   const styles = useStyles();
-  const W = 84;
-  const H = 24;
-  const pts = useMemo(() => {
+  const W = 88;
+  const H = 26;
+  const { stepLine, stepArea, lastY } = useMemo(() => {
     const n = trend.points.length;
-    if (n <= 1) return `2,${H / 2} ${W - 2},${H / 2}`;
-    return trend.points
-      .map((pct, i) => {
-        const x = 3 + (i / (n - 1)) * (W - 6);
-        const y = H - 3 - (Math.max(0, Math.min(100, pct)) / 100) * (H - 6);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
+    if (n <= 1) {
+      const y = Math.round(H / 2);
+      return {
+        stepLine: `2,${y} ${W - 2},${y}`,
+        stepArea: `M 2 ${H - 2} L 2 ${y} L ${W - 2} ${y} L ${W - 2} ${H - 2} Z`,
+        lastY: y,
+      };
+    }
+    const coords: Array<[number, number]> = trend.points.map((pct, i) => {
+      const x = Math.round((3 + (i / (n - 1)) * (W - 6)) / 2) * 2;
+      const y = Math.round((H - 4 - (Math.max(0, Math.min(100, pct)) / 100) * (H - 8)) / 2) * 2;
+      return [x, y];
+    });
+    const line = toSteppedPoints(coords);
+    const firstX = coords[0][0];
+    const lastX = coords[coords.length - 1][0];
+    return {
+      stepLine: line,
+      stepArea: `M ${firstX} ${H - 2} L ${line.replace(/ /g, ' L ')} L ${lastX} ${H - 2} Z`,
+      lastY: coords[coords.length - 1][1],
+    };
   }, [trend.points]);
-  const lastY = H - 3 - (Math.max(0, Math.min(100, trend.endPct)) / 100) * (H - 6);
 
   return (
     <View style={styles.trendRow}>
@@ -51,15 +74,48 @@ export const CloudTrendBanner: React.FC<{
       </Text>
       <View style={styles.trendRight}>
         <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={`${trend.startPct}% -> ${trend.endPct}%`}>
-          <Polyline points={pts} fill="none" stroke={color.accent} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <Circle cx={W - 3} cy={lastY} r={3} fill={color.accent} />
+          <Defs>
+            <Pattern id="cloud-spark-dither" width={4} height={4} patternUnits="userSpaceOnUse">
+              <Rect x={0} y={0} width={2} height={2} fill={color.accent} opacity={0.38} />
+              <Rect x={2} y={2} width={2} height={2} fill={color.accent} opacity={0.26} />
+            </Pattern>
+          </Defs>
+          <Path d={stepArea} fill="url(#cloud-spark-dither)" />
+          <Polyline points={stepLine} fill="none" stroke={color.accent} strokeWidth={2} />
+          <Rect x={W - 6} y={lastY - 2.5} width={5} height={5} fill={color.accent} />
         </Svg>
       </View>
     </View>
   );
 };
 
-// ── 2. 노을 점수 · 별 한계등급 원형 도넛 2열 ───────────────────────────────
+// ── 2. 노을 점수 · 별 한계등급 픽셀 세그먼트 아크 게이지 2열 ───────────────
+
+const PixelArcGauge: React.FC<{ ratio: number; activeColor: string; dimColor: string; empty?: boolean }> = ({
+  ratio,
+  activeColor,
+  dimColor,
+  empty = false,
+}) => {
+  const segs = 14;
+  const lit = empty ? 0 : Math.max(1, Math.round(ratio * segs));
+  const cx = 28;
+  const cy = 28;
+  const r = 21;
+  const startA = Math.PI * 0.75;
+  const sweep = Math.PI * 1.5;
+  return (
+    <Svg width={56} height={56} viewBox="0 0 56 56">
+      {Array.from({ length: segs }, (_, i) => {
+        const a = startA + (i / (segs - 1)) * sweep;
+        const x = Math.round((cx + Math.cos(a) * r) / 2) * 2 - 2.5;
+        const y = Math.round((cy + Math.sin(a) * r) / 2) * 2 - 2.5;
+        return <Rect key={i} x={x} y={y} width={5} height={5} fill={i < lit ? activeColor : dimColor} />;
+      })}
+      <Rect x={22} y={42} width={12} height={2} fill={dimColor} />
+    </Svg>
+  );
+};
 
 export const ScoreRingsRow: React.FC<{
   glowScore: number | null;
@@ -73,8 +129,6 @@ export const ScoreRingsRow: React.FC<{
 }> = ({ glowScore, glowWord, glowSubLabel, glowTone, star, language, onPressGlow, onPressStar }) => {
   const color = useThemeColors();
   const styles = useStyles();
-  const R = 22;
-  const CIRC = 2 * Math.PI * R;
   const glowRatio = glowScore != null ? Math.max(0.02, Math.min(1, glowScore / 100)) : 0;
   const starRatio = Math.max(0.02, Math.min(1, star.limitMag / 6.5));
   const starTone = star.limitMag >= 5.2 ? color.success : star.limitMag >= 3.0 ? color.warning : color.danger;
@@ -82,22 +136,7 @@ export const ScoreRingsRow: React.FC<{
   return (
     <View style={styles.scoresRow}>
       <PressScale style={styles.scoreCard} onPress={onPressGlow} disabled={!onPressGlow} accessibilityRole={onPressGlow ? 'button' : 'summary'}>
-        <Svg width={56} height={56} viewBox="0 0 56 56">
-          <Circle cx={28} cy={28} r={R} fill="none" stroke={color.borderStrong} strokeWidth={6} />
-          {glowScore != null && (
-            <Circle
-              cx={28}
-              cy={28}
-              r={R}
-              fill="none"
-              stroke={glowTone}
-              strokeWidth={6}
-              strokeLinecap="round"
-              strokeDasharray={`${(glowRatio * CIRC).toFixed(1)} ${CIRC.toFixed(1)}`}
-              transform="rotate(-90 28 28)"
-            />
-          )}
-        </Svg>
+        <PixelArcGauge ratio={glowRatio} activeColor={glowTone} dimColor={color.borderStrong} empty={glowScore == null} />
         <View style={styles.scoreTextCol}>
           <Text style={styles.scoreTitle}>{L3(language, '노을 점수', 'Glow score', '夕焼けスコア')}</Text>
           <Text style={styles.scoreVal}>
@@ -109,20 +148,7 @@ export const ScoreRingsRow: React.FC<{
       </PressScale>
 
       <PressScale style={styles.scoreCard} onPress={onPressStar} disabled={!onPressStar} accessibilityRole={onPressStar ? 'button' : 'summary'}>
-        <Svg width={56} height={56} viewBox="0 0 56 56">
-          <Circle cx={28} cy={28} r={R} fill="none" stroke={color.borderStrong} strokeWidth={6} />
-          <Circle
-            cx={28}
-            cy={28}
-            r={R}
-            fill="none"
-            stroke={starTone}
-            strokeWidth={6}
-            strokeLinecap="round"
-            strokeDasharray={`${(starRatio * CIRC).toFixed(1)} ${CIRC.toFixed(1)}`}
-            transform="rotate(-90 28 28)"
-          />
-        </Svg>
+        <PixelArcGauge ratio={starRatio} activeColor={starTone} dimColor={color.borderStrong} />
         <View style={styles.scoreTextCol}>
           <Text style={styles.scoreTitle}>{L3(language, '별 한계등급', 'Star limit', '星の限界等級')}</Text>
           <Text style={styles.scoreVal}>
@@ -303,30 +329,40 @@ export const Timeline24hChart: React.FC<{
   const MARKER_Y = 224;
 
   const { samples, markers, axisTicks } = data;
-  const sunsetFuturePts: string[] = [];
-  const sunsetPastPts: string[] = [];
-  const sunsetAreaPts: string[] = [`${X(T0).toFixed(1)},${CHART_BOT}`];
-  const starFuturePts: string[] = [];
-  const starPastPts: string[] = [];
-  const starAreaPts: string[] = [`${X(T0).toFixed(1)},${CHART_BOT}`];
+  const sunsetFutureCoords: Array<[number, number]> = [];
+  const sunsetPastCoords: Array<[number, number]> = [];
+  const sunsetAllCoords: Array<[number, number]> = [];
+  const starFutureCoords: Array<[number, number]> = [];
+  const starPastCoords: Array<[number, number]> = [];
+  const starAllCoords: Array<[number, number]> = [];
 
   for (const s of samples) {
-    const px = X(s.tRel).toFixed(1);
-    const pySun = (CHART_BOT - (s.sunsetScore / 100) * CHART_H).toFixed(1);
-    const pyStar = (CHART_BOT - (s.starScore / 100) * CHART_H).toFixed(1);
-    sunsetAreaPts.push(`${px},${pySun}`);
-    starAreaPts.push(`${px},${pyStar}`);
+    const px = Math.round(X(s.tRel) / 2) * 2;
+    const pySun = Math.round((CHART_BOT - (s.sunsetScore / 100) * CHART_H) / 2) * 2;
+    const pyStar = Math.round((CHART_BOT - (s.starScore / 100) * CHART_H) / 2) * 2;
+    sunsetAllCoords.push([px, pySun]);
+    starAllCoords.push([px, pyStar]);
     if (s.tRel <= 0.01) {
-      sunsetPastPts.push(`${px},${pySun}`);
-      starPastPts.push(`${px},${pyStar}`);
+      sunsetPastCoords.push([px, pySun]);
+      starPastCoords.push([px, pyStar]);
     }
     if (s.tRel >= -0.01) {
-      sunsetFuturePts.push(`${px},${pySun}`);
-      starFuturePts.push(`${px},${pyStar}`);
+      sunsetFutureCoords.push([px, pySun]);
+      starFutureCoords.push([px, pyStar]);
     }
   }
-  sunsetAreaPts.push(`${X(T1).toFixed(1)},${CHART_BOT}`);
-  starAreaPts.push(`${X(T1).toFixed(1)},${CHART_BOT}`);
+  const sunsetFutureStep = toSteppedPoints(sunsetFutureCoords);
+  const sunsetPastStep = toSteppedPoints(sunsetPastCoords);
+  const sunsetStepAll = toSteppedPoints(sunsetAllCoords);
+  const starFutureStep = toSteppedPoints(starFutureCoords);
+  const starPastStep = toSteppedPoints(starPastCoords);
+  const starStepAll = toSteppedPoints(starAllCoords);
+  const sunsetAreaD = sunsetStepAll
+    ? `M ${X(T0).toFixed(1)} ${CHART_BOT} L ${sunsetStepAll.replace(/ /g, ' L ')} L ${X(T1).toFixed(1)} ${CHART_BOT} Z`
+    : '';
+  const starAreaD = starStepAll
+    ? `M ${X(T0).toFixed(1)} ${CHART_BOT} L ${starStepAll.replace(/ /g, ' L ')} L ${X(T1).toFixed(1)} ${CHART_BOT} Z`
+    : '';
 
   const cloudColW = Math.max(4, PW / Math.max(1, samples.length) + 0.5);
   const phaseFill = (ph: 'day' | 'dusk' | 'night') =>
@@ -373,6 +409,16 @@ export const Timeline24hChart: React.FC<{
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
+          <Defs>
+            <Pattern id="tl-sun-dither" width={4} height={4} patternUnits="userSpaceOnUse">
+              <Rect x={0} y={0} width={2} height={2} fill={dataColor.sunrise} opacity={0.34} />
+              <Rect x={2} y={2} width={2} height={2} fill={dataColor.sunrise} opacity={0.22} />
+            </Pattern>
+            <Pattern id="tl-star-dither" width={4} height={4} patternUnits="userSpaceOnUse">
+              <Rect x={0} y={0} width={2} height={2} fill={dataColor.stars} opacity={0.30} />
+              <Rect x={2} y={2} width={2} height={2} fill={dataColor.stars} opacity={0.18} />
+            </Pattern>
+          </Defs>
           {/* 낮 · 박명 · 밤 띠 */}
           <SvgText x={L} y={12} fontSize={9.5} fill={color.textMute}>
             {L3(language, '낮 · 밤', 'Day · Night', '昼・夜')}
@@ -415,28 +461,28 @@ export const Timeline24hChart: React.FC<{
               y={CHART_TOP - 4}
               width={16}
               height={MARKER_Y - CHART_TOP - 8}
-              rx={4}
+              rx={2}
               fill={dataColor.sunrise}
-              opacity={0.16}
+              opacity={0.18}
             />
           )}
 
-          {/* 별 점수 면 + 선 */}
-          <Path d={`M ${starAreaPts.join(' L ')} Z`} fill={dataColor.stars} opacity={0.16} />
-          {starPastPts.length > 1 && (
-            <Polyline points={starPastPts.join(' ')} fill="none" stroke={dataColor.stars} strokeWidth={1.6} strokeDasharray="3 3" opacity={0.7} />
+          {/* 별 점수 Bayer 디더 면 + 2px 계단 선 */}
+          {starAreaD ? <Path d={starAreaD} fill="url(#tl-star-dither)" /> : null}
+          {starPastCoords.length > 1 && (
+            <Polyline points={starPastStep} fill="none" stroke={dataColor.stars} strokeWidth={1.6} strokeDasharray="4 2" opacity={0.75} />
           )}
-          {starFuturePts.length > 1 && (
-            <Polyline points={starFuturePts.join(' ')} fill="none" stroke={dataColor.stars} strokeWidth={2} />
+          {starFutureCoords.length > 1 && (
+            <Polyline points={starFutureStep} fill="none" stroke={dataColor.stars} strokeWidth={2} />
           )}
 
-          {/* 노을 점수 면 + 선 */}
-          <Path d={`M ${sunsetAreaPts.join(' L ')} Z`} fill={dataColor.sunrise} opacity={0.2} />
-          {sunsetPastPts.length > 1 && (
-            <Polyline points={sunsetPastPts.join(' ')} fill="none" stroke={dataColor.sunrise} strokeWidth={1.6} strokeDasharray="3 3" opacity={0.7} />
+          {/* 노을 점수 Bayer 디더 면 + 2px 계단 선 */}
+          {sunsetAreaD ? <Path d={sunsetAreaD} fill="url(#tl-sun-dither)" /> : null}
+          {sunsetPastCoords.length > 1 && (
+            <Polyline points={sunsetPastStep} fill="none" stroke={dataColor.sunrise} strokeWidth={1.6} strokeDasharray="4 2" opacity={0.75} />
           )}
-          {sunsetFuturePts.length > 1 && (
-            <Polyline points={sunsetFuturePts.join(' ')} fill="none" stroke={dataColor.sunrise} strokeWidth={2} />
+          {sunsetFutureCoords.length > 1 && (
+            <Polyline points={sunsetFutureStep} fill="none" stroke={dataColor.sunrise} strokeWidth={2} />
           )}
 
           {/* 최고 노을 점 숫자 라벨 */}
@@ -509,7 +555,14 @@ export const Timeline24hChart: React.FC<{
                 {dx !== 0 && (
                   <Line x1={mx} y1={MARKER_Y - 12} x2={mx + dx} y2={MARKER_Y - 8} stroke={dataColor.sunrise} strokeWidth={1} opacity={0.6} />
                 )}
-                <Circle cx={mx + dx} cy={MARKER_Y} r={active ? 10 : 8.5} fill={active ? color.accent : dataColor.sunrise} />
+                <Rect
+                  x={mx + dx - (active ? 10 : 8.5)}
+                  y={MARKER_Y - (active ? 10 : 8.5)}
+                  width={active ? 20 : 17}
+                  height={active ? 20 : 17}
+                  rx={2}
+                  fill={active ? color.accent : dataColor.sunrise}
+                />
                 <SvgText x={mx + dx} y={MARKER_Y + 3.5} fontSize={9.5} fontFamily={mono} fontWeight="700" fill="#FFFFFF" textAnchor="middle">
                   {m.index}
                 </SvgText>
@@ -545,6 +598,8 @@ const useStyles = makeStyles((color) => ({
     flexWrap: 'wrap',
     gap: space.sm,
     backgroundColor: color.fill,
+    borderWidth: 1.5,
+    borderColor: color.borderStrong,
     borderRadius: radius.md,
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
@@ -570,6 +625,8 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     gap: space.sm,
     backgroundColor: color.fill,
+    borderWidth: 1.5,
+    borderColor: color.borderStrong,
     borderRadius: radius.md,
     padding: space.sm + 2,
   },
@@ -585,6 +642,8 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     gap: space.sm + 2,
     backgroundColor: color.fill,
+    borderWidth: 1.5,
+    borderColor: color.borderStrong,
     borderRadius: radius.md,
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
@@ -596,6 +655,8 @@ const useStyles = makeStyles((color) => ({
   gaugesWrap: { gap: space.sm },
   gaugeCard: {
     backgroundColor: color.fill,
+    borderWidth: 1.5,
+    borderColor: color.borderStrong,
     borderRadius: radius.md,
     paddingHorizontal: space.md,
     paddingVertical: space.sm + 2,
@@ -608,16 +669,16 @@ const useStyles = makeStyles((color) => ({
   gaugeTrackCol: { flex: 1, minWidth: 0, gap: 3 },
   gaugeValRow: { alignItems: 'flex-end' },
   gaugeValText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: color.text },
-  barRow: { flexDirection: 'row', height: 10, borderRadius: 0, position: 'relative', overflow: 'visible' },
-  barSeg: { height: 10, opacity: 0.6 },
+  barRow: { flexDirection: 'row', height: 10, borderRadius: 0, position: 'relative', overflow: 'visible', gap: 1.5 },
+  barSeg: { height: 10, opacity: 0.72 },
   pinMarker: {
     position: 'absolute',
     top: -4,
-    width: 6,
+    width: 4,
     height: 18,
     borderRadius: 0,
     borderWidth: 1.5,
-    marginLeft: -3,
+    marginLeft: -2,
   },
   tickRow: { flexDirection: 'row', justifyContent: 'space-between' },
   tickText: { fontFamily: mono, fontSize: 10, color: color.textMute },
@@ -625,6 +686,8 @@ const useStyles = makeStyles((color) => ({
 
   tlCard: {
     backgroundColor: color.fill,
+    borderWidth: 1.5,
+    borderColor: color.borderStrong,
     borderRadius: radius.md,
     padding: space.sm,
     gap: space.xs,

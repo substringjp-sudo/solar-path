@@ -22,7 +22,7 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { GLASS, glassFill } from '../../theme/glassTokens';
-import { TOUCH } from '../../theme/tokens';
+import { TOUCH, radius } from '../../theme/tokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { useGlassInk } from './useGlassTone';
 import { useGlassLighting, type GlassLightingState } from './glassLightingStore';
@@ -441,16 +441,16 @@ export const GlassSurface: React.FC<Props> = React.memo(({
 });
 
 const styles = StyleSheet.create({
-  base: { overflow: 'hidden', borderWidth: 0, borderRadius: 0 },
+  base: { overflow: 'hidden', borderWidth: 1.5, borderRadius: radius.md },
   flatBase: {
     overflow: 'hidden',
-    borderRadius: 0,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
   },
   frostBase: {
     overflow: 'hidden',
-    borderRadius: 0,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.lg,
+    borderWidth: 1.5,
   },
   topSheen: {
     position: 'absolute',

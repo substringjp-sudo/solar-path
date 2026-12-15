@@ -158,6 +158,7 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
           styles.tileRing,
           {
             backgroundColor: DARK.panel,
+            borderColor: active ? activeTone : DARK.borderStrong,
           },
         ]}
       >
@@ -273,12 +274,12 @@ const useStyles = makeStyles(() => ({
     width: '100%',
   },
   tileRing: {
-    borderRadius: 0,
-    borderWidth: 0,
+    borderRadius: 3,
+    borderWidth: 1.5,
     overflow: 'hidden',
   },
   tileCore: {
-    borderRadius: 0,
+    borderRadius: 2,
     overflow: 'hidden',
   },
   tileWatermark: {

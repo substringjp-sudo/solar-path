@@ -8,7 +8,7 @@
  */
 import React, { useState } from 'react';
 import { Text, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Defs, Line, Pattern, Rect, Text as SvgText } from 'react-native-svg';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { mono, space, type } from '../../theme/tokens';
 import type { Waterfall } from '../../utils/learn/scoreWaterfall';
@@ -38,14 +38,27 @@ export const WaterfallBars: React.FC<{ waterfall: Waterfall }> = ({ waterfall: w
   return (
     <View onLayout={onLayout} accessible accessibilityRole="image" accessibilityLabel={aria}>
       <Svg width={width} height={H}>
-        {lines.map((l, i) => (
-          <React.Fragment key={l.key}>
-            <Rect x={trackX} y={barY(i)} width={trackW} height={BAR_H} fill={color.fill} />
-            <Rect x={X(Math.min(l.from, l.to))} y={barY(i)} width={Math.max(1, X(Math.max(l.from, l.to)) - X(Math.min(l.from, l.to)))} height={BAR_H} fill={l.fill} />
-            <SvgText x={0} y={i * ROW + ROW / 2 + 4} fontSize={12} fill={l.bold ? color.text : color.textDim} fontWeight={l.bold ? '700' : '400'}>{l.label}</SvgText>
-            <SvgText x={width} y={i * ROW + ROW / 2 + 4} fontSize={12} fontFamily={mono} fill={l.bold ? color.text : color.textDim} fontWeight={l.bold ? '700' : '500'} textAnchor="end">{l.num}</SvgText>
-          </React.Fragment>
-        ))}
+        <Defs>
+          <Pattern id="wf-dither-cut" width={4} height={4} patternUnits="userSpaceOnUse">
+            <Rect x={2} y={0} width={2} height={2} fill={color.panel} opacity={0.28} />
+            <Rect x={0} y={2} width={2} height={2} fill={color.panel} opacity={0.18} />
+          </Pattern>
+        </Defs>
+        {lines.map((l, i) => {
+          const bx = X(Math.min(l.from, l.to));
+          const bw = Math.max(2, X(Math.max(l.from, l.to)) - bx);
+          const by = barY(i);
+          return (
+            <React.Fragment key={l.key}>
+              <Rect x={trackX} y={by} width={trackW} height={BAR_H} fill={color.fill} stroke={color.border} strokeWidth={1} />
+              <Rect x={bx} y={by} width={bw} height={BAR_H} fill={l.fill} />
+              <Rect x={bx} y={by} width={bw} height={BAR_H} fill="url(#wf-dither-cut)" />
+              <Rect x={bx + bw - 2} y={by} width={2} height={BAR_H} fill={l.fill} />
+              <SvgText x={0} y={i * ROW + ROW / 2 + 4} fontSize={12} fill={l.bold ? color.text : color.textDim} fontWeight={l.bold ? '700' : '400'}>{l.label}</SvgText>
+              <SvgText x={width} y={i * ROW + ROW / 2 + 4} fontSize={12} fontFamily={mono} fill={l.bold ? color.text : color.textDim} fontWeight={l.bold ? '700' : '500'} textAnchor="end">{l.num}</SvgText>
+            </React.Fragment>
+          );
+        })}
         {lines.map((l, i) => i === 0 ? null : (
           // 앞 줄이 끝난 자리에서, 윗 막대의 위에서 아랫 막대의 아래까지
           <Line key={`c${l.key}`} x1={X(lines[i - 1].to)} y1={barY(i - 1)} x2={X(lines[i - 1].to)} y2={barY(i) + BAR_H}

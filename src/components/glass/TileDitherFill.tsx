@@ -32,25 +32,22 @@ export const TileDitherFill: React.FC<{
     return () => sel.removeListener(id);
   }, [sel]);
 
+  if (n <= 0.001) return null;
   if (n >= 0.999) return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tone }]} />;
   if (w <= 0 || h <= 0) return null;
   const cols = Math.ceil(w / C);
   const rows = Math.ceil(h / C);
   let on = '';
-  let dots = '';
   const e = C + 0.3;
   for (let r = 0; r < rows; r++) {
     for (let q = 0; q < cols; q++) {
       const th = (B8[r & 7][q & 7] + 0.5) / 64;
       const order = th * 0.6 + (q / cols) * 0.4;
-      const cell = `M${q * C} ${r * C}h${e}v${e}h${-e}z`;
-      if (order < n) on += cell;
-      else if (q % 3 === 1 && r % 3 === 1) dots += cell;
+      if (order < n) on += `M${q * C} ${r * C}h${e}v${e}h${-e}z`;
     }
   }
   return (
     <Svg pointerEvents="none" width={w} height={h} style={StyleSheet.absoluteFill}>
-      {dots ? <Path d={dots} fill={idle} fillOpacity={0.16} /> : null}
       {on ? <Path d={on} fill={tone} /> : null}
     </Svg>
   );
