@@ -92,7 +92,7 @@ in vec2 vUv;
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragDepth;
 
-// ── 10개 고정 샘플러 (모바일 16유닛 한도 대비 6유닛 여유) ──
+// ── 11개 고정 샘플러 (모바일 16유닛 한도 대비 5유닛 여유) ──
 uniform sampler2D tWeather;       // 1. 4층 로컬 날씨 타일 (RGBA)
 uniform sampler2D tMacro;         // 2. 256x256 GPU PDE 또는 2N×N A|B 거시 기상장 (RGBA)
 uniform sampler2D tMacroLut;      // 3. 64×1 매크로 히스토그램 문턱 LUT (RGBA, LinearFilter)
@@ -103,6 +103,10 @@ uniform sampler2D tTransmittance; // 7. Bruneton 대기 태양 투과율 LUT
 uniform sampler2D tIrradiance;    // 8. Bruneton 대기 하늘 조도 LUT
 uniform sampler2D tNoiseTile;     // 9. 세포 무늬(RGB) + 가장자리 거칠기(A) 256² 타일
 uniform sampler3D tWave;          // 10. 흐린 날/비구름 3D 파동장 (R16F, 레인 0)
+uniform sampler2D tGrowth;        // 11. 4층 근거리 구름 성장 PDE 2x2 아틀라스 (R=qv, G=qc, B=w, A=m)
+uniform float uGrowthOn;
+uniform float uGrowthExtentM;
+uniform float uGrowthStrength;
 
 // ── 카메라 · 구면 지구 · 시간 업스케일 ──
 uniform mat4 uInvProj;
@@ -268,6 +272,15 @@ mediump vec4 sampleMacroPair(vec2 muv, float m) {
   vec2 c = clamp(muv, vec2(uMacroTexInfo.y), vec2(1.0 - uMacroTexInfo.y));
   if (uMacroTexInfo.x < 0.5) return texture(tMacro, c);
   return mix(texture(tMacro, vec2(c.x * 0.5, c.y)), texture(tMacro, vec2(c.x * 0.5 + 0.5, c.y)), m);
+}
+
+// 4층 근거리 구름 성장 PDE 2x2 아틀라스 샘플 (R=qv, G=qc, B=w, A=m)
+mediump vec4 sampleGrowthLane(vec2 planeM, int lane) {
+  float col = (lane == 1 || lane == 3) ? 1.0 : 0.0;
+  float row = (lane >= 2) ? 1.0 : 0.0;
+  vec2 localUv = fract(planeM / max(uGrowthExtentM, 1000.0) + 0.5);
+  vec2 atlasUv = vec2(col, row) * 0.5 + (vec2(0.5 / 128.0) + localUv * (127.0 / 128.0)) * 0.5;
+  return texture(tGrowth, atlasUv);
 }
 
 // 둘째 무늬판 B(37° 회전 · 1.618× 스케일) 및 분산 보존 혼합 (cloudFlowShader.ts 정확 일치)
@@ -570,6 +583,40 @@ mediump float evalCloudDensity(
     }
   }
 
+  // 4.5) GPU 4층 근거리 구름 성장 PDE 변조 (응결 질량 qc, 상승기류 w, 성숙도 m, 가장자리 증발 qv)
+  mediump vec4 gGrowW = vec4(0.5);
+  mediump vec4 gGrowM = vec4(0.0);
+  if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
+    mediump float gEnv = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeM));
+    mediump float gMix = clamp(uGrowthStrength * gEnv, 0.0, 0.85);
+    if (gMix > 0.001) {
+      if (inLayer.x > 0.5 && !lane0Wave) {
+        mediump vec4 gr = sampleGrowthLane(planeM, 0);
+        mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
+        cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);
+        gGrowW.x = gr.b; gGrowM.x = gr.a;
+      }
+      if (inLayer.y > 0.5) {
+        mediump vec4 gr = sampleGrowthLane(planeM, 1);
+        mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
+        cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);
+        gGrowW.y = gr.b; gGrowM.y = gr.a;
+      }
+      if (inLayer.z > 0.5) {
+        mediump vec4 gr = sampleGrowthLane(planeM, 2);
+        mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
+        cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);
+        gGrowW.z = gr.b; gGrowM.z = gr.a;
+      }
+      if (inLayer.w > 0.5) {
+        mediump vec4 gr = sampleGrowthLane(planeM, 3);
+        mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
+        cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);
+        gGrowW.w = gr.b; gGrowM.w = gr.a;
+      }
+    }
+  }
+
   // 5) 운종별 수직 단면 (gDome / gLens / gDomeL, cloudFlowShader.ts 일치)
   mediump float gTn = clamp((texture(tShape, vec3(baseUv.x * 2.0, heightM * 0.0022 + 0.31, baseUv.y * 2.0)).r - 0.7906) / 0.157, -1.5, 1.5);
   mediump vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), cov);
@@ -589,6 +636,14 @@ mediump float evalCloudDensity(
   mediump vec4 gWedge = vec4(1.0) - max(pow(max(gUp, vec4(1e-6)), vec4(0.78)), pow(max(gDn, vec4(1e-6)), vec4(0.86)) * 0.96) + 0.12 * gTn * (vec4(1.0) - cov * 0.45);
   mediump vec4 gDomeL = gRamp * clamp(gWedge, vec4(0.0), vec4(1.0));
   mediump vec4 gHs = mix(mix(gDome, gLens, clamp(uGenusMode, vec4(0.0), vec4(1.0))), gDomeL, clamp(uGenusMode - vec4(1.0), vec4(0.0), vec4(1.0)));
+
+  // 상승기류(w)와 성장 성숙도(m)에 따른 연직 돔/탑 솟구침 및 상부 모루 확산
+  if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
+    mediump vec4 wLift = clamp((gGrowW - vec4(0.5)) * 2.0, vec4(-0.6), vec4(1.0));
+    mediump vec4 topEnv = smoothstep(vec4(0.30), vec4(0.85), hf);
+    mediump vec4 upBoost = (wLift * 0.24 + gGrowM * 0.28 * topEnv) * uGrowthStrength;
+    gHs = clamp(gHs + upBoost * gRamp, vec4(0.0), vec4(1.0));
+  }
 
   // 3D 적란운(Cb) 모루(Anvil) 상층 확산 + 중층 잘록한 허리 + 일중 대류 위상 변조
   if (dot(uAnvilLanes, inLayer) > 0.001) {
@@ -798,6 +853,19 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
     cov = mix(cov, pow(gLin, gMacroEdgePow), step(vec4(-0.5), uMacroBandIdx));
   }
 
+  mediump vec4 sGrowW = vec4(0.5);
+  mediump vec4 sGrowM = vec4(0.0);
+  if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
+    mediump float gEnv = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeM));
+    mediump float gMix = clamp(uGrowthStrength * gEnv, 0.0, 0.85);
+    if (gMix > 0.001) {
+      if (inLayer.x > 0.5 && !lane0Wave) { mediump vec4 gr = sampleGrowthLane(planeM, 0); cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58), gMix), 0.0, 1.0); sGrowW.x = gr.b; sGrowM.x = gr.a; }
+      if (inLayer.y > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 1); cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58), gMix), 0.0, 1.0); sGrowW.y = gr.b; sGrowM.y = gr.a; }
+      if (inLayer.z > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 2); cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58), gMix), 0.0, 1.0); sGrowW.z = gr.b; sGrowM.z = gr.a; }
+      if (inLayer.w > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 3); cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58), gMix), 0.0, 1.0); sGrowW.w = gr.b; sGrowM.w = gr.a; }
+    }
+  }
+
   mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
   mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-6)), max(uGenusTop, vec4(0.05)));
   mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28, vec4(0.16), vec4(0.72));
@@ -808,6 +876,11 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   mediump vec4 gDn = clamp((gCoreH - hf) / max(gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
   mediump vec4 gDomeL = gRamp * clamp(vec4(1.0) - max(pow(max(gUp, vec4(1e-6)), vec4(0.78)), pow(max(gDn, vec4(1e-6)), vec4(0.86)) * 0.96), vec4(0.0), vec4(1.0));
   mediump vec4 gHs = mix(mix(gDome, gLens, clamp(uGenusMode, vec4(0.0), vec4(1.0))), gDomeL, clamp(uGenusMode - vec4(1.0), vec4(0.0), vec4(1.0)));
+  if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
+    mediump vec4 wLift = clamp((sGrowW - vec4(0.5)) * 2.0, vec4(-0.6), vec4(1.0));
+    mediump vec4 topEnv = smoothstep(vec4(0.30), vec4(0.85), hf);
+    gHs = clamp(gHs + (wLift * 0.24 + sGrowM * 0.28 * topEnv) * uGrowthStrength * gRamp, vec4(0.0), vec4(1.0));
+  }
 
   mediump vec4 covPow = pow(max(cov, vec4(1e-4)), uDensPow);
   mediump vec4 gDens = clamp((cov - (vec4(1.0) - gHs)) * max(uGenusEdge, vec4(1.0)), vec4(0.0), vec4(1.0)) * covPow * smoothstep(vec4(0.0), vec4(2.0 / 255.0), cov);
@@ -1710,6 +1783,10 @@ export interface CustomCloudRenderInput {
   orographicP?: Vector4;
   anvilLanes?: Vector4;
   convectionPhase?: number;
+  growthTex?: Texture | null;
+  growthOn?: boolean;
+  growthExtentM?: number;
+  growthStrength?: number;
   fastScrub?: boolean;
 }
 
@@ -1828,6 +1905,10 @@ export function createCustomCloudPass(
       tIrradiance: { value: fallbackZero },
       tNoiseTile: { value: fallbackOne },
       tWave: { value: fallbackWave3D },
+      tGrowth: { value: fallbackZero },
+      uGrowthOn: { value: 0 },
+      uGrowthExtentM: { value: 24000 },
+      uGrowthStrength: { value: 0.55 },
       uInvProj: { value: new Matrix4() },
       uCamToEcef: { value: new Matrix4() },
       uCamPosEcef: { value: new Vector3() },
@@ -2071,6 +2152,10 @@ export function createCustomCloudPass(
       u.tIrradiance.value = input.irradianceTex ?? fallbackZero;
       u.tNoiseTile.value = input.noiseTileTex ?? fallbackOne;
       u.tWave.value = input.waveTex ?? fallbackWave3D;
+      u.tGrowth.value = input.growthTex ?? fallbackZero;
+      u.uGrowthOn.value = input.growthOn && input.growthTex ? 1 : 0;
+      u.uGrowthExtentM.value = input.growthExtentM ?? 24000;
+      u.uGrowthStrength.value = input.growthStrength ?? 0.55;
       (u.uInvProj.value as Matrix4).copy(input.invProj);
       (u.uCamToEcef.value as Matrix4).copy(input.camToEcef);
       (u.uCamPosEcef.value as Vector3).copy(input.camPosEcef);

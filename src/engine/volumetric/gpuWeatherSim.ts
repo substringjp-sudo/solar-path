@@ -50,7 +50,7 @@ const PDE_STEP_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 
-uniform sampler2D uStateTex;    // 직전 스텝 상태 (R=low, G=mid, B=high, A=1)
+uniform sampler2D uStateTex;    // 직전 스텝 상태 (R=low, G=mid, B=high, A=q_meso 수증기 잠재량)
 uniform sampler2D uNwpPairTex;  // 동화된 NWP 거시 격자 (2n×n A|B 쌍 또는 n×n)
 uniform float uNwpMix;          // A→B 시간 보간 계수 [0..1]
 uniform float uInitMode;        // 1.0이면 NWP 배경장으로 즉시 초기화
@@ -69,6 +69,8 @@ uniform vec2 uWindHigh;
 uniform vec3 uDiffK;            // CFL-안전 확산 가중치 (low, mid, high)
 uniform float uNudgeAlpha;      // 배경장 완화 계수 1 - exp(-dt / tau)
 uniform float uCurlAmpKmH;      // 중규모 비발산 와도 섭동 진폭 (km/h)
+uniform float uBaseMoisture;    // 동화된 열역학 기저 수증기 잠재량 [0..1]
+uniform float uInstability;     // 대기 불안정도 (CAPE 기반) [0..1]
 
 // 선택적 DEM 지형 강제 상승/푄 효과
 uniform float uDemOn;
@@ -134,42 +136,46 @@ float sampleDemMeters(vec2 simUv, out float insideW) {
 
 void main() {
   vec3 nwp = sampleNwp(vUv);
+  float qTarget = clamp(mix(uBaseMoisture, max(nwp.r, nwp.g * 0.8), 0.45), 0.0, 1.0);
 
   if (uInitMode > 0.5) {
-    gl_FragColor = vec4(clamp(nwp, 0.0, 1.0), 1.0);
+    gl_FragColor = vec4(clamp(nwp, 0.0, 1.0), qTarget);
     return;
   }
 
-  // 1. 층별 Semi-Lagrangian RK2 이류
+  // 1. 층별 Semi-Lagrangian RK2 이류 (저층 바람으로 중규모 수증기장 A 도 함께 이류)
   vec2 uvL = backtraceUv(vUv, uWindLow, uDtHours);
   vec2 uvM = backtraceUv(vUv, uWindMid, uDtHours);
   vec2 uvH = backtraceUv(vUv, uWindHigh, uDtHours);
 
-  float cL = texture2D(uStateTex, uvL).r;
+  vec4 sLow = texture2D(uStateTex, uvL);
+  float cL = sLow.r;
+  float qAdv = sLow.a;
   float cM = texture2D(uStateTex, uvM).g;
   float cH = texture2D(uStateTex, uvH).b;
   vec3 adv = vec3(cL, cM, cH);
 
-  // 2. CFL-안전 5점 라플라시안 확산 (격자 빈틈 및 이음매 평활화)
+  // 2. CFL-안전 5점 라플라시안 확산 (격자 빈틈 및 수증기장 평활화)
   vec2 dx = vec2(uTexelSize.x, 0.0);
   vec2 dy = vec2(0.0, uTexelSize.y);
-  vec3 cCenter = texture2D(uStateTex, vUv).rgb;
-  vec3 cLap = 0.25 * (
-    texture2D(uStateTex, clamp(vUv + dx, vec2(0.002), vec2(0.998))).rgb +
-    texture2D(uStateTex, clamp(vUv - dx, vec2(0.002), vec2(0.998))).rgb +
-    texture2D(uStateTex, clamp(vUv + dy, vec2(0.002), vec2(0.998))).rgb +
-    texture2D(uStateTex, clamp(vUv - dy, vec2(0.002), vec2(0.998))).rgb
-  ) - cCenter;
-  vec3 nextC = adv + uDiffK * cLap;
+  vec4 sCenter = texture2D(uStateTex, vUv);
+  vec4 sLap = 0.25 * (
+    texture2D(uStateTex, clamp(vUv + dx, vec2(0.002), vec2(0.998))) +
+    texture2D(uStateTex, clamp(vUv - dx, vec2(0.002), vec2(0.998))) +
+    texture2D(uStateTex, clamp(vUv + dy, vec2(0.002), vec2(0.998))) +
+    texture2D(uStateTex, clamp(vUv - dy, vec2(0.002), vec2(0.998)))
+  ) - sCenter;
+  vec3 nextC = adv + uDiffK * sLap.rgb;
+  float nextQ = qAdv + 0.16 * sLap.a;
 
-  // 3. 동화된 NWP 배경장으로의 연속 너징 (경계/장기 발산 방지)
-  // 도메인 가장자리(유입 경계)에서는 배경장 가중치를 높여 경계 아티팩트 제거
+  // 3. 동화된 NWP 배경장 및 열역학 수증기장으로의 연속 너징 (경계/장기 발산 방지)
   vec2 edgeDist = min(vUv, 1.0 - vUv);
   float edgeBlend = 1.0 - smoothstep(0.015, 0.08, min(edgeDist.x, edgeDist.y));
   float alpha = clamp(max(uNudgeAlpha, edgeBlend * 0.65), 0.0, 1.0);
   nextC = mix(nextC, nwp, alpha);
+  nextQ = mix(nextQ, qTarget, alpha);
 
-  // 4. 선택적 지형 강제 상승(풍상 응결) 및 푄(풍하 건조) 항
+  // 4. 선택적 지형 강제 상승(풍상 수증기 수렴·응결) 및 푄(풍하 건조) 항
   if (uDemOn > 0.5 && uOroStrength > 1e-4) {
     float cellM = max(500.0, (uExtentKm * 1000.0) * uTexelSize.x);
     float wE = 0.0, wW = 0.0, wN = 0.0, wS = 0.0;
@@ -180,20 +186,25 @@ void main() {
     float insideW = min(min(wE, wW), min(wN, wS));
     if (insideW > 1e-4) {
       vec2 gradH = vec2(hE - hW, hN - hS) / (2.0 * cellM);
-      // w_oro = v_low(m/s) · ∇h (m/s 상승기류)
       vec2 windLowMs = uWindLow / 3.6;
       float wOro = dot(windLowMs, gradH);
-      // GLSL ES 1.00/3.00 공용 부드러운 홀함수 포화 (x / sqrt(1 + x^2))
       float xOro = clamp(wOro * 3.5, -6.0, 6.0);
       float oroSat = xOro / sqrt(1.0 + xOro * xOro);
       float oroDelta = oroSat * insideW * uOroStrength * clamp(uDtHours * 4.0, 0.0, 1.0);
-      // 수증기가 어느 정도 있을 때 응결이 잘 일어나도록 저·중층에 차등 적용
-      nextC.r += oroDelta * (0.35 + 0.65 * nextC.r);
-      nextC.g += oroDelta * 0.45 * (0.25 + 0.75 * nextC.g);
+      nextQ = clamp(nextQ + oroDelta * (0.45 + 0.55 * nextQ), 0.0, 1.0);
+      float moistBoost = 0.55 + 0.65 * nextQ;
+      nextC.r += oroDelta * moistBoost * (0.35 + 0.65 * nextC.r);
+      nextC.g += oroDelta * moistBoost * 0.45 * (0.25 + 0.75 * nextC.g);
     }
   }
 
-  gl_FragColor = vec4(clamp(nextC, 0.0, 1.0), 1.0);
+  // 5. 과포화 수증기 → 저·중층 응결 피드백 (불안정도가 높을수록 완만하게 강화)
+  float stepW = clamp(uDtHours * 4.0, 0.0, 1.0);
+  float condFb = clamp((nextQ - 0.62) * (0.04 + 0.06 * uInstability) * stepW, -0.02, 0.03);
+  nextC.r += condFb;
+  nextC.g += condFb * 0.45;
+
+  gl_FragColor = vec4(clamp(nextC, 0.0, 1.0), clamp(nextQ, 0.0, 1.0));
 }
 `;
 
@@ -228,6 +239,10 @@ export interface GpuWeatherStepParams {
   nudgeTauSec?: number;
   /** 중규모 와도 섭동 진폭(km/h, 기본 6 km/h) */
   curlAmpKmH?: number;
+  /** 동화된 열역학 기저 수증기 잠재량 [0..1] */
+  baseMoisture?: number;
+  /** 대기 불안정도 (CAPE 기반) [0..1] */
+  instability?: number;
   /** 강제 초기화 여부 (위치·날짜 점프 시) */
   forceReset?: boolean;
 }
@@ -310,6 +325,8 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWea
         uDiffK: { value: { x: 0.14, y: 0.12, z: 0.10 } },
         uNudgeAlpha: { value: 0.15 },
         uCurlAmpKmH: { value: 6.0 },
+        uBaseMoisture: { value: 0.55 },
+        uInstability: { value: 0.25 },
         uDemOn: { value: 0 },
         uDemTex: { value: null },
         uDemScaleM: { value: 0 },
@@ -392,6 +409,8 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWea
       (u.uWindHigh.value as Vector2).set(params.windHigh[0], params.windHigh[1]);
       u.uNudgeAlpha.value = nudgeAlpha;
       u.uCurlAmpKmH.value = params.curlAmpKmH ?? 6.0;
+      u.uBaseMoisture.value = Math.max(0, Math.min(1, params.baseMoisture ?? 0.55));
+      u.uInstability.value = Math.max(0, Math.min(1, params.instability ?? 0.25));
 
       // 이전 렌더러 상태 보존 후 단일 fullscreen quad 패스 실행 (readPixels 0회)
       const prevTarget = r.getRenderTarget();

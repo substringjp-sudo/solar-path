@@ -211,6 +211,10 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     orographicP,
     anvilLanes,
     convectionPhase: 0.5,
+    growthTex: null,
+    growthOn: false,
+    growthExtentM: 24000,
+    growthStrength: 0.55,
     fastScrub: false,
   };
 

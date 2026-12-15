@@ -16,6 +16,7 @@ import { sharedWeatherCpuCache, textureToWeatherCpuEntry, touchWeatherCpuCache, 
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { cellLanes } from './cloudCells';
 import { createExposureMeter, meterSmooth } from './exposureMeter';
+import type { ThermoInput } from './cloudPhysics';
 import { flowParam } from './cloudFlowShader';
 import { macroLutVectors, makeMacroTexture, makeMacroTextureFromBytes } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, type MacroSample } from '../../utils/weather/macroField';
@@ -26,7 +27,7 @@ import { createUnifiedFrameState } from './unifiedFrame';
 import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
-  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, gpuFarSun, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
+  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, gpuFarSun, gpuCloudGrowthSim, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
   const uFrame = createUnifiedFrameState(customCloudPass.texture, sun, atmosphereParams.solarIrradiance);
 
 
@@ -692,7 +693,47 @@ export function runVolStage2(c: VolC2) {
       }
     }
   };
-  /** 매 프레임 GPU 핑퐁 FBO 에서 2D 중규모 기상 PDE(이류·확산·NWP 너징·지형) 1스텝을 실행하고 통합 프레임 상태(uFrame)와 매크로 텍스처를 갱신합니다. */
+  // Zero-GC 열역학 수증기/불안정도 변환 스크래치 (동화된 VolumetricSceneInput.thermo → GPU PDE 입력)
+  const thermoScratch = { moisture: 0.55, instability: 0.25 };
+  const thermoMoistureOf = (th?: ThermoInput) => {
+    if (!th) {
+      thermoScratch.moisture = 0.55;
+      thermoScratch.instability = 0.25;
+      return thermoScratch;
+    }
+    let qSum = 0;
+    let qW = 0;
+    if (typeof th.t2mC === 'number' && typeof th.td2mC === 'number' && Number.isFinite(th.t2mC) && Number.isFinite(th.td2mC)) {
+      const spread = Math.max(0, th.t2mC - th.td2mC);
+      const rhSurf = Math.exp(-spread / 18.0);
+      qSum += rhSurf * 0.45;
+      qW += 0.45;
+    }
+    if (th.rhLevels && th.rhLevels.length > 0) {
+      let rhAcc = 0;
+      let rhN = 0;
+      for (let i = 0; i < th.rhLevels.length; i++) {
+        const v = th.rhLevels[i];
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          rhAcc += v > 1.5 ? v / 100 : v;
+          rhN++;
+        }
+      }
+      if (rhN > 0) {
+        qSum += (rhAcc / rhN) * 0.55;
+        qW += 0.55;
+      }
+    }
+    let moisture = qW > 0 ? qSum / qW : 0.55;
+    if (typeof th.precipMm === 'number' && Number.isFinite(th.precipMm) && th.precipMm > 0) {
+      moisture = Math.min(1, moisture + Math.min(0.22, th.precipMm * 0.045));
+    }
+    const cape = typeof th.capeJkg === 'number' && Number.isFinite(th.capeJkg) ? Math.max(0, th.capeJkg) : 200;
+    thermoScratch.moisture = Math.max(0.08, Math.min(1, moisture));
+    thermoScratch.instability = Math.max(0, Math.min(1, cape / 1800));
+    return thermoScratch;
+  };
+  /** 매 프레임 GPU 핑퐁 FBO 에서 2D 중규모 기상 PDE(이류·확산·NWP 너징·지형·수증기 A) 1스텝을 실행하고 통합 프레임 상태(uFrame)와 매크로 텍스처를 갱신합니다. */
   const stepGpuWeather = (dtSec: number, forceReset = false) => {
     if (!vst.macro || !vst.lastInput) {
       uFrame.macroTex = null;
@@ -717,6 +758,7 @@ export function runVolStage2(c: VolC2) {
     fillBandWind('low', uFrame.windLow);
     fillBandWind('mid', uFrame.windMid);
     fillBandWind('high', uFrame.windHigh);
+    const tm = thermoMoistureOf(vst.lastInput.thermo);
     const simTex = gpuWeatherSim.step(renderer, {
       nwpPairTex: pairTex,
       nwpMix: mix,
@@ -725,6 +767,8 @@ export function runVolStage2(c: VolC2) {
       windLow: uFrame.windLow,
       windMid: uFrame.windMid,
       windHigh: uFrame.windHigh,
+      baseMoisture: tm.moisture,
+      instability: tm.instability,
       forceReset,
     });
     if (!simTex) {
@@ -740,6 +784,73 @@ export function runVolStage2(c: VolC2) {
     }
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (au?.get('farMacroTexAB')) au.get('farMacroTexAB')!.value = simTex;
+  };
+  // Zero-GC 스크래치 버퍼 (4층 근거리 구름 성장 PDE 입력용)
+  const growthWindU: [number, number, number, number] = [0, 0, 0, 0];
+  const growthWindV: [number, number, number, number] = [0, 0, 0, 0];
+  const growthRegime: [number, number, number, number] = [0, 0, 0, 0];
+  const growthBuoyancy: [number, number, number, number] = [0.5, 0.5, 0.5, 0.5];
+  const growthCover: [number, number, number, number] = [0, 0, 0, 0];
+  const growthActive: [number, number, number, number] = [0, 0, 0, 0];
+  /** 매 프레임 GPU 핑퐁 FBO(2×2 아틀라스)에서 4층 근거리 구름 생성·성장 PDE 를 1스텝 실행합니다 (readPixels 0회). */
+  const stepGpuCloudGrowth = (dtSec: number, forceReset = false) => {
+    if (opt.cloudEngine !== 'custom' || !gpuCloudGrowthSim.active || !vst.weather || !vst.lastInput) return;
+    if (!forceReset && vst.isInteracting) return;
+    const tm = thermoMoistureOf(vst.lastInput.thermo);
+    const fx = vst.customFx;
+    let convPhase = 0.5;
+    if (fx.convectionPhase === 'auto') {
+      const d = vst.lastInput.date;
+      const solarH = ((d.getUTCHours() + d.getUTCMinutes() / 60 + vst.lastInput.lon / 15) % 24 + 24) % 24;
+      convPhase = 0.25 + 0.70 * Math.exp(-Math.pow((solarH - 15.0) / 4.2, 2));
+    } else if (Number.isFinite(fx.convectionPhase)) {
+      convPhase = Math.max(0, Math.min(1, fx.convectionPhase));
+    }
+    let anyActive = false;
+    for (let i = 0; i < 4; i++) {
+      const cl = clouds.cloudLayers[i];
+      const inp = vst.lastInput.layers[i];
+      const g = opt.genus ? vst.genLayers[i] : null;
+      const act = !!(cl && inp && cl.height > 0 && cl.densityScale > 0 && inp.cover > 0);
+      growthActive[i] = act ? 1 : 0;
+      if (!act) {
+        growthWindU[i] = 0; growthWindV[i] = 0; growthRegime[i] = 2; growthBuoyancy[i] = 0.2; growthCover[i] = 0;
+        continue;
+      }
+      anyActive = true;
+      growthWindU[i] = g ? flowParam(g, 'windU', 0) : 0;
+      growthWindV[i] = g ? flowParam(g, 'windV', 0) : 0;
+      growthCover[i] = Math.max(0, Math.min(1, inp.cover));
+      const gen = g?.genus;
+      if (gen === 'cb' || gen === 'cbanvil') { growthRegime[i] = 0; growthBuoyancy[i] = 1.0; }
+      else if (gen === 'cg') { growthRegime[i] = 0; growthBuoyancy[i] = 0.85; }
+      else if (gen === 'cu') { growthRegime[i] = 0; growthBuoyancy[i] = 0.65; }
+      else if (gen === 'sc' || gen === 'ac') { growthRegime[i] = 1; growthBuoyancy[i] = 0.45; }
+      else if (gen === 'ci' || gen === 'cs') { growthRegime[i] = 3; growthBuoyancy[i] = 0.15; }
+      else { growthRegime[i] = 2; growthBuoyancy[i] = 0.25; }
+    }
+    if (!anyActive) return;
+    const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
+    const macroMix = uFrame.macroOn ? uFrame.macroMix : (vst.macro?.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0);
+    const macroExtentKm = vst.macro ? vst.macro.extentKm : 768;
+    gpuCloudGrowthSim.step(renderer, {
+      seedTex: vst.weather,
+      macroTex,
+      macroMix,
+      macroExtentKm,
+      tileKm: GENUS_TILE_KM,
+      dtSec,
+      baseMoisture: tm.moisture,
+      instability: tm.instability,
+      convectionPhase: convPhase,
+      windU: growthWindU,
+      windV: growthWindV,
+      regime: growthRegime,
+      buoyancy: growthBuoyancy,
+      targetCover: growthCover,
+      activeLanes: growthActive,
+      forceReset,
+    });
   };
   // Zero-GC 스크래치 버퍼 (매 프레임 GPU 원거리 태양광 추적기 입력용)
   const farSunInvNue = new Matrix4();
@@ -1088,6 +1199,10 @@ export function runVolStage2(c: VolC2) {
     ci.rainShaftIntensity = rainInt;
     ci.rainBaseM = lowestRainBaseM;
     ci.convectionPhase = convPhase;
+    ci.growthTex = gpuCloudGrowthSim.active ? gpuCloudGrowthSim.texture : null;
+    ci.growthOn = !!ci.growthTex;
+    ci.growthExtentM = GENUS_TILE_KM * 1000;
+    ci.growthStrength = 0.55;
     ci.fastScrub = vst.isScrubbing;
 
     const baseMaxSteps = Math.max(48, Math.min(112, Math.round(clouds.clouds.maxIterationCount * 0.75)));
@@ -1105,11 +1220,12 @@ export function runVolStage2(c: VolC2) {
     aerial.shadow = null;
     aerial.shadowLength = null;
   };
-  /** 단일 통합 프레임 단계: 해 굽기 → 점측광 → GPU 중규모 기상 PDE → 자체 볼륨 구름 패스를 공유 상태(uFrame)로 유기적 실행. */
+  /** 단일 통합 프레임 단계: 해 굽기 → 점측광 → GPU 중규모 기상 PDE → 4층 구름 성장 PDE → 원거리 일사 → 자체 볼륨 구름 패스. */
   const stepUnifiedFrame = (dt: number) => {
     stepSunBake();
     stepSunSpot(dt);
     stepGpuWeather(dt);
+    stepGpuCloudGrowth(dt);
     stepGpuFarSun();
     stepCustomClouds(dt);
   };
