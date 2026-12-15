@@ -36,6 +36,7 @@ export interface WasmBakeNativeLike {
   connectedSeaMask(size: number, rgbaBytes: Uint8Array): Uint8Array | null;
   arHorizonProfile(ints: number[], scalars: number[], fineRgba: Uint8Array, coarseRgba: Uint8Array): Uint8Array | null;
   rasterizeUrbanMaskFromPbf(ints: number[], scalars: number[], tileMeta: number[], tileBytes: Uint8Array): Promise<Uint8Array | null>;
+  assimilateMacroRing(ints: number[], scalars: number[], stations: number[], ring: number[]): Uint8Array | null;
 }
 
 interface EmscriptenBakeModule {
@@ -73,6 +74,7 @@ interface EmscriptenBakeModule {
   _wasm_connected_sea_mask(size: number, rgbaPtr: number): number;
   _wasm_ar_horizon_profile(ivPtr: number, scPtr: number, finePtr: number, coarsePtr: number): number;
   _wasm_rasterize_urban_mask_from_pbf(ivPtr: number, scPtr: number, metaPtr: number, tilePtr: number, totalLen: number): number;
+  _wasm_assimilate_macro_ring(ivPtr: number, scPtr: number, stPtr: number, rgPtr: number): number;
 }
 
 let cachedAdapter: WasmBakeNativeLike | null = null;
@@ -255,6 +257,14 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       const bPtr = allocU8(tileBytes);
       try { return readOut(mod._wasm_rasterize_urban_mask_from_pbf(ivPtr, scPtr, mPtr, bPtr, tileBytes.byteLength)); }
       finally { freeAll(ivPtr, scPtr, mPtr, bPtr); }
+    },
+    assimilateMacroRing: (ints, scalars, stations, ring) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const stPtr = allocF64(stations);
+      const rgPtr = allocF64(ring);
+      try { return readOut(mod._wasm_assimilate_macro_ring(ivPtr, scPtr, stPtr, rgPtr)); }
+      finally { freeAll(ivPtr, scPtr, stPtr, rgPtr); }
     },
   };
 }

@@ -59,6 +59,7 @@ class NativeBakeModule : Module() {
   private external fun nativeConnectedSeaMask(size: Int, rgbaBytes: ByteArray): ByteArray?
   private external fun nativeArHorizonProfile(ints: IntArray, scalars: DoubleArray, fineRgba: ByteArray, coarseRgba: ByteArray): ByteArray?
   private external fun nativeRasterizeUrbanMaskFromPbf(ints: IntArray, scalars: DoubleArray, tileMeta: IntArray, tileBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeAssimilateMacroRing(ints: IntArray, scalars: DoubleArray, stations: DoubleArray, ring: DoubleArray): ByteArray?
 
   /**
    * 세대 번호 기반 latest-wins 실행기:
@@ -301,6 +302,12 @@ class NativeBakeModule : Module() {
       runLatestWins(CH_URBAN, gen) { activeGen ->
         nativeRasterizeUrbanMaskFromPbf(ints.toIntArray(), scalars.toDoubleArray(), tileMeta.toIntArray(), tileBytes, activeGen)
       }
+    }
+    Function("assimilateMacroRing") { ints: List<Int>, scalars: List<Double>, stations: List<Double>, ring: List<Double> ->
+      nativeAssimilateMacroRing(ints.toIntArray(), scalars.toDoubleArray(), stations.toDoubleArray(), ring.toDoubleArray())
+    }
+    AsyncFunction("assimilateMacroRingAsync") { ints: List<Int>, scalars: List<Double>, stations: List<Double>, ring: List<Double> ->
+      nativeAssimilateMacroRing(ints.toIntArray(), scalars.toDoubleArray(), stations.toDoubleArray(), ring.toDoubleArray())
     }
   }
 }

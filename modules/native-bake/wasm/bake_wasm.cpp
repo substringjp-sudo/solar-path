@@ -26,6 +26,7 @@
 #include "../android/src/main/cpp/globe_bake.h"
 #include "../android/src/main/cpp/global_cloud_bake.h"
 #include "../android/src/main/cpp/regional_terrain_bake.h"
+#include "../android/src/main/cpp/assimilation_bake.h"
 
 namespace {
 std::vector<uint8_t> g_out;
@@ -340,5 +341,18 @@ WASM_EXPORT uint32_t wasm_rasterize_urban_mask_from_pbf(
   g_out = bake::rasterizeUrbanMaskFromPbfPacked(
       size, pSize, bldSize, sc[0], sc[1], sc[2], sc[3],
       tileCount, tileMeta, tileBytes, (size_t)totalLen);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_assimilate_macro_ring(
+    const int32_t* iv, const double* sc, const double* st, const double* rg) {
+  if (!iv || !sc || !rg) { g_out.clear(); return 0; }
+  int nLow = iv[0], nMid = iv[1], nStations = iv[2];
+  int totalPts = nLow + nMid;
+  if (nLow < 0 || nMid < 0 || nStations < 0 || totalPts <= 0) { g_out.clear(); return 0; }
+  g_out.resize(((size_t)totalPts + 1) * sizeof(double));
+  double* outD = reinterpret_cast<double*>(g_out.data());
+  int used = bake::assimilateMacroRingCpp(nLow, nMid, nStations, sc, nStations > 0 ? st : nullptr, rg, outD);
+  outD[(size_t)totalPts] = (double)used;
   return (uint32_t)g_out.size();
 }

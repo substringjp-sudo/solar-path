@@ -66,6 +66,8 @@ export interface NativeBakeNative {
   arHorizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, coarseRgba: Uint8Array): unknown;
   arHorizonProfileAsync?(ints: number[], scalars: number[], fineRgba: Uint8Array, coarseRgba: Uint8Array): Promise<unknown>;
   rasterizeUrbanMaskFromPbf?(ints: number[], scalars: number[], tileMeta: number[], tileBytes: Uint8Array, gen?: number): Promise<unknown>;
+  assimilateMacroRing?(ints: number[], scalars: number[], stations: number[], ring: number[]): unknown;
+  assimilateMacroRingAsync?(ints: number[], scalars: number[], stations: number[], ring: number[]): Promise<unknown>;
 }
 
 const ExpoNative = loadExpoNative();
@@ -1754,6 +1756,91 @@ export async function nativeRasterizeUrbanMaskFromPbf(args: {
     const copy = new Uint8Array(raw.byteLength);
     copy.set(raw);
     return copy;
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeAssimilateMacroRingOut {
+  lowCovers: Float64Array;
+  midCovers: Float64Array;
+  used: number;
+}
+
+/**
+ * 거시 운량 고리 변분 자료동화(3D-Var + Advection-Diffusion-OU + Huber-IRLS, 동기 C++/WASM).
+ * 미지원/실패 시 null — 호출 측(dataAssimilation.ts)이 동일 수식의 JS 경로로 자동 폴백합니다.
+ */
+export function nativeAssimilateMacroRingSync(args: {
+  nLow: number;
+  nMid: number;
+  nStations: number;
+  scalars: readonly number[];
+  stations: readonly number[];
+  ring: readonly number[];
+}): NativeAssimilateMacroRingOut | null {
+  const b = getBackend();
+  if (typeof b?.assimilateMacroRing !== 'function') return null;
+  const totalPts = args.nLow + args.nMid;
+  if (totalPts <= 0) return null;
+  try {
+    const raw = toBytes(
+      b.assimilateMacroRing(
+        [args.nLow, args.nMid, args.nStations],
+        Array.from(args.scalars),
+        Array.from(args.stations),
+        Array.from(args.ring),
+      ),
+      (totalPts + 1) * 8,
+    );
+    if (!raw) return null;
+    const aligned = new Uint8Array(raw.length);
+    aligned.set(raw);
+    const f64 = new Float64Array(aligned.buffer);
+    return {
+      lowCovers: f64.subarray(0, args.nLow),
+      midCovers: f64.subarray(args.nLow, totalPts),
+      used: Math.round(f64[totalPts]),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 거시 운량 고리 변분 자료동화(비동기 C++ 워커 스레드). 미지원 시 동기 폴백. */
+export async function nativeAssimilateMacroRingAsync(args: {
+  nLow: number;
+  nMid: number;
+  nStations: number;
+  scalars: readonly number[];
+  stations: readonly number[];
+  ring: readonly number[];
+}): Promise<NativeAssimilateMacroRingOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.assimilateMacroRingAsync !== 'function') {
+    return nativeAssimilateMacroRingSync(args);
+  }
+  const totalPts = args.nLow + args.nMid;
+  if (totalPts <= 0) return null;
+  try {
+    const raw = toBytes(
+      await b.assimilateMacroRingAsync(
+        [args.nLow, args.nMid, args.nStations],
+        Array.from(args.scalars),
+        Array.from(args.stations),
+        Array.from(args.ring),
+      ),
+      (totalPts + 1) * 8,
+    );
+    if (!raw) return null;
+    const aligned = new Uint8Array(raw.length);
+    aligned.set(raw);
+    const f64 = new Float64Array(aligned.buffer);
+    return {
+      lowCovers: f64.subarray(0, args.nLow),
+      midCovers: f64.subarray(args.nLow, totalPts),
+      used: Math.round(f64[totalPts]),
+    };
   } catch {
     return null;
   }

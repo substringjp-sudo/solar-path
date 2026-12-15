@@ -6,6 +6,7 @@
 import { findPresetTerrain } from '../terrain/presetTerrains';
 import { EARTH_RADIUS_KM, EARTH_RADIUS_EFFECTIVE_M, TERRAIN_CURVATURE_MODEL } from '../earth';
 import { BLEND_MODELS_PARAM, blendHourly } from './modelBlend';
+import { FLATBUFFERS_FORMAT_PARAM, parseOpenMeteoResponse } from './openMeteoFlatBuffers';
 import { CANARY_VARIABLE, ringCacheKey } from '../cache/cachePolicy';
 import { localDateString } from '../localDate';
 import { fetchSatelliteIrradiance, attachSatelliteIrradiance } from './satelliteIrradiance';
@@ -57,6 +58,10 @@ export interface CloudData {
   high: number;
   /** 모델이 스스로 낸 총운량(%). `HourlyCloudData.total` 주석 참고. */
   total?: number;
+  /** 다중 수치예보 모델(ECMWF·ICON) 간 1σ 운량 불일치(%p). 자료동화 배경오차 공분산(B_ens)에 사용. */
+  spreadLow?: number;
+  spreadMid?: number;
+  spreadHigh?: number;
   /** 층별 실제 높이(km). 관측점에서만 채워집니다. */
   layerAltLowKm?: number;
   layerAltMidKm?: number;
@@ -221,6 +226,10 @@ export interface HourlyCloudData {
    * 앱의 `cloudWeight`(0.95/0.55/0.25 가중합) 24.3.
    */
   total?: number[];
+  /** 다중 모델(ECMWF·ICON) 간 1σ 운량 불일치(%p). 관측점에서만 채워집니다. */
+  spreadLow?: (number | null)[];
+  spreadMid?: (number | null)[];
+  spreadHigh?: (number | null)[];
   /** 층별 실제 높이(km). `LayerWindHourly.layerAltLowKm` 주석 참고. */
   layerAltLowKm?: number[];
   layerAltMidKm?: number[];
@@ -729,13 +738,14 @@ export const fetchAirQuality = async (
     }
   }
 
+  const aqVars = ['aerosol_optical_depth', 'dust', 'pm2_5', 'pm10'] as const;
   const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
-    `&hourly=aerosol_optical_depth,dust,pm2_5,pm10&start_date=${dateStr}&end_date=${dateStr}&timezone=auto`;
+    `&hourly=${aqVars.join(',')}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${FLATBUFFERS_FORMAT_PARAM}`;
   try {
     const response = await fetchWithTimeout(url, { signal }, 6000);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
-    const data = await response.json();
+    const { data } = await parseOpenMeteoResponse(response, aqVars, false);
     perfEnd(tRingJson);
     if (data?.error) throw new Error(data.reason || 'unknown');
     const h = data?.hourly;
@@ -842,14 +852,16 @@ export const fetchThermoProfile = async (
   const baseVars = ['temperature_2m', 'dew_point_2m', 'cape', 'freezing_level_height', 'boundary_layer_height', 'wind_gusts_10m', 'weather_code']
     .concat(THERMO_TEMP_ANCHORS.map(p => `temperature_${p}hPa`))
     .concat(THERMO_RH_ANCHORS.map(p => `relative_humidity_${p}hPa`));
-  const varsWithSnow = baseVars.concat(['snow_depth', 'snowfall']).join(',');
+  const varsWithSnowArr = baseVars.concat(['snow_depth', 'snowfall']);
+  const varsWithSnow = varsWithSnowArr.join(',');
   const varsNoSnow = baseVars.join(',');
   // §163 자료원 해석기 — 관측점 요청은 모델 미지정(best_match) 그대로, base URL 만 forecast / historical / archive.
   let src = weatherSourceFor(dateStr, localDateString(new Date(nowMs ?? Date.now())), 'point', { historicalForbidden: isHistoricalForbidden() });
   const urlFor = (sr: WeatherSource, vList: string) => `${sr.baseUrl}?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
-    `&hourly=${vList}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}`;
+    `&hourly=${vList}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}${FLATBUFFERS_FORMAT_PARAM}`;
 
   try {
+    let usedVars: string[] = varsWithSnowArr;
     let response = await fetchWithTimeout(urlFor(src, varsWithSnow), { signal }, 8000);
     if (response.status === 403 && src.origin.startsWith('historical')) {
       setHistoricalForbidden(true);
@@ -857,11 +869,12 @@ export const fetchThermoProfile = async (
       response = await fetchWithTimeout(urlFor(src, varsWithSnow), { signal }, 8000);
     }
     if (response.status === 400) {
+      usedVars = baseVars;
       response = await fetchWithTimeout(urlFor(src, varsNoSnow), { signal }, 8000);
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
-    const data = await response.json();
+    const { data } = await parseOpenMeteoResponse(response, usedVars, false);
     perfEnd(tRingJson);
     if (data?.error) throw new Error(data.reason || 'unknown');
     const h = data?.hourly;
@@ -991,17 +1004,17 @@ export const fetchLayerWinds = async (
   if (!forceRefresh && missAt != null && Date.now() - missAt < FALLBACK_CACHE_TTL_MS) return null;
 
   // 바람 6 + 시정 1 + 기압면 운량 12 + 지오퍼텐셜 고도 기준면 4 = 23개(기존 37개에서 14개 감축).
-  const vars = (['low', 'mid', 'high'] as const)
+  const windVarList = (['low', 'mid', 'high'] as const)
     .flatMap(k => [`wind_speed_${WIND_LEVELS[k]}`, `wind_direction_${WIND_LEVELS[k]}`])
     .concat(['visibility'])
     .concat(PROFILE_COVER_ANCHORS.map(p => `cloud_cover_${p}hPa`))
-    .concat(PROFILE_HEIGHT_ANCHORS.map(p => `geopotential_height_${p}hPa`))
-    .join(',');
+    .concat(PROFILE_HEIGHT_ANCHORS.map(p => `geopotential_height_${p}hPa`));
+  const vars = windVarList.join(',');
 
   // §163 자료원 해석기 — 관측점 요청은 모델 미지정(best_match) 그대로, base URL 만 forecast / historical / archive.
   let src = weatherSourceFor(dateStr, localDateString(new Date(nowMs ?? Date.now())), 'point', { historicalForbidden: isHistoricalForbidden() });
   const urlFor = (sr: WeatherSource) => `${sr.baseUrl}?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
-    `&hourly=${vars}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}`;
+    `&hourly=${vars}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}${FLATBUFFERS_FORMAT_PARAM}`;
 
   try {
     let response = await fetchWithTimeout(urlFor(src), { signal }, 8000);
@@ -1012,7 +1025,7 @@ export const fetchLayerWinds = async (
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
-    const data = await response.json();
+    const { data } = await parseOpenMeteoResponse(response, windVarList, false);
     perfEnd(tRingJson);
     if (data?.error) throw new Error(data.reason || 'unknown');
     const h = data?.hourly;
@@ -1238,36 +1251,67 @@ export const fetchDayWeatherRing = async (
       return i;
     });
 
-    const cLats = uniquePoints.map(p => p.lat.toFixed(5)).join(',');
-    const cLons = uniquePoints.map(p => p.lon.toFixed(5)).join(',');
+    const obsPt = uniquePoints[0];
+    const outerPoints = uniquePoints.slice(1);
+    const outerLats = outerPoints.map(p => p.lat.toFixed(5)).join(',');
+    const outerLons = outerPoints.map(p => p.lon.toFixed(5)).join(',');
 
     // §163 자료원 해석기(RULER-source §2): 달력 날짜 차로 forecast / historical / archive 를 가르고(하루는 한 자료원),
     // 보관 API 가 403 이면 세션 동안 기억하고 archive 로 후퇴합니다. 429 는 기억하지 않고 아래 기존 갈래로 갑니다.
     const todayStr = localDateString(new Date(nowMs ?? Date.now()));
     let src = weatherSourceFor(targetDateStr, todayStr, 'ring', { historicalForbidden: isHistoricalForbidden() });
-    const ringUrlFor = (sr: WeatherSource) => isArchiveOrigin(sr.origin)
-      ? `${sr.baseUrl}?latitude=${cLats}&longitude=${cLons}` +
-        `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,pressure_msl,direct_normal_irradiance,shortwave_radiation,precipitation` +
-        `&start_date=${targetDateStr}&end_date=${targetDateStr}&timezone=auto`
-      : `${sr.baseUrl}?latitude=${cLats}&longitude=${cLons}` +
-        `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,pressure_msl,direct_normal_irradiance,shortwave_radiation,total_column_integrated_water_vapour,precipitation` +
-        `&start_date=${targetDateStr}&end_date=${targetDateStr}&timezone=auto${sr.modelParam}`;
 
-    // 1) 360° 메인 구름 링 먼저 수신 (서버 지연·5xx 시 경량 단일 모델 폴백으로 1회 자동 재시도)
-    const attemptRingFetch = async (sr: WeatherSource, timeoutMs: number): Promise<{ res: Response; usedSrc: WeatherSource }> => {
-      let res = await fetchWithTimeout(ringUrlFor(sr), { signal }, timeoutMs);
+    // 관측점(1점)은 전체 10개 변수, 외곽 26점은 실제로 쓰는 운량 4개 변수만 FlatBuffers 바이너리로 요청해
+    // 전송량·파싱·블렌딩 부하를 대폭 줄이고 Open-Meteo 호출 가중치도 절감합니다(4×2=8 ≤ 10 → 1.0배).
+    const obsArchiveVars = ['cloud_cover', 'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high', 'visibility', 'relative_humidity_2m', 'pressure_msl', 'direct_normal_irradiance', 'shortwave_radiation', 'precipitation'];
+    const obsForecastVars = ['cloud_cover', 'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high', 'relative_humidity_2m', 'pressure_msl', 'direct_normal_irradiance', 'shortwave_radiation', 'total_column_integrated_water_vapour', 'precipitation'];
+    const outerVars = ['cloud_cover', 'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high'];
+    const obsUrlFor = (sr: WeatherSource) => isArchiveOrigin(sr.origin)
+      ? `${sr.baseUrl}?latitude=${obsPt.lat.toFixed(5)}&longitude=${obsPt.lon.toFixed(5)}&hourly=${obsArchiveVars.join(',')}&start_date=${targetDateStr}&end_date=${targetDateStr}&timezone=auto${FLATBUFFERS_FORMAT_PARAM}`
+      : `${sr.baseUrl}?latitude=${obsPt.lat.toFixed(5)}&longitude=${obsPt.lon.toFixed(5)}&hourly=${obsForecastVars.join(',')}&start_date=${targetDateStr}&end_date=${targetDateStr}&timezone=auto${sr.modelParam}${FLATBUFFERS_FORMAT_PARAM}`;
+    const outerRingUrlFor = (sr: WeatherSource) => `${sr.baseUrl}?latitude=${outerLats}&longitude=${outerLons}&hourly=${outerVars.join(',')}&start_date=${targetDateStr}&end_date=${targetDateStr}&timezone=auto${isArchiveOrigin(sr.origin) ? '' : sr.modelParam}${FLATBUFFERS_FORMAT_PARAM}`;
+
+    const attemptFetchWith403Fallback = async (
+      urlBuilder: (sr: WeatherSource) => string,
+      sr: WeatherSource,
+      timeoutMs: number,
+    ): Promise<{ res: Response; usedSrc: WeatherSource }> => {
+      let res = await fetchWithTimeout(urlBuilder(sr), { signal }, timeoutMs);
       if (res.status === 403 && sr.origin.startsWith('historical')) {
         setHistoricalForbidden(true);
         sr = archiveFallbackOf(sr);
-        res = await fetchWithTimeout(ringUrlFor(sr), { signal }, timeoutMs);
+        res = await fetchWithTimeout(urlBuilder(sr), { signal }, timeoutMs);
       }
       return { res, usedSrc: sr };
     };
 
-    let response: Response;
+    const fetchWithIconFallback = async (
+      urlBuilder: (sr: WeatherSource) => string,
+      initSrc: WeatherSource,
+      label: string,
+    ): Promise<{ res: Response; usedSrc: WeatherSource }> => {
+      try {
+        const first = await attemptFetchWith403Fallback(urlBuilder, initSrc, 10000);
+        if (first.res.status >= 500) throw new Error(`HTTP_ERROR: ${first.res.status}`);
+        return first;
+      } catch (firstErr: any) {
+        if (signal?.aborted) throw firstErr;
+        if (firstErr?.message?.startsWith('HTTP_ERROR:') && !/^HTTP_ERROR: 5\d\d/.test(firstErr.message)) {
+          throw firstErr;
+        }
+        console.warn(`[WeatherAPI] ${label} 1차 수신 지연/오류, 경량 폴백 재시도: ${firstErr?.name || ''} ${firstErr?.message || firstErr}`);
+        await sleep(300);
+        if (signal?.aborted) throw firstErr;
+        const fallbackSrc = (!isArchiveOrigin(initSrc.origin) && initSrc.modelParam && initSrc.modelParam !== ICON_ONLY_PARAM)
+          ? { ...initSrc, modelParam: ICON_ONLY_PARAM }
+          : initSrc;
+        return await attemptFetchWith403Fallback(urlBuilder, fallbackSrc, 16000);
+      }
+    };
+
     setVolumetricStatus({ weatherProgress: 0.08 });
     const tMainRing = perfStart('Weather', `mainRingFetch(${targetDateStr})`);
-    // 메인 360° 링과 관측점 보조 API 4종(바람·대기질·열역학·위성일사)을 병렬로 시작해 새 지역 진입 대기 시간을 단축합니다.
+    // 관측점 1점(10변수) + 외곽 26점(운량 4변수) + 보조 API 4종을 모두 병렬로 시작해 대기 시간을 최소화합니다.
     const tAux = perfStart('Weather', 'auxApis(winds+air+thermo+sat)');
     let auxDone = 0;
     let mainRingDone = false;
@@ -1283,96 +1327,108 @@ export const fetchDayWeatherRing = async (
       stepAux(fetchThermoProfile(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
       stepAux(fetchSatelliteIrradiance(lat, lon, targetDate, signal, forceRefresh).catch(() => null)),
     ]);
-    try {
-      const first = await attemptRingFetch(src, 10000);
-      src = first.usedSrc;
-      response = first.res;
-      if (response.status >= 500) {
-        throw new Error(`HTTP_ERROR: ${response.status}`);
-      }
-    } catch (firstErr: any) {
-      if (signal?.aborted) throw firstErr;
-      // 4xx 등 비일시적 오류는 재시도하지 않습니다(429·403은 아래 분기 처리).
-      if (firstErr?.message?.startsWith('HTTP_ERROR:') && !/^HTTP_ERROR: 5\d\d/.test(firstErr.message)) {
-        throw firstErr;
-      }
-      console.warn(`[WeatherAPI] 링 1차 수신 지연/오류, 경량 폴백 재시도: ${firstErr?.name || ''} ${firstErr?.message || firstErr}`);
-      await sleep(300);
-      if (signal?.aborted) throw firstErr;
-      const fallbackSrc = (!isArchiveOrigin(src.origin) && src.modelParam && src.modelParam !== ICON_ONLY_PARAM)
-        ? { ...src, modelParam: ICON_ONLY_PARAM }
-        : src;
-      const retry = await attemptRingFetch(fallbackSrc, 16000);
-      src = retry.usedSrc;
-      response = retry.res;
+
+    const [obsFetched, outerFetched] = await Promise.all([
+      fetchWithIconFallback(obsUrlFor, src, '관측점'),
+      outerPoints.length > 0 ? fetchWithIconFallback(outerRingUrlFor, src, '외곽링') : Promise.resolve(null),
+    ]);
+    src = obsFetched.usedSrc;
+    const obsResponse = obsFetched.res;
+    const outerResponse = outerFetched?.res ?? null;
+    perfEnd(tMainRing, `obs=${obsResponse.status},outer=${outerResponse?.status ?? 0}`);
+
+    const handleRateLimit = (): CloudPathData[] => {
+      const stale = staleRealRing(cacheKey, lat, lon, targetDateStr);
+      if (stale) { INFLIGHT_REQUESTS.delete(cacheKey); return stale; }
+      console.warn(`[WeatherAPI] fetchCloudRing 429 rate limit. Using synthetic clear sky fallback.`);
+      const ringFallback = createClearSkyFallback(virtualPoints.map(vp => ({ dist: vp.dist, azimuthOffset: vp.az })), targetDate, 'standard');
+      MEM_RING_CACHE.set(cacheKey, { data: ringFallback, time: Date.now() });
+      INFLIGHT_REQUESTS.delete(cacheKey);
+      return ringFallback;
+    };
+
+    if (obsResponse.status === 429 || outerResponse?.status === 429) {
+      return handleRateLimit();
     }
-    perfEnd(tMainRing, `status=${response.status}`);
-    if (!response.ok) {
-      if (response.status === 429) {
-        // 2026-11-18 받아 둔 실제 예보가 있으면(오래됐어도) 그걸 씁니다 — 맑은 하늘을 지어내면 구름 많은 날도 맑게 보였음.
-        const stale = staleRealRing(cacheKey, lat, lon, targetDateStr);
-        if (stale) { INFLIGHT_REQUESTS.delete(cacheKey); return stale; }
-        console.warn(`[WeatherAPI] fetchCloudRing 429 rate limit. Using synthetic clear sky fallback.`);
-        const ringFallback = createClearSkyFallback(virtualPoints.map(vp => ({ dist: vp.dist, azimuthOffset: vp.az })), targetDate, 'standard');
-        MEM_RING_CACHE.set(cacheKey, { data: ringFallback, time: Date.now() });
-        INFLIGHT_REQUESTS.delete(cacheKey);
-        return ringFallback;
-      }
-      throw new Error(`HTTP_ERROR: 날씨 데이터를 가져오지 못했습니다. (${response.status})`);
+    if (!obsResponse.ok) {
+      throw new Error(`HTTP_ERROR: 날씨 데이터를 가져오지 못했습니다. (${obsResponse.status})`);
     }
+    if (outerResponse && !outerResponse.ok) {
+      throw new Error(`HTTP_ERROR: 날씨 데이터를 가져오지 못했습니다. (${outerResponse.status})`);
+    }
+
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
     setVolumetricStatus({ weatherProgress: Math.max(0.36, 0.10 + auxDone * 0.12) });
-    const data = await response.json();
+    const [obsParsed, outerParsed] = await Promise.all([
+      parseOpenMeteoResponse(obsResponse, isArchiveOrigin(src.origin) ? obsArchiveVars : obsForecastVars, true),
+      outerResponse ? parseOpenMeteoResponse(outerResponse, outerVars, false) : Promise.resolve({ data: [], preBlended: true }),
+    ]);
+    const obsData = obsParsed.data;
+    const outerData = outerParsed.data;
     perfEnd(tRingJson);
     mainRingDone = true;
     setVolumetricStatus({ weatherProgress: Math.min(0.94, 0.46 + auxDone * 0.12) });
-    if (data?.error) {
-      if (data?.reason && (data.reason.includes('limit reached') || data.reason.includes('Hourly limit') || data.reason.includes('Minutely usage'))) {
-        const stale = staleRealRing(cacheKey, lat, lon, targetDateStr);
-        if (stale) { INFLIGHT_REQUESTS.delete(cacheKey); return stale; }
-        console.warn(`[WeatherAPI] fetchCloudRing rate limit error. Using synthetic clear sky fallback.`);
-        const ringFallback = createClearSkyFallback(virtualPoints.map(vp => ({ dist: vp.dist, azimuthOffset: vp.az })), targetDate, 'standard');
-        MEM_RING_CACHE.set(cacheKey, { data: ringFallback, time: Date.now() });
-        INFLIGHT_REQUESTS.delete(cacheKey);
-        return ringFallback;
-      }
-      throw new Error(`HTTP_ERROR: ${data.reason || 'Unknown'}`);
+
+    const isRateErr = (d: any) => d?.error && d?.reason && (d.reason.includes('limit reached') || d.reason.includes('Hourly limit') || d.reason.includes('Minutely usage'));
+    if (isRateErr(obsData) || isRateErr(outerData)) {
+      return handleRateLimit();
     }
+    if (obsData?.error) throw new Error(`HTTP_ERROR: ${obsData.reason || 'Unknown'}`);
+    if (outerData?.error) throw new Error(`HTTP_ERROR: ${outerData.reason || 'Unknown'}`);
 
     const [winds, air, thermo, satIrr] = await auxPromise;
     perfEnd(tAux);
     setVolumetricStatus({ weatherProgress: 0.98 });
     const tBuildRing = perfStart('Weather', 'ringBuild+Blend');
-    const results = Array.isArray(data) ? data : [data];
-    const observerRaw = results[0] || (Array.isArray(data) ? data[0] : data);
+    const observerRaw = Array.isArray(obsData) ? obsData[0] : obsData;
+    const outerResults = Array.isArray(outerData) ? outerData : (outerData ? [outerData] : []);
+    const results = [observerRaw, ...outerResults];
     setLastRawWeather({
       fetchedAt: Date.now(),
       latitude: lat,
       longitude: lon,
       targetDate: targetDateStr,
-      sourceUrl: ringUrlFor(src),
+      sourceUrl: obsUrlFor(src),
       mainForecast: observerRaw,
       winds,
       airQuality: air,
       thermo,
     });
 
-    // 실제 조회한 27개 지점의 시계열을 먼저 파싱합니다. 외곽 지점(dist > 0)은 실제로 쓰이는 운량 4종만 유지해 메모리·보간 부하를 줄입니다.
+    // 실제 조회한 27개 지점의 시계열을 파싱합니다. 동일한 시각 축(time)은 첫 지점에서 1회만 epoch ms 로 변환해 공유합니다.
+    let sharedTime: string[] | null = null;
+    let sharedTimeMs: number[] | null = null;
     const queriedHourly = new Map<string, HourlyCloudData>();
     queryPoints.forEach((qp, qi) => {
       const res = results[queryIdxOf[qi]];
-      const rh = blendHourly(res?.hourly) as any;
+      const isObs = qp.dist === 0;
+      const alreadyBlended = isObs ? obsParsed.preBlended : outerParsed.preBlended;
+      const rh = (alreadyBlended ? res?.hourly : blendHourly(res?.hourly, isObs)) as any;
       const time: string[] = rh?.time ?? [];
+      let timeMs: number[];
+      if (sharedTime && sharedTimeMs && time.length === sharedTime.length && (time.length === 0 || (time[0] === sharedTime[0] && time[time.length - 1] === sharedTime[sharedTime.length - 1]))) {
+        timeMs = sharedTimeMs;
+      } else {
+        timeMs = new Array<number>(time.length);
+        for (let i = 0; i < time.length; i++) timeMs[i] = new Date(time[i]).getTime();
+        if (!sharedTime && time.length > 0) {
+          sharedTime = time;
+          sharedTimeMs = timeMs;
+        }
+      }
       const fill = (a: any) => (Array.isArray(a) && a.length ? a : Array(Math.max(1, time.length)).fill(0));
       const hourly: HourlyCloudData = {
-        time,
-        timeMs: time.map((t: string) => new Date(t).getTime()),
+        time: sharedTime && timeMs === sharedTimeMs ? sharedTime : time,
+        timeMs,
         low: fill(rh?.cloud_cover_low),
         mid: fill(rh?.cloud_cover_mid),
         high: fill(rh?.cloud_cover_high),
         total: Array.isArray(rh?.cloud_cover) ? rh.cloud_cover : undefined,
       };
-      if (qp.dist === 0) {
+      if (isObs) {
+        if (Array.isArray(rh?.cloud_cover_low_spread)) hourly.spreadLow = rh.cloud_cover_low_spread;
+        if (Array.isArray(rh?.cloud_cover_mid_spread)) hourly.spreadMid = rh.cloud_cover_mid_spread;
+        if (Array.isArray(rh?.cloud_cover_high_spread)) hourly.spreadHigh = rh.cloud_cover_high_spread;
         hourly.directNormalIrradiance = rh?.direct_normal_irradiance;
         // 예보 전천 일사(GHI, 직전 한 시간 평균) — 위성 관측이 없는 시각(미래)의 흐린 날 덱 두께를 맞춥니다(liveScene `deckTauFromGhi`).
         if (Array.isArray(rh?.shortwave_radiation)) hourly.shortwaveRadiation = rh.shortwave_radiation;
@@ -1588,6 +1644,9 @@ const interpolateWeatherAt = (pathData: CloudPathData[], targetMs: number): Clou
       mid: interpolateReq(p.hourly.mid),
       high: interpolateReq(p.hourly.high),
       total: interpolateOpt(p.hourly.total),
+      spreadLow: interpolateOpt(p.hourly.spreadLow as number[] | undefined),
+      spreadMid: interpolateOpt(p.hourly.spreadMid as number[] | undefined),
+      spreadHigh: interpolateOpt(p.hourly.spreadHigh as number[] | undefined),
       layerAltLowKm: interpolateOpt(p.hourly.layerAltLowKm),
       layerAltMidKm: interpolateOpt(p.hourly.layerAltMidKm),
       layerAltHighKm: interpolateOpt(p.hourly.layerAltHighKm),

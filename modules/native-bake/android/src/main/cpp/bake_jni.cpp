@@ -74,6 +74,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "city_raster_bake.h"
 #include "canvas_bake.h"
 #include "far_lights_bake.h"
+#include "assimilation_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeStratiform(JNIEnv* env, jobject, jint S, jdouble tileKm, jdouble seed,
@@ -1047,5 +1048,37 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeRasterizeUrbanMaskFromPbf(
   if (packed.empty() || cancel.isCancelled()) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 거시 운량 고리 변분 자료동화(3D-Var + Advection-Diffusion-OU + Huber-IRLS) → double[nLow + nMid + 1] (마지막 원소 = 기여 관측소 수).
+// ints = [nLow, nMid, nStations], scalars = [windLowU, windLowV, windMidU, windMidV, bgSigLow, bgSigMid].
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeAssimilateMacroRing(
+    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jdoubleArray stationsArr, jdoubleArray ringArr) {
+  if (!intsArr || !scalarsArr || !ringArr) return nullptr;
+  if (env->GetArrayLength(intsArr) < 3 || env->GetArrayLength(scalarsArr) < 6) return nullptr;
+  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
+  const int nLow = iv[0], nMid = iv[1], nStations = iv[2];
+  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
+  const int totalPts = nLow + nMid;
+  if (nLow < 0 || nMid < 0 || nStations < 0 || totalPts <= 0) return nullptr;
+  if (env->GetArrayLength(ringArr) < totalPts * 3) return nullptr;
+  if (nStations > 0 && (!stationsArr || env->GetArrayLength(stationsArr) < nStations * 7)) return nullptr;
+
+  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
+  jdouble* st = (nStations > 0 && stationsArr) ? env->GetDoubleArrayElements(stationsArr, nullptr) : nullptr;
+  jdouble* rg = env->GetDoubleArrayElements(ringArr, nullptr);
+
+  std::vector<double> out((size_t)totalPts + 1, 0.0);
+  const int used = bake::assimilateMacroRingCpp(nLow, nMid, nStations, sc, st, rg, out.data());
+  out[(size_t)totalPts] = (double)used;
+
+  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
+  if (st) env->ReleaseDoubleArrayElements(stationsArr, st, JNI_ABORT);
+  env->ReleaseDoubleArrayElements(ringArr, rg, JNI_ABORT);
+
+  jbyteArray arr = env->NewByteArray((jsize)(out.size() * sizeof(double)));
+  env->SetByteArrayRegion(arr, 0, (jsize)(out.size() * sizeof(double)), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }

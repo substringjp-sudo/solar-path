@@ -85,6 +85,14 @@ type HourlyRaw = Record<string, unknown> | null | undefined;
 const isNum = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v);
 
+/** 앙상블 모델 간 분산(1σ)을 보존할 변수 목록 — 자료동화의 동적 배경오차 공분산(B_ens)에 쓰입니다. */
+const SPREAD_VARS = new Set([
+  'cloud_cover',
+  'cloud_cover_low',
+  'cloud_cover_mid',
+  'cloud_cover_high',
+]);
+
 /**
  * 접미사 붙은 이름을 `{ base, model }` 로 가릅니다.
  * 아는 모델의 접미사가 없으면 `model` 이 null 입니다(그대로 통과시킬 이름).
@@ -112,47 +120,95 @@ const splitKey = (key: string): { base: string; model: string | null } => {
  *
  * 숫자가 아닌 배열(문자열 `time` 등)은 1번에서 그대로 지나갑니다.
  */
-export const blendHourly = (raw: HourlyRaw): Record<string, unknown> | undefined => {
+export const blendHourly = (
+  raw: HourlyRaw,
+  includeSpread = true,
+): Record<string, unknown> | undefined => {
   if (!raw || typeof raw !== 'object') return undefined;
 
-  const plain = new Map<string, unknown>();
-  const byModel = new Map<string, Map<string, unknown>>();
+  const rawObj = raw as Record<string, unknown>;
+  const keys = Object.keys(rawObj);
+  const out: Record<string, unknown> = {};
+  let byModel: Map<string, Map<string, unknown>> | null = null;
 
-  for (const key of Object.keys(raw)) {
+  for (let k = 0; k < keys.length; k++) {
+    const key = keys[k];
     const { base, model } = splitKey(key);
     if (model === null) {
-      plain.set(base, (raw as Record<string, unknown>)[key]);
+      out[base] = rawObj[key];
     } else {
+      if (!byModel) byModel = new Map();
       let slot = byModel.get(base);
       if (!slot) { slot = new Map(); byModel.set(base, slot); }
-      slot.set(model, (raw as Record<string, unknown>)[key]);
+      slot.set(model, rawObj[key]);
     }
   }
 
-  const out: Record<string, unknown> = {};
-
-  // 1. 접미사 없는 값은 그대로.
-  for (const [base, value] of plain) out[base] = value;
+  // 아카이브·단일 모델 응답(접미사 없음)은 즉시 반환
+  if (!byModel) return out;
 
   for (const [base, slot] of byModel) {
     if (base in out) continue;
 
     // 2. 섞을 모델 중 값이 있는 것들.
     const parts: number[][] = [];
-    for (const m of BLEND_MODELS) {
-      const arr = slot.get(m);
-      if (Array.isArray(arr) && arr.some(isNum)) parts.push(arr as number[]);
+    for (let mIdx = 0; mIdx < BLEND_MODELS.length; mIdx++) {
+      const arr = slot.get(BLEND_MODELS[mIdx]);
+      if (Array.isArray(arr)) {
+        for (let i = 0; i < arr.length; i++) {
+          if (isNum(arr[i])) {
+            parts.push(arr as number[]);
+            break;
+          }
+        }
+      }
     }
 
     if (parts.length > 0) {
-      const len = parts.reduce((n, a) => Math.max(n, a.length), 0);
+      let len = 0;
+      for (let p = 0; p < parts.length; p++) if (parts[p].length > len) len = parts[p].length;
       const merged = new Array<number | null>(len);
-      for (let i = 0; i < len; i++) {
-        let sum = 0, n = 0;
-        for (const a of parts) { const v = a[i]; if (isNum(v)) { sum += v; n++; } }
-        merged[i] = n > 0 ? sum / n : null;
+      const wantSpread = includeSpread && parts.length >= 2 && SPREAD_VARS.has(base);
+      const spread = wantSpread ? new Array<number | null>(len) : null;
+      if (parts.length === 2) {
+        const a0 = parts[0], a1 = parts[1];
+        for (let i = 0; i < len; i++) {
+          const v0 = a0[i], v1 = a1[i];
+          const ok0 = isNum(v0), ok1 = isNum(v1);
+          if (ok0 && ok1) {
+            const mean = 0.5 * (v0 + v1);
+            merged[i] = mean;
+            if (spread) spread[i] = Math.round(Math.abs(v0 - v1) * 5) / 10; // 2개 표본 표준편차 = |v0 - v1| / 2
+          } else if (ok0) {
+            merged[i] = v0;
+            if (spread) spread[i] = null;
+          } else if (ok1) {
+            merged[i] = v1;
+            if (spread) spread[i] = null;
+          } else {
+            merged[i] = null;
+            if (spread) spread[i] = null;
+          }
+        }
+      } else {
+        for (let i = 0; i < len; i++) {
+          let sum = 0, n = 0;
+          for (let p = 0; p < parts.length; p++) { const v = parts[p][i]; if (isNum(v)) { sum += v; n++; } }
+          const mean = n > 0 ? sum / n : null;
+          merged[i] = mean;
+          if (spread) {
+            if (mean != null && n >= 2) {
+              let sq = 0;
+              for (let p = 0; p < parts.length; p++) { const v = parts[p][i]; if (isNum(v)) sq += (v - mean) * (v - mean); }
+              spread[i] = Math.round(Math.sqrt(sq / n) * 10) / 10;
+            } else {
+              spread[i] = null;
+            }
+          }
+        }
       }
       out[base] = merged;
+      if (spread) out[`${base}_spread`] = spread;
       continue;
     }
 
