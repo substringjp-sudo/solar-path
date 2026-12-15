@@ -28,11 +28,12 @@ import type { VolC3 } from './volumetricSceneWeather';
 import { VolumetricSceneInput, WeatherPlan, VolumetricLayerInput, physRenderComp, GENUS_TILE_KM, waveKey, bandOfInput, makeWeather, getOrBakeWeatherCpu, getOrBakeWaveCpu, VolumetricPreset, presetToInput } from './volumetricSceneCore';
 
 export function runVolStage3(c: VolC3) {
-  const { cancelRefine, invalidateBake, placeCamera, sunAltAt, aerial, sun, clouds, opt, applySunLight, CFW, applyCastMask, genusMats, applyLightingFix, applyTsun, atmosphereParams, cellLanesOf, waveCacheGet, waveCachePut, syncBillowInteractionUniform, applyFarSun, disposeMacro, macroRingSamplesOf, getOrBuildCachedMacroTex, macroBuildFields, macroMixAt, getMacroPairTex, gpuWeatherSim, baseWeatherRepeat, applyFar2DState, updateCity, exposureFor, exposureMeter, applyHaze, applyCloudAir, renderer, weatherPlan, cacheGet, cachePut, weatherCache, waveCacheMap, MACRO_STEP_SEC, syncFar2DDrift, applyFarSunAsync, getOrBuildCachedMacroTexAsync, hasCachedMacroTex, ckpt, vst } = c;
+  const { cancelRefine, invalidateBake, placeCamera, sunAltAt, aerial, sun, clouds, opt, applySunLight, CFW, applyCastMask, genusMats, applyLightingFix, applyTsun, atmosphereParams, cellLanesOf, waveCacheGet, waveCachePut, syncBillowInteractionUniform, applyFarSun, disposeMacro, macroRingSamplesOf, getOrBuildCachedMacroTex, macroBuildFields, macroMixAt, getMacroPairTex, gpuWeatherSim, customCloudPass, baseWeatherRepeat, applyFar2DState, updateCity, exposureFor, exposureMeter, applyHaze, applyCloudAir, renderer, weatherPlan, cacheGet, cachePut, weatherCache, waveCacheMap, MACRO_STEP_SEC, syncFar2DDrift, applyFarSunAsync, getOrBuildCachedMacroTexAsync, hasCachedMacroTex, ckpt, vst } = c;
 
   /** 날씨가 준비된 뒤 장면을 한 번에 겁니다(층·종류 균일변수·날씨·노출). */
   const applyScene = (p: VolumetricSceneInput, plan: WeatherPlan, tex: DataTexture) => {
     cancelRefine();
+    customCloudPass.resetHistory();
     vst.lastInput = p;
     // §179 새 장면 — 아틀라스 틀(종류 원점)·운량장이 바뀌므로 걸린 아틀라스를 버립니다(하네스는 setScene 뒤에 짓고 겁니다).
     vst.sceneSerial++;

@@ -46,6 +46,10 @@ export interface UnifiedFrameState {
   readonly minH: Vector4;
   readonly maxH: Vector4;
   readonly dens: Vector4;
+  readonly profExpTerms: Vector4;
+  readonly profExponents: Vector4;
+  readonly profLinearTerms: Vector4;
+  readonly profConstTerms: Vector4;
   readonly densPow: Vector4;
   readonly ice: Vector4;
   readonly driftU: Vector4;
@@ -84,6 +88,10 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
   const minH = new Vector4();
   const maxH = new Vector4();
   const dens = new Vector4();
+  const profExpTerms = new Vector4(0, 0, 0, 0);
+  const profExponents = new Vector4(0, 0, 0, 0);
+  const profLinearTerms = new Vector4(0.75, 0.75, 0.75, 0.75);
+  const profConstTerms = new Vector4(0.25, 0.25, 0.25, 0.25);
   const densPow = new Vector4(0.7, 0.7, 0.7, 0.7);
   const ice = new Vector4();
   const driftU = new Vector4();
@@ -125,10 +133,10 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     minHeightsM: minH,
     maxHeightsM: maxH,
     densityScales: dens,
-    profExpTerms: undefined,
-    profExponents: undefined,
-    profLinearTerms: undefined,
-    profConstTerms: undefined,
+    profExpTerms,
+    profExponents,
+    profLinearTerms,
+    profConstTerms,
     extUnit: 1,
     shapeRepeat: undefined,
     shapeOffset: undefined,
@@ -223,6 +231,10 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     minH,
     maxH,
     dens,
+    profExpTerms,
+    profExponents,
+    profLinearTerms,
+    profConstTerms,
     densPow,
     ice,
     driftU,

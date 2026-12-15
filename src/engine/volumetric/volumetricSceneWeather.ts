@@ -791,8 +791,13 @@ export function runVolStage2(c: VolC2) {
       uFrame.minH.setComponent(i, active ? cl.altitude : 0);
       uFrame.maxH.setComponent(i, active ? cl.altitude + cl.height : 0);
       uFrame.dens.setComponent(i, active ? cl.densityScale : 0);
-      const dp = g ? (opt.flow && flowParam(g, 'flow', 0) > 0 ? flowParam(g, 'densPow', 0.7) : (GENUS[g.genus]?.domePow ?? 0.7)) : 0.7;
-      uFrame.densPow.setComponent(i, dp);
+      const dp = cl?.densityProfile;
+      uFrame.profExpTerms.setComponent(i, dp ? dp.expTerm : 0);
+      uFrame.profExponents.setComponent(i, dp ? dp.exponent : 0);
+      uFrame.profLinearTerms.setComponent(i, dp ? dp.linearTerm : 0.75);
+      uFrame.profConstTerms.setComponent(i, dp ? dp.constantTerm : 0.25);
+      const dpPow = g ? (opt.flow && flowParam(g, 'flow', 0) > 0 ? flowParam(g, 'densPow', 0.7) : (GENUS[g.genus]?.domePow ?? 0.7)) : 0.7;
+      uFrame.densPow.setComponent(i, dpPow);
       const isIce = g && (g.genus === 'ci' || g.genus === 'cs' || g.genus === 'cbanvil') ? 1 : (!g && inp && bandOfInput(inp) === 'high' ? 1 : 0);
       uFrame.ice.setComponent(i, isIce);
       uFrame.driftU.setComponent(i, gdu ? gdu.getComponent(i) : 0);
@@ -813,12 +818,6 @@ export function runVolStage2(c: VolC2) {
     if (cu.cloudHazeP?.value) uFrame.hazeP.copy(cu.cloudHazeP.value as Vector2);
     else uFrame.hazeP.set(0, 1);
 
-    const dpUniform = cu.densityProfile?.value as {
-      expTerms?: Vector4;
-      exponents?: Vector4;
-      linearTerms?: Vector4;
-      constantTerms?: Vector4;
-    } | undefined;
     const extUnit = Number(cu.scatteringCoefficient?.value ?? 1) + Number(cu.absorptionCoefficient?.value ?? 0);
 
     const ci = uFrame.cloudInput;
@@ -842,10 +841,10 @@ export function runVolStage2(c: VolC2) {
     ci.irradianceTex = (atmosTextures.irradianceTexture as Texture | null | undefined) ?? null;
     ci.noiseTileTex = (cu.noiseTile?.value as Texture | null | undefined) ?? null;
     ci.waveTex = Number(cu.waveOn?.value ?? 0) > 0.5 ? ((cu.waveTex?.value as Texture | null | undefined) ?? null) : null;
-    ci.profExpTerms = dpUniform?.expTerms;
-    ci.profExponents = dpUniform?.exponents;
-    ci.profLinearTerms = dpUniform?.linearTerms;
-    ci.profConstTerms = dpUniform?.constantTerms;
+    ci.profExpTerms = uFrame.profExpTerms;
+    ci.profExponents = uFrame.profExponents;
+    ci.profLinearTerms = uFrame.profLinearTerms;
+    ci.profConstTerms = uFrame.profConstTerms;
     ci.extUnit = Number.isFinite(extUnit) && extUnit > 0 ? extUnit : 1;
     ci.shapeRepeat = cu.shapeRepeat?.value as Vector3 | undefined;
     ci.shapeOffset = cu.shapeOffset?.value as Vector3 | undefined;
