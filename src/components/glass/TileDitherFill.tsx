@@ -7,8 +7,8 @@
  * 칸 크기 4px 고정, 같은 색 칸은 Path 하나로 묶어 그립니다.
  */
 import React from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import { Animated, StyleSheet } from 'react-native';
+import Svg, { Path, Polygon } from 'react-native-svg';
 
 const C = 4;
 export const BAYER_8X8 = [
@@ -24,7 +24,9 @@ export const TileDitherFill: React.FC<{
   idle: string;
   w: number;
   h: number;
-}> = ({ sel, tone, idle, w, h }) => {
+  /** 45° 모따기 크기(px). 기본 5. */
+  cut?: number;
+}> = ({ sel, tone, idle, w, h, cut = 5 }) => {
   const [n, setN] = React.useState<number>(() => (sel as any).__getValue?.() ?? 0);
   React.useEffect(() => {
     const id = sel.addListener(({ value }) => setN(value));
@@ -33,14 +35,25 @@ export const TileDitherFill: React.FC<{
   }, [sel]);
 
   if (n <= 0.001) return null;
-  if (n >= 0.999) return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tone }]} />;
   if (w <= 0 || h <= 0) return null;
+  const c = Math.min(cut, Math.floor(Math.min(w, h) / 3));
+  if (n >= 0.999) {
+    const pts = `${c},0 ${w - c},0 ${w},${c} ${w},${h - c} ${w - c},${h} ${c},${h} 0,${h - c} 0,${c}`;
+    return (
+      <Svg pointerEvents="none" width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={StyleSheet.absoluteFill}>
+        <Polygon points={pts} fill={tone} />
+      </Svg>
+    );
+  }
   const cols = Math.ceil(w / C);
   const rows = Math.ceil(h / C);
   let on = '';
   const e = C + 0.3;
   for (let r = 0; r < rows; r++) {
+    const cy = r * C + C * 0.5;
     for (let q = 0; q < cols; q++) {
+      const cx = q * C + C * 0.5;
+      if (cx + cy < c || (w - cx) + cy < c || cx + (h - cy) < c || (w - cx) + (h - cy) < c) continue;
       const th = (B8[r & 7][q & 7] + 0.5) / 64;
       const order = th * 0.6 + (q / cols) * 0.4;
       if (order < n) on += `M${q * C} ${r * C}h${e}v${e}h${-e}z`;

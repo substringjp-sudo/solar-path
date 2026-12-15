@@ -14,6 +14,7 @@ import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { ChevronDown, ChevronRight, ChevronUp } from '../ui/icons';
 import { PressScale } from '../ui';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { radius, space, type, TOUCH } from '../../theme/tokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -94,6 +95,7 @@ export const Fold: React.FC<FoldProps> = ({ label, closeLabel, defaultOpen = fal
         accessibilityState={{ expanded: isOpen }}
         accessibilityLabel={isOpen ? resolvedCloseLabel : label}
       >
+        <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} fill={color.fill} />
         <Text style={styles.foldText}>{isOpen ? resolvedCloseLabel : label}</Text>
         {isOpen ? <ChevronUp size={14} color={color.textDim} /> : <ChevronDown size={14} color={color.textDim} />}
       </PressScale>
@@ -113,7 +115,7 @@ const useStyles = makeStyles((color) => ({
   foldWrap: { gap: space.sm },
   foldBtn: {
     minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs,
-    borderRadius: radius.pill, backgroundColor: color.fill,
+    borderRadius: 0, backgroundColor: 'transparent',
   },
   foldText: { ...type.body, color: color.textDim },
 }));

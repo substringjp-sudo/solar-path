@@ -7,6 +7,7 @@ import { L3, type Language } from '../../utils/ui/i18n';
 import { radius } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
+import { ChamferBorder } from '../glass/ChamferBorder';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { ViewStage } from '../../utils/scene/stageDialConfig';
 import { SatelliteDataView } from './SatelliteDataView';
@@ -31,11 +32,17 @@ export const StageDataBar: React.FC<{
         return (
           <PressScale
             key={stageId}
-            style={[styles.stagePill, active && { backgroundColor: color.accent }]}
+            style={styles.stagePill}
             onPress={() => onSelect(stageId)}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
           >
+            <ChamferBorder
+              cut={4}
+              strokeWidth={1.5}
+              color={active ? color.onAccent : color.borderStrong}
+              fill={active ? color.accent : color.panel}
+            />
             <Text style={[styles.stagePillText, active && { color: color.bg, fontWeight: '800' }]}>{label}</Text>
           </PressScale>
         );
@@ -86,8 +93,8 @@ const useStyles = makeStyles((color) => ({
   stagePill: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: radius.pill,
-    backgroundColor: color.panel,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
   },
   stagePillText: { fontSize: 12, fontWeight: '600', color: color.textDim },
 }));

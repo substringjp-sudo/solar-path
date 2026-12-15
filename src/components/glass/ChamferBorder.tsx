@@ -9,10 +9,12 @@ import Svg, { Path, Polygon, Rect } from 'react-native-svg';
 export interface ChamferBorderProps {
   /** 코너를 45°로 깎는 길이(px). 기본 5. */
   cut?: number;
-  /** 외곽선 두께(px). 기본 1.5. */
+  /** 외곽선 두께(px). 기본 1.5. 0이면 외곽선 없이 채우기만 그립니다. */
   strokeWidth?: number;
   /** 외곽선 색 */
   color: string;
+  /** 모따기 다각형 내부 채우기 색(선택). 컨테이너 backgroundColor를 transparent로 두고 넘기면 45° 밖으로 배경이 삐져나오지 않습니다. */
+  fill?: string;
   /** 상단 코너만 깎을지 여부 (하단 시트·도크용). 기본 false (4면 모두 깎기). */
   topOnly?: boolean;
   /** 코너 바깥쪽 삼각형을 덮어 진짜 깎인 모서리처럼 보이게 할 배경색(선택). */
@@ -23,6 +25,7 @@ export const ChamferBorder: React.FC<ChamferBorderProps> = React.memo(({
   cut = 5,
   strokeWidth = 1.5,
   color,
+  fill = 'none',
   topOnly = false,
   cornerMaskColor,
 }) => {
@@ -69,8 +72,8 @@ export const ChamferBorder: React.FC<ChamferBorderProps> = React.memo(({
           {maskPath && cornerMaskColor ? <Path d={maskPath} fill={cornerMaskColor} /> : null}
           <Polygon
             points={polyPoints}
-            fill="none"
-            stroke={color}
+            fill={fill}
+            stroke={strokeWidth > 0 ? color : 'none'}
             strokeWidth={strokeWidth}
             strokeLinejoin="miter"
           />

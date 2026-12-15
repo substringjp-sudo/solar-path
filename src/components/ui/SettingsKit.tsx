@@ -160,16 +160,16 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
   const s = useStyles();
   return (
     <View style={s.seg} accessibilityRole="tablist">
+      <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} fill={color.panelRaised} />
       {options.map(o => {
         const on = o.value === value;
         return (
-          <Pressable key={o.value} onPress={() => onChange(o.value)} accessibilityRole="tab" accessibilityState={{ selected: on }} style={[s.segItem, on && s.segItemOn]}>
+          <Pressable key={o.value} onPress={() => onChange(o.value)} accessibilityRole="tab" accessibilityState={{ selected: on }} style={s.segItem}>
+            {on ? <ChamferBorder cut={4} strokeWidth={1.5} color={color.onAccent} fill={color.accent} /> : null}
             <Text style={[s.segText, on && s.segTextOn]} numberOfLines={1}>{o.label}</Text>
-            {on ? <ChamferBorder cut={4} strokeWidth={1.5} color={color.onAccent} /> : null}
           </Pressable>
         );
       })}
-      <ChamferBorder cut={4} strokeWidth={1.5} color={color.borderStrong} />
     </View>
   );
 }
@@ -199,9 +199,9 @@ const useStyles = makeStyles((color) => ({
   rowTextCompact: { flexGrow: 0, flexShrink: 1, flexBasis: 132, minWidth: 0 },
   rowLabel: { ...type.bodyStrong, color: color.text },
   rowHint: { fontSize: 11, color: color.textDim, marginTop: 1 },
-  seg: { flexDirection: 'row', borderRadius: radius.md, borderWidth: 0, backgroundColor: color.panelRaised, padding: 3, gap: 3 },
-  segItem: { flex: 1, minHeight: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
-  segItemOn: { backgroundColor: color.accent },
+  seg: { flexDirection: 'row', borderRadius: 0, borderWidth: 0, backgroundColor: 'transparent', padding: 3, gap: 3 },
+  segItem: { flex: 1, minHeight: 34, borderRadius: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
+  segItemOn: { backgroundColor: 'transparent' },
   segText: { ...type.bodyStrong, color: color.textDim },
   segTextOn: { color: color.onAccent },
 }));

@@ -13,6 +13,7 @@ import {
 import { RING } from '../../theme/glassTokens';
 import { useGlassInk } from '../glass/useGlassTone';
 import { isRecentDrag } from '../glass/dragGuard';
+import { ChamferBorder } from '../glass/ChamferBorder';
 
 export type OrnamentSubject =
   | 'date' | 'time' | 'ev' | 'zoom' | 'height' | 'iso' | 'shutter' | 'duration'
@@ -57,10 +58,15 @@ export const RingButton: React.FC<{
     <View
       style={[
         styles.ring,
-        { width: size, height: size, borderRadius: 0, backgroundColor: ink.flatGlassBg },
+        { width: size, height: size, borderRadius: 0, backgroundColor: 'transparent' },
       ]}
     >
-      {active ? <View style={[styles.core, { width: core, height: core, borderRadius: 0, backgroundColor: ink.accent }]} /> : null}
+      <ChamferBorder
+        cut={5}
+        strokeWidth={1.5}
+        color={active ? ink.accent : 'rgba(241,245,249,0.28)'}
+        fill={active ? ink.accent : ink.flatGlassBg}
+      />
       <View style={styles.iconBox} pointerEvents="none">
         {React.isValidElement(icon)
           ? React.cloneElement(icon as React.ReactElement<any>, { color: active ? ink.onAccent : ink.icon })

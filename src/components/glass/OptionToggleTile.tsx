@@ -158,10 +158,11 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
         style={[
           styles.tileRing,
           {
-            backgroundColor: DARK.panel,
+            backgroundColor: 'transparent',
           },
         ]}
       >
+        <ChamferBorder cut={5} strokeWidth={0} color="transparent" fill={DARK.panel} />
         <View
           style={styles.tileCore}
           onLayout={(e) => {
@@ -169,12 +170,10 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
             if (Math.abs(width - box.w) > 0.5 || Math.abs(height - box.h) > 0.5) setBox({ w: width, h: height });
           }}
         >
-          {/* 도트 룩: 꺼짐 = 성긴 대기 도트, 전환 = 디더로 번지며 켜짐/꺼짐, 켜짐 = 단색 면 */}
+          {/* 도트 룩: 꺼짐 = 성긴 대기 도트, 전환 = 디더로 번지며 켜짐/꺼짐, 켜짐 = 45° 모따기 단색 면 */}
           {box.w > 0 ? (
-            <TileDitherFill sel={sel} tone={activeTone} idle={DARK.textMute} w={box.w} h={box.h} />
-          ) : (
-            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: activeTone, opacity: sel }]} />
-          )}
+            <TileDitherFill sel={sel} tone={activeTone} idle={DARK.textMute} w={box.w} h={box.h} cut={5} />
+          ) : null}
           <Animated.View
             pointerEvents="none"
             style={[
@@ -262,7 +261,7 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
         <ChamferBorder
           cut={5}
           strokeWidth={2}
-          color={active ? (toneInk.text === '#FFFFFF' ? 'rgba(255,255,255,0.62)' : 'rgba(7,10,18,0.55)') : DARK.borderStrong}
+          color={active ? (toneInk.text === '#F8FAFC' ? 'rgba(255,255,255,0.65)' : 'rgba(7,10,18,0.58)') : DARK.borderStrong}
         />
       </View>
     </Animated.View>

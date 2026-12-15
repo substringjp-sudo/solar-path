@@ -148,9 +148,15 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
               activeOpacity={0.7}
               style={[
                 styles.farBtn,
-                { backgroundColor: loading ? buildingsInk.divider : buildingsInk.btnBg },
+                { backgroundColor: 'transparent' },
               ]}
             >
+              <ChamferBorder
+                cut={3}
+                strokeWidth={1.5}
+                color={buildingsInk.divider}
+                fill={loading ? buildingsInk.divider : buildingsInk.btnBg}
+              />
               <Text style={[styles.farBtnText, { color: loading ? buildingsInk.subText : buildingsInk.btnText }]}>
                 {loading
                   ? L3(language, '새로 받는 중…', 'Reloading…', '再取得中…')

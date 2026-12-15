@@ -277,9 +277,14 @@ const DialTab: React.FC<{
         accessibilityState={{ selected, disabled }}
         style={[styles.paramTab, { width: '100%' }, disabled && { opacity: 0.35 }]}
       >
-        <View style={[styles.tabRing, { width: '100%', backgroundColor: ink.flatBg }]}>
+        <View style={[styles.tabRing, { width: '100%', backgroundColor: 'transparent' }]}>
+          <ChamferBorder
+            cut={4}
+            strokeWidth={0}
+            color="transparent"
+            fill={selected ? ink.accent : ink.flatBg}
+          />
           <View style={styles.tabCore}>
-            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
               <DotIcon Icon={Icon} size={58} color="rgba(255,255,255,0.34)" strokeWidth={1.6} />
             </Animated.View>

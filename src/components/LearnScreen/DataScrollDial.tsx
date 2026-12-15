@@ -115,9 +115,14 @@ const QuickTab: React.FC<{
         accessibilityState={{ selected }}
         style={styles.paramTab}
       >
-        <View style={[styles.tabRing, { backgroundColor: ink.flatBg }]}>
+        <View style={[styles.tabRing, { backgroundColor: 'transparent' }]}>
+          <ChamferBorder
+            cut={4}
+            strokeWidth={0}
+            color="transparent"
+            fill={selected ? ink.accent : ink.flatBg}
+          />
           <View style={styles.tabCore}>
-            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.accent, opacity: sel }]} />
             <Animated.View pointerEvents="none" style={[styles.tabWatermark, { opacity: sel, transform: [{ translateX: markX }, { scale: mark }] }]}>
               <View style={{ width: 54, height: 54 }}>
                 <DotIcon Icon={Icon} size={54} color="rgba(255,255,255,0.38)" strokeWidth={1.6} />
