@@ -26,7 +26,7 @@ import { createUnifiedFrameState } from './unifiedFrame';
 import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
-  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
+  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, gpuFarSun, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
   const uFrame = createUnifiedFrameState(customCloudPass.texture, sun, atmosphereParams.solarIrradiance);
 
 
@@ -741,6 +741,67 @@ export function runVolStage2(c: VolC2) {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (au?.get('farMacroTexAB')) au.get('farMacroTexAB')!.value = simTex;
   };
+  // Zero-GC 스크래치 버퍼 (매 프레임 GPU 원거리 태양광 추적기 입력용)
+  const farSunInvNue = new Matrix4();
+  const farSunSl = new Vector3();
+  const farSunObs: [number, number, number] = [0, 0, 0];
+  const farSunBands: { low: [number, number]; mid: [number, number]; high: [number, number] } = {
+    low: [0.8, 2.5],
+    mid: [2.5, 6.0],
+    high: [7.0, 11.0],
+  };
+  /** 저고도 태양(< 12°)일 때 GPU FBO(64×64)에서 실시간 PDE 구름 + 광역 DEM 산맥 차폐를 함께 추적합니다 (readPixels 0회). */
+  const stepGpuFarSun = () => {
+    if (opt.cloudEngine !== 'custom' || !opt.farSun || !gpuFarSun.active || !vst.lastInput) return;
+    const farSunT = Math.min(1, Math.max(0, (12 - vst.lastSunAltForLight) / 4.0));
+    if (farSunT <= 0) return;
+    const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
+    if (!macroTex && !gpuFarSun.hasDem) return;
+
+    const ls = vst.lastInput.layers;
+    let lo0 = Infinity, hi0 = -Infinity;
+    let lo1 = Infinity, hi1 = -Infinity;
+    let lo2 = Infinity, hi2 = -Infinity;
+    farSunObs[0] = 0; farSunObs[1] = 0; farSunObs[2] = 0;
+    const lim = Math.min(4, ls.length);
+    for (let i = 0; i < lim; i++) {
+      const x = ls[i];
+      if (!x || !(x.cover > 0)) continue;
+      const cov = Math.min(1, Math.max(0, x.cover));
+      const top = x.baseKm + (x.thicknessM ?? 1000) / 1000;
+      const b = x.band ?? bandOfInput(x);
+      if (b === 'low') {
+        if (cov > farSunObs[0]) farSunObs[0] = cov;
+        if (x.baseKm < lo0) lo0 = x.baseKm;
+        if (top > hi0) hi0 = top;
+      } else if (b === 'mid') {
+        if (cov > farSunObs[1]) farSunObs[1] = cov;
+        if (x.baseKm < lo1) lo1 = x.baseKm;
+        if (top > hi1) hi1 = top;
+      } else if (b === 'high') {
+        if (cov > farSunObs[2]) farSunObs[2] = cov;
+        if (x.baseKm < lo2) lo2 = x.baseKm;
+        if (top > hi2) hi2 = top;
+      }
+    }
+    farSunBands.low[0] = lo0 <= hi0 ? lo0 : 0.8; farSunBands.low[1] = lo0 <= hi0 ? hi0 : 2.5;
+    farSunBands.mid[0] = lo1 <= hi1 ? lo1 : 2.5; farSunBands.mid[1] = lo1 <= hi1 ? hi1 : 6.0;
+    farSunBands.high[0] = lo2 <= hi2 ? lo2 : 7.0; farSunBands.high[1] = lo2 <= hi2 ? hi2 : 11.0;
+
+    farSunInvNue.copy(vst.curNue).invert();
+    farSunSl.copy(sun).transformDirection(farSunInvNue);
+    const sunAz = ((Math.atan2(farSunSl.z, farSunSl.x) * 180) / Math.PI + 360) % 360;
+
+    gpuFarSun.render(renderer, {
+      macroTex,
+      macroMix: uFrame.macroOn ? uFrame.macroMix : (vst.macro?.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0),
+      macroExtentKm: vst.macro ? vst.macro.extentKm : 768,
+      obsCover: farSunObs,
+      bands: farSunBands,
+      sunAzDeg: sunAz,
+      sunAltDeg: vst.lastSunAltForLight,
+    });
+  };
   /** 구름 내부 3D 번개 점광원을 관측점 기준 방위·거리·고도(또는 기본 적란운 중심)에 발현합니다. */
   const triggerLightningImpl = (opts?: LightningTriggerOptions) => {
     const ls = vst.lightningState;
@@ -843,8 +904,10 @@ export function runVolStage2(c: VolC2) {
     const macroMix = uFrame.macroOn ? uFrame.macroMix : (vst.macro?.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0);
     const terrainDistTex = Number(cu.terrainDistOn?.value ?? 0) > 0.5 ? (cu.terrainDistBuffer?.value as Texture | null) : null;
     const farSunT = Math.min(1, Math.max(0, (12 - vst.lastSunAltForLight) / 4.0));
-    const farSunWeight = opt.farSun && vst.farMap ? farSunT * farSunT * (3 - 2 * farSunT) : 0;
-    const farSunTex = farSunWeight > 0 && vst.farMap ? vst.farMap.map.tex : null;
+    const farSunW = farSunT * farSunT * (3 - 2 * farSunT);
+    const gpuFarTex = gpuFarSun.active && (uFrame.macroOn || gpuFarSun.hasDem) ? gpuFarSun.texture : null;
+    const farSunTex = opt.farSun && farSunW > 0 ? (gpuFarTex ?? (vst.farMap ? vst.farMap.map.tex : null)) : null;
+    const farSunWeight = farSunTex ? farSunW : 0;
     if (cu.cityUp?.value) uFrame.cityUp.copy(cu.cityUp.value as Vector3);
     else uFrame.cityUp.set(0, 0, 0);
     if (cu.cloudHazeP?.value) uFrame.hazeP.copy(cu.cloudHazeP.value as Vector2);
@@ -1047,6 +1110,7 @@ export function runVolStage2(c: VolC2) {
     stepSunBake();
     stepSunSpot(dt);
     stepGpuWeather(dt);
+    stepGpuFarSun();
     stepCustomClouds(dt);
   };
   const applyFar2DState = (plan: WeatherPlan, tex: Texture, nue: Matrix4, position: Vector3) => {
