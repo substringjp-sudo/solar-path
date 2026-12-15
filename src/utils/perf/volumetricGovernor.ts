@@ -194,4 +194,6 @@ export const volumetricStats = {
   meterGain: 1,
   /** GPU 안전장치 단계 (0 정상 · 1 경고 · 2 비상). */
   gpuGuard: 0 as GpuGuardLevel,
+  /** 현재 활성 볼륨 구름 엔진 ('takram' | 'custom'). */
+  cloudEngine: 'custom' as 'takram' | 'custom',
 };

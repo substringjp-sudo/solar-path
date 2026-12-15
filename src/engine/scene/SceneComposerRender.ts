@@ -14,21 +14,56 @@ export function runCmpStage3(c: CmpC3) {
   const { fitInternal, rtPixel, rtSky, softW, softH, rtCloud, rtCloudBelow, rtDist, rtLit, rtScene, rtBloomA, bloomW, bloomH, rtBloomB, rtRay, bloom, rays, findPendingQuads, blitCam, blitScene, quadRenderTarget, drawTerrainDistance, applyShimmer, opaqueMat, blit, opaqueQuad, extMaskMat, activeDistTex, extMaskQuad, extFrontMat, extFrontQuad, overQuad, overMat, runPost, fxaaMat, fxaaQuad, copyMat, copyQuad, rtOptions, accumBlendMat, accumResolveMat, accumBlendQuad, accumResolveQuad, vst } = c;
 
 
+  // 통합 볼륨 파이프라인 활성(externalSky) 시 미사용 레거시 2D 하늘·구름·블룸 FBO 5장을 1x1로 축소해 모바일 VRAM 절감(전환 시 자동 복원).
+  let legacyTargetsShrunk = false;
+  const syncLegacyTargets = (externalActive: boolean) => {
+    if (externalActive) {
+      if (!legacyTargetsShrunk) {
+        rtSky.setSize(1, 1);
+        rtCloud.setSize(1, 1);
+        rtBloomA.setSize(1, 1);
+        rtBloomB.setSize(1, 1);
+        rtRay.setSize(1, 1);
+        legacyTargetsShrunk = true;
+      }
+    } else if (legacyTargetsShrunk) {
+      const sw = softW(), sh = softH(), bw = bloomW(), bh = bloomH();
+      rtSky.setSize(sw, sh);
+      rtCloud.setSize(sw, sh);
+      rtBloomA.setSize(bw, bh);
+      rtBloomB.setSize(bw, bh);
+      rtRay.setSize(bw, bh);
+      legacyTargetsShrunk = false;
+    }
+  };
+  // 프레임당 클로저 할당을 없애기 위해 LAYER_SOFT_CLOUD_BELOW 탐색 콜백을 호이스팅합니다.
+  let belowVisibleFound = false;
+  const checkBelowVisible = (o: THREE.Object3D) => {
+    if (!belowVisibleFound && o.layers.isEnabled(LAYER_SOFT_CLOUD_BELOW)) belowVisibleFound = true;
+  };
+
   const resize = () => {
     fitInternal();
     vst.lastTerrainPassKey = '';
     rtPixel.setSize(vst.w, vst.h);
-    rtSky.setSize(softW(), softH());
-    rtCloud.setSize(softW(), softH());
     rtCloudBelow.setSize(softW(), softH());
     const terW = Math.max(1, Math.round(vst.w * vst.terrainScale));
     const terH = Math.max(1, Math.round(vst.h * vst.terrainScale));
     rtDist.setSize(terW, terH);
     rtLit.setSize(terW, terH);
     rtScene.setSize(vst.w, vst.h);
-    rtBloomA.setSize(bloomW(), bloomH());
-    rtBloomB.setSize(bloomW(), bloomH());
-    rtRay.setSize(bloomW(), bloomH());
+    if (vst.externalSky) {
+      legacyTargetsShrunk = false;
+      syncLegacyTargets(true);
+    } else {
+      const sw = softW(), sh = softH(), bw = bloomW(), bh = bloomH();
+      rtSky.setSize(sw, sh);
+      rtCloud.setSize(sw, sh);
+      rtBloomA.setSize(bw, bh);
+      rtBloomB.setSize(bw, bh);
+      rtRay.setSize(bw, bh);
+      legacyTargetsShrunk = false;
+    }
     resizeAccumTargets();
   };
 
@@ -48,6 +83,7 @@ export function runCmpStage3(c: CmpC3) {
     // 버퍼에 그립니다. 둘 다 꺼져 있으면 예전처럼 곧장 화면에 그립니다.
     // 도트 모드는 내부 해상도가 이미 작으므로 저해상도 층을 또 줄이지 않습니다 — 구름을 절반으로
     // 그려 늘리면 도트 안에서 번집니다(§97).
+    syncLegacyTargets(!!vst.externalSky);
     const softPath = vst.scale > 1.0001 && vst.pixelRows === 0;
     const postOn =
       !vst.externalSky &&
@@ -206,10 +242,10 @@ export function runCmpStage3(c: CmpC3) {
         overMat.uniforms.uDistOn.value = 0;
       }
 
-      // 3-2b) 발밑 운해·구름 속 안개 — 산 **다음**(§96). 그릴 것이 없으면 판을 건너뜁니다.
-      let belowVisible = false;
-      scene.traverseVisible(o => { if (!belowVisible && o.layers.isEnabled(LAYER_SOFT_CLOUD_BELOW)) belowVisible = true; });
-      if (belowVisible) {
+      // 3-2b) 발밑 운해·구름 속 안개 — 산 **다음**(§96). 그릴 것이 없으면 판을 건너뜁니다(Zero-GC).
+      belowVisibleFound = false;
+      scene.traverseVisible(checkBelowVisible);
+      if (belowVisibleFound) {
         camera.layers.set(LAYER_SOFT_CLOUD_BELOW);
         renderer.setRenderTarget(rtCloudBelow);
         renderer.setClearAlpha(0);

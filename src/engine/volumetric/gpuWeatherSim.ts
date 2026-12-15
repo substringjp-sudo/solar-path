@@ -1,0 +1,376 @@
+/**
+ * gpuWeatherSim.ts — 모바일 GPU 핑퐁 FBO 기반 2D 중규모 기상 편미분방정식(PDE) 다운스케일러.
+ *
+ * ## 왜 GPU PDE 인가
+ * 슈퍼컴퓨터(ECMWF/ICON)가 만든 성긴 격자(25~80 km, 1시간 간격) 사이를 단순 선형 보간하면
+ * 전선(front)이나 구름 띠가 제자리에서 페이드인·아웃될 뿐 물리적으로 흐르거나 지형에 반응하지 않습니다.
+ * 이 모듈은 `256×256` 핑퐁 `WebGLRenderTarget`(RGBA: R=저층, G=중층, B=상층, A=1) 위에서
+ * 매 프레임(또는 시뮬레이션 시간 이동 시) 0.1~0.3 ms 이내에 다음 중규모 PDE 를 풉니다:
+ *
+ *   ∂C_b/∂t + v_b · ∇C_b = D_b ∇²C_b + λ_nudge (C_NWP,b(t) − C_b) + S_oro(x, v_low)
+ *
+ * 1. **Semi-Lagrangian RK2 이류(Advection)**: 무조건 안정(unconditionally stable)한 2단계 중점 역추적 +
+ *    비발산 중규모 와도(curl) 섭동으로 전선과 구름 띠가 평면 PNG 처럼 미끄러지지 않고 자연스럽게 굽이칩니다.
+ * 2. **CFL-안전 5점 라플라시안 확산(Diffusion)**: 성긴 격자 이음매와 수치 진동을 매끄럽게 메웁니다.
+ * 3. **동화 NWP 배경장 너징(Nudging)**: CPU/C++ 가 자료동화한 매크로 쌍(`texA ↔ texB`, `mix`)으로
+ *    부드럽게 완화(`1 - exp(-dt / tau)`)되어 물리적 발산 없이 예보와 관측을 충실히 따릅니다.
+ * 4. **지형 강제 상승 / 푄 효과(Orographic Lift & Föhn)**: 광역 DEM 텍스처가 연결되어 있으면
+ *    지형 기울기 `∇h` 와 저층 바람의 내적 `w_oro = v_low · ∇h` 로 풍상 사면 응결(+)·풍하 사면 건조(−)를 반영합니다.
+ *
+ * 출력은 정사각 `256×256` `WebGLRenderTarget.texture` 로, `macroPairGlsl` 의 정사각 분기(`sz.x <= sz.y`)를 통해
+ * 기존 `genusMacroTexAB` / `farMacroTexAB` 샘플러에 **추가 텍스처 유닛 0개**로 바로 바인딩됩니다.
+ */
+import {
+  ClampToEdgeWrapping,
+  HalfFloatType,
+  LinearFilter,
+  Mesh,
+  NoColorSpace,
+  OrthographicCamera,
+  PlaneGeometry,
+  RGBAFormat,
+  Scene,
+  ShaderMaterial,
+  Texture,
+  UnsignedByteType,
+  Vector2,
+  WebGLRenderer,
+  WebGLRenderTarget,
+} from 'three';
+
+const FULLSCREEN_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+const PDE_STEP_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+
+uniform sampler2D uStateTex;    // 직전 스텝 상태 (R=low, G=mid, B=high, A=1)
+uniform sampler2D uNwpPairTex;  // 동화된 NWP 거시 격자 (2n×n A|B 쌍 또는 n×n)
+uniform float uNwpMix;          // A→B 시간 보간 계수 [0..1]
+uniform float uInitMode;        // 1.0이면 NWP 배경장으로 즉시 초기화
+
+uniform vec2 uTexelSize;        // 1.0 / simSize
+uniform float uExtentKm;        // 도메인 폭 (기본 768 km)
+uniform float uDtHours;         // 이번 스텝의 시간 증분 (hours)
+uniform float uSimPhase;        // 누적 시간 (와도 섭동 위상용)
+
+// 층별 수평 바람 (km/h, +x=동, +y=북)
+uniform vec2 uWindLow;
+uniform vec2 uWindMid;
+uniform vec2 uWindHigh;
+
+// 물리 파라미터
+uniform vec3 uDiffK;            // CFL-안전 확산 가중치 (low, mid, high)
+uniform float uNudgeAlpha;      // 배경장 완화 계수 1 - exp(-dt / tau)
+uniform float uCurlAmpKmH;      // 중규모 비발산 와도 섭동 진폭 (km/h)
+
+// 선택적 DEM 지형 강제 상승/푄 효과
+uniform float uDemOn;
+uniform sampler2D uDemTex;      // R/G/B Terrarium 또는 R 정규화 고도
+uniform float uDemScaleM;       // 고도 스케일 (m)
+uniform float uOroStrength;     // 지형 응결/건조 강도
+
+vec3 sampleNwp(vec2 uv) {
+  ivec2 sz = textureSize(uNwpPairTex, 0);
+  float n = max(1.0, float(sz.y));
+  vec2 c = clamp(uv, vec2(0.5 / n), vec2(1.0 - 0.5 / n));
+  if (sz.x <= sz.y) {
+    return texture2D(uNwpPairTex, c).rgb;
+  }
+  vec3 a = texture2D(uNwpPairTex, vec2(c.x * 0.5, c.y)).rgb;
+  vec3 b = texture2D(uNwpPairTex, vec2(c.x * 0.5 + 0.5, c.y)).rgb;
+  return mix(a, b, clamp(uNwpMix, 0.0, 1.0));
+}
+
+// 비발산 2D 스트림함수 ψ(x,y) 의 회전(curl = ∂ψ/∂y, -∂ψ/∂x)으로 중규모 에디 생성
+vec2 mesoscaleCurlKmH(vec2 uv, float phase) {
+  vec2 p = uv * 6.2831853 * 3.0;
+  float s1 = sin(p.x + phase * 0.35);
+  float c1 = cos(p.x + phase * 0.35);
+  float s2 = sin(p.y * 1.15 - phase * 0.27);
+  float c2 = cos(p.y * 1.15 - phase * 0.27);
+  vec2 curl1 = vec2(s1 * c2 * 1.15, -c1 * s2);
+
+  vec2 q = uv * 6.2831853 * 7.0 + vec2(1.7, -2.3);
+  vec2 curl2 = vec2(cos(q.y + phase * 0.6), -sin(q.x - phase * 0.5)) * 0.45;
+  return (curl1 + curl2) * uCurlAmpKmH;
+}
+
+// Semi-Lagrangian RK2 중점 역추적
+vec2 backtraceUv(vec2 uv, vec2 windKmH, float dtH) {
+  vec2 v0 = windKmH + mesoscaleCurlKmH(uv, uSimPhase);
+  vec2 uvMid = clamp(uv - (v0 * (0.5 * dtH)) / max(1.0, uExtentKm), vec2(0.002), vec2(0.998));
+  vec2 vMid = windKmH + mesoscaleCurlKmH(uvMid, uSimPhase);
+  return clamp(uv - (vMid * dtH) / max(1.0, uExtentKm), vec2(0.002), vec2(0.998));
+}
+
+float sampleDemMeters(vec2 uv) {
+  vec4 d = texture2D(uDemTex, clamp(uv, vec2(0.002), vec2(0.998)));
+  // Terrarium 인코딩((R*256 + G + B/256) - 32768) 또는 단일 채널 정규화 고도 지원
+  return uDemScaleM > 0.0
+    ? d.r * uDemScaleM
+    : ((d.r * 255.0 * 256.0 + d.g * 255.0 + d.b * 255.0 / 256.0) - 32768.0);
+}
+
+void main() {
+  vec3 nwp = sampleNwp(vUv);
+
+  if (uInitMode > 0.5) {
+    gl_FragColor = vec4(clamp(nwp, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  // 1. 층별 Semi-Lagrangian RK2 이류
+  vec2 uvL = backtraceUv(vUv, uWindLow, uDtHours);
+  vec2 uvM = backtraceUv(vUv, uWindMid, uDtHours);
+  vec2 uvH = backtraceUv(vUv, uWindHigh, uDtHours);
+
+  float cL = texture2D(uStateTex, uvL).r;
+  float cM = texture2D(uStateTex, uvM).g;
+  float cH = texture2D(uStateTex, uvH).b;
+  vec3 adv = vec3(cL, cM, cH);
+
+  // 2. CFL-안전 5점 라플라시안 확산 (격자 빈틈 및 이음매 평활화)
+  vec2 dx = vec2(uTexelSize.x, 0.0);
+  vec2 dy = vec2(0.0, uTexelSize.y);
+  vec3 cCenter = texture2D(uStateTex, vUv).rgb;
+  vec3 cLap = 0.25 * (
+    texture2D(uStateTex, clamp(vUv + dx, vec2(0.002), vec2(0.998))).rgb +
+    texture2D(uStateTex, clamp(vUv - dx, vec2(0.002), vec2(0.998))).rgb +
+    texture2D(uStateTex, clamp(vUv + dy, vec2(0.002), vec2(0.998))).rgb +
+    texture2D(uStateTex, clamp(vUv - dy, vec2(0.002), vec2(0.998))).rgb
+  ) - cCenter;
+  vec3 nextC = adv + uDiffK * cLap;
+
+  // 3. 동화된 NWP 배경장으로의 연속 너징 (경계/장기 발산 방지)
+  // 도메인 가장자리(유입 경계)에서는 배경장 가중치를 높여 경계 아티팩트 제거
+  vec2 edgeDist = min(vUv, 1.0 - vUv);
+  float edgeBlend = 1.0 - smoothstep(0.015, 0.08, min(edgeDist.x, edgeDist.y));
+  float alpha = clamp(max(uNudgeAlpha, edgeBlend * 0.65), 0.0, 1.0);
+  nextC = mix(nextC, nwp, alpha);
+
+  // 4. 선택적 지형 강제 상승(풍상 응결) 및 푄(풍하 건조) 항
+  if (uDemOn > 0.5 && uOroStrength > 1e-4) {
+    float cellM = max(500.0, (uExtentKm * 1000.0) * uTexelSize.x);
+    float hE = sampleDemMeters(vUv + dx);
+    float hW = sampleDemMeters(vUv - dx);
+    float hN = sampleDemMeters(vUv + dy);
+    float hS = sampleDemMeters(vUv - dy);
+    vec2 gradH = vec2(hE - hW, hN - hS) / (2.0 * cellM);
+    // w_oro = v_low(m/s) · ∇h (m/s 상승기류)
+    vec2 windLowMs = uWindLow / 3.6;
+    float wOro = dot(windLowMs, gradH);
+    // 연속 tanh 포화로 급격한 단차 없이 지형성 구름 증강(+)/건조(-)
+    float oroDelta = tanh(wOro * 3.5) * uOroStrength * clamp(uDtHours * 4.0, 0.0, 1.0);
+    // 수증기가 어느 정도 있을 때 응결이 잘 일어나도록 저·중층에 차등 적용
+    nextC.r += oroDelta * (0.35 + 0.65 * nextC.r);
+    nextC.g += oroDelta * 0.45 * (0.25 + 0.75 * nextC.g);
+  }
+
+  gl_FragColor = vec4(clamp(nextC, 0.0, 1.0), 1.0);
+}
+`;
+
+export interface GpuWeatherStepParams {
+  /** 동화된 NWP 거시 쌍 텍스처 (`2n×n` 또는 `n×n`) */
+  nwpPairTex: Texture;
+  /** `texA → texB` 시간 보간 계수 `[0..1]` */
+  nwpMix: number;
+  /** 도메인 폭 (km, 기본 768) */
+  extentKm: number;
+  /** 스텝 시간 간격 (초) */
+  dtSec: number;
+  /** 층별 바람 (km/h, [+동, +북]) */
+  windLow: [number, number];
+  windMid: [number, number];
+  windHigh: [number, number];
+  /** 배경장 완화 시정수(초, 기본 900s = 15분) */
+  nudgeTauSec?: number;
+  /** 중규모 와도 섭동 진폭(km/h, 기본 6 km/h) */
+  curlAmpKmH?: number;
+  /** 강제 초기화 여부 (위치·날짜 점프 시) */
+  forceReset?: boolean;
+}
+
+export interface GpuWeatherSim {
+  /** 현재 활성 여부 (FBO 생성 성공 시 true) */
+  readonly active: boolean;
+  /** 시뮬레이션 격자 크기 (기본 256) */
+  readonly size: number;
+  /** 최신 시뮬레이션 결과 텍스처 (`256×256` RGBA, `genusMacroTexAB` 에 직접 바인딩 가능) */
+  readonly texture: Texture | null;
+  /** 선택적 광역 DEM 텍스처 연결 (null 이면 지형 항 비활성) */
+  setDemTexture(tex: Texture | null, scaleM?: number, strength?: number): void;
+  /** NWP 배경장으로 즉시 초기화 예약 */
+  reset(): void;
+  /** GPU 핑퐁 FBO 에서 1 스텝(또는 초기화 패스) 실행. readPixels 0회. */
+  step(renderer: WebGLRenderer, params: GpuWeatherStepParams): Texture | null;
+  /** GPU 리소스 해제 */
+  dispose(): void;
+}
+
+/**
+ * `256×256` GPU 핑퐁 FBO 중규모 기상 PDE 솔버를 생성합니다.
+ * 모바일 WebGL2(`expo-gl`)에서 `EXT_color_buffer_half_float` 지원 시 `HalfFloatType`,
+ * 미지원 시 `UnsignedByteType` 으로 안전하게 폴백합니다.
+ */
+export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWeatherSim {
+  const simSize = Math.max(64, Math.min(512, Math.round(size)));
+  let active = false;
+  let initialized = false;
+  let ping = 0;
+  let simPhase = 0;
+
+  let rtA: WebGLRenderTarget | null = null;
+  let rtB: WebGLRenderTarget | null = null;
+  let simScene: Scene | null = null;
+  let simCam: OrthographicCamera | null = null;
+  let simMat: ShaderMaterial | null = null;
+  let simQuad: Mesh | null = null;
+
+  try {
+    const hasHalfFloat = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
+    const texType = hasHalfFloat ? HalfFloatType : UnsignedByteType;
+    const mkTarget = () => {
+      const rt = new WebGLRenderTarget(simSize, simSize, {
+        format: RGBAFormat,
+        type: texType,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        wrapS: ClampToEdgeWrapping,
+        wrapT: ClampToEdgeWrapping,
+        depthBuffer: false,
+        stencilBuffer: false,
+        generateMipmaps: false,
+      });
+      rt.texture.colorSpace = NoColorSpace;
+      return rt;
+    };
+    rtA = mkTarget();
+    rtB = mkTarget();
+    simCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    simScene = new Scene();
+    simMat = new ShaderMaterial({
+      vertexShader: FULLSCREEN_VERT,
+      fragmentShader: PDE_STEP_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uStateTex: { value: rtA.texture },
+        uNwpPairTex: { value: null },
+        uNwpMix: { value: 0 },
+        uInitMode: { value: 1 },
+        uTexelSize: { value: new Vector2(1 / simSize, 1 / simSize) },
+        uExtentKm: { value: 768 },
+        uDtHours: { value: 0 },
+        uSimPhase: { value: 0 },
+        uWindLow: { value: new Vector2(0, 0) },
+        uWindMid: { value: new Vector2(0, 0) },
+        uWindHigh: { value: new Vector2(0, 0) },
+        uDiffK: { value: { x: 0.14, y: 0.12, z: 0.10 } },
+        uNudgeAlpha: { value: 0.15 },
+        uCurlAmpKmH: { value: 6.0 },
+        uDemOn: { value: 0 },
+        uDemTex: { value: null },
+        uDemScaleM: { value: 0 },
+        uOroStrength: { value: 0.14 },
+      },
+    });
+    simQuad = new Mesh(new PlaneGeometry(2, 2), simMat);
+    simQuad.frustumCulled = false;
+    simScene.add(simQuad);
+    active = true;
+  } catch {
+    active = false;
+    rtA?.dispose();
+    rtB?.dispose();
+    rtA = null;
+    rtB = null;
+  }
+
+  const currentOutTarget = () => (ping === 0 ? rtA : rtB);
+
+  return {
+    get active() {
+      return active;
+    },
+    get size() {
+      return simSize;
+    },
+    get texture() {
+      return active && initialized ? (currentOutTarget()?.texture ?? null) : null;
+    },
+    setDemTexture(tex, scaleM = 0, strength = 0.14) {
+      if (!simMat) return;
+      simMat.uniforms.uDemTex.value = tex;
+      simMat.uniforms.uDemOn.value = tex ? 1 : 0;
+      simMat.uniforms.uDemScaleM.value = scaleM;
+      simMat.uniforms.uOroStrength.value = Math.max(0, Math.min(0.4, strength));
+    },
+    reset() {
+      initialized = false;
+    },
+    step(r, params) {
+      if (!active || !rtA || !rtB || !simScene || !simCam || !simMat) return null;
+
+      const doInit = !initialized || !!params.forceReset;
+      const src = ping === 0 ? rtA : rtB;
+      const dst = ping === 0 ? rtB : rtA;
+
+      // dtSec 을 물리적으로 안전한 범위로 클램프 (최대 180초/스텝)
+      const dtSec = Math.max(0, Math.min(180, Number.isFinite(params.dtSec) ? params.dtSec : 0));
+      const dtHours = dtSec / 3600;
+      const tauSec = Math.max(60, params.nudgeTauSec ?? 900);
+      const nudgeAlpha = doInit ? 1.0 : Math.min(0.85, Math.max(0.015, 1 - Math.exp(-Math.max(dtSec, 1) / tauSec)));
+
+      simPhase = (simPhase + dtHours * 2.5) % 628.3185;
+
+      const u = simMat.uniforms;
+      u.uStateTex.value = src.texture;
+      u.uNwpPairTex.value = params.nwpPairTex;
+      u.uNwpMix.value = Math.max(0, Math.min(1, params.nwpMix));
+      u.uInitMode.value = doInit ? 1.0 : 0.0;
+      u.uExtentKm.value = Math.max(64, params.extentKm);
+      u.uDtHours.value = dtHours;
+      u.uSimPhase.value = simPhase;
+      (u.uWindLow.value as Vector2).set(params.windLow[0], params.windLow[1]);
+      (u.uWindMid.value as Vector2).set(params.windMid[0], params.windMid[1]);
+      (u.uWindHigh.value as Vector2).set(params.windHigh[0], params.windHigh[1]);
+      u.uNudgeAlpha.value = nudgeAlpha;
+      u.uCurlAmpKmH.value = params.curlAmpKmH ?? 6.0;
+
+      // 이전 렌더러 상태 보존 후 단일 fullscreen quad 패스 실행 (readPixels 0회)
+      const prevTarget = r.getRenderTarget();
+      const prevAutoClear = r.autoClear;
+      r.autoClear = false;
+      r.setRenderTarget(dst);
+      r.render(simScene, simCam);
+      r.setRenderTarget(prevTarget);
+      r.autoClear = prevAutoClear;
+
+      ping = 1 - ping;
+      initialized = true;
+      return dst.texture;
+    },
+    dispose() {
+      active = false;
+      initialized = false;
+      rtA?.dispose();
+      rtB?.dispose();
+      simQuad?.geometry.dispose();
+      simMat?.dispose();
+      rtA = null;
+      rtB = null;
+      simQuad = null;
+      simMat = null;
+      simScene = null;
+      simCam = null;
+    },
+  };
+}

@@ -66,3 +66,6 @@ tools/genus-ruler/tsun/fixture/tsun-fixture.bin
 
 # 네이티브 빌드 캐시
 modules/*/android/.cxx/
+
+# 볼륨 구름 엔진 비교 벤치마크 산출물
+tools/audit/out-cloud-compare/

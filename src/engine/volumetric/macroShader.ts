@@ -13,7 +13,7 @@
  *   genusMacroLutU(vec4[64], 채널 = 레인 — 64×1 RGBA 표를 uniform 배열로), genusMacroDriftU/V(vec4, km).
  * 기준 문자열이 없으면 throw(§124 규칙).
  */
-import { DataTexture, LinearFilter, Matrix4, NoColorSpace, ClampToEdgeWrapping, RGBAFormat, UnsignedByteType, Vector4 } from 'three';
+import { DataTexture, LinearFilter, Matrix4, NoColorSpace, ClampToEdgeWrapping, RGBAFormat, Texture, UnsignedByteType, Vector4 } from 'three';
 import type { GenusLayer } from './cloudGenus';
 import { flowParam } from './cloudFlowShader';
 
@@ -43,8 +43,10 @@ export function macroLutGlsl(arrName: string, fnName: string): string {
 export function macroPairGlsl(texName: string, fnName: string): string {
   return [
     `vec4 ${fnName}(const vec2 muv, const float m) {`,
-    `  float n = float(textureSize(${texName}, 0).y);`,
+    `  ivec2 sz = textureSize(${texName}, 0);`,
+    '  float n = max(1.0, float(sz.y));',
     '  vec2 c = clamp(muv, vec2(0.5 / n), vec2(1.0 - 0.5 / n));',
+    `  if (sz.x <= sz.y) return texture(${texName}, c);`,
     `  return mix(texture(${texName}, vec2(c.x * 0.5, c.y)), texture(${texName}, vec2(c.x * 0.5 + 0.5, c.y)), m);`,
     '}',
   ].join('\n');
@@ -251,8 +253,8 @@ export interface MacroUniformInput {
   /** 레인별 밴드('low'|'mid'|'high'|null) */
   laneBand: Array<'low' | 'mid' | 'high' | null>;
   lut: DataTexture;
-  /** 장면이 재사용하는 A|B 합본 텍스처(있으면 새로 할당하지 않고 그대로 바인딩). */
-  pairTex?: DataTexture;
+  /** 장면이 재사용하는 A|B 합본 텍스처 또는 GPU PDE 정사각 텍스처(있으면 새로 할당하지 않고 그대로 바인딩). */
+  pairTex?: Texture;
 }
 export function setMacroUniforms(mat: PatchableMaterial, u: MacroUniformInput | null): void {
   mat.uniforms.genusMacroTexOn.value = u ? 1 : 0;

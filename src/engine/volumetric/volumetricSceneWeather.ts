@@ -4,7 +4,7 @@
  * volumetricScene.ts 의 createVolumetricScene 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 여러 단계에 걸쳐 바뀌는 `let` 상태는 `st` 객체의
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
-import { ClampToEdgeWrapping, DataUtils, DataTexture, HalfFloatType, LinearFilter, Matrix4, RedFormat, Uniform, Vector2, Vector3, Vector4 } from 'three';
+import { ClampToEdgeWrapping, DataUtils, DataTexture, HalfFloatType, LinearFilter, Matrix4, RedFormat, Texture, Uniform, Vector2, Vector3, Vector4 } from 'three';
 import { cityLightField, CITY_REF_LOCAL, getPrehydratedCityLightField } from '../../utils/buildings/cityLightMap';
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
@@ -22,10 +22,12 @@ import { buildMacroCoverOnly, buildMacroField, samplesFromRing, type MacroSample
 import { nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/native-bake';
 import { perfMark } from '../../utils/perf/appPerf';
 import type { VolC2 } from './volumetricSceneBake';
+import { createUnifiedFrameState } from './unifiedFrame';
 import { MacroRingPoint, VolumetricSceneInput, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
-  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, atmosphereParams, vst } = c;
+  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
+  const uFrame = createUnifiedFrameState(customCloudPass.texture, sun, atmosphereParams.solarIrradiance);
 
 
   vst.weather = null;
@@ -186,38 +188,39 @@ export function runVolStage2(c: VolC2) {
   };
   const placeCamera = (p: VolumetricSceneInput) => {
     const az = radians(p.az), el = radians(p.el);
+    const cosEl = Math.cos(el), sinEl = Math.sin(el), cosAz = Math.cos(az), sinAz = Math.sin(az);
     const position = vst.curPos, nue = vst.curNue;
     camera.fov = p.fov;
     const alt = p.altitudeM ?? 2;
     let worldToECEF: Matrix4;
     if (opt.frame === 'ecef') {
-      // takram 기본: 장면 좌표 = ECEF. 카메라를 관측점에 두고, 위쪽을 그 자리의 연직으로.
-      worldToECEF = new Matrix4();
-      const north = new Vector3(), up = new Vector3(), east = new Vector3();
-      nue.extractBasis(north, up, east);
-      const dir = north.clone().multiplyScalar(Math.cos(el) * Math.cos(az))
-        .addScaledVector(up, Math.sin(el)).addScaledVector(east, Math.cos(el) * Math.sin(az));
-      camera.position.copy(position).addScaledVector(up, alt).addScaledVector(north, vst.eyeNorthM).addScaledVector(east, vst.eyeEastM);
+      // takram 기본: 장면 좌표 = ECEF. 카메라를 관측점에 두고, 위쪽을 그 자리의 연직으로(Zero-GC 스크래치 재사용).
+      worldToECEF = uFrame.worldToEcefTmp.identity();
+      nue.extractBasis(uFrame.north, uFrame.up, uFrame.east);
+      uFrame.viewDirEcef.copy(uFrame.north).multiplyScalar(cosEl * cosAz)
+        .addScaledVector(uFrame.up, sinEl).addScaledVector(uFrame.east, cosEl * sinAz);
+      camera.position.copy(position).addScaledVector(uFrame.up, alt).addScaledVector(uFrame.north, vst.eyeNorthM).addScaledVector(uFrame.east, vst.eyeEastM);
       // 직하향 탑다운(레이더 뷰)일 때 up 벡터가 dir과 평행해지는 짐벌락 방지 -> 지도 북쪽을 화면 위로 정렬
-      if (Math.sin(el) < -0.98) {
-        camera.up.copy(north);
+      if (sinEl < -0.98) {
+        camera.up.copy(uFrame.north);
       } else {
-        camera.up.copy(up);
+        camera.up.copy(uFrame.up);
       }
-      applyRollToUp(dir, p.rollDeg);
-      camera.lookAt(camera.position.clone().add(dir));
+      applyRollToUp(uFrame.viewDirEcef, p.rollDeg);
+      uFrame.lookTargetTmp.copy(camera.position).add(uFrame.viewDirEcef);
+      camera.lookAt(uFrame.lookTargetTmp);
     } else {
       // 장면 좌표는 북·위·동(NUE).
       worldToECEF = nue;
       camera.position.set(vst.eyeNorthM, alt, vst.eyeEastM);
-      if (Math.sin(el) < -0.98) {
+      if (sinEl < -0.98) {
         camera.up.set(1, 0, 0); // 북쪽(X축)
       } else {
         camera.up.set(0, 1, 0);
       }
-      const dirLocal = new Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az));
-      applyRollToUp(dirLocal, p.rollDeg);
-      camera.lookAt(vst.eyeNorthM + dirLocal.x, alt + dirLocal.y, vst.eyeEastM + dirLocal.z);
+      uFrame.viewDirEcef.set(cosEl * cosAz, sinEl, cosEl * sinAz);
+      applyRollToUp(uFrame.viewDirEcef, p.rollDeg);
+      camera.lookAt(vst.eyeNorthM + uFrame.viewDirEcef.x, alt + uFrame.viewDirEcef.y, vst.eyeEastM + uFrame.viewDirEcef.z);
     }
     aerial.worldToECEFMatrix.copy(worldToECEF);
     clouds.worldToECEFMatrix.copy(worldToECEF);
@@ -230,6 +233,7 @@ export function runVolStage2(c: VolC2) {
     }
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld(true);
+    uFrame.invalidateCamera();
     const prevHighAlt = vst.lastViewAltM > 250;
     vst.lastViewElDeg = p.el;
     vst.lastViewAltM = alt;
@@ -565,12 +569,12 @@ export function runVolStage2(c: VolC2) {
     const fov = camera.fov;
     const tz = Math.max(0, Math.min(1, (18 - fov) / 14));
     const t = tz * tz * (3 - 2 * tz);
-    // 시선 방향을 해(sun)와 같은 ECEF 틀로: 북·위·동 기저(curNue)로 방위·고도에서 바로 만듦(프레임 설정과 무관).
-    const north = new Vector3(), up = new Vector3(), east = new Vector3();
-    vst.curNue.extractBasis(north, up, east);
+    // 시선 방향을 해(sun)와 같은 ECEF 틀로: 공유 기저(uFrame)로 방위·고도에서 Zero-GC 계산.
+    vst.curNue.extractBasis(uFrame.north, uFrame.up, uFrame.east);
     const azR = radians(vst.lastInput ? vst.lastInput.az : 0), elR = radians(vst.lastInput ? vst.lastInput.el : 0);
-    const dir = north.multiplyScalar(Math.cos(elR) * Math.cos(azR)).addScaledVector(up, Math.sin(elR)).addScaledVector(east, Math.cos(elR) * Math.sin(azR));
-    const ang = (Math.acos(Math.max(-1, Math.min(1, dir.dot(sun)))) * 180) / Math.PI;
+    const cosEl = Math.cos(elR);
+    uFrame.viewDirEcef.copy(uFrame.north).multiplyScalar(cosEl * Math.cos(azR)).addScaledVector(uFrame.up, Math.sin(elR)).addScaledVector(uFrame.east, cosEl * Math.sin(azR));
+    const ang = (Math.acos(Math.max(-1, Math.min(1, uFrame.viewDirEcef.dot(sun)))) * 180) / Math.PI;
     const wAng = Math.exp(-0.5 * Math.pow(ang / Math.max(0.5, 0.5 * fov), 2));
     const wSun = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 2) / 4));
     const wClearSky = Math.max(0, Math.min(1, (vst.lastDeckT - 0.15) / 0.55));
@@ -670,11 +674,241 @@ export function runVolStage2(c: VolC2) {
     (au.get('farDriftKmV')!.value as Vector4).set(pick(kdv, s[0]), pick(kdv, s[1]), pick(kdv, s[2]), pick(kdv, s[3]));
     (au.get('farMacroDriftU')!.value as Vector4).set(pick(mdu, s[0]), pick(mdu, s[1]), pick(mdu, s[2]), pick(mdu, s[3]));
     (au.get('farMacroDriftV')!.value as Vector4).set(pick(mdv, s[0]), pick(mdv, s[1]), pick(mdv, s[2]), pick(mdv, s[3]));
-    au.get('farMacroTexAB')!.value = vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null;
+    const simTex = gpuWeatherSim.active && opt.macro === 1 ? gpuWeatherSim.texture : null;
+    au.get('farMacroTexAB')!.value = vst.macro ? (simTex ?? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n)) : null;
     au.get('farMacroMix')!.value = (cu.genusMacroMix?.value as number | undefined) ?? 0;
     au.get('farMacroLutU')!.value = macroLutVectors(vst.macro ? vst.macro.lut : null);
     au.get('farMacroOn')!.value = vst.macro ? 1 : 0;
     au.get('farMacroExtentKm')!.value = vst.macro ? vst.macro.extentKm : 768;
+  };
+  const fillBandWind = (band: MacroBand, out: [number, number]) => {
+    out[0] = 0;
+    out[1] = 0;
+    for (let i = 0; i < 4; i++) {
+      if (vst.macro?.laneBand[i] === band && vst.genLayers[i]) {
+        out[0] = flowParam(vst.genLayers[i]!, 'windU', 0);
+        out[1] = flowParam(vst.genLayers[i]!, 'windV', 0);
+        return;
+      }
+    }
+  };
+  /** 매 프레임 GPU 핑퐁 FBO 에서 2D 중규모 기상 PDE(이류·확산·NWP 너징·지형) 1스텝을 실행하고 통합 프레임 상태(uFrame)와 매크로 텍스처를 갱신합니다. */
+  const stepGpuWeather = (dtSec: number, forceReset = false) => {
+    if (!vst.macro || !vst.lastInput) {
+      uFrame.macroTex = null;
+      uFrame.macroMix = 0;
+      uFrame.macroOn = false;
+      return;
+    }
+    const mix = vst.macro.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0;
+    uFrame.macroMix = mix;
+    uFrame.macroExtentM = vst.macro.extentKm * 1000;
+    if (!gpuWeatherSim.active || opt.macro !== 1) {
+      uFrame.macroTex = getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n);
+      uFrame.macroOn = !!uFrame.macroTex;
+      return;
+    }
+    if (!forceReset && vst.isInteracting) {
+      uFrame.macroTex = gpuWeatherSim.texture ?? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n);
+      uFrame.macroOn = !!uFrame.macroTex;
+      return;
+    }
+    const pairTex = getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n);
+    fillBandWind('low', uFrame.windLow);
+    fillBandWind('mid', uFrame.windMid);
+    fillBandWind('high', uFrame.windHigh);
+    const simTex = gpuWeatherSim.step(renderer, {
+      nwpPairTex: pairTex,
+      nwpMix: mix,
+      extentKm: vst.macro.extentKm,
+      dtSec,
+      windLow: uFrame.windLow,
+      windMid: uFrame.windMid,
+      windHigh: uFrame.windHigh,
+      forceReset,
+    });
+    if (!simTex) {
+      uFrame.macroTex = pairTex;
+      uFrame.macroOn = !!pairTex;
+      return;
+    }
+    uFrame.macroTex = simTex;
+    uFrame.macroOn = true;
+    for (const mm of genusMats) {
+      const u = (mm as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms;
+      if (u?.genusMacroTexAB) u.genusMacroTexAB.value = simTex;
+    }
+    const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
+    if (au?.get('farMacroTexAB')) au.get('farMacroTexAB')!.value = simTex;
+  };
+  /** opt.cloudEngine === 'custom' 일 때 공유 프레임 상태(uFrame)를 이용해 자체 2패스 볼륨 구름 렌더러를 Zero-GC 로 실행하고 aerial.overlay 를 갱신합니다. */
+  const stepCustomClouds = () => {
+    if (opt.cloudEngine !== 'custom' || !vst.lastInput) return;
+    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms ?? {};
+    const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
+    const rawShape = clouds.shapeTexture as unknown as ({ texture?: Texture } & Texture) | null;
+    const shapeTex: Texture | null = rawShape ? (rawShape.texture ?? rawShape) : null;
+    if (!shapeTex) return;
+
+    const ox = opt.genus ? vst.tsunObsKm[0] : 0;
+    const oy = opt.genus ? vst.tsunObsKm[1] : 0;
+    if (
+      uFrame.camViewSerial !== uFrame.lastSyncedSerial ||
+      uFrame.lastObsKmX !== ox ||
+      uFrame.lastObsKmY !== oy ||
+      uFrame.lastFrameRef !== opt.frame
+    ) {
+      uFrame.camToEcef.multiplyMatrices(aerial.worldToECEFMatrix, camera.matrixWorld);
+      uFrame.camPosEcef.setFromMatrixPosition(uFrame.camToEcef);
+      getAltitudeCorrectionOffset(uFrame.camPosEcef, atmosphereParams.bottomRadius, Ellipsoid.WGS84, uFrame.altCorr);
+      uFrame.camPosEcef.add(uFrame.altCorr);
+      uFrame.invProj.copy(camera.projectionMatrixInverse);
+      uFrame.ecefToWorld.copy(aerial.worldToECEFMatrix).invert();
+      uFrame.altCorrMat.makeTranslation(-uFrame.altCorr.x, -uFrame.altCorr.y, -uFrame.altCorr.z);
+      uFrame.viewProjEcef.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(uFrame.ecefToWorld).multiply(uFrame.altCorrMat);
+
+      vst.curNue.extractBasis(uFrame.north, uFrame.up, uFrame.east);
+      uFrame.north.normalize();
+      uFrame.east.normalize();
+      getAltitudeCorrectionOffset(vst.curPos, atmosphereParams.bottomRadius, Ellipsoid.WGS84, uFrame.altCorr);
+      uFrame.originM.copy(vst.curPos).add(uFrame.altCorr).addScaledVector(uFrame.east, -ox * 1000).addScaledVector(uFrame.north, -oy * 1000);
+
+      uFrame.lastSyncedSerial = uFrame.camViewSerial;
+      uFrame.lastObsKmX = ox;
+      uFrame.lastObsKmY = oy;
+      uFrame.lastFrameRef = opt.frame;
+    } else {
+      uFrame.cameraCacheHits++;
+    }
+
+    const gdu = cu.genusDriftU?.value as Vector4 | undefined;
+    const gdv = cu.genusDriftV?.value as Vector4 | undefined;
+    for (let i = 0; i < 4; i++) {
+      const cl = clouds.cloudLayers[i];
+      const inp = vst.lastInput.layers[i];
+      const g = opt.genus ? vst.genLayers[i] : null;
+      const active = !!(cl && inp && cl.height > 0 && cl.densityScale > 0 && inp.cover > 0);
+      uFrame.minH.setComponent(i, active ? cl.altitude : 0);
+      uFrame.maxH.setComponent(i, active ? cl.altitude + cl.height : 0);
+      uFrame.dens.setComponent(i, active ? cl.densityScale : 0);
+      const dp = g ? (opt.flow && flowParam(g, 'flow', 0) > 0 ? flowParam(g, 'densPow', 0.7) : (GENUS[g.genus]?.domePow ?? 0.7)) : 0.7;
+      uFrame.densPow.setComponent(i, dp);
+      const isIce = g && (g.genus === 'ci' || g.genus === 'cs' || g.genus === 'cbanvil') ? 1 : (!g && inp && bandOfInput(inp) === 'high' ? 1 : 0);
+      uFrame.ice.setComponent(i, isIce);
+      uFrame.driftU.setComponent(i, gdu ? gdu.getComponent(i) : 0);
+      uFrame.driftV.setComponent(i, gdv ? gdv.getComponent(i) : 0);
+      const band = vst.macro?.laneBand[i] ?? null;
+      const hasBand = !!(vst.macro && band && vst.macro.samples[band]);
+      uFrame.macroBand.setComponent(i, hasBand ? (band === 'low' ? 0 : band === 'mid' ? 1 : 2) : -1);
+    }
+
+    const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
+    const macroMix = uFrame.macroOn ? uFrame.macroMix : (vst.macro?.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0);
+    const terrainDistTex = Number(cu.terrainDistOn?.value ?? 0) > 0.5 ? (cu.terrainDistBuffer?.value as Texture | null) : null;
+    const farSunT = Math.min(1, Math.max(0, (12 - vst.lastSunAltForLight) / 4.0));
+    const farSunWeight = opt.farSun && vst.farMap ? farSunT * farSunT * (3 - 2 * farSunT) : 0;
+    const farSunTex = farSunWeight > 0 && vst.farMap ? vst.farMap.map.tex : null;
+    if (cu.cityUp?.value) uFrame.cityUp.copy(cu.cityUp.value as Vector3);
+    else uFrame.cityUp.set(0, 0, 0);
+    if (cu.cloudHazeP?.value) uFrame.hazeP.copy(cu.cloudHazeP.value as Vector2);
+    else uFrame.hazeP.set(0, 1);
+
+    const dpUniform = cu.densityProfile?.value as {
+      expTerms?: Vector4;
+      exponents?: Vector4;
+      linearTerms?: Vector4;
+      constantTerms?: Vector4;
+    } | undefined;
+    const extUnit = Number(cu.scatteringCoefficient?.value ?? 1) + Number(cu.absorptionCoefficient?.value ?? 0);
+
+    const ci = uFrame.cloudInput;
+    ci.earthRadiusM = atmosphereParams.bottomRadius;
+    ci.atmosTopM = atmosphereParams.topRadius;
+    ci.tileM = GENUS_TILE_KM * 1000;
+    ci.macroExtentM = (vst.macro ? vst.macro.extentKm : 768) * 1000;
+    ci.macroOn = !!vst.macro && !!macroTex;
+    ci.macroMix = macroMix;
+    ci.macroLutTex = vst.macro?.lut ?? null;
+    ci.macroDriftU = cu.genusMacroDriftU?.value as Vector4 | undefined;
+    ci.macroDriftV = cu.genusMacroDriftV?.value as Vector4 | undefined;
+    ci.weatherTex = vst.weather;
+    ci.macroTex = macroTex;
+    ci.shapeTex = shapeTex;
+    ci.terrainDistTex = terrainDistTex;
+    ci.farSunTex = farSunTex;
+    ci.farSunWeight = farSunWeight;
+    ci.farSunHalfM = 150000;
+    ci.transmittanceTex = (atmosTextures.transmittanceTexture as Texture | null | undefined) ?? null;
+    ci.irradianceTex = (atmosTextures.irradianceTexture as Texture | null | undefined) ?? null;
+    ci.noiseTileTex = (cu.noiseTile?.value as Texture | null | undefined) ?? null;
+    ci.waveTex = Number(cu.waveOn?.value ?? 0) > 0.5 ? ((cu.waveTex?.value as Texture | null | undefined) ?? null) : null;
+    ci.profExpTerms = dpUniform?.expTerms;
+    ci.profExponents = dpUniform?.exponents;
+    ci.profLinearTerms = dpUniform?.linearTerms;
+    ci.profConstTerms = dpUniform?.constantTerms;
+    ci.extUnit = Number.isFinite(extUnit) && extUnit > 0 ? extUnit : 1;
+    ci.shapeRepeat = cu.shapeRepeat?.value as Vector3 | undefined;
+    ci.shapeOffset = cu.shapeOffset?.value as Vector3 | undefined;
+    ci.thin = cu.genusThin?.value as Vector4 | undefined;
+    ci.tauVar = cu.genusTauVar?.value as Vector4 | undefined;
+    ci.driftKmU = cu.genusDriftKmU?.value as Vector4 | undefined;
+    ci.driftKmV = cu.genusDriftKmV?.value as Vector4 | undefined;
+    ci.life = cu.genusLife?.value as Vector4 | undefined;
+    ci.lifeW = Number(cu.genusLifeW?.value ?? 0);
+    ci.sheetOn = Number(cu.genusSheetOn?.value ?? 1) > 0.5;
+    ci.lsAmt = Number(cu.genusLsAmt?.value ?? 0.45);
+    ci.genusOn = cu.genusOn?.value as Vector4 | undefined;
+    ci.genusMode = cu.genusMode?.value as Vector4 | undefined;
+    ci.genusBase = cu.genusBase?.value as Vector4 | undefined;
+    ci.genusTop = cu.genusTop?.value as Vector4 | undefined;
+    ci.genusEdge = cu.genusEdge?.value as Vector4 | undefined;
+    ci.genusAO = cu.genusAO?.value as Vector4 | undefined;
+    ci.genusFloor = cu.genusFloor?.value as Vector4 | undefined;
+    ci.beamTrans = cu.genusBeamTransmittance?.value as Vector4 | undefined;
+    ci.erode = cu.genusErode?.value as Vector4 | undefined;
+    ci.carve = cu.genusCarve?.value as Vector4 | undefined;
+    ci.wisp = cu.genusWisp?.value as Vector4 | undefined;
+    ci.grain = cu.genusGrain?.value as Vector4 | undefined;
+    ci.grainDir = cu.genusGrainDir?.value as Vector4 | undefined;
+    ci.cellAmp = cu.cellAmp?.value as Vector4 | undefined;
+    ci.cellLamKm = cu.cellLamKm?.value as Vector4 | undefined;
+    ci.cellDir = cu.cellDir?.value as Vector4 | undefined;
+    ci.billowOn = Number(cu.billowOn?.value ?? 0) > 0.5;
+    ci.billowLanes = cu.billowLanes?.value as Vector4 | undefined;
+    ci.billowP = cu.billowP?.value as Vector4 | undefined;
+    ci.waveOn = Number(cu.waveOn?.value ?? 0) > 0.5;
+    ci.waveBox = cu.waveBox?.value as Vector4 | undefined;
+    ci.waveP = cu.waveP?.value as Vector4 | undefined;
+    ci.waveDriftM = cu.waveDriftM?.value as Vector2 | undefined;
+    ci.pixelAngleRad = Number(cu.weatherPixelAngle?.value ?? 0.0015);
+    ci.sunRadToLum = au?.get('SUN_SPECTRAL_RADIANCE_TO_LUMINANCE')?.value as Vector3 | undefined;
+    ci.skyRadToLum = au?.get('SKY_SPECTRAL_RADIANCE_TO_LUMINANCE')?.value as Vector3 | undefined;
+    ci.cloudAirShade = Number(au?.get('cloudAirShade')?.value ?? 0);
+    ci.cloudSkyT = Number(au?.get('cloudSkyT')?.value ?? 1);
+    ci.moonLightW = Number(au?.get('moonLightW')?.value ?? 0);
+    ci.diff3D = Number(cu.genusDiff3D?.value ?? 0);
+    ci.skyLightScale = clouds.skyLightScale;
+    ci.groundBounceScale = clouds.groundBounceScale;
+    ci.maxRayM = clouds.clouds.maxRayDistance;
+    ci.minStepM = Math.max(40, clouds.clouds.minStepSize);
+    ci.maxSteps = Math.max(48, Math.min(112, Math.round(clouds.clouds.maxIterationCount * 0.75)));
+    ci.sunSteps = vst.isInteracting || vst.gpuGuardLevel > 0 ? 3 : 4;
+    ci.temporalUpscale = clouds.temporalUpscale;
+    ci.temporalAlpha = vst.accumActive ? Math.max(0.06, Math.min(0.4, opt.cloudAccum)) : 0.25;
+    ci.camMotion = vst.customCamMotion;
+
+    const outTex = customCloudPass.render(renderer, ci);
+    uFrame.overlay.map = outTex;
+    aerial.overlay = uFrame.overlay;
+    aerial.shadow = null;
+    aerial.shadowLength = null;
+  };
+  /** 단일 통합 프레임 단계: 해 굽기 → 점측광 → GPU 중규모 기상 PDE → 자체 볼륨 구름 패스를 공유 상태(uFrame)로 유기적 실행. */
+  const stepUnifiedFrame = (dt: number) => {
+    stepSunBake();
+    stepSunSpot(dt);
+    stepGpuWeather(dt);
+    stepCustomClouds();
   };
   const applyFar2DState = (plan: WeatherPlan, tex: DataTexture, nue: Matrix4, position: Vector3) => {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
@@ -737,6 +971,6 @@ export function runVolStage2(c: VolC2) {
     syncFar2DDrift();
   };
 
-  return { MACRO_STEP_SEC, macroTexCache, MACRO_TEX_CACHE_MAX, macroRingSamplesOf, macroSigOf, hasCachedMacroTex, getOrBuildCachedMacroTex, getOrBuildCachedMacroTexAsync, macroMixAt, disposeMacro, macroBuildFields, layerU, applyCastMask, rollAxis, applyRollToUp, placeCamera, moonVec, altOf, MOON_SKY_COLOR, MOON_TERRAIN_COLOR, MOON_CLOUD_COLOR, TWILIGHT_SKY_COLOR, TWILIGHT_TERRAIN_COLOR, TWILIGHT_CLOUD_COLOR, sunAltAt, MOON_FULL, MOON_DIM, moonExposureOf, meterPhysScaleFor, CD_TO_RENDER, MOONLIT_CLOUD_CD, CITY_COLOR, STARLIGHT_SKY_COLOR, STARLIGHT_TERRAIN_COLOR, STAR_SKY_CD, STAR_TERRAIN_CD, applyCityMap, cityTimeF, updateCity, TD_GENUS, overcastGain, baseExposureFor, exposureMeter, SPOT_MIN, sunSpotGoal, exposureFor, stepSunSpot, weatherCache, cellLanesOf, weatherPlan, GPU_WEATHER_TEX_MAX, cacheGet, cachePut, syncFar2DDrift, applyFar2DState };
+  return { MACRO_STEP_SEC, macroTexCache, MACRO_TEX_CACHE_MAX, macroRingSamplesOf, macroSigOf, hasCachedMacroTex, getOrBuildCachedMacroTex, getOrBuildCachedMacroTexAsync, macroMixAt, disposeMacro, macroBuildFields, layerU, applyCastMask, rollAxis, applyRollToUp, placeCamera, moonVec, altOf, MOON_SKY_COLOR, MOON_TERRAIN_COLOR, MOON_CLOUD_COLOR, TWILIGHT_SKY_COLOR, TWILIGHT_TERRAIN_COLOR, TWILIGHT_CLOUD_COLOR, sunAltAt, MOON_FULL, MOON_DIM, moonExposureOf, meterPhysScaleFor, CD_TO_RENDER, MOONLIT_CLOUD_CD, CITY_COLOR, STARLIGHT_SKY_COLOR, STARLIGHT_TERRAIN_COLOR, STAR_SKY_CD, STAR_TERRAIN_CD, applyCityMap, cityTimeF, updateCity, TD_GENUS, overcastGain, baseExposureFor, exposureMeter, SPOT_MIN, sunSpotGoal, exposureFor, stepSunSpot, weatherCache, cellLanesOf, weatherPlan, GPU_WEATHER_TEX_MAX, cacheGet, cachePut, syncFar2DDrift, stepGpuWeather, stepCustomClouds, stepUnifiedFrame, uFrame, applyFar2DState };
 }
 export type VolC3 = VolC2 & ReturnType<typeof runVolStage2>;

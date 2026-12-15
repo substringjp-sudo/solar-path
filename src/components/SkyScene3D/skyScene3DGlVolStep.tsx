@@ -13,7 +13,7 @@ import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { nextNativeBakeGen } from '../../../modules/native-bake';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
-import { CLOUD_DIFFUSE_3D_APP, VOL_REFINE_FRAMES, VOL_REFINE_MAX_MS, layerOpticsNote } from './SkyScene3DTypes';
+import { CLOUD_DIFFUSE_3D_APP, VOL_REFINE_FRAMES, VOL_REFINE_MAX_MS, layerOpticsNote, resolveVolumetricCloudEngine } from './SkyScene3DTypes';
 import { evaluateVolDateSync } from '../../utils/time/sliderSettle';
 import { type SceneComposerHandle } from '../../engine/scene/SceneComposer';
 import { P_FOV_END } from '../../utils/navigation/zoomContinuum';
@@ -83,11 +83,13 @@ export function glStage3(k: GK3) {
         const effBillow = isLowSpec ? false : (volSet.volumetricBillow ?? true);
         const effCells = !isLowSpec;
         const effEdgeRough = isLowSpec ? 0 : 0.5;
-        const qKey = `${q}|${effRes}|${volSurfaceScale.toFixed(2)}|${isLowSpec ? 1 : 0}|${(volSet.volumetricFlow ?? true) ? 1 : 0}|${(volSet.volumetricFlowUv ?? true) ? 1 : 0}|${volSet.volumetricPhysics ? 1 : 0}|${volSet.volumetricPhysicsIce ? 1 : 0}|${volSet.volumetricMacro ?? 1}|${volSet.volumetricMorph ? 1 : 0}|${effBillow ? 1 : 0}|${volSet.volumetricFill ?? true ? 1 : 0}|${volSet.volumetricAccurateSun ?? true ? 1 : 0}|${volSet.volumetricLowSunShadow ?? true ? 1 : 0}|${volSet.volumetricFarSun ?? true ? 1 : 0}|${volSet.volumetricSheetDiffuse ?? true ? 1 : 0}|${volSet.volumetricClampInscatter ?? true ? 1 : 0}|${volSet.volumetricIrradianceLogMu ?? true ? 1 : 0}|${(volSet.volumetricRefine ?? true) && !isLowSpec ? 1 : 0}|${volSet.volumetricCloudSpeed ?? 1}|${volSet.volumetricCloudLife ?? 1}|${volSet.volumetricCloudDebug ?? 0}|${volSet.volumetricDiffuse3d ?? true ? 1 : 0}`;
+        const cloudEngine = resolveVolumetricCloudEngine(volSet.volumetricCloudEngine, isLowSpec);
+        const qKey = `${q}|${cloudEngine}|${effRes}|${volSurfaceScale.toFixed(2)}|${isLowSpec ? 1 : 0}|${(volSet.volumetricFlow ?? true) ? 1 : 0}|${(volSet.volumetricFlowUv ?? true) ? 1 : 0}|${volSet.volumetricPhysics ? 1 : 0}|${volSet.volumetricPhysicsIce ? 1 : 0}|${volSet.volumetricMacro ?? 1}|${volSet.volumetricMorph ? 1 : 0}|${effBillow ? 1 : 0}|${volSet.volumetricFill ?? true ? 1 : 0}|${volSet.volumetricAccurateSun ?? true ? 1 : 0}|${volSet.volumetricLowSunShadow ?? true ? 1 : 0}|${volSet.volumetricFarSun ?? true ? 1 : 0}|${volSet.volumetricSheetDiffuse ?? true ? 1 : 0}|${volSet.volumetricClampInscatter ?? true ? 1 : 0}|${volSet.volumetricIrradianceLogMu ?? true ? 1 : 0}|${(volSet.volumetricRefine ?? true) && !isLowSpec ? 1 : 0}|${volSet.volumetricCloudSpeed ?? 1}|${volSet.volumetricCloudLife ?? 1}|${volSet.volumetricCloudDebug ?? 0}|${volSet.volumetricDiffuse3d ?? true ? 1 : 0}`;
         if (qKey !== volQualityRef.current) {
           const prevKey = volQualityRef.current;
           vol.setQuality(q);
           vol.setOptions({
+            cloudEngine,
             flow: volSet.volumetricFlow ?? true,
             flowUv: volSet.volumetricFlowUv ?? true,
             physics: !!volSet.volumetricPhysics,

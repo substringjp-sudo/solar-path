@@ -89,6 +89,13 @@ const canvas = document.createElement('canvas');
 canvas.width = W; canvas.height = H;
 document.body.style.margin = '0';
 document.body.appendChild(canvas);
+let contextLost = false;
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  contextLost = true;
+  errors.push('webglcontextlost');
+  console.error('WebGL context lost');
+});
 const renderer = new WebGLRenderer({ canvas, antialias: false, depth: false, alpha: false, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1); renderer.setSize(W, H, false);
 
@@ -151,6 +158,7 @@ const show = (tex: Texture, mode: number) => {
     };
     /** 잡이 안 준 옵션의 기본값(장면 생성 시와 같음). 새 옵션을 추가하면 여기에도 적습니다. */
     const JOB_BASE_OPTIONS: Partial<VolumetricOptions> = {
+      cloudEngine: 'takram',
       genus: true, coverRemap: true, weatherLod: null, shadowMinSunDeg: 12, sunMarch: [6, 250, 1.6], accurateSunBelowDeg: null, maxRayKm: null,
       flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2,
       flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: true, physics: false, physicsIce: false, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macroGrad: false, billow: false, farSun: false, cloudAirShade: true, moonLight: true, takramSun: 'auto', takramSunLite: 'auto',
@@ -242,17 +250,41 @@ const show = (tex: Texture, mode: number) => {
         for (let i = 0; i < frames; i++) vol.render(1 / 60);
         return { scene: vol.lastScene(), rgb: canvas.toDataURL('image/png') };
       }
+      // 앞 잡의 GL 오류(예: Takram CloudsResolveMaterial 컴파일 실패)가 다음 잡으로 누수되지 않게 큐를 비움.
+      while (g.getError() !== 0) { /* drain prior GL errors */ }
+      // 오프스크린 HalfFloat FBO(outTex)를 기본 캔버스 1×1 픽셀에 샘플링한 뒤 finish + readPixels 해야
+      // ANGLE Metal 이 실제 오프스크린 GPU 렌더 완료까지 정확히 대기합니다(단순 null readPixels 는 미완료 조기 반환).
+      const syncGpu = (outTex: Texture | null) => {
+        if (outTex) {
+          blitMat.uniforms.uTex.value = outTex;
+          blitMat.uniforms.uMode.value = 0;
+          renderer.setRenderTarget(null);
+          renderer.setScissorTest(true);
+          renderer.setScissor(0, 0, 1, 1);
+          renderer.autoClear = false;
+          renderer.render(blitScene, blitCam);
+          renderer.setScissorTest(false);
+        } else {
+          renderer.setRenderTarget(null);
+        }
+        g.finish();
+        g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);
+      };
       // 0번 프레임(셰이더 컴파일 포함)과 1..N-1 프레임(순수 GPU 반복 렌더)을 분리 측정.
       const t0f = performance.now();
       tex = vol.renderToTexture(1 / 60);
-      g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);   // 화소 하나를 읽어 GPU 작업이 끝날 때까지 기다림
+      syncGpu(tex);
       const firstMs = performance.now() - t0f;
       const ts = performance.now();
-      for (let i = 1; i < frames; i++) tex = vol.renderToTexture(1 / 60);
-      if (frames > 1) g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);
+      for (let i = 1; i < frames; i++) {
+        tex = vol.renderToTexture(1 / 60);
+        // 고해상도(780x1168 등)에서 연속 프레임이 단일 Metal 커맨드 버퍼에 몰려 GPU 워치독(webglcontextlost)에 걸리지 않도록 주기적 flush.
+        if ((i & 3) === 0) g.flush();
+      }
+      if (frames > 1) syncGpu(tex);
       const warmMs = frames > 1 ? (performance.now() - ts) / (frames - 1) : firstMs;
       const ms = (firstMs + (frames > 1 ? warmMs * (frames - 1) : 0)) / frames;
-      const out: Record<string, unknown> = { ms, firstMs, warmMs, scene: vol.lastScene(), weatherMs: vol.weatherMs(), flowInfo: vol.flowInfo(), waveInfo: vol.waveInfo(), farInfo: vol.farInfo(), airShade: vol.airShade(), city: vol.cityInfo(), physics: vol.physicsInfo(), glError: g.getError(),
+      const out: Record<string, unknown> = { ms, firstMs, warmMs, scene: vol.lastScene(), weatherMs: vol.weatherMs(), flowInfo: vol.flowInfo(), waveInfo: vol.waveInfo(), farInfo: vol.farInfo(), airShade: vol.airShade(), city: vol.cityInfo(), physics: vol.physicsInfo(), glError: contextLost ? 0x9242 : g.getError(),
         bad: ((window as unknown as Record<string, unknown>).__badUniforms as () => string[])(),
         meter: { hdrLum: volumetricStats.hdrLum, meterGain: volumetricStats.meterGain } };
       // §139 진단: fetch 레인 균일변수(구름·그림자 패스)

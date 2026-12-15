@@ -1,6 +1,7 @@
 /**
  * SkyScene3DTypes.ts — SkyScene3D의 공개 인터페이스, 기본 설정, 상수 및 구름 광학 주석 헬퍼.
  */
+import { Platform } from 'react-native';
 import { lastGenusDeckW } from '../../engine/volumetric/cloudGenusShaders';
 import type { PickedTarget, TargetPoint } from '../../utils/terrain/demPick';
 import type { HorizonProfile } from '../../utils/terrain/horizon';
@@ -39,12 +40,24 @@ export const VOL_REFINE_FRAMES = 28;
 /** 다듬기 시간 상한(ms) — 느린 기기에서 프레임 수를 다 못 채워도 여기서 멈춥니다. */
 export const VOL_REFINE_MAX_MS = 850;
 
+/** 사용자 설정('auto' | 'takram' | 'custom')을 실제 실행할 볼륨 구름 엔진으로 해석합니다. */
+export function resolveVolumetricCloudEngine(
+  pref: SkySettings['volumetricCloudEngine'],
+  isLowSpec = false,
+): 'takram' | 'custom' {
+  if (pref === 'takram') return 'takram';
+  if (pref === 'custom' || !pref) return 'custom';
+  // 'auto': 모바일 네이티브(iOS/Android) 및 저사양 도트 모드에서는 경량 2패스 자체 엔진 사용
+  return (Platform.OS === 'ios' || Platform.OS === 'android' || isLowSpec) ? 'custom' : 'takram';
+}
+
 export const DEFAULT_SKY_SETTINGS: SkySettings = {
   starBrightness: 1.0,
   starMagLimit: 6.5,
   pixelArtRows: 0,
   volumetricSky: true,
   volumetricQuality: 'medium',
+  volumetricCloudEngine: 'custom',
   volumetricRes: 0.5,
   volumetricAutoRes: true,
   // 대기 흐름 구름 모형과 층별 바람 드리프트/전단 기울임(flowUv)을 기본으로 켭니다. 개발 패널 FLOW/UV 칩으로 끌 수 있습니다.

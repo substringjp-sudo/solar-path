@@ -28,7 +28,7 @@ import type { VolC3 } from './volumetricSceneWeather';
 import { VolumetricSceneInput, WeatherPlan, VolumetricLayerInput, physRenderComp, GENUS_TILE_KM, waveKey, bandOfInput, makeWeather, getOrBakeWeatherCpu, getOrBakeWaveCpu, VolumetricPreset, presetToInput } from './volumetricSceneCore';
 
 export function runVolStage3(c: VolC3) {
-  const { cancelRefine, invalidateBake, placeCamera, sunAltAt, aerial, sun, clouds, opt, applySunLight, CFW, applyCastMask, genusMats, applyLightingFix, applyTsun, atmosphereParams, cellLanesOf, waveCacheGet, waveCachePut, syncBillowInteractionUniform, applyFarSun, disposeMacro, macroRingSamplesOf, getOrBuildCachedMacroTex, macroBuildFields, macroMixAt, getMacroPairTex, baseWeatherRepeat, applyFar2DState, updateCity, exposureFor, exposureMeter, applyHaze, applyCloudAir, renderer, weatherPlan, cacheGet, cachePut, weatherCache, waveCacheMap, MACRO_STEP_SEC, syncFar2DDrift, applyFarSunAsync, getOrBuildCachedMacroTexAsync, hasCachedMacroTex, ckpt, vst } = c;
+  const { cancelRefine, invalidateBake, placeCamera, sunAltAt, aerial, sun, clouds, opt, applySunLight, CFW, applyCastMask, genusMats, applyLightingFix, applyTsun, atmosphereParams, cellLanesOf, waveCacheGet, waveCachePut, syncBillowInteractionUniform, applyFarSun, disposeMacro, macroRingSamplesOf, getOrBuildCachedMacroTex, macroBuildFields, macroMixAt, getMacroPairTex, gpuWeatherSim, baseWeatherRepeat, applyFar2DState, updateCity, exposureFor, exposureMeter, applyHaze, applyCloudAir, renderer, weatherPlan, cacheGet, cachePut, weatherCache, waveCacheMap, MACRO_STEP_SEC, syncFar2DDrift, applyFarSunAsync, getOrBuildCachedMacroTexAsync, hasCachedMacroTex, ckpt, vst } = c;
 
   /** 날씨가 준비된 뒤 장면을 한 번에 겁니다(층·종류 균일변수·날씨·노출). */
   const applyScene = (p: VolumetricSceneInput, plan: WeatherPlan, tex: DataTexture) => {
@@ -223,10 +223,12 @@ export function runVolStage3(c: VolC3) {
           vst.macro = m;
           const initMix = useCachedDual ? macroMixAt(p.date, p.macroSpanMs) : 0;
           const pairTex = getMacroPairTex(m.texA, m.texB, n);
+          gpuWeatherSim.reset();
           for (const mm of genusMats) setMacroUniforms(mm, { texA: m.texA, texB: m.texB, mix: initMix, extentKm, laneBand, lut: m.lut, pairTex });
         }
       } else {
         disposeMacro();
+        gpuWeatherSim.reset();
       }
       if (!vst.macro) for (const mm of genusMats) setMacroUniforms(mm, null);
     } else {

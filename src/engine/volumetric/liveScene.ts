@@ -17,9 +17,9 @@ import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
 import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { clearSkyGHIMean } from '../../utils/weather/satelliteBias';
 import { DIFFUSE_G, DIFFUSE_G_ICE, DIFFUSE_K, diffuseTransmittance } from './cloudDiffuse';
-import { applyMetarToObs, type MetarObs } from '../../utils/weather/metar';
-import { fusedSkyFromReports, visibilityFromReports } from '../../utils/weather/metarRing';
-import { correctMacroRing } from '../../utils/weather/metarRing';
+import type { MetarObs } from '../../utils/weather/metar';
+import { visibilityFromReports } from '../../utils/weather/metarRing';
+import { assimilateObserverWeather, assimilateMacroRing, type AssimilationDiagnostics } from '../../utils/weather/dataAssimilation';
 import type { HazeInput, VolumetricLayerInput, VolumetricSceneInput } from './volumetricScene';
 import { GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt, type ThermoInput } from './cloudPhysics';
 
@@ -202,6 +202,8 @@ export interface LiveScene {
   tauDni: number | null;
   /** 층별 종류 — §158 승격(ac → as, ci → cs)까지 적용한 **그려진** 종류. 예보 없음이면 null. */
   genus: { low: ForecastGenus | null; mid: ForecastGenus | null; high: ForecastGenus | null } | null;
+  /** 변분 자료동화(3D-Var + Advection-Diffusion-OU + Huber-IRLS) 진단 정보 */
+  assimilation?: AssimilationDiagnostics | null;
 }
 
 
@@ -691,14 +693,23 @@ function observeScene(a: LiveSceneArgs) {
   const sunAz = ((sun.azimuth * 180) / Math.PI + 180 + 360) % 360;
   const sunAltDeg = (sun.altitude * 180) / Math.PI;
   const obsRaw = a.obs ?? (a.interpolatedWeather?.[0] ?? (a.pathData?.length ? getInterpolatedWeather(a.pathData, a.date)[0] ?? null : null));
-  // §160 관측 덮어쓰기 1 — METAR(실링미터). 창 밖이면 null → 예보 그대로.
-  // 여러 공항을 모은 하늘 — 가장 가까운 한 곳이 이웃과 다르면(예: 성남 BKN 75% · 김포 CAVOK · 인천 FEW · 오산 SCT) 그 한 곳에 휘둘리지 않게.
-  const skyFix = obsRaw && a.metars && a.metars.length > 1 ? fusedSkyFromReports(a.metars, a.date.getTime(), a.lat, a.lon) : null;
-  const metarOv = obsRaw ? applyMetarToObs(obsRaw, a.metar, a.date.getTime(), a.heightM, skyFix ? { sky: skyFix.sky } : {}) : null;
+  // 변분 자료동화(3D-Var + Advection-Diffusion-OU + Huber-IRLS): METAR 연직 가시 한계(clearBelowM)와 다중 NWP 앙상블 분산, 주간 위성 일사를 결합합니다.
+  const assim = obsRaw ? assimilateObserverWeather({
+    obs: obsRaw,
+    lat: a.lat,
+    lon: a.lon,
+    groundM: a.heightM,
+    sceneMs: a.date.getTime(),
+    sunAltDeg,
+    metars: a.metars,
+    nearestMetar: a.metar,
+  }) : null;
+  const metarOv = assim && assim.assimilated ? { obs: assim.obs, note: assim.diagnostics.note } : null;
+  const assimilation = assim?.diagnostics ?? null;
   // 관측 시정: 주변 공항 여러 곳의 거리 · 시간 무게 평균(예보 시정은 맑게 나오는 날이 많음 — 2026-11-27 예보 24 km, 공항 4~13 km 박무).
   // 단, 모든 관측소가 상한 보고(9999 / 6+ SM / CAVOK = '10km 이상 맑음')일 때는 capped=true 로 전달해 10km 박무(AOD ~0.60)로 오인하지 않게 한다.
   const visFix = obsRaw && a.metars?.length ? visibilityFromReports(a.metars, a.date.getTime(), a.lat, a.lon) : null;
-  const obs0 = metarOv?.obs ?? obsRaw;
+  const obs0 = assim?.obs ?? obsRaw;
   const obs = obs0 && visFix ? { ...obs0, visibilityObs: visFix.visM, visibilityObsWeight: visFix.weight, visibilityObsCapped: visFix.capped } : obs0;
   const base: VolumetricSceneInput = {
     lat: a.lat, lon: a.lon, heightM: a.heightM, date: a.date,
@@ -706,7 +717,7 @@ function observeScene(a: LiveSceneArgs) {
     altitudeM: a.altitudeM,
     layers: [],
   };
-  return { sun, sunAz, sunAltDeg, obsRaw, skyFix, metarOv, visFix, obs0, obs, base };
+  return { sun, sunAz, sunAltDeg, obsRaw, metarOv, assimilation, visFix, obs0, obs, base };
 }
 
 /** 거시 상태장 · 층별 종류 판정(forecast · renderForecast). */
@@ -1409,14 +1420,14 @@ function adjustStage(c: C13) {
 
 /** 요약 글 · 습한 막 연무 감쇠 · 거시 고리 매듭. */
 function summaryStage(c: C14) {
-  const { a, sunAltDeg, skyFix, metarOv, visFix, obs, interpolatedList, macro, forecast, renderForecast, ptsAll, dniPick, tauDni, promoteHigh, promoteMid, fillOn, fillRough, deckTau, mist } = c;
+  const { a, sunAltDeg, metarOv, visFix, obs, interpolatedList, macro, forecast, renderForecast, ptsAll, dniPick, tauDni, promoteHigh, promoteMid, fillOn, fillRough, deckTau, mist } = c;
   // 요약 텍스트의 층 표시도 실제 렌더링되는 층 종류와 일치시킵니다(예: 중층 19%가 minCover=20% 문턱 때문에 요약에선 '중 —'로 숨겨지고 실제로는 ac 19%가 그려지던 불일치 해소).
   const shownLowGenus = obs.low >= 1 ? (forecast.low ?? renderForecast.low) : null;
   const shownMidGenus = obs.mid >= 1 ? (promoteMid ? 'as' : (forecast.mid ?? renderForecast.mid)) : null;
   const shownHighGenus = obs.high >= 1 ? (promoteHigh ? 'cs' : (forecast.high ?? renderForecast.high)) : null;
   const name = (g: ForecastGenus | null, cover: number) => (g && Math.round(cover) > 0 ? `${g} ${Math.round(cover)}%` : '—');
   const beamPct = Math.round((macro.beamTransmittance.low * 0.5 + macro.beamTransmittance.mid * 0.5) * 100);
-  const summary = `${fillOn ? `채우기 r${fillRough.toFixed(1)}${deckTau ? ` τ${Math.round(deckTau.tau)}(${deckTau.source === 'sat' ? '위성' : '예보'} 일사 ${Math.round(deckTau.T * 100)}%)` : ''} · ` : ''}저 ${name(shownLowGenus, obs.low)} · 중 ${name(shownMidGenus, obs.mid)} · 상 ${name(shownHighGenus, obs.high)} · 해 ${sunAltDeg.toFixed(1)}° · 빔 ${beamPct}%${tauDni != null ? ` · τ ${tauDni.toFixed(1)}${dniPick.source === 'sat' ? '(위성)' : ''}` : ''}${mist ? ` · 습한 막 τ${mist.tau.toFixed(2)} ~${Math.round(mist.topAglM)}m` : ''}${metarOv ? ` · ${metarOv.note}` : ''}${metarOv && skyFix && skyFix.used > 1 ? ` · 공항 ${skyFix.used}곳 모음` : ''}${visFix ? ` · 시정 ${(visFix.visM / 1000).toFixed(1)} km(공항 ${visFix.used}곳${visFix.weight < 0.99 ? ` ${Math.round(visFix.weight * 100)}%` : ''})` : ''}${(() => { const o = a.pathData?.[0]?.origin; return o && o !== 'forecast' ? ` · 출처 ${o}` : ''; })()}`;
+  const summary = `${fillOn ? `채우기 r${fillRough.toFixed(1)}${deckTau ? ` τ${Math.round(deckTau.tau)}(${deckTau.source === 'sat' ? '위성' : '예보'} 일사 ${Math.round(deckTau.T * 100)}%)` : ''} · ` : ''}저 ${name(shownLowGenus, obs.low)} · 중 ${name(shownMidGenus, obs.mid)} · 상 ${name(shownHighGenus, obs.high)} · 해 ${sunAltDeg.toFixed(1)}° · 빔 ${beamPct}%${tauDni != null ? ` · τ ${tauDni.toFixed(1)}${dniPick.source === 'sat' ? '(위성)' : ''}` : ''}${mist ? ` · 습한 막 τ${mist.tau.toFixed(2)} ~${Math.round(mist.topAglM)}m` : ''}${metarOv && metarOv.note ? ` · ${metarOv.note}` : ''}${visFix ? ` · 시정 ${(visFix.visM / 1000).toFixed(1)} km(공항 ${visFix.used}곳${visFix.weight < 0.99 ? ` ${Math.round(visFix.weight * 100)}%` : ''})` : ''}${(() => { const o = a.pathData?.[0]?.origin; return o && o !== 'forecast' ? ` · 출처 ${o}` : ''; })()}`;
   // 습한 막이 있으면 그 막이 곧 습한 에어로졸층(직달일사 감소 전체로 두께를 정함) — 연무를 따로 더하면 두 번 셈. 막 가중치(mist.weight)만큼 연속 감쇠해 전환 점프를 막습니다.
   const rawHaze = hazeFromObs(obs);
   const mistFade = mist ? Math.max(0, 1 - (mist.weight ?? 1)) : 1;
@@ -1441,8 +1452,8 @@ function macroRingStage(c: C15) {
   // 공항 관측으로 거시 고리 보정(30 분 매듭마다 그 시각 기준 — 시간 무게가 매듭 사이에서 이어짐). 캐시된 고리는 바꾸지 않고 복사본을 씁니다.
   // 관측점(dist=0) 운량(METAR 공항 융합 obs.low / obs.mid)도 거시 고리의 안쪽 반경(0~30km)에 정박시켜, 관측점이 저 0% · 중 19% 일 때
   // 주변 20~40km 공항 하나(예: 성남 BKN 75%)나 외곽 예보 잔차가 머리 위~근거리 시야(3~15km)까지 구름을 밀어 넣지 않도록 합니다.
-  const ringFix = macroRing && a.metars?.length ? correctMacroRing(macroRing, a.metars, k0Ms, a.lat, a.lon) : null;
-  const ringNextFix = macroRingNext && a.metars?.length ? correctMacroRing(macroRingNext, a.metars, k1Ms, a.lat, a.lon) : null;
+  const ringFix = macroRing && a.metars?.length ? assimilateMacroRing(macroRing, a.metars, k0Ms, a.lat, a.lon, obs, a.heightM) : null;
+  const ringNextFix = macroRingNext && a.metars?.length ? assimilateMacroRing(macroRingNext, a.metars, k1Ms, a.lat, a.lon, obs, a.heightM) : null;
   const anchorObserverMacro = (ring: typeof macroRing) => {
     if (!ring) return ring;
     const obsLowFrac = clamp((obs.low ?? 0) / 100, 0, 1);
@@ -1493,7 +1504,7 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const c14: C14 = { ...c13, ...adjustStage(c13) };
   const c15: C15 = { ...c14, ...summaryStage(c14) };
   const c16: C16 = { ...c15, ...macroRingStage(c15) };
-  const { base, layers, thermo, haze, macroRingUse, macroRingNextUse, tileCoverEnvelope, k0Ms, k1Ms, forecast, obs, ringFix, summary, tauDni, genus } = c16;
+  const { base, layers, thermo, haze, macroRingUse, macroRingNextUse, tileCoverEnvelope, k0Ms, k1Ms, forecast, obs, ringFix, summary, tauDni, genus, assimilation } = c16;
   return {
     input: {
       ...base,
@@ -1509,5 +1520,6 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
     summary: ringFix && ringFix.used > 0 ? `${summary} · 고리 공항 ${ringFix.used}곳` : summary,
     tauDni,
     genus,
+    assimilation,
   };
 }

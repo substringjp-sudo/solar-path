@@ -15,7 +15,7 @@ import { createResolutionGovernor, volumetricStats } from '../../utils/perf/volu
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { setExposureMeterAdaptive } from '../../engine/volumetric/exposureMeter';
 import { setSceneExportProvider } from '../../engine/volumetric/sceneExport';
-import { CLOUD_DIFFUSE_3D_APP } from './SkyScene3DTypes';
+import { CLOUD_DIFFUSE_3D_APP, resolveVolumetricCloudEngine } from './SkyScene3DTypes';
 import { buildDayPrewarmBuckets, nextPrewarmBucket } from '../../utils/time/sliderSettle';
 import { P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
 import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
@@ -87,6 +87,7 @@ export function glStage2(k: GK2) {
       const isLowSpecInit = (s.pixelArtRows ?? 0) > 0;
       const effBillowInit = isLowSpecInit ? false : (s.volumetricBillow ?? true);
       return {
+        cloudEngine: resolveVolumetricCloudEngine(s.volumetricCloudEngine, isLowSpecInit),
         genus: true,
         celestial: false,
         sunBake: (useCelestialStore.getState().sunBakePref ?? 'auto') as boolean | 'auto',

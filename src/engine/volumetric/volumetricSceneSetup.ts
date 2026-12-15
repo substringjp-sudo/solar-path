@@ -27,6 +27,8 @@ import { validateTsunOptions, type TsunAtlas } from './cloudTsun';
 import { type LayerPhysics } from './cloudPhysics';
 import { patchFlowShader } from './cloudFlowShader';
 import { patchMacroShader, updateMacroPairTexture } from './macroShader';
+import { createGpuWeatherSim } from './gpuWeatherSim';
+import { createCustomCloudPass } from './customCloudPass';
 import { type MacroField, type MacroSample, type MacroState } from '../../utils/weather/macroField';
 import { hasNativeFarSunMap } from '../../../modules/native-bake';
 import { perfMark } from '../../utils/perf/appPerf';
@@ -54,7 +56,9 @@ export async function runVolStage0(c: VolC0) {
   activeBillowOn: boolean;
   gpuGuardLevel: 0 | 1 | 2;
   bakeReady: boolean;
+  viewW: number;
   viewH: number;
+  customCamMotion: number;
   farCover: { ringSig: number; draft: boolean; grids: FarCoverGrids } | null;
   farMap: { key: string; ringSig: number; altDeg: number; azDeg: number; draft: boolean; map: FarSunMap } | null;
   macroPairTex: DataTexture | null;
@@ -315,6 +319,7 @@ const ckpt = (label: string) => {
   const CFW = 0.6;
   clouds.coverage = 0.5 * (1 - CFW);
   clouds.events.addEventListener('change', () => {
+    if (opt.cloudEngine === 'custom') return;
     aerial.overlay = clouds.atmosphereOverlay;
     aerial.shadow = opt.atmosphereShadow ? clouds.atmosphereShadow : null;
     aerial.shadowLength = opt.atmosphereShadow ? clouds.atmosphereShadowLength : null;
@@ -323,7 +328,9 @@ const ckpt = (label: string) => {
   perfMark('장면생성:지형 거리 패치 시작');
   patchCloudsDepthAndLod(clouds, GENUS_TILE_KM);
   const lodUniforms = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+  vst.viewW = width;
   vst.viewH = height;
+  vst.customCamMotion = 0;
   /** 화소 각(라디안) = 세로 시야 ÷ 구름 버퍼 높이(화면 × 구름 해상도 배율). 시간 업스케일은 여러 프레임에 걸쳐 이 격자를 채웁니다. */
   const updateLod = () => {
     lodUniforms.weatherLodOn.value = opt.weatherLod != null && opt.genus ? 1 : 0;
@@ -449,7 +456,7 @@ const ckpt = (label: string) => {
     const sp = clouds.shadowPass as unknown as { update: (r: unknown, f: number, d: number) => void };
     const orig = sp.update.bind(sp);
     // §25 물리 빛에서 그림자 지도를 읽는 곳은 빛줄기(SHADOW_LENGTH)뿐 — 빛줄기가 꺼진 품질이면 패스를 건너뜀.
-    sp.update = (r, f, d) => { if (!(physLight() && !clouds.lightShafts)) orig(r, f, d); };
+    sp.update = (r, f, d) => { if (opt.cloudEngine === 'custom') return; if (!(physLight() && !clouds.lightShafts)) orig(r, f, d); };
   }
   ptime('patchSunMarchLite', () => patchSunMarchLite(clouds.shadowPass.currentMaterial as never, options.debugSunMarch ?? 0));
   // 먼 거리 햇빛 가림(노을 3단계, 구름 패스만, 기본 꺼짐).
@@ -463,6 +470,10 @@ const ckpt = (label: string) => {
     vst.macroPairTex = updateMacroPairTexture(a, b, vst.macroPairTex, targetN);
     return vst.macroPairTex;
   };
+  // 256×256 GPU 핑퐁 FBO 중규모 기상 PDE 다운스케일러 (추가 텍스처 유닛 0개)
+  const gpuWeatherSim = createGpuWeatherSim(renderer, 256);
+  // 1~3단계 자체 모바일 최적화 2패스 볼륨 구름 렌더러 (Takram 기본 모드에서는 1×1 휴면 상태로 VRAM 절감)
+  const customCloudPass = createCustomCloudPass(width, height, clouds.resolutionScale, opt.cloudEngine === 'custom');
   vst.refineToken = 0;
   vst.refineTimer = null;
   const cancelRefine = () => {
@@ -744,6 +755,6 @@ const ckpt = (label: string) => {
   });
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, TAKRAM_SUN_LITE_MARCH, TAKRAM_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, takramSun, takramSunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, AIR_OPACITY, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
+  return { opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, TAKRAM_SUN_LITE_MARCH, TAKRAM_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, takramSun, takramSunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, AIR_OPACITY, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, gpuWeatherSim, customCloudPass, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
 }
 export type VolC1 = VolC0 & Awaited<ReturnType<typeof runVolStage0>>;

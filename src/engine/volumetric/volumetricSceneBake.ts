@@ -8,7 +8,7 @@ import { Camera, Texture, Data3DTexture, DataTexture, FloatType, HalfFloatType, 
 import { EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import { AerialPerspectiveEffect, PrecomputedTexturesGenerator } from '@takram/three-atmosphere';
 import { CLOUD_SHAPE_DETAIL_TEXTURE_SIZE, CLOUD_SHAPE_TEXTURE_SIZE, CloudShape, CloudShapeDetail, CloudsEffect, Turbulence } from '@takram/three-clouds';
-import { atmosGeneratorCache, cloudNoiseCache, getNoiseDiskCacheAdapter, hashString32, LUT_CACHE_VERSION, LUT_MAGIC, LUT_RT_FIELDS, makeWhiteNoise3DAsync, NOISE_CACHE_HEADER, NOISE_CACHE_MAGIC, NOISE_CACHE_NAME, restoreLutTextures } from './volumetricCache';
+import { atmosGeneratorCache, cloudNoiseCache, getNoiseDiskCacheAdapter, hashString32, LUT_CACHE_VERSION, LUT_MAGIC, LUT_RT_FIELDS, makeWhiteNoise3D, makeWhiteNoise3DAsync, NOISE_CACHE_HEADER, NOISE_CACHE_MAGIC, NOISE_CACHE_NAME, restoreLutTextures } from './volumetricCache';
 import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
 import { patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setTsunShader, setTsunUniforms } from './cloudGenusShaders';
 import { measureIlluminance } from './illuminanceProbe';
@@ -22,7 +22,7 @@ import type { VolC1 } from './volumetricSceneSetup';
 import { illuminanceTable, setIlluminanceTable } from './volumetricSceneCore';
 
 export async function runVolStage1(c: VolC1) {
-  const { clouds, bakeActive, applySunMarch, applyCloudLight, bakeEnabled, opt, renderer, ptimeReport, ckpt, options, atmosphereParams, aerial, scene, camera, width, height, physLight, vst } = c;
+  const { clouds, bakeActive, applySunMarch, applyCloudLight, bakeEnabled, opt, renderer, ptimeReport, ckpt, options, atmosphereParams, aerial, scene, camera, width, height, physLight, customCloudPass, vst } = c;
 
   // §179 T_sun(하네스 전용, 기본 끔) — 구름 패스 재질만. 글자는 tsun 1 이고 해 ≤ shadowMinSunDeg(lastShadow === false)일 때만 들어갑니다(v2.1 eng m2:
   // 위에서는 C0ps 글자와 바이트 같음). 아틀라스는 setTsunAtlas 로 받고, 없거나 옵션과 안 맞으면 gTsunOn 0(= C0ps 빛) — 하네스가 tsunInfo 로 확인.
@@ -73,9 +73,18 @@ export async function runVolStage1(c: VolC1) {
     bakeChunk = -1;
     if (vst.bakeReady) { vst.bakeReady = false; bakeFlip(); }
   };
+  const releaseBakeRTs = () => {
+    if (bakeRTs) {
+      for (const rt of bakeRTs) rt.dispose();
+      bakeRTs = null;
+    }
+    bakeSig = '';
+    bakeChunk = -1;
+    if (vst.bakeReady) { vst.bakeReady = false; bakeFlip(); }
+  };
   /** 굽기를 한 걸음(레인 하나) 진행 — 4 프레임에 나눠 한 번 굽고, 다 되면 앞 · 뒤 버퍼를 바꿈. */
   const stepSunBake = () => {
-    if (!bakeEnabled || !(opt.cloudLight === 'physical' && opt.genus) || clouds.lightShafts || !vst.lastInput) return;
+    if (opt.cloudEngine === 'custom' || !bakeEnabled || !(opt.cloudLight === 'physical' && opt.genus) || clouds.lightShafts || !vst.lastInput) return;
     const mat = clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> };
     if (!mat.uniforms.genusBakeMode || (mat.uniforms.genusPlanar?.value as number) < 0.5) return;
     if (bakeChunk < 0) {
@@ -125,11 +134,18 @@ export async function runVolStage1(c: VolC1) {
     const cp = clouds.cloudsPass as unknown as { update: (r: unknown, f: number, d: number) => void };
     const origUpdate = cp.update.bind(cp);
     cp.update = (r, f, d) => {
+      if (opt.cloudEngine === 'custom') return;
       if (bakeEnabled && bakeActive() && bakeRTs) {
         const bu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
         bu.shadowBuffer.value = bakeRTs[bakeFront].texture;
       }
       origUpdate(r, f, d);
+    };
+    // 자체 2패스 엔진 활성 시 Takram CloudsEffect.update 전체(shadowPass FBO 재확장·CSM 행렬·구름/그림자 패스)를 건너뜁니다.
+    const origCloudsUpdate = clouds.update.bind(clouds);
+    clouds.update = (r, inputBuffer, dt) => {
+      if (opt.cloudEngine === 'custom') return;
+      origCloudsUpdate(r, inputBuffer, dt);
     };
   }
   vst.samplerProbeN = 0;
@@ -138,7 +154,10 @@ export async function runVolStage1(c: VolC1) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       volumetricStats.texUnits = Number(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)) || 0;
       const props = (renderer as unknown as { properties: { get(o: object): { currentProgram?: { program?: WebGLProgram } } } }).properties;
-      const prog = props.get(clouds.cloudsPass.currentMaterial as unknown as object)?.currentProgram?.program;
+      const targetMat = opt.cloudEngine === 'custom'
+        ? (customCloudPass.getCompileTargets()[0]?.material as unknown as object)
+        : (clouds.cloudsPass.currentMaterial as unknown as object);
+      const prog = targetMat ? props.get(targetMat)?.currentProgram?.program : undefined;
       if (!prog) return;
       const n = Number(gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS)) || 0;
       const samplerTypes: number[] = [gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_2D_ARRAY, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW];
@@ -318,6 +337,7 @@ export async function runVolStage1(c: VolC1) {
 
   ckpt('노이즈 전');
   let cachedNoise = cloudNoiseCache.get(renderer);
+  const needTakramAuxAtBoot = opt.cloudEngine !== 'custom';
   if (!cachedNoise) {
     const pNoise = perfBegin('장면생성:3D 노이즈 굽기');
     let restored: ReturnType<typeof restoreNoise> = null;
@@ -329,7 +349,7 @@ export async function runVolStage1(c: VolC1) {
       } catch { /* 읽기 실패 → 굽기 */ }
     }
     if (restored) {
-      const stbn = await makeWhiteNoise3DAsync();
+      const stbn = needTakramAuxAtBoot ? await makeWhiteNoise3DAsync() : undefined;
       cachedNoise = { ...restored, stbn };
       cloudNoiseCache.set(renderer, cachedNoise);
       perfMark('장면생성:3D 노이즈 파일에서 복원');
@@ -337,22 +357,51 @@ export async function runVolStage1(c: VolC1) {
       const shape = new CloudShape();
       await prebakeProcedural3DSliced(shape, 16);
       await yieldGpuFrame();
-      const shapeDetail = new CloudShapeDetail();
-      await prebakeProcedural3DSliced(shapeDetail, 16);
-      const turbulence = new Turbulence();
-      (turbulence as unknown as { render(r: WebGLRenderer, d: number): void }).render(renderer, 0);
-      const stbn = await makeWhiteNoise3DAsync();
-      await yieldGpuFrame();
-      cachedNoise = { shape, shapeDetail, turbulence, stbn };
-      cloudNoiseCache.set(renderer, cachedNoise);
-      try { await saveNoise(shape, shapeDetail, turbulence); } catch { /* 저장 실패는 무시 */ }
+      if (needTakramAuxAtBoot) {
+        const shapeDetail = new CloudShapeDetail();
+        await prebakeProcedural3DSliced(shapeDetail, 16);
+        const turbulence = new Turbulence();
+        (turbulence as unknown as { render(r: WebGLRenderer, d: number): void }).render(renderer, 0);
+        const stbn = await makeWhiteNoise3DAsync();
+        await yieldGpuFrame();
+        cachedNoise = { shape, shapeDetail, turbulence, stbn };
+        cloudNoiseCache.set(renderer, cachedNoise);
+        try { await saveNoise(shape, shapeDetail, turbulence); } catch { /* 저장 실패는 무시 */ }
+      } else {
+        // 자체 2패스 엔진은 144³ shape 노이즈만 사용 — Takram 전용 shapeDetail/turbulence/stbn 생성은 전환 시 지연 할당합니다.
+        cachedNoise = { shape };
+        cloudNoiseCache.set(renderer, cachedNoise);
+      }
     }
     perfEnd(pNoise);
+  } else if (needTakramAuxAtBoot && (!cachedNoise.shapeDetail || !cachedNoise.turbulence || !cachedNoise.stbn)) {
+    if (!cachedNoise.shapeDetail) {
+      const shapeDetail = new CloudShapeDetail();
+      await prebakeProcedural3DSliced(shapeDetail, 16);
+      cachedNoise.shapeDetail = shapeDetail;
+    }
+    if (!cachedNoise.turbulence) {
+      const turbulence = new Turbulence();
+      (turbulence as unknown as { render(r: WebGLRenderer, d: number): void }).render(renderer, 0);
+      cachedNoise.turbulence = turbulence;
+    }
+    if (!cachedNoise.stbn) {
+      cachedNoise.stbn = await makeWhiteNoise3DAsync();
+    }
   }
+  const ensureTakramAuxNoise = () => {
+    if (!cachedNoise) return;
+    if (!cachedNoise.shapeDetail) cachedNoise.shapeDetail = new CloudShapeDetail();
+    if (!cachedNoise.turbulence) cachedNoise.turbulence = new Turbulence();
+    if (!cachedNoise.stbn) cachedNoise.stbn = makeWhiteNoise3D();
+    clouds.shapeDetailTexture = cachedNoise.shapeDetail;
+    clouds.turbulenceTexture = cachedNoise.turbulence;
+    clouds.stbnTexture = cachedNoise.stbn;
+  };
   clouds.shapeTexture = cachedNoise.shape;
-  clouds.shapeDetailTexture = cachedNoise.shapeDetail;
-  clouds.turbulenceTexture = cachedNoise.turbulence;
-  clouds.stbnTexture = cachedNoise.stbn;
+  if (cachedNoise.shapeDetail) clouds.shapeDetailTexture = cachedNoise.shapeDetail;
+  if (cachedNoise.turbulence) clouds.turbulenceTexture = cachedNoise.turbulence;
+  if (cachedNoise.stbn) clouds.stbnTexture = cachedNoise.stbn;
 
   ckpt('노이즈 뒤');
   // 대기 표: 기기 GPU 에서 만듭니다(자산 25MB 를 싣지 않으려고). 하네스는 takram 의 미리 만든 표를 넘겨 비교할 수 있습니다.
@@ -444,6 +493,10 @@ export async function runVolStage1(c: VolC1) {
   // 꺼져 있으면(uMeterOn=0) 배율 1 — 기존 경로(renderer.toneMappingExposure 에 배율을 곱함)가 그대로 쓰입니다.
   const meterGainTex = new Uniform<Texture | null>(null);
   const meterGainOn = new Uniform(0);
+  // 통합 파이프라인(2026-12-15): 측광 HDR 캡처가 필요 없는 프레임(render 전체 + renderToTexture 의 5/6)에서는
+  // 대기(aerial)와 ACES 톤매핑을 단일 EffectPass 안에서 인라인 처리해 전체화면 HalfFloat HDR FBO 쓰기·읽기 1패스를 제거합니다.
+  const inlineToneOn = new Uniform(0);
+  const inlineToneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
   {
     const ph = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     ph.needsUpdate = true;
@@ -456,13 +509,23 @@ export async function runVolStage1(c: VolC1) {
       'void mainImage(',
       'uniform sampler2D tMeterGain;\nuniform float uMeterOn;\nvec3 applyMeterGain(vec3 c){ return uMeterOn > 0.5 ? c * texture2D(tMeterGain, vec2(0.5)).r : c; }\nvoid mainImage(',
     );
+
+    const ifx = inlineToneMapping as any;
+    // mainEffectPass 는 Takram 구름·대기 조합 시 16/16 텍스처 유닛을 모두 쓰므로,
+    // 인라인 톤매핑에는 추가 sampler2D(tMeterGain)를 넣지 않고 순수 ACES 만 수행(샘플러 증가 0).
+    ifx.uniforms.set('uInlineToneOn', inlineToneOn);
+    ifx.defines.set('toneMapping(texel)', '(uInlineToneOn > 0.5 ? ACESFilmicToneMapping(texel) : texel)');
+    ifx.fragmentShader = String(ifx.fragmentShader).replace(
+      'void mainImage(',
+      'uniform float uInlineToneOn;\nvoid mainImage(',
+    );
   }
   const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
   ckpt('합성기:EffectComposer 만든 뒤');
   composer.addPass(new RenderPass(scene, camera));
   ckpt('합성기:RenderPass 뒤');
-  const mainEffectPass = new EffectPass(camera, clouds, aerial);
-  ckpt('합성기:EffectPass(구름·대기) 만든 뒤');
+  const mainEffectPass = new EffectPass(camera, clouds, aerial, inlineToneMapping);
+  ckpt('합성기:EffectPass(구름·대기·인라인톤맵) 만든 뒤');
   // 진단: addPass 안의 단계별 시간(구름·대기 효과 initialize, 패스 updateMaterial)
   {
     const timed = (obj: any, name: string, label: string) => {
@@ -509,6 +572,36 @@ export async function runVolStage1(c: VolC1) {
   }
   ckpt('합성기:톤맵 패스 뒤');
   composer.setSize(width, height);
+  const shrinkTakramBuffers = () => {
+    clouds.cloudsPass.setSize(1, 1);
+    clouds.shadowPass.setSize(1, 1, 1);
+    const ci = clouds as unknown as { shadowCascadeCount?: number; shadowMapSize?: { set(x: number, y: number): void } };
+    ci.shadowCascadeCount = 0;
+    ci.shadowMapSize?.set(0, 0);
+  };
+  const syncEngineResources = () => {
+    volumetricStats.cloudEngine = opt.cloudEngine;
+    if (opt.cloudEngine === 'custom') {
+      releaseBakeRTs();
+      shrinkTakramBuffers();
+      customCloudPass.setActive(true);
+      customCloudPass.setSize(vst.viewW, vst.viewH, clouds.resolutionScale);
+    } else {
+      customCloudPass.setActive(false);
+      ensureTakramAuxNoise();
+      clouds.setSize(vst.viewW, vst.viewH);
+      const ci = clouds as unknown as { shadowCascadeCount?: number; shadowMapSize?: { set(x: number, y: number): void } };
+      ci.shadowCascadeCount = 0;
+      ci.shadowMapSize?.set(0, 0);
+      aerial.overlay = clouds.atmosphereOverlay;
+      aerial.shadow = opt.atmosphereShadow ? clouds.atmosphereShadow : null;
+      aerial.shadowLength = opt.atmosphereShadow ? clouds.atmosphereShadowLength : null;
+    }
+  };
+  volumetricStats.cloudEngine = opt.cloudEngine;
+  if (opt.cloudEngine === 'custom') {
+    syncEngineResources();
+  }
   ckpt('합성기 뒤');
 
   // 볼륨 합성기 패스 분할 컴파일: 여러 대형 GLSL 패스(구름·그림자·해소·대기·톤매핑)를 프레임당 1개씩 링크하고,
@@ -525,19 +618,23 @@ export async function runVolStage1(c: VolC1) {
         out.push({ label, scene: obj.scene, camera: obj.camera, material: mat });
       }
     };
-    const cp = clouds.cloudsPass as unknown as {
-      currentPass?: unknown; currentMaterial?: unknown;
-      resolvePass?: unknown; resolveMaterial?: unknown;
-    };
-    const sp = clouds.shadowPass as unknown as {
-      currentPass?: unknown; currentMaterial?: unknown;
-      resolvePass?: unknown; resolveMaterial?: unknown;
-    };
-    addPass('vol:cloudsCurrent', cp.currentPass, cp.currentMaterial);
-    addPass('vol:cloudsResolve', cp.resolvePass, cp.resolveMaterial);
-    if (!(physLight() && !clouds.lightShafts)) {
-      addPass('vol:shadowCurrent', sp.currentPass, sp.currentMaterial);
-      addPass('vol:shadowResolve', sp.resolvePass, sp.resolveMaterial);
+    if (opt.cloudEngine === 'custom') {
+      for (const t of customCloudPass.getCompileTargets()) out.push(t);
+    } else {
+      const cp = clouds.cloudsPass as unknown as {
+        currentPass?: unknown; currentMaterial?: unknown;
+        resolvePass?: unknown; resolveMaterial?: unknown;
+      };
+      const sp = clouds.shadowPass as unknown as {
+        currentPass?: unknown; currentMaterial?: unknown;
+        resolvePass?: unknown; resolveMaterial?: unknown;
+      };
+      addPass('vol:cloudsCurrent', cp.currentPass, cp.currentMaterial);
+      addPass('vol:cloudsResolve', cp.resolvePass, cp.resolveMaterial);
+      if (!(physLight() && !clouds.lightShafts)) {
+        addPass('vol:shadowCurrent', sp.currentPass, sp.currentMaterial);
+        addPass('vol:shadowResolve', sp.resolvePass, sp.resolveMaterial);
+      }
     }
     addPass('vol:aerialEffect', mainEffectPass);
     addPass('vol:tonePass', tonePass);
@@ -566,6 +663,6 @@ export async function runVolStage1(c: VolC1) {
   };
   if (!options.precomputed && !isStartupPrewarmBoost()) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, stepSunBake, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, meterGainTex, meterGainOn, composer, mainEffectPass, tonePass, volDiag, collectVolPassTargets, precompileVolStep };
+  return { bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, releaseBakeRTs, stepSunBake, ensureTakramAuxNoise, shrinkTakramBuffers, syncEngineResources, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, meterGainTex, meterGainOn, inlineToneOn, composer, mainEffectPass, tonePass, volDiag, collectVolPassTargets, precompileVolStep };
 }
 export type VolC2 = VolC1 & Awaited<ReturnType<typeof runVolStage1>>;

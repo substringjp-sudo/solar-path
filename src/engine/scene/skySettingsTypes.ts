@@ -24,6 +24,8 @@ export interface SkySettings {
   pixelArtRows: number;
   volumetricSky?: boolean;
   volumetricQuality?: 'low' | 'medium' | 'high';
+  /** 볼륨 구름 렌더 엔진: 'takram'(기본) | 'custom'(자체 모바일 최적화 2패스) | 'auto'(모바일·저사양=custom, 데스크톱=takram) */
+  volumetricCloudEngine?: 'auto' | 'takram' | 'custom';
   volumetricRes?: number;
   volumetricAutoRes?: boolean;
   volumetricFlow?: boolean;

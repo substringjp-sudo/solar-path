@@ -1,0 +1,1826 @@
+/**
+ * customCloudPass.ts — ForeScape 자체 모바일 최적화 볼륨 구름 렌더러 (1~2단계).
+ *
+ * `@takram/three-clouds` 의 문자열 치환 패치와 무거운 4패스(ShadowPass + ShadowResolve + CloudsPass + CloudsResolve)
+ * 구조를 대체하기 위한 네이티브 WebGL2/GLSL3 2패스 엔진입니다.
+ *
+ * 설계 핵심:
+ *  1. **ShadowPass 완전 제거**: 경량 3~4스텝 태양 행진 + 원거리 일사 맵(`farSun`) + 6옥타브 해석 다중산란으로
+ *     모바일 TBDR GPU(Adreno / Apple GPU)의 프레임버퍼 대역폭을 절반 이하로 축소.
+ *  2. **샘플러 10개 고정**: 모바일 WebGL2 한도(16개) 대비 6유닛 여유 확보
+ *     (tWeather, tMacro, tMacroLut, tShape, tTerrainDist, tFarSun, tTransmittance, tIrradiance, tNoiseTile, tWave).
+ *     매크로 문턱 LUT(64×1 RGBA DataTexture)를 하드웨어 선형 보간 텍스처로 직결해 동적 배열 인덱싱 컴파일 폭증 제거.
+ *  3. **네이티브 형태 물리 1:1 이식**: 2중 시트(genusSheetB 37°·1.618× + 3D 높이 전이) + 장파장 비주기 변조(genusLsField)
+ *     → 매크로 히스토그램 문턱 LUT 컷 + A|B 쌍 보간 → 고적운·층적운 세포 무늬(cells) → 운종별 수직 단면(gDome/gLens/gDomeL)
+ *     → 적운 꽃양배추 표면 혹(billow, 2옥타브×9방향) / 파동장(wave) → Takram `shapeRepeat` 기반 3D 침식·카빙·권운 실타래
+ *     → `densityProfile` + `scatteringCoefficient` 소광 계수 1:1 일치.
+ *  4. **해석적 층간 빈 공간 점프(Analytical Shell Skipping) + highp/mediump 정밀도 분리**:
+ *     층 사이 수 km 빈 공기를 1스텝에 건너뛰어 3층 복합 장면에서도 구름 내부 보폭을 정밀 유지.
+ *  5. **네이티브 2×2(1/4) 체커보드 시간 업스케일 + 시간 수렴 TAA**:
+ *     정지 화면에서도 활성 셀을 히스토리와 시간 누적 블렌딩해 2×2 체커보드 격자 없이 16프레임 내 매끄럽게 수렴.
+ */
+import {
+  ClampToEdgeWrapping,
+  Data3DTexture,
+  DataTexture,
+  GLSL3,
+  HalfFloatType,
+  LinearFilter,
+  Matrix4,
+  Mesh,
+  NearestFilter,
+  NoColorSpace,
+  OrthographicCamera,
+  PlaneGeometry,
+  RawShaderMaterial,
+  RedFormat,
+  RGBAFormat,
+  Scene,
+  Texture,
+  UnsignedByteType,
+  Vector2,
+  Vector3,
+  Vector4,
+  WebGLRenderer,
+  WebGLRenderTarget,
+} from 'three';
+import { mulberry32 as rng } from '../../utils/math';
+
+/** 2×2 Bayer 체커보드 순서 (4프레임에 걸쳐 전체 격자 완전 수렴). */
+const BAYER_2X2: readonly [number, number][] = [
+  [0, 0], [1, 1], [1, 0], [0, 1],
+];
+
+/** 모바일 경량 뭉게구름 혹(billow): 2옥타브 × 9방향 = 18개 (Takram 패치 36개 대비 삼각함수 절반). */
+const BILLOW_PER = 9;
+const BILLOW_OCT = 2;
+const BILLOW_DIR_COUNT = BILLOW_PER * BILLOW_OCT;
+
+function makeBillowDirections(seed = 1): Vector4[] {
+  const r = rng(seed * 104729 + 7);
+  const out: Vector4[] = [];
+  for (let i = 0; i < BILLOW_DIR_COUNT; i++) {
+    const u = 2 * r() - 1;
+    const th = 2 * Math.PI * r();
+    const s = Math.sqrt(Math.max(0, 1 - u * u));
+    out.push(new Vector4(s * Math.cos(th), s * Math.sin(th), u, 2 * Math.PI * r()));
+  }
+  return out;
+}
+
+const FULLSCREEN_VERT = /* glsl */ `
+precision highp float;
+in vec3 position;
+out vec2 vUv;
+void main() {
+  vUv = position.xy * 0.5 + 0.5;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+/**
+ * Pass 1: 모바일 최적화 구면 볼륨 레이마처 (GLSL 300 es).
+ * - 구면 교차 및 지구 좌표: highp
+ * - 밀도 평가, 2중 시트/장파장, 매크로 LUT 컷, 세포/혹/파동장 형태, 3D 침식/권운 결, 다중산란: mediump
+ */
+const CLOUD_RAYMARCH_FRAG = /* glsl */ `
+precision highp float;
+precision mediump int;
+precision mediump sampler3D;
+
+in vec2 vUv;
+layout(location = 0) out vec4 fragColor;
+
+// ── 10개 고정 샘플러 (모바일 16유닛 한도 대비 6유닛 여유) ──
+uniform sampler2D tWeather;       // 1. 4층 로컬 날씨 타일 (RGBA)
+uniform sampler2D tMacro;         // 2. 256x256 GPU PDE 또는 2N×N A|B 거시 기상장 (RGBA)
+uniform sampler2D tMacroLut;      // 3. 64×1 매크로 히스토그램 문턱 LUT (RGBA, LinearFilter)
+uniform sampler3D tShape;         // 4. 3D Worley-Perlin 구름 셰이프 노이즈 (평균 0.7906, SD 0.0785)
+uniform sampler2D tTerrainDist;   // 5. 지형 거리 버퍼 (log2 인코딩)
+uniform sampler2D tFarSun;        // 6. 원거리 일사 투과율 맵
+uniform sampler2D tTransmittance; // 7. Bruneton 대기 태양 투과율 LUT
+uniform sampler2D tIrradiance;    // 8. Bruneton 대기 하늘 조도 LUT
+uniform sampler2D tNoiseTile;     // 9. 세포 무늬(RGB) + 가장자리 거칠기(A) 256² 타일
+uniform sampler3D tWave;          // 10. 흐린 날/비구름 3D 파동장 (R16F, 레인 0)
+
+// ── 카메라 · 구면 지구 · 시간 업스케일 ──
+uniform mat4 uInvProj;
+uniform mat4 uCamToEcef;
+uniform vec3 uCamPosEcef;         // 고도 보정된 카메라 위치 (m)
+uniform vec3 uSunDir;             // 정규화 태양/달 방향 (ECEF)
+uniform float uEarthRadiusM;      // 6360000.0
+uniform float uAtmosTopM;         // 6420000.0
+uniform vec2 uFullSize;           // 풀해상도 구름 버퍼 크기 (px)
+uniform vec2 uActiveCell;         // 2x2 체커보드 활성 셀 (0..1)
+uniform float uUpscaleOn;         // 2x2 체커보드 업스케일 활성 (0/1)
+uniform float uFrameIdx;          // 시간 지터용 프레임 인덱스
+uniform float uMaxRayM;           // 최대 레이마칭 거리 (m)
+uniform float uMinStepM;          // 기본 1차 보폭 (m)
+uniform float uPixelAngle;        // 화소 각 (rad, 세포/혹/세부 노이즈 원거리 LOD 감쇠용)
+uniform int uMaxSteps;            // 1차 최대 스텝 수
+uniform int uSunSteps;            // 2차 태양 행진 스텝 수 (3~4)
+
+// ── 기상 · 접평면 좌표계 · 매크로 ──
+uniform vec3 uOriginM;            // 접평면 원점 (ECEF m)
+uniform vec3 uEast;               // 정규화 동쪽 벡터
+uniform vec3 uNorth;              // 정규화 북쪽 벡터
+uniform float uTileM;             // 로컬 날씨 타일 폭 (m, 기본 24000)
+uniform float uMacroExtentM;      // 매크로 장 전체 폭 (m, 기본 768000)
+uniform float uMacroOn;
+uniform float uMacroMix;
+uniform vec2 uMacroTexInfo;       // (isPair 0/1, halfTexel 0.5/H)
+uniform vec4 uMacroDriftU;        // 매크로 격자 이류 (km)
+uniform vec4 uMacroDriftV;
+uniform float uTerrainOn;
+uniform float uFarSunOn;
+uniform float uFarSunWeight;
+uniform float uFarSunHalfM;
+
+// ── 4개 구름층 파라미터 · 밀도 프로파일 · 산란 소광 ──
+uniform vec4 uMinHeightsM;        // 층 밑면 고도 (m)
+uniform vec4 uMaxHeightsM;        // 층 꼭대기 고도 (m)
+uniform vec4 uDensityScales;      // 층별 밀도 스케일
+uniform vec4 uProfExpTerms;       // Takram densityProfile.expTerms
+uniform vec4 uProfExponents;      // Takram densityProfile.exponents
+uniform vec4 uProfLinearTerms;    // Takram densityProfile.linearTerms
+uniform vec4 uProfConstTerms;     // Takram densityProfile.constantTerms
+uniform float uExtUnit;           // scatteringCoefficient + absorptionCoefficient
+uniform vec3 uShapeRepeat;        // Takram shapeRepeat (기본 3e-4)
+uniform vec3 uShapeOffset;        // Takram shapeOffset
+uniform vec4 uDensPow;            // 운종별 밀도 지수
+uniform vec4 uThin;               // 굵은 규모 투명도 다양화 (genusThin)
+uniform vec4 uTauVar;             // 로그정규 광학두께 분산 (genusTauVar)
+uniform vec4 uIceFrac;            // 빙정 비율 (0=물방울, 1=권운/빙정)
+uniform vec4 uDriftU;
+uniform vec4 uDriftV;
+uniform vec4 uDriftKmU;
+uniform vec4 uDriftKmV;
+uniform vec4 uMacroBandIdx;       // -1=없음, 0=low, 1=mid, 2=high
+uniform vec4 uLife;               // xy=현재 무늬 오프셋, zw=다음 무늬 오프셋
+uniform float uLifeW;
+uniform float uSheetOn;           // 둘째 무늬판 B 활성 (0/1)
+uniform float uLsAmt;             // 장파장 비주기 변조 세기 (기본 0.45)
+
+// ── 운종 수직 단면 · 흐름 침식/카빙/권운 결 · 조명 감쇠 ──
+uniform vec4 uGenusOn;
+uniform vec4 uGenusMode;          // 0=dome, 1=lens, 2=LWP dome
+uniform vec4 uGenusBase;          // 밑면 램프 비율
+uniform vec4 uGenusTop;           // 상부 감쇠 지수
+uniform vec4 uGenusEdge;          // 가장자리 기울기
+uniform vec4 uGenusAO;            // 하늘빛 AO 세기
+uniform vec4 uGenusFloor;         // 층 내부 바닥 밀도
+uniform vec4 uBeamTrans;          // 층별 직사광 상층 투과율
+uniform vec4 uErode;              // 평균 보존 3D 노이즈 변조 세기
+uniform vec4 uCarve;              // 3D 가장자리 카빙 세기
+uniform vec4 uWisp;               // 권운/상층 바람결 실타래 세기
+uniform vec4 uGrain;              // 바람 방향 늘어짐 배율
+uniform vec4 uGrainDir;           // 바람 방향 (rad)
+
+// ── 네이티브 형태 물리: 세포(cells) · 뭉게 혹(billow) · 파동장(wave) ──
+uniform vec4 uCellAmp;            // 레인별 세포 세기 (0=끔)
+uniform vec4 uCellLamKm;          // 레인별 세포 파장 (km)
+uniform vec4 uCellDir;            // 레인별 바람 방향 (rad)
+uniform float uBillowOn;          // 뭉게구름 혹 활성 (0/1)
+uniform vec4 uBillowLanes;        // 레인별 혹 활성 (0/1)
+uniform vec4 uBillowP;            // (lambdaM, amp, bias, carve)
+uniform vec4 uBillowDir[${BILLOW_DIR_COUNT}];
+uniform float uWaveOn;            // 레인 0 파동장 활성 (0/1)
+uniform vec4 uWaveBox;            // (halfM, baseM, thickM, baseBump)
+uniform vec4 uWaveP;              // (tau, chi, edge, detail)
+uniform vec2 uWaveDriftM;         // 파동장 바람 이동 (m)
+
+// ── 광학 · 연무 · 야간 도시광 ──
+uniform vec3 uSolarIrradiance;
+uniform vec3 uSunRadToLum;
+uniform vec3 uSkyRadToLum;
+uniform vec3 uCityUp;
+uniform vec2 uHazeP;              // (aod, alpha)
+uniform float uCloudAirShade;
+uniform float uCloudSkyT;
+uniform float uMoonLightW;
+uniform float uDiff3D;
+uniform float uSkyLightScale;
+uniform float uGroundBounceScale;
+
+const float PI = 3.14159265359;
+const float RECIPROCAL_PI = 0.31830988618;
+const float RECIPROCAL_PI4 = 0.07957747155;
+
+// 지형 거리 디코딩 (SceneComposer TERRAIN_DIST_GLSL 호환)
+float decodeTerrainDistM(vec4 enc) {
+  if (enc.r <= 0.0001 && enc.g <= 0.0001) return 1e12;
+  float v = enc.r + enc.g * (1.0 / 255.0);
+  if (v >= 0.999) return 1e12;
+  float km = pow(2.0, v * 10.0 - 4.0);
+  return km * 1000.0;
+}
+
+// 구면 교차 (원점 = 지구 중심)
+vec2 intersectSphere(vec3 ro, vec3 rd, float radius) {
+  float b = dot(ro, rd);
+  float c = dot(ro, ro) - radius * radius;
+  float disc = b * b - c;
+  if (disc < 0.0) return vec2(-1.0);
+  float s = sqrt(disc);
+  return vec2(-b - s, -b + s);
+}
+
+// 해석적 층간 빈 공간 점프: 현재 고도 hCur가 모든 활성 층 밖일 때, 전방 다음 활성 층 구면 경계 t 반환
+float nextActiveLayerEntryT(vec3 ro, vec3 rd, float tCur, float hCur, float tEnd) {
+  float bestT = tEnd + 10.0;
+  for (int k = 0; k < 4; k++) {
+    float ds = k == 0 ? uDensityScales.x : k == 1 ? uDensityScales.y : k == 2 ? uDensityScales.z : uDensityScales.w;
+    if (ds <= 1e-6) continue;
+    float lo = k == 0 ? uMinHeightsM.x : k == 1 ? uMinHeightsM.y : k == 2 ? uMinHeightsM.z : uMinHeightsM.w;
+    float hi = k == 0 ? uMaxHeightsM.x : k == 1 ? uMaxHeightsM.y : k == 2 ? uMaxHeightsM.z : uMaxHeightsM.w;
+    if (hi <= lo) continue;
+    if (hCur < lo) {
+      vec2 hit = intersectSphere(ro, rd, uEarthRadiusM + lo);
+      if (hit.y > tCur + 2.0) bestT = min(bestT, hit.y);
+    } else if (hCur > hi) {
+      vec2 hit = intersectSphere(ro, rd, uEarthRadiusM + hi);
+      if (hit.x > tCur + 2.0) bestT = min(bestT, hit.x);
+    }
+  }
+  return bestT;
+}
+
+// Takram getLayerDensity(hf) 정확 일치
+mediump vec4 getLayerDensity(mediump vec4 hf) {
+  return uProfExpTerms * exp(uProfExponents * hf) + uProfLinearTerms * hf + uProfConstTerms;
+}
+
+// 매크로 A|B 쌍(2N×N) 또는 단일 GPU PDE(N×N) 텍스처 샘플 (textureSize 제거로 컴파일 IR 축소)
+mediump vec4 sampleMacroPair(vec2 muv, float m) {
+  vec2 c = clamp(muv, vec2(uMacroTexInfo.y), vec2(1.0 - uMacroTexInfo.y));
+  if (uMacroTexInfo.x < 0.5) return texture(tMacro, c);
+  return mix(texture(tMacro, vec2(c.x * 0.5, c.y)), texture(tMacro, vec2(c.x * 0.5 + 0.5, c.y)), m);
+}
+
+// 둘째 무늬판 B(37° 회전 · 1.618× 스케일) 및 분산 보존 혼합 (cloudFlowShader.ts 정확 일치)
+vec2 genusSheetB(vec2 uvT) {
+  return mat2(0.7986355, 0.6018150, -0.6018150, 0.7986355) * uvT * 0.6180340 + vec2(0.3712, 0.7139);
+}
+
+mediump float genusSheetW(vec2 pKm) {
+  float a = sin(dot(pKm, vec2(0.2588, 0.9659)) * (6.2831853 / 37.0) + 0.7);
+  float b = sin(dot(pKm, vec2(0.9063, -0.4226)) * (6.2831853 / 61.0) + 2.2);
+  return smoothstep(-0.45, 0.45, 0.6 * a + 0.4 * b);
+}
+
+mediump vec4 genusSheetMix(mediump vec4 a, mediump vec4 b, mediump vec4 w) {
+  mediump vec4 m = mix(a, b, w);
+  mediump vec4 s = max(sqrt((vec4(1.0) - w) * (vec4(1.0) - w) + w * w), vec4(1e-4));
+  mediump vec4 dryMix = clamp(vec4(0.5) + (m - vec4(0.5)) / s, vec4(0.0), vec4(1.0));
+  mediump vec4 ua = sqrt(max(a, vec4(0.0)));
+  mediump vec4 ub = sqrt(max(b, vec4(0.0)));
+  mediump vec4 mu = mix(ua, ub, w);
+  mediump vec4 al = min(w, vec4(1.0) - w);
+  mediump vec4 be = max(vec4(1.0) - al, vec4(1e-4));
+  mediump vec4 denom = max(2.0 * al * be, vec4(1e-5));
+  mediump vec4 fLo = (mu * mu) / denom;
+  mediump vec4 fMid = (mu - 0.5 * al) / be;
+  mediump vec4 fHi = vec4(1.0) - ((vec4(1.0) - mu) * (vec4(1.0) - mu)) / denom;
+  mediump vec4 uCdf = mix(mix(fLo, fMid, step(al, mu)), fHi, step(be, mu));
+  mediump vec4 uSat = mix(mu, clamp(uCdf, vec4(0.0), vec4(1.0)), step(vec4(1e-3), al));
+  mediump vec4 satMix = max(uSat * uSat, min(a, b) * vec4(0.85));
+  mediump vec4 bothSat = smoothstep(vec4(0.0), vec4(1.5 / 255.0), min(a, b));
+  return clamp(mix(dryMix, satMix, bothSat), vec4(0.0), vec4(1.0));
+}
+
+// 비주기 장파장 변조 (cloudFlowShader.ts genusLsField 정확 일치)
+mediump float genusLsField(vec2 pKm) {
+  float a = sin(dot(pKm, vec2(0.8090, 0.5878)) * (6.2831853 / 55.0) + 1.3);
+  float b = sin(dot(pKm, vec2(-0.3420, 0.9397)) * (6.2831853 / 89.0) + 4.1);
+  float c = sin(dot(pKm, vec2(0.9945, -0.1045)) * (6.2831853 / 144.0) + 2.7);
+  float d = sin(dot(pKm, vec2(0.4695, -0.8829)) * (6.2831853 / 37.0) + 0.6);
+  return 0.5 + 0.5 * (0.38 * a + 0.28 * b + 0.18 * c + 0.16 * d);
+}
+
+// Bruneton LUT UV 매핑 (tTransmittance: [mu, r] -> 256x64)
+mediump vec3 sampleTransmittanceLut(float rKm, float mu) {
+  float R = uEarthRadiusM * 0.001;
+  float Rt = uAtmosTopM * 0.001;
+  float H = sqrt(max(0.0, Rt * Rt - R * R));
+  float rho = sqrt(max(0.0, rKm * rKm - R * R));
+  float d = max(0.0, -rKm * mu + sqrt(max(0.0, rKm * rKm * (mu * mu - 1.0) + Rt * Rt)));
+  float dMin = Rt - rKm;
+  float dMax = rho + H;
+  float xMu = (d - dMin) / max(dMax - dMin, 1e-4);
+  float xR = rho / max(H, 1e-4);
+  vec2 uv = vec2(clamp(xMu, 0.002, 0.998), clamp(xR, 0.002, 0.998));
+  return texture(tTransmittance, uv).rgb;
+}
+
+mediump vec3 sampleIrradianceLut(float rKm, float muS) {
+  float R = uEarthRadiusM * 0.001;
+  float Rt = uAtmosTopM * 0.001;
+  float xR = clamp((rKm - R) / max(Rt - R, 1e-3), 0.008, 0.992);
+  float xMuS = clamp(muS * 0.5 + 0.5, 0.008, 0.992);
+  return texture(tIrradiance, vec2(xMuS, xR)).rgb;
+}
+
+// Interleaved Gradient Noise + 황금비 시간 오프셋 (STBN 3D 텍스처 불필요)
+mediump float ignJitter(vec2 fragXY) {
+  float f = mod(uFrameIdx, 64.0);
+  vec2 p = fragXY + vec2(f * 5.588238, f * 3.719231);
+  return fract(52.9829189 * fract(0.06711056 * p.x + 0.00583715 * p.y));
+}
+
+// Henyey-Greenstein 위상함수 + Oz Volumes 8옥타브 다중산란 (전역 배열 제거 + 1 exp + 7 sqrt 등가식)
+mediump float hgPhase(mediump float cosTheta, mediump float g) {
+  mediump float g2 = g * g;
+  return RECIPROCAL_PI4 * (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-2), 1.5);
+}
+
+mediump float cloudPhase(mediump float cosTheta, mediump float atten, mediump float iceF) {
+  mediump float g1 = mix(mix(0.85, 0.38, uMoonLightW), mix(0.78, 0.35, uMoonLightW), iceF) * atten;
+  mediump float g2 = mix(-0.32, -0.24, iceF) * atten;
+  mediump float mixW = mix(0.28, 0.32, iceF);
+  return mix(hgPhase(cosTheta, g1), hgPhase(cosTheta, g2), mixW);
+}
+
+mediump float approxMS(mediump float tau, mediump float cosTheta, mediump vec4 ph0, mediump vec4 ph1) {
+  // ForeScape MULTI_SCATTER_FAST: exp(-tau * 0.5^o) = sqrt 체인으로 exp 8회 → 1회 축소 (수치 완전 동일)
+  mediump float gC1 = mix(1.25, 2.15, smoothstep(-0.45, 0.75, cosTheta));
+  mediump float gC2 = mix(0.28, 0.62, smoothstep(-0.45, 0.75, cosTheta));
+  mediump float gSimT = 1.0 / (1.0 + gC1 * tau + gC2 * tau * tau);
+  mediump float e0 = exp(-tau);
+  mediump float e1 = sqrt(e0);
+  mediump float e2 = sqrt(e1);
+  mediump float e3 = sqrt(e2);
+  mediump float e4 = sqrt(e3);
+  mediump float e5 = sqrt(e4);
+  mediump float e6 = sqrt(e5);
+  mediump float e7 = sqrt(e6);
+  mediump vec4 b0 = vec4(e0, min(e1, gSimT), min(e2, gSimT), min(e3, gSimT));
+  mediump vec4 b1 = vec4(min(e4, gSimT), min(e5, gSimT), min(e6, gSimT), min(e7, gSimT));
+  return dot(b0 * vec4(1.0, 0.5, 0.25, 0.125), ph0) + dot(b1 * vec4(0.0625, 0.03125, 0.015625, 0.0078125), ph1);
+}
+
+// ForeScape cloudDiffuse.ts 두-흐름 확산장 (g=0.85, K=0.75)
+mediump float genusDiffuseField(mediump float tauAbove, mediump float tauTotal, mediump float k) {
+  mediump float ta = max(0.0, tauAbove) * 0.15;
+  mediump float tt = max(ta, max(0.0, tauTotal) * 0.15);
+  if (tt <= 0.0) return 0.0;
+  mediump float T = 1.0 / (1.0 + 0.75 * tt);
+  mediump float x = clamp(ta / tt, 0.0, 1.0);
+  return max(0.0, (2.0 - T) * (1.0 - x) + T * x - exp(-ta * k));
+}
+
+// 고적운·층적운 Voronoi 세포 변조 (cloudCells.ts 동일 수식, mediump)
+mediump float evalCellLane(vec2 pKm, float lam, float dir, mediump float lw, float footM) {
+  vec2 w = vec2(sin(dir), cos(dir));
+  vec2 n = vec2(-w.y, w.x);
+  vec2 q = vec2(dot(pKm, w) / 1.5, dot(pKm, n)) / (8.0 * max(lam, 0.25));
+  float texelM = 8.0 * max(lam, 0.25) * 1000.0 / 256.0;
+  float lod = max(0.0, log2(max(footM, 1.0) / max(texelM, 1.0)) - 1.0);
+  mediump vec3 t = textureLod(tNoiseTile, q, lod).rgb;
+  mediump float inner = clamp((t.r * 0.6 + (t.b - 0.5) * 0.44 - 0.2) / 0.12, 0.0, 1.0);
+  mediump float dome = sqrt(clamp(1.0 - t.g * 0.8 / 0.9, 0.0, 1.0));
+  mediump float farW = smoothstep(0.35 * lam * 1000.0, 1.2 * lam * 1000.0, footM);
+  mediump float g = min(1.0, lw * 1.8);
+  return g * mix(inner * (0.55 + 0.45 * dome), 0.42, farW);
+}
+
+// 모바일 경량 뭉게구름 표면 혹 (2옥타브 × 9방향, mediump)
+mediump float evalBillowField(vec3 qM, float footM) {
+  mediump float b = 0.0;
+  float lam = max(uBillowP.x, 80.0);
+  mediump float amp = 0.65;
+  for (int j = 0; j < ${BILLOW_OCT}; j++) {
+    mediump float fade = 1.0 - smoothstep(0.25 * lam, 0.5 * lam, footM);
+    if (fade > 0.01) {
+      float k = 6.2831853 / lam;
+      mediump float f = 0.0;
+      for (int m = 0; m < ${BILLOW_PER}; m++) {
+        vec4 d = uBillowDir[j * ${BILLOW_PER} + m];
+        f += cos(k * dot(d.xyz, qM) + d.w);
+      }
+      b += fade * amp * (2.0 * abs(f) * ${(1 / Math.sqrt(BILLOW_PER / 2)).toFixed(6)} - 1.5958);
+    }
+    lam *= 0.5;
+    amp *= 0.55;
+  }
+  return b;
+}
+
+// 4층 통합 밀도 평가 (ForeScape Takram 패치 체인 순서 1:1 일치:
+//   2중 시트 A+B → 장파장 genusLsField → 매크로 LUT 컷 → 세포 cells → 운종 단면 gHs → billow/wave → 3D 침식/카빙 → densityProfile × extUnit)
+mediump float evalCloudDensity(
+  vec3 posEcef,
+  float heightM,
+  float footM,
+  bool detailed,
+  out mediump float outIce,
+  out mediump float outHFrac,
+  out mediump float outDepth,
+  out mediump float outAO,
+  out mediump float outBeamT
+) {
+  outIce = 0.0;
+  outHFrac = 0.5;
+  outDepth = 0.0;
+  outAO = 0.0;
+  outBeamT = 1.0;
+
+  // 빠른 고도 범위 체크 (4층 모두 밖이면 텍스처 조회 생략)
+  vec4 thick = max(uMaxHeightsM - uMinHeightsM, vec4(1.0));
+  vec4 hFrac = (vec4(heightM) - uMinHeightsM) / thick;
+  vec4 inLayer = step(vec4(0.0), hFrac) * step(hFrac, vec4(1.0)) * step(vec4(1e-6), uDensityScales);
+  if (dot(inLayer, vec4(1.0)) < 0.5) return 0.0;
+
+  vec3 dRel = posEcef - uOriginM;
+  vec2 planeM = vec2(dot(dRel, uEast), dot(dRel, uNorth));
+  vec2 pKm = planeM * 0.001;
+  float invTileM = 1.0 / max(uTileM, 500.0);
+  vec2 baseUv = planeM * invTileM;
+  mediump vec4 hf = clamp(hFrac, vec4(0.0), vec4(1.0));
+
+  // 1) 로컬 날씨 타일 A + 둘째 무늬판 B(37°·1.618×, 3D 높이 전이)
+  mediump vec4 gLA = vec4(0.0);
+  mediump vec4 gSheetDiff = vec4(0.0);
+  bool lane0Wave = uWaveOn > 0.5 && inLayer.x > 0.5;
+  float mipW = max(0.0, log2(max(footM, 1.0) / max(uTileM / 512.0, 1.0)));
+
+  vec2 u0 = baseUv + vec2(uDriftU.x, uDriftV.x);
+  vec2 u1 = baseUv + vec2(uDriftU.y, uDriftV.y);
+  vec2 u2 = baseUv + vec2(uDriftU.z, uDriftV.z);
+  vec2 u3 = baseUv + vec2(uDriftU.w, uDriftV.w);
+  if (inLayer.x > 0.5 && !lane0Wave) gLA.x = textureLod(tWeather, u0 + uLife.xy, mipW).r;
+  if (inLayer.y > 0.5) gLA.y = textureLod(tWeather, u1 + uLife.xy, mipW).g;
+  if (inLayer.z > 0.5) gLA.z = textureLod(tWeather, u2 + uLife.xy, mipW).b;
+  if (inLayer.w > 0.5) gLA.w = textureLod(tWeather, u3 + uLife.xy, mipW).a;
+  if (uLifeW > 0.002) {
+    mediump vec4 gLA2 = vec4(0.0);
+    if (inLayer.x > 0.5 && !lane0Wave) gLA2.x = textureLod(tWeather, u0 + uLife.zw, mipW).r;
+    if (inLayer.y > 0.5) gLA2.y = textureLod(tWeather, u1 + uLife.zw, mipW).g;
+    if (inLayer.z > 0.5) gLA2.z = textureLod(tWeather, u2 + uLife.zw, mipW).b;
+    if (inLayer.w > 0.5) gLA2.w = textureLod(tWeather, u3 + uLife.zw, mipW).a;
+    gLA = mix(gLA, gLA2, uLifeW);
+  }
+
+  if (uSheetOn > 0.5) {
+    mediump vec4 gLB = vec4(0.0);
+    mediump vec4 gSw = vec4(0.0);
+    float invTileKm = 1000.0 * invTileM;
+    vec2 k0 = vec2(uDriftKmU.x, uDriftKmV.x);
+    vec2 k1 = vec2(uDriftKmU.y, uDriftKmV.y);
+    vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z);
+    vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w);
+    vec2 b0 = genusSheetB(baseUv + k0 * invTileKm);
+    vec2 b1 = genusSheetB(baseUv + k1 * invTileKm);
+    vec2 b2 = genusSheetB(baseUv + k2 * invTileKm);
+    vec2 b3 = genusSheetB(baseUv + k3 * invTileKm);
+    if (inLayer.x > 0.5 && !lane0Wave) { gLB.x = textureLod(tWeather, b0 + uLife.xy, mipW).r; gSw.x = genusSheetW(pKm + k0); }
+    if (inLayer.y > 0.5) { gLB.y = textureLod(tWeather, b1 + uLife.xy, mipW).g; gSw.y = genusSheetW(pKm + k1); }
+    if (inLayer.z > 0.5) { gLB.z = textureLod(tWeather, b2 + uLife.xy, mipW).b; gSw.z = genusSheetW(pKm + k2); }
+    if (inLayer.w > 0.5) { gLB.w = textureLod(tWeather, b3 + uLife.xy, mipW).a; gSw.w = genusSheetW(pKm + k3); }
+    if (uLifeW > 0.002) {
+      mediump vec4 gLB2 = vec4(0.0);
+      if (inLayer.x > 0.5 && !lane0Wave) gLB2.x = textureLod(tWeather, b0 + uLife.zw, mipW).r;
+      if (inLayer.y > 0.5) gLB2.y = textureLod(tWeather, b1 + uLife.zw, mipW).g;
+      if (inLayer.z > 0.5) gLB2.z = textureLod(tWeather, b2 + uLife.zw, mipW).b;
+      if (inLayer.w > 0.5) gLB2.w = textureLod(tWeather, b3 + uLife.zw, mipW).a;
+      gLB = mix(gLB, gLB2, uLifeW);
+    }
+    gSheetDiff = clamp(gLA - gLB, vec4(-1.0), vec4(1.0));
+    mediump vec4 gSw3D = clamp(mix(gSw, clamp(gSw * 0.44 + 0.56 * hf + 0.14 * gSheetDiff, vec4(0.0), vec4(1.0)), 0.74 * uGenusOn), vec4(0.0), vec4(1.0));
+    gLA = genusSheetMix(gLA, gLB, gSw3D);
+  }
+
+  mediump vec4 cov = gLA;
+
+  // 2) 장파장 비주기 변조 (genusLsField)
+  if (uLsAmt > 0.001) {
+    mediump vec4 gLs = vec4(
+      inLayer.x > 0.5 ? genusLsField(pKm + vec2(uDriftKmU.x, uDriftKmV.x)) : 0.5,
+      inLayer.y > 0.5 ? genusLsField(pKm + vec2(uDriftKmU.y, uDriftKmV.y)) : 0.5,
+      inLayer.z > 0.5 ? genusLsField(pKm + vec2(uDriftKmU.z, uDriftKmV.z)) : 0.5,
+      inLayer.w > 0.5 ? genusLsField(pKm + vec2(uDriftKmU.w, uDriftKmV.w)) : 0.5
+    );
+    mediump vec4 gLsExp = exp(-uLsAmt * (vec4(1.0) - 0.65 * uGenusFloor) * 0.75 * (2.0 * gLs - 1.0));
+    cov = pow(clamp(cov, vec4(0.0), vec4(1.0)), gLsExp);
+  }
+
+  // 3) 매크로 히스토그램 문턱 LUT 컷 (하드웨어 선형 보간 sampler2D tMacroLut — 컴파일 폭증 0)
+  if (uMacroOn > 0.5) {
+    float extKm = max(uMacroExtentM * 0.001, 1.0);
+    mediump vec4 gMC = vec4(1.0);
+    mediump vec4 gMS = vec4(0.0);
+    if (inLayer.x > 0.5 && uMacroBandIdx.x >= -0.5) {
+      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.x, uMacroDriftV.x)) / extKm + 0.5, vec2(0.0), vec2(1.0));
+      mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
+      gMC.x = uMacroBandIdx.x < 0.5 ? ms.r : uMacroBandIdx.x < 1.5 ? ms.g : ms.b;
+      gMS.x = texture(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5)).r;
+    }
+    if (inLayer.y > 0.5 && uMacroBandIdx.y >= -0.5) {
+      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.y, uMacroDriftV.y)) / extKm + 0.5, vec2(0.0), vec2(1.0));
+      mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
+      gMC.y = uMacroBandIdx.y < 0.5 ? ms.r : uMacroBandIdx.y < 1.5 ? ms.g : ms.b;
+      gMS.y = texture(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5)).g;
+    }
+    if (inLayer.z > 0.5 && uMacroBandIdx.z >= -0.5) {
+      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.z, uMacroDriftV.z)) / extKm + 0.5, vec2(0.0), vec2(1.0));
+      mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
+      gMC.z = uMacroBandIdx.z < 0.5 ? ms.r : uMacroBandIdx.z < 1.5 ? ms.g : ms.b;
+      gMS.z = texture(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5)).b;
+    }
+    if (inLayer.w > 0.5 && uMacroBandIdx.w >= -0.5) {
+      vec2 mUv = clamp((pKm + vec2(uMacroDriftU.w, uMacroDriftV.w)) / extKm + 0.5, vec2(0.0), vec2(1.0));
+      mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
+      gMC.w = uMacroBandIdx.w < 0.5 ? ms.r : uMacroBandIdx.w < 1.5 ? ms.g : ms.b;
+      gMS.w = texture(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5)).a;
+    }
+    mediump vec4 gLin = clamp((cov - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), vec4(0.0), vec4(1.0));
+    mediump vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(uWisp, vec4(0.0), vec4(1.0)));
+    mediump vec4 gMacroEdgePow = mix(vec4(1.0), gEdgeTargetPow, clamp(gMS * 1.25, 0.0, 1.0) * (vec4(1.0) - smoothstep(vec4(0.72), vec4(0.96), gMC)));
+    mediump vec4 cutCov = pow(gLin, gMacroEdgePow);
+    mediump vec4 hasMacro = step(vec4(-0.5), uMacroBandIdx);
+    cov = mix(cov, cutCov, hasMacro);
+  }
+
+  // 4) 네이티브 세포 무늬 (ac/sc): 매크로 LUT 컷 **직후** 적용 (cloudCells.ts ANCHOR 일치)
+  if (dot(uCellAmp, inLayer) > 0.001) {
+    if (inLayer.x > 0.5 && !lane0Wave && uCellAmp.x > 0.001) {
+      cov.x = mix(cov.x, evalCellLane(pKm + vec2(uDriftKmU.x, uDriftKmV.x), uCellLamKm.x, uCellDir.x, cov.x, footM), uCellAmp.x);
+    }
+    if (inLayer.y > 0.5 && uCellAmp.y > 0.001) {
+      cov.y = mix(cov.y, evalCellLane(pKm + vec2(uDriftKmU.y, uDriftKmV.y), uCellLamKm.y, uCellDir.y, cov.y, footM), uCellAmp.y);
+    }
+    if (inLayer.z > 0.5 && uCellAmp.z > 0.001) {
+      cov.z = mix(cov.z, evalCellLane(pKm + vec2(uDriftKmU.z, uDriftKmV.z), uCellLamKm.z, uCellDir.z, cov.z, footM), uCellAmp.z);
+    }
+    if (inLayer.w > 0.5 && uCellAmp.w > 0.001) {
+      cov.w = mix(cov.w, evalCellLane(pKm + vec2(uDriftKmU.w, uDriftKmV.w), uCellLamKm.w, uCellDir.w, cov.w, footM), uCellAmp.w);
+    }
+  }
+
+  // 5) 운종별 수직 단면 (gDome / gLens / gDomeL, cloudFlowShader.ts 일치)
+  mediump float gTn = clamp((texture(tShape, vec3(baseUv.x * 2.0, heightM * 0.0022 + 0.31, baseUv.y * 2.0)).r - 0.7906) / 0.157, -1.5, 1.5);
+  mediump vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), cov);
+  mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
+  mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-6)), max(uGenusTop, vec4(0.05)));
+  mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28 + (0.18 * gSheetDiff + 0.10 * gTn), vec4(0.16), vec4(0.72));
+  mediump vec4 gCoreElevW = exp(-6.5 * (hf - gCoreH) * (hf - gCoreH));
+  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.06), vec4(0.46), cov) * gCoreElevW * uGenusOn);
+
+  mediump vec4 gCenter1 = clamp(vec4(0.50) + (0.24 * gSheetDiff + 0.12 * gTn), vec4(0.20), vec4(0.80));
+  mediump vec4 gHalfSpan1 = max(vec4(0.20) + vec4(0.32) * cov, vec4(0.14));
+  mediump vec4 gDist1 = clamp(abs(hf - gCenter1) / gHalfSpan1, vec4(0.0), vec4(1.0));
+  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-6)), vec4(0.80)) + 0.10 * gTn * (vec4(1.0) - cov * 0.5), vec4(0.0), vec4(1.0));
+
+  mediump vec4 gUp = clamp((hf - gCoreH) / max(vec4(1.0) - gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
+  mediump vec4 gDn = clamp((gCoreH - hf) / max(gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
+  mediump vec4 gWedge = vec4(1.0) - max(pow(max(gUp, vec4(1e-6)), vec4(0.78)), pow(max(gDn, vec4(1e-6)), vec4(0.86)) * 0.96) + 0.12 * gTn * (vec4(1.0) - cov * 0.45);
+  mediump vec4 gDomeL = gRamp * clamp(gWedge, vec4(0.0), vec4(1.0));
+  mediump vec4 gHs = mix(mix(gDome, gLens, clamp(uGenusMode, vec4(0.0), vec4(1.0))), gDomeL, clamp(uGenusMode - vec4(1.0), vec4(0.0), vec4(1.0)));
+
+  mediump vec4 covPow = pow(max(cov, vec4(1e-4)), uDensPow);
+  mediump vec4 gSd = (cov - (vec4(1.0) - gHs)) * max(uGenusEdge, vec4(1.0));
+  mediump vec4 gDens = clamp(gSd, vec4(0.0), vec4(1.0)) * covPow * smoothstep(vec4(0.0), vec4(2.0 / 255.0), cov);
+  // 투명도 다양화 (genusThin + genusTauVar)
+  if (dot(uThin, inLayer) > 0.001) {
+    mediump vec4 coarseCov = textureLod(tWeather, baseUv, mipW + 3.0);
+    gDens *= mix(vec4(1.0), mix(vec4(1.0) - uThin, vec4(1.0), smoothstep(vec4(0.08), vec4(0.6), coarseCov)), step(vec4(1e-3), uThin));
+  }
+  if (dot(uTauVar, inLayer) > 0.001) {
+    gDens *= mix(vec4(1.0), exp(uTauVar * (gTn - 0.35)), step(vec4(1e-3), uTauVar));
+  }
+  mediump vec4 vBox = smoothstep(vec4(0.0), vec4(0.18), hf) * (1.0 - smoothstep(vec4(0.68), vec4(1.0), hf));
+  mediump vec4 boxDens = covPow * step(vec4(1e-4), cov) * vBox;
+  mediump vec4 rawDens = mix(boxDens, gDens, uGenusOn) * inLayer;
+
+  // S6 광학두께 대리 깊이 (하늘빛 AO용)
+  mediump vec4 gColDens = clamp(cov * max(uGenusEdge, vec4(1.0)), vec4(0.0), vec4(1.0)) * covPow * gCloudMask;
+  mediump vec4 gSpanUp = max((vec4(1.0) - hf) * 0.72, vec4(0.0));
+  mediump vec4 depthVec = (0.95 * gColDens * gSpanUp * thick * uDensityScales * 0.25) * inLayer;
+
+  // 6) 네이티브 3D 파동장 (레인 0 흐린 날/비구름 채우기)
+  if (lane0Wave) {
+    vec2 wxy = planeM + uWaveDriftM;
+    vec3 wuv = vec3(wxy / max(2.0 * uWaveBox.x, 1000.0) + 0.5, hf.x);
+    mediump float wv = texture(tWave, wuv).r;
+    mediump float ws = wv - uWaveP.x;
+    if (detailed && abs(ws) < 1.2) {
+      vec3 rPos = vec3(wxy.x, heightM * 1.1, wxy.y) * 0.00048;
+      mediump float wr = texture(tShape, rPos).r - texture(tShape, rPos + vec3(0.37, 0.61, 0.23)).r;
+      ws += (1.15 * wr) / max(uWaveP.z, 1.0) * exp(-ws * ws * 2.0);
+    }
+    mediump float wfb = clamp((heightM - uWaveBox.y) / max(uWaveBox.z, 1.0), 0.0, 1.0);
+    mediump float wprof = 0.25 + 0.75 * pow(wfb, 0.6667);
+    mediump float wc = clamp(uWaveP.z * ws, 0.0, 1.0);
+    if (detailed && wc > 0.001 && wc < 0.999) {
+      mediump float wsh = texture(tShape, vec3(wxy.x, heightM * 1.15, wxy.y) * 0.00018).r;
+      mediump float wCarveFloor = clamp(uWaveP.z * 0.22, 0.14, 0.4);
+      mediump float carve = (1.0 - wsh) * mix(wCarveFloor, 1.0, uWaveP.y);
+      wc = clamp((wc - carve) / max(1.0 - carve, 0.15), 0.0, 1.0);
+    }
+    rawDens.x = wprof * wc * (1.0 + 0.3 * (1.0 - uWaveP.y) * tanh(wv));
+    depthVec.x = wc * (1.0 - wfb);
+  }
+
+  mediump float rawSum = dot(rawDens, vec4(1.0));
+  if (rawSum <= 0.001) return 0.0;
+
+  // 7) 네이티브 뭉게구름 표면 혹(billow): cloudBillow.ts 수식 일치 (깎기 꼴)
+  if (detailed && uBillowOn > 0.5 && dot(uBillowLanes, inLayer) > 0.5) {
+    mediump vec4 bNear = uBillowLanes * inLayer * step(vec4(-uBillowP.y), gSd) * step(gSd, vec4(1.0 + uBillowP.y));
+    if (dot(bNear, vec4(1.0)) > 0.5) {
+      mediump float bField = evalBillowField(vec3(planeM.x, planeM.y, heightM), footM);
+      mediump float bV = uBillowP.w > 0.5 ? min(bField, 0.0) : bField;
+      mediump vec4 bH = smoothstep(vec4(0.05), vec4(0.30), hf);
+      mediump vec4 bBaseScale = rawDens / max(clamp(gSd, vec4(0.0), vec4(1.0)), vec4(1e-4));
+      rawDens = mix(rawDens, clamp(gSd + uBillowP.y * bV * bH - uBillowP.z, vec4(0.0), vec4(1.0)) * clamp(bBaseScale, vec4(0.0), vec4(1.0)), bNear);
+      rawSum = dot(rawDens, vec4(1.0));
+      if (rawSum <= 0.001) return 0.0;
+    }
+  }
+
+  // 8) Takram shapeRepeat 기반 영점 정규화(0.7906) 3D 침식 + 조건부 카빙 + 권운 바람결 실타래
+  if (detailed && (!lane0Wave || dot(rawDens.yzw, vec3(1.0)) > 0.001)) {
+    mediump vec4 dw = rawDens / max(rawSum, 1e-4);
+    mediump float wispW = clamp(dot(uWisp, dw), 0.0, 1.0);
+    mediump float highDeckW = smoothstep(5200.0, 8200.0, heightM);
+
+    vec3 shapePos = posEcef * uShapeRepeat + uShapeOffset;
+    mediump float sMain = texture(tShape, shapePos).r;
+    mediump float shapeZero = clamp(0.5 + (sMain - 0.7906) / 0.314, 0.0, 1.0);
+    mediump vec4 shapeN = vec4(shapeZero);
+
+    // 권운/상층 바람결 실타래 (uWisp > 0)
+    if (wispW > 0.02) {
+      vec2 dirV = dw.x * vec2(sin(uGrainDir.x), cos(uGrainDir.x))
+                + dw.y * vec2(sin(uGrainDir.y), cos(uGrainDir.y))
+                + dw.z * vec2(sin(uGrainDir.z), cos(uGrainDir.z))
+                + dw.w * vec2(sin(uGrainDir.w), cos(uGrainDir.w));
+      vec2 ww = length(dirV) > 1e-4 ? normalize(dirV) : vec2(0.0, 1.0);
+      vec2 wn = vec2(-ww.y, ww.x);
+      float gA = dot(planeM, ww);
+      float gC = dot(planeM, wn);
+      mediump float hfAct = dot(hf, dw);
+      float bend = clamp((texture(tShape, vec3(gA * 0.22, hfAct * 1650.0 + 37.0, gC * 0.22) * uShapeRepeat + uShapeOffset).r - 0.7906) / 0.157, -1.0, 1.0);
+      float cw = gC + bend * (620.0 + 520.0 * highDeckW);
+      float sW1 = clamp((texture(tShape, vec3(gA / (6.0 + 5.0 * highDeckW), hfAct * 1850.0, cw) * uShapeRepeat * 2.8 + uShapeOffset).r - 0.7906) / 0.157, -1.0, 1.0);
+      mediump float ridge = pow(clamp(1.0 - abs(sW1), 0.0, 1.0), 1.42);
+      shapeN = mix(shapeN, vec4(clamp(0.68 * ridge + 0.32 * shapeZero, 0.0, 1.0)), clamp(uWisp, vec4(0.0), vec4(1.0)));
+    }
+
+    // 평균 보존 침식 (cloudFlowShader.ts S7 일치 — 강제 최소값 없음)
+    mediump vec4 erodeFade = max(
+      mix(vec4(1.0 - smoothstep(400.0, 2200.0, footM)), vec4(1.0 - smoothstep(8000.0, 45000.0, footM)), clamp(uWisp, vec4(0.0), vec4(1.0))),
+      vec4(0.52 * (1.0 - smoothstep(12000.0, 65000.0, footM)))
+    );
+    mediump vec4 erodeAmt = uErode * erodeFade;
+    mediump vec4 carved = rawDens * clamp(vec4(1.0) + erodeAmt * (2.0 * shapeN - 1.0), vec4(0.0), vec4(2.0));
+
+    // 조건부 카빙 (cloudFlowShader.ts S7 일치: 저층 적운에 강제 0.38 구멍 금지, uCarve 또는 상층 고도에서만)
+    mediump float carveFade = max(highDeckW, max(1.0 - smoothstep(4500.0, 22000.0, footM), 0.44 * exp(-max(footM - 2200.0, 0.0) / 14000.0)));
+    mediump vec4 carveAmt = max(uCarve, vec4(0.32 * highDeckW)) * carveFade;
+    if (dot(carveAmt, dw) > 0.01) {
+      mediump float hfAct = dot(hf, dw);
+      mediump float vertEdge = smoothstep(0.38, 0.0, hfAct) * 0.98 + smoothstep(0.34, 0.98, hfAct) * 1.15;
+      mediump vec4 gLo = carveAmt * (0.82 + 0.48 * vertEdge) * pow(vec4(1.0) - shapeN, vec4(1.12));
+      carved *= smoothstep(gLo * 0.28, gLo * 0.94 + vec4(1e-3), carved);
+    }
+
+    rawDens = lane0Wave ? vec4(rawDens.x, carved.yzw) : carved;
+    rawSum = dot(rawDens, vec4(1.0));
+    if (rawSum <= 0.001) return 0.0;
+  }
+
+  // 9) Takram sampleMedia 1:1 소광 계산: saturate(rawDens * densityScales * getLayerDensity(hf)) * extUnit
+  //    단, 파동장 덱(lane0Wave)은 wprof가 수직 프로파일을 대체하므로 getLayerDensity.x 중복 곱셈 차단 (cloudWave.ts:446 일치)
+  mediump vec4 ld = getLayerDensity(hf);
+  if (lane0Wave) ld.x = 1.0;
+  mediump vec4 layerDens = clamp(rawDens * uDensityScales * ld, vec4(0.0), vec4(1.0));
+  mediump float densSum = dot(layerDens, vec4(1.0));
+  if (densSum <= 1e-6) return 0.0;
+
+  mediump float invSum = 1.0 / max(densSum, 1e-6);
+  outIce = dot(layerDens, uIceFrac) * invSum;
+  outHFrac = dot(layerDens, hf) * invSum;
+  outDepth = dot(layerDens, depthVec) * invSum;
+  outAO = dot(layerDens, uGenusAO) * invSum;
+  outBeamT = dot(layerDens, max(uBeamTrans, vec4(0.0))) * invSum;
+
+  return densSum * uExtUnit;
+}
+
+// 태양 행진 전용 밀도 평가 (단일 매크로 샘플로 IR 축소, 분산 보존 genusSheetMix·3종 운종 단면 유지)
+mediump float evalSunDensity(vec3 posEcef, float heightM) {
+  vec4 thick = max(uMaxHeightsM - uMinHeightsM, vec4(1.0));
+  vec4 hFrac = (vec4(heightM) - uMinHeightsM) / thick;
+  vec4 inLayer = step(vec4(0.0), hFrac) * step(hFrac, vec4(1.0)) * step(vec4(1e-6), uDensityScales);
+  if (dot(inLayer, vec4(1.0)) < 0.5) return 0.0;
+
+  vec3 dRel = posEcef - uOriginM;
+  vec2 planeM = vec2(dot(dRel, uEast), dot(dRel, uNorth));
+  vec2 pKm = planeM * 0.001;
+  float invTileM = 1.0 / max(uTileM, 500.0);
+  vec2 baseUv = planeM * invTileM;
+  mediump vec4 hf = clamp(hFrac, vec4(0.0), vec4(1.0));
+  bool lane0Wave = uWaveOn > 0.5 && inLayer.x > 0.5;
+
+  mediump vec4 cov = vec4(0.0);
+  if (inLayer.x > 0.5 && !lane0Wave) cov.x = textureLod(tWeather, baseUv + vec2(uDriftU.x, uDriftV.x) + uLife.xy, 2.0).r;
+  if (inLayer.y > 0.5) cov.y = textureLod(tWeather, baseUv + vec2(uDriftU.y, uDriftV.y) + uLife.xy, 2.0).g;
+  if (inLayer.z > 0.5) cov.z = textureLod(tWeather, baseUv + vec2(uDriftU.z, uDriftV.z) + uLife.xy, 2.0).b;
+  if (inLayer.w > 0.5) cov.w = textureLod(tWeather, baseUv + vec2(uDriftU.w, uDriftV.w) + uLife.xy, 2.0).a;
+
+  if (uSheetOn > 0.5) {
+    mediump vec4 gLB = vec4(0.0);
+    mediump vec4 gSw = vec4(0.0);
+    float invTileKm = 1000.0 * invTileM;
+    if (inLayer.x > 0.5 && !lane0Wave) { vec2 k0 = vec2(uDriftKmU.x, uDriftKmV.x); gLB.x = textureLod(tWeather, genusSheetB(baseUv + k0 * invTileKm) + uLife.xy, 2.0).r; gSw.x = genusSheetW(pKm + k0); }
+    if (inLayer.y > 0.5) { vec2 k1 = vec2(uDriftKmU.y, uDriftKmV.y); gLB.y = textureLod(tWeather, genusSheetB(baseUv + k1 * invTileKm) + uLife.xy, 2.0).g; gSw.y = genusSheetW(pKm + k1); }
+    if (inLayer.z > 0.5) { vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z); gLB.z = textureLod(tWeather, genusSheetB(baseUv + k2 * invTileKm) + uLife.xy, 2.0).b; gSw.z = genusSheetW(pKm + k2); }
+    if (inLayer.w > 0.5) { vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w); gLB.w = textureLod(tWeather, genusSheetB(baseUv + k3 * invTileKm) + uLife.xy, 2.0).a; gSw.w = genusSheetW(pKm + k3); }
+    mediump vec4 gSheetDiff = clamp(cov - gLB, vec4(-1.0), vec4(1.0));
+    mediump vec4 gSw3D = clamp(mix(gSw, clamp(gSw * 0.44 + 0.56 * hf + 0.14 * gSheetDiff, vec4(0.0), vec4(1.0)), 0.74 * uGenusOn), vec4(0.0), vec4(1.0));
+    cov = genusSheetMix(cov, gLB, gSw3D);
+  }
+
+  if (uMacroOn > 0.5) {
+    float invExtKm = 1.0 / max(uMacroExtentM * 0.001, 1.0);
+    mediump vec4 ms = sampleMacroPair(clamp((pKm + vec2(uMacroDriftU.x, uMacroDriftV.x)) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
+    mediump vec4 gMC = vec4(
+      uMacroBandIdx.x < 0.5 ? ms.r : uMacroBandIdx.x < 1.5 ? ms.g : ms.b,
+      uMacroBandIdx.y < 0.5 ? ms.r : uMacroBandIdx.y < 1.5 ? ms.g : ms.b,
+      uMacroBandIdx.z < 0.5 ? ms.r : uMacroBandIdx.z < 1.5 ? ms.g : ms.b,
+      uMacroBandIdx.w < 0.5 ? ms.r : uMacroBandIdx.w < 1.5 ? ms.g : ms.b
+    );
+    mediump vec4 gMS = vec4(
+      texture(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5)).r,
+      texture(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5)).g,
+      texture(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5)).b,
+      texture(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5)).a
+    );
+    mediump vec4 gLin = clamp((cov - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), vec4(0.0), vec4(1.0));
+    mediump vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(uWisp, vec4(0.0), vec4(1.0)));
+    mediump vec4 gMacroEdgePow = mix(vec4(1.0), gEdgeTargetPow, clamp(gMS * 1.25, 0.0, 1.0) * (vec4(1.0) - smoothstep(vec4(0.72), vec4(0.96), gMC)));
+    cov = mix(cov, pow(gLin, gMacroEdgePow), step(vec4(-0.5), uMacroBandIdx));
+  }
+
+  mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
+  mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-6)), max(uGenusTop, vec4(0.05)));
+  mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28, vec4(0.16), vec4(0.72));
+  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.06), vec4(0.46), cov) * exp(-6.5 * (hf - gCoreH) * (hf - gCoreH)) * uGenusOn);
+  mediump vec4 gDist1 = clamp(abs(hf - vec4(0.50)) / max(vec4(0.20) + vec4(0.32) * cov, vec4(0.14)), vec4(0.0), vec4(1.0));
+  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-6)), vec4(0.80)), vec4(0.0), vec4(1.0));
+  mediump vec4 gUp = clamp((hf - gCoreH) / max(vec4(1.0) - gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
+  mediump vec4 gDn = clamp((gCoreH - hf) / max(gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
+  mediump vec4 gDomeL = gRamp * clamp(vec4(1.0) - max(pow(max(gUp, vec4(1e-6)), vec4(0.78)), pow(max(gDn, vec4(1e-6)), vec4(0.86)) * 0.96), vec4(0.0), vec4(1.0));
+  mediump vec4 gHs = mix(mix(gDome, gLens, clamp(uGenusMode, vec4(0.0), vec4(1.0))), gDomeL, clamp(uGenusMode - vec4(1.0), vec4(0.0), vec4(1.0)));
+
+  mediump vec4 covPow = pow(max(cov, vec4(1e-4)), uDensPow);
+  mediump vec4 gDens = clamp((cov - (vec4(1.0) - gHs)) * max(uGenusEdge, vec4(1.0)), vec4(0.0), vec4(1.0)) * covPow * smoothstep(vec4(0.0), vec4(2.0 / 255.0), cov);
+  mediump vec4 vBox = smoothstep(vec4(0.0), vec4(0.18), hf) * (1.0 - smoothstep(vec4(0.68), vec4(1.0), hf));
+  mediump vec4 rawDens = mix(covPow * step(vec4(1e-4), cov) * vBox, gDens, uGenusOn) * inLayer;
+
+  if (lane0Wave) {
+    vec2 wxy = planeM + uWaveDriftM;
+    mediump float wv = texture(tWave, vec3(wxy / max(2.0 * uWaveBox.x, 1000.0) + 0.5, hf.x)).r;
+    mediump float wfb = clamp((heightM - uWaveBox.y) / max(uWaveBox.z, 1.0), 0.0, 1.0);
+    rawDens.x = (0.25 + 0.75 * pow(wfb, 0.6667)) * clamp(uWaveP.z * (wv - uWaveP.x), 0.0, 1.0);
+  }
+
+  mediump vec4 ld = getLayerDensity(hf);
+  if (lane0Wave) ld.x = 1.0;
+  return dot(clamp(rawDens * uDensityScales * ld, vec4(0.0), vec4(1.0)), vec4(1.0)) * uExtUnit;
+}
+
+// 3~4스텝 층별 기하 보폭 태양 행진 (동적 루프 상한으로 Metal 4× 언롤 컴파일 폭증 차단)
+mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, float muSun, mediump float jitter, int maxSunSteps) {
+  float localTop = -1.0;
+  for (int k = 0; k < 4; k++) {
+    float ds = k == 0 ? uDensityScales.x : k == 1 ? uDensityScales.y : k == 2 ? uDensityScales.z : uDensityScales.w;
+    if (ds <= 1e-6) continue;
+    float lo = k == 0 ? uMinHeightsM.x : k == 1 ? uMinHeightsM.y : k == 2 ? uMinHeightsM.z : uMinHeightsM.w;
+    float hi = k == 0 ? uMaxHeightsM.x : k == 1 ? uMaxHeightsM.y : k == 2 ? uMaxHeightsM.z : uMaxHeightsM.w;
+    if (startH >= lo - 20.0 && startH <= hi + 20.0) localTop = max(localTop, hi);
+  }
+  if (localTop < 0.0) localTop = maxAlt;
+
+  int sunN = clamp(min(uSunSteps, maxSunSteps), 1, 4);
+  float nF = float(sunN);
+  float dTop = clamp((localTop - startH) / max(muSun, 0.16), 80.0, 4200.0);
+  float ratio = sunN > 1 ? max(1.6, pow(dTop / 40.0, 1.0 / (nF - 1.0))) : 1.0;
+  float stepM = sunN > 1 ? dTop * (ratio - 1.0) / max(pow(ratio, nF) - 1.0, 1e-4) : dTop;
+  float dStart = 0.0;
+  mediump float tau = 0.0;
+  for (int i = 0; i < sunN; i++) {
+    float dSample = dStart + stepM * (0.25 + 0.50 * jitter);
+    vec3 p = startPos + uSunDir * dSample;
+    float h = length(p) - uEarthRadiusM;
+    if (h < 0.0 || h > 18000.0) break;
+    tau += evalSunDensity(p, h) * stepM;
+    if (tau > 32.0) break;
+    dStart += stepM;
+    stepM *= ratio;
+  }
+  return tau;
+}
+
+void main() {
+  vec2 uv = uUpscaleOn > 0.5
+    ? clamp((floor(gl_FragCoord.xy) * 2.0 + uActiveCell + 0.5) / max(uFullSize, vec2(1.0)), vec2(0.0005), vec2(0.9995))
+    : clamp(vUv, vec2(0.0005), vec2(0.9995));
+  vec4 ndc = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+  vec4 viewPos = uInvProj * ndc;
+  vec3 viewDir = normalize(viewPos.xyz / max(abs(viewPos.w), 1e-6));
+  vec3 rayDir = normalize((uCamToEcef * vec4(viewDir, 0.0)).xyz);
+
+  vec3 camUp = normalize(uCamPosEcef);
+  float rayUp = abs(dot(rayDir, camUp));
+
+  // 활성 구름층 전체 수직 범위 및 실제 구름층 두께 합산
+  float minAlt = 1e9;
+  float maxAlt = -1e9;
+  float activeSpan = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float ds = i == 0 ? uDensityScales.x : i == 1 ? uDensityScales.y : i == 2 ? uDensityScales.z : uDensityScales.w;
+    if (ds > 1e-6) {
+      float lo = i == 0 ? uMinHeightsM.x : i == 1 ? uMinHeightsM.y : i == 2 ? uMinHeightsM.z : uMinHeightsM.w;
+      float hi = i == 0 ? uMaxHeightsM.x : i == 1 ? uMaxHeightsM.y : i == 2 ? uMaxHeightsM.z : uMaxHeightsM.w;
+      if (hi > lo) {
+        minAlt = min(minAlt, lo);
+        maxAlt = max(maxAlt, hi);
+        activeSpan += min((hi - lo) / max(rayUp, 0.14), 16000.0);
+      }
+    }
+  }
+  if (maxAlt <= minAlt) {
+    fragColor = vec4(0.0);
+    return;
+  }
+
+  float camR = length(uCamPosEcef);
+  float camH = camR - uEarthRadiusM;
+  vec2 hitOuter = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM + maxAlt);
+  if (hitOuter.y <= 0.0) {
+    fragColor = vec4(0.0);
+    return;
+  }
+  vec2 hitInner = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM + minAlt);
+  vec2 hitGround = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM);
+
+  float tStart = 0.0;
+  float tEnd = hitOuter.y;
+  if (camH < minAlt) {
+    if (hitGround.x > 0.0 && hitGround.x < hitInner.y) {
+      fragColor = vec4(0.0);
+      return;
+    }
+    tStart = max(0.0, hitInner.y);
+    tEnd = hitOuter.y;
+  } else if (camH > maxAlt) {
+    tStart = max(0.0, hitOuter.x);
+    tEnd = hitInner.x > 0.0 ? hitInner.x : hitOuter.y;
+  } else {
+    tStart = 0.0;
+    tEnd = hitGround.x > 0.0 ? min(hitOuter.y, hitGround.x) : hitOuter.y;
+  }
+
+  // 지형 거리 및 최대 레이마칭 거리로 상한 자르기
+  float maxAllowed = uMaxRayM;
+  if (uTerrainOn > 0.5) {
+    float terM = decodeTerrainDistM(texture(tTerrainDist, uv));
+    maxAllowed = min(maxAllowed, terM);
+  }
+  tEnd = min(tEnd, maxAllowed);
+  if (tEnd <= tStart + 1.0) {
+    fragColor = vec4(0.0);
+    return;
+  }
+
+  // 관측점 기준 대표 태양/하늘 조도 (행진당 1회 LUT 조회로 모바일 텍스처 대역폭 절감)
+  float midAltKm = clamp((minAlt + maxAlt) * 0.0005, 0.5, 14.0);
+  float rMidKm = uEarthRadiusM * 0.001 + midAltKm;
+  float muSun = dot(camUp, uSunDir);
+  mediump vec3 sunTrans = sampleTransmittanceLut(rMidKm, muSun);
+  if (uHazeP.x > 0.005 && muSun > 0.01) {
+    mediump vec3 tauH = uHazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-uHazeP.y));
+    sunTrans *= exp(-min(tauH * exp(-midAltKm / 1.5) / max(muSun, 0.04), vec3(12.0)));
+  }
+  mediump vec3 sunIrrBase = uSolarIrradiance * sunTrans * uSunRadToLum;
+  // Takram GetSunAndSkyScalarIrradiance 일치: 평면 irradiance_texture × 2π = 스칼라 하늘 조도
+  mediump vec3 skyIrr = sampleIrradianceLut(rMidKm, muSun) * (2.0 * PI) * uSkyRadToLum;
+
+  mediump float cosTheta = dot(rayDir, uSunDir);
+  mediump float fwdW = smoothstep(0.05, 0.85, cosTheta);
+  mediump float jit = ignJitter(gl_FragCoord.xy);
+
+  // 화소당 8옥타브 물방울/빙정 위상함수 레지스터 사전 계산 (전역 배열 제거)
+  mediump vec4 phW0 = vec4(cloudPhase(cosTheta, 1.0, 0.0), cloudPhase(cosTheta, 0.5, 0.0), cloudPhase(cosTheta, 0.25, 0.0), cloudPhase(cosTheta, 0.125, 0.0));
+  mediump vec4 phW1 = vec4(cloudPhase(cosTheta, 0.0625, 0.0), cloudPhase(cosTheta, 0.03125, 0.0), cloudPhase(cosTheta, 0.015625, 0.0), cloudPhase(cosTheta, 0.0078125, 0.0));
+  mediump vec4 phI0 = vec4(cloudPhase(cosTheta, 1.0, 1.0), cloudPhase(cosTheta, 0.5, 1.0), cloudPhase(cosTheta, 0.25, 1.0), cloudPhase(cosTheta, 0.125, 1.0));
+  mediump vec4 phI1 = vec4(cloudPhase(cosTheta, 0.0625, 1.0), cloudPhase(cosTheta, 0.03125, 1.0), cloudPhase(cosTheta, 0.015625, 1.0), cloudPhase(cosTheta, 0.0078125, 1.0));
+
+  // 해석적 층간 점프 + 지평선 저각(rain_wave_deck 등 40~100km) 장거리 보폭 보장
+  float raySpan = tEnd - tStart;
+  int maxStepsClamped = clamp(uMaxSteps, 16, 128);
+  float stepsF = float(max(maxStepsClamped, 24));
+  float longRayW = smoothstep(18000.0, 75000.0, raySpan);
+  float maxBaseStep = mix(240.0, 720.0, longRayW);
+  float spanForStep = max(activeSpan, raySpan * 0.55);
+  float baseStep = clamp(spanForStep / stepsF, uMinStepM, maxBaseStep);
+  float distGrow = mix(0.000032, 0.000058, longRayW);
+  float t = tStart + baseStep * jit;
+
+  mediump vec3 accumLight = vec3(0.0);
+  mediump float transmittance = 1.0;
+  int emptyStreak = 0;
+  bool inCloud = false;
+  float firstHitDist = -1.0;
+  float firstHitH = minAlt;
+
+  for (int i = 0; i < maxStepsClamped; i++) {
+    if (t >= tEnd || transmittance < 0.015) break;
+
+    vec3 pos = uCamPosEcef + rayDir * t;
+    float h = length(pos) - uEarthRadiusM;
+
+    // 4개 활성 층 모두의 고도 범위 밖이면 다음 활성 층 경계로 1스텝에 점프
+    vec4 hChk = step(uMinHeightsM, vec4(h)) * step(vec4(h), uMaxHeightsM) * step(vec4(1e-6), uDensityScales);
+    if (dot(hChk, vec4(1.0)) < 0.5) {
+      inCloud = false;
+      emptyStreak = 0;
+      float tJump = nextActiveLayerEntryT(uCamPosEcef, rayDir, t, h, tEnd);
+      if (tJump >= tEnd) break;
+      t = tJump + max(2.0, baseStep * 0.35 * jit);
+      continue;
+    }
+
+    // 카메라 실거리(t) 기반 보폭 확장: 30km+ 고층 권운(cirrus_only)이 50m 미세 보폭으로 과다 행진하는 현상 방지
+    float distScale = 1.0 + t * distGrow;
+    float fineStep = baseStep * distScale;
+    float curStep = inCloud ? fineStep : fineStep * 2.5;
+    float footM = max(1.0, t * uPixelAngle);
+
+    mediump float iceF, hFrac, cDepth, cAO, cBeamT;
+    mediump float density = evalCloudDensity(pos, h, footM, inCloud, iceF, hFrac, cDepth, cAO, cBeamT);
+
+    if (density > 1e-6) {
+      if (!inCloud) {
+        inCloud = true;
+        emptyStreak = 0;
+        t = max(tStart, t - fineStep * 1.1);
+        continue;
+      }
+      emptyStreak = 0;
+      if (firstHitDist < 0.0) {
+        firstHitDist = t;
+        firstHitH = h;
+      }
+
+      // 고도별 지평선 딥(dip) 및 박명/노을 저고도 위치별 태양 투과율
+      float horizonMu = -sqrt(max(0.0, 2.0 * max(h, 0.0) / uEarthRadiusM));
+      float muLocal = muSun < 0.08 ? dot(normalize(pos), uSunDir) : muSun;
+      mediump float sunAltVis = smoothstep(horizonMu - 0.035, horizonMu + 0.035, muLocal);
+      mediump vec3 sunIrr;
+      if (muSun < 0.08 && sunAltVis > 0.001) {
+        float hKm = max(0.0, h * 0.001);
+        mediump vec3 localTrans = sampleTransmittanceLut(uEarthRadiusM * 0.001 + hKm, muLocal);
+        if (uHazeP.x > 0.005 && muLocal > 0.01) {
+          mediump vec3 tauH = uHazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-uHazeP.y));
+          localTrans *= exp(-min(tauH * exp(-hKm / 1.5) / max(muLocal, 0.04), vec3(12.0)));
+        }
+        sunIrr = uSolarIrradiance * localTrans * uSunRadToLum * sunAltVis;
+      } else {
+        sunIrr = sunIrrBase * sunAltVis;
+      }
+
+      // 태양 방향 광학두께 (광학적으로 얇은 순수 빙정 권운은 2스텝으로 단축)
+      int sunStepCap = (iceF > 0.7 && density * curStep < 0.015) ? 2 : 4;
+      mediump float sunTau = marchSunOpticalDepth(pos, h, maxAlt, muSun, jit, sunStepCap);
+      mediump float farT = 1.0;
+      if (uFarSunOn > 0.5 && uFarSunWeight > 0.001) {
+        vec3 dRel = pos - uOriginM;
+        vec2 fUv = clamp(vec2(dot(dRel, uEast), dot(dRel, uNorth)) / max(2.0 * uFarSunHalfM, 1000.0) + 0.5, vec2(0.0), vec2(1.0));
+        mediump vec4 fSample = texture(tFarSun, fUv);
+        farT = mix(1.0, clamp(mix(fSample.r, fSample.b, iceF), 0.05, 1.0), uFarSunWeight);
+      }
+
+      // Oz Volumes 8옥타브 다중산란(gSimT 클램프) + 역광/자기 그늘 대비(THRU_BLOCK 1:1) + Takram 파우더
+      mediump float ms = approxMS(sunTau, cosTheta, mix(phW0, phI0, iceF), mix(phW1, phI1, iceF));
+      mediump float viewTau = -log(max(transmittance, 1e-4));
+      mediump float thinRim = exp(-0.55 * sunTau) * exp(-0.45 * viewTau);
+      mediump float frontShadow = 1.0 / (1.0 + 0.18 * sunTau + 0.020 * sunTau * sunTau);
+      mediump float backShadow = mix(
+        1.0 / (1.0 + 0.55 * sunTau + 0.18 * sunTau * sunTau + 0.35 * viewTau),
+        1.0 / (1.0 + 0.14 * sunTau),
+        thinRim
+      );
+      mediump float sunSelfAtten = mix(frontShadow, backShadow, fwdW);
+      mediump float powderMask = 1.0 - smoothstep(0.90, 0.99, cosTheta) * exp(-1.2 * sunTau) * exp(-0.8 * viewTau);
+      mediump float powder = mix(1.0, 1.0 - 0.80 * powderMask * exp(-density * 150.0), 1.0 - iceF);
+
+      // 수직 기둥 광학두께 추정 (조각구름 vs 파동장 덱)
+      mediump float isWaveDeck = (uWaveOn > 0.5 && h <= uMaxHeightsM.x + 20.0) ? 1.0 : 0.0;
+      mediump float hClamped = clamp(hFrac, 0.0, 0.96);
+      mediump float tauAbove = isWaveDeck > 0.5
+        ? max(0.0, cDepth * uWaveBox.z * uDensityScales.x * uExtUnit)
+        : max(0.0, cDepth * uExtUnit * 4.0);
+      mediump float tauTotal = tauAbove / max(1.0 - hClamped, 0.12);
+      if (isWaveDeck > 0.5) {
+        sunSelfAtten *= exp(-0.12 * max(0.0, tauTotal - 5.0) * fwdW);
+      }
+
+      // ForeScape DIFF3D (cloudGenusShaders.ts DIFF3D_GLSL 1:1 일치 — 강제 바닥값 제거, 파동 덱 제외)
+      mediump vec3 diff3DTerm = vec3(0.0);
+      if (uDiff3D > 0.0 && isWaveDeck < 0.5) {
+        mediump float gT3 = 1.0 / (1.0 + 0.1125 * sunTau);
+        mediump float gMu3D = smoothstep(-0.015, 0.20, muLocal);
+        mediump float gDiff3DBack = mix(1.0, 0.14 + 0.86 * exp(-0.55 * sunTau), smoothstep(0.10, 0.85, cosTheta));
+        diff3DTerm = sunIrr * (uDiff3D * 0.159155 * farT * cBeamT * gMu3D * gDiff3DBack * gT3 * (1.0 - exp(-sunTau)));
+      }
+
+      // 파동장 덱(rain_wave_deck) 전용 두-흐름 확산장 gJ (cloudGenusShaders.ts mode 4 일치)
+      mediump vec3 deckDiffTerm = vec3(0.0);
+      if (isWaveDeck > 0.5 && tauTotal > 0.01) {
+        mediump float muPos = max(0.0, muLocal);
+        mediump float gMu0 = sqrt(muPos * muPos + 0.0625 * smoothstep(-0.015, 0.14, muLocal)) * smoothstep(-0.018, 0.035, muLocal);
+        mediump float gDsun = genusDiffuseField(tauAbove, tauTotal, 1.0 / max(gMu0, 0.03));
+        mediump float gDsky = genusDiffuseField(tauAbove, tauTotal, 2.0);
+        mediump float gSunW = 0.428571 * (1.0 + 2.0 * max(0.05, gMu0));
+        mediump float gExtShadow = exp(-min(max(0.0, sunTau - tauAbove * 0.85) * 0.50, 10.0));
+        mediump float gDiffBacklit = mix(1.0, 0.22 + 0.78 * exp(-0.25 * max(0.0, tauTotal - 1.5)), smoothstep(0.15, 0.88, cosTheta));
+        mediump vec3 gJ = (sunIrr * (cBeamT * gExtShadow * gDiffBacklit * gMu0 * gSunW * gDsun) + skyIrr * (0.159155 * gDsky)) * 0.159155;
+        mediump float gTn = 1.0 / (1.0 + 0.1125 * tauTotal);
+        mediump float gDir = max(0.0, 1.0 + clamp(gTn / max(gDsun, 1e-3), 0.0, 1.0) * dot(rayDir, camUp));
+        deckDiffTerm = gJ * gDir;
+      }
+
+      // 하늘 확산광 (cloudGenusShaders.ts gSkyPhys + gVertAmb + gAntiSolarAmb 일치)
+      mediump float gAoTerm = max(0.32, exp(-0.42 * cAO * cDepth));
+      mediump float gVertAmb = mix(0.48, 1.08, smoothstep(0.05, 0.85, hClamped)) * mix(0.55, 1.0, gAoTerm);
+      mediump float gAntiSolarAmb = mix(0.36, 1.0, exp(-0.24 * sunTau));
+      mediump float gSkyPhys = (genusDiffuseField(tauAbove, tauTotal, 2.0) + exp(-0.3 * tauAbove)) * 0.025330 * gVertAmb * gAntiSolarAmb;
+      mediump float skyGrad = (0.5 + 0.5 * hClamped) * max(0.35, exp(-cAO * cDepth));
+      mediump float gSkyOld = mix(RECIPROCAL_PI4, 0.079577 * exp(-0.3 * tauAbove), isWaveDeck) * skyGrad * gAntiSolarAmb;
+      mediump float gOverSkyT = mix(0.28, 1.0, cBeamT);
+      mediump float gSkyBr = max(gSkyPhys, gSkyOld * gOverSkyT * gOverSkyT);
+      mediump vec3 skyTerm = skyIrr * mix(gSkyBr, gSkyOld, isWaveDeck) * uSkyLightScale;
+
+      // 지표면 반사 상향광 (Lambertian ground albedo 0.055 — cloudGenusShaders.ts 일치) + 야간 도시광
+      mediump float gTbS = tauAbove * (hClamped / max(1.0 - hClamped, 0.12));
+      mediump float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, tauTotal), 2.0) + exp(-0.3 * gTbS)) * 0.5 * exp(-0.22 * tauAbove) * gAntiSolarAmb;
+      mediump vec3 gGndIrr = 0.055 * (sunIrr * max(0.0, muLocal) * (cBeamT * 0.50) + skyIrr * 0.159155) * 0.159155;
+      mediump vec3 groundBounce = gGndIrr * (gGndTrans * (1.0 - isWaveDeck) * uSkyLightScale * uGroundBounceScale);
+      mediump vec3 cityTerm = uCityUp * exp(-max(h - 1000.0, 0.0) / 9500.0) * (1.0 - 0.65 * hClamped);
+      mediump vec3 sampleLit = sunIrr * (ms * powder * farT * cBeamT * sunSelfAtten) + diff3DTerm + deckDiffTerm + skyTerm + groundBounce + cityTerm;
+
+      // 에너지 보존형 Beer-Lambert 적분
+      mediump float stepTrans = exp(-density * curStep);
+      accumLight += transmittance * sampleLit * (1.0 - stepTrans);
+      transmittance *= stepTrans;
+    } else if (inCloud) {
+      emptyStreak++;
+      if (emptyStreak >= 3) inCloud = false;
+    }
+
+    t += curStep;
+  }
+
+  // 해석적 Rayleigh + Mie 대기 원근(Aerial Perspective) 투과 및 전경 공기 산란광(inscatter) 적용 (샘플러 추가 0개)
+  mediump float alpha = clamp(1.0 - transmittance, 0.0, 1.0);
+  if (alpha > 0.002 && firstHitDist > 0.0) {
+    mediump float distKm = min(firstHitDist * 0.001, 120.0);
+    mediump float hMidKm = max(0.0, (max(camH, 0.0) + max(firstHitH, 0.0)) * 0.0005);
+    mediump vec3 optR = vec3(0.005802, 0.013558, 0.033100) * (distKm * exp(-hMidKm / 8.0));
+    mediump float betaM = 0.003996 * (1.0 + uHazeP.x * 2.5);
+    mediump float optM = betaM * distKm * exp(-hMidKm / 1.2);
+    mediump vec3 atmTrans = exp(-(optR + vec3(optM * 1.11)));
+    mediump float phaseR = (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta);
+    mediump float phaseM = hgPhase(cosTheta, 0.80);
+    mediump vec3 inscatter = sunIrrBase * ((vec3(1.0) - exp(-optR)) * phaseR + vec3(1.0 - exp(-optM)) * phaseM)
+                           + skyIrr * (RECIPROCAL_PI4 * 0.65) * (vec3(1.0) - exp(-optR));
+    if (uCloudAirShade > 0.01) {
+      inscatter *= mix(1.0, max(0.25, uCloudSkyT), uCloudAirShade);
+    }
+    accumLight = accumLight * atmTrans + inscatter * alpha;
+  }
+
+  vec4 outCol = vec4(max(accumLight, vec3(0.0)), alpha);
+  if (any(isnan(outCol)) || any(isinf(outCol))) outCol = vec4(0.0);
+  fragColor = outCol;
+}
+`;
+
+/**
+ * Pass 2: 네이티브 2×2 체커보드 시간 업스케일 + 시간 수렴 TAA.
+ * - 정지 화면에서 활성 셀도 히스토리와 시간 누적 블렌딩해 IGN 지터 노이즈와 2×2 체커보드 격자를 완전히 제거.
+ */
+const CLOUD_RESOLVE_FRAG = /* glsl */ `
+precision highp float;
+
+in vec2 vUv;
+layout(location = 0) out vec4 fragColor;
+
+uniform sampler2D tCurrent;
+uniform sampler2D tHistory;
+uniform mat4 uInvProj;
+uniform mat4 uCamToEcef;
+uniform mat4 uPrevViewProj;
+uniform vec3 uCamPosEcef;
+uniform float uEarthRadiusM;
+uniform float uReprojAltM;
+uniform vec2 uFullSize;
+uniform vec2 uActiveCell;
+uniform float uUpscaleOn;
+uniform float uHasHistory;
+uniform float uTemporalAlpha;
+uniform float uCamMotion;
+
+vec4 clean4(vec4 v) {
+  return (any(isnan(v)) || any(isinf(v))) ? vec4(0.0) : v;
+}
+
+void main() {
+  ivec2 fullCoord = ivec2(gl_FragCoord.xy);
+  ivec2 curSize = textureSize(tCurrent, 0);
+  ivec2 lowCoord = clamp(fullCoord / 2, ivec2(0), curSize - ivec2(1));
+  vec4 curExact = uUpscaleOn > 0.5 ? clean4(texelFetch(tCurrent, lowCoord, 0)) : clean4(texture(tCurrent, vUv));
+  vec4 curSmooth = clean4(texture(tCurrent, vUv));
+  if (uHasHistory < 0.5) {
+    fragColor = curSmooth;
+    return;
+  }
+
+  vec4 ndc = vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+  vec4 vp = uInvProj * ndc;
+  vec3 rd = normalize((uCamToEcef * vec4(normalize(vp.xyz / max(abs(vp.w), 1e-6)), 0.0)).xyz);
+  float rTarget = uEarthRadiusM + max(uReprojAltM, 1500.0);
+  float b = dot(uCamPosEcef, rd);
+  float c = dot(uCamPosEcef, uCamPosEcef) - rTarget * rTarget;
+  float disc = max(0.0, b * b - c);
+  float hitD = max(500.0, -b + sqrt(disc));
+  vec3 worldPos = uCamPosEcef + rd * min(hitD, 120000.0);
+
+  vec4 prevClip = uPrevViewProj * vec4(worldPos, 1.0);
+  vec2 prevUv = (prevClip.xy / max(abs(prevClip.w), 1e-5)) * 0.5 + 0.5;
+  bool inBounds = prevClip.w > 0.0 && all(greaterThanEqual(prevUv, vec2(0.0))) && all(lessThanEqual(prevUv, vec2(1.0)));
+  if (!inBounds) {
+    fragColor = curSmooth;
+    return;
+  }
+
+  vec4 hist = clean4(texture(tHistory, prevUv));
+  float motion = clamp(uCamMotion, 0.0, 1.0);
+
+  if (uUpscaleOn > 0.5) {
+    vec2 cell = mod(floor(gl_FragCoord.xy), 2.0);
+    bool isUpdated = abs(cell.x - uActiveCell.x) < 0.5 && abs(cell.y - uActiveCell.y) < 0.5;
+    if (isUpdated) {
+      // 정지 화면에서는 히스토리와 시간 누적 블렌딩해 IGN 지터/체커보드 격자를 수렴시키고, 이동 시 즉시 갱신
+      float blendW = motion < 0.05 ? mix(0.38, 0.90, motion / 0.05) : 1.0;
+      fragColor = clean4(mix(hist, curExact, blendW));
+      return;
+    }
+    if (motion < 0.005) {
+      fragColor = hist;
+      return;
+    }
+  }
+
+  vec2 texel = 1.0 / max(vec2(curSize), vec2(1.0));
+  vec4 m1 = curSmooth;
+  vec4 m2 = curSmooth * curSmooth;
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      if (dx == 0 && dy == 0) continue;
+      vec4 s = clean4(texture(tCurrent, clamp(vUv + vec2(float(dx), float(dy)) * texel, vec2(0.001), vec2(0.999))));
+      m1 += s;
+      m2 += s * s;
+    }
+  }
+  vec4 mean = m1 / 9.0;
+  vec4 stddev = sqrt(max(m2 / 9.0 - mean * mean, vec4(0.0)));
+  float gamma = mix(3.2, 0.85, motion);
+  vec4 clippedHist = clamp(hist, mean - gamma * stddev, mean + gamma * stddev);
+
+  if (uUpscaleOn > 0.5) {
+    float w = clamp(motion * 0.45, 0.0, 0.45);
+    fragColor = clean4(mix(clippedHist, curSmooth, w));
+  } else {
+    float alpha = clamp(mix(uTemporalAlpha, 0.65, motion), 0.04, 1.0);
+    fragColor = clean4(mix(clippedHist, curExact, alpha));
+  }
+}
+`;
+
+export interface CustomCloudRenderInput {
+  camPosEcef: Vector3;
+  camToEcef: Matrix4;
+  invProj: Matrix4;
+  viewProjEcef: Matrix4;
+  sunDir: Vector3;
+  earthRadiusM: number;
+  atmosTopM: number;
+  originM: Vector3;
+  east: Vector3;
+  north: Vector3;
+  tileM: number;
+  macroExtentM: number;
+  macroOn: boolean;
+  macroMix: number;
+  macroLutTex?: Texture | null;
+  macroDriftU?: Vector4;
+  macroDriftV?: Vector4;
+  weatherTex: Texture | null;
+  macroTex: Texture | null;
+  shapeTex: Texture | null;
+  terrainDistTex: Texture | null;
+  farSunTex: Texture | null;
+  farSunWeight: number;
+  farSunHalfM: number;
+  transmittanceTex: Texture | null;
+  irradianceTex: Texture | null;
+  noiseTileTex?: Texture | null;
+  waveTex?: Texture | null;
+  minHeightsM: Vector4;
+  maxHeightsM: Vector4;
+  densityScales: Vector4;
+  profExpTerms?: Vector4;
+  profExponents?: Vector4;
+  profLinearTerms?: Vector4;
+  profConstTerms?: Vector4;
+  extUnit?: number;
+  shapeRepeat?: Vector3;
+  shapeOffset?: Vector3;
+  densPow: Vector4;
+  thin?: Vector4;
+  tauVar?: Vector4;
+  iceFrac: Vector4;
+  driftU: Vector4;
+  driftV: Vector4;
+  driftKmU?: Vector4;
+  driftKmV?: Vector4;
+  macroBandIdx: Vector4;
+  life?: Vector4;
+  lifeW?: number;
+  sheetOn?: boolean;
+  lsAmt?: number;
+  genusOn?: Vector4;
+  genusMode?: Vector4;
+  genusBase?: Vector4;
+  genusTop?: Vector4;
+  genusEdge?: Vector4;
+  genusAO?: Vector4;
+  genusFloor?: Vector4;
+  beamTrans?: Vector4;
+  erode?: Vector4;
+  carve?: Vector4;
+  wisp?: Vector4;
+  grain?: Vector4;
+  grainDir?: Vector4;
+  cellAmp?: Vector4;
+  cellLamKm?: Vector4;
+  cellDir?: Vector4;
+  billowOn?: boolean;
+  billowLanes?: Vector4;
+  billowP?: Vector4;
+  waveOn?: boolean;
+  waveBox?: Vector4;
+  waveP?: Vector4;
+  waveDriftM?: Vector2;
+  pixelAngleRad?: number;
+  solarIrradiance: Vector3;
+  sunRadToLum?: Vector3;
+  skyRadToLum?: Vector3;
+  cityUp: Vector3;
+  hazeP: Vector2;
+  cloudAirShade: number;
+  cloudSkyT: number;
+  moonLightW: number;
+  diff3D?: number;
+  skyLightScale?: number;
+  groundBounceScale?: number;
+  maxRayM: number;
+  minStepM: number;
+  maxSteps: number;
+  sunSteps: number;
+  temporalUpscale: boolean;
+  temporalAlpha: number;
+  camMotion: number;
+}
+
+export interface CustomCloudCompileTarget {
+  label: string;
+  scene: Scene;
+  camera: OrthographicCamera;
+  material: RawShaderMaterial;
+}
+
+export interface CustomCloudPass {
+  /** `AerialPerspectiveEffect.overlay.map` 에 연결할 premultiplied HDR RGBA 텍스처. */
+  readonly texture: Texture;
+  readonly active: boolean;
+  setActive(active: boolean): void;
+  getCompileTargets(): CustomCloudCompileTarget[];
+  render(renderer: WebGLRenderer, input: CustomCloudRenderInput): Texture;
+  setSize(width: number, height: number, resolutionScale?: number): void;
+  resetHistory(): void;
+  dispose(): void;
+}
+
+function makeFallback2D(r = 0, g = 0, b = 0, a = 0): DataTexture {
+  const t = new DataTexture(new Uint8Array([r, g, b, a]), 1, 1, RGBAFormat, UnsignedByteType);
+  t.minFilter = NearestFilter;
+  t.magFilter = NearestFilter;
+  t.wrapS = ClampToEdgeWrapping;
+  t.wrapT = ClampToEdgeWrapping;
+  t.colorSpace = NoColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+
+function makeFallback3D(): Data3DTexture {
+  const t = new Data3DTexture(new Uint16Array([0]), 1, 1, 1);
+  t.format = RedFormat;
+  t.type = HalfFloatType;
+  t.minFilter = NearestFilter;
+  t.magFilter = NearestFilter;
+  t.wrapS = ClampToEdgeWrapping;
+  t.wrapT = ClampToEdgeWrapping;
+  t.wrapR = ClampToEdgeWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+
+function makeCloudRT(w: number, h: number): WebGLRenderTarget {
+  const rt = new WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
+    format: RGBAFormat,
+    type: HalfFloatType,
+    minFilter: LinearFilter,
+    magFilter: LinearFilter,
+    depthBuffer: false,
+    stencilBuffer: false,
+  });
+  rt.texture.generateMipmaps = false;
+  rt.texture.colorSpace = NoColorSpace;
+  return rt;
+}
+
+export function createCustomCloudPass(
+  width: number,
+  height: number,
+  initialScale = 0.5,
+  initialActive = true,
+): CustomCloudPass {
+  let active = initialActive;
+  let fullW = Math.max(1, Math.round(width * initialScale));
+  let fullH = Math.max(1, Math.round(height * initialScale));
+  let allocFullW = active ? fullW : 1;
+  let allocFullH = active ? fullH : 1;
+  let curW = active ? Math.max(1, Math.ceil(fullW / 2)) : 1;
+  let curH = active ? Math.max(1, Math.ceil(fullH / 2)) : 1;
+  let resScale = initialScale;
+  let lastUpscale = true;
+
+  let currentRT = makeCloudRT(curW, curH);
+  let historyRTs: [WebGLRenderTarget, WebGLRenderTarget] = [
+    makeCloudRT(allocFullW, allocFullH),
+    makeCloudRT(allocFullW, allocFullH),
+  ];
+  let histIdx = 0;
+  let hasHistory = false;
+  let frameCount = 0;
+  const prevViewProj = new Matrix4();
+
+  const fallbackZero = makeFallback2D(0, 0, 0, 0);
+  const fallbackOne = makeFallback2D(255, 255, 255, 255);
+  const fallbackWave3D = makeFallback3D();
+
+  const quadGeo = new PlaneGeometry(2, 2);
+  const orthoCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  const marchMat = new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: FULLSCREEN_VERT,
+    fragmentShader: CLOUD_RAYMARCH_FRAG,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      tWeather: { value: fallbackZero },
+      tMacro: { value: fallbackOne },
+      tMacroLut: { value: fallbackZero },
+      tShape: { value: null },
+      tTerrainDist: { value: fallbackZero },
+      tFarSun: { value: fallbackOne },
+      tTransmittance: { value: fallbackOne },
+      tIrradiance: { value: fallbackZero },
+      tNoiseTile: { value: fallbackOne },
+      tWave: { value: fallbackWave3D },
+      uInvProj: { value: new Matrix4() },
+      uCamToEcef: { value: new Matrix4() },
+      uCamPosEcef: { value: new Vector3() },
+      uSunDir: { value: new Vector3(0, 1, 0) },
+      uEarthRadiusM: { value: 6360000 },
+      uAtmosTopM: { value: 6420000 },
+      uFullSize: { value: new Vector2(fullW, fullH) },
+      uActiveCell: { value: new Vector2(0, 0) },
+      uUpscaleOn: { value: 1 },
+      uFrameIdx: { value: 0 },
+      uMaxRayM: { value: 100000 },
+      uMinStepM: { value: 50 },
+      uPixelAngle: { value: 0.0015 },
+      uMaxSteps: { value: 96 },
+      uSunSteps: { value: 4 },
+      uOriginM: { value: new Vector3() },
+      uEast: { value: new Vector3(1, 0, 0) },
+      uNorth: { value: new Vector3(0, 1, 0) },
+      uTileM: { value: 24000 },
+      uMacroExtentM: { value: 768000 },
+      uMacroOn: { value: 0 },
+      uMacroMix: { value: 0 },
+      uMacroTexInfo: { value: new Vector2(0, 0.004) },
+      uMacroDriftU: { value: new Vector4() },
+      uMacroDriftV: { value: new Vector4() },
+      uTerrainOn: { value: 0 },
+      uFarSunOn: { value: 0 },
+      uFarSunWeight: { value: 0 },
+      uFarSunHalfM: { value: 150000 },
+      uMinHeightsM: { value: new Vector4() },
+      uMaxHeightsM: { value: new Vector4() },
+      uDensityScales: { value: new Vector4() },
+      uProfExpTerms: { value: new Vector4(0, 0, 0, 0) },
+      uProfExponents: { value: new Vector4(0, 0, 0, 0) },
+      uProfLinearTerms: { value: new Vector4(0.75, 0.75, 0.75, 0.75) },
+      uProfConstTerms: { value: new Vector4(0.25, 0.25, 0.25, 0.25) },
+      uExtUnit: { value: 0.04 },
+      uShapeRepeat: { value: new Vector3(3e-4, 3e-4, 3e-4) },
+      uShapeOffset: { value: new Vector3() },
+      uDensPow: { value: new Vector4(0.7, 0.7, 0.7, 0.7) },
+      uThin: { value: new Vector4() },
+      uTauVar: { value: new Vector4() },
+      uIceFrac: { value: new Vector4() },
+      uDriftU: { value: new Vector4() },
+      uDriftV: { value: new Vector4() },
+      uDriftKmU: { value: new Vector4() },
+      uDriftKmV: { value: new Vector4() },
+      uMacroBandIdx: { value: new Vector4(-1, -1, -1, -1) },
+      uLife: { value: new Vector4() },
+      uLifeW: { value: 0 },
+      uSheetOn: { value: 1 },
+      uLsAmt: { value: 0.45 },
+      uGenusOn: { value: new Vector4() },
+      uGenusMode: { value: new Vector4() },
+      uGenusBase: { value: new Vector4(0.15, 0.15, 0.15, 0.15) },
+      uGenusTop: { value: new Vector4(1, 1, 1, 1) },
+      uGenusEdge: { value: new Vector4(4, 4, 4, 4) },
+      uGenusAO: { value: new Vector4(1, 1, 1, 1) },
+      uGenusFloor: { value: new Vector4() },
+      uBeamTrans: { value: new Vector4(1, 1, 1, 1) },
+      uErode: { value: new Vector4(0.45, 0.45, 0.45, 0.45) },
+      uCarve: { value: new Vector4() },
+      uWisp: { value: new Vector4() },
+      uGrain: { value: new Vector4(1, 1, 1, 1) },
+      uGrainDir: { value: new Vector4() },
+      uCellAmp: { value: new Vector4() },
+      uCellLamKm: { value: new Vector4(1, 1, 1, 1) },
+      uCellDir: { value: new Vector4() },
+      uBillowOn: { value: 0 },
+      uBillowLanes: { value: new Vector4() },
+      uBillowP: { value: new Vector4(400, 0.3, 0, 1) },
+      uBillowDir: { value: makeBillowDirections(1) },
+      uWaveOn: { value: 0 },
+      uWaveBox: { value: new Vector4(15000, 0, 1000, 0) },
+      uWaveP: { value: new Vector4(0, 0, 3, 0) },
+      uWaveDriftM: { value: new Vector2() },
+      uSolarIrradiance: { value: new Vector3(1.474, 1.8504, 1.91198) },
+      uSunRadToLum: { value: new Vector3(1.2974946, 0.9238893, 0.8779369) },
+      uSkyRadToLum: { value: new Vector3(1.5184762, 0.9417393, 0.8625578) },
+      uCityUp: { value: new Vector3() },
+      uHazeP: { value: new Vector2(0, 1) },
+      uCloudAirShade: { value: 0 },
+      uCloudSkyT: { value: 1 },
+      uMoonLightW: { value: 0 },
+      uDiff3D: { value: 0 },
+      uSkyLightScale: { value: 1 },
+      uGroundBounceScale: { value: 1 },
+    },
+  });
+
+  const resolveMat = new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: FULLSCREEN_VERT,
+    fragmentShader: CLOUD_RESOLVE_FRAG,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      tCurrent: { value: currentRT.texture },
+      tHistory: { value: historyRTs[0].texture },
+      uInvProj: { value: new Matrix4() },
+      uCamToEcef: { value: new Matrix4() },
+      uPrevViewProj: { value: new Matrix4() },
+      uCamPosEcef: { value: new Vector3() },
+      uEarthRadiusM: { value: 6360000 },
+      uReprojAltM: { value: 3000 },
+      uFullSize: { value: new Vector2(fullW, fullH) },
+      uActiveCell: { value: new Vector2(0, 0) },
+      uUpscaleOn: { value: 1 },
+      uHasHistory: { value: 0 },
+      uTemporalAlpha: { value: 0.25 },
+      uCamMotion: { value: 0 },
+    },
+  });
+
+  const marchScene = new Scene();
+  marchScene.add(new Mesh(quadGeo, marchMat));
+  const resolveScene = new Scene();
+  resolveScene.add(new Mesh(quadGeo, resolveMat));
+
+  const syncCurrentSize = (upscale: boolean) => {
+    lastUpscale = upscale;
+    if (!active) return;
+    const nextW = upscale ? Math.max(1, Math.ceil(fullW / 2)) : fullW;
+    const nextH = upscale ? Math.max(1, Math.ceil(fullH / 2)) : fullH;
+    if (nextW !== curW || nextH !== curH) {
+      curW = nextW;
+      curH = nextH;
+      currentRT.setSize(curW, curH);
+    }
+  };
+
+  const applyActiveStorage = (nextActive: boolean) => {
+    active = nextActive;
+    if (!active) {
+      if (allocFullW !== 1 || allocFullH !== 1) {
+        allocFullW = 1;
+        allocFullH = 1;
+        historyRTs[0].setSize(1, 1);
+        historyRTs[1].setSize(1, 1);
+      }
+      if (curW !== 1 || curH !== 1) {
+        curW = 1;
+        curH = 1;
+        currentRT.setSize(1, 1);
+      }
+      hasHistory = false;
+      return;
+    }
+    if (allocFullW !== fullW || allocFullH !== fullH) {
+      allocFullW = fullW;
+      allocFullH = fullH;
+      historyRTs[0].setSize(fullW, fullH);
+      historyRTs[1].setSize(fullW, fullH);
+    }
+    syncCurrentSize(lastUpscale);
+    hasHistory = false;
+  };
+
+  return {
+    get texture(): Texture {
+      return historyRTs[histIdx].texture;
+    },
+
+    get active(): boolean {
+      return active;
+    },
+
+    setActive(nextActive: boolean) {
+      if (active === nextActive) return;
+      applyActiveStorage(nextActive);
+    },
+
+    getCompileTargets(): CustomCloudCompileTarget[] {
+      return [
+        { label: 'vol:customCloudMarch', scene: marchScene, camera: orthoCam, material: marchMat },
+        { label: 'vol:customCloudResolve', scene: resolveScene, camera: orthoCam, material: resolveMat },
+      ];
+    },
+
+    setSize(w: number, h: number, scale?: number) {
+      if (scale != null && Number.isFinite(scale)) resScale = Math.max(0.2, Math.min(1, scale));
+      const nw = Math.max(1, Math.round(w * resScale));
+      const nh = Math.max(1, Math.round(h * resScale));
+      if (nw === fullW && nh === fullH) return;
+      fullW = nw;
+      fullH = nh;
+      if (!active) {
+        hasHistory = false;
+        return;
+      }
+      allocFullW = fullW;
+      allocFullH = fullH;
+      historyRTs[0].setSize(fullW, fullH);
+      historyRTs[1].setSize(fullW, fullH);
+      syncCurrentSize(lastUpscale);
+      hasHistory = false;
+    },
+
+    resetHistory() {
+      hasHistory = false;
+    },
+
+    render(renderer: WebGLRenderer, input: CustomCloudRenderInput): Texture {
+      if (!input.shapeTex) return historyRTs[histIdx].texture;
+      if (!active) applyActiveStorage(true);
+      syncCurrentSize(input.temporalUpscale);
+
+      const cell = BAYER_2X2[frameCount & 3];
+      const u = marchMat.uniforms;
+      u.tWeather.value = input.weatherTex ?? fallbackZero;
+      u.tMacro.value = input.macroTex ?? fallbackOne;
+      u.tMacroLut.value = input.macroLutTex ?? fallbackZero;
+      u.tShape.value = input.shapeTex;
+      u.tTerrainDist.value = input.terrainDistTex ?? fallbackZero;
+      u.tFarSun.value = input.farSunTex ?? fallbackOne;
+      u.tTransmittance.value = input.transmittanceTex ?? fallbackOne;
+      u.tIrradiance.value = input.irradianceTex ?? fallbackZero;
+      u.tNoiseTile.value = input.noiseTileTex ?? fallbackOne;
+      u.tWave.value = input.waveTex ?? fallbackWave3D;
+      (u.uInvProj.value as Matrix4).copy(input.invProj);
+      (u.uCamToEcef.value as Matrix4).copy(input.camToEcef);
+      (u.uCamPosEcef.value as Vector3).copy(input.camPosEcef);
+      (u.uSunDir.value as Vector3).copy(input.sunDir);
+      u.uEarthRadiusM.value = input.earthRadiusM;
+      u.uAtmosTopM.value = input.atmosTopM;
+      (u.uFullSize.value as Vector2).set(fullW, fullH);
+      (u.uActiveCell.value as Vector2).set(cell[0], cell[1]);
+      u.uUpscaleOn.value = input.temporalUpscale ? 1 : 0;
+      u.uFrameIdx.value = frameCount;
+      u.uMaxRayM.value = input.maxRayM;
+      u.uMinStepM.value = input.minStepM;
+      u.uPixelAngle.value = input.pixelAngleRad ?? 0.0015;
+      u.uMaxSteps.value = Math.max(16, Math.min(128, Math.round(input.maxSteps)));
+      u.uSunSteps.value = Math.max(1, Math.min(4, Math.round(input.sunSteps)));
+      (u.uOriginM.value as Vector3).copy(input.originM);
+      (u.uEast.value as Vector3).copy(input.east);
+      (u.uNorth.value as Vector3).copy(input.north);
+      u.uTileM.value = input.tileM;
+      u.uMacroExtentM.value = input.macroExtentM;
+      u.uMacroOn.value = input.macroOn && input.macroTex && input.macroLutTex ? 1 : 0;
+      u.uMacroMix.value = input.macroMix;
+      const mImg = input.macroTex?.image as { width?: number; height?: number } | undefined;
+      const mW = mImg?.width ?? 1;
+      const mH = Math.max(1, mImg?.height ?? 1);
+      (u.uMacroTexInfo.value as Vector2).set(mW > mH ? 1 : 0, 0.5 / mH);
+      if (input.macroDriftU) (u.uMacroDriftU.value as Vector4).copy(input.macroDriftU);
+      else (u.uMacroDriftU.value as Vector4).set(0, 0, 0, 0);
+      if (input.macroDriftV) (u.uMacroDriftV.value as Vector4).copy(input.macroDriftV);
+      else (u.uMacroDriftV.value as Vector4).set(0, 0, 0, 0);
+      u.uTerrainOn.value = input.terrainDistTex ? 1 : 0;
+      u.uFarSunOn.value = input.farSunTex ? 1 : 0;
+      u.uFarSunWeight.value = input.farSunWeight;
+      u.uFarSunHalfM.value = input.farSunHalfM;
+      (u.uMinHeightsM.value as Vector4).copy(input.minHeightsM);
+      (u.uMaxHeightsM.value as Vector4).copy(input.maxHeightsM);
+      (u.uDensityScales.value as Vector4).copy(input.densityScales);
+      if (input.profExpTerms) (u.uProfExpTerms.value as Vector4).copy(input.profExpTerms);
+      else (u.uProfExpTerms.value as Vector4).set(0, 0, 0, 0);
+      if (input.profExponents) (u.uProfExponents.value as Vector4).copy(input.profExponents);
+      else (u.uProfExponents.value as Vector4).set(0, 0, 0, 0);
+      if (input.profLinearTerms) (u.uProfLinearTerms.value as Vector4).copy(input.profLinearTerms);
+      else (u.uProfLinearTerms.value as Vector4).set(0.75, 0.75, 0.75, 0.75);
+      if (input.profConstTerms) (u.uProfConstTerms.value as Vector4).copy(input.profConstTerms);
+      else (u.uProfConstTerms.value as Vector4).set(0.25, 0.25, 0.25, 0.25);
+      u.uExtUnit.value = input.extUnit ?? 0.04;
+      if (input.shapeRepeat) (u.uShapeRepeat.value as Vector3).copy(input.shapeRepeat);
+      else (u.uShapeRepeat.value as Vector3).set(3e-4, 3e-4, 3e-4);
+      if (input.shapeOffset) (u.uShapeOffset.value as Vector3).copy(input.shapeOffset);
+      else (u.uShapeOffset.value as Vector3).set(0, 0, 0);
+      (u.uDensPow.value as Vector4).copy(input.densPow);
+      if (input.thin) (u.uThin.value as Vector4).copy(input.thin);
+      else (u.uThin.value as Vector4).set(0, 0, 0, 0);
+      if (input.tauVar) (u.uTauVar.value as Vector4).copy(input.tauVar);
+      else (u.uTauVar.value as Vector4).set(0, 0, 0, 0);
+      (u.uIceFrac.value as Vector4).copy(input.iceFrac);
+      (u.uDriftU.value as Vector4).copy(input.driftU);
+      (u.uDriftV.value as Vector4).copy(input.driftV);
+      if (input.driftKmU) (u.uDriftKmU.value as Vector4).copy(input.driftKmU);
+      else (u.uDriftKmU.value as Vector4).set(0, 0, 0, 0);
+      if (input.driftKmV) (u.uDriftKmV.value as Vector4).copy(input.driftKmV);
+      else (u.uDriftKmV.value as Vector4).set(0, 0, 0, 0);
+      (u.uMacroBandIdx.value as Vector4).copy(input.macroBandIdx);
+      if (input.life) (u.uLife.value as Vector4).copy(input.life);
+      else (u.uLife.value as Vector4).set(0, 0, 0, 0);
+      u.uLifeW.value = input.lifeW ?? 0;
+      u.uSheetOn.value = input.sheetOn === false ? 0 : 1;
+      u.uLsAmt.value = input.lsAmt ?? 0.45;
+      if (input.genusOn) (u.uGenusOn.value as Vector4).copy(input.genusOn);
+      else (u.uGenusOn.value as Vector4).set(0, 0, 0, 0);
+      if (input.genusMode) (u.uGenusMode.value as Vector4).copy(input.genusMode);
+      else (u.uGenusMode.value as Vector4).set(0, 0, 0, 0);
+      if (input.genusBase) (u.uGenusBase.value as Vector4).copy(input.genusBase);
+      else (u.uGenusBase.value as Vector4).set(0.15, 0.15, 0.15, 0.15);
+      if (input.genusTop) (u.uGenusTop.value as Vector4).copy(input.genusTop);
+      else (u.uGenusTop.value as Vector4).set(1, 1, 1, 1);
+      if (input.genusEdge) (u.uGenusEdge.value as Vector4).copy(input.genusEdge);
+      else (u.uGenusEdge.value as Vector4).set(4, 4, 4, 4);
+      if (input.genusAO) (u.uGenusAO.value as Vector4).copy(input.genusAO);
+      else (u.uGenusAO.value as Vector4).set(1, 1, 1, 1);
+      if (input.genusFloor) (u.uGenusFloor.value as Vector4).copy(input.genusFloor);
+      else (u.uGenusFloor.value as Vector4).set(0, 0, 0, 0);
+      if (input.beamTrans) (u.uBeamTrans.value as Vector4).copy(input.beamTrans);
+      else (u.uBeamTrans.value as Vector4).set(1, 1, 1, 1);
+      if (input.erode) (u.uErode.value as Vector4).copy(input.erode);
+      else (u.uErode.value as Vector4).set(0.45, 0.45, 0.45, 0.45);
+      if (input.carve) (u.uCarve.value as Vector4).copy(input.carve);
+      else (u.uCarve.value as Vector4).set(0, 0, 0, 0);
+      if (input.wisp) (u.uWisp.value as Vector4).copy(input.wisp);
+      else (u.uWisp.value as Vector4).set(0, 0, 0, 0);
+      if (input.grain) (u.uGrain.value as Vector4).copy(input.grain);
+      else (u.uGrain.value as Vector4).set(1, 1, 1, 1);
+      if (input.grainDir) (u.uGrainDir.value as Vector4).copy(input.grainDir);
+      else (u.uGrainDir.value as Vector4).set(0, 0, 0, 0);
+      if (input.cellAmp) (u.uCellAmp.value as Vector4).copy(input.cellAmp);
+      else (u.uCellAmp.value as Vector4).set(0, 0, 0, 0);
+      if (input.cellLamKm) (u.uCellLamKm.value as Vector4).copy(input.cellLamKm);
+      else (u.uCellLamKm.value as Vector4).set(1, 1, 1, 1);
+      if (input.cellDir) (u.uCellDir.value as Vector4).copy(input.cellDir);
+      else (u.uCellDir.value as Vector4).set(0, 0, 0, 0);
+      u.uBillowOn.value = input.billowOn ? 1 : 0;
+      if (input.billowLanes) (u.uBillowLanes.value as Vector4).copy(input.billowLanes);
+      else (u.uBillowLanes.value as Vector4).set(0, 0, 0, 0);
+      if (input.billowP) (u.uBillowP.value as Vector4).copy(input.billowP);
+      else (u.uBillowP.value as Vector4).set(400, 0.3, 0, 1);
+      u.uWaveOn.value = input.waveOn && input.waveTex ? 1 : 0;
+      if (input.waveBox) (u.uWaveBox.value as Vector4).copy(input.waveBox);
+      else (u.uWaveBox.value as Vector4).set(15000, 0, 1000, 0);
+      if (input.waveP) (u.uWaveP.value as Vector4).copy(input.waveP);
+      else (u.uWaveP.value as Vector4).set(0, 0, 3, 0);
+      if (input.waveDriftM) (u.uWaveDriftM.value as Vector2).copy(input.waveDriftM);
+      else (u.uWaveDriftM.value as Vector2).set(0, 0);
+      (u.uSolarIrradiance.value as Vector3).copy(input.solarIrradiance);
+      if (input.sunRadToLum) (u.uSunRadToLum.value as Vector3).copy(input.sunRadToLum);
+      if (input.skyRadToLum) (u.uSkyRadToLum.value as Vector3).copy(input.skyRadToLum);
+      (u.uCityUp.value as Vector3).copy(input.cityUp);
+      (u.uHazeP.value as Vector2).copy(input.hazeP);
+      u.uCloudAirShade.value = input.cloudAirShade;
+      u.uCloudSkyT.value = input.cloudSkyT;
+      u.uMoonLightW.value = input.moonLightW;
+      u.uDiff3D.value = input.diff3D ?? 0;
+      u.uSkyLightScale.value = input.skyLightScale ?? 1;
+      u.uGroundBounceScale.value = input.groundBounceScale ?? 1;
+
+      // 대표 재투영 고도 계산 (활성 층의 평균 밑면 + 두께의 30%)
+      let reprojSum = 0;
+      let reprojW = 0;
+      for (let i = 0; i < 4; i++) {
+        const ds = input.densityScales.getComponent(i);
+        if (ds > 1e-6) {
+          const lo = input.minHeightsM.getComponent(i);
+          const hi = input.maxHeightsM.getComponent(i);
+          reprojSum += (lo + 0.3 * Math.max(0, hi - lo)) * ds;
+          reprojW += ds;
+        }
+      }
+      const reprojAltM = reprojW > 0 ? reprojSum / reprojW : 3000;
+
+      const prevTarget = renderer.getRenderTarget();
+      const prevAutoClear = renderer.autoClear;
+      renderer.autoClear = false;
+      try {
+        // Pass 1: Raymarch
+        renderer.setRenderTarget(currentRT);
+        renderer.render(marchScene, orthoCam);
+
+        // Pass 2: Temporal Resolve & Reprojection TAA
+        const readHist = historyRTs[histIdx];
+        const writeHist = historyRTs[1 - histIdx];
+        const ru = resolveMat.uniforms;
+        ru.tCurrent.value = currentRT.texture;
+        ru.tHistory.value = readHist.texture;
+        (ru.uInvProj.value as Matrix4).copy(input.invProj);
+        (ru.uCamToEcef.value as Matrix4).copy(input.camToEcef);
+        (ru.uPrevViewProj.value as Matrix4).copy(hasHistory ? prevViewProj : input.viewProjEcef);
+        (ru.uCamPosEcef.value as Vector3).copy(input.camPosEcef);
+        ru.uEarthRadiusM.value = input.earthRadiusM;
+        ru.uReprojAltM.value = reprojAltM;
+        (ru.uFullSize.value as Vector2).set(fullW, fullH);
+        (ru.uActiveCell.value as Vector2).set(cell[0], cell[1]);
+        ru.uUpscaleOn.value = input.temporalUpscale ? 1 : 0;
+        ru.uHasHistory.value = hasHistory ? 1 : 0;
+        ru.uTemporalAlpha.value = input.temporalAlpha;
+        ru.uCamMotion.value = input.camMotion;
+
+        renderer.setRenderTarget(writeHist);
+        renderer.render(resolveScene, orthoCam);
+        histIdx = 1 - histIdx;
+        hasHistory = true;
+        prevViewProj.copy(input.viewProjEcef);
+        frameCount++;
+      } finally {
+        renderer.setRenderTarget(prevTarget);
+        renderer.autoClear = prevAutoClear;
+      }
+
+      return historyRTs[histIdx].texture;
+    },
+
+    dispose() {
+      currentRT.dispose();
+      historyRTs[0].dispose();
+      historyRTs[1].dispose();
+      marchMat.dispose();
+      resolveMat.dispose();
+      quadGeo.dispose();
+      fallbackZero.dispose();
+      fallbackOne.dispose();
+      fallbackWave3D.dispose();
+    },
+  };
+}

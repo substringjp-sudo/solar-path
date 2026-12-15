@@ -50,7 +50,7 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { meterGainOn, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, stepSunBake, stepSunSpot, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkTakramBuffers, syncEngineResources, stepUnifiedFrame, uFrame, gpuWeatherSim, customCloudPass, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
   /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
   const syncMeterMirror = () => {
     if (!exposureMeter.gpu) return;
@@ -112,6 +112,10 @@ export async function createVolumetricScene(
       }
       clouds.temporalUpscale = active ? false : opt.temporalUpscale;
       clouds.shadow.temporalPass = active ? false : opt.shadowTemporal;
+      if (opt.cloudEngine === 'custom') {
+        customCloudPass.setSize(vst.viewW, vst.viewH, clouds.resolutionScale);
+        shrinkTakramBuffers();
+      }
       if (active) applyPrimaryMarch();
       updateLod();
     },
@@ -182,6 +186,7 @@ export async function createVolumetricScene(
       baseMarch.scale = clouds.clouds.secondaryStepScale;
       applyInteractionLod();
       applyTsun();
+      if (opt.cloudEngine === 'custom') shrinkTakramBuffers();
     },
     setGpuGuardLevel: level => {
       if (vst.gpuGuardLevel === level) return;
@@ -207,7 +212,12 @@ export async function createVolumetricScene(
         if (next.tsun === 1) checkTsunSamplerBudget(vst.curQuality, maxTextureUnits());
       }
       const isoptChangedDetail = ('billow' in o && o.billow !== opt.billow) || ('cells' in o && o.cells !== opt.cells);
+      const engineChanged = 'cloudEngine' in o && o.cloudEngine !== opt.cloudEngine;
       Object.assign(opt, o);
+      if (engineChanged) {
+        customCloudPass.resetHistory();
+        syncEngineResources();
+      }
       withDeferredVariantRefresh(genusMats, () => {
         applyInteractionLod();
         updateLod();
@@ -226,6 +236,7 @@ export async function createVolumetricScene(
         }
         applyTsun();
       });
+      if (opt.cloudEngine === 'custom') shrinkTakramBuffers();
       if (isoptChangedDetail && vst.lastInput && vst.genLayers) {
         const bp = vst.genLayers.map(L => (L?.opts as { billow?: BillowParams } | undefined)?.billow
           ?? (opt.billow && L && (L.genus === 'cu' || L.genus === 'cg' || L.genus === 'cb') ? BILLOW_DEFAULT : null));
@@ -246,7 +257,10 @@ export async function createVolumetricScene(
       const rmU = (clouds.cloudsPass.resolveMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
       if (rmU.cloudAccum) rmU.cloudAccum.value = on ? Math.max(0.02, Math.min(1, opt.cloudAccum)) : 1;
     },
-    setCamMotion: m => setCloudsCamMotion(clouds, m),
+    setCamMotion: m => {
+      setCloudsCamMotion(clouds, m);
+      vst.customCamMotion = Number.isFinite(m) ? Math.max(0, Math.min(1, m)) : 0;
+    },
     setExposureMode: (mode, ev = 0) => {
       const man = MANUAL_EXPOSURE_BASE * Math.pow(2, Math.max(-8, Math.min(14, Number.isFinite(ev) ? ev : 0)));
       if (mode === vst.exposureMode && Math.abs(man - vst.manualExposure) < 1e-6) return;
@@ -261,7 +275,7 @@ export async function createVolumetricScene(
       const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
       au.get('groundGrain')!.value = mode;
     },
-    setResolutionScale: s => { clouds.resolutionScale = s; updateLod(); },
+    setResolutionScale: s => { clouds.resolutionScale = s; customCloudPass.setSize(vst.viewW, vst.viewH, s); if (opt.cloudEngine === 'custom') shrinkTakramBuffers(); updateLod(); },
     resolutionScale: () => clouds.resolutionScale,
     surfaceFogExtinctionKm: () => {
       const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
@@ -313,8 +327,28 @@ export async function createVolumetricScene(
         diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)),
       };
     },
-    render: dt => { stepSunBake(); stepSunSpot(dt); tonePass.renderToScreen = true; setCloudAlphaOut(false); composer.render(dt); },
-    // 마지막 패스를 화면 대신 출력 버퍼로 — 패스가 끝나면 버퍼가 바뀌어 결과는 inputBuffer 에 있습니다(postprocessing 6).
+    render: dt => {
+      stepUnifiedFrame(dt);
+      // GPU 측광 배율 텍스처(meterGainOn)가 꺼져 있으면 대기+ACES 톤매핑을 단일 EffectPass 로 병합(샘플러 추가 0, HDR FBO 1패스 생략).
+      const needSplitTone = meterGainOn.value > 0.5;
+      if (needSplitTone) {
+        inlineToneOn.value = 0;
+        tonePass.enabled = true;
+        mainEffectPass.renderToScreen = false;
+        tonePass.renderToScreen = true;
+        setCloudAlphaOut(false);
+        composer.render(dt);
+        uFrame.splitToneFrames++;
+      } else {
+        inlineToneOn.value = 1;
+        tonePass.enabled = false;
+        mainEffectPass.renderToScreen = true;
+        setCloudAlphaOut(false);
+        composer.render(dt);
+        uFrame.mergedToneFrames++;
+      }
+    },
+    // 마지막 패스를 화면 대신 출력 버퍼로 — 병합 프레임(tonePass 비활성)은 outputBuffer, 측광용 분할 프레임은 inputBuffer 에 결과가 담깁니다.
     // postprocessing 은 렌더러의 autoClear 를 끕니다 — 하늘 화면 합성기는 제 몫을 스스로 정하지만, 다른 직접 그리기
     // 경로(스냅샷 등)가 놀라지 않게 되돌립니다.
     renderToTexture: dt => {
@@ -329,8 +363,7 @@ export async function createVolumetricScene(
         }
       }
       const dgT0 = performance.now();
-      stepSunBake();
-      stepSunSpot(dt);
+      stepUnifiedFrame(dt);
       if (volDiag.on) volDiag.acc['해굽기·해점'] = performance.now() - dgT0;
       const meterActive =
         vst.exposureMode === 'metered' &&
@@ -381,10 +414,29 @@ export async function createVolumetricScene(
         probeSamplers();
       }
       (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = Math.min(1.5, Math.max(1.0, 0.5 / Math.max(0.25, clouds.resolutionScale)));
+      const meterEvery = vst.isInteracting ? 2 : undefined;
+      const needSplitTone = Boolean(meterActive && (exposureMeter.gpu || exposureMeter.willCapture(meterEvery)));
       const prevAutoClear = renderer.autoClear;
-      tonePass.renderToScreen = false; setCloudAlphaOut(true); composer.render(dt);
+      if (needSplitTone) {
+        // GPU 측광 배율 텍스처 적용 또는 측광 HDR 캡처 프레임: 순수 HDR(outputBuffer) 보존 후 tonePass 로 LDR(inputBuffer) 생성
+        inlineToneOn.value = 0;
+        tonePass.enabled = true;
+        mainEffectPass.renderToScreen = false;
+        tonePass.renderToScreen = false;
+        setCloudAlphaOut(true);
+        composer.render(dt);
+        uFrame.splitToneFrames++;
+      } else {
+        // 비측광 전체 + CPU 측광 5/6 프레임: 대기+ACES 톤매핑을 mainEffectPass 단일 패스로 병합(샘플러 추가 0, outputBuffer)
+        inlineToneOn.value = 1;
+        tonePass.enabled = false;
+        mainEffectPass.renderToScreen = false;
+        setCloudAlphaOut(true);
+        composer.render(dt);
+        uFrame.mergedToneFrames++;
+      }
       renderer.autoClear = prevAutoClear;
-      const outTex = (composer.inputBuffer as unknown as { texture: Texture }).texture;
+      const outTex = ((needSplitTone ? composer.inputBuffer : composer.outputBuffer) as unknown as { texture: Texture }).texture;
       const hdrTex = (composer.outputBuffer as unknown as { texture: Texture }).texture;
       vst.lastVolOutTex = outTex;
       vst.renderedFrames++;
@@ -396,7 +448,7 @@ export async function createVolumetricScene(
         if (++volDiag.frames >= 10) volDiag.on = false;
       }
       if (meterActive) {
-        exposureMeter.capture(renderer, hdrTex, vst.isInteracting ? 2 : undefined);
+        exposureMeter.capture(renderer, hdrTex, meterEvery);
       }
       return outTex;
     },
@@ -418,13 +470,20 @@ export async function createVolumetricScene(
     }),
     setSize: (w, h) => {
       camera.aspect = w / h; camera.updateProjectionMatrix();
+      uFrame.invalidateCamera();
       composer.setSize(w, h);
-      vst.viewH = h; updateLod();
+      vst.viewW = w; vst.viewH = h;
+      customCloudPass.setSize(w, h, clouds.resolutionScale);
+      if (opt.cloudEngine === 'custom') shrinkTakramBuffers();
+      updateLod();
     },
     dispose: () => {
       cancelRefine();
       cancelNativeBake(['weather', 'wave']);
+      releaseBakeRTs();
       disposeMacro();
+      gpuWeatherSim.dispose();
+      customCloudPass.dispose();
       vst.macroPairTex?.dispose(); vst.macroPairTex = null;
       for (const t of macroTexCache.values()) t.dispose();
       macroTexCache.clear();

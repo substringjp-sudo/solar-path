@@ -162,6 +162,7 @@ const VolumetricPerfRow: React.FC = () => {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 500); return () => clearInterval(t); }, []);
   const q = useCelestialStore(s => s.skySettings.volumetricQuality ?? 'medium');
+  const cloudEngine = useCelestialStore(s => s.skySettings.volumetricCloudEngine ?? 'custom');
   const res = useCelestialStore(s => s.skySettings.volumetricRes ?? 0.5);
   const auto = useCelestialStore(s => s.skySettings.volumetricAutoRes ?? true);
   const flow = useCelestialStore(s => s.skySettings.volumetricFlow ?? true);
@@ -198,7 +199,7 @@ const VolumetricPerfRow: React.FC = () => {
       {/* 상태(준비 중·실패)는 위 볼륨 상태 줄이 띄웁니다 — 여기는 동작 중 수치만. */}
       {getVolumetricStatus().phase === 'running' && (
         <Text style={styles.volText} numberOfLines={2}>
-          {`${fps}fps(${st.frameMs.toFixed(0)}ms) · 구름 ×${st.resScale.toFixed(2)} · 날씨 ${(st.weatherMs / 1000).toFixed(1)}s · 대기 ${(st.atmosMs / 1000).toFixed(0)}s${st.spectral ? '(15파장)' : '(3파장)'} · 텍스처 ${st.cloudSamplers || '?'}/${st.texUnits || '?'}${st.meterLum ? ` · 측광 L${st.meterLum.toFixed(3)} ×${st.meterGain.toFixed(2)}` : ''}`}
+          {`${st.cloudEngine === 'custom' ? '자체2P' : 'Takram'} · ${fps}fps(${st.frameMs.toFixed(0)}ms) · 구름 ×${st.resScale.toFixed(2)} · 날씨 ${(st.weatherMs / 1000).toFixed(1)}s · 대기 ${(st.atmosMs / 1000).toFixed(0)}s${st.spectral ? '(15파장)' : '(3파장)'} · 텍스처 ${st.cloudSamplers || '?'}/${st.texUnits || '?'}${st.meterLum ? ` · 측광 L${st.meterLum.toFixed(3)} ×${st.meterGain.toFixed(2)}` : ''}`}
         </Text>
       )}
       {/* 품질·해상도 */}
@@ -220,6 +221,15 @@ const VolumetricPerfRow: React.FC = () => {
       </View>
       {/* 켜고 끄는 요소 — 이름은 화면에 보이는 효과로 */}
       <View style={styles.volRow}>
+        {/* 볼륨 구름 렌더 엔진 전환: Takram → 자체(2패스) → 자동(모바일=자체) */}
+        <TouchableOpacity
+          onPress={() => set({ volumetricCloudEngine: cloudEngine === 'takram' ? 'custom' : cloudEngine === 'custom' ? 'auto' : 'takram' })}
+          style={chip(cloudEngine !== 'takram')}
+        >
+          <Text style={styles.volChipText}>
+            {cloudEngine === 'custom' ? '구름엔진: 자체(2패스)' : cloudEngine === 'auto' ? '구름엔진: 자동(모바일)' : '구름엔진: Takram'}
+          </Text>
+        </TouchableOpacity>
         {/* 뭉게구름 표면 혹 + 촘촘한 해 쪽 추적(docs/WAVE_FIELD_DESIGN.md §8, 기본 켬) */}
         <TouchableOpacity onPress={() => set({ volumetricBillow: !billow })} style={chip(billow)}>
           <Text style={styles.volChipText}>뭉게 혹</Text>

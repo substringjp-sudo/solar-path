@@ -250,6 +250,8 @@ export interface GpuMeterStep { tableExp: number; physScale?: number; w: number;
 export interface ExposureMeter {
   /** 지난 프레임에 그려 둔 16×16 줄이기 결과만 읽습니다(`composer.render` 앞에 호출해 현재 프레임 GPU 패스 대기를 피함). */
   readPending(renderer: WebGLRenderer): void;
+  /** 이번 프레임에 `capture()` 가 실제 16×16 HDR 축소 패스를 실행할지 미리 조회합니다(상태 변경 없음). */
+  willCapture(everyOverride?: number): boolean;
   /** 매 `every` 프레임마다 16×16 줄이기 그리기만 큐에 넣습니다(`composer.render` 뒤에 호출). */
   capture(renderer: WebGLRenderer, src: Texture, everyOverride?: number): void;
   /** 지난 프레임에 그린 줄이기 결과를 읽고, 매 `every` 프레임마다 새로 그림. 결과는 `lastLum()`. */
@@ -331,6 +333,11 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
     lum = mode === 'hdr' ? hdrLumOf(buf) : meterLumOf(buf);
     fresh = true;
   };
+  const willCapture = (everyOverride?: number): boolean => {
+    if (adaptiveRead && holdUntil && Date.now() < holdUntil) return false;
+    const step = Math.max(1, everyOverride ?? every);
+    return (frame % step) === 0;
+  };
   const capture = (renderer: WebGLRenderer, src: Texture, everyOverride?: number) => {
     if (adaptiveRead && holdUntil && Date.now() < holdUntil) return;
     const step = Math.max(1, everyOverride ?? every);
@@ -344,6 +351,7 @@ export function createExposureMeter(every = 8, mode: 'ldr' | 'hdr' = 'ldr'): Exp
   };
   return {
     readPending,
+    willCapture,
     capture,
     measure(renderer, src) {
       readPending(renderer);

@@ -194,7 +194,7 @@ export function restoreLutTextures(bytes: Uint8Array): PrecomputedTexturesGenera
 
 export const cloudNoiseCache = new WeakMap<
   WebGLRenderer,
-  { shape: CloudShape | Data3DTexture; shapeDetail: CloudShapeDetail | Data3DTexture; turbulence: Turbulence | DataTexture; stbn: Data3DTexture }
+  { shape: CloudShape | Data3DTexture; shapeDetail?: CloudShapeDetail | Data3DTexture; turbulence?: Turbulence | DataTexture; stbn?: Data3DTexture }
 >();
 
 /**
