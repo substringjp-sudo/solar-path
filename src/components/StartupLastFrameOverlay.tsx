@@ -80,7 +80,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 260,
     backgroundColor: 'rgba(9, 13, 24, 0.72)',
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
     paddingVertical: 10,
@@ -90,14 +90,14 @@ const styles = StyleSheet.create({
   barBg: {
     width: '100%',
     height: 3,
-    borderRadius: 2,
+    borderRadius: 0,
     backgroundColor: 'rgba(255, 255, 255, 0.16)',
     overflow: 'hidden',
   },
   barFill: {
     height: '100%',
     backgroundColor: '#38BDF8',
-    borderRadius: 2,
+    borderRadius: 0,
   },
   label: {
     color: 'rgba(241, 245, 249, 0.85)',

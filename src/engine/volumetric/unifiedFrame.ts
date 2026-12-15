@@ -58,6 +58,7 @@ export interface UnifiedFrameState {
   readonly moonDir: Vector3;
   readonly cityUp: Vector3;
   readonly hazeP: Vector2;
+  readonly jitterGrid: Vector2;
   readonly lightningPos: Vector4;
   readonly lightningColor: Vector4;
   readonly orographicP: Vector4;
@@ -105,6 +106,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
   const moonDir = new Vector3(0, -1, 0);
   const cityUp = new Vector3();
   const hazeP = new Vector2(0, 1);
+  const jitterGrid = new Vector2(480, 480);
   const lightningPos = new Vector4(0, 0, 0, 1200);
   const lightningColor = new Vector4(0.82, 0.90, 1.0, 0);
   const orographicP = new Vector4(0, 450, 0, 320);
@@ -220,6 +222,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     growthExtentM: 24000,
     growthStrength: 0.55,
     fastScrub: false,
+    jitterGrid,
   };
 
   const state: UnifiedFrameState = {
@@ -268,6 +271,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     moonDir,
     cityUp,
     hazeP,
+    jitterGrid,
     lightningPos,
     lightningColor,
     orographicP,

@@ -317,7 +317,7 @@ const styles = StyleSheet.create({
   frameStat: { fontSize: 13, fontWeight: '600', color: R.primary, marginTop: 2, fontVariant: ['tabular-nums'] },
   progressTrack: {
     height: 6,
-    borderRadius: 3,
+    borderRadius: 0,
     backgroundColor: R.surfaceRaised,
     overflow: 'hidden',
   },

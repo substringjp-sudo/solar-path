@@ -287,7 +287,7 @@ const styles = StyleSheet.create({
     top: 52,
     left: 12,
     backgroundColor: 'rgba(10, 15, 26, 0.82)',
-    borderRadius: 4,
+    borderRadius: 0,
     paddingHorizontal: 8,
     paddingVertical: 5,
     gap: 2,
@@ -341,7 +341,7 @@ const styles = StyleSheet.create({
     marginLeft: -12,
   },
   tickBar: {
-    borderRadius: 0.5,
+    borderRadius: 0,
   },
   tickText: {
     fontSize: 9,
@@ -388,7 +388,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   pitchBar: {
-    borderRadius: 0.5,
+    borderRadius: 0,
   },
   pitchText: {
     fontSize: 9,
@@ -434,7 +434,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   fovBar: {
-    borderRadius: 0.5,
+    borderRadius: 0,
   },
   fovTickText: {
     fontSize: 9,

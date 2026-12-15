@@ -82,10 +82,10 @@ export const styles = StyleSheet.create({
     borderRadius: radius.xs, borderWidth: 1, borderColor: color.border, backgroundColor: color.overlay,
   },
   exposureTrackBox: { height: EXPOSURE_TRACK_H, width: TOUCH, alignItems: 'center' },
-  exposureLine: { position: 'absolute', top: 0, bottom: 0, width: 4, borderRadius: 2, backgroundColor: color.border },
-  exposureFill: { position: 'absolute', bottom: 0, width: 4, borderRadius: 2, backgroundColor: color.sun },
+  exposureLine: { position: 'absolute', top: 0, bottom: 0, width: 4, borderRadius: 0, backgroundColor: color.border },
+  exposureFill: { position: 'absolute', bottom: 0, width: 4, borderRadius: 0, backgroundColor: color.sun },
   exposureThumb: {
-    position: 'absolute', width: 20, height: 20, marginBottom: -10, borderRadius: 10,
+    position: 'absolute', width: 20, height: 20, marginBottom: -10, borderRadius: 0,
     borderWidth: 2, borderColor: color.sun, backgroundColor: color.panelRaised,
   },
   container: {
@@ -116,7 +116,7 @@ export const styles = StyleSheet.create({
     backgroundColor: color.sun,
     paddingVertical: 14,
     paddingHorizontal: 40,
-    borderRadius: 30,
+    borderRadius: 0,
     marginTop: 12,
   },
   permissionBtnText: {
@@ -151,7 +151,7 @@ export const styles = StyleSheet.create({
     right: 4,
     paddingHorizontal: 5,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: 0,
     backgroundColor: 'rgba(0,0,0,0.55)',
   },
   simBufBadgeText: {
@@ -179,7 +179,7 @@ export const styles = StyleSheet.create({
   },
   weatherQrCard: {
     backgroundColor: 'rgba(15, 23, 42, 0.8)',
-    borderRadius: 20,
+    borderRadius: 0,
     padding: 14,
     borderWidth: 1,
     borderColor: 'rgba(0, 229, 255, 0.25)',
@@ -207,7 +207,7 @@ export const styles = StyleSheet.create({
   qrPlateWrapper: {
     backgroundColor: color.text,
     padding: 4,
-    borderRadius: 8,
+    borderRadius: 0,
     shadowColor: '#00E5FF',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.2,
@@ -225,7 +225,7 @@ export const styles = StyleSheet.create({
     backgroundColor: color.fill,
     paddingHorizontal: 8,
     paddingVertical: 3.5,
-    borderRadius: 6,
+    borderRadius: 0,
   },
   metaLabel: {
     color: 'rgba(255, 255, 255, 0.6)',
@@ -246,7 +246,7 @@ export const styles = StyleSheet.create({
   },
   scoreCard: {
     backgroundColor: color.fill,
-    borderRadius: 24,
+    borderRadius: 0,
     padding: 20,
     borderWidth: 1,
     borderColor: color.border,
@@ -295,7 +295,7 @@ export const styles = StyleSheet.create({
   previewRetakeBtn: {
     flex: 1,
     height: 52,
-    borderRadius: 26,
+    borderRadius: 0,
     borderWidth: 1.5,
     borderColor: color.borderStrong,
     flexDirection: 'row',
@@ -310,7 +310,7 @@ export const styles = StyleSheet.create({
   previewUploadBtn: {
     flex: 2,
     height: 52,
-    borderRadius: 26,
+    borderRadius: 0,
     backgroundColor: color.sun,
     flexDirection: 'row',
     justifyContent: 'center',
@@ -323,7 +323,7 @@ export const styles = StyleSheet.create({
   },
   privacyNoticeContainer: {
     backgroundColor: 'rgba(255, 82, 82, 0.1)',
-    borderRadius: 16,
+    borderRadius: 0,
     padding: 12,
     borderWidth: 1,
     borderColor: color.dangerSoft,

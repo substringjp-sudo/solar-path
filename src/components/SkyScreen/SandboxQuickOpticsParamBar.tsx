@@ -270,7 +270,7 @@ const styles = StyleSheet.create({
   chip: {
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 9,
+    borderRadius: 0,
   },
   chipText: {
     fontFamily: mono,

@@ -341,7 +341,7 @@ const useStyles = makeStyles((color) => ({
   },
   unifiedHeaderBar: {
     height: TOUCH,
-    borderRadius: TOUCH / 2,
+    borderRadius: 0,
     paddingHorizontal: 4,
     justifyContent: 'center',
   },
@@ -381,7 +381,7 @@ const useStyles = makeStyles((color) => ({
     maxWidth: '100%',
     flexShrink: 1,
     paddingHorizontal: 10,
-    borderRadius: 16,
+    borderRadius: 0,
     overflow: 'hidden',
   },
   centerPillText: {
@@ -395,7 +395,7 @@ const useStyles = makeStyles((color) => ({
   centerCloseBtn: {
     width: 32,
     height: 32,
-    borderRadius: 16,
+    borderRadius: 0,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -411,7 +411,7 @@ const useStyles = makeStyles((color) => ({
     maxWidth: 132,
     flexShrink: 1,
     paddingHorizontal: 10,
-    borderRadius: TOUCH / 2,
+    borderRadius: 0,
     overflow: 'hidden',
   },
   barSlotBtn: {
@@ -428,7 +428,7 @@ const useStyles = makeStyles((color) => ({
   circleBtn: {
     width: TOUCH,
     height: TOUCH,
-    borderRadius: TOUCH / 2,
+    borderRadius: 0,
     overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
@@ -436,7 +436,7 @@ const useStyles = makeStyles((color) => ({
   barIconBtn: {
     width: 34,
     height: 34,
-    borderRadius: 17,
+    borderRadius: 0,
   },
   solidSurface: {
     borderWidth: 1,
@@ -449,6 +449,6 @@ const useStyles = makeStyles((color) => ({
     right: 8,
     width: 6,
     height: 6,
-    borderRadius: 3,
+    borderRadius: 0,
   },
 }));

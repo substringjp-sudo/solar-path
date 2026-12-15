@@ -254,7 +254,7 @@ const styles = StyleSheet.create({
   findText: { fontSize: 11, fontWeight: '700', color: DARK.text },
   chip: { width: 'auto', minWidth: 30, height: 30, paddingHorizontal: 6 },
   chipText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.text },
-  progressTrack: { height: 2, backgroundColor: DARK.fill, borderRadius: 1, overflow: 'hidden' },
+  progressTrack: { height: 2, backgroundColor: DARK.fill, borderRadius: 0, overflow: 'hidden' },
   progressFill: { height: 2, backgroundColor: DARK.accent },
   empty: { fontSize: 11, color: DARK.textDim, paddingVertical: 4 },
   sortRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },

@@ -155,7 +155,7 @@ const makeCardStyles = (color: Palette) => ({
   peakTime: { ...type.label, color: color.text },
   scale: { flexDirection: 'row' as const, gap: space.xs },
   scaleCell: { flex: 1, alignItems: 'center' as const, gap: space.xs },
-  scaleBar: { alignSelf: 'stretch' as const, height: 8, borderRadius: 2 },
+  scaleBar: { alignSelf: 'stretch' as const, height: 8, borderRadius: 0 },
   scaleLabel: { ...type.micro, color: color.textDim },
   reason: { ...type.body, color: color.textDim, lineHeight: 20 },
   why: { alignSelf: 'flex-start' as const, minHeight: 36, justifyContent: 'center' as const },

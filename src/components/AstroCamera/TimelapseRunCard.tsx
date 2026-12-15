@@ -70,16 +70,16 @@ export const TimelapseRunCard: React.FC<Props> = ({ language, title, subtitle, r
 };
 
 const styles = StyleSheet.create({
-  card: { alignSelf: 'stretch', gap: 6, padding: 10, borderRadius: 14 },
+  card: { alignSelf: 'stretch', gap: 6, padding: 10, borderRadius: 0 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { color: TEXT, fontSize: 13, fontWeight: '700', ...glassTextShadow },
   sub: { color: TEXT, fontSize: 11, fontFamily: mono, ...glassTextShadow },
   rec: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: color.danger },
   recText: { color: TEXT, fontSize: 12, fontWeight: '700', fontFamily: mono, ...glassTextShadow },
-  round: { width: 40, minHeight: 40, borderRadius: 20, paddingHorizontal: 0 },
+  round: { width: 40, minHeight: 40, borderRadius: 0, paddingHorizontal: 0 },
   cells: { flexDirection: 'row', gap: 4 },
-  cell: { flex: 1, minWidth: 0, padding: 6, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.08)' },
+  cell: { flex: 1, minWidth: 0, padding: 6, borderRadius: 0, backgroundColor: 'rgba(255,255,255,0.08)' },
   cellLabel: { color: TEXT, fontSize: 10, fontFamily: mono, ...glassTextShadow },
   cellValue: { color: TEXT, fontSize: 13, fontWeight: '700', fontFamily: mono, ...glassTextShadow },
   note: { color: TEXT, fontSize: 11, ...glassTextShadow },

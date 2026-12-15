@@ -60,7 +60,7 @@ export const GlassChip: React.FC<Props> = React.memo(({ label, onPress, icon, ac
 
 const styles = StyleSheet.create({
   pressable: { flexShrink: 1 },
-  pill: { minHeight: CHIP_MIN_H, paddingHorizontal: 10, borderRadius: CHIP_MIN_H / 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  pill: { minHeight: CHIP_MIN_H, paddingHorizontal: 10, borderRadius: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
   icon: { alignItems: 'center', justifyContent: 'center' },
   text: { fontSize: 11, fontWeight: '500', flexShrink: 1 },
   mono: { fontFamily: monoFont },

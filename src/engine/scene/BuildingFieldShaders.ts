@@ -401,6 +401,8 @@ void main() {
   vec3 right = normalize(vec3(-p.z, 0.0, p.x) + vec3(0.0, 0.0, 1e-5));
   p += right * (sideSign * length(p) * halfRad);
   vDistM = d;
+  float dzM = h - eyeElevM - gp_drop(d);
+  vSlantM = sqrt(d * d + dzM * dzM);
   vSide = sideSign;
   vGroundRel = g;
   vBldPos = vec2(position.x, position.z);
@@ -415,10 +417,12 @@ ${ATMOSPHERE_GLSL}
 ${GROUND_DISPLAY_GLSL}
 ${GRAIN_JITTER_GLSL}
 varying float vDistM;
+varying float vSlantM;
 varying float vSide;
 varying vec2 vGroundRel;
 varying vec2 vBldPos;
 varying float vLocalY;
+uniform float uDepthOnly;
 uniform float uWinGlow;
 uniform float uLampGlow;
 uniform vec3 uHazeRadiance;
@@ -446,6 +450,10 @@ void main() {
   }
   // 투명한 바깥 날개(|sideSample| > 0.74)를 주·야간 모두 폐기해 깊이 버퍼가 뒤쪽 불빛·도로를 불필요하게 가리지 않게 합니다.
   if (abs(sideSample) > 0.74) discard;
+  if (uDepthOnly > 0.5) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(25000.0, 30500.0, vDistM));
   float coreEdge = 1.0 - smoothstep(0.32, 0.74, abs(sideSample));
   float dKm = vDistM / 1000.0;
@@ -497,6 +505,202 @@ void main() {
   float baseAlpha = mix(0.88 * stippleW, 0.92 * clamp(1.0 + dNoise * 0.08, 0.92, 1.08), nightPhase);
   float alpha = clamp(baseAlpha, 0.0, 1.0) * coreEdge * fade;
   gl_FragColor = vec4(finalSrgb, alpha);
+}
+`;
+
+/**
+ * 원거리(900 m ~ 30 km) 건물 실루엣의 볼륨 MRT(LAYER_TERRAIN_LIT) 패스:
+ * 근거리 3D 건물(TERRAIN_LIT_OUT) 및 지형(TerrainField)과 완전히 동일한 Bruneton GetSkyRadianceToPoint,
+ * 경계층 연무(volEvalHaze), 3D 구름 그림자, ACESFilmic 톤매핑을 통과해 공기원근이 지형과 1:1로 일치합니다.
+ */
+export const FAR_BLD_SIL_LIT_FRAG = /* glsl */ `
+precision highp float;
+${TERRAIN_DIST_GLSL}
+${LIT2_ENCODE_GLSL}
+${GRAIN_JITTER_GLSL}
+varying float vDistM;
+varying float vSlantM;
+varying float vSide;
+varying vec2 vGroundRel;
+varying vec2 vBldPos;
+varying float vLocalY;
+uniform float uSunAzRad;
+uniform float uSunAltRad;
+uniform float uMoonAzRad;
+uniform float uMoonAltRad;
+uniform vec3  uSurfaceIrr;
+uniform vec3  uSunRadiance;
+uniform vec3  uMoonRadiance;
+uniform float uOvercast;
+uniform vec2  uCityDirXZ;
+
+layout(location = 1) out highp vec4 pc_fragColor1;
+layout(location = 2) out highp vec4 pc_fragColor2;
+
+void main() {
+  float dSideX = clamp(dFdx(vSide), -0.5, 0.5);
+  float dSideY = clamp(dFdy(vSide), -0.5, 0.5);
+  if (vDistM < 900.0 || vDistM > 30500.0 || abs(vSide) > 0.92) discard;
+  float sideSample = vSide;
+  if (uGroundGrain > 0.5) {
+    float silR = mix(0.15, 0.35, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
+    vec2 dPx = bf_grainDeltaPx(silR, 1.0);
+    sideSample = vSide + dSideX * dPx.x + dSideY * dPx.y;
+  }
+  if (abs(sideSample) > 0.74) discard;
+
+  vec2 viewToBld = normalize(vGroundRel + vec2(1e-5));
+  vec2 faceFwd = -viewToBld;
+  vec2 faceRight = vec2(-viewToBld.y, viewToBld.x);
+  float sideAngle = clamp(sideSample, -0.72, 0.72) * 0.78;
+  vec2 nXZ = normalize(faceFwd * cos(sideAngle) + faceRight * sin(sideAngle));
+  vec3 n = vec3(nXZ.x, 0.0, nXZ.y);
+
+  float sunLum = dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float surfLum = dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722));
+  float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
+
+  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
+  vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
+  float ndl = max(0.0, dot(n, sun));
+  vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad), sin(uMoonAltRad), -cos(uMoonAltRad) * cos(uMoonAzRad));
+  float moonAltFade = smoothstep(-0.02, 0.02, uMoonAltRad);
+  float ndlMoon = max(0.0, dot(n, moon)) * moonAltFade;
+  float litDirect = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
+
+  vec2 bSeed = fract(vBldPos * 0.0173) * 97.0;
+  float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
+  float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
+  vec3 bldAlb = mix(vec3(0.148, 0.145, 0.140), vec3(0.122, 0.128, 0.138), bWarm) * (0.88 + 0.24 * bTone);
+  float hGrad = 0.74 + 0.30 * smoothstep(0.0, 32.0, vLocalY);
+  vec3 litAlb = bldAlb * hGrad;
+
+  vec2 cDir = normalize(uCityDirXZ + vec2(1e-5));
+  vec2 cPerp = vec2(-cDir.y, cDir.x);
+  float wallAz = 0.80 + 0.44 * dot(nXZ, cDir) + 0.18 * dot(nXZ, cPerp);
+  float rawWallHemi = clamp(0.62 * wallAz * hGrad, 0.36, 1.12);
+  float skyHemi = mix(rawWallHemi, max(rawWallHemi, 0.68), clamp(uOvercast, 0.0, 1.0) * 0.70);
+  float bldHeightCode = clamp(0.02 + 0.88 * clamp(vLocalY / 36.0, 0.0, 1.0), 0.02, 0.90);
+
+  float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
+  float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
+  float fill = (1.0 - cloudT) * 0.45 * clamp(fillGeo / fillFlat, 0.0, 2.0);
+  float nightW = smoothstep(0.035, -0.105, uSunAltRad);
+  float bldSpatial = clamp(0.42 + 0.24 * clamp(wallAz - 0.5, 0.0, 0.9), 0.0, 1.0);
+  fill = mix(fill, bldSpatial, nightW);
+
+  gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
+  pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
+  vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);
+  bldDist.b = 0.4;
+  pc_fragColor2 = bldDist;
+}
+`;
+
+/**
+ * 원거리(900 m ~ 25 km) 직선 건물(silGeo) 재사용 그림자 투영 패스:
+ * 새 지오메트리 없이 기존 실루엣 쿼드의 상단 정점(position.y)만 광원 반대 수평 방향으로
+ * DEM 경사면 보정 투영(y / tan(alt))하고, LAYER_TERRAIN_LIT MRT 의 Attachment 0 알파(litDirect)만
+ * CustomBlending(dstA *= 1 - shadow)으로 감쇠해 하늘 확산광·구름 그림자·Bruneton 공기원근이 지형과 1:1로 유지됩니다.
+ */
+export const FAR_BLD_SHADOW_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+attribute float aSide;
+uniform float uSunAzRad;
+uniform float uSunAltRad;
+uniform float uMoonAzRad;
+uniform float uMoonAltRad;
+uniform vec3  uSunRadiance;
+uniform vec3  uSurfaceIrr;
+uniform vec3  uMoonRadiance;
+uniform float uOvercast;
+varying float vSide;
+varying float vShLen;
+varying float vShadowVis;
+void main() {
+  vec2 g0 = vec2(position.x, position.z) - uBldEyeOffset;
+  float d0 = max(length(g0), 0.1);
+  if (d0 < 900.0 || d0 > 26000.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vDistM = 0.0; vSide = 0.0; vShLen = 0.0; vShadowVis = 0.0;
+    return;
+  }
+
+  // 태양/달 중 실제 물리 복사휘도가 우세한 직달 광원 선택 (문턱 분기 없이 연속 복사휘도 비율로 가중)
+  float sunLum = dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float surfLum = dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722));
+  float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
+  bool useMoon = moonLum > sunLum;
+  float lightAz = useMoon ? uMoonAzRad : uSunAzRad;
+  float lightAlt = useMoon ? uMoonAltRad : uSunAltRad;
+  float directShare = useMoon ? moonShare : (1.0 - moonShare);
+
+  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
+  float altFade = smoothstep(0.002, 0.045, lightAlt);
+  float shadowVis = altFade * smoothstep(0.06, 0.85, cloudT) * smoothstep(0.05, 0.35, directShare);
+  if (shadowVis <= 0.005) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vDistM = 0.0; vSide = 0.0; vShLen = 0.0; vShadowVis = 0.0;
+    return;
+  }
+
+  // 광원 반대 수평 방향(동, 남) 및 수직 폭 축
+  vec2 shDir = vec2(-sin(lightAz), cos(lightAz));
+  vec2 shPerp = vec2(-shDir.y, shDir.x);
+
+  float y = max(position.y, 0.0);
+  float tanAlt = max(tan(clamp(lightAlt, 0.004, 1.54)), 0.045);
+  float shLen = 0.0;
+  if (y > 0.1) {
+    float flatLen = min(y / tanAlt, 220.0);
+    float h0 = bf_groundElev(g0);
+    float hEst = bf_groundElev(g0 + shDir * flatLen);
+    // 1-step DEM 경사면 보정: 오르막에서는 그림자가 짧아지고 내리막에서는 길어짐
+    shLen = clamp((y - (hEst - h0)) / tanAlt, 0.0, 240.0);
+  }
+
+  float sideSign = aSide < 0.0 ? -1.0 : 1.0;
+  float halfW = abs(aSide) > 0.01 ? abs(aSide) : 10.0;
+  vec2 g = g0 + shDir * shLen + shPerp * (sideSign * halfW * 0.78);
+  float d = max(length(g), 0.1);
+  // 지형(r)보다 앞(-0.025), 원거리 건물 실루엣(-0.08)보다 뒤에 배치해 자기 건물이나 앞산을 덮지 않음
+  float r = bf_ringRadius(d) - 0.025;
+  float h = bf_groundElev(g) + 0.12;
+  float eyeElevM = bf_groundAtEye() + uEyeHeightM;
+  vec3 p = gp_project(g, h, eyeElevM, r);
+
+  vDistM = d;
+  vSide = sideSign;
+  vShLen = shLen;
+  vShadowVis = shadowVis;
+  vec4 wp = modelMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const FAR_BLD_SHADOW_LIT_FRAG = /* glsl */ `
+precision highp float;
+varying float vDistM;
+varying float vSide;
+varying float vShLen;
+varying float vShadowVis;
+
+layout(location = 1) out highp vec4 pc_fragColor1;
+layout(location = 2) out highp vec4 pc_fragColor2;
+
+void main() {
+  if (vDistM < 900.0 || vDistM > 26000.0 || vShadowVis <= 0.005) discard;
+  float edgeSoft = 1.0 - smoothstep(0.55, 1.0, abs(vSide));
+  if (edgeSoft <= 0.005) discard;
+  float distFade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(18000.0, 25000.0, vDistM));
+  float penumbraFade = exp(-vShLen / 190.0);
+  float shadow = clamp(0.82 * vShadowVis * edgeSoft * distFade * penumbraFade, 0.0, 0.85);
+  if (shadow <= 0.005) discard;
+  // CustomBlending: RGB = dst (알베도·lit1·lit2 완전 보존), A = dstA * (1 - srcA) (직달광 litDirect 만 연속 감쇠)
+  gl_FragColor = vec4(0.0, 0.0, 0.0, shadow);
+  pc_fragColor1 = vec4(0.0);
+  pc_fragColor2 = vec4(0.0);
 }
 `;
 

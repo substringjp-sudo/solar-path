@@ -320,7 +320,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: 0,
     borderWidth: 2,
     borderColor: color.accent,
     backgroundColor: 'rgba(10, 15, 26, 0.84)',

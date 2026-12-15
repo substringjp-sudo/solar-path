@@ -44,7 +44,7 @@ export const overlayStyles = StyleSheet.create({
   bottomSpaceCueWrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center', zIndex: 28 },
   floatingJoystick: { position: 'absolute', left: 14, zIndex: 1 },
   floatingDials: { position: 'absolute', right: 10, zIndex: 15 },
-  previewBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, maxWidth: '100%' },
+  previewBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 0, maxWidth: '100%' },
   previewBannerText: { fontSize: 11, fontWeight: '600', color: '#F1F5F9' },
   buildBanner: {
     position: 'absolute',
@@ -87,7 +87,7 @@ export const overlayStyles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     backgroundColor: color.overlay,
-    borderRadius: 999,
+    borderRadius: 0,
     borderWidth: 0,
     paddingHorizontal: 10,
     paddingVertical: 4,

@@ -175,7 +175,7 @@ const useStyles = makeStyles((color) => ({
   logoBadge: {
     width: 56,
     height: 56,
-    borderRadius: 16,
+    borderRadius: 0,
     backgroundColor: 'rgba(245, 158, 11, 0.14)',
     justifyContent: 'center',
     alignItems: 'center',
@@ -217,7 +217,7 @@ const useStyles = makeStyles((color) => ({
   iconContainer: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: 0,
     justifyContent: 'center',
     alignItems: 'center',
   },

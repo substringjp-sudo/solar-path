@@ -6,6 +6,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
 import { PressScale, Chip } from '../ui';
 import { Segmented } from '../ui/SettingsKit';
+import { GenericSlider } from '../GenericSlider';
 import { GlassSurface } from '../glass/GlassSurface';
 import { OptionToggleTile } from '../glass/OptionToggleTile';
 import { DEFAULT_NOTIF_PREFS, LEAD_OPTIONS, type NotifPrefs } from '../../utils/notify/notificationPlan';
@@ -100,6 +101,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setStatusBarIcon,
     graphicsQuality,
     setGraphicsQuality,
+    simResolution,
+    setSimResolution,
     notifPrefs: storedNotifPrefs,
     setNotifPref,
   } = useCelestialStore();
@@ -287,6 +290,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     { value: 'high', label: L3(language, '고화질', 'High quality', '高画質') },
                     { value: 'low', label: L3(language, '저화질 (도트)', 'Low spec (Pixel)', '低画質 (ドット)') },
                   ]} />
+                  {graphicsQuality === 'high' && (
+                    <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tint(color.text, 0.1) }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <Text style={[styles.notifDesc, { color: color.textDim }]}>
+                          {L3(language, '렌더링 해상도', 'Render resolution', '描画解像度')}
+                        </Text>
+                        <Text style={{ color: color.accent, fontSize: 12, fontWeight: '700' }}>
+                          {Math.round(simResolution * 100)}%
+                        </Text>
+                      </View>
+                      <GenericSlider
+                        thin
+                        theme={theme}
+                        value={((simResolution - 0.25) / 0.75) * 100}
+                        onChange={(v) => setSimResolution(0.25 + (v / 100) * 0.75)}
+                      >
+                        <Text style={{ color: color.text, fontSize: 11, fontWeight: '700' }}>
+                          {Math.round(simResolution * 100)}%
+                        </Text>
+                      </GenericSlider>
+                    </View>
+                  )}
                 </View>
                 <Text style={[styles.modeHint, { color: color.textDim }]}>
                   {L3(
@@ -327,19 +352,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </View>
                 <View style={[styles.card, { marginTop: 4 }]}>
                   <View style={[styles.notifLeadRow, { borderTopWidth: 0 }]}>
-                    <Text style={[styles.notifDesc, { color: color.textDim, marginBottom: 8 }]}>
-                      {L3(language, '하늘 이벤트 알림 시점', 'Sky event alerts', '空のイベント通知のタイミング')}
-                    </Text>
-                    <View style={styles.notifLeadChips}>
-                      {LEAD_OPTIONS.map((m) => (
-                        <Chip
-                          key={m}
-                          on={notifPrefs.leadMin === m}
-                          onPress={() => setNotifPref('leadMin', m)}
-                          label={m === 0 ? L3(language, '정각', 'On time', '時刻どおり') : m === 60 ? L3(language, '1시간 전', '1 h before', '1時間前') : L3(language, `${m}분 전`, `${m} min before`, `${m}分前`)}
-                        />
-                      ))}
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <Text style={[styles.notifDesc, { color: color.textDim }]}>
+                        {L3(language, '하늘 이벤트 알림 시점', 'Sky event alerts', '空のイベント通知のタイミング')}
+                      </Text>
+                      <Text style={{ color: color.accent, fontSize: 12, fontWeight: '700' }}>
+                        {notifPrefs.leadMin === 0
+                          ? L3(language, '정각', 'On time', '時刻どおり')
+                          : notifPrefs.leadMin === 60
+                            ? L3(language, '1시간 전', '1 h before', '1時間前')
+                            : L3(language, `${notifPrefs.leadMin}분 전`, `${notifPrefs.leadMin} min before`, `${notifPrefs.leadMin}分前`)}
+                      </Text>
                     </View>
+                    <GenericSlider
+                      thin
+                      theme={theme}
+                      value={(Math.max(0, LEAD_OPTIONS.indexOf(notifPrefs.leadMin as (typeof LEAD_OPTIONS)[number])) / (LEAD_OPTIONS.length - 1)) * 100}
+                      onChange={(v) => {
+                        const idx = Math.min(LEAD_OPTIONS.length - 1, Math.max(0, Math.round((v / 100) * (LEAD_OPTIONS.length - 1))));
+                        setNotifPref('leadMin', LEAD_OPTIONS[idx]);
+                      }}
+                    >
+                      <Text style={{ color: color.text, fontSize: 10.5, fontWeight: '700' }}>
+                        {notifPrefs.leadMin === 0 ? L3(language, '정각', '0m', '定刻') : `${notifPrefs.leadMin}m`}
+                      </Text>
+                    </GenericSlider>
                   </View>
                 </View>
                 {notifGranted === false && (

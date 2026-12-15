@@ -233,10 +233,10 @@ export const ComfortGaugesView: React.FC<{ gauges: GaugeBandSpec[] }> = ({ gauge
                         {
                           width: `${((s.to - s.from) / g.max) * 100}%`,
                           backgroundColor: toneColor(s.tone),
-                          borderTopLeftRadius: idx === 0 ? 5 : 0,
-                          borderBottomLeftRadius: idx === 0 ? 5 : 0,
-                          borderTopRightRadius: idx === g.segs.length - 1 ? 5 : 0,
-                          borderBottomRightRadius: idx === g.segs.length - 1 ? 5 : 0,
+                          borderTopLeftRadius: 0,
+                          borderBottomLeftRadius: 0,
+                          borderTopRightRadius: 0,
+                          borderBottomRightRadius: 0,
                         },
                       ]}
                     />
@@ -608,14 +608,14 @@ const useStyles = makeStyles((color) => ({
   gaugeTrackCol: { flex: 1, minWidth: 0, gap: 3 },
   gaugeValRow: { alignItems: 'flex-end' },
   gaugeValText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: color.text },
-  barRow: { flexDirection: 'row', height: 10, borderRadius: 5, position: 'relative', overflow: 'visible' },
+  barRow: { flexDirection: 'row', height: 10, borderRadius: 0, position: 'relative', overflow: 'visible' },
   barSeg: { height: 10, opacity: 0.6 },
   pinMarker: {
     position: 'absolute',
     top: -4,
     width: 6,
     height: 18,
-    borderRadius: 3,
+    borderRadius: 0,
     borderWidth: 1.5,
     marginLeft: -3,
   },
@@ -631,6 +631,6 @@ const useStyles = makeStyles((color) => ({
   },
   tlLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingHorizontal: 4 },
   tlLegItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  tlLegSwatch: { width: 12, height: 3, borderRadius: 2 },
+  tlLegSwatch: { width: 12, height: 3, borderRadius: 0 },
   tlLegText: { fontSize: 11, color: color.textDim },
 }));

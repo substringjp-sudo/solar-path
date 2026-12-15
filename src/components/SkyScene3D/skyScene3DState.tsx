@@ -356,7 +356,7 @@ export function useSky3D0(c: C0) {
   const lastZoomStateMsRef = useRef(0);
   const zoomStateKeyRef = useRef('');
   const globeOpacityAnim = useRef(new Animated.Value(0)).current;
-  const cardRadiusAnim = useRef(new Animated.Value(14)).current;
+  const cardRadiusAnim = useRef(new Animated.Value(0)).current;
   const divingAnimFrameRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartLocRef = useRef<{ x: number; y: number } | null>(null);
@@ -624,7 +624,7 @@ export function useSky3D0(c: C0) {
     mapOpacityAnim.setValue(globeReadyRef.current ? globeOpacityForProgress(p) : 0);
     globeOpacityAnim.setValue(1);
     // 카드 모서리는 구 형태를 따라 둥글어집니다.
-    cardRadiusAnim.setValue(14 + morph * 30);
+    cardRadiusAnim.setValue(morph * 30);
 
     if (overlayFrameRef.current === null) {
       overlayFrameRef.current = requestAnimationFrame(() => {

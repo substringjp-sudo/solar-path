@@ -10,6 +10,7 @@ import { Aperture, Camera, Check, Film, Layers, RotateCcw, Sliders, X } from '..
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
+import { GenericSlider } from '../GenericSlider';
 import { OverlayButton } from '../ui';
 import { color as DARK, mono, radius, tint } from '../../theme/tokens';
 import { ForceScheme } from '../../theme/useTheme';
@@ -265,28 +266,39 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
             {/* 선택된 렌즈 세부 설정 */}
             {gear.lensMount === 'scheimpflug' && (
               <View style={styles.detailBox}>
-                <Text style={styles.detailTitle}>{L3(language, '틸트-시프트 3D 초점 거리 · 각도 · 조리개', 'Scheimpflug Plane Settings', 'チルトシフト詳細')}</Text>
-                <View style={styles.chipRow}>
-                  {[300, 800, 1200, 2500, 5000].map(dist => (
-                    <GlassChip
-                      key={dist}
-                      label={dist >= 1000 ? `${(dist / 1000).toFixed(1)}km` : `${dist}m`}
-                      mono
-                      active={gear.focusDistM === dist}
-                      onPress={() => onChange(s => ({ ...s, focusDistM: dist }))}
-                    />
-                  ))}
+                <View style={styles.sliderHead}>
+                  <Text style={styles.detailTitle}>{L3(language, '3D 초점 거리', '3D Focus Distance', '3D焦点距離')}</Text>
+                  <Text style={styles.sliderVal}>
+                    {gear.focusDistM >= 1000 ? `${(gear.focusDistM / 1000).toFixed(1)}km` : `${gear.focusDistM}m`}
+                  </Text>
                 </View>
+                <GenericSlider
+                  thin
+                  value={((gear.focusDistM - 300) / (5000 - 300)) * 100}
+                  onChange={p => {
+                    const dist = Math.round((300 + (p / 100) * (5000 - 300)) / 50) * 50;
+                    onChange(s => ({ ...s, focusDistM: Math.max(300, Math.min(5000, dist)) }));
+                  }}
+                >
+                  <Text style={styles.knobTxt}>
+                    {gear.focusDistM >= 1000 ? `${(gear.focusDistM / 1000).toFixed(1)}km` : `${gear.focusDistM}m`}
+                  </Text>
+                </GenericSlider>
+                <View style={styles.sliderHead}>
+                  <Text style={styles.detailTitle}>{L3(language, '틸트 각도', 'Tilt Pitch', 'チルト角')}</Text>
+                  <Text style={styles.sliderVal}>{gear.tiltPitchDeg > 0 ? '+' : ''}{gear.tiltPitchDeg}°</Text>
+                </View>
+                <GenericSlider
+                  thin
+                  value={((gear.tiltPitchDeg + 16) / 32) * 100}
+                  onChange={p => {
+                    const tp = Math.round(-16 + (p / 100) * 32);
+                    onChange(s => ({ ...s, tiltPitchDeg: Math.max(-16, Math.min(16, tp)) }));
+                  }}
+                >
+                  <Text style={styles.knobTxt}>{gear.tiltPitchDeg > 0 ? '+' : ''}{gear.tiltPitchDeg}°</Text>
+                </GenericSlider>
                 <View style={styles.chipRow}>
-                  {[-12, 0, 8, 16].map(tp => (
-                    <GlassChip
-                      key={tp}
-                      label={`${L3(language, '틸트', 'Tilt', '傾')} ${tp > 0 ? '+' : ''}${tp}°`}
-                      mono
-                      active={gear.tiltPitchDeg === tp}
-                      onPress={() => onChange(s => ({ ...s, tiltPitchDeg: tp }))}
-                    />
-                  ))}
                   {([1.4, 2.0, 2.8, 4.0] as const).map(f => (
                     <GlassChip
                       key={f}
@@ -302,18 +314,20 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
 
             {gear.lensMount === 'dolly' && (
               <View style={styles.detailBox}>
-                <Text style={styles.detailTitle}>{L3(language, '원경 압축 배율 (산 능선·천체)', 'Background Compression Factor', '遠景圧縮倍率')}</Text>
-                <View style={styles.chipRow}>
-                  {[1.25, 1.55, 1.85, 2.2].map(z => (
-                    <GlassChip
-                      key={z}
-                      label={`${z.toFixed(2)}×`}
-                      mono
-                      active={Math.abs(gear.dollyFarZoom - z) < 0.05}
-                      onPress={() => onChange(s => ({ ...s, dollyFarZoom: z }))}
-                    />
-                  ))}
+                <View style={styles.sliderHead}>
+                  <Text style={styles.detailTitle}>{L3(language, '원경 압축 배율 (산 능선·천체)', 'Background Compression Factor', '遠景圧縮倍率')}</Text>
+                  <Text style={styles.sliderVal}>{gear.dollyFarZoom.toFixed(2)}×</Text>
                 </View>
+                <GenericSlider
+                  thin
+                  value={((gear.dollyFarZoom - 1.2) / 1.0) * 100}
+                  onChange={p => {
+                    const z = Math.round((1.2 + (p / 100) * 1.0) * 20) / 20;
+                    onChange(s => ({ ...s, dollyFarZoom: Math.max(1.2, Math.min(2.2, z)) }));
+                  }}
+                >
+                  <Text style={styles.knobTxt}>{gear.dollyFarZoom.toFixed(2)}×</Text>
+                </GenericSlider>
               </View>
             )}
 
@@ -369,7 +383,10 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
             {/* 장착된 전면 필터 세부 옵션 */}
             {gear.frontFilters.includes('gnd') && (
               <View style={styles.detailBox}>
-                <Text style={styles.detailTitle}>{L3(language, '능선 GND 감광 농도', 'Contour GND Density', '稜線GND減光量')}</Text>
+                <View style={styles.sliderHead}>
+                  <Text style={styles.detailTitle}>{L3(language, '능선 GND 감광 농도', 'Contour GND Density', '稜線GND減光量')}</Text>
+                  <Text style={styles.sliderVal}>-{gear.gndStops.toFixed(1)}EV</Text>
+                </View>
                 <View style={styles.chipRow}>
                   <GlassChip
                     label={L3(language, '리버스 (노을용)', 'Reverse (Sunset)', 'リバース')}
@@ -381,54 +398,55 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
                     active={gear.gndMode === 'standard'}
                     onPress={() => onChange(s => ({ ...s, gndMode: 'standard' }))}
                   />
-                  {[1.0, 1.8, 2.5, 3.0].map(ev => (
-                    <GlassChip
-                      key={ev}
-                      label={`-${ev.toFixed(1)}EV`}
-                      mono
-                      active={Math.abs(gear.gndStops - ev) < 0.15}
-                      onPress={() => onChange(s => ({ ...s, gndStops: ev }))}
-                    />
-                  ))}
                 </View>
+                <GenericSlider
+                  thin
+                  value={((gear.gndStops - 0.5) / 3.5) * 100}
+                  onChange={p => {
+                    const ev = Math.round((0.5 + (p / 100) * 3.5) * 10) / 10;
+                    onChange(s => ({ ...s, gndStops: Math.max(0.5, Math.min(4.0, ev)) }));
+                  }}
+                >
+                  <Text style={styles.knobTxt}>-{gear.gndStops.toFixed(1)}EV</Text>
+                </GenericSlider>
               </View>
             )}
 
             {gear.frontFilters.includes('nd1000') && (
               <View style={styles.detailBox}>
-                <Text style={styles.detailTitle}>{L3(language, 'ND1000 가상 장노출 시간', 'Simulated Cloud Flow Duration', '仮想露光時間')}</Text>
-                <View style={styles.chipRow}>
-                  {[6, 12, 20, 30].map(sec => (
-                    <GlassChip
-                      key={sec}
-                      label={`${sec}s`}
-                      mono
-                      active={gear.ndDurationSec === sec}
-                      onPress={() => onChange(s => ({ ...s, ndDurationSec: sec }))}
-                    />
-                  ))}
+                <View style={styles.sliderHead}>
+                  <Text style={styles.detailTitle}>{L3(language, 'ND1000 가상 장노출 시간', 'Simulated Cloud Flow Duration', '仮想露光時間')}</Text>
+                  <Text style={styles.sliderVal}>{gear.ndDurationSec}s</Text>
                 </View>
+                <GenericSlider
+                  thin
+                  value={((gear.ndDurationSec - 3) / (60 - 3)) * 100}
+                  onChange={p => {
+                    const sec = Math.round(3 + (p / 100) * (60 - 3));
+                    onChange(s => ({ ...s, ndDurationSec: Math.max(3, Math.min(60, sec)) }));
+                  }}
+                >
+                  <Text style={styles.knobTxt}>{gear.ndDurationSec}s</Text>
+                </GenericSlider>
               </View>
             )}
 
             {gear.frontFilters.includes('dehaze') && (
               <View style={styles.detailBox}>
-                <Text style={styles.detailTitle}>{L3(language, '대기 연무 방향 (- 산수화 ↔ + 안개 제거)', 'Haze Control (- Ink Wash ↔ + Dehaze)', '霞制御（山水 ↔ 除去）')}</Text>
-                <View style={styles.chipRow}>
-                  {[
-                    { v: -0.75, label: L3(language, '진한 산수화', 'Deep Ink', '濃山水') },
-                    { v: -0.35, label: L3(language, '은은한 안개', 'Soft Mist', '薄霞') },
-                    { v: 0.55, label: L3(language, '선명 Dehaze', 'Dehaze', '霞除去') },
-                    { v: 0.9, label: L3(language, '강한 Dehaze', 'Clear+', '強除去') },
-                  ].map(p => (
-                    <GlassChip
-                      key={p.v}
-                      label={p.label}
-                      active={Math.abs(gear.dehazeStrength - p.v) < 0.12}
-                      onPress={() => onChange(s => ({ ...s, dehazeStrength: p.v }))}
-                    />
-                  ))}
+                <View style={styles.sliderHead}>
+                  <Text style={styles.detailTitle}>{L3(language, '대기 연무 방향 (- 산수화 ↔ + 안개 제거)', 'Haze Control (- Ink Wash ↔ + Dehaze)', '霞制御（山水 ↔ 除去）')}</Text>
+                  <Text style={styles.sliderVal}>{gear.dehazeStrength >= 0 ? '+' : ''}{Math.round(gear.dehazeStrength * 100)}%</Text>
                 </View>
+                <GenericSlider
+                  thin
+                  value={((gear.dehazeStrength + 1) / 2) * 100}
+                  onChange={p => {
+                    const v = Math.round((-1 + (p / 100) * 2) * 20) / 20;
+                    onChange(s => ({ ...s, dehazeStrength: Math.max(-1, Math.min(1, v)) }));
+                  }}
+                >
+                  <Text style={styles.knobTxt}>{gear.dehazeStrength >= 0 ? '+' : ''}{Math.round(gear.dehazeStrength * 100)}%</Text>
+                </GenericSlider>
               </View>
             )}
 
@@ -512,18 +530,20 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
 
             {gear.filmBack === 'luckyTele' && (
               <View style={styles.detailBox}>
-                <Text style={styles.detailTitle}>{L3(language, '럭키 이미징 연사 장수 (상위 35% 합성)', 'Lucky Burst Frames (Top 35% Drizzle)', 'ラッキー連写枚数')}</Text>
-                <View style={styles.chipRow}>
-                  {[6, 8, 12, 16].map(n => (
-                    <GlassChip
-                      key={n}
-                      label={`${n}${L3(language, '장', ' shots', '枚')}`}
-                      mono
-                      active={gear.luckyBurstCount === n}
-                      onPress={() => onChange(s => ({ ...s, luckyBurstCount: n }))}
-                    />
-                  ))}
+                <View style={styles.sliderHead}>
+                  <Text style={styles.detailTitle}>{L3(language, '럭키 이미징 연사 장수 (상위 35% 합성)', 'Lucky Burst Frames (Top 35% Drizzle)', 'ラッキー連写枚数')}</Text>
+                  <Text style={styles.sliderVal}>{gear.luckyBurstCount}{L3(language, '장', ' shots', '枚')}</Text>
                 </View>
+                <GenericSlider
+                  thin
+                  value={((gear.luckyBurstCount - 4) / (16 - 4)) * 100}
+                  onChange={p => {
+                    const n = Math.round(4 + (p / 100) * (16 - 4));
+                    onChange(s => ({ ...s, luckyBurstCount: Math.max(4, Math.min(16, n)) }));
+                  }}
+                >
+                  <Text style={styles.knobTxt}>{gear.luckyBurstCount}{L3(language, '장', ' shots', '枚')}</Text>
+                </GenericSlider>
               </View>
             )}
 
@@ -585,8 +605,8 @@ const styles = StyleSheet.create({
     maxHeight: '86%',
     flexShrink: 1,
     borderRadius: 0,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
     paddingTop: 10,
     borderWidth: 0,
   },
@@ -594,7 +614,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     width: 36,
     height: 4,
-    borderRadius: 2,
+    borderRadius: 0,
     backgroundColor: tint(DARK.text, 0.28),
     marginBottom: 8,
   },
@@ -649,7 +669,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 9,
     paddingHorizontal: 6,
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 0,
     backgroundColor: DARK.panel,
     position: 'relative',
@@ -690,7 +710,7 @@ const styles = StyleSheet.create({
     right: 6,
     width: 18,
     height: 18,
-    borderRadius: 9,
+    borderRadius: 0,
     backgroundColor: DARK.accent,
     alignItems: 'center',
     justifyContent: 'center',
@@ -721,12 +741,15 @@ const styles = StyleSheet.create({
   },
   detailBox: {
     padding: 12,
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 0,
     backgroundColor: DARK.panel,
     gap: 7,
   },
   detailTitle: { fontFamily: mono, fontSize: 10.5, color: DARK.textDim, fontWeight: '600' },
+  sliderHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  sliderVal: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.accent },
+  knobTxt: { fontFamily: mono, fontSize: 10, fontWeight: '700', color: DARK.text },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   anchorRow: { gap: 6 },
   monoDiscRow: {
@@ -740,7 +763,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 7,
     paddingHorizontal: 4,
-    borderRadius: 10,
+    borderRadius: 0,
     borderWidth: 0,
     backgroundColor: DARK.panelRaised,
     gap: 3,

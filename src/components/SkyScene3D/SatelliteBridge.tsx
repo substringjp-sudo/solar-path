@@ -405,7 +405,7 @@ function SatelliteBridgeControls({
 const styles = StyleSheet.create({
   root: { backgroundColor: '#061121', overflow: 'hidden' },
   controlsCol: { position: 'absolute', top: 64, right: 12, gap: 8, alignItems: 'flex-end' },
-  pillBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 16 },
+  pillBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 0 },
   pillBtnActive: { backgroundColor: 'rgba(14, 116, 144, 0.35)' },
   pillText: { color: '#E2E8F0', fontSize: 12, fontWeight: '600' },
   pillTextActive: { color: '#38BDF8' },

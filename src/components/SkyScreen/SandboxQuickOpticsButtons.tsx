@@ -553,21 +553,21 @@ const styles = StyleSheet.create({
   },
   rail: {
     width: 38,
-    borderRadius: 19,
+    borderRadius: 0,
     paddingVertical: 3,
     alignItems: 'center',
   },
   toyboxRail: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
   railBtn: {
     width: 32,
     height: 32,
-    borderRadius: 16,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -581,7 +581,7 @@ const styles = StyleSheet.create({
     bottom: 3,
     width: 4,
     height: 4,
-    borderRadius: 2,
+    borderRadius: 0,
   },
   countBadge: {
     position: 'absolute',
@@ -589,7 +589,7 @@ const styles = StyleSheet.create({
     right: 2,
     minWidth: 13,
     height: 13,
-    borderRadius: 6.5,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 2,
@@ -609,12 +609,12 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 14,
+    borderRadius: 0,
   },
   summaryDot: {
     width: 5,
     height: 5,
-    borderRadius: 2.5,
+    borderRadius: 0,
   },
   summaryText: {
     fontFamily: mono,
@@ -626,7 +626,7 @@ const styles = StyleSheet.create({
     minWidth: 210,
   },
   tray: {
-    borderRadius: 18,
+    borderRadius: 0,
     paddingHorizontal: 10,
     paddingVertical: 9,
   },
@@ -648,7 +648,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 10,
+    borderRadius: 0,
   },
   tabLabel: {
     fontFamily: mono,
@@ -661,7 +661,7 @@ const styles = StyleSheet.create({
   tabMiniDot: {
     width: 4,
     height: 4,
-    borderRadius: 2,
+    borderRadius: 0,
   },
   headerActions: {
     flexDirection: 'row',
@@ -671,7 +671,7 @@ const styles = StyleSheet.create({
   iconAction: {
     width: 24,
     height: 24,
-    borderRadius: 12,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -687,7 +687,7 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 9,
     paddingVertical: 6,
-    borderRadius: 12,
+    borderRadius: 0,
   },
   optionLabel: {
     fontFamily: mono,

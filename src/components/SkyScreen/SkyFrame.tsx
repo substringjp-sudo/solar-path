@@ -262,7 +262,7 @@ export const SkyFrame: React.FC<Props> = ({
 const styles = StyleSheet.create({
   // 머리줄이 하늘 위에 떠 있으므로 그 아래에서 시작합니다(`utils/headerLayout`).
   readout: { position: 'absolute', left: 10, right: 10, top: belowHeader(12), alignItems: 'center' },
-  readoutPill: { alignSelf: 'center', paddingLeft: 8, paddingRight: 12, paddingVertical: 4, borderRadius: 999, borderWidth: 0 },
+  readoutPill: { alignSelf: 'center', paddingLeft: 8, paddingRight: 12, paddingVertical: 4, borderRadius: 0, borderWidth: 0 },
   readoutRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   readoutText: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '800', color: TEXT_DARK, letterSpacing: 0.3 },
   panel: { marginHorizontal: 0, marginBottom: 4 },

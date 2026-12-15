@@ -181,7 +181,7 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
                       <View
                         style={{
                           height: 4,
-                          borderRadius: 2,
+                          borderRadius: 0,
                           backgroundColor: `rgba(${glassLineRGB},0.16)`,
                           overflow: 'hidden',
                         }}
@@ -190,7 +190,7 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
                           style={{
                             height: '100%',
                             width: `${Math.min(100, Math.max(4, Math.round((sandboxLongExpProgress.step / Math.max(1, sandboxLongExpProgress.total)) * 100)))}%`,
-                            borderRadius: 2,
+                            borderRadius: 0,
                             backgroundColor: sandboxShootMode === 'astro' ? panelC.moon : glassInk.accent,
                           }}
                         />

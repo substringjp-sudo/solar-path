@@ -724,7 +724,7 @@ const s = StyleSheet.create({
   iconBtn: {
     width: 36,
     height: 36,
-    borderRadius: 18,
+    borderRadius: 0,
     backgroundColor: 'rgba(12, 16, 26, 0.62)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -738,7 +738,7 @@ const s = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 999,
+    borderRadius: 0,
   },
   titleText: {
     color: TEXT,
@@ -784,7 +784,7 @@ const s = StyleSheet.create({
   optionIcon: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -845,7 +845,7 @@ const s = StyleSheet.create({
   footerSkipBtn: {
     paddingVertical: 8,
     paddingHorizontal: 14,
-    borderRadius: 999,
+    borderRadius: 0,
     backgroundColor: 'rgba(255,255,255,0.10)',
   },
   footerSkipText: {
@@ -895,7 +895,7 @@ const s = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 999,
+    borderRadius: 0,
   },
   pitchPillText: {
     color: TEXT,
@@ -1015,7 +1015,7 @@ const s = StyleSheet.create({
   zoomToggleBtn: {
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 999,
+    borderRadius: 0,
     backgroundColor: 'rgba(255,255,255,0.12)',
   },
   zoomToggleText: {
@@ -1037,7 +1037,7 @@ const s = StyleSheet.create({
     right: 8,
     width: 24,
     height: 24,
-    borderRadius: 12,
+    borderRadius: 0,
     backgroundColor: 'rgba(10,16,24,0.72)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1070,7 +1070,7 @@ const s = StyleSheet.create({
   levelBar: {
     width: 120,
     height: 18,
-    borderRadius: 9,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',

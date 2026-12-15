@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
   title: { flex: 1, minWidth: 0, fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.text },
   close: { width: 28, height: 28 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
-  cell: { width: '24%', flexGrow: 1, backgroundColor: DARK.fill, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 5 },
+  cell: { width: '24%', flexGrow: 1, backgroundColor: DARK.fill, borderRadius: 0, paddingHorizontal: 6, paddingVertical: 5 },
   cellLabel: { fontFamily: mono, fontSize: 9, color: DARK.textMute },
   cellValue: { fontFamily: mono, fontSize: 13, fontWeight: '700' },
   elevLine: { width: '100%', fontFamily: mono, fontSize: 10, color: DARK.textMute },

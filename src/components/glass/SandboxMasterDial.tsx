@@ -1527,8 +1527,8 @@ const styles = StyleSheet.create({
     bottom: 0,
   },
   paramTab: { minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
-  tabRing: { flexGrow: 1, borderWidth: 0, borderRadius: 12, overflow: 'hidden' },
-  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 12, gap: 1, overflow: 'hidden' },
+  tabRing: { flexGrow: 1, borderWidth: 0, borderRadius: 0, overflow: 'hidden' },
+  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 0, gap: 1, overflow: 'hidden' },
   tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
   tabLayerSel: { flexDirection: 'row', gap: 5, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -18, bottom: -14 },
@@ -1624,7 +1624,7 @@ const styles = StyleSheet.create({
   },
   tick: {
     position: 'absolute',
-    borderRadius: 1,
+    borderRadius: 0,
   },
   tickLabel: {
     position: 'absolute',
@@ -1636,9 +1636,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: TEXT_DARK,
   },
-  band: { position: 'absolute', bottom: 20, height: 4, borderRadius: 2, backgroundColor: DARK.glow },
-  pin: { position: 'absolute', top: 1, width: 12, borderRadius: 6, borderWidth: RING.stroke, padding: RING.gap, alignItems: 'center' },
-  pinCore: { flex: 1, width: 4, borderRadius: 2 },
+  band: { position: 'absolute', bottom: 20, height: 4, borderRadius: 0, backgroundColor: DARK.glow },
+  pin: { position: 'absolute', top: 1, width: 12, borderRadius: 0, borderWidth: RING.stroke, padding: RING.gap, alignItems: 'center' },
+  pinCore: { flex: 1, width: 4, borderRadius: 0 },
   sunset: { position: 'absolute', bottom: 18, width: 8, height: 8, borderRadius: 4, backgroundColor: DARK.sun },
   sunsetLabel: { position: 'absolute', bottom: 9, width: 90, fontSize: 9.5, fontWeight: '800' },
 

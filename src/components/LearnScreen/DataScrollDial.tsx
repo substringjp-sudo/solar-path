@@ -407,8 +407,8 @@ const styles = StyleSheet.create({
   wrap: { alignSelf: 'stretch', paddingTop: 4 },
   paramStrip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6.5, overflow: 'hidden', marginBottom: 2, minHeight: 42 },
   paramTab: { width: '100%', minHeight: 42, alignItems: 'stretch', justifyContent: 'center' },
-  tabRing: { flexGrow: 1, width: '100%', borderWidth: 0, borderRadius: 12, overflow: 'hidden' },
-  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 12, gap: 1, overflow: 'hidden' },
+  tabRing: { flexGrow: 1, width: '100%', borderWidth: 0, borderRadius: 0, overflow: 'hidden' },
+  tabCore: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 2, borderRadius: 0, gap: 1, overflow: 'hidden' },
   tabLayer: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 1 },
   tabLayerSel: { flexDirection: 'row', gap: 4, paddingHorizontal: 6 },
   tabWatermark: { position: 'absolute', right: -16, bottom: -14 },
@@ -418,11 +418,11 @@ const styles = StyleSheet.create({
   track: { height: TRACK_H, overflow: 'hidden', justifyContent: 'center' },
   dialRimTop: { position: 'absolute', top: 3, left: 28, right: 28, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(241,245,249,0.12)' },
   dialRimBottom: { position: 'absolute', bottom: 2, left: 28, right: 28, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(241,245,249,0.16)' },
-  tick: { position: 'absolute', borderRadius: 1 },
+  tick: { position: 'absolute', borderRadius: 0 },
   tickLabel: { position: 'absolute', bottom: 10, width: 48, textAlign: 'center', fontFamily: mono, fontSize: 10.5, fontWeight: '800', color: TEXT_DARK },
   sectionDot: { position: 'absolute', bottom: 19, width: 6, height: 6, borderRadius: 3 },
-  pin: { position: 'absolute', top: 1, width: 12, borderRadius: 6, borderWidth: RING.stroke, padding: RING.gap, alignItems: 'center' },
-  pinCore: { flex: 1, width: 4, borderRadius: 2 },
+  pin: { position: 'absolute', top: 1, width: 12, borderRadius: 0, borderWidth: RING.stroke, padding: RING.gap, alignItems: 'center' },
+  pinCore: { flex: 1, width: 4, borderRadius: 0 },
 });
 
 export function useDataScrollState() {

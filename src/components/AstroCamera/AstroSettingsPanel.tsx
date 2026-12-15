@@ -103,7 +103,7 @@ export const AstroSettingsPanel: React.FC<Props> = ({ settings, onChange, summar
 
       <ValueDialStrip
         testID="astro-duration-dial"
-        label={L3(language, '총 촬영 시간 (노출 · 좌우 스크롤)', 'TOTAL EXPOSURE (SCROLL)', '総露光時間（左右スクロール）')}
+        label={L3(language, '총 촬영 시간 (노출)', 'TOTAL EXPOSURE', '総露光時間')}
         valueText={`${formatDurationLabel(settings.durationSec, lang)} · ${summary.totalFrames}${L3(language, '장', 'f', '枚')}`}
         options={durationOptions}
         selectedValue={nearest}
@@ -112,7 +112,7 @@ export const AstroSettingsPanel: React.FC<Props> = ({ settings, onChange, summar
 
       <ValueDialStrip
         testID="astro-iso-dial"
-        label={L3(language, 'ISO 감도 (좌우 스크롤)', 'ISO SENSITIVITY (SCROLL)', 'ISO感度（左右スクロール）')}
+        label={L3(language, 'ISO 감도', 'ISO SENSITIVITY', 'ISO感度')}
         valueText={`ISO ${summary.clampedIso}`}
         options={isoOptions}
         selectedValue={summary.clampedIso}

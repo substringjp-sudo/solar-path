@@ -139,7 +139,7 @@ const styles = StyleSheet.create({
   pill: {
     minHeight: CHIP_MIN_H,
     paddingHorizontal: 10,
-    borderRadius: CHIP_MIN_H / 2,
+    borderRadius: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -152,7 +152,7 @@ const styles = StyleSheet.create({
   },
   tick: {
     width: 1.5,
-    borderRadius: 1,
+    borderRadius: 0,
     backgroundColor: TEXT,
   },
   tickMajor: {

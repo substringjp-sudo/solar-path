@@ -29,7 +29,7 @@ export function glStage4(k: GK4) {
       const isLowSpecNow = (skySettingsRef.current.pixelArtRows ?? 0) > 0;
       const grainOnNow = volTex && !isLowSpecNow && (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0 ? 1 : 0;
       const effResNow = isLowSpecNow ? 1.0 : (skySettingsRef.current.volumetricRes ?? 0.5);
-      const grainCellNow = volTex ? Math.min(2.5, Math.max(1.0, 1.0 / Math.max(0.25, effResNow))) : 1;
+      const grainCellNow = volTex ? Math.max(1.0, (gl.drawingBufferHeight * effResNow) / 480) : 1;
       for (const h of [terrainFieldRef.current, buildingFieldRef.current, seaPlaneRef.current]) {
         if (!h) continue;
         h.material.colorWrite = !volTex;
@@ -37,6 +37,9 @@ export function glStage4(k: GK4) {
         if (h.material.uniforms.uFogExtKm) h.material.uniforms.uFogExtKm.value = volFogExtKm;
         if (h.material.uniforms.uGroundGrain) h.material.uniforms.uGroundGrain.value = grainOnNow;
         if (h.material.uniforms.uGroundGrainCell) h.material.uniforms.uGroundGrainCell.value = grainCellNow;
+      }
+      if (buildingFieldRef.current) {
+        (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;

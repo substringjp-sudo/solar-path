@@ -73,7 +73,7 @@ SimReportQR.displayName = 'SimReportQR';
 const styles = StyleSheet.create({
   plate: {
     backgroundColor: color.text,
-    borderRadius: 6,
+    borderRadius: 0,
     padding: 4,
     alignItems: 'center',
   },

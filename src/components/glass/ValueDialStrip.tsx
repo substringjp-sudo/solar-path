@@ -1,17 +1,16 @@
 /**
- * ValueDialStrip.tsx — 촬영 시간 · 동영상 길이 · 총 노출 · 서브셔터 · EV 등을
- * 좌우 스크롤/드래그로 부드럽게 조절하는 카메라 다이얼 스트립.
+ * ValueDialStrip.tsx — 촬영 시간 · 동영상 길이 · 총 노출 · 서브셔터 · ISO 등을
+ * 도트 지터 슬라이더(GenericSlider)로 부드럽게 조절하는 카메라 파라미터 바.
  *
- * 특징:
- * - 좌우로 드래그(스크롤)하면 눈금이 흐르며 연속 스텝 값을 부드럽게 바꿉니다.
- * - 세로 드래그(|dy| > |dx|)는 즉시 부모 세로 ScrollView로 양보해 페이지 상하 스크롤과 절대 충돌하지 않습니다.
- * - 눈금 위 주요 프리셋 칩을 탭하면 해당 값으로 즉시 이동합니다.
+ * - 유효한 옵션 목록을 0..100 슬라이더에 매핑해 드래그/탭 시 가장 가까운 스텝으로 스냅합니다.
+ * - 좌우 끝 눈금 라벨과 드래그 중 플로팅 칩으로 현재 값을 직관적으로 확인합니다.
  */
-import React, { useCallback, useEffect, useRef } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import React, { useCallback, useMemo, useRef } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { GlassSurface, glassTextShadow } from './GlassSurface';
 import { useGlassInk } from './useGlassTone';
-import { ACTIVE_CHIP_TEXT, GLASS, TEXT } from '../../theme/glassTokens';
+import { GenericSlider } from '../GenericSlider';
+import { TEXT } from '../../theme/glassTokens';
 import { color as DARK, mono, type } from '../../theme/tokens';
 
 export interface DialOption<T extends number | string> {
@@ -34,10 +33,6 @@ interface Props<T extends number | string> {
   leadingChip?: React.ReactNode;
 }
 
-const ITEM_MIN_W = 58;
-const ITEM_GAP = 6;
-const ITEM_STRIDE = ITEM_MIN_W + ITEM_GAP;
-
 export function ValueDialStrip<T extends number | string>({
   label,
   valueText,
@@ -51,9 +46,11 @@ export function ValueDialStrip<T extends number | string>({
   const ink = useGlassInk();
   const accent = ink.accent;
   const lr = ink.lineRGB.map(Math.round).join(',');
-  const scrollRef = useRef<ScrollView>(null);
-  const isUserScrollingRef = useRef(false);
-  const lastEmittedIdxRef = useRef<number>(-1);
+
+  const enabledOptions = useMemo(
+    () => options.filter((o) => !o.disabled),
+    [options],
+  );
 
   const checkSelected = useCallback(
     (optVal: T) => {
@@ -66,55 +63,37 @@ export function ValueDialStrip<T extends number | string>({
     [isSelected, selectedValue],
   );
 
-  const activeIdx = options.findIndex(o => checkSelected(o.value));
+  const activeIdx = useMemo(() => {
+    const idx = enabledOptions.findIndex((o) => checkSelected(o.value));
+    return idx;
+  }, [enabledOptions, checkSelected]);
 
-  // 고른 칩이 처음부터(그리고 바깥에서 값이 바뀔 때마다) 가운데에 오도록 스크롤 정렬 — 화면 밖에 숨지 않게.
-  const viewWRef = useRef(0);
-  const itemBoxRef = useRef<Array<{ x: number; w: number } | undefined>>([]);
-  const centeredOnceRef = useRef(false);
-  const centerOn = useCallback((idx: number, animated: boolean) => {
-    const box = itemBoxRef.current[idx];
-    const vw = viewWRef.current;
-    if (!box || vw <= 0) return false;
-    scrollRef.current?.scrollTo({ x: Math.max(0, box.x + box.w / 2 - vw / 2), animated });
-    return true;
-  }, []);
-  useEffect(() => {
-    if (isUserScrollingRef.current || activeIdx < 0) return;
-    lastEmittedIdxRef.current = activeIdx;
-    centerOn(activeIdx, centeredOnceRef.current);
-  }, [activeIdx, centerOn]);
-  const tryInitialCenter = useCallback(() => {
-    if (centeredOnceRef.current || activeIdx < 0) return;
-    if (centerOn(activeIdx, false)) centeredOnceRef.current = true;
-  }, [activeIdx, centerOn]);
+  const count = enabledOptions.length;
+  const sliderPct = count <= 1 || activeIdx < 0 ? 0 : (activeIdx / (count - 1)) * 100;
+  const lastIdxRef = useRef(activeIdx);
+  lastIdxRef.current = activeIdx;
 
-  // 스크롤 중에만 중앙 눈금 기준으로 값을 연속 변경할지, 혹은 가로 스크롤 + 탭 + 드래그 스냅을 동시에 지원할지:
-  // 가로 ScrollView의 onScroll에서 스크롤 오프셋에 따라 자연스럽게 값을 업데이트하면
-  // 손가락으로 밀어서(스크롤로) 값을 바꾸는 카메라 다이얼 감각과 탭 선택이 모두 동작합니다.
-  const handleScroll = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (!isUserScrollingRef.current) return;
-      const x = e.nativeEvent.contentOffset.x;
-      const viewW = e.nativeEvent.layoutMeasurement.width;
-      const contentW = e.nativeEvent.contentSize.width;
-      const maxScroll = Math.max(1, contentW - viewW);
-      if (maxScroll <= 12 || options.length <= 1) return;
-      const ratio = Math.max(0, Math.min(1, x / maxScroll));
-      const idx = Math.min(options.length - 1, Math.max(0, Math.round(ratio * (options.length - 1))));
-      if (idx !== lastEmittedIdxRef.current && !options[idx]?.disabled) {
-        lastEmittedIdxRef.current = idx;
-        onSelect(options[idx].value);
+  const handleSliderChange = useCallback(
+    (pct: number) => {
+      if (count === 0) return;
+      const idx = count === 1 ? 0 : Math.min(count - 1, Math.max(0, Math.round((pct / 100) * (count - 1))));
+      if (idx !== lastIdxRef.current) {
+        lastIdxRef.current = idx;
+        onSelect(enabledOptions[idx].value);
       }
     },
-    [options, onSelect],
+    [count, enabledOptions, onSelect],
   );
+
+  const activeLabel = activeIdx >= 0 ? enabledOptions[activeIdx]?.label : (valueText ?? '');
+  const firstLabel = enabledOptions[0]?.label;
+  const lastLabel = count > 1 ? enabledOptions[count - 1]?.label : undefined;
 
   return (
     <View testID={testID} style={styles.wrap}>
       {(label || valueText) ? (
         <View style={styles.headerRow}>
-          {label ? <Text style={[styles.label, { color: ink.textDim }]}>{label}</Text> : <View />}
+          {label ? <Text style={[styles.label, { color: ink.textDim }]} numberOfLines={1}>{label}</Text> : <View />}
           {valueText ? <Text style={[styles.valueBadge, { color: accent }]}>{valueText}</Text> : null}
         </View>
       ) : null}
@@ -122,77 +101,25 @@ export function ValueDialStrip<T extends number | string>({
       <GlassSurface style={styles.trackSurface}>
         <View style={styles.trackRow}>
           {leadingChip ? <View style={[styles.leadingWrap, { borderRightColor: `rgba(${lr},0.16)` }]}>{leadingChip}</View> : null}
-          <ScrollView
-            ref={scrollRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            nestedScrollEnabled
-            directionalLockEnabled
-            scrollEventThrottle={16}
-            decelerationRate="fast"
-            onScrollBeginDrag={() => {
-              isUserScrollingRef.current = true;
-            }}
-            onScroll={handleScroll}
-            onScrollEndDrag={() => {
-              isUserScrollingRef.current = false;
-            }}
-            onMomentumScrollEnd={() => {
-              isUserScrollingRef.current = false;
-            }}
-            onLayout={(e) => { viewWRef.current = e.nativeEvent.layout.width; tryInitialCenter(); }}
-            contentContainerStyle={styles.scrollContent}
-          >
-            {options.map((opt, idx) => {
-              const active = idx === activeIdx;
-              return (
-                <Pressable
-                  key={String(opt.value)}
-                  onLayout={(e) => { itemBoxRef.current[idx] = { x: e.nativeEvent.layout.x, w: e.nativeEvent.layout.width }; if (idx === activeIdx) tryInitialCenter(); }}
-                  testID={opt.testID}
-                  disabled={opt.disabled}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active, disabled: opt.disabled }}
-                  accessibilityLabel={opt.label}
-                  onPress={() => {
-                    isUserScrollingRef.current = false;
-                    lastEmittedIdxRef.current = idx;
-                    onSelect(opt.value);
-                  }}
-                  style={[
-                    styles.item,
-                    { backgroundColor: ink.flatBg },
-                    active && styles.itemActive,
-                    active && { backgroundColor: ink.accent },
-                    opt.disabled && styles.itemDisabled,
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.itemText,
-                      { color: ink.text },
-                      active && styles.itemTextActive,
-                      active && { color: ink.onAccent },
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                  <View style={styles.tickRow} pointerEvents="none">
-                    <View
-                      style={[
-                        styles.tick,
-                        (opt.major ?? idx % 2 === 0) ? styles.tickMajor : styles.tickMinor,
-                        { backgroundColor: `rgba(${ink.lineRGB.map(Math.round).join(',')},0.38)` },
-                        active && styles.tickActive,
-                        active && { backgroundColor: accent },
-                      ]}
-                    />
-                  </View>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+          <View style={styles.sliderCol}>
+            <GenericSlider
+              thin
+              value={sliderPct}
+              onChange={handleSliderChange}
+              fillColor={accent}
+              knobColor={accent}
+            >
+              <Text numberOfLines={1} style={[styles.knobText, { color: ink.text }]}>
+                {activeLabel}
+              </Text>
+            </GenericSlider>
+            {(firstLabel || lastLabel) ? (
+              <View style={styles.rangeRow} pointerEvents="none">
+                <Text style={[styles.rangeLabel, { color: ink.textDim }]}>{firstLabel}</Text>
+                <Text style={[styles.rangeLabel, { color: ink.textDim }]}>{lastLabel}</Text>
+              </View>
+            ) : null}
+          </View>
         </View>
       </GlassSurface>
     </View>
@@ -207,10 +134,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingHorizontal: 2,
   },
   label: {
     ...type.label,
+    flex: 1,
     color: DARK.textDim,
     ...glassTextShadow,
   },
@@ -222,74 +151,41 @@ const styles = StyleSheet.create({
     ...glassTextShadow,
   },
   trackSurface: {
-    borderRadius: 12,
+    borderRadius: 0,
     paddingVertical: 4,
+    paddingHorizontal: 4,
   },
   trackRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   leadingWrap: {
-    paddingLeft: 6,
-    paddingRight: 4,
+    paddingLeft: 4,
+    paddingRight: 8,
+    marginRight: 4,
     borderRightWidth: StyleSheet.hairlineWidth,
     borderRightColor: 'rgba(255,255,255,0.14)',
   },
-  scrollContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    gap: ITEM_GAP,
+  sliderCol: {
+    flex: 1,
+    minWidth: 0,
   },
-  item: {
-    minWidth: ITEM_MIN_W,
-    paddingHorizontal: 9,
-    paddingTop: 5,
-    paddingBottom: 4,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    borderWidth: 0,
-    backgroundColor: DARK.panelRaised,
-  },
-  itemActive: {
-    backgroundColor: DARK.accent,
-  },
-  itemDisabled: {
-    opacity: 0.38,
-  },
-  itemText: {
+  knobText: {
     fontFamily: mono,
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: TEXT,
-    opacity: 0.78,
-  },
-  itemTextActive: {
-    color: ACTIVE_CHIP_TEXT,
+    fontSize: 10.5,
     fontWeight: '700',
-    opacity: 1,
+    color: TEXT,
   },
-  tickRow: {
-    height: 6,
-    alignItems: 'center',
-    justifyContent: 'flex-end',
+  rangeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    marginTop: -4,
+    marginBottom: 2,
   },
-  tick: {
-    width: 1.5,
-    borderRadius: 1,
-    backgroundColor: 'rgba(241, 245, 249, 0.35)',
-  },
-  tickMajor: {
-    height: 5,
-  },
-  tickMinor: {
-    height: 3,
-  },
-  tickActive: {
-    height: 6,
-    width: 2,
-    backgroundColor: DARK.accent,
+  rangeLabel: {
+    fontFamily: mono,
+    fontSize: 9.5,
+    opacity: 0.72,
   },
 });

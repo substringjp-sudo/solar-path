@@ -360,7 +360,7 @@ const useStyles = makeStyles((color) => ({
   cell: {
     flex: 1,
     minWidth: 0,
-    borderRadius: 10,
+    borderRadius: 0,
     paddingVertical: 5,
     paddingHorizontal: 2,
     alignItems: 'center',

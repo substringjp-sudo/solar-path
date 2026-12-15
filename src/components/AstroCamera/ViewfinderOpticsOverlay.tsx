@@ -493,9 +493,9 @@ const styles = StyleSheet.create({
     width: '100%',
     justifyContent: 'flex-end',
     backgroundColor: 'rgba(255,255,255,0.04)',
-    borderRadius: 2,
+    borderRadius: 0,
     overflow: 'hidden',
   },
-  zoneBarFill: { width: '100%', borderRadius: 2 },
+  zoneBarFill: { width: '100%', borderRadius: 0 },
   zoneLabel: { fontFamily: mono, fontSize: 9, color: color.textMute },
 });

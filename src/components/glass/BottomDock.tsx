@@ -424,7 +424,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   {shutterShape === 'sunset' ? (
                     shutterVisual
                   ) : (
-                    <DockSlideSlot size={78} slidePx={SHUTTER_SLIDE_PX * 0.58} minScale={0.8} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevShutter}>
+                    <DockSlideSlot size={78} slidePx={SHUTTER_SLIDE_PX * 0.58} minScale={0.8} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevShutter} rounded>
                       {shutterVisual}
                     </DockSlideSlot>
                   )}
@@ -500,7 +500,7 @@ const styles = StyleSheet.create({
   round48: {
     width: 48,
     minHeight: 48,
-    borderRadius: 24,
+    borderRadius: 0,
     paddingHorizontal: 0,
   },
   shutterRing: {

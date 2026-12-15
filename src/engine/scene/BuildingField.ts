@@ -26,7 +26,8 @@ import {
   LAMP_VERT, LAMP_FRAG,
   FAR_ROAD_VERT, FAR_ROAD_FRAG,
   FAR_BLD_LIGHT_VERT, FAR_BLD_LIGHT_FRAG,
-  FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG,
+  FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG, FAR_BLD_SIL_LIT_FRAG,
+  FAR_BLD_SHADOW_VERT, FAR_BLD_SHADOW_LIT_FRAG,
   CITY_LIGHT_VERT, CITY_LIGHT_FRAG,
   LAMP_3D_VERT, LAMP_3D_FRAG,
 } from './BuildingFieldShaders';
@@ -129,6 +130,10 @@ export interface BuildingFieldHandle {
   farLightPoints: THREE.Points;
   /** 원거리 건물 세로 실루엣 띠(불빛 점 사이가 투명해 보이지 않게 가림). */
   farLightSilhouettes: THREE.Mesh;
+  /** 원거리 건물 실루엣의 볼륨 MRT 쌍둥이(지형·3D 건물과 동일한 대기원근·연무·구름 그림자 적용). */
+  farLightSilhouettesLit: THREE.Mesh;
+  /** 원거리 건물 투영 그림자(기존 silGeo 재사용, LAYER_TERRAIN_LIT 직달광 알파만 감쇠). */
+  farLightShadowsLit: THREE.Mesh;
   /** 주간 중·원거리(820 m ~ 26 km) 연속 도로 리본 메시. */
   farRoadMesh: THREE.Mesh;
   setFarBuildingLights: (data: FarBuildingLightData | null) => void;
@@ -308,10 +313,50 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     depthWrite: true,
     depthTest: true,
   });
-  const farLightSilhouettes = new THREE.Mesh(new THREE.BufferGeometry(), farSilMaterial);
+  const farSilEmptyGeo = new THREE.BufferGeometry();
+  const farLightSilhouettes = new THREE.Mesh(farSilEmptyGeo, farSilMaterial);
   farLightSilhouettes.name = 'farBuildingSilhouettes';
   farLightSilhouettes.frustumCulled = false;
   farLightSilhouettes.visible = false;
+
+  const farSilLitMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: FAR_BLD_SIL_VERT,
+    fragmentShader: FAR_BLD_SIL_LIT_FRAG,
+    side: THREE.DoubleSide,
+    transparent: false,
+    blending: THREE.NoBlending,
+    depthWrite: true,
+    depthTest: true,
+  });
+  const farLightSilhouettesLit = new THREE.Mesh(farSilEmptyGeo, farSilLitMaterial);
+  farLightSilhouettesLit.name = 'farBuildingSilhouettesLit';
+  farLightSilhouettesLit.frustumCulled = false;
+  farLightSilhouettesLit.visible = false;
+  farLightSilhouettesLit.layers.set(LAYER_TERRAIN_LIT);
+
+  const farShadowLitMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: FAR_BLD_SHADOW_VERT,
+    fragmentShader: FAR_BLD_SHADOW_LIT_FRAG,
+    side: THREE.DoubleSide,
+    transparent: true,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.ZeroFactor,
+    blendDst: THREE.OneFactor,
+    blendEquationAlpha: THREE.AddEquation,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    depthWrite: false,
+    depthTest: true,
+  });
+  const farLightShadowsLit = new THREE.Mesh(farSilEmptyGeo, farShadowLitMaterial);
+  farLightShadowsLit.name = 'farBuildingShadowsLit';
+  farLightShadowsLit.frustumCulled = false;
+  farLightShadowsLit.visible = false;
+  farLightShadowsLit.renderOrder = 1;
+  farLightShadowsLit.layers.set(LAYER_TERRAIN_LIT);
 
   const farRoadMaterial = new THREE.ShaderMaterial({
     uniforms,
@@ -492,6 +537,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     lampPoints.visible = hasLamps && eyeH <= 1800 && Number(uniforms.uLampGlow.value) > 0.005;
     farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     farLightSilhouettes.visible = hasFarLights && eyeH <= 1800;
+    farLightSilhouettesLit.visible = farLightSilhouettes.visible;
+    farLightShadowsLit.visible = farLightSilhouettes.visible;
     farRoadMesh.visible = hasFarRoads && eyeH <= 1800 && sunAltDeg >= -5.5;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
@@ -505,6 +552,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     lampPoints,
     farLightPoints,
     farLightSilhouettes,
+    farLightSilhouettesLit,
+    farLightShadowsLit,
     farRoadMesh,
     cityLightPoints,
     setCityLights: (data) => {
@@ -549,6 +598,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       }
       farLightPoints.geometry = geo;
       farLightSilhouettes.geometry = silGeo;
+      farLightSilhouettesLit.geometry = silGeo;
+      farLightShadowsLit.geometry = silGeo;
       old.dispose();
       oldSil.dispose();
       syncVisibility();
@@ -677,6 +728,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       farLightMaterial.dispose();
       farLightSilhouettes.geometry.dispose();
       farSilMaterial.dispose();
+      farSilLitMaterial.dispose();
+      farShadowLitMaterial.dispose();
       farRoadMesh.geometry.dispose();
       farRoadMaterial.dispose();
       cityLightPoints.geometry.dispose();
@@ -699,6 +752,8 @@ export function updateBuildingFieldEye(handle: BuildingFieldHandle, camera: THRE
   handle.lampPoints.position.copy(camera.position);
   handle.farRoadMesh.position.copy(camera.position);
   handle.farLightSilhouettes.position.copy(camera.position);
+  handle.farLightSilhouettesLit.position.copy(camera.position);
+  handle.farLightShadowsLit.position.copy(camera.position);
   handle.farLightPoints.position.copy(camera.position);
   handle.cityLightPoints.position.copy(camera.position);
   handle.lampMesh3D.position.copy(camera.position);

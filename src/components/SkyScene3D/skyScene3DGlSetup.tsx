@@ -209,6 +209,10 @@ export function glStage0(k: GK0) {
     assignLayer(buildingField.distMesh, LAYER_TERRAIN_DIST);
     scene.add(buildingField.litMesh);
     assignLayer(buildingField.litMesh, LAYER_TERRAIN_LIT);
+    scene.add(buildingField.farLightSilhouettesLit);
+    assignLayer(buildingField.farLightSilhouettesLit, LAYER_TERRAIN_LIT);
+    scene.add(buildingField.farLightShadowsLit);
+    assignLayer(buildingField.farLightShadowsLit, LAYER_TERRAIN_LIT);
     buildingFieldRef.current = buildingField;
     setBuildingSyncTick(t => t + 1);
 
@@ -336,6 +340,8 @@ export function glStage0(k: GK0) {
       { id: 'bld:lamp3d', label: 'bld:lamp3d', object: buildingField.lampMesh3D, camera, targetScene: scene, priority: 24 },
       { id: 'bld:farRoad', label: 'bld:farRoad', object: buildingField.farRoadMesh, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
+      { id: 'bld:farSilLit', label: 'bld:farSilLit', object: buildingField.farLightSilhouettesLit, camera, targetScene: scene, priority: 25 },
+      { id: 'bld:farShdLit', label: 'bld:farShdLit', object: buildingField.farLightShadowsLit, camera, targetScene: scene, priority: 25 },
       { id: 'bld:lampPt', label: 'bld:lampPt', object: buildingField.lampPoints, camera, targetScene: scene, priority: 26 },
       { id: 'bld:farPt', label: 'bld:farPt', object: buildingField.farLightPoints, camera, targetScene: scene, priority: 27 },
       { id: 'bld:cityPt', label: 'bld:cityPt', object: buildingField.cityLightPoints, camera, targetScene: scene, priority: 28 },

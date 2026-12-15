@@ -131,9 +131,9 @@ const styles = StyleSheet.create({
   forecastRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   riskDot: { width: 7, height: 7, borderRadius: 4 },
   forecastText: { fontSize: 11, fontWeight: '700', color: TEXT, flexShrink: 1, ...glassTextShadow },
-  timelineBarWrap: { height: 12, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden', justifyContent: 'flex-end' },
+  timelineBarWrap: { height: 12, borderRadius: 0, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden', justifyContent: 'flex-end' },
   timelineSegments: { flexDirection: 'row', alignItems: 'flex-end', height: 12, gap: 1, paddingHorizontal: 1 },
   timelineCol: { flex: 1, justifyContent: 'flex-end', height: 12 },
-  timelineFill: { width: '100%', borderRadius: 1 },
-  exposureBracket: { position: 'absolute', left: 0, top: 0, bottom: 0, borderWidth: 1, borderColor: color.moon, backgroundColor: 'rgba(165, 180, 252, 0.14)', borderRadius: 3 },
+  timelineFill: { width: '100%', borderRadius: 0 },
+  exposureBracket: { position: 'absolute', left: 0, top: 0, bottom: 0, borderWidth: 1, borderColor: color.moon, backgroundColor: 'rgba(165, 180, 252, 0.14)', borderRadius: 0 },
 });

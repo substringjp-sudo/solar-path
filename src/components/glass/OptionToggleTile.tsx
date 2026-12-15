@@ -269,12 +269,12 @@ const useStyles = makeStyles(() => ({
     width: '100%',
   },
   tileRing: {
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 0,
     overflow: 'hidden',
   },
   tileCore: {
-    borderRadius: 14,
+    borderRadius: 0,
     overflow: 'hidden',
   },
   tileWatermark: {

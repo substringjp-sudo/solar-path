@@ -81,7 +81,7 @@ export const WaterfallSteps: React.FC<{ waterfall: Waterfall }> = ({ waterfall: 
 
 const useStyles = makeStyles((color) => ({
   wrap: { gap: space.xs },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: color.fill, borderRadius: 10, paddingHorizontal: space.md, paddingVertical: space.sm },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: color.fill, borderRadius: 0, paddingHorizontal: space.md, paddingVertical: space.sm },
   left: { flex: 1, minWidth: 0, gap: 2 },
   label: { ...type.bodyStrong, color: color.text },
   note: { fontSize: 12, color: color.textDim },

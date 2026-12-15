@@ -34,7 +34,7 @@ export const useStyles = makeStyles((color) => ({
   dragHandle: {
     width: 36,
     height: 4,
-    borderRadius: 2,
+    borderRadius: 0,
   },
   modalWrap: {
     width: '100%',
@@ -45,8 +45,8 @@ export const useStyles = makeStyles((color) => ({
   modalContainer: {
     flex: 1,
     borderRadius: 0,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -8 },
     shadowOpacity: 0.35,
@@ -100,7 +100,7 @@ export const useStyles = makeStyles((color) => ({
     fontFamily: mono,
   },
   card: {
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 0,
     backgroundColor: color.panel,
     overflow: 'hidden',
@@ -287,7 +287,7 @@ export const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     paddingVertical: 12,
     paddingHorizontal: 14,
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 0,
     backgroundColor: color.panel,
     marginTop: 8,
@@ -316,12 +316,12 @@ export const useStyles = makeStyles((color) => ({
     gap: 14,
   },
   portalMainCard: {
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 0,
     padding: 14,
   },
   portalSubCard: {
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 0,
     padding: 12,
     backgroundColor: color.panel,

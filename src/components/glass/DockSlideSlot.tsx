@@ -13,6 +13,8 @@ export interface DockSlideSlotProps {
   dir: -1 | 1 | null;
   prevNode?: React.ReactNode;
   disabled?: boolean;
+  /** true면 원형 클립 유지 (가운데 원형 셔터 전용) */
+  rounded?: boolean;
   children: React.ReactNode;
 }
 
@@ -24,9 +26,10 @@ export const DockSlideSlot: React.FC<DockSlideSlotProps> = ({
   dir,
   prevNode,
   disabled = false,
+  rounded = false,
   children,
 }) => {
-  const box = { width: size, height: size, borderRadius: size / 2 };
+  const box = { width: size, height: size, borderRadius: rounded ? size / 2 : 0 };
   return (
     <View style={[styles.wrap, box]}>
       {dir != null && prevNode ? (

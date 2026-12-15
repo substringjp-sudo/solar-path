@@ -266,7 +266,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   tickBar: {
-    borderRadius: 0.5,
+    borderRadius: 0,
   },
   dirLabel: {
     marginBottom: 3,
@@ -287,7 +287,7 @@ const styles = StyleSheet.create({
   },
   centerBadge: {
     backgroundColor: 'rgba(2, 6, 23, 0.62)',
-    borderRadius: 6,
+    borderRadius: 0,
     paddingHorizontal: 5,
     paddingVertical: 1,
     marginBottom: 2,
@@ -304,7 +304,7 @@ const styles = StyleSheet.create({
   centerTick: {
     width: 1.8,
     height: 10,
-    borderRadius: 1,
+    borderRadius: 0,
     backgroundColor: '#38BDF8',
   },
 });

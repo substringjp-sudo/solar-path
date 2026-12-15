@@ -32,7 +32,7 @@ export const Ornament: React.FC<{ subject: OrnamentSubject; size?: number; activ
       pointerEvents="none"
       style={[
         styles.badge,
-        { width: size, height: size, borderRadius: size / 2, backgroundColor: ink.flatGlassBg, borderColor: active ? ink.accent : 'transparent' },
+        { width: size, height: size, borderRadius: 0, backgroundColor: ink.flatGlassBg, borderColor: active ? ink.accent : 'transparent' },
         style,
       ]}
     >
@@ -57,10 +57,10 @@ export const RingButton: React.FC<{
     <View
       style={[
         styles.ring,
-        { width: size, height: size, borderRadius: size / 2, backgroundColor: ink.flatGlassBg },
+        { width: size, height: size, borderRadius: 0, backgroundColor: ink.flatGlassBg },
       ]}
     >
-      {active ? <View style={[styles.core, { width: core, height: core, borderRadius: core / 2, backgroundColor: ink.accent }]} /> : null}
+      {active ? <View style={[styles.core, { width: core, height: core, borderRadius: 0, backgroundColor: ink.accent }]} /> : null}
       <View style={styles.iconBox} pointerEvents="none">
         {React.isValidElement(icon)
           ? React.cloneElement(icon as React.ReactElement<any>, { color: active ? ink.onAccent : ink.icon })

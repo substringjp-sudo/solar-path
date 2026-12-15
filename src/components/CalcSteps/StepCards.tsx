@@ -104,7 +104,7 @@ export const SkyPictureView: React.FC<{ sky: SkyPicture; language: Lang }> = ({ 
   const haloScale = osc(t, 3.6, 2.3, 2.9);
   const haloOp = osc(t, 3.6, 0.45, 0.8);
   return (
-    <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 6 }}>
+    <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 0 }}>
       <Defs>
         <ClipPath id="sc-skypic-clip">
           <Rect x={0} y={0} width={W} height={H} rx={6} />
@@ -180,7 +180,7 @@ export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, lan
   const youRingOp = osc(t, 2.8, 0.65, 0.12);
   const dashFlow = -wrap(t * 14, 12);
   return (
-    <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 6 }}>
+    <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 0 }}>
       <Defs>
         <ClipPath id="sc-skymap-clip">
           <Rect x={0} y={0} width={W} height={H} rx={6} />
@@ -248,7 +248,7 @@ export const SunLineStrip: React.FC<{ map: SkyMap; language: Lang }> = ({ map, l
   const redBaseOp = osc(t, 3.2, 0.6, 0.95);
   return (
     <View>
-      <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 6 }}>
+      <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 0 }}>
         <Defs>
           <ClipPath id="sc-sunline-clip">
             <Rect x={0} y={0} width={W} height={H} rx={6} />
@@ -341,7 +341,7 @@ export const SunLineStrip: React.FC<{ map: SkyMap; language: Lang }> = ({ map, l
 };
 
 const useStyles = makeStyles((color) => ({
-  card: { backgroundColor: color.panel, borderRadius: 10, padding: 10 },
+  card: { backgroundColor: color.panel, borderRadius: 0, padding: 10 },
   cardInset: { backgroundColor: color.fill },
   cardKey: { backgroundColor: color.accentSoft },
   cardRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -354,8 +354,8 @@ const useStyles = makeStyles((color) => ({
   rowText: { fontFamily: mono, fontSize: 11, color: color.text },
   resultRows: { marginTop: 6, marginLeft: 24 },
   barRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  barTrack: { flex: 1, height: 6, borderRadius: 3, backgroundColor: color.border, overflow: 'hidden' },
-  barFill: { height: 6, borderRadius: 3, backgroundColor: color.accent },
+  barTrack: { flex: 1, height: 6, borderRadius: 0, backgroundColor: color.border, overflow: 'hidden' },
+  barFill: { height: 6, borderRadius: 0, backgroundColor: color.accent },
   barText: { fontFamily: mono, fontSize: 13, fontWeight: '700', color: color.text },
   note: { fontSize: 11, color: color.textDim },
   hint: { fontSize: 11, color: color.textMute },

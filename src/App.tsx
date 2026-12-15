@@ -608,7 +608,7 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, R
           <TouchableOpacity
             onPress={this.handleReset}
             activeOpacity={0.8}
-            style={{ backgroundColor: '#2563EB', paddingHorizontal: 20, paddingVertical: 11, borderRadius: 10 }}
+            style={{ backgroundColor: '#2563EB', paddingHorizontal: 20, paddingVertical: 11, borderRadius: 0 }}
           >
             <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '600' }}>
               {L3(language, '다시 불러오기', 'Reload', '再読み込み')}
@@ -671,7 +671,7 @@ const useStyles = makeStyles((color) => ({
   savedModal: {
     width: '100%',
     maxHeight: '75%',
-    borderRadius: 4,
+    borderRadius: 0,
     borderWidth: 1,
     overflow: 'hidden',
     padding: 18,
@@ -772,7 +772,7 @@ const useStyles = makeStyles((color) => ({
   glassContainer: {
     width: '100%',
     backgroundColor: 'rgba(9, 13, 24, 0.88)',
-    borderRadius: 4,
+    borderRadius: 0,
     borderWidth: 1,
     borderColor: color.borderStrong,
     paddingVertical: 16,
@@ -788,13 +788,13 @@ const useStyles = makeStyles((color) => ({
     width: '100%',
     height: 4,
     backgroundColor: color.border,
-    borderRadius: 2,
+    borderRadius: 0,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
     backgroundColor: color.accent,
-    borderRadius: 2,
+    borderRadius: 0,
     shadowColor: '#38BDF8',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.8,

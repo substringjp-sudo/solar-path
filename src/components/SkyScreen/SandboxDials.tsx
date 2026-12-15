@@ -309,10 +309,10 @@ const styles = StyleSheet.create({
   dialCol: { alignItems: 'center', gap: 2, minWidth: 28 },
   dialLabel: { fontFamily: mono, fontSize: 8, letterSpacing: 0.3, color: DARK.textMute },
   dialValue: { fontFamily: mono, fontSize: 9, fontWeight: '700', color: DARK.text },
-  track: { position: 'absolute', top: 0, width: 4, borderRadius: 2, backgroundColor: DARK.border },
-  trackFill: { position: 'absolute', width: 4, borderRadius: 2, backgroundColor: DARK.accentLine },
+  track: { position: 'absolute', top: 0, width: 4, borderRadius: 0, backgroundColor: DARK.border },
+  trackFill: { position: 'absolute', width: 4, borderRadius: 0, backgroundColor: DARK.accentLine },
   tick: { position: 'absolute', left: 5, right: 5, height: 1, backgroundColor: DARK.borderStrong },
-  knob: { position: 'absolute', width: KNOB, height: KNOB, borderRadius: KNOB / 2, backgroundColor: DARK.accent },
+  knob: { position: 'absolute', width: KNOB, height: KNOB, borderRadius: 0, backgroundColor: DARK.accent },
   stick: {
     width: STICK, height: STICK, borderRadius: STICK / 2,
     backgroundColor: DARK.overlay, borderWidth: 0,

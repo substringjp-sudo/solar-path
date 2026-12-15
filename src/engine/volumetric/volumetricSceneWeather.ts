@@ -1255,6 +1255,10 @@ export function runVolStage2(c: VolC2) {
     ci.temporalAlpha = vst.accumActive ? Math.max(0.06, Math.min(0.4, opt.cloudAccum)) : 0.25;
     ci.camMotion = vst.customCamMotion;
 
+    const aspect = Math.max(0.25, Math.min(4, vst.viewW / Math.max(1, vst.viewH)));
+    uFrame.jitterGrid.set(Math.round(480 * aspect), 480);
+    ci.jitterGrid = uFrame.jitterGrid;
+
     const outTex = customCloudPass.render(renderer, ci);
     uFrame.overlay.map = outTex;
     aerial.overlay = uFrame.overlay;

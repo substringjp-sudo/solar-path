@@ -303,7 +303,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
 
   const resolvedRadius = useMemo(() => {
     const flat = StyleSheet.flatten(style);
-    return typeof flat?.borderRadius === 'number' ? flat.borderRadius : TOUCH / 2;
+    return typeof flat?.borderRadius === 'number' ? flat.borderRadius : 0;
   }, [style]);
 
   const rims = useMemo(
@@ -467,15 +467,15 @@ export const GlassSurface: React.FC<Props> = React.memo(({
 });
 
 const styles = StyleSheet.create({
-  base: { overflow: 'hidden', borderWidth: 0, borderRadius: TOUCH / 2 },
+  base: { overflow: 'hidden', borderWidth: 0, borderRadius: 0 },
   flatBase: {
     overflow: 'hidden',
-    borderRadius: TOUCH / 2,
+    borderRadius: 0,
     borderWidth: StyleSheet.hairlineWidth,
   },
   frostBase: {
     overflow: 'hidden',
-    borderRadius: TOUCH / 2,
+    borderRadius: 0,
     borderWidth: StyleSheet.hairlineWidth,
   },
   topSheen: {

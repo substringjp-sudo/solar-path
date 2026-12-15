@@ -9,11 +9,12 @@ import { Moon, Sun, Timer } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassChip } from '../glass/GlassChip';
 import { ValueDialStrip } from '../glass/ValueDialStrip';
+import { GenericSlider } from '../GenericSlider';
 import { AstroSettingsPanel } from '../AstroCamera/AstroSettingsPanel';
 import { AstroForecastBanner } from '../AstroCamera/AstroForecastBanner';
 import { TimelapsePanel } from '../AstroCamera/TimelapsePanel';
 import { MiniFilterRingIcon } from '../AstroCamera/CameraLensZoomSection';
-import { space, tint, type } from '../../theme/tokens';
+import { mono, space, tint, type } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
@@ -174,27 +175,47 @@ export const SandboxShootPanel: React.FC<Props> = ({
               '指定距離の稜線にピントを合わせ、上下を大口径ボケでぼかします。',
             )}
           </Text>
-          <View style={styles.chipRow}>
-            {[300, 800, 1200, 2500, 5000].map(dist => (
-              <GlassChip
-                key={dist}
-                label={dist >= 1000 ? `${(dist / 1000).toFixed(1)}km` : `${dist}m`}
-                mono
-                active={gearBag.focusDistM === dist}
-                onPress={() => onChangeGearBag(s => ({ ...s, focusDistM: dist }))}
-              />
-            ))}
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={styles.sliderLabel}>{L3(language, '초점 거리', 'FOCUS DISTANCE', '焦点距離')}</Text>
+              <Text style={styles.sliderVal}>
+                {gearBag.focusDistM >= 1000 ? `${(gearBag.focusDistM / 1000).toFixed(1)}km` : `${gearBag.focusDistM}m`}
+              </Text>
+            </View>
+            <GenericSlider
+              thin
+              value={((gearBag.focusDistM - 300) / (5000 - 300)) * 100}
+              onChange={p => {
+                const dist = Math.round((300 + (p / 100) * (5000 - 300)) / 50) * 50;
+                onChangeGearBag(s => ({ ...s, focusDistM: Math.max(300, Math.min(5000, dist)) }));
+              }}
+            >
+              <Text style={styles.knobTxt}>
+                {gearBag.focusDistM >= 1000 ? `${(gearBag.focusDistM / 1000).toFixed(1)}km` : `${gearBag.focusDistM}m`}
+              </Text>
+            </GenericSlider>
+          </View>
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={styles.sliderLabel}>{L3(language, '틸트 각도', 'TILT PITCH', 'チルト角')}</Text>
+              <Text style={styles.sliderVal}>
+                {gearBag.tiltPitchDeg > 0 ? '+' : ''}{gearBag.tiltPitchDeg}°
+              </Text>
+            </View>
+            <GenericSlider
+              thin
+              value={((gearBag.tiltPitchDeg + 16) / 32) * 100}
+              onChange={p => {
+                const tp = Math.round(-16 + (p / 100) * 32);
+                onChangeGearBag(s => ({ ...s, tiltPitchDeg: Math.max(-16, Math.min(16, tp)) }));
+              }}
+            >
+              <Text style={styles.knobTxt}>
+                {gearBag.tiltPitchDeg > 0 ? '+' : ''}{gearBag.tiltPitchDeg}°
+              </Text>
+            </GenericSlider>
           </View>
           <View style={styles.chipRow}>
-            {[-12, 0, 8, 16].map(tp => (
-              <GlassChip
-                key={tp}
-                label={`${L3(language, '틸트', 'Tilt', '傾')} ${tp > 0 ? '+' : ''}${tp}°`}
-                mono
-                active={gearBag.tiltPitchDeg === tp}
-                onPress={() => onChangeGearBag(s => ({ ...s, tiltPitchDeg: tp }))}
-              />
-            ))}
             {([1.4, 2.0, 2.8, 4.0] as const).map(f => (
               <GlassChip
                 key={f}
@@ -218,16 +239,21 @@ export const SandboxShootPanel: React.FC<Props> = ({
               '地平線を基準に遠くの稜線や太陽・月を望遠圧縮して引き寄せます。',
             )}
           </Text>
-          <View style={styles.chipRow}>
-            {[1.25, 1.55, 1.85, 2.2].map(z => (
-              <GlassChip
-                key={z}
-                label={`${z.toFixed(2)}×`}
-                mono
-                active={Math.abs(gearBag.dollyFarZoom - z) < 0.05}
-                onPress={() => onChangeGearBag(s => ({ ...s, dollyFarZoom: z }))}
-              />
-            ))}
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={styles.sliderLabel}>{L3(language, '원경 압축 배율', 'FAR COMPRESSION', '遠景圧縮倍率')}</Text>
+              <Text style={styles.sliderVal}>{gearBag.dollyFarZoom.toFixed(2)}×</Text>
+            </View>
+            <GenericSlider
+              thin
+              value={((gearBag.dollyFarZoom - 1.2) / 1.0) * 100}
+              onChange={p => {
+                const z = Math.round((1.2 + (p / 100) * 1.0) * 20) / 20;
+                onChangeGearBag(s => ({ ...s, dollyFarZoom: Math.max(1.2, Math.min(2.2, z)) }));
+              }}
+            >
+              <Text style={styles.knobTxt}>{gearBag.dollyFarZoom.toFixed(2)}×</Text>
+            </GenericSlider>
           </View>
         </View>
       )}
@@ -303,15 +329,22 @@ export const SandboxShootPanel: React.FC<Props> = ({
               active={gearBag.gndMode === 'standard'}
               onPress={() => onChangeGearBag(s => ({ ...s, gndMode: 'standard' }))}
             />
-            {[1.0, 1.8, 2.5, 3.5].map(ev => (
-              <GlassChip
-                key={ev}
-                label={`-${ev.toFixed(1)}EV`}
-                mono
-                active={Math.abs(gearBag.gndStops - ev) < 0.15}
-                onPress={() => onChangeGearBag(s => ({ ...s, gndStops: ev }))}
-              />
-            ))}
+          </View>
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={styles.sliderLabel}>{L3(language, '감광 농도', 'GND STOPS', '減光量')}</Text>
+              <Text style={styles.sliderVal}>-{gearBag.gndStops.toFixed(1)}EV</Text>
+            </View>
+            <GenericSlider
+              thin
+              value={((gearBag.gndStops - 0.5) / 3.5) * 100}
+              onChange={p => {
+                const ev = Math.round((0.5 + (p / 100) * 3.5) * 10) / 10;
+                onChangeGearBag(s => ({ ...s, gndStops: Math.max(0.5, Math.min(4.0, ev)) }));
+              }}
+            >
+              <Text style={styles.knobTxt}>-{gearBag.gndStops.toFixed(1)}EV</Text>
+            </GenericSlider>
           </View>
         </View>
       )}
@@ -326,20 +359,18 @@ export const SandboxShootPanel: React.FC<Props> = ({
               'CPL偏光: 散乱光をカットし、空の深みと雲のコントラストを強めます。',
             )}
           </Text>
-          <View style={styles.chipRow}>
-            {[
-              { v: 0.4, label: '40%' },
-              { v: 0.78, label: '75%' },
-              { v: 1.0, label: '100%' },
-            ].map(p => (
-              <GlassChip
-                key={p.v}
-                label={`CPL ${p.label}`}
-                mono
-                active={Math.abs(gearBag.cplStrength - p.v) < 0.12}
-                onPress={() => onChangeGearBag(s => ({ ...s, cplStrength: p.v }))}
-              />
-            ))}
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={styles.sliderLabel}>{L3(language, 'CPL 편광 강도', 'CPL STRENGTH', 'CPL強度')}</Text>
+              <Text style={styles.sliderVal}>{Math.round(gearBag.cplStrength * 100)}%</Text>
+            </View>
+            <GenericSlider
+              thin
+              value={gearBag.cplStrength * 100}
+              onChange={p => onChangeGearBag(s => ({ ...s, cplStrength: Math.round(p) / 100 }))}
+            >
+              <Text style={styles.knobTxt}>{Math.round(gearBag.cplStrength * 100)}%</Text>
+            </GenericSlider>
           </View>
         </View>
       )}
@@ -355,7 +386,7 @@ export const SandboxShootPanel: React.FC<Props> = ({
             )}
           </Text>
           <ValueDialStrip
-            label={L3(language, 'ND 장노출 촬영 시간 (좌우 스크롤)', 'ND EXPOSURE DURATION (SCROLL)', 'ND長露光時間（左右スクロール）')}
+            label={L3(language, 'ND 장노출 촬영 시간', 'ND EXPOSURE DURATION', 'ND長露光時間')}
             valueText={`${gearBag.ndDurationSec}s`}
             options={ND_DURATION_STEPS.map(sec => ({
               value: sec,
@@ -378,20 +409,25 @@ export const SandboxShootPanel: React.FC<Props> = ({
               '霞・山水: (-)は稜線ごとに水墨画の霞を重ね、(+)は霞を除去して鮮明にします。',
             )}
           </Text>
-          <View style={styles.chipRow}>
-            {[
-              { v: -0.8, label: L3(language, '진한 산수화', 'Deep Ink', '濃山水') },
-              { v: -0.4, label: L3(language, '은은한 안개', 'Soft Mist', '薄霞') },
-              { v: 0.55, label: L3(language, '선명 Dehaze', 'Dehaze', '霞除去') },
-              { v: 0.95, label: L3(language, '강한 Dehaze', 'Clear+', '強除去') },
-            ].map(p => (
-              <GlassChip
-                key={p.v}
-                label={p.label}
-                active={Math.abs(gearBag.dehazeStrength - p.v) < 0.12}
-                onPress={() => onChangeGearBag(s => ({ ...s, dehazeStrength: p.v }))}
-              />
-            ))}
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={styles.sliderLabel}>{L3(language, '산수 안개 ↔ 연무 제거', 'INK MIST ↔ DEHAZE', '山水霞 ↔ 霞除去')}</Text>
+              <Text style={styles.sliderVal}>
+                {gearBag.dehazeStrength >= 0 ? '+' : ''}{Math.round(gearBag.dehazeStrength * 100)}%
+              </Text>
+            </View>
+            <GenericSlider
+              thin
+              value={((gearBag.dehazeStrength + 1) / 2) * 100}
+              onChange={p => {
+                const v = Math.round((-1 + (p / 100) * 2) * 20) / 20;
+                onChangeGearBag(s => ({ ...s, dehazeStrength: Math.max(-1, Math.min(1, v)) }));
+              }}
+            >
+              <Text style={styles.knobTxt}>
+                {gearBag.dehazeStrength >= 0 ? '+' : ''}{Math.round(gearBag.dehazeStrength * 100)}%
+              </Text>
+            </GenericSlider>
           </View>
         </View>
       )}
@@ -430,20 +466,18 @@ export const SandboxShootPanel: React.FC<Props> = ({
               '光害カット: 地平線付近の黄色い都市光害を抑え、夜空本来の色を取り戻します。',
             )}
           </Text>
-          <View style={styles.chipRow}>
-            {[
-              { v: 0.45, label: '45%' },
-              { v: 0.75, label: '75%' },
-              { v: 1.0, label: '100%' },
-            ].map(p => (
-              <GlassChip
-                key={p.v}
-                label={p.label}
-                mono
-                active={Math.abs(gearBag.lightPollutionStrength - p.v) < 0.12}
-                onPress={() => onChangeGearBag(s => ({ ...s, lightPollutionStrength: p.v }))}
-              />
-            ))}
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={styles.sliderLabel}>{L3(language, '광해 차단 강도', 'NOTCH STRENGTH', '光害カット強度')}</Text>
+              <Text style={styles.sliderVal}>{Math.round(gearBag.lightPollutionStrength * 100)}%</Text>
+            </View>
+            <GenericSlider
+              thin
+              value={gearBag.lightPollutionStrength * 100}
+              onChange={p => onChangeGearBag(s => ({ ...s, lightPollutionStrength: Math.round(p) / 100 }))}
+            >
+              <Text style={styles.knobTxt}>{Math.round(gearBag.lightPollutionStrength * 100)}%</Text>
+            </GenericSlider>
           </View>
         </View>
       )}
@@ -473,20 +507,18 @@ export const SandboxShootPanel: React.FC<Props> = ({
               '夕焼色ロック: 黄金〜深紅の夕焼け色温度とフィルム調の階調を強調します。',
             )}
           </Text>
-          <View style={styles.chipRow}>
-            {[
-              { v: 0.45, label: '45%' },
-              { v: 0.72, label: '75%' },
-              { v: 1.0, label: '100%' },
-            ].map(p => (
-              <GlassChip
-                key={p.v}
-                label={p.label}
-                mono
-                active={Math.abs(gearBag.wbStrength - p.v) < 0.12}
-                onPress={() => onChangeGearBag(s => ({ ...s, wbStrength: p.v }))}
-              />
-            ))}
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={styles.sliderLabel}>{L3(language, '노을 색감 강도', 'SUNSET WB STRENGTH', '夕焼色強度')}</Text>
+              <Text style={styles.sliderVal}>{Math.round(gearBag.wbStrength * 100)}%</Text>
+            </View>
+            <GenericSlider
+              thin
+              value={gearBag.wbStrength * 100}
+              onChange={p => onChangeGearBag(s => ({ ...s, wbStrength: Math.round(p) / 100 }))}
+            >
+              <Text style={styles.knobTxt}>{Math.round(gearBag.wbStrength * 100)}%</Text>
+            </GenericSlider>
           </View>
         </View>
       )}
@@ -679,7 +711,7 @@ const useStyles = makeStyles((DARK) => ({
     marginHorizontal: 10,
     marginTop: 6,
     padding: 3,
-    borderRadius: 12,
+    borderRadius: 0,
     backgroundColor: DARK.panel,
     gap: 4,
   },
@@ -690,7 +722,7 @@ const useStyles = makeStyles((DARK) => ({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    borderRadius: 9,
+    borderRadius: 0,
     position: 'relative',
   },
   tabItemActive: {
@@ -720,14 +752,14 @@ const useStyles = makeStyles((DARK) => ({
   gearCard: {
     marginTop: 4,
     padding: 12,
-    borderRadius: 14,
+    borderRadius: 0,
     borderWidth: 0,
     backgroundColor: DARK.panel,
     gap: 8,
   },
   tuneBox: {
     padding: 10,
-    borderRadius: 12,
+    borderRadius: 0,
     borderWidth: 0,
     backgroundColor: DARK.panelRaised,
     gap: 6,
@@ -738,4 +770,9 @@ const useStyles = makeStyles((DARK) => ({
     fontSize: 11,
     lineHeight: 15,
   },
+  sliderBlock: { gap: 2 },
+  sliderHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sliderLabel: { fontFamily: mono, fontSize: 10, color: DARK.textDim, letterSpacing: 0.4 },
+  sliderVal: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.accent },
+  knobTxt: { fontFamily: mono, fontSize: 10, fontWeight: '700', color: DARK.text },
 }));

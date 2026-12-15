@@ -173,7 +173,7 @@ export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, langu
       <View style={{ marginTop: 6 }}>
         <ValueDialStrip
           testID="tl-duration-dial"
-          label={L3(language, '촬영 시간 (구간 · 좌우 스크롤)', 'SHOOT DURATION (SCROLL)', '撮影時間（左右スクロール）')}
+          label={L3(language, '촬영 시간', 'SHOOT DURATION', '撮影時間')}
           valueText={`${durationLabel(totalMin, language)} (${subtitle})`}
           options={durationOptions}
           selectedValue={totalMin}
@@ -183,7 +183,7 @@ export const TimelapsePanel: React.FC<Props> = ({ visible, inline = false, langu
       <View style={{ marginTop: 6 }}>
         <ValueDialStrip
           testID="tl-video-dial"
-          label={L3(language, '동영상 길이 (좌우 스크롤)', 'VIDEO LENGTH (SCROLL)', '動画の長さ（左右スクロール）')}
+          label={L3(language, '동영상 길이', 'VIDEO LENGTH', '動画の長さ')}
           valueText={`${videoSec}${L3(language, '초', 's', '秒')} · ${Math.round(plan.speedup)}×`}
           options={videoSecOptions}
           selectedValue={videoSec}
@@ -273,7 +273,7 @@ const styles = StyleSheet.create({
   cell: { flex: 1, minWidth: 0, backgroundColor: 'rgba(255,255,255,0.08)', padding: 6, borderRadius: radius.sm },
   cellLabel: { fontFamily: mono, fontSize: 10, color: TEXT, ...glassTextShadow },
   cellValue: { fontFamily: mono, fontSize: 13, fontWeight: '700', color: TEXT, ...glassTextShadow },
-  closeBtn: { width: 44, minHeight: 44, borderRadius: 22, paddingHorizontal: 0 },
+  closeBtn: { width: 44, minHeight: 44, borderRadius: 0, paddingHorizontal: 0 },
   scroll: { flexGrow: 0, flexShrink: 1 },
   scrollContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 6 },
   label: { fontFamily: mono, fontSize: 10, letterSpacing: 0.8, color: TEXT, ...glassTextShadow },
@@ -286,5 +286,5 @@ const styles = StyleSheet.create({
   peakLine: { fontFamily: mono, fontSize: 12, color: TEXT, ...glassTextShadow },
   note: { fontSize: 11, color: TEXT, ...glassTextShadow },
   actions: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  btn: { flex: 1, minHeight: 44, borderRadius: 22 },
+  btn: { flex: 1, minHeight: 44, borderRadius: 0 },
 });

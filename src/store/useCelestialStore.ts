@@ -190,6 +190,8 @@ interface CelestialState extends ClockState {
   /** 시뮬레이션 화질 모드 — 'high'(기본 고화질) | 'low'(도트 384줄 기반 저사양 모드). 저장합니다. */
   graphicsQuality: 'high' | 'low';
   setGraphicsQuality: (q: 'high' | 'low') => void;
+  simResolution: number;
+  setSimResolution: (r: number) => void;
   /**
    * 전문가 모드 (2026-11-19, docs/SANDBOX_MODE_PLAN.md 2.4). 꺼짐(기본)이면 하늘 화면이 초보자용으로 덜어낸 모습이고,
    * 켜면 지금까지의 모든 조작(레이어·지구/지도·태양 추적·달력·기상정보·수치)이 그대로 나옵니다.
@@ -332,7 +334,7 @@ interface CelestialState extends ClockState {
 export type { TeleportTarget };
 
 /** 디스크에 저장하는 상태 키(`persist` 의 partialize · migrate 가 같이 씀). */
-const PERSISTED_KEYS = ['location', 'timezoneOffsetHours', 'timezoneLabel', 'savedLocations', 'myPhotos', 'language', 'spaceLayers', 'sunBakePref', 'themeMode', 'statusBarIcon', 'graphicsQuality', 'notifPrefs', 'expertMode', 'onboardingSeen', 'homeCoords', 'savedScenes', 'sampleScenesSeeded', 'seenHints'] as const satisfies readonly (keyof CelestialState)[];
+const PERSISTED_KEYS = ['location', 'timezoneOffsetHours', 'timezoneLabel', 'savedLocations', 'myPhotos', 'language', 'spaceLayers', 'sunBakePref', 'themeMode', 'statusBarIcon', 'graphicsQuality', 'simResolution', 'notifPrefs', 'expertMode', 'onboardingSeen', 'homeCoords', 'savedScenes', 'sampleScenesSeeded', 'seenHints'] as const satisfies readonly (keyof CelestialState)[];
 
 const persistStorage = createDebouncedPersistStorage<any>({
   raw: AsyncStorage,
@@ -377,6 +379,7 @@ export const useCelestialStore = create<CelestialState>()(
       themeMode: 'dark',
       statusBarIcon: 'light',
       graphicsQuality: 'high',
+      simResolution: 0.5,
       notifPrefs: DEFAULT_NOTIF_PREFS,
       expertMode: false,
       onboardingSeen: false,
@@ -648,6 +651,10 @@ export const useCelestialStore = create<CelestialState>()(
       setSpaceLayer: (key, on) => set(st => ({ spaceLayers: { ...st.spaceLayers, [key]: on } })),
       setThemeMode: (mode) => set({ themeMode: mode }),
       setStatusBarIcon: (icon) => set({ statusBarIcon: icon }),
+      setSimResolution: (r) => {
+        const clamped = Math.round(Math.max(0.25, Math.min(1, r)) * 100) / 100;
+        set((s) => ({ simResolution: clamped, skySettings: { ...s.skySettings, volumetricRes: clamped } }));
+      },
       setGraphicsQuality: (q) => set((state) => ({
         graphicsQuality: q,
         skySettings: {
@@ -973,13 +980,19 @@ export const useCelestialStore = create<CelestialState>()(
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<CelestialState>;
         const gq = p.graphicsQuality === 'low' ? 'low' : 'high';
+        const simRes =
+          typeof p.simResolution === 'number' && Number.isFinite(p.simResolution)
+            ? Math.max(0.25, Math.min(1, p.simResolution))
+            : 0.5;
         return {
           ...current,
           ...p,
           graphicsQuality: gq,
+          simResolution: simRes,
           skySettings: {
             ...current.skySettings,
             pixelArtRows: gq === 'low' ? 384 : 0,
+            volumetricRes: simRes,
           },
           savedScenes: sanitizeScenes(p.savedScenes),
           spaceLayers: { ...DEFAULT_SPACE_LAYERS, ...(p.spaceLayers ?? {}) },

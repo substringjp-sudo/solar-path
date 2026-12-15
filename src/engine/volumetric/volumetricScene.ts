@@ -413,7 +413,11 @@ export async function createVolumetricScene(
       if ((globalThis as { __volProbeSamplers?: boolean }).__volProbeSamplers && !vst.isInteracting && (vst.samplerProbeN++ & 127) === 0) {
         probeSamplers();
       }
-      (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('groundGrainCell')!.value = Math.min(1.5, Math.max(1.0, 0.5 / Math.max(0.25, clouds.resolutionScale)));
+      const aspect = Math.max(0.25, Math.min(4, vst.viewW / Math.max(1, vst.viewH)));
+    uFrame.jitterGrid.set(Math.round(480 * aspect), 480);
+    const auNow = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
+    auNow.get('groundGrainCell')!.value = 1.0;
+    (auNow.get('jitterGrid')!.value as { copy(v: typeof uFrame.jitterGrid): void }).copy(uFrame.jitterGrid);
       const meterEvery = vst.isInteracting ? 2 : undefined;
       const needSplitTone = Boolean(meterActive && (exposureMeter.gpu || exposureMeter.willCapture(meterEvery)));
       const prevAutoClear = renderer.autoClear;

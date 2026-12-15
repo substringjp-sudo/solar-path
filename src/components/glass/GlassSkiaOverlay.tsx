@@ -40,7 +40,7 @@ float sdRoundedBox(float2 p, float2 b, float r) {
 
 half4 main(float2 fragCoord) {
   float2 halfSize = max(uSize * 0.5, float2(1.0));
-  float r = clamp(uRadius, 1.0, min(halfSize.x, halfSize.y));
+  float r = clamp(uRadius, 0.0, min(halfSize.x, halfSize.y));
   float2 p = fragCoord - halfSize;
 
   float d = sdRoundedBox(p, halfSize, r);

@@ -14,7 +14,7 @@ import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
 import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL } from './volSurfaceCloudGlsl';
 export const GROUND_GRAIN_GLSL = [
-  'uniform float groundGrain;', 'uniform float groundGrainCell;',
+  'uniform float groundGrain;', 'uniform float groundGrainCell;', 'uniform vec2 jitterGrid;',
   'uvec2 vgPcg(uvec2 v) {',
   '  v = v * 1664525u + 1013904223u;',
   '  v.x += v.y * 1664525u; v.y += v.x * 1664525u;',
@@ -223,6 +223,7 @@ export function patchAerialAtmosphereEffect(
       '  const vec3 camPosKm, const vec3 rayDir, const float rCam,',
       '  const float baseKm, const float thickKm, const float tauV, const float densPow, const float isIce, const float coverFb,',
       '  const vec4 wMask, const vec4 mMask, const vec2 wDrift, const vec2 mDrift, const vec2 dKm, const float lutCol,',
+      '  const vec2 screenUv,',
       '  inout vec3 accRgb, inout float accAlpha, inout float firstHitKm',
       ') {',
       '  if (baseKm < -0.5 || tauV <= 1e-4) return;',
@@ -279,7 +280,7 @@ export function patchAerialAtmosphereEffect(
       '    if (dens > 0.005) dens = mix(farFl, 1.0, dens);',
       '    // 100 km 너머 원거리 2D 구름 껍질: 내부는 차분하게 누르고, 외곽 실루엣(0.05..0.48)에만 거리 감쇠된 점묘 디더링을 집중해 원근감을 살립니다.',
       '    float fEdgeN = sin(dot(planeKm + dKm, vec2(1.73, 1.11))) * 0.5 + sin(dot(planeKm + dKm, vec2(-2.91, 2.37))) * 0.3 + sin(dot(planeKm + dKm, vec2(5.13, -4.19))) * 0.2;',
-      '    vec2 fP0 = floor(gl_FragCoord.xy);',
+      '    vec2 fP0 = floor(screenUv * jitterGrid);',
       '    float fIgn = fract(52.9829189 * fract(0.06711056 * fP0.x + 0.00583715 * fP0.y)) * 2.0 - 1.0;',
       '    float fEdgeBand = 1.0 - smoothstep(0.05, 0.48, dens);',
       '    float fDistDamp = exp(-max(d - 100.0, 0.0) / 140.0);',
@@ -513,7 +514,7 @@ export function patchAerialAtmosphereEffect(
       '                + (smoothstep(0.68, 0.96, hU0) - smoothstep(0.68, 0.96, 1.0 - hU0));',
       '  return clamp(impC0 * 0.95 + impArm0 * 0.65, -1.35, 1.35);',
       '}',
-      'void volEvalAerosolCurtain(vec3 camPosKm, vec3 rayDir, vec3 upDir, vec3 sunDir, float maxDistKm, float terShKm, out float outLit, out float outContrast) {',
+      'void volEvalAerosolCurtain(vec3 camPosKm, vec3 rayDir, vec3 upDir, vec3 sunDir, float maxDistKm, float terShKm, vec2 screenUv, out float outLit, out float outContrast) {',
       '  float effShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '  float meanT = clamp(1.0 - 0.78 * effShade, 0.08, 0.95);',
       '  outLit = meanT; outContrast = 0.0;',
@@ -540,8 +541,7 @@ export function patchAerialAtmosphereEffect(
       '  float sinV = dot(rayDir, upDir);',
       '  float spanKm = clamp(min(maxDistKm, 16.0), 0.35, 16.0);',
       '  float muS = max(sinSun, 0.035);',
-      '  float cellDiv = groundGrain > 0.5 ? max(1.0, groundGrainCell) : 1.0;',
-      '  vec2 p0 = floor(gl_FragCoord.xy / cellDiv);',
+      '  vec2 p0 = floor(screenUv * jitterGrid);',
       '  float jitter = fract(52.9829189 * fract(0.06711056 * p0.x + 0.00583715 * p0.y));',
       '  float wSum = 0.0, litSum = 0.0, litSqSum = 0.0;',
       '  float denom = max(1.0, stepsF);',
@@ -705,7 +705,7 @@ export function patchAerialAtmosphereEffect(
       '            }',
       ...VOL_WATER_BODY_GLINT_GLSL,
       '            float seaStippleFade = 1.0 - smoothstep(2.5, 10.0, vtKm);',
-      '            vtRad *= 1.0 + volCrossStipple(gl_FragCoord.xy) * 0.036 * seaStippleFade;',
+      '            vtRad *= 1.0 + volCrossStipple(uv * jitterGrid) * 0.036 * seaStippleFade;',
       '          } else {',
       '            // 해 직달(Lambert × 산 능선 그림자 × 3D 볼륨 구름 그림자 vtCloudRel) + 하늘빛과 구름을 뚫은 확산 햇빛(수평면 몫) × 하늘 보임·사면 방향.',
       '            float vtSunH = max(0.0, dot(vtUp, sunDirection));',
@@ -762,10 +762,10 @@ export function patchAerialAtmosphereEffect(
       '            }',
       '            // 5) 볼륨 구름의 0.5x/0.28x 반해상도 십자(+) 중첩 스티플 질감을 땅 알갱이 켜짐 여부와 무관하게 넓은 건물 벽면·지형 표면에 함께 입혀 매끈한 사각형으로 튀지 않게 합니다.',
       '            float stippleFade = 1.0 - smoothstep(2.4, 8.0, vtKm);',
-      '            float crossStipple = volCrossStipple(gl_FragCoord.xy) * stippleFade;',
+      '            float crossStipple = volCrossStipple(uv * jitterGrid) * stippleFade;',
       '            float bldCellGrain = 0.0;',
       '            if (groundGrain > 0.5 && isBld > 0.5) {',
-      '              vec2 bCell = floor(gl_FragCoord.xy / max(1.0, groundGrainCell));',
+      '              vec2 bCell = floor(uv * jitterGrid);',
       '              uvec2 bH = vgPcg(uvec2(ivec2(bCell) + ivec2(8192)));',
       '              float bN = float(bH.x) / 4294967295.0 * 2.0 - 1.0;',
       '              bldCellGrain = bN * (1.0 - smoothstep(1.8, 7.0, vtKm));',
@@ -844,10 +844,10 @@ export function patchAerialAtmosphereEffect(
       '      vec3 accRgb = vec3(0.0);',
       '      float accA = 0.0;',
       '      float firstHit = 0.0;',
-      '      volEvalFarLayer(vCameraPosition, fRd, rCam, farBaseKm.x, farThickKm.x, farTauV.x, farDensPow.x, farIce.x, farCoverFb.x, farWeatherMask[0], farMacroMask[0], vec2(farDriftU.x, farDriftV.x), vec2(farMacroDriftU.x, farMacroDriftV.x), vec2(farDriftKmU.x, farDriftKmV.x), farLutCol.x, accRgb, accA, firstHit);',
-      '      volEvalFarLayer(vCameraPosition, fRd, rCam, farBaseKm.y, farThickKm.y, farTauV.y, farDensPow.y, farIce.y, farCoverFb.y, farWeatherMask[1], farMacroMask[1], vec2(farDriftU.y, farDriftV.y), vec2(farMacroDriftU.y, farMacroDriftV.y), vec2(farDriftKmU.y, farDriftKmV.y), farLutCol.y, accRgb, accA, firstHit);',
-      '      volEvalFarLayer(vCameraPosition, fRd, rCam, farBaseKm.z, farThickKm.z, farTauV.z, farDensPow.z, farIce.z, farCoverFb.z, farWeatherMask[2], farMacroMask[2], vec2(farDriftU.z, farDriftV.z), vec2(farMacroDriftU.z, farMacroDriftV.z), vec2(farDriftKmU.z, farDriftKmV.z), farLutCol.z, accRgb, accA, firstHit);',
-      '      volEvalFarLayer(vCameraPosition, fRd, rCam, farBaseKm.w, farThickKm.w, farTauV.w, farDensPow.w, farIce.w, farCoverFb.w, farWeatherMask[3], farMacroMask[3], vec2(farDriftU.w, farDriftV.w), vec2(farMacroDriftU.w, farMacroDriftV.w), vec2(farDriftKmU.w, farDriftKmV.w), farLutCol.w, accRgb, accA, firstHit);',
+      '      volEvalFarLayer(vCameraPosition, fRd, rCam, farBaseKm.x, farThickKm.x, farTauV.x, farDensPow.x, farIce.x, farCoverFb.x, farWeatherMask[0], farMacroMask[0], vec2(farDriftU.x, farDriftV.x), vec2(farMacroDriftU.x, farMacroDriftV.x), vec2(farDriftKmU.x, farDriftKmV.x), farLutCol.x, uv, accRgb, accA, firstHit);',
+      '      volEvalFarLayer(vCameraPosition, fRd, rCam, farBaseKm.y, farThickKm.y, farTauV.y, farDensPow.y, farIce.y, farCoverFb.y, farWeatherMask[1], farMacroMask[1], vec2(farDriftU.y, farDriftV.y), vec2(farMacroDriftU.y, farMacroDriftV.y), vec2(farDriftKmU.y, farDriftKmV.y), farLutCol.y, uv, accRgb, accA, firstHit);',
+      '      volEvalFarLayer(vCameraPosition, fRd, rCam, farBaseKm.z, farThickKm.z, farTauV.z, farDensPow.z, farIce.z, farCoverFb.z, farWeatherMask[2], farMacroMask[2], vec2(farDriftU.z, farDriftV.z), vec2(farMacroDriftU.z, farMacroDriftV.z), vec2(farDriftKmU.z, farDriftKmV.z), farLutCol.z, uv, accRgb, accA, firstHit);',
+      '      volEvalFarLayer(vCameraPosition, fRd, rCam, farBaseKm.w, farThickKm.w, farTauV.w, farDensPow.w, farIce.w, farCoverFb.w, farWeatherMask[3], farMacroMask[3], vec2(farDriftU.w, farDriftV.w), vec2(farMacroDriftU.w, farMacroDriftV.w), vec2(farDriftKmU.w, farDriftKmV.w), farLutCol.w, uv, accRgb, accA, firstHit);',
       '      float visA = accA * (1.0 - fOv.a);',
       '      if (visA > 0.004) {',
       // 4개 층을 먼저 알파 합성한 뒤 대표 적중 거리(firstHit)에서 대기 원근(GetSkyRadianceToPoint)을 딱 1번만 계산합니다(4회 → 1회).
@@ -884,7 +884,7 @@ export function patchAerialAtmosphereEffect(
       '      float twMidBand = exp(-max(fSin, 0.0) / 0.19) * smoothstep(-0.02, 0.025, fSin);',
       '      float twAzCore = pow(max(0.0, 0.32 + 0.68 * twCosAz), 2.1);',
       '      float twAzWide = 0.24 + 0.76 * pow(max(0.0, 0.5 + 0.5 * twCosAz), 1.25);',
-      '      vec3 twWarm = (twSunE * 0.035 + twSkyE * 0.24) * (twElBand * twAzCore * vec3(1.42, 0.94, 0.44) + twMidBand * twAzWide * vec3(0.58, 0.54, 0.50));',
+      '      vec3 twWarm = (twSunE * 0.035 + twSkyE * 0.24) * (twElBand * twAzCore * vec3(1.08, 0.98, 0.84) + twMidBand * twAzWide * vec3(0.58, 0.56, 0.54));',
       '      float twOvercast = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '      float twClear = (1.0 - fOv.a) * (1.0 - fCloudAlpha) * (1.0 - skyCanopy) * smoothstep(0.85, 0.25, twOvercast) * clamp(cloudSkyT, 0.0, 1.0);',
       '      outputColor.rgb += twWarm * twWindow * twClear;',
@@ -944,7 +944,7 @@ export function patchAerialAtmosphereEffect(
       '    float k = (groundGrain > 0.5 && kG >= 1e8 && k0 < 1e8) ? k0 : kG;',
       '    if (k < 1e8) hKm = k;',
       '  }',
-      '  float hStipple = volCrossStipple(gl_FragCoord.xy);',
+      '  float hStipple = volCrossStipple(uv * jitterGrid);',
       '  float hGrainMod = clamp(1.0 + hStipple * 0.11, 0.82, 1.18);',
       `  float hH = ${hazeScaleHeightKm.toFixed(2)};`,
       // 2026-11-13 단일 산란을 지수 분포 연무층에서 직접 적분: 햇빛도 그 점까지 연무에 깎임(e^(−τ0·u/μs), u = e^(−h/H)).
@@ -989,7 +989,7 @@ export function patchAerialAtmosphereEffect(
       // 에어로졸 3D 빛커튼(Aerosol Light Curtain): 시선 위 경계층 공기 기둥이 구름 틈새와 산 능선 너머로 받는 직사광 비율(hCurtainLit)과
       // 공간 명암 대비(hCurtainContrast)를 구해 에어로졸의 직사 Mie 전방 산란에 결합합니다.
       '  float hCurtainLit = 1.0, hCurtainContrast = 0.0;',
-      '  volEvalAerosolCurtain(vCameraPosition, hRd, hUp, hNSun, min(hKm, max(hClKm, 4.0)), hTerShKm, hCurtainLit, hCurtainContrast);',
+      '  volEvalAerosolCurtain(vCameraPosition, hRd, hUp, hNSun, min(hKm, max(hClKm, 4.0)), hTerShKm, uv, hCurtainLit, hCurtainContrast);',
       '  #ifdef HAS_SHADOW_LENGTH',
       '  float hExactShKm = texture(shadowLengthBuffer, uv).r;',
       '  float hExactLit = clamp(1.0 - hExactShKm / max(min(hKm, 12.0), 0.2), 0.0, 1.0);',
@@ -1077,6 +1077,7 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('terrainLitOn', new Uniform(0));
     fx.uniforms.set('groundGrain', new Uniform(0));
     fx.uniforms.set('groundGrainCell', new Uniform(2));
+    fx.uniforms.set('jitterGrid', new Uniform(new Vector2(480, 480)));
     fx.uniforms.set('sunRidgeTex', new Uniform(null));
     fx.uniforms.set('sunRidgeOn', new Uniform(0));
     fx.uniforms.set('cloudAirShade', new Uniform(0));

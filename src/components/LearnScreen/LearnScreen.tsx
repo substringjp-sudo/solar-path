@@ -562,7 +562,7 @@ const useStyles = makeStyles((color) => ({
   zoneCard: {
     backgroundColor: color.panel,
     borderWidth: 0,
-    borderRadius: 18,
+    borderRadius: 0,
     padding: space.md + 2,
     gap: space.md,
   },

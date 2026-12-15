@@ -83,7 +83,7 @@ export const EclipseCard: React.FC<Props> = ({ event, language, tzHours }) => {
 };
 
 const styles = StyleSheet.create({
-  card: { borderRadius: 14, padding: 10, gap: 4 },
+  card: { borderRadius: 0, padding: 10, gap: 4 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   title: { flex: 1, fontSize: 12, fontWeight: '700', color: TEXT, ...glassTextShadow },
   status: { fontSize: 12, color: TEXT, ...glassTextShadow },

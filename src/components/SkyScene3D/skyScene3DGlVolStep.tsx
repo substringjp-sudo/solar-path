@@ -62,7 +62,7 @@ export function glStage3(k: GK3) {
         const effRes = isLowSpec ? 1.0 : (volSet.volumetricRes ?? 0.5);
         // 지형·건물·바다 셰이딩(AerialPerspectiveEffect)과 rtLit을 저해상도(기본 0.5×)로 맞춰 1:1 렌더링한 뒤, SceneComposer에서 디더 업스케일합니다.
         const surfaceDitherOn = !isLowSpec && (volSet.volumetricGroundGrain ?? 1) > 0;
-        const volSurfaceScale = surfaceDitherOn ? Math.max(0.45, Math.min(0.65, effRes)) : 1.0;
+        const volSurfaceScale = surfaceDitherOn ? Math.max(0.25, Math.min(1.0, effRes)) : 1.0;
         const toCloudScale = (screenScale: number) => Math.max(0.25, Math.min(1.0, screenScale / volSurfaceScale));
         const volTarget = isLowSpec
           ? composerNow.renderSize()

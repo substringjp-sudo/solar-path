@@ -441,7 +441,7 @@ export function SunCameraDock({ k }: { k: JK }) {
                       setAlignMenuOpen(true);
                     }
                   }}
-                  style={{ width: 48, minHeight: 48, borderRadius: 24, paddingHorizontal: 0 }}
+                  style={{ width: 48, minHeight: 48, borderRadius: 0, paddingHorizontal: 0 }}
                 />
               }
               right={(() => {
@@ -461,7 +461,7 @@ export function SunCameraDock({ k }: { k: JK }) {
                           : L3(language, '현재 방향 고정하기', 'Freeze current direction', '現在の方向を固定')
                     }
                     onPress={handleToggleFreeze}
-                    style={{ width: 48, minHeight: 48, borderRadius: 24, paddingHorizontal: 0 }}
+                    style={{ width: 48, minHeight: 48, borderRadius: 0, paddingHorizontal: 0 }}
                   />
                 );
               })()}

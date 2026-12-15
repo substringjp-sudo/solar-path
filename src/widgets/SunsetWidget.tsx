@@ -50,7 +50,7 @@ export function SunsetWidget({ data, widgetWidth = 280, widgetHeight = 160 }: Su
         height: 'match_parent',
         width: 'match_parent',
         backgroundColor: '#16131A',
-        borderRadius: 20,
+        borderRadius: 0,
         padding: 12,
         flexDirection: 'column',
         justifyContent: 'space-between',
@@ -92,7 +92,7 @@ export function SunsetWidget({ data, widgetWidth = 280, widgetHeight = 160 }: Su
           flex: 1,
           marginTop: 6,
           marginBottom: 6,
-          borderRadius: 14,
+          borderRadius: 0,
           backgroundColor: '#231E2A',
           justifyContent: 'center',
           alignItems: 'center',
@@ -140,7 +140,7 @@ export function SunsetWidget({ data, widgetWidth = 280, widgetHeight = 160 }: Su
           backgroundColor: '#26FF7B54', // ARGB Hex (rgba(255, 123, 84, 0.15) 대신 표준 HEX)
           paddingHorizontal: 10,
           paddingVertical: 6,
-          borderRadius: 10,
+          borderRadius: 0,
           width: 'match_parent',
         }}
       >

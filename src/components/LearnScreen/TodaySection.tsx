@@ -444,7 +444,7 @@ const useStyles = makeStyles((color) => ({
 
   zoneSoon: {
     marginTop: space.xs,
-    borderRadius: 18,
+    borderRadius: 0,
     backgroundColor: color.panel,
     padding: space.md + 2,
     gap: space.md,
@@ -473,7 +473,7 @@ const useStyles = makeStyles((color) => ({
   evNo: {
     width: 22,
     height: 22,
-    borderRadius: 11,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
