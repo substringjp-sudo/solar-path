@@ -45,51 +45,40 @@ function parseRgba(c: string): [number, number, number, number] | null {
   return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] != null ? Number(m[4]) : 1];
 }
 
-function deriveBevelColors(color: string, bevel: ChamferBevel): { tl: string; br: string } {
-  if (bevel === 'flat') return { tl: color, br: color };
+/**
+ * 모든 4면을 안쪽보다 밝은 균일 2px 외곽선 색으로 보정합니다.
+ * - 밝은 활성 버튼에 어두운 대비색이 넘어온 경우에도 안쪽보다 밝은 하이라이트(`rgba(255,255,255,0.58)`)로 통일
+ * - 어두운 카드·비활성 버튼·모달의 반투명 테두리는 한 톤 밝게 보정
+ */
+function resolveBrightBorderColor(color: string): string {
   const parsed = parseRgba(color);
-  if (!parsed) return { tl: color, br: color };
+  if (!parsed) return color;
   const [r, g, b, a] = parsed;
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 
-  let hi: string;
-  let lo: string;
   if (lum < 0.35) {
-    // 밝은 활성 버튼에 어두운 외곽선이 넘어온 경우: 위·왼쪽 밝은 하이라이트, 아래·오른쪽 깊은 그림자
-    hi = 'rgba(255,255,255,0.56)';
-    lo = color;
-  } else if (a >= 0.5) {
-    // 어두운 활성 버튼(예: 행성)에 밝은 외곽선이 넘어온 경우: 위·왼쪽 유지, 아래·오른쪽 어두운 그림자
-    hi = color;
-    lo = 'rgba(4,10,20,0.54)';
-  } else {
-    // 다크 카드·비활성 버튼·모달의 반투명 테두리: 위·왼쪽 밝은 은회색, 아래·오른쪽 어두운 슬레이트
-    const hr = Math.min(255, Math.round(r + 24));
-    const hg = Math.min(255, Math.round(g + 24));
-    const hb = Math.min(255, Math.round(b + 24));
-    const ha = Math.min(0.54, Math.max(0.24, a * 1.48));
-    const lr = Math.round(r * 0.42);
-    const lg = Math.round(g * 0.45);
-    const lb = Math.round(b * 0.52);
-    const la = Math.min(0.38, Math.max(0.20, a * 0.95));
-    hi = `rgba(${hr},${hg},${hb},${ha.toFixed(2)})`;
-    lo = `rgba(${lr},${lg},${lb},${la.toFixed(2)})`;
+    return 'rgba(255,255,255,0.58)';
   }
-
-  return bevel === 'inset' ? { tl: lo, br: hi } : { tl: hi, br: lo };
+  if (a >= 0.5) {
+    return color;
+  }
+  const hr = Math.min(255, Math.round(r + 24));
+  const hg = Math.min(255, Math.round(g + 24));
+  const hb = Math.min(255, Math.round(b + 24));
+  const ha = Math.min(0.54, Math.max(0.26, a * 1.42));
+  return `rgba(${hr},${hg},${hb},${ha.toFixed(2)})`;
 }
 
 export const ChamferBorder: React.FC<ChamferBorderProps> = React.memo(({
   strokeWidth = 2,
   color,
-  bevel = 'raised',
   fill = 'none',
   topOnly = false,
 }) => {
   const s = strokeWidth > 0 ? Math.max(2, Math.round(strokeWidth)) : 0;
   const n = s > 0 ? s : 2;
   const hasFill = Boolean(fill && fill !== 'none');
-  const { tl, br } = s > 0 ? deriveBevelColors(color, bevel) : { tl: color, br: color };
+  const edgeColor = s > 0 ? resolveBrightBorderColor(color) : color;
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -105,14 +94,14 @@ export const ChamferBorder: React.FC<ChamferBorderProps> = React.memo(({
       ) : null}
       {s > 0 ? (
         <>
-          {/* 상단 2px (좌상단 광원 하이라이트 / 양끝 2px 비움) */}
-          <View style={[styles.abs, { top: 0, left: n, right: n, height: s, backgroundColor: tl }]} />
-          {/* 하단 2px (우하단 그림자 / topOnly면 양끝 포함, 아니면 양끝 2px 비움) */}
-          <View style={[styles.abs, { bottom: 0, left: topOnly ? 0 : n, right: topOnly ? 0 : n, height: s, backgroundColor: br }]} />
-          {/* 좌측 2px (좌상단 광원 하이라이트 / 안쪽 90° 직각) */}
-          <View style={[styles.abs, { left: 0, top: n, bottom: topOnly ? 0 : n, width: s, backgroundColor: tl }]} />
-          {/* 우측 2px (우하단 그림자 / 안쪽 90° 직각) */}
-          <View style={[styles.abs, { right: 0, top: n, bottom: topOnly ? 0 : n, width: s, backgroundColor: br }]} />
+          {/* 상단 2px (양끝 2px 비움) */}
+          <View style={[styles.abs, { top: 0, left: n, right: n, height: s, backgroundColor: edgeColor }]} />
+          {/* 하단 2px (topOnly면 양끝 포함, 아니면 양끝 2px 비움) */}
+          <View style={[styles.abs, { bottom: 0, left: topOnly ? 0 : n, right: topOnly ? 0 : n, height: s, backgroundColor: edgeColor }]} />
+          {/* 좌측 2px (안쪽 90° 직각) */}
+          <View style={[styles.abs, { left: 0, top: n, bottom: topOnly ? 0 : n, width: s, backgroundColor: edgeColor }]} />
+          {/* 우측 2px (안쪽 90° 직각) */}
+          <View style={[styles.abs, { right: 0, top: n, bottom: topOnly ? 0 : n, width: s, backgroundColor: edgeColor }]} />
         </>
       ) : null}
     </View>
