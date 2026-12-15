@@ -34,7 +34,26 @@ export const GROUND_GRAIN_GLSL = [
   '}',
 ].join('\n');
 
-export function patchCloudsNanAndAccum(clouds: CloudsEffect): void {
+export function patchShadowPassNan(clouds: CloudsEffect): void {
+  const patch = (mat: { fragmentShader: string; needsUpdate: boolean }, pairs: [string, string][]) => {
+    let src = mat.fragmentShader;
+    for (const [from, to] of pairs) if (src.includes(from)) src = src.replace(from, to);
+    if (src !== mat.fragmentShader) { mat.fragmentShader = src; mat.needsUpdate = true; }
+  };
+  const clean4 = (v: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? vec4(0.0) : ${v})`;
+  const finite4 = (v: string, fallback: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? ${fallback} : ${v})`;
+  patch(clouds.shadowPass.currentMaterial, [
+    ['float frontDepth = min(weightedDistanceSum / transmittanceSum, maxRayDistance);',
+      'float frontDepth = transmittanceSum > 0.0 ? min(weightedDistanceSum / transmittanceSum, maxRayDistance) : min(rayDistance, maxRayDistance);'],
+    ['outputColor = color;', `outputColor = ${clean4('color')};`],
+  ]);
+  patch(clouds.shadowPass.resolveMaterial as unknown as { fragmentShader: string; needsUpdate: boolean }, [
+    ['  outputColor = mix(clippedHistory, current, temporalAlpha);',
+      `  outputColor = mix(clippedHistory, current, temporalAlpha);\n  outputColor = ${finite4('outputColor', clean4('current'))};`],
+  ]);
+}
+
+export function patchCloudsNanAndAccum(clouds: CloudsEffect, skipShadow = false): void {
   // ⚠ takram 0.7.6 의 NaN (2026-10-03) — 해가 낮을 때(웹 하네스에서 해 7° 아래) 그림자 지도·구름 패스가 드물게
   //   NaN 을 내고, 시간 필터(그림자 TAA·구름 시간 업스케일)가 그것을 프레임마다 번지게 해 **화면 전체가 검어졌습니다.**
   //   하나는 찾았습니다: 그림자 광선이 구름층을 수백 km 지나 첫 표본에서 투과율이 0 이 되면 앞면 깊이가
@@ -49,11 +68,7 @@ export function patchCloudsNanAndAccum(clouds: CloudsEffect): void {
     };
     const clean4 = (v: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? vec4(0.0) : ${v})`;
     const clean3 = (v: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? vec3(0.0) : ${v})`;
-    patch(clouds.shadowPass.currentMaterial, [
-      ['float frontDepth = min(weightedDistanceSum / transmittanceSum, maxRayDistance);',
-        'float frontDepth = transmittanceSum > 0.0 ? min(weightedDistanceSum / transmittanceSum, maxRayDistance) : min(rayDistance, maxRayDistance);'],
-      ['outputColor = color;', `outputColor = ${clean4('color')};`],
-    ]);
+    if (!skipShadow) patchShadowPassNan(clouds);
     patch(clouds.cloudsPass.currentMaterial, [
       ['outputColor = color;', `outputColor = ${clean4('color')};`],
       ['outputDepthVelocity = depthVelocity;', `outputDepthVelocity = ${clean3('depthVelocity')};`],
@@ -65,10 +80,6 @@ export function patchCloudsNanAndAccum(clouds: CloudsEffect): void {
     // 장면 전환 두 번째 뒤 알파 0, 그림자 지도나 그 시간 필터 하나만 꺼도 사라지지 않음). 섞은 값이 유한하지 않으면 이번
     // 표본(이미 막은 값)으로 물러납니다 — 이력이 한 프레임에 깨끗해집니다.
     const finite4 = (v: string, fallback: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? ${fallback} : ${v})`;
-    patch(clouds.shadowPass.resolveMaterial as unknown as { fragmentShader: string; needsUpdate: boolean }, [
-      ['  outputColor = mix(clippedHistory, current, temporalAlpha);',
-        `  outputColor = mix(clippedHistory, current, temporalAlpha);\n  outputColor = ${finite4('outputColor', clean4('current'))};`],
-    ]);
     patch(clouds.cloudsPass.resolveMaterial as unknown as { fragmentShader: string; needsUpdate: boolean }, [
       ['  outputColor = mix(clippedColor, currentColor, temporalAlpha);',
         `  outputColor = mix(clippedColor, currentColor, temporalAlpha);\n  outputColor = ${finite4('outputColor', clean4('currentColor'))};`],
@@ -189,7 +200,7 @@ export function patchAerialAtmosphereEffect(
       'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float farSoftShadow;', 'uniform float cloudSkyT;',
       'uniform float hazeOn;', 'uniform float moonLightW;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
       ...SUN_HAZE_AND_CLOUD_SHELL_GLSL,
-      'uniform sampler2D farWeatherTex;', 'uniform float farWeatherOn;',
+      'uniform sampler2D farWeatherTex;', 'uniform float farWeatherOn;', 'uniform float farHorizonOn;',
       'uniform sampler2D farMacroTexAB;', macroPairGlsl('farMacroTexAB', 'farMacroPairAt'), 'uniform float farMacroMix;', macroLutGlsl('farMacroLutU', 'farMacroLutVec'), 'uniform float farMacroOn;', 'uniform float farMacroExtentKm;',
       'uniform mat4 farWeatherMask;', 'uniform mat4 farMacroMask;',
       'uniform vec3 farOriginKm;', 'uniform vec3 farEast;', 'uniform vec3 farNorth;', 'uniform float farTileKm;',
@@ -804,7 +815,7 @@ export function patchAerialAtmosphereEffect(
       '      greyBg *= mix(1.0, clamp(cloudSkyT, 0.08, 1.0), skyCanopy);',
       '      outputColor.rgb = fOv.rgb + greyBg;',
       '    }',
-      '    if (fTer < 0.5 && fOv.a < 0.995 && farBaseKm.x >= -0.5) {',
+      '    if (farHorizonOn > 0.5 && fTer < 0.5 && fOv.a < 0.995 && farBaseKm.x >= -0.5) {',
       '      vec3 accRgb = vec3(0.0);',
       '      float accA = 0.0;',
       '      float firstHit = 0.0;',
@@ -1063,6 +1074,7 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('waterWind', new Uniform(new Vector4(0.866, 0.5, 3.0, 0.0)));
     fx.uniforms.set('farWeatherTex', new Uniform(null));
     fx.uniforms.set('farWeatherOn', new Uniform(0));
+    fx.uniforms.set('farHorizonOn', new Uniform(1));
     fx.uniforms.set('farMacroTexAB', new Uniform(null));
     fx.uniforms.set('farMacroMix', new Uniform(0));
     fx.uniforms.set('farMacroLutU', new Uniform(macroLutVectors(null)));

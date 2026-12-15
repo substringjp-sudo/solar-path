@@ -23,7 +23,7 @@ import { nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/
 import { perfMark } from '../../utils/perf/appPerf';
 import type { VolC2 } from './volumetricSceneBake';
 import { createUnifiedFrameState } from './unifiedFrame';
-import { MacroRingPoint, VolumetricSceneInput, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
+import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
   const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
@@ -741,8 +741,40 @@ export function runVolStage2(c: VolC2) {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (au?.get('farMacroTexAB')) au.get('farMacroTexAB')!.value = simTex;
   };
+  /** 구름 내부 3D 번개 점광원을 관측점 기준 방위·거리·고도(또는 기본 적란운 중심)에 발현합니다. */
+  const triggerLightningImpl = (opts?: LightningTriggerOptions) => {
+    const ls = vst.lightningState;
+    const inp = vst.lastInput;
+    const azDeg = opts?.azimuthDeg ?? (inp ? inp.az + (Math.random() - 0.5) * 34 : 0);
+    const distM = (opts?.distanceKm ?? (6.5 + Math.random() * 9.0)) * 1000;
+    let altM = opts?.altitudeM;
+    if (altM == null) {
+      altM = 3400;
+      for (let i = 0; i < 4; i++) {
+        const g = vst.genLayers[i];
+        const cl = clouds.cloudLayers[i];
+        if (g && (g.genus === 'cb' || g.genus === 'cbanvil') && cl && cl.height > 0) {
+          altM = cl.altitude + cl.height * (0.42 + Math.random() * 0.28);
+          break;
+        }
+      }
+    }
+    const azRad = radians(azDeg);
+    vst.curNue.extractBasis(uFrame.north, uFrame.up, uFrame.east);
+    uFrame.north.normalize(); uFrame.up.normalize(); uFrame.east.normalize();
+    ls.posEcef.copy(uFrame.originM)
+      .addScaledVector(uFrame.north, Math.cos(azRad) * distM)
+      .addScaledVector(uFrame.east, Math.sin(azRad) * distM)
+      .addScaledVector(uFrame.up, altM);
+    ls.radiusM = Math.max(600, opts?.radiusM ?? (1800 + Math.random() * 1400));
+    ls.intensity = Math.max(0.2, opts?.intensity ?? (3.6 + Math.random() * 2.4));
+    ls.ageSec = 0;
+    ls.durationSec = 0.28 + Math.random() * 0.22;
+    ls.flashesLeft = Math.random() < 0.65 ? 1 : 0;
+    ls.active = true;
+  };
   /** opt.cloudEngine === 'custom' 일 때 공유 프레임 상태(uFrame)를 이용해 자체 2패스 볼륨 구름 렌더러를 Zero-GC 로 실행하고 aerial.overlay 를 갱신합니다. */
-  const stepCustomClouds = () => {
+  const stepCustomClouds = (dtSec: number) => {
     if (opt.cloudEngine !== 'custom' || !vst.lastInput) return;
     const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms ?? {};
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
@@ -888,10 +920,118 @@ export function runVolStage2(c: VolC2) {
     ci.diff3D = Number(cu.genusDiff3D?.value ?? 0);
     ci.skyLightScale = clouds.skyLightScale;
     ci.groundBounceScale = clouds.groundBounceScale;
+    // ── 네이티브 +@ 볼륨 물리 파라미터 갱신 (Zero-GC, 기본 프리셋 호환) ──
+    const fx = vst.customFx;
+    let hasCb = false;
+    let hasRainLayer = Boolean(ci.waveOn);
+    let lowestRainBaseM = 1400;
+    let maxCover = 0;
+    for (let i = 0; i < 4; i++) {
+      const g = opt.genus ? vst.genLayers[i] : null;
+      const cl = clouds.cloudLayers[i];
+      const inp = vst.lastInput.layers[i];
+      const activeL = !!(cl && inp && cl.height > 0 && cl.densityScale > 0 && inp.cover > 0);
+      const anvilW = activeL && g ? ((g.genus === 'cb' || g.genus === 'cbanvil') ? 1.0 : (g.genus === 'cg' ? 0.35 : 0)) : 0;
+      uFrame.anvilLanes.setComponent(i, anvilW);
+      if (activeL) {
+        if (inp.cover > maxCover) maxCover = inp.cover;
+        if (g && (g.genus === 'cb' || g.genus === 'cbanvil')) hasCb = true;
+        if (g && (g.genus === 'ns' || g.genus === 'cb')) {
+          hasRainLayer = true;
+          lowestRainBaseM = Math.min(lowestRainBaseM, Math.max(250, cl.altitude));
+        }
+      }
+    }
+    if (ci.waveOn && ci.waveBox && ci.waveBox.y > 100) {
+      lowestRainBaseM = Math.min(lowestRainBaseM, ci.waveBox.y);
+    }
+
+    // 일중 대류 위상 (오후 15시 태양시 정점, 0..1)
+    let convPhase = 0.5;
+    if (fx.convectionPhase === 'auto') {
+      const d = vst.lastInput.date;
+      const solarH = ((d.getUTCHours() + d.getUTCMinutes() / 60 + vst.lastInput.lon / 15) % 24 + 24) % 24;
+      convPhase = 0.25 + 0.70 * Math.exp(-Math.pow((solarH - 15.0) / 4.2, 2));
+    } else if (Number.isFinite(fx.convectionPhase)) {
+      convPhase = Math.max(0, Math.min(1, fx.convectionPhase));
+    }
+
+    // 구름 틈 빛내림 (God Rays): 저고도 태양(2°..32°) + 조각구름(0.25..0.85)에서 보수적 자동 발현
+    let godRayInt = 0;
+    if (fx.godRays === 'auto') {
+      const sa = vst.lastTrueSunAlt;
+      if (sa > 2.0 && sa < 32.0 && maxCover > 0.25 && maxCover < 0.88 && vst.lastDeckT > 0.15 && vst.lastDeckT < 0.88) {
+        const sunW = Math.min(1, (sa - 2.0) / 6.0) * Math.min(1, (32.0 - sa) / 10.0);
+        const gapW = Math.sin(Math.min(1, Math.max(0, (maxCover - 0.25) / 0.63)) * Math.PI);
+        godRayInt = Math.min(0.35, 0.35 * sunW * gapW);
+      }
+    } else if (Number.isFinite(fx.godRays)) {
+      godRayInt = Math.max(0, Math.min(2.0, fx.godRays));
+    }
+
+    // 구름 아래 비기둥/미류운 (Rain Shafts / Virga)
+    let rainInt = 0;
+    if (fx.rainShafts === 'auto') {
+      if (hasRainLayer) rainInt = ci.waveOn ? 0.32 : 0.38;
+    } else if (Number.isFinite(fx.rainShafts)) {
+      rainInt = Math.max(0, Math.min(2.0, fx.rainShafts));
+    }
+
+    // 지형 계곡 운해 + 산악 모자구름
+    uFrame.orographicP.set(
+      Math.max(0, Math.min(1.5, fx.seaOfClouds)),
+      Math.max(60, Math.min(2500, fx.seaOfCloudsCeilingM)),
+      Math.max(0, Math.min(1.5, fx.orographicCap)),
+      Math.max(120, Math.min(900, fx.orographicCapThickM)),
+    );
+
+    // 구름 내부 3D 번개 점광원 자동 트리거 및 이중 깜빡임 감쇠
+    const ls = vst.lightningState;
+    const dtC = Math.max(0, Math.min(0.25, dtSec));
+    if (hasCb && fx.lightningAuto && !ls.active) {
+      ls.nextAutoSec -= dtC;
+      if (ls.nextAutoSec <= 0) {
+        triggerLightningImpl();
+        ls.nextAutoSec = 5.0 + Math.random() * 9.0;
+      }
+    }
+    let boltLum = 0;
+    if (ls.active) {
+      ls.ageSec += dtC;
+      const tN = ls.ageSec / Math.max(0.08, ls.durationSec);
+      if (tN >= 1.0) {
+        if (ls.flashesLeft > 0) {
+          ls.flashesLeft--;
+          ls.ageSec = 0;
+          ls.durationSec = 0.16 + Math.random() * 0.12;
+          ls.intensity *= 0.72;
+          boltLum = ls.intensity;
+        } else {
+          ls.active = false;
+          boltLum = 0;
+        }
+      } else {
+        // 급격한 섬광 상승 + 지수 감쇠 + 미세 깜빡임
+        const rise = Math.min(1, tN / 0.08);
+        const decay = Math.exp(-4.5 * tN);
+        const flicker = 0.78 + 0.22 * Math.sin(tN * 38.0);
+        boltLum = ls.intensity * rise * decay * flicker;
+      }
+    }
+    uFrame.lightningPos.set(ls.posEcef.x, ls.posEcef.y, ls.posEcef.z, ls.radiusM);
+    uFrame.lightningColor.set(0.78, 0.88, 1.0, boltLum);
+
+    ci.godRayIntensity = godRayInt;
+    ci.rainShaftIntensity = rainInt;
+    ci.rainBaseM = lowestRainBaseM;
+    ci.convectionPhase = convPhase;
+    ci.fastScrub = vst.isScrubbing;
+
+    const baseMaxSteps = Math.max(48, Math.min(112, Math.round(clouds.clouds.maxIterationCount * 0.75)));
     ci.maxRayM = clouds.clouds.maxRayDistance;
     ci.minStepM = Math.max(40, clouds.clouds.minStepSize);
-    ci.maxSteps = Math.max(48, Math.min(112, Math.round(clouds.clouds.maxIterationCount * 0.75)));
-    ci.sunSteps = vst.isInteracting || vst.gpuGuardLevel > 0 ? 3 : 4;
+    ci.maxSteps = vst.isScrubbing ? Math.max(32, Math.round(baseMaxSteps * 0.6)) : baseMaxSteps;
+    ci.sunSteps = vst.isScrubbing ? 2 : (vst.isInteracting || vst.gpuGuardLevel > 0 ? 3 : 4);
     ci.temporalUpscale = clouds.temporalUpscale;
     ci.temporalAlpha = vst.accumActive ? Math.max(0.06, Math.min(0.4, opt.cloudAccum)) : 0.25;
     ci.camMotion = vst.customCamMotion;
@@ -907,7 +1047,7 @@ export function runVolStage2(c: VolC2) {
     stepSunBake();
     stepSunSpot(dt);
     stepGpuWeather(dt);
-    stepCustomClouds();
+    stepCustomClouds(dt);
   };
   const applyFar2DState = (plan: WeatherPlan, tex: DataTexture, nue: Matrix4, position: Vector3) => {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
@@ -970,6 +1110,6 @@ export function runVolStage2(c: VolC2) {
     syncFar2DDrift();
   };
 
-  return { MACRO_STEP_SEC, macroTexCache, MACRO_TEX_CACHE_MAX, macroRingSamplesOf, macroSigOf, hasCachedMacroTex, getOrBuildCachedMacroTex, getOrBuildCachedMacroTexAsync, macroMixAt, disposeMacro, macroBuildFields, layerU, applyCastMask, rollAxis, applyRollToUp, placeCamera, moonVec, altOf, MOON_SKY_COLOR, MOON_TERRAIN_COLOR, MOON_CLOUD_COLOR, TWILIGHT_SKY_COLOR, TWILIGHT_TERRAIN_COLOR, TWILIGHT_CLOUD_COLOR, sunAltAt, MOON_FULL, MOON_DIM, moonExposureOf, meterPhysScaleFor, CD_TO_RENDER, MOONLIT_CLOUD_CD, CITY_COLOR, STARLIGHT_SKY_COLOR, STARLIGHT_TERRAIN_COLOR, STAR_SKY_CD, STAR_TERRAIN_CD, applyCityMap, cityTimeF, updateCity, TD_GENUS, overcastGain, baseExposureFor, exposureMeter, SPOT_MIN, sunSpotGoal, exposureFor, stepSunSpot, weatherCache, cellLanesOf, weatherPlan, GPU_WEATHER_TEX_MAX, cacheGet, cachePut, syncFar2DDrift, stepGpuWeather, stepCustomClouds, stepUnifiedFrame, uFrame, applyFar2DState };
+  return { MACRO_STEP_SEC, macroTexCache, MACRO_TEX_CACHE_MAX, macroRingSamplesOf, macroSigOf, hasCachedMacroTex, getOrBuildCachedMacroTex, getOrBuildCachedMacroTexAsync, macroMixAt, disposeMacro, macroBuildFields, layerU, applyCastMask, rollAxis, applyRollToUp, placeCamera, moonVec, altOf, MOON_SKY_COLOR, MOON_TERRAIN_COLOR, MOON_CLOUD_COLOR, TWILIGHT_SKY_COLOR, TWILIGHT_TERRAIN_COLOR, TWILIGHT_CLOUD_COLOR, sunAltAt, MOON_FULL, MOON_DIM, moonExposureOf, meterPhysScaleFor, CD_TO_RENDER, MOONLIT_CLOUD_CD, CITY_COLOR, STARLIGHT_SKY_COLOR, STARLIGHT_TERRAIN_COLOR, STAR_SKY_CD, STAR_TERRAIN_CD, applyCityMap, cityTimeF, updateCity, TD_GENUS, overcastGain, baseExposureFor, exposureMeter, SPOT_MIN, sunSpotGoal, exposureFor, stepSunSpot, weatherCache, cellLanesOf, weatherPlan, GPU_WEATHER_TEX_MAX, cacheGet, cachePut, syncFar2DDrift, stepGpuWeather, triggerLightningImpl, stepCustomClouds, stepUnifiedFrame, uFrame, applyFar2DState };
 }
 export type VolC3 = VolC2 & ReturnType<typeof runVolStage2>;

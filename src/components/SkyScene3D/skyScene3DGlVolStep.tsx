@@ -27,6 +27,7 @@ import type { GK3 } from './skyScene3DGlVolPrep';
 export function glStage3(k: GK3) {
   const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
   const volMotionState = createVolMotionState(), timewarpState = createTimewarpState();
+  let lastVolScrubbing = false;
     const stepVolumetricScene = (
       now: number,
       composerNow: SceneComposerHandle,
@@ -178,6 +179,10 @@ export function glStage3(k: GK3) {
           setVolumetricStatus({ buildingScene: false });
         }
 
+        if (lastVolScrubbing !== isSlidingNow) {
+          lastVolScrubbing = isSlidingNow;
+          vol.setScrubbing?.(isSlidingNow);
+        }
         if (volInteractingRef.current !== isInteractingNow) {
           volInteractingRef.current = isInteractingNow;
           markCameraEvent(isInteractingNow ? 'interactOn' : 'interactOff');

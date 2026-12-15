@@ -581,12 +581,15 @@ export async function runVolStage1(c: VolC1) {
   };
   const syncEngineResources = () => {
     volumetricStats.cloudEngine = opt.cloudEngine;
+    const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
+    if (au?.get('farHorizonOn')) au.get('farHorizonOn')!.value = opt.cloudEngine === 'custom' ? 0 : 1;
     if (opt.cloudEngine === 'custom') {
       releaseBakeRTs();
       shrinkTakramBuffers();
       customCloudPass.setActive(true);
       customCloudPass.setSize(vst.viewW, vst.viewH, clouds.resolutionScale);
     } else {
+      c.ensureTakramShadowPatched();
       customCloudPass.setActive(false);
       ensureTakramAuxNoise();
       clouds.setSize(vst.viewW, vst.viewH);

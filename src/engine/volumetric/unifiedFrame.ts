@@ -57,6 +57,10 @@ export interface UnifiedFrameState {
   readonly macroBand: Vector4;
   readonly cityUp: Vector3;
   readonly hazeP: Vector2;
+  readonly lightningPos: Vector4;
+  readonly lightningColor: Vector4;
+  readonly orographicP: Vector4;
+  readonly anvilLanes: Vector4;
   readonly overlay: { map: Texture };
   readonly cloudInput: CustomCloudRenderInput;
 
@@ -99,6 +103,10 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
   const macroBand = new Vector4(-1, -1, -1, -1);
   const cityUp = new Vector3();
   const hazeP = new Vector2(0, 1);
+  const lightningPos = new Vector4(0, 0, 0, 1200);
+  const lightningColor = new Vector4(0.82, 0.90, 1.0, 0);
+  const orographicP = new Vector4(0, 450, 0, 320);
+  const anvilLanes = new Vector4(0, 0, 0, 0);
   const overlay = { map: initialOverlayTex };
 
   const cloudInput: CustomCloudRenderInput = {
@@ -195,6 +203,15 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     temporalUpscale: true,
     temporalAlpha: 0.25,
     camMotion: 0,
+    lightningPos,
+    lightningColor,
+    godRayIntensity: 0,
+    rainShaftIntensity: 0,
+    rainBaseM: 1200,
+    orographicP,
+    anvilLanes,
+    convectionPhase: 0.5,
+    fastScrub: false,
   };
 
   const state: UnifiedFrameState = {
@@ -242,6 +259,10 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     macroBand,
     cityUp,
     hazeP,
+    lightningPos,
+    lightningColor,
+    orographicP,
+    anvilLanes,
     overlay,
     cloudInput,
 

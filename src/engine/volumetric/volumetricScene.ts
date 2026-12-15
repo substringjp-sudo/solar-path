@@ -50,7 +50,7 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkTakramBuffers, syncEngineResources, stepUnifiedFrame, uFrame, gpuWeatherSim, customCloudPass, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkTakramBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, customCloudPass, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
   /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
   const syncMeterMirror = () => {
     if (!exposureMeter.gpu) return;
@@ -453,6 +453,10 @@ export async function createVolumetricScene(
       return outTex;
     },
     getLastOutputTexture: () => vst.lastVolOutTex,
+    getCloudDepthTexture: () => (opt.cloudEngine === 'custom' ? customCloudPass.depthTexture : null),
+    setCustomCloudFx: fx => { Object.assign(vst.customFx, fx); },
+    triggerLightning: opts => { triggerLightningImpl(opts); },
+    setScrubbing: active => { vst.isScrubbing = !!active; },
     setTerrainDistance,
     setWaterWind,
     setTsunAtlas: atlas => {

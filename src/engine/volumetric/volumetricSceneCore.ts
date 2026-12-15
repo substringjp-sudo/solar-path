@@ -634,6 +634,34 @@ export const MANUAL_EXPOSURE_BASE = 7.2;
 export { GROUND_GRAIN_GLSL } from './volumetricShaders';
 export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, cloudDiffuse3d: 0, debugSunTopN: null, takramSun: 'auto', takramSunLite: 'auto', sunBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, primaryStepScale: 1, cloudEngine: 'custom', ...TSUN_OPTIONS_OFF };
 
+/** 자체 2패스 볼륨 구름 엔진 전용 확장 물리 효과 제어 옵션. */
+export interface CustomCloudFxOptions {
+  /** 구름 틈 빛내림(God Rays): 'auto'(저고도·조각구름 자동) 또는 0..2 수동 세기. */
+  godRays?: number | 'auto';
+  /** 구름 아래 비기둥/미류운(Rain Shafts/Virga): 'auto'(ns/cb/파동장 자동) 또는 0..2 수동 세기. */
+  rainShafts?: number | 'auto';
+  /** 계곡 운해(Sea of Clouds) 세기 (0..1.5, 기본 0). */
+  seaOfClouds?: number;
+  /** 계곡 운해 상단 고도 (m, 기본 450). */
+  seaOfCloudsCeilingM?: number;
+  /** 산악 지형성 모자구름(Orographic Cap) 세기 (0..1.5, 기본 0). */
+  orographicCap?: number;
+  /** 산악 모자구름 응결 두께 (m, 기본 320). */
+  orographicCapThickM?: number;
+  /** 일중 대류 위상: 'auto'(태양시 오후 15시 정점) 또는 0..1 수동 위상. */
+  convectionPhase?: number | 'auto';
+  /** 적란운(cb) 층 존재 시 구름 내부 번개 자동 발현 여부 (기본 true). */
+  lightningAuto?: boolean;
+}
+
+export interface LightningTriggerOptions {
+  azimuthDeg?: number;
+  distanceKm?: number;
+  altitudeM?: number;
+  intensity?: number;
+  radiusM?: number;
+}
+
 export interface VolumetricScene {
   camera: Camera;
   setPreset(p: VolumetricPreset): void;
@@ -699,6 +727,14 @@ export interface VolumetricScene {
    */
   renderToTexture(deltaSec: number): Texture;
   getLastOutputTexture?(): Texture | null;
+  /** 자체 엔진 MRT 1번 출력: (frontDistKm, transmittance, opticalDepthProxy, hitValid). */
+  getCloudDepthTexture?(): Texture | null;
+  /** 자체 엔진 전용 +@ 볼륨 물리 효과(빛내림·비기둥·운해·모자구름·대류 위상·번개 자동화) 설정. */
+  setCustomCloudFx?(fx: Partial<CustomCloudFxOptions>): void;
+  /** 구름 내부 3D 번개 점광원 산란을 즉시 발현시킵니다. */
+  triggerLightning?(opts?: LightningTriggerOptions): void;
+  /** 타임라인 스크럽 중 60fps 고속 수렴 모드 활성화/해제 (FBO 재할당 없음). */
+  setScrubbing?(active: boolean): void;
   /**
    * §127 지형 거리 판(SceneComposer.terrainDistanceTexture, 원해상도·log2 거리 부호화). 주면 구름 행진이 지형에서
    * 멈춰 산 뒤 구름이 사라지고, 지형 화소의 하늘을 검게 남깁니다. **같은 프레임**의 판이어야 시선을 돌릴 때 능선이
