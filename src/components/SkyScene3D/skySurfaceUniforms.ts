@@ -10,6 +10,7 @@ import {
 } from '../../engine/scene/SkyScene3DHelpers';
 import type { BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { TerrainFieldHandle } from '../../engine/scene/TerrainField';
+import type { FarHorizonFieldHandle } from '../../engine/scene/FarHorizonField';
 import {
   computeNightWindowGlow,
   computeNightWindowRate,
@@ -61,6 +62,7 @@ export interface SkySurfaceUniformsContext {
   weatherRef: React.MutableRefObject<any>;
   metarRef: React.MutableRefObject<MetarObs | null>;
   terrainFieldRef: React.MutableRefObject<TerrainFieldHandle | null>;
+  farHorizonFieldRef: React.MutableRefObject<FarHorizonFieldHandle | null>;
   buildingFieldRef: React.MutableRefObject<BuildingFieldHandle | null>;
   seaPlaneRef: React.MutableRefObject<SeaPlaneHandle | null>;
   skySettingsRef: React.MutableRefObject<SkySettings>;
@@ -119,6 +121,7 @@ export function syncDemAndSeaUniformsImpl(
     weatherRef,
     metarRef,
     terrainFieldRef,
+    farHorizonFieldRef,
     buildingFieldRef,
     seaPlaneRef,
     skySettingsRef,
@@ -185,7 +188,7 @@ export function syncDemAndSeaUniformsImpl(
     metar: metarRef.current,
   });
 
-  for (const h of [terrainFieldRef.current, buildingFieldRef.current]) {
+  for (const h of [terrainFieldRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
     if (!h) continue;
     const u = h.material.uniforms;
     (u.uSurfaceIrr.value as THREE.Vector3).set(
@@ -200,7 +203,7 @@ export function syncDemAndSeaUniformsImpl(
       SOLAR_BEAM_SCALE * moonBeamRadiance.b,
     );
     u.uExposure.value = lit.exposure;
-    u.uDiagRaw.value = skySettingsRef.current.diagRawTerrain ? 1 : 0;
+    if (u.uDiagRaw) u.uDiagRaw.value = skySettingsRef.current.diagRawTerrain ? 1 : 0;
     setSharedAtmosUniforms(u);
     if (u.uOvercast) u.uOvercast.value = effectiveOvercast;
     if (u.uSnowCover) u.uSnowCover.value = snowState.snowCover;

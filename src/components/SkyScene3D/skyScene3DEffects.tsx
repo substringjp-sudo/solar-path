@@ -14,6 +14,9 @@ import { createTerrainBands, setGroundHorizon, disposeTerrainRing, disposeGround
 import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { loadDemPatch, clearDemCache } from '../../utils/terrain/demTiles';
+import { getDemTileUri } from '../../utils/terrain/demTileCache';
+import { scanFarHorizon } from '../../utils/terrain/farHorizonScanner';
+import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine/scene/TerrainField';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
@@ -30,7 +33,7 @@ import { clearBuildingsForLocationJump, clearFarLightsIfStale } from './skySurfa
 import type { C4 } from './skyScene3DContext';
 
 export function useSky3D4(c: C4) {
-  const { sceneRef, sim, location, bandCenterRef, terrainBandsRef, waterMaskHandleRef, waterTexRef, groundRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, glRef } = c;
+  const { sceneRef, sim, location, bandCenterRef, terrainBandsRef, waterMaskHandleRef, waterTexRef, groundRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, glRef } = c;
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene || !sim?.terrain?.bandAngles) return;
@@ -235,6 +238,51 @@ export function useSky3D4(c: C4) {
 
     return () => { cancelled = true; };
   }, [location, requestRender, demRetryTick, isLowSpecMode]);
+
+  // 원거리 적응형 지평선 실루엣 (52~400km, 도트 모드 3~400km): Front-to-Back Horizon Pruning
+  useEffect(() => {
+    const lat = location?.coords?.latitude;
+    const lng = location?.coords?.longitude;
+    if (typeof lat !== 'number' || typeof lng !== 'number') return;
+    const key = `${lat.toFixed(3)},${lng.toFixed(3)}|${isLowSpecMode ? 'dot' : 'std'}`;
+    if (farHorizonKeyRef.current === key) return;
+
+    farHorizonAbortRef.current?.abort();
+    const ctl = new AbortController();
+    farHorizonAbortRef.current = ctl;
+
+    const timer = setTimeout(() => {
+      if (ctl.signal.aborted) return;
+      const obsElev = sim?.terrain?.observerElevation;
+      void scanFarHorizon({
+        lat,
+        lon: lng,
+        observerGroundElevM: typeof obsElev === 'number' && Number.isFinite(obsElev) ? obsElev : undefined,
+        startDistKm: isLowSpecMode ? 3 : 52,
+        resolveTileUri: getDemTileUri,
+        decodeTile: skiaTileDecoder,
+        signal: ctl.signal,
+      })
+        .then((profile) => {
+          if (ctl.signal.aborted || !farHorizonFieldRef.current) return;
+          farHorizonFieldRef.current.setProfile(profile);
+          farHorizonKeyRef.current = key;
+          demSerialRef.current += 1;
+          volSettleRef.current = Math.max(volSettleRef.current, 18);
+          sceneDirtyRef.current = true;
+          requestRender(10);
+        })
+        .catch((e) => {
+          if (ctl.signal.aborted) return;
+          if (__DEV__) console.warn('[FarHorizon] 원거리 지평선 스캔 실패', e);
+        });
+    }, 350);
+
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+  }, [location, isLowSpecMode, requestRender]);
 
   const bldLat = location?.coords?.latitude ?? 37.5665;
   const bldLng = location?.coords?.longitude ?? 126.9780;
@@ -475,6 +523,13 @@ export function useSky3D4(c: C4) {
       if (terrainFieldRef.current) {
         terrainFieldRef.current.dispose();
         terrainFieldRef.current = null;
+      }
+      farHorizonAbortRef.current?.abort();
+      farHorizonAbortRef.current = null;
+      farHorizonKeyRef.current = null;
+      if (farHorizonFieldRef.current) {
+        farHorizonFieldRef.current.dispose();
+        farHorizonFieldRef.current = null;
       }
       urbanLoadedKeyRef.current = null;
       farAbortRef.current?.abort();

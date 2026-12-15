@@ -16,6 +16,7 @@ import { createMoonGroup } from '../../engine/scene/MoonMesh';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { clearDemCache } from '../../utils/terrain/demTiles';
 import { createTerrainField, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS } from '../../engine/scene/TerrainField';
+import { createFarHorizonField } from '../../engine/scene/FarHorizonField';
 import { createBuildingField } from '../../engine/scene/BuildingField';
 import { cancelNativeBake } from '../../../modules/native-bake';
 import { createSeaPlane } from '../../engine/scene/SeaPlane';
@@ -26,7 +27,7 @@ import { createSceneComposer, assignLayer, DEFAULT_SOFT_SCALE, LAYER_MID, LAYER_
 import { attachPrecipitationField, attachToyboxField, type GK0, type GlState } from './skyScene3DGlShared';
 
 export function glStage0(k: GK0) {
-  const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, terrainBandsRef, locationRef, waterMaskHandleRef, waterTexRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene } = k;
+  const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, farHorizonFieldRef, farHorizonKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, terrainBandsRef, locationRef, waterMaskHandleRef, waterTexRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene } = k;
   const gst = {} as GlState;
 
     perfMark('GL:컨텍스트 받음');
@@ -50,6 +51,7 @@ export function glStage0(k: GK0) {
     demMaskPatchRef.current = null;
     demLoadedKeyRef.current = null;
     demLoadingKeyRef.current = null;
+    farHorizonKeyRef.current = null;
     urbanLoadedKeyRef.current = null;
     buildingLoadedKeyRef.current = null;
     buildingRetryCountRef.current = 0;
@@ -174,6 +176,17 @@ export function glStage0(k: GK0) {
     scene.add(terrainField.lampMesh);
     assignLayer(terrainField.lampMesh, LAYER_MID);
     terrainFieldRef.current = terrainField;
+
+    // 원거리 적응형 지평선 실루엣 (52~400km, 도트 모드 3~400km) — TerrainField·SeaPlane 뒤, 하늘돔 앞.
+    const farHorizonField = createFarHorizonField();
+    farHorizonField.mesh.renderOrder = -0.49;
+    scene.add(farHorizonField.mesh);
+    assignLayer(farHorizonField.mesh, LAYER_MID);
+    scene.add(farHorizonField.distMesh);
+    assignLayer(farHorizonField.distMesh, LAYER_TERRAIN_DIST);
+    scene.add(farHorizonField.litMesh);
+    assignLayer(farHorizonField.litMesh, LAYER_TERRAIN_LIT);
+    farHorizonFieldRef.current = farHorizonField;
 
     const buildingField = createBuildingField({ eyeHeightM: 1.6 });
     buildingField.mesh.renderOrder = -0.475;
@@ -330,6 +343,9 @@ export function glStage0(k: GK0) {
       { id: 'ter:dist', label: 'terrain:dist', object: terrainField.distMesh, camera, targetScene: scene, priority: 11 },
       { id: 'ter:mesh', label: 'terrain:mesh', object: terrainField.mesh, camera, targetScene: scene, priority: 12 },
       { id: 'ter:lamp', label: 'terrain:lamp', object: terrainField.lampMesh, camera, targetScene: scene, priority: 13 },
+      { id: 'farh:lit', label: 'farHorizon:lit', object: farHorizonField.litMesh, camera, targetScene: scene, priority: 13 },
+      { id: 'farh:dist', label: 'farHorizon:dist', object: farHorizonField.distMesh, camera, targetScene: scene, priority: 13 },
+      { id: 'farh:mesh', label: 'farHorizon:mesh', object: farHorizonField.mesh, camera, targetScene: scene, priority: 13 },
       { id: 'sea:lit', label: 'sea:lit', object: seaPlane.litMesh, camera, targetScene: scene, priority: 14 },
       { id: 'sea:dist', label: 'sea:dist', object: seaPlane.distMesh, camera, targetScene: scene, priority: 15 },
       { id: 'sea:mesh', label: 'sea:mesh', object: seaPlane.mesh, camera, targetScene: scene, priority: 16 },

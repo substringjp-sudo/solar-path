@@ -35,7 +35,7 @@ async function waitQuietMs(ms: number, isAborted: () => boolean, isPaused: () =>
 }
 
 export function glStage2(k: GK2) {
-  const { locationRef, getLightEst, terrainFieldRef, layersRef, skySettingsRef, nightLightsRef, zoomProgressRef, exposureScaleRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, lastAppliedExposureScaleRef, volRef, sunRef, groundRef, buildingFieldRef, seaPlaneRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, volPrewarmBakeKeyRef, cameraAzRef, cameraElevRef, camera, metarsRef, volBusyRef, volFailedRef, renderer, gl, volGovRef, volQualityRef, clearVolBakeDebounce, volKeyRef, volHasSceneRef, volPendingRef, volSizeRef, volSettleRef, requestRender, prewarmedDayKeyRef, prewarmCancelRef, isActiveRef, isSlidingRef, lastInteractionEndPerfRef, volInteractingRef } = k;
+  const { locationRef, getLightEst, terrainFieldRef, farHorizonFieldRef, layersRef, skySettingsRef, nightLightsRef, zoomProgressRef, exposureScaleRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, lastAppliedExposureScaleRef, volRef, sunRef, groundRef, buildingFieldRef, seaPlaneRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, volPrewarmBakeKeyRef, cameraAzRef, cameraElevRef, camera, metarsRef, volBusyRef, volFailedRef, renderer, gl, volGovRef, volQualityRef, clearVolBakeDebounce, volKeyRef, volHasSceneRef, volPendingRef, volSizeRef, volSettleRef, requestRender, prewarmedDayKeyRef, prewarmCancelRef, isActiveRef, isSlidingRef, lastInteractionEndPerfRef, volInteractingRef } = k;
 
 
     const syncTuningAndCityLightUniforms = () => {
@@ -79,6 +79,7 @@ export function glStage2(k: GK2) {
       applyExpoUniforms(sunRef.current?.material.uniforms);
       if (groundRef.current) applyExpoUniforms((groundRef.current.material as THREE.ShaderMaterial).uniforms);
       if (terrainFieldRef.current) applyExpoUniforms(terrainFieldRef.current.material.uniforms);
+      if (farHorizonFieldRef.current) applyExpoUniforms(farHorizonFieldRef.current.material.uniforms);
       if (buildingFieldRef.current) applyExpoUniforms(buildingFieldRef.current.material.uniforms);
       if (seaPlaneRef.current) applyExpoUniforms(seaPlaneRef.current.material.uniforms);
     };

@@ -44,7 +44,7 @@ import { glStage4 } from './skyScene3DGlRender';
 import { glStage5 } from './skyScene3DGlLoop';
 
 export function useSky3D3(c: C3) {
-  const { cachedSkyMeanRGBRef, cachedHorizonRGBRef, sunAltRef, sunAzRef, volRef, locationRef, simRef, demPatchRef, demMaskPatchRef, weatherRef, metarRef, terrainFieldRef, buildingFieldRef, seaPlaneRef, skySettingsRef, cityExpCompRef, lastCityPatchRef, bldCenterRef, farLightLoadingRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightApplyAtRef, nearBuildingDataRef, farTilesRef, mergedBuildingRef, demSerialRef, volSettleRef, sceneDirtyRef, rendererRef, eyeHeightRef, getCachedCityField, applyCityLights, fullLightMap, applyFarBuildingLights, applyEye, layerWindsNow, requestRender, layersRef, observerWeather, sunRef, lastCloudOpticsRef, isSlidingRef, volDrewRef, location, cloudShadowKeyRef, cloudShadowTexRef, opticsForLayer } = c;
+  const { cachedSkyMeanRGBRef, cachedHorizonRGBRef, sunAltRef, sunAzRef, volRef, locationRef, simRef, demPatchRef, demMaskPatchRef, weatherRef, metarRef, terrainFieldRef, farHorizonFieldRef, buildingFieldRef, seaPlaneRef, skySettingsRef, cityExpCompRef, lastCityPatchRef, bldCenterRef, farLightLoadingRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightApplyAtRef, nearBuildingDataRef, farTilesRef, mergedBuildingRef, demSerialRef, volSettleRef, sceneDirtyRef, rendererRef, eyeHeightRef, getCachedCityField, applyCityLights, fullLightMap, applyFarBuildingLights, applyEye, layerWindsNow, requestRender, layersRef, observerWeather, sunRef, lastCloudOpticsRef, isSlidingRef, volDrewRef, location, cloudShadowKeyRef, cloudShadowTexRef, opticsForLayer } = c;
   const syncDemAndSeaUniforms = (args: Parameters<typeof syncDemAndSeaUniformsImpl>[1]) => {
     syncDemAndSeaUniformsImpl({
       cachedSkyMeanRGBRef,
@@ -59,6 +59,7 @@ export function useSky3D3(c: C3) {
       weatherRef,
       metarRef,
       terrainFieldRef,
+      farHorizonFieldRef,
       buildingFieldRef,
       seaPlaneRef,
       skySettingsRef,

@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
 import { computeTrackingStep } from '../../engine/scene/SkyScene3DHelpers';
 import { updateTerrainFieldEye } from '../../engine/scene/TerrainField';
+import { updateFarHorizonEye } from '../../engine/scene/FarHorizonField';
 import { updateBuildingFieldEye } from '../../engine/scene/BuildingField';
 import { updateSeaPlaneEye } from '../../engine/scene/SeaPlane';
 import { P_FOV_END, cameraPoseForProgress } from '../../utils/navigation/zoomContinuum';
@@ -15,7 +16,7 @@ import { updateGlassCameraView } from '../glass/glassLightingStore';
 import type { GK1 } from './skyScene3DGlSetup';
 
 export function glStage1(k: GK1) {
-  const { gl, bufSizeRef, renderer, camera, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, volViewRef, sceneDirtyRef, volHasSceneRef, trackingTargetRef, trackingActiveUntilRef, sunRef, moonRef, equToHorizonRef, simRef, sunDiscRadiusDegRef, cameraAzRef, cameraElevRef, onSelectTrackingTargetRef, isSlidingRef, lastTrackingHudSyncMsRef, setCameraAzimuth, setCameraElevation, remoteViewRef, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, fovRef, groundRef, zoomProgressRef, aerialAzUnwrappedRef, homeRef, eyeHeightRef, starFieldRef, milkyWayRef, celestialPathsRef, compassGroupRef, viewCenterOffsetYFracRef, cameraRollRef, eyeCoords, terrainFieldRef, noiseOriginRef, urbanCenterRef, seaPlaneRef, buildingFieldRef, bldCenterRef, buildingLoadedKeyRef, layersRef, volDrewRef, rendererRef, volInteractingRef, gst } = k;
+  const { gl, bufSizeRef, renderer, camera, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, volViewRef, sceneDirtyRef, volHasSceneRef, trackingTargetRef, trackingActiveUntilRef, sunRef, moonRef, equToHorizonRef, simRef, sunDiscRadiusDegRef, cameraAzRef, cameraElevRef, onSelectTrackingTargetRef, isSlidingRef, lastTrackingHudSyncMsRef, setCameraAzimuth, setCameraElevation, remoteViewRef, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, fovRef, groundRef, zoomProgressRef, aerialAzUnwrappedRef, homeRef, eyeHeightRef, starFieldRef, milkyWayRef, celestialPathsRef, compassGroupRef, viewCenterOffsetYFracRef, cameraRollRef, eyeCoords, terrainFieldRef, farHorizonFieldRef, noiseOriginRef, urbanCenterRef, seaPlaneRef, buildingFieldRef, bldCenterRef, buildingLoadedKeyRef, layersRef, volDrewRef, rendererRef, volInteractingRef, gst } = k;
 
 
     // Render loop
@@ -240,6 +241,9 @@ export function glStage1(k: GK1) {
         }
         terrainFieldRef.current.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
         seaPlaneRef.current?.setWaterMaskEyeOffset?.(uOff.eastM, -uOff.northM);
+      }
+      if (farHorizonFieldRef.current) {
+        updateFarHorizonEye(farHorizonFieldRef.current, camera, altitudeM, Boolean(terrainFieldRef.current?.mesh.visible));
       }
       if (buildingFieldRef.current) {
         const bc = bldCenterRef.current;
