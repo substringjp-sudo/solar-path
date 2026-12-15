@@ -204,7 +204,11 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
           >
             <View style={styles.tileTitleSlot}>
               <Animated.View pointerEvents="none" style={[styles.tileTitleOff, { opacity: off, transform: [{ translateX: offX }] }]}>
-                <Icon size={15} color={DARK.textMute} strokeWidth={RING.stroke} />
+                {pixelKind ? (
+                  <PixelIcon kind={pixelKind} size={16} color={DARK.textMute} />
+                ) : (
+                  <Icon size={15} color={DARK.textMute} strokeWidth={RING.stroke} />
+                )}
                 <View style={styles.labelCol}>
                   <Text style={[styles.tileLabel, { color: DARK.textMute }]} numberOfLines={1}>
                     {label}
