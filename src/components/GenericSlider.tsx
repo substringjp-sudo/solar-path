@@ -156,7 +156,8 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
   const chipAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.timing(chipAnim, { toValue: isDragging ? 1 : 0, duration: 140, useNativeDriver: true }).start();
+    // 같은 Animated.View(styles.chip)에 left: knobPosition(useNativeDriver: false)과 함께 바인딩되므로 드라이버를 통일합니다.
+    Animated.timing(chipAnim, { toValue: isDragging ? 1 : 0, duration: 140, useNativeDriver: false }).start();
   }, [isDragging, chipAnim]);
 
   useEffect(() => {
