@@ -13,6 +13,7 @@ export interface UnifiedFrameState {
   // ── 카메라 · ECEF 공유 변환 (placeCamera / setSize / 원점 변경 시에만 재계산) ──
   camViewSerial: number;
   lastSyncedSerial: number;
+  lastSsrSerial: number;
   lastObsKmX: number;
   lastObsKmY: number;
   lastFrameRef: string;
@@ -23,6 +24,7 @@ export interface UnifiedFrameState {
   readonly altCorrMat: Matrix4;
   readonly viewProjEcef: Matrix4;
   readonly worldToEcefTmp: Matrix4;
+  readonly camRelTmp: Matrix4;
 
   readonly camPosEcef: Vector3;
   readonly altCorr: Vector3;
@@ -84,6 +86,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
   const altCorrMat = new Matrix4();
   const viewProjEcef = new Matrix4();
   const worldToEcefTmp = new Matrix4();
+  const camRelTmp = new Matrix4();
 
   const camPosEcef = new Vector3();
   const altCorr = new Vector3();
@@ -241,6 +244,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
   const state: UnifiedFrameState = {
     camViewSerial: 1,
     lastSyncedSerial: 0,
+    lastSsrSerial: 0,
     lastObsKmX: Number.NaN,
     lastObsKmY: Number.NaN,
     lastFrameRef: '',
@@ -251,6 +255,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     altCorrMat,
     viewProjEcef,
     worldToEcefTmp,
+    camRelTmp,
 
     camPosEcef,
     altCorr,

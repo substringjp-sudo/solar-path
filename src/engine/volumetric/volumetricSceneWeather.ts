@@ -1287,8 +1287,28 @@ export function runVolStage2(c: VolC2) {
     aerial.shadow = null;
     aerial.shadowLength = null;
   };
+  const SSR_KM_TO_M = new Vector3(1000, 1000, 1000);
+  const syncSsrMatrix = () => {
+    if (uFrame.lastSsrSerial === uFrame.camViewSerial) return;
+    const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
+    const uSsr = au?.get('ssrViewProjKm')?.value as Matrix4 | undefined;
+    if (!uSsr) return;
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+    uFrame.camRelTmp.copy(camera.matrixWorldInverse);
+    uFrame.camRelTmp.elements[12] = 0;
+    uFrame.camRelTmp.elements[13] = 0;
+    uFrame.camRelTmp.elements[14] = 0;
+    uFrame.ecefToWorld.copy(aerial.worldToECEFMatrix).invert();
+    uFrame.ecefToWorld.elements[12] = 0;
+    uFrame.ecefToWorld.elements[13] = 0;
+    uFrame.ecefToWorld.elements[14] = 0;
+    uFrame.camRelTmp.multiply(uFrame.ecefToWorld).scale(SSR_KM_TO_M);
+    uSsr.multiplyMatrices(camera.projectionMatrix, uFrame.camRelTmp);
+    uFrame.lastSsrSerial = uFrame.camViewSerial;
+  };
   /** 단일 통합 프레임 단계: 해 굽기 → 점측광 → GPU 중규모 기상 PDE → 4층 구름 성장 PDE → 원거리 일사 → 자체 볼륨 구름 패스. */
   const stepUnifiedFrame = (dt: number) => {
+    syncSsrMatrix();
     stepSunBake();
     stepSunSpot(dt);
     stepGpuWeather(dt);
