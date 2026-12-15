@@ -1,33 +1,31 @@
 /**
- * ChamferBorder.tsx — 둥근 borderRadius 대신 45° 코너 깎기(모따기) + 선명한 2px 외곽선을 그리는 공용 SVG 오버레이와
+ * ChamferBorder.tsx — 안쪽은 90° 직각 사각형이고 바깥 4개 모서리의 끝 2px만 비우는 픽셀 계기판 테두리 오버레이와
  * 2px 픽셀 격자 기반 닫기(X) 아이콘.
  */
 import React, { useCallback, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Path, Polygon, Rect } from 'react-native-svg';
+import Svg, { Path, Rect } from 'react-native-svg';
 
 export interface ChamferBorderProps {
-  /** 코너를 45°로 깎는 길이(px). 기본 5. */
+  /** (호환용 유지 — 실제 모서리 비움 크기는 외곽선 두께 2px에 맞춰 자동 결정됩니다) */
   cut?: number;
-  /** 외곽선 두께(px). 기본 1.5. 0이면 외곽선 없이 채우기만 그립니다. */
+  /** 외곽선 두께(px). 기본 2. 0이면 외곽선 없이 채우기만 그립니다. */
   strokeWidth?: number;
   /** 외곽선 색 */
   color: string;
-  /** 모따기 다각형 내부 채우기 색(선택). 컨테이너 backgroundColor를 transparent로 두고 넘기면 45° 밖으로 배경이 삐져나오지 않습니다. */
+  /** 모서리 2px가 빠진 직교 다각형 내부 채우기 색(선택). 컨테이너 backgroundColor를 transparent로 두고 넘기면 모서리 밖으로 배경이 삐져나오지 않습니다. */
   fill?: string;
-  /** 상단 코너만 깎을지 여부 (하단 시트·도크용). 기본 false (4면 모두 깎기). */
+  /** 상단 모서리만 비울지 여부 (하단 시트·도크용). 기본 false (4면 모두 비움). */
   topOnly?: boolean;
-  /** 코너 바깥쪽 삼각형을 덮어 진짜 깎인 모서리처럼 보이게 할 배경색(선택). */
+  /** (미사용, 호환용 유지) */
   cornerMaskColor?: string;
 }
 
 export const ChamferBorder: React.FC<ChamferBorderProps> = React.memo(({
-  cut = 5,
-  strokeWidth = 1.5,
+  strokeWidth = 2,
   color,
   fill = 'none',
   topOnly = false,
-  cornerMaskColor,
 }) => {
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const onLayout = useCallback((e: LayoutChangeEvent) => {
@@ -38,45 +36,33 @@ export const ChamferBorder: React.FC<ChamferBorderProps> = React.memo(({
   }, []);
 
   const { w, h } = size;
-  const c = Math.min(cut, Math.floor(Math.min(w, h) / 3));
-  const half = strokeWidth / 2;
+  const s = strokeWidth > 0 ? Math.max(2, Math.round(strokeWidth)) : 0;
+  const n = s > 0 ? s : 2;
+  const valid = w > n * 2 + 1 && h > n * 2 + 1;
 
-  let polyPoints = '';
-  let maskPath = '';
-  if (w > 4 && h > 4 && c > 0) {
-    const x0 = half;
-    const y0 = half;
-    const x1 = w - half;
-    const y1 = h - half;
-    if (topOnly) {
-      polyPoints = `${x0 + c},${y0} ${x1 - c},${y0} ${x1},${y0 + c} ${x1},${y1} ${x0},${y1} ${x0},${y0 + c}`;
-      if (cornerMaskColor) {
-        maskPath = `M0,0 L${c + 1},0 L0,${c + 1} Z M${w},0 L${w - c - 1},0 L${w},${c + 1} Z`;
-      }
-    } else {
-      polyPoints = `${x0 + c},${y0} ${x1 - c},${y0} ${x1},${y0 + c} ${x1},${y1 - c} ${x1 - c},${y1} ${x0 + c},${y1} ${x0},${y1 - c} ${x0},${y0 + c}`;
-      if (cornerMaskColor) {
-        maskPath =
-          `M0,0 L${c + 1},0 L0,${c + 1} Z ` +
-          `M${w},0 L${w - c - 1},0 L${w},${c + 1} Z ` +
-          `M${w},${h} L${w - c - 1},${h} L${w},${h - c - 1} Z ` +
-          `M0,${h} L${c + 1},${h} L0,${h - c - 1} Z`;
-      }
-    }
-  }
+  const fillPath = valid && fill && fill !== 'none'
+    ? (topOnly
+        ? `M${n},0 H${w - n} V${n} H${w} V${h} H0 V${n} H${n} Z`
+        : `M${n},0 H${w - n} V${n} H${w} V${h - n} H${w - n} V${h} H${n} V${h - n} H0 V${n} H${n} Z`)
+    : '';
 
   return (
     <View pointerEvents="none" onLayout={onLayout} style={StyleSheet.absoluteFill}>
-      {polyPoints ? (
+      {valid ? (
         <Svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={StyleSheet.absoluteFill}>
-          {maskPath && cornerMaskColor ? <Path d={maskPath} fill={cornerMaskColor} /> : null}
-          <Polygon
-            points={polyPoints}
-            fill={fill}
-            stroke={strokeWidth > 0 ? color : 'none'}
-            strokeWidth={strokeWidth}
-            strokeLinejoin="miter"
-          />
+          {fillPath ? <Path d={fillPath} fill={fill} /> : null}
+          {s > 0 ? (
+            <>
+              {/* 상단 2px (양끝 2px 비움) */}
+              <Rect x={n} y={0} width={w - n * 2} height={s} fill={color} />
+              {/* 하단 2px (topOnly면 양끝 포함, 아니면 양끝 2px 비움) */}
+              <Rect x={topOnly ? 0 : n} y={h - s} width={topOnly ? w : w - n * 2} height={s} fill={color} />
+              {/* 좌측 2px (안쪽 90° 직각) */}
+              <Rect x={0} y={n} width={s} height={topOnly ? h - n : h - n * 2} fill={color} />
+              {/* 우측 2px (안쪽 90° 직각) */}
+              <Rect x={w - s} y={n} width={s} height={topOnly ? h - n : h - n * 2} fill={color} />
+            </>
+          ) : null}
         </Svg>
       ) : null}
     </View>

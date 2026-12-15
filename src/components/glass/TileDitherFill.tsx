@@ -6,9 +6,9 @@
  *  - ON(켜짐 완료): 단색 면(렌더 비용 0).
  * 칸 크기 4px 고정, 같은 색 칸은 Path 하나로 묶어 그립니다.
  */
-import React from 'react';
+import React, { useId } from 'react';
 import { Animated, StyleSheet } from 'react-native';
-import Svg, { Path, Polygon } from 'react-native-svg';
+import Svg, { ClipPath, Defs, Path } from 'react-native-svg';
 
 const C = 4;
 export const BAYER_8X8 = [
@@ -24,9 +24,10 @@ export const TileDitherFill: React.FC<{
   idle: string;
   w: number;
   h: number;
-  /** 45° 모따기 크기(px). 기본 5. */
+  /** (호환용 유지 — 실제 모서리 비움은 2px 직각 노치 고정) */
   cut?: number;
-}> = ({ sel, tone, idle, w, h, cut = 5 }) => {
+}> = ({ sel, tone, w, h }) => {
+  const clipId = useId();
   const [n, setN] = React.useState<number>(() => (sel as any).__getValue?.() ?? 0);
   React.useEffect(() => {
     const id = sel.addListener(({ value }) => setN(value));
@@ -35,13 +36,13 @@ export const TileDitherFill: React.FC<{
   }, [sel]);
 
   if (n <= 0.001) return null;
-  if (w <= 0 || h <= 0) return null;
-  const c = Math.min(cut, Math.floor(Math.min(w, h) / 3));
+  if (w <= 4 || h <= 4) return null;
+  const notch = 2;
+  const notchPath = `M${notch},0 H${w - notch} V${notch} H${w} V${h - notch} H${w - notch} V${h} H${notch} V${h - notch} H0 V${notch} H${notch} Z`;
   if (n >= 0.999) {
-    const pts = `${c},0 ${w - c},0 ${w},${c} ${w},${h - c} ${w - c},${h} ${c},${h} 0,${h - c} 0,${c}`;
     return (
       <Svg pointerEvents="none" width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={StyleSheet.absoluteFill}>
-        <Polygon points={pts} fill={tone} />
+        <Path d={notchPath} fill={tone} />
       </Svg>
     );
   }
@@ -50,18 +51,20 @@ export const TileDitherFill: React.FC<{
   let on = '';
   const e = C + 0.3;
   for (let r = 0; r < rows; r++) {
-    const cy = r * C + C * 0.5;
     for (let q = 0; q < cols; q++) {
-      const cx = q * C + C * 0.5;
-      if (cx + cy < c || (w - cx) + cy < c || cx + (h - cy) < c || (w - cx) + (h - cy) < c) continue;
       const th = (B8[r & 7][q & 7] + 0.5) / 64;
       const order = th * 0.6 + (q / cols) * 0.4;
       if (order < n) on += `M${q * C} ${r * C}h${e}v${e}h${-e}z`;
     }
   }
   return (
-    <Svg pointerEvents="none" width={w} height={h} style={StyleSheet.absoluteFill}>
-      {on ? <Path d={on} fill={tone} /> : null}
+    <Svg pointerEvents="none" width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={StyleSheet.absoluteFill}>
+      <Defs>
+        <ClipPath id={clipId}>
+          <Path d={notchPath} />
+        </ClipPath>
+      </Defs>
+      {on ? <Path d={on} fill={tone} clipPath={`url(#${clipId})`} /> : null}
     </Svg>
   );
 };
