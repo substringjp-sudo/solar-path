@@ -66,6 +66,10 @@ export class TerrainAerialLut {
   baked = false;
   /** 해 고도별 환산 배율: 지면 모델(atm) 하늘 ÷ LUT 하늘의 휘도 기하평균(LUT 하늘 × skyGain ≈ atm 단위). wantSkyGain 일 때만 보정(0 = 미보정). */
   skyGain = 0;
+  /** 진단용: 고도각 행별 환산 배율(atm ÷ LUT, 방위 로그 평균). */
+  gainByElev: { elevDeg: number; gain: number }[] = [];
+  /** 진단용: [고도 행][방위 열] 환산 배율(열 0 = 해 쪽, 마지막 = 해 반대). */
+  gainGrid: number[][] = [];
   /** 보정에 쓴 atm 하늘 평균 rgb(지면 표면 조도 어림에 씀). */
   atmSkyMean: [number, number, number] = [0, 0, 0];
   private calib: { mat: RawShaderMaterial; scene: Scene; rt: WebGLRenderTarget } | null = null;
@@ -169,6 +173,15 @@ export class TerrainAerialLut {
       if (!(a > 1e-9 && l > 1e-12)) continue;
       n++; sl += Math.log(a / l); m[0] += px[0][k]; m[1] += px[0][k + 1]; m[2] += px[0][k + 2];
     }
+    // 진단: 고도 행별(방위 평균) 로그 비 — 전하늘 평균 하나가 지평선 근처에 맞는지 봅니다.
+    this.gainByElev = [];
+    for (let y = 0; y < CAL_H; y++) {
+      let c = 0, ls = 0;
+      for (let x = 0; x < CAL_W; x++) { const k = (y * CAL_W + x) * 4; const a = lum(px[0], k), l = lum(px[1], k); if (a > 1e-9 && l > 1e-12) { c++; ls += Math.log(a / l); } }
+      this.gainByElev.push({ elevDeg: 0.5 * Math.pow(70 / 0.5, (y + 0.5) / CAL_H), gain: c ? Math.exp(ls / c) : 0 });
+    }
+    this.gainGrid = [];
+    for (let y = 0; y < CAL_H; y++) { const row: number[] = []; for (let x = 0; x < CAL_W; x++) { const k = (y * CAL_W + x) * 4; const a = lum(px[0], k), l = lum(px[1], k); row.push(a > 1e-9 && l > 1e-12 ? a / l : 0); } this.gainGrid.push(row); }
     this.skyGain = n ? Math.exp(sl / n) : 0;
     this.atmSkyMean = n ? [m[0] / n, m[1] / n, m[2] / n] : [0, 0, 0];
   }

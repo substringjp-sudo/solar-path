@@ -113,6 +113,13 @@ async function main() {
       renderer.setRenderTarget(null);
     }
   }
+  // ── 끝색 환산 점검: 해 고도별 전하늘 평균 skyGain 대 고도각 행별 배율 ──
+  const gainChk: Record<string, unknown> = {};
+  for (const alt of [-3, -1.5, 0, 1.5, 3, 4.5, 6, 10, 20, 45]) {
+    const bk = getTerrainAerialLut(renderer); bk.update(luts, alt, EYE, { wantSkyGain: true });
+    for (const row of [2, 5, 8]) gainChk[`해${alt}_행${row}(${(0.5 * Math.pow(140, (row + 0.5) / 20)).toFixed(1)}°)`] = { 전하늘: 0, 고도별: bk.gainGrid[row].filter((_, i) => i % 3 === 0).map((v, i) => `az${i * 3 * 7.5}:${v.toFixed(1)}`).join(' ') };
+    gainChk['해' + alt] = { 전하늘: +bk.skyGain.toFixed(3), 고도별: bk.gainByElev.filter((_, i) => i % 2 === 0).map(r => `${r.elevDeg.toFixed(1)}°:${r.gain.toFixed(2)}`).join(' ') };
+  }
   // ── frac 기준 점검: 구운 표의 산란 비율 frac · 투과율 T 대 옛 식 1−exp(−τ·d) (같은 거리 · 시선 고도) ──
   const fracChk: Record<string, unknown> = {};
   {
@@ -505,7 +512,7 @@ void main() {
     bg.visible = false;
   }
   const gl = renderer.getContext();
-  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, fracChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, fracChk, gainChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
   document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
 }
 main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });
