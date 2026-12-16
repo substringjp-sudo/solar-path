@@ -16,7 +16,7 @@ import { PRIVACY_URL } from '../../config/links';
 import { API_DATA_ATTRIBUTIONS, ALGORITHM_CREDITS, OPEN_SOURCE_LICENSES, type AttributionEntry } from '../../config/attributions';
 import Constants from 'expo-constants';
 import { springTo, timeTo } from '../../theme/motion';
-import { dataColor as DARK_DATA, tint } from '../../theme/tokens';
+import { dataColor as DARK_DATA, tint, labelFor } from '../../theme/tokens';
 import { useThemeColors } from '../../theme/useTheme';
 import { useStyles } from './SettingsModal.styles';
 import { RING } from '../../theme/glassTokens';
@@ -198,6 +198,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [visible, checkPermissions]);
 
+  const lbl = labelFor(language);
+
   const openSystemSettings = () => {
     Linking.openSettings();
   };
@@ -222,7 +224,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')}
         />
         <Animated.View style={[styles.modalWrap, { transform: [{ translateY: slideAnim }] }]}>
-          <GlassSurface blurred style={styles.modalContainer}>
+          <GlassSurface blurred solid style={styles.modalContainer}>
             {/* 드래그 닫기 핸들 바 */}
             <View style={styles.dragHandleWrapper} {...panResponder.panHandlers}>
               <View style={[styles.dragHandle, { backgroundColor: tint(color.text, 0.28) }]} />
@@ -249,7 +251,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               {/* 1. 언어 — 가장 자주 바꾸는 것부터(디자인 정리 2026-09-29) */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('languageSetting', language)}</Text>
+                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{t('languageSetting', language)}</Text>
                 <View style={styles.card}>
                   <Segmented value={language} onChange={setLanguage} options={[{ value: 'ko', label: '한국어' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }]} />
                 </View>
@@ -257,7 +259,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 1-b. 화면 모드 — 밝게는 패널·창·기록 탭·헤더만 밝힙니다. 하늘·지도 위와 촬영 화면은 늘 어둡습니다. */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{L3(language, '화면 모드', 'Appearance', '表示モード')}</Text>
+                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '화면 모드', 'Appearance', '表示モード')}</Text>
                 <View style={styles.card}>
                   <Segmented value={themeMode} onChange={setThemeMode} options={[
                     { value: 'dark', label: L3(language, '어둡게', 'Dark', 'ダーク') },
@@ -275,7 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 1-b2. 상단 알림바 아이콘 색 (배경은 검은색 고정) */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{L3(language, '상단 알림바 아이콘', 'Status bar icons', 'ステータスバーアイコン')}</Text>
+                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '상단 알림바 아이콘', 'Status bar icons', 'ステータスバーアイコン')}</Text>
                 <View style={styles.card}>
                   <Segmented value={statusBarIcon} onChange={setStatusBarIcon} options={[
                     { value: 'light', label: L3(language, '흰색 (밝게)', 'White', '白 (明るく)') },
@@ -286,7 +288,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 1-b3. 시뮬레이션 화질 (고화질 / 저사양 도트 모드) */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{L3(language, '시뮬레이션 화질', 'Simulation quality', 'シミュレーション画質')}</Text>
+                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '시뮬레이션 화질', 'Simulation quality', 'シミュレーション画質')}</Text>
                 <View style={styles.card}>
                   <Segmented value={graphicsQuality} onChange={setGraphicsQuality} options={[
                     { value: 'high', label: L3(language, '고화질', 'High quality', '高画質') },
@@ -327,7 +329,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 1-c. 알림 — 공용 OptionToggleTile 그리드 */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{L3(language, '알림', 'Notifications', '通知')}</Text>
+                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '알림', 'Notifications', '通知')}</Text>
                 <View style={styles.tileGrid}>
                   {([
                     ['sunsetForecast', L3(language, '노을 예보', 'Sunset forecast', '夕焼け予報'), L3(language, '일몰 2시간 전 예측', '2 h before sunset', '日没2時間前予測'), Sunset, color.sun, false],
@@ -394,7 +396,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* 2. 앱 권한 */}
               <View style={styles.section}>
                 <View style={styles.sectionHeaderRow}>
-                  <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('appPermissions', language)}</Text>
+                  <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{t('appPermissions', language)}</Text>
                 </View>
 
                 <View style={styles.card}>
@@ -494,7 +496,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 3. 저장 데이터 정리 */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>
+                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>
                   {L3(language, '저장 데이터', 'Stored Data', '保存データ')}
                 </Text>
                 <View style={styles.card}>
@@ -577,7 +579,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 4. 앱 정보 */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('aboutApp', language)}</Text>
+                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{t('aboutApp', language)}</Text>
                 <View style={styles.card}>
                   {/* 처음 실행 안내(8번 화면)를 다시 엽니다 */}
                   {onOpenGuide && (
@@ -625,7 +627,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <View style={[styles.licensesContainer, { backgroundColor: tint(color.text, 0.05) }]}>
                       {attributionGroups.map((group, gIdx) => (
                         <View key={group.title} style={gIdx > 0 ? { marginTop: 12 } : undefined}>
-                          <Text style={[styles.sectionTitle, { color: color.accent, marginBottom: 4, fontSize: 11 }]}>
+                          <Text style={[styles.sectionTitle, lbl, { color: color.accent, marginBottom: 4, fontSize: 11 }]}>
                             {group.title}
                           </Text>
                           {group.items.map((lib, idx) => (
@@ -654,7 +656,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* 개발자 옵션 — 개발 빌드에서만, 맨 아래 */}
               {__DEV__ && (
                 <View style={styles.section}>
-                  <Text style={[styles.sectionTitle, { color: color.textDim }]}>{t('developerOptions', language)}</Text>
+                  <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{t('developerOptions', language)}</Text>
                   <OptionToggleTile
                     label={t('simulationDebugMode', language)}
                     Icon={Code2}

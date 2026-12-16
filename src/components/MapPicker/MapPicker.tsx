@@ -23,7 +23,7 @@ import { ChamferBorder } from '../glass/ChamferBorder';
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
-import { radius, mono, type, tint } from '../../theme/tokens';
+import { radius, mono, type, tint, labelFor } from '../../theme/tokens';
 import { useThemeColors } from '../../theme/useTheme';
 import { RING } from '../../theme/glassTokens';
 import { GlassSurface } from '../glass/GlassSurface';
@@ -411,7 +411,7 @@ export const MapPicker = ({
             },
           ]}
         >
-          <GlassSurface blurred style={styles.sheetGlass}>
+          <GlassSurface blurred solid style={styles.sheetGlass}>
           <View style={styles.dragHandleWrapper} {...panResponder.panHandlers}>
             <View style={[styles.dragHandle, { backgroundColor: tint(color.text, 0.28) }]} />
           </View>
@@ -584,7 +584,7 @@ export const MapPicker = ({
             {/* 2. 지도 아래: 저장된 장소 목록 (초기 화면에 첫 1~2개 노출, 스크롤 시 지도와 함께 전체 목록 탐색) */}
             <View style={styles.section}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={[styles.sectionTitle, { color: color.textDim }]}>
+                <Text style={[styles.sectionTitle, labelFor(language), { color: color.textDim }]}>
                   {savedLocations.length > 0
                     ? `${t('savedPlaces', language)} · ${savedLocations.length}`
                     : t('savedPlaces', language)}

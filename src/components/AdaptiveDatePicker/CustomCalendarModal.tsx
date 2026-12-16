@@ -253,7 +253,7 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <PressScale style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
-        <GlassSurface blurred style={styles.container}>
+        <GlassSurface blurred solid style={styles.container}>
           <ScrollView
             style={styles.scroll}
             bounces={false}

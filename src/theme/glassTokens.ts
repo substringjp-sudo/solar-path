@@ -131,6 +131,8 @@ export interface GlassInk {
   /** 실제 BlurView 위에 얹히는 프로스트 글래스 틴트 · 폴백 · 하이라이트 · 테두리. */
   frostTintBg: string;
   frostFallbackBg: string;
+  /** 시트 · 모달 · 펼친 독 판의 **불투명** 바탕(뒤가 비치지 않음). 안드로이드는 실시간 블러가 없어 반투명이면 뒤 글자가 겹쳐 보입니다. */
+  sheetBg: string;
   frostHighlight: string;
   frostGlassBorder: string;
   activeBg: string;
@@ -156,6 +158,7 @@ export function shellInk(c: Palette, scheme: Scheme): GlassInk {
     frostBorder: isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.12)',
     frostTintBg: isLight ? 'rgba(244, 247, 252, 0.12)' : 'rgba(14, 20, 34, 0.08)',
     frostFallbackBg: isLight ? 'rgba(244, 247, 252, 0.54)' : 'rgba(14, 20, 34, 0.42)',
+    sheetBg: c.panel,
     frostHighlight: 'transparent',
     frostGlassBorder: 'transparent',
     activeBg: isLight ? 'rgba(223, 242, 254, 0.60)' : 'rgba(30, 64, 96, 0.46)',

@@ -8,7 +8,7 @@ import { Animated, Pressable, Text, View } from 'react-native';
 import { X } from './icons';
 import { ChamferBorder } from '../glass/ChamferBorder';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
-import { radius, space, type, tint, TOUCH, icon as iconSize } from '../../theme/tokens';
+import { radius, space, type, tint, TOUCH, icon as iconSize, labelFor } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
@@ -38,10 +38,11 @@ export const SheetHeader: React.FC<{ title: string; subtitle?: string; onClose?:
 /** 묶음 이름: 작은 모노 라벨(11) + 오른쪽 보조값. 묶음 위 간격 lg, 아래 sm. */
 export const SectionLabel: React.FC<{ children: string; trailing?: string }> = ({ children, trailing }) => {
   const s = useStyles();
+  const lbl = labelFor(useCelestialStore((st) => st.language));
   return (
     <View style={s.sectionRow}>
-      <Text style={s.sectionText}>{children}</Text>
-      {trailing ? <Text style={s.sectionTrail}>{trailing}</Text> : null}
+      <Text style={[s.sectionText, lbl]}>{children}</Text>
+      {trailing ? <Text style={[s.sectionTrail, lbl]}>{trailing}</Text> : null}
     </View>
   );
 };

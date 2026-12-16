@@ -91,7 +91,9 @@ const DockPlate: React.FC<{
   anim: Animated.Value;
   ink: GlassInk;
   blurPaused: boolean;
-}> = ({ fixedH, hideHandle, sheetSpan, sheetTranslateY, anim, blurPaused }) => (
+  /** true 면 처음부터 불투명(뒤에 스크롤 본문이 있는 데이터 탭). false 면 펼칠수록 유리 → 불투명으로 섞임. */
+  alwaysSolid: boolean;
+}> = ({ fixedH, hideHandle, sheetSpan, sheetTranslateY, anim, blurPaused, alwaysSolid }) => (
   <Animated.View
     pointerEvents="none"
     style={[
@@ -102,6 +104,16 @@ const DockPlate: React.FC<{
     ]}
   >
     <GlassSurface blurred blurPaused={blurPaused} style={styles.dockPlateGlass} />
+    {/* 겹침 규칙(ui-policy §1): 펼친 판 위에는 뒤 화면(나침반 띠 · 라벨 · 조이스틱)이 비치면 안 됩니다 — 펼칠수록 불투명 판이 덮임. */}
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        { opacity: alwaysSolid ? 1 : anim.interpolate({ inputRange: [0, 48], outputRange: [0, 1], extrapolate: 'clamp' }) },
+      ]}
+    >
+      <GlassSurface blurred solid style={styles.dockPlateGlass} />
+    </Animated.View>
   </Animated.View>
 );
 
@@ -401,7 +413,7 @@ export const DockSheet: React.FC<Props> = ({
         <Animated.View pointerEvents="none" style={[styles.backdropDim, { opacity: dimOpacity }]} />
       )}
       <View testID="dock" pointerEvents="box-none" style={styles.dock}>
-        <DockPlate fixedH={fixedH} hideHandle={hideHandle} sheetSpan={sheetSpan} sheetTranslateY={sheetTranslateY} anim={anim} ink={ink} blurPaused={isDragging} />
+        <DockPlate fixedH={fixedH} hideHandle={hideHandle} sheetSpan={sheetSpan} sheetTranslateY={sheetTranslateY} anim={anim} ink={ink} blurPaused={isDragging} alwaysSolid={hideHandle} />
         {!hideHandle && (
           USE_NATIVE_SHEET ? (
             <>

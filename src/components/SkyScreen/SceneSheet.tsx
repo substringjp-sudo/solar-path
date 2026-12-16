@@ -16,7 +16,7 @@ import { Check, MoreHorizontal, X } from '../ui/icons';
 import { PressScale } from '../ui';
 import { GlassSurface } from '../glass/GlassSurface';
 import { SheetHeader } from '../ui/SettingsKit';
-import { mono, radius, tint } from '../../theme/tokens';
+import { mono, radius, tint, labelFor } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { isReducedMotion } from '../../theme/motion';
 import { L3 } from '../../utils/ui/i18n';
@@ -126,7 +126,7 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
       </Animated.View>
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none">
         <Animated.View style={[styles.sheetWrap, { transform: [{ translateY: slideY }] }]}>
-          <GlassSurface blurred style={styles.sheet}>
+          <GlassSurface blurred solid style={styles.sheet}>
           <View style={styles.dragHandleWrap}>
             <View style={styles.dragHandle} />
           </View>
@@ -147,7 +147,7 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
               )}
             </Text>
 
-            <Text style={styles.label}>{L3(language, '지금 장면', 'Current scene', '今のシーン')}</Text>
+            <Text style={[styles.label, labelFor(language)]}>{L3(language, '지금 장면', 'Current scene', '今のシーン')}</Text>
             <View style={styles.card}>
               <TextInput
                 value={name}
@@ -179,7 +179,7 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
             </View>
 
             <View style={styles.listHeaderRow}>
-              <Text style={styles.label}>{`${L3(language, '저장한 장면', 'Saved scenes', '保存したシーン')} · ${scenes.length}`}</Text>
+              <Text style={[styles.label, labelFor(language)]}>{`${L3(language, '저장한 장면', 'Saved scenes', '保存したシーン')} · ${scenes.length}`}</Text>
               {onRestoreSamples && (
                 <SheetBtn
                   onPress={onRestoreSamples}

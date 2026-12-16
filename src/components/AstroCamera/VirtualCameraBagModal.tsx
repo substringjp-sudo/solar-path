@@ -212,7 +212,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
       <ForceScheme scheme="dark">
       <View style={styles.fill}>
         <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} />
-        <GlassSurface blurred style={styles.sheet}>
+        <GlassSurface blurred solid style={styles.sheet}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <DotIcon Icon={Aperture} size={18} color={DARK.accent} />

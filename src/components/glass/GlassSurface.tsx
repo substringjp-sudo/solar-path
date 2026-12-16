@@ -264,6 +264,11 @@ interface Props {
   active?: boolean;
   /** 큰 시트 · 패널 · 헤더 · 모달 컨테이너에 하드웨어 프로스트 블러 + Skia 물리 베벨 적용 */
   blurred?: boolean;
+  /**
+   * 불투명 면(시트 · 모달 · 펼친 독). 뒤 화면이 전혀 비치지 않는다 — docs/wiki/ui-policy.md 「겹침 규칙」.
+   * 하늘 위에 뜬 칩 · 단추처럼 뒤가 보여야 하는 것만 `solid` 없이 쓴다.
+   */
+  solid?: boolean;
   /** 드래그 · 스크롤 중 일시적으로 실시간 블러를 멈추고 반투명 매트로 폴백 */
   blurPaused?: boolean;
   /** 네이티브 블러 강도 오버라이드 */
@@ -277,6 +282,7 @@ export const GlassSurface: React.FC<Props> = React.memo(({
   style,
   active = false,
   blurred = false,
+  solid = false,
   blurPaused = false,
   blurIntensity,
   testID,
@@ -345,8 +351,8 @@ export const GlassSurface: React.FC<Props> = React.memo(({
 
     return (
       <View testID={testID} pointerEvents={pointerEvents} style={[styles.base, webBlur, webRimStyle, style]}>
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: glassFill(true) }]} />
-        {blurred ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, webSheen]} /> : null}
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: solid ? ink.sheetBg : glassFill(true) }]} />
+        {blurred && !solid ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, webSheen]} /> : null}
         {active ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: TINT }]} /> : null}
         {children}
       </View>
@@ -379,11 +385,11 @@ export const GlassSurface: React.FC<Props> = React.memo(({
         pointerEvents={pointerEvents}
         style={[
           styles.frostBase,
-          { backgroundColor: useLiveBlur ? 'transparent' : ink.frostFallbackBg },
+          { backgroundColor: solid ? ink.sheetBg : useLiveBlur ? 'transparent' : ink.frostFallbackBg },
           style,
         ]}
       >
-        {useLiveBlur && BlurViewImpl ? (
+        {useLiveBlur && !solid && BlurViewImpl ? (
           <BlurViewImpl
             pointerEvents="none"
             tint={isLight ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark'}
@@ -391,10 +397,10 @@ export const GlassSurface: React.FC<Props> = React.memo(({
             style={StyleSheet.absoluteFill}
           />
         ) : null}
-        {useLiveBlur ? (
+        {useLiveBlur && !solid ? (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ink.frostTintBg }]} />
         ) : null}
-        {dynamicEnabled ? (
+        {solid ? null : dynamicEnabled ? (
           <GlassDynamicSvgOverlay scheme={ink.scheme} lighting={lighting} />
         ) : (
           <View pointerEvents="none" style={[styles.topSheen, { backgroundColor: topSheen }]} />

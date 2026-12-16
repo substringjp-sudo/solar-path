@@ -30,6 +30,7 @@ BeforeGlow(solar-path) LLM 위키. 처음이면 [개요](overview.md) → [결�
 - [AR · 카메라 · QR](ar-camera.md)
 - [화면 · 정보 구조 · 디자인 · 샌드박스](ui-ia.md)
 - [창 · 설정 · 데이터 화면 가이드](ui-guide.md) — 창 세 종류 · 부품 넷 · 데이터 우선순위
+- [UI 디자인 정책](ui-policy.md) — 겹침 층 · 불투명/유리 규칙 · 글 · 도트 언어 · 모션
 
 ## 작업 도구
 - [하네스 · 판정](harness-verification.md) — volsky 잡 필드, 판정 스크립트, 함정

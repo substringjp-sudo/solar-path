@@ -185,6 +185,11 @@ export const icon = { inline: 12, chip: 14, button: 16, row: 18, large: 22 } as 
 export const OVERLAY_BTN = 32;
 
 export const mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+/** 한글·일본어 라벨용 본문체. 모노체에서는 띄어쓰기가 글자 한 칸 폭이라 "언어  설정" 처럼 벌어져 보입니다(ui-policy §3). */
+export const sansLabel = Platform.OS === 'ios' ? 'System' : 'sans-serif';
+/** 라벨 스타일에 덧씌워 쓴다 — 영어는 그대로(모노 대문자), 한글·일본어는 본문체 · 자간 0 · 대문자 변환 없음. */
+export const cjkLabel = { fontFamily: sansLabel, letterSpacing: 0, textTransform: 'none' as const };
+export const labelFor = (language: string) => (language === 'en' ? undefined : cjkLabel);
 
 /**
  * 글자 단계 — 다섯 개만 씁니다.

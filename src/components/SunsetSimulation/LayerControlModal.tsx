@@ -185,7 +185,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <PressScale style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
-        <GlassSurface blurred style={styles.modalContainer}>
+        <GlassSurface blurred solid style={styles.modalContainer}>
           <View style={styles.grabber} />
           <SheetHeader
             title={t('layerTitle', language)}
