@@ -224,6 +224,7 @@ void main() {
   if (uUseLutAerial > 0.5) {
     vec3 tL, fracL;
     terrainAerialFetch(dir, vDistM / 1000.0, sun, tL, fracL);
+    if (uLutSkyGain > 0.0) haze = max(terrainAerialSkyEnd(dir, sun) * uLutSkyGain, vec3(0.0));
     col = col * tL + haze * fracL * hazeScale;
   } else {
     col = col * T + haze * (1.0 - T) * hazeScale;
@@ -327,6 +328,7 @@ export function createFarHorizonField(opts: {
       uHazeRadiance: { value: new THREE.Vector3(0.05, 0.06, 0.09) },
       uOzoneDU: { value: 330 },
       uUseLutAerial: { value: 0.0 },
+      uLutSkyGain: { value: 0.0 },
       tTerrainAerial: { value: null as THREE.Texture | null },
       uBeta: { value: 0.08 },
       uAngstrom: { value: 1.3 },

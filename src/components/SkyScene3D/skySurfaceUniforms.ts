@@ -294,6 +294,7 @@ export function syncDemAndSeaUniformsImpl(
     const lu = h?.material.uniforms;
     if (!lu?.uUseLutAerial) continue;
     lu.uUseLutAerial.value = lutAerialTex ? 1.0 : 0.0;
+    if (lu.uLutSkyGain) lu.uLutSkyGain.value = lutAerialTex ? Math.max(0, lutSkyGain) : 0.0;
     if (lutAerialTex) lu.tTerrainAerial.value = lutAerialTex;
   }
 

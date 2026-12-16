@@ -1407,6 +1407,7 @@ void main() {
     if (uUseLutAerial > 0.5) {
       vec3 tL, fracL;
       terrainAerialFetch(dir, vDistM / 1000.0, sun, tL, fracL);
+      if (uLutSkyGain > 0.0) haze = max(terrainAerialSkyEnd(dir, sun) * uLutSkyGain, vec3(0.0));
       col = col * tL + haze * fracL * hazeScale;
     } else {
       col = col * T + haze * (1.0 - T) * hazeScale;

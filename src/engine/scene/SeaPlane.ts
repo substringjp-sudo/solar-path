@@ -156,6 +156,7 @@ export function createSeaPlane(opts: {
       uHazeRadiance: { value: new THREE.Vector3(0.05, 0.06, 0.09) },
       uAerial: { value: 1.0 },
       uUseLutAerial: { value: 0.0 },
+      uLutSkyGain: { value: 0.0 },
       tTerrainAerial: { value: null as THREE.Texture | null },
       uFresnel: { value: 1.0 },
       uShoreLegacy: { value: 0.0 },

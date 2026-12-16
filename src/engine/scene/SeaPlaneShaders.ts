@@ -454,8 +454,12 @@ void main() {
     // 연무는 하늘빛 — 되비침과 같이 지면 노출·순응을 미리 나눕니다(TerrainField 공기원근 주석, 2026-10-02).
     if (uUseLutAerial > 0.5) {
       vec3 tL, fracL;
-      terrainAerialFetch(normalize(vViewDir), vDistM * 0.001, vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad)), tL, fracL);
-      col = col * tL + uHazeRadiance * fracL / max(1e-4, uExposure * eyeAdapt);
+      vec3 dirL = normalize(vViewDir);
+      vec3 sunL = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
+      terrainAerialFetch(dirL, vDistM * 0.001, sunL, tL, fracL);
+      vec3 hazeL = uHazeRadiance;
+      if (uLutSkyGain > 0.0) hazeL = max(terrainAerialSkyEnd(dirL, sunL) * uLutSkyGain, vec3(0.0));
+      col = col * tL + hazeL * fracL / max(1e-4, uExposure * eyeAdapt);
     } else {
       col = col * T + uHazeRadiance * (1.0 - T) / max(1e-4, uExposure * eyeAdapt);
     }

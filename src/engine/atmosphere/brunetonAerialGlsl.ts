@@ -139,5 +139,6 @@ vec3 terrainAerialSkyEnd(vec3 dir, vec3 sunDir) {
 
 /** 지면 셰이더들이 같이 쓰는 선언 + 읽기(지형 · 바다 · 먼 수평선 · 건물). uUseLutAerial=0 이면 읽지 않습니다. */
 export const GROUND_AERIAL_LUT_GLSL = `uniform float uUseLutAerial;
+uniform float uLutSkyGain;   // >0 이면 끝색을 LUT 하늘 × 이 배율(A안)로
 uniform sampler3D tTerrainAerial;
 ${terrainAerialFetchGlsl('tTerrainAerial')}`;
