@@ -10,14 +10,14 @@ import {
   type SkySettings,
 } from '../../engine/scene/SkyScene3DHelpers';
 import type { BuildingMeshData } from '../../utils/buildings/buildingTiles';
-import type { TerrainFieldHandle } from '../../engine/scene/TerrainField';
-import type { FarHorizonFieldHandle } from '../../engine/scene/FarHorizonField';
+import type { TerrainFieldHandle } from '../../engine';
+import type { FarHorizonFieldHandle } from '../../engine';
 import {
   computeNightWindowGlow,
   computeNightWindowRate,
   type BuildingFieldHandle,
-} from '../../engine/scene/BuildingField';
-import type { SeaPlaneHandle } from '../../engine/scene/SeaPlane';
+} from '../../engine';
+import type { SeaPlaneHandle } from '../../engine';
 import type { DemPatch } from '../../utils/terrain/demTiles';
 import { blockCovers, denseRadiusM } from '../../utils/terrain/demGeometry';
 import {
@@ -34,7 +34,7 @@ import {
   type CityLightField,
   type NightLights,
 } from '../../utils/buildings/cityLightMap';
-import type { VolumetricScene } from '../../engine/volumetric/volumetricScene';
+import type { VolumetricScene } from '../../engine';
 import { autoExposure } from '../../engine/volumetric/volumetricSceneCore';
 import type { MetarObs } from '../../utils/weather/metar';
 import type { LayerWinds } from '../../utils/weather/weather';
@@ -45,9 +45,9 @@ import {
   type makeAtmosphereParams,
 } from '../../utils/weather/atmosphere';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
-import { cityTimeScaleOf } from '../../engine/volumetric/volumetricScene';
+import { cityTimeScaleOf } from '../../engine';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { setVolumetricStatus } from '../../engine';
 import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { computeSurfaceClimate, applySurfaceClimate } from '../../engine/terrain/surfaceClimate';

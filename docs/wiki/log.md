@@ -1,3 +1,4 @@
+- 2026-12-16 · 엔진 진입점 통합 1차: `src/engine/index.ts` 공개 입구 + components/store import 71곳 교체. tsc 0 · verify 24/24.
 - 2026-12-16 · 조율 로직 엔진화 4건째: 프레임 굽기 짝을 `engine/terrain/bakeFrame.ts` 로. tsc 0 · verify 24/24.
 - 2026-12-16 · 조율 로직 엔진화 3건째: 지표 상태 계산·쓰기를 `engine/terrain/surfaceClimate.ts` 로 이동. tsc 0 · verify 24/24.
 - 2026-12-16 · 조율 로직 엔진화 2건째: 지형 패스 키 계산을 `engine/terrain/terrainPassKey.ts` 로 이동(glue ~25줄 삭제). tsc 0 · verify 24/24.

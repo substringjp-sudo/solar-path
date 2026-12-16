@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { StyleSheet, View, Text, Modal, ScrollView, Alert } from 'react-native';
-import type { LayerState, SkySettings } from '../../engine/scene/skySettingsTypes';
+import type { LayerState, SkySettings } from '../../engine';
 import type { FarStatus } from '../SkyScreen/SandboxPanel';
 import { SheetHeader, SectionLabel } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';

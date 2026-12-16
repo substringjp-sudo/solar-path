@@ -39,7 +39,7 @@ import {
   nativeGzipAsync,
   nativeGunzipAsync,
 } from '../../../modules/native-bake';
-import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { setVolumetricStatus } from '../../engine';
 import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders'; import { createGlobeLocalDetailController, createGlobeLocalDetailUniforms, type GlobeLocalDetailController } from './globeLocalDetail'; import { GLOBE_LOD_RENDER_SCALE, GlobeScaledBlitter } from './globeScaledBlit'; import type { CloudPathData } from '../../utils/weather/weather';
 import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';

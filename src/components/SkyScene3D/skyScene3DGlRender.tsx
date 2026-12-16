@@ -6,10 +6,10 @@
  */
 import * as THREE from 'three';
 import { VOLUMETRIC_SKY_ENABLED, projectCelestialScreenLabels } from '../../engine/scene/SkyScene3DHelpers';
-import { setSunCloudAlpha } from '../../engine/scene/SunMesh';
+import { setSunCloudAlpha } from '../../engine';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
-import { setMoonCloudAlpha } from '../../engine/scene/MoonMesh';
-import { type SceneComposerHandle } from '../../engine/scene/SceneComposer';
+import { setMoonCloudAlpha } from '../../engine';
+import { type SceneComposerHandle } from '../../engine';
 import { P_FOV_END } from '../../utils/navigation/zoomContinuum';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { GK4 } from './skyScene3DGlVolStep';

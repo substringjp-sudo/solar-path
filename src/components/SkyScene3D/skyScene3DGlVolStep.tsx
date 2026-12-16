@@ -4,7 +4,7 @@
  * skyScene3DContext.tsx 의 onContextCreate 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 앞 단계의 이름은 인자 `k` 로 받고
  * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
-import { lightDirKeyOf, terrainPassKeyOf } from '../../engine/terrain';
+import { lightDirKeyOf, terrainPassKeyOf } from '../../engine';
 import { perfSpan, perfMark } from '../../utils/perf/appPerf';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
@@ -13,10 +13,10 @@ import { perfLog } from '../../utils/perf/perfTrace';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { nextNativeBakeGen } from '../../../modules/native-bake';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
-import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { setVolumetricStatus } from '../../engine';
 import { CLOUD_DIFFUSE_3D_APP, VOL_REFINE_FRAMES, VOL_REFINE_MAX_MS, layerOpticsNote, resolveVolumetricCloudEngine } from './SkyScene3DTypes';
 import { evaluateVolDateSync } from '../../utils/time/sliderSettle';
-import { type SceneComposerHandle } from '../../engine/scene/SceneComposer';
+import { type SceneComposerHandle } from '../../engine';
 import { P_FOV_END } from '../../utils/navigation/zoomContinuum';
 import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
 import { useCelestialStore } from '../../store/useCelestialStore';

@@ -4,12 +4,12 @@
  * skyScene3DContext.tsx 의 updateScene 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 앞 단계의 이름은 인자 `k` 로 받고
  * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
-import { updateSun, sunDisplayScale } from '../../engine/scene/SunMesh';
+import { updateSun, sunDisplayScale } from '../../engine';
 import { sunVisibility, aerosolOpticsFromObs, displayPeakAt } from '../../utils/weather/sunVisibility';
-import { updateMoonPosition } from '../../engine/scene/MoonMesh';
-import { updateStarField, computeEquToHorizon, buildPlanetPoints } from '../../engine/scene/StarField';
-import { updateMilkyWay } from '../../engine/scene/MilkyWayBand';
-import { updateCelestialPaths, setCelestialPathsNow, setCelestialPathsNearFade, NEAR_FADE_INNER_HOURS } from '../../engine/scene/CelestialPathMesh';
+import { updateMoonPosition } from '../../engine';
+import { updateStarField, computeEquToHorizon, buildPlanetPoints } from '../../engine';
+import { updateMilkyWay } from '../../engine';
+import { updateCelestialPaths, setCelestialPathsNow, setCelestialPathsNearFade, NEAR_FADE_INNER_HOURS } from '../../engine';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { effectiveMagLimit } from '../../utils/astronomy/moonlight';
 import { useCelestialStore } from '../../store/useCelestialStore';

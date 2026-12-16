@@ -10,20 +10,20 @@ import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderC
 import { PixelRatio } from 'react-native';
 import { Renderer } from 'expo-three';
 import * as THREE from 'three';
-import { createTerrainBands, createGroundPlane } from '../../engine/scene/TerrainRing';
-import { createSun } from '../../engine/scene/SunMesh';
-import { createMoonGroup } from '../../engine/scene/MoonMesh';
+import { createTerrainBands, createGroundPlane } from '../../engine';
+import { createSun } from '../../engine';
+import { createMoonGroup } from '../../engine';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { clearDemCache } from '../../utils/terrain/demTiles';
-import { createTerrainField, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS } from '../../engine/scene/TerrainField';
-import { createFarHorizonField } from '../../engine/scene/FarHorizonField';
-import { createBuildingField } from '../../engine/scene/BuildingField';
+import { createTerrainField, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS } from '../../engine';
+import { createFarHorizonField } from '../../engine';
+import { createBuildingField } from '../../engine';
 import { cancelNativeBake } from '../../../modules/native-bake';
-import { createSeaPlane } from '../../engine/scene/SeaPlane';
-import { createStarField } from '../../engine/scene/StarField';
-import { createMilkyWayBand } from '../../engine/scene/MilkyWayBand';
-import { createCelestialPathsGroup } from '../../engine/scene/CelestialPathMesh';
-import { createSceneComposer, assignLayer, DEFAULT_SOFT_SCALE, LAYER_MID, LAYER_FRONT, LAYER_CELESTIAL, LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from '../../engine/scene/SceneComposer';
+import { createSeaPlane } from '../../engine';
+import { createStarField } from '../../engine';
+import { createMilkyWayBand } from '../../engine';
+import { createCelestialPathsGroup } from '../../engine';
+import { createSceneComposer, assignLayer, DEFAULT_SOFT_SCALE, LAYER_MID, LAYER_FRONT, LAYER_CELESTIAL, LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from '../../engine';
 import { attachPrecipitationField, attachToyboxField, type GK0, type GlState } from './skyScene3DGlShared';
 
 export function glStage0(k: GK0) {

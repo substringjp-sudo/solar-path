@@ -3,7 +3,7 @@
  * 우주 상승 구간 임시 해상도 상한(#1 전환 버벅임 완화),
  * 맑은 날 거버너 하한 상향 및 정착 시 해상도 승격(#11 구름·그림자 도트 밀도 개선) 도우미.
  */
-import type { VolumetricScene } from '../../engine/volumetric/volumetricScene';
+import type { VolumetricScene } from '../../engine';
 import {
   clearSkyMinScale,
   settlePromoteScale,

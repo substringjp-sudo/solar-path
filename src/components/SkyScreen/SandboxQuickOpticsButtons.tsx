@@ -57,7 +57,7 @@ import {
   type ToyboxItemId,
   type ToyboxMode,
   type ToyboxWeatherInput,
-} from '../../engine/scene/ToyboxTypes';
+} from '../../engine';
 import { QuickOpticsParamBar, type QuickOpticsTab } from './SandboxQuickOpticsParamBar';
 
 type QuickMenu = QuickOpticsTab | 'toybox' | null;

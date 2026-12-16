@@ -7,7 +7,7 @@ import type { PickedTarget, TargetPoint } from '../../utils/terrain/demPick';
 import type { HorizonProfile } from '../../utils/terrain/horizon';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import type { SkyTimeline } from '../../utils/weather/skyTimeline';
-import type { ToyboxMode } from '../../engine/scene/ToyboxTypes';
+import type { ToyboxMode } from '../../engine';
 import type {
   EyeState,
   FarBuildingsResult,

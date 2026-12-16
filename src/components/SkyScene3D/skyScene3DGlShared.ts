@@ -4,7 +4,7 @@
  */
 import type * as THREE from 'three';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
-import { assignLayer, LAYER_FRONT } from '../../engine/scene/SceneComposer';
+import { assignLayer, LAYER_FRONT } from '../../engine';
 import { createPrecipitationField, type PrecipitationFieldHandle } from '../../engine/scene/PrecipitationField';
 import { createToyboxField, type ToyboxFieldHandle } from '../../engine/scene/ToyboxField';
 import type { C3 } from './skyScene3DSync';

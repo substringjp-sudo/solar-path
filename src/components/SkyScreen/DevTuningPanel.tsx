@@ -67,9 +67,9 @@ async function copyLoadingLog(): Promise<void> {
   try { nb += `\n[네이티브 파동장 자가 점검] ${await nativeWaveSelfTest()}`; } catch (e) { nb += `\n[네이티브 파동장 자가 점검] 실패 ${String(e)}`; }
   await Clipboard.setStringAsync(`${perfCopyText()}\n\n${glCallReport()}\n\n${nb}\n\n[셰이더캐시 네이티브 로그]\n${native}`).catch(() => {});
 }
-import { exportSceneJob } from '../../engine/volumetric/sceneExport';
+import { exportSceneJob } from '../../engine';
 import { globeAssetSummary, globeAssetDetail } from '../IsolineMap/globeAssetStatus';
-import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../../engine';
 import {
   getCameraPerfState,
   subscribeCameraPerf,

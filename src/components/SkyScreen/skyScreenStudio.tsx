@@ -26,7 +26,7 @@ import { applyOpticalGearToPhoto } from '../../utils/photo/photoPipeline';
 import { hasViewfinderOpticsOverlay } from '../AstroCamera/ViewfinderOpticsOverlay';
 import { intrinsicsFromHfov, type HorizonProfile as ArHorizonProfile } from '../../utils/photo/arVision';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';
-import type { ToyboxMode } from '../../engine/scene/ToyboxTypes';
+import type { ToyboxMode } from '../../engine';
 import type { C4 } from './skyScreenScene';
 import { ALIGN_VIEW_OFFSET_Y, SANDBOX_ASTRO_CAPS } from './skyScreenShared';
 

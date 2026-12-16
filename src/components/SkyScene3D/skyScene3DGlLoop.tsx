@@ -8,7 +8,7 @@ import { perfMark } from '../../utils/perf/appPerf';
 import * as THREE from 'three';
 import { markCameraEvent, recordCameraFrame } from '../../utils/perf/cameraPerfTrace';
 import { recordAscent } from '../../utils/perf/ascentTrace';
-import { DEFAULT_BLOOM } from '../../engine/scene/SceneComposer';
+import { DEFAULT_BLOOM } from '../../engine';
 import { P_FADE_START, P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { useCelestialStore } from '../../store/useCelestialStore';
