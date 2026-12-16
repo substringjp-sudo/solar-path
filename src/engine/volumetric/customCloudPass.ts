@@ -7,14 +7,14 @@
  * 설계 핵심:
  *  1. **ShadowPass 완전 제거**: 경량 3~4스텝 태양 행진 + 원거리 일사 맵(`farSun`) + 6옥타브 해석 다중산란으로
  *     모바일 TBDR GPU(Adreno / Apple GPU)의 프레임버퍼 대역폭을 절반 이하로 축소.
- *  2. **샘플러 10개 고정**: 모바일 WebGL2 한도(16개) 대비 6유닛 여유 확보
- *     (tWeather, tMacro, tMacroLut, tShape, tTerrainDist, tFarSun, tTransmittance, tIrradiance, tNoiseTile, tWave).
+ *  2. **샘플러 12개 고정**: 모바일 WebGL2 한도(16개) 대비 4유닛 여유 확보
+ *     (tWeather, tMacro, tMacroLut, tShape, tTerrainDist, tFarSun, tTransmittance, tIrradiance, tNoiseTile, tWave, tGrowth, tCity).
  *     매크로 문턱 LUT(64×1 RGBA DataTexture)를 하드웨어 선형 보간 텍스처로 직결해 동적 배열 인덱싱 컴파일 폭증 제거.
  *  3. **네이티브 형태 물리 1:1 이식**: 2중 시트(genusSheetB 37°·1.618× + 3D 높이 전이) + 장파장 비주기 변조(genusLsField)
  *     → 매크로 히스토그램 문턱 LUT 컷 + A|B 쌍 보간 → 고적운·층적운 세포 무늬(cells) → 운종별 수직 단면(gDome/gLens/gDomeL)
- *     → 적운 꽃양배추 표면 혹(billow, 2옥타브×9방향) / 파동장(wave) → Takram `shapeRepeat` 기반 3D 침식·카빙·권운 실타래
+ *     → 적운 꽃양배추 표면 혹(billow, 2옥타브×9방향) / 파동장(wave) → 3D 침식·카빙·권운 실타래
  *     → `densityProfile` + `scatteringCoefficient` 소광 계수 1:1 일치.
- *  4. **해석적 층간 빈 공간 점프(Analytical Shell Skipping) + highp/mediump 정밀도 분리**:
+ *  4. **해석적 층간 빈 공간 점프(Analytical Shell Skipping) + 기본 highp / 부분 mediump 정밀도 지정**:
  *     층 사이 수 km 빈 공기를 1스텝에 건너뛰어 3층 복합 장면에서도 구름 내부 보폭을 정밀 유지.
  *  5. **네이티브 2×2(1/4) 체커보드 시간 업스케일 + 시간 수렴 TAA**:
  *     정지 화면에서도 활성 셀을 히스토리와 시간 누적 블렌딩해 2×2 체커보드 격자 없이 16프레임 내 매끄럽게 수렴.
@@ -1093,22 +1093,28 @@ void main() {
   vec3 camUp = normalize(uCamPosEcef);
   float rayUp = abs(dot(rayDir, camUp));
 
-  // 활성 구름층 전체 수직 범위 및 실제 구름층 두께 합산
+  // 활성 구름층 전체 수직 범위 및 실제 구름층 두께 합산 (+ 상층 순수 빙정 권운 여부 판별)
   float minAlt = 1e9;
   float maxAlt = -1e9;
   float activeSpan = 0.0;
+  bool hasActiveLayer = false;
+  bool isHighIceOnly = uOrographicP.x <= 0.001;
   for (int i = 0; i < 4; i++) {
     float ds = i == 0 ? uDensityScales.x : i == 1 ? uDensityScales.y : i == 2 ? uDensityScales.z : uDensityScales.w;
     if (ds > 1e-6) {
       float lo = i == 0 ? uMinHeightsM.x : i == 1 ? uMinHeightsM.y : i == 2 ? uMinHeightsM.z : uMinHeightsM.w;
       float hi = i == 0 ? uMaxHeightsM.x : i == 1 ? uMaxHeightsM.y : i == 2 ? uMaxHeightsM.z : uMaxHeightsM.w;
+      float iceL = i == 0 ? uIceFrac.x : i == 1 ? uIceFrac.y : i == 2 ? uIceFrac.z : uIceFrac.w;
       if (hi > lo) {
+        hasActiveLayer = true;
+        if (lo < 5200.0 || iceL < 0.65) isHighIceOnly = false;
         minAlt = min(minAlt, lo);
         maxAlt = max(maxAlt, hi);
         activeSpan += min((hi - lo) / max(rayUp, 0.14), 16000.0);
       }
     }
   }
+  if (!hasActiveLayer) isHighIceOnly = false;
   float cloudBaseAlt = minAlt;
   if (uOrographicP.x > 0.001) {
     minAlt = min(minAlt, 0.0);
@@ -1206,14 +1212,17 @@ void main() {
 
   if (tEnd > tStart + 1.0) {
     // 해석적 층간 점프 + 지평선 저각(rain_wave_deck 등 40~100km) 장거리 보폭 보장
+    // 순수 상층 빙정 권운(cirrus)은 광학적으로 얇아 투과율 조기 종료가 드물므로 스텝 상한을 44로 제한하고 보폭을 2.2× 확장
     float raySpan = tEnd - tStart;
     int maxStepsClamped = clamp(uMaxSteps, 16, 128);
+    if (isHighIceOnly) maxStepsClamped = min(maxStepsClamped, 44);
     float stepsF = float(max(maxStepsClamped, 24));
     float longRayW = smoothstep(18000.0, 75000.0, raySpan);
     float maxBaseStep = mix(240.0, 720.0, longRayW);
     float spanForStep = max(activeSpan, raySpan * 0.55);
     float minStepEff = min(uMinStepM, 18.0);
     float baseStep = clamp(spanForStep / stepsF, minStepEff, maxBaseStep);
+    if (isHighIceOnly) baseStep = max(baseStep * 2.2, 260.0);
     float distGrow = mix(0.000032, 0.000058, longRayW);
     float t = tStart + baseStep * jit;
     int emptyStreak = 0;
@@ -1348,10 +1357,15 @@ void main() {
           sunIrr = sunIrrBase * sunAltVis;
         }
 
-        // 태양 방향 광학두께 (광학적으로 얇은 순수 빙정 권운은 2스텝으로 단축) + 상층 3D 투영 그림자
-        int sunStepCap = (iceF > 0.7 && density * curStep < 0.015) ? 2 : 4;
+        // 태양 방향 광학두께: 광학적으로 얇은 상층 빙정 권운은 1스텝 해석 근사로 태양 행진 생략 (권운 4배 병목 해소)
         mediump float hasUpperShadow = 0.0;
-        mediump float sunTau = marchSunOpticalDepth(pos, h, maxAlt, muSun, jit, sunStepCap, hasUpperShadow);
+        mediump float sunTau = 0.0;
+        if (iceF > 0.7 && density * curStep < 0.025) {
+          sunTau = density * max(0.0, maxAlt - h) * 0.45 / max(muSun, 0.18);
+        } else {
+          int sunStepCap = (iceF > 0.7 && density * curStep < 0.06) ? 2 : 4;
+          sunTau = marchSunOpticalDepth(pos, h, maxAlt, muSun, jit, sunStepCap, hasUpperShadow);
+        }
         sunTau = (isnan(sunTau) || isinf(sunTau)) ? 8.0 : clamp(sunTau, 0.0, 64.0);
         // 상층 3D 투영 그림자가 작동하면 균일 스칼라 감쇠(cBeamT)를 완화해 햇빛 틈새와 그림자 대비를 자연스럽게 유지
         mediump float effBeamT = hasUpperShadow > 0.5 ? mix(cBeamT, 1.0, 0.72) : cBeamT;
@@ -1799,14 +1813,22 @@ void main() {
   vec4 ndc = vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec4 vp = uInvProj * ndc;
   vec3 rd = normalize((uCamToEcef * vec4(normalize(vp.xyz / max(abs(vp.w), 1e-6)), 0.0)).xyz);
-  float rTarget = uEarthRadiusM + max(uReprojAltM, 300.0);
-  float camR = length(uCamPosEcef);
-  float b = dot(uCamPosEcef, rd);
-  float c = dot(uCamPosEcef, uCamPosEcef) - rTarget * rTarget;
-  float disc = max(0.0, b * b - c);
-  float sDisc = sqrt(disc);
-  float hitD = (camR > rTarget && -b - sDisc > 0.0) ? max(150.0, -b - sDisc) : max(150.0, -b + sDisc);
-  vec3 worldPos = uCamPosEcef + rd * min(hitD, 120000.0);
+  // 픽셀별 MRT 구름 전면 거리(tCurrentDepth.r km, .a hitValid)를 우선 사용해 이동·고도 변경 시 잔상 제거
+  float hitD = -1.0;
+  if (curDExact.a > 0.5 && curDExact.r > 0.05 && curDExact.r < 249.0) {
+    hitD = curDExact.r * 1000.0;
+  } else if (curDSmooth.a > 0.5 && curDSmooth.r > 0.05 && curDSmooth.r < 249.0) {
+    hitD = curDSmooth.r * 1000.0;
+  } else {
+    float rTarget = uEarthRadiusM + max(uReprojAltM, 300.0);
+    float camR = length(uCamPosEcef);
+    float b = dot(uCamPosEcef, rd);
+    float c = dot(uCamPosEcef, uCamPosEcef) - rTarget * rTarget;
+    float disc = max(0.0, b * b - c);
+    float sDisc = sqrt(disc);
+    hitD = (camR > rTarget && -b - sDisc > 0.0) ? max(150.0, -b - sDisc) : max(150.0, -b + sDisc);
+  }
+  vec3 worldPos = uCamPosEcef + rd * min(max(hitD, 50.0), 250000.0);
 
   vec4 prevClip = uPrevViewProj * vec4(worldPos, 1.0);
   vec2 prevUv = (prevClip.xy / max(abs(prevClip.w), 1e-5)) * 0.5 + 0.5;

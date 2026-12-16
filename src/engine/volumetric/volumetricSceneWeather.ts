@@ -783,6 +783,7 @@ export function runVolStage2(c: VolC2) {
       nwpMix: mix,
       extentKm: vst.macro.extentKm,
       dtSec,
+      simTimeSec: vst.lastInput.date.getTime() * 0.001,
       windLow: uFrame.windLow,
       windMid: uFrame.windMid,
       windHigh: uFrame.windHigh,
@@ -882,6 +883,7 @@ export function runVolStage2(c: VolC2) {
       macroExtentKm,
       tileKm: GENUS_TILE_KM,
       dtSec,
+      simTimeSec: vst.lastInput.date.getTime() * 0.001,
       baseMoisture: tm.moisture,
       instability: tm.instability,
       convectionPhase: convPhase,
@@ -894,7 +896,7 @@ export function runVolStage2(c: VolC2) {
       targetCover: growthCover,
       activeLanes: growthActive,
       forceReset,
-      prewarmSteps: 8,
+      prewarmSteps: 12,
     });
     if (au?.get('farGrowthTex')) au.get('farGrowthTex')!.value = gTex;
     if (au?.get('farGrowthOn')) au.get('farGrowthOn')!.value = gTex ? 1 : 0;

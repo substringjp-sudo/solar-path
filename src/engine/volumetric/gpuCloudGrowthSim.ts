@@ -31,7 +31,6 @@ import {
   Scene,
   ShaderMaterial,
   Texture,
-  UnsignedByteType,
   Vector2,
   Vector4,
   WebGLRenderer,
@@ -200,9 +199,10 @@ void main() {
 
   // 1. Semi-Lagrangian RK2 이류 (기본 바람 + 연직 바람 시어 + 근거리 미세 와도)
   //    성숙한 상단(m)과 빙정층(iceF)이 상층 시어(shearKmH)에 밀려 모루와 권운결이 자연스럽게 뻗음
-  float dtH = clamp(uDtSec, 0.0, 12.0) / 3600.0;
+  float dtH = clamp(uDtSec, 0.0, 60.0) / 3600.0;
   float dtS = clamp(uDtSec, 0.0, 3.0);
-  float dtPhys = clamp(dtS * 0.35, 0.002, 0.35);
+  float dtPhys = clamp(dtS * 0.35, 0.0, 0.35);
+  float dtDiff = clamp(dtS / 2.5, 0.0, 1.0);
 
   vec4 sC = texture2D(uStateTex, toAtlasUv(localUv, quadOrigin));
   float shearWeight = clamp(0.55 * sC.a + 0.45 * iceF, 0.0, 1.0);
@@ -215,7 +215,7 @@ void main() {
 
   vec4 adv = texture2D(uStateTex, toAtlasUv(locBack, quadOrigin));
 
-  // 2. 사분면 내부 5점 라플라시안 확산 및 주변 수증기 수렴
+  // 2. 사분면 내부 5점 라플라시안 확산 및 주변 수증기 수렴 (dt 비례)
   vec2 dLocX = vec2(1.0 / LANE_N, 0.0);
   vec2 dLocY = vec2(0.0, 1.0 / LANE_N);
   vec4 sN = texture2D(uStateTex, toAtlasUv(localUv + dLocY, quadOrigin));
@@ -224,10 +224,10 @@ void main() {
   vec4 sW = texture2D(uStateTex, toAtlasUv(localUv - dLocX, quadOrigin));
   vec4 lap = 0.25 * (sN + sS + sE + sW) - sC;
 
-  float qv = adv.r + diffQv * lap.r;
-  float qc = adv.g + diffQc * lap.g;
-  float w  = adv.b + diffW  * lap.b;
-  float m  = adv.a + 0.08   * lap.a;
+  float qv = adv.r + diffQv * dtDiff * lap.r;
+  float qc = adv.g + diffQc * dtDiff * lap.g;
+  float w  = adv.b + diffW  * dtDiff * lap.b;
+  float m  = adv.a + 0.08   * dtDiff * lap.a;
 
   // 3. 선택적 지형 강제 상승(DEM) → 고도(빙정 분율)에 따라 연속 감쇠
   float wOro = 0.0;
@@ -305,8 +305,10 @@ export interface GpuCloudGrowthStepParams {
   macroExtentKm: number;
   /** 근거리 도메인 폭 (km, 기본 24) */
   tileKm: number;
-  /** 스텝 시간 간격 (초) */
+  /** 스텝 시간 간격 (초, simTimeSec 미지정 시 폴백) */
   dtSec: number;
+  /** 앱 시뮬레이션 절대 시각 (초). 지정 시 렌더 dt 대신 시뮬레이션 시간 Δ로 진행 */
+  simTimeSec?: number;
   /** 열역학 기저 수증기 [0..1] */
   baseMoisture: number;
   /** 대기 불안정도 (CAPE 기반) [0..1] */
@@ -354,6 +356,7 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
   let initialized = false;
   let ping = 0;
   let simPhase = 0;
+  let lastSimTimeSec: number | null = null;
 
   let rtA: WebGLRenderTarget | null = null;
   let rtB: WebGLRenderTarget | null = null;
@@ -364,7 +367,10 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
 
   try {
     const hasHalfFloat = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
-    const texType = hasHalfFloat ? HalfFloatType : UnsignedByteType;
+    if (!hasHalfFloat) {
+      throw new Error('HalfFloat render target unsupported');
+    }
+    const texType = HalfFloatType;
     const mkTarget = () => {
       const rt = new WebGLRenderTarget(simSize, simSize, {
         format: RGBAFormat,
@@ -465,12 +471,23 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
     },
     reset() {
       initialized = false;
+      lastSimTimeSec = null;
     },
     step(r, params) {
       if (!active || !rtA || !rtB || !simScene || !simCam || !simMat) return null;
 
-      const doInit = !initialized || !!params.forceReset;
-      const dtSec = Math.max(0, Math.min(12, Number.isFinite(params.dtSec) ? params.dtSec : 0));
+      const hasSimTime = typeof params.simTimeSec === 'number' && Number.isFinite(params.simTimeSec);
+      const rawDelta = hasSimTime && lastSimTimeSec !== null ? params.simTimeSec! - lastSimTimeSec : 0;
+      const doInit = !initialized || !!params.forceReset || (hasSimTime && (rawDelta < -1e-3 || rawDelta > 1800));
+      const dtSec = hasSimTime
+        ? (doInit ? 0 : Math.max(0, rawDelta))
+        : Math.max(0, Math.min(12, Number.isFinite(params.dtSec) ? params.dtSec : 0));
+
+      // 시뮬레이션 시간이 정지해 있으면 GPU 스텝을 생략해 프레임레이트 의존 드리프트 방지
+      if (!doInit && dtSec <= 1e-4) {
+        if (hasSimTime) lastSimTimeSec = params.simTimeSec!;
+        return currentOutTarget()?.texture ?? null;
+      }
 
       const u = simMat.uniforms;
       u.uSeedTex.value = params.seedTex;
@@ -502,7 +519,9 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
       const runPass = (initFlag: boolean, stepDt: number) => {
         const src = ping === 0 ? rtA! : rtB!;
         const dst = ping === 0 ? rtB! : rtA!;
-        simPhase = (simPhase + stepDt * 0.06) % 628.3185;
+        if (!initFlag) {
+          simPhase = (simPhase + stepDt * 0.06) % 628.3185;
+        }
         u.uStateTex.value = src.texture;
         u.uInitMode.value = initFlag ? 1.0 : 0.0;
         u.uDtSec.value = stepDt;
@@ -516,16 +535,24 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
       let outTex: Texture;
       try {
         if (doInit) {
+          simPhase = hasSimTime ? (((params.simTimeSec! * 0.06) % 628.3185) + 628.3185) % 628.3185 : 0;
           outTex = runPass(true, 0);
-          // 시간 스크럽·장면 전환 직후 첫 프레임부터 성숙한 구름 상태를 보여주도록 즉시 워밍업(Zero-GC)
-          const prewarm = Math.max(0, Math.min(16, params.prewarmSteps ?? 8));
+          // 시간 스크럽·되감기·장면 전환 시 결정론적 12스텝 워밍업(Zero-GC)
+          const prewarm = Math.max(0, Math.min(16, params.prewarmSteps ?? 12));
           for (let k = 0; k < prewarm; k++) {
             outTex = runPass(false, 2.5);
           }
         } else {
-          outTex = runPass(false, dtSec);
+          const maxSub = 12;
+          const steps = Math.max(1, Math.min(maxSub, Math.ceil(dtSec / 3.0)));
+          const subDt = Math.min(3.0, dtSec / steps);
+          outTex = currentOutTarget()!.texture;
+          for (let k = 0; k < steps; k++) {
+            outTex = runPass(false, subDt);
+          }
         }
         initialized = true;
+        if (hasSimTime) lastSimTimeSec = params.simTimeSec!;
       } finally {
         r.setRenderTarget(prevTarget);
         r.autoClear = prevAutoClear;

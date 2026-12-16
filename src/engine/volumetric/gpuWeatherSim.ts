@@ -32,7 +32,6 @@ import {
   Scene,
   ShaderMaterial,
   Texture,
-  UnsignedByteType,
   Vector2,
   WebGLRenderer,
   WebGLRenderTarget,
@@ -165,13 +164,14 @@ void main() {
     texture2D(uStateTex, clamp(vUv + dy, vec2(0.002), vec2(0.998))) +
     texture2D(uStateTex, clamp(vUv - dy, vec2(0.002), vec2(0.998)))
   ) - sCenter;
-  vec3 nextC = adv + uDiffK * sLap.rgb;
-  float nextQ = qAdv + 0.16 * sLap.a;
+  float dtDiff = clamp(uDtHours * 12.0, 0.0, 1.0);
+  vec3 nextC = adv + (uDiffK * dtDiff) * sLap.rgb;
+  float nextQ = qAdv + (0.16 * dtDiff) * sLap.a;
 
   // 3. 동화된 NWP 배경장 및 열역학 수증기장으로의 연속 너징 (경계/장기 발산 방지)
   vec2 edgeDist = min(vUv, 1.0 - vUv);
   float edgeBlend = 1.0 - smoothstep(0.015, 0.08, min(edgeDist.x, edgeDist.y));
-  float alpha = clamp(max(uNudgeAlpha, edgeBlend * 0.65), 0.0, 1.0);
+  float alpha = clamp(max(uNudgeAlpha, edgeBlend * 0.65 * dtDiff), 0.0, 1.0);
   nextC = mix(nextC, nwp, alpha);
   nextQ = mix(nextQ, qTarget, alpha);
 
@@ -229,8 +229,10 @@ export interface GpuWeatherStepParams {
   nwpMix: number;
   /** 도메인 폭 (km, 기본 768) */
   extentKm: number;
-  /** 스텝 시간 간격 (초) */
+  /** 스텝 시간 간격 (초, simTimeSec 미지정 시 폴백) */
   dtSec: number;
+  /** 앱 시뮬레이션 절대 시각 (초). 지정 시 렌더 dt 대신 시뮬레이션 시간 Δ로 진행 */
+  simTimeSec?: number;
   /** 층별 바람 (km/h, [+동, +북]) */
   windLow: [number, number];
   windMid: [number, number];
@@ -266,8 +268,8 @@ export interface GpuWeatherSim {
 
 /**
  * `256×256` GPU 핑퐁 FBO 중규모 기상 PDE 솔버를 생성합니다.
- * 모바일 WebGL2(`expo-gl`)에서 `EXT_color_buffer_half_float` 지원 시 `HalfFloatType`,
- * 미지원 시 `UnsignedByteType` 으로 안전하게 폴백합니다.
+ * `EXT_color_buffer_half_float` 또는 `EXT_color_buffer_float` 미지원 기기에서는
+ * 8비트 양자화로 PDE 증분이 소실되므로 시뮬레이션을 안전하게 비활성화(`active = false`)합니다.
  */
 export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWeatherSim {
   const simSize = Math.max(64, Math.min(512, Math.round(size)));
@@ -275,6 +277,7 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWea
   let initialized = false;
   let ping = 0;
   let simPhase = 0;
+  let lastSimTimeSec: number | null = null;
 
   let rtA: WebGLRenderTarget | null = null;
   let rtB: WebGLRenderTarget | null = null;
@@ -285,7 +288,10 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWea
 
   try {
     const hasHalfFloat = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
-    const texType = hasHalfFloat ? HalfFloatType : UnsignedByteType;
+    if (!hasHalfFloat) {
+      throw new Error('HalfFloat render target unsupported');
+    }
+    const texType = HalfFloatType;
     const mkTarget = () => {
       const rt = new WebGLRenderTarget(simSize, simSize, {
         format: RGBAFormat,
@@ -380,50 +386,88 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWea
     },
     reset() {
       initialized = false;
+      lastSimTimeSec = null;
     },
     step(r, params) {
       if (!active || !rtA || !rtB || !simScene || !simCam || !simMat) return null;
 
-      const doInit = !initialized || !!params.forceReset;
-      const src = ping === 0 ? rtA : rtB;
-      const dst = ping === 0 ? rtB : rtA;
+      const hasSimTime = typeof params.simTimeSec === 'number' && Number.isFinite(params.simTimeSec);
+      const rawDelta = hasSimTime && lastSimTimeSec !== null ? params.simTimeSec! - lastSimTimeSec : 0;
+      const needReinit = !initialized || !!params.forceReset || (hasSimTime && (rawDelta < -1e-3 || rawDelta > 7200));
+      const deltaSec = hasSimTime
+        ? (needReinit ? 0 : Math.max(0, rawDelta))
+        : Math.max(0, Math.min(180, Number.isFinite(params.dtSec) ? params.dtSec : 0));
 
-      // dtSec 을 물리적으로 안전한 범위로 클램프 (최대 180초/스텝)
-      const dtSec = Math.max(0, Math.min(180, Number.isFinite(params.dtSec) ? params.dtSec : 0));
-      const dtHours = dtSec / 3600;
+      // 시뮬레이션 시간이 정지해 있으면 GPU 패스를 건너뛰어 프레임레이트 의존 드리프트·블러를 원천 차단
+      if (!needReinit && deltaSec <= 1e-4) {
+        if (hasSimTime) lastSimTimeSec = params.simTimeSec!;
+        return currentOutTarget()?.texture ?? null;
+      }
+
       const tauSec = Math.max(60, params.nudgeTauSec ?? 900);
-      const nudgeAlpha = doInit ? 1.0 : Math.min(0.85, Math.max(0.015, 1 - Math.exp(-Math.max(dtSec, 1) / tauSec)));
-
-      simPhase = (simPhase + dtHours * 2.5) % 628.3185;
-
       const u = simMat.uniforms;
-      u.uStateTex.value = src.texture;
       u.uNwpPairTex.value = params.nwpPairTex;
       u.uNwpMix.value = Math.max(0, Math.min(1, params.nwpMix));
-      u.uInitMode.value = doInit ? 1.0 : 0.0;
       u.uExtentKm.value = Math.max(64, params.extentKm);
-      u.uDtHours.value = dtHours;
-      u.uSimPhase.value = simPhase;
       (u.uWindLow.value as Vector2).set(params.windLow[0], params.windLow[1]);
       (u.uWindMid.value as Vector2).set(params.windMid[0], params.windMid[1]);
       (u.uWindHigh.value as Vector2).set(params.windHigh[0], params.windHigh[1]);
-      u.uNudgeAlpha.value = nudgeAlpha;
       u.uCurlAmpKmH.value = params.curlAmpKmH ?? 6.0;
       u.uBaseMoisture.value = Math.max(0, Math.min(1, params.baseMoisture ?? 0.55));
       u.uInstability.value = Math.max(0, Math.min(1, params.instability ?? 0.25));
 
-      // 이전 렌더러 상태 보존 후 단일 fullscreen quad 패스 실행 (readPixels 0회)
       const prevTarget = r.getRenderTarget();
       const prevAutoClear = r.autoClear;
       r.autoClear = false;
-      r.setRenderTarget(dst);
-      r.render(simScene, simCam);
-      r.setRenderTarget(prevTarget);
-      r.autoClear = prevAutoClear;
 
-      ping = 1 - ping;
-      initialized = true;
-      return dst.texture;
+      const runPass = (initFlag: boolean, stepDtSec: number) => {
+        const src = ping === 0 ? rtA! : rtB!;
+        const dst = ping === 0 ? rtB! : rtA!;
+        const dtH = stepDtSec / 3600;
+        if (!initFlag) {
+          simPhase = (simPhase + dtH * 2.5) % 628.3185;
+        }
+        const nudgeAlpha = initFlag ? 1.0 : Math.min(0.85, 1 - Math.exp(-stepDtSec / tauSec));
+        u.uStateTex.value = src.texture;
+        u.uInitMode.value = initFlag ? 1.0 : 0.0;
+        u.uDtHours.value = dtH;
+        u.uSimPhase.value = simPhase;
+        u.uNudgeAlpha.value = nudgeAlpha;
+        r.setRenderTarget(dst);
+        r.render(simScene!, simCam!);
+        ping = 1 - ping;
+        return dst.texture;
+      };
+
+      let outTex: Texture;
+      try {
+        if (needReinit) {
+          if (hasSimTime) {
+            simPhase = (((params.simTimeSec! / 3600) * 2.5) % 628.3185 + 628.3185) % 628.3185;
+          } else {
+            simPhase = 0;
+          }
+          outTex = runPass(true, 0);
+          // 시간 되감기·점프·초기화 시 결정론적 워밍업(4스텝 × 300초 = 20분 물리 평형)
+          for (let k = 0; k < 4; k++) {
+            outTex = runPass(false, 300);
+          }
+        } else {
+          const maxSub = 12;
+          const steps = Math.max(1, Math.min(maxSub, Math.ceil(deltaSec / 180)));
+          const subDt = Math.min(180, deltaSec / steps);
+          outTex = currentOutTarget()!.texture;
+          for (let k = 0; k < steps; k++) {
+            outTex = runPass(false, subDt);
+          }
+        }
+        initialized = true;
+        if (hasSimTime) lastSimTimeSec = params.simTimeSec!;
+      } finally {
+        r.setRenderTarget(prevTarget);
+        r.autoClear = prevAutoClear;
+      }
+      return outTex;
     },
     dispose() {
       active = false;
