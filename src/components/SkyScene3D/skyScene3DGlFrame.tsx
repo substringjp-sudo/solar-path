@@ -243,7 +243,15 @@ export function glStage1(k: GK1) {
         seaPlaneRef.current?.setWaterMaskEyeOffset?.(uOff.eastM, -uOff.northM);
       }
       if (farHorizonFieldRef.current) {
-        updateFarHorizonEye(farHorizonFieldRef.current, camera, altitudeM, Boolean(terrainFieldRef.current?.mesh.visible));
+        const farVisible = Boolean(terrainFieldRef.current?.mesh.visible);
+        updateFarHorizonEye(farHorizonFieldRef.current, camera, altitudeM, farVisible);
+        if (farVisible) {
+          const farInteracting =
+            isSlidingRef.current ||
+            volInteractingRef.current ||
+            performance.now() < trackingActiveUntilRef.current;
+          farHorizonFieldRef.current.notifyCamera(effectiveAz, camera.fov, camera.aspect, farInteracting);
+        }
       }
       if (buildingFieldRef.current) {
         const bc = bldCenterRef.current;
@@ -270,8 +278,9 @@ export function glStage1(k: GK1) {
       if (terrainFieldRef.current?.mesh.visible && rendererRef.current) {
         const tBake0 = performance.now();
         const fastShadow = isSlidingRef.current || volInteractingRef.current || performance.now() < trackingActiveUntilRef.current;
-        terrainFieldRef.current.bakeSunShadow(rendererRef.current, fastShadow);
-        terrainFieldRef.current.bakeAmbient(rendererRef.current);
+        terrainFieldRef.current.bakeAll(rendererRef.current, fastShadow);
+        const sw = terrainFieldRef.current.surfaceWeather();
+        buildingFieldRef.current?.setSurfaceWeather(sw.texture, sw.valid);
         bakeMs = performance.now() - tBake0;
       }
       return { altitudeM, effectiveAz, effectiveElev, bakeMs };

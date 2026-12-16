@@ -233,6 +233,9 @@ export interface FarHorizonFieldHandle {
   /** 스캐너 결과를 GPU 버퍼에 업로드하고 메시를 표시합니다. null 이면 숨깁니다. */
   setProfile: (profile: FarHorizonProfile | null) => void;
   hasProfile: () => boolean;
+  /** 망원 줌 시야(방위·FOV·화면비·조작 여부)를 클립맵 매니저로 전달하는 옵저버를 등록합니다. */
+  setCameraObserver: (cb: ((azDeg: number, vFovDeg: number, aspect: number, interacting: boolean) => void) | null) => void;
+  notifyCamera: (azDeg: number, vFovDeg: number, aspect: number, interacting: boolean) => void;
   dispose: () => void;
 }
 
@@ -361,6 +364,7 @@ export function createFarHorizonField(opts: {
   litMesh.visible = false;
 
   let loaded = false;
+  let cameraObserver: ((azDeg: number, vFovDeg: number, aspect: number, interacting: boolean) => void) | null = null;
 
   const setProfile = (profile: FarHorizonProfile | null) => {
     if (!profile || profile.bands.length === 0) {
@@ -451,7 +455,12 @@ export function createFarHorizonField(opts: {
     material,
     setProfile,
     hasProfile: () => loaded,
+    setCameraObserver: (cb) => { cameraObserver = cb; },
+    notifyCamera: (azDeg, vFovDeg, aspect, interacting) => {
+      cameraObserver?.(azDeg, vFovDeg, aspect, interacting);
+    },
     dispose: () => {
+      cameraObserver = null;
       geometry.dispose();
       material.dispose();
       distMaterial.dispose();

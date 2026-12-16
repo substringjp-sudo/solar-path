@@ -344,6 +344,39 @@ export function computeSeasonalSnowState(args: {
   return { snowCover, snowLineM, snowBeltM, latSign };
 }
 
+/**
+ * 현재 기상(강수량·기온·METAR)에서 지면·도로·지붕의 강우 젖음 강도(0..1)를 계산합니다.
+ * - 영하/강설(snowCover >= 0.7 또는 t2mC <= 0.5°C)에서는 비가 아닌 눈이므로 0 을 반환합니다.
+ * - 맑은 날에는 0 을 반환해 기존 색감을 100% 유지합니다.
+ */
+export function computeSurfaceRainWetness(args: {
+  obs?: { t2mC?: number; precipitation?: number } | null;
+  metar?: { wx?: string | null; raining?: boolean } | null;
+  snowCover?: number;
+}): number {
+  const { obs, metar, snowCover = 0 } = args;
+  if (snowCover >= 0.7) return 0;
+  const t2m = obs?.t2mC;
+  if (typeof t2m === 'number' && Number.isFinite(t2m) && t2m <= 0.5) return 0;
+
+  const precip = typeof obs?.precipitation === 'number' && Number.isFinite(obs.precipitation) ? obs.precipitation : 0;
+  let wet = smoothStep(precip, 0.08, 2.8);
+
+  const wx = typeof metar?.wx === 'string' ? metar.wx : '';
+  const m = wx.match(/(?:^|\s)([+-])?(?:SH|TS)?(RA|DZ)(?:\s|$)/);
+  if (m) {
+    const intensity = m[1] ?? '';
+    const kind = m[2];
+    const metarFloor = intensity === '-' || kind === 'DZ' ? 0.55 : 0.85;
+    wet = Math.max(wet, metarFloor);
+  } else if (metar?.raining) {
+    wet = Math.max(wet, 0.55);
+  }
+
+  const snowDamp = 1 - smoothStep(snowCover, 0.25, 0.7);
+  return Math.max(0, Math.min(1, wet * snowDamp));
+}
+
 /** 코사인 가중 24방위 하늘 평균 조도 + 지평선(2°) 6방위 평균 공기원근 색 */
 export function computeSkyAtmosphereMeans(sunAltDeg: number, sunAzDeg: number, atmosphere: AtmosphereParams) {
   let sr = 0, sg = 0, sb = 0, sw = 0;

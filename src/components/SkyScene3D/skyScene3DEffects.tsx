@@ -15,7 +15,7 @@ import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { loadDemPatch, clearDemCache } from '../../utils/terrain/demTiles';
 import { getDemTileUri } from '../../utils/terrain/demTileCache';
-import { scanFarHorizon } from '../../utils/terrain/farHorizonScanner';
+import { createTerrainClipmapManager, type TerrainClipmapManager } from '../../engine/terrain';
 import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine/scene/TerrainField';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
@@ -239,7 +239,8 @@ export function useSky3D4(c: C4) {
     return () => { cancelled = true; };
   }, [location, requestRender, demRetryTick, isLowSpecMode]);
 
-  // 원거리 적응형 지평선 실루엣 (52~400km, 도트 모드 3~400km): Front-to-Back Horizon Pruning
+  // 원거리 적응형 지평선 실루엣 & 중첩 클립맵 링(L2/L3 + 망원 FOV 섹터 보강)
+  const terrainClipmapRef = useRef<TerrainClipmapManager | null>(null);
   useEffect(() => {
     const lat = location?.coords?.latitude;
     const lng = location?.coords?.longitude;
@@ -247,40 +248,50 @@ export function useSky3D4(c: C4) {
     const key = `${lat.toFixed(3)},${lng.toFixed(3)}|${isLowSpecMode ? 'dot' : 'std'}`;
     if (farHorizonKeyRef.current === key) return;
 
-    farHorizonAbortRef.current?.abort();
-    const ctl = new AbortController();
-    farHorizonAbortRef.current = ctl;
-
-    const timer = setTimeout(() => {
-      if (ctl.signal.aborted) return;
-      const obsElev = sim?.terrain?.observerElevation;
-      void scanFarHorizon({
-        lat,
-        lon: lng,
-        observerGroundElevM: typeof obsElev === 'number' && Number.isFinite(obsElev) ? obsElev : undefined,
-        startDistKm: isLowSpecMode ? 3 : 52,
+    if (!terrainClipmapRef.current) {
+      terrainClipmapRef.current = createTerrainClipmapManager({
         resolveTileUri: getDemTileUri,
         decodeTile: skiaTileDecoder,
-        signal: ctl.signal,
-      })
-        .then((profile) => {
-          if (ctl.signal.aborted || !farHorizonFieldRef.current) return;
-          farHorizonFieldRef.current.setProfile(profile);
-          farHorizonKeyRef.current = key;
-          demSerialRef.current += 1;
-          volSettleRef.current = Math.max(volSettleRef.current, 18);
-          sceneDirtyRef.current = true;
-          requestRender(10);
-        })
-        .catch((e) => {
-          if (ctl.signal.aborted) return;
-          if (__DEV__) console.warn('[FarHorizon] 원거리 지평선 스캔 실패', e);
-        });
-    }, 350);
+      });
+    }
+    const clipmap = terrainClipmapRef.current;
+    const onCameraTickCb = (azDeg: number, vFovDeg: number, aspect: number, interacting: boolean) => {
+      clipmap.onCameraTick({
+        azDeg,
+        vFovDeg,
+        aspect,
+        interacting,
+        onProfile: (profile, fromTelephoto) => applyHorizonProfile(profile, fromTelephoto),
+      });
+    };
+    const applyHorizonProfile = (profile: Parameters<NonNullable<typeof farHorizonFieldRef.current>['setProfile']>[0], fromTelephoto: boolean) => {
+      if (!farHorizonFieldRef.current) return;
+      farHorizonFieldRef.current.setCameraObserver(onCameraTickCb);
+      farHorizonFieldRef.current.setProfile(profile);
+      if (!fromTelephoto) farHorizonKeyRef.current = key;
+      demSerialRef.current += 1;
+      volSettleRef.current = Math.max(volSettleRef.current, 18);
+      sceneDirtyRef.current = true;
+      requestRender(10);
+    };
+
+    farHorizonFieldRef.current?.setCameraObserver(onCameraTickCb);
+
+    const obsElev = sim?.terrain?.observerElevation;
+    const cancelSync = clipmap.syncLocation({
+      lat,
+      lon: lng,
+      observerGroundElevM: typeof obsElev === 'number' && Number.isFinite(obsElev) ? obsElev : undefined,
+      isLowSpecMode,
+      delayMs: 350,
+      onProfile: (profile, fromTelephoto) => applyHorizonProfile(profile, fromTelephoto),
+      onError: (e) => {
+        if (__DEV__) console.warn('[FarHorizon] 원거리 지평선 스캔 실패', e);
+      },
+    });
 
     return () => {
-      clearTimeout(timer);
-      ctl.abort();
+      cancelSync();
     };
   }, [location, isLowSpecMode, requestRender]);
 
@@ -527,7 +538,10 @@ export function useSky3D4(c: C4) {
       farHorizonAbortRef.current?.abort();
       farHorizonAbortRef.current = null;
       farHorizonKeyRef.current = null;
+      terrainClipmapRef.current?.dispose();
+      terrainClipmapRef.current = null;
       if (farHorizonFieldRef.current) {
+        farHorizonFieldRef.current.setCameraObserver(null);
         farHorizonFieldRef.current.dispose();
         farHorizonFieldRef.current = null;
       }

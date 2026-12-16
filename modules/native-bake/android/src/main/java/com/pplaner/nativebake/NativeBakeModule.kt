@@ -117,6 +117,72 @@ class NativeBakeModule : Module() {
     }
   }
 
+  /**
+   * 로컬 PNG 파일 경로(block*block)를 백그라운드 스레드에서 BitmapFactory 로 직접 디코드·스티칭하고,
+   * 저줌(zoom <= 10)이면 C++ 외해 연결 바다 마스크까지 한 번에 계산해 돌려줍니다.
+   * GPU WebGLRenderTarget 합성 + readRenderTargetPixels 왕복 스톨을 완전히 제거합니다.
+   * 반환 포맷: [int32 LE gotCount | int32 LE hasSea | rgba (size*size*4) | optional seaMask (size*size)].
+   */
+  private fun stitchDemTilesFromPathsImpl(block: Int, zoom: Int, paths: List<String>): ByteArray? {
+    if (block <= 0 || block > 9 || paths.size != block * block) return null
+    val tilePx = 256
+    val size = block * tilePx
+    val rgbaLen = size * size * 4
+    val rgba = ByteArray(rgbaLen)
+    val tileRowBytes = tilePx * 4
+    val tileBuf = ByteArray(tilePx * tilePx * 4)
+    val opts = BitmapFactory.Options().apply {
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+      inPremultiplied = false
+      inScaled = false
+    }
+    var gotCount = 0
+    for (i in paths.indices) {
+      val rawPath = paths[i]
+      if (rawPath.isEmpty()) continue
+      val filePath = if (rawPath.startsWith("file://")) rawPath.removePrefix("file://") else rawPath
+      val bmp = try {
+        BitmapFactory.decodeFile(filePath, opts)
+      } catch (_: Throwable) {
+        null
+      } ?: continue
+      try {
+        if (bmp.width != tilePx || bmp.height != tilePx) continue
+        val buf = ByteBuffer.wrap(tileBuf)
+        bmp.copyPixelsToBuffer(buf)
+        val dx = i % block
+        val dy = i / block
+        val dstColOff = dx * tilePx
+        val dstRowBase = dy * tilePx
+        for (row in 0 until tilePx) {
+          val srcOff = row * tileRowBytes
+          val dstOff = ((dstRowBase + row) * size + dstColOff) * 4
+          System.arraycopy(tileBuf, srcOff, rgba, dstOff, tileRowBytes)
+        }
+        gotCount++
+      } finally {
+        bmp.recycle()
+      }
+    }
+    if (gotCount == 0) return null
+    val seaMask: ByteArray? = if (zoom <= 10) nativeConnectedSeaMask(size, rgba) else null
+    val hasSea = if (seaMask != null && seaMask.size == size * size) 1 else 0
+    val out = ByteArray(8 + rgbaLen + (if (hasSea == 1) seaMask!!.size else 0))
+    out[0] = (gotCount and 0xFF).toByte()
+    out[1] = ((gotCount ushr 8) and 0xFF).toByte()
+    out[2] = ((gotCount ushr 16) and 0xFF).toByte()
+    out[3] = ((gotCount ushr 24) and 0xFF).toByte()
+    out[4] = (hasSea and 0xFF).toByte()
+    out[5] = ((hasSea ushr 8) and 0xFF).toByte()
+    out[6] = ((hasSea ushr 16) and 0xFF).toByte()
+    out[7] = ((hasSea ushr 24) and 0xFF).toByte()
+    System.arraycopy(rgba, 0, out, 8, rgbaLen)
+    if (hasSea == 1) {
+      System.arraycopy(seaMask!!, 0, out, 8 + rgbaLen, seaMask.size)
+    }
+    return out
+  }
+
   override fun definition() = ModuleDefinition {
     Name("NativeBake")
     Function("info") { nativeInfo() }
@@ -169,6 +235,9 @@ class NativeBakeModule : Module() {
     }
     AsyncFunction("decodePngRgbaAsync") { pngBytes: ByteArray ->
       decodePngToRgbaBytes(pngBytes)
+    }
+    AsyncFunction("stitchDemTilesFromPaths") { block: Int, zoom: Int, paths: List<String> ->
+      stitchDemTilesFromPathsImpl(block, zoom, paths)
     }
     AsyncFunction("buildNightTextureAsync") { ints: List<Int>, srcBytes: ByteArray ->
       nativeBuildNightTexture(ints.toIntArray(), srcBytes)

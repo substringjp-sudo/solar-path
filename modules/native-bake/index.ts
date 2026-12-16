@@ -43,6 +43,7 @@ export interface NativeBakeNative {
   buildEarthTerrainMeshAsync?(ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array, posBytes: Uint8Array, idxBytes: Uint8Array): Promise<unknown>;
   decodePngRgba?(pngBytes: Uint8Array): unknown;
   decodePngRgbaAsync?(pngBytes: Uint8Array): Promise<unknown>;
+  stitchDemTilesFromPaths?(block: number, zoom: number, paths: string[]): Promise<unknown>;
   canvasCompositeFrame?(ints: number[], accumBytes: Uint8Array, srcRgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasResolveAccum?(ints: number[], scalars: number[], accumBytes: Uint8Array, baseBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasSkyPost?(ints: number[], scalars: number[], sceneBytes: Uint8Array, rayBytes: Uint8Array, gen?: number): Promise<unknown>;
@@ -1056,6 +1057,54 @@ export async function nativeDecodePngRgbaAsync(pngBytes: Uint8Array): Promise<{ 
   }
   try {
     return unpackDecodedPng(await b.decodePngRgbaAsync(pngBytes));
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeStitchDemTilesOut {
+  got: number;
+  rgba: Uint8Array;
+  seaMask: Uint8Array | null;
+}
+
+/** 네이티브 DEM 로컬 PNG 일괄 디코드·스티칭 지원 여부. */
+export function hasNativeStitchDemTiles(): boolean {
+  return typeof getBackend()?.stitchDemTilesFromPaths === 'function';
+}
+
+/**
+ * 로컬 file:// DEM PNG 타일(block×block)을 네이티브 워커 스레드에서 BitmapFactory 로 디코드·스티칭하고,
+ * 저줌(zoom <= 10)이면 외해 연결 바다 마스크까지 한 번에 반환합니다(GPU FBO·readPixels 왕복 제거).
+ */
+export async function nativeStitchDemTilesFromPathsAsync(
+  block: number,
+  zoom: number,
+  paths: string[],
+): Promise<NativeStitchDemTilesOut | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.stitchDemTilesFromPaths !== 'function' || block <= 0 || paths.length !== block * block) {
+    return null;
+  }
+  try {
+    const raw = toRawBytes(await b.stitchDemTilesFromPaths(block, zoom, paths));
+    const size = block * 256;
+    const rgbaLen = size * size * 4;
+    if (!raw || raw.byteLength < 8 + rgbaLen) return null;
+    const hdrCopy = new Uint8Array(8);
+    hdrCopy.set(raw.subarray(0, 8));
+    const hdr = new Int32Array(hdrCopy.buffer);
+    const got = hdr[0];
+    const hasSea = hdr[1];
+    if (got <= 0) return null;
+    const rgba = new Uint8Array(rgbaLen);
+    rgba.set(raw.subarray(8, 8 + rgbaLen));
+    let seaMask: Uint8Array | null = null;
+    if (hasSea === 1 && raw.byteLength >= 8 + rgbaLen + size * size) {
+      seaMask = new Uint8Array(size * size);
+      seaMask.set(raw.subarray(8 + rgbaLen, 8 + rgbaLen + size * size));
+    }
+    return { got, rgba, seaMask };
   } catch {
     return null;
   }

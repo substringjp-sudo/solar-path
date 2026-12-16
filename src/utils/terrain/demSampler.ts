@@ -23,6 +23,9 @@ function readRgba(renderer: THREE.WebGLRenderer, patch: DemPatch): Cached | null
   if (flat && (flat.image as { data?: Uint8Array } | undefined)?.data) {
     return { src: flat, n, rgba: (flat.image as { data: Uint8Array }).data };
   }
+  if (patch.rawRgba && patch.rawRgba.byteLength === n * n * 4) {
+    return { src: patch.rawRgba, n, rgba: patch.rawRgba };
+  }
   const target = patch.target;
   if (!target || typeof renderer.readRenderTargetPixels !== 'function') return null;
   const rgba = new Uint8Array(n * n * 4);
@@ -49,7 +52,7 @@ export type HeightSamplerWithNative = HeightSampler & {
 /** 패치의 높이 표본기. 읽지 못하면 null. 해발 m, 비어 있는 칸(투명)은 null. */
 export function makeDemSampler(renderer: THREE.WebGLRenderer, patch: DemPatch): HeightSamplerWithNative | null {
   let c = cache.get(patch);
-  const want = patch.flattenedTexture ?? patch.target;
+  const want = patch.flattenedTexture ?? patch.rawRgba ?? patch.target;
   if (!c || c.src !== want) {
     const fresh = readRgba(renderer, patch);
     if (!fresh) return null;

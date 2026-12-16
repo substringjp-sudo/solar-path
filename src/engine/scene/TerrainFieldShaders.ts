@@ -343,6 +343,9 @@ uniform float uGroundGrainCell;
 uniform float uSnowLineM;
 uniform float uSnowBeltM;
 uniform float uSnowLatSign;
+uniform sampler2D uSurfaceWeatherTex;
+uniform float uSurfaceWeatherValid;
+uniform float uRainWetness;
 varying float vDistM;
 varying float vElevM;
 varying vec3  vNormal;
@@ -1040,49 +1043,60 @@ void main() {
   // 급경사 암벽이나 바닷물·제설된 간선 차도는 원래 색을 더 많이 유지합니다. 여름에는 snowMask = 0 으로 100% 원래 색입니다.
   float snowMask = 0.0;
   float snowDrift = 0.0;
-  if (uSnowCover > 0.001 || vElevM > uSnowLineM - uSnowBeltM * 2.8) {
-    // 지형 오목도(골짜기·계곡 > 0, 바람 맞는 볼록 능선 < 0): 골짜기를 따라 눈줄기(snow tongue)가 아래로 길게 뻗어 내려오고 능선 마루는 바람에 쓸려 암반이 드러남
-    float localConcavity = hasAmbSample ? clamp((0.52 - ambSample.g) * 2.5, -0.75, 1.0) : 0.0;
-    // 원경 산악에서도 골짜기·능선 굴곡이 살아나도록 법선 방향과 다중 스케일 공간 파동을 결합
-    float aspectAngle = atan(n.x, n.z);
-    float ridgeChuteWave = sin(aspectAngle * 3.0 + tn_noise(wGround / 320.0 + vec2(4.2, 7.8)) * 4.5);
-    float gullyPull = (localConcavity * 0.65 + ridgeChuteWave * 0.35 * smoothstep(0.08, 0.45, slope)) * uSnowBeltM * 0.95;
-
-    // 산맥·봉우리 단위의 거시적 설선 너울(1.85km / 420m)과 중·소규모 적설 굴곡(95m / 22m)을 중첩해 수평선처럼 칼같이 잘리는 현상을 제거
-    float macroSnowWave = (tn_noise(wGround / 1850.0 + vec2(1.7, 4.3)) - 0.5) * uSnowBeltM * 1.45
-                        + (tn_noise(wGround / 420.0 + vec2(8.1, 2.9)) - 0.5) * uSnowBeltM * 0.95;
-    float mesoSnowNoise = (tn_noise(wGround / 95.0 + vec2(3.7, 9.2)) - 0.5) * uSnowBeltM * 0.58
-                        + (tn_noise(wGround / 22.0 + vec2(19.1, 4.3)) - 0.5) * uSnowBeltM * 0.26;
-
-    // 응달(북반구 북사면/남반구 남사면)과 지형 그림자(shade)가 진 곳은 설선이 훨씬 낮게 내려오고, 양지바른 남사면은 높게 후퇴
-    float leeBias = -n.z * uSnowLatSign * (uSnowBeltM * 0.62) + shade * (uSnowBeltM * 0.38);
-
-    float effectiveElevM = vElevM + leeBias + gullyPull + macroSnowWave + mesoSnowNoise;
-    float elevSnow = smoothstep(
-      uSnowLineM - uSnowBeltM * 1.25,
-      uSnowLineM + uSnowBeltM * 1.15,
-      effectiveElevM
-    );
-    float rawSnow = max(uSnowCover, elevSnow);
-
-    // 설선 전이대(0 < rawSnow < 0.88)에서는 다중 스케일 패치(160m / 38m / 11m)와 오목지 가중치가 맞물려 계곡·응달부터 자연스러운 잔설 군락이 맺힘
-    float patchN = 0.50 * tn_noise(wGround / 160.0 + vec2(12.3, 4.7))
-                 + 0.32 * tn_noise(wGround / 38.0 + vec2(5.1, 13.7))
-                 + 0.18 * tn_noise(wGround / 11.0 + vec2(21.4, 8.9))
-                 + localConcavity * 0.14;
-    float patchLow = 0.92 - rawSnow * 1.12;
-    float patchHigh = patchLow + 0.24 + rawSnow * 0.18;
-    float patchMask = smoothstep(patchLow, patchHigh, patchN);
-    float baseSnow = rawSnow * mix(patchMask, 1.0, smoothstep(0.48, 0.90, rawSnow));
-
-    // 급경사 암벽(slope > 0.44)과 바람이 강한 볼록 능선은 눈이 미끄러져 암반·식생이 드러나고, 완만한 사면과 골짜기에는 눈이 두껍게 남음
-    float ridgeScour = clamp(-localConcavity, 0.0, 0.75) * smoothstep(0.25, 0.65, slope) * 0.35;
-    float slopeHold = (1.0 - smoothstep(0.44, 0.84, slope) * 0.80) * (1.0 - ridgeScour);
-    // 도심 간선 차도(paveA)는 제설·차량 통행으로 눈이 덜 쌓이고, 인도(paveC)·공원·지붕·산지는 하얗게 덮임
+  float rainWet = 0.0;
+  if (uSurfaceWeatherValid > 0.5 && fineW > 0.5 && dem_inside(vGround) > 0.5) {
+    vec4 sw = texture2D(uSurfaceWeatherTex, dem_uv(vGround));
+    // 도로 제설(paveA/paveC)과 수면 제외는 고해상도 프래그먼트에서 선명하게 유지합니다.
     float roadClear = mix(1.0, 0.22, paveA) * mix(1.0, 0.78, paveC);
-    float shoreMelt = smoothstep(0.4, 2.4, elevF);
-    snowDrift = clamp(0.88 + 0.24 * tn_noise(wGround / 24.0 + 11.4) + 0.08 * voxelGrain, 0.72, 1.15);
-    snowMask = clamp(baseSnow * slopeHold * roadClear * shoreMelt * (1.0 - waterMix), 0.0, 0.96);
+    snowMask = clamp(sw.r * roadClear * (1.0 - waterMix), 0.0, 0.96);
+    snowDrift = clamp(0.72 + sw.b * 0.43 + 0.08 * voxelGrain, 0.72, 1.15);
+    rainWet = sw.g * (1.0 - waterMix) * (1.0 - snowMask);
+  } else {
+    if (uSnowCover > 0.001 || vElevM > uSnowLineM - uSnowBeltM * 2.8) {
+      // 지형 오목도(골짜기·계곡 > 0, 바람 맞는 볼록 능선 < 0): 골짜기를 따라 눈줄기(snow tongue)가 아래로 길게 뻗어 내려오고 능선 마루는 바람에 쓸려 암반이 드러남
+      float localConcavity = hasAmbSample ? clamp((0.52 - ambSample.g) * 2.5, -0.75, 1.0) : 0.0;
+      // 원경 산악에서도 골짜기·능선 굴곡이 살아나도록 법선 방향과 다중 스케일 공간 파동을 결합
+      float aspectAngle = atan(n.x, n.z);
+      float ridgeChuteWave = sin(aspectAngle * 3.0 + tn_noise(wGround / 320.0 + vec2(4.2, 7.8)) * 4.5);
+      float gullyPull = (localConcavity * 0.65 + ridgeChuteWave * 0.35 * smoothstep(0.08, 0.45, slope)) * uSnowBeltM * 0.95;
+
+      // 산맥·봉우리 단위의 거시적 설선 너울(1.85km / 420m)과 중·소규모 적설 굴곡(95m / 22m)을 중첩해 수평선처럼 칼같이 잘리는 현상을 제거
+      float macroSnowWave = (tn_noise(wGround / 1850.0 + vec2(1.7, 4.3)) - 0.5) * uSnowBeltM * 1.45
+                          + (tn_noise(wGround / 420.0 + vec2(8.1, 2.9)) - 0.5) * uSnowBeltM * 0.95;
+      float mesoSnowNoise = (tn_noise(wGround / 95.0 + vec2(3.7, 9.2)) - 0.5) * uSnowBeltM * 0.58
+                          + (tn_noise(wGround / 22.0 + vec2(19.1, 4.3)) - 0.5) * uSnowBeltM * 0.26;
+
+      // 응달(북반구 북사면/남반구 남사면)과 지형 그림자(shade)가 진 곳은 설선이 훨씬 낮게 내려오고, 양지바른 남사면은 높게 후퇴
+      float leeBias = -n.z * uSnowLatSign * (uSnowBeltM * 0.62) + shade * (uSnowBeltM * 0.38);
+
+      float effectiveElevM = vElevM + leeBias + gullyPull + macroSnowWave + mesoSnowNoise;
+      float elevSnow = smoothstep(
+        uSnowLineM - uSnowBeltM * 1.25,
+        uSnowLineM + uSnowBeltM * 1.15,
+        effectiveElevM
+      );
+      float rawSnow = max(uSnowCover, elevSnow);
+
+      // 설선 전이대(0 < rawSnow < 0.88)에서는 다중 스케일 패치(160m / 38m / 11m)와 오목지 가중치가 맞물려 계곡·응달부터 자연스러운 잔설 군락이 맺힘
+      float patchN = 0.50 * tn_noise(wGround / 160.0 + vec2(12.3, 4.7))
+                   + 0.32 * tn_noise(wGround / 38.0 + vec2(5.1, 13.7))
+                   + 0.18 * tn_noise(wGround / 11.0 + vec2(21.4, 8.9))
+                   + localConcavity * 0.14;
+      float patchLow = 0.92 - rawSnow * 1.12;
+      float patchHigh = patchLow + 0.24 + rawSnow * 0.18;
+      float patchMask = smoothstep(patchLow, patchHigh, patchN);
+      float baseSnow = rawSnow * mix(patchMask, 1.0, smoothstep(0.48, 0.90, rawSnow));
+
+      // 급경사 암벽(slope > 0.44)과 바람이 강한 볼록 능선은 눈이 미끄러져 암반·식생이 드러나고, 완만한 사면과 골짜기에는 눈이 두껍게 남음
+      float ridgeScour = clamp(-localConcavity, 0.0, 0.75) * smoothstep(0.25, 0.65, slope) * 0.35;
+      float slopeHold = (1.0 - smoothstep(0.44, 0.84, slope) * 0.80) * (1.0 - ridgeScour);
+      // 도심 간선 차도(paveA)는 제설·차량 통행으로 눈이 덜 쌓이고, 인도(paveC)·공원·지붕·산지는 하얗게 덮임
+      float roadClear = mix(1.0, 0.22, paveA) * mix(1.0, 0.78, paveC);
+      float shoreMelt = smoothstep(0.4, 2.4, elevF);
+      snowDrift = clamp(0.88 + 0.24 * tn_noise(wGround / 24.0 + 11.4) + 0.08 * voxelGrain, 0.72, 1.15);
+      snowMask = clamp(baseSnow * slopeHold * roadClear * shoreMelt * (1.0 - waterMix), 0.0, 0.96);
+    }
+    rainWet = uRainWetness * (1.0 - smoothstep(0.65, 1.35, slope)) * (1.0 - waterMix) * (1.0 - snowMask);
   }
   // ── 산림(나무로 덮인 산) 마스크 및 물리적 흡수·산란 BRDF ──────────────────────
   // 도시·포장·조간대·내륙수면·암반·설원을 제외한 구릉·산지 사면을 수관(forestMask)으로 분류합니다.
@@ -1096,6 +1110,9 @@ void main() {
   alb = mix(alb, albForest * canopyVar, forestMask);
   vec3 albSnow = vec3(0.28, 0.31, 0.36) * snowDrift;
   alb = mix(alb, albSnow, snowMask);
+  if (rainWet > 0.001) {
+    alb *= mix(1.0, mix(0.72, 0.58, paveAny), rainWet);
+  }
 
   // 표면별 물리 산란 거칠기(Oren-Nayar σ) 및 수관 자기그림자/다중산란 계수:
   //   - 숲(나무 산): σ=0.85, 역광 시 나무 수관 뒤쪽 그림자가 보여 반사 급감(0.54×), 정광 시 핫스팟(1.06×), 하늘빛 수관 내부 포획(0.72×)
@@ -1295,6 +1312,10 @@ void main() {
     vec3 snowLit = vec3(0.46, 0.50, 0.57) * snowDrift * (0.94 + 0.12 * (convex - 0.5));
     outLitAlb = mix(outLitAlb, snowLit, snowMask);
     sheen = mix(sheen, max(sheen, 0.16 * slopeFlat), snowMask * 0.45);
+  }
+  if (rainWet > 0.001) {
+    outLitAlb *= mix(1.0, mix(0.68, 0.54, paveAny), rainWet);
+    sheen = max(sheen, rainWet * mix(0.22, 0.58, paveAny) * slopeFlat * (1.0 - forestMask));
   }
   vec3 inlandWaterAlb = mix(vec3(0.024, 0.056, 0.058), vec3(0.010, 0.036, 0.054), smoothstep(0.35, 0.92, waterRaw));
   outLitAlb = mix(outLitAlb, inlandWaterAlb, waterMix);
@@ -1569,6 +1590,103 @@ void main() {
     hzMoon = bakeBldHorizon(vUv, g0, hGround0, hasDem0, moonDir2D);
   }
   gl_FragColor = vec4(encodeBldHz(hzSun), encodeBldHz(hzMoon));
+}
+`;
+
+// 512×512 지표 기상 사전 굽기(R: 지형 적설, G: 비 젖음, B: 눈드리프트, A: 건물 지붕 적설)
+// dem_uv 좌표계로 굽고, uSurfaceWeatherTex 는 선언하지 않아 WebGL 되먹임을 피합니다.
+export const WEATHER_MAP_SIZE = 512;
+export const TERRAIN_WEATHER_BAKE_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+${DEM_GLSL}
+${TERRAIN_NOISE_GLSL}
+uniform sampler2D uAmbTex;
+uniform float uAmbValid;
+uniform sampler2D uBakedShadeTex;
+uniform float uBakedShadeValid;
+uniform float uSunAltRad;
+uniform float uOvercast;
+uniform vec2  uNoiseEyeOffset;
+uniform float uSnowCover;
+uniform float uSnowLineM;
+uniform float uSnowBeltM;
+uniform float uSnowLatSign;
+uniform float uRainWetness;
+
+void main() {
+  if (uDemValid < 0.5) {
+    gl_FragColor = vec4(0.0, 0.0, 0.372, 0.0);
+    return;
+  }
+  vec2 g0 = (vUv * uDemBlock - uDemObs) * uDemSpanM;
+  vec2 wGround = g0 + uNoiseEyeOffset;
+  float h0 = dem_elevationAt(g0);
+
+  vec2 grad = vec2(0.0);
+  float localConcavity = 0.0;
+  if (uAmbValid > 0.5) {
+    vec4 ambSample = texture2D(uAmbTex, vUv);
+    vec2 encG = ambSample.ba * 2.0 - 1.0;
+    grad = sign(encG) * encG * encG * 4.0;
+    localConcavity = clamp((0.52 - ambSample.g) * 2.5, -0.75, 1.0);
+  } else {
+    grad = dem_gradientBicubic(g0);
+  }
+  vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
+  float ny = max(n.y, 1e-3);
+  float slope = sqrt(max(0.0, 1.0 - ny * ny)) / ny;
+
+  float terrainSnow = 0.0;
+  float roofSnow = 0.0;
+  float driftBase = 0.88;
+  if (uSnowCover > 0.001 || h0 > uSnowLineM - uSnowBeltM * 2.8) {
+    float shade = 0.0;
+    float shadowDirectVis = smoothstep(0.06, 0.85, clamp(1.0 - uOvercast, 0.0, 1.0));
+    float sunShadowFade = smoothstep(-0.02, 0.015, uSunAltRad);
+    if (uBakedShadeValid > 0.5 && shadowDirectVis > 0.001 && sunShadowFade > 0.001) {
+      vec4 bHz = texture2D(uBakedShadeTex, vUv);
+      float hzSun = -0.10 + (bHz.r + bHz.g) * 0.60;
+      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun) * sunShadowFade * shadowDirectVis;
+    }
+
+    float aspectAngle = atan(n.x, n.z);
+    float ridgeChuteWave = sin(aspectAngle * 3.0 + tn_noise(wGround / 320.0 + vec2(4.2, 7.8)) * 4.5);
+    float gullyPull = (localConcavity * 0.65 + ridgeChuteWave * 0.35 * smoothstep(0.08, 0.45, slope)) * uSnowBeltM * 0.95;
+    float macroSnowWave = (tn_noise(wGround / 1850.0 + vec2(1.7, 4.3)) - 0.5) * uSnowBeltM * 1.45
+                        + (tn_noise(wGround / 420.0 + vec2(8.1, 2.9)) - 0.5) * uSnowBeltM * 0.95;
+    float mesoSnowNoise = (tn_noise(wGround / 95.0 + vec2(3.7, 9.2)) - 0.5) * uSnowBeltM * 0.58
+                        + (tn_noise(wGround / 22.0 + vec2(19.1, 4.3)) - 0.5) * uSnowBeltM * 0.26;
+    float leeBias = -n.z * uSnowLatSign * (uSnowBeltM * 0.62) + shade * (uSnowBeltM * 0.38);
+    float effectiveElevM = h0 + leeBias + gullyPull + macroSnowWave + mesoSnowNoise;
+    float elevSnow = smoothstep(
+      uSnowLineM - uSnowBeltM * 1.25,
+      uSnowLineM + uSnowBeltM * 1.15,
+      effectiveElevM
+    );
+    float rawSnow = max(uSnowCover, elevSnow);
+
+    float patchN = 0.50 * tn_noise(wGround / 160.0 + vec2(12.3, 4.7))
+                 + 0.32 * tn_noise(wGround / 38.0 + vec2(5.1, 13.7))
+                 + 0.18 * tn_noise(wGround / 11.0 + vec2(21.4, 8.9))
+                 + localConcavity * 0.14;
+    float patchLow = 0.92 - rawSnow * 1.12;
+    float patchHigh = patchLow + 0.24 + rawSnow * 0.18;
+    float patchMask = smoothstep(patchLow, patchHigh, patchN);
+    float baseSnow = rawSnow * mix(patchMask, 1.0, smoothstep(0.48, 0.90, rawSnow));
+
+    float ridgeScour = clamp(-localConcavity, 0.0, 0.75) * smoothstep(0.25, 0.65, slope) * 0.35;
+    float slopeHold = (1.0 - smoothstep(0.44, 0.84, slope) * 0.80) * (1.0 - ridgeScour);
+    float shoreMelt = smoothstep(0.4, 2.4, h0);
+    terrainSnow = clamp(baseSnow * slopeHold * shoreMelt, 0.0, 1.0);
+    roofSnow = clamp(baseSnow * shoreMelt, 0.0, 1.0);
+    driftBase = 0.88 + 0.24 * tn_noise(wGround / 24.0 + 11.4);
+  }
+
+  float slopePool = 1.0 - smoothstep(0.65, 1.35, slope);
+  float rainWet = clamp(uRainWetness * slopePool * (1.0 - terrainSnow), 0.0, 1.0);
+  float driftEnc = clamp((driftBase - 0.72) / 0.43, 0.0, 1.0);
+  gl_FragColor = vec4(terrainSnow, rainWet, driftEnc, roofSnow);
 }
 `;
 

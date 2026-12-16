@@ -3,6 +3,7 @@ import { PixelRatio } from 'react-native';
 import * as THREE from 'three';
 import {
   computeSeasonalSnowState,
+  computeSurfaceRainWetness,
   mergeBuildings,
   sceneHeightSampler,
   type LayerState,
@@ -187,6 +188,11 @@ export function syncDemAndSeaUniformsImpl(
     obs: weatherRef.current?.[0] ?? null,
     metar: metarRef.current,
   });
+  const rainWetness = computeSurfaceRainWetness({
+    obs: weatherRef.current?.[0] ?? null,
+    metar: metarRef.current,
+    snowCover: snowState.snowCover,
+  });
 
   for (const h of [terrainFieldRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
     if (!h) continue;
@@ -207,6 +213,7 @@ export function syncDemAndSeaUniformsImpl(
     setSharedAtmosUniforms(u);
     if (u.uOvercast) u.uOvercast.value = effectiveOvercast;
     if (u.uSnowCover) u.uSnowCover.value = snowState.snowCover;
+    if (u.uRainWetness) u.uRainWetness.value = rainWetness;
     if (u.uFlatGround) u.uFlatGround.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
     if (u.uSnowLineM) u.uSnowLineM.value = snowState.snowLineM;
     if (u.uSnowBeltM) u.uSnowBeltM.value = snowState.snowBeltM;

@@ -320,6 +320,7 @@ export function markCameraEvent(
     | 'shadeBake'
     | 'bldShadeBake'
     | 'ambBake'
+    | 'weatherBake'
     | 'lamp3DRebuild'
     | 'volCont'
     | 'volDate'

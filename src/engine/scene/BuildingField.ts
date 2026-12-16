@@ -159,6 +159,8 @@ export interface BuildingFieldHandle {
   setUrbanEyeOffset: (eastM: number, southM: number) => void;
   setVisible: (v: boolean) => void;
   setWindowLighting: (rate: number, glow: number) => void;
+  /** 지형과 공유하는 지표 기상 텍스처(적설·강우 젖음)를 연결합니다. */
+  setSurfaceWeather: (tex: THREE.Texture | null, valid: boolean) => void;
   hasGeometry: () => boolean;
   geomSerial: () => number;
   /** 건물 높이장 텍스처(지형 및 이웃 건물 그림자 캐스팅용). */
@@ -217,6 +219,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uSnowCover: { value: 0 },
     uSnowLineM: { value: 6000 },
     uSnowBeltM: { value: 180 },
+    uSurfaceWeatherTex: { value: emptyBldHeightTex },
+    uSurfaceWeatherValid: { value: 0 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -706,6 +710,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       uniforms.uWinRate.value = clamp01(rate);
       uniforms.uWinGlow.value = clamp01(glow);
       syncVisibility();
+    },
+    setSurfaceWeather: (tex, valid) => {
+      uniforms.uSurfaceWeatherTex.value = tex ?? emptyBldHeightTex;
+      uniforms.uSurfaceWeatherValid.value = tex && valid ? 1 : 0;
     },
     hasGeometry: () => hasData,
     geomSerial: () => serial,

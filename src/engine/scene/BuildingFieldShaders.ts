@@ -42,6 +42,8 @@ varying vec4  vWallCoord;
 varying float vStyle;
 varying vec2  vGroundRel;
 varying float vLocalH;
+varying vec2  vWeatherUv;
+varying float vWeatherIn;
 
 float bf_groundAtEye() {
   if (uDemEyeValid > 0.5) return demEye_elevationAt(vec2(0.0));
@@ -100,6 +102,8 @@ void main() {
   vStyle = aStyle;
   vGroundRel = g;
   vLocalH = position.y;
+  vWeatherUv = dem_uv(gCenter);
+  vWeatherIn = uDemValid > 0.5 ? dem_inside(gCenter) : 0.0;
 
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -905,6 +909,8 @@ uniform float uSnowCover;
 uniform float uSnowLineM;
 uniform float uSnowBeltM;
 uniform float uObsElevM;
+uniform sampler2D uSurfaceWeatherTex;
+uniform float uSurfaceWeatherValid;
 
 varying vec3  vNormalW;
 varying float vDistM;
@@ -917,6 +923,8 @@ varying vec4  vWallCoord;
 varying float vStyle;
 varying vec2  vGroundRel;
 varying float vLocalH;
+varying vec2  vWeatherUv;
+varying float vWeatherIn;
 
 float bf_sampleBldHeight(vec2 g) {
   if (uBldHeightValid < 0.5) return 0.0;
@@ -1017,8 +1025,16 @@ void bf_facadeMaterial(
   float massFade = distFadeM;
   float crossFade = distFadeM * mix(1.0, 0.35, uFlatFacade);
   float seedVal = bSeed.x * 1.31 + bSeed.y * 2.17;
-  float elevSnowBld = smoothstep(uSnowLineM - uSnowBeltM, uSnowLineM + uSnowBeltM, uObsElevM) * 0.65;
-  float rawBldSnow = clamp(max(uSnowCover, elevSnowBld), 0.0, 0.95);
+  float rawBldSnow = 0.0;
+  float bldRainWet = 0.0;
+  if (uSurfaceWeatherValid > 0.5 && vWeatherIn > 0.5) {
+    vec4 swBld = texture2D(uSurfaceWeatherTex, vWeatherUv);
+    rawBldSnow = clamp(swBld.a, 0.0, 0.95);
+    bldRainWet = swBld.g;
+  } else {
+    float elevSnowBld = smoothstep(uSnowLineM - uSnowBeltM, uSnowLineM + uSnowBeltM, uObsElevM) * 0.65;
+    rawBldSnow = clamp(max(uSnowCover, elevSnowBld), 0.0, 0.95);
+  }
   float bldSnowPatch = smoothstep(1.0 - rawBldSnow * 1.15, 1.0 - rawBldSnow * 0.35 + 0.08, bTone);
   float bldSnow = rawBldSnow * mix(bldSnowPatch, 1.0, smoothstep(0.45, 0.85, rawBldSnow));
 
@@ -1037,11 +1053,15 @@ void bf_facadeMaterial(
     float roofCross = crossFade > 0.001 ? bf_crossWeave(vBuildPos + max(vec2(0.0), vWallCoord.xy), vDistM, seedVal + 7.1) : 0.0;
     outMatAlb = mix(flatRoofTone, slopedRoofTone, isSloped) * (0.93 + 0.14 * bTone);
     outMatAlb *= 1.0 + roofCross * 0.055 * crossFade;
+    float roofSnowMask = 0.0;
     if (bldSnow > 0.001 && n.y > 0.25) {
       float roofHold = mix(0.92, 0.74, isSloped) * smoothstep(0.25, 0.72, n.y);
-      float roofSnowMask = clamp(bldSnow * roofHold * (0.88 + 0.14 * bTone), 0.0, 0.94);
+      roofSnowMask = clamp(bldSnow * roofHold * (0.88 + 0.14 * bTone), 0.0, 0.94);
       vec3 roofSnowAlb = vec3(0.42, 0.45, 0.50) * (0.96 + 0.03 * roofCross * crossFade);
       outMatAlb = mix(outMatAlb, roofSnowAlb, roofSnowMask);
+    }
+    if (bldRainWet > 0.001) {
+      outMatAlb *= mix(1.0, 0.76, bldRainWet * (1.0 - roofSnowMask));
     }
     return;
   }
@@ -1072,6 +1092,9 @@ void bf_facadeMaterial(
   if (bldSnow > 0.001) {
     float rimSnow = parapetRim * bldSnow * 0.55;
     outMatAlb = mix(outMatAlb, vec3(0.38, 0.41, 0.46), rimSnow);
+  }
+  if (bldRainWet > 0.001) {
+    outMatAlb *= mix(1.0, 0.88, bldRainWet);
   }
 }
 

@@ -41,12 +41,11 @@ import { makeTuningUniforms } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/weather/cloudShadowMap';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from './SceneComposer';
 import { bindTerrainLook, makeTerrainLookUniforms } from './terrainLook';
-import { createTerrainAmbientBake } from './terrainAmbient';
+import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
   EARTH_RADIUS_EFFECTIVE_M, FIELD_NEAR_M, FIELD_FAR_M,
   createConcentricGeometry, ringDistanceM,
 } from './groundProjection';
-import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 
 export { FIELD_NEAR_M, FIELD_FAR_M };
 
@@ -98,9 +97,6 @@ export const FAR_FIELD_RINGS = 96;
 
 import {
   FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL,
-  SUN_SHADOW_BAKE_VERT, SUN_SHADOW_BAKE_FRAG,
-  SHADE_MAP_SIZE, TERRAIN_SHADE_BAKE_VERT, TERRAIN_SHADE_BAKE_FRAG,
-  BLD_SHADE_MAP_SIZE, TERRAIN_BLD_SHADE_BAKE_FRAG,
 } from './TerrainFieldShaders';
 export { FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL };
 
@@ -128,6 +124,8 @@ export interface TerrainFieldHandle {
   setLampGlow: (glow: number) => void;
   /** §129 해 쪽 능선 굽기(한 화소, `SUN_RIDGE_DECODE_GLSL` 로 읽음)와 그것이 지금 해·지형으로 구운 값인지. */
   sunRidge: () => { texture: THREE.Texture; valid: boolean };
+  /** 지표 기상 텍스처(512×512: R 지형 적설, G 비 젖음, B 눈드리프트, A 지붕 적설)와 유효 여부. */
+  surfaceWeather: () => { texture: THREE.Texture; valid: boolean };
   /** 광역 DEM 패치(없으면 근거리 패치) 반환 — GPU 기상 PDE 지형 강제 상승/푄 결합용. */
   demFarPatch?: () => DemPatch | null;
   material: THREE.ShaderMaterial;
@@ -169,6 +167,10 @@ export interface TerrainFieldHandle {
    * 매 프레임 불러도 됩니다. 그리기 전에 부릅니다(지형 빛 판이 읽음).
    */
   bakeAmbient: (renderer: THREE.WebGLRenderer) => void;
+  /** 지표 기상 텍스처(적설·비 젖음·눈드리프트·지붕 적설)를 굽습니다. */
+  bakeSurfaceWeather: (renderer: THREE.WebGLRenderer) => void;
+  /** 의존성 순서대로 모든 지형 FBO 패스를 갱신합니다 (ambient → sunShadow → surfaceWeather). */
+  bakeAll: (renderer: THREE.WebGLRenderer, skipShadeBake?: boolean) => void;
   dispose: () => void;
 }
 
@@ -306,6 +308,9 @@ export function createTerrainField(opts: {
       uSnowLineM: { value: 6000 },
       uSnowBeltM: { value: 180 },
       uSnowLatSign: { value: 1 },
+      uSurfaceWeatherTex: { value: null as THREE.Texture | null },
+      uSurfaceWeatherValid: { value: 0.0 },
+      uRainWetness: { value: 0.0 },
       uLampGlow: { value: 0 },
       // 가로등 빛(LED 4000 K 안팎, 약간 따뜻한 흰빛) × 바닥 웅덩이 가운데 밝기(화면 값).
       uLampColor: { value: new THREE.Vector3(0.30, 0.26, 0.20) },
@@ -371,77 +376,11 @@ export function createTerrainField(opts: {
   lampMesh.frustumCulled = false;
   lampMesh.visible = false;
 
-  // 해 방위의 지평선 능선 — 한 화소짜리 굽기(SUN_SHADOW_BAKE_FRAG). uniform 은 격자와 **같은 객체**를
-  // 나눠 써서 setPatch·해 갱신이 그대로 따라옵니다(굽기 셰이더는 uSunShadowTex 를 선언하지 않으므로
-  // 제 출력을 읽는 되먹임이 없습니다).
-  const shadowRT = new THREE.WebGLRenderTarget(1, 1, {
-    format: THREE.RGBAFormat, type: THREE.UnsignedByteType,
-    minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
-    depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
-  });
-  material.uniforms.uSunShadowTex.value = shadowRT.texture;
-  const bakeMaterial = new THREE.ShaderMaterial({
-    uniforms: material.uniforms,
-    vertexShader: SUN_SHADOW_BAKE_VERT,
-    fragmentShader: SUN_SHADOW_BAKE_FRAG,
-    depthTest: false,
-    depthWrite: false,
-    blending: THREE.NoBlending,
-  });
-  const bakeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bakeMaterial);
-  bakeQuad.frustumCulled = false;
-  const bakeScene = new THREE.Scene();
-  bakeScene.add(bakeQuad);
-  const bakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  let bakedKey = '';
-  let patchSerial = 0;
-
-  // 256×256 산 그림자(해·달) 굽기 — 해/달 고도·방위가 바뀔 때만 갱신해 카메라 회전 중 36걸음 루프 생략.
-  const shadeMapRT = new THREE.WebGLRenderTarget(SHADE_MAP_SIZE, SHADE_MAP_SIZE, {
-    format: THREE.RGBAFormat, type: THREE.UnsignedByteType,
-    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-    depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
-  });
-  material.uniforms.uBakedShadeTex.value = shadeMapRT.texture;
-  const shadeMapMat = new THREE.ShaderMaterial({
-    uniforms: material.uniforms,
-    vertexShader: TERRAIN_SHADE_BAKE_VERT,
-    fragmentShader: TERRAIN_SHADE_BAKE_FRAG,
-    depthTest: false,
-    depthWrite: false,
-    blending: THREE.NoBlending,
-  });
-  const shadeMapQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), shadeMapMat);
-  shadeMapQuad.frustumCulled = false;
-  const shadeMapScene = new THREE.Scene();
-  shadeMapScene.add(shadeMapQuad);
-  let shadeBakedKey = '';
-
-  // 512×512 건물 그림자(해·달) 사전 굽기 — 건물/해·달 방위가 바뀔 때만 갱신해 매 픽셀 16걸음 루프 제거.
-  const bldShadeRT = new THREE.WebGLRenderTarget(BLD_SHADE_MAP_SIZE, BLD_SHADE_MAP_SIZE, {
-    format: THREE.RGBAFormat, type: THREE.UnsignedByteType,
-    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-    depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
-  });
-  material.uniforms.uBldShadeTex.value = bldShadeRT.texture;
-  const bldShadeMat = new THREE.ShaderMaterial({
-    uniforms: material.uniforms,
-    vertexShader: TERRAIN_SHADE_BAKE_VERT,
-    fragmentShader: TERRAIN_BLD_SHADE_BAKE_FRAG,
-    depthTest: false,
-    depthWrite: false,
-    blending: THREE.NoBlending,
-  });
-  const bldShadeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bldShadeMat);
-  bldShadeQuad.frustumCulled = false;
-  const bldShadeScene = new THREE.Scene();
-  bldShadeScene.add(bldShadeQuad);
-  let bldShadeBakedKey = '';
+  // Layer 2 GPU FBO 패스 매니저 (ambient · ridge · terrainShade · bldShade · surfaceWeather 통합 관리)
+  const baker = createTerrainBaker(material.uniforms);
   let lastBldHeightTex: THREE.Texture | null = null;
   let lastBldHeightHalfM = 1200;
-  let bldHeightSerial = 0;
 
-  const ambientBake = createTerrainAmbientBake();
   const unbindLook = bindTerrainLook(material.uniforms);
 
   return {
@@ -455,109 +394,23 @@ export function createTerrainField(opts: {
       lampMesh.userData.glowOn = g > 0.001;
     },
     material,
-    sunRidge: () => ({ texture: shadowRT.texture, valid: material.uniforms.uSunShadowValid.value > 0.5 }),
+    sunRidge: baker.sunRidge,
+    surfaceWeather: baker.surfaceWeather,
     demFarPatch: () => {
       const dp = material.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
       return dp?.demFar ?? dp?.dem ?? null;
     },
-    bakeSunShadow: (renderer, skipShadeBake = false) => {
-      const u = material.uniforms;
-      const hasDem = u.uDemValid?.value > 0.5 || u.uDemFarValid?.value > 0.5;
-      // 시간 슬라이더 조작 중(skipShadeBake)에는 방위 양자화를 완화해 (~2°) 베이크 빈도를 줄이되, 멈춤 현상은 없도록 유지합니다.
-      const shadeAzStep = skipShadeBake ? 0.035 : 0.01;
-      const qs = (x: number) => Math.round(x / shadeAzStep);
-      const directVis = Math.max(0, Math.min(1, 1 - Number(u.uOvercast?.value ?? 0)));
-      const sunActive = u.uSunAltRad.value > -0.02 && directVis > 0.06;
-      const moonActive =
-        u.uSunAltRad.value < 0.08
-        && u.uMoonAltRad.value > 0.002
-        && directVis > 0.06
-        && (u.uMoonRadiance.value as THREE.Vector3).lengthSq() > 1e-8;
-      const anyDirectShadow = sunActive || moonActive;
-
-      let needRidge = false;
-      let needShadeMap = false;
-      let key = '';
-      let shadeKey = '';
-      if (!hasDem) {
-        u.uSunShadowValid.value = 0;
-        u.uBakedShadeValid.value = 0;
-        bakedKey = '';
-        shadeBakedKey = '';
-      } else {
-        // 해가 깊은 밤(uSunAltRad <= -0.12, 약 -6.9°)이면 직달 햇빛·황혼 능선 그림자가 모두 0이므로 shadowRT FBO 재굽기를 건너뜁니다.
-        const ridgeActive = u.uSunAltRad.value > -0.12;
-        if (ridgeActive) {
-          // 해 **방위**가 움직이면 다시 굽습니다 — 슬라이더·추적 등 고속 조작 중(skipShadeBake)에는 0.35°(6e-3 rad) 단위로 양자화해 매 프레임 FBO 렌더를 막고, 정지 시에는 0.0017°(3e-5 rad) 정밀도로 굽습니다.
-          const ridgeStepRad = skipShadeBake ? 6e-3 : 3e-5;
-          const q = (x: number) => Math.round(x / ridgeStepRad);
-          // 눈 자리(uDemObs)도 넣습니다 — 연속 이동으로 눈이 옮겨 가면 해 쪽 능선(그 자리에서 본 산 그림자 경계)을 다시 굽습니다. 약 10 m 마다.
-          const obs = u.uDemObs?.value as { x: number; y: number } | undefined;
-          const qo = (x: number) => Math.round(x / 0.0025);
-          key = `${patchSerial}|${q(u.uSunAzRad.value)}|${u.uEyeHeightM.value}|${obs ? `${qo(obs.x)},${qo(obs.y)}` : ''}`;
-          needRidge = key !== bakedKey;
-        }
-        shadeKey = u.uDemValid?.value > 0.5 && anyDirectShadow
-          ? `${patchSerial}|${u.uShadow.value > 0.5 ? 1 : 0}|${sunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`
-          : '';
-        needShadeMap = shadeKey !== '' && shadeKey !== shadeBakedKey;
-        if (u.uDemValid?.value <= 0.5 || !anyDirectShadow) {
-          u.uBakedShadeValid.value = 0;
-          shadeBakedKey = '';
-        }
-      }
-
-      let bldShadeKey = '';
-      if (u.uBldHeightValid.value <= 0.5 || !anyDirectShadow) {
-        u.uBldShadeValid.value = 0;
-        bldShadeBakedKey = '';
-      } else {
-        bldShadeKey = `${bldHeightSerial}|${u.uDemValid?.value > 0.5 ? patchSerial : 0}|${u.uShadow.value > 0.5 ? 1 : 0}|${sunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`;
-      }
-      const needBldShade = bldShadeKey !== '' && bldShadeKey !== bldShadeBakedKey;
-
-      if (!needRidge && !needShadeMap && !needBldShade) return;
-
-      const prev = renderer.getRenderTarget();
-      const prevAuto = renderer.autoClear;
-      renderer.autoClear = false;
-      if (needRidge) {
-        markCameraEvent('ridgeBake');
-        renderer.setRenderTarget(shadowRT);
-        renderer.render(bakeScene, bakeCam);
-        u.uSunShadowValid.value = 1;
-        bakedKey = key;
-      }
-      if (needShadeMap) {
-        markCameraEvent('shadeBake');
-        renderer.setRenderTarget(shadeMapRT);
-        renderer.render(shadeMapScene, bakeCam);
-        u.uBakedShadeValid.value = 1;
-        shadeBakedKey = shadeKey;
-      }
-      if (needBldShade) {
-        markCameraEvent('bldShadeBake');
-        renderer.setRenderTarget(bldShadeRT);
-        renderer.render(bldShadeScene, bakeCam);
-        u.uBldShadeValid.value = 1;
-        bldShadeBakedKey = bldShadeKey;
-      }
-      renderer.setRenderTarget(prev);
-      renderer.autoClear = prevAuto;
-    },
-    bakeAmbient: (renderer) => {
-      const u = material.uniforms;
-      const ok = ambientBake.bake(renderer, u);
-      u.uAmbTex.value = ok ? ambientBake.texture() : null;
-      u.uAmbValid.value = ok ? 1 : 0;
-    },
+    bakeSunShadow: baker.bakeSunShadow,
+    bakeAmbient: baker.bakeAmbient,
+    bakeSurfaceWeather: baker.bakeSurfaceWeather,
+    bakeAll: baker.bakeAll,
     setObserver: (lat, lon) => {
       const dp = material.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
       if (!dp) return;
       for (const k of ['dem', 'demEye', 'demFar']) setDemObserver(material.uniforms, k, dp[k], lat, lon);
     },
     setPatch: (patch, eyePatch, farPatch) => {
-      patchSerial++;
+      baker.markPatchDirty();
       const dp = (material.userData.demPatches ??= {}) as Record<string, DemPatch | null | undefined>;
       dp.dem = patch;
       if (eyePatch !== undefined) dp.demEye = eyePatch;
@@ -654,14 +507,13 @@ export function createTerrainField(opts: {
       if (nextTex !== lastBldHeightTex || nextHalfM !== lastBldHeightHalfM) {
         lastBldHeightTex = nextTex;
         lastBldHeightHalfM = nextHalfM;
-        bldHeightSerial++;
+        baker.markBuildingHeightDirty();
       }
       material.uniforms.uBldHeightTex.value = nextTex ?? emptyUrbanTex;
       material.uniforms.uBldHeightHalfM.value = nextHalfM;
       material.uniforms.uBldHeightValid.value = nextTex ? 1 : 0;
       if (!nextTex) {
-        material.uniforms.uBldShadeValid.value = 0;
-        bldShadeBakedKey = '';
+        baker.resetBuildingShade();
       }
     },
     setBuildingEyeOffset: (eastM, southM) => {
@@ -709,22 +561,15 @@ export function createTerrainField(opts: {
       distMaterial.dispose();
       litMaterial.dispose();
       lampMaterial.dispose();
-      bakeQuad.geometry.dispose();
-      bakeMaterial.dispose();
-      shadowRT.dispose();
-      shadeMapQuad.geometry.dispose();
-      shadeMapMat.dispose();
-      shadeMapRT.dispose();
-      bldShadeQuad.geometry.dispose();
-      bldShadeMat.dispose();
-      bldShadeRT.dispose();
+      baker.dispose();
       emptyUrbanTex.dispose();
       activeUrbanTex?.dispose();
       activeUrbanTex = null;
+      activePaveTex?.dispose();
+      activePaveTex = null;
       activeCityPatchTex?.dispose();
       activeCityPatchTex = null;
       unbindLook();
-      ambientBake.dispose();
     },
   };
 }

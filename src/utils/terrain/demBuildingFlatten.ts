@@ -26,7 +26,14 @@ import { smoothstep } from '../math';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { nativeFlattenDemPatch, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
-import { levelClosedLakes } from './demWaterLevel';
+import { applyAdaptiveBankBevel, levelClosedLakes } from './demWaterLevel';
+import {
+  decodeTbk1TileIntoRgba,
+  encodeTbk1TileFromRgba,
+  readBakedTerrainTile,
+  selectCoveredBlockTiles,
+  writeBakedTerrainTile,
+} from './terrainTileCache';
 
 /** demTiles.ts 의 DEM_TILE_SIZE_PX 와 같음(그 모듈은 앱 의존성을 끌어와 시험에서 못 읽으므로 값만). */
 const DEM_TILE_SIZE_PX = 256;
@@ -312,6 +319,7 @@ export function flattenFootprints(
   n: number,
   texelM: number,
   polys: Float32Array[],
+  waterMask?: Uint8Array,
 ): { heights: Float32Array; stats: FlattenStats } {
   const stats: FlattenStats = { touched: 0, meanDropM: 0, maxDropM: 0, maxRaiseM: 0 };
   if (!polys.length) return { heights: h, stats };
@@ -354,15 +362,22 @@ export function flattenFootprints(
     if (x1 < x0) continue;
     ring.length = 0;
     let inMax = -Infinity;
+    let adjWaterMax = -Infinity;
     for (let j = Math.max(0, y0 - R); j <= Math.min(n - 1, y1 + R); j++) {
       for (let i = Math.max(0, x0 - R); i <= Math.min(n - 1, x1 + R); i++) {
-        const o = own[j * n + i];
-        if (o === k + 1) { if (h[j * n + i] > inMax) inMax = h[j * n + i]; }
-        else if (o === 0) ring.push(h[j * n + i]);
+        const idx = j * n + i;
+        const isW = !!(waterMask && waterMask[idx]);
+        const o = own[idx];
+        if (o === k + 1) { if (h[idx] > inMax) inMax = h[idx]; }
+        else if (o === 0) {
+          if (isW) { if (h[idx] > adjWaterMax) adjWaterMax = h[idx]; }
+          else ring.push(h[idx]);
+        }
       }
     }
     if (ring.length < 6) continue;
-    const pad = quickSelect(ring, ring.length, Math.min(ring.length - 1, Math.floor(ring.length * FOOTPRINT_LOW_Q)));
+    let pad = quickSelect(ring, ring.length, Math.min(ring.length - 1, Math.floor(ring.length * FOOTPRINT_LOW_Q)));
+    if (adjWaterMax > -1e20 && pad < adjWaterMax + 0.3) pad = adjWaterMax + 0.3;
     pads[k] = Math.min(pad, inMax);
   }
   const out = new Float32Array(h);
@@ -374,6 +389,7 @@ export function flattenFootprints(
       for (let i = bb[4 * k]; i <= bb[4 * k + 1]; i++) {
         const idx = j * n + i;
         if (own[idx] !== k + 1) continue;
+        if (waterMask && waterMask[idx]) continue;
         const d = h[idx] - pad;
         out[idx] = pad;
         stats.touched++;
@@ -396,9 +412,10 @@ export function flattenWaterHeights(
   n: number,
   texelM: number,
   waterAt: (i: number, j: number) => number,
-): { heights: Float32Array; stats: FlattenStats } {
+): { heights: Float32Array; stats: FlattenStats; waterMask: Uint8Array } {
   const frac = new Float32Array(n * n);
   const wm = new Float32Array(n * n);
+  const waterMask = new Uint8Array(n * n);
   let x0 = n, x1 = -1, y0 = n, y1 = -1;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const f = waterAt(i, j);
@@ -409,7 +426,7 @@ export function flattenWaterHeights(
     }
   }
   const stats: FlattenStats = { touched: 0, meanDropM: 0, maxDropM: 0, maxRaiseM: 0 };
-  if (x1 < 0) return { heights: h, stats };
+  if (x1 < 0) return { heights: h, stats, waterMask };
   // 넓은 물만(반폭 WATER_WIDE_HALF_M 의 44% 이상이 물) — 도심 중형 하천·공원 호수는 평탄화하고 좁은 개울은 유지.
   {
     const rw = Math.max(1, Math.round(WATER_WIDE_HALF_M / texelM)), core = boxBlur(wm, n, rw);
@@ -419,9 +436,12 @@ export function flattenWaterHeights(
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const k = j * n + i;
       if (wm[k] && !keep[k]) wm[k] = 0;
-      if (wm[k]) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+      if (wm[k]) {
+        waterMask[k] = 1;
+        if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j;
+      }
     }
-    if (x1 < 0) return { heights: h, stats };
+    if (x1 < 0) return { heights: h, stats, waterMask };
   }
   const BIG = 1e9;
   const src = new Float32Array(n * n).fill(BIG);
@@ -438,12 +458,13 @@ export function flattenWaterHeights(
     for (let k = 0; k < n * n; k++) next[k] = wm[k] && wb[k] > 1e-6 ? num[k] / wb[k] : 0;
     level = next;
   }
-  levelClosedLakes(wm, mn, level, { n, texelM, x0, x1, y0, y1 }, quickSelect);
+  const bounds = { n, texelM, x0, x1, y0, y1 };
+  levelClosedLakes(wm, mn, level, bounds, quickSelect);
   const out = new Float32Array(h);
   let sumDrop = 0;
   for (let k = 0; k < n * n; k++) {
     if (!wm[k]) continue;
-    const wk = smoothstep(0.5, 0.8, frac[k]);
+    const wk = 0.9 + 0.1 * smoothstep(0.5, 0.8, frac[k]);
     const v = h[k] + wk * (level[k] - h[k]);
     const d = h[k] - v;
     out[k] = v;
@@ -452,29 +473,50 @@ export function flattenWaterHeights(
     if (d > stats.maxDropM) stats.maxDropM = d;
     if (-d > stats.maxRaiseM) stats.maxRaiseM = -d;
   }
+  applyAdaptiveBankBevel(out, wm, level, bounds, (d) => {
+    stats.touched++;
+    sumDrop += d;
+    if (d > stats.maxDropM) stats.maxDropM = d;
+    if (-d > stats.maxRaiseM) stats.maxRaiseM = -d;
+  });
   stats.meanDropM = stats.touched ? sumDrop / stats.touched : 0;
-  return { heights: out, stats };
+  return { heights: out, stats, waterMask };
 }
 
 /**
  * 패치를 제자리에서 깎습니다(텍스처를 새것으로 바꿈). 같은 덮개로 두 번 부르면 아무것도 안 합니다.
  * 성공하면 통계를, 읽기를 못 하거나 건물이 없으면 null 을 돌려줍니다.
  */
+/** 패치의 원본 Terrarium RGBA 를 읽습니다. 네이티브 rawRgba 가 있으면 GPU readRenderTargetPixels 를 건너뜁니다. */
+function readPatchSourceRgba(
+  renderer: THREE.WebGLRenderer,
+  patch: DemPatch,
+  n: number,
+): Uint8Array | null {
+  const expected = n * n * 4;
+  if (patch.rawRgba && patch.rawRgba.byteLength === expected) {
+    return patch.rawRgba;
+  }
+  const target = patch.target;
+  if (!target || typeof renderer.readRenderTargetPixels !== 'function') return null;
+  const rgba = new Uint8Array(expected);
+  try {
+    renderer.readRenderTargetPixels(target, 0, 0, n, n, rgba);
+  } catch {
+    return null;
+  }
+  return rgba;
+}
+
 export function flattenDemPatchUnderBuildings(
   renderer: THREE.WebGLRenderer,
   patch: DemPatch,
   cover: BuildingCover,
 ): FlattenStats | null {
   if (patch.flattenedBy === cover) return null;
-  const target = patch.target;
-  if (!target || typeof renderer.readRenderTargetPixels !== 'function') return null;
   const n = DEM_TILE_SIZE_PX * patch.blockTiles;
-  const rgba = new Uint8Array(n * n * 4);
-  try {
-    renderer.readRenderTargetPixels(target, 0, 0, n, n, rgba);
-  } catch {
-    return null;
-  }
+  const rgba = readPatchSourceRgba(renderer, patch, n);
+  if (!rgba) return null;
   const h = new Float32Array(n * n);
   for (let k = 0; k < n * n; k++) {
     const o = k * 4;
@@ -490,9 +532,12 @@ export function flattenDemPatchUnderBuildings(
     if (cx < 0 || cy < 0 || cx >= cs || cy >= cs) return 0;
     return cover.data[cy * cs + cx] >= 128 ? 1 : 0;
   };
+  // Pass 1: 건물 밀도 형태학 필터
   const bRes = flattenHeights(h, n, texelM, coverAt);
   let heights = bRes.heights;
   const stats = bRes.stats;
+  let waterMask: Uint8Array | undefined;
+  // Pass 2: 수계 레벨링 + 적응형 제방 경사
   if (cover.water?.length) {
     const grids = cover.water;
     const waterAt = (i: number, j: number): number => {
@@ -508,36 +553,27 @@ export function flattenDemPatchUnderBuildings(
     };
     const wRes = flattenWaterHeights(heights, n, texelM, waterAt);
     heights = wRes.heights;
+    waterMask = wRes.waterMask;
     stats.touched += wRes.stats.touched;
     stats.maxDropM = Math.max(stats.maxDropM, wRes.stats.maxDropM);
     stats.maxRaiseM = Math.max(stats.maxRaiseM, wRes.stats.maxRaiseM);
   }
-  // 건물 발자국은 수면을 맞춘 뒤에 — 물가 건물의 바닥을 잴 고리가 출렁이는 원자료가 아니라 평평해진 수면을 보게 합니다.
-  if (cover.footprints?.length) {
-    // 발자국(동 x, 남 z, m) → 고도 격자 칸 좌표. coverAt 와 같은 대응: g = ((i + 0.5) / 256 − observerU) · tileSpanM.
-    const px = DEM_TILE_SIZE_PX / patch.tileSpanM;
-    const polys = cover.footprints.map((fp) => {
-      const q = new Float32Array(fp.length);
-      for (let t = 0; t < fp.length; t += 2) {
-        q[t] = fp[t] * px + patch.observerU * DEM_TILE_SIZE_PX;
-        q[t + 1] = fp[t + 1] * px + patch.observerV * DEM_TILE_SIZE_PX;
-      }
-      return q;
-    });
-    const fRes = flattenFootprints(heights, n, texelM, polys);
-    heights = fRes.heights;
-    stats.touched += fRes.stats.touched;
-    stats.maxDropM = Math.max(stats.maxDropM, fRes.stats.maxDropM);
-    stats.maxRaiseM = Math.max(stats.maxRaiseM, fRes.stats.maxRaiseM);
-  }
-  // 도로·인도 노면 고도 다림질: DEM 칸(약 15~19 m)에 남은 건물·가로수 고도 번짐 때문에 직선 도로가
-  // 위아래·좌우로 출렁이거나 도로 한가운데 가짜 언덕 그림자가 생기는 것을 막습니다.
+  // Pass 3: 도로·인도 노면 고도 다림질 (교량·수면 보호)
   if (cover.pave) {
     const pv = cover.pave;
     const pScale = pv.size / (2 * pv.halfM);
     const roadW = new Float32Array(n * n);
     let rx0 = n, rx1 = -1, ry0 = n, ry1 = -1;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const k = j * n + i;
+      if (
+        waterMask &&
+        (waterMask[k] ||
+          (i > 0 && waterMask[k - 1]) ||
+          (i + 1 < n && waterMask[k + 1]) ||
+          (j > 0 && waterMask[k - n]) ||
+          (j + 1 < n && waterMask[k + n]))
+      ) continue;
       const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - patch.observerU) * patch.tileSpanM;
       const gz = ((j + 0.5) / DEM_TILE_SIZE_PX - patch.observerV) * patch.tileSpanM;
       const cx = Math.floor((gx + pv.halfM) * pScale), cy = Math.floor((gz + pv.halfM) * pScale);
@@ -545,7 +581,7 @@ export function flattenDemPatchUnderBuildings(
       const o = (cy * pv.size + cx) * 2;
       const maxP = Math.max(pv.data[o], pv.data[o + 1]) / 255;
       const w = smoothstep(0.25, 0.55, maxP);
-      roadW[j * n + i] = w;
+      roadW[k] = w;
       if (w > 0.01) {
         if (i < rx0) rx0 = i;
         if (i > rx1) rx1 = i;
@@ -555,7 +591,6 @@ export function flattenDemPatchUnderBuildings(
     }
     if (rx1 >= 0) {
       const rRoad = Math.max(2, Math.round(45 / texelM));
-      // 도로 주변의 솟은 봉우리(건물·나무 잔여분)를 한 번 더 깎고 넓은 평균으로 노면 경사를 완만하게 이어 줍니다.
       let smoothRoad = rankFilter(
         heights,
         n,
@@ -580,6 +615,7 @@ export function flattenDemPatchUnderBuildings(
       smoothRoad = boxBlur(smoothRoad, n, Math.max(1, Math.round(rRoad * 0.6)));
       const rwBlur = boxBlur(roadW, n, 1);
       for (let k = 0; k < n * n; k++) {
+        if (waterMask && waterMask[k]) continue;
         const wk = Math.max(roadW[k], rwBlur[k] * 0.75);
         if (wk <= 0.01) continue;
         const v = heights[k] + wk * (smoothRoad[k] - heights[k]);
@@ -590,6 +626,23 @@ export function flattenDemPatchUnderBuildings(
         if (-d > stats.maxRaiseM) stats.maxRaiseM = -d;
       }
     }
+  }
+  // Pass 4: 건물 발자국 바닥 평탄화 (수면 보호 + 마른 땅 고리 기준)
+  if (cover.footprints?.length) {
+    const px = DEM_TILE_SIZE_PX / patch.tileSpanM;
+    const polys = cover.footprints.map((fp) => {
+      const q = new Float32Array(fp.length);
+      for (let t = 0; t < fp.length; t += 2) {
+        q[t] = fp[t] * px + patch.observerU * DEM_TILE_SIZE_PX;
+        q[t + 1] = fp[t + 1] * px + patch.observerV * DEM_TILE_SIZE_PX;
+      }
+      return q;
+    });
+    const fRes = flattenFootprints(heights, n, texelM, polys, waterMask);
+    heights = fRes.heights;
+    stats.touched += fRes.stats.touched;
+    stats.maxDropM = Math.max(stats.maxDropM, fRes.stats.maxDropM);
+    stats.maxRaiseM = Math.max(stats.maxRaiseM, fRes.stats.maxRaiseM);
   }
   if (stats.touched === 0) { patch.flattenedBy = cover; return stats; }
   const out = new Uint8Array(n * n * 4);
@@ -647,9 +700,11 @@ export async function flattenDemPatchUnderBuildingsAsync(
   shouldAbort?: () => boolean,
 ): Promise<FlattenStats | null> {
   if (patch.flattenedBy === cover) return null;
-  const target = patch.target;
-  if (!target || typeof renderer.readRenderTargetPixels !== 'function') return null;
   const n = DEM_TILE_SIZE_PX * patch.blockTiles;
+  const hasSource =
+    (patch.rawRgba && patch.rawRgba.byteLength === n * n * 4) ||
+    (patch.target && typeof renderer.readRenderTargetPixels === 'function');
+  if (!hasSource) return null;
   const cacheKey = makeDemFlatKey(patch, cover, n);
 
   const memHit = demFlatMemCache.get(cacheKey);
@@ -661,6 +716,56 @@ export async function flattenDemPatchUnderBuildingsAsync(
     return memHit.stats;
   }
 
+  // 1) 타일 단위 TBK1 캐시 조회: 관측자가 같은 동네 안에서 이동해도 덮개 영역 타일이 모두 구워져 있으면 즉시 조립
+  const tTbk = perfStart('DEM', `readTbk1Tiles(${patch.zoom}/${patch.originTileX}/${patch.originTileY})`);
+  const needTiles = selectCoveredBlockTiles({
+    blockTiles: patch.blockTiles,
+    originTileX: patch.originTileX,
+    originTileY: patch.originTileY,
+    observerU: patch.observerU,
+    observerV: patch.observerV,
+    tileSpanM: patch.tileSpanM,
+    coverHalfM: cover.halfM,
+    minOverlap: 0.15,
+  });
+  if (needTiles.length > 0) {
+    const tbkHits = await Promise.all(
+      needTiles.map((t) => readBakedTerrainTile(patch.zoom, t.tx, t.ty)),
+    );
+    if (shouldAbort?.()) return null;
+    if (tbkHits.every((b) => b !== null)) {
+      const srcRgba = readPatchSourceRgba(renderer, patch, n);
+      if (srcRgba) {
+        const assembled = new Uint8Array(srcRgba);
+        let allOk = true;
+        for (let i = 0; i < needTiles.length; i++) {
+          const tile = needTiles[i];
+          const ok = decodeTbk1TileIntoRgba(tbkHits[i]!, assembled, n, tile.dx, tile.dy);
+          if (!ok) { allOk = false; break; }
+        }
+        if (allOk) {
+          const stats: FlattenStats = {
+            touched: needTiles.length * DEM_TILE_SIZE_PX * DEM_TILE_SIZE_PX,
+            meanDropM: 0,
+            maxDropM: 0,
+            maxRaiseM: 0,
+          };
+          applyFlattenedBytes(patch, cover, assembled, n);
+          demFlatMemCache.set(cacheKey, { rgba: assembled, stats });
+          while (demFlatMemCache.size > DEM_FLAT_MEM_MAX) {
+            const oldest = demFlatMemCache.keys().next().value;
+            if (oldest !== undefined) demFlatMemCache.delete(oldest);
+            else break;
+          }
+          perfEnd(tTbk, `hit ${needTiles.length} tiles`);
+          return stats;
+        }
+      }
+    }
+  }
+  perfEnd(tTbk, 'miss');
+
+  // 2) 패치 단위 디스크 캐시(dem_flat_v3) 폴백
   const tCache = perfStart('DEM', `readFlattenedCache(${patch.zoom}/${patch.originTileX}/${patch.originTileY})`);
   const diskCompressed = await readAuxBinaryCache(cacheKey);
   if (shouldAbort?.()) return null;
@@ -701,12 +806,8 @@ export async function flattenDemPatchUnderBuildingsAsync(
   }
   perfEnd(tCache, 'miss');
 
-  const rgba = new Uint8Array(n * n * 4);
-  try {
-    renderer.readRenderTargetPixels(target, 0, 0, n, n, rgba);
-  } catch {
-    return null;
-  }
+  const rgba = readPatchSourceRgba(renderer, patch, n);
+  if (!rgba) return null;
   await yieldToLoop();
   if (shouldAbort?.()) return null;
 
@@ -738,6 +839,19 @@ export async function flattenDemPatchUnderBuildingsAsync(
     if (oldest !== undefined) demFlatMemCache.delete(oldest);
     else break;
   }
+
+  // 덮개 안에 95% 이상 포함된 타일은 타일 단위 TBK1 캐시로 영구 저장
+  const saveTiles = selectCoveredBlockTiles({
+    blockTiles: patch.blockTiles,
+    originTileX: patch.originTileX,
+    originTileY: patch.originTileY,
+    observerU: patch.observerU,
+    observerV: patch.observerV,
+    tileSpanM: patch.tileSpanM,
+    coverHalfM: cover.halfM,
+    minOverlap: 0.95,
+  });
+
   setTimeout(() => {
     void (async () => {
       try {
@@ -755,6 +869,12 @@ export async function flattenDemPatchUnderBuildingsAsync(
         const gz = (await nativeGzipAsync(packed)) ?? gzipSync(packed, { level: 1 });
         writeAuxBinaryCache(cacheKey, gz);
       } catch { /* ignore disk save failure */ }
+      for (const tile of saveTiles) {
+        try {
+          const tbk = encodeTbk1TileFromRgba(out, n, tile.dx, tile.dy, patch.zoom, tile.tx, tile.ty);
+          if (tbk) await writeBakedTerrainTile(patch.zoom, tile.tx, tile.ty, tbk);
+        } catch { /* ignore tile save failure */ }
+      }
     })();
   }, 80);
   return stats;

@@ -54,7 +54,11 @@ export { demTileUrl };
 // 경위도 ↔ 타일 좌표와 타일의 지상 거리는 순수 기하라 `demGeometry.ts` 에 있습니다(Node 판정이 불러올 수 있게). 여기서는 같은 이름으로 다시 내보냅니다.
 import { lonLatToTileFloat, moveObserver, tileSpanMetres } from './demGeometry';
 import { perfStart, perfEnd } from '../perf/perfTrace';
-import { nativeConnectedSeaMaskSync } from '../../../modules/native-bake';
+import {
+  hasNativeStitchDemTiles,
+  nativeConnectedSeaMaskSync,
+  nativeStitchDemTilesFromPathsAsync,
+} from '../../../modules/native-bake';
 export { lonLatToTileFloat, tileSpanMetres };
 
 export const DEM_TILE_SIZE_PX = 256;
@@ -111,7 +115,9 @@ export interface DemPatch {
   coverage: number;
   /** 광역 패치(zoom ≤ 10)에서 외해와 연결된 바다 구역 마스크 (R>0.5 = 바다, 0 = 내륙) */
   seaTexture?: THREE.DataTexture | null;
-  /** 합친 높이장의 렌더 타깃(읽기용). 건물 자리 깎기(demBuildingFlatten.ts)가 읽습니다. */
+  /** CPU/네이티브에서 직접 디코드·스티칭한 원본 Terrarium RGBA 버퍼(GPU readRenderTargetPixels 회피용). */
+  rawRgba?: Uint8Array;
+  /** 합친 높이장의 렌더 타깃(읽기용, WebGL 폴백 경로 전용). */
   target?: THREE.WebGLRenderTarget;
   /** 건물 자리를 깎은 높이장(있으면 texture 가 이것). 깎을 때 쓴 건물 덮개(같은 덮개로 두 번 깎지 않음). */
   flattenedTexture?: THREE.DataTexture;
@@ -531,16 +537,89 @@ export async function loadDemPatch(
   }
 
   const tFetch = perfStart('DEM', `loadTiles(z=${zoom}, ${block}x${block})`);
-  const tiles = await Promise.all(
+  const resolvedUrls = await Promise.all(
     tileIndices.map(async ({ dx, dy }) => {
       try {
         const tx = originX + dx;
         const ty = originY + dy;
-        const url = deps.tileUrl
+        return deps.tileUrl
           ? deps.tileUrl(zoom, tx, ty)
           : deps.tileUri
           ? await deps.tileUri(zoom, tx, ty)
           : await getDemTileUri(zoom, tx, ty);
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const size = DEM_TILE_SIZE_PX * block;
+
+  // 네이티브 고속 경로: 로컬 file:// PNG 타일을 백그라운드에서 BitmapFactory 로 일괄 디코드·스티칭.
+  // WebGLRenderTarget 합성 + readRenderTargetPixels GPU 왕복 스톨을 완전히 제거합니다.
+  const canNativeStitch =
+    !deps.tileUrl &&
+    hasNativeStitchDemTiles() &&
+    resolvedUrls.some((u) => typeof u === 'string' && u.startsWith('file://')) &&
+    resolvedUrls.every((u) => u === null || u.startsWith('file://'));
+
+  if (canNativeStitch) {
+    const paths = resolvedUrls.map((u) => u ?? '');
+    const stitched = await nativeStitchDemTilesFromPathsAsync(block, zoom, paths);
+    if (stitched && stitched.got > 0) {
+      perfEnd(tFetch, `nativeStitch got=${stitched.got}/${block * block}`);
+      const dataTex = new THREE.DataTexture(
+        stitched.rgba,
+        size,
+        size,
+        THREE.RGBAFormat,
+        THREE.UnsignedByteType,
+      );
+      dataTex.colorSpace = THREE.NoColorSpace;
+      dataTex.minFilter = THREE.NearestFilter;
+      dataTex.magFilter = THREE.NearestFilter;
+      dataTex.generateMipmaps = false;
+      dataTex.wrapS = THREE.ClampToEdgeWrapping;
+      dataTex.wrapT = THREE.ClampToEdgeWrapping;
+      dataTex.flipY = false;
+      dataTex.needsUpdate = true;
+      const seaTexture = stitched.seaMask ? createSeaDataTexture(stitched.seaMask, size) : null;
+      const patch: DemPatch = {
+        texture: dataTex,
+        originTileX: originX,
+        originTileY: originY,
+        zoom,
+        blockTiles: block,
+        tileSpanM,
+        observerU: t.x - originX,
+        observerV: t.y - originY,
+        coverage: stitched.got / (block * block),
+        seaTexture,
+        rawRgba: stitched.rgba,
+        dispose: () => {
+          if (cache.get(key) === patch) cache.delete(key);
+          seaTexture?.dispose();
+          patch.flattenedTexture?.dispose();
+          dataTex.dispose();
+        },
+      };
+      cache.set(key, patch);
+      while (cache.size > CACHE_MAX) {
+        const oldestKey = cache.keys().next().value as string;
+        const oldest = cache.get(oldestKey);
+        cache.delete(oldestKey);
+        oldest?.dispose();
+      }
+      return patch;
+    }
+  }
+
+  const tiles = await Promise.all(
+    tileIndices.map(async ({ dx, dy }, idx) => {
+      const url = resolvedUrls[idx];
+      if (!url) return null;
+      try {
+        const tx = originX + dx;
+        const ty = originY + dy;
         let tex: THREE.Texture;
         try {
           tex = await deps.loadTexture(url);
@@ -572,7 +651,6 @@ export async function loadDemPatch(
   perfEnd(tFetch, `got=${got}/${block * block}`);
   if (got === 0) return null;
 
-  const size = DEM_TILE_SIZE_PX * block;
   // ⚠ NearestFilter — 화소 중심을 찍으면 그 화소만 오게 합니다. 쌍선형은 셰이더가
   //   **푼 뒤에** 합니다(dem_elevation). 하드웨어가 채널을 섞으면 휴대폰의 fp16
   //   표본에서 바닷가에 ±16m 가시가 섭니다.
@@ -611,7 +689,7 @@ export async function loadDemPatch(
   const prevTarget = deps.renderer.getRenderTarget();
   deps.renderer.setRenderTarget(target);
   deps.renderer.render(scene, cam);
-  const seaTexture = buildConnectedSeaTexture(deps.renderer, target, size, zoom);
+  const seaRes = buildConnectedSeaTexture(deps.renderer, target, size, zoom);
   deps.renderer.setRenderTarget(prevTarget);
 
   scene.traverse((o) => {
@@ -632,11 +710,12 @@ export async function loadDemPatch(
     observerU: t.x - originX,
     observerV: t.y - originY,
     coverage: got / (block * block),
-    seaTexture,
+    seaTexture: seaRes.seaTexture,
+    rawRgba: seaRes.rawRgba,
     target,
     dispose: () => {
       if (cache.get(key) === patch) cache.delete(key);
-      seaTexture?.dispose();
+      seaRes.seaTexture?.dispose();
       patch.flattenedTexture?.dispose();
       target.dispose();
     },
@@ -773,25 +852,7 @@ export function computeConnectedSeaMask(rgba: Uint8Array, size: number): Uint8Ar
   return hasAnySea ? dilateMask3x3(sea, size) : sea;
 }
 
-function buildConnectedSeaTexture(
-  renderer: THREE.WebGLRenderer,
-  target: THREE.WebGLRenderTarget,
-  size: number,
-  zoom: number,
-): THREE.DataTexture | null {
-  if (zoom > SEA_MASK_MAX_ZOOM || typeof renderer.readRenderTargetPixels !== 'function') return null;
-  const tSea = perfStart('DEM', `readPixels+seaBFS(z=${zoom}, ${size}x${size})`);
-  const rgba = new Uint8Array(size * size * 4);
-  try {
-    renderer.readRenderTargetPixels(target, 0, 0, size, size, rgba);
-  } catch {
-    perfEnd(tSea, 'readFailed');
-    return null;
-  }
-  const mask = computeConnectedSeaMask(rgba, size);
-  perfEnd(tSea, mask ? 'ok' : 'null');
-  if (!mask) return null;
-
+function createSeaDataTexture(mask: Uint8Array, size: number): THREE.DataTexture {
   const total = size * size;
   const texBytes = new Uint8Array(total * 4);
   for (let i = 0; i < total; i++) {
@@ -802,7 +863,6 @@ function buildConnectedSeaTexture(
     texBytes[o + 2] = v;
     texBytes[o + 3] = 255;
   }
-
   const tex = new THREE.DataTexture(texBytes, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
@@ -813,6 +873,29 @@ function buildConnectedSeaTexture(
   tex.flipY = false;
   tex.needsUpdate = true;
   return tex;
+}
+
+function buildConnectedSeaTexture(
+  renderer: THREE.WebGLRenderer,
+  target: THREE.WebGLRenderTarget,
+  size: number,
+  zoom: number,
+): { seaTexture: THREE.DataTexture | null; rawRgba?: Uint8Array } {
+  if (zoom > SEA_MASK_MAX_ZOOM || typeof renderer.readRenderTargetPixels !== 'function') {
+    return { seaTexture: null };
+  }
+  const tSea = perfStart('DEM', `readPixels+seaBFS(z=${zoom}, ${size}x${size})`);
+  const rgba = new Uint8Array(size * size * 4);
+  try {
+    renderer.readRenderTargetPixels(target, 0, 0, size, size, rgba);
+  } catch {
+    perfEnd(tSea, 'readFailed');
+    return { seaTexture: null };
+  }
+  const mask = computeConnectedSeaMask(rgba, size);
+  perfEnd(tSea, mask ? 'ok' : 'null');
+  if (!mask) return { seaTexture: null, rawRgba: rgba };
+  return { seaTexture: createSeaDataTexture(mask, size), rawRgba: rgba };
 }
 
 /**
