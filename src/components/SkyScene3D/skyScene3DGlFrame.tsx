@@ -4,6 +4,7 @@
  * skyScene3DContext.tsx 의 onContextCreate 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 앞 단계의 이름은 인자 `k` 로 받고
  * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
+import { bakeTerrainFrame } from '../../engine/terrain';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
 import { computeTrackingStep } from '../../engine/scene/SkyScene3DHelpers';
@@ -274,15 +275,8 @@ export function glStage1(k: GK1) {
         }
         if (!volDrewRef.current) { seaPlaneRef.current.distMesh.visible = false; seaPlaneRef.current.litMesh.visible = false; }
       }
-      let bakeMs = 0;
-      if (terrainFieldRef.current?.mesh.visible && rendererRef.current) {
-        const tBake0 = performance.now();
-        const fastShadow = isSlidingRef.current || volInteractingRef.current || performance.now() < trackingActiveUntilRef.current;
-        terrainFieldRef.current.bakeAll(rendererRef.current, fastShadow);
-        const sw = terrainFieldRef.current.surfaceWeather();
-        buildingFieldRef.current?.setSurfaceWeather(sw.texture, sw.valid);
-        bakeMs = performance.now() - tBake0;
-      }
+      const fastShadow = isSlidingRef.current || volInteractingRef.current || performance.now() < trackingActiveUntilRef.current;
+      const bakeMs = bakeTerrainFrame(rendererRef.current, terrainFieldRef.current, buildingFieldRef.current, fastShadow) ?? 0;
       return { altitudeM, effectiveAz, effectiveElev, bakeMs };
     };
 

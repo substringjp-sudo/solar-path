@@ -52,3 +52,5 @@ export {
 export { lightDirKeyOf, terrainPassKeyOf, type TerrainKeySource, type BuildingKeySource } from './terrainPassKey';
 
 export { computeSurfaceClimate, applySurfaceClimate, type SurfaceClimate } from './surfaceClimate';
+
+export { bakeTerrainFrame, type BakeFrameTerrain, type BakeFrameBuilding } from './bakeFrame';
