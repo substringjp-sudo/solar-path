@@ -47,7 +47,8 @@
 - [ ] 조율 로직을 엔진 안으로: DEM 전달 · 지형 거리 · 그림자 · 지표 날씨 · 노출을 `stepUnifiedFrame` 단계로
 - [ ] 엔진 진입점 통합(지금 4개 + React 이음)
 - [ ] 지표 날씨(젖음 · 적설선)를 성장 시뮬레이션 강수·기온 기반으로
-- [ ] 자원 예산: 구름 패스 샘플러 14/16 · 지형 15/16 — 같은 해상도 2D 장(성장 · 도시 · 파동) 아틀라스. 실기기 `perfMark` 비교 후에만 기본값 승격
+- [x] 자원 예산 **확인**(2026-12-16, 읽기만): 구름 패스는 소스에 샘플러 이름 18개(`tCity tCurrent tCurrentDepth tFarSun tGrowth tHistory tHistoryDepth tIrradiance tMacro tMacroLut tNoiseTile tTerrainDist tTransmittance tWeather tScattering tShape tSingleMieScattering tWave`) 중 한 변형이 실제로 14 개를 링크(volsky 실측 14/16), 지형 필드는 11개 이름(`uAmbTex uBakedShadeTex uBldHeightTex uBldShadeTex uCityPatchTex uLandcoverTex uPaveTex uSunShadowTex uSurfaceWeatherTex uTerrainAttrTex uUrbanTex`) + 공기원근 표 등으로 15/16. 폰 한도 16. **판단**: 3단계 DEM 단일화는 구름 쪽에 `tDem` 한 개(14→15)만 더하므로 아틀라스 없이 진행 가능. 4단계(지형 알베도 → 구름 아랫면)는 16/16 에 닿으므로 **그 전에** 같은 해상도 2D 장(`tCity` · `tWave` · `tGrowth` 등) 아틀라스가 먼저 필요 — 실기기 `perfMark` 비교 뒤에만 기본값 승격(아래 원칙 그대로).
+- [ ] (옛 항목, 위 확인으로 대체) 자원 예산: 구름 패스 샘플러 14/16 · 지형 15/16 — 같은 해상도 2D 장(성장 · 도시 · 파동) 아틀라스. 실기기 `perfMark` 비교 후에만 기본값 승격
 
 ## 4단계 — 고유 기능
 - [ ] 햇빛 받는 사면(`TerrainBaker` 음영) → 성장 시뮬레이션 상승·불안정 항(오후 산 적운)
