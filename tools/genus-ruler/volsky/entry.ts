@@ -218,6 +218,7 @@ const show = (tex: Texture, mode: number) => {
       else vol.setScene(input);
       vol.setTerrainDistance(job.terrain ? terrainTex(job.terrain.km, job.terrain.frac) : null);
       vol.setToneChroma?.(job.toneChroma ?? 0);   // 채도 보존형 톤(display-path-design §20), 기본 0
+      vol.setGroundBounceScale?.(job.groundBounceScale ?? 1);   // 구름 밑면 지표 반사 배율(평균 알베도/0.14), 기본 1
       if (job.grain) return runGrain({ renderer, vol, W, H, show }, job as never);
       const frames = job.frames ?? 48;
       if (job.views) {

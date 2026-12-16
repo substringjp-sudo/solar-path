@@ -73,6 +73,8 @@ export interface SkySettings {
   groundSharedExposure?: boolean;
   /** 표시 경로 D4(실험, 기본 꺼짐): 채도 보존형 톤(노을 해 곁 채도). 하늘 컴포저 톤맵과 지면 atm_toneSat 둘 다 강도 .5 로. */
   toneChroma?: boolean;
+  /** 실험(기본 끔): 구름 밑면 지표 반사광을 지표 평균 알베도(적설 · 생물군계 · 젖음)로 */
+  groundBounceAlbedo?: boolean;
   /** 실험(기본 끔): 볼륨 하늘이 그릴 때 땅 구름 그림자를 GPU 매크로 운량장에서 굽습니다(없으면 그림자 없음). */
   gpuCloudShadow?: boolean;
   volumetricClampInscatter?: boolean;
