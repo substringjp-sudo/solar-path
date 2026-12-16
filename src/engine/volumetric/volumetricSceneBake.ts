@@ -346,6 +346,11 @@ export async function runVolStage1(c: VolC1) {
   // 대기(aerial)와 ACES 톤매핑을 단일 EffectPass 안에서 인라인 처리해 전체화면 HalfFloat HDR FBO 쓰기·읽기 1패스를 제거합니다.
   const inlineToneOn = new Uniform(0);
   const inlineToneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
+  // 채도 보존형 톤(display-path-design §20, 기본 0 = 꺼짐): ACES 가 밝은 곳에서 색을 흰색으로 데려가는 만큼을 되돌린다 —
+  // 톤맵된 휘도는 그대로, 색도(RGB 비율)는 입력 그대로인 색을 uToneChroma 만큼 섞고, 해가 높으면(15→35°) 서서히 끔. 지면 atm_toneSat 과 같은 식.
+  const uToneChroma = new Uniform(0);
+  const uToneSunAlt = new Uniform(45);
+  const TONE_CHROMA_GLSL = 'uniform float uToneChroma;\nuniform float uToneSunAlt;\nvec3 toneChromaMap(vec3 hdr){\n  vec3 t = ACESFilmicToneMapping(hdr);\n  float w = uToneChroma * (1.0 - smoothstep(15.0, 35.0, uToneSunAlt));\n  if (w <= 0.0) return t;\n  const vec3 LW = vec3(0.2126, 0.7152, 0.0722);\n  vec3 h = max(hdr, vec3(0.0));\n  vec3 cP = h * (dot(t, LW) / max(dot(h, LW), 1e-6));\n  cP /= max(1.0, max(cP.r, max(cP.g, cP.b)));\n  return mix(t, cP, min(w, 1.0));\n}\n';
   {
     const ph = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     ph.needsUpdate = true;
@@ -353,20 +358,23 @@ export async function runVolStage1(c: VolC1) {
     const fx = toneMapping as any;
     fx.uniforms.set('tMeterGain', meterGainTex);
     fx.uniforms.set('uMeterOn', meterGainOn);
-    fx.defines.set('toneMapping(texel)', 'ACESFilmicToneMapping(applyMeterGain(texel))');
+    fx.uniforms.set('uToneChroma', uToneChroma); fx.uniforms.set('uToneSunAlt', uToneSunAlt);
+    // 값이 함수 이름으로 시작하면 EffectPass 의 접두사 치환(앞 글자 1개 필요)이 못 잡아 정의와 이름이 어긋난다 → 괄호로 감싼다.
+    fx.defines.set('toneMapping(texel)', '(toneChromaMap(applyMeterGain(texel)))');
     fx.fragmentShader = String(fx.fragmentShader).replace(
       'void mainImage(',
-      'uniform sampler2D tMeterGain;\nuniform float uMeterOn;\nvec3 applyMeterGain(vec3 c){ return uMeterOn > 0.5 ? c * texture2D(tMeterGain, vec2(0.5)).r : c; }\nvoid mainImage(',
+      TONE_CHROMA_GLSL + 'uniform sampler2D tMeterGain;\nuniform float uMeterOn;\nvec3 applyMeterGain(vec3 c){ return uMeterOn > 0.5 ? c * texture2D(tMeterGain, vec2(0.5)).r : c; }\nvoid mainImage(',
     );
 
     const ifx = inlineToneMapping as any;
     // mainEffectPass 는 Takram 구름·대기 조합 시 16/16 텍스처 유닛을 모두 쓰므로,
     // 인라인 톤매핑에는 추가 sampler2D(tMeterGain)를 넣지 않고 순수 ACES 만 수행(샘플러 증가 0).
     ifx.uniforms.set('uInlineToneOn', inlineToneOn);
-    ifx.defines.set('toneMapping(texel)', '(uInlineToneOn > 0.5 ? ACESFilmicToneMapping(texel) : texel)');
+    ifx.uniforms.set('uToneChroma', uToneChroma); ifx.uniforms.set('uToneSunAlt', uToneSunAlt);
+    ifx.defines.set('toneMapping(texel)', '(uInlineToneOn > 0.5 ? toneChromaMap(texel) : texel)');
     ifx.fragmentShader = String(ifx.fragmentShader).replace(
       'void mainImage(',
-      'uniform float uInlineToneOn;\nvoid mainImage(',
+      TONE_CHROMA_GLSL + 'uniform float uInlineToneOn;\nvoid mainImage(',
     );
   }
   const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
@@ -474,6 +482,6 @@ export async function runVolStage1(c: VolC1) {
   };
   if (!options.precomputed && !isStartupPrewarmBoost()) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, releaseBakeRTs, stepSunBake, ensureTakramAuxNoise, shrinkTakramBuffers, syncEngineResources, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, meterGainTex, meterGainOn, inlineToneOn, composer, mainEffectPass, tonePass, volDiag, collectVolPassTargets, precompileVolStep };
+  return { uToneChroma, uToneSunAlt, bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, releaseBakeRTs, stepSunBake, ensureTakramAuxNoise, shrinkTakramBuffers, syncEngineResources, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, meterGainTex, meterGainOn, inlineToneOn, composer, mainEffectPass, tonePass, volDiag, collectVolPassTargets, precompileVolStep };
 }
 export type VolC2 = VolC1 & Awaited<ReturnType<typeof runVolStage1>>;

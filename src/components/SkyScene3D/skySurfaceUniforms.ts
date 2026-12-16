@@ -313,9 +313,11 @@ export function syncDemAndSeaUniformsImpl(
     const sharedGain = skySettingsRef.current.groundSharedExposure && lutSkyGain > 0
       ? Math.max(1e-3, (autoExposure(sunAltRef.current) / Math.max(1e-6, autoExposure(45))) * (SKY_GAIN_REF_45 / lutSkyGain))
       : 0.0;
+    volRef.current?.setToneChroma?.(skySettingsRef.current.toneChroma ? 0.5 : 0);
     for (const h of [terrainFieldRef.current, seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
       const su = h?.material.uniforms;
       if (su?.DISP_SHARED_GAIN) su.DISP_SHARED_GAIN.value = sharedGain;
+      if (su?.DISP_TONE_CHROMA) su.DISP_TONE_CHROMA.value = skySettingsRef.current.toneChroma ? 0.5 : 0;   // D4: 하늘(컴포저)과 같은 색도 보존 강도
       if (su?.uLutSeaReflLut) su.uLutSeaReflLut.value = sharedGain > 0 ? 1 : 0;   // 바다 되비침도 하늘과 같은 LUT 하늘로
       if (su?.DISP_TONE_COMPOSER) su.DISP_TONE_COMPOSER.value = sharedGain > 0 ? 1 : 0;   // D2-b: 공유 노출이 켜지면 톤 곡선도 컴포저와 같게
     }

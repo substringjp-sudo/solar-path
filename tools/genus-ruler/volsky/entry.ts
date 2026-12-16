@@ -217,6 +217,7 @@ const show = (tex: Texture, mode: number) => {
       else if (job.fast === false) await vol.setSceneAsync(input, false);
       else vol.setScene(input);
       vol.setTerrainDistance(job.terrain ? terrainTex(job.terrain.km, job.terrain.frac) : null);
+      vol.setToneChroma?.(job.toneChroma ?? 0);   // 채도 보존형 톤(display-path-design §20), 기본 0
       if (job.grain) return runGrain({ renderer, vol, W, H, show }, job as never);
       const frames = job.frames ?? 48;
       if (job.views) {

@@ -15,7 +15,12 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs'), path = require('path'), http = require('http');
 let chromium;
-try { ({ chromium } = require('playwright')); } catch {
+// playwright 가 저장소에 없으면 PW_DIR · /tmp/pw 의 playwright(-core)를 찾는다(terrain-lut-aerial-ab.js 와 같은 규칙 — 저장소 루트에 npm install 하지 않기 위해).
+for (const base of [undefined, process.env.PW_DIR, '/tmp/pw']) for (const name of ['playwright', 'playwright-core']) {
+  if (chromium) break;
+  try { ({ chromium } = require(base ? require.resolve(name, { paths: [base] }) : name)); } catch { /* 다음 후보 */ }
+}
+if (!chromium) {
   console.error('playwright 가 없습니다. 저장소 루트에서:  npm install --no-save playwright');
   process.exit(1);
 }
