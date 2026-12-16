@@ -7,26 +7,21 @@
 import { ClampToEdgeWrapping, Texture, Data3DTexture, DataTexture, HalfFloatType, LinearFilter, Matrix4, PerspectiveCamera, RedFormat, RepeatWrapping, Scene, Uniform, Vector2, Vector3, Vector4 } from 'three';
 import { EffectPass } from 'postprocessing';
 import { type CityLightField, type NightLights } from '../../utils/buildings/cityLightMap';
-import { AerialPerspectiveEffect } from '@takram/three-atmosphere';
-import { CloudsEffect } from '@takram/three-clouds';
-import { radians } from '@takram/three-geospatial';
+import { NativeAerialPerspectiveEffect, NativeCloudState, radians } from '../atmosphere';
 import { sharedWaveCpuCache, touchWaveCpuCache, WAVE_CACHE_SIZE, waveCpuEntryToField, waveFieldToCpuEntry, writeWaveDiskCache, type MacroBand } from './volumetricCache';
-import { patchAerialAtmosphereEffect, patchCloudsDepthAndLod, patchCloudsHazeAndCity, patchCloudsNanAndAccum, patchShadowPassNan } from './volumetricShaders';
+import { patchAerialAtmosphereEffect, patchCloudsDepthAndLod } from './volumetricShaders';
 import { renderAtmosphere } from './spectralAtmosphere';
-import { patchSunMarchLite, patchSunBake, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite, patchMultiScatterCache, patchGenusShader, setGenusDiffuse, setGenusPhysics, setGrainKnobs, setLightingFix, withDeferredVariantRefresh } from './cloudGenusShaders';
+import { setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite, setGenusDiffuse, setGenusPhysics, setGrainKnobs, setLightingFix, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { type GenusLayer, GENUS } from './cloudGenus';
-import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
-import { patchCellShader } from './cloudCells';
+import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 import { glCallDelta } from '../../utils/perf/glCallStats';
-import { patchEdgeShader, setEdgePixelRad, setEdgeRough } from './cloudEdge';
-import { patchBillowShader } from './cloudBillow';
-import { patchWaveShader, type WaveField } from './cloudWave';
-import { applyLightingFixAerial, applyLightingFixCloudsVertex, type LightingFixFlags } from './lightingFix';
+import { setEdgePixelRad, setEdgeRough } from './cloudEdge';
+import { type WaveField } from './cloudWave';
+import { applyLightingFixAerial, type LightingFixFlags } from './lightingFix';
 import { validateTsunOptions, type TsunAtlas } from './cloudTsun';
 import { type LayerPhysics } from './cloudPhysics';
-import { patchFlowShader } from './cloudFlowShader';
-import { patchMacroShader, updateMacroPairTexture } from './macroShader';
+import { updateMacroPairTexture } from './macroShader';
 import { createGpuWeatherSim } from './gpuWeatherSim';
 import { createGpuWeatherTile } from './gpuWeatherTile';
 import { createGpuFarSun } from './gpuFarSun';
@@ -150,7 +145,7 @@ export async function runVolStage0(c: VolC0) {
       return buffer;
     };
   }
-  const opt: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, ...options };
+  const opt: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, ...options, cloudEngine: 'custom' };
   // §179 T_sun 손잡이 점검(정해진 값·의존 — 하네스가 잘못 준 팔이 조용히 C0 이 되지 않게).
   validateTsunOptions(opt);
   /** §178 조명 결함 고침 플래그(lightingFix.ts) — 옵션에서 읽음. */
@@ -186,14 +181,14 @@ const ckpt = (label: string) => {
   };
   ckpt('시작');
   perfMark('장면생성:AerialPerspectiveEffect 만들기 전');
-  const aerial = new AerialPerspectiveEffect(camera, undefined, atmosphereParams);
+  const aerial = new NativeAerialPerspectiveEffect(camera, undefined, atmosphereParams);
   aerial.sky = true;
   aerial.sun = opt.celestial;
   aerial.moon = opt.celestial;
   aerial.sunLight = false;
   aerial.skyLight = false;
 
-  const clouds = new CloudsEffect(camera, undefined, atmosphereParams);
+  const clouds = new NativeCloudState();
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
   perfMark('장면생성:CloudsEffect 만든 뒤');
   clouds.qualityPreset = 'low';
@@ -333,13 +328,6 @@ const ckpt = (label: string) => {
   // coverage = 0.5·(1 − w).
   const CFW = 0.6;
   clouds.coverage = 0.5 * (1 - CFW);
-  clouds.events.addEventListener('change', () => {
-    if (opt.cloudEngine === 'custom') return;
-    aerial.overlay = clouds.atmosphereOverlay;
-    aerial.shadow = opt.atmosphereShadow ? clouds.atmosphereShadow : null;
-    aerial.shadowLength = opt.atmosphereShadow ? clouds.atmosphereShadowLength : null;
-  });
-  patchCloudsNanAndAccum(clouds, opt.cloudEngine === 'custom');
   perfMark('장면생성:지형 거리 패치 시작');
   patchCloudsDepthAndLod(clouds, GENUS_TILE_KM);
   const lodUniforms = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
@@ -463,34 +451,7 @@ const ckpt = (label: string) => {
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('cloudAlphaOut')!.value = on ? 1 : 0;
   };
   ckpt('셰이더 패치 전');
-  // §124 종류별 모형 패치 — 늘 걸어 두고 층별 genusOn 으로 켭니다(끄면 takram 그대로).
-  // 자체 2패스 엔진(custom) 부팅 시 shadowPass 셰이더 패치는 건너뛰고 Takram 전환 시 지연 적용합니다.
-  ptime('patchGenusShader', () => patchGenusShader(clouds.cloudsPass.currentMaterial as never));
-  // 위키 optimization-review A2 · A3: 다중 산란 위상을 화소마다 한 번, 감쇠 exp 를 제곱으로(같은 값).
-  ptime('patchMultiScatterCache', () => patchMultiScatterCache(clouds.cloudsPass.currentMaterial as never));
-  // §130 흐름 모형 셰이더(연속 밀도·층별 fetch) — 종류 패치 직후. 레인이 0 이면 화소 단위로 이전과 같습니다.
-  ptime('patchFlowShader', () => patchFlowShader(clouds.cloudsPass.currentMaterial as never));
-  // 고적운·층적운 세포 무늬 — 흐름 패치 직후(그 문장 앞에 끼움). 레인 세기 0 이면 날씨 값 그대로.
-  ptime('patchCellShader', () => patchCellShader(clouds.cloudsPass.currentMaterial as never));
-  // §26 가장자리 거칠기 — 세포 다음(세포 경계까지 거칠게), 같은 문장 앞.
-  ptime('patchEdgeShader', () => patchEdgeShader(clouds.cloudsPass.currentMaterial as never));
-  ptime('patchMacroShader', () => patchMacroShader(clouds.cloudsPass.currentMaterial as never));
-  // 파동 합성 장(하네스 시제품, docs/WAVE_FIELD_DESIGN.md) — 층 opts.wave 가 있을 때만 켬. 종류 패치 뒤(genusOrigin 사용).
-  ptime('patchWaveShader', () => patchWaveShader(clouds.cloudsPass.currentMaterial as never));
-  // 뭉게구름 표면 혹(하네스 시제품, 층 opts.billow 가 있을 때만) — 종류 패치 뒤.
-  ptime('patchBillowShader', () => patchBillowShader(clouds.cloudsPass.currentMaterial as never));
-  // 해 쪽 추적 전용 가벼운 날씨 읽기(진단) — 모든 패치 뒤.
-  ptime('patchSunMarchLite', () => patchSunMarchLite(clouds.cloudsPass.currentMaterial as never, options.debugSunMarch ?? 0));
-  if (bakeEnabled) patchSunBake(clouds.cloudsPass.currentMaterial as never);
-  {
-    const sp = clouds.shadowPass as unknown as { update: (r: unknown, f: number, d: number) => void };
-    const orig = sp.update.bind(sp);
-    // §25 물리 빛에서 그림자 지도를 읽는 곳은 빛줄기(SHADOW_LENGTH)뿐 — 빛줄기가 꺼진 품질이면 패스를 건너뜀.
-    sp.update = (r, f, d) => { if (opt.cloudEngine === 'custom') return; if (!(physLight() && !clouds.lightShafts)) orig(r, f, d); };
-  }
-  // 먼 거리 햇빛 가림(노을 3단계, 구름 패스만, 기본 꺼짐).
-  ptime('patchFarSunShader', () => patchFarSunShader(clouds.cloudsPass.currentMaterial as never));
-  patchCloudsHazeAndCity(clouds);
+  // 자체 2패스 볼륨 구름 엔진(customCloudPass) 전용 모드: Takram GLSL 문자열 패치 생략.
   vst.farCover = null;
   vst.farMap = null;
   const farSunTexPool = new Map<number, DataTexture>();
@@ -746,7 +707,6 @@ const ckpt = (label: string) => {
     }
   };
   const genusMats = [clouds.cloudsPass.currentMaterial] as never[];
-  let shadowPatched = false;
   /** §25 물리 빛 균일변수. 끌기 중에는 해 쪽 걸음을 6 으로. */
   /** 시간 업스케일 표본 누적을 지금 쓰는지(`setCloudAccumActive`). 꺼져 있으면 takram 그대로. */
   vst.accumActive = false;
@@ -764,49 +724,7 @@ const ckpt = (label: string) => {
     // 누적은 가만히 있을 때(다듬기 중)만 — 움직이는 동안 섞으면 구름이 일렁이고 끌립니다(기기, 2026-11-26).
     if (rmU.cloudAccum) rmU.cloudAccum.value = vst.accumActive ? Math.max(0.02, Math.min(1, opt.cloudAccum)) : 1;
   }
-  const ensureTakramShadowPatched = (syncFromClouds = true) => {
-    if (shadowPatched) return;
-    shadowPatched = true;
-    patchShadowPassNan(clouds);
-    const sm = clouds.shadowPass.currentMaterial as never;
-    ptime('patchGenusShader', () => patchGenusShader(sm));
-    ptime('patchFlowShader', () => patchFlowShader(sm));
-    ptime('patchCellShader', () => patchCellShader(sm));
-    ptime('patchEdgeShader', () => patchEdgeShader(sm));
-    ptime('patchMacroShader', () => patchMacroShader(sm));
-    ptime('patchWaveShader', () => patchWaveShader(sm));
-    ptime('patchBillowShader', () => patchBillowShader(sm));
-    ptime('patchSunMarchLite', () => patchSunMarchLite(sm, options.debugSunMarch ?? 0));
-    genusMats.push(sm);
-    if (syncFromClouds) {
-      const srcU = (clouds.cloudsPass.currentMaterial as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms;
-      const dstU = (clouds.shadowPass.currentMaterial as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms;
-      if (srcU && dstU) {
-        for (const k of Object.keys(dstU)) {
-          if (!(k in srcU)) continue;
-          const sv = srcU[k].value;
-          const dv = dstU[k].value;
-          if (sv && dv && typeof (dv as { copy?: (x: unknown) => void }).copy === 'function' && (sv as object).constructor === (dv as object).constructor) {
-            (dv as { copy: (x: unknown) => void }).copy(sv);
-          } else {
-            dstU[k].value = sv;
-          }
-        }
-      }
-      withDeferredVariantRefresh([sm], () => {
-        applyCloudLight();
-        const initGrain = { refine: opt.refineOnHit, sunLowpass: opt.sunLowpass, erode: opt.erodeCentered, jitter: opt.jitterMode };
-        if (opt.refineOnHit || opt.sunLowpass || opt.erodeCentered || opt.jitterMode) {
-          setGrainKnobs(sm, initGrain, opt.erodePixelAngleDeg);
-        }
-        if (opt.diffuse) setGenusDiffuse(sm, opt.diffuse);
-        if (opt.keepIceShaderLoaded) setGenusPhysics(sm, [], false, true);
-      });
-    }
-  };
-  if (opt.cloudEngine !== 'custom') {
-    ensureTakramShadowPatched(false);
-  }
+  const ensureTakramShadowPatched = (_syncFromClouds = true) => {};
   // §178 조명 결함 고침 — 구름 패스 조각 셰이더는 cloudGenus 변형(setLightingFix, 원문 기억)이, 정점 셰이더와 대기 효과는 여기서 붙든 원문에서
   // 다시 만듭니다. 끄면 세 글자 모두 고치기 전과 바이트가 같습니다(verify-lighting-fixes.js).
   const cloudVert = clouds.cloudsPass.currentMaterial as unknown as { vertexShader: string; needsUpdate: boolean };
@@ -815,8 +733,6 @@ const ckpt = (label: string) => {
   const applyLightingFix = () => {
     const f = lightingFlags();
     setLightingFix(clouds.cloudsPass.currentMaterial as never, f);
-    const vs = applyLightingFixCloudsVertex(cloudVertBase, f);
-    if (cloudVert.vertexShader !== vs) { cloudVert.vertexShader = vs; cloudVert.needsUpdate = true; }
     const fs = applyLightingFixAerial(aerialBase, f);
     if (aerialFx.getFragmentShader() !== fs) aerialFx.setFragmentShader(fs);   // EffectPass 가 change 사건으로 다시 합칩니다
   };

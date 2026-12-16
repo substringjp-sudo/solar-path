@@ -52,13 +52,7 @@ import {
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { seaHorizonDipDeg } from '../../utils/earth';
-import { AerialPerspectiveEffect, PrecomputedTexturesGenerator, getAltitudeCorrectionOffset, getMoonDirectionECEF, getSunDirectionECEF } from '@takram/three-atmosphere';
-import { CLOUD_SHAPE_DETAIL_TEXTURE_SIZE, CLOUD_SHAPE_TEXTURE_SIZE, CloudLayer, CloudShape, CloudShapeDetail, CloudsEffect, Turbulence } from '@takram/three-clouds';
-import {
-  Ellipsoid,
-  Geodetic,
-  radians,
-} from '@takram/three-geospatial';
+import type { NativeCloudState } from '../atmosphere';
 import {
   atmosGeneratorCache,
   cloudNoiseCache,
@@ -800,7 +794,7 @@ export interface VolumetricScene {
    */
   tsunBuildInput(): TsunBuildInput | null;
   /** 진단용 — 하네스에서만 씁니다. */
-  debug: { clouds: CloudsEffect; toneMapping: ToneMappingEffect };
+  debug: { clouds: NativeCloudState; toneMapping: ToneMappingEffect };
   /** §128 대기 표가 파장 15개(분광 휘도)인지 — false 면 takram 3파장. */
   readonly spectral: boolean;
 }

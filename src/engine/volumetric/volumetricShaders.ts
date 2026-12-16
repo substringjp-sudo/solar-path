@@ -4,10 +4,8 @@
  */
 import { SUN_HAZE_AND_CLOUD_SHELL_GLSL } from './volSurfaceHazeGlsl';
 import { Matrix4, Uniform, Vector2, Vector3, Vector4 } from 'three';
-import type { AerialPerspectiveEffect } from '@takram/three-atmosphere';
-import type { CloudsEffect } from '@takram/three-clouds';
+import type { NativeAerialPerspectiveEffect, NativeCloudState } from '../atmosphere';
 import { applyLightingFixAerial, type LightingFixFlags } from './lightingFix';
-import { patchCloudsTemporalMotion } from './cloudTemporalPatch';
 import { GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
 import { macroLutGlsl, macroLutVectors, macroPairGlsl } from './macroShader';
 import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
@@ -34,137 +32,23 @@ export const GROUND_GRAIN_GLSL = [
   '}',
 ].join('\n');
 
-export function patchShadowPassNan(clouds: CloudsEffect): void {
-  const patch = (mat: { fragmentShader: string; needsUpdate: boolean }, pairs: [string, string][]) => {
-    let src = mat.fragmentShader;
-    for (const [from, to] of pairs) if (src.includes(from)) src = src.replace(from, to);
-    if (src !== mat.fragmentShader) { mat.fragmentShader = src; mat.needsUpdate = true; }
-  };
-  const clean4 = (v: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? vec4(0.0) : ${v})`;
-  const finite4 = (v: string, fallback: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? ${fallback} : ${v})`;
-  patch(clouds.shadowPass.currentMaterial, [
-    ['float frontDepth = min(weightedDistanceSum / transmittanceSum, maxRayDistance);',
-      'float frontDepth = transmittanceSum > 0.0 ? min(weightedDistanceSum / transmittanceSum, maxRayDistance) : min(rayDistance, maxRayDistance);'],
-    ['outputColor = color;', `outputColor = ${clean4('color')};`],
-  ]);
-  patch(clouds.shadowPass.resolveMaterial as unknown as { fragmentShader: string; needsUpdate: boolean }, [
-    ['  outputColor = mix(clippedHistory, current, temporalAlpha);',
-      `  outputColor = mix(clippedHistory, current, temporalAlpha);\n  outputColor = ${finite4('outputColor', clean4('current'))};`],
-  ]);
+export function patchShadowPassNan(_clouds: NativeCloudState): void {
+  // 자체 2패스 엔진(customCloudPass)은 ShadowPass를 사용하지 않음.
 }
 
-export function patchCloudsNanAndAccum(clouds: CloudsEffect, skipShadow = false): void {
-  // ⚠ takram 0.7.6 의 NaN (2026-10-03) — 해가 낮을 때(웹 하네스에서 해 7° 아래) 그림자 지도·구름 패스가 드물게
-  //   NaN 을 내고, 시간 필터(그림자 TAA·구름 시간 업스케일)가 그것을 프레임마다 번지게 해 **화면 전체가 검어졌습니다.**
-  //   하나는 찾았습니다: 그림자 광선이 구름층을 수백 km 지나 첫 표본에서 투과율이 0 이 되면 앞면 깊이가
-  //   가중거리합 / 투과율합 = 0/0. 나머지까지 찾는 대신 두 패스의 출력에서 NaN·무한대를 0 으로 막습니다.
-  //   이 그림자 지도를 끄면(처음 판) 구름의 큰 그늘이 통째로 사라져 노을 구름이 납작했습니다 — 해 쪽 2차 행진은
-  //   300m 안쪽만 봅니다(사용자: "노을질 때 구름이 두께감이 전혀 없는데").
-  {
-    const patch = (mat: { fragmentShader: string; needsUpdate: boolean }, pairs: [string, string][]) => {
-      let src = mat.fragmentShader;
-      for (const [from, to] of pairs) if (src.includes(from)) src = src.replace(from, to);
-      if (src !== mat.fragmentShader) { mat.fragmentShader = src; mat.needsUpdate = true; }
-    };
-    const clean4 = (v: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? vec4(0.0) : ${v})`;
-    const clean3 = (v: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? vec3(0.0) : ${v})`;
-    if (!skipShadow) patchShadowPassNan(clouds);
-    patch(clouds.cloudsPass.currentMaterial, [
-      ['outputColor = color;', `outputColor = ${clean4('color')};`],
-      ['outputDepthVelocity = depthVelocity;', `outputDepthVelocity = ${clean3('depthVelocity')};`],
-      ['outputShadowLength = shadowLength * METER_TO_LENGTH_UNIT;',
-        'outputShadowLength = (isnan(shadowLength) || isinf(shadowLength)) ? 0.0 : shadowLength * METER_TO_LENGTH_UNIT;'],
-    ]);
-    // §127 시간 필터의 이력도 막습니다. 그림자 지도의 시간 필터(TAA)가 해 방향이 크게 바뀐 뒤(장면 전환·시간 막대를
-    // 빠르게 넘김) 이력과 섞으며 NaN 을 냈고, 그것이 이력에 남아 **구름이 영구히 사라졌습니다**(웹 하네스: 해 30° → 50°
-    // 장면 전환 두 번째 뒤 알파 0, 그림자 지도나 그 시간 필터 하나만 꺼도 사라지지 않음). 섞은 값이 유한하지 않으면 이번
-    // 표본(이미 막은 값)으로 물러납니다 — 이력이 한 프레임에 깨끗해집니다.
-    const finite4 = (v: string, fallback: string) => `((any(isnan(${v})) || any(isinf(${v}))) ? ${fallback} : ${v})`;
-    patch(clouds.cloudsPass.resolveMaterial as unknown as { fragmentShader: string; needsUpdate: boolean }, [
-      ['  outputColor = mix(clippedColor, currentColor, temporalAlpha);',
-        `  outputColor = mix(clippedColor, currentColor, temporalAlpha);\n  outputColor = ${finite4('outputColor', clean4('currentColor'))};`],
-    ]);
-    // 2026-11-26 알갱이 잡음 — 시간 업스케일이 이번 프레임에 그린 화소를 이력 없이 그대로 씁니다(takram: "without any accumulation").
-    // 1/16 업스케일 × 구름 배율 0.5 에서 화소마다 표본이 16 프레임에 하나라, 하늘 화면이 정착 후 그리기를 멈추면 표본 1 개의
-    // 행진 지터 잡음이 그대로 굳습니다(기기 낮 10시 화면). 같은 화소의 재투영 이력(분산 자르기로 유령 막음)과 무게 cloudAccum 으로 섞습니다.
-    {
-      const rm = clouds.cloudsPass.resolveMaterial as unknown as { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
-      const from = '    // Use the texel just rendered without any accumulation.\n    outputColor = currentColor;';
-      const decl = 'uniform float temporalAlpha;';
-      for (const a of [from, decl]) if (!rm.fragmentShader.includes(a)) throw new Error('volumetricScene: resolve accum anchor missing — ' + a.trim().slice(0, 40));
-      rm.fragmentShader = rm.fragmentShader.replace(decl, decl + '\nuniform float cloudAccum;').replace(from, [
-        '    outputColor = currentColor;',
-        '    if (cloudAccum < 1.0) {',
-        '      vec2 aPrevUv = vUv - getClosestFragment(lowResCoord).gb;',
-        '      if (all(greaterThanEqual(aPrevUv, vec2(0.0))) && all(lessThanEqual(aPrevUv, vec2(1.0)))) {',
-        '        vec4 aHist = varianceClipping(colorBuffer, vUv, currentColor, texture(colorHistoryBuffer, aPrevUv), varianceGamma);',
-        '        vec4 aMix = mix(aHist, currentColor, cloudAccum);',
-        `        outputColor = ${finite4('aMix', clean4('currentColor'))};`,
-        '      }',
-        '    }',
-      ].join('\n'));
-      rm.uniforms.cloudAccum = { value: 1 }; rm.needsUpdate = true;
-    }
-    patchCloudsTemporalMotion(clouds);
-  }
+export function patchCloudsNanAndAccum(_clouds: NativeCloudState, _skipShadow = false): void {
+  // 자체 2패스 엔진(customCloudPass)이 네이티브 NaN 방어 및 TAA 누적을 처리함.
 }
 
-export function patchCloudsDepthAndLod(clouds: CloudsEffect, genusTileKm: number): void {
-  // §127 지형 거리 — 구름 패스가 장면 깊이 대신 하늘 화면의 지형 거리 판을 읽습니다. takram 의 RenderPass 장면은
-  // 비어 있어 원래 깊이는 늘 "없음"이었으므로 바꿔도 지형이 없을 때는 같습니다.
-  {
-    const mat = clouds.cloudsPass.currentMaterial as unknown as { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
-    const from = [
-      'float getRayDistanceToScene(const vec3 rayDirection, out float viewZ) {',
-      '  float depth = readDepthValue(depthBuffer, vUv * targetUvScale + temporalJitter);',
-    ].join('\n');
-    if (!mat.fragmentShader.includes(from)) throw new Error('volumetricScene: clouds depth anchor missing');
-    mat.fragmentShader = mat.fragmentShader.replace(from, [
-      'uniform sampler2D terrainDistBuffer;',
-      'uniform float terrainDistOn;',
-      TERRAIN_DIST_GLSL,
-      'float getRayDistanceToScene(const vec3 rayDirection, out float viewZ) {',
-      '  if (terrainDistOn > 0.5) {',
-      '    float tkm = terrainDistDecodeKm(texture(terrainDistBuffer, vUv * targetUvScale + temporalJitter));',
-      '    viewZ = 0.0;',
-      '    if (tkm > 1e8) return 0.0;',
-      '    viewZ = -tkm * 1000.0 * dot(rayDirection, vCameraDirection);',
-      '    return tkm * 1000.0;',
-      '  }',
-      // 이 장면(`scene`)은 늘 비어 있어 깊이 판은 항상 "없음"(1)입니다 — 읽지 않아 구름 패스 텍스처 단위를 1 개 아낍니다(기기 한도 16).
-      '  float depth = 1.0;',
-    ].join('\n'));
-    mat.uniforms.terrainDistBuffer = { value: null };
-    mat.uniforms.terrainDistOn = { value: 0 };
-    mat.needsUpdate = true;
-  }
-  // §127 C5 종류 날씨의 거리 밉(weatherLod). 구름 패스만 — 그림자 패스는 해 쪽에서 내려다보므로 takram 그대로.
-  {
-    const mat = clouds.cloudsPass.currentMaterial as unknown as { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
-    const from = '    float mipLevel = log2(max(1.0, rayStartTexelsPerPixel + rayDistance * 1e-5));';
-    if (!mat.fragmentShader.includes(from)) throw new Error('volumetricScene: clouds mip anchor missing');
-    mat.fragmentShader = mat.fragmentShader.replace(from, [
-      from,
-      '    if (weatherLodOn > 0.5) {',
-      '      // 화소 발자국(m) = 카메라에서 거리 × 화소 각 ÷ 층에 대한 시선 기울기(스치듯 볼수록 길어짐), 날씨 한 칸(m)으로 나눔.',
-      '      float sinEl = max(abs(dot(rayDirection, normalize(position))), 0.05);',
-      '      float footM = (rayNearFar.x + rayDistance) * weatherPixelAngle / sinEl;',
-      '      mipLevel = max(0.0, log2(max(1e-3, footM / weatherTexelM)) + weatherLodBias);',
-      '    }',
-    ].join('\n'));
-    const decl = 'uniform float mipLevelScale;';
-    if (!mat.fragmentShader.includes(decl)) throw new Error('volumetricScene: clouds mipLevelScale anchor missing');
-    mat.fragmentShader = mat.fragmentShader.replace(decl, decl + '\nuniform float weatherLodOn;\nuniform float weatherPixelAngle;\nuniform float weatherTexelM;\nuniform float weatherLodBias;');
-    mat.uniforms.weatherLodOn = { value: 0 };
-    mat.uniforms.weatherPixelAngle = { value: 0.003 };
-    mat.uniforms.weatherTexelM = { value: (genusTileKm * 1000) / 512 };
-    mat.uniforms.weatherLodBias = { value: 0 };
-    mat.needsUpdate = true;
+export function patchCloudsDepthAndLod(clouds: NativeCloudState, genusTileKm: number): void {
+  const mat = clouds.cloudsPass.currentMaterial as unknown as { uniforms?: Record<string, { value: unknown }> };
+  if (mat.uniforms?.weatherTexelM) {
+    mat.uniforms.weatherTexelM.value = (genusTileKm * 1000) / 512;
   }
 }
 
 export function patchAerialAtmosphereEffect(
-  aerial: AerialPerspectiveEffect,
+  aerial: NativeAerialPerspectiveEffect,
   params: {
     genusTileKm: number;
     hazeScaleHeightKm: number;
@@ -1215,86 +1099,6 @@ export function patchAerialAtmosphereEffect(
   }
 }
 
-export function patchCloudsHazeAndCity(clouds: CloudsEffect): void {
-  // 구름 패스 연무(takram HAZE)도 빛줄기가 없으면 구름 아래 공기를 햇빛 받는 것으로 셉니다 — 같은 그늘 비율을 곱함(흐린 날 해 둘레 밝은 원, 2026-11-12).
-  {
-    const cm = clouds.cloudsPass.currentMaterial as unknown as { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
-    const hz = '  vec3 inscatter = sunIrradiance * phaseFunction(cosTheta) * shadowTransmittance;';
-    const hd = '#ifdef HAZE\n\nvec4 approximateHaze(';
-    if (!cm.fragmentShader.includes(hz) || !cm.fragmentShader.includes(hd)) throw new Error('volumetricScene: cloud haze anchor missing');
-    const ap = '      applyAerialPerspective(cameraPosition, frontPosition, shadowLength, color);';
-    if (!cm.fragmentShader.includes(ap)) throw new Error('volumetricScene: cloud aerial anchor missing');
-    const sunHazeAnchor = '      vec3 sunIrradiance = getCloudsSunSkyIrradiance(position, height, skyIrradiance);';
-    if (!cm.fragmentShader.includes(sunHazeAnchor)) throw new Error('volumetricScene: cloud sunIrradiance anchor missing');
-    cm.fragmentShader = cm.fragmentShader.replace('vec4 getLayerDensity', [
-      'uniform vec2 cloudHazeP;',
-      'vec3 cloudSunHazeT(float hKm, float sinA, vec2 hp) {',
-      '  if (hp.x <= 0.005) return vec3(1.0);',
-      '  float h = max(0.0, hKm);',
-      '  float sa = abs(sinA);',
-      '  float ch1 = 1.0 / (sa + 0.0114 * exp(-2440.0 * sa * sa));',
-      '  float ch2 = 1.0 / (sa + 0.0165 * exp(-1145.0 * sa * sa));',
-      '  float m1 = exp(-h / 1.5) * ch1;',
-      '  float m2 = exp(-h / 3.2) * ch2;',
-      '  if (sinA < 0.0) {',
-      '    float hMin = h - 0.5 * 7320.0 * sinA * sinA;',
-      '    float hPenumbra = smoothstep(0.0, 0.18, hMin);',
-      '    if (hPenumbra <= 0.0) return vec3(0.0);',
-      '    float hSafe = max(hMin, 0.02);',
-      '    m1 = max(0.0, 2.0 * exp(-hSafe / 1.5) * 87.7 - m1);',
-      '    m2 = max(0.0, 2.0 * exp(-hSafe / 3.2) * 60.6 - m2);',
-      '    vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));',
-      '    return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * hPenumbra;',
-      '  }',
-      '  vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));',
-      '  return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0)));',
-      '}',
-      'vec4 getLayerDensity',
-    ].join('\n'))
-      .replace(hd, 'uniform float cloudAirShadeC;\nuniform float cloudSkyTC;\n' + hd)
-      .replace(sunHazeAnchor, sunHazeAnchor + '\n      if (cloudHazeP.x > 0.005) sunIrradiance *= cloudSunHazeT(height * 0.001, dot(normalize(position), sunDirection), cloudHazeP);')
-      .replace(hz, [
-        '  vec3 inscatter = sunIrradiance * (1.0 - cloudAirShadeC) * phaseFunction(cosTheta) * shadowTransmittance;',
-      ].join('\n'))
-      // 불투명 구름 화소의 공기 원근은 구름 패스가 직접 더함(대기 효과는 겹쳐 그리지 않음).
-      // 카메라~구름 앞면(frontPosition) 실제 거리 × 광역 구름 그늘(cEffShade)을 shadow_length 로 전달해
-      // 두꺼운 흐림 아래 공기의 직사 Mie 전방 산란(태양 방향 하얀 원형 글로우)을 특이점 없이 물리적으로 제거합니다.
-      .replace(ap, [
-        '      {',
-        '        vec3 cT;',
-        '        float cEffShade = clamp(cloudAirShadeC, 0.0, 1.0);',
-        '        float cDistM = length(frontPosition - cameraPosition);',
-        '        float cShM = max(shadowLength, cDistM * cEffShade);',
-        '        vec3 cIn = GetSkyRadianceToPoint(cameraPosition * METER_TO_LENGTH_UNIT, frontPosition * METER_TO_LENGTH_UNIT, cShM * METER_TO_LENGTH_UNIT, sunDirection, cT);',
-        '        float cL = dot(cIn, vec3(0.2126, 0.7152, 0.0722));',
-        '        cIn = mix(cIn, vec3(cL), 0.75 * cEffShade) * mix(1.0, cloudSkyTC, cEffShade);',
-        '        color.rgb = color.rgb * cT + cIn * color.a;',
-        '      }',
-      ].join('\n'));
-    cm.uniforms.cloudAirShadeC = { value: 0 };
-    cm.uniforms.cloudSkyTC = { value: 1 };
-    cm.uniforms.cloudHazeP = { value: new Vector2(0, 1) };
-    // 도시 불빛 구름 밑면(2026-11-13): 땅에서 올라온 빛이 구름 밑면을 비춤 — 밑면에서 가장 밝고 구름 속으로 e^(−(1−g)·τ_밑에서) 로 줄어듦,
-    // 높을수록 퍼져 약해짐 e^(−(h − 1 km)/4 km). cityUp 은 1 km 두꺼운 밑면이 보일 휘도(렌더 단위).
-    const fin = '      // Finally multiply by scattering.';
-    if (!cm.fragmentShader.includes(fin)) throw new Error('volumetricScene: cloud city anchor missing');
-    cm.fragmentShader = cm.fragmentShader.replace('vec4 getLayerDensity', [
-      'uniform vec3 cityUp;', 'uniform sampler2D cityTex;', 'uniform float cityTexOn;', 'uniform float cityExtentM;', 'uniform vec2 cityShiftM;',
-      '// 밤 불빛 지도의 구름 밑면 배율(관측점 = 1)',
-      'float cityF(vec3 position) {',
-      '  if (cityTexOn < 0.5) return 1.0;',
-      '  vec3 d = position - genusOrigin;',
-      '  // genusOrigin 은 날씨 어긋남(ox, oy)만큼 관측점에서 옮겨져 있음 → 되돌려 관측점 중심으로',
-      '  return texture(cityTex, (vec2(dot(d, genusEast), dot(d, genusNorth)) - cityShiftM) / cityExtentM + 0.5).r;',
-      '}',
-      'vec4 getLayerDensity',
-    ].join('\n'))
-      .replace(fin, '      radiance += cityUp * cityF(position) * exp(-0.15 * media.extinction * dot(weather.heightFraction * max(maxLayerHeights - minLayerHeights, vec4(1.0)), media.weight)) * exp(-(max(height, 0.0) - 1000.0) / 9500.0);\n' + fin);
-    cm.uniforms.cityUp = { value: new Vector3() };
-    cm.uniforms.cityTex = { value: null };
-    cm.uniforms.cityTexOn = { value: 0 };
-    cm.uniforms.cityExtentM = { value: 120000 };
-    cm.uniforms.cityShiftM = { value: new Vector2() };
-    cm.needsUpdate = true;
-  }
+export function patchCloudsHazeAndCity(_clouds: NativeCloudState): void {
+  // 자체 2패스 엔진(customCloudPass)이 네이티브 연무/도시광을 직접 처리함.
 }

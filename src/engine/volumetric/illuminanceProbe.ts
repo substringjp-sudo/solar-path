@@ -11,11 +11,13 @@
  * 노출 근사식(volumetricScene.autoExposure)이 이 표로 장면 휘도를 정합니다.
  */
 import {
+  BRUNETON_COMMON as common,
+  BRUNETON_DEFINITIONS as definitions,
+  BRUNETON_RUNTIME as runtime,
   IRRADIANCE_TEXTURE_HEIGHT, IRRADIANCE_TEXTURE_WIDTH, METER_TO_LENGTH_UNIT,
   SCATTERING_TEXTURE_MU_S_SIZE, SCATTERING_TEXTURE_MU_SIZE, SCATTERING_TEXTURE_NU_SIZE, SCATTERING_TEXTURE_R_SIZE,
   TRANSMITTANCE_TEXTURE_HEIGHT, TRANSMITTANCE_TEXTURE_WIDTH,
-} from '@takram/three-atmosphere';
-import { common, definitions, runtime } from '@takram/three-atmosphere/shaders/bruneton';
+} from '../atmosphere';
 import {
   Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType,
   WebGLRenderTarget, type Uniform, type WebGLRenderer,

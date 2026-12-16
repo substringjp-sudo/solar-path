@@ -9,9 +9,7 @@ import { cityLightField, CITY_REF_LOCAL, getPrehydratedCityLightField } from '..
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { seaHorizonDipDeg } from '../../utils/earth';
-import { getAltitudeCorrectionOffset, getMoonDirectionECEF, getSunDirectionECEF } from '@takram/three-atmosphere';
-import { CloudLayer } from '@takram/three-clouds';
-import { Ellipsoid, radians } from '@takram/three-geospatial';
+import { Ellipsoid, getAltitudeCorrectionOffset, getMoonDirectionECEF, getSunDirectionECEF, radians } from '../atmosphere';
 import { sharedWeatherCpuCache, textureToWeatherCpuEntry, touchWeatherCpuCache, weatherCpuEntryToTexture, writeWeatherDiskCache, type MacroBand } from './volumetricCache';
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { cellLanes } from './cloudCells';
@@ -1096,6 +1094,8 @@ export function runVolStage2(c: VolC2) {
     ci.farSunHalfM = 150000;
     ci.transmittanceTex = (atmosTextures.transmittanceTexture as Texture | null | undefined) ?? null;
     ci.irradianceTex = (atmosTextures.irradianceTexture as Texture | null | undefined) ?? null;
+    ci.scatteringTex = (atmosTextures.scatteringTexture as Texture | null | undefined) ?? null;
+    ci.singleMieScatteringTex = (atmosTextures.singleMieScatteringTexture as Texture | null | undefined) ?? null;
     ci.noiseTileTex = (cu.noiseTile?.value as Texture | null | undefined) ?? null;
     ci.waveTex = Number(cu.waveOn?.value ?? 0) > 0.5 ? ((cu.waveTex?.value as Texture | null | undefined) ?? null) : null;
     ci.cityTex = Number(cu.cityTexOn?.value ?? 0) > 0.5 ? (vst.cityField?.tex ?? null) : null;

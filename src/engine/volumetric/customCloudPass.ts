@@ -7,8 +7,8 @@
  * 설계 핵심:
  *  1. **ShadowPass 완전 제거**: 경량 3~4스텝 태양 행진 + 원거리 일사 맵(`farSun`) + 6옥타브 해석 다중산란으로
  *     모바일 TBDR GPU(Adreno / Apple GPU)의 프레임버퍼 대역폭을 절반 이하로 축소.
- *  2. **샘플러 12개 고정**: 모바일 WebGL2 한도(16개) 대비 4유닛 여유 확보
- *     (tWeather, tMacro, tMacroLut, tShape, tTerrainDist, tFarSun, tTransmittance, tIrradiance, tNoiseTile, tWave, tGrowth, tCity).
+ *  2. **샘플러 14개 고정**: 모바일 WebGL2 한도(16개) 대비 2유닛 여유 확보
+ *     (tWeather, tMacro, tMacroLut, tShape, tTerrainDist, tFarSun, tTransmittance, tIrradiance, tNoiseTile, tWave, tGrowth, tCity, tScattering, tSingleMieScattering).
  *     매크로 문턱 LUT(64×1 RGBA DataTexture)를 하드웨어 선형 보간 텍스처로 직결해 동적 배열 인덱싱 컴파일 폭증 제거.
  *  3. **네이티브 형태 물리 1:1 이식**: 2중 시트(genusSheetB 37°·1.618× + 3D 높이 전이) + 장파장 비주기 변조(genusLsField)
  *     → 매크로 히스토그램 문턱 LUT 컷 + A|B 쌍 보간 → 고적운·층적운 세포 무늬(cells) → 운종별 수직 단면(gDome/gLens/gDomeL)
@@ -92,7 +92,7 @@ in vec2 vUv;
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragDepth;
 
-// ── 12개 고정 샘플러 (모바일 16유닛 한도 대비 4유닛 여유) ──
+// ── 14개 고정 샘플러 (모바일 16유닛 한도 대비 2유닛 여유, 하늘과 동일한 Bruneton 4D 산란 LUT 공유) ──
 uniform sampler2D tWeather;       // 1. 4층 로컬 날씨 타일 (RGBA)
 uniform sampler2D tMacro;         // 2. 256x256 GPU PDE 또는 2N×N A|B 거시 기상장 (RGBA)
 uniform sampler2D tMacroLut;      // 3. 64×1 매크로 히스토그램 문턱 LUT (RGBA, LinearFilter)
@@ -105,6 +105,9 @@ uniform sampler2D tNoiseTile;     // 9. 세포 무늬(RGB) + 가장자리 거칠
 uniform sampler3D tWave;          // 10. 흐린 날/비구름 3D 파동장 (R16F, 레인 0)
 uniform sampler2D tGrowth;        // 11. 4층 근거리 구름 성장 PDE 2x2 아틀라스 (R=qv, G=qc, B=w, A=m)
 uniform sampler2D tCity;          // 12. 관측점 주변 ±60km 야간 도시광 지도 (R16F, 바다/암천=0)
+uniform sampler3D tScattering;           // 13. Bruneton 4D Rayleigh+다중산란 LUT (256x128x32)
+uniform sampler3D tSingleMieScattering;  // 14. Bruneton 4D 단일 Mie 산란 LUT (256x128x32)
+uniform float uHasScatteringLut;
 uniform float uGrowthOn;
 uniform float uGrowthExtentM;
 uniform float uGrowthStrength;
@@ -357,6 +360,118 @@ mediump vec3 sampleIrradianceLut(float rKm, float muS) {
   float xR = clamp((rKm - R) / max(Rt - R, 1e-3), 0.008, 0.992);
   float xMuS = clamp(muS * 0.5 + 0.5, 0.008, 0.992);
   return texture(tIrradiance, vec2(xMuS, xR)).rgb;
+}
+
+// Bruneton 4D 산란 LUT (32x128x32x8 -> 256x128x32 3D 텍스처) 조회 — 하늘/지형과 동일한 대기 원근 통합
+mediump vec3 sampleScattering4D(sampler3D tex, float rKm, float mu, float muS, float nu, bool rayIntersectsGround) {
+  float R = uEarthRadiusM * 0.001;
+  float Rt = uAtmosTopM * 0.001;
+  float r = clamp(rKm, R + 0.001, Rt - 0.001);
+  float H = sqrt(max(0.0, Rt * Rt - R * R));
+  float rho = sqrt(max(0.0, r * r - R * R));
+  float uR = 0.5 / 32.0 + (rho / max(H, 1e-4)) * (31.0 / 32.0);
+  float rMu = r * clamp(mu, -1.0, 1.0);
+  float disc = rMu * rMu - r * r + R * R;
+  float uMu;
+  if (rayIntersectsGround) {
+    float d = -rMu - sqrt(max(0.0, disc));
+    float dMin = r - R;
+    float dMax = rho;
+    uMu = 0.5 - 0.5 * (0.5 / 64.0 + (dMax <= dMin + 1e-5 ? 0.0 : (d - dMin) / (dMax - dMin)) * (63.0 / 64.0));
+  } else {
+    float d = -rMu + sqrt(max(0.0, disc + H * H));
+    float dMin = Rt - r;
+    float dMax = rho + H;
+    uMu = 0.5 + 0.5 * (0.5 / 64.0 + ((d - dMin) / max(dMax - dMin, 1e-4)) * (63.0 / 64.0));
+  }
+  float dS = max(0.0, -R * muS + sqrt(max(0.0, R * R * (muS * muS - 1.0) + Rt * Rt)));
+  float dSMin = Rt - R;
+  float dSMax = H;
+  float a = (dS - dSMin) / max(dSMax - dSMin, 1e-4);
+  float muSMin = -0.20791169081775934;
+  float D = max(0.0, -R * muSMin + sqrt(max(0.0, R * R * (muSMin * muSMin - 1.0) + Rt * Rt)));
+  float A = (D - dSMin) / max(dSMax - dSMin, 1e-4);
+  float uMuS = 0.5 / 32.0 + (clamp(1.0 - a / max(A, 1e-4), 0.0, 1.0) / (1.0 + a)) * (31.0 / 32.0);
+  float texCoordX = clamp((nu + 1.0) * 0.5, 0.0, 1.0) * 7.0;
+  float texX = floor(texCoordX);
+  float lerpX = texCoordX - texX;
+  vec3 uv0 = vec3((texX + uMuS) / 8.0, clamp(uMu, 0.004, 0.996), clamp(uR, 0.015, 0.985));
+  vec3 uv1 = vec3((min(texX + 1.0, 7.0) + uMuS) / 8.0, clamp(uMu, 0.004, 0.996), clamp(uR, 0.015, 0.985));
+  return mix(texture(tex, uv0).rgb, texture(tex, uv1).rgb, lerpX);
+}
+
+void computeBrunetonAerial(
+  vec3 camPosM,
+  float camH,
+  vec3 rayDir,
+  float distM,
+  float hitH,
+  vec3 sunDir,
+  float muSun,
+  mediump vec3 sunIrrBase,
+  mediump vec3 skyIrr,
+  mediump float cosTheta,
+  mediump float alpha,
+  float maxDistKm,
+  out mediump vec3 outTrans,
+  out mediump vec3 outInscatter
+) {
+  float distKm = min(distM * 0.001, maxDistKm);
+  float hMidKm = max(0.0, (max(camH, 0.0) + max(hitH, 0.0)) * 0.0005);
+  mediump float airShade = clamp(uCloudAirShade, 0.0, 1.0);
+  mediump float localSunOcc = smoothstep(0.65, 0.985, cosTheta) * smoothstep(0.28, 0.88, alpha);
+  mediump float phaseR = (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta);
+  mediump float phaseM = (3.0 / (8.0 * PI)) * (1.0 - 0.64) * (1.0 + cosTheta * cosTheta) / ((2.0 + 0.64) * pow(max(1.0 + 0.64 - 1.6 * cosTheta, 1e-2), 1.5));
+
+  if (uHasScatteringLut > 0.5) {
+    float R = uEarthRadiusM * 0.001;
+    vec3 camKm = camPosM * 0.001;
+    vec3 hitKm = (camPosM + rayDir * (distKm * 1000.0)) * 0.001;
+    float rCam = max(length(camKm), R + 0.001);
+    float rHit = max(length(hitKm), R + 0.001);
+    vec3 upCam = camKm / rCam;
+    vec3 upHit = hitKm / rHit;
+    float mu = clamp(dot(upCam, rayDir), -1.0, 1.0);
+    float muHit = clamp(dot(upHit, rayDir), -1.0, 1.0);
+    float muS = clamp(dot(upCam, sunDir), -1.0, 1.0);
+    float muSHit = clamp(dot(upHit, sunDir), -1.0, 1.0);
+    bool groundHit = (mu < 0.0) && (rCam * rCam * (mu * mu - 1.0) + R * R >= 0.0);
+
+    mediump vec3 tSeg;
+    if (groundHit) {
+      tSeg = min(sampleTransmittanceLut(rHit, -muHit) / max(sampleTransmittanceLut(rCam, -mu), vec3(1e-4)), vec3(1.0));
+    } else {
+      tSeg = min(sampleTransmittanceLut(rCam, mu) / max(sampleTransmittanceLut(rHit, muHit), vec3(1e-4)), vec3(1.0));
+    }
+    mediump vec3 sCam = sampleScattering4D(tScattering, rCam, mu, muS, cosTheta, groundHit);
+    mediump vec3 sHit = sampleScattering4D(tScattering, rHit, muHit, muSHit, cosTheta, groundHit);
+    mediump vec3 mCam = sampleScattering4D(tSingleMieScattering, rCam, mu, muS, cosTheta, groundHit);
+    mediump vec3 mHit = sampleScattering4D(tSingleMieScattering, rHit, muHit, muSHit, cosTheta, groundHit);
+    mediump vec3 inR = max(vec3(0.0), sCam - tSeg * sHit);
+    mediump vec3 inM = max(vec3(0.0), mCam - tSeg * mHit);
+    mediump vec3 lutInscatter = (inR * phaseR + inM * phaseM) * uSkyRadToLum;
+
+    // 추가 에어로졸 연무 감쇠(uHazeP.x) 반영
+    mediump float extraM = (uHazeP.x > 0.005) ? (0.003996 * uHazeP.x * 2.5 * distKm * exp(-hMidKm / 1.2)) : 0.0;
+    outTrans = clamp(tSeg * exp(-extraM * 1.11), vec3(0.0), vec3(1.0));
+    // 구름 하부 공기 그늘(airShade) 및 태양 직광 차폐(localSunOcc) 시 직사 산란 완화
+    mediump float shadeScale = mix(1.0, uCloudSkyT, airShade) * (1.0 - 0.82 * localSunOcc * (1.0 - airShade));
+    outInscatter = max(vec3(0.0), lutInscatter * shadeScale);
+    return;
+  }
+
+  // Fallback: LUT 미제공 시 기존 해석적 Rayleigh + Mie 대기 원근
+  mediump vec3 optR = vec3(0.005802, 0.013558, 0.033100) * (distKm * exp(-hMidKm / 8.0));
+  mediump float betaM = 0.003996 * (1.0 + uHazeP.x * 2.5);
+  mediump float optM = betaM * distKm * exp(-hMidKm / 1.2);
+  outTrans = exp(-(optR + vec3(optM * 1.11)));
+  float airHorMu = -sqrt(max(0.0, 2.0 * hMidKm / (uEarthRadiusM * 0.001)));
+  mediump float airSunVis = smoothstep(airHorMu - 0.009, airHorMu + 0.009, muSun);
+  mediump vec3 inscatterDirect = sunIrrBase * ((vec3(1.0) - exp(-optR)) * phaseR + vec3(1.0 - exp(-optM)) * phaseM)
+                               * (airSunVis * (1.0 - airShade) * (1.0 - 0.94 * localSunOcc));
+  mediump vec3 inscatterDiffuse = skyIrr * (RECIPROCAL_PI4 * 0.65) * (vec3(1.0) - exp(-optR))
+                                * mix(1.0, uCloudSkyT, airShade);
+  outInscatter = inscatterDirect + inscatterDiffuse;
 }
 
 // 구면 지수 연무층(경계층 H=1.5km 72% + 하부 대류권 H=3.2km 28%, 굴절 유효 반지름 Re=7320km)의 태양 입사 경로 Chapman 투과율
@@ -1500,27 +1615,12 @@ void main() {
     }
   }
 
-  // 3D 구름 해석적 Rayleigh + Mie 대기 원근(Aerial Perspective) 적용 (샘플러 추가 0개)
+  // 3D 구름 대기 원근(Aerial Perspective) — 하늘/지형과 동일한 Bruneton 4D 산란 LUT 통합 적용
   mediump float alpha = clamp(1.0 - transmittance, 0.0, 1.0);
   if (alpha > 0.002 && firstHitDist > 0.0) {
-    mediump float distKm = min(firstHitDist * 0.001, 120.0);
-    mediump float hMidKm = max(0.0, (max(camH, 0.0) + max(firstHitH, 0.0)) * 0.0005);
-    mediump vec3 optR = vec3(0.005802, 0.013558, 0.033100) * (distKm * exp(-hMidKm / 8.0));
-    mediump float betaM = 0.003996 * (1.0 + uHazeP.x * 2.5);
-    mediump float optM = betaM * distKm * exp(-hMidKm / 1.2);
-    mediump vec3 atmTrans = exp(-(optR + vec3(optM * 1.11)));
-    mediump float phaseR = (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta);
-    mediump float phaseM = hgPhase(cosTheta, 0.80);
-    // 전경 대기 직사광 산란(구름 차폐·지구 그림자 반영)과 확산 하늘광 산란을 물리적으로 분리
-    float airHorMu = -sqrt(max(0.0, 2.0 * hMidKm / (uEarthRadiusM * 0.001)));
-    mediump float airSunVis = smoothstep(airHorMu - 0.009, airHorMu + 0.009, muSun);
-    mediump float airShade = clamp(uCloudAirShade, 0.0, 1.0);
-    mediump float localSunOcc = smoothstep(0.65, 0.985, cosTheta) * smoothstep(0.28, 0.88, alpha);
-    mediump vec3 inscatterDirect = sunIrrBase * ((vec3(1.0) - exp(-optR)) * phaseR + vec3(1.0 - exp(-optM)) * phaseM)
-                                 * (airSunVis * (1.0 - airShade) * (1.0 - 0.94 * localSunOcc));
-    mediump vec3 inscatterDiffuse = skyIrr * (RECIPROCAL_PI4 * 0.65) * (vec3(1.0) - exp(-optR))
-                                  * mix(1.0, uCloudSkyT, airShade);
-    accumLight = accumLight * atmTrans + (inscatterDirect + inscatterDiffuse) * alpha;
+    mediump vec3 atmTrans, atmInscatter;
+    computeBrunetonAerial(uCamPosEcef, camH, rayDir, firstHitDist, firstHitH, uSunDir, muSun, sunIrrBase, skyIrr, cosTheta, alpha, 120.0, atmTrans, atmInscatter);
+    accumLight = accumLight * atmTrans + atmInscatter * alpha;
   }
 
   // 구름 하부 볼륨 빛내림(Crepuscular Rays: 8스텝, 활성 구름층+매크로 LUT 틈새 정렬) + 비기둥/미류운(Rain Shafts/Virga) (추가 샘플러 0개)
@@ -1716,23 +1816,9 @@ void main() {
       }
     }
     if (farAccA > 0.004 && farFirstHit > 0.0) {
-      mediump float fDistKm = min(farFirstHit * 0.001, 240.0);
-      mediump float fHMidKm = max(0.0, (max(camH, 0.0) + max(farFirstH, 0.0)) * 0.0005);
-      mediump vec3 fOptR = vec3(0.005802, 0.013558, 0.033100) * (fDistKm * exp(-fHMidKm / 8.0));
-      mediump float fBetaM = 0.003996 * (1.0 + uHazeP.x * 2.5);
-      mediump float fOptM = fBetaM * fDistKm * exp(-fHMidKm / 1.2);
-      mediump vec3 fAtmT = exp(-(fOptR + vec3(fOptM * 1.11)));
-      mediump float fPhaseR = (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta);
-      mediump float fPhaseM = hgPhase(cosTheta, 0.80);
-      float fAirHorMu = -sqrt(max(0.0, 2.0 * fHMidKm / (uEarthRadiusM * 0.001)));
-      mediump float fAirSunVis = smoothstep(fAirHorMu - 0.009, fAirHorMu + 0.009, muSun);
-      mediump float fAirShade = clamp(uCloudAirShade, 0.0, 1.0);
-      mediump float fLocalSunOcc = smoothstep(0.65, 0.985, cosTheta) * smoothstep(0.28, 0.88, farAccA);
-      mediump vec3 fInscatterDirect = sunIrrBase * ((vec3(1.0) - exp(-fOptR)) * fPhaseR + vec3(1.0 - exp(-fOptM)) * fPhaseM)
-                                    * (fAirSunVis * (1.0 - fAirShade) * (1.0 - 0.94 * fLocalSunOcc));
-      mediump vec3 fInscatterDiffuse = skyIrr * (RECIPROCAL_PI4 * 0.65) * (vec3(1.0) - exp(-fOptR))
-                                     * mix(1.0, uCloudSkyT, fAirShade);
-      farRgb = farRgb * fAtmT + (fInscatterDirect + fInscatterDiffuse) * farAccA;
+      mediump vec3 fAtmT, fAtmInscatter;
+      computeBrunetonAerial(uCamPosEcef, camH, rayDir, farFirstHit, farFirstH, uSunDir, muSun, sunIrrBase, skyIrr, cosTheta, farAccA, 240.0, fAtmT, fAtmInscatter);
+      farRgb = farRgb * fAtmT + fAtmInscatter * farAccA;
       if (any(isnan(farRgb)) || any(isinf(farRgb))) farRgb = vec3(0.0);
       accumLight += transmittance * farRgb;
       transmittance *= (1.0 - farAccA);
@@ -1928,6 +2014,8 @@ export interface CustomCloudRenderInput {
   farSunHalfM: number;
   transmittanceTex: Texture | null;
   irradianceTex: Texture | null;
+  scatteringTex?: Texture | null;
+  singleMieScatteringTex?: Texture | null;
   noiseTileTex?: Texture | null;
   waveTex?: Texture | null;
   minHeightsM: Vector4;
@@ -2136,6 +2224,9 @@ export function createCustomCloudPass(
       tWave: { value: fallbackWave3D },
       tGrowth: { value: fallbackZero },
       tCity: { value: fallbackZero },
+      tScattering: { value: fallbackWave3D },
+      tSingleMieScattering: { value: fallbackWave3D },
+      uHasScatteringLut: { value: 0 },
       uGrowthOn: { value: 0 },
       uGrowthExtentM: { value: 24000 },
       uGrowthStrength: { value: 0.55 },
@@ -2392,6 +2483,9 @@ export function createCustomCloudPass(
       u.tWave.value = input.waveTex ?? fallbackWave3D;
       u.tGrowth.value = input.growthTex ?? fallbackZero;
       u.tCity.value = input.cityTex ?? fallbackZero;
+      u.tScattering.value = input.scatteringTex ?? fallbackWave3D;
+      u.tSingleMieScattering.value = input.singleMieScatteringTex ?? fallbackWave3D;
+      u.uHasScatteringLut.value = input.scatteringTex && input.singleMieScatteringTex ? 1 : 0;
       u.uGrowthOn.value = input.growthOn && input.growthTex ? 1 : 0;
       u.uGrowthExtentM.value = input.growthExtentM ?? 24000;
       u.uGrowthStrength.value = input.growthStrength ?? 0.55;

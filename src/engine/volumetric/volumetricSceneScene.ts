@@ -5,9 +5,7 @@
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
 import { DataTexture, Matrix4, Texture, Vector3, Vector4 } from 'three';
-import { getAltitudeCorrectionOffset } from '@takram/three-atmosphere';
-import { CloudLayer } from '@takram/three-clouds';
-import { Ellipsoid, Geodetic, radians } from '@takram/three-geospatial';
+import { CloudLayer, Ellipsoid, Geodetic, getAltitudeCorrectionOffset, radians } from '../atmosphere';
 import { sharedWaveCpuCache, sharedWeatherCpuCache, type MacroBand } from './volumetricCache';
 import { genusEnvelope, genusLayerShape, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { flowCamCellOffsetKm, flowCoverIn, makeGenusWeather, mergeFlowOpts, GENUS } from './cloudGenus';

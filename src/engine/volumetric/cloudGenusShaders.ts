@@ -487,6 +487,7 @@ function refreshVariant(mat: PatchableMaterial): void {
   const v = variantOf(mat);
   if (v.deferCount > 0) { v.dirty = true; return; }
   v.dirty = false;
+  if (!v.base) return;
   // 구름 패스 판별은 삽입 전 원문으로(확산 L2 가 판별 줄을 바꾸므로 지금 글자로 보면 안 됨).
   const isClouds = v.base.includes(IS_CLOUDS);
   // RULER-grain §8.2: 판별 줄이 사라진(takram 판이 바뀐) 구름 패스에서 구름 패스 전용 손잡이가 조용히 C0 이 되지 않게 throw.

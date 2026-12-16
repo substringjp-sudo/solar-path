@@ -20,13 +20,14 @@ import {
   Vector4,
   WebGLRenderer,
 } from 'three';
-import type { PrecomputedTexturesGenerator } from '@takram/three-atmosphere';
-import type { CloudShape, CloudShapeDetail, Turbulence } from '@takram/three-clouds';
 import {
   STBN_TEXTURE_DEPTH,
   STBN_TEXTURE_HEIGHT,
   STBN_TEXTURE_WIDTH,
-} from '@takram/three-geospatial';
+  type NativeAtmosphereLutGenerator,
+  type NativeAtmosphereLutTextures,
+  type NativeCloudShape,
+} from '../atmosphere';
 import type { WaveField } from './cloudWave';
 
 /**
@@ -145,7 +146,7 @@ export function makeWhiteNoise3D(): Data3DTexture {
  */
 export const atmosGeneratorCache = new WeakMap<
   WebGLRenderer,
-  Map<string, { generator: PrecomputedTexturesGenerator | null; textures: PrecomputedTexturesGenerator['textures']; spectral: boolean }>
+  Map<string, { generator: NativeAtmosphereLutGenerator | null; textures: NativeAtmosphereLutTextures; spectral: boolean }>
 >();
 
 /**
@@ -164,7 +165,7 @@ export function hashString32(str: string): string {
   return (h >>> 0).toString(16);
 }
 
-export function restoreLutTextures(bytes: Uint8Array): PrecomputedTexturesGenerator['textures'] | null {
+export function restoreLutTextures(bytes: Uint8Array): NativeAtmosphereLutTextures | null {
   if (bytes.byteLength < 12 || bytes.byteOffset % 4 !== 0) return null;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) !== LUT_MAGIC) return null;
@@ -189,12 +190,12 @@ export function restoreLutTextures(bytes: Uint8Array): PrecomputedTexturesGenera
     t.generateMipmaps = false; t.colorSpace = NoColorSpace; t.needsUpdate = true;
     out[LUT_SLOTS[slot]] = t;
   }
-  return out as unknown as PrecomputedTexturesGenerator['textures'];
+  return out as unknown as NativeAtmosphereLutTextures;
 }
 
 export const cloudNoiseCache = new WeakMap<
   WebGLRenderer,
-  { shape: CloudShape | Data3DTexture; shapeDetail?: CloudShapeDetail | Data3DTexture; turbulence?: Turbulence | DataTexture; stbn?: Data3DTexture }
+  { shape: NativeCloudShape | Data3DTexture; shapeDetail?: Data3DTexture; turbulence?: DataTexture; stbn?: Data3DTexture }
 >();
 
 /**
