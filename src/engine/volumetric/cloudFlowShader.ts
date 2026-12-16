@@ -377,18 +377,18 @@ export function setSkeletonTilt(mat: PatchableMaterial, layers: (GenusLayer | nu
     const t = (L?.opts as { skeleton?: { tilt?: [number, number] } } | undefined)?.skeleton?.tilt;
     if (t && (t[0] !== 0 || t[1] !== 0)) { tu[i] = -t[0] * scale; tv[i] = -t[1] * scale; any = true; }
   });
-  (mat.uniforms.genusTiltU.value as Vector4).set(tu[0], tu[1], tu[2], tu[3]);
-  (mat.uniforms.genusTiltV.value as Vector4).set(tv[0], tv[1], tv[2], tv[3]);
+  (mat.uniforms.genusTiltU?.value as Vector4 | undefined)?.set(tu[0], tu[1], tu[2], tu[3]);
+  (mat.uniforms.genusTiltV?.value as Vector4 | undefined)?.set(tv[0], tv[1], tv[2], tv[3]);
   // 뼈대는 흐름과 함께 쓰지 않으므로 드리프트 0 — setGenusDrift 는 GENUS_FLOW 기본값(cu·sc flow 1)으로 흐름 옵션이 꺼져 있어도 lane 을 채웁니다
   // (genusUvOn 이 0 일 때는 읽히지 않아 무해했음). 이 함수는 setGenusDrift **뒤**에 부릅니다.
-  (mat.uniforms.genusDriftU.value as Vector4).set(0, 0, 0, 0);
-  (mat.uniforms.genusDriftV.value as Vector4).set(0, 0, 0, 0);
-  if (any) mat.uniforms.genusUvOn.value = 1;
+  (mat.uniforms.genusDriftU?.value as Vector4 | undefined)?.set(0, 0, 0, 0);
+  (mat.uniforms.genusDriftV?.value as Vector4 | undefined)?.set(0, 0, 0, 0);
+  if (any && mat.uniforms.genusUvOn) mat.uniforms.genusUvOn.value = 1;
 }
 
 export function setFlowUniforms(mat: PatchableMaterial, layers: (GenusLayer | null)[], on: { density: boolean; uv: boolean; macroGrad?: boolean }, tileKm: number): void {
   const lane = (fn: (L: GenusLayer) => number) => [0, 1, 2, 3].map(i => (layers[i] && layerHasFlow(layers[i]) ? fn(layers[i] as GenusLayer) : 0));
-  const set = (u: string, v: number[]) => (mat.uniforms[u].value as Vector4).set(v[0], v[1], v[2], v[3]);
+  const set = (u: string, v: number[]) => (mat.uniforms[u]?.value as Vector4 | undefined)?.set(v[0], v[1], v[2], v[3]);
   const dens = on.density ? 1 : 0;
   set('genusFlow', lane(() => dens));
   set('genusDensPow', lane(L => flowParam(L, 'densPow', 0.5)));
@@ -405,16 +405,17 @@ export function setFlowUniforms(mat: PatchableMaterial, layers: (GenusLayer | nu
   const macroLane = (fn: (L: GenusLayer) => number) => [0, 1, 2, 3].map(i => (on.macroGrad && layers[i] ? fn(layers[i] as GenusLayer) : 0));
   set('genusMacroGradX', macroLane(L => flowParam(L, 'macroGradX', 0)));
   set('genusMacroGradY', macroLane(L => flowParam(L, 'macroGradY', 0)));
-  mat.uniforms.genusMacroOn.value = on.macroGrad && layers.some(L => !!L && (flowParam(L, 'macroGradX', 0) !== 0 || flowParam(L, 'macroGradY', 0) !== 0)) ? 1 : 0;
+  if (mat.uniforms.genusMacroOn) mat.uniforms.genusMacroOn.value = on.macroGrad && layers.some(L => !!L && (flowParam(L, 'macroGradX', 0) !== 0 || flowParam(L, 'macroGradY', 0) !== 0)) ? 1 : 0;
   // 기울임: 높이 1 타일당 uv 이동(타일 단위). 꼭대기가 전단 쪽(+ŝ)으로 기울게 읽는 자리는 −ŝ 쪽.
   const tilt = (L: GenusLayer, c: 0 | 1) => (on.uv ? -flowParam(L, 'flowTilt', 0) * shearUnit(L)[c] : 0);
   set('genusTiltU', lane(L => tilt(L, 0)));
   set('genusTiltV', lane(L => tilt(L, 1)));
-  mat.uniforms.genusUvOn.value = on.uv && layers.some(layerHasFlow) ? 1 : 0;
-  mat.uniforms.genusTexelM.value = (tileKm * 1000) / 512;
+  if (mat.uniforms.genusUvOn) mat.uniforms.genusUvOn.value = on.uv && layers.some(layerHasFlow) ? 1 : 0;
+  if (mat.uniforms.genusTexelM) mat.uniforms.genusTexelM.value = (tileKm * 1000) / 512;
   if (dens) {
     const over = (u: string, k: 'flowMode' | 'flowTop' | 'flowEdge') => {
-      const cur = mat.uniforms[u].value as Vector4;
+      const cur = mat.uniforms[u]?.value as Vector4 | undefined;
+      if (!cur) return;
       const v = [cur.x, cur.y, cur.z, cur.w];
       for (let i = 0; i < 4; i++) {
         const L = layers[i];
@@ -501,7 +502,7 @@ export function setGenusDrift(mat: PatchableMaterial, layers: (GenusLayer | null
   const s = seconds / 3600 / tileKm;
   // baseKm: 장면 시각까지 이미 밀려간 거리(동·북 km, 시간별 바람 적분 — liveScene). seconds 는 그 뒤 흐른 시간.
   const lane = (k: 'windU' | 'windV') => [0, 1, 2, 3].map(i => (layers[i] ? -flowParam(layers[i] as GenusLayer, k, 0) * s - (baseKm?.[i]?.[k === 'windU' ? 0 : 1] ?? 0) / tileKm : 0));
-  const set = (u: string, v: number[]) => (mat.uniforms[u].value as Vector4).set(v[0], v[1], v[2], v[3]);
+  const set = (u: string, v: number[]) => (mat.uniforms[u]?.value as Vector4 | undefined)?.set(v[0], v[1], v[2], v[3]);
   // fp32 위상 보호: 타일 단위로 소수부만(정수 타일 이동은 주기 텍스처라 같음).
   const wrap = (v: number[]) => v.map(x => x - Math.floor(x));
   const du = lane('windU'), dv = lane('windV');
@@ -510,7 +511,7 @@ export function setGenusDrift(mat: PatchableMaterial, layers: (GenusLayer | null
   // 감싸지 않은 이동(km) — 큰 무늬(genusLsField)용. 같은 부호(무늬를 −U·t − 적분 이동만큼 읽음).
   set('genusDriftKmU', du.map(x => x * tileKm));
   set('genusDriftKmV', dv.map(x => x * tileKm));
-  if (layers.some((L, i) => !!L && (flowParam(L, 'windU', 0) !== 0 || flowParam(L, 'windV', 0) !== 0) && Number.isFinite(du[i] + dv[i]))) {
+  if (mat.uniforms.genusUvOn && layers.some((L, i) => !!L && (flowParam(L, 'windU', 0) !== 0 || flowParam(L, 'windV', 0) !== 0) && Number.isFinite(du[i] + dv[i]))) {
     mat.uniforms.genusUvOn.value = 1;
   }
 }
