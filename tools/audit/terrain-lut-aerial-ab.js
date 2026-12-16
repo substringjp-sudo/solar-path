@@ -105,8 +105,11 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
     const rows = verdict.filter(v => v.면 === '먼수평선_' + m);
     const pass = rows.reduce((a, v) => a + (v.색조 ? 1 : 0) + (v.파랑 ? 1 : 0) + (v.밝기 ? 1 : 0), 0);
     const fails = rows.filter(v => !(v.색조 && v.파랑 && v.밝기)).map(v => v.장면.replace(' · 해 쪽', ''));
-    summary.새척도요약[m] = { 통과: pass, 실패장면: fails };
-    console.log('  ', m.padEnd(30), `${pass}/12`, fails.length ? '실패 장면: ' + fails.join(', ') : '전부 통과');
+    // 완화 판정(§24): 밝기 한도만 1.02 → RELAX(기본 1.17)로 넓힘 — 해 곁 3°·0° 면이 하늘보다 조금 밝은 건 색도 보존 톤의 표시 범위 맞바꿈
+    const RELAX = +(process.env.BRIGHT_RELAX || 1.17);
+    const passR = rows.reduce((a, v) => a + (v.색조 ? 1 : 0) + (v.파랑 ? 1 : 0) + (v.휘도비 <= RELAX ? 1 : 0), 0);
+    summary.새척도요약[m] = { 통과: pass, 실패장면: fails, 완화통과: passR };
+    console.log('  ', m.padEnd(30), `${pass}/12`, `(완화 ${passR}/12)`, fails.length ? '실패 장면: ' + fails.join(', ') : '전부 통과');
   }
   // 해 곁 하늘 채도(§19) — 옛 verify-sun-angle-sat 의 자: ① 낮(35°) 36–46° ≥ 1.5×3–8° ② 낮 단조(앞 구간보다 0.02 넘게 안 떨어짐) ③ 노을(1°) 28–36° ≤ 0.5×3–8°
   {
