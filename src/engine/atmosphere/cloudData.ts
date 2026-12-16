@@ -180,9 +180,12 @@ void main() {
   float w3 = tileableWorley3D(uvw, 16.0);
   float worleyFbm = w1 * 0.625 + w2 * 0.25 + w3 * 0.125;
 
-  // Perlin-Worley 결합 및 [~0.55 .. 1.0] 분포(평균 ~0.79, SD ~0.078)로 정규화
+  // Perlin-Worley 결합 후 구름 패스가 기대하는 분포(평균 0.7906, SD 0.0785)로 표준화합니다.
+  // x 의 실측(144³ 전층): 평균 0.1868, SD 0.0488 — 예전 선형식(0.62 + 0.34x)은 평균 0.684 · SD 0.017 로 폭이 4.7배 좁고 낮아
+  // 패스의 (shape - 0.7906) / 0.157 침식이 전 영역에서 음수가 되어 적운·권운이 통째로 지워졌습니다.
   float pw = remap01(fbm, 1.0 - worleyFbm * 0.65, 1.0);
-  float combined = clamp(0.62 + 0.34 * (pw * 0.62 + worleyFbm * 0.38), 0.0, 1.0);
+  float x = pw * 0.62 + worleyFbm * 0.38;
+  float combined = clamp(0.7906 + 0.0785 * (x - 0.1868) / 0.0488, 0.0, 1.0);
   outColor = vec4(combined, combined, combined, 1.0);
 }
 `;
@@ -331,7 +334,8 @@ export class NativeCloudState {
     genusTileM: { value: 24000 },
     genusPlanar: { value: 0 },
     genusOn: { value: new Vector4() },
-    scatteringCoefficient: { value: 0.04 },
+    // takram CloudsMaterial 기본값(1)과 같아야 합니다 — 구름 패스의 소광 단위(uExtUnit)가 여기서 나옵니다.
+    scatteringCoefficient: { value: 1 },
     absorptionCoefficient: { value: 0 },
     shapeRepeat: { value: new Vector3(3e-4, 3e-4, 3e-4) },
     shapeOffset: { value: new Vector3() },

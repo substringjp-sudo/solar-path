@@ -212,7 +212,7 @@ export function getNoiseDiskCacheAdapter(): NoiseDiskCacheAdapter | null {
   return noiseDiskCacheAdapter;
 }
 
-export const NOISE_CACHE_NAME = 'cloud_noise_v1.bin';
+export const NOISE_CACHE_NAME = 'cloud_noise_v2.bin';
 export const NOISE_CACHE_MAGIC = 0x4e5a3031; // 'NZ01'
 export const NOISE_CACHE_HEADER = 16;
 

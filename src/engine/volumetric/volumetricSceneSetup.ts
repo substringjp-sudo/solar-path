@@ -17,6 +17,7 @@ import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUnifo
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 import { glCallDelta } from '../../utils/perf/glCallStats';
 import { setEdgePixelRad, setEdgeRough } from './cloudEdge';
+import { noiseTile } from './cloudCells';
 import { type WaveField } from './cloudWave';
 import { applyLightingFixAerial, type LightingFixFlags } from './lightingFix';
 import { validateTsunOptions, type TsunAtlas } from './cloudTsun';
@@ -707,6 +708,8 @@ const ckpt = (label: string) => {
     }
   };
   const genusMats = [clouds.cloudsPass.currentMaterial] as never[];
+  // 예전 patchCellShader 가 걸던 세포·가장자리 잡음 타일(RGB 세포 · A 가장자리) — 네이티브 재질은 null 로 시작하므로 직접 연결합니다.
+  (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms.noiseTile.value = noiseTile();
   /** §25 물리 빛 균일변수. 끌기 중에는 해 쪽 걸음을 6 으로. */
   /** 시간 업스케일 표본 누적을 지금 쓰는지(`setCloudAccumActive`). 꺼져 있으면 takram 그대로. */
   vst.accumActive = false;
