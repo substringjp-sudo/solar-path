@@ -153,13 +153,10 @@ const float PI = 3.14159265359;
 const float RECIPROCAL_PI = 0.31830988618;
 const float RECIPROCAL_PI4 = 0.07957747155;
 
-// 지형 거리 디코딩 (SceneComposer TERRAIN_DIST_GLSL 호환)
+// 지형 거리 디코딩 (SceneComposer TERRAIN_DIST_GLSL 호환: 16비트 log2, 1m ~ 1048km)
 float decodeTerrainDistM(vec4 enc) {
-  if (enc.r <= 0.0001 && enc.g <= 0.0001) return 1e12;
-  float v = enc.r + enc.g * (1.0 / 255.0);
-  if (v >= 0.999) return 1e12;
-  float km = pow(2.0, v * 10.0 - 4.0);
-  return km * 1000.0;
+  float t = (floor(enc.r * 255.0 + 0.5) * 256.0 + floor(enc.g * 255.0 + 0.5)) / 65535.0;
+  return t > 0.99995 ? 1e12 : exp2(t * 20.0);
 }
 
 // 구면 교차 (원점 = 지구 중심)

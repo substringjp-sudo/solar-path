@@ -427,11 +427,12 @@ RadianceSpectrum GetSkyRadianceInternal(
   } else {
     Length d = shadow_length;
     Length r_p = ClampRadius(atmosphere, sqrt(d * d + 2.0 * r * mu * d + r * r));
-    Number mu_p = (r * mu + d) / r_p;
-    Number mu_s_p = (r * mu_s + d * nu) / r_p;
+    Number mu_p = ClampCosine((r * mu + d) / r_p);
+    Number mu_s_p = ClampCosine((r * mu_s + d * nu) / r_p);
+    bool ray_p_intersects_ground = RayIntersectsGround(atmosphere, r_p, mu_p);
     scattering = GetCombinedScattering(
       atmosphere, scattering_texture, single_mie_scattering_texture,
-      r_p, mu_p, mu_s_p, nu, ray_r_mu_intersects_ground, single_mie_scattering
+      r_p, mu_p, mu_s_p, nu, ray_p_intersects_ground, single_mie_scattering
     );
     DimensionlessSpectrum shadow_transmittance = GetTransmittance(
       atmosphere, transmittance_texture, r, mu, shadow_length, ray_r_mu_intersects_ground
@@ -439,7 +440,10 @@ RadianceSpectrum GetSkyRadianceInternal(
     scattering = scattering * shadow_transmittance;
     single_mie_scattering = single_mie_scattering * shadow_transmittance;
   }
-  return scattering * RayleighPhaseFunction(nu) + single_mie_scattering * MiePhaseFunction(atmosphere.mie_phase_function_g, nu);
+  return max(
+    scattering * RayleighPhaseFunction(nu) + single_mie_scattering * MiePhaseFunction(atmosphere.mie_phase_function_g, nu),
+    RadianceSpectrum(0.0)
+  );
 }
 
 RadianceSpectrum GetSkyRadianceToPointInternal(
@@ -475,24 +479,28 @@ RadianceSpectrum GetSkyRadianceToPointInternal(
 
   d = max(d - shadow_length, 0.0 * m);
   Length r_p = ClampRadius(atmosphere, sqrt(d * d + 2.0 * r * mu * d + r * r));
-  Number mu_p = (r * mu + d) / r_p;
-  Number mu_s_p = (r * mu_s + d * nu) / r_p;
+  Number mu_p = ClampCosine((r * mu + d) / r_p);
+  Number mu_s_p = ClampCosine((r * mu_s + d * nu) / r_p);
+  bool ray_p_intersects_ground = RayIntersectsGround(atmosphere, r_p, mu_p);
 
   IrradianceSpectrum single_mie_scattering_p;
   IrradianceSpectrum scattering_p = GetCombinedScattering(
     atmosphere, scattering_texture, single_mie_scattering_texture,
-    r_p, mu_p, mu_s_p, nu, ray_r_mu_intersects_ground, single_mie_scattering_p
+    r_p, mu_p, mu_s_p, nu, ray_p_intersects_ground, single_mie_scattering_p
   );
 
   DimensionlessSpectrum shadow_transmittance = transmittance;
   if (shadow_length > 0.0 * m) {
     shadow_transmittance = GetTransmittance(atmosphere, transmittance_texture, r, mu, d, ray_r_mu_intersects_ground);
   }
-  scattering = scattering - shadow_transmittance * scattering_p;
-  single_mie_scattering = single_mie_scattering - shadow_transmittance * single_mie_scattering_p;
+  scattering = max(scattering - shadow_transmittance * scattering_p, IrradianceSpectrum(0.0));
+  single_mie_scattering = max(single_mie_scattering - shadow_transmittance * single_mie_scattering_p, IrradianceSpectrum(0.0));
 
   single_mie_scattering = single_mie_scattering * smoothstep(Number(0.0), Number(0.01), mu_s);
-  return scattering * RayleighPhaseFunction(nu) + single_mie_scattering * MiePhaseFunction(atmosphere.mie_phase_function_g, nu);
+  return max(
+    scattering * RayleighPhaseFunction(nu) + single_mie_scattering * MiePhaseFunction(atmosphere.mie_phase_function_g, nu),
+    RadianceSpectrum(0.0)
+  );
 }
 
 IrradianceSpectrum GetSunAndSkyIrradianceInternal(
