@@ -38,7 +38,7 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
   const page = await browser.newPage({ viewport: { width: W + 40, height: H + 40 } });
   const pageErrors = []; page.on('pageerror', (e) => pageErrors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') pageErrors.push('console: ' + m.text()); });
-  await page.goto(`http://localhost:${server.address().port}/index.html?w=${W}&h=${H}`, { waitUntil: 'commit', timeout: 120000 });
+  await page.goto(`http://localhost:${server.address().port}/index.html?w=${W}&h=${H}${process.env.ATM_QS || ''}`, { waitUntil: 'commit', timeout: 120000 });
   await page.waitForFunction(() => /^DONE::/.test(document.title), null, { timeout: 480000, polling: 500 }).catch(() => {});
   const out = await page.evaluate(() => window.__out || null);
   const title = await page.title();

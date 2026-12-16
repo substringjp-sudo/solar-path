@@ -78,7 +78,8 @@ async function main() {
   if (!patch || !maskPatch) throw new Error('DEM 패치 없음');
 
   const params = new AtmosphereParameters();
-  const gen = new NativeAtmosphereLutGenerator(renderer);
+  { const q = new URLSearchParams(location.search); if (q.has('oz')) params.absorptionExtinction.multiplyScalar(+q.get('oz')!); if (q.has('mie')) { params.mieScattering.multiplyScalar(+q.get('mie')!); params.mieExtinction.multiplyScalar(+q.get('mie')!); } }   // LUT 항 훑기(§23)
+  const gen = new NativeAtmosphereLutGenerator(renderer, { parameters: params });
   await gen.update();
   const t = gen.textures;
   const luts = { transmittance: t.transmittanceTexture, irradiance: t.irradianceTexture, scattering: t.scatteringTexture, singleMie: t.singleMieScatteringTexture, earthRadiusM: params.bottomRadiusM, atmosTopM: params.topRadiusM };
@@ -88,6 +89,7 @@ async function main() {
   const field = createTerrainField({ patch, eyePatch: patch, farPatch: maskPatch, eyeHeightM: EYE, farM: FAR_FIELD_FAR_M, rings: FIELD_RINGS + FAR_FIELD_RINGS, spokes: FIELD_SPOKES });
   field.mesh.renderOrder = -0.48; scene.add(field.mesh); updateTerrainFieldEye(field, cam);
   const atmosphere = { betaMie: 0.08, angstrom: 1.3, elevScale: 1.0, ozoneDU: 330 };
+  { const q = new URLSearchParams(location.search); if (q.has('ozone')) atmosphere.ozoneDU = +q.get('ozone')!; if (q.has('beta')) atmosphere.betaMie = +q.get('beta')!; if (q.has('ang')) atmosphere.angstrom = +q.get('ang')!; }   // 대기 항 훑기(§23)
 
   const grab = () => canvas.toDataURL('image/png');
   const readPix = () => {
