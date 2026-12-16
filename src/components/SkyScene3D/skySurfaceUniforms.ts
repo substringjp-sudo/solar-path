@@ -259,13 +259,18 @@ export function syncDemAndSeaUniformsImpl(
 
   // §대기통합2: 지면(지형 · 바다 · 먼 수평선 · 건물) 공기원근 LUT A/B(기본 끔). LUT 는 볼륨 하늘 엔진이 만든 것을 구워 읽음.
   let lutAerialTex: THREE.Texture | null = null;
+  let lutSkyGain = 0;
   {
     const lutsNow = skySettingsRef.current.terrainLutAerial ? (volRef.current?.atmosphereLuts?.() ?? null) : null;
     const rdr = rendererRef.current;
     if (lutsNow && rdr) {
       const bake = getTerrainAerialLut(rdr);
-      bake.update(lutsNow, sunAltRef.current, (simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 2));
+      const wantEnd = !!skySettingsRef.current.terrainLutSkyEnd;
+      bake.update(lutsNow, sunAltRef.current, (simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 2), wantEnd
+        ? { wantSkyGain: true, weather: { beta: atmosphere.betaMie, angstrom: atmosphere.angstrom, elevScale: atmosphere.elevScale, ozoneDU: atmosphere.ozoneDU } }
+        : {});
       lutAerialTex = bake.texture;
+      lutSkyGain = wantEnd ? bake.skyGain : 0;
     }
   }
 
@@ -282,7 +287,7 @@ export function syncDemAndSeaUniformsImpl(
     if (tu.uCityTimeScale) tu.uCityTimeScale.value = cityTimeScale;
     if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
     if (tu.uObsElevM) tu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
-    tf.setLutAerial(!!lutAerialTex, lutAerialTex);
+    tf.setLutAerial(!!lutAerialTex, lutAerialTex, lutSkyGain);
   }
   // 바다 · 먼 수평선 · 건물도 같은 표(없으면 옛 식)
   for (const h of [seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
