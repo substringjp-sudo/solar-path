@@ -52,7 +52,7 @@ void main() {
   //   섞은 뒤 통째로 순응(해 1° 에서 ×2.8)과 위 기울기(최대 ×1.12)를 먹어, 해 쪽 먼 능선이 제 뒤 하늘보다
   //   밝았습니다(TerrainField 공기원근 주석).
   vec3 surf = uTerrainRadiance * uExposure * (0.82 + 0.30 * smoothstep(-2.0, 6.0, vElevDeg));
-  vec3 col = surf * T + vHaze * (1.0 - T) / max(1e-4, atm_groundEyeAdapt(uSunAltDeg));
+  vec3 col = surf * T + vHaze * (1.0 - T) / max(1e-4, atm_groundEyeAdaptEff(uSunAltDeg));
 
   gl_FragColor = vec4(atm_display_ground(col, uSaturation, uSunAltDeg), 1.0);
 }

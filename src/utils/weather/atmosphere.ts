@@ -1758,6 +1758,18 @@ float atm_groundEyeAdapt(float sunAltDeg) {
   return 1.0 + 2.0 * smoothstep(18.0, -3.0, sunAltDeg);
 }
 
+/**
+ * 연무 · 거울 되비침이 미리 나눌 눈 순응 배수 — atm_display_ground 의 눈 순응 곱을 **상쇄**하는 쪽.
+ * 꺼져 있으면(DISP_SHARED_GAIN=0) 옛 atm_groundEyeAdapt 그대로. 공유 노출이 켜지면 표시 곱이 순응 × 눈 순응에서
+ * 공유 값으로 로그 혼합(가중 w)되므로, 나눌 배수도 눈 순응^(1−w) 이어야 연무가 하늘(= 공유 노출)과 같은 배수로 표시된다.
+ * (바다 · 지형 · 먼 수평선 · 건물 · 링의 1/(uExposure·eyeAdapt) 가 전부 이 함수를 쓴다 — display-path-design.md §11.)
+ */
+float atm_groundEyeAdaptEff(float sunAltDeg) {
+  float e = atm_groundEyeAdapt(sunAltDeg);
+  if (DISP_SHARED_GAIN > 0.0) e = pow(e, 1.0 - smoothstep(-1.0, 4.0, sunAltDeg));
+  return e;
+}
+
 vec3 atm_display_ground(vec3 radiance, float saturation, float sunAltDeg) {
   vec3 LW = vec3(0.2126, 0.7152, 0.0722);
   float adapt = atm_adaptation(sunAltDeg);

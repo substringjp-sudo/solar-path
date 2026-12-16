@@ -274,7 +274,7 @@ void main() {
   // atm_display_ground 가 곱할 그 배수를 되비침에서만 미리 나눠, 되비침이
   // 하늘과 **같은 노출**로 표시되게 합니다. 수체·바닥·포말은 조도 × 알베도
   // 라 지면과 같은 것이므로 그대로 둡니다.
-  float eyeAdapt = atm_groundEyeAdapt(uSunAltDeg);
+  float eyeAdapt = atm_groundEyeAdaptEff(uSunAltDeg);
 
   // 물이 아닌 곳에는 아무것도 안 그립니다 — 먼저 그린 옛 지면 원반이
   // 그 자리를 그대로 이어받습니다. 삼각형이 물가를 걸치면 0.5 등고선이

@@ -1671,7 +1671,7 @@ void main() {
     //   **제 뒤 하늘보다 밝게** 빛났습니다 — 후쿠이 2026-10-02 17:31, 능선 아래/위 밝기 비 1.0 대 사진 0.52~0.56.
     //   멀리 있는 산은 하늘에 잦아들 뿐 하늘보다 밝아질 수 없습니다. 물의 되비침(SeaPlane)이 같은 까닭으로
     //   이 배수를 미리 나누고 있습니다. 표면 몫(조도 × 알베도)은 예전 그대로 노출·순응을 받습니다.
-    float hazeScale = uHazeSkyScale > 0.5 ? 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg)) : 1.0;
+    float hazeScale = uHazeSkyScale > 0.5 ? 1.0 / max(1e-4, uExposure * atm_groundEyeAdaptEff(uSunAltDeg)) : 1.0;
     if (uUseLutAerial > 0.5) {
       // LUT: 투과율·산란 비율(채널별)은 Bruneton, 끝색·노출은 위의 지면 하늘(haze). 날씨 연무 초과분은 옛 식 비율로 얹음.
       vec3 tL, fracL;

@@ -220,7 +220,7 @@ void main() {
   vec3 haze = atm_skyRadiance(max(0.5, elevDeg), cosG, uSunAltDeg,
     max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), max(50.0, uOzoneDU));
   haze = max(haze, vec3(0.0));
-  float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg));
+  float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdaptEff(uSunAltDeg));
   if (uUseLutAerial > 0.5) {
     vec3 tL, fracL;
     terrainAerialFetchW(dir, vDistM / 1000.0, sun, max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), tL, fracL);
