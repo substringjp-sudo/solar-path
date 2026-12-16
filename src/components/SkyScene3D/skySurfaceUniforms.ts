@@ -53,7 +53,7 @@ import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { computeBiomeProfile } from '../../engine/terrain/biomeProfile';
 import { HAZE_BACKGROUND_AOD } from '../../engine/volumetric/liveScene';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
-import { getTerrainAerialLut } from '../../engine/atmosphere/terrainAerialLut';
+import { getTerrainAerialLut, SKY_GAIN_REF_45 } from '../../engine/atmosphere/terrainAerialLut';
 
 export interface SkySurfaceUniformsContext {
   cachedSkyMeanRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;
@@ -308,8 +308,10 @@ export function syncDemAndSeaUniformsImpl(
 
   // 표시 경로 D1: 지면 노출을 하늘 표 노출 곡선에 묶음(기본 꺼짐). 45° 에서 옛 값과 같게 정규화.
   {
-    const sharedGain = skySettingsRef.current.groundSharedExposure
-      ? Math.max(1e-3, autoExposure(sunAltRef.current) / Math.max(1e-6, autoExposure(45)))
+    // D1+D3: 지면 복사휘도는 atm 단위(낮은 해에서 LUT 보다 skyGain 배 밝음). 하늘 표 노출 비를 그대로 쓰면 그 비를 두 번 빼므로
+    // 같은 skyGain 으로 LUT 단위로 되돌린다(화면 곱이라 노출 한 스칼라로 합쳐짐). skyGain 이 없으면(지면 LUT 끝색이 꺼져 있음) 끔.
+    const sharedGain = skySettingsRef.current.groundSharedExposure && lutSkyGain > 0
+      ? Math.max(1e-3, (autoExposure(sunAltRef.current) / Math.max(1e-6, autoExposure(45))) * (SKY_GAIN_REF_45 / lutSkyGain))
       : 0.0;
     for (const h of [terrainFieldRef.current, seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
       const su = h?.material.uniforms;

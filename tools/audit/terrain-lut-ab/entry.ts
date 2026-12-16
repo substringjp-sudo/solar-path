@@ -514,7 +514,7 @@ void main() {
         const setMode = (mode: number) => {
           const g = mode >= 2 ? gain : 0;
           um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode >= 4 ? 0.07 : 0;
-          if (um.DISP_SHARED_GAIN) um.DISP_SHARED_GAIN.value = mode === 5 ? sharedGainOf(alt) : 0;
+          if (um.DISP_SHARED_GAIN) um.DISP_SHARED_GAIN.value = mode === 5 ? sharedGainOf(alt) : mode === 6 ? sharedGainOf(alt) * (12.78 / gain) : 0;
           if (name === '지형') field.setLutAerial(mode > 0, mode > 0 ? bk.texture : null, g);
           else { um.uUseLutAerial.value = mode > 0 ? 1 : 0; if (mode > 0) um.tTerrainAerial.value = bk.texture; um.uLutSkyGain.value = g; }
         };
@@ -522,8 +522,8 @@ void main() {
         renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, cam);
         const maskPx = readPix(); bg.visible = true;
         dbg['surf_' + name + '_' + alt] = { visible: mesh!.visible, verts: (mesh!.geometry.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? -1, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, layers: mesh!.layers.mask, ro: mesh!.renderOrder, hasPos: mesh!.position.toArray() };
-        for (const mode of [0, 1, 2, 3, 4, 5]) {
-          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07', 'A안_연무.07_노출공유'][mode];
+        for (const mode of [0, 1, 2, 3, 4, 5, 6]) {
+          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07', 'A안_연무.07_노출공유', 'A안_연무.07_노출공유+LUT단위'][mode];
           setMode(mode);
           renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix(); imgs[`${name}_${tag}`] = grab();

@@ -56,6 +56,9 @@ void main() {
 }`;
 }
 
+/** 해 45°·맑은 날 `skyGain`(하네스 2026-12-16 12.78). 표시 경로 D1+D3: 지면 노출 = 하늘 노출 비 × 이 값 ÷ 현재 skyGain — 45° 에서 옛 값과 같게 정규화. */
+export const SKY_GAIN_REF_45 = 12.78;
+
 export class TerrainAerialLut {
   readonly target: WebGL3DRenderTarget;
   private readonly mat: RawShaderMaterial;

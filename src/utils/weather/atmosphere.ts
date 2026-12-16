@@ -1719,7 +1719,7 @@ vec3 atm_display(vec3 radiance, float saturation, float sunAltDeg) {
 export const GROUND_DISPLAY_GLSL = /* glsl */ `
 uniform float GROUND_MIN_GLOW;   // 최소 밝기 바닥의 배율 (0 이면 바닥 없음)
 // 표시 경로 D1(display-path-design.md): 0 = 꺼짐(옛 순응 · 눈 순응 곱). >0 이면 하늘 표 노출 비 autoExposure(해)/autoExposure(45°) —
-// 하늘과 같은 노출 곡선을 지면이 읽는다. 해 −12°→−6° 에서 옛 곱으로 서서히 되돌려(밤 · 간상체 경로는 그대로) 이음매가 없다.
+// 하늘과 같은 노출 곡선을 지면이 읽는다. 해 4°→−1° 에서 옛 곱으로 서서히 되돌려(박명 · 밤 · 간상체 경로는 그대로) 이음매가 없다.
 uniform float DISP_SHARED_GAIN;
 
 /**
@@ -1742,7 +1742,7 @@ vec3 atm_display_ground(vec3 radiance, float saturation, float sunAltDeg) {
   float eyeAdapt = atm_groundEyeAdapt(sunAltDeg);
   float gAdapt = adapt * eyeAdapt;
   if (DISP_SHARED_GAIN > 0.0) {
-    float wSh = smoothstep(-12.0, -6.0, sunAltDeg);
+    float wSh = smoothstep(-1.0, 4.0, sunAltDeg);   // 해 −1° 아래는 옛 곱(박명은 두 대기 모형 차이가 노출 비로 설명 안 됨 — display-path-design §6)
     gAdapt = exp(mix(log(max(gAdapt, 1e-4)), log(max(DISP_SHARED_GAIN, 1e-4)), wSh));
   }
   vec3 hdr = radiance * DISP_EXPO * gAdapt * atm_whiteBalance(sunAltDeg);
