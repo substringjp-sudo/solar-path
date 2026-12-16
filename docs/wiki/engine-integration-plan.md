@@ -20,7 +20,7 @@
 ## 1단계 — 안정화 (⚠ 구조 정리 항목은 위 순서상 맨 마지막, 안전망 항목은 먼저)
 - [x] uniform 계약 검증기 `tools/audit/verify-cloud-state-contract.js` (99개 이름, 5/0)
 - [~] 죽은 patch 함수 제거: 5개(−244줄) 제거. GLSL 문자열 패치 ~3,000줄(`cloudGenusShaders` 1,444 · `volumetricShaders` 1,104 · `cloudFlowShader` 517) 남음 — 구름 판정 3종(light/edge/cells)이 읽으므로 검증기부터 옮겨야 함
-- [ ] 타입 있는 구조체(`CloudParams` · `AtmosphereState` · `TerrainState`)로 `NativeCloudState` uniform 묶음 대체, 구름 패스는 구조체만 읽기
+- [~] 타입 있는 구조체 — **1차(2026-12-16)**: `NativeCloudState.uniforms` 를 `Record<string,…>` 에서 **키가 고정된 `CloudUniforms`**(기본값 팩토리 `makeCloudUniforms` 에서 유도, 값은 any)로 바꾸고, 소비자 13곳의 `as unknown as Record<…>` 캐스트를 `clouds.uniforms` 로 교체 → 오타·없는 uniform 이름이 이제 tsc 에서 막힘(교체 시 신규 오류 0 = 기존 접근이 모두 유효했음을 확인). 남은 것: 값 타입 구체화(텍스처·벡터·수) · `tsunBuildInputOf` 의 동적 키 접근 · `CloudParams`/`AtmosphereState`/`TerrainState` 로 묶기 · 구름 패스 셰이더가 구조체만 읽게. 원래 항목: 타입 있는 구조체(`CloudParams` · `AtmosphereState` · `TerrainState`)로 `NativeCloudState` uniform 묶음 대체, 구름 패스는 구조체만 읽기
 - [~] takram 이름 제거 — **식별자·값 완료(2026-12-16)**: src·tools 56파일에서 `takram*`→`legacy*`(`legacySun`·`legacySunLite`·`LEGACY_SUN_LITE_*`·`setLegacySunLite`·엔진 값 `'legacy'` 등) 기계 치환, `@takram/…` 패키지 언급(교체 이력 주석)은 유지. 옛 저장값 `'takram'` 은 `resolveVolumetricCloudEngine` 에서 `legacy` 로 읽는 별칭. 남은 것: `cloudsPass`/`shadowPass` 이름(takram 라이브러리 용어 그대로), 하네스 문서(RULER*.md 는 기록이라 그대로). 알려진 선행 문제: `tools/shader-preview/verify-tsun-ref.js` 는 기준 트리 e0f93f2 경로가 없어 stash 전에도 실패(이번 변경과 무관). 원래 항목: `src/engine` 안 31개 파일 · 212곳, `cloudsPass`/`shadowPass` 이름
 - [ ] 노이즈 정규화 등 "구름 패스 기대값" 상수 하나로 묶어 생산·소비 공유
 - [~] 엔진 단위 검증: uniform 계약 ✓ · Bruneton 청크 `verify-bruneton-chunk.js`(21/0) ✓ · 골든 재생성 ✓(2026-12-16) · 노이즈 분포 테스트 ✗ · 시뮬 결정론 테스트 ✗

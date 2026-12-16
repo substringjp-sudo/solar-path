@@ -332,7 +332,7 @@ const ckpt = (label: string) => {
   clouds.coverage = 0.5 * (1 - CFW);
   perfMark('장면생성:지형 거리 패치 시작');
   patchCloudsDepthAndLod(clouds, GENUS_TILE_KM);
-  const lodUniforms = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+  const lodUniforms = clouds.uniforms;
   vst.viewW = width;
   vst.viewH = height;
   vst.customCamMotion = 0;
@@ -374,7 +374,7 @@ const ckpt = (label: string) => {
     lightingFlags: lightingFlags(),
   });
   const setTerrainDistance = (tex: Texture | null, lit: Texture | null = null, ridge: Texture | null = null, seaSlope = 0.03, lit2: Texture | null = null) => {
-    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    const cu = clouds.uniforms;
     cu.terrainDistBuffer.value = tex; cu.terrainDistOn.value = tex ? 1 : 0;
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     au.get('terrainDist')!.value = tex; au.get('terrainDistOn')!.value = tex ? 1 : 0;
@@ -429,7 +429,7 @@ const ckpt = (label: string) => {
     au.get('cloudAirShade')!.value = opt.cloudAirShade ? shade : 0;
     // 구름 패스 연무는 빛줄기(SHADOW_LENGTH)가 켜진 high 에서는 그 값이 맡으므로 0.
     lastAirShadeC = opt.cloudAirShade && !aerial.shadowLength ? shade : 0;
-    (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms.cloudAirShadeC.value = Math.max(lastAirShadeC, vst.farAirShadeV);
+    clouds.uniforms.cloudAirShadeC.value = Math.max(lastAirShadeC, vst.farAirShadeV);
     au.get('cloudAirTopKm')!.value = Math.max(0.2, top - (p.heightM ?? 0) / 1000);
     // 연무를 구름 앞까지만 셀 때 쓰는 불투명도 가중 대표 밑면(눈 위 km). 구름이 없으면 50(= 연무층 전체).
     au.get('cloudAirBaseKm')!.value = base >= 50 ? 50 : Math.max(0.05, repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000);
@@ -439,7 +439,7 @@ const ckpt = (label: string) => {
   };
   const applyHaze = (h: HazeInput | undefined) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
-    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    const cu = clouds.uniforms;
     const on = !!h && h.aod > 0.005;
     au.get('hazeOn')!.value = on ? 1 : 0;
     if (on && h) {
@@ -484,7 +484,7 @@ const ckpt = (label: string) => {
   const setFarAirShade = (v: number) => {
     vst.farAirShadeV = Math.min(1, Math.max(0, v));
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('farAirShade')!.value = vst.farAirShadeV;
-    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    const cu = clouds.uniforms;
     cu.cloudAirShadeC.value = Math.max(lastAirShadeC, vst.farAirShadeV);
   };
   let lastAirShadeC = 0;
@@ -711,7 +711,7 @@ const ckpt = (label: string) => {
   };
   const genusMats = [clouds.cloudsPass.currentMaterial] as never[];
   // 예전 patchCellShader 가 걸던 세포·가장자리 잡음 타일(RGB 세포 · A 가장자리) — 네이티브 재질은 null 로 시작하므로 직접 연결합니다.
-  (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms.noiseTile.value = noiseTile();
+  clouds.uniforms.noiseTile.value = noiseTile();
   /** §25 물리 빛 균일변수. 끌기 중에는 해 쪽 걸음을 6 으로. */
   /** 시간 업스케일 표본 누적을 지금 쓰는지(`setCloudAccumActive`). 꺼져 있으면 legacy 그대로. */
   vst.accumActive = false;
@@ -725,7 +725,7 @@ const ckpt = (label: string) => {
     for (const m of genusMats) setGenusDiff3D(m, opt.cloudDiffuse3d);
     // §26 가장자리 거칠기(종류 모형이 켜진 경우만 — 끄면 legacy 그대로).
     for (const m of genusMats) setEdgeRough(m as never, opt.genus ? opt.edgeRough : 0);
-    const rmU = (clouds.cloudsPass.resolveMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    const rmU = clouds.uniforms;
     // 누적은 가만히 있을 때(다듬기 중)만 — 움직이는 동안 섞으면 구름이 일렁이고 끌립니다(기기, 2026-11-26).
     if (rmU.cloudAccum) rmU.cloudAccum.value = vst.accumActive ? Math.max(0.02, Math.min(1, opt.cloudAccum)) : 1;
   }

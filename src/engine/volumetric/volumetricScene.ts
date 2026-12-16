@@ -255,7 +255,7 @@ export async function createVolumetricScene(
     },
     setCloudAccumActive: on => {
       if (vst.accumActive === on) return; vst.accumActive = on;
-      const rmU = (clouds.cloudsPass.resolveMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+      const rmU = clouds.uniforms;
       if (rmU.cloudAccum) rmU.cloudAccum.value = on ? Math.max(0.02, Math.min(1, opt.cloudAccum)) : 1;
     },
     setCamMotion: m => {

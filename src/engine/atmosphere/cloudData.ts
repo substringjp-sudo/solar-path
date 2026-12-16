@@ -264,55 +264,8 @@ export class NativeCloudShape {
 
 export type CloudQualityPreset = 'low' | 'medium' | 'high';
 
-/**
- * 자체 볼륨 구름 파이프라인용 경량 상태 컨테이너.
- * 기존 Legacy CloudsEffect(GPU 패스·FBO·셰이더 패치 포함)를 완전히 대체하며,
- * GPU 비용 0으로 층 파라미터 · 품질 설정 · 공용 유니폼 저장소 역할만 수행합니다.
- */
-export class NativeCloudState {
-  cloudLayers: CloudLayer[] = [];
-  sunDirection = new Vector3(0, 1, 0);
-  worldToECEFMatrix = new Matrix4();
-  localWeatherTexture: Texture | DataTexture | null = null;
-  localWeatherRepeat = new Vector2(1, 1);
-  shapeTexture: NativeCloudShape | Data3DTexture | Texture | null = null;
-  shapeDetailTexture: Data3DTexture | Texture | null = null;
-  turbulenceTexture: DataTexture | Texture | null = null;
-  stbnTexture: Data3DTexture | Texture | null = null;
-  readonly layerUniforms = { shadowTopHeight: new Uniform(0), shadowBottomHeight: new Uniform(0) };
-  readonly events = { addEventListener(_type: string, _cb: () => void): void {} };
-  resolutionScale = 0.5;
-  temporalUpscale = true;
-  skyLightScale = 1.0;
-  groundBounceScale = 1.0;
-  coverage = 0.2;
-  lightShafts = false;
-  scatterAnisotropy1 = 0.85;
-  scatterAnisotropy2 = -0.32;
-  scatterAnisotropyMix = 0.28;
-
-  private _qualityPreset: CloudQualityPreset = 'low';
-
-  readonly clouds = {
-    maxIterationCount: 200,
-    minStepSize: 50,
-    maxRayDistance: 100000,
-    maxIterationCountToSun: 6,
-    minSecondaryStepSize: 100,
-    secondaryStepScale: 2,
-    accurateSunSkyLight: false,
-  };
-
-  readonly shadow = {
-    maxFar: 100000,
-    temporalPass: true,
-  };
-
-  /**
-   * 기존 volumetricSceneWeather/Scene/Setup 이 공유 상태를 기록하는 평범한 유니폼 사전.
-   * GPU 셰이더 컴파일이나 FBO 생성 없이 customCloudPass 에 값을 전달합니다.
-   */
-  readonly uniforms: Record<string, { value: unknown }> = {
+/** 구름 패스 공용 uniform 기본값(키 목록이 곧 계약 — 타입 `CloudUniforms` 가 여기서 나옵니다). */
+const makeCloudUniforms = () => ({
     terrainDistBuffer: { value: null },
     terrainDistOn: { value: 0 },
     weatherLodOn: { value: 0 },
@@ -422,7 +375,59 @@ export class NativeCloudState {
     genusBakeLane: { value: 0 },
     genusBakeGeom: { value: new Vector4() },
     genusBakeCfg: { value: new Vector4() },
+});
+/** 키는 고정, 값은 any(텍스처·벡터·수 섞임). 오타 키는 컴파일에서 막힙니다. */
+export type CloudUniforms = { [K in keyof ReturnType<typeof makeCloudUniforms>]: { value: any } };
+
+/**
+ * 자체 볼륨 구름 파이프라인용 경량 상태 컨테이너.
+ * 기존 Legacy CloudsEffect(GPU 패스·FBO·셰이더 패치 포함)를 완전히 대체하며,
+ * GPU 비용 0으로 층 파라미터 · 품질 설정 · 공용 유니폼 저장소 역할만 수행합니다.
+ */
+export class NativeCloudState {
+  cloudLayers: CloudLayer[] = [];
+  sunDirection = new Vector3(0, 1, 0);
+  worldToECEFMatrix = new Matrix4();
+  localWeatherTexture: Texture | DataTexture | null = null;
+  localWeatherRepeat = new Vector2(1, 1);
+  shapeTexture: NativeCloudShape | Data3DTexture | Texture | null = null;
+  shapeDetailTexture: Data3DTexture | Texture | null = null;
+  turbulenceTexture: DataTexture | Texture | null = null;
+  stbnTexture: Data3DTexture | Texture | null = null;
+  readonly layerUniforms = { shadowTopHeight: new Uniform(0), shadowBottomHeight: new Uniform(0) };
+  readonly events = { addEventListener(_type: string, _cb: () => void): void {} };
+  resolutionScale = 0.5;
+  temporalUpscale = true;
+  skyLightScale = 1.0;
+  groundBounceScale = 1.0;
+  coverage = 0.2;
+  lightShafts = false;
+  scatterAnisotropy1 = 0.85;
+  scatterAnisotropy2 = -0.32;
+  scatterAnisotropyMix = 0.28;
+
+  private _qualityPreset: CloudQualityPreset = 'low';
+
+  readonly clouds = {
+    maxIterationCount: 200,
+    minStepSize: 50,
+    maxRayDistance: 100000,
+    maxIterationCountToSun: 6,
+    minSecondaryStepSize: 100,
+    secondaryStepScale: 2,
+    accurateSunSkyLight: false,
   };
+
+  readonly shadow = {
+    maxFar: 100000,
+    temporalPass: true,
+  };
+
+  /**
+   * 기존 volumetricSceneWeather/Scene/Setup 이 공유 상태를 기록하는 평범한 유니폼 사전.
+   * GPU 셰이더 컴파일이나 FBO 생성 없이 customCloudPass 에 값을 전달합니다.
+   */
+  readonly uniforms: CloudUniforms = makeCloudUniforms();
 
   /** 기존 코드의 `clouds.cloudsPass.currentMaterial.uniforms` 접근 호환용 경량 뷰. */
   readonly cloudsPass = {

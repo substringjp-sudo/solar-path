@@ -381,7 +381,7 @@ export function runVolStage2(c: VolC2) {
   let cityLocalFallback = 0;
   const applyCityMap = (p: VolumetricSceneInput) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
-    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    const cu = clouds.uniforms;
     const mapHasData = Boolean(vst.cityMap && vst.cityMap.data.length > 0);
     const preField = !mapHasData ? getPrehydratedCityLightField(p.lat, p.lon) : null;
     if (!mapHasData && !preField) {
@@ -417,7 +417,7 @@ export function runVolStage2(c: VolC2) {
     cityTimeScaleOf(date.getUTCHours() + date.getUTCMinutes() / 60 + lonDeg / 15);
   const updateCity = (p: VolumetricSceneInput | null, date: Date) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
-    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    const cu = clouds.uniforms;
     if (!p) {
       vst.cityState = null; au.get('cityAirOn')!.value = 0; (au.get('cityTerrainIrr')!.value as Vector3).set(0, 0, 0); (au.get('cityUplightIrr')!.value as Vector3).set(0, 0, 0); (au.get('nightAmbientIrr')!.value as Vector3).set(0, 0, 0); (cu.cityUp.value as Vector3).set(0, 0, 0); (au.get('farCityUp')!.value as Vector3).set(0, 0, 0); cityUpPure.set(0, 0, 0); nightCloudAmb.set(0, 0, 0); cityLocalFallback = 0; return;
     }
@@ -532,7 +532,7 @@ export function runVolStage2(c: VolC2) {
     });
     vst.lastDeckT = T;
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('cloudSkyT')!.value = Math.max(0.05, T);
-    (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms.cloudSkyTC.value = Math.max(0.05, T);
+    clouds.uniforms.cloudSkyTC.value = Math.max(0.05, T);
     // 물리적 직사광 비중 wDir(α) = sin(α)/(sin(α) + 0.015) 와 구름 차폐율 (1 - T)^2 를 결합한 연속 노출 보정:
     // 맑음·조각구름(T 0.65~1.0)은 직사광이 지면에 닿으므로 보정을 1.0~1.1× 로 억제해 낮 태양빛 과노출을 막고,
     // 두꺼운 전천 흐림(T < 0.3)에서만 연속적으로 노출을 올립니다.
@@ -670,7 +670,7 @@ export function runVolStage2(c: VolC2) {
   const syncFar2DDrift = () => {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (!au) return;
-    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+    const cu = clouds.uniforms;
     const gdu = cu.genusDriftU?.value as Vector4 | undefined;
     const gdv = cu.genusDriftV?.value as Vector4 | undefined;
     const mdu = cu.genusMacroDriftU?.value as Vector4 | undefined;
@@ -1011,7 +1011,7 @@ export function runVolStage2(c: VolC2) {
   /** opt.cloudEngine === 'custom' 일 때 공유 프레임 상태(uFrame)를 이용해 자체 2패스 볼륨 구름 렌더러를 Zero-GC 로 실행하고 aerial.overlay 를 갱신합니다. */
   const stepCustomClouds = (dtSec: number) => {
     if (opt.cloudEngine !== 'custom' || !vst.lastInput) return;
-    const cu = (clouds.cloudsPass.currentMaterial as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms ?? {};
+    const cu = clouds.uniforms;
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     const rawShape = clouds.shapeTexture as unknown as ({ texture?: Texture } & Texture) | null;
     const shapeTex: Texture | null = rawShape ? (rawShape.texture ?? rawShape) : null;

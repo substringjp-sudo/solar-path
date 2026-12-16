@@ -1,3 +1,4 @@
+- 2026-12-16 · 안정화: `NativeCloudState.uniforms` 키 고정(`CloudUniforms`) + 소비자 캐스트 13곳 제거 — uniform 오타가 tsc 에서 막힘. tsc 0 · verify 24/24.
 - 2026-12-16 · 안정화: takram→legacy 식별자·값 치환(56파일), 옛 저장값 'takram' 별칭 유지. tsc 0 · verify 24/24. (verify-tsun-ref 는 선행 실패)
 - 2026-12-16 · 4단계: 햇빛 사면→구름 성장 상승 `wSun`(실험 기본 끔, `setSolarSlope`+칩). 이웃 그림자 미반영, 하네스 DEM 없어 화면 검증은 폰 몫. tsc 0 · verify 24/24.
 - 2026-12-16 · 4단계: 지형 알베도→구름 밑면 반사(스칼라판, 실험 기본 끔) `meanGroundAlbedo`+`setGroundBounceScale`+칩+하네스 `groundBounceScale`. 하네스 1/2.5/5.7 비교(/tmp/gb). tsc 0 · verify 24/24.
