@@ -49,6 +49,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
+import { computeBiomeProfile } from '../../engine/terrain/biomeProfile';
 
 export interface SkySurfaceUniformsContext {
   cachedSkyMeanRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;
@@ -194,6 +195,14 @@ export function syncDemAndSeaUniformsImpl(
     snowCover: snowState.snowCover,
   });
 
+  const latNow = locationRef.current?.coords?.latitude ?? 37.5665;
+  const lonNow = locationRef.current?.coords?.longitude ?? 126.978;
+  const startOfYear = Date.UTC(targetDate.getUTCFullYear(), 0, 1);
+  const dayOfYear = (targetDate.getTime() - startOfYear) / 86_400_000;
+  const seasonPhase = (((dayOfYear / 365.25) + (latNow < 0 ? 0.5 : 0)) % 1 + 1) % 1;
+  const temperateFactor = Math.max(0, Math.min(1, (Math.abs(latNow) - 18) / 20));
+  const biomeNow = computeBiomeProfile(latNow, lonNow);
+
   for (const h of [terrainFieldRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
     if (!h) continue;
     const u = h.material.uniforms;
@@ -218,6 +227,9 @@ export function syncDemAndSeaUniformsImpl(
     if (u.uSnowLineM) u.uSnowLineM.value = snowState.snowLineM;
     if (u.uSnowBeltM) u.uSnowBeltM.value = snowState.snowBeltM;
     if (u.uSnowLatSign) u.uSnowLatSign.value = snowState.latSign;
+    if (u.uSeasonPhase) u.uSeasonPhase.value = seasonPhase;
+    if (u.uTemperateFactor) u.uTemperateFactor.value = temperateFactor;
+    if (u.uBiomeParams?.value) (u.uBiomeParams.value as THREE.Vector4).set(biomeNow.aridity, biomeNow.volcanic, biomeNow.tropical, biomeNow.boreal);
   }
 
   const cityLightsOn = currentLayers.cityLights !== false;

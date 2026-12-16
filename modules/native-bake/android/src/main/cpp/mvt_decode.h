@@ -180,22 +180,35 @@ static inline bool isUrbanLanduseClass(std::string_view cls) {
   return false;
 }
 
-static inline bool isNaturalLanduseClass(std::string_view cls) {
-  static constexpr std::string_view kList[] = {
-    "park", "forest", "grass", "meadow", "farmland", "farmyard", "orchard",
-    "vineyard", "cemetery", "recreation_ground", "village_green", "allotments",
-    "reservoir", "basin", "conservation", "nature_reserve", "wetland",
+// 자연 토지피복 채널 코드 (RGBA: 1=R 숲, 2=G 초원/공원, 3=B 논밭, 4=A 모래/해변, 0=미분류 자연)
+static inline int classifyNaturalLanduseCode(std::string_view cls) {
+  static constexpr std::string_view kForest[] = { "forest", "wood", "conservation", "nature_reserve" };
+  for (auto s : kForest) if (iequalsAscii(cls, s)) return 1;
+  static constexpr std::string_view kGrass[] = {
+    "park", "grass", "meadow", "cemetery", "recreation_ground", "village_green", "allotments", "wetland",
   };
-  for (auto s : kList) if (iequalsAscii(cls, s)) return true;
-  return false;
+  for (auto s : kGrass) if (iequalsAscii(cls, s)) return 2;
+  static constexpr std::string_view kFarm[] = { "farmland", "farmyard", "orchard", "vineyard" };
+  for (auto s : kFarm) if (iequalsAscii(cls, s)) return 3;
+  static constexpr std::string_view kSand[] = { "sand", "beach", "dune" };
+  for (auto s : kSand) if (iequalsAscii(cls, s)) return 4;
+  static constexpr std::string_view kOtherNat[] = { "reservoir", "basin" };
+  for (auto s : kOtherNat) if (iequalsAscii(cls, s)) return 2;
+  return -1;
 }
 
-static inline bool isNaturalLandcoverClass(std::string_view cls) {
-  static constexpr std::string_view kList[] = {
-    "wood", "forest", "grass", "wetland", "sand", "glacier", "farmland",
-  };
-  for (auto s : kList) if (iequalsAscii(cls, s)) return true;
-  return false;
+static inline int classifyNaturalLandcoverCode(std::string_view cls) {
+  static constexpr std::string_view kForest[] = { "wood", "forest" };
+  for (auto s : kForest) if (iequalsAscii(cls, s)) return 1;
+  static constexpr std::string_view kGrass[] = { "grass", "wetland", "scrub", "heath" };
+  for (auto s : kGrass) if (iequalsAscii(cls, s)) return 2;
+  static constexpr std::string_view kFarm[] = { "farmland", "orchard", "vineyard" };
+  for (auto s : kFarm) if (iequalsAscii(cls, s)) return 3;
+  static constexpr std::string_view kSand[] = { "sand", "beach", "dune" };
+  for (auto s : kSand) if (iequalsAscii(cls, s)) return 4;
+  static constexpr std::string_view kBare[] = { "glacier", "ice", "rock", "scree" };
+  for (auto s : kBare) if (iequalsAscii(cls, s)) return 0;
+  return -1;
 }
 
 static inline double roadWidthM(std::string_view cls, bool& isLit) {
@@ -455,14 +468,19 @@ static inline void extractUrbanCommandsFromPbfTile(
       float p0 = 0.0f, p1 = 0.0f;
       bool isPoly = (fType == 3);
       if (kind == UrbanLayerKind::Landuse) {
-        if (isUrbanLanduseClass(cls)) op = 0;
-        else if (isNaturalLanduseClass(cls)) op = 1;
-        else continue;
+        if (isUrbanLanduseClass(cls)) {
+          op = 0;
+        } else {
+          int lc = classifyNaturalLanduseCode(cls);
+          if (lc < 0) continue;
+          op = 1; p0 = (float)lc;
+        }
       } else if (kind == UrbanLayerKind::Landcover) {
-        if (!isNaturalLandcoverClass(cls)) continue;
-        op = 1;
+        int lc = classifyNaturalLandcoverCode(cls);
+        if (lc < 0) continue;
+        op = 1; p0 = (float)lc;
       } else if (kind == UrbanLayerKind::Park) {
-        op = 1;
+        op = 1; p0 = 2.0f;
       } else if (kind == UrbanLayerKind::Building) {
         op = 2;
       } else if (kind == UrbanLayerKind::Transportation) {

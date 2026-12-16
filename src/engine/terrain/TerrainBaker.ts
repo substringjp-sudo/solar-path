@@ -23,17 +23,21 @@ import {
   TERRAIN_BLD_SHADE_BAKE_FRAG,
   WEATHER_MAP_SIZE,
   TERRAIN_WEATHER_BAKE_FRAG,
+  TERRAIN_ATTR_MAP_SIZE,
+  TERRAIN_ATTR_BAKE_FRAG,
 } from '../scene/TerrainFieldShaders';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 
 export interface TerrainBakerHandle {
   /** 1) DEM → 하늘 보임(AO)·볼록도·B-스플라인 기울기 (384×384) */
   bakeAmbient: (renderer: THREE.WebGLRenderer) => void;
+  /** 1b) DEM → 해안선 근접도(SDF)·모래사장 적합도·절벽/암반 노출도·광역 계곡 습윤도 (384×384, 위치 변경 시 1회) */
+  bakeTerrainAttr: (renderer: THREE.WebGLRenderer) => void;
   /** 2~4) 해 능선(1×1) · 산 그림자(256×256) · 건물 그림자(512×512) */
   bakeSunShadow: (renderer: THREE.WebGLRenderer, skipShadeBake?: boolean) => void;
   /** 5) 지표 기상(적설·비 젖음·눈드리프트·지붕 적설, 512×512) */
   bakeSurfaceWeather: (renderer: THREE.WebGLRenderer) => void;
-  /** 의존성 순서대로 전체 FBO 패스를 갱신합니다 (ambient → sunShadow → surfaceWeather). */
+  /** 의존성 순서대로 전체 FBO 패스를 갱신합니다 (ambient → terrainAttr → sunShadow → surfaceWeather). */
   bakeAll: (renderer: THREE.WebGLRenderer, skipShadeBake?: boolean) => void;
   /** DEM 패치가 교체되었음을 알립니다. */
   markPatchDirty: () => void;
@@ -97,6 +101,16 @@ export function createTerrainBaker(
   // 1) DEM 환경광(AO)·볼록도·기울기 (384×384)
   const ambientBake = createTerrainAmbientBake();
 
+  // 1b) 정적 지형 속성맵: 해안선 근접도(R)·모래사장 적합도(G)·해안절벽/암반(B)·광역 계곡 습윤도(A) (384×384)
+  const attrPass = makePass(
+    TERRAIN_ATTR_MAP_SIZE,
+    TERRAIN_ATTR_MAP_SIZE,
+    THREE.LinearFilter,
+    TERRAIN_SHADE_BAKE_VERT,
+    TERRAIN_ATTR_BAKE_FRAG,
+  );
+  uniforms.uTerrainAttrTex.value = attrPass.rt.texture;
+
   // 2) 해 방위 지평선 능선 (1×1)
   const ridgePass = makePass(
     1,
@@ -139,6 +153,7 @@ export function createTerrainBaker(
 
   let patchSerial = 0;
   let bldHeightSerial = 0;
+  let bakedAttrKey = '';
   let bakedRidgeKey = '';
   let bakedShadeKey = '';
   let bakedBldShadeKey = '';
@@ -148,6 +163,29 @@ export function createTerrainBaker(
     const ok = ambientBake.bake(renderer, uniforms);
     uniforms.uAmbTex.value = ok ? ambientBake.texture() : null;
     uniforms.uAmbValid.value = ok ? 1 : 0;
+  };
+
+  const bakeTerrainAttr = (renderer: THREE.WebGLRenderer) => {
+    const u = uniforms;
+    if (u.uDemValid?.value <= 0.5) {
+      u.uTerrainAttrValid.value = 0;
+      bakedAttrKey = '';
+      return;
+    }
+    const seaKey = `${u.uDemFarSeaValid?.value > 0.5 ? 1 : 0}|${u.uDemSeaValid?.value > 0.5 ? 1 : 0}`;
+    const attrKey = `${patchSerial}|${u.uAmbValid?.value > 0.5 ? 1 : 0}|${seaKey}`;
+    if (attrKey === bakedAttrKey) return;
+
+    const prev = renderer.getRenderTarget();
+    const prevAuto = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(attrPass.rt);
+    renderer.render(attrPass.scene, bakeCam);
+    renderer.setRenderTarget(prev);
+    renderer.autoClear = prevAuto;
+
+    u.uTerrainAttrValid.value = 1;
+    bakedAttrKey = attrKey;
   };
 
   const bakeSunShadow = (renderer: THREE.WebGLRenderer, skipShadeBake = false) => {
@@ -255,7 +293,7 @@ export function createTerrainBaker(
       ? `${shadeValid}|${bakedShadeKey}|${Math.round(Number(u.uSunAltRad?.value ?? 0) / 0.05)}|${Math.round(Number(u.uOvercast?.value ?? 0) / 0.1)}`
       : 'dry';
 
-    const weatherKey = `${patchSerial}|${ambValid}|${qOff}|${Math.round(snowCover / 0.005)}|${Math.round(snowLineM / 5)}|${Math.round(snowBeltM / 5)}|${snowLatSign}|${Math.round(rainWetness / 0.02)}|${shadePart}`;
+    const weatherKey = `${patchSerial}|${ambValid}|${bakedAttrKey}|${qOff}|${Math.round(snowCover / 0.005)}|${Math.round(snowLineM / 5)}|${Math.round(snowBeltM / 5)}|${snowLatSign}|${Math.round(rainWetness / 0.02)}|${shadePart}`;
     if (weatherKey === bakedWeatherKey) return;
 
     const prev = renderer.getRenderTarget();
@@ -273,12 +311,14 @@ export function createTerrainBaker(
 
   const bakeAll = (renderer: THREE.WebGLRenderer, skipShadeBake = false) => {
     bakeAmbient(renderer);
+    bakeTerrainAttr(renderer);
     bakeSunShadow(renderer, skipShadeBake);
     bakeSurfaceWeather(renderer);
   };
 
   return {
     bakeAmbient,
+    bakeTerrainAttr,
     bakeSunShadow,
     bakeSurfaceWeather,
     bakeAll,
@@ -301,6 +341,7 @@ export function createTerrainBaker(
       valid: uniforms.uSurfaceWeatherValid.value > 0.5,
     }),
     dispose: () => {
+      attrPass.dispose();
       ridgePass.dispose();
       shadePass.dispose();
       bldShadePass.dispose();

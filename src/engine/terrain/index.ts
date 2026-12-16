@@ -36,3 +36,8 @@ export {
   type TerrainClipmapState,
   type TerrainClipmapManager,
 } from './TerrainClipmapManager';
+
+export {
+  computeBiomeProfile,
+  type BiomeProfile,
+} from './biomeProfile';

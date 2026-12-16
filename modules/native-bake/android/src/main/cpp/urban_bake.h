@@ -12,7 +12,7 @@
 
 namespace bake {
 
-static constexpr uint32_t URBAN_MASK_MAGIC_CPP = 0x324b4d55u; // 'UMK2'
+static constexpr uint32_t URBAN_MASK_MAGIC_CPP = 0x334b4d55u; // 'UMK3' (UMK2 + 4ch RGBA landcover)
 static constexpr double PAVE_BUILDING_APRON_M_CPP = 3.5;
 static constexpr double ROAD_SIDEWALK_M_CPP = 3.5;
 static constexpr double LAMP_CURB_OFFSET_M_CPP = 0.65;
@@ -58,6 +58,50 @@ static void fillPolygonXZCpp(
       int col0 = std::max(0, (int)std::floor((xs[k] + halfM) * scale));
       int col1 = std::min(size - 1, (int)std::floor((xs[k + 1] + halfM) * scale));
       for (int col = col0; col <= col1; col++) buf[base + col] = value;
+    }
+  }
+}
+
+static void fillPolygonRgbaChannelCpp(
+    uint8_t* buf, int size, double halfM, int ch,
+    const float* pts, int n, uint8_t value,
+    std::vector<double>& xs) {
+  if (n < 3 || ch < 0 || ch > 3) return;
+  double minZ = 1e30, maxZ = -1e30;
+  for (int i = 0; i < n; i++) {
+    double z = pts[i * 2 + 1];
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  double scale = (double)size / (2.0 * halfM);
+  int row0 = std::max(0, (int)std::floor((minZ + halfM) * scale));
+  int row1 = std::min(size - 1, (int)std::ceil((maxZ + halfM) * scale));
+  if (row0 > row1) return;
+
+  for (int row = row0; row <= row1; row++) {
+    double z = -halfM + ((row + 0.5) / size) * 2.0 * halfM;
+    xs.clear();
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+      double zi = pts[i * 2 + 1];
+      double zj = pts[j * 2 + 1];
+      if ((zi > z) != (zj > z)) {
+        double xi = pts[i * 2], xj = pts[j * 2];
+        xs.push_back(xi + ((z - zi) / (zj - zi)) * (xj - xi));
+      }
+    }
+    if (xs.size() < 2) continue;
+    std::sort(xs.begin(), xs.end());
+    size_t base = (size_t)row * size;
+    for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+      int col0 = std::max(0, (int)std::floor((xs[k] + halfM) * scale));
+      int col1 = std::min(size - 1, (int)std::floor((xs[k + 1] + halfM) * scale));
+      for (int col = col0; col <= col1; col++) {
+        size_t o = (base + col) * 4;
+        buf[o + 0] = (ch == 0) ? value : 0;
+        buf[o + 1] = (ch == 1) ? value : 0;
+        buf[o + 2] = (ch == 2) ? value : 0;
+        buf[o + 3] = (ch == 3) ? value : 0;
+      }
     }
   }
 }
@@ -246,6 +290,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     const CancelToken& cancel = CancelToken::none()) {
   if (cancel.isCancelled()) return {};
   std::vector<uint8_t> grid((size_t)size * size, 0);
+  std::vector<uint8_t> landcover((size_t)size * size * 4, 0);
   std::vector<uint8_t> bldCover((size_t)bldSize * bldSize, 0);
   std::vector<uint8_t> bGrid((size_t)pSize * pSize, 0);
   std::vector<uint8_t> pave((size_t)pSize * pSize * 2, 0);
@@ -287,6 +332,10 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
       fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 235, xs);
     } else if (op == 1) {
       fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 0, xs);
+      int lc = (int)cmdMeta[c * 4 + 1];
+      if (lc >= 1 && lc <= 4) {
+        fillPolygonRgbaChannelCpp(landcover.data(), size, halfM, lc - 1, pts, n, 255, xs);
+      }
     } else if (op == 2) {
       fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 255, xs);
       fillPolygonXZCpp(bldCover.data(), bldSize, halfM, pts, n, 255, xs);
@@ -487,30 +536,44 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     }
   }
 
-  // 경계 부드럽게 (256×256 3×3 가중 블러 1회 — 병렬)
+  // 경계 부드럽게 (256×256 도시 + 4채널 토지피복 3×3 가중 블러 1회 — 병렬)
   std::vector<uint8_t> smooth((size_t)size * size, 0);
+  std::vector<uint8_t> landcoverSmooth((size_t)size * size * 4, 0);
   if (!parallelFor(size, [&](int y) {
     for (int x = 0; x < size; x++) {
       int acc = 0, w = 0;
+      int lcAcc[4] = { 0, 0, 0, 0 };
       for (int dy = -1; dy <= 1; dy++) {
         int yy = std::max(0, std::min(size - 1, y + dy));
         for (int dx = -1; dx <= 1; dx++) {
           int xx = std::max(0, std::min(size - 1, x + dx));
           int wt = (dx == 0 && dy == 0) ? 4 : (dx == 0 || dy == 0) ? 2 : 1;
-          acc += grid[(size_t)yy * size + xx] * wt;
+          size_t idx = (size_t)yy * size + xx;
+          acc += grid[idx] * wt;
+          size_t lcO = idx * 4;
+          lcAcc[0] += landcover[lcO + 0] * wt;
+          lcAcc[1] += landcover[lcO + 1] * wt;
+          lcAcc[2] += landcover[lcO + 2] * wt;
+          lcAcc[3] += landcover[lcO + 3] * wt;
           w += wt;
         }
       }
-      smooth[(size_t)y * size + x] = (uint8_t)std::llround((double)acc / w);
+      size_t outIdx = (size_t)y * size + x;
+      smooth[outIdx] = (uint8_t)std::llround((double)acc / w);
+      size_t outLcO = outIdx * 4;
+      landcoverSmooth[outLcO + 0] = (uint8_t)std::llround((double)lcAcc[0] / w);
+      landcoverSmooth[outLcO + 1] = (uint8_t)std::llround((double)lcAcc[1] / w);
+      landcoverSmooth[outLcO + 2] = (uint8_t)std::llround((double)lcAcc[2] / w);
+      landcoverSmooth[outLcO + 3] = (uint8_t)std::llround((double)lcAcc[3] / w);
     }
   }, cancel)) return {};
 
-  // UMK2 포맷으로 단일 바이트 버퍼 패킹 (packUrbanMask 와 동일 레이아웃)
+  // UMK3 포맷으로 단일 바이트 버퍼 패킹 (UMK2 + waterHi 뒤 4채널 RGBA 토지피복 추가)
   uint32_t lampsLen = (uint32_t)lampXZ.size();
   uint32_t fpCount = (uint32_t)fpLens.size();
   size_t totalFpFloats = fpData.size();
   size_t headerBytes = 32;
-  size_t u8Bytes = smooth.size() + pave.size() + lampPool.size() + bldCover.size() + waterGrid.size() + waterHi.size();
+  size_t u8Bytes = smooth.size() + pave.size() + lampPool.size() + bldCover.size() + waterGrid.size() + waterHi.size() + landcoverSmooth.size();
   size_t alignedFloatOff = (headerBytes + u8Bytes + 3) & ~size_t(3);
   size_t floatBytes = ((size_t)lampsLen * 2 + fpCount + totalFpFloats) * 4;
   std::vector<uint8_t> packed(alignedFloatOff + floatBytes, 0);
@@ -548,6 +611,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
   putBytes(bldCover);
   putBytes(waterGrid);
   putBytes(waterHi);
+  putBytes(landcoverSmooth);
 
   size_t fOff = alignedFloatOff;
   if (!lampXZ.empty()) {

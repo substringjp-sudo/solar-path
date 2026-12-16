@@ -291,9 +291,13 @@ uniform float uLookFill;
 uniform float uLookSheen;
 uniform float uLookMottle;
 uniform float uLookMicro;
+uniform sampler2D uTerrainAttrTex; // R: 해안선 근접도, G: 모래사장 적합도, B: 해안절벽/암반, A: 광역 계곡 습윤도
+uniform float uTerrainAttrValid;
 uniform sampler2D uUrbanTex;
 uniform float uUrbanValid;
 uniform float uUrbanHalfM;
+uniform sampler2D uLandcoverTex;   // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
+uniform float uLandcoverValid;
 uniform sampler2D uPaveTex;
 uniform float uPaveValid;
 uniform float uPaveHalfM;
@@ -346,6 +350,9 @@ uniform float uSnowLatSign;
 uniform sampler2D uSurfaceWeatherTex;
 uniform float uSurfaceWeatherValid;
 uniform float uRainWetness;
+uniform float uSeasonPhase;      // 0..1 연중 계절 위상 (0=겨울, 0.25=봄, 0.5=여름, 0.75=가을; 남반구 +0.5 보정)
+uniform float uTemperateFactor;  // 0=열대, 1=온대(사계절 뚜렷)
+uniform vec4  uBiomeParams;      // x: 건조/사막, y: 화산/현무암, z: 열대, w: 아한대/타이가
 varying float vDistM;
 varying float vElevM;
 varying vec3  vNormal;
@@ -450,6 +457,27 @@ float mountainOrenNayarRatio(vec3 N, vec3 L, vec3 V, float sigma) {
   float sinAlpha = sqrt(max(0.0, 1.0 - min(ndl, ndv) * min(ndl, ndv)));
   float tanBeta = sqrt(max(0.0, 1.0 - max(ndl, ndv) * max(ndl, ndv))) / max(max(ndl, ndv), 0.05);
   return clamp(A + B * cosPhi * sinAlpha * min(tanBeta, 2.0), 0.25, 1.25);
+}
+
+/**
+ * 높이 기반 스플랫 블렌딩(Height-based Splat Blending):
+ * 단순 선형 보간 대신 두 재질의 높이장(hA, hB)을 비교해 바위 틈·계곡·모래 물결을 따라 유기적으로 경계가 섞입니다.
+ */
+float splatHeightBlend(float mask, float hA, float hB, float sharpness) {
+  if (mask <= 0.001) return 0.0;
+  if (mask >= 0.999) return 1.0;
+  float a = (1.0 - mask) + hA * 0.55;
+  float b = mask + hB * 0.55;
+  float ma = max(a, b) - max(0.02, sharpness);
+  float wa = max(a - ma, 0.0);
+  float wb = max(b - ma, 0.0);
+  return wb / max(wa + wb, 1e-4);
+}
+
+/** 원형 연중 계절 위상(0..1)에서 center 주변의 부드러운 종형 가중치(0..1). */
+float seasonBell(float phase, float center, float width) {
+  float d = abs(fract(phase - center + 0.5) - 0.5);
+  return 1.0 - smoothstep(width * 0.35, width, d);
 }
 
 void main() {
@@ -860,6 +888,41 @@ void main() {
   }
 #endif
 
+  // ── 급경사 절벽 Triplanar 노멀 & 지층 릴리프 (수직 UV 늘어짐 제거) ─────────
+  float cliffStrataRelief = 0.5;
+  { float wetTri = (uDemValid > 0.5 && isSeaZone) ? (1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF)) : 0.0;
+    float cliffTriVis = smoothstep(1.0, 3.0, 26.0 / pixG) * (1.0 - smoothstep(1800.0, 6500.0, vDistM));
+    float cliffTriW = smoothstep(0.42, 0.96, slope) * (1.0 - paveAny) * (1.0 - wetTri) * cliffTriVis;
+    if (cliffTriW > 0.001) {
+      vec2 wXZ = abs(nMacro.xz);
+      wXZ /= max(wXZ.x + wXZ.y, 1e-4);
+      // 수평 퇴적 지층(14m) + 수직 절리/균열(4.5m)을 XY(남북면) · ZY(동서면) 양 평면에서 투영
+      vec2 pXY = vec2(wGround.x, elevF);
+      vec2 pZY = vec2(wGround.y, elevF);
+      vec2 sXY = pXY * vec2(0.055, 0.24);
+      vec2 sZY = pZY * vec2(0.055, 0.24);
+      float eH = 0.14;
+      float stXY = tn_gnoise(sXY + vec2(3.1, 7.4));
+      float stXY_x = tn_gnoise(sXY + vec2(eH, 0.0) + vec2(3.1, 7.4));
+      float stXY_y = tn_gnoise(sXY + vec2(0.0, eH) + vec2(3.1, 7.4));
+      float stZY = tn_gnoise(sZY + vec2(11.7, 2.9));
+      float stZY_z = tn_gnoise(sZY + vec2(eH, 0.0) + vec2(11.7, 2.9));
+      float stZY_y = tn_gnoise(sZY + vec2(0.0, eH) + vec2(11.7, 2.9));
+      float fracVis = smoothstep(1.0, 3.0, 6.5 / pixG);
+      float frXY = fracVis > 0.001 ? tn_gnoise(pXY * vec2(0.26, 0.09) + vec2(19.3, 5.2)) : 0.5;
+      float frZY = fracVis > 0.001 ? tn_gnoise(pZY * vec2(0.26, 0.09) + vec2(8.6, 14.1)) : 0.5;
+      float frXY_x = fracVis > 0.001 ? tn_gnoise(pXY * vec2(0.26, 0.09) + vec2(0.20, 0.0) + vec2(19.3, 5.2)) : 0.5;
+      float frZY_z = fracVis > 0.001 ? tn_gnoise(pZY * vec2(0.26, 0.09) + vec2(0.20, 0.0) + vec2(8.6, 14.1)) : 0.5;
+      cliffStrataRelief = mix(0.5, (stXY * wXZ.y + stZY * wXZ.x) * 0.68 + (frXY * wXZ.y + frZY * wXZ.x) * 0.32, cliffTriW);
+      float dHx = ((stXY_x - stXY) / eH * 0.55 + (frXY_x - frXY) * 1.6 * fracVis) * wXZ.y;
+      float dHz = ((stZY_z - stZY) / eH * 0.55 + (frZY_z - frZY) * 1.6 * fracVis) * wXZ.x;
+      float dHy = ((stXY_y - stXY) * wXZ.y + (stZY_y - stZY) * wXZ.x) / eH * 0.72;
+      vec3 triPerturb = vec3(dHx, dHy, dHz);
+      triPerturb -= n * dot(triPerturb, n);
+      n = normalize(n - triPerturb * (0.34 * cliffTriW));
+    }
+  }
+
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
@@ -981,6 +1044,15 @@ void main() {
     ? 1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF) : 0.0;
   alb = mix(alb, alb * 0.52, wet);
 
+  // ── 정적 지형 속성맵(해안선 SDF·모래사장·절벽·계곡 습윤도) + MVT 4채널 토지피복 ──
+  vec4 terrainAttr = vec4(0.0, 0.0, 0.0, 0.5);
+  if (uTerrainAttrValid > 0.5 && fineW > 0.5 && dem_inside(vGround) > 0.5) {
+    float rpAttr = dem_probeRadiusM();
+    float fadeAttr = 1.0 - smoothstep(rpAttr * 0.6, rpAttr * 0.97, length(vGround));
+    terrainAttr = mix(vec4(0.0, 0.0, 0.0, 0.5), texture2D(uTerrainAttrTex, dem_uv(vGround)), fadeAttr);
+  }
+  vec4 lcWeights = vec4(0.0); // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
+
   // ── 도시·거주지 포장 지반(회색 콘크리트/아스팔트) ────────────────────────
   // MVT 토지이용 마스크(±3km)가 있으면 구역별로, 밖이나 로드 전엔 불빛 지도(uFarUrban)로 보조합니다.
   float urbanRaw = clamp(uFarUrban * 0.65, 0.0, 1.0);
@@ -993,8 +1065,13 @@ void main() {
       float mapUrban = texture2D(uUrbanTex, uUv).r;
       urbanRaw = mix(urbanRaw, mapUrban, edgeFade);
       urbanMapW = edgeFade;
+      if (uLandcoverValid > 0.5) {
+        lcWeights = texture2D(uLandcoverTex, uUv) * edgeFade;
+      }
     }
   }
+  // 해안 급경사 절벽(terrainAttr.b)은 모래사장이 아닌 한 암반 노출을 보강합니다.
+  rockMask = clamp(max(rockMask, terrainAttr.b * 0.85 * (1.0 - lcWeights.a)), 0.0, 1.0);
   // 경사로 도시 지반을 끄는 제한은 불빛 지도로 짐작할 때만 빡빡하게 씁니다. 토지이용 지도가 도시라고 하면
   // 도심 고도 자료의 건물 요철(tan 1~2)에 지지 않게 절벽 수준까지 둡니다.
   float urbanSlopeGuard = 1.0 - smoothstep(mix(0.16, 1.5, urbanMapW), mix(0.38, 3.0, urbanMapW), slope);
@@ -1098,16 +1175,182 @@ void main() {
     }
     rainWet = uRainWetness * (1.0 - smoothstep(0.65, 1.35, slope)) * (1.0 - waterMix) * (1.0 - snowMask);
   }
-  // ── 산림(나무로 덮인 산) 마스크 및 물리적 흡수·산란 BRDF ──────────────────────
-  // 도시·포장·조간대·내륙수면·암반·설원을 제외한 구릉·산지 사면을 수관(forestMask)으로 분류합니다.
+  // ── 전역 경량 바이옴(사막·화산·열대·아한대) · 계절 위상 · 높이 기반 스플랫 블렌딩 ──
+  float biomeArid = clamp(uBiomeParams.x, 0.0, 1.0);
+  float biomeVolc = clamp(uBiomeParams.y, 0.0, 1.0);
+  float biomeTrop = clamp(uBiomeParams.z, 0.0, 1.0);
+  float biomeBor  = clamp(uBiomeParams.w, 0.0, 1.0);
+  float tempW = clamp(uTemperateFactor * (1.0 - biomeArid * 0.45), 0.0, 1.0);
+  float springW = seasonBell(uSeasonPhase, 0.26, 0.16) * tempW;
+  float autumnW = seasonBell(uSeasonPhase, 0.78, 0.17) * tempW;
+  float winterW = seasonBell(uSeasonPhase, 0.02, 0.17) * tempW;
+
+  // 화산대 고지대 화산쇄설물/현무암 원뿔 노출 보강
+  float volcConeRock = biomeVolc * smoothstep(750.0, 1450.0, vElevM) * smoothstep(0.16, 0.52, slope) * 0.85;
+  rockMask = clamp(max(rockMask, volcConeRock), 0.0, 1.0);
+
+  // 재질별 절차적 높이장(Height-based Splat Blending 용)
+  float strataWave = sin(elevF * 0.62 + tn_noise(wGround / 38.0 + vec2(4.1, 8.3)) * 3.8);
+  float hRock = 0.55 * tn_noise(wGround / 28.0 + vec2(11.2, 3.7))
+              + 0.25 * tn_noise(wGround / 7.5 + vec2(6.4, 15.8))
+              + 0.20 * (0.5 + 0.5 * strataWave);
+  float hForest = 0.60 * tn_noise(wGround / 36.0 + vec2(2.9, 17.4))
+                + 0.40 * tn_noise(wGround / 9.5 + vec2(14.1, 5.2));
+  float sandRippleVis = smoothstep(1.0, 3.0, 4.0 / pixG);
+  float sandRipple = mix(0.5, 0.5 + 0.5 * sin(dot(wGround, vec2(0.76, 0.65)) * 1.45 + tn_noise(wGround / 12.0) * 3.2), sandRippleVis);
+  float hSand = 0.55 * tn_noise(wGround / 22.0 + vec2(18.4, 9.1))
+              + 0.25 * sandRipple
+              + 0.20 * (1.0 - smoothstep(0.0, 14.0, elevF));
+  float hGrass = 0.60 * tn_noise(wGround / 18.0 + vec2(8.7, 21.3))
+               + 0.40 * tn_noise(wGround / 5.5 + vec2(3.3, 12.6));
+
+  // 암반·적설 높이 기반 스플랫 경계 보정
+  rockMask = splatHeightBlend(rockMask, hForest, hRock, 0.22);
+  if (snowMask > 0.001) {
+    float hSnow = clamp(((snowDrift - 0.72) / 0.43) * 0.60 + 0.40 * tn_noise(wGround / 16.0 + vec2(9.1, 2.7)), 0.0, 1.0);
+    snowMask = splatHeightBlend(snowMask, mix(hForest, hRock, rockMask), hSnow, 0.22);
+  }
+
   float hillOrUpland = clamp(max(smoothstep(0.035, 0.14, slope), smoothstep(10.0, 45.0, elevF)), 0.0, 1.0);
   float shoreClear = smoothstep(1.8, 7.0, elevF);
   float nonNat = clamp(max(max(urbanMask, paveAny), max(wet, waterMix)), 0.0, 1.0);
-  float forestMask = clamp(hillOrUpland * shoreClear * (1.0 - rockMask) * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0);
-  float rockNatMask = clamp(rockMask * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0);
-  float canopyVar = 0.86 + 0.28 * tn_noise(wGround / 180.0 + vec2(7.3, 19.1));
-  // 비볼륨(폴백) 경로용 알베도에 숲 흡수 반영
-  alb = mix(alb, albForest * canopyVar, forestMask);
+  float natClear = (1.0 - snowMask) * (1.0 - nonNat);
+
+  // 모래사장 + 사막 사구: MVT 모래/해변(lcWeights.a) + 해안선 SDF(terrainAttr.g) + 건조 사막 완경사(biomeArid)
+  float desertDune = biomeArid * (1.0 - smoothstep(0.18, 0.48, slope)) * (0.68 + 0.32 * tn_noise(wGround / 340.0 + vec2(5.1, 12.8)));
+  float sandMaskRaw = clamp(max(max(lcWeights.a, terrainAttr.g * 0.85), desertDune) * natClear * (1.0 - rockMask * 0.80), 0.0, 1.0);
+  float sandMask = splatHeightBlend(sandMaskRaw, mix(hGrass, hForest, hillOrUpland), hSand, 0.20);
+  // 논밭 · 초원/공원: MVT 토지피복 채널(B=논밭, G=초원/공원)
+  float farmMask = clamp(lcWeights.b * natClear * (1.0 - rockMask) * (1.0 - sandMask), 0.0, 1.0);
+  float grassMaskRaw = clamp(lcWeights.g * natClear * (1.0 - rockMask) * (1.0 - sandMask) * (1.0 - farmMask), 0.0, 1.0);
+  float grassMask = splatHeightBlend(grassMaskRaw, hForest, hGrass, 0.24);
+  // 숲: MVT 숲(R)은 평지 공원림도 살리고, 건조 사막에서는 자연 산림이 희박해집니다.
+  float openLandMask = clamp(sandMask + farmMask + grassMask, 0.0, 1.0);
+  float aridForestSuppress = 1.0 - biomeArid * 0.88;
+  float forestBase = max(hillOrUpland * shoreClear * (1.0 - openLandMask) * aridForestSuppress, lcWeights.r * (1.0 - sandMask));
+  float forestMask = clamp(splatHeightBlend(forestBase, hGrass, hForest, 0.24) * (1.0 - rockMask) * natClear, 0.0, 1.0);
+  float rockNatMask = clamp(rockMask * natClear, 0.0, 1.0);
+  float valleyMoist = terrainAttr.a; // >0.5 계곡 습윤, <0.5 능선 건조
+
+  // 해안 3단 모래(젖은 띠→습윤 띠→마른 모래) 및 해안 절벽 파도 물보라 젖은 암반 띠 + Triplanar 지층 음영
+  float dampBeach = (uDemValid > 0.5 && isSeaZone)
+    ? smoothstep(0.0, max(0.05, uWetBandM * 0.7), elevF)
+      * (1.0 - smoothstep(max(0.15, uWetBandM * 0.9), max(0.6, uWetBandM * 2.4), elevF)) * sandMask * (1.0 - desertDune * 0.8)
+    : 0.0;
+  float coastCliffWet = (uDemValid > 0.5 && isSeaZone)
+    ? terrainAttr.r * smoothstep(0.28, 0.65, slope)
+      * (1.0 - smoothstep(0.0, max(1.2, uWetBandM * 2.6), elevF)) * rockNatMask
+    : 0.0;
+  float strataCombined = mix(0.5 + 0.5 * strataWave, cliffStrataRelief, smoothstep(0.42, 0.90, slope));
+  float rockStrataShade = mix(1.0, 0.86 + 0.28 * strataCombined, smoothstep(0.32, 0.75, slope) * smoothstep(1.0, 3.0, 12.0 / pixG));
+
+  // 논밭 절차적 필지 구획(52×34m) · 논두렁 경계 · 이랑(furrow) · 봄철 담수 논 반사
+  float farmBorder = 0.0;
+  float farmFurrow = 0.5;
+  float farmPaddyWet = 0.0;
+  vec3 farmPlotColor = vec3(0.058, 0.072, 0.032);
+  if (farmMask > 0.001) {
+    vec2 farmP = mat2(0.96, -0.28, 0.28, 0.96) * wGround;
+    vec2 plotUv = farmP / vec2(52.0, 34.0);
+    vec2 plotId = floor(plotUv);
+    vec2 plotF = fract(plotUv);
+    float plotR1 = tn_hash(plotId + vec2(5.7, 2.3));
+    float plotR2 = tn_hash(plotId + vec2(17.1, 31.9));
+    float edgeDist = min(min(plotF.x, 1.0 - plotF.x) * 52.0, min(plotF.y, 1.0 - plotF.y) * 34.0);
+    float borderVis = smoothstep(1.0, 3.0, 3.5 / pixG);
+    farmBorder = (1.0 - smoothstep(0.55, 1.65, edgeDist)) * borderVis;
+    float furrowAxis = plotR2 > 0.5 ? (plotF.x * 52.0) : (plotF.y * 34.0);
+    float furrowVis = smoothstep(1.0, 3.0, 2.2 / pixG);
+    farmFurrow = mix(0.5, 0.5 + 0.5 * sin(furrowAxis * 2.85), furrowVis);
+    // 계절별 논밭 선형 알베도: 여름(녹색 작물), 봄(담수 논 + 갈아엎은 흙), 가을(황금 벼 + 추수 밭), 겨울(휴경지 갈색 흙)
+    vec3 farmSummer = mix(vec3(0.042, 0.074, 0.026), vec3(0.068, 0.078, 0.034), plotR1);
+    vec3 farmSpringDry = mix(vec3(0.064, 0.056, 0.038), vec3(0.056, 0.072, 0.034), plotR2);
+    vec3 farmSpringWet = vec3(0.026, 0.036, 0.038);
+    float isPaddy = smoothstep(0.62, 0.42, plotR1);
+    farmPaddyWet = farmMask * springW * isPaddy * (1.0 - farmBorder);
+    vec3 farmAutumn = mix(vec3(0.118, 0.094, 0.036), vec3(0.084, 0.064, 0.036), smoothstep(0.58, 0.78, plotR1));
+    vec3 farmWinter = mix(vec3(0.068, 0.056, 0.040), vec3(0.052, 0.046, 0.036), plotR1);
+    farmPlotColor = mix(farmSummer, mix(farmSpringDry, farmSpringWet, isPaddy), springW);
+    farmPlotColor = mix(farmPlotColor, farmAutumn, autumnW);
+    farmPlotColor = mix(farmPlotColor, farmWinter, winterW);
+    farmPlotColor *= mix(0.92, 1.08, farmFurrow);
+    farmPlotColor = mix(farmPlotColor, vec3(0.046, 0.044, 0.032), farmBorder * 0.72);
+  }
+
+  // ── 거시 숲 캐노피 디테일 (수관 돔 법선 + 수관 틈새 자체 차폐 + 개체별 색 변주) ──
+  float canopyCreviceAo = 1.0;
+  float canopyCrownTint = 0.5;
+  { float canopyDetailW = forestMask * (1.0 - snowMask * 0.75) * smoothstep(1.0, 3.0, 10.0 / pixG) * (1.0 - smoothstep(1200.0, 4200.0, vDistM));
+    if (canopyDetailW > 0.001) {
+      vec2 cv1 = vec2(0.0);
+      vec2 cv2 = vec2(0.0);
+      vec3 c1 = tn_cell(wGround / 11.0 + vec2(3.1, 8.7), cv1);
+      float subVis = smoothstep(1.0, 3.0, 5.2 / pixG);
+      vec3 c2 = subVis > 0.001 ? tn_cell((TN_ROT * wGround) / 5.5 + vec2(14.3, 6.2), cv2) : vec3(0.4, 0.25, 0.5);
+      vec2 cv2w = vec2(dot(TN_ROT[0], cv2), dot(TN_ROT[1], cv2));
+      vec2 crownGrad = cv1 * 0.52 + cv2w * (0.34 * subVis);
+      float crownDome = smoothstep(0.0, 0.34, c1.y) * mix(1.0, 0.72 + 0.28 * smoothstep(0.0, 0.30, c2.y), subVis);
+      canopyCreviceAo = mix(1.0, 0.68 + 0.44 * crownDome, canopyDetailW);
+      canopyCrownTint = mix(0.5, mix(c1.z, c2.z, 0.35 * subVis), canopyDetailW);
+      // 반구형 수관 돔 법선 요철을 적용해 나무 꼭대기 양지와 수관 뒤 그늘의 입체감을 살립니다.
+      vec2 gCan = vec2(-n.x, -n.z) / max(n.y, 1e-3) + crownGrad * (0.58 * canopyDetailW);
+      n = normalize(vec3(-gCan.x, 1.0, -gCan.y));
+      ndlSunDot = dot(n, sun);
+      ndlSunRaw = max(0.0, ndlSunDot);
+      ndl = ndlSunRaw * sunVis;
+      ndlMoonDot = dot(n, moon);
+      ndlMoonRaw = max(0.0, ndlMoonDot);
+      ndlMoon = ndlMoonRaw * moonVis;
+    }
+  }
+
+  // 계절 + 전역 바이옴별 숲·초원·모래·암반 선형 기준 알베도
+  float canopyStandN = tn_noise(wGround / 68.0 + vec2(19.3, 7.1));
+  float decidShare = smoothstep(0.28, 0.72, canopyStandN)
+                   * (1.0 - smoothstep(1100.0, 1700.0, vElevM) * 0.65)
+                   * (1.0 - biomeBor * 0.72) * (1.0 - biomeTrop * 0.85);
+  float canopyVar = (0.86 + 0.28 * tn_noise(wGround / 180.0 + vec2(7.3, 19.1)))
+                  * mix(1.06, 0.90, valleyMoist)
+                  * (0.90 + 0.22 * canopyCrownTint) * canopyCreviceAo;
+  vec3 forestBaseCol = vec3(0.022, 0.036, 0.020);
+  forestBaseCol = mix(forestBaseCol, vec3(0.014, 0.038, 0.016), biomeTrop * 0.85);
+  forestBaseCol = mix(forestBaseCol, vec3(0.016, 0.030, 0.022), biomeBor * 0.80);
+  vec3 forestSpring = vec3(0.030, 0.048, 0.020);
+  vec3 forestAutumn = mix(vec3(0.064, 0.036, 0.015), vec3(0.078, 0.054, 0.016), clamp(tn_noise(wGround / 140.0 + vec2(4.4, 13.2)) * 0.65 + canopyCrownTint * 0.35, 0.0, 1.0));
+  vec3 forestWinter = vec3(0.028, 0.030, 0.024);
+  vec3 forestSeasonCol = mix(forestBaseCol, forestSpring, springW * decidShare * 0.65);
+  forestSeasonCol = mix(forestSeasonCol, forestAutumn, autumnW * decidShare * 0.85);
+  forestSeasonCol = mix(forestSeasonCol, forestWinter, winterW * decidShare * 0.75);
+
+  vec3 grassSeasonCol = vec3(0.044, 0.068, 0.030);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.034, 0.066, 0.024), biomeTrop * 0.75);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.056, 0.058, 0.030), biomeBor * 0.65);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.098, 0.084, 0.048), biomeArid * 0.75);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.054, 0.080, 0.032), springW * 0.65);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.072, 0.066, 0.032), autumnW * 0.70);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.064, 0.058, 0.038), winterW * 0.80);
+
+  // 모래·암반 기준 색 (화산대 현무암/검은 모래, 사막 적황토 사구/사암 반영)
+  vec3 sandBaseCol = vec3(0.165, 0.145, 0.110);
+  sandBaseCol = mix(sandBaseCol, vec3(0.205, 0.148, 0.092), biomeArid * 0.85);
+  sandBaseCol = mix(sandBaseCol, vec3(0.042, 0.040, 0.042), biomeVolc * 0.78 * (1.0 - biomeArid * 0.6));
+  vec3 rockBaseCol = vec3(0.072, 0.076, 0.082);
+  rockBaseCol = mix(rockBaseCol, vec3(0.118, 0.082, 0.056), biomeArid * 0.85);
+  vec3 volcBasalt = mix(vec3(0.028, 0.028, 0.032), vec3(0.052, 0.036, 0.030), smoothstep(0.55, 0.85, strataCombined));
+  rockBaseCol = mix(rockBaseCol, volcBasalt, biomeVolc * 0.88);
+
+  // 비볼륨(폴백) 경로용 알베도에 바이옴·계절·토지피복·해안 질감 반영
+  vec3 albForestSeason = uAlbedo * (forestSeasonCol / vec3(0.022, 0.036, 0.020)) * vec3(0.42, 0.62, 0.40);
+  vec3 albGrass = uAlbedo * (grassSeasonCol / vec3(0.044, 0.068, 0.030)) * vec3(0.62, 0.88, 0.50);
+  vec3 albFarm = uAlbedo * (farmPlotColor / vec3(0.058, 0.072, 0.032)) * vec3(0.90, 0.88, 0.56);
+  vec3 albSand = uAlbedo * (sandBaseCol / vec3(0.165, 0.145, 0.110)) * vec3(1.42, 1.32, 1.08) * mix(0.95, 1.05, sandRipple) * mix(1.0, 0.72, dampBeach);
+  vec3 albRockBiome = uAlbedo * (rockBaseCol / vec3(0.072, 0.076, 0.082)) * vec3(1.12, 1.18, 1.28);
+  alb = mix(alb, albRockBiome, rockNatMask);
+  alb = mix(alb, albForestSeason * canopyVar, forestMask);
+  alb = mix(alb, albGrass * mix(1.04, 0.92, valleyMoist), grassMask);
+  alb = mix(alb, albFarm, farmMask);
+  alb = mix(alb, albSand, sandMask);
+  alb *= mix(1.0, rockStrataShade * mix(1.0, 0.54, coastCliffWet), rockNatMask);
   vec3 albSnow = vec3(0.28, 0.31, 0.36) * snowDrift;
   alb = mix(alb, albSnow, snowMask);
   if (rainWet > 0.001) {
@@ -1165,7 +1408,7 @@ void main() {
   float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
   float litFactor = clamp(mix(ndlScatSun, ndlScatMoon, moonShare), 0.0, 1.0);
   float rockMaskHi = nearW > 0.001 ? mix(rockMask, tn_hblend(rockMask, detailH, detailRockH), nearW) : rockMask;
-  float forestMaskHi = clamp(hillOrUpland * shoreClear * (1.0 - rockMaskHi) * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0);
+  float forestMaskHi = clamp(splatHeightBlend(forestBase, hGrass, hForest, 0.24) * (1.0 - rockMaskHi) * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0);
   if (nearW > 0.001) {
     alb = mix(albSoil, albRock, rockMaskHi);
     alb = mix(alb, albForest * canopyVar, forestMaskHi);
@@ -1286,19 +1529,25 @@ void main() {
     float spatialCity = clamp(mtnCity * 0.90 + streetBounce * 0.48, 0.0, 1.0) * (1.0 - 0.55 * waterMix);
     fill = mix(fill, spatialCity, nightW);
   }
-  // 젖은 면의 하늘 되비침: 갯벌(wet) 중 평평한 곳. 숲·건조 암반은 거울 반사(sheen)가 없어야 합니다.
+  // 젖은 면의 하늘 되비침: 갯벌(wet), 습윤 모래(dampBeach), 해안절벽 파도 젖음(coastCliffWet), 봄철 담수 논(farmPaddyWet).
   float sheen = wet * slopeFlat * uLookSheen * (1.0 - forestMask);
+  sheen = max(sheen, dampBeach * 0.28 * slopeFlat * uLookSheen);
+  sheen = max(sheen, coastCliffWet * 0.34 * uLookSheen);
+  sheen = max(sheen, farmPaddyWet * slopeFlat * 0.62 * max(0.35, uLookSheen));
 
-  // 볼륨 경로 선형 가시광 알베도 (실측 흡수율 반영):
-  //   - 숲(나무 산): 흡수율 ~96~97% → 선형 반사율 (0.022, 0.036, 0.020)
-  //   - 돌산(암반): 흡수율 ~82~86% → 선형 반사율 (0.072, 0.076, 0.082)
-  //   - 저지대 흙/초지: uLitAlbedo 기반 (~0.045~0.058)
+  // 볼륨 경로 선형 가시광 알베도 (계절·지층·모래결·논밭 필지 반영):
   vec3 natLitAlb = albL * (uLitAlbedo / max(uAlbedo, vec3(1e-4)));
   float ridgeShade = 1.0 + 0.16 * (convex - 0.5) + voxelGrain * 0.04 * voxelPaveScale;
-  vec3 forestLitAlb = vec3(0.022, 0.036, 0.020) * canopyVar * ridgeShade * mix(vec3(1.0), vec3(0.90, 0.96, 1.04), elevTint);
-  vec3 rockLitAlb = vec3(0.072, 0.076, 0.082) * (0.92 + 0.18 * (convex - 0.5) + 0.08 * smoothstep(0.45, 1.1, slope)) * (1.0 + voxelGrain * 0.05 * voxelPaveScale);
-  natLitAlb = mix(natLitAlb, forestLitAlb, forestMaskHi);
-  natLitAlb = mix(natLitAlb, rockLitAlb, clamp(rockMaskHi * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0));
+  vec3 forestLitAlb = forestSeasonCol * canopyVar * ridgeShade * mix(vec3(1.0), vec3(0.90, 0.96, 1.04), elevTint);
+  vec3 grassLitAlb = grassSeasonCol * (0.92 + 0.16 * tn_noise(wGround / 65.0 + vec2(3.1, 11.4))) * mix(1.05, 0.91, valleyMoist);
+  vec3 farmLitAlb = farmPlotColor * (0.94 + 0.12 * tn_noise(wGround / 120.0 + vec2(5.7, 2.3)));
+  vec3 sandLitAlb = sandBaseCol * (0.94 + 0.12 * tn_noise(wGround / 26.0 + vec2(14.2, 6.8))) * mix(0.95, 1.05, sandRipple) * mix(1.0, 0.68, dampBeach);
+  vec3 rockLitAlb = rockBaseCol * (0.92 + 0.18 * (convex - 0.5) + 0.08 * smoothstep(0.45, 1.1, slope)) * rockStrataShade * mix(1.0, 0.50, coastCliffWet) * (1.0 + voxelGrain * 0.05 * voxelPaveScale);
+  natLitAlb = mix(natLitAlb, forestLitAlb, clamp(forestMaskHi, 0.0, 1.0));
+  natLitAlb = mix(natLitAlb, grassLitAlb, grassMask);
+  natLitAlb = mix(natLitAlb, farmLitAlb, farmMask);
+  natLitAlb = mix(natLitAlb, sandLitAlb, sandMask);
+  natLitAlb = mix(natLitAlb, rockLitAlb, clamp(rockMaskHi * (1.0 - snowMask) * (1.0 - nonNat) * (1.0 - sandMask * 0.8), 0.0, 1.0));
   float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11)) / max(dot(uAlbedo, vec3(0.30, 0.59, 0.11)), 1e-4), 0.70, 1.30);
   vec3 urbLitAlb = vec3(0.056, 0.058, 0.062) * urbLumaScale;
   // 포장은 도시 평균 회색(urbLitAlb, 밝기 ±30% 로 묶임)을 거치지 않고 제 색을 씁니다.
@@ -1603,6 +1852,8 @@ ${DEM_GLSL}
 ${TERRAIN_NOISE_GLSL}
 uniform sampler2D uAmbTex;
 uniform float uAmbValid;
+uniform sampler2D uTerrainAttrTex;
+uniform float uTerrainAttrValid;
 uniform sampler2D uBakedShadeTex;
 uniform float uBakedShadeValid;
 uniform float uSunAltRad;
@@ -1633,6 +1884,8 @@ void main() {
   } else {
     grad = dem_gradientBicubic(g0);
   }
+  vec4 attrS = uTerrainAttrValid > 0.5 ? texture2D(uTerrainAttrTex, vUv) : vec4(0.0, 0.0, 0.0, 0.5);
+  float macroValley = (attrS.a - 0.5) * 2.0; // >0 깊은 계곡, <0 바람 맞는 능선
   vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
   float ny = max(n.y, 1e-3);
   float slope = sqrt(max(0.0, 1.0 - ny * ny)) / ny;
@@ -1652,7 +1905,7 @@ void main() {
 
     float aspectAngle = atan(n.x, n.z);
     float ridgeChuteWave = sin(aspectAngle * 3.0 + tn_noise(wGround / 320.0 + vec2(4.2, 7.8)) * 4.5);
-    float gullyPull = (localConcavity * 0.65 + ridgeChuteWave * 0.35 * smoothstep(0.08, 0.45, slope)) * uSnowBeltM * 0.95;
+    float gullyPull = (localConcavity * 0.65 + ridgeChuteWave * 0.35 * smoothstep(0.08, 0.45, slope) + macroValley * 0.45) * uSnowBeltM * 0.95;
     float macroSnowWave = (tn_noise(wGround / 1850.0 + vec2(1.7, 4.3)) - 0.5) * uSnowBeltM * 1.45
                         + (tn_noise(wGround / 420.0 + vec2(8.1, 2.9)) - 0.5) * uSnowBeltM * 0.95;
     float mesoSnowNoise = (tn_noise(wGround / 95.0 + vec2(3.7, 9.2)) - 0.5) * uSnowBeltM * 0.58
@@ -1669,15 +1922,17 @@ void main() {
     float patchN = 0.50 * tn_noise(wGround / 160.0 + vec2(12.3, 4.7))
                  + 0.32 * tn_noise(wGround / 38.0 + vec2(5.1, 13.7))
                  + 0.18 * tn_noise(wGround / 11.0 + vec2(21.4, 8.9))
-                 + localConcavity * 0.14;
+                 + localConcavity * 0.14 + macroValley * 0.10;
     float patchLow = 0.92 - rawSnow * 1.12;
     float patchHigh = patchLow + 0.24 + rawSnow * 0.18;
     float patchMask = smoothstep(patchLow, patchHigh, patchN);
     float baseSnow = rawSnow * mix(patchMask, 1.0, smoothstep(0.48, 0.90, rawSnow));
 
-    float ridgeScour = clamp(-localConcavity, 0.0, 0.75) * smoothstep(0.25, 0.65, slope) * 0.35;
-    float slopeHold = (1.0 - smoothstep(0.44, 0.84, slope) * 0.80) * (1.0 - ridgeScour);
-    float shoreMelt = smoothstep(0.4, 2.4, h0);
+    float ridgeScour = clamp(-localConcavity, 0.0, 0.75) * smoothstep(0.25, 0.65, slope) * 0.35
+                     + clamp(-macroValley, 0.0, 1.0) * smoothstep(0.18, 0.55, slope) * 0.22;
+    float slopeHold = (1.0 - smoothstep(0.44, 0.84, slope) * 0.80) * (1.0 - clamp(ridgeScour, 0.0, 0.75));
+    float coastCliffSpray = attrS.r * smoothstep(0.28, 0.65, slope) * (1.0 - smoothstep(3.0, 24.0, h0));
+    float shoreMelt = smoothstep(0.4, 2.4, h0) * (1.0 - coastCliffSpray * 0.75);
     terrainSnow = clamp(baseSnow * slopeHold * shoreMelt, 0.0, 1.0);
     roofSnow = clamp(baseSnow * shoreMelt, 0.0, 1.0);
     driftBase = 0.88 + 0.24 * tn_noise(wGround / 24.0 + 11.4);
@@ -1687,6 +1942,91 @@ void main() {
   float rainWet = clamp(uRainWetness * slopePool * (1.0 - terrainSnow), 0.0, 1.0);
   float driftEnc = clamp((driftBase - 0.72) / 0.43, 0.0, 1.0);
   gl_FragColor = vec4(terrainSnow, rainWet, driftEnc, roofSnow);
+}
+`;
+
+// 384×384 정적 지형 속성맵 사전 굽기 (DEM 변경 시 1회):
+//   R: 해안선 근접도(Coastline SDF, 0=내륙 >240m, 1=해안선 인접)
+//   G: 모래사장 적합도(해안선 인접 + 저고도 + 완경사)
+//   B: 해안 절벽 / 급경사 암반 노출도
+//   A: 광역 계곡 습윤도(240m 스케일: >0.5 계곡/습윤, <0.5 능선/건조)
+// uTerrainAttrTex 는 선언하지 않아 WebGL 되먹임을 피합니다.
+export const TERRAIN_ATTR_MAP_SIZE = 384;
+export const TERRAIN_ATTR_BAKE_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+${DEM_GLSL}
+${demGlsl('demFar')}
+uniform sampler2D uAmbTex;
+uniform float uAmbValid;
+
+bool isSeaPoint(vec2 g) {
+  bool seaZone =
+      uDemFarSeaValid > 0.5 ? (demFar_seaAt(g) > 0.5)
+    : uDemSeaValid > 0.5    ? (dem_seaAt(g) > 0.5)
+    :                         false;
+  if (!seaZone) return false;
+  float h = dem_inside(g) > 0.5 ? dem_elevationAt(g)
+          : (uDemFarValid > 0.5 ? demFar_elevationAt(g) : 10.0);
+  return h <= 0.55;
+}
+
+void main() {
+  if (uDemValid < 0.5) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 0.5);
+    return;
+  }
+  vec2 g0 = (vUv * uDemBlock - uDemObs) * uDemSpanM;
+  float h0 = dem_elevationAt(g0);
+
+  vec2 grad = vec2(0.0);
+  float convex = 0.5;
+  if (uAmbValid > 0.5) {
+    vec4 ambSample = texture2D(uAmbTex, vUv);
+    vec2 encG = ambSample.ba * 2.0 - 1.0;
+    grad = sign(encG) * encG * encG * 4.0;
+    convex = ambSample.g;
+  } else {
+    grad = dem_gradientBicubic(g0);
+  }
+  float slope = length(grad);
+
+  // 1) 8방위 × 5거리(14~240m) 해안선 근접도(Coastline SDF)
+  float minSeaD = 260.0;
+  if (isSeaPoint(g0)) {
+    minSeaD = 0.0;
+  } else if (h0 < 85.0 && (uDemSeaValid > 0.5 || uDemFarSeaValid > 0.5)) {
+    for (int i = 0; i < 8; i++) {
+      float a = (float(i) + 0.25) * 0.7853982;
+      vec2 dir = vec2(cos(a), sin(a));
+      for (int s = 0; s < 5; s++) {
+        float d = s == 0 ? 14.0 : (s == 1 ? 34.0 : (s == 2 ? 72.0 : (s == 3 ? 135.0 : 240.0)));
+        if (d >= minSeaD) break;
+        if (isSeaPoint(g0 + dir * d)) {
+          minSeaD = d;
+          break;
+        }
+      }
+    }
+  }
+  float coastProx = 1.0 - smoothstep(0.0, 240.0, minSeaD);
+
+  // 2) 모래사장 적합도: 해안선 가까이 + 저고도(0~13m) + 완만한 경사(<0.22)
+  float beachSuit = coastProx * smoothstep(14.0, 1.5, h0) * smoothstep(-0.5, 0.3, h0) * (1.0 - smoothstep(0.07, 0.22, slope));
+
+  // 3) 해안 절벽 + 내륙 급경사 암반 노출도
+  float coastCliff = coastProx * smoothstep(0.28, 0.65, slope);
+  float ridgeCliff = smoothstep(0.56, 0.74, convex) * smoothstep(0.26, 0.60, slope) * 0.65;
+  float cliffSuit = clamp(max(coastCliff, max(smoothstep(0.46, 0.90, slope), ridgeCliff)), 0.0, 1.0);
+
+  // 4) 광역 계곡 습윤도 (240m 둘레 평균과의 차)
+  float mMacro = 0.25 * (
+    dem_elevationAt(g0 + vec2(240.0, 0.0)) + dem_elevationAt(g0 - vec2(240.0, 0.0)) +
+    dem_elevationAt(g0 + vec2(0.0, 240.0)) + dem_elevationAt(g0 - vec2(0.0, 240.0))
+  );
+  float valleyMoisture = clamp(0.5 + 0.5 * (mMacro - h0) / 18.0, 0.0, 1.0);
+
+  gl_FragColor = vec4(coastProx, beachSuit, cliffSuit, valleyMoisture);
 }
 `;
 

@@ -207,6 +207,7 @@ export function createTerrainField(opts: {
   const alb = opts.albedo ?? { r: 0.22, g: 0.17, b: 0.13 };
   const emptyUrbanTex = createEmptyUrbanTexture();
   let activeUrbanTex: THREE.DataTexture | null = null;
+  let activeLandcoverTex: THREE.DataTexture | null = null;
   let activePaveTex: THREE.DataTexture | null = null;
   let activeCityPatchTex: THREE.DataTexture | null = null;
   // 성긴 패치는 **늘** 튀는 화소를 걷어냅니다. 저줌 Terrarium 타일의 R 채널
@@ -287,9 +288,13 @@ export function createTerrainField(opts: {
       // §157 볼륨 하늘 경로의 땅 보임새 — 값은 terrainLook.ts 한 곳에서(손잡이), 맵은 bakeAmbient 가 채웁니다.
       uAmbTex: { value: null as THREE.Texture | null },
       uAmbValid: { value: 0 },
+      uTerrainAttrTex: { value: null as THREE.Texture | null },
+      uTerrainAttrValid: { value: 0 },
       uUrbanTex: { value: emptyUrbanTex },
       uUrbanValid: { value: 0 },
       uUrbanHalfM: { value: 3200 },
+      uLandcoverTex: { value: emptyUrbanTex },
+      uLandcoverValid: { value: 0 },
       uPaveTex: { value: emptyUrbanTex },
       uPaveValid: { value: 0 },
       uPaveHalfM: { value: 1600 },
@@ -308,6 +313,9 @@ export function createTerrainField(opts: {
       uSnowLineM: { value: 6000 },
       uSnowBeltM: { value: 180 },
       uSnowLatSign: { value: 1 },
+      uSeasonPhase: { value: 0.45 },
+      uTemperateFactor: { value: 1.0 },
+      uBiomeParams: { value: new THREE.Vector4(0, 0, 0, 0) },
       uSurfaceWeatherTex: { value: null as THREE.Texture | null },
       uSurfaceWeatherValid: { value: 0.0 },
       uRainWetness: { value: 0.0 },
@@ -435,9 +443,12 @@ export function createTerrainField(opts: {
       if (!mask) {
         material.uniforms.uUrbanTex.value = emptyUrbanTex;
         material.uniforms.uUrbanValid.value = 0;
+        material.uniforms.uLandcoverTex.value = emptyUrbanTex;
+        material.uniforms.uLandcoverValid.value = 0;
         material.uniforms.uPaveTex.value = emptyUrbanTex;
         material.uniforms.uPaveValid.value = 0;
         activePaveTex?.dispose(); activePaveTex = null;
+        activeLandcoverTex?.dispose(); activeLandcoverTex = null;
         if (activeUrbanTex) {
           activeUrbanTex.dispose();
           activeUrbanTex = null;
@@ -470,6 +481,28 @@ export function createTerrainField(opts: {
       material.uniforms.uUrbanTex.value = activeUrbanTex;
       material.uniforms.uUrbanHalfM.value = mask.halfM;
       material.uniforms.uUrbanValid.value = 1;
+
+      // 4채널 토지피복 RGBA8 (R=숲, G=초원·공원, B=논밭, A=모래·해변)
+      if (mask.landcover && mask.landcover.length >= n * n * 4) {
+        const lcData = mask.landcover.subarray(0, n * n * 4);
+        if (!activeLandcoverTex || (activeLandcoverTex.image as { width?: number })?.width !== n) {
+          activeLandcoverTex?.dispose();
+          activeLandcoverTex = new THREE.DataTexture(new Uint8Array(lcData), n, n, THREE.RGBAFormat);
+          activeLandcoverTex.colorSpace = THREE.NoColorSpace;
+          activeLandcoverTex.minFilter = THREE.LinearFilter;
+          activeLandcoverTex.magFilter = THREE.LinearFilter;
+          activeLandcoverTex.wrapS = THREE.ClampToEdgeWrapping;
+          activeLandcoverTex.wrapT = THREE.ClampToEdgeWrapping;
+        } else {
+          (activeLandcoverTex.image.data as Uint8Array).set(lcData);
+        }
+        activeLandcoverTex.needsUpdate = true;
+        material.uniforms.uLandcoverTex.value = activeLandcoverTex;
+        material.uniforms.uLandcoverValid.value = 1;
+      } else {
+        material.uniforms.uLandcoverTex.value = emptyUrbanTex;
+        material.uniforms.uLandcoverValid.value = 0;
+      }
       // 포장 지도(시멘트·아스팔트·고해상도 물 → R·G·B)
       if (mask.pave) {
         const pn = mask.pave.size, pd = mask.pave.data;
@@ -565,6 +598,8 @@ export function createTerrainField(opts: {
       emptyUrbanTex.dispose();
       activeUrbanTex?.dispose();
       activeUrbanTex = null;
+      activeLandcoverTex?.dispose();
+      activeLandcoverTex = null;
       activePaveTex?.dispose();
       activePaveTex = null;
       activeCityPatchTex?.dispose();

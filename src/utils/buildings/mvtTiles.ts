@@ -513,14 +513,23 @@ const URBAN_LANDUSE = new Set([
   'construction', 'education', 'hospital', 'university', 'school',
   'military', 'harbour', 'port', 'garages', 'brownfield',
 ]);
-const NATURAL_LANDUSE = new Set([
-  'park', 'forest', 'grass', 'meadow', 'farmland', 'farmyard', 'orchard',
-  'vineyard', 'cemetery', 'recreation_ground', 'village_green', 'allotments',
-  'reservoir', 'basin', 'conservation', 'nature_reserve', 'wetland',
+const LANDCOVER_FOREST = new Set(['forest', 'wood', 'conservation', 'nature_reserve']);
+const LANDCOVER_GRASS = new Set([
+  'park', 'grass', 'meadow', 'cemetery', 'recreation_ground', 'village_green',
+  'allotments', 'wetland', 'scrub', 'heath', 'reservoir', 'basin',
 ]);
-const NATURAL_LANDCOVER = new Set([
-  'wood', 'forest', 'grass', 'wetland', 'sand', 'glacier', 'farmland',
-]);
+const LANDCOVER_FARM = new Set(['farmland', 'farmyard', 'orchard', 'vineyard']);
+const LANDCOVER_SAND = new Set(['sand', 'beach', 'dune']);
+const LANDCOVER_BARE = new Set(['glacier', 'ice', 'rock', 'scree']);
+
+function classifyNaturalLandcoverCode(cls: string): number {
+  if (LANDCOVER_FOREST.has(cls)) return 1;
+  if (LANDCOVER_GRASS.has(cls)) return 2;
+  if (LANDCOVER_FARM.has(cls)) return 3;
+  if (LANDCOVER_SAND.has(cls)) return 4;
+  if (LANDCOVER_BARE.has(cls)) return 0;
+  return -1;
+}
 
 export interface UrbanMaskResult {
   size: number;
@@ -547,6 +556,8 @@ export interface UrbanMaskResult {
   water?: Uint8Array;
   /** 고해상도 물 마스크(0~255, ±paveHalfM, paveSize²). 지형 위 호수·하천·운하 경계에 씁니다. */
   waterHi?: { size: number; halfM: number; data: Uint8Array };
+  /** 4채널 토지피복 RGBA8 (size²×4: R=숲, G=초원·공원, B=논밭, A=모래·해변). 구버전 UMK2 캐시/네이티브에서는 undefined. */
+  landcover?: Uint8Array;
   /**
    * 받지 못한 타일 수. 타일 하나가 늦거나 실패해도 나머지로 마스크를 만들기 때문에(전부 실패해야 null), 0 보다 크면 그 타일 자리의
    * 물·건물·도로가 빠진 **일부 마스크**입니다. 서 있을 자리 찾기가 "강·호수를 거르지 못했다"고 알리는 데 씁니다(2026-11-19).
@@ -579,7 +590,8 @@ export const BLD_COVER_SIZE = 512;
 export const FOOTPRINT_MAX_M = 1700;
 
 const URBAN_LAYERS = new Set(['landuse', 'landcover', 'park', 'building', 'transportation', 'water', 'waterway', 'aeroway']);
-const URBAN_MASK_MAGIC = 0x324b4d55; // 'UMK2'
+const URBAN_MASK_MAGIC_V2 = 0x324b4d55; // 'UMK2'
+const URBAN_MASK_MAGIC_V3 = 0x334b4d55; // 'UMK3' (UMK2 + 4ch RGBA landcover)
 const URBAN_MEM_CACHE_MAX = 4;
 const urbanMaskMemCache = new Map<string, UrbanMaskResult>();
 
@@ -591,7 +603,8 @@ function unpackUrbanMaskRaw(raw: Uint8Array, failedTiles = 0): UrbanMaskResult |
       : new Uint8Array(raw).buffer;
     const u32Header = new Uint32Array(aligned, 0, 8);
     const f32Header = new Float32Array(aligned, 0, 8);
-    if (u32Header[0] !== URBAN_MASK_MAGIC) return null;
+    const magic = u32Header[0];
+    if (magic !== URBAN_MASK_MAGIC_V2 && magic !== URBAN_MASK_MAGIC_V3) return null;
     const size = u32Header[1];
     const halfM = f32Header[2];
     const pSize = u32Header[3];
@@ -612,6 +625,7 @@ function unpackUrbanMaskRaw(raw: Uint8Array, failedTiles = 0): UrbanMaskResult |
     const bldCover = sliceU8(bldSize * bldSize);
     const waterGrid = sliceU8(size * size);
     const waterHi = sliceU8(pSize * pSize);
+    const landcover = magic === URBAN_MASK_MAGIC_V3 ? sliceU8(size * size * 4) : undefined;
 
     let fOff = (off + 3) & ~3;
     const lamps = new Float32Array(aligned, fOff, lampsLen);
@@ -637,6 +651,7 @@ function unpackUrbanMaskRaw(raw: Uint8Array, failedTiles = 0): UrbanMaskResult |
       footprints,
       water: waterGrid,
       waterHi: { size: pSize, halfM: pHalf, data: waterHi },
+      landcover,
       failedTiles,
     };
   } catch {
@@ -665,7 +680,7 @@ export async function fetchUrbanMask(
   const halfM = opts.halfM ?? 3200;
   const size = opts.size ?? 256;
   const z = 13;
-  const maskCacheKey = `urban_mask_v4_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v5_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
   const memHit = urbanMaskMemCache.get(maskCacheKey);
   if (memHit) {
     urbanMaskMemCache.delete(maskCacheKey);
@@ -761,8 +776,11 @@ export async function fetchUrbanMask(
           const cls = String(f.props.class ?? '').toLowerCase();
           if (URBAN_LANDUSE.has(cls)) {
             for (const r of extractOuterRings(f.rings)) pushCmd(0, 0, 0, tc, lu.extent, r);
-          } else if (NATURAL_LANDUSE.has(cls)) {
-            for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, lu.extent, r);
+          } else {
+            const lcCode = classifyNaturalLandcoverCode(cls);
+            if (lcCode >= 0) {
+              for (const r of extractOuterRings(f.rings)) pushCmd(1, lcCode, 0, tc, lu.extent, r);
+            }
           }
         }
       }
@@ -771,15 +789,16 @@ export async function fetchUrbanMask(
         for (const f of lc.features) {
           if (f.type !== 3) continue;
           const cls = String(f.props.class ?? '').toLowerCase();
-          if (!NATURAL_LANDCOVER.has(cls)) continue;
-          for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, lc.extent, r);
+          const lcCode = classifyNaturalLandcoverCode(cls);
+          if (lcCode < 0) continue;
+          for (const r of extractOuterRings(f.rings)) pushCmd(1, lcCode, 0, tc, lc.extent, r);
         }
       }
       const pk = layers.park;
       if (pk) {
         for (const f of pk.features) {
           if (f.type !== 3) continue;
-          for (const r of extractOuterRings(f.rings)) pushCmd(1, 0, 0, tc, pk.extent, r);
+          for (const r of extractOuterRings(f.rings)) pushCmd(1, 2, 0, tc, pk.extent, r);
         }
       }
       const bld = layers.building;
