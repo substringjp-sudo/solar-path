@@ -1,3 +1,4 @@
+- 2026-12-16 · 안정화: atmosphere.ts 1917→817, 3파일로 분리(상수·하늘·조명) + export * 유지. tsc 0 · 순환 0 · verify 25/25 · white-balance 5/0.
 - 2026-12-16 · 안정화: weather.ts 1938→1235, 6개 파일로 분리(형·fetch·좌표·적설·보간·지형), 기존 경로 re-export. tsc 0 · 순환 0 · verify 25/25.
 - 2026-12-16 · 안정화: BuildingFieldShaders 1422→371(+Far·Main) 분할, BuildingField 가져오기 수정. tsc 0 · verify 25/25.
 - 2026-12-16 · 안정화: TerrainFieldShaders(2064→591)·CloudSlabShaders(1878→94) 셰이더 문자열 그대로 분할. tsc 0 · verify 25/25(골든 동일) · 구조 ratchet.
