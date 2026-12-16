@@ -84,11 +84,12 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
     console.log(' ', r.label);
     for (const [n, v] of Object.entries(r.stats)) {
       const [face] = n.split('_'); if (face === '지형' || !v.이음띠) { if (!v.이음띠) continue; }
-      const z = v.이음띠, d = +(z.면BR - z.하늘BR).toFixed(3), ad = Math.abs(d);
+      // 판정은 **가장자리 바로 옆(k=2)** 의 면 대 하늘 — 띠 전체(k=2~6)는 하늘 자체의 지평선 기울기(해 가까이 B/R 이 5화소에 0.04~0.08 변함)가 섞여 거짓 어긋남이 생김.
+      const z = v.이음띠, d = +(z.가까이_면BR - z.가까이_하늘BR).toFixed(3), ad = Math.abs(d);
       const needBright = face === '먼수평선' || face === '바다';
       const okHue = ad <= 0.05, okBlue = d <= 0.05, okBright = !needBright || v.면_하늘_휘도비 == null || v.면_하늘_휘도비 <= 1.02;
-      verdict.push({ 장면: r.label, 면: n, 어긋남: ad, 더파람: d, 휘도비: v.면_하늘_휘도비, 색조: okHue, 파랑: okBlue, 밝기: okBright });
-      console.log('     ', n.padEnd(34), `면B/R ${z.면BR} 하늘B/R ${z.하늘BR} 차 ${d >= 0 ? '+' : ''}${d}`, okHue ? '색조✓' : '색조✗', okBlue ? '파랑✓' : '파랑✗', needBright ? (okBright ? '밝기✓' : `밝기✗(${v.면_하늘_휘도비})`) : '');
+      verdict.push({ 가까이: z.가까이_면BR != null ? +(z.가까이_면BR - z.가까이_하늘BR).toFixed(3) : null, 하늘기울기: z.멀리_하늘BR != null ? +(z.멀리_하늘BR - z.가까이_하늘BR).toFixed(3) : null, 장면: r.label, 면: n, 어긋남: ad, 더파람: d, 휘도비: v.면_하늘_휘도비, 색조: okHue, 파랑: okBlue, 밝기: okBright });
+      console.log('     ', n.padEnd(34), `가장자리 면B/R ${z.가까이_면BR} 하늘B/R ${z.가까이_하늘BR} 차 ${d >= 0 ? '+' : ''}${d} (띠 전체 ${(z.면BR - z.하늘BR).toFixed(3)})`, okHue ? '색조✓' : '색조✗', okBlue ? '파랑✓' : '파랑✗', needBright ? (okBright ? '밝기✓' : `밝기✗(${v.면_하늘_휘도비})`) : '');
     }
   }
   summary.새척도 = verdict;

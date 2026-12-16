@@ -371,7 +371,7 @@ void main() {
   float phR = (3.0 / (16.0 * 3.14159265)) * (1.0 + nu * nu);
   float phM = (3.0 / (8.0 * 3.14159265)) * (1.0 - 0.64) * (1.0 + nu * nu) / ((2.0 + 0.64) * pow(max(1.0 + 0.64 - 1.6 * nu, 1e-2), 1.5));
   vec3 sky = (sampleScattering4D(tScat, rCam, mu, sin(sa), nu, false) * phR + sampleScattering4D(tMie, rCam, mu, sin(sa), nu, false) * phM) * uSkyRadToLum * uGain;
-  outColor = vec4(atm_display_ground(max(sky, vec3(0.0)) / atm_groundEyeAdapt(uSunAlt), 1.0, uSunAlt), 1.0);
+  outColor = vec4(atm_display_ground(max(sky, vec3(0.0)) / atm_groundEyeAdaptEff(uSunAlt), 1.0, uSunAlt), 1.0);
 }`;
     const bgMat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -516,6 +516,8 @@ void main() {
           um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode >= 4 ? 0.07 : 0;
           if (um.DISP_SHARED_GAIN) um.DISP_SHARED_GAIN.value = mode === 5 ? sharedGainOf(alt) : mode >= 6 ? sharedGainOf(alt) * (12.78 / gain) : 0;
           if (um.DISP_TONE_COMPOSER) um.DISP_TONE_COMPOSER.value = mode === 7 ? 1 : 0;
+          // 하늘 백드롭도 앱처럼 같은 노출 · 같은 톤으로 표시(앱의 하늘 = LUT × 하늘 노출 → 컴포저 ACES). 안 그러면 면과 하늘이 다른 곡선이라 이음 척도가 거짓말을 한다.
+          if (bgMat.uniforms.DISP_SHARED_GAIN) { bgMat.uniforms.DISP_SHARED_GAIN.value = um.DISP_SHARED_GAIN ? um.DISP_SHARED_GAIN.value : 0; bgMat.uniforms.DISP_TONE_COMPOSER.value = um.DISP_TONE_COMPOSER ? um.DISP_TONE_COMPOSER.value : 0; }
           if (name === '지형') field.setLutAerial(mode > 0, mode > 0 ? bk.texture : null, g);
           else { um.uUseLutAerial.value = mode > 0 ? 1 : 0; if (mode > 0) um.tTerrainAerial.value = bk.texture; um.uLutSkyGain.value = g; }
         };
@@ -529,7 +531,7 @@ void main() {
           renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix(); imgs[`${name}_${tag}`] = grab();
           let n = 0, sl = 0, sr = 0, sg = 0, sb = 0, nearL = 0, nearN = 0, skyL = 0, skyN = 0;
-          const nearC = [0, 0, 0], skyC = [0, 0, 0];   // 새 척도: 이음 띠의 RGB 합(면 · 하늘)
+          const nearC = [0, 0, 0], skyC = [0, 0, 0], nearC2 = [0, 0, 0], skyC2 = [0, 0, 0], skyC6 = [0, 0, 0];   // 새 척도: 이음 띠의 RGB 합(면 · 하늘)
           for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
             const o = (y * W + x) * 4;
             if (maskPx[o + 3] > 128) { n++; const l = lum3(P[o], P[o + 1], P[o + 2]); sl += l; sr += P[o]; sg += P[o + 1]; sb += P[o + 2]; }
@@ -539,12 +541,12 @@ void main() {
             let edge = -1;
             for (let y = H - 1; y >= 0; y--) if (maskPx[(y * W + x) * 4 + 3] > 128) { edge = y; break; }
             if (edge < 8 || edge > H - 8) continue;
-            for (let k = 2; k <= 6; k++) { const a2 = ((edge - k) * W + x) * 4, b2 = ((edge + k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); for (let c = 0; c < 3; c++) { nearC[c] += P[a2 + c]; skyC[c] += P[b2 + c]; } }
+            for (let k = 2; k <= 6; k++) { const a2 = ((edge - k) * W + x) * 4, b2 = ((edge + k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); for (let c = 0; c < 3; c++) { nearC[c] += P[a2 + c]; skyC[c] += P[b2 + c]; if (k === 2) { nearC2[c] += P[a2 + c]; skyC2[c] += P[b2 + c]; } if (k === 6) skyC6[c] += P[b2 + c]; } }
             nearN++; skyN++;
           }
           st[`${name}_${tag}`] = { 화소: n, 평균휘도: +(sl / Math.max(1, n)).toFixed(1), 평균RGB: [sr, sg, sb].map(v => +(v / Math.max(1, n)).toFixed(1)), 면_하늘_휘도비: nearN ? +((nearL / (nearN * 5) + 1e-3) / (skyL / (skyN * 5) + 1e-3)).toFixed(3) : null,
             // 새 척도(display-path-design.md §14): 이음 띠의 색조(B/R) — 면 · 하늘 · 차이. 하늘 위로 면이 더 파랗거나 밝으면 안 된다.
-            이음띠: nearN ? { 면BR: +(nearC[2] / Math.max(1, nearC[0])).toFixed(3), 하늘BR: +(skyC[2] / Math.max(1, skyC[0])).toFixed(3), 띠수: nearN } : null };
+            이음띠: nearN ? { 면BR: +(nearC[2] / Math.max(1, nearC[0])).toFixed(3), 하늘BR: +(skyC[2] / Math.max(1, skyC[0])).toFixed(3), 띠수: nearN, 가까이_면BR: +(nearC2[2] / Math.max(1, nearC2[0])).toFixed(3), 가까이_하늘BR: +(skyC2[2] / Math.max(1, skyC2[0])).toFixed(3), 멀리_하늘BR: +(skyC6[2] / Math.max(1, skyC6[0])).toFixed(3) } : null };
         }
         setMode(0);
       }
