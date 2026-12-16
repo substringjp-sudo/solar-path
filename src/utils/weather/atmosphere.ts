@@ -1609,10 +1609,21 @@ vec3 atm_chromaFloor(vec3 hdr, vec3 c) {
  * 하늘(atm_displayCore)과 지면·수면(atm_display_ground)이 같은 함수를 부른다 — 톤 곡선 · 채도 계수가 갈라질 자리를 없앰.
  * 이 뒤(대비 곡선 · 파랑 보정 · 바닥 · 간상체)는 아직 두 길이 다르다(D2 남은 일).
  */
+// 컴포저(볼륨 하늘)의 톤맵 = three ACESFilmic(Hill 근사 + 입출력 행렬 + 입력 ÷0.6). 위 atm_tonemapACES(Narkowicz)와 곡선 · 채도가 다르다
+// (tools/audit/aces-compare.js). DISP_TONE_COMPOSER>0 이면 지면이 컴포저와 **같은 곡선**을 쓴다. 중간 회색 등가 배율 ≈0.83 이라 입력에 ×1.2 를 곱해
+// 중간 밝기는 옛 Narkowicz 와 맞추고 모양(어깨 · 어두운 쪽 · 노을 채도)만 컴포저와 같아지게 한다.
+uniform float DISP_TONE_COMPOSER;
+vec3 atm_tonemapACESComposer(vec3 color) {
+  const mat3 IN_M = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+  const mat3 OUT_M = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+  color = IN_M * (color * 1.2 / 0.6);
+  color = (color * (color + 0.0245786) - 0.000090537) / (color * (0.983729 * color + 0.4329510) + 0.238081);
+  return clamp(OUT_M * color, 0.0, 1.0);
+}
 vec3 atm_toneSat(vec3 hdr, float saturation) {
   vec3 LW = vec3(0.2126, 0.7152, 0.0722);
   // TONEMAP 0 = ACES(예전) · 1 = AgX (계획 42절 0단계)
-  vec3 c = TONEMAP > 0.5 ? atm_tonemapAgX(hdr) : atm_tonemapACES(hdr);
+  vec3 c = TONEMAP > 0.5 ? atm_tonemapAgX(hdr) : (DISP_TONE_COMPOSER > 0.5 ? atm_tonemapACESComposer(hdr) : atm_tonemapACES(hdr));
   float luma = dot(c, LW);
   return mix(vec3(luma), c, DISP_SAT * saturation);
 }
@@ -1829,6 +1840,7 @@ export function makeTuningUniforms(): Record<string, { value: number }> {
     // 지면 표시의 최소 밝기 바닥 배율. 판정이 0 으로 껐다 켭니다.
     GROUND_MIN_GLOW: { value: 1 },
     DISP_SHARED_GAIN: { value: 0 },
+    DISP_TONE_COMPOSER: { value: 0 },
   };
 }
 
