@@ -15,7 +15,7 @@ import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { loadDemPatch, clearDemCache } from '../../utils/terrain/demTiles';
 import { getDemTileUri } from '../../utils/terrain/demTileCache';
-import { createTerrainClipmapManager, createDemService, type TerrainClipmapManager } from '../../engine';
+import { createTerrainClipmapManager, createDemService, publishBuildingPatch, type TerrainClipmapManager } from '../../engine';
 import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
@@ -422,7 +422,7 @@ export function useSky3D4(c: C4) {
     if ((buildingLoadedKeyRef.current === key || bldDistM < 350) && buildingFieldRef.current.hasGeometry()) {
       buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
       if (demPatchRef.current) {
-        buildingFieldRef.current.setPatch(demPatchRef.current, demPatchRef.current, demMaskPatchRef.current);
+        publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
       }
       buildingFieldRef.current.setVisible(true);
       const hm = buildingFieldRef.current.heightMap();
@@ -451,7 +451,7 @@ export function useSky3D4(c: C4) {
           bldCenterRef.current = { lat: bldLat, lng: bldLng };
           buildingRetryCountRef.current = 0;
           if (demPatchRef.current) {
-            buildingFieldRef.current.setPatch(demPatchRef.current, demPatchRef.current, demMaskPatchRef.current);
+            publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
           }
           // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면(이전 위치 로딩 중 포함) 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
           if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }

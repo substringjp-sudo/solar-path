@@ -5,7 +5,7 @@
  * 뒤 단계가 쓸 이름은 돌려줍니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js --real3d (GL 그리기 경로는 못 봄 — tsc 와 글자 그대로 옮김이 보증).
  */
 import { useRef, useImperativeHandle } from 'react';
-import { Platform } from 'react-native';
+import { Platform } from 'react-native'; import { publishBuildingPatch } from '../../engine';
 import { GLView } from 'expo-gl';
 import * as THREE from 'three';
 import { targetPointAt } from '../../utils/terrain/demPick';
@@ -177,7 +177,7 @@ export function useSky3D1(c: C1) {
         nearBuildingDataRef.current = meshData;
         mergedBuildingRef.current = meshData;
         if (demPatchRef.current) {
-          field.setPatch(demPatchRef.current, demPatchRef.current, demMaskPatchRef.current);
+          publishBuildingPatch(field, demPatchRef.current, demMaskPatchRef.current);
         }
         field.setBuildings(meshData);
         field.setVisible(true);

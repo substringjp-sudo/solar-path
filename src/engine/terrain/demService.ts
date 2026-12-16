@@ -23,6 +23,11 @@ export interface DemServiceConsumers {
   sea: () => DemPatchConsumer | null | undefined;
 }
 
+/** 건물에게 패치를 준다 — 발밑용(eye)은 촘촘한 패치와 같다는 규약을 한 곳에 둔다. 서비스가 없는 자리(굽기 도우미 등)에서도 쓴다. */
+export function publishBuildingPatch(b: DemPatchConsumer | null | undefined, patch: DemPatch | null, maskPatch: DemPatch | null): void {
+  b?.setPatch(patch, patch, maskPatch);
+}
+
 export interface DemService {
   /** 촘촘한 패치 + (성긴 광역/해수면 마스크) 패치를 모든 소비자에게 한 번에 준다. 발밑용 패치는 촘촘한 것과 같다. */
   publish: (patch: DemPatch | null, maskPatch: DemPatch | null) => void;

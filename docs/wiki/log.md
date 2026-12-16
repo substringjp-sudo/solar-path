@@ -1,3 +1,4 @@
+- 2026-12-16 · 엔진 통합 3단계: DEM 단일화 2차 — 건물 전용 setPatch 6곳 → publishBuildingPatch. tsc 0 · verify 25/25.
 - 2026-12-16 · 안정화: SandboxMasterDial.tsx 1665→1235(Base·Helpers·Styles 분리). tsc 0 · verify 25/25. 컴포넌트 본체는 그대로.
 - 2026-12-16 · 안정화: EarthGlobeGL.tsx 1317→559, 2파일 분리(Assets·Geo). tsc 0 · 순환 0 · verify 25/25. 지구본 화면은 폰 확인 대기.
 - 2026-12-16 · 안정화: liveScene.ts 1537→908, 2파일 분리(Base·Haze). tsc 0 · 순환 0 · verify 25/25(live-scene 골든 360건 동일).

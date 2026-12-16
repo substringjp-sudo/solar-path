@@ -45,9 +45,8 @@ import {
   type makeAtmosphereParams,
 } from '../../utils/weather/atmosphere';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
-import { cityTimeScaleOf } from '../../engine';
+import { cityTimeScaleOf, publishBuildingPatch, setVolumetricStatus } from '../../engine';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { setVolumetricStatus } from '../../engine';
 import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { computeSurfaceClimate, applySurfaceClimate, meanGroundAlbedo, CLOUD_PASS_REF_ALBEDO } from '../../engine/terrain/surfaceClimate';
@@ -441,7 +440,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         perfSpan('원거리불빛:캐시반영', () => {
           farLightCachedDataRef.current = cached.lights;
           farLightLocKeyRef.current = lightLocKey;
-          buildingFieldRef.current!.setPatch(patch, patch, maskPatch);
+          publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
           buildingFieldRef.current!.setFarBuildingLights(cached.lights);
           buildingFieldRef.current!.setFarLamps(cached.lamps);
           buildingFieldRef.current!.setFarRoads(cached.roads);
@@ -489,7 +488,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
             now - farLightApplyAtRef.current >= 3000;
           if (firstWave || secondWave || nextWave) {
             if (appliedCount === 0) {
-              buildingFieldRef.current!.setPatch(patch, patch, maskPatch);
+              publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
             }
             appliedCount = p.tilesDone;
             farLightApplyAtRef.current = now;
@@ -516,7 +515,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       farLightLocKeyRef.current = lightLocKey;
       const pFinal = perfBegin('원거리불빛:최종반영');
-      buildingFieldRef.current!.setPatch(patch, patch, maskPatch);
+      publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
       let hasPromoted3D = false;
       for (const t of farLightTilesRef.current.values()) {
         for (const p of t.picks) {

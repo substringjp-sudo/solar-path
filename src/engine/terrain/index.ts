@@ -44,6 +44,7 @@ export {
 
 export {
   createDemService,
+  publishBuildingPatch,
   type DemService,
   type DemServiceConsumers,
   type DemPatchConsumer,

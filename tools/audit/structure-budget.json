@@ -23,7 +23,7 @@
     "src/components/SkyScene3D/skyScene3DEffects.tsx": 770,
     "src/components/SkyScene3D/skyScene3DHandle.tsx": 781,
     "src/components/SkyScene3D/skyScene3DState.tsx": 834,
-    "src/components/SkyScene3D/skySurfaceUniforms.ts": 616,
+    "src/components/SkyScene3D/skySurfaceUniforms.ts": 615,
     "src/components/SkyScreen/DevTuningPanel.tsx": 732,
     "src/components/SkyScreen/SandboxQuickOpticsButtons.tsx": 731,
     "src/components/SkyScreen/SandboxShootPanel.tsx": 779,
