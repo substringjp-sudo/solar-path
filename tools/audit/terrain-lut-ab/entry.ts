@@ -513,10 +513,11 @@ void main() {
         // mode 0 = 끔(현재 앱) · 1 = LUT 공기원근만 · 2 = LUT + A안 끝색
         const setMode = (mode: number) => {
           const g = mode >= 2 ? gain : 0;
-          um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode >= 8 ? [0.1, 0.15, 0.2, 0.3, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08][mode - 8] : mode >= 4 ? 0.07 : 0;   // 모드 8~11: 컴포저 톤 모드의 연무 소광 훑기(0 · .02 · .035 · .05)
+          um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode >= 8 ? [0.1, 0.15, 0.2, 0.3, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08][mode - 8] : mode >= 4 ? 0.07 : 0;   // 모드 8~11: 컴포저 톤 모드의 연무 소광 훑기(0 · .02 · .035 · .05)
           if (um.DISP_SHARED_GAIN) um.DISP_SHARED_GAIN.value = mode === 5 ? sharedGainOf(alt) : mode >= 6 ? sharedGainOf(alt) * (12.78 / gain) : 0;
           if (um.DISP_TONE_COMPOSER) um.DISP_TONE_COMPOSER.value = mode >= 7 ? 1 : 0;
-          if (um.uLutSeaReflLut) um.uLutSeaReflLut.value = mode >= 16 ? 1 : 0;
+          { const tc = mode === 19 ? 1 : mode === 20 ? 0.5 : mode === 21 ? 0.25 : 0; if (um.DISP_TONE_CHROMA) um.DISP_TONE_CHROMA.value = tc; if (bgMat.uniforms.DISP_TONE_CHROMA) bgMat.uniforms.DISP_TONE_CHROMA.value = tc; }
+          if (um.uLutSeaReflLut) um.uLutSeaReflLut.value = mode >= 16 ? 1 : 0;   // 16 이상: 바다 되비침 LUT
           if (um.DISP_CHROMA_FLOOR) um.DISP_CHROMA_FLOOR.value = mode === 13 || mode === 17 || mode === 18 ? 0.35 : mode === 14 ? 0.5 : mode === 15 ? 0.25 : 0;
           if (bgMat.uniforms.DISP_CHROMA_FLOOR) bgMat.uniforms.DISP_CHROMA_FLOOR.value = mode === 18 ? 1 : mode === 13 || mode === 17 ? 0.35 : mode === 14 ? 0.5 : mode === 15 ? 0.25 : 0;
           // 하늘 백드롭도 앱처럼 같은 노출 · 같은 톤으로 표시(앱의 하늘 = LUT × 하늘 노출 → 컴포저 ACES). 안 그러면 면과 하늘이 다른 곡선이라 이음 척도가 거짓말을 한다.
@@ -529,8 +530,8 @@ void main() {
         const maskPx = readPix(); bg.visible = true;
         { const col: number[] = []; for (let y = 0; y < H; y += 8) col.push(maskPx[(y * W + 180) * 4 + 3]); dbg['mask_' + name + '_' + alt] = col.join(','); }
         dbg['surf_' + name + '_' + alt] = { visible: mesh!.visible, verts: (mesh!.geometry.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? -1, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, layers: mesh!.layers.mask, ro: mesh!.renderOrder, hasPos: mesh!.position.toArray() };
-        for (const mode of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]) {
-          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07', 'A안_연무.07_노출공유', 'A안_연무.07_노출공유+LUT단위', 'A안_연무.07_노출공유+LUT단위+컴포저톤', '컴포저_소광.1', '컴포저_소광.15', '컴포저_소광.2', '컴포저_소광.3', '컴포저_소광.08(엔진 맑은날)', '컴포저_소광.08+채도바닥.35', '컴포저_소광.08+채도바닥.5', '컴포저_소광.08+채도바닥.25', '컴포저_소광.08+바다되비침LUT', '컴포저_소광.08+바다되비침LUT+채도바닥.35', '분리_하늘바닥1_면바닥.35'][mode];
+        for (const mode of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]) {
+          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07', 'A안_연무.07_노출공유', 'A안_연무.07_노출공유+LUT단위', 'A안_연무.07_노출공유+LUT단위+컴포저톤', '컴포저_소광.1', '컴포저_소광.15', '컴포저_소광.2', '컴포저_소광.3', '컴포저_소광.08(엔진 맑은날)', '컴포저_소광.08+채도바닥.35', '컴포저_소광.08+채도바닥.5', '컴포저_소광.08+채도바닥.25', '컴포저_소광.08+바다되비침LUT', '컴포저_소광.08+바다되비침LUT+채도바닥.35', '분리_하늘바닥1_면바닥.35', '톤색도보존1', '톤색도보존.5', '톤색도보존.25'][mode];
           setMode(mode);
           renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix(); imgs[`${name}_${tag}`] = grab();
@@ -561,13 +562,16 @@ void main() {
     // ── 해 곁 하늘 채도(§19): 하늘 백드롭만 그려 해와의 각 구간별 표시 채도((max−min)/max, sRGB)를 잰다. 옛 verify-sun-angle-sat 의 대체 ──
     {
       const SBINS: [number, number][] = [[3, 8], [8, 14], [14, 20], [20, 28], [28, 36], [36, 46]];
-      const cfgs: { name: string; comp: number; shared: boolean; floor: number }[] = [
+      const cfgs: { name: string; comp: number; shared: boolean; floor: number; tc?: number }[] = [
         { name: '끔(옛 곡선)', comp: 0, shared: false, floor: 0 },
         { name: '컴포저 톤+공유 노출', comp: 1, shared: true, floor: 0 },
         { name: '컴포저 톤+채도바닥.35', comp: 1, shared: true, floor: 0.35 },
         { name: '컴포저 톤+채도바닥.5', comp: 1, shared: true, floor: 0.5 },
         { name: '컴포저 톤+채도바닥.75', comp: 1, shared: true, floor: 0.75 },
         { name: '컴포저 톤+채도바닥1', comp: 1, shared: true, floor: 1 },
+        { name: '톤 색도 보존 1', comp: 1, shared: true, floor: 0, tc: 1 },
+        { name: '톤 색도 보존 .5', comp: 1, shared: true, floor: 0, tc: 0.5 },
+        { name: '톤 색도 보존 .25', comp: 1, shared: true, floor: 0, tc: 0.25 },
       ];
       const sunSat: unknown[] = [];
       for (const alt of [35, 1]) {
@@ -581,7 +585,7 @@ void main() {
         const tn = Math.tan(48 * Math.PI / 180); bu.uTan.value.set(tn, tn);   // 정사각 ±48° (화소 비율은 NDC 로 직접 계산)
         const sunW = new THREE.Vector3(Math.sin(100 * Math.PI / 180) * Math.cos(pr), Math.sin(pr), -Math.cos(100 * Math.PI / 180) * Math.cos(pr));
         for (const cf of cfgs) {
-          bu.DISP_TONE_COMPOSER.value = cf.comp; bu.DISP_SHARED_GAIN.value = cf.shared ? sharedGainOf(alt) * (12.78 / gain) : 0; bu.DISP_CHROMA_FLOOR.value = cf.floor;
+          bu.DISP_TONE_COMPOSER.value = cf.comp; bu.DISP_SHARED_GAIN.value = cf.shared ? sharedGainOf(alt) * (12.78 / gain) : 0; bu.DISP_CHROMA_FLOOR.value = cf.floor; bu.DISP_TONE_CHROMA.value = cf.tc ?? 0;
           bg.visible = true; renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix();
           const sum = SBINS.map(() => 0), cnt = SBINS.map(() => 0);

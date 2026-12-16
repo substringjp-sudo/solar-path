@@ -1621,10 +1621,21 @@ vec3 atm_tonemapACESComposer(vec3 color) {
   color = (color * (color + 0.0245786) - 0.000090537) / (color * (0.983729 * color + 0.4329510) + 0.238081);
   return clamp(OUT_M * color, 0.0, 1.0);
 }
-vec3 atm_toneSat(vec3 hdr, float saturation) {
+// D4 채도 보존형 톤(기본 0): 톤맵이 밝은 곳에서 색을 흰색으로 데려가는(하이라이트 탈색) 만큼을 되돌린다 — 톤맵된 **휘도는 그대로**,
+// 색도(RGB 비율)는 입력 그대로인 색 cP = hdr × (Y_out / Y_in) 를 강도 DISP_TONE_CHROMA(0~1)로 섞는다. 입력(hdr)만의 함수라 하늘 · 지면이
+// 같은 변환을 쓰고(이음 안전), 바닥(atm_chromaFloor)처럼 표시 채도와 물리 채도의 차이로 증폭하지 않는다. 채널이 1 을 넘으면 색상을 지키며 내림.
+uniform float DISP_TONE_CHROMA;
+vec3 atm_toneSat(vec3 hdr, float saturation, float sunAltDeg) {
   vec3 LW = vec3(0.2126, 0.7152, 0.0722);
   // TONEMAP 0 = ACES(예전) · 1 = AgX (계획 42절 0단계)
   vec3 c = TONEMAP > 0.5 ? atm_tonemapAgX(hdr) : (DISP_TONE_COMPOSER > 0.5 ? atm_tonemapACESComposer(hdr) : atm_tonemapACES(hdr));
+  if (DISP_TONE_CHROMA > 0.0) {
+    float yIn = dot(max(hdr, vec3(0.0)), LW);
+    vec3 cP = max(hdr, vec3(0.0)) * (dot(c, LW) / max(yIn, 1e-6));
+    cP /= max(1.0, max(cP.r, max(cP.g, cP.b)));
+    // 해가 높으면(15→35°) 서서히 끔 — 높은 해에서는 면의 지표 성분 색도 차가 그대로 드러나 먼 산이 하늘과 어긋남(§20)
+    c = mix(c, cP, min(DISP_TONE_CHROMA, 1.0) * (1.0 - smoothstep(15.0, 35.0, sunAltDeg)));
+  }
   float luma = dot(c, LW);
   return mix(vec3(luma), c, DISP_SAT * saturation);
 }
@@ -1632,7 +1643,7 @@ vec3 atm_toneSat(vec3 hdr, float saturation) {
 vec3 atm_displayCore(vec3 radiance, float saturation, float sunAltDeg, bool chromaFloor) {
   vec3 LW = vec3(0.2126, 0.7152, 0.0722);
   vec3 hdr = radiance * DISP_EXPO * atm_adaptation(sunAltDeg) * atm_whiteBalance(sunAltDeg);
-  vec3 c = atm_toneSat(hdr, saturation);
+  vec3 c = atm_toneSat(hdr, saturation, sunAltDeg);
   float luma = dot(c, LW);
 
   // 밝은 곳의 채도 바닥(위 atm_chromaFloor) — **꺼 둡니다(DISP_CHROMA_FLOOR 0).** 아래 머리말 참고.
@@ -1781,7 +1792,7 @@ vec3 atm_display_ground(vec3 radiance, float saturation, float sunAltDeg) {
     gAdapt = exp(mix(log(max(gAdapt, 1e-4)), log(max(DISP_SHARED_GAIN, 1e-4)), wSh));
   }
   vec3 hdr = radiance * DISP_EXPO * gAdapt * atm_whiteBalance(sunAltDeg);
-  vec3 c = atm_toneSat(hdr, saturation);
+  vec3 c = atm_toneSat(hdr, saturation, sunAltDeg);
   // D4: 하늘과 같은 채도 바닥(DISP_CHROMA_FLOOR>0.5 일 때만, 기본 꺼짐).
   // 지면은 0~1 연속 강도. 바닥이 고치려는 것은 해가 낮을 때 해 곁 하이라이트 탈색이라, 해가 높아지면(15→35°) 서서히 끈다
   // — 높은 해에서는 면의 지표 성분 차이를 바닥이 증폭해 먼 산이 하늘과 어긋났다(display-path-design §17-b).
@@ -1859,6 +1870,7 @@ export function makeTuningUniforms(): Record<string, { value: number }> {
     DISP_SHARED_GAIN: { value: 0 },
     DISP_TONE_COMPOSER: { value: 0 },
     DISP_CHROMA_FLOOR: { value: 0 },
+    DISP_TONE_CHROMA: { value: 0 },
   };
 }
 
