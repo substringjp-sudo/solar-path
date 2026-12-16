@@ -44,3 +44,5 @@
 - **컴패어 'Takram' 열은 의미 없음**: `volumetricSceneSetup` 이 `cloudEngine: 'custom'` 을 강제하고 job 의 `'takram'` 은 구름 패스를 건너뜁니다 → 자체 엔진 단독 지표로 개편 필요.
 - **골든 기준 재생성 필요**: live-scene · composer · sky-* · volumetric 골든 전부 낡음. 의도한 변화 검토 뒤에만 갱신.
 - 그대로: shader-stagger 2건 · sun-camera("10분" 버튼) · structure 106건 · gpu-meter a-10_side 평균차 0.0577(기준 0.05).
+- **수평선 위치 이동(박명 과노출의 단서)**: 같은 job(el 10° · fov 75 · 같은 노출 410.08 · 같은 태양 고도)인데 takram 제거 전 대비 수평선 행이 sunset 330→370, twilight 361→400(약 40px ≈ 5°)로 내려감. 고도 ~20 km 만큼 카메라가 높을 때의 수평선 처짐(≈4.5°)과 같은 크기 → 고도 보정이 한 곳(하늘/지면 `nativeAerialEffect` 쪽)에서 중복되거나 빠졌을 가능성. 확인할 곳: `nativeAerialEffect.ts` 의 `cameraPositionKm` 계산(≈280–295줄)과 `stepCustomClouds` 의 `camPosEcef` 보정이 같은 기준인지.
+

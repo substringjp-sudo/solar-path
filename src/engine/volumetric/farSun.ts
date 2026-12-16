@@ -229,29 +229,6 @@ export function buildFarSunMap(
 type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
 const SUN_ANCHOR = '      vec3 sunIrradiance = getCloudsSunSkyIrradiance(position, height, skyIrradiance);';
 
-/** 구름 패스에만. farOn 0 이면 원래 경로. 종류 패치(genusOrigin) 뒤에 부릅니다. */
-export function patchFarSunShader(mat: PatchableMaterial): void {
-  let src = mat.fragmentShader;
-  if (!src.includes(SUN_ANCHOR)) throw new Error('farSun: shader anchor missing');
-  src = src.replace('vec4 getLayerDensity', [
-    'uniform float farOn;', 'uniform sampler2D farTex;', 'uniform float farExtentM;', 'uniform vec4 farLaneCh;',
-    '// 먼 거리 햇빛 가림: 표본의 레인 비중으로 채널(저 0·중 1·상 2)을 섞음',
-    'float farSunT(vec3 position, vec4 weight) {',
-    '  vec3 d = position - genusOrigin;',
-    '  vec4 t = texture(farTex, vec2(dot(d, genusEast), dot(d, genusNorth)) / farExtentM + 0.5);',
-    '  vec4 lane = vec4(t[int(farLaneCh.x)], t[int(farLaneCh.y)], t[int(farLaneCh.z)], t[int(farLaneCh.w)]);',
-    '  return dot(lane, weight);',
-    '}',
-    '',
-  ].join('\n') + 'vec4 getLayerDensity');
-  src = src.replace(SUN_ANCHOR, SUN_ANCHOR + '\n      if (farOn > 0.001) sunIrradiance *= mix(1.0, farSunT(position, media.weight), farOn);');
-  mat.fragmentShader = src;
-  mat.uniforms.farOn = { value: 0 };
-  mat.uniforms.farTex = { value: null };
-  mat.uniforms.farExtentM = { value: 300000 };
-  mat.uniforms.farLaneCh = { value: new Vector4(0, 1, 2, 2) };
-  mat.needsUpdate = true;
-}
 
 /** laneCh: 레인마다 채널(저 0·중 1·상 2). map null 이면 끔. weight(0..1)로 경계 고도 전후를 서서히 섞음. */
 export function setFarSunUniforms(mat: PatchableMaterial, map: FarSunMap | null, laneCh: [number, number, number, number], weight = 1): void {

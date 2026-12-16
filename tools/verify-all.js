@@ -30,6 +30,7 @@ const node = (script, ...extra) => ({ cmd: process.execPath, args: [script, ...e
 const STEPS = [
   { name: 'tsc', ...{ cmd: 'npx', args: ['tsc', '--noEmit', '-p', '.'] } },
   { name: 'structure', ...node('tools/audit/verify-structure.js') },
+  { name: 'cloud-state(계약)', ...node('tools/audit/verify-cloud-state-contract.js') },
   { name: 'cloud-light', ...node('tools/shader-preview/verify-cloud-light.js') },
   { name: 'cloud-edge', ...node('tools/shader-preview/verify-cloud-edge.js') },
   { name: 'cloud-cells', ...node('tools/shader-preview/verify-cloud-cells.js') },

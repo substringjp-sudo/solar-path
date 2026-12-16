@@ -1099,6 +1099,3 @@ export function patchAerialAtmosphereEffect(
   }
 }
 
-export function patchCloudsHazeAndCity(_clouds: NativeCloudState): void {
-  // 자체 2패스 엔진(customCloudPass)이 네이티브 연무/도시광을 직접 처리함.
-}

@@ -86,17 +86,12 @@ import {
   type WeatherCpuEntry,
 } from './volumetricCache';
 export { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from './volumetricCache';
-import {
-  patchAerialAtmosphereEffect,
-  patchCloudsDepthAndLod,
-  patchCloudsHazeAndCity,
-  patchCloudsNanAndAccum,
-} from './volumetricShaders';
+import { patchAerialAtmosphereEffect, patchCloudsDepthAndLod, patchCloudsNanAndAccum } from './volumetricShaders';
 import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
 import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite, patchMultiScatterCache, genusEnvelope, genusLayerShape, patchGenusShader, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { flowCamCellOffsetKm, flowCoverIn, genusCoverIn, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, planFlowScene, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
-import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, patchFarSunShader, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
+import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
 import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
 import { measureIlluminance, sampleIllum, type IlluminanceTable } from './illuminanceProbe';
@@ -122,8 +117,8 @@ export function physRenderComp(genus: string): number {
 export const FAR_NEAR_KM = 12;
 /** 해 쪽 추적 거리 상한(m) — 지도가 꺼져 있을 때. */
 export const SUN_MARCH_MAX_M = 40000;
-import { BILLOW_DEFAULT, patchBillowShader, setBillowUniforms, type BillowParams } from './cloudBillow';
-import { bakeWaveField, bakeWaveFieldAsync, patchWaveShader, prefetchWaveRaw, setWaveDrift, setWaveUniforms, type WaveField, type WaveParams } from './cloudWave';
+import { BILLOW_DEFAULT, setBillowUniforms, type BillowParams } from './cloudBillow';
+import { bakeWaveField, bakeWaveFieldAsync, prefetchWaveRaw, setWaveDrift, setWaveUniforms, type WaveField, type WaveParams } from './cloudWave';
 import { applyLightingFixAerial, applyLightingFixCloudsVertex, type LightingFixFlags } from './lightingFix';
 import { archWeight, checkTsunSamplerBudget, TSUN_OPTIONS_OFF, tsunUniformValues, validateTsunAtlas, validateTsunOptions, type TsunAtlas, type TsunOptions } from './cloudTsun';
 // §179 검토 반영(회귀 1): 구축기(tsunAtlas.ts)는 하네스(tools/genus-ruler/tsun/tsun-build.ts)만 부름 — 앱 묶음에는 형만(지워지는 import type).
@@ -132,7 +127,7 @@ import { GENUS_FLOW, type FlowSceneParams } from './cloudFlow';
 import { iceLaneHand, layerPhysics, particleOpticalLane, type LayerPhysics, type ThermoInput } from './cloudPhysics';
 import { skeletonOf, type SkeletonGenus } from './cloudSkeleton';
 import { flowParam, patchFlowShader, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt } from './cloudFlowShader';
-import { macroLutVectors, makeMacroLutTexture, makeMacroTexture, makeMacroTextureFromBytes, macroThresholdTable, patchMacroShader, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
+import { macroLutVectors, makeMacroLutTexture, makeMacroTexture, makeMacroTextureFromBytes, macroThresholdTable, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, type MacroField, type MacroSample, type MacroState } from '../../utils/weather/macroField';
 import { hasNativeFarSunMap, nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/native-bake';
 import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';

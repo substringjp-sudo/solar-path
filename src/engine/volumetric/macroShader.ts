@@ -126,67 +126,6 @@ export function macroLutVectors(tex: DataTexture | null | undefined): Vector4[] 
   return v;
 }
 
-export function patchMacroShader(mat: PatchableMaterial): void {
-  let src = mat.fragmentShader;
-  const decl = 'uniform float genusMacroOn;';
-  // patchFlowShader 가 넣은 거시 기울기 블록의 끝(그 뒤에 문턱을 겁니다)
-  const anchor = '    localWeather = min(localWeather * clamp(vec4(1.0) + gMacroDelta, vec4(0.0), vec4(1.35)), vec4(1.0));\n  }';
-  for (const a of [decl, anchor]) {
-    if (!src.includes(a)) throw new Error('macroShader: shader anchor missing — ' + a.trim().slice(0, 48));
-  }
-  src = src.replace(decl, decl + [
-    '',
-    'uniform float genusMacroTexOn;',
-    'uniform sampler2D genusMacroTexAB;   // A | B 나란히(macroPairTexture)',
-    'uniform float genusMacroMix;',
-    'uniform float genusMacroExtentKm;',
-    'uniform mat4 genusMacroLane;',
-    macroLutGlsl('genusMacroLutU', 'genusMacroLutVec'),
-    'uniform vec4 genusMacroDriftU;',
-    'uniform vec4 genusMacroDriftV;',
-    macroPairGlsl('genusMacroTexAB', 'genusMacroPairAt'),
-    'float genusMacroCoverAt(const vec2 km, const vec4 lane) {',
-    '  vec2 muv = clamp(km / genusMacroExtentKm + 0.5, vec2(0.0), vec2(1.0));',
-    '  vec4 c = genusMacroPairAt(muv, genusMacroMix);',
-    '  return dot(c, lane);',
-    '}',
-    'float genusMacroLutAt(const float cover, const int lane) {',
-    '  vec4 s = genusMacroLutVec(cover);',
-    '  return lane == 0 ? s.x : lane == 1 ? s.y : lane == 2 ? s.z : s.w;',
-    '}',
-  ].join('\n'));
-  src = src.replace(anchor, anchor + [
-    '',
-    '  // §156 거시 운량 격자: 자리마다 문턱을 올려 타일 운량을 그 자리의 운량으로',
-    '  if (genusMacroTexOn > 0.5) {',
-    '    vec2 gMKm = uv * (genusTileM * 0.001);',
-    '    vec4 gMC = vec4(',
-    '      genusMacroCoverAt(gMKm + vec2(genusMacroDriftU.x, genusMacroDriftV.x), genusMacroLane[0]),',
-    '      genusMacroCoverAt(gMKm + vec2(genusMacroDriftU.y, genusMacroDriftV.y), genusMacroLane[1]),',
-    '      genusMacroCoverAt(gMKm + vec2(genusMacroDriftU.z, genusMacroDriftV.z), genusMacroLane[2]),',
-    '      genusMacroCoverAt(gMKm + vec2(genusMacroDriftU.w, genusMacroDriftV.w), genusMacroLane[3]));',
-    '    vec4 gMS = vec4(genusMacroLutAt(gMC.x, 0), genusMacroLutAt(gMC.y, 1), genusMacroLutAt(gMC.z, 2), genusMacroLutAt(gMC.w, 3));',
-    '    gMS = pow(gMS, weatherExponents);',
-    '    vec4 gLin = clamp((localWeather - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), 0.0, 1.0);',
-    '    // 높은 거시 문턱(gMS)에서 선형 절단으로 사라진 타일 순위 지수(d = u^2)의 얇은 테두리 꼬리를 복원해 수직 상자 절벽을 막되,',
-    '    // 실털·새털 권운(genusWisp 가 큰 레인)은 1.85 거듭제곱으로 가느다란 꼬리가 잘려 나가지 않도록 1.12 로 완화하고,',
-    '    // 국소 거시 운량(gMC)이 포화(1.0)에 가까울수록 시트 내부 골짜기가 파여 구멍이 나지 않도록 감마를 1.0 으로 연속 완화합니다.',
-    '    vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(genusWisp, vec4(0.0), vec4(1.0)));',
-    '    vec4 gMacroEdgePow = mix(vec4(1.0), gEdgeTargetPow, clamp(gMS * 1.25, 0.0, 1.0) * (vec4(1.0) - smoothstep(vec4(0.72), vec4(0.96), gMC)));',
-    '    localWeather = pow(gLin, gMacroEdgePow);',
-    '  }',
-  ].join('\n'));
-  mat.fragmentShader = src;
-  mat.uniforms.genusMacroTexOn = { value: 0 };
-  mat.uniforms.genusMacroTexAB = { value: null };
-  mat.uniforms.genusMacroMix = { value: 0 };
-  mat.uniforms.genusMacroExtentKm = { value: 768 };
-  mat.uniforms.genusMacroLane = { value: new Matrix4() };
-  mat.uniforms.genusMacroLutU = { value: macroLutVectors(null) };
-  mat.uniforms.genusMacroDriftU = { value: new Vector4() };
-  mat.uniforms.genusMacroDriftV = { value: new Vector4() };
-  mat.needsUpdate = true;
-}
 
 /** 거시 격자 텍스처(R 저·G 중·B 상·A 1; 없는 층은 1 = 타일 그대로). 행 = 북쪽으로 증가(macroField 과 같음, flipY 없음). */
 export function makeMacroTextureFromBytes(n: number, data: Uint8Array): DataTexture {

@@ -28,58 +28,6 @@ function directions(seed: number): Vector4[] {
   return out;
 }
 
-export function patchBillowShader(mat: PatchableMaterial): void {
-  let src = mat.fragmentShader;
-  for (const a of [ST_GENUS, MIX_ANCHOR, MEDIA_ANCHOR]) if (!src.includes(a)) throw new Error('cloudBillow: shader anchor missing — ' + a.trim().slice(0, 50));
-  // 균일변수는 sampleWeather 보다 앞(구조체 자리)에 선언
-  src = src.replace(ST_GENUS, `uniform float billowOn;\nuniform vec4 billowLanes;\nuniform vec4 billowP;\nuniform vec4 billowDir[${N}];\n` + 'struct WeatherSample {\n  vec4 heightFraction;\n  vec4 density;\n  vec4 depth;\n  vec4 sd;\n};');
-  // 자르기 전 부호 있는 값(경계면 = 0, 속 = 양수)을 남기고, 혹이 바깥으로 솟을 자리만큼 건너뛰기용 밀도를 부풀림
-  src = src.replace(MIX_ANCHOR, MIX_ANCHOR + [
-    '',
-    '  weather.sd = (localWeather - (vec4(1.0) - gHs)) * genusEdge;',
-    '  if (billowOn > 0.5 && billowP.w < 0.5) weather.density = max(weather.density, clamp(weather.sd + billowLanes * billowP.y, 0.0, 1.0) * genusOn * step(vec4(1.0 / 512.0), localWeather));',
-  ].join('\n'));
-  const decl = [
-    '// 혹 장: 단계 j 의 파장 billowP.x·2^(−j) m. 발자국 foot(m) 가 λ/4 를 넘으면 그 단계를 줄임.',
-    'float billowField(vec3 q, float foot) {',
-    '  float b = 0.0, lam = billowP.x, amp = 0.6;',
-    '  for (int j = 0; j < 3; j++) {',
-    '    float fade = 1.0 - smoothstep(0.25 * lam, 0.5 * lam, foot);',
-    '    if (fade > 0.0) {',
-    '      float k = 6.2831853 / lam, f = 0.0;',
-    `      for (int m = 0; m < ${PER}; m++) { vec4 d = billowDir[j * ${PER} + m]; f += cos(k * dot(d.xyz, q) + d.w); }`,
-    `      b += fade * amp * (2.0 * abs(f) * ${(1 / Math.sqrt(PER / 2)).toFixed(6)} - 1.5958);`,
-    '    }',
-    '    lam *= 0.5; amp *= 0.55;',
-    '  }',
-    '  return b;',
-    '}',
-    '',
-  ].join('\n');
-  src = src.replace('vec4 getLayerDensity', decl + 'vec4 getLayerDensity');
-  src = src.replace(MEDIA_ANCHOR, MEDIA_ANCHOR + [
-    '  if (billowOn > 0.5 && any(greaterThan(billowLanes, vec4(0.0)))) {',
-    '    vec4 bNear = billowLanes * step(vec4(-billowP.y), weather.sd) * step(weather.sd, vec4(1.0 + billowP.y));',
-    '    if (any(greaterThan(bNear, vec4(0.0)))) {',
-    '      float bFoot = genusTexelM * exp2(mipLevel);',
-    '      vec3 bd = position - genusOrigin;',
-    '      float bz = dot(bd, normalize(position));',
-    '      float bB = billowField(vec3(dot(bd, genusEast), dot(bd, genusNorth), bz), bFoot);',
-    '      vec4 bH = smoothstep(vec4(0.05), vec4(0.3), weather.heightFraction);',
-    '      // 깎기 꼴(billowP.w 1): 혹 사이 골만 파고 바깥으로 솟지 않음 — 솟기 꼴은 약한 칸에 새 조각 구름을 만듦(3차 판정)',
-    '      float bV = billowP.w > 0.5 ? min(bB, 0.0) : bB;',
-    '      vec4 bBaseScale = weather.density / max(clamp(weather.sd, 0.0, 1.0), vec4(1e-4));',
-    '      density = mix(density, clamp(weather.sd + billowP.y * bV * bH - billowP.z, 0.0, 1.0) * clamp(bBaseScale, 0.0, 1.0), bNear);',
-    '    }',
-    '  }',
-  ].join('\n') + '\n');
-  mat.fragmentShader = src;
-  mat.uniforms.billowOn = { value: 0 };
-  mat.uniforms.billowLanes = { value: new Vector4() };
-  mat.uniforms.billowP = { value: new Vector4(400, 0.5, 0, 0) };
-  mat.uniforms.billowDir = { value: directions(1) };
-  mat.needsUpdate = true;
-}
 
 export interface BillowParams {
   /** 가장 큰 혹 파장(m) */
