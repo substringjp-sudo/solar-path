@@ -11,6 +11,7 @@
     "verify:structure": "node tools/audit/verify-structure.js",
     "verify:sky": "node tools/shader-preview/run-all.js",
     "compare:clouds": "node tools/audit/compare-cloud-engines.js",
+    "compare:terrain-aerial": "node tools/audit/terrain-lut-aerial-ab.js",
     "send-emails": "node functions/send-bulk.js",
     "build:apk": "eas build -p android --profile preview --local --output=./app-release.apk",
     "build:install": "bash ./build-and-install.sh",

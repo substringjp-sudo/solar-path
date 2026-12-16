@@ -50,6 +50,7 @@ import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { computeBiomeProfile } from '../../engine/terrain/biomeProfile';
+import { getTerrainAerialLut } from '../../engine/atmosphere/terrainAerialLut';
 
 export interface SkySurfaceUniformsContext {
   cachedSkyMeanRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;
@@ -123,6 +124,8 @@ export function syncDemAndSeaUniformsImpl(
     weatherRef,
     metarRef,
     terrainFieldRef,
+    eyeHeightRef,
+    rendererRef,
     farHorizonFieldRef,
     buildingFieldRef,
     seaPlaneRef,
@@ -267,6 +270,16 @@ export function syncDemAndSeaUniformsImpl(
     if (tu.uCityTimeScale) tu.uCityTimeScale.value = cityTimeScale;
     if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
     if (tu.uObsElevM) tu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
+    // §대기통합2: 지형 공기원근 LUT A/B(기본 끔). LUT 는 볼륨 하늘 엔진이 만든 것을 그대로 읽음.
+    const lutsNow = skySettingsRef.current.terrainLutAerial ? (volRef.current?.atmosphereLuts?.() ?? null) : null;
+    const rdr = rendererRef.current;
+    if (lutsNow && rdr) {
+      const bake = getTerrainAerialLut(rdr);
+      bake.update(lutsNow, sunAltRef.current, (simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 2));
+      tf.setLutAerial(true, bake.texture);
+    } else {
+      tf.setLutAerial(false, null);
+    }
   }
 
   if (buildingFieldRef.current) {

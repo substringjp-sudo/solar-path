@@ -63,6 +63,8 @@ export interface SkySettings {
   /** 샌드박스 수동 노출 보정(EV, 0 = 해 30° 맑은 하늘 기준). 설정 창 슬라이더, 저장됨. */
   sandboxExposureEv?: number;
   diagRawTerrain?: boolean;
+  /** 실험(기본 끔): 지형 공기원근을 하늘·구름과 같은 Bruneton LUT 로 — A/B 판정용. 볼륨 하늘이 없으면 효과 없음. */
+  terrainLutAerial?: boolean;
   volumetricClampInscatter?: boolean;
   volumetricIrradianceLogMu?: boolean;
   cameraVolumetric?: boolean;

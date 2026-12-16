@@ -277,6 +277,11 @@ export async function createVolumetricScene(
     },
     setResolutionScale: s => { clouds.resolutionScale = s; customCloudPass.setSize(vst.viewW, vst.viewH, s); if (opt.cloudEngine === 'custom') shrinkTakramBuffers(); updateLod(); },
     resolutionScale: () => clouds.resolutionScale,
+    atmosphereLuts: () => {
+      const a = aerial as unknown as { transmittanceTexture: Texture | null; irradianceTexture: Texture | null; scatteringTexture: Texture | null; singleMieScatteringTexture: Texture | null; atmosphere: { bottomRadiusM: number; topRadiusM: number } };
+      if (!a.transmittanceTexture || !a.scatteringTexture || !a.irradianceTexture || !a.singleMieScatteringTexture) return null;
+      return { transmittance: a.transmittanceTexture, irradiance: a.irradianceTexture, scattering: a.scatteringTexture, singleMie: a.singleMieScatteringTexture, earthRadiusM: a.atmosphere.bottomRadiusM, atmosTopM: a.atmosphere.topRadiusM };
+    },
     surfaceFogExtinctionKm: () => {
       const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
       const hazeOnV = Number(au.get('hazeOn')?.value ?? 0) > 0.5;

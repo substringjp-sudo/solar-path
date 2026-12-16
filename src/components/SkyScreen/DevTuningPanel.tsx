@@ -186,6 +186,7 @@ const VolumetricPerfRow: React.FC = () => {
   const cloudSpeed = useCelestialStore(s => s.skySettings.volumetricCloudSpeed ?? 1);
   const expoMetered = useCelestialStore(s => (s.skySettings.volumetricExposureMode ?? 'metered') === 'metered');
   const diagRaw = useCelestialStore(s => !!s.skySettings.diagRawTerrain);
+  const lutAerial = useCelestialStore(s => !!s.skySettings.terrainLutAerial);
   const sheetDiff = useCelestialStore(s => s.skySettings.volumetricSheetDiffuse ?? true);
   const clampIn = useCelestialStore(s => s.skySettings.volumetricClampInscatter ?? true);
   const logMu = useCelestialStore(s => s.skySettings.volumetricIrradianceLogMu ?? true);
@@ -303,6 +304,10 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 진단: 대기를 입히지 못한 원래 지형 화소를 분홍으로(기본 끔) */}
         <TouchableOpacity onPress={() => set({ diagRawTerrain: !diagRaw })} style={chip(diagRaw)}>
           <Text style={styles.volChipText}>지형 대기 진단</Text>
+        </TouchableOpacity>
+        {/* 실험: 지형 공기원근을 하늘·구름과 같은 대기 LUT 로(기본 끔, A/B) */}
+        <TouchableOpacity onPress={() => set({ terrainLutAerial: !lutAerial })} style={chip(lutAerial)}>
+          <Text style={styles.volChipText}>지형 LUT 공기원근</Text>
         </TouchableOpacity>
         {/* 판 구름·흐린 날 채우기에 구름을 뚫고 흩어져 내려오는 햇빛(두-흐름, 기본 켬) */}
         <TouchableOpacity onPress={() => set({ volumetricSheetDiffuse: !sheetDiff })} style={chip(sheetDiff)}>

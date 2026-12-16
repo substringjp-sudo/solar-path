@@ -8,6 +8,7 @@ import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, TERRAIN_NOISE_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
+import { terrainAerialFetchGlsl } from '../atmosphere/brunetonAerialGlsl';
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
 export const FIELD_VERT = /* glsl */ `
 precision highp float;
@@ -239,6 +240,10 @@ ${demGlsl('demFar')}
 ${CLOUD_SHADOW_GLSL}
 ${TERRAIN_NOISE_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
+// §대기통합2 — 하늘·구름과 같은 Bruneton LUT 로 공기원근(uUseLutAerial=1 일 때만 읽음)
+uniform float uUseLutAerial;
+uniform sampler3D tTerrainAerial;   // 구운 표 하나(샘플러 16/16) — terrainAerialLut.ts
+${terrainAerialFetchGlsl('tTerrainAerial')}
 uniform float uBlendInner;    // 촘촘→성김 넘기기를 시작하는 반지름 비율
 uniform float uDepthOnly;     // 1 이면 깊이만 기록(볼륨 하늘 시 LAYER_MID 용) — 조명·노이즈 조기 종료
 uniform float uShoreOverlapM; // 물가에서 겹쳐 그릴 폭 (m). 0 이면 예전처럼 딱 맞닿음
@@ -1669,7 +1674,16 @@ void main() {
     //   멀리 있는 산은 하늘에 잦아들 뿐 하늘보다 밝아질 수 없습니다. 물의 되비침(SeaPlane)이 같은 까닭으로
     //   이 배수를 미리 나누고 있습니다. 표면 몫(조도 × 알베도)은 예전 그대로 노출·순응을 받습니다.
     float hazeScale = uHazeSkyScale > 0.5 ? 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg)) : 1.0;
-    col = col * T + haze * (1.0 - T) * hazeScale;
+    if (uUseLutAerial > 0.5) {
+      // LUT: 투과율·산란 비율(채널별)은 Bruneton, 끝색·노출은 위의 지면 하늘(haze). 날씨 연무 초과분은 옛 식 비율로 얹음.
+      vec3 tL, fracL;
+      vec3 dirL = normalize(vViewDir);
+      vec3 sunL = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
+      terrainAerialFetch(dirL, vDistM * 0.001, sunL, tL, fracL);
+      col = col * tL + haze * fracL * hazeScale;
+    } else {
+      col = col * T + haze * (1.0 - T) * hazeScale;
+    }
   }
 
   gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), 1.0);

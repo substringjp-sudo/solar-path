@@ -1,0 +1,146 @@
+/**
+ * 지형 공기원근 LUT A/B 하네스 진입점 — 합성 산맥 DEM(Terrarium 타일을 캔버스로 만듦) 위에 실제 TerrainField 를 그리고
+ * `uUseLutAerial` 0(옛 atm_* 해석식) 대 1(Bruneton LUT)을 같은 시점에서 비교합니다. 실제 앱 셰이더 문자열 그대로.
+ * 결과는 window.__out = [{ label, a(dataURL), b(dataURL), stats }].
+ */
+import * as THREE from 'three';
+import { clearDemCache, loadDemPatch } from '../../../src/utils/terrain/demTiles';
+import { createTerrainField, updateTerrainFieldEye, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS, FIELD_SPOKES } from '../../../src/engine/scene/TerrainField';
+import { NativeAtmosphereLutGenerator } from '../../../src/engine/atmosphere/atmosphereLutGenerator';
+import { AtmosphereParameters } from '../../../src/engine/atmosphere/atmosphereParameters';
+import { getTerrainAerialLut } from '../../../src/engine/atmosphere/terrainAerialLut';
+
+const LAT = 37.0, LON = 127.0, EYE = 1.6;
+const q = new URLSearchParams(location.search);
+const W = Number(q.get('w') || 360), H = Number(q.get('h') || 240);
+const errors: string[] = [];
+const oe = console.error; console.error = (...a: unknown[]) => { errors.push(a.join(' ')); oe(...a); };
+window.addEventListener('error', e => errors.push(String(e.message)));
+
+// ── 합성 DEM: 관측자 주변은 완만, 3~45 km 에 산맥(여러 겹 능선) ───────────────
+const TILE_PX = 256;
+function mercTile(lat: number, lon: number, z: number) {
+  const n = 2 ** z, r = lat * Math.PI / 180;
+  return { x: (lon + 180) / 360 * n, y: (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n };
+}
+const hash = (x: number, y: number) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+const vnoise = (x: number, y: number) => {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  return (hash(xi, yi) * (1 - u) + hash(xi + 1, yi) * u) * (1 - v) + (hash(xi, yi + 1) * (1 - u) + hash(xi + 1, yi + 1) * u) * v;
+};
+function heightAt(xm: number, ym: number): number {
+  const d = Math.hypot(xm, ym);
+  const ridge = 1 - Math.abs(2 * vnoise(xm / 9000 + 7, ym / 9000 + 3) - 1);
+  const fine = vnoise(xm / 1500, ym / 1500) * 0.35 + vnoise(xm / 400, ym / 400) * 0.1;
+  const rise = Math.min(1, Math.max(0, (d - 2500) / 14000));
+  return 30 + rise * (260 + ridge * ridge * 1500 + fine * 500) + (1 - rise) * fine * 25;
+}
+const tileCache = new Map<string, string>();
+function tileUrl(z: number, tx: number, ty: number): string {
+  const key = `${z}/${tx}/${ty}`;
+  const hit = tileCache.get(key); if (hit) return hit;
+  const c = document.createElement('canvas'); c.width = c.height = TILE_PX;
+  const g = c.getContext('2d')!; const img = g.createImageData(TILE_PX, TILE_PX);
+  const o = mercTile(LAT, LON, z);
+  const spanM = 40075016.686 * Math.cos(LAT * Math.PI / 180) / 2 ** z;
+  for (let j = 0; j < TILE_PX; j++) for (let i = 0; i < TILE_PX; i++) {
+    const xm = (tx + (i + 0.5) / TILE_PX - o.x) * spanM, ym = (ty + (j + 0.5) / TILE_PX - o.y) * spanM;
+    const v = heightAt(xm, ym) + 32768;
+    const k = (j * TILE_PX + i) * 4;
+    img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v) % 256; img.data[k + 2] = Math.floor((v - Math.floor(v)) * 256); img.data[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const url = c.toDataURL('image/png'); tileCache.set(key, url); return url;
+}
+
+async function main() {
+  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+  const loadTexture = (u: string) => new Promise<THREE.Texture>((res, rej) => { new THREE.TextureLoader().load(u, res, undefined, rej); });
+
+  clearDemCache();
+  const patch = await loadDemPatch(LAT, LON, 3000, { renderer, loadTexture, block: 3, tileUrl });
+  const maskPatch = await loadDemPatch(LAT, LON, 60000, { renderer, loadTexture, block: 3, tileUrl });
+  if (!patch || !maskPatch) throw new Error('DEM 패치 없음');
+
+  const params = new AtmosphereParameters();
+  const gen = new NativeAtmosphereLutGenerator(renderer);
+  await gen.update();
+  const t = gen.textures;
+  const luts = { transmittance: t.transmittanceTexture, irradiance: t.irradianceTexture, scattering: t.scatteringTexture, singleMie: t.singleMieScatteringTexture, earthRadiusM: params.bottomRadiusM, atmosTopM: params.topRadiusM };
+
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(50, W / H, 0.1, 2000); cam.position.set(0, 0, 0);
+  const field = createTerrainField({ patch, eyePatch: patch, farPatch: maskPatch, eyeHeightM: EYE, farM: FAR_FIELD_FAR_M, rings: FIELD_RINGS + FAR_FIELD_RINGS, spokes: FIELD_SPOKES });
+  field.mesh.renderOrder = -0.48; scene.add(field.mesh); updateTerrainFieldEye(field, cam);
+  const atmosphere = { betaMie: 0.08, angstrom: 1.3, elevScale: 1.0, ozoneDU: 330 };
+
+  const grab = () => canvas.toDataURL('image/png');
+  const readPix = () => {
+    const gl = renderer.getContext() as WebGL2RenderingContext; const b = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, b); return b;
+  };
+  const SCEN = [
+    { label: '한낮 45° · 해 쪽', alt: 45, az: 100, look: 100, expo: 6.0, irr: [1.0, 1.0, 1.0] },
+    { label: '한낮 45° · 해 반대', alt: 45, az: 100, look: 280, expo: 6.0, irr: [1.0, 1.0, 1.0] },
+    { label: '새벽 3° · 해 쪽', alt: 3, az: 100, look: 100, expo: 1.0, irr: [0.169, 0.18, 0.154] },
+    { label: '새벽 3° · 해 반대', alt: 3, az: 100, look: 280, expo: 1.0, irr: [0.169, 0.18, 0.154] },
+    { label: '일몰 직후 -2° · 해 쪽', alt: -2, az: 100, look: 100, expo: 1.0, irr: [0.02, 0.025, 0.04] },
+  ];
+  // 구운 표 직접 점검(해 45°, 눈 1.6m): mu 층 하나의 거리별 T / frac
+  const dbg: Record<string, unknown> = {};
+  {
+    const bk = getTerrainAerialLut(renderer); bk.update(luts, 45, EYE);
+    const tgt = (bk as unknown as { target: THREE.WebGLRenderTarget }).target;
+    for (const z of [2, 5, 9]) {
+      renderer.setRenderTarget(tgt, z);
+      const px = new Uint16Array(96 * 24 * 4);
+      renderer.readRenderTargetPixels(tgt, 0, 0, 96, 24, px as unknown as Uint8Array);
+      const half = (h: number) => { const e = (h >> 10) & 31, m = h & 1023, sg = h >> 15 ? -1 : 1; return e === 0 ? sg * m * 2 ** -24 : sg * (1 + m / 1024) * 2 ** (e - 15); };
+      const row = (y: number, x: number) => [0, 1, 2].map(c => +half(px[(y * 96 + x) * 4 + c]).toFixed(3));
+      dbg['z' + z] = { T_d: [0, 5, 15, 30, 47].map(x => ({ x, T: row(12, x), F: row(12, x + 48) })) };
+      renderer.setRenderTarget(null);
+    }
+  }
+  const out: unknown[] = [];
+  for (const s of SCEN) {
+    const u = field.material.uniforms;
+    u.uSurfaceIrr.value.set(s.irr[0], s.irr[1], s.irr[2]);
+    u.uSunRadiance.value.set(s.alt > 0 ? 0.12 * s.expo : 0, s.alt > 0 ? 0.1 * s.expo : 0, s.alt > 0 ? 0.08 * s.expo : 0);
+    u.uExposure.value = s.expo / 6.0 > 0 ? 1.0 : 1.0;
+    u.uSunAltDeg.value = s.alt; u.uSunAltRad.value = s.alt * Math.PI / 180; u.uSunAzRad.value = s.az * Math.PI / 180;
+    u.uBeta.value = atmosphere.betaMie; u.uAngstrom.value = atmosphere.angstrom; u.uElevScale.value = atmosphere.elevScale; u.uOzoneDU.value = atmosphere.ozoneDU;
+    u.uAerial.value = 1;
+    const ar = s.look * Math.PI / 180, pr = 2 * Math.PI / 180;
+    cam.up.set(0, 1, 0); cam.lookAt(Math.sin(ar) * Math.cos(pr), Math.sin(pr), -Math.cos(ar) * Math.cos(pr)); cam.updateMatrixWorld(true);
+    field.bakeSunShadow(renderer);
+    const shots: { url: string; px: Uint8Array }[] = [];
+    for (const on of [false, true]) {
+      if (on) { const bk = getTerrainAerialLut(renderer); bk.update(luts, s.alt, EYE); field.setLutAerial(true, bk.texture); } else field.setLutAerial(false, null);
+      renderer.setClearColor(0x808080, 1); renderer.clear(); renderer.render(scene, cam);
+      shots.push({ url: grab(), px: readPix() });
+    }
+    // 통계: 바뀐 화소 비율, 바뀐 화소의 평균 |ΔRGB|, 평균 휘도 변화, 파랑/빨강 비 변화(색조)
+    const [A, B] = [shots[0].px, shots[1].px];
+    let changed = 0, d = 0, la = 0, lb = 0, ra = 0, ba = 0, rb = 0, bb = 0, n = 0;
+    for (let i = 0; i < W * H; i++) {
+      const k = i * 4; const isTerrain = !(A[k] === 128 && A[k + 1] === 128 && A[k + 2] === 128) || !(B[k] === 128 && B[k + 1] === 128 && B[k + 2] === 128);
+      if (!isTerrain) continue; n++;
+      const dd = Math.abs(A[k] - B[k]) + Math.abs(A[k + 1] - B[k + 1]) + Math.abs(A[k + 2] - B[k + 2]);
+      if (dd > 3) { changed++; d += dd / 3; }
+      la += 0.2126 * A[k] + 0.7152 * A[k + 1] + 0.0722 * A[k + 2]; lb += 0.2126 * B[k] + 0.7152 * B[k + 1] + 0.0722 * B[k + 2];
+      ra += A[k]; ba += A[k + 2]; rb += B[k]; bb += B[k + 2];
+    }
+    out.push({ label: s.label, a: shots[0].url, b: shots[1].url, stats: {
+      지형화소: n, 바뀐비율: +(changed / Math.max(1, n)).toFixed(3), 바뀐화소_평균차: +(d / Math.max(1, changed)).toFixed(2),
+      휘도A: +(la / Math.max(1, n)).toFixed(1), 휘도B: +(lb / Math.max(1, n)).toFixed(1),
+      색조A_BR: +(ba / Math.max(1, ra)).toFixed(3), 색조B_BR: +(bb / Math.max(1, rb)).toFixed(3),
+    } });
+  }
+  const gl = renderer.getContext();
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, scen: out };
+  document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
+}
+main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });
