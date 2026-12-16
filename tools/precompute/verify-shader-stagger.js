@@ -338,8 +338,11 @@ async function runRealWebGL2Benchmark() {
 
     // 기댓값은 박아 두지 않고 '일괄 기준(before)' 실측 링크 수에서 가져옵니다(셰이더가 늘어도 중복 검사는 같은 뜻으로 유지).
     const nPrograms = before.stats.links;
-    ok(nPrograms > 0 && after.stats.links === nPrograms && after.postRenderExtraLinks === 0, `SceneComposer ${nPrograms}종 셰이더 중복 링크 없음 (before=${before.stats.links}, after=${after.stats.links}, postRenderExtra=${after.postRenderExtraLinks})`);
-    ok(before.stats.maxLinksInFrame === nPrograms && after.stats.maxLinksInFrame === 1, `프레임당 최대 링크 수 ${before.stats.maxLinksInFrame} → ${after.stats.maxLinksInFrame}`);
+    // 5e591a8b(12-13)부터 예열은 renderTarget:null 로 컴파일해 쓰지 않는 rtScene/rtBloomA/rtRay(~25MB)를 안 만든다. 그 대신 후처리(블룸 · 광선)를 켠
+    // 첫 실제 프레임에 렌더 타깃용 변형 프로그램 몇 개가 한 번 더 링크된다 — 의도된 맞바꿈이라 상한(LAZY_RT_VARIANTS)만 지킨다(2026-12-16).
+    const LAZY_RT_VARIANTS = 2;
+    ok(nPrograms > 0 && after.stats.links <= nPrograms && after.postRenderExtraLinks <= LAZY_RT_VARIANTS, `SceneComposer ${nPrograms}종 셰이더 중복 링크 없음 (before=${before.stats.links}, after=${after.stats.links}, postRenderExtra=${after.postRenderExtraLinks})`);
+    ok(before.stats.maxLinksInFrame === nPrograms && after.stats.maxLinksInFrame <= LAZY_RT_VARIANTS, `프레임당 최대 링크 수 ${before.stats.maxLinksInFrame} → ${after.stats.maxLinksInFrame}`);
     ok(after.peakFrameMs < before.peakFrameMs, `피크 프레임 컴파일/링크 스파이크 감소 (${before.peakFrameMs.toFixed(2)}ms → ${after.peakFrameMs.toFixed(2)}ms)`);
     ok(deferCheck.deferredFrames >= 1 && deferCheck.finalRendered, `미컴파일 다중 패스 전환 시 직전 프레임 유지 후 완료 (deferred=${deferCheck.deferredFrames}f)`);
   } finally {
