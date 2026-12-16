@@ -43,7 +43,7 @@
 - [~] 구름 그림자 → GPU 밀도장 기반: `gpuGroundShadow`(매크로 운량장 · CPU 지도와 같은 식 · 기본 꺼짐 '땅 구름그림자 GPU', `c5da0db1`) ✓ · 값 일치 측정 ✗ · 프레임마다 갱신(지금은 구름 재빌드 주기) ✗ · 매크로 없을 때 CPU 지도 폴백 ✗
 
 ## 3단계 — 지형 · 기후 결합
-- [ ] 높이 자료(DEM) 단일화: 엔진의 지형 서비스 하나(베이커 · 클립맵 · 기상 PDE · 성장 · 원거리 일사 공유)
+- [~] 높이 자료(DEM) 단일화 — **1차 완료(2026-12-16)**: 구름 쪽(기상 PDE · 성장 · 원거리 일사)은 이미 `volumetricScene.setTerrainDem` 하나였고, 지형 · 건물 · 해수면의 `setPatch` 세 줄 되풀이(연결 코드 3곳)를 `engine/terrain/demService.ts`(`createDemService().publish`)로 합침. 남은 것: 건물 전용 `setPatch` 호출 6곳 · `CloudSlab.setDemPatches` · 구름 쪽 `demFarPatch` 를 서비스로 흡수, 베이커가 서비스에서 직접 읽기. 원래 항목: 엔진의 지형 서비스 하나(베이커 · 클립맵 · 기상 PDE · 성장 · 원거리 일사 공유)
 - [ ] 조율 로직을 엔진 안으로: DEM 전달 · 지형 거리 · 그림자 · 지표 날씨 · 노출을 `stepUnifiedFrame` 단계로
 - [ ] 엔진 진입점 통합(지금 4개 + React 이음)
 - [ ] 지표 날씨(젖음 · 적설선)를 성장 시뮬레이션 강수·기온 기반으로

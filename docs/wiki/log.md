@@ -1,3 +1,4 @@
+- 2026-12-16 · DEM 단일화 1차: `engine/terrain/demService.ts` 신설, 지형·건물·해수면 setPatch 세 줄×3곳을 `demService.publish` 로 합침. tsc 0 · verify 24/24.
 - 2026-12-16 · 자원 예산 확인(읽기): 구름 패스 14/16 · 지형 15/16. 3단계 DEM(+1 샘플러)은 아틀라스 없이 가능, 4단계 알베도 전에 2D 장 아틀라스 필요(engine-integration-plan).
 - 2026-12-16 · 안전망 복구 완료: 골든 7종 재기록(live-scene 360 · composer 27 · sky-screen 18 · sky-scene3d 18 · sky-gl 6 · sun-camera 25 · volumetric 96) — 각 재실행 안정, `npm run verify` 24/24 통과(처음으로). 다음: 자원 예산 확인 → 3단계.
 - 2026-12-16 · 안전망 복구 1/2: ① structure 동결 상한 현재 크기로 재기록(109건 위반 → 통과, 큰 파일 쪼개기는 마지막 안정화로) ② shader-stagger: 12-13(`5e591a8b`)부터 예열이 renderTarget:null 이라 후처리 첫 프레임에 변형 2개가 더 링크되는 의도된 맞바꿈 → 검사 상한 2(`LAZY_RT_VARIANTS`)로 고침 17/0 ③ sun-camera 시나리오: 천체 · 타임랩스 설정이 가로 다이얼로 바뀌어 글자 버튼이 없어짐 → testID 클릭으로 수정(25장면 렌더는 됨, 골든 25/25 다름 = 12-11 이후 UI 변경). 골든 재기록은 다음.

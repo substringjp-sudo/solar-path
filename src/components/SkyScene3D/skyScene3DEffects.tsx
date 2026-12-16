@@ -15,7 +15,7 @@ import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { loadDemPatch, clearDemCache } from '../../utils/terrain/demTiles';
 import { getDemTileUri } from '../../utils/terrain/demTileCache';
-import { createTerrainClipmapManager, type TerrainClipmapManager } from '../../engine/terrain';
+import { createTerrainClipmapManager, createDemService, type TerrainClipmapManager } from '../../engine/terrain';
 import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine/scene/TerrainField';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
@@ -108,6 +108,12 @@ export function useSky3D4(c: C4) {
    */
   /** 눈의 현재 경위도: 조이스틱이 정한 것이 있으면 그것, 없으면 `location`. */
   const isLowSpecMode = (skySettings.pixelArtRows ?? 0) > 0;
+  // DEM 패치는 지형 · 건물 · 해수면에 한 서비스가 한 번에 나눠 줍니다(engine/terrain/demService.ts).
+  const demService = useMemo(() => createDemService({
+    terrain: () => terrainFieldRef.current,
+    building: () => buildingFieldRef.current,
+    sea: () => seaPlaneRef.current,
+  }), [terrainFieldRef, buildingFieldRef, seaPlaneRef]);
   loadDemForRef.current = async (lat, lng, key, isCancelled) => {
     demWantKeyRef.current = key;
     const wantMask = (skySettingsRef.current.pixelArtRows ?? 0) === 0;
@@ -151,9 +157,7 @@ export function useSky3D4(c: C4) {
       // 근거리 DEM이 도착하는 즉시 지형·건물·해수면에 먼저 반영합니다(광역 60km/평탄화 대기 중 공백 방지).
       demPatchRef.current = patch;
       const prevMask = demMaskPatchRef.current;
-      terrainFieldRef.current?.setPatch(patch, patch, prevMask);
-      buildingFieldRef.current?.setPatch(patch, patch, prevMask);
-      seaPlaneRef.current?.setPatch(patch, prevMask);
+      demService.publish(patch, prevMask);
       if (terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
       if (seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       demSerialRef.current += 1;
@@ -179,9 +183,7 @@ export function useSky3D4(c: C4) {
       // 한 격자가 셋을 다 받습니다 — 촘촘한 것, 발밑용(촘촘한 것), 성긴 것.
       // ⚠ 발밑 고도는 **촘촘한** 패치로 짚습니다. 성긴 것으로 읽으면 같은
       //   자리가 10.9m 낮아 이음매에 층계가 생깁니다.
-      terrainFieldRef.current?.setPatch(patch, patch, maskPatch);
-      buildingFieldRef.current?.setPatch(patch, patch, maskPatch);
-      seaPlaneRef.current?.setPatch(patch, maskPatch);
+      demService.publish(patch, maskPatch);
       demSerialRef.current += 1;
       volSettleRef.current = Math.max(volSettleRef.current, 18);
       if (nearBuildingDataRef.current) prefetchTallLandmarks(bldCenterRef.current.lat, bldCenterRef.current.lng);
@@ -365,9 +367,7 @@ export function useSky3D4(c: C4) {
               if (controller.signal.aborted || !terrainFieldRef.current) return;
               if (changed) {
                 const maskPatch = demMaskPatchRef.current;
-                terrainFieldRef.current.setPatch(patch, patch, maskPatch);
-                buildingFieldRef.current?.setPatch(patch, patch, maskPatch);
-                seaPlaneRef.current?.setPatch(patch, maskPatch);
+                demService.publish(patch, maskPatch);
                 demSerialRef.current += 1;
               }
               applyEye();

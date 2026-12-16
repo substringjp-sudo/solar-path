@@ -41,3 +41,10 @@ export {
   computeBiomeProfile,
   type BiomeProfile,
 } from './biomeProfile';
+
+export {
+  createDemService,
+  type DemService,
+  type DemServiceConsumers,
+  type DemPatchConsumer,
+} from './demService';
