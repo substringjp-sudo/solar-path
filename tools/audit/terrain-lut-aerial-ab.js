@@ -139,8 +139,9 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
     const rows = verdict.filter(v => v.면 === '바다_' + m);
     const pass = rows.reduce((a, v) => a + (v.색조 ? 1 : 0) + (v.파랑 ? 1 : 0) + (v.밝기 ? 1 : 0), 0);
     const detail = rows.map(v => `${v.장면.slice(0, 5).trim()} 차${v.더파람 >= 0 ? '+' : ''}${v.더파람} 밝기${v.휘도비}`).join(' | ');
-    summary.새척도요약_바다[m] = { 통과: pass, 항목: detail };
-    console.log('  ', m.padEnd(30), `${pass}/12`, detail);
+    const passR = rows.reduce((a, v) => a + (v.색조 ? 1 : 0) + (v.파랑 ? 1 : 0) + (v.휘도비 <= +(process.env.BRIGHT_RELAX || 1.17) ? 1 : 0), 0);   // 완화 판정(§24-b): 45° 윤슬은 해 반사가 더한 밝기라 하늘 백드롭보다 밝은 게 맞다
+    summary.새척도요약_바다[m] = { 통과: pass, 완화통과: passR, 항목: detail };
+    console.log('  ', m.padEnd(30), `${pass}/12`, `(완화 ${passR}/12)`, detail);
   }
   console.log('\n[능선–하늘 이음] 휘도비(능선/하늘, 1에 가까울수록 이음) · 색차(작을수록 이음)');
   for (const r of out.ridge || []) {
