@@ -14,7 +14,6 @@ import { SkyScene3D } from '../../src/components/SkyScene3D/SkyScene3D';
 import { DevTuningPanel } from '../../src/components/SkyScreen/DevTuningPanel';
 import { VOLUMETRIC_TERRAIN_ALBEDO } from '../../src/engine/scene/TerrainField';
 import { setTerrainLook } from '../../src/engine/scene/terrainLook';
-import { PrecomputedTexturesLoader } from '@takram/three-atmosphere';
 import { MapGlobe } from '../../src/components/IsolineMap/MapGlobe';
 import { PredictionCard } from '../../src/components/SunsetSimulation/PredictionCard';
 import { skyDirection } from '../../src/utils/learn/skyWords';
@@ -68,12 +67,9 @@ if (Q.look) setTerrainLook(Q.look);
 (globalThis as any).__look = setTerrainLook;
 // 장면 요약(저·중·상 종류·τ·출처)을 하네스가 읽습니다 — window.__volStatus().summary (§164 수원 재현).
 (globalThis as any).__volStatus = getVolumetricStatus;
-// atmos:"load" — takram 의 미리 만든 대기 표(3파장)를 읽어 볼륨 하늘을 몇 초 만에 켭니다(SwiftShader 에서 15파장 표는 4~10분).
-// 지형 조명 A/B 처럼 하늘 색의 세부가 중요하지 않은 비교용 — 앱과 같은 색은 이 옵션 없이 돌립니다.
+// atmos:"load" — 자체 Bruneton 대기 표를 3파장 빠른 모드로 생성합니다(SwiftShader 에서 15파장 분광 표 대비 빠름).
 if (Q.atmos === 'load') {
-  (globalThis as any).__volCreateOpts = (renderer: any) => new Promise((res, rej) => {
-    new PrecomputedTexturesLoader({ format: 'binary' }).setType(renderer).load('assets', (t: any) => res({ precomputed: t, spectral: false, effectiveTransmittance: false }), undefined, rej);
-  });
+  (globalThis as any).__volCreateOpts = () => Promise.resolve({ spectral: false, effectiveTransmittance: false });
 }
 
 /**

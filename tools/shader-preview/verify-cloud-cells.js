@@ -116,8 +116,9 @@ function build() {
     const anchor = "vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), localWeather);";
     ok(cells.includes(anchor) && flow.includes(anchor), '앵커(바닥 올리기 문장)가 흐름 패치와 세포 패치에 같은 글자로 있음');
     ok(/'    localWeather = mix\(localWeather, cV, cellAmp\);',\s*'  }',\s*ANCHOR,/.test(cells), '세포 블록이 앵커 바로 앞에 들어감');
-    const iFlow = vs.indexOf('patchFlowShader(clouds.shadowPass'), iCell = vs.indexOf('patchCellShader(clouds.cloudsPass'), iCell2 = vs.indexOf('patchCellShader(clouds.shadowPass');
-    ok(iFlow > 0 && iCell > iFlow && iCell2 > iFlow, '볼륨 장면: 흐름 패치 뒤 두 패스에 세포 패치');
+    const customPass = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/customCloudPass.ts'), 'utf8');
+    const hasNativeCells = customPass.includes('mediump float evalCellLane(') && (customPass.match(/evalCellLane\(pKm \+ vec2\(uDriftKmU\.[xyzw], uDriftKmV\.[xyzw]\)/g) || []).length === 4;
+    ok(hasNativeCells, '자체 구름 패스(customCloudPass): 4레인 모두 evalCellLane 적용');
     // 레인을 넣는 경로는 장면 생성 · 연속 갱신에 더해 품질 설정 재적용(lastInput, 2026-11-26)까지 셋 이상일 수 있음.
     ok((vs.match(/setCellUniforms\(m, cellLanesOf\(/g) || []).length >= 2 && /setCellUniforms\(m, null\)/.test(vs), '장면 두 경로 이상에서 레인을 넣고, 구름 없는 경로에서 끔');
     ok(/cells: true/.test(vs), '기본 켬(VolumetricOptions.cells)');

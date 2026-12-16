@@ -31,7 +31,6 @@
  * 묶기·돌리기: run-tsun.sh(build·run) · run-tsun.js 머리말. 출력은 run-tsun.js 가 씀(이 파일은 돌려주기만).
  */
 import { Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector3, WebGLRenderer, type PerspectiveCamera, type Texture, type WebGLRenderTarget } from 'three';
-import { PrecomputedTexturesLoader } from '@takram/three-atmosphere';
 import { ToneMappingMode } from 'postprocessing';
 import { autoExposure, createVolumetricScene, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
 import { sunPosition } from '../../../src/utils/astronomy/solarPosition';
@@ -151,9 +150,7 @@ const fnvHash = (s: string) => C.fnv(s) + ':' + s.length;
 (async () => {
   try {
     const t0 = performance.now();
-    const precomputed = Q.get('atmos') === 'load'
-      ? await new Promise<Record<string, unknown>>((res, rej) => new PrecomputedTexturesLoader({ format: 'binary' }).setType(renderer).load('assets', t => res(t as unknown as Record<string, unknown>), undefined, rej))
-      : undefined;
+    const precomputed = undefined;
     const vol = await createVolumetricScene(renderer, W, H, {
       genus: true, celestial: Q.get('celestial') === '1', precomputed,
       spectral: Q.get('spectral') !== '0', effectiveTransmittance: Q.get('efft') !== '0',

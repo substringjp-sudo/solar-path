@@ -9,6 +9,7 @@ const os = require('os');
 const Module = require('module');
 const cp = require('child_process');
 
+globalThis.__DEV__ = true;
 const root = path.join(__dirname, '../..');
 const ts = require(path.join(root, 'node_modules/typescript'));
 
@@ -193,7 +194,7 @@ async function runRealWebGL2Benchmark() {
     'npx',
     [
       'esbuild', entry, '--bundle', '--format=iife', '--platform=browser',
-      '--define:__DEV__=false', '--loader:.png=empty',
+      '--define:__DEV__=true', '--loader:.png=empty',
       `--alias:three=${path.join(root, 'node_modules/three/build/three.module.js')}`,
       `--alias:react-native=${stub}`,
       `--alias:expo=${stub}`,

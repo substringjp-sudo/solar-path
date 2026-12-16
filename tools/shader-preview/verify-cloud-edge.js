@@ -62,8 +62,9 @@ function build() {
 
   console.log('\n[5] 장면');
   const scene = ['volumetricScene','volumetricSceneCore','volumetricSceneShared','volumetricSceneSetup','volumetricSceneBake','volumetricSceneWeather','volumetricSceneScene'].map(n => fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
-  const iCell = scene.indexOf('patchCellShader(clouds.shadowPass'), iEdge = scene.indexOf('patchEdgeShader(clouds.cloudsPass');
-  ok(iCell > 0 && iEdge > iCell && scene.includes('patchEdgeShader(clouds.shadowPass'), '세포 다음, 두 패스 모두');
+  const customPass = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/customCloudPass.ts'), 'utf8');
+  const hasNativeEdge = customPass.includes('uniform sampler2D tNoiseTile;') && (customPass.match(/textureLod\(tNoiseTile, eUv, 0\.0\)\.a/g) || []).length === 4;
+  ok(hasNativeEdge, '자체 구름 패스(customCloudPass): tNoiseTile.a 가장자리 거칠기 4레인 적용');
   ok(/edgeRough: EDGE_ROUGH_DEFAULT/.test(scene), '기본 세기 EDGE_ROUGH_DEFAULT');
   ok(/setEdgeRough\(m as never, opt\.genus \? opt\.edgeRough : 0\)/.test(scene), '종류 모형이 꺼지면 0');
 

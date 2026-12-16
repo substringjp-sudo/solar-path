@@ -13,8 +13,7 @@ const OUT = path.join(ROOT, '.harness/sun');
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, 'entry.ts'), `
 import { Matrix4, Vector3 } from 'three';
-import { getSunDirectionECEF } from '@takram/three-atmosphere';
-import { Ellipsoid, Geodetic, radians } from '@takram/three-geospatial';
+import { getSunDirectionECEF, Ellipsoid, Geodetic, radians } from '${ROOT}/src/engine/atmosphere/geospatial';
 const [lat, lon, h, ...isos] = process.argv.slice(2);
 const pos = new Geodetic(radians(+lon), radians(+lat), +h).toECEF();
 const nue = Ellipsoid.WGS84.getNorthUpEastFrame(pos, new Matrix4());

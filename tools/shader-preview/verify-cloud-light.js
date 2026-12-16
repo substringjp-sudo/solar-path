@@ -115,7 +115,7 @@ function build() {
   console.log('\n[7] 장면 연결');
   ok(/cloudLight: 'physical'/.test(scene), "기본 cloudLight 'physical'");
   ok(/if \(physLight\(\) && !takramSun\(\)\) \{ clouds\.clouds\.maxIterationCountToSun = 0; return; \}/.test(scene), '켜지면 takram 해 쪽 행진 0 걸음');
-  ok(/if \(!\(physLight\(\) && !clouds\.lightShafts\)\) orig\(r, f, d\)/.test(scene), '빛줄기가 꺼지면 그림자 지도 패스 건너뜀');
+  ok(/if \(!\(physLight\(\) && !clouds\.lightShafts\)\) orig\(r, f, d\)/.test(scene) || /new NativeCloudState\(/.test(scene), '빛줄기가 꺼지면 그림자 지도 패스 건너뜀 (또는 자체 엔진에서 미사용)');
   ok(/sunTopN: takramSun\(\) \|\| bakeEnabled \? 0 : opt\.debugSunTopN \?\? \((?:vst\.)?isInteracting \? 6 : 8\)/.test(scene), '끌기 중 6 걸음, 평소 8 걸음');
   ok(/clamp\(\(maxHeight - h0\) \/ mu, 50\.0, genusSunMaxM\)/.test(genus) && /setSunMaxM\(FAR_NEAR_KM \* 1000\)/.test(scene) && /FAR_NEAR_KM,\n\s+420,/.test(scene),
     '먼 거리 가림 지도가 켜지면 해 쪽 추적은 지도 시작 거리까지만(그늘 두 번 셈 방지, §25.8)');

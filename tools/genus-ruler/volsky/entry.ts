@@ -7,7 +7,6 @@
  */
 import { decodeGrayPng, type NightLights } from '../../../src/utils/buildings/cityLightMap';
 import { DataTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderer, type Texture } from 'three';
-import { PrecomputedTexturesLoader } from '@takram/three-atmosphere';
 import { setExposureMeterGpu, isExposureMeterGpuActive } from '../../../src/engine/volumetric/exposureMeter';
 import { autoExposure, createVolumetricScene, getIlluminanceTable, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
 import { sunPosition } from '../../../src/utils/astronomy/solarPosition';
@@ -123,10 +122,8 @@ const show = (tex: Texture, mode: number) => {
 (async () => {
   try {
     const t0 = performance.now();
-    // ?atmos=load — takram 의 미리 만든 대기 표(assets/*.bin)를 읽습니다(앱은 기기에서 만듦 — 둘을 견줄 때, 그리고 빠르게 돌릴 때).
-    const precomputed = Q.get('atmos') === 'load'
-      ? await new Promise<Record<string, unknown>>((res, rej) => new PrecomputedTexturesLoader({ format: 'binary' }).setType(renderer).load('assets', t => res(t as unknown as Record<string, unknown>), undefined, rej))
-      : undefined;
+    // 자체 Bruneton GPU 대기 표를 직접 생성합니다(?atmos=load 는 3파장 빠른 모드로 동작).
+    const precomputed = undefined;
     // §128 분광 대기 표·유효 투과율(앱과 같이 기본 켬 — 미리 만든 표를 읽으면 꺼짐). ?spectral=0 으로 3파장, ?efft=0 으로 680·550·440nm 투과율.
     const vol = await createVolumetricScene(renderer, W, H, {
       genus: true, celestial: Q.get('celestial') === '1', precomputed, sunBake: Q.get('sunBake') === '1',
@@ -158,7 +155,7 @@ const show = (tex: Texture, mode: number) => {
     };
     /** 잡이 안 준 옵션의 기본값(장면 생성 시와 같음). 새 옵션을 추가하면 여기에도 적습니다. */
     const JOB_BASE_OPTIONS: Partial<VolumetricOptions> = {
-      cloudEngine: 'takram',
+      cloudEngine: 'custom',
       genus: true, coverRemap: true, weatherLod: null, shadowMinSunDeg: 12, sunMarch: [6, 250, 1.6], accurateSunBelowDeg: null, maxRayKm: null,
       flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2,
       flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: true, physics: false, physicsIce: false, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macroGrad: false, billow: false, farSun: false, cloudAirShade: true, moonLight: true, takramSun: 'auto', takramSunLite: 'auto',
