@@ -88,11 +88,11 @@ import {
 export { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from './volumetricCache';
 import { patchAerialAtmosphereEffect, patchCloudsDepthAndLod, patchCloudsNanAndAccum } from './volumetricShaders';
 import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
-import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setLegacySunLite, patchMultiScatterCache, genusEnvelope, genusLayerShape, patchGenusShader, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh } from './cloudGenusShaders';
+import { SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setLegacySunLite, genusEnvelope, genusLayerShape, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { flowCamCellOffsetKm, flowCoverIn, genusCoverIn, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, planFlowScene, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
-import { cellLanes, patchCellShader, setCellUniforms } from './cloudCells';
+import { cellLanes, setCellUniforms } from './cloudCells';
 import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
 import { measureIlluminance, sampleIllum, type IlluminanceTable } from './illuminanceProbe';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
@@ -101,7 +101,7 @@ import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/stag
 import { cancelNativeBake, isNativeBakeGenStale, nextNativeBakeGen } from '../../../modules/native-bake';
 import { PREWARM_SLICE_MS, PREWARM_SLICE_MS_STARTUP, isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
-import { EDGE_ROUGH_DEFAULT, patchEdgeShader, setEdgePixelRad, setEdgeRough } from './cloudEdge';
+import { EDGE_ROUGH_DEFAULT, setEdgePixelRad, setEdgeRough } from './cloudEdge';
 /**
  * §25.9 렌더가 구름 속 밀도를 남기는 몫(구름이 덮은 화소의 머리 위 기둥 τ 중앙값 ÷ 미세물리 tauRendered).
  * 하네스 측정(2026-11-26, 미세물리 · 흐름 · 세포 · 가장자리 거칠기 켬, 운량 0.6, 밀도 0.03 배 선형 구간):
@@ -126,7 +126,7 @@ import type { TsunBuildInput, TsunLaneInput } from './tsunAtlas';
 import { GENUS_FLOW, type FlowSceneParams } from './cloudFlow';
 import { iceLaneHand, layerPhysics, particleOpticalLane, type LayerPhysics, type ThermoInput } from './cloudPhysics';
 import { skeletonOf, type SkeletonGenus } from './cloudSkeleton';
-import { flowParam, patchFlowShader, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt } from './cloudFlowShader';
+import { flowParam, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt } from './cloudFlowShader';
 import { macroLutVectors, makeMacroLutTexture, makeMacroTexture, makeMacroTextureFromBytes, macroThresholdTable, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, type MacroField, type MacroSample, type MacroState } from '../../utils/weather/macroField';
 import { hasNativeFarSunMap, nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/native-bake';

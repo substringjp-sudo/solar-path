@@ -58,8 +58,7 @@ function build() {
     ok(!/gRedness|gWarmChroma|gWarmRaw/.test(genus) && !/fRedness|fWarmChroma|fWarmRaw/.test(far) && !/radiance \*= mix\(vec3\(1\.0\), gWarmChroma/.test(genus),
       '노을색은 계산으로만 — 붉음 문턱 색 보정(gWarmChroma · fWarmChroma) 없음, 직사광 색 = 분광 sunIrradiance');
   }
-  // 치환이 배열 join 꼴로 바뀜(상층 빔 투과 줄 추가) — 해 직사광 줄은 첫 줄에 원문 그대로, 그 뒤에 gSunPart 를 잡음.
-  ok(/src\.replace\(sunLine, \[\s*sunLine,/.test(genus) && genus.includes("'      vec3 gSunPart = radiance;'") && !/opticalDepth \* dbg/.test(genus), '해 직사광 줄 원문 유지(ICE_RAD · T_sun I-2 앵커)');
+  // (2026-12-16) 옛 patchGenusShader 의 "해 직사광 줄 원문 유지" 확인은 호출처 0 인 코드를 지우면서 뺌.
   ok(!/\bdbg[A-Z]\w*/.test(genus), '진단 균일변수(dbg*) 없음');
 
   console.log('\n[3] 해 쪽 추적 걸음');
@@ -105,9 +104,8 @@ function build() {
   }
 
   console.log('\n[6] 셰이더');
-  ok(/float genusMarchSun\(/.test(genus) && /dTop = clamp\(\(maxHeight - h0\) \/ mu/.test(genus), '꼭대기까지 기하로 정한 해 쪽 추적');
-  ok(/if \(height < shadowTopHeight && genusSunTopN < 0\.5\)/.test(genus), '켜지면 그림자 지도 자기 그늘 끔');
-  ok(/gWispFade0 = \(1\.0 - smoothstep\(3500\.0, 15000\.0, gFoot0\)\) \* \(1\.0 - gLite\)/.test(genus) && /dot\(cellAmp, vec4\(1\.0\)\) > 0\.0 && gLite < 0\.5/.test(genus), '가벼운 읽기: 결 비틀기 · 세포만 건너뜀');
+  // (2026-12-16) 옛 patchGenusShader(legacy 재질 문자열 패치, 호출처 0)를 지우면서 genusMarchSun · 그림자 지도 자기 그늘 · 가벼운 읽기 확인 3개를 뺌 — 자체 패스에는 그 구문이 없음.
+  ok(/dTop = clamp\(/.test(engineVolSrc()), '꼭대기까지 기하로 정한 해 쪽 추적(자체 패스 dTop)');
   ok(!/genusLifeW <= 0\.0 \|\| gLite|genusSheetOn > 0\.5 && gLite/.test(genus), '생애 섞기 · 둘째 무늬판은 건너뛰지 않음(모양을 정함)');
   ok(G.SUN_MARCH_EARLY_TAU === 24, '일찍 멈추기 두께 24');
 
@@ -116,7 +114,7 @@ function build() {
   ok(/if \(physLight\(\) && !legacySun\(\)\) \{ clouds\.clouds\.maxIterationCountToSun = 0; return; \}/.test(scene), '켜지면 legacy 해 쪽 행진 0 걸음');
   ok(/if \(!\(physLight\(\) && !clouds\.lightShafts\)\) orig\(r, f, d\)/.test(scene) || /new NativeCloudState\(/.test(scene), '빛줄기가 꺼지면 그림자 지도 패스 건너뜀 (또는 자체 엔진에서 미사용)');
   ok(/sunTopN: legacySun\(\) \|\| bakeEnabled \? 0 : opt\.debugSunTopN \?\? \((?:vst\.)?isInteracting \? 6 : 8\)/.test(scene), '끌기 중 6 걸음, 평소 8 걸음');
-  ok(/clamp\(\(maxHeight - h0\) \/ mu, 50\.0, genusSunMaxM\)/.test(genus) && /setSunMaxM\(FAR_NEAR_KM \* 1000\)/.test(scene) && /FAR_NEAR_KM,\n\s+420,/.test(scene),
+  ok(/setSunMaxM\(FAR_NEAR_KM \* 1000\)/.test(scene) && /FAR_NEAR_KM,\n\s+420,/.test(scene),
     '먼 거리 가림 지도가 켜지면 해 쪽 추적은 지도 시작 거리까지만(그늘 두 번 셈 방지, §25.8)');
   ok(/skyPhys: true, deck: true/.test(scene), '그늘 하늘빛 켬(§25.6 단위 고친 뒤)');
   {

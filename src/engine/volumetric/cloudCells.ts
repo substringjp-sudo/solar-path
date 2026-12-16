@@ -26,7 +26,7 @@ import { CELL_TILE_B64, CELL_TILE_PX_PRECOMPUTED } from './cellTileData';
 export const CELL_TILE_N = 8;
 export const CELL_TILE_PX = 256;
 /** 층 두께 → 세포 파장(km). 세포 대류의 가로세로비 ≈ 2.75. */
-export const CELL_ASPECT = 2.75;
+const CELL_ASPECT = 2.75;
 export const CELL_PARAMS = { gain: 1.8, border: 0.2, soft: 0.12, rag: 0.22, elong: 1.5, farMean: 0.42 };
 const CELL_GENERA: Record<string, number> = { ac: 1, sc: 1 };
 
@@ -116,60 +116,10 @@ export function noiseTile(edgeA?: Uint8Array): DataTexture {
   tileTex = t;
   return t;
 }
-const cellTile = () => noiseTile();
 
 
 
 type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
-/** patchFlowShader 가 만든 문장 — 흐름 층의 바닥 올리기 바로 앞(여기서 0 이 된 곳은 구름이 아님). */
-const ANCHOR = '  vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), localWeather);';
-const DECL = 'uniform vec4 coverageFilterWidths;';
-
-export function patchCellShader(mat: PatchableMaterial): void {
-  let src = mat.fragmentShader;
-  for (const a of [ANCHOR, DECL]) if (!src.includes(a)) throw new Error('cloudCells: shader anchor missing — ' + a.trim().slice(0, 50));
-  const P = CELL_PARAMS;
-  const f = (x: number) => x.toFixed(4);
-  src = src.replace(DECL, DECL + [
-    '',
-    'uniform sampler2D noiseTile;   // RGB 세포 · A 가장자리 잡음(cloudEdge)',
-    'uniform vec4 cellAmp;     // 레인별 세기(0 = 끔)',
-    'uniform vec4 cellLamKm;   // 레인별 세포 파장(km)',
-    'uniform vec4 cellDir;     // 레인별 바람 방향(rad, 북 0 시계)',
-    'float cellLane(const vec2 pKm, const float lam, const float dir, const float lw, const float footM) {',
-    '  vec2 w = vec2(sin(dir), cos(dir));',
-    '  vec2 n = vec2(-w.y, w.x);',
-    `  vec2 q = vec2(dot(pKm, w) / ${f(P.elong)}, dot(pKm, n)) / (${CELL_TILE_N}.0 * lam);`,
-    `  float texelM = ${CELL_TILE_N}.0 * lam * 1000.0 / ${CELL_TILE_PX}.0;`,
-    '  float lod = max(0.0, log2(max(footM, 1.0) / texelM) - 1.0);',
-    '  vec3 t = textureLod(noiseTile, q, lod).rgb;',
-    `  float inner = clamp((t.r * 0.6 + (t.b - 0.5) * ${f(2 * P.rag)} - ${f(P.border)}) / ${f(P.soft)}, 0.0, 1.0);`,
-    '  float dome = sqrt(clamp(1.0 - t.g * 0.8 / 0.9, 0.0, 1.0));',
-    '  float far = smoothstep(0.35 * lam * 1000.0, 1.2 * lam * 1000.0, footM);',
-    `  float g = min(1.0, lw * ${f(P.gain)});`,
-    `  return g * mix(inner * (0.55 + 0.45 * dome), ${f(P.farMean)}, far);`,
-    '}',
-  ].join('\n'));
-  src = src.replace(ANCHOR, [
-    '  if (dot(cellAmp, vec4(1.0)) > 0.0) {',
-    '    vec2 cPk = uv * (genusTileM * 0.001);',
-    '    float cFoot = genusTexelM * exp2(mipLevel);',
-    '    vec4 cV = localWeather;',
-    '    if (cellAmp.x > 0.0) cV.x = cellLane(cPk + vec2(genusDriftKmU.x, genusDriftKmV.x), cellLamKm.x, cellDir.x, localWeather.x, cFoot);',
-    '    if (cellAmp.y > 0.0) cV.y = cellLane(cPk + vec2(genusDriftKmU.y, genusDriftKmV.y), cellLamKm.y, cellDir.y, localWeather.y, cFoot);',
-    '    if (cellAmp.z > 0.0) cV.z = cellLane(cPk + vec2(genusDriftKmU.z, genusDriftKmV.z), cellLamKm.z, cellDir.z, localWeather.z, cFoot);',
-    '    if (cellAmp.w > 0.0) cV.w = cellLane(cPk + vec2(genusDriftKmU.w, genusDriftKmV.w), cellLamKm.w, cellDir.w, localWeather.w, cFoot);',
-    '    localWeather = mix(localWeather, cV, cellAmp);',
-    '  }',
-    ANCHOR,
-  ].join('\n'));
-  mat.fragmentShader = src;
-  mat.uniforms.noiseTile = { value: noiseTile() };
-  mat.uniforms.cellAmp = { value: new Vector4() };
-  mat.uniforms.cellLamKm = { value: new Vector4(1, 1, 1, 1) };
-  mat.uniforms.cellDir = { value: new Vector4() };
-  mat.needsUpdate = true;
-}
 
 /** 레인별 세포 손잡이. on = false 면 모두 끔. 운량은 예보 운량(역표 전) — 흐린 날 보호용. */
 export function cellLanes(layers: (GenusLayer | null)[], covers: number[], thicknessM: number[]): { amp: number[]; lam: number[]; dir: number[] } {
