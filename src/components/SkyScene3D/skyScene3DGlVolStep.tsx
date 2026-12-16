@@ -28,7 +28,6 @@ export function glStage3(k: GK3) {
   const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, dragInertiaActiveRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
   const volMotionState = createVolMotionState(), timewarpState = createTimewarpState();
   let lastVolScrubbing = false;
-  let lastDemPdeKey = '';
     const stepVolumetricScene = (
       now: number,
       composerNow: SceneComposerHandle,
@@ -431,18 +430,7 @@ export function glStage3(k: GK3) {
           const ridge = terrainOn ? terrainFieldRef.current!.sunRidge() : null;
           vol.setTerrainDistance(anyTerrainOn ? composerNow.terrainDistanceTexture() : null, anyTerrainOn ? composerNow.terrainLitTexture() : null, ridge?.valid ? ridge.texture : null, (seaPlaneRef.current?.material.uniforms.uSlopeVar?.value as number | undefined) ?? 0.03, anyTerrainOn ? composerNow.terrainLit2Texture() : null);
           const demPatch = terrainOn ? (terrainFieldRef.current?.demFarPatch?.() ?? null) : null;
-          const demPdeKey = demPatch ? `${demSerialRef.current}|${demPatch.texture.uuid}|${demPatch.observerU.toFixed(3)},${demPatch.observerV.toFixed(3)}` : 'none';
-          if (demPdeKey !== lastDemPdeKey) {
-            lastDemPdeKey = demPdeKey;
-            vol.setTerrainDem?.(demPatch ? demPatch.texture : null, demPatch ? {
-              scaleM: 0,
-              strength: 0.18,
-              observerU: demPatch.observerU,
-              observerV: demPatch.observerV,
-              tileSpanKm: demPatch.tileSpanM / 1000,
-              blockTiles: demPatch.blockTiles,
-            } : undefined);
-          }
+          vol.setTerrainDemPatch?.(demPatch, demSerialRef.current);
           vol.setWaterWind?.(undefined, undefined, undefined, (now * 0.001) % 3600);
           if (viewKey !== volViewRef.current) {
             const volHere = volSceneOriginRef.current ?? locationRef.current?.coords;

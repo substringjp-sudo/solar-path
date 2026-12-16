@@ -740,8 +740,8 @@ export interface VolumetricScene {
    * 대기 원근으로 칠하고 알파 1 로 냅니다(합성기의 지형 앞 덮기가 지형을 통째로 바꿈).
    */
   setTerrainDistance(tex: Texture | null, lit?: Texture | null, sunRidge?: Texture | null, seaSlopeVar?: number, lit2?: Texture | null): void;
-  /** 광역 DEM 텍스처를 GPU 중규모 기상 PDE(풍상 응결·풍하 푄)에 실시간 연결합니다. null 이면 지형 항 비활성. */
-  setTerrainDem?(tex: Texture | null, opts?: { scaleM?: number; strength?: number; observerU?: number; observerV?: number; tileSpanKm?: number; blockTiles?: number }): void;
+  /** DEM 패치 하나를 기상 PDE · 성장 PDE · 원거리 일사에 한 번에 연결(같은 패치·serial 이면 건너뜀). null 이면 지형 항 비활성. */
+  setTerrainDemPatch?(patch: { texture: Texture; observerU: number; observerV: number; tileSpanM: number; blockTiles: number } | null, serial: number): void;
   setWaterWind?(dirEast?: number, dirNorth?: number, speedMs?: number, phaseSec?: number): void;
   /** 마지막으로 그린 장면의 해 고도(°)와 쓴 노출 — 시험 화면 표시용. */
   lastScene(): { sunAltDeg: number; exposure: number } | null;

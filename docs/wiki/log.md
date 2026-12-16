@@ -1,3 +1,4 @@
+- 2026-12-16 · 조율 로직 엔진화 1건: DEM→볼륨 연결을 `vol.setTerrainDemPatch` 로 이동(glue 15줄 삭제). tsc 0 · verify 24/24.
 - 2026-12-16 · DEM 단일화 1차: `engine/terrain/demService.ts` 신설, 지형·건물·해수면 setPatch 세 줄×3곳을 `demService.publish` 로 합침. tsc 0 · verify 24/24.
 - 2026-12-16 · 자원 예산 확인(읽기): 구름 패스 14/16 · 지형 15/16. 3단계 DEM(+1 샘플러)은 아틀라스 없이 가능, 4단계 알베도 전에 2D 장 아틀라스 필요(engine-integration-plan).
 - 2026-12-16 · 안전망 복구 완료: 골든 7종 재기록(live-scene 360 · composer 27 · sky-screen 18 · sky-scene3d 18 · sky-gl 6 · sun-camera 25 · volumetric 96) — 각 재실행 안정, `npm run verify` 24/24 통과(처음으로). 다음: 자원 예산 확인 → 3단계.

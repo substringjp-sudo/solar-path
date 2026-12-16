@@ -18,6 +18,7 @@
  *
  * 하네스(웹)와 앱이 같은 이 파일을 씁니다.
  */
+import { createDemPatchLink } from './volumetricDemLink';
 import { Texture, Uniform, Vector4, WebGLRenderer } from 'three';
 import { type NightLights } from '../../utils/buildings/cityLightMap';
 import { atmosGeneratorCache } from './volumetricCache';
@@ -470,7 +471,7 @@ export async function createVolumetricScene(
     triggerLightning: opts => { triggerLightningImpl(opts); },
     setScrubbing: active => { vst.isScrubbing = !!active; },
     setTerrainDistance,
-    setTerrainDem: (tex, opts) => { gpuWeatherSim.setDemTexture(tex, opts); gpuFarSun.setDemTexture(tex, opts); gpuCloudGrowthSim.setDemTexture(tex, opts); },
+    setTerrainDemPatch: ((link) => (patch: Parameters<typeof link>[0], serial: number) => { const a = link(patch, serial); if (!a) return; gpuWeatherSim.setDemTexture(a.tex, a.opts); gpuFarSun.setDemTexture(a.tex, a.opts); gpuCloudGrowthSim.setDemTexture(a.tex, a.opts); })(createDemPatchLink()),
     setWaterWind,
     setTsunAtlas: atlas => {
       if (atlas) validateTsunAtlas(atlas, opt, vst.sceneSerial);
