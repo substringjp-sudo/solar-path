@@ -47,7 +47,7 @@ for (const id of ['uEarthRadiusM', 'uAtmosTopM', 'tTransmittance', 'tIrradiance'
 }
 
 // 구름 패스 소스가 조각을 호출하고, 같은 함수를 다시 정의하지 않는다
-const pass_ = fs.readFileSync(path.join(REPO, 'src/engine/volumetric/customCloudPass.ts'), 'utf8');
+const pass_ = fs.readFileSync(path.join(REPO, 'src/engine/volumetric/customCloudPass.ts'), 'utf8') + '\n' + ['customCloudPassGlsl','customCloudRaymarch1','customCloudRaymarch2','customCloudRaymarch3','customCloudRaymarch4'].map(n => fs.readFileSync(path.join(REPO, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
 check(pass_.includes('brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)'), '구름 패스 셰이더가 공용 조각을 호출');
 for (const f of FUNCS) {
   const defs = pass_.match(new RegExp(`^\\s*mediump vec3 ${f}\\s*\\(`, 'gm')) || [];
