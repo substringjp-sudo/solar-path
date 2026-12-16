@@ -513,11 +513,11 @@ void main() {
         // mode 0 = 끔(현재 앱) · 1 = LUT 공기원근만 · 2 = LUT + A안 끝색
         const setMode = (mode: number) => {
           const g = mode >= 2 ? gain : 0;
-          um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode >= 8 ? [0.1, 0.15, 0.2, 0.3, 0.08, 0.08][mode - 8] : mode >= 4 ? 0.07 : 0;   // 모드 8~11: 컴포저 톤 모드의 연무 소광 훑기(0 · .02 · .035 · .05)
+          um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode >= 8 ? [0.1, 0.15, 0.2, 0.3, 0.08, 0.08, 0.08, 0.08][mode - 8] : mode >= 4 ? 0.07 : 0;   // 모드 8~11: 컴포저 톤 모드의 연무 소광 훑기(0 · .02 · .035 · .05)
           if (um.DISP_SHARED_GAIN) um.DISP_SHARED_GAIN.value = mode === 5 ? sharedGainOf(alt) : mode >= 6 ? sharedGainOf(alt) * (12.78 / gain) : 0;
           if (um.DISP_TONE_COMPOSER) um.DISP_TONE_COMPOSER.value = mode >= 7 ? 1 : 0;
-          if (um.DISP_CHROMA_FLOOR) um.DISP_CHROMA_FLOOR.value = mode === 13 ? 1 : 0;
-          if (bgMat.uniforms.DISP_CHROMA_FLOOR) bgMat.uniforms.DISP_CHROMA_FLOOR.value = mode === 13 ? 1 : 0;
+          if (um.DISP_CHROMA_FLOOR) um.DISP_CHROMA_FLOOR.value = mode === 13 ? 0.35 : mode === 14 ? 0.5 : mode === 15 ? 0.25 : 0;
+          if (bgMat.uniforms.DISP_CHROMA_FLOOR) bgMat.uniforms.DISP_CHROMA_FLOOR.value = mode === 13 ? 0.35 : mode === 14 ? 0.5 : mode === 15 ? 0.25 : 0;
           // 하늘 백드롭도 앱처럼 같은 노출 · 같은 톤으로 표시(앱의 하늘 = LUT × 하늘 노출 → 컴포저 ACES). 안 그러면 면과 하늘이 다른 곡선이라 이음 척도가 거짓말을 한다.
           if (bgMat.uniforms.DISP_SHARED_GAIN) { bgMat.uniforms.DISP_SHARED_GAIN.value = um.DISP_SHARED_GAIN ? um.DISP_SHARED_GAIN.value : 0; bgMat.uniforms.DISP_TONE_COMPOSER.value = um.DISP_TONE_COMPOSER ? um.DISP_TONE_COMPOSER.value : 0; }
           if (name === '지형') field.setLutAerial(mode > 0, mode > 0 ? bk.texture : null, g);
@@ -527,8 +527,8 @@ void main() {
         renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, cam);
         const maskPx = readPix(); bg.visible = true;
         dbg['surf_' + name + '_' + alt] = { visible: mesh!.visible, verts: (mesh!.geometry.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? -1, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, layers: mesh!.layers.mask, ro: mesh!.renderOrder, hasPos: mesh!.position.toArray() };
-        for (const mode of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
-          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07', 'A안_연무.07_노출공유', 'A안_연무.07_노출공유+LUT단위', 'A안_연무.07_노출공유+LUT단위+컴포저톤', '컴포저_소광.1', '컴포저_소광.15', '컴포저_소광.2', '컴포저_소광.3', '컴포저_소광.08(엔진 맑은날)', '컴포저_소광.08+채도바닥'][mode];
+        for (const mode of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) {
+          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07', 'A안_연무.07_노출공유', 'A안_연무.07_노출공유+LUT단위', 'A안_연무.07_노출공유+LUT단위+컴포저톤', '컴포저_소광.1', '컴포저_소광.15', '컴포저_소광.2', '컴포저_소광.3', '컴포저_소광.08(엔진 맑은날)', '컴포저_소광.08+채도바닥.35', '컴포저_소광.08+채도바닥.5', '컴포저_소광.08+채도바닥.25'][mode];
           setMode(mode);
           renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix(); imgs[`${name}_${tag}`] = grab();

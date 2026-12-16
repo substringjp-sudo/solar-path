@@ -1783,7 +1783,9 @@ vec3 atm_display_ground(vec3 radiance, float saturation, float sunAltDeg) {
   vec3 hdr = radiance * DISP_EXPO * gAdapt * atm_whiteBalance(sunAltDeg);
   vec3 c = atm_toneSat(hdr, saturation);
   // D4: 하늘과 같은 채도 바닥(DISP_CHROMA_FLOOR>0.5 일 때만, 기본 꺼짐).
-  if (DISP_CHROMA_FLOOR > 0.5) c = atm_chromaFloor(hdr, c);
+  // 지면은 0~1 연속 강도. 바닥이 고치려는 것은 해가 낮을 때 해 곁 하이라이트 탈색이라, 해가 높아지면(15→35°) 서서히 끈다
+  // — 높은 해에서는 면의 지표 성분 차이를 바닥이 증폭해 먼 산이 하늘과 어긋났다(display-path-design §17-b).
+  if (DISP_CHROMA_FLOOR > 0.0) c = mix(c, atm_chromaFloor(hdr, c), min(DISP_CHROMA_FLOOR, 1.0) * (1.0 - smoothstep(15.0, 35.0, sunAltDeg)));
 
   float l0 = dot(c, LW);
   float l1 = pow(max(1e-4, l0), 0.92);
