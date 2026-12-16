@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * compare-cloud-engines.js — Takram(4패스) vs ForeScape 자체(2패스) 구름 엔진 프리셋별 골든 A/B 비교 및 벤치마크.
+ * compare-cloud-engines.js — ForeScape 자체(2패스) 구름 엔진 프리셋별 '직전 실행 대 이번 실행' 비교 및 벤치마크.
+ * (takram 제거 후 'Takram' 열은 의미가 없어, 같은 출력 폴더에 남은 직전 실행을 기준으로 바꿨습니다 — 코드를 고칠 때마다 돌려 전후를 봅니다.)
  *
  * 동일한 volsky 하네스(tools/genus-ruler/volsky/entry.ts)에서 5개 대표 운종·조명 프리셋
  * (정오 적운·고적운 세포·노을 복합/권운·권운 단독·흐림/비구름 파동장)을
- * `cloudEngine: 'takram'` 과 `cloudEngine: 'custom'` 으로 각각 렌더링하여:
+ * `cloudEngine: 'custom'` 으로 렌더링하고, 출력 폴더에 남아 있던 직전 실행(summary.json · PNG)과 견주어:
  *  1) 순수 GPU steady ms/f 및 속도 배수 비교
- *  2) 구름 면적(알파≥15%), 평균 밝기(sRGB 루마), Takram 대비 RGB/Alpha MAE 측정
+ *  2) 구름 면적(알파≥15%), 평균 밝기(sRGB 루마), 직전 실행 대비 RGB/Alpha MAE 측정(직전 실행이 없으면 0)
  *  3) 나란히 비교할 수 있는 PNG + HTML 리포트(`tools/audit/out-cloud-compare/index.html`) 및 `summary.json` 저장
  *
  * 사용법:
@@ -142,7 +143,7 @@ function buildHtml(meta, rows) {
       <div class="head">
         <h2>${r.id} <span class="sub">${r.label}</span></h2>
         <div class="badges">
-          <span class="badge speed">속도 ${r.speedup.toFixed(2)}× (${r.takram.warmMs.toFixed(1)} → ${r.custom.warmMs.toFixed(1)} ms/f)</span>
+          <span class="badge speed">${r.takram.warmMs.toFixed(1)} → ${r.custom.warmMs.toFixed(1)} ms/f (직전 → 이번)</span>
           <span class="badge">첫프레임 ${r.takram.firstMs.toFixed(0)} → ${r.custom.firstMs.toFixed(0)} ms</span>
           <span class="badge">RGB MAE ${(r.diff.rgbMae * 100).toFixed(1)}%</span>
           <span class="badge">Alpha MAE ${(r.diff.alphaMae * 100).toFixed(1)}%</span>
@@ -151,10 +152,10 @@ function buildHtml(meta, rows) {
         </div>
       </div>
       <div class="grid">
-        <figure><img src="${r.id}_takram_rgb.png" /><figcaption>Takram RGB (${r.takram.warmMs.toFixed(1)} ms/f)</figcaption></figure>
-        <figure><img src="${r.id}_custom_rgb.png" /><figcaption>자체 2패스 RGB (${r.custom.warmMs.toFixed(1)} ms/f)</figcaption></figure>
-        <figure><img src="${r.id}_takram_alpha.png" /><figcaption>Takram Alpha (면적 ${(r.takram.stats.cloudFrac * 100).toFixed(0)}%)</figcaption></figure>
-        <figure><img src="${r.id}_custom_alpha.png" /><figcaption>자체 2패스 Alpha (면적 ${(r.custom.stats.cloudFrac * 100).toFixed(0)}%)</figcaption></figure>
+        <figure><img src="${r.id}_takram_rgb.png" /><figcaption>직전 실행 RGB (${r.takram.warmMs.toFixed(1)} ms/f)</figcaption></figure>
+        <figure><img src="${r.id}_custom_rgb.png" /><figcaption>이번 실행 RGB (${r.custom.warmMs.toFixed(1)} ms/f)</figcaption></figure>
+        <figure><img src="${r.id}_takram_alpha.png" /><figcaption>직전 실행 Alpha (면적 ${(r.takram.stats.cloudFrac * 100).toFixed(0)}%)</figcaption></figure>
+        <figure><img src="${r.id}_custom_alpha.png" /><figcaption>이번 실행 Alpha (면적 ${(r.custom.stats.cloudFrac * 100).toFixed(0)}%)</figcaption></figure>
       </div>
     </section>
   `).join('\n');
@@ -163,7 +164,7 @@ function buildHtml(meta, rows) {
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
-  <title>ForeScape 구름 엔진 A/B 비교 (Takram vs 자체 2패스)</title>
+  <title>ForeScape 구름 엔진 직전 대 이번 비교</title>
   <style>
     body { margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; }
     h1 { margin: 0 0 6px; font-size: 20px; }
@@ -182,7 +183,7 @@ function buildHtml(meta, rows) {
   </style>
 </head>
 <body>
-  <h1>ForeScape 구름 엔진 A/B 비교 — Takram (4패스) vs 자체 엔진 (2패스)</h1>
+  <h1>ForeScape 구름 엔진 — 직전 실행 vs 이번 실행 (자체 2패스)</h1>
   <div class="meta">GPU: ${meta.gpu} · 크기: ${meta.size} · 품질: ${meta.quality} (res=${meta.res}) · 프레임: ${meta.frames} · 생성: ${meta.generatedAt}</div>
   ${cards}
 </body>
@@ -346,60 +347,54 @@ function buildHtml(meta, rows) {
 
   const rows = [];
   console.log(`\n[구름 엔진 A/B 비교] GPU=${gpuName} (${usedGpuMode}), SIZE=${W}x${H}, QUALITY=${QUALITY}, FRAMES=${FRAMES}\n`);
-  console.log('프리셋'.padEnd(18) + ' | Takram(ms/f) | 자체(ms/f) | 배수   | 첫프레임(T/C) | 구름면적(T/C) | 밝기(T/C)   | RGB MAE | Alpha MAE | GL오류');
+  console.log('프리셋'.padEnd(18) + ' | 직전(ms/f) | 이번(ms/f) | 배수   | 첫프레임(전/후) | 구름면적(전/후) | 밝기(전/후) | RGB MAE | Alpha MAE | GL오류');
   console.log('-'.repeat(130));
 
+  // 직전 실행(같은 출력 폴더)을 기준으로 삼기 위해 먼저 옮겨 둡니다.
+  let prevRows = {};
+  try {
+    const ps = JSON.parse(fs.readFileSync(path.join(OUT_DIR, 'summary.json'), 'utf8'));
+    for (const r of ps.rows || []) prevRows[r.id] = r.custom;
+  } catch { /* 첫 실행 */ }
+
   for (const preset of presets) {
-    const jobT = JSON.parse(JSON.stringify(preset.job));
-    jobT.options = { ...(jobT.options || {}), cloudEngine: 'takram' };
     const jobC = JSON.parse(JSON.stringify(preset.job));
     jobC.options = { ...(jobC.options || {}), cloudEngine: 'custom' };
-
-    const resT = await page.evaluate((j) => window.__job(j), jobT);
     const resC = await page.evaluate((j) => window.__job(j), jobC);
 
-    writeDataUrlPng(resT.rgb, path.join(OUT_DIR, `${preset.id}_takram_rgb.png`));
-    writeDataUrlPng(resT.alpha, path.join(OUT_DIR, `${preset.id}_takram_alpha.png`));
-    writeDataUrlPng(resC.rgb, path.join(OUT_DIR, `${preset.id}_custom_rgb.png`));
-    writeDataUrlPng(resC.alpha, path.join(OUT_DIR, `${preset.id}_custom_alpha.png`));
+    // 직전 이미지 보존(`_takram_` 이름은 리포트 호환용으로 남김) 후 이번 결과 기록
+    const cur = (k) => path.join(OUT_DIR, `${preset.id}_custom_${k}.png`);
+    const old = (k) => path.join(OUT_DIR, `${preset.id}_takram_${k}.png`);
+    const hadPrev = fs.existsSync(cur('rgb')) && fs.existsSync(cur('alpha')) && prevRows[preset.id];
+    if (hadPrev) { fs.copyFileSync(cur('rgb'), old('rgb')); fs.copyFileSync(cur('alpha'), old('alpha')); }
+    writeDataUrlPng(resC.rgb, cur('rgb'));
+    writeDataUrlPng(resC.alpha, cur('alpha'));
+    if (!hadPrev) { fs.copyFileSync(cur('rgb'), old('rgb')); fs.copyFileSync(cur('alpha'), old('alpha')); }
+    const toUrl = (f) => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64');
 
     const metrics = await page.evaluate(
       ([ra, rb, aa, ab]) => window.__imgMetrics(ra, rb, aa, ab),
-      [resT.rgb, resC.rgb, resT.alpha, resC.alpha],
+      [toUrl(old('rgb')), toUrl(cur('rgb')), toUrl(old('alpha')), toUrl(cur('alpha'))],
     );
+    const pv = hadPrev ? prevRows[preset.id] : { warmMs: resC.warmMs, firstMs: resC.firstMs, glError: 0, waveInfo: resC.waveInfo, stats: metrics.takramStats };
 
-    const speedup = resC.warmMs > 0 ? resT.warmMs / resC.warmMs : 0;
+    const speedup = resC.warmMs > 0 ? pv.warmMs / resC.warmMs : 0;
     const row = {
       id: preset.id,
       label: preset.label,
       speedup,
-      takram: {
-        warmMs: resT.warmMs,
-        firstMs: resT.firstMs,
-        glError: resT.glError,
-        waveInfo: resT.waveInfo,
-        stats: metrics.takramStats,
-      },
-      custom: {
-        warmMs: resC.warmMs,
-        firstMs: resC.firstMs,
-        glError: resC.glError,
-        waveInfo: resC.waveInfo,
-        stats: metrics.customStats,
-      },
-      diff: {
-        rgbMae: metrics.rgbMae,
-        alphaMae: metrics.alphaMae,
-      },
+      takram: { warmMs: pv.warmMs, firstMs: pv.firstMs, glError: pv.glError || 0, waveInfo: pv.waveInfo, stats: metrics.takramStats },
+      custom: { warmMs: resC.warmMs, firstMs: resC.firstMs, glError: resC.glError, waveInfo: resC.waveInfo, stats: metrics.customStats },
+      diff: { rgbMae: metrics.rgbMae, alphaMae: metrics.alphaMae },
     };
     rows.push(row);
 
-    const firstStr = `${resT.firstMs.toFixed(0)}/${resC.firstMs.toFixed(0)}ms`;
+    const firstStr = `${pv.firstMs.toFixed(0)}/${resC.firstMs.toFixed(0)}ms`;
     const areaStr = `${(row.takram.stats.cloudFrac * 100).toFixed(0)}%/${(row.custom.stats.cloudFrac * 100).toFixed(0)}%`;
     const lumaStr = `${(row.takram.stats.meanLuma * 100).toFixed(1)}%/${(row.custom.stats.meanLuma * 100).toFixed(1)}%`;
     console.log(
       preset.id.padEnd(18) +
-      ` | ${resT.warmMs.toFixed(1).padStart(12)} | ${resC.warmMs.toFixed(1).padStart(10)} | ${(speedup.toFixed(2) + 'x').padStart(6)} | ${firstStr.padStart(13)} | ${areaStr.padStart(13)} | ${lumaStr.padStart(11)} | ${(metrics.rgbMae * 100).toFixed(1).padStart(6)}% | ${(metrics.alphaMae * 100).toFixed(1).padStart(8)}% | ${resT.glError}/${resC.glError}`,
+      ` | ${pv.warmMs.toFixed(1).padStart(10)} | ${resC.warmMs.toFixed(1).padStart(10)} | ${(speedup.toFixed(2) + 'x').padStart(6)} | ${firstStr.padStart(15)} | ${areaStr.padStart(15)} | ${lumaStr.padStart(11)} | ${(metrics.rgbMae * 100).toFixed(1).padStart(6)}% | ${(metrics.alphaMae * 100).toFixed(1).padStart(8)}% | ${resC.glError}`,
     );
   }
 
@@ -426,7 +421,7 @@ function buildHtml(meta, rows) {
   await browser.close();
   server.close();
 
-  const glFailed = rows.some((r) => r.takram.glError !== 0 || r.custom.glError !== 0);
+  const glFailed = rows.some((r) => r.custom.glError !== 0);
   process.exit(glFailed ? 1 : 0);
 })().catch((e) => {
   console.error(e);
