@@ -224,6 +224,7 @@ uniform float uFoamDepthM;
 uniform float uExposure;
 uniform float uSaturation;
 uniform float uSunAltDeg;
+uniform float uLutSeaReflLut;   // 1 = 되비침을 LUT 하늘(끝색 × skyGain)로(공유 노출 모드에서만 켬)
 uniform vec3  uHazeRadiance;
 uniform float uAerial;
 ${GROUND_AERIAL_LUT_GLSL}
@@ -379,6 +380,11 @@ void main() {
 
     // 반사와 수체의 몫은 프레넬이 정합니다 — 발밑(cosV↑)은 수체, 지평선
     // 쪽(cosV↓)은 하늘이 이깁니다. 그 대비가 물을 물로 보이게 합니다.
+    // LUT 끝색 모드(A안): 되비침 = 하늘이 쓰는 그 LUT 하늘(거울 방향) — 해석식 하늘(atm_skyRadiance)에 박명 감쇠(0.25→1)를 곱하던
+    // 근사는 두 대기 모형 차이를 가리는 것이라(해 −2° 에서 바다가 하늘보다 31% 어둡고 붉었음) 이 모드에서는 쓰지 않는다.
+    if (uUseLutAerial > 0.5 && uLutSkyGain > 0.0 && uLutSeaReflLut > 0.5) {
+      skyRefl = clamp(max(skyFallback, terrainAerialSkyEnd(mirrorDir, L) * uLutSkyGain * cloudRefl), vec3(0.0), vec3(12.0));
+    }
     float cosV = max(0.02, -dir.y);
     float Fv = waterFresnel(cosV);
     col = mix(body, skyRefl / eyeAdapt, Fv);

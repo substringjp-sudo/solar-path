@@ -316,6 +316,7 @@ export function syncDemAndSeaUniformsImpl(
     for (const h of [terrainFieldRef.current, seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
       const su = h?.material.uniforms;
       if (su?.DISP_SHARED_GAIN) su.DISP_SHARED_GAIN.value = sharedGain;
+      if (su?.uLutSeaReflLut) su.uLutSeaReflLut.value = sharedGain > 0 ? 1 : 0;   // 바다 되비침도 하늘과 같은 LUT 하늘로
       if (su?.DISP_TONE_COMPOSER) su.DISP_TONE_COMPOSER.value = sharedGain > 0 ? 1 : 0;   // D2-b: 공유 노출이 켜지면 톤 곡선도 컴포저와 같게
     }
   }
