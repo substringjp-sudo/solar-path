@@ -45,6 +45,10 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
   await browser.close(); server.close();
   if (!out || out.fatal) { console.error('실패:', out && out.fatal, title, pageErrors.slice(0, 5)); process.exit(2); }
   const summary = { glError: out.glError, errors: out.errors, pageErrors, dbg: out.dbg, compileCheck: out.compileCheck, skyCompare: out.skyCompare, ridge: (out.ridge || []).map((r) => ({ label: r.label, gain: r.gain, stats: r.stats })), scen: [] };
+  if (process.env.SKY_SHOTS_DIR) {
+    fs.mkdirSync(process.env.SKY_SHOTS_DIR, { recursive: true });
+    for (const k of out.skyShots || []) fs.writeFileSync(path.join(process.env.SKY_SHOTS_DIR, `a${k.alt}_${k.view === '해 쪽' ? 'sun' : 'zen'}_${k.cfg === '컴포저 톤' ? 'c' : 't'}.png`), Buffer.from(k.url.split(',')[1], 'base64'));
+  }
   let html = '<!doctype html><meta charset="utf-8"><body style="background:#111;color:#ddd;font:12px monospace"><h3>지형 공기원근 A/B — 왼쪽 옛(atm_*) · 오른쪽 LUT</h3>';
   out.scen.forEach((s, i) => {
     const wr = (tag, url) => { const f = `${String(i).padStart(2, '0')}_${tag}.png`; fs.writeFileSync(path.join(OUT, f), Buffer.from(url.split(',')[1], 'base64')); return f; };

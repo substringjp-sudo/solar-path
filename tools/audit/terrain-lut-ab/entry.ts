@@ -606,6 +606,26 @@ void main() {
           sunSat.push({ 해: alt, 모드: cf.name, 채도: sum.map((s, i) => (cnt[i] > 30 ? +(s / cnt[i]).toFixed(3) : null)), 화소: cnt });
         }
       }
+      // 박명 하늘 사진(§23): 해 고도별로 해 쪽 · 천정 쪽 두 시야를 앱 곡선(컴포저 톤 + 색도 보존 .5 / 끔)으로 저장
+      const skyShots: { alt: number; view: string; cfg: string; url: string }[] = [];
+      for (const alt of [35, 10, 5, 3, 1, -2, -5]) {
+        const bk = getTerrainAerialLut(renderer); bk.update(luts, alt, EYE, { wantSkyGain: true });
+        const gain = bk.skyGain;
+        for (const [view, az, pitch] of [['해 쪽', 100, Math.max(alt, 8) + 6], ['천정 쪽', 280, 62]] as [string, number, number][]) {
+          const ar = az * Math.PI / 180, pr = pitch * Math.PI / 180;
+          cam.up.set(0, 1, 0); cam.lookAt(Math.sin(ar) * Math.cos(pr), Math.sin(pr), -Math.cos(ar) * Math.cos(pr)); cam.updateMatrixWorld(true);
+          const rr = new THREE.Vector3(), uu = new THREE.Vector3(), ff = new THREE.Vector3();
+          cam.matrixWorld.extractBasis(rr, uu, ff); ff.multiplyScalar(-1);
+          const bu = bgMat.uniforms; bu.uSunAlt.value = alt; bu.uGain.value = gain; bu.uRight.value.copy(rr); bu.uUp.value.copy(uu); bu.uFwd.value.copy(ff);
+          const tn = Math.tan(40 * Math.PI / 180); bu.uTan.value.set(tn * W / H, tn);
+          for (const [cfg, comp, tc] of [['컴포저 톤', 1, 0], ['색도 보존 .5', 1, 0.5]] as [string, number, number][]) {
+            bu.DISP_TONE_COMPOSER.value = comp; bu.DISP_SHARED_GAIN.value = sharedGainOf(alt) * (12.78 / gain); bu.DISP_CHROMA_FLOOR.value = 0; bu.DISP_TONE_CHROMA.value = tc;
+            bg.visible = true; renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
+            skyShots.push({ alt, view, cfg, url: grab() });
+          }
+        }
+      }
+      (window as unknown as Record<string, unknown>).__skyShots = skyShots;
       (window as unknown as Record<string, unknown>).__sunSat = sunSat;
       bg.visible = true;
     }
@@ -613,7 +633,7 @@ void main() {
     bg.visible = false;
   }
   const gl = renderer.getContext();
-  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, sunSat: (window as unknown as Record<string, unknown>).__sunSat, dbg, fracChk, gainChk, dispChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, sunSat: (window as unknown as Record<string, unknown>).__sunSat, skyShots: (window as unknown as Record<string, unknown>).__skyShots, dbg, fracChk, gainChk, dispChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
   document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
 }
 main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });
