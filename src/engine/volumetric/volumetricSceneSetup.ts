@@ -489,7 +489,7 @@ const ckpt = (label: string) => {
   };
   let lastAirShadeC = 0;
   // §25.8 해 쪽 추적 거리 상한 — 먼 거리 가림 지도가 켜지면 그 지도가 FAR_NEAR_KM 너머를 맡으므로 추적은 거기까지만(그늘 두 번 셈 방지).
-  const setSunMaxM = (m: number) => { for (const mat of [clouds.cloudsPass.currentMaterial, clouds.shadowPass.currentMaterial]) { const u = (mat as unknown as { uniforms: Record<string, { value: number }> }).uniforms.genusSunMaxM; if (u) u.value = m; } };
+  const setSunMaxM = (m: number) => { clouds.uniforms.genusSunMaxM.value = m; };
   const applyFarSun = (p: VolumetricSceneInput, sunAltDeg: number, forceDraft = false) => {
     const cm = clouds.cloudsPass.currentMaterial as never;
     const farSunT = Math.min(1, Math.max(0, (12 - sunAltDeg) / 4.0));

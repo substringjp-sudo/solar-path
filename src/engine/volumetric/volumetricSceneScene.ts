@@ -713,10 +713,9 @@ export function runVolStage3(c: VolC3) {
    * (genusMacroMix·DriftU/V 균일변수). halfKm = maxRayKm + 4(설계 v2 §4.3, 없으면 400 으로 자름 — tsunAtlas 결정 A6).
    */
   const tsunBuildInputOf = (): TsunBuildInput | null => {
-    const mat = clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown } | undefined> };
-    const U = mat.uniforms;
-    if (!(U.genusPlanar && (U.genusPlanar.value as number) > 0.5)) return null;
-    type TK = 'genusOrigin' | 'genusEast' | 'genusNorth' | 'genusTileM'; if ((['genusOrigin', 'genusEast', 'genusNorth', 'genusTileM'] as TK[]).some(k => !U[k])) return null; /* 균일변수가 빠지면 `!` 로 터지지 않고 건너뜀 */ const v3 = (k: TK): [number, number, number] => { const v = U[k]!.value as Vector3; return [v.x, v.y, v.z]; };
+    const U = clouds.uniforms;   // 키 목록이 계약인 CloudUniforms — 이름이 바뀌면 tsc 가 여기서 잡는다
+    if (!(U.genusPlanar.value as number > 0.5)) return null;
+    const v3 = (k: 'genusOrigin' | 'genusEast' | 'genusNorth'): [number, number, number] => { const v = U[k].value as Vector3; return [v.x, v.y, v.z]; };
     const warnings: string[] = [];
     let maxRay = opt.maxRayKm;
     if (maxRay == null) { maxRay = Math.min(400, vst.baseMaxRay / 1000); warnings.push(`maxRayKm null — halfKm from legacy maxRayDistance capped at 400 km (${maxRay} km)`); }
@@ -736,7 +735,7 @@ export function runVolStage3(c: VolC3) {
       };
     });
     return {
-      frame: { originM: v3('genusOrigin'), eastM: v3('genusEast'), northM: v3('genusNorth'), tileM: U.genusTileM!.value as number },
+      frame: { originM: v3('genusOrigin'), eastM: v3('genusEast'), northM: v3('genusNorth'), tileM: U.genusTileM.value as number },
       centerKm: [vst.tsunObsKm[0], vst.tsunObsKm[1]], sunDir: [clouds.sunDirection.x, clouds.sunDirection.y, clouds.sunDirection.z],
       bottomRadiusKm: atmosphereParams.bottomRadiusM / 1000, n: opt.tsunN, halfKm: maxRay + 4, rangeKm: opt.tsunRangeKm, arch: opt.archLight === 1, lanes, warnings,
     };
