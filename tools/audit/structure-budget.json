@@ -12,7 +12,7 @@
     "src/components/AstroCamera/OpticalGearArtwork.tsx": 969,
     "src/components/AstroCamera/SunCameraShoot.tsx": 926,
     "src/components/AstroCamera/VirtualCameraBagModal.tsx": 801,
-    "src/components/glass/SandboxMasterDial.tsx": 1666,
+    "src/components/glass/SandboxMasterDial.tsx": 1236,
     "src/components/IsolineMap/EarthGlobeShaders.ts": 1126,
     "src/components/IsolineMap/MapGlobe.tsx": 1222,
     "src/components/LearnScreen/LearnConceptCards.tsx": 989,
