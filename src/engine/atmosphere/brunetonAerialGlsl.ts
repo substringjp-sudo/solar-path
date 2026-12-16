@@ -27,8 +27,8 @@ export const TA_MU1 = 0.35;
 export const TA_S0 = -Math.sqrt(0.2);
 export const TA_S1 = Math.sqrt(0.35);
 export const TA_DMAX_KM = 64;
-/** 가로 = 2·ND: 왼쪽 절반 = 투과율 rgb, 오른쪽 절반 = 산란 비율 rgb. */
-export const TA_WIDTH = 2 * TA_ND;
+/** 가로 = 3·ND: 첫 블록 = 투과율 rgb, 둘째 = 산란 비율 rgb, 셋째 = 끝색(그 방향 지평선 위 하늘, LUT 노출 단위; 거리와 무관해 열마다 같음). */
+export const TA_WIDTH = 3 * TA_ND;
 
 export interface BrunetonAerialNames extends BrunetonLutNames {
   /** 눈 해발고도(m) uniform 이름 */
@@ -41,7 +41,7 @@ export function brunetonAerialSegmentGlsl(n: BrunetonAerialNames): string {
 void lutAerialSegment(
   float mu, float muS, float nu, float distKm,
   sampler3D tScat, sampler3D tMie,
-  out vec3 tSeg, out vec3 frac
+  out vec3 tSeg, out vec3 frac, out vec3 skyEnd
 ) {
   float R = ${n.earthRadiusM} * 0.001;
   float rCam = R + max(${n.eyeAltM}, 0.0) * 0.001 + 0.001;
@@ -65,6 +65,7 @@ void lutAerialSegment(
   // 자기 산란(∞)이 의미 없으므로 muRef 로 올려 잡습니다.
   float muRef = max(mu, 0.0087);
   vec3 inInf = sampleScattering4D(tScat, rCam, muRef, muS, nu, false) * phR + sampleScattering4D(tMie, rCam, muRef, muS, nu, false) * phM;
+  skyEnd = inInf;
   // 해가 한참 지평선 아래라 하늘 산란이 거의 없으면 비율이 불안정 → 옛 식(1 - T)로 대신
   frac = (max(inInf.r, max(inInf.g, inInf.b)) < 1e-6) ? (vec3(1.0) - tSeg) : clamp(inD / max(inInf, vec3(1e-6)), 0.0, 1.0);
 }
@@ -86,6 +87,7 @@ uniform float uLutAtmosTopM;
 uniform float uLutEyeAltM;
 uniform float uBakeMuS;
 uniform float uBakeLayer;
+uniform vec3 uSkyRadToLum;
 uniform sampler2D tLutTransmittance;
 uniform sampler2D tLutIrradiance;
 uniform sampler3D tLutScattering;
@@ -94,17 +96,17 @@ layout(location = 0) out vec4 outColor;
 ${brunetonAerialSegmentGlsl(TERRAIN_AERIAL_BAKE_NAMES)}
 void main() {
   float xi = floor(gl_FragCoord.x);
-  float isFrac = xi >= ${TA_ND}.0 ? 1.0 : 0.0;
-  float di = xi - isFrac * ${TA_ND}.0;
+  float blk = floor(xi / ${TA_ND}.0);
+  float di = xi - blk * ${TA_ND}.0;
   float yi = floor(gl_FragCoord.y);
   float xd = (di + 0.5) / ${TA_ND}.0;
   float distKm = ${TA_DMAX_KM}.0 * xd * xd;
   float nu = -1.0 + 2.0 * (yi + 0.5) / ${TA_NNU}.0;
   float sq = (${TA_S0}) + (uBakeLayer + 0.5) / ${TA_NMU}.0 * (${TA_S1} - (${TA_S0}));
   float mu = sign(sq) * sq * sq;
-  vec3 tSeg, frac;
-  lutAerialSegment(mu, uBakeMuS, nu, distKm, tLutScattering, tLutMie, tSeg, frac);
-  outColor = vec4(isFrac > 0.5 ? frac : tSeg, 1.0);
+  vec3 tSeg, frac, skyEnd;
+  lutAerialSegment(mu, uBakeMuS, nu, distKm, tLutScattering, tLutMie, tSeg, frac, skyEnd);
+  outColor = vec4(blk < 0.5 ? tSeg : (blk < 1.5 ? frac : skyEnd * uSkyRadToLum), 1.0);
 }
 `;
 }
@@ -120,8 +122,17 @@ void terrainAerialFetch(vec3 dir, float distKm, vec3 sunDir, out vec3 tSeg, out 
   float sq = sign(dir.y) * sqrt(abs(dir.y));
   float m = clamp((sq - (${TA_S0})) / (${TA_S1} - (${TA_S0})), 0.0, 1.0);
   float w = (m * ${TA_NMU - 1}.0 + 0.5) / ${TA_NMU}.0;
-  tSeg = texture(${samplerName}, vec3(0.5 * xt, v, w)).rgb;
-  frac = texture(${samplerName}, vec3(0.5 + 0.5 * xt, v, w)).rgb;
+  tSeg = texture(${samplerName}, vec3(xt / 3.0, v, w)).rgb;
+  frac = texture(${samplerName}, vec3((1.0 + xt) / 3.0, v, w)).rgb;
+}
+// 끝색(LUT 노출 단위): 그 방향 지평선 위 하늘. 곱할 환산 배율은 호출 쪽이 압니다(TerrainAerialLut.skyGain).
+vec3 terrainAerialSkyEnd(vec3 dir, vec3 sunDir) {
+  float nu = clamp(dot(dir, sunDir), -1.0, 1.0);
+  float v = ((nu * 0.5 + 0.5) * ${TA_NNU - 1}.0 + 0.5) / ${TA_NNU}.0;
+  float sq = sign(dir.y) * sqrt(abs(dir.y));
+  float m = clamp((sq - (${TA_S0})) / (${TA_S1} - (${TA_S0})), 0.0, 1.0);
+  float w = (m * ${TA_NMU - 1}.0 + 0.5) / ${TA_NMU}.0;
+  return texture(${samplerName}, vec3((2.0 + 0.5) / 3.0, v, w)).rgb;
 }
 `;
 }

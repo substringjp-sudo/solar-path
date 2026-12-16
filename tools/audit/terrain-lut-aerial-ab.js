@@ -44,7 +44,7 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
   const title = await page.title();
   await browser.close(); server.close();
   if (!out || out.fatal) { console.error('실패:', out && out.fatal, title, pageErrors.slice(0, 5)); process.exit(2); }
-  const summary = { glError: out.glError, errors: out.errors, pageErrors, dbg: out.dbg, compileCheck: out.compileCheck, skyCompare: out.skyCompare, scen: [] };
+  const summary = { glError: out.glError, errors: out.errors, pageErrors, dbg: out.dbg, compileCheck: out.compileCheck, skyCompare: out.skyCompare, ridge: (out.ridge || []).map((r) => ({ label: r.label, gain: r.gain, stats: r.stats })), scen: [] };
   let html = '<!doctype html><meta charset="utf-8"><body style="background:#111;color:#ddd;font:12px monospace"><h3>지형 공기원근 A/B — 왼쪽 옛(atm_*) · 오른쪽 LUT</h3>';
   out.scen.forEach((s, i) => {
     const wr = (tag, url) => { const f = `${String(i).padStart(2, '0')}_${tag}.png`; fs.writeFileSync(path.join(OUT, f), Buffer.from(url.split(',')[1], 'base64')); return f; };
@@ -52,6 +52,19 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
     summary.scen.push({ label: s.label, ...s.stats });
     html += `<p>${s.label} — ${JSON.stringify(s.stats)}</p><img src="${fa}"> <img src="${fb}">`;
   });
+  html += '<h3>해 −3°~3° 능선–하늘 앞뒤 (앞=현재 앱 · 중간=LUT 공기원근만 · 뒤=A안)</h3>';
+  (out.ridge || []).forEach((r, i) => {
+    html += `<p>${r.label} · 환산배율 ${r.gain} — ${JSON.stringify(r.stats)}</p>`;
+    for (const [name, url] of Object.entries(r.imgs)) {
+      const f = `r${String(i).padStart(2, '0')}_${name}.png`; fs.writeFileSync(path.join(OUT, f), Buffer.from(url.split(',')[1], 'base64'));
+      html += `<img src="${f}" title="${name}"> `;
+    }
+  });
+  console.log('\n[능선–하늘 이음] 휘도비(능선/하늘, 1에 가까울수록 이음) · 색차(작을수록 이음)');
+  for (const r of out.ridge || []) {
+    console.log(' ', r.label.padEnd(14), '배율', String(r.gain).padEnd(7));
+    for (const [n, v] of Object.entries(r.stats)) console.log('     ', n.padEnd(16), `휘도비 ${v.능선_하늘_휘도비} (산포 ${v.휘도비_산포}) · 색차 B/R ${v.색차_파랑대빨강} R/G ${v.색차_빨강대초록}`);
+  }
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 1));
   fs.writeFileSync(path.join(OUT, 'index.html'), html);
   console.log('컴파일 점검:', JSON.stringify(out.compileCheck));

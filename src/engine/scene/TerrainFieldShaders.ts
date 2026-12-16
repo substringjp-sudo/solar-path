@@ -241,6 +241,7 @@ ${CLOUD_SHADOW_GLSL}
 ${TERRAIN_NOISE_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
 // §대기통합2 — 하늘·구름과 같은 Bruneton LUT 로 공기원근(uUseLutAerial=1 일 때만 읽음)
+uniform float uLutSkyGain;
 ${GROUND_AERIAL_LUT_GLSL}   // 구운 표 하나(지형은 샘플러 16/16) — terrainAerialLut.ts
 uniform float uBlendInner;    // 촘촘→성김 넘기기를 시작하는 반지름 비율
 uniform float uDepthOnly;     // 1 이면 깊이만 기록(볼륨 하늘 시 LAYER_MID 용) — 조명·노이즈 조기 종료
@@ -1678,6 +1679,8 @@ void main() {
       vec3 dirL = normalize(vViewDir);
       vec3 sunL = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
       terrainAerialFetch(dirL, vDistM * 0.001, sunL, tL, fracL);
+      // A안: 끝색도 같은 LUT 하늘(해 고도별 환산 배율 곱). 0 이면 위의 지면 하늘(atm) 그대로.
+      if (uLutSkyGain > 0.0) haze = max(terrainAerialSkyEnd(dirL, sunL) * uLutSkyGain, vec3(0.0));
       col = col * tL + haze * fracL * hazeScale;
     } else {
       col = col * T + haze * (1.0 - T) * hazeScale;

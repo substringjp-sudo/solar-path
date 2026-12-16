@@ -123,7 +123,7 @@ export interface TerrainFieldHandle {
   /** 가로등 밝기(0 = 낮·끔). 0 이면 메시를 숨깁니다. */
   setLampGlow: (glow: number) => void;
   /** §대기통합2 지형 공기원근을 Bruneton LUT 에서 구운 표(terrainAerialLut)로. tex=null 이거나 on=false 면 옛 식(A/B). */
-  setLutAerial: (on: boolean, tex: THREE.Texture | null) => void;
+  setLutAerial: (on: boolean, tex: THREE.Texture | null, skyGain?: number) => void;
   /** §129 해 쪽 능선 굽기(한 화소, `SUN_RIDGE_DECODE_GLSL` 로 읽음)와 그것이 지금 해·지형으로 구운 값인지. */
   sunRidge: () => { texture: THREE.Texture; valid: boolean };
   /** 지표 기상 텍스처(512×512: R 지형 적설, G 비 젖음, B 눈드리프트, A 지붕 적설)와 유효 여부. */
@@ -275,6 +275,7 @@ export function createTerrainField(opts: {
       // §대기통합2: 1 이면 공기원근을 하늘·구름과 같은 Bruneton LUT 로(기본 꺼짐 — A/B 판정용). LUT 가 없으면 자동으로 꺼짐.
       uUseLutAerial: { value: 0.0 },
       tTerrainAerial: { value: null as THREE.Texture | null },
+      uLutSkyGain: { value: 0.0 },
       uShadow: { value: 1.0 },
       uCityTerrainGain: { value: 0.0 },
       uCityDirXZ: { value: new THREE.Vector2(0, -1) },
@@ -401,8 +402,9 @@ export function createTerrainField(opts: {
     distMesh,
     litMesh,
     lampMesh,
-    setLutAerial: (on, tex) => {
+    setLutAerial: (on, tex, skyGain = 0) => {
       const u = material.uniforms;
+      u.uLutSkyGain.value = on && tex ? Math.max(0, skyGain) : 0.0;
       u.uUseLutAerial.value = on && tex ? 1.0 : 0.0;
       if (tex) u.tTerrainAerial.value = tex;
     },
