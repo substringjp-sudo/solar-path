@@ -3,6 +3,7 @@
 한 줄: 기기 화면만으로 원인을 가르려면 개발 패널의 상태 줄과 칩을 본다. 갱신: 2026-11-26
 
 ## 개발 패널 여는 법
+⚠ **릴리스 빌드에서는 막혀 있습니다**(`__DEV__` 전용). 릴리스에서 패널·카메라 성능 기록을 쓰려면 `EXPO_PUBLIC_DEV_PANEL=1 ./build-and-install.sh --force` 로 빌드(`src/utils/devPanelFlag.ts`, 기본 꺼짐 · 테스터 배포본에는 넣지 않음).
 전문가 모드에서 머리줄의 **슬라이더 모양 단추(레이어)를 길게 누름**(짧게 누르면 레이어 창). `AppHeader.tsx` hdr-layers → `SkyScreen` openDev → `DevTuningPanel`.
 
 ## 상태 줄 읽기

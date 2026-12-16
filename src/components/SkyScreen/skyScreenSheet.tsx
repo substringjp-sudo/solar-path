@@ -4,7 +4,7 @@
  * SkyScreen.tsx 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 효과 · 훅 호출 순서는 원래와 같고, 앞 단계의 이름은 인자 `c` 로 받고
  * 뒤 단계가 쓸 이름은 돌려줍니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js.
  */
-import { perfAction } from '../../utils/perf/appPerf';
+import { perfAction } from '../../utils/perf/appPerf'; import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { View, Text, Switch } from 'react-native';
 import { Sun, Sunset, Moon, ListChecks } from '../ui/icons';
@@ -374,7 +374,7 @@ export function useSkySheet(c: C8) {
     : null;
   useEffect(() => {
     setSkyHeaderActions({
-      openLayers: () => setLayerModalVisible(true), openDev: __DEV__ ? () => setDevPanelOpen(v => !v) : undefined,
+      openLayers: () => setLayerModalVisible(true), openDev: DEV_PANEL_ENABLED ? () => setDevPanelOpen(v => !v) : undefined,
       trackingLabel: headerTrackingLabel, onClearTracking: () => setTrackingTarget(null),
       pickedLabel: headerPickedLabel, pickedDetailOpen,
       onTogglePickedDetail: () => setPickedDetailOpen(v => !v),

@@ -5,7 +5,7 @@ import { View } from 'react-native';
 import { LayerControlModal } from '../SunsetSimulation/LayerControlModal';
 
 
-import { DevTuningPanel } from './DevTuningPanel';
+import { DevTuningPanel } from './DevTuningPanel'; import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
 
 
 
@@ -78,7 +78,7 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
       </View>
 
       <SkyFrameLayer k={c9} />
-      {__DEV__ ? <DevTuningPanel visible={isDevPanelOpen} onClose={() => setDevPanelOpen(false)} /> : null}
+      {DEV_PANEL_ENABLED ? <DevTuningPanel visible={isDevPanelOpen} onClose={() => setDevPanelOpen(false)} /> : null}
 
       <VirtualCameraBagModal
         visible={sandboxGearBagOpen}

@@ -5,7 +5,7 @@
  * 하늘 탭에서는 하나의 프로스트 블러 헤더 바로 통합되며, 테두리 없이 은은한 회색 아이콘을 씁니다.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, Text } from 'react-native';
+import { StyleSheet, View, Text } from 'react-native'; import { DEV_PANEL_ENABLED } from '../utils/devPanelFlag';
 import { ChevronDown, ChevronUp, Clock, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from './ui/icons';
 import { DotIcon } from './glass/pixelIcons';
 import { useCelestialStore } from '../store/useCelestialStore';
@@ -284,7 +284,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         )}
 
         <CollapsibleHeaderSlot visible={showLayersBtn} width={34} marginRight={4}>
-          <PressScale testID="hdr-layers" onPress={skyHeaderActions?.openLayers} onLongPress={__DEV__ ? skyHeaderActions?.openDev : undefined} style={[styles.circleBtn, styles.barIconBtn]} accessibilityLabel={t('layerTitle', language)} accessibilityRole="button">
+          <PressScale testID="hdr-layers" onPress={skyHeaderActions?.openLayers} onLongPress={DEV_PANEL_ENABLED ? skyHeaderActions?.openDev : undefined} style={[styles.circleBtn, styles.barIconBtn]} accessibilityLabel={t('layerTitle', language)} accessibilityRole="button">
             <DotIcon Icon={SlidersHorizontal} size={16} strokeWidth={RING.stroke} color={ICON} />
           </PressScale>
         </CollapsibleHeaderSlot>

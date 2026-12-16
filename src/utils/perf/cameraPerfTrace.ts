@@ -105,7 +105,7 @@ const SESSION_IDLE_TIMEOUT_MS = 480;
 const SPIKE_DT_MS = 33.5;
 const SPIKE_CPU_MS = 18.0;
 
-const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
+const IS_DEV = (typeof __DEV__ !== 'undefined' && __DEV__) || (typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEV_PANEL === '1'); // 후자: 기기 성능 확인용 릴리스(devPanelFlag.ts)
 
 let enabled = IS_DEV;
 let sessionIdCounter = 0;
