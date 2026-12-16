@@ -13,6 +13,7 @@ import {
 } from './groundProjection';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 
@@ -1299,6 +1300,7 @@ uniform float uExposure;
 uniform float uSaturation;
 uniform vec3  uHazeRadiance;
 uniform float uAerial;
+${GROUND_AERIAL_LUT_GLSL}
 uniform float uBeta;
 uniform float uAngstrom;
 uniform float uElevScale;
@@ -1402,7 +1404,13 @@ void main() {
     vec3 haze = max(atm_skyRadianceLit(max(0.5, elevDeg), cosG, uSunAltDeg,
       max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), max(50.0, uOzoneDU), vec3(1.0)), vec3(0.0));
     float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg));
-    col = col * T + haze * (1.0 - T) * hazeScale;
+    if (uUseLutAerial > 0.5) {
+      vec3 tL, fracL;
+      terrainAerialFetch(dir, vDistM / 1000.0, sun, tL, fracL);
+      col = col * tL + haze * fracL * hazeScale;
+    } else {
+      col = col * T + haze * (1.0 - T) * hazeScale;
+    }
   }
 
   gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), 1.0);

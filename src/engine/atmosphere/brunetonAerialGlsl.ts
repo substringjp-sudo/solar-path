@@ -125,3 +125,8 @@ void terrainAerialFetch(vec3 dir, float distKm, vec3 sunDir, out vec3 tSeg, out 
 }
 `;
 }
+
+/** 지면 셰이더들이 같이 쓰는 선언 + 읽기(지형 · 바다 · 먼 수평선 · 건물). uUseLutAerial=0 이면 읽지 않습니다. */
+export const GROUND_AERIAL_LUT_GLSL = `uniform float uUseLutAerial;
+uniform sampler3D tTerrainAerial;
+${terrainAerialFetchGlsl('tTerrainAerial')}`;

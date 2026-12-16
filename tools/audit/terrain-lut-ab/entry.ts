@@ -8,6 +8,9 @@ import { clearDemCache, loadDemPatch } from '../../../src/utils/terrain/demTiles
 import { createTerrainField, updateTerrainFieldEye, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS, FIELD_SPOKES } from '../../../src/engine/scene/TerrainField';
 import { NativeAtmosphereLutGenerator } from '../../../src/engine/atmosphere/atmosphereLutGenerator';
 import { AtmosphereParameters } from '../../../src/engine/atmosphere/atmosphereParameters';
+import { createSeaPlane } from '../../../src/engine/scene/SeaPlane';
+import { createBuildingField } from '../../../src/engine/scene/BuildingField';
+import { createFarHorizonField } from '../../../src/engine/scene/FarHorizonField';
 import { getTerrainAerialLut } from '../../../src/engine/atmosphere/terrainAerialLut';
 
 const LAT = 37.0, LON = 127.0, EYE = 1.6;
@@ -104,6 +107,27 @@ async function main() {
       renderer.setRenderTarget(null);
     }
   }
+  // 같은 표를 읽는 나머지 지면 셰이더(바다 · 건물 · 먼 수평선) 컴파일·링크 점검 — 샘플러 한도 초과 같은 오류를 잡습니다.
+  const compileCheck: Record<string, string> = {};
+  {
+    const bk = getTerrainAerialLut(renderer); bk.update(luts, 45, EYE);
+    const handles: Record<string, { mesh: THREE.Mesh; distMesh: THREE.Mesh; litMesh: THREE.Mesh; material: THREE.ShaderMaterial }> = {
+      바다: createSeaPlane({ patch, maskPatch, eyeHeightM: EYE }) as never,
+      건물: createBuildingField({ eyeHeightM: EYE }) as never,
+      먼수평선: createFarHorizonField() as never,
+    };
+    for (const [name, h] of Object.entries(handles)) {
+      const before = errors.length;
+      h.material.uniforms.uUseLutAerial.value = 1; h.material.uniforms.tTerrainAerial.value = bk.texture;
+      const sc = new THREE.Scene();
+      for (const m of [h.mesh, h.distMesh, h.litMesh]) { m.visible = true; sc.add(m); }
+      renderer.compile(sc, cam);
+      renderer.render(sc, cam);   // 지연 컴파일·링크 오류까지 확정
+      const info = renderer.info.programs?.filter(p => p.diagnostics) ?? [];
+      if (info.length) errors.push('programs diagnostics: ' + JSON.stringify(info.map(p => p.diagnostics)).slice(0, 300));
+      compileCheck[name] = errors.length === before ? 'OK' : errors.slice(before).map(e => e.slice(0, 300)).join(' | ');
+    }
+  }
   const out: unknown[] = [];
   for (const s of SCEN) {
     const u = field.material.uniforms;
@@ -140,7 +164,7 @@ async function main() {
     } });
   }
   const gl = renderer.getContext();
-  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, scen: out };
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, compileCheck, scen: out };
   document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
 }
 main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });

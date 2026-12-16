@@ -8,7 +8,7 @@ import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, TERRAIN_NOISE_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
-import { terrainAerialFetchGlsl } from '../atmosphere/brunetonAerialGlsl';
+import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
 export const FIELD_VERT = /* glsl */ `
 precision highp float;
@@ -241,9 +241,7 @@ ${CLOUD_SHADOW_GLSL}
 ${TERRAIN_NOISE_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
 // §대기통합2 — 하늘·구름과 같은 Bruneton LUT 로 공기원근(uUseLutAerial=1 일 때만 읽음)
-uniform float uUseLutAerial;
-uniform sampler3D tTerrainAerial;   // 구운 표 하나(샘플러 16/16) — terrainAerialLut.ts
-${terrainAerialFetchGlsl('tTerrainAerial')}
+${GROUND_AERIAL_LUT_GLSL}   // 구운 표 하나(지형은 샘플러 16/16) — terrainAerialLut.ts
 uniform float uBlendInner;    // 촘촘→성김 넘기기를 시작하는 반지름 비율
 uniform float uDepthOnly;     // 1 이면 깊이만 기록(볼륨 하늘 시 LAYER_MID 용) — 조명·노이즈 조기 종료
 uniform float uShoreOverlapM; // 물가에서 겹쳐 그릴 폭 (m). 0 이면 예전처럼 딱 맞닿음

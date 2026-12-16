@@ -8,6 +8,7 @@ import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosp
 import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 
 export const SEA_VERT = /* glsl */ `
 precision highp float;
@@ -225,6 +226,7 @@ uniform float uSaturation;
 uniform float uSunAltDeg;
 uniform vec3  uHazeRadiance;
 uniform float uAerial;
+${GROUND_AERIAL_LUT_GLSL}
 uniform float uFresnel;       // 0 이면 하늘 되비침을 끕니다 (기하 판정용)
 uniform float uShoreOverlapM;  // 물가에서 겹쳐 그릴 폭 (m)
 uniform float uShoreLegacy;    // 1 이면 옛 물가 규칙 (정점 셰이더와 같은 값)
@@ -450,7 +452,13 @@ void main() {
     vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0,
                                      uBeta, uAngstrom, uElevScale);
     // 연무는 하늘빛 — 되비침과 같이 지면 노출·순응을 미리 나눕니다(TerrainField 공기원근 주석, 2026-10-02).
-    col = col * T + uHazeRadiance * (1.0 - T) / max(1e-4, uExposure * eyeAdapt);
+    if (uUseLutAerial > 0.5) {
+      vec3 tL, fracL;
+      terrainAerialFetch(normalize(vViewDir), vDistM * 0.001, vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad)), tL, fracL);
+      col = col * tL + uHazeRadiance * fracL / max(1e-4, uExposure * eyeAdapt);
+    } else {
+      col = col * T + uHazeRadiance * (1.0 - T) / max(1e-4, uExposure * eyeAdapt);
+    }
   }
 
   gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), 1.0);

@@ -44,7 +44,7 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
   const title = await page.title();
   await browser.close(); server.close();
   if (!out || out.fatal) { console.error('실패:', out && out.fatal, title, pageErrors.slice(0, 5)); process.exit(2); }
-  const summary = { glError: out.glError, errors: out.errors, pageErrors, dbg: out.dbg, scen: [] };
+  const summary = { glError: out.glError, errors: out.errors, pageErrors, dbg: out.dbg, compileCheck: out.compileCheck, scen: [] };
   let html = '<!doctype html><meta charset="utf-8"><body style="background:#111;color:#ddd;font:12px monospace"><h3>지형 공기원근 A/B — 왼쪽 옛(atm_*) · 오른쪽 LUT</h3>';
   out.scen.forEach((s, i) => {
     const wr = (tag, url) => { const f = `${String(i).padStart(2, '0')}_${tag}.png`; fs.writeFileSync(path.join(OUT, f), Buffer.from(url.split(',')[1], 'base64')); return f; };
@@ -54,6 +54,7 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
   });
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 1));
   fs.writeFileSync(path.join(OUT, 'index.html'), html);
+  console.log('컴파일 점검:', JSON.stringify(out.compileCheck));
   console.log(`GL오류=${out.glError} 콘솔오류=${out.errors.length + pageErrors.length}`);
   for (const s of summary.scen) console.log(s.label.padEnd(24), `바뀐 ${(s.바뀐비율 * 100).toFixed(0)}% · 평균차 ${s.바뀐화소_평균차} · 휘도 ${s.휘도A}→${s.휘도B} · 색조(B/R) ${s.색조A_BR}→${s.색조B_BR}`);
   console.log('저장:', OUT);

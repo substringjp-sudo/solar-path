@@ -305,9 +305,9 @@ const VolumetricPerfRow: React.FC = () => {
         <TouchableOpacity onPress={() => set({ diagRawTerrain: !diagRaw })} style={chip(diagRaw)}>
           <Text style={styles.volChipText}>지형 대기 진단</Text>
         </TouchableOpacity>
-        {/* 실험: 지형 공기원근을 하늘·구름과 같은 대기 LUT 로(기본 끔, A/B) */}
+        {/* 실험: 지형·바다·먼 수평선·건물 공기원근을 하늘·구름과 같은 대기 LUT 로(기본 끔, A/B) */}
         <TouchableOpacity onPress={() => set({ terrainLutAerial: !lutAerial })} style={chip(lutAerial)}>
-          <Text style={styles.volChipText}>지형 LUT 공기원근</Text>
+          <Text style={styles.volChipText}>지면 LUT 공기원근</Text>
         </TouchableOpacity>
         {/* 판 구름·흐린 날 채우기에 구름을 뚫고 흩어져 내려오는 햇빛(두-흐름, 기본 켬) */}
         <TouchableOpacity onPress={() => set({ volumetricSheetDiffuse: !sheetDiff })} style={chip(sheetDiff)}>

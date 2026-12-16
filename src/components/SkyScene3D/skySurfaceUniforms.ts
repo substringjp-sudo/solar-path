@@ -257,6 +257,18 @@ export function syncDemAndSeaUniformsImpl(
   const cityPatchScale = 0;
   const cityWallGain = cityLightsOn ? 0.045 * Math.pow(Math.max(0, localNorm), 1.45) * cloudBounce * nightFade * expComp * cityTimeScale : 0;
 
+  // §대기통합2: 지면(지형 · 바다 · 먼 수평선 · 건물) 공기원근 LUT A/B(기본 끔). LUT 는 볼륨 하늘 엔진이 만든 것을 구워 읽음.
+  let lutAerialTex: THREE.Texture | null = null;
+  {
+    const lutsNow = skySettingsRef.current.terrainLutAerial ? (volRef.current?.atmosphereLuts?.() ?? null) : null;
+    const rdr = rendererRef.current;
+    if (lutsNow && rdr) {
+      const bake = getTerrainAerialLut(rdr);
+      bake.update(lutsNow, sunAltRef.current, (simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 2));
+      lutAerialTex = bake.texture;
+    }
+  }
+
   if (terrainFieldRef.current) {
     const tf = terrainFieldRef.current;
     const nextPatch = cityField?.patch ?? null;
@@ -270,16 +282,14 @@ export function syncDemAndSeaUniformsImpl(
     if (tu.uCityTimeScale) tu.uCityTimeScale.value = cityTimeScale;
     if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
     if (tu.uObsElevM) tu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
-    // §대기통합2: 지형 공기원근 LUT A/B(기본 끔). LUT 는 볼륨 하늘 엔진이 만든 것을 그대로 읽음.
-    const lutsNow = skySettingsRef.current.terrainLutAerial ? (volRef.current?.atmosphereLuts?.() ?? null) : null;
-    const rdr = rendererRef.current;
-    if (lutsNow && rdr) {
-      const bake = getTerrainAerialLut(rdr);
-      bake.update(lutsNow, sunAltRef.current, (simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 2));
-      tf.setLutAerial(true, bake.texture);
-    } else {
-      tf.setLutAerial(false, null);
-    }
+    tf.setLutAerial(!!lutAerialTex, lutAerialTex);
+  }
+  // 바다 · 먼 수평선 · 건물도 같은 표(없으면 옛 식)
+  for (const h of [seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
+    const lu = h?.material.uniforms;
+    if (!lu?.uUseLutAerial) continue;
+    lu.uUseLutAerial.value = lutAerialTex ? 1.0 : 0.0;
+    if (lutAerialTex) lu.tTerrainAerial.value = lutAerialTex;
   }
 
   if (buildingFieldRef.current) {

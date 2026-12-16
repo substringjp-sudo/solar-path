@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL, makeTuningUniforms } from '../../utils/weather/atmosphere';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL } from './groundProjection';
 import {
   FAR_HORIZON_AZ_BINS,
@@ -99,6 +100,7 @@ uniform vec3  uLitAlbedo;
 uniform float uExposure;
 uniform float uSaturation;
 uniform vec3  uHazeRadiance;
+${GROUND_AERIAL_LUT_GLSL}
 uniform float uOzoneDU;
 uniform float uBeta;
 uniform float uAngstrom;
@@ -219,7 +221,13 @@ void main() {
     max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), max(50.0, uOzoneDU));
   haze = max(haze, vec3(0.0));
   float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg));
-  col = col * T + haze * (1.0 - T) * hazeScale;
+  if (uUseLutAerial > 0.5) {
+    vec3 tL, fracL;
+    terrainAerialFetch(dir, vDistM / 1000.0, sun, tL, fracL);
+    col = col * tL + haze * fracL * hazeScale;
+  } else {
+    col = col * T + haze * (1.0 - T) * hazeScale;
+  }
 
   gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), 1.0);
 }
@@ -318,6 +326,8 @@ export function createFarHorizonField(opts: {
       uSaturation: { value: 1.0 },
       uHazeRadiance: { value: new THREE.Vector3(0.05, 0.06, 0.09) },
       uOzoneDU: { value: 330 },
+      uUseLutAerial: { value: 0.0 },
+      tTerrainAerial: { value: null as THREE.Texture | null },
       uBeta: { value: 0.08 },
       uAngstrom: { value: 1.3 },
       uElevScale: { value: 1.0 },
