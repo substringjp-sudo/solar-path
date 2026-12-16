@@ -1,3 +1,4 @@
+- 2026-12-16 · 안정화: `verify-noise-stats.js` 추가(잡음 평균·σ·결정론 + 미리 계산 세포 타일 신선도, 6/0), verify 25단계. 보정값(SHAPE_MEAN 등)은 이동 안 함.
 - 2026-12-16 · 안정화: `NativeCloudState.uniforms` 키 고정(`CloudUniforms`) + 소비자 캐스트 13곳 제거 — uniform 오타가 tsc 에서 막힘. tsc 0 · verify 24/24.
 - 2026-12-16 · 안정화: takram→legacy 식별자·값 치환(56파일), 옛 저장값 'takram' 별칭 유지. tsc 0 · verify 24/24. (verify-tsun-ref 는 선행 실패)
 - 2026-12-16 · 4단계: 햇빛 사면→구름 성장 상승 `wSun`(실험 기본 끔, `setSolarSlope`+칩). 이웃 그림자 미반영, 하네스 DEM 없어 화면 검증은 폰 몫. tsc 0 · verify 24/24.
