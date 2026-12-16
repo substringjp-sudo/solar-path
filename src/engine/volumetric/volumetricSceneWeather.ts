@@ -1011,7 +1011,7 @@ export function runVolStage2(c: VolC2) {
     ) {
       uFrame.camToEcef.multiplyMatrices(aerial.worldToECEFMatrix, camera.matrixWorld);
       uFrame.camPosEcef.setFromMatrixPosition(uFrame.camToEcef);
-      getAltitudeCorrectionOffset(uFrame.camPosEcef, atmosphereParams.bottomRadius, Ellipsoid.WGS84, uFrame.altCorr);
+      getAltitudeCorrectionOffset(uFrame.camPosEcef, atmosphereParams.bottomRadiusM, Ellipsoid.WGS84, uFrame.altCorr);
       uFrame.camPosEcef.add(uFrame.altCorr);
       uFrame.invProj.copy(camera.projectionMatrixInverse);
       uFrame.ecefToWorld.copy(aerial.worldToECEFMatrix).invert();
@@ -1021,7 +1021,7 @@ export function runVolStage2(c: VolC2) {
       vst.curNue.extractBasis(uFrame.north, uFrame.up, uFrame.east);
       uFrame.north.normalize();
       uFrame.east.normalize();
-      getAltitudeCorrectionOffset(vst.curPos, atmosphereParams.bottomRadius, Ellipsoid.WGS84, uFrame.altCorr);
+      getAltitudeCorrectionOffset(vst.curPos, atmosphereParams.bottomRadiusM, Ellipsoid.WGS84, uFrame.altCorr);
       uFrame.originM.copy(vst.curPos).add(uFrame.altCorr).addScaledVector(uFrame.east, -ox * 1000).addScaledVector(uFrame.north, -oy * 1000);
 
       uFrame.lastSyncedSerial = uFrame.camViewSerial;
@@ -1076,8 +1076,8 @@ export function runVolStage2(c: VolC2) {
     const extUnit = Number(cu.scatteringCoefficient?.value ?? 1) + Number(cu.absorptionCoefficient?.value ?? 0);
 
     const ci = uFrame.cloudInput;
-    ci.earthRadiusM = atmosphereParams.bottomRadius;
-    ci.atmosTopM = atmosphereParams.topRadius;
+    ci.earthRadiusM = atmosphereParams.bottomRadiusM;
+    ci.atmosTopM = atmosphereParams.topRadiusM;
     ci.tileM = GENUS_TILE_KM * 1000;
     ci.macroExtentM = (vst.macro ? vst.macro.extentKm : 768) * 1000;
     ci.macroOn = !!vst.macro && !!macroTex;
@@ -1327,7 +1327,7 @@ export function runVolStage2(c: VolC2) {
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (!au) return;
     nue.extractBasis(far2dNorth, far2dUp, far2dEast);
-    getAltitudeCorrectionOffset(position, atmosphereParams.bottomRadius, Ellipsoid.WGS84, far2dAltCorr);
+    getAltitudeCorrectionOffset(position, atmosphereParams.bottomRadiusM, Ellipsoid.WGS84, far2dAltCorr);
     const [ox, oy] = plan.useGenus ? vst.tsunObsKm : [0, 0];
     far2dOrigin.copy(position).add(far2dAltCorr).addScaledVector(far2dEast, -ox * 1000).addScaledVector(far2dNorth, -oy * 1000);
     (au.get('farOriginKm')!.value as Vector3).copy(far2dOrigin).multiplyScalar(0.001);

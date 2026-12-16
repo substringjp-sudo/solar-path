@@ -288,7 +288,7 @@ export class NativeAerialPerspectiveEffect extends Effect {
     // 카메라 ECEF 위치(m) → 고도 보정(WGS84 → 구형 대기 바닥 6360 km) → km
     _camPosWorld.setFromMatrixPosition(cam.matrixWorld);
     _camPosEcef.copy(_camPosWorld).applyMatrix4(this.worldToECEFMatrix);
-    getAltitudeCorrectionOffset(_camPosEcef, this.atmosphere.bottomRadius / METER_TO_LENGTH_UNIT, Ellipsoid.WGS84, _altOffset);
+    getAltitudeCorrectionOffset(_camPosEcef, this.atmosphere.bottomRadiusM, Ellipsoid.WGS84, _altOffset);
     const camKm = this.uniforms.get('cameraPositionKm')!.value as Vector3;
     camKm.copy(_camPosEcef).add(_altOffset).multiplyScalar(METER_TO_LENGTH_UNIT);
     // 대기 바닥 아래로 떨어지지 않도록 최소 1 m 상공으로 보호

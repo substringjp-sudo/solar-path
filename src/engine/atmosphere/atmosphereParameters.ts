@@ -96,6 +96,10 @@ export class AtmosphereParameters {
   bottomRadius = 6360.0;
   /** 대기 꼭대기 반지름 (km) */
   topRadius = 6420.0;
+  /** 대기 바닥 반지름 (m). 고도 보정·구름 패스처럼 미터 단위를 받는 곳은 반드시 이쪽을 씁니다(takram 시절 bottomRadius 는 m 였음). */
+  get bottomRadiusM(): number { return this.bottomRadius / METER_TO_LENGTH_UNIT; }
+  /** 대기 꼭대기 반지름 (m). */
+  get topRadiusM(): number { return this.topRadius / METER_TO_LENGTH_UNIT; }
 
   /** 레일리 밀도 프로파일 (스케일 높이 8 km) */
   rayleighDensity: DensityProfile = {

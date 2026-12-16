@@ -139,7 +139,7 @@ export function runVolStage3(c: VolC3) {
       vst.lastCamKm = camKm;
       // §173 takram 은 광선을 '고도 보정' 공간(ECEF + altitudeCorrection, 타원체 → 구)에서 걷습니다. 날씨 좌표 원점도 같은 공간에 둬야
       // 관측점이 무늬 원점에 놓입니다 — 보정 벡터의 북쪽 성분이 위도 36° 에서 ~20 km 라, 예전에는 거시 격자(고리 자료)가 그만큼 남쪽에 그려졌습니다.
-      const altCorr = getAltitudeCorrectionOffset(position, atmosphereParams.bottomRadius, Ellipsoid.WGS84, new Vector3());
+      const altCorr = getAltitudeCorrectionOffset(position, atmosphereParams.bottomRadiusM, Ellipsoid.WGS84, new Vector3());
       const driftSec = vst.driftSecOverride ?? p.date.getTime() / 1000;
       withDeferredVariantRefresh(genusMats, () => {
         for (const m of genusMats) {
@@ -738,7 +738,7 @@ export function runVolStage3(c: VolC3) {
     return {
       frame: { originM: v3('genusOrigin'), eastM: v3('genusEast'), northM: v3('genusNorth'), tileM: U.genusTileM!.value as number },
       centerKm: [vst.tsunObsKm[0], vst.tsunObsKm[1]], sunDir: [clouds.sunDirection.x, clouds.sunDirection.y, clouds.sunDirection.z],
-      bottomRadiusKm: atmosphereParams.bottomRadius / 1000, n: opt.tsunN, halfKm: maxRay + 4, rangeKm: opt.tsunRangeKm, arch: opt.archLight === 1, lanes, warnings,
+      bottomRadiusKm: atmosphereParams.bottomRadiusM / 1000, n: opt.tsunN, halfKm: maxRay + 4, rangeKm: opt.tsunRangeKm, arch: opt.archLight === 1, lanes, warnings,
     };
   };
   // §179 만들 때 tsun 1 이면 샘플러 한도를 여기서 점검(장면 전이라 글자는 아직 넣지 않음). 끄면 아무것도 안 함.
