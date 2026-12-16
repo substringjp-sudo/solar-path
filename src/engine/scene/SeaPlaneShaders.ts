@@ -456,7 +456,7 @@ void main() {
       vec3 tL, fracL;
       vec3 dirL = normalize(vViewDir);
       vec3 sunL = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
-      terrainAerialFetch(dirL, vDistM * 0.001, sunL, tL, fracL);
+      terrainAerialFetchW(dirL, vDistM * 0.001, sunL, max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), tL, fracL);
       vec3 hazeL = uHazeRadiance;
       if (uLutSkyGain > 0.0) hazeL = max(terrainAerialSkyEnd(dirL, sunL) * uLutSkyGain, vec3(0.0));
       col = col * tL + hazeL * fracL / max(1e-4, uExposure * eyeAdapt);

@@ -1677,7 +1677,7 @@ void main() {
       vec3 tL, fracL;
       vec3 dirL = normalize(vViewDir);
       vec3 sunL = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
-      terrainAerialFetch(dirL, vDistM * 0.001, sunL, tL, fracL);
+      terrainAerialFetchW(dirL, vDistM * 0.001, sunL, max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), tL, fracL);
       // A안: 끝색도 같은 LUT 하늘(해 고도별 환산 배율 곱). 0 이면 위의 지면 하늘(atm) 그대로.
       if (uLutSkyGain > 0.0) haze = max(terrainAerialSkyEnd(dirL, sunL) * uLutSkyGain, vec3(0.0));
       col = col * tL + haze * fracL * hazeScale;

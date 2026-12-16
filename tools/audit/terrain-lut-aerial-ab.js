@@ -82,6 +82,7 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
   }
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 1));
   fs.writeFileSync(path.join(OUT, 'index.html'), html);
+  summary.fracChk = out.fracChk; fs.writeFileSync(path.join(OUT, 'frac.json'), JSON.stringify(out.fracChk, null, 1));
   console.log('컴파일 점검:', JSON.stringify(out.compileCheck));
   console.log('\n[하늘 모델 대 하늘 모델] LUT(Bruneton) ÷ 지면 atm_skyRadiance');
   for (const [k, v] of Object.entries(out.skyCompare || {})) console.log(' ', k.padEnd(8), JSON.stringify(v));

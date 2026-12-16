@@ -113,6 +113,44 @@ async function main() {
       renderer.setRenderTarget(null);
     }
   }
+  // ── frac 기준 점검: 구운 표의 산란 비율 frac · 투과율 T 대 옛 식 1−exp(−τ·d) (같은 거리 · 시선 고도) ──
+  const fracChk: Record<string, unknown> = {};
+  {
+    const DS = [2, 5, 10, 20, 30, 50, 64];
+    const oldFrag = `precision highp float;
+uniform float uBeta; uniform float uAngstrom; uniform float uElevScale;
+layout(location = 0) out vec4 outColor;
+${ATMOSPHERE_GLSL}
+void main() {
+  float d[7] = float[7](${DS.map(v => v.toFixed(1)).join(',')});
+  float k = floor(gl_FragCoord.x);
+  vec3 T = atm_aerialTransmittance(d[int(k)], 0.0, uBeta, uAngstrom, uElevScale);
+  outColor = vec4(T, 1.0);
+}`;
+    const oldMat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: 'precision highp float;\nin vec2 position;\nvoid main(){ gl_Position = vec4(position, 0.0, 1.0); }\n', fragmentShader: oldFrag,
+      uniforms: { ...makeTuningUniforms(), uBeta: { value: 0.08 }, uAngstrom: { value: 1.3 }, uElevScale: { value: 1.0 } }, depthTest: false, depthWrite: false });
+    const oldRT = new THREE.WebGLRenderTarget(7, 1, { type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: false });
+    const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2)); g2.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
+    const sc2 = new THREE.Scene(); const ms = new THREE.Mesh(g2, oldMat); ms.frustumCulled = false; sc2.add(ms);
+    renderer.setRenderTarget(oldRT); renderer.render(sc2, cam);
+    const op = new Float32Array(7 * 4); renderer.readRenderTargetPixels(oldRT, 0, 0, 7, 1, op); renderer.setRenderTarget(null);
+    fracChk['옛식_1-T_rgb'] = DS.map((d, i) => ({ d, 비율: [0, 1, 2].map(c => +(1 - op[i * 4 + c]).toFixed(3)) }));
+    const half = (h: number) => { const e = (h >> 10) & 31, m = h & 1023, sg = h >> 15 ? -1 : 1; return e === 0 ? sg * m * 2 ** -24 : sg * (1 + m / 1024) * 2 ** (e - 15); };
+    for (const alt of [3, 45]) {
+      const bk = getTerrainAerialLut(renderer); bk.update(luts, alt, EYE);
+      const tgt = (bk as unknown as { target: THREE.WebGLRenderTarget }).target;
+      for (const [z, muTxt] of [[12, 'mu≈0.003(지평선 바로 위)'], [14, 'mu≈0.03(능선 눈높이)'], [17, 'mu≈0.09']] as const) {
+        renderer.setRenderTarget(tgt, z);
+        const px = new Uint16Array(144 * 24 * 4);
+        renderer.readRenderTargetPixels(tgt, 0, 0, 144, 24, px as unknown as Uint8Array);
+        const rd = (y: number, x: number) => [0, 1, 2].map(c => +half(px[(y * 144 + x) * 4 + c]).toFixed(3));
+        for (const [row, nuTxt] of [[23, '해 쪽 nu≈+1'], [0, '해 반대 nu≈−1']] as const) {
+          fracChk[`해${alt}°_${muTxt}_${nuTxt}`] = DS.map(d => { const x = Math.min(47, Math.round(Math.sqrt(d / 64) * 47)); return { d, frac: rd(row, 48 + x), T: rd(row, x) }; });
+        }
+      }
+      renderer.setRenderTarget(null);
+    }
+  }
   // 같은 표를 읽는 나머지 지면 셰이더(바다 · 건물 · 먼 수평선) 컴파일·링크 점검 — 샘플러 한도 초과 같은 오류를 잡습니다.
   const compileCheck: Record<string, string> = {};
   {
@@ -467,7 +505,7 @@ void main() {
     bg.visible = false;
   }
   const gl = renderer.getContext();
-  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, fracChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
   document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
 }
 main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });

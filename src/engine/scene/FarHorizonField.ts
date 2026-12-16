@@ -223,7 +223,7 @@ void main() {
   float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdapt(uSunAltDeg));
   if (uUseLutAerial > 0.5) {
     vec3 tL, fracL;
-    terrainAerialFetch(dir, vDistM / 1000.0, sun, tL, fracL);
+    terrainAerialFetchW(dir, vDistM / 1000.0, sun, max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), tL, fracL);
     if (uLutSkyGain > 0.0) haze = max(terrainAerialSkyEnd(dir, sun) * uLutSkyGain, vec3(0.0));
     col = col * tL + haze * fracL * hazeScale;
   } else {

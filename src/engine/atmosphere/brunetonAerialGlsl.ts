@@ -141,4 +141,15 @@ vec3 terrainAerialSkyEnd(vec3 dir, vec3 sunDir) {
 export const GROUND_AERIAL_LUT_GLSL = `uniform float uUseLutAerial;
 uniform float uLutSkyGain;   // >0 이면 끝색을 LUT 하늘 × 이 배율(A안)로
 uniform sampler3D tTerrainAerial;
-${terrainAerialFetchGlsl('tTerrainAerial')}`;
+${terrainAerialFetchGlsl('tTerrainAerial')}
+// 날씨 연무 하한(2026-12-16 frac 점검): LUT 는 엔진 고정 에어로졸이라 날씨 β 를 모릅니다. 옛 식(날씨 β · Å 로 정한 투과율)이
+// LUT 보다 더 탁하면 그 초과분(Tx = 옛 T ÷ LUT T)을 얹습니다: T' = T·Tx, frac' = frac·Tx + (1 − Tx).
+// 방향(해와의 각)·곡률·채널별 색 의존은 LUT 것을 그대로 두고, 맑은 날 전체 연무량만 날씨가 정합니다.
+// ATMOSPHERE_GLSL(atm_aerialTransmittance)이 먼저 포함돼 있어야 합니다.
+void terrainAerialFetchW(vec3 dir, float distKm, vec3 sunDir, float beta, float angstrom, float elevScale, out vec3 tSeg, out vec3 frac) {
+  terrainAerialFetch(dir, distKm, sunDir, tSeg, frac);
+  vec3 tOld = atm_aerialTransmittance(distKm, 0.0, beta, angstrom, elevScale);
+  vec3 tx = clamp(tOld / max(tSeg, vec3(1e-4)), vec3(0.0), vec3(1.0));
+  tSeg *= tx;
+  frac = frac * tx + (vec3(1.0) - tx);
+}`;
