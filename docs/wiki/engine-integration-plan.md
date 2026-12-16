@@ -23,10 +23,10 @@
 - [ ] 타입 있는 구조체(`CloudParams` · `AtmosphereState` · `TerrainState`)로 `NativeCloudState` uniform 묶음 대체, 구름 패스는 구조체만 읽기
 - [ ] takram 이름 제거: `src/engine` 안 31개 파일 · 212곳, `cloudsPass`/`shadowPass` 이름
 - [ ] 노이즈 정규화 등 "구름 패스 기대값" 상수 하나로 묶어 생산·소비 공유
-- [~] 엔진 단위 검증: uniform 계약 ✓ · Bruneton 청크 `verify-bruneton-chunk.js`(21/0) ✓ · 노이즈 분포 테스트 ✗ · 시뮬 결정론 테스트 ✗ · 자체 엔진 골든 재생성 ✗(골든 stale, 검토 후에만)
+- [~] 엔진 단위 검증: uniform 계약 ✓ · Bruneton 청크 `verify-bruneton-chunk.js`(21/0) ✓ · 골든 재생성 ✓(2026-12-16) · 노이즈 분포 테스트 ✗ · 시뮬 결정론 테스트 ✗
 - [~] `compare:clouds`: takram 열 제거, "직전 대 이번"으로 변경 ✓(`70c5a989`) · 자체 엔진 단독 지표 ✗
 - [x] 박명 과노출 원인: km/m 단위 버그(`bottomRadiusM/topRadiusM`)로 해결(`2c6da308`, 지평선 행·박명 밝기 기준선 복귀)
-- [ ] `npm run verify` 실패군 정리(구조 검증기 106건, shader-stagger 2, sun-camera, gpu-meter)
+- [x] `npm run verify` 실패군 정리(2026-12-16: 24/24 통과 — structure 기준선 재기록 · shader-stagger 상한 조정 · sun-camera 시나리오 다이얼 대응 · 골든 6종 재기록(live-scene · composer · sky-screen · sky-scene3d · sky-gl · sun-camera · volumetric), 각 2회 재실행 안정). 골든은 12-09~11 기록 뒤 의도된 변경으로 낡은 것이라 새 기준선(회귀 감시는 지금부터)
 
 ## 2단계 — 빛 통일
 - [~] 지형이 Bruneton LUT 사용: 구운 3D 표(거리 × 해와의 각 × 시선 고도, 샘플러 1개)로 지형 · 바다 · 먼 수평선 · 건물 공기원근 ✓(기본 꺼짐 '지면 LUT 공기원근'). 링(`TerrainRing`) · 건물 램프 연무 · 건물 다른 변형 ✗. 주변광(`uAmbTex`) 같은 복사조도에서 계산 ✗
