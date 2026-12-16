@@ -60,6 +60,21 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
       html += `<img src="${f}" title="${name}"> `;
     }
   });
+  html += '<h3>4면 켜기/끄기 (끔=현재 앱 · 켬=LUT 공기원근 + A안 끝색)</h3>';
+  (out.surfaces || []).forEach((r, i) => {
+    html += `<p>${r.label} · 환산배율 ${r.gain}</p>`;
+    for (const [name, url] of Object.entries(r.imgs)) {
+      const f = `s${String(i).padStart(2, '0')}_${name}.png`; fs.writeFileSync(path.join(OUT, f), Buffer.from(url.split(',')[1], 'base64'));
+      html += `<img src="${f}" title="${name}"> `;
+    }
+    html += `<pre>${JSON.stringify(r.stats)}</pre>`;
+  });
+  summary.surfaces = (out.surfaces || []).map((r) => ({ label: r.label, gain: r.gain, stats: r.stats }));
+  console.log('\n[4면 켜기/끄기] 평균휘도 · 면/하늘 휘도비(1에 가까울수록 이음)');
+  for (const r of out.surfaces || []) {
+    console.log(' ', r.label, '배율', r.gain);
+    for (const [n, v] of Object.entries(r.stats)) console.log('     ', n.padEnd(10), `화소 ${v.화소} · 휘도 ${v.평균휘도} · 면/하늘 ${v.면_하늘_휘도비}`);
+  }
   console.log('\n[능선–하늘 이음] 휘도비(능선/하늘, 1에 가까울수록 이음) · 색차(작을수록 이음)');
   for (const r of out.ridge || []) {
     console.log(' ', r.label.padEnd(14), '배율', String(r.gain).padEnd(7));

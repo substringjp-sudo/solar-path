@@ -12,6 +12,7 @@ import { createGpuGroundShadow } from '../../../src/engine/volumetric/gpuGroundS
 import { createSeaPlane } from '../../../src/engine/scene/SeaPlane';
 import { createBuildingField } from '../../../src/engine/scene/BuildingField';
 import { createFarHorizonField } from '../../../src/engine/scene/FarHorizonField';
+import { FAR_HORIZON_AZ_BINS } from '../../../src/utils/terrain/farHorizonScanner';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL, makeTuningUniforms } from '../../../src/utils/weather/atmosphere';
 import { brunetonLutGlsl } from '../../../src/engine/atmosphere/brunetonLutGlsl';
 import { getTerrainAerialLut } from '../../../src/engine/atmosphere/terrainAerialLut';
@@ -35,7 +36,9 @@ const vnoise = (x: number, y: number) => {
   const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
   return (hash(xi, yi) * (1 - u) + hash(xi + 1, yi) * u) * (1 - v) + (hash(xi, yi + 1) * (1 - u) + hash(xi + 1, yi + 1) * u) * v;
 };
+let SEA = false;
 function heightAt(xm: number, ym: number): number {
+  if (SEA) return -3;
   const d = Math.hypot(xm, ym);
   const ridge = 1 - Math.abs(2 * vnoise(xm / 9000 + 7, ym / 9000 + 3) - 1);
   const fine = vnoise(xm / 1500, ym / 1500) * 0.35 + vnoise(xm / 400, ym / 400) * 0.1;
@@ -44,7 +47,7 @@ function heightAt(xm: number, ym: number): number {
 }
 const tileCache = new Map<string, string>();
 function tileUrl(z: number, tx: number, ty: number): string {
-  const key = `${z}/${tx}/${ty}`;
+  const key = `${SEA ? 's' : ''}${z}/${tx}/${ty}`;
   const hit = tileCache.get(key); if (hit) return hit;
   const c = document.createElement('canvas'); c.width = c.height = TILE_PX;
   const g = c.getContext('2d')!; const img = g.createImageData(TILE_PX, TILE_PX);
@@ -353,10 +356,118 @@ void main() {
       }
       ridge.push({ label: `해 ${alt}° · ${look === 100 ? '해 쪽' : '해 반대'}`, gain: +gain.toFixed(4), imgs, stats: st });
     }
+    // ── 4면(지형 · 바다 · 먼 수평선 · 건물) 켜기/끄기: 같은 하늘 배경 위에 각 면을 실제 셰이더로 그려 앞(끔)/뒤(켬: LUT 공기원근 + A안 끝색) 비교 ──
+    SEA = true; clearDemCache();
+    const seaPatch = await loadDemPatch(LAT, LON, 3000, { renderer, loadTexture, block: 3, tileUrl });
+    const seaMask = await loadDemPatch(LAT, LON, 60000, { renderer, loadTexture, block: 3, tileUrl });
+    SEA = false;
+    const sea = createSeaPlane({ patch: seaPatch, maskPatch: seaMask, eyeHeightM: EYE }) as never as { mesh: THREE.Mesh; material: THREE.ShaderMaterial };
+    const bld = createBuildingField({ eyeHeightM: EYE }) as never as { mesh: THREE.Mesh; material: THREE.ShaderMaterial; setBuildings: (d: unknown) => void; setPatch: (a: unknown, b: unknown, c: unknown) => void; setObserver: (a: number, b: number) => void };
+    bld.setPatch(patch, patch, maskPatch); bld.setObserver(LAT, LON);
+    const far = createFarHorizonField() as never as { mesh: THREE.Mesh; material: THREE.ShaderMaterial; setProfile: (p: unknown) => void };
+    // 합성 먼 능선(방위마다 높이 · 거리 변화)
+    {
+      const nb = 3, nAz = FAR_HORIZON_AZ_BINS;
+      const bands = [] as unknown[];
+      for (let b = 0; b < nb; b++) {
+        const elevM = new Float32Array(nAz), distM = new Float32Array(nAz), gradE = new Float32Array(nAz), gradS = new Float32Array(nAz);
+        for (let i = 0; i < nAz; i++) { elevM[i] = 1400 + 700 * Math.sin(i * 0.045 + b) + 300 * Math.sin(i * 0.15); distM[i] = 30000 + b * 25000 + 8000 * Math.sin(i * 0.02); gradE[i] = 0.2 * Math.sin(i * 0.2); gradS[i] = 0.2 * Math.cos(i * 0.2); }
+        bands.push({ minDistKm: 20 + b * 25, maxDistKm: 45 + b * 25, elevM, distM, gradE, gradS });
+      }
+      far.setProfile({ lat: LAT, lon: LON, observerGroundElevM: 0, azBins: nAz, startDistKm: 20, maxDistKm: 120, bands, stats: {} });
+    }
+    // 합성 건물 열: 상자(동 −1500..+1500 m, 남 −2500 m 쪽, 높이 40 m)
+    {
+      const pos: number[] = [], nor: number[] = [], gp: number[] = [], wc: number[] = [];
+      let nBld = 0;
+      const quad = (a: number[], b: number[], c: number[], d: number[], n: number[], cx: number, cz: number, roof: boolean) => {
+        for (const v of [a, b, c, a, c, d]) { pos.push(...v); nor.push(...n); gp.push(cx, cz); if (roof) wc.push(-1, -1, 0, 0); else wc.push(0.5, 0.5, 6, 10); }
+      };
+      for (let k = 0; k < 14; k++) {
+        const dist = 900 + k * 260, lat = ((k % 5) - 2) * 140, ca = Math.cos(100 * Math.PI / 180), sa2 = Math.sin(100 * Math.PI / 180);
+        // 카메라 전방(방위 100°): 전방 = (동 sin, 남 −cos), 좌우 = 전방에 수직
+        const e = dist * sa2 + lat * -ca, so = -dist * ca + lat * sa2, w = 90, h = 40 + (k % 3) * 25;
+        const x0 = e - w / 2, x1 = e + w / 2, z0 = so - w / 2, z1 = so + w / 2;
+        quad([x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1], [0, 0, 1], e, so, false);
+        quad([x1, 0, z0], [x0, 0, z0], [x0, h, z0], [x1, h, z0], [0, 0, -1], e, so, false);
+        quad([x1, 0, z1], [x1, 0, z0], [x1, h, z0], [x1, h, z1], [1, 0, 0], e, so, false);
+        quad([x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0], [-1, 0, 0], e, so, false);
+        quad([x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0], [0, 1, 0], e, so, true);
+        nBld++;
+      }
+      bld.setBuildings({ positions: new Float32Array(pos), normals: new Float32Array(nor), groundPos: new Float32Array(gp), wallCoords: new Float32Array(wc), buildingCount: nBld, vertexCount: pos.length / 3 });
+    }
+    const surfaces: Record<string, THREE.Mesh | null> = { 지형: field.mesh, 바다: sea.mesh, 먼수평선: far.mesh, 건물: bld.mesh };
+    const mats: Record<string, THREE.ShaderMaterial | null> = { 지형: field.material as THREE.ShaderMaterial, 바다: sea.material, 먼수평선: far.material, 건물: bld.material };
+    for (const m of [sea.mesh, far.mesh, bld.mesh]) { m.visible = true; m.frustumCulled = false; m.layers.set(0); scene.add(m); }
+    const surfaceOut: unknown[] = [];
+    for (const alt of [45, 3, 0, -2]) {
+      const bk = getTerrainAerialLut(renderer); bk.update(luts, alt, EYE, { wantSkyGain: true });
+      const gain = bk.skyGain; const mean = bk.atmSkyMean;
+      const look = 100, ar = look * Math.PI / 180, pr = 3 * Math.PI / 180;
+      cam.up.set(0, 1, 0); cam.lookAt(Math.sin(ar) * Math.cos(pr), Math.sin(pr), -Math.cos(ar) * Math.cos(pr)); cam.updateMatrixWorld(true);
+      const rr = new THREE.Vector3(), uu = new THREE.Vector3(), ff = new THREE.Vector3();
+      cam.matrixWorld.extractBasis(rr, uu, ff); ff.multiplyScalar(-1);
+      const bu = bgMat.uniforms; bu.uSunAlt.value = alt; bu.uGain.value = gain; bu.uRight.value.copy(rr); bu.uUp.value.copy(uu); bu.uFwd.value.copy(ff);
+      const th = Math.tan(cam.fov * Math.PI / 360); bu.uTan.value.set(th * cam.aspect, th);
+      const sinA = Math.max(0, Math.sin(alt * Math.PI / 180));
+      const expo = alt >= 10 ? 6.0 : 1.0;
+      for (const m of Object.values(mats)) {
+        const u = m!.uniforms; const set = (k: string, f: (v: { value: unknown }) => void) => { if (u[k]) f(u[k]); };
+        set('uSurfaceIrr', v => (v.value as THREE.Vector3).set(mean[0] * 3.14, mean[1] * 3.14, mean[2] * 3.14));
+        set('uSunRadiance', v => (v.value as THREE.Vector3).set(mean[0] * 6 * sinA, mean[1] * 5 * sinA, mean[2] * 4 * sinA));
+        set('uHazeRadiance', v => (v.value as THREE.Vector3).set(mean[0], mean[1], mean[2]));
+        set('uExposure', v => { v.value = expo; });
+        set('uSunAltDeg', v => { v.value = alt; }); set('uSunAltRad', v => { v.value = alt * Math.PI / 180; }); set('uSunAzRad', v => { v.value = 100 * Math.PI / 180; });
+        set('uBeta', v => { v.value = atmosphere.betaMie; }); set('uAngstrom', v => { v.value = atmosphere.angstrom; }); set('uElevScale', v => { v.value = atmosphere.elevScale; }); set('uOzoneDU', v => { v.value = atmosphere.ozoneDU; });
+        set('uAerial', v => { v.value = 1; });
+      }
+      const imgs: Record<string, string> = {}; const st: Record<string, Record<string, unknown>> = {};
+      for (const [name, mesh] of Object.entries(surfaces)) {
+        for (const m of Object.values(surfaces)) if (m) m.visible = false;
+        mesh!.visible = true;
+        const um = mats[name]!.uniforms;
+        // 가림 마스크(배경 없이 알파로)
+        // mode 0 = 끔(현재 앱) · 1 = LUT 공기원근만 · 2 = LUT + A안 끝색
+        const setMode = (mode: number) => {
+          const g = mode === 2 ? gain : 0;
+          if (name === '지형') field.setLutAerial(mode > 0, mode > 0 ? bk.texture : null, g);
+          else { um.uUseLutAerial.value = mode > 0 ? 1 : 0; if (mode > 0) um.tTerrainAerial.value = bk.texture; um.uLutSkyGain.value = g; }
+        };
+        setMode(0); bg.visible = false;
+        renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, cam);
+        const maskPx = readPix(); bg.visible = true;
+        dbg['surf_' + name + '_' + alt] = { visible: mesh!.visible, verts: (mesh!.geometry.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? -1, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, layers: mesh!.layers.mask, ro: mesh!.renderOrder, hasPos: mesh!.position.toArray() };
+        for (const mode of [0, 1, 2]) {
+          const tag = ['끔', 'LUT만', 'A안'][mode];
+          setMode(mode);
+          renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
+          const P = readPix(); imgs[`${name}_${tag}`] = grab();
+          let n = 0, sl = 0, sr = 0, sg = 0, sb = 0, nearL = 0, nearN = 0, skyL = 0, skyN = 0;
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            const o = (y * W + x) * 4;
+            if (maskPx[o + 3] > 128) { n++; const l = lum3(P[o], P[o + 1], P[o + 2]); sl += l; sr += P[o]; sg += P[o + 1]; sb += P[o + 2]; }
+          }
+          // 면 위쪽 가장자리 바로 위(하늘)와 아래(면)의 휘도 이음
+          for (let x = 0; x < W; x++) {
+            let edge = -1;
+            for (let y = H - 1; y >= 0; y--) if (maskPx[(y * W + x) * 4 + 3] > 128) { edge = y; break; }
+            if (edge < 8 || edge > H - 8) continue;
+            for (let k = 2; k <= 6; k++) { const a2 = ((edge - k) * W + x) * 4, b2 = ((edge + k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); }
+            nearN++; skyN++;
+          }
+          st[`${name}_${tag}`] = { 화소: n, 평균휘도: +(sl / Math.max(1, n)).toFixed(1), 평균RGB: [sr, sg, sb].map(v => +(v / Math.max(1, n)).toFixed(1)), 면_하늘_휘도비: nearN ? +((nearL / (nearN * 5) + 1e-3) / (skyL / (skyN * 5) + 1e-3)).toFixed(3) : null };
+        }
+        setMode(0);
+      }
+      for (const m of Object.values(surfaces)) if (m) m.visible = false;
+      surfaceOut.push({ label: `해 ${alt}° · 해 쪽`, gain: +gain.toFixed(4), imgs, stats: st });
+    }
+    (window as unknown as Record<string, unknown>).__surfaces = surfaceOut;
     bg.visible = false;
   }
   const gl = renderer.getContext();
-  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, compileCheck, skyCompare, ridge, scen: out };
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
   document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
 }
 main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });
