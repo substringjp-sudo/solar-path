@@ -9,7 +9,15 @@
 - 공유 데이터가 takram 재질 uniform 묶음(`clouds.cloudsPass.currentMaterial.uniforms` 100여 개)이고 타입 검사가 없다. 회귀 5건이 이 구조에서 나왔다.
 - 같은 물리를 두 벌로 계산한다: 구름 분포(GPU PDE vs CPU 격자), 대기(Bruneton LUT vs 지면 `atm_*`), 지표 날씨, 노출.
 
-## 1단계 — 안정화
+## 진행 순서 (2026-12-16 사용자 결정)
+안정화(구조 정리)는 **맨 마지막**: 뒷작업(DEM · 조율 · 진입점 · 자원 예산)이 구조체 · 이름 경계를 다시 정하므로 먼저 하면 재작업. 순서:
+1. **안전망 복구**(앞): 낡은 골든 원인 확인 후 재기록 · `npm run verify` 실패군 정리 — 설계와 무관한 측정 도구.
+2. 자원 예산 확인(샘플러 14/16 · 15/16 이 설계를 제한).
+3. 3단계(DEM 단일화 → 조율 로직 엔진 안으로 → 진입점 통합 → 지표 날씨) → 4단계 고유 기능 둘.
+4. **마지막 안정화**: 타입 구조체 · takram 이름 제거 · 기대값 상수 · GLSL 패치 정리(아래 1단계의 해당 항목).
+둘 중 어느 쪽이 나은지 비교할 수 없어 사용자 판단이 필요한 경우만 멈추고, 아니면 다음 단계로 진행한다.
+
+## 1단계 — 안정화 (⚠ 구조 정리 항목은 위 순서상 맨 마지막, 안전망 항목은 먼저)
 - [x] uniform 계약 검증기 `tools/audit/verify-cloud-state-contract.js` (99개 이름, 5/0)
 - [~] 죽은 patch 함수 제거: 5개(−244줄) 제거. GLSL 문자열 패치 ~3,000줄(`cloudGenusShaders` 1,444 · `volumetricShaders` 1,104 · `cloudFlowShader` 517) 남음 — 구름 판정 3종(light/edge/cells)이 읽으므로 검증기부터 옮겨야 함
 - [ ] 타입 있는 구조체(`CloudParams` · `AtmosphereState` · `TerrainState`)로 `NativeCloudState` uniform 묶음 대체, 구름 패스는 구조체만 읽기

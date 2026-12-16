@@ -43,7 +43,7 @@
 - 볼륨 하네스: `NODE_PATH=/tmp/pwtool/node_modules node tools/genus-ruler/volsky/run-desktop.js <jobs.json> <outDir> 390 844` (`/tmp/pwtool` 이 없으면 README 대로 playwright 설치). 잡 필드 · 함정은 [하네스](harness-verification.md). 기기 장면 잡은 `tools/genus-ruler/volsky/jobs-device-1130/`(§7).
 - 앱 경로(웹): `sh tools/web-repro/build.sh` → `tools/web-repro/dev/shot-override.js`(폰 내보낸 `input` 을 `globalThis.__volInputOverride` 로 주입).
 - 빌드(release, debug 서명): `cd android && ./gradlew :app:packageRelease --rerun-tasks`(약 2.5분, 백그라운드로 돌리고 `app-release.apk` 수정 시각으로 확인).
-- 배포: `firebase appdistribution:distribute android/app/build/outputs/apk/release/app-release.apk --app 1:860206623180:android:3ee8be5071cb7a8e579569 --testers "<사용자 이메일>" --release-notes "…" --project p-plan`. **외부로 나가는 일이라 사용자 요청이 있을 때만.** 키스토어 · 서명은 다루지 않음.
+- 배포: `firebase appdistribution:distribute android/app/build/outputs/apk/release/app-release.apk --app 1:860206623180:android:97dd1ea9db20293e579569 --testers "<사용자 이메일>" --release-notes "…" --project p-plan`. **외부로 나가는 일이라 사용자 요청이 있을 때만.** 키스토어 · 서명은 다루지 않음.
 - 기본 점검: `npx tsc --noEmit -p .` · `node tools/shader-preview/verify-cloud-light.js`(26/26). 알려진 실패(변경과 무관): verify-cloud-edge · verify-cloud-cells 각 1, verify-tsun-*, verify-cirrus-fast.
 - **맥북 명령 승인 분류기 주의**: 한 줄에 `python3 -c` + 렌더를 묶으면 거부되는 일이 잦음 → 작업 파일 만들기와 렌더 실행을 나눠서. `sed -i` 는 macOS 라 `-i ''`. 변수 · `$(…)` 대신 경로를 그대로 적을 것. 맥북 연결이 끊기면 `list_computer_folders` → `request_computer_folder`.
 - 폰 adb: 평소 `adb devices` 비어 있음. `teleport.sh` 는 무선 adb(`192.168.0.228:<포트>`) 재연결을 시도하나 포트가 바뀜.
