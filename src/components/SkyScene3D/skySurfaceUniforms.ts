@@ -8,7 +8,7 @@ import {
   sceneHeightSampler,
   type LayerState,
   type SkySettings,
-} from '../../engine/scene/SkyScene3DHelpers';
+} from '../../engine';
 import type { BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { TerrainFieldHandle } from '../../engine';
 import type { FarHorizonFieldHandle } from '../../engine';
@@ -35,7 +35,7 @@ import {
   type NightLights,
 } from '../../utils/buildings/cityLightMap';
 import type { VolumetricScene } from '../../engine';
-import { autoExposure } from '../../engine/volumetric/volumetricSceneCore';
+import { autoExposure } from '../../engine';
 import type { MetarObs } from '../../utils/weather/metar';
 import type { LayerWinds } from '../../utils/weather/weather';
 import {
@@ -49,10 +49,10 @@ import { cityTimeScaleOf, publishBuildingPatch, setVolumetricStatus } from '../.
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
-import { computeSurfaceClimate, applySurfaceClimate, meanGroundAlbedo, CLOUD_PASS_REF_ALBEDO } from '../../engine/terrain/surfaceClimate';
-import { HAZE_BACKGROUND_AOD } from '../../engine/volumetric/liveScene';
+import { computeSurfaceClimate, applySurfaceClimate, meanGroundAlbedo, CLOUD_PASS_REF_ALBEDO } from '../../engine';
+import { HAZE_BACKGROUND_AOD } from '../../engine';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
-import { getTerrainAerialLut, SKY_GAIN_REF_45 } from '../../engine/atmosphere/terrainAerialLut';
+import { getTerrainAerialLut, SKY_GAIN_REF_45 } from '../../engine';
 
 export interface SkySurfaceUniformsContext {
   cachedSkyMeanRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;

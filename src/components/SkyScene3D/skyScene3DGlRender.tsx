@@ -5,7 +5,7 @@
  * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
 import * as THREE from 'three';
-import { VOLUMETRIC_SKY_ENABLED, projectCelestialScreenLabels } from '../../engine/scene/SkyScene3DHelpers';
+import { VOLUMETRIC_SKY_ENABLED, projectCelestialScreenLabels } from '../../engine';
 import { setSunCloudAlpha } from '../../engine';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { setMoonCloudAlpha } from '../../engine';

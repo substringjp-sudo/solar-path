@@ -12,7 +12,7 @@ import { targetPointAt } from '../../utils/terrain/demPick';
 import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { offsetLatLon, localOffsetM } from '../../utils/terrain/geoMove';
 import { blockCovers, denseRadiusM } from '../../utils/terrain/demGeometry';
-import { VOLUMETRIC_SKY_ENABLED, REMOTE_SETTLE_FRAMES, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type VolumetricPhaseOf } from '../../engine/scene/SkyScene3DHelpers';
+import { VOLUMETRIC_SKY_ENABLED, REMOTE_SETTLE_FRAMES, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type VolumetricPhaseOf } from '../../engine';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';

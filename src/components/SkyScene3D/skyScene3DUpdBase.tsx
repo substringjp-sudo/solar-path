@@ -7,7 +7,7 @@
 import SunCalc from 'suncalc';
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { sunPosition } from '../../utils/astronomy/solarPosition';
-import { dayOfYearOf, computeSkyAtmosphereMeans, computeMoonGroundLighting } from '../../engine/scene/SkyScene3DHelpers';
+import { dayOfYearOf, computeSkyAtmosphereMeans, computeMoonGroundLighting } from '../../engine';
 import { updateTerrainBands, updateGroundColors, seaHorizonDipDeg } from '../../engine';
 import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
 import { sampleTimeline, type SampledSky } from '../../utils/weather/skyTimeline';

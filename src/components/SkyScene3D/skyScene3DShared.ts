@@ -5,7 +5,7 @@
 import type { ForwardedRef } from 'react';
 import { perfSpan } from '../../utils/perf/appPerf';
 import * as THREE from 'three';
-import { VOLUMETRIC_SKY_ENABLED } from '../../engine/scene/SkyScene3DHelpers';
+import { VOLUMETRIC_SKY_ENABLED } from '../../engine';
 import { type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
 
 let cachedVolumetric: typeof import('../../engine/volumetric/volumetricScene') | null | undefined;

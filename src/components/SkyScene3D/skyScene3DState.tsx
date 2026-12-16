@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { type PickedTarget } from '../../utils/terrain/demPick';
 import { buildHorizonProfile, skylineAngleDeg, type HorizonProfile } from '../../utils/terrain/horizon';
 import { blockCovers, denseRadiusM } from '../../utils/terrain/demGeometry';
-import { VOLUMETRIC_SKY_ENABLED, sceneHeightSampler, mergeBuildings, type VolumetricSceneState } from '../../engine/scene/SkyScene3DHelpers';
+import { VOLUMETRIC_SKY_ENABLED, sceneHeightSampler, mergeBuildings, type VolumetricSceneState } from '../../engine';
 import { type TerrainBandsHandle } from '../../engine';
 import { type SunHandle } from '../../engine';
 import { markCameraEvent, notifyReactComponentRenderStart, notifyReactComponentRenderEnd } from '../../utils/perf/cameraPerfTrace';

@@ -11,7 +11,7 @@ import { AppState } from 'react-native';
 import * as THREE from 'three';
 import { pickTargetAt } from '../../utils/terrain/pickTarget';
 import { offsetLatLon, localOffsetM } from '../../utils/terrain/geoMove';
-import { VOLUMETRIC_SKY_ENABLED, sceneHeightSampler } from '../../engine/scene/SkyScene3DHelpers';
+import { VOLUMETRIC_SKY_ENABLED, sceneHeightSampler } from '../../engine';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { cancelNativeBake } from '../../../modules/native-bake';
 import { buildPlanetPoints } from '../../engine';

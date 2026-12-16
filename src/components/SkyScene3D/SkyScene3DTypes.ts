@@ -2,7 +2,7 @@
  * SkyScene3DTypes.ts — SkyScene3D의 공개 인터페이스, 기본 설정, 상수 및 구름 광학 주석 헬퍼.
  */
 import { Platform } from 'react-native';
-import { lastGenusDeckW } from '../../engine/volumetric/cloudGenusShaders';
+import { lastGenusDeckW } from '../../engine';
 import type { PickedTarget, TargetPoint } from '../../utils/terrain/demPick';
 import type { HorizonProfile } from '../../utils/terrain/horizon';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
@@ -16,7 +16,7 @@ import type {
   LongExposureSimResult,
   SkyRenderState,
   SkySettings,
-} from '../../engine/scene/SkyScene3DHelpers';
+} from '../../engine';
 
 export function layerOpticsNote(
   layers: readonly { genus?: string | null; thicknessM?: number | null }[] | undefined,

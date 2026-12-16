@@ -9,7 +9,7 @@ import { loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
 import { blockCovers, denseRadiusM, moveObserver } from '../../utils/terrain/demGeometry';
-import { flattenDemForBuildingsAsync, mergeBuildings } from '../../engine/scene/SkyScene3DHelpers';
+import { flattenDemForBuildingsAsync, mergeBuildings } from '../../engine';
 import { createTerrainBands, setGroundHorizon, disposeTerrainRing, disposeGroundPlane, disposeCompassGroup } from '../../engine';
 import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';

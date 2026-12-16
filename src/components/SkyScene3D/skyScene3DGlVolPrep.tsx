@@ -13,7 +13,7 @@ import { getPrehydratedCityLightField } from '../../utils/buildings/cityLightMap
 import type { VolumetricOptions, VolumetricScene } from '../../engine';
 import { createResolutionGovernor, volumetricStats } from '../../utils/perf/volumetricGovernor';
 import { setVolumetricStatus } from '../../engine';
-import { setExposureMeterAdaptive } from '../../engine/volumetric/exposureMeter';
+import { setExposureMeterAdaptive } from '../../engine';
 import { setSceneExportProvider } from '../../engine';
 import { CLOUD_DIFFUSE_3D_APP, resolveVolumetricCloudEngine } from './SkyScene3DTypes';
 import { buildDayPrewarmBuckets, nextPrewarmBucket } from '../../utils/time/sliderSettle';

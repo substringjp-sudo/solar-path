@@ -48,8 +48,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { perfCopyText } from '../../utils/perf/appPerf';
 import { glCallReport } from '../../utils/perf/glCallStats';
 import { nativeBakeBench, nativeBakeInfo } from '../../../modules/native-bake';
-import { nativeStratiformSelfTest } from '../../engine/volumetric/cloudGenus';
-import { nativeWaveSelfTest } from '../../engine/volumetric/cloudWave';
+import { nativeStratiformSelfTest } from '../../engine';
+import { nativeWaveSelfTest } from '../../engine';
 
 /** 로딩 로그(JS 성능 로그 + 네이티브 셰이더 캐시 로그)를 클립보드로. */
 async function copyLoadingLog(): Promise<void> {

@@ -7,7 +7,7 @@
 import { bakeTerrainFrame } from '../../engine';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
-import { computeTrackingStep } from '../../engine/scene/SkyScene3DHelpers';
+import { computeTrackingStep } from '../../engine';
 import { updateTerrainFieldEye } from '../../engine';
 import { updateFarHorizonEye } from '../../engine';
 import { updateBuildingFieldEye } from '../../engine';

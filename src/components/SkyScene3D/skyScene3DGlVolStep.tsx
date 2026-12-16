@@ -8,7 +8,7 @@ import { lightDirKeyOf, terrainPassKeyOf } from '../../engine';
 import { perfSpan, perfMark } from '../../utils/perf/appPerf';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
-import { VOLUMETRIC_SKY_ENABLED } from '../../engine/scene/SkyScene3DHelpers';
+import { VOLUMETRIC_SKY_ENABLED } from '../../engine';
 import { perfLog } from '../../utils/perf/perfTrace';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { nextNativeBakeGen } from '../../../modules/native-bake';
@@ -22,7 +22,7 @@ import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared';
 import { createVolMotionState, recordVolRenderMs, syncVolMotionAndAscent } from './skyScene3DVolMotion';
-import { createTimewarpState, invalidateTimewarp, recordTimewarpReference, tryComputeTimewarp } from '../../engine/scene/skyTimewarp';
+import { createTimewarpState, invalidateTimewarp, recordTimewarpReference, tryComputeTimewarp } from '../../engine';
 import type { GK3 } from './skyScene3DGlVolPrep';
 
 export function glStage3(k: GK3) {
