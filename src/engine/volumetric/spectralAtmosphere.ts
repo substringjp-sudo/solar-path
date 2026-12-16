@@ -9,6 +9,7 @@
  */
 import { AtmosphereParameters, type NativeAtmosphereLutGenerator } from '../atmosphere';
 import { Matrix3, Vector3 } from 'three';
+import { OZONE_APP_SCALE } from '../../utils/weather/atmosphere';
 import { CIE_2DEG, OZONE_CROSS_SECTION, SOLAR_IRRADIANCE, XYZ_TO_SRGB } from './spectralTables';
 
 const LAMBDA_MIN = 360, LAMBDA_MAX = 830;
@@ -41,7 +42,7 @@ function srgbCoeff(lambda: number, k: number, dlambda: number): number {
 }
 
 /** 오존 최대 수밀도(m⁻³): 300 돕슨 ÷ 밀도 단면 적분 15km — demo.cc kMaxOzoneNumberDensity. */
-const MAX_OZONE_NUMBER_DENSITY = (300 * 2.687e20) / 15000;
+const MAX_OZONE_NUMBER_DENSITY = (300 * OZONE_APP_SCALE * 2.687e20) / 15000;   // 300 DU × 앱 배율(§23)
 /**
  * 파장 셋의 대기 값(길이 단위 = km). 기본값이 바로 이 식의 680·550·440nm 값입니다
  * (레일리 5.802e-3 · 오존 6.5e-4/km 등) — 에어로졸·지면 반사·밀도 단면은 파장과 무관해 그대로 둡니다.

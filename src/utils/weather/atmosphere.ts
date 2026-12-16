@@ -22,6 +22,13 @@ import { EARTH_RADIUS_KM } from '../earth';
 import { EARTH_RADIUS_KM_GLSL } from '../earth';
 import { getTuning } from './skyTuning';
 
+/**
+ * 앱 오존 배율(display-path-design §23): 지금 Bruneton 기본(300 DU)을 그대로 쓰면 해가 낮을 때 해 곁 하늘이 사진보다 진하게 파랗다.
+ * .75 면 노을 ③(28–36°÷3–8°) 0.50→0.44 로 합격선 여유가 생기고 박명 천정 색(자주·청보라)은 대부분 유지(.5 는 갈색으로 탁해짐).
+ * 해석식(위도별 DU) · 분광 LUT(spectralAtmosphere) · 3파장 기본(AtmosphereParameters)이 모두 이 값을 곱해 같은 오존을 본다.
+ */
+export const OZONE_APP_SCALE = 0.75;
+
 // ── 물리 상수 (TS·GLSL 공용) ───────────────────────────────────────────────
 /** 대표 파장 (nm) — sunsetPhysics와 동일 */
 export const LAMBDA_RGB: [number, number, number] = [650, 550, 450];
@@ -350,7 +357,7 @@ export function makeAtmosphereParams(input: AtmosphereInput = {}): AtmospherePar
     betaMie: beta,
     angstrom,
     elevScale: Math.exp(-Math.max(0, observerElevM) / 8000),
-    ozoneDU: 300 + 80 * Math.pow(Math.sin(latRad), 2),
+    ozoneDU: OZONE_APP_SCALE * (300 + 80 * Math.pow(Math.sin(latRad), 2)),
     dayOfYear,
     observerElevM,
     latitude,

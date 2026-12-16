@@ -3,6 +3,7 @@
  * 길이 단위 = km (METER_TO_LENGTH_UNIT = 0.001).
  */
 import { Uniform, Vector3 } from 'three';
+import { OZONE_APP_SCALE } from '../../utils/weather/atmosphere';
 
 export const METER_TO_LENGTH_UNIT = 0.001;
 
@@ -133,7 +134,7 @@ export class AtmosphereParameters {
     ],
   };
   /** 오존 흡수 소광 계수 (km⁻¹) at 680, 550, 440 nm */
-  absorptionExtinction = new Vector3(0.00065, 0.001881, 0.000085);
+  absorptionExtinction = new Vector3(0.00065, 0.001881, 0.000085).multiplyScalar(OZONE_APP_SCALE);
 
   /** 평균 지표 알베도 */
   groundAlbedo = new Vector3(0.1, 0.1, 0.1);
