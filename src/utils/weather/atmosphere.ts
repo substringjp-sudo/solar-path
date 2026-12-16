@@ -1578,7 +1578,8 @@ vec3 atm_rodVision(vec3 c, float sunAltDeg) {
 //   1.12배 밝음), verify-bloom(센 블룸에서도 하얗게 안 탐). 지면 경로에도 걸어 보니 산 어긋남 0.198 · 윤슬 띠
 //   폭 측정이 무너졌습니다. 하늘·지면·물의 표시 경로를 하나로 묶은 뒤에 켜야 합니다. 그때까지 해 각도별
 //   채도는 verify-sun-angle-sat 의 노을 항목(0.58배 > 0.5)이 알려진 차이로 남깁니다.
-const float DISP_CHROMA_FLOOR = 0.0;
+// D4: 상수 → 유니폼(기본 0 = 꺼짐, 동작 동일). 지면 · 물(atm_display_ground)에도 같은 바닥을 걸 수 있게 함.
+uniform float DISP_CHROMA_FLOOR;
 vec3 atm_chromaFloor(vec3 hdr, vec3 c) {
   vec3 LW = vec3(0.2126, 0.7152, 0.0722);
   vec3 nS = max(hdr, vec3(0.0)) / max(1e-6, max(hdr.r, max(hdr.g, hdr.b)));
@@ -1781,6 +1782,8 @@ vec3 atm_display_ground(vec3 radiance, float saturation, float sunAltDeg) {
   }
   vec3 hdr = radiance * DISP_EXPO * gAdapt * atm_whiteBalance(sunAltDeg);
   vec3 c = atm_toneSat(hdr, saturation);
+  // D4: 하늘과 같은 채도 바닥(DISP_CHROMA_FLOOR>0.5 일 때만, 기본 꺼짐).
+  if (DISP_CHROMA_FLOOR > 0.5) c = atm_chromaFloor(hdr, c);
 
   float l0 = dot(c, LW);
   float l1 = pow(max(1e-4, l0), 0.92);
@@ -1853,6 +1856,7 @@ export function makeTuningUniforms(): Record<string, { value: number }> {
     GROUND_MIN_GLOW: { value: 1 },
     DISP_SHARED_GAIN: { value: 0 },
     DISP_TONE_COMPOSER: { value: 0 },
+    DISP_CHROMA_FLOOR: { value: 0 },
   };
 }
 
