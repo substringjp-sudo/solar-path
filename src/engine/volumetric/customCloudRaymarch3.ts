@@ -232,13 +232,14 @@ void main() {
     float longRayW = smoothstep(18000.0, 75000.0, raySpan);
     float maxBaseStep = mix(240.0, 720.0, longRayW);
     float spanForStep = max(activeSpan, raySpan * 0.55);
-    float minStepEff = min(uMinStepM, 18.0);
+    float minStepEff = max(uMinStepM, 44.0);
     float baseStep = clamp(spanForStep / stepsF, minStepEff, maxBaseStep);
     if (isHighIceOnly) baseStep = max(baseStep * 2.2, 260.0);
     float distGrow = mix(0.000032, 0.000058, longRayW);
     float t = tStart + baseStep * jit;
     int emptyStreak = 0;
     bool inCloud = false;
+    bool didRewind = false;
 
     for (int i = 0; i < maxStepsClamped; i++) {
       if (t >= tEnd || transmittance < 0.015) break;
@@ -251,6 +252,7 @@ void main() {
       bool inSeaBand = uOrographicP.x > 0.001 && h >= 0.0 && h <= uOrographicP.y;
       if (dot(hChk, vec4(1.0)) < 0.5 && !inSeaBand) {
         inCloud = false;
+        didRewind = false;
         emptyStreak = 0;
         float tJump = nextActiveLayerEntryT(uCamPosEcef, rayDir, t, h, tEnd);
         if (tJump >= tEnd) break;
@@ -306,9 +308,9 @@ void main() {
         }
       }
 
-      // 비행 통과(Fly-Through) 근접 마이크로 스텝: 카메라 550m 이내에서는 보폭을 18m까지 축소해 몰입감 확보
-      float nearStep = mix(min(18.0, fineStep), fineStep, smoothstep(60.0, 550.0, t));
-      float curStep = inCloud ? nearStep : fineStep * 1.8;
+      // 비행 통과(Fly-Through) 근접 마이크로 스텝: 카메라 550m 이내에서는 보폭을 22m까지 축소해 몰입감 확보
+      float nearStep = mix(min(22.0, fineStep), fineStep, smoothstep(60.0, 550.0, t));
+      float curStep = inCloud ? nearStep : fineStep * 2.2;
       float footM = max(1.0, t * uPixelAngle);
 
       mediump float iceF, hFrac, cDepth, cAO, cBeamT;
@@ -334,8 +336,11 @@ void main() {
         if (!inCloud) {
           inCloud = true;
           emptyStreak = 0;
-          t = max(tStart + nearStep * jit, t - curStep);
-          continue;
+          if (!didRewind) {
+            didRewind = true;
+            t = max(tStart + nearStep * jit, t - curStep * 0.5);
+            continue;
+          }
         }
         // 근접 비행 통과 몰입 페이드 (t < 95m 에서 클리핑 없이 부드럽게 감싸임)
         if (t < 95.0) {

@@ -135,18 +135,23 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     cov = mix(cov, cutCov, hasMacro);
   }
 
+  // 매크로 컷 직후 빈 공간 조기 탈출 (tGrowth 미사용 시 세포·3D 셰이프·단면 계산 전체 생략)
+  if (!lane0Wave && !inOroSea && !(uGrowthOn > 0.5 && uGrowthStrength > 0.001) && dot(step(vec4(1e-4), cov), inLayer) < 0.5) {
+    return 0.0;
+  }
+
   // 4) 네이티브 세포 무늬 (ac/sc): 매크로 LUT 컷 **직후** 적용 (난류 강도 기반 등방성 완화)
   if (dot(uCellAmp, inLayer) > 0.001) {
-    if (inLayer.x > 0.5 && !lane0Wave && uCellAmp.x > 0.001) {
+    if (inLayer.x > 0.5 && !lane0Wave && uCellAmp.x > 0.001 && cov.x > 1e-4) {
       cov.x = mix(cov.x, evalCellLane(pKm + vec2(uDriftKmU.x, uDriftKmV.x), uCellLamKm.x, uCellDir.x, cov.x, footM, uTurbulence.x), uCellAmp.x);
     }
-    if (inLayer.y > 0.5 && uCellAmp.y > 0.001) {
+    if (inLayer.y > 0.5 && uCellAmp.y > 0.001 && cov.y > 1e-4) {
       cov.y = mix(cov.y, evalCellLane(pKm + vec2(uDriftKmU.y, uDriftKmV.y), uCellLamKm.y, uCellDir.y, cov.y, footM, uTurbulence.y), uCellAmp.y);
     }
-    if (inLayer.z > 0.5 && uCellAmp.z > 0.001) {
+    if (inLayer.z > 0.5 && uCellAmp.z > 0.001 && cov.z > 1e-4) {
       cov.z = mix(cov.z, evalCellLane(pKm + vec2(uDriftKmU.z, uDriftKmV.z), uCellLamKm.z, uCellDir.z, cov.z, footM, uTurbulence.z), uCellAmp.z);
     }
-    if (inLayer.w > 0.5 && uCellAmp.w > 0.001) {
+    if (inLayer.w > 0.5 && uCellAmp.w > 0.001 && cov.w > 1e-4) {
       cov.w = mix(cov.w, evalCellLane(pKm + vec2(uDriftKmU.w, uDriftKmV.w), uCellLamKm.w, uCellDir.w, cov.w, footM, uTurbulence.w), uCellAmp.w);
     }
   }
@@ -185,8 +190,13 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     }
   }
 
+  // 2D 덮임(cov)이 모두 0이면 3D tShape 조회 및 연직 단면 계산 생략
+  if (!lane0Wave && !inOroSea && dot(step(vec4(1e-4), cov), inLayer) < 0.5) {
+    return 0.0;
+  }
+
   // 5) 운종별 수직 단면 (gDome / gLens / gDomeL, cloudFlowShader.ts 일치)
-  mediump float gTn = clamp((texture(tShape, vec3(baseUv.x * 2.0, heightM * 0.0022 + 0.31, baseUv.y * 2.0)).r - 0.7906) / 0.157, -1.5, 1.5);
+  mediump float gTn = detailed ? clamp((texture(tShape, vec3(baseUv.x * 2.0, heightM * 0.0022 + 0.31, baseUv.y * 2.0)).r - 0.7906) / 0.157, -1.5, 1.5) : 0.0;
   mediump vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), cov);
   mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
   mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-4)), max(uGenusTop, vec4(0.05)));
@@ -226,7 +236,7 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   mediump vec4 gSd = (cov - (vec4(1.0) - gHs)) * max(uGenusEdge, vec4(1.0));
   mediump vec4 gDens = clamp(gSd, vec4(0.0), vec4(1.0)) * covPow * smoothstep(vec4(0.0), vec4(2.0 / 255.0), cov);
   // 투명도 다양화 (genusThin + genusTauVar)
-  if (dot(uThin, inLayer) > 0.001) {
+  if (detailed && dot(uThin, inLayer) > 0.001) {
     mediump vec4 coarseCov = textureLod(tWeather, baseUv, mipW + 3.0);
     gDens *= mix(vec4(1.0), mix(vec4(1.0) - uThin, vec4(1.0), smoothstep(vec4(0.08), vec4(0.6), coarseCov)), step(vec4(1e-3), uThin));
   }

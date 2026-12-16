@@ -253,7 +253,7 @@ const ckpt = (label: string) => {
   const primaryStepBudget = () => Math.max(0.4, Math.min(1, opt.primaryStepScale ?? 1));
   const applyPrimaryMarch = () => {
     const elAbs = Math.abs(vst.lastViewElDeg);
-    const elScale = elAbs <= 20 ? 1.0 : Math.max(0.68, 1.0 - ((elAbs - 20) / 70) * 0.32);
+    const elScale = elAbs <= 20 ? 1.0 : Math.max(0.50, 1.0 - ((elAbs - 20) / 70) * 0.50);
     const altScale = vst.lastViewAltM <= 180 ? 1.0 : Math.max(0.55, 1.0 - Math.min(1, Math.log(vst.lastViewAltM / 180) / Math.log(12000 / 180)) * 0.45);
     const interactScale = vst.isInteracting ? Math.min(0.58, primaryStepBudget()) : 1.0;
     const accumScale = vst.isAccumulating ? 0.48 : 1.0;
