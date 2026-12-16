@@ -4,6 +4,7 @@
  * skyScene3DContext.tsx 의 onContextCreate 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 앞 단계의 이름은 인자 `k` 로 받고
  * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
+import { lightDirKeyOf, terrainPassKeyOf } from '../../engine/terrain';
 import { perfSpan, perfMark } from '../../utils/perf/appPerf';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
@@ -401,26 +402,8 @@ export function glStage3(k: GK3) {
           } else {
           const terrainOn = !!terrainFieldRef.current?.mesh.visible, buildingsOn = !!buildingFieldRef.current?.mesh.visible, anyTerrainOn = terrainOn || buildingsOn;
           const qSunStep = isSlidingNow ? (1 / 1.5) : (isInteractingNow ? 4 : 20);
-          let lightDirKey: string;
-          if (sunAltRef.current < -6.5) {
-            // 깊은 밤(해 고도 < -6.5°)에는 직달 햇빛이 0이라 해 각도 변화로 rtLit을 다시 그리지 않습니다. 달이 떠서 밝을 때만 달 각도를 키에 넣습니다.
-            const tu = terrainFieldRef.current?.material.uniforms ?? buildingFieldRef.current?.material.uniforms;
-            const mAltRad = (tu?.uMoonAltRad?.value as number | undefined) ?? -1;
-            const mRadVec = tu?.uMoonRadiance?.value as THREE.Vector3 | undefined;
-            if (mAltRad > -0.02 && mRadVec && mRadVec.lengthSq() > 1e-8) {
-              const mAltDeg = (mAltRad * 180) / Math.PI;
-              const mAzDeg = (((tu?.uMoonAzRad?.value as number | undefined) ?? 0) * 180) / Math.PI;
-              lightDirKey = `night|m:${Math.round(mAltDeg * qSunStep)}|${Math.round(mAzDeg * qSunStep)}`;
-            } else {
-              lightDirKey = 'night|0';
-            }
-          } else {
-            lightDirKey = `${Math.round(sunAltRef.current * qSunStep)}|${Math.round(sunAzRef.current * qSunStep)}`;
-          }
-          const bldSerial = buildingsOn ? buildingFieldRef.current!.geomSerial() : -1;
-          const qSnow = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowCover?.value as number | undefined) ?? 0) * 50);
-          const qSnowLine = Math.round(((terrainFieldRef.current?.material.uniforms.uSnowLineM?.value as number | undefined) ?? 6000) / 25);
-          const terrainPassKey = `${viewKey}|${lightDirKey}|${terrainFieldRef.current?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${urbanSerialRef.current}|${demSerialRef.current}|${qSnow}|${qSnowLine}`;
+          const lightDirKey = lightDirKeyOf(sunAltRef.current, sunAzRef.current, qSunStep, terrainFieldRef.current, buildingFieldRef.current);
+          const terrainPassKey = terrainPassKeyOf({ viewKey, lightDirKey, terrain: terrainFieldRef.current, building: buildingFieldRef.current, urbanSerial: urbanSerialRef.current, demSerial: demSerialRef.current });
           const terrainScaleTarget = surfaceDitherOn ? volSurfaceScale : 1.0;
           composerNow.setTerrainScale?.(terrainScaleTarget);
           composerNow.setTerrainLit(true);

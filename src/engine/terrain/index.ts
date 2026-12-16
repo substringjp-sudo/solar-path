@@ -48,3 +48,5 @@ export {
   type DemServiceConsumers,
   type DemPatchConsumer,
 } from './demService';
+
+export { lightDirKeyOf, terrainPassKeyOf, type TerrainKeySource, type BuildingKeySource } from './terrainPassKey';
