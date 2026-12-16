@@ -65,6 +65,8 @@ export interface SkySettings {
   diagRawTerrain?: boolean;
   /** 실험(기본 끔): 지형·바다·먼 수평선·건물 공기원근을 하늘·구름과 같은 Bruneton LUT 로 — A/B 판정용. 볼륨 하늘이 없으면 효과 없음. */
   terrainLutAerial?: boolean;
+  /** 실험(기본 끔): 볼륨 하늘이 그릴 때 땅 구름 그림자를 GPU 매크로 운량장에서 굽습니다(없으면 그림자 없음). */
+  gpuCloudShadow?: boolean;
   volumetricClampInscatter?: boolean;
   volumetricIrradianceLogMu?: boolean;
   cameraVolumetric?: boolean;
