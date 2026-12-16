@@ -558,11 +558,51 @@ void main() {
       for (const m of Object.values(surfaces)) if (m) m.visible = false;
       surfaceOut.push({ label: `해 ${alt}° · 해 쪽`, gain: +gain.toFixed(4), imgs, stats: st });
     }
+    // ── 해 곁 하늘 채도(§19): 하늘 백드롭만 그려 해와의 각 구간별 표시 채도((max−min)/max, sRGB)를 잰다. 옛 verify-sun-angle-sat 의 대체 ──
+    {
+      const SBINS: [number, number][] = [[3, 8], [8, 14], [14, 20], [20, 28], [28, 36], [36, 46]];
+      const cfgs: { name: string; comp: number; shared: boolean; floor: number }[] = [
+        { name: '끔(옛 곡선)', comp: 0, shared: false, floor: 0 },
+        { name: '컴포저 톤+공유 노출', comp: 1, shared: true, floor: 0 },
+        { name: '컴포저 톤+채도바닥.35', comp: 1, shared: true, floor: 0.35 },
+        { name: '컴포저 톤+채도바닥1', comp: 1, shared: true, floor: 1 },
+      ];
+      const sunSat: unknown[] = [];
+      for (const alt of [35, 1]) {
+        const bk = getTerrainAerialLut(renderer); bk.update(luts, alt, EYE, { wantSkyGain: true });
+        const gain = bk.skyGain;
+        const ar = 100 * Math.PI / 180, pr = alt * Math.PI / 180;
+        cam.up.set(0, 1, 0); cam.lookAt(Math.sin(ar) * Math.cos(pr), Math.sin(pr), -Math.cos(ar) * Math.cos(pr)); cam.updateMatrixWorld(true);
+        const rr = new THREE.Vector3(), uu = new THREE.Vector3(), ff = new THREE.Vector3();
+        cam.matrixWorld.extractBasis(rr, uu, ff); ff.multiplyScalar(-1);
+        const bu = bgMat.uniforms; bu.uSunAlt.value = alt; bu.uGain.value = gain; bu.uRight.value.copy(rr); bu.uUp.value.copy(uu); bu.uFwd.value.copy(ff);
+        const tn = Math.tan(48 * Math.PI / 180); bu.uTan.value.set(tn, tn);   // 정사각 ±48° (화소 비율은 NDC 로 직접 계산)
+        const sunW = new THREE.Vector3(Math.sin(100 * Math.PI / 180) * Math.cos(pr), Math.sin(pr), -Math.cos(100 * Math.PI / 180) * Math.cos(pr));
+        for (const cf of cfgs) {
+          bu.DISP_TONE_COMPOSER.value = cf.comp; bu.DISP_SHARED_GAIN.value = cf.shared ? sharedGainOf(alt) * (12.78 / gain) : 0; bu.DISP_CHROMA_FLOOR.value = cf.floor;
+          bg.visible = true; renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
+          const P = readPix();
+          const sum = SBINS.map(() => 0), cnt = SBINS.map(() => 0);
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            const nx = ((x + 0.5) / W) * 2 - 1, ny = ((y + 0.5) / H) * 2 - 1;
+            const d = ff.clone().addScaledVector(rr, nx * tn).addScaledVector(uu, ny * tn).normalize();
+            if (d.y < Math.sin(2 * Math.PI / 180)) continue;   // 지평선 아래 · 바로 위는 제외
+            const th = Math.acos(Math.max(-1, Math.min(1, d.dot(sunW)))) * 180 / Math.PI;
+            const bi = SBINS.findIndex(([a, b]) => th >= a && th < b); if (bi < 0) continue;
+            const o = (y * W + x) * 4, mx = Math.max(P[o], P[o + 1], P[o + 2]), mn = Math.min(P[o], P[o + 1], P[o + 2]);
+            sum[bi] += mx > 0 ? (mx - mn) / mx : 0; cnt[bi]++;
+          }
+          sunSat.push({ 해: alt, 모드: cf.name, 채도: sum.map((s, i) => (cnt[i] > 30 ? +(s / cnt[i]).toFixed(3) : null)), 화소: cnt });
+        }
+      }
+      (window as unknown as Record<string, unknown>).__sunSat = sunSat;
+      bg.visible = true;
+    }
     (window as unknown as Record<string, unknown>).__surfaces = surfaceOut;
     bg.visible = false;
   }
   const gl = renderer.getContext();
-  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, fracChk, gainChk, dispChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, sunSat: (window as unknown as Record<string, unknown>).__sunSat, dbg, fracChk, gainChk, dispChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
   document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
 }
 main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });

@@ -104,6 +104,26 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
     summary.새척도요약[m] = { 통과: pass, 실패장면: fails };
     console.log('  ', m.padEnd(30), `${pass}/12`, fails.length ? '실패 장면: ' + fails.join(', ') : '전부 통과');
   }
+  // 해 곁 하늘 채도(§19) — 옛 verify-sun-angle-sat 의 자: ① 낮(35°) 36–46° ≥ 1.5×3–8° ② 낮 단조(앞 구간보다 0.02 넘게 안 떨어짐) ③ 노을(1°) 28–36° ≤ 0.5×3–8°
+  {
+    const BIN = ['3–8', '8–14', '14–20', '20–28', '28–36', '36–46'];
+    console.log('\n[해 곁 하늘 채도] 해와의 각 구간별 표시 채도 — 참고(사진): 낮 맑음 0.29→0.63 · 노을 0.43→0.05');
+    summary.해곁채도 = [];
+    for (const r of out.sunSat || []) {
+      const c = r.채도; const f = (i) => (c[i] == null ? NaN : c[i]);
+      let verdictTxt;
+      if (r.해 === 35) {
+        const r1 = f(5) / f(0); let mono = true; for (let i = 1; i < 6; i++) if (f(i) < f(i - 1) - 0.02) mono = false;
+        verdictTxt = `① 36–46/3–8 = ${r1.toFixed(2)} (≥1.5 ${r1 >= 1.5 ? '✓' : '✗'}) · ② 단조 ${mono ? '✓' : '✗'}`;
+        summary.해곁채도.push({ 해: r.해, 모드: r.모드, 채도: c, 비: +r1.toFixed(2), 비통과: r1 >= 1.5, 단조: mono });
+      } else {
+        const r3 = f(4) / f(0);
+        verdictTxt = `③ 28–36/3–8 = ${r3.toFixed(2)} (≤0.5 ${r3 <= 0.5 ? '✓' : '✗'})`;
+        summary.해곁채도.push({ 해: r.해, 모드: r.모드, 채도: c, 비: +r3.toFixed(2), 비통과: r3 <= 0.5 });
+      }
+      console.log('  ', `해 ${r.해}°`, r.모드.padEnd(22), c.map((v, i) => BIN[i] + ':' + (v == null ? '-' : v)).join(' '), '|', verdictTxt);
+    }
+  }
   // 바다 이음(§18): 같은 척도를 바다에도 — 가장자리는 바다 수평선(면=물, 하늘=그 위). 참고 판정(물은 제 색이 있어 항목별 해석은 문서).
   const modesSea = [...new Set(verdict.filter(v => v.면.startsWith('바다')).map(v => v.면.slice('바다_'.length)))];
   console.log('\n[새 척도 요약 — 바다(참고)] 모드별 통과 수(12)');
