@@ -1,3 +1,4 @@
+- 2026-12-16 · 지표 날씨 점검(읽기): 이미 기온·강수·적설 깊이 기반 물리. 공간 변화(구름 아래만 젖음)는 강수 장이 필요해 4단계와 묶음.
 - 2026-12-16 · 엔진 진입점 통합 1차: `src/engine/index.ts` 공개 입구 + components/store import 71곳 교체. tsc 0 · verify 24/24.
 - 2026-12-16 · 조율 로직 엔진화 4건째: 프레임 굽기 짝을 `engine/terrain/bakeFrame.ts` 로. tsc 0 · verify 24/24.
 - 2026-12-16 · 조율 로직 엔진화 3건째: 지표 상태 계산·쓰기를 `engine/terrain/surfaceClimate.ts` 로 이동. tsc 0 · verify 24/24.
