@@ -11,6 +11,8 @@ import { AtmosphereParameters } from '../../../src/engine/atmosphere/atmosphereP
 import { createSeaPlane } from '../../../src/engine/scene/SeaPlane';
 import { createBuildingField } from '../../../src/engine/scene/BuildingField';
 import { createFarHorizonField } from '../../../src/engine/scene/FarHorizonField';
+import { ATMOSPHERE_GLSL, makeTuningUniforms } from '../../../src/utils/weather/atmosphere';
+import { brunetonLutGlsl } from '../../../src/engine/atmosphere/brunetonLutGlsl';
 import { getTerrainAerialLut } from '../../../src/engine/atmosphere/terrainAerialLut';
 
 const LAT = 37.0, LON = 127.0, EYE = 1.6;
@@ -128,6 +130,87 @@ async function main() {
       compileCheck[name] = errors.length === before ? 'OK' : errors.slice(before).map(e => e.slice(0, 300)).join(' | ');
     }
   }
+  // ── 하늘 모델 대 하늘 모델: 지면 끝색(atm_skyRadiance) vs 하늘·구름이 읽는 Bruneton LUT 하늘 ─────────────
+  const skyCompare: Record<string, unknown> = {};
+  {
+    const GW = 24, GH = 20;
+    const names = { earthRadiusM: 'uEarthRadiusM', atmosTopM: 'uAtmosTopM', transmittance: 'tTransmittance', irradiance: 'tIrradiance' };
+    const frag = `precision highp float;
+precision highp sampler3D;
+uniform float uEarthRadiusM; uniform float uAtmosTopM;
+uniform sampler2D tTransmittance; uniform sampler2D tIrradiance;
+uniform sampler3D tScat; uniform sampler3D tMie;
+uniform float uMode; uniform float uSunAlt; uniform vec3 uSkyRadToLum;
+uniform float uBeta; uniform float uAngstrom; uniform float uElevScale; uniform float uOzone;
+layout(location = 0) out vec4 outColor;
+${ATMOSPHERE_GLSL}
+${brunetonLutGlsl(names)}
+void main() {
+  float e = radians(0.5) * pow(70.0 / 0.5, (floor(gl_FragCoord.y) + 0.5) / ${GH}.0);   // 0.5°~70° 로그 간격
+  float phi = radians(180.0) * (floor(gl_FragCoord.x) + 0.5) / ${GW}.0;
+  float sa = radians(uSunAlt);
+  vec3 dir = vec3(cos(e) * sin(phi), sin(e), -cos(e) * cos(phi));
+  vec3 sun = vec3(0.0, sin(sa), -cos(sa));
+  float cosG = clamp(dot(dir, sun), -1.0, 1.0);
+  vec3 c;
+  if (uMode < 0.5) {
+    c = max(atm_skyRadiance(degrees(e), cosG, uSunAlt, uBeta, uAngstrom, uElevScale, uOzone), vec3(0.0));
+  } else {
+    float R = uEarthRadiusM * 0.001; float rCam = R + 0.0016;
+    float nu = cosG;
+    float phR = (3.0 / (16.0 * 3.14159265)) * (1.0 + nu * nu);
+    float phM = (3.0 / (8.0 * 3.14159265)) * (1.0 - 0.64) * (1.0 + nu * nu) / ((2.0 + 0.64) * pow(max(1.0 + 0.64 - 1.6 * nu, 1e-2), 1.5));
+    c = (sampleScattering4D(tScat, rCam, sin(e), sin(sa), nu, false) * phR + sampleScattering4D(tMie, rCam, sin(e), sin(sa), nu, false) * phM) * uSkyRadToLum;
+  }
+  outColor = vec4(c, 1.0);
+}`;
+    const mat = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: 'precision highp float;\nin vec2 position;\nvoid main(){ gl_Position = vec4(position, 0.0, 1.0); }\n',
+      fragmentShader: frag,
+      uniforms: {
+        ...makeTuningUniforms(),
+        uEarthRadiusM: { value: params.bottomRadiusM }, uAtmosTopM: { value: params.topRadiusM },
+        tTransmittance: { value: luts.transmittance }, tIrradiance: { value: luts.irradiance }, tScat: { value: luts.scattering }, tMie: { value: luts.singleMie },
+        uMode: { value: 0 }, uSunAlt: { value: 45 }, uSkyRadToLum: { value: params.skyRadianceToRelativeLuminance },
+        uBeta: { value: atmosphere.betaMie }, uAngstrom: { value: atmosphere.angstrom }, uElevScale: { value: atmosphere.elevScale }, uOzone: { value: atmosphere.ozoneDU },
+      },
+      depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+    });
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2));
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
+    const msh = new THREE.Mesh(geo, mat); msh.frustumCulled = false;
+    const sc = new THREE.Scene(); sc.add(msh); const oc = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const rt = new THREE.WebGLRenderTarget(GW, GH, { type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+    const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    for (const alt of [45, 20, 10, 3, 0, -3]) {
+      const px: Float32Array[] = [];
+      for (const mode of [0, 1]) {
+        mat.uniforms.uMode.value = mode; mat.uniforms.uSunAlt.value = alt;
+        renderer.setRenderTarget(rt); renderer.render(sc, oc);
+        const b = new Float32Array(GW * GH * 4); renderer.readRenderTargetPixels(rt, 0, 0, GW, GH, b); px.push(b);
+      }
+      renderer.setRenderTarget(null);
+      let n = 0, sl = 0, sl2 = 0, cg = 0, cr = 0, cgLow = 0, nLow = 0;
+      const lowL: number[] = [], hiL: number[] = [];
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const k = (y * GW + x) * 4; const A = [px[0][k], px[0][k + 1], px[0][k + 2]], B = [px[1][k], px[1][k + 1], px[1][k + 2]];
+        if (!(lum(...(A as [number, number, number])) > 1e-9 && lum(...(B as [number, number, number])) > 1e-12)) continue;
+        const lr = Math.log(lum(B[0], B[1], B[2]) / lum(A[0], A[1], A[2]));
+        const dBG = Math.abs(Math.log((B[2] / Math.max(B[1], 1e-12)) / (A[2] / Math.max(A[1], 1e-12))));
+        const dRG = Math.abs(Math.log((B[0] / Math.max(B[1], 1e-12)) / (A[0] / Math.max(A[1], 1e-12))));
+        n++; sl += lr; sl2 += lr * lr; cg += dBG; cr += dRG;
+        if (y < 8) { nLow++; cgLow += dBG; lowL.push(lr); } else hiL.push(lr);
+      }
+      const mean = sl / Math.max(1, n);
+      const avg = (a: number[]) => a.reduce((s2, v) => s2 + v, 0) / Math.max(1, a.length);
+      skyCompare['해 ' + alt + '°'] = {
+        표본: n, LUT대atm_휘도비_기하평균: +Math.exp(mean).toFixed(4), 로그표준편차: +Math.sqrt(Math.max(0, sl2 / Math.max(1, n) - mean * mean)).toFixed(3),
+        색차_파랑대초록: +(cg / Math.max(1, n)).toFixed(3), 색차_빨강대초록: +(cr / Math.max(1, n)).toFixed(3),
+        지평선근처_휘도비: +Math.exp(avg(lowL)).toFixed(4), 고고도_휘도비: +Math.exp(avg(hiL)).toFixed(4), 지평선근처_파랑초록차: +(cgLow / Math.max(1, nLow)).toFixed(3),
+      };
+    }
+  }
   const out: unknown[] = [];
   for (const s of SCEN) {
     const u = field.material.uniforms;
@@ -164,7 +247,7 @@ async function main() {
     } });
   }
   const gl = renderer.getContext();
-  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, compileCheck, scen: out };
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, compileCheck, skyCompare, scen: out };
   document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
 }
 main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });

@@ -43,4 +43,4 @@
 - **컴패어 'Takram' 열은 의미 없음**: `volumetricSceneSetup` 이 `cloudEngine: 'custom'` 을 강제하고 job 의 `'takram'` 은 구름 패스를 건너뜁니다 → 자체 엔진 단독 지표로 개편 필요.
 - **골든 기준 재생성 필요**: live-scene · composer · sky-* · volumetric 골든 전부 낡음. 의도한 변화 검토 뒤에만 갱신.
 - 그대로: shader-stagger 2건 · sun-camera("10분" 버튼) · structure 106건 · gpu-meter a-10_side 평균차 0.0577(기준 0.05).
-
+- **지면 하늘색(atm_*) 대 Bruneton LUT 하늘 불일치**(2026-12-16 측정, `npm run compare:terrain-aerial`): 휘도비가 해 고도에 따라 0.026~0.154(상수 아님), 황혼 수평 근처 색 차이 30~50%(빨강/초록 해 -3° 109%). 노출 경로 단일화 전에 '단위 환산 배율을 해 고도 함수로 둘지 · 박명을 어느 쪽 모형에 맞출지' 결정 필요.

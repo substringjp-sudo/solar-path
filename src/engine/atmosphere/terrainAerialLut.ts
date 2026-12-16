@@ -5,7 +5,7 @@
  */
 import {
   ClampToEdgeWrapping, GLSL3, HalfFloatType, LinearFilter, Mesh, NoBlending, NoColorSpace, OrthographicCamera, RGBAFormat,
-  BufferGeometry, BufferAttribute, RawShaderMaterial, Scene, Uniform, WebGL3DRenderTarget,
+  BufferGeometry, BufferAttribute, RawShaderMaterial, Scene, Sphere, Uniform, Vector3, WebGL3DRenderTarget,
 } from 'three';
 import type { Texture, WebGLRenderer } from 'three';
 import { TA_NMU, TA_NNU, TA_WIDTH, terrainAerialBakeFrag } from './brunetonAerialGlsl';
@@ -44,6 +44,7 @@ export class TerrainAerialLut {
     });
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2));
+    geo.boundingSphere = new Sphere(new Vector3(), Infinity);   // 2차원 위치라 자동 계산은 NaN
     const mesh = new Mesh(geo, this.mat); mesh.frustumCulled = false;
     this.scene.add(mesh);
   }
