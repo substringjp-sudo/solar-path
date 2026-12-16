@@ -6,6 +6,7 @@ import { LayerControlModal } from '../SunsetSimulation/LayerControlModal';
 
 
 import { DevTuningPanel } from './DevTuningPanel'; import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
+import { FixedOverlayPortal } from '../glass/FixedDockHost';
 
 
 
@@ -78,7 +79,11 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
       </View>
 
       <SkyFrameLayer k={c9} />
-      {DEV_PANEL_ENABLED ? <DevTuningPanel visible={isDevPanelOpen} onClose={() => setDevPanelOpen(false)} /> : null}
+      {DEV_PANEL_ENABLED ? (
+        <FixedOverlayPortal>
+          <DevTuningPanel visible={isDevPanelOpen} onClose={() => setDevPanelOpen(false)} />
+        </FixedOverlayPortal>
+      ) : null}
 
       <VirtualCameraBagModal
         visible={sandboxGearBagOpen}

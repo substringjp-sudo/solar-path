@@ -13,9 +13,10 @@ import type { AppTab } from '../AppHeader';
 
 interface DockRegistry {
   nodes: Partial<Record<AppTab, React.ReactNode>>;
-  listeners: Set<(tab: AppTab) => void>;
-  notify: (tab: AppTab) => void;
-  subscribe: (fn: (tab: AppTab) => void) => () => void;
+  overlay: React.ReactNode;
+  listeners: Set<(tab: AppTab | 'overlay') => void>;
+  notify: (tab: AppTab | 'overlay') => void;
+  subscribe: (fn: (tab: AppTab | 'overlay') => void) => () => void;
 }
 
 const FixedDockContext = createContext<DockRegistry | null>(null);
@@ -23,9 +24,10 @@ const FixedDockContext = createContext<DockRegistry | null>(null);
 export const FixedDockProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const registryRef = useRef<DockRegistry | null>(null);
   if (!registryRef.current) {
-    const listeners = new Set<(tab: AppTab) => void>();
+    const listeners = new Set<(tab: AppTab | 'overlay') => void>();
     registryRef.current = {
       nodes: {},
+      overlay: null,
       listeners,
       notify: (tab) => {
         listeners.forEach((fn) => fn(tab));
@@ -63,6 +65,25 @@ export const FixedDockPortal: React.FC<{ tab: AppTab; children: React.ReactNode 
   return registry ? null : <>{children}</>;
 };
 
+/** 하단 컨트롤러(BottomDock) 바로 위에 뜨면서 위쪽 3D 화면 조작은 그대로 통과시키는 오버레이 포털. */
+export const FixedOverlayPortal: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const registry = useContext(FixedDockContext);
+  if (registry) {
+    registry.overlay = children;
+  }
+  useLayoutEffect(() => {
+    if (registry) registry.notify('overlay');
+  });
+  useLayoutEffect(() => {
+    if (!registry) return undefined;
+    return () => {
+      registry.overlay = null;
+      registry.notify('overlay');
+    };
+  }, [registry]);
+  return registry ? null : <>{children}</>;
+};
+
 export const FixedDockOutlet: React.FC<{ activeTab: AppTab }> = React.memo(({ activeTab }) => {
   const registry = useContext(FixedDockContext);
   const [, setTick] = useState(0);
@@ -72,7 +93,7 @@ export const FixedDockOutlet: React.FC<{ activeTab: AppTab }> = React.memo(({ ac
   useEffect(() => {
     if (!registry) return undefined;
     return registry.subscribe((changedTab) => {
-      if (changedTab === activeTabRef.current) {
+      if (changedTab === activeTabRef.current || changedTab === 'overlay') {
         setTick((t) => (t + 1) & 0x3fffffff);
       }
     });
@@ -82,6 +103,7 @@ export const FixedDockOutlet: React.FC<{ activeTab: AppTab }> = React.memo(({ ac
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       {registry.nodes[activeTab] ?? null}
+      {registry.overlay ?? null}
     </View>
   );
 });
