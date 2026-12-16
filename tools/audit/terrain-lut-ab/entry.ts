@@ -529,6 +529,7 @@ void main() {
           renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix(); imgs[`${name}_${tag}`] = grab();
           let n = 0, sl = 0, sr = 0, sg = 0, sb = 0, nearL = 0, nearN = 0, skyL = 0, skyN = 0;
+          const nearC = [0, 0, 0], skyC = [0, 0, 0];   // 새 척도: 이음 띠의 RGB 합(면 · 하늘)
           for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
             const o = (y * W + x) * 4;
             if (maskPx[o + 3] > 128) { n++; const l = lum3(P[o], P[o + 1], P[o + 2]); sl += l; sr += P[o]; sg += P[o + 1]; sb += P[o + 2]; }
@@ -538,10 +539,12 @@ void main() {
             let edge = -1;
             for (let y = H - 1; y >= 0; y--) if (maskPx[(y * W + x) * 4 + 3] > 128) { edge = y; break; }
             if (edge < 8 || edge > H - 8) continue;
-            for (let k = 2; k <= 6; k++) { const a2 = ((edge - k) * W + x) * 4, b2 = ((edge + k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); }
+            for (let k = 2; k <= 6; k++) { const a2 = ((edge - k) * W + x) * 4, b2 = ((edge + k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); for (let c = 0; c < 3; c++) { nearC[c] += P[a2 + c]; skyC[c] += P[b2 + c]; } }
             nearN++; skyN++;
           }
-          st[`${name}_${tag}`] = { 화소: n, 평균휘도: +(sl / Math.max(1, n)).toFixed(1), 평균RGB: [sr, sg, sb].map(v => +(v / Math.max(1, n)).toFixed(1)), 면_하늘_휘도비: nearN ? +((nearL / (nearN * 5) + 1e-3) / (skyL / (skyN * 5) + 1e-3)).toFixed(3) : null };
+          st[`${name}_${tag}`] = { 화소: n, 평균휘도: +(sl / Math.max(1, n)).toFixed(1), 평균RGB: [sr, sg, sb].map(v => +(v / Math.max(1, n)).toFixed(1)), 면_하늘_휘도비: nearN ? +((nearL / (nearN * 5) + 1e-3) / (skyL / (skyN * 5) + 1e-3)).toFixed(3) : null,
+            // 새 척도(display-path-design.md §14): 이음 띠의 색조(B/R) — 면 · 하늘 · 차이. 하늘 위로 면이 더 파랗거나 밝으면 안 된다.
+            이음띠: nearN ? { 면BR: +(nearC[2] / Math.max(1, nearC[0])).toFixed(3), 하늘BR: +(skyC[2] / Math.max(1, skyC[0])).toFixed(3), 띠수: nearN } : null };
         }
         setMode(0);
       }

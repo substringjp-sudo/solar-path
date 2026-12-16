@@ -75,6 +75,34 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
     console.log(' ', r.label, '배율', r.gain);
     for (const [n, v] of Object.entries(r.stats)) console.log('     ', n.padEnd(10), `화소 ${v.화소} · 휘도 ${v.평균휘도} · 면/하늘 ${v.면_하늘_휘도비}`);
   }
+  // ── 새 척도(§14): 지면 면이 뒤 하늘로 잦아드는가 — 현재 하늘(볼륨 백드롭) 기준. 합격선은 옛 판정의 성질을 가져옴 ──
+  //   색조 어긋남 |면 B/R − 하늘 B/R| ≤ 0.05(verify-haze) · 면이 하늘보다 더 파랗지 않음(면 B/R ≤ 하늘 + 0.05)
+  //   · 먼 수평선·바다는 면/하늘 휘도비 ≤ 1.02(verify-glitter 의 '거울이 원본보다 밝지 않다' · haze 의 '먼 산 ≤ 뒤 하늘')
+  console.log('\n[새 척도] 이음 띠 색조 어긋남(≤0.05) · 면 더 파람(≤+0.05) · 휘도비(먼 수평선·바다 ≤1.02)   ✓통과 ✗실패');
+  const verdict = [];
+  for (const r of out.surfaces || []) {
+    console.log(' ', r.label);
+    for (const [n, v] of Object.entries(r.stats)) {
+      const [face] = n.split('_'); if (face === '지형' || !v.이음띠) { if (!v.이음띠) continue; }
+      const z = v.이음띠, d = +(z.면BR - z.하늘BR).toFixed(3), ad = Math.abs(d);
+      const needBright = face === '먼수평선' || face === '바다';
+      const okHue = ad <= 0.05, okBlue = d <= 0.05, okBright = !needBright || v.면_하늘_휘도비 == null || v.면_하늘_휘도비 <= 1.02;
+      verdict.push({ 장면: r.label, 면: n, 어긋남: ad, 더파람: d, 휘도비: v.면_하늘_휘도비, 색조: okHue, 파랑: okBlue, 밝기: okBright });
+      console.log('     ', n.padEnd(34), `면B/R ${z.면BR} 하늘B/R ${z.하늘BR} 차 ${d >= 0 ? '+' : ''}${d}`, okHue ? '색조✓' : '색조✗', okBlue ? '파랑✓' : '파랑✗', needBright ? (okBright ? '밝기✓' : `밝기✗(${v.면_하늘_휘도비})`) : '');
+    }
+  }
+  summary.새척도 = verdict;
+  // 합격 판정은 **먼 수평선만**(옛 verify-haze 의 대조 항목: 가까운 지형·건물은 제 흙색을 지켜야 하므로 어긋나도 정상 — 참고용 표시).
+  const modes = [...new Set(verdict.filter(v => v.면.startsWith('먼수평선')).map(v => v.면.slice('먼수평선_'.length)))];
+  console.log('\n[새 척도 요약 — 먼 수평선만 합격 판정] 모드별 통과 수(해 4각도 × 항목 색조 · 파랑 · 밝기 = 12)');
+  summary.새척도요약 = {};
+  for (const m of modes) {
+    const rows = verdict.filter(v => v.면 === '먼수평선_' + m);
+    const pass = rows.reduce((a, v) => a + (v.색조 ? 1 : 0) + (v.파랑 ? 1 : 0) + (v.밝기 ? 1 : 0), 0);
+    const fails = rows.filter(v => !(v.색조 && v.파랑 && v.밝기)).map(v => v.장면.replace(' · 해 쪽', ''));
+    summary.새척도요약[m] = { 통과: pass, 실패장면: fails };
+    console.log('  ', m.padEnd(30), `${pass}/12`, fails.length ? '실패 장면: ' + fails.join(', ') : '전부 통과');
+  }
   console.log('\n[능선–하늘 이음] 휘도비(능선/하늘, 1에 가까울수록 이음) · 색차(작을수록 이음)');
   for (const r of out.ridge || []) {
     console.log(' ', r.label.padEnd(14), '배율', String(r.gain).padEnd(7));
