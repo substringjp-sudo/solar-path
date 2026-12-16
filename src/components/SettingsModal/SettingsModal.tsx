@@ -27,6 +27,7 @@ import {
   type ClearCacheScope,
   type StorageCacheStats,
 } from '../../utils/cache/storageCleanup';
+import { LAYER } from '../../theme/layers';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -214,7 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   if (!visible) return null;
   return (
     <View
-      style={[StyleSheet.absoluteFill, { zIndex: 700, elevation: Platform.OS === 'android' ? 110 : 0 }]}
+      style={[StyleSheet.absoluteFill, { zIndex: LAYER.sheet, elevation: Platform.OS === 'android' ? 110 : 0 }]}
       pointerEvents="box-none"
     >
       <View style={styles.overlay}>
@@ -407,7 +408,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     activeOpacity={0.7}
                   >
                     <View style={styles.permIconContainer}>
-                      <Camera size={16} color={color.text} />
+                      <DotIcon Icon={Camera} size={16} color={color.text} />
                       <Text style={[styles.permLabel, { color: color.text }]}>{t('camera', language)}</Text>
                     </View>
                     <View style={styles.statusRow}>
@@ -434,7 +435,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     activeOpacity={0.7}
                   >
                     <View style={styles.permIconContainer}>
-                      <Image size={16} color={color.text} />
+                      <DotIcon Icon={Image} size={16} color={color.text} />
                       <Text style={[styles.permLabel, { color: color.text }]}>{t('storageMedia', language)}</Text>
                     </View>
                     <View style={styles.statusRow}>
@@ -488,7 +489,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onPress={openSystemSettings}
                     style={[styles.settingsBtn, { backgroundColor: tint(color.text, 0.08) }]}
                   >
-                    <Shield size={14} color={color.text} />
+                    <DotIcon Icon={Shield} size={14} color={color.text} />
                     <Text style={[styles.settingsBtnText, { color: color.text }]}>{t('manageSystemSettings', language)}</Text>
                   </PressScale>
                 </View>

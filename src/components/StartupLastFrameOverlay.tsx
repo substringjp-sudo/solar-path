@@ -7,6 +7,7 @@
 import React, { useEffect, useState } from 'react';
 import { Animated, Image, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { loadLastFrameSnapshot } from '../utils/cache/lastFrameCache';
+import { LAYER } from '../theme/layers';
 
 export function useStartupLastFrameUri(): string | null {
   const [uri, setUri] = useState<string | null>(null);
@@ -66,7 +67,7 @@ export function StartupLastFrameOverlay({
 const styles = StyleSheet.create({
   root: {
     ...StyleSheet.absoluteFillObject,
-    zIndex: 9999,
+    zIndex: LAYER.startup,
     backgroundColor: '#000000',
   },
   footerWrap: {

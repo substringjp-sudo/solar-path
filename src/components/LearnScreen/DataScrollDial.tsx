@@ -406,14 +406,14 @@ export const DataBottomDock: React.FC<DataBottomDockProps> = ({
       }
       leftAction={{
         testID: 'data-scroll-top',
-        icon: <ChevronUp size={22} strokeWidth={RING.stroke} color={ink.icon} />,
+        icon: <DotIcon Icon={ChevronUp} size={22} color={ink.icon} />,
         disabled: scrollY < 24,
         accessibilityLabel: L3(language, '맨 위로 이동', 'Scroll to top', '先頭へ移動'),
         onPress: onScrollTop,
       }}
       rightAction={{
         testID: 'data-refresh',
-        icon: <RefreshCw size={19} strokeWidth={RING.stroke} color={ink.icon} />,
+        icon: <DotIcon Icon={RefreshCw} size={19} color={ink.icon} />,
         disabled: refreshing,
         accessibilityLabel: L3(language, '데이터 새로고침', 'Refresh forecast data', 'データを更新'),
         onPress: onRefresh,

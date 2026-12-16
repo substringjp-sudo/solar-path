@@ -8,11 +8,16 @@
 export const LAYER = {
   world: 0,
   hud: 20,
+  /** HUD 안에서의 상대 순서는 `hud + n`(0~9). */
   hudFloating: 28,
   dock: 40,
+  /** 상단 헤더(위치 · 방위 · 설정) — 시트보다 아래, 독보다 위. */
+  header: 600,
   sheet: 700,
   dialog: 800,
   toast: 900,
+  /** 앱 시작 마지막 프레임 덮개. */
+  startup: 9999,
 } as const;
 
 /** 면 종류별 불투명도 하한. 이 아래로 내리지 않는다. */

@@ -118,8 +118,8 @@ export const SandboxShootPanel: React.FC<Props> = ({
   const graphicsQuality = useCelestialStore(s => s.graphicsQuality);
   const isLowSpec = graphicsQuality === 'low';
   const tabs: Array<{ key: SandboxShootMode; label: string; icon: React.ReactNode }> = [
-    { key: 'photo', label: L3(language, '일반', 'Normal', '通常'), icon: <Sun size={13} color={mode === 'photo' ? DARK.onAccent : DARK.text} /> },
-    { key: 'astro', label: L3(language, '천체', 'Astro', '天体'), icon: <Moon size={13} color={mode === 'astro' ? DARK.onAccent : DARK.text} /> },
+    { key: 'photo', label: L3(language, '일반', 'Normal', '通常'), icon: <DotIcon Icon={Sun} size={13} color={mode === 'photo' ? DARK.onAccent : DARK.text} /> },
+    { key: 'astro', label: L3(language, '천체', 'Astro', '天体'), icon: <DotIcon Icon={Moon} size={13} color={mode === 'astro' ? DARK.onAccent : DARK.text} /> },
     { key: 'timelapse', label: L3(language, '타임랩스', 'Timelapse', 'タイムラプス'), icon: <DotIcon Icon={Timer} size={13} color={mode === 'timelapse' ? DARK.onAccent : DARK.text} /> },
   ];
 

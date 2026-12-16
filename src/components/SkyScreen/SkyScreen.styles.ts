@@ -3,6 +3,7 @@ import { color, color as DARK, radius, mono, type } from '../../theme/tokens';
 import { makeStyles } from '../../theme/useTheme';
 import { belowHeader } from '../../utils/ui/headerLayout';
 import { RING } from '../../theme/glassTokens';
+import { LAYER } from '../../theme/layers';
 
 /** 하늘 위의 떠 있는 것 — 화면 모드와 상관없이 어둡습니다(모듈의 어두운 `color`). */
 export const overlayStyles = StyleSheet.create({
@@ -11,15 +12,15 @@ export const overlayStyles = StyleSheet.create({
     top: belowHeader(12),
     right: 12,
     gap: 8,
-    zIndex: 20,
+    zIndex: LAYER.hud,
     alignItems: 'flex-end',
   },
-  sandboxPanel: { position: 'absolute', left: 12, top: belowHeader(108), zIndex: 20 },
-  objectPanel: { position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 22 },
+  sandboxPanel: { position: 'absolute', left: 12, top: belowHeader(108), zIndex: LAYER.hud },
+  objectPanel: { position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: LAYER.hud + 2 },
   // 새 화면 틀: 아래는 유리 막대가 쓰므로 고른 대상 정보는 위(읽음 줄 아래)에 둡니다.
-  objectPanelTop: { position: 'absolute', left: 12, right: 12, top: belowHeader(42), zIndex: 29 },
+  objectPanelTop: { position: 'absolute', left: 12, right: 12, top: belowHeader(42), zIndex: LAYER.hud + 9 },
   // 고른 대상이 없을 때의 장면 저장 줄: 도구 열었을 때 하단 툴독 위에 배치
-  sceneBar: { position: 'absolute', left: 12, right: 12, bottom: 72, zIndex: 22 },
+  sceneBar: { position: 'absolute', left: 12, right: 12, bottom: 72, zIndex: LAYER.hud + 2 },
   sandboxDock: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     paddingHorizontal: 10, paddingTop: 8, paddingBottom: Platform.OS === 'android' ? 20 : 8,
@@ -39,9 +40,9 @@ export const overlayStyles = StyleSheet.create({
   },
   // 새 화면 틀: 아래는 유리 막대가 쓰므로 알림 줄은 위(읽음 줄 아래)로 올립니다.
   bannerTop: { bottom: undefined, top: belowHeader(56) },
-  previewBannerWrap: { position: 'absolute', left: 16, right: 16, top: belowHeader(38), alignItems: 'center', zIndex: 28 },
-  opticsBannerWrap: { position: 'absolute', left: 110, right: 14, alignItems: 'flex-end', zIndex: 26 },
-  bottomSpaceCueWrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center', zIndex: 28 },
+  previewBannerWrap: { position: 'absolute', left: 16, right: 16, top: belowHeader(38), alignItems: 'center', zIndex: LAYER.hud + 8 },
+  opticsBannerWrap: { position: 'absolute', left: 110, right: 14, alignItems: 'flex-end', zIndex: LAYER.hud + 6 },
+  bottomSpaceCueWrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center', zIndex: LAYER.hud + 8 },
   floatingJoystick: { position: 'absolute', left: 14, zIndex: 1 },
   floatingDials: { position: 'absolute', right: 10, zIndex: 15 },
   previewBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 0, maxWidth: '100%' },
@@ -56,7 +57,7 @@ export const overlayStyles = StyleSheet.create({
     borderWidth: 0,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    zIndex: 25,
+    zIndex: LAYER.hud + 5,
     gap: 6,
   },
   buildLabel: {
@@ -80,7 +81,7 @@ export const overlayStyles = StyleSheet.create({
     right: 16,
     top: belowHeader(44),
     alignItems: 'center',
-    zIndex: 24,
+    zIndex: LAYER.hud + 4,
   },
   bgStatusPill: {
     flexDirection: 'row',
@@ -123,7 +124,7 @@ export const overlayStyles = StyleSheet.create({
     borderColor: 'rgba(239, 68, 68, 0.4)',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    zIndex: 25,
+    zIndex: LAYER.hud + 5,
   },
   weatherErrorHeader: {
     flexDirection: 'row',
@@ -170,7 +171,7 @@ export const overlayStyles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: radius.xs,
-    zIndex: 20,
+    zIndex: LAYER.hud,
     gap: 4,
   },
   trackingText: {

@@ -6,12 +6,13 @@
  */
 import React from 'react';
 import Svg, { Path } from 'react-native-svg';
-import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, Sunrise, Sunset, SunDim, MoonStar, Clock, MapPin, Wind, CloudSun, Code2, Settings, SlidersHorizontal, Sliders, Layers, Calendar, CalendarDays, Timer, Aperture, ZoomIn, Mountain, Gauge, Compass, RotateCw, RotateCcw, RefreshCw, Bookmark, BookmarkPlus, Save, LocateFixed, Trash2 } from '../ui/icons';
+import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, Sunrise, Sunset, SunDim, MoonStar, Clock, MapPin, Wind, CloudSun, Code2, Settings, SlidersHorizontal, Sliders, Layers, Calendar, CalendarDays, Timer, Aperture, ZoomIn, Mountain, Gauge, Compass, RotateCw, RotateCcw, RefreshCw, Bookmark, BookmarkPlus, Save, LocateFixed, Trash2, Camera, Image, Shield, ChevronUp } from '../ui/icons';
 
 export type PixelKind =
   | 'sun' | 'moon' | 'crescent' | 'milkyway' | 'planet' | 'stars' | 'aurora' | 'cloud' | 'cloudShadow'
   | 'city' | 'building' | 'path' | 'sunrise' | 'sunset' | 'dim' | 'clock' | 'pin' | 'wind' | 'code'
   | 'gear' | 'sliders' | 'layers' | 'calendar' | 'timer' | 'aperture' | 'zoom' | 'mountain' | 'gauge' | 'compass' | 'rotate' | 'refresh'
+  | 'camera' | 'image' | 'shield' | 'chevronUp'
   | 'bookmark' | 'bookmarkPlus' | 'save' | 'locate' | 'trash' | 'goArrow';
 
 const N = 16;
@@ -58,16 +59,16 @@ const BUILD: Record<PixelKind, () => Grid> = {
     }
     return g;
   },
+  // 겹친 마름모 세 장(위 꽉 찬 면 · 아래 두 장은 윤곽선) — 작게 써도 '층'으로 읽힘.
   layers: () => {
     const g = blank();
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const top = Math.abs(x - 7.5) / 6.5 + Math.abs(y - 4.5) / 3.4;
-      if (top <= 1) g[y][x] = 1;
-      for (const [cy, v] of [[9, 0.5], [12.5, 0.25]] as const) {
-        const k = Math.abs(x - 7.5) / 6.5 + Math.abs(y - cy) / 3.4;
-        if (k <= 1 && k > 0.6) g[y][x] = v === 0.5 ? 1 : 0.5;
+    const dia = (cy: number, fill: boolean) => {
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const k = Math.abs(x - 7.5) / 7 + Math.abs(y - cy) / 3.2;
+        if (fill ? k <= 1 : k <= 1 && k > 0.62) g[y][x] = 1;
       }
-    }
+    };
+    dia(12.2, false); dia(8.4, false); dia(4.4, true);
     return g;
   },
   calendar: () => {
@@ -114,14 +115,17 @@ const BUILD: Record<PixelKind, () => Grid> = {
     }
     return g;
   },
+  // 반원 호(굵게) + 눈금 점 + 바늘 — 셔터 속도 다이얼.
   gauge: () => {
     const g = blank();
-    for (let y = 0; y < 10; y++) for (let x = 0; x < N; x++) {
-      const d = Math.hypot(x - 7.5, y - 9.5);
-      if (Math.abs(d - 6.4) < 1.1) g[y][x] = 1;
+    for (let y = 0; y < 12; y++) for (let x = 0; x < N; x++) {
+      const d = Math.hypot(x - 7.5, y - 10.5);
+      if (d <= 7.4 && d >= 5.2 && y <= 10) g[y][x] = 1;
     }
-    line(g, 7.5, 9.5, 11.5, 5, 1);
-    disc(g, 7.5, 9.5, 1.3, 1);
+    for (const [x, y] of [[7, 1], [8, 1], [2, 4], [13, 4]]) put(g, x, y, 0);
+    line(g, 7.5, 10.5, 11, 5.5, 1); line(g, 7.5, 10.5, 10.5, 5.5, 1);
+    disc(g, 7.5, 10.5, 1.6, 1);
+    rect(g, 1, 13, 14, 2, 0.5);
     return g;
   },
   compass: () => {
@@ -203,14 +207,44 @@ const BUILD: Record<PixelKind, () => Grid> = {
     star4(g, 12, 13, 2);
     return g;
   },
+  // 세로로 늘어진 빛 커튼 3줄(위 밝고 아래로 흐려짐) + 별 + 지평선.
   aurora: () => {
     const g = blank();
-    for (let x = 0; x < N; x++) {
-      const top = Math.round(3 + 2.5 * Math.sin(x * 0.55));
-      for (let y = top; y <= 13; y++) { const k = y - top; g[y][x] = k < 2 ? 1 : k < 5 ? 0.5 : 0.25; }
+    for (const [cx, w, top] of [[3, 3, 5], [8, 4, 2], [13, 3, 4]] as const) {
+      for (let x = cx - Math.floor(w / 2); x < cx - Math.floor(w / 2) + w; x++) {
+        for (let y = top; y <= 12; y++) { const k = y - top; g[y][x] = k < 3 ? 1 : k < 6 ? 0.5 : 0.25; }
+      }
     }
+    put(g, 0, 1, 1); put(g, 15, 1, 1); put(g, 5, 0, 1); put(g, 11, 0, 1);
     rect(g, 0, 14, N, 2, 1);
-    put(g, 2, 1, 1); put(g, 13, 1, 1); put(g, 8, 0, 1);
+    return g;
+  },
+  camera: () => {
+    const g = blank();
+    rect(g, 1, 4, 14, 10, 1); rect(g, 5, 2, 6, 2, 1);
+    disc(g, 8, 9, 3.2, 0); disc(g, 8, 9, 1.8, 0.5);
+    return g;
+  },
+  image: () => {
+    const g = blank();
+    rect(g, 1, 2, 14, 12, 1); rect(g, 3, 4, 10, 8, 0);
+    disc(g, 10.5, 6.5, 1.3, 1);
+    for (let x = 3; x < 13; x++) { const h = x < 7 ? x - 2 : 12 - x; for (let y = 11 - Math.max(0, h); y <= 11; y++) put(g, x, y, 1); }
+    return g;
+  },
+  shield: () => {
+    const g = blank();
+    for (let y = 1; y < 15; y++) for (let x = 0; x < N; x++) {
+      const half = y < 10 ? 6 : Math.max(0, 6 - (y - 9) * 1.3);
+      if (Math.abs(x - 7.5) <= half) g[y][x] = 1;
+    }
+    for (let y = 3; y < 10; y++) for (let x = 0; x < N; x++) if (Math.abs(x - 7.5) <= 3.5) g[y][x] = 0.5;
+    line(g, 6, 7, 7.5, 9, 1); line(g, 7.5, 9, 10, 5.5, 1);
+    return g;
+  },
+  chevronUp: () => {
+    const g = blank();
+    for (let i = 0; i < 6; i++) { rect(g, 7 - i, 4 + i, 2, 2, 1); rect(g, 7 + i, 4 + i, 2, 2, 1); }
     return g;
   },
   cloud: () => {
@@ -390,7 +424,7 @@ const BY_ICON = new Map<unknown, PixelKind>([
   [Settings, 'gear'], [SlidersHorizontal, 'sliders'], [Sliders, 'sliders'], [Layers, 'layers'], [Calendar, 'calendar'], [CalendarDays, 'calendar'],
   [Timer, 'timer'], [Aperture, 'aperture'], [ZoomIn, 'zoom'], [Mountain, 'mountain'], [Gauge, 'gauge'], [Compass, 'compass'],
   [RotateCw, 'rotate'], [RotateCcw, 'rotate'], [RefreshCw, 'refresh'],
-  [Bookmark, 'bookmark'], [BookmarkPlus, 'bookmarkPlus'], [Save, 'save'], [LocateFixed, 'locate'], [Trash2, 'trash'],
+  [Bookmark, 'bookmark'], [BookmarkPlus, 'bookmarkPlus'], [Save, 'save'], [LocateFixed, 'locate'], [Trash2, 'trash'], [Camera, 'camera'], [Image, 'image'], [Shield, 'shield'], [ChevronUp, 'chevronUp'],
 ]);
 export const pixelKindFor = (Icon: unknown): PixelKind | undefined => BY_ICON.get(Icon);
 

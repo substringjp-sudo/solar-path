@@ -232,11 +232,11 @@ export function SkyStatusBanners({ k }: { k: C9 }) {
 }
 
 export function SkySandboxAlways({ k }: { k: C9 }) {
-  const { isCameraOverlayActive, expertMode, ascended, dockInset, language, shutterMoveDriver } = k;
+  const { isCameraOverlayActive, expertMode, ascended, dockInset, language, shutterMoveDriver , sheetOpen, sandboxSheetOpen } = k;
   return (
     <>
           {/* 샌드박스 상시 오버레이: stage 안에 두어 SkyFrame 설정 시트/배경막 아래에 놓이도록 배치 (높이·줌은 하단 통합 다이얼로 이동) */}
-          {!isCameraOverlayActive && expertMode && !ascended && (
+          {!isCameraOverlayActive && expertMode && !ascended && !sheetOpen && !sandboxSheetOpen && (
             <View style={[overlayStyles.floatingJoystick, { bottom: dockInset + 12 }]}>
               <MoveStick
                 language={language}

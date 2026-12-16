@@ -28,6 +28,7 @@ import { springTo, timeTo } from './theme/motion';
 import { motion } from './theme/tokens';
 import { StartupLastFrameOverlay, useStartupLastFrameUri } from './components/StartupLastFrameOverlay';
 import { makeStyles, useThemeColors, ForceScheme } from './theme/useTheme';
+import { LAYER } from './theme/layers';
 
 /** 가운데 창은 94% 에서 스프링으로 커지며 나타납니다(docs/DESIGN_SYSTEM.md §7). */
 const POP_FROM = motion.popFrom;
@@ -506,7 +507,7 @@ function AppContent() {
               left: 0,
               right: 0,
               bottom: 0,
-              zIndex: 9999,
+              zIndex: LAYER.startup,
               opacity: splashFadeAnim,
             },
           ]}
@@ -639,7 +640,7 @@ const useStyles = makeStyles((color) => ({
   },
   hudLayer: {
     ...StyleSheet.absoluteFillObject,
-    zIndex: 600,
+    zIndex: LAYER.header,
     // Android 는 elevation 이 zIndex 보다 먼저 겹침 순서를 정합니다 — 높이가 있는 다른 뷰가 헤더를 덮지 못하게.
     elevation: Platform.OS === 'android' ? 100 : 0,
     paddingTop: Platform.OS === 'android' ? Constants.statusBarHeight : 0,
