@@ -45,6 +45,7 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { mulberry32 as rng } from '../../utils/math';
+import { brunetonLutGlsl, CLOUD_PASS_LUT_NAMES } from '../atmosphere/brunetonLutGlsl';
 
 /** 2×2 Bayer 체커보드 순서 (4프레임에 걸쳐 전체 격자 완전 수렴). */
 const BAYER_2X2: readonly [number, number][] = [
@@ -339,68 +340,7 @@ mediump float genusLsField(vec2 pKm) {
 }
 
 
-// Bruneton LUT UV 매핑 (tTransmittance: [mu, r] -> 256x64)
-mediump vec3 sampleTransmittanceLut(float rKm, float mu) {
-  float R = uEarthRadiusM * 0.001;
-  float Rt = uAtmosTopM * 0.001;
-  float H = sqrt(max(0.0, Rt * Rt - R * R));
-  float rho = sqrt(max(0.0, rKm * rKm - R * R));
-  float d = max(0.0, -rKm * mu + sqrt(max(0.0, rKm * rKm * (mu * mu - 1.0) + Rt * Rt)));
-  float dMin = Rt - rKm;
-  float dMax = rho + H;
-  float xMu = (d - dMin) / max(dMax - dMin, 1e-4);
-  float xR = rho / max(H, 1e-4);
-  vec2 uv = vec2(clamp(xMu, 0.002, 0.998), clamp(xR, 0.002, 0.998));
-  return texture(tTransmittance, uv).rgb;
-}
-
-mediump vec3 sampleIrradianceLut(float rKm, float muS) {
-  float R = uEarthRadiusM * 0.001;
-  float Rt = uAtmosTopM * 0.001;
-  float xR = clamp((rKm - R) / max(Rt - R, 1e-3), 0.008, 0.992);
-  float xMuS = clamp(muS * 0.5 + 0.5, 0.008, 0.992);
-  return texture(tIrradiance, vec2(xMuS, xR)).rgb;
-}
-
-// Bruneton 4D 산란 LUT (32x128x32x8 -> 256x128x32 3D 텍스처) 조회 — 하늘/지형과 동일한 대기 원근 통합
-mediump vec3 sampleScattering4D(sampler3D tex, float rKm, float mu, float muS, float nu, bool rayIntersectsGround) {
-  float R = uEarthRadiusM * 0.001;
-  float Rt = uAtmosTopM * 0.001;
-  float r = clamp(rKm, R + 0.001, Rt - 0.001);
-  float H = sqrt(max(0.0, Rt * Rt - R * R));
-  float rho = sqrt(max(0.0, r * r - R * R));
-  float uR = 0.5 / 32.0 + (rho / max(H, 1e-4)) * (31.0 / 32.0);
-  float rMu = r * clamp(mu, -1.0, 1.0);
-  float disc = rMu * rMu - r * r + R * R;
-  float uMu;
-  if (rayIntersectsGround) {
-    float d = -rMu - sqrt(max(0.0, disc));
-    float dMin = r - R;
-    float dMax = rho;
-    uMu = 0.5 - 0.5 * (0.5 / 64.0 + (dMax <= dMin + 1e-5 ? 0.0 : (d - dMin) / (dMax - dMin)) * (63.0 / 64.0));
-  } else {
-    float d = -rMu + sqrt(max(0.0, disc + H * H));
-    float dMin = Rt - r;
-    float dMax = rho + H;
-    uMu = 0.5 + 0.5 * (0.5 / 64.0 + ((d - dMin) / max(dMax - dMin, 1e-4)) * (63.0 / 64.0));
-  }
-  float dS = max(0.0, -R * muS + sqrt(max(0.0, R * R * (muS * muS - 1.0) + Rt * Rt)));
-  float dSMin = Rt - R;
-  float dSMax = H;
-  float a = (dS - dSMin) / max(dSMax - dSMin, 1e-4);
-  float muSMin = -0.20791169081775934;
-  float D = max(0.0, -R * muSMin + sqrt(max(0.0, R * R * (muSMin * muSMin - 1.0) + Rt * Rt)));
-  float A = (D - dSMin) / max(dSMax - dSMin, 1e-4);
-  float uMuS = 0.5 / 32.0 + (clamp(1.0 - a / max(A, 1e-4), 0.0, 1.0) / (1.0 + a)) * (31.0 / 32.0);
-  float texCoordX = clamp((nu + 1.0) * 0.5, 0.0, 1.0) * 7.0;
-  float texX = floor(texCoordX);
-  float lerpX = texCoordX - texX;
-  vec3 uv0 = vec3((texX + uMuS) / 8.0, clamp(uMu, 0.004, 0.996), clamp(uR, 0.015, 0.985));
-  vec3 uv1 = vec3((min(texX + 1.0, 7.0) + uMuS) / 8.0, clamp(uMu, 0.004, 0.996), clamp(uR, 0.015, 0.985));
-  return mix(texture(tex, uv0).rgb, texture(tex, uv1).rgb, lerpX);
-}
-
-void computeBrunetonAerial(
+${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
   vec3 camPosM,
   float camH,
   vec3 rayDir,
