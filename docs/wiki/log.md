@@ -1,3 +1,4 @@
+- 2026-12-16 · 안정화: BuildingFieldShaders 1422→371(+Far·Main) 분할, BuildingField 가져오기 수정. tsc 0 · verify 25/25.
 - 2026-12-16 · 안정화: TerrainFieldShaders(2064→591)·CloudSlabShaders(1878→94) 셰이더 문자열 그대로 분할. tsc 0 · verify 25/25(골든 동일) · 구조 ratchet.
 - 2026-12-16 · 안정화: customCloudPass 2,666줄을 6개 파일로 분할(셰이더 문자열 그대로). tsc 0 · verify 25/25.
 - 2026-12-16 · 안정화: 죽은 legacy 문자열 패치 7개 삭제(−880줄), 판정 확인 11개 정리, 구조 예산 ratchet. tsc 0 · verify 25/25(골든 동일).

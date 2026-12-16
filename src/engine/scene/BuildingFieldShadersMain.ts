@@ -1,0 +1,532 @@
+/** BuildingFieldShaders 분할 조각 — 셰이더 문자열 그대로. */
+import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
+import { TERRAIN_DIST_GLSL } from './SceneComposer';
+import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
+import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
+import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
+import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
+
+export const BUILDING_FRAG = /* glsl */ `
+precision highp float;
+
+uniform float uEyeHeightM;
+uniform float uFlatFacade;   // 1 = 십자 점묘 얼룩 없이 매끈한 면(땅 알갱이 켬)
+uniform vec2  uBldEyeOffset;
+uniform sampler2D uBldHeightTex;
+uniform float uBldHeightValid;
+uniform float uBldHeightHalfM;
+uniform float uSnowCover;
+uniform float uSnowLineM;
+uniform float uSnowBeltM;
+uniform float uObsElevM;
+uniform sampler2D uSurfaceWeatherTex;
+uniform float uSurfaceWeatherValid;
+
+varying vec3  vNormalW;
+varying float vDistM;
+varying float vSlantM;
+varying vec3  vViewDir;
+// 건물 자리(건물마다 다른 씨앗). 창문·빛 판·기본 세 갈래가 모두 씁니다 — 2026-11-18 전에는 창문 갈래에만 선언돼
+// 빛 판·기본 갈래 셰이더가 컴파일되지 않아(bSeed 미선언) 외벽이 통째로 안 그려졌습니다.
+varying vec2  vBuildPos;
+varying vec4  vWallCoord;
+varying float vStyle;
+varying vec2  vGroundRel;
+varying float vLocalH;
+varying vec2  vWeatherUv;
+varying float vWeatherIn;
+
+float bf_sampleBldHeight(vec2 g) {
+  if (uBldHeightValid < 0.5) return 0.0;
+  vec2 bUv = (g + uBldEyeOffset + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
+  if (bUv.x <= 0.002 || bUv.x >= 0.998 || bUv.y <= 0.002 || bUv.y >= 0.998) return 0.0;
+  vec4 t = texture2D(uBldHeightTex, bUv);
+  return (t.r + t.g) * 255.0 + t.b;
+}
+
+float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad, float directVis) {
+  float vis = clamp(directVis, 0.0, 1.0);
+  int nSteps = int(ceil(8.0 * vis));
+  if (nSteps <= 0 || uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > 750.0) return 0.0;
+  float distFade = 1.0 - smoothstep(550.0, 750.0, vDistM);
+  float tanAlt = tan(clamp(lightAltRad, 0.002, 1.54));
+  float sec2 = 1.0 + tanAlt * tanAlt;
+  float maxSpan = clamp((240.0 - hLocal0) / max(tanAlt, 0.12), 36.0, 336.0);
+  float bestShade = 0.0;
+  float invN = 1.0 / float(nSteps);
+  for (int i = 0; i < 8; i++) {
+    if (i >= nSteps) break;
+    float u = (float(i) + 0.4) * invN;
+    float t = 10.0 + maxSpan * (0.08 * u + 0.92 * u * u);
+    vec2 g = g0 + lightHoriz * t;
+    if (length((g + uBldEyeOffset) - vBuildPos) < 8.0) continue;
+    float bh = bf_sampleBldHeight(g);
+    if (bh > hLocal0 + 1.5) {
+      float slopeDiff = (bh - hLocal0) / t - tanAlt;
+      float penTan = (0.006 + 0.000035 * t) * sec2;
+      float sh = smoothstep(-penTan, penTan, slopeDiff);
+      if (sh > bestShade) {
+        bestShade = sh;
+        if (bestShade >= 0.995) break;
+      }
+    }
+  }
+  return bestShade * distFade * vis;
+}
+
+float bf_hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float bf_crossImpulse(vec2 q, float seed) {
+  vec3 p3 = fract(vec3(q.xy, seed) * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  float h = fract((p3.x + p3.y) * p3.z);
+  return smoothstep(0.68, 0.96, h) - smoothstep(0.68, 0.96, 1.0 - h);
+}
+
+/**
+ * 9-tap 십자(+) 커널 컨볼루션: 대각선(±1, ±1) 가중치는 0으로 두고 중심(0,0)과 상하좌우 팔(±1, ±2)만 합산해
+ * 각 시드마다 뚜렷한 십자(+) 무늬가 찍히고 이웃한 십자 무늬들이 서로 겹쳐지는 구름 특유의 직조 질감을 만듭니다.
+ */
+float bf_crossLayer(vec2 coord, float seed) {
+  vec2 p = floor(coord);
+  float c  = bf_crossImpulse(p, seed);
+  float arm1 = bf_crossImpulse(p + vec2(1.0, 0.0), seed)
+             + bf_crossImpulse(p - vec2(1.0, 0.0), seed)
+             + bf_crossImpulse(p + vec2(0.0, 1.0), seed)
+             + bf_crossImpulse(p - vec2(0.0, 1.0), seed);
+  float arm2 = bf_crossImpulse(p + vec2(2.0, 0.0), seed)
+             + bf_crossImpulse(p - vec2(2.0, 0.0), seed)
+             + bf_crossImpulse(p + vec2(0.0, 2.0), seed)
+             + bf_crossImpulse(p - vec2(0.0, 2.0), seed);
+  return clamp(c * 0.95 + arm1 * 0.62 + arm2 * 0.30, -1.35, 1.35);
+}
+
+float bf_crossWeave(vec2 wallXY, float distM, float seed) {
+  float cellM = clamp(0.28 + distM * 0.00055, 0.28, 1.15);
+  vec2 uv0 = wallXY / cellM;
+  vec2 uv1 = wallXY / (cellM * 1.75) + vec2(17.3, 29.7);
+  return (bf_crossLayer(uv0, seed) * 0.64 + bf_crossLayer(uv1, seed + 13.7) * 0.36);
+}
+
+/**
+ * 2026-11-27 볼륨 구름 특유의 십자(+) 무늬가 겹쳐진 거친 스티플 질감을 입힌 미니멀 건축 매스 재질 계산.
+ * 인위적인 주간 검은 창문 격자나 계단식 포스터라이징 단차 없이 깔끔한 건축 매스를 유지하면서,
+ * 상하좌우 십자(+) 커널이 2겹의 스케일로 겹쳐지는 표면 직조감으로 구름과 이질감 없이 어우러지게 합니다.
+ */
+void bf_facadeMaterial(
+  vec3 n,
+  vec2 bSeed,
+  float bTone,
+  float bWarm,
+  float detailFade,
+  out vec3 outMatAlb,
+  out float outGlassMask,
+  out float outGroundAo
+) {
+  outMatAlb = vec3(0.20, 0.205, 0.215);
+  outGlassMask = 0.0;
+  outGroundAo = 1.0;
+
+  float distFadeM = 1.0 - smoothstep(950.0, 2400.0, vDistM);
+  float massFade = distFadeM;
+  float crossFade = distFadeM * mix(1.0, 0.35, uFlatFacade);
+  float seedVal = bSeed.x * 1.31 + bSeed.y * 2.17;
+  float rawBldSnow = 0.0;
+  float bldRainWet = 0.0;
+  if (uSurfaceWeatherValid > 0.5 && vWeatherIn > 0.5) {
+    vec4 swBld = texture2D(uSurfaceWeatherTex, vWeatherUv);
+    rawBldSnow = clamp(swBld.a, 0.0, 0.95);
+    bldRainWet = swBld.g;
+  } else {
+    float elevSnowBld = smoothstep(uSnowLineM - uSnowBeltM, uSnowLineM + uSnowBeltM, uObsElevM) * 0.65;
+    rawBldSnow = clamp(max(uSnowCover, elevSnowBld), 0.0, 0.95);
+  }
+  float bldSnowPatch = smoothstep(1.0 - rawBldSnow * 1.15, 1.0 - rawBldSnow * 0.35 + 0.08, bTone);
+  float bldSnow = rawBldSnow * mix(bldSnowPatch, 1.0, smoothstep(0.45, 0.85, rawBldSnow));
+
+  if (abs(n.y) > 0.5) {
+    float isSloped = step(n.y, 0.99);
+    vec3 flatRoofTone = vStyle < 0.5
+      ? mix(vec3(0.115, 0.122, 0.130), vec3(0.108, 0.128, 0.120), bWarm)
+      : (vStyle < 1.5
+        ? vec3(0.110, 0.118, 0.132)
+        : (vStyle < 2.5 ? vec3(0.125, 0.115, 0.105) : vec3(0.100, 0.106, 0.116)));
+    vec3 slopedRoofTone = vStyle < 0.5
+      ? mix(vec3(0.185, 0.112, 0.088), vec3(0.122, 0.128, 0.138), bWarm)
+      : (vStyle < 2.5
+        ? mix(vec3(0.172, 0.105, 0.085), vec3(0.132, 0.145, 0.132), bWarm)
+        : vec3(0.135, 0.145, 0.160));
+    float roofCross = crossFade > 0.001 ? bf_crossWeave(vBuildPos + max(vec2(0.0), vWallCoord.xy), vDistM, seedVal + 7.1) : 0.0;
+    outMatAlb = mix(flatRoofTone, slopedRoofTone, isSloped) * (0.93 + 0.14 * bTone);
+    outMatAlb *= 1.0 + roofCross * 0.055 * crossFade;
+    float roofSnowMask = 0.0;
+    if (bldSnow > 0.001 && n.y > 0.25) {
+      float roofHold = mix(0.92, 0.74, isSloped) * smoothstep(0.25, 0.72, n.y);
+      roofSnowMask = clamp(bldSnow * roofHold * (0.88 + 0.14 * bTone), 0.0, 0.94);
+      vec3 roofSnowAlb = vec3(0.42, 0.45, 0.50) * (0.96 + 0.03 * roofCross * crossFade);
+      outMatAlb = mix(outMatAlb, roofSnowAlb, roofSnowMask);
+    }
+    if (bldRainWet > 0.001) {
+      outMatAlb *= mix(1.0, 0.76, bldRainWet * (1.0 - roofSnowMask));
+    }
+    return;
+  }
+
+  vec2 rawWall = max(vec2(0.0), vWallCoord.xy);
+  float crossStipple = crossFade > 0.001 ? bf_crossWeave(rawWall, vDistM, seedVal) : 0.0;
+
+  float wallY = max(0.0, rawWall.y + crossStipple * 0.35 * crossFade);
+  outGroundAo = 0.62 + 0.38 * smoothstep(0.0, 15.0, wallY);
+  float wallHAll = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
+  float topDistAll = max(0.0, wallHAll - max(0.0, vWallCoord.y));
+  float parapetRim = (1.0 - smoothstep(0.0, 0.55, topDistAll)) * massFade;
+  float corniceShadow = smoothstep(0.45, 0.78, topDistAll) * (1.0 - smoothstep(0.88, 1.75, topDistAll)) * massFade;
+  float verticalLift = 0.74 + 0.30 * smoothstep(0.0, min(32.0, wallHAll), wallY);
+
+  if (vStyle < 0.5) {
+    outMatAlb = mix(vec3(0.248, 0.238, 0.222), vec3(0.202, 0.208, 0.218), bWarm) * (0.92 + 0.16 * bTone);
+  } else if (vStyle < 1.5) {
+    outMatAlb = mix(vec3(0.125, 0.148, 0.178), vec3(0.138, 0.158, 0.172), bWarm) * (0.92 + 0.16 * bTone);
+  } else if (vStyle < 2.5) {
+    outMatAlb = mix(vec3(0.232, 0.162, 0.128), vec3(0.242, 0.205, 0.168), bWarm) * (0.90 + 0.20 * bTone);
+  } else {
+    outMatAlb = vec3(0.135, 0.140, 0.150) * (0.92 + 0.16 * bTone);
+  }
+
+  outMatAlb *= 1.0 + crossStipple * 0.065 * crossFade;
+  outMatAlb *= verticalLift * (1.0 + 0.18 * parapetRim - 0.16 * corniceShadow);
+  if (bldSnow > 0.001) {
+    float rimSnow = parapetRim * bldSnow * 0.55;
+    outMatAlb = mix(outMatAlb, vec3(0.38, 0.41, 0.46), rimSnow);
+  }
+  if (bldRainWet > 0.001) {
+    outMatAlb *= mix(1.0, 0.88, bldRainWet);
+  }
+}
+
+#ifdef TERRAIN_DIST_OUT
+${TERRAIN_DIST_GLSL}
+void main() {
+  gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
+}
+#elif defined(TERRAIN_WINDOW_OUT)
+${ATMOSPHERE_GLSL}
+${LIGHT_TINT_GLSL}
+${GRAIN_JITTER_GLSL}
+${LIGHT_HAZE_FRAG_GLSL}
+uniform float uWinRate, uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
+void main() {
+  vec2 dwx = clamp(dFdx(vWallCoord.xy), vec2(-6.0), vec2(6.0));
+  vec2 dwy = clamp(dFdy(vWallCoord.xy), vec2(-6.0), vec2(6.0));
+  float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 8500.0 || eyeWinFade <= 0.001) discard;
+  if (vWallCoord.x < 0.0 || vWallCoord.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
+  float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
+  vec2 wallXY = vWallCoord.xy;
+  if (uGroundGrain > 0.5) {
+    float grainR = mix(0.10, 0.25, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
+    vec2 dPx = bf_grainDeltaPx(grainR, 0.0);
+    wallXY += dwx * dPx.x + dwy * dPx.y;
+  }
+  float cellU = wallXY.x / ${WINDOW_CELL_M.toFixed(1)};
+  float cellV = wallXY.y / ${WINDOW_CELL_M.toFixed(1)};
+  float colIdx = floor(cellU), rowIdx = floor(cellV);
+  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx < 0.0 || rowIdx >= vWallCoord.w) discard;
+  float totalWin = vWallCoord.z * vWallCoord.w;
+  float rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
+  // 저녁~초야간에는 소형 3D 벽면도 원거리 불빛과 마찬가지로 최소 점등 확률을 보장하고, 심야에는 자연 소등을 유지합니다.
+  float litQuota = mix(floor(rawQuota), max(rawQuota, min(totalWin, 1.0) * step(0.15, styleRate)), smoothstep(0.02, 0.08, styleRate));
+  if (litQuota < 0.05) discard;
+  vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
+  float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
+  if (bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ)) >= litQuota / max(1.0, totalWin)) discard;
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  if (hz.alive <= 0.001) discard;
+  float hazeAmt = hz.hazeAmt;
+  float uF = fract(cellU), vF = fract(cellV);
+  vec2 cellFw = clamp(vec2(length(dwx), length(dwy)) / ${WINDOW_CELL_M.toFixed(1)}, vec2(0.02), vec2(0.85));
+  float fwMax = max(cellFw.x, cellFw.y);
+  float farPad = clamp(smoothstep(600.0, 2600.0, vDistM) * 0.06 + fwMax * 0.10, 0.0, 0.10);
+  float aaX = clamp(max(vDistM * 0.00055, cellFw.x * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
+  float aaY = clamp(max(vDistM * 0.00055, cellFw.y * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
+  float xLo = 0.20 - farPad, xHi = 0.80 + farPad, yLo = 0.26 - farPad, yHi = 0.78 + farPad;
+  float wx = smoothstep(xLo - aaX, xLo + aaX, uF) * (1.0 - smoothstep(xHi - aaX, xHi + aaX, uF));
+  float wy = smoothstep(yLo - aaY, yLo + aaY, vF) * (1.0 - smoothstep(yHi - aaY, yHi + aaY, vF));
+  // 실제 창문 면적비(0.60 × 0.52 ≈ 0.31)를 보존해 400~1200 m에서 건물 전체가 흰 덩어리로 과노출되지 않게 합니다.
+  float subPxFill = max(smoothstep(1400.0, 3400.0, vDistM), smoothstep(0.38, 0.88, fwMax));
+  float paneCore = mix(wx * wy, 0.34, subPxFill) * mix(1.0, 0.45, hazeAmt);
+  float wallBleed = 0.0, sillBounce = 0.0;
+  float bleedFade = max(1.0 - smoothstep(320.0, 900.0, vDistM), hazeAmt * 0.85);
+  if (bleedFade > 0.005) {
+    float dPane = length(vec2(max(0.0, max(xLo - uF, uF - xHi)), max(0.0, max(yLo - vF, vF - yHi)) * 1.15));
+    wallBleed = exp(-dPane * mix(9.0, 3.0, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.30, 0.46, hazeAmt), dPane)) * mix(0.16, 0.36, hazeAmt) * bleedFade;
+    sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
+      * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.20 * bleedFade;
+  }
+  if (max(paneCore, wallBleed + sillBounce) < 0.006) discard;
+  float rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
+  vec3 winTint = lh_lightTint(rTone);
+  float interiorGrad = 0.78 + 0.30 * clamp((vF - yLo) / max(0.05, yHi - yLo), 0.0, 1.0);
+  vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
+  vec3 finalWinCol = winTint * (paneCore * interiorGrad) * (hz.Tdirect + hz.Tscatter * 0.25)
+    + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore)) * (hz.Tdirect + hz.Tscatter * 0.55);
+  float far3dBalance = mix(0.88, 0.62, smoothstep(900.0, 2600.0, vDistM));
+  float lum = lh_toneLuminance(rTone) * uWinGlow * far3dBalance * eyeWinFade * lh_distFalloff(vDistM);
+  float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
+  float winCellMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
+  gl_FragColor = vec4(finalWinCol * lum * distFade * winCellMod, 1.0);
+}
+#elif defined(TERRAIN_LIT_OUT)
+${TERRAIN_DIST_GLSL}
+${LIT2_ENCODE_GLSL}
+
+uniform float uSunAzRad;
+uniform float uSunAltRad;
+uniform float uMoonAzRad;
+uniform float uMoonAltRad;
+uniform vec3  uSurfaceIrr;
+uniform vec3  uSunRadiance;
+uniform vec3  uMoonRadiance;
+uniform float uOvercast;
+uniform vec2  uCityDirXZ;
+
+layout(location = 1) out highp vec4 pc_fragColor1;
+layout(location = 2) out highp vec4 pc_fragColor2;
+
+void main() {
+  vec3 n = normalize(vNormalW);
+  // 존재 여부 스위치가 아니라 태양/하늘 조도 대비 달빛 복사휘도의 실제 물리 비율로 음영·그림자 기여도를 결정
+  float sunLum = dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float surfLum = dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722));
+  float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
+
+  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
+  float shadowVis = smoothstep(0.06, 0.85, cloudT);
+  vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
+                  sin(uSunAltRad),
+                 -cos(uSunAltRad) * cos(uSunAzRad));
+  float ndl = max(0.0, dot(n, sun));
+  float sunShadowFade = smoothstep(-0.005, 0.025, uSunAltRad);
+  if (ndl > 0.0 && shadowVis > 0.001 && sunShadowFade > 0.001 && moonShare < 0.995) {
+    ndl *= 1.0 - sunShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), max(0.002, uSunAltRad), shadowVis);
+  }
+  vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
+                   sin(uMoonAltRad),
+                  -cos(uMoonAltRad) * cos(uMoonAzRad));
+  float moonAltFade = smoothstep(-0.02, 0.02, uMoonAltRad);
+  float ndlMoon = max(0.0, dot(n, moon)) * moonAltFade;
+  float moonShadowFade = smoothstep(-0.005, 0.025, uMoonAltRad);
+  if (ndlMoon > 0.0 && shadowVis > 0.001 && moonShadowFade > 0.001 && moonShare > 0.005) {
+    ndlMoon *= 1.0 - moonShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), max(0.002, uMoonAltRad), shadowVis);
+  }
+
+  vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
+  float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
+  float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
+  float detailFade = (1.0 - smoothstep(320.0, 680.0, vDistM)) * (1.0 - smoothstep(140.0, 340.0, uEyeHeightM));
+
+  vec3 facadeAlb;
+  float glassMask;
+  float groundAo;
+  bf_facadeMaterial(n, bSeed, bTone, bWarm, detailFade, facadeAlb, glassMask, groundAo);
+
+  // 수직 벽면도 방위(도시광 주 방향 + 직교 보조축)와 높이에 따라 밝기가 달라져 꺾인 건물 면과 앞·뒤 건물 실루엣이 분리됩니다.
+  vec2 cDir = normalize(uCityDirXZ + vec2(1e-5));
+  vec2 cPerp = vec2(-cDir.y, cDir.x);
+  vec2 nXZ = normalize(vec2(n.x, n.z) + vec2(1e-5));
+  float wallAz = 0.80 + 0.44 * dot(nXZ, cDir) + 0.18 * dot(nXZ, cPerp);
+  float wallTotalH = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
+  float wallYCur = max(0.0, vWallCoord.y);
+  float topEdgeDist = max(0.0, wallTotalH - wallYCur);
+  float parapetBoost = (1.0 - smoothstep(0.0, 0.65, topEdgeDist)) * 0.12;
+  float heightGrad = abs(n.y) > 0.5 ? 1.0 : (0.78 + 0.30 * smoothstep(0.0, 28.0, wallYCur));
+  float rawWallHemi = clamp(0.62 * wallAz * groundAo * heightGrad + parapetBoost, 0.36, 1.18);
+  float skyHemi = abs(n.y) > 0.5
+    ? (0.96 + 0.14 * n.y)
+    : mix(rawWallHemi, max(rawWallHemi, 0.68), clamp(uOvercast, 0.0, 1.0) * 0.70);
+  // 건물 전용: lit2.g(vtWet) 채널에 실제 정규화 벽면 높이(벽면: 0.02..0.90, 옥상: 0.98)를 인코딩해 볼륨 패스에 전달
+  float bldHeightCode = abs(n.y) > 0.5
+    ? 0.98
+    : clamp(0.02 + 0.88 * clamp(wallYCur / max(9.6, min(wallTotalH, 45.0)), 0.0, 1.0), 0.02, 0.90);
+
+  float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
+  float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
+  float fill = (1.0 - cloudT) * 0.45 * clamp(fillGeo / fillFlat, 0.0, 2.0);
+  // 야간(해 +2°→-6°): lit2.b(fill)에 uBldHeightTex 이웃 건물 협곡 밀도 + 도시 방향 간접광 계수를 인코딩
+  float nightW = smoothstep(0.035, -0.105, uSunAltRad);
+  if (nightW > 0.001) {
+    float canyonDensity = 0.45;
+    if (uBldHeightValid > 0.5) {
+      vec2 sideXZ = vec2(-nXZ.y, nXZ.x);
+      float isRoof = step(0.5, abs(n.y));
+      float h1 = bf_sampleBldHeight(vGroundRel + mix(nXZ * 24.0, vec2(40.0, 0.0), isRoof));
+      float h2 = bf_sampleBldHeight(vGroundRel + mix(nXZ * 52.0, vec2(-40.0, 0.0), isRoof));
+      float h3 = bf_sampleBldHeight(vGroundRel + mix(sideXZ * 34.0, vec2(0.0, 40.0), isRoof));
+      float h4 = bf_sampleBldHeight(vGroundRel + mix(-sideXZ * 34.0, vec2(0.0, -40.0), isRoof));
+      canyonDensity = 0.25 * (
+        smoothstep(2.0, 26.0, h1) +
+        smoothstep(2.0, 26.0, h2) +
+        smoothstep(2.0, 26.0, h3) +
+        smoothstep(2.0, 26.0, h4)
+      );
+    }
+    float bldSpatial = clamp(0.28 + 0.52 * canyonDensity + 0.24 * clamp(wallAz - 0.5, 0.0, 0.9), 0.0, 1.0);
+    bldSpatial = mix(bldSpatial, 0.45 + 0.35 * canyonDensity, step(0.5, abs(n.y)));
+    fill = mix(fill, bldSpatial, nightW);
+  }
+  vec3 grayShift = vec3(0.92 + 0.16 * bTone) * vec3(1.0 + (bWarm - 0.5) * 0.05, 1.0, 1.0 - (bWarm - 0.5) * 0.05);
+  vec3 litAlb = facadeAlb * 0.65 * grayShift;
+  if (abs(n.y) > 0.5) {
+    litAlb *= 0.84;
+  }
+  float litDirect = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
+  gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
+  pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
+  vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);
+  bldDist.b = 0.4;
+  pc_fragColor2 = bldDist;
+}
+#else
+
+${ATMOSPHERE_GLSL}
+${GROUND_DISPLAY_GLSL}
+
+uniform float uDepthOnly;
+uniform float uSunAzRad;
+uniform float uSunAltRad;
+uniform float uSunAltDeg;
+uniform float uMoonAzRad;
+uniform float uMoonAltRad;
+uniform vec3  uSurfaceIrr;
+uniform vec3  uSunRadiance;
+uniform vec3  uMoonRadiance;
+uniform float uExposure;
+uniform float uSaturation;
+uniform vec3  uHazeRadiance;
+uniform float uAerial;
+${GROUND_AERIAL_LUT_GLSL}
+uniform float uBeta;
+uniform float uAngstrom;
+uniform float uElevScale;
+uniform float uOzoneDU;
+uniform float uOvercast;
+uniform float uDiagRaw;
+uniform float uCityWallGain;
+uniform vec2  uCityDirXZ;
+
+void main() {
+  if (uDepthOnly > 0.5) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+
+  vec3 n = normalize(vNormalW);
+  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
+  float shadowVis = smoothstep(0.06, 0.85, cloudT);
+  vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
+                  sin(uSunAltRad),
+                 -cos(uSunAltRad) * cos(uSunAzRad));
+  float ndl = max(0.0, dot(n, sun));
+  if (ndl > 0.0 && shadowVis > 0.001 && uSunAltRad > 0.002 && dot(uSunRadiance, vec3(1.0)) > 1e-4) {
+    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad, shadowVis);
+  }
+
+  vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
+                   sin(uMoonAltRad),
+                  -cos(uMoonAltRad) * cos(uMoonAzRad));
+  float ndlMoon = max(0.0, dot(n, moon)) * cloudT;
+  if (ndlMoon > 0.0 && shadowVis > 0.001 && uMoonAltRad > 0.002 && uSunAltRad < 0.08 && dot(uMoonRadiance, vec3(1.0)) > 1e-4) {
+    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad, shadowVis);
+  }
+  float sunUp = max(0.0, sin(uSunAltRad));
+  float moonUp = max(0.0, sin(uMoonAltRad));
+  vec3 directFlat = (uSunRadiance * sunUp + uMoonRadiance * moonUp) / 3.14159265;
+  vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat);
+  vec3 directLit = (uSunRadiance * ndl * cloudT + uMoonRadiance * ndlMoon) / 3.14159265;
+
+  // 건물 씨앗 + 타입별 외장 스타일 (0=아파트/주거, 1=오피스/커튼월, 2=상가/벽돌·석재, 3=창고/산업)
+  vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
+  float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
+  float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
+  float detailFade = (1.0 - smoothstep(320.0, 680.0, vDistM)) * (1.0 - smoothstep(140.0, 340.0, uEyeHeightM));
+
+  vec3 alb;
+  float glassMask;
+  float groundAo;
+  bf_facadeMaterial(n, bSeed, bTone, bWarm, detailFade, alb, glassMask, groundAo);
+
+  vec2 cDir = normalize(uCityDirXZ + vec2(1e-5));
+  vec2 cPerp = vec2(-cDir.y, cDir.x);
+  vec2 nXZ = normalize(vec2(n.x, n.z) + vec2(1e-5));
+  float isWall = 1.0 - step(0.5, abs(n.y));
+  float wallHFrac = clamp(max(0.0, vWallCoord.y) / 28.0, 0.0, 1.0);
+  float wallAz = isWall < 0.5 ? 1.0 : (0.92 + 0.30 * dot(nXZ, cDir) + 0.14 * dot(nXZ, cPerp));
+  float heightGrad = isWall < 0.5 ? 1.0 : (0.82 + 0.26 * smoothstep(0.0, 26.0, max(0.0, vWallCoord.y)));
+  float hemi = max((0.72 + 0.28 * n.y) * wallAz * heightGrad, 0.55);
+
+  // Townscaper 스타일: 상부 차가운 하늘 반구광 + 하부 따뜻한 지면 반사광 분리
+  vec3 coolSkyIrr = skyIrr * mix(vec3(1.0), vec3(0.92, 0.97, 1.08), isWall * wallHFrac);
+  // 그늘면이 받는 간접광(2026-12-02, 사용자: 그늘도 하늘 · 대기 반사 · 산란광이 들어와 어둡되 안 보일 정도는 아님):
+  //   ① 지면 반사 — 지면(반사율 ~0.2)이 받은 하늘 + 직달이 벽을 향해 되비춤(벽이 지면을 보는 시야 계수 ~0.5 → 0.1 × (하늘 + 직달)). 높이에 따라 줄되 꼭대기에서도 절반은 남김.
+  //   ② 이웃 건물 벽 · 지붕이 서로 되비추는 다중 반사 — 협곡에선 하늘빛의 ~12 % 가 더 들어옴(상수로).
+  vec3 warmBounceIrr = (skyIrr * 0.30 + directFlat * 0.20) * vec3(1.16, 0.98, 0.78) * (1.0 - 0.45 * wallHFrac) * isWall;
+  vec3 interRefl = (skyIrr * 0.12 + directFlat * 0.04) * vec3(1.04, 1.0, 0.94) * isWall;
+  vec3 col = alb * groundAo * ((coolSkyIrr + directLit) * hemi + warmBounceIrr + interRefl);
+
+  // Sky·Firewatch 스타일: 역광·박명 스치는 프레넬 림라이트
+  vec3 viewRay = normalize(vViewDir);
+  float cosVS = clamp(dot(viewRay, sun), 0.0, 1.0);
+  float rimEdge = clamp(1.0 - max(0.0, dot(n, -viewRay)), 0.0, 1.0);
+  col += alb * (uSunRadiance * 0.03 + skyIrr * 0.25) * pow(cosVS, 2.4) * pow(rimEdge, 2.2) * (0.4 + 0.6 * wallHFrac);
+
+  // 낮 창문 유리 프레넬 하늘·태양 반사 (유리창만 유광 반사)
+  if (glassMask > 0.01) {
+    vec3 V = normalize(-vViewDir);
+    float ndv = max(0.0, dot(n, V));
+    float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
+    vec3 H = normalize(sun + V);
+    float spec = pow(max(0.0, dot(n, H)), 48.0) * cloudT;
+    float glassGain = vStyle > 0.5 && vStyle < 1.5 ? 1.15 : 0.75;
+    vec3 skyBounce = skyIrr * vec3(0.65, 0.80, 1.0) * 0.32 * fresnel;
+    vec3 sunGlint = uSunRadiance * spec * 0.12 * fresnel;
+    col += (skyBounce + sunGlint) * glassMask * glassGain;
+  }
+
+  // 지역 빛지도 기반 야간 건물 외벽 방향성 반사 + 하단 가로등·거리광 쿠션(streetCushion)
+  if (uCityWallGain > 1e-5) {
+    float cDirDot = 0.16 + 0.70 * max(0.0, dot(nXZ, cDir)) + 0.18 * max(0.0, dot(nXZ, cPerp));
+    float wallSlope = 0.35 + 0.65 * (1.0 - abs(n.y));
+    float streetCushion = exp(-wallHFrac * 2.8) * 0.65 * isWall;
+    col += alb * vec3(1.00, 0.787, 0.573) * (uCityWallGain * cDirDot * wallSlope * (groundAo * heightGrad + streetCushion));
+  }
+
+  if (uAerial > 0.5) {
+    vec3 T = atm_aerialTransmittance(vDistM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale);
+    vec3 dir = normalize(vViewDir);
+    float elevDeg = degrees(asin(clamp(dir.y, -1.0, 1.0)));
+    float cosG = clamp(dot(dir, sun), -1.0, 1.0);
+    vec3 haze = max(atm_skyRadianceLit(max(0.5, elevDeg), cosG, uSunAltDeg,
+      max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), max(50.0, uOzoneDU), vec3(1.0)), vec3(0.0));
+    float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdaptEff(uSunAltDeg));
+    if (uUseLutAerial > 0.5) {
+      vec3 tL, fracL;
+      terrainAerialFetchW(dir, vDistM / 1000.0, sun, max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), tL, fracL);
+      if (uLutSkyGain > 0.0) haze = max(terrainAerialSkyEnd(dir, sun) * uLutSkyGain, vec3(0.0));
+      col = col * tL + haze * fracL * hazeScale;
+    } else {
+      col = col * T + haze * (1.0 - T) * hazeScale;
+    }
+  }
+
+  gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), 1.0);
+  if (uDiagRaw > 0.5) gl_FragColor = vec4(0.85, 0.85, 0.90, 1.0);
+}
+#endif
+`;
+

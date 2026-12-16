@@ -22,15 +22,13 @@ import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { FarBuildingLightData, FarRoadMeshData } from '../../utils/buildings/farBuildingsLoad';
 import type { CityLightPointData } from '../../utils/buildings/cityLightPoints';
 import {
-  BUILDING_VERT, BUILDING_FRAG,
+  BUILDING_VERT,
   LAMP_VERT, LAMP_FRAG,
   FAR_ROAD_VERT, FAR_ROAD_FRAG,
   FAR_BLD_LIGHT_VERT, FAR_BLD_LIGHT_FRAG,
-  FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG, FAR_BLD_SIL_LIT_FRAG,
-  FAR_BLD_SHADOW_VERT, FAR_BLD_SHADOW_LIT_FRAG,
-  CITY_LIGHT_VERT, CITY_LIGHT_FRAG,
-  LAMP_3D_VERT, LAMP_3D_FRAG,
 } from './BuildingFieldShaders';
+import { BUILDING_FRAG } from './BuildingFieldShadersMain';
+import { FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG, FAR_BLD_SIL_LIT_FRAG, FAR_BLD_SHADOW_VERT, FAR_BLD_SHADOW_LIT_FRAG, CITY_LIGHT_VERT, CITY_LIGHT_FRAG, LAMP_3D_VERT, LAMP_3D_FRAG } from './BuildingFieldShadersFar';
 
 /**
  * 현지 시각(0~24h)에 따른 야간 창문 점등 비율 (0~1).
