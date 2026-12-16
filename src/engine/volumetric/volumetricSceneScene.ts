@@ -716,7 +716,7 @@ export function runVolStage3(c: VolC3) {
     const mat = clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown } | undefined> };
     const U = mat.uniforms;
     if (!(U.genusPlanar && (U.genusPlanar.value as number) > 0.5)) return null;
-    const v3 = (k: string): [number, number, number] => { const v = U[k]!.value as Vector3; return [v.x, v.y, v.z]; };
+    type TK = 'genusOrigin' | 'genusEast' | 'genusNorth' | 'genusTileM'; if ((['genusOrigin', 'genusEast', 'genusNorth', 'genusTileM'] as TK[]).some(k => !U[k])) return null; /* 균일변수가 빠지면 `!` 로 터지지 않고 건너뜀 */ const v3 = (k: TK): [number, number, number] => { const v = U[k]!.value as Vector3; return [v.x, v.y, v.z]; };
     const warnings: string[] = [];
     let maxRay = opt.maxRayKm;
     if (maxRay == null) { maxRay = Math.min(400, vst.baseMaxRay / 1000); warnings.push(`maxRayKm null — halfKm from legacy maxRayDistance capped at 400 km (${maxRay} km)`); }
