@@ -85,6 +85,8 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
   summary.fracChk = out.fracChk; fs.writeFileSync(path.join(OUT, 'frac.json'), JSON.stringify(out.fracChk, null, 1));
   console.log('\n[끝색 환산: 전하늘 평균 대 고도별]'); for (const [k, v] of Object.entries(out.gainChk || {})) console.log(' ', k.padEnd(7), '전하늘', v.전하늘, '|', v.고도별);
   summary.gainChk = out.gainChk;
+  console.log('\n[D0 표시 노출: 하늘 E_sky · 지면 G · 비 R · skyGain, 마지막 열은 skyGain÷(R·기준@45°) — 1이면 skyGain 이 노출 비로 설명됨]'); for (const r of out.dispChk || []) console.log(' ', JSON.stringify(r));
+  summary.dispChk = out.dispChk;
   console.log('컴파일 점검:', JSON.stringify(out.compileCheck));
   console.log('\n[하늘 모델 대 하늘 모델] LUT(Bruneton) ÷ 지면 atm_skyRadiance');
   for (const [k, v] of Object.entries(out.skyCompare || {})) console.log(' ', k.padEnd(8), JSON.stringify(v));

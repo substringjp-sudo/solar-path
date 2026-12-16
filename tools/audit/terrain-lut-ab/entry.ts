@@ -16,6 +16,9 @@ import { FAR_HORIZON_AZ_BINS } from '../../../src/utils/terrain/farHorizonScanne
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL, makeTuningUniforms } from '../../../src/utils/weather/atmosphere';
 import { brunetonLutGlsl } from '../../../src/engine/atmosphere/brunetonLutGlsl';
 import { getTerrainAerialLut } from '../../../src/engine/atmosphere/terrainAerialLut';
+import { hdrAutoExposure } from '../../../src/engine/volumetric/exposureMeter';
+import { getTuning } from '../../../src/utils/weather/skyTuning';
+import { NOON_SCENE_LUM } from '../../../src/engine/volumetric/volumetricSceneCore';
 
 const LAT = 37.0, LON = 127.0, EYE = 1.6;
 const q = new URLSearchParams(location.search);
@@ -119,6 +122,37 @@ async function main() {
     const bk = getTerrainAerialLut(renderer); bk.update(luts, alt, EYE, { wantSkyGain: true });
     for (const row of [2, 5, 8]) gainChk[`해${alt}_행${row}(${(0.5 * Math.pow(140, (row + 0.5) / 20)).toFixed(1)}°)`] = { 전하늘: 0, 고도별: bk.gainGrid[row].filter((_, i) => i % 3 === 0).map((v, i) => `az${i * 3 * 7.5}:${v.toFixed(1)}`).join(' ') };
     gainChk['해' + alt] = { 전하늘: +bk.skyGain.toFixed(3), 고도별: bk.gainByElev.filter((_, i) => i % 2 === 0).map(r => `${r.elevDeg.toFixed(1)}°:${r.gain.toFixed(2)}`).join(' ') };
+  }
+  // ── D0 표시 노출 측정(display-path-design.md): 하늘 노출 E_sky(alt) 대 지면 노출 G(alt)=DISP_EXPO·순응·눈순응, 그 비 대 skyGain ──
+  const dispChk: Record<string, unknown>[] = [];
+  {
+    const irr = gen.irradianceRenderTarget, IW = irr.width, IH = irr.height;
+    const half = (h: number) => { const e = (h >> 10) & 31, m = h & 1023, sg = h >> 15 ? -1 : 1; return e === 0 ? sg * m * 2 ** -24 : sg * (1 + m / 1024) * 2 ** (e - 15); };
+    const isF = irr.texture.type === THREE.FloatType;
+    const buf: ArrayBufferView = isF ? new Float32Array(IW * IH * 4) : new Uint16Array(IW * IH * 4);
+    renderer.readRenderTargetPixels(irr, 0, 0, IW, IH, buf as unknown as Uint8Array);
+    const val = (x: number, c: number) => isF ? (buf as Float32Array)[x * 4 + c] : half((buf as Uint16Array)[x * 4 + c]);
+    const skyE = (alt: number) => {
+      const mu = Math.sin(alt * Math.PI / 180), xf = (0.5 + 0.5 * mu) * (IW - 1), x0 = Math.floor(xf), x1 = Math.min(IW - 1, x0 + 1), f = xf - x0;
+      const l = (x: number) => 0.2126 * val(x, 0) + 0.7152 * val(x, 1) + 0.0722 * val(x, 2);
+      return l(x0) * (1 - f) + l(x1) * f;
+    };
+    const t = getTuning(), ss = (a: number, b: number, x: number) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+    const e75 = skyE(75);
+    let ref = 0;
+    const rows: Record<string, number>[] = [];
+    for (const alt of [-12, -6, -3, 0, 3, 6, 10, 20, 35, 45, 60, 75]) {
+      const eSky = hdrAutoExposure(NOON_SCENE_LUM * skyE(alt) / e75);
+      const rod = 1 - ss(-18, -12, alt);
+      const adapt = (1 + (t.adaptMax - 1) * ss(t.adaptStartAlt, t.adaptEndAlt, alt)) * (1 + (t.rodAdaptGain - 1) * rod);   // 도시광 0 가정(ADAPT_ROD=rodAdaptGain)
+      const eye = 1 + 2 * ss(18, -3, alt);
+      const G = t.displayExposure * adapt * eye;
+      const bk = getTerrainAerialLut(renderer); bk.update(luts, alt, EYE, { wantSkyGain: true });
+      const R = eSky / G;
+      if (alt === 45) ref = bk.skyGain / R;
+      rows.push({ alt, eSky: +eSky.toFixed(4), G: +G.toFixed(4), 비R: +R.toExponential(3) as unknown as number, skyGain: +bk.skyGain.toFixed(3), E: skyE(alt) });
+    }
+    for (const r of rows) dispChk.push({ ...r, 'skyGain÷(R·기준)': +(r.skyGain / (r.비R * ref)).toFixed(3) });
   }
   // ── frac 기준 점검: 구운 표의 산란 비율 frac · 투과율 T 대 옛 식 1−exp(−τ·d) (같은 거리 · 시선 고도) ──
   const fracChk: Record<string, unknown> = {};
@@ -513,7 +547,7 @@ void main() {
     bg.visible = false;
   }
   const gl = renderer.getContext();
-  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, fracChk, gainChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
+  (window as unknown as Record<string, unknown>).__out = { glError: gl.getError(), errors, dbg, fracChk, gainChk, dispChk, compileCheck, skyCompare, ridge, surfaces: (window as unknown as Record<string, unknown>).__surfaces, scen: out };
   document.title = 'DONE::' + (errors.length ? 'ERR' : 'OK');
 }
 main().catch(e => { (window as unknown as Record<string, unknown>).__out = { fatal: String(e && (e as Error).stack || e), errors }; document.title = 'DONE::FATAL'; });
