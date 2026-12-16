@@ -50,6 +50,8 @@ import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { computeBiomeProfile } from '../../engine/terrain/biomeProfile';
+import { HAZE_BACKGROUND_AOD } from '../../engine/volumetric/liveScene';
+import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 import { getTerrainAerialLut } from '../../engine/atmosphere/terrainAerialLut';
 
 export interface SkySurfaceUniformsContext {
@@ -258,6 +260,9 @@ export function syncDemAndSeaUniformsImpl(
   const cityWallGain = cityLightsOn ? 0.045 * Math.pow(Math.max(0, localNorm), 1.45) * cloudBounce * nightFade * expComp * cityTimeScale : 0;
 
   // §대기통합2: 지면(지형 · 바다 · 먼 수평선 · 건물) 공기원근 LUT A/B(기본 끔). LUT 는 볼륨 하늘 엔진이 만든 것을 구워 읽음.
+  // 엔진 연무 기준 지면 소광: 하늘 · 구름의 hazeP 초과분(volFogExtNow) + 모형이 전제한 맑은 날 기준 연무(HAZE_BACKGROUND_AOD ÷ 연무 척도고도).
+  // 하늘은 LUT(AOD≈0.005)만 그리고 그 기준 연무는 노출 · 색 보정에 묻혀 있지만, 지면 공기원근은 눈에 보이는 거리 연무라 따로 더해야 능선이 하늘에 녹습니다(하네스 0.07/km 에서 이음 0.95~0.98).
+  const lutFogExtNow = volFogExtNow + HAZE_BACKGROUND_AOD / HAZE_SCALE_HEIGHT_KM;
   let lutAerialTex: THREE.Texture | null = null;
   let lutSkyGain = 0;
   {
@@ -288,6 +293,7 @@ export function syncDemAndSeaUniformsImpl(
     if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
     if (tu.uObsElevM) tu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
     tf.setLutAerial(!!lutAerialTex, lutAerialTex, lutSkyGain);
+    if (tu.uLutHazeSrc) { tu.uLutHazeSrc.value = skySettingsRef.current.terrainLutHazeEngine ? 1.0 : 0.0; tu.uLutFogExtKm.value = lutFogExtNow; }
   }
   // 바다 · 먼 수평선 · 건물도 같은 표(없으면 옛 식)
   for (const h of [seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
@@ -295,6 +301,7 @@ export function syncDemAndSeaUniformsImpl(
     if (!lu?.uUseLutAerial) continue;
     lu.uUseLutAerial.value = lutAerialTex ? 1.0 : 0.0;
     if (lu.uLutSkyGain) lu.uLutSkyGain.value = lutAerialTex ? Math.max(0, lutSkyGain) : 0.0;
+    if (lu.uLutHazeSrc) { lu.uLutHazeSrc.value = skySettingsRef.current.terrainLutHazeEngine ? 1.0 : 0.0; lu.uLutFogExtKm.value = lutFogExtNow; }
     if (lutAerialTex) lu.tTerrainAerial.value = lutAerialTex;
   }
 

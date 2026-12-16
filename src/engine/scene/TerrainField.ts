@@ -276,6 +276,8 @@ export function createTerrainField(opts: {
       uUseLutAerial: { value: 0.0 },
       tTerrainAerial: { value: null as THREE.Texture | null },
       uLutSkyGain: { value: 0.0 },
+      uLutHazeSrc: { value: 0.0 },
+      uLutFogExtKm: { value: 0.0 },
       uShadow: { value: 1.0 },
       uCityTerrainGain: { value: 0.0 },
       uCityDirXZ: { value: new THREE.Vector2(0, -1) },

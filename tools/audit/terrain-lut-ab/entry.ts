@@ -475,7 +475,8 @@ void main() {
         // 가림 마스크(배경 없이 알파로)
         // mode 0 = 끔(현재 앱) · 1 = LUT 공기원근만 · 2 = LUT + A안 끝색
         const setMode = (mode: number) => {
-          const g = mode === 2 ? gain : 0;
+          const g = mode >= 2 ? gain : 0;
+          um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode === 4 ? 0.07 : 0;
           if (name === '지형') field.setLutAerial(mode > 0, mode > 0 ? bk.texture : null, g);
           else { um.uUseLutAerial.value = mode > 0 ? 1 : 0; if (mode > 0) um.tTerrainAerial.value = bk.texture; um.uLutSkyGain.value = g; }
         };
@@ -483,8 +484,8 @@ void main() {
         renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, cam);
         const maskPx = readPix(); bg.visible = true;
         dbg['surf_' + name + '_' + alt] = { visible: mesh!.visible, verts: (mesh!.geometry.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? -1, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, layers: mesh!.layers.mask, ro: mesh!.renderOrder, hasPos: mesh!.position.toArray() };
-        for (const mode of [0, 1, 2]) {
-          const tag = ['끔', 'LUT만', 'A안'][mode];
+        for (const mode of [0, 1, 2, 3, 4]) {
+          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07'][mode];
           setMode(mode);
           renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix(); imgs[`${name}_${tag}`] = grab();

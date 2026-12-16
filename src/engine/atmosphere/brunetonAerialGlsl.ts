@@ -140,6 +140,8 @@ vec3 terrainAerialSkyEnd(vec3 dir, vec3 sunDir) {
 /** 지면 셰이더들이 같이 쓰는 선언 + 읽기(지형 · 바다 · 먼 수평선 · 건물). uUseLutAerial=0 이면 읽지 않습니다. */
 export const GROUND_AERIAL_LUT_GLSL = `uniform float uUseLutAerial;
 uniform float uLutSkyGain;   // >0 이면 끝색을 LUT 하늘 × 이 배율(A안)로
+uniform float uLutHazeSrc;   // 0 = 날씨 β 하한(옛 식이 더 탁하면 그 초과분) · 1 = 엔진 연무 기준(하늘 · 구름이 쓰는 hazeP 초과분, uLutFogExtKm)
+uniform float uLutFogExtKm;  // 엔진 연무 지면 소광(km⁻¹) = surfaceFogExtinctionKm(AOD 초과분 ÷ 1.5 km)
 uniform sampler3D tTerrainAerial;
 ${terrainAerialFetchGlsl('tTerrainAerial')}
 // 날씨 연무 하한(2026-12-16 frac 점검): LUT 는 엔진 고정 에어로졸이라 날씨 β 를 모릅니다. 옛 식(날씨 β · Å 로 정한 투과율)이
@@ -148,7 +150,9 @@ ${terrainAerialFetchGlsl('tTerrainAerial')}
 // ATMOSPHERE_GLSL(atm_aerialTransmittance)이 먼저 포함돼 있어야 합니다.
 void terrainAerialFetchW(vec3 dir, float distKm, vec3 sunDir, float beta, float angstrom, float elevScale, out vec3 tSeg, out vec3 frac) {
   terrainAerialFetch(dir, distKm, sunDir, tSeg, frac);
-  vec3 tOld = atm_aerialTransmittance(distKm, 0.0, beta, angstrom, elevScale);
+  // 엔진 연무 기준: 하늘 · 구름은 'LUT(맑은 날 기준 · AOD≈0.005) + 모형 기준 0.12 를 넘는 초과분(hazeP)' 이라 지면도 똑같이.
+  // 날씨 β 기준: 옛 지면 식(날씨 β)이 더 탁하면 그 초과분.
+  vec3 tOld = uLutHazeSrc > 0.5 ? vec3(exp(-max(uLutFogExtKm, 0.0) * distKm)) * tSeg : atm_aerialTransmittance(distKm, 0.0, beta, angstrom, elevScale);
   vec3 tx = clamp(tOld / max(tSeg, vec3(1e-4)), vec3(0.0), vec3(1.0));
   tSeg *= tx;
   frac = frac * tx + (vec3(1.0) - tx);

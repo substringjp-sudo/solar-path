@@ -201,6 +201,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uAerial: { value: 1 },
     uUseLutAerial: { value: 0.0 },
     uLutSkyGain: { value: 0.0 },
+    uLutHazeSrc: { value: 0.0 },
+    uLutFogExtKm: { value: 0.0 },
     tTerrainAerial: { value: null as THREE.Texture | null },
     uBeta: { value: 0.08 },
     uFogExtKm: { value: 0.0 },
