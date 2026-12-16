@@ -526,6 +526,7 @@ void main() {
         setMode(0); bg.visible = false;
         renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, cam);
         const maskPx = readPix(); bg.visible = true;
+        { const col: number[] = []; for (let y = 0; y < H; y += 8) col.push(maskPx[(y * W + 180) * 4 + 3]); dbg['mask_' + name + '_' + alt] = col.join(','); }
         dbg['surf_' + name + '_' + alt] = { visible: mesh!.visible, verts: (mesh!.geometry.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? -1, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, layers: mesh!.layers.mask, ro: mesh!.renderOrder, hasPos: mesh!.position.toArray() };
         for (const mode of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) {
           const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07', 'A안_연무.07_노출공유', 'A안_연무.07_노출공유+LUT단위', 'A안_연무.07_노출공유+LUT단위+컴포저톤', '컴포저_소광.1', '컴포저_소광.15', '컴포저_소광.2', '컴포저_소광.3', '컴포저_소광.08(엔진 맑은날)', '컴포저_소광.08+채도바닥.35', '컴포저_소광.08+채도바닥.5', '컴포저_소광.08+채도바닥.25'][mode];
@@ -540,10 +541,11 @@ void main() {
           }
           // 면 위쪽 가장자리 바로 위(하늘)와 아래(면)의 휘도 이음
           for (let x = 0; x < W; x++) {
-            let edge = -1;
-            for (let y = H - 1; y >= 0; y--) if (maskPx[(y * W + x) * 4 + 3] > 128) { edge = y; break; }
+            // 면이 GL 아래쪽(지형 · 먼 수평선 띠)인지 위쪽(바다: 마스크가 맨 위 행에서 켜지고 맨 아래 행은 꺼짐)인지 열마다 판별
+            const s = maskPx[((H - 1) * W + x) * 4 + 3] > 128 && !(maskPx[x * 4 + 3] > 128) ? -1 : 1; let edge = -1;
+            if (s > 0) { for (let y = H - 1; y >= 0; y--) if (maskPx[(y * W + x) * 4 + 3] > 128) { edge = y; break; } } else { for (let y = 0; y < H; y++) if (maskPx[(y * W + x) * 4 + 3] > 128) { edge = y; break; } }
             if (edge < 8 || edge > H - 8) continue;
-            for (let k = 2; k <= 6; k++) { const a2 = ((edge - k) * W + x) * 4, b2 = ((edge + k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); for (let c = 0; c < 3; c++) { nearC[c] += P[a2 + c]; skyC[c] += P[b2 + c]; if (k === 2) { nearC2[c] += P[a2 + c]; skyC2[c] += P[b2 + c]; } if (k === 6) skyC6[c] += P[b2 + c]; } }
+            for (let k = 2; k <= 6; k++) { const a2 = ((edge - s * k) * W + x) * 4, b2 = ((edge + s * k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); for (let c = 0; c < 3; c++) { nearC[c] += P[a2 + c]; skyC[c] += P[b2 + c]; if (k === 2) { nearC2[c] += P[a2 + c]; skyC2[c] += P[b2 + c]; } if (k === 6) skyC6[c] += P[b2 + c]; } }
             nearN++; skyN++;
           }
           st[`${name}_${tag}`] = { 화소: n, 평균휘도: +(sl / Math.max(1, n)).toFixed(1), 평균RGB: [sr, sg, sb].map(v => +(v / Math.max(1, n)).toFixed(1)), 면_하늘_휘도비: nearN ? +((nearL / (nearN * 5) + 1e-3) / (skyL / (skyN * 5) + 1e-3)).toFixed(3) : null,

@@ -104,6 +104,17 @@ const [W, H] = (process.env.SIZE || '360x240').split('x').map(Number);
     summary.새척도요약[m] = { 통과: pass, 실패장면: fails };
     console.log('  ', m.padEnd(30), `${pass}/12`, fails.length ? '실패 장면: ' + fails.join(', ') : '전부 통과');
   }
+  // 바다 이음(§18): 같은 척도를 바다에도 — 가장자리는 바다 수평선(면=물, 하늘=그 위). 참고 판정(물은 제 색이 있어 항목별 해석은 문서).
+  const modesSea = [...new Set(verdict.filter(v => v.면.startsWith('바다')).map(v => v.면.slice('바다_'.length)))];
+  console.log('\n[새 척도 요약 — 바다(참고)] 모드별 통과 수(12)');
+  summary.새척도요약_바다 = {};
+  for (const m of modesSea) {
+    const rows = verdict.filter(v => v.면 === '바다_' + m);
+    const pass = rows.reduce((a, v) => a + (v.색조 ? 1 : 0) + (v.파랑 ? 1 : 0) + (v.밝기 ? 1 : 0), 0);
+    const detail = rows.map(v => `${v.장면.slice(0, 5).trim()} 차${v.더파람 >= 0 ? '+' : ''}${v.더파람} 밝기${v.휘도비}`).join(' | ');
+    summary.새척도요약_바다[m] = { 통과: pass, 항목: detail };
+    console.log('  ', m.padEnd(30), `${pass}/12`, detail);
+  }
   console.log('\n[능선–하늘 이음] 휘도비(능선/하늘, 1에 가까울수록 이음) · 색차(작을수록 이음)');
   for (const r of out.ridge || []) {
     console.log(' ', r.label.padEnd(14), '배율', String(r.gain).padEnd(7));
