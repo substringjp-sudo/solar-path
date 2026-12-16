@@ -40,15 +40,15 @@ export const VOL_REFINE_FRAMES = 28;
 /** 다듬기 시간 상한(ms) — 느린 기기에서 프레임 수를 다 못 채워도 여기서 멈춥니다. */
 export const VOL_REFINE_MAX_MS = 850;
 
-/** 사용자 설정('auto' | 'takram' | 'custom')을 실제 실행할 볼륨 구름 엔진으로 해석합니다. */
+/** 사용자 설정('auto' | 'legacy' | 'custom')을 실제 실행할 볼륨 구름 엔진으로 해석합니다. */
 export function resolveVolumetricCloudEngine(
   pref: SkySettings['volumetricCloudEngine'],
   isLowSpec = false,
-): 'takram' | 'custom' {
-  if (pref === 'takram') return 'takram';
+): 'legacy' | 'custom' {
+  if (pref === 'legacy' || pref === 'takram') return 'legacy'; // 'takram': 옛 저장값(이름 변경 전)
   if (pref === 'custom' || !pref) return 'custom';
   // 'auto': 모바일 네이티브(iOS/Android) 및 저사양 도트 모드에서는 경량 2패스 자체 엔진 사용
-  return (Platform.OS === 'ios' || Platform.OS === 'android' || isLowSpec) ? 'custom' : 'takram';
+  return (Platform.OS === 'ios' || Platform.OS === 'android' || isLowSpec) ? 'custom' : 'legacy';
 }
 
 export const DEFAULT_SKY_SETTINGS: SkySettings = {

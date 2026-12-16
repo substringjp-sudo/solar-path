@@ -2,8 +2,8 @@
 /**
  * capture-test.mjs — RULER-grain 하네스 캡처의 순수 함수·글자 사본 시험(브라우저 없음).
  *   node --experimental-strip-types --no-warnings tools/genus-ruler/grain/capture-test.mjs
- * 대조: takram bayer.ts·cloudsResolve.frag·CloudsMaterial.ts(Bayer 표·오프셋), SceneComposer.ts(잡음 제거·캣멀롬 GLSL 글자),
- * volumetricScene.ts(백색 잡음 LCG·옵션 기본값), takram 셰이더 원문(비용 변형 앵커), uniforms.ts(층 균일변수 재포장 이름).
+ * 대조: legacy bayer.ts·cloudsResolve.frag·CloudsMaterial.ts(Bayer 표·오프셋), SceneComposer.ts(잡음 제거·캣멀롬 GLSL 글자),
+ * volumetricScene.ts(백색 잡음 LCG·옵션 기본값), legacy 셰이더 원문(비용 변형 앵커), uniforms.ts(층 균일변수 재포장 이름).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,10 +15,10 @@ const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 let pass = 0, fail = 0;
 const ok = (name, cond, info = '') => { if (cond) pass++; else { fail++; console.log('FAIL', name, info); } };
 
-// 1. Bayer 표 = takram bayer.ts
+// 1. Bayer 표 = legacy bayer.ts
 const bayerTs = read('node_modules/@takram/three-clouds/src/bayer.ts');
 const tk = bayerTs.match(/bayerIndices: readonly number\[\] = \[([\s\S]*?)\]/)[1].split(',').map(s => +s.trim()).filter(Number.isFinite);
-ok('bayer = takram bayerIndices', JSON.stringify(tk) === JSON.stringify(C.BAYER), JSON.stringify(tk));
+ok('bayer = legacy bayerIndices', JSON.stringify(tk) === JSON.stringify(C.BAYER), JSON.stringify(tk));
 // 2. 해석 셰이더 표 bayerIndices[x][y] (GLSL ivec4[4], 열 = x) 와 bayerPos 가 같은 자리
 const res = read('node_modules/@takram/three-clouds/src/shaders/cloudsResolve.frag');
 const rows = [...res.match(/const ivec4\[4\] bayerIndices = ivec4\[4\]\(([\s\S]*?)\);/)[1].matchAll(/ivec4\(([^)]*)\)/g)].map(m => m[1].split(',').map(Number));
@@ -90,16 +90,16 @@ ok('half: NaN 유지', Number.isNaN(lut[C.toHalf(NaN)]));
   const lit = (src, name) => (src.match(new RegExp('(?:export )?const ' + name + ' = `([\\s\\S]*?)`;')) || [])[1];
   ok('DENOISE_GLSL copy identical', lit(sc, 'DENOISE_GLSL') != null && lit(sc, 'DENOISE_GLSL') === lit(cap, 'DENOISE_GLSL_COPY'));
   ok('CATMULL_GLSL copy identical', lit(sc, 'CATMULL_GLSL') != null && lit(sc, 'CATMULL_GLSL') === lit(cap, 'CATMULL_GLSL_COPY'));
-  // 비용 변형 앵커: takram 원문(구름 패스) 안에 있어야 함(살아 있는 글자에서 정확히 1 번은 실행 때 applyCostPatch 가 throw 로 지킴)
+  // 비용 변형 앵커: legacy 원문(구름 패스) 안에 있어야 함(살아 있는 글자에서 정확히 1 번은 실행 때 applyCostPatch 가 throw 로 지킴)
   const frag = read('node_modules/@takram/three-clouds/src/shaders/clouds.frag') + read('node_modules/@takram/three-clouds/src/shaders/clouds.glsl');
   const costBlock = cap.slice(cap.indexOf('export const COST_PATCH'), cap.indexOf('export function applyCostPatch'));
   const anchors = [...costBlock.matchAll(/\[\s*'((?:[^'\\]|\\.)*)',\s*'(?:[^'\\]|\\.)*'\s*\]/g)].map(m => m[1].replace(/\\n/g, '\n'));
   ok('cost patch anchors parsed', anchors.length === 6, anchors.length);
-  for (const a of anchors) ok('cost anchor in takram source: ' + a.slice(0, 40).replace(/\n/g, '⏎'), frag.includes(a));
-  // 층 균일변수 재포장 목록 ⊆ takram uniforms.ts
+  for (const a of anchors) ok('cost anchor in legacy source: ' + a.slice(0, 40).replace(/\n/g, '⏎'), frag.includes(a));
+  // 층 균일변수 재포장 목록 ⊆ legacy uniforms.ts
   const un = read('node_modules/@takram/three-clouds/src/uniforms.ts');
   const rep = cap.match(/REPACKED_LAYER_UNIFORMS = \[([\s\S]*?)\]/)[1].match(/'([^']+)'/g).map(s => s.slice(1, -1));
-  for (const r of rep) ok('repacked uniform exists in takram uniforms.ts: ' + r, un.includes(r));
+  for (const r of rep) ok('repacked uniform exists in legacy uniforms.ts: ' + r, un.includes(r));
 }
 // 10. entry.ts: 하네스 옵션 기본값 키 ⊆ 앱 기본값 키, 다른 값 목록(기록)
 {

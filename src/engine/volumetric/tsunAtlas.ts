@@ -41,7 +41,7 @@
  *  (A4) 아치 D_L(종류별 타일 길이 중앙값, WP1 이 내지 않음 — v2.1 이 WP1 에서 뺌): sc 1.12 · ac 0.94 km [from doc, archk P1B] · 그 밖 1.0 km [estimate].
  *  (A5) 고정표에 없는 종류(레인)는 법칙이 없어 그 레인은 τ 에 0 을 더하고 블록 −1(그 레인 표본은 오늘 빛) — meta.warnings 에 남김.
  *       종류 층이 아닌 레인(genus 없음)도 같음. 층 밀도(densityScale)가 고정표 단면과 다르면(physics·debugDensityMul 등) 경고만.
- *  (A6) halfKm = maxRayKm + 4(v2 §4.3). maxRayKm 이 없으면(takram 기본 거리) 400 km 로 자르고 경고.
+ *  (A6) halfKm = maxRayKm + 4(v2 §4.3). maxRayKm 이 없으면(legacy 기본 거리) 400 km 로 자르고 경고.
  *  (A7) 높이 칸 K: 설계의 "해 < 0° 면 16" 을 "아틀라스 어느 텍셀의 국소 해라도 < 0°" 로(tsunKFor) — 관측점 해 +1.33° 아래(반폭 104 km)면 16.
  *  (A8) 배선: §179 검토 반영(회귀 1·하네스 7, 2026-10-29) — 처음 판은 volumetricScene 이 applyScene·setDate·setOptions 에서 동기로 지어 앱 묶음에
  *       이 구축기가 실렸고(축소 +51 KB [measured]) T 잡마다 두 번 지었음. 이제 하네스(tools/genus-ruler/tsun/tsun-build.ts)가 잡마다 setScene 뒤
@@ -116,7 +116,7 @@ export interface TsunBuildInput {
   centerKm: [number, number];
   /** clouds.sunDirection(ECEF, 단위). */
   sunDir: Vec3;
-  /** takram bottom_radius(km, 6360). */
+  /** legacy bottom_radius(km, 6360). */
   bottomRadiusKm: number;
   /** 한 블록 텍셀 수(tsunN) · 반폭 km · 적분 끝 km(tsunRangeKm) · 아치 블록. */
   n: number;

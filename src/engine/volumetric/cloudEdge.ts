@@ -1,7 +1,7 @@
 /**
  * 구름 가장자리 기본 거칠기(계획 문서 §26) — 모든 종류 공통.
  *
- * 왜: 날씨 무늬(흐름 · 세포)가 만든 구름 외곽은 수 km 크기의 매끈한 곡선이라, 낮은 품질(takram shapeDetail · turbulence 꺼짐)에서
+ * 왜: 날씨 무늬(흐름 · 세포)가 만든 구름 외곽은 수 km 크기의 매끈한 곡선이라, 낮은 품질(legacy shapeDetail · turbulence 꺼짐)에서
  * 고적운 세포는 둥근 방울, 층적운은 매끈한 덩어리로 보였습니다. 실제 구름 경계는 수 km 에서 수십 m 까지 이어지는 프랙탈(난류 혼입)입니다.
  *
  * 방법: 구름이 생기는 문턱(날씨 값)을 여러 크기의 주기 fBm 으로 흔듭니다 — lw ← clamp(lw + a·(n − 0.5)), 날씨 값이 0 인 곳(맑은 하늘)은 그대로.
@@ -11,7 +11,7 @@
  * km 크기 구조는 날씨 무늬가 이미 정하므로 여기서는 고운 쪽을 키움(첫 시도 4 km · 파장^0.7 은 경계를 km 단위로 옮겨 세포 틈이 메워짐).
  * 셰이더는 화소 발자국에 맞춘 mip 으로 읽어 멀리서는 고운 옥타브가 저절로 평균(0.5)이 됩니다.
  *
- * 발자국(2026-11-26 고침): 처음엔 takram 의 mipLevel(지상 카메라에선 거의 0)로 어림해 발자국을 날씨 한 칸(47 m) 정도로 잡았습니다 —
+ * 발자국(2026-11-26 고침): 처음엔 legacy 의 mipLevel(지상 카메라에선 거의 0)로 어림해 발자국을 날씨 한 칸(47 m) 정도로 잡았습니다 —
  * 실제 화소(구름 버퍼 0.5 배, 6 km 앞에서 ~40 m, 지평선 쪽 수백 m)보다 훨씬 작아 31 · 62 m 옥타브를 그대로 읽었고,
  * 표본 위치가 프레임마다 흔들리니(STBN) 시간 누적이 평균하지 못하는 알갱이 잡음이 됐습니다(기기 낮 10시 화면).
  * 이제 구름 패스는 행진 고리에서 실제 발자국 = max(거리 × 화소 각 ÷ 시선 기울기, 걸음의 가로 길이)를 넘깁니다(`edgePixelRad`).
@@ -75,7 +75,7 @@ type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { va
 /** 흐름 패치가 만든 문장 — 세포 패치도 이 앞에 끼웁니다. 세포 다음에 걸면 세포 경계까지 거칠어집니다. */
 const ANCHOR = '  vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), localWeather);';
 const DECL = 'uniform vec4 coverageFilterWidths;';
-/** takram 구름 행진 고리의 밉 줄 — 여기 뒤에서 실제 발자국을 잽니다(구름 패스만 있음, 그림자 패스는 예전 어림). */
+/** legacy 구름 행진 고리의 밉 줄 — 여기 뒤에서 실제 발자국을 잽니다(구름 패스만 있음, 그림자 패스는 예전 어림). */
 const MARCH_MIP = '    float mipLevel = log2(max(1.0, rayStartTexelsPerPixel + rayDistance * 1e-5));';
 
 export function patchEdgeShader(mat: PatchableMaterial): void {

@@ -25,7 +25,7 @@ import { atmosphericStabilityState, GENUS_MICRO, lclBaseKm, particleCloudState, 
 
 /**
  * 예보 종류 → 렌더 종류. 아직 렌더에 없는 종류는 가장 가까운 것으로 물러나고(§126 D3 에서 채움),
- * null 은 takram 기본 잡음입니다.
+ * null 은 legacy 기본 잡음입니다.
  */
 export function renderGenusFor(g: ForecastGenus | null): GenusKey | null {
   return g ?? null;   // §126 D3 부터 예보 종류와 렌더 종류가 같은 이름을 씁니다.
@@ -256,7 +256,7 @@ import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
 
 /**
- * §146 예보의 에어로졸 → 연무 입력. 대기 표(takram)에는 에어로졸이 거의 없으므로 모형의 기준(HAZE_BACKGROUND_AOD, 사진으로 맞춘 노출·색이
+ * §146 예보의 에어로졸 → 연무 입력. 대기 표(legacy)에는 에어로졸이 거의 없으므로 모형의 기준(HAZE_BACKGROUND_AOD, 사진으로 맞춘 노출·색이
  * 이미 전제한 깨끗한 날 값)을 넘는 만큼만 더합니다. AOD(CAMS)가 없으면 PM, 그것도 없으면 시정으로 환산합니다.
  * 초미세먼지 비중(PM2.5/PM10)이 클수록 Ångström 지수가 크고(푸른빛 산란 → 해가 붉고 하늘이 누런 회색) 앞산란이 약하며,
  * 먼지·조대 입자가 많으면 지수가 작고(하얗게 흐림) 해 둘레가 넓게 번집니다.
@@ -735,7 +735,7 @@ function weatherStage(c: C1) {
     precipitationMm: obs.precipitation, humidityPct: obs.humidity,
     isDay: sunAltDeg > -1.5,
   });
-  // 0 < 운량 < 20% 구간에서 classifyGenus 기본 문턱(minCover=20) 때문에 genus 가 null(takram 기본 잡음)로 빠져
+  // 0 < 운량 < 20% 구간에서 classifyGenus 기본 문턱(minCover=20) 때문에 genus 가 null(legacy 기본 잡음)로 빠져
   // 20% 경계를 넘을 때 구름 형태가 통째로 튀는 현상을 막기 위해 렌더용 보조 분류는 최소 운량 바닥을 20%로 올려 판정합니다.
   const renderForecast = classifyGenus({
     low: Math.max(obs.low, 20), mid: Math.max(obs.mid, 20), high: Math.max(obs.high, 20),

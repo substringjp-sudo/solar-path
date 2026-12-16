@@ -5,7 +5,7 @@
  * 돌립니다. 해 고도 α 마다 지표(해발 0) 수평면이 받는
  *   직달 E_sun = 태양 복사조도 × 투과율(해까지) × sin α      (해 원반이 지평선에 걸치면 가려진 몫까지 — GetTransmittanceToSun)
  *   확산 E_sky = 하늘 복사조도 표(다중 산란 포함)
- * 를 상대 휘도 단위(takram SUN/SKY_SPECTRAL_RADIANCE_TO_LUMINANCE, Rec.709 Y)로 냅니다.
+ * 를 상대 휘도 단위(legacy SUN/SKY_SPECTRAL_RADIANCE_TO_LUMINANCE, Rec.709 Y)로 냅니다.
  *
  * 결과는 1 줄 × N 칸 RGBA8 표적에 log2 를 24 비트로 묶어 그리고 한 번 읽습니다(float 읽기가 안 되는 기기도 됨).
  * 노출 근사식(volumetricScene.autoExposure)이 이 표로 장면 휘도를 정합니다.

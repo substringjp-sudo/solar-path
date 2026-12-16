@@ -39,7 +39,7 @@ export interface WaveParams {
   spec?: number;
   /** 작은 파동(혹) 세기 배율 */
   bump?: number;
-  /** 가장자리 솜털(takram 잔무늬 텍스처) 세기 0~1 — 표면 근처만 깎음 */
+  /** 가장자리 솜털(legacy 잔무늬 텍스처) 세기 0~1 — 표면 근처만 깎음 */
   detail?: number;
   /** 뭉게구름 지붕 꼴: 바닥 무늬 세기 a 가 클수록 높이 솟는 둥근 지붕 + 3차원 큰 파동(γ). 기본 χ ≥ 0.5 */
   dome?: boolean;

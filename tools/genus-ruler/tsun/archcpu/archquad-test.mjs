@@ -7,7 +7,7 @@
  * tools/legacy/archQuad.ts 를 esbuild 로 묶어(출력은 os.tmpdir() 아래 새 폴더 또는 --tmp) 부릅니다.
  *  U5a (관문): 여섯 노드 가중치 합 = sin(dip)·60°(라디안 π/3 — sr) 상대 ≤ 1e−14, archBandSolidAngle 과 같음, 심프슨으로 적분한 띠 입체각과
  *       ≤ 1e−12, 노드가 Ω = [−dip, 0] × ±30° 안 · 고도 = −f·dip(f = GL2) · 방향이 단위 벡터이고 고도·방위가 노드 값.
- *  옥타브 (관문): 노드 하나만 빛이 있을 때 archAttenuatedSum = takramMultipleScattering(τ_mid + τ_own) · L dΩ · e^(−τ_rest) (≤ 1e−13) ·
+ *  옥타브 (관문): 노드 하나만 빛이 있을 때 archAttenuatedSum = legacyMultipleScattering(τ_mid + τ_own) · L dΩ · e^(−τ_rest) (≤ 1e−13) ·
  *       archNoT 이면 τ_rest ≡ 0 · τ = 0 의 S = archContractSums.octave · i = 0 옥타브 합 = phase.
  *  위상 정규화 (관문): ∫ archPhase(cos; cⁱ) dω = 1(i = 0..7, 수치 적분 ≤ 1e−6) — 자 §1 'Φ 는 ∫Φ dω = 1'.
  *  거울 (관문): 같은 입력(결정적 의사 난수 사례 16 개)에서 archquad.py(CPU 적분기가 쓰는 파이썬 거울)와 모든 수가 상대 ≤ 1e−12.
@@ -90,7 +90,7 @@ const rel = (a, b) => Math.abs(a - b) / Math.max(Math.abs(b), 1e-300);
     const tau = { tauMid: 3 * rnd(), own: [2 * rnd(), 2 * rnd()], rest: [4 * rnd(), 4 * rnd()] };
     const S = Q.archAttenuatedSum(C, tau);
     const g = nodes[k].group;
-    const ms = Q.takramMultipleScattering(tau.tauMid + tau.own[g], cosv[k]) * nodes[k].dOmega * Math.exp(-tau.rest[g]);
+    const ms = Q.legacyMultipleScattering(tau.tauMid + tau.own[g], cosv[k]) * nodes[k].dOmega * Math.exp(-tau.rest[g]);
     for (let c = 0; c < 3; c++) worst = Math.max(worst, rel(S[c], ms * L[k][c]));
     const Sn = Q.archAttenuatedSum(C, { ...tau, noT: true }), S0 = Q.archAttenuatedSum(C, { ...tau, rest: [0, 0] });
     noTok &&= Sn.every((v, c) => v === S0[c]);
@@ -102,7 +102,7 @@ const rel = (a, b) => Math.abs(a - b) / Math.max(Math.abs(b), 1e-300);
     const raw = [0, 1, 2].map(c => nodes.reduce((s, n, j) => s + L6[j][c] * n.dOmega, 0));
     for (let c = 0; c < 3; c++) sumOk &&= rel(z[c], s6.octave[c]) < 1e-13 && rel(s6.phase[c], ph[c]) < 1e-13 && rel(s6.raw[c], raw[c]) < 1e-13;
   }
-  check('octave cache path = takram approximateMultipleScattering × L dΩ × e^(−τ_rest)', worst <= 1e-13, `max rel ${worst.toExponential(2)} (40 random cases)`);
+  check('octave cache path = legacy approximateMultipleScattering × L dΩ × e^(−τ_rest)', worst <= 1e-13, `max rel ${worst.toExponential(2)} (40 random cases)`);
   check('archNoT ⇒ τ_rest ≡ 0 (bit-equal)', noTok, '');
   check('τ = 0 ⇒ S = octave sum; i = 0 ⇒ phase sum; raw = Σ L dΩ', sumOk, '');
 }
@@ -151,7 +151,7 @@ const rel = (a, b) => Math.abs(a - b) / Math.max(Math.abs(b), 1e-300);
     cmpV(dirs, p.dirs); cmpV(cosv, p.cosView); cmpV(C, p.C); cmpV(S, p.S);
     cmpV(sums.raw, p.sums.raw); cmpV(sums.phase, p.sums.phase); cmpV(sums.octave, p.sums.octave);
     cmpV(Q.archMidDirection(cs.up, cs.rowAxis, dip), p.mid);
-    cmpV(cs.msProbe.map(([tau, c]) => Q.takramMultipleScattering(tau, c)), p.ms);
+    cmpV(cs.msProbe.map(([tau, c]) => Q.legacyMultipleScattering(tau, c)), p.ms);
   });
   const c = py.consts;
   const constOk = c.gl2[0] === Q.ARCH_GL2_FRACTIONS[0] && c.gl2[1] === Q.ARCH_GL2_FRACTIONS[1] && c.az.every((v, i) => v === Q.ARCH_AZ_NODES_DEG[i]) &&
@@ -169,11 +169,11 @@ const rel = (a, b) => Math.abs(a - b) / Math.max(Math.abs(b), 1e-300);
     const ok = T.ARCH_GL2.length === 2 && T.ARCH_GL2.every((v, i) => v === Q.ARCH_GL2_FRACTIONS[i]) && T.ARCH_AZ_DEG.every((v, i) => v === Q.ARCH_AZ_NODES_DEG[i]) &&
       T.ARCH_AZ_WIDTH_DEG === Q.ARCH_AZ_NODE_WIDTH_DEG;
     check('cloudTsun.ts ARCH_GL2/ARCH_AZ_DEG/ARCH_AZ_WIDTH_DEG = archQuad.ts', ok, `${JSON.stringify(T.ARCH_GL2)} ${JSON.stringify(T.ARCH_AZ_DEG)} ${T.ARCH_AZ_WIDTH_DEG}`);
-    // §179 검토 물리 12: 아치 옥타브 수(셰이더 고정 8) = archQuad.ts = takram 품질 단계마다의 multiScatteringOctaves(셰이더는 #error 로도 단언)
+    // §179 검토 물리 12: 아치 옥타브 수(셰이더 고정 8) = archQuad.ts = legacy 품질 단계마다의 multiScatteringOctaves(셰이더는 #error 로도 단언)
     const shared = fs.readFileSync(path.join(ROOT, 'node_modules/@takram/three-clouds/build/shared.js'), 'utf8');
     const presetOct = [...shared.matchAll(/multiScatteringOctaves:\s*(\d+)/g)].map(m => Number(m[1]));
     const octOk = T.ARCH_OCTAVES === Q.ARCH_OCTAVES && presetOct.length > 0 && presetOct.every(v => v === T.ARCH_OCTAVES);
-    check('arch octaves: cloudTsun.ts ARCH_OCTAVES = archQuad.ts = takram multiScatteringOctaves (every preset)', octOk, `cloudTsun ${T.ARCH_OCTAVES} · archQuad ${Q.ARCH_OCTAVES} · takram ${JSON.stringify(presetOct)}`);
+    check('arch octaves: cloudTsun.ts ARCH_OCTAVES = archQuad.ts = legacy multiScatteringOctaves (every preset)', octOk, `cloudTsun ${T.ARCH_OCTAVES} · archQuad ${Q.ARCH_OCTAVES} · legacy ${JSON.stringify(presetOct)}`);
   }
 }
 

@@ -234,14 +234,14 @@ const HELPERS_T = [...H_HEAD_T, ...H_LANE, ...H_PATH, ...H_PATHW, ...H_UV, ...H_
  *  (R1) 밀도 = 1차·2차 행진과 같은 sampleWeather·sampleMedia. mip 인자는 부르는 쪽이 줌 — §179 결정(검토 물리 5): REF 의 행진 끝 너머 행진과
  *       T_top 행진은 **mip 0**(I2_REF·I2_VAL 이 0.0 을 넘김). 아틀라스 법칙(WP1 고정표)이 mip 0 이고(U1f: mip 1 의 λ 는 mip 0 의 0.68~0.93 배
  *       [from doc]), 해 줄이 지나는 구름장은 보는 이의 LOD 와 무관 — 표본 mip(critic-eng m12)이면 R-A_T 에 거리에 따른 LOD 치우침이 섞임.
- *       takram 의 가까운 행진 [0, reach] 는 그대로 표본 mip. D-1 진단이 빛 받는 표본의 평균 mip 을 함께 냄(창마다 기록).
+ *       legacy 의 가까운 행진 [0, reach] 는 그대로 표본 mip. D-1 진단이 빛 받는 표본의 평균 mip 을 함께 냄(창마다 기록).
  *       날씨 밀도가 minDensity 이하인 빈 하늘은 1차 행진의 빈 칸 규칙 그대로 0(모양 fetch 를 건너뜀 — 400 km 행진 비용).
  *  (R2) 표본 거리 (i + jitter)·보폭(2차 행진처럼 프레임마다 층화), 걸음 수 = ceil(거리/보폭), 상한 TSUN_REF_MAX_STEPS(200 m·400 km = 2000 — 설계의
  *       '≤ 2000 걸음'; REF100 은 같은 400 km 에 4000 걸음이라 상한을 4096 으로 — '≤ 2000' 을 보폭 200 m 의 값으로 읽음).
- *  (R3) 땅(h < 0)에 닿으면 끝 — 그 표본의 지구 그림자는 takram 해 조도(표본별 GetSunAndSkyIrradiance)가 이미 셈('표본별 지구 그림자').
+ *  (R3) 땅(h < 0)에 닿으면 끝 — 그 표본의 지구 그림자는 legacy 해 조도(표본별 GetSunAndSkyIrradiance)가 이미 셈('표본별 지구 그림자').
  *       밀도 있는 레인(densityScales > 0) 꼭대기 중 가장 높은 것 위에서 위로 가면(dot(p, dir) > 0 — 곧은 선의 고도는 그 뒤로 늘기만 함) 끝
  *       ('가장 높은 층 꼭대기 위로 나가면'). §179 고침(검토 물리 11): 처음 판은 빈 레인(앱이 남겨 두는 7.5~11 km 꼭대기)까지 넣어 거의 늘 400 km 를
- *       다 걸었음 — densityScales 0 인 레인은 밀도가 0(takram sampleWeather 의 density × densityScales)이라 결과는 같고 비용만 줄어듦.
+ *       다 걸었음 — densityScales 0 인 레인은 밀도가 0(legacy sampleWeather 의 density × densityScales)이라 결과는 같고 비용만 줄어듦.
  *  (R4) 비용 변형 COST_PATCH 의 2차 행진 앵커('    MediaSample media = sampleMedia(weather, position, uv, mipLevel, jitter);\n    opticalDepth +=')와
  *       글자가 겹치지 않게 지역 이름을 gTsun… 로(U6c — 앵커 6 개가 모든 팔에서 정확히 한 번). 모양 fetch 는 sampleMedia 안이라 y 에 저절로 셈.
  */
@@ -272,7 +272,7 @@ const H_REFMARCH = [
 const HELPERS_R = [`// ${M} T_sun 도움 함수(cloudTsun.ts — REF: 아틀라스 없음, 무차별 행진; Eddington·도달 글자는 T 팔과 같음)`, ...H_LANE, ...H_EDD, ...H_REACH, ...H_REFMARCH];
 const HELPERS_A = [
   `// ${M} 아치 빛 도움 함수 — GetTransmittanceToSun 의 지구 그림자 smoothstep 을 ALU 로 옮긴 것(vis).`,
-  `// 정적 단언(검토 물리 12): 아치 옥타브 ${ARCH_OCTAVES} 이 takram MULTI_SCATTERING_OCTAVES 와 다르면 컴파일 실패(조용히 다른 옥타브 합이 되지 않게).`,
+  `// 정적 단언(검토 물리 12): 아치 옥타브 ${ARCH_OCTAVES} 이 legacy MULTI_SCATTERING_OCTAVES 와 다르면 컴파일 실패(조용히 다른 옥타브 합이 되지 않게).`,
   `#if defined(MULTI_SCATTERING_OCTAVES) && MULTI_SCATTERING_OCTAVES != ${ARCH_OCTAVES}`,
   `#error T_sun arch octave count ${ARCH_OCTAVES} differs from MULTI_SCATTERING_OCTAVES`,
   '#endif',
@@ -298,7 +298,7 @@ const HELPERS_A = [
   '  return cos(e) * gArchRowAxis(n) + sin(e) * n;',
   '}',
   `// 노드 6 개(고도 GL2 ${ARCH_GL2.map(f6).join('/')} × dip, 방위 ${ARCH_AZ_DEG.join('/')}°, 노드 폭 ${ARCH_AZ_WIDTH_DEG}°) — dΩ = sin(dip)/2 × 폭.`,
-  '// gArchC[g·8 + i] = Σ_방위 aⁱ·phaseFunction(cos, cⁱ)·L·dΩ (a = c = 0.5, takram 옥타브와 같음).',
+  '// gArchC[g·8 + i] = Σ_방위 aⁱ·phaseFunction(cos, cⁱ)·L·dΩ (a = c = 0.5, legacy 옥타브와 같음).',
   'void gArchFill(const vec3 p, const vec3 rayDir) {',
   '  vec3 n = normalize(p), a = gArchRowAxis(n), b = cross(n, a);',
   '  float dip = gArchDip(p);',
@@ -368,7 +368,7 @@ const I2 = (arch: boolean, dbg = false) => [
 /** D-1 표본마다 되돌림(I-2 머리). */
 const D_RESET = `      gTsunDbgT = -1.0;   // ${M} D-1 표본마다 되돌림`;
 /**
- * §179 WP6 I-2 REF_v2(tsunRef 1, ruler-delta C1) — takram 2차 행진 [0, reach] 그대로, p_end 너머는 무차별 행진 τ 를 직달 햇빛에 Beer.
+ * §179 WP6 I-2 REF_v2(tsunRef 1, ruler-delta C1) — legacy 2차 행진 [0, reach] 그대로, p_end 너머는 무차별 행진 τ 를 직달 햇빛에 Beer.
  * V10b(I-T)는 T 팔과 **같은 글자**(U6b): τ_far = 무차별 τ, T_top = p_end 위 레인 꼭대기에서 1000 m 보폭 행진. 그림자 지도·아틀라스 안 읽음.
  */
 const I2_REF = (dbg: boolean) => [

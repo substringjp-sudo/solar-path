@@ -2,7 +2,7 @@
 /**
  * verify-cloud-state-contract.js — 구름 상태 uniform 계약 점검(정적, 렌더 없음).
  *
- * 배경: takram 제거 뒤 구름 재질은 `NativeCloudState`(src/engine/atmosphere/cloudData.ts)의 uniform 묶음이고,
+ * 배경: legacy 제거 뒤 구름 재질은 `NativeCloudState`(src/engine/atmosphere/cloudData.ts)의 uniform 묶음이고,
  * 장면 setter(cloudFlowShader · cloudBillow · cloudCells · cloudEdge · cloudWave · cloudGenusShaders · macroShader …)와
  * 구름 패스 입력(volumetricSceneWeather `cu.*`)이 이 묶음에 이름으로 값을 읽고 씁니다.
  * 이름이 묶음에 없으면 `undefined.value` 로 장면 갱신이 죽고(2026-12-16 genusFlow · billowDir 회귀),

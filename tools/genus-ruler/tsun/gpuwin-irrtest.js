@@ -242,7 +242,7 @@ if (!process.argv.includes('--no-harness')) {
   let R = null; try { R = JSON.parse(fs.readFileSync(path.join(hd, 'result.json'), 'utf8')); } catch { /* */ }
   if (R) {
     ok(R.backOn, '끔 → 켬 setOptions 가 글자를 되돌림');
-    ok(R.pair.offHasAnchor && R.pair.offMarks === 0, '끔 앞부분: GetIrradiance 가 takram 원문(앵커 한 번, §178 표지 없음)');
+    ok(R.pair.offHasAnchor && R.pair.offMarks === 0, '끔 앞부분: GetIrradiance 가 legacy 원문(앵커 한 번, §178 표지 없음)');
     ok(R.pair.onEqualsInjected && R.pair.onMarks === 1, '켬 앞부분 = injectIrradianceLogMu(끔 앞부분) — 다른 차이 없음');
     ok(R.getIrrOnEqualsInjected, '켬 GetIrradiance 몸통 = 앱 주입 글자(§178 irradianceLogMu 한 번)');
     ok(R.vertexSame.off && R.vertexSame.on, '구름 패스 정점 셰이더의 GetIrradiance = 조각 앞부분의 것(끔·켬)');
@@ -350,7 +350,7 @@ function mkRaw(tableArr, fnOld, fnNew, atm = { bottom: 6360, top: 6420, W: 64, H
   const rawZ = mkRaw(new Float32Array(64 * 16 * 4), C.irrPort.old, C.irrPort.new);
   const AZ = C.analyzeIrr(rawZ, FX), sz = C.sanity(rawZ, AZ), s0 = C.sanity(raw0, A0);
   ok(AZ.gpuVsCpu.old.n === 0 && sz.length >= 3 && s0.length === 0, `§180 검토: 빈 읽기(표·조도 0) → 건전성 문제 ${sz.length} 개(${sz.slice(0, 2).join(' | ')}) · 정상 원값 → 0 개`);
-  const goodChecks = { prefixOnEqualsInjectedOff: true, prefixOffIsTakramOriginal: true, prefixOnMarked: true, vertexSameGetIrradiance: true, aerialTemplateSame: true, packReadbackBitExact: null, spectral: true };
+  const goodChecks = { prefixOnEqualsInjectedOff: true, prefixOffIsLegacyOriginal: true, prefixOnMarked: true, vertexSameGetIrradiance: true, aerialTemplateSame: true, packReadbackBitExact: null, spectral: true };
   ok(P.gateProblems(goodChecks, []).length === 0 && P.gateProblems({ ...goodChecks, spectral: false }, []).length === 1 && P.gateProblems({ ...goodChecks, packReadbackBitExact: false }, []).length === 1
     && P.gateProblems(goodChecks, sz).length === sz.length && P.gateProblems({ ...goodChecks, prefixOnEqualsInjectedOff: undefined }, []).length === 1,
     '§180 검토: ok 문 — 글자 점검(켬 = 주입(끔)·정점 같음·산란 몸통 같음)·15 파장·비트 포장 읽기·건전성 중 하나라도 어긋나면 ok 아님');

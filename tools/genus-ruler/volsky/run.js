@@ -5,7 +5,7 @@
  *            --define:__DEV__=false --define:process.env.EXPO_PUBLIC_VOLUMETRIC_SKY='"1"'
  *          (index.html 은 run.js 가 씁니다)
  *   돌리기: node tools/genus-ruler/volsky/run.js jobs.json outDir [w h] [load|gen] [spectral=0] [efft=0]
- *          (load: takram 의 미리 만든 대기 표를 읽음 — 앱처럼 만들지 않아 빠르지만 앱과 같은 길은 아님)
+ *          (load: legacy 의 미리 만든 대기 표를 읽음 — 앱처럼 만들지 않아 빠르지만 앱과 같은 길은 아님)
  *
  * jobs.json = [{ name, input:{lat,lon,heightM,date(ISO),az,el,fov,layers:[…],exposure?}, frames?, quality?, res?, options?, out? }, …]
  * 결과: outDir/<name>.png(표시 색) · <name>.alpha.png(구름 불투명도) · results.json(프레임 시간·해 고도·노출).
@@ -16,7 +16,7 @@ const http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '../../../.harness/volsky');
 const [jobsFile, outDir, W = '390', H = '584', ATMOS = '', ...EXTRA] = process.argv.slice(2);
 // 6번째 인자부터는 페이지 쿼리에 그대로 붙입니다 — spectral=0(3파장 표) · efft=0(680·550·440nm 투과율), §128.
-// 5번째 인자 'load' 면 takram 의 미리 만든 대기 표를 읽습니다(.harness/volsky/assets 에 three-atmosphere/assets/*.bin 복사).
+// 5번째 인자 'load' 면 legacy 의 미리 만든 대기 표를 읽습니다(.harness/volsky/assets 에 three-atmosphere/assets/*.bin 복사).
 if (ATMOS === 'load') {
   fs.mkdirSync(path.join(ROOT, 'assets'), { recursive: true });
   const src = path.join(__dirname, '../../../node_modules/@takram/three-atmosphere/assets');

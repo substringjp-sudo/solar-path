@@ -172,7 +172,7 @@ const NEW_EXTRA = {
   };
   res.order = {};
   for (const cb of cfg.combos ?? []) res.order[cb.tag] = { clouds: order(base.clouds, true, cb.k), shadow: order(base.shadow, false, cb.k) };
-  // G. 구름 패스 판별 줄이 사라진 구름 글자(takram 판 바뀜 흉내)에 구름 패스 전용 손잡이 → throw, E3(1) 은 두 패스 공용이라 throw 안 함.
+  // G. 구름 패스 판별 줄이 사라진 구름 글자(legacy 판 바뀜 흉내)에 구름 패스 전용 손잡이 → throw, E3(1) 은 두 패스 공용이라 throw 안 함.
   const IS_CLOUDS = 'radiance += skyIrradiance * RECIPROCAL_PI4 * skyGradient * skyLightScale;';
   const fakeMat = (fs0: string) => ({ fragmentShader: fs0, uniforms: {} as any, defines: {} as any, needsUpdate: false });
   const noMarker = base.clouds.replace(IS_CLOUDS, 'radiance += skyIrradiance * skyGradient * skyLightScale;');
@@ -301,7 +301,7 @@ check('구름 패스 전용(E1b·E2b·E2c·E4)은 그림자 글자 그대로', [
 check('E3c 는 셰이더 글자 그대로(두 패스)', R.E3c.clouds === bc && R.E3c.shadow === bs);
 check('전부 켬(E1b+E2b+E3b+E4) 한 글자에 모두 들어감 · 품질 단계와 무관', ['gRefState == 0 &&', 'gSunLowpass = i >= 1', 'gErodeK * shapeAmounts', 'fract(interleavedGradientNoise'].every(s => count(t.ALL, s) === 1)
   && QUALITIES.every(q => R['ALL_' + q].clouds === t.ALL && R['ALL_' + q].shadow === R.ALL_low.shadow));
-// 주석을 뺀 글자에서(takram 원문 주석에 짝 없는 괄호가 있음) 중괄호·괄호가 맞는지 — 컴파일 전 1차 검사.
+// 주석을 뺀 글자에서(legacy 원문 주석에 짝 없는 괄호가 있음) 중괄호·괄호가 맞는지 — 컴파일 전 1차 검사.
 const code = s => s.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
 const balOf = (s, o, c) => { let d = 0; for (const ch of code(s)) { if (ch === o) d++; else if (ch === c) d--; if (d < 0) return false; } return d === 0; };
 const balanced = s => balOf(s, '{', '}') && balOf(s, '(', ')');

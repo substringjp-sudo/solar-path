@@ -1,7 +1,7 @@
 /**
  * volumetricGovernor.ts — 볼륨 하늘(§126.7)의 **구름 해상도 자동 조절**과 기기 성능 수치(§127, E2-5).
  *
- * takram 볼륨 구름은 프래그먼트 부하가 화면 크기 × 구름 해상도 배율²에 비례합니다. 기기마다 GPU 가 크게 달라
+ * legacy 볼륨 구름은 프래그먼트 부하가 화면 크기 × 구름 해상도 배율²에 비례합니다. 기기마다 GPU 가 크게 달라
  * 한 값으로 못 박을 수 없어, 실제 프레임 간격을 보고 배율을 계단으로 내리고 올립니다.
  *  - 이어서 그린 프레임 간격(250ms 미만)만 셉니다 — 하늘 화면은 필요할 때만 그리므로 쉬는 사이는 빼야 합니다.
  *  - 간격의 지수 평균이 slowMs 를 downAfter 번 연속 넘으면 한 계단 내리고, fastMs 밑으로 upAfter 번 연속이면 한 계단
@@ -180,7 +180,7 @@ export const volumetricStats = {
   weatherMs: 0,
   /** 대기 표 생성 시간(ms) */
   atmosMs: 0,
-  /** §128 대기 표가 파장 15개(분광)인지 — false 면 takram 3파장(생성기 내부가 달라 되돌린 경우). */
+  /** §128 대기 표가 파장 15개(분광)인지 — false 면 legacy 3파장(생성기 내부가 달라 되돌린 경우). */
   spectral: false,
   /** 기기 GL 조각 셰이더 텍스처 단위 한도(MAX_TEXTURE_IMAGE_UNITS) — 0 이면 모름. */
   texUnits: 0,
@@ -194,6 +194,6 @@ export const volumetricStats = {
   meterGain: 1,
   /** GPU 안전장치 단계 (0 정상 · 1 경고 · 2 비상). */
   gpuGuard: 0 as GpuGuardLevel,
-  /** 현재 활성 볼륨 구름 엔진 ('takram' | 'custom'). */
-  cloudEngine: 'custom' as 'takram' | 'custom',
+  /** 현재 활성 볼륨 구름 엔진 ('legacy' | 'custom'). */
+  cloudEngine: 'custom' as 'legacy' | 'custom',
 };

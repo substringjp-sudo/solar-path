@@ -52,7 +52,7 @@ const BAYER_2X2: readonly [number, number][] = [
   [0, 0], [1, 1], [1, 0], [0, 1],
 ];
 
-/** 모바일 경량 뭉게구름 혹(billow): 2옥타브 × 9방향 = 18개 (Takram 패치 36개 대비 삼각함수 절반). */
+/** 모바일 경량 뭉게구름 혹(billow): 2옥타브 × 9방향 = 18개 (Legacy 패치 36개 대비 삼각함수 절반). */
 const BILLOW_PER = 9;
 const BILLOW_OCT = 2;
 const BILLOW_DIR_COUNT = BILLOW_PER * BILLOW_OCT;
@@ -155,13 +155,13 @@ uniform vec4 uFarOrder;
 uniform vec4 uMinHeightsM;        // 층 밑면 고도 (m)
 uniform vec4 uMaxHeightsM;        // 층 꼭대기 고도 (m)
 uniform vec4 uDensityScales;      // 층별 밀도 스케일
-uniform vec4 uProfExpTerms;       // Takram densityProfile.expTerms
-uniform vec4 uProfExponents;      // Takram densityProfile.exponents
-uniform vec4 uProfLinearTerms;    // Takram densityProfile.linearTerms
-uniform vec4 uProfConstTerms;     // Takram densityProfile.constantTerms
+uniform vec4 uProfExpTerms;       // Legacy densityProfile.expTerms
+uniform vec4 uProfExponents;      // Legacy densityProfile.exponents
+uniform vec4 uProfLinearTerms;    // Legacy densityProfile.linearTerms
+uniform vec4 uProfConstTerms;     // Legacy densityProfile.constantTerms
 uniform float uExtUnit;           // scatteringCoefficient + absorptionCoefficient
-uniform vec3 uShapeRepeat;        // Takram shapeRepeat (기본 3e-4)
-uniform vec3 uShapeOffset;        // Takram shapeOffset
+uniform vec3 uShapeRepeat;        // Legacy shapeRepeat (기본 3e-4)
+uniform vec3 uShapeOffset;        // Legacy shapeOffset
 uniform vec4 uDensPow;            // 운종별 밀도 지수
 uniform vec4 uThin;               // 굵은 규모 투명도 다양화 (genusThin)
 uniform vec4 uTauVar;             // 로그정규 광학두께 분산 (genusTauVar)
@@ -275,7 +275,7 @@ float nextActiveLayerEntryT(vec3 ro, vec3 rd, float tCur, float hCur, float tEnd
   return bestT;
 }
 
-// Takram getLayerDensity(hf) 정확 일치
+// Legacy getLayerDensity(hf) 정확 일치
 mediump vec4 getLayerDensity(mediump vec4 hf) {
   return uProfExpTerms * exp(uProfExponents * hf) + uProfLinearTerms * hf + uProfConstTerms;
 }
@@ -537,7 +537,7 @@ mediump float sampleCityLight(vec2 planeM) {
   return uCityFallback * exp(-length(relM) / 25000.0);
 }
 
-// 4층 통합 밀도 평가 (ForeScape Takram 패치 체인 순서 1:1 일치:
+// 4층 통합 밀도 평가 (ForeScape Legacy 패치 체인 순서 1:1 일치:
 //   2중 시트 A+B → 장파장 genusLsField → 매크로 LUT 컷 → 세포 cells → 운종 단면 gHs → billow/wave → 3D 침식/카빙 → densityProfile × extUnit)
 mediump float evalCloudDensity(
   vec3 posEcef,
@@ -853,7 +853,7 @@ mediump float evalCloudDensity(
     }
   }
 
-  // 8) Takram shapeRepeat 기반 영점 정규화(0.7906) 3D 침식 + 조건부 카빙 + 권운 바람결 실타래
+  // 8) Legacy shapeRepeat 기반 영점 정규화(0.7906) 3D 침식 + 조건부 카빙 + 권운 바람결 실타래
   if (detailed && (!lane0Wave || dot(rawDens.yzw, vec3(1.0)) > 0.001)) {
     mediump vec4 dw = rawDens / max(rawSum, 1e-4);
     mediump float wispW = clamp(dot(uWisp, dw), 0.0, 1.0);
@@ -908,7 +908,7 @@ mediump float evalCloudDensity(
     if (rawSum <= 0.001) return 0.0;
   }
 
-  // 9) Takram sampleMedia 1:1 소광 계산: saturate(rawDens * densityScales * getLayerDensity(hf)) * extUnit
+  // 9) Legacy sampleMedia 1:1 소광 계산: saturate(rawDens * densityScales * getLayerDensity(hf)) * extUnit
   //    단, 파동장 덱(lane0Wave)은 wprof가 수직 프로파일을 대체하므로 getLayerDensity.x 중복 곱셈 차단 (cloudWave.ts:446 일치)
   mediump vec4 ld = getLayerDensity(hf);
   if (lane0Wave) ld.x = 1.0;
@@ -1233,7 +1233,7 @@ void main() {
   mediump float baseSunVis = smoothstep(baseHorMu - 0.009, baseHorMu + 0.009, muSun);
   mediump vec3 sunTrans = sampleTransmittanceLut(rMidKm, muSun) * cloudSunHazeT(midAltKm, muSun, uHazeP);
   mediump vec3 sunIrrBase = uSolarIrradiance * sunTrans * uSunRadToLum * baseSunVis;
-  // Takram GetSunAndSkyScalarIrradiance 일치: 평면 irradiance_texture × 2π = 스칼라 하늘 조도
+  // Legacy GetSunAndSkyScalarIrradiance 일치: 평면 irradiance_texture × 2π = 스칼라 하늘 조도
   mediump vec3 skyIrr = sampleIrradianceLut(rMidKm, muSun) * (2.0 * PI) * uSkyRadToLum;
 
   mediump float cosTheta = dot(rayDir, uSunDir);
@@ -1455,7 +1455,7 @@ void main() {
         mediump vec4 effPh0 = mix(vec4(RECIPROCAL_PI4), mix(phW0, phI0, iceF), dirFrac);
         mediump vec4 effPh1 = mix(vec4(RECIPROCAL_PI4), mix(phW1, phI1, iceF), dirFrac);
 
-        // Oz Volumes 8옥타브 다중산란(gSimT 클램프) + 역광/자기 그늘 대비(THRU_BLOCK 1:1) + Takram 파우더
+        // Oz Volumes 8옥타브 다중산란(gSimT 클램프) + 역광/자기 그늘 대비(THRU_BLOCK 1:1) + Legacy 파우더
         mediump float ms = approxMS(sunTau, cosTheta, effPh0, effPh1);
         mediump float thinRim = exp(-0.55 * sunTau) * exp(-0.45 * viewTau);
         mediump float frontShadow = 1.0 / (1.0 + 0.14 * sunTau + 0.010 * sunTau * sunTau);

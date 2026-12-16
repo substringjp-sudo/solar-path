@@ -1,11 +1,11 @@
 /**
- * §169 품질 단계가 구름 해상도 배율을 지키는지(브라우저). takram qualityPreset 은 resolutionScale 까지 1 로 덮어써,
+ * §169 품질 단계가 구름 해상도 배율을 지키는지(브라우저). legacy qualityPreset 은 resolutionScale 까지 1 로 덮어써,
  * 하늘 화면(품질 다음에 해상도를 다시 걸지 않음)이 설정 0.5 대신 1.0 으로 그렸습니다.
  *
  *   묶기:  npx esbuild tools/genus-ruler/volsky/entry.ts --bundle --format=esm --outfile=.harness/volsky/app.js \
  *            --define:__DEV__=false --define:process.env.EXPO_PUBLIC_VOLUMETRIC_SKY='"1"'
  *   돌리기: node tools/genus-ruler/volsky/quality-res-check.js
- * (대기 표는 takram 의 미리 만든 표를 읽습니다 — run.js 의 load 와 같음.)
+ * (대기 표는 legacy 의 미리 만든 표를 읽습니다 — run.js 의 load 와 같음.)
  */
 const { chromium } = require('/opt/node22/lib/node_modules/playwright');
 const http = require('http'), fs = require('fs'), path = require('path');

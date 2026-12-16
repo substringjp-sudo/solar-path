@@ -6,8 +6,8 @@
  *    잡 종류 image / debug(tsunDebug 1) / cost(grain.mode 'cost').
  *  - 잡마다 되돌림: 옵션 = 앱 기본값 전부 + 하네스 기본(JOB_BASE_OPTIONS, volsky 와 같음) + 잡 값(앞 잡 손잡이가 새지 않음) · CloudsEffect.frame = 0 ·
  *    톤 = 처음 값(진단 잡은 LINEAR = NoToneMapping, 노출 1) · 하늘빛·지면 반사 배율 1 · 앞 잡 비용 변형 되돌림 ·
- *    shadowTopHeight = 새 applyScene 뒤 앱 값(드리우는 층이 없으면 0 — takram Ht() 는 이때 지우지 않음, defects g) ·
- *    quality low 에서 GROUND_BOUNCE define 이 켜져 있으면 throw(takram 의 define 걸림: high 잡 뒤 low 잡이 지면 반사를 물려받음 —
+ *    shadowTopHeight = 새 applyScene 뒤 앱 값(드리우는 층이 없으면 0 — legacy Ht() 는 이때 지우지 않음, defects g) ·
+ *    quality low 에서 GROUND_BOUNCE define 이 켜져 있으면 throw(legacy 의 define 걸림: high 잡 뒤 low 잡이 지면 반사를 물려받음 —
  *    tw1734·tw1746(high)은 따로 된 페이지에, ruler-delta F4; run-tsun.js 가 한 잡 파일 안 품질 섞기를 거부).
  *  - T 팔: 고정표(WP1 tsun-fixture.json·.bin)를 시작 때 읽어 sha256 대조 → 잡마다 setScene 뒤 tsun-build.ts 가 한 번 동기 구축(tsunSync). 해 ≤ shadowMinSunDeg 이면
  *    tsunInfo().injected·atlasValid 가 참이어야 렌더(아니면 throw — 아틀라스 없는 T 팔 = C0ps 빛, 빈 팔). REF 팔은 injected 만.
@@ -234,13 +234,13 @@ const fnvHash = (s: string) => C.fnv(s) + ':' + s.length;
       clouds.groundBounceScale = 1;
       const quality = job.quality ?? 'low';
       vol.setQuality(quality);
-      // takram define 걸림(ruler-delta F4): GROUND_BOUNCE 는 한 번 켜지면 가루(POWDER)가 켜진 동안 꺼지지 않음 — low 잡에서 켜져 있으면 앞 high 잡이 남긴 것.
+      // legacy define 걸림(ruler-delta F4): GROUND_BOUNCE 는 한 번 켜지면 가루(POWDER)가 켜진 동안 꺼지지 않음 — low 잡에서 켜져 있으면 앞 high 잡이 남긴 것.
       if (quality === 'low' && groundBounceOn()) throw new Error('entry-tsun: GROUND_BOUNCE is latched on in quality low (an earlier medium/high job on this page) — run high jobs on their own page');
       applyNoiseSeed(vol as never, job.grain?.noiseSeed);
       vol.setResolutionScale(job.res ?? 0.5);
       vol.setScene(input);
       vol.setTerrainDistance(null);
-      // shadowTopHeight: 드리우는 층이 있으면 takram 이 매 프레임 층에서 다시 셈(새 값), 없으면 앱(§178 g2 applyCastMask)이 0 — 여기서 다시 0 으로(낡은 값 방지).
+      // shadowTopHeight: 드리우는 층이 있으면 legacy 이 매 프레임 층에서 다시 셈(새 값), 없으면 앱(§178 g2 applyCastMask)이 0 — 여기서 다시 0 으로(낡은 값 방지).
       const casting = clouds.cloudLayers.some(l => l.shadow && l.height > 0);
       const shadowTopBefore = clouds.layerUniforms.shadowTopHeight.value;
       if (!casting) { clouds.layerUniforms.shadowTopHeight.value = 0; clouds.layerUniforms.shadowBottomHeight.value = 0; }

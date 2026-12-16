@@ -3,12 +3,12 @@
  *
  * 지금 하늘은 층마다 두께 한 장을 그리는 2.5D 판(CloudSlab)이라 아래에서 본 "흰 꼭대기·잿빛 밑동"을 원리적으로
  * 못 그립니다(§122, 가나자와 10/03). 업계 표준인 미리 계산한 대기(Bruneton) + 볼륨 레이마칭 구름을
- * three.js 로 구현한 takram three-geospatial 을 **휴대폰(expo-gl)에서** 돌릴 수 있는지 재려는 판입니다.
+ * three.js 로 구현한 legacy three-geospatial 을 **휴대폰(expo-gl)에서** 돌릴 수 있는지 재려는 판입니다.
  *
  * 앱 용량을 늘리지 않으려고 자산 파일을 싣지 않습니다:
  *  - 대기 표(25MB)는 기기 GPU 에서 PrecomputedTexturesGenerator 로 만듭니다 — float 렌더 타깃이 되는지가
  *    그 자체로 시험입니다.
- *  - 구름 모양·잔모양·난류는 takram 의 절차 텍스처로, 지역 날씨는 여기서 잡음으로 만듭니다.
+ *  - 구름 모양·잔모양·난류는 legacy 의 절차 텍스처로, 지역 날씨는 여기서 잡음으로 만듭니다.
  *  - 시공간 청색 잡음(STBN, 1MB)은 백색 잡음으로 대신합니다(조금 더 거칩니다).
  *
  * 하네스(웹)와 앱이 같은 이 파일을 씁니다.
@@ -88,7 +88,7 @@ import {
 export { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from './volumetricCache';
 import { patchAerialAtmosphereEffect, patchCloudsDepthAndLod, patchCloudsNanAndAccum } from './volumetricShaders';
 import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
-import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite, patchMultiScatterCache, genusEnvelope, genusLayerShape, patchGenusShader, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh } from './cloudGenusShaders';
+import { patchSunMarchLite, patchSunBake, SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setLegacySunLite, patchMultiScatterCache, genusEnvelope, genusLayerShape, patchGenusShader, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { flowCamCellOffsetKm, flowCoverIn, genusCoverIn, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, planFlowScene, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
@@ -133,7 +133,7 @@ import { hasNativeFarSunMap, nativeBarnesMacroAsync, nativeBarnesMacroSync } fro
 import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';
 
 export type VolumetricQuality = 'low' | 'medium' | 'high';
-/** §140 low 프리셋 1차 행진 최소 보폭(m) — takram 기본 100 은 알갱이가 생김. */
+/** §140 low 프리셋 1차 행진 최소 보폭(m) — legacy 기본 100 은 알갱이가 생김. */
 export const LOW_MIN_STEP_M = 50;
 
 export interface VolumetricPreset {
@@ -154,7 +154,7 @@ export interface VolumetricPreset {
   /** 노출(손으로 정함 — 자동 노출은 다음 단계) */
   exposure: number;
   /**
-   * 층별 구름 종류(§124) — 종류별 모형을 켰을 때만 씁니다. 하나도 없으면 takram 기본으로 그립니다.
+   * 층별 구름 종류(§124) — 종류별 모형을 켰을 때만 씁니다. 하나도 없으면 legacy 기본으로 그립니다.
    * 후쿠이 두 장면(고적운, 7km·노을)은 비워 둡니다: 잔 조각(간격 350m)이 먼 거리에서 화소보다 작아져
    * 밉맵 평균이 문턱 아래로 떨어지고 반짝이만 남았습니다(§124.4) — 고칠 때까지 기본.
    */
@@ -163,7 +163,7 @@ export interface VolumetricPreset {
 
 /**
  * §126 일반 장면 입력 — 프리셋 대신 관측점·시각·예보 층으로 그립니다. 앱 하늘 화면이 넘길 형식입니다.
- * 층은 최대 4개(셰이더 채널 r·g·b·a). genus 가 null 인 층은 takram 기본 잡음으로 그립니다.
+ * 층은 최대 4개(셰이더 채널 r·g·b·a). genus 가 null 인 층은 legacy 기본 잡음으로 그립니다.
  */
 export interface VolumetricLayerInput {
   genus: GenusKey | null;
@@ -407,9 +407,9 @@ export interface VolumetricOptions extends TsunOptions {
   shadowMinSunDeg: number;
   /** 합성 버퍼 형식 — 'half' | 'float'. */
   bufferType: 'half' | 'float';
-  /** 장면 좌표 — 'local'(관측점 북·위·동 + worldToECEF) | 'ecef'(takram 기본: 카메라를 ECEF 에 둠). */
+  /** 장면 좌표 — 'local'(관측점 북·위·동 + worldToECEF) | 'ecef'(legacy 기본: 카메라를 ECEF 에 둠). */
   frame: 'local' | 'ecef';
-  /** 그림자 지도가 덮는 최대 거리(m) — null 이면 takram 기본(카메라 far × farScale). */
+  /** 그림자 지도가 덮는 최대 거리(m) — null 이면 legacy 기본(카메라 far × farScale). */
   shadowMaxFar: number | null;
   /** 구름 그림자를 대기(빛줄기·그림자 길이)에 넘길지. */
   atmosphereShadow: boolean;
@@ -418,25 +418,25 @@ export interface VolumetricOptions extends TsunOptions {
   /** 그림자 지도의 시간 필터(TAA). */
   shadowTemporal: boolean;
   /**
-   * 해 쪽 2차 행진 — takram 기본(걸음 2번 · 첫 걸음 100m · ×2 → 300m 안쪽)은 큰 그늘을 그림자 지도에 맡깁니다.
+   * 해 쪽 2차 행진 — legacy 기본(걸음 2번 · 첫 걸음 100m · ×2 → 300m 안쪽)은 큰 그늘을 그림자 지도에 맡깁니다.
    * 그림자 지도 없이도 덩어리 그늘이 나도록 수 km 를 걷게 합니다(걸음 수 · 첫 걸음 m · 걸음 배율).
    */
   sunMarch: [number, number, number] | null;
   /**
-   * 구름 종류별 형태 모형(§124, cloudGenus.ts). 끄면 takram 기본(같은 잡음을 운량 문턱으로 자름) — 시험 화면에서
+   * 구름 종류별 형태 모형(§124, cloudGenus.ts). 끄면 legacy 기본(같은 잡음을 운량 문턱으로 자름) — 시험 화면에서
    * 둘을 번갈아 봅니다.
    */
   genus: boolean;
-  /** takram 이 해·달 원반을 그릴지. 하늘 화면(§126.7)은 앱의 해·달 메시를 쓰므로 끕니다. */
+  /** legacy 이 해·달 원반을 그릴지. 하늘 화면(§126.7)은 앱의 해·달 메시를 쓰므로 끕니다. */
   celestial: boolean;
   /**
-   * §127 C5 종류 날씨의 거리 밉 단계. takram 은 지상 카메라에서 날씨 텍스처를 사실상 밉 0 으로 읽어(높이 비례로 끔)
+   * §127 C5 종류 날씨의 거리 밉 단계. legacy 은 지상 카메라에서 날씨 텍스처를 사실상 밉 0 으로 읽어(높이 비례로 끔)
    * 먼 고적운(간격 350m)이 화소보다 작아지면 반짝이만 남았습니다(§124.5). 켜면 표본까지 거리 × 화소 각 ÷ 시선의 층 기울기로
    * 밉 단계를 정해 먼 곳은 평균 덮임이 됩니다. 값은 밉 치우침(log2) — null 이면 끔.
    */
   weatherLod: number | null;
   /**
-   * §127 G4c — 해가 이 고도(°)보다 낮으면 품질 단계와 무관하게 구름 표본마다 해·하늘빛을 셉니다(takram
+   * §127 G4c — 해가 이 고도(°)보다 낮으면 품질 단계와 무관하게 구름 표본마다 해·하늘빛을 셉니다(legacy
    * accurateSunSkyLight). low·medium 은 이것을 끄고 **관측점 바로 위** 층 높이의 빛을 모든 구름에 씁니다 — 해가 관측점
    * 지평선 아래로 가면 해 쪽 먼 구름(아직 햇빛을 받음)까지 어두운 적갈색이 됐습니다. null 이면 품질 단계 그대로.
    */
@@ -520,7 +520,7 @@ export interface VolumetricOptions extends TsunOptions {
   macroGrad: boolean;
   /** §139 진단 전용 — K2 전단 기울기 배율(기본 1). 자의 후보가 아니라 fetch 레인 단위 확인용. */
   skeletonTiltScale: number;
-  /** §141 진단: 모든 종류 층의 밀도 단면 밑면 값을 이 값으로(null 이면 종류별 GENUS.profileBase 또는 takram 0.25). */
+  /** §141 진단: 모든 종류 층의 밀도 단면 밑면 값을 이 값으로(null 이면 종류별 GENUS.profileBase 또는 legacy 0.25). */
   profileBase: number | null;
   /**
    * 연속 형태 생성기(cloudMorph) — 저층(band low, 적란운 제외)의 무늬를 종류 프리셋 대신 예보 연속량(대류성·얼음·바람·전단)으로 만듭니다.
@@ -535,7 +535,7 @@ export interface VolumetricOptions extends TsunOptions {
   edgeRough: number;
   /**
    * 구름 빛(계획 문서 §25). 'physical' = 해 쪽 직선 추적을 구름층 꼭대기까지(고도 문턱 없음) · 운량으로 판 확산 섞기 · 그늘 하늘빛을 위쪽 기둥 두께로.
-   * 구름 자기 그늘에 그림자 지도를 쓰지 않으므로, 빛줄기가 꺼진 품질(low)에서는 그림자 지도 패스를 건너뜁니다. 'legacy' = 예전(takram 짧은 행진 + 그림자 지도).
+   * 구름 자기 그늘에 그림자 지도를 쓰지 않으므로, 빛줄기가 꺼진 품질(low)에서는 그림자 지도 패스를 건너뜁니다. 'legacy' = 예전(legacy 짧은 행진 + 그림자 지도).
    * 종류 모형(genus)이 켜져 있을 때만 의미가 있습니다.
    */
   cloudLight: 'physical' | 'legacy';
@@ -561,7 +561,7 @@ export interface VolumetricOptions extends TsunOptions {
   /** E3c 진단 전용 — setScene 의 층 CloudLayer.densityScale 에 곱함(기본 1 = 손대지 않음). 채택 대상 아님. */
   debugDensityMul: number;
   /**
-   * 시간 업스케일에서 새 표본의 무게(2026-11-26, 알갱이 잡음). takram 은 이번 프레임에 그린 화소를 이력 없이 그대로 써서(1 = takram)
+   * 시간 업스케일에서 새 표본의 무게(2026-11-26, 알갱이 잡음). legacy 은 이번 프레임에 그린 화소를 이력 없이 그대로 써서(1 = legacy)
    * 화소마다 표본 하나(행진 지터 잡음)가 그대로 남습니다. < 1 이면 같은 화소의 이력(재투영 · 분산 자르기)과 섞어 표본을 평균합니다.
    */
   cloudAccum: number;
@@ -569,20 +569,20 @@ export interface VolumetricOptions extends TsunOptions {
   cloudDebugView: number;
   /** 조각구름 3차원 확산광 배율(cloudGenus `setGenusDiff3D`, 0 끔) — 해 쪽 경로 τ 의 두-흐름 투과로 구름 속 빛이 서서히 줄게. */
   cloudDiffuse3d: number;
-  /** 진단(2026-11-30, 기본 null): 물리 빛의 해 쪽 직선 추적 걸음 수(genusSunTopN) 덮어쓰기. 0 = takram 짧은 행진 + 그림자 지도. 폰 Adreno 가르기용. */
+  /** 진단(2026-11-30, 기본 null): 물리 빛의 해 쪽 직선 추적 걸음 수(genusSunTopN) 덮어쓰기. 0 = legacy 짧은 행진 + 그림자 지도. 폰 Adreno 가르기용. */
   debugSunTopN: number | null;
   /**
-   * 물리 빛인데 해 쪽 두께만 takram 행진(marchOpticalDepth) + 그림자 지도로(2026-11-30). 폰 Adreno 840 에서 genusMarchSun 이
+   * 물리 빛인데 해 쪽 두께만 legacy 행진(marchOpticalDepth) + 그림자 지도로(2026-11-30). 폰 Adreno 840 에서 genusMarchSun 이
    * 같은 입력 · 같은 셰이더 원문인데도 해 쪽 두께를 거의 0 으로 내 구름이 하얗게 됨(폰 Chrome 재현 · 가르기, 위키 device-debugging).
    * 'auto'(기본): GL 렌더러 이름에 Adreno 가 있으면 켬. true/false 로 강제.
    */
-  takramSun: boolean | 'auto';
+  legacySun: boolean | 'auto';
   /**
-   * takramSun 경량화(2026-12-01): marchOpticalDepth 에서 무거운 sampleMedia(3D 모양·결·카빙·billow) 대신
+   * legacySun 경량화(2026-12-01): marchOpticalDepth 에서 무거운 sampleMedia(3D 모양·결·카빙·billow) 대신
    * 날씨 밀도 × 층 단면만 읽고 gLite · τ>24 조기 종료를 적용(Adreno GPU 과부하 크래시 방지).
-   * 'auto'(기본): takramSun 이 켜졌을 때 자동 적용. true/false 로 강제(A/B 비교용).
+   * 'auto'(기본): legacySun 이 켜졌을 때 자동 적용. true/false 로 강제(A/B 비교용).
    */
-  takramSunLite: boolean | 'auto';
+  legacySunLite: boolean | 'auto';
   /**
    * 해 쪽 광학두께 미리 굽기(2026-12-02): 물리 빛의 해 쪽 걸음 중 가까운 2 걸음만 표본마다 걷고 나머지는 해 · 시간이 바뀔 때만 굽는 텍스처에서 읽음
    * (카메라가 돌아도 다시 계산하지 않음). 구름 패스 셰이더를 만들 때 정해짐(나중에 못 바꿈). 기본 끔.
@@ -604,8 +604,8 @@ export interface VolumetricOptions extends TsunOptions {
   keepIceShaderLoaded: boolean;
   /** 1차 레이마칭 스텝 예산 배율(기본 1 = 원본, 0.55 = 시공간 블루 노이즈 디더링과 결합한 스텝 절반화 + 보폭 보정). */
   primaryStepScale: number;
-  /** 볼륨 구름 렌더 엔진 선택: 'custom'(기본, 자체 모바일 경량 2패스 엔진) | 'takram'. */
-  cloudEngine: 'takram' | 'custom';
+  /** 볼륨 구름 렌더 엔진 선택: 'custom'(기본, 자체 모바일 경량 2패스 엔진) | 'legacy'. */
+  cloudEngine: 'legacy' | 'custom';
   /** 2D 날씨 타일(`tWeather`) GPU FBO 합성: 'auto'(기본, custom 엔진에서 자동 활성) | true | false(CPU/C++). */
   gpuWeatherTile: boolean | 'auto';
   // §179 T_sun·아치 빛 손잡이(tsun·tsunN·tsunRangeKm·archLight·archNoT·tsunRef·tsunRefStepM·tsunDebug·tsunSync)는 cloudTsun.ts TsunOptions —
@@ -623,7 +623,7 @@ export const MANUAL_EXPOSURE_BASE = 7.2;
  * 칸 안 표본 자리는 화면 칸에 고정(시간에 따라 안 바뀜) — 땅은 이력 버퍼가 없어 바꾸면 끓습니다.
  */
 export { GROUND_GRAIN_GLSL } from './volumetricShaders';
-export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, cloudDiffuse3d: 0, debugSunTopN: null, takramSun: 'auto', takramSunLite: 'auto', sunBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, primaryStepScale: 1, cloudEngine: 'custom', gpuWeatherTile: 'auto', ...TSUN_OPTIONS_OFF };
+export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, cloudDiffuse3d: 0, debugSunTopN: null, legacySun: 'auto', legacySunLite: 'auto', sunBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, primaryStepScale: 1, cloudEngine: 'custom', gpuWeatherTile: 'auto', ...TSUN_OPTIONS_OFF };
 
 /** 자체 2패스 볼륨 구름 엔진 전용 확장 물리 효과 제어 옵션. */
 export interface CustomCloudFxOptions {
@@ -736,7 +736,7 @@ export interface VolumetricScene {
    * §127 지형 거리 판(SceneComposer.terrainDistanceTexture, 원해상도·log2 거리 부호화). 주면 구름 행진이 지형에서
    * 멈춰 산 뒤 구름이 사라지고, 지형 화소의 하늘을 검게 남깁니다. **같은 프레임**의 판이어야 시선을 돌릴 때 능선이
    * 밀리지 않습니다(SceneComposer.prepareTerrainDistance 를 먼저 부름). null 이면 지형을 모름(예전처럼 구름은 늘 지형 뒤).
-   * lit(§129, SceneComposer.terrainLitTexture — 알베도·햇빛 몫)을 주면 지형 화소를 검게 비우는 대신 takram 의 해·하늘 조도와
+   * lit(§129, SceneComposer.terrainLitTexture — 알베도·햇빛 몫)을 주면 지형 화소를 검게 비우는 대신 legacy 의 해·하늘 조도와
    * 대기 원근으로 칠하고 알파 1 로 냅니다(합성기의 지형 앞 덮기가 지형을 통째로 바꿈).
    */
   setTerrainDistance(tex: Texture | null, lit?: Texture | null, sunRidge?: Texture | null, seaSlopeVar?: number, lit2?: Texture | null): void;
@@ -759,7 +759,7 @@ export interface VolumetricScene {
   /** 노출 방식. 'metered' 화면 평균 휘도 측광(기본) · 'table' 해 고도 표만 · 'manual' 고정(ev 는 MANUAL_EXPOSURE_BASE 기준 EV). */
   setExposureMode(mode: 'metered' | 'table' | 'manual', ev?: number): void;
   setResolutionScale(s: number): void;
-  /** §169 지금 실제로 쓰는 구름 해상도 배율(takram resolutionScale) — 성능 표시용. */
+  /** §169 지금 실제로 쓰는 구름 해상도 배율(legacy resolutionScale) — 성능 표시용. */
   resolutionScale(): number;
   /** 손잡이를 바꾸고 지금 장면에 다시 겁니다. */
   /** 옵션을 바꿉니다. reapply=false 면 장면을 다시 걸지 않습니다(호출자가 setSceneAsync 로 다시 만듦 — §130 흐름 날씨는 동기로 만들면 수 초 멈춤). */
@@ -796,7 +796,7 @@ export interface VolumetricScene {
   tsunBuildInput(): TsunBuildInput | null;
   /** 진단용 — 하네스에서만 씁니다. */
   debug: { clouds: NativeCloudState; toneMapping: ToneMappingEffect };
-  /** §128 대기 표가 파장 15개(분광 휘도)인지 — false 면 takram 3파장. */
+  /** §128 대기 표가 파장 15개(분광 휘도)인지 — false 면 legacy 3파장. */
   readonly spectral: boolean;
 }
 

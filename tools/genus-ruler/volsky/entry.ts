@@ -37,11 +37,11 @@ type Job = {
   alphaMin?: number;
   /** 표시 곡선 바꾸기(postprocessing ToneMappingMode 번호) — 진단용 */
   tone?: number;
-  /** §137 D1 진단: takram 하늘빛·지면 반사 몫 배율(기본 1 = 손대지 않음). 잡마다 기본값으로 되돌립니다. */
+  /** §137 D1 진단: legacy 하늘빛·지면 반사 몫 배율(기본 1 = 손대지 않음). 잡마다 기본값으로 되돌립니다. */
   fill?: { skyLightScale?: number; groundBounceScale?: number };
   /** §138 노출 배율 — 장면 노출(input.exposure 또는 해 고도의 autoExposure)에 곱합니다. 후보 모두에 같은 값(RULER-physics3 §3). 기본 1. */
   exposureScale?: number;
-  /** §140 조명 진단: takram CloudsEffect 속성 덮어쓰기(powderScale 등). 잡마다 이전 잡의 덮어쓰기를 원래 값으로 되돌린 뒤 적용. */
+  /** §140 조명 진단: legacy CloudsEffect 속성 덮어쓰기(powderScale 등). 잡마다 이전 잡의 덮어쓰기를 원래 값으로 되돌린 뒤 적용. */
   clouds?: Record<string, number>;
   /** §140 조명 진단: 시간 해상 셰이더 균일변수(varianceGamma·temporalAlpha 등) 덮어쓰기 — 잡마다 원래 값으로 되돌린 뒤 적용. */
   resolve?: Record<string, number>;
@@ -158,7 +158,7 @@ const show = (tex: Texture, mode: number) => {
       cloudEngine: 'custom',
       genus: true, coverRemap: true, weatherLod: null, shadowMinSunDeg: 12, sunMarch: [6, 250, 1.6], accurateSunBelowDeg: null, maxRayKm: null,
       flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2,
-      flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: true, physics: false, physicsIce: false, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macroGrad: false, billow: false, farSun: false, cloudAirShade: true, moonLight: true, takramSun: 'auto', takramSunLite: 'auto',
+      flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: true, physics: false, physicsIce: false, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macroGrad: false, billow: false, farSun: false, cloudAirShade: true, moonLight: true, legacySun: 'auto', legacySunLite: 'auto',
     };
     (window as unknown as Record<string, unknown>).__job = async (job: Job) => {
       // §grain 앞 grain 잡이 남긴 비용 변형·화소 오프셋만 되돌림(grain 잡이 없던 페이지에서는 아무것도 하지 않음).
@@ -249,7 +249,7 @@ const show = (tex: Texture, mode: number) => {
         for (let i = 0; i < frames; i++) vol.render(1 / 60);
         return { scene: vol.lastScene(), rgb: canvas.toDataURL('image/png') };
       }
-      // 앞 잡의 GL 오류(예: Takram CloudsResolveMaterial 컴파일 실패)가 다음 잡으로 누수되지 않게 큐를 비움.
+      // 앞 잡의 GL 오류(예: Legacy CloudsResolveMaterial 컴파일 실패)가 다음 잡으로 누수되지 않게 큐를 비움.
       while (g.getError() !== 0) { /* drain prior GL errors */ }
       // 오프스크린 HalfFloat FBO(outTex)를 기본 캔버스 1×1 픽셀에 샘플링한 뒤 finish + readPixels 해야
       // ANGLE Metal 이 실제 오프스크린 GPU 렌더 완료까지 정확히 대기합니다(단순 null readPixels 는 미완료 조기 반환).
@@ -342,7 +342,7 @@ const show = (tex: Texture, mode: number) => {
         nav.appendChild(ba);
       }
       jobList.forEach((it, idx) => {
-        if (!it || (!/^takramSun/.test(it.name) && idx !== curIdx)) return;
+        if (!it || (!/^legacySun/.test(it.name) && idx !== curIdx)) return;
         const a = document.createElement('a');
         const u = new URL(location.href);
         u.searchParams.delete('bench');
@@ -392,7 +392,7 @@ const show = (tex: Texture, mode: number) => {
           for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(prog, i)!; if (!(u.type in SZ) && u.type !== gl.FLOAT_MAT2 && u.type !== gl.INT_VEC2 && u.type !== gl.INT_VEC3 && u.type !== gl.INT_VEC4 && u.type !== gl.UNSIGNED_INT) sm.push(u.name); }
           note.textContent += `\n  샘플러: ${sm.sort().join(',')}`;
           const fnv = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16); };
-          for (const sh of gl.getAttachedShaders(prog) ?? []) { const src = gl.getShaderSource(sh) ?? ''; if (gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER) (window as unknown as { __fragSrc: string }).__fragSrc = src; note.textContent += `\n  셰이더 ${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? '조각' : '정점'} 길이 ${src.length} 해시 ${fnv(src)}${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? ` · takramSunLite:${src.includes('vec4 gSunDl') ? 'ON' : 'OFF'}` : ''}`; }
+          for (const sh of gl.getAttachedShaders(prog) ?? []) { const src = gl.getShaderSource(sh) ?? ''; if (gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER) (window as unknown as { __fragSrc: string }).__fragSrc = src; note.textContent += `\n  셰이더 ${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? '조각' : '정점'} 길이 ${src.length} 해시 ${fnv(src)}${gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? ` · legacySunLite:${src.includes('vec4 gSunDl') ? 'ON' : 'OFF'}` : ''}`; }
           gl.useProgram(prog);
           for (const name of ['genusDebugView', 'genusOn', 'genusSkyPhys', 'genusDeckOn', 'genusBeamTransmittance', 'genusThru', 'genusSunTopN', 'genusSunMaxM', 'maxIterationCountToSun', 'minSecondaryStepSize', 'secondaryStepScale', 'minLayerHeights', 'maxLayerHeights', 'densityScales', 'bottomRadius', 'maxHeight', 'farOn', 'genusPlanar', 'genusTileM', 'scatteringCoefficient', 'absorptionCoefficient']) {
             const loc = gl.getUniformLocation(prog, name);

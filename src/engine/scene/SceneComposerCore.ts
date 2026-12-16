@@ -89,7 +89,7 @@ export const LAYER_SOFT_CLOUD_BELOW = 6;
 export const LAYER_TERRAIN_DIST = 7;
 /**
  * **지형 빛 판** (§129) — 볼륨 하늘이 켜졌을 때만 씁니다. 지형의 쌍둥이 메시(`TerrainField.litMesh`)가 화소마다
- * 알베도(선형 rgb)와 햇빛 몫(a = ndl × 산·구름 그림자)을 적고, 볼륨 하늘(takram)이 그 위에 해·하늘 조도와 대기 원근,
+ * 알베도(선형 rgb)와 햇빛 몫(a = ndl × 산·구름 그림자)을 적고, 볼륨 하늘(legacy)이 그 위에 해·하늘 조도와 대기 원근,
  * 하늘과 같은 노출·표시 곡선을 입혀 지형 화소를 통째로 칠합니다. 거리 판처럼 화면에 직접 그리지 않습니다.
  */
 export const LAYER_TERRAIN_LIT = 8;
@@ -330,7 +330,7 @@ export interface SceneComposerHandle {
   setTerrainDistance: (on: boolean) => void;
   setTerrainScale?: (scale: number) => void;
   /**
-   * §126.7 — 하늘 층을 밖에서 그린 텍스처(takram 볼륨 하늘+구름, **선형** 색 — 합성기가 sRGB 로 부호화, §127)로 바꿉니다. null 이면 하늘돔.
+   * §126.7 — 하늘 층을 밖에서 그린 텍스처(legacy 볼륨 하늘+구름, **선형** 색 — 합성기가 sRGB 로 부호화, §127)로 바꿉니다. null 이면 하늘돔.
    * 켜져 있으면 LAYER_SOFT_SKY 를 그리지 않고 이 텍스처를 배경으로 깝니다(구름 슬랩 층은 호출자가 숨깁니다).
    */
   setExternalSky: (tex: THREE.Texture | null) => void;

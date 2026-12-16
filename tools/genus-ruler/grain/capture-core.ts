@@ -1,7 +1,7 @@
 /**
  * RULER-grain 캡처의 순수 함수(브라우저·three 없음) — capture.ts 가 쓰고, capture-test.mjs 가 node 에서 시험합니다.
  *
- * - BAYER: takram `bayer.ts` 의 bayerIndices(행 우선, i%4 = x, floor(i/4) = y) 그대로. 시험이 takram 원문과 대조합니다.
+ * - BAYER: legacy `bayer.ts` 의 bayerIndices(행 우선, i%4 = x, floor(i/4) = y) 그대로. 시험이 legacy 원문과 대조합니다.
  *   프레임 f 에서 1/4 해상도 구름 패스 텍셀 (X, Y) 는 구름 버퍼 텍셀 (4X + bx, 4Y + by) 의 표본입니다(bayerIndex(bx, by) = f % 16).
  *   cloudsResolve.frag 의 갱신 판정 bayerIndices[x%4][y%4] == frame%16 과 같은 표(GLSL 은 열 우선 ivec4[x][y]).
  * - 반정밀도 해독 표(65536), 반정밀도 부호화, 무게 없는 누적기(합·제곱합 Float64), base64(덩어리).
@@ -104,7 +104,7 @@ export function toBase64(bytes: Uint8Array): string {
   return typeof btoa === 'function' ? btoa(s) : Buffer.from(s, 'binary').toString('base64');
 }
 
-/** takram 백색 잡음 LCG(volumetricScene.ts makeWhiteNoise3D 와 같은 식) — 씨앗만 바꿔 같은 크기 배열을 채웁니다. */
+/** legacy 백색 잡음 LCG(volumetricScene.ts makeWhiteNoise3D 와 같은 식) — 씨앗만 바꿔 같은 크기 배열을 채웁니다. */
 export function fillWhiteNoise(data: Uint8Array, seed: number): void {
   let s = seed >>> 0;
   for (let i = 0; i < data.length; i++) { s = (s * 1664525 + 1013904223) >>> 0; data[i] = s >>> 24; }

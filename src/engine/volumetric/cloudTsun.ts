@@ -45,7 +45,7 @@
  *       ② τ_c 표 hf 7 마디(U4h) · ③ 행진 끝 = jitter 없는 Σ 걸음(H_REACH) · ④ 아치 블록 네 조각 · ⑤ REF 의 너머·T_top 행진 mip 0(R1) ·
  *       ⑦ μ0 < 0 이면 T_top 을 가장 낮은 조각에서 · ⑧ 아치 캐시 sin(dip) 다시 맞춤 · ⑨ float(max(n, 1)) · ⑪ REF 끝 = 밀도 있는 레인 꼭대기 ·
  *       ⑫ 아치 옥타브 정적 단언. ⑥ 은 WP1 시험 U1g(fixture-test.mjs), ⑩(지구 그림자 경계를 걸친 조각)은 부호화를 바꾸지 않고 U2g 에서 따로 보고 —
- *       선형 필터가 부호 표지를 섞어 버리고, 표본 자신의 지구 그림자는 takram 표본별 해 조도가 이미 셈.
+ *       선형 필터가 부호 표지를 섞어 버리고, 표본 자신의 지구 그림자는 legacy 표본별 해 조도가 이미 셈.
  *
  * 끄면(tsun 0 — 기본): 셰이더 글자(구름 조각·정점·그림자·대기·합친 효과)·균일변수·define 이 이 파일이 없던 트리와 바이트 같고 텍스처를 만들지 않음
  * (tools/shader-preview/verify-tsun-shader.js). 켜도 해 > shadowMinSunDeg 면 C0ps(accurateSunBelowDeg 12) 글자와 같음(U4g).
@@ -119,7 +119,7 @@ export function validateTsunOptions(o: TsunOptions & { genus: boolean; diffuse: 
  * low·medium 은 이때 irradiance_texture 가 하나 늘어남). [computed: verify-tsun-shader.js U0a — 만든 글자를 define 으로 전처리하고 main 에서
  * 닿는 함수의 texture 계열 호출을 따라간 정적 분석(§177.6 h 의 samplers.py 를 옮김). 끈 상태(낮 low) 12 · 13 · 15 는 그 분석과 같음.]
  * 정적 분석이라 컴파일러의 죽은 코드 제거를 못 봅니다 — 실제 활성 수는 B1 에서 gl.getProgramParameter(ACTIVE_UNIFORMS)로 (eng m6).
- * §181 고침: 앱·하네스·CPU 모두 합친 산란(takram 생성기 기본 combinedScattering)이라 single_mie_scattering_texture 는 읽히지 않고
+ * §181 고침: 앱·하네스·CPU 모두 합친 산란(legacy 생성기 기본 combinedScattering)이라 single_mie_scattering_texture 는 읽히지 않고
  * 함수 인자로만 넘어가는데, ANGLE(Chrome·SwiftShader)은 그것도 활성으로 셈. [measured: GPU 창 B1 C0ps 14 · 15 · 16, 2026-10-31]
  * 그래서 이 값 = 읽는 샘플러 분석 + 1(verify-tsun-shader U0a 의 ANGLE 식 셈과 같음). 그 샘플러를 지우는 드라이버에서는 1 많게 잡혀
  * 한도를 하나 일찍 거부함(안전한 쪽). high 에서 T_sun 을 켜면 17 이라 WebGL2 최소 16 을 넘음(한도를 모르면 하네스가 거부).
@@ -168,7 +168,7 @@ export const ARCH_GL2 = [(3 - Math.sqrt(3)) / 6, (3 + Math.sqrt(3)) / 6] as cons
 export const ARCH_AZ_DEG = [-20, 0, 20] as const;
 export const ARCH_AZ_WIDTH_DEG = 20;
 /**
- * 아치 옥타브 수 — takram approximateMultipleScattering 의 MULTI_SCATTERING_OCTAVES(qualityPresets.ts: 모든 단계 8)와 같아야 함. 글자에 정적
+ * 아치 옥타브 수 — legacy approximateMultipleScattering 의 MULTI_SCATTERING_OCTAVES(qualityPresets.ts: 모든 단계 8)와 같아야 함. 글자에 정적
  * 단언(#if … #error)을 넣어 다르면 컴파일 실패(§179 고침, 검토 물리 12).
  */
 export const ARCH_OCTAVES = 8;

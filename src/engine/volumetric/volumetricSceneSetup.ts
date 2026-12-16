@@ -11,7 +11,7 @@ import { NativeAerialPerspectiveEffect, NativeCloudState, radians } from '../atm
 import { sharedWaveCpuCache, touchWaveCpuCache, WAVE_CACHE_SIZE, waveCpuEntryToField, waveFieldToCpuEntry, writeWaveDiskCache, type MacroBand } from './volumetricCache';
 import { patchAerialAtmosphereEffect, patchCloudsDepthAndLod } from './volumetricShaders';
 import { renderAtmosphere } from './spectralAtmosphere';
-import { setGenusDebugView, setGenusDiff3D, setGenusLight, setTakramSunLite, setGenusDiffuse, setGenusPhysics, setGrainKnobs, setLightingFix, withDeferredVariantRefresh } from './cloudGenusShaders';
+import { setGenusDebugView, setGenusDiff3D, setGenusLight, setLegacySunLite, setGenusDiffuse, setGenusPhysics, setGrainKnobs, setLightingFix, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
@@ -138,7 +138,7 @@ export async function runVolStage0(c: VolC0) {
   // three.js의 readRenderTargetPixelsAsync는 WebGL2 PBO를 사용해 gl.readPixels(..., 0) 및 fenceSync를 호출합니다.
   // expo-gl은 PBO offset 인자(ARG(6) Object 기대)와 fenceSync를 지원하지 않아 JSI에서
   // "Value is a number, expected an object" 예외가 발생합니다.
-  // takram 대기 생성기의 CPU 픽셀 데이터(userData.imageData)는 GPU 셰이더 샘플러를 쓰는
+  // legacy 대기 생성기의 CPU 픽셀 데이터(userData.imageData)는 GPU 셰이더 샘플러를 쓰는
   // CloudsEffect/AerialPerspectiveEffect에서 전혀 쓰이지 않으므로, 버퍼를 즉시 반환하여 통과시킵니다.
   if (renderer.readRenderTargetPixelsAsync) {
     renderer.readRenderTargetPixelsAsync = async function (
@@ -240,9 +240,9 @@ const ckpt = (label: string) => {
   vst.farSunDirtyWhileInteracting = false;
   vst.savedAccumResScale = null;
   vst.activeBillowOn = false;
-  // Adreno 840 실측(2026-12-02): takramSunLite 4걸음 [4, 160, 2.0](총 600m) = 16.1ms/f, 3걸음 [3, 210, 2.3](총 601m) = 15.9ms/f.
-  const TAKRAM_SUN_LITE_MARCH: readonly [number, number, number] = [4, 160, 2.0];
-  const TAKRAM_SUN_LITE_INTERACT: readonly [number, number, number] = [3, 210, 2.3];
+  // Adreno 840 실측(2026-12-02): legacySunLite 4걸음 [4, 160, 2.0](총 600m) = 16.1ms/f, 3걸음 [3, 210, 2.3](총 601m) = 15.9ms/f.
+  const LEGACY_SUN_LITE_MARCH: readonly [number, number, number] = [4, 160, 2.0];
+  const LEGACY_SUN_LITE_INTERACT: readonly [number, number, number] = [3, 210, 2.3];
   vst.gpuGuardLevel = 0;
   const syncBillowInteractionUniform = () => {
     for (const m of [clouds.cloudsPass.currentMaterial, clouds.shadowPass.currentMaterial]) {
@@ -260,15 +260,15 @@ const ckpt = (label: string) => {
     const guardScale = vst.gpuGuardLevel === 2 ? 0.50 : vst.gpuGuardLevel === 1 ? 0.72 : 1.0;
     clouds.clouds.maxIterationCount = Math.max(32, Math.round(vst.baseMaxIter * elScale * altScale * interactScale * accumScale * guardScale));
   };
-  /** §25 물리 빛이 켜졌는가(종류 모형 필요). 켜지면 takram 의 짧은 해 쪽 행진은 0 걸음(셰이더의 genusMarchSun 이 대신). */
+  /** §25 물리 빛이 켜졌는가(종류 모형 필요). 켜지면 legacy 의 짧은 해 쪽 행진은 0 걸음(셰이더의 genusMarchSun 이 대신). */
   const physLight = () => opt.cloudLight === 'physical' && opt.genus;
-  /** Adreno GPU 인가(takramSun 'auto'). expo-gl 은 WEBGL_debug_renderer_info 가 없어도 RENDERER 가 기기 이름을 줌. */
+  /** Adreno GPU 인가(legacySun 'auto'). expo-gl 은 WEBGL_debug_renderer_info 가 없어도 RENDERER 가 기기 이름을 줌. */
   const isAdreno = (() => { try { return /adreno/i.test(readCapabilities(renderer.getContext() as WebGL2RenderingContext).renderer); } catch { return false; } })();
-  const takramSun = () => opt.takramSun === true || (opt.takramSun === 'auto' && isAdreno);
-  const takramSunLite = () => opt.takramSunLite === true || (opt.takramSunLite === 'auto' && takramSun());
+  const legacySun = () => opt.legacySun === true || (opt.legacySun === 'auto' && isAdreno);
+  const legacySunLite = () => opt.legacySunLite === true || (opt.legacySunLite === 'auto' && legacySun());
   const resolvedSunMarch = (): [number, number, number] | null => {
-    if (takramSunLite() && opt.takramSunLite === 'auto' && (!opt.sunMarch || opt.sunMarch[0] > TAKRAM_SUN_LITE_MARCH[0])) {
-      return [...TAKRAM_SUN_LITE_MARCH];
+    if (legacySunLite() && opt.legacySunLite === 'auto' && (!opt.sunMarch || opt.sunMarch[0] > LEGACY_SUN_LITE_MARCH[0])) {
+      return [...LEGACY_SUN_LITE_MARCH];
     }
     return opt.sunMarch ? [...opt.sunMarch] : null;
   };
@@ -280,7 +280,7 @@ const ckpt = (label: string) => {
   const bakeActive = () => bakeEnabled && vst.bakeReady && opt.cloudLight === 'physical' && opt.genus && !clouds.lightShafts;
   const applySunMarch = () => {
     if (bakeEnabled && physLight()) { clouds.clouds.maxIterationCountToSun = 0; return; }
-    if (physLight() && !takramSun()) { clouds.clouds.maxIterationCountToSun = 0; return; }
+    if (physLight() && !legacySun()) { clouds.clouds.maxIterationCountToSun = 0; return; }
     const m = resolvedSunMarch();
     if (!m) {
       if (baseMarch.n > 0) {   // 품질 단계 기본값으로 되돌림
@@ -291,9 +291,9 @@ const ckpt = (label: string) => {
       return;
     }
     if (vst.gpuGuardLevel > 0 && m[0] > 3) {
-      clouds.clouds.maxIterationCountToSun = TAKRAM_SUN_LITE_INTERACT[0];
-      clouds.clouds.minSecondaryStepSize = TAKRAM_SUN_LITE_INTERACT[1];
-      clouds.clouds.secondaryStepScale = TAKRAM_SUN_LITE_INTERACT[2];
+      clouds.clouds.maxIterationCountToSun = LEGACY_SUN_LITE_INTERACT[0];
+      clouds.clouds.minSecondaryStepSize = LEGACY_SUN_LITE_INTERACT[1];
+      clouds.clouds.secondaryStepScale = LEGACY_SUN_LITE_INTERACT[2];
       return;
     }
     clouds.clouds.maxIterationCountToSun = m[0];
@@ -306,12 +306,12 @@ const ckpt = (label: string) => {
     if (vst.isInteracting || highAlt || vst.gpuGuardLevel > 0) {
       const baseScale = vst.isInteracting && highAlt ? 2.1 : highAlt ? 1.5 : vst.isInteracting ? 1.6 : 1.0;
       clouds.clouds.minStepSize = Math.round(vst.baseMinStepSize * stepMul * baseScale * guardStepScale);
-      if ((bakeEnabled && physLight()) || (physLight() && !takramSun())) {
+      if ((bakeEnabled && physLight()) || (physLight() && !legacySun())) {
         clouds.clouds.maxIterationCountToSun = 0;
-      } else if (takramSunLite() && (vst.isInteracting || vst.gpuGuardLevel > 0)) {
-        clouds.clouds.maxIterationCountToSun = TAKRAM_SUN_LITE_INTERACT[0];
-        clouds.clouds.minSecondaryStepSize = TAKRAM_SUN_LITE_INTERACT[1];
-        clouds.clouds.secondaryStepScale = TAKRAM_SUN_LITE_INTERACT[2];
+      } else if (legacySunLite() && (vst.isInteracting || vst.gpuGuardLevel > 0)) {
+        clouds.clouds.maxIterationCountToSun = LEGACY_SUN_LITE_INTERACT[0];
+        clouds.clouds.minSecondaryStepSize = LEGACY_SUN_LITE_INTERACT[1];
+        clouds.clouds.secondaryStepScale = LEGACY_SUN_LITE_INTERACT[2];
       } else {
         const m = resolvedSunMarch();
         clouds.clouds.maxIterationCountToSun = Math.max(3, Math.round((m ? m[0] : (baseMarch.n || 6)) * (vst.isInteracting ? 0.5 : 0.75)));
@@ -453,7 +453,7 @@ const ckpt = (label: string) => {
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('cloudAlphaOut')!.value = on ? 1 : 0;
   };
   ckpt('셰이더 패치 전');
-  // 자체 2패스 볼륨 구름 엔진(customCloudPass) 전용 모드: Takram GLSL 문자열 패치 생략.
+  // 자체 2패스 볼륨 구름 엔진(customCloudPass) 전용 모드: Legacy GLSL 문자열 패치 생략.
   vst.farCover = null;
   vst.farMap = null;
   const farSunTexPool = new Map<number, DataTexture>();
@@ -471,7 +471,7 @@ const ckpt = (label: string) => {
   const gpuGroundShadow = createGpuGroundShadow(renderer, 96);
   // 256×256 (2×2 아틀라스, 층당 128×128) GPU 핑퐁 FBO 근거리 구름 생성·성장 PDE 솔버
   const gpuCloudGrowthSim = createGpuCloudGrowthSim(renderer, 256);
-  // 1~3단계 자체 모바일 최적화 2패스 볼륨 구름 렌더러 (Takram 기본 모드에서는 1×1 휴면 상태로 VRAM 절감)
+  // 1~3단계 자체 모바일 최적화 2패스 볼륨 구름 렌더러 (Legacy 기본 모드에서는 1×1 휴면 상태로 VRAM 절감)
   const customCloudPass = createCustomCloudPass(width, height, clouds.resolutionScale, opt.cloudEngine === 'custom');
   vst.refineToken = 0;
   vst.refineTimer = null;
@@ -713,23 +713,23 @@ const ckpt = (label: string) => {
   // 예전 patchCellShader 가 걸던 세포·가장자리 잡음 타일(RGB 세포 · A 가장자리) — 네이티브 재질은 null 로 시작하므로 직접 연결합니다.
   (clouds.cloudsPass.currentMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms.noiseTile.value = noiseTile();
   /** §25 물리 빛 균일변수. 끌기 중에는 해 쪽 걸음을 6 으로. */
-  /** 시간 업스케일 표본 누적을 지금 쓰는지(`setCloudAccumActive`). 꺼져 있으면 takram 그대로. */
+  /** 시간 업스케일 표본 누적을 지금 쓰는지(`setCloudAccumActive`). 꺼져 있으면 legacy 그대로. */
   vst.accumActive = false;
   function applyCloudLight(): void {
-    // 그늘 하늘빛(skyPhys): 2026-11-25 단위 오류(takram 하늘 조도 = 평면 × 2π)를 고쳐 다시 켬(계획 문서 §25.5 · §25.6).
-    const light = physLight() ? { sunTopN: takramSun() || bakeEnabled ? 0 : opt.debugSunTopN ?? (vst.isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
+    // 그늘 하늘빛(skyPhys): 2026-11-25 단위 오류(legacy 하늘 조도 = 평면 × 2π)를 고쳐 다시 켬(계획 문서 §25.5 · §25.6).
+    const light = physLight() ? { sunTopN: legacySun() || bakeEnabled ? 0 : opt.debugSunTopN ?? (vst.isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
     if (light && light.sunTopN > 0 && vst.gpuGuardLevel > 0) light.sunTopN = Math.min(light.sunTopN, vst.gpuGuardLevel === 2 ? 4 : 5);
     for (const m of genusMats) setGenusLight(m, light);
-    setTakramSunLite(clouds.cloudsPass.currentMaterial as never, !bakeEnabled && takramSunLite());
+    setLegacySunLite(clouds.cloudsPass.currentMaterial as never, !bakeEnabled && legacySunLite());
     for (const m of genusMats) setGenusDebugView(m, opt.cloudDebugView);
     for (const m of genusMats) setGenusDiff3D(m, opt.cloudDiffuse3d);
-    // §26 가장자리 거칠기(종류 모형이 켜진 경우만 — 끄면 takram 그대로).
+    // §26 가장자리 거칠기(종류 모형이 켜진 경우만 — 끄면 legacy 그대로).
     for (const m of genusMats) setEdgeRough(m as never, opt.genus ? opt.edgeRough : 0);
     const rmU = (clouds.cloudsPass.resolveMaterial as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
     // 누적은 가만히 있을 때(다듬기 중)만 — 움직이는 동안 섞으면 구름이 일렁이고 끌립니다(기기, 2026-11-26).
     if (rmU.cloudAccum) rmU.cloudAccum.value = vst.accumActive ? Math.max(0.02, Math.min(1, opt.cloudAccum)) : 1;
   }
-  const ensureTakramShadowPatched = (_syncFromClouds = true) => {};
+  const ensureLegacyShadowPatched = (_syncFromClouds = true) => {};
   // §178 조명 결함 고침 — 구름 패스 조각 셰이더는 cloudGenus 변형(setLightingFix, 원문 기억)이, 정점 셰이더와 대기 효과는 여기서 붙든 원문에서
   // 다시 만듭니다. 끄면 세 글자 모두 고치기 전과 바이트가 같습니다(verify-lighting-fixes.js).
   const cloudVert = clouds.cloudsPass.currentMaterial as unknown as { vertexShader: string; needsUpdate: boolean };
@@ -755,6 +755,6 @@ const ckpt = (label: string) => {
   });
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, TAKRAM_SUN_LITE_MARCH, TAKRAM_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, takramSun, takramSunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, AIR_OPACITY, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, gpuWeatherSim, gpuWeatherTile, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, ensureTakramShadowPatched, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
+  return { opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, LEGACY_SUN_LITE_MARCH, LEGACY_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, legacySun, legacySunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, AIR_OPACITY, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, gpuWeatherSim, gpuWeatherTile, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, ensureLegacyShadowPatched, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
 }
 export type VolC1 = VolC0 & Awaited<ReturnType<typeof runVolStage0>>;

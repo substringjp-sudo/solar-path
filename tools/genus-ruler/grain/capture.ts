@@ -107,7 +107,7 @@ vec4 skyDenoise(sampler2D tex, vec2 uv, vec2 texSize){
 /**
  * 비용 변형(RULER-grain §2.4) — 하네스만, cost·reference(capFrames) 잡에서만. 앵커는 살아 있는 구름 패스 글자에서 **정확히 한 번** 나와야 하고
  * 아니면 throw(조용히 엉뚱한 셈이 되지 않게). 다음 잡 시작(restore)에서 글자·define 을 되돌립니다(setScene 의 refreshVariant 도 base 로 되돌림).
- * 출력: R = 1차 날씨 표본 x(takram sampleCount.x), G = 모양 fetch 전부(1차 + 2차, 두 sampleMedia 오버로드 모두), B = 2차 행진 걸음
+ * 출력: R = 1차 날씨 표본 x(legacy sampleCount.x), G = 모양 fetch 전부(1차 + 2차, 두 sampleMedia 오버로드 모두), B = 2차 행진 걸음
  * (marchOpticalDepth — 해·땅; 걸음마다 날씨 1 + 모양 1), A = 1차 행진이 반복 상한에서 끝남(T > minTransmittance, 광선 안) 0/1.
  */
 export const COST_PATCH: [string, string][] = [
@@ -133,7 +133,7 @@ export function applyCostPatch(text: string): string {
   return t;
 }
 
-/** takram 이 cloudLayers 에서 매 프레임 다시 채우는 층 균일변수 — grain 잡의 material 덮어쓰기로는 걸리지 않으므로 금지(RULER-grain §1.5 절차 M7). */
+/** legacy 이 cloudLayers 에서 매 프레임 다시 채우는 층 균일변수 — grain 잡의 material 덮어쓰기로는 걸리지 않으므로 금지(RULER-grain §1.5 절차 M7). */
 export const REPACKED_LAYER_UNIFORMS = ['minLayerHeights', 'maxLayerHeights', 'minIntervalHeights', 'maxIntervalHeights', 'densityScales', 'shapeAmounts',
   'shapeDetailAmounts', 'weatherExponents', 'shapeAlteringBiases', 'coverageFilterWidths', 'densityProfile'];
 export function checkGrainMaterial(material: AnyRec | undefined): void {

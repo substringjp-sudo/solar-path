@@ -200,7 +200,7 @@ void main() {
 export const SUN_SHADOW_RANGE_M = 4096;
 /**
  * §129 해 쪽 능선 굽기(SUN_SHADOW_BAKE_FRAG 한 화소)를 다른 셰이더가 읽는 함수 — 지형 셰이더의 sunRidgeZD 와 같은 부호화.
- * 볼륨 하늘(takram 대기 원근)이 지형 그림자 속 공기의 길이를 구하는 데 씁니다. 반환: (눈 위 꼭대기 높이 m, 수평 거리 m).
+ * 볼륨 하늘(legacy 대기 원근)이 지형 그림자 속 공기의 길이를 구하는 데 씁니다. 반환: (눈 위 꼭대기 높이 m, 수평 거리 m).
  */
 export const SUN_RIDGE_DECODE_GLSL = /* glsl */ `
 vec2 sunRidgeZDFrom(sampler2D t0) {
@@ -1493,7 +1493,7 @@ void main() {
   float litOut = clamp(litFactor * microDirect * (1.0 + voxelGrain * 0.03 * voxelPaveScale), 0.0, 1.0);
 
   // ── 하늘빛 몫: 지평선 가림(AO) × 사면 방향(반구) × Micro Cavity AO × 수관/암반/설원 포획률 ──
-  // 수평면이 받는 하늘 조도(takram) 에 곱합니다. 직달이 구름에 가려진 날 땅의 형태를 보여 주는 것은 이것뿐입니다.
+  // 수평면이 받는 하늘 조도(legacy) 에 곱합니다. 직달이 구름에 가려진 날 땅의 형태를 보여 주는 것은 이것뿐입니다.
   // 야간에는 사면 방위(uCityDirXZ 기준)와 능선 볼록도(convex) 차이를 더해 달이 없는 밤에도 산 능선·계곡 음영이 살도록 합니다.
   float nightAzW = smoothstep(2.0, -6.0, uSunAltDeg) * smoothstep(0.05, 0.35, slope) * (1.0 - paveAny);
   vec2 cDirT = normalize(uCityDirXZ + vec2(1e-5));
@@ -2057,7 +2057,7 @@ void main() {
 `;
 
 /**
- * §129 볼륨 하늘에서 지형 빛 판이 쓰는 알베도(선형). takram 의 물리 조명(해·하늘 조도 × 같은 노출 · ACES)을 받으므로
+ * §129 볼륨 하늘에서 지형 빛 판이 쓰는 알베도(선형). legacy 의 물리 조명(해·하늘 조도 × 같은 노출 · ACES)을 받으므로
  * 이전 대기 모형의 표시 곡선에 맞춘 값(흙 0.22, 0.17, 0.13)이 아니라 실제 땅의 가시광 알베도여야 합니다 —
  * tools/genus-ruler/genus/RULER-terrain-lit.md(Commons 사진 260장의 땅/하늘 밝기·색) 2회차 A4 — 두 낮 장면 땅/하늘 0.52·0.32
  * (사진 사분위 0.10~0.53), G/R 1.06, B/R 0.74. 이전 값은 낮 땅이 하늘의 1.8배로 마른 흙처럼 빛났습니다. 하네스가 고르려고 바꿀 수 있게 객체로 둡니다.

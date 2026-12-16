@@ -8,12 +8,12 @@
  *
  * 지금 하늘은 층마다 두께 한 장을 그리는 2.5D 판(CloudSlab)이라 아래에서 본 "흰 꼭대기·잿빛 밑동"을 원리적으로
  * 못 그립니다(§122, 가나자와 10/03). 업계 표준인 미리 계산한 대기(Bruneton) + 볼륨 레이마칭 구름을
- * three.js 로 구현한 takram three-geospatial 을 **휴대폰(expo-gl)에서** 돌릴 수 있는지 재려는 판입니다.
+ * three.js 로 구현한 legacy three-geospatial 을 **휴대폰(expo-gl)에서** 돌릴 수 있는지 재려는 판입니다.
  *
  * 앱 용량을 늘리지 않으려고 자산 파일을 싣지 않습니다:
  *  - 대기 표(25MB)는 기기 GPU 에서 PrecomputedTexturesGenerator 로 만듭니다 — float 렌더 타깃이 되는지가
  *    그 자체로 시험입니다.
- *  - 구름 모양·잔모양·난류는 takram 의 절차 텍스처로, 지역 날씨는 여기서 잡음으로 만듭니다.
+ *  - 구름 모양·잔모양·난류는 legacy 의 절차 텍스처로, 지역 날씨는 여기서 잡음으로 만듭니다.
  *  - 시공간 청색 잡음(STBN, 1MB)은 백색 잡음으로 대신합니다(조금 더 거칩니다).
  *
  * 하네스(웹)와 앱이 같은 이 파일을 씁니다.
@@ -51,7 +51,7 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { uToneChroma, uToneSunAlt, meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkTakramBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, gpuWeatherTile, renderGroundCloudShadow, gpuGroundShadow, gpuFarSun, gpuCloudGrowthSim, customCloudPass, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { uToneChroma, uToneSunAlt, meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkLegacyBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, gpuWeatherTile, renderGroundCloudShadow, gpuGroundShadow, gpuFarSun, gpuCloudGrowthSim, customCloudPass, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
   /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
   const syncMeterMirror = () => {
     if (!exposureMeter.gpu) return;
@@ -115,7 +115,7 @@ export async function createVolumetricScene(
       clouds.shadow.temporalPass = active ? false : opt.shadowTemporal;
       if (opt.cloudEngine === 'custom') {
         customCloudPass.setSize(vst.viewW, vst.viewH, clouds.resolutionScale);
-        shrinkTakramBuffers();
+        shrinkLegacyBuffers();
       }
       if (active) applyPrimaryMarch();
       updateLod();
@@ -167,7 +167,7 @@ export async function createVolumetricScene(
       // §179 T_sun 이 켜져 있으면 새 단계의 샘플러 한도를 바꾸기 전에 점검(넘으면 throw — 상태를 바꾸지 않음).
       if (opt.tsun === 1) checkTsunSamplerBudget(q, maxTextureUnits());
       vst.curQuality = q;
-      // §169 takram 품질 단계는 resolutionScale 까지 1 로 덮어씁니다. 하늘 화면은 해상도를 품질 다음에 다시 걸지 않아
+      // §169 legacy 품질 단계는 resolutionScale 까지 1 로 덮어씁니다. 하늘 화면은 해상도를 품질 다음에 다시 걸지 않아
       // (자동 조절기가 값이 그대로면 null) 기기가 설정 0.5 대신 1.0 으로 그렸습니다 — 하네스는 품질 뒤에 해상도를 걸어 0.5.
       const res = clouds.resolutionScale;
       clouds.qualityPreset = q;
@@ -187,7 +187,7 @@ export async function createVolumetricScene(
       baseMarch.scale = clouds.clouds.secondaryStepScale;
       applyInteractionLod();
       applyTsun();
-      if (opt.cloudEngine === 'custom') shrinkTakramBuffers();
+      if (opt.cloudEngine === 'custom') shrinkLegacyBuffers();
     },
     setGpuGuardLevel: level => {
       if (vst.gpuGuardLevel === level) return;
@@ -237,7 +237,7 @@ export async function createVolumetricScene(
         }
         applyTsun();
       });
-      if (opt.cloudEngine === 'custom') shrinkTakramBuffers();
+      if (opt.cloudEngine === 'custom') shrinkLegacyBuffers();
       if (isoptChangedDetail && vst.lastInput && vst.genLayers) {
         const bp = vst.genLayers.map(L => (L?.opts as { billow?: BillowParams } | undefined)?.billow
           ?? (opt.billow && L && (L.genus === 'cu' || L.genus === 'cg' || L.genus === 'cb') ? BILLOW_DEFAULT : null));
@@ -276,7 +276,7 @@ export async function createVolumetricScene(
       const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
       au.get('groundGrain')!.value = mode;
     },
-    setResolutionScale: s => { clouds.resolutionScale = s; customCloudPass.setSize(vst.viewW, vst.viewH, s); if (opt.cloudEngine === 'custom') shrinkTakramBuffers(); updateLod(); },
+    setResolutionScale: s => { clouds.resolutionScale = s; customCloudPass.setSize(vst.viewW, vst.viewH, s); if (opt.cloudEngine === 'custom') shrinkLegacyBuffers(); updateLod(); },
     resolutionScale: () => clouds.resolutionScale,
     renderGroundCloudShadow: p => renderGroundCloudShadow(p),
     atmosphereLuts: () => {
@@ -492,7 +492,7 @@ export async function createVolumetricScene(
       composer.setSize(w, h);
       vst.viewW = w; vst.viewH = h;
       customCloudPass.setSize(w, h, clouds.resolutionScale);
-      if (opt.cloudEngine === 'custom') shrinkTakramBuffers();
+      if (opt.cloudEngine === 'custom') shrinkLegacyBuffers();
       updateLod();
     },
     dispose: () => {

@@ -266,7 +266,7 @@ export type CloudQualityPreset = 'low' | 'medium' | 'high';
 
 /**
  * 자체 볼륨 구름 파이프라인용 경량 상태 컨테이너.
- * 기존 Takram CloudsEffect(GPU 패스·FBO·셰이더 패치 포함)를 완전히 대체하며,
+ * 기존 Legacy CloudsEffect(GPU 패스·FBO·셰이더 패치 포함)를 완전히 대체하며,
  * GPU 비용 0으로 층 파라미터 · 품질 설정 · 공용 유니폼 저장소 역할만 수행합니다.
  */
 export class NativeCloudState {
@@ -334,7 +334,7 @@ export class NativeCloudState {
     genusTileM: { value: 24000 },
     genusPlanar: { value: 0 },
     genusOn: { value: new Vector4() },
-    // takram CloudsMaterial 기본값(1)과 같아야 합니다 — 구름 패스의 소광 단위(uExtUnit)가 여기서 나옵니다.
+    // legacy CloudsMaterial 기본값(1)과 같아야 합니다 — 구름 패스의 소광 단위(uExtUnit)가 여기서 나옵니다.
     scatteringCoefficient: { value: 1 },
     absorptionCoefficient: { value: 0 },
     shapeRepeat: { value: new Vector3(3e-4, 3e-4, 3e-4) },

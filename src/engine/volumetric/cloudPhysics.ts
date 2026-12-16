@@ -13,11 +13,11 @@
  *  - 얼음: 권운 IWC(T) = 10^(−2 + 0.05(Tc + 40)) g/m³ (Krämer 2016·Schiller 2008 현장 중앙값의 약 1.5~2 배 — 위쪽 중앙), r_eff,ice(T) = 20 + (Tc + 60) μm,
  *    β = 1.5 · IWC / (ρi · r_eff,ice). 혼합상: 얼음 비율 f(T) = 1 − ((Tc + 23)/23)² (ECMWF IFS, 0 ~ −23 °C).
  *
- * 렌더(takram)에서 층 밀도 = 날씨 밀도(0~1, 모양 잡음으로 깎임) × densityScale × densityProfile(hf). 그래서
- * densityProfile = h^(2/3) 를 takram 꼴 −A·e^(−k·hf) + b·hf + A 로 맞춘 것(RMS 0.008), densityScale = 높이마다 센 β 를 더한
+ * 렌더(legacy)에서 층 밀도 = 날씨 밀도(0~1, 모양 잡음으로 깎임) × densityScale × densityProfile(hf). 그래서
+ * densityProfile = h^(2/3) 를 legacy 꼴 −A·e^(−k·hf) + b·hf + A 로 맞춘 것(RMS 0.008), densityScale = 높이마다 센 β 를 더한
  * 기둥 광학두께(tauCore)가 0.597 · densityScale · H 와 같아지는 값입니다. 종류 봉투(patchGenusShader 의 min(1, edge·hs))가 꼭대기를
  * 깎으므로 렌더가 실제로 그리는 기둥은 더 얇습니다(tauRendered — 적운 약 0.5 배).
- * 이 단면은 takram 층 단위 값이라 구름 패스와 그림자 패스에 **똑같이** 들어갑니다.
+ * 이 단면은 legacy 층 단위 값이라 구름 패스와 그림자 패스에 **똑같이** 들어갑니다.
  *
  * 열역학 입력이 없으면 표준대기(지표 15 °C, 6.5 K/km)로 물러납니다.
  */
@@ -130,7 +130,7 @@ export const GENUS_MICRO: Record<GenusKey, GenusMicro> = {
   cs: { phase: 'ice', fAd: 0, nCm3: 0, iwcScale: 1.5, iwcCap: 0.08, halo: 1, profile: 'flat' },
 };
 
-/** h^(2/3) 를 takram DensityProfile 꼴 −A·e^(−k·hf) + b·hf + A 로 맞춘 값(hf = 1 에서 1, RMS 0.008, 평균 0.597). */
+/** h^(2/3) 를 legacy DensityProfile 꼴 −A·e^(−k·hf) + b·hf + A 로 맞춘 값(hf = 1 에서 1, RMS 0.008, 평균 0.597). */
 export const ADIABATIC_PROFILE = { A: 0.2795, k: 6.56, b: 0.7209 };
 const ADIABATIC_MEAN = ADIABATIC_PROFILE.A * (1 - (1 - Math.exp(-ADIABATIC_PROFILE.k)) / ADIABATIC_PROFILE.k) + ADIABATIC_PROFILE.b / 2;
 
@@ -199,7 +199,7 @@ export function envelopeAt(e: GenusEnvelope, hf: number): number {
 export interface LayerPhysics {
   /** 층 꼭대기(hf = 1) 소광(1/m) — CloudLayer.densityScale. 단면 × H 의 적분이 tauCore 와 같도록 맞춤 */
   betaTop: number;
-  /** takram DensityProfile(expTerm, exponent, linearTerm, constantTerm) — hf = 1 에서 1 */
+  /** legacy DensityProfile(expTerm, exponent, linearTerm, constantTerm) — hf = 1 에서 1 */
   profile: [number, number, number, number];
   /** 물리 기둥 광학두께 ∫β dz(높이마다 그 자리의 상·반지름으로) — 문헌 범위와 견주는 값 */
   tauCore: number;
@@ -209,7 +209,7 @@ export interface LayerPhysics {
   iceOptical: number;
   /** 22° 무리 세기(0~1) = 종류 무리 × 광학적 얼음 비율 */
   halo: number;
-  /** 가루 효과(takram powder) 무게 — 렌더 기둥 광학두께 1 아래는 0, 5 위는 1 */
+  /** 가루 효과(legacy powder) 무게 — 렌더 기둥 광학두께 1 아래는 0, 5 위는 1 */
   powder: number;
   /** 진단 */
   tBaseC: number; tTopC: number; pBaseHPa: number; lwcTop: number; iwcTop: number; reffLiqUm: number; reffIceUm: number;
@@ -394,7 +394,7 @@ export interface ParticleCloudState {
   effectiveG: number;
   /** 순수 육각 빙정 대비 응집 눈송이 혼합에 따른 22°·46° 햇무리 유효 비율 (0 ~ 1) */
   haloScale: number;
-  /** 가루 효과(takram powder) 가중치 (작은 물방울 1.0 → 눈송이·빙정 0.22로 감쇠해 포근한 회백색 확산) */
+  /** 가루 효과(legacy powder) 가중치 (작은 물방울 1.0 → 눈송이·빙정 0.22로 감쇠해 포근한 회백색 확산) */
   powderScale: number;
   /** 다중 산란 확산 투과(genusThru) 연속 보강량 (0 ~ 0.85) */
   thruBoost: number;

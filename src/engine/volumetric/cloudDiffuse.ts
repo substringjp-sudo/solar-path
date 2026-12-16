@@ -2,7 +2,7 @@ import { clamp01 } from '../../utils/math';
 /**
  * cloudDiffuse.ts — 구름 속 **확산광**(여러 번 산란한 햇빛 + 하늘빛)의 두-흐름 근사. three.js 없음, 순수 함수.
  *
- * §138(RULER-physics3). takram 은 표본의 빛을 "해 쪽 행진 다중 산란 근사 + 하늘빛 + 지면 반사" 로 두는데, 두꺼운 층의
+ * §138(RULER-physics3). legacy 은 표본의 빛을 "해 쪽 행진 다중 산란 근사 + 하늘빛 + 지면 반사" 로 두는데, 두꺼운 층의
  * 밑면에서 다중 산란 근사는 e^(−τ/128) 꼴로 꺼져(τ 100 에서 0.008) 밑면이 하늘빛 색(푸른 회색)이 됩니다. §126.6 의 `thru`
  * 항이 그 자리를 메웠지만 위쪽 광학두께를 표본의 **국소** 소광으로 세어 밑면 램프에서 햇빛의 1/3 을 넣었습니다(§138.0).
  *
@@ -11,10 +11,10 @@ import { clamp01 } from '../../utils/math';
  *   직접광 투과의 각 가중 K(μ0) = (3/7)(1 + 2μ0)   (van de Hulst; ∫ 2μ K dμ = 1 — 햇빛 몫에만)
  *   에너지 밀도 ∝ F↓ + F↑ 는 τ 에 선형: 꼭대기 (1 + R) = 2 − T, 밑면 T.
  *   확산장    D(x) = (2 − T)(1 − x) + T x − (충돌 전 몫),  x = τ'_above / τ'_t
- *            햇빛: 충돌 전 = e^(−τ'_above / μ0)(축척 직접광 — 전방 봉우리는 takram 다중 산란 옥타브가 맡음)
+ *            햇빛: 충돌 전 = e^(−τ'_above / μ0)(축척 직접광 — 전방 봉우리는 legacy 다중 산란 옥타브가 맡음)
  *            하늘: 충돌 전 = e^(−2 τ'_above)(반구 평균 시컨트 2)
  *   광원     J = [E_sun·μ0·K(μ0)·D_sun + E_h·D_sky] / 2π     (등방 반구 둘의 평균 복사휘도 = (F↓ + F↑)/2π; 산란 광원은 위상 적분 1 이라 J 그대로)
- *   E_h = takram skyIrradiance / 2π (runtime.glsl GetSunAndSkyScalarIrradiance 는 수평면 하늘 조도 × 2π 를 줌), E_sun = takram sunIrradiance(코사인 없음).
+ *   E_h = legacy skyIrradiance / 2π (runtime.glsl GetSunAndSkyScalarIrradiance 는 수평면 하늘 조도 × 2π 를 줌), E_sun = legacy sunIrradiance(코사인 없음).
  * 기둥 광학두께는 그림자 지도가 아니라(행진 minTransmittance 에서 τ ≈ 72 로 포화 — 검토 1) 층 단면의 **해석적 적분**으로 셉니다(§138.1).
  */
 

@@ -11,7 +11,7 @@
  *         low·medium·high × 낮 29.6°·박명 6.8°·깊은 박명 −9.8° × 변형 19(없음 · §178 고침 · 확산 1·2·3·9 · debugLightFloors · 얼음 · 얼음+가루 끔 ·
  *         물리+물리 얼음 · 뼈대 1·3 · grain 전부 · erode 1 + 화소각 · debugDensityMul · C0ps · macro 0 · shadowMinSunDeg 90 · 모두), 거시 고리 입력 켬 ·
  *         setDate 쓸기(낮 → 17:40 → −9.8° → 박명 → 낮, 앱 setOptions 키·품질 바꿈) · SkyScene3D·VolumetricProbe 길 흉내(검토 회귀 3 — rev-byte.js 를 옮김).
- *  [bundle] 앱 묶음(volumetricScene.ts 축소, three·postprocessing·takram 밖)에 하네스 글자(구축기·셰이더 글자)가 없음, 크기 차 기록(검토 회귀 1).
+ *  [bundle] 앱 묶음(volumetricScene.ts 축소, three·postprocessing·legacy 밖)에 하네스 글자(구축기·셰이더 글자)가 없음, 크기 차 기록(검토 회귀 1).
  *  [U0a] 정적 활성 샘플러 수(만든 글자를 define 으로 전처리 → main 에서 닿는 함수의 texture 계열 호출 — §177.6 h samplers.py 를 옮김):
  *         낮 끈 상태 low 12 · medium 13 · high 15 [§177.6 h], T 켬 = 그 + 1(더한 것은 gTsunTex 하나), 그림자 패스 그대로.
  *         TSUN_CLOUD_SAMPLERS 는 ANGLE 식 셈(닿는 호출에 인자로만 넘긴 샘플러도 활성) — 합친 산란이라 읽지 않는 single_mie_scattering_texture 가
@@ -473,7 +473,7 @@ function bruteInLayer(h0, sinE, hb, ht, D, R, ds = BRUTE_DS) {
   for (let s = ds / 2; s < D; s += ds) { const x = s * cosE, z = r0 + s * sinE; const h = Math.hypot(x, z) - R; if (h >= hb && h <= ht) len += ds; }
   return len;
 }
-/** 주석을 뺀 글자의 괄호 균형(takram 원문 주석에 짝 없는 괄호가 있음). */
+/** 주석을 뺀 글자의 괄호 균형(legacy 원문 주석에 짝 없는 괄호가 있음). */
 const balanced = s => { let p = 0, b = 0, c = 0; for (const ch of stripComments(s)) { if (ch === '(') p++; else if (ch === ')') p--; else if (ch === '{') b++; else if (ch === '}') b--; else if (ch === '[') c++; else if (ch === ']') c--; if (p < 0 || b < 0 || c < 0) return false; } return p === 0 && b === 0 && c === 0; };
 
 // ───────────────────────── 실행 ─────────────────────────
@@ -522,7 +522,7 @@ const balanced = s => { let p = 0, b = 0, c = 0; for (const ch of stripComments(
     const mc = Cu.res.meta[`u0a_${q}_tw_c0ps`];
     const c0ps = activeSamplers(rd(Cu.dir, `u0a_${q}_tw_c0ps`, 'cloudsFrag'), runtimeDefines(mc.cloudDefines, q, mc.cascades, false));
     const sh0 = activeSamplers(rd(Cu.dir, `u0a_${q}_tw_c0ps`, 'shadowFrag'), runtimeDefines(mc.shadowDefines, q, mc.cascades, true));
-    // §181: TSUN_CLOUD_SAMPLERS 는 ANGLE 식 셈(인자로만 넘긴 샘플러도 활성). 앱·하네스·CPU 모두 합친 산란(takram 생성기 기본)이라
+    // §181: TSUN_CLOUD_SAMPLERS 는 ANGLE 식 셈(인자로만 넘긴 샘플러도 활성). 앱·하네스·CPU 모두 합친 산란(legacy 생성기 기본)이라
     // single_mie_scattering_texture 는 읽히지 않고 인자로만 넘어감 — 읽는 샘플러 셈과의 차이는 그 하나뿐이어야 함.
     const c0psA = activeSamplers(rd(Cu.dir, `u0a_${q}_tw_c0ps`, 'cloudsFrag'), runtimeDefines(mc.cloudDefines, q, mc.cascades, false), { args: true });
     const argOnly = c0psA.active.filter(x => !c0ps.active.includes(x));
@@ -703,7 +703,7 @@ const balanced = s => { let p = 0, b = 0, c = 0; for (const ch of stripComments(
       out[tag] = fs.readFileSync(f, 'utf8');
     }
     const harness = ['gTsunRefMarch', 'LP3-fixture', 'gTsunSliceTau', 'gArchFill', 'tsunLineTau', '§179 I-2'].filter(x => out.cur.includes(x));
-    ok(harness.length === 0, `축소 묶음(volumetricScene.ts, three·postprocessing·takram 밖)에 구축기·셰이더 글자 없음 — ${out.base.length} → ${out.cur.length} B (+${out.cur.length - out.base.length} B [measured]: 옵션 점검·균일변수·주입 등록만)` + (harness.length ? ' — 있음: ' + harness.join(',') : ''));
+    ok(harness.length === 0, `축소 묶음(volumetricScene.ts, three·postprocessing·legacy 밖)에 구축기·셰이더 글자 없음 — ${out.base.length} → ${out.cur.length} B (+${out.cur.length - out.base.length} B [measured]: 옵션 점검·균일변수·주입 등록만)` + (harness.length ? ' — 있음: ' + harness.join(',') : ''));
   }
 
   console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILURES'} — ${pass} pass / ${fail} fail (작업 폴더 ${WORK})`);

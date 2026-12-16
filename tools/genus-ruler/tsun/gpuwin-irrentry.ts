@@ -8,7 +8,7 @@
  *
  * 탐침(gpuwin-irrshader.ts — 구름 패스 조각 글자의 대기 함수 앞부분 + 탐침 main, 재질의 defines·균일변수 객체를 그대로 공유):
  *  - table : 조도 표 텍셀(texelFetch) → node 의 CPU 이식이 이 표로 같은 식을 계산(셰이더 산술·필터만 가름).
- *  - irr   : 열 = 해 −12..+10°(0.05°, μs = float32 sin) × 행 = 높이 0·2·5·7.4 km — GetIrradiance 끔(takram 원문)/켬(§178 irradianceLogMu) 글자 각각.
+ *  - irr   : 열 = 해 −12..+10°(0.05°, μs = float32 sin) × 행 = 높이 0·2·5·7.4 km — GetIrradiance 끔(legacy 원문)/켬(§178 irradianceLogMu) 글자 각각.
  *  - aerial: P1 덮개 — 구름 패스 카메라(ECEF + 고도 보정)에서 화면 격자 선마다 덮개 밑면(bottomRadius + 층 고도) 끝점까지
  *            GetSkyRadianceToPoint(그림자 길이 0) — raw(산란 + 투과율) · off(원문 합성 줄) · on(§178 clampInscatter 줄) · sky(맑은 하늘).
  * 읽기: RGBA32F(EXT_color_buffer_float) — 없으면 float 비트를 RGBA8 네 바이트로(정확). 어느 쪽인지 readback 에 적음. 부동 RT 가 되면

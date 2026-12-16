@@ -5,7 +5,7 @@
  * 잡음이 지배했습니다(−10..−6° rms 끔 0.60 · 켬 0.66, 이웃 0.2° 걸음 ×3 뜀). 그래서 구름 패스의 GetIrradiance(r, μs) 자체를 텍셀마다 바로 읽습니다.
  *
  * 무엇을 붙이나: 앱이 실제로 쓰는 구름 패스 조각 셰이더 글자(clouds.cloudsPass.currentMaterial.fragmentShader — 앱 패치·§178 주입까지 들어간 것)에서
- * 대기 함수 앞부분만 잘라(precision 줄 ~ takram bruneton runtime 끝의 `#define GetSunAndSkyScalarIrradiance …` 줄) 그 뒤에 탐침 함수
+ * 대기 함수 앞부분만 잘라(precision 줄 ~ legacy bruneton runtime 끝의 `#define GetSunAndSkyScalarIrradiance …` 줄) 그 뒤에 탐침 함수
  * probeValue(ij) + main 을 붙입니다. 그래서 GetIrradiance·GetSkyRadianceToPoint·균일변수 선언·정의(defines)가 구름 패스와 같은 글자입니다.
  *   - irr   : GetIrradiance(ATMOSPHERE, irradiance_texture, bottom_radius + h, μs) — μs 는 N×1 RGBA32F 텍스처(probeMu.r), h 는 probeH[행].
  *             logμ 끔/켬은 끔/켬 구름 패스 글자의 앞부분을 그대로 씀(켬 앞부분 = injectIrradianceLogMu(끔 앞부분) 인지 따로 봄).
@@ -16,7 +16,7 @@
  */
 import { INSCATTER_CLOUDS_ANCHOR, IRRADIANCE_ANCHOR, injectInscatterClampClouds, injectIrradianceLogMu } from '../../../src/engine/volumetric/lightingFix';
 
-/** takram runtime.glsl 의 마지막 줄 — 대기 함수 앞부분의 끝(구름 패스 글자에 한 번). */
+/** legacy runtime.glsl 의 마지막 줄 — 대기 함수 앞부분의 끝(구름 패스 글자에 한 번). */
 export const PREFIX_END = '#define GetSunAndSkyScalarIrradiance GetSunAndSkyScalarIlluminance';
 export const PROBE_MARK = '§180 L7irrprobe';
 export const GET_IRRADIANCE_SIG = 'IrradianceSpectrum GetIrradiance(';
@@ -26,7 +26,7 @@ const countOf = (s: string, a: string) => s.split(a).length - 1;
 /** 구름 패스 조각 글자 → 대기 함수 앞부분(끝 줄 포함). 앞부분에 main·out 선언이 없고, GetIrradiance 정의·조도 표·ATMOSPHERE 선언이 한 번씩 있어야 함. */
 export function cutAtmospherePrefix(frag: string): string {
   const n = countOf(frag, PREFIX_END);
-  if (n !== 1) throw new Error(`irrshader: prefix end marker count ${n} (takram runtime changed?)`);
+  if (n !== 1) throw new Error(`irrshader: prefix end marker count ${n} (legacy runtime changed?)`);
   const pre = frag.slice(0, frag.indexOf(PREFIX_END) + PREFIX_END.length) + '\n';
   if (/\bvoid\s+main\s*\(/.test(pre)) throw new Error('irrshader: prefix contains main()');
   // 전역 출력 선언(… out vec4 이름;)만 — 함수 인자 'out vec4 x,' 는 아님
@@ -54,7 +54,7 @@ export function functionText(src: string, sig: string): string | null {
   return null;
 }
 
-/** 끔/켬 두 앞부분의 관계: 켬 = injectIrradianceLogMu(끔, true) 이고, 끔의 GetIrradiance 몸통 = takram 원문 앵커. */
+/** 끔/켬 두 앞부분의 관계: 켬 = injectIrradianceLogMu(끔, true) 이고, 끔의 GetIrradiance 몸통 = legacy 원문 앵커. */
 export function checkPrefixPair(preOff: string, preOn: string): { offHasAnchor: boolean; onEqualsInjected: boolean; onMarks: number; offMarks: number } {
   let inj: string | null = null;
   try { inj = injectIrradianceLogMu(preOff, true); } catch { inj = null; }
@@ -112,7 +112,7 @@ export function aerialTemplate(): string {
   ].join('\n');
 }
 /**
- * §180 검토: 손으로 옮긴 aerialTemplate 이 구름 패스의 진짜 applyAerialPerspective 와 같은 몸통인지(takram 판이 바뀌어 조용히 어긋나지 않게).
+ * §180 검토: 손으로 옮긴 aerialTemplate 이 구름 패스의 진짜 applyAerialPerspective 와 같은 몸통인지(legacy 판이 바뀌어 조용히 어긋나지 않게).
  * 끔 글자에서 함수를 잘라 주석·공백을 지우고, 탐침이 바꾼 네 곳(카메라·끝점 이름, 그림자 길이 → 0, sunDirection → probeSun)만 바꿔 비교.
  */
 export function aerialTemplateCheck(fragOff: string): { found: boolean; same: boolean } {

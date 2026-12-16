@@ -177,7 +177,7 @@ export function tileBytes(G, genus, lane, cover, opts, S = 256, tileKm = 24) {
   return out;
 }
 
-/** 종류 단면 손잡이(렌더러가 쓰는 값 — GENUS, takram 기본 밀도 단면 0.75·hf + 0.25 또는 profileBase). */
+/** 종류 단면 손잡이(렌더러가 쓰는 값 — GENUS, legacy 기본 밀도 단면 0.75·hf + 0.25 또는 profileBase). */
 export function genusProfile(G, genus) {
   const p = G.GENUS[genus];
   const pb = p.profileBase;

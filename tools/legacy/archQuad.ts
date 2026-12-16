@@ -1,5 +1,5 @@
 /**
- * archQuad.ts — §179 WP5 아치 빛 계약 적분의 **노드·가중치**(셰이더가 쓸 구적)와 takram 옥타브 식. three.js 없음, 순수 함수.
+ * archQuad.ts — §179 WP5 아치 빛 계약 적분의 **노드·가중치**(셰이더가 쓸 구적)와 legacy 옥타브 식. three.js 없음, 순수 함수.
  * **하네스 전용**(2026-10-28 사용자 결정: 앱 경로 없음, 기본 끔). 셰이더 쪽 글자는 cloudTsunShader.ts(WP4) 의 gArchFill·I-4 가 같은 식을 씁니다(옥타브 수 정적 단언 포함 — 검토 물리 12).
  * CPU 기준 적분기는 tools/genus-ruler/tsun/archcpu/(archquad.py 가 이 파일의 파이썬 거울 — archquad-test.mjs 가 둘을 1e-12 로 견줌).
  *
@@ -12,10 +12,10 @@
  *     (결정 D-q1) GL 본래 가중치 (dip/2)·cos e_g 가 아니라 정확한 입체각을 고도마다 반씩: 설계 v2 §3.2 그대로. 둘의 차는
  *     **합**에서 상대 ≤ 4e−9, **노드마다**는 ±1.1e−5(h 0.25 km) ~ ±5.9e−4(h 13 km) [computed, §179 검토 물리 12 — 처음 판의 '≤ 1e−7'은 합에만 맞음].
  *     물리적으로 무시할 크기이고, 합이 띠의 입체각과 정확히 같아짐.
- *   옥타브(takram approximateMultipleScattering, a = b = c = 0.5, 8 옥타브 — qualityPresets 의 multiScatteringOctaves 8):
+ *   옥타브(legacy approximateMultipleScattering, a = b = c = 0.5, 8 옥타브 — qualityPresets 의 multiScatteringOctaves 8):
  *     C_{g,i} = Σ_방위 aⁱ · p(ω_k·v; cⁱ) · L_k · dΩ_k             (광선마다 채우는 캐시, v = 시선 방향 rayDirection)
  *     S       = Σ_g [ Σ_i C_{g,i} · exp(−bⁱ(τ_mid + τ_own,g)) ] · exp(−τ_rest,g)   (archNoT 면 τ_rest ≡ 0)
- *   p = takram 이중 HG(ACCURATE_PHASE_FUNCTION 끔): (1 − m)·HG(g₁·c) + m·HG(g₂·c), g₁ 0.7 · g₂ −0.2 · m 0.5(CloudsMaterial 기본, 앱이 안 바꿈).
+ *   p = legacy 이중 HG(ACCURATE_PHASE_FUNCTION 끔): (1 − m)·HG(g₁·c) + m·HG(g₂·c), g₁ 0.7 · g₂ −0.2 · m 0.5(CloudsMaterial 기본, 앱이 안 바꿈).
  *   aⁱ 는 C 안에서만 한 번(v2.1 phys m3). 셰이더는 S 에 w(θ)(1 − vis) 를 곱해 내산란에 더함(cloudTsun.ts I-4 — §168 역광 어둡게 뒤, 어둡게 안 함).
  *
  * 세 가지 '아치 세기'(G-A 탐침에서 무엇과 견줄지 고를 수 있게 모두 냄 — 결정 D-q2):
@@ -28,7 +28,7 @@
  */
 
 export const ARCH_QUAD_MARK = '§179';
-/** takram ATMOSPHERE.bottom_radius(km) — dip 과 LUT 가 같은 구를 씀. */
+/** legacy ATMOSPHERE.bottom_radius(km) — dip 과 LUT 가 같은 구를 씀. */
 export const ARCH_BOTTOM_RADIUS_KM = 6360;
 /** [0, 1] 위 2 점 Gauss–Legendre 절점 — 고도 e_g = −f_g·dip. g = 0 이 위쪽(지평에 가까운) 노드. */
 export const ARCH_GL2_FRACTIONS: readonly [number, number] = [(3 - Math.sqrt(3)) / 6, (3 + Math.sqrt(3)) / 6];
@@ -36,10 +36,10 @@ export const ARCH_GL2_FRACTIONS: readonly [number, number] = [(3 - Math.sqrt(3))
 export const ARCH_AZ_NODES_DEG: readonly [number, number, number] = [-20, 0, 20];
 export const ARCH_AZ_NODE_WIDTH_DEG = 20;
 export const ARCH_AZ_HALF_WIDTH_DEG = 30;
-/** takram 다중 산란 옥타브 수와 감쇠(a 기여 · b 광학두께 · c 위상 비대칭, 모두 0.5). */
+/** legacy 다중 산란 옥타브 수와 감쇠(a 기여 · b 광학두께 · c 위상 비대칭, 모두 0.5). */
 export const ARCH_OCTAVES = 8;
 export const ARCH_OCTAVE_ATTENUATION = 0.5;
-/** takram 이중 HG(CloudsMaterial 기본 scatterAnisotropy1/2/Mix). */
+/** legacy 이중 HG(CloudsMaterial 기본 scatterAnisotropy1/2/Mix). */
 export const ARCH_PHASE = { g1: 0.7, g2: -0.2, mix: 0.5 } as const;
 /** 노드 수 · 고도 무리 수. */
 export const ARCH_GROUPS = 2;
@@ -106,16 +106,16 @@ export function archNodeDirection(node: Pick<ArchNode, 'elevationRad' | 'azimuth
 /** 방향 바꾸기(redirect)의 끝 방향 — 고도 −dip/2, 줄 방향(셰이더 gArchDirMid). */
 export const archMidDirection = (up: Vec3, rowAxis: Vec3, dipRad: number): Vec3 => archNodeDirection({ elevationRad: -0.5 * dipRad, azimuthRad: 0 }, up, rowAxis);
 
-/** takram henyeyGreenstein(clouds.frag:298) — 분모 pow 를 1e−7 로 바닥. 1/(4π) 포함(∫ dω = 1). */
+/** legacy henyeyGreenstein(clouds.frag:298) — 분모 pow 를 1e−7 로 바닥. 1/(4π) 포함(∫ dω = 1). */
 export const henyeyGreenstein = (g: number, cosTheta: number): number =>
   (1 - g * g) / (4 * Math.PI * Math.max(1e-7, Math.pow(1 + g * g - 2 * g * cosTheta, 1.5)));
 
-/** takram phaseFunction(cosθ, attenuation)(ACCURATE_PHASE_FUNCTION 끔) — 이중 HG, 비대칭에 감쇠를 곱함. */
+/** legacy phaseFunction(cosθ, attenuation)(ACCURATE_PHASE_FUNCTION 끔) — 이중 HG, 비대칭에 감쇠를 곱함. */
 export const archPhase = (cosTheta: number, attenuation = 1): number =>
   (1 - ARCH_PHASE.mix) * henyeyGreenstein(ARCH_PHASE.g1 * attenuation, cosTheta) + ARCH_PHASE.mix * henyeyGreenstein(ARCH_PHASE.g2 * attenuation, cosTheta);
 
-/** takram approximateMultipleScattering(opticalDepth, cosθ)(clouds.frag:397) — 시험에서 옥타브 캐시 길과 견주는 원식. */
-export function takramMultipleScattering(opticalDepth: number, cosTheta: number, octaves = ARCH_OCTAVES): number {
+/** legacy approximateMultipleScattering(opticalDepth, cosθ)(clouds.frag:397) — 시험에서 옥타브 캐시 길과 견주는 원식. */
+export function legacyMultipleScattering(opticalDepth: number, cosTheta: number, octaves = ARCH_OCTAVES): number {
   let a = 1, b = 1, c = 1, s = 0;
   for (let i = 0; i < octaves; i++) {
     s += a * Math.exp(-opticalDepth * b) * archPhase(cosTheta, c);

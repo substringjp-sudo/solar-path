@@ -113,7 +113,7 @@ function installIfChanged(root, next) {
 }
 /** §180 검토: 실행 결과의 핵심 점검 — 하나라도 거짓이면 ok 아님(탐침이 구름 패스 글자·앱 15 파장 표를 재지 않았거나 읽기가 비었음). */
 function gateProblems(checks, sanityProblems) {
-  const req = ['prefixOnEqualsInjectedOff', 'prefixOffIsTakramOriginal', 'prefixOnMarked', 'vertexSameGetIrradiance', 'aerialTemplateSame', 'spectral'];
+  const req = ['prefixOnEqualsInjectedOff', 'prefixOffIsLegacyOriginal', 'prefixOnMarked', 'vertexSameGetIrradiance', 'aerialTemplateSame', 'spectral'];
   const bad = req.filter(k => checks[k] !== true);
   if (checks.packReadbackBitExact === false) bad.push('packReadbackBitExact');
   return [...bad.map(k => 'check ' + k), ...(sanityProblems || [])];
@@ -211,7 +211,7 @@ if (require.main === module) {
       let analysis = null, analysisError = null;
       try { analysis = analyzeAll(raw, a.fixture); } catch (e) { analysisError = String(e && e.stack || e).slice(0, 2000); }
       const tc = r.result.textChecks || {};
-      const checks = { prefixOnEqualsInjectedOff: tc.onEqualsInjected === true, prefixOffIsTakramOriginal: tc.offHasAnchor === true && tc.offMarks === 0, prefixOnMarked: tc.onMarks === 1,
+      const checks = { prefixOnEqualsInjectedOff: tc.onEqualsInjected === true, prefixOffIsLegacyOriginal: tc.offHasAnchor === true && tc.offMarks === 0, prefixOnMarked: tc.onMarks === 1,
         vertexSameGetIrradiance: !!(tc.vertexGetIrradianceSameAsFragment && tc.vertexGetIrradianceSameAsFragment.off && tc.vertexGetIrradianceSameAsFragment.on),
         aerialTemplateSame: !!(tc.aerialTemplate && tc.aerialTemplate.found && tc.aerialTemplate.same),
         packReadbackBitExact: r.result.packCheck ? r.result.packCheck.texelsDiffering === 0 : null, spectral: spectral === true };

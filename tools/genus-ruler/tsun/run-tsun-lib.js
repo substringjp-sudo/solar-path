@@ -5,7 +5,7 @@
  *    고치지 않고도 돌고 있는 tsun 덩어리를 봄.
  *  - 잠금 파일(기본 /tmp/run-tsun.lock, 덩어리 내내): 살아 있는 pid 가 쥐고 있으면 거부, 죽은 pid 의 잠금은 기록하고 치움.
  *  - 감시 시간(ruler-delta B2 시작값): REF 25 분 · REF100 50 분 · REF 진단 8 분 · 그 밖 2 분, × --watchdog-scale(B0 시간 재기 뒤 다시 정함).
- *  - 한 잡 파일 안 품질 섞기 거부(takram GROUND_BOUNCE define 걸림 — high 잡은 따로 된 페이지, ruler-delta F4).
+ *  - 한 잡 파일 안 품질 섞기 거부(legacy GROUND_BOUNCE define 걸림 — high 잡은 따로 된 페이지, ruler-delta F4).
  *  - §179 검토 반영(하네스 2·3·8·13·14·16, 2026-10-29): --guard-tag 필수(없으면 거부) · 인자 점검(모르는 깃발·W/H·--max-min (0, 120]·배율 > 0 ·
  *    atmos gen|load 아니면 거부) · 덩어리 한도 = '지난 시간 + 다음 잡 감시 시간 > 한도면 시작하지 않음' · 감시 시간(REF 진단은 보폭 비 ×,
  *    화소 수 비 ×, 페이지 첫 잡은 컴파일 여유 +5 분) · 조상은 명령 줄에 run-tsun 이 있을 때만 뺌 · 잠금은 임시 파일 + link(내용째 원자적으로),

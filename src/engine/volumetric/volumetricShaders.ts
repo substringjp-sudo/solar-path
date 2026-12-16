@@ -70,7 +70,7 @@ export function patchAerialAtmosphereEffect(
     // §129 해가 능선 뒤로 넘어가면 눈 쪽 공기는 산 그림자 속 — 하늘·지형 화소 모두 그 구간의 산란을 뺍니다(능선 위 하늘도 같은 그늘을 지남).
     src = src.replace(shLen, shLen + '\n  shadowLength = max(shadowLength, volTerrainShadowKm(normalize(vRayDirection), 1e9));'
       // 구름 아래 공기 그늘(빛줄기 계산이 없는 low·medium 의 싼 근사): 눈에서 구름 꼭대기 높이까지의 시선 길이 × 운량 가림 비율만큼을
-      // 그늘 구간으로 둡니다. high(HAS_SHADOW_LENGTH)는 takram 빛줄기가 맡으므로 건너뜀. 흐린 날 해 둘레의 밝은 원 원인(2026-11-12 진단).
+      // 그늘 구간으로 둡니다. high(HAS_SHADOW_LENGTH)는 legacy 빛줄기가 맡으므로 건너뜀. 흐린 날 해 둘레의 밝은 원 원인(2026-11-12 진단).
       + '\n  #ifndef HAS_SHADOW_LENGTH\n  shadowLength = max(shadowLength, volCloudAirKm(normalize(vRayDirection), uv));\n  #endif');
     src = src.replace(head, [
       'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;',
@@ -280,7 +280,7 @@ export function patchAerialAtmosphereEffect(
       'float volTerrainShadowKm(vec3 rayDir, float maxKm) {',
       '  if (sunRidgeOn < 0.5) return 0.0;',
       '  vec2 zd = sunRidgeZDFrom(sunRidgeTex) * 1e-3;',
-      // 능선이 눈보다 낮으면(바다 지평선 — 곡률 낙차뿐) 지형 그림자는 없습니다. 지구 그림자는 takram 이 이미 셉니다.
+      // 능선이 눈보다 낮으면(바다 지평선 — 곡률 낙차뿐) 지형 그림자는 없습니다. 지구 그림자는 legacy 이 이미 셉니다.
       '  if (zd.x <= 0.0 || zd.y <= 0.0) return 0.0;',
       '  vec3 up = normalize(vCameraPosition);',
       '  float sinT = dot(rayDir, up), cosT = sqrt(max(0.0, 1.0 - sinT * sinT));',
@@ -511,7 +511,7 @@ export function patchAerialAtmosphereEffect(
       '      float vtKm = terrainDistDecodeKm(vtDistRaw);',
       '      if (vtKm < 1e8) {',
       '        outputColor.rgb = vec3(0.0);',
-      // §129 지형 빛 판: 알베도(rgb)·햇빛 몫(a) 위에 takram 의 해·하늘 조도와 대기 원근을 하늘과 같은 값으로 입힙니다.
+      // §129 지형 빛 판: 알베도(rgb)·햇빛 몫(a) 위에 legacy 의 해·하늘 조도와 대기 원근을 하늘과 같은 값으로 입힙니다.
       // 하늘 조도는 수평면(위를 봄) 몫, 해는 원반을 마주한 조도 × 지형 셰이더의 ndl·그림자. 지형은 불투명(알파 1).
       '        if (terrainLitOn > 0.5) {',
       '          vec4 vtLit = texture(terrainLit, vtUv);',

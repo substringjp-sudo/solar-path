@@ -3,7 +3,7 @@
  *
  * patchGenusShader(§124) **직후**에 구름 패스·그림자 패스 둘 다에 겁니다(둘 다 같은 clouds.glsl 을 품으므로 1차 행진·
  * 해 쪽 행진·층 그림자 지도가 자동으로 같은 밀도를 봅니다). 모든 변경은 `mix(이전, 새것, genusFlow)` 꼴이라 레인이 0 이면
- * 화소 단위로 이전과 같고, 층별 fetch(`genusUvOn`)가 0 이면 takram 의 단일 fetch 그대로입니다.
+ * 화소 단위로 이전과 같고, 층별 fetch(`genusUvOn`)가 0 이면 legacy 의 단일 fetch 그대로입니다.
  *
  *  S2 mode 2 "LWP 돔": d 를 기둥 꼭대기 높이가 아니라 **정규화 응결량**으로 읽어 꼭대기 hf_top = d^(1/top)(top 2 → √d).
  *     단열 구름 LWP = ½Γh² 이므로 깊이 ∝ √LWP. 얇은 가장자리가 1~2km 폭으로 넓어져 "폭 ≈ 높이" 탑이 사라집니다.
@@ -12,10 +12,10 @@
  *  S4 층별 fetch(C3): 층마다 바람 드리프트·전단 기울임만큼 uv 를 밀어 읽습니다(채널 4개 = fetch 4번).
  *  S6 하늘빛 가림의 깊이를 "기둥 높이" 대신 **광학두께 대리값**(밀도 × 꼭대기까지 거리 × 소광 / τref)으로 — 두꺼운 핵이
  *     어두워지고 키만 큰 얇은 기둥은 밝게 남습니다.
- *  S7 모양 잡음 침식을 takram 의 이진 remap 대신 **평균 보존 곱**(1 + erode·(2·shape − 1))으로, 화소 발자국(150~600m)에서
+ *  S7 모양 잡음 침식을 legacy 의 이진 remap 대신 **평균 보존 곱**(1 + erode·(2·shape − 1))으로, 화소 발자국(150~600m)에서
  *     페이드 — 60~400m Worley 가 멀리서 1~3px 반점(알갱이)으로 깨지는 것을 막습니다. 잔모양(SHAPE_DETAIL)도 같은 꼴.
  *
- * 기준 문자열이 없으면(takram 판이 바뀜) throw — 조용히 틀리지 않게(§124 규칙).
+ * 기준 문자열이 없으면(legacy 판이 바뀜) throw — 조용히 틀리지 않게(§124 규칙).
  */
 import { Vector4 } from 'three';
 import type { GenusLayer } from './cloudGenus';
@@ -45,7 +45,7 @@ export function layerHasFlow(L: GenusLayer | null): boolean {
 
 export function patchFlowShader(mat: PatchableMaterial): void {
   let src = mat.fragmentShader;
-  // 앵커 — takram 0.7.6 원문(G-*) 과 patchGenusShader 가 만든 문장(O-*).
+  // 앵커 — legacy 0.7.6 원문(G-*) 과 patchGenusShader 가 만든 문장(O-*).
   const decl = 'uniform vec4 coverageFilterWidths;';
   const oHs = '  vec4 gHs = mix(gDome, gLens, step(vec4(0.5), genusMode));';
   const oDens = '  vec4 gDensity = clamp((localWeather - (vec4(1.0) - gHs)) * genusEdge, 0.0, 1.0);';

@@ -173,7 +173,7 @@ export function runVolStage2(c: VolC2) {
    */
   vst.castEligible = [];
   const layerU = (clouds as unknown as { layerUniforms: { shadowTopHeight: Uniform<number>; shadowBottomHeight: Uniform<number> } }).layerUniforms;
-  /** 자격 × 해 고도 조건으로 층 그림자를 겁니다. 아무 층도 드리우지 않으면 그림자 지도 꼭대기·밑을 0 으로 — takram(Ht)은 이때 꼭대기를 지우지 않아 낡은 값이 남았습니다. */
+  /** 자격 × 해 고도 조건으로 층 그림자를 겁니다. 아무 층도 드리우지 않으면 그림자 지도 꼭대기·밑을 0 으로 — legacy(Ht)은 이때 꼭대기를 지우지 않아 낡은 값이 남았습니다. */
   const applyCastMask = (on: boolean) => {
     let any = false;
     clouds.cloudLayers.forEach((layer, i) => { const c = on && !!vst.castEligible[i]; layer.shadow = c; if (c && layer.height > 0) any = true; });
@@ -193,7 +193,7 @@ export function runVolStage2(c: VolC2) {
     const alt = p.altitudeM ?? 2;
     let worldToECEF: Matrix4;
     if (opt.frame === 'ecef') {
-      // takram 기본: 장면 좌표 = ECEF. 카메라를 관측점에 두고, 위쪽을 그 자리의 연직으로(Zero-GC 스크래치 재사용).
+      // legacy 기본: 장면 좌표 = ECEF. 카메라를 관측점에 두고, 위쪽을 그 자리의 연직으로(Zero-GC 스크래치 재사용).
       worldToECEF = uFrame.worldToEcefTmp.identity();
       nue.extractBasis(uFrame.north, uFrame.up, uFrame.east);
       uFrame.viewDirEcef.copy(uFrame.north).multiplyScalar(cosEl * cosAz)

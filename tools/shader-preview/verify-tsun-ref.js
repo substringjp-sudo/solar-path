@@ -14,7 +14,7 @@
  *  [REF] 글자 구조(아틀라스·샘플러 없음, BSM 안 읽음 — 해 ≤ shadowMinSunDeg 90) · 균일변수 값 · 텍스처 새로 안 만듦 · ACCURATE 강제 · 옵션 점검 ·
  *        shadowMinSunDeg 12 면 해 > 12° 에서 글자 없음(tsunInfo 로 보임).
  *  [D-1] 진단 표지 수 · 진단 글자에서 D-1 줄을 빼면 tsunDebug 0 글자와 바이트 같음 · 진단 부호화(채우기·PNG·mip) ↔ ra-t 해독 왕복 · ra-t 합성 시험.
- *  [reach] gTsunReach(주입 글자에서 옮김) = jitter 없는 Σ 걸음(§179 검토 물리 3), 걸음 0 → 0, takram 행진 추정의 jitter 기댓값과 같은 끝.
+ *  [reach] gTsunReach(주입 글자에서 옮김) = jitter 없는 Σ 걸음(§179 검토 물리 3), 걸음 0 → 0, legacy 행진 추정의 jitter 기댓값과 같은 끝.
  *  [base] C0ps 글자 = §179 전 트리(--base, 기본 e0f93f2 — 그 트리에 cloudTsun.ts 가 있으면 멈춤, 검토 회귀 2).
  *  [WP8] tsun-harness(잡 점검·팔 불변식·비용 해독·넘침) · run-tsun-lib(자기 지킴 걸러내기·조상·잠금·감시 시간·품질 섞기·같은 이름·인자·덩어리 한도) ·
  *        run-tsun.sh build 두 번 = 같은 sha · 동결 파일(grain/**·volsky entry·capture*·RULER-tsun 동결 후보 자료)이 §179 전(e0f93f2)부터 바뀌지 않음
@@ -319,7 +319,7 @@ function runMirror(js, env, args) {
       gr = (env) => new Function(...Object.keys(env), js + '\nreturn gTsunReach;')(...Object.values(env));
     } catch (e) { ok(false, String(e.message)); }
     if (gr) {
-      // takram marchOpticalDepth 의 걸음(셰이더와 같은 식)으로 sunRayDistance 를 만들고, 끝 = Σ 걸음인지 · 고른 σ 의 추정 기댓값 = σ·끝인지
+      // legacy marchOpticalDepth 의 걸음(셰이더와 같은 식)으로 sunRayDistance 를 만들고, 끝 = Σ 걸음인지 · 고른 σ 의 추정 기댓값 = σ·끝인지
       const s0m = 250, scale = 1.6, maxN = 6, remap = (x, a, b, c, d) => c + (x - a) * (d - c) / (b - a);
       const f = gr({ remap, maxIterationCountToSun: maxN, minSecondaryStepSize: s0m, secondaryStepScale: scale });
       let worst = 0, worstMC = 0, zero = null; const rows = [];
@@ -340,7 +340,7 @@ function runMirror(js, env, args) {
         if (mcN) { worstMC = Math.max(worstMC, Math.abs(mcSum / mcN - 1)); rows.push(`mip ${mip}: ${mcN} 지터`); }
       }
       ok(worst < 1e-12, `gTsunReach(주입 글자에서 옮김) = Σ_k step_k = s0·(scale^n − 1)/(scale − 1)(jitter 와 무관) — 최대 상대 차 ${worst.toExponential(2)}`);
-      ok(worstMC < 1e-12 && (zero === 0 || zero === null), `고른 σ: takram 2차 행진 τ = σ × 끝(지터마다 — 처음 판은 s0·jitter 만큼 길었음) · 걸음 0 이면 0(sunRayDistance 를 읽지 않음, NaN 을 넘겨도 ${zero})`);
+      ok(worstMC < 1e-12 && (zero === 0 || zero === null), `고른 σ: legacy 2차 행진 τ = σ × 끝(지터마다 — 처음 판은 s0·jitter 만큼 길었음) · 걸음 0 이면 0(sunRayDistance 를 읽지 않음, NaN 을 넘겨도 ${zero})`);
     }
   }
 

@@ -42,7 +42,7 @@ export async function runVolStage1(c: VolC1) {
   vst.tsunObsKm = [0, 0];
   /** 2026-11-26 기기 진단 — 구름 패스 프로그램의 활성 샘플러 수와 기기 한도(개발 패널에 표시). 한도를 넘으면 기기마다 그림이 깨지거나 엉뚱한 텍스처를 읽습니다. */
 
-  // 자체 2패스 엔진 전용 모드: Takram SunBake / ShadowPass 몽키패치 제거 (VolC2 호환 no-op 유지)
+  // 자체 2패스 엔진 전용 모드: Legacy SunBake / ShadowPass 몽키패치 제거 (VolC2 호환 no-op 유지)
   const bakeUniformRe = /^$/;
   const bakeSignature = (): string => '';
   const bakeFlip = () => {};
@@ -250,11 +250,11 @@ export async function runVolStage1(c: VolC1) {
     }
     perfEnd(pNoise);
   }
-  const ensureTakramAuxNoise = () => {};
+  const ensureLegacyAuxNoise = () => {};
   clouds.shapeTexture = cachedNoise.shape;
 
   ckpt('노이즈 뒤');
-  // 대기 표: 기기 GPU 에서 만듭니다(자산 25MB 를 싣지 않으려고). 하네스는 takram 의 미리 만든 표를 넘겨 비교할 수 있습니다.
+  // 대기 표: 기기 GPU 에서 만듭니다(자산 25MB 를 싣지 않으려고). 하네스는 legacy 의 미리 만든 표를 넘겨 비교할 수 있습니다.
   // 한 번 만든 표는 파일에 보관해 다음 실행부터는 그대로 올립니다(위 LUT_CACHE_VERSION 설명).
   let generator: NativeAtmosphereLutGenerator | null = null;
   let lutTextures: NativeAtmosphereLutTextures | null = null;
@@ -294,7 +294,7 @@ export async function runVolStage1(c: VolC1) {
         if (vst.spectral && !patchSpectralGenerator(generator, { effectiveTransmittance: effTrans })) {
           vst.spectral = false;
           atmosphereParams.skyRadianceToRelativeLuminance.copy(renderAtmosphere(false).skyRadianceToRelativeLuminance);
-          console.warn('[volumetric] takram 표 생성기 내부가 달라 3파장 표로 만듭니다');
+          console.warn('[volumetric] legacy 표 생성기 내부가 달라 3파장 표로 만듭니다');
         }
         const pLut = perfBegin('장면생성:대기 표(LUT) 생성');
         await generator.update();
@@ -367,7 +367,7 @@ export async function runVolStage1(c: VolC1) {
     );
 
     const ifx = inlineToneMapping as any;
-    // mainEffectPass 는 Takram 구름·대기 조합 시 16/16 텍스처 유닛을 모두 쓰므로,
+    // mainEffectPass 는 Legacy 구름·대기 조합 시 16/16 텍스처 유닛을 모두 쓰므로,
     // 인라인 톤매핑에는 추가 sampler2D(tMeterGain)를 넣지 않고 순수 ACES 만 수행(샘플러 증가 0).
     ifx.uniforms.set('uInlineToneOn', inlineToneOn);
     ifx.uniforms.set('uToneChroma', uToneChroma); ifx.uniforms.set('uToneSunAlt', uToneSunAlt);
@@ -429,7 +429,7 @@ export async function runVolStage1(c: VolC1) {
   }
   ckpt('합성기:톤맵 패스 뒤');
   composer.setSize(width, height);
-  const shrinkTakramBuffers = () => {};
+  const shrinkLegacyBuffers = () => {};
   const syncEngineResources = () => {
     volumetricStats.cloudEngine = 'custom';
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
@@ -482,6 +482,6 @@ export async function runVolStage1(c: VolC1) {
   };
   if (!options.precomputed && !isStartupPrewarmBoost()) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { uToneChroma, uToneSunAlt, bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, releaseBakeRTs, stepSunBake, ensureTakramAuxNoise, shrinkTakramBuffers, syncEngineResources, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, meterGainTex, meterGainOn, inlineToneOn, composer, mainEffectPass, tonePass, volDiag, collectVolPassTargets, precompileVolStep };
+  return { uToneChroma, uToneSunAlt, bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, releaseBakeRTs, stepSunBake, ensureLegacyAuxNoise, shrinkLegacyBuffers, syncEngineResources, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, meterGainTex, meterGainOn, inlineToneOn, composer, mainEffectPass, tonePass, volDiag, collectVolPassTargets, precompileVolStep };
 }
 export type VolC2 = VolC1 & Awaited<ReturnType<typeof runVolStage1>>;

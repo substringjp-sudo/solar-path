@@ -102,7 +102,7 @@ const dumpTexts = (tag: string, v: any, ps: any[]) => {
 };
 const snap = (v: any) => {
   const c = v.debug.clouds;
-  c.updateSharedUniforms(0);   // takram Ht — 매 프레임 update 가 하는 층 균일변수 포장
+  c.updateSharedUniforms(0);   // legacy Ht — 매 프레임 update 가 하는 층 균일변수 포장
   const lu = c.layerUniforms;
   return { sunAlt: +(v.lastScene()?.sunAltDeg ?? NaN).toFixed(3), shadows: c.cloudLayers.map((l: any) => !!l.shadow), heights: c.cloudLayers.map((l: any) => [l.altitude, l.height]),
     top: lu.shadowTopHeight.value, bottom: lu.shadowBottomHeight.value, mask: lu.shadowLayerMask.value.toArray(),

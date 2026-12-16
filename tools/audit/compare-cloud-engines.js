@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * compare-cloud-engines.js — ForeScape 자체(2패스) 구름 엔진 프리셋별 '직전 실행 대 이번 실행' 비교 및 벤치마크.
- * (takram 제거 후 'Takram' 열은 의미가 없어, 같은 출력 폴더에 남은 직전 실행을 기준으로 바꿨습니다 — 코드를 고칠 때마다 돌려 전후를 봅니다.)
+ * (legacy 제거 후 'Legacy' 열은 의미가 없어, 같은 출력 폴더에 남은 직전 실행을 기준으로 바꿨습니다 — 코드를 고칠 때마다 돌려 전후를 봅니다.)
  *
  * 동일한 volsky 하네스(tools/genus-ruler/volsky/entry.ts)에서 5개 대표 운종·조명 프리셋
  * (정오 적운·고적운 세포·노을 복합/권운·권운 단독·흐림/비구름 파동장)을
@@ -143,18 +143,18 @@ function buildHtml(meta, rows) {
       <div class="head">
         <h2>${r.id} <span class="sub">${r.label}</span></h2>
         <div class="badges">
-          <span class="badge speed">${r.takram.warmMs.toFixed(1)} → ${r.custom.warmMs.toFixed(1)} ms/f (직전 → 이번)</span>
-          <span class="badge">첫프레임 ${r.takram.firstMs.toFixed(0)} → ${r.custom.firstMs.toFixed(0)} ms</span>
+          <span class="badge speed">${r.legacy.warmMs.toFixed(1)} → ${r.custom.warmMs.toFixed(1)} ms/f (직전 → 이번)</span>
+          <span class="badge">첫프레임 ${r.legacy.firstMs.toFixed(0)} → ${r.custom.firstMs.toFixed(0)} ms</span>
           <span class="badge">RGB MAE ${(r.diff.rgbMae * 100).toFixed(1)}%</span>
           <span class="badge">Alpha MAE ${(r.diff.alphaMae * 100).toFixed(1)}%</span>
-          <span class="badge">구름면적 ${(r.takram.stats.cloudFrac * 100).toFixed(0)}% vs ${(r.custom.stats.cloudFrac * 100).toFixed(0)}%</span>
-          <span class="badge">평균밝기 ${(r.takram.stats.meanLuma * 100).toFixed(1)}% vs ${(r.custom.stats.meanLuma * 100).toFixed(1)}%</span>
+          <span class="badge">구름면적 ${(r.legacy.stats.cloudFrac * 100).toFixed(0)}% vs ${(r.custom.stats.cloudFrac * 100).toFixed(0)}%</span>
+          <span class="badge">평균밝기 ${(r.legacy.stats.meanLuma * 100).toFixed(1)}% vs ${(r.custom.stats.meanLuma * 100).toFixed(1)}%</span>
         </div>
       </div>
       <div class="grid">
-        <figure><img src="${r.id}_takram_rgb.png" /><figcaption>직전 실행 RGB (${r.takram.warmMs.toFixed(1)} ms/f)</figcaption></figure>
+        <figure><img src="${r.id}_legacy_rgb.png" /><figcaption>직전 실행 RGB (${r.legacy.warmMs.toFixed(1)} ms/f)</figcaption></figure>
         <figure><img src="${r.id}_custom_rgb.png" /><figcaption>이번 실행 RGB (${r.custom.warmMs.toFixed(1)} ms/f)</figcaption></figure>
-        <figure><img src="${r.id}_takram_alpha.png" /><figcaption>직전 실행 Alpha (면적 ${(r.takram.stats.cloudFrac * 100).toFixed(0)}%)</figcaption></figure>
+        <figure><img src="${r.id}_legacy_alpha.png" /><figcaption>직전 실행 Alpha (면적 ${(r.legacy.stats.cloudFrac * 100).toFixed(0)}%)</figcaption></figure>
         <figure><img src="${r.id}_custom_alpha.png" /><figcaption>이번 실행 Alpha (면적 ${(r.custom.stats.cloudFrac * 100).toFixed(0)}%)</figcaption></figure>
       </div>
     </section>
@@ -337,7 +337,7 @@ function buildHtml(meta, rows) {
         alphaErr += Math.abs(aa[i] - ab[i]) / 255;
       }
       return {
-        takramStats: stats(ra, aa),
+        legacyStats: stats(ra, aa),
         customStats: stats(rb, ab),
         rgbMae: rgbErr / n,
         alphaMae: alphaErr / n,
@@ -362,9 +362,9 @@ function buildHtml(meta, rows) {
     jobC.options = { ...(jobC.options || {}), cloudEngine: 'custom' };
     const resC = await page.evaluate((j) => window.__job(j), jobC);
 
-    // 직전 이미지 보존(`_takram_` 이름은 리포트 호환용으로 남김) 후 이번 결과 기록
+    // 직전 이미지 보존(`_legacy_` 이름은 리포트 호환용으로 남김) 후 이번 결과 기록
     const cur = (k) => path.join(OUT_DIR, `${preset.id}_custom_${k}.png`);
-    const old = (k) => path.join(OUT_DIR, `${preset.id}_takram_${k}.png`);
+    const old = (k) => path.join(OUT_DIR, `${preset.id}_legacy_${k}.png`);
     const hadPrev = fs.existsSync(cur('rgb')) && fs.existsSync(cur('alpha')) && prevRows[preset.id];
     if (hadPrev) { fs.copyFileSync(cur('rgb'), old('rgb')); fs.copyFileSync(cur('alpha'), old('alpha')); }
     writeDataUrlPng(resC.rgb, cur('rgb'));
@@ -376,22 +376,22 @@ function buildHtml(meta, rows) {
       ([ra, rb, aa, ab]) => window.__imgMetrics(ra, rb, aa, ab),
       [toUrl(old('rgb')), toUrl(cur('rgb')), toUrl(old('alpha')), toUrl(cur('alpha'))],
     );
-    const pv = hadPrev ? prevRows[preset.id] : { warmMs: resC.warmMs, firstMs: resC.firstMs, glError: 0, waveInfo: resC.waveInfo, stats: metrics.takramStats };
+    const pv = hadPrev ? prevRows[preset.id] : { warmMs: resC.warmMs, firstMs: resC.firstMs, glError: 0, waveInfo: resC.waveInfo, stats: metrics.legacyStats };
 
     const speedup = resC.warmMs > 0 ? pv.warmMs / resC.warmMs : 0;
     const row = {
       id: preset.id,
       label: preset.label,
       speedup,
-      takram: { warmMs: pv.warmMs, firstMs: pv.firstMs, glError: pv.glError || 0, waveInfo: pv.waveInfo, stats: metrics.takramStats },
+      legacy: { warmMs: pv.warmMs, firstMs: pv.firstMs, glError: pv.glError || 0, waveInfo: pv.waveInfo, stats: metrics.legacyStats },
       custom: { warmMs: resC.warmMs, firstMs: resC.firstMs, glError: resC.glError, waveInfo: resC.waveInfo, stats: metrics.customStats },
       diff: { rgbMae: metrics.rgbMae, alphaMae: metrics.alphaMae },
     };
     rows.push(row);
 
     const firstStr = `${pv.firstMs.toFixed(0)}/${resC.firstMs.toFixed(0)}ms`;
-    const areaStr = `${(row.takram.stats.cloudFrac * 100).toFixed(0)}%/${(row.custom.stats.cloudFrac * 100).toFixed(0)}%`;
-    const lumaStr = `${(row.takram.stats.meanLuma * 100).toFixed(1)}%/${(row.custom.stats.meanLuma * 100).toFixed(1)}%`;
+    const areaStr = `${(row.legacy.stats.cloudFrac * 100).toFixed(0)}%/${(row.custom.stats.cloudFrac * 100).toFixed(0)}%`;
+    const lumaStr = `${(row.legacy.stats.meanLuma * 100).toFixed(1)}%/${(row.custom.stats.meanLuma * 100).toFixed(1)}%`;
     console.log(
       preset.id.padEnd(18) +
       ` | ${pv.warmMs.toFixed(1).padStart(10)} | ${resC.warmMs.toFixed(1).padStart(10)} | ${(speedup.toFixed(2) + 'x').padStart(6)} | ${firstStr.padStart(15)} | ${areaStr.padStart(15)} | ${lumaStr.padStart(11)} | ${(metrics.rgbMae * 100).toFixed(1).padStart(6)}% | ${(metrics.alphaMae * 100).toFixed(1).padStart(8)}% | ${resC.glError}`,

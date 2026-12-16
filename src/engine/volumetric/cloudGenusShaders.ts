@@ -18,7 +18,7 @@ const param = <K extends keyof GenusParams>(L: GenusLayer, k: K): GenusParams[K]
 
 type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
 /**
- * 위키 optimization-review A2 · A3(2026-11-26): takram 다중 산란 근사를 같은 값으로 싸게.
+ * 위키 optimization-review A2 · A3(2026-11-26): legacy 다중 산란 근사를 같은 값으로 싸게.
  *  - 위상(이중 HG, 옥타브마다 2 pow)은 cosθ(시선 · 해 각)에만 달림 — 한 화소 안에서 일정하므로 처음 한 번만 세어 두고 다시 씀.
  *  - 옥타브 감쇠 exp(−τ·0.5ⁱ) 8 번 → 가장 작은 것 exp 1 번 + 제곱 7 번(e^(−τ/2ⁱ) = (e^(−τ/2ⁱ⁺¹))²).
  * 합 순서만 바뀜(부동소수 반올림 수준 차이). 구름 패스에만 있음(그림자 패스엔 이 함수가 없음).
@@ -114,7 +114,7 @@ const VEC_UNIFORMS = ['genusOn', 'genusMode', 'genusBase', 'genusTop', 'genusEdg
 
 /**
  * §25 물리 빛(계획 문서 §25) — 고도 문턱 · 하드코딩 없는 구름 빛.
- *  - genusSunTopN: 해 쪽 직선 추적을 구름층 꼭대기까지 N 걸음(0 = takram 짧은 행진 + 그림자 지도). 해가 낮으면 저절로 길게 걷습니다.
+ *  - genusSunTopN: 해 쪽 직선 추적을 구름층 꼭대기까지 N 걸음(0 = legacy 짧은 행진 + 그림자 지도). 해가 낮으면 저절로 길게 걷습니다.
  *  - genusDeckOn · genusDeckW: 운량이 높은(옆으로 넓은) 층은 1차원 판 확산(두-흐름), 좁은 조각구름은 직선 추적 음영 — 운량 0.6→0.95 에서 섞음.
  *  - genusSkyPhys: 조각구름 그늘의 하늘빛 = 위쪽 기둥 두께의 두-흐름 확산 투과(경험식 "높이 × 가림 바닥 0.35" 대신).
  */
@@ -122,11 +122,11 @@ export const GENUS_LIGHT_DECL = 'uniform float genusSunMaxM;\nuniform float genu
 /** 해 쪽 추적을 멈추는 두께(직사광 e^−24). */
 export const SUN_MARCH_EARLY_TAU = 24;
 /**
- * 경량 해 쪽 추적(injectTakramSunLite)의 일찍 멈추기 두께. 직사광만 보면 24 면 충분하지만, 3차원 확산광(setGenusDiff3D)은
+ * 경량 해 쪽 추적(injectLegacySunLite)의 일찍 멈추기 두께. 직사광만 보면 24 면 충분하지만, 3차원 확산광(setGenusDiff3D)은
  * T(τ) = 1/(1 + 0.11τ) 라 τ 24 → 80 사이(0.27 → 0.10)가 구름 속 계조 — 24 에서 자르면 깊은 곳이 모두 같은 회색(2026-12-02).
  * 걸음 수는 그대로(최대 4)라 비용은 남은 걸음 몇 번의 2D 날씨 읽기.
  */
-export const TAKRAM_LITE_EARLY_TAU = 80;
+export const LEGACY_LITE_EARLY_TAU = 80;
 /** 판 확산 비중: 전천 덮임이 닫히기 전(운량 0.82 이하)은 0, 0.95 이상 1(smoothstep) — 조각·구멍 뚫린 구름대의 3D 자기 그늘 보존. */
 export function deckWeight(cover: number): number {
   const t = Math.max(0, Math.min(1, (cover - 0.82) / 0.13));
@@ -186,8 +186,8 @@ const DIFF3D_GLSL = [
   '',
 ].join('\n');
 /**
- * 셰이더 패치 — 구름 패스와 그림자 패스 둘 다(같은 clouds.glsl). genusOn = 0 인 층은 takram 그대로입니다.
- * 기준 문자열이 없으면(takram 판이 바뀜) throw — 조용히 틀리지 않게.
+ * 셰이더 패치 — 구름 패스와 그림자 패스 둘 다(같은 clouds.glsl). genusOn = 0 인 층은 legacy 그대로입니다.
+ * 기준 문자열이 없으면(legacy 판이 바뀜) throw — 조용히 틀리지 않게.
  */
 export function patchGenusShader(mat: PatchableMaterial): void {
   let src = mat.fragmentShader;
@@ -240,7 +240,7 @@ export function patchGenusShader(mat: PatchableMaterial): void {
     const fin = '      // Finally multiply by scattering.\n';
     if (src.includes(fin) && src.includes(amb)) src = src.replace(fin, DIFF3D_GLSL + fin);
   }
-  // §25 해 쪽 직선 추적을 구름층 꼭대기까지(기하로 정한 거리, N 걸음, 기하급수 1.6배) — 고도 문턱 없는 자기 그늘. genusSunTopN 0 이면 takram 그대로.
+  // §25 해 쪽 직선 추적을 구름층 꼭대기까지(기하로 정한 거리, N 걸음, 기하급수 1.6배) — 고도 문턱 없는 자기 그늘. genusSunTopN 0 이면 legacy 그대로.
   if (src.includes('vec4 marchClouds(')) src = src.replace('vec4 marchClouds(', [
     'void genusEvalUpperLayers(const vec3 ro, const vec3 rd, const float mipLevel, out float outSunOd, out float outZenTau) {',
     '  outSunOd = 0.0;',
@@ -367,7 +367,7 @@ export function patchGenusShader(mat: PatchableMaterial): void {
   mat.needsUpdate = true;
 }
 
-/** 접평면 날씨 좌표 켜기(관측점 ECEF, 동·북 단위벡터, 텍스처 한 장의 길이 m). null 이면 takram 원래 좌표. */
+/** 접평면 날씨 좌표 켜기(관측점 ECEF, 동·북 단위벡터, 텍스처 한 장의 길이 m). null 이면 legacy 원래 좌표. */
 export function setGenusFrame(mat: PatchableMaterial, frame: { origin: Vector3; east: Vector3; north: Vector3; tileM: number } | null): void {
   mat.uniforms.genusPlanar.value = frame ? 1 : 0;
   if (!frame) return;
@@ -377,7 +377,7 @@ export function setGenusFrame(mat: PatchableMaterial, frame: { origin: Vector3; 
   mat.uniforms.genusTileM.value = frame.tileM;
 }
 
-/** 층별 종류 손잡이를 셰이더에 넣습니다. 종류가 없는 층은 genusOn = 0(takram 그대로). */
+/** 층별 종류 손잡이를 셰이더에 넣습니다. 종류가 없는 층은 genusOn = 0(legacy 그대로). */
 /** 층별 판 확산 가중치는 운량(deckWeight) 0→1을 그대로 따릅니다(조각구름은 cloudDiffuse3d가 담당). */
 /** 마지막으로 셰이더에 넣은 층별 판 확산 가중치(개발 패널 요약용). */
 export let lastGenusDeckW: number[] = [];
@@ -458,8 +458,8 @@ export function applyGenusFloors(base: string, floors: [number, number] | null):
  */
 interface ShaderVariant extends GrainKnobs {
   base: string; ice: boolean; floors: [number, number] | null; diffuse: 0 | 1 | 2 | 3 | 4 | 9; skeleton: boolean; lighting: LightingFixFlags;
-  /** Adreno takramSun 경량화: marchOpticalDepth 에서 sampleMedia 대신 날씨 밀도만 읽고 gLite · 조기 종료 적용. */
-  takramSunLite: boolean;
+  /** Adreno legacySun 경량화: marchOpticalDepth 에서 sampleMedia 대신 날씨 밀도만 읽고 gLite · 조기 종료 적용. */
+  legacySunLite: boolean;
   /** §179 T_sun 글자 설정(null = 넣지 않음 — tsun 0 이거나 해 > shadowMinSunDeg)과 균일변수 값(cloudTsun.ts). */
   tsun: TsunShaderConfig | null; tsunValues: TsunUniformValues | null;   // §179 검토 반영(회귀 6): 값은 처음 켤 때 만듦(끈 재질에 JS 객체도 없음)
   deferCount: number; dirty: boolean;
@@ -467,7 +467,7 @@ interface ShaderVariant extends GrainKnobs {
 const VARIANT = new WeakMap<object, ShaderVariant>();
 function variantOf(mat: PatchableMaterial): ShaderVariant {
   let v = VARIANT.get(mat);
-  if (!v) { v = { base: mat.fragmentShader, ice: false, floors: null, diffuse: 0, skeleton: false, ...GRAIN_KNOBS_OFF, lighting: LIGHTING_FIX_OFF, takramSunLite: false, tsun: null, tsunValues: null, deferCount: 0, dirty: false }; VARIANT.set(mat, v); }
+  if (!v) { v = { base: mat.fragmentShader, ice: false, floors: null, diffuse: 0, skeleton: false, ...GRAIN_KNOBS_OFF, lighting: LIGHTING_FIX_OFF, legacySunLite: false, tsun: null, tsunValues: null, deferCount: 0, dirty: false }; VARIANT.set(mat, v); }
   return v;
 }
 export function withDeferredVariantRefresh(mats: Iterable<PatchableMaterial>, fn: () => void): void {
@@ -490,7 +490,7 @@ function refreshVariant(mat: PatchableMaterial): void {
   if (!v.base) return;
   // 구름 패스 판별은 삽입 전 원문으로(확산 L2 가 판별 줄을 바꾸므로 지금 글자로 보면 안 됨).
   const isClouds = v.base.includes(IS_CLOUDS);
-  // RULER-grain §8.2: 판별 줄이 사라진(takram 판이 바뀐) 구름 패스에서 구름 패스 전용 손잡이가 조용히 C0 이 되지 않게 throw.
+  // RULER-grain §8.2: 판별 줄이 사라진(legacy 판이 바뀐) 구름 패스에서 구름 패스 전용 손잡이가 조용히 C0 이 되지 않게 throw.
   // 증인 = 해 쪽 행진 marchOpticalDepth(구름 패스에만 있음 — 그림자 패스 0 번; marchClouds 는 두 패스 모두에 있어 증인이 못 됨).
   if (!isClouds && v.base.includes(GRAIN_CLOUD_WITNESS) && (v.refine || v.sunLowpass || v.jitter || v.erode === 2)) {
     throw new Error('cloudGenus: grain knob needs the cloud-pass marker, which is missing from a shader that has ' + GRAIN_CLOUD_WITNESS);
@@ -511,13 +511,13 @@ function refreshVariant(mat: PatchableMaterial): void {
   if (isClouds) {
     if (v.tsun) want = injectTsun(want, v.tsun);
     want = injectGrainRefine(want, v.refine);
-    want = v.takramSunLite ? injectTakramSunLite(want) : injectGrainSunLowpass(want, v.sunLowpass);
+    want = v.legacySunLite ? injectLegacySunLite(want) : injectGrainSunLowpass(want, v.sunLowpass);
     want = injectGrainJitter(want, v.jitter);
     // §178 조명 결함 고침(산란 자르기 · 조도 μs 로그 보간) — 앵커가 대기 함수(applyAerialPerspective·GetIrradiance)라 위 주입과 겹치지 않음. 맨 끝.
     want = applyLightingFixClouds(want, v.lighting);
   }
   if (mat.fragmentShader !== want) {
-    perfMark('셰이더 변형 바뀜(재컴파일)', { 구름패스: isClouds, 뼈대: v.skeleton, 얼음: v.ice, 확산: v.diffuse, 바닥값: !!v.floors, 해경량: v.takramSunLite, tsun: !!v.tsun, 글자수: want.length, 이전: mat.fragmentShader.length });
+    perfMark('셰이더 변형 바뀜(재컴파일)', { 구름패스: isClouds, 뼈대: v.skeleton, 얼음: v.ice, 확산: v.diffuse, 바닥값: !!v.floors, 해경량: v.legacySunLite, tsun: !!v.tsun, 글자수: want.length, 이전: mat.fragmentShader.length });
     mat.fragmentShader = want; mat.needsUpdate = true;
   }
   // E3b 화소 발자국 각(°) — 구름 패스에 erode 2 일 때만 균일변수가 있음(끄면 목록이 base 와 같음).
@@ -627,13 +627,13 @@ export function setGenusLightFloors(mat: PatchableMaterial, floors: [number, num
  *   1 (L1): thru 식·바닥값은 그대로, τ_up 만 해석적 기둥(표본 위)으로.
  *   2 (L2): 하늘빛 항 = 충돌 전 하늘빛만(E_h = skyIrradiance/2π, 반구 평균 ½, e^(−2τ'_above); ao·0.35 바닥값 은퇴), thru 블록 = 두-흐름 확산장
  *           J = [E_sun·μ0·K(μ0)·D_sun + E_h·D_sky] / 2π (0.28·0.25 바닥값·genusThru 없음).
- *   3 (L3): L2 의 확산장만 넣고 takram 하늘빛 항·ao 바닥값은 **그대로**(하늘빛 이중 계산 대조 — 검토 4 의 예측 "RC 통과 불가" 를 재는 후보).
+ *   3 (L3): L2 의 확산장만 넣고 legacy 하늘빛 항·ao 바닥값은 **그대로**(하늘빛 이중 계산 대조 — 검토 4 의 예측 "RC 통과 불가" 를 재는 후보).
  * 그림자 패스(구름 패스 판별 줄 없음)는 그대로; 구름 패스인데 앵커가 없으면 throw(조용히 L0 이 되지 않게). debugLightFloors 는 L2·L3 와 함께 못 씀(throw).
  * 균일변수는 새로 두지 않습니다(상수를 글자로).
  */
 const DIFF_TAU_LINE = '        vec4 gTau = media.extinction * max(vec4(1.0) - weather.heightFraction, vec4(0.0)) * gLayerH;';
 const DIFF_SKY_FLOOR = '      skyGradient *= dot(mix(vec4(1.0), max(vec4(0.35), exp(-genusAO * weather.depth)), genusOn), media.weight);';
-/** 구름 패스 판별자(= takram 하늘빛 항) — 이 줄이 있으면 구름 패스. */
+/** 구름 패스 판별자(= legacy 하늘빛 항) — 이 줄이 있으면 구름 패스. */
 const IS_CLOUDS = 'radiance += skyIrradiance * RECIPROCAL_PI4 * skyGradient * skyLightScale;';
 /**
  * 확산장의 해 입사 코사인 μ0. 평면평행 판이면 해가 낮을 때 윗면에 닿는 빛이 μ0 배로 줄어 구름 아래가 지나치게 어두움(해 1° 에서 2~5 %).
@@ -649,7 +649,7 @@ const COLUMN_GLSL = [
   '        vec4 gIntA = vec4(0.0), gIntT = vec4(0.0);',
   `        for (int gi = 0; gi < ${COLUMN_N}; ++gi) {`,
   `          float gHfi = (float(gi) + 0.5) / ${COLUMN_N}.0;`,
-  '          // 층 공칭 밀도(모양 잡음 없음) × takram 층 단면 — 표본의 소광/밀도 비를 쓰면 모양 잡음에 깎인 표면 표본이 기둥 전체를 과소평가함(진단 렌더: sc τ 19).',
+  '          // 층 공칭 밀도(모양 잡음 없음) × legacy 층 단면 — 표본의 소광/밀도 비를 쓰면 모양 잡음에 깎인 표면 표본이 기둥 전체를 과소평가함(진단 렌더: sc τ 19).',
   '          vec4 gDi = clamp((gLW - (vec4(1.0) - genusHsD(vec4(gHfi)))) * genusEdge, 0.0, 1.0) * getLayerDensity(vec4(gHfi));',
   '          gIntT += gDi;',
   '          gIntA += gDi * step(gHf0, vec4(gHfi));',
@@ -748,7 +748,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       '#endif',
       '      }',
       // 2026-11-12 덱 아래 하늘빛: 흐린 날 채우기(레인 0) 밑·속의 다른 레인 표본(편운 sc 등)은 맑은 하늘빛 대신
-      // 덱을 지나온 빛 = 충돌 전 하늘빛 e^(−sec·(1−g)·τ)(takram 식) + 덱 확산장 J(τ_위, τ_전체)를 휘도로 직접.
+      // 덱을 지나온 빛 = 충돌 전 하늘빛 e^(−sec·(1−g)·τ)(legacy 식) + 덱 확산장 J(τ_위, τ_전체)를 휘도로 직접.
       // 덱이 없으면(τ = 0) 맑은 하늘빛 그대로. 첫 그림에서 편운이 남색(그늘 속 파란 하늘빛만)으로 나오던 것.
       '      vec3 gSkyIrr = skyIrradiance;',
       '      vec3 gUnderJ = vec3(0.0);',
@@ -759,7 +759,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
       `        vec3 gJd = (sunIrradiance * max(genusBeamTop.x, 0.0) * gMu0d * genusSunWeight(gMu0d) * gDs + skyIrradiance * ${INV_2PI.toFixed(6)} * gDk) * ${INV_2PI.toFixed(6)};`,
       '        float gUw = dot(vec4(1.0) - genusOn * GENUS_DIFFW, media.weight);',
       `        gSkyIrr = mix(skyIrradiance, skyIrradiance * exp(-${SKY_SECANT.toFixed(1)} * ${(1 - DIFFUSE_G).toFixed(4)} * gDeckA), gUw);`,
-      // 고른 확산 빛 속의 두꺼운 구름은 다중 산란으로 그 빛의 평균 휘도에 가까워짐(takram 하늘빛 항은 단일 산란 E/4π·기울기·ao 라 너무 어두움).
+      // 고른 확산 빛 속의 두꺼운 구름은 다중 산란으로 그 빛의 평균 휘도에 가까워짐(legacy 하늘빛 항은 단일 산란 E/4π·기울기·ao 라 너무 어두움).
       // 아래 반구는 지면 반사(알베도 ~0.1) → L ≈ J·(1 + a)/2.
       '        gUnderJ = 0.55 * gJd * gUw;',
       '      }',
@@ -767,7 +767,7 @@ export function injectGenusDiffuse(base: string, mode: 0 | 1 | 2 | 3 | 4 | 9): s
     src = src.replace(IS_CLOUDS, [
       // §25 조각구름(두-흐름 비중 밖) 하늘빛을 위쪽 기둥 두께 τ_up 의 두-흐름 확산 투과로(추가 텍스처 읽기 없음 — 기둥 적분은 이미 위에서 계산).
       //   J_sky = E_h · [D(τ_up, τ_tot; 2) + e^(−2(1−g)τ_up)] / 2π  — 경험식(높이 × 가림 바닥 0.35) 대신.
-      //   E_h(평면 조도) = skyIrradiance / 2π — takram 의 skyIrradiance 는 평면 조도 × 2π("구 적분", GetSunAndSkyScalarIrradiance).
+      //   E_h(평면 조도) = skyIrradiance / 2π — legacy 의 skyIrradiance 는 평면 조도 × 2π("구 적분", GetSunAndSkyScalarIrradiance).
       //   위 §138 확산장(gJ)과 같은 단위. 2026-11-25 까지 이 1/2π 를 빠뜨려 하늘빛이 2π 배 → 역광 구름이 하늘처럼 밝았음(§25.6).
       // 흐름 모형(genusFlow 1)에서는 weather.depth 가 날씨 세기가 아니라 '위쪽 광학두께 ÷ genusTauRef'(cloudFlowShader S6) — 그 값을 그대로 씀.
       //   (위 기둥 적분은 depth 를 날씨 세기로 보고 되찾아 흐름 층에서 위쪽 두께를 크게 과소평가 → 역광 구름이 하늘처럼 밝았음, 2026-11-25 기기 서울 08:23)
@@ -859,7 +859,7 @@ export function genusEnvelope(L: GenusLayer): { mode: number; base: number; top:
 
 /** 종류별 층 기본값(두께·밀도·모양 양) — CloudLayer 생성에 씁니다. */
 /**
- * 표면 깎기(takram 모양 잡음 remap) 세기의 종류별 하한(2026-11-12). 솜털·덩어리 두 가지로 갈리던 것은 이 세기 차이(1.0 대 0.1~0.35)였음.
+ * 표면 깎기(legacy 모양 잡음 remap) 세기의 종류별 하한(2026-11-12). 솜털·덩어리 두 가지로 갈리던 것은 이 세기 차이(1.0 대 0.1~0.35)였음.
  * 뭉게 계열은 1 근처, 판 구름은 0.4(구멍 대신 흐릿한 결). 상층 얇은 막(ci·cs)·모루는 손대지 않음(0).
  */
 export const SHAPE_FLOOR: Partial<Record<GenusKey, number>> = { cu: 1, cg: 1, cb: 1, sc: 0.8, ac: 0.6, ns: 0.6, as: 0.4, st: 0.4 };
@@ -918,7 +918,7 @@ function grainReplace(src: string, anchor: string, to: string, tag: string): str
   return src.replace(anchor, () => to);
 }
 
-// E3·E3b — patchFlowShader 가 만든 S7 mix 의 첫 인자(takram 문턱 remap)만 바꿈.
+// E3·E3b — patchFlowShader 가 만든 S7 mix 의 첫 인자(legacy 문턱 remap)만 바꿈.
 export const GRAIN_ERODE_ANCHOR = '  density = mix(remapClamped(density, vec4(1.0 - shape) * shapeAmounts, vec4(1.0)),';
 const GRAIN_DECL = 'uniform vec4 coverageFilterWidths;';
 const GRAIN_PRIMARY_MEDIA = '    MediaSample media = sampleMedia(weather, position, uv, mipLevel, jitter, sampleCount);';
@@ -1045,7 +1045,7 @@ export const GRAIN_SUN_SAMPLE = [
   '    opticalDepth += media.extinction * stepSize;',
 ].join('\n');
 export const GRAIN_SUN_END = '    stepSize *= secondaryStepScale;\n  }\n  return opticalDepth;';
-const TAKRAM_SUN_ZERO_ANCHOR = [
+const LEGACY_SUN_ZERO_ANCHOR = [
   '  if (iterationCount == 0) {',
   '    // Fudge factor to approximate the mean optical depth.',
   '    // TODO: Remove it.',
@@ -1054,15 +1054,15 @@ const TAKRAM_SUN_ZERO_ANCHOR = [
   '  float stepSize = minSecondaryStepSize / float(iterationCount);',
   '  float nextDistance = stepSize * jitter;',
 ].join('\n');
-const TAKRAM_SUN_LOOP = '  for (int i = 0; i < iterationCount; ++i) {';
+const LEGACY_SUN_LOOP = '  for (int i = 0; i < iterationCount; ++i) {';
 /**
- * Adreno takramSun 경량화(2026-12-01): marchOpticalDepth 안에서 무거운 sampleMedia(3D 모양·결·카빙·billow) 대신
+ * Adreno legacySun 경량화(2026-12-01): marchOpticalDepth 안에서 무거운 sampleMedia(3D 모양·결·카빙·billow) 대신
  * 날씨 밀도 × 층 단면만 읽고, gLite 로 sampleWeather 의 결 비틀기·세포·가장자리 fBm 도 건너뛰며, τ > 80 조기 종료.
  * 2026-12-08: mipLevel >= 1 에서 iterationCount==0 -> return 0.5 로 빠지던 구멍을 막고, 지평선 사선 거리(최대 8km + 18km 이웃 탐사)까지 행진합니다.
  */
-export function injectTakramSunLite(base: string): string {
+export function injectLegacySunLite(base: string): string {
   const hasLite = base.includes('float gLite = 0.0;');
-  let src = grainReplace(base, TAKRAM_SUN_ZERO_ANCHOR, [
+  let src = grainReplace(base, LEGACY_SUN_ZERO_ANCHOR, [
     '  iterationCount = maxIterationCount <= 0 ? 0 : max(iterationCount, min(maxIterationCount, 2));',
     '  float gLiteH0 = length(rayOrigin) - bottomRadius;',
     '  float gLiteMu = max(dot(normalize(rayOrigin), rayDirection), 0.03);',
@@ -1076,14 +1076,14 @@ export function injectTakramSunLite(base: string): string {
     '  float gLiteScale = max(secondaryStepScale, pow(gLiteDTop / 65.0, 1.0 / float(max(iterationCount - 1, 1))));',
     '  float stepSize = gLiteDTop * (gLiteScale - 1.0) / max(pow(gLiteScale, float(max(iterationCount, 1))) - 1.0, 1e-4);',
     '  float nextDistance = stepSize * jitter;',
-  ].join('\n'), 'takramSunLite stepRange');
-  src = grainReplace(src, TAKRAM_SUN_LOOP, [
+  ].join('\n'), 'legacySunLite stepRange');
+  src = grainReplace(src, LEGACY_SUN_LOOP, [
     ...(hasLite ? ['  gLite = 1.0;'] : []),
     '  genusEvalUpperLayers(rayOrigin, sunDirection, mipLevel, gLastUpperSunOd, gLastUpperZenTau);',
     '  opticalDepth += gLastUpperSunOd;',
-    TAKRAM_SUN_LOOP,
-    `    if (opticalDepth > ${TAKRAM_LITE_EARLY_TAU.toFixed(1)}) break;`,
-  ].join('\n'), 'takramSunLite loop');
+    LEGACY_SUN_LOOP,
+    `    if (opticalDepth > ${LEGACY_LITE_EARLY_TAU.toFixed(1)}) break;`,
+  ].join('\n'), 'legacySunLite loop');
   src = grainReplace(src, GRAIN_SUN_SAMPLE, [
     '    WeatherSample weather = sampleWeather(uv, height, mipLevel);',
     '    vec4 gSunLd = getLayerDensity(weather.heightFraction);',
@@ -1099,7 +1099,7 @@ export function injectTakramSunLite(base: string): string {
     '#endif',
     '    vec4 gSunDl = saturate(weather.density * densityScales * gSunLd);',
     '    opticalDepth += (gSunDl.x + gSunDl.y + gSunDl.z + gSunDl.w) * (absorptionCoefficient + scatteringCoefficient) * stepSize;',
-  ].join('\n'), 'takramSunLite sample');
+  ].join('\n'), 'legacySunLite sample');
   src = grainReplace(src, GRAIN_SUN_END, [
     '    stepSize *= gLiteScale;',
     '  }',
@@ -1118,13 +1118,13 @@ export function injectTakramSunLite(base: string): string {
     '  }',
     ...(hasLite ? ['  gLite = 0.0;'] : []),
     '  return opticalDepth;',
-  ].join('\n'), 'takramSunLite end');
+  ].join('\n'), 'legacySunLite end');
   return src;
 }
-export function setTakramSunLite(mat: PatchableMaterial, on: boolean): void {
+export function setLegacySunLite(mat: PatchableMaterial, on: boolean): void {
   const v = variantOf(mat);
-  if (v.takramSunLite === on) return;
-  v.takramSunLite = on;
+  if (v.legacySunLite === on) return;
+  v.legacySunLite = on;
   refreshVariant(mat);
 }
 export function injectGrainSunLowpass(base: string, on: 0 | 1): string {
@@ -1231,7 +1231,7 @@ export function patchSunBake(mat: PatchableMaterial): void {
   const mainA = 'void main() {';
   const genusCall = '      if (genusSunTopN > 0.5) opticalDepth = genusMarchSun(position, sunDirection, int(genusSunTopN), mipLevel, jitter, sunRayDistance);\n';
   const bsmIf = '      if (height < shadowTopHeight && genusSunTopN < 0.5) {';
-  const takramCall = [
+  const legacyCall = [
     '      float opticalDepth = marchOpticalDepth(',
     '        position,',
     '        sunDirection,',
@@ -1241,7 +1241,7 @@ export function patchSunBake(mat: PatchableMaterial): void {
     '        sunRayDistance',
     '      );',
   ].join('\n');
-  for (const a of [decl, sunLine, mc, mainA, 'float gLite = 0.0;', 'vec2 getGlobeUv(const vec3 position) {', genusCall, bsmIf, takramCall]) {
+  for (const a of [decl, sunLine, mc, mainA, 'float gLite = 0.0;', 'vec2 getGlobeUv(const vec3 position) {', genusCall, bsmIf, legacyCall]) {
     if (!src.includes(a)) throw new Error('sunBake: anchor missing — ' + a.slice(0, 50));
   }
   src = src.replace(decl, decl + '\n' + [
@@ -1396,9 +1396,9 @@ export function patchSunBake(mat: PatchableMaterial): void {
     '}',
   ].join('\n');
   src = src.replace(mc, fns + '\n' + mc);
-  // 옛 해 쪽 걸음(genusMarchSun · takram marchOpticalDepth)과 그림자 지도 읽기를 셰이더에서 뺌 — 컴파일 크기 · 레지스터 절약(굽기를 켠 셰이더는 이 길만 씀).
+  // 옛 해 쪽 걸음(genusMarchSun · legacy marchOpticalDepth)과 그림자 지도 읽기를 셰이더에서 뺌 — 컴파일 크기 · 레지스터 절약(굽기를 켠 셰이더는 이 길만 씀).
   src = src.replace(genusCall, '');
-  src = src.replace(takramCall, '      float opticalDepth = 0.0;');
+  src = src.replace(legacyCall, '      float opticalDepth = 0.0;');
   src = src.replace(bsmIf, '      if (false) {');
   src = src.replace(sunLine, '      opticalDepth = genusBakedOD(position, weather, media, mipLevel, jitter);\n' + sunLine);
   src = src.replace(mainA, 'void main() {\n  if (genusBakeMode > 0.5) { genusBakeMain(); return; }');

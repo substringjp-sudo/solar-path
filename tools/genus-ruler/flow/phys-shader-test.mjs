@@ -2,7 +2,7 @@
 /**
  * phys-shader-test.mjs — §136 "끄면 그대로"를 셰이더 글자 수준에서(GPU 없이) 확인합니다.
  *   node tools/genus-ruler/flow/phys-shader-test.mjs [--base <커밋>]      (기본 커밋 dbd7fea = §136 이전 패치)
- * takram CloudsEffect 의 구름·그림자 패스 셰이더에 (a) 기준 커밋의 patchGenusShader·patchFlowShader, (b) 지금 코드의 같은 두 패치를 걸어
+ * legacy CloudsEffect 의 구름·그림자 패스 셰이더에 (a) 기준 커밋의 patchGenusShader·patchFlowShader, (b) 지금 코드의 같은 두 패치를 걸어
  * 글자 단위로 견주고, setGenusPhysics 의 켬/끔/다시 켬을 확인합니다. 렌더로는 부동소수점 반올림 차이(삽입 코드가 죽은 가지로 있어도 화소가 몇백 개 달라짐)가
  * 보여서, 끈 상태의 셰이더 문자열이 같아야 한다는 조건을 둡니다.
  */
@@ -152,7 +152,7 @@ check('얼음 + 바닥값 동시 · 바닥값만 끄면 얼음 유지 · 전부 
 check('§138 확산광 0: 원문', r.diffOffIdentical);
 check('§138 L1: τ_up 줄만 해석적 기둥 τ 로 바뀜(thru 식·바닥값 그대로), 그림자 패스·균일변수 수 불변', r.diff1);
 check('§138 L2: thru 블록 → 두-흐름(K(μ0)·E_h/2π·J/2π), 하늘빛 항 → 충돌 전만, ao 바닥값 은퇴, 함수 한 번만 삽입', r.diff2);
-check('§138 L3: 두-흐름만 넣고 takram 하늘빛 항·ao 바닥값은 그대로(대조)', r.diff3);
+check('§138 L3: 두-흐름만 넣고 legacy 하늘빛 항·ao 바닥값은 그대로(대조)', r.diff3);
 check('§138 L3 + 바닥값 치환은 throw · L3 + 얼음 동시 · 전부 끄면 원문·균일변수 수', r.diff3FloorsIgnored && r.diff3Ice && r.diffAllOffRestored);
 check('§138 L2 하늘빛 충돌 전 감쇠의 g·시컨트가 cloudDiffuse 상수와 같음', r.diff3G);
 check('§138 L2·L3 중괄호 균형', r.diffBraces);

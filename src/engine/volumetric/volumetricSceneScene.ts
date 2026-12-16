@@ -104,7 +104,7 @@ export function runVolStage3(c: VolC3) {
             ? { densityProfile: { expTerm: 0, exponent: 0, linearTerm: 1 - (opt.profileBase ?? g.opts?.profileBase ?? GENUS[g.genus].profileBase)!, constantTerm: (opt.profileBase ?? g.opts?.profileBase ?? GENUS[g.genus].profileBase)! } }
             : {};
       const layer = new CloudLayer({ channel: CH[i], altitude, ...shape, ...physShape, coverageFilterWidth: CFW, shadow: layerShadow });
-      // RULER-grain E3c 진단: 층 소광 배율(균일변수가 아니라 층 값 — takram 이 매 프레임 재포장해도 남음). 기본 1 이면 손대지 않음.
+      // RULER-grain E3c 진단: 층 소광 배율(균일변수가 아니라 층 값 — legacy 이 매 프레임 재포장해도 남음). 기본 1 이면 손대지 않음.
       if (densityMul !== 1) layer.densityScale *= densityMul;
       clouds.cloudLayers.push(layer);
     }
@@ -137,7 +137,7 @@ export function runVolStage3(c: VolC3) {
       const hasCpuData = tex instanceof DataTexture && tex.image?.data instanceof Uint8Array;
       const camKm = hasCpuData && plan.flow && opt.flowCamCell && !p.weatherOffsetKm ? flowCamCellOffsetKm(tex.image.data as Uint8Array, tex.image.width, gl, GENUS_TILE_KM) : null;
       vst.lastCamKm = camKm;
-      // §173 takram 은 광선을 '고도 보정' 공간(ECEF + altitudeCorrection, 타원체 → 구)에서 걷습니다. 날씨 좌표 원점도 같은 공간에 둬야
+      // §173 legacy 은 광선을 '고도 보정' 공간(ECEF + altitudeCorrection, 타원체 → 구)에서 걷습니다. 날씨 좌표 원점도 같은 공간에 둬야
       // 관측점이 무늬 원점에 놓입니다 — 보정 벡터의 북쪽 성분이 위도 36° 에서 ~20 km 라, 예전에는 거시 격자(고리 자료)가 그만큼 남쪽에 그려졌습니다.
       const altCorr = getAltitudeCorrectionOffset(position, atmosphereParams.bottomRadiusM, Ellipsoid.WGS84, new Vector3());
       const driftSec = vst.driftSecOverride ?? p.date.getTime() / 1000;
@@ -719,7 +719,7 @@ export function runVolStage3(c: VolC3) {
     const v3 = (k: string): [number, number, number] => { const v = U[k]!.value as Vector3; return [v.x, v.y, v.z]; };
     const warnings: string[] = [];
     let maxRay = opt.maxRayKm;
-    if (maxRay == null) { maxRay = Math.min(400, vst.baseMaxRay / 1000); warnings.push(`maxRayKm null — halfKm from takram maxRayDistance capped at 400 km (${maxRay} km)`); }
+    if (maxRay == null) { maxRay = Math.min(400, vst.baseMaxRay / 1000); warnings.push(`maxRayKm null — halfKm from legacy maxRayDistance capped at 400 km (${maxRay} km)`); }
     const dU = U.genusMacroDriftU?.value as Vector4 | undefined, dV = U.genusMacroDriftV?.value as Vector4 | undefined;
     const mixU = (U.genusMacroMix?.value as number | undefined) ?? 0;
     const lanes: (TsunLaneInput | null)[] = [0, 1, 2, 3].map(i => {

@@ -1,11 +1,11 @@
 /**
  * lightingFix.ts — §178 앱 조명 결함 두 가지의 셰이더 주입(문서 §176.2(e)(f) · §177.6, 사용자 승인 2026-10-28).
  *
- *  (e) clampInscatter — takram 대기 원근 산란(GetSkyRadianceToPoint = 눈→끝점 산란 − 투과율 × 끝점→무한 산란)은 두 표 값의 차라
+ *  (e) clampInscatter — legacy 대기 원근 산란(GetSkyRadianceToPoint = 눈→끝점 산란 − 투과율 × 끝점→무한 산란)은 두 표 값의 차라
  *      깊은 박명(해 ≲ −9°)에 낮은 고도의 먼 덮개에서 음수가 됩니다(P1 후쿠이 6~10°: 맑은 하늘 Y 의 −0.10~−0.17, 원래 +0.05~+0.06).
  *      자르지 않아 덮개가 검게 그려졌습니다. 더하는 자리 두 곳에서 max(·, 0):
  *        - 구름 패스 applyAerialPerspective (`color.rgb * transmittance + inscatter * color.a`)
- *        - 대기 효과 applyTransmittanceInscatter (`radiance + inscatter` — takram 지형 화소와 앱 §129 지형 빛 판이 이 함수를 부름)
+ *        - 대기 효과 applyTransmittanceInscatter (`radiance + inscatter` — legacy 지형 화소와 앱 §129 지형 빛 판이 이 함수를 부름)
  *      하늘 화소(getSkyRadiance)는 표 값 하나(빼기 없음)라 해당 없음.
  *  (f) irradianceLogMu — GetIrradiance 가 조도 표(μs 64 칸 × r 16 칸)를 하드웨어 쌍선형으로 읽어 μs 축이 선형 보간입니다. 박명 하늘빛은
  *      μs 한 칸(≈ 1.83°)에 10 배씩 줄어드는 지수 꼴이라 선형 보간이 칸 가운데에서 1.3~1.95 배 밝고, 시간을 옮기면 칸 주기로 출렁입니다
@@ -25,7 +25,7 @@
  *  (e) 의 한계(기록): 자르면 음수 → 0 일 뿐 원래 값(+0.05..+0.06)을 되살리지 않습니다 — P1 덮개는 "검지 않음, Y ≥ 0" 이 기대값.
  *
  * 둘 다 끄면 글자가 주입 전 원문과 같습니다(바이트 동일 — verify-lighting-fixes.js (b)). 앵커가 정확히 한 번 나오지 않으면 throw
- * (takram 판이 바뀌어 조용히 원문이 되지 않게). 끄면 되돌아가는 것은 셰이더 글자뿐 — 같은 §178 의 g2(층 그림자 드리움 자격·꼭대기 0)는
+ * (legacy 판이 바뀌어 조용히 원문이 되지 않게). 끄면 되돌아가는 것은 셰이더 글자뿐 — 같은 §178 의 g2(층 그림자 드리움 자격·꼭대기 0)는
  * 스위치 없이 늘 켜져 있습니다(volumetricScene.ts applyCastMask).
  * 기본값: DEFAULT_VOLUMETRIC_OPTIONS 는 둘 다 끔(하네스 관례 — 동결된 grain·tsun 꾸러미가 새 손잡이를 기본 0 으로 받음). 앱은
  * SkyScene3D(스토어 기본 true, `?? true`)와 VolumetricProbe 가 켜서 넘깁니다.
@@ -84,7 +84,7 @@ export function injectInscatterClampClouds(src: string, on: boolean): string {
     `  color.rgb = color.rgb * transmittance + max(inscatter, vec3(0.0)) * color.a;   // ${MARK} clampInscatter`, 'clampInscatter(clouds)');
 }
 
-/** (e) 대기 효과 — applyTransmittanceInscatter 의 산란 항을 0 에서 자름(takram 지형 화소 · 앱 지형 빛 판). */
+/** (e) 대기 효과 — applyTransmittanceInscatter 의 산란 항을 0 에서 자름(legacy 지형 화소 · 앱 지형 빛 판). */
 export function injectInscatterClampAerial(src: string, on: boolean): string {
   if (!on) return src;
   return replaceOnce(src, INSCATTER_AERIAL_ANCHOR,
