@@ -1604,13 +1604,24 @@ vec3 atm_chromaFloor(vec3 hdr, vec3 c) {
  *
  * chromaFloor: 밝은 곳의 채도 바닥(atm_chromaFloor). 하늘·구름은 켜고(atm_display), 태양 원반은 끕니다.
  */
-vec3 atm_displayCore(vec3 radiance, float saturation, float sunAltDeg, bool chromaFloor) {
+/**
+ * 표시 경로의 **공유 톤 단계**(display-path-design.md D2): 노출이 곱해진 HDR → 톤맵 → 채도 복원.
+ * 하늘(atm_displayCore)과 지면·수면(atm_display_ground)이 같은 함수를 부른다 — 톤 곡선 · 채도 계수가 갈라질 자리를 없앰.
+ * 이 뒤(대비 곡선 · 파랑 보정 · 바닥 · 간상체)는 아직 두 길이 다르다(D2 남은 일).
+ */
+vec3 atm_toneSat(vec3 hdr, float saturation) {
   vec3 LW = vec3(0.2126, 0.7152, 0.0722);
-  vec3 hdr = radiance * DISP_EXPO * atm_adaptation(sunAltDeg) * atm_whiteBalance(sunAltDeg);
   // TONEMAP 0 = ACES(예전) · 1 = AgX (계획 42절 0단계)
   vec3 c = TONEMAP > 0.5 ? atm_tonemapAgX(hdr) : atm_tonemapACES(hdr);
   float luma = dot(c, LW);
-  c = mix(vec3(luma), c, DISP_SAT * saturation);
+  return mix(vec3(luma), c, DISP_SAT * saturation);
+}
+
+vec3 atm_displayCore(vec3 radiance, float saturation, float sunAltDeg, bool chromaFloor) {
+  vec3 LW = vec3(0.2126, 0.7152, 0.0722);
+  vec3 hdr = radiance * DISP_EXPO * atm_adaptation(sunAltDeg) * atm_whiteBalance(sunAltDeg);
+  vec3 c = atm_toneSat(hdr, saturation);
+  float luma = dot(c, LW);
 
   // 밝은 곳의 채도 바닥(위 atm_chromaFloor) — **꺼 둡니다(DISP_CHROMA_FLOOR 0).** 아래 머리말 참고.
   if (chromaFloor && DISP_CHROMA_FLOOR > 0.5) c = atm_chromaFloor(hdr, c);
@@ -1746,9 +1757,7 @@ vec3 atm_display_ground(vec3 radiance, float saturation, float sunAltDeg) {
     gAdapt = exp(mix(log(max(gAdapt, 1e-4)), log(max(DISP_SHARED_GAIN, 1e-4)), wSh));
   }
   vec3 hdr = radiance * DISP_EXPO * gAdapt * atm_whiteBalance(sunAltDeg);
-  vec3 c = TONEMAP > 0.5 ? atm_tonemapAgX(hdr) : atm_tonemapACES(hdr);
-  float luma = dot(c, LW);
-  c = mix(vec3(luma), c, DISP_SAT * saturation);
+  vec3 c = atm_toneSat(hdr, saturation);
 
   float l0 = dot(c, LW);
   float l1 = pow(max(1e-4, l0), 0.92);
