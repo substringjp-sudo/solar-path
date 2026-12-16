@@ -1,0 +1,44 @@
+/**
+ * src/engine/terrain/surfaceClimate.ts — 날짜 · 위치 · 관측으로 지표 상태(적설 · 젖음 · 계절 · 생물군계)를 정하고
+ * 지형 · 먼 지평선 · 건물 uniform 에 쓰는 한 곳.
+ *
+ * 전에는 연결 코드(SkyScene3D/skySurfaceUniforms)가 눈 상태 · 젖음 · 계절 위상 · 생물군계를 계산해
+ * 같은 uniform 묶음에 직접 썼습니다. 지표 날씨를 성장 시뮬(강수 · 기온)에서 받게 바꿀 때 바꿀 자리가 한 곳이 되도록
+ * 계산(`computeSurfaceClimate`)과 쓰기(`applySurfaceClimate`)를 엔진으로 모았습니다.
+ */
+import type * as THREE from 'three';
+import { computeSeasonalSnowState, computeSurfaceRainWetness } from '../scene/SkyScene3DHelpers';
+import { computeBiomeProfile, type BiomeProfile } from './biomeProfile';
+
+type SnowArgs = Parameters<typeof computeSeasonalSnowState>[0];
+type SnowState = ReturnType<typeof computeSeasonalSnowState>;
+
+export interface SurfaceClimate {
+  snow: SnowState;
+  rainWetness: number;
+  seasonPhase: number;
+  temperateFactor: number;
+  biome: BiomeProfile;
+}
+
+export function computeSurfaceClimate(a: { date: Date; latitude: number; longitude: number; obsElevM: number; obs: SnowArgs['obs']; metar: SnowArgs['metar'] }): SurfaceClimate {
+  const snow = computeSeasonalSnowState({ date: a.date, latitude: a.latitude, longitude: a.longitude, obsElevM: a.obsElevM, obs: a.obs, metar: a.metar });
+  const rainWetness = computeSurfaceRainWetness({ obs: a.obs, metar: a.metar, snowCover: snow.snowCover });
+  const startOfYear = Date.UTC(a.date.getUTCFullYear(), 0, 1);
+  const dayOfYear = (a.date.getTime() - startOfYear) / 86_400_000;
+  const seasonPhase = (((dayOfYear / 365.25) + (a.latitude < 0 ? 0.5 : 0)) % 1 + 1) % 1;
+  const temperateFactor = Math.max(0, Math.min(1, (Math.abs(a.latitude) - 18) / 20));
+  return { snow, rainWetness, seasonPhase, temperateFactor, biome: computeBiomeProfile(a.latitude, a.longitude) };
+}
+
+/** uniform 묶음에 지표 상태를 씁니다(없는 uniform 은 건너뜀). */
+export function applySurfaceClimate(u: Record<string, { value: any }>, c: SurfaceClimate): void {
+  if (u.uSnowCover) u.uSnowCover.value = c.snow.snowCover;
+  if (u.uRainWetness) u.uRainWetness.value = c.rainWetness;
+  if (u.uSnowLineM) u.uSnowLineM.value = c.snow.snowLineM;
+  if (u.uSnowBeltM) u.uSnowBeltM.value = c.snow.snowBeltM;
+  if (u.uSnowLatSign) u.uSnowLatSign.value = c.snow.latSign;
+  if (u.uSeasonPhase) u.uSeasonPhase.value = c.seasonPhase;
+  if (u.uTemperateFactor) u.uTemperateFactor.value = c.temperateFactor;
+  if (u.uBiomeParams?.value) (u.uBiomeParams.value as THREE.Vector4).set(c.biome.aridity, c.biome.volcanic, c.biome.tropical, c.biome.boreal);
+}

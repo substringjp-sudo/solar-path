@@ -50,7 +50,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
-import { computeBiomeProfile } from '../../engine/terrain/biomeProfile';
+import { computeSurfaceClimate, applySurfaceClimate } from '../../engine/terrain/surfaceClimate';
 import { HAZE_BACKGROUND_AOD } from '../../engine/volumetric/liveScene';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 import { getTerrainAerialLut, SKY_GAIN_REF_45 } from '../../engine/atmosphere/terrainAerialLut';
@@ -187,7 +187,7 @@ export function syncDemAndSeaUniformsImpl(
     if (u.uOzoneDU) u.uOzoneDU.value = atmosphere.ozoneDU;
   };
 
-  const snowState = computeSeasonalSnowState({
+  const surfaceClimate = computeSurfaceClimate({
     date: targetDate,
     latitude: locationRef.current?.coords?.latitude ?? 37.5665,
     longitude: locationRef.current?.coords?.longitude ?? 126.978,
@@ -195,19 +195,6 @@ export function syncDemAndSeaUniformsImpl(
     obs: weatherRef.current?.[0] ?? null,
     metar: metarRef.current,
   });
-  const rainWetness = computeSurfaceRainWetness({
-    obs: weatherRef.current?.[0] ?? null,
-    metar: metarRef.current,
-    snowCover: snowState.snowCover,
-  });
-
-  const latNow = locationRef.current?.coords?.latitude ?? 37.5665;
-  const lonNow = locationRef.current?.coords?.longitude ?? 126.978;
-  const startOfYear = Date.UTC(targetDate.getUTCFullYear(), 0, 1);
-  const dayOfYear = (targetDate.getTime() - startOfYear) / 86_400_000;
-  const seasonPhase = (((dayOfYear / 365.25) + (latNow < 0 ? 0.5 : 0)) % 1 + 1) % 1;
-  const temperateFactor = Math.max(0, Math.min(1, (Math.abs(latNow) - 18) / 20));
-  const biomeNow = computeBiomeProfile(latNow, lonNow);
 
   for (const h of [terrainFieldRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
     if (!h) continue;
@@ -227,15 +214,8 @@ export function syncDemAndSeaUniformsImpl(
     if (u.uDiagRaw) u.uDiagRaw.value = skySettingsRef.current.diagRawTerrain ? 1 : 0;
     setSharedAtmosUniforms(u);
     if (u.uOvercast) u.uOvercast.value = effectiveOvercast;
-    if (u.uSnowCover) u.uSnowCover.value = snowState.snowCover;
-    if (u.uRainWetness) u.uRainWetness.value = rainWetness;
     if (u.uFlatGround) u.uFlatGround.value = ((skySettingsRef.current.pixelArtRows ?? 0) > 0 || (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0) ? 1 : 0;
-    if (u.uSnowLineM) u.uSnowLineM.value = snowState.snowLineM;
-    if (u.uSnowBeltM) u.uSnowBeltM.value = snowState.snowBeltM;
-    if (u.uSnowLatSign) u.uSnowLatSign.value = snowState.latSign;
-    if (u.uSeasonPhase) u.uSeasonPhase.value = seasonPhase;
-    if (u.uTemperateFactor) u.uTemperateFactor.value = temperateFactor;
-    if (u.uBiomeParams?.value) (u.uBiomeParams.value as THREE.Vector4).set(biomeNow.aridity, biomeNow.volcanic, biomeNow.tropical, biomeNow.boreal);
+    applySurfaceClimate(u, surfaceClimate);
   }
 
   const cityLightsOn = currentLayers.cityLights !== false;

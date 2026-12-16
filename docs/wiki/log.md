@@ -1,3 +1,4 @@
+- 2026-12-16 · 조율 로직 엔진화 3건째: 지표 상태 계산·쓰기를 `engine/terrain/surfaceClimate.ts` 로 이동. tsc 0 · verify 24/24.
 - 2026-12-16 · 조율 로직 엔진화 2건째: 지형 패스 키 계산을 `engine/terrain/terrainPassKey.ts` 로 이동(glue ~25줄 삭제). tsc 0 · verify 24/24.
 - 2026-12-16 · 조율 로직 엔진화 1건: DEM→볼륨 연결을 `vol.setTerrainDemPatch` 로 이동(glue 15줄 삭제). tsc 0 · verify 24/24.
 - 2026-12-16 · DEM 단일화 1차: `engine/terrain/demService.ts` 신설, 지형·건물·해수면 setPatch 세 줄×3곳을 `demService.publish` 로 합침. tsc 0 · verify 24/24.
