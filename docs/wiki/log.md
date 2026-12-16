@@ -1,3 +1,4 @@
+- 2026-12-16 · 안정화: 구름 판정 3종의 소스 읽기를 `src-read.js`(볼륨 엔진 전체 이어 붙임)로 이동 — 파일 분할·GLSL 정리 가능. 26/16/17 유지.
 - 2026-12-16 · 안정화: `verify-noise-stats.js` 추가(잡음 평균·σ·결정론 + 미리 계산 세포 타일 신선도, 6/0), verify 25단계. 보정값(SHAPE_MEAN 등)은 이동 안 함.
 - 2026-12-16 · 안정화: `NativeCloudState.uniforms` 키 고정(`CloudUniforms`) + 소비자 캐스트 13곳 제거 — uniform 오타가 tsc 에서 막힘. tsc 0 · verify 24/24.
 - 2026-12-16 · 안정화: takram→legacy 식별자·값 치환(56파일), 옛 저장값 'takram' 별칭 유지. tsc 0 · verify 24/24. (verify-tsun-ref 는 선행 실패)

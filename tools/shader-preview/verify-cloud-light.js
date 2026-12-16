@@ -22,6 +22,7 @@
  */
 const path = require('path');
 const fs = require('fs');
+const { engineVolSrc } = require('./src-read');
 const os = require('os');
 const { execFileSync } = require('child_process');
 
@@ -47,15 +48,13 @@ function build() {
 (() => {
   const G = build();
   const genus =
-    fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudGenus.ts'), 'utf8') +
-    '\n' +
-    fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/cloudGenusShaders.ts'), 'utf8');
-  const scene = ['volumetricScene','volumetricSceneCore','volumetricSceneShared','volumetricSceneSetup','volumetricSceneBake','volumetricSceneWeather','volumetricSceneScene'].map(n => fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
+    engineVolSrc();
+  const scene = engineVolSrc();
 
   console.log('\n[1] 하드코딩 제거 · [2] 앵커 보존');
   ok(!/float gRim\b|0\.14 \* gRim/.test(genus), '붉은 가장자리 항(gRim) 없음');
   {
-    const far = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/volumetricShaders.ts'), 'utf8');
+    const far = engineVolSrc();
     ok(!/gRedness|gWarmChroma|gWarmRaw/.test(genus) && !/fRedness|fWarmChroma|fWarmRaw/.test(far) && !/radiance \*= mix\(vec3\(1\.0\), gWarmChroma/.test(genus),
       '노을색은 계산으로만 — 붉음 문턱 색 보정(gWarmChroma · fWarmChroma) 없음, 직사광 색 = 분광 sunIrradiance');
   }

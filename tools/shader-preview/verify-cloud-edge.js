@@ -10,6 +10,7 @@
  */
 const path = require('path');
 const fs = require('fs');
+const { engineVolSrc } = require('./src-read');
 const os = require('os');
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -61,8 +62,8 @@ function build() {
   ok(/vec4 eRamp = smoothstep\(vec4\(0\.0\), vec4\([0-9.]+\), localWeather\);/.test(src) && /edgeRough \* eRamp \* \(eN - vec4\(0\.5\)\)/.test(src), '맑은 하늘은 그대로(셰이더)');
 
   console.log('\n[5] 장면');
-  const scene = ['volumetricScene','volumetricSceneCore','volumetricSceneShared','volumetricSceneSetup','volumetricSceneBake','volumetricSceneWeather','volumetricSceneScene'].map(n => fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/' + n + '.ts'), 'utf8')).join('\n');
-  const customPass = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/customCloudPass.ts'), 'utf8');
+  const scene = engineVolSrc();
+  const customPass = engineVolSrc();
   const hasNativeEdge = customPass.includes('uniform sampler2D tNoiseTile;') && (customPass.match(/textureLod\(tNoiseTile, eUv, 0\.0\)\.a/g) || []).length === 4;
   ok(hasNativeEdge, '자체 구름 패스(customCloudPass): tNoiseTile.a 가장자리 거칠기 4레인 적용');
   ok(/edgeRough: EDGE_ROUGH_DEFAULT/.test(scene), '기본 세기 EDGE_ROUGH_DEFAULT');
