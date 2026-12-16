@@ -391,6 +391,9 @@ void main() {
     const bg = new THREE.Mesh(bgGeo, bgMat); bg.frustumCulled = false; bg.renderOrder = -10;
     scene.add(bg);
     const lum3 = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // 선형 휘도(sRGB 부호화 해제 후 Rec.709 가중): 색이 진할수록 부호화 값의 휘도가 낮게 나오는 척도 왜곡을 없앰(§21)
+    const dec = (v: number) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+    const linLum = (r: number, g: number, b: number) => 0.2126 * dec(r) + 0.7152 * dec(g) + 0.0722 * dec(b);
     const VARS = [['앞_현재앱', 0], ['중간_LUT공기원근', 1], ['뒤_A안', 2]] as const;
     for (const alt of [-3, -1.5, 0, 1.5, 3]) for (const look of [100, 280]) {
       const bk = getTerrainAerialLut(renderer); bk.update(luts, alt, EYE, { wantSkyGain: true });
@@ -535,7 +538,7 @@ void main() {
           setMode(mode);
           renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix(); imgs[`${name}_${tag}`] = grab();
-          let n = 0, sl = 0, sr = 0, sg = 0, sb = 0, nearL = 0, nearN = 0, skyL = 0, skyN = 0;
+          let n = 0, sl = 0, sr = 0, sg = 0, sb = 0, nearL = 0, nearN = 0, skyL = 0, skyN = 0, nearLin = 0, skyLin = 0;
           const nearC = [0, 0, 0], skyC = [0, 0, 0], nearC2 = [0, 0, 0], skyC2 = [0, 0, 0], skyC6 = [0, 0, 0];   // 새 척도: 이음 띠의 RGB 합(면 · 하늘)
           for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
             const o = (y * W + x) * 4;
@@ -547,10 +550,10 @@ void main() {
             const s = maskPx[((H - 1) * W + x) * 4 + 3] > 128 && !(maskPx[x * 4 + 3] > 128) ? -1 : 1; let edge = -1;
             if (s > 0) { for (let y = H - 1; y >= 0; y--) if (maskPx[(y * W + x) * 4 + 3] > 128) { edge = y; break; } } else { for (let y = 0; y < H; y++) if (maskPx[(y * W + x) * 4 + 3] > 128) { edge = y; break; } }
             if (edge < 8 || edge > H - 8) continue;
-            for (let k = 2; k <= 6; k++) { const a2 = ((edge - s * k) * W + x) * 4, b2 = ((edge + s * k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); for (let c = 0; c < 3; c++) { nearC[c] += P[a2 + c]; skyC[c] += P[b2 + c]; if (k === 2) { nearC2[c] += P[a2 + c]; skyC2[c] += P[b2 + c]; } if (k === 6) skyC6[c] += P[b2 + c]; } }
+            for (let k = 2; k <= 6; k++) { const a2 = ((edge - s * k) * W + x) * 4, b2 = ((edge + s * k) * W + x) * 4; nearL += lum3(P[a2], P[a2 + 1], P[a2 + 2]); skyL += lum3(P[b2], P[b2 + 1], P[b2 + 2]); nearLin += linLum(P[a2], P[a2 + 1], P[a2 + 2]); skyLin += linLum(P[b2], P[b2 + 1], P[b2 + 2]); for (let c = 0; c < 3; c++) { nearC[c] += P[a2 + c]; skyC[c] += P[b2 + c]; if (k === 2) { nearC2[c] += P[a2 + c]; skyC2[c] += P[b2 + c]; } if (k === 6) skyC6[c] += P[b2 + c]; } }
             nearN++; skyN++;
           }
-          st[`${name}_${tag}`] = { 화소: n, 평균휘도: +(sl / Math.max(1, n)).toFixed(1), 평균RGB: [sr, sg, sb].map(v => +(v / Math.max(1, n)).toFixed(1)), 면_하늘_휘도비: nearN ? +((nearL / (nearN * 5) + 1e-3) / (skyL / (skyN * 5) + 1e-3)).toFixed(3) : null,
+          st[`${name}_${tag}`] = { 화소: n, 평균휘도: +(sl / Math.max(1, n)).toFixed(1), 평균RGB: [sr, sg, sb].map(v => +(v / Math.max(1, n)).toFixed(1)), 면_하늘_선형휘도비: nearN ? +((nearLin / (nearN * 5) + 1e-6) / (skyLin / (skyN * 5) + 1e-6)).toFixed(3) : null, 면_하늘_휘도비: nearN ? +((nearL / (nearN * 5) + 1e-3) / (skyL / (skyN * 5) + 1e-3)).toFixed(3) : null,
             // 새 척도(display-path-design.md §14): 이음 띠의 색조(B/R) — 면 · 하늘 · 차이. 하늘 위로 면이 더 파랗거나 밝으면 안 된다.
             이음띠: nearN ? { 면BR: +(nearC[2] / Math.max(1, nearC[0])).toFixed(3), 하늘BR: +(skyC[2] / Math.max(1, skyC[0])).toFixed(3), 띠수: nearN, 가까이_면BR: +(nearC2[2] / Math.max(1, nearC2[0])).toFixed(3), 가까이_하늘BR: +(skyC2[2] / Math.max(1, skyC2[0])).toFixed(3), 멀리_하늘BR: +(skyC6[2] / Math.max(1, skyC6[0])).toFixed(3) } : null };
         }
