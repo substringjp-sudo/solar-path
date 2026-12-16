@@ -75,6 +75,8 @@ export interface SkySettings {
   toneChroma?: boolean;
   /** 실험(기본 끔): 구름 밑면 지표 반사광을 지표 평균 알베도(적설 · 생물군계 · 젖음)로 */
   groundBounceAlbedo?: boolean;
+  /** 실험(기본 끔): 햇빛 받는 사면 가열 → 구름 성장 상승(오후 산 적운) */
+  solarSlopeLift?: boolean;
   /** 실험(기본 끔): 볼륨 하늘이 그릴 때 땅 구름 그림자를 GPU 매크로 운량장에서 굽습니다(없으면 그림자 없음). */
   gpuCloudShadow?: boolean;
   volumetricClampInscatter?: boolean;

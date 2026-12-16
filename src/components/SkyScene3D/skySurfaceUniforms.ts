@@ -295,6 +295,7 @@ export function syncDemAndSeaUniformsImpl(
       : 0.0;
     volRef.current?.setToneChroma?.(skySettingsRef.current.toneChroma ? 0.5 : 0);
     volRef.current?.setGroundBounceScale?.(skySettingsRef.current.groundBounceAlbedo ? meanGroundAlbedo(surfaceClimate) / CLOUD_PASS_REF_ALBEDO : 1);
+    volRef.current?.setSolarSlope?.(skySettingsRef.current.solarSlopeLift ? 0.6 : 0, sunAltRef.current, sunAzRef.current);
     for (const h of [terrainFieldRef.current, seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
       const su = h?.material.uniforms;
       if (su?.DISP_SHARED_GAIN) su.DISP_SHARED_GAIN.value = sharedGain;

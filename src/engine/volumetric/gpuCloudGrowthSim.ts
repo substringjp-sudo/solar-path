@@ -37,6 +37,7 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import type { GpuWeatherDemConfig } from './gpuWeatherSim';
+import { addSolarSlopeUniforms, writeSolarSlope } from './gpuCloudGrowthSolar';
 
 const FULLSCREEN_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -81,6 +82,8 @@ uniform float uDemOn;
 uniform sampler2D uDemTex;
 uniform float uDemScaleM;
 uniform float uOroStrength;
+uniform float uSolarSlope;       // 실험: 햇빛 받는 사면 가열 → 상승 강도(0=끔)
+uniform vec3 uSunENU;            // 해 방향(동·북·위)
 uniform vec2 uDemObs;
 uniform float uDemSpanKm;
 uniform float uDemBlock;
@@ -231,6 +234,7 @@ void main() {
 
   // 3. 선택적 지형 강제 상승(DEM) → 고도(빙정 분율)에 따라 연속 감쇠
   float wOro = 0.0;
+  float wSun = 0.0;
   float oroCoupling = liqF;
   if (uDemOn > 0.5 && uOroStrength > 1e-4 && oroCoupling > 0.02) {
     float cellM = max(100.0, (uTileKm * 1000.0) / LANE_N);
@@ -246,6 +250,13 @@ void main() {
       float rawOro = dot(windKmH / 3.6, gradH);
       float xO = clamp(rawOro * 3.0, -5.0, 5.0);
       wOro = (xO / sqrt(1.0 + xO * xO)) * inW * uOroStrength * oroCoupling;
+      // 햇빛 받는 사면(평지 대비 더 받는 쪽)이 데워져 상승(오후 산 적운) — 사면 법선 · 해 방향 내적의 평지 대비 초과분
+      if (uSolarSlope > 1e-4) {
+        vec3 nrm = normalize(vec3(-gradH, 1.0));
+        float lit = max(dot(nrm, uSunENU), 0.0);
+        float flatLit = max(uSunENU.z, 0.0);
+        wSun = clamp((lit - flatLit) * 2.0, -1.0, 1.0) * inW * uSolarSlope * smoothstep(0.05, 0.35, uSunENU.z) * convW * oroCoupling;
+      }
     }
   }
 
@@ -277,7 +288,7 @@ void main() {
                    * (0.45 + 0.85 * uInstability) * diurnalBoost;
   float rainDrag = autoConv * mix(0.45, 1.85, convW);
   float wDamp = (0.5 - w) * mix(0.72, 0.34, convW) * dtPhys;
-  w = clamp(w + latentLift + wOro * 0.32 * dtPhys - rainDrag + wDamp, 0.05, 0.98);
+  w = clamp(w + latentLift + (wOro + wSun) * 0.32 * dtPhys - rainDrag + wDamp, 0.05, 0.98);
 
   // 성장 성숙도(m): 상승기류 지속 시 연직 탑/모루 발달, 하강·증발 시 연속 감쇠
   float mGrow = max(w - 0.5, 0.0) * 2.0 * qc * mix(0.22, 0.98, convW) * dtPhys;
@@ -341,6 +352,8 @@ export interface GpuCloudGrowthSim {
   /** 최신 2×2 아틀라스 구름 성장 상태 텍스처 (`256×256` RGBA: R=qv, G=qc, B=w, A=m) */
   readonly texture: Texture | null;
   setDemTexture(tex: Texture | null, config?: number | GpuWeatherDemConfig, strength?: number): void;
+  /** 실험: 햇빛 받는 사면 가열 상승(강도 0=끔, 해 고도·방위 °). */
+  setSolarSlope(strength: number, sunAltDeg: number, sunAzDeg: number): void;
   reset(): void;
   step(renderer: WebGLRenderer, params: GpuCloudGrowthStepParams): Texture | null;
   dispose(): void;
@@ -426,7 +439,7 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
         uDemSpanKm: { value: 0 },
         uDemBlock: { value: 0 },
       },
-    });
+    }); addSolarSlopeUniforms(simMat.uniforms);
     simQuad = new Mesh(new PlaneGeometry(2, 2), simMat);
     simQuad.frustumCulled = false;
     simScene.add(simQuad);
@@ -441,7 +454,7 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
 
   const currentOutTarget = () => (ping === 0 ? rtA : rtB);
 
-  return {
+  return { setSolarSlope(strength, sunAltDeg, sunAzDeg) { if (simMat) writeSolarSlope(simMat.uniforms, strength, sunAltDeg, sunAzDeg); },
     get active() {
       return active;
     },

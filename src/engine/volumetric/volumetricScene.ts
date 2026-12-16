@@ -334,7 +334,7 @@ export async function createVolumetricScene(
         diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)),
       };
     },
-    setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setGroundBounceScale: s => { clouds.groundBounceScale = Math.max(0.2, Math.min(6, s)); },
+    setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setGroundBounceScale: s => { clouds.groundBounceScale = Math.max(0.2, Math.min(6, s)); }, setSolarSlope: (k, alt, az) => gpuCloudGrowthSim.setSolarSlope(k, alt, az),
     render: dt => {
       stepUnifiedFrame(dt);
       uToneSunAlt.value = vst.lastSunAltForLight;

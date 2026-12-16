@@ -704,7 +704,7 @@ export interface VolumetricScene {
   surfaceFogExtinctionKm?(): number;
   /** 땅 구름 그림자 지도를 GPU(매크로 운량장)에서 구워 돌려줍니다. 매크로가 없으면 null. CPU 지도와 같은 규약. */
   /** 채도 보존형 톤(기본 0): 컴포저 톤맵에 색도 복원을 섞는 강도 0~1(해 15→35° 에서 서서히 꺼짐). 지면 DISP_TONE_CHROMA 와 같은 식. */
-  setToneChroma?(strength: number): void; setGroundBounceScale?(scale: number): void; // 후자: 구름 밑면 지표 반사광 배율(평균 알베도/0.14, 1=옛 동작)
+  setToneChroma?(strength: number): void; setGroundBounceScale?(scale: number): void; setSolarSlope?(strength: number, sunAltDeg: number, sunAzDeg: number): void; // 후자: 구름 밑면 지표 반사광 배율(평균 알베도/0.14, 1=옛 동작)
   renderGroundCloudShadow?(p: { tau: [number, number, number]; layerKm: [number, number, number]; sunAzDeg: number; sunAltDeg: number; halfM: number }): Texture | null;
   /** 하늘·구름이 읽는 Bruneton 대기 LUT(지형 공기원근이 같은 표를 읽도록). 아직 안 만들어졌으면 null. */
   atmosphereLuts?(): { transmittance: Texture; irradiance: Texture; scattering: Texture; singleMie: Texture; earthRadiusM: number; atmosTopM: number } | null;
