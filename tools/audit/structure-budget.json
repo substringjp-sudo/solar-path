@@ -72,7 +72,7 @@
     "src/utils/weather/macroField.ts": 621,
     "src/utils/weather/skyColumn.ts": 1114,
     "src/utils/weather/sunsetPhysics.ts": 1021,
-    "src/utils/weather/weather.ts": 1939
+    "src/utils/weather/weather.ts": 1236
   },
   "funcLines": {
     "src/App.tsx::AppContent": 483,
