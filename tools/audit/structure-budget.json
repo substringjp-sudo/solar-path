@@ -42,7 +42,7 @@
     "src/engine/volumetric/cloudPhysics.ts": 614,
     "src/engine/volumetric/cloudWave.ts": 843,
     "src/engine/volumetric/customCloudPass.ts": 807,
-    "src/engine/volumetric/liveScene.ts": 1538,
+    "src/engine/volumetric/liveScene.ts": 909,
     "src/engine/volumetric/tsunAtlas.ts": 1036,
     "src/engine/volumetric/volumetricCache.ts": 618,
     "src/engine/volumetric/volumetricSceneCore.ts": 1080,

@@ -1,3 +1,4 @@
+- 2026-12-16 · 안정화: liveScene.ts 1537→908, 2파일 분리(Base·Haze). tsc 0 · 순환 0 · verify 25/25(live-scene 골든 360건 동일).
 - 2026-12-16 · 안정화: cloudGenus.ts 1704→666, 4파일 분리(표·잡음·무늬·권운층운). tsc 0 · 순환 0 · verify 25/25(골든 동일).
 - 2026-12-16 · 안정화: atmosphere.ts 1917→817, 3파일로 분리(상수·하늘·조명) + export * 유지. tsc 0 · 순환 0 · verify 25/25 · white-balance 5/0.
 - 2026-12-16 · 안정화: weather.ts 1938→1235, 6개 파일로 분리(형·fetch·좌표·적설·보간·지형), 기존 경로 re-export. tsc 0 · 순환 0 · verify 25/25.

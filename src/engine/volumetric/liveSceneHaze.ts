@@ -1,0 +1,413 @@
+/** liveScene.ts 분할 조각 — 계산 그대로, 파일만 나눔. */
+import { getInterpolatedWeather, type CloudData, type CloudPathData } from '../../utils/weather/weather';
+import { type GenusKey } from './cloudGenus';
+import { aerosolOpticsFromObs, hazeLayerRh } from '../../utils/weather/sunVisibility';
+import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
+import type { HazeInput } from './volumetricScene';
+import { type ThermoInput } from './cloudPhysics';
+import { dropSeamCopies } from '../../utils/weather/macroField';
+import { clamp } from '../../utils/math';
+import { LiveSceneArgs, closedBandCoverOf, smooth01 } from './liveSceneBase';
+
+/**
+ * §146 예보의 에어로졸 → 연무 입력. 대기 표(legacy)에는 에어로졸이 거의 없으므로 모형의 기준(HAZE_BACKGROUND_AOD, 사진으로 맞춘 노출·색이
+ * 이미 전제한 깨끗한 날 값)을 넘는 만큼만 더합니다. AOD(CAMS)가 없으면 PM, 그것도 없으면 시정으로 환산합니다.
+ * 초미세먼지 비중(PM2.5/PM10)이 클수록 Ångström 지수가 크고(푸른빛 산란 → 해가 붉고 하늘이 누런 회색) 앞산란이 약하며,
+ * 먼지·조대 입자가 많으면 지수가 작고(하얗게 흐림) 해 둘레가 넓게 번집니다.
+ */
+export const HAZE_BACKGROUND_AOD = 0.12;
+/** 습한 막 문턱: 역전층 아래 습도, 그 위 마른 공기, 막을 켜는 최소 연직 광학두께, 해 둘레 구름이 이미 해를 가린다고 볼 운량. */
+/** 적운 그리기 두께 상한(m) */
+export const CU_MAX_THICK_M = 1500;
+export const MIST_RH_MOIST = 75;
+export const MIST_RH_DRY = 50;
+export const MIST_MIN_TAU = 0.15;
+export const MIST_TAU_PER_DENSITY_KM = 670;
+/**
+ * 역전층 아래 습한 층(지면 위 2.5 km 안) + 직달일사 감소 → 하늘을 덮는 얇은 층운 막. 없으면 null.
+ * - 꼭대기: 지면 위 가장 낮은 기압면부터 습도 ≥ MIST_RH_MOIST 가 이어지다 습도 < MIST_RH_DRY 로 30 %p 넘게 뚝 떨어지는 곳(두 면 가운데).
+ * - 두께: 직달일사(위성 > 예보)를 관측·예보 에어로졸(effAod)이 반영된 맑은 하늘과 견준 기울기 τ × sin(해 고도) = 연직 τ. 해가 5° 아래면 null.
+ * - 예보 DNI(직전 1시간 평균)는 일출 직후(해 5°~13.5°) 구간에 일출 전(DNI=0) 시간대가 섞여 허위 감쇠(τ≈0.4)를 만들므로 sunriseDniW 로 보정.
+ * - 중층 30 %·상층 50 % 이상이면 직달일사 감소를 그 구름 몫으로 보고 끔. 저층 60 % 이상이면 저층 구름이 맡으므로 끔.
+ * densityScale = τ / (MIST_TAU_PER_DENSITY_KM × 두께 km) — 층운(st)은 cs 의 τ ≈ 57 × densityScale 보다 훨씬 짙어 따로 잼:
+ *   하네스 수원 11:52(두께 1,219 m, 해 34.5°) densityScale 0.0007 에서 해 쪽 불투명도 0.635 → 기울기 τ 1.01 → 연직 τ 0.57 → 670/km.
+ */
+export function mistLayerOf(
+  thermo: ThermoInput,
+  groundM: number,
+  obs: CloudData,
+  sunAltDeg: number,
+  dni: number | undefined,
+  dniSource: 'sat' | 'fc' = 'fc',
+): { baseKm: number; thicknessM: number; densityScale: number; tau: number; topAglM: number; weight: number } | null {
+  const lowW = 1 - smooth01(obs.low ?? 0, 52, 65);
+  const midW = 1 - smooth01(obs.mid ?? 0, 24, 34);
+  const highW = 1 - smooth01(obs.high ?? 0, 42, 54);
+  const cloudGate = lowW * midW * highW;
+  if (cloudGate <= 0.01) return null;
+  const rl = (thermo.rhLevels ?? []).filter(q => q.zM > groundM + 20).sort((p, q) => p.zM - q.zM);
+  if (rl.length < 2) return null;
+  const moistW = smooth01(rl[0].rhPct, MIST_RH_MOIST - 4, MIST_RH_MOIST + 2);
+  if (moistW <= 0.01) return null;
+  let topM: number | null = null;
+  let invW = 0;
+  for (let i = 1; i < rl.length; i++) {
+    if (rl[i].zM - groundM > 2500) break;
+    if (rl[i].rhPct >= MIST_RH_MOIST) continue;
+    const dryW = 1 - smooth01(rl[i].rhPct, MIST_RH_DRY - 3, MIST_RH_DRY + 4);
+    const dropW = smooth01(rl[i - 1].rhPct - rl[i].rhPct, 25, 32);
+    if (dryW * dropW > 0.01) {
+      topM = (rl[i - 1].zM + rl[i].zM) / 2;
+      invW = dryW * dropW;
+    }
+    break;
+  }
+  if (topM == null) return null;
+  const effAod = aerosolOpticsFromObs(obs)?.aod ?? obs.aod550;
+  const tauSlant = cloudOpticalDepthFromDni(dni, sunAltDeg, effAod);
+  const sunriseDniW = dniSource === 'sat' ? 1 : smooth01(sunAltDeg, 7.5, 13.5);
+  const dniTau = tauSlant != null ? Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180)) : 0;
+  // 해가 낮아지거나 진 뒤(sunAltDeg < 13.5° 또는 밤)에는 DNI 만으로 안개 두께를 잴 수 없으므로,
+  // 역전층 아래 포화 습도와 경계층 에어로졸(effAod)로부터 열역학적 역전층 박무 광학두께(thermoTau)를 연속 블렌딩해 일몰 직후 안개가 갑자기 사라지지 않게 합니다.
+  const aodExcess = Math.max(0, (effAod ?? HAZE_BACKGROUND_AOD) - HAZE_BACKGROUND_AOD);
+  const rhLowW = smooth01(rl[0].rhPct, 78, 95);
+  const thermoTau = Math.min(2.4, aodExcess * 1.10 + rhLowW * 0.42);
+  const dniAvailW = tauSlant != null ? sunriseDniW : 0;
+  const rawTau = dniTau * dniAvailW + thermoTau * (1 - dniAvailW);
+  const tauW = smooth01(rawTau, MIST_MIN_TAU * 0.8, MIST_MIN_TAU * 1.4);
+  const weight = cloudGate * moistW * invW * tauW;
+  const tau = rawTau * weight;
+  if (weight <= 0.01 || tau < MIST_MIN_TAU) return null;
+  const baseM = groundM + 95;
+  const thicknessM = Math.max(200, topM - baseM);
+  return { baseKm: baseM / 1000, thicknessM, densityScale: tau / (MIST_TAU_PER_DENSITY_KM * (thicknessM / 1000)), tau, topAglM: topM - groundM, weight };
+}
+
+/** §158 DNI 광학두께 문턱: 이 위면 상층 100 % 를 권운이 아닌 시트(cs)로, 더 두꺼우면 중층도 고층운(as)으로. */
+export const DNI_VEIL_TAU = 1.5;
+export const DNI_SHEET_TAU = 3;
+export const DNI_VEIL_MAX_DENSITY = 0.07;
+
+export interface CirrusVeilInput {
+  highPct: number;
+  midPct?: number;
+  lowPct?: number;
+  shearU?: number;
+  shearV?: number;
+  windSpeedMps?: number;
+  rhLevels?: { zM: number; rhPct: number }[];
+  tauDni?: number | null;
+  thicknessM?: number;
+}
+
+/**
+ * 상층 기상 상태(상층 운량 · 상-중층 연직 시어 · 상층 습도 · 약한 직달일사 감쇠 τ)로부터
+ * 권운(가닥) ↔ 빙정 베일 연속 전이 손잡이(flowVeil, 단면, 순위 감마, 소광)를 산출합니다.
+ * flowVeil 은 시간 스크럽 캐시 안정을 위해 0.1 눈금으로 양자화합니다.
+ */
+export function cirrusVeilKnobs(i: CirrusVeilInput) {
+  const highPct = clamp(i.highPct, 0, 100);
+  const midPct = clamp(i.midPct ?? 0, 0, 100);
+  const lowPct = clamp(i.lowPct ?? 0, 0, 100);
+  const cover = highPct / 100;
+  const coverVeil = clamp((cover - 0.35) / 0.55, 0, 1) * 0.85;
+  const upperRh = (i.rhLevels ?? []).filter(q => q.zM >= 6000 && Number.isFinite(q.rhPct));
+  const maxUpperRh = upperRh.length ? Math.max(...upperRh.map(q => q.rhPct)) : null;
+  // 얼음 포화수증기압은 물보다 낮아 상층 물 기준 상대습도 50~80% 구간에서 빙정 베일이 급격히 퍼집니다.
+  const rhBonus = maxUpperRh != null ? clamp((maxUpperRh - 50) / 30, 0, 1) * 0.15 : 0;
+  const shearMps = Math.hypot(i.shearU ?? 0, i.shearV ?? 0) / 3.6;
+  const shearDamp = clamp((shearMps - 6) / 10, 0, 1) * 0.2;
+  const highShare = highPct / Math.max(1, highPct + midPct + lowPct);
+  const tauDni = i.tauDni != null && Number.isFinite(i.tauDni) ? i.tauDni : null;
+  const tauVeil = tauDni != null && tauDni > 0.05 ? clamp(tauDni / DNI_VEIL_TAU, 0, 1) * 0.3 * highShare : 0;
+  const flowVeil = Math.round(clamp(coverVeil + rhBonus + tauVeil - shearDamp, 0, 1.0) * 10) / 10;
+
+  const q1 = (v: number) => Math.round(v * 10) / 10;
+  const q2 = (v: number) => Math.round(v * 100) / 100;
+  const windMps = Math.max(0, i.windSpeedMps ?? 0);
+  const windFeather = clamp((windMps - 12) / 30, 0, 1);
+  const refThick = i.thicknessM ?? 800;
+  // 직달일사로 잰 구름 광학두께 τ_DNI 가 ~0 이면 예보가 "하늘이 투명"하다고 말하는 것 — 상층 운량이 커도 얇은 권운이라는 뜻.
+  //   옛 판은 운량만 보고 기본 τ ≈ 1.1(짙은 막)로 그려 해 빔이 7 % 로 막혔음(2026-12-02 수원 8:20: 실제는 햇빛 환한 옅은 줄무늬 권운, τ_DNI 0.0).
+  //   운량 ≥ 0.9 인 막(베일) 에서만, τ_DNI 가 0.17(QR 89 % 사진으로 맞춘 값) 아래로 내려갈수록 기본 밀도를 최대 0.35 배까지 낮춤.
+  //   (소운량 · τ_DNI ≥ 0.17 은 그대로 — 검증 스크립트의 기존 기준값 유지.)
+  const dniKnown = i.tauDni != null && Number.isFinite(i.tauDni);
+  const veilCover = clamp((cover - 0.5) / 0.4, 0, 1);
+  const dniThin = dniKnown ? clamp(1 - Math.max(0, i.tauDni as number) / 0.17, 0, 1) : 0;
+  const thinFactor = 1 - 0.65 * veilCover * dniThin;
+  const baseDensity = (0.003 + 0.0022 * flowVeil + 0.0014 * windFeather * (1 - 0.6 * flowVeil)) * (800 / refThick) * thinFactor;
+  const tauDensity = tauDni != null && tauDni > 0.05
+    ? ((tauDni * highShare) / 57) * (1000 / (i.thicknessM ?? 1000))
+    : 0;
+  const densityScale = Math.round(Math.min(DNI_VEIL_MAX_DENSITY, Math.max(baseDensity, tauDensity)) * 1e4) / 1e4;
+
+  return {
+    flowLaminar: 1,
+    flowVeil,
+    flowMode: 1,
+    flowTop: q1(1.0 + 1.4 * flowVeil),
+    flowDPow: q1(1.6 - 0.75 * flowVeil),
+    densPow: q2(0.62 - 0.18 * flowVeil),
+    flowEdge: q1(1.3 + 0.5 * flowVeil),
+    flowTilt: q1(1.0 + 1.1 * windFeather - 0.5 * flowVeil),
+    flowErode: q2(0.58 + 0.14 * windFeather - 0.14 * flowVeil),
+    flowCarve: q2(0.48 + 0.18 * windFeather - 0.16 * flowVeil),
+    flowGrain: q1(3.8 + 3.2 * windFeather),
+    flowWisp: q2(Math.min(0.96, 0.78 + 0.18 * windFeather - 0.16 * flowVeil)),
+    ao: q1(1.5 * flowVeil),
+    densityScale,
+  };
+}
+/**
+ * 구름 종류별 수명 배율(물리 수명 `lifeSec` 에 곱함). 1 = 지금까지(적운 15~30 분). 층 구름은 시간 단위로 가므로 길게.
+ * 근거: 적운 한 개 15~30 분, 층적운 · 고적운 군은 1~3 시간, 층운 · 난층운 · 고층운은 수 시간(WMO 운형 기술 · 관측 통념). 시험값 — 기기에서 보고 맞춤.
+ */
+export const GENUS_LIFE_SCALE: Partial<Record<GenusKey, number>> = { cu: 1, cg: 1, cb: 1, cbanvil: 1, sc: 2.5, ac: 2.5, ci: 2.5, cs: 4, as: 5, st: 6, ns: 6 };
+
+export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number }): HazeInput | undefined {
+  const op = aerosolOpticsFromObs(o) ?? ((o.precipitation ?? 0) >= 0.05 ? { aod: HAZE_BACKGROUND_AOD, alpha: 1.3, g: 0.64, omega: 0.95 } : undefined);
+  if (!op) return undefined;
+  const rh = clamp(hazeLayerRh(o) ?? o.humidity ?? 50, 0, 98);
+  const precip = Math.max(0, o.precipitation ?? 0);
+  // 1) 눈·진눈깨비(지상 기온 <= 2.5°C 또는 영하고도 <= 650m): 낙하하는 눈송이·빙정의 기하광학 산란
+  const coldSnowFrac = precip > 0
+    ? clamp(
+        Math.max(
+          o.t2mC != null && Number.isFinite(o.t2mC) ? (2.5 - o.t2mC) / 4.5 : 0,
+          o.freezingLevelM != null && Number.isFinite(o.freezingLevelM) ? (650 - o.freezingLevelM) / 550 : 0,
+        ),
+        0,
+        1,
+      ) * (1 - Math.exp(-precip / 0.15))
+    : 0;
+  const snowExtra = coldSnowFrac * clamp(precip / 0.8, 0.15, 1.0) * 0.75;
+  // 2) 액체 강수 샤프트(Marshall-Palmer β_rain ∝ R^0.75) 및 구름 밑 증발 포화 수막(Virga / Pannus / Sub-cloud mist):
+  //    비는 미세먼지 에어로졸을 세정하지만, 동시에 낙하 빗방울과 포화된 하층 습윤 수막이 파장 중립(회백색) 소광을 더해 구름 틈의 파란 하늘 노출을 가립니다.
+  const warmRainDrive = (1 - coldSnowFrac) * (1 - Math.exp(-precip / 0.45));
+  const dewSpread = o.t2mC != null && o.td2mC != null && Number.isFinite(o.t2mC - o.td2mC) ? Math.max(0, o.t2mC - o.td2mC) : Infinity;
+  const subCloudSat = Math.max(smooth01(rh, 85, 97), Number.isFinite(dewSpread) ? smooth01(2.2 - dewSpread, 0, 1.8) : 0);
+  const rainMistExtra = warmRainDrive * (0.18 + 0.34 * clamp(Math.pow(precip, 0.72) / 2.4, 0, 1)) + subCloudSat * (0.04 + 0.14 * warmRainDrive);
+  const hydrometeorW = clamp(coldSnowFrac + 0.85 * warmRainDrive + 0.45 * subCloudSat * warmRainDrive, 0, 1);
+  const extra = Math.max(0, op.aod - HAZE_BACKGROUND_AOD) + snowExtra + rainMistExtra;
+  if (extra < 0.01) return undefined;
+  const cap = precip >= 0.05 ? (0.65 + 0.75 * coldSnowFrac + 0.25 * warmRainDrive) : 3;
+  // 빗방울·눈송이·구름 밑 수막(D >> λ)은 기하광학 Mie 산란이므로 파장 의존성(Ångström alpha)이 작아 하늘을 중성 회백색으로 뿌옇게 메웁니다.
+  const alpha = op.alpha * (1 - 0.70 * hydrometeorW) + 0.20 * (0.70 * hydrometeorW);
+  const g = op.g + (0.80 - op.g) * (0.65 * hydrometeorW);
+  const omega = Math.max(op.omega, 0.98 * hydrometeorW);
+  return { aod: Math.min(cap, extra), alpha, g, omega };
+}
+
+/**
+ * 그날 지방 태양시 자정부터 장면 시각까지 층 바람(동·북 km/h)을 시간별 예보로 적분한 이동(km, 동·북). 관측점(거리가 가장 짧은 경로 점)의
+ * 시간별 층 바람(windU·VLow/Mid/High)을 선형 보간해 10 분 걸음으로 더함. 그 시각 바람이 없으면 fallback(지금 바람)을 씀.
+ * 시각이 바뀌어도 이동이 이어지므로 시간 막대를 움직이면 구름이 바람 따라 연속으로 흘러감.
+ */
+export function integratedDriftKm(a: LiveSceneArgs, band: 'low' | 'mid' | 'high', fallback: [number, number]): [number, number] {
+  const DAY = 86400000, t = a.date.getTime(), lonMs = (a.lon / 360) * DAY;
+  const t0 = Math.floor((t + lonMs) / DAY) * DAY - lonMs;
+  const pts = a.pathData ?? [];
+  let obsPt = pts[0];
+  for (const q of pts) if (Number.isFinite(q.distance) && (!obsPt || q.distance < obsPt.distance)) obsPt = q;
+  const h = obsPt?.hourly;
+  const key = band === 'low' ? 'Low' : band === 'mid' ? 'Mid' : 'High';
+  const us = h?.[`windU${key}` as const], vs = h?.[`windV${key}` as const], ts = h?.timeMs;
+  const windAt = (tm: number): [number, number] => {
+    if (!ts || !us || !vs || ts.length < 2) return fallback;
+    let i = 0;
+    while (i + 1 < ts.length && ts[i + 1] < tm) i++;
+    if (i + 1 >= ts.length || tm < ts[0]) return fallback;
+    const f = Math.min(1, Math.max(0, (tm - ts[i]) / Math.max(1, ts[i + 1] - ts[i])));
+    const u = us[i] + (us[i + 1] - us[i]) * f, v = vs[i] + (vs[i + 1] - vs[i]) * f;
+    return Number.isFinite(u) && Number.isFinite(v) ? [u, v] : fallback;
+  };
+  const STEP = 600000;
+  let x = 0, y = 0;
+  for (let tm = t0; tm < t; tm += STEP) {
+    const dt = Math.min(STEP, t - tm) / 3600000, [u, v] = windAt(tm + Math.min(STEP, t - tm) / 2);
+    x += u * dt; y += v * dt;
+  }
+  return [Math.round(x * 100) / 100, Math.round(y * 100) / 100];
+}
+
+const macroKnotCache = new Map<string, Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>>>();
+const MACRO_KNOT_CACHE_MAX = 24;
+
+interface DayPathStatsCacheEntry {
+  dayT0: number;
+  obsPt: CloudPathData | undefined;
+  dLow: [number, number] | null;
+  dMid: [number, number] | null;
+  dHigh: [number, number] | null;
+  dayBandMax: Record<'low' | 'mid' | 'high', number>;
+  dayFairLowGenus: 'cu' | 'sc' | null;
+  dayHighMeanPct: number | null;
+}
+const dayPathStatsCache = new WeakMap<CloudPathData[], DayPathStatsCacheEntry>();
+
+export function getDayPathStats(ptsAll: CloudPathData[], dayT0: number, dayT1: number): DayPathStatsCacheEntry {
+  const hit = dayPathStatsCache.get(ptsAll);
+  if (hit && hit.dayT0 === dayT0) return hit;
+
+  let obsPt = ptsAll[0];
+  for (const q of ptsAll) if (Number.isFinite(q.distance) && (!obsPt || q.distance < obsPt.distance)) obsPt = q;
+
+  const dayWindOf = (band: 'low' | 'mid' | 'high'): [number, number] | null => {
+    if (!ptsAll.length) return null;
+    const h = obsPt?.hourly;
+    const ts = h?.timeMs;
+    const key = band === 'low' ? 'Low' : band === 'mid' ? 'Mid' : 'High';
+    const us = h?.[`windU${key}` as const], vs = h?.[`windV${key}` as const];
+    if (!ts || !us || !vs || ts.length === 0) return null;
+    let su = 0, sv = 0, cnt = 0;
+    for (let i = 0; i < ts.length; i++) {
+      if (ts[i] >= dayT0 && ts[i] <= dayT1 && Number.isFinite(us[i]) && Number.isFinite(vs[i])) {
+        su += us[i]; sv += vs[i]; cnt++;
+      }
+    }
+    if (cnt === 0) {
+      for (let i = 0; i < ts.length; i++) {
+        if (Number.isFinite(us[i]) && Number.isFinite(vs[i])) {
+          su += us[i]; sv += vs[i]; cnt++;
+        }
+      }
+    }
+    return cnt > 0 ? [su / cnt, sv / cnt] : null;
+  };
+
+  const dLow = dayWindOf('low'), dMid = dayWindOf('mid'), dHigh = dayWindOf('high');
+  const hasDayWind = !!(dLow && dMid && dHigh);
+
+  const dayBandMax: Record<'low' | 'mid' | 'high', number> = { low: 0, mid: 0, high: 0 };
+  if (ptsAll.length >= 20) {
+    const uniqPts = dropSeamCopies(ptsAll);
+    for (const p of uniqPts) {
+      if (!Number.isFinite(p.distance) || (p.distance ?? 0) > 400) continue;
+      const h = p.hourly;
+      const ts = h?.timeMs;
+      if (!h) continue;
+      const n = ts?.length ?? h.low?.length ?? 0;
+      for (let i = 0; i < n; i++) {
+        if (ts && ts.length === n && (ts[i] < dayT0 - 3600000 || ts[i] > dayT1 + 3600000)) continue;
+        const lv = (h.low?.[i] ?? 0) / 100;
+        const mv = (h.mid?.[i] ?? 0) / 100;
+        const hv = (h.high?.[i] ?? 0) / 100;
+        if (lv > dayBandMax.low) dayBandMax.low = lv;
+        if (mv > dayBandMax.mid) dayBandMax.mid = mv;
+        if (hv > dayBandMax.high) dayBandMax.high = hv;
+      }
+    }
+  }
+
+  const dayFairLowGenus = ((): 'cu' | 'sc' | null => {
+    if (!hasDayWind || !obsPt?.hourly) return null;
+    const h = obsPt.hourly;
+    const ts = h.timeMs;
+    const db = h.lowDeckBaseKm, dt = h.lowDeckTopKm;
+    if (!ts || !db || !dt) return null;
+    let sumLow = 0, cntLow = 0, sumThick = 0, cntThick = 0;
+    for (let i = 0; i < ts.length; i++) {
+      if (ts[i] < dayT0 + 8 * 3600000 || ts[i] > dayT0 + 18 * 3600000) continue;
+      const c = h.low?.[i] ?? 0;
+      if (c >= 5) { sumLow += c; cntLow++; }
+      const b = db[i], t = dt[i];
+      if (Number.isFinite(b) && Number.isFinite(t) && t > b) { sumThick += (t - b); cntThick++; }
+    }
+    if (cntLow === 0 || cntThick === 0) return null;
+    return (sumLow / cntLow) < 55 && (sumThick / cntThick) >= 0.6 ? 'cu' : 'sc';
+  })();
+
+  const dayHighMeanPct = ((): number | null => {
+    if (!hasDayWind || !obsPt?.hourly?.high) return null;
+    const h = obsPt.hourly;
+    const ts = h.timeMs;
+    let s = 0, c = 0;
+    for (let i = 0; i < h.high.length; i++) {
+      if (ts && (ts[i] < dayT0 || ts[i] > dayT1)) continue;
+      const v = h.high[i] ?? 0;
+      if (v > 0) { s += v; c++; }
+    }
+    return c > 0 ? s / c : 20;
+  })();
+
+  const entry: DayPathStatsCacheEntry = {
+    dayT0,
+    obsPt,
+    dLow,
+    dMid,
+    dHigh,
+    dayBandMax,
+    dayFairLowGenus,
+    dayHighMeanPct,
+  };
+  if (ptsAll.length > 0) dayPathStatsCache.set(ptsAll, entry);
+  return entry;
+}
+
+/**
+ * 상층 권운(ci)의 실효 겉보기 하늘 덮임(0~1):
+ * NWP 격자 평균 상층 운량이 1~15% 로 낮게 예보되는 날에도 상층 제트기류(20~55 m/s)나 낙하 빙정 꼬리(virga/mare's tails)가
+ * 하늘을 가로질러 길게 뻗으면 시야를 가로지르는 가닥 면적은 격자 평균보다 훨씬 넓게 펼쳐집니다.
+ * 2% 예보가 거시 문턱(macroLut)과 겹쳐 1~2 조각 점으로 소멸하지 않고 하늘을 가로지르는 새털구름 결을 형성하도록 연속 보강합니다.
+ */
+export function effectiveHighCoverOf(q: CloudData, fallbackWindHighKmh = 0): number {
+  const rawPct = Math.min(100, Math.max(0, q.high ?? 0));
+  if (rawPct <= 0) return 0;
+  const c0 = rawPct / 100;
+  const wKmh = q.windUHigh != null && q.windVHigh != null && Number.isFinite(q.windUHigh) && Number.isFinite(q.windVHigh)
+    ? Math.hypot(q.windUHigh, q.windVHigh)
+    : fallbackWindHighKmh;
+  const jetW = clamp((wKmh / 3.6 - 14) / 28, 0, 1);
+  // 관측점(dist ≈ 0)에서는 극저운량(1~12%) 권운만 거시 문턱(macroLut)에 의해 1~2 조각 점으로 소멸하지 않게 가닥 바닥을 보강하고,
+  // 15% 이상 구간에서는 FLOW_COVER_REMAP.ci 와 이중으로 증폭되어 30% 권운이 하늘 75%를 덮는 현상을 막기 위해 rawPct >= 18% 에서 보강분이 0 으로 수렴하게 합니다.
+  const distKm = Math.max(0, q.distance ?? 0);
+  const azRad = ((q.azimuthOffset ?? 0) * Math.PI) / 180;
+  const corridorWave = distKm > 1
+    ? Math.max(0, 0.45 + 0.35 * Math.sin(azRad * 2.0 + distKm * 0.043 + 0.7) + 0.20 * Math.cos(azRad * 3.0 - distKm * 0.029 + 1.9))
+    : 1;
+  const distDamp = distKm > 1 ? Math.exp(-distKm / 72) * corridorWave : 1;
+  const lowEndTaper = Math.max(0, 1 - smooth01(rawPct, 10, 22));
+  const streakFloor = (0.06 + 0.08 * jetW) * Math.pow(clamp(rawPct / 10, 0, 1), 0.5) * lowEndTaper * distDamp;
+  return Math.min(1, c0 + streakFloor * (1 - c0));
+}
+
+export function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {
+  const ringPts = dropSeamCopies(list.filter(q => Number.isFinite(q.distance) && Number.isFinite(q.azimuthOffset)));
+  if (ringPts.length < 20) return undefined;
+  const dewOf = (q: CloudData) => (q.t2mC != null && q.td2mC != null && Number.isFinite(q.t2mC - q.td2mC) ? q.t2mC - q.td2mC : Infinity);
+  return {
+    low: ringPts.map(q => ({
+      distance: q.distance ?? 0,
+      azimuthOffset: q.azimuthOffset ?? 0,
+      cover: closedBandCoverOf(q.low ?? 0, q.mid ?? 0, q.precipitation ?? 0, q.humidity ?? 70, dewOf(q), q.total ?? 0),
+    })),
+    mid: ringPts.map(q => ({
+      distance: q.distance ?? 0,
+      azimuthOffset: q.azimuthOffset ?? 0,
+      cover: closedBandCoverOf(q.mid ?? 0, Math.max(q.low ?? 0, q.high ?? 0), q.precipitation ?? 0, q.humidity ?? 70, dewOf(q), q.total ?? 0),
+    })),
+    high: ringPts.map(q => ({ distance: q.distance ?? 0, azimuthOffset: q.azimuthOffset ?? 0, cover: effectiveHighCoverOf(q) })),
+  };
+}
+
+export function getCachedMacroKnot(pathData: CloudPathData[], knotMs: number): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {
+  const p0 = pathData[0];
+  const sig = `${pathData.length}|${p0?.hourly?.time?.[0] ?? ''}|${p0?.hourly?.low?.[0] ?? ''}|${p0?.hourly?.low?.[12] ?? ''}|${knotMs}`;
+  const hit = macroKnotCache.get(sig);
+  if (hit) {
+    macroKnotCache.delete(sig);
+    macroKnotCache.set(sig, hit);
+    return hit;
+  }
+  const wx = getInterpolatedWeather(pathData, new Date(knotMs));
+  const ring = toMacroRing(wx);
+  if (ring) {
+    macroKnotCache.set(sig, ring);
+    if (macroKnotCache.size > MACRO_KNOT_CACHE_MAX) {
+      const oldest = macroKnotCache.keys().next().value;
+      if (oldest !== undefined) macroKnotCache.delete(oldest);
+    }
+  }
+  return ring;
+}
+
