@@ -125,6 +125,7 @@ async function main() {
   }
   // ── D0 표시 노출 측정(display-path-design.md): 하늘 노출 E_sky(alt) 대 지면 노출 G(alt)=DISP_EXPO·순응·눈순응, 그 비 대 skyGain ──
   const dispChk: Record<string, unknown>[] = [];
+  let sharedGainOf = (_alt: number) => 0;
   {
     const irr = gen.irradianceRenderTarget, IW = irr.width, IH = irr.height;
     const half = (h: number) => { const e = (h >> 10) & 31, m = h & 1023, sg = h >> 15 ? -1 : 1; return e === 0 ? sg * m * 2 ** -24 : sg * (1 + m / 1024) * 2 ** (e - 15); };
@@ -139,6 +140,8 @@ async function main() {
     };
     const t = getTuning(), ss = (a: number, b: number, x: number) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
     const e75 = skyE(75);
+    const eSkyOf = (alt: number) => hdrAutoExposure(NOON_SCENE_LUM * skyE(alt) / e75);
+    sharedGainOf = (alt: number) => eSkyOf(alt) / eSkyOf(45);   // 앱 D1 의 autoExposure(해)/autoExposure(45°)
     let ref = 0;
     const rows: Record<string, number>[] = [];
     for (const alt of [-12, -6, -3, 0, 3, 6, 10, 20, 35, 45, 60, 75]) {
@@ -510,7 +513,8 @@ void main() {
         // mode 0 = 끔(현재 앱) · 1 = LUT 공기원근만 · 2 = LUT + A안 끝색
         const setMode = (mode: number) => {
           const g = mode >= 2 ? gain : 0;
-          um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode === 4 ? 0.07 : 0;
+          um.uLutHazeSrc.value = mode >= 3 ? 1 : 0; um.uLutFogExtKm.value = mode >= 4 ? 0.07 : 0;
+          if (um.DISP_SHARED_GAIN) um.DISP_SHARED_GAIN.value = mode === 5 ? sharedGainOf(alt) : 0;
           if (name === '지형') field.setLutAerial(mode > 0, mode > 0 ? bk.texture : null, g);
           else { um.uUseLutAerial.value = mode > 0 ? 1 : 0; if (mode > 0) um.tTerrainAerial.value = bk.texture; um.uLutSkyGain.value = g; }
         };
@@ -518,8 +522,8 @@ void main() {
         renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, cam);
         const maskPx = readPix(); bg.visible = true;
         dbg['surf_' + name + '_' + alt] = { visible: mesh!.visible, verts: (mesh!.geometry.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? -1, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, layers: mesh!.layers.mask, ro: mesh!.renderOrder, hasPos: mesh!.position.toArray() };
-        for (const mode of [0, 1, 2, 3, 4]) {
-          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07'][mode];
+        for (const mode of [0, 1, 2, 3, 4, 5]) {
+          const tag = ['끔', 'LUT만', 'A안', 'A안_엔진연무0', 'A안_엔진연무.07', 'A안_연무.07_노출공유'][mode];
           setMode(mode);
           renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam);
           const P = readPix(); imgs[`${name}_${tag}`] = grab();

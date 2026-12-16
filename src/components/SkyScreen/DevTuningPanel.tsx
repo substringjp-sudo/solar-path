@@ -188,6 +188,7 @@ const VolumetricPerfRow: React.FC = () => {
   const diagRaw = useCelestialStore(s => !!s.skySettings.diagRawTerrain);
   const lutAerial = useCelestialStore(s => !!s.skySettings.terrainLutAerial);
   const lutHazeEng = useCelestialStore(s => !!s.skySettings.terrainLutHazeEngine);
+  const groundShareExp = useCelestialStore(s => !!s.skySettings.groundSharedExposure);
   const lutSkyEnd = useCelestialStore(s => !!s.skySettings.terrainLutSkyEnd);
   const gpuCloudShadow = useCelestialStore(s => !!s.skySettings.gpuCloudShadow);
   const sheetDiff = useCelestialStore(s => s.skySettings.volumetricSheetDiffuse ?? true);
@@ -317,6 +318,9 @@ const VolumetricPerfRow: React.FC = () => {
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ terrainLutHazeEngine: !lutHazeEng })} style={chip(lutHazeEng)}>
           <Text style={styles.volChipText}>지면 연무 엔진 기준</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ groundSharedExposure: !groundShareExp })} style={chip(groundShareExp)}>
+          <Text style={styles.volChipText}>지면 노출 하늘과 공유</Text>
         </TouchableOpacity>
         {/* 실험: 땅 구름 그림자를 GPU 매크로 운량장에서(기본 끔) */}
         <TouchableOpacity onPress={() => set({ gpuCloudShadow: !gpuCloudShadow })} style={chip(gpuCloudShadow)}>

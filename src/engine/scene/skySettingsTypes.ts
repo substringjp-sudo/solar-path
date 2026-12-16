@@ -69,6 +69,8 @@ export interface SkySettings {
   terrainLutSkyEnd?: boolean;
   /** 실험(기본 끔, '지면 LUT 공기원근' 이 켜져 있을 때만): 지면 연무량을 날씨 β 하한 대신 엔진 연무(하늘 · 구름과 같은 hazeP 초과분) 기준으로. */
   terrainLutHazeEngine?: boolean;
+  /** 표시 경로 D1(실험, 기본 꺼짐): 지면 노출이 하늘 표 노출 곡선(autoExposure)을 읽음. */
+  groundSharedExposure?: boolean;
   /** 실험(기본 끔): 볼륨 하늘이 그릴 때 땅 구름 그림자를 GPU 매크로 운량장에서 굽습니다(없으면 그림자 없음). */
   gpuCloudShadow?: boolean;
   volumetricClampInscatter?: boolean;

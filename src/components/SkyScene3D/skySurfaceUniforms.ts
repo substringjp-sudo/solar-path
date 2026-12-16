@@ -35,6 +35,7 @@ import {
   type NightLights,
 } from '../../utils/buildings/cityLightMap';
 import type { VolumetricScene } from '../../engine/volumetric/volumetricScene';
+import { autoExposure } from '../../engine/volumetric/volumetricSceneCore';
 import type { MetarObs } from '../../utils/weather/metar';
 import type { LayerWinds } from '../../utils/weather/weather';
 import {
@@ -303,6 +304,17 @@ export function syncDemAndSeaUniformsImpl(
     if (lu.uLutSkyGain) lu.uLutSkyGain.value = lutAerialTex ? Math.max(0, lutSkyGain) : 0.0;
     if (lu.uLutHazeSrc) { lu.uLutHazeSrc.value = skySettingsRef.current.terrainLutHazeEngine ? 1.0 : 0.0; lu.uLutFogExtKm.value = lutFogExtNow; }
     if (lutAerialTex) lu.tTerrainAerial.value = lutAerialTex;
+  }
+
+  // 표시 경로 D1: 지면 노출을 하늘 표 노출 곡선에 묶음(기본 꺼짐). 45° 에서 옛 값과 같게 정규화.
+  {
+    const sharedGain = skySettingsRef.current.groundSharedExposure
+      ? Math.max(1e-3, autoExposure(sunAltRef.current) / Math.max(1e-6, autoExposure(45)))
+      : 0.0;
+    for (const h of [terrainFieldRef.current, seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {
+      const su = h?.material.uniforms;
+      if (su?.DISP_SHARED_GAIN) su.DISP_SHARED_GAIN.value = sharedGain;
+    }
   }
 
   if (buildingFieldRef.current) {
