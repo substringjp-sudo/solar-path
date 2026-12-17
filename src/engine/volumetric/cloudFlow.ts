@@ -203,8 +203,8 @@ export interface FlowLayerParams {
   sunGap?: number;
   /** 입자 물리 기반 푸리에 스펙트럼 가우시안 감쇠 길이 σ_b (km) */
   spectralSigmaKm?: number;
-  /** 입자 물리 기반 구름 형태 생애주기 τ_life (초) */
-  flowLifeSec?: number;
+  /** 입자 물리 기반 구름 형태 생애주기 τ_life (초) · cellLifeSec = 덩어리 하나의 수명(종류 배율 전, setGenusCycle 용) */
+  flowLifeSec?: number; cellLifeSec?: number;
   /** 입자 물리 기반 22°·46° 햇무리 가중치 (0 ~ 1) */
   haloWeight?: number;
   /** 입자 물리 기반 가루 효과(powder) 가중치 (0 ~ 1) */

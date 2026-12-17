@@ -313,6 +313,8 @@ const makeCloudUniforms = () => ({
     genusMacroTexAB: { value: null },
     genusLife: { value: new Vector4() },
     genusLifeW: { value: 0 },
+    genusCycle: { value: new Vector4() },
+    genusCycleAmp: { value: new Vector4() },
     genusSheetOn: { value: 1 },
     genusLsAmt: { value: 0.45 },
     genusMode: { value: new Vector4() },

@@ -19,6 +19,7 @@
  */
 import { Vector4 } from 'three';
 import type { GenusLayer } from './cloudGenus';
+import type { GenusKey } from './cloudGenusParams';
 import { GENUS_FLOW, type FlowLayerParams } from './cloudFlow';
 
 type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
@@ -144,6 +145,32 @@ export function setGenusLife(mat: PatchableMaterial, absSec: number, layers?: (G
   const w = t * t * (3 - 2 * t);
   u.set(lifeHash(n, 1), lifeHash(n, 2), lifeHash(n + 1, 1), lifeHash(n + 1, 2));
   mat.uniforms.genusLifeW.value = w;
+  setGenusCycle(mat, absSec, layers);
+}
+
+/**
+ * 2026-12-17 덩어리 생애 — 위 무늬 섞기는 하늘 전체가 같은 때 넘어가고 그 사이엔 무늬가 그대로라, 13분 차이 두 장면이 거의 같았음(나가사키).
+ * 덩어리(세포 파장 λ)마다 다른 위상으로 생애 곡선을 돌리게 레인별 시계(= 시각 / 그 층 수명, 주기 수)와 진폭을 넘깁니다.
+ * 시계는 30일로 감쌈(fp32 소수부 보호 — 감싸는 순간의 단차는 하루 씨앗이 바뀌는 것보다 드묾).
+ * 진폭: 대류운은 덩어리 하나하나가 수명을 갖고(1), 층적운 · 고적운은 세포가 바뀌며 판은 남고(0.7), 권운(0.5), 판 구름은 거의 그대로(0.25).
+ */
+export const GENUS_CYCLE_AMP: Partial<Record<GenusKey, number>> = { cu: 1, cg: 1, cb: 0.8, cbanvil: 0, sc: 0.7, ac: 0.7, ci: 0.5, cs: 0.25, as: 0.25, st: 0.25, ns: 0.25 };
+const CYCLE_WRAP_SEC = 30 * 86400;
+export function setGenusCycle(mat: PatchableMaterial, absSec: number, layers?: (GenusLayer | null)[]): void {
+  const c = mat.uniforms.genusCycle?.value as Vector4 | undefined, a = mat.uniforms.genusCycleAmp?.value as Vector4 | undefined;
+  if (!c || !a) return;
+  const s = ((absSec % CYCLE_WRAP_SEC) + CYCLE_WRAP_SEC) % CYCLE_WRAP_SEC;
+  const clk: number[] = [], amp: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const L = layers?.[i];
+    const o = L?.opts as { flowLifeSec?: number; cellLifeSec?: number } | undefined;
+    const fls = o?.cellLifeSec ?? o?.flowLifeSec;
+    const life = typeof fls === 'number' && Number.isFinite(fls) && fls >= 300 ? fls : GENUS_LIFE_SEC;
+    clk.push(s / life);
+    amp.push(L && L.genus ? (GENUS_CYCLE_AMP[L.genus] ?? 0.5) : 0);
+  }
+  c.set(clk[0], clk[1], clk[2], clk[3]);
+  a.set(amp[0], amp[1], amp[2], amp[3]);
 }
 
 /** 큰 무늬 세기(날씨 값 곱 1 ± 이 값). 0 이면 끔. */

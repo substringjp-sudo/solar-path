@@ -90,6 +90,8 @@ uniform vec4 uDriftKmV;
 uniform vec4 uMacroBandIdx;       // -1=없음, 0=low, 1=mid, 2=high
 uniform vec4 uLife;               // xy=현재 무늬 오프셋, zw=다음 무늬 오프셋
 uniform float uLifeW;
+uniform vec4 uCycle;              // 레인별 덩어리 생애 시계(주기 수, 30일 감쌈) — setGenusLife
+uniform vec4 uCycleAmp;           // 레인별 생애 진폭(0=끔): 대류운 크게, 판 구름 작게
 uniform float uSheetOn;           // 둘째 무늬판 B 활성 (0/1)
 uniform float uLsAmt;             // 장파장 비주기 변조 세기 (기본 0.45)
 
@@ -251,6 +253,26 @@ mediump float genusLsField(vec2 pKm) {
   float c = sin(dot(pKm, vec2(0.9945, -0.1045)) * (6.2831853 / 144.0) + 2.7);
   float d = sin(dot(pKm, vec2(0.4695, -0.8829)) * (6.2831853 / 37.0) + 0.6);
   return 0.5 + 0.5 * (0.38 * a + 0.28 * b + 0.18 * c + 0.16 * d);
+}
+
+// 덩어리 생애(2026-12-17): 하루 무늬 씨앗 하나 + 바람 이동만이면 같은 덩어리가 몇 시간 그대로 떠다님(적운 수명 10~30분).
+// 세포 파장 λ(층 두께 × 2.75) 격자점마다 난수 위상 · 속도(0.7~1.3배)로 생애 곡선 sin 을 돌리고 매끈하게 보간 → 덩어리마다 다른 때에
+// 생기고 자라고 흩어짐. 속도가 점마다 달라 전체 무늬가 주기적으로 되풀이되지 않음. 반환 −1..1(평균 0, 운량 문턱 둘레 대칭 이동).
+uint cycleHash(uint x) { x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+mediump float cycleCorner(vec2 c, float clock) {
+  uvec2 ic = uvec2(mod(c, 4096.0));
+  uint h = cycleHash(ic.x * 1973u + ic.y * 9277u + 26699u);
+  float ph = float(h & 0xffffu) / 65536.0;
+  float rate = 0.7 + 0.6 * float(h >> 16u) / 65536.0;
+  return sin(6.2831853 * fract(clock * rate + ph));
+}
+mediump float cycleField(vec2 pKm, float lamKm, float clock) {
+  vec2 q = mat2(0.8660254, 0.5, -0.5, 0.8660254) * pKm / max(lamKm, 0.3) + vec2(0.37, 0.71);
+  vec2 i = floor(q), f = fract(q);
+  vec2 w = f * f * (3.0 - 2.0 * f);
+  mediump float a = cycleCorner(i, clock), b = cycleCorner(i + vec2(1.0, 0.0), clock);
+  mediump float c = cycleCorner(i + vec2(0.0, 1.0), clock), d = cycleCorner(i + vec2(1.0, 1.0), clock);
+  return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
 }
 
 

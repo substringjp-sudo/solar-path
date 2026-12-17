@@ -118,7 +118,7 @@ export interface CustomCloudRenderInput {
   driftKmV?: Vector4;
   macroBandIdx: Vector4;
   life?: Vector4;
-  lifeW?: number;
+  lifeW?: number; cycle?: Vector4; cycleAmp?: Vector4; // cycle·cycleAmp: 레인별 덩어리 생애 시계(주기 수)·진폭(setGenusCycle)
   sheetOn?: boolean;
   lsAmt?: number;
   genusOn?: Vector4;
@@ -364,7 +364,7 @@ export function createCustomCloudPass(
       uDriftKmV: { value: new Vector4() },
       uMacroBandIdx: { value: new Vector4(-1, -1, -1, -1) },
       uLife: { value: new Vector4() },
-      uLifeW: { value: 0 },
+      uLifeW: { value: 0 }, uCycle: { value: new Vector4() }, uCycleAmp: { value: new Vector4() },
       uSheetOn: { value: 1 },
       uLsAmt: { value: 0.45 },
       uGenusOn: { value: new Vector4() },
@@ -637,7 +637,7 @@ export function createCustomCloudPass(
       (u.uMacroBandIdx.value as Vector4).copy(input.macroBandIdx);
       if (input.life) (u.uLife.value as Vector4).copy(input.life);
       else (u.uLife.value as Vector4).set(0, 0, 0, 0);
-      u.uLifeW.value = input.lifeW ?? 0;
+      u.uLifeW.value = input.lifeW ?? 0; if (input.cycle && input.cycleAmp) { (u.uCycle.value as Vector4).copy(input.cycle); (u.uCycleAmp.value as Vector4).copy(input.cycleAmp); } else (u.uCycleAmp.value as Vector4).set(0, 0, 0, 0);
       u.uSheetOn.value = input.sheetOn === false ? 0 : 1;
       u.uLsAmt.value = input.lsAmt ?? 0.45;
       if (input.genusOn) (u.uGenusOn.value as Vector4).copy(input.genusOn);

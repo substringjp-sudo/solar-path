@@ -74,6 +74,17 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     cov = pow(max(covC, vec4(1e-4)), gLsExp) * step(vec4(1e-4), covC);
   }
 
+  // 2.5) 덩어리 생애 — 무늬 값을 운량 문턱 둘레에서 ±0.25·진폭만큼 올리고 내림(매크로 컷 전이라 덩어리가 실제로 생기고 사라짐).
+  // 화소 발자국이 λ 를 넘는 먼 곳은 평균(0)으로 — 깜빡임 방지.
+  if (dot(uCycleAmp, inLayer) > 0.001) {
+    vec4 cycFade = vec4(1.0) - smoothstep(uCellLamKm * 500.0, uCellLamKm * 2000.0, vec4(footM));
+    vec4 cycA = uCycleAmp * cycFade * 0.25;
+    if (inLayer.x > 0.5 && !lane0Wave && cycA.x > 0.001 && cov.x > 1e-4) cov.x = clamp(cov.x + cycA.x * cycleField(pKm + k0, uCellLamKm.x, uCycle.x), 1e-4, 1.0);
+    if (inLayer.y > 0.5 && cycA.y > 0.001 && cov.y > 1e-4) cov.y = clamp(cov.y + cycA.y * cycleField(pKm + k1, uCellLamKm.y, uCycle.y), 1e-4, 1.0);
+    if (inLayer.z > 0.5 && cycA.z > 0.001 && cov.z > 1e-4) cov.z = clamp(cov.z + cycA.z * cycleField(pKm + k2, uCellLamKm.z, uCycle.z), 1e-4, 1.0);
+    if (inLayer.w > 0.5 && cycA.w > 0.001 && cov.w > 1e-4) cov.w = clamp(cov.w + cycA.w * cycleField(pKm + k3, uCellLamKm.w, uCycle.w), 1e-4, 1.0);
+  }
+
   // 3) 매크로 히스토그램 문턱 LUT 컷 + 컬 왜곡·구멍 경계 다중스케일 프랙탈 파쇄 (3km 텍셀 매끈한 타원 제거)
   if (uMacroOn > 0.5) {
     float extKm = max(uMacroExtentM * 0.001, 1.0);

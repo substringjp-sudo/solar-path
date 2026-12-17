@@ -1131,8 +1131,8 @@ export function runVolStage2(c: VolC2) {
     ci.tauVar = cu.genusTauVar?.value as Vector4 | undefined;
     ci.driftKmU = cu.genusDriftKmU?.value as Vector4 | undefined;
     ci.driftKmV = cu.genusDriftKmV?.value as Vector4 | undefined;
-    ci.life = cu.genusLife?.value as Vector4 | undefined;
-    ci.lifeW = Number(cu.genusLifeW?.value ?? 0);
+    ci.life = cu.genusLife?.value as Vector4 | undefined; ci.lifeW = Number(cu.genusLifeW?.value ?? 0);
+    ci.cycle = cu.genusCycle?.value as Vector4 | undefined; ci.cycleAmp = cu.genusCycleAmp?.value as Vector4 | undefined;
     ci.sheetOn = Number(cu.genusSheetOn?.value ?? 1) > 0.5;
     ci.lsAmt = Number(cu.genusLsAmt?.value ?? 0.45);
     ci.genusOn = cu.genusOn?.value as Vector4 | undefined;

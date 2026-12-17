@@ -792,11 +792,11 @@ function adjustStage(c: C13) {
     }
   }
   for (const L of layers) if (L && L.genus) L.driftKm = driftKm(L.band ?? (L.baseKm >= 7 ? 'high' : L.baseKm >= 2 ? 'mid' : 'low'));
-  // 구름 수명(제자리에서 무늬가 새로 바뀌는 간격): 물리식 `lifeSec`(15~80 분)는 증발 · 혼합만 보고 종류를 모름 — 층 구름이 적운처럼 15~25 분마다 통째로 바뀌었음(기기, 2026-11-27).
+  // 구름 수명(제자리에서 무늬가 새로 바뀌는 간격): 물리식 `lifeSec`(15~80 분)는 증발 · 혼합만 보고 종류를 모름 — 층 구름이 적운처럼 15~25 분마다 통째로 바뀌었음(기기, 2026-11-27). 덩어리 하나의 생애(cellLifeSec)는 배율 없이 물리 수명 그대로(2026-12-17).
   const lifeUser = Math.max(0.25, Math.min(8, Number.isFinite(a.cloudLife as number) ? (a.cloudLife as number) : 1));
   for (const L of layers) {
     const fls = (L?.opts as { flowLifeSec?: number } | undefined)?.flowLifeSec;
-    if (L && L.genus && fls != null) L.opts = { ...L.opts, flowLifeSec: Math.round(fls * (GENUS_LIFE_SCALE[L.genus] ?? 1) * lifeUser / 300) * 300 };
+    if (L && L.genus && fls != null) L.opts = { ...L.opts, flowLifeSec: Math.round(fls * (GENUS_LIFE_SCALE[L.genus] ?? 1) * lifeUser / 300) * 300, cellLifeSec: Math.round(fls * lifeUser / 60) * 60 };
   }
   return { lifeUser };
 }
