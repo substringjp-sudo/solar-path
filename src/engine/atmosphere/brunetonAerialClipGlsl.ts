@@ -43,45 +43,50 @@ Number HorizonClampMu(const in AtmosphereParameters atmosphere, Length r, Number
 `;
 
 /**
- * 짧은 수평 경로의 공기원근(2026-12-17, 웹 하네스 재현: 성남 수정구 눈 1.6 m · 정오).
- * S(x)−T·S(p) 는 수평선 근처에서 두 큰 값의 작은 차라, 3 km 앞 평지의 산란광이 20 km 먼 산보다 크게 나왔음(보라 띠 · 가까운 경사의 노란 조각).
- * 고침: 같은 방위 기준 시선(땅 · 수평선에 붙으면 수평선 + 0.01 로 올림)의 30 km 산란광을 믿을 만한 값으로 쓰고, 밀도 적분으로 구한 투과율로
- * L(d) = L(기준) · (1 − T(d)) / (1 − T(기준)) 만큼 줄임(파장별 — 경로 위 공기가 고르게 비춰질 때의 정확한 비).
- * 수평선에서 먼(|μ − μ수평| > 0.12) 시선과 30 km 밖은 원래 식 그대로(18~30 km · 0.06~0.12 에서 부드럽게 넘김).
+ * 수평선 근처 공기원근 — 시선을 따라 직접 적분(2026-12-17, 웹 하네스 재현: 성남 정오 · 나가사키 15:58 눈 300 m).
+ * S(x)−T·S(p)(표 두 값의 차)는 수평선 근처에서 큰 값의 작은 차라 색이 틀어짐: 3 km 앞 평지가 20 km 산보다 밝은 보라 띠(1차),
+ * 30 km 기준 경로로 비례 축소한 뒤에도 먼 산이 어느 하늘보다 진한 남보라(51,57,152 vs 지평선 173,175,196 · 물가 띠 R>G 보라).
+ * 고침: 그 시선만 8 구간 직접 적분 — 구간마다 밀도 단면으로 소광, 해 투과(투과율 표) × (레일리 · 미 산란 × 위상),
+ * 다중 산란은 그 높이 하늘 조도(조도 표) × 산란계수 / 2π(등방 근사), 구간 기여는 정확한 지수 적분 T·J·(1−e^(−σΔ))/σ.
+ * 그늘 길이(shadow_length) 앞쪽 구간은 해 직사 산란만 뺌(하늘빛 산란은 남김). 수평선에서 먼(|μ − μ수평| > 0.12) 시선은 원래 표 식
+ * (0.06~0.12 에서 부드럽게 넘김) — 표 식이 정확하고 적분 비용(표 읽기 16회)을 아낌.
  */
 export const BRUNETON_AERIAL_STABLE_GLSL = /* glsl */ `
-DimensionlessSpectrum AerialSegmentTransmittance(const in AtmosphereParameters atmosphere, Position camera, Direction v, Length d) {
-  Length r = length(camera); Length rmu = dot(camera, v);
-  DimensionlessSpectrum tau = DimensionlessSpectrum(0.0);
-  for (int i = 0; i < 3; ++i) {
-    Length t = d * 0.5 * float(i);
-    Length h = sqrt(max(t * t + 2.0 * rmu * t + r * r, 0.0)) - atmosphere.bottom_radius;
-    Number w = i == 1 ? 4.0 : 1.0;
-    tau += w * (atmosphere.rayleigh_scattering * GetProfileDensity(atmosphere.rayleigh_density, h) + atmosphere.mie_extinction * GetProfileDensity(atmosphere.mie_density, h) + atmosphere.absorption_extinction * GetProfileDensity(atmosphere.absorption_density, h));
-  }
-  return exp(-tau * d / 6.0);
-}
-RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmosphere, const in TransmittanceTexture transmittance_texture, const in ReducedScatteringTexture scattering_texture, const in ReducedScatteringTexture single_mie_scattering_texture, Position camera, Position point, Length shadow_length, const in Direction sun_direction, out DimensionlessSpectrum transmittance) {
-  RadianceSpectrum direct = GetSkyRadianceToPointInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, point, shadow_length, sun_direction, transmittance);
-  const Length D_REF = 30.0 * km;
+RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmosphere, const in TransmittanceTexture transmittance_texture, const in ReducedScatteringTexture scattering_texture, const in ReducedScatteringTexture single_mie_scattering_texture, const in IrradianceTexture irradiance_texture, Position camera, Position point, Length shadow_length, const in Direction sun_direction, out DimensionlessSpectrum transmittance) {
   Length d = length(point - camera);
-  if (d >= D_REF || d < 1e-4 * km) return direct;
-  Direction v = (point - camera) / d;
-  Length r = length(camera); Length rmu = dot(camera, v);
-  Number mu_horizon = -sqrt(max(1.0 - (atmosphere.bottom_radius * atmosphere.bottom_radius) / (r * r), 0.0));
-  Number w = max(smoothstep(0.6 * D_REF, D_REF, d), smoothstep(0.06, 0.12, abs(rmu / r - mu_horizon)));
-  if (w >= 1.0) return direct;
-  // 기준 시선: 땅(해수면 구)에 닿거나 수평선에 붙은 시선은 같은 방위로 수평선 + 0.01 까지 올림 — 30 km 를 땅에 막히지 않고 감(수평 근처라 해와의 각 · 산란원은 같음).
-  Direction up = camera / r;
-  Number mu_ref = mu_horizon + 0.01;
-  Direction hz = v - up * (rmu / r);
-  Direction v_ref = (rmu / r < mu_ref && dot(hz, hz) > 1e-12) ? normalize(hz) * sqrt(max(1.0 - mu_ref * mu_ref, 0.0)) + up * mu_ref : v;
-  DimensionlessSpectrum t_ref_lut;
-  RadianceSpectrum in_ref = GetSkyRadianceToPointInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, camera + v_ref * D_REF, shadow_length * D_REF / d, sun_direction, t_ref_lut);
-  DimensionlessSpectrum t_d = AerialSegmentTransmittance(atmosphere, camera, v, d);
-  DimensionlessSpectrum t_ref = AerialSegmentTransmittance(atmosphere, camera, v_ref, D_REF);
-  RadianceSpectrum scaled = in_ref * (1.0 - t_d) / max(1.0 - t_ref, DimensionlessSpectrum(1e-5));
-  transmittance = mix(t_d, transmittance, w);
-  return mix(scaled, direct, w);
+  Length r0 = length(camera);
+  Direction v = (point - camera) / max(d, 1e-6 * km);
+  Number mu_horizon = -sqrt(max(1.0 - (atmosphere.bottom_radius * atmosphere.bottom_radius) / (r0 * r0), 0.0));
+  Number w = smoothstep(0.06, 0.12, abs(dot(camera, v) / r0 - mu_horizon));
+  DimensionlessSpectrum t_lut = DimensionlessSpectrum(1.0);
+  RadianceSpectrum direct = RadianceSpectrum(0.0);
+  if (w > 0.0) direct = GetSkyRadianceToPointInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, point, shadow_length, sun_direction, t_lut);
+  if (w >= 1.0 || d < 1e-4 * km) { transmittance = t_lut; return direct; }
+  Number nu = dot(v, sun_direction);
+  InverseSolidAngle pr = RayleighPhaseFunction(nu);
+  InverseSolidAngle pm = MiePhaseFunction(atmosphere.mie_phase_function_g, nu);
+  Length dt = d / 8.0;
+  DimensionlessSpectrum T = DimensionlessSpectrum(1.0);
+  RadianceSpectrum L = RadianceSpectrum(0.0);
+  for (int i = 0; i < 8; ++i) {
+    Length t = (float(i) + 0.5) * dt;
+    Position x = camera + v * t;
+    Length r = length(x);
+    Length h = max(r - atmosphere.bottom_radius, 0.0);
+    Number dR = GetProfileDensity(atmosphere.rayleigh_density, h);
+    Number dM = GetProfileDensity(atmosphere.mie_density, h);
+    DimensionlessSpectrum sR = atmosphere.rayleigh_scattering * dR;
+    DimensionlessSpectrum sM = atmosphere.mie_scattering * dM;
+    DimensionlessSpectrum ext = sR + atmosphere.mie_extinction * dM + atmosphere.absorption_extinction * GetProfileDensity(atmosphere.absorption_density, h);
+    DimensionlessSpectrum tSeg = exp(-ext * dt);
+    Number mu_s = dot(x, sun_direction) / r;
+    Number lit = t > shadow_length ? 1.0 : 0.0;
+    RadianceSpectrum J = atmosphere.solar_irradiance * GetTransmittanceToSun(atmosphere, transmittance_texture, r, mu_s) * lit * (sR * pr + sM * pm)
+      + (sR + sM) * GetIrradiance(atmosphere, irradiance_texture, r, mu_s) * 0.15915494;
+    L += T * J * (DimensionlessSpectrum(1.0) - tSeg) / max(ext, DimensionlessSpectrum(1e-7));
+    T *= tSeg;
+  }
+  transmittance = mix(T, t_lut, w);
+  return mix(L, direct, w);
 }
 `;

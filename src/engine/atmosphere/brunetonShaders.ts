@@ -536,8 +536,8 @@ Luminance3 GetSkyRadianceToPoint(
   Position camera, Position point, Length shadow_length,
   Direction sun_direction, out DimensionlessSpectrum transmittance
 ) {
-  return GetSkyRadianceToPointStable(   // 짧은 수평 경로 보정(brunetonAerialClipGlsl)
-    ATMOSPHERE, transmittance_texture, scattering_texture, single_mie_scattering_texture,
+  return GetSkyRadianceToPointStable(   // 수평선 근처는 직접 적분(brunetonAerialClipGlsl)
+    ATMOSPHERE, transmittance_texture, scattering_texture, single_mie_scattering_texture, irradiance_texture,
     camera, point, shadow_length, sun_direction, transmittance
   ) * SKY_SPECTRAL_RADIANCE_TO_LUMINANCE;
 }
