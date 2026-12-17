@@ -1,3 +1,4 @@
+import { BRUNETON_AERIAL_CLIP_GLSL } from './brunetonAerialClipGlsl';
 /**
  * brunetonShaders.ts — 자체 구현 Bruneton (2017) 대기 산란 GLSL 셰이더 코어 및 사전계산(LUT) 셰이더 6종.
  * 외부 @takram/three-atmosphere/shaders/bruneton 없이 독립 동작합니다.
@@ -446,15 +447,15 @@ RadianceSpectrum GetSkyRadianceInternal(
   );
 }
 
-RadianceSpectrum GetSkyRadianceToPointInternal(
+${BRUNETON_AERIAL_CLIP_GLSL}RadianceSpectrum GetSkyRadianceToPointInternal(
   const in AtmosphereParameters atmosphere,
   const in TransmittanceTexture transmittance_texture,
   const in ReducedScatteringTexture scattering_texture,
   const in ReducedScatteringTexture single_mie_scattering_texture,
-  Position camera, const in Position point, Length shadow_length,
+  Position camera, Position point, Length shadow_length,
   const in Direction sun_direction, out DimensionlessSpectrum transmittance
 ) {
-  Direction view_ray = normalize(point - camera);
+  if (AerialClipRay(atmosphere, camera, point, transmittance)) return RadianceSpectrum(0.0); Direction view_ray = normalize(point - camera);
   Length r = length(camera);
   Length rmu = dot(camera, view_ray);
   Length distance_to_top_atmosphere_boundary = -rmu - sqrt(max(rmu * rmu - r * r + atmosphere.top_radius * atmosphere.top_radius, 0.0));
@@ -467,7 +468,7 @@ RadianceSpectrum GetSkyRadianceToPointInternal(
   Number mu_s = dot(camera, sun_direction) / r;
   Number nu = dot(view_ray, sun_direction);
   Length d = length(point - camera);
-  bool ray_r_mu_intersects_ground = RayIntersectsGround(atmosphere, r, mu);
+  bool ray_r_mu_intersects_ground = RayIntersectsGround(atmosphere, r, mu); mu = HorizonClampMu(atmosphere, r, mu, ray_r_mu_intersects_ground);   // 수평선 띠 방지(brunetonAerialClipGlsl)
 
   transmittance = GetTransmittance(atmosphere, transmittance_texture, r, mu, d, ray_r_mu_intersects_ground);
 
@@ -481,7 +482,6 @@ RadianceSpectrum GetSkyRadianceToPointInternal(
   Length r_p = ClampRadius(atmosphere, sqrt(d * d + 2.0 * r * mu * d + r * r));
   Number mu_p = ClampCosine((r * mu + d) / r_p);
   Number mu_s_p = ClampCosine((r * mu_s + d * nu) / r_p);
-  // ⚠ p 도 눈과 같은 판정(ray_r_mu_intersects_ground)으로 — 위 GetSkyRadianceInternal 주석 참고.
 
   IrradianceSpectrum single_mie_scattering_p;
   IrradianceSpectrum scattering_p = GetCombinedScattering(
