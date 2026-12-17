@@ -429,10 +429,10 @@ RadianceSpectrum GetSkyRadianceInternal(
     Length r_p = ClampRadius(atmosphere, sqrt(d * d + 2.0 * r * mu * d + r * r));
     Number mu_p = ClampCosine((r * mu + d) / r_p);
     Number mu_s_p = ClampCosine((r * mu_s + d * nu) / r_p);
-    bool ray_p_intersects_ground = RayIntersectsGround(atmosphere, r_p, mu_p);
+    // ⚠ p 도 눈과 같은 ray_r_mu_intersects_ground 로 읽는다(Bruneton 원본). p 를 따로 판정하면 수평선 근처에서 두 조회가 표의 다른 반쪽을 읽어 S(x)−T·S(p) 가 상쇄되지 않음 → 먼 능선 위 파란 띠 · 물가 노란 띠.
     scattering = GetCombinedScattering(
       atmosphere, scattering_texture, single_mie_scattering_texture,
-      r_p, mu_p, mu_s_p, nu, ray_p_intersects_ground, single_mie_scattering
+      r_p, mu_p, mu_s_p, nu, ray_r_mu_intersects_ground, single_mie_scattering
     );
     DimensionlessSpectrum shadow_transmittance = GetTransmittance(
       atmosphere, transmittance_texture, r, mu, shadow_length, ray_r_mu_intersects_ground
@@ -481,12 +481,12 @@ RadianceSpectrum GetSkyRadianceToPointInternal(
   Length r_p = ClampRadius(atmosphere, sqrt(d * d + 2.0 * r * mu * d + r * r));
   Number mu_p = ClampCosine((r * mu + d) / r_p);
   Number mu_s_p = ClampCosine((r * mu_s + d * nu) / r_p);
-  bool ray_p_intersects_ground = RayIntersectsGround(atmosphere, r_p, mu_p);
+  // ⚠ p 도 눈과 같은 판정(ray_r_mu_intersects_ground)으로 — 위 GetSkyRadianceInternal 주석 참고.
 
   IrradianceSpectrum single_mie_scattering_p;
   IrradianceSpectrum scattering_p = GetCombinedScattering(
     atmosphere, scattering_texture, single_mie_scattering_texture,
-    r_p, mu_p, mu_s_p, nu, ray_p_intersects_ground, single_mie_scattering_p
+    r_p, mu_p, mu_s_p, nu, ray_r_mu_intersects_ground, single_mie_scattering_p
   );
 
   DimensionlessSpectrum shadow_transmittance = transmittance;
