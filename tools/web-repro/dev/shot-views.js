@@ -31,6 +31,6 @@ const server = http.createServer((req, res) => { const f = path.join(dir, decode
     if (i > 0 || (Q.shots && !Q.view)) { await p.evaluate((v) => globalThis.__set({ view: v }), views[i]); await p.waitForTimeout(6000); }
     await p.screenshot({ path: `${out}-${i}.png` });
   }
-  console.log(JSON.stringify({ logs: logs.slice(0, 6), ring: await p.evaluate(() => globalThis.__ringReady), sat: await p.evaluate(() => globalThis.__sat) }));
+  console.log(JSON.stringify({ logs: logs.slice(0, 6), ring: await p.evaluate(() => globalThis.__ringReady), sat: await p.evaluate(() => globalThis.__sat), twave: await p.evaluate(() => globalThis.__twave) }));
   await b.close(); server.close();
 })();

@@ -36,6 +36,7 @@ import {
   WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
+import { TERRAIN_WAVE_GLSL, makeTerrainWaveUniforms, type TerrainWaveUniforms } from './terrainWaveField';
 
 const FULLSCREEN_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -79,6 +80,7 @@ uniform float uOroStrength;     // 지형 응결/건조 강도
 uniform vec2 uDemObs;           // 관측자의 DEM 블록 내 소수 타일 좌표 (0..uDemBlock)
 uniform float uDemSpanKm;       // DEM 타일 1장의 지상 폭 (km). <= 0 이면 전체 도메인 매핑
 uniform float uDemBlock;        // DEM 블록 한 변의 타일 수 (예: 3)
+${TERRAIN_WAVE_GLSL}
 
 vec3 sampleNwp(vec2 uv) {
   ivec2 sz = textureSize(uNwpPairTex, 0);
@@ -105,6 +107,9 @@ vec2 mesoscaleCurlKmH(vec2 uv, float phase) {
   vec2 curl2 = vec2(cos(q.y + phase * 0.6), -sin(q.x - phase * 0.5)) * 0.45;
   return (curl1 + curl2) * uCurlAmpKmH;
 }
+
+// Sundqvist(1989) 격자 운량: 임계 상대습도 0.75 위에서 1 − √((1 − RH)/(1 − RHc)).
+float sundqvistCover(float rh) { return 1.0 - sqrt(clamp((1.0 - rh) / 0.25, 0.0, 1.0)); }
 
 // Semi-Lagrangian RK2 중점 역추적
 vec2 backtraceUv(vec2 uv, vec2 windKmH, float dtH) {
@@ -172,7 +177,19 @@ void main() {
   vec2 edgeDist = min(vUv, 1.0 - vUv);
   float edgeBlend = 1.0 - smoothstep(0.015, 0.08, min(edgeDist.x, edgeDist.y));
   float alpha = clamp(max(uNudgeAlpha, edgeBlend * 0.65 * dtDiff), 0.0, 1.0);
-  nextC = mix(nextC, nwp, alpha);
+  vec3 nudgeT = nwp;
+  // 실험: 지형 산악파 — 층 높이에서 η 만큼 들어 올려진 공기는 건조단열로 식어 상대습도가 RH·e^(0.67η[km])
+  // (9.8 K/km × 6.8 %/K). Sundqvist 운량 C(RH) 의 차이만큼 목표 운량을 옮김: 파 마루에 제자리 구름, 골 · 풍하 사면은 맑은 틈(푄).
+  if (uWaveOn > 0.5) {
+    vec2 relW = (vUv - 0.5) * uExtentKm;
+    float iL = 0.0, iM = 0.0;
+    float eL = waveEta(relW, uWaveLayerKm.x, iL) * 0.001, eM = waveEta(relW, uWaveLayerKm.y, iM) * 0.001;
+    float rh = clamp(nextQ, 0.0, 1.0);
+    nudgeT.r += iL * (sundqvistCover(rh * exp(0.67 * eL)) - sundqvistCover(rh));
+    nudgeT.g += iM * (sundqvistCover(rh * exp(0.67 * eM)) - sundqvistCover(rh));
+    nudgeT = clamp(nudgeT, 0.0, 1.0);
+  }
+  nextC = mix(nextC, nudgeT, alpha);
   nextQ = mix(nextQ, qTarget, alpha);
 
   // 4. 선택적 지형 강제 상승(풍상 수증기 수렴·응결) 및 푄(풍하 건조) 항
@@ -188,13 +205,23 @@ void main() {
       vec2 gradH = vec2(hE - hW, hN - hS) / (2.0 * cellM);
       vec2 windLowMs = uWindLow / 3.6;
       float wOro = dot(windLowMs, gradH);
+      float stepOro = insideW * uOroStrength * clamp(uDtHours * 4.0, 0.0, 1.0);
       float xOro = clamp(wOro * 3.5, -6.0, 6.0);
-      float oroSat = xOro / sqrt(1.0 + xOro * xOro);
-      float oroDelta = oroSat * insideW * uOroStrength * clamp(uDtHours * 4.0, 0.0, 1.0);
+      float oroDelta = xOro / sqrt(1.0 + xOro * xOro) * stepOro;
+      float midDelta = 0.45 * oroDelta;
+      // 실험: 지형 산악파 — 지면 기울기 대신 층 높이의 w = (U·∇)η (z→0 이면 같은 항). 중층은 제 높이 · 제 바람으로.
+      if (uWaveOn > 0.5) {
+        vec2 relW = (vUv - 0.5) * uExtentKm;
+        float iL = 0.0, iM = 0.0;
+        float xl = clamp(waveW(relW, uWaveLayerKm.x, windLowMs, iL) * 3.5, -6.0, 6.0);
+        float xm = clamp(waveW(relW, uWaveLayerKm.y, uWindMid / 3.6, iM) * 3.5, -6.0, 6.0);
+        oroDelta = mix(oroDelta, xl / sqrt(1.0 + xl * xl) * stepOro, iL);
+        midDelta = mix(midDelta, xm / sqrt(1.0 + xm * xm) * stepOro, iM);
+      }
       nextQ = clamp(nextQ + oroDelta * (0.45 + 0.55 * nextQ), 0.0, 1.0);
       float moistBoost = 0.55 + 0.65 * nextQ;
       nextC.r += oroDelta * moistBoost * (0.35 + 0.65 * nextC.r);
-      nextC.g += oroDelta * moistBoost * 0.45 * (0.25 + 0.75 * nextC.g);
+      nextC.g += midDelta * moistBoost * (0.25 + 0.75 * nextC.g);
     }
   }
 
@@ -271,7 +298,7 @@ export interface GpuWeatherSim {
  * `EXT_color_buffer_half_float` 또는 `EXT_color_buffer_float` 미지원 기기에서는
  * 8비트 양자화로 PDE 증분이 소실되므로 시뮬레이션을 안전하게 비활성화(`active = false`)합니다.
  */
-export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWeatherSim {
+export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256, wave?: TerrainWaveUniforms): GpuWeatherSim {
   const simSize = Math.max(64, Math.min(512, Math.round(size)));
   let active = false;
   let initialized = false;
@@ -316,7 +343,7 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256): GpuWea
       fragmentShader: PDE_STEP_FRAG,
       depthTest: false,
       depthWrite: false,
-      uniforms: {
+      uniforms: { ...(wave ?? makeTerrainWaveUniforms()),
         uStateTex: { value: rtA.texture },
         uNwpPairTex: { value: null },
         uNwpMix: { value: 0 },

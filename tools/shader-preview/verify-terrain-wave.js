@@ -6,10 +6,12 @@
  *  [3] 넓은 Agnesi 능선(정역학): 해석해(Queney) w(x, z) 와 상관 0.95 이상 · 진폭 맞음, 변위 η 마루가 높이에 따라 풍상으로 기욺, w = U∂η/∂x.
  *  [4] 좁은 언덕(a ≪ U/N): 파가 위로 못 가고 줄어듦 — 2 km 위 진폭이 지면의 10 % 아래.
  *  [5] 바람과 나란한 능선은 w ≈ 0, N 추정(표준 감률 ≈ 0.011, 역전층은 큼), 128² · 높이 4 개 계산 시간.
+ *  [6] 장면 연결(terrainWaveField): DEM 블록 → 관측점 중심 높이장 방향(북 · 동), 테이퍼, 바람 → η 텍스처, 무풍 막힘 → 0, 같은 바람은 다시 안 계산.
  */
 const path = require('path'); const os = require('os'); const fs = require('fs');
 const ROOT = path.resolve(__dirname, '..', '..');
 let pass = 0, fail = 0;
+const halfToFloat = (h) => { const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff; return e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024); };
 const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fail++; console.log('  FAIL: ' + m); } };
 (async () => {
   let esbuild = null;
@@ -87,6 +89,37 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
     const spec = S.terrainSpectrum(h, n, cell); S.waveWAtHeights(spec, 10, 3, 0.011, [500, 1500, 3500, 7000]);
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     ok(ms < 400, `128² 정방향 + 높이 4 개 ${ms.toFixed(1)} ms (노드, 지형 · 바람이 바뀔 때만)`); }
+
+  console.log('[6] 장면 연결(terrainWaveField)');
+  { const out2 = out.replace(/tw\.mjs$/, 'twf.mjs');
+    await esbuild.build({ entryPoints: [path.join(ROOT, 'src/engine/volumetric/terrainWaveField.ts')], bundle: true, format: 'esm', platform: 'node', outfile: out2, logLevel: 'error' });
+    const F = await import('file://' + out2);
+    const block = 3, tileM = 40000, size = 192, rgba = new Uint8Array(size * size * 4);
+    const hill = (xKm, yKm) => 1800 * Math.exp(-(((xKm - 10) ** 2 + (yKm - 20) ** 2) / (2 * 6 * 6)));   // 관측점 동 10 · 북 20 km
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {   // 행 0 = 북쪽
+      const xKm = ((c + 0.5) / size * block - 1.5) * 40, yKm = -((r + 0.5) / size * block - 1.5) * 40;
+      const v = hill(xKm, yKm) + 32768, k = (r * size + c) * 4;
+      rgba[k] = Math.floor(v / 256); rgba[k + 1] = Math.floor(v % 256); rgba[k + 2] = Math.floor((v % 1) * 256); rgba[k + 3] = 255;
+    }
+    const patch = { rawRgba: rgba, texture: {}, observerU: 1.5, observerV: 1.5, tileSpanM: tileM, blockTiles: block };
+    const { h, spanKm } = F.demHeightsForWave(rgba, size, patch, 128);
+    let am = 0; for (let i = 1; i < h.length; i++) if (h[i] > h[am]) am = i;
+    const pi = am % 128, pj = Math.floor(am / 128), ei = (10 / spanKm + 0.5) * 128, ej = (20 / spanKm + 0.5) * 128;
+    ok(spanKm === 80 && Math.abs(pi - ei) <= 1.5 && Math.abs(pj - ej) <= 1.5 && Math.abs(h[am] - 1800) < 60, `영역 ${spanKm} km · 산 꼭대기 칸 (${pi}, ${pj}) 기대 (${ei.toFixed(0)}, ${ej.toFixed(0)}) · 높이 ${h[am].toFixed(0)} m`);
+    const ht = Float64Array.from(h), { mean, peak } = F.taperHeights(ht, 128);
+    let edge = 0; for (let i = 0; i < 128; i++) edge = Math.max(edge, Math.abs(ht[i]), Math.abs(ht[127 * 128 + i]), Math.abs(ht[i * 128]), Math.abs(ht[i * 128 + 127]));
+    ok(edge < 1e-9 && Math.abs(peak - (1800 - mean)) < 60, `테이퍼: 가장자리 ${edge.toExponential(1)} · 평균 ${mean.toFixed(0)} m · 꼭대기(평균 위) ${peak.toFixed(0)} m`);
+    const fld = F.createTerrainWaveField(); fld.setEnabled(true); fld.setDem(patch, {});
+    const half = () => { const d = fld.uniforms.uWaveTex.value.image.data; let mx = 0; for (let i = 1; i < d.length; i += 4) mx = Math.max(mx, Math.abs(halfToFloat(d[i]))); return mx; };
+    fld.tick([54, 0], { levels: [] });   // 서풍 15 m/s
+    const on1 = fld.uniforms.uWaveOn.value, eta15 = half(), ver = fld.uniforms.uWaveTex.value.version;
+    fld.tick([53.8, 0.1], { levels: [] });
+    const same = fld.uniforms.uWaveTex.value.version === ver;
+    fld.tick([0, 0], { levels: [] });
+    const calm = half();
+    ok(on1 === 1 && eta15 > 300 && eta15 < 2000 && same && calm < 1, `서풍 15 m/s: 1.5 km 높이 최대 |η| ${eta15.toFixed(0)} m · 같은 바람 다시 안 계산 ${same} · 무풍(막힘) ${calm.toFixed(1)} m`);
+    fld.setEnabled(false); ok(fld.uniforms.uWaveOn.value === 0, '끄면 uWaveOn = 0(셰이더 옛 항 그대로)');
+    fld.dispose(); }
 
   console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILURES'} — ${pass} pass / ${fail} fail`);
   process.exit(fail ? 1 : 0);

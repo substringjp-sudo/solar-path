@@ -38,6 +38,7 @@ import {
 } from 'three';
 import type { GpuWeatherDemConfig } from './gpuWeatherSim';
 import { addSolarSlopeUniforms, writeSolarSlope } from './gpuCloudGrowthSolar';
+import { TERRAIN_WAVE_GLSL, makeTerrainWaveUniforms, type TerrainWaveUniforms } from './terrainWaveField';
 
 const FULLSCREEN_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -87,6 +88,7 @@ uniform vec3 uSunENU;            // 해 방향(동·북·위)
 uniform vec2 uDemObs;
 uniform float uDemSpanKm;
 uniform float uDemBlock;
+${TERRAIN_WAVE_GLSL}
 
 const float LANE_N = 128.0;
 const float HALF_TEX = 0.5 / 128.0;
@@ -234,7 +236,7 @@ void main() {
 
   // 3. 선택적 지형 강제 상승(DEM) → 고도(빙정 분율)에 따라 연속 감쇠
   float wOro = 0.0;
-  float wSun = 0.0;
+  float wSun = 0.0, etaLift = 0.0;
   float oroCoupling = liqF;
   if (uDemOn > 0.5 && uOroStrength > 1e-4 && oroCoupling > 0.02) {
     float cellM = max(100.0, (uTileKm * 1000.0) / LANE_N);
@@ -248,6 +250,13 @@ void main() {
     if (inW > 1e-4) {
       vec2 gradH = vec2(hE - hW, hN - hS) / (2.0 * cellM);
       float rawOro = dot(windKmH / 3.6, gradH);
+      // 실험: 지형 산악파 — 레인 높이의 w=(U·∇)η 가 지면 기울기 항을 대신하고, 변위 η 만큼 단열 냉각(포화 낮춤) → 구름이 η 마루에 제자리로(렌즈 · 모자구름, 풍하 틈).
+      if (uWaveOn > 0.5) {
+        float zL = pickLane(uWaveLaneZKm, laneIdx), iW = 0.0, iE = 0.0;
+        rawOro = mix(rawOro, waveW(relKm, zL, windKmH / 3.6, iW), iW);
+        float xe = clamp(waveEta(relKm, zL, iE) / 350.0, -4.0, 4.0);
+        etaLift = xe / sqrt(1.0 + xe * xe) * iE * inW * oroCoupling * (uOroStrength / 0.18);
+      }
       float xO = clamp(rawOro * 3.0, -5.0, 5.0);
       wOro = (xO / sqrt(1.0 + xO * xO)) * inW * uOroStrength * oroCoupling;
       // 햇빛 받는 사면(평지 대비 더 받는 쪽)이 데워져 상승(오후 산 적운) — 사면 법선 · 해 방향 내적의 평지 대비 초과분
@@ -264,7 +273,7 @@ void main() {
   float wSigned = (w - 0.5) * 2.0; // [-1..1]
   // 포화비습 근사: 응결핵(seedVal)·단열 팽창 냉각(wSigned, wOro)·영평균 구멍 호흡 섭동 반영
   float breath = microHoleBreath(localUv, uSimPhase, laneIdx) * (0.025 + 0.035 * instab);
-  float qSat = clamp(qSatBase - 0.22 * seedVal - 0.14 * max(wSigned, 0.0) - 0.08 * wOro + breath, 0.12, 0.78);
+  float qSat = clamp(qSatBase - 0.22 * seedVal - 0.14 * max(wSigned, 0.0) - 0.08 * wOro - 0.12 * etaLift + breath, 0.12, 0.78);
   float excess = qv - qSat;
 
   float condCoeff = mix(0.32, 0.60, convW) * (1.0 - 0.28 * iceF) * (0.45 + 0.55 * seedVal);
@@ -363,7 +372,7 @@ export interface GpuCloudGrowthSim {
  * `256×256` (2×2 아틀라스, 층당 `128×128`) GPU 핑퐁 FBO 근거리 구름 성장 PDE 솔버를 생성합니다.
  * readPixels 0회, 프레임당 GC 할당 0회.
  */
-export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): GpuCloudGrowthSim {
+export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256, wave?: TerrainWaveUniforms): GpuCloudGrowthSim {
   const simSize = Math.max(128, Math.min(512, Math.round(size / 2) * 2));
   let active = false;
   let initialized = false;
@@ -408,7 +417,7 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256): Gp
       fragmentShader: CLOUD_GROWTH_FRAG,
       depthTest: false,
       depthWrite: false,
-      uniforms: {
+      uniforms: { ...(wave ?? makeTerrainWaveUniforms()),
         uStateTex: { value: rtA.texture },
         uSeedTex: { value: null },
         uMacroTex: { value: null },

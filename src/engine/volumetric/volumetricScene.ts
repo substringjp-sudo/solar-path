@@ -18,7 +18,7 @@
  *
  * 하네스(웹)와 앱이 같은 이 파일을 씁니다.
  */
-import { createDemPatchLink } from './volumetricDemLink';
+import { createDemPatchLink } from './volumetricDemLink'; import type { DemPatch } from '../../utils/terrain/demTiles';
 import { Texture, Uniform, Vector4, WebGLRenderer } from 'three';
 import { type NightLights } from '../../utils/buildings/cityLightMap';
 import { atmosGeneratorCache } from './volumetricCache';
@@ -51,7 +51,7 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { uToneChroma, uToneSunAlt, meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkLegacyBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, gpuWeatherTile, renderGroundCloudShadow, gpuGroundShadow, gpuFarSun, gpuCloudGrowthSim, customCloudPass, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { uToneChroma, uToneSunAlt, meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkLegacyBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, terrainWave, gpuWeatherTile, renderGroundCloudShadow, gpuGroundShadow, gpuFarSun, gpuCloudGrowthSim, customCloudPass, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
   /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
   const syncMeterMirror = () => {
     if (!exposureMeter.gpu) return;
@@ -334,7 +334,7 @@ export async function createVolumetricScene(
         diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)),
       };
     },
-    setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setGroundBounceScale: s => { clouds.groundBounceScale = Math.max(0.2, Math.min(6, s)); }, setSolarSlope: (k, alt, az) => gpuCloudGrowthSim.setSolarSlope(k, alt, az),
+    setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setGroundBounceScale: s => { clouds.groundBounceScale = Math.max(0.2, Math.min(6, s)); }, setSolarSlope: (k, alt, az) => gpuCloudGrowthSim.setSolarSlope(k, alt, az), setTerrainWave: on => terrainWave.setEnabled(on),
     render: dt => {
       stepUnifiedFrame(dt);
       uToneSunAlt.value = vst.lastSunAltForLight;
@@ -471,7 +471,7 @@ export async function createVolumetricScene(
     triggerLightning: opts => { triggerLightningImpl(opts); },
     setScrubbing: active => { vst.isScrubbing = !!active; },
     setTerrainDistance,
-    setTerrainDemPatch: ((link) => (patch: Parameters<typeof link>[0], serial: number) => { const a = link(patch, serial); if (!a) return; gpuWeatherSim.setDemTexture(a.tex, a.opts); gpuFarSun.setDemTexture(a.tex, a.opts); gpuCloudGrowthSim.setDemTexture(a.tex, a.opts); })(createDemPatchLink()),
+    setTerrainDemPatch: ((link) => (patch: Parameters<typeof link>[0], serial: number) => { const a = link(patch, serial); if (!a) return; gpuWeatherSim.setDemTexture(a.tex, a.opts); gpuFarSun.setDemTexture(a.tex, a.opts); gpuCloudGrowthSim.setDemTexture(a.tex, a.opts); terrainWave.setDem(patch as DemPatch | null, renderer); })(createDemPatchLink()),
     setWaterWind,
     setTsunAtlas: atlas => {
       if (atlas) validateTsunAtlas(atlas, opt, vst.sceneSerial);
@@ -504,7 +504,7 @@ export async function createVolumetricScene(
       gpuWeatherTile.dispose();
       gpuFarSun.dispose();
       gpuGroundShadow.dispose();
-      gpuCloudGrowthSim.dispose();
+      gpuCloudGrowthSim.dispose(); terrainWave.dispose();
       customCloudPass.dispose();
       vst.macroPairTex?.dispose(); vst.macroPairTex = null;
       for (const t of macroTexCache.values()) t.dispose();

@@ -25,7 +25,7 @@ import { createUnifiedFrameState } from './unifiedFrame';
 import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
-  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
+  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
   const uFrame = createUnifiedFrameState(customCloudPass.texture, sun, atmosphereParams.solarIrradiance);
 
 
@@ -775,7 +775,7 @@ export function runVolStage2(c: VolC2) {
     fillBandWind('low', uFrame.windLow);
     fillBandWind('mid', uFrame.windMid);
     fillBandWind('high', uFrame.windHigh);
-    const tm = thermoMoistureOf(vst.lastInput.thermo);
+    const tm = thermoMoistureOf(vst.lastInput.thermo); terrainWave.tick(uFrame.windLow, vst.lastInput.thermo);
     const simTex = gpuWeatherSim.step(renderer, {
       nwpPairTex: pairTex,
       nwpMix: mix,
@@ -850,7 +850,7 @@ export function runVolStage2(c: VolC2) {
       growthWindU[i] = wu;
       growthWindV[i] = wv;
       // 상층 바람과의 연속 연직 시어 (2→7 km 고도 연속 보간으로 모루·권운결의 풍하측 연신 구동)
-      const midAltKm = (cl.altitude + 0.5 * cl.height) * 0.001;
+      const midAltKm = (cl.altitude + 0.5 * cl.height) * 0.001; terrainWave.uniforms.uWaveLaneZKm.value.setComponent(i, midAltKm);
       const shearAltT = Math.max(0, Math.min(1, (midAltKm - 2.0) / 5.0));
       const shearAltW = shearAltT * shearAltT * (3 - 2 * shearAltT);
       const upperU = uFrame.windMid[0] + (uFrame.windHigh[0] - uFrame.windMid[0]) * shearAltW;
