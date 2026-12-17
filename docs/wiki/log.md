@@ -1,3 +1,4 @@
+- 2026-12-17 · 골든 재기준(volumetric 96건 · sky-gl 6건, M4) + brunetonShaders.ts 예산 913→921 — 다른 작업자의 구름 스텝(4ef44a2b)·대기 지면 판정(2cd5124e) 변경 반영, 사용자 승인. 클린 상태 대조는 안 함.
 - 2026-12-16 · 안정화(균일변수 타입): tsunBuildInputOf · genusSunMaxM 이 `Record<string,…>` 로 캐스팅하던 것을 키가 계약인 `clouds.uniforms`(CloudUniforms) 직접 접근으로 — 이름 변경을 tsc 가 잡음, 렌더 영향 없음(같은 객체). tsc 0. 열린 것: verify 의 volumetric(93/96)·sky-gl(gl-night) 골든 실패와 brunetonShaders.ts 동결 상한 +8줄은 다른 작업자의 2cd5124e/4ef44a2b 변경 때문(골든 재기준·예산 갱신은 그쪽 판단).
 - 2026-12-16 · 안정화(타입 구조체화 첫 걸음): tsunBuildInputOf 의 균일변수 이름을 한 곳(TK)에 모으고 빠지면 null — 렌더 영향 없음. tsc 0 · 구조 PASS. verify 의 volumetric/sky-gl 골든 실패는 미커밋 구름 레이마치 변경(다른 작업자) 때문으로 보임, 커밋 전 확인 필요.
 - 2026-12-16 · 4단계 공간 분포판(알베도 · 지표 비) 보류 결정 기록 — 카메라 회전 프레임 저하 원인 확정 전에는 구름 패스에 샘플러·연산을 더하지 않음. 재개 조건은 engine-integration-plan.md 4단계.

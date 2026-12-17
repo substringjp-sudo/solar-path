@@ -28,7 +28,7 @@
     "src/components/SkyScreen/SandboxQuickOpticsButtons.tsx": 731,
     "src/components/SkyScreen/SandboxShootPanel.tsx": 779,
     "src/components/SkyScreen/skyScreenStudio.tsx": 645,
-    "src/engine/atmosphere/brunetonShaders.ts": 913,
+    "src/engine/atmosphere/brunetonShaders.ts": 921,
     "src/engine/scene/BuildingField.ts": 774,
     "src/engine/scene/CloudSlab.ts": 1177,
     "src/engine/scene/SkyScene3DHelpers.ts": 646,
