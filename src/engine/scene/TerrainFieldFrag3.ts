@@ -325,9 +325,11 @@ export const FIELD_FRAG_3 = /* glsl */ `
   // 야간에는 사면 방위(uCityDirXZ 기준)와 능선 볼록도(convex) 차이를 더해 달이 없는 밤에도 산 능선·계곡 음영이 살도록 합니다.
   float nightAzW = smoothstep(2.0, -6.0, uSunAltDeg) * smoothstep(0.05, 0.35, slope) * (1.0 - paveAny);
   vec2 cDirT = normalize(uCityDirXZ + vec2(1e-5));
-  vec2 cPerpT = vec2(-cDirT.y, cDirT.x);
+  vec2 cPerpT = vec2(-cDirT.y, cDirT.x), sunHorT = normalize(vec2(sun.x, sun.z) + vec2(1e-5));
   vec2 nHorizT = normalize(vec2(n.x, n.z) + vec2(1e-5));
-  float terrainAzWrap = 1.0 + nightAzW * (0.34 * dot(nHorizT, cDirT) + 0.12 * dot(nHorizT, cPerpT));
+  // 2026-12-17 낮은 해의 하늘빛 방위 비대칭: 해 쪽 하늘이 반대쪽보다 몇 배 밝아 해를 등진 사면(역광 실루엣)은 하늘빛도 덜 받음(연직면 약 3:1, 구름 아래서도 해 쪽 지평선이 밝아 구름 많으면 0.6배까지만 약해짐). 평지는 n.xz=0 이라 그대로.
+  float skyAzW = 0.5 * smoothstep(-9.0, -4.0, uSunAltDeg) * (1.0 - smoothstep(12.0, 40.0, uSunAltDeg)) * mix(0.6, 1.0, cloudT) * (1.0 - paveAny);
+  float terrainAzWrap = 1.0 + nightAzW * (0.34 * dot(nHorizT, cDirT) + 0.12 * dot(nHorizT, cPerpT)) + skyAzW * dot(vec2(n.x, n.z), sunHorT);
   float ridgeOcc = 1.0 + 0.28 * (convex - 0.5) * (1.0 - paveAny);
   float amb = mix(1.0, aoV, uLookAo) * mix(1.0, 0.5 + 0.5 * n.y, uLookHemi) * uLookAmbGain * microAo * ridgeOcc * terrainAzWrap * ambTrapScale;
   amb *= 1.0 + voxelGrain * 0.045 * voxelPaveScale;

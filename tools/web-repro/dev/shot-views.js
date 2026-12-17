@@ -25,7 +25,8 @@ const server = http.createServer((req, res) => { const f = path.join(dir, decode
   await p.waitForTimeout(+waitMs);
   const views = Q.shots || [Q.view];
   for (let i = 0; i < views.length; i++) {
-    if (i > 0) { await p.evaluate((v) => globalThis.__set({ view: v }), views[i]); await p.waitForTimeout(6000); }
+    // 첫 장도 shots[0] 방향으로(예전엔 hash 의 view 가 없으면 기본 시선으로 찍혀 고도각이 무시됐음, 2026-12-18)
+    if (i > 0 || (Q.shots && !Q.view)) { await p.evaluate((v) => globalThis.__set({ view: v }), views[i]); await p.waitForTimeout(6000); }
     await p.screenshot({ path: `${out}-${i}.png` });
   }
   console.log(JSON.stringify({ logs: logs.slice(0, 6), ring: await p.evaluate(() => globalThis.__ringReady) }));

@@ -259,7 +259,7 @@ void main() {
   if (edgeA <= 0.01) discard;
   float dKm = vDistM / 1000.0;
   float effKm = dKm * (1.1 + max(0.0, uBeta - 0.026) * 6.0);
-  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.35 * dKm);
+  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * dKm); // 2026-12-17 안개 1배: 볼륨 합성 뒤에 칠해지므로 지형·건물과 같은 소광(0.35배면 안개 속 도로만 남음)
   if (T.g <= 0.015) discard;
   float curbBand = smoothstep(0.68, 0.84, absS);
   vec3 roadAlb = mix(vec3(0.020, 0.022, 0.027), vec3(0.052, 0.053, 0.056), curbBand);
