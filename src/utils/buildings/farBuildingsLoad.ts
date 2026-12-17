@@ -546,7 +546,7 @@ export interface FarBuildingLightData {
   silSides: Float32Array;
   /** 실루엣 삼각형 인덱스 (Uint32Array, 건물당 6개, 15,000채 제한 없이 전 건물 수용) */
   silIndices: Uint32Array;
-  silCount: number;
+  silCount: number; /** 디스크 캐시 경로에서 되살린 1~6 km 승격 3D 건물(farPromotedCache.ts) — 불빛 타일이 빈 동안 mergeBuildings 가 씁니다. */ promoted?: import('./farPromotedCache').FarPromoted | null;
 }
 
 function hash01(a: number, b: number, c: number): number {

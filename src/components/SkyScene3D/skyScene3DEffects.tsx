@@ -457,7 +457,7 @@ export function useSky3D4(c: C4) {
           if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
           clearFarLightsIfStale(c, key);
           nearBuildingDataRef.current = meshData;
-          const merged = mergeBuildings(meshData, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current);
+          const merged = mergeBuildings(meshData, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
           mergedBuildingRef.current = merged;
           buildingFieldRef.current.setBuildings(merged);
           buildingFieldRef.current.setVisible(true);

@@ -6,6 +6,7 @@ import { type DemPatch } from '../../utils/terrain/demTiles';
 import { buildMergedBuildingGeometry, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import { picksToElements, concatBuildingMeshData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { FAR_OUTER_M } from '../../utils/buildings/farBuildings';
+import type { FarPromoted } from '../../utils/buildings/farPromotedCache';
 import { flattenDemPatchUnderBuildingsAsync, type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import { getPlanetEquatorialCoord, PlanetKey } from '../../utils/astronomy/celestialPlanets';
 import { skyRadiance, beamAtAltitude, angularSeparationDeg, moonLight, type AtmosphereParams } from '../../utils/weather/atmosphere';
@@ -143,26 +144,22 @@ export function sceneHeightSampler(renderer: THREE.WebGLRenderer, patch: DemPatc
   return fn;
 }
 
-export function mergeBuildings(
-  near: BuildingMeshData | null,
-  farTiles: Map<string, FarTileData>,
-  lat: number,
-  lng: number,
-  extraFarLightTiles?: Map<string, FarTileData>,
-): BuildingMeshData | null {
-  const els = farTiles.size > 0 ? picksToElements(farTiles.values(), FAR_MAX_BUILDINGS_SHOWN) : [];
-  if (extraFarLightTiles && extraFarLightTiles.size > 0) {
-    const extra: FarTileData[] = [];
-    for (const [k, t] of extraFarLightTiles) {
-      if (!farTiles.has(k)) extra.push(t);
-    }
-    if (extra.length > 0) {
-      const promoted = picksToElements(extra, 900);
-      for (let i = 0; i < promoted.length; i++) els.push(promoted[i]);
-    }
-  }
-  if (els.length === 0) return near;
-  return concatBuildingMeshData(near, buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M));
+/** 원거리 불빛 타일 중 랜드마크(farTiles)가 안 읽은 타일의 복잡한 건물을 3D 로 올린 메시(+쓴 타일 키). 캐시 경로에서는 farPromotedCache 가 이걸 되살립니다. */
+export function promotedFarMesh(farTiles: Map<string, FarTileData>, extra: Map<string, FarTileData>, lat: number, lng: number): FarPromoted | null {
+  const keys: string[] = [], tiles: FarTileData[] = [];
+  for (const [k, t] of extra) if (!farTiles.has(k)) { keys.push(k); tiles.push(t); }
+  const els = tiles.length > 0 ? picksToElements(tiles, 900) : [];
+  const mesh = els.length > 0 ? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M) : null;
+  return mesh && mesh.vertexCount > 0 ? { mesh, keys } : null;
+}
+
+/** 가까운 건물 + 랜드마크(farTiles) + 승격 건물. 불빛 타일이 비었으면(디스크 캐시 경로) `cached` 승격 메시를 쓰고, 그 타일의 랜드마크는 빼서 두 번 그리지 않습니다. */
+export function mergeBuildings(near: BuildingMeshData | null, farTiles: Map<string, FarTileData>, lat: number, lng: number, extraFarLightTiles?: Map<string, FarTileData>, cached?: FarPromoted | null): BuildingMeshData | null {
+  const promoted = extraFarLightTiles && extraFarLightTiles.size > 0 ? promotedFarMesh(farTiles, extraFarLightTiles, lat, lng) : (cached ?? null);
+  const skip = new Set(promoted && promoted === cached ? promoted.keys : []);
+  const els = farTiles.size > 0 ? picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN) : [];
+  const far = els.length > 0 ? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M) : null;
+  return concatBuildingMeshData(concatBuildingMeshData(near, far), promoted?.mesh ?? null);
 }
 
 export function dayOfYearOf(d: Date): number {

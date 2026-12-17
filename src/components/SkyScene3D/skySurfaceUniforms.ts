@@ -4,12 +4,12 @@ import * as THREE from 'three';
 import {
   computeSeasonalSnowState,
   computeSurfaceRainWetness,
-  mergeBuildings,
+  mergeBuildings, promotedFarMesh,
   sceneHeightSampler,
   type LayerState,
   type SkySettings,
 } from '../../engine';
-import type { BuildingMeshData } from '../../utils/buildings/buildingTiles';
+import type { BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
 import type { TerrainFieldHandle } from '../../engine';
 import type { FarHorizonFieldHandle } from '../../engine';
 import {
@@ -428,17 +428,29 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     farLightCachedDataRef.current = null;
     void applyFarBuildingLights(cLat, cLng);
   }
+  /** 승격 3D 건물(네트워크로 막 만든 것 또는 디스크 캐시에서 되살린 것)을 가까운 건물·랜드마크와 합쳐 반영합니다. */
+  const applyPromoted = (promoted: FarPromoted) => {
+    if (!buildingFieldRef.current) return;
+    const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, cLat, cLng, undefined, promoted);
+    mergedBuildingRef.current = merged;
+    buildingFieldRef.current.setBuildings(merged);
+    const hm = buildingFieldRef.current.heightMap();
+    terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+    demSerialRef.current += 1;
+    volSettleRef.current = Math.max(volSettleRef.current, 18);
+    sceneDirtyRef.current = true;
+  };
   void (async () => {
     let showedStatus = false;
     const pTotal = perfBegin('원거리불빛:전체');
     try {
       const pCacheRead = perfBegin('원거리불빛:캐시읽기');
-      const cached = await readFarLightDiskCache(cLat, cLng);
+      const [cached, cachedPromoted] = await Promise.all([readFarLightDiskCache(cLat, cLng), readFarPromotedCache(cLat, cLng)]);
       perfEnd(pCacheRead);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (cached && (cached.lights || cached.lamps || cached.roads)) {
         perfSpan('원거리불빛:캐시반영', () => {
-          farLightCachedDataRef.current = cached.lights;
+          farLightCachedDataRef.current = cached.lights; if (cached.lights) cached.lights.promoted = cachedPromoted; if (cachedPromoted) applyPromoted(cachedPromoted); // 2026-12-17 캐시 경로에도 승격 3D 건물
           farLightLocKeyRef.current = lightLocKey;
           publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
           buildingFieldRef.current!.setFarBuildingLights(cached.lights);
@@ -516,23 +528,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       farLightLocKeyRef.current = lightLocKey;
       const pFinal = perfBegin('원거리불빛:최종반영');
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
-      let hasPromoted3D = false;
-      for (const t of farLightTilesRef.current.values()) {
-        for (const p of t.picks) {
-          if (p.item.ring.length >= 3) { hasPromoted3D = true; break; }
-        }
-        if (hasPromoted3D) break;
-      }
-      if (hasPromoted3D) {
-        const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, cLat, cLng, farLightTilesRef.current);
-        mergedBuildingRef.current = merged;
-        buildingFieldRef.current!.setBuildings(merged);
-        const hm = buildingFieldRef.current!.heightMap();
-        terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
-        demSerialRef.current += 1;
-        volSettleRef.current = Math.max(volSettleRef.current, 18);
-        sceneDirtyRef.current = true;
-      }
+      const promoted = promotedFarMesh(farTilesRef.current, farLightTilesRef.current, cLat, cLng);
+      if (promoted) applyPromoted(promoted);
       const built = await applyFarBuildingLights(cLat, cLng);
       perfEnd(pFinal);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
@@ -542,7 +539,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       void (async () => {
         const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
         try {
-          await writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps, built.roads, built.raw);
+          await Promise.all([writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps, built.roads, built.raw), writeFarPromotedCache(cLat, cLng, promoted)]);
         } finally {
           perfEnd(pCacheWrite);
         }

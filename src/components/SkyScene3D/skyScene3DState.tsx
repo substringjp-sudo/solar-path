@@ -142,7 +142,7 @@ export function useSky3D0(c: C0) {
     }).then((res) => {
       if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
       if (res.fetched === 0) return;
-      const merged = perfSpan('랜드마크:건물 합치기', () => mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current));
+      const merged = perfSpan('랜드마크:건물 합치기', () => mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted));
       mergedBuildingRef.current = merged;
       perfSpan('랜드마크:건물 필드 반영', () => buildingFieldRef.current!.setBuildings(merged));
       void applyFarBuildingLights(lat, lng);
@@ -167,7 +167,7 @@ export function useSky3D0(c: C0) {
     lng: number,
   ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null; raw?: Uint8Array }> => {
     const field = buildingFieldRef.current;
-    if (!field) return { lights: null, lamps: null, roads: null };
+    if (!field) return { lights: null, lamps: null, roads: null }; if (farLightTilesRef.current.size === 0 && farLightCachedDataRef.current) return { lights: farLightCachedDataRef.current, lamps: null, roads: null }; // 2026-12-17 디스크 캐시로 깐 원거리 불빛·실루엣을 랜드마크만으로 다시 만들어 덮어쓰지 않음
     const seq = ++farLightBuildSeqRef.current;
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
