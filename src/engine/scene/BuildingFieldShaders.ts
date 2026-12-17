@@ -208,7 +208,7 @@ void main() {
 
 /**
  * 주간 중·원거리(820 m ~ 26 km) 연속 도로 리본 셰이더 — 지형 위(+0.35 m, r - 0.04)에 깔리고
- * 원거리 건물 실루엣(r - 0.08)보다 먼저 그려져 건물 사이로 도로망이 자연스럽게 이어집니다.
+ * 원거리 건물 실루엣(depthWrite: true, r - 0.08) 뒤에 그려져 깊이 테스트로 건물 사이·뒤로 자연스럽게 가려집니다.
  */
 export const FAR_ROAD_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
 attribute vec3 aRoadOffset;

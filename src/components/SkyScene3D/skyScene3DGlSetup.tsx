@@ -192,15 +192,16 @@ export function glStage0(k: GK0) {
     buildingField.mesh.renderOrder = -0.475;
     scene.add(buildingField.mesh);
     assignLayer(buildingField.mesh, LAYER_MID);
-    // 주간 중·원거리 연속 도로 리본은 원거리 건물 실루엣(-0.470)보다 먼저 그려 건물 사이·뒤로 자연스럽게 이어지게 합니다.
-    buildingField.farRoadMesh.renderOrder = -0.472;
-    scene.add(buildingField.farRoadMesh);
-    assignLayer(buildingField.farRoadMesh, LAYER_MID);
-    // 원거리 건물 실루엣(depthWrite: true)을 3D 창문(windowMesh)과 모든 원거리 불빛 점보다 먼저 그려,
-    // 가까운 막대 건물 뒤에 있는 먼 3D 랜드마크 창문이나 도로 불빛이 앞 건물을 뚫고 비치지 않게 깊이 버퍼로 정확히 가립니다.
+    // 원거리 건물 실루엣(depthWrite: true)을 원거리 도로(farRoadMesh)·3D 창문(windowMesh)·원거리 불빛 점보다 먼저 그려,
+    // 볼륨 하늘 모드(colorWrite: false)에서도 앞쪽 건물이 뒤쪽 도로·창문·불빛을 깊이 버퍼로 정확히 가리게 합니다.
     buildingField.farLightSilhouettes.renderOrder = -0.470;
     scene.add(buildingField.farLightSilhouettes);
     assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
+    // 주간 중·원거리 연속 도로 리본(depthTest: true, depthWrite: false, r - 0.04)은 원거리 건물 실루엣(-0.470, r - 0.08) 뒤에 그려
+    // 건물에 가려진 도로가 건물 위로 튀어나오지 않게 합니다.
+    buildingField.farRoadMesh.renderOrder = -0.468;
+    scene.add(buildingField.farRoadMesh);
+    assignLayer(buildingField.farRoadMesh, LAYER_MID);
     buildingField.lampMesh3D.renderOrder = -0.467;
     scene.add(buildingField.lampMesh3D);
     // 근거리 3D 가로등은 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
