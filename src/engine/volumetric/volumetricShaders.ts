@@ -548,7 +548,7 @@ export function patchAerialAtmosphereEffect(
       '            vec3 refl = GetSkyRadiance(vtP, reflDir, 0.0, sunDirection, tRefl);',
       '            float seaSunBlock = clamp(1.0 - vtCloudEffT, 0.0, 1.0);',
       '            bool seaFullRefl = farSoftShadow > 0.5 && vtKm <= 12.0;',
-      '            float reflCloudA = (farWeatherOn > 0.5 && seaFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, max(cloudAirShade, farAirShade)), 0.0, 1.0);',
+      '            float reflCloudA = (farWeatherOn > 0.5 && seaFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0) : (farWeatherOn > 0.5 && vtKm <= 12.0) ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, max(cloudAirShade, farAirShade)), 0.0, 1.0);', // 조작 중: 같은 구름 무늬를 커튼 표본(싼 모드)으로 — 반사 그림이 바뀌지 않게
       '            float seaOvercast = reflCloudA;',
       '            if (seaFullRefl && seaSunBlock > 0.01) {',
       '              vec3 sunHor = sunDirection - vtUp * dot(sunDirection, vtUp);',
@@ -692,8 +692,8 @@ export function patchAerialAtmosphereEffect(
       '              vec3 wT;',
       '              vec3 wRefl = GetSkyRadiance(vtP, wReflDir, 0.0, sunDirection, wT);',
       '              bool wetFullRefl = farSoftShadow > 0.5 && vtKm <= 8.0;',
-      '              float wReflCloudA = (farWeatherOn > 0.5 && wetFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, cloudAirShade), 0.0, 1.0);',
-      '              if (wetFullRefl && wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {',
+      '              float wReflCloudA = (farWeatherOn > 0.5 && wetFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0) : (farWeatherOn > 0.5 && vtKm <= 8.0) ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, cloudAirShade), 0.0, 1.0);',
+      '              if (vtKm <= 8.0 && wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {', // 조작 중에도 구름 되비침(한 번 평가) — 꺼지면 흐린 날 맑은 하늘이 비쳤음
       '                float zCamW = max(0.0, length(vCameraPosition) - 6360.0);',
       '                float zVtW = max(0.0, length(vtP) - 6360.0);',
       '                float wReflBaseKm = clamp(cloudAirBaseKm + zCamW - zVtW, 0.2, 20.0);',
@@ -701,7 +701,7 @@ export function patchAerialAtmosphereEffect(
       '                vec3 wReflStart = length(vtP) < 6360.002 ? vtUp * 6360.002 : vtP;',
       '                vec3 wCloudRefl = volEvalWaterCloudRefl(wReflStart, wReflDir, vtUp, wDRefl, wReflCloudA, clamp(1.0 - vtCloudT, 0.0, 1.0));',
       '                wRefl = mix(wRefl, wCloudRefl, wReflCloudA);',
-      '              }',
+      '              } else if (wReflCloudA > 0.01) { wRefl = mix(wRefl, (vtSky * vtSkyCloudMod + vtSun * vtSunH * vtFillLocal * vtFillCloudMod) * (1.0 / 3.14159265), wReflCloudA); }', // 8km 밖: 땅 확산광을 주는 고른 흐린 하늘 휘도(÷π)
       '              vtRad = mix(vtRad, wRefl, clamp(wF * vtWet, 0.0, 1.0));',
       // 해의 되비침(윤슬): 젖은 갯벌·내륙 수면에서도 3D 구름 투과율(vtCloudT)로 윤슬을 마스킹해 구름 그늘에서는 윤슬이 사라지고 구름 틈새에서만 반짝입니다.
       '              vec3 wV = -rayDirection;',
