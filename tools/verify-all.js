@@ -38,6 +38,7 @@ const STEPS = [
   { name: 'cloud-cells', ...node('tools/shader-preview/verify-cloud-cells.js') },
   { name: 'sat-cloud', ...node('tools/shader-preview/verify-sat-cloud.js') },
   { name: 'deck-base', ...node('tools/shader-preview/verify-deck-base.js') },
+  { name: 'terrain-wave', ...node('tools/shader-preview/verify-terrain-wave.js') },
   { name: 'cell-tile', ...node('tools/precompute/verify-cell-tile.js') },
   { name: 'stratiform(C++↔JS)', ...node('tools/precompute/verify-stratiform.js') },
   { name: 'flow-bake(C++↔JS)', ...node('tools/precompute/verify-flow-bake.js') },
