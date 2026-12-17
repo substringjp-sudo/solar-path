@@ -34,6 +34,7 @@ import { subscribeTuning } from '../../utils/weather/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { subscribeScrubTime } from '../../utils/time/liveClock';
 import type { C2 } from './skyScene3DHandle';
+import { useSatelliteCloud } from './useSatelliteCloud';
 
 export function useSky3D2(c: C2) {
   const { registerPrimary, ref, sceneWidthRef, SCENE_WIDTH, requestRender, skySettingsRef, skySettings, sceneDirtyRef, lastAppliedTuningRef, sunAltRef, sunAltitude, sunAzRef, sunAzimuth, predictionRef, prediction, simRef, sim, weatherRef, interpolatedWeather, locationRef, location, prevLocCoordsRef, eyeRef, eyeMovingRef, volSceneOriginRef, volHasSceneRef, volBakeDebounceTimerRef, volPendingRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volKeyRef, volViewRef, lastVolContMinRef, lastVolDateSyncRef, prewarmCancelRef, applyEye, lightMapRef, cityLightKeyRef, nightLightsRef, cachedLightEstRef, cachedCityFieldRef, lastCityLightValRef, lastVolCityLightRef, metarRef, metarsRef, layersRef, layers, timelineRef, timeline, lastCloudSceneMsRef, lastCloudSunAltRef, trackingTargetRef, trackingTarget, onSelectTrackingTargetRef, onSelectTrackingTarget, currentTime, lastSyncedPropTimeMsRef, targetTimeMsRef, lastTargetSyncPerfRef, scrubSettleTimerRef, isSlidingRef, cameraAzimuthProp, cameraElevationProp, fovProp, disableGestures, hideHudOverlay, bottomInset, setCameraAzimuth, setCameraElevation, setCameraFov, doPickRef, cameraRef, demPatchRef, rendererRef, onPickTargetRef, layoutSizeRef, demMaskPatchRef, eyeHeightRef, eyeCoords, mergedBuildingRef, eyeHeightM, reaimPickedTarget, lastViewMoveMsRef, telephotoX, teleRef, zoomProgressRef, fovRef, exposureScale, exposureScaleRef, shutterS, shutterSRef, toyboxMode, toyboxModeRef, cameraAzRef, cameraElevRef, applyZoomProgress, viewSizeRef, homeRef, setDivingLocation, divingAnimFrameRef, settleFrameRef, mapGlobeRef, savedGroundElevRef, isActive, isActiveRef, overlayLive, overlayPrewarm, overlayWarm, zoomProgressState, prewarmMinuteRef, markAdjustingRef, cancelSettleRef, settleZoomRef, pinchSamplesRef, tapStartMsRef, longPressTimerRef, touchStartLocRef, lastTouchRef, pinchDistRef, pinchTeleRef, pinchZoomProgressRef, pinchFovRef, onChangeTelephotoRef, applyZoomProgressRef, setPendingPick, lastSentAzElevRef, pickEnabledRef } = c;
@@ -143,7 +144,7 @@ export function useSky3D2(c: C2) {
     return () => { alive = false; };
   }, [location?.coords?.latitude, location?.coords?.longitude, requestRender]);
   // §160 METAR — 자리가 바뀌면 바로, 그 뒤 10 분마다. 실패하면 null(예보 그대로). 볼륨 하늘이 꺼져 있으면 받지 않습니다.
-  const metarLat = location?.coords?.latitude, metarLon = location?.coords?.longitude;
+  const metarLat = location?.coords?.latitude, metarLon = location?.coords?.longitude; useSatelliteCloud(metarLat, metarLon, VOLUMETRIC_SKY_ENABLED && !!skySettings.volumetricSatCloud, requestRender);   // 위성 적외 구름(실험, 기본 끔)
   useEffect(() => {
     if (!VOLUMETRIC_SKY_ENABLED || metarLat == null || metarLon == null) return;
     const ctl = new AbortController();

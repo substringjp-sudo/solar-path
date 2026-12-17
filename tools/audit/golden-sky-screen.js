@@ -112,6 +112,6 @@ export default D;`;
   if (process.argv.includes('--record')) { fs.writeFileSync(GOLD, JSON.stringify(golden, null, 1) + '\n'); console.log(`기록 ${Object.keys(golden).length}건`); return; }
   const gold = JSON.parse(fs.readFileSync(GOLD, 'utf8'));
   const diff = Object.keys({ ...gold, ...golden }).filter(k => JSON.stringify(golden[k]) !== JSON.stringify(gold[k]));
-  console.log(diff.length ? `실패 — ${diff.length}/${Object.keys(golden).length} 항목이 다름: ${diff.slice(0, 8).join(', ')}` : `모두 통과 — ${Object.keys(gold).length}건 렌더 동일`);
+  console.log(diff.length ? `실패 — ${diff.length}/${Object.keys(golden).length} 항목이 다름: ${diff.slice(0, 8).map(k => `${k}[${Object.keys({ ...gold[k], ...golden[k] }).filter(f => JSON.stringify(gold[k]?.[f]) !== JSON.stringify(golden[k]?.[f])).join('·')}]`).join(', ')}` : `모두 통과 — ${Object.keys(gold).length}건 렌더 동일`);
   process.exit(diff.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

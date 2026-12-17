@@ -55,6 +55,8 @@ import { SkyFrameRepro } from './SkyFrameRepro';
 import { TimelapseGlassRepro } from './TimelapseGlassRepro';
 import { EclipseCardRepro } from './EclipseCardRepro';
 import { CameraFrameRepro } from './CameraFrameRepro';
+import { fetchSatCloudGrid } from '../../src/utils/weather/satelliteCloudFetch';
+import { setSatCloudGrid } from '../../src/utils/weather/satelliteCloudStore';
 
 const Q = (() => {
   try { return JSON.parse(decodeURIComponent((globalThis as any).location?.hash?.slice(1) || '{}')); }
@@ -496,6 +498,9 @@ export default function App() {
     // ringFile: 미리 받아 둔 고리(JSON)를 같은 폴더에서 읽음 — 예보 서버 한도와 모델 런 차이 없이 같은 자료로 재현(2026-11-19).
     (Q.ringFile ? fetch(Q.ringFile).then(r => r.json()).then(j => j.map((d: any) => ({ ...d, hourly: { ...d.hourly, time: d.hourly.time } }))) : fetchDayWeatherRing(lat ?? 37.5, lon ?? 127, new Date(tNow ?? Date.now()), true)).then(p => { setRing(p as any[]); (globalThis as any).__ringReady = (p as any[]).length; }).catch(e => { (globalThis as any).__ringReady = 'err ' + String(e); });
   }, []);
+  // sat:1 — 위성 적외 구름 동화(satelliteCloud). 장면 시각에 가장 가까운 기상청 영상(약 36 시간 안)을 받은 뒤 장면을 엽니다. window.__sat 에 영상 시각.
+  const [satReady, setSatReady] = React.useState(!Q.sat);
+  React.useEffect(() => { if (!Q.sat) return; fetchSatCloudGrid(lat ?? 37.5, lon ?? 127, undefined, null, tNow ? Date.parse(tNow) : undefined).then(g => { setSatCloudGrid(g); (globalThis as any).__sat = g ? new Date(g.timeMs).toISOString() : null; }).catch(() => {}).finally(() => setSatReady(true)); }, []);
   const ringWx = React.useMemo(() => (ring && ring.length ? getInterpolatedWeather(ring as any, new Date(tNow ?? Date.now())) : null), [ring, tNow]);
   if (Q.graph) return <GraphRepro W={W} />;
   // glass:1 — 유리 부품(막대 · 시간 자 · 모드 줄) 모음. 일어난 일은 window.__glass.
@@ -526,6 +531,7 @@ export default function App() {
   if (Q.objpanel) return <ObjPanelRepro W={W} H={H} />;
   if (Q.globe) return <GlobeRepro W={W} H={H} />;
   if (Q.sbxctl) return <SandboxCtlRepro W={W} />;
+  if (!satReady) return <View style={{ width: W, height: H }} />;
   const scene = (
     <View style={{ width: W, height: H }}>
       <SkyScene3D

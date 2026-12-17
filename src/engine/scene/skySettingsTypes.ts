@@ -36,6 +36,8 @@ export interface SkySettings {
   volumetricMorph?: boolean;
   volumetricBillow?: boolean;
   volumetricFill?: boolean;
+  /** 위성 적외 구름 관측 동화(Himawari, satelliteCloud.ts). 실험 — 기본 끔. */
+  volumetricSatCloud?: boolean;
   volumetricAccurateSun?: boolean;
   volumetricLowSunShadow?: boolean;
   volumetricFarSun?: boolean;

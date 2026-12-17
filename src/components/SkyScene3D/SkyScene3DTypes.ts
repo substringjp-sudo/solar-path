@@ -69,6 +69,7 @@ export const DEFAULT_SKY_SETTINGS: SkySettings = {
   volumetricMorph: false,
   volumetricBillow: true,
   volumetricFill: true,
+  volumetricSatCloud: false,
   volumetricAccurateSun: true,
   volumetricLowSunShadow: true,
   volumetricFarSun: true,

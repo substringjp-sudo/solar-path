@@ -17,7 +17,7 @@ import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
 import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
 import { visibilityFromReports } from '../../utils/weather/metarRing';
-import { assimilateObserverWeather, assimilateMacroRing } from '../../utils/weather/dataAssimilation';
+import { assimilateObserverWeather, assimilateMacroRing } from '../../utils/weather/dataAssimilation'; import { assimilateSatRing, satObserverTerms } from '../../utils/weather/satelliteCloud'; import { getSatCloudFor } from '../../utils/weather/satelliteCloudStore';
 import type { VolumetricLayerInput, VolumetricSceneInput } from './volumetricScene';
 import { atmosphericStabilityState, GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt } from './cloudPhysics';
 import { buildMacroWeatherField } from '../../utils/weather/macroWeatherField';
@@ -63,7 +63,7 @@ function observeScene(a: LiveSceneArgs) {
   const sun = sunPosition(a.date, a.lat, a.lon);
   const sunAz = ((sun.azimuth * 180) / Math.PI + 180 + 360) % 360;
   const sunAltDeg = (sun.altitude * 180) / Math.PI;
-  const obsRaw = a.obs ?? (a.interpolatedWeather?.[0] ?? (a.pathData?.length ? getInterpolatedWeather(a.pathData, a.date)[0] ?? null : null));
+  const obsRaw = a.obs ?? (a.interpolatedWeather?.[0] ?? (a.pathData?.length ? getInterpolatedWeather(a.pathData, a.date)[0] ?? null : null)); const sat = a.satCloud === undefined ? getSatCloudFor(a.lat, a.lon, a.date.getTime()) : a.satCloud;
   // 변분 자료동화(3D-Var + Advection-Diffusion-OU + Huber-IRLS): METAR 연직 가시 한계(clearBelowM)와 다중 NWP 앙상블 분산, 주간 위성 일사를 결합합니다.
   const assim = obsRaw ? assimilateObserverWeather({
     obs: obsRaw,
@@ -73,7 +73,7 @@ function observeScene(a: LiveSceneArgs) {
     sceneMs: a.date.getTime(),
     sunAltDeg,
     metars: a.metars,
-    nearestMetar: a.metar,
+    nearestMetar: a.metar, extraTerms: sat && obsRaw ? satObserverTerms(sat, obsRaw, a.heightM, a.date.getTime(), sunAltDeg < -2) : null,
   }) : null;
   const metarOv = assim && assim.assimilated ? { obs: assim.obs, note: assim.diagnostics.note } : null;
   const assimilation = assim?.diagnostics ?? null;
@@ -88,7 +88,7 @@ function observeScene(a: LiveSceneArgs) {
     altitudeM: a.altitudeM,
     layers: [],
   };
-  return { sun, sunAz, sunAltDeg, obsRaw, metarOv, assimilation, visFix, obs0, obs, base };
+  return { sun, sunAz, sunAltDeg, obsRaw, metarOv, assimilation, visFix, obs0, obs, base, sat };
 }
 
 /** 거시 상태장 · 층별 종류 판정(forecast · renderForecast). */
@@ -831,7 +831,7 @@ function summaryStage(c: C14) {
 
 /** 공항 관측으로 거시 고리 보정 · 관측점 운량 정박. */
 function macroRingStage(c: C15) {
-  const { a, obs, mist, k0Ms, k1Ms, macroRing, macroRingNext } = c;
+  const { a, obs, mist, k0Ms, k1Ms, macroRing, macroRingNext, sat, sunAltDeg } = c;
   // 공항 관측으로 거시 고리 보정(30 분 매듭마다 그 시각 기준 — 시간 무게가 매듭 사이에서 이어짐). 캐시된 고리는 바꾸지 않고 복사본을 씁니다.
   // 관측점(dist=0) 운량(METAR 공항 융합 obs.low / obs.mid)도 거시 고리의 안쪽 반경(0~30km)에 정박시켜, 관측점이 저 0% · 중 19% 일 때
   // 주변 20~40km 공항 하나(예: 성남 BKN 75%)나 외곽 예보 잔차가 머리 위~근거리 시야(3~15km)까지 구름을 밀어 넣지 않도록 합니다.
@@ -861,8 +861,8 @@ function macroRingStage(c: C15) {
       ...(ring.mid ? { mid: blendBand(ring.mid, obsMidFrac) } : {}),
     };
   };
-  const macroRingUse = anchorObserverMacro(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing);
-  const macroRingNextUse = anchorObserverMacro(ringNextFix && ringNextFix.used > 0 ? ringNextFix.ring : macroRingNext);
+  const satFix = (r: typeof macroRing, ms: number) => (r && sat ? assimilateSatRing(r, sat, obs, a.heightM, ms, sunAltDeg < -2).ring : r); const macroRingUse = anchorObserverMacro(satFix(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing, k0Ms));
+  const macroRingNextUse = anchorObserverMacro(satFix(ringNextFix && ringNextFix.used > 0 ? ringNextFix.ring : macroRingNext, k1Ms));
   return { ringFix, ringNextFix, anchorObserverMacro, macroRingUse, macroRingNextUse };
 }
 

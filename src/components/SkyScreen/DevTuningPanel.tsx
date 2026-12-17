@@ -172,7 +172,7 @@ const VolumetricPerfRow: React.FC = () => {
   const macroMode = useCelestialStore(s => s.skySettings.volumetricMacro ?? 1);
   const morph = useCelestialStore(s => !!s.skySettings.volumetricMorph);
   const billow = useCelestialStore(s => s.skySettings.volumetricBillow ?? true);
-  const fill = useCelestialStore(s => s.skySettings.volumetricFill ?? true);
+  const fill = useCelestialStore(s => s.skySettings.volumetricFill ?? true); const satCloud = useCelestialStore(s => !!s.skySettings.volumetricSatCloud);
   const accSun = useCelestialStore(s => s.skySettings.volumetricAccurateSun ?? true);
   const lowShadow = useCelestialStore(s => s.skySettings.volumetricLowSunShadow ?? true);
   const farSun = useCelestialStore(s => s.skySettings.volumetricFarSun ?? true);
@@ -243,7 +243,7 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 흐린 날 높이별 채우기(파동 장, docs/WAVE_FIELD_DESIGN.md §9, 기본 켬) — 상태 줄 맨 앞에 '채우기' 가 붙으면 쓰는 중 */}
         <TouchableOpacity onPress={() => set({ volumetricFill: !fill })} style={chip(fill)}>
           <Text style={styles.volChipText}>흐린 날 채우기</Text>
-        </TouchableOpacity>
+        </TouchableOpacity><TouchableOpacity onPress={() => set({ volumetricSatCloud: !satCloud })} style={chip(satCloud)}><Text style={styles.volChipText}>위성 구름(실험)</Text></TouchableOpacity>
         {/* 해 15° 아래에서 구름 위치마다 햇빛(지구 그림자·붉어짐) — 끄면 관측점 위 한 값 */}
         <TouchableOpacity onPress={() => set({ volumetricAccurateSun: !accSun })} style={chip(accSun)}>
           <Text style={styles.volChipText}>위치별 햇빛</Text>

@@ -24,6 +24,7 @@ import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared'
 import { createVolMotionState, recordVolRenderMs, syncVolMotionAndAscent } from './skyScene3DVolMotion';
 import { createTimewarpState, invalidateTimewarp, recordTimewarpReference, tryComputeTimewarp } from '../../engine';
 import type { GK3 } from './skyScene3DGlVolPrep';
+import { satCloudSigFor } from '../../utils/weather/satelliteCloudStore';
 
 export function glStage3(k: GK3) {
   const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, dragInertiaActiveRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
@@ -152,7 +153,7 @@ export function glStage3(k: GK3) {
         const wSample = vWx?.[Math.min(4, Math.max(0, (vWx?.length ?? 0) - 1))];
         const key = loadSceneKey()!.effectiveVolSceneKey({
           sceneMs: vBucketMs, lat: vLat, lon: vLon, elevM: vElev,
-          metarId: '', metar: metarRef.current, obs: vObs, sample: wSample,
+          metarId: '', metar: metarRef.current, obs: vObs, sample: wSample, satSig: satCloudSigFor(vLat, vLon),
         });
         const volRollDeg = rv?.rollDeg ?? cameraRollRef.current ?? 0;
         const volOffY = viewCenterOffsetYFracRef.current;

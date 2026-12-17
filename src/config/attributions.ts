@@ -54,6 +54,12 @@ export const API_DATA_ATTRIBUTIONS: readonly AttributionEntry[] = [
     url: 'https://visibleearth.nasa.gov',
   },
   {
+    name: '気象庁 (Japan Meteorological Agency) Himawari',
+    meta: 'Himawari-9 Band 13 IR Brightness Temperature (Cloud Map, experimental)',
+    license: '出典: 気象庁ホームページ (政府標準利用規約 準拠)',
+    url: 'https://www.jma.go.jp/bosai/map.html#contents=himawari',
+  },
+  {
     name: 'NOAA Space Weather Prediction Center (SWPC)',
     meta: 'Planetary K-index (Aurora Forecast)',
     license: 'U.S. Government Public Domain',

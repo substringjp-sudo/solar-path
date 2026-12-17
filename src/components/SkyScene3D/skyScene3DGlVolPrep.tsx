@@ -24,6 +24,7 @@ import { DEFAULT_TUNING, getTuning } from '../../utils/weather/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared';
 import type { GK2 } from './skyScene3DGlFrame';
+import { satCloudSigFor } from '../../utils/weather/satelliteCloudStore';
 
 async function waitQuietMs(ms: number, isAborted: () => boolean, isPaused: () => boolean): Promise<void> {
   let left = ms;
@@ -141,7 +142,7 @@ export function glStage2(k: GK2) {
         const wSample = vWx?.[Math.min(4, Math.max(0, (vWx?.length ?? 0) - 1))];
         const key = sceneKeyMod.effectiveVolSceneKey({
           sceneMs: vBucketMs, lat: vLat, lon: vLon, elevM: vElev,
-          metarId: '', metar: metarRef.current, obs: vObs, sample: wSample,
+          metarId: '', metar: metarRef.current, obs: vObs, sample: wSample, satSig: satCloudSigFor(vLat, vLon),
         });
         if (key === volPrewarmBakeKeyRef.current) return;
         volPrewarmBakeKeyRef.current = key;

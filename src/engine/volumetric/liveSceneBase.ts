@@ -65,6 +65,8 @@ export interface LiveSceneArgs {
   metar?: MetarObs | null;
   /** 주변 공항 여러 곳의 최근 보고(`fetchMetarReports`) — 거시 운량 고리를 관측으로 보정(`metarRing.ts`). 없으면 예보 고리 그대로. */
   metars?: readonly MetarObs[] | null;
+  /** 정지위성 적외 구름 격자(satelliteCloud). undefined 면 satelliteCloudStore 의 최신 격자, null 이면 쓰지 않음. */
+  satCloud?: import('../../utils/weather/satelliteCloud').SatCloudGrid | null;
   /** 구름 이동 속도 배율(개발 패널, 기본 1 = 예보 바람 그대로). 0~1.5 로 묶음(0 은 진단용 — 바람 정지). 층별 바람(방향 · 전단)은 그대로 두고 속도만 곱함. */
   cloudSpeed?: number;
   /** 구름 수명 배율(개발 패널, 기본 1): 종류별 배율(`GENUS_LIFE_SCALE`)에 곱함. 클수록 구름이 제자리에서 천천히 자라고 사라짐. */

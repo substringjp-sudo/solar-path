@@ -51,7 +51,7 @@ const smoothstep = (e0: number, e1: number, x: number): number => {
 };
 
 /** 운량(%) ↔ 로짓 잠재 공간 변환: 0%/100% 경계에서 비대칭 절단 없이 대칭 변분 최적화를 수행합니다. */
-function pctToLogit(pct: number): number {
+export function pctToLogit(pct: number): number {
   const c = clamp(pct / 100, 0, 1);
   const p = LOGIT_EPS + (1 - 2 * LOGIT_EPS) * c;
   return Math.log(p / (1 - p));
@@ -64,7 +64,7 @@ function logitToPct(u: number): number {
 }
 
 /** 운량 공간 표준편차(0~1) → 균질 로짓 공간 표준편차(모든 관측값이 동일한 기준 정밀도 척도를 공유하도록 0.25 기준 기울기 사용). */
-function sigmaPctToLogit(sigmaFrac: number): number {
+export function sigmaPctToLogit(sigmaFrac: number): number {
   return Math.max(0.2, sigmaFrac / 0.25);
 }
 
@@ -242,7 +242,7 @@ function parseStationForObs(
   };
 }
 
-interface ObsTerm {
+export interface ObsTerm {
   yLogit: number;
   /** 관측 정밀도(h^2 * k / sigma_u^2) */
   precision: number;
@@ -262,7 +262,7 @@ interface VariationalBandResult {
  * 로짓 공간 1D Huber-IRLS 변분 동화 솔버.
  * J(u) = 0.5 * (u - u_b)^2 / sigma_b^2 + sum_k w_k * rho_H((u - y_k) / sigma_k)
  */
-function solveHuberVariational(
+export function solveHuberVariational(
   bgPct: number,
   bgSigmaFrac: number,
   terms: readonly ObsTerm[],
@@ -312,7 +312,7 @@ function solveHuberVariational(
 }
 
 /** 다중 모델 앙상블 spread(1σ, %p)를 반영한 동적 배경오차(0~1). */
-function dynamicBgSigma(spreadPct?: number): number {
+export function dynamicBgSigma(spreadPct?: number): number {
   const base = MODEL_COVER_SIGMA;
   if (spreadPct == null || !Number.isFinite(spreadPct) || spreadPct <= 0) return base;
   const ens = (spreadPct / 100) * 1.4;
@@ -451,6 +451,7 @@ export interface AssimilateObserverArgs {
   sunAltDeg: number;
   metars?: readonly MetarObs[] | null;
   nearestMetar?: MetarObs | null;
+  extraTerms?: { low: readonly ObsTerm[]; mid: readonly ObsTerm[]; high: readonly ObsTerm[] } | null;   // 정지위성 적외 구름 관측 항(satelliteCloud.satObserverTerms) — 밤낮 모두, 층별 꼭대기 비율
 }
 
 /**
@@ -549,9 +550,8 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
 
   // 전 지구 주간 위성 일사 관측 추가(비공항 지역에서도 동작)
   const sat = buildSatelliteTerms(obs, sceneMs, lat, lon, sunAltDeg);
-  if (sat.low) lowTerms.push(sat.low);
-  if (sat.mid) midTerms.push(sat.mid);
-  if (sat.high) highTerms.push(sat.high);
+  if (sat.low) lowTerms.push(sat.low); if (sat.mid) midTerms.push(sat.mid); if (sat.high) highTerms.push(sat.high);
+  const ir = args.extraTerms; if (ir) { lowTerms.push(...ir.low); midTerms.push(...ir.mid); highTerms.push(...ir.high); }
 
   const bgSigLow = dynamicBgSigma(obs.spreadLow);
   const bgSigMid = dynamicBgSigma(obs.spreadMid);
@@ -633,7 +633,7 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
 
   const activeSources: string[] = [];
   if (metarUsed > 0) activeSources.push(`METAR(${metarUsed})`);
-  if (sat.active) activeSources.push('SAT');
+  if (sat.active) activeSources.push('SAT'); if (ir && ir.low.length + ir.mid.length + ir.high.length) activeSources.push('IR');
 
   const midProtectedFrac = midProtectedW > 0 ? Math.round((midProtectedSum / midProtectedW) * 100) / 100 : 0;
   const assimilated = resLow.gain > 0.02 || resMid.gain > 0.02 || resHigh.gain > 0.02;

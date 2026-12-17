@@ -426,7 +426,7 @@ export const useCelestialStore = create<CelestialState>()(
         volumetricMacro: 1,
         volumetricMorph: false,
         volumetricBillow: true,
-        volumetricFill: true,
+        volumetricFill: true, volumetricSatCloud: false,
         volumetricAccurateSun: true,
         volumetricLowSunShadow: true,
         volumetricFarSun: true,

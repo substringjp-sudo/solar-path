@@ -36,6 +36,8 @@ export interface SceneKeyInput {
   obs: CloudData | null | undefined;
   /** 고리 표본(5 번째 점) — 거시 장 변화 감지용 */
   sample: { low?: number; mid?: number; high?: number } | null | undefined;
+  /** 위성 구름 격자 서명(satelliteCloudStore.satCloudSigFor) — 없거나 꺼져 있으면 '' */
+  satSig?: string;
 }
 
 const qCover = (v?: number | null) => (v != null ? Math.round(v / 5) * 5 : '');
@@ -66,6 +68,7 @@ export function volSceneKey(i: SceneKeyInput): string {
     tauBucket(tau),
     qCover(i.sample?.low), qCover(i.sample?.mid), qCover(i.sample?.high),
     ...[o?.windULow, o?.windVLow, o?.windUMid, o?.windVMid, o?.windUHigh, o?.windVHigh].map(qWind),
+    ...(i.satSig ? [`S:${i.satSig}`] : []),
   ].join('|');
 }
 
