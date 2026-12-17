@@ -209,27 +209,42 @@ export const FIELD_FRAG_3 = /* glsl */ `
 
   float vDotSun = dot(viewToEye, sun);
   float onSun = mountainOrenNayarRatio(n, sun, viewToEye, surfSigma);
-  float forestPhaseSun = mix(0.54, 1.06, smoothstep(-0.85, 0.85, vDotSun)) * mix(0.70, 1.0, smoothstep(0.05, 0.55, ndlSunRaw));
+  float backLitW = smoothstep(0.15, -0.65, vDotSun);
+  float forestPhaseSun = mix(0.54, 1.06, smoothstep(-0.85, 0.85, vDotSun)) * mix(1.0, mix(0.70, 1.0, smoothstep(0.05, 0.55, ndlSunRaw)), backLitW);
   float rockPhaseSun = mix(0.88, 1.04, smoothstep(-0.85, 0.85, vDotSun));
   float snowPhaseSun = mix(1.08, 0.96, smoothstep(-0.85, 0.85, vDotSun));
   float phaseSun = mix(1.0, rockPhaseSun, rockNatMask);
   phaseSun = mix(phaseSun, forestPhaseSun, forestMask);
   phaseSun = mix(phaseSun, snowPhaseSun, snowMask);
   phaseSun = mix(phaseSun, 1.0, nonNat);
-  float snowWrapSun = clamp((ndlSunDot + 0.16) / 1.16, 0.0, 1.0) * sunVis;
-  float ndlScatSun = mix(ndl * onSun * phaseSun, max(ndl * onSun * phaseSun, snowWrapSun * 0.92), snowMask * 0.34);
+  // 낮은 해(일출·일몰, 고도 < 22°)에서 숲 수관·거친 사면의 수직 면이 수평에 가까운 햇빛을 정면으로 받는 효과(그늘·등진 사면은 0 유지)
+  float lowSunW = smoothstep(0.38, 0.03, max(0.0, sin(uSunAltRad)));
+  float roughSurf = clamp(forestMask + rockNatMask * 0.65 + (1.0 - forestMask - rockNatMask) * 0.45, 0.0, 1.0) * (1.0 - waterMix);
+  float grazingCatch = pow(ndlSunRaw, 0.52) * smoothstep(0.0, 0.14, ndlSunRaw);
+  float ndlSunEff = mix(ndlSunRaw, max(ndlSunRaw, grazingCatch), lowSunW * roughSurf * 0.85);
+#ifdef TERRAIN_LIT_OUT
+  // 볼륨 합성(volumetricShaders.ts)이 vtCloudEffT를 한 번 곱하므로, 여기서는 구름 그림자(cloudT)를 중복 곱하지 않고 지형·건물 그림자만 반영
+  float sunVisLit = 1.0 - shade;
+  float moonVisLit = 1.0 - moonShade;
+#else
+  float sunVisLit = sunVis;
+  float moonVisLit = moonVis;
+#endif
+  float snowWrapSun = clamp((ndlSunDot + 0.16) / 1.16, 0.0, 1.0) * sunVisLit;
+  float ndlScatSun = mix(ndlSunEff * sunVisLit * onSun * phaseSun, max(ndlSunEff * sunVisLit * onSun * phaseSun, snowWrapSun * 0.92), snowMask * 0.34);
 
   float vDotMoon = dot(viewToEye, moon);
   float onMoon = mountainOrenNayarRatio(n, moon, viewToEye, surfSigma);
-  float forestPhaseMoon = mix(0.56, 1.05, smoothstep(-0.85, 0.85, vDotMoon)) * mix(0.72, 1.0, smoothstep(0.05, 0.55, ndlMoonRaw));
+  float backLitMoonW = smoothstep(0.15, -0.65, vDotMoon);
+  float forestPhaseMoon = mix(0.56, 1.05, smoothstep(-0.85, 0.85, vDotMoon)) * mix(1.0, mix(0.72, 1.0, smoothstep(0.05, 0.55, ndlMoonRaw)), backLitMoonW);
   float rockPhaseMoon = mix(0.88, 1.04, smoothstep(-0.85, 0.85, vDotMoon));
   float snowPhaseMoon = mix(1.08, 0.96, smoothstep(-0.85, 0.85, vDotMoon));
   float phaseMoon = mix(1.0, rockPhaseMoon, rockNatMask);
   phaseMoon = mix(phaseMoon, forestPhaseMoon, forestMask);
   phaseMoon = mix(phaseMoon, snowPhaseMoon, snowMask);
   phaseMoon = mix(phaseMoon, 1.0, nonNat);
-  float snowWrapMoon = clamp((ndlMoonDot + 0.16) / 1.16, 0.0, 1.0) * moonVis;
-  float ndlScatMoon = mix(ndlMoon * onMoon * phaseMoon, max(ndlMoon * onMoon * phaseMoon, snowWrapMoon * 0.92), snowMask * 0.34);
+  float snowWrapMoon = clamp((ndlMoonDot + 0.16) / 1.16, 0.0, 1.0) * moonVisLit;
+  float ndlScatMoon = mix(ndlMoonRaw * moonVisLit * onMoon * phaseMoon, max(ndlMoonRaw * moonVisLit * onMoon * phaseMoon, snowWrapMoon * 0.92), snowMask * 0.34);
 
   // 확산 하늘빛에 대한 표면별 흡수/다중산란 배율 (숲 수관 내부 포획 vs 암반 vs 적설)
   float ambTrapScale = mix(1.0, 0.96, rockNatMask);

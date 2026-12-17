@@ -152,8 +152,13 @@ void main() {
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
 
   float directVis = smoothstep(0.06, 0.85, clamp(1.0 - uOvercast, 0.0, 1.0));
-  float ndlSun = max(0.0, dot(n, sun)) * directVis;
-  float ndlMoon = max(0.0, dot(n, moon)) * directVis;
+  float ndlSunRaw = max(0.0, dot(n, sun));
+  float ndlMoonRaw = max(0.0, dot(n, moon));
+  float lowSunW = smoothstep(0.38, 0.03, max(0.0, sin(uSunAltRad)));
+  float grazingCatch = pow(ndlSunRaw, 0.52) * smoothstep(0.0, 0.14, ndlSunRaw);
+  float ndlSunEff = mix(ndlSunRaw, max(ndlSunRaw, grazingCatch), lowSunW * 0.80);
+  float ndlSun = ndlSunEff * directVis;
+  float ndlMoon = ndlMoonRaw * directVis;
 
   // 원거리 고산 표면 분류: 수목한계선 위 암반 + 계절 설선 위 만년설(후지산·히말라야 등)
   float treelineM = min(1750.0, max(950.0, uSnowLineM - 350.0));
@@ -180,7 +185,8 @@ void main() {
   float surfLum = dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722));
   float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
   float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
-  float litOut = clamp(mix(ndlSun, ndlMoon, moonShare), 0.0, 1.0);
+  // 볼륨 합성(volumetricShaders.ts)이 vtCloudEffT를 한 번 곱하므로, FAR_LIT_OUT에서는 directVis를 중복 곱하지 않습니다.
+  float litOut = clamp(mix(ndlSunEff, ndlMoonRaw, moonShare), 0.0, 1.0);
 
   // TerrainFieldShaders.ts 의 볼륨 선형 알베도 규약과 일치
   vec3 forestLit = vec3(0.022, 0.036, 0.020);
