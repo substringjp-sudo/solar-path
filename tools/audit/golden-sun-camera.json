@@ -2,7 +2,7 @@
  "default": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "2d263ab2",
+  "store": "d1d6ea10",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",
@@ -11,7 +11,7 @@
  "hydrated": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "16c43529",
+  "store": "ac0ec93d",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",
@@ -20,7 +20,7 @@
  "expert": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "b6307c3a",
+  "store": "f8704ef8",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",
@@ -29,7 +29,7 @@
  "hidden": {
   "html": "811c9dc5",
   "htmlLen": 0,
-  "store": "1123ae5d",
+  "store": "68508ca9",
   "nodes": 0,
   "texts": "811c9dc5",
   "calls": "70edf587",
@@ -38,7 +38,7 @@
  "timeMachine": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "16c43529",
+  "store": "ac0ec93d",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",
@@ -47,7 +47,7 @@
  "golden": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "16c43529",
+  "store": "ac0ec93d",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",
@@ -56,7 +56,7 @@
  "english": {
   "html": "5a3ed63b",
   "htmlLen": 36984,
-  "store": "479a0d40",
+  "store": "cb516ada",
   "nodes": 332,
   "texts": "d60eb384",
   "calls": "70edf587",
@@ -65,7 +65,7 @@
  "japanese-expert": {
   "html": "bd0a30f2",
   "htmlLen": 36895,
-  "store": "2948bc5b",
+  "store": "a4f2585b",
   "nodes": 332,
   "texts": "e9246fbd",
   "calls": "70edf587",
@@ -74,7 +74,7 @@
  "astro": {
   "html": "68efa580",
   "htmlLen": 65147,
-  "store": "a20c06e9",
+  "store": "d03648fd",
   "nodes": 585,
   "texts": "5680cf68",
   "calls": "70edf587",
@@ -83,7 +83,7 @@
  "timelapse": {
   "html": "1d71b7ab",
   "htmlLen": 60717,
-  "store": "b6307c3a",
+  "store": "f8704ef8",
   "nodes": 568,
   "texts": "e35e3341",
   "calls": "70edf587",
@@ -92,7 +92,7 @@
  "sandbox": {
   "html": "8538ab06",
   "htmlLen": 37273,
-  "store": "b6307c3a",
+  "store": "f8704ef8",
   "nodes": 347,
   "texts": "58caefda",
   "calls": "2f1d83e6",
@@ -101,7 +101,7 @@
  "photo": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "b6307c3a",
+  "store": "f8704ef8",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",
@@ -110,7 +110,7 @@
  "simulation": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "16c43529",
+  "store": "ac0ec93d",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "2f1d83e6",
@@ -119,7 +119,7 @@
  "data": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "16c43529",
+  "store": "ac0ec93d",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "5bcc8fb9",
@@ -128,7 +128,7 @@
  "sim-then-astro": {
   "html": "68efa580",
   "htmlLen": 65147,
-  "store": "0895b708",
+  "store": "aa487de2",
   "nodes": 585,
   "texts": "5680cf68",
   "calls": "2f1d83e6",
@@ -137,7 +137,7 @@
  "astro-then-photo": {
   "html": "3790ee1c",
   "htmlLen": 51238,
-  "store": "b6307c3a",
+  "store": "f8704ef8",
   "nodes": 484,
   "texts": "910ec7e4",
   "calls": "70edf587",
@@ -146,7 +146,7 @@
  "offline": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "f8370356",
+  "store": "7ba6333c",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",
@@ -155,7 +155,7 @@
  "ev-up": {
   "html": "b5e8c0a3",
   "htmlLen": 38562,
-  "store": "16c43529",
+  "store": "ac0ec93d",
   "nodes": 339,
   "texts": "2d74d352",
   "calls": "70edf587",
@@ -164,7 +164,7 @@
  "astro-iso": {
   "html": "68efa580",
   "htmlLen": 65147,
-  "store": "a20c06e9",
+  "store": "d03648fd",
   "nodes": 585,
   "texts": "5680cf68",
   "calls": "70edf587",
@@ -173,7 +173,7 @@
  "astro-startrack": {
   "html": "b6d07dae",
   "htmlLen": 65019,
-  "store": "a20c06e9",
+  "store": "d03648fd",
   "nodes": 584,
   "texts": "5680cf68",
   "calls": "70edf587",
@@ -182,7 +182,7 @@
  "timelapse-params": {
   "html": "1d71b7ab",
   "htmlLen": 60717,
-  "store": "b6307c3a",
+  "store": "f8704ef8",
   "nodes": 568,
   "texts": "e35e3341",
   "calls": "70edf587",
@@ -191,7 +191,7 @@
  "timelapse-astro": {
   "html": "c30bcd51",
   "htmlLen": 61218,
-  "store": "b6307c3a",
+  "store": "f8704ef8",
   "nodes": 572,
   "texts": "c633de52",
   "calls": "70edf587",
@@ -200,7 +200,7 @@
  "zoom-5x": {
   "html": "7c6d6eec",
   "htmlLen": 38950,
-  "store": "16c43529",
+  "store": "ac0ec93d",
   "nodes": 354,
   "texts": "3d95b387",
   "calls": "70edf587",
@@ -209,7 +209,7 @@
  "lens-wide": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "16c43529",
+  "store": "ac0ec93d",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",
@@ -218,7 +218,7 @@
  "lens-menu": {
   "html": "0cdd54e4",
   "htmlLen": 36889,
-  "store": "b6307c3a",
+  "store": "f8704ef8",
   "nodes": 332,
   "texts": "58caefda",
   "calls": "70edf587",

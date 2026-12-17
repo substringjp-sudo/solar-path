@@ -2,7 +2,7 @@
  "default": {
   "html": "97a58a5e",
   "htmlLen": 31638,
-  "store": "4e6ec7a9",
+  "store": "467704bd",
   "nodes": 274,
   "texts": "d3251937",
   "calls": "",
@@ -28,7 +28,7 @@
  "weatherOffline": {
   "html": "5e922025",
   "htmlLen": 31250,
-  "store": "87f6578f",
+  "store": "3ba5ce27",
   "nodes": 276,
   "texts": "21be24b8",
   "calls": "",
@@ -54,7 +54,7 @@
  "hydrated": {
   "html": "00964eff",
   "htmlLen": 31953,
-  "store": "37e28f9d",
+  "store": "70a4a3e9",
   "nodes": 278,
   "texts": "0dcf0eb9",
   "calls": "",
@@ -80,7 +80,7 @@
  "expert": {
   "html": "4b67cc95",
   "htmlLen": 63576,
-  "store": "d3f5a1ca",
+  "store": "59784c48",
   "nodes": 542,
   "texts": "4710ed6e",
   "calls": "",
@@ -106,7 +106,7 @@
  "expert-astro": {
   "html": "5c726c0a",
   "htmlLen": 78110,
-  "store": "d3f5a1ca",
+  "store": "59784c48",
   "nodes": 652,
   "texts": "738bd683",
   "calls": "",
@@ -132,7 +132,7 @@
  "expert-timelapse": {
   "html": "366fdbf7",
   "htmlLen": 74278,
-  "store": "d3f5a1ca",
+  "store": "59784c48",
   "nodes": 631,
   "texts": "e57669b6",
   "calls": "",
@@ -158,7 +158,7 @@
  "expert-gearBag": {
   "html": "d8efcd67",
   "htmlLen": 63575,
-  "store": "d3f5a1ca",
+  "store": "59784c48",
   "nodes": 542,
   "texts": "4710ed6e",
   "calls": "",
@@ -184,7 +184,7 @@
  "expert-astro-then-photo": {
   "html": "d8efcd67",
   "htmlLen": 63575,
-  "store": "d3f5a1ca",
+  "store": "59784c48",
   "nodes": 542,
   "texts": "4710ed6e",
   "calls": "",
@@ -210,7 +210,7 @@
  "expert-sandbox": {
   "html": "d8efcd67",
   "htmlLen": 63575,
-  "store": "d3f5a1ca",
+  "store": "59784c48",
   "nodes": 542,
   "texts": "4710ed6e",
   "calls": "",
@@ -236,7 +236,7 @@
  "expert-photo": {
   "html": "d8efcd67",
   "htmlLen": 63575,
-  "store": "d3f5a1ca",
+  "store": "59784c48",
   "nodes": 542,
   "texts": "4710ed6e",
   "calls": "8c15bc30",
@@ -262,7 +262,7 @@
  "expert-simulation": {
   "html": "23053f2c",
   "htmlLen": 51428,
-  "store": "37e28f9d",
+  "store": "70a4a3e9",
   "nodes": 470,
   "texts": "be186d52",
   "calls": "",
@@ -288,7 +288,7 @@
  "data-click": {
   "html": "00964eff",
   "htmlLen": 31953,
-  "store": "37e28f9d",
+  "store": "70a4a3e9",
   "nodes": 278,
   "texts": "0dcf0eb9",
   "calls": "2af15156",
@@ -314,7 +314,7 @@
  "retry-offline": {
   "html": "5e922025",
   "htmlLen": 31250,
-  "store": "87f6578f",
+  "store": "3ba5ce27",
   "nodes": 276,
   "texts": "21be24b8",
   "calls": "",
@@ -340,7 +340,7 @@
  "inactive": {
   "html": "97a58a5e",
   "htmlLen": 31638,
-  "store": "4e6ec7a9",
+  "store": "467704bd",
   "nodes": 274,
   "texts": "d3251937",
   "calls": "",
@@ -366,7 +366,7 @@
  "timeMachineOff": {
   "html": "e36c24b7",
   "htmlLen": 31956,
-  "store": "37e28f9d",
+  "store": "70a4a3e9",
   "nodes": 278,
   "texts": "0dcf0eb9",
   "calls": "",
@@ -392,7 +392,7 @@
  "english": {
   "html": "41d03047",
   "htmlLen": 32041,
-  "store": "3bfa0db7",
+  "store": "4a4b65af",
   "nodes": 278,
   "texts": "5c852c47",
   "calls": "",
@@ -418,7 +418,7 @@
  "japanese-expert": {
   "html": "6179c79c",
   "htmlLen": 63542,
-  "store": "01094e83",
+  "store": "605e0b63",
   "nodes": 542,
   "texts": "412a1f16",
   "calls": "",
@@ -444,7 +444,7 @@
  "lowGraphics": {
   "html": "efb3091e",
   "htmlLen": 31809,
-  "store": "eb0f13a9",
+  "store": "004ec8bd",
   "nodes": 278,
   "texts": "0dcf0eb9",
   "calls": "",
