@@ -603,7 +603,7 @@ export function runVolStage2(c: VolC2) {
   };
   const stepSunSpot = (dt: number) => {
     if (!vst.lastInput || vst.lastInput.exposure != null || vst.exposureMode === 'manual') return;
-    const next = meterSmooth(vst.spotGain, sunSpotGoal(), Math.max(dt, 0.03), 0.35);
+    const next = meterSmooth(vst.spotGain, sunSpotGoal(), Math.max(dt, 0.03), vst.isInteracting ? 0.05 : 0.15);
     if (Math.abs(next - vst.spotGain) < 1e-3) return;
     vst.spotGain = next;
     const exposure = exposureFor(vst.lastSunAltForLight, vst.lastInput);
