@@ -322,7 +322,7 @@ export function syncDemAndSeaUniformsImpl(
     }
     const lampT = cityLightsOn ? Math.max(0, Math.min(1, (6.5 - sunAltRef.current) / 7.5)) : 0;
     const lampRegion = 0.25 + 0.75 * Math.max(0, Math.min(1, localNorm));
-    const lampTime = 0.65 + 0.35 * cityTimeScale;
+    const lampTime = 1.0;   // 가로등은 밤새 켜 둠(창문 불빛의 시간대 감쇠 cityTimeScale 을 따르지 않음, 2026-12-17)
     const lampGlow = lampT * lampT * (3 - 2 * lampT) * lampRegion * lampTime;
     const pxRows = skySettingsRef.current.pixelArtRows ?? 0;
     const lampPxRatio = pxRows > 0 ? 0.1 : PixelRatio.get();
