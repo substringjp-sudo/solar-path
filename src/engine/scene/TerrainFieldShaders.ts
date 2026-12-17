@@ -11,6 +11,7 @@ import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
 import { FIELD_FRAG_1 } from './TerrainFieldFrag1';
+import { AMB_TILE_GLSL } from './terrainAmbient';
 import { FIELD_FRAG_2 } from './TerrainFieldFrag2';
 import { FIELD_FRAG_3 } from './TerrainFieldFrag3';
 import { FIELD_FRAG_4 } from './TerrainFieldFrag4';
@@ -404,7 +405,7 @@ varying vec2 vUv;
 ${DEM_GLSL}
 ${TERRAIN_NOISE_GLSL}
 uniform sampler2D uAmbTex;
-uniform float uAmbValid;
+uniform float uAmbValid;${AMB_TILE_GLSL}
 uniform sampler2D uTerrainAttrTex;
 uniform float uTerrainAttrValid;
 uniform sampler2D uBakedShadeTex;
@@ -430,7 +431,7 @@ void main() {
   vec2 grad = vec2(0.0);
   float localConcavity = 0.0;
   if (uAmbValid > 0.5) {
-    vec4 ambSample = texture2D(uAmbTex, vUv);
+    vec4 ambSample = texture2D(uAmbTex, ambTileUv(vUv, 0.0));
     vec2 encG = ambSample.ba * 2.0 - 1.0;
     grad = sign(encG) * encG * encG * 4.0;
     localConcavity = clamp((0.52 - ambSample.g) * 2.5, -0.75, 1.0);
@@ -511,7 +512,7 @@ varying vec2 vUv;
 ${DEM_GLSL}
 ${demGlsl('demFar')}
 uniform sampler2D uAmbTex;
-uniform float uAmbValid;
+uniform float uAmbValid;${AMB_TILE_GLSL}
 
 bool isSeaPoint(vec2 g) {
   bool seaZone =
@@ -535,7 +536,7 @@ void main() {
   vec2 grad = vec2(0.0);
   float convex = 0.5;
   if (uAmbValid > 0.5) {
-    vec4 ambSample = texture2D(uAmbTex, vUv);
+    vec4 ambSample = texture2D(uAmbTex, ambTileUv(vUv, 0.0));
     vec2 encG = ambSample.ba * 2.0 - 1.0;
     grad = sign(encG) * encG * encG * 4.0;
     convex = ambSample.g;

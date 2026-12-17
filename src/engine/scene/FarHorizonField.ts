@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL, makeTuningUniforms } from '../../utils/weather/atmosphere';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { TERRAIN_SKY_DIR_CORE_GLSL } from './terrainSkyDir';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL } from './groundProjection';
 import {
@@ -85,7 +86,7 @@ precision highp float;
 ${ATMOSPHERE_GLSL}
 ${GROUND_DISPLAY_GLSL}
 ${TERRAIN_DIST_GLSL}
-
+${TERRAIN_SKY_DIR_CORE_GLSL}
 uniform float uDepthOnly;
 uniform vec3  uSurfaceIrr;
 uniform vec3  uSunRadiance;
@@ -190,7 +191,9 @@ void main() {
 
   float ambTrap = mix(0.74, 0.96, rockMask);
   ambTrap = mix(ambTrap, 1.15, snowMask);
-  float amb = (0.55 + 0.45 * n.y) * ambTrap;
+  // 2026-12-17 방위별 하늘빛(terrainSkyDir.ts, 가림 굽기 없음): 균일한 하늘이면 예전 0.55 + 0.45·n.y 와 같음(땅 반사 0.1).
+  float skyR, gndB; terrainSkyDirCore(float[8](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), n, skyR, gndB);
+  float amb = (skyR + 0.1 * gndB) * ambTrap;
   float fill = 0.0;
 
   gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
@@ -312,7 +315,7 @@ export function createFarHorizonField(opts: {
     uniforms: {
       uObsElevM: { value: 0 },
       uEyeHeightM: { value: 1.6 },
-      uDepthOnly: { value: 0 },
+      uDepthOnly: { value: 0 }, uSkyAzL: { value: Array.from({ length: 6 }, () => new THREE.Vector4(1, 1, 1, 1)) },
       uSurfaceIrr: { value: new THREE.Vector3(0.05, 0.06, 0.08) },
       uSunRadiance: { value: new THREE.Vector3(0, 0, 0) },
       uSunAzRad: { value: 0 },

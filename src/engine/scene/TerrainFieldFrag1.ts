@@ -8,6 +8,8 @@ import { TERRAIN_NOISE_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
+import { AMB_TILE_GLSL } from './terrainAmbient';
+import { TERRAIN_SKY_DIR_GLSL } from './terrainSkyDir';
 export const FIELD_FRAG_1 = /* glsl */ `
 precision highp float;
 const float SUN_RADIUS_RAD = 0.00463;   // 해 원반 각반경 0.265° — 아래 산 그림자의 반그림자와 같은 값
@@ -63,6 +65,7 @@ uniform float uShadow;        // 0 이면 드리운 그림자를 끕니다 (대�
 // §157 볼륨 하늘 경로의 땅 보임새(terrainLook.ts) — 지형 빛 판의 둘째 출력에만 쓰입니다.
 uniform sampler2D uAmbTex;    // terrainAmbient.ts 가 DEM 에서 구운 하늘 보임(R)·볼록도(G)·기울기(B,A) — dem_uv 좌표
 uniform float uAmbValid;
+${AMB_TILE_GLSL}${TERRAIN_SKY_DIR_GLSL}
 uniform sampler2D uBakedShadeTex; // TERRAIN_SHADE_BAKE_FRAG 가 구운 해(R)·달(G) 산 그림자 — dem_uv 좌표
 uniform float uBakedShadeValid;
 uniform float uLookAo;

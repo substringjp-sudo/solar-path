@@ -52,7 +52,7 @@ import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { computeSurfaceClimate, applySurfaceClimate, meanGroundAlbedo, CLOUD_PASS_REF_ALBEDO } from '../../engine';
 import { HAZE_BACKGROUND_AOD } from '../../engine';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
-import { getTerrainAerialLut, SKY_GAIN_REF_45 } from '../../engine';
+import { getTerrainAerialLut, SKY_GAIN_REF_45 } from '../../engine'; import { updateTerrainSkyDir } from '../../engine/scene/terrainSkyDir';
 
 export interface SkySurfaceUniformsContext {
   cachedSkyMeanRGBRef: React.MutableRefObject<{ r: number; g: number; b: number }>;
@@ -271,7 +271,7 @@ export function syncDemAndSeaUniformsImpl(
     if (tu.uCityPatchScale) tu.uCityPatchScale.value = cityPatchScale;
     if (tu.uCityTimeScale) tu.uCityTimeScale.value = cityTimeScale;
     if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
-    if (tu.uObsElevM) tu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0;
+    if (tu.uObsElevM) tu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0; for (const su of [tu, farHorizonFieldRef.current?.material.uniforms]) if (su) updateTerrainSkyDir(su, sunAltRef.current, sunAzRef.current, 1 - diffT, atmosphere);
     tf.setLutAerial(!!lutAerialTex, lutAerialTex, lutSkyGain);
     if (tu.uLutHazeSrc) { tu.uLutHazeSrc.value = skySettingsRef.current.terrainLutHazeEngine ? 1.0 : 0.0; tu.uLutFogExtKm.value = lutFogExtNow; }
   }

@@ -2,7 +2,7 @@
  * TerrainBaker.ts — TerrainEngine Layer 2 GPU FBO 패스 매니저.
  *
  * 지형·건물 렌더링 전에 의존성 순서대로 5개의 GPU 사전 굽기(FBO) 패스를 관리합니다:
- *   1. `uAmbTex` (384×384)          — 하늘 보임(AO) · 볼록도 · 16-tap B-스플라인 기울기 (DEM 변경 시)
+ *   1. `uAmbTex` (384×384 ×3칸)     — 하늘 보임(AO) · 볼록도 · 16-tap B-스플라인 기울기 + 8방위 지평선 앙각 (DEM 변경 시)
  *   2. `uSunShadowTex` (1×1)        — 해 방위 지평선 능선 (z, D) (해 방위·눈 위치 변경 시)
  *   3. `uBakedShadeTex` (256×256)   — 산 그림자 지평선각(해 RG · 달 BA) (해/달 방위 변경 시)
  *   4. `uBldShadeTex` (512×512)     — 건물 그림자 지평선각(해 RG · 달 BA) (건물/광원 변경 시)

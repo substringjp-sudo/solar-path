@@ -17,7 +17,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   vec4 ambSample = vec4(0.93, 0.5, 0.5, 0.5);
   bool hasAmbSample = uAmbValid > 0.5;
   if (hasAmbSample) {
-    ambSample = texture2D(uAmbTex, dem_uv(vGround));
+    ambSample = texture2D(uAmbTex, ambTileUv(dem_uv(vGround), 0.0));
   }
   // 세배 법선은 **촘촘한 패치가 맡는 자리**에만 겁니다. uAmbTex 가 유효하면 B, A 에 구운
   // 16-tap B-스플라인 기울기를 읽어 화소당 16회 DEM 텍셀 읽기를 생략합니다.

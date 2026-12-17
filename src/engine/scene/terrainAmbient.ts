@@ -19,7 +19,7 @@
  *
  * ## 비용
  *
- * 패치(블록)가 바뀔 때만 한 번 굽습니다 — 시각·시선과 무관합니다. 384² × 11걸음 × 8방위 × 4칸 읽기 ≈ 5천만 읽기,
+ * 패치(블록)가 바뀔 때만 한 번 굽습니다 — 시각·시선과 무관합니다. 384² × 11걸음 × 8방위 × 4칸 읽기 ≈ 5천만 읽기(방위 칸 1·2 를 더해 2배),
  * 휴대폰 GPU 에서 수십 ms. 화소마다는 이 텍스처를 **한 번** 읽을 뿐입니다.
  *
  * ⚠ 맵은 DEM 블록의 UV 와 **같은 좌표**입니다(`dem_uv(지상좌표)` 로 그대로 읽음). 관측자가 블록 안에서 움직여도
@@ -32,6 +32,12 @@ import { DEM_GLSL } from '../../utils/terrain/demTiles';
 export const AMBIENT_MAP_SIZE = 384;
 /** 지평선을 훑는 가장 먼 거리(m). */
 export const AMBIENT_REACH_M = 1500;
+/** 가로 칸 수 — 2026-12-17 방위별 지평선 앙각(칸 1·2)을 같은 텍스처에 담음(폰 텍스처 단위 16개 한도라 새 샘플러를 늘리지 않음). */
+export const AMBIENT_TILES = 3;
+/** 아틀라스 칸 k 의 uv(0 = 원래 맵). 칸 경계 너머를 선형 보간으로 섞지 않게 반 텍셀 안쪽으로 묶습니다. */
+export const AMB_TILE_GLSL = /* glsl */ `
+vec2 ambTileUv(vec2 uv, float k) { return vec2((clamp(uv.x, ${(0.5 / AMBIENT_MAP_SIZE).toFixed(6)}, ${(1 - 0.5 / AMBIENT_MAP_SIZE).toFixed(6)}) + k) / ${AMBIENT_TILES.toFixed(1)}, uv.y); }
+`;
 
 const BAKE_VERT = /* glsl */ `
 void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
@@ -42,22 +48,34 @@ precision highp float;
 ${DEM_GLSL}
 uniform float uMapN;
 
+float ambHorizonTan(vec2 g, float h0, float a) {
+  vec2 d = vec2(cos(a), sin(a));
+  float best = 0.0;   // 지평선 앙각의 tan (수평 아래는 하늘을 안 가리므로 0 에서 자름)
+  for (int j = 0; j < 11; j++) {
+    float t = 15.0 * pow(${(AMBIENT_REACH_M / 15).toFixed(1)}, float(j) / 10.0);
+    best = max(best, (dem_elevationAt(g + d * t) - h0) / t);
+  }
+  return best;
+}
+
 void main() {
+  // 가로 세 칸(AMBIENT_TILES): 0 = 하늘 보임 · 볼록도 · 기울기, 1 = 방위 0~3 지평선 앙각, 2 = 방위 4~7(앙각/90°).
+  float tile = floor(gl_FragCoord.x / uMapN);
   // 이 화소가 덮는 지상 좌표(동, 남 m, 관측자 원점) — dem_uv 의 역.
-  vec2 uv = (gl_FragCoord.xy) / uMapN;
+  vec2 uv = vec2(gl_FragCoord.x - tile * uMapN, gl_FragCoord.y) / uMapN;
   vec2 g = (uv * uDemBlock - uDemObs) * uDemSpanM;
   float h0 = dem_elevationAt(g);
+  if (tile > 0.5) {
+    float k0 = tile < 1.5 ? 0.0 : 4.0;
+    vec4 e;
+    for (int i = 0; i < 4; i++) e[i] = atan(ambHorizonTan(g, h0, (k0 + float(i) + 0.5) * 0.7853982)) * 0.63661977;
+    gl_FragColor = e;
+    return;
+  }
 
   float sum = 0.0;
   for (int i = 0; i < 8; i++) {
-    float a = (float(i) + 0.5) * 0.7853982;
-    vec2 d = vec2(cos(a), sin(a));
-    float best = 0.0;   // 지평선 앙각의 tan (수평 아래는 하늘을 안 가리므로 0 에서 자름)
-    for (int j = 0; j < 11; j++) {
-      float t = 15.0 * pow(${(AMBIENT_REACH_M / 15).toFixed(1)}, float(j) / 10.0);
-      float h = dem_elevationAt(g + d * t);
-      best = max(best, (h - h0) / t);
-    }
+    float best = ambHorizonTan(g, h0, (float(i) + 0.5) * 0.7853982);
     sum += 1.0 / (1.0 + best * best);     // cos²(atan(best))
   }
   float V = sum / 8.0;
@@ -99,7 +117,7 @@ export function createTerrainAmbientBake(): TerrainAmbientBake {
 
   const ensure = (demUniforms: Record<string, { value: unknown }>) => {
     if (rt) return;
-    rt = new THREE.WebGLRenderTarget(AMBIENT_MAP_SIZE, AMBIENT_MAP_SIZE, {
+    rt = new THREE.WebGLRenderTarget(AMBIENT_MAP_SIZE * AMBIENT_TILES, AMBIENT_MAP_SIZE, {
       format: THREE.RGBAFormat, type: THREE.UnsignedByteType,
       // 부드럽게 읽습니다 — 384² 를 768² 블록 위에 늘려 쓰므로 선형이 맞습니다.
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
