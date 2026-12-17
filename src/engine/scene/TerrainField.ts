@@ -295,7 +295,7 @@ export function createTerrainField(opts: {
       uWetBandM: { value: 1.2 },
       // §157 볼륨 하늘 경로의 땅 보임새 — 값은 terrainLook.ts 한 곳에서(손잡이), 맵은 bakeAmbient 가 채웁니다.
       uAmbTex: { value: null as THREE.Texture | null },
-      uAmbValid: { value: 0 }, uSkyAzL: { value: Array.from({ length: 6 }, () => new THREE.Vector4(1, 1, 1, 1)) }, // 방위별 하늘 휘도(terrainSkyDir.ts)
+      uAmbValid: { value: 0 }, uSkyAzL: { value: Array.from({ length: 6 }, () => new THREE.Vector4(1, 1, 1, 1)) }, uSkyAzT: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0.5, 0.5, 0.5, 0.5)) }, uSkyTFlat: { value: 0.5 }, // 방위별 하늘 휘도(terrainSkyDir.ts)
       uTerrainAttrTex: { value: null as THREE.Texture | null },
       uTerrainAttrValid: { value: 0 },
       uUrbanTex: { value: emptyUrbanTex },

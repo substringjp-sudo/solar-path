@@ -192,13 +192,13 @@ void main() {
   float ambTrap = mix(0.74, 0.96, rockMask);
   ambTrap = mix(ambTrap, 1.15, snowMask);
   // 2026-12-17 방위별 하늘빛(terrainSkyDir.ts, 가림 굽기 없음): 균일한 하늘이면 예전 0.55 + 0.45·n.y 와 같음(땅 반사 0.1).
-  float skyR, gndB; terrainSkyDirCore(float[8](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), n, skyR, gndB);
+  float skyR, gndB, skyT; terrainSkyDirCore(float[8](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), n, skyR, gndB, skyT);
   float amb = (skyR + 0.1 * gndB) * ambTrap;
   float fill = 0.0;
 
   gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
   pc_fragColor1 = lit2Encode(amb, 0.0, fill, 0.0);
-  pc_fragColor2 = terrainDistEncode(vSlantM / 1000.0);
+  pc_fragColor2 = vec4(terrainDistEncode(vSlantM / 1000.0).rgb, terrainSkyTint(skyR, skyT, 0.1 * gndB));
   return;
 #endif
 
@@ -315,7 +315,7 @@ export function createFarHorizonField(opts: {
     uniforms: {
       uObsElevM: { value: 0 },
       uEyeHeightM: { value: 1.6 },
-      uDepthOnly: { value: 0 }, uSkyAzL: { value: Array.from({ length: 6 }, () => new THREE.Vector4(1, 1, 1, 1)) },
+      uDepthOnly: { value: 0 }, uSkyAzL: { value: Array.from({ length: 6 }, () => new THREE.Vector4(1, 1, 1, 1)) }, uSkyAzT: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0.5, 0.5, 0.5, 0.5)) }, uSkyTFlat: { value: 0.5 },
       uSurfaceIrr: { value: new THREE.Vector3(0.05, 0.06, 0.08) },
       uSunRadiance: { value: new THREE.Vector3(0, 0, 0) },
       uSunAzRad: { value: 0 },

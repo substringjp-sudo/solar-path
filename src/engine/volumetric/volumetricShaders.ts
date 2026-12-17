@@ -10,7 +10,7 @@ import { GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
 import { macroLutGlsl, macroLutVectors, macroPairGlsl } from './macroShader';
 import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
-import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL } from './volSurfaceCloudGlsl';
+import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { SKY_TINT } from '../scene/terrainSkyDir'; import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL } from './volSurfaceCloudGlsl';
 export const GROUND_GRAIN_GLSL = [
   'uniform float groundGrain;', 'uniform float groundGrainCell;', 'uniform vec2 jitterGrid;',
   'uvec2 vgPcg(uvec2 v) {',
@@ -74,7 +74,7 @@ export function patchAerialAtmosphereEffect(
       + '\n  #ifndef HAS_SHADOW_LENGTH\n  shadowLength = max(shadowLength, volCloudAirKm(normalize(vRayDirection), uv));\n  #endif');
     src = src.replace(head, [
       'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;',
-      'uniform sampler2D terrainLit;', 'uniform sampler2D terrainLit2;', 'uniform float terrainLitOn;',
+      'uniform sampler2D terrainLit;', 'uniform sampler2D terrainLit2;', 'uniform float terrainLitOn; uniform vec3 skyTintA; uniform vec3 skyTintB; uniform float skyTintFlat;',
       'uniform sampler2D sunRidgeTex;', 'uniform float sunRidgeOn;', 'uniform float seaSlopeVar;', 'uniform vec4 waterWind;',
       'uniform mat4 ssrViewProjKm;', 'uniform float ssrOn;',
       'float volTerrainLitHit = 0.0;',
@@ -532,7 +532,7 @@ export function patchAerialAtmosphereEffect(
       '          float vtCloudT = volEvalSurfaceCloudTransSoft(vtP, vtUp, sunDirection);',
       '          float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '          float vtLocalCloudy = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : max(vtL2.a, cloudAirShade);',
-      '          vtSky = mix(vtSky, vec3(dot(vtSky, vec3(0.2126, 0.7152, 0.0722))), 0.75 * max(vtLocalCloudy, cloudAirShade * 0.65));',
+      '          if (vtDistRaw.b < 0.25) { vec3 vtTc = mix(skyTintA, skyTintB, vtDistRaw.a), vtTf = mix(skyTintA, skyTintB, skyTintFlat); vec3 vtL = vec3(0.2126, 0.7152, 0.0722); vtSky *= (vtTc / max(dot(vtTc, vtL), 1e-4)) / max(vtTf / max(dot(vtTf, vtL), 1e-4), vec3(1e-4)); }', '          vtSky = mix(vtSky, vec3(dot(vtSky, vec3(0.2126, 0.7152, 0.0722))), 0.75 * max(vtLocalCloudy, cloudAirShade * 0.65));', // 2026-12-18 방위별 하늘 색(terrainSkyDir.ts): 지형 · 먼 지형(B<0.25)은 거리 판 A 의 색 위치로 하늘 조도 색을 기울임 — 평지 · 막힘 없음 = 1, 밝기는 그대로(휘도 1 로 맞춘 색 비).
       '          vec3 vtRad;',
       '          if (vtDistRaw.b > 0.5) {',
       // 바다·강·호수(B=1): 바람 연동 다중 옥타브 파도 법선(nWave)·프레넬·하늘/구름 반사·윤슬·강풍 포말
@@ -1030,7 +1030,7 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('cloudAlphaOut', new Uniform(0));
     fx.uniforms.set('terrainLit', new Uniform(null));
     fx.uniforms.set('terrainLit2', new Uniform(null));
-    fx.uniforms.set('terrainLitOn', new Uniform(0));
+    fx.uniforms.set('terrainLitOn', new Uniform(0)); fx.uniforms.set('skyTintA', new Uniform(SKY_TINT.a)); fx.uniforms.set('skyTintB', new Uniform(SKY_TINT.b)); fx.uniforms.set('skyTintFlat', SKY_TINT.flat as Uniform<number>);
     fx.uniforms.set('groundGrain', new Uniform(0));
     fx.uniforms.set('groundGrainCell', new Uniform(2));
     fx.uniforms.set('jitterGrid', new Uniform(new Vector2(480, 480)));

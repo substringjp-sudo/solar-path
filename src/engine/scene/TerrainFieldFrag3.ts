@@ -328,10 +328,10 @@ export const FIELD_FRAG_3 = /* glsl */ `
   vec2 cPerpT = vec2(-cDirT.y, cDirT.x);
   vec2 nHorizT = normalize(vec2(n.x, n.z) + vec2(1e-5));
   // 2026-12-17 하늘빛을 방위별로(terrainSkyDir.ts): 8방위 지평선 위로 보이는 하늘 × 그 방향 휘도(해 쪽이 밝음) × 법선 코사인. 막힌 몫은 기존 땅 반사(1 − uLookHemi) 그대로.
-  float skyR, gndB; terrainSkyDir(dem_uv(vGround), n, hasAmbSample ? 1.0 - smoothstep(dem_probeRadiusM() * 0.6, dem_probeRadiusM() * 0.97, length(vGround)) : 0.0, skyR, gndB);
+  float skyR, gndB, skyT; terrainSkyDir(dem_uv(vGround), n, hasAmbSample ? 1.0 - smoothstep(dem_probeRadiusM() * 0.6, dem_probeRadiusM() * 0.97, length(vGround)) : 0.0, skyR, gndB, skyT);
   float terrainAzWrap = 1.0 + nightAzW * (0.34 * dot(nHorizT, cDirT) + 0.12 * dot(nHorizT, cPerpT));
   float ridgeOcc = 1.0 + 0.28 * (convex - 0.5) * (1.0 - paveAny);
-  float amb = (skyR + (1.0 - uLookHemi) * gndB) * uLookAmbGain * microAo * ridgeOcc * terrainAzWrap * ambTrapScale;
+  float amb = (skyR + (1.0 - uLookHemi) * gndB) * uLookAmbGain * microAo * ridgeOcc * terrainAzWrap * ambTrapScale; float ambTint = terrainSkyTint(skyR, skyT, (1.0 - uLookHemi) * gndB); // 하늘빛 색 위치(거리 판 A)
   amb *= 1.0 + voxelGrain * 0.045 * voxelPaveScale;
   // 구름 그늘의 땅에 닿는 **구름을 뚫은 햇빛**(확산) — 직달 투과가 막힌 만큼.
   // 구름을 뚫은 햇빛은 **해 쪽이 밝은 넓은 빛**입니다(해 둘레가 가장 밝은 구름 밑면) — 랩 램버트로 사면의 향을 보여 줍니다.
@@ -418,7 +418,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
   gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
   pc_fragColor1 = lit2Encode(amb, sheen, fill, 1.0 - cloudT);
   vec4 distOut = terrainDistEncode(vSlantM / 1000.0);
-  if (waterMix > 0.55 && slope < 0.13) distOut.b = 1.0;
+  if (waterMix > 0.55 && slope < 0.13) distOut.b = 1.0; distOut.a = ambTint;
   pc_fragColor2 = distOut;
   return;
 #endif
