@@ -236,7 +236,7 @@ void main() {
     float baseStep = clamp(spanForStep / stepsF, minStepEff, maxBaseStep);
     if (isHighIceOnly) baseStep = max(baseStep * 2.2, 260.0);
     float distGrow = mix(0.000032, 0.000058, longRayW);
-    float t = tStart + baseStep * jit;
+    float t = tStart + max(baseStep * jit, 10.0 + 2e-4 * tStart);   // 입구에서 최소 10 m + 거리 비례(지구 중심 좌표 32비트 높이 · 입구 계산 오차) — 지터≈0 화소가 층 밖으로 판정돼 입구로 되돌아가기를 반복하다 덱이 비고 해 쪽 하늘이 흰 점으로 비쳤음(2026-12-17)
     int emptyStreak = 0;
     bool inCloud = false;
     bool didRewind = false;
@@ -256,7 +256,7 @@ void main() {
         emptyStreak = 0;
         float tJump = nextActiveLayerEntryT(uCamPosEcef, rayDir, t, h, tEnd);
         if (tJump >= tEnd) break;
-        t = tJump + baseStep * jit;
+        t = tJump + max(baseStep * jit, 10.0 + 2e-4 * tJump);
         continue;
       }
 
