@@ -128,6 +128,7 @@ function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>>
   }
   const gold = JSON.parse(fs.readFileSync(GOLD, 'utf8'));
   const diff = Object.keys(result).filter(k => result[k] !== gold[k]);
+  if (diff.length) { const noM = diff.filter(k => !cases.find(c => c.name === k)?.args.metar); console.log(`  다른 사례 중 METAR 없는 것 ${noM.length}건${noM.length ? ': ' + noM.slice(0, 8).join(', ') : ''}`); }
   console.log(diff.length ? `실패 — ${diff.length}/${Object.keys(result).length} 사례가 다름: ${diff.slice(0, 8).join(', ')}` : `모두 통과 — ${Object.keys(result).length}건 출력 동일 (예외 ${errCases}건)`);
   process.exit(diff.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

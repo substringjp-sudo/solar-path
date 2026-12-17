@@ -167,7 +167,7 @@ export const SKY_MIN_WEIGHT = 0.02;
  */
 export function fusedSkyFromReports(reports: readonly MetarObs[], sceneMs: number, lat: number, lon: number): { sky: MetarSky; used: number } | null {
   const near = nearestReportPerStation(reports, sceneMs);
-  let swL = 0, sL = 0, swM = 0, sM = 0, swB = 0, sB = 0, used = 0, nearest: MetarObs | null = null, nearestD = Infinity;
+  let swL = 0, sL = 0, swM = 0, sM = 0, swB = 0, sB = 0, swMB = 0, sMB = 0, used = 0, nearest: MetarObs | null = null, nearestD = Infinity;
   for (const r of near) {
     const d = haversineKm(lat, lon, r.lat, r.lon);
     if (d > 150) continue;
@@ -177,6 +177,7 @@ export function fusedSkyFromReports(reports: readonly MetarObs[], sceneMs: numbe
     if (s.lowCoverPct != null) { swL += w; sL += w * s.lowCoverPct; }
     if (s.midCoverPct != null) { swM += w; sM += w * s.midCoverPct; }
     if (s.lowBaseKmAgl != null && (s.lowCoverPct ?? 0) >= 19) { swB += w; sB += w * s.lowBaseKmAgl; }
+    if (s.midBaseKmAgl != null && (s.midCoverPct ?? 0) >= 19) { swMB += w; sMB += w * s.midBaseKmAgl; }
     used++;
     if (d < nearestD) { nearestD = d; nearest = r; }
   }
@@ -186,7 +187,7 @@ export function fusedSkyFromReports(reports: readonly MetarObs[], sceneMs: numbe
     sky: {
       lowCoverPct: swL >= SKY_MIN_WEIGHT ? sL / swL : null,
       midCoverPct: swM >= SKY_MIN_WEIGHT ? sM / swM : null,
-      lowBaseKmAgl: swB >= SKY_MIN_WEIGHT ? sB / swB : null,
+      lowBaseKmAgl: swB >= SKY_MIN_WEIGHT ? sB / swB : null, midBaseKmAgl: swMB >= SKY_MIN_WEIGHT ? sMB / swMB : null,
       raining: ns.raining, snowing: ns.snowing, thunder: ns.thunder,
     },
     used,

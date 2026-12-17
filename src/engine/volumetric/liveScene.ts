@@ -7,7 +7,7 @@
  */
 import { sunPosition } from '../../utils/astronomy/solarPosition';
 import { getInterpolatedWeather, type CloudData } from '../../utils/weather/weather';
-import { classifyGenus, type ForecastGenus } from '../../utils/weather/cloudGenusForecast';
+import { classifyGenus, type ForecastGenus } from '../../utils/weather/cloudGenusForecast'; import { withObservedBases } from '../../utils/weather/deckBaseObs';
 import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
 import { GENUS, type GenusKey } from './cloudGenus';
 import { flowSeedOf, GENUS_FLOW } from './cloudFlow';
@@ -100,20 +100,20 @@ function weatherStage(c: C1) {
     : (a.pathData?.length ? getInterpolatedWeather(a.pathData, a.date) : [obs]);
   const macro = buildMacroWeatherField(dropSeamCopies(interpolatedList), sunAz, sunAltDeg, metarOv ? { low: obs.low, mid: obs.mid, high: obs.high } : undefined);
 
-  const forecast = classifyGenus({
+  const forecast = withObservedBases(classifyGenus({   // 덱 밑면은 METAR 층별 밑면 쪽으로(deckBaseObs)
     low: obs.low, mid: obs.mid, high: obs.high,
     profile: profileOf(obs), groundM: a.heightM,
     precipitationMm: obs.precipitation, humidityPct: obs.humidity,
     isDay: sunAltDeg > -1.5,
-  });
+  }), obs);
   // 0 < 운량 < 20% 구간에서 classifyGenus 기본 문턱(minCover=20) 때문에 genus 가 null(legacy 기본 잡음)로 빠져
   // 20% 경계를 넘을 때 구름 형태가 통째로 튀는 현상을 막기 위해 렌더용 보조 분류는 최소 운량 바닥을 20%로 올려 판정합니다.
-  const renderForecast = classifyGenus({
+  const renderForecast = withObservedBases(classifyGenus({
     low: Math.max(obs.low, 20), mid: Math.max(obs.mid, 20), high: Math.max(obs.high, 20),
     profile: profileOf(obs), groundM: a.heightM,
     precipitationMm: obs.precipitation, humidityPct: obs.humidity,
     isDay: sunAltDeg > -1.5,
-  });
+  }), obs);
   return { interpolatedList, macro, forecast, renderForecast };
 }
 

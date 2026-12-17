@@ -62,7 +62,7 @@ export function volSceneKey(i: SceneKeyInput): string {
     i.metarId, metarActive,
     qCover(o?.low), qCover(o?.mid), qCover(o?.high),
     qAlt(o?.lowDeckBaseKm), qAlt(o?.lowDeckTopKm),
-    qAlt(o?.layerAltMidKm), qAlt(o?.layerAltHighKm),
+    qAlt(o?.layerAltMidKm), qAlt(o?.layerAltHighKm), qAlt(o?.metarBaseKm?.mid),
     qAlt(midDeck?.baseKm), qAlt(midDeck?.topKm), qAlt(highDeck?.baseKm), qAlt(highDeck?.topKm),
     precip >= 0.1 ? 1 : 0, precip >= GENUS_THRESHOLDS.nsPrecip ? 1 : 0,
     tauBucket(tau),

@@ -17,6 +17,8 @@ export interface CloudData {
   /** 저층 덱 밑면·윗면(km, 해발, §82). 관측점에서만. 저층이 비면 없음. */
   lowDeckBaseKm?: number;
   lowDeckTopKm?: number;
+  /** 관측(METAR)으로 옮긴 저 · 중층 덱 목표 밑면(km, 해발) — 단면 덱과 장면 덱 밑면이 따름(`deckBaseObs`, 2026-12-18). */
+  metarBaseKm?: { low?: number; mid?: number };
   /**
    * 그 시각의 기압면 단면(§93) — `PROFILE_LEVELS` 순서의 높이(m)·운량(%).
    * 관측점에서만. 산 위가 구름 속인지(`cloudProfile.cloudAround`)를 여기서 봅니다.

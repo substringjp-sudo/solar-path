@@ -14,7 +14,7 @@
  * 4. **이상치 견제**: Huber-IRLS(반복 재가중 최소제곱)로 단일 공항의 국지 이상치나 오보고가 전체 하늘을 뒤집지 못하게 견제합니다.
  */
 import type { CloudData } from './weather';
-import { OKTA_PCT, type MetarObs } from './metar';
+import { OKTA_PCT, metarBandBaseKmAgl, type MetarObs } from './metar'; import { addDeckBase, applyObservedBases, newDeckBaseAcc, remapProfileToBases } from './deckBaseObs';
 import {
   MODEL_COVER_SIGMA,
   MIN_CLEAR_GHI,
@@ -167,7 +167,7 @@ interface ParsedStationCloud {
   lowObsH: number;
   midPct: number | null;
   midObsH: number;
-  lowBaseKmAgl: number | null;
+  lowBaseKmAgl: number | null; midBaseKmAgl: number | null;
   raining: boolean;
   snowing: boolean;
   thunder: boolean;
@@ -182,14 +182,12 @@ function parseStationForObs(
 ): ParsedStationCloud {
   let lowCum: number | null = null;
   let midCum: number | null = null;
-  let lowBase: number | null = null;
 
   for (const l of m.layers) {
     const baseM = l.baseFtAgl != null ? l.baseFtAgl * FT_TO_M : null;
     const pct = OKTA_PCT[l.cover];
     if (baseM == null || baseM < LOW_TOP_M) {
       lowCum = Math.max(lowCum ?? 0, pct);
-      if (baseM != null) lowBase = Math.min(lowBase ?? Infinity, baseM / 1000);
     } else if (baseM < MID_TOP_M) {
       midCum = Math.max(midCum ?? 0, pct);
     }
@@ -234,7 +232,7 @@ function parseStationForObs(
     lowObsH,
     midPct: midOnly,
     midObsH,
-    lowBaseKmAgl: lowBase,
+    lowBaseKmAgl: metarBandBaseKmAgl(m.layers, -Infinity, LOW_TOP_M), midBaseKmAgl: metarBandBaseKmAgl(m.layers, LOW_TOP_M, MID_TOP_M),
     raining,
     snowing,
     thunder,
@@ -479,8 +477,7 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
 
   let metarUsed = 0;
   let maxLowWeight = 0;
-  let weightedBaseSum = 0;
-  let weightedBaseW = 0;
+  const baseAcc = newDeckBaseAcc();   // 층별 관측 밑면(핵 무게) — deckBaseObs
   let rainVote = 0;
   let snowVote = 0;
   let dryVote = 0;
@@ -519,10 +516,7 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
       stationContributed = true;
 
       if (kLow > maxLowWeight) maxLowWeight = kLow;
-      if (parsed.lowBaseKmAgl != null && effLowPct > 0) {
-        weightedBaseSum += parsed.lowBaseKmAgl * kLow;
-        weightedBaseW += kLow;
-      }
+      if (effLowPct > 0) addDeckBase(baseAcc, 'low', parsed.lowBaseKmAgl, kLow);
       if (parsed.raining) rainVote += kLow;
       if (parsed.snowing) snowVote += kLow;
       if (!parsed.raining && !parsed.snowing && m.wx == null) dryVote += kLow;
@@ -540,7 +534,7 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
         const obsSigma = KERNEL_PARAMS.mid.baseObsSigma;
         const sigmaU = sigmaPctToLogit(obsSigma);
         const prec = (parsed.midObsH * parsed.midObsH * kMid) / (sigmaU * sigmaU);
-        midTerms.push({ yLogit: pctToLogit(parsed.midPct), precision: prec, sigmaU, label: m.icao });
+        midTerms.push({ yLogit: pctToLogit(parsed.midPct), precision: prec, sigmaU, label: m.icao }); if (parsed.midPct > 0) addDeckBase(baseAcc, 'mid', parsed.midBaseKmAgl, kMid * parsed.midObsH);
         stationContributed = true;
       }
     }
@@ -578,20 +572,8 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
     }
   }
 
-  // 저층 밑면 높이 연속 보정
-  if (weightedBaseW >= 0.25 && out.low > 2) {
-    const obsBaseKm = groundM / 1000 + weightedBaseSum / weightedBaseW;
-    const baseBlend = clamp(resLow.gain, 0, 1);
-    const curBase = obs.lowDeckBaseKm;
-    const nextBase = curBase != null && Number.isFinite(curBase)
-      ? curBase * (1 - baseBlend) + obsBaseKm * baseBlend
-      : obsBaseKm;
-    const oldThick = obs.lowDeckBaseKm != null && obs.lowDeckTopKm != null && Number.isFinite(obs.lowDeckTopKm - obs.lowDeckBaseKm)
-      ? Math.max(0.3, obs.lowDeckTopKm - obs.lowDeckBaseKm)
-      : 0.8;
-    out.lowDeckBaseKm = nextBase;
-    out.lowDeckTopKm = nextBase + oldThick;
-  }
+  // 층별 밑면 높이 연속 보정(저층 덱 + 장면용 저 · 중층 관측 밑면)
+  applyObservedBases(obs, out, baseAcc, groundM, resLow.gain, resMid.gain);
 
   // 연직 단면(profileCoverPct) 일관성 갱신 — 실링미터 상한 위(clearBelowMin 초과)는 절대 건드리지 않음
   if (out.profileHeightM && out.profileCoverPct && (resLow.gain > 0.05 || resMid.gain > 0.05)) {
@@ -622,6 +604,8 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
       out.lowDeckTopKm = undefined;
     }
   }
+
+  remapProfileToBases(out);   // 단면의 저 · 중층 덱을 관측 목표 밑면으로(deckBaseObs)
 
   // 강수 일관성 갱신(근거리 가중 투표가 충분할 때만)
   if (rainVote + snowVote >= 0.45) {

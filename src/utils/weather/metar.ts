@@ -13,6 +13,7 @@
  */
 import type { CloudData } from './weather';
 import { gridBucket } from './weatherCacheKey';
+import { remapProfileToBases } from './deckBaseObs';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 
 export type MetarCover = 'FEW' | 'SCT' | 'BKN' | 'OVC' | 'VV';
@@ -134,17 +135,33 @@ export interface MetarSky {
   lowCoverPct: number | null;
   /** 중층(2~6.5 km) 그 층만의 운량(%). 정보 없으면 null. */
   midCoverPct: number | null;
-  /** 가장 낮은 층 밑면(지상 위 km) */
-  lowBaseKmAgl: number | null;
+  /** 저층 · 중층 덱 밑면(지상 위 km) — `metarBandBaseKmAgl` */
+  lowBaseKmAgl: number | null; midBaseKmAgl: number | null;
   raining: boolean; snowing: boolean; thunder: boolean;
 }
 
+/**
+ * 띠 [loM, hiM) 의 덱 밑면(지상 위 km): SCT 이상 층 가운데 가장 낮은 밑면, 없으면 FEW 가운데 가장 낮은 밑면.
+ * METAR 운량은 그 높이까지 누적(합산 원칙)이라 "FEW008 BKN015" 의 덱 밑면은 1500 ft — 조각구름이 덱을 끌어내리지 않게(2026-12-18).
+ */
+export function metarBandBaseKmAgl(layers: readonly MetarLayer[], loM: number, hiM: number): number | null {
+  let sig = Infinity, few = Infinity;
+  for (const l of layers) {
+    const b = l.baseFtAgl != null ? l.baseFtAgl * FT : null;
+    if (b == null || b < loM || b >= hiM) continue;
+    if (OKTA_PCT[l.cover] >= OKTA_PCT.SCT) sig = Math.min(sig, b); else few = Math.min(few, b);
+  }
+  const b = Number.isFinite(sig) ? sig : few;
+  return Number.isFinite(b) ? b / 1000 : null;
+}
+
 export function metarSky(m: MetarObs): MetarSky {
-  let lowCum: number | null = null, midCum: number | null = null, lowBase: number | null = null;
+  let lowCum: number | null = null, midCum: number | null = null;
+  const lowBase = metarBandBaseKmAgl(m.layers, -Infinity, LOW_TOP_M), midBase = metarBandBaseKmAgl(m.layers, LOW_TOP_M, MID_TOP_M);
   for (const l of m.layers) {
     const baseM = l.baseFtAgl != null ? l.baseFtAgl * FT : null;
     const pct = OKTA_PCT[l.cover];
-    if (baseM == null || baseM < LOW_TOP_M) { lowCum = Math.max(lowCum ?? 0, pct); if (baseM != null) lowBase = Math.min(lowBase ?? Infinity, baseM / 1000); }
+    if (baseM == null || baseM < LOW_TOP_M) lowCum = Math.max(lowCum ?? 0, pct);
     else if (baseM < MID_TOP_M) midCum = Math.max(midCum ?? 0, pct);
   }
   if (m.clearBelowM != null) {
@@ -157,7 +174,7 @@ export function metarSky(m: MetarObs): MetarSky {
   else if (midCum != null && lowCum != null && lowCum >= 100) midOnly = null;   // 저층이 다 덮으면 중층은 알 수 없음
   const wx = m.wx ?? '';
   return {
-    lowCoverPct: lowCum, midCoverPct: midOnly, lowBaseKmAgl: lowBase,
+    lowCoverPct: lowCum, midCoverPct: midOnly, lowBaseKmAgl: lowBase, midBaseKmAgl: midBase,
     raining: /(^|[^A-Z])(SH)?(RA|DZ)|TSRA/.test(wx) && !/FZ/.test(wx) || /FZRA|FZDZ/.test(wx),
     snowing: /SN|SG|PL|GS|GR/.test(wx),
     thunder: /TS/.test(wx),
@@ -204,6 +221,7 @@ export function applyMetarToObs(obs: CloudData, m: MetarObs | null | undefined, 
     }
   }
   if (sky.midCoverPct != null) { out.mid = mixPct(obs.mid, sky.midCoverPct); parts.push(`중 ${Math.round(out.mid)}%`); }
+  if (w >= 0.5 && (sky.lowBaseKmAgl != null || sky.midBaseKmAgl != null)) { out.metarBaseKm = { low: sky.lowBaseKmAgl != null ? groundM / 1000 + sky.lowBaseKmAgl : undefined, mid: sky.midBaseKmAgl != null ? groundM / 1000 + sky.midBaseKmAgl : undefined }; remapProfileToBases(out); }
   if (w < 0.5) { /* 약한 무게에서는 강수 문장은 건드리지 않음 */ }
   else if (sky.raining || sky.snowing) { out.precipitation = Math.max(obs.precipitation ?? 0, 0.5); parts.push(sky.snowing ? '눈' : '비'); }
   else if (out.precipitation != null && out.precipitation >= 0.3 && m.wx == null && sky.lowCoverPct != null) {
