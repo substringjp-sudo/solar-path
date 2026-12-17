@@ -124,8 +124,9 @@ export interface TerrainWaveField {
   setEnabled(on: boolean): void;
   /** DEM 패치가 바뀌었을 때(volumetricScene.setTerrainDemPatch). 꺼져 있으면 기억만. */
   setDem(patch: DemPatch | null, renderer: WebGLRenderer): void;
-  /** 저층 바람(km/h, 동 · 북) · 열역학 단면으로 η 갱신 — 양자 단위 안이면 아무것도 안 함. */
-  tick(windLowKmH: readonly [number, number] | readonly number[], thermo: ThermoInput | undefined): void;
+  /** 저층 바람(km/h, 동 · 북) · 열역학 단면으로 η 갱신 — 양자 단위 안이면 아무것도 안 함.
+   *  켜짐 ↔ 꺼짐이 바뀐 틱이면 true(부르는 쪽이 PDE 를 다시 초기화 — 시각이 멈춰 있으면 PDE 가 안 돌아 늦게 온 DEM 이 안 닿음). */
+  tick(windLowKmH: readonly number[], windMidKmH: readonly number[], thermo: ThermoInput | undefined): boolean;
   dispose(): void;
 }
 
@@ -137,7 +138,7 @@ export function createTerrainWaveField(): TerrainWaveField {
   const half = new Uint16Array(n * n * 4);
   const tex = new DataTexture(half, n, n, RGBAFormat, HalfFloatType);
   tex.minFilter = tex.magFilter = LinearFilter; tex.wrapS = tex.wrapT = ClampToEdgeWrapping; tex.generateMipmaps = false;
-  let renderer: WebGLRenderer | null = null;
+  let renderer: WebGLRenderer | null = null, reportedOn = 0;
   const build = () => {
     demDirty = false; spec = null; lastKey = ''; uniforms.uWaveOn.value = 0;
     const src = pendingDem && renderer ? readDemRgba(pendingDem, renderer) : null;
@@ -153,25 +154,33 @@ export function createTerrainWaveField(): TerrainWaveField {
     uniforms,
     setEnabled(on) { if (on === enabled) return; enabled = on; lastKey = ''; if (!on) uniforms.uWaveOn.value = 0; },
     setDem(patch, r) { pendingDem = patch; renderer = r; demDirty = true; if (!patch) { spec = null; uniforms.uWaveOn.value = 0; } },
-    tick(wind, thermo) {
-      if (!enabled) return;
-      if (demDirty) build();
-      if (!spec) return;
-      const U = (wind[0] ?? 0) / 3.6, V = (wind[1] ?? 0) / 3.6;
-      const lv = thermo?.levels ?? [];
-      const N = buoyancyFrequency(lv.map(l => l.zM), lv.map(l => l.tC), thermo?.groundM ?? meanM);
-      const key = `${Math.round(U / 0.7)},${Math.round(V / 0.7)},${Math.round(N * 2000)}`;
-      if (key === lastKey) return;
-      lastKey = key;
-      // 막힘: 산 꼭대기 쪽 h_eff = U/N 만 넘어감(나눔 유선) — 선형 η 를 그 비율로 줄임.
-      const sp = Math.hypot(U, V), block = peakM > 1 ? Math.min(1, sp / N / peakM) : 1;
-      const eta = waveEtaAtHeights(spec, U, V, N, WAVE_Z_M);
-      for (let i = 0; i < n * n; i++) for (let c = 0; c < 4; c++) half[i * 4 + c] = DataUtils.toHalfFloat(Math.max(-4000, Math.min(4000, eta[c][i] * block)));
-      tex.needsUpdate = true;
-      (globalThis as { __twave?: unknown }).__twave = { U, V, N, spanKm: uniforms.uWaveSpanKm.value, meanM, peakM, block, etaMaxM: eta.map(e => Math.round(e.reduce((m, x) => Math.max(m, Math.abs(x)), 0) * block)) };   // 하네스 진단
-      uniforms.uWaveTex.value = tex;
-      uniforms.uWaveOn.value = 1;
+    tick(windLow, windMid, thermo) {
+      update(windLow, windMid, thermo);
+      const ch = uniforms.uWaveOn.value !== reportedOn;
+      reportedOn = uniforms.uWaveOn.value;
+      return ch;
     },
     dispose() { tex.dispose(); spec = null; pendingDem = null; },
   };
+  function update(lo: readonly number[], mid: readonly number[], thermo: ThermoInput | undefined) {
+    if (!enabled) return;
+    if (demDirty) build();
+    if (!spec) return;
+    // 산을 넘는 바람: 산 높이 절반(평균 지형 + 꼭대기/2) 고도에서 850(≈1.5 km) → 600 hPa(≈4.2 km) 사이 보간.
+    const t = Math.max(0, Math.min(1, ((meanM + peakM / 2) / 1000 - 1.5) / 2.7));
+    const U = ((lo[0] ?? 0) + ((mid[0] ?? 0) - (lo[0] ?? 0)) * t) / 3.6, V = ((lo[1] ?? 0) + ((mid[1] ?? 0) - (lo[1] ?? 0)) * t) / 3.6;
+    const lv = thermo?.levels ?? [];
+    const N = buoyancyFrequency(lv.map(l => l.zM), lv.map(l => l.tC), thermo?.groundM ?? meanM);
+    const key = `${Math.round(U / 0.7)},${Math.round(V / 0.7)},${Math.round(N * 2000)}`;
+    if (key === lastKey) return;
+    lastKey = key;
+    // 막힘: 산 꼭대기 쪽 h_eff = U/N 만 넘어감(나눔 유선) — 선형 η 를 그 비율로 줄임.
+    const sp = Math.hypot(U, V), block = peakM > 1 ? Math.min(1, sp / N / peakM) : 1;
+    const eta = waveEtaAtHeights(spec, U, V, N, WAVE_Z_M);
+    for (let i = 0; i < n * n; i++) for (let c = 0; c < 4; c++) half[i * 4 + c] = DataUtils.toHalfFloat(Math.max(-4000, Math.min(4000, eta[c][i] * block)));
+    tex.needsUpdate = true;
+    (globalThis as { __twave?: unknown }).__twave = { U, V, N, spanKm: uniforms.uWaveSpanKm.value, meanM, peakM, block, etaMaxM: eta.map(e => Math.round(e.reduce((m, x) => Math.max(m, Math.abs(x)), 0) * block)) };   // 하네스 진단
+    uniforms.uWaveTex.value = tex;
+    uniforms.uWaveOn.value = 1;
+  }
 }

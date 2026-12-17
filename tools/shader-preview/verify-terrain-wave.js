@@ -111,11 +111,11 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
     ok(edge < 1e-9 && Math.abs(peak - (1800 - mean)) < 60, `테이퍼: 가장자리 ${edge.toExponential(1)} · 평균 ${mean.toFixed(0)} m · 꼭대기(평균 위) ${peak.toFixed(0)} m`);
     const fld = F.createTerrainWaveField(); fld.setEnabled(true); fld.setDem(patch, {});
     const half = () => { const d = fld.uniforms.uWaveTex.value.image.data; let mx = 0; for (let i = 1; i < d.length; i += 4) mx = Math.max(mx, Math.abs(halfToFloat(d[i]))); return mx; };
-    fld.tick([54, 0], { levels: [] });   // 서풍 15 m/s
+    fld.tick([54, 0], [0, 0], { levels: [] });   // 서풍 15 m/s
     const on1 = fld.uniforms.uWaveOn.value, eta15 = half(), ver = fld.uniforms.uWaveTex.value.version;
-    fld.tick([53.8, 0.1], { levels: [] });
+    fld.tick([53.8, 0.1], [0, 0], { levels: [] });
     const same = fld.uniforms.uWaveTex.value.version === ver;
-    fld.tick([0, 0], { levels: [] });
+    fld.tick([0, 0], [0, 0], { levels: [] });
     const calm = half();
     ok(on1 === 1 && eta15 > 300 && eta15 < 2000 && same && calm < 1, `서풍 15 m/s: 1.5 km 높이 최대 |η| ${eta15.toFixed(0)} m · 같은 바람 다시 안 계산 ${same} · 무풍(막힘) ${calm.toFixed(1)} m`);
     fld.setEnabled(false); ok(fld.uniforms.uWaveOn.value === 0, '끄면 uWaveOn = 0(셰이더 옛 항 그대로)');

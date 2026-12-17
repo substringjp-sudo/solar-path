@@ -775,7 +775,7 @@ export function runVolStage2(c: VolC2) {
     fillBandWind('low', uFrame.windLow);
     fillBandWind('mid', uFrame.windMid);
     fillBandWind('high', uFrame.windHigh);
-    const tm = thermoMoistureOf(vst.lastInput.thermo); terrainWave.tick(uFrame.windLow, vst.lastInput.thermo);
+    const tm = thermoMoistureOf(vst.lastInput.thermo); if (terrainWave.tick(uFrame.windLow, uFrame.windMid, vst.lastInput.thermo)) { gpuWeatherSim.reset(); gpuCloudGrowthSim.reset(); } (globalThis as { __twaveSim?: unknown }).__twaveSim = { simActive: gpuWeatherSim.active, macroMode: opt.macro, rh: tm.moisture, n: vst.macro.n };
     const simTex = gpuWeatherSim.step(renderer, {
       nwpPairTex: pairTex,
       nwpMix: mix,
