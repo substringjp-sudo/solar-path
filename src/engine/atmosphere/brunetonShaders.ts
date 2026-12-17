@@ -1,4 +1,4 @@
-import { BRUNETON_AERIAL_CLIP_GLSL } from './brunetonAerialClipGlsl';
+import { BRUNETON_AERIAL_CLIP_GLSL, BRUNETON_AERIAL_STABLE_GLSL } from './brunetonAerialClipGlsl';
 /**
  * brunetonShaders.ts — 자체 구현 Bruneton (2017) 대기 산란 GLSL 셰이더 코어 및 사전계산(LUT) 셰이더 6종.
  * 외부 @takram/three-atmosphere/shaders/bruneton 없이 독립 동작합니다.
@@ -503,7 +503,7 @@ ${BRUNETON_AERIAL_CLIP_GLSL}RadianceSpectrum GetSkyRadianceToPointInternal(
   );
 }
 
-IrradianceSpectrum GetSunAndSkyIrradianceInternal(
+${BRUNETON_AERIAL_STABLE_GLSL}IrradianceSpectrum GetSunAndSkyIrradianceInternal(
   const in AtmosphereParameters atmosphere,
   const in TransmittanceTexture transmittance_texture,
   const in IrradianceTexture irradiance_texture,
@@ -536,7 +536,7 @@ Luminance3 GetSkyRadianceToPoint(
   Position camera, Position point, Length shadow_length,
   Direction sun_direction, out DimensionlessSpectrum transmittance
 ) {
-  return GetSkyRadianceToPointInternal(
+  return GetSkyRadianceToPointStable(   // 짧은 수평 경로 보정(brunetonAerialClipGlsl)
     ATMOSPHERE, transmittance_texture, scattering_texture, single_mie_scattering_texture,
     camera, point, shadow_length, sun_direction, transmittance
   ) * SKY_SPECTRAL_RADIANCE_TO_LUMINANCE;
