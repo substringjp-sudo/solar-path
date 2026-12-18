@@ -40,7 +40,8 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
   }
 
   // 상층 구름의 3D 하층 투영 그림자 (해석적 상층 교차 탭, 단일 층 장면에서는 비용 0)
-  if (muSun > 0.03) {
+  // 옛 muSun > 0.03(1.7°) 컷은 해질녘 상층 그늘을 한 번에 지웠음 — 구름 높이(≤ 8 km)의 지평선 내림각(−2.9°) 아래만 건너뜀(그곳은 직달 0).
+  if (muSun > -0.05) {
     float invTileM = 1.0 / max(uTileM, 500.0);
     float invExtKm = 1.0 / max(uMacroExtentM * 0.001, 1.0);
     for (int k = 0; k < 4; k++) {

@@ -111,10 +111,9 @@ export function cloudTransmittanceAt(
   input: CloudShadowInput,
 ): number {
   const { samples, azSteps, elevs, sunAltDeg, sunAzDeg, tauFor } = input;
-  // 해가 지평선 아래면 직달이 없습니다 — 그늘을 논할 것도 없습니다.
-  if (sunAltDeg <= 0.5) return 1;
-
-  const tanAlt = Math.tan(sunAltDeg * D2R);
+  // 해가 지평선 근처·아래여도 무늬를 끄지 않습니다(옛 0.5° 컷은 해질녘 땅 위 구름 그늘을 한 번에 지웠음).
+  // 직달 0 은 지형 셰이더의 해 원반 가시도(sunDiscUp)가 맡고, 여기선 그늘 길이만 낮은 해(≥0.06°)로 묶습니다.
+  const tanAlt = Math.tan(Math.max(sunAltDeg, 0.06) * D2R);
   // ⚠ 씬 규약과 같은 방위 → 지상 방향: 동 = sin A, 남 = −cos A.
   const sunE = Math.sin(sunAzDeg * D2R);
   const sunS = -Math.cos(sunAzDeg * D2R);

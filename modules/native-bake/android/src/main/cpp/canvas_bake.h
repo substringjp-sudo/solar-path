@@ -764,10 +764,10 @@ inline bool canvasCloudShadowMap(
     return (at00 * (1.0 - et) + at01 * et) * (1.0 - at) + (at10 * (1.0 - et) + at11 * et) * at;
   };
 
-  const bool sunLow = sunAltDeg <= 0.5;
-  const double tanAlt = sunLow ? 1.0 : std::tan(sunAltDeg * canvas_detail::kD2R);
-  const double sunE = sunLow ? 0.0 : std::sin(sunAzDeg * canvas_detail::kD2R);
-  const double sunS = sunLow ? 0.0 : -std::cos(sunAzDeg * canvas_detail::kD2R);
+  // JS cloudTransmittanceAt 와 같음: 낮은 해에서도 무늬를 끄지 않고 그늘 길이만 해 0.06° 로 묶습니다(옛 0.5° 컷 제거).
+  const double tanAlt = std::tan(std::max(sunAltDeg, 0.06) * canvas_detail::kD2R);
+  const double sunE = std::sin(sunAzDeg * canvas_detail::kD2R);
+  const double sunS = -std::cos(sunAzDeg * canvas_detail::kD2R);
   const double through[3] = {
     std::exp(-canvas_detail::clampD(tau[0], 0.0, 8.0)),
     std::exp(-canvas_detail::clampD(tau[1], 0.0, 8.0)),
@@ -780,7 +780,6 @@ inline bool canvasCloudShadowMap(
   };
 
   auto transAt = [&](double eastM, double southM) -> double {
-    if (sunLow) return 1.0;
     double t = 1.0;
     for (int L = 0; L < 3; L++) {
       double qe = eastM + sunE * reach[L];

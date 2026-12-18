@@ -361,16 +361,17 @@ mediump vec3 cloudSunHazeT(float hKm, float sinA, vec2 hp) {
   float m1 = exp(-h / 1.5) * ch1;
   float m2 = exp(-h / 3.2) * ch2;
   mediump vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));
+  // 해 원반이 이 점의 지평선(내림각 √(2h/Re)) 위에 남은 몫 — volSunHazeT 와 같음(옛 hPenumbra 는 해 0° 에서 끊겼음).
+  float discVis = smoothstep(-0.00463, 0.00463, asin(clamp(sinA, -1.0, 1.0)) + sqrt(2.0 * h / 7320.0));
+  if (discVis <= 0.0) return vec3(0.0);
   if (sinA < 0.0) {
     float hMin = h - 0.5 * 7320.0 * sinA * sinA;
-    float hPenumbra = smoothstep(0.0, 0.18, hMin);
-    if (hPenumbra <= 0.0) return vec3(0.0);
     float hSafe = max(hMin, 0.02);
     m1 = max(0.0, 2.0 * exp(-hSafe / 1.5) * 87.7 - m1);
     m2 = max(0.0, 2.0 * exp(-hSafe / 3.2) * 60.6 - m2);
-    return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * hPenumbra;
+    return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * discVis;
   }
-  return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0)));
+  return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * discVis;
 }
 
 // Interleaved Gradient Noise + 황금비 시간 오프셋 (STBN 3D 텍스처 불필요)
