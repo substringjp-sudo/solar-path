@@ -348,13 +348,14 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
         </Animated.View>
 
         <Animated.View style={[styles.loadingFooter, { opacity: contentFade }]}>
+          <View style={styles.panelShadow} />
           <View style={styles.glassContainer}>
             <DotProgressBar
               animatedProgress={progressVal}
-              fillColor="#FBBF24"
-              trackColor="rgba(255, 240, 220, 0.22)"
-              dotSize={3.5}
-              gap={2}
+              fillColor="#FFC94D"
+              trackColor="rgba(255, 240, 220, 0.20)"
+              dotSize={5}
+              gap={1}
               rows={2}
             />
             <Text style={styles.preloadStatusText}>{statusLabel}</Text>
@@ -372,6 +373,8 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
     </Animated.View>
   );
 };
+
+const PANEL_STEP = 4;   // 카드 픽셀 그림자 비껴 찍는 폭(dp)
 
 const useStyles = makeStyles(() => ({
   loadingContainer: {
@@ -395,23 +398,28 @@ const useStyles = makeStyles(() => ({
   loadingFooter: {
     alignItems: 'center',
     width: '100%',
-    paddingHorizontal: 36,
-    marginBottom: 40,
+    paddingLeft: 36,
+    paddingRight: 36 + PANEL_STEP,
+    marginBottom: 40 + PANEL_STEP,
+  },
+  // 번지는 그림자 대신 딱딱한 픽셀 그림자(한 칸 비껴 찍은 어두운 판) + 굵은 테두리 — 배경 모자이크 · 제목 글자와 같은 결.
+  panelShadow: {
+    position: 'absolute',
+    left: 36 + PANEL_STEP,
+    right: 36,
+    top: PANEL_STEP,
+    bottom: -PANEL_STEP,
+    backgroundColor: 'rgba(14, 10, 24, 0.62)',
   },
   glassContainer: {
     width: '100%',
-    backgroundColor: 'rgba(20, 16, 30, 0.64)',
+    backgroundColor: 'rgba(30, 22, 48, 0.62)',
     borderRadius: 0,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 236, 210, 0.22)',
+    borderWidth: 2,
+    borderColor: 'rgba(255, 226, 190, 0.38)',
     paddingVertical: 16,
     paddingHorizontal: 18,
     alignItems: 'center',
-    shadowColor: '#0E0A18',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.30,
-    shadowRadius: 10,
-    elevation: 4,
   },
 
   preloadStatusText: {
@@ -428,5 +436,6 @@ const useStyles = makeStyles(() => ({
     fontWeight: '500',
     marginTop: 7,
     letterSpacing: 0.4,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
 }));
