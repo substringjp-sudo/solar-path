@@ -254,21 +254,24 @@ export const FIELD_FRAG_2 = /* glsl */ `
   bool useBakedShade = uBakedShadeValid > 0.5 && uShadow > 0.5 && uDemValid > 0.5 && dem_inside(vGround) > 0.5;
   vec4 bakedHzSample = vec4(0.0);
   vec4 hazeTgt = vec4(-1.0, 0.0, -1.0, 0.0);   // 연무 단일산란의 표적 쪽 그림자(hazeLitWeight): 지형 hz · 무게 · 건물 hz · 무게
-  float sunShadowFade = smoothstep(-0.02, 0.015, uSunAltRad);
+  // 해 원반이 지평선 위에 남은 몫(각반경 0.265°). 옛 그림자 흐림(-1.1°→+0.9°)은 해가 아직 떠 있는 동안 그림자를 지워
+  // 건물·산 그늘의 길·땅이 해질녘에 갑자기 "해 받음"(lit.a)이 되고 → 볼륨 합성의 앞 공기 전방 산란이 해 중심 번짐 막으로 덮었음(2026-12-18 강남 17:12).
+  // 이제 그림자는 해가 떠 있는 내내 그대로, 원반이 지평선 아래로 가면 직달이 0(그늘 1)이 됩니다.
+  float sunDiscUp = smoothstep(-0.00463, 0.00463, uSunAltRad);
   if (useBakedShade && shadowDirectVis > 0.001) {
     bakedHzSample = texture2D(uBakedShadeTex, dem_uv(vGround));
-    if (sunShadowFade > 0.001) {
+    if (sunDiscUp > 0.001) {
       float hzSun = -0.10 + (bakedHzSample.r + bakedHzSample.g) * 0.60;
-      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun) * sunShadowFade;
-      hazeTgt.xy = vec2(hzSun, sunShadowFade);
+      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun);
+      hazeTgt.xy = vec2(hzSun, 1.0);
     }
-  } else if (uShadow > 0.5 && uDemValid > 0.5 && sunShadowFade > 0.001 && shadowDirectVis > 0.001) {
+  } else if (uShadow > 0.5 && uDemValid > 0.5 && sunDiscUp > 0.001 && shadowDirectVis > 0.001) {
     vec2 sunHoriz = vec2(sun.x, sun.z);
     float sl = length(sunHoriz);
     if (sl > 1e-4) {
       float hz = terrainHorizonAngle(vGround, elevF, sunHoriz / sl);
-      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hz) * sunShadowFade;
-      hazeTgt.xy = vec2(hz, sunShadowFade);
+      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hz);
+      hazeTgt.xy = vec2(hz, 1.0);
     }
   }
   // 도심 DEM의 미세 고도 둔덕이 평평한 도로 한가운데에 구불구불한 가짜 언덕 그림자를 드리우지 않도록 억제합니다.
@@ -284,12 +287,13 @@ export const FIELD_FRAG_2 = /* glsl */ `
     bldHzSample = texture2D(uBldShadeTex, bUv);
     bldEdgeFade = 1.0 - smoothstep(0.92, 0.998, max(abs(bUv.x * 2.0 - 1.0), abs(bUv.y * 2.0 - 1.0)));
   }
-  if (hasBldShade && uSunAltRad > 0.002) {
+  if (hasBldShade && sunDiscUp > 0.001) {   // 건물 지평선각 판은 해 -5.5° 까지 구워짐(BuildingField) — 낮은 해에서도 그림자 유지
     float hzBldSun = -0.05 + (bldHzSample.r + bldHzSample.g) * 0.80;
     float bldShade = smoothstep(uSunAltRad - 0.008, uSunAltRad + 0.008, hzBldSun) * bldEdgeFade;
     shade = max(shade, bldShade);
     hazeTgt.zw = vec2(hzBldSun, bldEdgeFade);
   }
+  shade = 1.0 - (1.0 - shade) * sunDiscUp;   // 원반이 지평선 아래면 직달 0
   shade *= shadowDirectVis;
   hazeTgt.yw *= shadowDirectVis;
   // ── 구름이 드리우는 그림자 ──────────────────────────────────────────────

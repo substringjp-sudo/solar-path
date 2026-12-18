@@ -313,10 +313,13 @@ void main() {
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
-  float sunShadowFade = smoothstep(-0.005, 0.025, uSunAltRad);
-  if (ndl > 0.0 && shadowVis > 0.001 && sunShadowFade > 0.001 && moonShare < 0.995) {
-    ndl *= 1.0 - sunShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), max(0.002, uSunAltRad), shadowVis);
+  // 옛 그림자 흐림(-0.3°→+1.4°)은 해가 떠 있는데 이웃 건물 그림자를 지워 해질녘 아래층 벽이 "해 받음"이 됐음 → 앞 공기 번짐(지형 Frag2 와 같은 원인).
+  // 그림자는 해가 떠 있는 내내 그대로, 원반(각반경 0.265°)이 지평선 아래로 가면 직달 0.
+  float sunDiscUp = smoothstep(-0.00463, 0.00463, uSunAltRad);
+  if (ndl > 0.0 && shadowVis > 0.001 && sunDiscUp > 0.001 && moonShare < 0.995) {
+    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), max(0.002, uSunAltRad), shadowVis);
   }
+  ndl *= sunDiscUp;
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));

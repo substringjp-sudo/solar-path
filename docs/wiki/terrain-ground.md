@@ -13,6 +13,8 @@
 - **다시 찾은 자리에서 1~6 km 건물이 사라짐(2026-12-17, 폰 고베 · 부산 동래)**: 원거리 불빛을 디스크 캐시로 깔면 불빛 · 가로등 · 도로만 돌아오고 불빛 타일에서 3D 로 올린 건물(승격 메시)이 빠졌고, 이어 랜드마크 읽기가 `applyFarBuildingLights` 로 빈 타일 + 랜드마크만으로 실루엣 · 불빛을 다시 만들어 캐시분을 덮어씀 → 키 큰 건물 몇 채만 남음. 고침: 승격 메시를 중심 위경도 · 타일 키와 함께 따로 캐시(`farPromotedCache.ts`, 읽을 때 지금 중심으로 옮기고 같은 타일의 랜드마크는 빼서 두 번 안 그림), `mergeBuildings` 가 불빛 타일이 비었으면 이것을 씀(`promotedFarMesh` 로 분리), 캐시 경로에서는 `applyFarBuildingLights` 가 덮어쓰지 않음. 하네스는 디스크 캐시가 없어 늘 네트워크 경로라 재현 안 됐음 — 번들에 메모리 캐시를 꽂고 갔다 돌아오기로 재현 · 확인(docs/evidence/2026-12-17-far-promoted-cache.jpg).
 - 지형이 사라지던 것(앱 내렸다 올림, §100). 건물 · 먼 건물 · 건물 고르기는 샌드박스 계획.
 
+- 해질녘 그림자(2026-12-18): 지형 Frag2 · 건물 MRT 는 해 원반이 떠 있는 동안 산 · 건물 그림자를 그대로 두고, 원반이 지평선 아래로 가면 직달 0(`sunDiscUp = smoothstep(-0.00463, 0.00463, uSunAltRad)`). 옛 그림자 흐림(sunShadowFade · +0.11° 컷)은 해질녘 그늘진 길을 "해 받음"으로 만들어 볼륨 합성 앞 공기에 해 중심 막을 씌웠음.
+
 ## 코드
 `src/utils/` 의 dem · terrain · coastline 계열, `tools/shader-preview/verify-{dem,terrain-*,shore*,coastline,cloud-sea*,ocean-floodfill}.js`.
 
