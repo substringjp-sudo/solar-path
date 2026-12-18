@@ -207,7 +207,16 @@ void main() {
   float alpha = clamp(max(disc, haloAlpha), 0.0, 1.0) * vis;
   if (alpha <= 0.002) discard;
 
-  gl_FragColor = vec4(atm_displayCore(radiance, uSaturation, uSunAltDeg, false), alpha);
+  vec3 dispCol = atm_displayCore(radiance, uSaturation, uSunAltDeg, false);
+  // 태양은 대기(연무·미세먼지) 너머에 있으므로 직달광이 약해져도 하늘보다 어두운 검은 원반이 될 수 없습니다.
+  // 기본은 순수 가산(outAlpha = 0)으로 하늘빛 위에 더해지고, 고배율 줌(uZoomDetail)으로 밝은 광구를 볼 때만
+  // 배경 하늘을 눌러 흑점·주연감광 대비를 유지합니다.
+  float brightEnough = uPeak > 0.0 ? smoothstep(0.5, 2.2, uPeak) : 1.0;
+  float outAlpha = disc * vis * uZoomDetail * brightEnough;
+  vec3 outRgb = dispCol * alpha;
+  if (max(outRgb.r, max(outRgb.g, outRgb.b)) <= 0.0005 && outAlpha <= 0.001) discard;
+
+  gl_FragColor = vec4(outRgb, outAlpha);
 }
 `;
 
@@ -253,6 +262,12 @@ export function createSun(): SunHandle {
     vertexShader: VERT,
     fragmentShader: FRAG,
     transparent: true,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
     depthWrite: false,
     depthTest: true,
     side: THREE.DoubleSide,

@@ -295,9 +295,10 @@ void main() {
 #ifdef TERRAIN_LAMP_OUT
   // 근거리(~1.58km) 가로등 빛 웅덩이 + 원거리(12.5~55km) 빛지도 기반 고밀도 도시 빛알갱이
   {
-    vec2 dgx = clamp(dFdx(vGround), vec2(-8.0), vec2(8.0));
-    vec2 dgy = clamp(dFdy(vGround), vec2(-8.0), vec2(8.0));
-    float pixFar = max(1.0, 0.5 * length(fwidth(vGround)));
+    vec2 gdxFar = dFdx(vGround);
+    vec2 gdyFar = dFdy(vGround);
+    vec2 dgx = clamp(gdxFar, vec2(-8.0), vec2(8.0));
+    vec2 dgy = clamp(gdyFar, vec2(-8.0), vec2(8.0));
     if (uLampGlow < 0.001) discard;
 
     if (vDistM <= 1580.0) {
@@ -347,58 +348,87 @@ void main() {
     LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
     if (hz.alive <= 0.001) discard;
 
-    // 연속 2옥타브 LOD 격자(96m~): 거리가 멀어져도 픽셀 에일리어싱 없이 촘촘한 빛알갱이를 유지
+    // 스침각 비등방(pxV >> pxH) 보정 + 회전·도메인 워프 연속 2옥타브 LOD:
+    // 축 정렬 격자와 깊이 방향 압축으로 원거리 빛이 지평선 평행 가로줄로 정렬되는 현상을 차단합니다.
+    float pxH = max(1.0, length(gdxFar));
+    float pxV = max(1.0, length(gdyFar));
+    float aniso = clamp(pxV / pxH, 1.0, 24.0);
+    float pixEff = sqrt(pxH * min(pxV, pxH * 4.0));
+
     vec2 wG = vGround + uNoiseEyeOffset;
-    float lodC = clamp(log2(max(96.0, pixFar * 1.55)), 6.5, 9.2);
+    vec2 warp = (vec2(
+      tn_noise(wG / 1150.0 + vec2(4.7, 9.2)),
+      tn_noise(wG / 1150.0 + vec2(27.3, 15.8))
+    ) - 0.5) * 240.0;
+    vec2 wCity = wG + warp;
+
+    float lodJitter = (tn_noise(wG / 2200.0 + vec2(11.4, 5.9)) - 0.5) * 0.45;
+    float lodC = clamp(log2(max(64.0, pixEff * 1.45)) + lodJitter, 6.0, 8.8);
     float lodLo = floor(lodC);
     float lodFr = fract(lodC);
     float cell0 = exp2(lodLo);
     float cell1 = cell0 * 2.0;
 
-    // Layer 0 (주 도시 알갱이)
-    vec2 p0 = wG / cell0;
+    // 두 레이어 모두 비축정렬 각도(30°·72°)로 회전 + 시선 방사/접선 비등방 점 반경
+    const mat2 ROT_L0 = mat2(0.866025, -0.5, 0.5, 0.866025);
+    const mat2 ROT_L1 = mat2(0.309017, 0.951057, -0.951057, 0.309017);
+    vec2 rHat = vGround / max(vDistM, 1.0);
+    vec2 tHat = vec2(-rHat.y, rHat.x);
+    float radAniso = clamp(sqrt(aniso), 1.0, 3.0);
+
+    // Layer 0 (30° 회전 주 도시 알갱이)
+    vec2 p0 = (ROT_L0 * wCity) / cell0;
     vec2 id0 = floor(p0);
     vec2 fr0 = fract(p0);
     vec2 h0 = tn_hash2(id0);
     float r0 = tn_hash(id0 + vec2(37.1, 17.9));
     float t0 = tn_hash(id0 + vec2(91.3, 53.7));
-    vec2 pt0 = 0.18 + 0.64 * h0;
-    vec2 d0 = (fr0 - pt0) / 0.22;
-    float d0Sq = dot(d0, d0);
+    vec2 pt0 = 0.16 + 0.68 * h0;
+    vec2 dCell0 = fr0 - pt0;
+    float uT0 = dot(dCell0, ROT_L0 * tHat) / 0.20;
+    float uR0 = dot(dCell0, ROT_L0 * rHat) / (0.20 * radAniso);
+    float d0Sq = uT0 * uT0 + uR0 * uR0;
     float prob0 = clamp(pow(cityL, 0.62) * 1.18, 0.0, 0.96);
     float on0 = step(r0, prob0);
-    float core0 = exp(-d0Sq * mix(8.5, 3.2, hz.hazeAmt)) * on0 * (0.55 + 0.65 * h0.x);
-    float halo0 = exp(-d0Sq * mix(2.2, 0.95, hz.hazeAmt)) * on0 * 0.40;
+    float core0 = exp(-d0Sq * mix(8.0, 3.0, hz.hazeAmt)) * on0 * (0.55 + 0.65 * h0.x);
+    float halo0 = exp(-d0Sq * mix(2.1, 0.95, hz.hazeAmt)) * on0 * 0.40;
 
-    // Layer 1 (회전된 2차 성단·간선 알갱이 — 격자감 완전 제거)
-    vec2 p1 = (TN_ROT * wG) / cell1 + vec2(19.7, 43.1);
+    // Layer 1 (72° 회전 2차 성단·간선 알갱이)
+    vec2 p1 = (ROT_L1 * wCity) / cell1 + vec2(19.7, 43.1);
     vec2 id1 = floor(p1);
     vec2 fr1 = fract(p1);
     vec2 h1 = tn_hash2(id1 + vec2(11.3, 29.7));
     float r1 = tn_hash(id1 + vec2(61.9, 83.1));
     float t1 = tn_hash(id1 + vec2(13.7, 71.3));
-    vec2 pt1 = 0.18 + 0.64 * h1;
-    vec2 d1 = (fr1 - pt1) / 0.24;
-    float d1Sq = dot(d1, d1);
+    vec2 pt1 = 0.16 + 0.68 * h1;
+    vec2 dCell1 = fr1 - pt1;
+    float uT1 = dot(dCell1, ROT_L1 * tHat) / 0.22;
+    float uR1 = dot(dCell1, ROT_L1 * rHat) / (0.22 * radAniso);
+    float d1Sq = uT1 * uT1 + uR1 * uR1;
     float prob1 = clamp(pow(cityL, 0.72) * 0.95, 0.0, 0.90);
     float on1 = step(r1, prob1);
-    float core1 = exp(-d1Sq * mix(7.5, 2.8, hz.hazeAmt)) * on1 * (0.65 + 0.65 * h1.y);
-    float halo1 = exp(-d1Sq * mix(2.0, 0.90, hz.hazeAmt)) * on1 * 0.45;
+    float core1 = exp(-d1Sq * mix(7.2, 2.7, hz.hazeAmt)) * on1 * (0.65 + 0.65 * h1.y);
+    float halo1 = exp(-d1Sq * mix(1.9, 0.90, hz.hazeAmt)) * on1 * 0.45;
 
-    float w0 = 1.0 - lodFr * 0.45;
-    float w1 = 0.55 + lodFr * 0.45;
-    float core = core0 * w0 + core1 * w1;
-    float halo = halo0 * w0 + halo1 * w1;
+    // 완전 연속 크로스페이드(정수 경계 튐 제거) + 극단적 스침각에서 개별 점 에너지를 유기적 빛 웅덩이로 전환
+    float w0 = 1.0 - lodFr;
+    float w1 = lodFr;
+    float sparkleVis = 1.0 / (1.0 + max(0.0, aniso - 2.5) * 0.14);
+    float core = (core0 * w0 + core1 * w1) * 1.35 * sparkleVis;
+    float halo = (halo0 * w0 + halo1 * w1) * 1.30 * mix(0.45, 1.0, sparkleVis);
 
-    // 도심 밀집 구역의 은은한 바닥 빛 웅덩이 (알갱이 사이를 자연스럽게 연결)
-    float bedNoise = 0.65 + 0.55 * tn_noise(wG / 620.0 + vec2(3.1, 7.4));
-    float softBed = pow(cityL, 1.15) * 0.11 * bedNoise;
+    // 도심 밀집 구역의 2옥타브 유기적 바닥 빛 웅덩이 (원거리 성단 결 유지)
+    float bedN0 = tn_noise((ROT_L0 * wCity) / 560.0 + vec2(3.1, 7.4));
+    float bedN1 = tn_noise((ROT_L1 * wCity) / 1450.0 + vec2(17.2, 23.6));
+    float bedNoise = 0.45 + 0.55 * bedN0 + 0.35 * bedN1;
+    float softBed = pow(cityL, 1.05) * 0.12 * bedNoise * mix(1.0, 2.35, 1.0 - sparkleVis);
 
     float tone = mix(t0, t1, step(core0 * w0, core1 * w1));
     vec3 grainTint = lh_lightTint(tone);
+    vec3 bedTint = mix(vec3(1.00, 0.72, 0.40), vec3(1.00, 0.84, 0.58), bedN1);
 
     vec3 directCol = grainTint * (core * mix(1.0, 0.52, hz.hazeAmt) + halo * 0.55) * hz.Tdirect
-                   + vec3(1.00, 0.74, 0.42) * softBed * (0.45 * hz.Tdirect + 0.85 * hz.Tscatter);
+                   + bedTint * softBed * (0.45 * hz.Tdirect + 0.85 * hz.Tscatter);
     vec3 scatterCol = grainTint * (halo * 0.65 + core * 0.25) * hz.Tscatter;
     vec3 finalCol = directCol + scatterCol;
     if (dot(finalCol, vec3(1.0)) <= 0.0008) discard;
