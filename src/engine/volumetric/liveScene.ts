@@ -19,7 +19,7 @@ import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
 import { visibilityFromReports } from '../../utils/weather/metarRing';
 import { assimilateObserverWeather, assimilateMacroRing } from '../../utils/weather/dataAssimilation'; import { assimilateSatRing, satObserverTerms } from '../../utils/weather/satelliteCloud'; import { getSatCloudFor } from '../../utils/weather/satelliteCloudStore';
 import type { VolumetricLayerInput, VolumetricSceneInput } from './volumetricScene';
-import { atmosphericStabilityState, GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt } from './cloudPhysics';
+import { atmosphericStabilityState, effectiveCapeJkg, GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt } from './cloudPhysics';
 import { buildMacroWeatherField } from '../../utils/weather/macroWeatherField';
 import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
@@ -384,7 +384,7 @@ function lowLayerStage(c: C7) {
       // 문턱(54→55% 등)을 넘을 때 단면·조명·결이 튀지 않고 2D 베이스 타일(tileGenus)도 하루 동안 재사용됩니다.
       const coverFrac = clamp(obs.low / 100, 0.05, 1);
       const rainWeight = clamp((obs.precipitation ?? 0) / 0.25, 0, 1);
-      const capeW = obs.capeJkg != null && Number.isFinite(obs.capeJkg) ? smoothStep01(obs.capeJkg, 40, 500) : 0;
+      const effCape = effectiveCapeJkg(obs.capeJkg, obs.cinJkg); const capeW = effCape > 0 ? smoothStep01(effCape, 40, 500) : 0;
       const thickEstM = Number.isFinite(thick) ? thick : (g === 'cu' ? 900 : 650);
       const dayConvFade = smoothStep01(sunAltDeg, -1.5, 2.5);
       const convW = clamp(

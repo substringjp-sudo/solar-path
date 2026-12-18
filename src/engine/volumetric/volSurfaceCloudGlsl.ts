@@ -171,6 +171,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '  vec3 t;',
   '  float shKm = sunBlock * min(distKm, 250.0);',
   '  vec3 inScat = max(GetSkyRadianceToPoint(startP, hit, shKm, sunDirection, t), vec3(0.0));',
+  '  if (moonIrrRatio > 1e-10) { vec3 mSkyE, mT; vec3 mSpec = vec3(1.10, 0.98, 0.84); vec3 mSunE = GetSunAndSkyIrradiance(hit, hitUp, moonDirection, mSkyE) * mSpec; float mVis = smoothstep(-0.045, 0.06, dot(hitUp, moonDirection)); float mHg = mix(0.28, 0.62, smoothstep(-0.2, 0.92, dot(reflDir, normalize(moonDirection)))); cloud += (mSunE * mVis * rimLit * mHg * 0.34 + mSkyE * mSpec * mix(0.20, 0.13, cloudDensity)) * moonIrrRatio; inScat += max(GetSkyRadianceToPoint(startP, hit, 0.0, moonDirection, mT), vec3(0.0)) * (moonIrrRatio * mSpec); }',
   '  return cloud * t + inScat;',
   '}',
 ];
@@ -193,6 +194,7 @@ export const VOL_WATER_BODY_GLINT_GLSL: string[] = [
   '            float sunVisSea = smoothstep(-0.005, 0.02, sunElevSin);',
   '            float nearFade = smoothstep(0.45, 0.08, cosV) * smoothstep(0.04, 0.30, vtKm);',
   '            vec3 glint = vtSun * (vtLit.a * pow(vtCloudEffT, 2.2)) * Fg * pg / (4.0 * cosV) * 0.65 * nearFade * sunVisSea;',
+  '            if (moonIrrRatio > 1e-10) { vec3 nMoon = normalize(moonDirection); float mElSin = dot(vtUp, nMoon); if (mElSin > -0.005) { vec3 mU; vec3 mSunE = GetSunAndSkyIrradiance(vtP, nMoon, nMoon, mU) * (moonIrrRatio * hdrBufGain) * vec3(1.10, 0.98, 0.84); float mClT = farWeatherOn > 0.5 ? volEvalSurfaceCloudTrans(vtP, vtUp, nMoon) : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0); vec3 mHh = normalize(V + nMoon); float mCosN = max(dot(mHh, nGlint), 1e-3); float mTan2 = max(0.0, 1.0 - mCosN * mCosN) / (mCosN * mCosN); float mPg = min(exp(-min(mTan2 / sv, 50.0)) / (3.14159265 * sv * pow(mCosN, 4.0)), 220.0); float mFg = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, mHh), 0.0, 1.0), 5.0); glint += mSunE * pow(mClT, 2.2) * mFg * mPg / (4.0 * cosV) * 0.65 * nearFade * smoothstep(-0.005, 0.02, mElSin); } }',
   '            vtRad = mix(body, refl, F) + glint;',
   '            float foamW = smoothstep(6.5, 14.0, waterWind.z) * smoothstep(0.60, 0.92, waveCrest) / (1.0 + vtKm * 0.45);',
   '            if (foamW > 0.002) { vec3 foamCol = (vtSun * vtSunH * seaDirectSun + vtSky) * (0.58 / 3.14159265); vtRad = mix(vtRad, foamCol, foamW * 0.52); }',

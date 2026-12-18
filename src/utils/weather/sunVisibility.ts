@@ -243,7 +243,17 @@ export const RAYLEIGH_EXT_550_PER_KM = 0.012;
 export function aodFromKoschmieder(visM: number): number {
   return Math.max(0, 3.912 / (visM / 1000) - RAYLEIGH_EXT_550_PER_KM) * HAZE_SCALE_HEIGHT_KM;
 }
-export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[] }): AerosolOptics | null {
+/** 지표 NO₂(청·보라 단파 흡수 → 도심 지평선 갈색 스모그 · ω₀ 저하)와 광화학 O₃ 스모그 광학 보정. */
+function applyTraceGasOptics(aod: number, alpha: number, g: number, omega: number, no2?: number, ozone?: number): AerosolOptics {
+  const no2Ex = no2 != null && Number.isFinite(no2) && no2 > 12 ? no2 - 12 : 0;
+  const o3Ex = ozone != null && Number.isFinite(ozone) && ozone > 80 ? ozone - 80 : 0;
+  if (no2Ex <= 0 && o3Ex <= 0) return { aod, alpha, g, omega };
+  const extraAod = Math.min(0.08, no2Ex * 0.0005) + Math.min(0.05, o3Ex * 0.00025);
+  const nextAlpha = Math.max(0.05, Math.min(1.85, alpha + Math.min(0.30, no2Ex * 0.0032) + Math.min(0.10, o3Ex * 0.0008)));
+  const nextOmega = Math.max(0.80, Math.min(0.995, omega - Math.min(0.06, no2Ex * 0.00065)));
+  return { aod: aod + extraAod, alpha: nextAlpha, g, omega: nextOmega };
+}
+export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[] }): AerosolOptics | null {
   const ok = (v: number | undefined): v is number => v != null && Number.isFinite(v) && v >= 0;
   const hg = hygroscopicGrowth(hazeLayerRh(o));
   let aod: number | null = null;
@@ -288,5 +298,5 @@ export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?:
   const g = clamp(dryG * dryFrac + 0.84 * (1 - dryFrac), 0.55, 0.88);
   const dryOmega = clamp(0.93 + 0.05 * (1 - f) - 0.05 * dustShare, 0.84, 0.985);
   const omega = clamp(dryOmega * dryFrac + 0.995 * (1 - dryFrac), 0.84, 0.995);
-  return { aod, alpha, g, omega };
+  return applyTraceGasOptics(aod, alpha, g, omega, o.no2, o.ozone);
 }

@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { getMoonPosition, getSunPosition } from '../../utils/astronomy/celestial';
-import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
+import { getMoonPositionPrecise, moonOpticalLibrationDeg } from '../../utils/astronomy/moonPosition';
 import { beamAtAltitude, type AtmosphereParams } from '../../utils/weather/atmosphere';
 import { seaHorizonDipDeg } from '../../utils/earth';
 
@@ -15,6 +15,10 @@ import { seaHorizonDipDeg } from '../../utils/earth';
 export const MOON_ANGULAR_RADIUS_DEG = 0.259;
 const MOON_DISTANCE = 490;
 const SUN_DISTANCE_KM = 149_598_000;
+const MOON_MEAN_DIST_KM = 384_400;
+const MOON_RADIUS_KM = 1737.4;
+const EARTH_RADIUS_KM = 6378.14;
+const SUN_RADIUS_KM = 696_340;
 
 const VERT = `
 varying vec2 vUv;
@@ -31,11 +35,16 @@ void main() {
 const FRAG = `
 precision highp float;
 
-uniform vec3  uLightDir;    // 달 원반 로컬 좌표 기준 달→태양 단위벡터 (+X=오른쪽, +Y=위, +Z=관측자 쪽)
-uniform vec3  uColorBright; // 대기 투과·고도 반영 햇빛 면 색 (Additive)
-uniform vec3  uEarthshine;  // 밤 하늘 어두운 면 은은한 지구반사광 (낮에는 0)
-uniform float uEdgeSoft;    // 가장자리 안티앨리어싱 폭
-uniform float uParallactic; // 시차각(rad) — 천정 기준 달 북극 회전
+uniform vec3  uLightDir;      // 달 원반 로컬 좌표 기준 달→태양 단위벡터 (+X=오른쪽, +Y=위, +Z=관측자 쪽)
+uniform vec3  uColorBright;   // 대기 투과·고도 반영 햇빛 면 색 (Additive)
+uniform vec3  uEarthshine;    // 밤 하늘 어두운 면 은은한 지구반사광 (낮에는 0)
+uniform float uEdgeSoft;      // 가장자리 안티앨리어싱 폭
+uniform float uParallactic;   // 시차각(rad) — 천정 기준 달 북극 회전
+uniform vec2  uLibration;     // 광학 칭동(rad) — x=경도 l′, y=위도 b′
+uniform vec2  uEclipseCenter; // 달 원반 단위(반지름=1) 지구 본영 중심 오프셋
+uniform vec3  uEclipseRadii;  // x=본영 반지름, y=반영 반지름, z=월식 근접 활성(0/1)
+uniform sampler2D uMoonTex;   // NASA LRO 1024x512 (RGB=LROC 알베도, A=LOLA 고도)
+uniform float uMoonTexOn;
 uniform sampler2D uCloudAlphaTex;
 uniform float uCloudAlphaOn;
 varying vec2  vUv;
@@ -210,6 +219,31 @@ vec2 lunarSurface(vec3 n) {
   return vec2(albedo, height);
 }
 
+// NASA LRO 정방형 텍스처 샘플 (RGB=LROC 실제 광물 알베도, A=LOLA 정규화 고도)
+vec4 sampleLunarMap(vec3 sn) {
+  float lon = atan(sn.x, sn.z);
+  float lat = asin(clamp(sn.y, -1.0, 1.0));
+  vec2 uv = vec2(0.5 + lon / 6.2831853, 0.5 - lat / 3.14159265);
+  vec4 t = texture2D(uMoonTex, uv);
+  vec3 alb = clamp(t.rgb * 1.48, vec3(0.28), vec3(1.30));
+  float h = clamp((t.a - 0.12549) / 0.87451, 0.0, 1.0);
+  return vec4(alb, h);
+}
+
+float sampleLunarHeight(vec3 sn) {
+  if (uMoonTexOn > 0.5) {
+    return sampleLunarMap(sn).a + (fbm3(sn * 48.0) - 0.5) * 0.045;
+  }
+  return lunarSurface(sn).y;
+}
+
+vec3 applyLibration(vec3 v, vec2 lib) {
+  float cb = cos(lib.y), sb = sin(lib.y);
+  vec3 v1 = vec3(v.x, v.y * cb + v.z * sb, -v.y * sb + v.z * cb);
+  float cl = cos(lib.x), sl = sin(lib.x);
+  return vec3(v1.x * cl + v1.z * sl, v1.y, -v1.x * sl + v1.z * cl);
+}
+
 void main() {
   vec2 st = (vUv - 0.5) * 2.0;
   float r2 = dot(st, st);
@@ -220,20 +254,35 @@ void main() {
   vec3 viewN = vec3(st.x, st.y, z);
   vec3 L = normalize(uLightDir);
 
-  // 시차각 회전 적용 (달 본체 좌표 normal)
+  // 시차각 + 광학 칭동 회전 적용 (월면 고정 좌표 sN, sL)
   float cp = cos(uParallactic);
   float sp = sin(uParallactic);
-  vec3 normal = vec3(viewN.x * cp - viewN.y * sp, viewN.x * sp + viewN.y * cp, viewN.z);
-  vec3 mL = vec3(L.x * cp - L.y * sp, L.x * sp + L.y * cp, L.z);
+  vec3 pN = vec3(viewN.x * cp - viewN.y * sp, viewN.x * sp + viewN.y * cp, viewN.z);
+  vec3 pL = vec3(L.x * cp - L.y * sp, L.x * sp + L.y * cp, L.z);
+  vec3 normal = applyLibration(pN, uLibration);
+  vec3 mL = applyLibration(pL, uLibration);
 
-  // 고해상도 구면 접평면 법선 요철 (줌인 시 미세 크레이터 경사 음영)
-  vec2 surf = lunarSurface(normal);
-  float eps = 0.0045;
+  // 실제 NASA LRO 알베도·LOLA 고도 (로드 전에는 절차적 지형으로 무깜빡임 폴백)
+  vec3 surfAlb;
+  float surfH;
+  if (uMoonTexOn > 0.5) {
+    vec4 lm = sampleLunarMap(normal);
+    surfAlb = lm.rgb;
+    surfH = lm.a + (fbm3(normal * 48.0) - 0.5) * 0.045;
+  } else {
+    vec2 surf = lunarSurface(normal);
+    surfAlb = vec3(surf.x);
+    surfH = surf.y;
+  }
+
+  // 고해상도 구면 접평면 법선 요철 (줌인 시 LOLA 크레이터·산맥 경사 음영)
+  float eps = uMoonTexOn > 0.5 ? 0.0052 : 0.0045;
   vec3 tx = normalize(cross(abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), normal));
   vec3 ty = cross(normal, tx);
-  float hX = lunarSurface(normalize(normal + tx * eps)).y - surf.y;
-  float hY = lunarSurface(normalize(normal + ty * eps)).y - surf.y;
-  vec3 bumpedN = normalize(normal - (tx * (hX / eps) + ty * (hY / eps)) * 0.032);
+  float hX = sampleLunarHeight(normalize(normal + tx * eps)) - surfH;
+  float hY = sampleLunarHeight(normalize(normal + ty * eps)) - surfH;
+  float bumpScale = uMoonTexOn > 0.5 ? 0.042 : 0.032;
+  vec3 bumpedN = normalize(normal - (tx * (hX / eps) + ty * (hY / eps)) * bumpScale);
 
   // 태양 방향 크레이터 자체 그림자 (4-step 높이장 레이마칭, 터미네이터 부근 극대화)
   vec3 lTan = mL - normal * dot(mL, normal);
@@ -244,10 +293,11 @@ void main() {
     vec3 lDirT = lTan / lTanLen;
     float raySlope = sinElev / lTanLen;
     float maxOcc = 0.0;
+    float hGain = uMoonTexOn > 0.5 ? 0.072 : 0.055;
     for (int s = 1; s <= 4; s++) {
       float stepDist = float(s) * 0.011;
-      float hAhead = lunarSurface(normalize(normal + lDirT * stepDist)).y;
-      float occ = (hAhead - surf.y) * 0.055 - raySlope * stepDist;
+      float hAhead = sampleLunarHeight(normalize(normal + lDirT * stepDist));
+      float occ = (hAhead - surfH) * hGain - raySlope * stepDist;
       maxOcc = max(maxOcc, occ);
     }
     selfShadow = 1.0 - smoothstep(0.0, 0.006, maxOcc) * 0.90;
@@ -262,6 +312,19 @@ void main() {
   float opp = 0.80 + 0.24 * smoothstep(0.55, 1.0, max(0.0, L.z));
   float lit = clamp(lommel * opp * termMask * selfShadow, 0.0, 1.22);
 
+  // 월식 지구 그림자 원뿔 투영 (반영 감광 + 본영 구릿빛 블러드문)
+  vec3 eclipseTint = vec3(1.0);
+  if (uEclipseRadii.z > 0.5) {
+    float eDist = length(st - uEclipseCenter);
+    float rUmb = uEclipseRadii.x;
+    float rPen = uEclipseRadii.y;
+    float pen = smoothstep(rUmb, rPen, eDist);
+    float umb = 1.0 - smoothstep(rUmb - 0.11, rUmb + 0.11, eDist);
+    float core = 0.42 + 0.58 * clamp(eDist / max(rUmb, 0.1), 0.0, 1.0);
+    vec3 bloodMoon = vec3(0.115, 0.028, 0.008) * core;
+    eclipseTint = mix(vec3(mix(0.42, 1.0, pen)), bloodMoon, umb);
+  }
+
   // 볼륨 하늘의 구름·지형·건물 불투명도(uCloudAlphaTex.a)에 의한 차폐: 달이 구름이나 지형·건물 앞으로 뚫고 나오지 않게 가립니다.
   float T = 1.0;
   if (uCloudAlphaOn > 0.5) {
@@ -274,8 +337,9 @@ void main() {
   float limb = 0.90 + 0.10 * cosE;
   float alpha = smoothstep(1.0, max(0.84, 1.0 - uEdgeSoft), d) * T;
 
-  vec3 bright = uColorBright * surf.x * lit * limb;
-  vec3 dark = uEarthshine * (0.72 + 0.28 * surf.x) * (1.0 - clamp(lit * 1.2, 0.0, 1.0));
+  vec3 bright = uColorBright * surfAlb * lit * limb * eclipseTint;
+  float esAlb = dot(surfAlb, vec3(0.299, 0.587, 0.114));
+  vec3 dark = uEarthshine * (0.72 + 0.28 * esAlb) * (1.0 - clamp(lit * 1.2, 0.0, 1.0));
   vec3 finalCol = (bright + dark) * alpha;
 
   gl_FragColor = vec4(finalCol, 1.0);
@@ -359,6 +423,11 @@ export function createMoonGroup(): MoonHandle {
       uEarthshine: { value: new THREE.Color(0x090f1d) },
       uEdgeSoft: { value: 0.08 },
       uParallactic: { value: 0 },
+      uLibration: { value: new THREE.Vector2(0, 0) },
+      uEclipseCenter: { value: new THREE.Vector2(10, 10) },
+      uEclipseRadii: { value: new THREE.Vector3(2.6, 4.7, 0) },
+      uMoonTex: { value: null },
+      uMoonTexOn: { value: 0 },
       uCloudAlphaTex: { value: null },
       uCloudAlphaOn: { value: 0 },
     },
@@ -382,6 +451,8 @@ export function createMoonGroup(): MoonHandle {
     group,
     material,
     dispose: () => {
+      const tex = material.uniforms.uMoonTex.value as THREE.Texture | null;
+      tex?.dispose();
       moonGeo.dispose();
       material.dispose();
     },
@@ -420,8 +491,9 @@ export function updateMoonPosition(
 
   group.position.set(x, y, z);
   group.lookAt(0, 0, 0);
-  // 카메라 화각과 1:1 비교 가능한 고정 물리 각반지름(0.259°)
-  group.scale.setScalar(1);
+  // 실제 지구-달 거리에 따른 겉보기 시직경 변화 (근지점 슈퍼문 ~1.08× ↔ 원지점 미니문 ~0.95×)
+  const distKm = Math.max(350_000, Math.min(415_000, rawPos.distance || MOON_MEAN_DIST_KM));
+  group.scale.setScalar(MOON_MEAN_DIST_KM / distKm);
 
   // 달 원반(-4.5° 이하, 고도 상승 시 수평선 낙차 감안) 완전히 지평선 아래로 내려가면 숨김
   group.visible = moonAltDeg > -4.5;
@@ -429,10 +501,40 @@ export function updateMoonPosition(
   const localLight = computeMoonLocalLightDir(date, lat, lng, {
     azimuth: moonAzDeg,
     altitude: moonAltDeg,
-    distanceKm: rawPos.distance,
+    distanceKm: distKm,
   });
   (material.uniforms.uLightDir.value as THREE.Vector3).copy(localLight);
   material.uniforms.uParallactic.value = Number.isFinite(rawPos.parallacticAngle) ? rawPos.parallacticAngle : 0;
+
+  // 광학 칭동(Meeus Ch. 53)
+  const lib = moonOpticalLibrationDeg(date);
+  (material.uniforms.uLibration.value as THREE.Vector2).set((lib.lonDeg * Math.PI) / 180, (lib.latDeg * Math.PI) / 180);
+
+  // 월식 지구 본영·반영 원뿔 투영 (대태양점 8° 이내에서만 활성)
+  const eRadii = material.uniforms.uEclipseRadii.value as THREE.Vector3;
+  if (localLight.z > 0.988) {
+    const sp = getSunPosition(date, lat, lng);
+    const mAltR = (moonAltDeg * Math.PI) / 180, mAzR = (moonAzDeg * Math.PI) / 180;
+    const sAltR = (sp.altitude * Math.PI) / 180, sAzR = (sp.azimuth * Math.PI) / 180;
+    const mDir = new THREE.Vector3(Math.cos(mAltR) * Math.sin(mAzR), Math.sin(mAltR), -Math.cos(mAltR) * Math.cos(mAzR));
+    const shAxis = new THREE.Vector3(-Math.cos(sAltR) * Math.sin(sAzR), -Math.sin(sAltR), Math.cos(sAltR) * Math.cos(sAzR));
+    const cosA = mDir.dot(shAxis);
+    if (cosA > 0.99) {
+      const front = mDir.clone().negate();
+      const wUp = Math.hypot(mDir.x, mDir.z) > 1e-5 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, -1);
+      const right = new THREE.Vector3().crossVectors(wUp, front).normalize();
+      const upDisk = new THREE.Vector3().crossVectors(front, right).normalize();
+      const offKm = shAxis.clone().multiplyScalar(distKm * cosA).addScaledVector(mDir, -distKm);
+      (material.uniforms.uEclipseCenter.value as THREE.Vector2).set(offKm.dot(right) / MOON_RADIUS_KM, offKm.dot(upDisk) / MOON_RADIUS_KM);
+      const rUmb = ((EARTH_RADIUS_KM - distKm * ((SUN_RADIUS_KM - EARTH_RADIUS_KM) / SUN_DISTANCE_KM)) * 1.02) / MOON_RADIUS_KM;
+      const rPen = ((EARTH_RADIUS_KM + distKm * ((SUN_RADIUS_KM + EARTH_RADIUS_KM) / SUN_DISTANCE_KM)) * 1.02) / MOON_RADIUS_KM;
+      eRadii.set(Math.max(0.5, rUmb), Math.max(1.5, rPen), 1);
+    } else {
+      eRadii.z = 0;
+    }
+  } else {
+    eRadii.z = 0;
+  }
 
   // FOV 에 맞춘 미세 가장자리 안티앨리어싱 폭 (고배율 줌에서는 선명한 원반 경계 유지)
   if (fovDeg != null && Number.isFinite(fovDeg)) {
@@ -477,4 +579,11 @@ export function setMoonCloudAlpha(handle: MoonHandle, tex: THREE.Texture | null)
   const u = handle.material.uniforms;
   u.uCloudAlphaTex.value = tex;
   u.uCloudAlphaOn.value = tex ? 1 : 0;
+}
+
+/** NASA LRO 달 표면 텍스처(RGB=LROC 알베도, A=LOLA 고도)를 달 셰이더에 연결합니다. */
+export function setMoonSurfaceTexture(handle: MoonHandle, tex: THREE.Texture | null): void {
+  const u = handle.material.uniforms;
+  u.uMoonTex.value = tex;
+  u.uMoonTexOn.value = tex ? 1 : 0;
 }

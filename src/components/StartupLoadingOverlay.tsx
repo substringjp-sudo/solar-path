@@ -21,7 +21,7 @@ import {
   type ImageSourcePropType,
 } from 'react-native';
 import Svg, { Defs, LinearGradient, Pattern, Rect, Stop } from 'react-native-svg';
-import { DotMatrixText } from './ui/DotMatrixText';
+import { JitterTitle } from './ui/JitterTitle';
 import { DotProgressBar } from './ui/DotProgressBar';
 import { LAYER } from '../theme/layers';
 import { makeStyles } from '../theme/useTheme';
@@ -276,11 +276,6 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
   const sunPositionInImage = scaledWidth * sunX;
   const leftOffset = Math.max(screenWidth - scaledWidth, Math.min(0, screenWidth / 2 - sunPositionInImage));
 
-  // 화면 폭에 맞춰 도트 타이틀·서브타이틀 크기 보정 (360dp 기기에서도 여유 있게 수납)
-  // 배경은 3dp 칸 모자이크 + 디더 → 글자도 점 사이를 붙인 굵은 정사각 픽셀(gap 0)로 같은 결을 맞추고, 화면 폭 안에 자동으로 맞춥니다.
-  const titleDotSize = 6;
-  const subDotSize = 2.1;
-  const grainCell = 3;   // SkiaDitherPhoto uCell 과 같은 칸 크기 — 글자도 같은 모자이크 결(지터 · 디더)로
   const textMaxW = screenWidth - 48;
 
   return (
@@ -326,28 +321,8 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
 
       <SafeAreaView style={styles.loadingOverlay}>
         <Animated.View style={[styles.loadingHeader, { opacity: contentFade }]}>
-          <DotMatrixText
-            text="ForeScape"
-            dotSize={titleDotSize}
-            gap={0}
-            letterGapCols={1}
-            maxWidth={textMaxW}
-            grain={grainCell}
-            color="#FBEFDD"
-            glowColor="rgba(22, 16, 40, 0.62)"
-          />
-          <View style={styles.subtitleWrap}>
-            <DotMatrixText
-              text="THE SOLAR & SUNSET TRACKER"
-              dotSize={subDotSize}
-              gap={0}
-              letterGapCols={1}
-              maxWidth={textMaxW}
-              grain={grainCell}
-              color="#FFD9A0"
-              glowColor="rgba(22, 16, 40, 0.62)"
-            />
-          </View>
+          <JitterTitle text="ForeScape" maxWidth={textMaxW} fontSize={46} cellSize={2.5} />
+          <Text style={styles.subtitleText}>THE SOLAR & SUNSET TRACKER</Text>
         </Animated.View>
 
         <Animated.View style={[styles.loadingFooter, { opacity: contentFade }]}>
@@ -395,8 +370,16 @@ const useStyles = makeStyles(() => ({
     marginTop: 48,
     paddingHorizontal: 20,
   },
-  subtitleWrap: {
-    marginTop: 14,
+  subtitleText: {
+    marginTop: 8,
+    color: '#FFE6C2',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 2.4,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    textShadowColor: 'rgba(14, 10, 26, 0.78)',
+    textShadowOffset: { width: 0, height: 1.5 },
+    textShadowRadius: 3,
   },
   loadingFooter: {
     alignItems: 'center',

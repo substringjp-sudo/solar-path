@@ -162,40 +162,31 @@ const VolumetricPerfRow: React.FC = () => {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 500); return () => clearInterval(t); }, []);
   const q = useCelestialStore(s => s.skySettings.volumetricQuality ?? 'medium');
-  const cloudEngine = useCelestialStore(s => s.skySettings.volumetricCloudEngine ?? 'custom');
   const res = useCelestialStore(s => s.skySettings.volumetricRes ?? 0.5);
   const auto = useCelestialStore(s => s.skySettings.volumetricAutoRes ?? true);
-  const flow = useCelestialStore(s => s.skySettings.volumetricFlow ?? true);
-  const flowUv = useCelestialStore(s => s.skySettings.volumetricFlowUv ?? true);
-  const phys = useCelestialStore(s => !!s.skySettings.volumetricPhysics);
-  const physIce = useCelestialStore(s => !!s.skySettings.volumetricPhysicsIce);
-  const macroMode = useCelestialStore(s => s.skySettings.volumetricMacro ?? 1);
-  const morph = useCelestialStore(s => !!s.skySettings.volumetricMorph);
-  const billow = useCelestialStore(s => s.skySettings.volumetricBillow ?? true);
-  const fill = useCelestialStore(s => s.skySettings.volumetricFill ?? true); const satCloud = useCelestialStore(s => !!s.skySettings.volumetricSatCloud);
-  const accSun = useCelestialStore(s => s.skySettings.volumetricAccurateSun ?? true);
-  const lowShadow = useCelestialStore(s => s.skySettings.volumetricLowSunShadow ?? true);
-  const farSun = useCelestialStore(s => s.skySettings.volumetricFarSun ?? true);
-  const sunBake = useCelestialStore(s => s.sunBakePref);
-  const refine = useCelestialStore(s => s.skySettings.volumetricRefine ?? true);
-  const cloudDebug = useCelestialStore(s => s.skySettings.volumetricCloudDebug ?? 0);
-  const diff3d = useCelestialStore(s => s.skySettings.volumetricDiffuse3d ?? true);
   const groundGrain = useCelestialStore(s => s.skySettings.volumetricGroundGrain ?? 1);
   const antiAlias = useCelestialStore(s => s.skySettings.volumetricAntiAlias ?? false);
-  const cloudLife = useCelestialStore(s => s.skySettings.volumetricCloudLife ?? 1);
-  const cloudSpeed = useCelestialStore(s => s.skySettings.volumetricCloudSpeed ?? 1);
   const expoMetered = useCelestialStore(s => (s.skySettings.volumetricExposureMode ?? 'metered') === 'metered');
-  const diagRaw = useCelestialStore(s => !!s.skySettings.diagRawTerrain), hazeGlowDiag = useCelestialStore(s => s.skySettings.hazeGlowDiag ?? 0);
-  const lutAerial = useCelestialStore(s => !!s.skySettings.terrainLutAerial);
-  const lutHazeEng = useCelestialStore(s => !!s.skySettings.terrainLutHazeEngine);
-  const groundShareExp = useCelestialStore(s => !!s.skySettings.groundSharedExposure);
-  const toneChroma = useCelestialStore(s => !!s.skySettings.toneChroma), groundBounceAlbedo = useCelestialStore(s => !!s.skySettings.groundBounceAlbedo), solarSlopeLift = useCelestialStore(s => !!s.skySettings.solarSlopeLift), terrainWaveLift = useCelestialStore(s => !!s.skySettings.terrainWaveLift), cloudEnvTexture = useCelestialStore(s => !!s.skySettings.cloudEnvTexture);
-  const lutSkyEnd = useCelestialStore(s => !!s.skySettings.terrainLutSkyEnd);
+  const billow = useCelestialStore(s => s.skySettings.volumetricBillow ?? true);
+  const fill = useCelestialStore(s => s.skySettings.volumetricFill ?? true);
+  const farSun = useCelestialStore(s => s.skySettings.volumetricFarSun ?? true);
+  const macroMode = useCelestialStore(s => s.skySettings.volumetricMacro ?? 1);
+  const phys = useCelestialStore(s => !!s.skySettings.volumetricPhysics);
+  const cloudSpeed = useCelestialStore(s => s.skySettings.volumetricCloudSpeed ?? 1);
+  const cloudLife = useCelestialStore(s => s.skySettings.volumetricCloudLife ?? 1);
+  const refine = useCelestialStore(s => s.skySettings.volumetricRefine ?? true);
+  const solarSlopeLift = useCelestialStore(s => !!s.skySettings.solarSlopeLift);
+  const terrainWaveLift = useCelestialStore(s => !!s.skySettings.terrainWaveLift);
+  const groundBounceAlbedo = useCelestialStore(s => !!s.skySettings.groundBounceAlbedo);
+  const toneChroma = useCelestialStore(s => !!s.skySettings.toneChroma);
+  const cloudEnvTexture = useCelestialStore(s => !!s.skySettings.cloudEnvTexture);
   const gpuCloudShadow = useCelestialStore(s => !!s.skySettings.gpuCloudShadow);
-  const sheetDiff = useCelestialStore(s => s.skySettings.volumetricSheetDiffuse ?? true);
+  const satCloud = useCelestialStore(s => !!s.skySettings.volumetricSatCloud);
+  const flow = useCelestialStore(s => s.skySettings.volumetricFlow ?? true);
+  const flowUv = useCelestialStore(s => s.skySettings.volumetricFlowUv ?? true);
   const clampIn = useCelestialStore(s => s.skySettings.volumetricClampInscatter ?? true);
   const logMu = useCelestialStore(s => s.skySettings.volumetricIrradianceLogMu ?? true);
-  const camVol = useCelestialStore(s => !!s.skySettings.cameraVolumetric);
+  const hazeGlowDiag = useCelestialStore(s => s.skySettings.hazeGlowDiag ?? 0);
   const set = useCelestialStore.getState().setSkySettings;
   const st = volumetricStats;
   const fps = st.frameMs > 0 ? Math.round(1000 / st.frameMs) : 0;
@@ -205,17 +196,18 @@ const VolumetricPerfRow: React.FC = () => {
       {/* 상태(준비 중·실패)는 위 볼륨 상태 줄이 띄웁니다 — 여기는 동작 중 수치만. */}
       {getVolumetricStatus().phase === 'running' && (
         <Text style={styles.volText} numberOfLines={2}>
-          {`${st.cloudEngine === 'custom' ? '자체2P' : 'Legacy'} · ${fps}fps(${st.frameMs.toFixed(0)}ms) · 구름 ×${st.resScale.toFixed(2)} · 날씨 ${(st.weatherMs / 1000).toFixed(1)}s · 대기 ${(st.atmosMs / 1000).toFixed(0)}s${st.spectral ? '(15파장)' : '(3파장)'} · 텍스처 ${st.cloudSamplers || '?'}/${st.texUnits || '?'}${st.meterLum ? ` · 측광 L${st.meterLum.toFixed(3)} ×${st.meterGain.toFixed(2)}` : ''}`}
+          {`자체2P · ${fps}fps(${st.frameMs.toFixed(0)}ms) · 구름 ×${st.resScale.toFixed(2)} · 날씨 ${(st.weatherMs / 1000).toFixed(1)}s · 대기 ${(st.atmosMs / 1000).toFixed(0)}s${st.spectral ? '(15파장)' : '(3파장)'} · 텍스처 ${st.cloudSamplers || '?'}/${st.texUnits || '?'}${st.meterLum ? ` · 측광 L${st.meterLum.toFixed(3)} ×${st.meterGain.toFixed(2)}` : ''}`}
         </Text>
       )}
-      {/* 품질·해상도 */}
+      {/* 품질 · 해상도 · 렌더 */}
+      <Text style={styles.volSecLabel}>품질 · 해상도</Text>
       <View style={styles.volRow}>
         {(['low', 'medium', 'high'] as const).map(k => (
           <TouchableOpacity key={k} onPress={() => set({ volumetricQuality: k })} style={chip(q === k)}>
             <Text style={styles.volChipText}>{k[0].toUpperCase()}</Text>
           </TouchableOpacity>
         ))}
-        <View style={{ width: 6 }} />
+        <View style={{ width: 4 }} />
         {[0.25, 0.5, 0.75, 1].map(r => (
           <TouchableOpacity key={r} onPress={() => set({ volumetricRes: r })} style={chip(Math.abs(res - r) < 1e-3)}>
             <Text style={styles.volChipText}>{r === 1 ? '1' : r.toString().slice(1)}</Text>
@@ -224,146 +216,100 @@ const VolumetricPerfRow: React.FC = () => {
         <TouchableOpacity onPress={() => set({ volumetricAutoRes: !auto })} style={chip(auto)}>
           <Text style={styles.volChipText}>자동</Text>
         </TouchableOpacity>
-      </View>
-      {/* 켜고 끄는 요소 — 이름은 화면에 보이는 효과로 */}
-      <View style={styles.volRow}>
-        {/* 볼륨 구름 렌더 엔진 전환: Legacy → 자체(2패스) → 자동(모바일=자체) */}
-        <TouchableOpacity
-          onPress={() => set({ volumetricCloudEngine: cloudEngine === 'legacy' ? 'custom' : cloudEngine === 'custom' ? 'auto' : 'legacy' })}
-          style={chip(cloudEngine !== 'legacy')}
-        >
-          <Text style={styles.volChipText}>
-            {cloudEngine === 'custom' ? '구름엔진: 자체(2패스)' : cloudEngine === 'auto' ? '구름엔진: 자동(모바일)' : '구름엔진: Legacy'}
-          </Text>
-        </TouchableOpacity>
-        {/* 뭉게구름 표면 혹 + 촘촘한 해 쪽 추적(docs/WAVE_FIELD_DESIGN.md §8, 기본 켬) */}
-        <TouchableOpacity onPress={() => set({ volumetricBillow: !billow })} style={chip(billow)}>
-          <Text style={styles.volChipText}>뭉게 혹</Text>
-        </TouchableOpacity>
-        {/* 흐린 날 높이별 채우기(파동 장, docs/WAVE_FIELD_DESIGN.md §9, 기본 켬) — 상태 줄 맨 앞에 '채우기' 가 붙으면 쓰는 중 */}
-        <TouchableOpacity onPress={() => set({ volumetricFill: !fill })} style={chip(fill)}>
-          <Text style={styles.volChipText}>흐린 날 채우기</Text>
-        </TouchableOpacity><TouchableOpacity onPress={() => set({ volumetricSatCloud: !satCloud })} style={chip(satCloud)}><Text style={styles.volChipText}>위성 구름(실험)</Text></TouchableOpacity>
-        {/* 해 15° 아래에서 구름 위치마다 햇빛(지구 그림자·붉어짐) — 끄면 관측점 위 한 값 */}
-        <TouchableOpacity onPress={() => set({ volumetricAccurateSun: !accSun })} style={chip(accSun)}>
-          <Text style={styles.volChipText}>위치별 햇빛</Text>
-        </TouchableOpacity>
-        {/* 층 그림자 지도를 해 −4° 까지(끄면 12° 아래 끔). 화면이 검게 깨지면 끄세요 */}
-        <TouchableOpacity onPress={() => set({ volumetricLowSunShadow: !lowShadow })} style={chip(lowShadow)}>
-          <Text style={styles.volChipText}>노을 그림자</Text>
-        </TouchableOpacity>
-        {/* 먼 구름 햇빛 가림(시험, 기본 끔) — 해 10° 아래에서 지평선 너머 구름이 해를 가림 */}
-        <TouchableOpacity onPress={() => set({ volumetricFarSun: !farSun })} style={chip(farSun)}>
-          <Text style={styles.volChipText}>먼 구름 가림</Text>
-        </TouchableOpacity>
-        {/* 해 쪽 두께 미리 굽기(2026-12-02) — 켜짐/꺼짐/자동(Adreno 면 끔). 구름 셰이더를 다시 만들어야 해서 바꾼 뒤 앱 재시작. 폰에서 구름이 하얗게 나오면 끄세요. */}
-        <TouchableOpacity onPress={() => useCelestialStore.getState().setSunBakePref(sunBake === undefined ? true : sunBake === true ? false : undefined)} style={chip(sunBake === true)}>
-          <Text style={styles.volChipText}>{sunBake === undefined ? '굽기 자동' : sunBake ? '굽기 켬(재시작)' : '굽기 끔(재시작)'}</Text>
-        </TouchableOpacity>
-        {/* 구름 속 3차원 확산광(2026-12-02, 기본 켬) — 끄면 이전 빛(해 받는 가장자리만 밝고 속은 고른 회색). 폰 A/B 판정용 */}
-        <TouchableOpacity onPress={() => set({ volumetricDiffuse3d: !diff3d })} style={chip(diff3d)}>
-          <Text style={styles.volChipText}>구름 속 확산</Text>
-        </TouchableOpacity>
-        {/* 지구본 텍스처 로딩 상태(2026-12-02): 계절 · 구름 · 고도 · 수심 · 해안 · 야간 — ✓ 적용 ✗ 읽기 실패 △ 버려짐 … 대기. 누르면 사유를 공유 시트로. 수심 · 해안선 · 계절 · 구름 그림자가 안 보일 때 먼저 볼 것 */}
-        {globeAssetSummary() && (
-          <TouchableOpacity onPress={() => { Share.share({ message: globeAssetDetail() }).catch(() => {}); }} style={styles.volChip}>
-            <Text style={styles.volChipText}>{globeAssetSummary()}</Text>
-          </TouchableOpacity>
-        )}
-        {/* 장면 내보내기 — 지금 장면(입력 · 옵션 · 시선)을 볼륨 하네스 작업 JSON 으로 공유 시트에 냄. 맥북 run-desktop.js 로 폰 화면 재현(2026-11-29). */}
-        <TouchableOpacity onPress={() => { const j = exportSceneJob(); Share.share({ message: j ?? '장면 없음(볼륨 하늘이 아직 안 만들어짐)' }).catch(() => {}); }} style={styles.volChip}>
-          <Text style={styles.volChipText}>장면 내보내기</Text>
-        </TouchableOpacity>
-        {/* 로딩·성능 로그 복사 — 앱 시작부터 지금까지(시작 · 날짜/장소 로딩 · 구름 생성 · 멈춤 감시). */}
-        <TouchableOpacity onPress={() => { copyLoadingLog(); }} style={styles.volChip}>
-          <Text style={styles.volChipText}>로딩 로그 복사</Text>
-        </TouchableOpacity>
-        {/* 구름 빛 진단 보기(기본 끔): 눌러서 0→1→…→5→0. 폰 ↔ 맥북 같은 장면 단계별 비교(위키 cloud-lighting, 2026-11-30) */}
-        <TouchableOpacity onPress={() => set({ volumetricCloudDebug: (cloudDebug + 1) % 11 })} style={chip(cloudDebug > 0)}>
-          <Text style={styles.volChipText}>{['빛 진단 끔', '진단 직사+확산', '진단 하늘빛', '진단 지면반사', '진단 거짓색', '진단 이상값', '진단 패스 자홍', '진단 확산장', '진단 나머지', '진단 행진 원값', '진단 첫 표본'][cloudDebug] ?? '빛 진단'}</Text>
-        </TouchableOpacity>
-        {/* 구름 알갱이 다듬기(표본 누적 + 손 뗀 뒤 최대 2.5초 더 그림) — 끄면 그 전(정착 18 프레임에서 멈춤)과 같음 */}
-        <TouchableOpacity onPress={() => set({ volumetricRefine: !refine })} style={chip(refine)}>
-          <Text style={styles.volChipText}>알갱이 다듬기</Text>
-        </TouchableOpacity>
-        {/* 구름 이동 속도 배율: 1 = 예보 바람 그대로 → 0.5 → 0.25 (눌러서 돌림). 체감이 빠를 때 기본값을 정하려는 시험용 */}
-        <TouchableOpacity onPress={() => set({ volumetricCloudSpeed: cloudSpeed > 0.9 ? 0.5 : cloudSpeed > 0.4 ? 0.25 : 1 })} style={chip(cloudSpeed < 0.99)}>
-          <Text style={styles.volChipText}>{`구름 속도 ×${cloudSpeed}`}</Text>
-        </TouchableOpacity>
-        {/* 구름 수명 배율: 종류별 기본(층 구름은 길게)에 곱함 — 1 → 2 → 4 → 0.5 (눌러서 돌림). 제자리에서 구름이 자라고 사라지는 속도 시험용 */}
-        <TouchableOpacity onPress={() => set({ volumetricCloudLife: cloudLife < 0.9 ? 1 : cloudLife < 1.5 ? 2 : cloudLife < 3 ? 4 : 0.5 })} style={chip(cloudLife !== 1)}>
-          <Text style={styles.volChipText}>{`구름 수명 ×${cloudLife}`}</Text>
-        </TouchableOpacity>
-        {/* 노출 방식(시뮬레이션): 켬 = 화면 평균 휘도 측광(기본), 끔 = 해 고도 표만(옛 방식). 샌드박스는 수동 고정이라 무관 */}
-        <TouchableOpacity onPress={() => set({ volumetricExposureMode: expoMetered ? 'table' : 'metered' })} style={chip(expoMetered)}>
-          <Text style={styles.volChipText}>노출 측광</Text>
-        </TouchableOpacity>
-        {/* 땅 알갱이(실험, 기본 끔): 땅 · 건물 윤곽을 구름 해상도 칸마다 확률적 위치 표본으로 */}
         <TouchableOpacity onPress={() => set({ volumetricGroundGrain: groundGrain > 0 ? 0 : 1 })} style={chip(groundGrain > 0)}>
           <Text style={styles.volChipText}>땅 알갱이</Text>
         </TouchableOpacity>
-        {/* 경량 FXAA 안티앨리어싱 */}
         <TouchableOpacity onPress={() => set({ volumetricAntiAlias: !antiAlias })} style={chip(antiAlias)}>
           <Text style={styles.volChipText}>안티앨리어싱</Text>
         </TouchableOpacity>
-        {/* 진단: 대기를 입히지 못한 원래 지형 화소를 분홍으로(기본 끔) */}
-        <TouchableOpacity onPress={() => set({ diagRawTerrain: !diagRaw })} style={chip(diagRaw)}>
-          <Text style={styles.volChipText}>지형 대기 진단</Text>
-        </TouchableOpacity>{/* 진단: 해질녘 지형·건물 위 해 번짐 — 누를 때마다 원인 후보 항을 하나씩 끔 · 7 NaN 자홍 · 8 지형 판정(기본 0 = 끔) */}<TouchableOpacity onPress={() => set({ hazeGlowDiag: (hazeGlowDiag + 1) % 9 })} style={chip(hazeGlowDiag > 0)}><Text style={styles.volChipText}>번짐 진단 {['끔', '1 연무직사', '2 지형앞산란', '3 지평선강조', '4 구름안개', '5 1~4 모두', '6 밤지면광', '7 NaN 자홍', '8 지형 초록'][hazeGlowDiag]}</Text></TouchableOpacity>
-        {/* 실험: 지형·바다·먼 수평선·건물 공기원근을 하늘·구름과 같은 대기 LUT 로(기본 끔, A/B) */}
-        <TouchableOpacity onPress={() => set({ terrainLutAerial: !lutAerial })} style={chip(lutAerial)}>
-          <Text style={styles.volChipText}>지면 LUT 공기원근</Text>
+        <TouchableOpacity onPress={() => set({ volumetricExposureMode: expoMetered ? 'table' : 'metered' })} style={chip(expoMetered)}>
+          <Text style={styles.volChipText}>노출 측광</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ terrainLutSkyEnd: !lutSkyEnd })} style={chip(lutSkyEnd)}>
-          <Text style={styles.volChipText}>지형 끝색 LUT 하늘</Text>
+      </View>
+
+      {/* 구름 렌더 */}
+      <Text style={styles.volSecLabel}>구름</Text>
+      <View style={styles.volRow}>
+        <TouchableOpacity onPress={() => set({ volumetricBillow: !billow })} style={chip(billow)}>
+          <Text style={styles.volChipText}>뭉게 혹</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ terrainLutHazeEngine: !lutHazeEng })} style={chip(lutHazeEng)}>
-          <Text style={styles.volChipText}>지면 연무 엔진 기준</Text>
+        <TouchableOpacity onPress={() => set({ volumetricFill: !fill })} style={chip(fill)}>
+          <Text style={styles.volChipText}>흐린 날 채우기</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ groundSharedExposure: !groundShareExp })} style={chip(groundShareExp)}>
-          <Text style={styles.volChipText}>지면 노출 하늘과 공유</Text>
+        <TouchableOpacity onPress={() => set({ volumetricFarSun: !farSun })} style={chip(farSun)}>
+          <Text style={styles.volChipText}>먼 구름 가림</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ toneChroma: !toneChroma })} style={chip(toneChroma)}><Text style={styles.volChipText}>채도 보존 톤(노을 해 곁)</Text></TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ groundBounceAlbedo: !groundBounceAlbedo })} style={chip(groundBounceAlbedo)}><Text style={styles.volChipText}>구름 밑면 지표 반사(적설·생물군계)</Text></TouchableOpacity><TouchableOpacity onPress={() => set({ solarSlopeLift: !solarSlopeLift })} style={chip(solarSlopeLift)}><Text style={styles.volChipText}>햇빛 사면 상승(산 적운)</Text></TouchableOpacity><TouchableOpacity onPress={() => set({ terrainWaveLift: !terrainWaveLift })} style={chip(terrainWaveLift)}><Text style={styles.volChipText}>지형 산악파(실험)</Text></TouchableOpacity><TouchableOpacity onPress={() => set({ cloudEnvTexture: !cloudEnvTexture })} style={chip(cloudEnvTexture)}><Text style={styles.volChipText}>구름 환경 질감(실험)</Text></TouchableOpacity>
-        {/* 실험: 땅 구름 그림자를 GPU 매크로 운량장에서(기본 끔) */}
-        <TouchableOpacity onPress={() => set({ gpuCloudShadow: !gpuCloudShadow })} style={chip(gpuCloudShadow)}>
-          <Text style={styles.volChipText}>땅 구름그림자 GPU</Text>
-        </TouchableOpacity>
-        {/* 판 구름·흐린 날 채우기에 구름을 뚫고 흩어져 내려오는 햇빛(두-흐름, 기본 켬) */}
-        <TouchableOpacity onPress={() => set({ volumetricSheetDiffuse: !sheetDiff })} style={chip(sheetDiff)}>
-          <Text style={styles.volChipText}>흐린 날 밝기</Text>
-        </TouchableOpacity>
-        {/* §156 고리 예보 운량 격자 — 0 끔 · 1 격자 · 2 격자+잡음 */}
         <TouchableOpacity onPress={() => set({ volumetricMacro: ((macroMode + 1) % 3) as 0 | 1 | 2 })} style={chip(macroMode > 0)}>
           <Text style={styles.volChipText}>{`운량 격자 ${macroMode}`}</Text>
         </TouchableOpacity>
-        {/* §136 구름 미세물리(종류별 소광·응결 밑면) · 얼음 무리 */}
         <TouchableOpacity onPress={() => set({ volumetricPhysics: !phys })} style={chip(phys)}>
           <Text style={styles.volChipText}>물리 밀도</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ volumetricPhysicsIce: !physIce })} style={chip(phys && physIce)}>
-          <Text style={styles.volChipText}>얼음 무리</Text>
+        <TouchableOpacity onPress={() => set({ volumetricCloudSpeed: cloudSpeed > 0.9 ? 0.5 : cloudSpeed > 0.4 ? 0.25 : 1 })} style={chip(cloudSpeed < 0.99)}>
+          <Text style={styles.volChipText}>{`구름 속도 ×${cloudSpeed}`}</Text>
         </TouchableOpacity>
-        {/* §130 흐름 모형 · §(morph) 연속 형태 — 둘 다 구름을 단순하게 만들어 기본 끔 */}
+        <TouchableOpacity onPress={() => set({ volumetricCloudLife: cloudLife < 0.9 ? 1 : cloudLife < 1.5 ? 2 : cloudLife < 3 ? 4 : 0.5 })} style={chip(cloudLife !== 1)}>
+          <Text style={styles.volChipText}>{`구름 수명 ×${cloudLife}`}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ volumetricRefine: !refine })} style={chip(refine)}>
+          <Text style={styles.volChipText}>알갱이 다듬기</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* 실험 (지형 · 조건부) */}
+      <Text style={styles.volSecLabel}>실험 (지형 · 조건부)</Text>
+      <View style={styles.volRow}>
+        <TouchableOpacity onPress={() => set({ solarSlopeLift: !solarSlopeLift })} style={chip(solarSlopeLift)}>
+          <Text style={styles.volChipText}>햇빛 사면 상승(산)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ terrainWaveLift: !terrainWaveLift })} style={chip(terrainWaveLift)}>
+          <Text style={styles.volChipText}>지형 산악파(산)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ groundBounceAlbedo: !groundBounceAlbedo })} style={chip(groundBounceAlbedo)}>
+          <Text style={styles.volChipText}>지표 반사(설원·사막)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ toneChroma: !toneChroma })} style={chip(toneChroma)}>
+          <Text style={styles.volChipText}>채도 보존 톤(노을)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ cloudEnvTexture: !cloudEnvTexture })} style={chip(cloudEnvTexture)}>
+          <Text style={styles.volChipText}>구름 환경 질감</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ gpuCloudShadow: !gpuCloudShadow })} style={chip(gpuCloudShadow)}>
+          <Text style={styles.volChipText}>땅 구름그림자 GPU</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ volumetricSatCloud: !satCloud })} style={chip(satCloud)}>
+          <Text style={styles.volChipText}>위성 구름</Text>
+        </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ volumetricFlow: !flow })} style={chip(flow)}>
           <Text style={styles.volChipText}>흐름</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ volumetricFlowUv: !flowUv })} style={chip(flowUv)}>
           <Text style={styles.volChipText}>층별 바람</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ volumetricMorph: !morph })} style={chip(morph)}>
-          <Text style={styles.volChipText}>연속 형태</Text>
-        </TouchableOpacity>
-        {/* §178 조명 결함 고침(기본 켬) */}
         <TouchableOpacity onPress={() => set({ volumetricClampInscatter: !clampIn })} style={chip(clampIn)}>
           <Text style={styles.volChipText}>산란 자르기</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ volumetricIrradianceLogMu: !logMu })} style={chip(logMu)}>
           <Text style={styles.volChipText}>박명 조도</Text>
         </TouchableOpacity>
-        {/* §143 촬영 화면 3D 시뮬에도 볼륨 하늘 */}
-        <TouchableOpacity onPress={() => set({ cameraVolumetric: !camVol })} style={chip(camVol)}>
-          <Text style={styles.volChipText}>촬영 화면 볼륨</Text>
+      </View>
+
+      {/* 진단 · 도구 */}
+      <Text style={styles.volSecLabel}>진단 · 도구</Text>
+      <View style={styles.volRow}>
+        <TouchableOpacity onPress={() => set({ hazeGlowDiag: (hazeGlowDiag + 1) % 9 })} style={chip(hazeGlowDiag > 0)}>
+          <Text style={styles.volChipText}>번짐 진단 {['끔', '1 연무직사', '2 지형앞산란', '3 지평선강조', '4 구름안개', '5 1~4 모두', '6 밤지면광', '7 NaN 자홍', '8 지형 초록'][hazeGlowDiag]}</Text>
+        </TouchableOpacity>
+        {globeAssetSummary() && (
+          <TouchableOpacity onPress={() => { Share.share({ message: globeAssetDetail() }).catch(() => {}); }} style={styles.volChip}>
+            <Text style={styles.volChipText}>{globeAssetSummary()}</Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity onPress={() => { const j = exportSceneJob(); Share.share({ message: j ?? '장면 없음(볼륨 하늘이 아직 안 만들어짐)' }).catch(() => {}); }} style={styles.volChip}>
+          <Text style={styles.volChipText}>장면 내보내기</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => { copyLoadingLog(); }} style={styles.volChip}>
+          <Text style={styles.volChipText}>로딩 로그 복사</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -597,7 +543,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 12, fontWeight: '900', color: '#F1F5F9' },
   volBox: { marginBottom: 6, padding: 5, borderRadius: 0, backgroundColor: 'rgba(52,211,153,0.10)' },
   volText: { fontSize: 9, fontWeight: '700', color: '#A7F3D0', fontVariant: ['tabular-nums'] },
-  volRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 4, gap: 3 },
+  volSecLabel: { fontSize: 8, fontWeight: '800', color: '#6EE7B7', marginTop: 5, marginBottom: 1, letterSpacing: 0.4 },
+  volRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 2, gap: 3 },
   volChip: { paddingHorizontal: 4, paddingVertical: 2, borderRadius: 0, backgroundColor: 'rgba(148,163,184,0.18)' },
   volChipOn: { backgroundColor: 'rgba(52,211,153,0.45)' },
   volChipText: { fontSize: 9, fontWeight: '800', color: '#E2E8F0' },

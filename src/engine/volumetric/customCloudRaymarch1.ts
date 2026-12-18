@@ -474,6 +474,28 @@ mediump float sampleCityLight(vec2 planeM) {
   return uCityFallback * exp(-length(relM) / 25000.0);
 }
 
+// 고운량 매크로 구멍 경계 다중스케일 뭉침·찢어짐 파쇄 (매끈한 타원 펀치 구멍 → 뭉친 구름 덩어리 틈·잔 조각)
+mediump float breakCloudHole(vec2 pKm, vec2 kKm, float distK, mediump float ms, mediump float wisp) {
+  if (ms <= 0.002 || ms >= 0.992) return ms;
+  // 고운량(ms가 작을 때: 0.03~0.15)에도 구멍 파쇄가 약해지지 않도록 하한을 낮춤
+  mediump float rimW = smoothstep(0.002, 0.032, ms) * (1.0 - smoothstep(0.86, 0.992, ms));
+  vec2 pos = pKm + kKm;
+  vec2 drift = vec2(distK * 0.014, -distK * 0.011);
+  // 1) 중규모 뭉침(파장 ~10km): 큰 타원 구멍을 불규칙한 갈래·덩어리 틈으로 분할
+  mediump vec4 t1 = textureLod(tNoiseTile, pos * 0.095 + drift * 0.5, 0.0);
+  // 2) 소규모 세포·찢김(파장 ~3.7km, 37° 회전 + 도메인 워프): 가장자리 뭉게 덩어리 및 구멍 안쪽 잔 조각 생성
+  vec2 rotPos = mat2(0.7986, 0.6018, -0.6018, 0.7986) * pos;
+  vec2 warp = (t1.ga - 0.5) * 0.32;
+  mediump vec4 t2 = textureLod(tNoiseTile, rotPos * 0.27 + warp + drift, 0.0);
+  // 3) 미세 실타래·너덜(파장 ~1.4km): 둥근 윤곽 잔여 제거
+  mediump float t3 = textureLod(tNoiseTile, pos * 0.72 - drift * 1.3 + vec2(0.31, 0.67), 0.0).a;
+  // 하·중층은 Voronoi 뭉침(r) 비중을, 상층 권운(wisp)은 섬유질 찢김(a) 비중을 높임
+  mediump float c1 = mix(t1.r, t1.a, 0.42 + 0.38 * wisp);
+  mediump float c2 = mix(t2.r, t2.a, 0.38 + 0.42 * wisp);
+  mediump float clump = (c1 - 0.5) * 0.52 + (c2 - 0.5) * 0.44 + (t3 - 0.5) * 0.26;
+  return clamp(ms + rimW * clump * 0.72, 0.0, 1.0);
+}
+
 // 4층 통합 밀도 평가 (ForeScape Legacy 패치 체인 순서 1:1 일치:
 //   2중 시트 A+B → 장파장 genusLsField → 매크로 LUT 컷 → 세포 cells → 운종 단면 gHs → billow/wave → 3D 침식/카빙 → densityProfile × extUnit)
 mediump float evalCloudDensity(

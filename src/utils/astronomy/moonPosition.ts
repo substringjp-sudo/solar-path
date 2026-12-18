@@ -142,6 +142,30 @@ export function moonSemidiameterDeg(distKm: number): number {
   return Math.asin(1737.4 / distKm) / RAD;
 }
 
+/**
+ * 달의 광학 칭동(Meeus Ch. 53) — 지구에서 본 달 중심(직하점)의 월면 경도 l′(°, 동쪽 +) · 위도 b′(°, 북쪽 +).
+ * 경도 최대 ±7.9°, 위도 최대 ±6.7° 범위로 달의 앞면이 천천히 고개를 끄덕이며 가장자리 지형이 드러납니다.
+ */
+export function moonOpticalLibrationDeg(date: Date): { lonDeg: number; latDeg: number } {
+  const g = moonGeocentric(date);
+  const jd = date.getTime() / 86400000 + 2440587.5 + DELTA_T_S / 86400;
+  const T = (jd - 2451545) / 36525;
+  const T2 = T * T;
+  const omega = wrap360(125.0445479 - 1934.1362891 * T + 0.0020754 * T2);
+  const F = wrap360(93.272095 + 483202.0175233 * T - 0.0036539 * T2);
+  const I = 1.54242 * RAD;
+  const W = (g.lonDeg - omega) * RAD;
+  const bet = g.latDeg * RAD;
+  const A = Math.atan2(
+    Math.sin(W) * Math.cos(bet) * Math.cos(I) - Math.sin(bet) * Math.sin(I),
+    Math.cos(W) * Math.cos(bet),
+  );
+  let lonDeg = ((A / RAD - F) % 360 + 540) % 360 - 180;
+  if (lonDeg < -180) lonDeg += 360;
+  const sinB = Math.max(-1, Math.min(1, -Math.sin(W) * Math.cos(bet) * Math.sin(I) - Math.sin(bet) * Math.cos(I)));
+  return { lonDeg, latDeg: Math.asin(sinB) / RAD };
+}
+
 export interface MoonPositionSunCalcShape {
   /** 남쪽 0, 서쪽 +(라디안) — SunCalc 와 같은 규약. 북쪽 기준 도로는 `azimuth / RAD + 180`. */
   azimuth: number;

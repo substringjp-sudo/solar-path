@@ -209,6 +209,15 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         >
           {place ?? L3(language, '위치', 'Place', '場所')}
         </Text>
+        {isSkyTab && skyHeaderActions?.tempLabel ? (
+          <Text
+            testID="hdr-temp"
+            style={[styles.tempText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]}
+            numberOfLines={1}
+          >
+            {skyHeaderActions.tempLabel}
+          </Text>
+        ) : null}
       </PressScale>
     ) : <View />;
   };
@@ -417,6 +426,7 @@ const useStyles = makeStyles((color) => ({
   barSlotBtn: {
     height: 34,
     minHeight: 34,
+    maxWidth: 164,
     paddingHorizontal: 8,
   },
   cameraAzPill: {
@@ -425,6 +435,7 @@ const useStyles = makeStyles((color) => ({
     paddingRight: 10,
   },
   pillText: { fontSize: 11.5, lineHeight: 14, fontWeight: '700', includeFontPadding: false, color: color.text, flexShrink: 1 },
+  tempText: { fontFamily: monoFont, fontSize: 10.5, lineHeight: 13, fontWeight: '700', opacity: 0.82, includeFontPadding: false, flexShrink: 0 },
   circleBtn: {
     width: TOUCH,
     height: TOUCH,

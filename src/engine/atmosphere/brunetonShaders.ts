@@ -337,7 +337,7 @@ AbstractSpectrum GetScattering(
   Number lerp = tex_coord_x - tex_x;
   vec3 uvw0 = vec3((tex_x + uvwz.y) / Number(SCATTERING_TEXTURE_NU_SIZE), uvwz.z, uvwz.w);
   vec3 uvw1 = vec3((tex_x + 1.0 + uvwz.y) / Number(SCATTERING_TEXTURE_NU_SIZE), uvwz.z, uvwz.w);
-  return AbstractSpectrum(texture(scattering_texture, uvw0) * (1.0 - lerp) + texture(scattering_texture, uvw1) * lerp);
+  return AbstractSpectrum(texture(scattering_texture, uvw0) * (1.0 - lerp) + texture(scattering_texture, uvw1) * lerp) * smoothstep(atmosphere.mu_s_min - 0.06, atmosphere.mu_s_min, mu_s);
 }
 
 vec2 GetIrradianceTextureUvFromRMuS(const in AtmosphereParameters atmosphere, Length r, Number mu_s) {
@@ -381,12 +381,9 @@ IrradianceSpectrum GetCombinedScattering(
   Number lerp = tex_coord_x - tex_x;
   vec3 uvw0 = vec3((tex_x + uvwz.y) / Number(SCATTERING_TEXTURE_NU_SIZE), uvwz.z, uvwz.w);
   vec3 uvw1 = vec3((tex_x + 1.0 + uvwz.y) / Number(SCATTERING_TEXTURE_NU_SIZE), uvwz.z, uvwz.w);
-  IrradianceSpectrum scattering = IrradianceSpectrum(
-    texture(scattering_texture, uvw0) * (1.0 - lerp) + texture(scattering_texture, uvw1) * lerp
-  );
-  single_mie_scattering = IrradianceSpectrum(
-    texture(single_mie_scattering_texture, uvw0) * (1.0 - lerp) + texture(single_mie_scattering_texture, uvw1) * lerp
-  );
+  Number beyond_min_fade = smoothstep(atmosphere.mu_s_min - 0.06, atmosphere.mu_s_min, mu_s);
+  IrradianceSpectrum scattering = IrradianceSpectrum(texture(scattering_texture, uvw0) * (1.0 - lerp) + texture(scattering_texture, uvw1) * lerp) * beyond_min_fade;
+  single_mie_scattering = IrradianceSpectrum(texture(single_mie_scattering_texture, uvw0) * (1.0 - lerp) + texture(single_mie_scattering_texture, uvw1) * lerp) * beyond_min_fade;
   return scattering;
 }
 

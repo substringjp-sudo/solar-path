@@ -77,7 +77,7 @@ mediump vec3 sampleScattering4D(sampler3D tex, float rKm, float mu, float muS, f
   float dSMin = Rt - R;
   float dSMax = H;
   float a = (dS - dSMin) / max(dSMax - dSMin, 1e-4);
-  float muSMin = -0.20791169081775934;
+  float muSMin = -0.3420201433256687;
   float D = max(0.0, -R * muSMin + sqrt(max(0.0, R * R * (muSMin * muSMin - 1.0) + Rt * Rt)));
   float A = (D - dSMin) / max(dSMax - dSMin, 1e-4);
   float uMuS = 0.5 / 32.0 + (clamp(1.0 - a / max(A, 1e-4), 0.0, 1.0) / (1.0 + a)) * (31.0 / 32.0);
@@ -86,7 +86,8 @@ mediump vec3 sampleScattering4D(sampler3D tex, float rKm, float mu, float muS, f
   float lerpX = texCoordX - texX;
   vec3 uv0 = vec3((texX + uMuS) / 8.0, clamp(uMu, 0.004, 0.996), clamp(uR, 0.015, 0.985));
   vec3 uv1 = vec3((min(texX + 1.0, 7.0) + uMuS) / 8.0, clamp(uMu, 0.004, 0.996), clamp(uR, 0.015, 0.985));
-  return mix(texture(tex, uv0).rgb, texture(tex, uv1).rgb, lerpX);
+  float beyondMinFade = smoothstep(muSMin - 0.06, muSMin, muS);
+  return mix(texture(tex, uv0).rgb, texture(tex, uv1).rgb, lerpX) * beyondMinFade;
 }
 
 `;

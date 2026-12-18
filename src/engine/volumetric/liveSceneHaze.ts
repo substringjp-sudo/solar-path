@@ -164,8 +164,12 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
  */
 export const GENUS_LIFE_SCALE: Partial<Record<GenusKey, number>> = { cu: 1, cg: 1, cb: 1, cbanvil: 1, sc: 2.5, ac: 2.5, ci: 2.5, cs: 4, as: 5, st: 6, ns: 6 };
 
-export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number }): HazeInput | undefined {
-  const op = aerosolOpticsFromObs(o) ?? ((o.precipitation ?? 0) >= 0.05 ? { aod: HAZE_BACKGROUND_AOD, alpha: 1.3, g: 0.64, omega: 0.95 } : undefined);
+export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; weatherCode?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number }): HazeInput | undefined {
+  const isRimeFog = o.weatherCode === 48;
+  const isFog = o.weatherCode === 45 || isRimeFog;
+  const fogExtra = isRimeFog ? 0.55 : (isFog ? 0.42 : 0);
+  const fogW = isRimeFog ? 0.85 : (isFog ? 0.75 : 0);
+  const op = aerosolOpticsFromObs(o) ?? (((o.precipitation ?? 0) >= 0.05 || isFog) ? { aod: HAZE_BACKGROUND_AOD, alpha: 1.3, g: 0.64, omega: 0.95 } : undefined);
   if (!op) return undefined;
   const rh = clamp(hazeLayerRh(o) ?? o.humidity ?? 50, 0, 98);
   const precip = Math.max(0, o.precipitation ?? 0);
@@ -187,11 +191,11 @@ export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; 
   const dewSpread = o.t2mC != null && o.td2mC != null && Number.isFinite(o.t2mC - o.td2mC) ? Math.max(0, o.t2mC - o.td2mC) : Infinity;
   const subCloudSat = Math.max(smooth01(rh, 85, 97), Number.isFinite(dewSpread) ? smooth01(2.2 - dewSpread, 0, 1.8) : 0);
   const rainMistExtra = warmRainDrive * (0.18 + 0.34 * clamp(Math.pow(precip, 0.72) / 2.4, 0, 1)) + subCloudSat * (0.04 + 0.14 * warmRainDrive);
-  const hydrometeorW = clamp(coldSnowFrac + 0.85 * warmRainDrive + 0.45 * subCloudSat * warmRainDrive, 0, 1);
-  const extra = Math.max(0, op.aod - HAZE_BACKGROUND_AOD) + snowExtra + rainMistExtra;
+  const hydrometeorW = clamp(coldSnowFrac + 0.85 * warmRainDrive + 0.45 * subCloudSat * warmRainDrive + fogW, 0, 1);
+  const extra = Math.max(0, op.aod - HAZE_BACKGROUND_AOD) + snowExtra + rainMistExtra + fogExtra;
   if (extra < 0.01) return undefined;
   const cap = precip >= 0.05 ? (0.65 + 0.75 * coldSnowFrac + 0.25 * warmRainDrive) : 3;
-  // 빗방울·눈송이·구름 밑 수막(D >> λ)은 기하광학 Mie 산란이므로 파장 의존성(Ångström alpha)이 작아 하늘을 중성 회백색으로 뿌옇게 메웁니다.
+  // 빗방울·눈송이·안개·구름 밑 수막(D >> λ)은 기하광학 Mie 산란이므로 파장 의존성(Ångström alpha)이 작아 하늘을 중성 회백색으로 뿌옇게 메웁니다.
   const alpha = op.alpha * (1 - 0.70 * hydrometeorW) + 0.20 * (0.70 * hydrometeorW);
   const g = op.g + (0.80 - op.g) * (0.65 * hydrometeorW);
   const omega = Math.max(op.omega, 0.98 * hydrometeorW);

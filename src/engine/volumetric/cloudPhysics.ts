@@ -143,19 +143,18 @@ export interface ThermoInput {
   /** 기압면 단면(높이 m 해발 · 기온 °C · 기압 hPa) — 높이 순서 무관 */
   levels?: { zM: number; tC: number; pHPa: number }[];
   // ── §139 뼈대(cloudSkeleton) 입력 — 없으면 대용값(RULER-shape §1.3). ──
-  /** 경계층 높이(m, 지면 위) · CAPE(J/kg) · 영하고도(m, 해발) */
-  pblM?: number;
-  capeJkg?: number;
-  freezingLevelM?: number;
+  /** 경계층 높이(m) · CAPE/CIN(J/kg) · 영하고도(m) · WMO 날씨 코드 */
+  pblM?: number; capeJkg?: number; cinJkg?: number; freezingLevelM?: number; weatherCode?: number;
   /** 기압면 상대습도(높이 m 해발 · %) */
   rhLevels?: { zM: number; rhPct: number }[];
   /** 850 / 600 hPa 바람(동·북, **m/s** — 앱의 km/h 를 liveScene 이 나눔) */
-  windLowMps?: [number, number];
-  windMidMps?: [number, number];
+  windLowMps?: [number, number]; windMidMps?: [number, number];
   /** 시간 강수(mm) · 에어로졸 광학두께(550 nm, 실험 구름 환경 질감 Twomey) */
   precipMm?: number; aod550?: number;
 }
 const fin = (v: number | undefined | null): v is number => typeof v === 'number' && Number.isFinite(v);
+/** CIN(J/kg) 억제를 반영한 실효 CAPE(J/kg): |CIN|≤25 무시, 135에서 ×0.5로 연속 감쇠. */
+export const effectiveCapeJkg = (capeJkg?: number | null, cinJkg?: number | null): number => (!fin(capeJkg) || capeJkg <= 0 ? 0 : capeJkg / (1 + Math.max(0, (fin(cinJkg) ? Math.abs(cinJkg) : 0) - 25) / 110));
 
 /**
  * 해발 zM 의 기온·기압. 단면이 있으면 그 안은 보간(기온 선형, 기압 로그), 밖은 가장 가까운 끝 면에서 6.5 K/km·정역학으로 이어 갑니다
@@ -576,8 +575,8 @@ export function atmosphericStabilityState(input: {
   const lapseInstab = clamp((0.0118 - N) / 0.0075, 0, 1) + (n2 < 0 ? clamp(-n2 / 6e-5, 0, 0.35) : 0);
   // 2) 켈빈–헬름홀츠 시어 불안정 (Ri < 0.85 이고 시어가 유의미할 때)
   const khInstab = (1 - smooth(0.20, 0.85, Ri)) * smooth(0.0012, 0.0045, S);
-  // 3) 대류 불안정 (CAPE: 저층 1.0, 중층 0.72, 상층 0.35 가중)
-  const cape = fin(th?.capeJkg) ? Math.max(0, th!.capeJkg!) : 0;
+  // 3) 대류 불안정 (CIN 억제 반영 실효 CAPE: 저층 1.0, 중층 0.72, 상층 0.35 가중)
+  const cape = effectiveCapeJkg(th?.capeJkg, th?.cinJkg);
   const bandCapeW = input.band === 'low' ? 1.0 : input.band === 'mid' ? 0.72 : 0.35;
   const convInstab = smooth(60, 900, cape) * bandCapeW;
   // 4) 기계적 난류 (풍속 · 돌풍 초과 · 소나기 · 저층 PBL 혼합 깊이)

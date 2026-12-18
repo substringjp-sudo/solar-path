@@ -32,11 +32,14 @@ export interface CloudData {
   t2mC?: number;
   td2mC?: number;
   capeJkg?: number;
+  /** 대류 억제 에너지 CIN(J/kg, Open-Meteo convective_inhibition). 실효 CAPE 감쇠에 사용. */
+  cinJkg?: number;
   freezingLevelM?: number;
   pblM?: number;
-  /** 10 m 돌풍(km/h)·소나기 여부(날씨 코드 80~82·95~99 → 1, 그 밖 0; 보간값 0~1) — 비구름 거칠기(liveScene rainRoughness) 재료 */
+  /** 10 m 돌풍(km/h)·소나기 여부(날씨 코드 80~82·95~99 → 1, 그 밖 0; 보간값 0~1)·원본 WMO 날씨 코드 */
   gustKmh?: number;
   showers?: number;
+  weatherCode?: number;
   /** `THERMO_TEMP_LEVELS` / `THERMO_RH_LEVELS` 순서의 기온(°C)·상대습도(%) */
   profileTempC?: number[];
   profileRhPct?: number[];
@@ -62,6 +65,9 @@ export interface CloudData {
   dust?: number;
   pm25?: number;
   pm10?: number;
+  /** 지표 오존(O₃)·이산화질소(NO₂) 농도(µg/m³, CAMS). */
+  ozone?: number;
+  no2?: number;
   directNormalIrradiance?: number;
   /** 예보 전천 일사(GHI, W/m², 직전 한 시간 평균). 관측점에서만. */
   shortwaveRadiation?: number;
@@ -141,10 +147,12 @@ export interface HourlyCloudData {
   t2mC?: number[];
   td2mC?: number[];
   capeJkg?: number[];
+  cinJkg?: number[];
   freezingLevelM?: number[];
   pblM?: number[];
   gustKmh?: number[];
   showers?: number[];
+  weatherCode?: number[];
   profileTempC?: number[][];
   profileRhPct?: number[][];
   visibility?: number[];
@@ -155,6 +163,8 @@ export interface HourlyCloudData {
   dust?: (number | null)[];
   pm25?: (number | null)[];
   pm10?: (number | null)[];
+  ozone?: (number | null)[];
+  no2?: (number | null)[];
   directNormalIrradiance?: number[];
   /** 예보 전천 일사(GHI, W/m², 직전 한 시간 평균). 관측점에서만. */
   shortwaveRadiation?: number[];
@@ -228,16 +238,18 @@ export interface AirQualityHourly {
   dust: (number | null)[];
   pm25: (number | null)[];
   pm10: (number | null)[];
+  ozone?: (number | null)[];
+  no2?: (number | null)[];
 }
 
 export interface ThermoHourly {
   time: string[];
   /** 지상 2 m 기온·이슬점(°C) */
   t2mC: number[]; td2mC: number[];
-  /** CAPE(J/kg) · 결빙고도(m, 해발) · 경계층 높이(m). 없으면 NaN. */
-  capeJkg: number[]; freezingLevelM: number[]; pblM: number[];
-  /** 10 m 돌풍(km/h) · 소나기 여부(0/1, 날씨 코드에서). 없으면 NaN. */
-  gustKmh: number[]; showers: number[];
+  /** CAPE(J/kg) · CIN(J/kg) · 결빙고도(m, 해발) · 경계층 높이(m). 없으면 NaN. */
+  capeJkg: number[]; cinJkg?: number[]; freezingLevelM: number[]; pblM: number[];
+  /** 10 m 돌풍(km/h) · 소나기 여부(0/1) · 원본 WMO 날씨 코드. 없으면 NaN. */
+  gustKmh: number[]; showers: number[]; weatherCode?: number[];
   /** 모델 적설 깊이(m, snow_depth) 및 시간당 신적설(cm, snowfall). 없으면 NaN. */
   snowDepthM?: number[]; snowfallCm?: number[];
   /** [면 (`THERMO_TEMP_LEVELS` 순서)][시각] 기온(°C) / [면 (`THERMO_RH_LEVELS` 순서)][시각] 상대습도(%). 빈 칸 NaN. */

@@ -14,7 +14,7 @@ import { sharedWeatherCpuCache, textureToWeatherCpuEntry, touchWeatherCpuCache, 
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { cellLanes } from './cloudCells';
 import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
-import type { ThermoInput } from './cloudPhysics'; import { createCloudEnvLanes } from './cloudEnvTexture';
+import { effectiveCapeJkg, type ThermoInput } from './cloudPhysics'; import { createCloudEnvLanes } from './cloudEnvTexture';
 import { flowParam } from './cloudFlowShader';
 import { macroLutVectors, makeMacroTexture, makeMacroTextureFromBytes } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, type MacroSample } from '../../utils/weather/macroField';
@@ -296,8 +296,10 @@ export function runVolStage2(c: VolC2) {
     // 해는 항상 실제 태양 방향을 유지하고, 달 방향과 물리 조도비(rawMoonGain)를 각도 문턱 없이 동시 계산합니다.
     if (opt.moonLight) {
       const obsElevM = vst.lastInput ? Math.max(0, (vst.lastInput.heightM ?? 0) + (vst.lastInput.altitudeM ?? 2)) : 0;
+      let distKm = 384400;
       if (vst.lastInput) {
         const mp = getMoonPositionPrecise(date, vst.lastInput.lat, vst.lastInput.lon, obsElevM);
+        distKm = mp.distance || 384400;
         const mAlt = mp.altitude;
         const mAz = mp.azimuth + Math.PI;
         moonVec.set(
@@ -312,7 +314,11 @@ export function runVolStage2(c: VolC2) {
       const horizonDipDeg = seaHorizonDipDeg(obsElevM);
       const elong = (Math.acos(Math.max(-1, Math.min(1, sun.dot(moonVec)))) * 180) / Math.PI;
       const a = 180 - elong;
-      const rawGain = 2.5e-6 * Math.pow(10, -0.4 * (0.026 * a + 4e-9 * a ** 4));
+      const distScale = Math.pow(384400 / Math.max(350000, distKm), 2);
+      const earthR = (Math.asin(Math.min(1, 6371 / distKm)) * 180) / Math.PI, moonR = (Math.asin(Math.min(1, 1737.4 / distKm)) * 180) / Math.PI;
+      const ruDeg = Math.max(0.1, earthR * 1.02 - 0.267), rpDeg = earthR + 0.267 + moonR;
+      const ecT = Math.max(0, Math.min(1, (a - ruDeg) / Math.max(0.1, rpDeg - ruDeg)));
+      const rawGain = 2.5e-6 * Math.pow(10, -0.4 * (0.026 * a + 4e-9 * a ** 4)) * distScale * (0.004 + 0.996 * ecT * ecT * (3 - 2 * ecT));
       const horT = Math.max(0, Math.min(1, (moonAlt + horizonDipDeg + 1.5) / 1.4));
       const horVis = horT * horT * (3 - 2 * horT);
       const phT = Math.max(0, Math.min(1, (150 - a) / 25));
@@ -455,7 +461,7 @@ export function runVolStage2(c: VolC2) {
     (au.get('cityTerrainIrr')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(artCd * 16.0 * cloudBounce * vst.cityTerrainExpScale * scaleC);
     (au.get('nightAmbientIrr')!.value as Vector3)
-      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * 4.5 * scaleC);
+      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * 6.5 * scaleC);
     const localUplightCd = refArtCd * Math.pow(Math.max(0, cloudLocalScale), 1.35);
     (au.get('cityUplightIrr')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(localUplightCd * 34.0 * cloudBounce * vst.cityTerrainExpScale * scaleC);
@@ -704,7 +710,7 @@ export function runVolStage2(c: VolC2) {
     if (typeof th.precipMm === 'number' && Number.isFinite(th.precipMm) && th.precipMm > 0) {
       moisture = Math.min(1, moisture + Math.min(0.22, th.precipMm * 0.045));
     }
-    const cape = typeof th.capeJkg === 'number' && Number.isFinite(th.capeJkg) ? Math.max(0, th.capeJkg) : 200;
+    const cape = typeof th.capeJkg === 'number' && Number.isFinite(th.capeJkg) ? effectiveCapeJkg(th.capeJkg, th.cinJkg) : 200;
     thermoScratch.moisture = Math.max(0.08, Math.min(1, moisture));
     thermoScratch.instability = Math.max(0, Math.min(1, cape / 1800));
     return thermoScratch;
@@ -1132,8 +1138,8 @@ export function runVolStage2(c: VolC2) {
     ci.groundBounceScale = clouds.groundBounceScale;
     // ── 네이티브 +@ 볼륨 물리 파라미터 갱신 (Zero-GC, 기본 프리셋 호환) ──
     const fx = vst.customFx;
-    let hasCb = false;
-    let hasRainLayer = Boolean(ci.waveOn);
+    const wCode = vst.lastInput.thermo?.weatherCode; const hasThunder = wCode === 95 || wCode === 96 || wCode === 99;
+    let hasCb = hasThunder; let hasRainLayer = Boolean(ci.waveOn) || hasThunder;
     let lowestRainBaseM = 1400;
     let maxCover = 0;
     for (let i = 0; i < 4; i++) {

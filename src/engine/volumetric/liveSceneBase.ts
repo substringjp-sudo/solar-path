@@ -9,7 +9,7 @@ import { DIFFUSE_G, DIFFUSE_K } from './cloudDiffuse';
 import type { MetarObs } from '../../utils/weather/metar';
 import { type AssimilationDiagnostics } from '../../utils/weather/dataAssimilation';
 import type { VolumetricSceneInput } from './volumetricScene';
-import { type ThermoInput } from './cloudPhysics';
+import { effectiveCapeJkg, type ThermoInput } from './cloudPhysics';
 import { clamp } from '../../utils/math';
 
 
@@ -113,7 +113,9 @@ export function deckTauFromGhi(obs: CloudData, date: Date, lat: number, lon: num
 export function rainRoughness(obs: CloudData, windLowKmh: [number, number]): { r: number; conv: number; wind: number; dry: number } {
   const c01 = (v: number) => Math.min(1, Math.max(0, v));
   const fin = (v: number | undefined): v is number => v != null && Number.isFinite(v);
-  const conv = Math.max(fin(obs.capeJkg) ? c01(obs.capeJkg / 600) : 0, fin(obs.showers) && obs.showers >= 0.5 ? 1 : 0);
+  const isThunder = obs.weatherCode === 95 || obs.weatherCode === 96 || obs.weatherCode === 99;
+  const effCape = effectiveCapeJkg(obs.capeJkg, obs.cinJkg);
+  const conv = Math.max(c01(effCape / 600), isThunder || (fin(obs.showers) && obs.showers >= 0.5) ? 1 : 0);
   const gustMs = fin(obs.gustKmh) ? obs.gustKmh / 3.6 : (Math.hypot(windLowKmh[0], windLowKmh[1]) / 3.6) * 1.3;
   const wind = c01((gustMs - 8) / 12);
   const dry = fin(obs.t2mC) && fin(obs.td2mC) ? c01((obs.t2mC - obs.td2mC - 1.5) / 5) : 0;
@@ -171,7 +173,7 @@ export function fillProfileOf(obs: CloudData): { zM: number; cover: number }[] |
   const wetSatW = Math.min(1, Math.max(0, precipW * lowCovW + 0.45 * rhW * lowCovW * precipW));
   // 습윤 종관 강수장(wetSatW -> 1)에서는 대류 불안정(CAPE)이 있어도 층상 비구름 덱이 공존하므로 대류 상한이 연속 확장됩니다.
   const effCapeMax = FILL_RULE.capeMax + 750 * wetSatW;
-  if (obs.capeJkg != null && Number.isFinite(obs.capeJkg) && obs.capeJkg >= effCapeMax) return null;
+  if (effectiveCapeJkg(obs.capeJkg, obs.cinJkg) >= effCapeMax) return null;
   const minPeak = FILL_RULE.peak - (FILL_RULE.peak - FILL_RULE.wetPct) * wetSatW;
   const minWet = Math.max(1, Math.round(FILL_RULE.wetLevels - (FILL_RULE.wetLevels - 1) * wetSatW));
   const peak = Math.max(...lv.map(q => q.c)), wet = lv.filter(q => q.c >= FILL_RULE.wetPct).length;
@@ -238,7 +240,7 @@ export function thermoOf(obs: CloudData, groundM: number): ThermoInput {
   const mps = (u?: number, v?: number): [number, number] | undefined => (u != null && v != null && Number.isFinite(u) && Number.isFinite(v) ? [u / 3.6, v / 3.6] : undefined);
   return {
     groundM, t2mC: obs.t2mC, td2mC: obs.td2mC, levels,
-    pblM: obs.pblM, capeJkg: obs.capeJkg, freezingLevelM: obs.freezingLevelM, rhLevels: rhLevels.length ? rhLevels : undefined,
+    pblM: obs.pblM, capeJkg: obs.capeJkg, cinJkg: obs.cinJkg, freezingLevelM: obs.freezingLevelM, weatherCode: obs.weatherCode, rhLevels: rhLevels.length ? rhLevels : undefined,
     windLowMps: mps(obs.windULow, obs.windVLow), windMidMps: mps(obs.windUMid, obs.windVMid), precipMm: obs.precipitation, aod550: obs.aod550,
   };
 }

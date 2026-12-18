@@ -138,8 +138,8 @@ export class AtmosphereParameters {
 
   /** 평균 지표 알베도 */
   groundAlbedo = new Vector3(0.1, 0.1, 0.1);
-  /** LUT 에 저장할 최소 태양 천정각 코사인 (약 102°, 지평선 아래 12°) */
-  muSMin = Math.cos((102 * Math.PI) / 180);
+  /** LUT 에 저장할 최소 태양 천정각 코사인 (110°, 지평선 아래 20° — 구면 대기 단일산란 한계 -15.9° 및 천문박명 -18° 포함) */
+  muSMin = Math.cos((110 * Math.PI) / 180);
 
   /**
    * 3파장(680·550·440nm) 복사휘도 → 절대 휘도(cd/m²) 환산 상수 (Bruneton demo.cc).

@@ -154,7 +154,7 @@ export const atmosGeneratorCache = new WeakMap<
  * (GL 스레드가 그동안 점유되어 JS 가 기다림). 결과는 부동소수 표 그대로라 복원하면 만든 것과 비트 단위로 같습니다.
  * 이름에 대기 상수 해시가 들어가 상수나 파장 묶음이 바뀌면 새로 만듭니다. spectralAtmosphere.ts 의 계산식을 바꾸면 LUT_CACHE_VERSION 을 올릴 것.
  */
-export const LUT_CACHE_VERSION = 1;
+export const LUT_CACHE_VERSION = 2;
 export const LUT_MAGIC = 0x4c553031; // 'LU01'
 export const LUT_SLOTS = ['transmittanceTexture', 'scatteringTexture', 'irradianceTexture', 'singleMieScatteringTexture', 'higherOrderScatteringTexture'] as const;
 export const LUT_RT_FIELDS = ['transmittanceRenderTarget', 'scatteringRenderTarget', 'irradianceRenderTarget', 'singleMieScatteringRenderTarget', 'higherOrderScatteringRenderTarget'] as const;

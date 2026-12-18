@@ -137,10 +137,17 @@ export const interpolateWeatherAt = (pathData: CloudPathData[], targetMs: number
       t2mC: interpolateOpt(p.hourly.t2mC),
       td2mC: interpolateOpt(p.hourly.td2mC),
       capeJkg: interpolateOpt(p.hourly.capeJkg),
+      cinJkg: interpolateOpt(p.hourly.cinJkg),
       freezingLevelM: interpolateOpt(p.hourly.freezingLevelM),
       pblM: interpolateOpt(p.hourly.pblM),
       gustKmh: interpolateOpt(p.hourly.gustKmh),
       showers: interpolateOpt(p.hourly.showers),
+      weatherCode: (() => {
+        const arr = p.hourly.weatherCode;
+        if (!arr) return undefined;
+        const v = arr[ratio >= 0.5 && i + 1 < times.length ? i + 1 : i];
+        return v != null && Number.isFinite(v) ? v : undefined;
+      })(),
       profileTempC: p.hourly.profileTempC?.map(a => interpolateOpt(a) ?? NaN),
       profileRhPct: p.hourly.profileRhPct?.map(a => interpolateOpt(a) ?? NaN),
       visibility: interpolateOpt(p.hourly.visibility),
@@ -150,6 +157,8 @@ export const interpolateWeatherAt = (pathData: CloudPathData[], targetMs: number
       dust: interpolateOpt(p.hourly.dust as number[] | undefined),
       pm25: interpolateOpt(p.hourly.pm25 as number[] | undefined),
       pm10: interpolateOpt(p.hourly.pm10 as number[] | undefined),
+      ozone: interpolateOpt(p.hourly.ozone as number[] | undefined),
+      no2: interpolateOpt(p.hourly.no2 as number[] | undefined),
       directNormalIrradiance: interpolateOpt(p.hourly.directNormalIrradiance),
       shortwaveRadiation: interpolateOpt(p.hourly.shortwaveRadiation),
       // §160 위성 관측: 두 시각 중 하나가 없으면 보간하지 않고 없음(관측 없는 시각을 지어내지 않음)

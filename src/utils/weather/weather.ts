@@ -481,14 +481,14 @@ export const fetchAirQuality = async (
   const key = `aq_${gridBucket(lat, lon)}_${dateStr}`;
   if (!forceRefresh && airCache.has(key)) return airCache.get(key) ?? null;
   if (!forceRefresh) {
-    const diskHit = await readJsonDiskCache<AirQualityHourly>(`aq_v1_${key}`);
+    const diskHit = await readJsonDiskCache<AirQualityHourly>(`aq_v2_${key}`);
     if (diskHit) {
       airCache.set(key, diskHit);
       return diskHit;
     }
   }
 
-  const aqVars = ['aerosol_optical_depth', 'dust', 'pm2_5', 'pm10'] as const;
+  const aqVars = ['aerosol_optical_depth', 'dust', 'pm2_5', 'pm10', 'ozone', 'nitrogen_dioxide'] as const;
   const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
     `&hourly=${aqVars.join(',')}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${FLATBUFFERS_FORMAT_PARAM}`;
   try {
@@ -507,9 +507,9 @@ export const fetchAirQuality = async (
         const v = Array.isArray(a) ? a[i] : null;
         return typeof v === 'number' && Number.isFinite(v) ? v : null;
       });
-    const out: AirQualityHourly = { time, aod550: col(aod), dust: col(h.dust), pm25: col(h.pm2_5), pm10: col(h.pm10) };
+    const out: AirQualityHourly = { time, aod550: col(aod), dust: col(h.dust), pm25: col(h.pm2_5), pm10: col(h.pm10), ozone: col(h.ozone), no2: col(h.nitrogen_dioxide) };
     airCache.set(key, out);
-    writeJsonDiskCache(`aq_v1_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
+    writeJsonDiskCache(`aq_v2_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
     return out;
   } catch (error) {
     if (__DEV__) console.warn('대기질을 받지 못했습니다. 시정으로 진행합니다:', error);
@@ -530,10 +530,9 @@ export function attachAirQuality(hourly: HourlyCloudData, aq: AirQualityHourly):
     const j = pos.get(t);
     return j === undefined ? null : src[j] ?? null;
   });
-  hourly.aod550 = pick(aq.aod550);
-  hourly.dust = pick(aq.dust);
-  hourly.pm25 = pick(aq.pm25);
-  hourly.pm10 = pick(aq.pm10);
+  hourly.aod550 = pick(aq.aod550); hourly.dust = pick(aq.dust);
+  hourly.pm25 = pick(aq.pm25); hourly.pm10 = pick(aq.pm10);
+  if (aq.ozone) hourly.ozone = pick(aq.ozone); if (aq.no2) hourly.no2 = pick(aq.no2);
 }
 
 /**
@@ -575,7 +574,7 @@ export const fetchThermoProfile = async (
   if (forceRefresh) thermoMiss.delete(key);
   else if (thermoCache.has(key)) return thermoCache.get(key) ?? null;
   if (!forceRefresh) {
-    const diskHit = await readJsonDiskCache<ThermoHourly>(`thermo_v1_${key}`);
+    const diskHit = await readJsonDiskCache<ThermoHourly>(`thermo_v2_${key}`);
     if (diskHit) {
       thermoCache.set(key, diskHit);
       return diskHit;
@@ -588,7 +587,7 @@ export const fetchThermoProfile = async (
   const baseVars = ['temperature_2m', 'dew_point_2m', 'cape', 'freezing_level_height', 'boundary_layer_height', 'wind_gusts_10m', 'weather_code']
     .concat(THERMO_TEMP_ANCHORS.map(p => `temperature_${p}hPa`))
     .concat(THERMO_RH_ANCHORS.map(p => `relative_humidity_${p}hPa`));
-  const varsWithSnowArr = baseVars.concat(['snow_depth', 'snowfall']);
+  const varsWithSnowArr = baseVars.concat(['snow_depth', 'snowfall', 'convective_inhibition']);
   const varsWithSnow = varsWithSnowArr.join(',');
   const varsNoSnow = baseVars.join(',');
   // §163 자료원 해석기 — 관측점 요청은 모델 미지정(best_match) 그대로, base URL 만 forecast / historical / archive.
@@ -622,21 +621,21 @@ export const fetchThermoProfile = async (
       const v = (h[k] as (number | null)[] | undefined)?.[i];
       return typeof v === 'number' && Number.isFinite(v) ? v : NaN;
     });
+    const wc = col('weather_code');
     const out: ThermoHourly = {
       time,
       t2mC: col('temperature_2m'), td2mC: col('dew_point_2m'),
-      capeJkg: col('cape'), freezingLevelM: col('freezing_level_height'), pblM: col('boundary_layer_height'),
-      gustKmh: col('wind_gusts_10m'),
-      showers: col('weather_code').map(c => (Number.isFinite(c) ? ([80, 81, 82, 85, 86, 95, 96, 99].includes(c) ? 1 : 0) : NaN)),
-      snowDepthM: col('snow_depth'),
-      snowfallCm: col('snowfall'),
+      capeJkg: col('cape'), cinJkg: col('convective_inhibition'), freezingLevelM: col('freezing_level_height'), pblM: col('boundary_layer_height'),
+      gustKmh: col('wind_gusts_10m'), weatherCode: wc,
+      showers: wc.map(c => (Number.isFinite(c) ? ([80, 81, 82, 85, 86, 95, 96, 99].includes(c) ? 1 : 0) : NaN)),
+      snowDepthM: col('snow_depth'), snowfallCm: col('snowfall'),
       profileTempC: THERMO_TEMP_LEVELS.map(p => col(`temperature_${p}hPa`)),
       profileRhPct: THERMO_RH_LEVELS.map(p => col(`relative_humidity_${p}hPa`)),
     };
     // 값이 하나도 없으면(지원하지 않는 모델·기간) 없는 것으로 캐시합니다.
     if (!out.t2mC.some(Number.isFinite) && !out.profileTempC.some(a => a.some(Number.isFinite))) throw new Error('no values');
     thermoCache.set(key, out);
-    writeJsonDiskCache(`thermo_v1_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
+    writeJsonDiskCache(`thermo_v2_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
     return out;
   } catch (error) {
     // 열역학은 있으면 좋은 재료입니다 — 없다고 하늘을 못 그리지 않습니다(소비자는 예전 상수로 진행).
@@ -654,13 +653,11 @@ export function attachThermo(hourly: HourlyCloudData, t: ThermoHourly): void {
   const pos = new Map<string, number>();
   if (!same) t.time.forEach((x, i) => pos.set(x, i));
   const pick = (src: number[]): number[] => same ? src : hourly.time.map(x => { const j = pos.get(x); return j === undefined ? NaN : src[j]; });
-  hourly.t2mC = pick(t.t2mC);
-  hourly.td2mC = pick(t.td2mC);
-  hourly.capeJkg = pick(t.capeJkg);
-  hourly.freezingLevelM = pick(t.freezingLevelM);
-  hourly.pblM = pick(t.pblM);
+  hourly.t2mC = pick(t.t2mC); hourly.td2mC = pick(t.td2mC);
+  hourly.capeJkg = pick(t.capeJkg); hourly.cinJkg = t.cinJkg ? pick(t.cinJkg) : undefined;
+  hourly.freezingLevelM = pick(t.freezingLevelM); hourly.pblM = pick(t.pblM);
   hourly.gustKmh = t.gustKmh ? pick(t.gustKmh) : undefined;
-  hourly.showers = t.showers ? pick(t.showers) : undefined;
+  hourly.showers = t.showers ? pick(t.showers) : undefined; hourly.weatherCode = t.weatherCode ? pick(t.weatherCode) : undefined;
   hourly.profileTempC = t.profileTempC.map(pick);
   hourly.profileRhPct = t.profileRhPct.map(pick);
 

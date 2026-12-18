@@ -1,54 +1,98 @@
 /**
- * SimWeatherStrip.tsx — 시뮬레이션 아래 막대(날짜·시간 탭 옆)의 "지금 날씨 · 미세먼지" 칸.
- * 글자만 · 수치는 미세먼지(µg/m³)만. 값이 없으면 줄을 비웁니다.
+ * SimWeatherStrip.tsx — 시뮬레이션 아래 막대(날짜·시간 탭 옆)의 도트 기상 지표.
+ * - 구름: 저층 · 중층 · 고층 3도트 (왼쪽→오른쪽 = 저·중·고, 채움 농도로 운량 표현)
+ * - 미세(PM10) · 초미(PM2.5): 각각 3도트 (환경부 4단계 등급을 채움 칸 수 + 등급색으로 표현)
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Sun, CloudSun, Cloud, CloudRain, Snowflake, CloudFog, Wind } from '../ui/icons';
 import { L3 } from '../../utils/ui/i18n';
 import { useGlassInk } from '../glass/useGlassTone';
-import { weatherKind, dustGrade, type WeatherKind, type DustGrade, type WeatherObs } from '../../utils/weather/weatherSummary';
+import { dustGradeOf, type DustGrade, type WeatherObs } from '../../utils/weather/weatherSummary';
 
 type Lang = 'ko' | 'en' | 'ja';
 
-const KIND: Record<WeatherKind, { ko: string; en: string; ja: string; Icon: typeof Sun }> = {
-  clear: { ko: '맑음', en: 'Clear', ja: '晴れ', Icon: Sun },
-  partly: { ko: '구름 조금', en: 'Partly cloudy', ja: '薄曇り', Icon: CloudSun },
-  cloudy: { ko: '흐림', en: 'Cloudy', ja: '曇り', Icon: Cloud },
-  rain: { ko: '비', en: 'Rain', ja: '雨', Icon: CloudRain },
-  snow: { ko: '눈', en: 'Snow', ja: '雪', Icon: Snowflake },
-  fog: { ko: '안개', en: 'Fog', ja: '霧', Icon: CloudFog },
+const DUST_STYLE: Record<DustGrade, { count: 1 | 2 | 3; dark: string; light: string }> = {
+  good: { count: 1, dark: '#7DD3FC', light: '#0369A1' },
+  normal: { count: 2, dark: '#86EFAC', light: '#15803D' },
+  bad: { count: 3, dark: '#FDBA74', light: '#C2410C' },
+  veryBad: { count: 3, dark: '#FCA5A5', light: '#DC2626' },
 };
-const GRADE: Record<DustGrade, { ko: string; en: string; ja: string; dark: string; light: string }> = {
-  good: { ko: '좋음', en: 'Good', ja: '良い', dark: '#7DD3FC', light: '#0369A1' },
-  normal: { ko: '보통', en: 'Fair', ja: '普通', dark: '#86EFAC', light: '#15803D' },
-  bad: { ko: '나쁨', en: 'Poor', ja: '悪い', dark: '#FDBA74', light: '#C2410C' },
-  veryBad: { ko: '매우 나쁨', en: 'Very poor', ja: '非常に悪い', dark: '#FCA5A5', light: '#DC2626' },
-};
+
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function cloudDotOpacity(pct: number | undefined): number {
+  if (!fin(pct) || pct < 15) return 0;
+  if (pct < 50) return 0.45;
+  if (pct < 80) return 0.78;
+  return 1;
+}
+
+const DotBar3: React.FC<{
+  fills: [number, number, number];
+  fillColor: string;
+  emptyBorderColor: string;
+}> = ({ fills, fillColor, emptyBorderColor }) => (
+  <View style={styles.dots}>
+    {fills.map((alpha, i) => (
+      <View
+        key={i}
+        style={[
+          styles.dot,
+          alpha > 0
+            ? { backgroundColor: fillColor, borderColor: fillColor, opacity: alpha }
+            : { backgroundColor: 'transparent', borderColor: emptyBorderColor, opacity: 0.32 },
+        ]}
+      />
+    ))}
+  </View>
+);
 
 export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null | undefined }> = ({ language, obs }) => {
   const ink = useGlassInk();
   const TEXT = ink.text;
-  const kind = weatherKind(obs);
-  const grade = dustGrade(obs?.pm25, obs?.pm10);
-  if (!kind && !grade) return null;
-  const k = kind ? KIND[kind] : null;
-  const g = grade ? GRADE[grade] : null;
-  const gColor = g ? (ink.scheme === 'light' ? g.light : g.dark) : undefined;
+  const isLight = ink.scheme === 'light';
+
+  const hasLayers = fin(obs?.low) || fin(obs?.mid) || fin(obs?.high);
+  const hasCloud = hasLayers || fin(obs?.total);
+  const cloudFills: [number, number, number] = hasLayers
+    ? [cloudDotOpacity(obs?.low), cloudDotOpacity(obs?.mid), cloudDotOpacity(obs?.high)]
+    : [cloudDotOpacity(obs?.total), cloudDotOpacity(obs?.total), cloudDotOpacity(obs?.total)];
+
+  const g10 = dustGradeOf(obs?.pm10, [30, 80, 150]);
+  const g25 = dustGradeOf(obs?.pm25, [15, 35, 75]);
+
+  if (!hasCloud && !g10 && !g25) return null;
+
+  const dustFills = (grade: DustGrade): [number, number, number] => {
+    const n = DUST_STYLE[grade].count;
+    return [n >= 1 ? 1 : 0, n >= 2 ? 1 : 0, n >= 3 ? 1 : 0];
+  };
+  const dustColor = (grade: DustGrade) => (isLight ? DUST_STYLE[grade].light : DUST_STYLE[grade].dark);
+
   return (
     <View testID="sim-weather-strip" style={styles.box}>
-      {k ? (
-        <View style={styles.cell}>
-          <k.Icon size={11} color={TEXT} />
-          <Text numberOfLines={1} style={[styles.main, { color: TEXT }]}>{L3(language, k.ko, k.en, k.ja)}</Text>
+      {hasCloud ? (
+        <View style={styles.row}>
+          <Text numberOfLines={1} style={[styles.label, { color: TEXT }]}>
+            {L3(language, '구름', 'CLD', '雲')}
+          </Text>
+          <DotBar3 fills={cloudFills} fillColor={TEXT} emptyBorderColor={TEXT} />
         </View>
       ) : null}
-      {g && gColor ? (
-        <View style={styles.cell}>
-          <Wind size={10} color={gColor} />
-          <Text numberOfLines={1} style={[styles.sub, { color: gColor }]}>
-            {L3(language, g.ko, g.en, g.ja)}
+      {g10 ? (
+        <View style={styles.row}>
+          <Text numberOfLines={1} style={[styles.label, { color: TEXT }]}>
+            {L3(language, '미세', 'P10', 'P10')}
           </Text>
+          <DotBar3 fills={dustFills(g10)} fillColor={dustColor(g10)} emptyBorderColor={TEXT} />
+        </View>
+      ) : null}
+      {g25 ? (
+        <View style={styles.row}>
+          <Text numberOfLines={1} style={[styles.label, { color: TEXT }]}>
+            {L3(language, '초미', 'P2.5', 'P2.5')}
+          </Text>
+          <DotBar3 fills={dustFills(g25)} fillColor={dustColor(g25)} emptyBorderColor={TEXT} />
         </View>
       ) : null}
     </View>
@@ -56,8 +100,9 @@ export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null 
 };
 
 const styles = StyleSheet.create({
-  box: { alignItems: 'flex-end', gap: 1 },
-  cell: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  main: { fontSize: 10, fontWeight: '600' },
-  sub: { fontSize: 10, fontWeight: '600' },
+  box: { alignItems: 'flex-end', gap: 2 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  label: { fontSize: 8.5, lineHeight: 11, fontWeight: '700', opacity: 0.82, includeFontPadding: false },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  dot: { width: 5, height: 5, borderWidth: 1, borderRadius: 0 },
 });

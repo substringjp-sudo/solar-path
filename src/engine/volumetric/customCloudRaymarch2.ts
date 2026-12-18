@@ -94,49 +94,25 @@ export const RAYMARCH_PART_2 = /* glsl */ `
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.x, uMacroDriftV.x)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.x = uMacroBandIdx.x < 0.5 ? ms.r : uMacroBandIdx.x < 1.5 ? ms.g : ms.b;
-      gMS.x = texture(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5)).r;
-      if (gMS.x > 0.015 && gMS.x < 0.985) {
-        mediump float rimW = smoothstep(0.015, 0.14, gMS.x) * (1.0 - smoothstep(0.84, 0.985, gMS.x));
-        vec2 eUv = (pKm + k0) * 0.26 + vec2(d0 * 0.014, -d0 * 0.011);
-        mediump float eN = (textureLod(tNoiseTile, eUv, 0.0).a - 0.5) * 0.70 + (textureLod(tNoiseTile, eUv * 2.75 + vec2(0.31, 0.67), 0.0).a - 0.5) * 0.45;
-        gMS.x = clamp(gMS.x + rimW * (eN * 0.44), 0.0, 1.0);
-      }
+      gMS.x = breakCloudHole(pKm, k0, d0, texture(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5)).r, uWisp.x);
     }
     if (inLayer.y > 0.5 && uMacroBandIdx.y >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.y, uMacroDriftV.y)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.y = uMacroBandIdx.y < 0.5 ? ms.r : uMacroBandIdx.y < 1.5 ? ms.g : ms.b;
-      gMS.y = texture(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5)).g;
-      if (gMS.y > 0.015 && gMS.y < 0.985) {
-        mediump float rimW = smoothstep(0.015, 0.14, gMS.y) * (1.0 - smoothstep(0.84, 0.985, gMS.y));
-        vec2 eUv = (pKm + k1) * 0.26 + vec2(d1 * 0.014, -d1 * 0.011);
-        mediump float eN = (textureLod(tNoiseTile, eUv, 0.0).a - 0.5) * 0.70 + (textureLod(tNoiseTile, eUv * 2.75 + vec2(0.31, 0.67), 0.0).a - 0.5) * 0.45;
-        gMS.y = clamp(gMS.y + rimW * (eN * 0.44), 0.0, 1.0);
-      }
+      gMS.y = breakCloudHole(pKm, k1, d1, texture(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5)).g, uWisp.y);
     }
     if (inLayer.z > 0.5 && uMacroBandIdx.z >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.z, uMacroDriftV.z)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.z = uMacroBandIdx.z < 0.5 ? ms.r : uMacroBandIdx.z < 1.5 ? ms.g : ms.b;
-      gMS.z = texture(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5)).b;
-      if (gMS.z > 0.015 && gMS.z < 0.985) {
-        mediump float rimW = smoothstep(0.015, 0.14, gMS.z) * (1.0 - smoothstep(0.84, 0.985, gMS.z));
-        vec2 eUv = (pKm + k2) * 0.26 + vec2(d2 * 0.014, -d2 * 0.011);
-        mediump float eN = (textureLod(tNoiseTile, eUv, 0.0).a - 0.5) * 0.70 + (textureLod(tNoiseTile, eUv * 2.75 + vec2(0.31, 0.67), 0.0).a - 0.5) * 0.45;
-        gMS.z = clamp(gMS.z + rimW * (eN * 0.44), 0.0, 1.0);
-      }
+      gMS.z = breakCloudHole(pKm, k2, d2, texture(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5)).b, uWisp.z);
     }
     if (inLayer.w > 0.5 && uMacroBandIdx.w >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.w, uMacroDriftV.w)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.w = uMacroBandIdx.w < 0.5 ? ms.r : uMacroBandIdx.w < 1.5 ? ms.g : ms.b;
-      gMS.w = texture(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5)).a;
-      if (gMS.w > 0.015 && gMS.w < 0.985) {
-        mediump float rimW = smoothstep(0.015, 0.14, gMS.w) * (1.0 - smoothstep(0.84, 0.985, gMS.w));
-        vec2 eUv = (pKm + k3) * 0.26 + vec2(d3 * 0.014, -d3 * 0.011);
-        mediump float eN = (textureLod(tNoiseTile, eUv, 0.0).a - 0.5) * 0.70 + (textureLod(tNoiseTile, eUv * 2.75 + vec2(0.31, 0.67), 0.0).a - 0.5) * 0.45;
-        gMS.w = clamp(gMS.w + rimW * (eN * 0.44), 0.0, 1.0);
-      }
+      gMS.w = breakCloudHole(pKm, k3, d3, texture(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5)).a, uWisp.w);
     }
     mediump vec4 gLin = clamp((cov - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), vec4(0.0), vec4(1.0));
     mediump vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(uWisp, vec4(0.0), vec4(1.0)));
@@ -213,7 +189,7 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-4)), max(uGenusTop, vec4(0.05)));
   mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28 + (0.18 * gSheetDiff + 0.10 * gTn), vec4(0.16), vec4(0.72));
   mediump vec4 gCoreElevW = exp(-6.5 * (hf - gCoreH) * (hf - gCoreH));
-  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.06), vec4(0.46), cov) * gCoreElevW * uGenusOn);
+  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.18), vec4(0.68), cov) * gCoreElevW * uGenusOn);
 
   mediump vec4 gCenter1 = clamp(vec4(0.50) + (0.24 * gSheetDiff + 0.12 * gTn), vec4(0.20), vec4(0.80));
   mediump vec4 gHalfSpan1 = max(vec4(0.20) + vec4(0.32) * cov, vec4(0.14));
@@ -474,7 +450,7 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
   mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-4)), max(uGenusTop, vec4(0.05)));
   mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28, vec4(0.16), vec4(0.72));
-  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.06), vec4(0.46), cov) * exp(-6.5 * (hf - gCoreH) * (hf - gCoreH)) * uGenusOn);
+  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.18), vec4(0.68), cov) * exp(-6.5 * (hf - gCoreH) * (hf - gCoreH)) * uGenusOn);
   mediump vec4 gDist1 = clamp(abs(hf - vec4(0.50)) / max(vec4(0.20) + vec4(0.32) * cov, vec4(0.14)), vec4(0.0), vec4(1.0));
   mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-4)), vec4(0.80)), vec4(0.0), vec4(1.0));
   mediump vec4 gUp = clamp((hf - gCoreH) / max(vec4(1.0) - gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));

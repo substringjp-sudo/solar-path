@@ -204,12 +204,13 @@ void main() {
   mediump vec3 moonSkyIrr = vec3(0.0);
   mediump float moonPhaseW = RECIPROCAL_PI4;
   if (uMoonIrrRatio > 1e-9 && muMoon > -0.08) {
+    mediump vec3 mSpec = vec3(1.10, 0.98, 0.84);
     mediump vec3 mTrans = sampleTransmittanceLut(rMidKm, muMoon) * cloudSunHazeT(midAltKm, muMoon, uHazeP);
     mediump float mVis = smoothstep(baseHorMu - 0.009, baseHorMu + 0.009, muMoon);
-    moonIrrBase = uSolarIrradiance * (uMoonIrrRatio * mVis) * mTrans * uSunRadToLum;
-    moonSkyIrr = sampleIrradianceLut(rMidKm, muMoon) * (2.0 * PI * uMoonIrrRatio * mVis) * uSkyRadToLum;
+    moonIrrBase = uSolarIrradiance * (uMoonIrrRatio * mVis) * mTrans * uSunRadToLum * mSpec;
+    moonSkyIrr = sampleIrradianceLut(rMidKm, muMoon) * (2.0 * PI * uMoonIrrRatio * mVis) * uSkyRadToLum * mSpec;
     mediump float cosMoon = dot(rayDir, uMoonDir);
-    moonPhaseW = mix(RECIPROCAL_PI4, hgPhase(cosMoon, 0.55), 0.52);
+    moonPhaseW = mix(RECIPROCAL_PI4, hgPhase(cosMoon, 0.68), 0.62);
   }
 
   // 화소당 8옥타브 물방울/빙정 위상함수 레지스터 사전 계산 (전역 배열 제거)
@@ -351,6 +352,14 @@ void main() {
         // 소프트 지형 접촉 페이드: 산 사면/능선과 구름이 만날 때 하드 클리핑 경계선 제거
         if (uTerrainOn > 0.5 && terM < 1e11) {
           density *= smoothstep(0.0, clamp(curStep * 2.5, 120.0, 380.0), terM - t);
+          if (density <= 1e-6) {
+            t += curStep;
+            continue;
+          }
+        }
+        // 원거리 2D 지평선 셸과의 연속 핸드오프: uMaxRayM 절벽 컷 대신 0.78~1.0 구간에서 부드럽게 감쇠
+        if (uFarHorizonOn > 0.5 && terM > 1e11 && t > uMaxRayM * 0.78) {
+          density *= 1.0 - smoothstep(uMaxRayM * 0.78, uMaxRayM, t);
           if (density <= 1e-6) {
             t += curStep;
             continue;

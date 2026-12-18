@@ -24,10 +24,25 @@ export function weatherKind(o: WeatherObs | null | undefined): WeatherKind | nul
   return cover >= 70 ? 'cloudy' : cover >= 30 ? 'partly' : 'clear';
 }
 
+/** 단일 미세먼지 항목 등급 판정 (PM2.5: 15/35/75, PM10: 30/80/150 µg/m³). */
+export function dustGradeOf(value: number | undefined, cuts: [number, number, number]): DustGrade | null {
+  if (!fin(value)) return null;
+  const idx = value <= cuts[0] ? 0 : value <= cuts[1] ? 1 : value <= cuts[2] ? 2 : 3;
+  return (['good', 'normal', 'bad', 'veryBad'] as const)[idx];
+}
+
 /** 한국 환경부 기준(PM2.5 15/35/75 · PM10 30/80/150 µg/m³)의 더 나쁜 쪽. */
 export function dustGrade(pm25?: number, pm10?: number): DustGrade | null {
   const g = (v: number | undefined, c: [number, number, number]): number =>
     !fin(v) ? -1 : v <= c[0] ? 0 : v <= c[1] ? 1 : v <= c[2] ? 2 : 3;
   const w = Math.max(g(pm25, [15, 35, 75]), g(pm10, [30, 80, 150]));
   return w < 0 ? null : (['good', 'normal', 'bad', 'veryBad'] as const)[w];
+}
+
+/** 상단 헤더용 짧은 기온·습도 문자열 (예: "4° 62%"). 값이 없으면 null. */
+export function formatTempHumidity(obs: WeatherObs | null | undefined): string | null {
+  const tC = fin(obs?.t2mC) ? `${Math.round(obs.t2mC)}°` : null;
+  const hum = fin(obs?.humidity) ? `${Math.round(obs.humidity)}%` : null;
+  if (tC && hum) return `${tC} ${hum}`;
+  return tC ?? hum;
 }

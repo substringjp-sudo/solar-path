@@ -12,7 +12,8 @@ import { Renderer } from 'expo-three';
 import * as THREE from 'three';
 import { createTerrainBands, createGroundPlane } from '../../engine';
 import { createSun } from '../../engine';
-import { createMoonGroup } from '../../engine';
+import { createMoonGroup, setMoonSurfaceTexture } from '../../engine';
+import { attachMoonSurfaceTexture } from './loadMoonTexture';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { clearDemCache } from '../../utils/terrain/demTiles';
 import { createTerrainField, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS } from '../../engine';
@@ -291,7 +292,7 @@ export function glStage0(k: GK0) {
     const moon = createMoonGroup();
     scene.add(moon.group);
     assignLayer(moon.group, LAYER_CELESTIAL);   // 구름 아래 (§94)
-    moonRef.current = moon;
+    moonRef.current = moon; attachMoonSurfaceTexture(moon, moonRef, setMoonSurfaceTexture);
 
     // 5a. 은하수
     const milkyWay = createMilkyWayBand();

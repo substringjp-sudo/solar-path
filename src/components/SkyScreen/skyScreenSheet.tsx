@@ -11,6 +11,7 @@ import { Sun, Sunset, Moon, ListChecks } from '../ui/icons';
 import { useLiveGpsFollow } from '../../hooks/useLiveGpsFollow';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { getInterpolatedWeather } from '../../utils/weather/weather';
+import { formatTempHumidity } from '../../utils/weather/weatherSummary';
 import { scenePrediction } from '../../utils/scene/scenePrediction';
 import { PredictionCard } from '../SunsetSimulation/PredictionCard';
 import { findGlowPeak, type GlowPeak } from '../../utils/weather/glowPeak';
@@ -363,7 +364,7 @@ export function useSkySheet(c: C8) {
     },
   });
 
-  const setSkyHeaderActions = useCelestialStore(s => s.setSkyHeaderActions);
+  const setSkyHeaderActions = useCelestialStore(s => s.setSkyHeaderActions), headerTempLabel = formatTempHumidity(c.interpolatedWeather?.[0]);
   const headerTrackingLabel = trackingTarget
     ? t(trackingTarget === 'sun' ? 'trackSun' : trackingTarget === 'moon' ? 'trackMoon' : trackingTarget === 'milkyway' ? 'trackMilky' : 'trackBody', language)
     : null;
@@ -379,10 +380,10 @@ export function useSkySheet(c: C8) {
       pickedLabel: headerPickedLabel, pickedDetailOpen,
       onTogglePickedDetail: () => setPickedDetailOpen(v => !v),
       onClearPicked: () => { pendingSceneTargetRef.current = null; setPicked(null); },
-      getView: () => { const v = sceneRef.current?.getRenderState?.()?.view; return v ? { az: v.az, el: v.el, fov: v.fov } : null; },
+      getView: () => { const v = sceneRef.current?.getRenderState?.()?.view; return v ? { az: v.az, el: v.el, fov: v.fov } : null; }, tempLabel: headerTempLabel,
     });
     return () => setSkyHeaderActions(null);
-  }, [setSkyHeaderActions, headerTrackingLabel, headerPickedLabel, pickedDetailOpen]);
+  }, [setSkyHeaderActions, headerTrackingLabel, headerPickedLabel, pickedDetailOpen, headerTempLabel]);
 
   const [dockInset, setDockInset] = useState(210);
   // ── 새 화면 틀(SkyFrame) 연결 ────────────────────────────────────────────────

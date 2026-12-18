@@ -39,14 +39,17 @@ export const METER_TAU_SEC = 0.9;
 /** HDR 물리 로그 측광 범위 (28 EV: 2^-22 ≈ 2.4e-7 ~ 2^6 = 64 — 박명·야간 극저휘도 클리핑 방지). */
 export const HDR_LOG2_MIN = -22;
 export const HDR_LOG2_MAX = 6;
-/** 낮 기준 ACES 입력 키값(출력 ~18% 회색) 및 인간 시각 명순응·암순응 연속 곡선 상수. */
+/** 낮 기준 ACES 입력 키값(출력 ~18% 회색) 및 인간 시각 명순응·암순응 연속 곡선 상수.
+ *  실제 물리 야간 휘도(별빛 ~1.4e-9 · 도심 ~2e-8 · 보름달 ~4e-8)에서 간상체 암순응이 자연스럽게 유지되도록
+ *  중간시→암소시 전이점(HDR_SCOTOPIC_LUM)을 박명 하단(1.5e-7)에 두고, 극암부에서는 노출 이득이 무한 발산하지 않도록
+ *  감마(0.62)와 최소 바닥(HDR_KEY_DARK = 0.0018)으로 부드럽게 수렴시킵니다. */
 export const HDR_KEY_DAY = 0.175;
 export const HDR_KEY_SCOTOPIC = 0.036;
-export const HDR_KEY_DARK = 0.0007;
+export const HDR_KEY_DARK = 0.0018;
 export const HDR_ADAPT_LUM = 0.0012;
 export const HDR_ADAPT_GAMMA = 0.38;
-export const HDR_SCOTOPIC_LUM = 6e-5;
-export const HDR_SCOTOPIC_GAMMA = 0.5;
+export const HDR_SCOTOPIC_LUM = 1.5e-7;
+export const HDR_SCOTOPIC_GAMMA = 0.62;
 
 /** 순수 함수 — 16×16 로그-HDR 8비트 코드 → 장면 기하평균 물리 휘도(L_hdr). */
 export function hdrLumOf(codes: ArrayLike<number>, stride = 4): number {
