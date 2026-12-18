@@ -28,6 +28,7 @@ import {
   type StorageCacheStats,
 } from '../../utils/cache/storageCleanup';
 import { LAYER } from '../../theme/layers';
+import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -654,8 +655,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </View>
               </View>
 
-              {/* 개발자 옵션 — 개발 빌드에서만, 맨 아래 */}
-              {__DEV__ && (
+              {/* 개발자 옵션 — 개발 빌드 또는 EXPO_PUBLIC_DEV_PANEL=1 빌드에서만, 맨 아래 */}
+              {DEV_PANEL_ENABLED && (
                 <View style={styles.section}>
                   <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{t('developerOptions', language)}</Text>
                   <OptionToggleTile
