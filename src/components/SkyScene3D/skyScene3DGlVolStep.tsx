@@ -87,7 +87,7 @@ export function glStage3(k: GK3) {
         const effCells = !isLowSpec;
         const effEdgeRough = isLowSpec ? 0 : 0.5;
         const cloudEngine = resolveVolumetricCloudEngine(volSet.volumetricCloudEngine, isLowSpec);
-        const qKey = `${q}|${cloudEngine}|${effRes}|${volSurfaceScale.toFixed(2)}|${isLowSpec ? 1 : 0}|${(volSet.volumetricFlow ?? true) ? 1 : 0}|${(volSet.volumetricFlowUv ?? true) ? 1 : 0}|${volSet.volumetricPhysics ? 1 : 0}|${volSet.volumetricPhysicsIce ? 1 : 0}|${volSet.volumetricMacro ?? 1}|${volSet.volumetricMorph ? 1 : 0}|${effBillow ? 1 : 0}|${volSet.volumetricFill ?? true ? 1 : 0}|${volSet.volumetricAccurateSun ?? true ? 1 : 0}|${volSet.volumetricLowSunShadow ?? true ? 1 : 0}|${volSet.volumetricFarSun ?? true ? 1 : 0}|${volSet.volumetricSheetDiffuse ?? true ? 1 : 0}|${volSet.volumetricClampInscatter ?? true ? 1 : 0}|${volSet.volumetricIrradianceLogMu ?? true ? 1 : 0}|${(volSet.volumetricRefine ?? true) && !isLowSpec ? 1 : 0}|${volSet.volumetricCloudSpeed ?? 1}|${volSet.volumetricCloudLife ?? 1}|${volSet.volumetricCloudDebug ?? 0}|${volSet.volumetricDiffuse3d ?? true ? 1 : 0}`;
+        const qKey = `${q}|${cloudEngine}|${effRes}|${volSurfaceScale.toFixed(2)}|${isLowSpec ? 1 : 0}|${(volSet.volumetricFlow ?? true) ? 1 : 0}|${(volSet.volumetricFlowUv ?? true) ? 1 : 0}|${volSet.volumetricPhysics ? 1 : 0}|${volSet.volumetricPhysicsIce ? 1 : 0}|${volSet.volumetricMacro ?? 1}|${volSet.volumetricMorph ? 1 : 0}|${effBillow ? 1 : 0}|${volSet.volumetricFill ?? true ? 1 : 0}|${volSet.volumetricAccurateSun ?? true ? 1 : 0}|${volSet.volumetricLowSunShadow ?? true ? 1 : 0}|${volSet.volumetricFarSun ?? true ? 1 : 0}|${volSet.volumetricSheetDiffuse ?? true ? 1 : 0}|${volSet.volumetricClampInscatter ?? true ? 1 : 0}|${volSet.volumetricIrradianceLogMu ?? true ? 1 : 0}|${(volSet.volumetricRefine ?? true) && !isLowSpec ? 1 : 0}|${volSet.volumetricCloudSpeed ?? 1}|${volSet.volumetricCloudLife ?? 1}|${volSet.volumetricCloudDebug ?? 0}|${volSet.volumetricDiffuse3d ?? true ? 1 : 0}|${volSet.cloudEnvTexture ? 1 : 0}`;
         if (qKey !== volQualityRef.current) {
           const prevKey = volQualityRef.current;
           vol.setQuality(q);
@@ -96,7 +96,7 @@ export function glStage3(k: GK3) {
             flow: volSet.volumetricFlow ?? true,
             flowUv: volSet.volumetricFlowUv ?? true,
             physics: !!volSet.volumetricPhysics,
-            physicsIce: !!volSet.volumetricPhysics && !!volSet.volumetricPhysicsIce,
+            physicsIce: !!volSet.volumetricPhysics && !!volSet.volumetricPhysicsIce, cloudEnv: !!volSet.cloudEnvTexture,
             macro: volSet.volumetricMacro ?? 1,
             morph: !!volSet.volumetricMorph,
             billow: effBillow,

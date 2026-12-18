@@ -189,7 +189,7 @@ const VolumetricPerfRow: React.FC = () => {
   const lutAerial = useCelestialStore(s => !!s.skySettings.terrainLutAerial);
   const lutHazeEng = useCelestialStore(s => !!s.skySettings.terrainLutHazeEngine);
   const groundShareExp = useCelestialStore(s => !!s.skySettings.groundSharedExposure);
-  const toneChroma = useCelestialStore(s => !!s.skySettings.toneChroma), groundBounceAlbedo = useCelestialStore(s => !!s.skySettings.groundBounceAlbedo), solarSlopeLift = useCelestialStore(s => !!s.skySettings.solarSlopeLift), terrainWaveLift = useCelestialStore(s => !!s.skySettings.terrainWaveLift);
+  const toneChroma = useCelestialStore(s => !!s.skySettings.toneChroma), groundBounceAlbedo = useCelestialStore(s => !!s.skySettings.groundBounceAlbedo), solarSlopeLift = useCelestialStore(s => !!s.skySettings.solarSlopeLift), terrainWaveLift = useCelestialStore(s => !!s.skySettings.terrainWaveLift), cloudEnvTexture = useCelestialStore(s => !!s.skySettings.cloudEnvTexture);
   const lutSkyEnd = useCelestialStore(s => !!s.skySettings.terrainLutSkyEnd);
   const gpuCloudShadow = useCelestialStore(s => !!s.skySettings.gpuCloudShadow);
   const sheetDiff = useCelestialStore(s => s.skySettings.volumetricSheetDiffuse ?? true);
@@ -324,7 +324,7 @@ const VolumetricPerfRow: React.FC = () => {
           <Text style={styles.volChipText}>지면 노출 하늘과 공유</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ toneChroma: !toneChroma })} style={chip(toneChroma)}><Text style={styles.volChipText}>채도 보존 톤(노을 해 곁)</Text></TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ groundBounceAlbedo: !groundBounceAlbedo })} style={chip(groundBounceAlbedo)}><Text style={styles.volChipText}>구름 밑면 지표 반사(적설·생물군계)</Text></TouchableOpacity><TouchableOpacity onPress={() => set({ solarSlopeLift: !solarSlopeLift })} style={chip(solarSlopeLift)}><Text style={styles.volChipText}>햇빛 사면 상승(산 적운)</Text></TouchableOpacity><TouchableOpacity onPress={() => set({ terrainWaveLift: !terrainWaveLift })} style={chip(terrainWaveLift)}><Text style={styles.volChipText}>지형 산악파(실험)</Text></TouchableOpacity>
+        <TouchableOpacity onPress={() => set({ groundBounceAlbedo: !groundBounceAlbedo })} style={chip(groundBounceAlbedo)}><Text style={styles.volChipText}>구름 밑면 지표 반사(적설·생물군계)</Text></TouchableOpacity><TouchableOpacity onPress={() => set({ solarSlopeLift: !solarSlopeLift })} style={chip(solarSlopeLift)}><Text style={styles.volChipText}>햇빛 사면 상승(산 적운)</Text></TouchableOpacity><TouchableOpacity onPress={() => set({ terrainWaveLift: !terrainWaveLift })} style={chip(terrainWaveLift)}><Text style={styles.volChipText}>지형 산악파(실험)</Text></TouchableOpacity><TouchableOpacity onPress={() => set({ cloudEnvTexture: !cloudEnvTexture })} style={chip(cloudEnvTexture)}><Text style={styles.volChipText}>구름 환경 질감(실험)</Text></TouchableOpacity>
         {/* 실험: 땅 구름 그림자를 GPU 매크로 운량장에서(기본 끔) */}
         <TouchableOpacity onPress={() => set({ gpuCloudShadow: !gpuCloudShadow })} style={chip(gpuCloudShadow)}>
           <Text style={styles.volChipText}>땅 구름그림자 GPU</Text>

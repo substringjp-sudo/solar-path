@@ -1,3 +1,4 @@
+- 2026-12-18 · 5단계 구름 환경 질감(실험, 기본 끔): Twomey 밀도 (AOD/0.25)^(1/6) · 층 가운데 기온 빙정 몫 · 층 RH 침식 배수. 역전층 꼭대기 · 기후 표 · 섬유 질감은 뺌(이유는 weather-data). verify-cloud-env 5/0, live-scene 골든 재기록(aod550 필드만), npm run verify 30 단계 중 structure(aea9a28b) 외 통과.
 - 2026-12-18 · 4단계 METAR 지상 기온 · 이슬점 → t2m · td2m · LCL · 혼합층 깊이(surfaceThermoObs): 관측소 고도로 높이 맞춤, 저층 핵 무게 · 이득 ΣK/(ΣK+0.6), pblM 은 공기 덩이 방법 증분. verify-surface-thermo 9/0, 골든 그대로. structure 실패 1건은 aea9a28b(glStage0 +1줄, 다른 작업자) — 손대지 않음.
 - 2026-12-18 · 지형 산악파 화면 반영 고침: 켜짐/꺼짐 때 PDE 재초기화(시각 정지 시 늦게 온 DEM 이 안 닿던 것), 산 넘는 바람을 산 높이 절반 고도 850→600 hPa 보간. 후지 12-06 풍하 구름 배치 변화 확인, 12-03(RH 0.72)은 물리대로 거의 그대로. verify 28/28.
 - 2026-12-18 · 지형 산악파(실험, 기본 끔 — '지형 산악파(실험)'): Smith 1980 푸리에 η · w 를 DEM 128² 스펙트럼에서 굽는 terrainWaveField → 기상 PDE(지면 항을 층 높이 w 로, 목표 운량을 Sundqvist RH 차이로) · 성장 PDE(레인 높이 w, η 단열 냉각). 막힘 h_eff=U/N. verify-terrain-wave 15/0, npm run verify 28/28. 하네스 후지: 필드 동작하나 화면 차이 작음(열린 문제).

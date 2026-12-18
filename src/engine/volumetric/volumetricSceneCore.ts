@@ -488,7 +488,7 @@ export interface VolumetricOptions extends TsunOptions {
    * §25.9 미세물리 렌더 보정: 날씨 무늬 · 모양 잡음 · 깎기가 구름 속 밀도를 평균으로 깎는 몫(PHYS_RENDER_KEEP)을 되돌려
    * 구름이 덮은 곳의 기둥 τ 중앙값이 미세물리 tauRendered 가 되게 합니다. physics 가 켜졌을 때만. 기본 켬.
    */
-  physicsRenderComp: boolean;
+  physicsRenderComp: boolean; /** 실험(기본 끔): 구름 환경 질감 — 에어로졸 Twomey · 기온 결빙 · 건조 공기 침식(cloudEnvTexture) */ cloudEnv?: boolean;
   /**
    * §137 H1 — **물리 없이**(소광·단면은 손값) 얼음 종류(ci·cs·모루) 층에만 22°·46° 무리. 무리 상수는 physicsIce 와 같음. physics+physicsIce 가 켜져 있으면 그쪽이 우선.
    * 얼음 층이 없는 장면은 켜 두어도 셰이더·균일변수가 끈 것과 같음.

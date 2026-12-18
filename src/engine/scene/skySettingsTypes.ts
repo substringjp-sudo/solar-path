@@ -81,6 +81,8 @@ export interface SkySettings {
   solarSlopeLift?: boolean;
   /** 실험(기본 끔): 지형 산악파(Smith 1980 푸리에) — 층 높이의 w=(U·∇)η 와 변위 η 로 렌즈 · 모자구름 · 풍하 틈 */
   terrainWaveLift?: boolean;
+  /** 실험(기본 끔): 구름 환경 질감 — 에어로졸(Twomey 밀도) · 꼭대기 기온 결빙(위상) · 건조 공기 가장자리 침식 */
+  cloudEnvTexture?: boolean;
   /** 실험(기본 끔): 볼륨 하늘이 그릴 때 땅 구름 그림자를 GPU 매크로 운량장에서 굽습니다(없으면 그림자 없음). */
   gpuCloudShadow?: boolean;
   volumetricClampInscatter?: boolean;

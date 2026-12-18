@@ -14,7 +14,7 @@ import { sharedWeatherCpuCache, textureToWeatherCpuEntry, touchWeatherCpuCache, 
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { cellLanes } from './cloudCells';
 import { createExposureMeter, meterSmooth } from './exposureMeter';
-import type { ThermoInput } from './cloudPhysics';
+import type { ThermoInput } from './cloudPhysics'; import { createCloudEnvLanes } from './cloudEnvTexture';
 import { flowParam } from './cloudFlowShader';
 import { macroLutVectors, makeMacroTexture, makeMacroTextureFromBytes } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, type MacroSample } from '../../utils/weather/macroField';
@@ -900,7 +900,7 @@ export function runVolStage2(c: VolC2) {
     if (au?.get('farGrowthOn')) au.get('farGrowthOn')!.value = gTex ? 1 : 0;
   };
   // Zero-GC 스크래치 버퍼 (매 프레임 GPU 원거리 광선 추적기 입력용)
-  const farSunInvNue = new Matrix4();
+  const envLanes = createCloudEnvLanes(), envErode = new Vector4(1, 1, 1, 1), envErodeOut = new Vector4(); const farSunInvNue = new Matrix4();
   const farSunSl = new Vector3();
   const farSunObs: [number, number, number] = [0, 0, 0];
   const farSunBands: { low: [number, number]; mid: [number, number]; high: [number, number] } = {
@@ -1049,7 +1049,7 @@ export function runVolStage2(c: VolC2) {
     }
 
     const gdu = cu.genusDriftU?.value as Vector4 | undefined;
-    const gdv = cu.genusDriftV?.value as Vector4 | undefined;
+    const gdv = cu.genusDriftV?.value as Vector4 | undefined; envErode.set(1, 1, 1, 1);
     for (let i = 0; i < 4; i++) {
       const cl = clouds.cloudLayers[i];
       const inp = vst.lastInput.layers[i];
@@ -1066,7 +1066,7 @@ export function runVolStage2(c: VolC2) {
       const dpPow = g ? (opt.flow && flowParam(g, 'flow', 0) > 0 ? flowParam(g, 'densPow', 0.7) : (GENUS[g.genus]?.domePow ?? 0.7)) : 0.7;
       uFrame.densPow.setComponent(i, dpPow);
       const isIce = g && (g.genus === 'ci' || g.genus === 'cs' || g.genus === 'cbanvil') ? 1 : (!g && inp && bandOfInput(inp) === 'high' ? 1 : 0);
-      uFrame.ice.setComponent(i, isIce);
+      uFrame.ice.setComponent(i, isIce); if (opt.cloudEnv && active && g) { const e = envLanes(i, g.genus, cl.altitude, cl.height, vst.lastInput.thermo); uFrame.dens.setComponent(i, cl.densityScale * e.densMul); uFrame.ice.setComponent(i, Math.max(isIce, e.iceFrac)); envErode.setComponent(i, e.erodeMul); }   // 실험 구름 환경 질감(cloudEnvTexture)
       uFrame.driftU.setComponent(i, gdu ? gdu.getComponent(i) : 0);
       uFrame.driftV.setComponent(i, gdv ? gdv.getComponent(i) : 0);
       const band = vst.macro?.laneBand[i] ?? null;
@@ -1143,7 +1143,7 @@ export function runVolStage2(c: VolC2) {
     ci.genusAO = cu.genusAO?.value as Vector4 | undefined;
     ci.genusFloor = cu.genusFloor?.value as Vector4 | undefined;
     ci.beamTrans = cu.genusBeamTransmittance?.value as Vector4 | undefined;
-    ci.erode = cu.genusErode?.value as Vector4 | undefined;
+    ci.erode = opt.cloudEnv && cu.genusErode ? envErodeOut.copy(cu.genusErode.value as Vector4).multiply(envErode) : cu.genusErode?.value as Vector4 | undefined;
     ci.carve = cu.genusCarve?.value as Vector4 | undefined;
     ci.wisp = cu.genusWisp?.value as Vector4 | undefined;
     ci.grain = cu.genusGrain?.value as Vector4 | undefined;

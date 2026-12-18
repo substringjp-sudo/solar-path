@@ -152,8 +152,8 @@ export interface ThermoInput {
   /** 850 / 600 hPa 바람(동·북, **m/s** — 앱의 km/h 를 liveScene 이 나눔) */
   windLowMps?: [number, number];
   windMidMps?: [number, number];
-  /** 시간 강수(mm) */
-  precipMm?: number;
+  /** 시간 강수(mm) · 에어로졸 광학두께(550 nm, 실험 구름 환경 질감 Twomey) */
+  precipMm?: number; aod550?: number;
 }
 const fin = (v: number | undefined | null): v is number => typeof v === 'number' && Number.isFinite(v);
 

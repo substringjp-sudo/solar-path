@@ -239,7 +239,7 @@ export function thermoOf(obs: CloudData, groundM: number): ThermoInput {
   return {
     groundM, t2mC: obs.t2mC, td2mC: obs.td2mC, levels,
     pblM: obs.pblM, capeJkg: obs.capeJkg, freezingLevelM: obs.freezingLevelM, rhLevels: rhLevels.length ? rhLevels : undefined,
-    windLowMps: mps(obs.windULow, obs.windVLow), windMidMps: mps(obs.windUMid, obs.windVMid), precipMm: obs.precipitation,
+    windLowMps: mps(obs.windULow, obs.windVLow), windMidMps: mps(obs.windUMid, obs.windVMid), precipMm: obs.precipitation, aod550: obs.aod550,
   };
 }
 

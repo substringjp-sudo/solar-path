@@ -40,6 +40,7 @@ const STEPS = [
   { name: 'deck-base', ...node('tools/shader-preview/verify-deck-base.js') },
   { name: 'terrain-wave', ...node('tools/shader-preview/verify-terrain-wave.js') },
   { name: 'surface-thermo', ...node('tools/shader-preview/verify-surface-thermo.js') },
+  { name: 'cloud-env', ...node('tools/shader-preview/verify-cloud-env.js') },
   { name: 'cell-tile', ...node('tools/precompute/verify-cell-tile.js') },
   { name: 'stratiform(C++↔JS)', ...node('tools/precompute/verify-stratiform.js') },
   { name: 'flow-bake(C++↔JS)', ...node('tools/precompute/verify-flow-bake.js') },
