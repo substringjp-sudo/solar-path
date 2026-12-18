@@ -14,7 +14,7 @@
  * 4. **이상치 견제**: Huber-IRLS(반복 재가중 최소제곱)로 단일 공항의 국지 이상치나 오보고가 전체 하늘을 뒤집지 못하게 견제합니다.
  */
 import type { CloudData } from './weather';
-import { OKTA_PCT, metarBandBaseKmAgl, type MetarObs } from './metar'; import { addDeckBase, applyObservedBases, newDeckBaseAcc, remapProfileToBases } from './deckBaseObs';
+import { OKTA_PCT, metarBandBaseKmAgl, type MetarObs } from './metar'; import { addDeckBase, applyObservedBases, newDeckBaseAcc, remapProfileToBases } from './deckBaseObs'; import { addSurfThermo, applySurfaceThermo, newSurfThermoAcc } from './surfaceThermoObs';
 import {
   MODEL_COVER_SIGMA,
   MIN_CLEAR_GHI,
@@ -477,7 +477,7 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
 
   let metarUsed = 0;
   let maxLowWeight = 0;
-  const baseAcc = newDeckBaseAcc();   // 층별 관측 밑면(핵 무게) — deckBaseObs
+  const baseAcc = newDeckBaseAcc(), surfAcc = newSurfThermoAcc();   // 층별 관측 밑면 · 지상 기온/이슬점(핵 무게) — deckBaseObs · surfaceThermoObs
   let rainVote = 0;
   let snowVote = 0;
   let dryVote = 0;
@@ -495,7 +495,7 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
     const kMid = spdeSpaceTimeKernel(dx, dy, dtH, windMidU, windMidV, 'mid');
     if (kLow <= 1e-4 && kMid <= 1e-4) continue;
 
-    const parsed = parseStationForObs(m, obs, groundM);
+    const parsed = parseStationForObs(m, obs, groundM); addSurfThermo(surfAcc, m, obs, groundM, kLow);
     let stationContributed = false;
 
     if (kLow > 1e-4 && parsed.lowPct != null && parsed.lowObsH > 0) {
@@ -573,7 +573,7 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
   }
 
   // 층별 밑면 높이 연속 보정(저층 덱 + 장면용 저 · 중층 관측 밑면)
-  applyObservedBases(obs, out, baseAcc, groundM, resLow.gain, resMid.gain);
+  applyObservedBases(obs, out, baseAcc, groundM, resLow.gain, resMid.gain); applySurfaceThermo(obs, out, surfAcc, groundM);   // 지상 기온 · 이슬점 → LCL · 혼합층 깊이
 
   // 연직 단면(profileCoverPct) 일관성 갱신 — 실링미터 상한 위(clearBelowMin 초과)는 절대 건드리지 않음
   if (out.profileHeightM && out.profileCoverPct && (resLow.gain > 0.05 || resMid.gain > 0.05)) {

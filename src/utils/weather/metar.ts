@@ -30,6 +30,8 @@ export interface MetarObs {
   clearBelowM: number | null;
   wx: string | null;
   tempC?: number; dewC?: number;
+  /** 관측소 고도(m, 해발) — 지상 기온을 관측점 높이로 옮길 때 */
+  elevM?: number;
   /** 지상 시정(m). 측정이 "N 이상"(예 6+ SM, 9999)이면 visCapped. 없으면 undefined. */
   visM?: number;
   visCapped?: boolean;
@@ -78,7 +80,7 @@ export function parseMetarItem(it: any, lat: number, lon: number): MetarObs | nu
   return {
     icao: it.icaoId, lat: it.lat, lon: it.lon, distanceKm: haversineKm(lat, lon, it.lat, it.lon), timeMs, raw, layers, clearBelowM,
     wx: typeof it.wxString === 'string' && it.wxString ? it.wxString : null,
-    tempC: typeof it.temp === 'number' ? it.temp : undefined, dewC: typeof it.dewp === 'number' ? it.dewp : undefined,
+    tempC: typeof it.temp === 'number' ? it.temp : undefined, dewC: typeof it.dewp === 'number' ? it.dewp : undefined, elevM: typeof it.elev === 'number' ? it.elev : undefined,
     ...metarVisibility(it, raw),
   };
 }
