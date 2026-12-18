@@ -1,9 +1,9 @@
 /**
- * JitterTitle.tsx — 오프닝 화면용 수직·수평 직각 기하 폰트 + 내부 지터 그라데이션 + 외곽 지터 글로우.
+ * JitterTitle.tsx — 오프닝 화면용 수직·수평 직각 기하 폰트 + 내부 지터 그라데이션 + 어두운 외곽 테두리·지터 섀도우.
  *
  * - 모든 글자를 곡선·사선 없는 100% 수직·수평(90°) 직각 막대로만 구성해 단단한 기하학적 인상을 줍니다.
  * - 글자 안쪽은 배경 노을과 확실히 구분되는 5단계 고대비 상→하 그라데이션을 Bayer 4×4 + 공간 해시 지터로 채웁니다.
- * - 글자 바깥쪽은 거리 감쇠 기반 3단계 외곽 글로우를 동일한 지터 격자로 뻗어 나가게 그려 테두리를 자연스럽게 강조합니다.
+ * - 글자 바깥쪽은 내측 1셀의 단단한 어두운 테두리와 바깥으로 흩어지는 3단계 어두운 지터 섀도우로 윤곽을 또렷하게 분리합니다.
  */
 import React, { useMemo } from 'react';
 import Svg, { Path } from 'react-native-svg';
@@ -27,11 +27,11 @@ const FILL_PALETTE = [
   '#FFB463', // 최하단: 선명한 노을 앰버
 ] as const;
 
-// 글자 외곽에서 바깥으로 뻗어 나가는 3단계 지터 글로우 팔레트
+// 밝은 글자 내부와 노을 배경 사이에서 윤곽을 또렷하게 분리하는 3단계 어두운 외곽 테두리·지터 섀도우 팔레트
 const GLOW_TIERS = [
-  { color: '#FFF5DB', opacity: 0.82, maxU: 0.34 }, // 내측: 선명한 크림빛 테두리 글로우
-  { color: '#FFCA7A', opacity: 0.56, maxU: 0.68 }, // 중측: 따뜻한 골드 광휘
-  { color: '#FF9248', opacity: 0.34, maxU: 1.01 }, // 외측: 흩어지는 노을빛 잔광
+  { color: '#0B0814', opacity: 0.92, maxU: 0.36 }, // 내측: 깊은 밤색 단단한 테두리
+  { color: '#1A122B', opacity: 0.68, maxU: 0.68 }, // 중측: 딥 트와일라잇 지터 섀도우
+  { color: '#2D1B3D', opacity: 0.40, maxU: 1.01 }, // 외측: 흩어지는 어두운 보라 잔광
 ] as const;
 
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -203,12 +203,17 @@ function buildJitterTitleGeometry(
         const idx = Math.min(maxFillIdx, Math.max(0, Math.round(t * maxFillIdx + (dither - 0.5) * 1.15)));
         fillBuckets[idx] += cmd;
       } else {
-        // 글자 외곽: 바깥으로 뻗는 지터 글로우
-        const u = Math.sqrt(minD2) / glowR;
-        const strength = Math.pow(1 - u, 1.5);
-        if (strength > dither * 0.94) {
-          const tierIdx = u < GLOW_TIERS[0].maxU ? 0 : u < GLOW_TIERS[1].maxU ? 1 : 2;
-          glowBuckets[tierIdx] += cmd;
+        // 글자 외곽: 내측 1셀은 구멍 없는 어두운 테두리, 바깥은 지터로 감쇠하는 어두운 섀도우
+        const dist = Math.sqrt(minD2);
+        if (dist <= cell * 1.15) {
+          glowBuckets[0] += cmd;
+        } else {
+          const u = dist / glowR;
+          const strength = Math.pow(1 - u, 1.4);
+          if (strength > dither * 0.92) {
+            const tierIdx = u < GLOW_TIERS[0].maxU ? 0 : u < GLOW_TIERS[1].maxU ? 1 : 2;
+            glowBuckets[tierIdx] += cmd;
+          }
         }
       }
     }
