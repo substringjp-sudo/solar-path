@@ -27,8 +27,7 @@ import {
   type ClearCacheScope,
   type StorageCacheStats,
 } from '../../utils/cache/storageCleanup';
-import { LAYER } from '../../theme/layers';
-import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
+import { LAYER } from '../../theme/layers'; import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
 
 interface SettingsModalProps {
   visible: boolean;

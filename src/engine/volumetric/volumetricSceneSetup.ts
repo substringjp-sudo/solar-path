@@ -435,8 +435,7 @@ const ckpt = (label: string) => {
     au.get('cloudAirBaseKm')!.value = base >= 50 ? 50 : Math.max(0.05, repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000);
     // 눈에서 밑면까지(자르지 않음, 음수 = 눈이 밑면 위). 셰이더의 '눈이 구름 속/위' 연속 가중치용 — 예전엔 눈 기준 값(cloudAirBaseKm)에서 해발 zCam 을 또 빼 두 번 셌음.
     au.get('cloudAirBaseRelKm')!.value = base >= 50 ? 50 : repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000;
-    vst.lastAirShade = opt.cloudAirShade ? shade : 0;
-    { const gd = globalThis as { __airFog?: Record<string, number> }; gd.__airFog = { ...gd.__airFog, cloud: vst.lastAirShade, baseRel: base >= 50 ? 50 : repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000 }; }
+    vst.lastAirShade = opt.cloudAirShade ? shade : 0; { const gd = globalThis as { __airFog?: Record<string, number> }; gd.__airFog = { ...gd.__airFog, cloud: vst.lastAirShade, baseRel: base >= 50 ? 50 : repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000 }; }
   };
   const applyHaze = (h: HazeInput | undefined) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
@@ -484,8 +483,7 @@ const ckpt = (label: string) => {
   vst.farAirShadeV = 0;
   const setFarAirShade = (v: number) => {
     vst.farAirShadeV = Math.min(1, Math.max(0, v));
-    (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('farAirShade')!.value = vst.farAirShadeV;
-    const gd = globalThis as { __airFog?: Record<string, number> }; gd.__airFog = { ...gd.__airFog, far: vst.farAirShadeV };
+    (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('farAirShade')!.value = vst.farAirShadeV; const gd = globalThis as { __airFog?: Record<string, number> }; gd.__airFog = { ...gd.__airFog, far: vst.farAirShadeV };
     const cu = clouds.uniforms;
     cu.cloudAirShadeC.value = Math.max(lastAirShadeC, vst.farAirShadeV);
   };

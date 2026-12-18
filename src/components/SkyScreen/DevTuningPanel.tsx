@@ -185,7 +185,7 @@ const VolumetricPerfRow: React.FC = () => {
   const cloudLife = useCelestialStore(s => s.skySettings.volumetricCloudLife ?? 1);
   const cloudSpeed = useCelestialStore(s => s.skySettings.volumetricCloudSpeed ?? 1);
   const expoMetered = useCelestialStore(s => (s.skySettings.volumetricExposureMode ?? 'metered') === 'metered');
-  const diagRaw = useCelestialStore(s => !!s.skySettings.diagRawTerrain);
+  const diagRaw = useCelestialStore(s => !!s.skySettings.diagRawTerrain), hazeGlowDiag = useCelestialStore(s => s.skySettings.hazeGlowDiag ?? 0);
   const lutAerial = useCelestialStore(s => !!s.skySettings.terrainLutAerial);
   const lutHazeEng = useCelestialStore(s => !!s.skySettings.terrainLutHazeEngine);
   const groundShareExp = useCelestialStore(s => !!s.skySettings.groundSharedExposure);
@@ -309,7 +309,7 @@ const VolumetricPerfRow: React.FC = () => {
         {/* 진단: 대기를 입히지 못한 원래 지형 화소를 분홍으로(기본 끔) */}
         <TouchableOpacity onPress={() => set({ diagRawTerrain: !diagRaw })} style={chip(diagRaw)}>
           <Text style={styles.volChipText}>지형 대기 진단</Text>
-        </TouchableOpacity>
+        </TouchableOpacity>{/* 진단: 해질녘 지형·건물 위 해 번짐 — 누를 때마다 원인 후보 항을 하나씩 끔 · 7 NaN 자홍 · 8 지형 판정(기본 0 = 끔) */}<TouchableOpacity onPress={() => set({ hazeGlowDiag: (hazeGlowDiag + 1) % 9 })} style={chip(hazeGlowDiag > 0)}><Text style={styles.volChipText}>번짐 진단 {['끔', '1 연무직사', '2 지형앞산란', '3 지평선강조', '4 구름안개', '5 1~4 모두', '6 밤지면광', '7 NaN 자홍', '8 지형 초록'][hazeGlowDiag]}</Text></TouchableOpacity>
         {/* 실험: 지형·바다·먼 수평선·건물 공기원근을 하늘·구름과 같은 대기 LUT 로(기본 끔, A/B) */}
         <TouchableOpacity onPress={() => set({ terrainLutAerial: !lutAerial })} style={chip(lutAerial)}>
           <Text style={styles.volChipText}>지면 LUT 공기원근</Text>

@@ -292,7 +292,7 @@ export function syncDemAndSeaUniformsImpl(
     const sharedGain = skySettingsRef.current.groundSharedExposure && lutSkyGain > 0
       ? Math.max(1e-3, (autoExposure(sunAltRef.current) / Math.max(1e-6, autoExposure(45))) * (SKY_GAIN_REF_45 / lutSkyGain))
       : 0.0;
-    volRef.current?.setToneChroma?.(skySettingsRef.current.toneChroma ? 0.5 : 0);
+    volRef.current?.setToneChroma?.(skySettingsRef.current.toneChroma ? 0.5 : 0); volRef.current?.setHazeDiag?.(skySettingsRef.current.hazeGlowDiag ?? 0);
     volRef.current?.setGroundBounceScale?.(skySettingsRef.current.groundBounceAlbedo ? meanGroundAlbedo(surfaceClimate) / CLOUD_PASS_REF_ALBEDO : 1);
     volRef.current?.setSolarSlope?.(skySettingsRef.current.solarSlopeLift ? 0.6 : 0, sunAltRef.current, sunAzRef.current); volRef.current?.setTerrainWave?.(!!skySettingsRef.current.terrainWaveLift);
     for (const h of [terrainFieldRef.current, seaPlaneRef.current, farHorizonFieldRef.current, buildingFieldRef.current]) {

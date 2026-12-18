@@ -75,6 +75,8 @@ export interface SkySettings {
   groundSharedExposure?: boolean;
   /** 표시 경로 D4(실험, 기본 꺼짐): 채도 보존형 톤(노을 해 곁 채도). 하늘 컴포저 톤맵과 지면 atm_toneSat 둘 다 강도 .5 로. */
   toneChroma?: boolean;
+  /** 진단: 해질녘 지형·건물 위 해 번짐 원인 항 끄기(0 끔 · 1 연무 직사 · 2 Bruneton 지형 앞 산란 · 3 해 쪽 지평선 강조 · 4 구름 밑 안개·빛커튼 · 5 1~4 모두 · 6 밤 지면광 · 7 NaN 자홍 · 8 지형 초록) */
+  hazeGlowDiag?: number;
   /** 실험(기본 끔): 구름 밑면 지표 반사광을 지표 평균 알베도(적설 · 생물군계 · 젖음)로 */
   groundBounceAlbedo?: boolean;
   /** 실험(기본 끔): 햇빛 받는 사면 가열 → 구름 성장 상승(오후 산 적운) */

@@ -73,7 +73,7 @@ export function patchAerialAtmosphereEffect(
       // 그늘 구간으로 둡니다. high(HAS_SHADOW_LENGTH)는 legacy 빛줄기가 맡으므로 건너뜀. 흐린 날 해 둘레의 밝은 원 원인(2026-11-12 진단).
       + '\n  #ifndef HAS_SHADOW_LENGTH\n  shadowLength = max(shadowLength, volCloudAirKm(normalize(vRayDirection), uv));\n  #endif');
     src = src.replace(head, [
-      'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;',
+      'uniform float hazeDiag; float hdKeep(float m) { return (abs(hazeDiag - m) < 0.5 || (abs(hazeDiag - 5.0) < 0.5 && m < 4.5)) ? 0.0 : 1.0; }', 'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;', // 번짐 진단(개발 패널, 기본 0): 1 연무 직사 · 2 지형 앞 Bruneton · 3 지평선 강조 · 4 구름 밑 안개·빛커튼 · 5 1~4 · 6 밤 지면광 끔 · 7 NaN/과대값 자홍 · 8 지형 판정
       'uniform sampler2D terrainLit;', 'uniform sampler2D terrainLit2;', 'uniform float terrainLitOn; uniform vec3 skyTintA; uniform vec3 skyTintB; uniform float skyTintFlat;',
       'uniform sampler2D sunRidgeTex;', 'uniform float sunRidgeOn;', 'uniform float seaSlopeVar;', 'uniform vec4 waterWind;',
       'uniform mat4 ssrViewProjKm;', 'uniform float ssrOn;',
@@ -254,7 +254,7 @@ export function patchAerialAtmosphereEffect(
       // 기존 0.115~0.175 는 배경 레일리 하늘보다 연무 자체 휘도가 절반 이하로 어두워 지평선 위(EL 2°~15°)에 탁하고 어두운 띠를 만들었습니다.
       '  float msBoost = mix(0.28, 0.36, 1.0 - exp(-hazeP.x * 2.2));',
       // 2026-12-03: 해 방향 지평선 연무 강조는 직사광이 공기에 닿는 비율만큼만 적용.
-      '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10 * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * (1.0 - 0.75 * moonLightW);',
+      '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10 * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * (1.0 - 0.75 * moonLightW) * hdKeep(3.0);',
       // 2026-12-03 덱 아래: 빛장이 위(밑면 휘도 E/π)와 아래(땅, 알베도 ~0.1)로 갈려 공 평균 휘도가 E·(1 + 0.1)/(2π) ≈ 0.175·E — 연무의 평형 휘도는 그 평균.
       //   맑은 날 계수(0.28~0.36, 하늘 + 다중 산란)를 그대로 쓰면 지평선 연무가 밑면보다 두 배 밝은 흰 띠가 됐음(CIE 흐린 하늘: 지평선은 천정의 1/3).
       '  float skyMs = mix(msBoost, 0.175, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
@@ -677,11 +677,11 @@ export function patchAerialAtmosphereEffect(
       '            vec3 groundBounce = (vtSky * vtSkyCloudMod + vtSun * vtSunH * vtCloudEffT) * 0.12 * (1.0 - 0.50 * wallH) * isWall;',
       '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((vtSky * vtSkyCloudMod + vtSun * vtSunH * vtFillLocal * vtFillCloudMod) * vtAmb + groundBounce) * contactAo);',
       // 야간 스카이글로우 간접광과 자연 야간광(별빛·달·박명 전환)을 중복 없이 적용
-      '            vtRad += (vtAlb * albedoScale * mix(0.24, 1.65, spatialCity) + vec3(0.052, 0.038, 0.020) * pow(spatialCity, 1.25) * nightMask * (1.0 - isBld)) * cityTerrainIrr * ambCurve * contactAo;',
-      '            vtRad += vtAlb * albedoScale * nightAmbientIrr * ambCurve * contactAo;',
+      '            vtRad += (vtAlb * albedoScale * mix(0.24, 1.65, spatialCity) + vec3(0.052, 0.038, 0.020) * pow(spatialCity, 1.25) * nightMask * (1.0 - isBld)) * cityTerrainIrr * ambCurve * contactAo * hdKeep(6.0);',
+      '            vtRad += vtAlb * albedoScale * nightAmbientIrr * ambCurve * contactAo * hdKeep(6.0);',
       '            if (isBld > 0.5) {',
       '              float wallUplight = mix(1.0, 0.35, wallH);',
-      '              vtRad += vtAlb * albedoScale * cityUplightIrr * mix(0.30, 1.0, spatialCity) * wallUplight * isWall;',
+      '              vtRad += vtAlb * albedoScale * cityUplightIrr * mix(0.30, 1.0, spatialCity) * wallUplight * isWall * hdKeep(6.0);',
       '            }',
       // 젖은 갯벌·모래·내륙 수면(강·호수): 건물이 아닌 실제 지형(isBld < 0.5)에서만 스치는 각 하늘·구름 되비침 및 3D 구름 그림자 윤슬 적용
       '            if (isBld < 0.5 && vtWet > 0.004) {',
@@ -742,7 +742,7 @@ export function patchAerialAtmosphereEffect(
       '          volSurfaceT = clamp(dot(vtT, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);',
       '          #endif',
       '          #ifdef INSCATTER',
-      '          vtRad += vtIn;',
+      '          vtRad += vtIn * hdKeep(2.0);',
       '          vtRad += cityTerrainIrr * (0.025 * volCityAzGain(rayDirection) * (1.0 - exp(-vtKm * 0.14))) + nightAmbientIrr * (0.008 * (1.0 - exp(-vtKm * 0.10)));',
       '          #endif',
       '          #endif',
@@ -966,19 +966,19 @@ export function patchAerialAtmosphereEffect(
       // 구름 조금(전역 shade 낮음) 상태에서도 구름 중심 위로 거짓 하얀 태양 글로우(gFwd=0.96)가 덮이지 않도록 국소 차폐합니다.
       '  float hSelfSunOcc = smoothstep(0.68, 0.985, hCosS) * smoothstep(0.28, 0.86, hClCov);',
       '  vec3 hSunEBg = hSunE * hTerSunVis * clamp(hCurtainGain, 0.10, 1.8) * (1.0 - 0.88 * hSelfSunOcc);',
-      '  volEvalHaze(hRd, hUp, hNSun, hSunEBg, hSkyE, hUBg, hTBg, hLBg);',
+      '  volEvalHaze(hRd, hUp, hNSun, hSunEBg * hdKeep(1.0), hSkyE, hUBg, hTBg, hLBg);',
       // 구름 앞 연무: 구름 덮개(hClCov), 3D 빛커튼 투과율(hCurtainLit), 국소 구름 본영(hSelfSunOcc)을 반영해 물리적 단일산란·확산산란을 계산합니다.
       '  float hCloudTopEff = min(max(cloudAirTopKm, 1.2), 2.6);',
       '  float hOwnFrac = clamp((hCloudTopEff / max(hClKm, 0.4)) * hClCov * (1.0 - 0.85 * hCurtainLit), 0.0, 0.42);',
       '  float hFwdBlock = max(smoothstep(0.25, 0.92, hCosS) * smoothstep(0.30, 0.88, hClCov) * (1.0 - smoothstep(0.15, 0.65, hCurtainLit)), hSelfSunOcc);',
       '  vec3 hSkyECl = hSkyE * mix(1.0, cloudSkyT, 0.45 * hOwnFrac);',
       '  vec3 hSunECl = hSunEBg * (1.0 - 0.35 * hOwnFrac) * (1.0 - 0.95 * hFwdBlock);',
-      '  volEvalHaze(hRd, hUp, hNSun, hSunECl, hSkyECl, hUCl, hTCl, hLCl);',
+      '  volEvalHaze(hRd, hUp, hNSun, hSunECl * hdKeep(1.0), hSkyECl, hUCl, hTCl, hLCl);',
       // 빛커튼 쉬머: 구름 틈새가 있을 때(hBrokenGate)만 에어로졸 농도와 전방 산란각에 비례해 가산합니다.
       '  float hCurtainShaft = max(0.0, hCurtainLit - 0.25 * hClCov) * smoothstep(0.02, 0.28, hEffShade) * hBrokenGate;',
       '  float hVeilPhase = (0.22 + 0.78 * pow(max(0.0, hCosS), 2.2)) * smoothstep(-0.08, 0.38, hS) * (1.0 - smoothstep(0.45, 0.92, hS));',
       '  vec3 hCurtainGlow = hSunE * hAvgUnshade * hTerSunVis * (hCurtainShaft * (0.45 + 0.75 * max(0.0, hCurtainContrast))) * hVeilPhase * (1.0 - hTBg) * (0.035 * hAerosolVis);',
-      '  hLBg += hCurtainGlow * (1.0 - 0.85 * hSelfSunOcc);',
+      '  hCurtainGlow *= hdKeep(4.0); hLBg += hCurtainGlow * (1.0 - 0.85 * hSelfSunOcc);',
       '  hLCl += hCurtainGlow * (1.0 - 0.55 * hOwnFrac) * (1.0 - 0.92 * hFwdBlock);',
       '  vec3 hBgPart = max(outputColor.rgb - hClPart, vec3(0.0));',
       '  float hClMix = clamp(hClCov + (1.0 - hClCov) * 0.45 * hOwnFrac, 0.0, 1.0);',
@@ -996,7 +996,7 @@ export function patchAerialAtmosphereEffect(
       '  if (vInCloud > 0.001) {',
       '    float vD = (hKm < 1e8 ? hKm : 60.0) * hGrainMod;',
       '    float vNear = hKm < 1e8 ? smoothstep(0.03, 0.28, vD) : 1.0;',
-      '    vAmt = clamp(vInCloud * (1.0 - exp(-vD / 2.2)) * vNear, 0.0, 1.0);',
+      '    vAmt = clamp(vInCloud * (1.0 - exp(-vD / 2.2)) * vNear, 0.0, 1.0) * hdKeep(4.0);',
       // 구름 밑면 근처 등방 휘도 ≈ 덱 아래 확산 조도 / π(hSkyE 가 이미 T·(해+하늘) + 야간 도시광).
       '    vec3 vFog = hSkyE * 0.318 * mix(1.0, 0.5, 1.0 - exp(-vD / 6.0)) * (1.0 + hStipple * 0.05);',
       '    outputColor.rgb = mix(outputColor.rgb, vFog, vAmt);',
@@ -1019,10 +1019,10 @@ export function patchAerialAtmosphereEffect(
       '    float hazeKeep = mix(1.0, clamp(volSurfaceT * effHazeT, 0.0, 1.0), mix(0.22, 0.48, smoothstep(0.10, 0.65, hazeP.x)));',
       '    float lightKeep = clamp(effCloudFogT * hazeKeep, 0.0, 1.0);',
       '    outputColor.a = clamp(1.0 - lightKeep, 0.0, 1.0);',
-      '  }',
+      '  }', '  if (hazeDiag > 6.5) { vec3 dc = outputColor.rgb; bool bad = any(isnan(dc)) || any(isinf(dc)) || !(dc.r < 50.0 && dc.g < 50.0 && dc.b < 50.0) || dc.r != dc.r; if (hazeDiag > 7.5) outputColor = vec4(hKm < 1e8 ? vec3(0.0, 0.25, 0.0) : vec3(0.25, 0.0, 0.0), 1.0); else if (bad) outputColor = vec4(1.0, 0.0, 1.0, 1.0); }',
       '}',
     ].join('\n');
-    fx.uniforms.set('hazeOn', new Uniform(0));
+    fx.uniforms.set('hazeOn', new Uniform(0)); fx.uniforms.set('hazeDiag', new Uniform(0));
     fx.uniforms.set('moonLightW', new Uniform(0));
     fx.uniforms.set('hazeP', new Uniform(new Vector4(0, 1, 0.7, 0.95)));
     fx.uniforms.set('terrainDist', new Uniform(null));

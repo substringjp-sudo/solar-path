@@ -194,15 +194,35 @@ float sunDiscAbove(float m) {
  * 놓여 있다고 봅니다. 시선 위의 점(수평 거리 s, 높이 s·tan(시선 고도), 해 쪽 성분 u = s·cos(방위차))에서
  * 그 꼭대기를 올려다본 각과 해 원반을 견줘 보이는 원반의 몫을 냅니다(u ≥ D 면 능선 너머라 1).
  * 시선을 **연무에 같은 몫씩 보태는** 여덟 토막으로 나눠 그 가운데서 잰 몫을 평균합니다.
+ *
+ * (2026-12-18) **표적 쪽 그림자도 같이 셉니다.** 눈 쪽 능선만 보면, 해가 낮아져 먼 능선 · 건물이 하나씩
+ * 그늘에 들 때 그 표면만 어두워지고 바로 앞 공기는 여전히 해를 받아 밝은 무리(해 둘레 전방 산란)가
+ * 그대로 남았습니다 — 나가사키 12-17 해질녘 1분마다 능선이 하나씩 뿌옇게, 강남 12-18 가려진 해 둘레가
+ * 건물 · 지형 위에 주황으로 번짐. 실제로는 표적을 가린 가림막이 그 앞 공기에도 그늘을 드리웁니다.
+ * 표적의 해 쪽 지평선각(굽힌 지도 hz)과 꼭대기 높이(대표값 — 지도에 거리가 없음)로 가림막을 세우고,
+ * 시선 위 점마다 그 꼭대기 너머로 해 원반이 얼마나 보이는지를 눈 쪽 능선 몫에 곱합니다.
+ * tgt = (지형 hz, 지형 무게, 건물 그림자 hz, 건물 무게), 무게 0 이면 예전과 같음.
  */
-vec3 hazeLitWeight(vec3 dir, float distM) {
-  if (uHazeShadow < 0.5 || uSunShadowValid < 0.5) return vec3(1.0);
+const float HAZE_OCC_RELIEF_M = 150.0;   // 지형 가림막 꼭대기의 표적 위 높이 — 굽힌 지평선 지도엔 각만 있어 대표 기복으로 거리를 잡음
+const float HAZE_OCC_BLD_M = 20.0;       // 건물이 드리운 그림자: 대표 건물 높이
+float hazeTgtOccVis(float dh, float te, float cosDphi, float hz, float hc) {
+  if (hz <= uSunAltRad - SUN_RADIUS_RAD) return 1.0;   // 표적이 해를 봄 — 그 쪽 가림막 없음
+  float lc = hc / max(tan(hz), 0.004);                  // 표적 → 꼭대기 수평 거리(해 방위)
+  float run = lc + dh * cosDphi;                        // 점 P → 꼭대기(P 는 표적에서 눈 쪽으로 dh)
+  if (run <= 1.0) return 1.0;                           // 꼭대기 너머(해 쪽) 공기
+  return sunDiscAbove(atan(hc + dh * te, run) - uSunAltRad);
+}
+vec3 hazeLitWeight(vec3 dir, float distM, vec4 tgt) {
+  if (uHazeShadow < 0.5) return vec3(1.0);
+  bool eyeOn = uSunShadowValid > 0.5;
+  bool tgtOn = tgt.y > 0.001 || tgt.w > 0.001;
+  if (!eyeOn && !tgtOn) return vec3(1.0);
   float hl = length(dir.xz);
   if (hl < 1e-4) return vec3(1.0);
   vec2 sunH = vec2(sin(uSunAzRad), -cos(uSunAzRad));
   float cosDphi = dot(dir.xz / hl, sunH);
   float te = dir.y / hl;
-  vec2 zd = sunRidgeZD();
+  vec2 zd = eyeOn ? sunRidgeZD() : vec2(0.0, -1.0);
   // 투과율은 거리에 지수로 줄므로 T(s) = T(d)^(s/d) — 같은 몫 토막의 경계를 바로 풉니다.
   float Td = dot(vec3(0.2126, 0.7152, 0.0722),
     atm_aerialTransmittance(distM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale));
@@ -213,9 +233,14 @@ vec3 hazeLitWeight(vec3 dir, float distM) {
     float sM = distM * log(1.0 - q * (1.0 - exp(lnTd))) / lnTd;
     float u = sM * cosDphi;
     float f = 1.0;
-    if (u < zd.y) {
+    if (eyeOn && u < zd.y) {
       float crest = atan(zd.x - sM * te, max(1.0, zd.y - u));
       f = sunDiscAbove(crest - uSunAltRad);
+    }
+    if (tgtOn) {
+      float dh = max(0.0, distM - sM) * hl;
+      f *= mix(1.0, hazeTgtOccVis(dh, te, cosDphi, tgt.x, HAZE_OCC_RELIEF_M), tgt.y)
+         * mix(1.0, hazeTgtOccVis(dh, te, cosDphi, tgt.z, HAZE_OCC_BLD_M), tgt.w);
     }
     w += f;
   }

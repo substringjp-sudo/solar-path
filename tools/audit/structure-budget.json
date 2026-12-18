@@ -6,7 +6,7 @@
     "funcNesting": 7
   },
   "fileLines": {
-    "src/App.tsx": 825,
+    "src/App.tsx": 629,
     "src/components/AdaptiveDatePicker/CustomCalendarModal.tsx": 649,
     "src/components/AstroCamera/ArCalibrationOverlay.tsx": 1107,
     "src/components/AstroCamera/OpticalGearArtwork.tsx": 969,
@@ -74,10 +74,10 @@
     "src/utils/weather/weather.ts": 1236
   },
   "funcLines": {
-    "src/App.tsx::AppContent": 483,
+    "src/App.tsx::AppContent": 420,
     "src/components/AdaptiveDatePicker/CustomCalendarModal.tsx::CustomCalendarModal": 401,
     "src/components/AstroCamera/ArCalibrationOverlay.tsx::ArCalibrationOverlay": 637,
-    "src/components/AstroCamera/AstroCaptureNightOverlay.tsx::AstroCaptureNightOverlay": 217,
+    "src/components/AstroCamera/AstroCaptureNightOverlay.tsx::AstroCaptureNightOverlay": 215,
     "src/components/AstroCamera/DirectionGuideOverlay.tsx::DirectionGuideOverlay": 216,
     "src/components/AstroCamera/OpticalGearArtwork.tsx::CircularFilterArtwork": 343,
     "src/components/AstroCamera/OpticalGearArtwork.tsx::LensMountArtwork": 324,

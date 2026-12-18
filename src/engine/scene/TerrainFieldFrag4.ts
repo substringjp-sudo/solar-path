@@ -23,7 +23,7 @@ export const FIELD_FRAG_4 = /* glsl */ `
       // 산 그림자 속 공기는 해에서 곧장 오는 단일산란을 못 받습니다(hazeLitWeight).
       haze = atm_skyRadianceLit(max(0.5, elevDeg), cosG, uSunAltDeg,
         max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), max(50.0, uOzoneDU),
-        hazeLitWeight(dir, vDistM));
+        hazeLitWeight(dir, vDistM, hazeTgt));
       haze = max(haze, vec3(0.0));
     }
     // ⚠ (2026-10-02) 연무는 **하늘빛**이라 하늘과 같은 노출로 보여야 합니다. 예전에는 섞은 뒤 통째로

@@ -257,9 +257,9 @@ void main() {
   float xLo = 0.20 - farPad, xHi = 0.80 + farPad, yLo = 0.26 - farPad, yHi = 0.78 + farPad;
   float wx = smoothstep(xLo - aaX, xLo + aaX, uF) * (1.0 - smoothstep(xHi - aaX, xHi + aaX, uF));
   float wy = smoothstep(yLo - aaY, yLo + aaY, vF) * (1.0 - smoothstep(yHi - aaY, yHi + aaY, vF));
-  // 실제 창문 면적비(0.60 × 0.52 ≈ 0.31)를 보존해 400~1200 m에서 건물 전체가 흰 덩어리로 과노출되지 않게 합니다.
+  // 중간 거리 막대 건물 불빛(FAR_BLD_LIGHT_FRAG)과 동일한 밝기·연무 응답으로 통일
   float subPxFill = max(smoothstep(1400.0, 3400.0, vDistM), smoothstep(0.38, 0.88, fwMax));
-  float paneCore = mix(wx * wy, 0.34, subPxFill) * mix(1.0, 0.45, hazeAmt);
+  float paneCore = mix(wx * wy, 0.52, subPxFill) * mix(1.0, 0.68, hazeAmt);
   float wallBleed = 0.0, sillBounce = 0.0;
   float bleedFade = max(1.0 - smoothstep(320.0, 900.0, vDistM), hazeAmt * 0.85);
   if (bleedFade > 0.005) {
@@ -273,10 +273,11 @@ void main() {
   vec3 winTint = lh_lightTint(rTone);
   float interiorGrad = 0.78 + 0.30 * clamp((vF - yLo) / max(0.05, yHi - yLo), 0.0, 1.0);
   vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
-  vec3 finalWinCol = winTint * (paneCore * interiorGrad) * (hz.Tdirect + hz.Tscatter * 0.25)
+  vec3 finalWinCol = winTint * (paneCore * interiorGrad) * (hz.Tdirect + hz.Tscatter * 0.34)
     + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore)) * (hz.Tdirect + hz.Tscatter * 0.55);
-  float far3dBalance = mix(0.88, 0.62, smoothstep(900.0, 2600.0, vDistM));
-  float lum = lh_toneLuminance(rTone) * uWinGlow * far3dBalance * eyeWinFade * lh_distFalloff(vDistM);
+  float midMatch = mix(1.45, 1.15, smoothstep(1200.0, 6500.0, vDistM));
+  float paneGain = 1.40;
+  float lum = lh_toneLuminance(rTone) * uWinGlow * midMatch * paneGain * eyeWinFade * lh_distFalloff(vDistM);
   float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
   float winCellMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
   gl_FragColor = vec4(finalWinCol * lum * distFade * winCellMod, 1.0);
@@ -420,6 +421,41 @@ uniform float uDiagRaw;
 uniform float uCityWallGain;
 uniform vec2  uCityDirXZ;
 
+// 연무 단일산란을 받는 시선 공기 몫(지형 hazeLitWeight 의 건물판, 2026-12-18): 그늘진 벽 · 지붕 앞의 공기는 그 표면을 가린
+// 건물의 그늘을 같이 받습니다. 예전엔 몫을 늘 1 로 둬 가려진 해 둘레의 밝은 무리(전방 산란)가 그늘 건물 위에 그대로
+// 얹혔음(강남 12-18 해질녘). 시선을 연무에 같은 몫씩 보태는 네 토막으로 나눠 토막 가운데 점 P 에서 해 쪽으로 쏜 빛이
+// 표적 줄(표적 바로 뒤 · 그 30 m 뒤)에서 건물 높이 지도보다 낮은지 해 원반 몫으로 잽니다 — 건물 폭은 지도가 그대로 셈.
+float bf_sunDiscVis(float m) {
+  float x = clamp(m / 0.00463, -1.0, 1.0);
+  return (acos(x) - x * sqrt(1.0 - x * x)) / 3.14159265;
+}
+float bf_hazeLitWeight(vec3 dir, float distM, float tgtShaded) {
+  if (tgtShaded < 0.01 || uBldHeightValid < 0.5 || uSunAltRad < -0.02) return 1.0;
+  float hl = length(dir.xz);
+  if (hl < 1e-4) return 1.0;
+  vec2 vH = dir.xz / hl;
+  vec2 sH = vec2(sin(uSunAzRad), -cos(uSunAzRad));
+  float cosDphi = dot(vH, sH);
+  float te = dir.y / hl;
+  float tanA = tan(clamp(uSunAltRad, 0.0, 1.5));
+  float Td = dot(vec3(0.2126, 0.7152, 0.0722), atm_aerialTransmittance(distM / 1000.0, 0.0, uBeta, uAngstrom, uElevScale));
+  float lnTd = log(clamp(Td, 1e-4, 0.9999));
+  float w = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float q = (float(i) + 0.5) / 4.0;
+    float sM = distM * log(1.0 - q * (1.0 - exp(lnTd))) / lnTd;
+    float dh = max(0.0, distM - sM) * hl;
+    vec2 gP = vGroundRel - vH * dh;
+    float zP = vLocalH - dh * te;                      // P 의 높이(표적 바닥 기준)
+    float t1 = max(0.0, dh * cosDphi) + 4.0;
+    float t2 = t1 + 30.0;
+    float m1 = atan(bf_sampleBldHeight(gP + sH * t1) - zP, t1);
+    float m2 = atan(bf_sampleBldHeight(gP + sH * t2) - zP, t2);
+    w += bf_sunDiscVis(max(m1, m2) - uSunAltRad);
+  }
+  return mix(1.0, w / 4.0, clamp(tgtShaded, 0.0, 1.0));
+}
+
 void main() {
   if (uDepthOnly > 0.5) {
     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
@@ -432,10 +468,13 @@ void main() {
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
-  float ndl = max(0.0, dot(n, sun));
+  float ndlSunRaw = max(0.0, dot(n, sun));
+  float ndl = ndlSunRaw;
   if (ndl > 0.0 && shadowVis > 0.001 && uSunAltRad > 0.002 && dot(uSunRadiance, vec3(1.0)) > 1e-4) {
     ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad, shadowVis);
   }
+  // 표적이 해를 못 받는 정도(등진 면 · 이웃 건물 그늘) — 아래 공기원근의 연무 단일산란 몫(bf_hazeLitWeight)에 씀
+  float bldTgtShaded = (ndlSunRaw > 1e-4 ? 1.0 - ndl / ndlSunRaw : 1.0) * shadowVis;
 
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
@@ -512,7 +551,7 @@ void main() {
     float elevDeg = degrees(asin(clamp(dir.y, -1.0, 1.0)));
     float cosG = clamp(dot(dir, sun), -1.0, 1.0);
     vec3 haze = max(atm_skyRadianceLit(max(0.5, elevDeg), cosG, uSunAltDeg,
-      max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), max(50.0, uOzoneDU), vec3(1.0)), vec3(0.0));
+      max(0.001, uBeta), max(0.1, uAngstrom), max(0.1, uElevScale), max(50.0, uOzoneDU), vec3(bf_hazeLitWeight(dir, vDistM, bldTgtShaded))), vec3(0.0));
     float hazeScale = 1.0 / max(1e-4, uExposure * atm_groundEyeAdaptEff(uSunAltDeg));
     if (uUseLutAerial > 0.5) {
       vec3 tL, fracL;
