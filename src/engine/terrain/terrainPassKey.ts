@@ -32,7 +32,10 @@ export function terrainPassKeyOf(a: { viewKey: string; lightDirKey: string; terr
   const terrainOn = !!a.terrain?.mesh.visible;
   const bldSerial = a.building?.mesh.visible ? a.building.geomSerial() : -1;
   const u = a.terrain?.material.uniforms;
+  const bu = a.building?.material.uniforms;
   const qSnow = Math.round(((u?.uSnowCover?.value as number | undefined) ?? 0) * 50);
   const qSnowLine = Math.round(((u?.uSnowLineM?.value as number | undefined) ?? 6000) / 25);
-  return `${a.viewKey}|${a.lightDirKey}|${a.terrain?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${a.urbanSerial}|${a.demSerial}|${qSnow}|${qSnowLine}`;
+  const qWinGlow = Math.round(((bu?.uWinGlow?.value as number | undefined) ?? 0) * 20);
+  const qWinRate = Math.round(((bu?.uWinRate?.value as number | undefined) ?? 0) * 20);
+  return `${a.viewKey}|${a.lightDirKey}|${a.terrain?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${a.urbanSerial}|${a.demSerial}|${qSnow}|${qSnowLine}|${qWinGlow}|${qWinRate}`;
 }

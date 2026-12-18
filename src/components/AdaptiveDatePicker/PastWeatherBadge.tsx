@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { DotSpinner } from '../ui';
 import {
   Cloud,
   CloudFog,
@@ -94,7 +95,7 @@ export const PastWeatherBadge: React.FC<{
   if (loading) {
     return (
       <View style={badgeStyle}>
-        <ActivityIndicator size={10} color={color.textDim} />
+        <DotSpinner size={11} color={color.textDim} />
       </View>
     );
   }

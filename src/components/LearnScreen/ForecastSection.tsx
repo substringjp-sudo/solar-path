@@ -6,7 +6,7 @@
  * - 칸을 누르면 상세 카드가 열리고 페이지 전체(지금 · 원리 · 근거)가 그 날로 전환됩니다.
  */
 import React, { useMemo } from 'react';
-import { ActivityIndicator, Switch, Text, View } from 'react-native';
+import { Switch, Text, View } from 'react-native';
 import { RotateCw, Sunrise, Sunset } from '../ui/icons';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { DotIcon } from '../glass/pixelIcons';
@@ -15,7 +15,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
-import { PressScale } from '../ui';
+import { PressScale, DotSpinner } from '../ui';
 import { localHHMM, verdictColor, verdictWord } from '../SunsetSimulation/PredictionCard';
 import type { ForecastDay } from '../../utils/weather/sunForecast';
 import type { CloudPathData } from '../../utils/weather/weather';
@@ -185,7 +185,7 @@ export const ForecastSection: React.FC<Props> = ({
 
       {load.kind === 'loading' && !hasForecast && (
         <View style={styles.status}>
-          <ActivityIndicator size="small" color={color.textDim} />
+          <DotSpinner size={14} color={color.textDim} />
           <Text style={styles.statusText}>{L3(language, '16일 예보를 받는 중', 'Fetching the 16-day forecast', '16日予報を取得中')}</Text>
         </View>
       )}

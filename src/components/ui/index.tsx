@@ -20,6 +20,7 @@ import { makeStyles, useThemeColors } from '../../theme/useTheme';
 
 export { DotProgressBar, type DotProgressBarProps } from './DotProgressBar';
 export { DotMatrixText, type DotMatrixTextProps } from './DotMatrixText';
+export { DotSpinner, type DotSpinnerProps } from './DotSpinner';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 

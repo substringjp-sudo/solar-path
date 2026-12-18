@@ -10,7 +10,7 @@ import { GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
 import { macroLutGlsl, macroLutVectors, macroPairGlsl } from './macroShader';
 import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
-import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { SKY_TINT } from '../scene/terrainSkyDir'; import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL } from './volSurfaceCloudGlsl';
+import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { SKY_TINT } from '../scene/terrainSkyDir'; import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL, VOL_WATER_SSR_BLD_LIGHT_GLSL } from './volSurfaceCloudGlsl';
 export const GROUND_GRAIN_GLSL = [
   'uniform float groundGrain;', 'uniform float groundGrainCell;', 'uniform vec2 jitterGrid;',
   'uvec2 vgPcg(uvec2 v) {',
@@ -648,7 +648,7 @@ export function patchAerialAtmosphereEffect(
       '                vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * vtCloudEffT) + (vtSky * mix(0.74, 1.0, vtCloudEffT) + vtSun * (hSunH * hFill * (1.0 - hNight))) * hAmb);',
       '                hitRad += (hAlb * albedoScale * mix(0.24, 1.65, hSpatialCity) + vec3(0.052, 0.038, 0.020) * pow(hSpatialCity, 1.25) * hNight * (1.0 - hIsBld)) * cityTerrainIrr * hAmbCurve;',
       '                hitRad += hAlb * albedoScale * nightAmbientIrr * hAmbCurve;',
-      '                if (hIsBld > 0.5) hitRad += hAlb * albedoScale * cityUplightIrr * mix(0.30, 1.0, hSpatialCity) * 0.65;',
+      ...VOL_WATER_SSR_BLD_LIGHT_GLSL,
       '                float ssrHazeA = hazeOn > 0.5 ? clamp(1.0 - exp(-ssrHitT * (0.025 + 0.14 * hazeP.x)), 0.0, 0.85) : clamp(1.0 - exp(-ssrHitT * 0.02), 0.0, 0.55);',
       '                hitRad = mix(hitRad, refl, ssrHazeA);',
       '                float edgeFade = smoothstep(0.0, 0.08, ssrHitUv.x) * smoothstep(1.0, 0.92, ssrHitUv.x) * smoothstep(0.0, 0.10, ssrHitUv.y) * smoothstep(1.0, 0.86, ssrHitUv.y);',

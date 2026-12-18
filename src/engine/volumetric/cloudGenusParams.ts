@@ -123,8 +123,8 @@ export const GENUS: Record<GenusKey, GenusParams> = {
   cbanvil: { mode: 1, height: 1500, base: 0, top: 1.0, edge: 3, ao: 0, domePow: 1, densityScale: 0.06, shapeAmount: 0.3, shapeDetailAmount: 0, spacingKm: 15, radius: 0.35, sizeSkew: 0.7, warp: 0.2, absolute: true, anvilScale: 3, stretch: 1.2 },
   // 난층운: 두꺼운(3.2km) 비구름 층. 묵직하고 어두운 밑면(ao 4.5)과 하강 기류로 아래가 굽이치며 처져 내림.
   ns: { mode: 0, height: 3200, base: 0.12, top: 0.85, edge: 1.8, ao: 4.5, domePow: 1, densityScale: 0.28, shapeAmount: 0.8, shapeDetailAmount: 0.5, topQuantile: 0.85 },
-  // 고층운: 중층의 흐릿한 판. 밝기 변화만 있고 윤곽이 없음.
-  as: { mode: 1, height: 1500, base: 0, top: 4, edge: 3, ao: 2, domePow: 1, densityScale: 0.15, shapeAmount: 0.3, shapeDetailAmount: 0.2, topQuantile: 0.8 },
+  // 고층운: 중층의 반투명·흐릿한 회백색 베일 판. 비구름(ns)처럼 검고 꽉 차지 않고 햇빛이 젖빛유리처럼 배어 나옴.
+  as: { mode: 1, height: 1500, base: 0, top: 4, edge: 3, ao: 0.7, domePow: 1, densityScale: 0.075, shapeAmount: 0.3, shapeDetailAmount: 0.2, topQuantile: 0.8 },
   // 권층운: 상층의 얇은 베일(햇무리). 아주 옅고 결이 희미함.
   cs: { mode: 1, height: 1000, base: 0, top: 4, edge: 3, ao: 0, domePow: 1, densityScale: 0.0015, shapeAmount: 0.15, shapeDetailAmount: 0, rows: 0.08, topQuantile: 0.8 },
 };

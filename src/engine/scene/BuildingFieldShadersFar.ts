@@ -167,6 +167,8 @@ uniform vec3  uSunRadiance;
 uniform vec3  uMoonRadiance;
 uniform float uOvercast;
 uniform vec2  uCityDirXZ;
+uniform float uWinRate;
+uniform float uWinGlow;
 
 layout(location = 1) out highp vec4 pc_fragColor1;
 layout(location = 2) out highp vec4 pc_fragColor2;
@@ -228,6 +230,22 @@ void main() {
   pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
   vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);
   bldDist.b = 0.4;
+  float bldWinEmit = 0.0;
+  if (uWinGlow > 0.001 && uWinRate > 0.0 && vLocalY >= 0.0) {
+    float floorRow = floor(vLocalY / 4.2);
+    float winCol = floor((sideSample + 0.74) / 0.49);
+    vec3 wp3 = fract(vec3(winCol + 1.0, floorRow + 1.0, bSeed.x * 1.31 + bSeed.y * 2.17) * 0.1031);
+    wp3 += dot(wp3, wp3.zyx + 31.32);
+    float wHash = fract((wp3.x + wp3.y) * wp3.z);
+    if (wHash < clamp(uWinRate, 0.0, 1.0)) {
+      float fy = fract(vLocalY / 4.2);
+      float floorMask = mix(smoothstep(0.14, 0.28, fy) * (1.0 - smoothstep(0.76, 0.90, fy)), 0.72, smoothstep(2200.0, 6500.0, vDistM));
+      float wBright = 0.58 + 0.42 * fract(wHash * 37.3 + bTone * 13.1);
+      float farFade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(22000.0, 30500.0, vDistM));
+      bldWinEmit = clamp(floorMask * wBright * uWinGlow * farFade, 0.0, 1.0);
+    }
+  }
+  bldDist.a = bldWinEmit;
   pc_fragColor2 = bldDist;
 }
 `;

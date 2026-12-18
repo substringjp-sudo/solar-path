@@ -1,8 +1,8 @@
 import React from 'react';
-import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AlertTriangle, Check, Download, RefreshCw } from '../ui/icons';
 import { color, radius, space, type } from '../../theme/tokens';
-import { PressScale } from '../ui';
+import { PressScale, DotSpinner } from '../ui';
 import { L3, type Language } from '../../utils/ui/i18n';
 import type { AstroCaptureRunResult } from '../../utils/photo/astroCapturePipeline';
 import {
@@ -148,7 +148,7 @@ export const AstroResultView: React.FC<AstroResultViewProps> = ({
             disabled={isSaving || hasSaved}
           >
             {isSaving ? (
-              <ActivityIndicator size="small" color={color.onAccent} />
+              <DotSpinner size={16} color={color.onAccent} />
             ) : hasSaved ? (
               <>
                 <Check size={17} color={color.onAccent} />

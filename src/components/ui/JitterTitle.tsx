@@ -1,30 +1,37 @@
 /**
- * JitterTitle.tsx — 오프닝 화면용 깔끔한 산세리프 앱 이름 + 내부 지터(Bayer 4×4 + 해시) 그라데이션 채우기.
+ * JitterTitle.tsx — 오프닝 화면용 수직·수평 직각 기하 폰트 + 내부 지터 그라데이션 + 외곽 지터 글로우.
  *
- * - 외곽 형태는 선명한 굵은 산세리프 + 어두운 테두리/그림자로 노을 배경과 확실히 분리합니다.
- * - 글자 안쪽만 SVG Mask 로 잘라내어 5단계 고대비 그라데이션을 Bayer 4×4 + 공간 해시 지터 셀로 칠합니다.
+ * - 모든 글자를 곡선·사선 없는 100% 수직·수평(90°) 직각 막대로만 구성해 단단한 기하학적 인상을 줍니다.
+ * - 글자 안쪽은 배경 노을과 확실히 구분되는 5단계 고대비 상→하 그라데이션을 Bayer 4×4 + 공간 해시 지터로 채웁니다.
+ * - 글자 바깥쪽은 거리 감쇠 기반 3단계 외곽 글로우를 동일한 지터 격자로 뻗어 나가게 그려 테두리를 자연스럽게 강조합니다.
  */
 import React, { useMemo } from 'react';
-import { Platform } from 'react-native';
-import Svg, { Defs, G, Mask, Path, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 
 export interface JitterTitleProps {
   text: string;
   /** 최대 표시 폭(dp). 화면 폭에 맞춰 글자 크기를 자동 조정합니다. */
   maxWidth: number;
-  /** 기본 글자 크기(dp). */
+  /** 기본 대문자 높이 기준 글자 크기(dp). */
   fontSize?: number;
   /** 지터 셀 한 변 크기(dp). */
   cellSize?: number;
 }
 
-// 어두운 박명·주황 노을 어느 배경 위에서도 또렷하게 대비되는 5단계 상→하 그라데이션 팔레트
-const PALETTE = [
+// 어두운 박명·주황 노을 어느 배경 위에서도 또렷하게 대비되는 5단계 상→하 내부 그라데이션 팔레트
+const FILL_PALETTE = [
   '#FFFFFF', // 최상단: 순백 하이라이트
-  '#E4F2FF', // 상단: 차가운 하늘빛 아이스 화이트 (따뜻한 노을과 보색 대비)
+  '#E4F2FF', // 상단: 차가운 하늘빛 아이스 화이트 (노을과 보색 대비)
   '#FFF2D9', // 중단: 밝은 아이보리 크림
   '#FFD996', // 하단: 햇빛 골드
   '#FFB463', // 최하단: 선명한 노을 앰버
+] as const;
+
+// 글자 외곽에서 바깥으로 뻗어 나가는 3단계 지터 글로우 팔레트
+const GLOW_TIERS = [
+  { color: '#FFF5DB', opacity: 0.82, maxU: 0.34 }, // 내측: 선명한 크림빛 테두리 글로우
+  { color: '#FFCA7A', opacity: 0.56, maxU: 0.68 }, // 중측: 따뜻한 골드 광휘
+  { color: '#FF9248', opacity: 0.34, maxU: 1.01 }, // 외측: 흩어지는 노을빛 잔광
 ] as const;
 
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -38,33 +45,187 @@ function hash2(x: number, y: number): number {
   return v - Math.floor(v);
 }
 
-function buildJitterGradientPaths(
-  width: number,
-  topY: number,
-  bottomY: number,
+/**
+ * 100% 수직·수평 직각 막대 [x, y, w, h] 로만 정의한 기하학적 글꼴.
+ * 기준 좌표: 대문자 높이 12 (y: 0..12), 소문자 x-height 9 (y: 3..12), 디센더 y: 12..15, 획 두께 2.
+ */
+type RectDef = readonly [number, number, number, number];
+interface GlyphDef {
+  w: number;
+  rects: readonly RectDef[];
+}
+
+const CAP_H = 12;
+const CHAR_GAP = 1.8;
+
+const GLYPHS: Record<string, GlyphDef> = {
+  // ForeScape 핵심 글자 (최적 비례)
+  F: { w: 7, rects: [[0, 0, 2, 12], [0, 0, 7, 2], [0, 5, 5.5, 2]] },
+  o: { w: 7, rects: [[0, 3, 7, 2], [0, 10, 7, 2], [0, 3, 2, 9], [5, 3, 2, 9]] },
+  r: { w: 5.5, rects: [[0, 3, 2, 9], [0, 3, 5.5, 2]] },
+  e: { w: 7, rects: [[0, 3, 7, 1.8], [0, 3, 2, 9], [5, 3, 2, 5.4], [0, 6.6, 7, 1.8], [0, 10.2, 7, 1.8]] },
+  S: { w: 7, rects: [[0, 0, 7, 2], [0, 0, 2, 7], [0, 5, 7, 2], [5, 5, 2, 7], [0, 10, 7, 2]] },
+  c: { w: 6.5, rects: [[0, 3, 6.5, 2], [0, 3, 2, 9], [0, 10, 6.5, 2]] },
+  a: { w: 7, rects: [[0, 3, 7, 1.8], [5, 3, 2, 9], [0, 6.6, 7, 1.8], [0, 6.6, 2, 5.4], [0, 10.2, 7, 1.8]] },
+  p: { w: 7, rects: [[0, 3, 2, 12], [0, 3, 7, 2], [5, 3, 2, 9], [0, 10, 7, 2]] },
+
+  // 일반 영문 대문자 확장
+  A: { w: 7, rects: [[0, 0, 7, 2], [0, 0, 2, 12], [5, 0, 2, 12], [0, 5, 7, 2]] },
+  B: { w: 7, rects: [[0, 0, 2, 12], [0, 0, 6, 2], [0, 5, 7, 2], [0, 10, 7, 2], [4.5, 0, 2, 6], [5, 5, 2, 7]] },
+  C: { w: 7, rects: [[0, 0, 7, 2], [0, 0, 2, 12], [0, 10, 7, 2]] },
+  D: { w: 7, rects: [[0, 0, 2, 12], [0, 0, 6, 2], [0, 10, 6, 2], [5, 1.5, 2, 9]] },
+  E: { w: 7, rects: [[0, 0, 2, 12], [0, 0, 7, 2], [0, 5, 5.5, 2], [0, 10, 7, 2]] },
+  G: { w: 7, rects: [[0, 0, 7, 2], [0, 0, 2, 12], [0, 10, 7, 2], [5, 5, 2, 7], [3.5, 5, 3.5, 2]] },
+  H: { w: 7, rects: [[0, 0, 2, 12], [5, 0, 2, 12], [0, 5, 7, 2]] },
+  I: { w: 5, rects: [[0, 0, 5, 2], [1.5, 0, 2, 12], [0, 10, 5, 2]] },
+  J: { w: 6.5, rects: [[4.5, 0, 2, 12], [0, 10, 6.5, 2], [0, 7, 2, 5]] },
+  K: { w: 7, rects: [[0, 0, 2, 12], [2, 5, 3, 2], [5, 0, 2, 6], [5, 6, 2, 6]] },
+  L: { w: 6.5, rects: [[0, 0, 2, 12], [0, 10, 6.5, 2]] },
+  M: { w: 8, rects: [[0, 0, 2, 12], [6, 0, 2, 12], [0, 0, 8, 2], [3, 0, 2, 6]] },
+  N: { w: 7, rects: [[0, 0, 2, 12], [5, 0, 2, 12], [0, 0, 7, 2]] },
+  O: { w: 7, rects: [[0, 0, 7, 2], [0, 10, 7, 2], [0, 0, 2, 12], [5, 0, 2, 12]] },
+  P: { w: 7, rects: [[0, 0, 2, 12], [0, 0, 7, 2], [5, 0, 2, 7], [0, 5, 7, 2]] },
+  Q: { w: 7, rects: [[0, 0, 7, 2], [0, 9, 7, 2], [0, 0, 2, 11], [5, 0, 2, 12], [3, 10, 4, 2]] },
+  R: { w: 7, rects: [[0, 0, 2, 12], [0, 0, 7, 2], [5, 0, 2, 6], [0, 5, 6, 2], [4.5, 6, 2.5, 6]] },
+  T: { w: 7, rects: [[0, 0, 7, 2], [2.5, 0, 2, 12]] },
+  U: { w: 7, rects: [[0, 0, 2, 12], [5, 0, 2, 12], [0, 10, 7, 2]] },
+  V: { w: 7, rects: [[0, 0, 2, 10], [5, 0, 2, 10], [1.5, 10, 4, 2]] },
+  W: { w: 8, rects: [[0, 0, 2, 12], [6, 0, 2, 12], [0, 10, 8, 2], [3, 6, 2, 6]] },
+  X: { w: 7, rects: [[0, 0, 2, 5], [5, 0, 2, 5], [1.5, 5, 4, 2], [0, 7, 2, 5], [5, 7, 2, 5]] },
+  Y: { w: 7, rects: [[0, 0, 2, 6], [5, 0, 2, 6], [0, 5, 7, 2], [2.5, 5, 2, 7]] },
+  Z: { w: 7, rects: [[0, 0, 7, 2], [5, 0, 2, 6], [0, 5, 7, 2], [0, 5, 2, 7], [0, 10, 7, 2]] },
+  ' ': { w: 4, rects: [] },
+};
+
+interface PlacedChar {
+  minX: number;
+  maxX: number;
+  rects: Array<[number, number, number, number]>; // [x0, y0, x1, y1] in dp
+}
+
+function resolveGlyph(ch: string): GlyphDef {
+  return GLYPHS[ch] ?? GLYPHS[ch.toUpperCase()] ?? GLYPHS[' '];
+}
+
+function buildJitterTitleGeometry(
+  text: string,
+  maxWidth: number,
+  fontSize: number,
   cell: number,
-): Array<{ color: string; d: string }> {
-  const buckets = PALETTE.map(() => '');
+) {
+  const chars = Array.from(text);
+  let totalUnits = 0;
+  let maxYUnits = CAP_H;
+  for (let i = 0; i < chars.length; i++) {
+    const g = resolveGlyph(chars[i]);
+    totalUnits += g.w + (i > 0 ? CHAR_GAP : 0);
+    for (const r of g.rects) {
+      if (r[1] + r[3] > maxYUnits) maxYUnits = r[1] + r[3];
+    }
+  }
+  totalUnits = Math.max(1, totalUnits);
+
+  // 외곽 지터 글로우가 잘리지 않도록 좌우·상하 여유 패딩 확보
+  const baseGlow = Math.max(10, fontSize * 0.28);
+  const availW = Math.max(40, maxWidth - baseGlow * 2);
+  const unitPx = Math.min(fontSize / CAP_H, availW / totalUnits);
+  const capPx = unitPx * CAP_H;
+  const glowR = Math.max(9, capPx * 0.30);
+  const padX = Math.ceil(glowR + cell);
+  const padTop = Math.ceil(glowR + cell);
+  const padBot = Math.ceil(glowR + cell);
+
+  const textW = totalUnits * unitPx;
+  const textH = maxYUnits * unitPx;
+  const width = Math.ceil(textW + padX * 2);
+  const height = Math.ceil(textH + padTop + padBot);
+
+  const placed: PlacedChar[] = [];
+  let cursor = padX;
+  for (let i = 0; i < chars.length; i++) {
+    const g = resolveGlyph(chars[i]);
+    const rects: Array<[number, number, number, number]> = g.rects.map(([rx, ry, rw, rh]) => [
+      cursor + rx * unitPx,
+      padTop + ry * unitPx,
+      cursor + (rx + rw) * unitPx,
+      padTop + (ry + rh) * unitPx,
+    ]);
+    placed.push({ minX: cursor, maxX: cursor + g.w * unitPx, rects });
+    cursor += (g.w + CHAR_GAP) * unitPx;
+  }
+
+  const fillBuckets = FILL_PALETTE.map(() => '');
+  const glowBuckets = GLOW_TIERS.map(() => '');
   const cols = Math.ceil(width / cell);
-  const startRow = Math.max(0, Math.floor(topY / cell));
-  const endRow = Math.ceil(bottomY / cell);
-  const span = Math.max(1, bottomY - topY);
-  const maxIdx = PALETTE.length - 1;
-  // 셀 사이 미세한 안티앨리어싱 틈이 생기지 않도록 0.15dp 겹침
+  const rows = Math.ceil(height / cell);
+  const capTopY = padTop;
+  const capBotY = padTop + textH;
+  const spanY = Math.max(1, capBotY - capTopY);
+  const maxFillIdx = FILL_PALETTE.length - 1;
+  const glowR2 = glowR * glowR;
+  // 셀 사이 미세한 틈을 없애는 0.15dp 겹침
   const s = (cell + 0.15).toFixed(2);
 
-  for (let gy = startRow; gy <= endRow; gy++) {
-    const y = gy * cell;
-    const t = Math.min(1, Math.max(0, (y + cell * 0.5 - topY) / span));
+  for (let gy = 0; gy < rows; gy++) {
+    const y0 = gy * cell;
+    const cy = y0 + cell * 0.5;
+    const t = Math.min(1, Math.max(0, (cy - capTopY) / spanY));
+
     for (let gx = 0; gx < cols; gx++) {
-      // 배경 Skia 셰이더와 동일한 결의 Bayer 4×4 + 공간 해시 지터 임계값
-      const jitter = (bayer4(gx, gy) * 0.65 + hash2(gx, gy) * 0.35) - 0.5;
-      const idx = Math.min(maxIdx, Math.max(0, Math.round(t * maxIdx + jitter * 1.15)));
-      buckets[idx] += `M${(gx * cell).toFixed(2)} ${y.toFixed(2)}h${s}v${s}h-${s}z`;
+      const x0 = gx * cell;
+      const cx = x0 + cell * 0.5;
+
+      let minD2 = glowR2 + 1;
+      for (let i = 0; i < placed.length; i++) {
+        const ch = placed[i];
+        if (cx < ch.minX - glowR || cx > ch.maxX + glowR) continue;
+        const rects = ch.rects;
+        for (let j = 0; j < rects.length; j++) {
+          const r = rects[j];
+          const dx = cx < r[0] ? r[0] - cx : cx > r[2] ? cx - r[2] : 0;
+          const dy = cy < r[1] ? r[1] - cy : cy > r[3] ? cy - r[3] : 0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < minD2) {
+            minD2 = d2;
+            if (minD2 === 0) break;
+          }
+        }
+        if (minD2 === 0) break;
+      }
+
+      if (minD2 > glowR2) continue;
+
+      const dither = bayer4(gx, gy) * 0.65 + hash2(gx, gy) * 0.35;
+      const cmd = `M${x0.toFixed(2)} ${y0.toFixed(2)}h${s}v${s}h-${s}z`;
+
+      if (minD2 === 0) {
+        // 글자 내부: 5단계 고대비 상→하 지터 그라데이션
+        const idx = Math.min(maxFillIdx, Math.max(0, Math.round(t * maxFillIdx + (dither - 0.5) * 1.15)));
+        fillBuckets[idx] += cmd;
+      } else {
+        // 글자 외곽: 바깥으로 뻗는 지터 글로우
+        const u = Math.sqrt(minD2) / glowR;
+        const strength = Math.pow(1 - u, 1.5);
+        if (strength > dither * 0.94) {
+          const tierIdx = u < GLOW_TIERS[0].maxU ? 0 : u < GLOW_TIERS[1].maxU ? 1 : 2;
+          glowBuckets[tierIdx] += cmd;
+        }
+      }
     }
   }
 
-  return PALETTE.map((color, i) => ({ color, d: buckets[i] })).filter(p => p.d.length > 0);
+  const glowPaths = GLOW_TIERS.map((tier, i) => ({
+    color: tier.color,
+    opacity: tier.opacity,
+    d: glowBuckets[i],
+  })).filter(p => p.d.length > 0);
+
+  const fillPaths = FILL_PALETTE.map((color, i) => ({
+    color,
+    d: fillBuckets[i],
+  })).filter(p => p.d.length > 0);
+
+  return { width, height, glowPaths, fillPaths };
 }
 
 export const JitterTitle: React.FC<JitterTitleProps> = React.memo(({
@@ -73,21 +234,10 @@ export const JitterTitle: React.FC<JitterTitleProps> = React.memo(({
   fontSize = 46,
   cellSize = 2.5,
 }) => {
-  const layout = useMemo(() => {
-    const estRatio = 0.64; // 굵은 산세리프 평균 자폭 비율
-    const fittedSize = Math.min(fontSize, Math.floor(maxWidth / Math.max(1, text.length * estRatio)));
-    const width = Math.ceil(Math.min(maxWidth, fittedSize * text.length * 0.72 + 24));
-    const height = Math.ceil(fittedSize * 1.38);
-    const baselineY = Math.round(fittedSize * 1.02);
-    const capTopY = Math.max(0, baselineY - fittedSize * 0.76);
-    const capBotY = Math.min(height, baselineY + fittedSize * 0.18);
-    const paths = buildJitterGradientPaths(width, capTopY, capBotY, cellSize);
-    return { fittedSize, width, height, baselineY, paths };
-  }, [text, maxWidth, fontSize, cellSize]);
-
-  const fontFamily = Platform.OS === 'ios' ? 'System' : 'sans-serif';
-  const letterSpacing = Math.max(0.8, layout.fittedSize * 0.03);
-  const cx = layout.width / 2;
+  const layout = useMemo(
+    () => buildJitterTitleGeometry(text, maxWidth, fontSize, cellSize),
+    [text, maxWidth, fontSize, cellSize],
+  );
 
   return (
     <Svg
@@ -96,66 +246,15 @@ export const JitterTitle: React.FC<JitterTitleProps> = React.memo(({
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       accessibilityLabel={text}
     >
-      <Defs>
-        <Mask
-          id="foreScapeTitleMask"
-          x="0"
-          y="0"
-          width={layout.width}
-          height={layout.height}
-          maskUnits="userSpaceOnUse"
-        >
-          <Rect x="0" y="0" width={layout.width} height={layout.height} fill="#000000" />
-          <SvgText
-            x={cx}
-            y={layout.baselineY}
-            textAnchor="middle"
-            fontSize={layout.fittedSize}
-            fontWeight="800"
-            letterSpacing={letterSpacing}
-            fontFamily={fontFamily}
-            fill="#FFFFFF"
-          >
-            {text}
-          </SvgText>
-        </Mask>
-      </Defs>
+      {/* 글자 외곽에서 바깥으로 뻗어 나가는 3단계 지터 글로우 */}
+      {layout.glowPaths.map((p, idx) => (
+        <Path key={`g-${idx}`} d={p.d} fill={p.color} fillOpacity={p.opacity} />
+      ))}
 
-      {/* 배경 노을·구름과 확실히 분리되는 깔끔한 그림자 + 외곽선 */}
-      <SvgText
-        x={cx}
-        y={layout.baselineY + 2.5}
-        textAnchor="middle"
-        fontSize={layout.fittedSize}
-        fontWeight="800"
-        letterSpacing={letterSpacing}
-        fontFamily={fontFamily}
-        fill="rgba(12, 9, 24, 0.56)"
-      >
-        {text}
-      </SvgText>
-      <SvgText
-        x={cx}
-        y={layout.baselineY}
-        textAnchor="middle"
-        fontSize={layout.fittedSize}
-        fontWeight="800"
-        letterSpacing={letterSpacing}
-        fontFamily={fontFamily}
-        fill="none"
-        stroke="rgba(16, 12, 30, 0.86)"
-        strokeWidth={3.6}
-        strokeLinejoin="round"
-      >
-        {text}
-      </SvgText>
-
-      {/* 글자 안쪽을 5단계 지터 그라데이션으로 채우기 */}
-      <G mask="url(#foreScapeTitleMask)">
-        {layout.paths.map(p => (
-          <Path key={p.color} d={p.d} fill={p.color} />
-        ))}
-      </G>
+      {/* 글자 내부 5단계 고대비 지터 그라데이션 */}
+      {layout.fillPaths.map(p => (
+        <Path key={p.color} d={p.d} fill={p.color} />
+      ))}
     </Svg>
   );
 });

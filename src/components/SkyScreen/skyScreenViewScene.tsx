@@ -4,14 +4,14 @@
  * SkyScreen.tsx 의 JSX 에서 **그대로** 옮긴 조각 컴포넌트(2026-12-09 분해). 값은 `k`(JK) 하나로 받습니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js.
  */
 import { perfAction } from '../../utils/perf/appPerf';
-import { StyleSheet, View, Text, ActivityIndicator, Image, Dimensions } from 'react-native';
+import { StyleSheet, View, Text, Image, Dimensions } from 'react-native';
 import { Play, Square } from '../ui/icons';
 import { SkyScene3D } from '../SkyScene3D/SkyScene3D';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
 import { L3 } from '../../utils/ui/i18n';
 
 import { OVERLAY_THEME } from '../../theme/useTheme';
-import { DotProgressBar } from '../ui';
+import { DotProgressBar, DotSpinner } from '../ui';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
 import { SandboxQuickOpticsButtons } from './SandboxQuickOpticsButtons';
@@ -190,7 +190,7 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
                     </View>
                   ) : (
                     <>
-                      <ActivityIndicator size="small" color={sandboxShootMode === 'astro' ? panelC.moon : glassInk.accent} />
+                      <DotSpinner size={14} color={sandboxShootMode === 'astro' ? panelC.moon : glassInk.accent} />
                       <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={1}>
                         {L3(language, `광학 렌즈·필터 시뮬레이션 중… (${sandboxGearBadge})`, `Simulating optics… (${sandboxGearBadge})`, `光学シミュレーション中… (${sandboxGearBadge})`)}
                       </Text>

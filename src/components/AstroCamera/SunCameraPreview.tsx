@@ -3,13 +3,13 @@
  *
  * SunCamera.tsx 의 JSX 에서 **그대로** 옮긴 조각 컴포넌트(2026-12-09 분해). 값은 `k`(JK) 하나로 받습니다. 렌더 고정 시험: tools/audit/golden-sun-camera.js.
  */
-import { View, Text, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, ScrollView } from 'react-native';
 import { Sun, Check, RefreshCw, Star, QrCode } from '../ui/icons';
 import { styles } from './SunCamera.styles';
 import { SimReportQR } from '../SkyScreen/SimReportQR';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, translateSunsetDesc, L3 } from '../../utils/ui/i18n';
-import { PressScale } from '../ui';
+import { PressScale, DotSpinner } from '../ui';
 import { color } from '../../theme/tokens';
 import { ResultCompare } from '../ResultCompare';
 import { forecastLine } from '../../utils/photo/resultCompare';
@@ -186,7 +186,7 @@ export function SunCameraPreview({ k }: { k: JK & { previewUri: string } }) {
                   disabled={isUploading}
                 >
                   {isUploading ? (
-                    <ActivityIndicator size="small" color="#000" />
+                    <DotSpinner size={16} color="#000" />
                   ) : (
                     <>
                       <Check size={18} color="#000" style={{ marginRight: 8 }} />

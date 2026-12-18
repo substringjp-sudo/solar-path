@@ -295,6 +295,8 @@ uniform vec3  uSunRadiance;
 uniform vec3  uMoonRadiance;
 uniform float uOvercast;
 uniform vec2  uCityDirXZ;
+uniform float uWinRate;
+uniform float uWinGlow;
 
 layout(location = 1) out highp vec4 pc_fragColor1;
 layout(location = 2) out highp vec4 pc_fragColor2;
@@ -394,6 +396,25 @@ void main() {
   pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
   vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);
   bldDist.b = 0.4;
+  float bldWinEmit = 0.0;
+  float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
+  if (uWinGlow > 0.001 && uWinRate > 0.0 && eyeWinFade > 0.001 && abs(n.y) <= 0.5 && vWallCoord.x >= 0.0 && vWallCoord.y >= 0.0 && vDistM <= 8500.0) {
+    float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
+    float cellU = vWallCoord.x / ${WINDOW_CELL_M.toFixed(1)}, cellV = vWallCoord.y / ${WINDOW_CELL_M.toFixed(1)};
+    float colIdx = floor(cellU), rowIdx = floor(cellV);
+    if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {
+      float totalWin = vWallCoord.z * vWallCoord.w, rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
+      float litQuota = mix(floor(rawQuota), max(rawQuota, min(totalWin, 1.0) * step(0.15, styleRate)), smoothstep(0.02, 0.08, styleRate));
+      float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
+      if (litQuota >= 0.05 && bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ)) < litQuota / max(1.0, totalWin)) {
+        float uF = fract(cellU), vF = fract(cellV);
+        float wx = smoothstep(0.14, 0.24, uF) * (1.0 - smoothstep(0.76, 0.86, uF)), wy = smoothstep(0.20, 0.30, vF) * (1.0 - smoothstep(0.74, 0.84, vF));
+        float paneVal = mix(wx * wy, 0.62, smoothstep(1000.0, 2800.0, vDistM)), rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
+        bldWinEmit = clamp(paneVal * (0.62 + 0.38 * rTone) * uWinGlow * eyeWinFade * (1.0 - smoothstep(4500.0, 8500.0, vDistM)), 0.0, 1.0);
+      }
+    }
+  }
+  bldDist.a = bldWinEmit;
   pc_fragColor2 = bldDist;
 }
 #else

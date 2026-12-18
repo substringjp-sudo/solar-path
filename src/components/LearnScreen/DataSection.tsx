@@ -5,7 +5,7 @@
  * 먼저 요약해 보여주고, 상세 고리 정보와 전체 원본 JSON은 접어 둡니다.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Clock, RefreshCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { getInterpolatedWeather, getLastRawWeather, layerWindsFrom, subscribeRawWeather, type CloudPathData, type RawWeatherSnapshot } from '../../utils/weather/weather';
@@ -14,7 +14,7 @@ import { localDateString } from '../../utils/localDate';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
-import { PressScale } from '../ui';
+import { PressScale, DotSpinner } from '../ui';
 import { localHHMM, verdictWord } from '../SunsetSimulation/PredictionCard';
 import { useAppActive } from '../../hooks/useAppActive';
 import { Collapsible, Fold } from './Collapsible';
@@ -189,7 +189,7 @@ export const DataSection: React.FC<Props> = ({
               accessibilityRole="button"
               accessibilityLabel={L3(language, '16일 예보 다시 받기', 'Re-download the 16-day forecast', '16日予報を再取得')}
             >
-              {isRefreshing ? <ActivityIndicator size="small" color={color.accent} /> : <RefreshCw size={14} color={color.accent} />}
+              {isRefreshing ? <DotSpinner size={14} color={color.accent} /> : <RefreshCw size={14} color={color.accent} />}
               <Text style={styles.refreshText}>
                 {isRefreshing ? L3(language, '받는 중…', 'Fetching…', '取得中…') : L3(language, '다시 받기', 'Refresh', '再取得')}
               </Text>

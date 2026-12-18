@@ -3,7 +3,7 @@
  *
  * SunCamera.tsx 의 JSX 에서 **그대로** 옮긴 조각 컴포넌트(2026-12-09 분해). 값은 `k`(JK) 하나로 받습니다. 렌더 고정 시험: tools/audit/golden-sun-camera.js.
  */
-import { StyleSheet, View, Text, Platform, ActivityIndicator, Pressable, Vibration } from 'react-native';
+import { StyleSheet, View, Text, Platform, Pressable, Vibration } from 'react-native';
 import { CameraView } from 'expo-camera';
 import { apparentAltitude } from '../../utils/photo/arVision';
 import { X, RotateCcw, Sun, Moon, Lock, Unlock, Layers, Compass, Timer } from '../ui/icons';
@@ -11,7 +11,7 @@ import { DotIcon } from '../glass/pixelIcons';
 import { styles } from './SunCamera.styles';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
-import { PressScale } from '../ui';
+import { PressScale, DotSpinner } from '../ui';
 import { color, space } from '../../theme/tokens';
 import { SunPathOverlay } from '../SunPathOverlay';
 import { AstroForecastBanner } from './AstroForecastBanner';
@@ -472,7 +472,7 @@ export function SunCameraDock({ k }: { k: JK }) {
               shutterBusy={isCapturing}
               shutterInner={
                 isCapturing ? (
-                  <ActivityIndicator size="small" color={color.onAccent} />
+                  <DotSpinner size={18} color={color.onAccent} />
                 ) : timelapseMode ? (
                   <DotIcon Icon={Timer} size={22} color={color.onAccent} />
                 ) : cameraTab === 'astro' ? (

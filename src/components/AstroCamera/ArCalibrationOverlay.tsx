@@ -10,7 +10,6 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Image,
   Modal,
   PanResponder,
@@ -37,7 +36,7 @@ import {
 import { GlassSurface } from '../glass/GlassSurface';
 import { ChamferBorder } from '../glass/ChamferBorder';
 import { DotIcon } from '../glass/pixelIcons';
-import { PressScale } from '../ui';
+import { PressScale, DotSpinner } from '../ui';
 import { color, radius, space } from '../../theme/tokens';
 import { TEXT } from '../../theme/glassTokens';
 
@@ -409,7 +408,7 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
                 <ChamferBorder strokeWidth={2} color="rgba(241,245,249,0.22)" fill="rgba(255,255,255,0.07)" />
                 <View style={s.optionIcon}>
                   <ChamferBorder strokeWidth={2} color="rgba(195,160,255,0.45)" fill="rgba(195, 160, 255, 0.20)" />
-                  {isVisionRunning ? <ActivityIndicator size="small" color="#D2B6FF" /> : <DotIcon Icon={Sparkles} size={18} color="#D2B6FF" />}
+                  {isVisionRunning ? <DotSpinner size={16} color="#D2B6FF" /> : <DotIcon Icon={Sparkles} size={18} color="#D2B6FF" />}
                 </View>
                 <View style={s.optionBody}>
                   <Text style={s.optionTitle}>{L3(language, '자동 화면 보정 (한 장 촬영)', 'Auto-align from camera', '自動画面補正 (1枚解析)')}</Text>

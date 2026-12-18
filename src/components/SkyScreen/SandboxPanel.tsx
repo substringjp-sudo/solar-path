@@ -15,7 +15,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { LocateFixed } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
-import { OverlayButton, DotProgressBar } from '../ui';
+import { OverlayButton, DotProgressBar, DotSpinner } from '../ui';
 import { useAppActive } from '../../hooks/useAppActive';
 import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
@@ -201,8 +201,9 @@ export const SandboxPanel: React.FC<Props> = ({ language, eyeHeightM, onEyeHeigh
             <OverlayButton
               onPress={far.status?.state === 'loading' ? undefined : far.onLoad}
               accessibilityLabel={L3(language, '현재 위치 기준 건물 정보 새로 받기', 'Reload buildings for current location', '現在地基準で建物情報を再取得')}
-              style={styles.farBtn}
+              style={[styles.farBtn, { flexDirection: 'row', gap: 5 }]}
             >
+              {far.status?.state === 'loading' && <DotSpinner size={12} color={DARK.text} />}
               <Text style={styles.farBtnText}>{far.status?.state === 'loading' ? L3(language, '새로 받는 중…', 'Reloading…', '再取得中…') : L3(language, '건물 정보 새로 받기', 'Reload buildings', '建物情報を再取得')}</Text>
             </OverlayButton>
             <Text style={styles.farStatus} numberOfLines={2}>

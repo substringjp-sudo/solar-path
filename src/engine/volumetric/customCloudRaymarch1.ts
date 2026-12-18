@@ -374,11 +374,15 @@ mediump vec3 cloudSunHazeT(float hKm, float sinA, vec2 hp) {
   return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * discVis;
 }
 
-// Interleaved Gradient Noise + 황금비 시간 오프셋 (STBN 3D 텍스처 불필요)
-mediump float ignJitter(vec2 fragXY) {
+// Interleaved Gradient Noise + 2D 고해상도 해시 혼합 + 황금비 시간 오프셋 (수평 줄무늬 주기성 제거)
+float ignJitter(vec2 fragXY) {
   float f = mod(uFrameIdx, 64.0);
   vec2 p = fragXY + vec2(f * 5.588238, f * 3.719231);
-  return fract(52.9829189 * fract(0.06711056 * p.x + 0.00583715 * p.y));
+  float ign = fract(52.9829189 * fract(0.06711056 * p.x + 0.00583715 * p.y));
+  vec2 q = fract(p * vec2(0.1031, 0.1030));
+  q += dot(q, q.yx + 33.33);
+  float h = fract((q.x + q.y) * q.x);
+  return fract(ign + h * 0.5);
 }
 
 // Henyey-Greenstein 위상함수 + Oz Volumes 8옥타브 다중산란 (전역 배열 제거 + 1 exp + 7 sqrt 등가식)
@@ -472,6 +476,37 @@ mediump float sampleCityLight(vec2 planeM) {
     return clamp(texture(tCity, clamp(cUv, vec2(0.0), vec2(1.0))).r, 0.0, 1.5) * edgeFade;
   }
   return uCityFallback * exp(-length(relM) / 25000.0);
+}
+
+// 2D 날씨 타일 UV 도메인 워프: 베이킹된 매끈한 타원 구멍 윤곽을 대류·전단 굽힘으로 찌그러뜨려 자연스러운 구름 틈으로 변형
+vec2 warpWeatherUv(vec2 pKm, vec2 kKm, float distK, float invTileKm, float footM) {
+  mediump float fade = 1.0 - smoothstep(180.0, 950.0, footM);
+  if (fade <= 0.01) return vec2(0.0);
+  vec2 pos = pKm + kKm;
+  vec2 dr = vec2(distK * 0.011, -distK * 0.009);
+  mediump vec4 n1 = textureLod(tNoiseTile, pos * 0.11 + dr * 0.5, 0.0);
+  vec2 rPos = mat2(0.7986, 0.6018, -0.6018, 0.7986) * pos;
+  mediump vec4 n2 = textureLod(tNoiseTile, rPos * 0.29 - dr, 0.0);
+  return ((n1.ga - 0.5) * 2.1 + (n2.ba - 0.5) * 0.95) * (fade * invTileKm);
+}
+
+// 2D 운량(cov) 다중스케일 세포 뭉침·찢김: 구멍 가장자리를 뭉친 구름 덩어리·잔 조각으로 파쇄하고 평평한 판 내부도 뭉게 요철 부여
+mediump float clumpCloudCov(vec2 pKm, vec2 kKm, float distK, mediump float c, mediump float wisp, float footM) {
+  if (c <= 0.003) return c;
+  mediump float fade = 1.0 - smoothstep(260.0, 1400.0, footM);
+  if (fade <= 0.01) return c;
+  vec2 pos = pKm + kKm;
+  vec2 dr = vec2(distK * 0.013, -distK * 0.010);
+  float lod1 = max(0.0, log2(max(footM, 1.0) / 18.0) - 1.0);
+  mediump vec4 t1 = textureLod(tNoiseTile, pos * 0.24 + dr * 0.6, lod1);
+  vec2 rPos = mat2(0.7986, 0.6018, -0.6018, 0.7986) * pos + (t1.ga - 0.5) * 0.85;
+  mediump vec4 t2 = textureLod(tNoiseTile, rPos * 0.58 - dr, lod1);
+  mediump float dome1 = clamp(t1.r * (0.65 + 0.35 * sqrt(clamp(1.0 - t1.g * 0.85, 0.0, 1.0))), 0.0, 1.0);
+  mediump float dome2 = clamp(t2.r * (0.65 + 0.35 * sqrt(clamp(1.0 - t2.g * 0.85, 0.0, 1.0))), 0.0, 1.0);
+  mediump float clump = (mix(dome1, t1.a, 0.25 + 0.50 * wisp) - 0.44) * 0.68 + (mix(dome2, t2.a, 0.30 + 0.48 * wisp) - 0.46) * 0.46;
+  mediump float edgeW = smoothstep(0.003, 0.05, c) * (1.0 - smoothstep(0.42, 0.88, c));
+  mediump float bodyW = smoothstep(0.32, 0.75, c) * (1.0 - smoothstep(0.92, 0.995, c));
+  return clamp(c + clump * (0.58 * edgeW + 0.26 * bodyW) * fade, 0.0, 1.0);
 }
 
 // 고운량 매크로 구멍 경계 다중스케일 뭉침·찢어짐 파쇄 (매끈한 타원 펀치 구멍 → 뭉친 구름 덩어리 틈·잔 조각)

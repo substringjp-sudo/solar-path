@@ -196,7 +196,8 @@ void main() {
 
   mediump float cosTheta = dot(rayDir, uSunDir);
   mediump float fwdW = smoothstep(0.05, 0.85, cosTheta);
-  mediump float jit = ignJitter(uv * uJitterGrid);
+  vec2 fullPx = floor(uv * max(uFullSize, vec2(1.0)));
+  float jit = ignJitter(fullPx);
 
   // 동시 복사 전달: 달빛(uMoonDir, uMoonIrrRatio)을 각도 문턱 없이 물리 조도비로 연속 합산
   float muMoon = dot(camUp, uMoonDir);
@@ -231,14 +232,16 @@ void main() {
     int maxStepsClamped = clamp(uMaxSteps, 16, 128);
     if (isHighIceOnly) maxStepsClamped = min(maxStepsClamped, 44);
     float stepsF = float(max(maxStepsClamped, 24));
-    float longRayW = smoothstep(18000.0, 75000.0, raySpan);
-    float maxBaseStep = mix(240.0, 720.0, longRayW);
-    float spanForStep = max(activeSpan, raySpan * 0.55);
+    float longRayW = smoothstep(18000.0, 75000.0, activeSpan);
+    float maxBaseStep = mix(220.0, 640.0, longRayW);
+    // 층간 빈 공기는 nextActiveLayerEntryT 가 1스텝에 건너뛰므로, 보폭은 전체 raySpan 이 아닌 실제 구름층 통과 합(activeSpan) 기준으로 산정
+    float spanForStep = max(activeSpan, min(raySpan, 4000.0));
     float minStepEff = max(uMinStepM, 44.0);
     float baseStep = clamp(spanForStep / stepsF, minStepEff, maxBaseStep);
     if (isHighIceOnly) baseStep = max(baseStep * 2.2, 260.0);
     float distGrow = mix(0.000032, 0.000058, longRayW);
-    float t = tStart + max(baseStep * jit, 10.0 + 2e-4 * tStart);   // 입구에서 최소 10 m + 거리 비례(지구 중심 좌표 32비트 높이 · 입구 계산 오차) — 지터≈0 화소가 층 밖으로 판정돼 입구로 되돌아가기를 반복하다 덱이 비고 해 쪽 하늘이 흰 점으로 비쳤음(2026-12-17)
+    float entryStep = baseStep * (1.0 + tStart * distGrow);
+    float t = tStart + max(entryStep * 1.45 * jit, 10.0 + 2e-4 * tStart);   // 입구에서 최소 10 m + 거리 비례(32비트 높이 오차 방어) + 빈 공간 보폭 전체 지터로 수평 층 줄무늬 제거
     int emptyStreak = 0;
     bool inCloud = false;
     bool didRewind = false;
@@ -258,7 +261,8 @@ void main() {
         emptyStreak = 0;
         float tJump = nextActiveLayerEntryT(uCamPosEcef, rayDir, t, h, tEnd);
         if (tJump >= tEnd) break;
-        t = tJump + max(baseStep * jit, 10.0 + 2e-4 * tJump);
+        float jumpStep = baseStep * (1.0 + tJump * distGrow);
+        t = tJump + max(jumpStep * 1.45 * jit, 10.0 + 2e-4 * tJump);
         continue;
       }
 
@@ -312,7 +316,7 @@ void main() {
 
       // 비행 통과(Fly-Through) 근접 마이크로 스텝: 카메라 550m 이내에서는 보폭을 22m까지 축소해 몰입감 확보
       float nearStep = mix(min(22.0, fineStep), fineStep, smoothstep(60.0, 550.0, t));
-      float curStep = inCloud ? nearStep : fineStep * 2.2;
+      float curStep = inCloud ? nearStep : fineStep * 1.45;
       float footM = max(1.0, t * uPixelAngle);
 
       mediump float iceF, hFrac, cDepth, cAO, cBeamT;
@@ -340,7 +344,7 @@ void main() {
           emptyStreak = 0;
           if (!didRewind) {
             didRewind = true;
-            t = max(tStart + nearStep * jit, t - curStep * 0.5);
+            t = max(tStart + nearStep * jit, t - curStep * 0.65);
             continue;
           }
         }

@@ -17,7 +17,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
 import { Sun, Moon, Sparkles, Star, Cloud, Navigation, Milestone, Building, Building2, type LucideIcon } from '../ui/icons';
 import { dataColor as DARK_DATA, radius, mono, tint } from '../../theme/tokens';
-import { PressScale } from '../ui';
+import { PressScale, DotSpinner } from '../ui';
 import { OVERLAY_THEME, makeStyles, useThemeColors } from '../../theme/useTheme';
 
 interface LayerControlModalProps {
@@ -146,10 +146,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
             <PressScale
               onPress={loading ? undefined : far.onLoad}
               activeOpacity={0.7}
-              style={[
-                styles.farBtn,
-                { backgroundColor: 'transparent' },
-              ]}
+              style={[styles.farBtn, { backgroundColor: 'transparent', flexDirection: 'row', alignItems: 'center', gap: 5 }]}
             >
               <ChamferBorder
                 cut={3}
@@ -157,6 +154,7 @@ export const LayerControlModal: React.FC<LayerControlModalProps> = ({
                 color={buildingsInk.divider}
                 fill={loading ? buildingsInk.divider : buildingsInk.btnBg}
               />
+              {loading && <DotSpinner size={12} color={buildingsInk.subText} />}
               <Text style={[styles.farBtnText, { color: loading ? buildingsInk.subText : buildingsInk.btnText }]}>
                 {loading
                   ? L3(language, '새로 받는 중…', 'Reloading…', '再取得中…')

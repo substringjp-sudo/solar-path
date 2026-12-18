@@ -18,10 +18,14 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z);
   vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w);
   float d0 = length(k0), d1 = length(k1), d2 = length(k2), d3 = length(k3);
-  vec2 u0 = baseUv + vec2(uDriftU.x, uDriftV.x);
-  vec2 u1 = baseUv + vec2(uDriftU.y, uDriftV.y);
-  vec2 u2 = baseUv + vec2(uDriftU.z, uDriftV.z);
-  vec2 u3 = baseUv + vec2(uDriftU.w, uDriftV.w);
+  vec2 w0 = (inLayer.x > 0.5 && !lane0Wave && uGenusOn.x > 0.5) ? warpWeatherUv(pKm, k0, d0, invTileKm, footM) : vec2(0.0);
+  vec2 w1 = (inLayer.y > 0.5 && uGenusOn.y > 0.5) ? warpWeatherUv(pKm, k1, d1, invTileKm, footM) : vec2(0.0);
+  vec2 w2 = (inLayer.z > 0.5 && uGenusOn.z > 0.5) ? warpWeatherUv(pKm, k2, d2, invTileKm, footM) : vec2(0.0);
+  vec2 w3 = (inLayer.w > 0.5 && uGenusOn.w > 0.5) ? warpWeatherUv(pKm, k3, d3, invTileKm, footM) : vec2(0.0);
+  vec2 u0 = baseUv + vec2(uDriftU.x, uDriftV.x) + w0;
+  vec2 u1 = baseUv + vec2(uDriftU.y, uDriftV.y) + w1;
+  vec2 u2 = baseUv + vec2(uDriftU.z, uDriftV.z) + w2;
+  vec2 u3 = baseUv + vec2(uDriftU.w, uDriftV.w) + w3;
   if (inLayer.x > 0.5 && !lane0Wave) gLA.x = textureLod(tWeather, u0 + uLife.xy, mipW).r;
   if (inLayer.y > 0.5) gLA.y = textureLod(tWeather, u1 + uLife.xy, mipW).g;
   if (inLayer.z > 0.5) gLA.z = textureLod(tWeather, u2 + uLife.xy, mipW).b;
@@ -38,10 +42,10 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   if (uSheetOn > 0.5) {
     mediump vec4 gLB = vec4(0.0);
     mediump vec4 gSw = vec4(0.0);
-    vec2 b0 = genusSheetB(baseUv + k0 * invTileKm);
-    vec2 b1 = genusSheetB(baseUv + k1 * invTileKm);
-    vec2 b2 = genusSheetB(baseUv + k2 * invTileKm);
-    vec2 b3 = genusSheetB(baseUv + k3 * invTileKm);
+    vec2 b0 = genusSheetB(baseUv + k0 * invTileKm + w0);
+    vec2 b1 = genusSheetB(baseUv + k1 * invTileKm + w1);
+    vec2 b2 = genusSheetB(baseUv + k2 * invTileKm + w2);
+    vec2 b3 = genusSheetB(baseUv + k3 * invTileKm + w3);
     if (inLayer.x > 0.5 && !lane0Wave) { gLB.x = textureLod(tWeather, b0 + uLife.xy, mipW).r; gSw.x = genusSheetW(pKm + k0); }
     if (inLayer.y > 0.5) { gLB.y = textureLod(tWeather, b1 + uLife.xy, mipW).g; gSw.y = genusSheetW(pKm + k1); }
     if (inLayer.z > 0.5) { gLB.z = textureLod(tWeather, b2 + uLife.xy, mipW).b; gSw.z = genusSheetW(pKm + k2); }
@@ -122,6 +126,13 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     cov = mix(cov, cutCov, hasMacro);
   }
 
+  // 3.5) 2D 운량(cov) 다중스케일 세포 뭉침·찢김 (매크로/로컬 타일 구멍 경계를 뭉친 구름 덩어리·조각으로 파쇄; 고층운·층운 시트는 부드럽게 완화)
+  mediump vec4 clumpW = vec4(1.0) - 0.65 * smoothstep(vec4(0.08), vec4(0.32), uGenusFloor);
+  if (inLayer.x > 0.5 && !lane0Wave && uGenusOn.x > 0.5) cov.x = mix(cov.x, clumpCloudCov(pKm, k0, d0, cov.x, uWisp.x, footM), clumpW.x);
+  if (inLayer.y > 0.5 && uGenusOn.y > 0.5) cov.y = mix(cov.y, clumpCloudCov(pKm, k1, d1, cov.y, uWisp.y, footM), clumpW.y);
+  if (inLayer.z > 0.5 && uGenusOn.z > 0.5) cov.z = mix(cov.z, clumpCloudCov(pKm, k2, d2, cov.z, uWisp.z, footM), clumpW.z);
+  if (inLayer.w > 0.5 && uGenusOn.w > 0.5) cov.w = mix(cov.w, clumpCloudCov(pKm, k3, d3, cov.w, uWisp.w, footM), clumpW.w);
+
   // 매크로 컷 직후 빈 공간 조기 탈출 (tGrowth 미사용 시 세포·3D 셰이프·단면 계산 전체 생략)
   if (!lane0Wave && !inOroSea && !(uGrowthOn > 0.5 && uGrowthStrength > 0.001) && dot(step(vec4(1e-4), cov), inLayer) < 0.5) {
     return 0.0;
@@ -188,13 +199,16 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
   mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-4)), max(uGenusTop, vec4(0.05)));
   mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28 + (0.18 * gSheetDiff + 0.10 * gTn), vec4(0.16), vec4(0.72));
-  mediump vec4 gCoreElevW = exp(-6.5 * (hf - gCoreH) * (hf - gCoreH));
-  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.18), vec4(0.68), cov) * gCoreElevW * uGenusOn);
+  mediump vec4 gSheetFloorW = smoothstep(vec4(0.05), vec4(0.25), uGenusFloor);
+  mediump vec4 gCoreElevW = mix(exp(-6.5 * (hf - gCoreH) * (hf - gCoreH)), vec4(1.0), gSheetFloorW * 0.85);
+  mediump vec4 gFloorMask = max(smoothstep(vec4(0.18), vec4(0.68), cov), smoothstep(vec4(0.004), vec4(0.12), cov) * gSheetFloorW);
+  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), gFloorMask * gCoreElevW * uGenusOn);
 
   mediump vec4 gCenter1 = clamp(vec4(0.50) + (0.24 * gSheetDiff + 0.12 * gTn), vec4(0.20), vec4(0.80));
-  mediump vec4 gHalfSpan1 = max(vec4(0.20) + vec4(0.32) * cov, vec4(0.14));
+  mediump vec4 gHalfSpan1 = max(mix(vec4(0.20), vec4(0.28), gSheetFloorW) + vec4(0.30) * cov, vec4(0.16));
   mediump vec4 gDist1 = clamp(abs(hf - gCenter1) / gHalfSpan1, vec4(0.0), vec4(1.0));
-  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-4)), vec4(0.80)) + 0.10 * gTn * (vec4(1.0) - cov * 0.5), vec4(0.0), vec4(1.0));
+  mediump vec4 gLensPow = mix(vec4(0.80), vec4(1.75), gSheetFloorW);
+  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-4)), gLensPow) + 0.10 * gTn * (vec4(1.0) - cov * 0.5), vec4(0.0), vec4(1.0));
 
   mediump vec4 gUp = clamp((hf - gCoreH) / max(vec4(1.0) - gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
   mediump vec4 gDn = clamp((gCoreH - hf) / max(gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
@@ -450,9 +464,13 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
   mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-4)), max(uGenusTop, vec4(0.05)));
   mediump vec4 gCoreH = clamp(uGenusBase * 1.08 + (vec4(1.0) - cov) * 0.28, vec4(0.16), vec4(0.72));
-  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), smoothstep(vec4(0.18), vec4(0.68), cov) * exp(-6.5 * (hf - gCoreH) * (hf - gCoreH)) * uGenusOn);
-  mediump vec4 gDist1 = clamp(abs(hf - vec4(0.50)) / max(vec4(0.20) + vec4(0.32) * cov, vec4(0.14)), vec4(0.0), vec4(1.0));
-  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-4)), vec4(0.80)), vec4(0.0), vec4(1.0));
+  mediump vec4 gSheetFloorW = smoothstep(vec4(0.05), vec4(0.25), uGenusFloor);
+  mediump vec4 gCoreElevW = mix(exp(-6.5 * (hf - gCoreH) * (hf - gCoreH)), vec4(1.0), gSheetFloorW * 0.85);
+  mediump vec4 gFloorMask = max(smoothstep(vec4(0.18), vec4(0.68), cov), smoothstep(vec4(0.004), vec4(0.12), cov) * gSheetFloorW);
+  cov = mix(cov, mix(uGenusFloor, vec4(1.0), cov), gFloorMask * gCoreElevW * uGenusOn);
+  mediump vec4 gDist1 = clamp(abs(hf - vec4(0.50)) / max(mix(vec4(0.20), vec4(0.28), gSheetFloorW) + vec4(0.30) * cov, vec4(0.16)), vec4(0.0), vec4(1.0));
+  mediump vec4 gLensPow = mix(vec4(0.80), vec4(1.75), gSheetFloorW);
+  mediump vec4 gLens = clamp(vec4(1.0) - pow(max(gDist1, vec4(1e-4)), gLensPow), vec4(0.0), vec4(1.0));
   mediump vec4 gUp = clamp((hf - gCoreH) / max(vec4(1.0) - gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
   mediump vec4 gDn = clamp((gCoreH - hf) / max(gCoreH, vec4(1e-3)), vec4(0.0), vec4(1.0));
   mediump vec4 gDomeL = gRamp * clamp(vec4(1.0) - max(pow(max(gUp, vec4(1e-4)), vec4(0.78)), pow(max(gDn, vec4(1e-4)), vec4(0.86)) * 0.96), vec4(0.0), vec4(1.0));

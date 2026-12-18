@@ -10,7 +10,6 @@ import {
   Alert,
   Animated,
   PanResponder,
-  ActivityIndicator,
   Keyboard,
   Platform,
   Easing,
@@ -27,7 +26,7 @@ import { radius, mono, type, tint, labelFor } from '../../theme/tokens';
 import { useThemeColors } from '../../theme/useTheme';
 import { RING } from '../../theme/glassTokens';
 import { GlassSurface } from '../glass/GlassSurface';
-import { PressScale } from '../ui';
+import { PressScale, DotSpinner } from '../ui';
 import { springTo, timeTo } from '../../theme/motion';
 import { useAdministrativeArea } from '../../utils/reverseGeocode';
 
@@ -572,7 +571,7 @@ export const MapPicker = ({
                 >
                   <ChamferBorder strokeWidth={2} color={tint(color.text, 0.28)} fill="rgba(11, 18, 32, 0.84)" />
                   {isLocating ? (
-                    <ActivityIndicator size="small" color={color.accent} />
+                    <DotSpinner size={16} color={color.accent} />
                   ) : (
                     <DotIcon Icon={LocateFixed} size={18} color={color.accent} />
                   )}

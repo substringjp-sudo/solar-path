@@ -41,7 +41,10 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         transmittance *= stepTrans;
       } else if (inCloud) {
         emptyStreak++;
-        if (emptyStreak >= 3) inCloud = false;
+        if (emptyStreak >= 3) {
+          inCloud = false;
+          didRewind = false;
+        }
       }
 
       t += curStep;
@@ -147,7 +150,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
     }
   }
 
-  // 원거리 지평선 2D 구름 연속 연장(uMaxRayM ~ 385km): 추가 샘플러 0개(기존 tWeather/tMacro/tMacroLut/LUT 재사용)
+  // 원거리 지평선 2D 구름 연속 연장(uMaxRayM ~ 385km): 3D 레이마칭과 동일한 운량·광학두께·원거리 일사(tFarSun)·대기원근으로 경계 단절 해소
   float farFirstHitOut = -1.0;
   if (uFarHorizonOn > 0.5 && transmittance > 0.02 && terM > 1e11) {
     mediump vec3 farRgb = vec3(0.0);
@@ -168,7 +171,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       vec2 fHit = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM + hMidM);
       float d = camH < hMidM ? fHit.y : (fHit.x > 0.0 ? fHit.x : fHit.y);
       if (d <= 0.0) continue;
-      float cutFade = smoothstep(uMaxRayM * 0.76, uMaxRayM * 1.08, d) * (1.0 - smoothstep(310000.0, 385000.0, d));
+      float cutFade = smoothstep(uMaxRayM * 0.80, uMaxRayM * 1.04, d) * (1.0 - smoothstep(290000.0, 385000.0, d));
       if (cutFade <= 0.005) continue;
 
       vec3 hitPos = uCamPosEcef + rayDir * d;
@@ -177,6 +180,8 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       vec2 planeM = vec2(dot(dRel, uEast), dot(dRel, uNorth));
       vec2 pKm = planeM * 0.001;
       bool isFarWave = uWaveOn > 0.5 && k == 0;
+      mediump float fWisp = k == 0 ? uWisp.x : k == 1 ? uWisp.y : k == 2 ? uWisp.z : uWisp.w;
+      mediump float fFloor = k == 0 ? uGenusFloor.x : k == 1 ? uGenusFloor.y : k == 2 ? uGenusFloor.z : uGenusFloor.w;
       mediump float dens = 0.0;
       if (isFarWave) {
         vec2 wxy = planeM + uWaveDriftM;
@@ -195,51 +200,53 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         vec2 kDr = k == 0 ? vec2(uDriftKmU.x, uDriftKmV.x) : k == 1 ? vec2(uDriftKmU.y, uDriftKmV.y) : k == 2 ? vec2(uDriftKmU.z, uDriftKmV.z) : vec2(uDriftKmU.w, uDriftKmV.w);
         vec2 baseUv = planeM * invTileM;
         vec2 wUv = baseUv + wDr;
-        float fMip = mix(0.8, 2.0, smoothstep(uMaxRayM * 0.85, 260000.0, d));
+        float fMip = mix(0.8, 2.2, smoothstep(uMaxRayM * 0.85, 260000.0, d));
         mediump vec4 wMask = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
         mediump float fA = dot(textureLod(tWeather, wUv + uLife.xy, fMip), wMask);
         mediump float fB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUv + uLife.zw, fMip), wMask) : fA;
-        dens = uLifeW > 0.002 ? genusSheetMix(vec4(fA), vec4(fB), vec4(uLifeW)).x : fA;
+        dens = uLifeW > 0.002 ? mix(fA, fB, uLifeW) : fA;
         if (uSheetOn > 0.5) {
           vec2 wUvB = genusSheetB(baseUv + kDr * invTileKm);
           mediump float fBA = dot(textureLod(tWeather, wUvB + uLife.xy, fMip), wMask);
           mediump float fBB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUvB + uLife.zw, fMip), wMask) : fBA;
-          mediump float densB = uLifeW > 0.002 ? genusSheetMix(vec4(fBA), vec4(fBB), vec4(uLifeW)).x : fBA;
+          mediump float densB = uLifeW > 0.002 ? mix(fBA, fBB, uLifeW) : fBA;
           dens = genusSheetMix(vec4(dens), vec4(densB), vec4(genusSheetW(pKm + kDr))).x;
         }
         if (uLsAmt > 0.001) {
           mediump float densC = clamp(dens, 0.0, 1.0);
-          dens = pow(max(densC, 1e-4), exp(-uLsAmt * 0.85 * (2.0 * genusLsField(pKm + kDr) - 1.0))) * step(1e-4, densC);
+          dens = pow(max(densC, 1e-4), exp(-uLsAmt * (1.0 - 0.65 * fFloor) * 0.75 * (2.0 * genusLsField(pKm + kDr) - 1.0))) * step(1e-4, densC);
         }
-        mediump float covRef = 0.5;
         float mBand = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
         if (uMacroOn > 0.5 && mBand >= -0.5) {
           vec2 mDr = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
           vec2 mUv = clamp((pKm + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0));
           mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
           mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
-          covRef = mCov;
-          mediump float gMS = dot(texture(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5)), wMask);
+          mediump float gMSRaw = dot(texture(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5)), wMask);
+          mediump float gMS = breakCloudHole(pKm, kDr, length(kDr), gMSRaw, fWisp);
           dens = clamp((dens - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
-          dens = pow(max(dens, 1e-4), mix(1.0, 1.85, clamp(gMS * 1.25, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.96, mCov)))) * step(1e-4, dens);
+          mediump float fEdgePow = mix(1.85, 1.12, clamp(fWisp, 0.0, 1.0));
+          dens = pow(max(dens, 1e-4), mix(1.0, fEdgePow, clamp(gMS * 1.25, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.96, mCov)))) * step(1e-4, dens);
         }
-        if (dens <= 0.005) continue;
-        mediump float fErode = mix(0.26, 0.02, smoothstep(0.60, 0.94, covRef));
-        dens = smoothstep(fErode, 1.0, dens);
-        if (dens <= 0.005) continue;
+        if (dens <= 0.003) continue;
+        // 3D 시트 바닥 밀도(uGenusFloor)와 1:1 정합해 고층운·층운이 지평선에서 갑자기 구멍 나지 않게 유지
+        mediump float fSheetW = smoothstep(0.05, 0.25, fFloor);
+        mediump float fFloorMask = max(smoothstep(0.18, 0.68, dens), smoothstep(0.004, 0.12, dens) * fSheetW);
+        dens = mix(dens, mix(fFloor, 1.0, dens), fFloorMask * (0.45 + 0.40 * fSheetW));
         mediump float dp = k == 0 ? uDensPow.x : k == 1 ? uDensPow.y : k == 2 ? uDensPow.z : uDensPow.w;
-        mediump float effDp = mix(max(1.15, clamp(dp, 0.35, 2.2)), clamp(dp, 0.65, 2.2), smoothstep(0.55, 0.94, dens));
-        dens = pow(max(dens, 1e-4), effDp);
+        dens = pow(max(dens, 1e-4), clamp(dp, 0.35, 2.2)) * smoothstep(0.0, 0.02, dens);
+        if (dens <= 0.003) continue;
       }
 
-      mediump float tauV = min(8.0, uExtUnit * ds * (hi - lo));
+      // 3D 연직 단면 적분 계수(~0.38) 및 구면 경사 경로(1/sinEl)를 3D 레이마칭과 정합
+      mediump float tauV = min(10.0, uExtUnit * ds * (hi - lo) * 0.38);
       mediump float fTauCol = max(0.0, tauV * dens);
-      mediump float sinEl = max(abs(dot(rayDir, hitUp)), 0.18);
-      mediump float tauRay = fTauCol * min(2.2, 0.52 / sinEl);
+      mediump float sinEl = max(abs(dot(rayDir, hitUp)), 0.075);
+      mediump float tauRay = fTauCol / sinEl;
       mediump float farA = (1.0 - exp(-tauRay)) * cutFade;
       if (farA <= 0.005) continue;
 
-      // 3D 레이마칭과 동일한 다중산란(approxMS)·두-흐름 확산광·지표 반사광으로 경계 밝기/색온도 일치
+      // 3D 레이마칭과 동일한 다중산란(approxMS)·원거리 일사 차폐(tFarSun)·두-흐름 확산광·지표 반사광으로 경계 밝기/색온도 일치
       float muHit = dot(hitUp, uSunDir);
       float hHitKm = max(0.0, hMidM * 0.001);
       mediump vec3 fSunTrans = sampleTransmittanceLut(uEarthRadiusM * 0.001 + hHitKm, muHit) * cloudSunHazeT(hHitKm, muHit, uHazeP);
@@ -250,6 +257,15 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       mediump vec3 fSunIrr = fSunE * sunLit;
       mediump float isIce = k == 0 ? uIceFrac.x : k == 1 ? uIceFrac.y : k == 2 ? uIceFrac.z : uIceFrac.w;
       mediump float fBeamT = max(k == 0 ? uBeamTrans.x : k == 1 ? uBeamTrans.y : k == 2 ? uBeamTrans.z : uBeamTrans.w, 0.0);
+      mediump float fFarT = 1.0;
+      if (uFarSunOn > 0.5 && uFarSunWeight > 0.001) {
+        vec2 fSunUv = clamp(planeM / max(2.0 * uFarSunHalfM, 1000.0) + 0.5, vec2(0.0), vec2(1.0));
+        mediump vec4 fSunSamp = texture(tFarSun, fSunUv);
+        mediump float fMidW = smoothstep(2200.0, 3800.0, hMidM);
+        mediump float fHiW = max(isIce, smoothstep(6000.0, 7800.0, hMidM));
+        mediump float fChan = mix(mix(fSunSamp.r, fSunSamp.g, fMidW), fSunSamp.b, fHiW);
+        fFarT = mix(1.0, clamp(fChan, 0.04, 1.0), uFarSunWeight);
+      }
       mediump float fSunTau = clamp(fTauCol * 0.55 / max(muHit, 0.16), 0.0, 32.0);
       mediump float fDirFrac = exp(-mix(0.18, 0.34, fwdW) * (fSunTau + 0.45 * tauRay));
       mediump vec4 fPh0 = mix(vec4(RECIPROCAL_PI4), mix(phW0, phI0, isIce), fDirFrac);
@@ -257,7 +273,9 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       mediump float fMs = approxMS(fSunTau, cosTheta, fPh0, fPh1);
       mediump float fFrontS = 1.0 / (1.0 + 0.14 * fSunTau + 0.010 * fSunTau * fSunTau);
       mediump float fBackS = max(0.28, 1.0 / (1.0 + 0.24 * fSunTau + 0.12 * tauRay));
-      mediump vec3 fSunTerm = fSunIrr * (fMs * fBeamT * mix(fFrontS, fBackS, fwdW));
+      mediump float fPowderMask = 1.0 - smoothstep(0.90, 0.99, cosTheta) * exp(-1.2 * fSunTau) * exp(-0.8 * tauRay);
+      mediump float fPowder = mix(1.0, 1.0 - 0.65 * fPowderMask * exp(-fTauCol * 0.8), 1.0 - isIce);
+      mediump vec3 fSunTerm = fSunIrr * (fMs * fPowder * fFarT * fBeamT * mix(fFrontS, fBackS, fwdW));
 
       mediump vec3 fDiffTerm = vec3(0.0);
       if (isFarWave) {
@@ -267,12 +285,12 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         mediump float fDsky = genusDiffuseField(fTauCol * 0.5, fTauCol, 2.0);
         mediump float fSunW = 0.428571 * (1.0 + 2.0 * max(0.05, fMu0));
         mediump float fDiffBack = mix(1.0, 0.58 + 0.42 * exp(-0.18 * max(0.0, fTauCol - 1.5)), smoothstep(0.15, 0.88, cosTheta));
-        fDiffTerm = (fSunIrr * (fBeamT * fDiffBack * fMu0 * fSunW * fDsun) + fSkyE * (0.159155 * fDsky)) * 0.159155;
+        fDiffTerm = (fSunIrr * (fFarT * fBeamT * fDiffBack * fMu0 * fSunW * fDsun) + fSkyE * (0.159155 * fDsky)) * 0.159155;
       } else if (uDiff3D > 0.0) {
         mediump float fT3 = 1.0 / (1.0 + 0.1125 * fSunTau);
         mediump float fMu3D = smoothstep(-0.015, 0.20, muHit);
         mediump float fDiff3DBack = mix(1.0, 0.52 + 0.48 * exp(-0.28 * fSunTau), smoothstep(0.10, 0.85, cosTheta));
-        fDiffTerm = fSunIrr * (uDiff3D * 0.159155 * fBeamT * fMu3D * fDiff3DBack * fT3 * (1.0 - exp(-fSunTau)));
+        fDiffTerm = fSunIrr * (uDiff3D * 0.159155 * fFarT * fBeamT * fMu3D * fDiff3DBack * fT3 * (1.0 - exp(-fSunTau)));
       }
 
       mediump float fAntiSolar = mix(0.62, 1.0, exp(-0.18 * fSunTau));
@@ -295,7 +313,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
     }
     if (farAccA > 0.004 && farFirstHit > 0.0) {
       mediump vec3 fAtmT, fAtmInscatter;
-      computeBrunetonAerial(uCamPosEcef, camH, rayDir, farFirstHit, farFirstH, uSunDir, muSun, sunIrrBase, skyIrr, cosTheta, farAccA, 145.0, fAtmT, fAtmInscatter);
+      computeBrunetonAerial(uCamPosEcef, camH, rayDir, farFirstHit, farFirstH, uSunDir, muSun, sunIrrBase, skyIrr, cosTheta, farAccA, 120.0, fAtmT, fAtmInscatter);
       farRgb = farRgb * fAtmT + fAtmInscatter * farAccA;
       if (any(isnan(farRgb)) || any(isinf(farRgb))) farRgb = vec3(0.0);
       accumLight += transmittance * farRgb;

@@ -199,3 +199,23 @@ export const VOL_WATER_BODY_GLINT_GLSL: string[] = [
   '            float foamW = smoothstep(6.5, 14.0, waterWind.z) * smoothstep(0.60, 0.92, waveCrest) / (1.0 + vtKm * 0.45);',
   '            if (foamW > 0.002) { vec3 foamCol = (vtSun * vtSunH * seaDirectSun + vtSky) * (0.58 / 3.14159265); vtRad = mix(vtRad, foamCol, foamW * 0.52); }',
 ];
+
+export const VOL_WATER_SSR_BLD_LIGHT_GLSL: string[] = [
+  '                if (hIsBld > 0.5) {',
+  '                  hitRad += hAlb * albedoScale * cityUplightIrr * mix(0.30, 1.0, hSpatialCity) * 0.65;',
+  '                  float hWin = ssrHitDistRaw.a;',
+  '                  vec2 ssrTexSz = max(vec2(textureSize(terrainDist, 0)), vec2(1.0));',
+  '                  vec2 ssrTexel = 1.0 / ssrTexSz;',
+  '                  float vSpread = clamp(1.5 + seaSlopeVar * 95.0, 1.5, 4.5);',
+  '                  vec4 hDUp = texture(terrainDist, clamp(ssrHitUv + vec2(0.0,  ssrTexel.y * vSpread), vec2(0.002), vec2(0.998)));',
+  '                  vec4 hDDn = texture(terrainDist, clamp(ssrHitUv + vec2(0.0, -ssrTexel.y * vSpread), vec2(0.002), vec2(0.998)));',
+  '                  float hWinUp = (hDUp.b > 0.25 && hDUp.b <= 0.5) ? hDUp.a : 0.0;',
+  '                  float hWinDn = (hDDn.b > 0.25 && hDDn.b <= 0.5) ? hDDn.a : 0.0;',
+  '                  float hWinEff = mix(hWin * 0.50 + (hWinUp + hWinDn) * 0.25, max(hWin, max(hWinUp, hWinDn) * 0.78), 0.45);',
+  '                  if (hWinEff > 0.003) {',
+  '                    float wTone = fract(sin(dot(floor(ssrHitUv * ssrTexSz * 0.5), vec2(127.1, 311.7))) * 43758.5453);',
+  '                    vec3 wCol = wTone < 0.62 ? mix(vec3(1.00, 0.70, 0.34), vec3(1.00, 0.88, 0.66), wTone / 0.62) : mix(vec3(1.00, 0.88, 0.66), vec3(0.86, 0.92, 1.00), ((wTone - 0.62) / 0.38) * 0.70);',
+  '                    hitRad += wCol * (hWinEff * 2.4e-5 * hdrBufGain);',
+  '                  }',
+  '                }',
+];
