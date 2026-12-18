@@ -101,17 +101,15 @@ export const CustomCalendarModal: React.FC<Props> = ({ visible, value, onChange,
       });
     }
 
-    // 다음 달 빈칸 채우기 (총 35 or 42 셀)
-    const remaining = 7 - (cells.length % 7);
-    if (remaining < 7) {
-      for (let d = 1; d <= remaining; d++) {
-        cells.push({
-          year: viewMonth === 11 ? viewYear + 1 : viewYear,
-          month: viewMonth === 11 ? 0 : viewMonth + 1,
-          day: d,
-          isCurrentMonth: false,
-        });
-      }
+    // 다음 달 빈칸 채우기 (항상 6주 42칸 고정 — 월 전환 시 모달 높이 흔들림 방지)
+    const remaining = 42 - cells.length;
+    for (let d = 1; d <= remaining; d++) {
+      cells.push({
+        year: viewMonth === 11 ? viewYear + 1 : viewYear,
+        month: viewMonth === 11 ? 0 : viewMonth + 1,
+        day: d,
+        isCurrentMonth: false,
+      });
     }
 
     return cells;

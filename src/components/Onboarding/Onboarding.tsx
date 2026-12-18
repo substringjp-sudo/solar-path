@@ -158,11 +158,11 @@ export const Onboarding: React.FC<OnboardingProps> = ({ visible, language, goodO
               onPress={() => onToggleGoodOnly(!goodOnly)}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: goodOnly }}
-              accessibilityLabel={L3(language, '좋은 하늘이면 알려 주기', 'Notify me when the sky is good', '良い空なら知らせる')}
+              accessibilityLabel={L3(language, '노을 알림', 'Sunset alert', '夕焼け通知')}
               style={styles.checkRow}
             >
               <View style={[styles.box, goodOnly && styles.boxOn]}>{goodOnly && <Check size={14} color={DARK.onAccent} />}</View>
-              <Text style={styles.checkText}>{L3(language, '좋은 하늘이면 알려 주기', 'Notify me when the sky is good', '良い空なら知らせる')}</Text>
+              <Text style={styles.checkText}>{L3(language, '노을 알림', 'Sunset alert', '夕焼け通知')}</Text>
             </Pressable>
             <Pressable onPress={next} accessibilityRole="button" accessibilityLabel={last ? L3(language, '시작하기', 'Get started', 'はじめる') : L3(language, '다음', 'Next', '次へ')} style={styles.cta}>
               <Text style={styles.ctaText}>{last ? L3(language, '시작하기', 'Get started', 'はじめる') : L3(language, '다음', 'Next', '次へ')}</Text>

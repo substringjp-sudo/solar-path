@@ -227,7 +227,6 @@ export function useSkySheet(c: C8) {
           isSunrise={isSunriseSide}
           peakTime={glow?.time}
           directionText={glowDirection}
-          onWhy={() => learnAt(glow?.time ?? currentTime, isSunriseSide ? 'sunrise' : 'sunset', 'why', 'score')}
         />
       )}
 
@@ -244,17 +243,17 @@ export function useSkySheet(c: C8) {
         />
       )}
 
-      {/* 좋은 하늘 알림 — 02 학습의 "좋음 이상 알림"과 같은 설정 */}
+      {/* 노을 알림 — 02 학습의 "좋음 이상 알림"과 같은 설정 */}
       <View style={[styles.alertRow, { borderColor: panelC.border }]}>
         <Text style={[styles.alertLabel, { color: panelC.text }]} numberOfLines={1}>
-          {L3(language, '좋은 하늘이면 알려 주기', 'Alert me on good skies', '良い空なら通知')}
+          {L3(language, '노을 알림', 'Sunset alert', '夕焼け通知')}
         </Text>
         <Switch
           value={goodOnly}
           onValueChange={toggleGoodOnly}
           trackColor={{ false: panelC.border, true: panelC.accentLine }}
           thumbColor={goodOnly ? panelC.accent : panelC.textMute}
-          accessibilityLabel={L3(language, '좋은 하늘이면 알려 주기', 'Alert me on good skies', '良い空なら通知')}
+          accessibilityLabel={L3(language, '노을 알림', 'Sunset alert', '夕焼け通知')}
         />
       </View>
 
@@ -281,19 +280,6 @@ export function useSkySheet(c: C8) {
               learnAt(new Date(star.timeMs), 'sunset', 'why', 'stars', star.timeMs);
             }}
           />
-        )}
-        {onOpenLearn && (
-          <PressScale
-            style={[styles.learnLink, { borderColor: panelC.border, backgroundColor: panelC.fill }]}
-            onPress={() => learnAt(currentTime, isSunriseSide ? 'sunrise' : 'sunset', 'today')}
-            accessibilityRole="button"
-            accessibilityLabel={L3(language, '02 학습에서 하늘 일정, 근거, 과정 보기', 'See the schedule, data and steps in 02 Learn', '02 学習で予定・根拠・過程を見る')}
-          >
-            <ListChecks size={14} color={panelC.textDim} />
-            <Text style={[styles.learnLinkText, { color: panelC.text }]}>
-              {L3(language, '학습에서 일정 · 근거 · 과정 보기', 'Schedule, data and steps in Learn', '学習で予定・根拠・過程を見る')}
-            </Text>
-          </PressScale>
         )}
       </View>
 
