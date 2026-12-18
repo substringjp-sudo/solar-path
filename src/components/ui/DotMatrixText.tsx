@@ -97,6 +97,8 @@ export interface DotMatrixTextProps {
   color: string;
   /** 은은한 도트 그림자/강조 레이어 색 (선택). */
   glowColor?: string;
+  /** 주면 글자 전체 폭이 이 값(dp)을 넘지 않게 점 크기 · 간격을 같은 비율로 줄입니다(작은 화면에서 잘림 방지). */
+  maxWidth?: number;
 }
 
 export const DotMatrixText: React.FC<DotMatrixTextProps> = React.memo(({
@@ -106,13 +108,20 @@ export const DotMatrixText: React.FC<DotMatrixTextProps> = React.memo(({
   letterGapCols = 1.35,
   color,
   glowColor,
+  maxWidth,
 }) => {
   const { width, height, pathD, glowOffset } = useMemo(() => {
+    // 첫 걸음: 글자 폭(칸 수)을 세어 maxWidth 에 맞는 배율을 구합니다.
+    const chars = Array.from(text);
+    let colsTotal = 0;
+    chars.forEach((ch, i) => { colsTotal += (GLYPHS[ch] ?? GLYPHS[ch.toUpperCase()] ?? GLYPHS[' '])[0]?.length ?? 3; if (i < chars.length - 1) colsTotal += letterGapCols; });
+    const natW = colsTotal * (dotSize + gap) - gap;
+    const k = maxWidth && natW > maxWidth ? maxWidth / natW : 1;
+    dotSize *= k; gap *= k;
     const pitch = dotSize + gap;
     let cursorX = 0;
     let maxRows = 7;
     let d = '';
-    const chars = Array.from(text);
 
     for (let idx = 0; idx < chars.length; idx++) {
       const ch = chars[idx];
@@ -142,9 +151,9 @@ export const DotMatrixText: React.FC<DotMatrixTextProps> = React.memo(({
       width: totalW,
       height: totalH,
       pathD: d,
-      glowOffset: Math.max(1, Math.round(pitch * 0.35)),
+      glowOffset: Math.max(1, Math.round(pitch * 0.5)),   // 딱딱한 픽셀 그림자(반 칸 비껴 찍기)
     };
-  }, [text, dotSize, gap, letterGapCols]);
+  }, [text, dotSize, gap, letterGapCols, maxWidth]);
 
   const pad = glowColor ? glowOffset : 0;
 

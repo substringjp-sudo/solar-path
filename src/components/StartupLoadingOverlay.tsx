@@ -277,8 +277,10 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
   const leftOffset = Math.max(screenWidth - scaledWidth, Math.min(0, screenWidth / 2 - sunPositionInImage));
 
   // 화면 폭에 맞춰 도트 타이틀·서브타이틀 크기 보정 (360dp 기기에서도 여유 있게 수납)
-  const titleDotSize = screenWidth < 375 ? 3.5 : 4.2;
-  const subDotSize = screenWidth < 390 ? 1.35 : 1.6;
+  // 배경은 3dp 칸 모자이크 + 디더 → 글자도 점 사이를 붙인 굵은 정사각 픽셀(gap 0)로 같은 결을 맞추고, 화면 폭 안에 자동으로 맞춥니다.
+  const titleDotSize = 5.4;
+  const subDotSize = 2.1;
+  const textMaxW = screenWidth - 48;
 
   return (
     <Animated.View
@@ -326,19 +328,21 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
           <DotMatrixText
             text="ForeScape"
             dotSize={titleDotSize}
-            gap={1.15}
-            letterGapCols={1.25}
-            color="#FFFDF9"
-            glowColor="rgba(18, 12, 30, 0.56)"
+            gap={0}
+            letterGapCols={1}
+            maxWidth={textMaxW}
+            color="#FBEFDD"
+            glowColor="rgba(22, 16, 40, 0.62)"
           />
           <View style={styles.subtitleWrap}>
             <DotMatrixText
               text="THE SOLAR & SUNSET TRACKER"
               dotSize={subDotSize}
-              gap={0.5}
-              letterGapCols={1.0}
-              color="#FFE5BA"
-              glowColor="rgba(18, 12, 30, 0.52)"
+              gap={0}
+              letterGapCols={1}
+              maxWidth={textMaxW}
+              color="#FFD9A0"
+              glowColor="rgba(22, 16, 40, 0.62)"
             />
           </View>
         </Animated.View>
