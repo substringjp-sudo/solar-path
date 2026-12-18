@@ -197,8 +197,7 @@ export function glStage0(k: GK0) {
     buildingField.farLightSilhouettes.renderOrder = -0.470;
     scene.add(buildingField.farLightSilhouettes);
     assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
-    // 주간 중·원거리 연속 도로 리본(depthTest: true, depthWrite: false, r - 0.04)은 원거리 건물 실루엣(-0.470, r - 0.08) 뒤에 그려
-    // 건물에 가려진 도로가 건물 위로 튀어나오지 않게 합니다.
+    // 주간 중·원거리 도로 리본(depthTest, depthWrite 끔, r - 0.04)은 원거리 건물 실루엣(-0.470) 뒤에 그려 가려진 도로가 건물 위로 튀어나오지 않게 합니다.
     buildingField.farRoadMesh.renderOrder = -0.468;
     scene.add(buildingField.farRoadMesh);
     assignLayer(buildingField.farRoadMesh, LAYER_MID);
