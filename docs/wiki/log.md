@@ -1,3 +1,4 @@
+- 2026-12-18 · 하네스: shot-views 가 대기질(AOD) 요청을 curl 로 대신 받음(브라우저에선 502/CORS 로 연무가 꺼진 채 찍혔음), App 에 px(도트 행 수) 손잡이. 해질녘 지형·건물 위 해빛 막(나가사키 12-17 · 강남 12-18 폰)은 하네스에서 아직 재현 안 됨.
 - 2026-12-18 · 구조 예산: glStage0 344>343(aea9a28b) 을 도로 리본 주석 두 줄을 한 줄로 합쳐 해소(동작 그대로), --ratchet 으로 상한 6건 축소. npm run verify 30/30.
 - 2026-12-18 · 5단계 구름 환경 질감(실험, 기본 끔): Twomey 밀도 (AOD/0.25)^(1/6) · 층 가운데 기온 빙정 몫 · 층 RH 침식 배수. 역전층 꼭대기 · 기후 표 · 섬유 질감은 뺌(이유는 weather-data). verify-cloud-env 5/0, live-scene 골든 재기록(aod550 필드만), npm run verify 30 단계 중 structure(aea9a28b) 외 통과.
 - 2026-12-18 · 4단계 METAR 지상 기온 · 이슬점 → t2m · td2m · LCL · 혼합층 깊이(surfaceThermoObs): 관측소 고도로 높이 맞춤, 저층 핵 무게 · 이득 ΣK/(ΣK+0.6), pblM 은 공기 덩이 방법 증분. verify-surface-thermo 9/0, 골든 그대로. structure 실패 1건은 aea9a28b(glStage0 +1줄, 다른 작업자) — 손대지 않음.

@@ -17,6 +17,8 @@ const server = http.createServer((req, res) => { const f = path.join(dir, decode
   const ctx = await b.newContext({ viewport: { width: Q.w, height: Q.h }, deviceScaleFactor: 1 });
   const CACHE = path.join(os.tmpdir(), 'solar-path-demcache'); fs.mkdirSync(CACHE, { recursive: true });
   await ctx.route(/elevation-tiles-prod/, async (route) => { const url = route.request().url(); const m = url.match(/terrarium\/(\d+)\/(\d+)\/(\d+)\.png/); const f = path.join(CACHE, m ? `${m[1]}_${m[2]}_${m[3]}.png` : 'x.png'); try { if (!fs.existsSync(f)) execFileSync('curl', ['-sS', '--fail', '--max-time', '25', '-o', f, url]); await route.fulfill({ status: 200, body: fs.readFileSync(f), headers: { 'access-control-allow-origin': '*', 'content-type': 'image/png' } }); } catch (e) { await route.fulfill({ status: 404, body: '' }); } });
+  // 대기질(AOD · PM) — 하네스에선 브라우저 요청이 502/CORS 로 막혀 연무가 꺼진 채 찍혔음(2026-12-18). curl 로 대신 받아 넘김.
+  await ctx.route(/air-quality-api\.open-meteo\.com/, async (route) => { try { const body = execFileSync('curl', ['-sS', '--fail', '--max-time', '25', route.request().url()]); await route.fulfill({ status: 200, body, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' } }); } catch (e) { await route.fulfill({ status: 502, body: '' }); } });
   // METAR_FIXTURE=파일.json — aviationweather.gov METAR 요청(하네스에선 CORS 로 막힘)에 이 JSON(같은 형식 배열)을 돌려줌
   if (process.env.METAR_FIXTURE) { const body = fs.readFileSync(process.env.METAR_FIXTURE, 'utf8'); await ctx.route(/aviationweather\.gov\/api\/data\/metar/, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body })); }
   const p = await ctx.newPage();
