@@ -278,7 +278,7 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
 
   // 화면 폭에 맞춰 도트 타이틀·서브타이틀 크기 보정 (360dp 기기에서도 여유 있게 수납)
   // 배경은 3dp 칸 모자이크 + 디더 → 글자도 점 사이를 붙인 굵은 정사각 픽셀(gap 0)로 같은 결을 맞추고, 화면 폭 안에 자동으로 맞춥니다.
-  const titleDotSize = 5.4;
+  const titleDotSize = 6;
   const subDotSize = 2.1;
   const grainCell = 3;   // SkiaDitherPhoto uCell 과 같은 칸 크기 — 글자도 같은 모자이크 결(지터 · 디더)로
   const textMaxW = screenWidth - 48;

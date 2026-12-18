@@ -110,39 +110,49 @@ const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const bayer = (x: number, y: number) => (BAYER4[((y & 3) << 2) | (x & 3)] + 0.5) / 16;
 const hash2 = (x: number, y: number, k: number) => { const v = Math.sin(x * 127.1 + y * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); };
 
-/** 점 목록 → 칸 모자이크 3겹(불투명도 1 · .8 · .62) + 그림자 한 겹 SVG path. */
+/**
+ * 점 목록 → 알갱이(스티플) 모양 글자. 글자 모양을 칸 해상도 "밀도 지도"로 만들어 살짝 번지게(3×3 가우시안) 한 뒤,
+ * 배경 셰이더와 같은 방식(Bayer 임계 + 해시, 칸마다 위치 지터)으로 알갱이를 찍습니다 → 획 속은 알갱이가 빽빽해 꽉 차고,
+ * 가장자리는 듬성해지며 알갱이가 뭉쳐 글자를 이루고, 바깥에는 몇 알이 떠돕니다. 불투명도 3겹(1 · .88 · .7) + 그림자 한 겹.
+ */
 function buildGrain(dots: Array<[number, number]>, dotSize: number, grain: number) {
   const sub = Math.max(1, Math.round(dotSize / grain)), cd = dotSize / sub;
-  const occ = new Set<number>();
-  const key = (gx: number, gy: number) => gx * 2048 + gy;
+  const R = 2;   // 번짐 반경(칸)
+  const occ = new Map<number, number>();
+  const key = (gx: number, gy: number) => gx * 4096 + gy;
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
   for (const [x, y] of dots) {
     const bx = Math.round(x / dotSize) * sub, by = Math.round(y / dotSize) * sub;
-    for (let i = 0; i < sub; i++) for (let j = 0; j < sub; j++) occ.add(key(bx + i, by + j));
+    for (let i = 0; i < sub; i++) for (let j = 0; j < sub; j++) occ.set(key(bx + i, by + j), 1);
+    x0 = Math.min(x0, bx); x1 = Math.max(x1, bx + sub); y0 = Math.min(y0, by); y1 = Math.max(y1, by + sub);
   }
+  const K = [1, 2, 1];
+  const blur = (src: Map<number, number>, lx: number, hx: number, ly: number, hy: number) => {
+    const out = new Map<number, number>();
+    for (let gx = lx; gx <= hx; gx++) for (let gy = ly; gy <= hy; gy++) {
+      let v = 0;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) v += (src.get(key(gx + i, gy + j)) ?? 0) * K[i + 1] * K[j + 1];
+      if (v > 0) out.set(key(gx, gy), v / 16);
+    }
+    return out;
+  };
+  const dens = sub >= 2 ? blur(sub >= 3 ? blur(occ, x0 - R, x1 + R, y0 - R, y1 + R) : occ, x0 - R, x1 + R, y0 - R, y1 + R) : occ;
   const lay: [string, string, string] = ['', '', ''];
   let shadow = '';
-  // 지터는 칸을 쪼갠 큰 글자(제목)에만 약하게 — 작은 부제는 읽히도록 거의 흩뜨리지 않습니다. 그림자는 격자 그대로(흩뜨리면 구름처럼 번짐).
-  const jit = sub >= 2 ? 0.38 : 0.12;
-  const rect = (gx: number, gy: number, layer: number, noShadow = false) => {
+  const jit = sub >= 2 ? 0.4 : 0.1;
+  const sm = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+  dens.forEach((d, k) => {
+    const gx = Math.floor(k / 4096), gy = k - gx * 4096;
+    const t = bayer(gx, gy) * 0.65 + hash2(gx, gy, 5) * 0.35;   // 배경 셰이더와 같은 임계(Bayer 65% + 해시 35%)
+    const dd = sub >= 2 ? sm(0.1, 0.78, d) : d;
+    if (dd <= t) return;
+    const h = hash2(gx, gy, 3);
+    const layer = dd >= 0.97 ? (h < 0.86 ? 0 : 1) : (h < 0.45 ? 1 : 2);
     const x = gx * cd + (hash2(gx, gy, 1) - 0.5) * cd * jit, y = gy * cd + (hash2(gx, gy, 2) - 0.5) * cd * jit;
     lay[layer] += `M${x.toFixed(2)} ${y.toFixed(2)}h${cd.toFixed(2)}v${cd.toFixed(2)}h${(-cd).toFixed(2)}z`;
-    if (!noShadow) shadow += `M${((gx + 1) * cd).toFixed(2)} ${((gy + 1) * cd).toFixed(2)}h${cd.toFixed(2)}v${cd.toFixed(2)}h${(-cd).toFixed(2)}z`;
-  };
-  const layerOf = (gx: number, gy: number) => { const h = hash2(gx, gy, 3); return h < 0.62 ? 0 : h < 0.88 ? 1 : 2; };
-  const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  const fringe = new Set<number>();
-  occ.forEach(k => {
-    const gx = Math.floor(k / 2048), gy = k - gx * 2048;
-    let edge = false;
-    for (const [dx, dy] of nb) if (!occ.has(key(gx + dx, gy + dy))) {
-      edge = true;
-      if (sub >= 2 && bayer(gx + dx, gy + dy) < 0.09) fringe.add(key(gx + dx, gy + dy));   // 바깥으로 흩뿌려진 번짐 칸
-    }
-    if (edge && sub >= 2 && bayer(gx, gy) >= 0.88) return;   // 윤곽 칸 일부 탈락 → 들쭉날쭉
-    rect(gx, gy, layerOf(gx, gy));
+    if (layer < 2) shadow += `M${(x + cd).toFixed(2)} ${(y + cd).toFixed(2)}h${cd.toFixed(2)}v${cd.toFixed(2)}h${(-cd).toFixed(2)}z`;
   });
-  fringe.forEach(k => { const gx = Math.floor(k / 2048), gy = k - gx * 2048; rect(gx, gy, 2, true); });
-  return { lay, shadow, margin: cd };
+  return { lay, shadow, margin: cd * (R + 0.5) };
 }
 
 export const DotMatrixText: React.FC<DotMatrixTextProps> = React.memo(({
@@ -204,7 +214,7 @@ export const DotMatrixText: React.FC<DotMatrixTextProps> = React.memo(({
   }, [text, dotSize, gap, letterGapCols, maxWidth, grain]);
 
   if (gr) {
-    const m = gr.margin, w = width + 3 * m, h = height + 3 * m;   // 칸 지터 · 번짐 · 그림자 여유
+    const m = gr.margin, w = width + 2 * m + m / 2, h = height + 2 * m + m / 2;   // 알갱이 번짐 · 지터 · 그림자 여유
     return (
       <Svg width={w} height={h} viewBox={`${-m} ${-m} ${w} ${h}`} accessibilityLabel={text}>
         {glowColor && gr.shadow ? <Path d={gr.shadow} fill={glowColor} /> : null}
