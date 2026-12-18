@@ -234,7 +234,12 @@ export function integratedDriftKm(a: LiveSceneArgs, band: 'low' | 'mid' | 'high'
   return [Math.round(x * 100) / 100, Math.round(y * 100) / 100];
 }
 
-const macroKnotCache = new Map<string, Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>>>();
+type MacroKnotRing = Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>>;
+// 예보 자료(배열) 하나마다 매듭 시각 → 고리. 2026-12-19 고침: 예전 키는 `점 수|첫 시각|관측점 저층[0]·[12]|매듭` 이라
+// 위치도 예보 내용도 키에 없었음 — 같은 날 저층이 0 인 곳(서울 · 수원 · 부산 · 강릉이 12-19 에 모두 `46|…T00:00|0|0`)이나
+// 같은 곳을 다시 받은 새 예보가 앞서 만든 다른 곳 · 옛 예보의 고리를 그대로 썼음(서울 운량 18 % 인데 하늘 절반 구름).
+// getDayPathStats 처럼 자료 배열 자체를 키로 둡니다(새로 받으면 새 배열 → 새로 계산).
+const macroKnotCache = new WeakMap<CloudPathData[], Map<number, MacroKnotRing>>();
 const MACRO_KNOT_CACHE_MAX = 24;
 
 interface DayPathStatsCacheEntry {
@@ -394,22 +399,22 @@ export function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | '
   };
 }
 
-export function getCachedMacroKnot(pathData: CloudPathData[], knotMs: number): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {
-  const p0 = pathData[0];
-  const sig = `${pathData.length}|${p0?.hourly?.time?.[0] ?? ''}|${p0?.hourly?.low?.[0] ?? ''}|${p0?.hourly?.low?.[12] ?? ''}|${knotMs}`;
-  const hit = macroKnotCache.get(sig);
+export function getCachedMacroKnot(pathData: CloudPathData[], knotMs: number): MacroKnotRing | undefined {
+  let byKnot = macroKnotCache.get(pathData);
+  if (!byKnot) { byKnot = new Map(); macroKnotCache.set(pathData, byKnot); }
+  const hit = byKnot.get(knotMs);
   if (hit) {
-    macroKnotCache.delete(sig);
-    macroKnotCache.set(sig, hit);
+    byKnot.delete(knotMs);
+    byKnot.set(knotMs, hit);
     return hit;
   }
   const wx = getInterpolatedWeather(pathData, new Date(knotMs));
   const ring = toMacroRing(wx);
   if (ring) {
-    macroKnotCache.set(sig, ring);
-    if (macroKnotCache.size > MACRO_KNOT_CACHE_MAX) {
-      const oldest = macroKnotCache.keys().next().value;
-      if (oldest !== undefined) macroKnotCache.delete(oldest);
+    byKnot.set(knotMs, ring);
+    if (byKnot.size > MACRO_KNOT_CACHE_MAX) {
+      const oldest = byKnot.keys().next().value;
+      if (oldest !== undefined) byKnot.delete(oldest);
     }
   }
   return ring;
