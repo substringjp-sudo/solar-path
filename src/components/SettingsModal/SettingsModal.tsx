@@ -254,7 +254,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{t('languageSetting', language)}</Text>
                 <View style={styles.card}>
-                  <Segmented value={language} onChange={setLanguage} options={[{ value: 'ko', label: '한국어' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }]} />
+                  <Segmented value={language} onChange={setLanguage} options={[{ value: 'ko', label: '한국어', icon: 'langKo' }, { value: 'en', label: 'English', icon: 'langEn' }, { value: 'ja', label: '日本語', icon: 'langJa' }]} />
                 </View>
               </View>
 
@@ -263,9 +263,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '화면 모드', 'Appearance', '表示モード')}</Text>
                 <View style={styles.card}>
                   <Segmented value={themeMode} onChange={setThemeMode} options={[
-                    { value: 'dark', label: L3(language, '어둡게', 'Dark', 'ダーク') },
-                    { value: 'light', label: L3(language, '밝게', 'Light', 'ライト') },
-                    { value: 'system', label: L3(language, '시스템', 'System', 'システム') },
+                    { value: 'dark', label: L3(language, '어둡게', 'Dark', 'ダーク'), icon: 'moon' },
+                    { value: 'light', label: L3(language, '밝게', 'Light', 'ライト'), icon: 'sun' },
+                    { value: 'system', label: L3(language, '시스템', 'System', 'システム'), icon: 'device' },
                   ]} />
                 </View>
                 <Text style={[styles.modeHint, { color: color.textDim }]}>
@@ -281,8 +281,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '상단 알림바 아이콘', 'Status bar icons', 'ステータスバーアイコン')}</Text>
                 <View style={styles.card}>
                   <Segmented value={statusBarIcon} onChange={setStatusBarIcon} options={[
-                    { value: 'light', label: L3(language, '흰색 (밝게)', 'White', '白 (明るく)') },
-                    { value: 'dark', label: L3(language, '검은색 (어둡게)', 'Black', '黒 (暗く)') },
+                    { value: 'light', label: L3(language, '흰색 (밝게)', 'White', '白 (明るく)'), icon: 'sun' },
+                    { value: 'dark', label: L3(language, '검은색 (어둡게)', 'Black', '黒 (暗く)'), icon: 'moon' },
                   ]} />
                 </View>
               </View>
@@ -292,8 +292,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '시뮬레이션 화질', 'Simulation quality', 'シミュレーション画質')}</Text>
                 <View style={styles.card}>
                   <Segmented value={graphicsQuality} onChange={setGraphicsQuality} options={[
-                    { value: 'high', label: L3(language, '고화질', 'High quality', '高画質') },
-                    { value: 'low', label: L3(language, '저화질 (도트)', 'Low spec (Pixel)', '低画質 (ドット)') },
+                    { value: 'high', label: L3(language, '고화질', 'High quality', '高画質'), icon: 'stars' },
+                    { value: 'low', label: L3(language, '저화질 (도트)', 'Low spec (Pixel)', '低画質 (ドット)'), icon: 'pixelGrid' },
                   ]} />
                   {graphicsQuality === 'high' && (
                     <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tint(color.text, 0.1) }}>

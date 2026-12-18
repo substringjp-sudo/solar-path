@@ -13,7 +13,8 @@ export type PixelKind =
   | 'city' | 'building' | 'path' | 'sunrise' | 'sunset' | 'dim' | 'clock' | 'pin' | 'wind' | 'code'
   | 'gear' | 'sliders' | 'layers' | 'calendar' | 'timer' | 'aperture' | 'zoom' | 'mountain' | 'gauge' | 'compass' | 'rotate' | 'refresh'
   | 'camera' | 'image' | 'shield' | 'chevronUp'
-  | 'bookmark' | 'bookmarkPlus' | 'save' | 'locate' | 'trash' | 'goArrow';
+  | 'bookmark' | 'bookmarkPlus' | 'save' | 'locate' | 'trash' | 'goArrow'
+  | 'langKo' | 'langEn' | 'langJa' | 'device' | 'pixelGrid';
 
 const N = 16;
 type Grid = number[][];
@@ -396,6 +397,46 @@ const BUILD: Record<PixelKind, () => Grid> = {
       else if (inTri(x, y, 14, 1, 7, 8, 8, 14)) g[y][x] = 0.5;
     }
     line(g, 14, 1, 8, 14, 1);
+    return g;
+  },
+  // 한국어('가'): 굵은 ㄱ + ㅏ 직각 도트 글리프
+  langKo: () => {
+    const g = blank();
+    rect(g, 1, 3, 7, 2, 1); rect(g, 6, 3, 2, 10, 1);
+    rect(g, 10, 1, 2, 14, 1); rect(g, 12, 7, 3, 2, 1);
+    shade(g, (x, y) => x === 7 && y >= 9, 0.5);
+    return g;
+  },
+  // English('A'): 굵은 직각 도트 A
+  langEn: () => {
+    const g = blank();
+    rect(g, 4, 2, 8, 2, 1); rect(g, 2, 4, 2, 10, 1); rect(g, 12, 4, 2, 10, 1);
+    rect(g, 2, 8, 12, 2, 1);
+    shade(g, (x, y) => x >= 12 && y >= 10, 0.5);
+    return g;
+  },
+  // 日本語('日'): 굵은 직각 도트 日
+  langJa: () => {
+    const g = blank();
+    rect(g, 3, 2, 10, 2, 1); rect(g, 3, 7, 10, 2, 1); rect(g, 3, 12, 10, 2, 1);
+    rect(g, 3, 2, 2, 12, 1); rect(g, 11, 2, 2, 12, 1);
+    shade(g, (x, y) => x >= 11 && y >= 9, 0.5);
+    return g;
+  },
+  // 시스템(자동 테마): 반쪽 밝음·반쪽 디더 어둠 화면 프레임
+  device: () => {
+    const g = blank();
+    rect(g, 2, 1, 12, 14, 1); rect(g, 4, 3, 8, 9, 0);
+    for (let y = 3; y < 12; y++) for (let x = 4; x < 12; x++) if (x + y >= 15) g[y][x] = 0.5;
+    rect(g, 7, 13, 2, 1, 0);
+    return g;
+  },
+  // 도트 화질: 3×3 픽셀 블록 격자
+  pixelGrid: () => {
+    const g = blank();
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+      rect(g, 1 + c * 5, 1 + r * 5, 4, 4, (r + c) % 2 === 0 ? 1 : 0.5);
+    }
     return g;
   },
 };

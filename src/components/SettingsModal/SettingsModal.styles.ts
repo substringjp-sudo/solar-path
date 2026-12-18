@@ -16,8 +16,10 @@ export const useStyles = makeStyles((color) => ({
   modeHint: {
     fontSize: 11,
     lineHeight: 16,
+    minHeight: 32,
     marginTop: 6,
     paddingHorizontal: 2,
+    includeFontPadding: false,
   },
   overlay: {
     flex: 1,
@@ -63,8 +65,10 @@ export const useStyles = makeStyles((color) => ({
   },
   headerTitle: {
     fontSize: 16,
+    lineHeight: 20,
     fontWeight: '800',
     letterSpacing: 0.3,
+    includeFontPadding: false,
   },
   closeBtn: {
     width: 34,
@@ -93,6 +97,8 @@ export const useStyles = makeStyles((color) => ({
   },
   sectionTitle: {
     fontSize: 11,
+    lineHeight: 15,
+    includeFontPadding: false,
     fontWeight: '800',
     textTransform: 'uppercase',
     letterSpacing: 0.8,

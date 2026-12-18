@@ -3,12 +3,15 @@
  * 규칙은 한 줄씩: 제목은 `SheetHeader`, 묶음 이름은 `SectionLabel`, 켜고 끄는 줄은 `ToggleRow`, 하나 고르기는 `Segmented`.
  * 값은 전부 `theme/tokens` 에서 — 여기서 새 크기·색을 만들지 않습니다.
  */
-import React, { useEffect, useRef } from 'react';
-import { Animated, Pressable, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Pressable, Text, View } from 'react-native';
 import { X } from './icons';
 import { ChamferBorder } from '../glass/ChamferBorder';
+import { TileDitherFill } from '../glass/TileDitherFill';
+import { PixelIcon, type PixelKind } from '../glass/pixelIcons';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
-import { radius, space, type, tint, TOUCH, icon as iconSize, labelFor } from '../../theme/tokens';
+import { radius, space, type, tint, icon as iconSize, labelFor } from '../../theme/tokens';
+import { isReducedMotion } from '../../theme/motion';
 import { RING } from '../../theme/glassTokens';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
@@ -155,22 +158,106 @@ export const ToggleRow: React.FC<{ icon?: React.ReactNode; tone?: string; iconBg
   );
 };
 
-/** 둘~넷 중 하나 고르기: 같은 폭 분할, 고른 칸은 accentSoft + accent 글자. */
-export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: ReadonlyArray<{ value: T; label: string }>; onChange: (v: T) => void }) {
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  /** 이름 앞과 선택 시 배경 워터마크에 표시할 도트 아이콘 */
+  icon?: PixelKind;
+}
+
+const SEG_PAD = 3;
+const SEG_GAP = 3;
+
+const SegmentedItem: React.FC<{
+  label: string;
+  icon?: PixelKind;
+  selected: boolean;
+  slotW: number;
+  onPress: () => void;
+}> = ({ label, icon, selected, slotW, onPress }) => {
   const color = useThemeColors();
   const s = useStyles();
+  const sel = useRef(new Animated.Value(selected ? 1 : 0)).current;
+  const pop = useRef(new Animated.Value(selected ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (isReducedMotion()) {
+      sel.setValue(selected ? 1 : 0);
+      pop.setValue(selected ? 1 : 0);
+      return;
+    }
+    Animated.timing(sel, {
+      toValue: selected ? 1 : 0,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+    if (selected) {
+      Animated.spring(pop, { toValue: 1, friction: 7, tension: 76, useNativeDriver: true }).start();
+    } else {
+      Animated.timing(pop, { toValue: 0, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    }
+  }, [selected, sel, pop]);
+
+  const markOpacity = pop.interpolate({ inputRange: [0, 0.35, 1], outputRange: [0, 0.14, 0.24], extrapolate: 'clamp' });
+  const markX = pop.interpolate({ inputRange: [0, 1], outputRange: [-16, 0] });
+  const markScale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] });
+  const markRot = pop.interpolate({ inputRange: [0, 1], outputRange: ['-18deg', '-6deg'] });
+
   return (
-    <View style={s.seg} accessibilityRole="tablist">
-      <ChamferBorder cut={4} strokeWidth={2} bevel="inset" color={color.borderStrong} fill={color.panelRaised} />
-      {options.map(o => {
-        const on = o.value === value;
-        return (
-          <Pressable key={o.value} onPress={() => onChange(o.value)} accessibilityRole="tab" accessibilityState={{ selected: on }} style={s.segItem}>
-            {on ? <ChamferBorder cut={4} strokeWidth={1.5} color={color.onAccent} fill={color.accent} /> : null}
-            <Text style={[s.segText, on && s.segTextOn]} numberOfLines={1}>{o.label}</Text>
-          </Pressable>
-        );
-      })}
+    <Pressable onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected }} style={s.segItem}>
+      <View pointerEvents="none" style={s.segDitherClip}>
+        {slotW > 4 ? (
+          <TileDitherFill sel={sel} tone={color.accent} idle={color.textMute} w={Math.ceil(slotW) - 4} h={34} />
+        ) : null}
+        {icon ? (
+          <Animated.View
+            style={[
+              s.segWatermark,
+              { opacity: markOpacity, transform: [{ translateX: markX }, { rotate: markRot }, { scale: markScale }] },
+            ]}
+          >
+            <PixelIcon kind={icon} size={34} color={color.onAccent} />
+          </Animated.View>
+        ) : null}
+      </View>
+      {selected ? <ChamferBorder strokeWidth={2} color={color.onAccent} /> : null}
+      <View style={s.segContent}>
+        {icon ? <PixelIcon kind={icon} size={13} color={selected ? color.onAccent : color.textDim} /> : null}
+        <Text style={[s.segText, selected && s.segTextOn]} numberOfLines={1}>{label}</Text>
+      </View>
+    </Pressable>
+  );
+};
+
+/** 둘~넷 중 하나 고르기: 탭 시 선택 배경이 Bayer 8×8 디더로 번지며 전환됩니다. */
+export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: ReadonlyArray<SegmentedOption<T>>; onChange: (v: T) => void }) {
+  const color = useThemeColors();
+  const s = useStyles();
+  const [trackW, setTrackW] = useState(0);
+  const count = Math.max(1, options.length);
+  const slotW = trackW > 0 ? (trackW - SEG_PAD * 2 - SEG_GAP * (count - 1)) / count : 0;
+
+  return (
+    <View
+      style={s.seg}
+      accessibilityRole="tablist"
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (Math.abs(w - trackW) > 0.5) setTrackW(w);
+      }}
+    >
+      <ChamferBorder cut={4} strokeWidth={2} color={color.borderStrong} fill={color.panelRaised} />
+      {options.map(o => (
+        <SegmentedItem
+          key={o.value}
+          label={o.label}
+          icon={o.icon}
+          selected={o.value === value}
+          slotW={slotW}
+          onPress={() => onChange(o.value)}
+        />
+      ))}
     </View>
   );
 }
@@ -200,9 +287,11 @@ const useStyles = makeStyles((color) => ({
   rowTextCompact: { flexGrow: 0, flexShrink: 1, flexBasis: 132, minWidth: 0 },
   rowLabel: { ...type.bodyStrong, color: color.text },
   rowHint: { fontSize: 11, color: color.textDim, marginTop: 1 },
-  seg: { flexDirection: 'row', borderRadius: 0, borderWidth: 0, backgroundColor: 'transparent', padding: 3, gap: 3 },
-  segItem: { flex: 1, minHeight: 34, borderRadius: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
-  segItemOn: { backgroundColor: 'transparent' },
-  segText: { ...type.bodyStrong, color: color.textDim },
+  seg: { flexDirection: 'row', position: 'relative', borderRadius: 0, borderWidth: 0, backgroundColor: 'transparent', padding: SEG_PAD, gap: SEG_GAP },
+  segItem: { flex: 1, height: 38, borderRadius: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.xs + 2, overflow: 'hidden' },
+  segContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, zIndex: 1 },
+  segDitherClip: { position: 'absolute', top: 2, bottom: 2, left: 2, right: 2, overflow: 'hidden' },
+  segWatermark: { position: 'absolute', right: -5, bottom: -5 },
+  segText: { ...type.bodyStrong, color: color.textDim, flexShrink: 1, includeFontPadding: false },
   segTextOn: { color: color.onAccent },
 }));
