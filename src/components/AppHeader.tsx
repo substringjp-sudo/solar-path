@@ -23,6 +23,69 @@ import { ForceScheme, makeStyles } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
 import { fmtAz, fmtEl, viewDiffers, type ViewAzEl } from '../utils/scene/sandboxDials';
 import { AnimatedHeaderCenter, CollapsibleHeaderSlot, type HeaderCenterMode } from './AppHeaderTransitions';
+import { useEngineActivityLevel, type EngineLoadLevel } from '../utils/perf/engineActivity';
+
+/** 상단 계기판 3칸 2px 픽셀 CPU/GPU 연산 LED. 유휴 시 타이머·리렌더 비용 0. */
+const HeaderActivityLed: React.FC = React.memo(() => {
+  const frameLvl = useEngineActivityLevel();
+  const storeBusy = useCelestialStore((s) => s.isSimulationLoading);
+  const level: EngineLoadLevel = frameLvl === 2 ? 2 : (frameLvl === 1 || storeBusy ? 1 : 0);
+  const [step, setStep] = useState(0);
+
+  useEffect(() => {
+    if (level === 0) return undefined;
+    const id = setInterval(() => {
+      setStep((v) => (v + 1) % 3);
+    }, level === 2 ? 110 : 150);
+    return () => clearInterval(id);
+  }, [level]);
+
+  const activeColor = level === 2 ? '#F59E0B' : '#38BDF8';
+  return (
+    <View
+      pointerEvents="none"
+      style={activityLedStyles.row}
+      accessibilityLabel={level === 0 ? undefined : 'Calculating'}
+    >
+      {[0, 1, 2].map((i) => {
+        const isHead = level > 0 && step === i;
+        const isTail = level > 0 && (step + 2) % 3 === i;
+        return (
+          <View
+            key={i}
+            style={[
+              activityLedStyles.dot,
+              level === 0
+                ? activityLedStyles.dotIdle
+                : {
+                    backgroundColor: activeColor,
+                    opacity: isHead ? 1 : isTail ? 0.48 : 0.18,
+                  },
+            ]}
+          />
+        );
+      })}
+    </View>
+  );
+});
+
+const activityLedStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2.5,
+    marginRight: 6,
+    height: 16,
+  },
+  dot: {
+    width: 4,
+    height: 4,
+    borderRadius: 0,
+  },
+  dotIdle: {
+    backgroundColor: 'rgba(241, 245, 249, 0.16)',
+  },
+});
 
 /** 앱의 최상위 화면. 데이터(-1 왼쪽) · 하늘(메인). */
 export type AppTab = 'learn' | 'sky';
@@ -274,8 +337,9 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         ) : null}
       </AnimatedHeaderCenter>
 
-      {/* 우측 슬롯: 아이콘 버튼 */}
+      {/* 우측 슬롯: CPU/GPU 연산 LED + 아이콘 버튼 */}
       <View style={styles.rightButtons} pointerEvents="box-none">
+        <HeaderActivityLed />
         {showCamera && (
           <>
             <PressScale testID="hdr-align" onPress={cameraHud.onToggleAlignMenu} style={[styles.circleBtn, styles.rightBtnGap]} accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・方位補正')} accessibilityRole="button">

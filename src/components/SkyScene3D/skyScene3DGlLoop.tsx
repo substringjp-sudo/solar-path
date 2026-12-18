@@ -7,6 +7,7 @@
 import { perfMark } from '../../utils/perf/appPerf';
 import * as THREE from 'three';
 import { markCameraEvent, recordCameraFrame } from '../../utils/perf/cameraPerfTrace';
+import { reportEngineFrameLoad } from '../../utils/perf/engineActivity';
 import { recordAscent } from '../../utils/perf/ascentTrace';
 import { DEFAULT_BLOOM } from '../../engine';
 import { P_FADE_START, P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
@@ -215,6 +216,7 @@ export function glStage5(k: GK5) {
       const glFlushMs = frameEndPerf - tFlush0;
       const dtMs = prevFrameEndPerfRef.current > 0 ? frameEndPerf - prevFrameEndPerfRef.current : frameEndPerf - now;
       const cpuTotalMs = frameEndPerf - now;
+      reportEngineFrameLoad(cpuTotalMs, dtMs);
       if (cpuTotalMs >= 300) perfMark('GL프레임 느림', { 총: Math.round(cpuTotalMs), 씬갱신: Math.round(updateSceneMs), 포즈: Math.round(poseMs), 굽기: Math.round(bakeMs), 지형MRT: Math.round(terrainMrtMs), 볼륨동기: Math.round(volSyncMs), 볼륨렌더: Math.round(volRenderMs), 합성: Math.round(composerMs), 플러시: Math.round(glFlushMs), 라벨: Math.round(labelsMs), 앞공백: Math.round(jsGapMs) });
 
       const curEyeNow = eyeCoords();
