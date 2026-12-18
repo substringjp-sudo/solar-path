@@ -551,6 +551,21 @@ export class SatelliteBridgeScene {
     return { latitude: ll.lat, longitude: ll.lon };
   }
 
+  /** 위도·경도를 지구 곡률 보정된 3D 지면 좌표로 변환해 현재 카메라 화면 좌표(px)로 투영합니다. 화면 밖이면 null. */
+  public projectLatLonToScreen(lat: number, lon: number): { x: number; y: number } | null {
+    const b = this.activeBlock();
+    if (!b) return null;
+    const { xKm, zKm } = latLonToBlockKm(b, lat, lon);
+    const dropKm = (xKm * xKm + zKm * zKm) / (2 * 6371);
+    const p = new THREE.Vector3(xKm, -dropKm, zKm);
+    p.project(this.camera);
+    if (p.z < -1 || p.z > 1) return null;
+    const x = (p.x * 0.5 + 0.5) * this.camState.width;
+    const y = (1 - (p.y * 0.5 + 0.5)) * this.camState.height;
+    if (x < -24 || x > this.camState.width + 24 || y < -24 || y > this.camState.height + 24) return null;
+    return { x, y };
+  }
+
   /** 현재 위성 시점의 카메라 · 지형(DEM) 요약 텔레메트리를 반환합니다. 드래그 중에는 12.8MB DEM 재조립을 생략하고 정착 시에만 갱신합니다. */
   public getTelemetry(includeDem = false) {
     const b = this.activeBlock();

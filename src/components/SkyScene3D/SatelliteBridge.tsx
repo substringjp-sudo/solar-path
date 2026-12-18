@@ -37,6 +37,7 @@ interface SatelliteBridgeProps {
   initialLon: number;
   initialLonDelta: number;
   interactive?: boolean;
+  pickPin?: { latitude: number; longitude: number } | null;
   onViewChanging?: (v: { latitude: number; longitude: number; radius: number }) => void;
   onViewChange?: (v: { latitude: number; longitude: number; radius: number }) => void;
   onSelectLocation?: (coord: { latitude: number; longitude: number }) => void;
@@ -155,13 +156,30 @@ function pushBridgeTelemetry(
 }
 
 export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle, SatelliteBridgeProps>(({
-  homeLat, width, height, sunAltitude, sunAzimuth = 180, selectedDateMs, opacity,
-  initialLat, initialLon, initialLonDelta, interactive = false,
+  homeLat, homeLon, width, height, sunAltitude, sunAzimuth = 180, selectedDateMs, opacity,
+  initialLat, initialLon, initialLonDelta, interactive = false, pickPin = null,
   onViewChanging, onViewChange, onSelectLocation,
 }, ref) => {
+  const showMyLocation = useCelestialStore((s) => s.spaceLayers.myLocation);
   const sceneRef = useRef<SatelliteBridgeScene | null>(null);
   const sizeRef = useRef({ w: Math.max(1, width), h: Math.max(1, height) });
   sizeRef.current = { w: Math.max(1, width), h: Math.max(1, height) };
+  const homeRef = useRef({ lat: homeLat, lon: homeLon });
+  homeRef.current = { lat: homeLat, lon: homeLon };
+  const pickPinRef = useRef(pickPin);
+  pickPinRef.current = pickPin;
+  const [homePt, setHomePt] = useState<{ x: number; y: number } | null>(null);
+  const [pickPt, setPickPt] = useState<{ x: number; y: number } | null>(null);
+
+  const syncMarkers = useCallback(() => {
+    const sc = sceneRef.current;
+    if (!sc) return;
+    const hPt = sc.projectLatLonToScreen(homeRef.current.lat, homeRef.current.lon);
+    setHomePt((prev) => (prev && hPt && Math.abs(prev.x - hPt.x) < 0.5 && Math.abs(prev.y - hPt.y) < 0.5 ? prev : (!prev && !hPt ? prev : hPt)));
+    const pp = pickPinRef.current;
+    const pPt = pp ? sc.projectLatLonToScreen(pp.latitude, pp.longitude) : null;
+    setPickPt((prev) => (prev && pPt && Math.abs(prev.x - pPt.x) < 0.5 && Math.abs(prev.y - pPt.y) < 0.5 ? prev : (!prev && !pPt ? prev : pPt)));
+  }, []);
 
   const interactiveRef = useRef(interactive);
   interactiveRef.current = interactive;
@@ -194,6 +212,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
     viewRef.current = next;
     const { w, h } = sizeRef.current;
     sceneRef.current?.setView({ ...next, width: w, height: h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
+    syncMarkers();
     const tilted = next.tiltDeg > 6;
     const rotated = Math.min(next.yawDeg, 360 - next.yawDeg) > 2;
     setIsTilted((prev) => (prev === tilted ? prev : tilted));
@@ -206,7 +225,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
         radius: globeRadiusForDelta(next.lat, next.lonDelta, w),
       });
     }
-  }, [emitTelemetry]);
+  }, [emitTelemetry, syncMarkers]);
 
   const { stopPoseAnim, animateTiltYaw } = useBridgePoseAnimator(viewRef, applyPose);
 
@@ -267,6 +286,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
         : { lat, lon, lonDelta, yawDeg: 0, tiltDeg: crossfadeTargetTilt(lonDelta) };
       viewRef.current = next;
       sceneRef.current?.setView({ ...next, width: Math.max(1, w || sizeRef.current.w), height: sizeRef.current.h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
+      syncMarkers();
       emitTelemetry(false);
     },
     setDialView: (patch) => {
@@ -286,13 +306,19 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   useEffect(() => {
     if (!interactive) return;
     emitTelemetry(true);
-    const t = setTimeout(() => emitTelemetry(true), 1200);
+    syncMarkers();
+    const t = setTimeout(() => { emitTelemetry(true); syncMarkers(); }, 1200);
     return () => clearTimeout(t);
-  }, [interactive, emitTelemetry]);
+  }, [interactive, emitTelemetry, syncMarkers]);
+
+  useEffect(() => {
+    syncMarkers();
+  }, [homeLat, homeLon, pickPin, width, height, syncMarkers]);
 
   useEffect(() => {
     sceneRef.current?.setView({ ...viewRef.current, width: Math.max(1, width), height: Math.max(1, height), fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
-  }, [width, height]);
+    syncMarkers();
+  }, [width, height, syncMarkers]);
 
   useEffect(() => {
     sceneRef.current?.setEnvironment(sunAltitude, sunAzimuth, selectedDateMs ?? Date.now());
@@ -309,7 +335,8 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
     const sc = new SatelliteBridgeScene(gl, { ...viewRef.current, width: sizeRef.current.w, height: sizeRef.current.h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
     sc.setEnvironment(sunAltitude, sunAzimuth, selectedDateMs ?? Date.now());
     sceneRef.current = sc;
-    setTimeout(() => emitTelemetry(true), 500);
+    syncMarkers();
+    setTimeout(() => { emitTelemetry(true); syncMarkers(); }, 500);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggle2D3D = useCallback(() => {
@@ -342,6 +369,22 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
       <View style={StyleSheet.absoluteFillObject} {...panResponder.panHandlers}>
         <GLView style={StyleSheet.absoluteFillObject} onContextCreate={onContextCreate} />
       </View>
+      {showMyLocation && homePt && (
+        <View
+          pointerEvents="none"
+          style={[styles.homeMarker, { left: Math.round(homePt.x) - 7, top: Math.round(homePt.y) - 7 }]}
+        >
+          <View style={styles.homeMarkerCore} />
+        </View>
+      )}
+      {pickPt && (
+        <View
+          pointerEvents="none"
+          style={[styles.pickMarker, { left: Math.round(pickPt.x) - 7, top: Math.round(pickPt.y) - 7 }]}
+        >
+          <View style={styles.pickMarkerCore} />
+        </View>
+      )}
       {interactive && (
         <SatelliteBridgeControls
           isTilted={isTilted}
@@ -409,4 +452,34 @@ const styles = StyleSheet.create({
   pillBtnActive: { backgroundColor: 'rgba(14, 116, 144, 0.35)' },
   pillText: { color: '#E2E8F0', fontSize: 12, fontWeight: '600' },
   pillTextActive: { color: '#38BDF8' },
+  homeMarker: {
+    position: 'absolute',
+    width: 14,
+    height: 14,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    backgroundColor: 'rgba(11, 18, 32, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeMarkerCore: {
+    width: 6,
+    height: 6,
+    backgroundColor: '#38BDF8',
+  },
+  pickMarker: {
+    position: 'absolute',
+    width: 14,
+    height: 14,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    backgroundColor: 'rgba(11, 18, 32, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickMarkerCore: {
+    width: 6,
+    height: 6,
+    backgroundColor: '#F59E0B',
+  },
 });

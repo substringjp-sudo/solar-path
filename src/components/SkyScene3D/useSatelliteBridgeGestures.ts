@@ -10,6 +10,7 @@ import type React from 'react';
 import { useRef } from 'react';
 import { PanResponder } from 'react-native';
 import { D2R, wrap180 } from '../../utils/math';
+import { hapticTick } from '../../utils/ui/haptics';
 
 export interface BridgeGestureView {
   lat: number;
@@ -113,7 +114,10 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
             longPressTimerRef.current = null;
             if (!startLocRef.current) return;
             const coord = c.pickLatLon(locX, locY);
-            if (coord) c.onSelectLocationRef.current?.(coord);
+            if (coord) {
+              hapticTick();
+              c.onSelectLocationRef.current?.(coord);
+            }
           }, 480);
         }
       },
@@ -171,7 +175,11 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
           const nextLy = prev.ly + dy;
           lastSingleRef.current = { x: t.pageX, y: t.pageY, lx: nextLx, ly: nextLy };
 
-          if (startLocRef.current && Math.hypot(t.pageX - startLocRef.current.x, t.pageY - startLocRef.current.y) > 10) {
+          // 10px 이하 미세 손떨림은 롱프레스 대기 구간으로 간주해 팬·lastViewMoveMsRef 갱신을 막습니다.
+          if (startLocRef.current) {
+            if (Math.hypot(t.pageX - startLocRef.current.x, t.pageY - startLocRef.current.y) <= 10) {
+              return;
+            }
             clearLongPress();
             startLocRef.current = null;
           }
