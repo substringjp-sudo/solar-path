@@ -280,6 +280,7 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
   // 배경은 3dp 칸 모자이크 + 디더 → 글자도 점 사이를 붙인 굵은 정사각 픽셀(gap 0)로 같은 결을 맞추고, 화면 폭 안에 자동으로 맞춥니다.
   const titleDotSize = 5.4;
   const subDotSize = 2.1;
+  const grainCell = 3;   // SkiaDitherPhoto uCell 과 같은 칸 크기 — 글자도 같은 모자이크 결(지터 · 디더)로
   const textMaxW = screenWidth - 48;
 
   return (
@@ -331,6 +332,7 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
             gap={0}
             letterGapCols={1}
             maxWidth={textMaxW}
+            grain={grainCell}
             color="#FBEFDD"
             glowColor="rgba(22, 16, 40, 0.62)"
           />
@@ -341,6 +343,7 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
               gap={0}
               letterGapCols={1}
               maxWidth={textMaxW}
+              grain={grainCell}
               color="#FFD9A0"
               glowColor="rgba(22, 16, 40, 0.62)"
             />
