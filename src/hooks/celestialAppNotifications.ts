@@ -16,7 +16,7 @@ import { localDateString } from '../utils/localDate';
 import { sameBucket } from '../utils/cache/cachePolicy';
 import { t, translateSunsetDesc, Language } from '../utils/ui/i18n';
 import { airQualityNote } from '../utils/weather/airQuality';
-import { updateSunsetWidgetData } from '../utils/ui/widgetStorage';
+import { syncSkyWidgetForLocation } from '../utils/ui/widgetStorage';
 import { DEFAULT_NOTIF_PREFS, SKY_NOTIF_KINDS, planSkyNotifications } from '../utils/notify/notificationPlan';
 import { cancelScheduledByPrefix, hasNotificationPermission, scheduleSkyPlan } from '../utils/notify/notificationScheduler';
 
@@ -312,6 +312,9 @@ export function useSkyNotifications(p: {
       lastSunsetDateRef.current = null;
       lastSunriseDateRef.current = null;
     }
+    // 앱 실행 시 현재 위치의 5방향 하늘판 위젯 동기화 (내부 10분 중복 방지)
+    void syncSkyWidgetForLocation(lat, lon);
+
     // 알림 설정에서 끈 예보는 예약을 지우고 다음에 켤 때 다시 예약되게 합니다.
     if (!notifPrefs.sunsetForecast) { lastSunsetDateRef.current = null; cancelScheduledByPrefix('sunset-alert'); }
     if (!notifPrefs.sunriseForecast) { lastSunriseDateRef.current = null; cancelScheduledByPrefix('sunrise-alert'); }
@@ -326,15 +329,6 @@ export function useSkyNotifications(p: {
 
       if (hasTriggerWindow && lastSunsetDateRef.current !== sunsetDateStr) {
         lastSunsetDateRef.current = sunsetDateStr;
-        
-        // 일몰 시간 우선 동기화
-        updateSunsetWidgetData({
-          timeStr: sunsetTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
-          eventLabel: L3(language, '오늘의 일몰', "Today's sunset", '今日の日の入り'),
-          cloudLabel: L3(language, '분석 중...', 'Analyzing...', '分析中...'),
-          colorLabel: L3(language, '예측 정보 수신 중', 'Fetching forecast', '予報を取得中'),
-          updatedAtStr: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        });
         const scheduleSunsetAlert = async () => {
           try {
             const hasPermission = await requestNotificationPermission();
@@ -368,19 +362,6 @@ export function useSkyNotifications(p: {
                     }
                   } catch (iconErr) {
                     console.warn('[AppIcon] Failed to set alternate app icon:', iconErr);
-                  }
-
-                  // 홈 화면 위젯의 글자 갱신(그림은 위젯이 스스로 기본 그림을 씁니다)
-                  try {
-                    updateSunsetWidgetData({
-                      timeStr: sunsetTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
-                      eventLabel: L3(language, '오늘의 일몰', "Today's sunset", '今日の日の入り'),
-                      cloudLabel: day0Verdict.verdictLabel,
-                      colorLabel: `${day0Verdict.score}/100`,
-                      updatedAtStr: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                    });
-                  } catch (widgetErr) {
-                    console.warn('[Widget] 위젯 글자 갱신 실패:', widgetErr);
                   }
                 }
               }

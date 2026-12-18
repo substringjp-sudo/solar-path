@@ -1,9 +1,113 @@
 import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requestWidgetUpdate } from 'react-native-android-widget';
-import { SunsetWidget, WidgetData } from '../../widgets/SunsetWidget';
+import { SunsetWidget, SkySector, SkySectors, WidgetData } from '../../widgets/SunsetWidget';
 
-const WIDGET_STORAGE_KEY = '@beforeglow_widget_data';
+const WIDGET_STORAGE_KEY = '@forescape_sky_widget_v2';
+const SECTOR_OFFSET_KM = 30;
+const FETCH_TIMEOUT_MS = 6000;
+const MIN_REFRESH_GAP_MS = 10 * 60 * 1000; // 10분 이내 중복 네트워크 요청 방지
+
+const DEFAULT_SECTOR: SkySector = { cloudPct: 20, precipMm: 0 };
+
+export const DEFAULT_WIDGET_DATA: WidgetData = {
+  lat: 37.5665,
+  lon: 126.978,
+  updatedAtMs: 0,
+  sectors: {
+    center: { ...DEFAULT_SECTOR },
+    N: { ...DEFAULT_SECTOR },
+    E: { ...DEFAULT_SECTOR },
+    S: { ...DEFAULT_SECTOR },
+    W: { ...DEFAULT_SECTOR },
+  },
+};
+
+function offsetLatLon(lat: number, lon: number, dNorthKm: number, dEastKm: number): [number, number] {
+  const dLat = dNorthKm / 111.32;
+  const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+  const dLon = dEastKm / (111.32 * cosLat);
+  const clampedLat = Math.max(-85, Math.min(85, lat + dLat));
+  let wrappedLon = lon + dLon;
+  if (wrappedLon > 180) wrappedLon -= 360;
+  if (wrappedLon < -180) wrappedLon += 360;
+  return [Number(clampedLat.toFixed(4)), Number(wrappedLon.toFixed(4))];
+}
+
+function parseSectorItem(entry: any): SkySector {
+  const cur = entry?.current;
+  const cloud = Number(cur?.cloud_cover);
+  const precip = Number(cur?.precipitation);
+  return {
+    cloudPct: Number.isFinite(cloud) ? Math.max(0, Math.min(100, cloud)) : 20,
+    precipMm: Number.isFinite(precip) ? Math.max(0, precip) : 0,
+  };
+}
+
+/**
+ * Open-Meteo 다중 좌표 1회 요청으로 중앙 + 북·동·남·서(30km) 현재 운량·강수량을 조회합니다.
+ * 응답 크기가 약 1~2KB라 위젯 주기 갱신 시 배터리/데이터 부담이 거의 없습니다.
+ */
+export async function fetchFiveSectorSky(lat: number, lon: number): Promise<SkySectors | null> {
+  const pts: Array<[number, number]> = [
+    [Number(lat.toFixed(4)), Number(lon.toFixed(4))], // center
+    offsetLatLon(lat, lon, SECTOR_OFFSET_KM, 0),      // N
+    offsetLatLon(lat, lon, 0, SECTOR_OFFSET_KM),      // E
+    offsetLatLon(lat, lon, -SECTOR_OFFSET_KM, 0),     // S
+    offsetLatLon(lat, lon, 0, -SECTOR_OFFSET_KM),     // W
+  ];
+
+  const lats = pts.map(p => p[0]).join(',');
+  const lons = pts.map(p => p[1]).join(',');
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}` +
+    `&current=cloud_cover,precipitation&timezone=auto`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!Array.isArray(json) || json.length < 5) return null;
+
+    return {
+      center: parseSectorItem(json[0]),
+      N: parseSectorItem(json[1]),
+      E: parseSectorItem(json[2]),
+      S: parseSectorItem(json[3]),
+      W: parseSectorItem(json[4]),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function getPersistedWidgetData(): Promise<WidgetData | null> {
+  try {
+    const raw = await AsyncStorage.getItem(WIDGET_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WidgetData>;
+    if (
+      typeof parsed?.lat === 'number' &&
+      typeof parsed?.lon === 'number' &&
+      parsed.sectors?.center &&
+      parsed.sectors?.N &&
+      parsed.sectors?.E &&
+      parsed.sectors?.S &&
+      parsed.sectors?.W
+    ) {
+      return parsed as WidgetData;
+    }
+    return null;
+  } catch (err) {
+    console.warn('[SkyWidget] Failed to read persisted data:', err);
+    return null;
+  }
+}
 
 export async function updateSunsetWidgetData(data: WidgetData): Promise<void> {
   try {
@@ -12,22 +116,62 @@ export async function updateSunsetWidgetData(data: WidgetData): Promise<void> {
       widgetName: 'SunsetWidget',
       renderWidget: () => <SunsetWidget data={data} />,
     });
-    if (__DEV__) {
-      console.log('[SunsetWidget] Widget updated and persisted successfully:', data.timeStr, data.colorLabel);
-    }
   } catch (err) {
-    console.warn('[SunsetWidget] Widget update skipped or failed:', err);
+    console.warn('[SkyWidget] Widget update skipped or failed:', err);
   }
 }
 
-export async function getPersistedWidgetData(): Promise<WidgetData | null> {
+/**
+ * 앱에서 위치가 확인되었을 때 5방향 하늘판 위젯을 동기화합니다.
+ * 같은 위치에서 10분 이내에 이미 갱신했으면 네트워크 요청을 생략합니다.
+ */
+export async function syncSkyWidgetForLocation(lat: number, lon: number): Promise<void> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const prev = await getPersistedWidgetData();
+  const sameSpot =
+    prev != null &&
+    Math.abs(prev.lat - lat) < 0.03 &&
+    Math.abs(prev.lon - lon) < 0.03;
+  const freshEnough = prev != null && Date.now() - prev.updatedAtMs < MIN_REFRESH_GAP_MS;
+
+  if (sameSpot && freshEnough) {
+    await updateSunsetWidgetData(prev);
+    return;
+  }
+
+  const fetched = await fetchFiveSectorSky(lat, lon);
+  const next: WidgetData = {
+    lat,
+    lon,
+    updatedAtMs: fetched ? Date.now() : (prev?.updatedAtMs ?? 0),
+    sectors: fetched ?? prev?.sectors ?? DEFAULT_WIDGET_DATA.sectors,
+  };
+  await updateSunsetWidgetData(next);
+}
+
+/**
+ * 안드로이드 위젯 백그라운드 갱신(WIDGET_UPDATE) 시 호출됩니다.
+ * 저장된 위치로 5방향 현재 운량·강수량을 가볍게 갱신하고, 오프라인이면 기존 날씨에 현재 태양 위치만 반영합니다.
+ */
+export async function refreshSkyWidgetFromStorage(forceFetch = true): Promise<WidgetData> {
+  const prev = (await getPersistedWidgetData()) ?? DEFAULT_WIDGET_DATA;
+  if (!forceFetch || Date.now() - prev.updatedAtMs < MIN_REFRESH_GAP_MS) {
+    return prev;
+  }
+
+  const fetched = await fetchFiveSectorSky(prev.lat, prev.lon);
+  if (!fetched) return prev;
+
+  const next: WidgetData = {
+    lat: prev.lat,
+    lon: prev.lon,
+    updatedAtMs: Date.now(),
+    sectors: fetched,
+  };
   try {
-    const raw = await AsyncStorage.getItem(WIDGET_STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as WidgetData;
-  } catch (err) {
-    console.warn('[SunsetWidget] Failed to get persisted widget data:', err);
-    return null;
+    await AsyncStorage.setItem(WIDGET_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // 저장 실패해도 렌더 데이터는 반환
   }
+  return next;
 }
-

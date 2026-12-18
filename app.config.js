@@ -191,6 +191,24 @@ module.exports = {
           "photosPermission": "Allow ForeScape to access your photos.",
           "savePhotosPermission": "Allow ForeScape to save photos to your library."
         }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          widgets: [
+            {
+              name: "SunsetWidget",
+              label: "ForeScape 하늘",
+              description: "동·서·남·북과 머리 위 하늘 상태 및 태양 위치",
+              minWidth: "110dp",
+              minHeight: "110dp",
+              targetCellWidth: 2,
+              targetCellHeight: 2,
+              resizeMode: "horizontal|vertical",
+              updatePeriodMillis: 1800000
+            }
+          ]
+        }
       ]
     ],
     runtimeVersion: "1.0.0",
