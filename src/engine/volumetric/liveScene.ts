@@ -73,7 +73,7 @@ function observeScene(a: LiveSceneArgs) {
     sceneMs: a.date.getTime(),
     sunAltDeg,
     metars: a.metars,
-    nearestMetar: a.metar, extraTerms: sat && obsRaw ? satObserverTerms(sat, obsRaw, a.heightM, a.date.getTime(), sunAltDeg < -2) : null,
+    nearestMetar: a.metar, extraTerms: sat && obsRaw ? satObserverTerms(sat, obsRaw, a.heightM, a.date.getTime(), 1 - smooth01(sunAltDeg, -6, 2)) : null,
   }) : null;
   const metarOv = assim && assim.assimilated ? { obs: assim.obs, note: assim.diagnostics.note } : null;
   const assimilation = assim?.diagnostics ?? null;
@@ -104,7 +104,7 @@ function weatherStage(c: C1) {
     low: obs.low, mid: obs.mid, high: obs.high,
     profile: profileOf(obs), groundM: a.heightM,
     precipitationMm: obs.precipitation, humidityPct: obs.humidity,
-    isDay: sunAltDeg > -1.5,
+    dayWeight: smooth01(sunAltDeg, -4.5, 1.5),
   }), obs);
   // 0 < 운량 < 20% 구간에서 classifyGenus 기본 문턱(minCover=20) 때문에 genus 가 null(legacy 기본 잡음)로 빠져
   // 20% 경계를 넘을 때 구름 형태가 통째로 튀는 현상을 막기 위해 렌더용 보조 분류는 최소 운량 바닥을 20%로 올려 판정합니다.
@@ -112,7 +112,7 @@ function weatherStage(c: C1) {
     low: Math.max(obs.low, 20), mid: Math.max(obs.mid, 20), high: Math.max(obs.high, 20),
     profile: profileOf(obs), groundM: a.heightM,
     precipitationMm: obs.precipitation, humidityPct: obs.humidity,
-    isDay: sunAltDeg > -1.5,
+    dayWeight: smooth01(sunAltDeg, -4.5, 1.5),
   }), obs);
   return { interpolatedList, macro, forecast, renderForecast };
 }
@@ -861,7 +861,7 @@ function macroRingStage(c: C15) {
       ...(ring.mid ? { mid: blendBand(ring.mid, obsMidFrac) } : {}),
     };
   };
-  const satFix = (r: typeof macroRing, ms: number) => (r && sat ? assimilateSatRing(r, sat, obs, a.heightM, ms, sunAltDeg < -2).ring : r); const macroRingUse = anchorObserverMacro(satFix(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing, k0Ms));
+  const satFix = (r: typeof macroRing, ms: number) => (r && sat ? assimilateSatRing(r, sat, obs, a.heightM, ms, 1 - smooth01(sunAltDeg, -6, 2)).ring : r); const macroRingUse = anchorObserverMacro(satFix(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing, k0Ms));
   const macroRingNextUse = anchorObserverMacro(satFix(ringNextFix && ringNextFix.used > 0 ? ringNextFix.ring : macroRingNext, k1Ms));
   return { ringFix, ringNextFix, anchorObserverMacro, macroRingUse, macroRingNextUse };
 }

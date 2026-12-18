@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react';
 import { Animated, Image, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { loadLastFrameSnapshot } from '../utils/cache/lastFrameCache';
 import { LAYER } from '../theme/layers';
+import { DotProgressBar } from './ui/DotProgressBar';
 
 export function useStartupLastFrameUri(): string | null {
   const [uri, setUri] = useState<string | null>(null);
@@ -44,19 +45,14 @@ export function StartupLastFrameOverlay({
       />
       <SafeAreaView style={styles.footerWrap} pointerEvents="none">
         <View style={styles.pill}>
-          <View style={styles.barBg}>
-            <Animated.View
-              style={[
-                styles.barFill,
-                {
-                  width: progressVal.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: ['0%', '100%'],
-                  }),
-                },
-              ]}
-            />
-          </View>
+          <DotProgressBar
+            animatedProgress={progressVal}
+            fillColor="#38BDF8"
+            trackColor="rgba(255, 255, 255, 0.20)"
+            dotSize={3}
+            gap={2}
+            rows={2}
+          />
           <Text style={styles.label} numberOfLines={1}>{statusLabel}</Text>
         </View>
       </SafeAreaView>
@@ -88,18 +84,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     alignItems: 'center',
   },
-  barBg: {
-    width: '100%',
-    height: 3,
-    borderRadius: 0,
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    backgroundColor: '#38BDF8',
-    borderRadius: 0,
-  },
+
   label: {
     color: 'rgba(241, 245, 249, 0.85)',
     fontSize: 11,

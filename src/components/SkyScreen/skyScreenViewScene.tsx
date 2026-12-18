@@ -11,6 +11,7 @@ import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
 import { L3 } from '../../utils/ui/i18n';
 
 import { OVERLAY_THEME } from '../../theme/useTheme';
+import { DotProgressBar } from '../ui';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
 import { SandboxQuickOpticsButtons } from './SandboxQuickOpticsButtons';
@@ -178,23 +179,14 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
                           {`${Math.round((sandboxLongExpProgress.step / Math.max(1, sandboxLongExpProgress.total)) * 100)}%`}
                         </Text>
                       </View>
-                      <View
-                        style={{
-                          height: 4,
-                          borderRadius: 0,
-                          backgroundColor: `rgba(${glassLineRGB},0.16)`,
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <View
-                          style={{
-                            height: '100%',
-                            width: `${Math.min(100, Math.max(4, Math.round((sandboxLongExpProgress.step / Math.max(1, sandboxLongExpProgress.total)) * 100)))}%`,
-                            borderRadius: 0,
-                            backgroundColor: sandboxShootMode === 'astro' ? panelC.moon : glassInk.accent,
-                          }}
-                        />
-                      </View>
+                      <DotProgressBar
+                        progress={sandboxLongExpProgress.step / Math.max(1, sandboxLongExpProgress.total)}
+                        fillColor={sandboxShootMode === 'astro' ? panelC.moon : glassInk.accent}
+                        trackColor={`rgba(${glassLineRGB},0.22)`}
+                        dotSize={3}
+                        gap={2}
+                        rows={2}
+                      />
                     </View>
                   ) : (
                     <>

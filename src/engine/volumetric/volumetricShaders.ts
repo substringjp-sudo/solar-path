@@ -83,7 +83,7 @@ export function patchAerialAtmosphereEffect(
       TERRAIN_DIST_GLSL, SUN_RIDGE_DECODE_GLSL,
       // 구름 아래 공기 그늘 길이(km): 지형·지평선 시선만 — 지형까지(앱 지형 거리 텍스처) 또는 100 km 상한 × 그늘 비율.
       'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float farSoftShadow;', 'uniform float cloudSkyT;',
-      'uniform float hazeOn;', 'uniform float moonLightW;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
+      'uniform float hazeOn;', 'uniform float moonLightW;', 'uniform float moonIrrRatio;', 'uniform float hdrBufGain;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
       ...SUN_HAZE_AND_CLOUD_SHELL_GLSL,
       'uniform sampler2D farWeatherTex;', 'uniform float farWeatherOn;', 'uniform float farHorizonOn;',
       'uniform sampler2D farMacroTexAB;', macroPairGlsl('farMacroTexAB', 'farMacroPairAt'), 'uniform float farMacroMix;', macroLutGlsl('farMacroLutU', 'farMacroLutVec'), 'uniform float farMacroOn;', 'uniform float farMacroExtentKm;',
@@ -200,9 +200,9 @@ export function patchAerialAtmosphereEffect(
       '  float backlit = exp(-min(tauRay * 0.28, 3.2)) * mix(1.0, 0.25 + 0.75 * exp(-0.4 * tauRay), fFwdW);',
       '  float underAtten = mix(0.30, 0.88, exp(-min(tauV * dens * 0.45, 3.0)));',
       '  vec3 sunTerm = sunE * sunLit * mix(0.008, ph, clamp(ms * backlit * fBackT, 0.0, 1.0)) * (1.0 - fAirShade) * mix(1.0, 0.65, moonLightW);',
-      '  vec3 skyTerm = skyE * (1.0 / 12.5663706) * mix(0.25, 1.0, fUpperCloudT) * underAtten;',
+      '  vec3 skyTerm = skyE * (1.0 / 12.5663706) * mix(0.25, 1.0, fUpperCloudT) * underAtten; if (moonIrrRatio > 1e-10) { vec3 mSkyE; vec3 mSunE = GetSunAndSkyIrradiance(hit, hitUp, moonDirection, mSkyE); float mLit = smoothstep(-0.062, 0.045, dot(hitUp, moonDirection)); sunTerm += mSunE * (moonIrrRatio * mLit * 0.0795775 * (1.0 - fAirShade)); skyTerm += mSkyE * (moonIrrRatio * (1.0 / 12.5663706) * underAtten); }',
       '  float farCityFade = exp(-max(d - 60.0, 0.0) / 75.0) * exp(-max(baseKm - 1.0, 0.0) / 9.5);',
-      '  vec3 cloudLit = (sunTerm + skyTerm) * (0.55 + 0.45 * ms) + farCityUp * (0.28 * farCityFade);',
+      '  vec3 cloudLit = (sunTerm + skyTerm) * ((0.55 + 0.45 * ms) * hdrBufGain) + farCityUp * (0.28 * farCityFade);',
       '  accRgb = mix(accRgb, cloudLit, alpha);',
       '  accAlpha = 1.0 - (1.0 - accAlpha) * (1.0 - alpha);',
       '  firstHitKm = firstHitKm <= 0.0 ? d : min(firstHitKm, d);',
@@ -226,7 +226,7 @@ export function patchAerialAtmosphereEffect(
       // 가시광 장파장(적색·주황)을 비어-람베르트 법칙으로 연속 흡수해 투과 확산광이 자연스럽게 차가운 청회색으로 이동합니다.
       '  float cloudOptPath = -log(max(tdCloud, 0.05));',
       '  vec3 cloudWaterSpecT = exp(-vec3(0.085, 0.032, 0.0) * cloudOptPath);',
-      '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE) * cloudWaterSpecT;',
+      '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE) * cloudWaterSpecT; if (moonIrrRatio > 1e-10) { vec3 mSkyE; vec3 mSunUp = GetSunAndSkyIrradiance(pos, upDir, moonDirection, mSkyE); outSkyE += ((1.0 - shade) * mSkyE + shade * tdCloud * (mSunUp + mSkyE) * cloudWaterSpecT) * moonIrrRatio; } outSunE *= hdrBufGain; outSkyE *= hdrBufGain;',
       '}',
       'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, out vec3 outT, out vec3 outL) {',
       '  float sinV = max(dot(dir, upDir), 0.02);',
@@ -494,7 +494,7 @@ export function patchAerialAtmosphereEffect(
     ].join('\n'));
     src = src.replace(skyA, [
       // 구름이 없으면(겹칠 층이 아직 없음) 불투명도 0 — 아래 HAS_OVERLAY 가 있으면 그 알파로 바뀝니다.
-      'outputColor.a = cloudAlphaOut > 0.5 ? 0.0 : 1.0;',
+      '    if (moonIrrRatio > 1e-10) { vec3 mSkyT; outputColor.rgb += max(GetSkyRadiance(vCameraPosition, rayDirection, 0.0, moonDirection, mSkyT), vec3(0.0)) * moonIrrRatio; } outputColor.rgb *= hdrBufGain; outputColor.a = cloudAlphaOut > 0.5 ? 0.0 : 1.0;',
       '    if (terrainDistOn > 0.5) {',
       // 땅 알갱이(groundGrain): 전경(<2km)과 능선·건물 실루엣은 1.0 반경으로 흩뿌리고, 먼 산·건물 내부는 거리에 비례해 반경(1.0→0.25)을 줄여 원근감을 유지합니다.
       '      vec4 vtDist0 = texture(terrainDist, uv);',
@@ -525,7 +525,7 @@ export function patchAerialAtmosphereEffect(
       '          vec3 vtUp = normalize(vtP);',
       '          vec3 vtSky, vtSkyUnused;',
       '          GetSunAndSkyIrradiance(vtP, vtUp, sunDirection, vtSky);',
-      '          vec3 vtSun = GetSunAndSkyIrradiance(vtP, sunDirection, sunDirection, vtSkyUnused);',
+      '          vec3 vtSun = GetSunAndSkyIrradiance(vtP, sunDirection, sunDirection, vtSkyUnused); if (moonIrrRatio > 1e-10) { vec3 mVtSky, mVtUnused; GetSunAndSkyIrradiance(vtP, vtUp, moonDirection, mVtSky); vec3 mVtSun = GetSunAndSkyIrradiance(vtP, moonDirection, moonDirection, mVtUnused); vtSky += (mVtSky + mVtSun * max(0.0, dot(vtUp, moonDirection)) * 0.65) * moonIrrRatio; } vtSky *= hdrBufGain; vtSun *= hdrBufGain;',
       // 3D 볼륨 구름 그림자(땅·물·건물): 표면 3D 위치 vtP에서 태양(또는 달) 방향 sunDirection으로 구름층을 투사한 실제 국소 구름 투과율(vtCloudT)을 평가합니다.
       // 지형/건물/바다 패스에 일괄 반영되어 있던 광역 평균 구름 투과율(avgMeanT) 대비 국소 비율(vtCloudRel)로 복원·변조해,
       // 구름 덩어리 그림자가 산 능선, 들판, 바다 수면과 윤슬, 도심 건물 옥상과 외벽 위를 구름 이동과 1:1로 동기화되어 흘러가게 합니다.
@@ -545,7 +545,7 @@ export function patchAerialAtmosphereEffect(
       '            float rUpW = dot(reflDir, vtUp); if (rUpW < 0.015) reflDir = normalize(reflDir + vtUp * (0.015 - rUpW));',
       '            vec3 nSun = normalize(sunDirection);',
       '            vec3 tRefl;',
-      '            vec3 refl = GetSkyRadiance(vtP, reflDir, 0.0, sunDirection, tRefl);',
+      '            vec3 refl = GetSkyRadiance(vtP, reflDir, 0.0, sunDirection, tRefl); if (moonIrrRatio > 1e-10) { vec3 mReflT; refl += max(GetSkyRadiance(vtP, reflDir, 0.0, moonDirection, mReflT), vec3(0.0)) * moonIrrRatio; } refl *= hdrBufGain;',
       '            float seaSunBlock = clamp(1.0 - vtCloudEffT, 0.0, 1.0);',
       '            bool seaFullRefl = farSoftShadow > 0.5 && vtKm <= 12.0;',
       '            float reflCloudA = (farWeatherOn > 0.5 && seaFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0) : (farWeatherOn > 0.5 && vtKm <= 12.0) ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, max(cloudAirShade, farAirShade)), 0.0, 1.0);', // 조작 중: 같은 구름 무늬를 커튼 표본(싼 모드)으로 — 반사 그림이 바뀌지 않게
@@ -558,7 +558,7 @@ export function patchAerialAtmosphereEffect(
       '                vec3 reflHor = reflDir - vtUp * dot(reflDir, vtUp);',
       '                vec3 sideDir = normalize(perpDir * length(reflHor) + vtUp * dot(reflDir, vtUp));',
       '                vec3 tSide;',
-      '                vec3 sideRefl = GetSkyRadiance(vtP, sideDir, 0.0, sunDirection, tSide);',
+      '                vec3 sideRefl = GetSkyRadiance(vtP, sideDir, 0.0, sunDirection, tSide) * hdrBufGain;',
       '                float glareMask = smoothstep(0.35, 0.96, dot(reflDir, nSun));',
       '                refl = mix(refl, sideRefl, seaSunBlock * glareMask);',
       '              }',
@@ -575,7 +575,7 @@ export function patchAerialAtmosphereEffect(
       '              float reflBaseKm = clamp(cloudAirBaseKm + zCamV - zVt, 0.2, 20.0);',
       '              dRefl = clamp((sqrt(cosV * cosV + 2.0 * reflBaseKm / 6360.0) - cosV) * 6360.0, 0.2, 250.0);',
       '              vec3 reflStart = length(vtP) < 6360.002 ? vtUp * 6360.002 : vtP;',
-      '              vec3 cloudRefl = volEvalWaterCloudRefl(reflStart, reflDir, vtUp, dRefl, reflCloudA, seaSunBlock);',
+      '              vec3 cloudRefl = volEvalWaterCloudRefl(reflStart, reflDir, vtUp, dRefl, reflCloudA, seaSunBlock) * hdrBufGain;',
       '              refl = mix(clearRefl, cloudRefl, seaCloudReflW);',
       '            } else {',
       '              refl = clearRefl;',
@@ -690,7 +690,7 @@ export function patchAerialAtmosphereEffect(
       '              vec3 wReflDir = vtKm < 4.0 ? volWaterRippleReflDir(vtP, vtUp, rayDirection, 0.014, vtKm) : reflect(rayDirection, vtUp);',
       '              if (vtKm >= 4.0) { float wrUp = dot(wReflDir, vtUp); if (wrUp < 0.015) wReflDir = normalize(wReflDir + vtUp * (0.015 - wrUp)); }',
       '              vec3 wT;',
-      '              vec3 wRefl = GetSkyRadiance(vtP, wReflDir, 0.0, sunDirection, wT);',
+      '              vec3 wRefl = GetSkyRadiance(vtP, wReflDir, 0.0, sunDirection, wT); if (moonIrrRatio > 1e-10) { vec3 mWT; wRefl += max(GetSkyRadiance(vtP, wReflDir, 0.0, moonDirection, mWT), vec3(0.0)) * moonIrrRatio; } wRefl *= hdrBufGain;',
       '              bool wetFullRefl = farSoftShadow > 0.5 && vtKm <= 8.0;',
       '              float wReflCloudA = (farWeatherOn > 0.5 && wetFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0) : (farWeatherOn > 0.5 && vtKm <= 8.0) ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, cloudAirShade), 0.0, 1.0);',
       '              if (vtKm <= 8.0 && wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {', // 조작 중에도 구름 되비침(한 번 평가) — 꺼지면 흐린 날 맑은 하늘이 비쳤음
@@ -699,7 +699,7 @@ export function patchAerialAtmosphereEffect(
       '                float wReflBaseKm = clamp(cloudAirBaseKm + zCamW - zVtW, 0.2, 20.0);',
       '                float wDRefl = clamp((sqrt(wCosV * wCosV + 2.0 * wReflBaseKm / 6360.0) - wCosV) * 6360.0, 0.2, 250.0);',
       '                vec3 wReflStart = length(vtP) < 6360.002 ? vtUp * 6360.002 : vtP;',
-      '                vec3 wCloudRefl = volEvalWaterCloudRefl(wReflStart, wReflDir, vtUp, wDRefl, wReflCloudA, clamp(1.0 - vtCloudT, 0.0, 1.0));',
+      '                vec3 wCloudRefl = volEvalWaterCloudRefl(wReflStart, wReflDir, vtUp, wDRefl, wReflCloudA, clamp(1.0 - vtCloudT, 0.0, 1.0)) * hdrBufGain;',
       '                wRefl = mix(wRefl, wCloudRefl, wReflCloudA);',
       '              } else if (wReflCloudA > 0.01) { wRefl = mix(wRefl, (vtSky * vtSkyCloudMod + vtSun * vtSunH * vtFillLocal * vtFillCloudMod) * (1.0 / 3.14159265), wReflCloudA); }', // 8km 밖: 땅 확산광을 주는 고른 흐린 하늘 휘도(÷π)
       '              vtRad = mix(vtRad, wRefl, clamp(wF * vtWet, 0.0, 1.0));',
@@ -727,7 +727,7 @@ export function patchAerialAtmosphereEffect(
       '          }',
       '          #if defined(TRANSMITTANCE) || defined(INSCATTER)',
       '          vec3 vtT;',
-      '          vec3 vtIn = max(GetSkyRadianceToPoint(vCameraPosition, vtP, min(shadowLength, vtKm), sunDirection, vtT), vec3(0.0));',
+      '          vec3 vtIn = max(GetSkyRadianceToPoint(vCameraPosition, vtP, min(shadowLength, vtKm), sunDirection, vtT), vec3(0.0)); if (moonIrrRatio > 1e-10) { vec3 mInT; vtIn += max(GetSkyRadianceToPoint(vCameraPosition, vtP, 0.0, moonDirection, mInT), vec3(0.0)) * moonIrrRatio; } vtIn *= hdrBufGain;',
       // 구름층이 지평선 빛을 가릴 때 지형 앞 공기 원근의 푸른 채도는 줄이되, 투과 감쇠(vtT)와 흐린 날 확산 안개(vtIn)는 유지해 먼 산이 검게 죽지 않고 서서히 희미해지게 합니다.
       '          float vtAirBlock = max(cloudAirShade, farAirShade);',
       '          if (vtAirBlock > 0.01) {',
@@ -807,7 +807,7 @@ export function patchAerialAtmosphereEffect(
       '        float effAirShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '        float shKm = effAirShade * min(firstHit, 350.0);',
       '        vec3 tAtm;',
-      '        vec3 inAtm = max(GetSkyRadianceToPoint(vCameraPosition, vCameraPosition + fRd * firstHit, shKm, sunDirection, tAtm), vec3(0.0));',
+      '        vec3 inAtm = max(GetSkyRadianceToPoint(vCameraPosition, vCameraPosition + fRd * firstHit, shKm, sunDirection, tAtm), vec3(0.0)); if (moonIrrRatio > 1e-10) { vec3 mAtmT; inAtm += max(GetSkyRadianceToPoint(vCameraPosition, vCameraPosition + fRd * firstHit, 0.0, moonDirection, mAtmT), vec3(0.0)) * moonIrrRatio; } inAtm *= hdrBufGain;',
       '        if (effAirShade > 0.01) {',
       '          float inL = dot(inAtm, vec3(0.2126, 0.7152, 0.0722));',
       '          float inBlue = clamp((inAtm.b - inAtm.r) / max(inL, 1e-5), 0.0, 1.0);',
@@ -840,7 +840,7 @@ export function patchAerialAtmosphereEffect(
       '      vec3 twWarm = (twSunE * 0.035 + twSkyE * 0.24) * (twElBand * twAzCore * vec3(1.08, 0.98, 0.84) + twMidBand * twAzWide * vec3(0.58, 0.56, 0.54));',
       '      float twOvercast = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '      float twClear = (1.0 - fOv.a) * (1.0 - fCloudAlpha) * (1.0 - skyCanopy) * smoothstep(0.85, 0.25, twOvercast) * clamp(cloudSkyT, 0.0, 1.0);',
-      '      outputColor.rgb += twWarm * twWindow * twClear;',
+      '      outputColor.rgb += twWarm * (twWindow * twClear * hdrBufGain);',
       '    }',
       '  }',
       // 도시 불빛 하늘(2026-11-13): 맑은 하늘 화소에 지평선 쪽이 밝은 인공 하늘빛. 구름·지형 화소는 뺌(구름 밑면은 구름 패스가 비춤).
@@ -859,7 +859,7 @@ export function patchAerialAtmosphereEffect(
       '  }',
       '  if (moonLightW > 0.001) {',
       '    vec3 mRd = normalize(vRayDirection);',
-      '    vec3 mNSun = normalize(sunDirection);',
+      '    vec3 mNSun = normalize(moonDirection);',
       '    float mTer = 0.0;',
       '    if (terrainDistOn > 0.5) { float mk = terrainDistDecodeKm(texture(terrainDist, uv)); if (mk < 1e8) mTer = 1.0; }',
       '    if (mTer < 0.5) {',
@@ -1023,7 +1023,7 @@ export function patchAerialAtmosphereEffect(
       '}',
     ].join('\n');
     fx.uniforms.set('hazeOn', new Uniform(0)); fx.uniforms.set('hazeDiag', new Uniform(0));
-    fx.uniforms.set('moonLightW', new Uniform(0));
+    fx.uniforms.set('moonLightW', new Uniform(0)); fx.uniforms.set('moonIrrRatio', new Uniform(0)); fx.uniforms.set('hdrBufGain', new Uniform(1));
     fx.uniforms.set('hazeP', new Uniform(new Vector4(0, 1, 0.7, 0.95)));
     fx.uniforms.set('terrainDist', new Uniform(null));
     fx.uniforms.set('terrainDistOn', new Uniform(0));

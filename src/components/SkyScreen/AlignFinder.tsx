@@ -14,7 +14,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Moon, Sun } from '../ui/icons';
-import { OverlayButton } from '../ui';
+import { OverlayButton, DotProgressBar } from '../ui';
 import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
 import { groupAlignments, searchAlignments, type AlignBody, type AlignGroup, type AlignHit } from '../../utils/astronomy/alignSearch';
@@ -148,9 +148,15 @@ export const AlignFinder: React.FC<Props> = ({ language, latitude, longitude, ey
       </View>
 
       {running && (
-        <View style={styles.progressTrack} accessibilityLabel={L3(language, '찾는 중', 'Searching', '探索中')}>
-          <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
-        </View>
+        <DotProgressBar
+          progress={progress}
+          fillColor={DARK.accent}
+          trackColor={DARK.borderStrong}
+          dotSize={2.5}
+          gap={2}
+          rows={1}
+          accessibilityLabel={L3(language, '찾는 중', 'Searching', '探索中')}
+        />
       )}
 
       {groups && (
@@ -254,8 +260,7 @@ const styles = StyleSheet.create({
   findText: { fontSize: 11, fontWeight: '700', color: DARK.text },
   chip: { width: 'auto', minWidth: 30, height: 30, paddingHorizontal: 6 },
   chipText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.text },
-  progressTrack: { height: 2, backgroundColor: DARK.fill, borderRadius: 0, overflow: 'hidden' },
-  progressFill: { height: 2, backgroundColor: DARK.accent },
+
   empty: { fontSize: 11, color: DARK.textDim, paddingVertical: 4 },
   sortRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   count: { fontFamily: mono, fontSize: 11, color: DARK.textDim },

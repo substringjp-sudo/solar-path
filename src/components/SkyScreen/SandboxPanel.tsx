@@ -15,7 +15,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { LocateFixed } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
-import { OverlayButton } from '../ui';
+import { OverlayButton, DotProgressBar } from '../ui';
 import { useAppActive } from '../../hooks/useAppActive';
 import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
@@ -111,9 +111,15 @@ const LoadBarView: React.FC<{ language: 'ko' | 'en' | 'ja'; getLoad: () => LoadP
         <Text style={[styles.loadTitle, retry && { color: DARK.danger }]} numberOfLines={1}>{bar.title}</Text>
         {bar.detail != null && <Text style={styles.loadDetail} numberOfLines={1}>{bar.detail}</Text>}
       </View>
-      <View style={styles.loadTrack}>
-        {bar.fraction != null && <View style={[styles.loadFill, { width: `${Math.round(bar.fraction * 100)}%` }]} />}
-      </View>
+      <DotProgressBar
+        progress={bar.fraction}
+        indeterminate={bar.fraction == null}
+        fillColor={retry ? DARK.danger : DARK.accent}
+        trackColor={DARK.borderStrong}
+        dotSize={2.5}
+        gap={2}
+        rows={2}
+      />
     </View>
   );
 };
@@ -251,8 +257,7 @@ const styles = StyleSheet.create({
   loadHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   loadTitle: { fontSize: 11, fontWeight: '700', color: DARK.text, flexShrink: 1 },
   loadDetail: { fontFamily: mono, fontSize: 10, color: DARK.textDim },
-  loadTrack: { height: 3, borderRadius: 0, backgroundColor: DARK.border, overflow: 'hidden' },
-  loadFill: { height: 3, borderRadius: 0, backgroundColor: DARK.accent },
+
   farRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   farBtn: { width: 'auto', minWidth: 96, height: 30, paddingHorizontal: 8, flexShrink: 0 },
   farBtnText: { fontSize: 11, fontWeight: '700', color: DARK.text },

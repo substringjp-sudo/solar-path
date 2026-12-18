@@ -10,7 +10,7 @@ import { loadingStageLabel } from '../../utils/perf/loadingProgress';
 import { moonSemidiameterDeg } from '../../utils/astronomy/moonPosition';
 import { t, L3 } from '../../utils/ui/i18n';
 import { color, color as DARK } from '../../theme/tokens';
-import { PressScale, OverlayButton, Reveal } from '../ui';
+import { PressScale, OverlayButton, Reveal, DotProgressBar } from '../ui';
 
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
@@ -176,9 +176,14 @@ export function SkyStatusBanners({ k }: { k: C9 }) {
               <Text style={overlayStyles.buildLabel} numberOfLines={1}>
                 {L3(language, `하늘 준비 중 · ${Math.round(loading.pct * 100)}%`, `Preparing the sky · ${Math.round(loading.pct * 100)}%`, `空を準備中 · ${Math.round(loading.pct * 100)}%`)}
               </Text>
-              <View style={overlayStyles.progressTrack}>
-                <View style={[overlayStyles.progressFill, { width: `${Math.round(loading.pct * 100)}%` }]} />
-              </View>
+              <DotProgressBar
+                progress={loading.pct}
+                fillColor={color.success}
+                trackColor="rgba(148, 163, 184, 0.26)"
+                dotSize={3}
+                gap={2}
+                rows={2}
+              />
               <Text style={overlayStyles.buildHint} numberOfLines={1}>{loadingStageLabel(loading.stage, language, loading.vol.prewarm)}</Text>
             </View>
           )}

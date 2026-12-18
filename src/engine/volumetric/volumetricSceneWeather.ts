@@ -13,7 +13,7 @@ import { Ellipsoid, getAltitudeCorrectionOffset, getMoonDirectionECEF, getSunDir
 import { sharedWeatherCpuCache, textureToWeatherCpuEntry, touchWeatherCpuCache, weatherCpuEntryToTexture, writeWeatherDiskCache, type MacroBand } from './volumetricCache';
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { cellLanes } from './cloudCells';
-import { createExposureMeter, meterSmooth } from './exposureMeter';
+import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
 import type { ThermoInput } from './cloudPhysics'; import { createCloudEnvLanes } from './cloudEnvTexture';
 import { flowParam } from './cloudFlowShader';
 import { macroLutVectors, makeMacroTexture, makeMacroTextureFromBytes } from './macroShader';
@@ -22,7 +22,7 @@ import { nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/
 import { perfMark } from '../../utils/perf/appPerf';
 import type { VolC2 } from './volumetricSceneBake';
 import { createUnifiedFrameState } from './unifiedFrame';
-import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
+import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, horizontalIlluminance, MANUAL_EXPOSURE_BASE, NOON_SCENE_LUM, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
   const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
@@ -251,16 +251,19 @@ export function runVolStage2(c: VolC2) {
   const moonVec = new Vector3();
   const altInvNue = new Matrix4();
   const altLocalVec = new Vector3();
-  let moonGain = 0;   // 0 이면 해가 빛, 아니면 달빛 세기(해 대비)
   const altOf = (v: Vector3) => {
     altInvNue.copy(vst.curNue).invert();
     altLocalVec.copy(v).transformDirection(altInvNue);
     return (Math.asin(Math.max(-1, Math.min(1, altLocalVec.y))) * 180) / Math.PI;
   };
   vst.lastTrueSunAlt = 90;
-  let moonBlend = 0;
   let rawMoonGain = 0;
   let rawMoonAlt = -90;
+  let curHdrBufGain = 1;
+  let curMoonLightW = 0;
+  const BUF_TARGET_LUM = 5e-4;
+  const scaledSunRadToLum = new Vector3();
+  const scaledSkyRadToLum = new Vector3();
   const MOON_SKY_COLOR = new Vector3(0.0075, 0.0120, 0.0235);
   const MOON_TERRAIN_COLOR = new Vector3(0.0065, 0.0098, 0.0175);
   const MOON_CLOUD_COLOR = new Vector3(0.0120, 0.0160, 0.0240);
@@ -271,8 +274,6 @@ export function runVolStage2(c: VolC2) {
     getSunDirectionECEF(date, sun);
     const sunAlt = altOf(sun);
     vst.lastTrueSunAlt = sunAlt;
-    // 3D 태양 원반(SunMesh)은 대기 굴절이 반영된 겉보기 고도(getApparentAltitude)에 놓이므로,
-    // 볼륨 대기·에어로졸 산란의 태양 방향(sun)도 태양이 떠 있는 동안 동일한 겉보기 고도로 회전시키되, -3.0°→-0.5° 에서 부드럽게 감쇠해 -2.5° 문턱 점프를 없앱니다.
     const refT = Math.max(0, Math.min(1, (sunAlt + 3.0) / 2.5));
     const refW = refT * refT * (3 - 2 * refT);
     if (refW > 0) {
@@ -290,12 +291,9 @@ export function runVolStage2(c: VolC2) {
         }
       }
     }
-    moonGain = 0;
-    moonBlend = 0;
     rawMoonGain = 0;
     rawMoonAlt = -90;
-    // 각도 문턱(sunAlt < -4°) 없이 달의 위치와 물리 조도비를 항상 연속 계산합니다.
-    // 낮에는 태양 복사량이 6자릿수 크므로 달빛이 자연히 묻히고, 박명·야간에 연속 전이합니다.
+    // 해는 항상 실제 태양 방향을 유지하고, 달 방향과 물리 조도비(rawMoonGain)를 각도 문턱 없이 동시 계산합니다.
     if (opt.moonLight) {
       const obsElevM = vst.lastInput ? Math.max(0, (vst.lastInput.heightM ?? 0) + (vst.lastInput.altitudeM ?? 2)) : 0;
       if (vst.lastInput) {
@@ -323,29 +321,14 @@ export function runVolStage2(c: VolC2) {
       if (gain > 1e-10) {
         rawMoonGain = gain;
         rawMoonAlt = moonAlt;
-        if (sunAlt < -11.5) {
-          sun.copy(moonVec);
-          moonGain = gain;
-          const bt = Math.max(0, Math.min(1, (-11.5 - sunAlt) / 2.0));
-          moonBlend = bt * bt * (3 - 2 * bt);
-          return moonAlt;
-        }
       }
     }
+    aerial.moonDirection.copy(moonVec);
     return sunAlt;
   };
-  /**
-   * 달빛 노출. 렌더는 달 방향에서 햇빛 세기 그대로 빛을 계산하므로 실제 휘도는 그 × moonGain. 눈이 밤에 맞춰진 노출 = 낮 노출 ÷ 보름 세기 × MOON_DIM
-   * 이라 화면에 곱할 값은 낮 노출 × MOON_DIM × (moonGain / 보름 세기)^½.
-   * 1차 하네스: 1/64·위상 그대로면 보름도 거의 검고 반달(보름의 1/10)은 완전히 검었음 → 보름 −3 단(1/8), 위상은 제곱근(눈이 위상에도 적응; 반달 ≈ −1.7 단 더).
-   * 2026-12-09: 낮 노출(autoExposure)을 맞춘 곡선에서 대기 표 조도 + 측광 순응 곡선으로 바꾸며 낮 기준이 측광 수준으로 올라감
-   * (해 45° 6.38 → 17.1, ×2.68 — 이전 곡선은 측광이 늘 ×1.8~4.3 으로 끌어올리던 값). 밤 화면을 그대로 두려고 0.13 ÷ 2.68.
-   * 같은 −3 단 판단을 실제 낮 노출 기준으로 다시 적은 것(−4.4 단)일 뿐 밤 노출 값은 같습니다.
-   */
   const MOON_FULL = 2.5e-6;
-  const NIGHT_REF_DIM = 0.0485;
   const MOON_DIM = 0.0315;
-  const ADAPT_NATURAL_CD = 0.00085; // 자연 암순응 기준 휘도(대기광+별빛) — 도심(0.009)은 불변, 농촌 암부 실루엣 확보
+  const ADAPT_NATURAL_CD = 0.00085;
   const moonExposureOf = (mAlt: number, mGain: number, cityA: number) => {
     if (mGain <= 0) return 0;
     const La = MOONLIT_CLOUD_CD * (mGain / MOON_FULL) + cityA + ADAPT_NATURAL_CD;
@@ -353,17 +336,24 @@ export function runVolStage2(c: VolC2) {
     const moonAltDim = 0.22 + 0.78 * moonAltT * moonAltT * (3 - 2 * moonAltT);
     return autoExposure(Math.max(15, mAlt)) * MOON_DIM * moonAltDim * (mGain / MOON_FULL) * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(La, 1e-4));
   };
-  /** 현재 HDR 버퍼 휘도 → 실제 물리(태양 단위) 휘도 환산 배율: updateCity의 terrainIrrScale 역수와 일치시켜 박명→밤 전 구간 단차 제거. */
-  const meterPhysScaleFor = (tableExp: number) => {
-    if (moonGain > 0) return Math.max(1e-10, moonGain * Math.max(0.02, moonBlend));
-    if (vst.lastTrueSunAlt >= -7.5) return 1;
-    const cityA = vst.cityState?.adaptCd ?? 0;
-    const nightExpBase = autoExposure(45) * NIGHT_REF_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, ADAPT_NATURAL_CD));
-    const cityPhysScale = Math.min(1, Math.max(1e-10, (Math.max(1e-4, tableExp) * MOON_FULL) / Math.max(1e-4, nightExpBase)));
-    const ntRaw = Math.max(0, Math.min(1, (-7.5 - vst.lastTrueSunAlt) / 2.5));
-    const nt = ntRaw * ntRaw * (3 - 2 * ntRaw);
-    return Math.exp(Math.log(cityPhysScale) * nt);
+  /** 물리 총 조도(해 + 달 + 별빛·도시)와 fp16 언더플로 방지용 연속 HDR 버퍼 이득(bufGain >= 1). 각도 문턱 없음. */
+  const physLightingAt = (sunAlt: number, cityArtCd: number) => {
+    const e0 = horizontalIlluminance(75);
+    const eSun = horizontalIlluminance(Math.max(-18, Math.min(90, sunAlt)));
+    const sunSkyLum = eSun && e0 && e0.sky > 0
+      ? NOON_SCENE_LUM * (eSun.sky / e0.sky)
+      : (sunAlt > -6 ? NOON_SCENE_LUM * Math.max(0, Math.sin((Math.max(0, sunAlt) * Math.PI) / 180)) : 0);
+    const eMoon = rawMoonGain > 0 ? horizontalIlluminance(Math.max(-18, Math.min(90, rawMoonAlt))) : null;
+    const moonSkyLum = eMoon && e0 && e0.sky > 0 ? NOON_SCENE_LUM * (eMoon.sky / e0.sky) * rawMoonGain : 0;
+    const nightFloorLum = (STAR_SKY_CD + cityArtCd * 0.5) * CD_TO_RENDER;
+    const totalPhysLum = Math.max(1e-12, sunSkyLum + moonSkyLum + nightFloorLum);
+    const r = BUF_TARGET_LUM / totalPhysLum;
+    const r2 = r * r;
+    const bufGain = Math.pow(1 + r2 * r2, 0.25);
+    return { sunSkyLum, moonSkyLum, nightFloorLum, totalPhysLum, bufGain };
   };
+  /** 현재 HDR 버퍼 휘도 → 실제 물리(태양 단위) 휘도 환산 배율: 연속 버퍼 이득의 역수(각도 분기 없음). */
+  const meterPhysScaleFor = (_tableExp: number) => 1 / Math.max(1, curHdrBufGain);
   /** 도시 불빛(2026-11-13): SQM ≈ 14.5 + 1.08·(6.5 − 3.5c), 렌더 단위 = cd/m² × 4.3e-6 ÷ g. */
   const CD_TO_RENDER = 4.3e-6;
   const MOONLIT_CLOUD_CD = 0.056;   // 보름달이 비춘 구름 휘도(0.25 lux × 0.7 / π)
@@ -441,44 +431,19 @@ export function runVolStage2(c: VolC2) {
     const adaptCd = peakLocalArt * (1 + 1.0 * low);
     vst.cityState = cityActive ? { artCd, baseCd, adaptCd, timeF } : null;
     const cloudBounce = 1 + 1.15 * low;
-    // 도시 하늘빛(cityAir)·구름 밑면(cityUp, farCityUp)·지표면 간접광(cityTerrainIrr, cityUplightIrr) 모두
-    // 해 −12° / −11.5° 문턱에서 스케일(g)이 뛰거나 fp16 언더플로(0)로 꺼지지 않도록 현재 노출(curExpBase) 역수 비율로 통일합니다.
-    // 자연 박명 하늘 휘도는 태양 고도에 따라 지수적으로 증가하므로(해 −6° → −2° 에서 ~100배), 일정한 도시 광공해의 상대 비중은
-    // 연속 로지스틱 곡선 1 / (1 + exp((alt + 5.2) * 1.15)) 으로 자연스럽게 감쇠합니다(−10° ≈ 1.0, −5.2° = 0.5, −1.9° ≈ 0.02).
-    const sunsetFade = 1 / (1 + Math.exp((vst.lastTrueSunAlt + 5.2) * 1.15));
-    const nightExpBase = autoExposure(45) * NIGHT_REF_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(adaptCd, ADAPT_NATURAL_CD));
-    const curExpBase = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, p));
-    const terrainIrrScale = ((nightExpBase / MOON_FULL) * sunsetFade) / curExpBase;
-    const scaleC = CD_TO_RENDER * terrainIrrScale;
-    // 해 −13.5° → −11.5° 구간에서 달 광원(LUT)이 태양 광원으로 넘어갈 때 사라지는 달빛 산란·조도와
-    // 항해박명(−12.5° → −5.0°, 60km 대기표 그림자 공백)의 여명 하늘·지면 조도를 연속으로 이어받아
-    // 일출 전 어느 1분 구간에서도 밝기가 역전(어두워짐)되지 않고 단조 증가하게 합니다.
-    const fullMoonExp = moonExposureOf(rawMoonAlt, rawMoonGain, adaptCd);
-    const dawnMoonFadeT = Math.max(0, Math.min(1, (-4.0 - vst.lastTrueSunAlt) / 3.5));
-    const dawnMoonFade = dawnMoonFadeT * dawnMoonFadeT * (3 - 2 * dawnMoonFadeT);
-    const lunarTransfer = rawMoonGain > 0
-      ? (moonGain > 0 ? 1 - Math.max(0.02, moonBlend) : dawnMoonFade)
-      : 0;
-    const lunarScale = (lunarTransfer * fullMoonExp) / curExpBase;
-    const twRiseT = Math.max(0, Math.min(1, (vst.lastTrueSunAlt + 12.5) / 5.5));
-    const twRise = twRiseT * twRiseT * (3 - 2 * twRiseT);
-    const twFadeT = Math.max(0, Math.min(1, (-5.0 - vst.lastTrueSunAlt) / 2.8));
-    const twFade = twFadeT * twFadeT * (3 - 2 * twFadeT);
-    const skyDeckAtten = Math.max(0.22, vst.lastDeckT);
-    const twilightScale = (twRise * twFade * skyDeckAtten) / curExpBase;
-
-    // 3D 구름 밑면: tCity(f.patch)가 이미 대도시 기준(CITY_REF_LOCAL) 절대 비율이므로
-    // f가 있을 때는 3등급 기준(m=3.0)에 사용자 광해 스케일만 반영해 중소도시 이중 감쇠를 방지합니다.
+    // 도시 하늘빛·구름 밑면·지표면 간접광·별빛을 실제 물리 휘도(cd/m² × CD_TO_RENDER × hdrBufGain) 그대로 넣습니다.
+    // 낮에는 태양 복사량이 수십만 배 크므로 각도 곡선(sunsetFade·dawnMoonFade·twRise·twFade) 없이도 자연히 묻히고 밤에 연속 드러납니다.
+    const pl = physLightingAt(vst.lastTrueSunAlt, artCd);
+    curHdrBufGain = p.exposure != null ? 1 : pl.bufGain;
+    curMoonLightW = pl.moonSkyLum / pl.totalPhysLum;
+    const scaleC = CD_TO_RENDER * curHdrBufGain;
     const tier3ArtCd = cityActive ? Math.max(0, 10.8e4 * (Math.pow(10, -0.4 * 17.74) - Math.pow(10, -0.4 * 21.6))) * timeF : 0;
     const userCityGain = f ? Math.min(1.2, Math.max(0, vst.cityLight / Math.max(0.08, f.pollution))) : 1;
     const cloudCityBaseCd = f ? (8 * tier3ArtCd * userCityGain) : refBaseCd;
     cityUpPure.copy(CITY_COLOR).multiplyScalar(cloudCityBaseCd * 0.45 * scaleC);
-    // 자연 야간광(별빛·대기광 + 주변 하늘 확산광 + 달·박명): 바다·암천 위 구름도 노출을 올리면 자연스럽게 드러나도록 바닥 확보
     nightCloudAmb
       .copy(STARLIGHT_SKY_COLOR).multiplyScalar(STAR_SKY_CD * 6.5 * scaleC)
-      .addScaledVector(CITY_COLOR, artCd * 0.26 * scaleC)
-      .addScaledVector(MOON_CLOUD_COLOR, lunarScale)
-      .addScaledVector(TWILIGHT_CLOUD_COLOR, twilightScale);
+      .addScaledVector(CITY_COLOR, artCd * 0.26 * scaleC);
     cityLocalFallback = cloudLocalScale;
     (cu.cityUp.value as Vector3).copy(cityUpPure).add(nightCloudAmb);
     (au.get('farCityUp')!.value as Vector3)
@@ -486,21 +451,18 @@ export function runVolStage2(c: VolC2) {
       .add(nightCloudAmb);
     (au.get('cityAir')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(artCd * 1.35 * scaleC)
-      .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * scaleC)
-      .addScaledVector(MOON_SKY_COLOR, lunarScale * skyDeckAtten)
-      .addScaledVector(TWILIGHT_SKY_COLOR, twilightScale);
-    // 따뜻한 도시 간접광은 공간 분포(vtFill)로, 차가운 자연 야간광(별빛·대기광 + 달/박명 전환)은 nightAmbientIrr 로 분리
+      .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * scaleC);
     (au.get('cityTerrainIrr')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(artCd * 16.0 * cloudBounce * vst.cityTerrainExpScale * scaleC);
     (au.get('nightAmbientIrr')!.value as Vector3)
-      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * 4.5 * scaleC)
-      .addScaledVector(MOON_TERRAIN_COLOR, lunarScale * skyDeckAtten * vst.cityTerrainExpScale)
-      .addScaledVector(TWILIGHT_TERRAIN_COLOR, twilightScale * vst.cityTerrainExpScale);
+      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * 4.5 * scaleC);
     const localUplightCd = refArtCd * Math.pow(Math.max(0, cloudLocalScale), 1.35);
     (au.get('cityUplightIrr')!.value as Vector3)
       .copy(CITY_COLOR).multiplyScalar(localUplightCd * 34.0 * cloudBounce * vst.cityTerrainExpScale * scaleC);
-    au.get('cityAirOn')!.value = (sunsetFade > 1e-4 || lunarScale > 1e-7 || twilightScale > 1e-7) ? 1 : 0;
-    au.get('moonLightW')!.value = moonGain > 0 ? moonBlend : 0;
+    au.get('hdrBufGain')!.value = curHdrBufGain;
+    au.get('moonIrrRatio')!.value = rawMoonGain;
+    au.get('cityAirOn')!.value = (pl.nightFloorLum / pl.totalPhysLum) > 1e-4 ? 1 : 0;
+    au.get('moonLightW')!.value = curMoonLightW;
   };
   /**
    * 노출. 해: 해 고도 표. 밤(달 또는 도시 불빛): 눈이 맞춘 휘도 L_a(달빛 구름 + 도시)로 낮 노출 × MOON_DIM × (g/보름)·√(0.056/L_a)
@@ -544,25 +506,22 @@ export function runVolStage2(c: VolC2) {
   };
   vst.exposureScale = 1;
   const baseExposureFor = (lightAlt: number, p: VolumetricSceneInput) => {
-    if (p.exposure != null) return p.exposure;
-    const cityA = vst.cityState?.adaptCd ?? 0;
-    const nmT = Math.max(0, Math.min(1, (2.0 - vst.lastTrueSunAlt) / 8.0));
-    const nightMaskVal = nmT * nmT * (3 - 2 * nmT);
-    ((aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('nightDark')!).value = nightMaskVal;
-    if (moonGain > 0) {
-      const moonExp = moonExposureOf(lightAlt, moonGain, cityA);
-      // 해 -13.5° -> -11.5° 구간에서 달 LUT 기여를 moonBlend(1 -> 0.02)로 서서히 줄이고,
-      // 줄어든 몫(1 - moonBlend)은 updateCity의 노출 보정 균일변수가 이어받아 -11.5° 전환 단차를 완전히 없앱니다.
-      overcastGain(p, vst.lastTrueSunAlt);   // cloudSkyT 균일변수 갱신 부수효과 유지
-      return moonExp * Math.max(0.02, moonBlend);
+    const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
+    if (p.exposure != null) {
+      curHdrBufGain = 1;
+      au.get('hdrBufGain')!.value = 1;
+      au.get('moonIrrRatio')!.value = rawMoonGain;
+      return p.exposure;
     }
-    const base = autoExposure(lightAlt) * overcastGain(p, vst.lastTrueSunAlt);
-    if (vst.lastTrueSunAlt >= -10) return base;
-    // 해 -10° -> -17° 구간에서 로그 공간(EV 균등)으로 깊은 밤 노출에 부드럽게 수렴
-    const nbRaw = Math.max(0, Math.min(1, (-10 - vst.lastTrueSunAlt) / 7));
-    const nb = nbRaw * nbRaw * (3 - 2 * nbRaw);
-    const nightExp = autoExposure(45) * NIGHT_REF_DIM * 0.65 * Math.sqrt(MOONLIT_CLOUD_CD / Math.max(cityA, ADAPT_NATURAL_CD));
-    return Math.exp(Math.log(Math.max(base, 1e-4)) * (1 - nb) + Math.log(Math.max(nightExp, 1e-4)) * nb);
+    const ovGain = overcastGain(p, vst.lastTrueSunAlt);
+    const pl = physLightingAt(lightAlt, vst.cityState?.artCd ?? 0);
+    curHdrBufGain = pl.bufGain;
+    curMoonLightW = pl.moonSkyLum / pl.totalPhysLum;
+    au.get('hdrBufGain')!.value = curHdrBufGain;
+    au.get('moonIrrRatio')!.value = rawMoonGain;
+    au.get('moonLightW')!.value = curMoonLightW;
+    au.get('nightDark')!.value = 1 / (1 + pl.sunSkyLum / 2e-4);
+    return hdrAutoExposure(pl.totalPhysLum * curHdrBufGain, 1 / curHdrBufGain) * ovGain;
   };
   // 노출 방식: 'metered' = 표 노출 × 화면 평균 휘도 측광 보정(시뮬레이션 기본), 'table' = 표만(옛 방식), 'manual' = 고정값(샌드박스: 사용자가 정함).
   vst.exposureMode = 'metered';
@@ -912,7 +871,6 @@ export function runVolStage2(c: VolC2) {
   const stepGpuFarSun = () => {
     if (opt.cloudEngine !== 'custom' || !opt.farSun || !gpuFarSun.active || !vst.lastInput) return;
     if (vst.isInteracting && gpuFarSun.texture) return;
-    if (vst.lastSunAltForLight <= -18) return;
     const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
     if (!macroTex && !gpuFarSun.hasDem) return;
 
@@ -1159,15 +1117,16 @@ export function runVolStage2(c: VolC2) {
     ci.waveP = cu.waveP?.value as Vector4 | undefined;
     ci.waveDriftM = cu.waveDriftM?.value as Vector2 | undefined;
     ci.pixelAngleRad = Number(cu.weatherPixelAngle?.value ?? 0.0015);
-    ci.sunRadToLum = au?.get('SUN_SPECTRAL_RADIANCE_TO_LUMINANCE')?.value as Vector3 | undefined;
-    ci.skyRadToLum = au?.get('SKY_SPECTRAL_RADIANCE_TO_LUMINANCE')?.value as Vector3 | undefined;
+    const baseSunR2L = au?.get('SUN_SPECTRAL_RADIANCE_TO_LUMINANCE')?.value as Vector3 | undefined;
+    const baseSkyR2L = au?.get('SKY_SPECTRAL_RADIANCE_TO_LUMINANCE')?.value as Vector3 | undefined;
+    ci.sunRadToLum = baseSunR2L ? scaledSunRadToLum.copy(baseSunR2L).multiplyScalar(curHdrBufGain) : undefined;
+    ci.skyRadToLum = baseSkyR2L ? scaledSkyRadToLum.copy(baseSkyR2L).multiplyScalar(curHdrBufGain) : undefined;
     ci.cloudAirShade = Number(au?.get('cloudAirShade')?.value ?? 0);
     ci.cloudSkyT = Number(au?.get('cloudSkyT')?.value ?? 1);
-    ci.moonLightW = Number(au?.get('moonLightW')?.value ?? 0);
+    ci.moonLightW = curMoonLightW;
     uFrame.moonDir.copy(moonVec);
     ci.moonDir = uFrame.moonDir;
-    // 태양 단위 버퍼(moonGain == 0)에서는 달의 물리 복사비(rawMoonGain)를 각도 문턱 없이 동시 합산
-    ci.moonIrrRatio = moonGain > 0 ? 0 : rawMoonGain;
+    ci.moonIrrRatio = rawMoonGain;
     ci.diff3D = Number(cu.genusDiff3D?.value ?? 0);
     ci.skyLightScale = clouds.skyLightScale;
     ci.groundBounceScale = clouds.groundBounceScale;

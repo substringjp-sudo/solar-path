@@ -18,6 +18,9 @@ import { RING } from '../../theme/glassTokens';
 import { springTo, timeTo, pressScaleFor, isReducedMotion } from '../../theme/motion';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 
+export { DotProgressBar, type DotProgressBarProps } from './DotProgressBar';
+export { DotMatrixText, type DotMatrixTextProps } from './DotMatrixText';
+
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export type PressScaleProps = Omit<PressableProps, 'style' | 'children'> & {

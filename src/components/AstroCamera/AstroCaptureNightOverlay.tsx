@@ -2,7 +2,7 @@ import React from 'react';
 import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { AlertTriangle, Eye, Square, X } from '../ui/icons';
 import { radius, space } from '../../theme/tokens';
-import { PressScale } from '../ui';
+import { PressScale, DotProgressBar } from '../ui';
 import { L3, type Language } from '../../utils/ui/i18n';
 import type { AstroCaptureProgress, AstroCaptureMode } from '../../utils/photo/astroCapturePipeline';
 import {
@@ -134,9 +134,7 @@ export const AstroCaptureNightOverlay: React.FC<AstroCaptureNightOverlayProps> =
                 </Text>
               </View>
             </View>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${Math.round(progressFrac * 100)}%` }]} />
-            </View>
+            <DotProgressBar progress={progressFrac} fillColor={R.bright} trackColor={R.surfaceRaised} dotSize={3.5} gap={2} rows={2} />
             {progress && progress.lastErrorPx > 0 && (
               <Text style={styles.alignStat}>
                 {L3(
@@ -315,13 +313,7 @@ const styles = StyleSheet.create({
   timerLabel: { fontSize: 11, color: R.dim },
   timerBig: { fontSize: 30, fontWeight: '700', color: R.bright, fontVariant: ['tabular-nums'] },
   frameStat: { fontSize: 13, fontWeight: '600', color: R.primary, marginTop: 2, fontVariant: ['tabular-nums'] },
-  progressTrack: {
-    height: 6,
-    borderRadius: 0,
-    backgroundColor: R.surfaceRaised,
-    overflow: 'hidden',
-  },
-  progressFill: { height: '100%', backgroundColor: R.bright },
+
   alignStat: { fontSize: 11, color: R.dim, fontVariant: ['tabular-nums'] },
   shakeBanner: {
     flexDirection: 'row',

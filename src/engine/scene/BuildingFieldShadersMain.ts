@@ -483,7 +483,9 @@ void main() {
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float ndlMoon = max(0.0, dot(n, moon)) * cloudT;
-  if (ndlMoon > 0.0 && shadowVis > 0.001 && uMoonAltRad > 0.002 && uSunAltRad < 0.08 && dot(uMoonRadiance, vec3(1.0)) > 1e-4) {
+  float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
+  float moonShare = moonLum / max(max(dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722)), dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722))) + moonLum, 1e-6);
+  if (ndlMoon > 0.0 && shadowVis > 0.001 && uMoonAltRad > 0.002 && moonShare > 0.005) {
     ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad, shadowVis);
   }
   float sunUp = max(0.0, sin(uSunAltRad));

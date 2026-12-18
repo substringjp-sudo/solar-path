@@ -238,9 +238,12 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       mediump float fUnder = mix(0.52, 0.90, exp(-min(tauV * dens * 0.35, 2.5)));
       mediump vec3 fSunTerm = fSunE * sunLit * mix(0.022, ph, clamp(fMs * fBacklit * fBackT, 0.0, 1.0)) * (1.0 - clamp(uCloudAirShade, 0.0, 1.0));
       mediump vec3 fSkyTerm = fSkyE * (RECIPROCAL_PI4 * fUnder * uSkyLightScale);
+      mediump vec3 fMoonTerm = uMoonIrrRatio > 1e-9 && muMoon > -0.08
+        ? (moonIrrBase * (moonPhaseW * fMs * (1.0 - clamp(uCloudAirShade, 0.0, 1.0))) + moonSkyIrr * (RECIPROCAL_PI4 * fUnder * uSkyLightScale))
+        : vec3(0.0);
       mediump float fCityW = dot(uCityUp, vec3(1.0)) > 1e-6 ? sampleCityLight(planeM) : 0.0;
       mediump float fCityFade = exp(-max(hHitKm - 1.0, 0.0) / 4.5);
-      mediump vec3 cloudLit = (fSunTerm + fSkyTerm) * (0.72 + 0.28 * fMs) + uCityUp * (fCityW * 0.28 * fCityFade) + uNightCloudAmb * 0.55;
+      mediump vec3 cloudLit = (fSunTerm + fSkyTerm + fMoonTerm) * (0.72 + 0.28 * fMs) + uCityUp * (fCityW * 0.28 * fCityFade) + uNightCloudAmb * 0.55;
       farRgb = mix(farRgb, cloudLit, farA);
       farAccA = 1.0 - (1.0 - farAccA) * (1.0 - farA);
       if (farFirstHit <= 0.0 || d < farFirstHit) {

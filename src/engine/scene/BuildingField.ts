@@ -534,7 +534,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
 
   const syncVisibility = () => {
     const eyeH = Number(uniforms.uEyeHeightM?.value ?? 1.6);
-    const sunAltDeg = Number(uniforms.uSunAltDeg?.value ?? 30);
     const show = enabled && hasData;
     mesh.visible = show;
     distMesh.visible = show;
@@ -546,7 +545,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     farLightSilhouettes.visible = hasFarLights && eyeH <= 1800;
     farLightSilhouettesLit.visible = farLightSilhouettes.visible;
     farLightShadowsLit.visible = farLightSilhouettes.visible;
-    farRoadMesh.visible = hasFarRoads && eyeH <= 1800 && sunAltDeg >= -5.5;
+    farRoadMesh.visible = hasFarRoads && eyeH <= 1800;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
   };

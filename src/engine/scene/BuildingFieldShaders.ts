@@ -212,12 +212,11 @@ void main() {
  */
 export const FAR_ROAD_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
 attribute vec3 aRoadOffset;
-uniform float uSunAltDeg;
 varying float vRoadSide;
 void main() {
   vec2 gCenter = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(gCenter), 0.1);
-  if (d < 820.0 || d > 26500.0 || uSunAltDeg < -5.5) {
+  if (d < 820.0 || d > 26500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vDistM = 0.0;
     vRoadSide = 0.0;
@@ -252,7 +251,8 @@ uniform float uExposure;
 uniform float uSaturation;
 uniform float uSunAltDeg;
 void main() {
-  float dayVis = smoothstep(-5.0, 1.5, uSunAltDeg);
+  float surfLum = dot(uSurfaceIrr * uExposure, vec3(0.2126, 0.7152, 0.0722));
+  float dayVis = smoothstep(0.015, 0.14, surfLum);
   if (dayVis <= 0.005 || vDistM < 820.0 || vDistM > 26500.0) discard;
   float absS = abs(vRoadSide);
   float edgeA = 1.0 - smoothstep(0.82, 1.0, absS);

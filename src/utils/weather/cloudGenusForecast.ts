@@ -38,6 +38,8 @@ export interface GenusForecastInput {
   weatherCode?: number | null;
   /** 낮인가(해 고도 > 0) */
   isDay?: boolean;
+  /** 연속 낮 가중치(0..1, 박명 구간 부드러운 전환용 — 있으면 isDay보다 우선) */
+  dayWeight?: number;
 }
 
 export interface GenusForecast {
@@ -129,7 +131,7 @@ export function classifyGenus(x: GenusForecastInput, T = GENUS_THRESHOLDS): Genu
       low = 'ns'; why.push(`ns: 강수 ${precip.toFixed(1)}mm·저층 ${x.low}%`);
     } else if (baseAglKm != null && baseAglKm <= T.stBaseKm && x.low >= T.stCover && (!weakConv || x.low >= T.stOvercast)) {
       low = 'st'; why.push(`st: 밑면 ${baseAglKm.toFixed(2)}km`);
-    } else if (weakConv && x.isDay !== false && x.low < T.cuCover) {
+    } else if (weakConv && (x.dayWeight ?? (x.isDay === false ? 0 : 1)) > 0.5 && x.low < T.cuCover) {
       low = thickKm != null && thickKm >= T.cgThickKm && ((cape != null && cape >= T.cgCape) || (li != null && li <= T.cgLi)) ? 'cg' : 'cu';
       why.push(`${low}: 대류 두께 ${thickKm?.toFixed(1) ?? '?'}km`);
     } else {

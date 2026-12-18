@@ -217,13 +217,19 @@ const windsOf = (obs: CloudData): Record<'low' | 'mid' | 'high', Wind> => {
   return { low: { u: f(obs.windULow), v: f(obs.windVLow) }, mid: { u: f(obs.windUMid), v: f(obs.windVMid) }, high: { u: f(obs.windUHigh), v: f(obs.windVHigh) } };
 };
 
-/** 습한 밤 저층 "맑음" 관측은 낮은 층운·안개를 놓칠 수 있어 무게를 줄입니다. */
-const lowClearTrust = (obsPct: number, bgPct: number, night: boolean, rh?: number) => (night && (rh ?? 0) >= 85 && obsPct < bgPct ? 0.25 : 1);
+/** 습한 밤 저층 "맑음" 관측은 낮은 층운·안개를 놓칠 수 있어 무게를 연속적으로 줄입니다. */
+const lowClearTrust = (obsPct: number, bgPct: number, night: boolean | number, rh?: number) => {
+  const nightW = typeof night === 'number' ? clamp(night, 0, 1) : (night ? 1 : 0);
+  if (nightW <= 0 || obsPct >= bgPct) return 1;
+  const rhW = smoothstep(78, 90, rh ?? 0);
+  const clearW = smoothstep(0, 15, bgPct - obsPct);
+  return 1 - 0.75 * nightW * rhW * clearW;
+};
 
 export interface SatObserverTerms { low: ObsTerm[]; mid: ObsTerm[]; high: ObsTerm[] }
 
 /** 관측점(반경 15 km) 위성 관측 항 — assimilateObserverWeather 의 extraTerms 로 넘깁니다. */
-export function satObserverTerms(g: SatCloudGrid, obs: CloudData, groundM: number, sceneMs: number, night: boolean): SatObserverTerms | null {
+export function satObserverTerms(g: SatCloudGrid, obs: CloudData, groundM: number, sceneMs: number, night: boolean | number): SatObserverTerms | null {
   const w = satTimeWeight(sceneMs, g.timeMs);
   if (w < 0.05) return null;
   const ctx = satContext(g, obs, groundM);
@@ -241,7 +247,7 @@ export function satObserverTerms(g: SatCloudGrid, obs: CloudData, groundM: numbe
 }
 
 /** 거시 고리 점마다 위성 관측으로 운량을 동화합니다(METAR 고리 동화 뒤, 관측점 정박 앞). 표본 반경은 거리에 따라 8~36 km. */
-export function assimilateSatRing(ring: MacroRing, g: SatCloudGrid, obs: CloudData, groundM: number, knotMs: number, night: boolean): { ring: MacroRing; used: number } {
+export function assimilateSatRing(ring: MacroRing, g: SatCloudGrid, obs: CloudData, groundM: number, knotMs: number, night: boolean | number): { ring: MacroRing; used: number } {
   const w = satTimeWeight(knotMs, g.timeMs);
   const ctx = w >= 0.05 ? satContext(g, obs, groundM) : null;
   if (!ctx) return { ring, used: 0 };

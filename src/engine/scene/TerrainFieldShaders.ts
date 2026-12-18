@@ -321,7 +321,7 @@ void main() {
     hzSun = terrainHorizonAngle(g0, h0, sunDir2D);
   }
   float hzMoon = -0.10;
-  if (uSunAltRad < 0.08 && uMoonAltRad > 0.0 && length(uMoonRadiance) > 1e-4) {
+  if (uMoonAltRad > 0.0 && length(uMoonRadiance) > 1e-4) {
     vec2 moonDir2D = vec2(sin(uMoonAzRad), -cos(uMoonAzRad));
     hzMoon = terrainHorizonAngle(g0, h0, moonDir2D);
   }
@@ -388,7 +388,7 @@ void main() {
     hzSun = bakeBldHorizon(vUv, g0, hGround0, hasDem0, sunDir2D);
   }
   float hzMoon = -0.05;
-  if (uSunAltRad < 0.08 && uMoonAltRad > 0.002 && length(uMoonRadiance) > 1e-4) {
+  if (uMoonAltRad > 0.002 && length(uMoonRadiance) > 1e-4) {
     vec2 moonDir2D = vec2(sin(uMoonAzRad), -cos(uMoonAzRad));
     hzMoon = bakeBldHorizon(vUv, g0, hGround0, hasDem0, moonDir2D);
   }

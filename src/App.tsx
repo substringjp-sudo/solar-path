@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView, StatusBar, Animated, Platform, Modal, ScrollView, Image, Dimensions, Linking, AppState } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView, StatusBar, Animated, Platform, Modal, ScrollView, Linking, AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { MapPin, Star, Trash2, X } from './components/ui/icons';
 import * as SplashScreen from 'expo-splash-screen';
@@ -27,6 +27,7 @@ import { startPerfWatch } from './utils/perf/perfWatch';
 import { springTo, timeTo } from './theme/motion';
 import { motion } from './theme/tokens';
 import { StartupLastFrameOverlay, useStartupLastFrameUri } from './components/StartupLastFrameOverlay';
+import { StartupLoadingOverlay, STARTUP_LOAD_IMAGES } from './components/StartupLoadingOverlay';
 import { makeStyles, useThemeColors, ForceScheme } from './theme/useTheme';
 import { LAYER } from './theme/layers';
 
@@ -40,53 +41,9 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const AnimatedSafeAreaView = Animated.createAnimatedComponent(SafeAreaView);
 
-// 로딩 화면 순회용 대표 노을 사진 목록 (EXIF 제거본)
-const LOAD_IMAGES = [
-  {
-    source: require('../assets/photos_clean/20251019_174521.jpg'),
-    location: {
-      ko: '서울특별시, 대한민국',
-      en: 'Seoul, South Korea'
-    },
-    sunX: 0.5
-  },
-  {
-    source: require('../assets/photos_clean/20220130_174222.jpg'),
-    location: {
-      ko: '홍성군, 대한민국',
-      en: 'Hongseong, South Korea'
-    },
-    sunX: 0.5
-  },
-  {
-    source: require('../assets/photos_clean/20221014_174506.jpg'),
-    location: {
-      ko: '평창군 미탄면, 대한민국',
-      en: 'Mitan, South Korea'
-    },
-    sunX: 0.5
-  },
-  {
-    source: require('../assets/photos_clean/20240516_192636.jpg'),
-    location: {
-      ko: '수사미초, 일본',
-      en: 'Susami, Japan'
-    },
-    sunX: 0.5
-  },
-  {
-    source: require('../assets/photos_clean/20191209_065429.jpg'),
-    location: {
-      ko: '방콕, 태국',
-      en: 'Bangkok, Thailand'
-    },
-    sunX: 0.5
-  }
-];
 
 function AppContent() {
   const color = useThemeColors(); const styles = useStyles();
-  const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
   const language = useCelestialStore(s => s.language);
   const preloadInitialData = useCelestialStore(s => s.preloadInitialData);
   const setTeleportTarget = useCelestialStore(s => s.setTeleportTarget);
@@ -298,7 +255,7 @@ function AppContent() {
   }, [startupLocationSettled]);
 
   // 앱 세션별 랜덤 로딩 이미지 지정
-  const randomImageRef = React.useRef(LOAD_IMAGES[Math.floor(Math.random() * LOAD_IMAGES.length)]);
+  const randomImageRef = React.useRef(STARTUP_LOAD_IMAGES[Math.floor(Math.random() * STARTUP_LOAD_IMAGES.length)]);
   const [cameraViewMode, setCameraViewMode] = React.useState<CameraViewMode>('camera');
 
   useEffect(() => {
@@ -317,12 +274,6 @@ function AppContent() {
     return null;
   }
 
-  const imageAspect = 4 / 3;
-  const scaledWidth = screenHeight * imageAspect;
-  const sunX = randomImageRef.current.sunX ?? 0.5;
-  const sunPositionInImage = scaledWidth * sunX;
-  let leftOffset = (screenWidth / 2) - sunPositionInImage;
-  leftOffset = Math.max(screenWidth - scaledWidth, Math.min(0, leftOffset));
 
   return (
     <Animated.View style={{ flex: 1, backgroundColor: '#000000' }}>
@@ -498,71 +449,15 @@ function AppContent() {
 
       {!isSplashDismissed && lastFrameUri && <StartupLastFrameOverlay uri={lastFrameUri} opacity={splashFadeAnim} progressVal={progressVal} statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm)} (${Math.round(loading.pct * 100)}%)`} pointerEvents={splashReady ? 'none' : 'auto'} />}
       {!isSplashDismissed && !lastFrameUri && (
-        <Animated.View
-          style={[
-            styles.loadingContainer,
-            {
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              zIndex: LAYER.startup,
-              opacity: splashFadeAnim,
-            },
-          ]}
+        <StartupLoadingOverlay
+          image={randomImageRef.current}
+          opacity={splashFadeAnim}
+          contentFade={contentFade}
+          progressVal={progressVal}
+          statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm)} (${Math.round(loading.pct * 100)}%)`}
+          language={language}
           pointerEvents={splashReady ? 'none' : 'auto'}
-        >
-          <StatusBar translucent backgroundColor="transparent" barStyle="light-content" />
-          <Image
-            source={randomImageRef.current.source}
-            style={{
-              position: 'absolute',
-              width: scaledWidth,
-              height: screenHeight,
-              left: leftOffset,
-              top: 0,
-            }}
-            resizeMode="cover"
-          />
-
-          <View style={styles.paperOverlay} />
-
-          <SafeAreaView style={styles.loadingOverlay}>
-            <Animated.View style={[styles.loadingHeader, { opacity: contentFade }]}>
-              <Text style={styles.appNameText}>ForeScape</Text>
-              <Text style={styles.appSubtitleText}>The Solar & Sunset Tracker</Text>
-            </Animated.View>
-
-            <Animated.View style={[styles.loadingFooter, { opacity: contentFade }]}>
-              <View style={styles.glassContainer}>
-                <View style={styles.progressBarBg}>
-                  <Animated.View
-                    style={[
-                      styles.progressBarFill,
-                      {
-                        width: progressVal.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: ['0%', '100%'],
-                        }),
-                      },
-                    ]}
-                  />
-                </View>
-                <Text style={styles.preloadStatusText}>
-                  {`${loadingStageLabel(loading.stage, language, loading.vol.prewarm)} (${Math.round(loading.pct * 100)}%)`}
-                </Text>
-
-                <Text style={styles.capturedText}>
-                  {L3(language,
-                    `${randomImageRef.current.location.ko}에서 촬영된 노을`,
-                    `Sunset captured in ${randomImageRef.current.location.en}`,
-                    `${randomImageRef.current.location.en}で撮影された夕焼け`)}
-                </Text>
-              </View>
-            </Animated.View>
-          </SafeAreaView>
-        </Animated.View>
+        />
       )}
     </Animated.View>
   );
@@ -729,96 +624,5 @@ const useStyles = makeStyles((color) => ({
   },
   closeBtn: {
     padding: 4,
-  },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: color.bg,
-  },
-  loadingOverlay: {
-    flex: 1,
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 64,
-  },
-  loadingHeader: {
-    alignItems: 'center',
-    marginTop: 40,
-  },
-  appNameText: {
-    color: color.text,
-    fontSize: 32,
-    fontWeight: '800',
-    letterSpacing: 4,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    textShadowColor: color.accentLine,
-    textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 12,
-  },
-  appSubtitleText: {
-    color: color.accent,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 2.5,
-    marginTop: 8,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    opacity: 0.9,
-    textTransform: 'uppercase',
-  },
-  loadingFooter: {
-    alignItems: 'center',
-    width: '100%',
-    paddingHorizontal: 40,
-    marginBottom: 40,
-  },
-  glassContainer: {
-    width: '100%',
-    backgroundColor: 'rgba(9, 13, 24, 0.88)',
-    borderRadius: 0,
-    borderWidth: 1,
-    borderColor: color.borderStrong,
-    paddingVertical: 16,
-    paddingHorizontal: 18,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-  progressBarBg: {
-    width: '100%',
-    height: 4,
-    backgroundColor: color.border,
-    borderRadius: 0,
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: color.accent,
-    borderRadius: 0,
-    shadowColor: '#38BDF8',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  preloadStatusText: {
-    color: color.textDim,
-    fontSize: 11,
-    fontWeight: '700',
-    marginTop: 14,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    letterSpacing: 0.5,
-  },
-  paperOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'transparent',
-  },
-  capturedText: {
-    color: 'rgba(255, 255, 255, 0.75)',
-    fontSize: 11,
-    fontWeight: '500',
-    marginTop: 8,
-    letterSpacing: 0.5,
   },
 }));

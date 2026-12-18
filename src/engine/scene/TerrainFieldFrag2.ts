@@ -311,11 +311,11 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float ndlMoonDot = dot(n, moon);
   float ndlMoonRaw = max(0.0, ndlMoonDot);
   if (useBakedShade) {
-    if (shadowDirectVis > 0.001 && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+    if (shadowDirectVis > 0.001 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
       float hzMoon = -0.10 + (bakedHzSample.b + bakedHzSample.a) * 0.60;
       moonShade = smoothstep(uMoonAltRad - 0.00463, uMoonAltRad + 0.00463, hzMoon);
     }
-  } else if (shadowDirectVis > 0.001 && uShadow > 0.5 && uDemValid > 0.5 && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+  } else if (shadowDirectVis > 0.001 && uShadow > 0.5 && uDemValid > 0.5 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
     vec2 moonHoriz = vec2(moon.x, moon.z);
     float ml = length(moonHoriz);
     if (ml > 1e-4) {
@@ -324,7 +324,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
     }
   }
   moonShade *= 1.0 - 0.85 * paveAny;
-  if (hasBldShade && uSunAltRad < 0.08 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+  if (hasBldShade && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
     float hzBldMoon = -0.05 + (bldHzSample.b + bldHzSample.a) * 0.80;
     float bldMoonShade = smoothstep(uMoonAltRad - 0.008, uMoonAltRad + 0.008, hzBldMoon) * bldEdgeFade;
     moonShade = max(moonShade, bldMoonShade);
