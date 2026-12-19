@@ -656,7 +656,7 @@ export function useSky3D4(c: C4) {
 export type C5 = C4 & ReturnType<typeof useSky3D4>;
 
 export function useSky3D5(c: C5) {
-  const { isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, zoomProgressRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
+  const { isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, obliqueAnchorRef, zoomProgressRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
   const sceneW = fullScreen ? width : SCENE_WIDTH;
   const sceneH = fullScreen ? height : SCENE_HEIGHT;
 
@@ -746,12 +746,12 @@ export function useSky3D5(c: C5) {
     cancelSettle();
     const now = Date.now();
     lastViewMoveMsRef.current = now;
+    const p = progressForGlobe(v), prevC = mapCenterRef.current;
+    if (p >= P_GLOBE_FADE_START && Math.abs(p - zoomProgressRef.current) < 0.005 && (Math.abs(v.latitude - prevC.latitude) > 0.05 || Math.abs(v.longitude - prevC.longitude) > 0.05)) obliqueAnchorRef.current = null;
     mapCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
-    const p = progressForGlobe(v);
     const inDeepSpace = zoomProgressRef.current >= P_GLOBE_FADE_END + 0.02 && p >= P_GLOBE_FADE_END + 0.02;
     if (inDeepSpace && Math.abs(p - zoomProgressRef.current) < 0.025) {
-      // 우주 모드에서 단순 회전 중에는 SkyScene3D 상태 리렌더를 건너뛰고 진행도 ref만 동기화
-      zoomProgressRef.current = p;
+      obliqueAnchorRef.current = null; zoomProgressRef.current = p;
     } else {
       applyZoomProgress(p, { keepCenter: true });
     }

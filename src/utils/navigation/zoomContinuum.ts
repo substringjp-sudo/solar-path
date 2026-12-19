@@ -192,6 +192,52 @@ export const bridgeStraightenFactor = (lonDelta: number, latDeg: number, aspect:
 export const bridgeTargetTiltForLonDelta = (lonDelta: number, latDeg: number, aspect: number): number =>
   HANDOFF_TILT_DEG * (1 - bridgeStraightenFactor(lonDelta, latDeg, aspect));
 
+export interface ObliqueSpaceAnchor {
+  latitude: number;
+  longitude: number;
+  tiltDeg: number;
+  yawDeg: number;
+}
+
+/** 위성에서 비스듬히 보던 기울기(tiltDeg)를 우주 구면에서도 유지할 수직점 대원 이격 각거리(°). */
+export const obliqueSpaceNadirOffsetDeg = (lonDelta: number, tiltDeg: number): number => {
+  const maxAlpha = Math.min(62, Math.max(0, tiltDeg));
+  if (maxAlpha < 2 || lonDelta <= 12) return 0;
+  return Math.min(maxAlpha * logBand(lonDelta, 12, 110), lonDelta * 0.48);
+};
+
+/** 시선 반대 방위(yawDeg + 180°)로 대원 각거리만큼 밀어 우주 지구본 수직점(중심 위경도)을 계산합니다. */
+export const obliqueSpaceNadirCenter = (
+  anchor: ObliqueSpaceAnchor,
+  lonDelta: number,
+): { latitude: number; longitude: number } => {
+  const alphaDeg = obliqueSpaceNadirOffsetDeg(lonDelta, anchor.tiltDeg);
+  if (alphaDeg < 1e-4) return { latitude: anchor.latitude, longitude: anchor.longitude };
+  const lat1 = anchor.latitude * RAD, lon1 = anchor.longitude * RAD;
+  const brng = (anchor.yawDeg + 180) * RAD, d = alphaDeg * RAD;
+  const sinLat2 = Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(brng);
+  const lat2 = Math.asin(Math.max(-1, Math.min(1, sinLat2)));
+  const lon2 = lon1 + Math.atan2(Math.sin(brng) * Math.sin(d) * Math.cos(lat1), Math.cos(d) - Math.sin(lat1) * sinLat2);
+  return { latitude: Math.max(-85, Math.min(85, lat2 / RAD)), longitude: wrap180(lon2 / RAD) };
+};
+
+/** 위성 틸트·방위 앵커를 기록하고 우주 구면 상승 시 수직점(중심 위경도)을 자동으로 조정합니다. */
+export const resolveObliqueSpaceCenter = (
+  p: number,
+  lonDelta: number,
+  center: { latitude: number; longitude: number },
+  anchorRef: { current: ObliqueSpaceAnchor | null },
+  bridgePose?: { lat: number; lon: number; tiltDeg: number; yawDeg: number } | null,
+): { latitude: number; longitude: number } => {
+  if (p < P_BRIDGE_STRAIGHTEN_START) {
+    anchorRef.current = bridgePose
+      ? { latitude: bridgePose.lat, longitude: bridgePose.lon, tiltDeg: bridgePose.tiltDeg, yawDeg: bridgePose.yawDeg }
+      : { latitude: center.latitude, longitude: center.longitude, tiltDeg: HANDOFF_TILT_DEG, yawDeg: 0 };
+    return center;
+  }
+  return p >= P_GLOBE_FADE_START && anchorRef.current ? obliqueSpaceNadirCenter(anchorRef.current, lonDelta) : center;
+};
+
 /** 위성 브릿지 층 불투명도 — 3D 위로 겹쳐 오릅니다(1.30 → 1.38). */
 export const bridgeOpacityForProgress = (p: number) => smoothstep((p - P_FADE_START) / (P_HANDOFF - P_FADE_START));
 /** 지구본 층 불투명도 — 위성 브릿지 위로 겹쳐 오릅니다(1.92 → 2.12). */

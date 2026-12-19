@@ -221,13 +221,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     setView: ({ radius, center, morph: m, fovZoom: fz }) => {
       if (m !== undefined && Number.isFinite(m)) live.current.morph = clampMorph(m);
       if (fz !== undefined && Number.isFinite(fz)) live.current.fovZoom = Math.max(0.5, Math.min(3.0, fz));
-      if (!live.current.selfDriving) {
-        if (radius !== undefined && Number.isFinite(radius)) {
-          live.current.scale = Math.max(live.current.minRadius, Math.min(live.current.maxRadius, radius));
-        }
-        if (center) {
-          live.current.rotate = [-center.longitude, -Math.max(-89, Math.min(89, center.latitude))];
-        }
+      if (!live.current.selfDriving && radius !== undefined && Number.isFinite(radius)) {
+        live.current.scale = Math.max(live.current.minRadius, Math.min(live.current.maxRadius, radius));
+      }
+      if (center && (!live.current.selfDriving || initialPinchDist.current !== null)) {
+        live.current.rotate = [-center.longitude, -Math.max(-89, Math.min(89, center.latitude))];
       }
       if (live.current.visible) {
         movingRef.current = true;

@@ -10,14 +10,19 @@
  * 위에서 단 1회의 fullscreen pass(< 0.5 ms)로 4개 RGBA 채널(저·중·상·모루 층)의 주기적 타일 구름 밀도장을
  * GPU 에서 직접 합성합니다:
  * - **CPU→GPU 텍스처 업로드 0회**
- * - **`readPixels` 0회** (거시 운량 문턱표 `macroThresholdTable` 은 정규 CDF 분포에서 해석적 역변환으로 `< 0.01 ms` 계산)
+ * - **`readPixels` 0회** (거시 운량 문턱표 `macroThresholdTable` 은 균등 순위 분포에서 해석적 역변환으로 `< 0.01 ms` 계산)
+ * - **덮인 넓이 = 목표 운량(정확)**: 원시장을 64×64 로 먼저 그리고(raw 패스), 그 타일 자신의 누적분포를
+ *   128칸 표로 GPU 에서 세어(CDF 패스) 순위로 바꿉니다. 예전의 종별 추정 평균·표준편차 정규화는
+ *   권운 운량 0.5 → 실제 11%, 0.7 → 44% 처럼 크게 어긋났습니다(2026-12-19 측정). 표가 없으면 예전 근사로 대체.
  * - **구름 패스 추가 샘플러 0개** (기존 `tWeather` / `localWeatherTexture` 슬롯 그대로 바인딩)
  * - **모든 11종 구름(cu·cg·cb·cbanvil·sc·ac·ci·st·as·ns·cs) + 기본 fBm** 의 엄밀한 1-주기 무이음매(tileable) 합성
  */
 import {
+  ClampToEdgeWrapping,
   LinearFilter,
   LinearMipMapLinearFilter,
   Mesh,
+  NearestFilter,
   NoColorSpace,
   OrthographicCamera,
   PlaneGeometry,
@@ -73,6 +78,11 @@ uniform vec4 uDPow;       // 활성 밀도 지수 (domePow / densPow)
 uniform vec4 uVeil;       // 권운/층운 베일 혼합 비중 [0..1]
 uniform vec4 uTurb;       // 대기 불안정·시어 기반 난류 강도 [0..1]
 uniform vec4 uWaveCoh;    // 안정·적정 시어 기반 국지 파상운 정렬도 [0..1]
+
+#ifndef RAW_PASS
+uniform sampler2D uCdf;   // 채널별 원시장 누적분포표(128칸, x = 원시값)
+uniform float uUseCdf;    // 1 = 타일 실측 누적분포, 0 = 예전 정규 근사
+#endif
 
 const float TAU = 6.28318530718;
 
@@ -171,7 +181,7 @@ float directionalWaveP(vec2 uv, vec2 dir, float freq, float phase) {
   return 0.5 + 0.5 * sin(TAU * dot(uv, k) + phase);
 }
 
-float evalChannel(vec2 uv, float cover, int gType, float seed, vec2 windDir, float scale, float dPow, float veil, float turb, float waveCoh) {
+float evalChannel(vec2 uv, float cover, int gType, float seed, vec2 windDir, float scale, float dPow, float veil, float turb, float waveCoh, vec4 lane) {
   if (cover <= 0.001) return 0.0;
 
   vec2 wPerp = vec2(-windDir.y, windDir.x);
@@ -307,20 +317,43 @@ float evalChannel(vec2 uv, float cover, int gType, float seed, vec2 windDir, flo
     stdV = 0.112;
   }
 
-  // 정규 CDF 변환으로 타일 전체 면적이 Uniform(0,1) 순위를 따르게 교정
-  float u = clamp(normalCdf((raw - meanV) / max(stdV, 0.05)), 0.0, 1.0);
+#ifdef RAW_PASS
+  return clamp(raw, 0.0, 1.0);
+#else
+  // 순위 변환: 이 타일 원시장의 실측 누적분포로 덮인 넓이가 정확히 cover 가 되게 한다
+  float u = uUseCdf > 0.5
+    ? dot(texture2D(uCdf, vec2((clamp(raw, 0.0, 1.0) * 127.0 + 0.5) / 128.0, 0.5)), lane)
+    : clamp(normalCdf((raw - meanV) / max(stdV, 0.05)), 0.0, 1.0);
   float thr = 1.0 - clamp(cover, 0.0, 1.0);
   if (u <= thr) return 0.0;
   float t = clamp((u - thr) / max(cover, 1e-4), 0.0, 1.0);
   return pow(t, max(0.15, dPow));
+#endif
 }
 
 void main() {
-  float r = evalChannel(vUv, uCover.x, int(uGenusType.x + 0.5), uSeed.x, vec2(uWindCos.x, uWindSin.x), uScale.x, uDPow.x, uVeil.x, uTurb.x, uWaveCoh.x);
-  float g = evalChannel(vUv, uCover.y, int(uGenusType.y + 0.5), uSeed.y, vec2(uWindCos.y, uWindSin.y), uScale.y, uDPow.y, uVeil.y, uTurb.y, uWaveCoh.y);
-  float b = evalChannel(vUv, uCover.z, int(uGenusType.z + 0.5), uSeed.z, vec2(uWindCos.z, uWindSin.z), uScale.z, uDPow.z, uVeil.z, uTurb.z, uWaveCoh.z);
-  float a = evalChannel(vUv, uCover.w, int(uGenusType.w + 0.5), uSeed.w, vec2(uWindCos.w, uWindSin.w), uScale.w, uDPow.w, uVeil.w, uTurb.w, uWaveCoh.w);
+  float r = evalChannel(vUv, uCover.x, int(uGenusType.x + 0.5), uSeed.x, vec2(uWindCos.x, uWindSin.x), uScale.x, uDPow.x, uVeil.x, uTurb.x, uWaveCoh.x, vec4(1.0, 0.0, 0.0, 0.0));
+  float g = evalChannel(vUv, uCover.y, int(uGenusType.y + 0.5), uSeed.y, vec2(uWindCos.y, uWindSin.y), uScale.y, uDPow.y, uVeil.y, uTurb.y, uWaveCoh.y, vec4(0.0, 1.0, 0.0, 0.0));
+  float b = evalChannel(vUv, uCover.z, int(uGenusType.z + 0.5), uSeed.z, vec2(uWindCos.z, uWindSin.z), uScale.z, uDPow.z, uVeil.z, uTurb.z, uWaveCoh.z, vec4(0.0, 0.0, 1.0, 0.0));
+  float a = evalChannel(vUv, uCover.w, int(uGenusType.w + 0.5), uSeed.w, vec2(uWindCos.w, uWindSin.w), uScale.w, uDPow.w, uVeil.w, uTurb.w, uWaveCoh.w, vec4(0.0, 0.0, 0.0, 1.0));
   gl_FragColor = vec4(r, g, b, a);
+}
+`;
+
+// 누적분포 패스: 칸 i(원시값 i/127) 이하인 raw 표본(64×64)의 비율을 4채널 동시에 센다
+const WEATHER_CDF_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uRaw;
+void main() {
+  float v = floor(vUv.x * 128.0) / 127.0 + 0.5 / 255.0;
+  vec4 cnt = vec4(0.0);
+  for (int i = 0; i < 4096; i++) {
+    float fi = float(i);
+    vec2 xy = vec2(mod(fi, 64.0), floor(fi / 64.0));
+    cnt += step(texture2D(uRaw, (xy + 0.5) / 64.0), vec4(v));
+  }
+  gl_FragColor = cnt / 4096.0;
 }
 `;
 
@@ -393,6 +426,11 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
   let tileCam: OrthographicCamera | null = null;
   let tileMat: ShaderMaterial | null = null;
   let tileQuad: Mesh | null = null;
+  let rawRt: WebGLRenderTarget | null = null;
+  let cdfRt: WebGLRenderTarget | null = null;
+  let rawMat: ShaderMaterial | null = null;
+  let cdfMat: ShaderMaterial | null = null;
+  const uUseCdf = { value: 0 };
 
   const uCover = new Vector4();
   const uGenusType = new Vector4();
@@ -437,8 +475,29 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
         uVeil: { value: uVeil },
         uTurb: { value: uTurb },
         uWaveCoh: { value: uWaveCoh },
+        uCdf: { value: null },
+        uUseCdf,
       },
     });
+    try {
+      const small = { format: RGBAFormat, type: UnsignedByteType, depthBuffer: false, stencilBuffer: false, generateMipmaps: false, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping };
+      rawRt = new WebGLRenderTarget(64, 64, { ...small, minFilter: NearestFilter, magFilter: NearestFilter });
+      cdfRt = new WebGLRenderTarget(128, 1, { ...small, minFilter: LinearFilter, magFilter: LinearFilter });
+      rawRt.texture.colorSpace = NoColorSpace;
+      cdfRt.texture.colorSpace = NoColorSpace;
+      rawMat = new ShaderMaterial({
+        vertexShader: WEATHER_TILE_VERT, fragmentShader: WEATHER_TILE_FRAG, defines: { RAW_PASS: 1 },
+        depthTest: false, depthWrite: false, uniforms: tileMat.uniforms,
+      });
+      cdfMat = new ShaderMaterial({
+        vertexShader: WEATHER_TILE_VERT, fragmentShader: WEATHER_CDF_FRAG,
+        depthTest: false, depthWrite: false, uniforms: { uRaw: { value: rawRt.texture } },
+      });
+      tileMat.uniforms.uCdf.value = cdfRt.texture;
+      uUseCdf.value = 1;
+    } catch {
+      uUseCdf.value = 0;
+    }
     tileQuad = new Mesh(new PlaneGeometry(2, 2), tileMat);
     tileQuad.frustumCulled = false;
     tileScene.add(tileQuad);
@@ -505,6 +564,15 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
       const prevTarget = renderer.getRenderTarget();
       const prevAutoClear = renderer.autoClear;
       renderer.autoClear = false;
+      if (uUseCdf.value > 0.5 && rawRt && cdfRt && rawMat && cdfMat && tileQuad) {
+        tileQuad.material = rawMat;
+        renderer.setRenderTarget(rawRt);
+        renderer.render(tileScene, tileCam);
+        tileQuad.material = cdfMat;
+        renderer.setRenderTarget(cdfRt);
+        renderer.render(tileScene, tileCam);
+        tileQuad.material = tileMat;
+      }
       renderer.setRenderTarget(rt);
       renderer.render(tileScene, tileCam);
       renderer.setRenderTarget(prevTarget);
@@ -517,6 +585,10 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
       active = false;
       lastKey = null;
       rt?.dispose();
+      rawRt?.dispose();
+      cdfRt?.dispose();
+      rawMat?.dispose();
+      cdfMat?.dispose();
       tileQuad?.geometry.dispose();
       tileMat?.dispose();
       rt = null;

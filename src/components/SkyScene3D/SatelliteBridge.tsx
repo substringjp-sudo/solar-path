@@ -22,6 +22,7 @@ import { useSatelliteBridgeGestures, type BridgeGestureView } from './useSatelli
 export interface SatelliteBridgeHandle {
   setView: (v: { lat: number; lon: number; lonDelta: number; width: number; qualityCap?: number }) => void;
   setDialView?: (patch: { tiltDeg?: number; yawDeg?: number; fovZoom?: number; exagScale?: number }) => void;
+  getPose?: () => BridgeGestureView;
 }
 
 interface SatelliteBridgeProps {
@@ -286,9 +287,9 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
         : { lat, lon, lonDelta, yawDeg: 0, tiltDeg: HANDOFF_TILT_DEG * (1 - s) };
       viewRef.current = next;
       sceneRef.current?.setView({ ...next, width: Math.max(1, w || sizeRef.current.w), height: sizeRef.current.h, fovZoom: 1 + (fovZoomRef.current - 1) * (1 - s), exagScale: exagScaleRef.current });
-      syncMarkers();
-      emitTelemetry(false);
+      syncMarkers(); emitTelemetry(false);
     },
+    getPose: () => viewRef.current,
     setDialView: (patch) => {
       stopPoseAnim();
       const cur = viewRef.current;
