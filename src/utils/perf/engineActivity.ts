@@ -5,8 +5,6 @@
  * - GL 렌더 루프에서 이미 계산된 `cpuTotalMs`/`dtMs`를 받아 고부하 프레임(카메라 회전·셰이더·지형/구름 굽기)을
  *   자동 감지하고, 작업이 끝나면 짧은 홀드(480ms) 후 부드럽게 대기 상태로 복귀합니다.
  */
-import { useEffect, useState } from 'react';
-
 export type EngineLoadLevel = 0 | 1 | 2;
 
 const HOLD_MS = 480;
@@ -69,15 +67,14 @@ export function setEngineTaskBusy(tag: string, busy: boolean): void {
   emitIfChanged(Date.now(), true);
 }
 
-export function useEngineActivityLevel(): EngineLoadLevel {
-  const [level, setLevel] = useState<EngineLoadLevel>(() => computeLevel(Date.now()));
-  useEffect(() => {
-    const onChange = (next: EngineLoadLevel) => setLevel(next);
-    listeners.add(onChange);
-    onChange(computeLevel(Date.now()));
-    return () => {
-      listeners.delete(onChange);
-    };
-  }, []);
-  return level;
+export function getEngineActivityLevel(): EngineLoadLevel {
+  return computeLevel(Date.now());
+}
+
+export function subscribeEngineActivity(onChange: (next: EngineLoadLevel) => void): () => void {
+  listeners.add(onChange);
+  onChange(computeLevel(Date.now()));
+  return () => {
+    listeners.delete(onChange);
+  };
 }

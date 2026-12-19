@@ -3,20 +3,20 @@
   "gl": {
    "thumb": [],
    "stats": {
-    "draws": 3785,
-    "clears": 292
+    "draws": 3282,
+    "clears": 226
    },
    "pix": "",
-   "pixMean": 251.333,
+   "pixMean": 250.333,
    "glErr": "",
    "frameErr": "",
    "glFail": ""
   },
-  "html": "16feef0a",
-  "htmlLen": 57881,
-  "store": "8b85bde4",
-  "nodes": 519,
-  "texts": "89d6ad65",
+  "html": "83f81a32",
+  "htmlLen": 62666,
+  "store": "e73a9d1d",
+  "nodes": 565,
+  "texts": "6dfddcce",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -41,20 +41,20 @@
   "gl": {
    "thumb": [],
    "stats": {
-    "draws": 3769,
-    "clears": 289
+    "draws": 3266,
+    "clears": 223
    },
    "pix": "",
-   "pixMean": 102,
+   "pixMean": 217,
    "glErr": "",
    "frameErr": "",
    "glFail": ""
   },
-  "html": "80d70db0",
-  "htmlLen": 57678,
-  "store": "e2f078e2",
-  "nodes": 534,
-  "texts": "1ca65475",
+  "html": "8294de6e",
+  "htmlLen": 62463,
+  "store": "57d79baf",
+  "nodes": 580,
+  "texts": "11dc79a8",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -79,20 +79,20 @@
   "gl": {
    "thumb": [],
    "stats": {
-    "draws": 4763,
-    "clears": 376
+    "draws": 4595,
+    "clears": 350
    },
    "pix": "",
-   "pixMean": 184.667,
+   "pixMean": 209.333,
    "glErr": "",
    "frameErr": "",
    "glFail": ""
   },
-  "html": "787dbc89",
-  "htmlLen": 57353,
-  "store": "8b85bde4",
-  "nodes": 516,
-  "texts": "158eadcd",
+  "html": "fc07c05f",
+  "htmlLen": 62131,
+  "store": "862fbc89",
+  "nodes": 562,
+  "texts": "fff55d70",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -117,20 +117,20 @@
   "gl": {
    "thumb": [],
    "stats": {
-    "draws": 3755,
-    "clears": 282
+    "draws": 3266,
+    "clears": 223
    },
    "pix": "",
-   "pixMean": 163.667,
+   "pixMean": 171,
    "glErr": "",
    "frameErr": "",
    "glFail": ""
   },
-  "html": "dabfe579",
-  "htmlLen": 89113,
-  "store": "647e096d",
-  "nodes": 798,
-  "texts": "71f679a1",
+  "html": "59d12713",
+  "htmlLen": 90677,
+  "store": "9c856c7b",
+  "nodes": 815,
+  "texts": "96d4d3e5",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -155,76 +155,76 @@
   "gl": {
    "thumb": [],
    "stats": {
-    "draws": 3771,
-    "clears": 285
+    "draws": 3282,
+    "clears": 226
    },
    "pix": "",
-   "pixMean": 251.333,
+   "pixMean": 250.333,
    "glErr": "",
    "frameErr": "",
    "glFail": ""
   },
-  "html": "19eb7af6",
-  "htmlLen": 57736,
-  "store": "5bec6d18",
-  "nodes": 519,
-  "texts": "89d6ad65",
+  "html": "b747ad22",
+  "htmlLen": 62521,
+  "store": "b5329d59",
+  "nodes": 565,
+  "texts": "6dfddcce",
   "calls": "",
   "ncalls": 0,
   "probe": {
    "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
-   "renderState0": "30fb3128",
+   "renderState0": "a86ffc27",
    "volReady": "4db211e5",
    "bufMean": "14cd0a2b",
    "eye0": "0c18a321",
    "bldProg": "103b7e7a",
    "horizon": "77074ba4",
    "skyline": "77074ba4",
-   "setView": "58a847fd",
-   "setView2": "cbbb18ad",
-   "clearLens": "cbbb18ad",
+   "setView": "9a61fa46",
+   "setView2": "13970576",
+   "clearLens": "13970576",
    "target": "77074ba4",
    "setEye": "f42ebe58",
    "clearEye": "0c18a321",
-   "afterRenderState": "cbbb18ad"
+   "afterRenderState": "13970576"
   }
  },
  "gl-offline": {
   "gl": {
    "thumb": [],
    "stats": {
-    "draws": 3771,
-    "clears": 285
+    "draws": 3282,
+    "clears": 226
    },
    "pix": "",
-   "pixMean": 251.333,
+   "pixMean": 250.333,
    "glErr": "",
    "frameErr": "",
    "glFail": ""
   },
-  "html": "41acf585",
-  "htmlLen": 57786,
-  "store": "c4442ac0",
-  "nodes": 519,
-  "texts": "89d6ad65",
+  "html": "f8022805",
+  "htmlLen": 62571,
+  "store": "318c10e9",
+  "nodes": 565,
+  "texts": "6dfddcce",
   "calls": "",
   "ncalls": 0,
   "probe": {
    "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
-   "renderState0": "30fb3128",
+   "renderState0": "a86ffc27",
    "volReady": "4db211e5",
    "bufMean": "14cd0a2b",
    "eye0": "0c18a321",
    "bldProg": "103b7e7a",
    "horizon": "77074ba4",
    "skyline": "77074ba4",
-   "setView": "58a847fd",
-   "setView2": "cbbb18ad",
-   "clearLens": "cbbb18ad",
+   "setView": "9a61fa46",
+   "setView2": "13970576",
+   "clearLens": "13970576",
    "target": "77074ba4",
    "setEye": "f42ebe58",
    "clearEye": "0c18a321",
-   "afterRenderState": "cbbb18ad"
+   "afterRenderState": "13970576"
   }
  }
 }

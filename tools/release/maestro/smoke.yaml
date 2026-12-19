@@ -1,0 +1,61 @@
+# ForeScape 핵심 유저 흐름 E2E 스모크 테스트 (Maestro / Firebase Test Lab 공용)
+#
+# 설치 후 로컬 실기기 실행:
+#   curl -Ls "https://get.maestro.mobile.dev" | bash
+#   maestro test tools/release/maestro/smoke.yaml
+appId: com.pplaner.forescape
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "sandbox-master-dial"
+    timeout: 20000
+
+# 1. 메인 시뮬레이션 화면 스냅샷 및 하늘 드래그
+- takeScreenshot: "01_main_sky"
+- swipe:
+    start: "80%,42%"
+    end: "20%,42%"
+    duration: 400
+
+# 2. 시간 다이얼 좌우 스크럽 확인
+- swipe:
+    start: "65%,84%"
+    end: "35%,84%"
+    duration: 450
+- takeScreenshot: "02_time_scrub"
+
+# 3. 다이얼에서 줌 선택 및 최소 줌(0.5x) → 위성으로 버튼 확인
+- tapOn:
+    text: "줌|ZOOM|ズーム"
+    optional: true
+- swipe:
+    start: "20%,84%"
+    end: "90%,84%"
+    duration: 500
+- takeScreenshot: "03_zoom_dial"
+- tapOn:
+    id: "dial-enter-satellite"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: "04_satellite_stage"
+
+# 4. 위성 모드에서 지구본으로 전환 확인
+- tapOn:
+    id: "dial-enter-globe"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: "05_globe_stage"
+
+# 5. 백그라운드 전환 후 복귀(GL 컨텍스트 복구 확인)
+- pressKey: home
+- waitForAnimationToEnd:
+    timeout: 2000
+- launchApp:
+    clearState: false
+- assertVisible:
+    id: "sandbox-master-dial"
+- takeScreenshot: "06_resumed"

@@ -69,6 +69,11 @@ const withRemoveUnusedPermissions = (config) => {
         'tools:node': 'remove'
       }
     });
+    // Remove SYSTEM_ALERT_WINDOW from main manifest — debug/AndroidManifest.xml still provides it for dev builds,
+    // while release APKs/AABs should never request "Draw over other apps" on Google Play.
+    androidManifest.manifest['uses-permission'] = androidManifest.manifest['uses-permission'].filter(
+      (p) => p?.$?.['android:name'] !== 'android.permission.SYSTEM_ALERT_WINDOW',
+    );
     // Remove READ_MEDIA_AUDIO
     androidManifest.manifest['uses-permission'].push({
       $: {
@@ -183,6 +188,7 @@ module.exports = {
       withKotlinJvmTargetFix,
       withRemoveUnusedPermissions,
       withMapShareIntent,
+      "expo-asset",
       "expo-splash-screen",
       "@react-native-community/datetimepicker",
       [

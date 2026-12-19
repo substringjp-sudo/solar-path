@@ -23,7 +23,7 @@ import { ForceScheme, makeStyles } from '../theme/useTheme';
 import { useAdministrativeArea } from '../utils/reverseGeocode';
 import { fmtAz, fmtEl, viewDiffers, type ViewAzEl } from '../utils/scene/sandboxDials';
 import { AnimatedHeaderCenter, CollapsibleHeaderSlot, type HeaderCenterMode } from './AppHeaderTransitions';
-import { useEngineActivityLevel, type EngineLoadLevel } from '../utils/perf/engineActivity';
+import { useEngineActivityLevel, type EngineLoadLevel } from '../hooks/useEngineActivityLevel';
 
 /** 상단 계기판 3칸 2px 픽셀 CPU/GPU 연산 LED. 유휴 시 타이머·리렌더 비용 0. */
 const HeaderActivityLed: React.FC = React.memo(() => {
@@ -142,8 +142,8 @@ const HeaderCompassReadout: React.FC<{
 const compassStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
   text: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
-  // 방위·각도 자릿수 변화로 나침반 아이콘이 좌우로 밀리지 않도록 폭 고정
-  compassText: { width: 108, textAlign: 'left', fontVariant: ['tabular-nums'] },
+  // 방위·각도 자릿수 변화로 나침반 아이콘이 좌우로 밀리지 않도록 폭 고정 (최대 "NW 359.9° · -12.3°" 수용)
+  compassText: { width: 134, textAlign: 'left', fontVariant: ['tabular-nums'] },
 });
 
 const HeaderDataTimeReadout: React.FC<{

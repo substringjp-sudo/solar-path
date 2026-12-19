@@ -33,6 +33,7 @@ import type { AstroSettingsState } from '../utils/photo/astroCameraUi';
 import type { TimelapsePlan } from '../utils/photo/timelapsePlan';
 import type { CameraGearBagState } from '../utils/photo/algorithms';
 import { DEFAULT_STAGE_TELEMETRY, type StageViewTelemetry, type ViewStage } from '../utils/scene/stageDialConfig';
+import { L3 } from '../utils/ui/i18n';
 
 export interface SpaceLayers {
   /** 시간별 등시선(해뜨는/지는 선의 1시간 간격 가족) */
@@ -516,7 +517,8 @@ export const useCelestialStore = create<CelestialState>()(
         );
 
         if (isDuplicate) {
-          Alert.alert('Notification', 'This location is already saved.');
+          const lang = get().language;
+          Alert.alert(L3(lang, '알림', 'Notice', 'お知らせ'), L3(lang, '이미 저장된 위치입니다.', 'This location is already saved.', 'このスポットはすでに保存されています。'));
           return;
         }
 
