@@ -1,6 +1,6 @@
 import React from 'react';
 import SunCalc from 'suncalc';
-import { FlexWidget, SvgWidget } from 'react-native-android-widget';
+import { FlexWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
 
 export interface SkySector {
   /** 실효 운량 (0~100%) */
@@ -867,7 +867,101 @@ function computeWidgetTheme(
   };
 }
 
-function buildSkyBoardSvg(data: WidgetData): string {
+interface SkyBoardOptions {
+  /** 1×1 초소형이나 얇은 직사각형용: 바깥 여백·방위 글자·운량 도트 생략하고 하늘 원만 꽉 채움 */
+  compact?: boolean;
+  /** 직사각형 컨테이너 안에 얹을 때 SVG 배경·외곽 프레임을 투명 처리 */
+  transparentBg?: boolean;
+}
+
+function detectWidgetLang(): 'ko' | 'en' | 'ja' {
+  try {
+    const loc = Intl.DateTimeFormat().resolvedOptions().locale || '';
+    return loc.startsWith('ko') ? 'ko' : loc.startsWith('ja') ? 'ja' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+function fmtHM(d: Date | undefined): string {
+  if (!d || Number.isNaN(d.getTime())) return '--:--';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+interface SunSchedule {
+  sunriseStr: string;
+  sunsetStr: string;
+  dawnStr: string;
+  duskStr: string;
+  nextLabel: string;
+  sunriseTitle: string;
+  sunsetTitle: string;
+  dawnTitle: string;
+  duskTitle: string;
+}
+
+function computeSunSchedule(now: Date, lat: number, lon: number): SunSchedule {
+  const lang = detectWidgetLang();
+  const L = (ko: string, en: string, ja: string) => (lang === 'ko' ? ko : lang === 'ja' ? ja : en);
+  const today = SunCalc.getTimes(now, lat, lon);
+  const tomorrow = SunCalc.getTimes(new Date(now.getTime() + 24 * 3600_000), lat, lon);
+
+  const nowMs = now.getTime();
+  const srMs = today.sunrise?.getTime() ?? NaN;
+  const ssMs = today.sunset?.getTime() ?? NaN;
+  const nextSrMs = tomorrow.sunrise?.getTime() ?? NaN;
+
+  // 해가 진 뒤에는 내일 일출을 다음 이벤트로 표시
+  const passedSunset = Number.isFinite(ssMs) && nowMs > ssMs;
+  const beforeSunrise = Number.isFinite(srMs) && nowMs < srMs;
+
+  let targetIsSunrise = false;
+  let diffMs = NaN;
+  if (beforeSunrise) {
+    targetIsSunrise = true;
+    diffMs = srMs - nowMs;
+  } else if (!passedSunset && Number.isFinite(ssMs)) {
+    targetIsSunrise = false;
+    diffMs = ssMs - nowMs;
+  } else if (Number.isFinite(nextSrMs)) {
+    targetIsSunrise = true;
+    diffMs = nextSrMs - nowMs;
+  }
+
+  let nextLabel = '';
+  if (Number.isFinite(diffMs) && diffMs > 0) {
+    const totalMin = Math.max(1, Math.round(diffMs / 60_000));
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    const dur =
+      h > 0
+        ? L(`${h}시간 ${m}분`, `${h}h ${m}m`, `${h}時間${m}分`)
+        : L(`${m}분`, `${m}m`, `${m}分`);
+    nextLabel = targetIsSunrise
+      ? L(`일출까지 ${dur}`, `Sunrise in ${dur}`, `日の出まで ${dur}`)
+      : L(`일몰까지 ${dur}`, `Sunset in ${dur}`, `日の入りまで ${dur}`);
+  }
+
+  const showSunrise = passedSunset ? tomorrow.sunrise : today.sunrise;
+  const showDawn = passedSunset ? tomorrow.dawn : today.dawn;
+
+  return {
+    sunriseStr: fmtHM(showSunrise),
+    sunsetStr: fmtHM(today.sunset),
+    dawnStr: fmtHM(showDawn),
+    duskStr: fmtHM(today.dusk),
+    nextLabel,
+    sunriseTitle: passedSunset ? L('내일 일출', 'Next rise', '明日日の出') : L('일출', 'Sunrise', '日の出'),
+    sunsetTitle: L('일몰', 'Sunset', '日の入り'),
+    dawnTitle: L('여명', 'Dawn', '薄明'),
+    duskTitle: L('박명', 'Dusk', '薄暮'),
+  };
+}
+
+function buildSkyBoardSvg(data: WidgetData, opts: SkyBoardOptions = {}) {
+  const { compact = false, transparentBg = false } = opts;
   const now = new Date();
   const pos = SunCalc.getPosition(now, data.lat, data.lon);
   const sunAltDeg = (pos.altitude * 180) / Math.PI;
@@ -926,24 +1020,37 @@ function buildSkyBoardSvg(data: WidgetData): string {
     `<path d="${ticks}" stroke="${theme.rimColor}" stroke-opacity="0.45" stroke-width="1"/>` +
     rimSvg;
 
-  // 방위 라벨
-  const compass =
-    renderCardinal('N', HALF, 12.5, theme.accentColor, theme.cardinalColor) +
-    renderCardinal('E', SIZE - 12.5, HALF, theme.accentColor, theme.cardinalColor) +
-    renderCardinal('S', HALF, SIZE - 12.5, theme.accentColor, theme.cardinalColor) +
-    renderCardinal('W', 12.5, HALF, theme.accentColor, theme.cardinalColor);
+  // 방위 라벨 · 운량 도트 (1×1 초소형에서는 생략해 하늘 원을 꽉 채움)
+  const compass = compact
+    ? ''
+    : renderCardinal('N', HALF, 12.5, theme.accentColor, theme.cardinalColor) +
+      renderCardinal('E', SIZE - 12.5, HALF, theme.accentColor, theme.cardinalColor) +
+      renderCardinal('S', HALF, SIZE - 12.5, theme.accentColor, theme.cardinalColor) +
+      renderCardinal('W', 12.5, HALF, theme.accentColor, theme.cardinalColor);
 
-  const cloudDots = renderCornerCloudDots(data.sectors, theme.isDarkBg);
+  const cloudDots = compact ? '' : renderCornerCloudDots(data.sectors, theme.isDarkBg);
 
-  // ForeScape 0px 직각 프레임 + 4모서리 정밀 틱
-  const frame =
-    `<rect x="1" y="1" width="${SIZE - 2}" height="${SIZE - 2}" fill="none" stroke="${theme.rimColor}" stroke-opacity="0.26" stroke-width="1"/>` +
-    `<path d="M1 7V1H7 M${SIZE - 7} 1H${SIZE - 1}V7 M${SIZE - 1} ${SIZE - 7}V${SIZE - 1}H${SIZE - 7} M7 ${SIZE - 1}H1V${SIZE - 7}" fill="none" stroke="${theme.accentColor}" stroke-opacity="0.72" stroke-width="1.3"/>`;
+  // compact 모드에서는 원(DOME_R=54) 바깥 여백을 8px만 남기고 크롭해 1×1 칸에 꽉 차게 확대
+  const vbMin = compact ? HALF - (DOME_R + 8) : 0;
+  const vbSpan = compact ? (DOME_R + 8) * 2 : SIZE;
+  const f0 = vbMin + 1;
+  const fSpan = vbSpan - 2;
+  const fMax = vbMin + vbSpan - 1;
+
+  // ForeScape 0px 직각 프레임 + 4모서리 정밀 틱 (직사각형 내부 삽입 시 생략)
+  const frame = transparentBg
+    ? ''
+    : `<rect x="${f0}" y="${f0}" width="${fSpan}" height="${fSpan}" fill="none" stroke="${theme.rimColor}" stroke-opacity="0.26" stroke-width="1"/>` +
+      `<path d="M${f0} ${f0 + 6}V${f0}H${f0 + 6} M${fMax - 6} ${f0}H${fMax}V${f0 + 6} M${fMax} ${fMax - 6}V${fMax}H${fMax - 6} M${f0 + 6} ${fMax}H${f0}V${fMax - 6}" fill="none" stroke="${theme.accentColor}" stroke-opacity="0.72" stroke-width="1.3"/>`;
+
+  const bgRect = transparentBg
+    ? ''
+    : `<rect x="${f0}" y="${f0}" width="${fSpan}" height="${fSpan}" fill="url(#widgetBg)"/>`;
 
   const washCircle = washId ? `<circle cx="${HALF}" cy="${HALF}" r="${DOME_R}" fill="url(#${washId})"/>` : '';
 
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">` +
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${vbSpan}" height="${vbSpan}" viewBox="${vbMin} ${vbMin} ${vbSpan} ${vbSpan}">` +
     `<defs>` +
     `<clipPath id="domeClip"><circle cx="${HALF}" cy="${HALF}" r="${DOME_R}"/></clipPath>` +
     `<linearGradient id="widgetBg" x1="${theme.gx1}" y1="${theme.gy1}" x2="${theme.gx2}" y2="${theme.gy2}">` +
@@ -952,7 +1059,7 @@ function buildSkyBoardSvg(data: WidgetData): string {
     `</linearGradient>` +
     bodyDefs +
     `</defs>` +
-    `<rect x="1" y="1" width="${SIZE - 2}" height="${SIZE - 2}" fill="url(#widgetBg)"/>` +
+    bgRect +
     `<g clip-path="url(#domeClip)">` +
     baseSvg +
     washCircle +
@@ -965,11 +1072,12 @@ function buildSkyBoardSvg(data: WidgetData): string {
     compass +
     cloudDots +
     frame +
-    `</svg>`
-  );
+    `</svg>`;
+
+  return { svg, theme, now };
 }
 
-export function SunsetWidget({ data }: SunsetWidgetProps) {
+export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: SunsetWidgetProps) {
   const safeData: WidgetData = data && data.sectors
     ? data
     : {
@@ -985,27 +1093,245 @@ export function SunsetWidget({ data }: SunsetWidgetProps) {
         },
       };
 
-  const svg = buildSkyBoardSvg(safeData);
+  const w = Math.max(40, widgetWidth || 160);
+  const h = Math.max(40, widgetHeight || 160);
+  const minSide = Math.min(w, h);
+  const ratio = w / h;
 
+  const isWide = ratio >= 1.32 && w >= 145;
+  const isTall = ratio <= 0.76 && h >= 145;
+  const isTiny = minSide < 105;
+
+  // 1×1 초소형 또는 2×2 정사각형: 단일 SVG로 꽉 채워 렌더링
+  if (!isWide && !isTall) {
+    const { svg } = buildSkyBoardSvg(safeData, { compact: isTiny, transparentBg: false });
+    return (
+      <FlexWidget
+        style={{
+          height: 'match_parent',
+          width: 'match_parent',
+          justifyContent: 'center',
+          alignItems: 'center',
+          backgroundColor: '#00000000',
+        }}
+        clickAction="OPEN_APP"
+      >
+        <SvgWidget
+          svg={svg}
+          style={{
+            width: 'match_parent',
+            height: 'match_parent',
+          }}
+          clickAction="OPEN_APP"
+        />
+      </FlexWidget>
+    );
+  }
+
+  // 가로/세로 직사각형: 전천구 하늘 원 + 여분 공간에 일출·일몰 상세 시각 표시
+  const { svg, theme, now } = buildSkyBoardSvg(safeData, {
+    compact: isTiny,
+    transparentBg: true,
+  });
+  const sched = computeSunSchedule(now, safeData.lat, safeData.lon);
+  const panelBg = lerpHex(theme.bgStart, theme.bgEnd, 0.42) as `#${string}`;
+  const borderCol = (theme.isDarkBg ? '#334155' : '#CBD5E1') as `#${string}`;
+  const textPrimary = (theme.isDarkBg ? '#F8FAFC' : '#0F172A') as `#${string}`;
+  const textMuted = (theme.isDarkBg ? '#94A3B8' : '#475569') as `#${string}`;
+  const accent = theme.accentColor as `#${string}`;
+  const dividerCol = (theme.isDarkBg ? '#1E293B' : '#CBD5E1') as `#${string}`;
+
+  if (isWide) {
+    const domeSize = Math.max(48, Math.min(h - 12, Math.floor(w * 0.48)));
+    const showTwilight = h >= 105;
+    return (
+      <FlexWidget
+        style={{
+          height: 'match_parent',
+          width: 'match_parent',
+          flexDirection: 'row',
+          alignItems: 'center',
+          backgroundColor: panelBg,
+          borderColor: borderCol,
+          borderWidth: 1,
+          borderRadius: 0,
+          padding: 6,
+        }}
+        clickAction="OPEN_APP"
+      >
+        <SvgWidget
+          svg={svg}
+          style={{
+            width: domeSize,
+            height: domeSize,
+          }}
+          clickAction="OPEN_APP"
+        />
+        <FlexWidget
+          style={{
+            flex: 1,
+            height: 'match_parent',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            paddingLeft: 8,
+            paddingRight: 4,
+          }}
+          clickAction="OPEN_APP"
+        >
+          {!!sched.nextLabel && (
+            <TextWidget
+              text={sched.nextLabel}
+              style={{
+                fontSize: showTwilight ? 11 : 10,
+                fontWeight: 'bold',
+                color: accent,
+                marginBottom: showTwilight ? 6 : 3,
+              }}
+            />
+          )}
+
+          {/* 일출 시각 */}
+          <FlexWidget
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              width: 'match_parent',
+              marginBottom: showTwilight ? 2 : 3,
+            }}
+          >
+            <TextWidget text={sched.sunriseTitle} style={{ fontSize: 11, color: textMuted }} />
+            <TextWidget text={sched.sunriseStr} style={{ fontSize: 14, fontWeight: 'bold', color: textPrimary }} />
+          </FlexWidget>
+          {showTwilight && (
+            <FlexWidget
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                width: 'match_parent',
+                marginBottom: 5,
+              }}
+            >
+              <TextWidget text={sched.dawnTitle} style={{ fontSize: 10, color: textMuted }} />
+              <TextWidget text={sched.dawnStr} style={{ fontSize: 10, color: textMuted }} />
+            </FlexWidget>
+          )}
+
+          <FlexWidget
+            style={{
+              width: 'match_parent',
+              height: 1,
+              backgroundColor: dividerCol,
+              marginBottom: showTwilight ? 5 : 3,
+            }}
+          />
+
+          {/* 일몰 시각 */}
+          <FlexWidget
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              width: 'match_parent',
+              marginBottom: showTwilight ? 2 : 0,
+            }}
+          >
+            <TextWidget text={sched.sunsetTitle} style={{ fontSize: 11, color: textMuted }} />
+            <TextWidget text={sched.sunsetStr} style={{ fontSize: 14, fontWeight: 'bold', color: textPrimary }} />
+          </FlexWidget>
+          {showTwilight && (
+            <FlexWidget
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                width: 'match_parent',
+              }}
+            >
+              <TextWidget text={sched.duskTitle} style={{ fontSize: 10, color: textMuted }} />
+              <TextWidget text={sched.duskStr} style={{ fontSize: 10, color: textMuted }} />
+            </FlexWidget>
+          )}
+        </FlexWidget>
+      </FlexWidget>
+    );
+  }
+
+  // 세로 직사각형 (isTall)
+  const domeSize = Math.max(56, Math.min(w - 12, Math.floor(h * 0.56)));
+  const showTwilight = h >= 210;
   return (
     <FlexWidget
       style={{
         height: 'match_parent',
         width: 'match_parent',
-        justifyContent: 'center',
+        flexDirection: 'column',
         alignItems: 'center',
-        backgroundColor: '#00000000',
+        backgroundColor: panelBg,
+        borderColor: borderCol,
+        borderWidth: 1,
+        borderRadius: 0,
+        padding: 6,
       }}
       clickAction="OPEN_APP"
     >
       <SvgWidget
         svg={svg}
         style={{
-          width: 'match_parent',
-          height: 'match_parent',
+          width: domeSize,
+          height: domeSize,
         }}
         clickAction="OPEN_APP"
       />
+      <FlexWidget
+        style={{
+          flex: 1,
+          width: 'match_parent',
+          flexDirection: 'column',
+          justifyContent: 'center',
+          alignItems: 'center',
+          paddingTop: 4,
+          paddingHorizontal: 4,
+        }}
+        clickAction="OPEN_APP"
+      >
+        {!!sched.nextLabel && (
+          <TextWidget
+            text={sched.nextLabel}
+            style={{
+              fontSize: 10,
+              fontWeight: 'bold',
+              color: accent,
+              marginBottom: 5,
+            }}
+          />
+        )}
+        <FlexWidget
+          style={{
+            flexDirection: 'row',
+            width: 'match_parent',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <FlexWidget style={{ flexDirection: 'column', alignItems: 'center', flex: 1 }}>
+            <TextWidget text={sched.sunriseTitle} style={{ fontSize: 10, color: textMuted }} />
+            <TextWidget text={sched.sunriseStr} style={{ fontSize: 13, fontWeight: 'bold', color: textPrimary }} />
+            {showTwilight && (
+              <TextWidget text={`${sched.dawnTitle} ${sched.dawnStr}`} style={{ fontSize: 9, color: textMuted }} />
+            )}
+          </FlexWidget>
+          <FlexWidget style={{ width: 1, height: 26, backgroundColor: dividerCol }} />
+          <FlexWidget style={{ flexDirection: 'column', alignItems: 'center', flex: 1 }}>
+            <TextWidget text={sched.sunsetTitle} style={{ fontSize: 10, color: textMuted }} />
+            <TextWidget text={sched.sunsetStr} style={{ fontSize: 13, fontWeight: 'bold', color: textPrimary }} />
+            {showTwilight && (
+              <TextWidget text={`${sched.duskTitle} ${sched.duskStr}`} style={{ fontSize: 9, color: textMuted }} />
+            )}
+          </FlexWidget>
+        </FlexWidget>
+      </FlexWidget>
     </FlexWidget>
   );
 }

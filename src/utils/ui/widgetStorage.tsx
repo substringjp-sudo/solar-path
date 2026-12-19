@@ -135,7 +135,13 @@ export async function updateSunsetWidgetData(data: WidgetData): Promise<void> {
     await AsyncStorage.setItem(WIDGET_STORAGE_KEY, JSON.stringify(data));
     await requestWidgetUpdate({
       widgetName: 'SunsetWidget',
-      renderWidget: () => <SunsetWidget data={data} />,
+      renderWidget: (widgetInfo) => (
+        <SunsetWidget
+          data={data}
+          widgetWidth={widgetInfo?.width}
+          widgetHeight={widgetInfo?.height}
+        />
+      ),
     });
   } catch (err) {
     console.warn('[SkyWidget] Widget update skipped or failed:', err);
