@@ -162,7 +162,7 @@ export function backgroundWorkInfo(
       ? Math.max(0, Math.min(1, vol.sceneProgress))
       : null;
     return {
-      label: L3(language, '구름 장면 굽는 중', 'Baking cloud scene', '雲シーンをベイク中'),
+      label: L3(language, '구름 장면 준비 중', 'Preparing cloud scene', '雲シーンを準備中'),
       progress: p,
       detail: p != null ? `${Math.round(p * 100)}%` : null,
     };
@@ -171,7 +171,7 @@ export function backgroundWorkInfo(
   if (pre && pre.active && pre.total > 0 && pre.done < pre.total) {
     const frac = Math.max(0, Math.min(1, (pre.done + (pre.bucketProgress ?? 0)) / pre.total));
     return {
-      label: L3(language, '하늘 캐시 굽는 중', 'Baking sky cache', '空キャッシュ作成中'),
+      label: L3(language, '하늘 데이터 준비 중', 'Preparing sky data', '空データを準備中'),
       progress: frac,
       detail: `${pre.done}/${pre.total} · ${Math.round(frac * 100)}%`,
     };
@@ -181,14 +181,14 @@ export function backgroundWorkInfo(
     const hasTotal = bld.total > 0;
     const frac = hasTotal ? Math.max(0, Math.min(1, bld.done / bld.total)) : null;
     return {
-      label: L3(language, '주변 건물 캐시 굽는 중', 'Baking local buildings', '周辺建物をキャッシュ中'),
+      label: L3(language, '주변 건물 불러오는 중', 'Loading local buildings', '周辺建物を読み込み中'),
       progress: frac,
       detail: frac != null ? `${bld.done}/${bld.total} · ${Math.round(frac * 100)}%` : null,
     };
   }
   if (vol.demBaking) {
     return {
-      label: L3(language, '지형 캐시 굽는 중…', 'Baking terrain cache…', '地形キャッシュを作成中…'),
+      label: L3(language, '지형 데이터 준비 중…', 'Preparing terrain…', '地形データを準備中…'),
       progress: null,
       detail: null,
     };

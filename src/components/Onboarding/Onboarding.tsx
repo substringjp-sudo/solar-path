@@ -112,13 +112,13 @@ const stepsOf = (lang: Lang): Step[] => [
     ),
   },
   {
-    tag: L3(lang, '사전 캐시 굽기', 'PRE-BAKING CACHE', '事前ベイク・キャッシュ'),
-    title: L3(lang, '첫 방문 지역은 미리 구워 저장합니다', 'First visits pre-bake local caches', '初訪問スポットは事前ベイクして保存'),
+    tag: L3(lang, '초기 데이터 준비', 'PRE-LOADING DATA', '初回データの事前準備'),
+    title: L3(lang, '첫 방문 지역은 미리 준비해 저장합니다', 'First visits prepare local data', '初訪問スポットは事前に準備して保存'),
     sub: L3(
       lang,
-      '앱 첫 실행이나 처음 방문하는 지역에서는 위치·날씨 정보 외에도 나중에 빠르게 볼 수 있도록 지형·건물·시간대별 구름 데이터를 미리 구워서 저장합니다. 이 과정 때문에 첫 방문에는 시간이 다소 걸릴 수 있으며, 상단 진행 바에서 상태를 실시간으로 확인할 수 있습니다. 저장 후에는 같은 지역이 훨씬 빠르게 열려요.',
-      'On first launch or when visiting a new area for the first time, ForeScape pre-bakes and caches terrain, buildings, and hourly cloud data alongside location and weather. The first visit may take a bit longer—track live progress in the top bar—and future visits load much faster.',
-      '初回起動や初めて訪れるスポットでは、位置・天気情報に加えて次回を高速化するための地形・建物・時間帯別の雲データを事前にベイクして保存します。初回は少し時間がかかりますが、上部のプログレスバーで進行状況を確認でき、保存後は素早く開きます。',
+      '앱 첫 실행이나 처음 방문하는 지역에서는 위치·날씨 정보 외에도 나중에 빠르게 볼 수 있도록 지형·건물·시간대별 구름 데이터를 미리 계산해 저장합니다. 이 과정 때문에 첫 방문에는 시간이 다소 걸릴 수 있으며, 상단 진행 바에서 상태를 실시간으로 확인할 수 있습니다. 저장 후에는 같은 지역이 훨씬 빠르게 열려요.',
+      'On first launch or when visiting a new area for the first time, ForeScape prepares and saves terrain, buildings, and hourly cloud data alongside location and weather. The first visit may take a bit longer—track live progress in the top bar—and future visits load much faster.',
+      '初回起動や初めて訪れるスポットでは、位置・天気情報に加えて次回を高速化するための地形・建物・時間帯別の雲データを事前に計算して保存します。初回は少し時間がかかりますが、上部のプログレスバーで進行状況を確認でき、保存後は素早く開きます。',
     ),
   },
 ];
@@ -216,12 +216,12 @@ export const Onboarding: React.FC<OnboardingProps> = ({ visible, language, goodO
                 </View>
               )}
 
-              {/* 6) 첫 방문 지역 사전 캐시 굽기 */}
+              {/* 6) 첫 방문 지역 초기 데이터 준비 */}
               {step === 5 && (
                 <View style={styles.example}>
                   <View style={styles.bakeRow}>
                     <Text style={styles.bakeLabel}>
-                      {L3(language, '지형 · 건물 · 시간대별 하늘 캐시 생성', 'Baking terrain · buildings · hourly sky', '地形・建物・時間帯別の空キャッシュ作成')}
+                      {L3(language, '지형 · 건물 · 시간대별 하늘 데이터 준비', 'Preparing terrain · buildings · hourly sky', '地形・建物・時間帯別の空データを準備')}
                     </Text>
                     <Text style={styles.bakePct}>68%</Text>
                   </View>
