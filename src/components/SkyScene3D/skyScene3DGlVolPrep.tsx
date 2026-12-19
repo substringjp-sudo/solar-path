@@ -12,11 +12,11 @@ import { ensureNightLightsForLocation, getCachedNightLights } from '../../utils/
 import { getPrehydratedCityLightField } from '../../utils/buildings/cityLightMap';
 import type { VolumetricOptions, VolumetricScene } from '../../engine';
 import { createResolutionGovernor, volumetricStats } from '../../utils/perf/volumetricGovernor';
-import { setVolumetricStatus } from '../../engine';
+import { getVolumetricStatus, setVolumetricStatus } from '../../engine';
 import { setExposureMeterAdaptive } from '../../engine';
 import { setSceneExportProvider } from '../../engine';
 import { CLOUD_DIFFUSE_3D_APP, resolveVolumetricCloudEngine } from './SkyScene3DTypes';
-import { buildDayPrewarmBuckets, nextPrewarmBucket } from '../../utils/time/sliderSettle';
+import { buildDayPrewarmBuckets, isStartupPrewarmBoost, nextPrewarmBucket } from '../../utils/time/sliderSettle';
 import { P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
 import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
 import { applyTuningUniforms, setSceneCityLight } from '../../utils/weather/atmosphere';
@@ -234,11 +234,18 @@ export function glStage2(k: GK2) {
       const metarSnap = metarRef.current;
       const metarsSnap = metarsRef.current;
       const fillSnap = skySettingsRef.current.volumetricFill ?? true;
-      // 조작(드래그·줌·슬라이드)이나 현재 장면 굽기 중에는 프리워밍 일시정지(volSettleRef 는 데드락 방지로 제외)
-      const shouldPausePrewarm = () =>
-        !isActiveRef.current || !glVisibleForProgress(zoomProgressRef.current) ||
-        useCelestialStore.getState().isGestureBlocked || isSlidingRef.current || volInteractingRef.current ||
-        (lastInteractionEndPerfRef.current > 0 && performance.now() - lastInteractionEndPerfRef.current < 1500) || volPendingRef.current;
+      // 조작(드래그·줌·슬라이드), 시작 로딩, 지형·건물 굽기, 현재 장면 굽기 중에는 프리워밍 일시정지
+      const shouldPausePrewarm = () => {
+        const st = getVolumetricStatus();
+        return (
+          isStartupPrewarmBoost() ||
+          Boolean(st.demBaking) ||
+          Boolean(st.buildingBaking) ||
+          !isActiveRef.current || !glVisibleForProgress(zoomProgressRef.current) ||
+          useCelestialStore.getState().isGestureBlocked || isSlidingRef.current || volInteractingRef.current ||
+          (lastInteractionEndPerfRef.current > 0 && performance.now() - lastInteractionEndPerfRef.current < 2000) || volPendingRef.current
+        );
+      };
       const focusBucketNow = () => Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000;
       const buildBucketInput = (bMs: number) => {
         const bDate = new Date(bMs), bWx = getInterpolatedWeather(vPath, bDate);
@@ -255,7 +262,7 @@ export function glStage2(k: GK2) {
         const totalHours = nearbyBuckets.length, readyMs: number[] = [];
         setVolumetricStatus({ prewarm: null, prewarmDone: totalHours === 0 });
         if (totalHours > 0) {
-          await waitQuietMs(1500, () => aborted, shouldPausePrewarm);
+          await waitQuietMs(4000, () => aborted, shouldPausePrewarm);
           if (aborted) return;
           const tPrewarmAll = perfStart('Prewarm', `nearbyPrewarm(buckets=${totalHours})`);
           let bakedCount = 0, reportedActive = false;

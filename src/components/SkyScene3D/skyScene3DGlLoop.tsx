@@ -15,6 +15,8 @@ import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { sunDirRayVec } from './skyScene3DShared';
 import { captureLastFrameIdle } from '../../utils/cache/lastFrameCache';
+import { isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
+import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import type { GK5 } from './skyScene3DGlRender';
 
 export function glStage5(k: GK5) {
@@ -157,26 +159,33 @@ export function glStage5(k: GK5) {
           const tComp0 = performance.now();
           renderFrameWithComposer(composerNow, dw, dh, volRes.volTex, volRes.timewarpMat);
           composerMs = performance.now() - tComp0;
-          // 분할 사전 컴파일: 카메라 드래그 중·직후(400ms)에는 셰이더 링크를 미뤄 드래그 버벅임과 GPU watchdog 스톨을 막습니다.
-          if (liveStaggerOk && !isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= 400) {
+          // 분할 사전 컴파일: 시작 로딩 화면 중에는 프레임당 4개씩 빠르게 끝내고,
+          // 화면 노출 뒤에는 드래그 중·직후(400ms)를 피해 프레임당 1개씩만 링크합니다.
+          const startupFast = isStartupPrewarmBoost();
+          if (liveStaggerOk && (startupFast || (!isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= 400))) {
             const threeR = renderer as unknown as THREE.WebGLRenderer;
+            const maxPerFrame = startupFast ? 4 : 1;
             let didPrecompile = false;
-            const cStep = composerNow.prewarmShadersStep?.(threeR, 1);
+            const cStep = composerNow.prewarmShadersStep?.(threeR, maxPerFrame);
             if (cStep && cStep.compiled > 0) didPrecompile = true;
-            if (!didPrecompile && volRef.current?.precompileStep) {
-              const vStep = volRef.current.precompileStep(1);
+            let vStep: { compiled: number; remaining: number; done: boolean } | undefined;
+            if ((startupFast || !didPrecompile) && volRef.current?.precompileStep) {
+              vStep = volRef.current.precompileStep(maxPerFrame);
               if (vStep.compiled > 0) didPrecompile = true;
             }
-            if (!didPrecompile && sceneShaderCompiler.hasPending()) {
-              const sStep = sceneShaderCompiler.step(threeR, 1);
+            if ((startupFast || !didPrecompile) && sceneShaderCompiler.hasPending()) {
+              const sStep = sceneShaderCompiler.step(threeR, maxPerFrame);
               if (sStep.compiled > 0) didPrecompile = true;
             }
             const morePending =
               Boolean(composerNow.wasDeferredForCompile?.()) ||
               Boolean(cStep && !cStep.done) ||
+              Boolean(vStep && !vStep.done) ||
               sceneShaderCompiler.hasPending();
-            if (morePending && framesToRenderRef.current < 2) {
-              framesToRenderRef.current = 2;
+            if (morePending) {
+              if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
+            } else if (volRef.current || k.volFailedRef.current) {
+              setVolumetricStatus({ shadersReady: true });
             }
           }
         } else {
@@ -192,6 +201,7 @@ export function glStage5(k: GK5) {
           if (!isSceneReadyRef.current) {
             isSceneReadyRef.current = true;
             useCelestialStore.getState().setAppReady(true);
+            setVolumetricStatus({ shadersReady: true });
           }
           composerMs = performance.now() - tComp0;
         }

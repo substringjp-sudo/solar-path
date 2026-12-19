@@ -42,9 +42,15 @@ export interface VolumetricStatus {
   demBaking?: boolean;
   /** 첫 방문 지역 건물 캐시 생성 진행률 */
   buildingBaking?: { done: number; total: number } | null;
+  /** 초기 셰이더 사전 컴파일 완료 여부 */
+  shadersReady?: boolean;
+  /** 초기 지형(DEM) 패치 준비 완료 여부 */
+  terrainReady?: boolean;
+  /** 초기 주변 건물 메시 준비 완료 여부(또는 건물 레이어 꺼짐) */
+  buildingsReady?: boolean;
 }
 
-let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false, globePrewarming: false, farLightsLoading: false, demBaking: false, buildingBaking: null };
+let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false, globePrewarming: false, farLightsLoading: false, demBaking: false, buildingBaking: null, shadersReady: false, terrainReady: false, buildingsReady: false };
 const listeners = new Set<(s: VolumetricStatus) => void>();
 
 export function getVolumetricStatus(): VolumetricStatus {
@@ -80,6 +86,9 @@ export function setVolumetricStatus(patch: Partial<VolumetricStatus>): void {
     next.globePrewarming === status.globePrewarming &&
     next.farLightsLoading === status.farLightsLoading &&
     next.demBaking === status.demBaking &&
+    next.shadersReady === status.shadersReady &&
+    next.terrainReady === status.terrainReady &&
+    next.buildingsReady === status.buildingsReady &&
     sameBuilding &&
     samePrewarm
   ) {

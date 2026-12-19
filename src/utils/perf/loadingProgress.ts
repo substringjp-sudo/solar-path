@@ -9,19 +9,20 @@ import { useEffect, useRef, useState } from 'react';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { L3, type Language } from '../ui/i18n';
 
-export type LoadingStage = 'preload' | 'weather' | 'atmosphere' | 'cloud' | 'render' | 'prewarm' | 'done';
+export type LoadingStage = 'preload' | 'weather' | 'atmosphere' | 'cloud' | 'assets' | 'render' | 'prewarm' | 'done';
 
-/** 단계 구간(누적 비율): 위치·권한 0~0.08 / 날씨·지형 다운로드 ~0.36 / 대기 표 ~0.58 / 구름 장면 ~0.90 / 첫 프레임 1.0. */
+/** 단계 구간(누적 비율): 위치·권한 0~0.08 / 날씨·지형 다운로드 ~0.32 / 대기 표 ~0.50 / 구름 장면 ~0.76 / 첫 프레임 ~0.82 / 셰이더·지형·건물 ~0.98. */
 export const LOADING_WEIGHTS = {
   permission: 0.03,
   locating: 0.08,
   weatherDownload: 0.14,
-  weatherDone: 0.36,
-  atmosphere: 0.44,
-  atmosphereDone: 0.58,
-  cloudBuilding: 0.70,
-  cloudDone: 0.90,
-  rendered: 0.96,
+  weatherDone: 0.32,
+  atmosphere: 0.40,
+  atmosphereDone: 0.50,
+  cloudBuilding: 0.62,
+  cloudDone: 0.76,
+  rendered: 0.82,
+  assetsDone: 0.98,
 } as const;
 
 export interface LoadingInputs {
@@ -39,7 +40,11 @@ export interface LoadingState {
   /** 현재 단계가 도달할 수 있는 상한(네트워크·GPU 대기 중 미세 전진 상한) */
   stageCap: number;
   stage: LoadingStage;
-  /** 시작 로딩(스플래시 · 큰 배너)을 닫아도 되는가: 날씨 · 구름 · 첫 프레임 완료(주변 시간 프리워밍은 백그라운드 pill 로 분리) */
+  /** 핵심 하늘 장면(날씨 · 구름 · 첫 프레임) 완료 여부 */
+  coreReady: boolean;
+  /** 초기 셰이더 · DEM 지형 · 주변 건물 준비 완료 여부 */
+  assetsReady: boolean;
+  /** 시작 로딩(스플래시)을 닫아도 되는가: 핵심 하늘 장면 + 셰이더 · 지형 · 건물 완료 */
   startupDone: boolean;
   /** 지금 전경(초기 장면 · 날씨/구름 재계산) 작업 중인가(하늘 화면 큰 배너 표시용) */
   busy: boolean;
@@ -55,10 +60,12 @@ export function computeLoadingState(i: LoadingInputs): LoadingState {
   const wxFrac = Math.max(0, Math.min(1, vol.weatherProgress ?? 0));
   const sceneFrac = Math.max(0, Math.min(1, vol.sceneProgress ?? 0));
 
-  // 첫 장면과 첫 프레임이 완성되면 시작 로딩을 바로 닫습니다. 주변 시간대 프리워밍은
-  // 초기 렌더링과 경쟁하지 않도록 백그라운드에서 천천히 실행하며, 필요 시 작은 하단 pill 로만 알립니다.
-  const startupDone = preloadDone && i.sceneRendered && (volFailed || (hasScene && !vol.buildingScene));
-  const busy = !!i.weatherLoading || vol.phase === 'creating' || !!vol.buildingScene || !startupDone;
+  const coreReady = preloadDone && i.sceneRendered && (volFailed || (hasScene && !vol.buildingScene));
+  const assetsReady = Boolean(vol.shadersReady) && Boolean(vol.terrainReady) && Boolean(vol.buildingsReady);
+  // 시작 로딩 화면에서 셰이더·지형·건물까지 끝내 첫 화면 노출 직후의 GPU 스톨을 줄입니다.
+  // 주변 시간대 구름 프리워밍은 백그라운드 유휴 시간으로 분리합니다.
+  const startupDone = coreReady && assetsReady;
+  const busy = !!i.weatherLoading || vol.phase === 'creating' || !!vol.buildingScene || !coreReady;
 
   let raw: number;
   let stageCap: number;
@@ -92,21 +99,34 @@ export function computeLoadingState(i: LoadingInputs): LoadingState {
     stage = 'render';
     raw = W.cloudDone;
     stageCap = W.rendered;
+  } else if (!assetsReady) {
+    stage = 'assets';
+    const doneCount = (vol.shadersReady ? 1 : 0) + (vol.terrainReady ? 1 : 0) + (vol.buildingsReady ? 1 : 0);
+    const bldSub = !vol.buildingsReady && vol.buildingBaking && vol.buildingBaking.total > 0
+      ? Math.min(1, vol.buildingBaking.done / vol.buildingBaking.total)
+      : 0;
+    const frac = Math.min(1, (doneCount + bldSub) / 3);
+    raw = W.rendered + (W.assetsDone - W.rendered) * frac;
+    stageCap = W.assetsDone;
   } else {
     stage = 'done';
     raw = 1;
     stageCap = 1;
   }
-  return { raw, stageCap, stage, startupDone, busy };
+  return { raw, stageCap, stage, coreReady, assetsReady, startupDone, busy };
 }
 
-export function loadingStageLabel(stage: LoadingStage, language: Language, pre?: { done: number; total: number } | null): string {
+export function loadingStageLabel(stage: LoadingStage, language: Language, pre?: { done: number; total: number } | null, vol?: VolumetricStatus | null): string {
   switch (stage) {
     case 'preload': return L3(language, '위치·권한 확인 중…', 'Checking location & permissions…', '位置・権限を確認中…');
     case 'weather': return L3(language, '날씨 데이터 받는 중…', 'Downloading weather…', '天気データを取得中…');
     case 'atmosphere': return L3(language, '하늘 빛 산란 표 준비 중…', 'Preparing sky scattering tables…', '空の散乱テーブルを準備中…');
     case 'cloud': return L3(language, '구름 장면 계산 중…', 'Computing cloud field…', '雲シーンを計算中…');
     case 'render': return L3(language, '첫 화면 그리는 중…', 'Rendering first frame…', '最初の画面を描画中…');
+    case 'assets':
+      if (vol && !vol.shadersReady) return L3(language, '그래픽 셰이더 준비 중…', 'Preparing graphics shaders…', 'シェーダーを準備中…');
+      if (vol && (vol.demBaking || !vol.terrainReady)) return L3(language, '주변 지형 준비 중…', 'Preparing terrain…', '地形データを準備中…');
+      return L3(language, '주변 건물 준비 중…', 'Preparing nearby buildings…', '周辺建物を準備中…');
     case 'prewarm': return pre && pre.total > 0
       ? L3(language, `주변 시간대 하늘 준비 중 · ${pre.done}/${pre.total}`, `Preparing nearby hours · ${pre.done}/${pre.total}`, `前後の時間帯の空を準備中 · ${pre.done}/${pre.total}`)
       : L3(language, '주변 시간대 하늘 준비 중…', 'Preparing nearby hours…', '前後の時間帯の空を準備中…');

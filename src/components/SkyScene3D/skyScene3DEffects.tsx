@@ -31,6 +31,7 @@ import { useSatelliteBridgePrefetch } from './SatelliteBridge';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
 import { clearBuildingsForLocationJump, clearFarLightsIfStale } from './skySurfaceUniforms';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
 import type { C4 } from './skyScene3DContext';
 
 export function useSky3D4(c: C4) {
@@ -129,6 +130,7 @@ export function useSky3D4(c: C4) {
       if (seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       demLoadedKeyRef.current = key;
       demLoadingKeyRef.current = null;
+      setVolumetricStatus({ terrainReady: true });
       applyEye();
       return;
     }
@@ -197,12 +199,14 @@ export function useSky3D4(c: C4) {
       if (patch && terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
       if (patch && seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       demLoadedKeyRef.current = key;
+      setVolumetricStatus({ terrainReady: true });
       applyEye();   // 받는 사이 눈이 더 갔을 수 있어, 새 블록에서 눈의 현재 자리로 맞춥니다
       sceneDirtyRef.current = true;
       requestRender(10);
       demRetryCountRef.current = 0;
     } catch (e) {
       if (demCtl.signal.aborted) return;
+      setVolumetricStatus({ terrainReady: true });
       if (__DEV__) console.warn('[DEM] 높이장을 못 받았습니다 — 기존 화면으로 물러납니다.', e);
       demRecenterAfterRef.current = Date.now() + 2000;   // 눈 이동 중 새 블록 요청이 실패하면 2초 쉽니다
       // ── 다시 걸어 봅니다 ────────────────────────────────────────────────
@@ -296,7 +300,7 @@ export function useSky3D4(c: C4) {
       lon: lng,
       observerGroundElevM: typeof obsElev === 'number' && Number.isFinite(obsElev) ? obsElev : undefined,
       isLowSpecMode,
-      delayMs: 350,
+      delayMs: isStartupPrewarmBoost() ? 0 : 350,
       onProfile: (profile, fromTelephoto) => applyHorizonProfile(profile, fromTelephoto),
       onError: (e) => {
         if (__DEV__) console.warn('[FarHorizon] 원거리 지평선 스캔 실패', e);
@@ -392,7 +396,7 @@ export function useSky3D4(c: C4) {
           if (controller.signal.aborted) return;
           scheduleUrbanRetry();
         });
-    }, 400);
+    }, isStartupPrewarmBoost() ? 0 : 400);
 
     return () => {
       clearTimeout(timer);
@@ -413,6 +417,7 @@ export function useSky3D4(c: C4) {
       }
       buildingRetryCountRef.current = 0;
       buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+      setVolumetricStatus({ buildingsReady: true });
       terrainFieldRef.current?.setBuildingHeightMap?.(null);
       if (buildingFieldRef.current) {
         buildingFieldRef.current.setVisible(false);
@@ -432,6 +437,7 @@ export function useSky3D4(c: C4) {
       : Infinity;
     if ((buildingLoadedKeyRef.current === key || bldDistM < 350) && buildingFieldRef.current.hasGeometry()) {
       buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+      setVolumetricStatus({ buildingsReady: true });
       if (demPatchRef.current) {
         publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
       }
@@ -464,7 +470,7 @@ export function useSky3D4(c: C4) {
           if (controller.signal.aborted || !buildingFieldRef.current) return;
           perfEnd(tBld, meshData ? `${meshData.buildingCount} blds, ${meshData.vertexCount} verts` : '0 blds');
           buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
-          setVolumetricStatus({ buildingBaking: null });
+          setVolumetricStatus({ buildingBaking: null, buildingsReady: true });
           buildingLoadedKeyRef.current = key;
           bldCenterRef.current = { lat: bldLat, lng: bldLng };
           buildingRetryCountRef.current = 0;
@@ -495,7 +501,7 @@ export function useSky3D4(c: C4) {
           if (controller.signal.aborted) return;
           if (__DEV__) console.warn('[Buildings] 주변 건물 데이터를 못 받았습니다.', e);
           buildingProgressRef.current = { phase: 'retry', done: 0, total: 0 };
-          setVolumetricStatus({ buildingBaking: null });
+          setVolumetricStatus({ buildingBaking: null, buildingsReady: true });
           const n = buildingRetryCountRef.current;
           buildingRetryCountRef.current = n + 1;
           const waitMs = Math.min(30_000, 3000 * 2 ** n);
@@ -505,7 +511,7 @@ export function useSky3D4(c: C4) {
             setBuildingRetryTick((t) => t + 1);
           }, waitMs);
         });
-    }, 900);
+    }, isStartupPrewarmBoost() ? 0 : 900);
 
     return () => { clearTimeout(bldTimer); controller.abort(); setVolumetricStatus({ buildingBaking: null }); };
   }, [bldLat, bldLng, bldEnabled, requestRender, buildingSyncTick, buildingRetryTick]);

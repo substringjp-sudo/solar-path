@@ -36,6 +36,8 @@ import { LAYER } from './theme/layers';
 const POP_FROM = motion.popFrom;
 /** 시작 로딩 상한(ms) — 날씨 수신 · GPU 가 막혀도 이 뒤에는 준비된 만큼만 보여 줍니다. */
 const STARTUP_LOADING_CAP_MS = 25000;
+/** 핵심 하늘 준비 뒤 셰이더 · 지형 · 건물 추가 대기 상한(ms) — 오프라인/느린 망에서도 무한 대기를 막습니다. */
+const STARTUP_ASSETS_CAP_MS = 6000;
 
 // 앱 초기 기동 시 Native Splash Screen을 유지하도록 고정합니다.
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -126,8 +128,11 @@ function AppContent() {
   const lastFrameUri = useStartupLastFrameUri(), isAppReady = useCelestialStore(s => s.isAppReady);
   const loading = useAppLoadingProgress(false, !isSplashDismissed);
   const [splashTimedOut, setSplashTimedOut] = React.useState(false);
+  const [assetsTimedOut, setAssetsTimedOut] = React.useState(false);
+  const coreSceneReady = loading.coreReady || (Boolean(lastFrameUri) && isAppReady && loading.vol.summary != null && !loading.vol.buildingScene);
   React.useEffect(() => { if (loading.startupDone) return; const id = setTimeout(() => setSplashTimedOut(true), STARTUP_LOADING_CAP_MS); return () => clearTimeout(id); }, [loading.startupDone]);
-  const splashReady = loading.startupDone || splashTimedOut || (Boolean(lastFrameUri) && isAppReady && loading.vol.summary != null && !loading.vol.buildingScene);
+  React.useEffect(() => { if (!coreSceneReady || loading.assetsReady || isSplashDismissed) return; const id = setTimeout(() => setAssetsTimedOut(true), STARTUP_ASSETS_CAP_MS); return () => clearTimeout(id); }, [coreSceneReady, loading.assetsReady, isSplashDismissed]);
+  const splashReady = loading.startupDone || splashTimedOut || (coreSceneReady && (loading.assetsReady || assetsTimedOut));
   React.useEffect(() => { if (loading.startupDone) perfMark('앱:시작 로딩 완료(startupDone)', { stage: loading.stage }); }, [loading.startupDone]);
   React.useEffect(() => {
     if (splashTimedOut && !loading.startupDone) {
@@ -448,14 +453,14 @@ function AppContent() {
         onDone={() => { setOnboardingSeen(true); setGuideReopened(false); }}
       />
 
-      {!isSplashDismissed && lastFrameUri && <StartupLastFrameOverlay uri={lastFrameUri} opacity={splashFadeAnim} progressVal={progressVal} statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm)} (${Math.round(loading.pct * 100)}%)`} pointerEvents={splashReady ? 'none' : 'auto'} />}
+      {!isSplashDismissed && lastFrameUri && <StartupLastFrameOverlay uri={lastFrameUri} opacity={splashFadeAnim} progressVal={progressVal} statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm, loading.vol)} (${Math.round(loading.pct * 100)}%)`} pointerEvents={splashReady ? 'none' : 'auto'} />}
       {!isSplashDismissed && !lastFrameUri && (
         <StartupLoadingOverlay
           image={randomImageRef.current}
           opacity={splashFadeAnim}
           contentFade={contentFade}
           progressVal={progressVal}
-          statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm)} (${Math.round(loading.pct * 100)}%)`}
+          statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm, loading.vol)} (${Math.round(loading.pct * 100)}%)`}
           language={language}
           pointerEvents={splashReady ? 'none' : 'auto'}
         />
