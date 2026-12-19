@@ -11,14 +11,35 @@
  *  6) 첫 실행 · 새 지역 사전 캐시 굽기 & 진행 바 안내
  */
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Defs, LinearGradient, Line, Path, Rect, Stop } from 'react-native-svg';
+import { Image, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop, Path } from 'react-native-svg';
 import { Check } from '../ui/icons';
 import { ChamferBorder } from '../glass/ChamferBorder';
-import { color as DARK, dataColor, mono } from '../../theme/tokens';
+import { color as DARK, mono } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
 
 type Lang = 'ko' | 'en' | 'ja';
+
+const STEP_SHOTS: Record<Lang, readonly [ImageSourcePropType, ImageSourcePropType, ImageSourcePropType, ImageSourcePropType]> = {
+  ko: [
+    require('../../../assets/onboarding/ko/sky.jpg'),
+    require('../../../assets/onboarding/ko/data.jpg'),
+    require('../../../assets/onboarding/ko/sandbox.jpg'),
+    require('../../../assets/onboarding/ko/scene.jpg'),
+  ],
+  en: [
+    require('../../../assets/onboarding/en/sky.jpg'),
+    require('../../../assets/onboarding/en/data.jpg'),
+    require('../../../assets/onboarding/en/sandbox.jpg'),
+    require('../../../assets/onboarding/en/scene.jpg'),
+  ],
+  ja: [
+    require('../../../assets/onboarding/ja/sky.jpg'),
+    require('../../../assets/onboarding/ja/data.jpg'),
+    require('../../../assets/onboarding/ja/sandbox.jpg'),
+    require('../../../assets/onboarding/ja/scene.jpg'),
+  ],
+};
 
 /** 안내 장 수 */
 export const GUIDE_STEPS = 6;
@@ -107,7 +128,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ visible, language, goodO
   useEffect(() => { if (visible) setStep(0); }, [visible]);
   const steps = stepsOf(language);
   const last = step >= GUIDE_STEPS - 1;
-  const great = dataColor.qGreat;
+  const shots = STEP_SHOTS[language];
   const next = () => { if (last) onDone(); else setStep(step + 1); };
   const prev = () => { if (step > 0) setStep(step - 1); };
   const upcoming = steps.map((s, i) => ({ s, i })).filter(({ i }) => i > step).slice(0, 2);
@@ -153,91 +174,23 @@ export const Onboarding: React.FC<OnboardingProps> = ({ visible, language, goodO
               </View>
               <Text style={styles.title}>{steps[step].title}</Text>
 
-              {/* 1) 지상 → 위성 → 우주 줌 연속체 */}
-              {step === 0 && (
-                <View style={styles.example}>
-                  <View style={styles.stageRow}>
-                    <View style={styles.stageChip}>
-                      <Text style={styles.stageChipTitle}>{L3(language, '지상 3D', 'Ground 3D', '地上 3D')}</Text>
-                      <Text style={styles.stageChipSub}>{L3(language, '하늘·건물·구름', 'Sky · Bldgs', '空・建物・雲')}</Text>
-                    </View>
-                    <Text style={styles.stageArrow}>→</Text>
-                    <View style={styles.stageChip}>
-                      <Text style={styles.stageChipTitle}>{L3(language, '위성 3D', 'Satellite', '衛星 3D')}</Text>
-                      <Text style={styles.stageChipSub}>{L3(language, '광역 지형', 'Relief map', '広域地形')}</Text>
-                    </View>
-                    <Text style={styles.stageArrow}>→</Text>
-                    <View style={styles.stageChip}>
-                      <Text style={styles.stageChipTitle}>{L3(language, '우주 지구본', 'Space', '宇宙')}</Text>
-                      <Text style={styles.stageChipSub}>{L3(language, '등시선·오로라', 'Globe · Aurora', '等時線・オーロラ')}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.exampleSub}>
-                    {L3(language, '핀치 줌아웃으로 상승 · 원하는 지점을 길게 눌러 착륙', 'Pinch out to ascend · Long-press anywhere to land', 'ピンチアウトで上昇・好きな地点を長押しで着陸')}
-                  </Text>
-                </View>
-              )}
-
-              {/* 2) 타임라인 & 16일 노을 점수 */}
-              {step === 1 && (
-                <View style={styles.example}>
-                  <View style={styles.exampleRow}>
-                    <View style={styles.bars} accessibilityLabel={L3(language, '다섯 칸 중 네 칸', 'Four of five bars', '5マス中4マス')}>
-                      {[0, 1, 2, 3, 4].map(i => <View key={i} style={[styles.bar, { backgroundColor: i < 4 ? great : DARK.border }]} />)}
-                    </View>
-                    <Text style={[styles.verdict, { color: great }]}>{L3(language, '좋음', 'Good', '良い')}</Text>
-                    <Text style={styles.score}>72</Text>
-                    <View style={{ flex: 1 }} />
-                    <Text style={styles.exampleSubMono}>17:04</Text>
-                  </View>
-                  <Svg width="100%" height={42} viewBox="0 0 300 42" preserveAspectRatio="none" accessibilityLabel={L3(language, '시간대별 점수 그래프', 'Score graph by hour', '時間帯別の点数グラフ')}>
-                    <Path d="M0 38 L36 36 L72 34 L108 29 L144 32 L180 24 L210 8 L234 6 L252 18 L282 32 L300 36 L300 42 L0 42 Z" fill="rgba(249,115,22,0.22)" />
-                    <Path d="M0 38 L36 36 L72 34 L108 29 L144 32 L180 24 L210 8 L234 6 L252 18 L282 32 L300 36" fill="none" stroke="#F97316" strokeWidth={1.5} />
-                    <Line x1="210" y1="0" x2="210" y2="42" stroke={DARK.accent} strokeWidth={2} />
-                  </Svg>
-                  <Text style={styles.exampleSub}>
-                    {L3(language, '그래프가 높을수록 붉은 노을 가능성 ↑ · 데이터 탭에서 16일 예보', 'Higher peaks mean better glow · 16-day forecast in Data tab', '山が高いほど夕焼け期待度↑・データタブで16日予報')}
-                  </Text>
-                </View>
-              )}
-
-              {/* 3) 샌드박스 & 3D 레이어 */}
-              {step === 2 && (
-                <View style={styles.example}>
-                  <View style={styles.chipGrid}>
-                    {[
-                      L3(language, '눈높이 120m', 'Alt 120m', '高度 120m'),
-                      L3(language, '줌 2.5×', 'Zoom 2.5×', 'ズーム 2.5×'),
-                      L3(language, 'EV -0.7', 'EV -0.7', 'EV -0.7'),
-                      L3(language, '별 · 은하수', 'Stars · Milky', '星・天の川'),
-                      L3(language, '3D 건물', '3D Bldgs', '3D建物'),
-                      L3(language, '태양·달 궤적', 'Sun/Moon path', '太陽・月軌道'),
-                    ].map((txt) => (
-                      <View key={txt} style={styles.miniChip}>
-                        <Text style={styles.miniChipText}>{txt}</Text>
-                      </View>
-                    ))}
-                  </View>
-                  <Text style={styles.exampleSub}>
-                    {L3(language, '하단 모드 줄을 밀어 샌드박스 진입 · 상단 슬라이더로 레이어 제어', 'Swipe mode strip to Sandbox · Toggle layers from top bar', '下部モードバーでサンドボックスへ・上部ボタンでレイヤー切替')}
-                  </Text>
-                </View>
-              )}
-
-              {/* 4) AR 카메라 촬영 & 장면 저장 */}
-              {step === 3 && (
-                <View style={styles.example}>
-                  <View style={styles.shootRow}>
-                    <View style={styles.shootPill}>
-                      <Text style={styles.shootHint}>{L3(language, 'AR 궤적 가이드', 'AR Path Guide', 'AR 軌道ガイド')}</Text>
-                    </View>
-                    <View style={styles.shootBtn}><Text style={styles.shootBtnText}>{L3(language, '촬영', 'Shoot', '撮影')}</Text></View>
-                    <View style={styles.shootPill}>
-                      <Text style={[styles.shootHint, { color: DARK.moon }]}>{L3(language, '별 장노출 · 북마크', 'Astro · Bookmark', '星露光・保存')}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.exampleSub}>
-                    {L3(language, '시뮬레이션 구도 → AR 카메라 즉시 연동 · 오른쪽 북마크로 장면 저장', 'Simulated framing syncs to AR camera · Save scenes with bookmark', 'シミュレーション構図をARカメラへ連携・ブックマークで構図保存')}
+              {/* 1~4) 언어별 대표 명소 실제 앱 스크린샷 */}
+              {step <= 3 && (
+                <View style={styles.shotBox}>
+                  <Image
+                    source={shots[step]}
+                    style={styles.shotImg}
+                    resizeMode="cover"
+                    accessibilityLabel={steps[step].title}
+                  />
+                  <Text style={styles.shotCaption}>
+                    {step === 0
+                      ? L3(language, '서울 잠실 300m 상공 · 롯데월드타워 노을', 'Grand Canyon Village · 44.7km 3D satellite view', '東京湾・港区上空 44.7km · 3D衛星マップ')
+                      : step === 1
+                        ? L3(language, '데이터 탭 · 노을 점수 · 구름층 · 시정 · 16일 예보', 'Data tab · Glow score · Cloud layers · 16-day forecast', 'データタブ・夕焼けスコア・雲量・視程・16日予報')
+                        : step === 2
+                          ? L3(language, '3D 레이어 · 태양·달·은하수·행성·별·구름·건물 제어', '3D Layers · Toggle Sun, Moon, Milky Way, clouds & buildings', '3Dレイヤー・太陽・月・天の川・星・雲・建物を切替')
+                          : L3(language, '저장한 장면 · 원하는 구도와 시각을 북마크해 즉시 복원', 'Saved scenes · Bookmark framing & time for instant recall', '保存したシーン・構図と時刻をブックマークしてすぐ再現')}
                   </Text>
                 </View>
               )}
@@ -350,27 +303,11 @@ const styles = StyleSheet.create({
   count: { fontFamily: mono, fontSize: 11, color: DARK.textMute },
   title: { fontSize: 20, fontWeight: '800', color: DARK.text, lineHeight: 26 },
   example: { backgroundColor: DARK.panel, padding: 12, gap: 8, borderWidth: 1, borderColor: DARK.border },
-  exampleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  bars: { flexDirection: 'row', gap: 3 },
-  bar: { width: 10, height: 15, borderRadius: 0 },
-  verdict: { fontSize: 15, fontWeight: '800' },
-  score: { fontFamily: mono, fontSize: 15, fontWeight: '700', color: DARK.text },
+  shotBox: { backgroundColor: DARK.panel, borderWidth: 1, borderColor: DARK.borderStrong, overflow: 'hidden' },
+  shotImg: { width: '100%', height: 248, backgroundColor: '#070B14' },
+  shotCaption: { fontSize: 11, fontWeight: '700', color: DARK.textDim, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: DARK.panel },
   exampleSub: { fontSize: 11.5, color: DARK.textDim, lineHeight: 17 },
-  exampleSubMono: { fontFamily: mono, fontSize: 12, fontWeight: '700', color: DARK.textDim },
   text: { fontSize: 13, color: DARK.textDim, lineHeight: 20 },
-  stageRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
-  stageChip: { flex: 1, backgroundColor: DARK.panelRaised, borderWidth: 1, borderColor: DARK.borderStrong, paddingVertical: 8, paddingHorizontal: 6, alignItems: 'center', gap: 2 },
-  stageChipTitle: { fontSize: 11.5, fontWeight: '800', color: DARK.text },
-  stageChipSub: { fontSize: 9.5, color: DARK.textDim },
-  stageArrow: { fontFamily: mono, fontSize: 12, fontWeight: '800', color: DARK.accent },
-  chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  miniChip: { backgroundColor: DARK.panelRaised, borderWidth: 1, borderColor: DARK.borderStrong, paddingHorizontal: 8, paddingVertical: 4 },
-  miniChipText: { fontFamily: mono, fontSize: 10.5, fontWeight: '700', color: DARK.text },
-  shootRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  shootPill: { flex: 1, alignItems: 'center' },
-  shootHint: { fontSize: 11, fontWeight: '700', color: DARK.textDim, textAlign: 'center' },
-  shootBtn: { minHeight: 34, paddingHorizontal: 16, backgroundColor: DARK.accent, alignItems: 'center', justifyContent: 'center' },
-  shootBtnText: { fontSize: 13, fontWeight: '800', color: DARK.onAccent },
   widgetPreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   widgetInfoCol: { flex: 1, gap: 3 },
   widgetInfoTitle: { fontSize: 12.5, fontWeight: '800', color: DARK.text },
