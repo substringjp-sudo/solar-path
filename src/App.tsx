@@ -436,7 +436,8 @@ function AppContent() {
           setSettingsVisible(false);
           useCelestialStore.getState().resetHints();
           useCelestialStore.getState().restoreSampleScenes();
-          setGuideReopened(true);
+          // 두 Modal 동시 전환 충돌로 튜토리얼이 안 열리는 현상 방지
+          setTimeout(() => setGuideReopened(true), 150);
         }}
       />
 

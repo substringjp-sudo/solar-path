@@ -582,15 +582,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{t('aboutApp', language)}</Text>
                 <View style={styles.card}>
-                  {/* 처음 실행 안내(8번 화면)를 다시 엽니다 */}
+                  {/* 처음 실행 튜토리얼을 다시 엽니다 */}
                   {onOpenGuide && (
                     <PressScale
                       style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}
                       onPress={onOpenGuide}
-                      accessibilityLabel={L3(language, '안내 다시 보기', 'Replay the guide', 'ガイドをもう一度見る')}
+                      accessibilityLabel={L3(language, '튜토리얼 다시 보기', 'Replay tutorial', 'チュートリアルをもう一度見る')}
                     >
-                      <Text style={[styles.infoLabel, { color: color.textDim }]}>{L3(language, '안내 다시 보기', 'Replay the guide', 'ガイドをもう一度見る')}</Text>
-                      <Text style={{ color: color.accent, fontSize: 13, fontWeight: '700' }}>{L3(language, '열기', 'Open', '開く')}</Text>
+                      <Text style={[styles.infoLabel, { color: color.text, fontWeight: '700' }]}>
+                        {L3(language, '튜토리얼 다시 보기', 'Replay tutorial', 'チュートリアルをもう一度見る')}
+                      </Text>
+                      <Text style={{ color: color.accent, fontSize: 13, fontWeight: '800' }}>{L3(language, '열기', 'Open', '開く')}</Text>
                     </PressScale>
                   )}
                   <View style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}>
