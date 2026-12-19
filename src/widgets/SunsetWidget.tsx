@@ -234,6 +234,55 @@ function computeSectorPaint(
 }
 
 const GRID_STEP = 3;
+type RGB = [number, number, number];
+
+function hexToRgb(hex: string): RGB {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbToQuantizedHex(r: number, g: number, b: number, dither: number, q = 16): string {
+  const jitter = (dither - 0.5) * (q * 0.85);
+  const quant = (v: number) => Math.max(0, Math.min(255, Math.round((v + jitter) / q) * q));
+  return `#${((1 << 24) | (quant(r) << 16) | (quant(g) << 8) | quant(b)).toString(16).slice(1)}`;
+}
+
+function smoothstep01(t: number): number {
+  const k = Math.max(0, Math.min(1, t));
+  return k * k * (3 - 2 * k);
+}
+
+/** 돔 좌표(dx, dy, r)에 대한 center + 인접 2방위 연속 가중치 (합 = 1) */
+function sectorWeightsAt(dx: number, dy: number, r: number): Array<[SectorKey, number]> {
+  const radialT = smoothstep01((r - ZENITH_R * 0.55) / (DOME_R * 0.72 - ZENITH_R * 0.55));
+  const wCenter = 1 - radialT;
+  if (radialT <= 0.001) return [['center', 1]];
+
+  const az = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+  const ringOrder: Array<Exclude<SectorKey, 'center'>> = ['N', 'E', 'S', 'W'];
+  const qIdx = Math.floor(az / 90) % 4;
+  const frac = smoothstep01((az - qIdx * 90) / 90);
+  const kA = ringOrder[qIdx];
+  const kB = ringOrder[(qIdx + 1) % 4];
+
+  const out: Array<[SectorKey, number]> = [];
+  if (wCenter > 0.001) out.push(['center', wCenter]);
+  const wA = radialT * (1 - frac);
+  const wB = radialT * frac;
+  if (wA > 0.001) out.push([kA, wA]);
+  if (wB > 0.001) out.push([kB, wB]);
+  return out;
+}
+
+function sampleRampRgb(ramp: readonly RGB[], t: number): RGB {
+  const pos = Math.max(0, Math.min(1, t)) * (ramp.length - 1);
+  const i0 = Math.floor(pos);
+  const i1 = Math.min(ramp.length - 1, i0 + 1);
+  const f = pos - i0;
+  const a = ramp[i0];
+  const b = ramp[i1];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
 
 function sectorOfDirection(dx: number, dy: number, dist2: number): SectorKey {
   if (dist2 <= ZENITH_R * ZENITH_R) return 'center';
@@ -241,7 +290,7 @@ function sectorOfDirection(dx: number, dy: number, dist2: number): SectorKey {
   return dx > 0 ? 'E' : 'W';
 }
 
-/** 픽셀 격자 기반 전천구 돔 베이스(연속 고도·산란각 5단계 지터 그라데이션) + 배경과 분리되는 어두운 픽셀·지터 테두리 */
+/** 픽셀 격자 기반 전천구 돔 베이스(5구역 연속 보간 + 고도·산란각 물리 그라데이션) + 배경과 분리되는 어두운 픽셀·지터 테두리 */
 function buildPixelDomeBaseAndRim(
   paints: Record<SectorKey, SectorPaint>,
   sectors: SkySectors,
@@ -249,24 +298,26 @@ function buildPixelDomeBaseAndRim(
   sunAzDeg: number,
   rimColor: string,
 ): { baseSvg: string; rimSvg: string } {
-  // 구역별 5단계(90° 편광대 가장 깊은 파랑 → 천정/상공 → 중공 → 하공 → 지평선) 팔레트 사전 계산
-  const ramps = {} as Record<SectorKey, [string, string, string, string, string]>;
+  // 구역별 5단계(90° 편광대 가장 깊은 파랑 → 천정/상공 → 중공 → 하공 → 지평선) RGB 팔레트 사전 계산
+  const rampsRgb = {} as Record<SectorKey, [RGB, RGB, RGB, RGB, RGB]>;
   const hazeBySector = {} as Record<SectorKey, number>;
+  const overcastBySector = {} as Record<SectorKey, number>;
   const isDayClear = sunAltDeg > 10;
   (['N', 'E', 'S', 'W', 'center'] as SectorKey[]).forEach(k => {
     const p = paints[k];
     const h = computeHazeFactor(sectors[k]);
     hazeBySector[k] = h;
-    // 90° 최대 편광대용 미세 심화 색(맑은 낮에만 은은하게 적용, 어두운 남색으로 꺾이지 않도록 제한)
-    const bandDeep = isDayClear && !p.rain && !(sectors[k].cloudPct >= 75 && !p.highOnly)
+    const isOv = p.rain || (sectors[k].cloudPct >= 75 && !p.highOnly);
+    overcastBySector[k] = isOv ? 1 : 0;
+    const bandDeep = isDayClear && !isOv
       ? lerpHex(p.base, '#2E6CB5', 0.20 * (1 - h * 0.85))
       : p.base;
-    ramps[k] = [
-      bandDeep,
-      p.base,
-      lerpHex(p.base, p.horizon, 0.34),
-      lerpHex(p.base, p.horizon, 0.68),
-      p.horizon,
+    rampsRgb[k] = [
+      hexToRgb(bandDeep),
+      hexToRgb(p.base),
+      hexToRgb(lerpHex(p.base, p.horizon, 0.34)),
+      hexToRgb(lerpHex(p.base, p.horizon, 0.68)),
+      hexToRgb(p.horizon),
     ];
   });
 
@@ -291,18 +342,24 @@ function buildPixelDomeBaseAndRim(
       const cy = y + GRID_STEP * 0.5;
       const dx = cx - HALF;
       const dy = cy - HALF;
-      const dist2 = dx * dx + dy * dy;
-      const r = Math.sqrt(dist2);
+      const r = Math.hypot(dx, dy);
       if (r > outerR) continue;
 
       const gx = Math.floor(x / GRID_STEP);
       const gy = Math.floor(y / GRID_STEP);
       const dither = bayer4(gx, gy) * 0.65 + hash2(gx, gy) * 0.35;
-      const key = sectorOfDirection(dx, dy, dist2);
-      const p = paints[key];
-      const h = hazeBySector[key];
 
-      // 연속 시선 고도 + 태양 산란각(90° 편광대 심화 & 태양 주변 전방산란 백화) — ZENITH_R 계단 단차 제거
+      // 동·서·남·북과 천정(center) 사이를 연속 가중치로 블렌딩해 경계 단절 제거
+      const weights = sectorWeightsAt(dx, dy, r);
+      let h = 0;
+      let overcastW = 0;
+      for (let i = 0; i < weights.length; i++) {
+        const [k, w] = weights[i];
+        h += hazeBySector[k] * w;
+        overcastW += overcastBySector[k] * w;
+      }
+
+      // 연속 시선 고도 + 태양 산란각(90° 편광대 심화 & 태양 주변 전방산란 백화)
       const radFrac = Math.min(1, r / DOME_R);
       const viewAltRad = ((1 - radFrac) * Math.PI) / 2;
       const cosView = Math.cos(viewAltRad);
@@ -312,18 +369,26 @@ function buildPixelDomeBaseAndRim(
       const vz = Math.sin(viewAltRad);
       const cosGamma = Math.max(-1, Math.min(1, vx * sx + vy * sy + vz * sz));
 
-      // 지평선으로 갈수록 대기질량 증가 → 연속적으로 밝아짐 (연무가 많을수록 더 높은 고도부터 하얘짐)
-      let skyT = Math.pow(radFrac, 1.55 - 0.35 * h);
-      if (sunAltDeg >= -6 && !p.rain && !(sectors[key].cloudPct >= 75 && !p.highOnly)) {
-        // 태양에서 90° 떨어진 대역(cosGamma ≈ 0)이 가장 깊고, 태양 주변(cosGamma → 1)은 전방산란으로 연해짐
+      // 지평선으로 갈수록 대기질량 증가 → 연속적으로 밝아짐 (흐림 가중치에 따라 편광대·광휘도 완만히 감쇠)
+      const baseT = Math.pow(radFrac, 1.55 - 0.35 * h);
+      const clearW = sunAltDeg >= -6 ? 1 - overcastW : 0;
+      let skyT = Math.max(0, Math.min(1, 0.22 + baseT * 0.78));
+      if (clearW > 0.001) {
         const band90 = Math.exp(-(cosGamma * cosGamma) / 0.22) * (1 - radFrac * 0.65) * (1 - h * 0.75);
         const aureole = Math.pow(Math.max(0, cosGamma), 3.0) * (0.24 + 0.36 * h);
-        skyT = Math.max(0, Math.min(1, skyT * 0.78 + 0.22 - 0.24 * band90 + 0.42 * aureole));
-      } else {
-        skyT = Math.max(0, Math.min(1, 0.22 + skyT * 0.78));
+        const clearT = Math.max(0, Math.min(1, baseT * 0.78 + 0.22 - 0.24 * band90 + 0.42 * aureole));
+        skyT = skyT * (1 - clearW) + clearT * clearW;
       }
-      const stepIdx = Math.min(4, Math.max(0, Math.round(skyT * 4 + (dither - 0.5) * 0.90)));
-      const col = ramps[key][stepIdx];
+
+      let fr = 0, fg = 0, fb = 0;
+      for (let i = 0; i < weights.length; i++) {
+        const [k, w] = weights[i];
+        const rgb = sampleRampRgb(rampsRgb[k], skyT);
+        fr += rgb[0] * w;
+        fg += rgb[1] * w;
+        fb += rgb[2] * w;
+      }
+      const col = rgbToQuantizedHex(fr, fg, fb, dither, 14);
 
       if (r <= innerR) {
         const seg = `M${x} ${y}h${GRID_STEP + 0.15}v${GRID_STEP + 0.15}h-${GRID_STEP + 0.15}z`;
@@ -360,6 +425,11 @@ function buildPixelDomeBaseAndRim(
 
 function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>, sectors: SkySectors): string {
   const step = GRID_STEP;
+  const cloudRgbMap = {} as Record<SectorKey, RGB | null>;
+  (['N', 'E', 'S', 'W', 'center'] as SectorKey[]).forEach(k => {
+    cloudRgbMap[k] = paints[k].cloudColor ? hexToRgb(paints[k].cloudColor!) : null;
+  });
+
   const cloudByStyle = new Map<string, { color: string; opacity: string; d: string }>();
   let rainD = '';
   let starD = '';
@@ -372,8 +442,7 @@ function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>, sectors: 
       const cy = y + step * 0.5;
       const dx = cx - HALF;
       const dy = cy - HALF;
-      const dist2 = dx * dx + dy * dy;
-      const r = Math.sqrt(dist2);
+      const r = Math.hypot(dx, dy);
       if (r > DOME_R + 1.5) continue;
 
       const gx = Math.floor(x / step);
@@ -382,38 +451,60 @@ function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>, sectors: 
       const edgeDither = threshold * 0.65 + hash2(gx, gy) * 0.35;
       if (r > DOME_R - 2.5 && (DOME_R + 1.5 - r) / 4 <= edgeDither) continue;
 
-      const key = sectorOfDirection(dx, dy, dist2);
-      const paint = paints[key];
-      const sec = sectors[key];
-      const isOvercast = paint.rain || (sec.cloudPct >= 75 && !paint.highOnly);
+      // 5구역 구름 밀도·색·강수·별 가중치를 연속 보간해 경계 단절 제거
+      const weights = sectorWeightsAt(dx, dy, r);
+      let cloudDensity = 0;
+      let overcastW = 0;
+      let highOnlyW = 0;
+      let rainW = 0;
+      let starsW = 0;
+      let cr = 0, cg = 0, cb = 0, cW = 0;
 
-      if (paint.cloudColor && paint.cloudDensity > 0) {
-        // 저주파 패치 + 미세 결 합성으로 적은 운량(5~30%)에서도 구름 덩어리/실타래 분포가 한눈에 읽히도록 집중
-        const patch = paint.highOnly
+      for (let i = 0; i < weights.length; i++) {
+        const [k, w] = weights[i];
+        const p = paints[k];
+        const sec = sectors[k];
+        const isOv = p.rain || (sec.cloudPct >= 75 && !p.highOnly);
+        cloudDensity += p.cloudDensity * w;
+        if (isOv) overcastW += w;
+        if (p.highOnly) highOnlyW += w;
+        if (p.rain) rainW += w;
+        if (p.stars) starsW += w;
+        const rgb = cloudRgbMap[k];
+        if (rgb && p.cloudDensity > 0) {
+          const cw = w * p.cloudDensity;
+          cr += rgb[0] * cw; cg += rgb[1] * cw; cb += rgb[2] * cw; cW += cw;
+        }
+      }
+
+      if (cW > 0.001 && cloudDensity > 0.02) {
+        const isHighDominant = highOnlyW > 0.55;
+        const patch = isHighDominant
           ? 0.5 + 0.5 * Math.sin(gx * 0.14 + gy * 0.30 + 0.4) * Math.cos(gx * 0.08 - gy * 0.22)
           : 0.5 + 0.5 * Math.sin(gx * 0.19 + gy * 0.15 + 0.7) * Math.cos(gx * 0.16 - gy * 0.21);
         const detail = 0.5 + 0.5 * Math.sin(gx * 0.46 - gy * 0.31);
         const envelope = patch * 0.78 + detail * 0.22;
-        // 흐림/비 구역은 구름 도트를 더 촘촘·불투명하게 채워 아래의 태양을 자연스럽게 가림
-        const local = isOvercast
-          ? 0.58 + envelope * 0.65
-          : paint.cloudDensity * (0.28 + envelope * 1.48);
+        const baseLocal = cloudDensity * (0.28 + envelope * 1.48);
+        const ovLocal = 0.58 + envelope * 0.65;
+        const local = baseLocal * (1 - overcastW) + ovLocal * overcastW;
+
         if (local > threshold) {
-          const opacity = paint.highOnly ? '0.58' : isOvercast ? '0.94' : '0.84';
-          const dot = isOvercast ? 2.8 : 2.1;
-          const styleKey = `${paint.cloudColor}|${opacity}`;
+          const opacity = isHighDominant ? '0.58' : overcastW > 0.5 ? '0.94' : '0.84';
+          const dot = Number((2.1 + overcastW * 0.7).toFixed(1));
+          const col = rgbToQuantizedHex(cr / cW, cg / cW, cb / cW, edgeDither, 24);
+          const styleKey = `${col}|${opacity}`;
           const prev = cloudByStyle.get(styleKey);
           const seg = `M${x} ${y}h${dot}v${dot}h-${dot}z`;
           if (prev) prev.d += seg;
-          else cloudByStyle.set(styleKey, { color: paint.cloudColor, opacity, d: seg });
+          else cloudByStyle.set(styleKey, { color: col, opacity, d: seg });
         }
       }
 
-      if (paint.rain && ((gx * 7 + gy * 13) % 13 === 0)) {
+      if (rainW > 0.35 && ((gx * 7 + gy * 13) % 13 === 0)) {
         rainD += `M${x} ${y}l-1 3`;
       }
 
-      if (paint.stars && ((gx * 19 + gy * 37) % 41 === 0)) {
+      if (starsW > 0.45 && ((gx * 19 + gy * 37) % 41 === 0)) {
         starD += `M${x} ${y}h1.5v1.5h-1.5z`;
       }
     }
@@ -723,9 +814,9 @@ function buildSkyBoardSvg(data: WidgetData): string {
   };
   const rc = theme.reticleColor;
   const reticle =
-    `<path d="${diag(45)} ${diag(135)} ${diag(225)} ${diag(315)}" stroke="${rc}" stroke-opacity="0.16" stroke-width="0.9"/>` +
-    `<circle cx="${HALF}" cy="${HALF}" r="${ZENITH_R}" fill="none" stroke="${rc}" stroke-opacity="0.24" stroke-width="0.9" stroke-dasharray="2 2.5"/>` +
-    `<path d="M${HALF - 2.5} ${HALF}H${HALF + 2.5} M${HALF} ${HALF - 2.5}V${HALF + 2.5}" stroke="${rc}" stroke-opacity="0.30" stroke-width="0.9"/>` +
+    `<path d="${diag(45)} ${diag(135)} ${diag(225)} ${diag(315)}" stroke="${rc}" stroke-opacity="0.10" stroke-width="0.9"/>` +
+    `<circle cx="${HALF}" cy="${HALF}" r="${ZENITH_R}" fill="none" stroke="${rc}" stroke-opacity="0.15" stroke-width="0.9" stroke-dasharray="2 2.5"/>` +
+    `<path d="M${HALF - 2.5} ${HALF}H${HALF + 2.5} M${HALF} ${HALF - 2.5}V${HALF + 2.5}" stroke="${rc}" stroke-opacity="0.24" stroke-width="0.9"/>` +
     `<path d="${ticks}" stroke="${theme.rimColor}" stroke-opacity="0.45" stroke-width="1"/>` +
     rimSvg;
 
