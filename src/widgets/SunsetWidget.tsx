@@ -329,12 +329,9 @@ function buildPixelDomeBaseAndRim(
   const sz = Math.sin(sunAltRad);
 
   const baseByColor = new Map<string, string>();
-  let rimSolidD = '';
-  let rimOuterD = '';
-  const minC = Math.floor((HALF - DOME_R - 4) / GRID_STEP) * GRID_STEP;
-  const maxC = Math.ceil((HALF + DOME_R + 4) / GRID_STEP) * GRID_STEP;
-  const innerR = DOME_R - 3;
-  const outerR = DOME_R + 3;
+  const minC = Math.floor((HALF - DOME_R - 2) / GRID_STEP) * GRID_STEP;
+  const maxC = Math.ceil((HALF + DOME_R + 2) / GRID_STEP) * GRID_STEP;
+  const fillR = DOME_R + 2;
 
   for (let y = minC; y <= maxC; y += GRID_STEP) {
     for (let x = minC; x <= maxC; x += GRID_STEP) {
@@ -343,7 +340,7 @@ function buildPixelDomeBaseAndRim(
       const dx = cx - HALF;
       const dy = cy - HALF;
       const r = Math.hypot(dx, dy);
-      if (r > outerR) continue;
+      if (r > fillR) continue;
 
       const gx = Math.floor(x / GRID_STEP);
       const gy = Math.floor(y / GRID_STEP);
@@ -389,27 +386,8 @@ function buildPixelDomeBaseAndRim(
         fb += rgb[2] * w;
       }
       const col = rgbToQuantizedHex(fr, fg, fb, dither, 14);
-
-      if (r <= innerR) {
-        const seg = `M${x} ${y}h${GRID_STEP + 0.15}v${GRID_STEP + 0.15}h-${GRID_STEP + 0.15}z`;
-        baseByColor.set(col, (baseByColor.get(col) ?? '') + seg);
-      } else {
-        // 원 가장자리(DOME_R - 3 ~ DOME_R + 3): 바깥으로 갈수록 지터 도트로 자연스럽게 흩어지며 마감
-        const u = (r - innerR) / (outerR - innerR);
-        if (1 - u > dither) {
-          const sz = u > 0.55 ? 2 : GRID_STEP;
-          const off = u > 0.55 ? 0.5 : 0;
-          const seg = `M${(x + off).toFixed(1)} ${(y + off).toFixed(1)}h${sz}v${sz}h-${sz}z`;
-          baseByColor.set(col, (baseByColor.get(col) ?? '') + seg);
-        }
-      }
-
-      // 흰색 배경과 밝은 지평선 하늘 원이 명확히 구분되도록 어두운 픽셀·지터 테두리 링 마감
-      if (Math.abs(r - DOME_R) <= 1.5 && dither < 0.78) {
-        rimSolidD += `M${x + 0.4} ${y + 0.4}h2.2v2.2h-2.2z`;
-      } else if (r > DOME_R + 1.0 && r <= DOME_R + 3.2 && dither < 0.34) {
-        rimOuterD += `M${x + 0.6} ${y + 0.6}h1.8v1.8h-1.8z`;
-      }
+      const seg = `M${x} ${y}h${GRID_STEP + 0.15}v${GRID_STEP + 0.15}h-${GRID_STEP + 0.15}z`;
+      baseByColor.set(col, (baseByColor.get(col) ?? '') + seg);
     }
   }
 
@@ -417,9 +395,8 @@ function buildPixelDomeBaseAndRim(
   baseByColor.forEach((d, fill) => {
     baseSvg += `<path d="${d}" fill="${fill}"/>`;
   });
-  let rimSvg = '';
-  if (rimSolidD) rimSvg += `<path d="${rimSolidD}" fill="${rimColor}" fill-opacity="0.56"/>`;
-  if (rimOuterD) rimSvg += `<path d="${rimOuterD}" fill="${rimColor}" fill-opacity="0.22"/>`;
+  // 흰색 배경과 하늘 원이 깔끔하고 명확하게 구분되는 단단한 원형 테두리
+  const rimSvg = `<circle cx="${HALF}" cy="${HALF}" r="${DOME_R}" fill="none" stroke="${rimColor}" stroke-opacity="0.65" stroke-width="1.8"/>`;
   return { baseSvg, rimSvg };
 }
 
@@ -449,7 +426,6 @@ function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>, sectors: 
       const gy = Math.floor(y / step);
       const threshold = bayer4(gx, gy);
       const edgeDither = threshold * 0.65 + hash2(gx, gy) * 0.35;
-      if (r > DOME_R - 2.5 && (DOME_R + 1.5 - r) / 4 <= edgeDither) continue;
 
       // 5구역 구름 밀도·색·강수·별 가중치를 연속 보간해 경계 단절 제거
       const weights = sectorWeightsAt(dx, dy, r);
@@ -847,16 +823,14 @@ function buildSkyBoardSvg(data: WidgetData): string {
     bodyDefs +
     `</defs>` +
     `<rect x="1" y="1" width="${SIZE - 2}" height="${SIZE - 2}" fill="url(#widgetBg)"/>` +
-    baseSvg +
     `<g clip-path="url(#domeClip)">` +
+    baseSvg +
     sunWashCircle +
-    `</g>` +
     bodyMarkers +
     ditherOverlay +
-    reticle +
-    `<g clip-path="url(#domeClip)">` +
     solarArc +
     `</g>` +
+    reticle +
     overlaySun +
     compass +
     cloudDots +
