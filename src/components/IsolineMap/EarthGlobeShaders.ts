@@ -216,6 +216,7 @@ uniform float uShadowOn;
 // 구름 줄이기 세기(0 = 위성 관측 그대로 ~ 1). 기본 0.6.
 uniform float uCloudLess;
 uniform float uLod;   // 1 = 움직이는 중(구름 단계 수 · 그림자 점 수를 줄임), 0 = 멈춤(전체 품질)
+uniform float uCloudReveal;   // 0 = 이동 중 반투명 구름, 1 = 정지 후 불투명+입체 음영·그림자 서서히 복원
 uniform float uGroundGrain;
 uniform float uGroundGrainCell;
 vec2 eg_grainHash2(vec2 p) {
@@ -961,8 +962,9 @@ void main() {
     //   (구름 · 대기는 이 뒤에 따로 얹으므로 땅 · 바다만 밝아짐.)
     float lowSunGain = 1.0 + 1.65 * smoothstep(26.0, 6.0, sunAltDeg) * smoothstep(-3.0, 1.5, sunAltDeg);
     col *= lowSunGain;
-    // 그림자는 하늘빛(푸른 산란광)만 남은 색 — 바다 위에서도 그림자가 분명히 읽히도록 대비 복원.
-    col *= (vec3(1.0) - cloudShadow * 0.85 * day * vec3(0.86, 0.78, 0.62));
+    float cloudVis = clamp(uCloudReveal, 0.0, 1.0);
+    // 그림자는 정지 후 서서히 드리워짐 — 바다 위에서도 그림자가 분명히 읽히도록 대비 복원.
+    col *= (vec3(1.0) - cloudShadow * cloudVis * 0.85 * day * vec3(0.86, 0.78, 0.62));
     if (cloudAlpha > 0.005) {
       // (그림자는 위 — 구름이 없는 곳에도 드리우므로 이 블록 밖)
 
@@ -971,11 +973,13 @@ void main() {
       //   색만 맞추고(높은 해 = 흰색) 밝기는 직접 투과율 · 해 받는 각(구름 옆면은 비스듬히도 받음).
       vec3 Tc = sunTintAtLod(CLOUD_H_KM, sunAltDeg, uLod);
       float cloudNdl = 0.6 + 0.4 * max(0.0, sin(radians(max(sunAltDeg + 2.9, 0.0))));
-      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * Tc * cloudNdl * (0.80 + 0.20 * cloudThick) * cloudBump;
+      float bump = mix(1.0, cloudBump, cloudVis);
+      vec3 cloudDayCol = vec3(0.95, 0.97, 1.0) * Tc * cloudNdl * (0.80 + 0.20 * cloudThick) * bump;
       // 해가 완전히 진 뒤: 박명 하늘빛(푸른) + 아주 어두운 밤 색. 구름 아랫면 · 그늘진 쪽은 직사광 대신 이 빛.
       vec3 cloudNightCol = vec3(0.007, 0.011, 0.022) + ambTw * 0.9 + moonTint * max(0.0, dot(nSphere, Lm)) * moonK * 0.30 * (0.5 + 0.5 * cloudThick);
       vec3 cloudCol = cloudDayCol + cloudNightCol * (1.0 - clamp(max(Tc.r, Tc.g), 0.0, 1.0));
-      col = mix(col, cloudCol, cloudAlpha);
+      // 이동 중(uCloudReveal=0)에는 반투명(0.32x)으로 보이고, 정지 후 서서히 하얀색·음영이 나타남
+      col = mix(col, cloudCol, cloudAlpha * mix(0.32, 1.0, cloudVis));
     }
   }
 

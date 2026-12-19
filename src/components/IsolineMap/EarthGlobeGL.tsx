@@ -72,9 +72,18 @@ export const EarthGlobeGL: React.FC<Props> = ({
   const matRef = useRef<THREE.ShaderMaterial | null>(null); const localDetailRef = useRef<GlobeLocalDetailController | null>(null);
   const lastMotionKeyRef = useRef('');
   const lodRef = useRef(0);
+  const cloudRevealRef = useRef(1);
+  const cloudRevealRafRef = useRef<number | null>(null);
   const albedoMonthRef = useRef(-1);
   const albedoLoadSeq = useRef(0);
   const lodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelCloudReveal = () => {
+    if (cloudRevealRafRef.current != null) {
+      cancelAnimationFrame(cloudRevealRafRef.current);
+      cloudRevealRafRef.current = null;
+    }
+  };
   const readyRef = useRef(false);
   const onReadyCbRef = useRef(onReadyChange);
   onReadyCbRef.current = onReadyChange;
@@ -96,22 +105,43 @@ export const EarthGlobeGL: React.FC<Props> = ({
     const p = propsRef.current;
     if (!force && p.opacity <= 0.001) return;
 
-    // 움직임 감지: 돌리기 · 확대 · 시간 바꾸기로 값이 달라진 프레임은 가벼운 셰이더(uLod 1), 0.18 초 멈추면 전체 품질로 한 번 더 그림.
+    // 움직임 감지: 돌리기 · 확대 · 시간 바꾸기로 값이 달라진 프레임은 가벼운 셰이더(uLod 1) + 반투명 구름(uCloudReveal 0),
+    // 0.18 초 멈추면 전체 품질(uLod 0)로 전환하며 등시선처럼 380ms 동안 하얀색·음영을 서서히 복원.
     const motionKey = `${p.rotate[0].toFixed(3)}|${p.rotate[1].toFixed(3)}|${(p.rotate[2] ?? 0).toFixed(3)}|${p.radius.toFixed(2)}|${p.morph.toFixed(4)}|${p.selectedDate?.getTime() ?? 0}`;
     if (motionKey !== lastMotionKeyRef.current) {
       const first = lastMotionKeyRef.current === '';
       lastMotionKeyRef.current = motionKey;
       if (!first) {
+        cancelCloudReveal();
         lodRef.current = 1;
+        cloudRevealRef.current = 0;
         if (lodTimerRef.current) clearTimeout(lodTimerRef.current);
         lodTimerRef.current = setTimeout(() => {
           lodTimerRef.current = null;
           lodRef.current = 0;
-          renderNow();
+          const startMs = Date.now();
+          const DURATION_MS = 380;
+          const stepReveal = () => {
+            if (lodRef.current !== 0) {
+              cloudRevealRafRef.current = null;
+              return;
+            }
+            const t = Math.min(1, (Date.now() - startMs) / DURATION_MS);
+            // ease-out cubic: 등시선 페이드와 비슷한 부드러운 복원
+            cloudRevealRef.current = 1 - Math.pow(1 - t, 3);
+            renderNow();
+            if (t < 1) {
+              cloudRevealRafRef.current = requestAnimationFrame(stepReveal);
+            } else {
+              cloudRevealRafRef.current = null;
+            }
+          };
+          stepReveal();
         }, 180);
       }
     }
     m.uniforms.uLod.value = lodRef.current;
+    m.uniforms.uCloudReveal.value = cloudRevealRef.current;
     m.uniforms.uCloudsOn.value = p.showClouds ? 1 : 0;
     m.uniforms.uAuroraKp.value = p.auroraKp;
     m.uniforms.uAuroraOn.value = p.showAurora ? 1 : 0;
@@ -256,6 +286,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   useEffect(() => {
     if (!appActive) {
       if (lodTimerRef.current) { clearTimeout(lodTimerRef.current); lodTimerRef.current = null; }
+      cancelCloudReveal();
       return;
     }
     renderNow();
@@ -284,6 +315,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
 
   useEffect(() => () => {
     if (lodTimerRef.current) clearTimeout(lodTimerRef.current);
+    cancelCloudReveal();
     setVolumetricStatus({ globePrewarming: false });
     readyRef.current = false;
     onReadyCbRef.current?.(false); localDetailRef.current?.dispose(rendererRef.current as unknown as THREE.WebGLRenderer | null); localDetailRef.current = null;
@@ -396,6 +428,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
         uShadowOn: { value: 1 },
         uCloudLess: { value: 0.6 },
         uLod: { value: 0 },
+        uCloudReveal: { value: 1 },
         uElevTex: { value: null },
         uElevValid: { value: 0 },
         uVertExag: { value: GLOBE_VERT_EXAG },
