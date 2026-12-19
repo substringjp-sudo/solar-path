@@ -1,9 +1,9 @@
 /**
- * JitterTitle.tsx — 오프닝 화면용 수직·수평 직각 기하 폰트 + 내부 지터 그라데이션 + 어두운 외곽 테두리·지터 섀도우.
+ * JitterTitle.tsx — 오프닝 화면용 수직·수평 직각 기하 폰트 + 내부 지터 그라데이션 + 배경 톤을 진하게 누르는 반투명 외곽 테두리.
  *
  * - 모든 글자를 곡선·사선 없는 100% 수직·수평(90°) 직각 막대로만 구성해 단단한 기하학적 인상을 줍니다.
  * - 글자 안쪽은 배경 노을과 확실히 구분되는 5단계 고대비 상→하 그라데이션을 Bayer 4×4 + 공간 해시 지터로 채웁니다.
- * - 글자 바깥쪽은 내측 1셀의 단단한 어두운 테두리와 바깥으로 흩어지는 3단계 어두운 지터 섀도우로 윤곽을 또렷하게 분리합니다.
+ * - 글자 바깥쪽은 지터 노이즈 없이 따뜻한 딥 버건디 반투명 레이어를 4단계로 겹쳐 뒤 배경색을 자연스럽게 진하게 눌러 윤곽을 분리합니다.
  */
 import React, { useMemo } from 'react';
 import Svg, { Path } from 'react-native-svg';
@@ -27,11 +27,12 @@ const FILL_PALETTE = [
   '#FFB463', // 최하단: 선명한 노을 앰버
 ] as const;
 
-// 밝은 글자 내부와 노을 배경 사이에서 윤곽을 또렷하게 분리하는 3단계 어두운 외곽 테두리·지터 섀도우 팔레트
-const GLOW_TIERS = [
-  { color: '#0B0814', opacity: 0.92, maxU: 0.36 }, // 내측: 깊은 밤색 단단한 테두리
-  { color: '#1A122B', opacity: 0.68, maxU: 0.68 }, // 중측: 딥 트와일라잇 지터 섀도우
-  { color: '#2D1B3D', opacity: 0.40, maxU: 1.01 }, // 외측: 흩어지는 어두운 보라 잔광
+// 검은색 대신 뒤의 노을 배경을 자연스럽게 더 진하게 눌러주는 따뜻한 딥 와인/버건디 반투명 외곽 레이어 (바깥 → 안쪽)
+const OUTLINE_LAYERS = [
+  { expand: 7.5, color: '#331122', opacity: 0.12 },
+  { expand: 5.0, color: '#2E0E1E', opacity: 0.20 },
+  { expand: 3.0, color: '#290C1B', opacity: 0.32 },
+  { expand: 1.5, color: '#240A18', opacity: 0.54 },
 ] as const;
 
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -155,14 +156,12 @@ function buildJitterTitleGeometry(
   }
 
   const fillBuckets = FILL_PALETTE.map(() => '');
-  const glowBuckets = GLOW_TIERS.map(() => '');
   const cols = Math.ceil(width / cell);
   const rows = Math.ceil(height / cell);
   const capTopY = padTop;
   const capBotY = padTop + textH;
   const spanY = Math.max(1, capBotY - capTopY);
   const maxFillIdx = FILL_PALETTE.length - 1;
-  const glowR2 = glowR * glowR;
   // 셀 사이 미세한 틈을 없애는 0.15dp 겹침
   const s = (cell + 0.15).toFixed(2);
 
@@ -175,62 +174,55 @@ function buildJitterTitleGeometry(
       const x0 = gx * cell;
       const cx = x0 + cell * 0.5;
 
-      let minD2 = glowR2 + 1;
+      let inside = false;
       for (let i = 0; i < placed.length; i++) {
         const ch = placed[i];
-        if (cx < ch.minX - glowR || cx > ch.maxX + glowR) continue;
+        if (cx < ch.minX || cx > ch.maxX) continue;
         const rects = ch.rects;
         for (let j = 0; j < rects.length; j++) {
           const r = rects[j];
-          const dx = cx < r[0] ? r[0] - cx : cx > r[2] ? cx - r[2] : 0;
-          const dy = cy < r[1] ? r[1] - cy : cy > r[3] ? cy - r[3] : 0;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < minD2) {
-            minD2 = d2;
-            if (minD2 === 0) break;
+          if (cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]) {
+            inside = true;
+            break;
           }
         }
-        if (minD2 === 0) break;
+        if (inside) break;
       }
 
-      if (minD2 > glowR2) continue;
+      if (!inside) continue;
 
       const dither = bayer4(gx, gy) * 0.65 + hash2(gx, gy) * 0.35;
       const cmd = `M${x0.toFixed(2)} ${y0.toFixed(2)}h${s}v${s}h-${s}z`;
-
-      if (minD2 === 0) {
-        // 글자 내부: 5단계 고대비 상→하 지터 그라데이션
-        const idx = Math.min(maxFillIdx, Math.max(0, Math.round(t * maxFillIdx + (dither - 0.5) * 1.15)));
-        fillBuckets[idx] += cmd;
-      } else {
-        // 글자 외곽: 내측 1셀은 구멍 없는 어두운 테두리, 바깥은 지터로 감쇠하는 어두운 섀도우
-        const dist = Math.sqrt(minD2);
-        if (dist <= cell * 1.15) {
-          glowBuckets[0] += cmd;
-        } else {
-          const u = dist / glowR;
-          const strength = Math.pow(1 - u, 1.4);
-          if (strength > dither * 0.92) {
-            const tierIdx = u < GLOW_TIERS[0].maxU ? 0 : u < GLOW_TIERS[1].maxU ? 1 : 2;
-            glowBuckets[tierIdx] += cmd;
-          }
-        }
-      }
+      // 글자 내부: 5단계 고대비 상→하 지터 그라데이션
+      const idx = Math.min(maxFillIdx, Math.max(0, Math.round(t * maxFillIdx + (dither - 0.5) * 1.15)));
+      fillBuckets[idx] += cmd;
     }
   }
 
-  const glowPaths = GLOW_TIERS.map((tier, i) => ({
-    color: tier.color,
-    opacity: tier.opacity,
-    d: glowBuckets[i],
-  })).filter(p => p.d.length > 0);
+  // 글자 막대를 바깥으로 확장한 단일 Path 레이어 (막대 교차부가 중복 진해지지 않도록 한 Path로 병합)
+  const outlinePaths = OUTLINE_LAYERS.map(layer => {
+    const e = layer.expand;
+    let d = '';
+    for (let i = 0; i < placed.length; i++) {
+      const rects = placed[i].rects;
+      for (let j = 0; j < rects.length; j++) {
+        const r = rects[j];
+        const rx = r[0] - e;
+        const ry = r[1] - e;
+        const rw = (r[2] - r[0]) + e * 2;
+        const rh = (r[3] - r[1]) + e * 2;
+        d += `M${rx.toFixed(2)} ${ry.toFixed(2)}h${rw.toFixed(2)}v${rh.toFixed(2)}h-${rw.toFixed(2)}z`;
+      }
+    }
+    return { color: layer.color, opacity: layer.opacity, d };
+  }).filter(p => p.d.length > 0);
 
   const fillPaths = FILL_PALETTE.map((color, i) => ({
     color,
     d: fillBuckets[i],
   })).filter(p => p.d.length > 0);
 
-  return { width, height, glowPaths, fillPaths };
+  return { width, height, outlinePaths, fillPaths };
 }
 
 export const JitterTitle: React.FC<JitterTitleProps> = React.memo(({
@@ -251,9 +243,9 @@ export const JitterTitle: React.FC<JitterTitleProps> = React.memo(({
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       accessibilityLabel={text}
     >
-      {/* 글자 외곽에서 바깥으로 뻗어 나가는 3단계 지터 글로우 */}
-      {layout.glowPaths.map((p, idx) => (
-        <Path key={`g-${idx}`} d={p.d} fill={p.color} fillOpacity={p.opacity} />
+      {/* 뒤 배경색을 자연스럽게 진하게 누르는 4단계 반투명 외곽 틴트 */}
+      {layout.outlinePaths.map((p, idx) => (
+        <Path key={`o-${idx}`} d={p.d} fill={p.color} fillOpacity={p.opacity} fillRule="nonzero" />
       ))}
 
       {/* 글자 내부 5단계 고대비 지터 그라데이션 */}
