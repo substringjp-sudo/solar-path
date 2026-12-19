@@ -132,7 +132,7 @@ const HeaderCompassReadout: React.FC<{
   return (
     <View testID="hdr-compass" style={compassStyles.row} pointerEvents="none">
       <MiniNorthCompass azDeg={v?.az ?? null} size={17} />
-      <Text style={[compassStyles.text, { color: ink.text }, glassTextShadow]} numberOfLines={1}>
+      <Text style={[compassStyles.text, compassStyles.compassText, { color: ink.text }, glassTextShadow]} numberOfLines={1}>
         {label}
       </Text>
     </View>
@@ -142,6 +142,8 @@ const HeaderCompassReadout: React.FC<{
 const compassStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
   text: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
+  // 방위·각도 자릿수 변화로 나침반 아이콘이 좌우로 밀리지 않도록 폭 고정
+  compassText: { width: 108, textAlign: 'left', fontVariant: ['tabular-nums'] },
 });
 
 const HeaderDataTimeReadout: React.FC<{
