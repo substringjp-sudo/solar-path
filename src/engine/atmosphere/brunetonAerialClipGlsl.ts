@@ -122,8 +122,9 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
   {
     Direction vHor = v - up0 * mu0;
     Number vHorLen = length(vHor);
+    Number muHor = max(mu0, max(mu_horizon + 0.003, 0.008));
     Direction horDir = vHorLen > 1e-5
-      ? normalize(vHor / vHorLen * sqrt(max(1.0 - (mu_horizon + 0.003) * (mu_horizon + 0.003), 0.0)) + up0 * (mu_horizon + 0.003))
+      ? normalize(vHor / vHorLen * sqrt(max(1.0 - muHor * muHor, 0.0)) + up0 * muHor)
       : v;
     DimensionlessSpectrum tHorUnused;
     RadianceSpectrum L_hor = GetSkyRadianceInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, horDir, 0.0, sun_direction, tHorUnused);
