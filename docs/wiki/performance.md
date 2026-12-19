@@ -83,3 +83,19 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 
 ## 노출 결정 GPU 이전(2026-12-09)
 - 측광 → 순응 곡선 → 평활을 GLSL 1×1 텍스처로 옮겨 노출 때문의 동기 `readPixels` 를 없앰. 코드: `src/engine/volumetric/exposureMeter.ts`(`attachGpu` 등) · `volumetricSceneBake.ts`(톤맵 패치) · `volumetricScene.ts`(렌더 단계). 시험 `tools/audit/verify-gpu-meter.js`. 폰에서 `측광읽기` ms 확인 필요. 끄기: `setExposureMeterGpu(false)`.
+
+## 12-17 ~ 12-19 프레임 느려짐 구간 찾기(2026-12-19, 맥북 M4 GPU 하네스)
+같은 장면 · 같은 옵션(앱 기본 · 흐름 · 세포 · 매크로 켬), 390×584, 프레임당 ms(warm, GPU 동기 포함). 잡은 `jobs-device-1611` 3개 + 서울 12-19 09:04 · 03:17.
+
+| 시점 | L 0.5 | L 0.25 | M 0.5 | 서울 09:04 | 서울 03:17(흐림) |
+|---|---|---|---|---|---|
+| d71a0f63(생애 이전) | 9.1 | 7.6 | 8.1 | 9.7 | 16.1 |
+| 4e612873 덩어리 생애 ~ f3a16fee | ~11 | 8.8 | 9.7 | 8.8 | 17.0 |
+| bf1b41fc 번짐 진단 칩 ~ 36c207d6 | 14.3 | 12.0 | 13.0 | 10.4 | 18.0 |
+| **a2607351 날씨 UV 왜곡 · 뭉침** ~ 지금 | 29.6 | 24.9 | 29.6 | 16.4 | 34.7 |
+
+- **a2607351 이 ×2.1**: `warpWeatherUv`(층마다 tNoiseTile 2번) + `clumpCloudCov`(층마다 2번)를 밀도 표본마다 · 층마다 부름 — 켜진 층 3개면 표본당 텍스처 읽기 +12. 둘 다 "매크로 컷 직후 빈 공간 조기 탈출" **앞**에 있어 구름 없는 표본도 냄. customCloudRaymarch4(먼 길) · volSurfaceCloud 에도 같은 것 추가.
+- bf1b41fc +3 ms: 셰이더 진단 스위치 `hdKeep`(꺼짐에도 곱셈 · 분기 남음) 외 바뀐 것이 없어 보이나 원인 분리 실험은 아직(자동 모드가 임시 워크트리 셰이더 수정을 막음).
+- 4e612873 덩어리 생애 +1~1.5 ms(층마다 해시 4번 + sin 4번).
+- JS 쪽(하네스로 안 잡힘): 상단 연산 LED(21957b89)가 무거운 프레임마다 setTimeout 재설정 + 0.11 s 다시 그리기, DotSpinner(a2607351, ActivityIndicator 대체)가 백그라운드 알림 pill 이 떠 있는 동안 0.09 s 마다 JS 다시 그리기 — expo-gl 은 JS 스레드에서 그리므로 직접 경쟁. 프리워밍은 조작 중 멈춤(문제 아님).
+- 재현: 워크트리 + `node tools/genus-ruler/volsky/run-desktop.js /tmp/perf-jobs.json outDir 390 584`, 요약 `/tmp/perfsum.js`.
