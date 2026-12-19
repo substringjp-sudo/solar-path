@@ -274,15 +274,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         >
           {place ?? L3(language, '위치', 'Place', '場所')}
         </Text>
-        {isSkyTab && skyHeaderActions?.tempLabel ? (
-          <Text
-            testID="hdr-temp"
-            style={[styles.tempText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]}
-            numberOfLines={1}
-          >
-            {skyHeaderActions.tempLabel}
-          </Text>
-        ) : null}
       </PressScale>
     ) : <View />;
   };

@@ -96,6 +96,8 @@ export interface BottomDockProps {
   customRuler?: React.ReactNode;
   /** 셔터 줄 왼쪽 48×48 원형 유리 버튼 */
   leftAction: BottomDockSideAction;
+  /** 현재위치 버튼(leftAction) 왼쪽 여백에 놓는 보조 정보(기온·습도·날씨 등) */
+  leftExtra?: React.ReactNode;
   /** 셔터 줄 오른쪽 48×48 원형 유리 버튼 */
   rightAction: BottomDockSideAction;
   shutterLabel: string;
@@ -143,6 +145,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   ruler,
   customRuler,
   leftAction,
+  leftExtra,
   rightAction,
   shutterLabel,
   shutterInner,
@@ -408,10 +411,19 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               style={{ opacity: collapseCtx.collapseFadeOpacity, gap: 2 }}
               onLayout={(e) => collapseCtx.reportBelowRulerH(e.nativeEvent.layout.height)}
             >
-              <View testID="shutter-row" style={styles.shutterRow}>
-                <DockSlideSlot size={48} slidePx={26} minScale={0.78} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevLeft} disabled={leftAction.disabled}>
-                  {leftBtnNode}
-                </DockSlideSlot>
+              <View testID="shutter-row" style={[styles.shutterRow, leftExtra ? styles.shutterRowWithExtra : null]}>
+                {leftExtra ? (
+                  <View style={styles.sideSlotLeft}>
+                    <View style={styles.leftExtraWrap}>{leftExtra}</View>
+                    <DockSlideSlot size={48} slidePx={26} minScale={0.78} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevLeft} disabled={leftAction.disabled}>
+                      {leftBtnNode}
+                    </DockSlideSlot>
+                  </View>
+                ) : (
+                  <DockSlideSlot size={48} slidePx={26} minScale={0.78} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevLeft} disabled={leftAction.disabled}>
+                    {leftBtnNode}
+                  </DockSlideSlot>
+                )}
 
                 <Pressable
                   testID="shutter"
@@ -430,9 +442,17 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   )}
                 </Pressable>
 
-                <DockSlideSlot size={48} slidePx={26} minScale={0.78} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevRight} disabled={rightAction.disabled}>
-                  {rightBtnNode}
-                </DockSlideSlot>
+                {leftExtra ? (
+                  <View style={styles.sideSlotRight}>
+                    <DockSlideSlot size={48} slidePx={26} minScale={0.78} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevRight} disabled={rightAction.disabled}>
+                      {rightBtnNode}
+                    </DockSlideSlot>
+                  </View>
+                ) : (
+                  <DockSlideSlot size={48} slidePx={26} minScale={0.78} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevRight} disabled={rightAction.disabled}>
+                    {rightBtnNode}
+                  </DockSlideSlot>
+                )}
               </View>
 
               <ModeStrip mode={stripMode} modes={stripModes} language={language} onPick={onPickMode} />
@@ -471,6 +491,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 22,
+  },
+  shutterRowWithExtra: {
+    paddingHorizontal: 14,
+  },
+  sideSlotLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    paddingRight: 10,
+  },
+  leftExtraWrap: {
+    flex: 1,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+  },
+  sideSlotRight: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingLeft: 10,
   },
   sideWrap: {
     width: 48,

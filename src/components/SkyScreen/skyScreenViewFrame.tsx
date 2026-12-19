@@ -74,6 +74,7 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
           ) : null}
           sandbox={frameSandbox}
           sandboxOverride={spaceMode ? <SpaceLayersPanel language={language} /> : undefined}
+          weatherObs={interpolatedWeather?.[0]}
           collapseNonce={collapseNonce}
           onDockHeight={setDockInset}
           onShoot={() => { if (readScene('')) shootScene(); else onCameraPress?.(); }}

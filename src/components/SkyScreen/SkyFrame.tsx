@@ -14,6 +14,7 @@ import { Bookmark, Camera, LocateFixed } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
 import { FixedDockPortal } from '../glass/FixedDockHost';
+import { formatTempHumidity, weatherKind, type WeatherKind, type WeatherObs } from '../../utils/weather/weatherSummary';
 import { belowHeader } from '../../utils/ui/headerLayout';
 import { color as DARK, mono as monoFont } from '../../theme/tokens';
 import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
@@ -80,11 +81,22 @@ interface Props {
   customRuler?: React.ReactNode;
   /** 샌드박스에서 가운데 설정 탭이 이 내용으로 바뀜(우주 모드 표시 요소 등). 없으면 평소 촬영 패널. */
   sandboxOverride?: React.ReactNode;
+  /** 현재위치 버튼 왼쪽 여백에 표시할 관측 기상(기온·습도·날씨) */
+  weatherObs?: WeatherObs | null;
 }
+
+const WEATHER_KIND_LABEL: Record<WeatherKind, [string, string, string]> = {
+  clear: ['맑음', 'Clear', '晴れ'],
+  partly: ['구름', 'Partly', 'くもり'],
+  cloudy: ['흐림', 'Cloudy', '曇り'],
+  rain: ['비', 'Rain', '雨'],
+  snow: ['눈', 'Snow', '雪'],
+  fog: ['안개', 'Fog', '霧'],
+};
 
 export const SkyFrame: React.FC<Props> = ({
   language, tz, nowMs, timeMs, onSlideStart, onPick, onSlideEnd, onNow, showNow, live = false, sunsetMs = null, sunsetLabel, scoreSamples = null, mode, onSwitch, getView,
-  readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onAimHere, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler, sandboxOverride,
+  readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onAimHere, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler, sandboxOverride, weatherObs = null,
 }) => {
   const ink = useGlassInk();
   const [stage, setStage] = React.useState<DockStage>('min');
@@ -239,6 +251,32 @@ export const SkyFrame: React.FC<Props> = ({
             accessibilityLabel: L3(language, '지금 이 자리 · 카메라 방향으로 맞추기', 'Match here, now and where the camera points', '今ここ・カメラの向きに合わせる'),
             onPress: onAimHere,
           }}
+          leftExtra={(() => {
+            const tempHum = formatTempHumidity(weatherObs);
+            const kind = weatherKind(weatherObs);
+            const kindLabel = kind ? L3(language, ...WEATHER_KIND_LABEL[kind]) : null;
+            if (!tempHum && !kindLabel) return undefined;
+            return (
+              <View testID="dock-weather" style={styles.dockWeather} pointerEvents="none">
+                {tempHum ? (
+                  <Text
+                    style={[styles.dockWeatherMain, { color: ink.text }, { textShadowColor: ink.shadow.color }]}
+                    numberOfLines={1}
+                  >
+                    {tempHum}
+                  </Text>
+                ) : null}
+                {kindLabel ? (
+                  <Text
+                    style={[styles.dockWeatherSub, { color: ink.icon }, { textShadowColor: ink.shadow.color }]}
+                    numberOfLines={1}
+                  >
+                    {kindLabel}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })()}
           rightAction={{
             testID: 'scene-save',
             icon: <DotIcon Icon={Bookmark} size={20} color={ink.icon} />,
@@ -268,6 +306,24 @@ const styles = StyleSheet.create({
   panel: { marginHorizontal: 0, marginBottom: 4 },
   panelScroll: { flexGrow: 0 },
   panelContent: { padding: 12, gap: 8 },
+  dockWeather: { gap: 1, justifyContent: 'center' },
+  dockWeatherMain: {
+    fontFamily: monoFont,
+    fontSize: 11.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 0.2,
+    includeFontPadding: false,
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  dockWeatherSub: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    includeFontPadding: false,
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
 });
 
 interface LiveReadoutProps {
