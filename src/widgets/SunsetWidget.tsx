@@ -370,13 +370,13 @@ function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>, sectors: 
   return out;
 }
 
-/** 오늘 하루 태양 궤적(지평선 위 구간)을 점선 호로 투영 */
-function renderSolarArc(now: Date, lat: number, lon: number): string {
+/** 오늘 하루 태양 궤적(지평선 위 구간)을 밝은 하늘·구름 위에서도 또렷한 이중 점선 호로 투영 */
+function renderSolarArc(now: Date, lat: number, lon: number, sunAltDeg: number): string {
   const dayStart = new Date(now);
   dayStart.setHours(0, 0, 0, 0);
   const startMs = dayStart.getTime();
   const pts: string[] = [];
-  for (let m = 0; m <= 24 * 60; m += 30) {
+  for (let m = 0; m <= 24 * 60; m += 20) {
     const p = SunCalc.getPosition(new Date(startMs + m * 60_000), lat, lon);
     const altDeg = (p.altitude * 180) / Math.PI;
     if (altDeg < 0) continue;
@@ -385,7 +385,15 @@ function renderSolarArc(now: Date, lat: number, lon: number): string {
     pts.push(`${pts.length === 0 ? 'M' : 'L'}${pt.x} ${pt.y}`);
   }
   if (pts.length < 2) return '';
-  return `<path d="${pts.join(' ')}" fill="none" stroke="#FBBF24" stroke-opacity="0.52" stroke-width="1.2" stroke-dasharray="2 2.5"/>`;
+  const d = pts.join(' ');
+  const isNight = sunAltDeg < -6;
+  const lineColor = sunAltDeg <= 10 && !isNight ? '#F97316' : '#F59E0B';
+  const lineOp = isNight ? '0.45' : '0.88';
+  const underOp = isNight ? '0.22' : '0.32';
+  return (
+    `<path d="${d}" fill="none" stroke="#0F172A" stroke-opacity="${underOp}" stroke-width="2.1" stroke-dasharray="2.4 2.4" stroke-linecap="round"/>` +
+    `<path d="${d}" fill="none" stroke="${lineColor}" stroke-opacity="${lineOp}" stroke-width="1.25" stroke-dasharray="2.4 2.4" stroke-linecap="round"/>`
+  );
 }
 
 /** 밝은 위젯 배경 위에서 또렷한 직선 기하 방위 글리프 */
@@ -401,7 +409,7 @@ function renderCardinal(letter: 'N' | 'E' | 'S' | 'W', cx: number, cy: number, a
   return `<path d="${paths[letter]}" fill="none" stroke="${stroke}" stroke-opacity="${op}" stroke-width="1.35" stroke-linecap="square" stroke-linejoin="miter"/>`;
 }
 
-/** 태양·달을 구름 아래 3px 픽셀 도트 + Bayer 지터 광휘로 렌더링 (흐림·비 구역에서는 자동 감쇠/차폐) */
+/** 태양·달을 구름 아래 3px 픽셀 도트 + Bayer 지터 광휘로 렌더링하고, 구름 위 태양 원형 마커도 함께 생성 */
 function renderSunAndMoon(
   now: Date,
   lat: number,
@@ -410,9 +418,10 @@ function renderSunAndMoon(
   sunAzDeg: number,
   sectors: SkySectors,
   paints: Record<SectorKey, SectorPaint>,
-): { defs: string; markers: string } {
+): { defs: string; markers: string; overlaySun: string } {
   let defs = '';
   let markers = '';
+  let overlaySun = '';
 
   const drawPixelHalo = (
     cx: number,
@@ -499,12 +508,20 @@ function renderSunAndMoon(
 
     if (sunAltDeg < -1) {
       markers += drawPixelHalo(sp.x, sp.y, 2.2, 4.2, 10.5, '#FDE68A', '#F97316', 0.85 * sunVis);
+      overlaySun =
+        `<circle cx="${sp.x}" cy="${sp.y}" r="3.2" fill="#0F172A" fill-opacity="0.52"/>` +
+        `<circle cx="${sp.x}" cy="${sp.y}" r="2.1" fill="#F97316" fill-opacity="0.92"/>`;
     } else {
       markers += drawPixelHalo(sp.x, sp.y, 3.0, 5.8, 16.0, coreColor, glowColor, 0.96 * sunVis);
+      // 구름·경로 점선 위에서 현재 태양 위치를 한눈에 읽히게 하는 깔끔한 원형 인디케이터
+      overlaySun =
+        `<circle cx="${sp.x}" cy="${sp.y}" r="4.6" fill="#0F172A" fill-opacity="0.58"/>` +
+        `<circle cx="${sp.x}" cy="${sp.y}" r="3.5" fill="${glowColor}" fill-opacity="0.96"/>` +
+        `<circle cx="${sp.x}" cy="${sp.y}" r="1.7" fill="${coreColor}"/>`;
     }
   }
 
-  return { defs, markers };
+  return { defs, markers, overlaySun };
 }
 
 /** 좌상단 3칸 운량/강수 도트 인디케이터 (밝은 배경용 다크 잉크) */
@@ -613,8 +630,8 @@ function buildSkyBoardSvg(data: WidgetData): string {
   const theme = computeWidgetTheme(data.sectors, sunAltDeg, sunAzDeg);
   const { baseSvg, rimSvg } = buildPixelDomeBaseAndRim(paints, theme.rimColor);
   const ditherOverlay = buildDotDitherOverlay(paints, data.sectors);
-  const solarArc = renderSolarArc(now, data.lat, data.lon);
-  const { defs: bodyDefs, markers: bodyMarkers } = renderSunAndMoon(
+  const solarArc = renderSolarArc(now, data.lat, data.lon, sunAltDeg);
+  const { defs: bodyDefs, markers: bodyMarkers, overlaySun } = renderSunAndMoon(
     now,
     data.lat,
     data.lon,
@@ -683,10 +700,11 @@ function buildSkyBoardSvg(data: WidgetData): string {
     `</g>` +
     bodyMarkers +
     ditherOverlay +
+    reticle +
     `<g clip-path="url(#domeClip)">` +
     solarArc +
     `</g>` +
-    reticle +
+    overlaySun +
     compass +
     cloudDots +
     frame +
