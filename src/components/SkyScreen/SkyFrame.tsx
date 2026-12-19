@@ -83,6 +83,8 @@ interface Props {
   sandboxOverride?: React.ReactNode;
   /** 현재위치 버튼 왼쪽 여백에 표시할 관측 기상(기온·습도·날씨) */
   weatherObs?: WeatherObs | null;
+  /** 장면 저장 버튼 오른쪽 여백에 표시할 보조 기상 그래프(구름·미세·초미세) */
+  rightExtra?: React.ReactNode;
 }
 
 const WEATHER_KIND_LABEL: Record<WeatherKind, [string, string, string]> = {
@@ -96,7 +98,7 @@ const WEATHER_KIND_LABEL: Record<WeatherKind, [string, string, string]> = {
 
 export const SkyFrame: React.FC<Props> = ({
   language, tz, nowMs, timeMs, onSlideStart, onPick, onSlideEnd, onNow, showNow, live = false, sunsetMs = null, sunsetLabel, scoreSamples = null, mode, onSwitch, getView,
-  readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onAimHere, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler, sandboxOverride, weatherObs = null,
+  readout, simBody, sandbox, collapseNonce = 0, onDockHeight, onShoot, onSaveScene, onAimHere, onOpenCalendar, onSimBodyOpenChange, onSandboxSheetOpenChange, customRuler, sandboxOverride, weatherObs = null, rightExtra,
 }) => {
   const ink = useGlassInk();
   const [stage, setStage] = React.useState<DockStage>('min');
@@ -283,6 +285,7 @@ export const SkyFrame: React.FC<Props> = ({
             accessibilityLabel: L3(language, '장면 저장', 'Save scene', 'シーン保存'),
             onPress: onSaveScene,
           }}
+          rightExtra={rightExtra}
           shutterLabel={L3(language, '이 장면 찍기', 'Shoot this scene', 'このシーンを撮る')}
           shutterInner={<Camera size={22} strokeWidth={RING.stroke} color={DARK.onAccent} />}
           shutterShape="sunset"
@@ -306,10 +309,10 @@ const styles = StyleSheet.create({
   panel: { marginHorizontal: 0, marginBottom: 4 },
   panelScroll: { flexGrow: 0 },
   panelContent: { padding: 12, gap: 8 },
-  dockWeather: { gap: 1, justifyContent: 'center' },
+  dockWeather: { gap: 3, justifyContent: 'center' },
   dockWeatherMain: {
     fontFamily: monoFont,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.2,

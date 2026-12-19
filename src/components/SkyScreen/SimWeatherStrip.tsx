@@ -100,9 +100,9 @@ export const SimWeatherStrip: React.FC<{ language: Lang; obs: WeatherObs | null 
 };
 
 const styles = StyleSheet.create({
-  box: { alignItems: 'flex-end', gap: 2 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  label: { fontSize: 8.5, lineHeight: 11, fontWeight: '700', opacity: 0.82, includeFontPadding: false },
-  dots: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  box: { alignItems: 'flex-end', justifyContent: 'center', gap: 3 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  label: { fontSize: 9, lineHeight: 11, fontWeight: '700', opacity: 0.85, includeFontPadding: false },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 2.5 },
   dot: { width: 5, height: 5, borderWidth: 1, borderRadius: 0 },
 });

@@ -75,6 +75,7 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
           sandbox={frameSandbox}
           sandboxOverride={spaceMode ? <SpaceLayersPanel language={language} /> : undefined}
           weatherObs={interpolatedWeather?.[0]}
+          rightExtra={!expertMode && viewStage === 'ground' ? <SimWeatherStrip language={language} obs={interpolatedWeather?.[0]} /> : undefined}
           collapseNonce={collapseNonce}
           onDockHeight={setDockInset}
           onShoot={() => { if (readScene('')) shootScene(); else onCameraPress?.(); }}
@@ -96,7 +97,6 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
               }
               onOpenCalendar={onOpenDatePicker}
               onNow={goNow}
-              paramTrailing={!expertMode && viewStage === 'ground' ? <SimWeatherStrip language={language} obs={interpolatedWeather?.[0]} /> : undefined}
               onTimeDragStart={() => handleBarSlidingStart('time')}
               onTimeChange={(ms) => handleBarPick(new Date(ms), { scrub: 'time' })}
               onTimeCommit={() => handleBarSlidingComplete('time')}
