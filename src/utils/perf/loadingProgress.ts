@@ -11,17 +11,17 @@ import { L3, type Language } from '../ui/i18n';
 
 export type LoadingStage = 'preload' | 'weather' | 'atmosphere' | 'cloud' | 'render' | 'prewarm' | 'done';
 
-/** 단계 구간(누적 비율): 위치·권한 0~0.08 / 날씨·지형 다운로드 ~0.32 / 대기 표 ~0.50 / 구름 장면 ~0.75 / 첫 프레임 0.80 / 프리워밍 ~1. */
+/** 단계 구간(누적 비율): 위치·권한 0~0.08 / 날씨·지형 다운로드 ~0.36 / 대기 표 ~0.58 / 구름 장면 ~0.90 / 첫 프레임 1.0. */
 export const LOADING_WEIGHTS = {
   permission: 0.03,
   locating: 0.08,
-  weatherDownload: 0.12,
-  weatherDone: 0.32,
-  atmosphere: 0.38,
-  atmosphereDone: 0.50,
-  cloudBuilding: 0.60,
-  cloudDone: 0.75,
-  rendered: 0.80,
+  weatherDownload: 0.14,
+  weatherDone: 0.36,
+  atmosphere: 0.44,
+  atmosphereDone: 0.58,
+  cloudBuilding: 0.70,
+  cloudDone: 0.90,
+  rendered: 0.96,
 } as const;
 
 export interface LoadingInputs {
@@ -39,9 +39,9 @@ export interface LoadingState {
   /** 현재 단계가 도달할 수 있는 상한(네트워크·GPU 대기 중 미세 전진 상한) */
   stageCap: number;
   stage: LoadingStage;
-  /** 시작 로딩(스플래시)을 닫아도 되는가: 날씨 · 구름 · 첫 프레임 · 주변 시간 프리워밍이 모두 끝남 */
+  /** 시작 로딩(스플래시 · 큰 배너)을 닫아도 되는가: 날씨 · 구름 · 첫 프레임 완료(주변 시간 프리워밍은 백그라운드 pill 로 분리) */
   startupDone: boolean;
-  /** 지금 무언가 계산 중인가(하늘 화면 배너 표시용) */
+  /** 지금 전경(초기 장면 · 날씨/구름 재계산) 작업 중인가(하늘 화면 큰 배너 표시용) */
   busy: boolean;
 }
 
@@ -52,16 +52,13 @@ export function computeLoadingState(i: LoadingInputs): LoadingState {
   const preloadDone = i.preloadStatus === 'simulationReady' || preloadFailed;
   const volFailed = vol.phase === 'failed';
   const hasScene = vol.summary != null;
-  const pre = vol.prewarm;
-  const preTotal = Math.max(1, pre?.total ?? 1);
-  const preDoneContinuous = Math.min(preTotal, (pre?.done ?? 0) + Math.max(0, Math.min(1, pre?.bucketProgress ?? 0)));
-  const prewarmFrac = pre ? Math.min(1, preDoneContinuous / preTotal) : (vol.prewarmDone ? 1 : 0);
   const wxFrac = Math.max(0, Math.min(1, vol.weatherProgress ?? 0));
   const sceneFrac = Math.max(0, Math.min(1, vol.sceneProgress ?? 0));
 
-  const startupDone = preloadDone && i.sceneRendered && (volFailed || (hasScene && !vol.buildingScene && (vol.prewarmDone === true || preloadFailed)));
-  const prewarmRunning = !!pre?.active || (hasScene && !vol.buildingScene && !volFailed && vol.prewarmDone === false);
-  const busy = !!i.weatherLoading || vol.phase === 'creating' || !!vol.buildingScene || prewarmRunning;
+  // 첫 장면과 첫 프레임이 완성되면 시작 로딩을 바로 닫습니다. 주변 시간대 프리워밍은
+  // 초기 렌더링과 경쟁하지 않도록 백그라운드에서 천천히 실행하며, 필요 시 작은 하단 pill 로만 알립니다.
+  const startupDone = preloadDone && i.sceneRendered && (volFailed || (hasScene && !vol.buildingScene));
+  const busy = !!i.weatherLoading || vol.phase === 'creating' || !!vol.buildingScene || !startupDone;
 
   let raw: number;
   let stageCap: number;
@@ -95,11 +92,6 @@ export function computeLoadingState(i: LoadingInputs): LoadingState {
     stage = 'render';
     raw = W.cloudDone;
     stageCap = W.rendered;
-  } else if (prewarmRunning) {
-    stage = 'prewarm';
-    raw = W.rendered + (1 - W.rendered) * prewarmFrac;
-    const nextBucketCap = pre ? Math.min(1, ((pre.done ?? 0) + 0.95) / preTotal) : 0.95;
-    stageCap = W.rendered + (1 - W.rendered) * nextBucketCap;
   } else {
     stage = 'done';
     raw = 1;
@@ -130,7 +122,7 @@ export function backgroundWorkLabel(vol: VolumetricStatus, weatherLoading: boole
     return L3(language, '구름 계산 중…', 'Computing clouds…', '雲を計算中…');
   }
   const pre = vol.prewarm;
-  if (pre && pre.total > 0 && pre.done < pre.total) {
+  if (pre && pre.active && pre.total > 0 && pre.done < pre.total) {
     return L3(language, `주변 시간 준비 중 ${pre.done}/${pre.total}`, `Preparing hours ${pre.done}/${pre.total}`, `前後を準備中 ${pre.done}/${pre.total}`);
   }
   if (vol.farLightsLoading) {
@@ -190,12 +182,15 @@ export function useLoadingProgress(
         const cap = Math.max(target, capRef.current - 0.008);
         let next = base;
         if (target > base) {
-          next += (target - base) * 0.32;
-        } else if (cap > base) {
-          next += (cap - base) * 0.045;
+          const step = (target - base) * 0.32;
+          // 목표 직전(예: 0.7938 vs 0.80)에서 step < 0.002 로 영구 정체되던 데드락 방지
+          next = step < 0.002 && target - base <= 0.01 ? target : Math.min(target, base + Math.max(step, 0.002));
+        }
+        if (next <= base + 0.0005 && cap > base) {
+          next = base + (cap - base) * 0.045;
         }
         const clamped = Math.min(0.995, next);
-        if (Math.abs(clamped - prev) < 0.002) return prev;
+        if (clamped <= prev + 0.0005) return prev;
         peakRef.current = Math.max(peakRef.current, clamped);
         return clamped;
       });

@@ -171,7 +171,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       vec2 fHit = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM + hMidM);
       float d = camH < hMidM ? fHit.y : (fHit.x > 0.0 ? fHit.x : fHit.y);
       if (d <= 0.0) continue;
-      float cutFade = smoothstep(uMaxRayM * 0.80, uMaxRayM * 1.04, d) * (1.0 - smoothstep(290000.0, 385000.0, d));
+      float cutFade = smoothstep(uMaxRayM * 0.74, uMaxRayM * 0.96, d) * (1.0 - smoothstep(290000.0, 385000.0, d));
       if (cutFade <= 0.005) continue;
 
       vec3 hitPos = uCamPosEcef + rayDir * d;

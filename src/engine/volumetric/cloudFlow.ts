@@ -264,9 +264,9 @@ export const GENUS_FLOW: Partial<Record<GenusKey, Partial<FlowLayerParams>>> = {
   // 상층 권운: 저층 와류(flowCore)와 분리해 상층 바람·연직 시어·안정도(stratiformField/flowLaminar)로 생성.
   // 기울임 0.6(부드러운 낙하 경사 — 과도한 직선화 방지). 기본값은 liveScene 이 상층 습윤·운량·전단·DNI 로 연속 보간.
   ci: { flow: 1, flowLaminar: 1, flowVeil: 0.25, flowDPow: 1.4, flowQ: 0.6, flowZ: 0.2, flowT: 0.8, flowLag: 1.0, flowDisp: 0.3, flowWave: 0.2, flowWaveKm: 6, flowAniso: 3.0, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 1.35, densPow: 0.85, flowEdge: 1.4, flowErode: 0.65, flowCarve: 0.82, flowGrain: 3.6, flowWisp: 0.78, flowTilt: 0.6 },
+    flowMode: 1, flowTop: 1.35, densPow: 1.1, flowEdge: 1.05, flowErode: 0.36, flowCarve: 0.22, flowGrain: 3.6, flowWisp: 0.78, flowTilt: 0.6, thin: 0.65, tauVar: 0.52 },
   cs: { flow: 1, flowLaminar: 1, flowQ: 1.0, flowZ: 0.2, flowT: 0.3, flowLag: 1.0, flowDisp: 0.35, flowWave: 0.2, flowWaveKm: 8, flowAniso: 2.0, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 3, flowErode: 0.48, flowCarve: 0.55, flowGrain: 3.2, flowWisp: 0.62, flowTilt: 1.0, flowFloor: 0.18 },
+    flowMode: 1, flowTop: 2, densPow: 0.92, flowEdge: 1.25, flowErode: 0.28, flowCarve: 0.14, flowGrain: 3.2, flowWisp: 0.62, flowTilt: 1.0, flowFloor: 0.12, thin: 0.50, tauVar: 0.42 },
   // 시트(st/as/ns): topQuantile 0.5/0.7/0.8 → 0.997 로 0/255 마스크 소멸.
   // 판 구름도 변위를 줄임(2026-11-13): 밤 고층운이 크림처럼 휘감긴 골로 보였음 — 무늬는 바람 쪽으로 조금 길게 남음.
   st: { flow: 1, flowLaminar: 1, flowQ: 1.0, flowZ: 0.3, flowT: 0.2, flowLag: 1.0, flowDisp: 0.4, flowWave: 0.2, flowWaveKm: 8, flowAniso: 0.3, flowTemplateRes: 128,

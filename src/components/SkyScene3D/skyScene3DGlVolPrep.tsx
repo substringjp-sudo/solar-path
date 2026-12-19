@@ -234,82 +234,59 @@ export function glStage2(k: GK2) {
       const metarSnap = metarRef.current;
       const metarsSnap = metarsRef.current;
       const fillSnap = skySettingsRef.current.volumetricFill ?? true;
-      // 2026-11-26 시간 막대를 끄는 동안에도 굽기(짧은 조각) — 예전에는 끄는 동안 멈춰, 안 구운 시간으로 가면 구름이 수 초 늦게 바뀌었음.
-      // 같은 텍스처를 미리 만드는 것뿐이라 손을 뗐을 때 그림은 그대로(근사 없음). 지금 장면 굽기(volPending)가 우선.
-      // volSettleRef(> 0)를 일시정지 조건에 넣으면, 초기 로딩 시 렌더 루프가 멈춘 상태(framesToRenderRef=0)에서 volSettleRef=18 이 0 으로 줄지 않아 프리워밍이 80%에서 영구 대기(데드락)합니다.
+      // 조작(드래그·줌·슬라이드)이나 현재 장면 굽기 중에는 프리워밍 일시정지(volSettleRef 는 데드락 방지로 제외)
       const shouldPausePrewarm = () =>
         !isActiveRef.current || !glVisibleForProgress(zoomProgressRef.current) ||
-        useCelestialStore.getState().isGestureBlocked || (volInteractingRef.current && !isSlidingRef.current) ||
-        (!isSlidingRef.current && lastInteractionEndPerfRef.current > 0 && performance.now() - lastInteractionEndPerfRef.current < 1500) || volPendingRef.current;
+        useCelestialStore.getState().isGestureBlocked || isSlidingRef.current || volInteractingRef.current ||
+        (lastInteractionEndPerfRef.current > 0 && performance.now() - lastInteractionEndPerfRef.current < 1500) || volPendingRef.current;
       const focusBucketNow = () => Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000;
       const buildBucketInput = (bMs: number) => {
-        const bDate = new Date(bMs);
-        const bWx = getInterpolatedWeather(vPath, bDate);
+        const bDate = new Date(bMs), bWx = getInterpolatedWeather(vPath, bDate);
         return live.buildLiveScene({
-          lat: vLat, lon: vLon, heightM: vElev, date: bDate,
-          pathData: vPath, obs: bWx[0] ?? null, interpolatedWeather: bWx,
-          az: effectiveAz, el: effectiveElev, fov: camera.fov,
-          altitudeM, metar: metarSnap, metars: metarsSnap,
-          cloudSpeed: skySettingsRef.current.volumetricCloudSpeed,
-          cloudLife: skySettingsRef.current.volumetricCloudLife,
-          fill: fillSnap,
+          lat: vLat, lon: vLon, heightM: vElev, date: bDate, pathData: vPath, obs: bWx[0] ?? null, interpolatedWeather: bWx,
+          az: effectiveAz, el: effectiveElev, fov: camera.fov, altitudeM, metar: metarSnap, metars: metarsSnap,
+          cloudSpeed: skySettingsRef.current.volumetricCloudSpeed, cloudLife: skySettingsRef.current.volumetricCloudLife, fill: fillSnap,
         }).input;
       };
-      const nearbyBuckets = hourBuckets.filter((bMs) => Math.abs(bMs - vBucketMs) <= 2 * 3600000);
-      const restBuckets = hourBuckets.filter((bMs) => Math.abs(bMs - vBucketMs) > 2 * 3600000);
+      // 현재 버킷(vBucketMs)은 이미 생성 완료 상태이므로 중복 buildLiveScene·프리워밍 제외
+      const nearbyBuckets = hourBuckets.filter((bMs) => bMs !== vBucketMs && Math.abs(bMs - vBucketMs) <= 2 * 3600000);
+      const restBuckets = hourBuckets.filter((bMs) => bMs !== vBucketMs && Math.abs(bMs - vBucketMs) > 2 * 3600000);
       (async () => {
-        const totalHours = nearbyBuckets.length;
-        const readyMs: number[] = [];
-        setVolumetricStatus({ prewarm: { active: totalHours > 0, done: 0, total: totalHours, readyMs: [] }, prewarmDone: totalHours === 0 });
+        const totalHours = nearbyBuckets.length, readyMs: number[] = [];
+        setVolumetricStatus({ prewarm: null, prewarmDone: totalHours === 0 });
         if (totalHours > 0) {
-          await new Promise(r => setTimeout(r, 60));
+          await waitQuietMs(1500, () => aborted, shouldPausePrewarm);
+          if (aborted) return;
           const tPrewarmAll = perfStart('Prewarm', `nearbyPrewarm(buckets=${totalHours})`);
-          let bakedCount = 0;
-          let reportedActive = true;
+          let bakedCount = 0, reportedActive = false;
           const remaining = nearbyBuckets.slice();
           for (let idx = 0; idx < totalHours; idx++) {
             if (aborted) { perfEnd(tPrewarmAll, `aborted at ${idx}/${totalHours}`); return; }
-            while (shouldPausePrewarm() && !aborted) {
-              await new Promise(r => setTimeout(r, 60));
-            }
+            while (shouldPausePrewarm() && !aborted) await new Promise(r => setTimeout(r, 120));
             if (aborted) { perfEnd(tPrewarmAll, `aborted at ${idx}/${totalHours}`); return; }
-            // 막대가 움직였으면 지금 가리키는 시간 칸에 가장 가까운 것부터.
             const bMs = nextPrewarmBucket(remaining, focusBucketNow())!;
             remaining.splice(remaining.indexOf(bMs), 1);
             const input = buildBucketInput(bMs);
-            // buildBucketInput(날씨 보간 + 거시 마디 생성) 직후 한 프레임 양보해 prewarmScenesAsync 첫 슬라이스와 겹치지 않게 함
-            await new Promise(r => setTimeout(r, 0));
+            await new Promise(r => setTimeout(r, 32));
             if (aborted) { perfEnd(tPrewarmAll, `aborted before bake ${idx + 1}/${totalHours}`); return; }
-            const alreadyCached = vol.hasCachedScene?.(input, false) ?? false;
-            if (!alreadyCached) {
-              if (!reportedActive) {
-                reportedActive = true;
-                setVolumetricStatus({ prewarm: { active: true, done: idx, total: totalHours, readyMs: readyMs.slice() } });
-              }
+            if (!(vol.hasCachedScene?.(input, false) ?? false)) {
+              if (!reportedActive) { reportedActive = true; setVolumetricStatus({ prewarm: { active: true, done: idx, total: totalHours, readyMs: readyMs.slice() } }); }
               const tOne = perfStart('Prewarm', `bucket(${idx + 1}/${totalHours})`);
               await vol.prewarmScenesAsync!(
-                [input],
-                () => aborted,
-                (_d, _t, bucketFrac) => {
-                  if (!aborted) {
-                    setVolumetricStatus({
-                      prewarm: { active: true, done: idx, total: totalHours, bucketProgress: bucketFrac ?? 0, readyMs: readyMs.slice() },
-                    });
-                  }
-                },
-                shouldPausePrewarm,
-                true,
+                [input], () => aborted,
+                (_d, _t, bucketFrac) => { if (!aborted) setVolumetricStatus({ prewarm: { active: true, done: idx, total: totalHours, bucketProgress: bucketFrac ?? 0, readyMs: readyMs.slice() } }); },
+                shouldPausePrewarm, false,
               );
               perfEnd(tOne);
               bakedCount++;
               if (aborted) { perfEnd(tPrewarmAll, `aborted after bake ${idx + 1}/${totalHours}`); return; }
-              await new Promise(r => setTimeout(r, 50));
+              await new Promise(r => setTimeout(r, 160));
+            } else {
+              await new Promise(r => setTimeout(r, 48));
             }
             const done = idx + 1;
             readyMs.push(bMs);
-            setVolumetricStatus({
-              prewarm: { active: done < totalHours, done, total: totalHours, bucketProgress: 0, readyMs: readyMs.slice() },
-            });
+            if (reportedActive) setVolumetricStatus({ prewarm: { active: done < totalHours, done, total: totalHours, bucketProgress: 0, readyMs: readyMs.slice() } });
           }
           perfEnd(tPrewarmAll, `baked=${bakedCount}/${totalHours}`);
         }

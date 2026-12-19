@@ -126,8 +126,8 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     cov = mix(cov, cutCov, hasMacro);
   }
 
-  // 3.5) 2D 운량(cov) 다중스케일 세포 뭉침·찢김 (매크로/로컬 타일 구멍 경계를 뭉친 구름 덩어리·조각으로 파쇄; 고층운·층운 시트는 부드럽게 완화)
-  mediump vec4 clumpW = vec4(1.0) - 0.65 * smoothstep(vec4(0.08), vec4(0.32), uGenusFloor);
+  // 3.5) 2D 운량(cov) 다중스케일 세포 뭉침·찢김 (매크로/로컬 타일 구멍 경계를 뭉친 구름 덩어리·조각으로 파쇄; 고층 빙정·층운 시트는 부드럽게 완화)
+  mediump vec4 clumpW = (vec4(1.0) - 0.65 * smoothstep(vec4(0.08), vec4(0.32), uGenusFloor)) * (vec4(1.0) - 0.78 * smoothstep(vec4(0.45), vec4(0.85), uIceFrac));
   if (inLayer.x > 0.5 && !lane0Wave && uGenusOn.x > 0.5) cov.x = mix(cov.x, clumpCloudCov(pKm, k0, d0, cov.x, uWisp.x, footM), clumpW.x);
   if (inLayer.y > 0.5 && uGenusOn.y > 0.5) cov.y = mix(cov.y, clumpCloudCov(pKm, k1, d1, cov.y, uWisp.y, footM), clumpW.y);
   if (inLayer.z > 0.5 && uGenusOn.z > 0.5) cov.z = mix(cov.z, clumpCloudCov(pKm, k2, d2, cov.z, uWisp.z, footM), clumpW.z);
@@ -339,10 +339,11 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     mediump vec4 erodeAmt = uErode * erodeFade;
     mediump vec4 carved = rawDens * clamp(vec4(1.0) + erodeAmt * (2.0 * shapeN - 1.0), vec4(0.0), vec4(2.0));
 
-    // 조건부 카빙: 고체 구름 내부(rawSum > 0.78)는 건드리지 않고, 구름·구멍 경계(rimMask)에만 3D 너덜 카빙 자동 적용
+    // 조건부 카빙: 고체 구름 내부(rawSum > 0.78)는 건드리지 않고, 구름·구멍 경계(rimMask)에만 3D 너덜 카빙 자동 적용 (고층 빙정은 반투명 베일 유지를 위해 강제 카빙 감쇠)
     mediump float rimMask = smoothstep(0.01, 0.14, rawSum) * (1.0 - smoothstep(0.32, 0.78, rawSum));
     mediump float carveFade = max(highDeckW, max(1.0 - smoothstep(4500.0, 22000.0, footM), 0.44 * exp(-max(footM - 2200.0, 0.0) / 14000.0)));
-    mediump vec4 carveAmt = max(uCarve, vec4(max(0.32 * highDeckW, 0.34 * rimMask))) * carveFade;
+    mediump float iceCarveDamp = 1.0 - 0.72 * smoothstep(0.45, 0.85, dot(uIceFrac, dw));
+    mediump vec4 carveAmt = max(uCarve, vec4(max(0.32 * highDeckW, 0.34 * rimMask) * iceCarveDamp)) * carveFade;
     if (dot(carveAmt, dw) > 0.01) {
       mediump float hfAct = dot(hf, dw);
       mediump float vertEdge = smoothstep(0.38, 0.0, hfAct) * 0.98 + smoothstep(0.34, 0.98, hfAct) * 1.15;

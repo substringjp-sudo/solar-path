@@ -463,10 +463,10 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         return;
       }
 
-      showedStatus = true;
-      setVolumetricStatus({ farLightsLoading: true });
-      let appliedCount = 0;
-      let waveApplying = false;
+      await new Promise(r => setTimeout(r, 800));
+      if (ctl.signal.aborted || !buildingFieldRef.current) return;
+      showedStatus = true; setVolumetricStatus({ farLightsLoading: true });
+      let appliedCount = 0, waveApplying = false;
       farLightApplyAtRef.current = 0;
       const pLoadTiles = perfBegin('원거리불빛:타일로딩');
       await loadFarBuildings({

@@ -129,10 +129,13 @@ void main() {
         fragDepth = histD;
         return;
       }
-      // 정지 화면에서는 히스토리와 시간 누적 블렌딩해 IGN 지터/체커보드 격자를 수렴시키고, 이동·스크럽 시 즉시 갱신
-      float blendW = scrubOn ? 0.92 : (motion < 0.05 ? mix(0.38, 0.90, motion / 0.05) : 1.0);
-      fragColor = clean4(mix(hist, curExact, blendW));
-      fragDepth = cleanDepth(mix(histD, curDExact, blendW));
+      // 이동 중 단일 텍셀 레이마치 누락(주변은 구름인데 해당 셀만 알파≈0)으로 흰 점이 박히는 현상 방어
+      vec4 effCur = (curExact.a < 0.15 && curSmooth.a > 0.55) ? curSmooth : curExact;
+      vec4 effCurD = (curExact.a < 0.15 && curSmooth.a > 0.55) ? curDSmooth : curDExact;
+      // 정지 화면에서는 히스토리와 시간 누적 블렌딩해 IGN 지터/체커보드 격자를 수렴시키고, 이동·스크럽 시 빠르게 갱신
+      float blendW = scrubOn ? 0.92 : (motion < 0.05 ? mix(0.38, 0.86, motion / 0.05) : 0.88);
+      fragColor = clean4(mix(hist, effCur, blendW));
+      fragDepth = cleanDepth(mix(histD, effCurD, blendW));
       return;
     }
     if (!scrubOn && motion < 0.005) {

@@ -304,8 +304,8 @@ const ckpt = (label: string) => {
     const highAlt = vst.lastViewAltM > 250, guardStepScale = vst.gpuGuardLevel === 2 ? 1.5 : vst.gpuGuardLevel === 1 ? 1.25 : 1.0;
     const b = primaryStepBudget(), stepMul = vst.isInteracting && b < 0.99 ? 1 / Math.sqrt(b) : 1.0;
     if (vst.isInteracting || highAlt || vst.gpuGuardLevel > 0) {
-      const baseScale = vst.isInteracting && highAlt ? 2.1 : highAlt ? 1.5 : vst.isInteracting ? 1.6 : 1.0;
-      clouds.clouds.minStepSize = Math.round(vst.baseMinStepSize * stepMul * baseScale * guardStepScale);
+      const baseScale = vst.isInteracting && highAlt ? 1.65 : highAlt ? 1.3 : vst.isInteracting ? 1.35 : 1.0;
+      clouds.clouds.minStepSize = Math.min(110, Math.round(vst.baseMinStepSize * stepMul * baseScale * guardStepScale));
       if ((bakeEnabled && physLight()) || (physLight() && !legacySun())) {
         clouds.clouds.maxIterationCountToSun = 0;
       } else if (legacySunLite() && (vst.isInteracting || vst.gpuGuardLevel > 0)) {

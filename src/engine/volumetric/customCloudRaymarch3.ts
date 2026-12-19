@@ -109,6 +109,7 @@ void main() {
   // 활성 구름층 전체 수직 범위 및 실제 구름층 두께 합산 (+ 상층 순수 빙정 권운 여부 판별)
   float minAlt = 1e9;
   float maxAlt = -1e9;
+  float minLayerThick = 1e9;
   float activeSpan = 0.0;
   bool hasActiveLayer = false;
   bool isHighIceOnly = uOrographicP.x <= 0.001;
@@ -123,10 +124,12 @@ void main() {
         if (lo < 5200.0 || iceL < 0.65) isHighIceOnly = false;
         minAlt = min(minAlt, lo);
         maxAlt = max(maxAlt, hi);
+        minLayerThick = min(minLayerThick, hi - lo);
         activeSpan += min((hi - lo) / max(rayUp, 0.14), 16000.0);
       }
     }
   }
+  float minLayerPath = minLayerThick < 1e8 ? minLayerThick / max(rayUp, 0.08) : 4000.0;
   if (!hasActiveLayer) isHighIceOnly = false;
   float cloudBaseAlt = minAlt;
   if (uOrographicP.x > 0.001) {
@@ -240,8 +243,9 @@ void main() {
     float baseStep = clamp(spanForStep / stepsF, minStepEff, maxBaseStep);
     if (isHighIceOnly) baseStep = max(baseStep * 2.2, 260.0);
     float distGrow = mix(0.000032, 0.000058, longRayW);
-    float entryStep = baseStep * (1.0 + tStart * distGrow);
-    float t = tStart + max(entryStep * 1.45 * jit, 10.0 + 2e-4 * tStart);   // 입구에서 최소 10 m + 거리 비례(32비트 높이 오차 방어) + 빈 공간 보폭 전체 지터로 수평 층 줄무늬 제거
+    float emptyStepCap = max(110.0, minLayerPath * 0.38);
+    float entryStep = min(baseStep * (1.0 + tStart * distGrow), emptyStepCap);
+    float t = tStart + max(entryStep * jit, 10.0 + 2e-4 * tStart);   // 입구 지터를 층 통과 길이의 38% 이하로 제한해 얇은 구름층 건너뜀(흰 점) 방지
     int emptyStreak = 0;
     bool inCloud = false;
     bool didRewind = false;
@@ -261,8 +265,8 @@ void main() {
         emptyStreak = 0;
         float tJump = nextActiveLayerEntryT(uCamPosEcef, rayDir, t, h, tEnd);
         if (tJump >= tEnd) break;
-        float jumpStep = baseStep * (1.0 + tJump * distGrow);
-        t = tJump + max(jumpStep * 1.45 * jit, 10.0 + 2e-4 * tJump);
+        float jumpStep = min(baseStep * (1.0 + tJump * distGrow), emptyStepCap);
+        t = tJump + max(jumpStep * jit, 10.0 + 2e-4 * tJump);
         continue;
       }
 
@@ -316,7 +320,7 @@ void main() {
 
       // 비행 통과(Fly-Through) 근접 마이크로 스텝: 카메라 550m 이내에서는 보폭을 22m까지 축소해 몰입감 확보
       float nearStep = mix(min(22.0, fineStep), fineStep, smoothstep(60.0, 550.0, t));
-      float curStep = inCloud ? nearStep : fineStep * 1.45;
+      float curStep = inCloud ? nearStep : min(fineStep * 1.25, emptyStepCap);
       float footM = max(1.0, t * uPixelAngle);
 
       mediump float iceF, hFrac, cDepth, cAO, cBeamT;
@@ -361,9 +365,9 @@ void main() {
             continue;
           }
         }
-        // 원거리 2D 지평선 셸과의 연속 핸드오프: uMaxRayM 절벽 컷 대신 0.78~1.0 구간에서 부드럽게 감쇠
-        if (uFarHorizonOn > 0.5 && terM > 1e11 && t > uMaxRayM * 0.78) {
-          density *= 1.0 - smoothstep(uMaxRayM * 0.78, uMaxRayM, t);
+        // 원거리 2D 지평선 셸(0.74~0.96)과의 연속 핸드오프: 3D는 0.84~1.0 구간에서 감쇠해 경계 틈새 제거
+        if (uFarHorizonOn > 0.5 && terM > 1e11 && t > uMaxRayM * 0.84) {
+          density *= 1.0 - smoothstep(uMaxRayM * 0.84, uMaxRayM, t);
           if (density <= 1e-6) {
             t += curStep;
             continue;
@@ -445,13 +449,14 @@ void main() {
         mediump float powderMask = 1.0 - smoothstep(0.90, 0.99, cosTheta) * exp(-1.2 * sunTau) * exp(-0.8 * viewTau);
         mediump float powder = mix(1.0, 1.0 - 0.80 * powderMask * exp(-density * 150.0), 1.0 - iceF);
 
-        // ForeScape DIFF3D (두-흐름 다중산란 투과광은 구름 내부에서 등방화되므로 역광 시에도 밑면 확산광 바닥을 유지)
+        // ForeScape DIFF3D (두-흐름 다중산란 투과광은 구름 내부에서 등방화되므로 역광 시에도 밑면 확산광 바닥을 유지; 얇은 고층 빙정은 단일산란 위주로 감쇠)
         mediump vec3 diff3DTerm = vec3(0.0);
         if (uDiff3D > 0.0 && isWaveDeck < 0.5) {
           mediump float gT3 = 1.0 / (1.0 + 0.1125 * sunTau);
           mediump float gMu3D = smoothstep(-0.015, 0.20, muLocal);
           mediump float gDiff3DBack = mix(1.0, 0.52 + 0.48 * exp(-0.28 * sunTau), smoothstep(0.10, 0.85, cosTheta));
-          diff3DTerm = sunIrrDirect * (uDiff3D * 0.159155 * farT * effBeamT * gMu3D * gDiff3DBack * gT3 * (1.0 - exp(-sunTau)));
+          mediump float thinIceDiffFade = mix(1.0, smoothstep(0.25, 1.4, tauTotal), smoothstep(0.5, 0.85, iceF));
+          diff3DTerm = sunIrrDirect * (uDiff3D * 0.159155 * farT * effBeamT * gMu3D * gDiff3DBack * gT3 * (1.0 - exp(-sunTau)) * thinIceDiffFade);
         }
 
         // 파동장 덱(rain_wave_deck) 전용 두-흐름 확산장 gJ (경사 광학두께 보정으로 저고도 태양 밑면 과암화 방지)

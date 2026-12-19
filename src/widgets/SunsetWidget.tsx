@@ -3,8 +3,12 @@ import SunCalc from 'suncalc';
 import { FlexWidget, SvgWidget } from 'react-native-android-widget';
 
 export interface SkySector {
-  /** 운량 (0~100%) */
+  /** 실효 운량 (0~100%) */
   cloudPct: number;
+  /** 저층·중층·상층 운량 (0~100%, 선택) */
+  lowPct?: number;
+  midPct?: number;
+  highPct?: number;
   /** 강수량 (mm/h) */
   precipMm: number;
 }
@@ -34,18 +38,8 @@ type SectorKey = keyof SkySectors;
 
 const SIZE = 160;
 const HALF = SIZE / 2;
-const IN = 4;
-const OUT = SIZE - IN;
-const C_IN = 50;
-const C_OUT = SIZE - C_IN;
-
-const SECTOR_POLYGONS: Record<SectorKey, string> = {
-  N: `${IN},${IN} ${OUT},${IN} ${C_OUT},${C_IN} ${C_IN},${C_IN}`,
-  E: `${OUT},${IN} ${OUT},${OUT} ${C_OUT},${C_OUT} ${C_OUT},${C_IN}`,
-  S: `${OUT},${OUT} ${IN},${OUT} ${C_IN},${C_OUT} ${C_OUT},${C_OUT}`,
-  W: `${IN},${OUT} ${IN},${IN} ${C_IN},${C_IN} ${C_IN},${C_OUT}`,
-  center: `${C_IN},${C_IN} ${C_OUT},${C_IN} ${C_OUT},${C_OUT} ${C_IN},${C_OUT}`,
-};
+const DOME_R = 54;
+const ZENITH_R = 23;
 
 const SECTOR_AZIMUTH: Record<Exclude<SectorKey, 'center'>, number> = {
   N: 0,
@@ -70,10 +64,23 @@ function angularDiffDeg(a: number, b: number): number {
   return d > 180 ? 360 - d : d;
 }
 
+/** 고도(0°=지평선, 90°=천정)·방위(북 0° 시계)를 전천구 돔 좌표로 투영 */
+function projectDome(altDeg: number, azDeg: number, maxR = DOME_R - 2): { x: number; y: number } {
+  const azRad = (azDeg * Math.PI) / 180;
+  const altClamped = Math.max(0, Math.min(90, altDeg));
+  const r = (1 - altClamped / 90) * maxR;
+  return {
+    x: Number((HALF + Math.sin(azRad) * r).toFixed(1)),
+    y: Number((HALF - Math.cos(azRad) * r).toFixed(1)),
+  };
+}
+
 interface SectorPaint {
   base: string;
   cloudColor: string | null;
-  cloudDensity: number; // 0~1
+  cloudDensity: number;
+  /** 상층 얇은 권운 위주일 때 반투명·실타래 느낌으로 표현 */
+  highOnly: boolean;
   rain: boolean;
   stars: boolean;
 }
@@ -84,60 +91,66 @@ function computeSectorPaint(
   sunAltDeg: number,
   sunAzDeg: number,
 ): SectorPaint {
-  const cloud = Math.max(0, Math.min(100, sector.cloudPct));
+  const high = Math.max(0, Math.min(100, sector.highPct ?? 0));
+  const lowMid = Math.max(sector.lowPct ?? 0, sector.midPct ?? 0);
+  const cloud = Math.max(0, Math.min(100, Math.max(sector.cloudPct, lowMid, Math.round(high * 0.75))));
+  const highOnly = sector.highPct != null && high >= 10 && lowMid < 15;
   const rain = sector.precipMm >= 0.15;
   const isNight = sunAltDeg < -6;
-  const isSunset = sunAltDeg >= -6 && sunAltDeg <= 10;
+  const isTwilight = sunAltDeg >= -6 && sunAltDeg <= 10;
 
   const sunAlign =
     key === 'center'
-      ? 0.45
+      ? 0.4
       : Math.max(0, Math.cos((angularDiffDeg(SECTOR_AZIMUTH[key], sunAzDeg) * Math.PI) / 180));
 
-  // 1) 비 / 눈
+  // 1) 강수
   if (rain) {
-    if (isNight) return { base: '#161C29', cloudColor: '#252E40', cloudDensity: 0.35, rain: true, stars: false };
-    if (isSunset) return { base: '#3E394C', cloudColor: '#564E66', cloudDensity: 0.35, rain: true, stars: false };
-    return { base: '#505B6B', cloudColor: '#697587', cloudDensity: 0.35, rain: true, stars: false };
+    if (isNight) return { base: '#111826', cloudColor: '#253147', cloudDensity: 0.48, highOnly: false, rain: true, stars: false };
+    if (isTwilight) return { base: '#2D2C3E', cloudColor: '#4B4861', cloudDensity: 0.48, highOnly: false, rain: true, stars: false };
+    return { base: '#384659', cloudColor: '#5B6B82', cloudDensity: 0.48, highOnly: false, rain: true, stars: false };
   }
 
-  // 2) 흐림 (운량 75% 이상)
-  if (cloud >= 75) {
-    if (isNight) return { base: '#1E2536', cloudColor: '#2C354A', cloudDensity: 0.3, rain: false, stars: false };
-    if (isSunset) {
-      const base = sunAlign >= 0.5 ? '#7E5458' : '#4C4A5E';
-      const cloudColor = sunAlign >= 0.5 ? '#B87662' : '#65637A';
-      return { base, cloudColor, cloudDensity: 0.35, rain: false, stars: false };
+  // 2) 흐림 (75%+, 상층 얇은 권운만 있는 경우는 파란 하늘이 비치도록 아래 분기로 통과)
+  if (cloud >= 75 && !highOnly) {
+    if (isNight) return { base: '#161E2E', cloudColor: '#29354D', cloudDensity: 0.42, highOnly: false, rain: false, stars: false };
+    if (isTwilight) {
+      return sunAlign >= 0.5
+        ? { base: '#5A3E48', cloudColor: '#9E6A60', cloudDensity: 0.44, highOnly: false, rain: false, stars: false }
+        : { base: '#34384E', cloudColor: '#525872', cloudDensity: 0.42, highOnly: false, rain: false, stars: false };
     }
-    return { base: '#8B97A8', cloudColor: '#ABB5C4', cloudDensity: 0.3, rain: false, stars: false };
+    return { base: '#576578', cloudColor: '#8B99AD', cloudDensity: 0.42, highOnly: false, rain: false, stars: false };
   }
 
   // 3) 노을 / 여명 (-6° ~ 10°)
-  if (isSunset) {
-    const hasPartly = cloud >= 22;
-    const density = hasPartly ? 0.18 + ((cloud - 22) / 53) * 0.45 : 0;
+  if (isTwilight) {
+    const hasCloud = cloud >= 5;
+    const density = hasCloud ? 0.16 + ((cloud - 5) / 70) * 0.56 : 0;
     if (sunAlign >= 0.55) {
       return {
-        base: '#F06A3E',
-        cloudColor: hasPartly ? '#FFD28A' : null,
+        base: '#A84A38',
+        cloudColor: hasCloud ? '#F6B87A' : null,
         cloudDensity: density,
+        highOnly,
         rain: false,
         stars: false,
       };
     }
     if (key === 'center' || sunAlign >= 0.2) {
       return {
-        base: key === 'center' ? '#584B7D' : '#A6546C',
-        cloudColor: hasPartly ? '#F2A988' : null,
+        base: key === 'center' ? '#2B3057' : '#5E3D58',
+        cloudColor: hasCloud ? '#D99482' : null,
         cloudDensity: density,
+        highOnly,
         rain: false,
         stars: false,
       };
     }
     return {
-      base: '#283663',
-      cloudColor: hasPartly ? '#7D7AA3' : null,
+      base: '#192545',
+      cloudColor: hasCloud ? '#697499' : null,
       cloudDensity: density,
+      highOnly,
       rain: false,
       stars: false,
     };
@@ -145,154 +158,228 @@ function computeSectorPaint(
 
   // 4) 밤 (-6° 미만)
   if (isNight) {
-    const hasPartly = cloud >= 25;
-    const density = hasPartly ? 0.16 + ((cloud - 25) / 50) * 0.4 : 0;
+    const hasCloud = cloud >= 8;
+    const density = hasCloud ? 0.16 + ((cloud - 8) / 67) * 0.48 : 0;
     return {
-      base: key === 'center' ? '#091024' : '#101A36',
-      cloudColor: hasPartly ? '#2D3A57' : null,
+      base: key === 'center' ? '#070D1D' : '#0D1730',
+      cloudColor: hasCloud ? '#263452' : null,
       cloudDensity: density,
+      highOnly,
       rain: false,
-      stars: cloud < 35,
+      stars: cloud < 45 || highOnly,
     };
   }
 
-  // 5) 낮 (맑음 vs 조각구름)
-  const hasPartly = cloud >= 22;
-  const density = hasPartly ? 0.18 + ((cloud - 22) / 53) * 0.48 : 0;
+  // 5) 낮 (차분한 대기 블루 + 5% 이상 구름 분포 표시)
+  const hasCloud = cloud >= 5;
+  const density = hasCloud ? 0.16 + ((cloud - 5) / 70) * 0.56 : 0;
   return {
-    base: key === 'center' ? '#2A84EA' : '#4BA7FF',
-    cloudColor: hasPartly ? '#F4F8FF' : null,
+    base: key === 'center' ? '#1E4C85' : '#336BA8',
+    cloudColor: hasCloud ? '#E8F1FC' : null,
     cloudDensity: density,
+    highOnly,
     rain: false,
     stars: false,
   };
 }
 
-function pointInSector(key: SectorKey, x: number, y: number): boolean {
-  if (x < IN || x >= OUT || y < IN || y >= OUT) return false;
-  const inCenter = x >= C_IN && x < C_OUT && y >= C_IN && y < C_OUT;
-  if (key === 'center') return inCenter;
-  if (inCenter) return false;
-
-  const dx = x - HALF;
-  const dy = y - HALF;
-  if (Math.abs(dy) >= Math.abs(dx)) {
-    return dy < 0 ? key === 'N' : key === 'S';
-  }
-  return dx > 0 ? key === 'E' : key === 'W';
+/** N/E/S/W 부채꼴 링 경로(45° 대각선 경계, 내반경 ZENITH_R ~ 외반경 DOME_R) */
+function sectorRingPath(key: Exclude<SectorKey, 'center'>): string {
+  const startDeg = SECTOR_AZIMUTH[key] - 45;
+  const endDeg = SECTOR_AZIMUTH[key] + 45;
+  const pt = (r: number, deg: number) => {
+    const rad = (deg * Math.PI) / 180;
+    return `${(HALF + Math.sin(rad) * r).toFixed(1)} ${(HALF - Math.cos(rad) * r).toFixed(1)}`;
+  };
+  return (
+    `M${pt(DOME_R, startDeg)} ` +
+    `A${DOME_R} ${DOME_R} 0 0 1 ${pt(DOME_R, endDeg)} ` +
+    `L${pt(ZENITH_R, endDeg)} ` +
+    `A${ZENITH_R} ${ZENITH_R} 0 0 0 ${pt(ZENITH_R, startDeg)} Z`
+  );
 }
 
-function buildDitherOverlay(key: SectorKey, paint: SectorPaint): string {
-  const step = 4;
-  let cloudD = '';
+function sectorAtPoint(x: number, y: number): SectorKey | null {
+  const dx = x - HALF;
+  const dy = y - HALF;
+  const dist2 = dx * dx + dy * dy;
+  if (dist2 > (DOME_R - 1) * (DOME_R - 1)) return null;
+  if (dist2 <= ZENITH_R * ZENITH_R) return 'center';
+  if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? 'N' : 'S';
+  return dx > 0 ? 'E' : 'W';
+}
+
+function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>): string {
+  const step = 3;
+  const dot = 2;
+  const cloudByStyle = new Map<string, { color: string; opacity: string; d: string }>();
   let rainD = '';
   let starD = '';
 
-  for (let y = IN; y < OUT; y += step) {
-    for (let x = IN; x < OUT; x += step) {
-      if (!pointInSector(key, x + 2, y + 2)) continue;
-      const gx = x >> 2;
-      const gy = y >> 2;
+  const minC = HALF - DOME_R;
+  const maxC = HALF + DOME_R;
+  for (let y = minC; y <= maxC; y += step) {
+    for (let x = minC; x <= maxC; x += step) {
+      const key = sectorAtPoint(x + 1, y + 1);
+      if (!key) continue;
+      const paint = paints[key];
+      const gx = Math.floor(x / step);
+      const gy = Math.floor(y / step);
       const threshold = bayer4(gx, gy);
 
       if (paint.cloudColor && paint.cloudDensity > 0) {
-        // 구름 덩어리감을 주기 위해 완만한 파동 모듈레이션 적용
-        const wave = 0.5 + 0.5 * Math.sin(gx * 0.45 + gy * 0.32) * Math.cos(gx * 0.27 - gy * 0.41);
-        const local = paint.cloudDensity * (0.65 + wave * 0.7);
+        // 저주파 패치 + 미세 결 합성으로 적은 운량(5~30%)에서도 구름 덩어리/실타래 분포가 한눈에 읽히도록 집중
+        const patch = paint.highOnly
+          ? 0.5 + 0.5 * Math.sin(gx * 0.14 + gy * 0.30 + 0.4) * Math.cos(gx * 0.08 - gy * 0.22)
+          : 0.5 + 0.5 * Math.sin(gx * 0.19 + gy * 0.15 + 0.7) * Math.cos(gx * 0.16 - gy * 0.21);
+        const detail = 0.5 + 0.5 * Math.sin(gx * 0.46 - gy * 0.31);
+        const envelope = patch * 0.78 + detail * 0.22;
+        const local = paint.cloudDensity * (0.28 + envelope * 1.48);
         if (local > threshold) {
-          cloudD += `M${x} ${y}h${step}v${step}h-${step}z`;
+          const opacity = paint.highOnly ? '0.58' : '0.80';
+          const styleKey = `${paint.cloudColor}|${opacity}`;
+          const prev = cloudByStyle.get(styleKey);
+          const seg = `M${x} ${y}h${dot}v${dot}h-${dot}z`;
+          if (prev) prev.d += seg;
+          else cloudByStyle.set(styleKey, { color: paint.cloudColor, opacity, d: seg });
         }
       }
 
-      if (paint.rain && ((gx * 7 + gy * 13) % 11 === 0)) {
-        rainD += `M${x + 1} ${y}h2v4h-2z`;
+      if (paint.rain && ((gx * 7 + gy * 13) % 13 === 0)) {
+        rainD += `M${x} ${y}l-1 3`;
       }
 
-      if (paint.stars && ((gx * 17 + gy * 31) % 29 === 0)) {
-        starD += `M${x + 1} ${y + 1}h2v2h-2z`;
+      if (paint.stars && ((gx * 19 + gy * 37) % 41 === 0)) {
+        starD += `M${x} ${y}h1.5v1.5h-1.5z`;
       }
     }
   }
 
   let out = '';
-  if (cloudD && paint.cloudColor) {
-    out += `<path d="${cloudD}" fill="${paint.cloudColor}" fill-opacity="0.86"/>`;
-  }
+  cloudByStyle.forEach(({ color, opacity, d }) => {
+    out += `<path d="${d}" fill="${color}" fill-opacity="${opacity}"/>`;
+  });
   if (rainD) {
-    out += `<path d="${rainD}" fill="#B8D4F5" fill-opacity="0.72"/>`;
+    out += `<path d="${rainD}" stroke="#93C5FD" stroke-width="1" stroke-opacity="0.65" fill="none"/>`;
   }
   if (starD) {
-    out += `<path d="${starD}" fill="#E6F0FF" fill-opacity="0.78"/>`;
+    out += `<path d="${starD}" fill="#F1F5F9" fill-opacity="0.82"/>`;
   }
   return out;
 }
 
-// 3×5 픽셀 방위 글리프 (AndroidSVG 폰트 의존성 제거)
-const COMPASS_GLYPHS: Record<'N' | 'E' | 'S' | 'W', string[]> = {
-  N: ['101', '111', '111', '101', '101'],
-  E: ['111', '100', '110', '100', '111'],
-  S: ['111', '100', '111', '001', '111'],
-  W: ['101', '101', '111', '111', '101'],
-};
+/** 오늘 하루 태양 궤적(지평선 위 구간)을 점선 호로 투영 */
+function renderSolarArc(now: Date, lat: number, lon: number): string {
+  const dayStart = new Date(now);
+  dayStart.setHours(0, 0, 0, 0);
+  const startMs = dayStart.getTime();
+  const pts: string[] = [];
+  for (let m = 0; m <= 24 * 60; m += 30) {
+    const p = SunCalc.getPosition(new Date(startMs + m * 60_000), lat, lon);
+    const altDeg = (p.altitude * 180) / Math.PI;
+    if (altDeg < 0) continue;
+    const azDeg = ((p.azimuth * 180) / Math.PI + 180 + 360) % 360;
+    const pt = projectDome(altDeg, azDeg, DOME_R - 2);
+    pts.push(`${pts.length === 0 ? 'M' : 'L'}${pt.x} ${pt.y}`);
+  }
+  if (pts.length < 2) return '';
+  return `<path d="${pts.join(' ')}" fill="none" stroke="#FBBF24" stroke-opacity="0.52" stroke-width="1.2" stroke-dasharray="2 2.5"/>`;
+}
 
-function renderCompassGlyph(letter: 'N' | 'E' | 'S' | 'W', cx: number, cy: number): string {
-  const rows = COMPASS_GLYPHS[letter];
-  const px = 2;
-  const w = 3 * px;
-  const h = 5 * px;
-  const x0 = Math.round(cx - w / 2);
-  const y0 = Math.round(cy - h / 2);
+/** 간결한 직선 기하 방위 글리프(AndroidSVG 폰트 의존성 제거) */
+function renderCardinal(letter: 'N' | 'E' | 'S' | 'W', cx: number, cy: number): string {
+  const stroke = letter === 'N' ? '#38BDF8' : '#94A3B8';
+  const op = letter === 'N' ? '0.95' : '0.82';
+  const paths: Record<'N' | 'E' | 'S' | 'W', string> = {
+    N: `M${cx - 2.4} ${cy + 3}V${cy - 3}L${cx + 2.4} ${cy + 3}V${cy - 3}`,
+    E: `M${cx + 2.2} ${cy - 3}H${cx - 2.2}V${cy + 3}H${cx + 2.2} M${cx - 2.2} ${cy}H${cx + 1.5}`,
+    S: `M${cx + 2.2} ${cy - 2.5}H${cx - 2.2}V${cy}H${cx + 2.2}V${cy + 2.8}H${cx - 2.2}`,
+    W: `M${cx - 3.2} ${cy - 3}L${cx - 1.8} ${cy + 3}L${cx} ${cy - 0.8}L${cx + 1.8} ${cy + 3}L${cx + 3.2} ${cy - 3}`,
+  };
+  return `<path d="${paths[letter]}" fill="none" stroke="${stroke}" stroke-opacity="${op}" stroke-width="1.35" stroke-linecap="square" stroke-linejoin="miter"/>`;
+}
 
-  let d = '';
-  for (let r = 0; r < rows.length; r++) {
-    for (let c = 0; c < rows[r].length; c++) {
-      if (rows[r][c] === '1') {
-        d += `M${x0 + c * px} ${y0 + r * px}h${px}v${px}h-${px}z`;
-      }
+function renderSunAndMoon(
+  now: Date,
+  lat: number,
+  lon: number,
+  sunAltDeg: number,
+  sunAzDeg: number,
+): { defs: string; markers: string } {
+  let defs = '';
+  let markers = '';
+
+  // 달(지평선 위일 때 은은하게 표시 — 특히 야간에 유용)
+  const moonPos = SunCalc.getMoonPosition(now, lat, lon);
+  const moonAltDeg = (moonPos.altitude * 180) / Math.PI;
+  if (moonAltDeg > 0) {
+    const moonAzDeg = ((moonPos.azimuth * 180) / Math.PI + 180 + 360) % 360;
+    const mp = projectDome(moonAltDeg, moonAzDeg, DOME_R - 3);
+    const moonOp = sunAltDeg < -6 ? 0.92 : 0.45;
+    markers +=
+      `<circle cx="${mp.x}" cy="${mp.y}" r="5.5" fill="#A5B4FC" fill-opacity="${(moonOp * 0.24).toFixed(2)}"/>` +
+      `<circle cx="${mp.x}" cy="${mp.y}" r="2.4" fill="#E0E7FF" fill-opacity="${moonOp.toFixed(2)}"/>`;
+  }
+
+  // 태양(-6° 이상일 때 표시)
+  if (sunAltDeg >= -6) {
+    const sp = projectDome(Math.max(0, sunAltDeg), sunAzDeg, DOME_R - 2);
+    const isTwilight = sunAltDeg <= 10;
+    const glowColor = isTwilight ? '#F97316' : '#FBBF24';
+    const coreColor = isTwilight ? '#FDE68A' : '#FFFDF5';
+
+    defs +=
+      `<radialGradient id="sunWash" cx="${sp.x}" cy="${sp.y}" r="42" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0%" stop-color="${glowColor}" stop-opacity="${isTwilight ? '0.42' : '0.26'}"/>` +
+      `<stop offset="100%" stop-color="${glowColor}" stop-opacity="0"/>` +
+      `</radialGradient>` +
+      `<radialGradient id="sunHalo" cx="${sp.x}" cy="${sp.y}" r="11" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0%" stop-color="${glowColor}" stop-opacity="0.72"/>` +
+      `<stop offset="100%" stop-color="${glowColor}" stop-opacity="0"/>` +
+      `</radialGradient>`;
+
+    if (sunAltDeg < -1) {
+      markers +=
+        `<circle cx="${sp.x}" cy="${sp.y}" r="7" fill="url(#sunHalo)"/>` +
+        `<circle cx="${sp.x}" cy="${sp.y}" r="2.2" fill="#F97316" fill-opacity="0.9"/>`;
+    } else {
+      markers +=
+        `<circle cx="${sp.x}" cy="${sp.y}" r="11" fill="url(#sunHalo)"/>` +
+        `<circle cx="${sp.x}" cy="${sp.y}" r="4.2" fill="${glowColor}"/>` +
+        `<circle cx="${sp.x}" cy="${sp.y}" r="2.1" fill="${coreColor}"/>`;
     }
   }
 
-  return (
-    `<rect x="${x0 - 2}" y="${y0 - 2}" width="${w + 4}" height="${h + 4}" fill="#090C16" fill-opacity="0.58"/>` +
-    `<path d="${d}" fill="#F4F7FF" fill-opacity="0.95"/>`
-  );
+  return { defs, markers };
 }
 
-function renderSunMarker(sunAltDeg: number, sunAzDeg: number): string {
-  if (sunAltDeg < -6) return '';
-
-  const azRad = (sunAzDeg * Math.PI) / 180;
-  const altClamped = Math.max(0, Math.min(90, sunAltDeg));
-  // 고도 90° → 중심(r=0), 고도 0° → 가장자리(r=1)
-  const r = 1 - altClamped / 90;
-  const maxRadius = HALF - IN - 12;
-  const sx = Math.round(HALF + Math.sin(azRad) * r * maxRadius);
-  const sy = Math.round(HALF - Math.cos(azRad) * r * maxRadius);
-
-  // 박명 직후(-6° ~ -1°): 지평선 가장자리에 작은 잔광 점만 표시
-  if (sunAltDeg < -1) {
-    return (
-      `<rect x="${sx - 4}" y="${sy - 4}" width="8" height="8" fill="#120B18" fill-opacity="0.8"/>` +
-      `<rect x="${sx - 2}" y="${sy - 2}" width="4" height="4" fill="#FF8442"/>`
-    );
+/** 좌상단 3칸 운량/강수 도트 인디케이터(앱 하단 독의 구름 저·중·상 □□■ 스타일과 통일) */
+function renderCornerCloudDots(sectors: SkySectors): string {
+  const all = [sectors.center, sectors.N, sectors.E, sectors.S, sectors.W];
+  const anyRain = all.some(s => s.precipMm >= 0.15);
+  const hasLayers = all.some(s => s.highPct != null || s.midPct != null || s.lowPct != null);
+  const activeColor = anyRain ? '#38BDF8' : '#E2E8F0';
+  let out = '';
+  if (hasLayers) {
+    const avgLow = all.reduce((a, s) => a + (s.lowPct ?? 0), 0) / all.length;
+    const avgMid = all.reduce((a, s) => a + (s.midPct ?? 0), 0) / all.length;
+    const avgHigh = all.reduce((a, s) => a + (s.highPct ?? 0), 0) / all.length;
+    const layers = [avgLow, avgMid, avgHigh];
+    for (let i = 0; i < 3; i++) {
+      const pct = layers[i];
+      const on = pct >= 10 || (anyRain && i === 0);
+      const op = !on ? '0.16' : pct >= 50 ? '0.92' : '0.58';
+      out += `<rect x="${9 + i * 5}" y="9" width="3" height="3" fill="${on ? activeColor : '#F1F5F9'}" fill-opacity="${op}"/>`;
+    }
+    return out;
   }
-
-  const isSunset = sunAltDeg <= 10;
-  const outerGlow = isSunset ? '#FF7B3B' : '#FFD84D';
-  const core = isSunset ? '#FFE6A8' : '#FFFDF2';
-
-  // ForeScape 픽셀 태양 마커 (어두운 외곽 + 밝은 코어 + 4방향 도트 광선)
-  return (
-    `<rect x="${sx - 8}" y="${sy - 6}" width="16" height="12" fill="#0B0914" fill-opacity="0.88"/>` +
-    `<rect x="${sx - 6}" y="${sy - 8}" width="12" height="16" fill="#0B0914" fill-opacity="0.88"/>` +
-    `<rect x="${sx - 6}" y="${sy - 4}" width="12" height="8" fill="${outerGlow}"/>` +
-    `<rect x="${sx - 4}" y="${sy - 6}" width="8" height="12" fill="${outerGlow}"/>` +
-    `<rect x="${sx - 3}" y="${sy - 3}" width="6" height="6" fill="${core}"/>` +
-    `<rect x="${sx - 1}" y="${sy - 12}" width="2" height="2" fill="${core}"/>` +
-    `<rect x="${sx - 1}" y="${sy + 10}" width="2" height="2" fill="${core}"/>` +
-    `<rect x="${sx - 12}" y="${sy - 1}" width="2" height="2" fill="${core}"/>` +
-    `<rect x="${sx + 10}" y="${sy - 1}" width="2" height="2" fill="${core}"/>`
-  );
+  const avgCloud = all.reduce((acc, s) => acc + s.cloudPct, 0) / all.length;
+  const level = avgCloud >= 70 ? 3 : avgCloud >= 35 ? 2 : avgCloud >= 5 ? 1 : 0;
+  for (let i = 0; i < 3; i++) {
+    const on = i < level || (anyRain && i === 0);
+    out += `<rect x="${9 + i * 5}" y="9" width="3" height="3" fill="${on ? activeColor : '#F1F5F9'}" fill-opacity="${on ? '0.9' : '0.16'}"/>`;
+  }
+  return out;
 }
 
 function buildSkyBoardSvg(data: WidgetData): string {
@@ -302,43 +389,86 @@ function buildSkyBoardSvg(data: WidgetData): string {
   const sunAzDeg = ((pos.azimuth * 180) / Math.PI + 180 + 360) % 360;
 
   const keys: SectorKey[] = ['N', 'E', 'S', 'W', 'center'];
-  let sectorsSvg = '';
-
-  for (const key of keys) {
-    const paint = computeSectorPaint(key, data.sectors[key], sunAltDeg, sunAzDeg);
-    sectorsSvg += `<polygon points="${SECTOR_POLYGONS[key]}" fill="${paint.base}"/>`;
-    sectorsSvg += buildDitherOverlay(key, paint);
+  const paints = {} as Record<SectorKey, SectorPaint>;
+  for (const k of keys) {
+    paints[k] = computeSectorPaint(k, data.sectors[k], sunAltDeg, sunAzDeg);
   }
 
-  // 구역 구분선 (얇고 절제된 어두운 선)
-  const dividers =
-    `<path d="M${IN} ${IN}L${C_IN} ${C_IN} M${OUT} ${IN}L${C_OUT} ${C_IN} M${OUT} ${OUT}L${C_OUT} ${C_OUT} M${IN} ${OUT}L${C_IN} ${C_OUT}" stroke="#090D18" stroke-opacity="0.34" stroke-width="1.5"/>` +
-    `<rect x="${C_IN}" y="${C_IN}" width="${C_OUT - C_IN}" height="${C_OUT - C_IN}" fill="none" stroke="#090D18" stroke-opacity="0.38" stroke-width="1.5"/>`;
+  let sectorsSvg = '';
+  for (const k of ['N', 'E', 'S', 'W'] as const) {
+    sectorsSvg += `<path d="${sectorRingPath(k)}" fill="${paints[k].base}"/>`;
+  }
+  sectorsSvg += `<circle cx="${HALF}" cy="${HALF}" r="${ZENITH_R}" fill="${paints.center.base}"/>`;
 
-  // 방위 픽셀 라벨
+  const ditherOverlay = buildDotDitherOverlay(paints);
+  const solarArc = renderSolarArc(now, data.lat, data.lon);
+  const { defs: bodyDefs, markers: bodyMarkers } = renderSunAndMoon(now, data.lat, data.lon, sunAltDeg, sunAzDeg);
+
+  // 지평선 눈금(30° 간격) + 45° 고도 점선 원 + 구역 대각선 + 천정 십자선
+  let ticks = '';
+  for (let deg = 0; deg < 360; deg += 30) {
+    const rad = (deg * Math.PI) / 180;
+    const isCard = deg % 90 === 0;
+    const r0 = DOME_R - (isCard ? 3.5 : 2);
+    const r1 = DOME_R;
+    ticks +=
+      `M${(HALF + Math.sin(rad) * r0).toFixed(1)} ${(HALF - Math.cos(rad) * r0).toFixed(1)}` +
+      `L${(HALF + Math.sin(rad) * r1).toFixed(1)} ${(HALF - Math.cos(rad) * r1).toFixed(1)} `;
+  }
+  const diag = (deg: number) => {
+    const rad = (deg * Math.PI) / 180;
+    return (
+      `M${(HALF + Math.sin(rad) * ZENITH_R).toFixed(1)} ${(HALF - Math.cos(rad) * ZENITH_R).toFixed(1)}` +
+      `L${(HALF + Math.sin(rad) * DOME_R).toFixed(1)} ${(HALF - Math.cos(rad) * DOME_R).toFixed(1)}`
+    );
+  };
+  const reticle =
+    `<path d="${diag(45)} ${diag(135)} ${diag(225)} ${diag(315)}" stroke="#F1F5F9" stroke-opacity="0.16" stroke-width="0.9"/>` +
+    `<circle cx="${HALF}" cy="${HALF}" r="${ZENITH_R}" fill="none" stroke="#F1F5F9" stroke-opacity="0.24" stroke-width="0.9" stroke-dasharray="2 2.5"/>` +
+    `<path d="M${HALF - 2.5} ${HALF}H${HALF + 2.5} M${HALF} ${HALF - 2.5}V${HALF + 2.5}" stroke="#F1F5F9" stroke-opacity="0.28" stroke-width="0.9"/>` +
+    `<path d="${ticks}" stroke="#F1F5F9" stroke-opacity="0.34" stroke-width="1"/>` +
+    `<circle cx="${HALF}" cy="${HALF}" r="${DOME_R}" fill="none" stroke="#F1F5F9" stroke-opacity="0.30" stroke-width="1"/>`;
+
+  // 다크 글래스 여백 위의 방위 라벨
   const compass =
-    renderCompassGlyph('N', HALF, 16) +
-    renderCompassGlyph('E', SIZE - 16, HALF) +
-    renderCompassGlyph('S', HALF, SIZE - 16) +
-    renderCompassGlyph('W', 16, HALF);
+    renderCardinal('N', HALF, 12.5) +
+    renderCardinal('E', SIZE - 12.5, HALF) +
+    renderCardinal('S', HALF, SIZE - 12.5) +
+    renderCardinal('W', 12.5, HALF);
 
-  const sunMarker = renderSunMarker(sunAltDeg, sunAzDeg);
+  const cloudDots = renderCornerCloudDots(data.sectors);
 
-  // ForeScape 2px 직각 노치 외곽선 (모서리 2×2px 비움)
-  const borderColor = sunAltDeg < -6 ? '#495678' : '#E8EEF8';
+  // ForeScape 0px 직각 글래스 프레임 + 4모서리 정밀 틱
+  const accentTick = '#38BDF8';
   const frame =
-    `<rect x="2" y="0" width="${SIZE - 4}" height="2" fill="${borderColor}" fill-opacity="0.85"/>` +
-    `<rect x="2" y="${SIZE - 2}" width="${SIZE - 4}" height="2" fill="${borderColor}" fill-opacity="0.85"/>` +
-    `<rect x="0" y="2" width="2" height="${SIZE - 4}" fill="${borderColor}" fill-opacity="0.85"/>` +
-    `<rect x="${SIZE - 2}" y="2" width="2" height="${SIZE - 4}" fill="${borderColor}" fill-opacity="0.85"/>`;
+    `<rect x="1" y="1" width="${SIZE - 2}" height="${SIZE - 2}" fill="none" stroke="#F1F5F9" stroke-opacity="0.22" stroke-width="1"/>` +
+    `<path d="M1 7V1H7 M${SIZE - 7} 1H${SIZE - 1}V7 M${SIZE - 1} ${SIZE - 7}V${SIZE - 1}H${SIZE - 7} M7 ${SIZE - 1}H1V${SIZE - 7}" fill="none" stroke="${accentTick}" stroke-opacity="0.55" stroke-width="1.2"/>`;
+
+  const sunWashCircle = sunAltDeg >= -6 ? `<circle cx="${HALF}" cy="${HALF}" r="${DOME_R}" fill="url(#sunWash)"/>` : '';
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">` +
-    `<rect x="2" y="2" width="${SIZE - 4}" height="${SIZE - 4}" fill="#0B0F1A"/>` +
+    `<defs>` +
+    `<clipPath id="domeClip"><circle cx="${HALF}" cy="${HALF}" r="${DOME_R}"/></clipPath>` +
+    `<linearGradient id="glassSheen" x1="0" y1="0" x2="0" y2="1">` +
+    `<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.08"/>` +
+    `<stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.01"/>` +
+    `<stop offset="100%" stop-color="#000000" stop-opacity="0.16"/>` +
+    `</linearGradient>` +
+    bodyDefs +
+    `</defs>` +
+    `<rect x="1" y="1" width="${SIZE - 2}" height="${SIZE - 2}" fill="#0A0F1A" fill-opacity="0.86"/>` +
+    `<rect x="1" y="1" width="${SIZE - 2}" height="${SIZE - 2}" fill="url(#glassSheen)"/>` +
+    `<g clip-path="url(#domeClip)">` +
     sectorsSvg +
-    dividers +
+    ditherOverlay +
+    sunWashCircle +
+    solarArc +
+    `</g>` +
+    reticle +
+    bodyMarkers +
     compass +
-    sunMarker +
+    cloudDots +
     frame +
     `</svg>`
   );

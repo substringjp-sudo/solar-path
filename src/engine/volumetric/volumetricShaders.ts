@@ -784,7 +784,8 @@ export function patchAerialAtmosphereEffect(
       '    if (terrainDistOn > 0.5) { float k = terrainDistDecodeKm(texture(terrainDist, uv)); if (k < 1e8) fTer = 1.0; }',
       // 광역 두꺼운 구름 덮개(비구름·전천 흐림) 아래에서는 구름이 실제로 덮인 픽셀(fOv.a) 주변과 짙은 전천 흐림(cloudSkyT < 0.45)에서만 배경 대기를 상층 확산 투과광으로 중성화합니다.
       // 얇은 박무나 구름이 비어 있는 지평선 하늘까지 일괄 탈채도·감쇠시키면 지평선 위 하늘이 탁한 회갈색/먹색으로 죽는 현상이 생깁니다.
-      '    float skyCanopy = smoothstep(0.75, 0.96, max(cloudAirShade, farAirShade)) * smoothstep(0.48, 0.18, cloudSkyT) * mix(0.25, 1.0, smoothstep(0.05, 0.65, fOv.a));',
+      '    float ovFull = smoothstep(0.88, 0.97, max(cloudAirShade, farAirShade)) * smoothstep(0.38, 0.18, cloudSkyT);',
+      '    float skyCanopy = smoothstep(0.75, 0.96, max(cloudAirShade, farAirShade)) * smoothstep(0.48, 0.18, cloudSkyT) * mix(mix(0.25, 0.95, ovFull), 1.0, smoothstep(0.05, 0.65, fOv.a));',
       '    if (skyCanopy > 0.005 && fTer < 0.5 && fOv.a < 0.999) {',
       '      vec3 bgOnly = max(outputColor.rgb - fOv.rgb, vec3(0.0));',
       '      float bgL = dot(bgOnly, vec3(0.2126, 0.7152, 0.0722));',
