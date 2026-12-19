@@ -306,9 +306,17 @@ function checkGradleRelease() {
   if (!/arm64-v8a/.test(props)) issues.push('64-bit ABI(arm64-v8a) 누락 — Google Play 필수 요건');
 
   const appCfg = fs.readFileSync(path.join(ROOT, 'app.config.js'), 'utf8');
+  const stringsPath = path.join(ROOT, 'android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
   const warns = [];
-  if (/runtimeVersion:\s*["']1\.0\.0["']/.test(appCfg)) {
-    warns.push('runtimeVersion 이 고정 문자열 "1.0.0" — 네이티브 변경 시 OTA 호환을 위해 { policy: "appVersion" } 또는 버전 갱신 관리 필요');
+  const cfgRt = appCfg.match(/runtimeVersion:\s*["']([^"']+)["']/)?.[1] ?? null;
+  if (!cfgRt) {
+    issues.push('bare workflow 에서는 app.config.js 의 runtimeVersion 을 문자열(예: "1.0.0")로 명시해야 EAS 빌드가 성공합니다');
+  } else if (fs.existsSync(stringsPath)) {
+    const xml = fs.readFileSync(stringsPath, 'utf8');
+    const xmlRt = xml.match(/name="expo_runtime_version">([^<]+)</)?.[1] ?? null;
+    if (xmlRt && xmlRt !== cfgRt) {
+      issues.push(`runtimeVersion 불일치: app.config.js("${cfgRt}") !== strings.xml("${xmlRt}")`);
+    }
   }
 
   if (issues.length > 0) return { status: 'FAIL', detail: `Gradle 릴리즈 설정 위반 ${issues.length}건`, lines: issues };
