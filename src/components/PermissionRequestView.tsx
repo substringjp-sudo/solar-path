@@ -10,9 +10,10 @@ import { radius, tint } from '../theme/tokens';
 
 interface PermissionRequestViewProps {
   theme?: any;
+  onContinueWithoutGps?: () => void;
 }
 
-export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () => {
+export const PermissionRequestView: React.FC<PermissionRequestViewProps> = ({ onContinueWithoutGps }) => {
   const color = useThemeColors(); const scheme = useScheme(); const styles = useStyles();
   const {
     locationPermission,
@@ -60,7 +61,7 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
                 <View style={styles.row}>
                   <Text style={styles.cardTitle}>{t('realtimeLocation', language)}</Text>
                   <View style={styles.requiredBadge}>
-                    <Text style={styles.requiredBadgeText}>{t('required', language)}</Text>
+                    <Text style={styles.requiredBadgeText}>{t('recommended', language)}</Text>
                   </View>
                 </View>
                 <Text style={styles.cardDesc}>
@@ -149,6 +150,12 @@ export const PermissionRequestView: React.FC<PermissionRequestViewProps> = () =>
         {isLocationDenied && (
           <PressScale style={[styles.primaryLaunchBtn, styles.settingsLaunchBtn]} onPress={handleOpenSettings}>
             <Text style={styles.primaryLaunchBtnText}>{t('goToSettings', language)}</Text>
+          </PressScale>
+        )}
+
+        {onContinueWithoutGps && (
+          <PressScale testID="permission-continue-manual" style={styles.manualLaunchBtn} onPress={onContinueWithoutGps}>
+            <Text style={styles.manualLaunchBtnText}>{t('startWithoutGps', language)}</Text>
           </PressScale>
         )}
       </ScrollView>
@@ -346,5 +353,20 @@ const useStyles = makeStyles((color) => ({
   },
   settingsLaunchBtn: {
     backgroundColor: color.danger,
+  },
+  manualLaunchBtn: {
+    marginTop: 10,
+    height: 44,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: color.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: color.panel,
+  },
+  manualLaunchBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: color.textDim,
   },
 }));

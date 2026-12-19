@@ -270,9 +270,27 @@ function AppContent() {
     }
   }, [isSunCameraVisible]);
 
-  // 권한 체크 후 권한 거부 시 권한 요청 화면 렌더링
-  if (locationPermission !== 'granted' && locationPermission !== null) {
-    return <PermissionRequestView />;
+  const [manualWithoutGps, setManualWithoutGps] = React.useState(false);
+  const handleContinueWithoutGps = React.useCallback(() => {
+    if (!location) {
+      const fb = language === 'ja'
+        ? { latitude: 35.6762, longitude: 139.6503 }
+        : language === 'en'
+          ? { latitude: 40.7128, longitude: -74.006 }
+          : defaultCoords;
+      setLocation({
+        coords: { latitude: fb.latitude, longitude: fb.longitude, altitude: 0, accuracy: 100, altitudeAccuracy: null, heading: null, speed: null },
+        timestamp: Date.now(),
+      });
+    }
+    useCelestialStore.setState({ isAppReady: true, startupLocationSettled: true });
+    setManualWithoutGps(true);
+    setMapVisible(true);
+  }, [location, language, defaultCoords, setLocation, setMapVisible]);
+
+  // 권한 체크 후 권한 거부 시 권한 요청 화면 렌더링 (직접 위치 선택 시 GPS 없이 진입 허용)
+  if (locationPermission !== 'granted' && locationPermission !== null && !manualWithoutGps) {
+    return <PermissionRequestView onContinueWithoutGps={handleContinueWithoutGps} />;
   }
 
   // 프리로더 완료 전 임시 대비책

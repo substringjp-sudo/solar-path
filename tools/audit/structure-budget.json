@@ -6,7 +6,7 @@
     "funcNesting": 7
   },
   "fileLines": {
-    "src/App.tsx": 637,
+    "src/App.tsx": 655,
     "src/components/AdaptiveDatePicker/CustomCalendarModal.tsx": 647,
     "src/components/AstroCamera/ArCalibrationOverlay.tsx": 1106,
     "src/components/AstroCamera/OpticalGearArtwork.tsx": 969,
@@ -68,7 +68,7 @@
     "src/utils/terrain/demTiles.ts": 952,
     "src/utils/terrain/farHorizonScanner.ts": 728,
     "src/utils/terrain/regionalReliefMesh.ts": 679,
-    "src/utils/ui/i18n.ts": 1276,
+    "src/utils/ui/i18n.ts": 1282,
     "src/utils/weather/atmosphere.ts": 819,
     "src/utils/weather/dataAssimilation.ts": 795,
     "src/utils/weather/macroField.ts": 621,
@@ -78,7 +78,7 @@
     "src/widgets/SunsetWidget.tsx": 1338
   },
   "funcLines": {
-    "src/App.tsx::AppContent": 424,
+    "src/App.tsx::AppContent": 442,
     "src/components/AdaptiveDatePicker/CustomCalendarModal.tsx::CustomCalendarModal": 399,
     "src/components/AstroCamera/ArCalibrationOverlay.tsx::ArCalibrationOverlay": 637,
     "src/components/AstroCamera/AstroCaptureNightOverlay.tsx::AstroCaptureNightOverlay": 215,

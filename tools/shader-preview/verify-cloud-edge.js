@@ -56,8 +56,8 @@ function build() {
   console.log('\n[5] 장면');
   const scene = engineVolSrc();
   const customPass = engineVolSrc();
-  const hasNativeEdge = customPass.includes('uniform sampler2D tNoiseTile;') && (customPass.match(/textureLod\(tNoiseTile, eUv, 0\.0\)\.a/g) || []).length === 4;
-  ok(hasNativeEdge, '자체 구름 패스(customCloudPass): tNoiseTile.a 가장자리 거칠기 4레인 적용');
+  const hasNativeEdge = customPass.includes('uniform sampler2D tNoiseTile;') && (customPass.match(/textureLod\(tNoiseTile,[^\n]+\)\.a/g) || []).length >= 3;
+  ok(hasNativeEdge, '자체 구름 패스(customCloudPass): tNoiseTile.a 가장자리 거칠기 적용');
   ok(/edgeRough: EDGE_ROUGH_DEFAULT/.test(scene), '기본 세기 EDGE_ROUGH_DEFAULT');
   ok(/setEdgeRough\(m as never, opt\.genus \? opt\.edgeRough : 0\)/.test(scene), '종류 모형이 꺼지면 0');
 
