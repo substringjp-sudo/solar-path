@@ -394,9 +394,11 @@ void main() {
         }
 
         // 태양 방향 광학두께: 광학적으로 얇은 상층 빙정 권운은 1스텝 해석 근사로 태양 행진 생략 (권운 4배 병목 해소)
+        // 이 점에서 해가 지평선 아래(sunAltVis≈0 — 직달·DIFF3D 가 이미 0)면 행진 결과는 빛에 쓰이지 않으므로 같은 해석 근사로 대신함.
+        // 2026-12-19 측정: 밤 흐림 27.7 → 15.2 ms(픽셀 동일), 해 진 뒤 흐림 20 → 10 ms(하늘 확산광 항 차이 평균 1~2/255).
         mediump float hasUpperShadow = 0.0;
         mediump float sunTau = 0.0;
-        if (iceF > 0.7 && density * curStep < 0.025) {
+        if (sunAltVis <= 0.001 || (iceF > 0.7 && density * curStep < 0.025)) {
           sunTau = density * max(0.0, maxAlt - h) * 0.45 / max(muSun, 0.18);
         } else {
           int sunStepCap = (iceF > 0.7 && density * curStep < 0.06) ? 2 : 4;
