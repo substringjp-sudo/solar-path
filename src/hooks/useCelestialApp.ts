@@ -212,29 +212,50 @@ export function useCelestialApp() {
 
   // "지금" 되돌림(애니메이션 + 850ms 뒤 시계 잡기)을 끊을 수 있게 — 애니메이션 차례 번호와 그 타이머.
   const animTokenRef = useRef(0);
+  const animRafRef = useRef<number | null>(null);
   const nowReturnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    animTokenRef.current++;
+    if (animRafRef.current != null) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+    if (nowReturnTimerRef.current) {
+      clearTimeout(nowReturnTimerRef.current);
+      nowReturnTimerRef.current = null;
+    }
+  }, []);
 
   const animateTimeTo = (targetDate: Date, duration: number = 600) => {
     const token = ++animTokenRef.current;
+    if (animRafRef.current != null) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
     setAnimating(true);
     const startTime = Date.now();
     const startVal = currentTime.getTime();
     const endVal = targetDate.getTime();
 
     const step = () => {
-      if (token !== animTokenRef.current) return; // 끊겼습니다 — 사용자가 시각을 골랐거나 새 애니메이션
+      if (token !== animTokenRef.current) {
+        animRafRef.current = null;
+        return; // 끊겼습니다 — 사용자가 시각을 골랐거나 새 애니메이션
+      }
       const now = Date.now();
       const progress = Math.min(1, (now - startTime) / duration);
       const ease = 1 - Math.pow(1 - progress, 3);
       const currentVal = startVal + (endVal - startVal) * ease;
       setCurrentTime(new Date(currentVal));
       if (progress < 1) {
-        requestAnimationFrame(step);
+        animRafRef.current = requestAnimationFrame(step);
       } else {
+        animRafRef.current = null;
         setAnimating(false);
       }
     };
-    requestAnimationFrame(step);
+    animRafRef.current = requestAnimationFrame(step);
   };
 
   const handleToggleTimeMachine = (enabled: boolean) => {
@@ -257,6 +278,10 @@ export function useCelestialApp() {
    */
   const pickTime = (time: Date) => {
     animTokenRef.current++;
+    if (animRafRef.current != null) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
     if (nowReturnTimerRef.current) {
       clearTimeout(nowReturnTimerRef.current);
       nowReturnTimerRef.current = null;

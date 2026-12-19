@@ -27,7 +27,17 @@ export interface SatelliteIrradianceHourly {
 
 /** 위성은 10 분마다 갱신되므로 캐시는 15 분 칸으로 — 같은 칸 안에서는 다시 묻지 않습니다. */
 const CACHE_SLOT_MS = 15 * 60_000;
+const MAX_SAT_IRR_CACHE = 32;
 const cache = new Map<string, SatelliteIrradianceHourly | null>();
+function setCache(key: string, val: SatelliteIrradianceHourly | null): void {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, val);
+  while (cache.size > MAX_SAT_IRR_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+    else break;
+  }
+}
 
 const fetchWithTimeout = async (url: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<Response> => {
   const ctl = new AbortController();
@@ -61,7 +71,7 @@ export const fetchSatelliteIrradiance = async (
   if (!forceRefresh) {
     const diskHit = await readJsonDiskCache<SatelliteIrradianceHourly>(`sati_v1_${key}`);
     if (diskHit) {
-      cache.set(key, diskHit);
+      setCache(key, diskHit);
       return diskHit;
     }
   }
@@ -88,17 +98,17 @@ export const fetchSatelliteIrradiance = async (
       if (ghi[i] != null) { observedUntilMs = Date.parse(time[i] + 'Z') - offsetMs; break; }
     }
     if (!time.length || observedUntilMs === 0) {
-      if (!forceRefresh || !cache.has(key)) cache.set(key, null);
+      if (!forceRefresh || !cache.has(key)) setCache(key, null);
       return null;
     }
     const out: SatelliteIrradianceHourly = { time, dni, ghi, observedUntilMs };
-    cache.set(key, out);
+    setCache(key, out);
     writeJsonDiskCache(`sati_v1_${key}`, out, CACHE_SLOT_MS);
     return out;
   } catch (error) {
     if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn('위성 일사를 받지 못했습니다. 예보 DNI 로 진행합니다:', error);
     if (forceRefresh && cache.has(key)) return cache.get(key) ?? null;
-    cache.set(key, null);
+    setCache(key, null);
     return null;
   }
 };

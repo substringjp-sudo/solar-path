@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { resetSatCacheDirFlag } from '../terrain/satTileCache';
 import { resetDemCacheDirFlag } from '../terrain/demTileCache';
+import { resetMvtCacheDirFlag } from '../buildings/nightLightsAsset';
 import { clearRegionalMeshCache } from '../terrain/regionalReliefMesh';
 
 export interface StorageCacheStats {
@@ -37,15 +38,23 @@ function getCacheTargets(): {
     : null;
 
   const mapDirs: string[] = [];
+  if (cacheDir) {
+    mapDirs.push(`${cacheDir}sat_tiles/`, `${cacheDir}dem_tiles/`, `${cacheDir}mvt_tiles/`);
+  }
   if (docDir) {
     mapDirs.push(`${docDir}sat_tiles/`, `${docDir}dem_tiles/`, `${docDir}mvt_tiles/`);
-  }
-  if (cacheDir) {
-    mapDirs.push(`${cacheDir}sat_tiles/`);
   }
 
   const renderDirs: string[] = [];
   const renderFiles: string[] = [];
+  if (cacheDir) {
+    renderDirs.push(`${cacheDir}gpu_bake_cache/`, `${cacheDir}exgl_programs/`);
+    renderFiles.push(
+      `${cacheDir}stbn_3d_v1.bin`,
+      `${cacheDir}nightlights_3600x1800_v1.bin`,
+      `${cacheDir}nightlights_field_v1.json`,
+    );
+  }
   if (docDir) {
     renderDirs.push(`${docDir}weather_store/`, `${docDir}gpu_bake_cache/`);
     renderFiles.push(
@@ -54,9 +63,6 @@ function getCacheTargets(): {
       `${docDir}nightlights_3600x1800_v1.bin`,
       `${docDir}nightlights_field_v1.json`,
     );
-  }
-  if (cacheDir) {
-    renderDirs.push(`${cacheDir}exgl_programs/`);
   }
   return { mapDirs, renderDirs, renderFiles, cacheDir };
 }
@@ -141,6 +147,7 @@ export async function clearCachedStorage(scope: ClearCacheScope): Promise<Storag
   clearRegionalMeshCache();
   resetSatCacheDirFlag();
   resetDemCacheDirFlag();
+  resetMvtCacheDirFlag();
 
   if (scope === 'all') {
     const tempFiles = await listTempCacheFiles(cacheDir);

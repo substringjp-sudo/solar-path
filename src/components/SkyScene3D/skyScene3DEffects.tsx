@@ -34,7 +34,7 @@ import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import type { C4 } from './skyScene3DContext';
 
 export function useSky3D4(c: C4) {
-  const { sceneRef, sim, location, bandCenterRef, terrainBandsRef, waterMaskHandleRef, waterTexRef, groundRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, glRef } = c;
+  const { sceneRef, sim, location, bandCenterRef, terrainBandsRef, waterMaskHandleRef, waterTexRef, groundRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, prewarmCancelRef, cloudShadowTexRef, cloudShadowKeyRef, longPressTimerRef, glRef } = c;
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene || !sim?.terrain?.bandAngles) return;
@@ -115,6 +115,7 @@ export function useSky3D4(c: C4) {
     building: () => buildingFieldRef.current,
     sea: () => seaPlaneRef.current,
   }), [terrainFieldRef, buildingFieldRef, seaPlaneRef]);
+  const demAbortRef = useRef<AbortController | null>(null);
   loadDemForRef.current = async (lat, lng, key, isCancelled) => {
     demWantKeyRef.current = key;
     const wantMask = (skySettingsRef.current.pixelArtRows ?? 0) === 0;
@@ -134,6 +135,9 @@ export function useSky3D4(c: C4) {
     demLoadingKeyRef.current = key;
     const renderer = rendererRef.current;
     if (!renderer) { demLoadingKeyRef.current = null; return; }
+    demAbortRef.current?.abort();
+    const demCtl = new AbortController();
+    demAbortRef.current = demCtl;
     setVolumetricStatus({ demBaking: true });
     try {
       const tDemTotal = perfStart('Location', `loadDemForRef(${key})`);
@@ -141,6 +145,7 @@ export function useSky3D4(c: C4) {
       const load = (radiusM: number) => loadDemPatch(lat, lng, radiusM, {
         renderer,
         loadTexture: (url: string) => loadTextureAsync({ asset: url }),
+        signal: demCtl.signal,
       });
       const tNear = perfStart('Location', 'demNear');
       const nearPromise = (needUpgradeMask && cur) ? Promise.resolve(cur) : load(FIELD_FAR_M);
@@ -153,7 +158,7 @@ export function useSky3D4(c: C4) {
 
       const patch = await nearPromise;
       perfEnd(tNear);
-      if (demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
+      if (demCtl.signal.aborted || demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
       if (!patch) throw new Error('DEM 타일을 한 장도 못 받았습니다');
 
       // 근거리 DEM이 도착하는 즉시 지형·건물·해수면에 먼저 반영합니다(광역 60km/평탄화 대기 중 공백 방지).
@@ -171,15 +176,15 @@ export function useSky3D4(c: C4) {
       const maskPatch = await maskPromise;
       if (tMask) perfEnd(tMask);
       perfEnd(tDemTotal);
-      if (demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
+      if (demCtl.signal.aborted || demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
       demMaskPatchRef.current = maskPatch;
       if (
         bldCoverRef.current &&
         blockCovers(patch, bldCoverRef.current.lat, bldCoverRef.current.lng, denseRadiusM(patch), 0)
       ) {
         moveObserver(patch, bldCoverRef.current.lat, bldCoverRef.current.lng);
-        await flattenDemForBuildingsAsync(renderer, patch, bldCoverRef.current.cover, () => demWantKeyRef.current !== key || rendererRef.current !== renderer);
-        if (demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
+        await flattenDemForBuildingsAsync(renderer, patch, bldCoverRef.current.cover, () => demCtl.signal.aborted || demWantKeyRef.current !== key || rendererRef.current !== renderer);
+        if (demCtl.signal.aborted || demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
         moveObserver(patch, lat, lng);
       }
       // 한 격자가 셋을 다 받습니다 — 촘촘한 것, 발밑용(촘촘한 것), 성긴 것.
@@ -197,6 +202,7 @@ export function useSky3D4(c: C4) {
       requestRender(10);
       demRetryCountRef.current = 0;
     } catch (e) {
+      if (demCtl.signal.aborted) return;
       if (__DEV__) console.warn('[DEM] 높이장을 못 받았습니다 — 기존 화면으로 물러납니다.', e);
       demRecenterAfterRef.current = Date.now() + 2000;   // 눈 이동 중 새 블록 요청이 실패하면 2초 쉽니다
       // ── 다시 걸어 봅니다 ────────────────────────────────────────────────
@@ -524,6 +530,19 @@ export function useSky3D4(c: C4) {
         volBakeDebounceTimerRef.current = null;
       }
       volBakeDebounceKeyRef.current = '';
+      prewarmCancelRef.current?.();
+      prewarmCancelRef.current = null;
+      demAbortRef.current?.abort();
+      demAbortRef.current = null;
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      if (cloudShadowTexRef.current) {
+        cloudShadowTexRef.current.dispose();
+        cloudShadowTexRef.current = null;
+        cloudShadowKeyRef.current = '';
+      }
 
       volRef.current?.dispose();
       volRef.current = null;

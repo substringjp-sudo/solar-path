@@ -472,12 +472,78 @@ export function createTerrainField(opts: {
       const n = mask.size;
       const rgba = new Uint8Array(n * n * 4);
       const wData = mask.water;
+      // 건물 덮개(mask.bld, 512×512)를 256×256 으로 축소 후 ~50m(2텍셀) 부드럽게 확장해
+      // 건물 주변 콘크리트 마당 마스크를 uUrbanTex.b(기존 미사용 채널)에 패킹합니다.
+      const bldSurround = new Uint8Array(n * n);
+      if (mask.bld && mask.bld.data && mask.bld.size > 0 && mask.bld.halfM > 0) {
+        const bn = mask.bld.size;
+        const bData = mask.bld.data;
+        const scale = bn / n;
+        const base = new Uint8Array(n * n);
+        for (let y = 0; y < n; y++) {
+          const y0 = Math.floor(y * scale);
+          const y1 = Math.min(bn, Math.max(y0 + 1, Math.floor((y + 1) * scale)));
+          for (let x = 0; x < n; x++) {
+            const x0 = Math.floor(x * scale);
+            const x1 = Math.min(bn, Math.max(x0 + 1, Math.floor((x + 1) * scale)));
+            let m = 0;
+            for (let by = y0; by < y1; by++) {
+              const rowOff = by * bn;
+              for (let bx = x0; bx < x1; bx++) {
+                const v = bData[rowOff + bx];
+                if (v > m) m = v;
+              }
+            }
+            base[y * n + x] = m;
+          }
+        }
+        // 분리형 2-pass 소프트 팽창(±1칸 88%, ±2칸 58% ≈ 25~50m) + 3×3 경계 완화
+        const tmpH = new Uint8Array(n * n);
+        for (let y = 0; y < n; y++) {
+          const row = y * n;
+          for (let x = 0; x < n; x++) {
+            let v = base[row + x];
+            if (x > 0) v = Math.max(v, (base[row + x - 1] * 224) >> 8);
+            if (x + 1 < n) v = Math.max(v, (base[row + x + 1] * 224) >> 8);
+            if (x > 1) v = Math.max(v, (base[row + x - 2] * 148) >> 8);
+            if (x + 2 < n) v = Math.max(v, (base[row + x + 2] * 148) >> 8);
+            tmpH[row + x] = v;
+          }
+        }
+        const tmpV = new Uint8Array(n * n);
+        for (let y = 0; y < n; y++) {
+          const row = y * n;
+          for (let x = 0; x < n; x++) {
+            let v = tmpH[row + x];
+            if (y > 0) v = Math.max(v, (tmpH[row - n + x] * 224) >> 8);
+            if (y + 1 < n) v = Math.max(v, (tmpH[row + n + x] * 224) >> 8);
+            if (y > 1) v = Math.max(v, (tmpH[row - 2 * n + x] * 148) >> 8);
+            if (y + 2 < n) v = Math.max(v, (tmpH[row + 2 * n + x] * 148) >> 8);
+            tmpV[row + x] = v;
+          }
+        }
+        for (let y = 0; y < n; y++) {
+          const ym = y > 0 ? y - 1 : 0;
+          const yp = y + 1 < n ? y + 1 : n - 1;
+          for (let x = 0; x < n; x++) {
+            const xm = x > 0 ? x - 1 : 0;
+            const xp = x + 1 < n ? x + 1 : n - 1;
+            const sum =
+              tmpV[y * n + x] * 4 +
+              (tmpV[y * n + xm] + tmpV[y * n + xp] + tmpV[ym * n + x] + tmpV[yp * n + x]) * 2 +
+              (tmpV[ym * n + xm] + tmpV[ym * n + xp] + tmpV[yp * n + xm] + tmpV[yp * n + xp]);
+            bldSurround[y * n + x] = Math.max(base[y * n + x], sum >> 4);
+          }
+        }
+      } else {
+        bldSurround.set(mask.data);
+      }
       for (let i = 0; i < n * n; i++) {
         const v = mask.data[i];
         const o = i * 4;
         rgba[o] = v;
         rgba[o + 1] = wData ? wData[i] : 0;
-        rgba[o + 2] = v;
+        rgba[o + 2] = bldSurround[i];
         rgba[o + 3] = 255;
       }
       if (!activeUrbanTex || (activeUrbanTex.image as { width?: number })?.width !== n) {

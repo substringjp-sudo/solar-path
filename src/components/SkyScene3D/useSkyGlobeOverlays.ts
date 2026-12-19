@@ -119,14 +119,18 @@ export function useSkyGlobeOverlays(params: UseSkyGlobeOverlaysParams) {
       return;
     }
     let alive = true;
-    fetchDayWeatherRing(cLat, cLon, targetDayDate)
+    const ctrl = new AbortController();
+    fetchDayWeatherRing(cLat, cLon, targetDayDate, false, ctrl.signal)
       .then((r) => {
-        if (!alive) return;
+        if (!alive || ctrl.signal.aborted) return;
         cloudRingFetchRef.current = { lat: cLat, lon: cLon, dayKey: overlayDayKey, ms: Date.now() };
         setCloudRing(r);
       })
-      .catch((err) => console.warn('지도 구름 탑다운 링 수신 실패:', err));
-    return () => { alive = false; };
+      .catch((err) => {
+        if (!alive || ctrl.signal.aborted) return;
+        console.warn('지도 구름 탑다운 링 수신 실패:', err);
+      });
+    return () => { alive = false; ctrl.abort(); };
   }, [isActive, zoomProgressState >= P_MAP_MOUNT, location?.coords?.latitude, location?.coords?.longitude, overlayDayKey]);
 
   const cRaw = cloudRingFetchRef.current ?? (location?.coords ? { lat: location.coords.latitude, lon: location.coords.longitude } : null);

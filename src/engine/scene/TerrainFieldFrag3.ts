@@ -51,7 +51,12 @@ export const FIELD_FRAG_3 = /* glsl */ `
     snowMask = splatHeightBlend(snowMask, mix(hForest, hRock, rockMask), hSnow, 0.48);
   }
 
-  float hillOrUpland = clamp(max(smoothstep(0.035, 0.14, slope), smoothstep(10.0, 45.0, elevF)), 0.0, 1.0);
+  // 산지 판정: 평지(40~100m 도시·평야)에 숲이 번지지 않도록 실제 산 사면(slope > 0.15) 또는 고지대 산악 능선에만 제한합니다.
+  float mountainRelief = clamp(max(
+    smoothstep(0.15, 0.30, slope),
+    max(smoothstep(160.0, 300.0, elevF) * smoothstep(0.05, 0.14, slope),
+        smoothstep(260.0, 420.0, elevF))
+  ), 0.0, 1.0);
   float shoreClear = smoothstep(1.8, 7.0, elevF);
   float nonNat = clamp(max(max(urbanMask, paveAny), max(wet, waterMix)), 0.0, 1.0);
   float natClear = (1.0 - snowMask) * (1.0 - nonNat);
@@ -59,16 +64,20 @@ export const FIELD_FRAG_3 = /* glsl */ `
   // 모래사장 + 사막 사구: MVT 모래/해변(lcWeights.a) + 해안선 SDF(terrainAttr.g) + 건조 사막 완경사(biomeArid)
   float desertDune = biomeArid * (1.0 - smoothstep(0.18, 0.48, slope)) * (0.68 + 0.32 * tn_noise(wGround / 340.0 + vec2(5.1, 12.8)));
   float sandMaskRaw = clamp(max(max(lcWeights.a, terrainAttr.g * 0.85), desertDune) * natClear * (1.0 - rockMask * 0.80), 0.0, 1.0);
-  float sandMask = splatHeightBlend(sandMaskRaw, mix(hGrass, hForest, hillOrUpland), hSand, 0.42);
-  // 논밭 · 초원/공원: MVT 토지피복 채널(B=논밭, G=초원/공원)
+  float sandMask = splatHeightBlend(sandMaskRaw, mix(hGrass, hForest, mountainRelief), hSand, 0.42);
+  // 논밭(B): MVT 토지피복 채널
   float farmMask = clamp(lcWeights.b * natClear * (1.0 - rockMask) * (1.0 - sandMask), 0.0, 1.0);
-  float grassMaskRaw = clamp(lcWeights.g * natClear * (1.0 - rockMask) * (1.0 - sandMask) * (1.0 - farmMask), 0.0, 1.0);
-  float grassMask = splatHeightBlend(grassMaskRaw, hForest, hGrass, 0.46);
-  // 숲: MVT 숲(R)은 평지 공원림도 살리고, 건조 사막에서는 자연 산림이 희박해집니다.
-  float openLandMask = clamp(sandMask + farmMask + grassMask, 0.0, 1.0);
+  // 숲: 실제 산지(mountainRelief) + MVT 숲(R) + 공원(G) 내 자연 수목 군락에만 적용합니다.
   float aridForestSuppress = 1.0 - biomeArid * 0.88;
-  float forestBase = max(hillOrUpland * shoreClear * (1.0 - openLandMask) * aridForestSuppress, lcWeights.r * (1.0 - sandMask));
+  float parkGroveN = 0.65 * tn_noise(wGround / 55.0 + vec2(8.3, 14.7)) + 0.35 * tn_noise(wGround / 18.0 + vec2(2.1, 9.4));
+  float parkForest = lcWeights.g * smoothstep(0.36, 0.62, parkGroveN) * (1.0 - sandMask) * aridForestSuppress;
+  float mtnForest = mountainRelief * shoreClear * (1.0 - clamp(sandMask + farmMask + lcWeights.g * 0.35, 0.0, 1.0)) * aridForestSuppress;
+  float forestBase = max(mtnForest, max(lcWeights.r * (1.0 - sandMask), parkForest));
   float forestMask = clamp(splatHeightBlend(forestBase, hGrass, hForest, 0.46) * (1.0 - rockMask) * natClear, 0.0, 1.0);
+  // 초원/공원: 명시적 공원·녹지(G)뿐 아니라 숲·도시·농경지·모래·암반이 아닌 나머지 평지 자연 지반을 초원 느낌으로 채웁니다.
+  float openMeadowDefault = natClear * (1.0 - rockMask) * (1.0 - sandMask) * (1.0 - farmMask) * (1.0 - forestMask) * (1.0 - biomeArid * 0.75);
+  float grassMaskRaw = clamp(max(lcWeights.g * natClear * (1.0 - rockMask) * (1.0 - sandMask) * (1.0 - farmMask) * (1.0 - forestMask), openMeadowDefault), 0.0, 1.0);
+  float grassMask = splatHeightBlend(grassMaskRaw, hForest, hGrass, 0.46);
   float rockNatMask = clamp(rockMask * natClear, 0.0, 1.0);
   float valleyMoist = terrainAttr.a; // >0.5 계곡 습윤, <0.5 능선 건조
 
@@ -167,13 +176,13 @@ export const FIELD_FRAG_3 = /* glsl */ `
   forestSeasonCol = mix(forestSeasonCol, forestAutumn, autumnW * decidShare * 0.85);
   forestSeasonCol = mix(forestSeasonCol, forestWinter, winterW * decidShare * 0.55);
 
-  vec3 grassSeasonCol = vec3(0.044, 0.068, 0.030);
+  vec3 grassSeasonCol = vec3(0.044, 0.072, 0.029);
   grassSeasonCol = mix(grassSeasonCol, vec3(0.034, 0.066, 0.024), biomeTrop * 0.75);
   grassSeasonCol = mix(grassSeasonCol, vec3(0.056, 0.058, 0.030), biomeBor * 0.65);
   grassSeasonCol = mix(grassSeasonCol, vec3(0.098, 0.084, 0.048), biomeArid * 0.75);
-  grassSeasonCol = mix(grassSeasonCol, vec3(0.054, 0.080, 0.032), springW * 0.65);
-  grassSeasonCol = mix(grassSeasonCol, vec3(0.072, 0.066, 0.032), autumnW * 0.70);
-  grassSeasonCol = mix(grassSeasonCol, vec3(0.064, 0.058, 0.038), winterW * 0.80);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.052, 0.084, 0.032), springW * 0.65);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.070, 0.068, 0.032), autumnW * 0.70);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.054, 0.062, 0.035), winterW * 0.70);
 
   // 모래·암반 기준 색 (화산대 현무암/검은 모래, 사막 적황토 사구/사암 반영)
   vec3 sandBaseCol = vec3(0.165, 0.145, 0.110);
@@ -268,8 +277,10 @@ export const FIELD_FRAG_3 = /* glsl */ `
   float litFactor = clamp(mix(ndlScatSun, ndlScatMoon, moonShare), 0.0, 1.0);
   float rockMaskHi = nearW > 0.001 ? mix(rockMask, tn_hblend(rockMask, detailH, detailRockH), nearW) : rockMask;
   float forestMaskHi = clamp(splatHeightBlend(forestBase, hGrass, hForest, 0.24) * (1.0 - rockMaskHi) * (1.0 - snowMask) * (1.0 - nonNat), 0.0, 1.0);
+  float grassMaskHi = clamp(max(grassMask, (1.0 - snowMask) * (1.0 - nonNat) * (1.0 - rockMaskHi) * (1.0 - sandMask) * (1.0 - farmMask) * (1.0 - forestMaskHi) * (1.0 - biomeArid * 0.75)), 0.0, 1.0);
   if (nearW > 0.001) {
     alb = mix(albSoil, albRock, rockMaskHi);
+    alb = mix(alb, albGrass * mix(1.04, 0.92, valleyMoist), grassMaskHi);
     alb = mix(alb, albForest * canopyVar, forestMaskHi);
     alb = mix(alb, alb * 0.52, wet);
     alb = mix(alb, albUrban, urbanMask);
@@ -400,17 +411,19 @@ export const FIELD_FRAG_3 = /* glsl */ `
   vec3 natLitAlb = albL * (uLitAlbedo / max(uAlbedo, vec3(1e-4)));
   float ridgeShade = 1.0 + 0.16 * (convex - 0.5) + voxelGrain * 0.04 * voxelPaveScale;
   vec3 forestLitAlb = forestSeasonCol * canopyVar * ridgeShade * mix(vec3(1.0), vec3(0.90, 0.96, 1.04), elevTint);
-  vec3 grassLitAlb = grassSeasonCol * (0.92 + 0.16 * tn_noise(wGround / 65.0 + vec2(3.1, 11.4))) * mix(1.05, 0.91, valleyMoist);
+  float meadowVar = 0.88 + 0.16 * tn_noise(wGround / 65.0 + vec2(3.1, 11.4)) + 0.08 * tn_noise(wGround / 18.0 + vec2(12.7, 5.3));
+  vec3 grassLitAlb = grassSeasonCol * meadowVar * mix(1.05, 0.91, valleyMoist);
   vec3 farmLitAlb = farmPlotColor * (0.94 + 0.12 * tn_noise(wGround / 120.0 + vec2(5.7, 2.3)));
   vec3 sandLitAlb = sandBaseCol * (0.94 + 0.12 * tn_noise(wGround / 26.0 + vec2(14.2, 6.8))) * mix(0.95, 1.05, sandRipple) * mix(1.0, 0.68, dampBeach);
   vec3 rockLitAlb = rockBaseCol * (0.92 + 0.18 * (convex - 0.5) + 0.08 * smoothstep(0.45, 1.1, slope)) * rockStrataShade * mix(1.0, 0.50, coastCliffWet) * (1.0 + voxelGrain * 0.05 * voxelPaveScale);
+  natLitAlb = mix(natLitAlb, grassLitAlb, grassMaskHi);
   natLitAlb = mix(natLitAlb, forestLitAlb, clamp(forestMaskHi, 0.0, 1.0));
-  natLitAlb = mix(natLitAlb, grassLitAlb, grassMask);
   natLitAlb = mix(natLitAlb, farmLitAlb, farmMask);
   natLitAlb = mix(natLitAlb, sandLitAlb, sandMask);
   natLitAlb = mix(natLitAlb, rockLitAlb, clamp(rockMaskHi * (1.0 - snowMask) * (1.0 - nonNat) * (1.0 - sandMask * 0.8), 0.0, 1.0));
   float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11)) / max(dot(uAlbedo, vec3(0.30, 0.59, 0.11)), 1e-4), 0.70, 1.30);
-  vec3 urbLitAlb = vec3(0.056, 0.058, 0.062) * urbLumaScale;
+  // 건물 주변(bldSurroundMask)은 밝은 콘크리트 톤, 일반 도심 지반은 중회색으로 채우고 인도/차도와 구분을 유지합니다.
+  vec3 urbLitAlb = mix(vec3(0.058, 0.060, 0.064), vec3(0.090, 0.089, 0.085), bldSurroundMask) * urbLumaScale;
   // 포장은 도시 평균 회색(urbLitAlb, 밝기 ±30% 로 묶임)을 거치지 않고 제 색을 씁니다.
   // 풀밭 0.05 안팎에 견줘 인도(시멘트)는 밝은 회백색, 차도(아스팔트)는 차가운 암회색이며 연석(curbLine)으로 경계를 또렷이 가릅니다.
   float paveGrain = 1.0 + 0.018 * mot + voxelGrain * 0.025 + (nearW > 0.001 ? (detailGrain - 0.5) * 0.02 * nearW : 0.0);

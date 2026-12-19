@@ -65,7 +65,8 @@ export const getOrFetchWeatherData = async (
   lon: number,
   targetTime: Date,
   azimuth?: number,
-  cacheOnly: boolean = false
+  cacheOnly: boolean = false,
+  signal?: AbortSignal
 ): Promise<CloudPathData[] | null> => {
   try {
     const dateStr = localDateString(targetTime);
@@ -76,9 +77,10 @@ export const getOrFetchWeatherData = async (
       if (__DEV__) console.log(`[useCelestialApp] Weather cache hit for ${dateStr} — network skipped`);
       return cached.data as CloudPathData[];
     }
-    if (cacheOnly || !useCelestialStore.getState().isCacheHydrated) return null;
-    return await fetchDayWeatherRing(lat, lon, targetTime);
+    if (cacheOnly || !useCelestialStore.getState().isCacheHydrated || signal?.aborted) return null;
+    return await fetchDayWeatherRing(lat, lon, targetTime, false, signal);
   } catch (err) {
+    if (signal?.aborted) return null;
     if (__DEV__) console.warn('[useCelestialApp] getOrFetchWeatherData failed:', err);
     return null;
   }
@@ -138,15 +140,17 @@ export const verdictFromWeather = (
 };
 
 export const sunsetLabelsFor = async (
-  lat: number, lon: number, sunset: Date, language: Language, tzHours: number, cacheOnly: boolean = true
+  lat: number, lon: number, sunset: Date, language: Language, tzHours: number, cacheOnly: boolean = true, signal?: AbortSignal
 ): Promise<NotifVerdict | null> => {
   try {
-    const ring = await getOrFetchWeatherData(lat, lon, sunset, undefined, cacheOnly);
+    const ring = await getOrFetchWeatherData(lat, lon, sunset, undefined, cacheOnly, signal);
+    if (signal?.aborted) return null;
     // 그날 링이 없으면 02 예보가 받아 둔 16일 자료(관측점 + 해 쪽 줄)로 — 네트워크는 쓰지 않습니다.
     const wx = ring && ring.length > 0 ? ring : (cachedSunForecast(lat, lon)?.path ?? null);
     if (!wx || wx.length === 0 || !hasDataAt(wx, sunset)) return null;
     return verdictFromWeather(wx, sunset, 'sunset', lat, lon, language, tzHours);
   } catch (e) {
+    if (signal?.aborted) return null;
     if (__DEV__) console.warn('[Notification] Day forecast failed:', sunset.toISOString(), e);
     return null;
   }
@@ -294,17 +298,22 @@ export function useSkyNotifications(p: {
   language: Language;
   timezoneOffsetHours: number;
 }) {
-  const { isCacheHydrated, location, events, notifPrefs, language, timezoneOffsetHours } = p;
+  const { isCacheHydrated, location, notifPrefs, language, timezoneOffsetHours } = p;
   const lastSunsetDateRef = useRef<string | null>(null);
   const lastSunriseDateRef = useRef<string | null>(null);
   const goodOnlyRef = useRef<boolean | null>(null);
+  // 알림은 타임머신 선택 날짜가 아니라 실제 오늘 날짜(wall-clock) 기준으로만 예약합니다.
+  const realTodayStr = localDateString(new Date());
 
   // 오늘의 스마트 노을 및 내일의 일출 알림 스케줄링 (+ 동적 앱아이콘 업데이트 연동)
   useEffect(() => {
-    if (!isCacheHydrated || !location || !events) return;
+    if (!isCacheHydrated || !location) return;
 
+    let cancelled = false;
+    const abortCtrl = new AbortController();
     const lat = location.coords.latitude;
     const lon = location.coords.longitude;
+    const todayEvents = getCelestialEvents(new Date(), lat, lon);
 
     // "좋음 이상만" 을 바꾸면 오늘 이미 예약한 것도 다시 걸러야 합니다.
     if (goodOnlyRef.current !== notifPrefs.goodOnly) {
@@ -320,8 +329,8 @@ export function useSkyNotifications(p: {
     if (!notifPrefs.sunriseForecast) { lastSunriseDateRef.current = null; cancelScheduledByPrefix('sunrise-alert'); }
 
     // 1) 일몰(노을) 알림 스케줄링
-    if (events.sunset && notifPrefs.sunsetForecast) {
-      const sunsetTime = events.sunset;
+    if (todayEvents.sunset && notifPrefs.sunsetForecast) {
+      const sunsetTime = todayEvents.sunset;
       const sunsetDateStr = sunsetTime.toDateString();
 
       // 알림 트리거 시각: 일몰 2시간 전. 단 그 시각이 이미 지났으면 현재+5분으로 대체 (앱을 늦게 열었을 때도 받을 수 있음)
@@ -332,6 +341,7 @@ export function useSkyNotifications(p: {
         const scheduleSunsetAlert = async () => {
           try {
             const hasPermission = await requestNotificationPermission();
+            if (cancelled || abortCtrl.signal.aborted) { lastSunsetDateRef.current = null; return; }
             if (!hasPermission) {
               lastSunsetDateRef.current = null;
               return;
@@ -341,7 +351,8 @@ export function useSkyNotifications(p: {
             let day0Verdict: NotifVerdict | null = null;
             let sunsetWeather: CloudPathData[] | null = null;
             try {
-              const weatherData = await getOrFetchWeatherData(lat, lon, sunsetTime);
+              const weatherData = await getOrFetchWeatherData(lat, lon, sunsetTime, undefined, false, abortCtrl.signal);
+              if (cancelled || abortCtrl.signal.aborted) { lastSunsetDateRef.current = null; return; }
               sunsetWeather = weatherData;
               if (weatherData && weatherData.length > 0) {
                 day0Verdict = verdictFromWeather(weatherData, sunsetTime, 'sunset', lat, lon, language, timezoneOffsetHours);
@@ -366,17 +377,20 @@ export function useSkyNotifications(p: {
                 }
               }
             } catch (weatherErr) {
+              if (cancelled || abortCtrl.signal.aborted) { lastSunsetDateRef.current = null; return; }
               console.warn('[Notification] Weather fetch failed, using default labels:', weatherErr);
             }
 
             // 예전 노을 예약만 지웁니다 — 전부 지우면(cancelAll) 일출·하늘 이벤트 알림까지 사라졌습니다.
             await cancelScheduledByPrefix('sunset-alert-day-');
+            if (cancelled || abortCtrl.signal.aborted) { lastSunsetDateRef.current = null; return; }
 
             // 향후 7일간 다일 사전 알림 스케줄링 (앱을 일주일 동안 켜지 않아도 OS 스케줄러가 매일 일몰 2시간 전에 알림 발송).
             // ⚠ 날마다 **그날 예보**를 받습니다. 예전에는 7일 모두 오늘 표지·오늘 그림을 붙여, 맑은 오늘 뒤 비 오는
             //   내일도 "맑음" 으로 울렸습니다. 그림(3D 시뮬)은 오늘 것만 만들고 다른 날은 붙이지 않습니다.
             //   앱을 열면(날짜가 바뀌면) 다시 예약하므로, 며칠 전 예보로 울리는 건 앱을 열지 않은 날뿐이고 본문에 밝힙니다.
             for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+              if (cancelled || abortCtrl.signal.aborted) { lastSunsetDateRef.current = null; return; }
               const futureDate = new Date(Date.now() + dayOffset * 24 * 60 * 60 * 1000);
               const dayEvents = getCelestialEvents(futureDate, lat, lon);
               if (!dayEvents.sunset) continue;
@@ -390,17 +404,20 @@ export function useSkyNotifications(p: {
               if (dayOffset === 0) {
                 const v0 = (sunsetWeather?.length && hasDataAt(sunsetWeather, fSunset))
                   ? (day0Verdict ?? verdictFromWeather(sunsetWeather, fSunset, 'sunset', lat, lon, language, timezoneOffsetHours))
-                  : await sunsetLabelsFor(lat, lon, fSunset, language, timezoneOffsetHours);
+                  : await sunsetLabelsFor(lat, lon, fSunset, language, timezoneOffsetHours, true, abortCtrl.signal);
+                if (cancelled || abortCtrl.signal.aborted) { lastSunsetDateRef.current = null; return; }
                 if (notifPrefs.goodOnly && !v0?.good) continue;
                 await scheduleSunsetNotification(fSunset, v0, language, triggerTime, null, notifId, v0?.airNote ?? '');
               } else {
-                const day = await sunsetLabelsFor(lat, lon, fSunset, language, timezoneOffsetHours);
+                const day = await sunsetLabelsFor(lat, lon, fSunset, language, timezoneOffsetHours, true, abortCtrl.signal);
+                if (cancelled || abortCtrl.signal.aborted) { lastSunsetDateRef.current = null; return; }
                 // 예보가 없는 날(day === null)도 "좋음" 이라고 할 수 없으니 보내지 않습니다.
                 if (notifPrefs.goodOnly && !day?.good) continue;
                 await scheduleSunsetNotification(fSunset, day, language, triggerTime, null, notifId, day?.airNote ?? '', dayOffset);
               }
             }
           } catch (err) {
+            if (cancelled || abortCtrl.signal.aborted) { lastSunsetDateRef.current = null; return; }
             console.error('Failed to schedule multi-day sunset notifications:', err);
             lastSunsetDateRef.current = null;
           }
@@ -410,8 +427,8 @@ export function useSkyNotifications(p: {
     }
 
     // 2) 일출 알림 스케줄링 (전날 밤 10시 시점이 미래인 경우)
-    if (events.sunrise && notifPrefs.sunriseForecast) {
-      const sunriseTime = events.sunrise;
+    if (todayEvents.sunrise && notifPrefs.sunriseForecast) {
+      const sunriseTime = todayEvents.sunrise;
       const sunriseDateStr = sunriseTime.toDateString();
       const alertTime = new Date(sunriseTime.getTime());
       alertTime.setDate(alertTime.getDate() - 1);
@@ -427,6 +444,7 @@ export function useSkyNotifications(p: {
         const scheduleSunriseAlert = async () => {
           try {
             const hasPermission = await requestNotificationPermission();
+            if (cancelled || abortCtrl.signal.aborted) { lastSunriseDateRef.current = null; return; }
             if (!hasPermission) {
               lastSunriseDateRef.current = null;
               return;
@@ -434,7 +452,8 @@ export function useSkyNotifications(p: {
 
             let sunriseVerdict: NotifVerdict | null = null;
             try {
-              const weatherData = await getOrFetchWeatherData(lat, lon, sunriseTime);
+              const weatherData = await getOrFetchWeatherData(lat, lon, sunriseTime, undefined, false, abortCtrl.signal);
+              if (cancelled || abortCtrl.signal.aborted) { lastSunriseDateRef.current = null; return; }
               if (weatherData && weatherData.length > 0 && hasDataAt(weatherData, sunriseTime)) {
                 sunriseVerdict = verdictFromWeather(weatherData, sunriseTime, 'sunrise', lat, lon, language, timezoneOffsetHours);
                 if (sunriseVerdict) {
@@ -459,15 +478,18 @@ export function useSkyNotifications(p: {
                 }
               }
             } catch (weatherErr) {
+              if (cancelled || abortCtrl.signal.aborted) { lastSunriseDateRef.current = null; return; }
               console.warn('[Notification] Weather fetch failed for sunrise, using default labels:', weatherErr);
             }
 
+            if (cancelled || abortCtrl.signal.aborted) { lastSunriseDateRef.current = null; return; }
             if (notifPrefs.goodOnly && !sunriseVerdict?.good) {
               await Notifications.cancelScheduledNotificationAsync('sunrise-alert');
               return;
             }
             await scheduleSunriseNotification(sunriseTime, sunriseVerdict, language, effectiveSunriseTrigger, null, undefined, sunriseVerdict?.airNote ?? '');
           } catch (err) {
+            if (cancelled || abortCtrl.signal.aborted) { lastSunriseDateRef.current = null; return; }
             console.error('Failed to schedule sunrise notification:', err);
             lastSunriseDateRef.current = null;
           }
@@ -475,13 +497,18 @@ export function useSkyNotifications(p: {
         scheduleSunriseAlert();
       }
     }
-  }, [isCacheHydrated, location?.coords.latitude, location?.coords.longitude, events?.sunset?.getTime(), events?.sunrise?.getTime(), notifPrefs.sunsetForecast, notifPrefs.sunriseForecast, notifPrefs.goodOnly]);
 
-  // 하늘 이벤트 알림(골든아워·블루아워·월출·가는 달·은하수·행성) — 설정·위치·언어·날짜가 바뀌면 다시 계획합니다.
+    return () => {
+      cancelled = true;
+      abortCtrl.abort();
+    };
+  }, [isCacheHydrated, location?.coords.latitude, location?.coords.longitude, realTodayStr, notifPrefs.sunsetForecast, notifPrefs.sunriseForecast, notifPrefs.goodOnly]);
+
+  // 하늘 이벤트 알림(골든아워·블루아워·월출·가는 달·은하수·행성) — 설정·위치·언어·실제 오늘 날짜가 바뀌면 다시 계획합니다.
   const skyPlanKey = JSON.stringify([
     notifPrefs.golden, notifPrefs.blue, notifPrefs.moonrise, notifPrefs.crescent, notifPrefs.milkyway, notifPrefs.planets, notifPrefs.leadMin,
     location ? Math.round(location.coords.latitude * 100) / 100 : null, location ? Math.round(location.coords.longitude * 100) / 100 : null,
-    language, timezoneOffsetHours, events?.sunrise?.toDateString() ?? null,
+    language, timezoneOffsetHours, realTodayStr,
   ]);
   useEffect(() => {
     if (!location) return;

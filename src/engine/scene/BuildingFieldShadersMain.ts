@@ -4,6 +4,7 @@ import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
+import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
 
@@ -31,11 +32,32 @@ varying vec3  vViewDir;
 // 빛 판·기본 갈래 셰이더가 컴파일되지 않아(bSeed 미선언) 외벽이 통째로 안 그려졌습니다.
 varying vec2  vBuildPos;
 varying vec4  vWallCoord;
+varying vec3  vWallPlane;
 varying float vStyle;
 varying vec2  vGroundRel;
 varying float vLocalH;
 varying vec2  vWeatherUv;
 varying float vWeatherIn;
+
+// 구면 투영(gp_project) 현 보간으로 근거리 고층 외벽의 창문 격자가 대각선·세로 경계에서 휘어지는 문제를
+// 카메라 시선과 실제 수직 벽면 평면의 교점으로 복원해 픽셀 단위 수직·수평을 정확히 맞춥니다.
+vec2 bf_exactWallXY() {
+  if (abs(vNormalW.y) > 0.5 || vWallPlane.x >= -1e-4) return vWallCoord.xy;
+  vec2 nXZ = vNormalW.xz;
+  float nLen = length(nXZ);
+  if (nLen < 1e-4) return vWallCoord.xy;
+  nXZ /= nLen;
+  vec3 ray = normalize(vViewDir);
+  float denom = dot(ray.xz, nXZ);
+  if (denom >= -1e-4) return vWallCoord.xy;
+  float tRay = vWallPlane.x / denom;
+  if (tRay <= 0.1 || tRay > 15000.0) return vWallCoord.xy;
+  vec2 gHit = ray.xz * tRay;
+  float dHit = length(gHit);
+  float hRel = ray.y * tRay + (dHit * dHit) / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
+  vec2 tXZ = vec2(-nXZ.y, nXZ.x);
+  return vec2(dot(gHit, tXZ) + vWallPlane.y, hRel - vWallPlane.z);
+}
 
 float bf_sampleBldHeight(vec2 g) {
   if (uBldHeightValid < 0.5) return 0.0;
@@ -221,13 +243,13 @@ ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
 uniform float uWinRate, uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
-  vec2 dwx = clamp(dFdx(vWallCoord.xy), vec2(-6.0), vec2(6.0));
-  vec2 dwy = clamp(dFdy(vWallCoord.xy), vec2(-6.0), vec2(6.0));
+  vec2 wallXY = bf_exactWallXY();
+  vec2 dwx = clamp(dFdx(wallXY), vec2(-6.0), vec2(6.0));
+  vec2 dwy = clamp(dFdy(wallXY), vec2(-6.0), vec2(6.0));
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 8500.0 || eyeWinFade <= 0.001) discard;
-  if (vWallCoord.x < 0.0 || vWallCoord.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
+  if (wallXY.x < 0.0 || wallXY.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
   float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
-  vec2 wallXY = vWallCoord.xy;
   if (uGroundGrain > 0.5) {
     float grainR = mix(0.10, 0.25, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
     vec2 dPx = bf_grainDeltaPx(grainR, 0.0);
@@ -398,9 +420,10 @@ void main() {
   bldDist.b = 0.4;
   float bldWinEmit = 0.0;
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
-  if (uWinGlow > 0.001 && uWinRate > 0.0 && eyeWinFade > 0.001 && abs(n.y) <= 0.5 && vWallCoord.x >= 0.0 && vWallCoord.y >= 0.0 && vDistM <= 8500.0) {
+  vec2 litWallXY = bf_exactWallXY();
+  if (uWinGlow > 0.001 && uWinRate > 0.0 && eyeWinFade > 0.001 && abs(n.y) <= 0.5 && litWallXY.x >= 0.0 && litWallXY.y >= 0.0 && vDistM <= 8500.0) {
     float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
-    float cellU = vWallCoord.x / ${WINDOW_CELL_M.toFixed(1)}, cellV = vWallCoord.y / ${WINDOW_CELL_M.toFixed(1)};
+    float cellU = litWallXY.x / ${WINDOW_CELL_M.toFixed(1)}, cellV = litWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
     float colIdx = floor(cellU), rowIdx = floor(cellV);
     if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {
       float totalWin = vWallCoord.z * vWallCoord.w, rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);

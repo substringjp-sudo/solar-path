@@ -21,6 +21,7 @@ import { loadingStageLabel } from './utils/perf/loadingProgress';
 import { useAppLoadingProgress } from './hooks/useAppLoadingProgress';
 import { PressScale } from './components/ui';
 import { perfMark } from './utils/perf/appPerf';
+import { captureException } from './utils/perf/crashReporting';
 import { setStartupPrewarmBoost } from './utils/time/sliderSettle';
 import { glCallMark } from './utils/perf/glCallStats';
 import { startPerfWatch } from './utils/perf/perfWatch';
@@ -479,6 +480,7 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, R
 
   componentDidCatch(error: unknown) {
     console.error('[RootErrorBoundary]', error);
+    captureException(error, { source: 'RootErrorBoundary' });
   }
 
   private handleReset = () => {

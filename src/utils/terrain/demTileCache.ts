@@ -4,14 +4,28 @@ import * as FileSystem from 'expo-file-system/legacy';
 export const demTileUrl = (z: number, x: number, y: number): string =>
   `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
 
-/** 디스크 캐시 디렉토리 (영구 보관을 위해 documentDirectory 사용) */
-const CACHE_DIR = Platform.OS !== 'web' && FileSystem.documentDirectory
+/** 디스크 캐시 디렉토리 (OS 캐시 관리 및 iOS iCloud 백업 제외를 위해 cacheDirectory 우선 사용) */
+const CACHE_DIR = Platform.OS !== 'web' && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+  ? `${FileSystem.cacheDirectory}dem_tiles/`
+  : (Platform.OS !== 'web' && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+      ? `${FileSystem.documentDirectory}dem_tiles/`
+      : null);
+
+const LEGACY_CACHE_DIR = Platform.OS !== 'web'
+  && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+  && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
   ? `${FileSystem.documentDirectory}dem_tiles/`
   : null;
 
+const MAX_DEM_DISK_TILES = 800;
+const PRUNE_EVERY_SAVES = 30;
+
 let dirEnsured = false;
+let savesSincePrune = 0;
+let pruneRunning = false;
 export function resetDemCacheDirFlag(): void {
   dirEnsured = false;
+  savesSincePrune = 0;
 }
 async function ensureCacheDir(): Promise<void> {
   if (!CACHE_DIR || dirEnsured) return;
@@ -24,6 +38,33 @@ async function ensureCacheDir(): Promise<void> {
   } catch (err) {
     if (__DEV__) console.warn('[DemCache] Failed to create cache directory:', err);
   }
+}
+
+async function pruneDemDiskCacheIfNeeded(): Promise<void> {
+  if (!CACHE_DIR || pruneRunning) return;
+  pruneRunning = true;
+  try {
+    const names = await FileSystem.readDirectoryAsync(CACHE_DIR);
+    if (names.length <= MAX_DEM_DISK_TILES) return;
+    const entries: Array<{ uri: string; mtime: number }> = [];
+    for (let i = 0; i < names.length; i++) {
+      const uri = `${CACHE_DIR}${names[i]}`;
+      try {
+        const info = await FileSystem.getInfoAsync(uri);
+        if (info.exists && !info.isDirectory) {
+          entries.push({ uri, mtime: (info as { modificationTime?: number }).modificationTime ?? 0 });
+        }
+      } catch { /* ignore */ }
+    }
+    if (entries.length <= MAX_DEM_DISK_TILES) return;
+    entries.sort((a, b) => a.mtime - b.mtime);
+    const keepCount = Math.floor(MAX_DEM_DISK_TILES * 0.85);
+    const removeCount = entries.length - keepCount;
+    for (let i = 0; i < removeCount; i++) {
+      await FileSystem.deleteAsync(entries[i].uri, { idempotent: true }).catch(() => {});
+    }
+  } catch { /* ignore */ }
+  finally { pruneRunning = false; }
 }
 
 /** 앱에 내장된 전 지구 베이스 타일 (줌 0, 약 103KB) */
@@ -40,10 +81,12 @@ function demTileLocalUri(z: number, x: number, y: number): string | null {
 /** 손상된 로컬 DEM 타일 캐시를 제거해 다음 요청에서 정상 재다운로드되도록 합니다. */
 export async function invalidateDemTileCache(z: number, x: number, y: number): Promise<void> {
   const localUri = demTileLocalUri(z, x, y);
-  if (!localUri) return;
-  try {
-    await FileSystem.deleteAsync(localUri, { idempotent: true });
-  } catch { /* ignore */ }
+  if (localUri) {
+    try { await FileSystem.deleteAsync(localUri, { idempotent: true }); } catch { /* ignore */ }
+  }
+  if (LEGACY_CACHE_DIR) {
+    try { await FileSystem.deleteAsync(`${LEGACY_CACHE_DIR}${z}_${x}_${y}.png`, { idempotent: true }); } catch { /* ignore */ }
+  }
 }
 
 function resolveBaseFallbackUri(remoteUrl: string): string {
@@ -81,6 +124,13 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
     if (info.exists) {
       await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
     }
+    if (LEGACY_CACHE_DIR) {
+      const legacyUri = `${LEGACY_CACHE_DIR}${z}_${x}_${y}.png`;
+      const legacyInfo = await FileSystem.getInfoAsync(legacyUri);
+      if (legacyInfo.exists && legacyInfo.size && legacyInfo.size >= 100) {
+        return legacyUri;
+      }
+    }
   } catch { /* ignore */ }
 
   // 2. 동일 타일 동시 다운로드 중복 제거 + 임시 파일 원자적 쓰기 + 타임아웃
@@ -103,6 +153,10 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
         if (tmpInfo.exists && tmpInfo.size && tmpInfo.size >= 100) {
           await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
           await FileSystem.moveAsync({ from: tmpUri, to: localUri });
+          if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
+            savesSincePrune = 0;
+            void pruneDemDiskCacheIfNeeded();
+          }
           return localUri;
         }
       }

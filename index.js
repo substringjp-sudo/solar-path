@@ -2,8 +2,11 @@ import { registerRootComponent } from 'expo';
 import { registerWidgetTaskHandler } from 'react-native-android-widget';
 import { Image } from 'react-native';
 import { perfMark } from './src/utils/perf/appPerf';
+import { initCrashReporting, wrapWithCrashReporting } from './src/utils/perf/crashReporting';
 import App from './App';
 import { widgetTaskHandler } from './src/widgets/widgetTaskHandler';
+
+initCrashReporting();
 
 // Hermes 엔진 대응: ES2017+ 표준과 달리 Hermes는 WeakMap.get/has(null/undefined) 등에
 // "WeakMap key must be an Object" TypeError를 던집니다.
@@ -71,5 +74,5 @@ if (Image && typeof Image.getSize === 'function') {
 }
 
 registerWidgetTaskHandler(widgetTaskHandler);
-registerRootComponent(App);
+registerRootComponent(wrapWithCrashReporting(App));
 

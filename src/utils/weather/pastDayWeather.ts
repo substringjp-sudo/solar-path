@@ -32,7 +32,17 @@ export interface PastDayWeatherSummary {
 }
 
 const PAST_WEATHER_DISK_TTL_MS = 7 * 24 * 3600_000;
+const MAX_PAST_WEATHER_CACHE = 365;
 const MEM_PAST_WEATHER = new Map<string, PastDayWeatherSummary | null>();
+function setPastWeatherCache(key: string, val: PastDayWeatherSummary | null): void {
+  if (MEM_PAST_WEATHER.has(key)) MEM_PAST_WEATHER.delete(key);
+  MEM_PAST_WEATHER.set(key, val);
+  while (MEM_PAST_WEATHER.size > MAX_PAST_WEATHER_CACHE) {
+    const oldest = MEM_PAST_WEATHER.keys().next().value;
+    if (oldest !== undefined) MEM_PAST_WEATHER.delete(oldest);
+    else break;
+  }
+}
 const INFLIGHT_PAST_WEATHER = new Map<string, Promise<PastDayWeatherSummary | null>>();
 const INFLIGHT_RANGE_WEATHER = new Map<string, Promise<Record<string, PastDayWeatherSummary | null>>>();
 
@@ -141,7 +151,7 @@ export async function fetchPastDayWeatherSummary(
   if (lead < 0) {
     const diskHit = await readJsonDiskCache<PastDayWeatherSummary>(key);
     if (diskHit) {
-      MEM_PAST_WEATHER.set(key, diskHit);
+      setPastWeatherCache(key, diskHit);
       return diskHit;
     }
   }
@@ -173,7 +183,7 @@ export async function fetchPastDayWeatherSummary(
       const summary = parseDailyItem(data?.daily, 0);
       if (!summary) return null;
 
-      MEM_PAST_WEATHER.set(key, summary);
+      setPastWeatherCache(key, summary);
       if (lead < 0) {
         writeJsonDiskCache(key, summary, PAST_WEATHER_DISK_TTL_MS);
       }
@@ -227,7 +237,7 @@ export async function fetchDateRangeWeatherSummaries(
         const key = cacheKeyOf(lat, lon, d);
         const diskHit = await readJsonDiskCache<PastDayWeatherSummary>(key);
         if (diskHit) {
-          MEM_PAST_WEATHER.set(key, diskHit);
+          setPastWeatherCache(key, diskHit);
           out[d] = diskHit;
           return;
         }
@@ -284,7 +294,7 @@ export async function fetchDateRangeWeatherSummaries(
               const summary = parseDailyItem(daily, i);
               batchOut[d] = summary;
               const k = cacheKeyOf(lat, lon, d);
-              MEM_PAST_WEATHER.set(k, summary);
+              setPastWeatherCache(k, summary);
               if (summary && leadDaysBetween(d, todayStr) < 0) {
                 writeJsonDiskCache(k, summary, PAST_WEATHER_DISK_TTL_MS);
               }

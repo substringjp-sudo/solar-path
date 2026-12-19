@@ -106,42 +106,54 @@ export const EarthGlobeGL: React.FC<Props> = ({
     if (!force && p.opacity <= 0.001) return;
 
     // 움직임 감지: 돌리기 · 확대 · 시간 바꾸기로 값이 달라진 프레임은 가벼운 셰이더(uLod 1) + 반투명 구름(uCloudReveal 0),
-    // 0.18 초 멈추면 전체 품질(uLod 0)로 전환하며 등시선처럼 380ms 동안 하얀색·음영을 서서히 복원.
+    // 0.18 초 멈추면 전체 품질(uLod 0)을 1프레임만 오프스크린에 구운 뒤, 380ms 동안 블릿 크로스페이드로 부드럽게 복원.
     const motionKey = `${p.rotate[0].toFixed(3)}|${p.rotate[1].toFixed(3)}|${(p.rotate[2] ?? 0).toFixed(3)}|${p.radius.toFixed(2)}|${p.morph.toFixed(4)}|${p.selectedDate?.getTime() ?? 0}`;
     if (motionKey !== lastMotionKeyRef.current) {
       const first = lastMotionKeyRef.current === '';
       lastMotionKeyRef.current = motionKey;
       if (!first) {
         cancelCloudReveal();
+        blitterRef.current.clearPrev();
         lodRef.current = 1;
         cloudRevealRef.current = 0;
         if (lodTimerRef.current) clearTimeout(lodTimerRef.current);
         lodTimerRef.current = setTimeout(() => {
           lodTimerRef.current = null;
+          blitterRef.current.capturePrev();
           lodRef.current = 0;
+          cloudRevealRef.current = 0;
+          // 고품질(uLod=0, uCloudReveal=1) 프레임을 오프스크린 RT에 단 1회만 렌더합니다.
+          renderNow();
           const startMs = Date.now();
           const DURATION_MS = 380;
           const stepReveal = () => {
-            if (lodRef.current !== 0) {
+            if (lodRef.current !== 0 || !isAppForeground()) {
               cloudRevealRafRef.current = null;
               return;
             }
             const t = Math.min(1, (Date.now() - startMs) / DURATION_MS);
             // ease-out cubic: 등시선 페이드와 비슷한 부드러운 복원
             cloudRevealRef.current = 1 - Math.pow(1 - t, 3);
-            renderNow();
+            const rCur = rendererRef.current;
+            const glCur = glRef.current;
+            if (rCur && glCur && blitterRef.current.blitCrossfade(rCur as unknown as THREE.WebGLRenderer, cloudRevealRef.current)) {
+              glCur.endFrameEXP();
+            } else {
+              renderNow();
+            }
             if (t < 1) {
               cloudRevealRafRef.current = requestAnimationFrame(stepReveal);
             } else {
+              blitterRef.current.clearPrev();
               cloudRevealRafRef.current = null;
             }
           };
-          stepReveal();
+          cloudRevealRafRef.current = requestAnimationFrame(stepReveal);
         }, 180);
       }
     }
     m.uniforms.uLod.value = lodRef.current;
-    m.uniforms.uCloudReveal.value = cloudRevealRef.current;
+    m.uniforms.uCloudReveal.value = lodRef.current > 0 ? 0 : (blitterRef.current.isActive() ? 1 : cloudRevealRef.current);
     m.uniforms.uCloudsOn.value = p.showClouds ? 1 : 0;
     m.uniforms.uAuroraKp.value = p.auroraKp;
     m.uniforms.uAuroraOn.value = p.showAurora ? 1 : 0;
@@ -279,7 +291,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
     // Pass 2: 3D 지구본 (심우주 배경을 깊이 버퍼 초기화 후 정확히 가림)
     r.clearDepth();
     r.render(s, c);
-    blitterRef.current.end(r as unknown as THREE.WebGLRenderer);
+    blitterRef.current.end(r as unknown as THREE.WebGLRenderer, lodRef.current > 0 ? 1 : cloudRevealRef.current);
     gl.endFrameEXP();
   };
 
@@ -322,7 +334,22 @@ export const EarthGlobeGL: React.FC<Props> = ({
     blitterRef.current.dispose();
     milkyWayRef.current?.dispose();
     starFieldRef.current?.dispose();
-    matRef.current?.dispose();
+    if (shellRef.current) {
+      shellRef.current.mesh.geometry?.dispose();
+      shellRef.current.mat?.dispose();
+      shellRef.current = null;
+    }
+    const mat = matRef.current;
+    if (mat) {
+      for (const k of ['uDemTex', 'uLandTex', 'uAlbedoTex', 'uCloudClimTex', 'uElevTex', 'uBathyTex', 'uNightTex'] as const) {
+        const t = mat.uniforms[k]?.value as THREE.Texture | null | undefined;
+        if (t) {
+          t.dispose();
+          mat.uniforms[k].value = null;
+        }
+      }
+      mat.dispose();
+    }
     rendererRef.current?.dispose();
     glRef.current = rendererRef.current = sceneRef.current = cameraRef.current = null;
     skySceneRef.current = skyCameraRef.current = milkyWayRef.current = starFieldRef.current = null;
@@ -553,8 +580,10 @@ export const EarthGlobeGL: React.FC<Props> = ({
       mat.uniforms.uBathyValid.value = 1;
     });
     await loadSeq(() => loadEarthLandSdfTexture(), 'sdf', (sdf) => {
+      const oldLand = mat.uniforms.uLandTex.value as THREE.Texture | null;
       mat.uniforms.uLandTex.value = sdf;
       mat.uniforms.uLandValid.value = 1;
+      if (oldLand && oldLand !== sdf) oldLand.dispose();
     });
     if (matRef.current !== mat) return;
     const diskTex = await readEarthNightTexDiskCache();

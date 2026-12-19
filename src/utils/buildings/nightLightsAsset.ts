@@ -104,12 +104,21 @@ async function readBinaryFileAsync(path: string): Promise<Uint8Array | null> {
   }
 }
 
-const STBN_BIN_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
-  ? `${FileSystem.documentDirectory}stbn_3d_v1.bin`
+const DISK_CACHE_ROOT = Platform.OS !== 'web' && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+  ? FileSystem.cacheDirectory
+  : (Platform.OS !== 'web' && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+      ? FileSystem.documentDirectory
+      : null);
+
+const LEGACY_DOC_ROOT = Platform.OS !== 'web'
+  && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+  && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+  ? FileSystem.documentDirectory
   : null;
-const STBN_LEGACY_B64_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
-  ? `${FileSystem.documentDirectory}stbn_3d_v1.b64`
-  : null;
+
+const STBN_BIN_FILE = DISK_CACHE_ROOT ? `${DISK_CACHE_ROOT}stbn_3d_v1.bin` : null;
+const STBN_LEGACY_BIN_FILE = LEGACY_DOC_ROOT ? `${LEGACY_DOC_ROOT}stbn_3d_v1.bin` : null;
+const STBN_LEGACY_B64_FILE = LEGACY_DOC_ROOT ? `${LEGACY_DOC_ROOT}stbn_3d_v1.b64` : null;
 
 if (STBN_BIN_FILE) {
   setStbnDiskCacheAdapter({
@@ -117,6 +126,10 @@ if (STBN_BIN_FILE) {
       try {
         const hit = await readBinaryFileAsync(STBN_BIN_FILE);
         if (hit && hit.byteLength > 0) return hit;
+        if (STBN_LEGACY_BIN_FILE) {
+          const legacyHit = await readBinaryFileAsync(STBN_LEGACY_BIN_FILE);
+          if (legacyHit && legacyHit.byteLength > 0) return legacyHit;
+        }
         if (STBN_LEGACY_B64_FILE) {
           const info = await FileSystem.getInfoAsync(STBN_LEGACY_B64_FILE);
           if (info.exists && info.size) {
@@ -141,31 +154,73 @@ if (STBN_BIN_FILE) {
 
 // 구름 3D 노이즈(약 3MB) · 대기 표(수십 MB) 굽기 결과 — 첫 실행에 GPU 에서 읽어 저장, 다음 실행부터 그대로 올림(volumetricScene.ts).
 // 크기가 커서 base64 대신 바이트 그대로 읽고 씁니다.
-if (Platform.OS !== 'web' && FileSystem.documentDirectory) {
-  const dir = `${FileSystem.documentDirectory}gpu_bake_cache/`;
-  let dirPromise: Promise<unknown> | null = null;
+let noiseDirPromise: Promise<unknown> | null = null;
+if (DISK_CACHE_ROOT) {
+  const dir = `${DISK_CACHE_ROOT}gpu_bake_cache/`;
+  const legacyDir = LEGACY_DOC_ROOT ? `${LEGACY_DOC_ROOT}gpu_bake_cache/` : null;
   const ensureNoiseDir = () => {
-    if (!dirPromise) dirPromise = FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
-    return dirPromise;
+    if (!noiseDirPromise) noiseDirPromise = FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+    return noiseDirPromise;
   };
   setNoiseDiskCacheAdapter({
-    read: async (name: string) => readBinaryFileAsync(dir + name),
+    read: async (name: string) => {
+      const hit = await readBinaryFileAsync(dir + name);
+      if (hit && hit.byteLength > 0) return hit;
+      return legacyDir ? readBinaryFileAsync(legacyDir + name) : null;
+    },
     write: (name: string, bytes: Uint8Array) => {
       enqueueChunkedBinaryWrite(dir + name, bytes, ensureNoiseDir);
     },
   });
 }
 
-const MVT_CACHE_DIR = Platform.OS !== 'web' && FileSystem.documentDirectory
-  ? `${FileSystem.documentDirectory}mvt_tiles/`
-  : null;
+const MVT_CACHE_DIR = DISK_CACHE_ROOT ? `${DISK_CACHE_ROOT}mvt_tiles/` : null;
+const LEGACY_MVT_CACHE_DIR = LEGACY_DOC_ROOT ? `${LEGACY_DOC_ROOT}mvt_tiles/` : null;
+const MAX_MVT_DISK_FILES = 600;
+const PRUNE_MVT_EVERY_SAVES = 30;
 let mvtDirPromise: Promise<unknown> | null = null;
+let mvtSavesSincePrune = 0;
+let mvtPruneRunning = false;
+
+export function resetMvtCacheDirFlag(): void {
+  mvtDirPromise = null;
+  noiseDirPromise = null;
+  mvtSavesSincePrune = 0;
+}
+
 const ensureMvtDir = () => {
   if (!MVT_CACHE_DIR) return Promise.resolve();
   if (!mvtDirPromise) mvtDirPromise = FileSystem.makeDirectoryAsync(MVT_CACHE_DIR, { intermediates: true }).catch(() => {});
   return mvtDirPromise;
 };
 const sanitizeCacheKey = (key: string) => key.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+async function pruneMvtDiskCacheIfNeeded(): Promise<void> {
+  if (!MVT_CACHE_DIR || mvtPruneRunning) return;
+  mvtPruneRunning = true;
+  try {
+    const names = await FileSystem.readDirectoryAsync(MVT_CACHE_DIR);
+    if (names.length <= MAX_MVT_DISK_FILES) return;
+    const entries: Array<{ uri: string; mtime: number }> = [];
+    for (let i = 0; i < names.length; i++) {
+      const uri = `${MVT_CACHE_DIR}${names[i]}`;
+      try {
+        const info = await FileSystem.getInfoAsync(uri);
+        if (info.exists && !info.isDirectory) {
+          entries.push({ uri, mtime: (info as { modificationTime?: number }).modificationTime ?? 0 });
+        }
+      } catch { /* ignore */ }
+    }
+    if (entries.length <= MAX_MVT_DISK_FILES) return;
+    entries.sort((a, b) => a.mtime - b.mtime);
+    const keepCount = Math.floor(MAX_MVT_DISK_FILES * 0.85);
+    const removeCount = entries.length - keepCount;
+    for (let i = 0; i < removeCount; i++) {
+      await FileSystem.deleteAsync(entries[i].uri, { idempotent: true }).catch(() => {});
+    }
+  } catch { /* ignore */ }
+  finally { mvtPruneRunning = false; }
+}
 
 if (MVT_CACHE_DIR) {
   setMvtDiskCacheAdapter({
@@ -175,12 +230,16 @@ if (MVT_CACHE_DIR) {
         const binPath = `${MVT_CACHE_DIR}${safe}.bin`;
         const hit = await readBinaryFileAsync(binPath);
         if (hit && hit.byteLength > 0) return hit;
-        // 구버전 .b64 파일 호환 읽기
-        const legacyPath = `${MVT_CACHE_DIR}${safe}.b64`;
-        const info = await FileSystem.getInfoAsync(legacyPath);
-        if (info.exists && info.size) {
-          const b64 = await FileSystem.readAsStringAsync(legacyPath);
-          return b64 ? fromBase64(b64) : null;
+        if (LEGACY_MVT_CACHE_DIR) {
+          const legacyBin = await readBinaryFileAsync(`${LEGACY_MVT_CACHE_DIR}${safe}.bin`);
+          if (legacyBin && legacyBin.byteLength > 0) return legacyBin;
+          // 구버전 .b64 파일 호환 읽기
+          const legacyPath = `${LEGACY_MVT_CACHE_DIR}${safe}.b64`;
+          const info = await FileSystem.getInfoAsync(legacyPath);
+          if (info.exists && info.size) {
+            const b64 = await FileSystem.readAsStringAsync(legacyPath);
+            return b64 ? fromBase64(b64) : null;
+          }
         }
         return null;
       } catch {
@@ -190,15 +249,19 @@ if (MVT_CACHE_DIR) {
     write: (key: string, bytes: Uint8Array) => {
       const safe = sanitizeCacheKey(key);
       enqueueChunkedBinaryWrite(`${MVT_CACHE_DIR}${safe}.bin`, bytes, ensureMvtDir);
+      if (++mvtSavesSincePrune >= PRUNE_MVT_EVERY_SAVES) {
+        mvtSavesSincePrune = 0;
+        void pruneMvtDiskCacheIfNeeded();
+      }
     },
   });
 }
 
-const FIELD_CACHE_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
-  ? `${FileSystem.documentDirectory}nightlights_field_v1.json`
+const FIELD_CACHE_FILE = DISK_CACHE_ROOT
+  ? `${DISK_CACHE_ROOT}nightlights_field_v1.json`
   : null;
-const RAW_BIN_CACHE_FILE = Platform.OS !== 'web' && FileSystem.documentDirectory
-  ? `${FileSystem.documentDirectory}nightlights_3600x1800_v1.bin`
+const RAW_BIN_CACHE_FILE = DISK_CACHE_ROOT
+  ? `${DISK_CACHE_ROOT}nightlights_3600x1800_v1.bin`
   : null;
 const MAX_PERSISTED_FIELDS = 24;
 

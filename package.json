@@ -21,6 +21,7 @@
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-community/datetimepicker": "^8.4.4",
     "@react-native-community/netinfo": "11.4.1",
+    "@sentry/react-native": "~7.2.0",
     "@shopify/react-native-skia": "2.2.12",
     "@types/three": "^0.185.1",
     "d3-geo": "^3.1.1",

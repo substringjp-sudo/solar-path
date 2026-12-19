@@ -27,9 +27,10 @@ import type { GK3 } from './skyScene3DGlVolPrep';
 import { satCloudSigFor } from '../../utils/weather/satelliteCloudStore';
 
 export function glStage3(k: GK3) {
-  const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, dragInertiaActiveRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
+  const { remoteViewRef, skySettingsRef, volFailedRef, volBusyRef, volRef, ensureVolumetricInstance, maybePrewarmVolumetricBake, buildVolInitOpts, gl, volSizeRef, volQualityRef, lastVolIsFastRef, volBakeDebounceTimerRef, clearVolBakeDebounce, volBuildSeqRef, volPendingRef, volKeyRef, volGovRef, volSettleRef, locationRef, simRef, renderedTimeMsRef, overrideStartBucketMsRef, volBucketWxRef, weatherRef, metarRef, cameraRollRef, viewCenterOffsetYFracRef, eyeCoords, isSlidingRef, trackingActiveUntilRef, eyeMovingRef, dragInertiaActiveRef, settleFrameRef, divingAnimFrameRef, camera, volBakeDebounceKeyRef, volInteractingRef, lastInteractionEndPerfRef, sceneDirtyRef, metarsRef, lastSlidingVolBuildTimeRef, volSceneOriginRef, lastVolContMinRef, volHasSceneRef, lastVolSceneRef, volViewRef, lastVolDateSyncRef, volFreshRef, lastTargetSyncPerfRef, framesToRenderRef, requestRender, VOL_BAKE_DEBOUNCE_MS, startDayPrewarmIfNeeded, prewarmCancelRef, prewarmedDayKeyRef, overrideSceneTimeMsRef, targetTimeMsRef, driftAnchorRef, volRefineRef, lastVolContWallMsRef, lastRenderTsRef, terrainFieldRef, buildingFieldRef, sunAltRef, sunAzRef, urbanSerialRef, demSerialRef, renderer, scene, seaPlaneRef, volAccumOnRef, zoomProgressRef, rendererRef, longExpSkipVolRef, volRefineStartRef } = k;
   const volMotionState = createVolMotionState(), timewarpState = createTimewarpState();
   let lastVolScrubbing = false;
+  let lastSlidingMissKey = '';
     const stepVolumetricScene = (
       now: number,
       composerNow: SceneComposerHandle,
@@ -143,6 +144,12 @@ export function glStage3(k: GK3) {
         const vLat = curLocCoords?.latitude ?? 37.5, vLon = curLocCoords?.longitude ?? 127.0;
         const vElev = simRef.current?.terrain?.observerElevation ?? curLocCoords?.altitude ?? 50;
         const vDate = new Date(renderedTimeMsRef.current);
+        // 날짜가 바뀌면 이전 날의 24시간 백그라운드 프리워밍(및 네이티브 굽기)을 즉시 중단합니다.
+        const vDayStartMs = new Date(vDate.getFullYear(), vDate.getMonth(), vDate.getDate()).getTime();
+        if (prewarmedDayKeyRef.current && !prewarmedDayKeyRef.current.includes(`|${vDayStartMs}|`)) {
+          prewarmCancelRef.current?.();
+          prewarmedDayKeyRef.current = '';
+        }
         const vPath: CloudPathData[] = simRef.current?.pathData ?? [];
         const vBucketMs = overrideStartBucketMsRef.current ?? (Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000);
         if (!volBucketWxRef.current || volBucketWxRef.current.ms !== vBucketMs || volBucketWxRef.current.path !== vPath || volBucketWxRef.current.live !== weatherRef.current) {
@@ -183,6 +190,7 @@ export function glStage3(k: GK3) {
 
         if (lastVolScrubbing !== isSlidingNow) {
           lastVolScrubbing = isSlidingNow;
+          if (!isSlidingNow) lastSlidingMissKey = '';
           vol.setScrubbing?.(isSlidingNow);
         }
         if (volInteractingRef.current !== isInteractingNow) {
@@ -199,7 +207,12 @@ export function glStage3(k: GK3) {
             }
           }
         }
-        if (volKeyChanged && live && !samePendingDebounce) {
+        const skipSlidingMiss =
+          isSlidingNow &&
+          volHasSceneRef.current &&
+          key === lastSlidingMissKey &&
+          (nowPerf - lastTargetSyncPerfRef.current < 280 || nowPerf - lastSlidingVolBuildTimeRef.current <= 450);
+        if (volKeyChanged && live && !samePendingDebounce && !skipSlidingMiss) {
           // 프리워밍과 같은 시간대 버킷(vBucketMs) 날씨로 구름 타일 캐시를 조회·생성해 분 단위 스크롤에서 불필요한 재계산을 막습니다.
           const vBucketDate = vPath.length ? new Date(vBucketMs) : vDate;
           const bucketWx = vPath.length ? vWx : (weatherRef.current ?? []);
@@ -211,6 +224,7 @@ export function glStage3(k: GK3) {
           }));
           const cachedHit = vol.hasCachedScene?.(built.input, isFast) ?? false;
           if (cachedHit) {
+            lastSlidingMissKey = '';
             clearVolBakeDebounce();
             ++volBuildSeqRef.current;
             lastSlidingVolBuildTimeRef.current = nowPerf;
@@ -239,8 +253,9 @@ export function glStage3(k: GK3) {
           } else if (
             !volHasSceneRef.current ||
             !isSlidingNow ||
-            (nowPerf - lastTargetSyncPerfRef.current >= 165 && nowPerf - lastSlidingVolBuildTimeRef.current > 280)
+            (nowPerf - lastTargetSyncPerfRef.current >= 280 && nowPerf - lastSlidingVolBuildTimeRef.current > 450)
           ) {
+            lastSlidingMissKey = '';
             const hadDebounce = volBakeDebounceTimerRef.current !== null;
             clearVolBakeDebounce();
             // 직전 비동기 굽기가 아직 적용 전 진행 중이었다면 키를 비우고 바로 취소 신호를 보냅니다.
@@ -317,11 +332,14 @@ export function glStage3(k: GK3) {
                 console.warn('[SkyScene] 볼륨 층 생성 실패:', (e as Error)?.stack ?? e); requestRender(2);
               });
             }, debounceDelayMs);
-          } else if (volBakeDebounceTimerRef.current) {
-            clearVolBakeDebounce();
-            ++volBuildSeqRef.current;
-            volPendingRef.current = false;
-            setVolumetricStatus({ buildingScene: false });
+          } else {
+            if (isSlidingNow) lastSlidingMissKey = key;
+            if (volBakeDebounceTimerRef.current) {
+              clearVolBakeDebounce();
+              ++volBuildSeqRef.current;
+              volPendingRef.current = false;
+              setVolumetricStatus({ buildingScene: false });
+            }
           }
         }
         // 날짜·시간 슬라이딩 중에는 중간 날짜의 백그라운드 프리워밍을 시작하지 않고, 손을 뗀 뒤 확정된 날만 굽습니다 — 저화질(도트) 모드에서는 24시간 백그라운드 사전 합성을 생략합니다.

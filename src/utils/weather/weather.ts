@@ -29,6 +29,17 @@ const AUX_WEATHER_DISK_TTL_MS = 3 * 3600_000;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 // ── In-Memory Weather & Terrain Cache (30 min TTL) ──
+const MAX_RING_MEM_CACHE = 24;
+const MAX_AUX_WEATHER_CACHE = 48;
+function setCapped<K, V>(map: Map<K, V>, key: K, val: V, max: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+    else break;
+  }
+}
 const MEM_RING_CACHE = new Map<string, { data: CloudPathData[]; time: number }>();
 const INFLIGHT_REQUESTS = new Map<string, Promise<any>>();
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -154,24 +165,24 @@ export const primeRingCache = (
   const now = Date.now();
   for (const e of entries) {
     if (!e?.key || !Array.isArray(e.data) || e.data.length === 0 || e.data[0]?.isFallback) continue;
-    ringCache.set(e.key, e.data);
-    MEM_RING_CACHE.set(e.key, { data: e.data, time: now });
+    setCapped(ringCache, e.key, e.data, MAX_RING_MEM_CACHE);
+    setCapped(MEM_RING_CACHE, e.key, { data: e.data, time: now }, MAX_RING_MEM_CACHE);
     // w_ 와 ring_ 접두어를 상호 등록하여 캐시 누락 방지
     if (e.key.startsWith('w_')) {
       const rKey = e.key.replace(/^w_/, 'ring_');
-      ringCache.set(rKey, e.data);
-      MEM_RING_CACHE.set(rKey, { data: e.data, time: now });
+      setCapped(ringCache, rKey, e.data, MAX_RING_MEM_CACHE);
+      setCapped(MEM_RING_CACHE, rKey, { data: e.data, time: now }, MAX_RING_MEM_CACHE);
     } else if (e.key.startsWith('ring_')) {
       const wKey = e.key.replace(/^ring_/, 'w_');
-      ringCache.set(wKey, e.data);
-      MEM_RING_CACHE.set(wKey, { data: e.data, time: now });
+      setCapped(ringCache, wKey, e.data, MAX_RING_MEM_CACHE);
+      setCapped(MEM_RING_CACHE, wKey, { data: e.data, time: now }, MAX_RING_MEM_CACHE);
     }
     if (e.latitude != null && e.longitude != null) {
       const datePart = e.key.split('_')[2];
       if (datePart) {
         const k = ringCacheKey(e.latitude, e.longitude, datePart);
-        ringCache.set(k, e.data);
-        MEM_RING_CACHE.set(k, { data: e.data, time: now });
+        setCapped(ringCache, k, e.data, MAX_RING_MEM_CACHE);
+        setCapped(MEM_RING_CACHE, k, { data: e.data, time: now }, MAX_RING_MEM_CACHE);
       }
     }
   }
@@ -376,14 +387,14 @@ export const fetchSatelliteBias = async (
     }
     if (raws.length < 20 || obs.length === 0) {
       const miss = { biasTau: null, observedUntilMs: 0 };
-      satBiasCache.set(key, miss);
+      setCapped(satBiasCache, key, miss, MAX_AUX_WEATHER_CACHE);
       return miss;
     }
     raws.sort((a, b) => a - b);
     const scale = raws[Math.floor(0.95 * (raws.length - 1))];
     if (!(scale > MIN_CLEAR_SCALE)) {
       const miss = { biasTau: null, observedUntilMs: 0 };
-      satBiasCache.set(key, miss);
+      setCapped(satBiasCache, key, miss, MAX_AUX_WEATHER_CACHE);
       return miss;
     }
 
@@ -410,7 +421,7 @@ export const fetchSatelliteBias = async (
     }
     const biasTau = samples.length ? estimateBias(samples, scale) : null;
     const out = { biasTau, observedUntilMs: lastMs };
-    satBiasCache.set(key, out);
+    setCapped(satBiasCache, key, out, MAX_AUX_WEATHER_CACHE);
     if (__DEV__) {
       console.log(`[SatBias] ${key} 배율 ${scale.toFixed(3)} 편향 ${biasTau?.toFixed(3) ?? 'none'} 표본 ${samples.length}`);
     }
@@ -419,7 +430,7 @@ export const fetchSatelliteBias = async (
     // 보정은 있으면 좋은 것입니다 — 없다고 하늘을 못 그리지 않습니다.
     console.warn('위성 보정을 못 받았습니다. 예보 그대로 갑니다:', error);
     const miss = { biasTau: null, observedUntilMs: 0 };
-    satBiasCache.set(key, miss);
+    setCapped(satBiasCache, key, miss, MAX_AUX_WEATHER_CACHE);
     return miss;
   }
 };
@@ -483,7 +494,7 @@ export const fetchAirQuality = async (
   if (!forceRefresh) {
     const diskHit = await readJsonDiskCache<AirQualityHourly>(`aq_v2_${key}`);
     if (diskHit) {
-      airCache.set(key, diskHit);
+      setCapped(airCache, key, diskHit, MAX_AUX_WEATHER_CACHE);
       return diskHit;
     }
   }
@@ -508,13 +519,13 @@ export const fetchAirQuality = async (
         return typeof v === 'number' && Number.isFinite(v) ? v : null;
       });
     const out: AirQualityHourly = { time, aod550: col(aod), dust: col(h.dust), pm25: col(h.pm2_5), pm10: col(h.pm10), ozone: col(h.ozone), no2: col(h.nitrogen_dioxide) };
-    airCache.set(key, out);
+    setCapped(airCache, key, out, MAX_AUX_WEATHER_CACHE);
     writeJsonDiskCache(`aq_v2_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
     return out;
   } catch (error) {
     if (__DEV__) console.warn('대기질을 받지 못했습니다. 시정으로 진행합니다:', error);
     if (forceRefresh && airCache.get(key)) return airCache.get(key) ?? null;
-    airCache.set(key, null);
+    setCapped(airCache, key, null, MAX_AUX_WEATHER_CACHE);
     return null;
   }
 };
@@ -576,7 +587,7 @@ export const fetchThermoProfile = async (
   if (!forceRefresh) {
     const diskHit = await readJsonDiskCache<ThermoHourly>(`thermo_v2_${key}`);
     if (diskHit) {
-      thermoCache.set(key, diskHit);
+      setCapped(thermoCache, key, diskHit, MAX_AUX_WEATHER_CACHE);
       return diskHit;
     }
   }
@@ -634,15 +645,15 @@ export const fetchThermoProfile = async (
     };
     // 값이 하나도 없으면(지원하지 않는 모델·기간) 없는 것으로 캐시합니다.
     if (!out.t2mC.some(Number.isFinite) && !out.profileTempC.some(a => a.some(Number.isFinite))) throw new Error('no values');
-    thermoCache.set(key, out);
+    setCapped(thermoCache, key, out, MAX_AUX_WEATHER_CACHE);
     writeJsonDiskCache(`thermo_v2_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
     return out;
   } catch (error) {
     // 열역학은 있으면 좋은 재료입니다 — 없다고 하늘을 못 그리지 않습니다(소비자는 예전 상수로 진행).
     if (__DEV__) console.warn('열역학 입력을 받지 못했습니다. 예전 상수로 진행합니다:', error);
     if (forceRefresh && thermoCache.get(key)) return thermoCache.get(key) ?? null;
-    if (/no values|empty/.test(String((error as Error)?.message ?? ''))) thermoCache.set(key, null);
-    else thermoMiss.set(key, Date.now());
+    if (/no values|empty/.test(String((error as Error)?.message ?? ''))) setCapped(thermoCache, key, null, MAX_AUX_WEATHER_CACHE);
+    else setCapped(thermoMiss, key, Date.now(), MAX_AUX_WEATHER_CACHE);
     return null;
   }
 };
@@ -697,7 +708,7 @@ export const fetchLayerWinds = async (
   if (!forceRefresh) {
     const diskHit = await readJsonDiskCache<LayerWindHourly>(`wind_v1_${key}`);
     if (diskHit) {
-      windCache.set(key, diskHit);
+      setCapped(windCache, key, diskHit, MAX_AUX_WEATHER_CACHE);
       return diskHit;
     }
   }
@@ -790,15 +801,15 @@ export const fetchLayerWinds = async (
       out.profileHeightM = PROFILE_LEVELS.map(p => col(`geopotential_height_${p}hPa`));
       out.profileCoverPct = PROFILE_LEVELS.map(p => col(`cloud_cover_${p}hPa`));
     }
-    windCache.set(key, out);
+    setCapped(windCache, key, out, MAX_AUX_WEATHER_CACHE);
     writeJsonDiskCache(`wind_v1_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
     return out;
   } catch (error) {
     // 바람은 있으면 좋은 재료입니다 — 없다고 하늘을 못 그리지 않습니다.
     console.warn('층별 바람을 받지 못했습니다. 대용 상수로 진행합니다:', error);
     if (forceRefresh && windCache.get(key)) return windCache.get(key) ?? null;
-    if (/missing level|empty/.test(String((error as Error)?.message ?? ''))) windCache.set(key, null);
-    else windMiss.set(key, Date.now());
+    if (/missing level|empty/.test(String((error as Error)?.message ?? ''))) setCapped(windCache, key, null, MAX_AUX_WEATHER_CACHE);
+    else setCapped(windMiss, key, Date.now(), MAX_AUX_WEATHER_CACHE);
     return null;
   }
 };
@@ -909,8 +920,8 @@ export const fetchDayWeatherRing = async (
     const fallbackData = ringFallbackFinder?.(lat, lon, targetDateStr);
     if (fallbackData && fallbackData.length > 0 && !fallbackData[0]?.isFallback) {
       if (__DEV__) console.log(`[WeatherAPI] Fallback store cache hit for ${cacheKey}`);
-      ringCache.set(cacheKey, fallbackData);
-      MEM_RING_CACHE.set(cacheKey, { data: fallbackData, time: Date.now() });
+      setCapped(ringCache, cacheKey, fallbackData, MAX_RING_MEM_CACHE);
+      setCapped(MEM_RING_CACHE, cacheKey, { data: fallbackData, time: Date.now() }, MAX_RING_MEM_CACHE);
       return fallbackData;
     }
 
@@ -1043,7 +1054,7 @@ export const fetchDayWeatherRing = async (
       if (stale) { INFLIGHT_REQUESTS.delete(cacheKey); return stale; }
       console.warn(`[WeatherAPI] fetchCloudRing 429 rate limit. Using synthetic clear sky fallback.`);
       const ringFallback = createClearSkyFallback(virtualPoints.map(vp => ({ dist: vp.dist, azimuthOffset: vp.az })), targetDate, 'standard');
-      MEM_RING_CACHE.set(cacheKey, { data: ringFallback, time: Date.now() });
+      setCapped(MEM_RING_CACHE, cacheKey, { data: ringFallback, time: Date.now() }, MAX_RING_MEM_CACHE);
       INFLIGHT_REQUESTS.delete(cacheKey);
       return ringFallback;
     };
@@ -1206,8 +1217,8 @@ export const fetchDayWeatherRing = async (
     }
     perfEnd(tBuildRing, `points=${out.length}`);
 
-    ringCache.set(cacheKey, out);
-    MEM_RING_CACHE.set(cacheKey, { data: out, time: Date.now() });
+    setCapped(ringCache, cacheKey, out, MAX_RING_MEM_CACHE);
+    setCapped(MEM_RING_CACHE, cacheKey, { data: out, time: Date.now() }, MAX_RING_MEM_CACHE);
     // ⚠ **진짜 자료일 때만** 디스크에 남깁니다. 위쪽 한도 초과 갈래의
     //   맑은하늘 대용값은 지어낸 것이라 저장하면 안 됩니다 — 저장하면
     //   다음 실행이 그걸 "받아 둔 고리" 로 믿습니다.

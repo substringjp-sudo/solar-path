@@ -31,6 +31,7 @@ varying float vSlantM;
 varying vec3  vViewDir;
 varying vec2  vBuildPos;
 varying vec4  vWallCoord;
+varying vec3  vWallPlane;
 varying float vStyle;
 varying vec2  vGroundRel;
 varying float vLocalH;
@@ -88,9 +89,22 @@ void main() {
   vSlantM = sqrt(d * d + dzM * dzM);
   vDistM = d;
   vNormalW = normalize(normal);
-  vViewDir = normalize(p);
+  vViewDir = p;
   vBuildPos = aGroundPos;
   vWallCoord = aWallCoord;
+  vec2 nXZ = vec2(normal.x, normal.z);
+  float nXZLen = length(nXZ);
+  if (abs(normal.y) <= 0.5 && nXZLen > 1e-4) {
+    nXZ /= nXZLen;
+    vec2 tXZ = vec2(-nXZ.y, nXZ.x);
+    vWallPlane = vec3(
+      dot(g, nXZ),
+      aWallCoord.x - dot(g, tXZ),
+      (baseElevM + position.y - aWallCoord.y) - eyeElevM
+    );
+  } else {
+    vWallPlane = vec3(0.0);
+  }
   vStyle = aStyle;
   vGroundRel = g;
   vLocalH = position.y;

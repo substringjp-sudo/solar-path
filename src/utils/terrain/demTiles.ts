@@ -504,8 +504,11 @@ export async function loadDemPatch(
     tileUri?: (z: number, x: number, y: number) => Promise<string> | string;
     /** 블록 한 변의 타일 수 (홀수). 기본 `DEM_BLOCK_TILES`. */
     block?: number;
+    /** 위치 변경·언마운트 시 진행 중인 타일 패치 중단 신호 */
+    signal?: AbortSignal;
   },
 ): Promise<DemPatch | null> {
+  if (deps.signal?.aborted) return null;
   const block = oddBlock(deps.block ?? DEM_BLOCK_TILES);
   const zoom = demZoomForRadius(radiusM, lat, { block });
   const tileSpanM = tileSpanMetres(zoom, lat);
@@ -552,6 +555,7 @@ export async function loadDemPatch(
       }
     }),
   );
+  if (deps.signal?.aborted) return null;
   const size = DEM_TILE_SIZE_PX * block;
 
   // 네이티브 고속 경로: 로컬 file:// PNG 타일을 백그라운드에서 BitmapFactory 로 일괄 디코드·스티칭.
@@ -565,6 +569,7 @@ export async function loadDemPatch(
   if (canNativeStitch) {
     const paths = resolvedUrls.map((u) => u ?? '');
     const stitched = await nativeStitchDemTilesFromPathsAsync(block, zoom, paths);
+    if (deps.signal?.aborted) return null;
     if (stitched && stitched.got > 0) {
       perfEnd(tFetch, `nativeStitch got=${stitched.got}/${block * block}`);
       const dataTex = new THREE.DataTexture(
@@ -647,6 +652,10 @@ export async function loadDemPatch(
       }
     }),
   );
+  if (deps.signal?.aborted) {
+    tiles.forEach((x) => x?.dispose());
+    return null;
+  }
   const got = tiles.filter((x) => x !== null).length;
   perfEnd(tFetch, `got=${got}/${block * block}`);
   if (got === 0) return null;

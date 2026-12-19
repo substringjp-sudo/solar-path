@@ -410,8 +410,9 @@ export function useSkyData(c: C1) {
         // 카나리아 지문 조회는 응답 완료를 막지 않고 백그라운드에서 보강합니다.
         void (async () => {
           const tPostCan = perfStart('WeatherLoad', 'bgPostRingCanary');
-          const canarySeries = await fetchWeatherCanary(reqLat, reqLon, reqTime).catch(() => null);
+          const canarySeries = await fetchWeatherCanary(reqLat, reqLon, reqTime, controller.signal).catch(() => null);
           perfEnd(tPostCan, canarySeries ? 'ok' : 'null');
+          if (controller.signal.aborted) return;
           if (canarySeries) {
             addWeatherCache({
               key: cacheKeyStr,

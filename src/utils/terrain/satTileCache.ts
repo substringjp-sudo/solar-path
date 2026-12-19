@@ -14,16 +14,16 @@ import {
   type RegionalBlockSpec,
 } from './regionalReliefMesh';
 
-const SAT_CACHE_DIR = Platform.OS !== 'web' && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
-  ? `${FileSystem.documentDirectory}sat_tiles/`
-  : (Platform.OS !== 'web' && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
-      ? `${FileSystem.cacheDirectory}sat_tiles/`
+const SAT_CACHE_DIR = Platform.OS !== 'web' && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+  ? `${FileSystem.cacheDirectory}sat_tiles/`
+  : (Platform.OS !== 'web' && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+      ? `${FileSystem.documentDirectory}sat_tiles/`
       : null);
 
 const LEGACY_SAT_CACHE_DIR = Platform.OS !== 'web'
-  && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
   && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
-  ? `${FileSystem.cacheDirectory}sat_tiles/`
+  && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+  ? `${FileSystem.documentDirectory}sat_tiles/`
   : null;
 
 const MAX_SAT_DISK_TILES = 1200;
