@@ -35,6 +35,8 @@ export interface SkyGesturesContext {
   zoomProgressRef: React.MutableRefObject<number>;
   fovRef: React.MutableRefObject<number>;
   onChangeTelephotoRef: React.MutableRefObject<((x: number) => void) | undefined>;
+  onPinchZoomStateRef?: React.MutableRefObject<((active: boolean) => void) | undefined>;
+  onZoomMinLimitRef?: React.MutableRefObject<(() => void) | undefined>;
   applyZoomProgressRef: React.MutableRefObject<(p: number, opts?: { force?: boolean; keepCenter?: boolean }) => void>;
   divingAnimFrameRef: React.MutableRefObject<number | null>;
   setDivingLocation: (loc: { latitude: number; longitude: number } | null) => void;
@@ -143,6 +145,15 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
   ctxRef.current = ctx;
   const pinchSkyRef = useRef(false);
   const pinchAtMinRef = useRef(false);
+  const pinchZoomActiveRef = useRef(false);
+  const minLimitFiredInPinchRef = useRef(false);
+  const endPinchZoom = () => {
+    if (pinchZoomActiveRef.current) {
+      pinchZoomActiveRef.current = false;
+      ctxRef.current.onPinchZoomStateRef?.current?.(false);
+    }
+    minLimitFiredInPinchRef.current = false;
+  };
   const dragVelSamplesRef = useRef<VelSample[]>([]);
   const inertiaRafRef = useRef<number | null>(null);
   const stopInertia = () => {
@@ -174,6 +185,11 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
     c.pinchFovRef.current = c.fovRef.current;
     pinchSkyRef.current = c.zoomProgressRef.current > P_FOV_END;
     pinchAtMinRef.current = !pinchSkyRef.current && tele <= TELE_MIN + 1e-3;
+    minLimitFiredInPinchRef.current = false;
+    if (!pinchSkyRef.current && !pinchZoomActiveRef.current) {
+      pinchZoomActiveRef.current = true;
+      c.onPinchZoomStateRef?.current?.(true);
+    }
   };
 
   return useRef(
@@ -249,6 +265,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
               if (!pinchSkyRef.current) {
                 pinchSkyRef.current = true;
                 c.pinchZoomProgressRef.current = P_FOV_END;
+                endPinchZoom();
               }
               const nextP = progressFromPinch(c.pinchZoomProgressRef.current, distRatio);
               if (nextP <= P_FOV_END) {
@@ -264,7 +281,20 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
                 c.applyZoomProgressRef.current(nextP);
               }
             } else {
-              const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, c.pinchTeleRef.current / distRatio));
+              if (!pinchZoomActiveRef.current) {
+                pinchZoomActiveRef.current = true;
+                c.onPinchZoomStateRef?.current?.(true);
+              }
+              const rawTele = c.pinchTeleRef.current / distRatio;
+              const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, rawTele));
+              if (rawTele < TELE_MIN - 0.025) {
+                if (!minLimitFiredInPinchRef.current) {
+                  minLimitFiredInPinchRef.current = true;
+                  c.onZoomMinLimitRef?.current?.();
+                }
+              } else if (rawTele >= TELE_MIN + 0.04) {
+                minLimitFiredInPinchRef.current = false;
+              }
               if (Math.abs(nextTele - c.teleRef.current) > 1e-3) {
                 c.teleRef.current = nextTele;
                 c.onChangeTelephotoRef.current?.(Math.round(nextTele * 10) / 10);
@@ -346,6 +376,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
           launchDragInertia(ctxRef, dragVelSamplesRef, inertiaRafRef);
         }
         c.pinchSamplesRef.current = [];
+        endPinchZoom();
         c.requestRender(5);
         useCelestialStore.getState().setGestureBlocked(false);
         c.markAdjustingRef.current(false);
@@ -367,6 +398,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         c.setCameraElevation(c.cameraElevRef.current);
         const hadPinchOrOverlay = c.pinchSamplesRef.current.length > 0 || c.zoomProgressRef.current > P_FOV_END;
         c.pinchSamplesRef.current = [];
+        endPinchZoom();
         if (hadPinchOrOverlay) {
           c.setCameraFov(c.fovRef.current);
           if (c.zoomProgressRef.current > P_FOV_END) c.settleZoomRef.current(0);

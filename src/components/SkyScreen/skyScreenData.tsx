@@ -37,6 +37,16 @@ export function useSkyHead(c: C0) {
   // 새 화면 틀(실험, 설정의 "실험"): 켜면 아래 시트 · 시간 막대 · 샌드박스 조작부 대신 유리 막대(SkyFrame)가 서고, 그 안에 같은 조작부가 칩 · 펼침으로 들어갑니다.
   // 샌드박스 망원 배율(전문가 모드만) — 1 이면 지금까지처럼 지상 시야각 30~120°, 20 이면 1.5~6°(달 사진용).
   const [teleX, setTeleX] = useState(1);
+  const [pinchZoomActive, setPinchZoomActive] = useState(false);
+  const [pinchZoomNonce, setPinchZoomNonce] = useState(0);
+  const [minZoomFlashNonce, setMinZoomFlashNonce] = useState(0);
+  const handlePinchZoomState = useCallback((active: boolean) => {
+    setPinchZoomActive(active);
+    if (active) setPinchZoomNonce(n => n + 1);
+  }, []);
+  const triggerMinZoomFlash = useCallback(() => {
+    setMinZoomFlashNonce(n => n + 1);
+  }, []);
   // 샌드박스 눈 높이(m)와 이동 모드(걷기 · 자전거 · 차 · 비행). 전문가 모드가 꺼지면 씬에는 눈 높이를 넘기지 않아 원래(1.6 m)로 돌아갑니다.
   const [eyeH, setEyeH] = useState(1.6);
   const userChangedEyeRef = useRef(false);
@@ -185,7 +195,7 @@ export function useSkyHead(c: C0) {
   }, [isCacheHydrated, latitude, longitude, terrainCacheList, addTerrainCache]);
 
 
-  return { sceneRef, styles, expertMode, setExpertMode, teleX, setTeleX, eyeH, setEyeH, userChangedEyeRef, baroPressureHpa, moveMode, setMoveMode, homeCoords, picked, setPicked, pickedDetailOpen, setPickedDetailOpen, goodOnly, setNotifPref, toggleGoodOnly, location, weatherCacheList, terrainCacheList, addTerrainCache, addWeatherCache, language, timezoneOffsetHours, isCacheHydrated, isLayerModalVisible, setLayerModalVisible, trackingTarget, setTrackingTarget, layers, setSkyLayers, skySettings, setSkySettings, latitude, longitude, pickedRef, currentDateStr, initialTerrain, terrainData, setTerrainData, lastFetchedCoordRef };
+  return { sceneRef, styles, expertMode, setExpertMode, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, handlePinchZoomState, minZoomFlashNonce, triggerMinZoomFlash, eyeH, setEyeH, userChangedEyeRef, baroPressureHpa, moveMode, setMoveMode, homeCoords, picked, setPicked, pickedDetailOpen, setPickedDetailOpen, goodOnly, setNotifPref, toggleGoodOnly, location, weatherCacheList, terrainCacheList, addTerrainCache, addWeatherCache, language, timezoneOffsetHours, isCacheHydrated, isLayerModalVisible, setLayerModalVisible, trackingTarget, setTrackingTarget, layers, setSkyLayers, skySettings, setSkySettings, latitude, longitude, pickedRef, currentDateStr, initialTerrain, terrainData, setTerrainData, lastFetchedCoordRef };
 }
 export type C1 = C0 & ReturnType<typeof useSkyHead>;
 

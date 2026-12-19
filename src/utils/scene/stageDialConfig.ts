@@ -103,7 +103,7 @@ export function visibleParamsForStage(stage: ViewStage, expertMode: boolean): re
   }
   return expertMode
     ? ['date', 'time', 'ev', 'zoom', 'height', 'iso', 'shutter']
-    : ['date', 'time', 'height'];
+    : ['date', 'time', 'zoom', 'height'];
 }
 
 /** `SandboxMasterDial.hiddenParams` 용으로 해당 단계에서 숨길 파라미터 목록을 반환합니다. */

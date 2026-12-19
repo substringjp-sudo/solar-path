@@ -18,7 +18,7 @@ import type { C9 } from './skyScreenSheet';
 export function SkyFrameLayer({ k }: { k: C9 }) {
   const viewStage = useCelestialStore(s => s.viewStage);
   const stageTelemetry = useCelestialStore(s => s.stageTelemetry);
-  const { isCameraOverlayActive, language, tz, currentTime, handleBarSlidingStart, handleBarPick, handleBarSlidingComplete, isTimeMachineEnabled, homeCoords, latitude, longitude, expertMode, goNow, events, sunsetText, scoreGraph, onOpenData, setExpertMode, onCameraPress, frameGetView, sceneRef, sheetOpen, spaceMode, cloudCaption, learnAt, isSunriseSide, sheetContent, frameSandbox, collapseNonce, setDockInset, readScene, shootScene, setSceneSheetOpen, aimHere, onOpenDatePicker, setSheetOpen, setSandboxSheetOpen, interpolatedWeather, sandboxExposure, setSandboxExposure, teleX, setTeleX, eyeH, userChangedEyeRef, setEyeH, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxExpoAdvice, sandboxShootMode } = k;
+  const { isCameraOverlayActive, language, tz, currentTime, handleBarSlidingStart, handleBarPick, handleBarSlidingComplete, isTimeMachineEnabled, homeCoords, latitude, longitude, expertMode, goNow, events, sunsetText, scoreGraph, onOpenData, setExpertMode, onCameraPress, frameGetView, sceneRef, sheetOpen, spaceMode, cloudCaption, learnAt, isSunriseSide, sheetContent, frameSandbox, collapseNonce, setDockInset, readScene, shootScene, setSceneSheetOpen, aimHere, onOpenDatePicker, setSheetOpen, setSandboxSheetOpen, interpolatedWeather, sandboxExposure, setSandboxExposure, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, triggerMinZoomFlash, eyeH, userChangedEyeRef, setEyeH, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxExpoAdvice, sandboxShootMode } = k;
   const hiddenDialParams = hiddenParamsForStage(viewStage, expertMode);
   return (
     <>
@@ -112,6 +112,9 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
               onExposureChange={setSandboxExposure}
               zoomX={teleX}
               onZoomChange={setTeleX}
+              externalZoomPinching={pinchZoomActive}
+              externalZoomPinchNonce={pinchZoomNonce}
+              onZoomMinLimit={triggerMinZoomFlash}
               onEnterSpace={() => sceneRef.current?.enterSpace?.()}
               onEnterSpaceFromSatellite={() => sceneRef.current?.enterSpaceFromSatellite?.()}
               onLandToGround={() => sceneRef.current?.landToGround?.()}

@@ -108,10 +108,31 @@ export const styles = StyleSheet.create({
     gap: 6,
     zIndex: 2,
   },
+  trackWrap: {
+    position: 'relative',
+    height: TRACK_H,
+  },
   track: {
     height: TRACK_H,
     overflow: 'hidden',
     justifyContent: 'center',
+  },
+  leftEdgeBtn: {
+    position: 'absolute',
+    left: 8,
+    top: 7,
+    height: 26,
+    paddingHorizontal: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 6,
+  },
+  leftEdgeBtnText: {
+    fontFamily: mono,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
   dialRimTop: {
     position: 'absolute',

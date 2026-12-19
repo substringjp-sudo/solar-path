@@ -1,6 +1,7 @@
 
-import React from 'react';
-import { View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { LAYER } from '../../theme/layers';
 
 import { LayerControlModal } from '../SunsetSimulation/LayerControlModal';
 
@@ -60,7 +61,27 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   const c7 = { ...c6, ...useSkyStudioC(c6) };
   const c8 = { ...c7, ...useSkyForecast(c7) };
   const c9 = { ...c8, ...useSkySheet(c8) };
-  const { styles, expertMode, language, isLayerModalVisible, setLayerModalVisible, layers, setSkyLayers, skySettings, setSkySettings, isDevPanelOpen, setDevPanelOpen, farStatus, sandboxGearBag, setSandboxGearBag, sandboxGearBagOpen, setSandboxGearBagOpen, loadFarBuildings } = c9;
+  const { styles, expertMode, language, isLayerModalVisible, setLayerModalVisible, layers, setSkyLayers, skySettings, setSkySettings, isDevPanelOpen, setDevPanelOpen, farStatus, sandboxGearBag, setSandboxGearBag, sandboxGearBagOpen, setSandboxGearBagOpen, loadFarBuildings, minZoomFlashNonce } = c9;
+  const minZoomBorderOpacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (minZoomFlashNonce <= 0) return;
+    minZoomBorderOpacity.stopAnimation();
+    minZoomBorderOpacity.setValue(0);
+    Animated.sequence([
+      Animated.timing(minZoomBorderOpacity, {
+        toValue: 0.9,
+        duration: 90,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(minZoomBorderOpacity, {
+        toValue: 0,
+        duration: 460,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [minZoomFlashNonce, minZoomBorderOpacity]);
 
   return (
     <View style={styles.container}>
@@ -74,6 +95,18 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
           <SkyPickedAndHints k={c9} />
           <SkyStatusBanners k={c9} />
           <SkySandboxAlways k={c9} />
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFillObject,
+              {
+                borderWidth: 3.5,
+                borderColor: '#EF4444',
+                opacity: minZoomBorderOpacity,
+                zIndex: LAYER.hud + 20,
+              },
+            ]}
+          />
         </View>
 
       </View>

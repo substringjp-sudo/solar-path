@@ -57,6 +57,12 @@ export interface SandboxMasterDialProps {
   onExposureChange: (ev: number) => void;
   zoomX: number;
   onZoomChange: (x: number) => void;
+  /** 화면 핀치 줌이 진행 중인지(다이얼 자동 포커스 및 눈금 상승 유지) */
+  externalZoomPinching?: boolean;
+  /** 화면 핀치 줌이 새로 시작될 때마다 증가하는 카운터 */
+  externalZoomPinchNonce?: number;
+  /** 줌 다이얼이 최소 배율(0.5×)에서 더 이상 축소되지 않을 때 호출 */
+  onZoomMinLimit?: () => void;
   onEnterSpace?: () => void;
   onEnterSpaceFromSatellite?: () => void;
   onLandToGround?: () => void;

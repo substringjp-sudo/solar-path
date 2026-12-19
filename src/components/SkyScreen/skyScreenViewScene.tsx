@@ -22,7 +22,7 @@ import { overlayStyles } from './SkyScreen.styles';
 import type { C9 } from './skyScreenSheet';
 
 export function SkySceneLayer({ k }: { k: C9 }) {
-  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen } = k;
+  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen } = k;
   return (
     <>
         <SkyScene3D
@@ -41,6 +41,8 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           skySettings={sceneSkySettings}
           telephotoX={teleX}
           onChangeTelephoto={setTeleX}
+          onPinchZoomState={handlePinchZoomState}
+          onZoomMinLimit={triggerMinZoomFlash}
           showLensInfo={expertMode}
           eyeHeightM={eyeH}
           exposureScale={

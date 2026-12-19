@@ -125,6 +125,10 @@ export interface SkyScene3DProps {
   telephotoX?: number;
   /** 망원 배율이 핀치 줌아웃이나 상공 상승으로 초기화·변경될 때 호스트에 알립니다. */
   onChangeTelephoto?: (nextTeleX: number) => void;
+  /** 화면에서 두 손가락 핀치로 지상 줌을 조작 중인지(시작/종료) 호스트에 알립니다. */
+  onPinchZoomState?: (active: boolean) => void;
+  /** 최소 줌(0.5×)에서 더 이상 축소되지 않을 때 호스트에 알립니다. */
+  onZoomMinLimit?: () => void;
   /** 샌드박스: 눈금자에 렌즈 정보(35mm 환산, 쓸 렌즈, 디지털 배율)를 함께 보입니다. */
   showLensInfo?: boolean;
   /** 위에 떠 있는 것(앱 머리줄)이 가리는 높이(px). 위쪽 알림 · 렌즈 배지를 그만큼 내립니다. 기본 0. */

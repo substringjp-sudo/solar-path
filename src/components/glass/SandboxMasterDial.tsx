@@ -8,7 +8,7 @@
  *     그려지며, 좌우 스와이프로 선택된 항목을 드르륵(햅틱) 조절합니다.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
@@ -35,6 +35,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   onTimeDragStart, onTimeChange, onTimeCommit, onDateDragStart, onDatePreview, onDateCommit,
   sunsetMs = null, sunsetLabel, sunriseMs = null, sunriseLabel, scoreSamples = null,
   exposure, onExposureChange, zoomX, onZoomChange,
+  externalZoomPinching = false, externalZoomPinchNonce = 0, onZoomMinLimit,
   onEnterSpace, onEnterSpaceFromSatellite, onLandToGround, stageTelemetry = DEFAULT_STAGE_TELEMETRY, onSatelliteDial, onGlobeDial,
   eyeHeightM, onEyeHeightChange, manualIso, onIsoChange, manualShutterS, onShutterChange, expoAdvice,
   shutterDisabled = false, hiddenParams, initialParam = 'time', paramTrailing, autoResetToTimeMs,
@@ -67,6 +68,22 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const [dialDragging, setDialDragging] = useState(false);
   const [interactionNonce, setInteractionNonce] = useState(0);
   const bumpInteraction = useCallback(() => setInteractionNonce(n => n + 1), []);
+  const isDialActive = dialDragging || externalZoomPinching;
+
+  useEffect(() => {
+    if (externalZoomPinchNonce > 0 && isParamAvailable('zoom')) {
+      setActiveParam('zoom');
+      bumpInteraction();
+    }
+  }, [externalZoomPinchNonce, isParamAvailable, bumpInteraction]);
+
+  const prevExtPinchRef = useRef(externalZoomPinching);
+  useEffect(() => {
+    if (prevExtPinchRef.current && !externalZoomPinching) {
+      bumpInteraction();
+    }
+    prevExtPinchRef.current = externalZoomPinching;
+  }, [externalZoomPinching, bumpInteraction]);
 
   useEffect(() => {
     if (!isParamAvailable(activeParam)) {
@@ -77,11 +94,11 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   // 샌드박스 · 시뮬레이션에서는 조작이 멈춘 뒤 일정 시간이 지나면 기본 '시간' 탭으로 자동 복귀합니다.
   useEffect(() => {
     if (!autoResetToTimeMs || autoResetToTimeMs <= 0) return;
-    if (activeParam === 'time' || dialDragging) return;
+    if (activeParam === 'time' || isDialActive) return;
     if (hiddenParams && hiddenParams.includes('time')) return;
     const id = setTimeout(() => setActiveParam('time'), autoResetToTimeMs);
     return () => clearTimeout(id);
-  }, [autoResetToTimeMs, activeParam, dialDragging, hiddenParams, interactionNonce]);
+  }, [autoResetToTimeMs, activeParam, isDialActive, hiddenParams, interactionNonce]);
 
   const [scrubMs, setScrubMs] = useState<number | null>(null);
   const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
@@ -90,13 +107,13 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const rise = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.timing(rise, {
-      toValue: dialDragging ? 1 : 0,
-      duration: dialDragging ? 140 : 260,
-      delay: dialDragging ? 0 : 800,
+      toValue: isDialActive ? 1 : 0,
+      duration: isDialActive ? 140 : 260,
+      delay: isDialActive ? 0 : 800,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [dialDragging, rise]);
+  }, [isDialActive, rise]);
   // 항목이 바뀌면 눈금이 살짝 모였다 퍼지며 새로 나타남.
   const swap = useRef(new Animated.Value(1)).current;
   const swapFirst = useRef(true);
@@ -157,7 +174,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const curState = {
     activeParam, displayMs, timeMs, live, exposure, zoomX, eyeHeightM, effIso, effShutterS, manualIso, manualShutterS,
     astroDurationSec, astroSubShutterSec, effAstroSubS, tlDurationMin, tlVideoSec, bumpInteraction,
-    onTimeDragStart, onTimeChange, onTimeCommit, onDateDragStart, onDatePreview, onDateCommit, onExposureChange, onZoomChange,
+    onTimeDragStart, onTimeChange, onTimeCommit, onDateDragStart, onDatePreview, onDateCommit, onExposureChange, onZoomChange, onZoomMinLimit,
     onEnterSpace, onEnterSpaceFromSatellite, onLandToGround, stageTelemetry, onSatelliteDial, onGlobeDial,
     onEyeHeightChange, onIsoChange, onShutterChange, onAstroDurationChange, onAstroSubShutterChange, onTlDurationChange, onTlVideoSecChange,
   };
@@ -179,6 +196,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     ev: number;
     zoomT: number;
     lastZoomVal: number;
+    minLimitFired: boolean;
     spaceTriggered: boolean;
     eyeT: number;
     stageVal: number;
@@ -195,6 +213,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     ev: 0,
     zoomT: 0,
     lastZoomVal: 1,
+    minLimitFired: false,
     spaceTriggered: false,
     eyeT: 0,
     stageVal: 0,
@@ -330,6 +349,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             ev: st.exposure,
             zoomT: valueToT(st.zoomX, ZOOM_DIAL_RANGE),
             lastZoomVal: st.zoomX,
+            minLimitFired: false,
             spaceTriggered: false,
             eyeT: valueToT(st.eyeHeightM, EYE_RANGE),
             stageVal,
@@ -450,7 +470,17 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           }
 
           if (ds.param === 'zoom') {
-            const nextT = Math.max(0, Math.min(1, ds.zoomT - g.dx / 240));
+            const rawT = ds.zoomT - g.dx / 240;
+            if (rawT < -0.025) {
+              if (!ds.minLimitFired) {
+                ds.minLimitFired = true;
+                hapticTickMajor();
+                st.onZoomMinLimit?.();
+              }
+            } else if (rawT >= 0.02) {
+              ds.minLimitFired = false;
+            }
+            const nextT = Math.max(0, Math.min(1, rawT));
             // 프리셋 줌 눈금 근처에서는 자석처럼 스냅
             let magnetPreset: number | null = null;
             let bestDist = 0.036;
@@ -1040,6 +1070,30 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const exitTranslateX = stripExitAnim.interpolate({ inputRange: [0, 1], outputRange: [-(exitingStrip?.dir ?? 1) * 14, 0] });
   const exitScale = stripExitAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] });
 
+  const leftEdgeAction = useMemo(() => {
+    if (activeParam === 'zoom' && onEnterSpace && zoomX <= 1.25) {
+      return {
+        testID: 'dial-enter-satellite',
+        label: L3(language, '← 위성으로', '← Satellite', '← 衛星へ'),
+        onPress: () => {
+          hapticTickMajor();
+          onEnterSpace();
+        },
+      };
+    }
+    if ((activeParam === 'satAlt' || activeParam === 'satZoom') && onEnterSpaceFromSatellite) {
+      return {
+        testID: 'dial-enter-globe',
+        label: L3(language, '← 지구본으로', '← Globe', '← 地球儀へ'),
+        onPress: () => {
+          hapticTickMajor();
+          onEnterSpaceFromSatellite();
+        },
+      };
+    }
+    return null;
+  }, [activeParam, onEnterSpace, onEnterSpaceFromSatellite, zoomX, language]);
+
   return (
     <View
       testID="sandbox-master-dial"
@@ -1145,6 +1199,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       </Animated.View>
 
       {/* 3. 위에서 본 원통형 다이얼 트랙 (촘촘한 눈금 + 양끝 코사인 투명도 감쇠) */}
+      <View style={styles.trackWrap}>
       <View
         ref={trackRef}
         testID="ruler-track"
@@ -1228,6 +1283,26 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         <Animated.View pointerEvents="none" style={[styles.pin, { bottom: 22, left: width / 2 - 6, borderColor: ink.accent, backgroundColor: ink.frostBg, transform: [{ translateY: riseY }] }]}><View style={[styles.pinCore, { backgroundColor: ink.accent }]} /></Animated.View>
 
 
+      </View>
+      {leftEdgeAction && !collapseCtx.collapsed ? (
+        <Pressable
+          testID={leftEdgeAction.testID}
+          onPress={leftEdgeAction.onPress}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.leftEdgeBtn,
+            {
+              borderColor: ink.accent,
+              backgroundColor: ink.frostBg,
+              opacity: pressed ? 0.72 : 1,
+            },
+          ]}
+        >
+          <Text style={[styles.leftEdgeBtnText, { color: ink.accent }]} numberOfLines={1}>
+            {leftEdgeAction.label}
+          </Text>
+        </Pressable>
+      ) : null}
       </View>
     </View>
   );
