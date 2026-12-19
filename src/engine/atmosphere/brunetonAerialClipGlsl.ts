@@ -111,10 +111,9 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
     L += T * J * (DimensionlessSpectrum(1.0) - tSeg) / max(ext, DimensionlessSpectrum(1e-7));
     T *= tSeg;
   }
-  // 박명·저고도 수평선(바다·먼 능선): 등방 조도 근사가 실제 지평선 하늘보다 밝은 베이지 띠로 과다 포화되는 것을 막고
-  // 동일 방위 지평선 하늘 휘도(L_hor) × (1 - T)로 자연스럽게 수렴시킵니다.
-  Number twHor = smoothstep(0.06, -0.04, mu_s0);
-  if (twHor > 0.001) {
+  // 수평선 근처(바다·초원거리 산맥): 등방 다중산란 근사가 실제 지평선 하늘보다 밝고 하얗게 과다 포화되는 것을 막고
+  // 동일 방위 지평선 하늘 휘도(L_hor) × (1 - T) 이내로 자연스럽게 수렴시킵니다.
+  {
     Direction vHor = v - up0 * mu0;
     Number vHorLen = length(vHor);
     Direction horDir = vHorLen > 1e-5
@@ -123,7 +122,7 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
     DimensionlessSpectrum tHorUnused;
     RadianceSpectrum L_hor = GetSkyRadianceInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, horDir, shadow_length, sun_direction, tHorUnused);
     RadianceSpectrum L_anchor = L_hor * (DimensionlessSpectrum(1.0) - T);
-    L = mix(L, L_anchor, twHor);
+    L = min(L, L_anchor);
   }
   transmittance = mix(T, t_lut, w);
   return ClampSpectralRadiance(mix(L, direct, w), mu_s0);

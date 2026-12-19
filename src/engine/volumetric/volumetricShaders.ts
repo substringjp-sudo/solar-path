@@ -298,13 +298,17 @@ export function patchAerialAtmosphereEffect(
       '  float sinA = dot(sunDirection, up), tanA = sinA / sqrt(max(1e-6, 1.0 - sinA * sinA));',
       '  vec3 hr = rayDir - up * sinT, hs = sunDirection - up * sinA;',
       '  float cosP = (length(hr) > 1e-5 && length(hs) > 1e-5) ? dot(normalize(hr), normalize(hs)) : 0.0;',
-      '  float K = tanA * zd.y - zd.x;',
-      '  if (K > 0.0) return 0.0;',
+      // 해 원반 반경(0.27°)과 능선 반음영을 반영해 능선 고도각 전후(±0.7°)에서 스위칭 없이 연속 전환합니다.
+      '  float ridgeEl = atan(zd.x, zd.y);',
+      '  float sunEl = asin(clamp(sinA, -1.0, 1.0));',
+      '  float ridgeOcc = 1.0 - smoothstep(-0.012, 0.012, sunEl - ridgeEl);',
+      '  if (ridgeOcc <= 1e-4) return 0.0;',
+      '  float K = min(tanA * zd.y - zd.x, -0.012 * zd.y);',
       '  float c = tanA * cosT * cosP - sinT;',
       '  float sLit = c < -1e-6 ? K / c : 1e9;',
       '  float sBeyond = cosP * cosT > 1e-4 ? zd.y / (cosT * cosP) : 1e9;',
       // 해가 지평선 아래 2° 로 내려가면 지구 그림자에 맡깁니다(그 아래는 능선 너머 공기도 이미 그늘 — 두 번 빼지 않게).
-      '  return clamp(min(sLit, sBeyond), 0.0, maxKm) * smoothstep(-0.035, 0.0, sinA);',
+      '  return clamp(min(sLit, sBeyond), 0.0, maxKm) * ridgeOcc * smoothstep(-0.035, 0.0, sinA);',
       '}',
       // 대기 중 경계층 에어로졸에 의한 3D 빛커튼(내림빛 / 박명광선 / Aerosol Crepuscular Light Curtain):
       // 시선 위 경계층 에어로졸 구간(0 .. spanKm)을 6 스텝으로 적분하며 각 지점 P(s)에서 태양(또는 밤의 달) 방향(sunDir)으로 광선을 쏘아
@@ -746,8 +750,8 @@ export function patchAerialAtmosphereEffect(
       '          float vtSunAbove = smoothstep(-0.005, 0.03, vtSunEl);',
       '          float vtFwdMask = smoothstep(0.20, 0.85, vtCosS);',
       '          float vtLitFrac = clamp(vtLit.a / max(0.05, vtSunEl), 0.0, 1.0);',
-      // 지평선 아래(일출 전/일몰 후) 또는 태양 방향 역광·그늘 사면 앞 공기에서는 Bruneton 단일-Mie 전방 산란 피크를 차폐해 산 앞면이 스포트라이트처럼 빛나지 않게 합니다.
-      '          float vtBacklitSh = max(1.0 - vtSunAbove, vtFwdMask * (1.0 - 0.65 * vtLitFrac));',
+      // 지평선 아래(일출 전/일몰 후) 또는 태양 방향 시선의 지형 앞 공기에서는 Bruneton 단일-Mie 전방 산란 피크를 차폐해 산 앞면이 스포트라이트처럼 빛나지 않게 합니다.
+      '          float vtBacklitSh = max(1.0 - vtSunAbove, vtFwdMask);',
       '          float vtShLen = max(min(shadowLength, vtKm), vtKm * clamp(vtBacklitSh, 0.0, 1.0));',
       '          vec3 vtIn = max(GetSkyRadianceToPoint(vCameraPosition, vtP, vtShLen, sunDirection, vtT), vec3(0.0)); if (moonIrrRatio > 1e-10) { vec3 mInT; vtIn += max(GetSkyRadianceToPoint(vCameraPosition, vtP, 0.0, moonDirection, mInT), vec3(0.0)) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); } vtIn *= hdrBufGain;',
       // 구름층이 지평선 빛을 가릴 때 지형 앞 공기 원근의 푸른 채도는 줄이되, 투과 감쇠(vtT)와 흐린 날 확산 안개(vtIn)는 유지해 먼 산이 검게 죽지 않고 서서히 희미해지게 합니다.
@@ -922,7 +926,8 @@ export function patchAerialAtmosphereEffect(
       '  float zCam = max(0.0, length(vCameraPosition) - 6360.0);',
       '  float zTgt = hKm < 1e8 ? max(0.0, length(vCameraPosition + hRd * hKm) - 6360.0) : zCam;',
       '  float downScale = hKm < 1e8 ? exp(-0.5 * (zCam + zTgt) / hH) : 1.0;',
-      '  float hTerPathScale = hKm < 1e8 ? mix(0.42, 1.0, smoothstep(0.25, 0.85, hazeP.x)) : 1.0;',
+      '  float hNearTerPathScale = mix(0.42, 1.0, smoothstep(0.25, 0.85, hazeP.x));',
+      '  float hTerPathScale = hKm < 1e8 ? mix(hNearTerPathScale, 1.0, smoothstep(25.0, 120.0, hKm)) : 1.0;',
       '  float hSurfFog = 1.0;',
       // 2026-12-03 구름 밑면을 판(껍질)으로 보는 근사는 눈이 밑면 아래일 때만 맞음 — 눈이 밑면 위나 구름 속이면 껍질이 아래에 깔려 지상을 통째로 가리는 어두운 판이 됐음(수원 눈높이 260 m).
       // 분기 대신 연속: 눈 높이가 밑면 ±100 m 안에서 껍질 비중을 부드럽게 줄임(거리는 로그 공간에서 섞음).
@@ -981,22 +986,23 @@ export function patchAerialAtmosphereEffect(
       '  float hFwdBeam = smoothstep(-0.15, 0.92, hCosS);',
       '  float hBrokenGate = smoothstep(0.95, 0.68, hEffShade);',
       '  float hCurtainGain = mix(1.0, hCurtainLit * hAvgUnshade, 0.65 * hAerosolVis * hBrokenGate) * (1.0 + max(0.0, hCurtainContrast) * (0.50 + 0.65 * hFwdBeam) * hAerosolVis);',
-      // 태양을 직접 가린 근거리 구름(hClKm < 16km, 태양 각 20° 이내)에서만 좁은 태양 본영을 완화합니다.
-      // 넓은 각도(47~75°)나 원거리 지평선 구름까지 전방 연무 산란을 차단하면 구름만 어둡게 파여 미세먼지 장막을 뚫고 튀어나옵니다.
+      // 태양 방향 구름 차폐: 근거리 본영(hNearUmbra)과 원거리 고층구름의 전방 눈부심 확산(hCloudGlareOcc)을 거리 단절 없이 연속 반영합니다.
       '  float hNearUmbra = 1.0 - smoothstep(3.5, 16.0, hClKm);',
-      '  float hSelfSunOcc = smoothstep(0.94, 0.995, hCosS) * smoothstep(0.45, 0.92, hClCov) * hNearUmbra;',
+      '  float hCloudGlareOcc = smoothstep(0.86, 0.995, hCosS) * smoothstep(0.18, 0.85, hClCov);',
+      '  float hSelfSunOcc = hCloudGlareOcc * mix(0.45, 1.0, hNearUmbra);',
       '  vec3 hSunEBg = hSunE * hTerSunVis * clamp(hCurtainGain, 0.10, 1.8) * (1.0 - 0.35 * hSelfSunOcc);',
-      '  float hDirScaleBg = hKm < 1e8 ? 0.0 : 1.0;',
+      '  float hDirScaleBg = hKm < 1e8 ? 0.0 : (1.0 - 0.55 * hCloudGlareOcc);',
       '  volEvalHaze(hRd, hUp, hNSun, hSunEBg * hdKeep(1.0), hSkyE, hUBg, hDirScaleBg, hTBg, hLBg);',
       '  float hOwnFrac = 0.0;',
       '  float hFwdBlock = hSelfSunOcc;',
       '  if (hClCov > 0.002) {',
       '    float hCloudTopEff = min(max(cloudAirTopKm, 1.2), 2.6);',
       '    hOwnFrac = clamp((hCloudTopEff / max(hClKm, 0.4)) * hClCov * (1.0 - 0.85 * hCurtainLit), 0.0, 0.42);',
-      '    hFwdBlock = max(smoothstep(0.90, 0.99, hCosS) * smoothstep(0.45, 0.92, hClCov) * (1.0 - smoothstep(0.15, 0.65, hCurtainLit)) * hNearUmbra, hSelfSunOcc);',
+      '    hFwdBlock = max(smoothstep(0.90, 0.99, hCosS) * smoothstep(0.45, 0.92, hClCov) * (1.0 - smoothstep(0.15, 0.65, hCurtainLit)) * mix(0.45, 1.0, hNearUmbra), hSelfSunOcc);',
       '    vec3 hSkyECl = hSkyE * mix(1.0, cloudSkyT, 0.45 * hOwnFrac);',
       '    vec3 hSunECl = hSunEBg * (1.0 - 0.25 * hOwnFrac) * (1.0 - 0.55 * hFwdBlock);',
-      '    volEvalHaze(hRd, hUp, hNSun, hSunECl * hdKeep(1.0), hSkyECl, hUCl, 1.0, hTCl, hLCl);',
+      '    float hDirScaleCl = 1.0 - 0.72 * hCloudGlareOcc;',
+      '    volEvalHaze(hRd, hUp, hNSun, hSunECl * hdKeep(1.0), hSkyECl, hUCl, hDirScaleCl, hTCl, hLCl);',
       '  } else {',
       '    hTCl = hTBg;',
       '    hLCl = hLBg;',

@@ -167,16 +167,19 @@ void main() {
   float rockMask = clamp(max(steepRock, alpineRock * 0.85), 0.0, 1.0);
 
   float snowMask = 0.0;
-  if (uSnowCover > 0.001 || vElevM > uSnowLineM - uSnowBeltM * 2.0) {
-    float leeBias = -n.z * uSnowLatSign * (uSnowBeltM * 0.55);
+  // 지면 적설(uSnowCover)이 없는 건조한 겨울철에는 수목한계선 아래 중·고산(1,000~1,700 m)이 통째로 하얗게 칠해지지 않도록
+  // 만년설 기준선을 고산대(+650 m) 위로 올려 실제 만년설봉(후지산·히말라야 등)에만 잔설이 맺히게 합니다.
+  float farSnowLineM = mix(uSnowLineM + 650.0, uSnowLineM, smoothstep(0.0, 0.25, uSnowCover));
+  if (uSnowCover > 0.001 || vElevM > farSnowLineM - uSnowBeltM * 1.5) {
+    float leeBias = -n.z * uSnowLatSign * (uSnowBeltM * 0.45);
     float elevSnow = smoothstep(
-      uSnowLineM - uSnowBeltM * 1.15,
-      uSnowLineM + uSnowBeltM * 1.05,
+      farSnowLineM - uSnowBeltM * 0.90,
+      farSnowLineM + uSnowBeltM * 1.15,
       vElevM + leeBias
     );
     float rawSnow = max(uSnowCover, elevSnow);
     float slopeHold = 1.0 - smoothstep(0.55, 1.05, slope) * 0.55;
-    snowMask = clamp(rawSnow * slopeHold, 0.0, 0.95);
+    snowMask = clamp(rawSnow * slopeHold, 0.0, 0.90);
   }
   float forestMask = clamp((1.0 - rockMask) * (1.0 - snowMask), 0.0, 1.0);
 
@@ -186,17 +189,18 @@ void main() {
   float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
   float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
   // 볼륨 합성(volumetricShaders.ts)이 vtCloudEffT를 한 번 곱하므로, FAR_LIT_OUT에서는 directVis를 중복 곱하지 않습니다.
-  float litOut = clamp(mix(ndlSunEff, ndlMoonRaw, moonShare), 0.0, 1.0);
+  // 초원거리 저줌 메시에는 미세 능선/수관 자체 그림자가 없으므로 직사광을 소폭 눌러(0.76×) 하늘보다 밝게 튀지 않게 합니다.
+  float litOut = clamp(mix(ndlSunEff * 0.76, ndlMoonRaw, moonShare), 0.0, 1.0);
 
-  // TerrainFieldShaders.ts 의 볼륨 선형 알베도 규약과 일치
+  // TerrainFieldShaders.ts 의 볼륨 선형 알베도 규약과 일치 (초원거리 눈은 미세 그림자 평균을 반영해 과포화 방지)
   vec3 forestLit = vec3(0.022, 0.036, 0.020);
   vec3 rockLit = vec3(0.072, 0.076, 0.082);
-  vec3 snowLit = vec3(0.46, 0.50, 0.57);
+  vec3 snowLit = vec3(0.30, 0.33, 0.38);
   vec3 outLitAlb = mix(forestLit, rockLit, rockMask);
   outLitAlb = mix(outLitAlb, snowLit, snowMask);
 
-  float ambTrap = mix(0.74, 0.96, rockMask);
-  ambTrap = mix(ambTrap, 1.15, snowMask);
+  float ambTrap = mix(0.74, 0.94, rockMask);
+  ambTrap = mix(ambTrap, 0.98, snowMask);
   // 2026-12-17 방위별 하늘빛(terrainSkyDir.ts, 가림 굽기 없음): 균일한 하늘이면 예전 0.55 + 0.45·n.y 와 같음(땅 반사 0.1).
   float skyR, gndB, skyT; terrainSkyDirCore(float[8](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), n, skyR, gndB, skyT);
   float amb = (skyR + 0.1 * gndB) * ambTrap;

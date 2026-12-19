@@ -117,13 +117,14 @@ export const FIELD_FRAG_3 = /* glsl */ `
     farmPlotColor = mix(farmPlotColor, vec3(0.046, 0.044, 0.032), farmBorder * 0.72);
   }
 
-  // ── 거시 숲 캐노피 디테일 (도메인 워핑 원형 수관 돔 + 바이옴·계절 형상 분기 + 경량 시차 + 태양 방향 자체 그림자) ──
-  float canopyStandN = tn_noise(wGround / 68.0 + vec2(19.3, 7.1));
-  float decidShare = smoothstep(0.28, 0.72, canopyStandN)
-                   * (1.0 - smoothstep(1100.0, 1700.0, vElevM) * 0.65)
-                   * (1.0 - biomeBor * 0.72) * (1.0 - biomeTrop * 0.85);
-  float coniferW = clamp(max(biomeBor * 0.88, smoothstep(850.0, 1650.0, vElevM) * 0.72) + (1.0 - decidShare) * 0.38 * (1.0 - biomeTrop), 0.0, 1.0);
-  float winterBare = clamp(winterW * decidShare, 0.0, 1.0);
+  // ── 거시 숲 캐노피 디테일 (원형 수관 돔 + 바이옴·계절 형상 분기 + 태양 방향 자체 그림자) ──
+  // 68 m 단위의 거친 0/1 얼룩 대신 완만한 군락 비율(0.32..0.68)과 나무 개체별 변주(canopyCrownTint)를 섞어 혼효림이 자연스럽게 섞이게 합니다.
+  float canopyStandN = 0.55 * tn_noise(wGround / 68.0 + vec2(19.3, 7.1)) + 0.45 * tn_noise(wGround / 16.0 + vec2(5.2, 13.8));
+  float decidBase = mix(0.32, 0.68, smoothstep(0.20, 0.80, canopyStandN))
+                  * (1.0 - smoothstep(1100.0, 1700.0, vElevM) * 0.65)
+                  * (1.0 - biomeBor * 0.72) * (1.0 - biomeTrop * 0.85);
+  float coniferW = clamp(max(biomeBor * 0.88, smoothstep(850.0, 1650.0, vElevM) * 0.72) + (1.0 - decidBase) * 0.38 * (1.0 - biomeTrop), 0.0, 1.0);
+  float winterBare = clamp(winterW * decidBase, 0.0, 1.0);
 
   float canopyCreviceAo = 1.0;
   float canopySunOcc = 1.0;
@@ -150,20 +151,21 @@ export const FIELD_FRAG_3 = /* glsl */ `
   }
 
   // 계절 + 전역 바이옴별 숲·초원·모래·암반 선형 기준 알베도
-  float canopyVar = (0.86 + 0.28 * tn_noise(wGround / 180.0 + vec2(7.3, 19.1)))
-                  * mix(1.06, 0.90, valleyMoist)
-                  * (0.88 + 0.24 * canopyCrownTint) * canopyCreviceAo;
+  float decidShare = clamp(decidBase * mix(0.75, 1.25, canopyCrownTint), 0.0, 1.0);
+  float canopyVar = (0.94 + 0.12 * tn_noise(wGround / 180.0 + vec2(7.3, 19.1)))
+                  * mix(1.04, 0.94, valleyMoist)
+                  * (0.90 + 0.20 * canopyCrownTint) * canopyCreviceAo;
   vec3 forestBaseCol = vec3(0.022, 0.036, 0.020);
   forestBaseCol = mix(forestBaseCol, vec3(0.014, 0.038, 0.016), biomeTrop * 0.85);
   forestBaseCol = mix(forestBaseCol, vec3(0.016, 0.030, 0.022), biomeBor * 0.80);
   // 수관 꼭대기(따뜻한 양지 잎) vs 수관 깊은 틈새(차갑고 어두운 청녹 그늘) 색조 분화
-  forestBaseCol *= mix(vec3(0.86, 0.95, 1.08), vec3(1.10, 1.05, 0.86), canopyCrownTop);
+  forestBaseCol *= mix(vec3(0.88, 0.96, 1.06), vec3(1.08, 1.04, 0.88), canopyCrownTop);
   vec3 forestSpring = vec3(0.030, 0.048, 0.020);
-  vec3 forestAutumn = mix(vec3(0.064, 0.036, 0.015), vec3(0.078, 0.054, 0.016), clamp(tn_noise(wGround / 140.0 + vec2(4.4, 13.2)) * 0.65 + canopyCrownTint * 0.35, 0.0, 1.0));
-  vec3 forestWinter = vec3(0.028, 0.030, 0.024);
+  vec3 forestAutumn = mix(vec3(0.064, 0.036, 0.015), vec3(0.078, 0.054, 0.016), clamp(tn_noise(wGround / 140.0 + vec2(4.4, 13.2)) * 0.55 + canopyCrownTint * 0.45, 0.0, 1.0));
+  vec3 forestWinter = vec3(0.025, 0.031, 0.022);
   vec3 forestSeasonCol = mix(forestBaseCol, forestSpring, springW * decidShare * 0.65);
   forestSeasonCol = mix(forestSeasonCol, forestAutumn, autumnW * decidShare * 0.85);
-  forestSeasonCol = mix(forestSeasonCol, forestWinter, winterW * decidShare * 0.75);
+  forestSeasonCol = mix(forestSeasonCol, forestWinter, winterW * decidShare * 0.55);
 
   vec3 grassSeasonCol = vec3(0.044, 0.068, 0.030);
   grassSeasonCol = mix(grassSeasonCol, vec3(0.034, 0.066, 0.024), biomeTrop * 0.75);

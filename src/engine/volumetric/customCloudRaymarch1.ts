@@ -300,7 +300,8 @@ ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
   float hMidKm = max(0.0, (max(camH, 0.0) + max(hitH, 0.0)) * 0.0005);
   mediump float airShade = clamp(uCloudAirShade, 0.0, 1.0);
   mediump float nearUmbra = 1.0 - smoothstep(3.5, 16.0, distKm);
-  mediump float localSunOcc = smoothstep(0.94, 0.995, cosTheta) * smoothstep(0.45, 0.92, alpha) * nearUmbra;
+  mediump float cloudSunConeOcc = smoothstep(0.88, 0.995, cosTheta) * smoothstep(0.18, 0.85, alpha);
+  mediump float localSunOcc = cloudSunConeOcc * mix(0.45, 1.0, nearUmbra);
   mediump float phaseR = (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta);
   mediump float phaseM = (3.0 / (8.0 * PI)) * (1.0 - 0.64) * (1.0 + cosTheta * cosTheta) / ((2.0 + 0.64) * pow(max(1.0 + 0.64 - 1.6 * cosTheta, 1e-2), 1.5));
 
@@ -330,7 +331,7 @@ ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
     mediump vec3 mHit = sampleScattering4D(tSingleMieScattering, rHit, muHit, muSHit, cosTheta, groundHit);
     mediump vec3 inR = max(vec3(0.0), sCam - tSeg * sHit);
     mediump vec3 inM = max(vec3(0.0), mCam - tSeg * mHit);
-    mediump vec3 lutInscatter = (inR * phaseR + inM * phaseM) * uSkyRadToLum;
+    mediump vec3 lutInscatter = (inR * phaseR + inM * phaseM * (1.0 - 0.65 * cloudSunConeOcc)) * uSkyRadToLum;
 
     // 추가 에어로졸 연무 감쇠(uHazeP.x) 반영
     mediump float extraM = (uHazeP.x > 0.005) ? (0.003996 * uHazeP.x * 2.5 * distKm * exp(-hMidKm / 1.2)) : 0.0;
