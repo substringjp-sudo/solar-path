@@ -20,7 +20,7 @@
     "src/components/LearnScreen/LearnMockupVisuals.tsx": 816,
     "src/components/MapPicker/MapPicker.tsx": 1002,
     "src/components/SettingsModal/SettingsModal.tsx": 680,
-    "src/components/SkyScene3D/SatelliteBridgeScene.ts": 622,
+    "src/components/SkyScene3D/SatelliteBridgeScene.ts": 639,
     "src/components/SkyScene3D/skyScene3DEffects.tsx": 808,
     "src/components/SkyScene3D/skyScene3DHandle.tsx": 781,
     "src/components/SkyScene3D/skyScene3DState.tsx": 837,

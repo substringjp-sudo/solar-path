@@ -106,6 +106,7 @@ uniform vec3 uSunDir;
 uniform float uSunCosR;
 uniform float uSunAltDeg;
 uniform vec3 uCamPosKm;
+uniform mat3 uStarRot;
 varying vec3 vDir;
 
 ${PHYSICAL_ATMOSPHERE_GLSL}
@@ -141,7 +142,8 @@ void main() {
     float skyLuma = dot(skyCol, vec3(0.2126, 0.7152, 0.0722));
     float starVis = clamp((1.0 - smoothstep(0.03, 0.28, skyLuma)) * dot(trans, vec3(0.333)), 0.0, 1.0);
     if (starVis > 0.02) {
-      vec3 cell = floor(dir * 320.0);
+      vec3 starDir = normalize(uStarRot * dir);
+      vec3 cell = floor(starDir * 320.0);
       float rnd = skyStarHash(cell);
       float star = smoothstep(0.9968, 0.9999, rnd) * starVis;
       vec3 starTint = mix(vec3(0.78, 0.88, 1.0), vec3(1.0, 0.92, 0.80), fract(rnd * 97.3));

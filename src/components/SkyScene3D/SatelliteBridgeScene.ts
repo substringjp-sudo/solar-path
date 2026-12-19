@@ -10,6 +10,7 @@ import { Renderer } from 'expo-three';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
 import { isAppForeground } from '../../hooks/useAppActive';
 import { D2R } from '../../utils/math';
+import { getGMSTDeg } from '../../utils/astronomy/celestialCoords';
 import {
   assembleCachedDemRgba,
   blockKmToLatLon,
@@ -74,6 +75,19 @@ function computeSunDir(altDeg: number, azDeg: number): THREE.Vector3 {
   const az = azDeg * D2R;
   const cAlt = Math.cos(alt);
   return new THREE.Vector3(cAlt * Math.sin(az), Math.sin(alt), -cAlt * Math.cos(az)).normalize();
+}
+
+/** 로컬 하늘 방향(x=동, y=천정, z=남)을 항성시·위도·경도 기준 적도 천구 좌표로 회전합니다. */
+function updateStarRotMatrix(out: THREE.Matrix3, dateMs: number, latDeg: number, lonDeg: number): THREE.Matrix3 {
+  const lst = (getGMSTDeg(new Date(dateMs)) + lonDeg) * D2R;
+  const lat = latDeg * D2R;
+  const sinT = Math.sin(lst), cosT = Math.cos(lst);
+  const sinP = Math.sin(lat), cosP = Math.cos(lat);
+  return out.set(
+    -sinT, cosP * cosT, sinP * cosT,
+    cosT, cosP * sinT, sinP * sinT,
+    0, sinP, -cosP,
+  );
 }
 
 export class SatelliteBridgeScene {
@@ -148,6 +162,7 @@ export class SatelliteBridgeScene {
         uSunCosR: { value: Math.cos(sunAngularRadiusRad(this.selectedDateMs)) }, uSunDir: { value: sunDir.clone() },
         uSunAltDeg: { value: this.sunAltDeg },
         uCamPosKm: { value: new THREE.Vector3(0, 120, 0) },
+        uStarRot: { value: updateStarRotMatrix(new THREE.Matrix3(), this.selectedDateMs, initial.lat, initial.lon) },
       },
     });
     this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 20), this.skyMat);
@@ -463,6 +478,7 @@ export class SatelliteBridgeScene {
 
     this.skyMesh.position.copy(this.camera.position);
     this.skyMat.uniforms.uCamPosKm.value.copy(this.camera.position);
+    updateStarRotMatrix(this.skyMat.uniforms.uStarRot.value as THREE.Matrix3, this.selectedDateMs, lat, lon);
     this.outerEarthMat.uniforms.uCamPosKm.value.copy(this.camera.position);
     this.cloudMat.uniforms.uCamPosKm.value.copy(this.camera.position);
     const tiltFrac = Math.min(1, tiltDeg / 48);
@@ -530,6 +546,7 @@ export class SatelliteBridgeScene {
     const dir = computeSunDir(sunAltDeg, sunAzDeg);
     this.skyMat.uniforms.uSunDir.value.copy(dir); this.skyMat.uniforms.uSunCosR.value = Math.cos(sunAngularRadiusRad(selectedDateMs));
     this.skyMat.uniforms.uSunAltDeg.value = sunAltDeg;
+    updateStarRotMatrix(this.skyMat.uniforms.uStarRot.value as THREE.Matrix3, selectedDateMs, this.camState.lat, this.camState.lon);
     this.outerEarthMat.uniforms.uSunDir.value.copy(dir);
     this.outerEarthMat.uniforms.uSunAltDeg.value = sunAltDeg;
     for (const s of this.allSlots()) {
