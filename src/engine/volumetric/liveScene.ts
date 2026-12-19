@@ -44,7 +44,8 @@ export function buildLiveScene(a: LiveSceneArgs): LiveScene {
 type C1 = { a: LiveSceneArgs } & ReturnType<typeof observeScene> & { obs: CloudData };
 type C2 = C1 & ReturnType<typeof weatherStage>;
 type C3 = C2 & ReturnType<typeof windStage>;
-type C4 = C3 & ReturnType<typeof particleStage>;
+/** midKeep: 중층 습도 거르기가 관측점 중층 운량에 곱한 비(거시 고리 중층에도 같은 비를 곱함 — macroRingStage) */
+type C4 = C3 & ReturnType<typeof particleStage> & { midKeep: number };
 type C5 = C4 & ReturnType<typeof flowOptsStage>;
 type C6 = C5 & ReturnType<typeof layerSeedStage>;
 type C7 = C6 & ReturnType<typeof dniStage>;
@@ -831,7 +832,7 @@ function summaryStage(c: C14) {
 
 /** 공항 관측으로 거시 고리 보정 · 관측점 운량 정박. */
 function macroRingStage(c: C15) {
-  const { a, obs, mist, k0Ms, k1Ms, macroRing, macroRingNext, sat, sunAltDeg } = c;
+  const { a, obs, mist, k0Ms, k1Ms, macroRing, macroRingNext, sat, sunAltDeg, midKeep } = c;
   // 공항 관측으로 거시 고리 보정(30 분 매듭마다 그 시각 기준 — 시간 무게가 매듭 사이에서 이어짐). 캐시된 고리는 바꾸지 않고 복사본을 씁니다.
   // 관측점(dist=0) 운량(METAR 공항 융합 obs.low / obs.mid)도 거시 고리의 안쪽 반경(0~30km)에 정박시켜, 관측점이 저 0% · 중 19% 일 때
   // 주변 20~40km 공항 하나(예: 성남 BKN 75%)나 외곽 예보 잔차가 머리 위~근거리 시야(3~15km)까지 구름을 밀어 넣지 않도록 합니다.
@@ -858,7 +859,9 @@ function macroRingStage(c: C15) {
     return {
       ...ring,
       ...(nextLow ? { low: nextLow } : {}),
-      ...(ring.mid ? { mid: blendBand(ring.mid, obsMidFrac) } : {}),
+      // 중층 습도 거르기(midHumidityGate)는 관측점 운량에만 걸려, 정박 반경(σ 18 km) 밖 고리는 걸러지지 않은 예보 운량을 그렸음
+      // (서울 12-19 14:19: 관측점 중 5 % 인데 고리 30 % → 화면 덮임 24 %). 그 높이 습도가 받쳐 주는 비를 고리 전체에 같이 곱함.
+      ...(ring.mid ? { mid: blendBand(midKeep < 0.999 ? ring.mid.map(q => ({ ...q, cover: q.cover * midKeep })) : ring.mid, obsMidFrac) } : {}),
     };
   };
   const satFix = (r: typeof macroRing, ms: number) => (r && sat ? assimilateSatRing(r, sat, obs, a.heightM, ms, 1 - smooth01(sunAltDeg, -6, 2)).ring : r); const macroRingUse = anchorObserverMacro(satFix(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing, k0Ms));
@@ -872,7 +875,9 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const c1: C1 = { a, ...o0, obs: o0.obs };
   const c2: C2 = { ...c1, ...weatherStage(c1) };
   const c3: C3 = { ...c2, ...windStage(c2) };
-  const p4 = particleStage(c3), c4: C4 = { ...c3, ...p4, obs: midHumidityGate(c3.obs, p4.thermo, c3.assimilation?.kalmanGain.mid ?? 0) };
+  const p4 = particleStage(c3), obsGated = midHumidityGate(c3.obs, p4.thermo, c3.assimilation?.kalmanGain.mid ?? 0);
+  const midKeep = (c3.obs.mid ?? 0) > 0 ? clamp((obsGated.mid ?? 0) / (c3.obs.mid ?? 1), 0, 1) : 1;
+  const c4: C4 = { ...c3, ...p4, obs: obsGated, midKeep };
   const c5: C5 = { ...c4, ...flowOptsStage(c4) };
   const c6: C6 = { ...c5, ...layerSeedStage(c5) };
   const c7: C7 = { ...c6, ...dniStage(c6) };
