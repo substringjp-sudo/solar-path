@@ -119,7 +119,6 @@ export const styles = StyleSheet.create({
   },
   leftEdgeBtn: {
     position: 'absolute',
-    left: 8,
     top: 7,
     height: 26,
     paddingHorizontal: 9,

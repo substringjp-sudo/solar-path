@@ -1074,7 +1074,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const exitScale = stripExitAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] });
 
   const leftEdgeAction = useMemo(() => {
-    if (activeParam === 'zoom' && onEnterSpace && zoomX <= 1.25) {
+    if (activeParam === 'zoom' && onEnterSpace && zoomX <= ZOOM_DIAL_RANGE.min + 0.005) {
       return {
         testID: 'dial-enter-satellite',
         label: L3(language, '← 위성으로', '← Satellite', '← 衛星へ'),
@@ -1295,6 +1295,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           style={({ pressed }) => [
             styles.leftEdgeBtn,
             {
+              right: Math.round(width / 2) + 12,
               borderColor: ink.accent,
               backgroundColor: ink.frostBg,
               opacity: pressed ? 0.72 : 1,
