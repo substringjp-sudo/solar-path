@@ -568,7 +568,7 @@ export function runVolStage2(c: VolC2) {
   };
   const stepSunSpot = (dt: number) => {
     if (!vst.lastInput || vst.lastInput.exposure != null || vst.exposureMode === 'manual') return;
-    const next = meterSmooth(vst.spotGain, sunSpotGoal(), Math.max(dt, 0.03), vst.isInteracting ? 0.05 : 0.15);
+    const next = meterSmooth(vst.spotGain, sunSpotGoal(), Math.max(dt, 0.03), 0.10);
     if (Math.abs(next - vst.spotGain) < 1e-3) return;
     vst.spotGain = next;
     const exposure = exposureFor(vst.lastSunAltForLight, vst.lastInput);
@@ -1249,13 +1249,14 @@ export function runVolStage2(c: VolC2) {
     ci.growthStrength = 0.55;
     ci.fastScrub = vst.isScrubbing;
 
-    const baseMaxSteps = Math.max(48, Math.min(112, Math.round(clouds.clouds.maxIterationCount * 0.75)));
+    // 조작 중과 정지 중 레이마치 스텝·햇빛 스텝을 동일하게 유지해 드래그 시 구름 명암/외형 변형을 제거하고 상시 비용을 균형 있게 고정합니다.
+    const baseMaxSteps = Math.max(48, Math.min(84, Math.round(clouds.clouds.maxIterationCount * 0.62)));
     ci.maxRayM = clouds.clouds.maxRayDistance;
     ci.minStepM = Math.max(40, clouds.clouds.minStepSize);
     ci.maxSteps = vst.isScrubbing
-      ? Math.max(32, Math.round(baseMaxSteps * 0.6))
-      : (vst.isInteracting ? Math.max(36, Math.round(baseMaxSteps * 0.72)) : baseMaxSteps);
-    ci.sunSteps = (vst.isScrubbing || vst.isInteracting) ? 2 : (vst.gpuGuardLevel > 0 ? 3 : 4);
+      ? Math.max(32, Math.round(baseMaxSteps * 0.65))
+      : baseMaxSteps;
+    ci.sunSteps = vst.isScrubbing ? 2 : (vst.gpuGuardLevel >= 2 ? 2 : 3);
     ci.temporalUpscale = clouds.temporalUpscale;
     ci.temporalAlpha = vst.accumActive ? Math.max(0.06, Math.min(0.4, opt.cloudAccum)) : 0.25;
     ci.camMotion = vst.customCamMotion;
@@ -1321,23 +1322,53 @@ export function runVolStage2(c: VolC2) {
 
     type FarSlot = {
       lane: number; baseKm: number; thickKm: number; tauV: number;
-      densPow: number; isIce: number; coverFb: number; lutCol: number; macroRow: number;
+      densPow: number; isIce: number; coverFb: number; lutCol: number; macroRow: number; macroOnly: boolean;
     };
     const active: FarSlot[] = [];
     for (let i = 0; i < 4; i++) {
       const cl = clouds.cloudLayers[i];
       const inp = plan.inputs[i];
-      if (!cl || !inp || cl.height <= 0 || cl.densityScale <= 0 || !(inp.cover > 0)) continue;
+      if (!cl || !inp) continue;
+      const band = vst.macro?.laneBand[i] ?? null;
+      const bandSamples = band ? vst.macro?.samples[band] : undefined;
+      const hasBandMacro = !!(vst.macro && band && bandSamples);
+      const macroRow = hasBandMacro ? (band === 'low' ? 0 : band === 'mid' ? 1 : 2) : -1;
+      const hasLocal = cl.height > 0 && cl.densityScale > 0 && inp.cover > 0;
+      if (!hasLocal) {
+        // 관측점(0 km) 운량이 0이어도 원거리(40~360 km) 매크로 고리에 구름이 있으면 지평선 2D 슬롯(macroOnly)으로 살려 먼 수평선 습기·저층 구름 띠를 표현합니다.
+        let farMaxCov = 0;
+        if (bandSamples) {
+          for (let k = 0; k < bandSamples.length; k++) {
+            const cVal = bandSamples[k].cover;
+            if (cVal > farMaxCov) farMaxCov = cVal;
+          }
+        }
+        if (hasBandMacro && farMaxCov > 0.04) {
+          const bKm = cl.altitude > 0 ? cl.altitude / 1000 : (inp.baseKm > 0 ? inp.baseKm : (band === 'low' ? 1.4 : band === 'mid' ? 4.2 : 9.5));
+          const thKm = cl.height > 0 ? cl.height / 1000 : (band === 'low' ? 0.9 : band === 'mid' ? 0.7 : 0.55);
+          const tauV = band === 'low' ? 1.35 : band === 'mid' ? 0.95 : 0.35;
+          active.push({
+            lane: i,
+            baseKm: bKm,
+            thickKm: thKm,
+            tauV,
+            densPow: band === 'low' ? 1.05 : 1.15,
+            isIce: band === 'high' ? 1 : 0,
+            coverFb: 0,
+            lutCol: -1,
+            macroRow,
+            macroOnly: true,
+          });
+        }
+        continue;
+      }
       const g = plan.useGenus ? plan.gl[i] : null;
       const baseKm = cl.altitude / 1000;
       const thickKm = cl.height / 1000;
       const tauV = Math.min(8, 0.04 * cl.densityScale * cl.height);
       const densPow = g ? (plan.flow && flowParam(g, 'flow', 0) > 0 ? flowParam(g, 'densPow', 0.7) : (GENUS[g.genus]?.domePow ?? 0.7)) : 0.7;
       const isIce = g && (g.genus === 'ci' || g.genus === 'cs' || g.genus === 'cbanvil') ? 1 : (!g && bandOfInput(inp) === 'high' ? 1 : 0);
-      const band = vst.macro?.laneBand[i] ?? null;
-      const hasBandMacro = !!(vst.macro && band && vst.macro.samples[band]);
-      const macroRow = hasBandMacro ? (band === 'low' ? 0 : band === 'mid' ? 1 : 2) : -1;
-      active.push({ lane: i, baseKm, thickKm, tauV, densPow, isIce, coverFb: inp.cover, lutCol: hasBandMacro ? i : -1, macroRow });
+      active.push({ lane: i, baseKm, thickKm, tauV, densPow, isIce, coverFb: inp.cover, lutCol: hasBandMacro ? i : -1, macroRow, macroOnly: false });
     }
     // 높은 층 → 낮은 층(원→근) 내림차순 정렬: 반투명 적층 순서 보장
     active.sort((a, b) => b.baseKm - a.baseKm);
@@ -1350,7 +1381,7 @@ export function runVolStage2(c: VolC2) {
       const x = active[s];
       farSortedLanes[s] = x.lane;
       bV[s] = x.baseKm; tV[s] = x.thickKm; tau[s] = x.tauV; dp[s] = x.densPow; ice[s] = x.isIce; fb[s] = x.coverFb; lut[s] = x.lutCol;
-      wMask[s * 4 + x.lane] = 1;
+      if (!x.macroOnly) wMask[s * 4 + x.lane] = 1;
       if (x.macroRow >= 0) mMask[s * 4 + x.macroRow] = 1;
       else mMask[s * 4 + 3] = 1;
     }

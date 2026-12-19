@@ -343,7 +343,12 @@ export const RAYMARCH_PART_2 = /* glsl */ `
       mediump float rBase = clamp(1.0 - abs(sW1), 0.0, 1.0);
       mediump float ridge = pow(max(rBase, 1e-4), 1.42) * step(1e-4, rBase);
       mediump float silky = 0.28 + 0.72 * smoothstep(-0.70, 0.80, sW1);
-      mediump float wispTex = mix(ridge, silky, iceMix);
+      // 고층 빙정(iceMix): 얇은 기저 베일(하부·저밀도)은 부드러운 silky 를 유지하고,
+      // 상부·밀도 코어에서는 양(+)의 봉우리 깃털 결(featherPeak)을 혼합해 베일과 깃털 가닥이 공존하게 합니다.
+      mediump float featherPeak = pow(smoothstep(-0.15, 0.82, sW1), 1.35);
+      mediump float iceFeatherW = smoothstep(0.32, 0.78, hfAct) * smoothstep(0.18, 0.62, rawSum);
+      mediump float iceWisp = mix(silky, 0.48 * silky + 0.52 * featherPeak, iceFeatherW);
+      mediump float wispTex = mix(ridge, iceWisp, iceMix);
       shapeN = mix(shapeN, vec4(clamp(0.68 * wispTex + 0.32 * shapeZero, 0.0, 1.0)), clamp(uWisp, vec4(0.0), vec4(1.0)));
     }
 

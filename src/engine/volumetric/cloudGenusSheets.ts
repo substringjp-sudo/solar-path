@@ -84,7 +84,7 @@ function cirrusField(S: number, tileKm: number, seed: number, L: GenusLayer): Fi
   const wA = 0.04 * (1 - 0.5 * veil) * smoothstep(3, 0.5, Ri);
   const ph = rng(seed + 5)() * 6.2832;
   const needSheet = veil > 1e-4;
-  const needFilament = veil < 0.9999;
+  const needFilament = veil < 0.9999 || shearFib > 0.15;
 
   return (x, y) => {
     const u0 = (x + 0.5) / S, v0 = (y + 0.5) / S;
@@ -141,8 +141,14 @@ function cirrusField(S: number, tileKm: number, seed: number, L: GenusLayer): Fi
     // 퍼지는 베일 성분: 직선 줄무늬 거의 없이 넓은 습윤장 + 뭉근한 2D 얼룩 + 아주 희미한 곡선 결
     const sheet = needSheet ? (0.56 * m + 0.24 * ce + 0.12 * mm + 0.08 * brush) : 0;
 
+    // 기저 베일(sheet)과 국지 깃털(filament) 공존: veil 이 커져도 깃털을 단순 평균으로 지우지 않고,
+    // 패치 마스크가 높은 구역에는 전단(shearFib)에 비례하는 깃털 능선을 베일 위에 덧얹습니다.
+    const baseMix = filament + (sheet - filament) * veil;
+    const featherPatch = smoothstep(0.32, 0.78, ce) * smoothstep(0.28, 0.72, 0.55 * m + 0.45 * brush);
+    const coexistBoost = veil * (1 - 0.35 * veil) * shearFib * featherPatch * Math.max(0, filament - sheet * 0.62) * 0.95;
+
     const w = wA > 0 ? wA * (0.5 + 0.5 * Math.cos(6.2831853 * kk * (sa * u + sb * v) + ph)) : 0;
-    return filament + (sheet - filament) * veil + w * (0.35 + 0.65 * m);
+    return baseMix + coexistBoost + w * (0.35 + 0.65 * m);
   };
 }
 

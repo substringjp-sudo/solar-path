@@ -247,7 +247,7 @@ const ckpt = (label: string) => {
   const syncBillowInteractionUniform = () => {
     for (const m of [clouds.cloudsPass.currentMaterial, clouds.shadowPass.currentMaterial]) {
       const u = (m as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms;
-      if (u?.billowOn) u.billowOn.value = !vst.isInteracting && vst.gpuGuardLevel < 2 && vst.activeBillowOn ? 1 : 0;
+      if (u?.billowOn) u.billowOn.value = vst.gpuGuardLevel < 2 && vst.activeBillowOn ? 1 : 0;
     }
   };
   const primaryStepBudget = () => Math.max(0.4, Math.min(1, opt.primaryStepScale ?? 1));
@@ -255,10 +255,9 @@ const ckpt = (label: string) => {
     const elAbs = Math.abs(vst.lastViewElDeg);
     const elScale = elAbs <= 20 ? 1.0 : Math.max(0.50, 1.0 - ((elAbs - 20) / 70) * 0.50);
     const altScale = vst.lastViewAltM <= 180 ? 1.0 : Math.max(0.55, 1.0 - Math.min(1, Math.log(vst.lastViewAltM / 180) / Math.log(12000 / 180)) * 0.45);
-    const interactScale = vst.isInteracting ? Math.min(0.58, primaryStepBudget()) : 1.0;
     const accumScale = vst.isAccumulating ? 0.48 : 1.0;
     const guardScale = vst.gpuGuardLevel === 2 ? 0.50 : vst.gpuGuardLevel === 1 ? 0.72 : 1.0;
-    clouds.clouds.maxIterationCount = Math.max(32, Math.round(vst.baseMaxIter * elScale * altScale * interactScale * accumScale * guardScale));
+    clouds.clouds.maxIterationCount = Math.max(32, Math.round(vst.baseMaxIter * elScale * altScale * accumScale * guardScale));
   };
   /** §25 물리 빛이 켜졌는가(종류 모형 필요). 켜지면 legacy 의 짧은 해 쪽 행진은 0 걸음(셰이더의 genusMarchSun 이 대신). */
   const physLight = () => opt.cloudLight === 'physical' && opt.genus;
@@ -302,25 +301,26 @@ const ckpt = (label: string) => {
   };
   const applyInteractionLod = () => {
     const highAlt = vst.lastViewAltM > 250, guardStepScale = vst.gpuGuardLevel === 2 ? 1.5 : vst.gpuGuardLevel === 1 ? 1.25 : 1.0;
-    const b = primaryStepBudget(), stepMul = vst.isInteracting && b < 0.99 ? 1 / Math.sqrt(b) : 1.0;
-    if (vst.isInteracting || highAlt || vst.gpuGuardLevel > 0) {
-      const baseScale = vst.isInteracting && highAlt ? 1.65 : highAlt ? 1.3 : vst.isInteracting ? 1.35 : 1.0;
+    const b = primaryStepBudget(), stepMul = b < 0.99 ? 1 / Math.sqrt(b) : 1.0;
+    if (highAlt || vst.gpuGuardLevel > 0) {
+      const baseScale = highAlt ? 1.3 : 1.0;
       clouds.clouds.minStepSize = Math.min(110, Math.round(vst.baseMinStepSize * stepMul * baseScale * guardStepScale));
       if ((bakeEnabled && physLight()) || (physLight() && !legacySun())) {
         clouds.clouds.maxIterationCountToSun = 0;
-      } else if (legacySunLite() && (vst.isInteracting || vst.gpuGuardLevel > 0)) {
+      } else if (legacySunLite() && vst.gpuGuardLevel > 0) {
         clouds.clouds.maxIterationCountToSun = LEGACY_SUN_LITE_INTERACT[0];
         clouds.clouds.minSecondaryStepSize = LEGACY_SUN_LITE_INTERACT[1];
         clouds.clouds.secondaryStepScale = LEGACY_SUN_LITE_INTERACT[2];
       } else {
         const m = resolvedSunMarch();
-        clouds.clouds.maxIterationCountToSun = Math.max(3, Math.round((m ? m[0] : (baseMarch.n || 6)) * (vst.isInteracting ? 0.5 : 0.75)));
+        clouds.clouds.maxIterationCountToSun = Math.max(3, Math.round((m ? m[0] : (baseMarch.n || 6)) * 0.75));
       }
     } else {
       clouds.clouds.minStepSize = vst.baseMinStepSize;
       applySunMarch();
     }
-    const fss = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms?.get('farSoftShadow'); if (fss) fss.value = !vst.isInteracting && vst.gpuGuardLevel === 0 ? 1 : 0; syncBillowInteractionUniform();
+    // 조작 중(isInteracting)에는 반사·그림자 품질을 전환하지 않고 gpuGuardLevel 에만 연동해 드래그 중 풍경 변형을 차단합니다.
+    const fss = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms?.get('farSoftShadow'); if (fss) fss.value = vst.gpuGuardLevel === 0 ? 1 : 0; syncBillowInteractionUniform();
     applyPrimaryMarch();
     applyCloudLight();
   };

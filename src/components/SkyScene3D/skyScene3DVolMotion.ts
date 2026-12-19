@@ -6,7 +6,6 @@
 import type { VolumetricScene } from '../../engine';
 import {
   clearSkyMinScale,
-  settlePromoteScale,
   type ResolutionGovernor,
 } from '../../utils/perf/volumetricGovernor';
 
@@ -124,31 +123,13 @@ export function syncVolMotionAndAscent(
     setRes(restore);
   }
 
-  // 2) 맑은 날 거버너 하한 상향 및 정착 시 해상도 승격(#11)
+  // 2) 맑은 날 거버너 하한 상향만 유지하고, 정지 시 해상도 승격↔드래그 시 강등 왕복(이력 초기화·5초 정착 연쇄)은 비활성화합니다.
   if (!gov || !autoRes) {
     state.promotedRes = null;
     return resChanged;
   }
   const minNext = gov.setMin(clearSkyMinScale(cloudCover, gov.guardLevel));
   if (minNext != null && state.promotedRes === null) setRes(minNext);
-  // 지수 감쇠 tail(state.motion)을 기다리지 않고 실제 카메라 정지(instant < 0.05) 첫 프레임에 바로 승격해 중간 이력 초기화(튐)를 제거합니다.
-  const canPromote = isSettled && !isInteracting && instant < 0.05;
-  if (canPromote) {
-    const want = settlePromoteScale({
-      baseScale: gov.scale,
-      userMaxRes,
-      cloudCover,
-      emaRenderMs: state.renderEmaMs,
-      guardLevel: gov.guardLevel,
-    });
-    if (want > gov.scale + 1e-3) {
-      if (state.promotedRes !== want) {
-        state.promotedRes = want;
-        setRes(want);
-      }
-      return resChanged;
-    }
-  }
   if (state.promotedRes !== null) {
     state.promotedRes = null;
     setRes(gov.scale);

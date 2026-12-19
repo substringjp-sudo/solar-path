@@ -271,7 +271,7 @@ inline bool cirrusRaw(
   double wA = 0.04 * (1.0 - 0.5 * veil) * smoothstep(3.0, 0.5, Ri);
   double ph = Rng(seed + 5).next() * 6.2832;
   bool needSheet = veil > 1e-4;
-  bool needFilament = veil < 0.9999;
+  bool needFilament = veil < 0.9999 || shearFib > 0.15;
 
   return parallelFor(S, [&](int y) {
     if (cancel.isCancelled()) return;
@@ -326,8 +326,11 @@ inline bool cirrusRaw(
       }
 
       double sheet = needSheet ? (0.56 * m + 0.24 * ce + 0.12 * mm + 0.08 * brush) : 0.0;
+      double baseMix = filament + (sheet - filament) * veil;
+      double featherPatch = smoothstep(0.32, 0.78, ce) * smoothstep(0.28, 0.72, 0.55 * m + 0.45 * brush);
+      double coexistBoost = veil * (1.0 - 0.35 * veil) * shearFib * featherPatch * std::max(0.0, filament - sheet * 0.62) * 0.95;
       double w = wA > 0 ? wA * (0.5 + 0.5 * std::cos(6.2831853 * kk * (sa * u + sb * v) + ph)) : 0.0;
-      out[(size_t)y * S + x] = (float)(filament + (sheet - filament) * veil + w * (0.35 + 0.65 * m));
+      out[(size_t)y * S + x] = (float)(baseMix + coexistBoost + w * (0.35 + 0.65 * m));
     }
   }, cancel);
 }

@@ -16,7 +16,7 @@ import { LiveSceneArgs, closedBandCoverOf, smooth01 } from './liveSceneBase';
  * 초미세먼지 비중(PM2.5/PM10)이 클수록 Ångström 지수가 크고(푸른빛 산란 → 해가 붉고 하늘이 누런 회색) 앞산란이 약하며,
  * 먼지·조대 입자가 많으면 지수가 작고(하얗게 흐림) 해 둘레가 넓게 번집니다.
  */
-export const HAZE_BACKGROUND_AOD = 0.12;
+export const HAZE_BACKGROUND_AOD = 0.06;
 /** 습한 막 문턱: 역전층 아래 습도, 그 위 마른 공기, 막을 켜는 최소 연직 광학두께, 해 둘레 구름이 이미 해를 가린다고 볼 운량. */
 /** 적운 그리기 두께 상한(m) */
 export const CU_MAX_THICK_M = 1500;

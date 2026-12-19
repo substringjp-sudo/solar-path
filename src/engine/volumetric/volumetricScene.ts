@@ -385,7 +385,7 @@ export async function createVolumetricScene(
         meterGainOn.value = 1;
         const tableExp = Math.max(1e-4, baseExposureFor(vst.lastSunAltForLight, vst.lastInput!));
         const physScale = meterPhysScaleFor(tableExp);
-        const stepped = exposureMeter.gpuStep(renderer, { tableExp, physScale, w: 1, dt: Math.max(dt, 0.08), tau: vst.isInteracting ? 0.16 : 0.45 });
+        const stepped = exposureMeter.gpuStep(renderer, { tableExp, physScale, w: 1, dt: Math.max(dt, 0.08), tau: 0.20 });
         // 화면 표시(개발 패널)·해 원반 밝기용 거울: 조작 중에는 건너뛰고 초기 안정화 뒤 느슨한 주기로 4바이트 읽기.
         if (stepped && !vst.isInteracting && vst.renderedFrames >= 240 && exposureMeter.gpuMirrorDue(24)) {
           const m = exposureMeter.gpuMirror(renderer);
@@ -410,7 +410,7 @@ export async function createVolumetricScene(
           const physExp = hdrAutoExposure(hdrLum, physScale);
           volumetricStats.hdrLum = hdrLum;
           const ratio = Math.max(0.15, Math.min(2.0, physExp / tableExp));
-          vst.meterGain = meterSmooth(vst.meterGain, ratio, Math.max(dt, 0.08), vst.isInteracting ? 0.16 : 0.45);
+          vst.meterGain = meterSmooth(vst.meterGain, ratio, Math.max(dt, 0.08), 0.20);
           volumetricStats.meterGain = vst.meterGain;
           const exposure = exposureFor(vst.lastSunAltForLight, vst.lastInput!);
           volumetricStats.meterLum = Math.min(1, hdrLum * exposure);

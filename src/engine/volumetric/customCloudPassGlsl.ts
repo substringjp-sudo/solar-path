@@ -132,8 +132,8 @@ void main() {
       // 이동 중 단일 텍셀 레이마치 누락(주변은 구름인데 해당 셀만 알파≈0)으로 흰 점이 박히는 현상 방어
       vec4 effCur = (curExact.a < 0.15 && curSmooth.a > 0.55) ? curSmooth : curExact;
       vec4 effCurD = (curExact.a < 0.15 && curSmooth.a > 0.55) ? curDSmooth : curDExact;
-      // 정지 화면에서는 히스토리와 시간 누적 블렌딩해 IGN 지터/체커보드 격자를 수렴시키고, 이동·스크럽 시 빠르게 갱신
-      float blendW = scrubOn ? 0.92 : (motion < 0.05 ? mix(0.38, 0.86, motion / 0.05) : 0.88);
+      // 이동 중에도 재투영 이력을 적절히 유지해 드래그 시 구름이 갑자기 흐려지거나 거칠어지는 변화를 완화
+      float blendW = scrubOn ? 0.92 : mix(0.38, 0.72, motion);
       fragColor = clean4(mix(hist, effCur, blendW));
       fragDepth = cleanDepth(mix(histD, effCurD, blendW));
       return;
@@ -158,11 +158,11 @@ void main() {
   }
   vec4 mean = m1 / 9.0;
   vec4 stddev = sqrt(max(m2 / 9.0 - mean * mean, vec4(0.0)));
-  float gamma = mix(3.2, 0.85, scrubOn ? 1.0 : motion);
+  float gamma = mix(3.0, 1.35, scrubOn ? 1.0 : motion);
   vec4 clippedHist = clamp(hist, mean - gamma * stddev, mean + gamma * stddev);
 
   if (uUpscaleOn > 0.5) {
-    float w = scrubOn ? 0.72 : clamp(motion * 0.45, 0.0, 0.45);
+    float w = scrubOn ? 0.72 : clamp(motion * 0.30, 0.0, 0.30);
     fragColor = clean4(mix(clippedHist, curSmooth, w));
     fragDepth = cleanDepth(mix(histD, curDSmooth, w));
   } else {
