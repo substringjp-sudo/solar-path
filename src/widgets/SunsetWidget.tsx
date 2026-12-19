@@ -11,6 +11,10 @@ export interface SkySector {
   highPct?: number;
   /** 강수량 (mm/h) */
   precipMm: number;
+  /** 지상 상대습도 (0~100%, 선택) */
+  humidityPct?: number;
+  /** 지상 시정 (m, 선택) */
+  visibilityM?: number;
 }
 
 export interface SkySectors {
@@ -104,6 +108,18 @@ function lerpHex(hexA: string, hexB: string, t: number): string {
   return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
 }
 
+/** 시정(m)·상대습도(%) 기반 미(Mie) 산란 혼탁도 (0=극맑음, 1=짙은 연무/습윤) */
+function computeHazeFactor(sector: SkySector): number {
+  const hasVis = sector.visibilityM != null && sector.visibilityM > 0;
+  const hasRh = sector.humidityPct != null;
+  if (!hasVis && !hasRh) return 0.28; // 관측치 미수신 시 도심 보통 맑음 기준
+  const visKm = hasVis ? sector.visibilityM! / 1000 : 18;
+  const visHaze = Math.max(0, Math.min(1, (26 - visKm) / 23));
+  const rh = hasRh ? sector.humidityPct! : 52;
+  const rhHaze = Math.max(0, Math.min(1, (rh - 38) / 54));
+  return Math.max(0, Math.min(1, Math.max(visHaze, rhHaze * 0.85) + 0.14 * Math.min(visHaze, rhHaze)));
+}
+
 function computeSectorPaint(
   key: SectorKey,
   sector: SkySector,
@@ -117,6 +133,7 @@ function computeSectorPaint(
   const rain = sector.precipMm >= 0.15;
   const isNight = sunAltDeg < -6;
   const isTwilight = sunAltDeg >= -6 && sunAltDeg <= 10;
+  const haze = computeHazeFactor(sector);
 
   const sunAlign =
     key === 'center'
@@ -127,7 +144,7 @@ function computeSectorPaint(
   if (rain) {
     if (isNight) return { base: '#111826', horizon: '#2A364C', cloudColor: '#253147', cloudDensity: 0.48, highOnly: false, rain: true, stars: false };
     if (isTwilight) return { base: '#2D2C3E', horizon: '#77718C', cloudColor: '#4B4861', cloudDensity: 0.48, highOnly: false, rain: true, stars: false };
-    return { base: '#3F4E63', horizon: '#B4C0CF', cloudColor: '#64758C', cloudDensity: 0.48, highOnly: false, rain: true, stars: false };
+    return { base: '#4C5C72', horizon: '#B8C4D2', cloudColor: '#6E7F96', cloudDensity: 0.48, highOnly: false, rain: true, stars: false };
   }
 
   // 2) 흐림 (75%+, 상층 얇은 권운만 있는 경우는 파란 하늘이 비치도록 아래 분기로 통과)
@@ -138,17 +155,18 @@ function computeSectorPaint(
         ? { base: '#5A3E48', horizon: '#D19382', cloudColor: '#9E6A60', cloudDensity: 0.44, highOnly: false, rain: false, stars: false }
         : { base: '#34384E', horizon: '#8E94AE', cloudColor: '#525872', cloudDensity: 0.42, highOnly: false, rain: false, stars: false };
     }
-    return { base: '#5E6D82', horizon: '#D5DFEB', cloudColor: '#8B99AD', cloudDensity: 0.42, highOnly: false, rain: false, stars: false };
+    return { base: '#6D7D92', horizon: '#D8E1EC', cloudColor: '#95A3B6', cloudDensity: 0.42, highOnly: false, rain: false, stars: false };
   }
 
-  // 3) 노을 / 여명 (-6° ~ 10°): 태양 쪽 지평선 테두리는 선명한 노을빛으로 물듦
+  // 3) 노을 / 여명 (-6° ~ 10°): 태양 고도에 따라 오후 하늘 → 블루아워·노을로 연속 전환
   if (isTwilight) {
     const hasCloud = cloud >= 5;
     const density = hasCloud ? 0.16 + ((cloud - 5) / 70) * 0.56 : 0;
+    const twDepth = Math.max(0, Math.min(1, (10 - sunAltDeg) / 16)); // 10°→0, -6°→1
     if (sunAlign >= 0.55) {
       return {
-        base: '#B34D39',
-        horizon: '#FFA463',
+        base: lerpHex('#5B7EA8', '#A84E3B', 0.35 + 0.65 * twDepth),
+        horizon: lerpHex('#F4D6B8', '#FFA15E', 0.35 + 0.65 * twDepth),
         cloudColor: hasCloud ? '#FCD19C' : null,
         cloudDensity: density,
         highOnly,
@@ -158,9 +176,9 @@ function computeSectorPaint(
     }
     if (key === 'center' || sunAlign >= 0.2) {
       return {
-        base: key === 'center' ? '#2B3057' : '#63415E',
-        horizon: '#E8A89B',
-        cloudColor: hasCloud ? '#E4A494' : null,
+        base: lerpHex('#4F82BC', '#25325E', twDepth),
+        horizon: lerpHex('#DCE8F7', '#E3A498', 0.25 + 0.75 * twDepth),
+        cloudColor: hasCloud ? lerpHex('#F2F6FC', '#E4A494', twDepth) : null,
         cloudDensity: density,
         highOnly,
         rain: false,
@@ -168,9 +186,9 @@ function computeSectorPaint(
       };
     }
     return {
-      base: '#1B284C',
-      horizon: '#9CA8D0',
-      cloudColor: hasCloud ? '#7C88AD' : null,
+      base: lerpHex('#4574AE', '#1B2952', twDepth),
+      horizon: lerpHex('#CFE0F5', '#95A2CC', 0.25 + 0.75 * twDepth),
+      cloudColor: hasCloud ? lerpHex('#E6EEF8', '#7C88AD', twDepth) : null,
       cloudDensity: density,
       highOnly,
       rain: false,
@@ -183,7 +201,7 @@ function computeSectorPaint(
     const hasCloud = cloud >= 8;
     const density = hasCloud ? 0.16 + ((cloud - 8) / 67) * 0.48 : 0;
     return {
-      base: key === 'center' ? '#070D1D' : '#0E1935',
+      base: '#0C162E',
       horizon: '#243A66',
       cloudColor: hasCloud ? '#263452' : null,
       cloudDensity: density,
@@ -193,12 +211,20 @@ function computeSectorPaint(
     };
   }
 
-  // 5) 낮: 천정은 깊은 하늘색, 지평선 테두리로 갈수록 하얀빛(#EDF5FF)으로 밝아짐
+  // 5) 낮: 태양 고도 + 연무/습도(Mie 탈색) + 상층 박막 베일에 맞춰 천정~지평선 색을 물리적으로 결정
   const hasCloud = cloud >= 5;
   const density = hasCloud ? 0.16 + ((cloud - 5) / 70) * 0.56 : 0;
+  // 태양 고도가 높을수록(10°→65°) 레일리 파랑이 선명하고, 겨울/오후 저고도는 차분하고 연해짐
+  const sunHighW = Math.max(0, Math.min(1, (sunAltDeg - 10) / 50));
+  const clearDeep = lerpHex('#5B95D1', '#387EC7', sunHighW);
+  // 연무·습도(haze)와 상층 박막 권운(highPct)이 많을수록 미 산란으로 하얗게 탈색
+  const veilWash = highOnly ? (high / 100) * 0.24 : (cloud / 100) * 0.14;
+  const wash = Math.max(0, Math.min(0.68, haze * 0.52 + veilWash));
+  const base = lerpHex(clearDeep, '#B9D4EE', wash);
+  const horizon = lerpHex('#E4F1FC', '#F3F7FB', Math.min(1, 0.35 + haze * 0.55));
   return {
-    base: key === 'center' ? '#1E5291' : '#3A79BD',
-    horizon: '#EDF5FF',
+    base,
+    horizon,
     cloudColor: hasCloud ? '#FFFFFF' : null,
     cloudDensity: density,
     highOnly,
@@ -215,22 +241,41 @@ function sectorOfDirection(dx: number, dy: number, dist2: number): SectorKey {
   return dx > 0 ? 'E' : 'W';
 }
 
-/** 픽셀 격자 기반 전천구 돔 베이스(지평선 방향 4단계 지터 그라데이션) + 배경과 분리되는 어두운 픽셀·지터 테두리 */
+/** 픽셀 격자 기반 전천구 돔 베이스(연속 고도·산란각 5단계 지터 그라데이션) + 배경과 분리되는 어두운 픽셀·지터 테두리 */
 function buildPixelDomeBaseAndRim(
   paints: Record<SectorKey, SectorPaint>,
+  sectors: SkySectors,
+  sunAltDeg: number,
+  sunAzDeg: number,
   rimColor: string,
 ): { baseSvg: string; rimSvg: string } {
-  // 구역별 4단계(천정 → 지평선) 팔레트 사전 계산
-  const ramps = {} as Record<SectorKey, [string, string, string, string]>;
+  // 구역별 5단계(90° 편광대 가장 깊은 파랑 → 천정/상공 → 중공 → 하공 → 지평선) 팔레트 사전 계산
+  const ramps = {} as Record<SectorKey, [string, string, string, string, string]>;
+  const hazeBySector = {} as Record<SectorKey, number>;
+  const isDayClear = sunAltDeg > 10;
   (['N', 'E', 'S', 'W', 'center'] as SectorKey[]).forEach(k => {
     const p = paints[k];
+    const h = computeHazeFactor(sectors[k]);
+    hazeBySector[k] = h;
+    // 90° 최대 편광대용 미세 심화 색(맑은 낮에만 은은하게 적용, 어두운 남색으로 꺾이지 않도록 제한)
+    const bandDeep = isDayClear && !p.rain && !(sectors[k].cloudPct >= 75 && !p.highOnly)
+      ? lerpHex(p.base, '#2E6CB5', 0.20 * (1 - h * 0.85))
+      : p.base;
     ramps[k] = [
+      bandDeep,
       p.base,
       lerpHex(p.base, p.horizon, 0.34),
       lerpHex(p.base, p.horizon, 0.68),
       p.horizon,
     ];
   });
+
+  // 태양 3D 단위벡터 (동=+x, 북=+y, 위=+z)
+  const sunAltRad = (Math.max(-6, sunAltDeg) * Math.PI) / 180;
+  const sunAzRad = (sunAzDeg * Math.PI) / 180;
+  const sx = Math.cos(sunAltRad) * Math.sin(sunAzRad);
+  const sy = Math.cos(sunAltRad) * Math.cos(sunAzRad);
+  const sz = Math.sin(sunAltRad);
 
   const baseByColor = new Map<string, string>();
   let rimSolidD = '';
@@ -254,13 +299,30 @@ function buildPixelDomeBaseAndRim(
       const gy = Math.floor(y / GRID_STEP);
       const dither = bayer4(gx, gy) * 0.65 + hash2(gx, gy) * 0.35;
       const key = sectorOfDirection(dx, dy, dist2);
+      const p = paints[key];
+      const h = hazeBySector[key];
 
-      // 지평선(원 테두리)으로 갈수록 0 → 1 로 밝아짐/물듦 (Bayer 지터 4단계 양자화)
+      // 연속 시선 고도 + 태양 산란각(90° 편광대 심화 & 태양 주변 전방산란 백화) — ZENITH_R 계단 단차 제거
       const radFrac = Math.min(1, r / DOME_R);
-      const horizonT = key === 'center'
-        ? 0
-        : Math.pow(Math.max(0, (radFrac - 0.44) / 0.56), 1.45);
-      const stepIdx = Math.min(3, Math.max(0, Math.round(horizonT * 3 + (dither - 0.5) * 0.95)));
+      const viewAltRad = ((1 - radFrac) * Math.PI) / 2;
+      const cosView = Math.cos(viewAltRad);
+      const invR = r > 1e-3 ? 1 / r : 0;
+      const vx = cosView * (dx * invR);
+      const vy = cosView * (-dy * invR);
+      const vz = Math.sin(viewAltRad);
+      const cosGamma = Math.max(-1, Math.min(1, vx * sx + vy * sy + vz * sz));
+
+      // 지평선으로 갈수록 대기질량 증가 → 연속적으로 밝아짐 (연무가 많을수록 더 높은 고도부터 하얘짐)
+      let skyT = Math.pow(radFrac, 1.55 - 0.35 * h);
+      if (sunAltDeg >= -6 && !p.rain && !(sectors[key].cloudPct >= 75 && !p.highOnly)) {
+        // 태양에서 90° 떨어진 대역(cosGamma ≈ 0)이 가장 깊고, 태양 주변(cosGamma → 1)은 전방산란으로 연해짐
+        const band90 = Math.exp(-(cosGamma * cosGamma) / 0.22) * (1 - radFrac * 0.65) * (1 - h * 0.75);
+        const aureole = Math.pow(Math.max(0, cosGamma), 3.0) * (0.24 + 0.36 * h);
+        skyT = Math.max(0, Math.min(1, skyT * 0.78 + 0.22 - 0.24 * band90 + 0.42 * aureole));
+      } else {
+        skyT = Math.max(0, Math.min(1, 0.22 + skyT * 0.78));
+      }
+      const stepIdx = Math.min(4, Math.max(0, Math.round(skyT * 4 + (dither - 0.5) * 0.90)));
       const col = ramps[key][stepIdx];
 
       if (r <= innerR) {
@@ -628,7 +690,7 @@ function buildSkyBoardSvg(data: WidgetData): string {
   }
 
   const theme = computeWidgetTheme(data.sectors, sunAltDeg, sunAzDeg);
-  const { baseSvg, rimSvg } = buildPixelDomeBaseAndRim(paints, theme.rimColor);
+  const { baseSvg, rimSvg } = buildPixelDomeBaseAndRim(paints, data.sectors, sunAltDeg, sunAzDeg, theme.rimColor);
   const ditherOverlay = buildDotDitherOverlay(paints, data.sectors);
   const solarArc = renderSolarArc(now, data.lat, data.lon, sunAltDeg);
   const { defs: bodyDefs, markers: bodyMarkers, overlaySun } = renderSunAndMoon(

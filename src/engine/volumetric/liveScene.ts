@@ -580,60 +580,24 @@ function highLayerStage(c: C10) {
     const baseKm = Math.max(7.2, forecast.highBaseKm ?? (centerKm - 0.2));
     const highGenus = (renderGenusFor(forecast.high ?? renderForecast.high ?? 'ci')) ?? 'ci';
     const baseOpts = flowOpts('high');
+    const veilPromoteW = tauDni != null && forecast.high === 'ci' ? smoothStep01(tauDni, DNI_VEIL_TAU * 0.7, DNI_VEIL_TAU * 1.3) * smoothStep01(obs.high, 65, 90) : 0;
+    // 300–200 hPa 성긴 기압면 간격이 얇은 권운을 2~3 km 두꺼운 슬래브로 늘리지 않도록 상한(520~900 m) 적용
+    const highCapM = Math.round((520 + 380 * Math.max(veilPromoteW, highGenus === 'cs' ? 0.85 : smoothStep01(obs.high, 55, 95) * 0.65)) / 25) * 25;
+    const effHighThickM = highThicknessM != null ? Math.min(highThicknessM, highCapM) : Math.min(highCapM, highGenus === 'cs' ? 700 : 550);
     const liveCiKnobs = highGenus === 'ci'
-      ? cirrusVeilKnobs({
-          highPct: obs.high,
-          midPct: obs.mid ?? 0,
-          lowPct: obs.low ?? 0,
-          shearU: baseOpts.shearU,
-          shearV: baseOpts.shearV,
-          windSpeedMps: Math.hypot(Wpat.high[0], Wpat.high[1]) / 3.6,
-          rhLevels: thermo.rhLevels,
-          tauDni,
-          thicknessM: highThicknessM,
-        })
+      ? cirrusVeilKnobs({ highPct: obs.high, midPct: obs.mid ?? 0, lowPct: obs.low ?? 0, shearU: baseOpts.shearU, shearV: baseOpts.shearV, windSpeedMps: Math.hypot(Wpat.high[0], Wpat.high[1]) / 3.6, rhLevels: thermo.rhLevels, tauDni, thicknessM: effHighThickM })
       : {};
-    // 2D 타일 생성에 쓰이는 flowVeil·flowDPow 는 하루 평균 상층 운량으로 고정해 정시마다 타일이 재합성되지 않게 하고,
-    // 셰이더 유니폼(densityScale·flowTop·flowEdge·densPow 등)은 실시간 보간 값을 그대로 반영합니다.
+    // 2D 타일 생성에 쓰이는 flowVeil·flowDPow 는 하루 평균 상층 운량으로 고정해 정시마다 타일이 재합성되지 않게 하고, 셰이더 유니폼은 실시간 보간 값을 반영합니다.
     const tileCiKnobs = highGenus === 'ci' && dayHighMeanPct != null
-      ? cirrusVeilKnobs({
-          highPct: dayHighMeanPct,
-          midPct: 25,
-          lowPct: 25,
-          shearU: baseOpts.shearU,
-          shearV: baseOpts.shearV,
-          thicknessM: 1000,
-        })
+      ? cirrusVeilKnobs({ highPct: dayHighMeanPct, midPct: 25, lowPct: 25, shearU: baseOpts.shearU, shearV: baseOpts.shearV, thicknessM: 1000 })
       : null;
-    const tileVeil = tileCiKnobs
-      ? Math.min(tileCiKnobs.flowVeil, (liveCiKnobs as { flowVeil?: number }).flowVeil ?? tileCiKnobs.flowVeil)
-      : undefined;
-    const ciKnobs = tileCiKnobs
-      ? { ...liveCiKnobs, flowVeil: tileVeil, flowDPow: tileCiKnobs.flowDPow }
-      : liveCiKnobs;
-    const veilPromoteW = tauDni != null && forecast.high === 'ci'
-      ? smoothStep01(tauDni, DNI_VEIL_TAU * 0.7, DNI_VEIL_TAU * 1.3) * smoothStep01(obs.high, 65, 90)
-      : 0;
+    const tileVeil = tileCiKnobs ? Math.min(tileCiKnobs.flowVeil, (liveCiKnobs as { flowVeil?: number }).flowVeil ?? tileCiKnobs.flowVeil) : undefined;
+    const ciKnobs = tileCiKnobs ? { ...liveCiKnobs, flowVeil: tileVeil, flowDPow: tileCiKnobs.flowDPow } : liveCiKnobs;
     const baseHighCover = effectiveHighCoverOf(obs, Math.hypot(Wpat.high[0], Wpat.high[1]));
     const highCover = baseHighCover + (Math.max(obs.high / 100, 0.99) - baseHighCover) * veilPromoteW;
-    const baseHighHalo = GENUS_MICRO[highGenus].halo + (GENUS_MICRO.cs.halo - GENUS_MICRO[highGenus].halo) * veilPromoteW;
-    const highHalo = Math.round(baseHighHalo * pStateHigh.haloScale * 20) / 20;
-    layers.push({
-      genus: highGenus,
-      cover: highCover,
-      baseKm,
-      thicknessM: highThicknessM,
-      band: 'high',
-      opts: {
-        ...baseOpts,
-        ...ciKnobs,
-        tileGenus: 'ci',
-        haloWeight: highHalo,
-        powderWeight: 0,
-      },
-    });
+    const highHalo = Math.round((GENUS_MICRO[highGenus].halo + (GENUS_MICRO.cs.halo - GENUS_MICRO[highGenus].halo) * veilPromoteW) * pStateHigh.haloScale * 20) / 20;
+    layers.push({ genus: highGenus, cover: highCover, baseKm, thicknessM: effHighThickM, band: 'high', opts: { ...baseOpts, ...ciKnobs, tileGenus: 'ci', haloWeight: highHalo, powderWeight: 0 } });
   } else layers.push(farOnlyLayer('high') ?? { genus: null, cover: 0, baseKm: FALLBACK_ALT_KM.high, band: 'high' });
-
 }
 
 /** 흐린 날 높이별 채우기(파동 장 한 층) · 편운. */

@@ -41,6 +41,8 @@ function parseSectorItem(entry: any): SkySector {
   const mid = Number(cur?.cloud_cover_mid);
   const high = Number(cur?.cloud_cover_high);
   const precip = Number(cur?.precipitation);
+  const rh = Number(cur?.relative_humidity_2m);
+  const vis = Number(cur?.visibility);
   const lowPct = Number.isFinite(low) ? Math.max(0, Math.min(100, low)) : undefined;
   const midPct = Number.isFinite(mid) ? Math.max(0, Math.min(100, mid)) : undefined;
   const highPct = Number.isFinite(high) ? Math.max(0, Math.min(100, high)) : undefined;
@@ -58,12 +60,14 @@ function parseSectorItem(entry: any): SkySector {
     midPct,
     highPct,
     precipMm: Number.isFinite(precip) ? Math.max(0, precip) : 0,
+    ...(Number.isFinite(rh) ? { humidityPct: Math.max(0, Math.min(100, rh)) } : {}),
+    ...(Number.isFinite(vis) && vis > 0 ? { visibilityM: vis } : {}),
   };
 }
 
 /**
- * Open-Meteo 다중 좌표 1회 요청으로 중앙 + 북·동·남·서(30km) 현재 층별 운량·강수량을 조회합니다.
- * 응답 크기가 약 1.5~2KB라 위젯 주기 갱신 시 배터리/데이터 부담이 거의 없습니다.
+ * Open-Meteo 다중 좌표 1회 요청으로 중앙 + 북·동·남·서(30km) 현재 층별 운량·강수량·습도·시정을 조회합니다.
+ * 응답 크기가 약 2KB 내외라 위젯 주기 갱신 시 배터리/데이터 부담이 거의 없습니다.
  */
 export async function fetchFiveSectorSky(lat: number, lon: number): Promise<SkySectors | null> {
   const pts: Array<[number, number]> = [
@@ -78,7 +82,7 @@ export async function fetchFiveSectorSky(lat: number, lon: number): Promise<SkyS
   const lons = pts.map(p => p[1]).join(',');
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}` +
-    `&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation&timezone=auto`;
+    `&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation,relative_humidity_2m,visibility&timezone=auto`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -149,7 +153,7 @@ export async function syncSkyWidgetForLocation(lat: number, lon: number): Promis
     prev != null &&
     Math.abs(prev.lat - lat) < 0.03 &&
     Math.abs(prev.lon - lon) < 0.03;
-  const hasLayers = prev?.sectors?.center?.highPct != null;
+  const hasLayers = prev?.sectors?.center?.highPct != null && prev?.sectors?.center?.humidityPct != null;
   const freshEnough = prev != null && hasLayers && Date.now() - prev.updatedAtMs < MIN_REFRESH_GAP_MS;
 
   if (sameSpot && freshEnough) {
@@ -173,7 +177,7 @@ export async function syncSkyWidgetForLocation(lat: number, lon: number): Promis
  */
 export async function refreshSkyWidgetFromStorage(forceFetch = true): Promise<WidgetData> {
   const prev = (await getPersistedWidgetData()) ?? DEFAULT_WIDGET_DATA;
-  const hasLayers = prev.sectors?.center?.highPct != null;
+  const hasLayers = prev.sectors?.center?.highPct != null && prev.sectors?.center?.humidityPct != null;
   if (!forceFetch || (hasLayers && Date.now() - prev.updatedAtMs < MIN_REFRESH_GAP_MS)) {
     return prev;
   }

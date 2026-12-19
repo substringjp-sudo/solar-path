@@ -165,7 +165,7 @@ export function genusCoverIn(genus: GenusKey, cover: number): number {
  * 항등으로 시작하고 RULER-cover 절차(짝수 자리 적합·홀수 검증)로 채운 뒤에야 기본 on 으로 갑니다.
  */
 export const FLOW_COVER_REMAP: Partial<Record<GenusKey, [number, number][]>> = {
-  ci: [[0.02, 0.16], [0.1, 0.30], [0.25, 0.46], [0.5, 0.68], [0.75, 0.86], [0.9, 0.96]],
+  ci: [[0.02, 0.08], [0.1, 0.18], [0.25, 0.32], [0.5, 0.54], [0.75, 0.78], [0.9, 0.92]],
 };
 export function flowCoverIn(genus: GenusKey, cover: number): number {
   return remapCover(FLOW_COVER_REMAP[genus], cover);

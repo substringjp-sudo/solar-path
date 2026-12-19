@@ -224,12 +224,18 @@ inline bool cirrusRaw(
   double jetDrive = std::max(dU, wSpd * 0.45);
   double shearFib = std::min(1.0, std::max(0.35, (jetDrive - 1.5) / 9.0));
 
-  Fbm2Data macroWarpU = makeFbm2Data(2, 2, 2, seed + 11, 101), macroWarpV = makeFbm2Data(2, 2, 2, seed + 13, 101);
-  Fbm2Data swirlU = makeFbm2Data(4, 2, 2, seed + 19, 101), swirlV = makeFbm2Data(4, 2, 2, seed + 23, 101);
-  double waMacro = 0.22 - 0.06 * veil;
-  double waSwirl = 0.08 - 0.025 * veil;
+  int sa, sb; intDir(shearDeg, sa, sb);
+  double sL = std::hypot((double)sa, (double)sb);
+  int ta, tb; intDir(windDeg, ta, tb);
+  double tL = std::hypot((double)ta, (double)tb);
+  double dirNorm = 1.0 / std::max(1.0, sL * 0.65);
 
-  SpectralNoise moist(std::max(1.0, tileKm / 26.0), 1, false, 0, seed + 1);
+  Fbm2Data macroWarpU = makeFbm2Data(2, 2, 2, seed + 11, 101), macroWarpV = makeFbm2Data(2, 2, 2, seed + 13, 101);
+  Fbm2Data swirlU = makeFbm2Data(3, 2, 2, seed + 19, 101), swirlV = makeFbm2Data(3, 2, 2, seed + 23, 101);
+  double waMacro = (0.068 - 0.020 * veil) * dirNorm;
+  double waSwirl = (0.014 - 0.005 * veil) * dirNorm;
+
+  SpectralNoise moist(std::max(1.0, tileKm / 28.0), 1, false, 0, seed + 1);
   const int WG = 64, WM = 63;
   std::vector<float> warpDu((size_t)WG * WG), warpDv((size_t)WG * WG), moistG((size_t)WG * WG);
   for (int gy = 0; gy < WG; gy++) {
@@ -244,29 +250,25 @@ inline bool cirrusRaw(
   }
 
   Fbm2Data cellEnv = makeFbm2Data(2, 2, 3, seed + 29, 101);
-  Fbm2Data microMottle = makeFbm2Data(5, 3, 2, seed + 31, 101);
-  int sa, sb; intDir(shearDeg, sa, sb);
-  double sL = std::hypot((double)sa, (double)sb);
-  Fbm2Data streakD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (16.0 * sL))), (int)std::max(2.0, jsRound(tileKm / (3.2 * sL))), 3, seed + 3, 131);
-  int ta, tb; intDir(windDeg, ta, tb);
-  double tL = std::hypot((double)ta, (double)tb);
-  Fbm2Data tuftD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (18.0 * tL))), (int)std::max(2.0, jsRound(tileKm / (3.6 * tL))), 3, seed + 7, 131);
-  Fbm2Data wispD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (12.0 * sL))), (int)std::max(3.0, jsRound(tileKm / (1.8 * sL))), 2, seed + 17, 131);
-  Fbm2Data ribD = makeFbm2Data((int)std::max(2.0, jsRound(tileKm / (5.5 * sL))), (int)std::max(2.0, jsRound(tileKm / (6.0 * sL))), 2, seed + 27, 131);
-  int b1a, b1b; intDir(posMod(shearDeg + 22.0, 360.0), b1a, b1b);
+  Fbm2Data microMottle = makeFbm2Data(4, 3, 2, seed + 31, 101);
+  Fbm2Data streakD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (22.0 * sL))), (int)std::max(2.0, jsRound(tileKm / (3.4 * sL))), 3, seed + 3, 131);
+  Fbm2Data tuftD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (24.0 * tL))), (int)std::max(2.0, jsRound(tileKm / (3.8 * tL))), 3, seed + 7, 131);
+  Fbm2Data wispD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (18.0 * sL))), (int)std::max(3.0, jsRound(tileKm / (2.0 * sL))), 2, seed + 17, 131);
+  Fbm2Data ribD = makeFbm2Data((int)std::max(2.0, jsRound(tileKm / (9.0 * sL))), (int)std::max(2.0, jsRound(tileKm / (9.0 * sL))), 2, seed + 27, 131);
+  int b1a, b1b; intDir(posMod(shearDeg + 14.0, 360.0), b1a, b1b);
   double b1L = std::hypot((double)b1a, (double)b1b);
-  Fbm2Data branchPosD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (10.5 * b1L))), (int)std::max(3.0, jsRound(tileKm / (2.0 * b1L))), 2, seed + 37, 131);
-  int b2a, b2b; intDir(posMod(windDeg + 340.0, 360.0), b2a, b2b);
+  Fbm2Data branchPosD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (16.0 * b1L))), (int)std::max(3.0, jsRound(tileKm / (2.3 * b1L))), 2, seed + 37, 131);
+  int b2a, b2b; intDir(posMod(windDeg + 346.0, 360.0), b2a, b2b);
   double b2L = std::hypot((double)b2a, (double)b2b);
-  Fbm2Data branchNegD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (10.5 * b2L))), (int)std::max(3.0, jsRound(tileKm / (2.0 * b2L))), 2, seed + 43, 131);
+  Fbm2Data branchNegD = makeFbm2Data((int)std::max(1.0, jsRound(tileKm / (16.0 * b2L))), (int)std::max(3.0, jsRound(tileKm / (2.3 * b2L))), 2, seed + 43, 131);
 
   auto peak = [](double val, double lo, double hi, double p) {
     return std::pow(smoothstep(lo, hi, val), p);
   };
 
-  double lamKm = std::min(15.0, std::max(3.5, (2.0 * M_PI * std::max(dU, 3.0)) / N / 1000.0));
+  double lamKm = std::min(16.0, std::max(4.5, (2.0 * M_PI * std::max(dU, 3.0)) / N / 1000.0));
   double kk = std::max(1.0, jsRound(tileKm / lamKm / sL));
-  double wA = 0.06 * (1.0 - 0.5 * veil) * smoothstep(3.0, 0.5, Ri);
+  double wA = 0.04 * (1.0 - 0.5 * veil) * smoothstep(3.0, 0.5, Ri);
   double ph = Rng(seed + 5).next() * 6.2832;
   bool needSheet = veil > 1e-4;
   bool needFilament = veil < 0.9999;
@@ -280,8 +282,8 @@ inline bool cirrusRaw(
 
       double m = bilinearPow2(moistG, WG, WM, u0, v0);
       double ce = evalFbm2(cellEnv, u, v);
-      double cellMask = smoothstep(0.16, 0.68, ce);
-      double splay = (ce - 0.5) * 0.18 + (m - 0.5) * 0.10;
+      double cellMask = smoothstep(0.14, 0.72, ce);
+      double splay = (ce - 0.5) * 0.045 + (m - 0.5) * 0.025;
 
       double mm = 0, brush = 0, streamer = 0;
       if (needSheet || (needFilament && cellMask > 0)) {
@@ -290,36 +292,36 @@ inline bool cirrusRaw(
         mm = evalFbm2(microMottle, u, v);
         double stVal = evalFbm2(streakD, suu, svv);
         double tfVal = evalFbm2(tuftD, tu, tv);
-        brush = 0.50 * tfVal + 0.50 * stVal;
-        double pStreak = peak(stVal, 0.28, 0.82, 1.35);
-        double pTuft = peak(tfVal, 0.28, 0.82, 1.35);
+        brush = 0.52 * tfVal + 0.48 * stVal;
+        double pStreak = peak(stVal, 0.22, 0.86, 1.18);
+        double pTuft = peak(tfVal, 0.22, 0.86, 1.18);
         streamer = 0.56 * pStreak + 0.44 * pTuft;
       }
 
       double filament = 0;
       if (needFilament) {
         if (cellMask > 0) {
-          double patchyMix = 0.28 * ce + 0.14 * mm + 0.58 * (0.45 * brush + 0.55 * streamer);
+          double patchyMix = 0.26 * ce + 0.14 * mm + 0.60 * (0.50 * brush + 0.50 * streamer);
           double filCell = patchyMix;
           if (shearFib > 1e-4) {
-            double suBase = sa * u + sb * v, svBase = -sb * u + sa * v + splay * 1.15;
-            double tailFrac = std::pow(std::max(0.0, 1.0 - ce), 1.45);
+            double suBase = sa * u + sb * v, svBase = -sb * u + sa * v + splay * 0.75;
+            double tailFrac = std::pow(std::max(0.0, 1.0 - ce), 1.6);
             double ribMod = evalFbm2(ribD, suBase, svBase) - 0.5;
-            double suHook = suBase - 0.15 * shearFib * tailFrac;
-            double svHook = svBase + (0.20 * tailFrac + 0.10 * ribMod) * shearFib;
-            double b1u = b1a * u + b1b * v, b1v = -b1b * u + b1a * v + splay * 1.30 + 0.14 * shearFib * tailFrac;
-            double b2u = b2a * u + b2b * v, b2v = -b2b * u + b2a * v - splay * 1.25 - 0.12 * shearFib * tailFrac;
-            double pMain = peak(evalFbm2(wispD, suHook, svHook), 0.30, 0.80, 1.45);
-            double pPos = peak(evalFbm2(branchPosD, b1u, b1v), 0.32, 0.82, 1.50);
-            double pNeg = peak(evalFbm2(branchNegD, b2u, b2v), 0.32, 0.82, 1.50);
-            double ribEnv = 0.72 + 0.28 * smoothstep(0.25, 0.75, ribMod + 0.5);
-            double branchPlume = std::max({pMain, 0.88 * pPos * ribEnv, 0.85 * pNeg * ribEnv});
-            double feathery = (0.22 + 0.78 * (0.58 * streamer + 0.42 * brush)) * (0.38 * pMain + 0.44 * branchPlume + 0.18 * (0.5 * pPos + 0.5 * pNeg));
+            double suHook = suBase - 0.045 * shearFib * tailFrac;
+            double svHook = svBase + (0.055 * tailFrac + 0.024 * ribMod) * shearFib;
+            double b1u = b1a * u + b1b * v, b1v = -b1b * u + b1a * v + splay * 0.65 + 0.040 * shearFib * tailFrac;
+            double b2u = b2a * u + b2b * v, b2v = -b2b * u + b2a * v - splay * 0.65 - 0.036 * shearFib * tailFrac;
+            double pMain = peak(evalFbm2(wispD, suHook, svHook), 0.22, 0.86, 1.22);
+            double pPos = peak(evalFbm2(branchPosD, b1u, b1v), 0.24, 0.88, 1.25);
+            double pNeg = peak(evalFbm2(branchNegD, b2u, b2v), 0.24, 0.88, 1.25);
+            double ribEnv = 0.80 + 0.20 * smoothstep(0.25, 0.75, ribMod + 0.5);
+            double branchPlume = std::max({pMain, 0.86 * pPos * ribEnv, 0.84 * pNeg * ribEnv});
+            double feathery = (0.28 + 0.72 * (0.54 * streamer + 0.46 * brush)) * (0.42 * pMain + 0.40 * branchPlume + 0.18 * (0.5 * pPos + 0.5 * pNeg));
             filCell += (feathery - patchyMix) * shearFib;
           }
-          filament = cellMask * filCell + (1.0 - cellMask) * (0.16 * m + 0.12 * streamer);
+          filament = cellMask * filCell + (1.0 - cellMask) * (0.18 * m + 0.10 * streamer);
         } else {
-          filament = 0.16 * m + 0.10 * ce;
+          filament = 0.18 * m + 0.08 * ce;
         }
       }
 

@@ -18,10 +18,11 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z);
   vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w);
   float d0 = length(k0), d1 = length(k1), d2 = length(k2), d3 = length(k3);
-  vec2 w0 = (inLayer.x > 0.5 && !lane0Wave && uGenusOn.x > 0.5) ? warpWeatherUv(pKm, k0, d0, invTileKm, footM) : vec2(0.0);
-  vec2 w1 = (inLayer.y > 0.5 && uGenusOn.y > 0.5) ? warpWeatherUv(pKm, k1, d1, invTileKm, footM) : vec2(0.0);
-  vec2 w2 = (inLayer.z > 0.5 && uGenusOn.z > 0.5) ? warpWeatherUv(pKm, k2, d2, invTileKm, footM) : vec2(0.0);
-  vec2 w3 = (inLayer.w > 0.5 && uGenusOn.w > 0.5) ? warpWeatherUv(pKm, k3, d3, invTileKm, footM) : vec2(0.0);
+  mediump vec4 iceWarpKeep = vec4(1.0) - 0.88 * smoothstep(vec4(0.45), vec4(0.85), uIceFrac);
+  vec2 w0 = (inLayer.x > 0.5 && !lane0Wave && uGenusOn.x > 0.5) ? warpWeatherUv(pKm, k0, d0, invTileKm, footM) * iceWarpKeep.x : vec2(0.0);
+  vec2 w1 = (inLayer.y > 0.5 && uGenusOn.y > 0.5) ? warpWeatherUv(pKm, k1, d1, invTileKm, footM) * iceWarpKeep.y : vec2(0.0);
+  vec2 w2 = (inLayer.z > 0.5 && uGenusOn.z > 0.5) ? warpWeatherUv(pKm, k2, d2, invTileKm, footM) * iceWarpKeep.z : vec2(0.0);
+  vec2 w3 = (inLayer.w > 0.5 && uGenusOn.w > 0.5) ? warpWeatherUv(pKm, k3, d3, invTileKm, footM) * iceWarpKeep.w : vec2(0.0);
   vec2 u0 = baseUv + vec2(uDriftU.x, uDriftV.x) + w0;
   vec2 u1 = baseUv + vec2(uDriftU.y, uDriftV.y) + w1;
   vec2 u2 = baseUv + vec2(uDriftU.z, uDriftV.z) + w2;
@@ -243,7 +244,10 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   }
 
   mediump vec4 covPow = pow(max(cov, vec4(1e-4)), uDensPow);
-  mediump vec4 gSd = (cov - (vec4(1.0) - gHs)) * max(uGenusEdge, vec4(1.0));
+  mediump vec4 iceSoftW = smoothstep(vec4(0.45), vec4(0.85), uIceFrac);
+  mediump vec4 gSdWater = (cov - (vec4(1.0) - gHs)) * max(uGenusEdge, vec4(1.0));
+  mediump vec4 gSdIce = cov * gHs * clamp(uGenusEdge, vec4(0.35), vec4(1.2));
+  mediump vec4 gSd = mix(gSdWater, gSdIce, iceSoftW);
   mediump vec4 gDens = clamp(gSd, vec4(0.0), vec4(1.0)) * covPow * smoothstep(vec4(0.0), vec4(2.0 / 255.0), cov);
   // 투명도 다양화 (genusThin + genusTauVar)
   if (detailed && dot(uThin, inLayer) > 0.001) {
@@ -315,13 +319,14 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     mediump vec4 dw = rawDens / max(rawSum, 1e-4);
     mediump float wispW = clamp(dot(uWisp, dw), 0.0, 1.0);
     mediump float highDeckW = smoothstep(5200.0, 8200.0, heightM);
+    mediump float iceMix = smoothstep(0.45, 0.85, dot(uIceFrac, dw));
 
     vec3 shapePos = posEcef * uShapeRepeat + uShapeOffset;
     mediump float sMain = texture(tShape, shapePos).r;
     mediump float shapeZero = clamp(0.5 + (sMain - 0.7906) / 0.314, 0.0, 1.0);
     mediump vec4 shapeN = vec4(shapeZero);
 
-    // 권운/상층 바람결 실타래 (uWisp > 0)
+    // 권운/상층 바람결 실타래 (uWisp > 0; 빙정 고층운은 리지 대신 부드러운 실크 톤·낮은 굽힘 적용)
     if (wispW > 0.02) {
       vec2 dirV = dw.x * vec2(sin(uGrainDir.x), cos(uGrainDir.x))
                 + dw.y * vec2(sin(uGrainDir.y), cos(uGrainDir.y))
@@ -333,11 +338,13 @@ export const RAYMARCH_PART_2 = /* glsl */ `
       float gC = dot(planeM, wn);
       mediump float hfAct = dot(hf, dw);
       float bend = clamp((texture(tShape, vec3(gA * 0.22, hfAct * 1650.0 + 37.0, gC * 0.22) * uShapeRepeat + uShapeOffset).r - 0.7906) / 0.157, -1.0, 1.0);
-      float cw = gC + bend * (620.0 + 520.0 * highDeckW);
+      float cw = gC + bend * mix(620.0 + 520.0 * highDeckW, 210.0, iceMix);
       float sW1 = clamp((texture(tShape, vec3(gA / (6.0 + 5.0 * highDeckW), hfAct * 1850.0, cw) * uShapeRepeat * 2.8 + uShapeOffset).r - 0.7906) / 0.157, -1.0, 1.0);
       mediump float rBase = clamp(1.0 - abs(sW1), 0.0, 1.0);
       mediump float ridge = pow(max(rBase, 1e-4), 1.42) * step(1e-4, rBase);
-      shapeN = mix(shapeN, vec4(clamp(0.68 * ridge + 0.32 * shapeZero, 0.0, 1.0)), clamp(uWisp, vec4(0.0), vec4(1.0)));
+      mediump float silky = 0.28 + 0.72 * smoothstep(-0.70, 0.80, sW1);
+      mediump float wispTex = mix(ridge, silky, iceMix);
+      shapeN = mix(shapeN, vec4(clamp(0.68 * wispTex + 0.32 * shapeZero, 0.0, 1.0)), clamp(uWisp, vec4(0.0), vec4(1.0)));
     }
 
     // 평균 보존 침식 (cloudFlowShader.ts S7 일치 — 강제 최소값 없음)
@@ -348,11 +355,11 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     mediump vec4 erodeAmt = uErode * erodeFade;
     mediump vec4 carved = rawDens * clamp(vec4(1.0) + erodeAmt * (2.0 * shapeN - 1.0), vec4(0.0), vec4(2.0));
 
-    // 조건부 카빙: 고체 구름 내부(rawSum > 0.78)는 건드리지 않고, 구름·구멍 경계(rimMask)에만 3D 너덜 카빙 자동 적용 (고층 빙정은 반투명 베일 유지를 위해 강제 카빙 감쇠)
+    // 조건부 카빙: 고체 구름 내부(rawSum > 0.78)는 건드리지 않고, 구름·구멍 경계(rimMask)에만 3D 너덜 카빙 자동 적용 (고층 빙정은 반투명 실타래 유지를 위해 하드 컷아웃 카빙 제거)
     mediump float rimMask = smoothstep(0.01, 0.14, rawSum) * (1.0 - smoothstep(0.32, 0.78, rawSum));
     mediump float carveFade = max(highDeckW, max(1.0 - smoothstep(4500.0, 22000.0, footM), 0.44 * exp(-max(footM - 2200.0, 0.0) / 14000.0)));
-    mediump float iceCarveDamp = 1.0 - 0.72 * smoothstep(0.45, 0.85, dot(uIceFrac, dw));
-    mediump vec4 carveAmt = max(uCarve, vec4(max(0.32 * highDeckW, 0.34 * rimMask) * iceCarveDamp)) * carveFade;
+    mediump float iceCarveKeep = 1.0 - iceMix;
+    mediump vec4 carveAmt = max(uCarve, vec4(max(0.32 * highDeckW, 0.34 * rimMask))) * carveFade * iceCarveKeep;
     if (dot(carveAmt, dw) > 0.01) {
       mediump float hfAct = dot(hf, dw);
       mediump float vertEdge = smoothstep(0.38, 0.0, hfAct) * 0.98 + smoothstep(0.34, 0.98, hfAct) * 1.15;
@@ -493,7 +500,9 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   }
 
   mediump vec4 covPow = pow(max(cov, vec4(1e-4)), uDensPow);
-  mediump vec4 gDens = clamp((cov - (vec4(1.0) - gHs)) * max(uGenusEdge, vec4(1.0)), vec4(0.0), vec4(1.0)) * covPow * smoothstep(vec4(0.0), vec4(2.0 / 255.0), cov);
+  mediump vec4 iceSoftSun = smoothstep(vec4(0.45), vec4(0.85), uIceFrac);
+  mediump vec4 gSdSun = mix((cov - (vec4(1.0) - gHs)) * max(uGenusEdge, vec4(1.0)), cov * gHs * clamp(uGenusEdge, vec4(0.35), vec4(1.2)), iceSoftSun);
+  mediump vec4 gDens = clamp(gSdSun, vec4(0.0), vec4(1.0)) * covPow * smoothstep(vec4(0.0), vec4(2.0 / 255.0), cov);
   mediump vec4 vBox = smoothstep(vec4(0.0), vec4(0.18), hf) * (1.0 - smoothstep(vec4(0.68), vec4(1.0), hf));
   mediump vec4 rawDens = mix(covPow * step(vec4(1e-4), cov) * vBox, gDens, uGenusOn) * inLayer;
 

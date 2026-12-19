@@ -136,11 +136,12 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
   const veilCover = clamp((cover - 0.25) / 0.55, 0, 1);
   const dniThin = dniKnown ? clamp(1 - Math.max(0, i.tauDni as number) / 0.35, 0, 1) : 0;
   const thinFactor = 1 - 0.55 * veilCover * dniThin;
-  // 반투명 고층 권운(실제 연직 τ ≈ 0.12~0.40)의 하늘색 비침을 살리기 위해 기본 소광을 낮추고,
-  // 직달일사 감쇠(tauDni)가 실제로 클 때만 두꺼운 권층운 베일(tauDensity)로 자연스럽게 올립니다.
-  const baseDensity = (0.0016 + 0.0014 * flowVeil + 0.0008 * windFeather * (1 - 0.6 * flowVeil)) * (800 / refThick) * thinFactor;
-  const tauDensity = tauDni != null && tauDni > 0.05
-    ? ((tauDni * highShare) / 57) * (1000 / (i.thicknessM ?? 1000))
+  // 반투명 고층 권운(실제 연직 τ ≈ 0.06~0.22)의 하늘색 비침을 살리기 위해 기본 소광을 현실 권운 수준으로 낮추고,
+  // 직달일사 감쇠(tauDni)가 실제로 뚜렷할 때(>0.30)만 두꺼운 권층운 베일(tauDensity)로 부드럽게 올립니다.
+  const baseDensity = (0.00052 + 0.00058 * flowVeil + 0.00022 * windFeather * (1 - 0.6 * flowVeil)) * (800 / refThick) * thinFactor;
+  const tauEffective = tauDni != null && tauDni > 0.30 ? (tauDni - 0.30) * 0.62 + 0.08 : 0;
+  const tauDensity = tauEffective > 0
+    ? ((tauEffective * highShare) / 57) * (1000 / (i.thicknessM ?? 1000))
     : 0;
   const densityScale = Math.round(Math.min(DNI_VEIL_MAX_DENSITY, Math.max(baseDensity, tauDensity)) * 1e4) / 1e4;
 
@@ -150,18 +151,18 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
     flowMode: 1,
     flowTop: q1(1.0 + 1.4 * flowVeil),
     flowDPow: q1(1.6 - 0.65 * flowVeil),
-    // densPow >= 0.95 & flowEdge ~ 1.0~1.2 로 얇은 베일 영역이 1.0 흰색으로 포화되지 않고 반투명 그라데이션을 유지
-    densPow: q2(1.15 - 0.20 * flowVeil),
-    flowEdge: q1(1.0 + 0.2 * flowVeil),
-    flowTilt: q1(1.0 + 1.1 * windFeather - 0.5 * flowVeil),
-    flowErode: q2(0.38 + 0.12 * windFeather - 0.14 * flowVeil),
-    flowCarve: q2(0.22 + 0.14 * windFeather - 0.14 * flowVeil),
-    flowGrain: q1(3.8 + 3.2 * windFeather),
-    flowWisp: q2(Math.min(0.96, 0.78 + 0.18 * windFeather - 0.16 * flowVeil)),
-    // tauVar 기본값(1.6 → 최대 6.3× 피크 증폭) 대신 완만한 0.40~0.55 로 중심 가닥과 반투명 주변 베일 대비만 살림
-    thin: q2(0.68 - 0.16 * flowVeil),
-    tauVar: q2(0.55 - 0.15 * flowVeil),
-    ao: q1(1.2 * flowVeil),
+    // densPow 1.25~1.45 & flowEdge 0.55~0.75 로 얇은 빙정 가장자리가 칼같이 끊기지 않고 파란 하늘이 비치는 반투명 그라데이션 유지
+    densPow: q2(1.45 - 0.20 * flowVeil),
+    flowEdge: q2(0.55 + 0.20 * flowVeil),
+    flowTilt: q1(0.6 + 0.7 * windFeather - 0.30 * flowVeil),
+    flowErode: q2(0.22 + 0.08 * windFeather - 0.08 * flowVeil),
+    flowCarve: 0,
+    flowGrain: q1(3.6 + 2.4 * windFeather),
+    flowWisp: q2(Math.min(0.92, 0.68 + 0.16 * windFeather - 0.14 * flowVeil)),
+    thin: q2(0.80 - 0.12 * flowVeil),
+    tauVar: q2(0.40 - 0.10 * flowVeil),
+    // 상층 빙정 구름은 광학적으로 얇아 어두운 회색 밑면 차폐(ao)를 최소화
+    ao: q1(0.15 * flowVeil),
     densityScale,
   };
 }
