@@ -13,7 +13,7 @@ import { findPresetTerrain } from '../../utils/terrain/presetTerrains';
 import { isCurrentTerrainModel } from '../../utils/terrain/terrainPick';
 import { weatherCacheKey, sameBucket, shouldSkipWeatherDownload, canaryPrint } from '../../utils/cache/cachePolicy';
 import { hapticError } from '../../utils/ui/haptics';
-import { backgroundWorkLabel } from '../../utils/perf/loadingProgress';
+import { backgroundWorkInfo } from '../../utils/perf/loadingProgress';
 import { useAppLoadingProgress } from '../../hooks/useAppLoadingProgress';
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { sunPosition } from '../../utils/astronomy/solarPosition';
@@ -221,19 +221,21 @@ export function useSkyData(c: C1) {
   const [, setIsForceRefreshing] = useState(false);
   const [, setWeatherRefreshError] = useState<string | null>(null);
   const loading = useAppLoadingProgress(isWeatherLoading);
-  const bgWorkText =
+  const bgWork =
     !weatherError && loading.startupDone && !!loading.vol.summary
-      ? backgroundWorkLabel(loading.vol, isWeatherLoading, language)
+      ? backgroundWorkInfo(loading.vol, isWeatherLoading, language)
       : null;
+  const bgWorkText = bgWork ? (bgWork.detail ? `${bgWork.label} ${bgWork.detail}` : bgWork.label) : null;
+  const hasBgWork = bgWork != null;
   const [showBgPill, setShowBgPill] = useState(false);
   useEffect(() => {
-    if (!bgWorkText) {
+    if (!hasBgWork) {
       setShowBgPill(false);
       return;
     }
     const id = setTimeout(() => setShowBgPill(true), 300);
     return () => clearTimeout(id);
-  }, [bgWorkText]);
+  }, [hasBgWork]);
 
   const simObj = useMemo(() => ({
     terrain: terrainData,
@@ -446,6 +448,6 @@ export function useSkyData(c: C1) {
   }, [latitude, longitude, currentDateStr, weatherCacheList, addWeatherCache, language, pathData.length]);
 
 
-  return { sunPos, sunAltitude, sunAzimuth, moonPos, moonAltitude, moonAzimuth, matchedWeatherCache, initialWeather, pathData, setPathData, isWeatherLoading, setIsWeatherLoading, weatherError, setWeatherError, setIsForceRefreshing, setWeatherRefreshError, loading, bgWorkText, showBgPill, setShowBgPill, simObj, tz, isSliding, setIsSliding, isDateSlidingRef, isTimeSlidingRef, updateSlidingState, weatherDebounceTimerRef, weatherAbortControllerRef, currentTimeRef, sandboxShootMode, setSandboxShootMode, isAstroMode, skippedAstroDateRef, prevIsAstroRef, usingFallbackSky, fallbackRetryRef, loadWeather };
+  return { sunPos, sunAltitude, sunAzimuth, moonPos, moonAltitude, moonAzimuth, matchedWeatherCache, initialWeather, pathData, setPathData, isWeatherLoading, setIsWeatherLoading, weatherError, setWeatherError, setIsForceRefreshing, setWeatherRefreshError, loading, bgWork, bgWorkText, showBgPill, setShowBgPill, simObj, tz, isSliding, setIsSliding, isDateSlidingRef, isTimeSlidingRef, updateSlidingState, weatherDebounceTimerRef, weatherAbortControllerRef, currentTimeRef, sandboxShootMode, setSandboxShootMode, isAstroMode, skippedAstroDateRef, prevIsAstroRef, usingFallbackSky, fallbackRetryRef, loadWeather };
 }
 export type C2 = C1 & ReturnType<typeof useSkyData>;

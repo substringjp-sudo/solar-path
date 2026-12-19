@@ -30,6 +30,7 @@ import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
 import { useSatelliteBridgePrefetch } from './SatelliteBridge';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
 import { clearBuildingsForLocationJump, clearFarLightsIfStale } from './skySurfaceUniforms';
+import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import type { C4 } from './skyScene3DContext';
 
 export function useSky3D4(c: C4) {
@@ -133,6 +134,7 @@ export function useSky3D4(c: C4) {
     demLoadingKeyRef.current = key;
     const renderer = rendererRef.current;
     if (!renderer) { demLoadingKeyRef.current = null; return; }
+    setVolumetricStatus({ demBaking: true });
     try {
       const tDemTotal = perfStart('Location', `loadDemForRef(${key})`);
       watchJsStall('LocationChange', 8000);
@@ -225,7 +227,10 @@ export function useSky3D4(c: C4) {
         }, waitMs);
       }
     } finally {
-      if (demLoadingKeyRef.current === key) demLoadingKeyRef.current = null;
+      if (demLoadingKeyRef.current === key) {
+        demLoadingKeyRef.current = null;
+        setVolumetricStatus({ demBaking: false });
+      }
     }
   };
 
@@ -437,16 +442,23 @@ export function useSky3D4(c: C4) {
     buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
     const bldTimer = setTimeout(() => {
       if (controller.signal.aborted) return;
+      setVolumetricStatus({ buildingBaking: { done: 0, total: 0 } });
       const tBld = perfStart('Location', `fetchNearbyBuildings(${key})`);
       fetchNearbyBuildings(bldLat, bldLng, {
         radiusM: BUILDING_RADIUS_M,
         signal: controller.signal,
-        onProgress: (p) => { if (!controller.signal.aborted) buildingProgressRef.current = { phase: 'loading', done: p.done, total: p.total }; },
+        onProgress: (p) => {
+          if (!controller.signal.aborted) {
+            buildingProgressRef.current = { phase: 'loading', done: p.done, total: p.total };
+            setVolumetricStatus({ buildingBaking: { done: p.done, total: p.total } });
+          }
+        },
       })
         .then((meshData) => {
           if (controller.signal.aborted || !buildingFieldRef.current) return;
           perfEnd(tBld, meshData ? `${meshData.buildingCount} blds, ${meshData.vertexCount} verts` : '0 blds');
           buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+          setVolumetricStatus({ buildingBaking: null });
           buildingLoadedKeyRef.current = key;
           bldCenterRef.current = { lat: bldLat, lng: bldLng };
           buildingRetryCountRef.current = 0;
@@ -477,6 +489,7 @@ export function useSky3D4(c: C4) {
           if (controller.signal.aborted) return;
           if (__DEV__) console.warn('[Buildings] 주변 건물 데이터를 못 받았습니다.', e);
           buildingProgressRef.current = { phase: 'retry', done: 0, total: 0 };
+          setVolumetricStatus({ buildingBaking: null });
           const n = buildingRetryCountRef.current;
           buildingRetryCountRef.current = n + 1;
           const waitMs = Math.min(30_000, 3000 * 2 ** n);
@@ -488,7 +501,7 @@ export function useSky3D4(c: C4) {
         });
     }, 900);
 
-    return () => { clearTimeout(bldTimer); controller.abort(); };
+    return () => { clearTimeout(bldTimer); controller.abort(); setVolumetricStatus({ buildingBaking: null }); };
   }, [bldLat, bldLng, bldEnabled, requestRender, buildingSyncTick, buildingRetryTick]);
 
   useEffect(() => {

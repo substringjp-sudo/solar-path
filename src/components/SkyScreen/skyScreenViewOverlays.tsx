@@ -11,6 +11,7 @@ import { moonSemidiameterDeg } from '../../utils/astronomy/moonPosition';
 import { t, L3 } from '../../utils/ui/i18n';
 import { color, color as DARK } from '../../theme/tokens';
 import { PressScale, OverlayButton, Reveal, DotProgressBar, DotSpinner } from '../ui';
+import { ChamferBorder } from '../glass/ChamferBorder';
 
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
@@ -145,7 +146,7 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
 }
 
 export function SkyStatusBanners({ k }: { k: C9 }) {
-  const { isCameraOverlayActive, isDevPanelOpen, setDevPanelOpen, weatherError, isWeatherLoading, usingFallbackSky, language, loading, showBgPill, bgWorkText, loadWeather } = k;
+  const { isCameraOverlayActive, isDevPanelOpen, setDevPanelOpen, weatherError, isWeatherLoading, usingFallbackSky, language, loading, showBgPill, bgWork, loadWeather } = k;
   return (
     <>
           {/* 개발자 튜닝 패널이 켜졌을 때만 닫기 버튼 표시 (지도·레이어 버튼은 AppHeader 상단 줄로 통합) */}
@@ -188,12 +189,30 @@ export function SkyStatusBanners({ k }: { k: C9 }) {
             </View>
           )}
 
-          {/* 백그라운드 작업 표시 pill (Option A): 300ms 이상 이어지는 후속 계산(날씨/구름/프리워밍/우주 지도)을 조용히 알림 */}
-          {!isCameraOverlayActive && showBgPill && bgWorkText && (
+          {/* 백그라운드 캐시 굽기·후속 계산 프로그레스 카드: 300ms 이상 이어지는 작업을 진행률 바와 함께 표시 */}
+          {!isCameraOverlayActive && showBgPill && bgWork && (
             <View style={overlayStyles.bgStatusPillWrap} pointerEvents="none">
               <View style={overlayStyles.bgStatusPill}>
-                <DotSpinner size={13} color={color.text} />
-                <Text style={overlayStyles.bgStatusText} numberOfLines={1}>{bgWorkText}</Text>
+                <ChamferBorder strokeWidth={2} color={color.borderStrong} fill={color.overlay} />
+                <View style={overlayStyles.bgStatusHeader}>
+                  {bgWork.progress == null && <DotSpinner size={12} color={color.text} />}
+                  <Text style={overlayStyles.bgStatusText} numberOfLines={1}>{bgWork.label}</Text>
+                  {bgWork.detail && (
+                    <Text style={overlayStyles.bgStatusDetail} numberOfLines={1}>{bgWork.detail}</Text>
+                  )}
+                </View>
+                {bgWork.progress != null && (
+                  <View style={overlayStyles.bgStatusBarWrap}>
+                    <DotProgressBar
+                      progress={bgWork.progress}
+                      fillColor={color.success}
+                      trackColor="rgba(148, 163, 184, 0.28)"
+                      dotSize={3}
+                      gap={2}
+                      rows={1}
+                    />
+                  </View>
+                )}
               </View>
             </View>
           )}

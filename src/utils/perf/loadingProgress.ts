@@ -114,24 +114,86 @@ export function loadingStageLabel(stage: LoadingStage, language: Language, pre?:
   }
 }
 
-export function backgroundWorkLabel(vol: VolumetricStatus, weatherLoading: boolean, language: Language): string | null {
+export interface BackgroundWorkInfo {
+  label: string;
+  /** 0..1 정량 진행률. 단계 수를 미리 알 수 없는 작업은 null */
+  progress: number | null;
+  /** 우측 카운트·퍼센트 요약 (예: "3/19 · 16%") */
+  detail: string | null;
+}
+
+export function backgroundWorkInfo(
+  vol: VolumetricStatus,
+  weatherLoading: boolean,
+  language: Language,
+): BackgroundWorkInfo | null {
   if (weatherLoading) {
-    return L3(language, '날씨 불러오는 중…', 'Fetching weather…', '天気を取得中…');
+    const p = typeof vol.weatherProgress === 'number' && vol.weatherProgress > 0
+      ? Math.max(0, Math.min(1, vol.weatherProgress))
+      : null;
+    return {
+      label: L3(language, '날씨 불러오는 중', 'Fetching weather', '天気を取得中'),
+      progress: p,
+      detail: p != null ? `${Math.round(p * 100)}%` : null,
+    };
   }
   if (vol.buildingScene) {
-    return L3(language, '구름 계산 중…', 'Computing clouds…', '雲を計算中…');
+    const p = typeof vol.sceneProgress === 'number'
+      ? Math.max(0, Math.min(1, vol.sceneProgress))
+      : null;
+    return {
+      label: L3(language, '구름 장면 굽는 중', 'Baking cloud scene', '雲シーンをベイク中'),
+      progress: p,
+      detail: p != null ? `${Math.round(p * 100)}%` : null,
+    };
   }
   const pre = vol.prewarm;
   if (pre && pre.active && pre.total > 0 && pre.done < pre.total) {
-    return L3(language, `주변 시간 준비 중 ${pre.done}/${pre.total}`, `Preparing hours ${pre.done}/${pre.total}`, `前後を準備中 ${pre.done}/${pre.total}`);
+    const frac = Math.max(0, Math.min(1, (pre.done + (pre.bucketProgress ?? 0)) / pre.total));
+    return {
+      label: L3(language, '하늘 캐시 굽는 중', 'Baking sky cache', '空キャッシュ作成中'),
+      progress: frac,
+      detail: `${pre.done}/${pre.total} · ${Math.round(frac * 100)}%`,
+    };
+  }
+  const bld = vol.buildingBaking;
+  if (bld) {
+    const hasTotal = bld.total > 0;
+    const frac = hasTotal ? Math.max(0, Math.min(1, bld.done / bld.total)) : null;
+    return {
+      label: L3(language, '주변 건물 캐시 굽는 중', 'Baking local buildings', '周辺建物をキャッシュ中'),
+      progress: frac,
+      detail: frac != null ? `${bld.done}/${bld.total} · ${Math.round(frac * 100)}%` : null,
+    };
+  }
+  if (vol.demBaking) {
+    return {
+      label: L3(language, '지형 캐시 굽는 중…', 'Baking terrain cache…', '地形キャッシュを作成中…'),
+      progress: null,
+      detail: null,
+    };
   }
   if (vol.farLightsLoading) {
-    return L3(language, '야간 불빛 불러오는 중…', 'Loading night lights…', '夜景ライトを読み込み中…');
+    return {
+      label: L3(language, '야간 불빛 캐시 준비 중…', 'Loading night lights…', '夜景ライトを読み込み中…'),
+      progress: null,
+      detail: null,
+    };
   }
   if (vol.globePrewarming) {
-    return L3(language, '우주 지도 준비 중…', 'Preparing globe…', '宇宙地図を準備中…');
+    return {
+      label: L3(language, '우주 지도 캐시 준비 중…', 'Preparing globe cache…', '宇宙地図キャッシュ準備中…'),
+      progress: null,
+      detail: null,
+    };
   }
   return null;
+}
+
+export function backgroundWorkLabel(vol: VolumetricStatus, weatherLoading: boolean, language: Language): string | null {
+  const info = backgroundWorkInfo(vol, weatherLoading, language);
+  if (!info) return null;
+  return info.detail ? `${info.label} ${info.detail}` : info.label;
 }
 
 /**

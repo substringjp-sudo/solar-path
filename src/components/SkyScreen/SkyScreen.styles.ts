@@ -84,14 +84,23 @@ export const overlayStyles = StyleSheet.create({
     zIndex: LAYER.hud + 4,
   },
   bgStatusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: color.overlay,
+    minWidth: 196,
+    maxWidth: 268,
+    backgroundColor: 'transparent',
     borderRadius: 0,
     borderWidth: 0,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    gap: 5,
+  },
+  bgStatusHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  bgStatusBarWrap: {
+    width: '100%',
   },
   bgStatusSpinner: {
     transform: [{ scale: 0.65 }],
@@ -101,6 +110,13 @@ export const overlayStyles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: color.text,
+    flexShrink: 1,
+  },
+  bgStatusDetail: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: color.success,
+    fontVariant: ['tabular-nums'],
   },
   progressTrack: {
     height: 4,

@@ -19,7 +19,7 @@ import { RING } from '../../theme/glassTokens';
 type Lang = 'ko' | 'en' | 'ja';
 
 /** 안내 장 수 */
-export const GUIDE_STEPS = 3;
+export const GUIDE_STEPS = 4;
 
 export interface OnboardingProps {
   visible: boolean;
@@ -45,6 +45,10 @@ const stepsOf = (lang: Lang): Step[] => [
   {
     title: L3(lang, '상황별 촬영 모드 추천', 'Context-aware shoot suggestions', '状況別の撮影モード提案'),
     sub: L3(lang, '맑은 밤에는 별 장노출 모드를 제안합니다.', 'On clear nights, it suggests star long exposure.', '晴れた夜には星の長時間露光を提案します。'),
+  },
+  {
+    title: L3(lang, '첫 방문 지역은 미리 구워 저장합니다', 'First visits pre-bake local sky caches', '初訪問の地域は事前ベイクして保存'),
+    sub: L3(lang, '한 번 저장해 두면 다음부터는 훨씬 빠르게 열립니다.', 'Once baked and saved, future visits open much faster.', '一度保存しておくと次回から素早く開きます。'),
   },
 ];
 
@@ -135,6 +139,35 @@ export const Onboarding: React.FC<OnboardingProps> = ({ visible, language, goodO
                   <Text style={styles.text}>{steps[2].sub}</Text>
                 </>
               )}
+
+              {step === 3 && (
+                <>
+                  <View style={styles.example}>
+                    <View style={styles.bakeRow}>
+                      <Text style={styles.bakeLabel}>
+                        {L3(language, '지형 · 건물 · 시간대별 하늘 캐시 생성', 'Baking terrain · buildings · hourly sky', '地形・建物・時間帯別の空キャッシュ作成')}
+                      </Text>
+                      <Text style={styles.bakePct}>68%</Text>
+                    </View>
+                    <View style={styles.bakeDots}>
+                      {Array.from({ length: 16 }, (_, i) => (
+                        <View key={i} style={[styles.bakeDot, i < 11 && styles.bakeDotOn]} />
+                      ))}
+                    </View>
+                    <Text style={styles.exampleSub}>
+                      {L3(language, '상단 진행 바에서 준비 상태를 실시간으로 확인할 수 있어요.', 'Track progress live in the top progress bar.', '上部のプログレスバーで進行状況をリアルタイム確認できます。')}
+                    </Text>
+                  </View>
+                  <Text style={styles.text}>
+                    {L3(
+                      language,
+                      '앱 첫 실행이나 처음 방문하는 지역에서는 위치·날씨 정보 외에도 나중에 빠르게 볼 수 있도록 지형·건물·시간대별 구름 데이터를 미리 구워서 저장합니다. 이 과정 때문에 첫 방문에는 시간이 다소 걸릴 수 있으며, 완료 후에는 같은 지역이 훨씬 빠르게 열립니다.',
+                      'On first launch or when visiting a new area for the first time, ForeScape pre-bakes and saves terrain, buildings, and hourly cloud data in addition to location and weather. This makes the first visit take a bit longer, but future visits load much faster.',
+                      '初回起動や初めて訪れる地域では、位置・天気情報に加えて次回以降を高速化するための地形・建物・時間帯別の雲データを事前にベイクして保存します。そのため初回は少し時間がかかりますが、保存後は素早く開きます。',
+                    )}
+                  </Text>
+                </>
+              )}
             </View>
 
             {!last && (
@@ -200,6 +233,12 @@ const styles = StyleSheet.create({
   shootHint: { fontSize: 12, color: DARK.textDim },
   shootBtn: { minHeight: 36, paddingHorizontal: 18, borderRadius: radius.sm, backgroundColor: DARK.accent, alignItems: 'center', justifyContent: 'center' },
   shootBtnText: { fontSize: 14, fontWeight: '800', color: DARK.onAccent },
+  bakeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  bakeLabel: { fontSize: 12, fontWeight: '700', color: DARK.text, flex: 1 },
+  bakePct: { fontFamily: mono, fontSize: 12, fontWeight: '700', color: DARK.success },
+  bakeDots: { flexDirection: 'row', gap: 3, marginVertical: 4 },
+  bakeDot: { flex: 1, height: 6, backgroundColor: DARK.border },
+  bakeDotOn: { backgroundColor: DARK.success },
   nextBox: { gap: 6 },
   nextLabel: { fontFamily: mono, fontSize: 9, letterSpacing: 1, color: DARK.textDim },
   nextGrid: { flexDirection: 'row', gap: 8 },

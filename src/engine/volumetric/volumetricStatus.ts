@@ -38,9 +38,13 @@ export interface VolumetricStatus {
   globePrewarming?: boolean;
   /** 백그라운드 야간 원거리 불빛 타일 로딩 중 여부 */
   farLightsLoading?: boolean;
+  /** 첫 방문 지역 지형(DEM · 수역 마스크) 캐시 생성 중 여부 */
+  demBaking?: boolean;
+  /** 첫 방문 지역 건물 캐시 생성 진행률 */
+  buildingBaking?: { done: number; total: number } | null;
 }
 
-let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false, globePrewarming: false, farLightsLoading: false };
+let status: VolumetricStatus = { phase: 'off', sinceMs: 0, error: null, summary: null, prewarm: null, buildingScene: false, sceneProgress: 0, weatherProgress: 0, prewarmDone: false, globePrewarming: false, farLightsLoading: false, demBaking: false, buildingBaking: null };
 const listeners = new Set<(s: VolumetricStatus) => void>();
 
 export function getVolumetricStatus(): VolumetricStatus {
@@ -58,6 +62,12 @@ export function setVolumetricStatus(patch: Partial<VolumetricStatus>): void {
       next.prewarm.total === status.prewarm.total &&
       (next.prewarm.bucketProgress ?? 0) === (status.prewarm.bucketProgress ?? 0) &&
       (next.prewarm.readyMs?.length ?? 0) === (status.prewarm.readyMs?.length ?? 0));
+  const sameBuilding =
+    next.buildingBaking === status.buildingBaking ||
+    (next.buildingBaking != null &&
+      status.buildingBaking != null &&
+      next.buildingBaking.done === status.buildingBaking.done &&
+      next.buildingBaking.total === status.buildingBaking.total);
   if (
     next.phase === status.phase &&
     next.error === status.error &&
@@ -69,6 +79,8 @@ export function setVolumetricStatus(patch: Partial<VolumetricStatus>): void {
     next.prewarmDone === status.prewarmDone &&
     next.globePrewarming === status.globePrewarming &&
     next.farLightsLoading === status.farLightsLoading &&
+    next.demBaking === status.demBaking &&
+    sameBuilding &&
     samePrewarm
   ) {
     return;

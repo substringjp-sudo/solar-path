@@ -295,6 +295,9 @@ export function glStage2(k: GK2) {
         // Phase 2: ±2시간 초기 프리워밍 완료 후, 초기 카메라 조작 구간을 피해 15초 유휴 대기 뒤 당일 나머지 시간대를 천천히 굽습니다.
         if (restBuckets.length > 0 && !aborted) {
           const restRemaining = restBuckets.slice();
+          const restTotal = restRemaining.length;
+          let restDone = 0;
+          let restReported = false;
           const pauseBg = () =>
             shouldPausePrewarm() ||
             isSlidingRef.current ||
@@ -311,17 +314,31 @@ export function glStage2(k: GK2) {
             await new Promise(r => setTimeout(r, 0));
             if (aborted) return;
             if (!(vol.hasCachedScene?.(input, false) ?? false)) {
+              if (!restReported) {
+                restReported = true;
+                setVolumetricStatus({ prewarm: { active: true, done: restDone, total: restTotal, bucketProgress: 0, readyMs: readyMs.slice() } });
+              }
               await vol.prewarmScenesAsync!(
                 [input],
                 () => aborted,
-                undefined,
+                (_d, _t, bucketFrac) => {
+                  if (!aborted) {
+                    setVolumetricStatus({ prewarm: { active: true, done: restDone, total: restTotal, bucketProgress: bucketFrac ?? 0, readyMs: readyMs.slice() } });
+                  }
+                },
                 pauseBg,
                 false,
               );
             }
             if (aborted) return;
+            restDone++;
+            readyMs.push(bMs);
+            if (restReported) {
+              setVolumetricStatus({ prewarm: restDone < restTotal ? { active: true, done: restDone, total: restTotal, bucketProgress: 0, readyMs: readyMs.slice() } : null });
+            }
             await new Promise(r => setTimeout(r, 450));
           }
+          if (!aborted && restReported) setVolumetricStatus({ prewarm: null });
         }
       })().catch(() => {
         if (!aborted) setVolumetricStatus({ prewarm: null, prewarmDone: true });
