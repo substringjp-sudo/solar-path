@@ -80,13 +80,17 @@ export const RAYMARCH_PART_2 = /* glsl */ `
 
   // 2.5) 덩어리 생애 — 무늬 값을 운량 문턱 둘레에서 ±0.25·진폭만큼 올리고 내림(매크로 컷 전이라 덩어리가 실제로 생기고 사라짐).
   // 화소 발자국이 λ 를 넘는 먼 곳은 평균(0)으로 — 깜빡임 방지.
+  // 매크로가 있는 레인은 생애를 무늬 값이 아니라 목표 운량(gMC)에 곱함(아래 3단계) — 문턱 전에 무늬에 더하면 분산이 늘어
+  // 문턱이 높은 저운량에서 넓이가 부풀었음(중층 고리 5 % → 보이는 넓이 11 %, 30 % → 27 %, 2026-12-19 하네스). 목표 운량을
+  // 평균 0 인 생애장으로 흔들면 덩어리는 그대로 생기고 사라지되 평균 넓이는 목표와 같음.
+  mediump vec4 cycC = vec4(0.0);
   if (dot(uCycleAmp, inLayer) > 0.001) {
     vec4 cycFade = vec4(1.0) - smoothstep(uCellLamKm * 500.0, uCellLamKm * 2000.0, vec4(footM));
     vec4 cycA = uCycleAmp * cycFade * 0.25;
-    if (inLayer.x > 0.5 && !lane0Wave && cycA.x > 0.001 && cov.x > 1e-4) cov.x = clamp(cov.x + cycA.x * cycleField(pKm + k0, uCellLamKm.x, uCycle.x), 1e-4, 1.0);
-    if (inLayer.y > 0.5 && cycA.y > 0.001 && cov.y > 1e-4) cov.y = clamp(cov.y + cycA.y * cycleField(pKm + k1, uCellLamKm.y, uCycle.y), 1e-4, 1.0);
-    if (inLayer.z > 0.5 && cycA.z > 0.001 && cov.z > 1e-4) cov.z = clamp(cov.z + cycA.z * cycleField(pKm + k2, uCellLamKm.z, uCycle.z), 1e-4, 1.0);
-    if (inLayer.w > 0.5 && cycA.w > 0.001 && cov.w > 1e-4) cov.w = clamp(cov.w + cycA.w * cycleField(pKm + k3, uCellLamKm.w, uCycle.w), 1e-4, 1.0);
+    if (inLayer.x > 0.5 && !lane0Wave && cycA.x > 0.001 && cov.x > 1e-4) { mediump float cf = cycA.x * cycleField(pKm + k0, uCellLamKm.x, uCycle.x); if (uMacroOn > 0.5 && uMacroBandIdx.x >= -0.5) cycC.x = cf; else cov.x = clamp(cov.x + cf, 1e-4, 1.0); }
+    if (inLayer.y > 0.5 && cycA.y > 0.001 && cov.y > 1e-4) { mediump float cf = cycA.y * cycleField(pKm + k1, uCellLamKm.y, uCycle.y); if (uMacroOn > 0.5 && uMacroBandIdx.y >= -0.5) cycC.y = cf; else cov.y = clamp(cov.y + cf, 1e-4, 1.0); }
+    if (inLayer.z > 0.5 && cycA.z > 0.001 && cov.z > 1e-4) { mediump float cf = cycA.z * cycleField(pKm + k2, uCellLamKm.z, uCycle.z); if (uMacroOn > 0.5 && uMacroBandIdx.z >= -0.5) cycC.z = cf; else cov.z = clamp(cov.z + cf, 1e-4, 1.0); }
+    if (inLayer.w > 0.5 && cycA.w > 0.001 && cov.w > 1e-4) { mediump float cf = cycA.w * cycleField(pKm + k3, uCellLamKm.w, uCycle.w); if (uMacroOn > 0.5 && uMacroBandIdx.w >= -0.5) cycC.w = cf; else cov.w = clamp(cov.w + cf, 1e-4, 1.0); }
   }
 
   // 3) 매크로 히스토그램 문턱 LUT 컷 + 컬 왜곡·구멍 경계 다중스케일 프랙탈 파쇄 (3km 텍셀 매끈한 타원 제거)
@@ -98,24 +102,28 @@ export const RAYMARCH_PART_2 = /* glsl */ `
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.x, uMacroDriftV.x)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.x = uMacroBandIdx.x < 0.5 ? ms.r : uMacroBandIdx.x < 1.5 ? ms.g : ms.b;
+      gMC.x = clamp(gMC.x * (1.0 + 4.0 * cycC.x), 0.0, 1.0);
       gMS.x = breakCloudHole(pKm, k0, d0, texture(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5)).r, uWisp.x);
     }
     if (inLayer.y > 0.5 && uMacroBandIdx.y >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.y, uMacroDriftV.y)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.y = uMacroBandIdx.y < 0.5 ? ms.r : uMacroBandIdx.y < 1.5 ? ms.g : ms.b;
+      gMC.y = clamp(gMC.y * (1.0 + 4.0 * cycC.y), 0.0, 1.0);
       gMS.y = breakCloudHole(pKm, k1, d1, texture(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5)).g, uWisp.y);
     }
     if (inLayer.z > 0.5 && uMacroBandIdx.z >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.z, uMacroDriftV.z)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.z = uMacroBandIdx.z < 0.5 ? ms.r : uMacroBandIdx.z < 1.5 ? ms.g : ms.b;
+      gMC.z = clamp(gMC.z * (1.0 + 4.0 * cycC.z), 0.0, 1.0);
       gMS.z = breakCloudHole(pKm, k2, d2, texture(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5)).b, uWisp.z);
     }
     if (inLayer.w > 0.5 && uMacroBandIdx.w >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.w, uMacroDriftV.w)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.w = uMacroBandIdx.w < 0.5 ? ms.r : uMacroBandIdx.w < 1.5 ? ms.g : ms.b;
+      gMC.w = clamp(gMC.w * (1.0 + 4.0 * cycC.w), 0.0, 1.0);
       gMS.w = breakCloudHole(pKm, k3, d3, texture(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5)).a, uWisp.w);
     }
     mediump vec4 gLin = clamp((cov - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), vec4(0.0), vec4(1.0));
