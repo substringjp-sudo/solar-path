@@ -36,12 +36,16 @@ function emitIfChanged(now: number, force = false): void {
   listeners.forEach((fn) => fn(currentLevel));
 }
 
+// 타이머는 하나만 둡니다. 무거운 프레임마다 clear/set 하면(카메라 회전 중 매 프레임) RN 타이머 왕복이 GL 이 도는 JS 스레드를 씀(2026-12-19).
+// 깨어났을 때 pulseUntilMs 가 뒤로 밀려 있으면 남은 시간만큼 다시 잡니다.
 function scheduleDecay(delayMs: number): void {
-  if (decayTimer) clearTimeout(decayTimer);
+  if (decayTimer) return;
   decayTimer = setTimeout(() => {
     decayTimer = null;
+    const now = Date.now();
+    if (now < pulseUntilMs) { scheduleDecay(pulseUntilMs - now + 20); return; }
     pulseLevel = 0;
-    emitIfChanged(Date.now(), true);
+    emitIfChanged(now, true);
   }, delayMs);
 }
 

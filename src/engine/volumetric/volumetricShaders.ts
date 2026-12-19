@@ -73,7 +73,7 @@ export function patchAerialAtmosphereEffect(
       // 그늘 구간으로 둡니다. high(HAS_SHADOW_LENGTH)는 legacy 빛줄기가 맡으므로 건너뜀. 흐린 날 해 둘레의 밝은 원 원인(2026-11-12 진단).
       + '\n  #ifndef HAS_SHADOW_LENGTH\n  shadowLength = max(shadowLength, volCloudAirKm(normalize(vRayDirection), uv));\n  #endif');
     src = src.replace(head, [
-      'uniform float hazeDiag; float hdKeep(float m) { return (abs(hazeDiag - m) < 0.5 || (abs(hazeDiag - 5.0) < 0.5 && m < 4.5)) ? 0.0 : 1.0; }', 'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;', // 번짐 진단(개발 패널, 기본 0): 1 연무 직사 · 2 지형 앞 Bruneton · 3 지평선 강조 · 4 구름 밑 안개·빛커튼 · 5 1~4 · 6 밤 지면광 끔 · 7 NaN/과대값 자홍 · 8 지형 판정
+      'uniform float hazeDiag;\n#ifdef HAZE_DIAG\nfloat hdKeep(float m) { return (abs(hazeDiag - m) < 0.5 || (abs(hazeDiag - 5.0) < 0.5 && m < 4.5)) ? 0.0 : 1.0; }\n#else\n#define hdKeep(m) 1.0\n#endif', 'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;', // 번짐 진단(개발 패널, 기본 0): 1 연무 직사 · 2 지형 앞 Bruneton · 3 지평선 강조 · 4 구름 밑 안개·빛커튼 · 5 1~4 · 6 밤 지면광 끔 · 7 NaN/과대값 자홍 · 8 지형 판정
       'uniform sampler2D terrainLit;', 'uniform sampler2D terrainLit2;', 'uniform float terrainLitOn; uniform vec3 skyTintA; uniform vec3 skyTintB; uniform float skyTintFlat;',
       'uniform sampler2D sunRidgeTex;', 'uniform float sunRidgeOn;', 'uniform float seaSlopeVar;', 'uniform vec4 waterWind;',
       'uniform mat4 ssrViewProjKm;', 'uniform float ssrOn;',
@@ -1019,7 +1019,7 @@ export function patchAerialAtmosphereEffect(
       '    float hazeKeep = mix(1.0, clamp(volSurfaceT * effHazeT, 0.0, 1.0), mix(0.22, 0.48, smoothstep(0.10, 0.65, hazeP.x)));',
       '    float lightKeep = clamp(effCloudFogT * hazeKeep, 0.0, 1.0);',
       '    outputColor.a = clamp(1.0 - lightKeep, 0.0, 1.0);',
-      '  }', '  if (hazeDiag > 6.5) { vec3 dc = outputColor.rgb; bool bad = any(isnan(dc)) || any(isinf(dc)) || !(dc.r < 50.0 && dc.g < 50.0 && dc.b < 50.0) || dc.r != dc.r; if (hazeDiag > 7.5) outputColor = vec4(hKm < 1e8 ? vec3(0.0, 0.25, 0.0) : vec3(0.25, 0.0, 0.0), 1.0); else if (bad) outputColor = vec4(1.0, 0.0, 1.0, 1.0); }',
+      '  }', '#ifdef HAZE_DIAG\n  if (hazeDiag > 6.5) { vec3 dc = outputColor.rgb; bool bad = any(isnan(dc)) || any(isinf(dc)) || !(dc.r < 50.0 && dc.g < 50.0 && dc.b < 50.0) || dc.r != dc.r; if (hazeDiag > 7.5) outputColor = vec4(hKm < 1e8 ? vec3(0.0, 0.25, 0.0) : vec3(0.25, 0.0, 0.0), 1.0); else if (bad) outputColor = vec4(1.0, 0.0, 1.0, 1.0); }\n#endif',
       '}',
     ].join('\n');
     fx.uniforms.set('hazeOn', new Uniform(0)); fx.uniforms.set('hazeDiag', new Uniform(0));

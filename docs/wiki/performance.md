@@ -101,3 +101,4 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 - 4e612873 덩어리 생애 +1~1.5 ms(층마다 해시 4번 + sin 4번).
 - JS 쪽(하네스로 안 잡힘): 상단 연산 LED(21957b89)가 무거운 프레임마다 setTimeout 재설정 + 0.11 s 다시 그리기, DotSpinner(a2607351, ActivityIndicator 대체)가 백그라운드 알림 pill 이 떠 있는 동안 0.09 s 마다 JS 다시 그리기 — expo-gl 은 JS 스레드에서 그리므로 직접 경쟁. 프리워밍은 조작 중 멈춤(문제 아님).
 - 재현: 워크트리 + `node tools/genus-ruler/volsky/run-desktop.js /tmp/perf-jobs.json outDir 390 584`, 요약 `/tmp/perfsum.js`.
+- **고침(2026-12-19)**: ① 보폭 기준을 예전으로(raySpan × 0.55 · 최대 240/720 m · longRayW 는 raySpan; 빈 공간 1.45 배 · 입구 지터는 그대로) ② 진단 스위치를 `#ifdef HAZE_DIAG` 로 — 진단 칩을 켤 때만 셰이더에 들어감(setHazeDiag 가 define 넣고 재컴파일) ③ 연산 LED 타이머를 하나로(무거운 프레임마다 clear/set 하지 않음). 결과(ms, 지금 → 고침): L 0.5 29.6 → 15.0 · L 0.25 24.9 → 12.3 · M 0.5 29.6 → 13.9 · 서울 09:04 16.4 → 13.4 · 흐림 03:17 34.7 → 28.4. 지평선 줄무늬 차이 없음 `docs/evidence/2026-12-19-step-revert.jpg`. 남은 것: 흐린 장면 +11 ms(a2607351 단면 하한 · 먼 길), 무늬 왜곡 · 뭉침 ≈3 ms, DotSpinner 0.09 s JS 다시 그리기, 폰 실측.

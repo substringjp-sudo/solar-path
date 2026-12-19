@@ -235,10 +235,11 @@ void main() {
     int maxStepsClamped = clamp(uMaxSteps, 16, 128);
     if (isHighIceOnly) maxStepsClamped = min(maxStepsClamped, 44);
     float stepsF = float(max(maxStepsClamped, 24));
-    float longRayW = smoothstep(18000.0, 75000.0, activeSpan);
-    float maxBaseStep = mix(220.0, 640.0, longRayW);
-    // 층간 빈 공기는 nextActiveLayerEntryT 가 1스텝에 건너뛰므로, 보폭은 전체 raySpan 이 아닌 실제 구름층 통과 합(activeSpan) 기준으로 산정
-    float spanForStep = max(activeSpan, min(raySpan, 4000.0));
+    float longRayW = smoothstep(18000.0, 75000.0, raySpan);
+    float maxBaseStep = mix(240.0, 720.0, longRayW);
+    // 보폭 = 광선 길이 × 0.55 / 걸음 수(층 통과 합보다 짧아지지 않게). 2026-12-19 되돌림: 층 통과 합(activeSpan) · min(raySpan, 4 km) 기준은
+    // 걸음을 잘게 해 구름 프레임이 14 → 27 ms(맥북 GPU 하네스, docs/wiki/performance.md). 줄무늬는 입구 지터가 맡음.
+    float spanForStep = max(activeSpan, raySpan * 0.55);
     float minStepEff = max(uMinStepM, 44.0);
     float baseStep = clamp(spanForStep / stepsF, minStepEff, maxBaseStep);
     if (isHighIceOnly) baseStep = max(baseStep * 2.2, 260.0);
