@@ -267,7 +267,14 @@ float evalChannel(vec2 uv, float cover, int gType, float seed, vec2 windDir, flo
     float streak1 = directionalWaveP(wuv, wPerp, max(5.0, scale * 1.15), seed * 3.1);
     float streak2 = directionalWaveP(wuv + swarp * 0.5, wPerp, max(9.0, scale * 2.1), seed * 5.7);
     float along = directionalWaveP(wuv, windDir, 2.0, seed * 1.9);
-    float fibril = fbm4P(wuv, max(4.0, scale * 0.85), seed + 89.0);
+    float fibrilIso = fbm4P(wuv, max(4.0, scale * 0.85), seed + 89.0);
+    // 낙하 줄(fallstreak) 섬유: 얼음 결정이 떨어지며 시어에 끌려 바람 방향으로 가늘게 늘어남.
+    // 정수 격자 사상(바람 가로 6배 · 세로 1배)이라 1-주기 그대로, S자 워프(wuv)가 갈고리를 굽힘
+    vec2 aI = floor(wPerp * 6.0 + 0.5);
+    vec2 bI = floor(windDir + 0.5);
+    if (abs(aI.x * bI.y - aI.y * bI.x) < 0.5) bI = abs(aI.x) > abs(aI.y) ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
+    float fiber = fbm4P(vec2(dot(wuv, aI), dot(wuv, bI)), 2.0, seed + 97.0);
+    float fibril = mix(fibrilIso, fiber, 0.75);
     float ciCoh = mix(0.38, 0.92, clamp(0.32 + 0.68 * effWave - 0.32 * turbN, 0.0, 1.0));
     float wS1 = 0.40 * ciCoh;
     float wS2 = 0.22 * ciCoh;

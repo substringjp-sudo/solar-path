@@ -160,29 +160,30 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
     mediump float gEnv = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeM));
     mediump float gMix = clamp(uGrowthStrength * gEnv, 0.0, 0.85);
+    mediump vec4 gMixV = gMix * growthIceW();
     if (gMix > 0.001) {
       if (inLayer.x > 0.5 && !lane0Wave) {
         mediump vec4 gr = sampleGrowthLane(planeM, 0);
         mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
-        cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);
+        cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58) * dryCut, gMixV.x), 0.0, 1.0);
         gGrowW.x = gr.b; gGrowM.x = gr.a;
       }
       if (inLayer.y > 0.5) {
         mediump vec4 gr = sampleGrowthLane(planeM, 1);
         mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
-        cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);
+        cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58) * dryCut, gMixV.y), 0.0, 1.0);
         gGrowW.y = gr.b; gGrowM.y = gr.a;
       }
       if (inLayer.z > 0.5) {
         mediump vec4 gr = sampleGrowthLane(planeM, 2);
         mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
-        cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);
+        cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58) * dryCut, gMixV.z), 0.0, 1.0);
         gGrowW.z = gr.b; gGrowM.z = gr.a;
       }
       if (inLayer.w > 0.5) {
         mediump vec4 gr = sampleGrowthLane(planeM, 3);
         mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
-        cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0);
+        cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58) * dryCut, gMixV.w), 0.0, 1.0);
         gGrowW.w = gr.b; gGrowM.w = gr.a;
       }
     }
@@ -220,7 +221,7 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
     mediump vec4 wLift = clamp((gGrowW - vec4(0.5)) * 2.0, vec4(-0.6), vec4(1.0));
     mediump vec4 topEnv = smoothstep(vec4(0.30), vec4(0.85), hf);
-    mediump vec4 upBoost = (wLift * 0.24 + gGrowM * 0.28 * topEnv) * uGrowthStrength;
+    mediump vec4 upBoost = (wLift * 0.24 + gGrowM * 0.28 * topEnv) * uGrowthStrength * growthIceW();
     gHs = clamp(gHs + upBoost * gRamp, vec4(0.0), vec4(1.0));
   }
 
@@ -454,11 +455,12 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
     mediump float gEnv = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeM));
     mediump float gMix = clamp(uGrowthStrength * gEnv, 0.0, 0.85);
+    mediump vec4 gMixV = gMix * growthIceW();
     if (gMix > 0.001) {
-      if (inLayer.x > 0.5 && !lane0Wave) { mediump vec4 gr = sampleGrowthLane(planeM, 0); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0); sGrowW.x = gr.b; sGrowM.x = gr.a; }
-      if (inLayer.y > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 1); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0); sGrowW.y = gr.b; sGrowM.y = gr.a; }
-      if (inLayer.z > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 2); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0); sGrowW.z = gr.b; sGrowM.z = gr.a; }
-      if (inLayer.w > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 3); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58) * dryCut, gMix), 0.0, 1.0); sGrowW.w = gr.b; sGrowM.w = gr.a; }
+      if (inLayer.x > 0.5 && !lane0Wave) { mediump vec4 gr = sampleGrowthLane(planeM, 0); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58) * dryCut, gMixV.x), 0.0, 1.0); sGrowW.x = gr.b; sGrowM.x = gr.a; }
+      if (inLayer.y > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 1); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58) * dryCut, gMixV.y), 0.0, 1.0); sGrowW.y = gr.b; sGrowM.y = gr.a; }
+      if (inLayer.z > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 2); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58) * dryCut, gMixV.z), 0.0, 1.0); sGrowW.z = gr.b; sGrowM.z = gr.a; }
+      if (inLayer.w > 0.5) { mediump vec4 gr = sampleGrowthLane(planeM, 3); mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r)); cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58) * dryCut, gMixV.w), 0.0, 1.0); sGrowW.w = gr.b; sGrowM.w = gr.a; }
     }
   }
 
@@ -479,7 +481,7 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
     mediump vec4 wLift = clamp((sGrowW - vec4(0.5)) * 2.0, vec4(-0.6), vec4(1.0));
     mediump vec4 topEnv = smoothstep(vec4(0.30), vec4(0.85), hf);
-    gHs = clamp(gHs + (wLift * 0.24 + sGrowM * 0.28 * topEnv) * uGrowthStrength * gRamp, vec4(0.0), vec4(1.0));
+    gHs = clamp(gHs + (wLift * 0.24 + sGrowM * 0.28 * topEnv) * uGrowthStrength * growthIceW() * gRamp, vec4(0.0), vec4(1.0));
   }
 
   mediump vec4 covPow = pow(max(cov, vec4(1e-4)), uDensPow);
