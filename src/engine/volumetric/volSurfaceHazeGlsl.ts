@@ -41,8 +41,7 @@ export const SUN_HAZE_AND_CLOUD_SHELL_GLSL: string[] = [
   '  float shKm = block * min(distKm, 350.0);',
   '  vec3 inScat = max(GetSkyRadianceToPoint(startP, hit, shKm, sunDirection, t), vec3(0.0));',
   '  float inL = dot(inScat, vec3(0.2126, 0.7152, 0.0722));',
-  '  float shFrac = clamp(shKm / max(distKm, 0.01), 0.0, 1.0);',
-  '  inScat = mix(inScat, mix(vec3(inL), inScat, 0.3), block) * mix(1.0, mix(cloudSkyT, 1.0, shFrac), block);',
+  '  inScat = mix(inScat, mix(vec3(inL), inScat, 0.3), block) * mix(1.0, clamp(cloudSkyT, 0.08, 1.0), block);',
   '  return cloud * t + inScat;',
   '}',
 ];

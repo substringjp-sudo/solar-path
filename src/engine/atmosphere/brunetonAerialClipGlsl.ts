@@ -93,6 +93,11 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
   DimensionlessSpectrum T = DimensionlessSpectrum(1.0);
   RadianceSpectrum L = RadianceSpectrum(0.0);
   DimensionlessSpectrum diffK = (DimensionlessSpectrum(1.0) + atmosphere.ground_albedo) * 0.07957747;
+  // 15파장 CIE sRGB 모드(sun_to_sky_lum_ratio.r > 10)에서는 단파장(680/550/440nm) rayleigh_scattering 대신
+  // CIE sRGB 유효 레일리 산란 비율(약 600/555/455nm)로 보정해 중거리 건물·먼 산의 R 부족(녹색 쏠림)을 막습니다.
+  DimensionlessSpectrum rSpec = sun_to_sky_lum_ratio.r > 10.0
+    ? DimensionlessSpectrum(1.65, 0.965, 0.875)
+    : DimensionlessSpectrum(1.0);
   for (int i = 0; i < 8; ++i) {
     Length t = (float(i) + 0.5) * dt;
     Position x = camera + v * t;
@@ -100,7 +105,7 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
     Length h = max(r - atmosphere.bottom_radius, 0.0);
     Number dR = GetProfileDensity(atmosphere.rayleigh_density, h);
     Number dM = GetProfileDensity(atmosphere.mie_density, h);
-    DimensionlessSpectrum sR = atmosphere.rayleigh_scattering * dR;
+    DimensionlessSpectrum sR = atmosphere.rayleigh_scattering * rSpec * dR;
     DimensionlessSpectrum sM = atmosphere.mie_scattering * dM;
     DimensionlessSpectrum ext = sR + atmosphere.mie_extinction * dM + atmosphere.absorption_extinction * GetProfileDensity(atmosphere.absorption_density, h);
     DimensionlessSpectrum tSeg = exp(-ext * dt);
@@ -113,6 +118,7 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
   }
   // 수평선 근처(바다·초원거리 산맥): 등방 다중산란 근사가 실제 지평선 하늘보다 밝고 하얗게 과다 포화되는 것을 막고
   // 동일 방위 지평선 하늘 휘도(L_hor) × (1 - T) 이내로 자연스럽게 수렴시킵니다.
+  // L_hor에는 shadow_length=0.0을 넘겨 15파장 지평선 하늘 색도를 보존합니다(구간 직사 차폐는 위 8-step 루프가 이미 처리).
   {
     Direction vHor = v - up0 * mu0;
     Number vHorLen = length(vHor);
@@ -120,7 +126,7 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
       ? normalize(vHor / vHorLen * sqrt(max(1.0 - (mu_horizon + 0.003) * (mu_horizon + 0.003), 0.0)) + up0 * (mu_horizon + 0.003))
       : v;
     DimensionlessSpectrum tHorUnused;
-    RadianceSpectrum L_hor = GetSkyRadianceInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, horDir, shadow_length, sun_direction, tHorUnused);
+    RadianceSpectrum L_hor = GetSkyRadianceInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, horDir, 0.0, sun_direction, tHorUnused);
     RadianceSpectrum L_anchor = L_hor * (DimensionlessSpectrum(1.0) - T);
     L = min(L, L_anchor);
   }

@@ -758,9 +758,8 @@ export function patchAerialAtmosphereEffect(
       '          float vtAirBlock = max(cloudAirShade, farAirShade);',
       '          if (vtAirBlock > 0.01) {',
       '            float vtInL = dot(vtIn, vec3(0.2126, 0.7152, 0.0722));',
-      '            float vtShFrac = clamp(vtShLen / max(vtKm, 0.01), 0.0, 1.0);',
-      // 2026-12-03: 지형 앞 대기원근 확산 바닥(0.50) 제거 — cloudSkyT 투과율 그대로 반영.
-      '            float vtDiffFloor = mix(cloudSkyT, 1.0, vtShFrac);',
+      // 구름 그늘 아래에서는 맑은 하늘 다중산란(vtIn)을 구름 투과율(cloudSkyT)로 직접 눌러 흐린 지평선 하늘 밝기와 맞춥니다.
+      '            float vtDiffFloor = clamp(cloudSkyT, 0.08, 1.0);',
       '            vtIn = mix(vtIn, mix(vec3(vtInL), vtIn, 0.35), vtAirBlock) * mix(1.0, vtDiffFloor, vtAirBlock);',
       '          }',
       '          #ifdef TRANSMITTANCE',
@@ -925,7 +924,7 @@ export function patchAerialAtmosphereEffect(
       // 먼 거리 건물과 지면이 거리에 비례해 충분히 안개에 잠기도록 적분합니다(기존 abs(hS)는 하강 시선을 상승 시선으로 오인해 광학 깊이가 1/abs(hS)에서 멈췄음).
       '  float zCam = max(0.0, length(vCameraPosition) - 6360.0);',
       '  float zTgt = hKm < 1e8 ? max(0.0, length(vCameraPosition + hRd * hKm) - 6360.0) : zCam;',
-      '  float downScale = hKm < 1e8 ? exp(-0.5 * (zCam + zTgt) / hH) : 1.0;',
+      '  float downScale = hKm < 1e8 ? mix(exp(-0.5 * (zCam + zTgt) / hH), 1.0, smoothstep(25.0, 95.0, hKm)) : 1.0;',
       '  float hNearTerPathScale = mix(0.42, 1.0, smoothstep(0.25, 0.85, hazeP.x));',
       '  float hTerPathScale = hKm < 1e8 ? mix(hNearTerPathScale, 1.0, smoothstep(25.0, 120.0, hKm)) : 1.0;',
       '  float hSurfFog = 1.0;',
