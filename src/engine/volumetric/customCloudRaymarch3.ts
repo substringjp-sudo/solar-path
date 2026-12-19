@@ -72,7 +72,7 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
       mediump float uGrowMul = 1.0;
       if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
         mediump float gEnvU = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeU));
-        mediump float gMixU = clamp(uGrowthStrength * gEnvU, 0.0, 0.85);
+        mediump float gMixU = clamp(uGrowthStrength * gEnvU, 0.0, 0.85) * dot(growthIceW(), wMask);
         if (gMixU > 0.001) {
           mediump vec4 grU = sampleGrowthLane(planeU, k);
           mediump float dryCutU = mix(0.84, 1.08, smoothstep(0.22, 0.78, grU.r));
@@ -248,6 +248,9 @@ void main() {
     float entryStep = min(baseStep * (1.0 + tStart * distGrow), emptyStepCap);
     float t = tStart + max(entryStep * jit, 10.0 + 2e-4 * tStart);   // 입구 지터를 층 통과 길이의 38% 이하로 제한해 얇은 구름층 건너뜀(흰 점) 방지
     int emptyStreak = 0;
+    // 되감기 바닥: 지금 지나는 층의 입구. 층 사이 점프 뒤에도 tStart(맨 아래층 입구)를 쓰면 위층 입구에서 되감기가
+    // 층 밖으로 빠지고 → 같은 입구로 다시 점프 → 다시 되감기를 걸음이 바닥날 때까지 되풀이해 위층이 통째로 빠짐(2026-12-19)
+    float tLayerIn = tStart;
     bool inCloud = false;
     bool didRewind = false;
 
@@ -268,6 +271,7 @@ void main() {
         if (tJump >= tEnd) break;
         float jumpStep = min(baseStep * (1.0 + tJump * distGrow), emptyStepCap);
         t = tJump + max(jumpStep * jit, 10.0 + 2e-4 * tJump);
+        tLayerIn = tJump;
         continue;
       }
 
@@ -349,7 +353,7 @@ void main() {
           emptyStreak = 0;
           if (!didRewind) {
             didRewind = true;
-            t = max(tStart + nearStep * jit, t - curStep * 0.65);
+            t = max(tLayerIn + nearStep * jit, t - curStep * 0.65);
             continue;
           }
         }
