@@ -70,8 +70,11 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const bumpInteraction = useCallback(() => setInteractionNonce(n => n + 1), []);
   const isDialActive = dialDragging || externalZoomPinching;
 
+  const lastHandledPinchNonceRef = useRef(externalZoomPinchNonce);
   useEffect(() => {
-    if (externalZoomPinchNonce > 0 && isParamAvailable('zoom')) {
+    if (externalZoomPinchNonce <= lastHandledPinchNonceRef.current) return;
+    lastHandledPinchNonceRef.current = externalZoomPinchNonce;
+    if (isParamAvailable('zoom')) {
       setActiveParam('zoom');
       bumpInteraction();
     }
