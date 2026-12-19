@@ -299,7 +299,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tint(color.text, 0.1) }}>
                       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                         <Text style={[styles.notifDesc, { color: color.textDim }]}>
-                          {L3(language, '렌더링 해상도', 'Render resolution', '描画解像度')}
+                          {L3(language, '렌더링 해상도', 'Render resolution', 'レンダリング解像度')}
                         </Text>
                         <Text style={{ color: color.accent, fontSize: 12, fontWeight: '700' }}>
                           {Math.round(simResolution * 100)}%
@@ -543,7 +543,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <Text style={[styles.storageActionText, { color: color.text }]}>
                         {clearingScope === 'map'
                           ? L3(language, '정리 중...', 'Clearing...', '削除中...')
-                          : L3(language, '위성·지형 비우기', 'Clear map', '地図を削除')}
+                          : L3(language, '위성·지형 비우기', 'Clear map', 'マップ削除')}
                       </Text>
                     </PressScale>
                     <PressScale
@@ -587,9 +587,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <PressScale
                       style={[styles.infoRow, { borderBottomColor: tint(color.text, 0.1), borderBottomWidth: StyleSheet.hairlineWidth }]}
                       onPress={onOpenGuide}
-                      accessibilityLabel={L3(language, '안내 다시 보기', 'Replay the guide', '案内をもう一度見る')}
+                      accessibilityLabel={L3(language, '안내 다시 보기', 'Replay the guide', 'ガイドをもう一度見る')}
                     >
-                      <Text style={[styles.infoLabel, { color: color.textDim }]}>{L3(language, '안내 다시 보기', 'Replay the guide', '案内をもう一度見る')}</Text>
+                      <Text style={[styles.infoLabel, { color: color.textDim }]}>{L3(language, '안내 다시 보기', 'Replay the guide', 'ガイドをもう一度見る')}</Text>
                       <Text style={{ color: color.accent, fontSize: 13, fontWeight: '700' }}>{L3(language, '열기', 'Open', '開く')}</Text>
                     </PressScale>
                   )}

@@ -293,11 +293,11 @@ export const ArCalibrationOverlay: React.FC<ArCalibrationOverlayProps> = ({
       {/* ── 1. 보정 방식 선택 화면 ── */}
       {mode === 'choose' && (
         <View style={s.chooseBackdrop}>
-          {renderHeader(L3(language, 'AR 방향 보정', 'AR Heading Calibration', 'AR 方位補正'))}
+          {renderHeader(L3(language, 'AR 방향 보정', 'AR Heading Calibration', 'AR キャリブレーション'))}
           <GlassSurface blurred style={[s.chooseSheet, { marginBottom: 24 }]}>
             <View style={s.sheetHead}>
               <Text style={s.sheetTitle}>
-                {L3(language, '지금 가능한 보정 방법을 고르세요', 'Pick a calibration method', '今できる補正方法を選んでください')}
+                {L3(language, '지금 가능한 보정 방법을 고르세요', 'Pick a calibration method', 'キャリブレーション方法を選んでください')}
               </Text>
               <Text style={s.sheetSub}>
                 {manualLocked

@@ -200,7 +200,7 @@ function buildWeatherBriefingSection(obs: CloudData | null, language: Language):
       weatherNarrative: L3(language,
         '선택한 시각이 시간별 예보 범위 밖. 기온·구름 없이 천체 위치만으로 해설.',
         'The selected time is outside the downloaded hourly weather window, so commentary is based on precise astronomical positions of the Sun, Moon, stars, and planets.',
-        '選択された時刻は時間別気象予報の範囲外のため、太陽・月・星・惑星の精密な天文位置に基づいて解説します。'),
+        '選択した時刻は時間別気象予報の範囲外のため、太陽・月・星・惑星の精密な天文位置に基づいて解説します。'),
       weatherMetrics: [],
     };
   }

@@ -335,7 +335,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         <HeaderActivityLed />
         {showCamera && (
           <>
-            <PressScale testID="hdr-align" onPress={cameraHud.onToggleAlignMenu} style={[styles.circleBtn, styles.rightBtnGap]} accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・方位補正')} accessibilityRole="button">
+            <PressScale testID="hdr-align" onPress={cameraHud.onToggleAlignMenu} style={[styles.circleBtn, styles.rightBtnGap]} accessibilityLabel={L3(language, '화면·방위 보정', 'Align & Heading', '画面・キャリブレーション')} accessibilityRole="button">
               <GlassSurface blurred active={cameraHud.alignMenuOpen} style={StyleSheet.absoluteFill} />
               <DotIcon Icon={Compass} size={15} color={cameraHud.alignMenuOpen ? ACTIVE_CHIP_TEXT : ICON} />
               {cameraHud.alignDotColor ? <View style={[styles.dotBadge, { backgroundColor: cameraHud.alignDotColor }]} /> : null}
