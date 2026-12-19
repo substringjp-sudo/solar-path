@@ -156,12 +156,16 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
           if (dAngle > Math.PI) dAngle -= Math.PI * 2;
           if (dAngle < -Math.PI) dAngle += Math.PI * 2;
           const rawYaw = (((base.yawDeg - dAngle / D2R) % 360) + 360) % 360;
-          const nextYaw = (((wrap180(rawYaw) * (1 - straighten)) % 360) + 360) % 360;
+          // 우주 전환 직전(straighten > 0)에만 상한 클램프를 걸어 위성 모드 주 구간의 회전 감도를 유지
+          const maxYaw = 180 * (1 - straighten);
+          const nextYaw = straighten > 0
+            ? (Math.max(-maxYaw, Math.min(maxYaw, wrap180(rawYaw))) + 360) % 360
+            : rawYaw;
 
           const dyCentroid = base.cy - m.cy;
           if (Math.abs(dyCentroid) > 8) c.onUserAdjustTilt?.();
           const rawTilt = Math.max(0, Math.min(MAX_TILT_DEG, base.tiltDeg + dyCentroid * 0.24));
-          const nextTilt = rawTilt * (1 - straighten);
+          const nextTilt = straighten > 0 ? Math.min(rawTilt, MAX_TILT_DEG * (1 - straighten)) : rawTilt;
 
           c.applyPose({ ...v, lonDelta: nextLonDelta, yawDeg: nextYaw, tiltDeg: nextTilt }, true);
           return;

@@ -57,9 +57,9 @@ export const HANDOFF_ELEV_DEG = -45;
 export const HANDOFF_TILT_DEG = 45;
 /** 상공·위성 핸드오프 세로 시야각(°) — SatelliteBridgeScene(CAMERA_FOV_DEG = 46°)과 1:1 일치. */
 export const NADIR_FOV_DEG = 46;
-/** 위성 브릿지 → 우주 지구본(평면 메르카토르, tilt=0°) 전환 직전에 시점을 수직(0°)으로 세우는 진행도 구간. */
-export const P_BRIDGE_STRAIGHTEN_START = 1.68;
-export const P_BRIDGE_STRAIGHTEN_END = P_GLOBE_FADE_START - 0.02;
+/** 위성 브릿지 → 우주 지구본(평면 메르카토르, tilt=0°) 전환 직전에만 시점을 수직(0°)으로 세우는 진행도 구간. */
+export const P_BRIDGE_STRAIGHTEN_START = 1.84;
+export const P_BRIDGE_STRAIGHTEN_END = P_GLOBE_FADE_START;
 /** 진행도 끝(P_MAX)의 지도 폭(경도, °) — 지구본을 더 멀리 줌아웃해 우주 거리 천체를 볼 수 있게 260°까지 허용. */
 export const MAX_LON_DELTA = 260;
 
