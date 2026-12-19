@@ -47,7 +47,7 @@ import { type MapCanvasHandle } from '../IsolineMap/MapCanvas';
 import { type MapGlobeHandle } from '../IsolineMap/MapGlobe';
 import { useSatelliteBridgeState } from './SatelliteBridge';
 import { globeRadiusForDelta, type MapMode } from '../../utils/terrain/mapProjection';
-import { P_FOV_END, P_FADE_START, P_HANDOFF, P_GLOBE_FADE_START, P_GLOBE_FADE_END, HANDOFF_ALT_M, altitudeForProgress, handoffTargetCenter, lonDeltaForProgress, bridgeOpacityForProgress, globeOpacityForProgress, glVisibleForProgress, homeCenterStep, globeMorphForLonDelta, flingProgress, settleProgress, settleDurationMs, easeOutCubic, resolveObliqueSpaceCenter, type ObliqueSpaceAnchor } from '../../utils/navigation/zoomContinuum';
+import { P_FOV_END, P_FADE_START, P_HANDOFF, P_GLOBE_FADE_START, P_GLOBE_FADE_END, altitudeForProgress, lonDeltaForProgress, bridgeOpacityForProgress, globeOpacityForProgress, glVisibleForProgress, homeCenterStep, globeMorphForLonDelta, flingProgress, settleProgress, settleDurationMs, easeOutCubic, resolveObliqueSpaceCenter, type ObliqueSpaceAnchor } from '../../utils/navigation/zoomContinuum';
 import { type CloudPathData } from '../../utils/weather/weather';
 import { type MetarObs } from '../../utils/weather/metar';
 import { type ColumnOptics } from '../../utils/weather/skyColumn';
@@ -607,9 +607,9 @@ export function useSky3D0(c: C0) {
     }
     const { w, h } = viewSizeRef.current;
     const aspect = w / h;
-    // 3D 상공 카메라(-45° 북향)가 실제로 바라보는 지면 중심과 위성 브릿지 중심을 1:1 일치시킵니다.
-    if (p <= P_HANDOFF) mapCenterRef.current = handoffTargetCenter(homeRef.current, altitudeForProgress(Math.max(p, P_FADE_START), homeRef.current.latitude, aspect));
-    else if (!opts.keepCenter) mapCenterRef.current = homeCenterStep(mapCenterRef.current, handoffTargetCenter(homeRef.current, HANDOFF_ALT_M), prev, p);
+    // 3D 가 보이는 동안 지도 한가운데는 관측점(내 위치)으로 고정. 위성에서 줌인해 내려올 때도 내 위치 중심으로 복귀.
+    if (p <= P_FADE_START) mapCenterRef.current = { ...homeRef.current };
+    else if (!opts.keepCenter) mapCenterRef.current = homeCenterStep(mapCenterRef.current, homeRef.current, prev, p);
     // ⚠ 진행도 ↔ 축척은 관측점 위도로 풀고, 우주 상승 시 위성에서 보던 기울기·방위대로 수직점을 뒤로 밀어 구도를 유지합니다.
     const lonDelta = lonDeltaForProgress(p, homeRef.current.latitude, aspect);
     mapCenterRef.current = resolveObliqueSpaceCenter(p, lonDelta, mapCenterRef.current, obliqueAnchorRef, satelliteBridgeRef.current?.getPose?.());
