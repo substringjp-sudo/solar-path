@@ -251,7 +251,9 @@ export function patchAerialAtmosphereEffect(
       '  float isoMix = mix(mix(0.04, 0.22, thickW), 1.0, hOvercastIso);',
       '  float dirScale = clamp(dirScatterScale, 0.0, 1.0);',
       '  float phDir = mix((1.0 - fwdMix) * phBody + fwdMix * phFwd, 0.0795775, isoMix);',
-      '  float ph = mix(0.0795775, phDir, dirScale);',
+      // 2026-12-19 먼 능선 흰 띠: 지형 앞 공기(dirScale 0)는 해를 등진 쪽에서도 등방 위상(1/4π)을 써서, 같은 방향 하늘 연무(HG, 후방 산란 ≈ 등방의 1/5)보다
+      //   몇 배 밝았음(130 km 너머 능선이 하늘보다 흰 띠). 공기의 위상함수는 시선 끝이 땅이든 하늘이든 같으므로 등방은 전방 스포트라이트를 누르는 상한으로만 씀.
+      '  float ph = mix(min(0.0795775, phDir), phDir, dirScale);',
       '  vec3 tau0 = hazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hazeP.y));',
       '  float muS = max(dot(sunDir, upDir), 0.05);',
       // Eddington delta-scaling (1 - w0*g^2 ≈ 0.52): 에어로졸 전방 산란광은 소멸되지 않고 태양 빔과 함께 하부 연무층까지 침투합니다.
