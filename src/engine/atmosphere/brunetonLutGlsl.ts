@@ -47,8 +47,19 @@ mediump vec3 sampleIrradianceLut(float rKm, float muS) {
   float R = ${n.earthRadiusM} * 0.001;
   float Rt = ${n.atmosTopM} * 0.001;
   float xR = clamp((rKm - R) / max(Rt - R, 1e-3), 0.008, 0.992);
-  float xMuS = clamp(muS * 0.5 + 0.5, 0.008, 0.992);
-  return texture(${n.irradiance}, vec2(xMuS, xR)).rgb;
+  float xMuS = clamp(muS * 0.5 + 0.5, 0.0, 1.0);
+  // §178 irradianceLogMu 와 동일: 박명 지수 구간에서 μs 축 선형 보간의 +85~+112% 과대평가 방지
+  float irrU = 0.5 / 64.0 + xMuS * (63.0 / 64.0);
+  float irrX = clamp(irrU * 64.0 - 0.5, 0.0, 63.0);
+  float irrI = min(floor(irrX), 62.0);
+  float irrF = irrX - irrI;
+  vec3 irrA = texture(${n.irradiance}, vec2((irrI + 0.5) / 64.0, xR)).rgb;
+  vec3 irrB = texture(${n.irradiance}, vec2((irrI + 1.5) / 64.0, xR)).rgb;
+  vec3 irrLa = log(max(irrA, vec3(1e-30)));
+  vec3 irrLb = log(max(irrB, vec3(1e-30)));
+  vec3 irrLog = exp(mix(irrLa, irrLb, irrF));
+  vec3 irrUseLog = step(vec3(1e-30), min(irrA, irrB)) * clamp((abs(irrLb - irrLa) - 0.6931472) / 0.6931472, 0.0, 1.0);
+  return mix(mix(irrA, irrB, irrF), irrLog, irrUseLog);
 }
 
 // Bruneton 4D 산란 LUT (32x128x32x8 -> 256x128x32 3D 텍스처) 조회 — 하늘/지형과 동일한 대기 원근 통합

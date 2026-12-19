@@ -211,11 +211,11 @@ export const VOL_WATER_SSR_BLD_LIGHT_GLSL: string[] = [
   '                  vec4 hDDn = texture(terrainDist, clamp(ssrHitUv + vec2(0.0, -ssrTexel.y * vSpread), vec2(0.002), vec2(0.998)));',
   '                  float hWinUp = (hDUp.b > 0.25 && hDUp.b <= 0.5) ? hDUp.a : 0.0;',
   '                  float hWinDn = (hDDn.b > 0.25 && hDDn.b <= 0.5) ? hDDn.a : 0.0;',
-  '                  float hWinEff = mix(hWin * 0.50 + (hWinUp + hWinDn) * 0.25, max(hWin, max(hWinUp, hWinDn) * 0.78), 0.45);',
+                  '                  float hWinEff = hWin * 0.56 + (hWinUp + hWinDn) * 0.22;',
   '                  if (hWinEff > 0.003) {',
   '                    float wTone = fract(sin(dot(floor(ssrHitUv * ssrTexSz * 0.5), vec2(127.1, 311.7))) * 43758.5453);',
   '                    vec3 wCol = wTone < 0.62 ? mix(vec3(1.00, 0.70, 0.34), vec3(1.00, 0.88, 0.66), wTone / 0.62) : mix(vec3(1.00, 0.88, 0.66), vec3(0.86, 0.92, 1.00), ((wTone - 0.62) / 0.38) * 0.70);',
-  '                    hitRad += wCol * (hWinEff * 2.4e-5 * hdrBufGain);',
+  '                    hitRad += wCol * (hWinEff * 3.2e-6 * hdrBufGain);',
   '                  }',
   '                }',
 ];

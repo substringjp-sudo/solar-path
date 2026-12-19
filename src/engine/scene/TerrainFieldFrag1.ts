@@ -5,6 +5,7 @@ import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { TERRAIN_NOISE_GLSL } from './groundProjection';
+import { TERRAIN_CANOPY_GLSL } from './terrainCanopyGlsl';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
@@ -19,6 +20,7 @@ ${DEM_GLSL}
 ${demGlsl('demFar')}
 ${CLOUD_SHADOW_GLSL}
 ${TERRAIN_NOISE_GLSL}
+${TERRAIN_CANOPY_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
 // §대기통합2 — 하늘·구름과 같은 Bruneton LUT 로 공기원근(uUseLutAerial=1 일 때만 읽음)
 ${GROUND_AERIAL_LUT_GLSL}   // 구운 표 하나(지형은 샘플러 16/16) — terrainAerialLut.ts

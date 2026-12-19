@@ -19,7 +19,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         if (uMoonIrrRatio > 1e-9 && muMoon > -0.08) {
           mediump float mTau = tauAbove / max(muMoon, 0.14);
           mediump float mAtten = exp(-min(mTau * 0.45, 6.0));
-          moonTerm = moonIrrBase * (moonPhaseW * mAtten * powder * effBeamT) + moonSkyIrr * (RECIPROCAL_PI4 * gVertAmb * uSkyLightScale);
+          moonTerm = moonIrrBase * (moonPhaseW * mAtten * powder * effBeamT) + moonSkyIrr * (0.025330 * gVertAmb * uSkyLightScale);
         }
         mediump vec3 sampleLit = sunIrrDirect * (ms * powder * farT * effBeamT * sunSelfAtten) + diff3DTerm + deckDiffTerm + skyTerm + groundBounce + cityTerm + nightAmbTerm + moonTerm;
 
@@ -294,12 +294,12 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       }
 
       mediump float fAntiSolar = mix(0.62, 1.0, exp(-0.18 * fSunTau));
-      mediump float fSkyW = mix(RECIPROCAL_PI4 * mix(0.65, 1.0, fBeamT), 0.079577 * exp(-0.24 * fTauCol * 0.5), isFarWave ? 1.0 : 0.0) * fAntiSolar;
+      mediump float fSkyW = mix(0.025330 * mix(0.65, 1.0, fBeamT), 0.025330 * exp(-0.24 * fTauCol * 0.5), isFarWave ? 1.0 : 0.0) * fAntiSolar;
       mediump vec3 fSkyTerm = fSkyE * (fSkyW * uSkyLightScale);
       mediump float fGndTrans = (genusDiffuseField(fTauCol * 0.45, max(fTauCol, 0.01), 2.0) + exp(-0.35 * fTauCol * 0.45)) * 0.5;
       mediump vec3 fGroundBounce = 0.14 * (fSunIrr * max(0.0, muHit) * (0.25 + 0.55 * fBeamT) + fSkyE * 0.22) * (0.159155 * fGndTrans * mix(1.0, 0.65, isFarWave ? 1.0 : 0.0) * uSkyLightScale * uGroundBounceScale);
       mediump vec3 fMoonTerm = uMoonIrrRatio > 1e-9 && muMoon > -0.08
-        ? (moonIrrBase * (moonPhaseW * exp(-min(fTauCol * 0.5 / max(muMoon, 0.14) * 0.45, 6.0)) * fBeamT) + moonSkyIrr * (RECIPROCAL_PI4 * 0.82 * uSkyLightScale))
+        ? (moonIrrBase * (moonPhaseW * exp(-min(fTauCol * 0.5 / max(muMoon, 0.14) * 0.45, 6.0)) * fBeamT) + moonSkyIrr * (0.025330 * 0.82 * uSkyLightScale))
         : vec3(0.0);
       mediump float fCityW = dot(uCityUp, vec3(1.0)) > 1e-6 ? sampleCityLight(planeM) : 0.0;
       mediump float fCityFade = exp(-max(hHitKm - 1.0, 0.0) / 4.5);

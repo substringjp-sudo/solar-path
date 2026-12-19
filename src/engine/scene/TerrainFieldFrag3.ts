@@ -117,27 +117,32 @@ export const FIELD_FRAG_3 = /* glsl */ `
     farmPlotColor = mix(farmPlotColor, vec3(0.046, 0.044, 0.032), farmBorder * 0.72);
   }
 
-  // ── 거시 숲 캐노피 디테일 (수관 돔 법선 + 수관 틈새 자체 차폐 + 개체별 색 변주) ──
+  // ── 거시 숲 캐노피 디테일 (도메인 워핑 원형 수관 돔 + 바이옴·계절 형상 분기 + 경량 시차 + 태양 방향 자체 그림자) ──
+  float canopyStandN = tn_noise(wGround / 68.0 + vec2(19.3, 7.1));
+  float decidShare = smoothstep(0.28, 0.72, canopyStandN)
+                   * (1.0 - smoothstep(1100.0, 1700.0, vElevM) * 0.65)
+                   * (1.0 - biomeBor * 0.72) * (1.0 - biomeTrop * 0.85);
+  float coniferW = clamp(max(biomeBor * 0.88, smoothstep(850.0, 1650.0, vElevM) * 0.72) + (1.0 - decidShare) * 0.38 * (1.0 - biomeTrop), 0.0, 1.0);
+  float winterBare = clamp(winterW * decidShare, 0.0, 1.0);
+
   float canopyCreviceAo = 1.0;
+  float canopySunOcc = 1.0;
   float canopyCrownTint = 0.5;
-  { float canopyDetailW = forestMask * (1.0 - snowMask * 0.75) * smoothstep(1.0, 3.0, 10.0 / pixG) * (1.0 - smoothstep(1200.0, 4200.0, vDistM));
+  float canopyCrownTop = 0.5;
+  vec3 viewToEye = -normalize(vViewDir);
+  {
+    float canopyDetailW = forestMask * (1.0 - snowMask * 0.75) * smoothstep(1.0, 3.0, 12.0 / pixG) * (1.0 - smoothstep(1600.0, 4800.0, vDistM));
     if (canopyDetailW > 0.001) {
-      vec2 cv1 = vec2(0.0);
-      vec2 cv2 = vec2(0.0);
-      vec3 c1 = tn_cell(wGround / 11.0 + vec2(3.1, 8.7), cv1);
-      float subVis = smoothstep(1.0, 3.0, 5.2 / pixG);
-      vec3 c2 = subVis > 0.001 ? tn_cell((TN_ROT * wGround) / 5.5 + vec2(14.3, 6.2), cv2) : vec3(0.4, 0.25, 0.5);
-      vec2 cv2w = vec2(dot(TN_ROT[0], cv2), dot(TN_ROT[1], cv2));
-      vec2 crownGrad = cv1 * 0.52 + cv2w * (0.34 * subVis);
-      float crownDome = smoothstep(0.0, 0.34, c1.y) * mix(1.0, 0.72 + 0.28 * smoothstep(0.0, 0.30, c2.y), subVis);
-      canopyCreviceAo = mix(1.0, 0.68 + 0.44 * crownDome, canopyDetailW);
-      canopyCrownTint = mix(0.5, mix(c1.z, c2.z, 0.35 * subVis), canopyDetailW);
-      // 반구형 수관 돔 법선 요철을 적용해 나무 꼭대기 양지와 수관 뒤 그늘의 입체감을 살립니다.
-      vec2 gCan = vec2(-n.x, -n.z) / max(n.y, 1e-3) + crownGrad * (0.58 * canopyDetailW);
-      n = normalize(vec3(-gCan.x, 1.0, -gCan.y));
+      vec3 crownNormDelta = vec3(0.0);
+      tc_evalCanopy(
+        wGround, elevF, n, slope, viewToEye, sun, pixG, vDistM, canopyDetailW,
+        coniferW, winterBare, biomeTrop, biomeArid,
+        crownNormDelta, canopyCreviceAo, canopySunOcc, canopyCrownTint, canopyCrownTop
+      );
+      n = normalize(n + crownNormDelta);
       ndlSunDot = dot(n, sun);
       ndlSunRaw = max(0.0, ndlSunDot);
-      ndl = ndlSunRaw * sunVis;
+      ndl = ndlSunRaw * sunVis * canopySunOcc;
       ndlMoonDot = dot(n, moon);
       ndlMoonRaw = max(0.0, ndlMoonDot);
       ndlMoon = ndlMoonRaw * moonVis;
@@ -145,16 +150,14 @@ export const FIELD_FRAG_3 = /* glsl */ `
   }
 
   // 계절 + 전역 바이옴별 숲·초원·모래·암반 선형 기준 알베도
-  float canopyStandN = tn_noise(wGround / 68.0 + vec2(19.3, 7.1));
-  float decidShare = smoothstep(0.28, 0.72, canopyStandN)
-                   * (1.0 - smoothstep(1100.0, 1700.0, vElevM) * 0.65)
-                   * (1.0 - biomeBor * 0.72) * (1.0 - biomeTrop * 0.85);
   float canopyVar = (0.86 + 0.28 * tn_noise(wGround / 180.0 + vec2(7.3, 19.1)))
                   * mix(1.06, 0.90, valleyMoist)
-                  * (0.90 + 0.22 * canopyCrownTint) * canopyCreviceAo;
+                  * (0.88 + 0.24 * canopyCrownTint) * canopyCreviceAo;
   vec3 forestBaseCol = vec3(0.022, 0.036, 0.020);
   forestBaseCol = mix(forestBaseCol, vec3(0.014, 0.038, 0.016), biomeTrop * 0.85);
   forestBaseCol = mix(forestBaseCol, vec3(0.016, 0.030, 0.022), biomeBor * 0.80);
+  // 수관 꼭대기(따뜻한 양지 잎) vs 수관 깊은 틈새(차갑고 어두운 청녹 그늘) 색조 분화
+  forestBaseCol *= mix(vec3(0.86, 0.95, 1.08), vec3(1.10, 1.05, 0.86), canopyCrownTop);
   vec3 forestSpring = vec3(0.030, 0.048, 0.020);
   vec3 forestAutumn = mix(vec3(0.064, 0.036, 0.015), vec3(0.078, 0.054, 0.016), clamp(tn_noise(wGround / 140.0 + vec2(4.4, 13.2)) * 0.65 + canopyCrownTint * 0.35, 0.0, 1.0));
   vec3 forestWinter = vec3(0.028, 0.030, 0.024);
@@ -201,7 +204,6 @@ export const FIELD_FRAG_3 = /* glsl */ `
   //   - 숲(나무 산): σ=0.85, 역광 시 나무 수관 뒤쪽 그림자가 보여 반사 급감(0.54×), 정광 시 핫스팟(1.06×), 하늘빛 수관 내부 포획(0.72×)
   //   - 돌산(암반): σ=0.52, 거친 광물 확산(역광 0.88× ~ 정광 1.04×), 하늘빛 개방(0.96×)
   //   - 눈 덮인 산: σ=0.20, 적설 내부 다중산란(wrap) + 역광 전방산란(1.08×), 높은 하늘빛 되반사(1.15×)
-  vec3 viewToEye = -normalize(vViewDir);
   float surfSigma = mix(0.45, 0.52, rockNatMask);
   surfSigma = mix(surfSigma, 0.85, forestMask);
   surfSigma = mix(surfSigma, 0.20, snowMask);
@@ -231,7 +233,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
   float moonVisLit = moonVis;
 #endif
   float snowWrapSun = clamp((ndlSunDot + 0.16) / 1.16, 0.0, 1.0) * sunVisLit;
-  float ndlScatSun = mix(ndlSunEff * sunVisLit * onSun * phaseSun, max(ndlSunEff * sunVisLit * onSun * phaseSun, snowWrapSun * 0.92), snowMask * 0.34);
+  float ndlScatSun = mix(ndlSunEff * sunVisLit * canopySunOcc * onSun * phaseSun, max(ndlSunEff * sunVisLit * canopySunOcc * onSun * phaseSun, snowWrapSun * 0.92), snowMask * 0.34);
 
   float vDotMoon = dot(viewToEye, moon);
   float onMoon = mountainOrenNayarRatio(n, moon, viewToEye, surfSigma);

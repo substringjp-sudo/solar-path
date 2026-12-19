@@ -484,13 +484,13 @@ void main() {
           deckDiffTerm = gJ * gDir;
         }
 
-        // 하늘 확산광 (밑면 AO·반태양 감쇠 바닥을 완화해 두꺼운 구름 아래 과도한 검푸른 그림자 방지)
+        // 하늘 확산광 (skyIrr 가 이미 2π 를 포함하므로 1/(4π²) = 0.025330 기준으로 스케일 일치)
         mediump float gAoTerm = max(0.48, exp(-0.34 * cAO * cDepth));
         mediump float gVertAmb = mix(0.58, 1.08, smoothstep(0.04, 0.82, hClamped)) * mix(0.65, 1.0, gAoTerm);
         mediump float gAntiSolarAmb = mix(0.62, 1.0, exp(-0.18 * sunTau));
         mediump float gSkyPhys = (genusDiffuseField(tauAbove, tauTotal, 2.0) + exp(-0.3 * tauAbove)) * 0.025330 * gVertAmb * gAntiSolarAmb;
         mediump float skyGrad = (0.58 + 0.42 * hClamped) * max(0.50, exp(-0.75 * cAO * cDepth));
-        mediump float gSkyOld = mix(RECIPROCAL_PI4, 0.079577 * exp(-0.24 * tauAbove), isWaveDeck) * skyGrad * gAntiSolarAmb;
+        mediump float gSkyOld = mix(0.025330, 0.025330 * exp(-0.24 * tauAbove), isWaveDeck) * skyGrad * gAntiSolarAmb;
         mediump float gOverSkyT = mix(0.48, 1.0, cBeamT);
         mediump float gSkyBr = max(gSkyPhys, gSkyOld * gOverSkyT);
         mediump vec3 skyTerm = skyIrr * mix(gSkyBr, gSkyOld, isWaveDeck) * uSkyLightScale;

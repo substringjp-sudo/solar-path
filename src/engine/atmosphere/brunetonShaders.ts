@@ -1,4 +1,4 @@
-import { BRUNETON_AERIAL_CLIP_GLSL, BRUNETON_AERIAL_STABLE_GLSL } from './brunetonAerialClipGlsl';
+import { BRUNETON_AERIAL_CLIP_GLSL, BRUNETON_AERIAL_STABLE_GLSL, BRUNETON_SPECTRAL_CLAMP_GLSL } from './brunetonAerialClipGlsl';
 /**
  * brunetonShaders.ts — 자체 구현 Bruneton (2017) 대기 산란 GLSL 셰이더 코어 및 사전계산(LUT) 셰이더 6종.
  * 외부 @takram/three-atmosphere/shaders/bruneton 없이 독립 동작합니다.
@@ -387,7 +387,7 @@ IrradianceSpectrum GetCombinedScattering(
   return scattering;
 }
 
-RadianceSpectrum GetSkyRadianceInternal(
+${BRUNETON_SPECTRAL_CLAMP_GLSL}RadianceSpectrum GetSkyRadianceInternal(
   const in AtmosphereParameters atmosphere,
   const in TransmittanceTexture transmittance_texture,
   const in ReducedScatteringTexture scattering_texture,
@@ -438,9 +438,9 @@ RadianceSpectrum GetSkyRadianceInternal(
     scattering = scattering * shadow_transmittance;
     single_mie_scattering = single_mie_scattering * shadow_transmittance;
   }
-  return max(
+  return ClampSpectralRadiance(
     scattering * RayleighPhaseFunction(nu) + single_mie_scattering * MiePhaseFunction(atmosphere.mie_phase_function_g, nu),
-    RadianceSpectrum(0.0)
+    mu_s
   );
 }
 
@@ -494,9 +494,9 @@ ${BRUNETON_AERIAL_CLIP_GLSL}RadianceSpectrum GetSkyRadianceToPointInternal(
   single_mie_scattering = max(single_mie_scattering - shadow_transmittance * single_mie_scattering_p, IrradianceSpectrum(0.0));
 
   single_mie_scattering = single_mie_scattering * smoothstep(Number(0.0), Number(0.01), mu_s);
-  return max(
+  return ClampSpectralRadiance(
     scattering * RayleighPhaseFunction(nu) + single_mie_scattering * MiePhaseFunction(atmosphere.mie_phase_function_g, nu),
-    RadianceSpectrum(0.0)
+    mu_s
   );
 }
 
@@ -533,10 +533,7 @@ Luminance3 GetSkyRadianceToPoint(
   Position camera, Position point, Length shadow_length,
   Direction sun_direction, out DimensionlessSpectrum transmittance
 ) {
-  return GetSkyRadianceToPointStable(   // 수평선 근처는 직접 적분(brunetonAerialClipGlsl)
-    ATMOSPHERE, transmittance_texture, scattering_texture, single_mie_scattering_texture, irradiance_texture,
-    camera, point, shadow_length, sun_direction, transmittance
-  ) * SKY_SPECTRAL_RADIANCE_TO_LUMINANCE;
+  return GetSkyRadianceToPointStable(ATMOSPHERE, transmittance_texture, scattering_texture, single_mie_scattering_texture, irradiance_texture, camera, point, shadow_length, sun_direction, SUN_SPECTRAL_RADIANCE_TO_LUMINANCE / max(SKY_SPECTRAL_RADIANCE_TO_LUMINANCE, vec3(1e-6)), transmittance) * SKY_SPECTRAL_RADIANCE_TO_LUMINANCE;
 }
 
 Illuminance3 GetSunAndSkyIrradiance(

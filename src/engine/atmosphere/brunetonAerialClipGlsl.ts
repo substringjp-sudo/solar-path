@@ -9,6 +9,27 @@
  *  - HorizonClampMu: 땅에 닿지 않는 선의 μ 를 수평선 각 + 0.004 이상으로(표 해상도 · 부동소수 한계 회피).
  * Bruneton 정의(Length · Position 등)가 앞에 있어야 하므로 BRUNETON_RUNTIME 안에서 이어 붙입니다.
  */
+export const BRUNETON_SPECTRAL_CLAMP_GLSL = /* glsl */ `
+RadianceSpectrum ClampSpectralRadiance(RadianceSpectrum rad, Number mu_s) {
+  Number Y = max(dot(rad, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+  Number minC = min(rad.r, min(rad.g, rad.b));
+  if (minC < 0.0) {
+    Number t = Y / max(Y - minC, 1e-12);
+    rad = mix(RadianceSpectrum(Y), rad, t);
+  }
+  Number tw = clamp((-0.04 - mu_s) / 0.10, 0.0, 1.0);
+  if (tw > 0.0 && Y > 1e-12) {
+    Number minRB = min(rad.r, rad.b);
+    if (minRB > rad.g) {
+      Number deficit = (minRB - rad.g) / max(minRB, 1e-12);
+      Number pull = tw * smoothstep(0.35, 1.0, deficit) * 0.55;
+      rad = mix(rad, RadianceSpectrum(Y), pull);
+    }
+  }
+  return max(rad, RadianceSpectrum(0.0));
+}
+`;
+
 export const BRUNETON_AERIAL_CLIP_GLSL = /* glsl */ `
 vec2 RaySphereIntersections(const in Position camera, const in Direction direction, const in Length radius) {
   float b = 2.0 * dot(direction, camera);
@@ -52,12 +73,15 @@ Number HorizonClampMu(const in AtmosphereParameters atmosphere, Length r, Number
  * (0.06~0.12 에서 부드럽게 넘김) — 표 식이 정확하고 적분 비용(표 읽기 16회)을 아낌.
  */
 export const BRUNETON_AERIAL_STABLE_GLSL = /* glsl */ `
-RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmosphere, const in TransmittanceTexture transmittance_texture, const in ReducedScatteringTexture scattering_texture, const in ReducedScatteringTexture single_mie_scattering_texture, const in IrradianceTexture irradiance_texture, Position camera, Position point, Length shadow_length, const in Direction sun_direction, out DimensionlessSpectrum transmittance) {
+RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmosphere, const in TransmittanceTexture transmittance_texture, const in ReducedScatteringTexture scattering_texture, const in ReducedScatteringTexture single_mie_scattering_texture, const in IrradianceTexture irradiance_texture, Position camera, Position point, Length shadow_length, const in Direction sun_direction, vec3 sun_to_sky_lum_ratio, out DimensionlessSpectrum transmittance) {
   Length d = length(point - camera);
   Length r0 = length(camera);
   Direction v = (point - camera) / max(d, 1e-6 * km);
+  Direction up0 = camera / max(r0, 1e-6 * km);
+  Number mu0 = dot(up0, v);
+  Number mu_s0 = dot(up0, sun_direction);
   Number mu_horizon = -sqrt(max(1.0 - (atmosphere.bottom_radius * atmosphere.bottom_radius) / (r0 * r0), 0.0));
-  Number w = smoothstep(0.06, 0.12, abs(dot(camera, v) / r0 - mu_horizon));
+  Number w = smoothstep(0.06, 0.12, abs(mu0 - mu_horizon));
   DimensionlessSpectrum t_lut = DimensionlessSpectrum(1.0);
   RadianceSpectrum direct = RadianceSpectrum(0.0);
   if (w > 0.0) direct = GetSkyRadianceToPointInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, point, shadow_length, sun_direction, t_lut);
@@ -68,6 +92,7 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
   Length dt = d / 8.0;
   DimensionlessSpectrum T = DimensionlessSpectrum(1.0);
   RadianceSpectrum L = RadianceSpectrum(0.0);
+  DimensionlessSpectrum diffK = (DimensionlessSpectrum(1.0) + atmosphere.ground_albedo) * 0.07957747;
   for (int i = 0; i < 8; ++i) {
     Length t = (float(i) + 0.5) * dt;
     Position x = camera + v * t;
@@ -81,12 +106,26 @@ RadianceSpectrum GetSkyRadianceToPointStable(const in AtmosphereParameters atmos
     DimensionlessSpectrum tSeg = exp(-ext * dt);
     Number mu_s = dot(x, sun_direction) / r;
     Number lit = t > shadow_length ? 1.0 : 0.0;
-    RadianceSpectrum J = atmosphere.solar_irradiance * GetTransmittanceToSun(atmosphere, transmittance_texture, r, mu_s) * lit * (sR * pr + sM * pm)
-      + (sR + sM) * GetIrradiance(atmosphere, irradiance_texture, r, mu_s) * 0.15915494;
+    RadianceSpectrum J = atmosphere.solar_irradiance * sun_to_sky_lum_ratio * GetTransmittanceToSun(atmosphere, transmittance_texture, r, mu_s) * lit * (sR * pr + sM * pm)
+      + (sR + sM) * GetIrradiance(atmosphere, irradiance_texture, r, mu_s) * diffK;
     L += T * J * (DimensionlessSpectrum(1.0) - tSeg) / max(ext, DimensionlessSpectrum(1e-7));
     T *= tSeg;
   }
+  // 박명·저고도 수평선(바다·먼 능선): 등방 조도 근사가 실제 지평선 하늘보다 밝은 베이지 띠로 과다 포화되는 것을 막고
+  // 동일 방위 지평선 하늘 휘도(L_hor) × (1 - T)로 자연스럽게 수렴시킵니다.
+  Number twHor = smoothstep(0.06, -0.04, mu_s0);
+  if (twHor > 0.001) {
+    Direction vHor = v - up0 * mu0;
+    Number vHorLen = length(vHor);
+    Direction horDir = vHorLen > 1e-5
+      ? normalize(vHor / vHorLen * sqrt(max(1.0 - (mu_horizon + 0.003) * (mu_horizon + 0.003), 0.0)) + up0 * (mu_horizon + 0.003))
+      : v;
+    DimensionlessSpectrum tHorUnused;
+    RadianceSpectrum L_hor = GetSkyRadianceInternal(atmosphere, transmittance_texture, scattering_texture, single_mie_scattering_texture, camera, horDir, shadow_length, sun_direction, tHorUnused);
+    RadianceSpectrum L_anchor = L_hor * (DimensionlessSpectrum(1.0) - T);
+    L = mix(L, L_anchor, twHor);
+  }
   transmittance = mix(T, t_lut, w);
-  return mix(L, direct, w);
+  return ClampSpectralRadiance(mix(L, direct, w), mu_s0);
 }
 `;
