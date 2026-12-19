@@ -59,6 +59,11 @@ function bayer4(x: number, y: number): number {
   return (BAYER4[((y & 3) << 2) | (x & 3)] + 0.5) / 16;
 }
 
+function hash2(x: number, y: number): number {
+  const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return v - Math.floor(v);
+}
+
 function angularDiffDeg(a: number, b: number): number {
   const d = Math.abs(a - b) % 360;
   return d > 180 ? 360 - d : d;
@@ -183,49 +188,96 @@ function computeSectorPaint(
   };
 }
 
-/** N/E/S/W 부채꼴 링 경로(45° 대각선 경계, 내반경 ZENITH_R ~ 외반경 DOME_R) */
-function sectorRingPath(key: Exclude<SectorKey, 'center'>): string {
-  const startDeg = SECTOR_AZIMUTH[key] - 45;
-  const endDeg = SECTOR_AZIMUTH[key] + 45;
-  const pt = (r: number, deg: number) => {
-    const rad = (deg * Math.PI) / 180;
-    return `${(HALF + Math.sin(rad) * r).toFixed(1)} ${(HALF - Math.cos(rad) * r).toFixed(1)}`;
-  };
-  return (
-    `M${pt(DOME_R, startDeg)} ` +
-    `A${DOME_R} ${DOME_R} 0 0 1 ${pt(DOME_R, endDeg)} ` +
-    `L${pt(ZENITH_R, endDeg)} ` +
-    `A${ZENITH_R} ${ZENITH_R} 0 0 0 ${pt(ZENITH_R, startDeg)} Z`
-  );
-}
+const GRID_STEP = 3;
 
-function sectorAtPoint(x: number, y: number): SectorKey | null {
-  const dx = x - HALF;
-  const dy = y - HALF;
-  const dist2 = dx * dx + dy * dy;
-  if (dist2 > (DOME_R - 1) * (DOME_R - 1)) return null;
+function sectorOfDirection(dx: number, dy: number, dist2: number): SectorKey {
   if (dist2 <= ZENITH_R * ZENITH_R) return 'center';
   if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? 'N' : 'S';
   return dx > 0 ? 'E' : 'W';
 }
 
-function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>): string {
-  const step = 3;
-  const dot = 2;
+/** 픽셀 격자 기반 전천구 돔 베이스 + 가장자리 Bayer/해시 지터 테두리 마감 */
+function buildPixelDomeBaseAndRim(paints: Record<SectorKey, SectorPaint>): { baseSvg: string; rimSvg: string } {
+  const baseByColor = new Map<string, string>();
+  let rimD = '';
+  const minC = Math.floor((HALF - DOME_R - 4) / GRID_STEP) * GRID_STEP;
+  const maxC = Math.ceil((HALF + DOME_R + 4) / GRID_STEP) * GRID_STEP;
+  const innerR = DOME_R - 3;
+  const outerR = DOME_R + 3;
+
+  for (let y = minC; y <= maxC; y += GRID_STEP) {
+    for (let x = minC; x <= maxC; x += GRID_STEP) {
+      const cx = x + GRID_STEP * 0.5;
+      const cy = y + GRID_STEP * 0.5;
+      const dx = cx - HALF;
+      const dy = cy - HALF;
+      const dist2 = dx * dx + dy * dy;
+      const r = Math.sqrt(dist2);
+      if (r > outerR) continue;
+
+      const gx = Math.floor(x / GRID_STEP);
+      const gy = Math.floor(y / GRID_STEP);
+      const dither = bayer4(gx, gy) * 0.65 + hash2(gx, gy) * 0.35;
+      const key = sectorOfDirection(dx, dy, dist2);
+      const col = paints[key].base;
+
+      if (r <= innerR) {
+        const seg = `M${x} ${y}h${GRID_STEP + 0.15}v${GRID_STEP + 0.15}h-${GRID_STEP + 0.15}z`;
+        baseByColor.set(col, (baseByColor.get(col) ?? '') + seg);
+      } else {
+        // 원 가장자리(DOME_R - 3 ~ DOME_R + 3): 바깥으로 갈수록 지터 도트로 자연스럽게 흩어지며 마감
+        const u = (r - innerR) / (outerR - innerR);
+        if (1 - u > dither) {
+          const sz = u > 0.55 ? 2 : GRID_STEP;
+          const off = u > 0.55 ? 0.5 : 0;
+          const seg = `M${(x + off).toFixed(1)} ${(y + off).toFixed(1)}h${sz}v${sz}h-${sz}z`;
+          baseByColor.set(col, (baseByColor.get(col) ?? '') + seg);
+        }
+      }
+
+      // 픽셀·지터 원형 테두리 링 (매끈한 원 선 대체)
+      if (Math.abs(r - DOME_R) <= 2.0 && dither < 0.58) {
+        rimD += `M${x + 0.5} ${y + 0.5}h2v2h-2z`;
+      }
+    }
+  }
+
+  let baseSvg = '';
+  baseByColor.forEach((d, fill) => {
+    baseSvg += `<path d="${d}" fill="${fill}"/>`;
+  });
+  const rimSvg = rimD ? `<path d="${rimD}" fill="#F1F5F9" fill-opacity="0.34"/>` : '';
+  return { baseSvg, rimSvg };
+}
+
+function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>, sectors: SkySectors): string {
+  const step = GRID_STEP;
   const cloudByStyle = new Map<string, { color: string; opacity: string; d: string }>();
   let rainD = '';
   let starD = '';
 
-  const minC = HALF - DOME_R;
-  const maxC = HALF + DOME_R;
+  const minC = Math.floor((HALF - DOME_R - 2) / step) * step;
+  const maxC = Math.ceil((HALF + DOME_R + 2) / step) * step;
   for (let y = minC; y <= maxC; y += step) {
     for (let x = minC; x <= maxC; x += step) {
-      const key = sectorAtPoint(x + 1, y + 1);
-      if (!key) continue;
-      const paint = paints[key];
+      const cx = x + step * 0.5;
+      const cy = y + step * 0.5;
+      const dx = cx - HALF;
+      const dy = cy - HALF;
+      const dist2 = dx * dx + dy * dy;
+      const r = Math.sqrt(dist2);
+      if (r > DOME_R + 1.5) continue;
+
       const gx = Math.floor(x / step);
       const gy = Math.floor(y / step);
       const threshold = bayer4(gx, gy);
+      const edgeDither = threshold * 0.65 + hash2(gx, gy) * 0.35;
+      if (r > DOME_R - 2.5 && (DOME_R + 1.5 - r) / 4 <= edgeDither) continue;
+
+      const key = sectorOfDirection(dx, dy, dist2);
+      const paint = paints[key];
+      const sec = sectors[key];
+      const isOvercast = paint.rain || (sec.cloudPct >= 75 && !paint.highOnly);
 
       if (paint.cloudColor && paint.cloudDensity > 0) {
         // 저주파 패치 + 미세 결 합성으로 적은 운량(5~30%)에서도 구름 덩어리/실타래 분포가 한눈에 읽히도록 집중
@@ -234,9 +286,13 @@ function buildDotDitherOverlay(paints: Record<SectorKey, SectorPaint>): string {
           : 0.5 + 0.5 * Math.sin(gx * 0.19 + gy * 0.15 + 0.7) * Math.cos(gx * 0.16 - gy * 0.21);
         const detail = 0.5 + 0.5 * Math.sin(gx * 0.46 - gy * 0.31);
         const envelope = patch * 0.78 + detail * 0.22;
-        const local = paint.cloudDensity * (0.28 + envelope * 1.48);
+        // 흐림/비 구역은 구름 도트를 더 촘촘·불투명하게 채워 아래의 태양을 자연스럽게 가림
+        const local = isOvercast
+          ? 0.58 + envelope * 0.65
+          : paint.cloudDensity * (0.28 + envelope * 1.48);
         if (local > threshold) {
-          const opacity = paint.highOnly ? '0.58' : '0.80';
+          const opacity = paint.highOnly ? '0.58' : isOvercast ? '0.94' : '0.84';
+          const dot = isOvercast ? 2.8 : 2.1;
           const styleKey = `${paint.cloudColor}|${opacity}`;
           const prev = cloudByStyle.get(styleKey);
           const seg = `M${x} ${y}h${dot}v${dot}h-${dot}z`;
@@ -299,54 +355,106 @@ function renderCardinal(letter: 'N' | 'E' | 'S' | 'W', cx: number, cy: number): 
   return `<path d="${paths[letter]}" fill="none" stroke="${stroke}" stroke-opacity="${op}" stroke-width="1.35" stroke-linecap="square" stroke-linejoin="miter"/>`;
 }
 
+/** 태양·달을 구름 아래 3px 픽셀 도트 + Bayer 지터 광휘로 렌더링 (흐림·비 구역에서는 자동 감쇠/차폐) */
 function renderSunAndMoon(
   now: Date,
   lat: number,
   lon: number,
   sunAltDeg: number,
   sunAzDeg: number,
+  sectors: SkySectors,
+  paints: Record<SectorKey, SectorPaint>,
 ): { defs: string; markers: string } {
   let defs = '';
   let markers = '';
 
-  // 달(지평선 위일 때 은은하게 표시 — 특히 야간에 유용)
+  const drawPixelHalo = (
+    cx: number,
+    cy: number,
+    coreR: number,
+    innerR: number,
+    outerR: number,
+    coreColor: string,
+    glowColor: string,
+    baseOpacity: number,
+  ) => {
+    let coreD = '';
+    let innerD = '';
+    let outerD = '';
+    const xMin = Math.floor((cx - outerR) / GRID_STEP) * GRID_STEP;
+    const xMax = Math.ceil((cx + outerR) / GRID_STEP) * GRID_STEP;
+    const yMin = Math.floor((cy - outerR) / GRID_STEP) * GRID_STEP;
+    const yMax = Math.ceil((cy + outerR) / GRID_STEP) * GRID_STEP;
+
+    for (let y = yMin; y <= yMax; y += GRID_STEP) {
+      for (let x = xMin; x <= xMax; x += GRID_STEP) {
+        const px = x + GRID_STEP * 0.5;
+        const py = y + GRID_STEP * 0.5;
+        // 돔 밖은 생략
+        if (Math.hypot(px - HALF, py - HALF) > DOME_R + 0.5) continue;
+        const d = Math.hypot(px - cx, py - cy);
+        if (d > outerR) continue;
+        if (d <= coreR) {
+          coreD += `M${x} ${y}h2.6v2.6h-2.6z`;
+        } else if (d <= innerR) {
+          innerD += `M${x + 0.2} ${y + 0.2}h2.3v2.3h-2.3z`;
+        } else {
+          const gx = Math.floor(x / GRID_STEP);
+          const gy = Math.floor(y / GRID_STEP);
+          const u = (d - innerR) / Math.max(1, outerR - innerR);
+          const strength = Math.pow(1 - u, 1.35);
+          if (strength > bayer4(gx, gy) * 0.88) {
+            outerD += `M${x + 0.4} ${y + 0.4}h2v2h-2z`;
+          }
+        }
+      }
+    }
+
+    let out = '';
+    if (outerD) out += `<path d="${outerD}" fill="${glowColor}" fill-opacity="${(baseOpacity * 0.58).toFixed(2)}"/>`;
+    if (innerD) out += `<path d="${innerD}" fill="${glowColor}" fill-opacity="${(baseOpacity * 0.90).toFixed(2)}"/>`;
+    if (coreD) out += `<path d="${coreD}" fill="${coreColor}" fill-opacity="${baseOpacity.toFixed(2)}"/>`;
+    return out;
+  };
+
+  // 달(지평선 위일 때 구름 아래 픽셀 도트로 표시)
   const moonPos = SunCalc.getMoonPosition(now, lat, lon);
   const moonAltDeg = (moonPos.altitude * 180) / Math.PI;
   if (moonAltDeg > 0) {
     const moonAzDeg = ((moonPos.azimuth * 180) / Math.PI + 180 + 360) % 360;
-    const mp = projectDome(moonAltDeg, moonAzDeg, DOME_R - 3);
-    const moonOp = sunAltDeg < -6 ? 0.92 : 0.45;
-    markers +=
-      `<circle cx="${mp.x}" cy="${mp.y}" r="5.5" fill="#A5B4FC" fill-opacity="${(moonOp * 0.24).toFixed(2)}"/>` +
-      `<circle cx="${mp.x}" cy="${mp.y}" r="2.4" fill="#E0E7FF" fill-opacity="${moonOp.toFixed(2)}"/>`;
+    const mp = projectDome(moonAltDeg, moonAzDeg, DOME_R - 4);
+    const moonKey = sectorOfDirection(mp.x - HALF, mp.y - HALF, (mp.x - HALF) ** 2 + (mp.y - HALF) ** 2);
+    const moonCloud = sectors[moonKey].cloudPct;
+    const moonVis = paints[moonKey].rain ? 0.15 : moonCloud >= 75 && !paints[moonKey].highOnly ? 0.30 : 1.0;
+    const moonOp = (sunAltDeg < -6 ? 0.92 : 0.48) * moonVis;
+    markers += drawPixelHalo(mp.x, mp.y, 2.2, 4.0, 8.5, '#EEF2FF', '#A5B4FC', moonOp);
   }
 
-  // 태양(-6° 이상일 때 표시)
+  // 태양(-6° 이상일 때 구름 아래 픽셀 도트 + 지터 광휘로 표시)
   if (sunAltDeg >= -6) {
-    const sp = projectDome(Math.max(0, sunAltDeg), sunAzDeg, DOME_R - 2);
+    const sp = projectDome(Math.max(0, sunAltDeg), sunAzDeg, DOME_R - 3);
+    const sunKey = sectorOfDirection(sp.x - HALF, sp.y - HALF, (sp.x - HALF) ** 2 + (sp.y - HALF) ** 2);
+    const sunSec = sectors[sunKey];
+    const sunPaint = paints[sunKey];
+    const overcast = sunPaint.rain || (sunSec.cloudPct >= 75 && !sunPaint.highOnly);
+    const sunVis = sunPaint.rain ? 0.22 : overcast ? 0.42 : 1.0;
+
     const isTwilight = sunAltDeg <= 10;
     const glowColor = isTwilight ? '#F97316' : '#FBBF24';
     const coreColor = isTwilight ? '#FDE68A' : '#FFFDF5';
 
+    // 구름 뒤에서 번지는 태양 대기빛(흐리거나 비 오면 약해짐)
+    const washOp = (isTwilight ? 0.40 : 0.26) * (overcast ? 0.35 : 1.0);
     defs +=
-      `<radialGradient id="sunWash" cx="${sp.x}" cy="${sp.y}" r="42" gradientUnits="userSpaceOnUse">` +
-      `<stop offset="0%" stop-color="${glowColor}" stop-opacity="${isTwilight ? '0.42' : '0.26'}"/>` +
-      `<stop offset="100%" stop-color="${glowColor}" stop-opacity="0"/>` +
-      `</radialGradient>` +
-      `<radialGradient id="sunHalo" cx="${sp.x}" cy="${sp.y}" r="11" gradientUnits="userSpaceOnUse">` +
-      `<stop offset="0%" stop-color="${glowColor}" stop-opacity="0.72"/>` +
+      `<radialGradient id="sunWash" cx="${sp.x}" cy="${sp.y}" r="40" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0%" stop-color="${glowColor}" stop-opacity="${washOp.toFixed(2)}"/>` +
       `<stop offset="100%" stop-color="${glowColor}" stop-opacity="0"/>` +
       `</radialGradient>`;
 
     if (sunAltDeg < -1) {
-      markers +=
-        `<circle cx="${sp.x}" cy="${sp.y}" r="7" fill="url(#sunHalo)"/>` +
-        `<circle cx="${sp.x}" cy="${sp.y}" r="2.2" fill="#F97316" fill-opacity="0.9"/>`;
+      markers += drawPixelHalo(sp.x, sp.y, 2.2, 4.2, 10.5, '#FDE68A', '#F97316', 0.85 * sunVis);
     } else {
-      markers +=
-        `<circle cx="${sp.x}" cy="${sp.y}" r="11" fill="url(#sunHalo)"/>` +
-        `<circle cx="${sp.x}" cy="${sp.y}" r="4.2" fill="${glowColor}"/>` +
-        `<circle cx="${sp.x}" cy="${sp.y}" r="2.1" fill="${coreColor}"/>`;
+      markers += drawPixelHalo(sp.x, sp.y, 3.0, 5.8, 16.0, coreColor, glowColor, 0.96 * sunVis);
     }
   }
 
@@ -394,17 +502,20 @@ function buildSkyBoardSvg(data: WidgetData): string {
     paints[k] = computeSectorPaint(k, data.sectors[k], sunAltDeg, sunAzDeg);
   }
 
-  let sectorsSvg = '';
-  for (const k of ['N', 'E', 'S', 'W'] as const) {
-    sectorsSvg += `<path d="${sectorRingPath(k)}" fill="${paints[k].base}"/>`;
-  }
-  sectorsSvg += `<circle cx="${HALF}" cy="${HALF}" r="${ZENITH_R}" fill="${paints.center.base}"/>`;
-
-  const ditherOverlay = buildDotDitherOverlay(paints);
+  const { baseSvg, rimSvg } = buildPixelDomeBaseAndRim(paints);
+  const ditherOverlay = buildDotDitherOverlay(paints, data.sectors);
   const solarArc = renderSolarArc(now, data.lat, data.lon);
-  const { defs: bodyDefs, markers: bodyMarkers } = renderSunAndMoon(now, data.lat, data.lon, sunAltDeg, sunAzDeg);
+  const { defs: bodyDefs, markers: bodyMarkers } = renderSunAndMoon(
+    now,
+    data.lat,
+    data.lon,
+    sunAltDeg,
+    sunAzDeg,
+    data.sectors,
+    paints,
+  );
 
-  // 지평선 눈금(30° 간격) + 45° 고도 점선 원 + 구역 대각선 + 천정 십자선
+  // 지평선 눈금(30° 간격) + 45° 고도 점선 원 + 구역 대각선 + 천정 십자선 (외곽 원은 rimSvg 픽셀 지터로 대체)
   let ticks = '';
   for (let deg = 0; deg < 360; deg += 30) {
     const rad = (deg * Math.PI) / 180;
@@ -424,10 +535,10 @@ function buildSkyBoardSvg(data: WidgetData): string {
   };
   const reticle =
     `<path d="${diag(45)} ${diag(135)} ${diag(225)} ${diag(315)}" stroke="#F1F5F9" stroke-opacity="0.16" stroke-width="0.9"/>` +
-    `<circle cx="${HALF}" cy="${HALF}" r="${ZENITH_R}" fill="none" stroke="#F1F5F9" stroke-opacity="0.24" stroke-width="0.9" stroke-dasharray="2 2.5"/>` +
+    `<circle cx="${HALF}" cy="${HALF}" r="${ZENITH_R}" fill="none" stroke="#F1F5F9" stroke-opacity="0.22" stroke-width="0.9" stroke-dasharray="2 2.5"/>` +
     `<path d="M${HALF - 2.5} ${HALF}H${HALF + 2.5} M${HALF} ${HALF - 2.5}V${HALF + 2.5}" stroke="#F1F5F9" stroke-opacity="0.28" stroke-width="0.9"/>` +
     `<path d="${ticks}" stroke="#F1F5F9" stroke-opacity="0.34" stroke-width="1"/>` +
-    `<circle cx="${HALF}" cy="${HALF}" r="${DOME_R}" fill="none" stroke="#F1F5F9" stroke-opacity="0.30" stroke-width="1"/>`;
+    rimSvg;
 
   // 다크 글래스 여백 위의 방위 라벨
   const compass =
@@ -459,14 +570,16 @@ function buildSkyBoardSvg(data: WidgetData): string {
     `</defs>` +
     `<rect x="1" y="1" width="${SIZE - 2}" height="${SIZE - 2}" fill="#0A0F1A" fill-opacity="0.86"/>` +
     `<rect x="1" y="1" width="${SIZE - 2}" height="${SIZE - 2}" fill="url(#glassSheen)"/>` +
+    baseSvg +
     `<g clip-path="url(#domeClip)">` +
-    sectorsSvg +
-    ditherOverlay +
     sunWashCircle +
+    `</g>` +
+    bodyMarkers +
+    ditherOverlay +
+    `<g clip-path="url(#domeClip)">` +
     solarArc +
     `</g>` +
     reticle +
-    bodyMarkers +
     compass +
     cloudDots +
     frame +
