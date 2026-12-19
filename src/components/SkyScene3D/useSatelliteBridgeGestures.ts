@@ -10,6 +10,7 @@ import type React from 'react';
 import { useRef } from 'react';
 import { PanResponder } from 'react-native';
 import { D2R, wrap180 } from '../../utils/math';
+import { bridgeStraightenFactor } from '../../utils/navigation/zoomContinuum';
 import { hapticTick } from '../../utils/ui/haptics';
 
 export interface BridgeGestureView {
@@ -30,6 +31,7 @@ export interface SatelliteBridgeGestureCtx {
   panByScreenDelta: (x0: number, y0: number, x1: number, y1: number) => { lat: number; lon: number } | null;
   pickLatLon: (x: number, y: number) => { latitude: number; longitude: number } | null;
   onUserAdjustTilt?: () => void;
+  homeLatRef?: React.MutableRefObject<{ lat: number; lon: number }>;
   /** 부모(줌 진행도 하한 P_HANDOFF)가 허용하는 가장 작은 지도 폭(°). 이보다 더 확대하면 부모가 되돌려 깜빡입니다. */
   minLonDeltaRef?: React.MutableRefObject<number>;
   onSelectLocationRef: React.MutableRefObject<((coord: { latitude: number; longitude: number }) => void) | undefined>;
@@ -147,15 +149,19 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
           const base = twoRef.current;
           const scaleRatio = base.dist / m.dist;
           const nextLonDelta = Math.max(MIN_LON_DELTA, c.minLonDeltaRef?.current ?? 0, Math.min(MAX_LON_DELTA, base.lonDelta * scaleRatio));
+          const { h } = c.sizeRef.current;
+          const straighten = bridgeStraightenFactor(nextLonDelta, c.homeLatRef?.current.lat ?? v.lat, w / Math.max(1, h));
 
           let dAngle = m.angle - base.angle;
           if (dAngle > Math.PI) dAngle -= Math.PI * 2;
           if (dAngle < -Math.PI) dAngle += Math.PI * 2;
-          const nextYaw = (((base.yawDeg - dAngle / D2R) % 360) + 360) % 360;
+          const rawYaw = (((base.yawDeg - dAngle / D2R) % 360) + 360) % 360;
+          const nextYaw = (((wrap180(rawYaw) * (1 - straighten)) % 360) + 360) % 360;
 
           const dyCentroid = base.cy - m.cy;
           if (Math.abs(dyCentroid) > 8) c.onUserAdjustTilt?.();
-          const nextTilt = Math.max(0, Math.min(MAX_TILT_DEG, base.tiltDeg + dyCentroid * 0.24));
+          const rawTilt = Math.max(0, Math.min(MAX_TILT_DEG, base.tiltDeg + dyCentroid * 0.24));
+          const nextTilt = rawTilt * (1 - straighten);
 
           c.applyPose({ ...v, lonDelta: nextLonDelta, yawDeg: nextYaw, tiltDeg: nextTilt }, true);
           return;

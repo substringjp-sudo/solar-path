@@ -24,7 +24,7 @@ import { buildMacroWeatherField } from '../../utils/weather/macroWeatherField';
 import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
 import { CB_ANVIL_THICK_M, CB_TOP_KM, FILL_DENSITY_SCALE, FRACTUS_ON, FRACTUS_OPTS, LiveScene, LiveSceneArgs, aspectSpacingKm, bruntN, closedBandCoverOf, deckTauFromGhi, fillProfileOf, profileOf, rainRoughness, renderGenusFor, smooth01, thermoOf } from './liveSceneBase';
-import { CU_MAX_THICK_M, DNI_SHEET_TAU, DNI_VEIL_TAU, GENUS_LIFE_SCALE, cirrusVeilKnobs, effectiveHighCoverOf, getCachedMacroKnot, getDayPathStats, hazeFromObs, integratedDriftKm, mistLayerOf, toMacroRing } from './liveSceneHaze';
+import { CU_MAX_THICK_M, DNI_SHEET_TAU, DNI_VEIL_TAU, GENUS_LIFE_SCALE, cirrusVeilKnobs, effectiveHighCoverOf, midHumidityGate, getCachedMacroKnot, getDayPathStats, hazeFromObs, integratedDriftKm, mistLayerOf, toMacroRing } from './liveSceneHaze';
 export * from './liveSceneBase';
 export * from './liveSceneHaze';
 
@@ -872,7 +872,7 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const c1: C1 = { a, ...o0, obs: o0.obs };
   const c2: C2 = { ...c1, ...weatherStage(c1) };
   const c3: C3 = { ...c2, ...windStage(c2) };
-  const c4: C4 = { ...c3, ...particleStage(c3) };
+  const p4 = particleStage(c3), c4: C4 = { ...c3, ...p4, obs: midHumidityGate(c3.obs, p4.thermo, c3.assimilation?.kalmanGain.mid ?? 0) };
   const c5: C5 = { ...c4, ...flowOptsStage(c4) };
   const c6: C6 = { ...c5, ...layerSeedStage(c5) };
   const c7: C7 = { ...c6, ...dniStage(c6) };

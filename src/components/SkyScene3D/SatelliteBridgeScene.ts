@@ -435,9 +435,9 @@ export class SatelliteBridgeScene {
     const { xKm, zKm } = latLonToBlockKm(b, lat, lon);
     const dropKm = (xKm * xKm + zKm * zKm) / (2 * 6371); // 블록은 자기 중심 기준으로 휘어 구워짐 → 바라보는 땅의 높이가 블록마다 달라 시선이 어긋나지 않게 보정
     const cosLat = Math.max(0.15, Math.cos(b.centerLat * D2R)); // 블록 축척(타일 km)은 블록 중심 위도 기준 — 같은 폭이 블록이 바뀌어도 같은 화면 폭이 되게
-    const viewWidthKm = Math.max(8, lonDelta * 111.32 * cosLat);
+    const viewWidthKm = Math.max(2, lonDelta * 111.31949 * cosLat);
     const halfFovV = (CAMERA_FOV_DEG * 0.5) * D2R;
-    const distKm = Math.max(12, Math.min(3600, viewWidthKm / (2 * Math.tan(halfFovV) * aspect)));
+    const distKm = Math.max(4, Math.min(3600, viewWidthKm / (2 * Math.tan(halfFovV) * aspect)));
 
     const wideT = Math.max(0, Math.min(1, (tiltDeg - 50) / 25));
     const baseFov = CAMERA_FOV_DEG + (CAMERA_FOV_WIDE_DEG - CAMERA_FOV_DEG) * (wideT * wideT * (3 - 2 * wideT));
@@ -497,8 +497,8 @@ export class SatelliteBridgeScene {
       };
     }
     const aspect = Math.max(0.3, width / Math.max(1, height));
-    const viewWidthKm = Math.max(8, lonDelta * 111.32 * Math.max(0.15, Math.cos(b.centerLat * D2R)));
-    const distKm = Math.max(12, Math.min(3600, viewWidthKm / (2 * Math.tan(CAMERA_FOV_DEG * 0.5 * D2R) * aspect)));
+    const viewWidthKm = Math.max(2, lonDelta * 111.31949 * Math.max(0.15, Math.cos(b.centerLat * D2R)));
+    const distKm = Math.max(4, Math.min(3600, viewWidthKm / (2 * Math.tan(CAMERA_FOV_DEG * 0.5 * D2R) * aspect)));
     const targetKmPerPx = (2 * distKm * Math.tan(Math.max(10, Math.min(95, this.camera.fov)) * 0.5 * D2R)) / Math.max(1, height);
     const { dx, dz } = computeClampedGroundPanKm(
       this.screenToGroundKm(x0, y0), this.screenToGroundKm(x1, y1),

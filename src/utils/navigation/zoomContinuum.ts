@@ -55,23 +55,45 @@ export const HANDOFF_ALT_M = 20000;
 /** 상공·3D 위성 브릿지 핸드오프 시선 고도각(°) 및 대응 기울기(°). */
 export const HANDOFF_ELEV_DEG = -45;
 export const HANDOFF_TILT_DEG = 45;
-/** 내려다볼 때의 세로 시야각(°). */
-export const NADIR_FOV_DEG = 90;
+/** 상공·위성 핸드오프 세로 시야각(°) — SatelliteBridgeScene(CAMERA_FOV_DEG = 46°)과 1:1 일치. */
+export const NADIR_FOV_DEG = 46;
+/** 위성 브릿지 → 우주 지구본(평면 메르카토르, tilt=0°) 전환 직전에 시점을 수직(0°)으로 세우는 진행도 구간. */
+export const P_BRIDGE_STRAIGHTEN_START = 1.68;
+export const P_BRIDGE_STRAIGHTEN_END = P_GLOBE_FADE_START - 0.02;
 /** 진행도 끝(P_MAX)의 지도 폭(경도, °) — 지구본을 더 멀리 줌아웃해 우주 거리 천체를 볼 수 있게 260°까지 허용. */
 export const MAX_LON_DELTA = 260;
 
-const KM_PER_DEG = 111.32;
+const KM_PER_DEG = 111.31949;
 
 const cosLat = (latDeg: number) => Math.max(0.1, Math.cos(latDeg * RAD));
 
-/** 세로 시야각 `fovV`, 화면비 `aspect`(가로/세로), 고도에서 화면 가로가 담는 땅 폭(km). */
-export const footprintWidthKm = (altM: number, fovVDeg: number, aspect: number) =>
-  (2 * altM * Math.tan((fovVDeg * RAD) / 2) * aspect) / 1000;
+/** 세로 시야각 `fovV`, 화면비 `aspect`(가로/세로), 고도·기울기에서 화면 가로가 담는 땅 폭(km). */
+export const footprintWidthKm = (
+  altM: number,
+  fovVDeg: number,
+  aspect: number,
+  tiltDeg: number = HANDOFF_TILT_DEG,
+) => {
+  const slantM = altM / Math.max(0.2, Math.cos(tiltDeg * RAD));
+  return (2 * slantM * Math.tan((fovVDeg * RAD) / 2) * aspect) / 1000;
+};
+
+/** 지상 3D 카메라가 관측점 상공 `altM` 에서 북쪽 −45° 로 내려다볼 때 화면 중앙이 닿는 지면 좌표. */
+export const handoffTargetCenter = (
+  home: { latitude: number; longitude: number },
+  altM: number,
+): { latitude: number; longitude: number } => {
+  const northKm = (Math.max(0, altM) / 1000) * Math.tan(HANDOFF_TILT_DEG * RAD);
+  return {
+    latitude: Math.max(-85, Math.min(85, home.latitude + northKm / KM_PER_DEG)),
+    longitude: home.longitude,
+  };
+};
 
 /** 땅 폭(km) → 그 위도의 경도 폭(°). */
 export const lonDeltaForWidthKm = (widthKm: number, latDeg: number) => widthKm / (KM_PER_DEG * cosLat(latDeg));
 
-/** 넘기는 점의 지도 폭(°) — 20 km 내려다보기 화면의 땅 폭. */
+/** 넘기는 점의 지도 폭(°) — 20 km 상공 −45° 시선(46° FOV) 화면의 땅 폭. */
 export const handoffLonDelta = (latDeg: number, aspect: number) =>
   lonDeltaForWidthKm(footprintWidthKm(HANDOFF_ALT_M, NADIR_FOV_DEG, aspect), latDeg);
 
@@ -156,6 +178,19 @@ export const progressForLonDelta = (lonDelta: number, latDeg: number, aspect: nu
   const p = P_HANDOFF + Math.log(lonDelta / d0) / mapZoomRate(latDeg, aspect);
   return Math.min(P_MAX, p);
 };
+
+/** 위성 브릿지 → 우주 지구본(평면 메르카토르, tilt=0°) 전환 직전 수직 정렬 계수(0→1). */
+export const bridgeStraightenFactor = (lonDelta: number, latDeg: number, aspect: number): number => {
+  const lo = lonDeltaForProgress(P_BRIDGE_STRAIGHTEN_START, latDeg, aspect);
+  const hi = lonDeltaForProgress(P_BRIDGE_STRAIGHTEN_END, latDeg, aspect);
+  if (lonDelta <= lo || hi <= lo) return 0;
+  if (lonDelta >= hi) return 1;
+  return smoothstep(Math.log(lonDelta / lo) / Math.log(hi / lo));
+};
+
+/** 위성 브릿지 자동 전환 시점의 목표 기울기(45° → 0°, 지구본 페이드인 전에 0° 완료). */
+export const bridgeTargetTiltForLonDelta = (lonDelta: number, latDeg: number, aspect: number): number =>
+  HANDOFF_TILT_DEG * (1 - bridgeStraightenFactor(lonDelta, latDeg, aspect));
 
 /** 위성 브릿지 층 불투명도 — 3D 위로 겹쳐 오릅니다(1.30 → 1.38). */
 export const bridgeOpacityForProgress = (p: number) => smoothstep((p - P_FADE_START) / (P_HANDOFF - P_FADE_START));

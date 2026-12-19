@@ -4,7 +4,8 @@ import { type GenusKey } from './cloudGenus';
 import { aerosolOpticsFromObs, hazeLayerRh } from '../../utils/weather/sunVisibility';
 import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
 import type { HazeInput } from './volumetricScene';
-import { type ThermoInput } from './cloudPhysics';
+import { thermoAt, type ThermoInput } from './cloudPhysics';
+import { LAYER_BAND_KM } from '../../utils/weather/cloudProfile';
 import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
 import { LiveSceneArgs, closedBandCoverOf, smooth01 } from './liveSceneBase';
@@ -384,6 +385,32 @@ export function effectiveHighCoverOf(q: CloudData, fallbackWindHighKmh = 0): num
   const lowEndTaper = Math.max(0, 1 - smooth01(rawPct, 10, 22));
   const streakFloor = (0.06 + 0.08 * jetW) * Math.pow(clamp(rawPct / 10, 0, 1), 0.5) * lowEndTaper * distDamp;
   return Math.min(1, c0 + streakFloor * (1 - c0));
+}
+
+/**
+ * 중층 운량을 그 높이의 습도로 거릅니다(2026-12-19, 서울 서초 12:37: 모델 중층 50 % · METAR FEW120 → 동화 30 %, 그런데 중층
+ * 얼음 기준 습도는 55~74 % 라 실제 하늘엔 고적운이 거의 없었음).
+ *  - 받쳐 주는 운량: 중층 띠(LAYER_BAND_KM) 기압면들의 얼음 기준 상대습도(영하면 Magnus 물/얼음 포화수증기압 비, 영상이면 물 기준)
+ *    최댓값으로 Sundqvist 운량 C = 1 − √((1 − RH) / (1 − RHc)), RHc = 0.8(중층 격자 구름 매개화의 통상값).
+ *  - 관측 몫은 남김: 동화 칼만 이득 K(METAR · 위성이 중층을 정한 비중)만큼은 그대로, 모델 몫(1 − K)만 C 로 줄임.
+ *  - 습도 단면이 없으면 그대로.
+ */
+export function midHumidityGate(obs: CloudData, thermo: ThermoInput, gainMid: number): CloudData {
+  const mid = obs.mid ?? 0;
+  const rl = (thermo.rhLevels ?? []).filter(q => Number.isFinite(q.zM) && Number.isFinite(q.rhPct)
+    && q.zM >= LAYER_BAND_KM.lowTop * 1000 && q.zM <= LAYER_BAND_KM.midTop * 1000);
+  if (mid <= 0 || !rl.length) return obs;
+  const esW = (t: number) => Math.exp((17.62 * t) / (243.12 + t));
+  const esI = (t: number) => Math.exp((22.46 * t) / (272.62 + t));
+  const rhEff = (q: { zM: number; rhPct: number }) => {
+    const t = thermoAt(q.zM, thermo).tC;
+    return (q.rhPct / 100) * (t < 0 ? esW(t) / esI(t) : 1);
+  };
+  const rh = Math.max(...rl.map(rhEff));
+  const support = 1 - Math.sqrt(clamp((1 - Math.min(1, rh)) / (1 - 0.8), 0, 1));
+  const k = clamp(gainMid, 0, 1);
+  const keep = k + (1 - k) * support;
+  return keep >= 0.999 ? obs : { ...obs, mid: mid * keep };
 }
 
 export function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {

@@ -11,7 +11,7 @@ import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Compass, Layers, RotateCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
-import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, P_HANDOFF, clamp01, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress } from '../../utils/navigation/zoomContinuum';
+import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, P_HANDOFF, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
 import { prewarmRegionalBridge } from '../../utils/terrain/satTileCache';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -44,13 +44,13 @@ interface SatelliteBridgeProps {
 }
 
 const TOGGLE_3D_TILT_DEG = HANDOFF_TILT_DEG;
-const GLOBE_STRAIGHTEN_LO_DEG = 1.2;
-const GLOBE_STRAIGHTEN_HI_DEG = 3.6;
-
-function crossfadeTargetTilt(lonDelta: number): number {
-  if (lonDelta <= GLOBE_STRAIGHTEN_LO_DEG) return HANDOFF_TILT_DEG;
-  const t = clamp01((lonDelta - GLOBE_STRAIGHTEN_LO_DEG) / (GLOBE_STRAIGHTEN_HI_DEG - GLOBE_STRAIGHTEN_LO_DEG));
-  return HANDOFF_TILT_DEG * (1 - t);
+function clampBridgeForGlobe(v: BridgeGestureView, s: number): BridgeGestureView {
+  if (s <= 0) return v;
+  const y = Math.max(-180 * (1 - s), Math.min(180 * (1 - s), wrap180(v.yawDeg)));
+  return { ...v, tiltDeg: Math.min(v.tiltDeg, 80 * (1 - s)), yawDeg: (y + 360) % 360 };
+}
+function effectiveFovZoom(fovZoom: number, lonDelta: number, homeLat: number, aspect: number): number {
+  return 1 + (fovZoom - 1) * (1 - bridgeStraightenFactor(lonDelta, homeLat, aspect));
 }
 
 /** 지상 유휴 시점에 위성 브릿지 진입용 DEM·C++ 지형 메시와 Esri 위성 타일을 로컬 캐시에 미리 구워둡니다. */
@@ -193,7 +193,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   const [orbitMode, setOrbitMode] = useState(false);
   const orbitModeRef = useRef(false);
   orbitModeRef.current = orbitMode;
-  const initialTilt = crossfadeTargetTilt(initialLonDelta);
+  const initialTilt = bridgeTargetTiltForLonDelta(initialLonDelta, homeLat, sizeRef.current.w / sizeRef.current.h);
   const [isTilted, setIsTilted] = useState(initialTilt > 6);
   const [isRotated, setIsRotated] = useState(false);
   const viewRef = useRef<BridgeGestureView>({ lat: initialLat, lon: initialLon, lonDelta: initialLonDelta, yawDeg: 0, tiltDeg: initialTilt });
@@ -211,7 +211,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   const applyPose = useCallback((next: BridgeGestureView, notifyParent: boolean) => {
     viewRef.current = next;
     const { w, h } = sizeRef.current;
-    sceneRef.current?.setView({ ...next, width: w, height: h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
+    sceneRef.current?.setView({ ...next, width: w, height: h, fovZoom: effectiveFovZoom(fovZoomRef.current, next.lonDelta, homeRef.current.lat, w / h), exagScale: exagScaleRef.current });
     syncMarkers();
     const tilted = next.tiltDeg > 6;
     const rotated = Math.min(next.yawDeg, 360 - next.yawDeg) > 2;
@@ -233,7 +233,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   useEffect(() => {
     if (interactive) return;
     setOrbitMode(false);
-    animateTiltYaw(crossfadeTargetTilt(viewRef.current.lonDelta), 0, 240);
+    animateTiltYaw(bridgeTargetTiltForLonDelta(viewRef.current.lonDelta, homeRef.current.lat, sizeRef.current.w / sizeRef.current.h), 0, 240);
   }, [interactive, animateTiltYaw]);
 
   const notifySettled = useCallback((final: BridgeGestureView) => {
@@ -273,19 +273,19 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   const minLonDeltaRef = useRef(0);
   minLonDeltaRef.current = lonDeltaForProgress(P_HANDOFF, homeLat, sizeRef.current.w / sizeRef.current.h);
   const panResponder = useSatelliteBridgeGestures({
-    minLonDeltaRef, interactiveRef, orbitModeRef, viewRef, sizeRef,
+    minLonDeltaRef, homeLatRef: homeRef, interactiveRef, orbitModeRef, viewRef, sizeRef,
     applyPose, notifySettled, panByScreenDelta, pickLatLon, onUserAdjustTilt, onSelectLocationRef,
   });
 
   useImperativeHandle(ref, () => ({
     setView: ({ lat, lon, lonDelta, width: w, qualityCap }) => {
       sceneRef.current?.setQualityCap(qualityCap ?? 1);
-      const cur = viewRef.current;
+      const s = bridgeStraightenFactor(lonDelta, homeRef.current.lat, sizeRef.current.w / sizeRef.current.h);
       const next: BridgeGestureView = interactiveRef.current
-        ? { ...cur, lat, lon, lonDelta }
-        : { lat, lon, lonDelta, yawDeg: 0, tiltDeg: crossfadeTargetTilt(lonDelta) };
+        ? clampBridgeForGlobe({ ...viewRef.current, lat, lon, lonDelta }, s)
+        : { lat, lon, lonDelta, yawDeg: 0, tiltDeg: HANDOFF_TILT_DEG * (1 - s) };
       viewRef.current = next;
-      sceneRef.current?.setView({ ...next, width: Math.max(1, w || sizeRef.current.w), height: sizeRef.current.h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
+      sceneRef.current?.setView({ ...next, width: Math.max(1, w || sizeRef.current.w), height: sizeRef.current.h, fovZoom: 1 + (fovZoomRef.current - 1) * (1 - s), exagScale: exagScaleRef.current });
       syncMarkers();
       emitTelemetry(false);
     },
