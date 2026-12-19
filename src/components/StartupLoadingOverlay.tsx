@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient, Pattern, Rect, Stop } from 'react-native-svg';
 import { JitterTitle } from './ui/JitterTitle';
+import { DotMatrixText } from './ui/DotMatrixText';
 import { DotProgressBar } from './ui/DotProgressBar';
 import { LAYER } from '../theme/layers';
 import { makeStyles } from '../theme/useTheme';
@@ -322,7 +323,17 @@ export const StartupLoadingOverlay: React.FC<StartupLoadingOverlayProps> = ({
       <SafeAreaView style={styles.loadingOverlay}>
         <Animated.View style={[styles.loadingHeader, { opacity: contentFade }]}>
           <JitterTitle text="ForeScape" maxWidth={textMaxW} fontSize={46} cellSize={2.5} />
-          <Text style={styles.subtitleText}>THE SOLAR & SUNSET TRACKER</Text>
+          <View style={styles.subtitleWrap}>
+            <DotMatrixText
+              text="3D SKY & LANDSCAPE FORECAST"
+              dotSize={1.8}
+              gap={0.2}
+              letterGapCols={1.8}
+              maxWidth={textMaxW}
+              color="#FFE6C2"
+              glowColor="rgba(36, 10, 24, 0.78)"
+            />
+          </View>
         </Animated.View>
 
         <Animated.View style={[styles.loadingFooter, { opacity: contentFade }]}>
@@ -370,16 +381,9 @@ const useStyles = makeStyles(() => ({
     marginTop: 48,
     paddingHorizontal: 20,
   },
-  subtitleText: {
-    marginTop: 8,
-    color: '#FFE6C2',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 2.4,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    textShadowColor: 'rgba(14, 10, 26, 0.78)',
-    textShadowOffset: { width: 0, height: 1.5 },
-    textShadowRadius: 3,
+  subtitleWrap: {
+    marginTop: 10,
+    alignItems: 'center',
   },
   loadingFooter: {
     alignItems: 'center',
