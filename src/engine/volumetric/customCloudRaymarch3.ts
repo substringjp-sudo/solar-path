@@ -72,7 +72,7 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
       mediump float uGrowMul = 1.0;
       if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
         mediump float gEnvU = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeU));
-        mediump float gMixU = clamp(uGrowthStrength * gEnvU, 0.0, 0.85) * dot(growthIceW(), wMask);
+        mediump float gMixU = clamp(uGrowthStrength * gEnvU, 0.0, 0.85);
         if (gMixU > 0.001) {
           mediump vec4 grU = sampleGrowthLane(planeU, k);
           mediump float dryCutU = mix(0.84, 1.08, smoothstep(0.22, 0.78, grU.r));

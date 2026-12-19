@@ -203,10 +203,6 @@ mediump vec4 sampleMacroPair(vec2 muv, float m) {
   return mix(texture(tMacro, vec2(c.x * 0.5, c.y)), texture(tMacro, vec2(c.x * 0.5 + 0.5, c.y)), m);
 }
 
-// 성장 PDE 는 액체 응결 · 상승기류 대류 성장(qc, w) 모형 — 얼음 결정 층(권운 · 권층운)은 느린 승화 성장과 낙하 줄로 모양이 잡히므로
-// 얼음 비율만큼 섞는 몫을 뺀다(뭉침 clumpW 와 같은 얼음 곡선). 2026-12-19 서울 12:37 권운이 솜털 덩어리로 보이던 원인.
-mediump vec4 growthIceW() { return vec4(1.0) - smoothstep(vec4(0.45), vec4(0.85), uIceFrac); }
-
 // 4층 근거리 구름 성장 PDE 2x2 아틀라스 샘플 (R=qv, G=qc, B=w, A=m)
 mediump vec4 sampleGrowthLane(vec2 planeM, int lane) {
   float col = (lane == 1 || lane == 3) ? 1.0 : 0.0;
