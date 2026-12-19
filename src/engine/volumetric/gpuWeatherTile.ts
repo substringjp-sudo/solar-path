@@ -346,11 +346,11 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D uRaw;
 void main() {
-  float v = floor(vUv.x * 128.0) / 127.0 + 0.5 / 255.0;
+  // raw 는 8비트로 반올림돼 저장되므로 반 칸 내려 비교해야 치우침이 없다
+  float v = floor(vUv.x * 128.0) / 127.0 - 0.5 / 255.0;
   vec4 cnt = vec4(0.0);
   for (int i = 0; i < 4096; i++) {
-    float fi = float(i);
-    vec2 xy = vec2(mod(fi, 64.0), floor(fi / 64.0));
+    vec2 xy = vec2(mod(float(i), 64.0), floor(float(i) / 64.0));
     cnt += step(texture2D(uRaw, (xy + 0.5) / 64.0), vec4(v));
   }
   gl_FragColor = cnt / 4096.0;
@@ -483,8 +483,7 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
       const small = { format: RGBAFormat, type: UnsignedByteType, depthBuffer: false, stencilBuffer: false, generateMipmaps: false, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping };
       rawRt = new WebGLRenderTarget(64, 64, { ...small, minFilter: NearestFilter, magFilter: NearestFilter });
       cdfRt = new WebGLRenderTarget(128, 1, { ...small, minFilter: LinearFilter, magFilter: LinearFilter });
-      rawRt.texture.colorSpace = NoColorSpace;
-      cdfRt.texture.colorSpace = NoColorSpace;
+      rawRt.texture.colorSpace = cdfRt.texture.colorSpace = NoColorSpace;
       rawMat = new ShaderMaterial({
         vertexShader: WEATHER_TILE_VERT, fragmentShader: WEATHER_TILE_FRAG, defines: { RAW_PASS: 1 },
         depthTest: false, depthWrite: false, uniforms: tileMat.uniforms,
@@ -585,10 +584,7 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
       active = false;
       lastKey = null;
       rt?.dispose();
-      rawRt?.dispose();
-      cdfRt?.dispose();
-      rawMat?.dispose();
-      cdfMat?.dispose();
+      rawRt?.dispose(); cdfRt?.dispose(); rawMat?.dispose(); cdfMat?.dispose();
       tileQuad?.geometry.dispose();
       tileMat?.dispose();
       rt = null;
