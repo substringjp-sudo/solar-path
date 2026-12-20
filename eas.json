@@ -33,6 +33,12 @@
         "npm_config_legacy_peer_deps": "true",
         "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyB97hW7XeVYTFqNSk01XL0dl0pYN915B1g"
       }
+    },
+    "production-apk": {
+      "extends": "production",
+      "android": {
+        "buildType": "apk"
+      }
     }
   },
   "submit": {
