@@ -55,6 +55,7 @@
     "expo-updates": "~29.0.20",
     "fflate": "^0.8.3",
     "lucide-react-native": "^0.473.0",
+    "pmtiles": "^4.5.0",
     "postprocessing": "^6.39.5",
     "qrcode-generator": "^2.0.4",
     "react": "19.1.0",
