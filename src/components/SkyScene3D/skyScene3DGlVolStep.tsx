@@ -105,7 +105,7 @@ export function glStage3(k: GK3) {
             farSun: volSet.volumetricFarSun ?? true,
             diffuse: (volSet.volumetricSheetDiffuse ?? true) ? 4 : 0,
             sunLowpass: 1,
-            jitterMode: isLowSpec ? 0 : 1,
+            jitterMode: (isLowSpec || Platform.OS === 'web') ? 0 : 1,
             primaryStepScale: (isLowSpec || Platform.OS === 'web') ? 1 : 0.55,
             sunMarch: effBillow ? [6, 90, 1.75] : [4, 280, 2.0],
             clampInscatter: volSet.volumetricClampInscatter ?? true,
@@ -439,7 +439,7 @@ export function glStage3(k: GK3) {
           }
           const accumWant = volRefineRef.current > 0 && volSettleRef.current === 0 && !isInteractingNow && !isSlidingNow && (skySettingsRef.current.volumetricRefine ?? true) && (skySettingsRef.current.pixelArtRows ?? 0) <= 0;
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }
-          vol.setGroundGrain?.(isLowSpec ? -1 : (skySettingsRef.current.volumetricGroundGrain ?? 1));
+          vol.setGroundGrain?.(isLowSpec ? -1 : (skySettingsRef.current.volumetricGroundGrain ?? (Platform.OS === 'web' ? 0 : 1)));
           vol.setExposureMode?.(skySettingsRef.current.sandboxManualExposure && !skySettingsRef.current.sandboxAutoMeter && zoomProgressRef.current <= P_FOV_END ? 'table' : (skySettingsRef.current.volumetricExposureMode ?? 'metered'), skySettingsRef.current.sandboxExposureEv ?? 0);
           if (syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov, surfaceScale: volSurfaceScale })) { invalidateTimewarp(timewarpState); volSettleRef.current = Math.max(volSettleRef.current, 6); }
           const rInfo = rendererRef.current?.info as { programs?: { id: number }[]; memory?: { textures: number } } | undefined;

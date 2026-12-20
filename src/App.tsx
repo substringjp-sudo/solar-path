@@ -10,7 +10,7 @@ import { TabNavigator } from './components/TabNavigator';
 import { AdaptiveDatePicker } from './components/AdaptiveDatePicker/AdaptiveDatePicker';
 import { MapPicker } from './components/MapPicker';
 import { SunCamera, type CameraViewMode } from './components/AstroCamera/SunCamera';
-import { SettingsModal } from './components/SettingsModal/SettingsModal';
+import { SettingsModal as NativeSettingsModal } from './components/SettingsModal/SettingsModal'; import { WebSettingsModal } from './components/SettingsModal/WebSettingsModal';
 import { Onboarding } from './components/Onboarding/Onboarding';
 import { PermissionRequestView } from './components/PermissionRequestView';
 import { useCelestialStore } from './store/useCelestialStore';
@@ -444,20 +444,19 @@ function AppContent() {
         </View>
       </SafeAreaView>
 
-      {/* 설정 모달 */}
-      <SettingsModal
-        visible={isSettingsVisible}
-        onClose={() => setSettingsVisible(false)}
-        theme={theme}
-        dynamicTheme={dynamicTheme}
-        onOpenGuide={() => {
+      {/* 설정 모달 (웹: 데스크탑 전용 라운드 다이얼로그, 모바일: 기존 하단 시트) */}
+      {React.createElement(Platform.OS === 'web' ? WebSettingsModal : NativeSettingsModal, {
+        visible: isSettingsVisible,
+        onClose: () => setSettingsVisible(false),
+        theme,
+        dynamicTheme,
+        onOpenGuide: () => {
           setSettingsVisible(false);
           useCelestialStore.getState().resetHints();
           useCelestialStore.getState().restoreSampleScenes();
-          // 두 Modal 동시 전환 충돌로 튜토리얼이 안 열리는 현상 방지
           setTimeout(() => setGuideReopened(true), 150);
-        }}
-      />
+        },
+      })}
 
       {/* 처음 실행 안내 (3장) */}
       <Onboarding

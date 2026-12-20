@@ -437,7 +437,7 @@ export const useCelestialStore = create<CelestialState>()(
         volumetricSheetDiffuse: true,
         volumetricClampInscatter: true,
         volumetricIrradianceLogMu: true,
-        volumetricGroundGrain: 1,
+        volumetricGroundGrain: Platform.OS === 'web' ? 0 : 1,
         volumetricAntiAlias: false,
       },
       setSkySettings: (patch) => set(state => ({ skySettings: { ...state.skySettings, ...patch } })),
@@ -974,7 +974,7 @@ export const useCelestialStore = create<CelestialState>()(
       // 저장소에서 읽은 장면은 한 번 더 정리합니다(파일이 깨지거나 앱 버전이 바뀌어도 화면이 망가지지 않게). 나머지는 기본 병합과 같습니다.
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<CelestialState>;
-        const gq = p.graphicsQuality === 'low' ? 'low' : 'high';
+        const gq = Platform.OS === 'web' ? 'high' : (p.graphicsQuality === 'low' ? 'low' : 'high');
         const simRes =
           typeof p.simResolution === 'number' && Number.isFinite(p.simResolution)
             ? Math.max(0.25, Math.min(1, p.simResolution))
@@ -988,6 +988,7 @@ export const useCelestialStore = create<CelestialState>()(
             ...current.skySettings,
             pixelArtRows: gq === 'low' ? 384 : 0,
             volumetricRes: simRes,
+            volumetricGroundGrain: Platform.OS === 'web' ? 0 : (current.skySettings.volumetricGroundGrain ?? 1),
           },
           savedScenes: sanitizeScenes(p.savedScenes),
           spaceLayers: { ...DEFAULT_SPACE_LAYERS, ...(p.spaceLayers ?? {}) },

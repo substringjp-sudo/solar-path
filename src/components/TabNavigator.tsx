@@ -62,6 +62,15 @@ const DesktopSplitLayout: React.FC<DesktopSplitLayoutProps> = ({
   skyEl,
 }) => (
   <View collapsable={false} style={styles.desktopRow}>
+    {/* 3D 뷰포트는 항상 전체 폭을 유지하여 좌측 데이터 드로어를 여닫아도 캔버스 리사이즈/재렌더링이 일어나지 않습니다. */}
+    <View collapsable={false} style={[styles.desktopStage, { paddingTop: contentInsetTop('sky') }]}>
+      {skyEl}
+      <View pointerEvents="box-none" style={styles.desktopDockWrap}>
+        <View pointerEvents="box-none" style={styles.desktopDockInner}>
+          <FixedDockOutlet activeTab={activeTab} />
+        </View>
+      </View>
+    </View>
     {sideOpen && (
       <View
         collapsable={false}
@@ -78,32 +87,25 @@ const DesktopSplitLayout: React.FC<DesktopSplitLayoutProps> = ({
         {learnEl}
       </View>
     )}
-    <View collapsable={false} style={[styles.desktopStage, { paddingTop: contentInsetTop('sky') }]}>
-      {skyEl}
-      <TouchableOpacity
-        activeOpacity={0.8}
-        onPress={onToggleSide}
-        accessibilityLabel={
-          sideOpen
-            ? L3(language, '데이터 패널 접기', 'Collapse data panel', 'データパネルを閉じる')
-            : L3(language, '데이터 패널 열기', 'Open data panel', 'データパネルを開く')
-        }
-        style={[
-          styles.sideToggleBtn,
-          {
-            backgroundColor: 'rgba(11, 18, 32, 0.82)',
-            borderColor: theme.border,
-          },
-        ]}
-      >
-        <Text style={styles.sideToggleText}>{sideOpen ? '‹' : '›'}</Text>
-      </TouchableOpacity>
-      <View pointerEvents="box-none" style={styles.desktopDockWrap}>
-        <View pointerEvents="box-none" style={styles.desktopDockInner}>
-          <FixedDockOutlet activeTab={activeTab} />
-        </View>
-      </View>
-    </View>
+    <TouchableOpacity
+      activeOpacity={0.8}
+      onPress={onToggleSide}
+      accessibilityLabel={
+        sideOpen
+          ? L3(language, '데이터 패널 접기', 'Collapse data panel', 'データパネルを閉じる')
+          : L3(language, '데이터 패널 열기', 'Open data panel', 'データパネルを開く')
+      }
+      style={[
+        styles.sideToggleBtn,
+        {
+          left: sideOpen ? sidePanelWidth : 0,
+          backgroundColor: 'rgba(11, 18, 32, 0.86)',
+          borderColor: theme.border,
+        },
+      ]}
+    >
+      <Text style={styles.sideToggleText}>{sideOpen ? '‹' : '›'}</Text>
+    </TouchableOpacity>
   </View>
 );
 
@@ -334,18 +336,23 @@ const styles = StyleSheet.create({
   },
   desktopRow: {
     flex: 1,
-    flexDirection: 'row',
+    position: 'relative',
     overflow: 'hidden',
     backgroundColor: '#000000',
   },
   desktopSide: {
-    height: '100%',
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
     borderRightWidth: 1,
     overflow: 'hidden',
-    flexShrink: 0,
+    zIndex: 45,
+    ...(Platform.OS === 'web' ? ({ boxShadow: '8px 0 28px rgba(0, 0, 0, 0.45)' } as any) : null),
   },
   desktopStage: {
     flex: 1,
+    width: '100%',
     height: '100%',
     position: 'relative',
     overflow: 'hidden',
@@ -360,9 +367,11 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderRightWidth: 1,
     borderBottomWidth: 1,
+    borderTopRightRadius: 8,
+    borderBottomRightRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 40,
+    zIndex: 46,
   },
   sideToggleText: {
     color: '#E2E8F0',

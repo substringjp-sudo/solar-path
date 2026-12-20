@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo, useCallback, useImperativeHandle } from 'react';
-import { StyleSheet, View, PanResponder } from 'react-native';
+import { Platform, StyleSheet, View, PanResponder } from 'react-native';
 import { useAppActive } from '../../hooks/useAppActive';
 import Svg, { Circle, Path, G, Defs, RadialGradient, LinearGradient, Stop, Text as SvgText, TSpan, Rect, ClipPath } from 'react-native-svg';
 import * as d3 from 'd3-geo';
@@ -511,7 +511,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
 
   // 시간을 HH:MM 으로 — **관측지 현지 시각**(지도 조작부와 같은 기준, 점검 2026-09-29).
   const layers = useCelestialStore(st => st.spaceLayers);
-  const groundGrainOn = useCelestialStore(st => (st.skySettings.volumetricGroundGrain ?? 1) > 0 && (st.skySettings.pixelArtRows ?? 0) <= 0);
+  const groundGrainOn = useCelestialStore(st => (st.skySettings.volumetricGroundGrain ?? (Platform.OS === 'web' ? 0 : 1)) > 0 && (st.skySettings.pixelArtRows ?? 0) <= 0);
   const volResForGrain = useCelestialStore(st => st.skySettings.volumetricRes ?? 0.5);
   // 오로라 근거 Kp(NOAA 관측 · 예보, 범위 밖이면 계절 평균) — 3 시간 칸이 바뀔 때만 다시 읽음.
   const [auroraKp, setAuroraKp] = useState(2);

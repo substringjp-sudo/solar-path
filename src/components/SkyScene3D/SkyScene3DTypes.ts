@@ -76,7 +76,7 @@ export const DEFAULT_SKY_SETTINGS: SkySettings = {
   volumetricSheetDiffuse: true,
   volumetricClampInscatter: true,
   volumetricIrradianceLogMu: true,
-  volumetricGroundGrain: 1,
+  volumetricGroundGrain: Platform.OS === 'web' ? 0 : 1,
   volumetricAntiAlias: false,
 };
 

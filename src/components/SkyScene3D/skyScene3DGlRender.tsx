@@ -4,6 +4,7 @@
  * skyScene3DContext.tsx 의 onContextCreate 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 앞 단계의 이름은 인자 `k` 로 받고
  * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
+import { Platform } from 'react-native';
 import * as THREE from 'three';
 import { VOLUMETRIC_SKY_ENABLED, projectCelestialScreenLabels } from '../../engine';
 import { setSunCloudAlpha } from '../../engine';
@@ -27,11 +28,11 @@ export function glStage4(k: GK4) {
       composerNow.setAntiAlias(Boolean(skySettingsRef.current.volumetricAntiAlias));
       const volFogExtKm = volTex ? (volRef.current?.surfaceFogExtinctionKm?.() ?? 0) : 0;
       const isLowSpecNow = (skySettingsRef.current.pixelArtRows ?? 0) > 0;
-      const effResNow = isLowSpecNow ? 1.0 : (skySettingsRef.current.volumetricRes ?? 0.5);
+      const effResNow = isLowSpecNow ? 1.0 : (skySettingsRef.current.volumetricRes ?? (Platform.OS === 'web' ? 1.0 : 0.5));
       // 축소 캔버스(effResNow < 1)에서는 PIXEL_COPY_FRAG 가 전체 씬에 단일 비주기 지터를 적용하므로
       // 지형·건물·불빛 셰이더의 이중 셀 양자화(uGroundGrain)를 꺼서 다중 격자 간섭을 막습니다.
       const isScaledCanvasNow = !isLowSpecNow && effResNow < 0.995;
-      const grainOnNow = volTex && !isLowSpecNow && !isScaledCanvasNow && (skySettingsRef.current.volumetricGroundGrain ?? 1) > 0 ? 1 : 0;
+      const grainOnNow = volTex && !isLowSpecNow && !isScaledCanvasNow && (skySettingsRef.current.volumetricGroundGrain ?? (Platform.OS === 'web' ? 0 : 1)) > 0 ? 1 : 0;
       const grainCellNow = volTex ? Math.max(1.0, (gl.drawingBufferHeight * effResNow) / 480) : 1;
       for (const h of [terrainFieldRef.current, farHorizonFieldRef.current, buildingFieldRef.current, seaPlaneRef.current]) {
         if (!h) continue;
