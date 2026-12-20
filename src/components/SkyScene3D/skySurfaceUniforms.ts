@@ -444,7 +444,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
 
       await new Promise(r => setTimeout(r, 800));
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
-      showedStatus = true; setVolumetricStatus({ farLightsLoading: true });
+      showedStatus = true;
+      setVolumetricStatus({ farLightsLoading: true, farLightsProgress: { done: 0, total: 0 } });
       let appliedCount = 0, waveApplying = false;
       farLightApplyAtRef.current = 0;
       const pLoadTiles = perfBegin('원거리불빛:타일로딩');
@@ -466,7 +467,9 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         shouldPause: () => useCelestialStore.getState().isGestureBlocked,
         signal: ctl.signal,
         onProgress: (p) => {
-          if (ctl.signal.aborted || !buildingFieldRef.current || waveApplying) return;
+          if (ctl.signal.aborted) return;
+          setVolumetricStatus({ farLightsProgress: { done: p.tilesDone, total: p.tilesTotal } });
+          if (!buildingFieldRef.current || waveApplying) return;
           if (useCelestialStore.getState().isGestureBlocked) return;
           const now = Date.now();
           // planFarTiles 가 가까운 타일(1~3 km)부터 정렬해 받으므로,
@@ -535,7 +538,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         if (ctl.signal.aborted && farLightLocKeyRef.current === lightLocKey) {
           farLightLocKeyRef.current = '';
         }
-        if (showedStatus) setVolumetricStatus({ farLightsLoading: false });
+        if (showedStatus) setVolumetricStatus({ farLightsLoading: false, farLightsProgress: null });
       }
     }
   })();
@@ -554,7 +557,7 @@ export function clearFarLightsIfStale(
     c.farLightCachedDataRef.current = null;
     c.farLightLocKeyRef.current = '';
     c.farLightLoadingRef.current = false;
-    setVolumetricStatus({ farLightsLoading: false });
+    setVolumetricStatus({ farLightsLoading: false, farLightsProgress: null });
     c.buildingFieldRef.current?.setFarBuildingLights(null);
     c.buildingFieldRef.current?.setFarLamps(null);
     c.buildingFieldRef.current?.setFarRoads(null);

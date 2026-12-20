@@ -385,6 +385,41 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
     });
   };
 
+  const waitIfPaused = async (maxWaitMs = 1500) => {
+    let waited = 0;
+    while (args.shouldPause?.() && !signal?.aborted && waited < maxWaitMs) {
+      await new Promise(r => setTimeout(r, 80));
+      waited += 80;
+    }
+  };
+
+  const withTileTimeout = async <T>(fn: (sig: AbortSignal) => Promise<T>, timeoutMs = 12000): Promise<T> => {
+    const tileCtl = new AbortController();
+    const onParentAbort = () => tileCtl.abort();
+    if (signal) {
+      if (signal.aborted) {
+        tileCtl.abort();
+      } else {
+        signal.addEventListener('abort', onParentAbort, { once: true });
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        fn(tileCtl.signal),
+        new Promise<never>((_, rej) => {
+          timer = setTimeout(() => {
+            tileCtl.abort();
+            rej(new Error('far tile timeout'));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onParentAbort);
+    }
+  };
+
   if (fetchConc > conc) {
     // 네트워크(N병렬)와 JS protobuf 디코드(M병렬)를 분리해 다운로드 대기와 JS 점유를 겹치지 않게 합니다.
     const MAX_QUEUE = 10;
@@ -405,11 +440,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
         if (i >= todo.length) return;
         const tc = todo[i];
         try {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const raw = await Promise.race([
-            fetchMvtTileRaw(tc, { signal, cache: false }),
-            new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('far tile timeout')), 12000); }),
-          ]).finally(() => { if (timer) clearTimeout(timer); });
+          const raw = await withTileTimeout((sig) => fetchMvtTileRaw(tc, { signal: sig, cache: false }));
           bytes += raw.length;
           if (signal?.aborted) return;
           rawQueue.push({ tc, raw });
@@ -431,9 +462,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           await new Promise(r => setTimeout(r, 15));
           continue;
         }
-        while (args.shouldPause?.() && !signal?.aborted) {
-          await new Promise(r => setTimeout(r, 80));
-        }
+        await waitIfPaused();
         if (signal?.aborted) return;
         try {
           const layers = decodeMvtTile(item.raw, FAR_TILE_LAYERS);
@@ -466,25 +495,17 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   } else {
     const worker = async () => {
       for (;;) {
-        while (args.shouldPause?.() && !signal?.aborted) {
-          await new Promise(r => setTimeout(r, 80));
-        }
+        await waitIfPaused();
         if (signal?.aborted) return;
         if (bytes >= maxBytes) { truncated = true; return; }
         const i = next++;
         if (i >= todo.length) return;
         const tc = todo[i];
         try {
-          // 타일 하나가 응답 없이 걸려도 전체(Promise.all)가 영영 안 끝나지 않게 12 초 시한을 둡니다(한도를 170 장으로 늘리며 생긴 위험).
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const { layer, transportLayer, bytes: b } = await Promise.race([
-            loadTile(tc, signal),
-            new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('far tile timeout')), 12000); }),
-          ]).finally(() => { if (timer) clearTimeout(timer); });
+          // 타일 하나가 응답 없이 걸려도 전체(Promise.all)가 영영 안 끝나지 않게 12 초 시한 + AbortController 취소를 둡니다.
+          const { layer, transportLayer, bytes: b } = await withTileTimeout((sig) => loadTile(tc, sig));
           bytes += b;
-          while (args.shouldPause?.() && !signal?.aborted) {
-            await new Promise(r => setTimeout(r, 80));
-          }
+          await waitIfPaused();
           if (signal?.aborted) return;
           const cands = layer ? candidatesFromLayer(tc, layer, !!args.dropRings, keepPromoted) : [];
           const picks = selectVisibleFar(profile, sample, lat, lon, cands, {

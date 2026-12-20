@@ -8,6 +8,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { getVolumetricStatus, subscribeVolumetricStatus, type VolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { useCelestialStore } from '../../store/useCelestialStore';
 import { LAYER } from '../../theme/layers';
 import { color, mono, space } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/ui/i18n';
@@ -77,6 +78,18 @@ export function detectHeavyTask(vol: VolumetricStatus, lang: Language): HeavyTas
       progress: frac,
       detail: `${pre.done}/${pre.total}`,
       expectedMs: 8000,
+    };
+  }
+  if (vol.farLightsLoading) {
+    const fp = vol.farLightsProgress;
+    const hasTotal = fp != null && fp.total > 0;
+    const p = hasTotal ? Math.max(0, Math.min(1, fp.done / fp.total)) : null;
+    return {
+      key: 'far-lights',
+      label: L3(lang, '원거리 야간 불빛 준비 중', 'Preparing distant city lights', '遠方の夜景を準備中'),
+      progress: p,
+      detail: hasTotal ? `${fp.done}/${fp.total}` : null,
+      expectedMs: 5000,
     };
   }
   if (vol.globePrewarming) {
@@ -175,6 +188,8 @@ export const HeavyWorkOverlay: React.FC<HeavyWorkOverlayProps> = ({ active, lang
 
   useEffect(() => {
     if (!visible) return undefined;
+    // 오버레이가 터치를 가로챌 때 진행 중이던 PanResponder 제스처가 release되지 않아 isGestureBlocked가 true로 남는 데드락 방지
+    useCelestialStore.getState().setGestureBlocked(false);
     const backSub = BackHandler.addEventListener('hardwareBackPress', () => true);
     const id = setInterval(() => setNowMs(Date.now()), TICK_MS);
     return () => {

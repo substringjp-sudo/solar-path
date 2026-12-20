@@ -7,7 +7,6 @@ import {
   TextInput,
   ScrollView,
   Dimensions,
-  Alert,
   Animated,
   PanResponder,
   Keyboard,
@@ -65,6 +64,7 @@ export const MapPicker = ({
   const [isLocating, setIsLocating] = useState(false);
   const [isEditingCoords, setIsEditingCoords] = useState(false);
   const isEditingCoordsRef = useRef(false);
+  const [popup, setPopup] = useState<{ title: string; message: string; tone?: 'accent' | 'danger' } | null>(null);
 
   const parsedLat = useMemo(() => {
     const v = parseFloat(latInput);
@@ -134,6 +134,7 @@ export const MapPicker = ({
     isEditingCoordsRef.current = false;
     focusedTargetRef.current = null;
     setIsEditingCoords(false);
+    setPopup(null);
     timeTo(slideAnim, windowHeight, 'base', 'exit').start(onClose);
   };
 
@@ -168,6 +169,7 @@ export const MapPicker = ({
       isEditingCoordsRef.current = false;
       setIsKeyboardOpen(false);
       setIsEditingCoords(false);
+      setPopup(null);
       keyboardPadAnim.setValue(0);
 
       slideAnim.setValue(curWinH);
@@ -283,7 +285,11 @@ export const MapPicker = ({
           handleJumpToLocation(homeCoords.latitude, homeCoords.longitude, true);
           return;
         }
-        Alert.alert(t('permissionDenied', language), t('permissionDeniedMsg', language));
+        setPopup({
+          title: t('permissionDenied', language),
+          message: t('permissionDeniedMsg', language),
+          tone: 'danger',
+        });
         return;
       }
 
@@ -305,14 +311,22 @@ export const MapPicker = ({
         setHomeCoords({ latitude: fresh.coords.latitude, longitude: fresh.coords.longitude });
         handleJumpToLocation(fresh.coords.latitude, fresh.coords.longitude, true);
       } else if (!quickCoords) {
-        Alert.alert(t('error', language), t('failedGetLocation', language));
+        setPopup({
+          title: t('error', language),
+          message: t('failedGetLocation', language),
+          tone: 'danger',
+        });
       }
     } catch (error) {
       if (homeCoords) {
         handleJumpToLocation(homeCoords.latitude, homeCoords.longitude, true);
       } else {
         console.error('Error getting location:', error);
-        Alert.alert(t('error', language), t('failedGetLocation', language));
+        setPopup({
+          title: t('error', language),
+          message: t('failedGetLocation', language),
+          tone: 'danger',
+        });
       }
     } finally {
       setIsLocating(false);
@@ -343,22 +357,31 @@ export const MapPicker = ({
     const lat = parseFloat(latInput);
     const lon = parseFloat(lonInput);
     if (isNaN(lat) || isNaN(lon)) {
-      Alert.alert(t('error', language), t('invalidCoordsAlert', language));
+      setPopup({
+        title: t('error', language),
+        message: t('invalidCoordsAlert', language),
+        tone: 'danger',
+      });
       return;
     }
     const finalName = saveName.trim() || pickedAdminName || '';
     if (!finalName) {
-      Alert.alert(t('notification', language), t('enterPlaceNameAlert', language));
+      setPopup({
+        title: t('notification', language),
+        message: t('enterPlaceNameAlert', language),
+        tone: 'accent',
+      });
       return;
     }
 
     addSavedLocation(finalName, lat, lon);
     setSaveName('');
     Keyboard.dismiss();
-    Alert.alert(
-      t('success', language),
-      L3(language, `'${finalName}' 장소를 저장했습니다.`, `Saved '${finalName}'.`, `「${finalName}」を保存しました。`),
-    );
+    setPopup({
+      title: t('success', language),
+      message: L3(language, `'${finalName}' 장소를 저장했습니다.`, `Saved '${finalName}'.`, `「${finalName}」を保存しました。`),
+      tone: 'accent',
+    });
   };
 
   const handleSelectSaved = (saved: any) => {
@@ -372,7 +395,18 @@ export const MapPicker = ({
   };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent={true} onRequestClose={handleClose}>
+    <Modal
+      visible={visible}
+      animationType="fade"
+      transparent={true}
+      onRequestClose={() => {
+        if (popup) {
+          setPopup(null);
+        } else {
+          handleClose();
+        }
+      }}
+    >
       <View
         style={styles.modalOverlay}
         onLayout={(e) => {
@@ -745,6 +779,56 @@ export const MapPicker = ({
           </Animated.View>
           </GlassSurface>
         </Animated.View>
+
+        {popup && (
+          <View style={styles.popupOverlay} accessibilityViewIsModal>
+            <PressScale
+              style={[StyleSheet.absoluteFill, { backgroundColor: color.scrim }]}
+              activeOpacity={1}
+              onPress={() => setPopup(null)}
+            />
+            <View style={styles.popupCard}>
+              <ChamferBorder
+                strokeWidth={2}
+                color={popup.tone === 'danger' ? color.danger : color.borderStrong}
+                fill={color.panelRaised}
+              />
+              <View style={styles.popupHeadRow}>
+                <View style={styles.popupIconBox}>
+                  <ChamferBorder
+                    strokeWidth={2}
+                    color={tint(popup.tone === 'danger' ? color.danger : color.accent, 0.5)}
+                    fill={tint(popup.tone === 'danger' ? color.danger : color.accent, 0.16)}
+                  />
+                  <DotIcon
+                    Icon={popup.tone === 'danger' ? X : Check}
+                    size={14}
+                    color={popup.tone === 'danger' ? color.danger : color.accent}
+                  />
+                </View>
+                <Text style={[styles.popupTitle, { color: color.text }]} numberOfLines={1}>
+                  {popup.title}
+                </Text>
+              </View>
+              <Text style={[styles.popupMessage, { color: color.textDim }]}>{popup.message}</Text>
+              <PressScale style={styles.popupConfirmBtn} onPress={() => setPopup(null)}>
+                <ChamferBorder
+                  strokeWidth={2}
+                  color={popup.tone === 'danger' ? color.danger : color.onAccent}
+                  fill={popup.tone === 'danger' ? tint(color.danger, 0.2) : color.accent}
+                />
+                <Text
+                  style={[
+                    styles.popupConfirmText,
+                    { color: popup.tone === 'danger' ? color.danger : color.onAccent },
+                  ]}
+                >
+                  {L3(language, '확인', 'OK', '確認')}
+                </Text>
+              </PressScale>
+            </View>
+          </View>
+        )}
       </View>
     </Modal>
   );
@@ -996,6 +1080,47 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   confirmBtnText: {
+    ...type.bodyStrong,
+  },
+  popupOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  popupCard: {
+    width: '100%',
+    maxWidth: 320,
+    padding: 18,
+    gap: 12,
+  },
+  popupHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  popupIconBox: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  popupTitle: {
+    flex: 1,
+    ...type.title,
+  },
+  popupMessage: {
+    ...type.body,
+    lineHeight: 20,
+  },
+  popupConfirmBtn: {
+    height: 40,
+    marginTop: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  popupConfirmText: {
     ...type.bodyStrong,
   },
 });
