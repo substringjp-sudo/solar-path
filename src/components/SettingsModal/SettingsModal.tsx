@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, StyleSheet, Linking, Animated, Dimensions, PanResponder, Pressable, Platform, Alert } from 'react-native';
-import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink, Sunset, Sunrise, Sparkles, Sun, SunDim, Moon, MoonStar, Milestone, Star, Code2, Trash2 } from '../ui/icons';
+import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image, ExternalLink, Sunset, Sunrise, Sparkles, Sun, SunDim, Moon, MoonStar, Milestone, Star, Code2, Trash2, RefreshCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
@@ -107,6 +107,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setSimResolution,
     notifPrefs: storedNotifPrefs,
     setNotifPref,
+    requestCityReload,
   } = useCelestialStore();
   const notifPrefs: NotifPrefs = { ...DEFAULT_NOTIF_PREFS, ...storedNotifPrefs };
   const [notifGranted, setNotifGranted] = useState<boolean | null>(null);
@@ -525,6 +526,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {cacheStats ? formatStorageBytes(cacheStats.totalBytes) : '—'}
                     </Text>
                   </View>
+                  <PressScale
+                    testID="settings-reload-current-city"
+                    onPress={() => {
+                      requestCityReload();
+                      handleClose();
+                    }}
+                    style={[
+                      styles.storageActionBtn,
+                      {
+                        flex: 0,
+                        marginTop: 10,
+                        backgroundColor: tint(color.accent, 0.14),
+                        borderColor: tint(color.accent, 0.36),
+                      },
+                    ]}
+                  >
+                    <DotIcon Icon={RefreshCw} size={13} color={color.accent} />
+                    <Text style={[styles.storageActionText, { color: color.accent }]}>
+                      {L3(language, '현재 지역 도시·건물 다시 불러오기', 'Reload current area buildings & map', '現在地の建物・地図を再取得')}
+                    </Text>
+                  </PressScale>
                   <View style={styles.storageActionsRow}>
                     <PressScale
                       testID="settings-clear-map-cache"

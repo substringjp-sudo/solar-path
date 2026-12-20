@@ -312,6 +312,8 @@ interface CelestialState extends ClockState {
   preloadInitialData: () => Promise<void>;
   isGestureBlocked: boolean;
   setGestureBlocked: (blocked: boolean) => void;
+  cityReloadNonce: number;
+  requestCityReload: () => void;
   teleportTarget: TeleportTarget | null;
   setTeleportTarget: (target: Omit<TeleportTarget, 'nonce'>) => void;
   /**
@@ -405,6 +407,7 @@ export const useCelestialStore = create<CelestialState>()(
       initialTab: 'sky',
       selectedCategory: 'sun',
       isGestureBlocked: false,
+      cityReloadNonce: 0,
       skyLayers: {
         labels: true, sun: true, moon: true, stars: true, milkyway: true,
         planets: true, clouds: true, paths: true, cityLights: true, buildings: true,
@@ -444,6 +447,7 @@ export const useCelestialStore = create<CelestialState>()(
 
       setSelectedCategory: (category) => set({ selectedCategory: category }),
       setGestureBlocked: (blocked) => set({ isGestureBlocked: blocked }),
+      requestCityReload: () => set((st) => ({ cityReloadNonce: st.cityReloadNonce + 1 })),
       setTeleportTarget: (target) => set({ teleportTarget: { ...target, nonce: Date.now() } }),
       setWeatherCache: (cache) => set({ weatherCache: cache }),
       setTerrainCache: (cache) => set({ terrainCache: cache }),

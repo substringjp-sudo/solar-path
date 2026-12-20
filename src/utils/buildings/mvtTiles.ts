@@ -675,40 +675,43 @@ async function unpackUrbanMaskAsync(compressed: Uint8Array): Promise<UrbanMaskRe
 export async function fetchUrbanMask(
   lat: number,
   lon: number,
-  opts: { halfM?: number; size?: number; signal?: AbortSignal } = {},
+  opts: { halfM?: number; size?: number; signal?: AbortSignal; forceRefresh?: boolean } = {},
 ): Promise<UrbanMaskResult | null> {
   const halfM = opts.halfM ?? 3200;
   const size = opts.size ?? 256;
   const z = 13;
+  const forceRefresh = Boolean(opts.forceRefresh);
   const maskCacheKey = `urban_mask_v5_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
-  const memHit = urbanMaskMemCache.get(maskCacheKey);
-  if (memHit) {
-    urbanMaskMemCache.delete(maskCacheKey);
-    urbanMaskMemCache.set(maskCacheKey, memHit);
-    return memHit;
-  }
-  const urbanDiskCache = getMvtDiskCacheAdapter();
-  if (urbanDiskCache) {
-    const tCache = perfStart('MVT', `readUrbanMaskCache(${lat.toFixed(3)},${lon.toFixed(3)})`);
-    try {
-      const cachedBytes = await urbanDiskCache.read(maskCacheKey);
-      if (opts.signal?.aborted) return null;
-      if (cachedBytes && cachedBytes.length > 0) {
-        const unpacked = await unpackUrbanMaskAsync(cachedBytes);
-        if (unpacked) {
-          perfEnd(tCache, `hit ${Math.round(cachedBytes.length / 1024)}KB`);
-          urbanMaskMemCache.set(maskCacheKey, unpacked);
-          while (urbanMaskMemCache.size > URBAN_MEM_CACHE_MAX) {
-            const oldest = urbanMaskMemCache.keys().next().value;
-            if (oldest !== undefined) urbanMaskMemCache.delete(oldest);
-            else break;
+  if (!forceRefresh) {
+    const memHit = urbanMaskMemCache.get(maskCacheKey);
+    if (memHit) {
+      urbanMaskMemCache.delete(maskCacheKey);
+      urbanMaskMemCache.set(maskCacheKey, memHit);
+      return memHit;
+    }
+    const urbanDiskCache = getMvtDiskCacheAdapter();
+    if (urbanDiskCache) {
+      const tCache = perfStart('MVT', `readUrbanMaskCache(${lat.toFixed(3)},${lon.toFixed(3)})`);
+      try {
+        const cachedBytes = await urbanDiskCache.read(maskCacheKey);
+        if (opts.signal?.aborted) return null;
+        if (cachedBytes && cachedBytes.length > 0) {
+          const unpacked = await unpackUrbanMaskAsync(cachedBytes);
+          if (unpacked) {
+            perfEnd(tCache, `hit ${Math.round(cachedBytes.length / 1024)}KB`);
+            urbanMaskMemCache.set(maskCacheKey, unpacked);
+            while (urbanMaskMemCache.size > URBAN_MEM_CACHE_MAX) {
+              const oldest = urbanMaskMemCache.keys().next().value;
+              if (oldest !== undefined) urbanMaskMemCache.delete(oldest);
+              else break;
+            }
+            return unpacked;
           }
-          return unpacked;
         }
+        perfEnd(tCache, 'miss');
+      } catch {
+        perfEnd(tCache, 'err');
       }
-      perfEnd(tCache, 'miss');
-    } catch {
-      perfEnd(tCache, 'err');
     }
   }
   const tiles = tileListForRadius(lat, lon, halfM, z);
@@ -719,7 +722,7 @@ export async function fetchUrbanMask(
   const fetched = await Promise.all(
     tiles.map(async (tc) => {
       try {
-        const raw = await fetchMvtTileRaw(tc, { signal: opts.signal });
+        const raw = await fetchMvtTileRaw(tc, { signal: opts.signal, forceRefresh });
         return { tc, raw };
       } catch {
         return null;

@@ -379,13 +379,19 @@ ${DITHER_GLSL}
 void main() {
   if (uJitter > 0.5) {
     vec2 pTex = vUv * uTexSize;
-    float b0 = bayer4(gl_FragCoord.xy) - 0.5;
-    float b1 = bayer4(gl_FragCoord.xy + vec2(2.0, 1.0)) - 0.5;
-    vec2 dCell = floor(pTex + vec2(b0, b1) * 0.65);
+    vec2 baseUv = clamp((floor(pTex) + 0.5) / uTexSize, vec2(0.0), vec2(1.0));
+    vec3 baseCol = texture2D(uTex, baseUv).rgb;
+    float peak = max(baseCol.r, max(baseCol.g, baseCol.b));
+    // 4x4 Bayer 주기 행렬 대신 비주기 Interleaved Gradient Noise 를 써서
+    // 빽빽한 야간 불빛 영역에서 생기는 4px 주기 모아레(줄패턴)를 제거합니다.
+    float n0 = ditherNoise(gl_FragCoord.xy) - 0.5;
+    float n1 = ditherNoise(gl_FragCoord.xy + vec2(5.588238, 2.314159)) - 0.5;
+    float spread = mix(0.62, 0.24, smoothstep(0.45, 0.92, peak));
+    vec2 dCell = floor(pTex + vec2(n0, n1) * spread);
     vec2 dUv = clamp((dCell + 0.5) / uTexSize, vec2(0.0), vec2(1.0));
     vec3 c = texture2D(uTex, dUv).rgb;
     float lumaGate = smoothstep(0.02, 0.14, max(c.r, max(c.g, c.b)));
-    c = clamp(c + b0 * 0.024 * lumaGate, 0.0, 1.0);
+    c = clamp(c + n0 * 0.022 * lumaGate, 0.0, 1.0);
     gl_FragColor = vec4(c, 1.0);
     return;
   }

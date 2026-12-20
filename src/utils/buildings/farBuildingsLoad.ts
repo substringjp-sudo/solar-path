@@ -292,8 +292,12 @@ export type LoadTileFn = (
 ) => Promise<{ layer: MvtLayer | null; transportLayer?: MvtLayer | null; bytes: number }>;
 
 /** 기본 타일 읽기: 네트워크에서 받아 building·transportation 레이어를 함께 디코드(공용 캐시에는 넣지 않음). */
-export const loadTileFromNetwork: LoadTileFn = async (tc, signal) => {
-  const raw = await fetchMvtTileRaw(tc, { signal, cache: false });
+export const loadTileFromNetwork = async (
+  tc: TileCoord,
+  signal?: AbortSignal,
+  forceRefresh = false,
+): Promise<{ layer: MvtLayer | null; transportLayer?: MvtLayer | null; bytes: number }> => {
+  const raw = await fetchMvtTileRaw(tc, { signal, cache: false, forceRefresh });
   const layers = decodeMvtTile(raw, FAR_TILE_LAYERS);
   return {
     layer: layers.building ?? null,
@@ -335,6 +339,8 @@ export interface FarLoadArgs {
   fetchConcurrency?: number;
   /** 지정 시 planFarTiles 대신 이 타일 목록만 직접 로드합니다(초고층 랜드마크 우선 로딩용). */
   explicitTiles?: TileCoord[];
+  /** true 면 메모리·디스크 MVT 캐시를 건너뛰고 네트워크에서 다시 받습니다. */
+  forceRefresh?: boolean;
 }
 
 export interface FarLoadResult {
@@ -357,7 +363,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   const { lat, lon, eyeM, sample, signal } = args;
   const profile = args.profile ?? buildHorizonProfile(sample, eyeM);
   const tiles = args.existing ?? new Map<string, FarTileData>();
-  const loadTile = args.loadTile ?? loadTileFromNetwork;
+  const loadTile: LoadTileFn = args.loadTile ?? ((tc, sig) => loadTileFromNetwork(tc, sig, Boolean(args.forceRefresh)));
   const maxBytes = args.maxBytes ?? FAR_MAX_BYTES;
   const perTileCap = args.perTileCap ?? FAR_PER_TILE_CAP;
   const plan: FarTilePlan = args.explicitTiles
@@ -440,7 +446,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
         if (i >= todo.length) return;
         const tc = todo[i];
         try {
-          const raw = await withTileTimeout((sig) => fetchMvtTileRaw(tc, { signal: sig, cache: false }));
+          const raw = await withTileTimeout((sig) => fetchMvtTileRaw(tc, { signal: sig, cache: false, forceRefresh: args.forceRefresh }));
           bytes += raw.length;
           if (signal?.aborted) return;
           rawQueue.push({ tc, raw });
@@ -706,7 +712,8 @@ export function buildFarBuildingLights(
           const h3 = hash01(baseE - 9.1, baseS + 23.4, f + 13 + si * 79);
           const jx = (h1 - 0.5) * 0.7;
           const jz = (h2 - 0.5) * 0.7;
-          const localY = b.minHeightM + (f + 0.5) * stepY;
+          const jy = (hash01(baseE + 31.7, baseS + 19.3, f + 29 + si * 61) - 0.5) * stepY * 0.7;
+          const localY = Math.max(b.minHeightM + 0.5, Math.min(colTopY, b.minHeightM + (f + 0.5) * stepY + jy));
           if (localY > colTopY) break;
           const turnOff = (f === subGuaranteed && si < 2) ? h3 * 0.14 : h3;
           posList.push(baseE + jx, localY, baseS + jz);

@@ -29,8 +29,9 @@ import { syncStageToStore } from './stageDialActions';
 import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
 import { useSatelliteBridgePrefetch } from './SatelliteBridge';
 import { sameBucket } from '../../utils/weather/weatherCacheKey';
-import { clearBuildingsForLocationJump, clearFarLightsIfStale } from './skySurfaceUniforms';
+import { clearBuildingsForLocationJump, clearFarLightsIfStale, markFarLightsForceRefresh } from './skySurfaceUniforms';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
+import { useCelestialStore } from '../../store/useCelestialStore';
 import { isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
 import type { C4 } from './skyScene3DContext';
 
@@ -317,9 +318,37 @@ export function useSky3D4(c: C4) {
   if (buildingLoadedKeyRef.current === null) {
     bldCenterRef.current = { lat: bldLat, lng: bldLng };
   }
+  const cityReloadNonce = useCelestialStore((s) => s.cityReloadNonce);
+  const lastCityReloadNonceRef = useRef(cityReloadNonce);
+  const urbanForceRefreshRef = useRef(false);
+  const bldForceRefreshRef = useRef(false);
+  const bldPartialRetryRef = useRef(false);
   const urbanRetryCountRef = useRef(0);
   const urbanRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [urbanRetryTick, setUrbanRetryTick] = useState(0);
+
+  // 설정에서 '현재 지역 도시·건물 다시 불러오기'를 누르면 캐시를 건너뛰고 도시 마스크·근거리 건물·원거리 불빛을 즉시 재요청합니다.
+  useEffect(() => {
+    if (cityReloadNonce === lastCityReloadNonceRef.current) return;
+    lastCityReloadNonceRef.current = cityReloadNonce;
+    urbanLoadedKeyRef.current = null;
+    urbanCenterRef.current = null;
+    urbanRetryCountRef.current = 0;
+    urbanForceRefreshRef.current = true;
+    buildingLoadedKeyRef.current = null;
+    buildingRetryCountRef.current = 0;
+    bldPartialRetryRef.current = false;
+    bldForceRefreshRef.current = true;
+    farLocKeyRef.current = '';
+    farTilesRef.current = new Map();
+    clearFarLightsIfStale(c, '__force_reload__');
+    markFarLightsForceRefresh('*');
+    setUrbanRetryTick((t) => t + 1);
+    setBuildingRetryTick((t) => t + 1);
+    sceneDirtyRef.current = true;
+    requestRender(4);
+  }, [cityReloadNonce, requestRender]);
+
   useEffect(() => {
     if (!terrainFieldRef.current || isLowSpecMode) return;
 
@@ -343,20 +372,27 @@ export function useSky3D4(c: C4) {
       }, waitMs);
     };
 
+    const forceRefresh = urbanForceRefreshRef.current;
+    urbanForceRefreshRef.current = false;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       if (controller.signal.aborted) return;
       const tUrban = perfStart('Location', `urbanMaskEffect(${key})`);
-      fetchUrbanMask(maskLat, maskLng, { signal: controller.signal })
+      fetchUrbanMask(maskLat, maskLng, { signal: controller.signal, forceRefresh })
         .then(async (mask) => {
           if (controller.signal.aborted || !terrainFieldRef.current) return;
           if (!mask) {
             scheduleUrbanRetry();
             return;
           }
-          urbanRetryCountRef.current = 0;
-          urbanLoadedKeyRef.current = key;
-          urbanCenterRef.current = { lat: maskLat, lng: maskLng };
+          const isPartial = Boolean(mask.failedTiles && mask.failedTiles > 0);
+          if (isPartial && urbanRetryCountRef.current < 3) {
+            scheduleUrbanRetry();
+          } else {
+            urbanRetryCountRef.current = 0;
+            urbanLoadedKeyRef.current = key;
+            urbanCenterRef.current = { lat: maskLat, lng: maskLng };
+          }
           terrainFieldRef.current.setUrbanMask(mask);
           buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);
           seaPlaneRef.current?.setWaterMask?.(terrainFieldRef.current.waterMaskTex(), mask.halfM);
@@ -416,6 +452,7 @@ export function useSky3D4(c: C4) {
         buildingRetryTimerRef.current = null;
       }
       buildingRetryCountRef.current = 0;
+      bldPartialRetryRef.current = false;
       buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
       setVolumetricStatus({ buildingsReady: true });
       terrainFieldRef.current?.setBuildingHeightMap?.(null);
@@ -449,18 +486,25 @@ export function useSky3D4(c: C4) {
       return;
     }
 
-    if (buildingLoadedKeyRef.current !== null && bldDistM >= 1000) clearBuildingsForLocationJump(c, bldLat, bldLng);
+    if (buildingLoadedKeyRef.current !== null && bldDistM >= 1000) {
+      bldPartialRetryRef.current = false;
+      clearBuildingsForLocationJump(c, bldLat, bldLng);
+    }
+    const forceRefresh = bldForceRefreshRef.current;
+    bldForceRefreshRef.current = false;
+    const isSilentPartialRetry = bldPartialRetryRef.current;
     const controller = new AbortController();
-    buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
+    if (!isSilentPartialRetry) buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
     const bldTimer = setTimeout(() => {
       if (controller.signal.aborted) return;
-      setVolumetricStatus({ buildingBaking: { done: 0, total: 0 } });
+      if (!isSilentPartialRetry) setVolumetricStatus({ buildingBaking: { done: 0, total: 0 } });
       const tBld = perfStart('Location', `fetchNearbyBuildings(${key})`);
       fetchNearbyBuildings(bldLat, bldLng, {
         radiusM: BUILDING_RADIUS_M,
         signal: controller.signal,
+        forceRefresh: forceRefresh || isSilentPartialRetry,
         onProgress: (p) => {
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && !isSilentPartialRetry) {
             buildingProgressRef.current = { phase: 'loading', done: p.done, total: p.total };
             setVolumetricStatus({ buildingBaking: { done: p.done, total: p.total } });
           }
@@ -471,9 +515,23 @@ export function useSky3D4(c: C4) {
           perfEnd(tBld, meshData ? `${meshData.buildingCount} blds, ${meshData.vertexCount} verts` : '0 blds');
           buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
           setVolumetricStatus({ buildingBaking: null, buildingsReady: true });
-          buildingLoadedKeyRef.current = key;
           bldCenterRef.current = { lat: bldLat, lng: bldLng };
-          buildingRetryCountRef.current = 0;
+          const isPartial = Boolean(meshData?.partial);
+          if (isPartial && buildingRetryCountRef.current < 3) {
+            bldPartialRetryRef.current = true;
+            const n = buildingRetryCountRef.current;
+            buildingRetryCountRef.current = n + 1;
+            const waitMs = Math.min(15_000, 3000 * 2 ** n);
+            if (buildingRetryTimerRef.current) clearTimeout(buildingRetryTimerRef.current);
+            buildingRetryTimerRef.current = setTimeout(() => {
+              buildingRetryTimerRef.current = null;
+              setBuildingRetryTick((t) => t + 1);
+            }, waitMs);
+          } else {
+            bldPartialRetryRef.current = false;
+            buildingLoadedKeyRef.current = key;
+            buildingRetryCountRef.current = 0;
+          }
           if (demPatchRef.current) {
             publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
           }
@@ -491,7 +549,7 @@ export function useSky3D4(c: C4) {
           demSerialRef.current += 1;
           volSettleRef.current = Math.max(volSettleRef.current, 18);
           if (__DEV__) {
-            console.log('[Buildings] 주변 건물 로드:', meshData ? `${meshData.buildingCount}채 / ${meshData.vertexCount}정점` : '0채', key);
+            console.log('[Buildings] 주변 건물 로드:', meshData ? `${meshData.buildingCount}채 / ${meshData.vertexCount}정점${isPartial ? ' (부분 수신 · 보충 예정)' : ''}` : '0채', key);
           }
           sceneDirtyRef.current = true;
           requestRender(10);

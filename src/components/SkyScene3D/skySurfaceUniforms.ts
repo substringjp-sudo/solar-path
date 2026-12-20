@@ -349,6 +349,12 @@ export function syncDemAndSeaUniformsImpl(
   }
 }
 
+let farLightForceRefreshKey: string | null = null;
+
+export function markFarLightsForceRefresh(key = '*'): void {
+  farLightForceRefreshKey = key;
+}
+
 function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn: boolean): void {
   const {
     sunAltRef,
@@ -419,27 +425,31 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     volSettleRef.current = Math.max(volSettleRef.current, 18);
     sceneDirtyRef.current = true;
   };
+  const forceRefresh = farLightForceRefreshKey === '*' || farLightForceRefreshKey === lightLocKey;
+  if (forceRefresh) farLightForceRefreshKey = null;
   void (async () => {
     let showedStatus = false;
     const pTotal = perfBegin('원거리불빛:전체');
     try {
-      const pCacheRead = perfBegin('원거리불빛:캐시읽기');
-      const [cached, cachedPromoted] = await Promise.all([readFarLightDiskCache(cLat, cLng), readFarPromotedCache(cLat, cLng)]);
-      perfEnd(pCacheRead);
-      if (ctl.signal.aborted || !buildingFieldRef.current) return;
-      if (cached && (cached.lights || cached.lamps || cached.roads)) {
-        perfSpan('원거리불빛:캐시반영', () => {
-          farLightCachedDataRef.current = cached.lights; if (cached.lights) cached.lights.promoted = cachedPromoted; if (cachedPromoted) applyPromoted(cachedPromoted); // 2026-12-17 캐시 경로에도 승격 3D 건물
-          farLightLocKeyRef.current = lightLocKey;
-          publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
-          buildingFieldRef.current!.setFarBuildingLights(cached.lights);
-          buildingFieldRef.current!.setFarLamps(cached.lamps);
-          buildingFieldRef.current!.setFarRoads(cached.roads);
-          applyCityLights(cLat, cLng);
-          applyEye();
-        });
-        requestRender(4);
-        return;
+      if (!forceRefresh) {
+        const pCacheRead = perfBegin('원거리불빛:캐시읽기');
+        const [cached, cachedPromoted] = await Promise.all([readFarLightDiskCache(cLat, cLng), readFarPromotedCache(cLat, cLng)]);
+        perfEnd(pCacheRead);
+        if (ctl.signal.aborted || !buildingFieldRef.current) return;
+        if (cached && (cached.lights || cached.lamps || cached.roads)) {
+          perfSpan('원거리불빛:캐시반영', () => {
+            farLightCachedDataRef.current = cached.lights; if (cached.lights) cached.lights.promoted = cachedPromoted; if (cachedPromoted) applyPromoted(cachedPromoted); // 2026-12-17 캐시 경로에도 승격 3D 건물
+            farLightLocKeyRef.current = lightLocKey;
+            publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
+            buildingFieldRef.current!.setFarBuildingLights(cached.lights);
+            buildingFieldRef.current!.setFarLamps(cached.lamps);
+            buildingFieldRef.current!.setFarRoads(cached.roads);
+            applyCityLights(cLat, cLng);
+            applyEye();
+          });
+          requestRender(4);
+          return;
+        }
       }
 
       await new Promise(r => setTimeout(r, 800));
@@ -449,7 +459,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       let appliedCount = 0, waveApplying = false;
       farLightApplyAtRef.current = 0;
       const pLoadTiles = perfBegin('원거리불빛:타일로딩');
-      await loadFarBuildings({
+      const baseFarLoadOpts = {
         lat: cLat,
         lon: cLng,
         eyeM: eye,
@@ -466,6 +476,10 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         fetchConcurrency: 4,
         shouldPause: () => useCelestialStore.getState().isGestureBlocked,
         signal: ctl.signal,
+      };
+      let loadRes = await loadFarBuildings({
+        ...baseFarLoadOpts,
+        forceRefresh,
         onProgress: (p) => {
           if (ctl.signal.aborted) return;
           setVolumetricStatus({ farLightsProgress: { done: p.tilesDone, total: p.tilesTotal } });
@@ -500,6 +514,25 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
           }
         },
       });
+      // 일부 타일이 네트워크 오류·시간 초과로 실패한 경우 실패한 타일만 1회 자동 재시도합니다.
+      if (loadRes.failed > 0 && !ctl.signal.aborted && buildingFieldRef.current) {
+        await new Promise(r => setTimeout(r, 1200));
+        if (!ctl.signal.aborted && buildingFieldRef.current) {
+          const retryRes = await loadFarBuildings({
+            ...baseFarLoadOpts,
+            forceRefresh: true,
+            onProgress: (p) => {
+              if (ctl.signal.aborted) return;
+              setVolumetricStatus({ farLightsProgress: { done: p.tilesDone, total: p.tilesTotal } });
+            },
+          });
+          loadRes = {
+            ...retryRes,
+            fetched: loadRes.fetched + retryRes.fetched,
+            bytes: loadRes.bytes + retryRes.bytes,
+          };
+        }
+      }
       perfEnd(pLoadTiles);
       let waited = 0;
       while (useCelestialStore.getState().isGestureBlocked && !ctl.signal.aborted && waited < 1500) {
@@ -518,14 +551,19 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       applyCityLights(cLat, cLng);
       applyEye();
       requestRender(4);
-      void (async () => {
-        const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
-        try {
-          await Promise.all([writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps, built.roads, built.raw), writeFarPromotedCache(cLat, cLng, promoted)]);
-        } finally {
-          perfEnd(pCacheWrite);
-        }
-      })();
+      // 일부 타일이 실패하거나 잘린 결과는 디스크 캐시에 쓰지 않아 깨진 도시가 영구 고정되는 것을 막습니다.
+      if (loadRes.failed === 0 && !loadRes.truncated) {
+        void (async () => {
+          const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
+          try {
+            await Promise.all([writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps, built.roads, built.raw), writeFarPromotedCache(cLat, cLng, promoted)]);
+          } finally {
+            perfEnd(pCacheWrite);
+          }
+        })();
+      } else if (__DEV__) {
+        console.warn(`[FarLights] 부분 실패(failed=${loadRes.failed}, truncated=${loadRes.truncated}) — 디스크 캐시 저장 건너뜀`);
+      }
     } catch (e) {
       if (farLightAbortRef.current === ctl && farLightLocKeyRef.current === lightLocKey) {
         farLightLocKeyRef.current = '';

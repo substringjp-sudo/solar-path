@@ -60,6 +60,8 @@ export interface BuildingMeshData {
   styles?: Float32Array;
   buildingCount: number;
   vertexCount: number;
+  /** 일부 MVT 타일 수신 실패로 불완전하게 생성된 메시 여부(캐시 저장 제외 · 백그라운드 재시도 대상) */
+  partial?: boolean;
 }
 
 const DEFAULT_HEIGHT_BY_TYPE: Record<string, number> = {
@@ -1039,9 +1041,8 @@ export async function fetchNearbyBuildings(
     if (!partialMvt) {
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0) void writeBuildingMeshDiskCache(key, data);
-    } else if (data && data.vertexCount > 0) {
-      buildingCache.set(key, data);
     } else {
+      if (data && data.vertexCount > 0) data.partial = true;
       buildingCache.delete(key);
     }
     while (buildingCache.size > CACHE_MAX) {
