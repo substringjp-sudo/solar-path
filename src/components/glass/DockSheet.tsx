@@ -90,10 +90,9 @@ const DockPlate: React.FC<{
   sheetTranslateY: Animated.AnimatedInterpolation<number>;
   anim: Animated.Value;
   ink: GlassInk;
-  blurPaused: boolean;
-  /** true 면 처음부터 불투명(뒤에 스크롤 본문이 있는 데이터 탭). false 면 펼칠수록 유리 → 불투명으로 섞임. */
+  /** true 면 처음부터 불투명(뒤에 스크롤 본문이 있는 데이터 탭). false 면 펼칠수록 반투명 → 불투명으로 섞임. */
   alwaysSolid: boolean;
-}> = ({ fixedH, hideHandle, sheetSpan, sheetTranslateY, anim, blurPaused, alwaysSolid }) => (
+}> = ({ fixedH, hideHandle, sheetSpan, sheetTranslateY, anim, alwaysSolid }) => (
   <Animated.View
     pointerEvents="none"
     style={[
@@ -103,7 +102,7 @@ const DockPlate: React.FC<{
         : { height: Animated.add(anim, fixedH + (hideHandle ? 0 : HANDLE_ROW_H)) },
     ]}
   >
-    <GlassSurface blurred blurPaused={blurPaused} style={styles.dockPlateGlass} />
+    <GlassSurface blurred style={styles.dockPlateGlass} />
     {/* 겹침 규칙(ui-policy §1): 펼친 판 위에는 뒤 화면(나침반 띠 · 라벨 · 조이스틱)이 비치면 안 됩니다 — 펼칠수록 불투명 판이 덮임. */}
     <Animated.View
       pointerEvents="none"
@@ -139,7 +138,6 @@ export const DockSheet: React.FC<Props> = ({
   const [chipsH, setChipsH] = useState(0);
   const [aboveRulerH, setAboveRulerH] = useState(lastMeasuredAboveH);
   const [belowRulerH, setBelowRulerH] = useState(lastMeasuredBelowH);
-  const [isDragging, setIsDragging] = useState(false);
 
   const totalAboveH = Math.max(0, chipsH + aboveRulerH);
   const totalBelowH = Math.max(40, belowRulerH);
@@ -225,7 +223,6 @@ export const DockSheet: React.FC<Props> = ({
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => {
       draggingRef.current = true;
-      setIsDragging(true);
       dragStartRef.current = animValRef.current;
       anim.stopAnimation();
       useCelestialStore.getState().setGestureBlocked(true);
@@ -239,7 +236,6 @@ export const DockSheet: React.FC<Props> = ({
     },
     onPanResponderRelease: (_, g) => {
       draggingRef.current = false;
-      setIsDragging(false);
       useCelestialStore.getState().setGestureBlocked(false);
       ref.current.onDraggingChange?.(false);
       markDragEnd();
@@ -301,7 +297,6 @@ export const DockSheet: React.FC<Props> = ({
     },
     onPanResponderTerminate: () => {
       draggingRef.current = false;
-      setIsDragging(false);
       useCelestialStore.getState().setGestureBlocked(false);
       ref.current.onDraggingChange?.(false);
       markDragEnd();
@@ -413,7 +408,7 @@ export const DockSheet: React.FC<Props> = ({
         <Animated.View pointerEvents="none" style={[styles.backdropDim, { opacity: dimOpacity }]} />
       )}
       <View testID="dock" pointerEvents="box-none" style={styles.dock}>
-        <DockPlate fixedH={fixedH} hideHandle={hideHandle} sheetSpan={sheetSpan} sheetTranslateY={sheetTranslateY} anim={anim} ink={ink} blurPaused={isDragging} alwaysSolid={hideHandle} />
+        <DockPlate fixedH={fixedH} hideHandle={hideHandle} sheetSpan={sheetSpan} sheetTranslateY={sheetTranslateY} anim={anim} ink={ink} alwaysSolid={hideHandle} />
         {!hideHandle && (
           USE_NATIVE_SHEET ? (
             <>

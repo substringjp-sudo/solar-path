@@ -65,8 +65,9 @@ export function runCmpStage1(c: CmpC1) {
       if (bloom.strength > 0.001) needed.push(blurQuad);
       if (softPath && !vst.interacting && rays.strength > 0.001 && vst.sunDirWorld !== null) needed.push(rayQuad);
     }
-    if (vst.pixelRows > 0) needed.push(copyQuad);
-    if (!postOn && vst.antiAlias && vst.pixelRows === 0) needed.push(fxaaQuad);
+    const scaledCanvas = vst.pixelRows > 0 || vst.renderScale < 0.995;
+    if (scaledCanvas) needed.push(copyQuad);
+    if (!postOn && vst.antiAlias && !scaledCanvas) needed.push(fxaaQuad);
     const pending: THREE.Mesh[] = [];
     for (let i = 0; i < needed.length; i++) {
       const q = needed[i];

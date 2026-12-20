@@ -373,7 +373,22 @@ precision highp float;
 uniform sampler2D uTex;
 uniform vec2 uTexSize;
 uniform float uFactor;
+uniform float uJitter;
+varying vec2 vUv;
+${DITHER_GLSL}
 void main() {
+  if (uJitter > 0.5) {
+    vec2 pTex = vUv * uTexSize;
+    float b0 = bayer4(gl_FragCoord.xy) - 0.5;
+    float b1 = bayer4(gl_FragCoord.xy + vec2(2.0, 1.0)) - 0.5;
+    vec2 dCell = floor(pTex + vec2(b0, b1) * 0.65);
+    vec2 dUv = clamp((dCell + 0.5) / uTexSize, vec2(0.0), vec2(1.0));
+    vec3 c = texture2D(uTex, dUv).rgb;
+    float lumaGate = smoothstep(0.02, 0.14, max(c.r, max(c.g, c.b)));
+    c = clamp(c + b0 * 0.024 * lumaGate, 0.0, 1.0);
+    gl_FragColor = vec4(c, 1.0);
+    return;
+  }
   vec2 t = (floor(gl_FragCoord.xy / uFactor) + 0.5) / uTexSize;
   gl_FragColor = texture2D(uTex, t);
 }

@@ -62,16 +62,10 @@ export function glStage3(k: GK3) {
         const isLowSpec = (volSet.pixelArtRows ?? 0) > 0;
         const q = volSet.volumetricQuality ?? 'medium';
         const effRes = isLowSpec ? 1.0 : (volSet.volumetricRes ?? 0.5);
-        // 지형·건물·바다 셰이딩(AerialPerspectiveEffect)과 rtLit을 저해상도(기본 0.5×)로 맞춰 1:1 렌더링한 뒤, SceneComposer에서 디더 업스케일합니다.
-        const surfaceDitherOn = !isLowSpec && (volSet.volumetricGroundGrain ?? 1) > 0;
-        const volSurfaceScale = surfaceDitherOn ? Math.max(0.25, Math.min(1.0, effRes)) : 1.0;
+        // 합성기 내부 캔버스(rtPixel)와 볼륨 하늘·지형 MRT(rtLit/rtDist)를 동일한 축소 해상도(composerNow.renderSize())로 맞춰 1:1 렌더링한 뒤, 최종 패스에서 일괄 지터 확대합니다.
+        const volSurfaceScale = isLowSpec ? 1.0 : Math.max(0.25, Math.min(1.0, effRes));
         const toCloudScale = (screenScale: number) => Math.max(0.25, Math.min(1.0, screenScale / volSurfaceScale));
-        const volTarget = isLowSpec
-          ? composerNow.renderSize()
-          : {
-              width: Math.max(1, Math.round(gl.drawingBufferWidth * volSurfaceScale)),
-              height: Math.max(1, Math.round(gl.drawingBufferHeight * volSurfaceScale)),
-            };
+        const volTarget = composerNow.renderSize();
         const szKey = `${volTarget.width}x${volTarget.height}`;
         if (szKey !== volSizeRef.current) {
           vol.setSize(volTarget.width, volTarget.height);
@@ -423,8 +417,7 @@ export function glStage3(k: GK3) {
           const qSunStep = isSlidingNow ? (1 / 1.5) : (isInteractingNow ? 4 : 20);
           const lightDirKey = lightDirKeyOf(sunAltRef.current, sunAzRef.current, qSunStep, terrainFieldRef.current, buildingFieldRef.current);
           const terrainPassKey = terrainPassKeyOf({ viewKey, lightDirKey, terrain: terrainFieldRef.current, building: buildingFieldRef.current, urbanSerial: urbanSerialRef.current, demSerial: demSerialRef.current });
-          const terrainScaleTarget = surfaceDitherOn ? volSurfaceScale : 1.0;
-          composerNow.setTerrainScale?.(terrainScaleTarget);
+          composerNow.setTerrainScale?.(1.0);
           composerNow.setTerrainLit(true);
           const tTer0 = performance.now();
           terrainMrtRendered = composerNow.prepareTerrainDistance(renderer as unknown as THREE.WebGLRenderer, scene, camera, terrainPassKey);

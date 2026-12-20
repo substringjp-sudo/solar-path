@@ -112,7 +112,9 @@ export function glStage5(k: GK5) {
 
         const composerNow = composerRef.current;
         if (composerNow) {
-          composerNow.setPixelArt(skySettingsRef.current.pixelArtRows ?? 0);
+          const pxRowsNow = skySettingsRef.current.pixelArtRows ?? 0;
+          composerNow.setPixelArt(pxRowsNow);
+          composerNow.setRenderScale?.(pxRowsNow > 0 ? 1.0 : (skySettingsRef.current.volumetricRes ?? 0.5));
           {
             // 밤 불빛 번짐: 해가 −6° 아래로 깊어질수록(−14° 에서 최대) 블룸 문턱을 낮추고 세기를 올려 불빛 점이 번지게 합니다. 낮·박명엔 기본값 그대로(연속 보간).
             const nbT = Math.max(0, Math.min(1, (-6 - sunAltRef.current) / 8));

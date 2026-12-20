@@ -88,15 +88,6 @@ export function detectHeavyTask(vol: VolumetricStatus, lang: Language): HeavyTas
       expectedMs: 4000,
     };
   }
-  if (vol.farLightsLoading) {
-    return {
-      key: 'far-lights',
-      label: L3(lang, '야간 불빛 · 원거리 건물 준비 중', 'Preparing night lights & skyline', '夜景ライト・遠景建物を準備中'),
-      progress: null,
-      detail: null,
-      expectedMs: 4500,
-    };
-  }
   return null;
 }
 
@@ -240,14 +231,6 @@ export const HeavyWorkOverlay: React.FC<HeavyWorkOverlayProps> = ({ active, lang
           <Text style={styles.eta}>{etaLabel}</Text>
         </View>
         <DotProgressBar progress={displayFrac} fillColor={color.success} trackColor="rgba(148, 163, 184, 0.28)" dotSize={4} gap={2} rows={2} />
-        <Text style={styles.note}>
-          {L3(
-            language,
-            '성능 보호를 위해 계산이 끝날 때까지 화면 조작이 잠시 중단됩니다.',
-            'Touch and screen switching are paused briefly until processing finishes.',
-            '処理の安定化のため、完了まで画面操作を一時停止しています。',
-          )}
-        </Text>
       </View>
     </View>
   );
@@ -301,10 +284,5 @@ const styles = StyleSheet.create({
     fontFamily: mono,
     fontSize: 12,
     color: '#E2E8F0',
-  },
-  note: {
-    fontSize: 11.5,
-    lineHeight: 16.5,
-    color: '#94A3B8',
   },
 });

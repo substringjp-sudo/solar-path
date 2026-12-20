@@ -47,7 +47,6 @@ import {
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
 import { cityTimeScaleOf, publishBuildingPatch, setVolumetricStatus } from '../../engine';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { updateGlassWorldLighting } from '../glass/glassLightingStore';
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { computeSurfaceClimate, applySurfaceClimate, meanGroundAlbedo, CLOUD_PASS_REF_ALBEDO } from '../../engine';
 import { HAZE_BACKGROUND_AOD } from '../../engine';
@@ -325,34 +324,14 @@ export function syncDemAndSeaUniformsImpl(
     const lampTime = 1.0;   // 가로등은 밤새 켜 둠(창문 불빛의 시간대 감쇠 cityTimeScale 을 따르지 않음, 2026-12-17)
     const lampGlow = lampT * lampT * (3 - 2 * lampT) * lampRegion * lampTime;
     const pxRows = skySettingsRef.current.pixelArtRows ?? 0;
-    const lampPxRatio = pxRows > 0 ? 0.1 : PixelRatio.get();
+    const renderRes = pxRows > 0 ? 1 : Math.max(0.25, Math.min(1, skySettingsRef.current.volumetricRes ?? 0.5));
+    const lampPxRatio = pxRows > 0 ? 0.1 : PixelRatio.get() * renderRes;
     buildingFieldRef.current.setLampGlow(lampGlow, lampPxRatio);
     terrainFieldRef.current?.setLampGlow(lampGlow);
 
     maybeLoadFarBuildingLights(ctx, cityLightsOn);
   }
 
-  // UI 유리 재질(GlassSurface)에 현재 태양·달·도시빛·하늘 광원 상태 공급
-  const moonGainForUi = moonBeamRadiance.r + moonBeamRadiance.g + moonBeamRadiance.b;
-  updateGlassWorldLighting({
-    sunAzDeg: sunAzRef.current,
-    sunAltDeg: sunAltRef.current,
-    sunBeamRGB: beam,
-    sunTransmittance: sunT,
-    overcast: effectiveOvercast,
-    moonAzDeg: (moonAzRad * 180) / Math.PI,
-    moonAltDeg: (moonApparentAltRad * 180) / Math.PI,
-    moonGain: moonGainForUi,
-    cityLocalNorm: localNorm,
-    citySkyGlow: skyGlow,
-    cityDirX: cityDir.x,
-    cityDirZ: cityDir.z,
-    cityNightFade: nightFade,
-    cityTimeScale,
-    cityCloudBounce: cloudBounce,
-    cityLightsOn,
-    skyMeanRGB: sky,
-  });
 
   const lowWind = layerWindsNow().low;
   const lowWindSpeedMs = Math.max(0, lowWind.speedKmh / 3.6);

@@ -68,7 +68,7 @@ export function runCmpStage2(c: CmpC2) {
     }
 
     // 4) 화면에 원본 + 번짐 + 광선
-    renderer.setRenderTarget(outputTarget !== undefined ? outputTarget : (vst.pixelRows > 0 ? rtPixel : null));
+    renderer.setRenderTarget(outputTarget !== undefined ? outputTarget : ((vst.pixelRows > 0 || vst.renderScale < 0.995) ? rtPixel : null));
     bloomMat.uniforms.uBloom.value = rtBloomA.texture;
     // 꺼져 있어도 샘플러는 묶어 둡니다 — 안 묶인 sampler2D 는 기기에 따라
     // 경고나 검정 이상의 것을 냅니다. 세기 0이라 결과에는 영향이 없습니다.

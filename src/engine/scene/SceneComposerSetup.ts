@@ -16,6 +16,7 @@ export function runCmpStage0(c: CmpC0) {
   fullH: number;
   pixelRows: number;
   pixelFactor: number;
+  renderScale: number;
   w: number;
   h: number;
   terrainScale: number;
@@ -46,16 +47,22 @@ export function runCmpStage0(c: CmpC0) {
   vst.fullH = Math.max(1, Math.floor(height));
   vst.pixelRows = 0;
   vst.pixelFactor = 1;
+  vst.renderScale = 1;
   vst.w = vst.fullW;
   vst.h = vst.fullH;
   vst.terrainScale = 1;
   // 도트 한 칸 = 화면 **정수** 화소(pixelFactor). 화면 높이가 줄 수의 배수가 아니면 그냥 늘릴 때
   // 도트가 4·5화소로 섞여 줄무늬가 생깁니다. 줄 수는 요청에 가장 가까운 정수 배율에서 나옵니다.
+  // 도트 모드가 아니고 renderScale < 1 이면 전체 씬을 축소 캔버스(fullW*renderScale × fullH*renderScale)에 그린 뒤 지터 확대합니다.
   const fitInternal = () => {
     if (vst.pixelRows > 0 && vst.pixelRows < vst.fullH) {
       vst.pixelFactor = Math.max(2, Math.round(vst.fullH / vst.pixelRows));
       vst.h = Math.ceil(vst.fullH / vst.pixelFactor);
       vst.w = Math.ceil(vst.fullW / vst.pixelFactor);
+    } else if (vst.renderScale < 0.995) {
+      vst.pixelFactor = 1;
+      vst.w = Math.max(1, Math.round(vst.fullW * vst.renderScale));
+      vst.h = Math.max(1, Math.round(vst.fullH * vst.renderScale));
     } else {
       vst.pixelFactor = 1;
       vst.w = vst.fullW; vst.h = vst.fullH;

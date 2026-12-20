@@ -84,7 +84,8 @@ export function runCmpStage3(c: CmpC3) {
     // 도트 모드는 내부 해상도가 이미 작으므로 저해상도 층을 또 줄이지 않습니다 — 구름을 절반으로
     // 그려 늘리면 도트 안에서 번집니다(§97).
     syncLegacyTargets(!!vst.externalSky);
-    const softPath = vst.scale > 1.0001 && vst.pixelRows === 0;
+    const scaledCanvas = vst.pixelRows > 0 || vst.renderScale < 0.995;
+    const softPath = vst.scale > 1.0001 && !scaledCanvas;
     const postOn =
       !vst.externalSky &&
       (bloom.strength > 0.001 ||
@@ -103,9 +104,9 @@ export function runCmpStage3(c: CmpC3) {
         return;
       }
     }
-    // 도트 모드면 화면 대신 도트 버퍼가 마지막 출력입니다(끝에서 최근접으로 늘림).
-    const finalTarget = targetOverride ?? (vst.pixelRows > 0 ? rtPixel : null);
-    const aaOn = vst.antiAlias && !vst.interacting && vst.pixelRows === 0;
+    // 도트 모드이거나 renderScale < 1 이면 화면 대신 축소 캔버스(rtPixel)에 전체 씬을 그린 뒤 끝에서 확대합니다.
+    const finalTarget = targetOverride ?? (scaledCanvas ? rtPixel : null);
+    const aaOn = vst.antiAlias && !vst.interacting && !scaledCanvas;
     const sceneTarget = (postOn || aaOn) ? rtScene : finalTarget;
 
     // §117 — 지형 거리 판(원해상도). 이번 프레임에 이미 그렸으면(prepareTerrainDistance) 건너뜁니다.
@@ -134,10 +135,10 @@ export function runCmpStage3(c: CmpC3) {
         applyShimmer(camera);
         opaqueMat.uniforms.uDither.value = vst.dither;
         opaqueMat.uniforms.uEncodeSrgb.value = 1;
-        opaqueMat.uniforms.uDenoise.value = vst.pixelRows > 0 ? 0 : (vst.volumetricDenoise ? 1 : 0);
+        opaqueMat.uniforms.uDenoise.value = scaledCanvas ? 0 : (vst.volumetricDenoise ? 1 : 0);
         opaqueMat.uniforms.uDist.value = activeDistTex();
         opaqueMat.uniforms.uDistOn.value = vst.terrainDistOn ? 1 : 0;
-        opaqueMat.uniforms.uSurfaceDither.value = (vst.terrainDistOn && vst.pixelRows === 0 && vst.terrainScale < 0.99) ? 1 : 0;
+        opaqueMat.uniforms.uSurfaceDither.value = (vst.terrainDistOn && !scaledCanvas && vst.terrainScale < 0.99) ? 1 : 0;
         blit(renderer, opaqueQuad, vst.externalSky);
         opaqueMat.uniforms.uEncodeSrgb.value = 0;
         opaqueMat.uniforms.uDenoise.value = 0;
@@ -280,11 +281,12 @@ export function runCmpStage3(c: CmpC3) {
       vst.rayGain = 0;
     }
 
-    // 도트 모드 — 내부 해상도 그림을 최근접으로 화면에 늘립니다.
-    if (vst.pixelRows > 0 && !targetOverride) {
+    // 도트 모드(최근접) 또는 축소 캔버스(Bayer 지터) — 전체 씬을 한 번에 화면 크기로 확대합니다.
+    if (scaledCanvas && !targetOverride) {
       renderer.setRenderTarget(null);
       renderer.autoClear = true;
       copyMat.uniforms.uFactor.value = vst.pixelFactor;
+      copyMat.uniforms.uJitter.value = vst.pixelRows > 0 ? 0 : 1;
       blit(renderer, copyQuad, rtPixel.texture);
     }
 

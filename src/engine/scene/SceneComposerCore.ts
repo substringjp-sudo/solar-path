@@ -317,6 +317,8 @@ export interface SceneComposerHandle {
    * 도트 모드(§97). `rows` 는 내부 세로 화소 수 — 0 이면 끕니다. 화면에는 최근접으로 늘립니다.
    */
   setPixelArt: (rows: number) => void;
+  /** 전체 내부 캔버스 해상도 배율(0.25~1.0). 1 미만이면 전체 씬을 축소 캔버스에 그린 뒤 Bayer 지터로 화면에 확대합니다. */
+  setRenderScale?: (scale: number) => void;
   /** 실제로 그리는 내부 크기 — 도트 모드면 화면보다 작습니다. 구름 슬랩 해상도가 이걸 씁니다. */
   renderSize: () => { width: number; height: number };
   /** 이번 설정에서 저해상도 층 경로를 쓰는가 — 구름 슬랩 해상도를 고를 때 씁니다. */

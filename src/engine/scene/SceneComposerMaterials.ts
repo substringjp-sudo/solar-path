@@ -193,6 +193,7 @@ export function createComposerMaterials(init: ComposerMaterialsInit) {
       uTex: { value: null as THREE.Texture | null },
       uTexSize: { value: new THREE.Vector2(1, 1) },
       uFactor: { value: 1 },
+      uJitter: { value: 0 },
     },
     vertexShader: BLIT_VERT,
     // 화면 화소를 배율로 나눈 칸의 **가운데**를 읽습니다 — 모든 도트가 정확히 배율 × 배율.

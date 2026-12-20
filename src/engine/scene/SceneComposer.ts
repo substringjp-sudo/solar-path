@@ -109,8 +109,14 @@ export function createSceneComposer(
       vst.pixelRows = next;
       resize();
     },
+    setRenderScale: (scale: number) => {
+      const next = Math.max(0.25, Math.min(1, Number.isFinite(scale) ? scale : 1));
+      if (Math.abs(vst.renderScale - next) < 0.005) return;
+      vst.renderScale = next;
+      resize();
+    },
     renderSize: () => ({ width: vst.w, height: vst.h }),
-    softActive: () => vst.scale > 1.0001 && vst.pixelRows === 0,
+    softActive: () => vst.scale > 1.0001 && vst.pixelRows === 0 && vst.renderScale >= 0.995,
     render,
     softSize: () => ({ width: softW(), height: softH() }),
     setBloom: (cfg: Partial<BloomConfig>) => {
