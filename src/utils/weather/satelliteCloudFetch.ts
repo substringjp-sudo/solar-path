@@ -10,8 +10,9 @@ import { buildSatCloudGrid, satCoversLocation, satTilesFor, SAT_TILE_Z, type Sat
 import { decodeTileGray } from './satelliteTileDecode';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { fromBase64, toBase64 } from '../base64';
+import { getHimawariBaseUrl } from '../../config/endpoints';
 
-const BASE = 'https://www.jma.go.jp/bosai/himawari/data/satimg';
+const BASE = getHimawariBaseUrl();
 const CACHE_TTL_MS = 3 * 3600_000;
 
 interface CachedGrid { lat: number; lon: number; timeMs: number; n: number; cellKm: number; q: string }

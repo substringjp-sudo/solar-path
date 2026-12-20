@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
+import { getOverpassPrimaryUrl } from '../../config/endpoints';
 
 type WaterwayGeom = Array<Array<{ lat: number; lon: number }>>;
 const waterwayMemCache = new Map<string, WaterwayGeom>();
@@ -231,7 +232,7 @@ async function fetchAndApplyWaterways(
   const east = (lon + lonDelta).toFixed(4);
 
   const query = `[out:json][timeout:5];(way["waterway"~"river|canal"](${south},${west},${north},${east});way["natural"="water"](${south},${west},${north},${east}););out geom 80;`;
-  const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
+  const url = `${getOverpassPrimaryUrl()}?data=${encodeURIComponent(query)}`;
 
   try {
     const controller = new AbortController();

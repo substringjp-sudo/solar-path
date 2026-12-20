@@ -1,0 +1,12 @@
+{
+  "name": "forescape-functions",
+  "description": "ForeScape web API proxy & shared CDN cache (METAR, Himawari, Overpass)",
+  "main": "index.js",
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "firebase-functions": "^6.0.1"
+  },
+  "private": true
+}

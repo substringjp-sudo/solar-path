@@ -15,6 +15,7 @@ import type { CloudData } from './weather';
 import { gridBucket } from './weatherCacheKey';
 import { remapProfileToBases } from './deckBaseObs';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
+import { buildMetarUrl } from '../../config/endpoints';
 
 export type MetarCover = 'FEW' | 'SCT' | 'BKN' | 'OVC' | 'VV';
 export interface MetarLayer { cover: MetarCover; baseFtAgl: number | null }
@@ -265,7 +266,8 @@ export const fetchMetarReports = async (lat: number, lon: number, signal?: Abort
     return diskHit;
   }
   const d = 1.5;
-  const url = `https://aviationweather.gov/api/data/metar?bbox=${(lat - d).toFixed(2)},${(lon - d).toFixed(2)},${(lat + d).toFixed(2)},${(lon + d).toFixed(2)}&format=json&hours=6`;
+  const bbox = `${(lat - d).toFixed(2)},${(lon - d).toFixed(2)},${(lat + d).toFixed(2)},${(lon + d).toFixed(2)}`;
+  const url = buildMetarUrl(bbox, 6);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 8000);
   const onAbort = () => ctl.abort();

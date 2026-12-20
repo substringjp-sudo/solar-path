@@ -22,13 +22,10 @@ import { applyLowRiseHeightInference, isUntaggedLowHeight } from './buildingHeig
 import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
+import { getOverpassUrls } from '../../config/endpoints';
 
 export const BUILDING_RADIUS_M = 1000;
-const OVERPASS_URLS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-];
+const OVERPASS_URLS = getOverpassUrls();
 const CACHE_MAX = 12;
 const WALL_SUBDIV_M = 18;
 export const SKIRT_DEPTH_M = 5.0;

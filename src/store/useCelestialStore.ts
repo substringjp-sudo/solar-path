@@ -7,7 +7,7 @@ import { perfStart, perfEnd, watchJsStall } from '../utils/perf/perfTrace';
 import * as Location from 'expo-location';
 import { Camera } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   loadWeatherCache, loadTerrainCache, loadRingCache, loadPriorityWeatherEntry,
@@ -593,20 +593,13 @@ export const useCelestialStore = create<CelestialState>()(
         }));
       },
       checkPermissions: async () => {
+        if (Platform.OS === 'web') { set({ locationPermission: 'granted', cameraPermission: 'undetermined', mediaPermission: 'undetermined', microphonePermission: 'undetermined' }); return; }
         try {
-          const { status: locStatus } = await Location.getForegroundPermissionsAsync();
-          const { status: camStatus } = await Camera.getCameraPermissionsAsync();
-          const { status: mediaStatus } = await MediaLibrary.getPermissionsAsync(true);
-          const { status: micStatus } = await Camera.getMicrophonePermissionsAsync();
-          set({ 
-            locationPermission: locStatus, 
-            cameraPermission: camStatus,
-            mediaPermission: mediaStatus,
-            microphonePermission: micStatus
-          });
-        } catch (err) {
-          console.warn('Failed to check permissions:', err);
-        }
+          const [{ status: locStatus }, { status: camStatus }, { status: mediaStatus }, { status: micStatus }] = await Promise.all([
+            Location.getForegroundPermissionsAsync(), Camera.getCameraPermissionsAsync(), MediaLibrary.getPermissionsAsync(true), Camera.getMicrophonePermissionsAsync(),
+          ]);
+          set({ locationPermission: locStatus, cameraPermission: camStatus, mediaPermission: mediaStatus, microphonePermission: micStatus });
+        } catch (err) { console.warn('Failed to check permissions:', err); }
       },
       requestLocationPermission: async () => {
         try {
@@ -704,15 +697,11 @@ export const useCelestialStore = create<CelestialState>()(
  
           set({ preloadStatus: 'locatingPosition' });
           let loc = null;
-          try {
-            loc = await Location.getLastKnownPositionAsync({});
-            if (!loc) {
-              const gpsPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-              const timeoutPromise = new Promise<null>((res) => setTimeout(() => res(null), 1500));
-              loc = await Promise.race([gpsPromise, timeoutPromise]);
-            }
-          } catch (e) {
-            console.warn('Failed to get location, using default:', e);
+          if (Platform.OS !== 'web') {
+            try {
+              loc = await Location.getLastKnownPositionAsync({});
+              if (!loc) loc = await Promise.race([Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+            } catch (e) { console.warn('Failed to get location, using default:', e); }
           }
 
           const savedFirst = get().savedLocations?.[0];
