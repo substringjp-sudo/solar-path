@@ -626,8 +626,8 @@ export interface SunsetLayerPart {
  * 점수가 어떤 값들의 합인지 — **계산 과정 보기**가 씁니다(docs/SANDBOX_MODE_PLAN.md 9.7). `predictSunset` 이 점수를 만들며
  * 이미 구한 중간값을 그대로 꺼낸 것이라 점수는 이것 때문에 달라지지 않습니다(`verify-sunset-breakdown.js` 가 지킴).
  *
- *   score = round( baseSkyGlow + cloudRedScore ),   baseSkyGlow = 38 · sunWindow · pathClarity · weatherClear^0.85
- *                                                    cloudRedScore = 62 · paintedCloud · weatherClear^0.55
+ *   score = round( baseSkyGlow + cloudRedScore ),   baseSkyGlow = 60 · sunWindow · pathClarity · weatherClear^0.85
+ *                                                    cloudRedScore = 40 · paintedCloud · weatherClear^0.55
  */
 export interface SunsetScoreBreakdown {
   /** 1 단계: 관측점 예보 원자료 */
@@ -638,8 +638,8 @@ export interface SunsetScoreBreakdown {
   sunWindow: number;
   /** 3 단계: 해 쪽 경로 투과율 0.15~1 */
   pathClarity: number;
-  /** 4 단계: 구름이 붉게 칠해진 정도 0~1 과 층별 몫 */
-  paintedCloud: number;
+  /** 4 단계: 하늘 전체에서 붉게 물든 구름 비율(skyRedRatio, 50%↑ 만점) → paintedCloud(0~1) */
+  paintedCloud: number; skyRedRatio?: number;
   rawLitCloud: number;
   layers: { high: SunsetLayerPart; mid: SunsetLayerPart; low: SunsetLayerPart };
   /** 날씨가 흐리지 않고 공기가 맑은 정도 0~1 = skyClear × airClear */
@@ -800,11 +800,9 @@ export const predictSunset = (
   const redHigh = layerRedBeam(CLOUD_ALT_HIGH_KM, illumHigh);
   const redMid = layerRedBeam(CLOUD_ALT_MID_KM, illumMid);
   const redLow = layerRedBeam(CLOUD_ALT_LOW_KM, illumLow);
-  const rawLitCloud =
-    visHigh * 1.25 * redHigh +
-    visMid * 1.55 * redMid +
-    visLow * 0.90 * redLow;
-  const paintedCloud = (1 - Math.exp(-2.8 * rawLitCloud)) * Math.pow(pathClarity, 0.85);
+  const rawLitCloud = clamp01(visHigh * redHigh + visMid * redMid + visLow * redLow);
+  const skyRedRatio = rawLitCloud * Math.pow(pathClarity, 0.85);
+  const paintedCloud = clamp01(skyRedRatio / 0.50);
 
   // 2) 날씨가 흐리지 않고 공기가 맑은 정도 (적당한 중·상층 노을 구름은 감점하지 않고 두꺼운 저층·수증기·강수·황사만 연속 감쇠)
   const cloudDreary = clamp01(
@@ -822,10 +820,10 @@ export const predictSunset = (
   const airClear = Math.exp(-Math.max(0, beta - 0.01) * 1.9);
   const weatherClear = skyClear * airClear;
 
-  // 3) 최종 점수: 맑은 하늘 노을 기본(지평선 최대 38점) + 붉게 물든 구름량(최대 62점)
+  // 3) 최종 점수: 맑은 하늘 노을 기본(지평선 최대 60점) + 붉게 물든 구름량(최대 40점, 하늘 전체 50%↑ 만점)
   const sunWindow = smoothstep(10.0, 2.0, effectiveSunAlt) * smoothstep(-6.5, -1.5, effectiveSunAlt);
-  const baseSkyGlow = 38 * sunWindow * pathClarity * Math.pow(weatherClear, 0.85);
-  const cloudRedScore = 62 * paintedCloud * Math.pow(weatherClear, 0.55);
+  const baseSkyGlow = 60 * sunWindow * pathClarity * Math.pow(weatherClear, 0.85);
+  const cloudRedScore = 40 * paintedCloud * Math.pow(weatherClear, 0.55);
   const score = Math.max(0, Math.min(100, Math.round(baseSkyGlow + cloudRedScore)));
 
   let quality: SunsetPrediction['quality'];
@@ -1002,12 +1000,12 @@ export const predictSunset = (
       effectiveSunAlt,
       sunWindow,
       pathClarity,
-      paintedCloud,
+      paintedCloud, skyRedRatio,
       rawLitCloud,
       layers: {
-        high: { cover: highVal, visible: visHigh, illum: illumHigh, redBeam: redHigh, lit: visHigh * 1.25 * redHigh },
-        mid: { cover: midVal, visible: visMid, illum: illumMid, redBeam: redMid, lit: visMid * 1.55 * redMid },
-        low: { cover: lowVal, visible: visLow, illum: illumLow, redBeam: redLow, lit: visLow * 0.90 * redLow },
+        high: { cover: highVal, visible: visHigh, illum: illumHigh, redBeam: redHigh, lit: visHigh * redHigh },
+        mid: { cover: midVal, visible: visMid, illum: illumMid, redBeam: redMid, lit: visMid * redMid },
+        low: { cover: lowVal, visible: visLow, illum: illumLow, redBeam: redLow, lit: visLow * redLow },
       },
       weatherClear,
       skyClear,

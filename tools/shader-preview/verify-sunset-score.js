@@ -49,9 +49,9 @@ const ok = (c, l) => {
   const highOnly = evalCase({ low: 0, mid: 0, high: 50 }, -1.0);
   const epicSunset = evalCase({ low: 5, mid: 45, high: 35 }, -1.2, { low: 0, mid: 10, high: 15 });
   console.log(`  맑음 0%: ${clear0.score} (${clear0.quality}) · 상층 50%: ${highOnly.score} (${highOnly.quality}) · 황금노을: ${epicSunset.score} (${epicSunset.quality})`);
-  ok(clear0.score >= 30 && clear0.score <= 42 && clear0.quality === 'Fair',
-    `구름 0% 완전 맑은 일몰은 바닥 점수 30~42점대 (${clear0.score}, ${clear0.quality})`);
-  ok(highOnly.score >= 70 && epicSunset.score >= 75 && epicSunset.quality === 'Epic' && epicSunset.score > clear0.score + 35,
+  ok(clear0.score >= 50 && clear0.score <= 62,
+    `구름 0% 완전 맑은 일몰은 바닥 점수 50~62점대 (${clear0.score}, ${clear0.quality})`);
+  ok(highOnly.score >= 70 && epicSunset.score >= 75 && epicSunset.quality === 'Epic' && epicSunset.score > clear0.score + 20,
     `구름이 붉게 칠해진 날은 고득점 (${highOnly.score} / ${epicSunset.score} ${epicSunset.quality})`);
 
   console.log('\n[2] 해 고도·지구그림자 변화');

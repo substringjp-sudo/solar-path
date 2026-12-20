@@ -8,8 +8,8 @@
  * 먼저 정한 줄:
  *  1. 노을 모양 — 시작 100, 줄 id 가 순서대로 window · paint · path · weather, 줄마다 delta ≤ 0, after 는 앞 줄 after + delta.
  *  2. 손으로 푼 값 — breakdown { sunWindow .5, pathClarity .8, paintedCloud .6, weatherClear .7 }:
- *       맑은 하늘 몫 38·.5·.8·.7^.85 = 11.2248 (.7^.85 = .73847), 구름 몫 62·.6·.7^.55 = 30.5736 (.7^.55 = .82187), 끝 41.7984.
- *       window −19, paint −24.8, path −3.8, weather −10.6016(= 맑은 하늘 몫 −3.9752 와 구름 몫 −6.6264). (처음 적을 때 거듭제곱을 손으로 어림해 41.7941 · −10.6059 로 적었다. 파이썬으로 다시 풀어 고쳤다.)
+ *       맑은 하늘 몫 60·.5·.8·.7^.85 = 17.7233, 구름 몫 40·.6·.7^.55 = 19.7249, 끝 37.4482.
+ *       window −30, paint −16, path −6, weather −10.5518.
  *  3. 끝 = 앱의 계산 — `predictSunset` 이 낸 breakdown 으로 만든 끝 값이 baseSkyGlow + cloudRedScore 와 같고, 반올림해 0~100 으로 자르면 점수와 같다.
  *  4. 별 모양 — 시작은 startMag(6.5), 줄은 어두운 밤이면 moon · light · haze, 박명이면 twilight 가 맨 앞에 끼고, delta 는 모델의 단계별 값과 같다(구름은 등급을 바꾸지 않으므로 줄이 아니다).
  *     끝은 limitMag 와 0.25 등급 안.
@@ -36,14 +36,14 @@ const near = (a, b, e = 1e-4) => Math.abs(a - b) <= e;
   const hand = { sunAltDeg: 0.5, effectiveSunAlt: 0.5, sunWindow: 0.5, pathClarity: 0.8, paintedCloud: 0.6, weatherClear: 0.7, skyClear: 0.8, airClear: 0.875,
     rawLitCloud: 0.5, weatherDreary: 0.3, obs: { low: 10, mid: 20, high: 30, humidity: 50, visibilityM: 20000, precipMm: 0, waterKg: 18 },
     layers: { high: { cover: 0.3, lit: 0.3 }, mid: { cover: 0.2, lit: 0.1 }, low: { cover: 0.1, lit: 0 } },
-    baseSkyGlow: 38 * 0.5 * 0.8 * Math.pow(0.7, 0.85), cloudRedScore: 62 * 0.6 * Math.pow(0.7, 0.55) };
+    baseSkyGlow: 60 * 0.5 * 0.8 * Math.pow(0.7, 0.85), cloudRedScore: 40 * 0.6 * Math.pow(0.7, 0.55) };
   const w = W.sunsetWaterfall(hand, 'ko');
   ok(w && w.unit === 'pts' && w.start === 100, `시작 100 (${w && w.start})`);
   ok(w && w.rows.map(r => r.id).join() === 'window,paint,path,weather', `줄 id 순서 (${w && w.rows.map(r => r.id)})`);
   ok(w && w.rows.every((r, i) => r.delta <= 1e-9 && near(r.after, (i === 0 ? 100 : w.rows[i - 1].after) + r.delta, 1e-9)), '모든 줄 delta ≤ 0, after = 앞 after + delta');
-  const exp = [-19, -24.8, -3.8, -10.6016];
+  const exp = [-30, -16, -6, -10.5518];
   ok(w && w.rows.every((r, i) => near(r.delta, exp[i], 1e-3)), `손으로 푼 delta ${exp} (실제 ${w && w.rows.map(r => r.delta.toFixed(4))})`);
-  ok(w && near(w.end, 41.7984, 1e-3), `끝 41.7984 (실제 ${w && w.end.toFixed(4)})`);
+  ok(w && near(w.end, 37.4482, 1e-3), `끝 37.4482 (실제 ${w && w.end.toFixed(4)})`);
   ok(w && w.scaleMax === 100, '눈금 최대 100');
 
   console.log('\n[3] 끝 = 앱의 계산');

@@ -1,10 +1,10 @@
 /**
  * scoreWaterfall.ts — 노을 점수와 별 한계등급을 **"앞 단계가 남긴 값에서 다음 단계가 얼마를 깎았나"** 순서의 막대 한 줄씩으로 풀어 냅니다.
  *
- * 노을 점수 = 38·해높이창·길투과율·날씨^0.85 (맑은 하늘 몫) + 62·붉게 물든 구름·날씨^0.55 (구름 몫) (`sunsetPhysics.ts`).
+ * 노을 점수 = 60·해높이창·길투과율·날씨^0.85 (맑은 하늘 몫) + 40·붉게 물든 구름·날씨^0.55 (구름 몫) (`sunsetPhysics.ts`).
  * 두 몫이 100 점 만점에서 시작해 네 단계로 깎이는 것으로 읽습니다.
- *   1. window  해 높이: 노을 창(지평선 근처) 밖이면 맑은 하늘 몫(38)이 줄어든다.
- *   2. paint   구름이 붉게 물든 정도: 구름 몫(62)이 줄어든다. 이 값은 해 쪽 길 투과율을 이미 포함한다.
+ *   1. window  해 높이: 노을 창(지평선 근처) 밖이면 맑은 하늘 몫(60)이 줄어든다.
+ *   2. paint   구름이 붉게 물든 정도: 하늘 전체의 붉은 구름 비율(50%↑ 만점)에 따라 구름 몫(40)이 줄어든다.
  *   3. path    해 쪽 길 투과율: 맑은 하늘 몫(해높이 반영 뒤)이 줄어든다.
  *   4. weather 날씨(흐림 · 습한 공기 · 강수): 남은 두 몫이 각자의 지수로 줄어든다.
  * 단계마다의 delta 는 항상 0 이하이고, 마지막 after 는 baseSkyGlow + cloudRedScore(반올림 전)와 같습니다.
@@ -49,20 +49,21 @@ const pct = (x: number) => `${Math.round(x * 100)} %`;
 export function sunsetWaterfall(b: SunsetScoreBreakdown | null | undefined, lang: Lang): Waterfall | null {
   if (!b) return null;
   const wA = Math.pow(b.weatherClear, 0.85), wC = Math.pow(b.weatherClear, 0.55);
-  let base = 38, cloud = 62;
+  let base = 60, cloud = 40;
   const raw: Array<{ id: string; label: string; note: string; delta: number }> = [];
   const step = (id: string, label: string, note: string, nb: number, nc: number) => {
     raw.push({ id, label, note, delta: nb + nc - base - cloud });
     base = nb; cloud = nc;
   };
   const alt = b.sunAltDeg.toFixed(0);
+  const skyRed = b.skyRedRatio ?? (b.paintedCloud * 0.5);
   step('window', L3(lang, '해 높이', 'Sun height', '太陽の高さ'),
     b.sunWindow >= 0.99 ? L3(lang, `해 ${alt}°, 노을이 생기는 높이`, `Sun at ${alt}°, within the glow height`, `太陽${alt}°、夕焼けの高さ`)
       : L3(lang, `해 ${alt}°, 노을 높이에서 벗어남 (${pct(b.sunWindow)})`, `Sun at ${alt}°, off the glow height (${pct(b.sunWindow)})`, `太陽${alt}°、夕焼けの高さを外れています(${pct(b.sunWindow)})`),
-    38 * b.sunWindow, 62);
+    60 * b.sunWindow, 40);
   step('paint', L3(lang, '붉게 물드는 구름', 'Clouds painted red', '赤く染まる雲'),
-    L3(lang, `구름이 붉게 칠해지는 정도 ${pct(b.paintedCloud)}`, `Clouds painted red: ${pct(b.paintedCloud)}`, `雲が赤く染まる度合い ${pct(b.paintedCloud)}`),
-    base, 62 * b.paintedCloud);
+    L3(lang, `하늘 전체의 ${pct(skyRed)}가 붉게 물듦 (50%↑ 만점)`, `${pct(skyRed)} of whole sky painted red (50%+ = full)`, `空全体の${pct(skyRed)}が赤く染まる (50%↑満点)`),
+    base, 40 * b.paintedCloud);
   step('path', L3(lang, '해 쪽 빛의 길', 'Light path toward the sun', '太陽方向の光の道'),
     L3(lang, `해 쪽 구름을 지나 ${pct(b.pathClarity)} 도착`, `${pct(b.pathClarity)} of the light gets through`, `太陽方向の雲を抜けて${pct(b.pathClarity)}届く`),
     base * b.pathClarity, cloud);
