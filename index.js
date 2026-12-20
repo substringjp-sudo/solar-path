@@ -1,10 +1,8 @@
 import { registerRootComponent } from 'expo';
-import { registerWidgetTaskHandler } from 'react-native-android-widget';
-import { Image } from 'react-native';
+import { Image, Platform } from 'react-native';
 import { perfMark } from './src/utils/perf/appPerf';
 import { initCrashReporting, wrapWithCrashReporting } from './src/utils/perf/crashReporting';
 import App from './App';
-import { widgetTaskHandler } from './src/widgets/widgetTaskHandler';
 
 initCrashReporting();
 
@@ -73,6 +71,11 @@ if (Image && typeof Image.getSize === 'function') {
   };
 }
 
-registerWidgetTaskHandler(widgetTaskHandler);
+if (Platform.OS === 'android') {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { registerWidgetTaskHandler } = require('react-native-android-widget');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { widgetTaskHandler } = require('./src/widgets/widgetTaskHandler');
+  registerWidgetTaskHandler(widgetTaskHandler);
+}
 registerRootComponent(wrapWithCrashReporting(App));
-
