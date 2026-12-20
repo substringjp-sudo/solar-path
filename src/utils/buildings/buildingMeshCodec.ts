@@ -1,10 +1,8 @@
 /**
  * buildingMeshCodec.ts — 건물 3D 메시(`BuildingMeshData`) 고압축 바이너리 코덱(`BLM2`).
  *
- * 기존 `BLM1` 은 정점당 Float32 13개(52 B)를 생으로 저장해 gzip 효율이 낮았습니다.
- * `BLM2` 는 시각적 손실이 없는 범위로 정점 속성을 양자화(positions/groundPos/wallCoords=Uint16,
- * normals=Int8, styles=Uint8)하고 채널별 SoA + 상위/하위 바이트 평면 분리(byte-shuffle)를 적용해
- * gzip 후 용량을 대폭 줄입니다. 기존 `BLM1` 캐시도 하위 호환으로 복원합니다.
+ * 정점 속성을 양자화(positions/groundPos/wallCoords=Uint16, normals=Int8, styles=Uint8)하고
+ * 채널별 SoA + 상위/하위 바이트 평면 분리(byte-shuffle)를 적용해 gzip 후 용량을 대폭 줄입니다.
  */
 import type { BuildingPickIndex } from './buildingPick';
 
@@ -20,7 +18,6 @@ export interface BuildingMeshPayload {
   vertexCount: number;
 }
 
-export const BLM1_MAGIC = 0x314d4c42; // 'BLM1' (legacy float32)
 export const BLM2_MAGIC = 0x324d4c42; // 'BLM2' (quantized SoA + byte-plane split)
 const BLM2_HDR_BYTES = 24 + 14 * 4; // 80 B
 
@@ -236,44 +233,11 @@ export function packBuildingMeshData(data: BuildingMeshPayload): Uint8Array {
   return out;
 }
 
-function unpackBlm1Legacy(raw: Uint8Array): BuildingMeshPayload | null {
-  if (raw.byteLength < 20) return null;
-  const aligned = raw.byteOffset % 4 === 0
-    ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
-    : new Uint8Array(raw).buffer;
-  const hdr = new Uint32Array(aligned, 0, 5);
-  const buildingCount = hdr[1], vertexCount = hdr[2], hasStyles = hdr[3] === 1, pickCount = hdr[4];
-  const meshBytes = 20 + vertexCount * (hasStyles ? 13 : 12) * 4;
-  if (aligned.byteLength < meshBytes) return null;
-  let off = 20;
-  const takeF32 = (len: number) => { const v = new Float32Array(aligned, off, len); off += len * 4; return v; };
-  const takeU32 = (len: number) => { const v = new Uint32Array(aligned, off, len); off += len * 4; return v; };
-  const positions = takeF32(vertexCount * 3);
-  const normals = takeF32(vertexCount * 3);
-  const groundPos = takeF32(vertexCount * 2);
-  const wallCoords = takeF32(vertexCount * 4);
-  const styles = hasStyles ? takeF32(vertexCount) : undefined;
-  let pick: BuildingPickIndex | undefined;
-  if (pickCount > 0) {
-    if (aligned.byteLength < off + (pickCount * 5 + (pickCount + 1)) * 4) return null;
-    const cx = takeF32(pickCount), cz = takeF32(pickCount), topH = takeF32(pickCount), botH = takeF32(pickCount), rad = takeF32(pickCount);
-    const ringStart = takeU32(pickCount + 1);
-    const ringFloats = (ringStart[pickCount] ?? 0) * 2;
-    if (aligned.byteLength < off + ringFloats * 4) return null;
-    pick = { count: pickCount, cx, cz, topH, botH, rad, ringStart, ring: takeF32(ringFloats) };
-  }
-  return { pick, positions, normals, groundPos, wallCoords, styles, buildingCount, vertexCount };
-}
-
 export function unpackBuildingMeshData(raw: Uint8Array): BuildingMeshPayload | null {
   try {
-    if (raw.byteLength < 20) return null;
-    const dv0 = new DataView(raw.buffer, raw.byteOffset, 4);
-    const magic = dv0.getUint32(0, true);
-    if (magic === BLM1_MAGIC) return unpackBlm1Legacy(raw);
-    if (magic !== BLM2_MAGIC || raw.byteLength < BLM2_HDR_BYTES) return null;
-
+    if (raw.byteLength < BLM2_HDR_BYTES) return null;
     const dv = new DataView(raw.buffer, raw.byteOffset, BLM2_HDR_BYTES);
+    if (dv.getUint32(0, true) !== BLM2_MAGIC) return null;
     const buildingCount = dv.getUint32(4, true), vCount = dv.getUint32(8, true);
     const flags = dv.getUint32(12, true), hasStyles = (flags & 1) !== 0;
     const pickCount = dv.getUint32(16, true), ringPairs = dv.getUint32(20, true);

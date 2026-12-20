@@ -20,12 +20,10 @@
  * 실측이 아닌 추정이라 맨땅 자료보다는 덜 정확합니다.
  */
 import * as THREE from 'three';
-import { gunzipSync, gzipSync } from 'fflate';
 import type { DemPatch } from './demTiles';
 import { smoothstep } from '../math';
-import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { perfStart, perfEnd } from '../perf/perfTrace';
-import { nativeFlattenDemPatch, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
+import { nativeFlattenDemPatch } from '../../../modules/native-bake';
 import { applyAdaptiveBankBevel, levelClosedLakes } from './demWaterLevel';
 import {
   decodeTbk1TileIntoRgba,
@@ -660,7 +658,6 @@ export function flattenDemPatchUnderBuildings(
 }
 
 
-const DEM_FLAT_MAGIC = 0x31464d44; // 'DMF1'
 const DEM_FLAT_MEM_MAX = 3;
 const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats }>();
 
@@ -765,47 +762,6 @@ export async function flattenDemPatchUnderBuildingsAsync(
   }
   perfEnd(tTbk, 'miss');
 
-  // 2) 패치 단위 디스크 캐시(dem_flat_v3) 폴백
-  const tCache = perfStart('DEM', `readFlattenedCache(${patch.zoom}/${patch.originTileX}/${patch.originTileY})`);
-  const diskCompressed = await readAuxBinaryCache(cacheKey);
-  if (shouldAbort?.()) return null;
-  if (diskCompressed && diskCompressed.length > 20) {
-    try {
-      const raw = (await nativeGunzipAsync(diskCompressed)) ?? gunzipSync(diskCompressed);
-      const expectedRgba = n * n * 4;
-      if (raw.byteLength === 20 + expectedRgba) {
-        const headerBuf = raw.byteOffset % 4 === 0
-          ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + 20)
-          : new Uint8Array(raw.subarray(0, 20)).buffer;
-        const u32 = new Uint32Array(headerBuf, 0, 5);
-        const f32 = new Float32Array(headerBuf, 0, 5);
-        if (u32[0] === DEM_FLAT_MAGIC) {
-          const stats: FlattenStats = {
-            touched: u32[1],
-            meanDropM: f32[2],
-            maxDropM: f32[3],
-            maxRaiseM: f32[4],
-          };
-          const outCopy = new Uint8Array(expectedRgba);
-          outCopy.set(raw.subarray(20));
-          if (stats.touched > 0) applyFlattenedBytes(patch, cover, outCopy, n);
-          else patch.flattenedBy = cover;
-          demFlatMemCache.set(cacheKey, { rgba: outCopy, stats });
-          while (demFlatMemCache.size > DEM_FLAT_MEM_MAX) {
-            const oldest = demFlatMemCache.keys().next().value;
-            if (oldest !== undefined) demFlatMemCache.delete(oldest);
-            else break;
-          }
-          perfEnd(tCache, `hit ${Math.round(diskCompressed.length / 1024)}KB, touched=${stats.touched}`);
-          return stats;
-        }
-      }
-    } catch {
-      // ignore corrupted cache
-    }
-  }
-  perfEnd(tCache, 'miss');
-
   const rgba = readPatchSourceRgba(renderer, patch, n);
   if (!rgba) return null;
   await yieldToLoop();
@@ -852,28 +808,17 @@ export async function flattenDemPatchUnderBuildingsAsync(
     minOverlap: 0.95,
   });
 
-  setTimeout(() => {
-    void (async () => {
-      if (saveTiles.length === 0) {
-        try {
-          const packed = new Uint8Array(20 + out.byteLength);
-          const headerBuf = new ArrayBuffer(20);
-          const u32 = new Uint32Array(headerBuf);
-          const f32 = new Float32Array(headerBuf);
-          u32[0] = DEM_FLAT_MAGIC; u32[1] = stats.touched;
-          f32[2] = stats.meanDropM; f32[3] = stats.maxDropM; f32[4] = stats.maxRaiseM;
-          packed.set(new Uint8Array(headerBuf), 0); packed.set(out, 20);
-          const gz = (await nativeGzipAsync(packed)) ?? gzipSync(packed, { level: 1 });
-          writeAuxBinaryCache(cacheKey, gz);
-        } catch { /* ignore disk save failure */ }
-      }
-      for (const tile of saveTiles) {
-        try {
-          const tbk = encodeTbk1TileFromRgba(out, n, tile.dx, tile.dy, patch.zoom, tile.tx, tile.ty);
-          if (tbk) await writeBakedTerrainTile(patch.zoom, tile.tx, tile.ty, tbk);
-        } catch { /* ignore tile save failure */ }
-      }
-    })();
-  }, 80);
+  if (saveTiles.length > 0) {
+    setTimeout(() => {
+      void (async () => {
+        for (const tile of saveTiles) {
+          try {
+            const tbk = encodeTbk1TileFromRgba(out, n, tile.dx, tile.dy, patch.zoom, tile.tx, tile.ty);
+            if (tbk) await writeBakedTerrainTile(patch.zoom, tile.tx, tile.ty, tbk);
+          } catch { /* ignore tile save failure */ }
+        }
+      })();
+    }, 80);
+  }
   return stats;
 }

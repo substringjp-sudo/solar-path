@@ -134,31 +134,22 @@ export function decodeTbk1TileIntoRgba(
     return false;
   }
   const dv = new DataView(tbkBytes.buffer, tbkBytes.byteOffset, TBK1_HEADER_BYTES);
-  const magic = dv.getUint32(0, true);
-  if (magic !== TBK1_MAGIC && magic !== TBK2_MAGIC) return false;
+  if (dv.getUint32(0, true) !== TBK2_MAGIC) return false;
   const minH = dv.getFloat32(16, true);
   const stepM = dv.getFloat32(20, true);
   if (!Number.isFinite(minH) || !Number.isFinite(stepM) || stepM <= 0) return false;
 
-  const isDelta = magic === TBK2_MAGIC;
   const hiBase = TBK1_HEADER_BYTES;
   const loBase = TBK1_HEADER_BYTES + TBK1_TILE_PX * TBK1_TILE_PX;
-  let bytePos = TBK1_HEADER_BYTES;
   for (let row = 0; row < TBK1_TILE_PX; row++) {
     const dstRow = (yOff + row) * patchSize + xOff;
     const rowBase = row * TBK1_TILE_PX;
     let prev = 0;
     for (let col = 0; col < TBK1_TILE_PX; col++) {
-      let q: number;
-      if (isDelta) {
-        const idx = rowBase + col;
-        const delta = (tbkBytes[hiBase + idx] << 8) | tbkBytes[loBase + idx];
-        q = (prev + delta) & 0xffff;
-        prev = q;
-      } else {
-        q = tbkBytes[bytePos] | (tbkBytes[bytePos + 1] << 8);
-        bytePos += 2;
-      }
+      const idx = rowBase + col;
+      const delta = (tbkBytes[hiBase + idx] << 8) | tbkBytes[loBase + idx];
+      const q = (prev + delta) & 0xffff;
+      prev = q;
       const o = (dstRow + col) * 4;
       if (q === TBK1_NODATA_U16) {
         dstRgba[o] = 0;
@@ -227,8 +218,7 @@ export async function readBakedTerrainTile(z: number, tx: number, ty: number): P
     const raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);
     if (raw.byteLength !== TBK1_RAW_BYTES) return null;
     const dv = new DataView(raw.buffer, raw.byteOffset, TBK1_HEADER_BYTES);
-    const magic = dv.getUint32(0, true);
-    if (magic !== TBK1_MAGIC && magic !== TBK2_MAGIC) return null;
+    if (dv.getUint32(0, true) !== TBK2_MAGIC) return null;
     const copy = new Uint8Array(TBK1_RAW_BYTES);
     copy.set(raw);
     putMem(key, copy);
