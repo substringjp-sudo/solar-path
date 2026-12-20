@@ -1,23 +1,29 @@
 /**
  * DesktopInspectorDrawer.tsx — 데스크탑 웹 전용 우측 접이식 인스펙터 드로어.
  *
- * 기본은 접혀 있어 넓은 3D 뷰포트를 유지하고, 'I' 키 또는 하단 인스펙터 버튼으로 엽니다.
- * 카메라(줌·눈높이·노출·지상/우주), 레이어 토글(별 밝기·건물 새로 받기 포함), 저장된 장면, 단축키 안내를 제공합니다.
+ * 기본은 접혀 있어 넓은 3D 뷰포트를 유지하고, 'I' 키 또는 하단 버튼으로 엽니다.
+ * 2탭 구성: [시점 · 레이어] (줌·눈높이·노출·지상/우주·레이어·저장 장면·단축키) | [광학 · 효과] (렌즈·필터·필름·토이박스)
  */
 import React from 'react';
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import type { LayerState, SkySettings } from '../../engine';
+import type { LayerState, SkySettings, ToyboxMode, ToyboxWeatherInput } from '../../engine';
 import type { FarStatus } from './SandboxPanel';
 import type { SavedScene } from '../../utils/scene/savedScenes';
+import type { CameraGearBagState } from '../../utils/photo/algorithms/cameraGearBag';
 import { Bookmark, Building, Building2, Cloud, Milestone, Moon, Navigation, RefreshCw, Sparkles, Star, Sun, X } from '../ui/icons';
 import { L3, t } from '../../utils/ui/i18n';
 import { mono as monoFont } from '../../theme/tokens';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
+import { DesktopInspectorOpticsTab } from './DesktopInspectorOpticsTab';
 
 type Lang = 'ko' | 'en' | 'ja';
+export type DesktopInspectorTab = 'general' | 'optics';
 
 export interface DesktopInspectorDrawerProps {
   visible: boolean;
+  activeTab: DesktopInspectorTab;
+  onChangeTab: (tab: DesktopInspectorTab) => void;
+  opticsActive: boolean;
   language: Lang;
   teleX: number;
   eyeH: number;
@@ -27,6 +33,14 @@ export interface DesktopInspectorDrawerProps {
   skySettings: SkySettings;
   farStatus: FarStatus | null;
   savedScenes: SavedScene[];
+  gearBag: CameraGearBagState;
+  onChangeGearBag: React.Dispatch<React.SetStateAction<CameraGearBagState>>;
+  toyboxMode: ToyboxMode;
+  onChangeToyboxMode: (next: ToyboxMode) => void;
+  sunAltitude: number;
+  weatherObs: ToyboxWeatherInput | null;
+  isLowSpec: boolean;
+  onOpenCameraBag: () => void;
   onClose: () => void;
   onChangeZoom: (next: number) => void;
   onChangeEyeH: (next: number) => void;
@@ -55,34 +69,23 @@ const RangeRow: React.FC<{
       <Text style={styles.sliderLabel}>{label}</Text>
       <Text style={styles.sliderVal}>{valueText}</Text>
     </View>
-    {Platform.OS === 'web' ? (
-      React.createElement('input', {
-        type: 'range',
-        min,
-        max,
-        step,
-        value,
-        onChange: (e: any) => onChange(Number(e.target.value)),
-        style: {
-          width: '100%',
-          accentColor: '#38BDF8',
-          cursor: 'pointer',
-          height: 18,
-          margin: 0,
-        },
-      })
-    ) : null}
+    {Platform.OS === 'web'
+      ? React.createElement('input', {
+          type: 'range',
+          min,
+          max,
+          step,
+          value,
+          onChange: (e: any) => onChange(Number(e.target.value)),
+          style: { width: '100%', accentColor: '#38BDF8', cursor: 'pointer', height: 18, margin: 0 },
+        })
+      : null}
     {presets && presets.length > 0 ? (
       <View style={styles.presetRow}>
         {presets.map((p) => {
           const active = Math.abs(value - p.value) < step * 1.1;
           return (
-            <TouchableOpacity
-              key={p.label}
-              style={[styles.presetBtn, active && styles.presetBtnActive]}
-              activeOpacity={0.75}
-              onPress={() => onChange(p.value)}
-            >
+            <TouchableOpacity key={p.label} style={[styles.presetBtn, active && styles.presetBtnActive]} activeOpacity={0.75} onPress={() => onChange(p.value)}>
               <Text style={[styles.presetText, active && styles.presetTextActive]}>{p.label}</Text>
             </TouchableOpacity>
           );
@@ -104,191 +107,152 @@ const LAYER_DEFS: { key: keyof LayerState; i18nKey: any; Icon: any; color: strin
   { key: 'paths', i18nKey: 'layerPaths', Icon: Navigation, color: '#38BDF8' },
 ];
 
-export const DesktopInspectorDrawer: React.FC<DesktopInspectorDrawerProps> = ({
-  visible, language, teleX, eyeH, exposureEv, spaceMode,
-  layers, skySettings, farStatus, savedScenes,
-  onClose, onChangeZoom, onChangeEyeH, onChangeExposure,
-  onEnterSpace, onLandToGround, onToggleLayer, onChangeSkySettings,
-  onLoadFarBuildings, onOpenScene, onOpenSceneSheet,
+const GeneralTabContent: React.FC<DesktopInspectorDrawerProps> = ({
+  language, teleX, eyeH, exposureEv, spaceMode, layers, skySettings, farStatus, savedScenes,
+  onChangeZoom, onChangeEyeH, onChangeExposure, onEnterSpace, onLandToGround,
+  onToggleLayer, onChangeSkySettings, onLoadFarBuildings, onOpenScene, onOpenSceneSheet,
 }) => {
-  if (!visible) return null;
-
   const farLoading = farStatus?.state === 'loading';
+  return (
+    <>
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>{L3(language, '시점 · 광학', 'Camera & View', '視点・カメラ')}</Text>
+        <RangeRow
+          label={L3(language, '줌 배율', 'Zoom', 'ズーム')}
+          valueText={`${teleX.toFixed(1)}×`}
+          min={0.5} max={20} step={0.1} value={teleX}
+          presets={[{ label: '0.5×', value: 0.5 }, { label: '1×', value: 1 }, { label: '2×', value: 2 }, { label: '5×', value: 5 }, { label: '10×', value: 10 }]}
+          onChange={onChangeZoom}
+        />
+        <RangeRow
+          label={L3(language, '눈높이', 'Eye Height', '目線の高さ')}
+          valueText={`${eyeH >= 10 ? Math.round(eyeH) : eyeH.toFixed(1)} m`}
+          min={1.6} max={300} step={1} value={eyeH}
+          presets={[{ label: '1.6m', value: 1.6 }, { label: '15m', value: 15 }, { label: '50m', value: 50 }, { label: '150m', value: 150 }]}
+          onChange={onChangeEyeH}
+        />
+        <RangeRow
+          label={L3(language, '노출 보정', 'Exposure EV', '露出補正')}
+          valueText={`${exposureEv >= 0 ? '+' : ''}${exposureEv.toFixed(1)} EV`}
+          min={-3} max={3} step={0.1} value={exposureEv}
+          presets={[{ label: '-1.5', value: -1.5 }, { label: '0.0', value: 0 }, { label: '+1.5', value: 1.5 }]}
+          onChange={onChangeExposure}
+        />
+        <View style={styles.stageRow}>
+          <TouchableOpacity style={[styles.stageBtn, !spaceMode && styles.stageBtnActive]} activeOpacity={0.75} onPress={onLandToGround}>
+            <Text style={[styles.stageBtnText, !spaceMode && styles.stageBtnTextActive]}>{L3(language, '지상 시점', 'Ground', '地上')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.stageBtn, spaceMode && styles.stageBtnActive]} activeOpacity={0.75} onPress={onEnterSpace}>
+            <Sparkles size={12} color={spaceMode ? '#0F172A' : '#CBD5E1'} />
+            <Text style={[styles.stageBtnText, spaceMode && styles.stageBtnTextActive]}>{L3(language, '우주 시점', 'Space', '宇宙')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>{L3(language, '레이어', 'Layers', 'レイヤー')}</Text>
+        <View style={styles.layerGrid}>
+          {LAYER_DEFS.map(({ key, i18nKey, Icon, color }) => {
+            const active = Boolean(layers[key]);
+            return (
+              <TouchableOpacity key={key} style={[styles.layerChip, active && styles.layerChipActive]} activeOpacity={0.75} onPress={() => onToggleLayer(key)}>
+                <Icon size={13} color={active ? color : '#64748B'} />
+                <Text style={[styles.layerText, active && styles.layerTextActive]} numberOfLines={1}>{t(i18nKey, language)}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        {layers.stars ? (
+          <RangeRow label={t('starBrightness', language)} valueText={`×${skySettings.starBrightness.toFixed(2)}`} min={0.2} max={2.0} step={0.05} value={skySettings.starBrightness} onChange={(v) => onChangeSkySettings({ starBrightness: v })} />
+        ) : null}
+        {layers.buildings ? (
+          <TouchableOpacity style={styles.reloadBtn} activeOpacity={0.75} disabled={farLoading} onPress={onLoadFarBuildings}>
+            <RefreshCw size={12} color="#CBD5E1" />
+            <Text style={styles.reloadText}>
+              {farLoading ? L3(language, '건물 정보 불러오는 중…', 'Loading buildings…', '建物取得中…') : L3(language, '주변 건물 새로 받기', 'Reload nearby buildings', '周辺建物を再取得')}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>{L3(language, '저장된 장면', 'Saved Scenes', '保存シーン')}</Text>
+          <TouchableOpacity style={styles.manageBtn} activeOpacity={0.75} onPress={onOpenSceneSheet}>
+            <Bookmark size={11} color="#38BDF8" />
+            <Text style={styles.manageBtnText}>{L3(language, '관리 / 저장', 'Manage', '管理')}</Text>
+          </TouchableOpacity>
+        </View>
+        {savedScenes.length === 0 ? (
+          <Text style={styles.emptyText}>{L3(language, '저장된 장면이 아직 없습니다.', 'No saved scenes yet.', '保存されたシーンはありません。')}</Text>
+        ) : (
+          <View style={styles.sceneList}>
+            {savedScenes.slice(0, 6).map((sc) => (
+              <TouchableOpacity key={sc.id} style={styles.sceneItem} activeOpacity={0.75} onPress={() => onOpenScene(sc)}>
+                <Text style={styles.sceneName} numberOfLines={1}>{sc.name}</Text>
+                <Text style={styles.sceneMeta}>{`${Math.round(sc.azDeg)}° · ${sc.elDeg >= 0 ? '+' : ''}${Math.round(sc.elDeg)}°`}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+      </View>
+
+      <View style={styles.shortcutBox}>
+        <Text style={styles.shortcutTitle}>{L3(language, '키보드 · 마우스 단축키', 'Shortcuts', 'ショートカット')}</Text>
+        <Text style={styles.shortcutLine}>
+          {L3(
+            language,
+            '드래그 / WASD / 방향키: 시선 이동\n휠: 줌 · Shift+휠 / [ ]: 시간 이동\n, . : 날짜 이동 · Space: 재생 · N: 지금\nB: 데이터 · I: 인스펙터 · O: 광학 · M: 지도',
+            'Drag / WASD / Arrows: Look around\nWheel: Zoom · Shift+Wheel / [ ]: Time\n, . : Prev/Next day · Space: Play · N: Now\nB: Data · I: Inspector · O: Optics · M: Map',
+            'ドラッグ / WASD / 矢印: 視点移動\nホイール: ズーム · Shift+ホイール / [ ]: 時刻\n, . : 日付 · Space: 再生 · N: 現在\nB: データ · I: インスペクタ · O: 光学 · M: 地図',
+          )}
+        </Text>
+      </View>
+    </>
+  );
+};
+
+export const DesktopInspectorDrawer: React.FC<DesktopInspectorDrawerProps> = (props) => {
+  const { visible, activeTab, onChangeTab, opticsActive, language, onClose } = props;
+  if (!visible) return null;
 
   return (
     <View style={styles.drawer}>
       <View style={styles.header}>
-        <Text style={styles.title}>{L3(language, '인스펙터', 'Inspector', 'インスペクタ')}</Text>
+        <View style={styles.tabSwitch}>
+          <TouchableOpacity style={[styles.tabBtn, activeTab === 'general' && styles.tabBtnActive]} activeOpacity={0.75} onPress={() => onChangeTab('general')}>
+            <Text style={[styles.tabText, activeTab === 'general' && styles.tabTextActive]}>
+              {L3(language, '시점 · 레이어', 'View & Layers', '視点・レイヤー')}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.tabBtn, activeTab === 'optics' && styles.tabBtnActive]} activeOpacity={0.75} onPress={() => onChangeTab('optics')}>
+            <Text style={[styles.tabText, activeTab === 'optics' && styles.tabTextActive]}>
+              {L3(language, '광학 · 효과', 'Optics & FX', '光学・効果')}
+            </Text>
+            {opticsActive ? <View style={styles.activeDot} /> : null}
+          </TouchableOpacity>
+        </View>
         <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
           <X size={15} color="#CBD5E1" />
         </TouchableOpacity>
       </View>
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* 1. 시점 & 광학 */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>{L3(language, '시점 · 광학', 'Camera & Optics', '視点・光学')}</Text>
-          <RangeRow
-            label={L3(language, '줌 배율', 'Zoom', 'ズーム')}
-            valueText={`${teleX.toFixed(1)}×`}
-            min={0.5}
-            max={20}
-            step={0.1}
-            value={teleX}
-            presets={[
-              { label: '0.5×', value: 0.5 },
-              { label: '1×', value: 1 },
-              { label: '2×', value: 2 },
-              { label: '5×', value: 5 },
-              { label: '10×', value: 10 },
-            ]}
-            onChange={onChangeZoom}
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {activeTab === 'general' ? (
+          <GeneralTabContent {...props} />
+        ) : (
+          <DesktopInspectorOpticsTab
+            language={props.language}
+            gearBag={props.gearBag}
+            onChangeGearBag={props.onChangeGearBag}
+            toyboxMode={props.toyboxMode}
+            onChangeToyboxMode={props.onChangeToyboxMode}
+            sunAltitude={props.sunAltitude}
+            weatherObs={props.weatherObs}
+            isLowSpec={props.isLowSpec}
+            onOpenCameraBag={props.onOpenCameraBag}
           />
-          <RangeRow
-            label={L3(language, '눈높이', 'Eye Height', '目線の高さ')}
-            valueText={`${eyeH >= 10 ? Math.round(eyeH) : eyeH.toFixed(1)} m`}
-            min={1.6}
-            max={300}
-            step={1}
-            value={eyeH}
-            presets={[
-              { label: '1.6m', value: 1.6 },
-              { label: '15m', value: 15 },
-              { label: '50m', value: 50 },
-              { label: '150m', value: 150 },
-            ]}
-            onChange={onChangeEyeH}
-          />
-          <RangeRow
-            label={L3(language, '노출 보정', 'Exposure EV', '露出補正')}
-            valueText={`${exposureEv >= 0 ? '+' : ''}${exposureEv.toFixed(1)} EV`}
-            min={-3}
-            max={3}
-            step={0.1}
-            value={exposureEv}
-            presets={[
-              { label: '-1.5', value: -1.5 },
-              { label: '0.0', value: 0 },
-              { label: '+1.5', value: 1.5 },
-            ]}
-            onChange={onChangeExposure}
-          />
-
-          <View style={styles.stageRow}>
-            <TouchableOpacity
-              style={[styles.stageBtn, !spaceMode && styles.stageBtnActive]}
-              activeOpacity={0.75}
-              onPress={onLandToGround}
-            >
-              <Text style={[styles.stageBtnText, !spaceMode && styles.stageBtnTextActive]}>
-                {L3(language, '지상 시점', 'Ground', '地上')}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.stageBtn, spaceMode && styles.stageBtnActive]}
-              activeOpacity={0.75}
-              onPress={onEnterSpace}
-            >
-              <Sparkles size={12} color={spaceMode ? '#0F172A' : '#CBD5E1'} />
-              <Text style={[styles.stageBtnText, spaceMode && styles.stageBtnTextActive]}>
-                {L3(language, '우주 시점', 'Space', '宇宙')}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* 2. 레이어 */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>{L3(language, '레이어', 'Layers', 'レイヤー')}</Text>
-          <View style={styles.layerGrid}>
-            {LAYER_DEFS.map(({ key, i18nKey, Icon, color }) => {
-              const active = Boolean(layers[key]);
-              return (
-                <TouchableOpacity key={key} style={[styles.layerChip, active && styles.layerChipActive]} activeOpacity={0.75} onPress={() => onToggleLayer(key)}>
-                  <Icon size={13} color={active ? color : '#64748B'} />
-                  <Text style={[styles.layerText, active && styles.layerTextActive]} numberOfLines={1}>{t(i18nKey, language)}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {layers.stars ? (
-            <RangeRow
-              label={t('starBrightness', language)}
-              valueText={`×${skySettings.starBrightness.toFixed(2)}`}
-              min={0.2}
-              max={2.0}
-              step={0.05}
-              value={skySettings.starBrightness}
-              onChange={(v) => onChangeSkySettings({ starBrightness: v })}
-            />
-          ) : null}
-
-          {layers.buildings ? (
-            <TouchableOpacity
-              style={styles.reloadBtn}
-              activeOpacity={0.75}
-              disabled={farLoading}
-              onPress={onLoadFarBuildings}
-            >
-              <RefreshCw size={12} color="#CBD5E1" />
-              <Text style={styles.reloadText}>
-                {farLoading
-                  ? L3(language, '건물 정보 불러오는 중…', 'Loading buildings…', '建物取得中…')
-                  : L3(language, '주변 건물 새로 받기', 'Reload nearby buildings', '周辺建物を再取得')}
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        {/* 3. 저장된 장면 */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>{L3(language, '저장된 장면', 'Saved Scenes', '保存シーン')}</Text>
-            <TouchableOpacity style={styles.manageBtn} activeOpacity={0.75} onPress={onOpenSceneSheet}>
-              <Bookmark size={11} color="#38BDF8" />
-              <Text style={styles.manageBtnText}>{L3(language, '관리 / 저장', 'Manage', '管理')}</Text>
-            </TouchableOpacity>
-          </View>
-          {savedScenes.length === 0 ? (
-            <Text style={styles.emptyText}>
-              {L3(language, '저장된 장면이 아직 없습니다.', 'No saved scenes yet.', '保存されたシーンはありません。')}
-            </Text>
-          ) : (
-            <View style={styles.sceneList}>
-              {savedScenes.slice(0, 6).map((sc) => (
-                <TouchableOpacity
-                  key={sc.id}
-                  style={styles.sceneItem}
-                  activeOpacity={0.75}
-                  onPress={() => onOpenScene(sc)}
-                >
-                  <Text style={styles.sceneName} numberOfLines={1}>{sc.name}</Text>
-                  <Text style={styles.sceneMeta}>
-                    {`${Math.round(sc.azDeg)}° · ${sc.elDeg >= 0 ? '+' : ''}${Math.round(sc.elDeg)}°`}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
-        </View>
-
-        {/* 4. 단축키 */}
-        <View style={styles.shortcutBox}>
-          <Text style={styles.shortcutTitle}>{L3(language, '키보드 · 마우스 단축키', 'Shortcuts', 'ショートカット')}</Text>
-          <Text style={styles.shortcutLine}>
-            {L3(
-              language,
-              '드래그 / WASD / 방향키: 시선 이동\n휠: 줌 · Shift+휠 / [ ]: 시간 이동\n, . : 날짜 이동 · Space: 재생 · N: 지금\nB: 데이터 패널 · I: 인스펙터 · M: 지도',
-              'Drag / WASD / Arrows: Look around\nWheel: Zoom · Shift+Wheel / [ ]: Time\n, . : Prev/Next day · Space: Play · N: Now\nB: Data panel · I: Inspector · M: Map',
-              'ドラッグ / WASD / 矢印: 視点移動\nホイール: ズーム · Shift+ホイール / [ ]: 時刻\n, . : 日付 · Space: 再生 · N: 現在\nB: データ · I: インスペクタ · M: 地図',
-            )}
-          </Text>
-        </View>
+        )}
       </ScrollView>
     </View>
   );
@@ -296,249 +260,55 @@ export const DesktopInspectorDrawer: React.FC<DesktopInspectorDrawerProps> = ({
 
 const styles = StyleSheet.create({
   drawer: {
-    position: 'absolute',
-    top: HEADER_HEIGHT + 8,
-    right: 16,
-    bottom: 112,
-    width: 304,
-    backgroundColor: 'rgba(11, 18, 32, 0.88)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.24)',
-    borderRadius: 14,
-    overflow: 'hidden',
-    zIndex: 36,
-    ...(Platform.OS === 'web'
-      ? ({ backdropFilter: 'blur(18px)', boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)' } as any)
-      : null),
+    position: 'absolute', top: HEADER_HEIGHT + 8, right: 16, bottom: 112, width: 312,
+    backgroundColor: 'rgba(11, 18, 32, 0.88)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.24)', borderRadius: 14, overflow: 'hidden', zIndex: 36,
+    ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(18px)', boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)' } as any) : null),
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(148, 163, 184, 0.16)',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+    paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(148, 163, 184, 0.16)',
   },
-  title: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#F8FAFC',
-    letterSpacing: 0.3,
-  },
-  closeBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(30, 41, 59, 0.7)',
-  },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 14,
-    gap: 16,
-  },
-  section: {
-    gap: 10,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  sectionTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#94A3B8',
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-  },
-  sliderBlock: {
-    gap: 5,
-  },
-  sliderHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  sliderLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#E2E8F0',
-  },
-  sliderVal: {
-    fontFamily: monoFont,
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#38BDF8',
-    fontVariant: ['tabular-nums'],
-  },
-  presetRow: {
-    flexDirection: 'row',
-    gap: 4,
-    flexWrap: 'wrap',
-  },
-  presetBtn: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-    backgroundColor: 'rgba(30, 41, 59, 0.72)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.16)',
-  },
-  presetBtnActive: {
-    backgroundColor: 'rgba(56, 189, 248, 0.2)',
-    borderColor: '#38BDF8',
-  },
-  presetText: {
-    fontFamily: monoFont,
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#94A3B8',
-  },
-  presetTextActive: {
-    color: '#7DD3FC',
-  },
-  stageRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginTop: 2,
-  },
-  stageBtn: {
-    flex: 1,
-    height: 30,
-    borderRadius: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(30, 41, 59, 0.75)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.18)',
-  },
-  stageBtnActive: {
-    backgroundColor: '#38BDF8',
-    borderColor: '#7DD3FC',
-  },
-  stageBtnText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#CBD5E1',
-  },
-  stageBtnTextActive: {
-    color: '#0F172A',
-  },
-  layerGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  layerChip: {
-    width: '48%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 9,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: 'rgba(30, 41, 59, 0.55)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.14)',
-  },
-  layerChipActive: {
-    backgroundColor: 'rgba(30, 41, 59, 0.95)',
-    borderColor: 'rgba(148, 163, 184, 0.36)',
-  },
-  layerText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: '#64748B',
-    flexShrink: 1,
-  },
-  layerTextActive: {
-    color: '#F1F5F9',
-  },
-  reloadBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: 'rgba(30, 41, 59, 0.8)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.22)',
-  },
-  reloadText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#CBD5E1',
-  },
-  manageBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-  },
-  manageBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#38BDF8',
-  },
-  emptyText: {
-    fontSize: 11.5,
-    color: '#64748B',
-  },
-  sceneList: {
-    gap: 5,
-  },
-  sceneItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 8,
-    backgroundColor: 'rgba(30, 41, 59, 0.65)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.14)',
-  },
-  sceneName: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#E2E8F0',
-    flex: 1,
-    marginRight: 8,
-  },
-  sceneMeta: {
-    fontFamily: monoFont,
-    fontSize: 10.5,
-    color: '#94A3B8',
-    fontVariant: ['tabular-nums'],
-  },
-  shortcutBox: {
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: 'rgba(15, 23, 42, 0.65)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.14)',
-    gap: 5,
-  },
-  shortcutTitle: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    color: '#94A3B8',
-  },
-  shortcutLine: {
-    fontFamily: monoFont,
-    fontSize: 10.5,
-    lineHeight: 16,
-    color: '#CBD5E1',
-  },
+  tabSwitch: { flex: 1, flexDirection: 'row', gap: 4, backgroundColor: 'rgba(15, 23, 42, 0.65)', padding: 3, borderRadius: 8 },
+  tabBtn: { flex: 1, height: 26, borderRadius: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  tabBtnActive: { backgroundColor: 'rgba(56, 189, 248, 0.22)' },
+  tabText: { fontSize: 11.5, fontWeight: '700', color: '#94A3B8' },
+  tabTextActive: { color: '#7DD3FC' },
+  activeDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#38BDF8' },
+  closeBtn: { width: 26, height: 26, borderRadius: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(30, 41, 59, 0.7)' },
+  scroll: { flex: 1 },
+  scrollContent: { padding: 14, gap: 16 },
+  section: { gap: 10 },
+  sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionTitle: { fontSize: 11, fontWeight: '800', color: '#94A3B8', textTransform: 'uppercase', letterSpacing: 0.6 },
+  sliderBlock: { gap: 5 },
+  sliderHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sliderLabel: { fontSize: 12, fontWeight: '600', color: '#E2E8F0' },
+  sliderVal: { fontFamily: monoFont, fontSize: 12, fontWeight: '700', color: '#38BDF8', fontVariant: ['tabular-nums'] },
+  presetRow: { flexDirection: 'row', gap: 4, flexWrap: 'wrap' },
+  presetBtn: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6, backgroundColor: 'rgba(30, 41, 59, 0.72)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.16)' },
+  presetBtnActive: { backgroundColor: 'rgba(56, 189, 248, 0.2)', borderColor: '#38BDF8' },
+  presetText: { fontFamily: monoFont, fontSize: 10.5, fontWeight: '700', color: '#94A3B8' },
+  presetTextActive: { color: '#7DD3FC' },
+  stageRow: { flexDirection: 'row', gap: 6, marginTop: 2 },
+  stageBtn: { flex: 1, height: 30, borderRadius: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: 'rgba(30, 41, 59, 0.75)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.18)' },
+  stageBtnActive: { backgroundColor: '#38BDF8', borderColor: '#7DD3FC' },
+  stageBtnText: { fontSize: 11.5, fontWeight: '700', color: '#CBD5E1' },
+  stageBtnTextActive: { color: '#0F172A' },
+  layerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  layerChip: { width: '48%', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, height: 32, borderRadius: 8, backgroundColor: 'rgba(30, 41, 59, 0.55)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.14)' },
+  layerChipActive: { backgroundColor: 'rgba(30, 41, 59, 0.95)', borderColor: 'rgba(148, 163, 184, 0.36)' },
+  layerText: { fontSize: 11.5, fontWeight: '600', color: '#64748B', flexShrink: 1 },
+  layerTextActive: { color: '#F1F5F9' },
+  reloadBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 32, borderRadius: 8, backgroundColor: 'rgba(30, 41, 59, 0.8)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.22)' },
+  reloadText: { fontSize: 11.5, fontWeight: '700', color: '#CBD5E1' },
+  manageBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6, backgroundColor: 'rgba(56, 189, 248, 0.12)' },
+  manageBtnText: { fontSize: 11, fontWeight: '700', color: '#38BDF8' },
+  emptyText: { fontSize: 11.5, color: '#64748B' },
+  sceneList: { gap: 5 },
+  sceneItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: 'rgba(30, 41, 59, 0.65)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.14)' },
+  sceneName: { fontSize: 12, fontWeight: '600', color: '#E2E8F0', flex: 1, marginRight: 8 },
+  sceneMeta: { fontFamily: monoFont, fontSize: 10.5, color: '#94A3B8', fontVariant: ['tabular-nums'] },
+  shortcutBox: { padding: 10, borderRadius: 8, backgroundColor: 'rgba(15, 23, 42, 0.65)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.14)', gap: 5 },
+  shortcutTitle: { fontSize: 10.5, fontWeight: '800', color: '#94A3B8' },
+  shortcutLine: { fontFamily: monoFont, fontSize: 10.5, lineHeight: 16, color: '#CBD5E1' },
 });

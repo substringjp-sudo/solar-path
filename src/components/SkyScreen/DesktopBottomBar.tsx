@@ -6,7 +6,7 @@
  */
 import React, { useCallback, useRef } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Bookmark, Calendar, ChevronLeft, ChevronRight, Play, SlidersHorizontal, Sun, Sunset } from '../ui/icons';
+import { Aperture, Bookmark, Calendar, ChevronLeft, ChevronRight, Play, SlidersHorizontal, Sun, Sunset } from '../ui/icons';
 import { formatTempHumidity, weatherKind, type WeatherKind, type WeatherObs } from '../../utils/weather/weatherSummary';
 import { L3 } from '../../utils/ui/i18n';
 import { mono as monoFont } from '../../theme/tokens';
@@ -25,6 +25,8 @@ export interface DesktopBottomBarProps {
   eyeH: number;
   exposureEv: number;
   inspectorOpen: boolean;
+  opticsOpen: boolean;
+  opticsSummary: string;
   weatherObs: WeatherObs | null;
   onSlideStart: (kind: 'time' | 'date') => void;
   onPickTime: (ms: number, kind: 'time' | 'date') => void;
@@ -33,6 +35,7 @@ export interface DesktopBottomBarProps {
   onTogglePlay: () => void;
   onOpenCalendar?: () => void;
   onOpenScenes: () => void;
+  onOpenOptics: () => void;
   onToggleInspector: () => void;
   onChangeZoom: (next: number) => void;
   onChangeEyeH: (next: number) => void;
@@ -115,9 +118,9 @@ const TimelineTrack: React.FC<{ trackRef: React.RefObject<any>; frac: number; su
 
 export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
   language, tz, timeMs, live, playing, sunriseMs, sunsetMs,
-  teleX, eyeH, exposureEv, inspectorOpen, weatherObs,
+  teleX, eyeH, exposureEv, inspectorOpen, opticsOpen, opticsSummary, weatherObs,
   onSlideStart, onPickTime, onSlideEnd, onNow, onTogglePlay,
-  onOpenCalendar, onOpenScenes, onToggleInspector,
+  onOpenCalendar, onOpenScenes, onOpenOptics, onToggleInspector,
   onChangeZoom, onChangeEyeH, onChangeExposure,
 }) => {
   const trackRef = useRef<any>(null);
@@ -237,16 +240,20 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
               <Text style={styles.actionText}>{L3(language, '장면', 'Scenes', 'シーン')}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.actionPill, inspectorOpen && styles.actionPillActive]}
-              activeOpacity={0.75}
-              onPress={onToggleInspector}
-            >
-              <SlidersHorizontal size={13} color={inspectorOpen ? '#0F172A' : '#E2E8F0'} />
-              <Text style={[styles.actionText, inspectorOpen && styles.actionTextActive]}>
+            <TouchableOpacity style={[styles.actionPill, (opticsOpen || opticsSummary.length > 0) && styles.opticsPillActive]} activeOpacity={0.75} onPress={onOpenOptics}>
+              <Aperture size={13} color={opticsOpen || opticsSummary.length > 0 ? '#7DD3FC' : '#E2E8F0'} />
+              <Text style={[styles.actionText, (opticsOpen || opticsSummary.length > 0) && styles.opticsTextActive]} numberOfLines={1}>
+                {opticsSummary.length > 0 ? opticsSummary : L3(language, '광학', 'Optics', '光学')}
+              </Text>
+              <Text style={styles.kbdHint}>O</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={[styles.actionPill, inspectorOpen && !opticsOpen && styles.actionPillActive]} activeOpacity={0.75} onPress={onToggleInspector}>
+              <SlidersHorizontal size={13} color={inspectorOpen && !opticsOpen ? '#0F172A' : '#E2E8F0'} />
+              <Text style={[styles.actionText, inspectorOpen && !opticsOpen && styles.actionTextActive]}>
                 {L3(language, '인스펙터', 'Inspector', 'インスペクタ')}
               </Text>
-              <Text style={[styles.kbdHint, inspectorOpen && styles.kbdHintActive]}>I</Text>
+              <Text style={[styles.kbdHint, inspectorOpen && !opticsOpen && styles.kbdHintActive]}>I</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -403,10 +410,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(148, 163, 184, 0.24)',
   },
-  actionPillActive: {
-    backgroundColor: '#38BDF8',
-    borderColor: '#7DD3FC',
-  },
+  actionPillActive: { backgroundColor: '#38BDF8', borderColor: '#7DD3FC' },
+  opticsPillActive: { backgroundColor: 'rgba(56, 189, 248, 0.18)', borderColor: '#38BDF8', maxWidth: 168 },
+  opticsTextActive: { color: '#7DD3FC', flexShrink: 1 },
   actionText: {
     fontSize: 11.5,
     fontWeight: '700',

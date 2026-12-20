@@ -1,15 +1,16 @@
 /**
- * DesktopSkyHud.tsx — 데스크탑 웹 통합 하늘 HUD(절충안: 하단 통합 바 + 접이식 우측 인스펙터).
+ * DesktopSkyHud.tsx — 데스크탑 웹 통합 하늘 HUD(절충안: 하단 통합 바 + 접이식 2탭 우측 인스펙터).
  *
- * - 데스크탑에서는 시뮬레이션/샌드박스 모드를 분리하지 않고 모든 기능(건물 피킹, 줌, 눈높이, 노출, 레이어, 장면)을 통합 제공합니다.
- * - 우측 인스펙터는 기본 접힘 상태로 3D 뷰포트를 넓게 유지하며, 'I' 키나 하단 버튼으로 열고 닫습니다.
- * - 키보드 단축키: [ / ] 시간 이동, , / . 날짜 이동, Space 재생/정지, N 지금, I 인스펙터, M 지도, Esc 닫기
+ * - 데스크탑에서는 시뮬레이션/샌드박스 모드를 분리하지 않고 모든 기능(건물 피킹, 줌, 눈높이, 노출, 레이어, 광학, 토이박스, 장면)을 통합 제공합니다.
+ * - 우측 인스펙터는 기본 접힘 상태로 3D 뷰포트를 넓게 유지하며, 'I'(시점·레이어) 또는 'O'(광학·효과) 키나 하단 버튼으로 열고 닫습니다.
+ * - 키보드 단축키: [ / ] 시간 이동, , / . 날짜 이동, Space 재생/정지, N 지금, I 인스펙터, O 광학, M 지도, Esc 닫기
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import type { LayerState } from '../../engine';
+import { toyboxLabel, type LayerState } from '../../engine';
+import { hasActiveOpticalGear, summarizeGearForCell } from '../../utils/photo/algorithms/cameraGearBag';
 import { DesktopBottomBar } from './DesktopBottomBar';
-import { DesktopInspectorDrawer } from './DesktopInspectorDrawer';
+import { DesktopInspectorDrawer, type DesktopInspectorTab } from './DesktopInspectorDrawer';
 import type { C9 } from './skyScreenSheet';
 
 const DAY_MS = 86_400_000;
@@ -24,20 +25,21 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     sandboxExposure, setSandboxExposure, spaceMode, sceneRef, layers, setSkyLayers,
     skySettings, setSkySettings, farStatus, loadFarBuildings, savedScenes, openScene,
     setSceneSheetOpen, onOpenDatePicker, setMapVisible, setDockInset, isActive,
+    sandboxGearBag, setSandboxGearBag, setSandboxGearBagOpen, toyboxMode, setToyboxMode,
+    sunAltitude, graphicsQuality,
   } = k;
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<DesktopInspectorTab>('general');
   const [playing, setPlaying] = useState(false);
 
   const timeMsRef = useRef(currentTime.getTime());
   timeMsRef.current = currentTime.getTime();
 
-  // 데스크탑에서는 시뮬레이션/샌드박스를 분리하지 않고 단일 통합 모드로 동작
   useEffect(() => {
     if (!expertMode) setExpertMode(true);
   }, [expertMode, setExpertMode]);
 
-  // 하단 통합 바 높이만큼 3D 씬 안전 여백 알림
   useEffect(() => {
     setDockInset(112);
   }, [setDockInset]);
@@ -48,13 +50,16 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
   }, [setEyeH, userChangedEyeRef]);
 
   const handleToggleLayer = useCallback((key: keyof LayerState) => {
-    setSkyLayers((prev) => {
-      if (key === 'paths') {
-        return { ...prev, paths: !prev.paths, labels: !prev.paths };
-      }
-      return { ...prev, [key]: !prev[key] };
-    });
+    setSkyLayers((prev) => (key === 'paths' ? { ...prev, paths: !prev.paths, labels: !prev.paths } : { ...prev, [key]: !prev[key] }));
   }, [setSkyLayers]);
+
+  const toggleTab = useCallback((tab: DesktopInspectorTab) => {
+    setInspectorOpen((open) => {
+      if (open && inspectorTab === tab) return false;
+      setInspectorTab(tab);
+      return true;
+    });
+  }, [inspectorTab]);
 
   const stepMinutes = useCallback((deltaMin: number) => {
     setPlaying(false);
@@ -68,7 +73,6 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     handleBarSlidingComplete('date');
   }, [handleBarPick, handleBarSlidingComplete, handleBarSlidingStart]);
 
-  // 타임랩스 재생 타이머
   useEffect(() => {
     if (!playing || !isActive) return undefined;
     const id = setInterval(() => {
@@ -77,7 +81,6 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     return () => clearInterval(id);
   }, [playing, isActive, handleBarPick]);
 
-  // 데스크탑 전역 단축키 & Shift+Wheel 시간 스크럽 이벤트
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || !isActive) return undefined;
 
@@ -88,12 +91,13 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
 
       if (e.key === 'i' || e.key === 'I') {
         e.preventDefault();
-        setInspectorOpen((v) => !v);
-      } else if (e.key === 'Escape') {
-        if (inspectorOpen) {
-          e.preventDefault();
-          setInspectorOpen(false);
-        }
+        toggleTab('general');
+      } else if (e.key === 'o' || e.key === 'O') {
+        e.preventDefault();
+        toggleTab('optics');
+      } else if (e.key === 'Escape' && inspectorOpen) {
+        e.preventDefault();
+        setInspectorOpen(false);
       } else if (e.key === ' ') {
         e.preventDefault();
         setPlaying((v) => !v);
@@ -121,9 +125,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
 
     const onTimeWheel = (e: Event) => {
       const detail = (e as CustomEvent<{ deltaMinutes?: number }>).detail;
-      if (typeof detail?.deltaMinutes === 'number') {
-        stepMinutes(detail.deltaMinutes);
-      }
+      if (typeof detail?.deltaMinutes === 'number') stepMinutes(detail.deltaMinutes);
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -132,14 +134,25 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('forescape:time-scrub', onTimeWheel);
     };
-  }, [isActive, inspectorOpen, stepMinutes, stepDays, goNow, setMapVisible]);
+  }, [isActive, inspectorOpen, toggleTab, stepMinutes, stepDays, goNow, setMapVisible]);
 
   const isLive = !isTimeMachineEnabled && Math.abs(currentTime.getTime() - Date.now()) <= 60_000;
+  const opticsActive = hasActiveOpticalGear(sandboxGearBag) || toyboxMode !== null;
+  const opticsSummary = useMemo(() => {
+    const parts: string[] = [];
+    const gearTxt = summarizeGearForCell(sandboxGearBag, language);
+    if (gearTxt) parts.push(gearTxt);
+    if (toyboxMode) parts.push(toyboxLabel(toyboxMode, language));
+    return parts.join(' · ');
+  }, [sandboxGearBag, toyboxMode, language]);
 
   return (
     <>
       <DesktopInspectorDrawer
         visible={inspectorOpen}
+        activeTab={inspectorTab}
+        onChangeTab={setInspectorTab}
+        opticsActive={opticsActive}
         language={language}
         teleX={teleX}
         eyeH={eyeH}
@@ -149,6 +162,14 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         skySettings={skySettings}
         farStatus={farStatus}
         savedScenes={savedScenes}
+        gearBag={sandboxGearBag}
+        onChangeGearBag={setSandboxGearBag}
+        toyboxMode={toyboxMode}
+        onChangeToyboxMode={setToyboxMode}
+        sunAltitude={sunAltitude}
+        weatherObs={interpolatedWeather?.[0] ?? null}
+        isLowSpec={graphicsQuality === 'low'}
+        onOpenCameraBag={() => setSandboxGearBagOpen(true)}
         onClose={() => setInspectorOpen(false)}
         onChangeZoom={setTeleX}
         onChangeEyeH={handleChangeEyeH}
@@ -174,21 +195,18 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         eyeH={eyeH}
         exposureEv={sandboxExposure}
         inspectorOpen={inspectorOpen}
+        opticsOpen={inspectorOpen && inspectorTab === 'optics'}
+        opticsSummary={opticsSummary}
         weatherObs={interpolatedWeather?.[0] ?? null}
         onSlideStart={handleBarSlidingStart}
-        onPickTime={(ms, kind) => {
-          setPlaying(false);
-          handleBarPick(new Date(ms), { scrub: kind });
-        }}
+        onPickTime={(ms, kind) => { setPlaying(false); handleBarPick(new Date(ms), { scrub: kind }); }}
         onSlideEnd={handleBarSlidingComplete}
-        onNow={() => {
-          setPlaying(false);
-          goNow();
-        }}
+        onNow={() => { setPlaying(false); goNow(); }}
         onTogglePlay={() => setPlaying((v) => !v)}
         onOpenCalendar={onOpenDatePicker}
         onOpenScenes={() => setSceneSheetOpen(true)}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
+        onOpenOptics={() => toggleTab('optics')}
+        onToggleInspector={() => toggleTab('general')}
         onChangeZoom={setTeleX}
         onChangeEyeH={handleChangeEyeH}
         onChangeExposure={setSandboxExposure}

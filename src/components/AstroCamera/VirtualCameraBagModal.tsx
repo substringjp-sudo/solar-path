@@ -35,6 +35,7 @@ import {
   MonoFilterDiscSvg,
 } from './OpticalGearArtwork';
 import { RING } from '../../theme/glassTokens';
+import { useLayoutMode } from '../../hooks/useLayoutMode';
 
 interface Props {
   visible: boolean;
@@ -97,7 +98,7 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
   onClearTimeShiftAnchor,
   onClose,
 }) => {
-  const graphicsQuality = useCelestialStore(s => s.graphicsQuality);
+  const { isDesktop } = useLayoutMode(); const graphicsQuality = useCelestialStore(s => s.graphicsQuality);
   const isLowSpec = graphicsQuality === 'low';
   const effectiveGear = isLowSpec ? { ...gear, lensMount: 'standard' as const, verticalShift: false } : gear;
   const activeSummary = summarizeGearForCell(effectiveGear, language);
@@ -210,9 +211,9 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <ForceScheme scheme="dark">
-      <View style={styles.fill}>
+      <View style={[styles.fill, isDesktop && styles.fillDesktop]}>
         <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel={L3(language, '닫기', 'Close', '閉じる')} />
-        <GlassSurface blurred solid style={styles.sheet}>
+        <GlassSurface blurred solid style={[styles.sheet, isDesktop && styles.sheetDesktop]}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <DotIcon Icon={Aperture} size={18} color={DARK.accent} />
@@ -612,16 +613,10 @@ export const VirtualCameraBagModal: React.FC<Props> = ({
 
 const styles = StyleSheet.create({
   fill: { flex: 1, justifyContent: 'flex-end' },
+  fillDesktop: { justifyContent: 'center', alignItems: 'center', padding: 24 },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: DARK.scrim },
-  sheet: {
-    maxHeight: '86%',
-    flexShrink: 1,
-    borderRadius: 0,
-    borderTopLeftRadius: 0,
-    borderTopRightRadius: 0,
-    paddingTop: 10,
-    borderWidth: 0,
-  },
+  sheet: { maxHeight: '86%', flexShrink: 1, borderRadius: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: 10, borderWidth: 0 },
+  sheetDesktop: { width: '100%', maxWidth: 720, maxHeight: '84%', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.28)' },
   handle: {
     alignSelf: 'center',
     width: 36,

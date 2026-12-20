@@ -24,6 +24,7 @@ import { useAdministrativeArea } from '../utils/reverseGeocode';
 import { fmtAz, fmtEl, viewDiffers, type ViewAzEl } from '../utils/scene/sandboxDials';
 import { AnimatedHeaderCenter, CollapsibleHeaderSlot, type HeaderCenterMode } from './AppHeaderTransitions';
 import { useEngineActivityLevel, type EngineLoadLevel } from '../hooks/useEngineActivityLevel';
+import { useLayoutMode } from '../hooks/useLayoutMode';
 
 /** 상단 계기판 3칸 2px 픽셀 CPU/GPU 연산 LED. 유휴 시 타이머·리렌더 비용 0. */
 const HeaderActivityLed: React.FC = React.memo(() => {
@@ -212,6 +213,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   setMapVisible,
   isCameraActive = false,
 }) => {
+  const { isDesktop } = useLayoutMode();
   const styles = useStyles();
   const ink = useGlassInk(!!isCameraActive);
   const TEXT = ink.text;
@@ -295,7 +297,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       : centerMode === 'dataTime'
         ? `${learnHeaderActions?.isCustomPicked ? 'p' : 'n'}:${learnHeaderActions?.timeLabel ?? ''}`
         : null;
-  const showLayersBtn = !!(unifiedBar && isSkyTab && expertMode && skyHeaderActions?.openLayers);
+  const showLayersBtn = !!(!isDesktop && unifiedBar && isSkyTab && expertMode && skyHeaderActions?.openLayers);
   const showLearnRefresh = !!(unifiedBar && isLearnTab && learnHeaderActions?.onRefresh);
 
   const rowContent = (
