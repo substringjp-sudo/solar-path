@@ -7,6 +7,9 @@
       "hosting": {
         "beforeglow": [
           "bglow-pplan"
+        ],
+        "web-app": [
+          "forescape-web"
         ]
       }
     }
