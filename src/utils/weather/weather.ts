@@ -6,6 +6,7 @@
 import { findPresetTerrain } from '../terrain/presetTerrains';
 import { EARTH_RADIUS_KM, EARTH_RADIUS_EFFECTIVE_M, TERRAIN_CURVATURE_MODEL } from '../earth';
 import { BLEND_MODELS_PARAM, blendHourly } from './modelBlend';
+import { reconcileEnsembleCloudConflict } from './ensembleConflict';
 import { FLATBUFFERS_FORMAT_PARAM, parseOpenMeteoResponse } from './openMeteoFlatBuffers';
 import { CANARY_VARIABLE, ringCacheKey } from '../cache/cachePolicy';
 import { localDateString } from '../localDate';
@@ -1158,6 +1159,7 @@ export const fetchDayWeatherRing = async (
     });
 
     const obsH = queriedHourly.get('0:0')!;
+    reconcileEnsembleCloudConflict(obsH, queriedHourly);
     const blendSeries = (
       a: number[] | undefined,
       b: number[] | undefined,

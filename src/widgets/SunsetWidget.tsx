@@ -895,11 +895,98 @@ interface SunSchedule {
   sunsetStr: string;
   dawnStr: string;
   duskStr: string;
+  noonStr: string;
+  goldenStr: string;
   nextLabel: string;
+  nextShortLabel: string;
   sunriseTitle: string;
   sunsetTitle: string;
   dawnTitle: string;
   duskTitle: string;
+  noonTitle: string;
+  goldenTitle: string;
+}
+
+interface SkyMetrics {
+  stateLabel: string;
+  cloudStr: string;
+  cloudTitle: string;
+  layersStr: string | null;
+  layersTitle: string;
+  humidityStr: string | null;
+  humidityTitle: string;
+  visStr: string | null;
+  visTitle: string;
+  moonPctStr: string;
+  moonPhaseLabel: string;
+  moonTitle: string;
+  dirCloud: Array<{ label: string; pctStr: string }>;
+  dirTitle: string;
+}
+
+function getMoonPhaseLabel(phase: number, L: (ko: string, en: string, ja: string) => string): string {
+  if (phase < 0.06 || phase >= 0.94) return L('삭', 'New', '新月');
+  if (phase < 0.22) return L('초승달', 'Waxing', '三日月');
+  if (phase < 0.28) return L('상현달', '1st Qtr', '上弦');
+  if (phase < 0.44) return L('상현망간', 'Gibbous', '十三夜');
+  if (phase < 0.56) return L('보름달', 'Full', '満月');
+  if (phase < 0.72) return L('하현망간', 'Gibbous', '寝待月');
+  if (phase < 0.78) return L('하현달', '3rd Qtr', '下弦');
+  return L('그믐달', 'Waning', '有明月');
+}
+
+function computeSkyMetrics(now: Date, data: WidgetData): SkyMetrics {
+  const lang = detectWidgetLang();
+  const L = (ko: string, en: string, ja: string) => (lang === 'ko' ? ko : lang === 'ja' ? ja : en);
+  const c = data.sectors.center;
+  const cloud = Math.round(Math.max(0, Math.min(100, c.cloudPct)));
+
+  let stateLabel: string;
+  if (c.precipMm >= 0.15) {
+    stateLabel = L(`비 ${c.precipMm.toFixed(1)}mm`, `Rain ${c.precipMm.toFixed(1)}mm`, `雨 ${c.precipMm.toFixed(1)}mm`);
+  } else if (cloud >= 75) {
+    stateLabel = L('흐림', 'Overcast', '曇り');
+  } else if (cloud >= 45) {
+    stateLabel = L('구름 많음', 'Cloudy', '曇りがち');
+  } else if (cloud >= 15) {
+    stateLabel = L('구름 조금', 'Partly', '晴れ時々曇');
+  } else {
+    stateLabel = L('맑음', 'Clear', '快晴');
+  }
+
+  const hasLayers = c.lowPct != null || c.midPct != null || c.highPct != null;
+  const layersStr = hasLayers
+    ? `${Math.round(c.lowPct ?? 0)}/${Math.round(c.midPct ?? 0)}/${Math.round(c.highPct ?? 0)}`
+    : null;
+
+  const humidityStr = c.humidityPct != null ? `${Math.round(c.humidityPct)}%` : null;
+  const visStr = c.visibilityM != null && c.visibilityM > 0 ? `${Math.round(c.visibilityM / 1000)}km` : null;
+
+  const moon = SunCalc.getMoonIllumination(now);
+  const moonPctStr = `${Math.round(moon.fraction * 100)}%`;
+  const moonPhaseLabel = getMoonPhaseLabel(moon.phase, L);
+
+  return {
+    stateLabel,
+    cloudStr: `${cloud}%`,
+    cloudTitle: L('운량', 'Cloud', '雲量'),
+    layersStr,
+    layersTitle: L('저·중·상층', 'L/M/H', '低·中·上層'),
+    humidityStr,
+    humidityTitle: L('습도', 'RH', '湿度'),
+    visStr,
+    visTitle: L('시정', 'Vis', '視程'),
+    moonPctStr,
+    moonPhaseLabel,
+    moonTitle: L('달', 'Moon', '月'),
+    dirTitle: L('방위별 운량', 'Sky by Dir', '方位別雲量'),
+    dirCloud: [
+      { label: L('북', 'N', '北'), pctStr: `${Math.round(data.sectors.N.cloudPct)}%` },
+      { label: L('동', 'E', '東'), pctStr: `${Math.round(data.sectors.E.cloudPct)}%` },
+      { label: L('남', 'S', '南'), pctStr: `${Math.round(data.sectors.S.cloudPct)}%` },
+      { label: L('서', 'W', '西'), pctStr: `${Math.round(data.sectors.W.cloudPct)}%` },
+    ],
+  };
 }
 
 function computeSunSchedule(now: Date, lat: number, lon: number): SunSchedule {
@@ -931,6 +1018,7 @@ function computeSunSchedule(now: Date, lat: number, lon: number): SunSchedule {
   }
 
   let nextLabel = '';
+  let nextShortLabel = '';
   if (Number.isFinite(diffMs) && diffMs > 0) {
     const totalMin = Math.max(1, Math.round(diffMs / 60_000));
     const h = Math.floor(totalMin / 60);
@@ -939,24 +1027,34 @@ function computeSunSchedule(now: Date, lat: number, lon: number): SunSchedule {
       h > 0
         ? L(`${h}시간 ${m}분`, `${h}h ${m}m`, `${h}時間${m}分`)
         : L(`${m}분`, `${m}m`, `${m}分`);
+    const shortDur = h > 0 ? `${h}h ${m}m` : `${m}m`;
     nextLabel = targetIsSunrise
       ? L(`일출까지 ${dur}`, `Sunrise in ${dur}`, `日の出まで ${dur}`)
       : L(`일몰까지 ${dur}`, `Sunset in ${dur}`, `日の入りまで ${dur}`);
+    nextShortLabel = targetIsSunrise
+      ? L(`일출 ${shortDur}`, `Rise ${shortDur}`, `日出 ${shortDur}`)
+      : L(`일몰 ${shortDur}`, `Set ${shortDur}`, `日没 ${shortDur}`);
   }
 
   const showSunrise = passedSunset ? tomorrow.sunrise : today.sunrise;
   const showDawn = passedSunset ? tomorrow.dawn : today.dawn;
+  const goldenTime = passedSunset ? tomorrow.goldenHourEnd : today.goldenHour;
 
   return {
     sunriseStr: fmtHM(showSunrise),
     sunsetStr: fmtHM(today.sunset),
     dawnStr: fmtHM(showDawn),
     duskStr: fmtHM(today.dusk),
+    noonStr: fmtHM(today.solarNoon),
+    goldenStr: fmtHM(goldenTime),
     nextLabel,
+    nextShortLabel,
     sunriseTitle: passedSunset ? L('내일 일출', 'Next rise', '明日日の出') : L('일출', 'Sunrise', '日の出'),
     sunsetTitle: L('일몰', 'Sunset', '日の入り'),
     dawnTitle: L('여명', 'Dawn', '薄明'),
     duskTitle: L('박명', 'Dusk', '薄暮'),
+    noonTitle: L('남중', 'Noon', '南中'),
+    goldenTitle: L('골든', 'Golden', '黄金'),
   };
 }
 
@@ -1077,6 +1175,57 @@ function buildSkyBoardSvg(data: WidgetData, opts: SkyBoardOptions = {}) {
   return { svg, theme, now };
 }
 
+function MetricRow({
+  label,
+  value,
+  textMuted,
+  textPrimary,
+  labelSize = 10,
+  valueSize = 11,
+  bold = false,
+  marginBottom = 0,
+}: {
+  label: string;
+  value: string;
+  textMuted: `#${string}`;
+  textPrimary: `#${string}`;
+  labelSize?: number;
+  valueSize?: number;
+  bold?: boolean;
+  marginBottom?: number;
+}) {
+  return (
+    <FlexWidget
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        width: 'match_parent',
+        marginBottom,
+      }}
+    >
+      <TextWidget
+        text={label}
+        maxLines={1}
+        truncate="END"
+        allowFontScaling={false}
+        style={{ fontSize: labelSize, color: textMuted }}
+      />
+      <TextWidget
+        text={value}
+        maxLines={1}
+        truncate="END"
+        allowFontScaling={false}
+        style={{
+          fontSize: valueSize,
+          fontWeight: bold ? 'bold' : 'normal',
+          color: textPrimary,
+        }}
+      />
+    </FlexWidget>
+  );
+}
+
 export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: SunsetWidgetProps) {
   const safeData: WidgetData = data && data.sectors
     ? data
@@ -1128,12 +1277,13 @@ export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: Su
     );
   }
 
-  // 가로/세로 직사각형: 전천구 하늘 원 + 여분 공간에 일출·일몰 상세 시각 표시
+  // 가로/세로 직사각형: 전천구 하늘 원 + 비율별 최적화 정보 레이아웃
   const { svg, theme, now } = buildSkyBoardSvg(safeData, {
-    compact: isTiny,
+    compact: isTiny || (isTall && w < 120),
     transparentBg: true,
   });
   const sched = computeSunSchedule(now, safeData.lat, safeData.lon);
+  const sky = computeSkyMetrics(now, safeData);
   const panelBg = lerpHex(theme.bgStart, theme.bgEnd, 0.42) as `#${string}`;
   const borderCol = (theme.isDarkBg ? '#334155' : '#CBD5E1') as `#${string}`;
   const textPrimary = (theme.isDarkBg ? '#F8FAFC' : '#0F172A') as `#${string}`;
@@ -1142,8 +1292,117 @@ export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: Su
   const dividerCol = (theme.isDarkBg ? '#1E293B' : '#CBD5E1') as `#${string}`;
 
   if (isWide) {
-    const domeSize = Math.max(48, Math.min(h - 12, Math.floor(w * 0.48)));
-    const showTwilight = h >= 105;
+    const isExtraWide = w >= 265 && h >= 120;
+    const isCompactWide = !isExtraWide && (w < 210 || h < 115);
+
+    if (isExtraWide) {
+      // 4×2 등 와이드 대형: 왼쪽 돔 + 오른쪽 2열(일출·일몰 스케줄 | 하늘·기상 정보)
+      const domeSize = Math.max(56, Math.min(h - 14, Math.floor(w * 0.35)));
+      return (
+        <FlexWidget
+          style={{
+            height: 'match_parent',
+            width: 'match_parent',
+            flexDirection: 'row',
+            alignItems: 'center',
+            backgroundColor: panelBg,
+            borderColor: borderCol,
+            borderWidth: 1,
+            borderRadius: 0,
+            padding: 8,
+          }}
+          clickAction="OPEN_APP"
+        >
+          <SvgWidget
+            svg={svg}
+            style={{ width: domeSize, height: domeSize }}
+            clickAction="OPEN_APP"
+          />
+          <FlexWidget
+            style={{
+              flex: 1,
+              height: 'match_parent',
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingLeft: 10,
+            }}
+            clickAction="OPEN_APP"
+          >
+            {/* 1열: 태양 스케줄 */}
+            <FlexWidget
+              style={{
+                flex: 1,
+                flexDirection: 'column',
+                justifyContent: 'center',
+                paddingRight: 10,
+              }}
+            >
+              {!!sched.nextLabel && (
+                <TextWidget
+                  text={sched.nextLabel}
+                  maxLines={1}
+                  truncate="END"
+                  allowFontScaling={false}
+                  style={{ fontSize: 11, fontWeight: 'bold', color: accent, marginBottom: 6 }}
+                />
+              )}
+              <MetricRow label={sched.sunriseTitle} value={sched.sunriseStr} textMuted={textMuted} textPrimary={textPrimary} labelSize={11} valueSize={14} bold marginBottom={1} />
+              <MetricRow label={sched.dawnTitle} value={sched.dawnStr} textMuted={textMuted} textPrimary={textMuted} labelSize={10} valueSize={10} marginBottom={5} />
+              <FlexWidget style={{ width: 'match_parent', height: 1, backgroundColor: dividerCol, marginBottom: 5 }} />
+              <MetricRow label={sched.sunsetTitle} value={sched.sunsetStr} textMuted={textMuted} textPrimary={textPrimary} labelSize={11} valueSize={14} bold marginBottom={1} />
+              <MetricRow label={sched.duskTitle} value={sched.duskStr} textMuted={textMuted} textPrimary={textMuted} labelSize={10} valueSize={10} marginBottom={5} />
+              <MetricRow label={`${sched.noonTitle} · ${sched.goldenTitle}`} value={`${sched.noonStr} · ${sched.goldenStr}`} textMuted={textMuted} textPrimary={textMuted} labelSize={9} valueSize={9} />
+            </FlexWidget>
+
+            <FlexWidget style={{ width: 1, height: 'match_parent', backgroundColor: dividerCol, marginVertical: 10 }} />
+
+            {/* 2열: 하늘·기상·달 정보 */}
+            <FlexWidget
+              style={{
+                flex: 1,
+                flexDirection: 'column',
+                justifyContent: 'center',
+                paddingLeft: 10,
+                paddingRight: 2,
+              }}
+            >
+              <TextWidget
+                text={`${sky.stateLabel} · ${sky.cloudStr}`}
+                maxLines={1}
+                truncate="END"
+                allowFontScaling={false}
+                style={{ fontSize: 11, fontWeight: 'bold', color: textPrimary, marginBottom: 6 }}
+              />
+              {!!sky.layersStr && (
+                <MetricRow label={sky.layersTitle} value={sky.layersStr} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={11} marginBottom={4} />
+              )}
+              {!!sky.humidityStr && (
+                <MetricRow label={sky.humidityTitle} value={sky.humidityStr} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={11} marginBottom={4} />
+              )}
+              {!!sky.visStr && (
+                <MetricRow label={sky.visTitle} value={sky.visStr} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={11} marginBottom={4} />
+              )}
+              <FlexWidget style={{ width: 'match_parent', height: 1, backgroundColor: dividerCol, marginBottom: 5 }} />
+              <MetricRow label={sky.moonTitle} value={`${sky.moonPhaseLabel} ${sky.moonPctStr}`} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={10} marginBottom={4} />
+              <TextWidget
+                text={sky.dirCloud.map(d => `${d.label} ${d.pctStr}`).join('  ')}
+                maxLines={1}
+                truncate="END"
+                allowFontScaling={false}
+                style={{ fontSize: 9, color: textMuted }}
+              />
+            </FlexWidget>
+          </FlexWidget>
+        </FlexWidget>
+      );
+    }
+
+    // 2×1 콤팩트 와이드 / 3×2 미디엄 와이드
+    const domeSize = Math.max(48, Math.min(h - 12, Math.floor(w * (isCompactWide ? 0.44 : 0.47))));
+    const showTwilight = !isCompactWide && h >= 105;
+    const showSkyRow = !isCompactWide && h >= 135;
+    const statusLine = [sky.stateLabel, `${sky.cloudTitle} ${sky.cloudStr}`, sky.visStr].filter(Boolean).join(' · ');
+
     return (
       <FlexWidget
         style={{
@@ -1161,10 +1420,7 @@ export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: Su
       >
         <SvgWidget
           svg={svg}
-          style={{
-            width: domeSize,
-            height: domeSize,
-          }}
+          style={{ width: domeSize, height: domeSize }}
           clickAction="OPEN_APP"
         />
         <FlexWidget
@@ -1173,49 +1429,39 @@ export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: Su
             height: 'match_parent',
             flexDirection: 'column',
             justifyContent: 'center',
-            paddingLeft: 8,
+            paddingLeft: isCompactWide ? 6 : 8,
             paddingRight: 4,
           }}
           clickAction="OPEN_APP"
         >
-          {!!sched.nextLabel && (
+          {(isCompactWide ? !!sched.nextShortLabel : !!sched.nextLabel) && (
             <TextWidget
-              text={sched.nextLabel}
+              text={isCompactWide ? sched.nextShortLabel : sched.nextLabel}
+              maxLines={1}
+              truncate="END"
+              allowFontScaling={false}
               style={{
                 fontSize: showTwilight ? 11 : 10,
                 fontWeight: 'bold',
                 color: accent,
-                marginBottom: showTwilight ? 6 : 3,
+                marginBottom: showTwilight ? 5 : 4,
               }}
             />
           )}
 
           {/* 일출 시각 */}
-          <FlexWidget
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              width: 'match_parent',
-              marginBottom: showTwilight ? 2 : 3,
-            }}
-          >
-            <TextWidget text={sched.sunriseTitle} style={{ fontSize: 11, color: textMuted }} />
-            <TextWidget text={sched.sunriseStr} style={{ fontSize: 14, fontWeight: 'bold', color: textPrimary }} />
-          </FlexWidget>
+          <MetricRow
+            label={sched.sunriseTitle}
+            value={sched.sunriseStr}
+            textMuted={textMuted}
+            textPrimary={textPrimary}
+            labelSize={isCompactWide ? 10 : 11}
+            valueSize={isCompactWide ? 13 : 14}
+            bold
+            marginBottom={showTwilight ? 1 : 3}
+          />
           {showTwilight && (
-            <FlexWidget
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                width: 'match_parent',
-                marginBottom: 5,
-              }}
-            >
-              <TextWidget text={sched.dawnTitle} style={{ fontSize: 10, color: textMuted }} />
-              <TextWidget text={sched.dawnStr} style={{ fontSize: 10, color: textMuted }} />
-            </FlexWidget>
+            <MetricRow label={sched.dawnTitle} value={sched.dawnStr} textMuted={textMuted} textPrimary={textMuted} labelSize={10} valueSize={10} marginBottom={4} />
           )}
 
           <FlexWidget
@@ -1223,34 +1469,35 @@ export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: Su
               width: 'match_parent',
               height: 1,
               backgroundColor: dividerCol,
-              marginBottom: showTwilight ? 5 : 3,
+              marginBottom: showTwilight ? 4 : 3,
             }}
           />
 
           {/* 일몰 시각 */}
-          <FlexWidget
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              width: 'match_parent',
-              marginBottom: showTwilight ? 2 : 0,
-            }}
-          >
-            <TextWidget text={sched.sunsetTitle} style={{ fontSize: 11, color: textMuted }} />
-            <TextWidget text={sched.sunsetStr} style={{ fontSize: 14, fontWeight: 'bold', color: textPrimary }} />
-          </FlexWidget>
+          <MetricRow
+            label={sched.sunsetTitle}
+            value={sched.sunsetStr}
+            textMuted={textMuted}
+            textPrimary={textPrimary}
+            labelSize={isCompactWide ? 10 : 11}
+            valueSize={isCompactWide ? 13 : 14}
+            bold
+            marginBottom={showTwilight ? 1 : 0}
+          />
           {showTwilight && (
-            <FlexWidget
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                width: 'match_parent',
-              }}
-            >
-              <TextWidget text={sched.duskTitle} style={{ fontSize: 10, color: textMuted }} />
-              <TextWidget text={sched.duskStr} style={{ fontSize: 10, color: textMuted }} />
+            <MetricRow label={sched.duskTitle} value={sched.duskStr} textMuted={textMuted} textPrimary={textMuted} labelSize={10} valueSize={10} />
+          )}
+
+          {showSkyRow && (
+            <FlexWidget style={{ flexDirection: 'column', width: 'match_parent', marginTop: 6 }}>
+              <FlexWidget style={{ width: 'match_parent', height: 1, backgroundColor: dividerCol, marginBottom: 4 }} />
+              <TextWidget
+                text={statusLine}
+                maxLines={1}
+                truncate="END"
+                allowFontScaling={false}
+                style={{ fontSize: 10, color: textMuted }}
+              />
             </FlexWidget>
           )}
         </FlexWidget>
@@ -1259,8 +1506,81 @@ export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: Su
   }
 
   // 세로 직사각형 (isTall)
-  const domeSize = Math.max(56, Math.min(w - 12, Math.floor(h * 0.56)));
+  const isNarrowTall = w < 120;
+
+  // 1×2 좁은 세로형: 좌우 2열 대신 수직 스택으로 배치해 글자 잘림 원천 차단
+  if (isNarrowTall) {
+    const domeSize = Math.max(46, Math.min(w - 10, Math.floor(h * 0.44)));
+    const showCloud = h >= 205;
+    return (
+      <FlexWidget
+        style={{
+          height: 'match_parent',
+          width: 'match_parent',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          backgroundColor: panelBg,
+          borderColor: borderCol,
+          borderWidth: 1,
+          borderRadius: 0,
+          padding: 5,
+        }}
+        clickAction="OPEN_APP"
+      >
+        <SvgWidget
+          svg={svg}
+          style={{ width: domeSize, height: domeSize }}
+          clickAction="OPEN_APP"
+        />
+        <FlexWidget
+          style={{
+            flex: 1,
+            width: 'match_parent',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            alignItems: 'center',
+            paddingHorizontal: 2,
+          }}
+          clickAction="OPEN_APP"
+        >
+          {!!sched.nextShortLabel && (
+            <TextWidget
+              text={sched.nextShortLabel}
+              maxLines={1}
+              truncate="END"
+              allowFontScaling={false}
+              style={{ fontSize: 9, fontWeight: 'bold', color: accent, marginBottom: 4 }}
+            />
+          )}
+          <FlexWidget style={{ width: 'match_parent', height: 1, backgroundColor: dividerCol, marginBottom: 4 }} />
+          <TextWidget text={sched.sunriseTitle} maxLines={1} allowFontScaling={false} style={{ fontSize: 9, color: textMuted }} />
+          <TextWidget text={sched.sunriseStr} maxLines={1} allowFontScaling={false} style={{ fontSize: 13, fontWeight: 'bold', color: textPrimary, marginBottom: 3 }} />
+          <TextWidget text={sched.sunsetTitle} maxLines={1} allowFontScaling={false} style={{ fontSize: 9, color: textMuted }} />
+          <TextWidget text={sched.sunsetStr} maxLines={1} allowFontScaling={false} style={{ fontSize: 13, fontWeight: 'bold', color: textPrimary }} />
+          {showCloud && (
+            <FlexWidget style={{ flexDirection: 'column', alignItems: 'center', width: 'match_parent', marginTop: 4 }}>
+              <FlexWidget style={{ width: 'match_parent', height: 1, backgroundColor: dividerCol, marginBottom: 3 }} />
+              <TextWidget
+                text={`${sky.cloudTitle} ${sky.cloudStr}`}
+                maxLines={1}
+                truncate="END"
+                allowFontScaling={false}
+                style={{ fontSize: 9, color: textMuted }}
+              />
+            </FlexWidget>
+          )}
+        </FlexWidget>
+      </FlexWidget>
+    );
+  }
+
+  // 2×3 미디엄 세로 / 2×4 대형 세로: 남는 수직 공간에 기상·남중·방위별 운량 정보를 자연스럽게 배치
+  const isExtraTall = h >= 310;
+  const showDetails = h >= 245;
+  const domeSize = Math.max(56, Math.min(w - 14, Math.floor(h * (isExtraTall ? 0.36 : 0.44))));
   const showTwilight = h >= 210;
+
   return (
     <FlexWidget
       style={{
@@ -1272,16 +1592,13 @@ export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: Su
         borderColor: borderCol,
         borderWidth: 1,
         borderRadius: 0,
-        padding: 6,
+        padding: 8,
       }}
       clickAction="OPEN_APP"
     >
       <SvgWidget
         svg={svg}
-        style={{
-          width: domeSize,
-          height: domeSize,
-        }}
+        style={{ width: domeSize, height: domeSize }}
         clickAction="OPEN_APP"
       />
       <FlexWidget
@@ -1289,48 +1606,79 @@ export function SunsetWidget({ data, widgetWidth = 160, widgetHeight = 160 }: Su
           flex: 1,
           width: 'match_parent',
           flexDirection: 'column',
-          justifyContent: 'center',
+          justifyContent: showDetails ? 'space-between' : 'center',
           alignItems: 'center',
-          paddingTop: 4,
-          paddingHorizontal: 4,
+          paddingTop: 6,
+          paddingHorizontal: 2,
         }}
         clickAction="OPEN_APP"
       >
-        {!!sched.nextLabel && (
-          <TextWidget
-            text={sched.nextLabel}
+        <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', alignItems: 'center' }}>
+          {!!sched.nextLabel && (
+            <TextWidget
+              text={sched.nextLabel}
+              maxLines={1}
+              truncate="END"
+              allowFontScaling={false}
+              style={{ fontSize: 11, fontWeight: 'bold', color: accent, marginBottom: 6 }}
+            />
+          )}
+          <FlexWidget
             style={{
-              fontSize: 10,
-              fontWeight: 'bold',
-              color: accent,
-              marginBottom: 5,
+              flexDirection: 'row',
+              width: 'match_parent',
+              justifyContent: 'space-between',
+              alignItems: 'center',
             }}
-          />
-        )}
-        <FlexWidget
-          style={{
-            flexDirection: 'row',
-            width: 'match_parent',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <FlexWidget style={{ flexDirection: 'column', alignItems: 'center', flex: 1 }}>
-            <TextWidget text={sched.sunriseTitle} style={{ fontSize: 10, color: textMuted }} />
-            <TextWidget text={sched.sunriseStr} style={{ fontSize: 13, fontWeight: 'bold', color: textPrimary }} />
-            {showTwilight && (
-              <TextWidget text={`${sched.dawnTitle} ${sched.dawnStr}`} style={{ fontSize: 9, color: textMuted }} />
-            )}
-          </FlexWidget>
-          <FlexWidget style={{ width: 1, height: 26, backgroundColor: dividerCol }} />
-          <FlexWidget style={{ flexDirection: 'column', alignItems: 'center', flex: 1 }}>
-            <TextWidget text={sched.sunsetTitle} style={{ fontSize: 10, color: textMuted }} />
-            <TextWidget text={sched.sunsetStr} style={{ fontSize: 13, fontWeight: 'bold', color: textPrimary }} />
-            {showTwilight && (
-              <TextWidget text={`${sched.duskTitle} ${sched.duskStr}`} style={{ fontSize: 9, color: textMuted }} />
-            )}
+          >
+            <FlexWidget style={{ flexDirection: 'column', alignItems: 'center', flex: 1 }}>
+              <TextWidget text={sched.sunriseTitle} maxLines={1} allowFontScaling={false} style={{ fontSize: 10, color: textMuted }} />
+              <TextWidget text={sched.sunriseStr} maxLines={1} allowFontScaling={false} style={{ fontSize: 14, fontWeight: 'bold', color: textPrimary }} />
+              {showTwilight && (
+                <TextWidget text={`${sched.dawnTitle} ${sched.dawnStr}`} maxLines={1} truncate="END" allowFontScaling={false} style={{ fontSize: 9, color: textMuted }} />
+              )}
+            </FlexWidget>
+            <FlexWidget style={{ width: 1, height: showTwilight ? 30 : 22, backgroundColor: dividerCol }} />
+            <FlexWidget style={{ flexDirection: 'column', alignItems: 'center', flex: 1 }}>
+              <TextWidget text={sched.sunsetTitle} maxLines={1} allowFontScaling={false} style={{ fontSize: 10, color: textMuted }} />
+              <TextWidget text={sched.sunsetStr} maxLines={1} allowFontScaling={false} style={{ fontSize: 14, fontWeight: 'bold', color: textPrimary }} />
+              {showTwilight && (
+                <TextWidget text={`${sched.duskTitle} ${sched.duskStr}`} maxLines={1} truncate="END" allowFontScaling={false} style={{ fontSize: 9, color: textMuted }} />
+              )}
+            </FlexWidget>
           </FlexWidget>
         </FlexWidget>
+
+        {showDetails && (
+          <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', paddingHorizontal: 4 }}>
+            <FlexWidget style={{ width: 'match_parent', height: 1, backgroundColor: dividerCol, marginBottom: 6 }} />
+            <MetricRow label={sched.noonTitle} value={sched.noonStr} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={11} marginBottom={3} />
+            <MetricRow label={sky.stateLabel} value={`${sky.cloudTitle} ${sky.cloudStr}`} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={11} marginBottom={sky.humidityStr ? 3 : 0} />
+            {!!sky.humidityStr && (
+              <MetricRow label={sky.humidityTitle} value={sky.humidityStr} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={11} />
+            )}
+          </FlexWidget>
+        )}
+
+        {isExtraTall && (
+          <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', paddingHorizontal: 4 }}>
+            <FlexWidget style={{ width: 'match_parent', height: 1, backgroundColor: dividerCol, marginBottom: 6 }} />
+            <TextWidget text={sky.dirTitle} maxLines={1} allowFontScaling={false} style={{ fontSize: 9, color: textMuted, marginBottom: 3 }} />
+            <FlexWidget style={{ flexDirection: 'row', width: 'match_parent', justifyContent: 'space-between', marginBottom: 3 }}>
+              <TextWidget text={`${sky.dirCloud[0].label} ${sky.dirCloud[0].pctStr}`} maxLines={1} allowFontScaling={false} style={{ fontSize: 10, color: textPrimary }} />
+              <TextWidget text={`${sky.dirCloud[1].label} ${sky.dirCloud[1].pctStr}`} maxLines={1} allowFontScaling={false} style={{ fontSize: 10, color: textPrimary }} />
+            </FlexWidget>
+            <FlexWidget style={{ flexDirection: 'row', width: 'match_parent', justifyContent: 'space-between', marginBottom: 6 }}>
+              <TextWidget text={`${sky.dirCloud[2].label} ${sky.dirCloud[2].pctStr}`} maxLines={1} allowFontScaling={false} style={{ fontSize: 10, color: textPrimary }} />
+              <TextWidget text={`${sky.dirCloud[3].label} ${sky.dirCloud[3].pctStr}`} maxLines={1} allowFontScaling={false} style={{ fontSize: 10, color: textPrimary }} />
+            </FlexWidget>
+            <FlexWidget style={{ width: 'match_parent', height: 1, backgroundColor: dividerCol, marginBottom: 5 }} />
+            {!!sky.visStr && (
+              <MetricRow label={sky.visTitle} value={sky.visStr} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={10} marginBottom={3} />
+            )}
+            <MetricRow label={sky.moonTitle} value={`${sky.moonPhaseLabel} ${sky.moonPctStr}`} textMuted={textMuted} textPrimary={textPrimary} labelSize={10} valueSize={10} />
+          </FlexWidget>
+        )}
       </FlexWidget>
     </FlexWidget>
   );
