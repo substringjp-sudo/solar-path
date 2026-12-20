@@ -854,21 +854,19 @@ export async function flattenDemPatchUnderBuildingsAsync(
 
   setTimeout(() => {
     void (async () => {
-      try {
-        const packed = new Uint8Array(20 + out.byteLength);
-        const headerBuf = new ArrayBuffer(20);
-        const u32 = new Uint32Array(headerBuf);
-        const f32 = new Float32Array(headerBuf);
-        u32[0] = DEM_FLAT_MAGIC;
-        u32[1] = stats.touched;
-        f32[2] = stats.meanDropM;
-        f32[3] = stats.maxDropM;
-        f32[4] = stats.maxRaiseM;
-        packed.set(new Uint8Array(headerBuf), 0);
-        packed.set(out, 20);
-        const gz = (await nativeGzipAsync(packed)) ?? gzipSync(packed, { level: 1 });
-        writeAuxBinaryCache(cacheKey, gz);
-      } catch { /* ignore disk save failure */ }
+      if (saveTiles.length === 0) {
+        try {
+          const packed = new Uint8Array(20 + out.byteLength);
+          const headerBuf = new ArrayBuffer(20);
+          const u32 = new Uint32Array(headerBuf);
+          const f32 = new Float32Array(headerBuf);
+          u32[0] = DEM_FLAT_MAGIC; u32[1] = stats.touched;
+          f32[2] = stats.meanDropM; f32[3] = stats.maxDropM; f32[4] = stats.maxRaiseM;
+          packed.set(new Uint8Array(headerBuf), 0); packed.set(out, 20);
+          const gz = (await nativeGzipAsync(packed)) ?? gzipSync(packed, { level: 1 });
+          writeAuxBinaryCache(cacheKey, gz);
+        } catch { /* ignore disk save failure */ }
+      }
       for (const tile of saveTiles) {
         try {
           const tbk = encodeTbk1TileFromRgba(out, n, tile.dx, tile.dy, patch.zoom, tile.tx, tile.ty);

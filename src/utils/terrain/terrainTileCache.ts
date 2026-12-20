@@ -17,12 +17,13 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { nativeGunzipAsync, nativeGzipAsync } from '../../../modules/native-bake';
 
 export const TBK1_TILE_PX = 256;
-export const TBK1_MAGIC = 0x314b4254; // 'TBK1' little-endian
+export const TBK1_MAGIC = 0x314b4254; // 'TBK1' little-endian (legacy)
+export const TBK2_MAGIC = 0x324b4254; // 'TBK2' little-endian (row delta + hi/lo byte-plane split)
 export const TBK1_HEADER_BYTES = 24;
 export const TBK1_NODATA_U16 = 0xffff;
 export const TBK1_MAX_QUANT = 0xfffe;
 export const TBK1_RAW_BYTES = TBK1_HEADER_BYTES + TBK1_TILE_PX * TBK1_TILE_PX * 2;
-const TBK1_MIN_STEP_M = 1 / 256;
+const TBK1_MIN_STEP_M = 0.1;
 
 const TBK1_MEM_MAX = 32;
 const tbkMemCache = new Map<string, Uint8Array>();
@@ -88,26 +89,30 @@ export function encodeTbk1TileFromRgba(
 
   const out = new Uint8Array(TBK1_RAW_BYTES);
   const dv = new DataView(out.buffer, out.byteOffset, TBK1_RAW_BYTES);
-  dv.setUint32(0, TBK1_MAGIC, true);
+  dv.setUint32(0, TBK2_MAGIC, true);
   dv.setInt32(4, z, true);
   dv.setInt32(8, tx, true);
   dv.setInt32(12, ty, true);
   dv.setFloat32(16, minH, true);
   dv.setFloat32(20, stepM, true);
 
-  let bytePos = TBK1_HEADER_BYTES;
-  for (let i = 0; i < TBK1_TILE_PX * TBK1_TILE_PX; i++) {
-    const h = elev[i];
-    let q: number;
-    if (Number.isNaN(h)) {
-      q = TBK1_NODATA_U16;
-    } else {
-      const raw = Math.round((h - minH) * invStep);
-      q = raw < 0 ? 0 : raw > TBK1_MAX_QUANT ? TBK1_MAX_QUANT : raw;
+  const pxCount = TBK1_TILE_PX * TBK1_TILE_PX;
+  const hiBase = TBK1_HEADER_BYTES;
+  const loBase = TBK1_HEADER_BYTES + pxCount;
+  for (let row = 0; row < TBK1_TILE_PX; row++) {
+    let prev = 0;
+    const rowBase = row * TBK1_TILE_PX;
+    for (let col = 0; col < TBK1_TILE_PX; col++) {
+      const idx = rowBase + col;
+      const h = elev[idx];
+      const q = Number.isNaN(h)
+        ? TBK1_NODATA_U16
+        : Math.max(0, Math.min(TBK1_MAX_QUANT, Math.round((h - minH) * invStep)));
+      const delta = (q - prev) & 0xffff;
+      prev = q;
+      out[hiBase + idx] = (delta >>> 8) & 0xff;
+      out[loBase + idx] = delta & 0xff;
     }
-    out[bytePos] = q & 0xff;
-    out[bytePos + 1] = (q >>> 8) & 0xff;
-    bytePos += 2;
   }
   return out;
 }
@@ -129,17 +134,31 @@ export function decodeTbk1TileIntoRgba(
     return false;
   }
   const dv = new DataView(tbkBytes.buffer, tbkBytes.byteOffset, TBK1_HEADER_BYTES);
-  if (dv.getUint32(0, true) !== TBK1_MAGIC) return false;
+  const magic = dv.getUint32(0, true);
+  if (magic !== TBK1_MAGIC && magic !== TBK2_MAGIC) return false;
   const minH = dv.getFloat32(16, true);
   const stepM = dv.getFloat32(20, true);
   if (!Number.isFinite(minH) || !Number.isFinite(stepM) || stepM <= 0) return false;
 
+  const isDelta = magic === TBK2_MAGIC;
+  const hiBase = TBK1_HEADER_BYTES;
+  const loBase = TBK1_HEADER_BYTES + TBK1_TILE_PX * TBK1_TILE_PX;
   let bytePos = TBK1_HEADER_BYTES;
   for (let row = 0; row < TBK1_TILE_PX; row++) {
     const dstRow = (yOff + row) * patchSize + xOff;
+    const rowBase = row * TBK1_TILE_PX;
+    let prev = 0;
     for (let col = 0; col < TBK1_TILE_PX; col++) {
-      const q = tbkBytes[bytePos] | (tbkBytes[bytePos + 1] << 8);
-      bytePos += 2;
+      let q: number;
+      if (isDelta) {
+        const idx = rowBase + col;
+        const delta = (tbkBytes[hiBase + idx] << 8) | tbkBytes[loBase + idx];
+        q = (prev + delta) & 0xffff;
+        prev = q;
+      } else {
+        q = tbkBytes[bytePos] | (tbkBytes[bytePos + 1] << 8);
+        bytePos += 2;
+      }
       const o = (dstRow + col) * 4;
       if (q === TBK1_NODATA_U16) {
         dstRgba[o] = 0;
@@ -208,7 +227,8 @@ export async function readBakedTerrainTile(z: number, tx: number, ty: number): P
     const raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);
     if (raw.byteLength !== TBK1_RAW_BYTES) return null;
     const dv = new DataView(raw.buffer, raw.byteOffset, TBK1_HEADER_BYTES);
-    if (dv.getUint32(0, true) !== TBK1_MAGIC) return null;
+    const magic = dv.getUint32(0, true);
+    if (magic !== TBK1_MAGIC && magic !== TBK2_MAGIC) return null;
     const copy = new Uint8Array(TBK1_RAW_BYTES);
     copy.set(raw);
     putMem(key, copy);
@@ -229,7 +249,7 @@ export async function writeBakedTerrainTile(
   const key = makeTbk1CacheKey(z, tx, ty);
   putMem(key, tbkBytes);
   try {
-    const gz = (await nativeGzipAsync(tbkBytes)) ?? gzipSync(tbkBytes, { level: 1 });
+    const gz = (await nativeGzipAsync(tbkBytes)) ?? gzipSync(tbkBytes, { level: 6 });
     await writeAuxBinaryCache(key, gz);
   } catch {
     // ignore disk save failure
