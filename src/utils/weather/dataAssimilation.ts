@@ -25,7 +25,7 @@ import {
   tauFromCover,
 } from './satelliteBias';
 import { sunPosition } from '../astronomy/solarPosition';
-import { nativeAssimilateMacroRingSync } from '../../../modules/native-bake';
+import { nativeAssimilateMacroRingSync } from '../../../modules/native-bake'; import { appendClearSkyVetoTerms, applyClearDeadZone } from './clearSkyVeto';
 
 const LOW_TOP_M = 2000;
 const MID_TOP_M = 6500;
@@ -542,25 +542,17 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
     if (stationContributed) metarUsed++;
   }
 
-  // 전 지구 주간 위성 일사 관측 추가(비공항 지역에서도 동작)
+  // 전 지구 주간 위성 일사 + 위성 DNI/SKC 쾌청 확정 항 추가
   const sat = buildSatelliteTerms(obs, sceneMs, lat, lon, sunAltDeg);
   if (sat.low) lowTerms.push(sat.low); if (sat.mid) midTerms.push(sat.mid); if (sat.high) highTerms.push(sat.high);
   const ir = args.extraTerms; if (ir) { lowTerms.push(...ir.low); midTerms.push(...ir.mid); highTerms.push(...ir.high); }
-
-  const bgSigLow = dynamicBgSigma(obs.spreadLow);
-  const bgSigMid = dynamicBgSigma(obs.spreadMid);
-  const bgSigHigh = dynamicBgSigma(obs.spreadHigh);
-
-  const resLow = solveHuberVariational(obs.low ?? 0, bgSigLow, lowTerms);
-  const resMid = solveHuberVariational(obs.mid ?? 0, bgSigMid, midTerms);
-  const resHigh = solveHuberVariational(obs.high ?? 0, bgSigHigh, highTerms);
-
-  const out: CloudData = {
-    ...obs,
-    low: Math.round(resLow.pct * 10) / 10,
-    mid: Math.round(resMid.pct * 10) / 10,
-    high: Math.round(resHigh.pct * 10) / 10,
-  };
+  const veto = appendClearSkyVetoTerms({ obs, sceneMs, lat, lon, sunAltDeg, stations, extraTerms: ir, lowTerms, midTerms, highTerms, pctToLogit, sigmaPctToLogit });
+  const resLow = solveHuberVariational(obs.low ?? 0, dynamicBgSigma(obs.spreadLow), lowTerms);
+  const resMid = solveHuberVariational(obs.mid ?? 0, dynamicBgSigma(obs.spreadMid), midTerms);
+  const resHigh = solveHuberVariational(obs.high ?? 0, dynamicBgSigma(obs.spreadHigh), highTerms);
+  const out: CloudData = { ...obs, low: Math.round(resLow.pct * 10) / 10, mid: Math.round(resMid.pct * 10) / 10, high: Math.round(resHigh.pct * 10) / 10 };
+  const hasObsCloud = stations.some(m => m.layers.length > 0 && Math.abs(sceneMs - m.timeMs) <= 3 * 3600_000 && m.distanceKm <= 60);
+  applyClearDeadZone(out, hasObsCloud, veto.dniClearUsed || veto.metarHighClear || clearBelowMin != null);
 
   // 총운량 일관성 보정: 층별 동화로 기둥 운량이 변했다면 total 도 같은 비율 변화로 정합
   if (obs.total != null && Number.isFinite(obs.total)) {
@@ -617,7 +609,7 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
 
   const activeSources: string[] = [];
   if (metarUsed > 0) activeSources.push(`METAR(${metarUsed})`);
-  if (sat.active) activeSources.push('SAT'); if (ir && ir.low.length + ir.mid.length + ir.high.length) activeSources.push('IR');
+  if (sat.active || veto.dniClearUsed) activeSources.push('SAT'); if (ir && ir.low.length + ir.mid.length + ir.high.length) activeSources.push('IR');
 
   const midProtectedFrac = midProtectedW > 0 ? Math.round((midProtectedSum / midProtectedW) * 100) / 100 : 0;
   const assimilated = resLow.gain > 0.02 || resMid.gain > 0.02 || resHigh.gain > 0.02;

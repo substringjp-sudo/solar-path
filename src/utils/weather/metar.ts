@@ -28,6 +28,8 @@ export interface MetarObs {
   layers: MetarLayer[];
   /** CAVOK·CLR·SKC·NSC·NCD — 구름 없음 표시(아래 clearBelowM 까지) */
   clearBelowM: number | null;
+  /** 유인 관측 SKC(AUTO 없음): 전 고도 쾌청으로 간주 */
+  fullSkyClear?: boolean;
   wx: string | null;
   tempC?: number; dewC?: number;
   /** 관측소 고도(m, 해발) — 지상 기온을 관측점 높이로 옮길 때 */
@@ -74,11 +76,15 @@ export function parseMetarItem(it: any, lat: number, lon: number): MetarObs | nu
     else if (cov === 'CLR' || cov === 'SKC' || cov === 'NSC' || cov === 'NCD') clearBelowM = Math.max(clearBelowM ?? 0, 3660);
   }
   const raw = typeof it.rawOb === 'string' ? it.rawOb : '';
+  const hasSkc = /\bSKC\b/.test(raw) || (Array.isArray(it.clouds) && it.clouds.some((c: any) => String(c?.cover ?? '').toUpperCase() === 'SKC'));
+  const isManualSkc = !layers.length && hasSkc && !/\bAUTO\b/.test(raw);
+  if (isManualSkc) clearBelowM = 15000;
   if (!layers.length && clearBelowM == null && /\bCAVOK\b/.test(raw)) clearBelowM = 1524;
   if (!layers.length && clearBelowM == null && /\b(CLR|SKC|NSC|NCD)\b/.test(raw)) clearBelowM = 3660;
   if (!layers.length && clearBelowM == null) return null;   // 구름 정보가 없는 보고는 쓰지 않음
   return {
     icao: it.icaoId, lat: it.lat, lon: it.lon, distanceKm: haversineKm(lat, lon, it.lat, it.lon), timeMs, raw, layers, clearBelowM,
+    ...(isManualSkc ? { fullSkyClear: true } : {}),
     wx: typeof it.wxString === 'string' && it.wxString ? it.wxString : null,
     tempC: typeof it.temp === 'number' ? it.temp : undefined, dewC: typeof it.dewp === 'number' ? it.dewp : undefined, elevM: typeof it.elev === 'number' ? it.elev : undefined,
     ...metarVisibility(it, raw),

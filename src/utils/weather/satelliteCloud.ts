@@ -138,8 +138,12 @@ export interface SatContext {
 /** 관측점 예보(2 m 기온·기압면 기온 단면)로 판정 문맥을 만듭니다. 단면이 없으면 표준 대기(6.5 K/km). */
 export function satContext(g: SatCloudGrid, obs: CloudData, groundM: number): SatContext | null {
   const p95 = warmQuantile(g, 0.95, 250);
+  const pLocal = warmQuantile(g, 0.85, 60);
+  const refWarm = Number.isFinite(pLocal) && Number.isFinite(p95)
+    ? Math.min(p95, pLocal + 1.5)
+    : Number.isFinite(p95) ? p95 : pLocal;
   const t2 = obs.t2mC;
-  const tClearC = t2 != null && Number.isFinite(t2) ? (Number.isFinite(p95) ? clamp(p95, t2 - 8, t2 + 3) : t2) : p95;
+  const tClearC = t2 != null && Number.isFinite(t2) ? (Number.isFinite(refWarm) ? clamp(refWarm, t2 - 8, t2 + 3) : t2) : refWarm;
   if (!Number.isFinite(tClearC)) return null;
   const hs = obs.profileHeightM, ts = obs.profileTempC;
   const profile: { hAgl: number; tC: number }[] = [];
@@ -181,7 +185,8 @@ export function satFootprint(g: SatCloudGrid, ctx: SatContext, xKm: number, yKm:
     if (i < 0 || j < 0 || i >= g.n || j >= g.n) continue;
     const t = g.tbb[j * g.n + i]; if (!Number.isFinite(t)) continue;
     m++;
-    const p = smoothstep(3, 8, ctx.tClearC - t);
+    // 차가운 바다·산능선(맑은 땅보다 3~4°C 낮음)을 저층 구름으로 오인하지 않도록 대비 문턱 완화
+    const p = smoothstep(4.5, 9.5, ctx.tClearC - t);
     if (p <= 0) continue;
     const h = cloudTopAglM(t, ctx);
     if (h < LOW_TOP_M) low += p; else if (h < MID_TOP_M) mid += p; else high += p;

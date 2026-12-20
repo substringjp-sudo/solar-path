@@ -130,7 +130,7 @@ export function reconcileEnsembleCloudConflict(
 
     for (const b of bands) {
       const sp = b.spread?.[i];
-      if (sp == null || !Number.isFinite(sp) || sp < SPREAD_START_PCT) continue;
+      if (sp == null || !Number.isFinite(sp) || sp < 4) continue;
       // 강수 중에는 저층 운량을 깎지 않습니다.
       if (b.key === 'low' && precip >= 0.15) continue;
 
@@ -138,18 +138,31 @@ export function reconcileEnsembleCloudConflict(
       const loModel = clamp(mean - sp, 0, 100);
       const hiModel = clamp(mean + sp, 0, 100);
       const span = hiModel - loModel;
-      if (span < 30) continue;
+      const isAsymClear = loModel <= 3 && hiModel >= 10;
+      const isFullConflict = sp >= SPREAD_START_PCT && span >= 30;
+      if (!isFullConflict && !isAsymClear) continue;
 
       const physPct = physicalBandSupportPct(obs, b.key, i);
       if (physPct == null) continue;
 
-      const conflictW = smoothstep(SPREAD_START_PCT, SPREAD_FULL_PCT, sp);
-      if (conflictW <= 0.01) continue;
-
-      const uRaw = clamp((physPct - loModel) / span, 0, 1);
-      const uTarget = smoothstep(0.15, 0.85, uRaw);
-      const targetPct = loModel + span * uTarget;
-      const resolved = Math.round(clamp(mean * (1 - conflictW) + targetPct * conflictW, 0, 100) * 10) / 10;
+      let resolved = mean;
+      let propWeight = 0;
+      if (isFullConflict) {
+        const conflictW = smoothstep(SPREAD_START_PCT, SPREAD_FULL_PCT, sp);
+        if (conflictW <= 0.01) continue;
+        const uRaw = clamp((physPct - loModel) / Math.max(1e-6, span), 0, 1);
+        const targetPct = loModel + span * smoothstep(0.15, 0.85, uRaw);
+        resolved = Math.round(clamp(mean * (1 - conflictW) + targetPct * conflictW, 0, 100) * 10) / 10;
+        propWeight = conflictW;
+      } else if (isAsymClear && physPct <= 14) {
+        // 한 모델이 쾌청(<=3%)이고 연직 습도/운량도 건조하면 유령 구름 평균을 0% 쪽으로 수렴시킵니다.
+        const zeroW = 1 - smoothstep(4, 14, physPct);
+        const next = mean * (1 - zeroW * 0.9);
+        resolved = next < 3 ? 0 : Math.round(clamp(next, 0, 100) * 10) / 10;
+        propWeight = zeroW;
+      } else {
+        continue;
+      }
 
       if (Math.abs(resolved - mean) >= 0.5) {
         b.arr[i] = resolved;
@@ -161,7 +174,7 @@ export function reconcileEnsembleCloudConflict(
             weightByBand[b.key] = new Array<number>(n).fill(0);
           }
           ratioByBand[b.key]![i] = clamp(resolved / mean, 0, 2);
-          weightByBand[b.key]![i] = conflictW;
+          weightByBand[b.key]![i] = propWeight;
         }
       }
     }
