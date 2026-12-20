@@ -28,24 +28,35 @@ cat > "$OUT_DIR/index.html" <<HTML
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
   <title>ForeScape — 3D Sky &amp; Sunset Simulator</title>
   <link rel="icon" href="/favicon.ico" />
-  <style>
-    html, body, #root {
+  <style id="expo-reset">
+    html, body {
+      height: 100%;
       margin: 0;
       padding: 0;
-      width: 100%;
-      height: 100%;
       overflow: hidden;
       background: #070A12;
       color: #F8FAFC;
     }
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+    #root {
+      display: flex;
+      flex: 1;
+      height: 100%;
+      width: 100%;
+    }
   </style>
 </head>
 <body>
+  <noscript>You need to enable JavaScript to run this app.</noscript>
   <div id="root"></div>
-  <script type="module" src="/_expo/static/js/web/$BUNDLE_JS"></script>
+  <script src="/_expo/static/js/web/$BUNDLE_JS" defer></script>
 </body>
 </html>
 HTML
