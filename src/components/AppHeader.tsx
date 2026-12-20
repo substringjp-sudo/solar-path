@@ -5,7 +5,7 @@
  * 하늘 탭에서는 하나의 프로스트 블러 헤더 바로 통합되며, 테두리 없이 은은한 회색 아이콘을 씁니다.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, Text } from 'react-native'; import { DEV_PANEL_ENABLED } from '../utils/devPanelFlag';
+import { Platform, StyleSheet, View, Text } from 'react-native'; import { DEV_PANEL_ENABLED } from '../utils/devPanelFlag';
 import { ChevronDown, ChevronUp, Clock, Compass, MapPin, Moon, RefreshCw, Settings, SlidersHorizontal, Sun, Target, X } from './ui/icons';
 import { DotIcon } from './glass/pixelIcons';
 import { useCelestialStore } from '../store/useCelestialStore';
@@ -81,7 +81,7 @@ const activityLedStyles = StyleSheet.create({
   dot: {
     width: 4,
     height: 4,
-    borderRadius: 0,
+    borderRadius: Platform.OS === 'web' ? 2 : 0,
   },
   dotIdle: {
     backgroundColor: 'rgba(241, 245, 249, 0.16)',
@@ -214,6 +214,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   isCameraActive = false,
 }) => {
   const { isDesktop } = useLayoutMode();
+  const isDesktopWeb = isDesktop && Platform.OS === 'web';
   const styles = useStyles();
   const ink = useGlassInk(!!isCameraActive);
   const TEXT = ink.text;
@@ -265,17 +266,18 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       <PressScale
         testID="hdr-place"
         onPress={() => setMapVisible(true)}
-        style={[styles.pillBtn, styles.barSlotBtn]}
+        style={[styles.pillBtn, styles.barSlotBtn, isDesktopWeb && styles.desktopPlacePill]}
         accessibilityLabel={placeLabelText}
         accessibilityRole="button"
       >
-        <DotIcon Icon={MapPin} size={13} color={ICON} />
+        <DotIcon Icon={MapPin} size={13} color={isDesktopWeb ? '#7DD3FC' : ICON} />
         <Text
-          style={[styles.pillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]}
+          style={[styles.pillText, { color: isDesktopWeb ? '#F1F5F9' : TEXT }, !isDesktopWeb && glassTextShadow, !isDesktopWeb && { textShadowColor: ink.shadow.color }]}
           numberOfLines={1}
         >
           {place ?? L3(language, '위치', 'Place', '場所')}
         </Text>
+        {isDesktopWeb ? <Text style={styles.desktopKbdHint}>M</Text> : null}
       </PressScale>
     ) : <View />;
   };
@@ -305,30 +307,30 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       {renderLeft()}
       <AnimatedHeaderCenter mode={centerMode} contentKey={centerContentKey} style={styles.centerSlot}>
         {centerMode === 'tracking' && skyHeaderActions?.trackingLabel ? (
-          <PressScale testID="hdr-tracking" onPress={skyHeaderActions.onClearTracking} style={styles.centerPill} accessibilityLabel={`${skyHeaderActions.trackingLabel} — ${t('trackRelease', language)}`} accessibilityRole="button">
-            <GlassSurface active style={StyleSheet.absoluteFill} />
-            <Target size={11} color={ACTIVE_CHIP_TEXT} />
-            <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>{skyHeaderActions.trackingLabel}</Text>
-            <X size={11} strokeWidth={RING.stroke} color={ICON} />
+          <PressScale testID="hdr-tracking" onPress={skyHeaderActions.onClearTracking} style={[styles.centerPill, isDesktopWeb && styles.desktopCenterPill]} accessibilityLabel={`${skyHeaderActions.trackingLabel} — ${t('trackRelease', language)}`} accessibilityRole="button">
+            {!isDesktopWeb && <GlassSurface active style={StyleSheet.absoluteFill} />}
+            <Target size={11} color={isDesktopWeb ? '#7DD3FC' : ACTIVE_CHIP_TEXT} />
+            <Text style={[styles.centerPillText, { color: isDesktopWeb ? '#F1F5F9' : TEXT }, !isDesktopWeb && glassTextShadow, !isDesktopWeb && { textShadowColor: ink.shadow.color }]} numberOfLines={1}>{skyHeaderActions.trackingLabel}</Text>
+            <X size={11} strokeWidth={RING.stroke} color={isDesktopWeb ? '#94A3B8' : ICON} />
           </PressScale>
         ) : centerMode === 'picked' && skyHeaderActions?.pickedLabel ? (
           <View style={styles.centerPillGroup} pointerEvents="box-none">
-            <PressScale testID="hdr-picked" onPress={skyHeaderActions.onTogglePickedDetail} style={styles.centerPill} accessibilityLabel={skyHeaderActions.pickedLabel} accessibilityRole="button">
-              <GlassSurface active={!!skyHeaderActions.pickedDetailOpen} style={StyleSheet.absoluteFill} />
-              <Text style={[styles.centerPillText, { color: TEXT }, glassTextShadow, { textShadowColor: ink.shadow.color }]} numberOfLines={1}>{skyHeaderActions.pickedLabel}</Text>
-              {skyHeaderActions.pickedDetailOpen ? <ChevronUp size={12} color={ICON} /> : <ChevronDown size={12} color={ICON} />}
+            <PressScale testID="hdr-picked" onPress={skyHeaderActions.onTogglePickedDetail} style={[styles.centerPill, isDesktopWeb && styles.desktopCenterPill]} accessibilityLabel={skyHeaderActions.pickedLabel} accessibilityRole="button">
+              {!isDesktopWeb && <GlassSurface active={!!skyHeaderActions.pickedDetailOpen} style={StyleSheet.absoluteFill} />}
+              <Text style={[styles.centerPillText, { color: isDesktopWeb ? '#F1F5F9' : TEXT }, !isDesktopWeb && glassTextShadow, !isDesktopWeb && { textShadowColor: ink.shadow.color }]} numberOfLines={1}>{skyHeaderActions.pickedLabel}</Text>
+              {skyHeaderActions.pickedDetailOpen ? <ChevronUp size={12} color={isDesktopWeb ? '#94A3B8' : ICON} /> : <ChevronDown size={12} color={isDesktopWeb ? '#94A3B8' : ICON} />}
             </PressScale>
             {skyHeaderActions.onClearPicked ? (
-              <PressScale testID="hdr-picked-clear" onPress={skyHeaderActions.onClearPicked} style={styles.centerCloseBtn} accessibilityLabel={L3(language, '고른 대상 지우기', 'Clear target', '選択を消す')} accessibilityRole="button">
-                <GlassSurface style={StyleSheet.absoluteFill} />
-                <X size={12} strokeWidth={RING.stroke} color={ICON} />
+              <PressScale testID="hdr-picked-clear" onPress={skyHeaderActions.onClearPicked} style={[styles.centerCloseBtn, isDesktopWeb && styles.desktopCenterCloseBtn]} accessibilityLabel={L3(language, '고른 대상 지우기', 'Clear target', '選択を消す')} accessibilityRole="button">
+                {!isDesktopWeb && <GlassSurface style={StyleSheet.absoluteFill} />}
+                <X size={12} strokeWidth={RING.stroke} color={isDesktopWeb ? '#94A3B8' : ICON} />
               </PressScale>
             ) : null}
           </View>
         ) : centerMode === 'compass' && skyHeaderActions?.getView ? (
           <HeaderCompassReadout getView={skyHeaderActions.getView} />
         ) : centerMode === 'dataTime' && learnHeaderActions ? (
-          <HeaderDataTimeReadout timeLabel={learnHeaderActions.timeLabel} isCustomPicked={learnHeaderActions.isCustomPicked} onResetTime={learnHeaderActions.onResetTime} language={language} pillStyle={styles.centerPill} />
+          <HeaderDataTimeReadout timeLabel={learnHeaderActions.timeLabel} isCustomPicked={learnHeaderActions.isCustomPicked} onResetTime={learnHeaderActions.onResetTime} language={language} pillStyle={[styles.centerPill, isDesktopWeb && styles.desktopCenterPill]} />
         ) : null}
       </AnimatedHeaderCenter>
 
@@ -358,33 +360,42 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         </CollapsibleHeaderSlot>
 
         <CollapsibleHeaderSlot visible={showLearnRefresh} width={34} marginRight={4}>
-          <PressScale testID="hdr-refresh" onPress={learnHeaderActions?.onRefresh} disabled={!!learnHeaderActions?.refreshing} style={[styles.circleBtn, styles.barIconBtn, learnHeaderActions?.refreshing ? { opacity: 0.45 } : undefined]} accessibilityLabel={learnHeaderActions?.fetchedClock ? `${L3(language, '새로고침', 'Refresh', '更新')} · ${learnHeaderActions.fetchedClock}` : L3(language, '새로고침', 'Refresh', '更新')} accessibilityRole="button">
-            <RefreshCw size={15} strokeWidth={RING.stroke} color={ICON} />
+          <PressScale testID="hdr-refresh" onPress={learnHeaderActions?.onRefresh} disabled={!!learnHeaderActions?.refreshing} style={[styles.circleBtn, styles.barIconBtn, isDesktopWeb && styles.desktopIconBtn, learnHeaderActions?.refreshing ? { opacity: 0.45 } : undefined]} accessibilityLabel={learnHeaderActions?.fetchedClock ? `${L3(language, '새로고침', 'Refresh', '更新')} · ${learnHeaderActions.fetchedClock}` : L3(language, '새로고침', 'Refresh', '更新')} accessibilityRole="button">
+            <RefreshCw size={15} strokeWidth={RING.stroke} color={isDesktopWeb ? '#E2E8F0' : ICON} />
           </PressScale>
         </CollapsibleHeaderSlot>
 
         <PressScale
           testID="hdr-settings"
           onPress={() => setSettingsVisible(true)}
-          style={[styles.circleBtn, unifiedBar ? styles.barIconBtn : undefined]}
+          style={isDesktopWeb ? styles.desktopSettingsPill : [styles.circleBtn, unifiedBar ? styles.barIconBtn : undefined]}
           accessibilityLabel={t('settings', language)}
           accessibilityRole="button"
         >
           {showCamera ? <GlassSurface blurred style={StyleSheet.absoluteFill} /> : null}
-          <DotIcon Icon={Settings} size={16} strokeWidth={RING.stroke} color={ICON} />
+          <DotIcon Icon={Settings} size={isDesktopWeb ? 14 : 16} strokeWidth={RING.stroke} color={isDesktopWeb ? '#E2E8F0' : ICON} />
+          {isDesktopWeb ? <Text style={styles.desktopSettingsText}>{t('settings', language)}</Text> : null}
         </PressScale>
       </View>
     </>
   );
 
   const headerEl = (
-    <View style={styles.header} pointerEvents="box-none">
+    <View style={[styles.header, isDesktopWeb && styles.desktopHeader]} pointerEvents="box-none">
       {unifiedBar ? (
-        <GlassSurface blurred style={styles.unifiedHeaderBar}>
-          <View style={styles.headerTop} pointerEvents="box-none">
-            {rowContent}
+        isDesktopWeb ? (
+          <View style={styles.desktopUnifiedBar}>
+            <View style={styles.desktopHeaderRow} pointerEvents="box-none">
+              {rowContent}
+            </View>
           </View>
-        </GlassSurface>
+        ) : (
+          <GlassSurface blurred style={styles.unifiedHeaderBar}>
+            <View style={styles.headerTop} pointerEvents="box-none">
+              {rowContent}
+            </View>
+          </GlassSurface>
+        )
       ) : (
         <View style={styles.headerTop} pointerEvents="box-none">
           {rowContent}
@@ -521,4 +532,38 @@ const useStyles = makeStyles((color) => ({
     height: 6,
     borderRadius: 0,
   },
+  desktopHeader: { height: undefined, paddingTop: 12, paddingBottom: 0, paddingHorizontal: 16, alignItems: 'center' },
+  desktopUnifiedBar: {
+    width: '100%', maxWidth: 1220, height: 44, borderRadius: 14, paddingHorizontal: 10, justifyContent: 'center',
+    backgroundColor: 'rgba(11, 18, 32, 0.78)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.24)',
+    ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(16px)', boxShadow: '0 10px 28px rgba(0, 0, 0, 0.36)' } as any) : null),
+  },
+  desktopHeaderRow: { height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  desktopPlacePill: {
+    height: 30, minHeight: 30, maxWidth: 260, paddingHorizontal: 10, borderRadius: 9,
+    backgroundColor: 'rgba(30, 41, 59, 0.72)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.18)',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null),
+  },
+  desktopKbdHint: {
+    fontFamily: monoFont, fontSize: 10, fontWeight: '700', color: '#94A3B8',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)', paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4, marginLeft: 2,
+  },
+  desktopCenterPill: {
+    height: 30, minHeight: 30, borderRadius: 9, backgroundColor: 'rgba(30, 41, 59, 0.78)', borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.38)', ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null),
+  },
+  desktopCenterCloseBtn: {
+    width: 30, height: 30, borderRadius: 9, backgroundColor: 'rgba(30, 41, 59, 0.78)', borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.2)', ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null),
+  },
+  desktopIconBtn: {
+    width: 30, height: 30, borderRadius: 9, backgroundColor: 'rgba(30, 41, 59, 0.72)', borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.18)', ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null),
+  },
+  desktopSettingsPill: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, height: 30, paddingHorizontal: 10,
+    borderRadius: 9, backgroundColor: 'rgba(30, 41, 59, 0.72)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.2)',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null),
+  },
+  desktopSettingsText: { fontSize: 11.5, fontWeight: '700', color: '#E2E8F0' },
 }));

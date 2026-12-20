@@ -71,6 +71,7 @@ export function useDesktopSkyControls(
     };
 
     const handleWheel = (e: WheelEvent) => {
+      if (e.defaultPrevented) return;
       const el = containerRef.current as HTMLElement | null;
       if (!el || !el.contains(e.target as Node)) return;
       if (!ctxRef.current.isActiveRef.current || ctxRef.current.disableGesturesRef.current) return;
@@ -93,14 +94,14 @@ export function useDesktopSkyControls(
 
       const panStep = e.shiftKey ? 8 : 3;
       const k = e.key;
-      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+      if (k === 'ArrowLeft') {
         c.cameraAzRef.current = (c.cameraAzRef.current - panStep + 360) % 360;
-      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+      } else if (k === 'ArrowRight') {
         c.cameraAzRef.current = (c.cameraAzRef.current + panStep) % 360;
-      } else if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+      } else if (k === 'ArrowUp') {
         c.cameraElevRef.current = Math.min(85, c.cameraElevRef.current + panStep);
         c.savedGroundElevRef.current = c.cameraElevRef.current;
-      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+      } else if (k === 'ArrowDown') {
         c.cameraElevRef.current = Math.max(-45, c.cameraElevRef.current - panStep);
         c.savedGroundElevRef.current = c.cameraElevRef.current;
       } else if (k === '=' || k === '+') {

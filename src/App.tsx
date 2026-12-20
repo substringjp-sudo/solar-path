@@ -124,7 +124,7 @@ function AppContent() {
   const progressVal = React.useRef(new Animated.Value(0.05)).current;
   const contentFade = React.useRef(new Animated.Value(0)).current;
 
-  const [isSplashDismissed, setIsSplashDismissed] = React.useState(false);
+  const [isSplashDismissed, setIsSplashDismissed] = React.useState(() => Platform.OS === 'web');
   const lastFrameUri = useStartupLastFrameUri(), isAppReady = useCelestialStore(s => s.isAppReady);
   const loading = useAppLoadingProgress(false, !isSplashDismissed);
   const [splashTimedOut, setSplashTimedOut] = React.useState(false);
@@ -140,7 +140,10 @@ function AppContent() {
     }
   }, [splashTimedOut, loading.startupDone]);
 
-  const splashFadeAnim = React.useRef(new Animated.Value(1)).current;
+  const splashFadeAnim = React.useRef(new Animated.Value(Platform.OS === 'web' ? 0 : 1)).current;
+  React.useEffect(() => {
+    if (Platform.OS === 'web') setStartupPrewarmBoost(false);
+  }, []);
 
   // 처음 실행 안내(목업 8번): 처음 한 번은 앱이 준비되는 대로, 이후에는 설정의 "안내 다시 보기"로. 마치거나 건너뛰면 다시 안 뜹니다.
   const onboardingSeen = useCelestialStore((s) => s.onboardingSeen);
@@ -159,10 +162,11 @@ function AppContent() {
   const showGuide = (isSplashDismissed && storeHydrated && !onboardingSeen) || guideReopened;
 
   React.useEffect(() => {
+    if (isSplashDismissed) return;
     if (splashReady) {
       timeTo(splashFadeAnim, 0, 'fast', 'exit', { keepWhenReduced: true }).start(() => { setIsSplashDismissed(true); setStartupPrewarmBoost(false); perfMark('앱:스플래시 페이드 끝(첫 화면 노출)'); glCallMark('스플래시 끝'); });
     }
-  }, [splashReady]);
+  }, [splashReady, isSplashDismissed]);
 
   React.useEffect(() => {
     if (!splashReady) {

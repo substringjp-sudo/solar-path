@@ -4,12 +4,13 @@
  * 1행: 기상 요약 · 줌/눈높이/노출 빠른 스텝퍼 · 일출/일몰 점프 · 장면 · 인스펙터 토글
  * 2행: 날짜 이동 · 지금(LIVE) · 재생/일시정지 · 24시간 인터랙티브 타임라인 스크러버
  */
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Aperture, Bookmark, Calendar, ChevronLeft, ChevronRight, Play, SlidersHorizontal, Sun, Sunset } from '../ui/icons';
 import { formatTempHumidity, weatherKind, type WeatherKind, type WeatherObs } from '../../utils/weather/weatherSummary';
 import { L3 } from '../../utils/ui/i18n';
 import { mono as monoFont } from '../../theme/tokens';
+import { DesktopStepperChip as StepperChip } from './DesktopStepperChip';
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -80,41 +81,49 @@ function fmtDateLabel(ms: number, tzHours: number, lang: Lang): string {
   return `${m}/${day} (${weekdaysEn[wd]})`;
 }
 
-const StepperChip: React.FC<{
-  label: string;
-  valueText: string;
-  onDec: () => void;
-  onInc: () => void;
-  onReset: () => void;
-}> = ({ label, valueText, onDec, onInc, onReset }) => (
-  <View style={styles.stepper}>
-    <TouchableOpacity onPress={onDec} style={styles.stepBtn} activeOpacity={0.7}>
-      <Text style={styles.stepBtnText}>−</Text>
-    </TouchableOpacity>
-    <TouchableOpacity onPress={onReset} style={styles.stepValWrap} activeOpacity={0.7}>
-      <Text style={styles.stepLabel}>{label}</Text>
-      <Text style={styles.stepValue}>{valueText}</Text>
-    </TouchableOpacity>
-    <TouchableOpacity onPress={onInc} style={styles.stepBtn} activeOpacity={0.7}>
-      <Text style={styles.stepBtnText}>+</Text>
-    </TouchableOpacity>
-  </View>
-);
+const TimelineTrack: React.FC<{
+  trackRef: React.RefObject<any>; frac: number; sunriseFrac: number | null; sunsetFrac: number | null;
+  timeMs: number; onPickTime: (ms: number, kind: 'time' | 'date') => void; onPointerDown: (e: any) => void;
+}> = ({ trackRef, frac, sunriseFrac, sunsetFrac, timeMs, onPickTime, onPointerDown }) => {
+  const timeMsRef = useRef(timeMs);
+  timeMsRef.current = timeMs;
+  const onPickRef = useRef(onPickTime);
+  onPickRef.current = onPickTime;
+  useEffect(() => {
+    if (Platform.OS !== 'web') return undefined;
+    const node = trackRef.current as HTMLElement | null;
+    if (!node || typeof node.addEventListener !== 'function') return undefined;
+    let acc = 0;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault(); e.stopPropagation();
+      acc += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : -e.deltaY;
+      const ticks = Math.trunc(acc / 24);
+      if (ticks !== 0) { acc -= ticks * 24; onPickRef.current(timeMsRef.current + ticks * 5 * 60_000, 'time'); }
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [trackRef]);
 
-const TimelineTrack: React.FC<{ trackRef: React.RefObject<any>; frac: number; sunriseFrac: number | null; sunsetFrac: number | null; onPointerDown: (e: any) => void }> = ({
-  trackRef, frac, sunriseFrac, sunsetFrac, onPointerDown,
-}) => (
-  <View ref={trackRef} onStartShouldSetResponder={() => true} onPointerDown={onPointerDown} style={styles.trackHit}>
-    <View style={styles.trackRail}>
-      {sunriseFrac != null && sunsetFrac != null ? <View pointerEvents="none" style={[styles.daylightBand, { left: `${sunriseFrac * 100}%`, width: `${Math.max(0, (sunsetFrac - sunriseFrac) * 100)}%` }]} /> : null}
-      <View pointerEvents="none" style={[styles.trackFill, { width: `${frac * 100}%` }]} />
-      {sunriseFrac != null ? <View pointerEvents="none" style={[styles.markerDot, styles.sunriseDot, { left: `${sunriseFrac * 100}%` }]} /> : null}
-      {sunsetFrac != null ? <View pointerEvents="none" style={[styles.markerDot, styles.sunsetDot, { left: `${sunsetFrac * 100}%` }]} /> : null}
-      <View pointerEvents="none" style={[styles.thumb, { left: `${frac * 100}%` }]} />
+  return (
+    <View ref={trackRef} onStartShouldSetResponder={() => true} onPointerDown={onPointerDown} style={styles.trackHit}>
+      <View style={styles.trackRail}>
+        {sunriseFrac != null && sunsetFrac != null ? <View pointerEvents="none" style={[styles.daylightBand, { left: `${sunriseFrac * 100}%`, width: `${Math.max(0, (sunsetFrac - sunriseFrac) * 100)}%` }]} /> : null}
+        <View pointerEvents="none" style={[styles.trackFill, { width: `${frac * 100}%` }]} />
+        {sunriseFrac != null ? <View pointerEvents="none" style={[styles.markerDot, styles.sunriseDot, { left: `${sunriseFrac * 100}%` }]} /> : null}
+        {sunsetFrac != null ? <View pointerEvents="none" style={[styles.markerDot, styles.sunsetDot, { left: `${sunsetFrac * 100}%` }]} /> : null}
+        <View pointerEvents="none" style={[styles.thumb, { left: `${frac * 100}%` }]} />
+      </View>
+      <View pointerEvents="none" style={styles.tickLabels}>{['00', '06', '12', '18', '24'].map((h) => <Text key={h} style={styles.tickText}>{h}</Text>)}</View>
     </View>
-    <View pointerEvents="none" style={styles.tickLabels}>{['00', '06', '12', '18', '24'].map((h) => <Text key={h} style={styles.tickText}>{h}</Text>)}</View>
-  </View>
-);
+  );
+};
+
+const dragZoom = (start: number, dx: number) => Math.max(0.5, Math.min(20, Math.round(start * Math.pow(1.012, dx) * 100) / 100));
+const wheelZoom = (cur: number, steps: number) => Math.max(0.5, Math.min(20, Math.round(cur * Math.pow(1.14, steps) * 100) / 100));
+const dragEye = (start: number, dx: number) => Math.max(1.6, Math.min(300, Math.round(start * Math.pow(1.016, dx) * 10) / 10));
+const wheelEye = (cur: number, steps: number) => Math.max(1.6, Math.min(300, Math.round(cur * Math.pow(1.16, steps) * 10) / 10));
+const dragEv = (start: number, dx: number) => Math.max(-3, Math.min(3, Math.round((start + dx * 0.015) * 100) / 100));
+const wheelEv = (cur: number, steps: number) => Math.max(-3, Math.min(3, Math.round((cur + steps * 0.2) * 100) / 100));
 
 export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
   language, tz, timeMs, live, playing, sunriseMs, sunsetMs,
@@ -138,8 +147,7 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
     if (rect.width <= 0) return;
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const snappedMin = Math.round((ratio * 1440) / 5) * 5;
-    const clampedMin = Math.max(0, Math.min(1439, snappedMin));
-    onPickTime(dayStart + clampedMin * 60_000, 'time');
+    onPickTime(dayStart + Math.max(0, Math.min(1439, snappedMin)) * 60_000, 'time');
   }, [dayStart, onPickTime]);
 
   const handleTrackPointerDown = useCallback((e: any) => {
@@ -149,11 +157,7 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
     draggingRef.current = true;
     onSlideStart('time');
     pickAtClientX(clientX);
-
-    const onMove = (ev: PointerEvent) => {
-      if (!draggingRef.current) return;
-      pickAtClientX(ev.clientX);
-    };
+    const onMove = (ev: PointerEvent) => { if (draggingRef.current) pickAtClientX(ev.clientX); };
     const onUp = () => {
       if (!draggingRef.current) return;
       draggingRef.current = false;
@@ -190,27 +194,9 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
               </View>
             ) : null}
 
-            <StepperChip
-              label={L3(language, '줌', 'ZOOM', 'ズーム')}
-              valueText={`${teleX.toFixed(1)}×`}
-              onDec={() => onChangeZoom(Math.max(0.5, Math.round((teleX / 1.25) * 10) / 10))}
-              onInc={() => onChangeZoom(Math.min(20, Math.round((teleX * 1.25) * 10) / 10))}
-              onReset={() => onChangeZoom(1)}
-            />
-            <StepperChip
-              label={L3(language, '눈높이', 'EYE', '目線')}
-              valueText={`${eyeH >= 10 ? Math.round(eyeH) : eyeH.toFixed(1)}m`}
-              onDec={() => onChangeEyeH(Math.max(1.6, eyeH <= 10 ? 1.6 : Math.round(eyeH * 0.6)))}
-              onInc={() => onChangeEyeH(Math.min(300, eyeH < 5 ? 10 : Math.round(eyeH * 1.6)))}
-              onReset={() => onChangeEyeH(1.6)}
-            />
-            <StepperChip
-              label="EV"
-              valueText={`${exposureEv >= 0 ? '+' : ''}${exposureEv.toFixed(1)}`}
-              onDec={() => onChangeExposure(Math.max(-3, Math.round((exposureEv - 0.3) * 10) / 10))}
-              onInc={() => onChangeExposure(Math.min(3, Math.round((exposureEv + 0.3) * 10) / 10))}
-              onReset={() => onChangeExposure(0)}
-            />
+            <StepperChip label={L3(language, '줌', 'ZOOM', 'ズーム')} valueText={`${teleX.toFixed(1)}×`} value={teleX} onDec={() => onChangeZoom(Math.max(0.5, Math.round((teleX / 1.25) * 10) / 10))} onInc={() => onChangeZoom(Math.min(20, Math.round((teleX * 1.25) * 10) / 10))} onReset={() => onChangeZoom(1)} onScrub={onChangeZoom} computeDrag={dragZoom} computeWheel={wheelZoom} />
+            <StepperChip label={L3(language, '눈높이', 'EYE', '目線')} valueText={`${eyeH >= 10 ? Math.round(eyeH) : eyeH.toFixed(1)}m`} value={eyeH} onDec={() => onChangeEyeH(Math.max(1.6, eyeH <= 10 ? 1.6 : Math.round(eyeH * 0.6)))} onInc={() => onChangeEyeH(Math.min(300, eyeH < 5 ? 10 : Math.round(eyeH * 1.6)))} onReset={() => onChangeEyeH(1.6)} onScrub={onChangeEyeH} computeDrag={dragEye} computeWheel={wheelEye} />
+            <StepperChip label="EV" valueText={`${exposureEv >= 0 ? '+' : ''}${exposureEv.toFixed(1)}`} value={exposureEv} onDec={() => onChangeExposure(Math.max(-3, Math.round((exposureEv - 0.3) * 10) / 10))} onInc={() => onChangeExposure(Math.min(3, Math.round((exposureEv + 0.3) * 10) / 10))} onReset={() => onChangeExposure(0)} onScrub={onChangeExposure} computeDrag={dragEv} computeWheel={wheelEv} />
           </View>
 
           <View style={styles.group}>
@@ -301,7 +287,7 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
 
           <Text style={styles.clockText}>{fmtClock(timeMs, tz)}</Text>
 
-          <TimelineTrack trackRef={trackRef} frac={frac} sunriseFrac={sunriseFrac} sunsetFrac={sunsetFrac} onPointerDown={handleTrackPointerDown} />
+          <TimelineTrack trackRef={trackRef} frac={frac} sunriseFrac={sunriseFrac} sunsetFrac={sunsetFrac} timeMs={timeMs} onPickTime={onPickTime} onPointerDown={handleTrackPointerDown} />
         </View>
       </View>
     </View>
@@ -340,47 +326,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#94A3B8',
   },
-  stepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 30,
-    borderRadius: 8,
-    backgroundColor: 'rgba(30, 41, 59, 0.78)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.18)',
-    overflow: 'hidden',
-  },
-  stepBtn: {
-    width: 24,
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.4)',
-  },
-  stepBtnText: {
-    color: '#CBD5E1',
-    fontSize: 14,
-    fontWeight: '700',
-    lineHeight: 16,
-  },
-  stepValWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 6,
-  },
-  stepLabel: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: '#94A3B8',
-  },
-  stepValue: {
-    fontFamily: monoFont,
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#F8FAFC',
-    fontVariant: ['tabular-nums'],
-  },
+
   jumpPill: {
     flexDirection: 'row',
     alignItems: 'center',

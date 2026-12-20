@@ -6,9 +6,10 @@
  * - 키보드 단축키: [ / ] 시간 이동, , / . 날짜 이동, Space 재생/정지, N 지금, I 인스펙터, O 광학, M 지도, Esc 닫기
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { toyboxLabel, type LayerState } from '../../engine';
 import { hasActiveOpticalGear, summarizeGearForCell } from '../../utils/photo/algorithms/cameraGearBag';
+import { mono as monoFont } from '../../theme/tokens';
 import { DesktopBottomBar } from './DesktopBottomBar';
 import { DesktopInspectorDrawer, type DesktopInspectorTab } from './DesktopInspectorDrawer';
 import type { C9 } from './skyScreenSheet';
@@ -16,6 +17,94 @@ import type { C9 } from './skyScreenSheet';
 const DAY_MS = 86_400_000;
 const PLAY_TICK_MS = 120;
 const PLAY_STEP_MIN = 5;
+
+function wasdDirOf(e: KeyboardEvent): 'w' | 'a' | 's' | 'd' | null {
+  if (e.code === 'KeyW') return 'w';
+  if (e.code === 'KeyA') return 'a';
+  if (e.code === 'KeyS') return 's';
+  if (e.code === 'KeyD') return 'd';
+  const k = e.key.toLowerCase();
+  return k === 'w' || k === 'a' || k === 's' || k === 'd' ? k : null;
+}
+
+function useDesktopWasdMove(
+  enabled: boolean,
+  driver: C9['shutterMoveDriver'],
+): void {
+  const driverRef = useRef(driver);
+  driverRef.current = driver;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !enabled) return undefined;
+    const held = { w: false, a: false, s: false, d: false, shift: false };
+
+    const syncStick = () => {
+      const north = (held.w ? 1 : 0) - (held.s ? 1 : 0);
+      const east = (held.d ? 1 : 0) - (held.a ? 1 : 0);
+      if (north === 0 && east === 0) {
+        driverRef.current.onStick({ active: false, east: 0, north: 0, mag: 0 });
+        return;
+      }
+      const len = Math.hypot(east, north);
+      driverRef.current.onStick({ active: true, east: east / len, north: north / len, mag: held.shift ? 1 : 0.65 });
+    };
+
+    const releaseAll = () => {
+      if (!held.w && !held.a && !held.s && !held.d) return;
+      held.w = false; held.a = false; held.s = false; held.d = false; held.shift = false;
+      driverRef.current.onStick({ active: false, east: 0, north: 0, mag: 0 });
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (e.key === 'Shift' && !held.shift) {
+        held.shift = true;
+        if (held.w || held.a || held.s || held.d) syncStick();
+        return;
+      }
+      const dir = wasdDirOf(e);
+      if (!dir) return;
+      e.preventDefault();
+      held.shift = e.shiftKey;
+      if (!held[dir]) { held[dir] = true; syncStick(); }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        held.shift = false;
+        if (held.w || held.a || held.s || held.d) syncStick();
+        return;
+      }
+      const dir = wasdDirOf(e);
+      if (!dir || !held[dir]) return;
+      held[dir] = false;
+      held.shift = e.shiftKey;
+      syncStick();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseAll);
+    return () => {
+      releaseAll();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseAll);
+    };
+  }, [enabled]);
+}
+
+const DesktopMovePill: React.FC<{ speed: number }> = ({ speed }) => (
+  <View pointerEvents="none" style={hudStyles.movePillWrap}>
+    <View style={hudStyles.movePill}>
+      <Text style={hudStyles.moveKeys}>WASD</Text>
+      <Text style={hudStyles.moveSpeed}>{`${speed.toFixed(1)} m/s`}</Text>
+    </View>
+  </View>
+);
 
 export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
   const {
@@ -26,7 +115,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     skySettings, setSkySettings, farStatus, loadFarBuildings, savedScenes, openScene,
     setSceneSheetOpen, onOpenDatePicker, setMapVisible, setDockInset, isActive,
     sandboxGearBag, setSandboxGearBag, setSandboxGearBagOpen, toyboxMode, setToyboxMode,
-    sunAltitude, graphicsQuality,
+    sunAltitude, graphicsQuality, shutterMoveDriver,
   } = k;
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -35,6 +124,8 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
 
   const timeMsRef = useRef(currentTime.getTime());
   timeMsRef.current = currentTime.getTime();
+
+  useDesktopWasdMove(isActive && !spaceMode, shutterMoveDriver);
 
   useEffect(() => {
     if (!expertMode) setExpertMode(true);
@@ -89,38 +180,16 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      if (e.key === 'i' || e.key === 'I') {
-        e.preventDefault();
-        toggleTab('general');
-      } else if (e.key === 'o' || e.key === 'O') {
-        e.preventDefault();
-        toggleTab('optics');
-      } else if (e.key === 'Escape' && inspectorOpen) {
-        e.preventDefault();
-        setInspectorOpen(false);
-      } else if (e.key === ' ') {
-        e.preventDefault();
-        setPlaying((v) => !v);
-      } else if (e.key === '[') {
-        e.preventDefault();
-        stepMinutes(e.shiftKey ? -60 : -15);
-      } else if (e.key === ']') {
-        e.preventDefault();
-        stepMinutes(e.shiftKey ? 60 : 15);
-      } else if (e.key === ',') {
-        e.preventDefault();
-        stepDays(-1);
-      } else if (e.key === '.') {
-        e.preventDefault();
-        stepDays(1);
-      } else if (e.key === 'n' || e.key === 'N') {
-        e.preventDefault();
-        setPlaying(false);
-        goNow();
-      } else if (e.key === 'm' || e.key === 'M') {
-        e.preventDefault();
-        setMapVisible?.(true);
-      }
+      if (e.key === 'i' || e.key === 'I') { e.preventDefault(); toggleTab('general'); }
+      else if (e.key === 'o' || e.key === 'O') { e.preventDefault(); toggleTab('optics'); }
+      else if (e.key === 'Escape' && inspectorOpen) { e.preventDefault(); setInspectorOpen(false); }
+      else if (e.key === ' ') { e.preventDefault(); setPlaying((v) => !v); }
+      else if (e.key === '[') { e.preventDefault(); stepMinutes(e.shiftKey ? -60 : -15); }
+      else if (e.key === ']') { e.preventDefault(); stepMinutes(e.shiftKey ? 60 : 15); }
+      else if (e.key === ',') { e.preventDefault(); stepDays(-1); }
+      else if (e.key === '.') { e.preventDefault(); stepDays(1); }
+      else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); setPlaying(false); goNow(); }
+      else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); setMapVisible?.(true); }
     };
 
     const onTimeWheel = (e: Event) => {
@@ -183,6 +252,8 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         onOpenSceneSheet={() => setSceneSheetOpen(true)}
       />
 
+      {shutterMoveDriver.readout.moving ? <DesktopMovePill speed={shutterMoveDriver.readout.speed} /> : null}
+
       <DesktopBottomBar
         language={language}
         tz={tz}
@@ -214,3 +285,40 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     </>
   );
 };
+
+const hudStyles = StyleSheet.create({
+  movePillWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 120,
+    alignItems: 'center',
+    zIndex: 36,
+  },
+  movePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(11, 18, 32, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.42)',
+    ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(12px)' } as any) : null),
+  },
+  moveKeys: {
+    fontFamily: monoFont,
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#7DD3FC',
+    letterSpacing: 0.6,
+  },
+  moveSpeed: {
+    fontFamily: monoFont,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#F1F5F9',
+    fontVariant: ['tabular-nums'],
+  },
+});
