@@ -269,14 +269,14 @@ void main() {
   float dayVis = smoothstep(0.015, 0.14, surfLum);
   if (dayVis <= 0.005 || vDistM < 820.0 || vDistM > 26500.0) discard;
   float absS = abs(vRoadSide);
-  float edgeA = 1.0 - smoothstep(0.82, 1.0, absS);
+  float edgeA = 1.0 - smoothstep(0.88, 1.0, absS);
   if (edgeA <= 0.01) discard;
   float dKm = vDistM / 1000.0;
   float effKm = dKm * (1.1 + max(0.0, uBeta - 0.026) * 6.0);
   vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * dKm); // 2026-12-17 안개 1배: 볼륨 합성 뒤에 칠해지므로 지형·건물과 같은 소광(0.35배면 안개 속 도로만 남음)
   if (T.g <= 0.015) discard;
-  float curbBand = smoothstep(0.68, 0.84, absS);
-  vec3 roadAlb = mix(vec3(0.020, 0.022, 0.027), vec3(0.052, 0.053, 0.056), curbBand);
+  float curbBand = smoothstep(0.64, 0.76, absS);
+  vec3 roadAlb = mix(vec3(0.020, 0.022, 0.027), vec3(0.220, 0.225, 0.235), curbBand);
   vec3 roadSurf = atm_display_ground(roadAlb * uSurfaceIrr * uExposure, uSaturation, uSunAltDeg);
   vec3 roadHaze = atm_display(uHazeRadiance * 1.05, uSaturation, uSunAltDeg);
   float hazeMix = clamp(1.0 - T.g * 0.90, 0.0, 1.0);

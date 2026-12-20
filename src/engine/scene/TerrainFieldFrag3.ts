@@ -284,7 +284,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
     alb = mix(alb, albForest * canopyVar, forestMaskHi);
     alb = mix(alb, alb * 0.52, wet);
     alb = mix(alb, albUrban, urbanMask);
-    alb = mix(mix(alb, albConcrete, paveC), albAsphalt, paveA);
+    alb = mix(mix(mix(alb, albConcrete, paveC), albRoadEdge, roadEdgeLine), albAsphalt, paveA);
     alb *= 1.0 + voxelGrain * 0.055 * voxelPaveScale;
     alb = mix(alb, albSnow, snowMask);
   }
@@ -425,12 +425,13 @@ export const FIELD_FRAG_3 = /* glsl */ `
   // 건물 주변(bldSurroundMask)은 밝은 콘크리트 톤, 일반 도심 지반은 중회색으로 채우고 인도/차도와 구분을 유지합니다.
   vec3 urbLitAlb = mix(vec3(0.058, 0.060, 0.064), vec3(0.090, 0.089, 0.085), bldSurroundMask) * urbLumaScale;
   // 포장은 도시 평균 회색(urbLitAlb, 밝기 ±30% 로 묶임)을 거치지 않고 제 색을 씁니다.
-  // 풀밭 0.05 안팎에 견줘 인도(시멘트)는 밝은 회백색, 차도(아스팔트)는 차가운 암회색이며 연석(curbLine)으로 경계를 또렷이 가릅니다.
+  // 풀밭 0.05 안팎에 견줘 인도(시멘트)는 회백색, 차도 양옆 경계선은 밝은 회색 한 줄, 차도(아스팔트)는 차가운 암회색입니다.
   float paveGrain = 1.0 + 0.018 * mot + voxelGrain * 0.025 + (nearW > 0.001 ? (detailGrain - 0.5) * 0.02 * nearW : 0.0);
-  vec3 concreteLit = vec3(0.110, 0.108, 0.104) * paveGrain * (1.0 - 0.28 * curbLine);
+  vec3 concreteLit = vec3(0.110, 0.108, 0.104) * paveGrain;
+  vec3 roadEdgeLit = vec3(0.240, 0.245, 0.255) * paveGrain;
   vec3 asphaltLit = vec3(0.017, 0.019, 0.024) * paveGrain;
   vec3 outLitAlb = mix(natLitAlb, urbLitAlb, urbanMask);
-  outLitAlb = mix(mix(outLitAlb, concreteLit, paveC), asphaltLit, paveA);
+  outLitAlb = mix(mix(mix(outLitAlb, concreteLit, paveC), roadEdgeLit, roadEdgeLine), asphaltLit, paveA);
   if (snowMask > 0.001) {
     vec3 snowLit = vec3(0.46, 0.50, 0.57) * snowDrift * (0.94 + 0.12 * (convex - 0.5));
     outLitAlb = mix(outLitAlb, snowLit, snowMask);

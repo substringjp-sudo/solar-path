@@ -96,9 +96,11 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float paveC = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.r) * paveSlopeW;
   float paveA = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.g) * paveSlopeW;
   float paveAny = max(paveC, paveA);
-  // 차도(paveA)와 인도(paveC) 경계(pvN.g ≈ 0.5)에 얇은 연석(curb) 음영선을 넣어 도로 경계 품질을 높입니다.
-  float curbW = max(pvAa * 1.35, 0.018);
-  float curbLine = paveC * (1.0 - smoothstep(0.0, curbW, abs(pvN.g - 0.5)));
+  // 차도 경계(pvN.g = 0.5) 바깥쪽 양옆(~1.5m)에 밝은 회색 경계선(연석/갓길 한 줄)을 그립니다.
+  float roadEdgeSpan = max(0.085, pvAa * 2.2);
+  float roadEdgeLine = paveSlopeW
+    * (1.0 - paveA)
+    * smoothstep(0.5 - roadEdgeSpan - pvAa, 0.5 - roadEdgeSpan + pvAa, pvN.g);
   float paveN = paveAny;
   // 도심 고도 자료(SRTM 계열)에는 건물 높이가 섞여 평지가 기울어 나오지만 도로·인도 노면은 수평에 가깝습니다.
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.95 * paveAny));
@@ -405,10 +407,11 @@ export const FIELD_FRAG_2 = /* glsl */ `
   vec3 albUrbanBase = vec3(dot(uAlbedo, vec3(0.30, 0.59, 0.11)));
   vec3 albUrban = mix(albUrbanBase, albUrbanBase * vec3(1.24, 1.22, 1.18), bldSurroundMask);
   alb = mix(alb, albUrban, urbanMask);
-  // 건물 둘레·도로 인도는 밝은 시멘트, 차도는 차가운 암회색 아스팔트, 그 사이에는 연석(curbLine) 음영을 둡니다.
-  vec3 albConcrete = albUrbanBase * vec3(1.75, 1.72, 1.66) * (1.0 - 0.25 * curbLine);
+  // 건물 둘레·도로 인도는 시멘트, 차도 양옆 경계는 밝은 회색 한 줄, 차도는 차가운 암회색 아스팔트로 그립니다.
+  vec3 albConcrete = albUrbanBase * vec3(1.75, 1.72, 1.66);
+  vec3 albRoadEdge = albUrbanBase * vec3(2.85, 2.88, 2.95);
   vec3 albAsphalt = albUrbanBase * vec3(0.46, 0.48, 0.54);
-  alb = mix(mix(alb, albConcrete, paveC), albAsphalt, paveA);
+  alb = mix(mix(mix(alb, albConcrete, paveC), albRoadEdge, roadEdgeLine), albAsphalt, paveA);
   vec2 wHi = waterHiSample(vGround);
   float waterRaw = mix(max(0.0, mvtWaterHere), wHi.x, wHi.y);
   // 호수·강은 평탄한 수면(tanθ < 0.16, 오목/평지)에만 제한해 MVT 수면 폴리곤이 주변 산비탈 위로 기어오르는 현상을 차단합니다.
