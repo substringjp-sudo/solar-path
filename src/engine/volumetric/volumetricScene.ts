@@ -427,7 +427,7 @@ export async function createVolumetricScene(
     const auNow = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     auNow.get('groundGrainCell')!.value = 1.0;
     (auNow.get('jitterGrid')!.value as { copy(v: typeof uFrame.jitterGrid): void }).copy(uFrame.jitterGrid);
-      const meterEvery = vst.isInteracting ? 2 : undefined;
+      const meterEvery = vst.isInteracting ? 6 : undefined;
       const needSplitTone = Boolean(meterActive && (exposureMeter.gpu || exposureMeter.willCapture(meterEvery)));
       const prevAutoClear = renderer.autoClear;
       if (needSplitTone) {

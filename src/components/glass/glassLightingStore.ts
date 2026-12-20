@@ -259,9 +259,25 @@ export function updateGlassWorldLighting(input: WorldLightingInput): void {
   scheduleUpdate();
 }
 
-export function updateGlassCameraView(azDeg: number, elevDeg: number, fovDeg: number): void {
+let isCameraInteracting = false;
+
+export function updateGlassCameraView(azDeg: number, elevDeg: number, fovDeg: number, interacting = false): void {
   if (!Number.isFinite(azDeg) || !Number.isFinite(elevDeg)) return;
+  const wasInteracting = isCameraInteracting;
+  isCameraInteracting = interacting;
+  if (interacting) {
+    // 드래그·관성 회전 중에는 최신 각도만 기록하고 유리 UI 전체 리렌더를 보류합니다.
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
+    camAzDeg = azDeg;
+    camElevDeg = elevDeg;
+    if (Number.isFinite(fovDeg)) camFovDeg = fovDeg;
+    return;
+  }
   if (
+    !wasInteracting &&
     Math.abs(wrapDeltaDeg(azDeg, camAzDeg)) < 4.0 &&
     Math.abs(elevDeg - camElevDeg) < 4.0 &&
     Math.abs(fovDeg - camFovDeg) < 4.0

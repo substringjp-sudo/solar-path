@@ -105,7 +105,7 @@ export function runCmpStage3(c: CmpC3) {
     }
     // 도트 모드면 화면 대신 도트 버퍼가 마지막 출력입니다(끝에서 최근접으로 늘림).
     const finalTarget = targetOverride ?? (vst.pixelRows > 0 ? rtPixel : null);
-    const aaOn = vst.antiAlias && vst.pixelRows === 0;
+    const aaOn = vst.antiAlias && !vst.interacting && vst.pixelRows === 0;
     const sceneTarget = (postOn || aaOn) ? rtScene : finalTarget;
 
     // §117 — 지형 거리 판(원해상도). 이번 프레임에 이미 그렸으면(prepareTerrainDistance) 건너뜁니다.

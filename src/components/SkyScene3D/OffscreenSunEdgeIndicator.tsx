@@ -488,7 +488,7 @@ export function computeOffscreenSunEdgeData(args: {
 }
 
 const EDGE_UPDATE_THROTTLE_MS = 50;
-const EDGE_UPDATE_THROTTLE_INTERACTING_MS = 160;
+const EDGE_UPDATE_THROTTLE_INTERACTING_MS = 320;
 
 export const OffscreenSunEdgeIndicator = forwardRef<OffscreenSunEdgeIndicatorHandle, object>(
   (_props, ref) => {

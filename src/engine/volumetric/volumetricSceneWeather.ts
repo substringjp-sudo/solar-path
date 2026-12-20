@@ -1249,14 +1249,16 @@ export function runVolStage2(c: VolC2) {
     ci.growthStrength = 0.55;
     ci.fastScrub = vst.isScrubbing;
 
-    // 조작 중과 정지 중 레이마치 스텝·햇빛 스텝을 동일하게 유지해 드래그 시 구름 명암/외형 변형을 제거하고 상시 비용을 균형 있게 고정합니다.
+    // 시간 스크러빙 및 카메라 회전 중에는 레이마치·햇빛 스텝을 줄여 기준 프레임 GPU 비용을 낮추고, 정지 즉시 원복합니다.
     const baseMaxSteps = Math.max(48, Math.min(84, Math.round(clouds.clouds.maxIterationCount * 0.62)));
     ci.maxRayM = clouds.clouds.maxRayDistance;
     ci.minStepM = Math.max(40, clouds.clouds.minStepSize);
     ci.maxSteps = vst.isScrubbing
       ? Math.max(32, Math.round(baseMaxSteps * 0.65))
+      : vst.isInteracting
+      ? Math.max(36, Math.round(baseMaxSteps * 0.72))
       : baseMaxSteps;
-    ci.sunSteps = vst.isScrubbing ? 2 : (vst.gpuGuardLevel >= 2 ? 2 : 3);
+    ci.sunSteps = (vst.isScrubbing || vst.isInteracting) ? 2 : (vst.gpuGuardLevel >= 2 ? 2 : 3);
     ci.temporalUpscale = clouds.temporalUpscale;
     ci.temporalAlpha = vst.accumActive ? Math.max(0.06, Math.min(0.4, opt.cloudAccum)) : 0.25;
     ci.camMotion = vst.customCamMotion;

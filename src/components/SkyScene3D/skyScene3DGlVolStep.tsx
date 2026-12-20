@@ -370,7 +370,7 @@ export function glStage3(k: GK3) {
           driftAnchorRef.current = syncDecision.nextAnchor;
           lastVolDateSyncRef.current = syncDecision.nextLastSync;
           const curMin = Math.floor(vMs / 60000);
-          const contThrottleOk = !isInteractingNow || nowPerf - lastVolContWallMsRef.current >= 250;
+          const contThrottleOk = !isInteractingNow || (isSlidingNow && nowPerf - lastVolContWallMsRef.current >= 250);
           if (live && !volPendingRef.current && vol.updateContinuousScene && lastVolContMinRef.current !== curMin && contThrottleOk) {
             lastVolContMinRef.current = curMin;
             lastVolContWallMsRef.current = nowPerf;

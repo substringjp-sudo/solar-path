@@ -161,6 +161,10 @@ export function glStage4(k: GK4) {
         bottomInset: bottomInsetRef.current,
         visible: groundHudVisible,
       });
+      if (isInteracting) {
+        lastLabelUpdateMsRef.current = 0;
+        return;
+      }
       const nowForLabel = Date.now();
       if (layersRef.current.labels === false || nowForLabel - lastLabelUpdateMsRef.current < 250) return;
       lastLabelUpdateMsRef.current = nowForLabel;

@@ -10,11 +10,11 @@
 import * as THREE from 'three';
 
 /** 볼륨 재렌더 없이 재투영을 유지하는 최대 시간(ms) — 순수 회전 중 2~3프레임 보간으로 체감 FPS 확보. */
-export const TIMEWARP_MAX_AGE_MS = 115;
+export const TIMEWARP_MAX_AGE_MS = 180;
 /** 가장자리 클램핑이 눈에 띄기 전에 강제 재렌더를 트리거하는 최대 누적 회전각(°). */
-export const TIMEWARP_MAX_ANGLE_DEG = 14.0;
-/** 강제 재렌더를 트리거하는 최대 FOV 변화율(14%). */
-export const TIMEWARP_MAX_FOV_RATIO = 0.14;
+export const TIMEWARP_MAX_ANGLE_DEG = 20.0;
+/** 강제 재렌더를 트리거하는 최대 FOV 변화율(20%). */
+export const TIMEWARP_MAX_FOV_RATIO = 0.20;
 
 export interface TimewarpState {
   hasRef: boolean;
@@ -130,7 +130,7 @@ export function tryComputeTimewarp(
   const dEl = inp.el - st.refEl;
   const angleDeg = Math.hypot(dAz * cosEl, dEl);
   const fovRatio = Math.abs(inp.fov - st.refFov) / Math.max(1, st.refFov);
-  const maxAngleDeg = Math.min(TIMEWARP_MAX_ANGLE_DEG, Math.max(5.0, inp.fov * 0.18));
+  const maxAngleDeg = Math.min(TIMEWARP_MAX_ANGLE_DEG, Math.max(7.5, inp.fov * 0.28));
   if (angleDeg > maxAngleDeg || fovRatio > TIMEWARP_MAX_FOV_RATIO) return null;
 
   // H = K_prev · R_prev · R_cur^T · K_cur^-1

@@ -33,7 +33,7 @@ const PX_PER_DEG = 2.6;
 const MIN_STRIP_DEG = -90;
 const MAX_STRIP_DEG = 450;
 const STRIP_W = (MAX_STRIP_DEG - MIN_STRIP_DEG) * PX_PER_DEG;
-const CENTER_BADGE_THROTTLE_MS = 80;
+const CENTER_BADGE_THROTTLE_MS = 120;
 
 const CARDINALS: Record<number, string> = {
   0: 'N',

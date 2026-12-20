@@ -178,7 +178,7 @@ export function glStage1(k: GK1) {
       if (compassGroupRef.current) compassGroupRef.current.position.set(0, cameraY, 0);
       const effectiveElev = pose.elevDeg;
       const effectiveAz = pose.azDeg;
-      updateGlassCameraView(effectiveAz, effectiveElev, pose.fovDeg);
+      updateGlassCameraView(effectiveAz, effectiveElev, pose.fovDeg, volInteractingRef.current);
       if (Math.abs(camera.fov - pose.fovDeg) > 0.05) {
         camera.fov = pose.fovDeg;
         camera.updateProjectionMatrix();

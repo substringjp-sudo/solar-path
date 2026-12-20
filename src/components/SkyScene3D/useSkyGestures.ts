@@ -306,12 +306,6 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
             samples.push({ t: tNow, p: c.zoomProgressRef.current });
             while (samples.length > 2 && tNow - samples[0].t > 100) samples.shift();
             markCameraEvent('pinch');
-            const nowZoom = Date.now();
-            if (nowZoom - c.lastAzUpdateMsRef.current > 120 && c.zoomProgressRef.current <= P_FOV_END) {
-              c.lastAzUpdateMsRef.current = nowZoom;
-              markCameraEvent('reactZoom');
-              c.setCameraFov(c.fovRef.current);
-            }
           }
         } else {
           if (c.touchStartLocRef.current) {
@@ -330,19 +324,6 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
           }
           c.lastTouchRef.current = { x: touches[0].pageX, y: touches[0].pageY };
           c.pinchDistRef.current = null;
-          const nowAz = Date.now();
-          if (nowAz - c.lastAzUpdateMsRef.current > 250) {
-            const dAz = Math.abs(((c.cameraAzRef.current - c.lastSentAzElevRef.current.az + 540) % 360) - 180);
-            const dEl = Math.abs(c.cameraElevRef.current - c.lastSentAzElevRef.current.el);
-            if (dAz >= 0.2 || dEl >= 0.2) {
-              c.lastAzUpdateMsRef.current = nowAz;
-              c.lastSentAzElevRef.current.az = c.cameraAzRef.current;
-              c.lastSentAzElevRef.current.el = c.cameraElevRef.current;
-              markCameraEvent('reactAzEl');
-              c.setCameraAzimuth(c.cameraAzRef.current);
-              c.setCameraElevation(c.cameraElevRef.current);
-            }
-          }
         }
       },
       onPanResponderRelease: (evt) => {
