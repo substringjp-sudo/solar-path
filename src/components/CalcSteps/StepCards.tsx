@@ -12,8 +12,11 @@ import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, Ra
 import { makeStyles } from '../../theme/useTheme';
 import { mono } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
-import { sunLineGap, type SkyMap, type SkyPicture, type StepCard } from '../../utils/learn/calcSteps';
+import { type SkyMap, type SkyPicture, type StepCard } from '../../utils/learn/calcSteps';
 import { osc, useSvgClock, wrap } from '../LearnScreen/useSvgClock';
+import { SunLineStrip } from './SunLineVisual';
+
+export { SunLineStrip };
 
 type Lang = 'ko' | 'en' | 'ja';
 
@@ -174,36 +177,63 @@ function buildStepBayerDither(vw: number, vh: number): string {
   return d;
 }
 
-const STEP_SKYMAP_DITHER = buildStepBayerDither(320, 150);
-const STEP_SUNLINE_DITHER = buildStepBayerDither(320, 84);
+const STEP_SKYMAP_DITHER = buildStepBayerDither(320, 188);
 
 export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, language }) => {
   const t = useSvgClock(20);
-  const W = 320, H = 150, cx = W / 2, cy = H / 2, R = 62;
+  const W = 320, H = 188, cx = W / 2, cy = H / 2, R = 74, innerR = 20;
   const BG = '#0F1625';
-  const pos = (distKm: number, azDeg: number): [number, number] => {
-    const r = R * Math.sqrt(distKm / map.maxKm);
+
+  // 거리 고리를 균등 간격으로 배치해 중심 몰림과 외곽 빈 공간을 함께 해소
+  const sortedRings = [...map.ringsKm].sort((a, b) => a - b);
+  const ringCount = sortedRings.length;
+  const ringStep = ringCount > 1 ? (R - innerR) / (ringCount - 1) : R - innerR;
+  const radiusOf = (distKm: number): number => {
+    if (ringCount === 0) return R * Math.sqrt(distKm / Math.max(1, map.maxKm));
+    if (ringCount === 1) return (innerR + R) / 2;
+    const exact = sortedRings.findIndex(km => Math.abs(km - distKm) < 1e-3);
+    if (exact >= 0) return innerR + exact * ringStep;
+    const hi = sortedRings.findIndex(km => km > distKm);
+    if (hi <= 0) return innerR * (distKm / Math.max(1, sortedRings[0]));
+    const lo = hi - 1;
+    const frac = (distKm - sortedRings[lo]) / Math.max(1e-3, sortedRings[hi] - sortedRings[lo]);
+    return innerR + (lo + frac) * ringStep;
+  };
+  const posAt = (r: number, azDeg: number): [number, number] => {
     const a = (azDeg * Math.PI) / 180;
     return [cx + r * Math.sin(a), cy - r * Math.cos(a)];
   };
-  const [sx, sy] = pos(map.maxKm, map.sunAzDeg);
+
+  // ±180° 중복 셀 제거 및 고리별 점 개수 집계
+  const seen = new Set<string>();
+  const uniqueCells = map.cells.filter(c => {
+    const k = `${Math.round(c.distKm * 10)}:${((Math.round(c.azDeg) % 360) + 360) % 360}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  const countByRing = new Map<number, number>();
+  for (const c of uniqueCells) {
+    const key = Math.round(c.distKm * 10);
+    countByRing.set(key, (countByRing.get(key) ?? 0) + 1);
+  }
+
+  const [sx, sy] = posAt(R, map.sunAzDeg);
   const aria = L3(language, '주변 구름 지도', 'Cloud map around you', '周りの雲の地図');
   const sunLabel = L3(language, '해 쪽', 'Sun', '太陽側');
   const sa = (map.sunAzDeg * Math.PI) / 180;
   const sunAnchor: 'start' | 'middle' | 'end' = Math.sin(sa) > 0.35 ? 'start' : Math.sin(sa) < -0.35 ? 'end' : 'middle';
-  const sunLx = cx + (R + 17) * Math.sin(sa);
-  const sunLy = Math.min(H - 5, Math.max(20, cy - (R + 14) * Math.cos(sa) + 3));
+  const sunLx = Math.max(8, Math.min(W - 8, cx + (R + 18) * Math.sin(sa)));
+  const sunLy = Math.min(H - 6, Math.max(18, cy - (R + 15) * Math.cos(sa) + 3));
   const sunLabelW = [...sunLabel].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? 9 : 5.4), 0) + 4;
   const sunLabelX = sunAnchor === 'start' ? sunLx - 2 : sunAnchor === 'end' ? sunLx - sunLabelW + 2 : sunLx - sunLabelW / 2;
-  const labelRings: { km: number; y: number }[] = [];
-  let lastLabelY = -Infinity;
-  for (const km of map.ringsKm) {
-    const ry = cy + R * Math.sqrt(km / map.maxKm);
-    if (ry - lastLabelY >= 9) { labelRings.push({ km, y: ry }); lastLabelY = ry; }
-  }
-  const youRingR = osc(t, 2.8, 5, 10);
+
+  const labelAngleRad = (150 * Math.PI) / 180;
+  const youRingR = osc(t, 2.8, 5, 9.5);
   const youRingOp = osc(t, 2.8, 0.65, 0.12);
   const dashFlow = -wrap(t * 14, 12);
+  const driftAmp = Math.min(0.95, ringStep * 0.06);
+
   return (
     <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 0 }}>
       <Defs>
@@ -217,153 +247,79 @@ export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, lan
       </Defs>
       <G clipPath="url(#sc-skymap-clip)">
         <Rect x={0} y={0} width={W} height={H} fill="url(#sc-skymap-bg)" />
-        {map.ringsKm.map(km => <Circle key={km} cx={cx} cy={cy} r={R * Math.sqrt(km / map.maxKm)} fill="none" stroke="rgba(255,255,255,0.12)" />)}
-        {map.cells.map((c, i) => {
-          const [px, py] = pos(c.distKm, c.azDeg);
-          const puffR = 3.2 + 6.8 * c.cover;
-          const op = Number((0.12 + 0.5 * c.cover).toFixed(2));
-          const dx = osc(t, 7 + (i % 4), -1.2, 1.2, i * 0.7);
-          const dy = osc(t, 8 + (i % 3), -0.8, 0.8, i * 1.1);
+        {sortedRings.map(km => (
+          <Circle key={km} cx={cx} cy={cy} r={radiusOf(km)} fill="none" stroke="rgba(255,255,255,0.13)" />
+        ))}
+        {uniqueCells.map((c, i) => {
+          if (c.cover < 0.04) return null;
+          const rk = radiusOf(c.distKm);
+          const nRing = Math.max(4, countByRing.get(Math.round(c.distKm * 10)) ?? 8);
+          const arcSpan = (2 * Math.PI * rk) / nRing;
+          const scale = 0.34 + 0.66 * Math.pow(c.cover, 0.7);
+          const rx = Math.min(arcSpan * 0.44, rk * 0.36) * scale;
+          const ry = Math.min(ringStep * 0.42, Math.max(3.6, rx * 0.65)) * (0.45 + 0.55 * scale);
+          const op = Number((0.16 + 0.66 * c.cover).toFixed(2));
+          const [px, py] = posAt(rk, c.azDeg);
+          const spreadDeg = ((rx * 0.48) / Math.max(8, rk)) * (180 / Math.PI);
+          const [lx, ly] = posAt(rk, c.azDeg - spreadDeg);
+          const [rxp, ryp] = posAt(rk, c.azDeg + spreadDeg);
+          const dx = osc(t, 7 + (i % 4), -driftAmp, driftAmp, i * 0.7);
+          const dy = osc(t, 8 + (i % 3), -driftAmp * 0.7, driftAmp * 0.7, i * 1.1);
           return (
             <G key={i} transform={`translate(${dx}, ${dy})`} opacity={op}>
-              <Ellipse cx={px} cy={py} rx={puffR * 1.2} ry={puffR * 0.72} fill="#E2E8F0" />
-              <Circle cx={px - puffR * 0.45} cy={py - puffR * 0.15} r={puffR * 0.62} fill="#F1F5F9" />
-              <Circle cx={px + puffR * 0.38} cy={py - puffR * 0.22} r={puffR * 0.55} fill="#CBD5E1" />
+              <Ellipse
+                cx={lx}
+                cy={ly}
+                rx={rx * 0.50}
+                ry={ry * 0.76}
+                fill="#F1F5F9"
+                transform={`rotate(${c.azDeg - spreadDeg}, ${lx}, ${ly})`}
+              />
+              <Ellipse
+                cx={rxp}
+                cy={ryp}
+                rx={rx * 0.48}
+                ry={ry * 0.74}
+                fill="#CBD5E1"
+                transform={`rotate(${c.azDeg + spreadDeg}, ${rxp}, ${ryp})`}
+              />
+              <Ellipse
+                cx={px}
+                cy={py}
+                rx={rx * 0.64}
+                ry={ry * 0.96}
+                fill="#E2E8F0"
+                transform={`rotate(${c.azDeg}, ${px}, ${py})`}
+              />
             </G>
           );
         })}
         <Line x1={cx} y1={cy} x2={sx} y2={sy} stroke="#F97316" strokeWidth={1.6} strokeDasharray="4 3" strokeDashoffset={dashFlow} />
-        <Circle cx={sx} cy={sy} r={3.5} fill="#FBBF24" opacity={0.9} />
+        <Circle cx={sx} cy={sy} r={3.5} fill="#FBBF24" opacity={0.95} />
         <Circle cx={cx} cy={cy} r={youRingR} fill="none" stroke="#38BDF8" strokeWidth={1.1} opacity={youRingOp} />
         <Circle cx={cx} cy={cy} r={3.2} fill="#38BDF8" />
-        <Rect x={sunLabelX} y={sunLy - 9} width={sunLabelW} height={12} rx={3} fill={BG} opacity={0.85} />
+        <Rect x={sunLabelX} y={sunLy - 9} width={sunLabelW} height={12} rx={3} fill={BG} opacity={0.86} />
         <SvgText x={sunLx} y={sunLy} fill="#F97316" fontSize={9} fontFamily={mono} textAnchor={sunAnchor}>{sunLabel}</SvgText>
-        <SvgText x={cx} y={11} fill="#94A3B8" fontSize={9} fontFamily={mono} textAnchor="middle">N</SvgText>
-        {labelRings.map(({ km, y: ry }) => {
-          const w = String(km).length * 5 + 4;
+        <SvgText x={cx} y={12} fill="#94A3B8" fontSize={9} fontFamily={mono} textAnchor="middle">N</SvgText>
+        <SvgText x={cx + R + 10} y={cy + 3} fill="#64748B" fontSize={8.5} fontFamily={mono} textAnchor="start">E</SvgText>
+        <SvgText x={cx} y={H - 5} fill="#64748B" fontSize={8.5} fontFamily={mono} textAnchor="middle">S</SvgText>
+        <SvgText x={cx - R - 10} y={cy + 3} fill="#64748B" fontSize={8.5} fontFamily={mono} textAnchor="end">W</SvgText>
+        {sortedRings.map(km => {
+          const rk = radiusOf(km);
+          const lx = cx + rk * Math.sin(labelAngleRad);
+          const ly = cy - rk * Math.cos(labelAngleRad);
+          const w = String(km).length * 4.8 + 4;
           return (
             <React.Fragment key={`l${km}`}>
-              <Rect x={cx - w / 2} y={ry - 5} width={w} height={10} rx={2} fill={BG} opacity={0.85} />
-              <SvgText x={cx} y={ry + 3} fill="#9AA8BA" fontSize={8} fontFamily={mono} textAnchor="middle">{km}</SvgText>
+              <Rect x={lx - w / 2} y={ly - 5} width={w} height={10} rx={2} fill={BG} opacity={0.86} />
+              <SvgText x={lx} y={ly + 3} fill="#9AA8BA" fontSize={7.8} fontFamily={mono} textAnchor="middle">{km}</SvgText>
             </React.Fragment>
           );
         })}
-        <SvgText x={W - 4} y={H - 5} fill="#778699" fontSize={8} fontFamily={mono} textAnchor="end">km</SvgText>
-        <Path d={STEP_SKYMAP_DITHER} fill="#020617" opacity={0.22} />
+        <SvgText x={W - 6} y={H - 5} fill="#778699" fontSize={8} fontFamily={mono} textAnchor="end">km</SvgText>
+        <Path d={STEP_SKYMAP_DITHER} fill="#020617" opacity={0.20} />
       </G>
     </Svg>
-  );
-};
-
-/**
- * 해 방향 옆모습 띠: 나(왼쪽)에서 해 쪽으로 거리별 구름을 옆에서 본 그림. 먼 곳에 구름 틈이 있으면 낮은 해의 빛이 그 틈으로 들어와
- * 가까운 구름의 밑면을 비춥니다(그림의 주황 선). 틈이 없으면 선이 없고 글이 그렇다고 말합니다. 하늘 위에 그리므로 화면 모드와 상관없이 어둡습니다.
- */
-export const SunLineStrip: React.FC<{ map: SkyMap; language: Lang }> = ({ map, language }) => {
-  const t = useSvgClock(24);
-  const styles = useStyles();
-  const line = map.sunLine ?? [];
-  const W = 320, H = 84, X0 = 24, X1 = 300, GY = 70;
-  const x = (km: number) => X0 + (km / map.maxKm) * (X1 - X0);
-  const gap = sunLineGap(line);
-  const pitch = line.length > 1 ? (x(line[line.length - 1].distKm) - x(line[0].distKm)) / (line.length - 1) : 30;
-  const nearThick = line.find(p => p.cover >= 0.6);
-  const aria = L3(language, '해 방향 거리별 구름 옆모습', 'Side view of clouds toward the sun by distance', '太陽方向の距離別の雲の横から見た図');
-  const rayFlow = wrap(t * 24, 16);
-  const sunGlow = osc(t, 3.2, 13, 17);
-  const redBaseOp = osc(t, 3.2, 0.6, 0.95);
-  return (
-    <View>
-      <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 0 }}>
-        <Defs>
-          <ClipPath id="sc-sunline-clip">
-            <Rect x={0} y={0} width={W} height={H} />
-          </ClipPath>
-          <LinearGradient id="sc-sunline-sky" x1="0" y1="0" x2="1" y2="0.8">
-            <Stop offset="0%" stopColor="#0F172A" />
-            <Stop offset="65%" stopColor="#262845" />
-            <Stop offset="100%" stopColor="#7C3F2C" />
-          </LinearGradient>
-          <RadialGradient id="sc-sunline-sun" cx="50%" cy="50%" r="50%">
-            <Stop offset="0%" stopColor="#FEF08A" stopOpacity={0.95} />
-            <Stop offset="50%" stopColor="#F97316" stopOpacity={0.45} />
-            <Stop offset="100%" stopColor="#F97316" stopOpacity={0} />
-          </RadialGradient>
-          <LinearGradient id="sc-sunline-beam" x1="1" y1="0.8" x2="0" y2="0.2">
-            <Stop offset="0%" stopColor="#FDBA74" stopOpacity={0.45} />
-            <Stop offset="100%" stopColor="#FB7185" stopOpacity={0.08} />
-          </LinearGradient>
-        </Defs>
-        <G clipPath="url(#sc-sunline-clip)">
-          <Rect x={0} y={0} width={W} height={H} fill="url(#sc-sunline-sky)" />
-          {gap && nearThick ? (
-            <>
-              <Path
-                d={`M ${W - 8} ${GY - 4} L ${x(nearThick.distKm) + pitch * 0.3} 33 L ${x(nearThick.distKm) - pitch * 0.4} 35 Z`}
-                fill="url(#sc-sunline-beam)"
-                opacity={redBaseOp}
-              />
-              <Line
-                x1={W - 8}
-                y1={GY - 4}
-                x2={x(nearThick.distKm)}
-                y2={34}
-                stroke="#FB923C"
-                strokeWidth={1.7}
-                strokeDasharray="5 5"
-                strokeDashoffset={rayFlow}
-              />
-            </>
-          ) : null}
-          {line.map((p, idx) => {
-            const cxp = x(p.distKm);
-            const hw = pitch * 0.48;
-            const sc = 0.65 + 0.45 * p.cover;
-            const op = Math.min(0.92, 0.1 + 0.82 * p.cover);
-            const dx = osc(t, 7 + (idx % 3), -1.8, 1.8, idx * 0.9);
-            const litBase = !!(gap && nearThick && Math.abs(p.distKm - nearThick.distKm) < 1e-3);
-            return (
-              <G key={p.distKm} transform={`translate(${dx}, 0)`}>
-                <Path
-                  d={`M ${cxp - hw} 33 C ${cxp - hw} ${30 - 6 * sc} ${cxp - hw * 0.45} ${26 - 8 * sc} ${cxp - hw * 0.15} ${28 - 5 * sc} C ${cxp + hw * 0.1} ${22 - 8 * sc} ${cxp + hw * 0.55} ${24 - 6 * sc} ${cxp + hw * 0.72} ${28 - 3 * sc} C ${cxp + hw * 1.05} ${29 - 2 * sc} ${cxp + hw} 33 ${cxp + hw * 0.9} 34 L ${cxp - hw * 0.9} 34 Z`}
-                  fill="#E2E8F0"
-                  opacity={op}
-                />
-                {litBase && (
-                  <Ellipse cx={cxp} cy={34.5} rx={hw * 0.8} ry={2.2} fill="#F97316" opacity={redBaseOp} />
-                )}
-              </G>
-            );
-          })}
-          {gap && nearThick ? (
-            <Rect
-              x={x(gap.fromKm) - pitch / 2}
-              y={14}
-              width={x(gap.toKm) - x(gap.fromKm) + pitch}
-              height={23}
-              rx={3}
-              fill="none"
-              stroke="#4ADE80"
-              strokeWidth={1.2}
-              strokeDasharray="3 2"
-              opacity={osc(t, 2.8, 0.6, 1.0)}
-            />
-          ) : null}
-          <Path d={`M 0 ${GY} Q 80 ${GY - 4} 170 ${GY - 1} Q 250 ${GY + 2} ${W} ${GY - 3} L ${W} ${H} L 0 ${H} Z`} fill="#162033" />
-          <Circle cx={W - 8} cy={GY - 4} r={sunGlow} fill="url(#sc-sunline-sun)" />
-          <Circle cx={W - 8} cy={GY - 4} r={5} fill="#FDE047" />
-          <Circle cx={X0} cy={GY - 3} r={3} fill="#38BDF8" />
-          <SvgText x={X0} y={H - 3} fill="#94A3B8" fontSize={8} fontFamily={mono} textAnchor="middle">{L3(language, '나', 'You', '自分')}</SvgText>
-          <SvgText x={W - 8} y={H - 3} fill="#94A3B8" fontSize={8} fontFamily={mono} textAnchor="end">{`${map.maxKm} km`}</SvgText>
-          <Path d={STEP_SUNLINE_DITHER} fill="#020617" opacity={0.20} />
-        </G>
-      </Svg>
-      <Text style={styles.hint}>
-        {gap && nearThick
-          ? L3(language, `해 쪽 ${gap.fromKm}–${gap.toKm} km 구간에 구름 틈이 있어 낮은 해의 빛이 가까운 구름 밑면을 비춥니다.`, `There is a gap ${gap.fromKm}–${gap.toKm} km toward the sun. Low sunlight passes through and lights the underside of the nearer clouds.`, `太陽方向${gap.fromKm}〜${gap.toKm} kmに雲の切れ間があり、低い太陽の光が近くの雲の底を照らします。`)
-          : L3(language, '해 쪽에 빛이 들어올 구름 틈이 없어 구름이 빛을 가려 회색으로 보입니다.', 'There is no gap toward the sun for light to come through. Cloud blocks the light and looks grey.', '太陽方向に光が入る切れ間がなく、雲が光を遮って灰色に見えます。')}
-      </Text>
-    </View>
   );
 };
 

@@ -8,7 +8,7 @@
  */
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { ChevronRight, Cloud, Compass, Moon, Sparkles, Sun, Wind } from '../ui/icons';
+import { Compass, Moon, Sparkles, Sun, Wind } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, radius, space, type } from '../../theme/tokens';
@@ -140,17 +140,6 @@ export const TodaySection: React.FC<Props> = ({
             <Text style={styles.evDesc} numberOfLines={2}>{ev.description}</Text>
           </View>
         </PressScale>
-
-        <View style={styles.evSideActions}>
-          <PressScale
-            style={styles.calcMiniBtn}
-            onPress={() => onOpenTopic(ev.topic)}
-            accessibilityRole="button"
-            accessibilityLabel={`${ev.title} — ${L3(language, '계산 과정', 'How it works', '計算過程')}`}
-          >
-            <ChevronRight size={13} color={color.textMute} />
-          </PressScale>
-        </View>
       </View>
     );
   };
@@ -251,7 +240,7 @@ export const TodaySection: React.FC<Props> = ({
 
           {/* 값 자세히 (긴 상세 설명은 접어서 깔끔하게) */}
           <Fold
-            label={L3(language, '값 자세히 · 천체 해설', 'Detailed values & sky briefing', '詳しい値・天体解説')}
+            label={L3(language, '자세히', 'Details', '詳しく')}
             closeLabel={L3(language, '접기', 'Collapse', '閉じる')}
           >
             <View style={styles.detailStack}>
@@ -344,7 +333,7 @@ export const TodaySection: React.FC<Props> = ({
           {upcomingEvents.length > 0 && (
             <View style={styles.evListWrap}>
               <Text style={styles.secTitle}>
-                {L3(language, '이벤트 순서 · 탭하면 그래프에 표시', 'Events · tap to highlight', 'イベント順・タップで表示')}
+                {L3(language, '이벤트 순서', 'Events', 'イベント順')}
               </Text>
               <View style={styles.evList}>
                 {shownUpcoming.map((ev, i) => renderEventRow(ev, i))}
@@ -480,22 +469,4 @@ const useStyles = makeStyles((color) => ({
   evBadge: { fontSize: 11, fontWeight: '700' },
   evBadgeDim: { fontSize: 11, color: color.textDim },
   evDesc: { fontSize: 12, color: color.textDim, lineHeight: 16 },
-  evSideActions: { gap: 4, alignItems: 'center' },
-  go3dBtn: {
-    backgroundColor: color.glowSoft,
-    borderRadius: radius.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    minHeight: 28,
-    justifyContent: 'center',
-  },
-  go3dText: { fontSize: 11, fontWeight: '700' },
-  calcMiniBtn: {
-    width: 28,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.sm,
-    backgroundColor: color.fill,
-  },
 }));

@@ -2,25 +2,23 @@
  * ForecastSection.tsx — 데이터 페이지 **③ 앞으로 16일** 7열 달력 구역.
  *
  * - 7열(월~일) 달력 각 칸에 **일출 · 일몰 점수 둘 다**와 밤 **별 점수**를 함께 보입니다.
- * - 멀수록 신뢰도가 낮아지는 경향을 투명도 + 아래 신뢰도 막대로 나타냅니다.
- * - 칸을 누르면 상세 카드가 열리고 페이지 전체(지금 · 원리 · 근거)가 그 날로 전환됩니다.
+ * - 날짜를 한눈에 훑어보는 읽기 전용 달력으로, 탭해도 페이지의 현재 시각·날짜는 바뀌지 않습니다.
  */
 import React, { useMemo } from 'react';
 import { Switch, Text, View } from 'react-native';
-import { RotateCw, Sunrise, Sunset } from '../ui/icons';
+import { RotateCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { ChamferBorder } from '../glass/ChamferBorder';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/ui/i18n';
-import { mono, radius, space, type, TOUCH } from '../../theme/tokens';
+import { mono, space, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useDataColors, useThemeColors } from '../../theme/useTheme';
 import { PressScale, DotSpinner } from '../ui';
-import { localHHMM, verdictColor, verdictWord } from '../SunsetSimulation/PredictionCard';
 import type { ForecastDay } from '../../utils/weather/sunForecast';
 import type { CloudPathData } from '../../utils/weather/weather';
 import type { ForecastLoadState } from '../../hooks/useForecastDays';
 import type { AccuracyTier } from '../../utils/time/timeBar';
-import { sameNoon, type LearnPick } from '../../utils/learn/learnSections';
+import type { LearnPick } from '../../utils/learn/learnSections';
 import { buildCalendarDays, type CalendarDayCell } from '../../utils/learn/learnNoteData';
 
 interface Props {
@@ -28,8 +26,8 @@ interface Props {
   load: ForecastLoadState;
   hasForecast: boolean;
   onRetry: () => void;
-  pick: LearnPick | null;
-  onPick: (p: LearnPick) => void;
+  pick?: LearnPick | null;
+  onPick?: (p: LearnPick) => void;
   tz: number;
   language: Language;
   forecast?: CloudPathData[] | null;
@@ -66,8 +64,6 @@ export const ForecastSection: React.FC<Props> = ({
   load,
   hasForecast,
   onRetry,
-  pick,
-  onPick,
   tz,
   language,
   forecast = null,
@@ -109,11 +105,6 @@ export const ForecastSection: React.FC<Props> = ({
     }
   };
 
-  const selectedCell = useMemo(
-    () => (pick ? cal.cells.find(c => sameNoon(c.noonMs, pick.noonMs)) ?? null : null),
-    [cal.cells, pick],
-  );
-
   // 7열 달력 행으로 분할
   const calendarRows = useMemo(() => {
     const slots: Array<CalendarDayCell | null> = [
@@ -137,27 +128,12 @@ export const ForecastSection: React.FC<Props> = ({
         )
       : L3(language, '앞으로 16일 일출 · 일몰 · 별 흐름', '16-day sunrise, sunset & star outlook', 'これから16日の日の出・日の入り・星');
 
-  const reliabilityText = (tier: CalendarDayCell['tier']) =>
-    tier === 'high'
-      ? L3(language, '예보 신뢰 높음', 'High forecast confidence', '予報信頼度 高')
-      : tier === 'medium'
-        ? L3(language, '예보 신뢰 보통', 'Moderate confidence', '予報信頼度 中')
-        : L3(language, '경향만 참고', 'Rough trend only', '傾向のみ参考');
-
   const riseShort = L3(language, '출', 'R', '出');
   const setShort = L3(language, '몰', 'S', '入');
 
   return (
     <View style={styles.wrap}>
       <Text style={styles.headline}>{topHeadline}</Text>
-      <Text style={styles.lead}>
-        {L3(
-          language,
-          '칸 안의 일출·일몰 숫자는 노을 점수, 점은 밤 별 점수. 칸을 탭하면 페이지 전체가 그 날짜로 바뀝니다.',
-          'Each cell shows sunrise & sunset glow scores plus night star score. Tap any day to inspect it.',
-          '各マスの数値は日の出・日の入りの夕焼けスコア、丸は星スコア。タップするとページ全体がその日に切り替わります。',
-        )}
-      </Text>
 
       {load.kind === 'loading' && !hasForecast && (
         <View style={styles.status}>
@@ -193,28 +169,21 @@ export const ForecastSection: React.FC<Props> = ({
             <View key={`wk-${ri}`} style={styles.calRow}>
               {row.map((cell, ci) => {
                 if (!cell) return <View key={`empty-${ri}-${ci}`} style={styles.cellEmpty} />;
-                const picked = !!pick && sameNoon(cell.noonMs, pick.noonMs);
                 const confOp = cell.tier === 'high' ? 1 : cell.tier === 'medium' ? 0.72 : 0.48;
                 const rVal = cell.sunrise?.score != null ? Math.round(cell.sunrise.score) : null;
                 const sVal = cell.sunset?.score != null ? Math.round(cell.sunset.score) : null;
                 const tintOp = cell.maxGlowScore != null ? Math.min(0.32, (cell.maxGlowScore / 100) * 0.26 * confOp + (cell.isTop ? 0.1 : 0.05)) : 0.05;
 
                 return (
-                  <PressScale
+                  <View
                     key={cell.noonMs}
                     style={styles.cell}
-                    onPress={() => {
-                      const defaultSide = (sVal ?? -1) >= (rVal ?? -1) ? 'sunset' : 'sunrise';
-                      onPick({ noonMs: cell.noonMs, side: defaultSide });
-                    }}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: picked }}
                     accessibilityLabel={`${cell.label} ${riseShort} ${rVal ?? '-'} ${setShort} ${sVal ?? '-'}`}
                   >
                     <ChamferBorder
                       strokeWidth={2}
-                      color={picked ? color.accent : color.borderStrong}
-                      fill={picked ? color.accentSoft : `rgba(165, 180, 252, ${tintOp.toFixed(2)})`}
+                      color={cell.isToday ? color.accent : color.borderStrong}
+                      fill={`rgba(165, 180, 252, ${tintOp.toFixed(2)})`}
                     />
                     <Text style={[styles.cellDate, cell.isToday && { color: color.accent, fontWeight: '700' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
                       {cell.label}
@@ -243,54 +212,11 @@ export const ForecastSection: React.FC<Props> = ({
                         {cell.starScore != null ? cell.starScore : '—'}
                       </Text>
                     </View>
-                  </PressScale>
+                  </View>
                 );
               })}
             </View>
           ))}
-        </View>
-      )}
-
-      {/* 선택된 날 상세 카드 (일출 · 일몰 둘 다 표시) */}
-      {selectedCell && (
-        <View style={styles.selCard}>
-          <ChamferBorder strokeWidth={2} color={color.borderStrong} fill={color.fill} />
-          <View style={styles.selHead}>
-            <Text style={styles.selTitle}>{`${selectedCell.label} (${selectedCell.dowLabel})`}</Text>
-            <Text style={styles.selMeta}>{reliabilityText(selectedCell.tier)}</Text>
-          </View>
-
-          {([
-            { ev: selectedCell.sunrise, side: 'sunrise' as const, label: L3(language, '일출', 'Sunrise', '日の出'), icon: <DotIcon Icon={Sunrise} size={13} color={dataColor.sunrise} /> },
-            { ev: selectedCell.sunset, side: 'sunset' as const, label: L3(language, '일몰', 'Sunset', '日の入り'), icon: <DotIcon Icon={Sunset} size={13} color={dataColor.sunset} /> },
-          ]).map(({ ev, side, label, icon }) => {
-            const activeSide = pick?.side === side;
-            const time = ev ? localHHMM(ev.peakAt ?? ev.at, tz) : '—';
-            const word = ev?.quality ? verdictWord(ev.quality, language) : L3(language, '예보 없음', 'No forecast', '予報なし');
-            const tone = ev?.quality ? verdictColor(ev.quality, dataColor, color) : color.textMute;
-            const score = ev?.score != null ? `${Math.round(ev.score)}` : '—';
-            return (
-              <View
-                key={side}
-                style={styles.selSideRow}
-              >
-                <ChamferBorder
-                  strokeWidth={2}
-                  color={activeSide ? color.accent : color.borderStrong}
-                  fill={activeSide ? color.accentSoft : color.panel}
-                />
-                <PressScale
-                  style={styles.selSideInfo}
-                  onPress={() => onPick({ noonMs: selectedCell.noonMs, side })}
-                >
-                  {icon}
-                  <Text style={styles.selSideLabel}>{label}</Text>
-                  <Text style={styles.selSideTime}>{time}</Text>
-                  <Text style={[styles.selSideVerdict, { color: tone }]}>{`${word} ${score}`}</Text>
-                </PressScale>
-              </View>
-            );
-          })}
         </View>
       )}
 
@@ -314,7 +240,6 @@ export const ForecastSection: React.FC<Props> = ({
 const useStyles = makeStyles((color) => ({
   wrap: { gap: space.sm + 2 },
   headline: { fontSize: 17, fontWeight: '700', lineHeight: 24, color: color.text },
-  lead: { ...type.body, fontSize: 12.5, color: color.textDim, lineHeight: 18 },
 
   status: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: TOUCH },
   statusText: { ...type.body, color: color.textDim },
@@ -348,31 +273,6 @@ const useStyles = makeStyles((color) => ({
   starMiniRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 1 },
   starDot: { width: 5, height: 5, borderRadius: 0 },
   starMiniVal: { fontFamily: mono, fontSize: 9.5, color: color.textDim },
-
-  selCard: {
-    borderRadius: 0,
-    backgroundColor: 'transparent',
-    padding: space.sm + 2,
-    gap: 6,
-  },
-  selHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
-  selTitle: { ...type.bodyStrong, fontSize: 13, color: color.text },
-  selMeta: { fontSize: 11, color: color.textMute },
-  selSideRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    borderRadius: 0,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    backgroundColor: 'transparent',
-  },
-  selSideInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  selSideLabel: { fontSize: 12, fontWeight: '700', color: color.text },
-  selSideTime: { fontFamily: mono, fontSize: 12, color: color.textDim },
-  selSideVerdict: { fontSize: 12, fontWeight: '700', marginLeft: 'auto' },
-  go3dBtn: { backgroundColor: color.accentSoft, borderRadius: radius.pill, paddingHorizontal: 9, paddingVertical: 4 },
-  go3dText: { fontSize: 11, fontWeight: '700' },
 
   swRow: {
     flexDirection: 'row',

@@ -46,7 +46,7 @@ export interface BarPart { value: number; display: string }
 export interface SkyMapCell { distKm: number; azDeg: number; cover: number; low: number; mid: number; high: number }
 
 /** 해 쪽을 포함한 주변 구름 지도(북쪽이 위). 해 방향 선과 거리 고리를 함께 그립니다. */
-export interface SkyMap { maxKm: number; ringsKm: number[]; cells: SkyMapCell[]; sunAzDeg: number; /** 해 방향 거리별 구름(옆모습 띠) */ sunLine?: SunLinePoint[] }
+export interface SkyMap { maxKm: number; ringsKm: number[]; cells: SkyMapCell[]; sunAzDeg: number; sunAltDeg?: number; sunDirLabel?: string; sunLine?: SunLinePoint[] }
 
 /** 해 방향 줄의 한 점: 관측점에서의 거리(km)와 층을 합친 운량(0~1) */
 export interface SunLinePoint { distKm: number; cover: number }

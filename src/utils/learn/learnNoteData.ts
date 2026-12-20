@@ -65,18 +65,13 @@ export function buildLiveSkyMap(
   const times = hourlyTimeMs(path[0]);
   if (times && !hourlyCovers(times, tMs)) return null;
 
-  const sunAzDeg = ((sunPosition(when, lat, lon).azimuth * DEG + 180) % 360 + 360) % 360;
+  const sunPos = sunPosition(when, lat, lon);
+  const sunAzDeg = ((sunPos.azimuth * DEG + 180) % 360 + 360) % 360;
+  const sunAltDeg = sunPos.altitude * DEG;
   const aligned = alignRingToSun(getInterpolatedWeather(path, when), sunAzDeg);
   const cells: SkyMapCell[] = aligned
     .filter(p => p.distance > 0)
-    .map(p => ({
-      distKm: p.distance,
-      azDeg: (((sunAzDeg + p.azimuthOffset) % 360) + 360) % 360,
-      cover: cover3(p.low, p.mid, p.high),
-      low: p.low,
-      mid: p.mid,
-      high: p.high,
-    }));
+    .map(p => ({ distKm: p.distance, azDeg: (((sunAzDeg + p.azimuthOffset) % 360) + 360) % 360, cover: cover3(p.low, p.mid, p.high), low: p.low, mid: p.mid, high: p.high }));
   if (cells.length === 0) return null;
 
   const ringsKm = [...new Set(cells.map(c => c.distKm))].sort((a, b) => a - b);
@@ -84,36 +79,31 @@ export function buildLiveSkyMap(
   const sunLine = sunLineProfile(aligned);
   const gap = sunLineGap(sunLine);
   const sunDir = skyDirection(sunAzDeg, language) ?? `${Math.round(sunAzDeg)}°`;
-
   const obs = aligned.find(p => p.distance === 0);
   const overhead = obs ? cover3(obs.low, obs.mid, obs.high) : 0;
+  const avgSunLine = sunLine.length ? sunLine.reduce((s, p) => s + p.cover, 0) / sunLine.length : overhead;
 
   let summaryText: string;
-  if (gap) {
-    summaryText = L3(
-      language,
-      `${sunDir} ${gap.fromKm}~${gap.toKm}km에 구름 틈 — 낮은 햇빛이 구름 밑면에 닿을 통로`,
-      `Cloud gap ${gap.fromKm}–${gap.toKm} km toward ${sunDir} — path for low sunlight onto cloud bases`,
-      `${sunDir} ${gap.fromKm}〜${gap.toKm}kmに雲の切れ間 — 低い陽光が雲底に届く通路`,
-    );
+  if (sunAltDeg < -6) {
+    summaryText = overhead < 0.25
+      ? L3(language, `해가 지평선 아래 ${Math.abs(Math.round(sunAltDeg))}° · 구름이 적어 별빛이 잘 통하는 밤하늘`, `Sun ${Math.abs(Math.round(sunAltDeg))}° below horizon · clear night sky for stars`, `太陽は地平線下${Math.abs(Math.round(sunAltDeg))}°・雲が少なく星が見やすい夜空`)
+      : L3(language, `해가 지평선 아래 ${Math.abs(Math.round(sunAltDeg))}° · 직사광 없이 구름이 별빛을 가림`, `Sun ${Math.abs(Math.round(sunAltDeg))}° below horizon · clouds block starlight`, `太陽は地平線下${Math.abs(Math.round(sunAltDeg))}°・雲が星明かりを遮る状態`);
+  } else if (sunAltDeg >= 12) {
+    summaryText = avgSunLine < 0.3
+      ? L3(language, `${sunDir} 고도 +${Math.round(sunAltDeg)}° · 구름 방해가 적어 직사광이 지면까지 도달`, `${sunDir} alt +${Math.round(sunAltDeg)}° · direct sunlight reaches the ground`, `${sunDir} 高度+${Math.round(sunAltDeg)}°・雲が少なく直射日光が地上へ到達`)
+      : avgSunLine < 0.68
+        ? L3(language, `${sunDir} 고도 +${Math.round(sunAltDeg)}° · 구름 틈은 직달광, 두꺼운 구름은 산란·그림자 형성`, `${sunDir} alt +${Math.round(sunAltDeg)}° · sunbeams pierce gaps while thick clouds cast shadows`, `${sunDir} 高度+${Math.round(sunAltDeg)}°・雲間は直射光、厚い雲は散乱と影を形成`)
+        : L3(language, `${sunDir} 고도 +${Math.round(sunAltDeg)}° · 두꺼운 구름층이 햇빛을 위에서 산란시켜 확산광 형성`, `${sunDir} alt +${Math.round(sunAltDeg)}° · thick cloud layer diffuses sunlight into overcast glow`, `${sunDir} 高度+${Math.round(sunAltDeg)}°・厚い雲が上空で光を拡散し曇天光に`);
+  } else if (gap) {
+    summaryText = L3(language, `${sunDir} ${gap.fromKm}~${gap.toKm}km에 구름 틈 — 낮은 햇빛이 구름 밑면에 닿을 통로`, `Cloud gap ${gap.fromKm}–${gap.toKm} km toward ${sunDir} — path for low sunlight onto cloud bases`, `${sunDir} ${gap.fromKm}〜${gap.toKm}kmに雲の切れ間 — 低い陽光が雲底に届く通路`);
   } else if (overhead < 0.25) {
-    summaryText = L3(
-      language,
-      `머리 위와 ${sunDir} 해 쪽 하늘이 비교적 트여 있음`,
-      `Sky overhead and toward ${sunDir} is relatively clear`,
-      `頭上と${sunDir}の太陽側の空が比較的開けています`,
-    );
+    summaryText = L3(language, `머리 위와 ${sunDir} 해 쪽 하늘이 비교적 트여 있음`, `Sky overhead and toward ${sunDir} is relatively clear`, `頭上と${sunDir}の太陽側の空が比較的開けています`);
   } else {
-    summaryText = L3(
-      language,
-      `${sunDir} 해 쪽 경로에 구름이 이어져 틈이 좁음`,
-      `Continuous clouds toward ${sunDir} leave few openings`,
-      `${sunDir}の太陽方向に雲が連なり切れ間が少なめ`,
-    );
+    summaryText = L3(language, `${sunDir} 해 쪽 경로에 구름이 이어져 틈이 좁음`, `Continuous clouds toward ${sunDir} leave few openings`, `${sunDir}の太陽方向に雲が連なり切れ間が少なめ`);
   }
 
   return {
-    map: { maxKm, ringsKm, cells, sunAzDeg, sunLine },
+    map: { maxKm, ringsKm, cells, sunAzDeg, sunAltDeg, sunDirLabel: sunDir, sunLine },
     sunAzDeg,
     gap,
     summaryText,
