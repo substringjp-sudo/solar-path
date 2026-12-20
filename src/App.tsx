@@ -28,7 +28,7 @@ import { startPerfWatch } from './utils/perf/perfWatch';
 import { springTo, timeTo } from './theme/motion';
 import { motion } from './theme/tokens';
 import { StartupLastFrameOverlay, useStartupLastFrameUri } from './components/StartupLastFrameOverlay';
-import { StartupLoadingOverlay, STARTUP_LOAD_IMAGES } from './components/StartupLoadingOverlay';
+import { StartupLoadingOverlay, STARTUP_LOAD_IMAGES } from './components/StartupLoadingOverlay'; import { HeavyWorkOverlay } from './components/ui/HeavyWorkOverlay';
 import { makeStyles, useThemeColors, ForceScheme } from './theme/useTheme';
 import { LAYER } from './theme/layers';
 
@@ -472,18 +472,9 @@ function AppContent() {
         onDone={() => { setOnboardingSeen(true); setGuideReopened(false); }}
       />
 
+      <HeavyWorkOverlay active={isSplashDismissed && !showGuide} language={language} />
       {!isSplashDismissed && lastFrameUri && <StartupLastFrameOverlay uri={lastFrameUri} opacity={splashFadeAnim} progressVal={progressVal} statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm, loading.vol)} (${Math.round(loading.pct * 100)}%)`} pointerEvents={splashReady ? 'none' : 'auto'} />}
-      {!isSplashDismissed && !lastFrameUri && (
-        <StartupLoadingOverlay
-          image={randomImageRef.current}
-          opacity={splashFadeAnim}
-          contentFade={contentFade}
-          progressVal={progressVal}
-          statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm, loading.vol)} (${Math.round(loading.pct * 100)}%)`}
-          language={language}
-          pointerEvents={splashReady ? 'none' : 'auto'}
-        />
-      )}
+      {!isSplashDismissed && !lastFrameUri && <StartupLoadingOverlay image={randomImageRef.current} opacity={splashFadeAnim} contentFade={contentFade} progressVal={progressVal} statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm, loading.vol)} (${Math.round(loading.pct * 100)}%)`} language={language} pointerEvents={splashReady ? 'none' : 'auto'} />}
     </Animated.View>
   );
 }
