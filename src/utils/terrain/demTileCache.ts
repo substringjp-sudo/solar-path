@@ -1,5 +1,6 @@
 import { Platform, Image } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { fetchCustomDemTileBytes } from '../geo/geoTileRouter';
 /** 타일 한 장의 원격 URL(캐시가 내려받는 주소라 여기에 둠 — demTiles 가 다시 내보냄). */
 export const demTileUrl = (z: number, x: number, y: number): string =>
   `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
@@ -89,6 +90,25 @@ export async function invalidateDemTileCache(z: number, x: number, y: number): P
   }
 }
 
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function uint8ToBase64(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < len ? bytes[i + 1] : 0;
+    const c = i + 2 < len ? bytes[i + 2] : 0;
+    const n = (a << 16) | (b << 8) | c;
+    parts.push(
+      B64_CHARS[(n >> 18) & 63],
+      B64_CHARS[(n >> 12) & 63],
+      i + 1 < len ? B64_CHARS[(n >> 6) & 63] : '=',
+      i + 2 < len ? B64_CHARS[n & 63] : '=',
+    );
+  }
+  return parts.join('');
+}
+
 function resolveBaseFallbackUri(remoteUrl: string): string {
   try {
     const source = Image.resolveAssetSource(BASE_DEM_ASSET);
@@ -141,6 +161,29 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
     const tmpUri = `${localUri}.tmp.${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
+      const customCtl = new AbortController();
+      const customTimer = setTimeout(() => customCtl.abort(), TILE_DOWNLOAD_TIMEOUT_MS);
+      let customBytes: Uint8Array | null = null;
+      try {
+        customBytes = await fetchCustomDemTileBytes(z, x, y, customCtl.signal);
+      } catch {
+        customBytes = null;
+      } finally {
+        clearTimeout(customTimer);
+      }
+      if (customBytes && customBytes.byteLength >= 100) {
+        await FileSystem.writeAsStringAsync(tmpUri, uint8ToBase64(customBytes), {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+        await FileSystem.moveAsync({ from: tmpUri, to: localUri });
+        if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
+          savesSincePrune = 0;
+          void pruneDemDiskCacheIfNeeded();
+        }
+        return localUri;
+      }
+
       const downloadPromise = FileSystem.downloadAsync(remoteUrl, tmpUri);
       const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('DEM tile download timeout')), TILE_DOWNLOAD_TIMEOUT_MS);
