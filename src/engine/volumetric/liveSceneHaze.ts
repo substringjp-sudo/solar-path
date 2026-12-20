@@ -69,10 +69,22 @@ export function mistLayerOf(
   const sunriseDniW = dniSource === 'sat' ? 1 : smooth01(sunAltDeg, 7.5, 13.5);
   const dniTau = tauSlant != null ? Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180)) : 0;
   // 해가 낮아지거나 진 뒤(sunAltDeg < 13.5° 또는 밤)에는 DNI 만으로 안개 두께를 잴 수 없으므로,
-  // 역전층 아래 포화 습도와 경계층 에어로졸(effAod)로부터 열역학적 역전층 박무 광학두께(thermoTau)를 연속 블렌딩해 일몰 직후 안개가 갑자기 사라지지 않게 합니다.
+  // 실제 포화(RH ≥ 90% 또는 이슬점차 ≤ 2.5°C)·안개 코드(45/48)·실측 저시정(< 7.5km)이 동반될 때만
+  // 열역학적 역전층 박무(thermoTau)를 열어 맑은 새벽 복사역전이 전천 층운(cover=1)으로 오인되지 않게 합니다.
   const aodExcess = Math.max(0, (effAod ?? HAZE_BACKGROUND_AOD) - HAZE_BACKGROUND_AOD);
-  const rhLowW = smooth01(rl[0].rhPct, 78, 95);
-  const thermoTau = Math.min(2.4, aodExcess * 1.10 + rhLowW * 0.42);
+  const rhLowW = smooth01(rl[0].rhPct, 86, 97);
+  const isFogCode = obs.weatherCode === 45 || obs.weatherCode === 48;
+  const dewSpread = obs.t2mC != null && obs.td2mC != null && Number.isFinite(obs.t2mC - obs.td2mC)
+    ? Math.max(0, obs.t2mC - obs.td2mC)
+    : Infinity;
+  const effVis = obs.visibilityObs ?? obs.visibility;
+  const satVisGate = Math.max(
+    isFogCode ? 1 : 0,
+    smooth01(rl[0].rhPct, 90, 97),
+    Number.isFinite(dewSpread) ? smooth01(2.5 - dewSpread, 0, 1.8) : 0,
+    effVis != null && Number.isFinite(effVis) && !obs.visibilityObsCapped ? smooth01(7500 - effVis, 0, 4500) : 0,
+  );
+  const thermoTau = Math.min(2.4, aodExcess * 1.10 + rhLowW * 0.42) * satVisGate;
   const dniAvailW = tauSlant != null ? sunriseDniW : 0;
   const rawTau = dniTau * dniAvailW + thermoTau * (1 - dniAvailW);
   const tauW = smooth01(rawTau, MIST_MIN_TAU * 0.8, MIST_MIN_TAU * 1.4);
@@ -396,22 +408,33 @@ export function effectiveHighCoverOf(q: CloudData, fallbackWindHighKmh = 0): num
  *  - 관측 몫은 남김: 동화 칼만 이득 K(METAR · 위성이 중층을 정한 비중)만큼은 그대로, 모델 몫(1 − K)만 C 로 줄임.
  *  - 습도 단면이 없으면 그대로.
  */
+/**
+ * 임의 지점의 중층 상대습도(%)·기온(°C)으로 Sundqvist 운량 유지율(0~1)을 계산합니다.
+ * 공간 열역학장(`SpatialThermoField`)의 각 격자/고리 지점마다 독립적으로 중층 습도 게이트를 적용하기 위해 분리했습니다.
+ */
+export function midHumidityKeepAt(rhMidPct: number, tMidC: number, gainMid: number): number {
+  if (!Number.isFinite(rhMidPct)) return 1;
+  const esW = (t: number) => Math.exp((17.62 * t) / (243.12 + t));
+  const esI = (t: number) => Math.exp((22.46 * t) / (272.62 + t));
+  const t = Number.isFinite(tMidC) ? tMidC : -5;
+  const rhEff = (rhMidPct / 100) * (t < 0 ? esW(t) / esI(t) : 1);
+  const support = 1 - Math.sqrt(clamp((1 - Math.min(1, rhEff)) / (1 - 0.8), 0, 1));
+  const k = clamp(gainMid, 0, 1);
+  return k + (1 - k) * support;
+}
+
 export function midHumidityGate(obs: CloudData, thermo: ThermoInput, gainMid: number): CloudData {
   const mid = obs.mid ?? 0;
   const rl = (thermo.rhLevels ?? []).filter(q => Number.isFinite(q.zM) && Number.isFinite(q.rhPct)
     && q.zM >= LAYER_BAND_KM.lowTop * 1000 && q.zM <= LAYER_BAND_KM.midTop * 1000);
   if (mid <= 0 || !rl.length) return obs;
-  const esW = (t: number) => Math.exp((17.62 * t) / (243.12 + t));
-  const esI = (t: number) => Math.exp((22.46 * t) / (272.62 + t));
-  const rhEff = (q: { zM: number; rhPct: number }) => {
+  let bestKeep = 0;
+  for (const q of rl) {
     const t = thermoAt(q.zM, thermo).tC;
-    return (q.rhPct / 100) * (t < 0 ? esW(t) / esI(t) : 1);
-  };
-  const rh = Math.max(...rl.map(rhEff));
-  const support = 1 - Math.sqrt(clamp((1 - Math.min(1, rh)) / (1 - 0.8), 0, 1));
-  const k = clamp(gainMid, 0, 1);
-  const keep = k + (1 - k) * support;
-  return keep >= 0.999 ? obs : { ...obs, mid: mid * keep };
+    const keep = midHumidityKeepAt(q.rhPct, t, gainMid);
+    if (keep > bestKeep) bestKeep = keep;
+  }
+  return bestKeep >= 0.999 ? obs : { ...obs, mid: mid * bestKeep };
 }
 
 export function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {

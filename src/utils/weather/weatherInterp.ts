@@ -174,6 +174,20 @@ export const interpolateWeatherAt = (pathData: CloudPathData[], targetMs: number
       windVMid: interpolateOpt(p.hourly.windVMid),
       windUHigh: interpolateOpt(p.hourly.windUHigh),
       windVHigh: interpolateOpt(p.hourly.windVHigh),
+      spatialThermo: p.hourly.spatialThermo?.map(a => ({
+        xKm: a.xKm,
+        yKm: a.yKm,
+        t2mC: interpolateOpt(a.t2mC) ?? NaN,
+        td2mC: interpolateOpt(a.td2mC) ?? NaN,
+        t925C: interpolateOpt(a.t925C) ?? NaN,
+        t850C: interpolateOpt(a.t850C) ?? NaN,
+        t700C: interpolateOpt(a.t700C) ?? NaN,
+        t500C: interpolateOpt(a.t500C) ?? NaN,
+        rh925: interpolateOpt(a.rh925) ?? NaN,
+        rh850: interpolateOpt(a.rh850) ?? NaN,
+        rh700: interpolateOpt(a.rh700) ?? NaN,
+        rh500: interpolateOpt(a.rh500) ?? NaN,
+      })),
     };
   });
 };

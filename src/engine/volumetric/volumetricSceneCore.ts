@@ -129,6 +129,7 @@ import { skeletonOf, type SkeletonGenus } from './cloudSkeleton';
 import { flowParam, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt } from './cloudFlowShader';
 import { macroLutVectors, makeMacroLutTexture, makeMacroTexture, makeMacroTextureFromBytes, macroThresholdTable, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, type MacroField, type MacroSample, type MacroState } from '../../utils/weather/macroField';
+import type { SpatialThermoField } from '../../utils/weather/spatialThermoField';
 import { hasNativeFarSunMap, nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/native-bake';
 import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';
 
@@ -211,6 +212,8 @@ export interface VolumetricSceneInput {
   macroSpanMs?: [number, number];
   /** 하루 전체(또는 다중 시간대) 띠별 타일 기준 운량 상한 — 정시 경계에서 2D 베이스 타일이 불필요하게 재합성되지 않도록 고정합니다. */
   tileCoverEnvelope?: Partial<Record<'low' | 'mid' | 'high', number>>;
+  /** 다지점 × 고도별 공간 T/RH 열역학장(64×64, 768 km) — GPU 기상·구름성장 PDE 및 공간 습도/불안정도 구동에 사용. */
+  spatialThermo?: SpatialThermoField | null;
 }
 export interface MacroRingPoint { distance: number; azimuthOffset: number; cover: number }
 

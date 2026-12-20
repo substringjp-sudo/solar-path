@@ -21,10 +21,11 @@ import { assimilateObserverWeather, assimilateMacroRing } from '../../utils/weat
 import type { VolumetricLayerInput, VolumetricSceneInput } from './volumetricScene';
 import { atmosphericStabilityState, effectiveCapeJkg, GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt } from './cloudPhysics';
 import { buildMacroWeatherField } from '../../utils/weather/macroWeatherField';
+import { buildSpatialThermoField, sampleSpatialThermoAt } from '../../utils/weather/spatialThermoField';
 import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
 import { CB_ANVIL_THICK_M, CB_TOP_KM, FILL_DENSITY_SCALE, FRACTUS_ON, FRACTUS_OPTS, LiveScene, LiveSceneArgs, aspectSpacingKm, bruntN, closedBandCoverOf, deckTauFromGhi, fillProfileOf, profileOf, rainRoughness, renderGenusFor, smooth01, thermoOf } from './liveSceneBase';
-import { CU_MAX_THICK_M, DNI_SHEET_TAU, DNI_VEIL_TAU, GENUS_LIFE_SCALE, cirrusVeilKnobs, effectiveHighCoverOf, midHumidityGate, getCachedMacroKnot, getDayPathStats, hazeFromObs, integratedDriftKm, mistLayerOf, toMacroRing } from './liveSceneHaze';
+import { CU_MAX_THICK_M, DNI_SHEET_TAU, DNI_VEIL_TAU, GENUS_LIFE_SCALE, cirrusVeilKnobs, effectiveHighCoverOf, midHumidityGate, midHumidityKeepAt, getCachedMacroKnot, getDayPathStats, hazeFromObs, integratedDriftKm, mistLayerOf, toMacroRing } from './liveSceneHaze';
 export * from './liveSceneBase';
 export * from './liveSceneHaze';
 
@@ -74,7 +75,7 @@ function observeScene(a: LiveSceneArgs) {
     sceneMs: a.date.getTime(),
     sunAltDeg,
     metars: a.metars,
-    nearestMetar: a.metar, extraTerms: sat && obsRaw ? satObserverTerms(sat, obsRaw, a.heightM, a.date.getTime(), 1 - smooth01(sunAltDeg, -6, 2)) : null,
+    nearestMetar: a.metar, extraTerms: sat && obsRaw ? satObserverTerms(sat, obsRaw, a.heightM, a.date.getTime(), 1 - smooth01(sunAltDeg, -4, 8)) : null,
   }) : null;
   const metarOv = assim && assim.assimilated ? { obs: assim.obs, note: assim.diagnostics.note } : null;
   const assimilation = assim?.diagnostics ?? null;
@@ -176,6 +177,7 @@ function windStage(c: C2) {
 function particleStage(c: C3) {
   const { a, obs, forecast, Wpat, shearOf } = c;
   const thermo = thermoOf(obs, a.heightM);
+  const spatialThermo = buildSpatialThermoField(obs);
   const lowBaseEstM = Math.max(a.heightM + 300, (forecast.lowBaseKm ?? (obs.layerAltLowKm ?? FALLBACK_ALT_KM.low)) * 1000);
   const midBaseEstM = Math.max(a.heightM + 1000, (forecast.midBaseKm ?? (obs.layerAltMidKm ?? FALLBACK_ALT_KM.mid)) * 1000);
   const highBaseEstM = Math.max(7200, (forecast.highBaseKm ?? (obs.layerAltHighKm ?? FALLBACK_ALT_KM.high)) * 1000);
@@ -212,7 +214,7 @@ function particleStage(c: C3) {
     freezingLevelM: obs.freezingLevelM,
     cloudBaseM: highBaseEstM,
   });
-  return { thermo, lowBaseEstM, midBaseEstM, highBaseEstM, shLowU, shLowV, shMidU, shMidV, shHighU, shHighV, pStateLow, pStateMid, pStateHigh };
+  return { thermo, spatialThermo, lowBaseEstM, midBaseEstM, highBaseEstM, shLowU, shLowV, shMidU, shMidV, shHighU, shHighV, pStateLow, pStateMid, pStateHigh };
 }
 
 /** 층별 흐름 옵션(flowOpts) 만드는 함수. */
@@ -273,8 +275,8 @@ function layerSeedStage(c: C5) {
     return v[Math.min(v.length - 1, Math.floor(v.length * 0.9))];
   };
   const FAR_ONLY_MIN = 0.15, FAR_ONLY_COVER = 0.001;
-  const farOnlyLayer = (band: 'low' | 'mid' | 'high'): VolumetricLayerInput | null => {
-    if (farCap(band) < FAR_ONLY_MIN) return null;
+  const farOnlyLayer = (band: 'low' | 'mid' | 'high', force = false): VolumetricLayerInput | null => {
+    if (!force && farCap(band) < FAR_ONLY_MIN) return null;
     if (band === 'low') {
       const gLow = dayFairLowGenus ?? 'sc';
       const baseKm = Math.max(groundKm + 0.15, forecast.lowBaseKm ?? (obs.layerAltLowKm ?? FALLBACK_ALT_KM.low) - 0.3);
@@ -796,7 +798,9 @@ function summaryStage(c: C14) {
 
 /** 공항 관측으로 거시 고리 보정 · 관측점 운량 정박. */
 function macroRingStage(c: C15) {
-  const { a, obs, mist, k0Ms, k1Ms, macroRing, macroRingNext, sat, sunAltDeg, midKeep } = c;
+  const { a, obs, mist, k0Ms, k1Ms, macroRing, macroRingNext, sat, sunAltDeg, midKeep, spatialThermo, assimilation } = c;
+  const gainMid = assimilation?.kalmanGain.mid ?? 0;
+  const satNightW = 1 - smooth01(sunAltDeg, -4, 8);
   // 공항 관측으로 거시 고리 보정(30 분 매듭마다 그 시각 기준 — 시간 무게가 매듭 사이에서 이어짐). 캐시된 고리는 바꾸지 않고 복사본을 씁니다.
   // 관측점(dist=0) 운량(METAR 공항 융합 obs.low / obs.mid)도 거시 고리의 안쪽 반경(0~30km)에 정박시켜, 관측점이 저 0% · 중 19% 일 때
   // 주변 20~40km 공항 하나(예: 성남 BKN 75%)나 외곽 예보 잔차가 머리 위~근거리 시야(3~15km)까지 구름을 밀어 넣지 않도록 합니다.
@@ -820,15 +824,28 @@ function macroRingStage(c: C15) {
       const mw = Math.min(1, Math.max(0, mist.weight));
       nextLow = nextLow.map(q => ({ ...q, cover: Math.max(q.cover, mw * Math.exp(-Math.max(0, q.distance - 40) / 220)) }));
     }
+    // 중층 습도 거르기: 공간 열역학장(9점 Barnes)이 있으면 각 지점의 현지 중층 습도·기온으로 독립 게이팅하고,
+    // 없으면 관측점 midKeep 을 σ=60 km 국지 감쇠로만 적용해 원거리(동쪽 지평선 등) 구름을 관측점 건조도로 지우지 않습니다.
+    const gatedMid = ring.mid ? ring.mid.map(q => {
+      const d = Math.max(0, q.distance ?? 0);
+      let keep = 1;
+      if (spatialThermo) {
+        const rad = ((q.azimuthOffset ?? 0) * Math.PI) / 180;
+        const st = sampleSpatialThermoAt(spatialThermo, d * Math.sin(rad), d * Math.cos(rad));
+        keep = midHumidityKeepAt(st.rhMidPct, st.tMidC, gainMid);
+      } else if (midKeep < 0.999) {
+        keep = 1 - Math.exp(-0.5 * (d / 60) ** 2) * (1 - midKeep);
+      }
+      return keep < 0.999 ? { ...q, cover: q.cover * keep } : q;
+    }) : undefined;
     return {
       ...ring,
       ...(nextLow ? { low: nextLow } : {}),
-      // 중층 습도 거르기(midHumidityGate)는 관측점 운량에만 걸려, 정박 반경(σ 18 km) 밖 고리는 걸러지지 않은 예보 운량을 그렸음
-      // (서울 12-19 14:19: 관측점 중 5 % 인데 고리 30 % → 화면 덮임 24 %). 그 높이 습도가 받쳐 주는 비를 고리 전체에 같이 곱함.
-      ...(ring.mid ? { mid: blendBand(midKeep < 0.999 ? ring.mid.map(q => ({ ...q, cover: q.cover * midKeep })) : ring.mid, obsMidFrac) } : {}),
+      ...(gatedMid ? { mid: blendBand(gatedMid, obsMidFrac) } : {}),
     };
   };
-  const satFix = (r: typeof macroRing, ms: number) => (r && sat ? assimilateSatRing(r, sat, obs, a.heightM, ms, 1 - smooth01(sunAltDeg, -6, 2)).ring : r); const macroRingUse = anchorObserverMacro(satFix(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing, k0Ms));
+  const satFix = (r: typeof macroRing, ms: number) => (r && sat ? assimilateSatRing(r, sat, obs, a.heightM, ms, satNightW, spatialThermo).ring : r);
+  const macroRingUse = anchorObserverMacro(satFix(ringFix && ringFix.used > 0 ? ringFix.ring : macroRing, k0Ms));
   const macroRingNextUse = anchorObserverMacro(satFix(ringNextFix && ringNextFix.used > 0 ? ringNextFix.ring : macroRingNext, k1Ms));
   return { ringFix, ringNextFix, anchorObserverMacro, macroRingUse, macroRingNextUse };
 }
@@ -856,12 +873,39 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const c14: C14 = { ...c13, ...adjustStage(c13) };
   const c15: C15 = { ...c14, ...summaryStage(c14) };
   const c16: C16 = { ...c15, ...macroRingStage(c15) };
-  const { base, layers, thermo, haze, macroRingUse, macroRingNextUse, tileCoverEnvelope, k0Ms, k1Ms, forecast, obs, ringFix, summary, tauDni, genus, assimilation } = c16;
+  // NWP 예보는 맑았으나 METAR·위성 동화 후 400 km 고리에 원거리 구름(p90 ≥ 15%)이 잡힌 빈 레인은 farOnlyLayer 로 승격합니다.
+  if (c16.macroRingUse) {
+    const bandSlots: readonly ['low' | 'mid' | 'high', number][] = [['low', 0], ['mid', 1], ['high', 2]];
+    for (const [band, idx] of bandSlots) {
+      if (c16.layers[idx]?.genus !== null) continue;
+      const pts = (c16.macroRingUse[band] ?? []).filter(q => Number.isFinite(q.distance) && q.distance > 0 && q.distance <= 400);
+      if (pts.length < 12) continue;
+      const vals = pts.map(q => clamp(q.cover ?? 0, 0, 1)).sort((x, y) => x - y);
+      const p90 = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.9))];
+      if (p90 >= c16.FAR_ONLY_MIN) {
+        const promoted = c16.farOnlyLayer(band, true);
+        if (promoted && promoted.genus) {
+          promoted.driftKm = c16.driftKm(band);
+          const fls = (promoted.opts as { flowLifeSec?: number } | undefined)?.flowLifeSec;
+          if (fls != null) {
+            promoted.opts = {
+              ...promoted.opts,
+              flowLifeSec: Math.round(fls * (GENUS_LIFE_SCALE[promoted.genus] ?? 1) * c16.lifeUser / 300) * 300,
+              cellLifeSec: Math.round(fls * c16.lifeUser / 60) * 60,
+            };
+          }
+          c16.layers[idx] = promoted;
+        }
+      }
+    }
+  }
+  const { base, layers, thermo, spatialThermo, haze, macroRingUse, macroRingNextUse, tileCoverEnvelope, k0Ms, k1Ms, forecast, obs, ringFix, summary, tauDni, genus, assimilation } = c16;
   return {
     input: {
       ...base,
       layers,
       thermo,
+      ...(spatialThermo ? { spatialThermo } : {}),
       ...(haze ? { haze } : {}),
       ...(macroRingUse ? { macro: macroRingUse } : {}),
       ...(macroRingNextUse ? { macroNext: macroRingNextUse, macroSpanMs: [k0Ms, k1Ms] as [number, number] } : {}),

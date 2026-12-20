@@ -19,8 +19,9 @@ import { clearSkyGHIMean, estimateBias, correctCloudAt, LOOKBACK_HOURS, MIN_CLEA
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
-export type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly } from './weatherTypes';
-import type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly } from './weatherTypes';
+export type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly, SpatialThermoPoint, SpatialThermoAnchorHourly } from './weatherTypes';
+import type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly, SpatialThermoPoint, SpatialThermoAnchorHourly } from './weatherTypes';
+import { OUTER_THERMO_ANCHORS, OUTER_THERMO_VARS } from './spatialThermoField';
 export { computeHourlySnowDepthCm } from './weatherSnow';
 import { computeHourlySnowDepthCm } from './weatherSnow';
 
@@ -678,6 +679,134 @@ export function attachThermo(hourly: HourlyCloudData, t: ThermoHourly): void {
   hourly.snowDepthCm = computeHourlySnowDepthCm(hourly, sdM, sfCm);
 }
 
+const outerThermoCache = new Map<string, SpatialThermoAnchorHourly[] | null>();
+const outerThermoMiss = new Map<string, number>();
+
+/**
+ * 외곽 8개 열역학 앵커(정방위 4점 100 km + 대각 4점 240 km)의 고도별 기온·습도(10변수 = Open-Meteo 가중치 1.0×)를
+ * 단일 FlatBuffers 배치 요청으로 조회합니다. 실패하면 null(기존 관측점 + 국지 감쇠 폴백 유지).
+ */
+export const fetchOuterThermoAnchors = async (
+  lat: number,
+  lon: number,
+  targetDate: Date = new Date(),
+  signal?: AbortSignal,
+  nowMs?: number,
+  forceRefresh: boolean = false,
+): Promise<SpatialThermoAnchorHourly[] | null> => {
+  const dateStr = localDateString(targetDate);
+  const key = `sthermo_${gridBucket(lat, lon)}_${dateStr}`;
+  if (forceRefresh) outerThermoMiss.delete(key);
+  else if (outerThermoCache.has(key)) return outerThermoCache.get(key) ?? null;
+  if (!forceRefresh) {
+    const diskHit = await readJsonDiskCache<SpatialThermoAnchorHourly[]>(`sthermo_v1_${key}`);
+    if (diskHit && diskHit.length >= 2) {
+      setCapped(outerThermoCache, key, diskHit, MAX_AUX_WEATHER_CACHE);
+      return diskHit;
+    }
+  }
+  const missAt = outerThermoMiss.get(key);
+  if (!forceRefresh && missAt != null && Date.now() - missAt < FALLBACK_CACHE_TTL_MS) return null;
+
+  const coords = OUTER_THERMO_ANCHORS.map(a => {
+    const dest = calculateDestination(lat, lon, a.distKm, a.azDeg);
+    const rad = (a.azDeg * Math.PI) / 180;
+    return {
+      distance: a.distKm,
+      azimuthOffset: a.azDeg,
+      xKm: a.distKm * Math.sin(rad),
+      yKm: a.distKm * Math.cos(rad),
+      lat: dest.latitude,
+      lon: dest.longitude,
+    };
+  });
+  const lats = coords.map(c => c.lat.toFixed(5)).join(',');
+  const lons = coords.map(c => c.lon.toFixed(5)).join(',');
+  const vars = OUTER_THERMO_VARS.join(',');
+  let src = weatherSourceFor(dateStr, localDateString(new Date(nowMs ?? Date.now())), 'point', { historicalForbidden: isHistoricalForbidden() });
+  const urlFor = (sr: WeatherSource) => `${sr.baseUrl}?latitude=${lats}&longitude=${lons}` +
+    `&hourly=${vars}&start_date=${dateStr}&end_date=${dateStr}&timezone=auto${sr.modelParam}${FLATBUFFERS_FORMAT_PARAM}`;
+
+  try {
+    let response = await fetchWithTimeout(urlFor(src), { signal }, 8000);
+    if (response.status === 403 && src.origin.startsWith('historical')) {
+      setHistoricalForbidden(true);
+      src = archiveFallbackOf(src);
+      response = await fetchWithTimeout(urlFor(src), { signal }, 8000);
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { data } = await parseOpenMeteoResponse(response, OUTER_THERMO_VARS, false);
+    if (data?.error) throw new Error(data.reason || 'unknown');
+    const items: any[] = Array.isArray(data) ? data : (data ? [data] : []);
+    if (items.length < 2) throw new Error('empty');
+    const out: SpatialThermoAnchorHourly[] = [];
+    for (let idx = 0; idx < Math.min(coords.length, items.length); idx++) {
+      const h = items[idx]?.hourly;
+      const time: string[] = Array.isArray(h?.time) ? h.time : [];
+      if (time.length === 0) continue;
+      const col = (k: string): number[] => time.map((_, i) => {
+        const v = (h[k] as (number | null)[] | undefined)?.[i];
+        return typeof v === 'number' && Number.isFinite(v) ? v : NaN;
+      });
+      const t2mC = col('temperature_2m');
+      const rh700 = col('relative_humidity_700hPa');
+      if (!t2mC.some(Number.isFinite) && !rh700.some(Number.isFinite)) continue;
+      out.push({
+        distance: coords[idx].distance,
+        azimuthOffset: coords[idx].azimuthOffset,
+        xKm: coords[idx].xKm,
+        yKm: coords[idx].yKm,
+        time,
+        t2mC,
+        td2mC: col('dew_point_2m'),
+        t925C: col('temperature_925hPa'),
+        t850C: col('temperature_850hPa'),
+        t700C: col('temperature_700hPa'),
+        t500C: col('temperature_500hPa'),
+        rh925: col('relative_humidity_925hPa'),
+        rh850: col('relative_humidity_850hPa'),
+        rh700,
+        rh500: col('relative_humidity_500hPa'),
+      });
+    }
+    if (out.length < 2) throw new Error('no values');
+    setCapped(outerThermoCache, key, out, MAX_AUX_WEATHER_CACHE);
+    writeJsonDiskCache(`sthermo_v1_${key}`, out, AUX_WEATHER_DISK_TTL_MS);
+    return out;
+  } catch (error) {
+    if (__DEV__) console.warn('외곽 열역학 앵커를 받지 못했습니다. 관측점 열역학으로 진행합니다:', error);
+    if (forceRefresh && outerThermoCache.get(key)) return outerThermoCache.get(key) ?? null;
+    if (/no values|empty/.test(String((error as Error)?.message ?? ''))) setCapped(outerThermoCache, key, null, MAX_AUX_WEATHER_CACHE);
+    else setCapped(outerThermoMiss, key, Date.now(), MAX_AUX_WEATHER_CACHE);
+    return null;
+  }
+};
+
+export function attachSpatialThermo(hourly: HourlyCloudData, anchors: SpatialThermoAnchorHourly[]): void {
+  if (!anchors.length) return;
+  hourly.spatialThermo = anchors.map(a => {
+    const same = a.time.length === hourly.time.length && a.time.every((x, i) => x === hourly.time[i]);
+    if (same) return a;
+    const pos = new Map<string, number>();
+    a.time.forEach((x, i) => pos.set(x, i));
+    const pick = (src: number[]): number[] => hourly.time.map(x => { const j = pos.get(x); return j === undefined ? NaN : src[j]; });
+    return {
+      ...a,
+      time: hourly.time,
+      t2mC: pick(a.t2mC),
+      td2mC: pick(a.td2mC),
+      t925C: pick(a.t925C),
+      t850C: pick(a.t850C),
+      t700C: pick(a.t700C),
+      t500C: pick(a.t500C),
+      rh925: pick(a.rh925),
+      rh850: pick(a.rh850),
+      rh700: pick(a.rh700),
+      rh500: pick(a.rh500),
+    };
+  });
+}
+
 const windCache = new Map<string, LayerWindHourly | null>();
 const windMiss = new Map<string, number>();
 
@@ -1032,13 +1161,14 @@ export const fetchDayWeatherRing = async (
       p.finally(() => {
         auxDone++;
         const base = mainRingDone ? 0.46 : 0.10;
-        setVolumetricStatus({ weatherProgress: Math.min(0.94, base + auxDone * 0.12) });
+        setVolumetricStatus({ weatherProgress: Math.min(0.94, base + auxDone * 0.10) });
       });
     const auxPromise = Promise.all([
       stepAux(fetchLayerWinds(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
       stepAux(fetchAirQuality(lat, lon, targetDate, signal, forceRefresh).catch(() => null)),
       stepAux(fetchThermoProfile(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
       stepAux(fetchSatelliteIrradiance(lat, lon, targetDate, signal, forceRefresh).catch(() => null)),
+      stepAux(fetchOuterThermoAnchors(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
     ]);
 
     const [obsFetched, outerFetched] = await Promise.all([
@@ -1071,7 +1201,7 @@ export const fetchDayWeatherRing = async (
     }
 
     const tRingJson = perfStart('Weather', 'mainRingJsonParse');
-    setVolumetricStatus({ weatherProgress: Math.max(0.36, 0.10 + auxDone * 0.12) });
+    setVolumetricStatus({ weatherProgress: Math.max(0.36, 0.10 + auxDone * 0.10) });
     const [obsParsed, outerParsed] = await Promise.all([
       parseOpenMeteoResponse(obsResponse, isArchiveOrigin(src.origin) ? obsArchiveVars : obsForecastVars, true),
       outerResponse ? parseOpenMeteoResponse(outerResponse, outerVars, false) : Promise.resolve({ data: [], preBlended: true }),
@@ -1080,7 +1210,7 @@ export const fetchDayWeatherRing = async (
     const outerData = outerParsed.data;
     perfEnd(tRingJson);
     mainRingDone = true;
-    setVolumetricStatus({ weatherProgress: Math.min(0.94, 0.46 + auxDone * 0.12) });
+    setVolumetricStatus({ weatherProgress: Math.min(0.94, 0.46 + auxDone * 0.10) });
 
     const isRateErr = (d: any) => d?.error && d?.reason && (d.reason.includes('limit reached') || d.reason.includes('Hourly limit') || d.reason.includes('Minutely usage'));
     if (isRateErr(obsData) || isRateErr(outerData)) {
@@ -1089,7 +1219,7 @@ export const fetchDayWeatherRing = async (
     if (obsData?.error) throw new Error(`HTTP_ERROR: ${obsData.reason || 'Unknown'}`);
     if (outerData?.error) throw new Error(`HTTP_ERROR: ${outerData.reason || 'Unknown'}`);
 
-    const [winds, air, thermo, satIrr] = await auxPromise;
+    const [winds, air, thermo, satIrr, outerThermo] = await auxPromise;
     perfEnd(tAux);
     setVolumetricStatus({ weatherProgress: 0.98 });
     const tBuildRing = perfStart('Weather', 'ringBuild+Blend');
@@ -1154,6 +1284,7 @@ export const fetchDayWeatherRing = async (
         if (thermo) attachThermo(hourly, thermo);
         if (air) attachAirQuality(hourly, air);
         if (satIrr) attachSatelliteIrradiance(hourly, satIrr);
+        if (outerThermo) attachSpatialThermo(hourly, outerThermo);
       }
       queriedHourly.set(`${qp.dist}:${qp.az}`, hourly);
     });

@@ -91,6 +91,8 @@ export interface CloudData {
   windVMid?: number;
   windUHigh?: number;
   windVHigh?: number;
+  /** 다지점 × 고도별 공간 열역학 앵커(외곽 8점, 보간된 현시각 스냅샷). 관측점에서만 채워집니다. */
+  spatialThermo?: SpatialThermoPoint[];
 }
 
 /** 한 층의 바람. `bearingDeg` 는 기상 관례대로 **불어오는 쪽** 방위입니다. */
@@ -182,6 +184,41 @@ export interface HourlyCloudData {
   windVMid?: number[];
   windUHigh?: number[];
   windVHigh?: number[];
+  /** 다지점 × 고도별 공간 열역학 앵커 시계열(외곽 8점). 관측점에서만 채워집니다. */
+  spatialThermo?: SpatialThermoAnchorHourly[];
+}
+
+export interface SpatialThermoPoint {
+  xKm: number;
+  yKm: number;
+  t2mC: number;
+  td2mC: number;
+  t925C: number;
+  t850C: number;
+  t700C: number;
+  t500C: number;
+  rh925: number;
+  rh850: number;
+  rh700: number;
+  rh500: number;
+}
+
+export interface SpatialThermoAnchorHourly {
+  distance: number;
+  azimuthOffset: number;
+  xKm: number;
+  yKm: number;
+  time: string[];
+  t2mC: number[];
+  td2mC: number[];
+  t925C: number[];
+  t850C: number[];
+  t700C: number[];
+  t500C: number[];
+  rh925: number[];
+  rh850: number[];
+  rh700: number[];
+  rh500: number[];
 }
 
 export interface CloudPathData {

@@ -71,6 +71,8 @@ uniform float uNudgeAlpha;      // 배경장 완화 계수 1 - exp(-dt / tau)
 uniform float uCurlAmpKmH;      // 중규모 비발산 와도 섭동 진폭 (km/h)
 uniform float uBaseMoisture;    // 동화된 열역학 기저 수증기 잠재량 [0..1]
 uniform float uInstability;     // 대기 불안정도 (CAPE 기반) [0..1]
+uniform sampler2D uThermoTex;   // 공간 2D 열역학 장 (R=q_surf, G=rh_mid, B=instab, A=t_diff)
+uniform float uThermoOn;        // 1.0이면 공간 열역학 장 사용
 
 // 선택적 DEM 지형 강제 상승/푄 효과
 uniform float uDemOn;
@@ -140,7 +142,10 @@ float sampleDemMeters(vec2 simUv, out float insideW) {
 
 void main() {
   vec3 nwp = sampleNwp(vUv);
-  float qTarget = clamp(mix(uBaseMoisture, max(nwp.r, nwp.g * 0.8), 0.45), 0.0, 1.0);
+  vec4 th = uThermoOn > 0.5 ? texture2D(uThermoTex, vUv) : vec4(uBaseMoisture, 0.5, uInstability, 0.5);
+  float localMoist = mix(uBaseMoisture, th.r, uThermoOn);
+  float localInstab = mix(uInstability, th.b, uThermoOn);
+  float qTarget = clamp(mix(localMoist, max(nwp.r, nwp.g * 0.8), 0.45), 0.0, 1.0);
 
   if (uInitMode > 0.5) {
     gl_FragColor = vec4(clamp(nwp, 0.0, 1.0), qTarget);
@@ -227,7 +232,7 @@ void main() {
 
   // 5. 과포화 수증기 → 저·중층 응결 피드백 (불안정도가 높을수록 완만하게 강화)
   float stepW = clamp(uDtHours * 4.0, 0.0, 1.0);
-  float condFb = clamp((nextQ - 0.62) * (0.04 + 0.06 * uInstability) * stepW, -0.02, 0.03);
+  float condFb = clamp((nextQ - 0.62) * (0.04 + 0.06 * localInstab) * stepW, -0.02, 0.03);
   nextC.r += condFb;
   nextC.g += condFb * 0.45;
 
@@ -272,6 +277,8 @@ export interface GpuWeatherStepParams {
   baseMoisture?: number;
   /** 대기 불안정도 (CAPE 기반) [0..1] */
   instability?: number;
+  /** 공간 2D 열역학 텍스처 (64×64 RGBA: R=q_surf, G=rh_mid, B=instab, A=t_diff) */
+  thermoTex?: Texture | null;
   /** 강제 초기화 여부 (위치·날짜 점프 시) */
   forceReset?: boolean;
 }
@@ -360,6 +367,8 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256, wave?: 
         uCurlAmpKmH: { value: 6.0 },
         uBaseMoisture: { value: 0.55 },
         uInstability: { value: 0.25 },
+        uThermoTex: { value: null },
+        uThermoOn: { value: 0 },
         uDemOn: { value: 0 },
         uDemTex: { value: null },
         uDemScaleM: { value: 0 },
@@ -442,6 +451,8 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256, wave?: 
       u.uCurlAmpKmH.value = params.curlAmpKmH ?? 6.0;
       u.uBaseMoisture.value = Math.max(0, Math.min(1, params.baseMoisture ?? 0.55));
       u.uInstability.value = Math.max(0, Math.min(1, params.instability ?? 0.25));
+      u.uThermoTex.value = params.thermoTex ?? null;
+      u.uThermoOn.value = params.thermoTex ? 1 : 0;
 
       const prevTarget = r.getRenderTarget();
       const prevAutoClear = r.autoClear;

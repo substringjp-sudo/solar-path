@@ -4,7 +4,8 @@
  * volumetricScene.ts 의 createVolumetricScene 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 여러 단계에 걸쳐 바뀌는 `let` 상태는 `st` 객체의
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
-import { ClampToEdgeWrapping, DataUtils, DataTexture, HalfFloatType, LinearFilter, Matrix4, RedFormat, Texture, Uniform, Vector2, Vector3, Vector4 } from 'three';
+import { ClampToEdgeWrapping, DataUtils, DataTexture, HalfFloatType, LinearFilter, Matrix4, NoColorSpace, RedFormat, RGBAFormat, Texture, Uniform, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
+import { packSpatialThermoRgba } from '../../utils/weather/spatialThermoField';
 import { cityLightField, CITY_REF_LOCAL, getPrehydratedCityLightField } from '../../utils/buildings/cityLightMap';
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
@@ -132,7 +133,37 @@ export function runVolStage2(c: VolC2) {
     if (!(t1 > t0)) return 0;
     return Math.min(1, Math.max(0, (date.getTime() - t0) / (t1 - t0)));
   };
+  let spatialThermoTex: DataTexture | null = null;
+  let spatialThermoSig = '';
+  const getSpatialThermoTex = (): DataTexture | null => {
+    const sf = vst.lastInput?.spatialThermo ?? null;
+    if (!sf) {
+      if (spatialThermoTex) { spatialThermoTex.dispose(); spatialThermoTex = null; spatialThermoSig = ''; }
+      return null;
+    }
+    if (spatialThermoTex && spatialThermoSig === sf.signature) return spatialThermoTex;
+    const rgba = packSpatialThermoRgba(sf);
+    if (!spatialThermoTex || spatialThermoTex.image.width !== sf.n || spatialThermoTex.image.height !== sf.n) {
+      spatialThermoTex?.dispose();
+      spatialThermoTex = new DataTexture(rgba, sf.n, sf.n, RGBAFormat, UnsignedByteType);
+      spatialThermoTex.minFilter = LinearFilter;
+      spatialThermoTex.magFilter = LinearFilter;
+      spatialThermoTex.wrapS = ClampToEdgeWrapping;
+      spatialThermoTex.wrapT = ClampToEdgeWrapping;
+      spatialThermoTex.colorSpace = NoColorSpace;
+    } else {
+      (spatialThermoTex.image.data as Uint8Array).set(rgba);
+    }
+    spatialThermoTex.needsUpdate = true;
+    spatialThermoSig = sf.signature;
+    return spatialThermoTex;
+  };
   const disposeMacro = () => {
+    if (spatialThermoTex) {
+      spatialThermoTex.dispose();
+      spatialThermoTex = null;
+      spatialThermoSig = '';
+    }
     if (!vst.macro) return;
     if (!vst.macro.cachedTex) {
       vst.macro.texA.dispose();
@@ -752,6 +783,7 @@ export function runVolStage2(c: VolC2) {
       windHigh: uFrame.windHigh,
       baseMoisture: tm.moisture,
       instability: tm.instability,
+      thermoTex: getSpatialThermoTex(),
       forceReset,
     });
     if (!simTex) {
@@ -849,6 +881,7 @@ export function runVolStage2(c: VolC2) {
       simTimeSec: vst.lastInput.date.getTime() * 0.001,
       baseMoisture: tm.moisture,
       instability: tm.instability,
+      thermoTex: getSpatialThermoTex(),
       convectionPhase: convPhase,
       windU: growthWindU,
       windV: growthWindV,

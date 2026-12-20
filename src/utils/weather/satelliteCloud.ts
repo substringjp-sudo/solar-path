@@ -18,6 +18,7 @@
  */
 import type { CloudData } from './weather';
 import { dynamicBgSigma, pctToLogit, sigmaPctToLogit, solveHuberVariational, type MacroRing, type ObsTerm } from './dataAssimilation';
+import { sampleSpatialThermoAt, type SpatialThermoField } from './spatialThermoField';
 
 /** 회색값(0~255) → 밝기온도(°C) 꺾은선. 0~190 은 GIBS 와 맞댄 직선(29.6 − 0.3633 g), 그 아래 찬 쪽은 분위 중앙값. */
 export const HIMAWARI_TBB_TABLE: readonly (readonly [number, number])[] = [[0, 29.6], [190, -39.4], [240, -64.6], [255, -72]];
@@ -252,12 +253,22 @@ export function satObserverTerms(g: SatCloudGrid, obs: CloudData, groundM: numbe
 }
 
 /** 거시 고리 점마다 위성 관측으로 운량을 동화합니다(METAR 고리 동화 뒤, 관측점 정박 앞). 표본 반경은 거리에 따라 8~36 km. */
-export function assimilateSatRing(ring: MacroRing, g: SatCloudGrid, obs: CloudData, groundM: number, knotMs: number, night: boolean | number): { ring: MacroRing; used: number } {
+export function assimilateSatRing(
+  ring: MacroRing,
+  g: SatCloudGrid,
+  obs: CloudData,
+  groundM: number,
+  knotMs: number,
+  night: boolean | number,
+  spatialThermo?: SpatialThermoField | null,
+): { ring: MacroRing; used: number } {
   const w = satTimeWeight(knotMs, g.timeMs);
   const ctx = w >= 0.05 ? satContext(g, obs, groundM) : null;
   if (!ctx) return { ring, used: 0 };
   const dtH = (knotMs - g.timeMs) / 3600_000, wd = windsOf(obs);
   const bg = { low: dynamicBgSigma(obs.spreadLow), mid: dynamicBgSigma(obs.spreadMid), high: dynamicBgSigma(obs.spreadHigh) };
+  const obsT2m = obs.t2mC != null && Number.isFinite(obs.t2mC) ? obs.t2mC : ctx.tClearC;
+  const obsSpatial = spatialThermo ? sampleSpatialThermoAt(spatialThermo, 0, 0) : null;
   let used = 0;
   const pointAt = (b: 'low' | 'mid', d: number, az: number): number | null => {
     const pts = ring[b]; if (!pts) return null;
@@ -265,14 +276,28 @@ export function assimilateSatRing(ring: MacroRing, g: SatCloudGrid, obs: CloudDa
     for (const q of pts) { const e = Math.abs(q.distance - d) + Math.abs(((q.azimuthOffset - az + 540) % 360) - 180) * 0.5; if (e < bd) { bd = e; best = q.cover; } }
     return bd < 5 ? best : null;
   };
+  const localCtxAt = (xKm: number, yKm: number): { ctx: SatContext; rhLow: number | undefined } => {
+    if (!spatialThermo || !obsSpatial) return { ctx, rhLow: obs.humidity };
+    const loc = sampleSpatialThermoAt(spatialThermo, xKm, yKm);
+    const dT2m = clamp(loc.t2mC - obsT2m, -12, 12);
+    const dTLow = clamp(loc.tLowC - obsSpatial.tLowC, -10, 10);
+    const dTMid = clamp(loc.tMidC - obsSpatial.tMidC, -10, 10);
+    const localProfile = ctx.profile.map(q => ({
+      hAgl: q.hAgl,
+      tC: q.tC + (q.hAgl < 2500 ? dTLow : dTMid),
+    }));
+    return { ctx: { tClearC: ctx.tClearC + dT2m, profile: localProfile }, rhLow: loc.rhLowPct };
+  };
   const doBand = (band: 'low' | 'mid' | 'high') => ring[band]?.map(p => {
     const az = ((p.azimuthOffset ?? 0) * Math.PI) / 180, d = p.distance ?? 0;
-    const fp = satFootprint(g, ctx, d * Math.sin(az) - wd[band].u * dtH, d * Math.cos(az) - wd[band].v * dtH, clamp(6 + 0.1 * d, 8, 36));
+    const xKm = d * Math.sin(az), yKm = d * Math.cos(az);
+    const loc = localCtxAt(xKm, yKm);
+    const fp = satFootprint(g, loc.ctx, xKm - wd[band].u * dtH, yKm - wd[band].v * dtH, clamp(6 + 0.1 * d, 8, 36));
     if (!fp) return p;
     const bgLow = 100 * (band === 'low' ? p.cover : pointAt('low', d, p.azimuthOffset) ?? (obs.low ?? 0) / 100);
     const bgMid = 100 * (band === 'mid' ? p.cover : pointAt('mid', d, p.azimuthOffset) ?? (obs.mid ?? 0) / 100);
     const o = satBandObs(fp, bgLow, bgMid)[band];
-    const t = term(o, w * (band === 'low' ? lowClearTrust(o.pct, bgLow, night, obs.humidity) : 1));
+    const t = term(o, w * (band === 'low' ? lowClearTrust(o.pct, bgLow, night, loc.rhLow) : 1));
     if (!t) return p;
     used++;
     return { ...p, cover: clamp(solveHuberVariational(100 * p.cover, bg[band], [t]).pct / 100, 0, 1) };

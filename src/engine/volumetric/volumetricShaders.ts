@@ -238,7 +238,9 @@ export function patchAerialAtmosphereEffect(
       '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE) * cloudWaterSpecT; if (moonIrrRatio > 1e-10) { vec3 mSkyE; vec3 mSunUp = GetSunAndSkyIrradiance(pos, upDir, moonDirection, mSkyE); outSkyE += ((1.0 - shade) * mSkyE + shade * tdCloud * (mSunUp + mSkyE) * cloudWaterSpecT) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); } outSunE *= hdrBufGain; outSkyE *= hdrBufGain;',
       '}',
       'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, float dirScatterScale, out vec3 outT, out vec3 outL) {',
-      '  float sinV = max(dot(dir, upDir), 0.02);',
+      '  float rawSinV = max(dot(dir, upDir), 0.0);',
+      // 구면 Chapman 근사 대기질량(수평 시선에서 평면평행 1/0.02=50 대신 ~22.2로 부드럽게 수렴해 일출·일몰 지평선 붉은빛의 과도한 소멸을 방지)
+      '  float mView = 1.0 / (rawSinV + 0.045 * exp(-18.0 * rawSinV));',
       '  float cosS = dot(dir, sunDir);',
       '  float thickW = smoothstep(0.03, 0.28, hazeP.x);',
       '  float g = mix(min(0.84, hazeP.z + 0.14), hazeP.z, thickW);',
@@ -255,23 +257,26 @@ export function patchAerialAtmosphereEffect(
       //   몇 배 밝았음(130 km 너머 능선이 하늘보다 흰 띠). 공기의 위상함수는 시선 끝이 땅이든 하늘이든 같으므로 등방은 전방 스포트라이트를 누르는 상한으로만 씀.
       '  float ph = mix(min(0.0795775, phDir), phDir, dirScale);',
       '  vec3 tau0 = hazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hazeP.y));',
-      '  float muS = max(dot(sunDir, upDir), 0.05);',
+      '  float rawSinS = max(dot(sunDir, upDir), 0.0);',
+      '  float mSun = 1.0 / (rawSinS + 0.055 * exp(-16.0 * rawSinS));',
       // Eddington delta-scaling (1 - w0*g^2 ≈ 0.52): 에어로졸 전방 산란광은 소멸되지 않고 태양 빔과 함께 하부 연무층까지 침투합니다.
       '  vec3 tauSunEff = tau0 * (1.0 - 0.52 * hazeP.w * g * g);',
-      '  vec3 a = tauSunEff / muS - tau0 / sinV;',
-      '  vec3 e0 = tau0 / sinV * exp(-tau0 / sinV);',
+      '  vec3 a = tauSunEff * mSun - tau0 * mView;',
+      '  vec3 e0 = tau0 * mView * exp(-tau0 * mView);',
       '  vec3 safeA = mix(a, vec3(1e-4), step(abs(a), vec3(1e-4)));',
       '  vec3 intG = mix((exp(-a * endU) - exp(-a)) / safeA, vec3(1.0 - endU) * exp(-a * 0.5 * (1.0 + endU)), step(abs(a), vec3(1e-4)));',
-      '  outT = exp(-tau0 / sinV * (1.0 - endU));',
+      '  outT = exp(-tau0 * mView * (1.0 - endU));',
       // 반구 하늘 조도(skyE)의 물리적 등방 산란 휘도는 skyE / PI (≈ 0.3183 * skyE)이며, 연무 다중산란과 지표 반사가 더해집니다.
       // 기존 0.115~0.175 는 배경 레일리 하늘보다 연무 자체 휘도가 절반 이하로 어두워 지평선 위(EL 2°~15°)에 탁하고 어두운 띠를 만들었습니다.
       '  float msBoost = mix(0.28, 0.36, 1.0 - exp(-hazeP.x * 2.2));',
       // 2026-12-03: 해 방향 지평선 연무 강조는 직사광이 공기에 닿는 하늘 화소(dirScale)에만 적용 — 지형 앞면에 주황 스포트라이트가 뜨지 않게.
-      '  float sunHorGlow = max(0.0, cosS) * exp(-sinV / 0.22) * 0.10 * dirScale * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * (1.0 - 0.35 * moonLightW) * hdKeep(3.0);',
+      '  float sunHorGlow = max(0.0, cosS) * exp(-rawSinV / 0.22) * 0.10 * dirScale * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * (1.0 - 0.35 * moonLightW) * hdKeep(3.0);',
+      // 일출·일몰 저고도 태양의 붉은 직사광(sunE)이 지평선 연무 다중산란에 따뜻한 주황-적색 채도를 남기도록 보강(skyE만 쓰면 중성 회색으로 탈색됨)
+      '  vec3 sunHorWarm = sunE * (max(0.0, cosS) * exp(-rawSinV / 0.18) * 0.045 * dirScale * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * (1.0 - 0.35 * moonLightW) * hdKeep(3.0));',
       // 2026-12-03 덱 아래: 빛장이 위(밑면 휘도 E/π)와 아래(땅, 알베도 ~0.1)로 갈려 공 평균 휘도가 E·(1 + 0.1)/(2π) ≈ 0.175·E — 연무의 평형 휘도는 그 평균.
       //   맑은 날 계수(0.28~0.36, 하늘 + 다중 산란)를 그대로 쓰면 지평선 연무가 밑면보다 두 배 밝은 흰 띠가 됐음(CIE 흐린 하늘: 지평선은 천정의 1/3).
       '  float skyMs = mix(msBoost, 0.175, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
-      '  vec3 skyL = skyE * (skyMs + sunHorGlow);',
+      '  vec3 skyL = skyE * (skyMs + sunHorGlow) + sunHorWarm;',
       '  outL = hazeP.w * (sunE * ph * e0 * intG + skyL * (vec3(1.0) - outT));',
       '}',
       'float volCloudAirKm(vec3 rayDir, vec2 uv) {',

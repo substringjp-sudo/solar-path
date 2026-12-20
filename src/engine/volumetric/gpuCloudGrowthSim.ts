@@ -67,6 +67,8 @@ uniform float uSimPhase;          // 누적 위상 (난류/대류 섭동용)
 uniform float uBaseMoisture;      // 동화된 열역학 기저 수증기 [0..1]
 uniform float uInstability;       // 대기 불안정도 (CAPE 기반) [0..1]
 uniform float uConvectionPhase;   // 일중 대류 위상 [0..1]
+uniform sampler2D uThermoTex;     // 공간 2D 열역학 장 (R=q_surf, G=rh_mid, B=instab, A=t_diff)
+uniform float uThermoOn;          // 1.0이면 공간 열역학 장 사용
 
 // 4개 레인별 연속 물리 파라미터 (x=lane0, y=lane1, z=lane2, w=lane3)
 uniform vec4 uWindU;              // 동쪽 바람 (km/h)
@@ -176,14 +178,18 @@ void main() {
   vec4 seedAll = texture2D(uSeedTex, localUv);
   float seedVal = pickLane(seedAll, laneIdx);
 
-  // 관측점 중심 상대 좌표 (km) 및 중규모 수증기장 연동
+  // 관측점 중심 상대 좌표 (km) 및 공간 열역학·중규모 수증기장 연동
   vec2 relKm = (localUv - 0.5) * uTileKm;
-  float qMeso = uBaseMoisture;
+  vec2 thUv = clamp(relKm / max(uMacroExtentKm, 64.0) + 0.5, vec2(0.008), vec2(0.992));
+  vec4 th = uThermoOn > 0.5 ? texture2D(uThermoTex, thUv) : vec4(uBaseMoisture, 0.5, uInstability, 0.5);
+  float localMoist = mix(uBaseMoisture, th.r, uThermoOn);
+  float localInstab = mix(uInstability, th.b, uThermoOn);
+  float qMeso = localMoist;
   if (uMacroOn > 0.5) {
     vec4 mac = sampleMacroAt(relKm);
     // gpuWeatherSim A 채널이 중규모 수증기 잠재량; NWP 원본이면 A=1 이므로 기저 습도와 혼합
-    float macQ = mac.a < 0.995 ? mac.a : mix(uBaseMoisture, max(mac.r, mac.g * 0.85), 0.4);
-    qMeso = clamp(mix(uBaseMoisture, macQ, 0.65), 0.0, 1.0);
+    float macQ = mac.a < 0.995 ? mac.a : mix(localMoist, max(mac.r, mac.g * 0.85), 0.4);
+    qMeso = clamp(mix(localMoist, macQ, 0.65), 0.0, 1.0);
   }
 
   // 연속 열역학 확산·포화 계수: 안정/빙정일수록 수평 확산이 크고, 불안정 액상일수록 국소 집중
@@ -196,7 +202,7 @@ void main() {
   if (uInitMode > 0.5) {
     float qc0 = clamp(seedVal * (0.65 + 0.35 * qMeso), 0.0, 1.0);
     float qv0 = clamp(mix(qMeso, 0.35 + 0.65 * seedVal, 0.35) - qc0 * 0.18, 0.0, 1.0);
-    float w0 = clamp(0.5 + (qc0 - 0.35) * (0.18 * convW + 0.04 * (1.0 - convW)) * (0.5 + 0.5 * uInstability), 0.35, 0.72);
+    float w0 = clamp(0.5 + (qc0 - 0.35) * (0.18 * convW + 0.04 * (1.0 - convW)) * (0.5 + 0.5 * localInstab), 0.35, 0.72);
     float m0 = clamp(qc0 * mix(0.18, 0.58, convW), 0.0, 1.0);
     gl_FragColor = vec4(qv0, qc0, w0, m0);
     return;
@@ -294,7 +300,7 @@ void main() {
   // 잠열 방출 → 부력 상승기류(w), 강수 질량 하중 → 연속 하강기류(rainDrag)
   float diurnalBoost = 0.55 + 0.75 * uConvectionPhase;
   float latentLift = cond * mix(0.35, 2.7, convW) * (1.0 - 0.55 * iceF)
-                   * (0.45 + 0.85 * uInstability) * diurnalBoost;
+                   * (0.45 + 0.85 * localInstab) * diurnalBoost;
   float rainDrag = autoConv * mix(0.45, 1.85, convW);
   float wDamp = (0.5 - w) * mix(0.72, 0.34, convW) * dtPhys;
   w = clamp(w + latentLift + (wOro + wSun) * 0.32 * dtPhys - rainDrag + wDamp, 0.05, 0.98);
@@ -333,6 +339,8 @@ export interface GpuCloudGrowthStepParams {
   baseMoisture: number;
   /** 대기 불안정도 (CAPE 기반) [0..1] */
   instability: number;
+  /** 공간 2D 열역학 텍스처 (64×64 RGBA: R=q_surf, G=rh_mid, B=instab, A=t_diff) */
+  thermoTex?: Texture | null;
   /** 일중 대류 위상 [0..1] */
   convectionPhase: number;
   /** 4개 레인별 동/북 바람 (km/h) */
@@ -432,6 +440,8 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256, wav
         uBaseMoisture: { value: 0.55 },
         uInstability: { value: 0.25 },
         uConvectionPhase: { value: 0.5 },
+        uThermoTex: { value: null },
+        uThermoOn: { value: 0 },
         uWindU: { value: new Vector4() },
         uWindV: { value: new Vector4() },
         uShearU: { value: new Vector4() },
@@ -524,6 +534,8 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256, wav
       u.uBaseMoisture.value = Math.max(0, Math.min(1, params.baseMoisture));
       u.uInstability.value = Math.max(0, Math.min(1, params.instability));
       u.uConvectionPhase.value = Math.max(0, Math.min(1, params.convectionPhase));
+      u.uThermoTex.value = params.thermoTex ?? null;
+      u.uThermoOn.value = params.thermoTex ? 1 : 0;
 
       (u.uWindU.value as Vector4).set(params.windU[0], params.windU[1], params.windU[2], params.windU[3]);
       (u.uWindV.value as Vector4).set(params.windV[0], params.windV[1], params.windV[2], params.windV[3]);
