@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+OUT_DIR="${1:-$ROOT_DIR/dist/web}"
+
+cd "$ROOT_DIR"
+rm -rf "$OUT_DIR"
+
+echo "[build-web-app] Exporting Expo web bundle -> $OUT_DIR ..."
+./node_modules/.bin/expo export --platform web --output-dir "$OUT_DIR"
+
+# 대기 LUT 정적 에셋(.bin)이 있으면 함께 복사
+if [ -d "node_modules/@takram/three-atmosphere/assets" ]; then
+  mkdir -p "$OUT_DIR/assets"
+  cp node_modules/@takram/three-atmosphere/assets/*.bin "$OUT_DIR/assets/" 2>/dev/null || true
+fi
+
+# public/index.html(정적 랜딩 페이지)이 덮어쓰지 않도록 웹 앱 전용 index.html 생성
+BUNDLE_JS="$(ls "$OUT_DIR/_expo/static/js/web/" | grep -E '^index-.*\.js$' | head -1)"
+if [ -z "$BUNDLE_JS" ]; then
+  echo "ERROR: web bundle JS not found in $OUT_DIR/_expo/static/js/web/" >&2
+  exit 1
+fi
+
+cat > "$OUT_DIR/index.html" <<HTML
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>ForeScape — 3D Sky &amp; Sunset Simulator</title>
+  <link rel="icon" href="/favicon.ico" />
+  <style>
+    html, body, #root {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070A12;
+      color: #F8FAFC;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/_expo/static/js/web/$BUNDLE_JS"></script>
+</body>
+</html>
+HTML
+
+echo "[build-web-app] Done: $OUT_DIR (bundle: $BUNDLE_JS)"

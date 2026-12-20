@@ -20,6 +20,7 @@ import { setVolumetricStatus } from '../../engine';
 import { TELE_MAX, TELE_MIN, type SkyScene3DHandle } from './SkyScene3DTypes';
 import { useSkyGlobeOverlays } from './useSkyGlobeOverlays';
 import { useSkyGestures } from './useSkyGestures';
+import { useDesktopSkyControls } from './useDesktopSkyControls';
 
 import { type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
 import { type BottomCompassRulerHandle } from './BottomCompassRuler';
@@ -487,51 +488,19 @@ export function useSky3D2(c: C2) {
   const lastAzUpdateMsRef = useRef(0);
   const dragInertiaActiveRef = useRef(false);
 
-  const panResponder = useSkyGestures({
-    isActive,
-    dragInertiaActiveRef,
-    isActiveRef,
-    disableGesturesRef,
-    cameraAzimuthPropRef,
-    markAdjustingRef,
-    requestRender,
-    cancelSettleRef,
-    settleZoomRef,
-    pinchSamplesRef,
-    tapStartMsRef,
-    trackingTargetRef,
-    onSelectTrackingTargetRef,
-    longPressTimerRef,
-    touchStartLocRef,
-    lastTouchRef,
-    pinchDistRef,
-    pinchTeleRef,
-    pinchZoomProgressRef,
-    pinchFovRef,
-    teleRef,
-    zoomProgressRef,
-    fovRef,
-    onChangeTelephotoRef,
-    onPinchZoomStateRef,
-    onZoomMinLimitRef,
-    applyZoomProgressRef,
-    divingAnimFrameRef,
-    setDivingLocation,
-    setPendingPick,
-    lastAzUpdateMsRef,
-    lastSentAzElevRef,
-    viewSizeRef,
-    cameraAzRef,
-    cameraElevRef,
-    savedGroundElevRef,
-    pickEnabledRef,
-    doPickRef,
-    setCameraFov,
-    setCameraAzimuth,
-    setCameraElevation,
-  });
+  const skyContainerRef = useRef<any>(null);
+  const gestureCtx = {
+    isActive, dragInertiaActiveRef, isActiveRef, disableGesturesRef, cameraAzimuthPropRef, markAdjustingRef, requestRender,
+    cancelSettleRef, settleZoomRef, pinchSamplesRef, tapStartMsRef, trackingTargetRef, onSelectTrackingTargetRef,
+    longPressTimerRef, touchStartLocRef, lastTouchRef, pinchDistRef, pinchTeleRef, pinchZoomProgressRef, pinchFovRef,
+    teleRef, zoomProgressRef, fovRef, onChangeTelephotoRef, onPinchZoomStateRef, onZoomMinLimitRef, applyZoomProgressRef,
+    divingAnimFrameRef, setDivingLocation, setPendingPick, lastAzUpdateMsRef, lastSentAzElevRef, viewSizeRef,
+    cameraAzRef, cameraElevRef, savedGroundElevRef, pickEnabledRef, doPickRef, setCameraFov, setCameraAzimuth, setCameraElevation,
+  };
+  const panResponder = useSkyGestures(gestureCtx);
+  useDesktopSkyControls(gestureCtx, skyContainerRef);
 
   // GLView 컨텍스트 초기화
-  return { cachedAtmosphereRef, cachedAtmosphereMsRef, cachedPlanetPointsRef, cachedPlanetPointsMsRef, cachedMoonMagLimitRef, cachedMoonMagMsRef, cachedMoonBaseMagRef, sunDiscRadiusDegRef, lastCelestialPathsMsRef, lastLabelUpdateMsRef, lastSkyMeanSunAltRef, lastSkyMeanSunAzRef, lastSkyMeanAtmosRef, cachedSkyMeanRGBRef, cachedHorizonRGBRef, metarLat, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, disableGesturesRef, hideHudOverlayRef, bottomInsetRef, sunEdgeRef, compassRulerRef, teleportTarget, language, startDivingLanding, overlayMinute, globeCelestialData, allTerminators, nightPolygonCoords, cloudRing, cloudRingCenter, topView, observerWeather, windCacheRef, layerWindsNow, opticsForLayer, lastAzUpdateMsRef, dragInertiaActiveRef, panResponder };
+  return { cachedAtmosphereRef, cachedAtmosphereMsRef, cachedPlanetPointsRef, cachedPlanetPointsMsRef, cachedMoonMagLimitRef, cachedMoonMagMsRef, cachedMoonBaseMagRef, sunDiscRadiusDegRef, lastCelestialPathsMsRef, lastLabelUpdateMsRef, lastSkyMeanSunAltRef, lastSkyMeanSunAzRef, lastSkyMeanAtmosRef, cachedSkyMeanRGBRef, cachedHorizonRGBRef, metarLat, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, disableGesturesRef, hideHudOverlayRef, bottomInsetRef, sunEdgeRef, compassRulerRef, teleportTarget, language, startDivingLanding, overlayMinute, globeCelestialData, allTerminators, nightPolygonCoords, cloudRing, cloudRingCenter, topView, observerWeather, windCacheRef, layerWindsNow, opticsForLayer, lastAzUpdateMsRef, dragInertiaActiveRef, panResponder, skyContainerRef };
 }
 export type C3 = C2 & ReturnType<typeof useSky3D2>;

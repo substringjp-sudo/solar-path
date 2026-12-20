@@ -7,6 +7,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
+    "build:web": "bash tools/web/build-web-app.sh",
     "verify": "node tools/verify-all.js",
     "verify:release": "node tools/release/verify-release.js",
     "verify:release:full": "node tools/release/verify-release.js --bundle",

@@ -85,11 +85,10 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const c4 = { ...c3, ...useSky3D3(c3) };
   const c5 = { ...c4, ...useSky3D4(c4) };
   const c6 = { ...c5, ...useSky3D5(c5) };
-  const { width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, cameraElevation, cameraFov, celestialLabels, glRef, altitudeMState, zoomProgressState, viewAdjusting, divingLocation, pendingPick, setPendingPick, mapGlobeRef, satelliteBridgeRef, onGlobeReadyChange, glOpacityAnim, bridgeOpacityAnim, mapOpacityAnim, cardRadiusAnim, sceneWidthRef, layoutSizeRef, syncGlDrawingBufferSize, requestRender, sunEdgeRef, compassRulerRef, language, startDivingLanding, globeCelestialData, allTerminators, cloudRing, cloudRingCenter, panResponder, onContextCreate, sceneW, sceneH, curLat, curLon, mapMounted, globeVisible, bridgeMounted, bridgeStart, isGlobeMode, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, pickPin, onGlobeViewChanging, onGlobeViewChange } = c6;
+  const { width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, cameraElevation, cameraFov, celestialLabels, glRef, altitudeMState, zoomProgressState, viewAdjusting, divingLocation, pendingPick, setPendingPick, mapGlobeRef, satelliteBridgeRef, onGlobeReadyChange, glOpacityAnim, bridgeOpacityAnim, mapOpacityAnim, cardRadiusAnim, sceneWidthRef, layoutSizeRef, syncGlDrawingBufferSize, requestRender, sunEdgeRef, compassRulerRef, language, startDivingLanding, globeCelestialData, allTerminators, cloudRing, cloudRingCenter, panResponder, skyContainerRef, onContextCreate, sceneW, sceneH, curLat, curLon, mapMounted, globeVisible, bridgeMounted, bridgeStart, isGlobeMode, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, pickPin, onGlobeViewChanging, onGlobeViewChange } = c6;
 
   return (
-    <View
-      collapsable={false}
+    <View ref={skyContainerRef} collapsable={false}
       style={[
         styles.container,
         fullScreen ? { flex: 1, width: '100%', height: '100%' } : { width: SCENE_WIDTH, height: SCENE_HEIGHT },
