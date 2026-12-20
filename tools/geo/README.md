@@ -8,12 +8,28 @@
 
 ForeScape `mvtTiles.ts`가 파싱하는 `building`, `transportation`, `water`, `waterway`, `park`, `landuse`, `landcover` 레이어를 단일 `.pmtiles` 파일로 패킹합니다.
 
+- 실제 OSM 자동 추출(추가 도구 설치 불필요, Overpass API + `tippecanoe`):
+```bash
+python3 tools/geo/build-kr-osm-pmtiles.py --overpass --region seoul-central --out dist/web/geo --base-url /geo
+python3 tools/geo/build-kr-osm-pmtiles.py --overpass --region seoul --out dist/web/geo --base-url /geo
+```
+
+- 한국 전역 Geofabrik OSM PBF 고속 변환(`brew install osmium-tool` 필요):
+```bash
+python3 tools/geo/build-kr-osm-pmtiles.py --pbf --download-pbf --out dist/web/geo --base-url /geo
+```
+
+- 국토정보 SHP 폴더 일괄 변환(`brew install gdal` 필요):
+```bash
+python3 tools/geo/build-kr-osm-pmtiles.py --shp-dir ~/Downloads/kr_shp --out dist/web/geo --base-url /geo
+```
+
 - 오프라인 데모(서울 광화문·시청·세종대로·을지로·한강·청계천·남산):
 ```bash
 bash tools/geo/build-kr-sample-pmtiles.sh --demo dist/web/geo /geo
 ```
 
-- 실제 데이터(국토정보 건물 + 도로 + 수계 + 공원/토지이용 GeoJSON) 일괄 패킹:
+- 이미 보유한 개별 GeoJSON 일괄 패킹:
 ```bash
 bash tools/geo/build-kr-sample-pmtiles.sh \
   --buildings seoul_buildings.geojson \
@@ -23,8 +39,6 @@ bash tools/geo/build-kr-sample-pmtiles.sh \
   --landuse seoul_landuse.geojson \
   --out dist/web/geo --base-url /geo
 ```
-
-SHP 파일은 먼저 `ogr2ogr -f GeoJSON -t_srs EPSG:4326 output.geojson input.shp`로 WGS84 GeoJSON 변환 후 넣으면 됩니다.
 
 ## 2. 지형 DEM PMTiles 생성 (Terrarium PNG, 순수 Python)
 
