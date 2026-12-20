@@ -5,6 +5,7 @@
  * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
 import { perfMark } from '../../utils/perf/appPerf';
+import { Platform } from 'react-native';
 import * as THREE from 'three';
 import { perfStart, perfEnd, perfLog } from '../../utils/perf/perfTrace';
 import { cancelNativeBake } from '../../../modules/native-bake';
@@ -108,7 +109,7 @@ export function glStage2(k: GK2) {
         shadowMinSunDeg: (s.volumetricLowSunShadow ?? true) ? -4 : 12,
         farSun: s.volumetricFarSun ?? true,
         diffuse: (s.volumetricSheetDiffuse ?? true) ? 4 : 0,
-        sunLowpass: 1, jitterMode: isLowSpecInit ? 0 : 1, primaryStepScale: isLowSpecInit ? 1 : 0.55,
+        sunLowpass: 1, jitterMode: isLowSpecInit ? 0 : 1, primaryStepScale: (isLowSpecInit || Platform.OS === 'web') ? 1 : 0.55,
         sunMarch: (effBillowInit ? [6, 90, 1.75] : [4, 280, 2.0]) as [number, number, number],
         clampInscatter: s.volumetricClampInscatter ?? true,
         irradianceLogMu: s.volumetricIrradianceLogMu ?? true,
@@ -187,7 +188,7 @@ export function glStage2(k: GK2) {
           volumetricStats.atmosMs = Date.now() - tAtmos;
           perfLog('Volumetric', 'createScene', volumetricStats.atmosMs);
           volumetricStats.spectral = v.spectral;
-          volGovRef.current = createResolutionGovernor({ maxScale: skySettingsRef.current.volumetricRes ?? 0.5 });
+          volGovRef.current = createResolutionGovernor(Platform.OS === 'web' ? { maxScale: skySettingsRef.current.volumetricRes ?? 1.0, minScale: 0.5 } : { maxScale: skySettingsRef.current.volumetricRes ?? 0.5 });
           v.setResolutionScale(volGovRef.current.scale);
           v.setStaggeredCompile?.(true);
           volQualityRef.current = '';

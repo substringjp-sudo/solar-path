@@ -7,7 +7,7 @@
 import { perfMark } from '../../utils/perf/appPerf';
 import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
-import { PixelRatio } from 'react-native';
+import { PixelRatio, Platform } from 'react-native';
 import { Renderer } from 'expo-three';
 import * as THREE from 'three';
 import { createTerrainBands, createGroundPlane } from '../../engine';
@@ -156,7 +156,7 @@ export function glStage0(k: GK0) {
       observerElevM: simRef.current?.terrain?.observerElevation ?? 0,
       eyeHeightM: 1.6,
       farM: FAR_FIELD_FAR_M,
-      rings: FIELD_RINGS + FAR_FIELD_RINGS,
+      rings: Platform.OS === 'web' ? FIELD_RINGS + FAR_FIELD_RINGS + 48 : FIELD_RINGS + FAR_FIELD_RINGS, ...(Platform.OS === 'web' ? { spokes: 384 } : {}),
     });
     terrainField.mesh.renderOrder = -0.48;
     // DEM 도착 전에도 55km 평면 대비책(uDemValid=0, uObsElevM)으로 표시해 볼륨 하늘·건물 깊이·연무와 어우러지게 합니다.

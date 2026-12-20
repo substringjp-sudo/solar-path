@@ -1,5 +1,5 @@
 import type React from 'react';
-import { PixelRatio } from 'react-native';
+import { PixelRatio, Platform } from 'react-native';
 import * as THREE from 'three';
 import {
   computeSeasonalSnowState,
@@ -324,7 +324,7 @@ export function syncDemAndSeaUniformsImpl(
     const lampTime = 1.0;   // 가로등은 밤새 켜 둠(창문 불빛의 시간대 감쇠 cityTimeScale 을 따르지 않음, 2026-12-17)
     const lampGlow = lampT * lampT * (3 - 2 * lampT) * lampRegion * lampTime;
     const pxRows = skySettingsRef.current.pixelArtRows ?? 0;
-    const renderRes = pxRows > 0 ? 1 : Math.max(0.25, Math.min(1, skySettingsRef.current.volumetricRes ?? 0.5));
+    const renderRes = pxRows > 0 ? 1 : Math.max(0.25, Math.min(1, skySettingsRef.current.volumetricRes ?? (Platform.OS === 'web' ? 1.0 : 0.5)));
     const lampPxRatio = pxRows > 0 ? 0.1 : PixelRatio.get() * renderRes;
     buildingFieldRef.current.setLampGlow(lampGlow, lampPxRatio);
     terrainFieldRef.current?.setLampGlow(lampGlow);
@@ -466,14 +466,14 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         sample,
         existing: farLightTilesRef.current,
         outerM: 14000,
-        maxTiles: 64,
+        maxTiles: Platform.OS === 'web' ? 96 : 64,
         minVisibleDeg: -2.0,
         pickMinVisibleDeg: -90,
         dropRings: true,
-        promoteComplex3DMaxDistM: 6000,
+        promoteComplex3DMaxDistM: Platform.OS === 'web' ? 9000 : 6000,
         keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
-        concurrency: 2,
-        fetchConcurrency: 4,
+        concurrency: Platform.OS === 'web' ? 4 : 2,
+        fetchConcurrency: Platform.OS === 'web' ? 6 : 4,
         shouldPause: () => useCelestialStore.getState().isGestureBlocked,
         signal: ctl.signal,
       };

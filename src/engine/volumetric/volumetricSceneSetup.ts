@@ -22,7 +22,7 @@ import { type WaveField } from './cloudWave';
 import { applyLightingFixAerial, type LightingFixFlags } from './lightingFix';
 import { validateTsunOptions, type TsunAtlas } from './cloudTsun';
 import { type LayerPhysics } from './cloudPhysics';
-import { updateMacroPairTexture } from './macroShader';
+import { updateMacroPairTexture } from './macroShader'; const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
 import { createGpuWeatherSim } from './gpuWeatherSim'; import { createTerrainWaveField } from './terrainWaveField';
 import { createGpuWeatherTile } from './gpuWeatherTile';
 import { createGpuFarSun } from './gpuFarSun';
@@ -253,8 +253,8 @@ const ckpt = (label: string) => {
   const primaryStepBudget = () => Math.max(0.4, Math.min(1, opt.primaryStepScale ?? 1));
   const applyPrimaryMarch = () => {
     const elAbs = Math.abs(vst.lastViewElDeg);
-    const elScale = elAbs <= 20 ? 1.0 : Math.max(0.50, 1.0 - ((elAbs - 20) / 70) * 0.50);
-    const altScale = vst.lastViewAltM <= 180 ? 1.0 : Math.max(0.55, 1.0 - Math.min(1, Math.log(vst.lastViewAltM / 180) / Math.log(12000 / 180)) * 0.45);
+    const elScale = elAbs <= 20 ? 1.0 : Math.max(IS_WEB ? 0.80 : 0.50, 1.0 - ((elAbs - 20) / 70) * (IS_WEB ? 0.20 : 0.50));
+    const altScale = vst.lastViewAltM <= 180 ? 1.0 : Math.max(IS_WEB ? 0.80 : 0.55, 1.0 - Math.min(1, Math.log(vst.lastViewAltM / 180) / Math.log(12000 / 180)) * (IS_WEB ? 0.20 : 0.45));
     const accumScale = vst.isAccumulating ? 0.48 : 1.0;
     const guardScale = vst.gpuGuardLevel === 2 ? 0.50 : vst.gpuGuardLevel === 1 ? 0.72 : 1.0;
     clouds.clouds.maxIterationCount = Math.max(32, Math.round(vst.baseMaxIter * elScale * altScale * accumScale * guardScale));
@@ -300,7 +300,7 @@ const ckpt = (label: string) => {
     clouds.clouds.secondaryStepScale = m[2];
   };
   const applyInteractionLod = () => {
-    const highAlt = vst.lastViewAltM > 250, guardStepScale = vst.gpuGuardLevel === 2 ? 1.5 : vst.gpuGuardLevel === 1 ? 1.25 : 1.0;
+    const highAlt = !IS_WEB && vst.lastViewAltM > 250, guardStepScale = vst.gpuGuardLevel === 2 ? 1.5 : vst.gpuGuardLevel === 1 ? 1.25 : 1.0;
     const b = primaryStepBudget(), stepMul = b < 0.99 ? 1 / Math.sqrt(b) : 1.0;
     if (highAlt || vst.gpuGuardLevel > 0) {
       const baseScale = highAlt ? 1.3 : 1.0;
@@ -526,7 +526,7 @@ const ckpt = (label: string) => {
         ringSig = (ringSig * 31 + Math.round(q.cover * 100) * (i + 1) + Math.round(q.distance) + Math.round(q.azimuthOffset) * 7) % 1000000007;
       }
     }
-    const draft = vst.isInteracting || forceDraft;
+    const draft = (!IS_WEB && vst.isInteracting) || forceDraft;
     const azQ = draft ? Math.round(sunAz / 3) : Math.round(sunAz * 5);
     const altQ = draft ? Math.round(sunAltDeg / 1.5) : Math.round(sunAltDeg * 10);
     const key = `${bands.low[0].toFixed(2)},${bands.low[1].toFixed(2)}|${bands.mid[0].toFixed(2)},${bands.mid[1].toFixed(2)}|${bands.high[0].toFixed(2)},${bands.high[1].toFixed(2)}|${azQ}|${altQ}|${ringSig}|${draft ? 1 : 0}`;
@@ -717,7 +717,7 @@ const ckpt = (label: string) => {
   vst.accumActive = false;
   function applyCloudLight(): void {
     // 그늘 하늘빛(skyPhys): 2026-11-25 단위 오류(legacy 하늘 조도 = 평면 × 2π)를 고쳐 다시 켬(계획 문서 §25.5 · §25.6).
-    const light = physLight() ? { sunTopN: legacySun() || bakeEnabled ? 0 : opt.debugSunTopN ?? (vst.isInteracting ? 6 : 8), skyPhys: true, deck: true } : null;
+    const light = physLight() ? { sunTopN: legacySun() || bakeEnabled ? 0 : opt.debugSunTopN ?? (vst.isInteracting && !IS_WEB ? 6 : 8), skyPhys: true, deck: true } : null;
     if (light && light.sunTopN > 0 && vst.gpuGuardLevel > 0) light.sunTopN = Math.min(light.sunTopN, vst.gpuGuardLevel === 2 ? 4 : 5);
     for (const m of genusMats) setGenusLight(m, light);
     setLegacySunLite(clouds.cloudsPass.currentMaterial as never, !bakeEnabled && legacySunLite());

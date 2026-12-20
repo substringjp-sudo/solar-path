@@ -6,6 +6,7 @@
  */
 import { lightDirKeyOf, terrainPassKeyOf } from '../../engine';
 import { perfSpan, perfMark } from '../../utils/perf/appPerf';
+import { Platform } from 'react-native';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
 import { VOLUMETRIC_SKY_ENABLED } from '../../engine';
@@ -60,8 +61,8 @@ export function glStage3(k: GK3) {
         const vol = volRef.current;
         const live = loadLiveScene();
         const isLowSpec = (volSet.pixelArtRows ?? 0) > 0;
-        const q = volSet.volumetricQuality ?? 'medium';
-        const effRes = isLowSpec ? 1.0 : (volSet.volumetricRes ?? 0.5);
+        const q = volSet.volumetricQuality ?? (Platform.OS === 'web' ? 'high' : 'medium');
+        const effRes = isLowSpec ? 1.0 : (volSet.volumetricRes ?? (Platform.OS === 'web' ? 1.0 : 0.5));
         // 합성기 내부 캔버스(rtPixel)와 볼륨 하늘·지형 MRT(rtLit/rtDist)를 동일한 축소 해상도(composerNow.renderSize())로 맞춰 1:1 렌더링한 뒤, 최종 패스에서 일괄 지터 확대합니다.
         const volSurfaceScale = isLowSpec ? 1.0 : Math.max(0.25, Math.min(1.0, effRes));
         const toCloudScale = (screenScale: number) => Math.max(0.25, Math.min(1.0, screenScale / volSurfaceScale));
@@ -105,7 +106,7 @@ export function glStage3(k: GK3) {
             diffuse: (volSet.volumetricSheetDiffuse ?? true) ? 4 : 0,
             sunLowpass: 1,
             jitterMode: isLowSpec ? 0 : 1,
-            primaryStepScale: isLowSpec ? 1 : 0.55,
+            primaryStepScale: (isLowSpec || Platform.OS === 'web') ? 1 : 0.55,
             sunMarch: effBillow ? [6, 90, 1.75] : [4, 280, 2.0],
             clampInscatter: volSet.volumetricClampInscatter ?? true,
             irradianceLogMu: volSet.volumetricIrradianceLogMu ?? true,
@@ -407,14 +408,14 @@ export function glStage3(k: GK3) {
           volumetricStats.quality = q;
 
           const lastOutTex = vol.getLastOutputTexture?.() ?? null;
-          const canWarp = !!lastOutTex && !rv && !isLowSpec && !isSlidingNow && !eyeMovingRef.current && !syncDecision.shouldCallSetDate && !longExpSkipVolRef.current && overrideSceneTimeMsRef.current === null && zoomProgressRef.current <= P_FOV_END;
+          const canWarp = Platform.OS !== 'web' && !!lastOutTex && !rv && !isLowSpec && !isSlidingNow && !eyeMovingRef.current && !syncDecision.shouldCallSetDate && !longExpSkipVolRef.current && overrideSceneTimeMsRef.current === null && zoomProgressRef.current <= P_FOV_END;
           timewarpMat = tryComputeTimewarp(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key, isInteracting: isInteractingNow, motion: volMotionState.motion, canWarp });
           if (timewarpMat && lastOutTex) {
             volTex = lastOutTex;
             if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
           } else {
           const terrainOn = !!terrainFieldRef.current?.mesh.visible, buildingsOn = !!buildingFieldRef.current?.mesh.visible, anyTerrainOn = terrainOn || buildingsOn;
-          const qSunStep = isSlidingNow ? (1 / 1.5) : (isInteractingNow ? 4 : 20);
+          const qSunStep = Platform.OS === 'web' ? (isSlidingNow ? 4 : 20) : (isSlidingNow ? (1 / 1.5) : (isInteractingNow ? 4 : 20));
           const lightDirKey = lightDirKeyOf(sunAltRef.current, sunAzRef.current, qSunStep, terrainFieldRef.current, buildingFieldRef.current);
           const terrainPassKey = terrainPassKeyOf({ viewKey, lightDirKey, terrain: terrainFieldRef.current, building: buildingFieldRef.current, urbanSerial: urbanSerialRef.current, demSerial: demSerialRef.current });
           composerNow.setTerrainScale?.(1.0);

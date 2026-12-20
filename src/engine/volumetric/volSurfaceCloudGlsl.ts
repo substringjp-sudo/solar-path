@@ -3,6 +3,8 @@
  * volumetricShaders.ts(patchAerialAtmosphereEffect)에 주입됩니다.
  */
 
+const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
+
 export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   // 경량 페넘브라 외곽 탭(우세 시트 1-fetch): 중심 매크로 운량(mCov)·시트 혼합 가중치(sheetW)·대규모 변조(lsExp)를 재사용해 텍스처 부하를 절반으로 줄이면서 경계를 흐립니다.
   'float volSampleShadowFast(vec2 planeKm, int slot, float mCov, vec2 dKm, float sheetW, float lsExp) {',
@@ -61,7 +63,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '      vec3 dRel = (worldPosKm + lightDir * tKm) - farOriginKm;',
   '      vec2 planeKm = vec2(dot(dRel, farEast), dot(dRel, farNorth));',
   '      float sC = volSampleCurtainSlot(planeKm, sl);',
-  '      if (farSoftShadow < 0.5 || distCamKm > 12.0) { tr *= sC; continue; }',
+  `      if (farSoftShadow < 0.5 || distCamKm > ${IS_WEB ? '28.0' : '12.0'}) { tr *= sC; continue; }`,
   '      float mCov = 1.0;',
   '      if (farMacroOn > 0.5) {',
   '        vec2 mDr = sl == 0 ? vec2(farMacroDriftU.x, farMacroDriftV.x) : sl == 1 ? vec2(farMacroDriftU.y, farMacroDriftV.y) : sl == 2 ? vec2(farMacroDriftU.z, farMacroDriftV.z) : vec2(farMacroDriftU.w, farMacroDriftV.w);',
@@ -97,7 +99,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '}',
   // 바람 방향·풍속·위상(waterWind = vec4(dirE, dirN, speedMs, phaseSec))에 연동한 거리 적응형 수면 법선과 마루(crest)를 계산합니다.
   'void volWaterWaveSurface(vec3 worldPosKm, vec3 upDir, float slopeVar, float distKm, vec4 waterWind, out vec3 nWave, out float crest) {',
-  '  float waveMaxKm = farSoftShadow < 0.5 ? 1.5 : 4.0;',
+  `  float waveMaxKm = farSoftShadow < 0.5 ? ${IS_WEB ? '3.0 : 10.0' : '1.5 : 4.0'};`,
   '  if (distKm > waveMaxKm) {',
   '    nWave = upDir;',
   '    crest = 0.0;',

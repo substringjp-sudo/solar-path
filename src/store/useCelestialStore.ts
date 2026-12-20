@@ -382,7 +382,7 @@ export const useCelestialStore = create<CelestialState>()(
       themeMode: 'dark',
       statusBarIcon: 'light',
       graphicsQuality: 'high',
-      simResolution: 0.5,
+      simResolution: Platform.OS === 'web' ? 1.0 : 0.5,
       notifPrefs: DEFAULT_NOTIF_PREFS,
       expertMode: false,
       onboardingSeen: false,
@@ -420,8 +420,8 @@ export const useCelestialStore = create<CelestialState>()(
         sandboxExposureEv: 0,
         pixelArtRows: 0,
         volumetricSky: true,
-        volumetricQuality: 'medium',
-        volumetricRes: 0.5,
+        volumetricQuality: Platform.OS === 'web' ? 'high' : 'medium',
+        volumetricRes: Platform.OS === 'web' ? 1.0 : 0.5,
         volumetricAutoRes: true,
         volumetricFlow: true,
         volumetricFlowUv: true,
@@ -978,7 +978,7 @@ export const useCelestialStore = create<CelestialState>()(
         const simRes =
           typeof p.simResolution === 'number' && Number.isFinite(p.simResolution)
             ? Math.max(0.25, Math.min(1, p.simResolution))
-            : 0.5;
+            : (Platform.OS === 'web' ? 1.0 : 0.5);
         return {
           ...current,
           ...p,

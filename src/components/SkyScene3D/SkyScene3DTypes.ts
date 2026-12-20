@@ -56,9 +56,9 @@ export const DEFAULT_SKY_SETTINGS: SkySettings = {
   starMagLimit: 6.5,
   pixelArtRows: 0,
   volumetricSky: true,
-  volumetricQuality: 'medium',
+  volumetricQuality: Platform.OS === 'web' ? 'high' : 'medium',
   volumetricCloudEngine: 'custom',
-  volumetricRes: 0.5,
+  volumetricRes: Platform.OS === 'web' ? 1.0 : 0.5,
   volumetricAutoRes: true,
   // 대기 흐름 구름 모형과 층별 바람 드리프트/전단 기울임(flowUv)을 기본으로 켭니다. 개발 패널 FLOW/UV 칩으로 끌 수 있습니다.
   volumetricFlow: true,

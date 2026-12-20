@@ -6,7 +6,7 @@ import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
-import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
+import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders'; const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined', BLD_SH_STEPS = IS_WEB ? 12 : 8, BLD_SH_MAX_DIST = IS_WEB ? '1400.0' : '750.0', BLD_SH_FADE_START = IS_WEB ? '1050.0' : '550.0';
 
 export const BUILDING_FRAG = /* glsl */ `
 precision highp float;
@@ -69,15 +69,15 @@ float bf_sampleBldHeight(vec2 g) {
 
 float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad, float directVis) {
   float vis = clamp(directVis, 0.0, 1.0);
-  int nSteps = int(ceil(8.0 * vis));
-  if (nSteps <= 0 || uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > 750.0) return 0.0;
-  float distFade = 1.0 - smoothstep(550.0, 750.0, vDistM);
+  int nSteps = int(ceil(${BLD_SH_STEPS}.0 * vis));
+  if (nSteps <= 0 || uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > ${BLD_SH_MAX_DIST}) return 0.0;
+  float distFade = 1.0 - smoothstep(${BLD_SH_FADE_START}, ${BLD_SH_MAX_DIST}, vDistM);
   float tanAlt = tan(clamp(lightAltRad, 0.002, 1.54));
   float sec2 = 1.0 + tanAlt * tanAlt;
   float maxSpan = clamp((240.0 - hLocal0) / max(tanAlt, 0.12), 36.0, 336.0);
   float bestShade = 0.0;
   float invN = 1.0 / float(nSteps);
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < ${BLD_SH_STEPS}; i++) {
     if (i >= nSteps) break;
     float u = (float(i) + 0.4) * invN;
     float t = 10.0 + maxSpan * (0.08 * u + 0.92 * u * u);

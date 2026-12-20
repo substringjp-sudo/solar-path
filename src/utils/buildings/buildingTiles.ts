@@ -24,7 +24,9 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
 
-export const BUILDING_RADIUS_M = 1000;
+const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
+
+export const BUILDING_RADIUS_M = IS_WEB ? 1600 : 1000;
 const OVERPASS_URLS = getOverpassUrls();
 const CACHE_MAX = 12;
 const WALL_SUBDIV_M = 18;
@@ -438,20 +440,20 @@ export function buildMergedBuildingGeometry(
     const ccw = rawArea >= 0;
     const areaM2 = Math.abs(rawArea);
     // 550m 밖의 아주 작은 부속 건물(창고·가건물 < 26m², 높이 < 6m)은 서브픽셀이므로 정점 폭증을 막기 위해 생략
-    if (distSq > 550 * 550 && areaM2 < 26 && topH < 6) continue;
+    if (distSq > (IS_WEB ? 1100 * 1100 : 550 * 550) && areaM2 < (IS_WEB ? 14 : 26) && topH < (IS_WEB ? 4.5 : 6)) continue;
     const styleId = classifyBuildingStyle(el.tags, topH, areaM2, cx, cz);
     const oriented = ccw ? rawPts : [...rawPts].reverse();
     // 근거리(320m 이내)는 곡률 보정을 위해 18m 간격 분할을 유지하고, 중거리(320~550m)는 36m, 원거리(>550m)는 원본 정점을 그대로 써 정점 수를 절감
-    const ring = distSq <= 320 * 320
+    const ring = distSq <= (IS_WEB ? 640 * 640 : 320 * 320)
       ? subdivideFootprintXZ(oriented, WALL_SUBDIV_M)
-      : distSq <= 550 * 550
+      : distSq <= (IS_WEB ? 1100 * 1100 : 550 * 550)
         ? subdivideFootprintXZ(oriented, WALL_SUBDIV_M * 2)
         : oriented;
     const roofTris = triangulatePolygonXZ(oriented);
     if (roofTris.length < 3) continue;
 
     // 420m 밖의 원거리 건물은 명시적 roof:shape 태그가 없으면 평지붕으로 단순화해 박공/모임지붕 정점 수를 절약
-    let roofShape: RoofShape = (distSq > 420 * 420 && !el.tags?.['roof:shape'])
+    let roofShape: RoofShape = (distSq > (IS_WEB ? 950 * 950 : 420 * 420) && !el.tags?.['roof:shape'])
       ? 'flat'
       : classifyRoofShape(el.tags, styleId, topH, areaM2, cx, cz);
     const span = Math.min(maxX - minX, maxZ - minZ);
@@ -615,8 +617,8 @@ export function buildMergedBuildingGeometry(
   };
 }
 
-export const BUILDING_HEIGHT_HALF_M = 1200;
-export const BUILDING_HEIGHT_TEX_SIZE = 512;
+export const BUILDING_HEIGHT_HALF_M = IS_WEB ? 1600 : 1200;
+export const BUILDING_HEIGHT_TEX_SIZE = IS_WEB ? 1024 : 512;
 
 export function createEmptyBuildingHeightTexture(): THREE.DataTexture {
   const tex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);

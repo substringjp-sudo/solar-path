@@ -2,7 +2,7 @@
  * volumetricShaders.ts — 볼륨 구름(CloudsEffect) 및 대기 원근(AerialPerspectiveEffect) 인라인 GLSL 패치 모음.
  * volumetricScene.ts에서 GPU 셰이더 문자열과 패치 로직을 분리한 모듈입니다.
  */
-import { SUN_HAZE_AND_CLOUD_SHELL_GLSL } from './volSurfaceHazeGlsl';
+import { SUN_HAZE_AND_CLOUD_SHELL_GLSL } from './volSurfaceHazeGlsl'; const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
 import { Matrix4, Uniform, Vector2, Vector3, Vector4 } from 'three';
 import type { NativeAerialPerspectiveEffect, NativeCloudState } from '../atmosphere';
 import { applyLightingFixAerial, type LightingFixFlags } from './lightingFix';
@@ -566,8 +566,8 @@ export function patchAerialAtmosphereEffect(
       '            vec3 tRefl;',
       '            vec3 refl = GetSkyRadiance(vtP, reflDir, 0.0, sunDirection, tRefl); if (moonIrrRatio > 1e-10) { vec3 mReflT; refl += max(GetSkyRadiance(vtP, reflDir, 0.0, moonDirection, mReflT), vec3(0.0)) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); } refl *= hdrBufGain;',
       '            float seaSunBlock = clamp(1.0 - vtCloudEffT, 0.0, 1.0);',
-      '            bool seaFullRefl = farSoftShadow > 0.5 && vtKm <= 12.0;',
-      '            float reflCloudA = (farWeatherOn > 0.5 && seaFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0) : (farWeatherOn > 0.5 && vtKm <= 12.0) ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, max(cloudAirShade, farAirShade)), 0.0, 1.0);', // 조작 중: 같은 구름 무늬를 커튼 표본(싼 모드)으로 — 반사 그림이 바뀌지 않게
+      `            bool seaFullRefl = farSoftShadow > 0.5 && vtKm <= ${IS_WEB ? '28.0' : '12.0'};`,
+      `            float reflCloudA = (farWeatherOn > 0.5 && seaFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0) : (farWeatherOn > 0.5 && vtKm <= ${IS_WEB ? '28.0' : '12.0'}) ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, reflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, max(cloudAirShade, farAirShade)), 0.0, 1.0);`, // 조작 중: 같은 구름 무늬를 커튼 표본(싼 모드)으로 — 반사 그림이 바뀌지 않게
       '            float seaOvercast = reflCloudA;',
       '            if (seaFullRefl && seaSunBlock > 0.01) {',
       '              vec3 sunHor = sunDirection - vtUp * dot(sunDirection, vtUp);',
@@ -607,20 +607,20 @@ export function patchAerialAtmosphereEffect(
       '              volEvalHaze(reflDir, vtUp, nSun, rSunE, rSkyE, uRefl, 1.0, rT, rL);',
       '              refl = refl * rT + rL;',
       '            }',
-      '            float ssrMaxDistKm = farSoftShadow > 0.5 ? 16.0 : 10.0;',
+      `            float ssrMaxDistKm = farSoftShadow > 0.5 ? ${IS_WEB ? '32.0 : 18.0' : '16.0 : 10.0'};`,
       '            if (ssrOn > 0.5 && terrainLitOn > 0.5 && vtKm <= ssrMaxDistKm) {',
       '              vec3 nSsr = normalize(mix(vtUp, nWave, 0.45));',
       '              vec3 ssrDir = reflect(rayDirection, nSsr);',
       '              float ssrUp = dot(ssrDir, vtUp); if (ssrUp < 0.015) ssrDir = normalize(ssrDir + vtUp * (0.015 - ssrUp));',
       '              vec3 surfRelKm = rayDirection * vtKm;',
-      '              float ssrRangeKm = farSoftShadow > 0.5 ? 20.0 : 14.0;',
-      '              int ssrSteps = farSoftShadow > 0.5 ? 7 : 6;',
+      `              float ssrRangeKm = farSoftShadow > 0.5 ? ${IS_WEB ? '36.0 : 22.0' : '20.0 : 14.0'};`,
+      `              int ssrSteps = farSoftShadow > 0.5 ? ${IS_WEB ? '12 : 8' : '7 : 6'};`,
       '              float ssrTPrev = 0.02;',
       '              bool ssrHit = false;',
       '              float ssrHitT = 0.0;',
       '              vec2 ssrHitUv = vec2(0.0);',
       '              vec4 ssrHitDistRaw = vec4(0.0);',
-      '              for (int si = 1; si <= 10; si++) {',
+      `              for (int si = 1; si <= ${IS_WEB ? '12' : '10'}; si++) {`,
       '                if (si > ssrSteps) break;',
       '                float uS = float(si) / float(ssrSteps);',
       '                float ssrT = 0.02 + ssrRangeKm * (uS * uS);',
@@ -706,13 +706,13 @@ export function patchAerialAtmosphereEffect(
       '            if (isBld < 0.5 && vtWet > 0.004) {',
       '              float wCosV = max(0.02, -dot(rayDirection, vtUp));',
       '              float wF = 0.02 + 0.98 * pow(1.0 - wCosV, 5.0);',
-      '              vec3 wReflDir = vtKm < 4.0 ? volWaterRippleReflDir(vtP, vtUp, rayDirection, 0.014, vtKm) : reflect(rayDirection, vtUp);',
-      '              if (vtKm >= 4.0) { float wrUp = dot(wReflDir, vtUp); if (wrUp < 0.015) wReflDir = normalize(wReflDir + vtUp * (0.015 - wrUp)); }',
+      `              vec3 wReflDir = vtKm < ${IS_WEB ? '10.0' : '4.0'} ? volWaterRippleReflDir(vtP, vtUp, rayDirection, 0.014, vtKm) : reflect(rayDirection, vtUp);`,
+      `              if (vtKm >= ${IS_WEB ? '10.0' : '4.0'}) { float wrUp = dot(wReflDir, vtUp); if (wrUp < 0.015) wReflDir = normalize(wReflDir + vtUp * (0.015 - wrUp)); }`,
       '              vec3 wT;',
       '              vec3 wRefl = GetSkyRadiance(vtP, wReflDir, 0.0, sunDirection, wT); if (moonIrrRatio > 1e-10) { vec3 mWT; wRefl += max(GetSkyRadiance(vtP, wReflDir, 0.0, moonDirection, mWT), vec3(0.0)) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); } wRefl *= hdrBufGain;',
-      '              bool wetFullRefl = farSoftShadow > 0.5 && vtKm <= 8.0;',
-      '              float wReflCloudA = (farWeatherOn > 0.5 && wetFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0) : (farWeatherOn > 0.5 && vtKm <= 8.0) ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, cloudAirShade), 0.0, 1.0);',
-      '              if (vtKm <= 8.0 && wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {', // 조작 중에도 구름 되비침(한 번 평가) — 꺼지면 흐린 날 맑은 하늘이 비쳤음
+      `              bool wetFullRefl = farSoftShadow > 0.5 && vtKm <= ${IS_WEB ? '20.0' : '8.0'};`,
+      `              float wReflCloudA = (farWeatherOn > 0.5 && wetFullRefl) ? clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0) : (farWeatherOn > 0.5 && vtKm <= ${IS_WEB ? '20.0' : '8.0'}) ? clamp(1.0 - volEvalSurfaceCloudTransSoft(vtP, vtUp, wReflDir), 0.0, 1.0) : clamp(max(vtLocalCloudy, cloudAirShade), 0.0, 1.0);`,
+      `              if (vtKm <= ${IS_WEB ? '20.0' : '8.0'} && wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {`, // 조작 중에도 구름 되비침(한 번 평가) — 꺼지면 흐린 날 맑은 하늘이 비쳤음
       '                float zCamW = max(0.0, length(vCameraPosition) - 6360.0);',
       '                float zVtW = max(0.0, length(vtP) - 6360.0);',
       '                float wReflBaseKm = clamp(cloudAirBaseKm + zCamW - zVtW, 0.2, 20.0);',

@@ -3,6 +3,7 @@
  * 우주 상승 구간 임시 해상도 상한(#1 전환 버벅임 완화),
  * 맑은 날 거버너 하한 상향 및 정착 시 해상도 승격(#11 구름·그림자 도트 밀도 개선) 도우미.
  */
+import { Platform } from 'react-native';
 import type { VolumetricScene } from '../../engine';
 import {
   clearSkyMinScale,
@@ -113,7 +114,7 @@ export function syncVolMotionAndAscent(
     if (state.savedAscentRes === null) {
       state.savedAscentRes = gov ? gov.scale : curScreenScale();
     }
-    const capped = Math.min(state.savedAscentRes, 0.3);
+    const capped = Math.min(state.savedAscentRes, Platform.OS === 'web' ? 0.75 : 0.3);
     if (curScreenScale() > capped + 1e-3) setRes(capped);
     return resChanged;
   }
@@ -128,7 +129,8 @@ export function syncVolMotionAndAscent(
     state.promotedRes = null;
     return resChanged;
   }
-  const minNext = gov.setMin(clearSkyMinScale(cloudCover, gov.guardLevel));
+  const minFloor = clearSkyMinScale(cloudCover, gov.guardLevel);
+  const minNext = gov.setMin(Platform.OS === 'web' ? Math.max(0.5, minFloor) : minFloor);
   if (minNext != null && state.promotedRes === null) setRes(minNext);
   if (state.promotedRes !== null) {
     state.promotedRes = null;
