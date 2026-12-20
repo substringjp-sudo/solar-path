@@ -11,6 +11,7 @@
  * + 2D Canvas 스티칭으로 CORS 오염과 GPU readback 스톨을 동시에 제거합니다.
  */
 import * as THREE from 'three';
+import { fetchCustomDemTileBytes, parseZxyFromTileUrl } from '../geo/geoTileRouter';
 
 const TILE_SIZE_PX = 256;
 const WEB_DEM_TILE_TIMEOUT_MS = 10_000;
@@ -46,7 +47,20 @@ async function decodeBlobToBitmap(blob: Blob): Promise<ImageBitmap | HTMLImageEl
 async function fetchDemTileBitmap(
   url: string,
   signal?: AbortSignal,
+  tryCustomDem = false,
 ): Promise<ImageBitmap | HTMLImageElement | null> {
+  if (tryCustomDem && !signal?.aborted) {
+    const zxy = parseZxyFromTileUrl(url);
+    if (zxy) {
+      const customBytes = await fetchCustomDemTileBytes(zxy.z, zxy.x, zxy.y, signal);
+      if (customBytes && !signal?.aborted) {
+        const copy = new Uint8Array(customBytes.byteLength);
+        copy.set(customBytes);
+        const bmp = await decodeBlobToBitmap(new Blob([copy.buffer], { type: 'image/png' }));
+        if (bmp) return bmp;
+      }
+    }
+  }
   for (let attempt = 0; attempt < WEB_DEM_MAX_ATTEMPTS; attempt++) {
     if (signal?.aborted) return null;
     const ctl = new AbortController();
@@ -124,7 +138,7 @@ export async function loadWebDemStitched(
 ): Promise<{ rgba: Uint8Array; got: number; seaMask: Uint8Array | null } | null> {
   if (typeof document === 'undefined' || signal?.aborted) return null;
   const bitmaps = await Promise.all(
-    urls.map((url) => (url ? fetchDemTileBitmap(url, signal) : Promise.resolve(null))),
+    urls.map((url) => (url ? fetchDemTileBitmap(url, signal, true) : Promise.resolve(null))),
   );
   const cleanup = () => {
     for (const bmp of bitmaps) {

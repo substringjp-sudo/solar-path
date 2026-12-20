@@ -14,6 +14,7 @@ import {
 } from '../cache/binaryCache';
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRasterizeUrbanMaskFromPbf } from '../../../modules/native-bake';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
+import { fetchCustomMvtTile } from '../geo/geoTileRouter';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
 
@@ -409,8 +410,6 @@ async function fetchBinaryBytes(url: string, signal: AbortSignal): Promise<Uint8
   return new Uint8Array(await res.arrayBuffer());
 }
 
-
-
 /**
  * 단일 OpenFreeMap `.pbf` 타일을 가져옵니다(메모리 LRU + 디스크 영구 캐시, 실패 시 null 또는 throw).
  * `cache: false` 면 캐시에 **넣지 않습니다**(있으면 읽습니다). 먼 건물처럼 한 번에 수십 장을 받는 쪽이 24 장짜리 캐시에서
@@ -466,23 +465,25 @@ export async function fetchMvtTileRaw(
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    let tpl = await getTileUrlTemplate();
-    let rawBytes: Uint8Array;
-    try {
-      rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if ((msg.includes('HTTP 404') || msg.includes('HTTP 410')) && !ctl.signal.aborted) {
-        invalidateTileUrlTemplate();
-        const nextTpl = await getTileUrlTemplate();
-        if (nextTpl !== tpl) { tpl = nextTpl; rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal); }
-        else throw err;
-      } else if (!ctl.signal.aborted && !opts.signal?.aborted) {
-        await new Promise<void>((r) => setTimeout(r, 300));
-        if (ctl.signal.aborted) throw err;
+    let rawBytes: Uint8Array | null = await fetchCustomMvtTile(tile.z, tile.x, tile.y, ctl.signal);
+    if (!rawBytes) {
+      let tpl = await getTileUrlTemplate();
+      try {
         rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal);
-      } else {
-        throw err;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if ((msg.includes('HTTP 404') || msg.includes('HTTP 410')) && !ctl.signal.aborted) {
+          invalidateTileUrlTemplate();
+          const nextTpl = await getTileUrlTemplate();
+          if (nextTpl !== tpl) { tpl = nextTpl; rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal); }
+          else throw err;
+        } else if (!ctl.signal.aborted && !opts.signal?.aborted) {
+          await new Promise<void>((r) => setTimeout(r, 300));
+          if (ctl.signal.aborted) throw err;
+          rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal);
+        } else {
+          throw err;
+        }
       }
     }
     const bytes = await maybeGunzipAsync(rawBytes);
