@@ -16,7 +16,7 @@ import { sunPosition } from '../astronomy/solarPosition';
 import { refractionDeg } from '../astronomy/moonPosition';
 import type { SunsetScoreBreakdown } from '../weather/sunsetPhysics';
 import { starLimit, limitWithoutMoon, seeLevel, type StarInput, type StarResult } from '../astronomy/starVisibility';
-import { cloudSummary } from './skyWords';
+import { cloudSummary, skyDirection } from './skyWords';
 import { sunsetWaterfall, starWaterfall, type Waterfall } from './scoreWaterfall';
 
 type Lang = 'ko' | 'en' | 'ja';
@@ -364,7 +364,7 @@ export function buildSunsetScoreCards(a: BuildSunsetScoreArgs): SunsetScoreCards
   const cards: StepCard[] = [
     { id: 'forecast', title: L3(L, '예보 원자료', 'Forecast data', '予報の元データ'), shape: 'rows', rows: rows1,
       note: L3(L, `내 위치의 ${hour}시 예보예요.`, `The forecast for your location at ${hour}:00.`, `あなたの場所の${hour}時の予報です。`) + keyTail('forecast'), key: keyId === 'forecast' },
-    { id: 'map', title: L3(L, '주변 지도로 펴기', 'Spread over the map', '周りの地図に広げる'), shape: 'map', map: { maxKm, ringsKm, cells, sunAzDeg: a.sunAzDeg, sunLine: sunLineProfile(a.ring) }, note: note2 },
+    { id: 'map', title: L3(L, '주변 지도로 펴기', 'Spread over the map', '周りの地図に広げる'), shape: 'map', map: { maxKm, ringsKm, cells, sunAzDeg: a.sunAzDeg, sunAltDeg: b.sunAltDeg, sunDirLabel: skyDirection(a.sunAzDeg, L) ?? undefined, sunLine: sunLineProfile(a.ring) }, note: note2 },
     { id: 'path', title: L3(L, '해 쪽으로 빛 따라가기', 'Follow the light toward the sun', '太陽方向へ光をたどる'), shape: 'bar', bar: { value: b.pathClarity, display: `${clarityPct} %` }, note: note3, key: keyId === 'path' },
     { id: 'cloudtype', title: L3(L, '구름 종류 정하기', 'Decide the cloud types', '雲の種類を決める'), shape: 'rows', rows: rows4, note: note4, key: keyId === 'cloudtype' },
     { id: 'score', title: L3(L, '점수', 'Score', 'スコア'), shape: 'result', result: `${qword} ${Math.round(a.prediction.score)}`,
@@ -375,13 +375,13 @@ export function buildSunsetScoreCards(a: BuildSunsetScoreArgs): SunsetScoreCards
       note: '' },
   ];
 
-  let footnote = L3(L, '실제 대기는 더 복잡해요. 이 계산은 주요 요인만 단순하게 셉니다.', 'The real atmosphere is messier. This counts only the main factors, simply.', '実際の大気はもっと複雑です。この計算は主な要因だけを単純に数えます。');
+  let footnote = '';
   if (!inWindow) {
     const alt = b.sunAltDeg.toFixed(0);
     footnote = L3(L,
-      `이 시각은 해 고도가 ${alt}° 라 ${b.sunAltDeg > 0 ? '해가 너무 높아' : '해가 너무 낮아'} 노을이 생기는 때가 아니에요. ${footnote}`,
-      `At this time the sun is at ${alt}°, ${b.sunAltDeg > 0 ? 'too high' : 'too low'} for a sunset glow. ${footnote}`,
-      `この時刻は太陽の高度が${alt}°で、${b.sunAltDeg > 0 ? '高すぎて' : '低すぎて'}夕焼けになりません。${footnote}`);
+      `이 시각은 해 고도가 ${alt}° 라 ${b.sunAltDeg > 0 ? '해가 너무 높아' : '해가 너무 낮아'} 노을이 생기는 때가 아니에요.`,
+      `At this time the sun is at ${alt}°, ${b.sunAltDeg > 0 ? 'too high' : 'too low'} for a sunset glow.`,
+      `この時刻は太陽の高度が${alt}°で、${b.sunAltDeg > 0 ? '高すぎて' : '低すぎて'}夕焼けになりません。`);
   }
   return {
     title: sunrise ? L3(L, '새벽 노을 점수가 나오기까지', 'How the dawn score is made', '朝焼けスコアの出し方') : L3(L, '노을 점수가 나오기까지', 'How the sunset score is made', '夕焼けスコアの出し方'),

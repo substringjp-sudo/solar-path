@@ -1,9 +1,9 @@
 /**
- * RawSamplesPanel.tsx — 수집 원본 패널: 주변 수십 개 수집 지점 미니 레이더 · 전체 지점 선택 ·
- * 각 지점에서 수집된 모든 유효 필드 목록 · 원탭 JSON 복사 버튼.
+ * RawSamplesPanel.tsx — 수집 원본 패널: 가운데 간격을 넓히고 외곽 간격을 좁힌 인터랙티브 레이더에서
+ * 점을 직접 탭해 각 지점의 모든 수집 항목을 확인하고 전체 원본 JSON을 복사합니다.
  */
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Circle, Line, Rect, Text as SvgText } from 'react-native-svg';
 import { Check } from '../ui/icons';
@@ -143,15 +143,67 @@ function buildAllPointRows(
   return rows;
 }
 
+const RADAR_SIZE = 248;
+const RADAR_C = RADAR_SIZE / 2;
+const RADAR_R = 102;
+const LABEL_AZ_RAD = (157.5 * Math.PI) / 180;
+
+interface PlottedPoint {
+  origIdx: number;
+  pt: CloudData;
+  x: number;
+  y: number;
+  tot: number;
+}
+
+/** ±180° 이음매 중복 제거 + 가운데 넓고 외곽 좁은 오목 반경으로 레이더 좌표 계산 */
+function buildPlottedRadar(points: readonly CloudData[]) {
+  const seen = new Set<string>();
+  const unique: Array<{ origIdx: number; pt: CloudData }> = [];
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    const azKey = pt.distance <= 0.01 ? 0 : ((Math.round(pt.azimuthOffset) % 360) + 360) % 360;
+    const key = `${Math.round(pt.distance * 10)}:${azKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ origIdx: i, pt });
+  }
+  const nonZeroDists = [...new Set(unique.filter(u => u.pt.distance > 0.01).map(u => u.pt.distance))].sort((a, b) => a - b);
+  const nRings = nonZeroDists.length;
+  const ringSpecs = nonZeroDists.map((distKm, idx) => ({
+    distKm,
+    r: RADAR_R * Math.pow((idx + 1) / Math.max(1, nRings), 0.72),
+  }));
+  const radiusOf = (d: number) => {
+    if (d <= 0.01) return 0;
+    const hit = ringSpecs.find(s => Math.abs(s.distKm - d) < 1e-3);
+    return hit ? hit.r : RADAR_R;
+  };
+  const plotted: PlottedPoint[] = unique.map(({ origIdx, pt }) => {
+    const r = radiusOf(pt.distance);
+    const rad = (pt.azimuthOffset * Math.PI) / 180;
+    const x = RADAR_C + r * Math.sin(rad);
+    const y = RADAR_C - r * Math.cos(rad);
+    const tot = pt.total != null && Number.isFinite(pt.total) ? pt.total : Math.max(pt.low, pt.mid, pt.high);
+    return { origIdx, pt, x, y, tot };
+  });
+  return { plotted, ringSpecs };
+}
+
 export const RawSamplesPanel: React.FC<Props> = ({ language, latitude, longitude, at, path, rawJson }) => {
   const color = useThemeColors();
   const styles = useStyles();
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedOrigIdx, setSelectedOrigIdx] = useState(0);
   const [copied, setCopied] = useState(false);
 
   const points = useMemo(() => getInterpolatedWeather(path, at), [path, at]);
-  const safeIdx = selectedIdx < points.length ? selectedIdx : 0;
-  const maxDist = useMemo(() => Math.max(40, ...points.map((p) => p.distance || 0)), [points]);
+  const { plotted, ringSpecs } = useMemo(() => buildPlottedRadar(points), [points]);
+
+  const activePoint = useMemo(
+    () => plotted.find(p => p.origIdx === selectedOrigIdx) ?? plotted[0] ?? null,
+    [plotted, selectedOrigIdx],
+  );
+  const safeIdx = activePoint?.origIdx ?? 0;
 
   const selectedRows = useMemo(() => {
     const pt = points[safeIdx];
@@ -159,6 +211,28 @@ export const RawSamplesPanel: React.FC<Props> = ({ language, latitude, longitude
     if (!pt || !meta) return [];
     return buildAllPointRows(pt, meta, latitude, longitude, language);
   }, [points, path, safeIdx, latitude, longitude, language]);
+
+  const handleRadarPress = (e: GestureResponderEvent) => {
+    const ev = e.nativeEvent as unknown as { locationX?: number; locationY?: number; offsetX?: number; offsetY?: number };
+    const tx = ev.locationX ?? ev.offsetX;
+    const ty = ev.locationY ?? ev.offsetY;
+    if (tx == null || ty == null || !plotted.length) return;
+    let best: PlottedPoint | null = null;
+    let bestD2 = 34 * 34;
+    for (const p of plotted) {
+      const dx = p.x - tx;
+      const dy = p.y - ty;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = p;
+      }
+    }
+    if (best) {
+      hapticTick();
+      setSelectedOrigIdx(best.origIdx);
+    }
+  };
 
   const handleCopyJson = async () => {
     hapticTick();
@@ -183,103 +257,104 @@ export const RawSamplesPanel: React.FC<Props> = ({ language, latitude, longitude
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const selectedSummary = activePoint
+    ? activePoint.pt.distance <= 0.01
+      ? L3(language, `관측점 (0 km) · ${selectedRows.length}항목`, `Observer (0 km) · ${selectedRows.length} fields`, `観測点 (0 km) · ${selectedRows.length}項目`)
+      : `${bearingLabel(activePoint.pt.azimuthOffset, language)} ${Math.round(activePoint.pt.distance)} km · ${L3(language, `운량 ${Math.round(activePoint.tot)}%`, `Cloud ${Math.round(activePoint.tot)}%`, `雲量 ${Math.round(activePoint.tot)}%`)} · ${L3(language, `${selectedRows.length}항목`, `${selectedRows.length} fields`, `${selectedRows.length}項目`)}`
+    : '';
+
   return (
     <View style={styles.wrap}>
-      {/* 상단: 주변 수집 지점 미니 레이더 + 요약 + JSON 복사 */}
-      <View style={styles.topRow}>
-        <View style={styles.radarBox}>
-          <Svg width={132} height={132} viewBox="0 0 132 132">
-            <Circle cx={66} cy={66} r={54} stroke={color.borderStrong} strokeWidth={1} fill="none" />
-            <Circle cx={66} cy={66} r={36} stroke={color.border} strokeWidth={1} strokeDasharray="2 3" fill="none" />
-            <Circle cx={66} cy={66} r={18} stroke={color.border} strokeWidth={1} strokeDasharray="2 3" fill="none" />
-            <Line x1={66} y1={10} x2={66} y2={122} stroke={color.border} strokeWidth={0.75} />
-            <Line x1={10} y1={66} x2={122} y2={66} stroke={color.border} strokeWidth={0.75} />
-            <SvgText x={66} y={9} fontSize={8} fill={color.textMute} textAnchor="middle">N</SvgText>
-            <SvgText x={126} y={69} fontSize={8} fill={color.textMute} textAnchor="middle">E</SvgText>
-            <SvgText x={66} y={130} fontSize={8} fill={color.textMute} textAnchor="middle">S</SvgText>
-            <SvgText x={6} y={69} fontSize={8} fill={color.textMute} textAnchor="middle">W</SvgText>
-            {points.map((pt, i) => {
-              const r = (Math.min(pt.distance, maxDist) / maxDist) * 50;
-              const rad = ((pt.azimuthOffset - 90) * Math.PI) / 180;
-              const x = 66 + r * Math.cos(rad);
-              const y = 66 + r * Math.sin(rad);
-              const tot = pt.total != null && Number.isFinite(pt.total) ? pt.total : Math.max(pt.low, pt.mid, pt.high);
-              const isSel = i === safeIdx;
-              const sz = isSel ? 7 : 4.5;
-              const fill = isSel ? color.accent : tot >= 70 ? '#94A3B8' : tot >= 30 ? '#60A5FA' : '#38BDF8';
+      {/* 상단 요약 + JSON 복사 */}
+      <View style={styles.headerRow}>
+        <View style={styles.headerText}>
+          <Text style={styles.infoTitle}>
+            {L3(language, `주변 수집 지점 ${plotted.length}곳`, `${plotted.length} sampled points`, `周辺取得 ${plotted.length}地点`)}
+          </Text>
+          <Text style={styles.infoDesc}>
+            {L3(language, '원 위의 점을 눌러 해당 지점의 수집값을 확인하세요.', 'Tap any dot on the map to inspect its collected values.', '円上の点をタップして各地点のデータを確認できます。')}
+          </Text>
+        </View>
+        <PressScale style={styles.copyBtn} onPress={handleCopyJson} accessibilityRole="button">
+          {copied ? (
+            <Check size={13} color={color.success} />
+          ) : (
+            <Svg width={13} height={13} viewBox="0 0 13 13">
+              <Rect x={1.5} y={3.5} width={7} height={8} stroke={color.accent} strokeWidth={1.3} fill="none" />
+              <Rect x={4.5} y={1.5} width={7} height={8} stroke={color.accent} strokeWidth={1.3} fill={color.panel} />
+            </Svg>
+          )}
+          <Text style={[styles.copyBtnText, { color: copied ? color.success : color.accent }]}>
+            {copied
+              ? L3(language, '복사됨', 'Copied', 'コピー済')
+              : L3(language, 'JSON 복사하기', 'Copy JSON', 'JSON コピー')}
+          </Text>
+        </PressScale>
+      </View>
+
+      {/* 인터랙티브 레이더 (가운데 넓게, 외곽 좁게) */}
+      <View style={styles.radarCenter}>
+        <Pressable
+          style={styles.radarBox}
+          onPress={handleRadarPress}
+          accessibilityRole="button"
+          accessibilityLabel={L3(language, '주변 수집 지점 선택 지도', 'Interactive sampled points map', '周辺取得地点の選択マップ')}
+        >
+          <Svg width={RADAR_SIZE} height={RADAR_SIZE} viewBox={`0 0 ${RADAR_SIZE} ${RADAR_SIZE}`} pointerEvents="none">
+            {ringSpecs.map((s, idx) => (
+              <Circle
+                key={s.distKm}
+                cx={RADAR_C}
+                cy={RADAR_C}
+                r={s.r}
+                stroke={idx === ringSpecs.length - 1 ? color.borderStrong : color.border}
+                strokeWidth={1}
+                strokeDasharray={idx === ringSpecs.length - 1 ? undefined : '2 3'}
+                fill="none"
+              />
+            ))}
+            <Line x1={RADAR_C} y1={16} x2={RADAR_C} y2={RADAR_SIZE - 16} stroke={color.border} strokeWidth={0.75} />
+            <Line x1={16} y1={RADAR_C} x2={RADAR_SIZE - 16} y2={RADAR_C} stroke={color.border} strokeWidth={0.75} />
+            <SvgText x={RADAR_C} y={12} fontSize={9.5} fontFamily={mono} fill={color.textMute} textAnchor="middle">N</SvgText>
+            <SvgText x={RADAR_SIZE - 8} y={RADAR_C + 3} fontSize={9.5} fontFamily={mono} fill={color.textMute} textAnchor="middle">E</SvgText>
+            <SvgText x={RADAR_C} y={RADAR_SIZE - 4} fontSize={9.5} fontFamily={mono} fill={color.textMute} textAnchor="middle">S</SvgText>
+            <SvgText x={9} y={RADAR_C + 3} fontSize={9.5} fontFamily={mono} fill={color.textMute} textAnchor="middle">W</SvgText>
+            {ringSpecs.map(s => {
+              const lx = RADAR_C + s.r * Math.sin(LABEL_AZ_RAD);
+              const ly = RADAR_C - s.r * Math.cos(LABEL_AZ_RAD);
               return (
-                <Rect
-                  key={i}
-                  x={x - sz / 2}
-                  y={y - sz / 2}
-                  width={sz}
-                  height={sz}
-                  fill={fill}
-                  opacity={isSel ? 1 : 0.45 + (tot / 100) * 0.5}
-                />
+                <SvgText key={`lbl-${s.distKm}`} x={lx} y={ly + 3} fontSize={8} fontFamily={mono} fill={color.textMute} textAnchor="middle">
+                  {Math.round(s.distKm)}
+                </SvgText>
+              );
+            })}
+            <SvgText x={RADAR_SIZE - 8} y={RADAR_SIZE - 6} fontSize={8} fontFamily={mono} fill={color.textMute} textAnchor="end">km</SvgText>
+
+            {plotted.map((p) => {
+              const isSel = p.origIdx === safeIdx;
+              const fill = isSel ? color.accent : p.tot >= 70 ? '#94A3B8' : p.tot >= 30 ? '#60A5FA' : '#38BDF8';
+              return (
+                <React.Fragment key={p.origIdx}>
+                  {isSel && (
+                    <Circle cx={p.x} cy={p.y} r={10.5} fill="none" stroke={color.accent} strokeWidth={1.6} />
+                  )}
+                  <Circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={isSel ? 5.6 : 4.2}
+                    fill={fill}
+                    opacity={isSel ? 1 : 0.45 + (p.tot / 100) * 0.5}
+                  />
+                </React.Fragment>
               );
             })}
           </Svg>
-        </View>
-
-        <View style={styles.topInfo}>
-          <Text style={styles.infoTitle}>
-            {L3(language, `주변 수집 지점 ${points.length}곳`, `${points.length} sampled points`, `周辺取得 ${points.length}地点`)}
-          </Text>
-          <Text style={styles.infoDesc}>
-            {L3(
-              language,
-              `반경 최대 ${Math.round(maxDist)}km 안의 ${points.length}개 지점을 수집합니다. 아래에서 지점을 누르면 해당 지점의 모든 관측·예보 값을 볼 수 있어요.`,
-              `Sampling ${points.length} points up to ${Math.round(maxDist)} km around you. Tap any point below to inspect all fields collected there.`,
-              `最大半径 ${Math.round(maxDist)}km の ${points.length} 地点を取得しています。下の地点をタップすると全項目を確認できます。`,
-            )}
-          </Text>
-          <PressScale style={styles.copyBtn} onPress={handleCopyJson} accessibilityRole="button">
-            {copied ? (
-              <Check size={13} color={color.success} />
-            ) : (
-              <Svg width={13} height={13} viewBox="0 0 13 13">
-                <Rect x={1.5} y={3.5} width={7} height={8} stroke={color.accent} strokeWidth={1.3} fill="none" />
-                <Rect x={4.5} y={1.5} width={7} height={8} stroke={color.accent} strokeWidth={1.3} fill={color.panel} />
-              </Svg>
-            )}
-            <Text style={[styles.copyBtnText, { color: copied ? color.success : color.accent }]}>
-              {copied
-                ? L3(language, 'JSON 복사됨', 'JSON copied', 'JSON コピー済み')
-                : L3(language, 'JSON 복사하기', 'Copy JSON', 'JSON をコピー')}
-            </Text>
-          </PressScale>
-        </View>
+        </Pressable>
       </View>
-
-      {/* 수십 개 수집 지점 전체 목록(선택 가능) */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-        {points.map((pt, i) => {
-          const sel = i === safeIdx;
-          const tot = Math.round(pt.total != null && Number.isFinite(pt.total) ? pt.total : Math.max(pt.low, pt.mid, pt.high));
-          const tag = pt.distance <= 0.01
-            ? L3(language, '#0 관측점', '#0 Here', '#0 観測点')
-            : `#${i} ${bearingLabel(pt.azimuthOffset, language)} ${Math.round(pt.distance)}km`;
-          return (
-            <PressScale
-              key={i}
-              style={[styles.ptChip, sel && { borderColor: color.accent, backgroundColor: color.accentSoft }]}
-              onPress={() => { hapticTick(); setSelectedIdx(i); }}
-            >
-              <Text style={[styles.ptChipTag, sel && { color: color.accent }]}>{tag}</Text>
-              <Text style={styles.ptChipSub}>{`${tot}%`}</Text>
-            </PressScale>
-          );
-        })}
-      </ScrollView>
 
       {/* 선택 지점의 모든 수집 항목 */}
       <View style={styles.detailBox}>
-        <Text style={styles.detailHead}>
-          {safeIdx === 0
-            ? L3(language, `#0 관측점 전체 수집값 (${selectedRows.length}항목)`, `#0 Observer all fields (${selectedRows.length})`, `#0 観測点の全データ (${selectedRows.length}項目)`)
-            : L3(language, `#${safeIdx} 지점 전체 수집값 (${selectedRows.length}항목)`, `Point #${safeIdx} all fields (${selectedRows.length})`, `#${safeIdx} 地点の全データ (${selectedRows.length}項目)`)}
-        </Text>
+        <Text style={styles.detailHead}>{selectedSummary}</Text>
         <View style={styles.table}>
           {selectedRows.map(([k, v]) => (
             <View key={k} style={styles.tableRow}>
@@ -294,44 +369,32 @@ export const RawSamplesPanel: React.FC<Props> = ({ language, latitude, longitude
 };
 
 const useStyles = makeStyles((color) => ({
-  wrap: { gap: space.sm },
-  topRow: { flexDirection: 'row', gap: space.sm + 2, alignItems: 'center' },
+  wrap: { gap: space.sm + 2 },
+  headerRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: space.sm },
+  headerText: { flex: 1, gap: 2 },
+  infoTitle: { ...type.bodyStrong, fontSize: 13, color: color.text },
+  infoDesc: { fontSize: 11.5, lineHeight: 16.5, color: color.textDim },
+  copyBtn: {
+    minHeight: TOUCH - 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: color.accent,
+    backgroundColor: color.accentSoft,
+  },
+  copyBtnText: { fontFamily: mono, fontSize: 11, fontWeight: '700' },
+  radarCenter: { alignItems: 'center' },
   radarBox: {
-    width: 134,
-    height: 134,
+    width: RADAR_SIZE,
+    height: RADAR_SIZE,
     borderWidth: 1,
     borderColor: color.border,
     backgroundColor: color.panel,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topInfo: { flex: 1, gap: 6 },
-  infoTitle: { ...type.bodyStrong, fontSize: 13, color: color.text },
-  infoDesc: { fontSize: 11.5, lineHeight: 16.5, color: color.textDim },
-  copyBtn: {
-    alignSelf: 'flex-start',
-    minHeight: TOUCH - 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    borderWidth: 1,
-    borderColor: color.accent,
-    backgroundColor: color.accentSoft,
-  },
-  copyBtnText: { fontFamily: mono, fontSize: 11.5, fontWeight: '700' },
-  chipRow: { gap: 6, paddingVertical: 2 },
-  ptChip: {
-    borderWidth: 1,
-    borderColor: color.border,
-    backgroundColor: color.panel,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    alignItems: 'center',
-    gap: 1,
-  },
-  ptChipTag: { fontFamily: mono, fontSize: 10.5, fontWeight: '700', color: color.text },
-  ptChipSub: { fontFamily: mono, fontSize: 9.5, color: color.textMute },
   detailBox: {
     borderWidth: 1,
     borderColor: color.border,

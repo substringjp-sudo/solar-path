@@ -84,9 +84,9 @@ export const WhySection: React.FC<Props> = ({
   const activeWfResult = results[segTopic];
   const wfHeadline = activeWfResult?.waterfall
     ? segTopic === 'score'
-      ? L3(language, `노을 점수 ${Math.round(activeWfResult.waterfall.end)}, 뭐가 깎았나`, `Glow score ${Math.round(activeWfResult.waterfall.end)} breakdown`, `夕焼けスコア ${Math.round(activeWfResult.waterfall.end)} の内訳`)
-      : L3(language, `별 한계등급 ${activeWfResult.waterfall.end.toFixed(1)}, 뭐가 지웠나`, `Star limit ${activeWfResult.waterfall.end.toFixed(1)} breakdown`, `限界等級 ${activeWfResult.waterfall.end.toFixed(1)} の内訳`)
-    : L3(language, '점수가 나온 과정', 'How the score is made', 'スコアが出た過程');
+      ? L3(language, `노을 점수 ${Math.round(activeWfResult.waterfall.end)}`, `Glow score ${Math.round(activeWfResult.waterfall.end)}`, `夕焼けスコア ${Math.round(activeWfResult.waterfall.end)}`)
+      : L3(language, `별 한계등급 ${activeWfResult.waterfall.end.toFixed(1)}`, `Star limit ${activeWfResult.waterfall.end.toFixed(1)}`, `星の限界等級 ${activeWfResult.waterfall.end.toFixed(1)}`)
+    : L3(language, '점수 요약', 'Score summary', 'スコア概要');
 
   return (
     <View style={styles.wrap}>
@@ -117,7 +117,7 @@ export const WhySection: React.FC<Props> = ({
       {activeWfResult?.waterfall ? (
         <View style={styles.wfCard}>
           {!!activeWfResult.eventLabel && (
-            <Text style={styles.sub}>{`${activeWfResult.title} · ${activeWfResult.eventLabel}`}</Text>
+            <Text style={styles.sub}>{activeWfResult.eventLabel}</Text>
           )}
           <WaterfallBars waterfall={activeWfResult.waterfall} />
           <View style={styles.sep} />
@@ -167,7 +167,9 @@ export const WhySection: React.FC<Props> = ({
               open={!!opened[topic]}
               onOpenChange={(o) => setOpened(prev => ({ ...prev, [topic]: o }))}
             >
-              <Text style={styles.sub}>{r.eventLabel ? `${r.title} · ${r.eventLabel}` : r.title}</Text>
+              {topic === 'score'
+                ? (!!r.eventLabel && <Text style={styles.sub}>{r.eventLabel}</Text>)
+                : <Text style={styles.sub}>{r.eventLabel ? `${r.title} · ${r.eventLabel}` : r.title}</Text>}
               {!!note && <Text style={styles.noteLine}>{note}</Text>}
               {r.waterfall ? (
                 <Fold label={L3(language, '단계 카드 보기', 'See the calculation steps', '計算カードを見る')} closeLabel={L3(language, '접기', 'Fold', '閉じる')}>
@@ -176,17 +178,7 @@ export const WhySection: React.FC<Props> = ({
               ) : (
                 r.cards.map((c, i) => <StepCardView key={c.id} index={i + 1} card={c} language={language} inset />)
               )}
-              <Text style={styles.footnote}>{r.footnote}</Text>
-              {topic === 'score' && onOpenData && (
-                <PressScale
-                  style={styles.dataBtn}
-                  onPress={onOpenData}
-                  accessibilityRole="button"
-                  accessibilityLabel={L3(language, '이 점수에 쓴 근거 데이터 보기', 'See the data behind this score', 'このスコアに使った根拠データを見る')}
-                >
-                  <Text style={[styles.dataBtnText, { color: color.accent }]}>{L3(language, '근거 데이터 보기', 'See the data', '根拠データを見る')}</Text>
-                </PressScale>
-              )}
+              {!!r.footnote && <Text style={styles.footnote}>{r.footnote}</Text>}
             </Collapsible>
           );
         })}
@@ -222,13 +214,4 @@ const useStyles = makeStyles((color) => ({
   emptyHead: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
   emptyTitle: { ...type.title, fontSize: 16, color: color.text },
   emptyValue: { ...type.body, color: color.textMute },
-  dataBtn: {
-    minHeight: 40,
-    justifyContent: 'center',
-    alignSelf: 'flex-start',
-    paddingHorizontal: space.md,
-    borderRadius: radius.pill,
-    backgroundColor: color.accentSoft,
-  },
-  dataBtnText: { ...type.bodyStrong },
 }));

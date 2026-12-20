@@ -8,7 +8,7 @@
  */
 import React from 'react';
 import { Text, View } from 'react-native';
-import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, LinearGradient, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, ClipPath, Defs, G, Line, LinearGradient, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { makeStyles } from '../../theme/useTheme';
 import { mono } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
@@ -177,45 +177,59 @@ function buildStepBayerDither(vw: number, vh: number): string {
   return d;
 }
 
-const STEP_SKYMAP_DITHER = buildStepBayerDither(320, 188);
+const STEP_SKYMAP_DITHER = buildStepBayerDither(320, 204);
 
 export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, language }) => {
   const t = useSvgClock(20);
-  const W = 320, H = 188, cx = W / 2, cy = H / 2, R = 74, innerR = 20;
+  const W = 320, H = 204, cx = W / 2, cy = H / 2, R = 84;
   const BG = '#0F1625';
 
-  // 거리 고리를 균등 간격으로 배치해 중심 몰림과 외곽 빈 공간을 함께 해소
+  // 가운데는 넓게, 바깥으로 갈수록 간격을 완만히 좁히는 오목 반경 배치
   const sortedRings = [...map.ringsKm].sort((a, b) => a - b);
   const ringCount = sortedRings.length;
-  const ringStep = ringCount > 1 ? (R - innerR) / (ringCount - 1) : R - innerR;
+  const ringRadii = sortedRings.map((_, idx) => R * Math.pow((idx + 1) / Math.max(1, ringCount), 0.72));
   const radiusOf = (distKm: number): number => {
-    if (ringCount === 0) return R * Math.sqrt(distKm / Math.max(1, map.maxKm));
-    if (ringCount === 1) return (innerR + R) / 2;
+    if (ringCount === 0) return R * Math.pow(Math.max(0, distKm / Math.max(1, map.maxKm)), 0.55);
     const exact = sortedRings.findIndex(km => Math.abs(km - distKm) < 1e-3);
-    if (exact >= 0) return innerR + exact * ringStep;
+    if (exact >= 0) return ringRadii[exact];
     const hi = sortedRings.findIndex(km => km > distKm);
-    if (hi <= 0) return innerR * (distKm / Math.max(1, sortedRings[0]));
+    if (hi <= 0) return ringRadii[0] * (distKm / Math.max(1, sortedRings[0]));
     const lo = hi - 1;
     const frac = (distKm - sortedRings[lo]) / Math.max(1e-3, sortedRings[hi] - sortedRings[lo]);
-    return innerR + (lo + frac) * ringStep;
+    return ringRadii[lo] + frac * (ringRadii[hi] - ringRadii[lo]);
+  };
+  const stepOf = (distKm: number): number => {
+    const idx = sortedRings.findIndex(km => Math.abs(km - distKm) < 1e-3);
+    if (idx <= 0) return ringRadii.length > 1 ? Math.min(ringRadii[0] - 8, ringRadii[1] - ringRadii[0]) : 16;
+    return ringRadii[idx] - ringRadii[idx - 1];
   };
   const posAt = (r: number, azDeg: number): [number, number] => {
     const a = (azDeg * Math.PI) / 180;
     return [cx + r * Math.sin(a), cy - r * Math.cos(a)];
   };
 
-  // ±180° 중복 셀 제거 및 고리별 점 개수 집계
-  const seen = new Set<string>();
-  const uniqueCells = map.cells.filter(c => {
-    const k = `${Math.round(c.distKm * 10)}:${((Math.round(c.azDeg) % 360) + 360) % 360}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-  const countByRing = new Map<number, number>();
-  for (const c of uniqueCells) {
+  // 고리별 중복(±180°) 및 해 방향 인접 보간점(<20°) 정리로 겹침 제거
+  const byRing = new Map<number, typeof map.cells>();
+  for (const c of map.cells) {
     const key = Math.round(c.distKm * 10);
-    countByRing.set(key, (countByRing.get(key) ?? 0) + 1);
+    const arr = byRing.get(key) ?? [];
+    arr.push({ ...c, azDeg: ((c.azDeg % 360) + 360) % 360 });
+    byRing.set(key, arr);
+  }
+  const uniqueCells: typeof map.cells = [];
+  const countByRing = new Map<number, number>();
+  for (const [key, arr] of byRing) {
+    arr.sort((a, b) => a.azDeg - b.azDeg);
+    const kept: typeof map.cells = [];
+    for (const c of arr) {
+      const tooClose = kept.some(k => {
+        const d = Math.abs(k.azDeg - c.azDeg);
+        return Math.min(d, 360 - d) < 20;
+      });
+      if (!tooClose) kept.push(c);
+    }
+    countByRing.set(key, kept.length);
+    uniqueCells.push(...kept);
   }
 
   const [sx, sy] = posAt(R, map.sunAzDeg);
@@ -232,7 +246,6 @@ export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, lan
   const youRingR = osc(t, 2.8, 5, 9.5);
   const youRingOp = osc(t, 2.8, 0.65, 0.12);
   const dashFlow = -wrap(t * 14, 12);
-  const driftAmp = Math.min(0.95, ringStep * 0.06);
 
   return (
     <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} accessibilityLabel={aria} style={{ borderRadius: 0 }}>
@@ -247,50 +260,35 @@ export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, lan
       </Defs>
       <G clipPath="url(#sc-skymap-clip)">
         <Rect x={0} y={0} width={W} height={H} fill="url(#sc-skymap-bg)" />
-        {sortedRings.map(km => (
-          <Circle key={km} cx={cx} cy={cy} r={radiusOf(km)} fill="none" stroke="rgba(255,255,255,0.13)" />
+        {sortedRings.map((km, idx) => (
+          <Circle key={km} cx={cx} cy={cy} r={ringRadii[idx]} fill="none" stroke="rgba(255,255,255,0.13)" />
         ))}
         {uniqueCells.map((c, i) => {
           if (c.cover < 0.04) return null;
           const rk = radiusOf(c.distKm);
+          const localStep = stepOf(c.distKm);
           const nRing = Math.max(4, countByRing.get(Math.round(c.distKm * 10)) ?? 8);
           const arcSpan = (2 * Math.PI * rk) / nRing;
-          const scale = 0.34 + 0.66 * Math.pow(c.cover, 0.7);
-          const rx = Math.min(arcSpan * 0.44, rk * 0.36) * scale;
-          const ry = Math.min(ringStep * 0.42, Math.max(3.6, rx * 0.65)) * (0.45 + 0.55 * scale);
-          const op = Number((0.16 + 0.66 * c.cover).toFixed(2));
-          const [px, py] = posAt(rk, c.azDeg);
-          const spreadDeg = ((rx * 0.48) / Math.max(8, rk)) * (180 / Math.PI);
-          const [lx, ly] = posAt(rk, c.azDeg - spreadDeg);
-          const [rxp, ryp] = posAt(rk, c.azDeg + spreadDeg);
-          const dx = osc(t, 7 + (i % 4), -driftAmp, driftAmp, i * 0.7);
-          const dy = osc(t, 8 + (i % 3), -driftAmp * 0.7, driftAmp * 0.7, i * 1.1);
+          const covPow = Math.pow(c.cover, 0.72);
+          const targetArc = arcSpan * (0.36 + 0.48 * covPow);
+          const baseR = Math.min(localStep * 0.44, arcSpan * 0.28) * (0.58 + 0.42 * covPow);
+          const puffs = Math.max(1, Math.min(5, Math.round(targetArc / Math.max(5.5, baseR * 1.45))));
+          const halfSpanDeg = (((targetArc - baseR * 1.2) * 0.5) / Math.max(10, rk)) * (180 / Math.PI);
+          const op = Number((0.18 + 0.68 * c.cover).toFixed(2));
+          const drift = Math.min(0.85, localStep * 0.05);
+          const dx = osc(t, 7 + (i % 4), -drift, drift, i * 0.7);
+          const dy = osc(t, 8 + (i % 3), -drift * 0.7, drift * 0.7, i * 1.1);
           return (
             <G key={i} transform={`translate(${dx}, ${dy})`} opacity={op}>
-              <Ellipse
-                cx={lx}
-                cy={ly}
-                rx={rx * 0.50}
-                ry={ry * 0.76}
-                fill="#F1F5F9"
-                transform={`rotate(${c.azDeg - spreadDeg}, ${lx}, ${ly})`}
-              />
-              <Ellipse
-                cx={rxp}
-                cy={ryp}
-                rx={rx * 0.48}
-                ry={ry * 0.74}
-                fill="#CBD5E1"
-                transform={`rotate(${c.azDeg + spreadDeg}, ${rxp}, ${ryp})`}
-              />
-              <Ellipse
-                cx={px}
-                cy={py}
-                rx={rx * 0.64}
-                ry={ry * 0.96}
-                fill="#E2E8F0"
-                transform={`rotate(${c.azDeg}, ${px}, ${py})`}
-              />
+              {Array.from({ length: puffs }, (_, k) => {
+                const u = puffs === 1 ? 0 : (k / (puffs - 1)) * 2 - 1;
+                const az = c.azDeg + u * Math.max(0, halfSpanDeg);
+                const rOff = (k % 2 === 0 ? 0.6 : -0.6) * (1 - Math.abs(u) * 0.5);
+                const [px, py] = posAt(rk + rOff, az);
+                const pr = baseR * (1.06 - Math.abs(u) * 0.24);
+                const fill = Math.abs(u) < 0.35 ? '#E2E8F0' : u < 0 ? '#F1F5F9' : '#CBD5E1';
+                return <Circle key={k} cx={px} cy={py} r={pr} fill={fill} />;
+              })}
             </G>
           );
         })}
@@ -304,8 +302,8 @@ export const SkyMapView: React.FC<{ map: SkyMap; language: Lang }> = ({ map, lan
         <SvgText x={cx + R + 10} y={cy + 3} fill="#64748B" fontSize={8.5} fontFamily={mono} textAnchor="start">E</SvgText>
         <SvgText x={cx} y={H - 5} fill="#64748B" fontSize={8.5} fontFamily={mono} textAnchor="middle">S</SvgText>
         <SvgText x={cx - R - 10} y={cy + 3} fill="#64748B" fontSize={8.5} fontFamily={mono} textAnchor="end">W</SvgText>
-        {sortedRings.map(km => {
-          const rk = radiusOf(km);
+        {sortedRings.map((km, idx) => {
+          const rk = ringRadii[idx];
           const lx = cx + rk * Math.sin(labelAngleRad);
           const ly = cy - rk * Math.cos(labelAngleRad);
           const w = String(km).length * 4.8 + 4;
