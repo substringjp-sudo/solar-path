@@ -27,12 +27,12 @@ const FILL_PALETTE = [
   '#FFB463', // 최하단: 선명한 노을 앰버
 ] as const;
 
-// 검은색 대신 뒤의 노을 배경을 자연스럽게 더 진하게 눌러주는 따뜻한 딥 와인/버건디 반투명 외곽 레이어 (바깥 → 안쪽)
+// 검은 계열 대신 밝은 글자와 구분되는 따뜻한 노을 주황 반투명 외곽 레이어 (바깥 → 안쪽)
 const OUTLINE_LAYERS = [
-  { expand: 7.5, color: '#331122', opacity: 0.12 },
-  { expand: 5.0, color: '#2E0E1E', opacity: 0.20 },
-  { expand: 3.0, color: '#290C1B', opacity: 0.32 },
-  { expand: 1.5, color: '#240A18', opacity: 0.54 },
+  { expand: 7.5, color: '#F97316', opacity: 0.18 },
+  { expand: 5.0, color: '#EA580C', opacity: 0.30 },
+  { expand: 3.0, color: '#C2410C', opacity: 0.48 },
+  { expand: 1.5, color: '#9A3412', opacity: 0.76 },
 ] as const;
 
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
