@@ -56,7 +56,7 @@ cat > "$OUT_DIR/index.html" <<HTML
 <body>
   <noscript>You need to enable JavaScript to run this app.</noscript>
   <div id="root"></div>
-  <script src="/_expo/static/js/web/$BUNDLE_JS" defer></script>
+  <script type="module" src="/_expo/static/js/web/$BUNDLE_JS"></script>
 </body>
 </html>
 HTML
