@@ -249,6 +249,8 @@ export function useSkyStudioB(c: C5) {
     longExpAbortRef.current = ctl;
     longExpReqRef.current += 1;
     const reqId = longExpReqRef.current;
+    const captureViewSig = `${Math.round(st.view.az)}_${Math.round(st.view.el)}_${Math.round(st.view.fov * 2)}`;
+    const captureTimeMs = currentTimeRef.current.getTime();
     longExpBusyRef.current = true;
     setSandboxLongExpBusy(true);
     const pLx = appPerfBegin('기능:장노출 합성', { 모드: wantAstro ? 'astro' : wantPhotoLongExp ? 'photo' : 'gear' });
@@ -351,6 +353,14 @@ export function useSkyStudioB(c: C5) {
       }
 
       if (reqId === longExpReqRef.current && !ctl.signal.aborted) {
+        if (wantAstro) {
+          astroSynthDoneKeyRef.current = JSON.stringify({
+            sandboxAstroSettings,
+            effectiveSandboxGearBag,
+            sandboxViewSig: captureViewSig,
+            t: captureTimeMs,
+          });
+        }
         setSandboxZoneHist(nextZoneHist);
         setSandboxSkyline(nextSkyline);
         setSandboxLongExpUri(finalUri);
@@ -475,19 +485,12 @@ export function useSkyStudioB(c: C5) {
       ? (sandboxSheetOpen ? 5000 : 200)
       : (wantPhotoLongExp ? 300 : 180);
     const keySnapshot = astroSynthKey;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
     const t = setTimeout(() => {
       if (sandboxShootMode === 'astro') astroSynthDoneKeyRef.current = keySnapshot;
       runSandboxLongExp();
-      if (wantPhotoLongExp) {
-        intervalId = setInterval(() => {
-          if (!longExpBusyRef.current) runSandboxLongExp();
-        }, 4000);
-      }
     }, delayMs);
     return () => {
       clearTimeout(t);
-      if (intervalId) clearInterval(intervalId);
       longExpAbortRef.current?.abort();
       sceneRef.current?.cancelLongExposure?.();
     };

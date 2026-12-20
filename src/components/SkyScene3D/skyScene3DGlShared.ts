@@ -4,7 +4,7 @@
  */
 import type * as THREE from 'three';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
-import { assignLayer, LAYER_FRONT } from '../../engine';
+import { assignLayer, LAYER_CELESTIAL, LAYER_FRONT } from '../../engine';
 import { createPrecipitationField, type PrecipitationFieldHandle } from '../../engine';
 import { createToyboxField, type ToyboxFieldHandle } from '../../engine';
 import type { C3 } from './skyScene3DSync';
@@ -39,7 +39,7 @@ export function attachPrecipitationField(
   ]);
 }
 
-/** 샌드박스 토이박스 3D 이벤트 그룹을 LAYER_FRONT 에 붙이고 사전 컴파일 큐에 등록합니다. */
+/** 샌드박스 토이박스 3D 이벤트 그룹을 역할별 레이어(상층 하늘=LAYER_CELESTIAL, 구름 아래=LAYER_FRONT)에 붙이고 사전 컴파일 큐에 등록합니다. */
 export function attachToyboxField(
   gst: GlState,
   scene: THREE.Scene,
@@ -48,7 +48,11 @@ export function attachToyboxField(
 ): void {
   const field = createToyboxField();
   scene.add(field.group);
-  assignLayer(field.group, LAYER_FRONT);
+  field.group.layers.set(LAYER_FRONT);
+  for (const child of field.group.children) {
+    const targetLayer = child.userData?.toyboxLayer === 'celestial' ? LAYER_CELESTIAL : LAYER_FRONT;
+    assignLayer(child, targetLayer);
+  }
   gst.toyboxField = field;
   gst.lastToyboxPerfMs = 0;
   shaderCompiler.enqueueMany([

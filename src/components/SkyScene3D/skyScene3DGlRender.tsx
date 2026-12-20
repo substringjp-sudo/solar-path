@@ -75,6 +75,7 @@ export function glStage4(k: GK4) {
           cameraY: camera.position.y,
           dtSec: dtT,
           enabled: zoomProgressRef.current <= P_FOV_END + 0.05 && remoteViewRef.current === null,
+          exposureRel: volRef.current?.exposureRel?.() ?? 1,
         });
       }
 

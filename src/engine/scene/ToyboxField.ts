@@ -26,6 +26,7 @@ export interface ToyboxUpdateArgs {
   cameraY: number;
   dtSec: number;
   enabled: boolean;
+  exposureRel?: number;
 }
 
 export interface ToyboxFieldHandle {
@@ -67,6 +68,7 @@ void main() {
 
 const METEOR_FRAG = /* glsl */ `
 precision highp float;
+uniform float uExposure;
 varying vec2 vUv;
 varying vec4 vColor;
 void main() {
@@ -77,7 +79,7 @@ void main() {
   float alpha = (along * across + head) * vColor.a;
   if (alpha < 0.008) discard;
   vec3 col = mix(vColor.rgb, vec3(1.0, 0.99, 0.96), clamp(head, 0.0, 1.0));
-  gl_FragColor = vec4(col * (1.0 + head * 0.8), clamp(alpha, 0.0, 1.0));
+  gl_FragColor = vec4(col * (1.0 + head * 0.8) * uExposure, clamp(alpha, 0.0, 1.0));
 }
 `;
 
@@ -98,6 +100,7 @@ void main() {
 const CONTRAIL_FRAG = /* glsl */ `
 precision highp float;
 uniform vec3 uColor;
+uniform float uExposure;
 varying vec2 vUv;
 varying float vAlpha;
 void main() {
@@ -107,7 +110,7 @@ void main() {
   float wisp = 0.82 + 0.18 * sin(vUv.x * 28.0 + vUv.y * 3.0);
   float a = core * wisp * vAlpha;
   if (a < 0.004) discard;
-  gl_FragColor = vec4(uColor, clamp(a, 0.0, 0.88));
+  gl_FragColor = vec4(clamp(uColor * uExposure, 0.0, 1.5), clamp(a, 0.0, 0.88));
 }
 `;
 
@@ -128,6 +131,7 @@ void main() {
 
 const GLOW_POINTS_FRAG = /* glsl */ `
 precision highp float;
+uniform float uExposure;
 varying vec4 vColor;
 void main() {
   vec2 c = gl_PointCoord * 2.0 - 1.0;
@@ -138,7 +142,7 @@ void main() {
   float a = (core + halo) * vColor.a;
   if (a < 0.01) discard;
   vec3 col = mix(vColor.rgb, vec3(1.0), core * 0.55);
-  gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+  gl_FragColor = vec4(col * uExposure, clamp(a, 0.0, 1.0));
 }
 `;
 
@@ -159,6 +163,7 @@ void main() {
 const BOLT_FRAG = /* glsl */ `
 precision highp float;
 uniform float uFlash;
+uniform float uExposure;
 varying float vAcross;
 varying float vIntensity;
 void main() {
@@ -170,7 +175,7 @@ void main() {
   vec3 outerCol = vec3(0.58, 0.72, 1.0);
   vec3 coreCol = vec3(0.97, 0.98, 1.0);
   vec3 col = mix(outerCol, coreCol, clamp(core * 1.4, 0.0, 1.0));
-  gl_FragColor = vec4(col * (1.1 + core * 0.9), clamp(a, 0.0, 1.0));
+  gl_FragColor = vec4(col * (1.1 + core * 0.9) * uExposure, clamp(a, 0.0, 1.0));
 }
 `;
 
@@ -186,6 +191,7 @@ void main() {
 const FLASH_FRAG = /* glsl */ `
 precision highp float;
 uniform float uFlash;
+uniform float uExposure;
 varying vec2 vUv;
 void main() {
   vec2 c = vUv * 2.0 - 1.0;
@@ -193,7 +199,7 @@ void main() {
   if (r2 > 1.0) discard;
   float glow = exp(-r2 * 3.4) * uFlash * 0.42;
   if (glow < 0.005) discard;
-  gl_FragColor = vec4(0.75, 0.84, 1.0, glow);
+  gl_FragColor = vec4(vec3(0.75, 0.84, 1.0) * uExposure, glow);
 }
 `;
 
@@ -211,6 +217,7 @@ const RAINBOW_FRAG = /* glsl */ `
 precision highp float;
 uniform vec3 uAntisolarDir;
 uniform float uIntensity;
+uniform float uExposure;
 varying vec3 vDir;
 
 vec3 spectrum(float t) {
@@ -239,7 +246,7 @@ void main() {
   float sEnv = exp(-pow((sT - 0.5) * 2.1, 2.0)) * smoothstep(-0.18, 0.08, sT) * (1.0 - smoothstep(0.92, 1.18, sT));
   vec3 sCol = spectrum(clamp(sT, 0.0, 1.0)) * sEnv * 0.28;
 
-  vec3 col = (pCol + sCol) * uIntensity * horizonFade;
+  vec3 col = (pCol + sCol) * uIntensity * horizonFade * uExposure;
   float lum = max(col.r, max(col.g, col.b));
   if (lum < 0.004) discard;
   gl_FragColor = vec4(col, clamp(lum * 0.92, 0.0, 0.72));
@@ -353,6 +360,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const meteorMat = new THREE.ShaderMaterial({
     vertexShader: METEOR_VERT,
     fragmentShader: METEOR_FRAG,
+    uniforms: { uExposure: { value: 1 } },
     transparent: true,
     depthTest: true,
     depthWrite: false,
@@ -361,7 +369,8 @@ export function createToyboxField(): ToyboxFieldHandle {
   });
   const meteorMesh = new THREE.Mesh(meteorGeo, meteorMat);
   meteorMesh.frustumCulled = false;
-  meteorMesh.renderOrder = 0.22;
+  meteorMesh.renderOrder = -0.32;
+  meteorMesh.userData.toyboxLayer = 'celestial';
   meteorMesh.visible = false;
   group.add(meteorMesh);
 
@@ -399,7 +408,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const contrailMat = new THREE.ShaderMaterial({
     vertexShader: CONTRAIL_VERT,
     fragmentShader: CONTRAIL_FRAG,
-    uniforms: { uColor: { value: contrailColor } },
+    uniforms: { uColor: { value: contrailColor }, uExposure: { value: 1 } },
     transparent: true,
     depthTest: true,
     depthWrite: false,
@@ -408,7 +417,8 @@ export function createToyboxField(): ToyboxFieldHandle {
   });
   const contrailMesh = new THREE.Mesh(contrailGeo, contrailMat);
   contrailMesh.frustumCulled = false;
-  contrailMesh.renderOrder = 0.2;
+  contrailMesh.renderOrder = -0.34;
+  contrailMesh.userData.toyboxLayer = 'celestial';
   contrailMesh.visible = false;
   group.add(contrailMesh);
 
@@ -424,6 +434,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const navMat = new THREE.ShaderMaterial({
     vertexShader: GLOW_POINTS_VERT,
     fragmentShader: GLOW_POINTS_FRAG,
+    uniforms: { uExposure: { value: 1 } },
     transparent: true,
     depthTest: true,
     depthWrite: false,
@@ -431,7 +442,8 @@ export function createToyboxField(): ToyboxFieldHandle {
   });
   const navPoints = new THREE.Points(navGeo, navMat);
   navPoints.frustumCulled = false;
-  navPoints.renderOrder = 0.23;
+  navPoints.renderOrder = -0.31;
+  navPoints.userData.toyboxLayer = 'celestial';
   navPoints.visible = false;
   group.add(navPoints);
 
@@ -467,6 +479,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const fwMat = new THREE.ShaderMaterial({
     vertexShader: GLOW_POINTS_VERT,
     fragmentShader: GLOW_POINTS_FRAG,
+    uniforms: { uExposure: { value: 1 } },
     transparent: true,
     depthTest: true,
     depthWrite: false,
@@ -475,6 +488,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const fwPoints = new THREE.Points(fwGeo, fwMat);
   fwPoints.frustumCulled = false;
   fwPoints.renderOrder = 0.24;
+  fwPoints.userData.toyboxLayer = 'front';
   fwPoints.visible = false;
   group.add(fwPoints);
 
@@ -530,7 +544,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const boltMat = new THREE.ShaderMaterial({
     vertexShader: BOLT_VERT,
     fragmentShader: BOLT_FRAG,
-    uniforms: { uFlash: { value: 0 } },
+    uniforms: { uFlash: { value: 0 }, uExposure: { value: 1 } },
     transparent: true,
     depthTest: true,
     depthWrite: false,
@@ -540,6 +554,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const boltMesh = new THREE.Mesh(boltGeo, boltMat);
   boltMesh.frustumCulled = false;
   boltMesh.renderOrder = 0.25;
+  boltMesh.userData.toyboxLayer = 'front';
   boltMesh.visible = false;
   group.add(boltMesh);
 
@@ -547,7 +562,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const flashMat = new THREE.ShaderMaterial({
     vertexShader: FLASH_VERT,
     fragmentShader: FLASH_FRAG,
-    uniforms: { uFlash: { value: 0 } },
+    uniforms: { uFlash: { value: 0 }, uExposure: { value: 1 } },
     transparent: true,
     depthTest: true,
     depthWrite: false,
@@ -557,6 +572,7 @@ export function createToyboxField(): ToyboxFieldHandle {
   const flashMesh = new THREE.Mesh(flashGeo, flashMat);
   flashMesh.frustumCulled = false;
   flashMesh.renderOrder = 0.24;
+  flashMesh.userData.toyboxLayer = 'front';
   flashMesh.visible = false;
   group.add(flashMesh);
 
@@ -575,6 +591,7 @@ export function createToyboxField(): ToyboxFieldHandle {
     uniforms: {
       uAntisolarDir: { value: antisolarVec },
       uIntensity: { value: 0 },
+      uExposure: { value: 1 },
     },
     transparent: true,
     depthTest: true,
@@ -584,7 +601,8 @@ export function createToyboxField(): ToyboxFieldHandle {
   });
   const rainbowMesh = new THREE.Mesh(rainbowGeo, rainbowMat);
   rainbowMesh.frustumCulled = false;
-  rainbowMesh.renderOrder = 0.18;
+  rainbowMesh.renderOrder = -0.35;
+  rainbowMesh.userData.toyboxLayer = 'celestial';
   rainbowMesh.visible = false;
   group.add(rainbowMesh);
 
@@ -1270,6 +1288,16 @@ export function createToyboxField(): ToyboxFieldHandle {
     }
 
     group.position.set(0, Number.isFinite(args.cameraY) ? args.cameraY : 1.6, 0);
+
+    const expRel = Number.isFinite(args.exposureRel) ? Math.max(0.05, args.exposureRel as number) : 1;
+    const expGain = clamp(Math.pow(expRel, 0.45), 0.3, 2.4);
+    meteorMat.uniforms.uExposure.value = expGain;
+    contrailMat.uniforms.uExposure.value = expGain;
+    navMat.uniforms.uExposure.value = expGain;
+    fwMat.uniforms.uExposure.value = expGain;
+    boltMat.uniforms.uExposure.value = expGain;
+    flashMat.uniforms.uExposure.value = expGain;
+    rainbowMat.uniforms.uExposure.value = expGain;
 
     switch (mode) {
       case 'meteor':
