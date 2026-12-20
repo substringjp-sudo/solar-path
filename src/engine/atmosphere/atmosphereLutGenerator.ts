@@ -143,9 +143,12 @@ export class NativeAtmosphereLutGenerator {
   constructor(renderer: WebGLRenderer, options: NativeAtmosphereLutOptions = {}) {
     this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext;
+    const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+    const hasFloatBlend = !isWeb || Boolean(gl.getExtension?.('EXT_float_blend'));
     const hasFloat =
       Boolean(gl.getExtension?.('EXT_color_buffer_float')) &&
-      Boolean(gl.getExtension?.('OES_texture_float_linear'));
+      Boolean(gl.getExtension?.('OES_texture_float_linear')) &&
+      hasFloatBlend;
     this.type = options.type ?? (hasFloat ? FloatType : HalfFloatType);
     this.parameters = options.parameters ?? new AtmosphereParameters();
     this.spectralBatches = options.spectralBatches ?? null;

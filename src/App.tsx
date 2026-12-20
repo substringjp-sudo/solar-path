@@ -30,6 +30,7 @@ import { motion } from './theme/tokens';
 import { StartupLastFrameOverlay, useStartupLastFrameUri } from './components/StartupLastFrameOverlay';
 import { StartupLoadingOverlay, STARTUP_LOAD_IMAGES } from './components/StartupLoadingOverlay'; import { HeavyWorkOverlay } from './components/ui/HeavyWorkOverlay';
 import { MobileWebGate, shouldShowMobileWebGate } from './components/MobileWebGate';
+import { WebGLFallbackGate, isWebGLAvailable } from './components/WebGLFallbackGate';
 import { makeStyles, useThemeColors, ForceScheme } from './theme/useTheme';
 import { LAYER } from './theme/layers';
 
@@ -540,9 +541,10 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, R
 
 export default function App() {
   const [mobileGate, setMobileGate] = React.useState(() => shouldShowMobileWebGate());
+  const [webglOk] = React.useState(() => isWebGLAvailable());
   return (
     <RootErrorBoundary>
-      {mobileGate ? <MobileWebGate onContinueWeb={() => setMobileGate(false)} /> : <AppContent />}
+      {mobileGate ? <MobileWebGate onContinueWeb={() => setMobileGate(false)} /> : !webglOk ? <WebGLFallbackGate /> : <AppContent />}
     </RootErrorBoundary>
   );
 }
