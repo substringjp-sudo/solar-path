@@ -5,7 +5,7 @@
  * 먼저 요약해 보여주고, 상세 고리 정보와 전체 원본 JSON은 접어 둡니다.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Clock, RefreshCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { getInterpolatedWeather, getLastRawWeather, layerWindsFrom, subscribeRawWeather, type CloudPathData, type RawWeatherSnapshot } from '../../utils/weather/weather';
@@ -17,7 +17,8 @@ import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale, DotSpinner } from '../ui';
 import { localHHMM, verdictWord } from '../SunsetSimulation/PredictionCard';
 import { useAppActive } from '../../hooks/useAppActive';
-import { Collapsible, Fold } from './Collapsible';
+import { Collapsible } from './Collapsible';
+import { RawSamplesPanel } from './RawSamplesPanel';
 
 interface Props {
   language: Language;
@@ -93,22 +94,6 @@ export const DataSection: React.FC<Props> = ({
   const winds = useMemo(() => layerWindsFrom(obs), [obs]);
   const hasWind = !!(winds?.low || winds?.mid || winds?.high);
 
-  const rawHourly: any = matchingRaw?.mainForecast?.hourly || path?.[0]?.hourly;
-  const rawIndex = useMemo(() => {
-    if (!rawHourly?.time || !Array.isArray(rawHourly.time)) return -1;
-    const ms = at.getTime();
-    let best = 0;
-    let min = Infinity;
-    for (let i = 0; i < rawHourly.time.length; i++) {
-      const d = Math.abs(ms - new Date(rawHourly.time[i]).getTime());
-      if (d < min) {
-        min = d;
-        best = i;
-      }
-    }
-    return best;
-  }, [rawHourly, at]);
-
   const rawJson = useMemo(() => {
     const obj = matchingRaw?.mainForecast || (path?.[0]?.hourly ? { observerHourly: path[0].hourly } : null);
     if (!obj) return null;
@@ -138,10 +123,6 @@ export const DataSection: React.FC<Props> = ({
           : null;
 
   const timeStr = localHHMM(at, tz);
-  const cellRaw = (key: string, alt?: string) => {
-    const v = rawHourly?.[key]?.[rawIndex] ?? (alt ? rawHourly?.[alt]?.[rawIndex] : undefined);
-    return v == null ? dash : String(v);
-  };
 
   const row = (label: string, value: string, accent = false) => (
     <View key={label} style={styles.tableRow}>
@@ -247,30 +228,22 @@ export const DataSection: React.FC<Props> = ({
         </View>
       )}
 
-      {/* 수집 원본 로우데이터 + 전체 JSON (접어 둠) */}
+      {/* 수집 원본: 주변 수십 개 지점 레이더 · 지점별 전체 수집 항목 · JSON 복사 */}
       {path && (
         <Collapsible
-          title={L3(language, '수집 원본 · JSON 보기', 'Raw samples & JSON', '元データ・JSON')}
+          title={L3(language, '수집 원본', 'Raw samples', '収集元データ')}
           right={source === 'forecast'
             ? L3(language, `${path.length}점`, `${path.length} pts`, `${path.length}地点`)
-            : L3(language, `고리 ${path.length}점`, `${path.length} ring pts`, `${path.length}点`)}
+            : L3(language, `주변 ${path.length}점`, `${path.length} pts`, `周辺 ${path.length}地点`)}
         >
-          <View style={styles.table}>
-            {row(L3(language, '관측점 위경도', 'Observer lat / lon', '緯度経度'), `${latitude.toFixed(4)}°, ${longitude.toFixed(4)}°`)}
-            {row(L3(language, '대상 일자', 'Date', '対象日'), dateStr)}
-            {row(L3(language, '강수 / 직달일사', 'Rain / DNI', '降水 / 直達日射'), `${obs?.precipitation != null ? `${obs.precipitation.toFixed(1)}mm` : '0.0mm'} / ${obs?.directNormalIrradiance != null ? `${Math.round(obs.directNormalIrradiance)} W/m²` : dash}`)}
-            {rawHourly && rawIndex >= 0 && row('cloud_cover (L/M/H)', `${cellRaw('cloud_cover_low', 'low')} / ${cellRaw('cloud_cover_mid', 'mid')} / ${cellRaw('cloud_cover_high', 'high')}`)}
-          </View>
-          <Fold
-            label={L3(language, '전체 JSON 보기', 'Show the full JSON', 'JSON 全体を見る')}
-            closeLabel={L3(language, 'JSON 접기', 'Hide the JSON', 'JSON を閉じる')}
-          >
-            <ScrollView style={styles.jsonViewer} horizontal showsHorizontalScrollIndicator>
-              <Text style={styles.jsonText} selectable>
-                {rawJson ?? L3(language, '수신된 자료가 없습니다.', 'No data received', '受信したデータがありません')}
-              </Text>
-            </ScrollView>
-          </Fold>
+          <RawSamplesPanel
+            language={language}
+            latitude={latitude}
+            longitude={longitude}
+            at={at}
+            path={path}
+            rawJson={rawJson}
+          />
         </Collapsible>
       )}
 
@@ -320,7 +293,5 @@ const useStyles = makeStyles((color) => ({
   },
   tableLabel: { ...type.body, fontSize: 12.5, color: color.textDim, flexShrink: 1 },
   tableVal: { fontFamily: mono, fontSize: 12, color: color.text, flexShrink: 0, maxWidth: '58%', textAlign: 'right' },
-  jsonViewer: { maxHeight: 260, borderRadius: radius.md, backgroundColor: '#05070D', padding: 10 },
-  jsonText: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 10, color: '#A5B4FC', lineHeight: 15 },
   sourceFoot: { fontSize: 11.5, color: color.textMute },
 }));

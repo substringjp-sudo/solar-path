@@ -8,7 +8,6 @@
 import React, { useMemo } from 'react';
 import { Switch, Text, View } from 'react-native';
 import { RotateCw, Sunrise, Sunset } from '../ui/icons';
-import Svg, { Path, Rect } from 'react-native-svg';
 import { DotIcon } from '../glass/pixelIcons';
 import { ChamferBorder } from '../glass/ChamferBorder';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -23,29 +22,6 @@ import type { ForecastLoadState } from '../../hooks/useForecastDays';
 import type { AccuracyTier } from '../../utils/time/timeBar';
 import { sameNoon, type LearnPick } from '../../utils/learn/learnSections';
 import { buildCalendarDays, type CalendarDayCell } from '../../utils/learn/learnNoteData';
-import { Fold } from './Collapsible';
-
-const CONF_BAYER4 = [
-  [0, 8, 2, 10],
-  [12, 4, 14, 6],
-  [3, 11, 1, 9],
-  [15, 7, 13, 5],
-] as const;
-
-/** 왼쪽 100% → 오른쪽 12%로 연속 옅어지는 320×8 2px Bayer 디더 그라데이션 경로. */
-const CONF_BAYER_D = (() => {
-  const w = 320, h = 8, c = 2;
-  const cols = w / c, rows = h / c;
-  let d = '';
-  for (let r = 0; r < rows; r++) {
-    for (let q = 0; q < cols; q++) {
-      const density = 1 - (q / (cols - 1)) * 0.86;
-      const th = (CONF_BAYER4[r & 3][q & 3] + 0.5) / 16;
-      if (th < density) d += `M${q * c} ${r * c}h${c}v${c}h${-c}z`;
-    }
-  }
-  return d;
-})();
 
 interface Props {
   days: ForecastDay[];
@@ -318,18 +294,6 @@ export const ForecastSection: React.FC<Props> = ({
         </View>
       )}
 
-      {/* 신뢰도 막대 (2px Bayer 디더 연속 그라데이션) */}
-      <View style={styles.confBlock}>
-        <View style={styles.confLab}>
-          <Text style={styles.confText}>{L3(language, '예보 신뢰도', 'Forecast confidence', '予報信頼度')}</Text>
-          <Text style={styles.confText}>{L3(language, '높음(3일) → 낮음(16일)', 'High (3d) → Low (16d)', '高(3日) → 低(16日)')}</Text>
-        </View>
-        <Svg width="100%" height={8} viewBox="0 0 320 8" preserveAspectRatio="none">
-          <Rect width={320} height={8} fill={color.moon} opacity={0.14} />
-          <Path d={CONF_BAYER_D} fill={color.moon} opacity={0.92} />
-        </Svg>
-      </View>
-
       {/* 좋음 이상 알림 스위치 1줄 */}
       <View style={styles.swRow}>
         <Text style={styles.swLabel}>
@@ -343,20 +307,6 @@ export const ForecastSection: React.FC<Props> = ({
           accessibilityLabel={L3(language, '좋음 이상 알림', 'Good-or-better alerts', '「良い」以上で通知')}
         />
       </View>
-
-      <Fold
-        label={L3(language, '16일 예보 읽는 법', 'How to read the 16-day calendar', '16日カレンダーの見方')}
-        closeLabel={L3(language, '접기', 'Collapse', '閉じる')}
-      >
-        <Text style={styles.foldText}>
-          {L3(
-            language,
-            '3일까지는 층별 구름양이 비교적 정확하고, 7일이 넘어가면 고기압·기압골 통과 전후의 큰 흐름만 참고하는 편이 좋습니다.',
-            'Cloud layers stay reliable out to 3 days; beyond day 7, treat scores as broad synoptic trends rather than exact timing.',
-            '3日以内は層別雲量の精度が高く、7日以降は高気圧・気圧の谷の大きな流れを見る目安としてご活用ください。',
-          )}
-        </Text>
-      </Fold>
     </View>
   );
 };
@@ -424,10 +374,6 @@ const useStyles = makeStyles((color) => ({
   go3dBtn: { backgroundColor: color.accentSoft, borderRadius: radius.pill, paddingHorizontal: 9, paddingVertical: 4 },
   go3dText: { fontSize: 11, fontWeight: '700' },
 
-  confBlock: { gap: 4, marginTop: 2 },
-  confLab: { flexDirection: 'row', justifyContent: 'space-between' },
-  confText: { fontSize: 11, color: color.textDim },
-
   swRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -436,5 +382,4 @@ const useStyles = makeStyles((color) => ({
     paddingVertical: 2,
   },
   swLabel: { fontSize: 13, color: color.text, fontWeight: '600' },
-  foldText: { fontSize: 12.5, color: color.textDim, lineHeight: 18 },
 }));

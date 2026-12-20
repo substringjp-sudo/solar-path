@@ -32,6 +32,9 @@ interface Props {
   onOpenData?: () => void;
   /** 원리 학습 5종 · 용어 4종에 넘기는 live 문맥 */
   conceptContext?: ConceptContext;
+  /** '자세히' 상세 계산·원리 학습 영역 펼침 상태 */
+  detailOpen?: boolean;
+  onDetailOpenChange?: (open: boolean) => void;
 }
 
 const nameOf = (t: LearnTopic, language: Language) => {
@@ -62,6 +65,8 @@ export const WhySection: React.FC<Props> = ({
   notes,
   onOpenData,
   conceptContext,
+  detailOpen,
+  onDetailOpenChange,
 }) => {
   const color = useThemeColors();
   const styles = useStyles();
@@ -124,64 +129,71 @@ export const WhySection: React.FC<Props> = ({
         </View>
       )}
 
-      {/* 5개 계산 과정 상세 아코디언 */}
-      <View style={styles.head}>
-        <Text style={styles.secLabel}>{L3(language, '주제별 상세 계산 · 탭', 'Detailed calculation by topic', 'トピック別の詳細計算')}</Text>
-      </View>
+      {/* 자세히: 5개 계산 과정 상세 아코디언 + 원리 학습 카드 */}
+      <Fold
+        label={L3(language, '자세히', 'Details', '詳しく')}
+        closeLabel={L3(language, '접기', 'Collapse', '閉じる')}
+        open={detailOpen}
+        onOpenChange={onDetailOpenChange}
+      >
+        <View style={styles.head}>
+          <Text style={styles.secLabel}>{L3(language, '주제별 상세 계산 · 탭', 'Detailed calculation by topic', 'トピック別の詳細計算')}</Text>
+        </View>
 
-      {LEARN_TOPICS.map(topic => {
-        const r = results[topic];
-        const name = nameOf(topic, language);
-        if (!r) {
-          return (
-            <View key={topic} style={styles.emptyCard}>
-              <View style={styles.emptyHead}>
-                <Text style={styles.emptyTitle}>{name}</Text>
-                <Text style={styles.emptyValue}>—</Text>
+        {LEARN_TOPICS.map(topic => {
+          const r = results[topic];
+          const name = nameOf(topic, language);
+          if (!r) {
+            return (
+              <View key={topic} style={styles.emptyCard}>
+                <View style={styles.emptyHead}>
+                  <Text style={styles.emptyTitle}>{name}</Text>
+                  <Text style={styles.emptyValue}>—</Text>
+                </View>
+                <Text style={styles.sub}>{missingOf(topic, language)}</Text>
               </View>
-              <Text style={styles.sub}>{missingOf(topic, language)}</Text>
-            </View>
+            );
+          }
+          const { value, reason } = topicHeadline(topic, r);
+          const note = notes?.[topic];
+          return (
+            <Collapsible
+              key={topic}
+              big
+              title={name}
+              right={value ?? undefined}
+              peek={reason ?? undefined}
+              accent={openTopic === topic && !!opened[topic]}
+              open={!!opened[topic]}
+              onOpenChange={(o) => setOpened(prev => ({ ...prev, [topic]: o }))}
+            >
+              <Text style={styles.sub}>{r.eventLabel ? `${r.title} · ${r.eventLabel}` : r.title}</Text>
+              {!!note && <Text style={styles.noteLine}>{note}</Text>}
+              {r.waterfall ? (
+                <Fold label={L3(language, '단계 카드 보기', 'See the calculation steps', '計算カードを見る')} closeLabel={L3(language, '접기', 'Fold', '閉じる')}>
+                  {r.cards.map((c, i) => <StepCardView key={c.id} index={i + 1} card={c} language={language} inset />)}
+                </Fold>
+              ) : (
+                r.cards.map((c, i) => <StepCardView key={c.id} index={i + 1} card={c} language={language} inset />)
+              )}
+              <Text style={styles.footnote}>{r.footnote}</Text>
+              {topic === 'score' && onOpenData && (
+                <PressScale
+                  style={styles.dataBtn}
+                  onPress={onOpenData}
+                  accessibilityRole="button"
+                  accessibilityLabel={L3(language, '이 점수에 쓴 근거 데이터 보기', 'See the data behind this score', 'このスコアに使った根拠データを見る')}
+                >
+                  <Text style={[styles.dataBtnText, { color: color.accent }]}>{L3(language, '근거 데이터 보기', 'See the data', '根拠データを見る')}</Text>
+                </PressScale>
+              )}
+            </Collapsible>
           );
-        }
-        const { value, reason } = topicHeadline(topic, r);
-        const note = notes?.[topic];
-        return (
-          <Collapsible
-            key={topic}
-            big
-            title={name}
-            right={value ?? undefined}
-            peek={reason ?? undefined}
-            accent={openTopic === topic && !!opened[topic]}
-            open={!!opened[topic]}
-            onOpenChange={(o) => setOpened(prev => ({ ...prev, [topic]: o }))}
-          >
-            <Text style={styles.sub}>{r.eventLabel ? `${r.title} · ${r.eventLabel}` : r.title}</Text>
-            {!!note && <Text style={styles.noteLine}>{note}</Text>}
-            {r.waterfall ? (
-              <Fold label={L3(language, '단계 카드 보기', 'See the calculation steps', '計算カードを見る')} closeLabel={L3(language, '접기', 'Fold', '閉じる')}>
-                {r.cards.map((c, i) => <StepCardView key={c.id} index={i + 1} card={c} language={language} inset />)}
-              </Fold>
-            ) : (
-              r.cards.map((c, i) => <StepCardView key={c.id} index={i + 1} card={c} language={language} inset />)
-            )}
-            <Text style={styles.footnote}>{r.footnote}</Text>
-            {topic === 'score' && onOpenData && (
-              <PressScale
-                style={styles.dataBtn}
-                onPress={onOpenData}
-                accessibilityRole="button"
-                accessibilityLabel={L3(language, '이 점수에 쓴 근거 데이터 보기', 'See the data behind this score', 'このスコアに使った根拠データを見る')}
-              >
-                <Text style={[styles.dataBtnText, { color: color.accent }]}>{L3(language, '근거 데이터 보기', 'See the data', '根拠データを見る')}</Text>
-              </PressScale>
-            )}
-          </Collapsible>
-        );
-      })}
+        })}
 
-      {/* 원리 학습 5종 탭 · ? 용어 칩 4종 · 오늘의 하늘 공부 */}
-      <LearnConceptCards language={language} ctx={conceptContext} />
+        {/* 원리 학습 5종 탭 · ? 용어 칩 4종 · 오늘의 하늘 공부 */}
+        <LearnConceptCards language={language} ctx={conceptContext} />
+      </Fold>
     </View>
   );
 };

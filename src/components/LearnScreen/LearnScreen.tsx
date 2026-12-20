@@ -9,7 +9,6 @@ import { RING } from '../../theme/glassTokens';
 import { InteractionManager, Platform, View, Text, ScrollView } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3, type Language } from '../../utils/ui/i18n';
-import { Fold } from './Collapsible';
 import { radius, space, tint, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
@@ -48,6 +47,7 @@ import { ForecastSection, dayLabel, showsScore } from './ForecastSection';
 import { DataSection } from './DataSection';
 import { WhySection } from './WhySection';
 import { ZoneHead } from './ZoneHead';
+import { DayNightTerminatorCard } from './DayNightTerminatorCard';
 import { NonGroundDataView, StageDataBar } from './StageDataSwitch';
 import { DataBottomDock, useDataScrollState } from './DataScrollDial';
 import { FixedDockPortal } from '../glass/FixedDockHost';
@@ -267,6 +267,9 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
   const inspectedObs = useMemo(() => (
     path?.length ? getInterpolatedWeather(path, inspectedTime)[0] : undefined
   ), [path, inspectedTime]);
+  const inspectedSunAltDeg = useMemo(() => (
+    lat != null && lon != null ? (sunPosition(inspectedTime, lat, lon).altitude * 180) / Math.PI : 10
+  ), [lat, lon, inspectedTime]);
 
   const gauges = useMemo(() => (
     computeReady && inspectedObs ? buildComfortGauges(inspectedObs, language) : []
@@ -465,6 +468,9 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
             liveSkyMap={liveSkyMap}
             gauges={gauges}
             timeline24h={timeline24h}
+            inspectedObs={inspectedObs}
+            sunAltDeg={inspectedSunAltDeg}
+            groundM={elevM ?? 0}
           />
         </View>
 
@@ -479,21 +485,15 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
           />
         </View>
 
-        {/* ④ 원리 · 워터폴 · 학습 탭 · 용어 칩 */}
+        {/* ④ 점수 깎이는 그래프(기본 표시) · 자세히(상세 계산 · 원리 학습) */}
         <View onLayout={onLayoutOf('why')} style={styles.zoneCard}>
-          <ZoneHead zone="why" language={language} />
-          <Fold
-            label={L3(language, '점수가 나온 과정 · 원리 학습', 'How the score is made · Learn', 'スコアの過程・原理学習')}
-            closeLabel={L3(language, '접기', 'Collapse', '閉じる')}
-            open={whyOpen}
-            onOpenChange={setWhyOpen}
-          >
-            <WhySection
-              language={language} results={results} openTopic={topicReq.topic} entryNonce={topicReq.nonce}
-              notes={notes} onOpenData={() => scrollTo('data')}
-              conceptContext={conceptContext}
-            />
-          </Fold>
+          <WhySection
+            language={language} results={results} openTopic={topicReq.topic} entryNonce={topicReq.nonce}
+            notes={notes} onOpenData={() => scrollTo('data')}
+            conceptContext={conceptContext}
+            detailOpen={whyOpen}
+            onDetailOpenChange={setWhyOpen}
+          />
         </View>
 
         {/* ⑤ 근거 데이터 · 출처 */}
@@ -517,13 +517,12 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
 
         {/* 낮과 밤의 경계 */}
         <View onLayout={onLayoutOf('globe')} style={styles.zoneCard}>
-          <Text style={styles.sectionTitle} accessibilityRole="header">{L3(language, '낮과 밤의 경계', 'Day and night', '昼と夜の境目')}</Text>
-          <Text style={styles.sub}>
-            {L3(language,
-              '지구는 항상 반쪽만 빛을 받으며, 낮과 밤의 경계선이 지나는 곳에서 해가 뜨고 집니다. 하늘 화면에서 두 손가락을 오므리면 지구본으로 전환되어 경계선과 현재 햇빛이 비추는 영역을 볼 수 있습니다.',
-              'The Earth is always lit on one half, and sunrise/sunset occur along the day-night terminator. Pinch in with two fingers on the Sky screen to switch to the globe view and inspect the terminator and sunlit region.',
-              '地球は常に半分だけが日を受けており、昼と夜の境目が通る場所で日の出と日の入りが起こります。空画面で二本指を縮めると地球儀に切り替わり、境目と現在日が照らす領域を確認できます。')}
-          </Text>
+          <DayNightTerminatorCard
+            date={at}
+            lat={lat ?? 37.5665}
+            lon={lon ?? 126.978}
+            language={language}
+          />
         </View>
           </>
         )}

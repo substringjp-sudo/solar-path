@@ -21,6 +21,8 @@ import type { SkyEventItem } from '../../utils/astronomy/skyEvents';
 import type { ScorePoint, ScoreWindow } from '../../utils/learn/scoreSeries';
 import type { LearnTopic } from '../../utils/learn/learnSections';
 import type { TimeBriefing, UpcomingTimelineEvent } from '../../utils/learn/timeBriefing';
+import type { CloudData } from '../../utils/weather/weatherTypes';
+import { SkyCloudLayersTable } from './SkyCloudLayersTable';
 import type {
   CloudTrend6h,
   GaugeBandSpec,
@@ -74,26 +76,16 @@ interface Props {
   liveSkyMap?: LiveSkyMapSummary | null;
   gauges?: GaugeBandSpec[];
   timeline24h?: Timeline24hChartData | null;
+  /** 맨 위 층별 구름량 · 주된 구름 형태 표용 */
+  inspectedObs?: CloudData;
+  sunAltDeg?: number;
+  groundM?: number;
 }
 
 export const TodaySection: React.FC<Props> = ({
-  language,
-  tz,
-  dateLabel,
-  timeLabel,
-  isCustomPickedTime = false,
-  skyTimeLabel,
-  onResetToSkyTime,
-  event,
-  briefing,
-  upcomingEvents,
-  onOpenTopic,
-  cloudTrend,
-  moonStrip,
-  starSummary,
-  liveSkyMap,
-  gauges,
-  timeline24h,
+  language, tz, dateLabel, timeLabel, isCustomPickedTime = false, skyTimeLabel, onResetToSkyTime,
+  event, briefing, upcomingEvents, onOpenTopic, cloudTrend, moonStrip, starSummary, liveSkyMap, gauges, timeline24h,
+  inspectedObs, sunAltDeg = 10, groundM = 0,
 }) => {
   const color = useThemeColors();
   const dataColor = useDataColors();
@@ -189,6 +181,8 @@ export const TodaySection: React.FC<Props> = ({
             <Text style={styles.headline}>{briefing.weatherSummaryTitle}</Text>
             <Text style={styles.lead}>{briefing.weatherNarrative}</Text>
           </View>
+
+          <SkyCloudLayersTable obs={inspectedObs} language={language} sunAltDeg={sunAltDeg} groundM={groundM} />
 
           {starSummary && (
             <ScoreRingsRow
