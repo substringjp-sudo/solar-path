@@ -5,10 +5,23 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-$ROOT_DIR/dist/web}"
 
 cd "$ROOT_DIR"
+
+GEO_BACKUP=""
+if [ -d "$OUT_DIR/geo" ]; then
+  GEO_BACKUP="$(mktemp -d /tmp/forescape_geo_preserve_XXXXXX)"
+  mv "$OUT_DIR/geo" "$GEO_BACKUP/geo"
+fi
+
 rm -rf "$OUT_DIR"
 
 echo "[build-web-app] Exporting Expo web bundle -> $OUT_DIR ..."
 ./node_modules/.bin/expo export --platform web --output-dir "$OUT_DIR"
+
+if [ -n "$GEO_BACKUP" ] && [ -d "$GEO_BACKUP/geo" ]; then
+  mv "$GEO_BACKUP/geo" "$OUT_DIR/geo"
+  rmdir "$GEO_BACKUP" 2>/dev/null || true
+  echo "[build-web-app] Preserved existing $OUT_DIR/geo"
+fi
 
 # 대기 LUT 정적 에셋(.bin)이 있으면 함께 복사
 if [ -d "node_modules/@takram/three-atmosphere/assets" ]; then
