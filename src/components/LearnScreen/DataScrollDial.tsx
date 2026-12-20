@@ -7,7 +7,7 @@
  *  3. 가운데 원형 버튼 — 시뮬레이션으로 바로 이동하며, 하단 네비게이터는 `hideHandle`로 항상 고정됩니다.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Animated, Easing, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { CalendarDays, ChevronUp, Clock, Compass, Layers, RefreshCw, Sparkles } from '../ui/icons';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
@@ -21,7 +21,7 @@ import { markDragEnd } from '../glass/dragGuard';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
 import { RULER_WIDTH } from '../../utils/time/timeRuler';
-import { modeList, type AppMode } from '../../utils/ui/modeStrip';
+import { modeList, nonCameraModes, type AppMode } from '../../utils/ui/modeStrip';
 import { LEARN_SECTIONS, type LearnSection } from '../../utils/learn/learnSections';
 import { L3, type Language } from '../../utils/ui/i18n';
 
@@ -378,7 +378,7 @@ export const DataBottomDock: React.FC<DataBottomDockProps> = ({
   onDockHeight,
 }) => {
   const ink = useGlassInk();
-  const modes = useMemo(() => modeList(false), []);
+  const modes = useMemo(() => (Platform.OS === 'web' ? nonCameraModes() : modeList(false)), []);
   const handlePickMode = useCallback((m: AppMode) => {
     if (m === 'data') return;
     if (onPickMode) { onPickMode(m); return; }

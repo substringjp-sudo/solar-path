@@ -109,6 +109,7 @@ export interface BottomDockProps {
   /** 'sunset' 이면 원형 링·안쪽 원 대신 노을 모양(SunsetShutterGlyph)으로 그립니다. */
   shutterShape?: 'circle' | 'sunset';
   shutterVariant?: SunsetShutterVariant;
+  hideShutter?: boolean;
   onShutter: () => void;
   stripMode: AppMode;
   stripModes: readonly AppMode[];
@@ -154,8 +155,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   shutterInner,
   shutterColor,
   shutterBusy = false,
-  shutterShape = 'circle',
-  shutterVariant = 'sun',
+  shutterShape = 'circle', shutterVariant = 'sun', hideShutter = false,
   onShutter,
   stripMode,
   stripModes,
@@ -431,22 +431,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                       </DockSlideSlot>
                     )}
 
-                    <Pressable
-                      testID="shutter"
-                      accessibilityRole="button"
-                      accessibilityLabel={shutterLabel}
-                      disabled={shutterBusy}
-                      onPress={onShutter}
-                      style={[styles.shutterSunset, shutterBusy && styles.disabled]}
-                    >
-                      {shutterShape === 'sunset' ? (
-                        shutterVisual
-                      ) : (
-                        <DockSlideSlot size={78} slidePx={SHUTTER_SLIDE_PX * 0.58} minScale={0.8} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevShutter} rounded>
-                          {shutterVisual}
-                        </DockSlideSlot>
-                      )}
-                    </Pressable>
+                    {!hideShutter ? (
+                      <Pressable testID="shutter" accessibilityRole="button" accessibilityLabel={shutterLabel} disabled={shutterBusy} onPress={onShutter} style={[styles.shutterSunset, shutterBusy && styles.disabled]}>
+                        {shutterShape === 'sunset' ? shutterVisual : (
+                          <DockSlideSlot size={78} slidePx={SHUTTER_SLIDE_PX * 0.58} minScale={0.8} slideAnim={slideAnim} dir={slideState?.dir ?? null} prevNode={slideState?.prevShutter} rounded>{shutterVisual}</DockSlideSlot>
+                        )}
+                      </Pressable>
+                    ) : null}
 
                     {hasSideExtra ? (
                       <View style={styles.sideSlotRight}>

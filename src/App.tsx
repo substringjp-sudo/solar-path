@@ -216,7 +216,7 @@ function AppContent() {
       if (!url) return;
 
       if (url.toLowerCase().includes('beforeglow://camera')) {
-        setSunCameraVisible(true);
+        if (Platform.OS !== 'web') setSunCameraVisible(true);
         return;
       }
 
@@ -323,7 +323,7 @@ function AppContent() {
           setTimeMachineEnabled={handleToggleTimeMachine}
           myPhotos={myPhotos}
           setMapVisible={setMapVisible}
-          onCameraPress={() => {
+          onCameraPress={Platform.OS === 'web' ? undefined : () => {
             setActiveTab('sky');
             setSunCameraVisible(true);
           }}
@@ -415,7 +415,7 @@ function AppContent() {
       </AnimatedSafeAreaView>
 
       {/* AR 노을·천체 촬영 카메라 (단일 스테이지 오버레이 — 3D 씬을 공유하여 끊김 없이 전환) */}
-      {isSunCameraVisible && (
+      {Platform.OS !== 'web' && isSunCameraVisible && (
         <ForceScheme scheme="dark"><SunCamera
           visible={isSunCameraVisible}
           onClose={() => setSunCameraVisible(false)}

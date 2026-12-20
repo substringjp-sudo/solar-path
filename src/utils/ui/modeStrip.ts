@@ -13,10 +13,16 @@ export type AppMode = 'data' | 'simulation' | 'sandbox' | 'photo' | 'astro' | 't
 type Lang = 'ko' | 'en' | 'ja';
 
 const BASE_MODES: readonly AppMode[] = ['data', 'simulation', 'sandbox', 'photo', 'astro', 'timelapse'];
+const NON_CAMERA_MODES: readonly AppMode[] = ['data', 'simulation', 'sandbox'];
 
 /** 모드 줄에 놓일 모드들. 이벤트는 월식 같은 날에만 맨 끝에 붙습니다. */
 export function modeList(eventAvailable: boolean = false): AppMode[] {
   return eventAvailable === true ? [...BASE_MODES, 'event'] : [...BASE_MODES];
+}
+
+/** 카메라 기능을 제외하는 플랫폼(웹 등)용 모드 목록. */
+export function nonCameraModes(): AppMode[] {
+  return [...NON_CAMERA_MODES];
 }
 
 /** 카메라 쪽 모드인가(데이터 · 시뮬레이션 · 샌드박스는 비카메라). */

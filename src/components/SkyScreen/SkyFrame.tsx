@@ -9,7 +9,7 @@
  * 안의 내용(`simBody` · `sandbox.*`)은 부르는 쪽이 넣습니다: 기존 조작부를 그대로 재사용합니다.
  */
 import React from 'react';
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Bookmark, Camera, LocateFixed } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
@@ -23,7 +23,7 @@ import { MiniNorthCompass } from '../glass/MiniNorthCompass';
 import { useAppActive } from '../../hooks/useAppActive';
 import { SHELL_BORDER, RING } from '../../theme/glassTokens';
 import type { DockStage } from '../../utils/ui/dockStages';
-import { modeList, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/ui/modeStrip';
+import { modeList, nonCameraModes, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/ui/modeStrip';
 import { L3 } from '../../utils/ui/i18n';
 import { fmtAz, fmtEl, fmtEye, fmtZoom, viewDiffers, type ViewAzEl } from '../../utils/scene/sandboxDials';
 import { equivalentFocalMm } from '../../utils/photo/lensInfo';
@@ -113,7 +113,7 @@ export const SkyFrame: React.FC<Props> = ({
   sandboxSheetCb.current = onSandboxSheetOpenChange;
   React.useEffect(() => { sandboxSheetCb.current?.(sandboxSheetOpen); }, [sandboxSheetOpen]);
   React.useEffect(() => { if (collapseNonce > 0) { setStage('min'); setActive(null); } }, [collapseNonce]);
-  const modes = React.useMemo(() => modeList(false), []);
+  const modes = React.useMemo(() => (Platform.OS === 'web' ? nonCameraModes() : modeList(false)), []);
 
   const firstSandboxTab = React.useMemo(
     () => (sandbox?.shoot ? 'shoot' : null),
@@ -289,7 +289,7 @@ export const SkyFrame: React.FC<Props> = ({
           shutterLabel={L3(language, '이 장면 찍기', 'Shoot this scene', 'このシーンを撮る')}
           shutterInner={<Camera size={22} strokeWidth={RING.stroke} color={DARK.onAccent} />}
           shutterShape="sunset"
-          shutterVariant="camera"
+          shutterVariant="camera" hideShutter={Platform.OS === 'web'}
           onShutter={onShoot}
           stripMode={mode}
           stripModes={modes}
