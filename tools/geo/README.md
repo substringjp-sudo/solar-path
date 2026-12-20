@@ -1,19 +1,30 @@
-# ForeScape 자체 지리·건물·지형 타일(PMTiles) 테스트 가이드
+# ForeScape 자체 지리·건물·도로·수계·지형·위성 타일(PMTiles) 가이드
 
-앱은 `EXPO_PUBLIC_GEO_MANIFEST_URL` 환경변수에 `manifest.json` 주소를 지정하면 해당 권역의 `.pmtiles`를 HTTP Range 요청으로 먼저 읽고, 권역 밖이거나 실패하면 기존 OpenFreeMap / AWS Terrarium으로 자동 폴백합니다.
+앱은 `EXPO_PUBLIC_GEO_MANIFEST_URL` 환경변수에 `manifest.json` 주소를 지정하면 해당 권역의 `.pmtiles`를 HTTP Range 요청으로 먼저 읽고, 권역 밖이거나 실패하면 기존 OpenFreeMap / AWS Terrarium / Esri World Imagery로 자동 폴백합니다.
 
-## 1. 건물 MVT PMTiles 생성 (서울 광화문·시청 테스트)
+모든 빌더는 같은 출력 폴더의 `manifest.json`에 자신의 레이어(`mvt` / `dem` / `satellite`)를 병합하므로, 세 빌더를 순서와 상관없이 실행해도 서로 덮어쓰지 않습니다.
 
+## 1. 통합 벡터 MVT PMTiles 생성 (건물 + 도로 + 수계 + 공원/토지피복)
+
+ForeScape `mvtTiles.ts`가 파싱하는 `building`, `transportation`, `water`, `waterway`, `park`, `landuse`, `landcover` 레이어를 단일 `.pmtiles` 파일로 패킹합니다.
+
+- 오프라인 데모(서울 광화문·시청·세종대로·을지로·한강·청계천·남산):
 ```bash
 bash tools/geo/build-kr-sample-pmtiles.sh --demo dist/web/geo /geo
 ```
 
-실제 국토정보(GIS건물통합정보 SHP)를 변환할 때는 `ogr2ogr`로 WGS84 GeoJSON으로 먼저 바꾼 뒤 같은 스크립트에 넣으면 됩니다.
-
+- 실제 데이터(국토정보 건물 + 도로 + 수계 + 공원/토지이용 GeoJSON) 일괄 패킹:
 ```bash
-ogr2ogr -f GeoJSON -t_srs EPSG:4326 seoul_buildings.geojson AL_D010_11_20260101.shp
-bash tools/geo/build-kr-sample-pmtiles.sh seoul_buildings.geojson /tmp/forescape-geo-out
+bash tools/geo/build-kr-sample-pmtiles.sh \
+  --buildings seoul_buildings.geojson \
+  --roads seoul_roads.geojson \
+  --water seoul_water.geojson \
+  --park seoul_parks.geojson \
+  --landuse seoul_landuse.geojson \
+  --out dist/web/geo --base-url /geo
 ```
+
+SHP 파일은 먼저 `ogr2ogr -f GeoJSON -t_srs EPSG:4326 output.geojson input.shp`로 WGS84 GeoJSON 변환 후 넣으면 됩니다.
 
 ## 2. 지형 DEM PMTiles 생성 (Terrarium PNG, 순수 Python)
 
@@ -24,9 +35,10 @@ bash tools/geo/build-kr-sample-pmtiles.sh seoul_buildings.geojson /tmp/forescape
 python3 tools/geo/build-kr-dem-pmtiles.py --demo --out dist/web/geo
 ```
 
-- 실제 Copernicus GLO-30 (30m Float32) 자동 다운로드 후 서울/수도권 빌드:
+- 실제 Copernicus GLO-30 (30m Float32) 자동 다운로드 후 서울/수도권 또는 한국 전역 빌드:
 ```bash
 python3 tools/geo/build-kr-dem-pmtiles.py --copernicus --region seoul --min-zoom 12 --max-zoom 13 --out dist/web/geo
+python3 tools/geo/build-kr-dem-pmtiles.py --copernicus --region kr --min-zoom 11 --max-zoom 13 --out dist/web/geo
 ```
 
 - 로컬 GeoTIFF(국토지리정보원 5m/10m EPSG:4326 변환본 등) 직접 변환:
@@ -36,14 +48,33 @@ python3 tools/geo/build-kr-dem-pmtiles.py --geotiff my_dem.tif --min-zoom 12 --m
 
 광역 바다 수심 판정(`z <= 10`)은 기존 AWS Terrarium으로 자동 폴백되도록 `min-zoom >= 11`을 권장합니다.
 
-## 3. Firebase로 테스트하기
+## 3. 위성사진 PMTiles 생성 (EOX Sentinel-2 Cloudless, 순수 Python)
+
+ForeScape 위성 브릿지(`satelliteBridgeTiles.ts`, 기본 줌 `6, 8, 10`)용 256×256 위성 타일을 단일 PMTiles v3로 패킹하고 `manifest.json`에 `kind: "satellite"` 레이어를 자동 병합합니다. 한국 전역(`kr`, `z=6,8,10`) 기준 약 430장(약 10~20MB)으로 한 번에 빠르게 생성됩니다.
+
+- 오프라인 데모 위성 타일(서울/한국 합성, z=6,8,10):
+```bash
+python3 tools/geo/build-kr-sat-pmtiles.py --demo --region seoul --out dist/web/geo
+```
+
+- 한국 전역 Sentinel-2 Cloudless 2016 (CC BY 4.0 상업 이용 가능, 출처 표기 필수):
+```bash
+python3 tools/geo/build-kr-sat-pmtiles.py --sentinel2 --year 2016 --region kr --out dist/web/geo
+```
+
+- 최신 연도(2024/2025, 비상업 CC BY-NC-SA 4.0) 테스트:
+```bash
+python3 tools/geo/build-kr-sat-pmtiles.py --sentinel2 --year 2024 --region kr --out dist/web/geo
+```
+
+## 4. Firebase로 테스트하기
 
 ### 방법 A: Firebase Hosting (`dist/web/geo/`)으로 빠르게 테스트
-1. 위 건물/지형 빌더로 `dist/web/geo/`에 `.pmtiles`와 `manifest.json` 생성
+1. 위 1~3 빌더로 `dist/web/geo/`에 `.pmtiles` 3종과 통합 `manifest.json` 생성
 2. `EXPO_PUBLIC_GEO_MANIFEST_URL=/geo/manifest.json npm run build:web` 후 `firebase deploy --only hosting:web-app --project p-plan`
 
 ### 방법 B: Firebase Storage 버킷에 업로드 (수백 MB 한국 전체 테스트)
-1. `.pmtiles`와 `manifest.json`을 Storage 버킷 `geo/` 폴더에 업로드
+1. `.pmtiles` 3종과 `manifest.json`을 Storage 버킷 `geo/` 폴더에 업로드
 2. 버킷 CORS에 `GET`, `HEAD` 및 `Range`, `If-None-Match` 헤더 허용
 3. `.env`에 `EXPO_PUBLIC_GEO_MANIFEST_URL=https://firebasestorage.googleapis.com/v0/b/<BUCKET>/o/geo%2Fmanifest.json?alt=media` 설정
 

@@ -8,9 +8,11 @@
  */
 import { PMTiles } from 'pmtiles';
 
+export type GeoTileKind = 'mvt' | 'dem' | 'satellite';
+
 export interface GeoTileLayerEntry {
   id: string;
-  kind: 'mvt' | 'dem';
+  kind: GeoTileKind;
   /** 절대 URL 또는 manifest.json 기준 상대 경로(예: "./kr_buildings_v1.pmtiles") */
   url: string;
   /** [minLon, minLat, maxLon, maxLat] (WGS84) */
@@ -105,7 +107,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
         layers: data.layers
           .filter((l): l is GeoTileLayerEntry => (
             Boolean(l) &&
-            (l.kind === 'mvt' || l.kind === 'dem') &&
+            (l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite') &&
             typeof l.url === 'string' &&
             Array.isArray(l.bbox) &&
             l.bbox.length === 4
@@ -139,7 +141,7 @@ function getArchive(url: string): PMTiles {
 }
 
 async function fetchFromArchive(
-  kind: 'mvt' | 'dem',
+  kind: GeoTileKind,
   z: number,
   x: number,
   y: number,
@@ -183,6 +185,16 @@ export async function fetchCustomDemTileBytes(
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
   return fetchFromArchive('dem', z, x, y, signal);
+}
+
+/** 등록된 자체 위성(JPEG/PNG/WebP) PMTiles에서 `{z}/{x}/{y}` 이미지 바이트를 읽습니다. 없거나 실패 시 `null`. */
+export async function fetchCustomSatTileBytes(
+  z: number,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array | null> {
+  return fetchFromArchive('satellite', z, x, y, signal);
 }
 
 /** Terrarium 타일 URL(`.../{z}/{x}/{y}.png`)에서 `(z, x, y)`를 추출합니다. */
