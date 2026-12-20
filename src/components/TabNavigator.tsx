@@ -6,7 +6,7 @@
  * - 데스크탑 웹(`width >= 1024`): 좌측 접이식 데이터 패널 + 우측 풀스크린 3D 하늘 분할 레이아웃
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, Animated, PanResponder, TouchableOpacity, Text } from 'react-native';
+import { Platform, StyleSheet, View, Animated, PanResponder, TouchableOpacity, Text } from 'react-native';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { SkyScreen } from './SkyScreen/SkyScreen';
 import { LearnScreen } from './LearnScreen/LearnScreen';
@@ -107,6 +107,21 @@ const DesktopSplitLayout: React.FC<DesktopSplitLayoutProps> = ({
   </View>
 );
 
+function useDesktopSideToggleKey(isDesktop: boolean, setDesktopSideOpen: React.Dispatch<React.SetStateAction<boolean>>) {
+  useEffect(() => {
+    if (!isDesktop || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (e.key === 'b' || e.key === 'B') { e.preventDefault(); setDesktopSideOpen((v) => !v); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isDesktop, setDesktopSideOpen]);
+}
+
 export const TabNavigator: React.FC<TabNavigatorProps> = ({
   activeTab,
   setActiveTab,
@@ -126,6 +141,7 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
   const { width, height, isDesktop, sidePanelWidth } = useLayoutMode();
   const language = useCelestialStore((s) => s.language);
   const [desktopSideOpen, setDesktopSideOpen] = useState(true);
+  useDesktopSideToggleKey(isDesktop, setDesktopSideOpen);
 
   const activeIndex = TAB_ORDER.indexOf(activeTab);
   const [learnEntry, setLearnEntry] = useState<LearnEntry | null>(null);

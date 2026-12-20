@@ -5,9 +5,11 @@
  */
 import { View } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
+import { useLayoutMode } from '../../hooks/useLayoutMode';
 import { L3 } from '../../utils/ui/i18n';
 import { distanceM } from '../../utils/terrain/geoMove';
 import { SkyFrame } from './SkyFrame';
+import { DesktopSkyHud } from './DesktopSkyHud';
 import { GlassChip } from '../glass/GlassChip';
 import { SandboxMasterDial } from '../glass/SandboxMasterDial';
 import { SpaceLayersPanel } from './SpaceLayersPanel';
@@ -16,10 +18,15 @@ import { hiddenParamsForStage } from '../../utils/scene/stageDialConfig';
 import type { C9 } from './skyScreenSheet';
 
 export function SkyFrameLayer({ k }: { k: C9 }) {
+  const { isDesktop } = useLayoutMode();
   const viewStage = useCelestialStore(s => s.viewStage);
   const stageTelemetry = useCelestialStore(s => s.stageTelemetry);
   const { isCameraOverlayActive, language, tz, currentTime, handleBarSlidingStart, handleBarPick, handleBarSlidingComplete, isTimeMachineEnabled, homeCoords, latitude, longitude, expertMode, goNow, events, sunsetText, scoreGraph, onOpenData, setExpertMode, onCameraPress, frameGetView, sceneRef, sheetOpen, spaceMode, cloudCaption, learnAt, isSunriseSide, sheetContent, frameSandbox, collapseNonce, setDockInset, readScene, shootScene, setSceneSheetOpen, aimHere, onOpenDatePicker, setSheetOpen, setSandboxSheetOpen, interpolatedWeather, sandboxExposure, setSandboxExposure, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, triggerMinZoomFlash, eyeH, userChangedEyeRef, setEyeH, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxExpoAdvice, sandboxShootMode } = k;
   const hiddenDialParams = hiddenParamsForStage(viewStage, expertMode);
+
+  if (isDesktop) {
+    return !isCameraOverlayActive ? <DesktopSkyHud k={k} /> : null;
+  }
   return (
     <>
       {/* ── 새 화면 틀(실험): 시간 자 · 칩 · 셔터 · 모드 줄이 한 막대에 ─────────── */}

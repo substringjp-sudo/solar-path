@@ -1,0 +1,582 @@
+/**
+ * DesktopBottomBar.tsx — 데스크탑 웹 전용 하단 통합 플로팅 바.
+ *
+ * 1행: 기상 요약 · 줌/눈높이/노출 빠른 스텝퍼 · 일출/일몰 점프 · 장면 · 인스펙터 토글
+ * 2행: 날짜 이동 · 지금(LIVE) · 재생/일시정지 · 24시간 인터랙티브 타임라인 스크러버
+ */
+import React, { useCallback, useRef } from 'react';
+import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Bookmark, Calendar, ChevronLeft, ChevronRight, Play, SlidersHorizontal, Sun, Sunset } from '../ui/icons';
+import { formatTempHumidity, weatherKind, type WeatherKind, type WeatherObs } from '../../utils/weather/weatherSummary';
+import { L3 } from '../../utils/ui/i18n';
+import { mono as monoFont } from '../../theme/tokens';
+
+type Lang = 'ko' | 'en' | 'ja';
+
+export interface DesktopBottomBarProps {
+  language: Lang;
+  tz: number;
+  timeMs: number;
+  live: boolean;
+  playing: boolean;
+  sunriseMs: number | null;
+  sunsetMs: number | null;
+  teleX: number;
+  eyeH: number;
+  exposureEv: number;
+  inspectorOpen: boolean;
+  weatherObs: WeatherObs | null;
+  onSlideStart: (kind: 'time' | 'date') => void;
+  onPickTime: (ms: number, kind: 'time' | 'date') => void;
+  onSlideEnd: (kind: 'time' | 'date') => void;
+  onNow: () => void;
+  onTogglePlay: () => void;
+  onOpenCalendar?: () => void;
+  onOpenScenes: () => void;
+  onToggleInspector: () => void;
+  onChangeZoom: (next: number) => void;
+  onChangeEyeH: (next: number) => void;
+  onChangeExposure: (next: number) => void;
+}
+
+const WEATHER_LABEL: Record<WeatherKind, [string, string, string]> = {
+  clear: ['맑음', 'Clear', '晴れ'],
+  partly: ['구름', 'Partly', 'くもり'],
+  cloudy: ['흐림', 'Cloudy', '曇り'],
+  rain: ['비', 'Rain', '雨'],
+  snow: ['눈', 'Snow', '雪'],
+  fog: ['안개', 'Fog', '霧'],
+};
+
+const DAY_MS = 86_400_000;
+
+function localDayStartMs(ms: number, tzHours: number): number {
+  const offsetMs = tzHours * 3_600_000;
+  const shifted = ms + offsetMs;
+  const dayStart = Math.floor(shifted / DAY_MS) * DAY_MS;
+  return dayStart - offsetMs;
+}
+
+function fmtClock(ms: number, tzHours: number): string {
+  const d = new Date(ms + tzHours * 3_600_000);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function fmtDateLabel(ms: number, tzHours: number, lang: Lang): string {
+  const d = new Date(ms + tzHours * 3_600_000);
+  const m = d.getUTCMonth() + 1;
+  const day = d.getUTCDate();
+  const weekdaysKo = ['일', '월', '화', '수', '목', '금', '토'];
+  const weekdaysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const weekdaysJa = ['日', '月', '火', '水', '木', '金', '土'];
+  const wd = d.getUTCDay();
+  if (lang === 'ko') return `${m}월 ${day}일 (${weekdaysKo[wd]})`;
+  if (lang === 'ja') return `${m}/${day} (${weekdaysJa[wd]})`;
+  return `${m}/${day} (${weekdaysEn[wd]})`;
+}
+
+const StepperChip: React.FC<{
+  label: string;
+  valueText: string;
+  onDec: () => void;
+  onInc: () => void;
+  onReset: () => void;
+}> = ({ label, valueText, onDec, onInc, onReset }) => (
+  <View style={styles.stepper}>
+    <TouchableOpacity onPress={onDec} style={styles.stepBtn} activeOpacity={0.7}>
+      <Text style={styles.stepBtnText}>−</Text>
+    </TouchableOpacity>
+    <TouchableOpacity onPress={onReset} style={styles.stepValWrap} activeOpacity={0.7}>
+      <Text style={styles.stepLabel}>{label}</Text>
+      <Text style={styles.stepValue}>{valueText}</Text>
+    </TouchableOpacity>
+    <TouchableOpacity onPress={onInc} style={styles.stepBtn} activeOpacity={0.7}>
+      <Text style={styles.stepBtnText}>+</Text>
+    </TouchableOpacity>
+  </View>
+);
+
+const TimelineTrack: React.FC<{ trackRef: React.RefObject<any>; frac: number; sunriseFrac: number | null; sunsetFrac: number | null; onPointerDown: (e: any) => void }> = ({
+  trackRef, frac, sunriseFrac, sunsetFrac, onPointerDown,
+}) => (
+  <View ref={trackRef} onStartShouldSetResponder={() => true} onPointerDown={onPointerDown} style={styles.trackHit}>
+    <View style={styles.trackRail}>
+      {sunriseFrac != null && sunsetFrac != null ? <View pointerEvents="none" style={[styles.daylightBand, { left: `${sunriseFrac * 100}%`, width: `${Math.max(0, (sunsetFrac - sunriseFrac) * 100)}%` }]} /> : null}
+      <View pointerEvents="none" style={[styles.trackFill, { width: `${frac * 100}%` }]} />
+      {sunriseFrac != null ? <View pointerEvents="none" style={[styles.markerDot, styles.sunriseDot, { left: `${sunriseFrac * 100}%` }]} /> : null}
+      {sunsetFrac != null ? <View pointerEvents="none" style={[styles.markerDot, styles.sunsetDot, { left: `${sunsetFrac * 100}%` }]} /> : null}
+      <View pointerEvents="none" style={[styles.thumb, { left: `${frac * 100}%` }]} />
+    </View>
+    <View pointerEvents="none" style={styles.tickLabels}>{['00', '06', '12', '18', '24'].map((h) => <Text key={h} style={styles.tickText}>{h}</Text>)}</View>
+  </View>
+);
+
+export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
+  language, tz, timeMs, live, playing, sunriseMs, sunsetMs,
+  teleX, eyeH, exposureEv, inspectorOpen, weatherObs,
+  onSlideStart, onPickTime, onSlideEnd, onNow, onTogglePlay,
+  onOpenCalendar, onOpenScenes, onToggleInspector,
+  onChangeZoom, onChangeEyeH, onChangeExposure,
+}) => {
+  const trackRef = useRef<any>(null);
+  const draggingRef = useRef(false);
+
+  const dayStart = localDayStartMs(timeMs, tz);
+  const frac = Math.max(0, Math.min(1, (timeMs - dayStart) / DAY_MS));
+  const sunriseFrac = sunriseMs != null ? Math.max(0, Math.min(1, (sunriseMs - dayStart) / DAY_MS)) : null;
+  const sunsetFrac = sunsetMs != null ? Math.max(0, Math.min(1, (sunsetMs - dayStart) / DAY_MS)) : null;
+
+  const pickAtClientX = useCallback((clientX: number) => {
+    const node = trackRef.current as HTMLElement | null;
+    if (!node || typeof node.getBoundingClientRect !== 'function') return;
+    const rect = node.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const snappedMin = Math.round((ratio * 1440) / 5) * 5;
+    const clampedMin = Math.max(0, Math.min(1439, snappedMin));
+    onPickTime(dayStart + clampedMin * 60_000, 'time');
+  }, [dayStart, onPickTime]);
+
+  const handleTrackPointerDown = useCallback((e: any) => {
+    if (Platform.OS !== 'web') return;
+    const clientX = e?.nativeEvent?.clientX ?? e?.clientX;
+    if (typeof clientX !== 'number') return;
+    draggingRef.current = true;
+    onSlideStart('time');
+    pickAtClientX(clientX);
+
+    const onMove = (ev: PointerEvent) => {
+      if (!draggingRef.current) return;
+      pickAtClientX(ev.clientX);
+    };
+    const onUp = () => {
+      if (!draggingRef.current) return;
+      draggingRef.current = false;
+      onSlideEnd('time');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }, [onSlideStart, onSlideEnd, pickAtClientX]);
+
+  const shiftDay = (deltaDays: number) => {
+    onSlideStart('date');
+    onPickTime(timeMs + deltaDays * DAY_MS, 'date');
+    onSlideEnd('date');
+  };
+
+  const tempHum = formatTempHumidity(weatherObs);
+  const wKind = weatherKind(weatherObs);
+  const wKindText = wKind ? L3(language, ...WEATHER_LABEL[wKind]) : null;
+
+  return (
+    <View pointerEvents="box-none" style={styles.wrap}>
+      <View style={styles.bar}>
+        {/* 1행: 빠른 조작 & 상태 */}
+        <View style={styles.topRow}>
+          <View style={styles.group}>
+            {(tempHum || wKindText) ? (
+              <View style={styles.weatherChip}>
+                {tempHum ? <Text style={styles.weatherMain}>{tempHum}</Text> : null}
+                {wKindText ? <Text style={styles.weatherSub}>{wKindText}</Text> : null}
+              </View>
+            ) : null}
+
+            <StepperChip
+              label={L3(language, '줌', 'ZOOM', 'ズーム')}
+              valueText={`${teleX.toFixed(1)}×`}
+              onDec={() => onChangeZoom(Math.max(0.5, Math.round((teleX / 1.25) * 10) / 10))}
+              onInc={() => onChangeZoom(Math.min(20, Math.round((teleX * 1.25) * 10) / 10))}
+              onReset={() => onChangeZoom(1)}
+            />
+            <StepperChip
+              label={L3(language, '눈높이', 'EYE', '目線')}
+              valueText={`${eyeH >= 10 ? Math.round(eyeH) : eyeH.toFixed(1)}m`}
+              onDec={() => onChangeEyeH(Math.max(1.6, eyeH <= 10 ? 1.6 : Math.round(eyeH * 0.6)))}
+              onInc={() => onChangeEyeH(Math.min(300, eyeH < 5 ? 10 : Math.round(eyeH * 1.6)))}
+              onReset={() => onChangeEyeH(1.6)}
+            />
+            <StepperChip
+              label="EV"
+              valueText={`${exposureEv >= 0 ? '+' : ''}${exposureEv.toFixed(1)}`}
+              onDec={() => onChangeExposure(Math.max(-3, Math.round((exposureEv - 0.3) * 10) / 10))}
+              onInc={() => onChangeExposure(Math.min(3, Math.round((exposureEv + 0.3) * 10) / 10))}
+              onReset={() => onChangeExposure(0)}
+            />
+          </View>
+
+          <View style={styles.group}>
+            {sunriseMs != null ? (
+              <TouchableOpacity
+                style={styles.jumpPill}
+                activeOpacity={0.75}
+                onPress={() => onPickTime(sunriseMs, 'time')}
+              >
+                <Sun size={12} color="#FBBF24" />
+                <Text style={styles.jumpText}>{fmtClock(sunriseMs, tz)}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {sunsetMs != null ? (
+              <TouchableOpacity
+                style={styles.jumpPill}
+                activeOpacity={0.75}
+                onPress={() => onPickTime(sunsetMs, 'time')}
+              >
+                <Sunset size={12} color="#FB923C" />
+                <Text style={styles.jumpText}>{fmtClock(sunsetMs, tz)}</Text>
+              </TouchableOpacity>
+            ) : null}
+
+            <TouchableOpacity style={styles.actionPill} activeOpacity={0.75} onPress={onOpenScenes}>
+              <Bookmark size={13} color="#E2E8F0" />
+              <Text style={styles.actionText}>{L3(language, '장면', 'Scenes', 'シーン')}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.actionPill, inspectorOpen && styles.actionPillActive]}
+              activeOpacity={0.75}
+              onPress={onToggleInspector}
+            >
+              <SlidersHorizontal size={13} color={inspectorOpen ? '#0F172A' : '#E2E8F0'} />
+              <Text style={[styles.actionText, inspectorOpen && styles.actionTextActive]}>
+                {L3(language, '인스펙터', 'Inspector', 'インスペクタ')}
+              </Text>
+              <Text style={[styles.kbdHint, inspectorOpen && styles.kbdHintActive]}>I</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* 2행: 날짜 · 지금 · 재생 · 24시간 타임라인 */}
+        <View style={styles.bottomRow}>
+          <View style={styles.dateCluster}>
+            <TouchableOpacity style={styles.iconBtn} activeOpacity={0.7} onPress={() => shiftDay(-1)}>
+              <ChevronLeft size={14} color="#CBD5E1" />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.dateBtn} activeOpacity={0.75} onPress={onOpenCalendar}>
+              <Calendar size={12} color="#94A3B8" />
+              <Text style={styles.dateText}>{fmtDateLabel(timeMs, tz, language)}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.iconBtn} activeOpacity={0.7} onPress={() => shiftDay(1)}>
+              <ChevronRight size={14} color="#CBD5E1" />
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity
+            style={[styles.liveBtn, live && styles.liveBtnActive]}
+            activeOpacity={0.75}
+            onPress={onNow}
+          >
+            <View style={[styles.liveDot, live && styles.liveDotActive]} />
+            <Text style={[styles.liveText, live && styles.liveTextActive]}>
+              {live ? 'LIVE' : L3(language, '지금', 'NOW', '現在')}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.playBtn, playing && styles.playBtnActive]}
+            activeOpacity={0.75}
+            onPress={onTogglePlay}
+          >
+            {playing ? (
+              <View style={{ flexDirection: 'row', gap: 2.5, alignItems: 'center' }}>
+                <View style={{ width: 2.5, height: 10, borderRadius: 1, backgroundColor: '#0F172A' }} />
+                <View style={{ width: 2.5, height: 10, borderRadius: 1, backgroundColor: '#0F172A' }} />
+              </View>
+            ) : (
+              <Play size={13} color="#E2E8F0" />
+            )}
+          </TouchableOpacity>
+
+          <Text style={styles.clockText}>{fmtClock(timeMs, tz)}</Text>
+
+          <TimelineTrack trackRef={trackRef} frac={frac} sunriseFrac={sunriseFrac} sunsetFrac={sunsetFrac} onPointerDown={handleTrackPointerDown} />
+        </View>
+      </View>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  wrap: { position: 'absolute', left: 16, right: 16, bottom: 16, alignItems: 'center', zIndex: 35 },
+  bar: {
+    width: '100%', maxWidth: 880, backgroundColor: 'rgba(11, 18, 32, 0.84)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.24)',
+    borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, gap: 10,
+    ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(16px)', boxShadow: '0 12px 32px rgba(0, 0, 0, 0.42)' } as any) : null),
+  },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
+  group: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  weatherChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 9,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: 'rgba(30, 41, 59, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.16)',
+  },
+  weatherMain: {
+    fontFamily: monoFont,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#F1F5F9',
+    fontVariant: ['tabular-nums'],
+  },
+  weatherSub: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  stepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: 'rgba(30, 41, 59, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.18)',
+    overflow: 'hidden',
+  },
+  stepBtn: {
+    width: 24,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.4)',
+  },
+  stepBtnText: {
+    color: '#CBD5E1',
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  stepValWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+  },
+  stepLabel: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  stepValue: {
+    fontFamily: monoFont,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#F8FAFC',
+    fontVariant: ['tabular-nums'],
+  },
+  jumpPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 30,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: 'rgba(30, 41, 59, 0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.18)',
+  },
+  jumpText: {
+    fontFamily: monoFont,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#E2E8F0',
+    fontVariant: ['tabular-nums'],
+  },
+  actionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: 'rgba(30, 41, 59, 0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.24)',
+  },
+  actionPillActive: {
+    backgroundColor: '#38BDF8',
+    borderColor: '#7DD3FC',
+  },
+  actionText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#E2E8F0',
+  },
+  actionTextActive: {
+    color: '#0F172A',
+  },
+  kbdHint: {
+    fontFamily: monoFont,
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#94A3B8',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  kbdHintActive: {
+    color: '#0F172A',
+    backgroundColor: 'rgba(15, 23, 42, 0.16)',
+  },
+  bottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dateCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: 'rgba(30, 41, 59, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.18)',
+  },
+  iconBtn: {
+    width: 24,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 6,
+  },
+  dateText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#F1F5F9',
+    fontVariant: ['tabular-nums'],
+  },
+  liveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 9,
+    borderRadius: 8,
+    backgroundColor: 'rgba(30, 41, 59, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.2)',
+  },
+  liveBtnActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.18)',
+    borderColor: 'rgba(52, 211, 153, 0.5)',
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#64748B',
+  },
+  liveDotActive: {
+    backgroundColor: '#34D399',
+  },
+  liveText: {
+    fontFamily: monoFont,
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#CBD5E1',
+  },
+  liveTextActive: {
+    color: '#6EE7B7',
+  },
+  playBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(30, 41, 59, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.22)',
+  },
+  playBtnActive: {
+    backgroundColor: '#F59E0B',
+    borderColor: '#FCD34D',
+  },
+  clockText: {
+    fontFamily: monoFont,
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#F8FAFC',
+    fontVariant: ['tabular-nums'],
+    width: 48,
+    textAlign: 'center',
+  },
+  trackHit: {
+    flex: 1,
+    minWidth: 160,
+    paddingVertical: 4,
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : null),
+  },
+  trackRail: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(51, 65, 85, 0.85)',
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  daylightBand: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    borderRadius: 4,
+    backgroundColor: 'rgba(251, 191, 36, 0.24)',
+  },
+  trackFill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: 'rgba(56, 189, 248, 0.65)',
+  },
+  markerDot: {
+    position: 'absolute',
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginLeft: -3,
+    top: 1,
+  },
+  sunriseDot: {
+    backgroundColor: '#FBBF24',
+  },
+  sunsetDot: {
+    backgroundColor: '#FB923C',
+  },
+  thumb: {
+    position: 'absolute',
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    marginLeft: -7,
+    top: -3,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 2,
+    borderColor: '#38BDF8',
+  },
+  tickLabels: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 3,
+  },
+  tickText: {
+    fontFamily: monoFont,
+    fontSize: 9.5,
+    color: '#64748B',
+    fontVariant: ['tabular-nums'],
+  },
+});

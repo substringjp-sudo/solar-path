@@ -52,6 +52,7 @@ import { NonGroundDataView, StageDataBar } from './StageDataSwitch';
 import { DataBottomDock, useDataScrollState } from './DataScrollDial';
 import { FixedDockPortal } from '../glass/FixedDockHost';
 import { SvgClockActiveProvider } from './useSvgClock';
+import { useLayoutMode } from '../../hooks/useLayoutMode';
 import type { AppMode } from '../../utils/ui/modeStrip';
 import type { ViewStage } from '../../utils/scene/stageDialConfig';
 
@@ -71,8 +72,7 @@ interface LearnScreenProps {
 type SceneState = NonNullable<NonNullable<ReturnType<SkyScene3DHandle['getRenderState']>>['scene']>;
 
 export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTime, onOpenSky, onPickMode, entry = null }) => {
-  const color = useThemeColors();
-  const styles = useStyles();
+  const { isDesktop } = useLayoutMode(); const color = useThemeColors(); const styles = useStyles();
   const language = useCelestialStore(s => s.language);
   const location = useCelestialStore(s => s.location);
   const tz = useCelestialStore(s => s.timezoneOffsetHours) ?? 0;
@@ -422,7 +422,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
     <View style={styles.root}>
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={[styles.scroll, { paddingBottom: dockH + space.lg }]}
+        contentContainerStyle={[styles.scroll, { paddingBottom: isDesktop ? space.lg : dockH + space.lg }]}
         onLayout={(e) => setViewportH(Math.max(1, e.nativeEvent.layout.height))}
         onContentSizeChange={(_w, h) => setContentH(Math.max(1, h))}
         onScroll={onScroll}
@@ -528,7 +528,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
         )}
       </ScrollView>
 
-      <FixedDockPortal tab="learn">
+      {!isDesktop && <FixedDockPortal tab="learn">
         <DataBottomDock
           language={language}
           activeSection={activeSection}
@@ -545,7 +545,7 @@ export const LearnScreen: React.FC<LearnScreenProps> = ({ isActive, setCurrentTi
           onPickMode={onPickMode}
           onDockHeight={setDockH}
         />
-      </FixedDockPortal>
+      </FixedDockPortal>}
     </View>
     </SvgClockActiveProvider>
   );

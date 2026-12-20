@@ -24,8 +24,10 @@ import { TELE_MIN } from '../SkyScene3D/SkyScene3DTypes';
 import { overlayStyles } from './SkyScreen.styles';
 import { ALIGN_VIEW_OFFSET_Y } from './skyScreenShared';
 import type { C9 } from './skyScreenSheet';
+import { useLayoutMode } from '../../hooks/useLayoutMode';
 
 export function SkyPickedAndHints({ k }: { k: C9 }) {
+  const { isDesktop } = useLayoutMode();
   const { isCameraOverlayActive, expertMode, ascended, picked, pickedDetailOpen, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen, teleX } = k;
   const atMinZoom = teleX <= TELE_MIN + 0.02;
   return (
@@ -76,7 +78,7 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
           />
 
           {/* 맥락 기반 1회성 핵심 기능 발견 힌트 배너 (샌드박스 건물 피킹 · 해/달 걸기 · 우주 모드) */}
-          {!isCameraOverlayActive && !ascended && !atMinZoom && !picked && !weatherError && !isWeatherLoading && (
+          {!isDesktop && !isCameraOverlayActive && !ascended && !atMinZoom && !picked && !weatherError && !isWeatherLoading && (
             expertMode && !seenHints?.sandboxPick ? (
               <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
                 <GlassSurface style={overlayStyles.previewBanner}>
@@ -227,7 +229,9 @@ export function SkyStatusBanners({ k }: { k: C9 }) {
 }
 
 export function SkySandboxAlways({ k }: { k: C9 }) {
+  const { isDesktop } = useLayoutMode();
   const { isCameraOverlayActive, expertMode, ascended, dockInset, language, shutterMoveDriver , sheetOpen, sandboxSheetOpen } = k;
+  if (isDesktop) return null;
   return (
     <>
           {/* 샌드박스 상시 오버레이: stage 안에 두어 SkyFrame 설정 시트/배경막 아래에 놓이도록 배치 (높이·줌은 하단 통합 다이얼로 이동) */}
