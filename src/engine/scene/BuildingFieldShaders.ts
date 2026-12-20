@@ -39,26 +39,28 @@ varying vec2  vWeatherUv;
 varying float vWeatherIn;
 
 float bf_groundAtEye() {
-  if (uDemEyeValid > 0.5) return demEye_elevationAt(vec2(0.0));
-  return uDemValid > 0.5 ? dem_elevationAt(vec2(0.0)) : uObsElevM;
+  if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) return demEye_elevationAt(vec2(0.0));
+  return (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? dem_elevationAt(vec2(0.0)) : uObsElevM;
 }
 
 float bf_fineWeight(vec2 g) {
-  if (uDemValid < 0.5) return 0.0;
+  if (uDemValid < 0.5 || dem_inside(vec2(0.0)) < 0.5) return 0.0;
   float rp = dem_probeRadiusM();
   return 1.0 - smoothstep(rp * uBlendInner, rp * 0.98, length(g));
 }
 
 float bf_groundElev(vec2 g) {
-  bool hasFine = uDemValid > 0.5;
-  bool hasFar = uDemFarValid > 0.5;
+  bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
+  bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
   if (!hasFine && !hasFar) return uObsElevM;
-  if (!hasFar) return dem_elevationAt(g);
-  if (!hasFine) return demFar_elevationDespiked(g);
+  if (!hasFar) return dem_inside(g) > 0.5 ? dem_elevationAt(g) : dem_elevationExtended(g);
+  if (!hasFine) return demFar_inside(g) > 0.5 ? demFar_elevationDespiked(g) : demFar_elevationExtended(g);
   float w = bf_fineWeight(g);
-  if (w <= 0.001) return demFar_elevationDespiked(g);
-  if (w >= 0.999) return dem_elevationAt(g);
-  return mix(demFar_elevationDespiked(g), dem_elevationAt(g), w);
+  float hFar = demFar_inside(g) > 0.5 ? demFar_elevationDespiked(g) : demFar_elevationExtended(g);
+  if (w <= 0.001) return hFar;
+  float hFine = dem_inside(g) > 0.5 ? dem_elevationAt(g) : dem_elevationExtended(g);
+  if (w >= 0.999) return hFine;
+  return mix(hFar, hFine, w);
 }
 
 float bf_ringRadius(float distM) {

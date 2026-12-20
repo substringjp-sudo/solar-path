@@ -216,8 +216,8 @@ float ${p}_probeRadiusM() {
 float ${p}_elevTexel(vec2 t) {
   float n = u${U}Block * 256.0;
   vec2 tc = clamp(t, vec2(0.0), vec2(n - 1.0));
-  vec3 c = floor(texture2D(u${U}Tex, (tc + 0.5) / n).rgb * 255.0 + 0.5);
-  return c.r * 256.0 + c.g + c.b / 256.0 - 32768.0;
+  vec4 raw = texture2D(u${U}Tex, (tc + 0.5) / n); if (raw.a < 0.5) return 0.0;
+  vec3 c = floor(raw.rgb * 255.0 + 0.5); return c.r * 256.0 + c.g + c.b / 256.0 - 32768.0;
 }
 
 /**
@@ -695,9 +695,9 @@ export async function loadDemPatch(
     scene.add(quad);
   });
 
-  const prevTarget = deps.renderer.getRenderTarget();
-  deps.renderer.setRenderTarget(target);
-  deps.renderer.render(scene, cam);
+  const prevTarget = deps.renderer.getRenderTarget(), prevCol = new THREE.Color(), prevA = deps.renderer.getClearAlpha();
+  deps.renderer.getClearColor(prevCol); deps.renderer.setRenderTarget(target);
+  deps.renderer.setClearColor(new THREE.Color(128 / 255, 0, 0), 0); deps.renderer.clear(true, false, false); deps.renderer.render(scene, cam); deps.renderer.setClearColor(prevCol, prevA);
   const seaRes = buildConnectedSeaTexture(deps.renderer, target, size, zoom);
   deps.renderer.setRenderTarget(prevTarget);
 

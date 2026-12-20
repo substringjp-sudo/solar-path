@@ -50,8 +50,8 @@ float groundAtEye() {
   // 3km 이음매에서 10.9m 는 0.21° 의 층계입니다. 그래서 발밑만은 늘
   // **촘촘한** 패치(demEye)로 짚습니다. 근거리 격자는 이 자리에 자기
   // 패치를 그대로 넣으므로 예전과 같은 값입니다.
-  if (uDemEyeValid > 0.5) return demEye_elevationAt(vec2(0.0));
-  return uDemValid > 0.5 ? dem_elevationAt(vec2(0.0)) : uObsElevM;
+  if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) return demEye_elevationAt(vec2(0.0));
+  return (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? dem_elevationAt(vec2(0.0)) : uObsElevM;
 }
 
 /**
@@ -78,34 +78,38 @@ uniform float uAmbValid;     // 1 이면 프래그먼트가 uAmbTex 에서 B-spl
 uniform float uBicubicNormal;
 
 float tf_fineWeight(vec2 g) {
-  if (uDemValid < 0.5) return 0.0;
+  if (uDemValid < 0.5 || dem_inside(vec2(0.0)) < 0.5) return 0.0;
   float rp = dem_probeRadiusM();
   return 1.0 - smoothstep(rp * uBlendInner, rp * 0.98, length(g));
 }
 
 float fieldElev(vec2 g) {
-  bool hasFine = uDemValid > 0.5;
-  bool hasFar = uDemFarValid > 0.5;
+  bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
+  bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
   if (!hasFine && !hasFar) return uObsElevM;
-  if (!hasFar) return dem_elevationDespiked(g);
-  if (!hasFine) return demFar_elevationDespiked(g);
+  if (!hasFar) return dem_inside(g) > 0.5 ? dem_elevationDespiked(g) : dem_elevationExtended(g);
+  if (!hasFine) return demFar_inside(g) > 0.5 ? demFar_elevationDespiked(g) : demFar_elevationExtended(g);
   float w = tf_fineWeight(g);
-  if (w <= 0.001) return demFar_elevationDespiked(g);
-  if (w >= 0.999) return dem_elevationDespiked(g);
-  return mix(demFar_elevationDespiked(g), dem_elevationDespiked(g), w);
+  float hFar = demFar_inside(g) > 0.5 ? demFar_elevationDespiked(g) : demFar_elevationExtended(g);
+  if (w <= 0.001) return hFar;
+  float hFine = dem_inside(g) > 0.5 ? dem_elevationDespiked(g) : dem_elevationExtended(g);
+  if (w >= 0.999) return hFine;
+  return mix(hFar, hFine, w);
 }
 
 // 법선 차분용 빠른 고도 조회 (성긴 패치 despike 생략 — 정점 높이 h 자체는 fieldElev 로 despike 유지)
 float fieldElevFast(vec2 g) {
-  bool hasFine = uDemValid > 0.5;
-  bool hasFar = uDemFarValid > 0.5;
+  bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
+  bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
   if (!hasFine && !hasFar) return uObsElevM;
-  if (!hasFar) return dem_elevationAt(g);
-  if (!hasFine) return demFar_elevationAt(g);
+  if (!hasFar) return dem_inside(g) > 0.5 ? dem_elevationAt(g) : dem_elevationExtended(g);
+  if (!hasFine) return demFar_inside(g) > 0.5 ? demFar_elevationAt(g) : demFar_elevationExtended(g);
   float w = tf_fineWeight(g);
-  if (w <= 0.001) return demFar_elevationAt(g);
-  if (w >= 0.999) return dem_elevationAt(g);
-  return mix(demFar_elevationAt(g), dem_elevationAt(g), w);
+  float hFar = demFar_inside(g) > 0.5 ? demFar_elevationAt(g) : demFar_elevationExtended(g);
+  if (w <= 0.001) return hFar;
+  float hFine = dem_inside(g) > 0.5 ? dem_elevationAt(g) : dem_elevationExtended(g);
+  if (w >= 0.999) return hFine;
+  return mix(hFar, hFine, w);
 }
 
 void main() {
@@ -250,8 +254,8 @@ uniform float uEyeHeightM;
 uniform float uSunAzRad;
 
 float bakeGroundAtEye() {
-  if (uDemEyeValid > 0.5) return demEye_elevationAt(vec2(0.0));
-  return uDemValid > 0.5 ? dem_elevationAt(vec2(0.0)) : uObsElevM;
+  if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) return demEye_elevationAt(vec2(0.0));
+  return (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? dem_elevationAt(vec2(0.0)) : uObsElevM;
 }
 
 void main() {

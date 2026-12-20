@@ -135,6 +135,21 @@ export function useSky3D4(c: C4) {
       applyEye();
       return;
     }
+    // 다른 지역으로 크게 이동해 기존 패치가 새 위치를 전혀 덮지 않으면, 새 타일이 올 때까지
+    // 옛 지역 DEM·광역 마스크·원거리 능선이 범위 밖 좌표로 뒤틀려 그려지지 않도록 즉시 비웁니다.
+    const curCoversNew = Boolean(cur && blockCovers(cur, lat, lng, 0, 0));
+    const maskCoversNew = Boolean(demMaskPatchRef.current && blockCovers(demMaskPatchRef.current, lat, lng, 0, 0));
+    if (!maskCoversNew && demMaskPatchRef.current) {
+      demMaskPatchRef.current = null;
+    }
+    if (!curCoversNew && cur) {
+      demPatchRef.current = null;
+      demService.publish(null, null);
+      farHorizonFieldRef.current?.setProfile(null);
+      sceneDirtyRef.current = true;
+      requestRender(2);
+    }
+
     demLoadingKeyRef.current = key;
     const renderer = rendererRef.current;
     if (!renderer) { demLoadingKeyRef.current = null; return; }
@@ -165,9 +180,13 @@ export function useSky3D4(c: C4) {
       if (!patch) throw new Error('DEM 타일을 한 장도 못 받았습니다');
 
       // 근거리 DEM이 도착하는 즉시 지형·건물·해수면에 먼저 반영합니다(광역 60km/평탄화 대기 중 공백 방지).
+      // 단, 기존 광역 마스크가 새 위치를 덮지 않으면(다른 지역 이동) null 을 넘겨 범위 밖 수직 뒤틀림을 막습니다.
       demPatchRef.current = patch;
-      const prevMask = demMaskPatchRef.current;
-      demService.publish(patch, prevMask);
+      const validPrevMask =
+        demMaskPatchRef.current && blockCovers(demMaskPatchRef.current, lat, lng, 0, 0)
+          ? demMaskPatchRef.current
+          : null;
+      demService.publish(patch, validPrevMask);
       if (terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
       if (seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       demSerialRef.current += 1;

@@ -32,7 +32,7 @@ varying vec3  vViewDir;
 
 /** ⚠ TerrainField 의 groundAtEye 와 **같은 식**이어야 합니다. */
 float groundAtEye() {
-  return uDemValid > 0.5 ? dem_elevationAt(vec2(0.0)) : uObsElevM;
+  return (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? dem_elevationAt(vec2(0.0)) : uObsElevM;
 }
 
 void main() {
