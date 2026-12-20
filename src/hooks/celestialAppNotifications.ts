@@ -289,6 +289,19 @@ export const scheduleSunriseNotification = async (
 type Events = ReturnType<typeof getCelestialEvents>;
 type Loc = ReturnType<typeof useCelestialStore.getState>['location'];
 
+/** 홈 화면 위젯은 앱에서 탐색 중인 장소가 아니라 실제 GPS 현재 위치(homeCoords)만 추적합니다. */
+function useHomeWidgetSync(isCacheHydrated: boolean, fallbackLocation: Loc) {
+  const homeCoords = useCelestialStore((s) => s.homeCoords);
+  useEffect(() => {
+    if (!isCacheHydrated) return;
+    if (homeCoords) {
+      void syncSkyWidgetForLocation(homeCoords.latitude, homeCoords.longitude);
+    } else if (fallbackLocation) {
+      void syncSkyWidgetForLocation(fallbackLocation.coords.latitude, fallbackLocation.coords.longitude, { onlyIfEmpty: true });
+    }
+  }, [isCacheHydrated, homeCoords?.latitude, homeCoords?.longitude, fallbackLocation?.coords.latitude, fallbackLocation?.coords.longitude]);
+}
+
 /** 오늘의 스마트 노을 · 내일의 일출 알림과 하늘 이벤트 알림 — 예전 useCelestialApp 안의 효과 셋을 그대로 옮김. */
 export function useSkyNotifications(p: {
   isCacheHydrated: boolean;
@@ -299,6 +312,7 @@ export function useSkyNotifications(p: {
   timezoneOffsetHours: number;
 }) {
   const { isCacheHydrated, location, notifPrefs, language, timezoneOffsetHours } = p;
+  useHomeWidgetSync(isCacheHydrated, location);
   const lastSunsetDateRef = useRef<string | null>(null);
   const lastSunriseDateRef = useRef<string | null>(null);
   const goodOnlyRef = useRef<boolean | null>(null);
@@ -321,8 +335,6 @@ export function useSkyNotifications(p: {
       lastSunsetDateRef.current = null;
       lastSunriseDateRef.current = null;
     }
-    // 앱 실행 시 현재 위치의 5방향 하늘판 위젯 동기화 (내부 10분 중복 방지)
-    void syncSkyWidgetForLocation(lat, lon);
 
     // 알림 설정에서 끈 예보는 예약을 지우고 다음에 켤 때 다시 예약되게 합니다.
     if (!notifPrefs.sunsetForecast) { lastSunsetDateRef.current = null; cancelScheduledByPrefix('sunset-alert'); }

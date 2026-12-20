@@ -151,10 +151,16 @@ export async function updateSunsetWidgetData(data: WidgetData): Promise<void> {
 /**
  * 앱에서 위치가 확인되었을 때 5방향 하늘판 위젯을 동기화합니다.
  * 같은 위치에서 10분 이내에 이미 갱신했으면 네트워크 요청을 생략합니다.
+ * `onlyIfEmpty: true`면 아직 저장된 위젯 위치가 없을 때만 초기화합니다(탐색 위치가 GPS 현재 위치를 덮어쓰지 않도록).
  */
-export async function syncSkyWidgetForLocation(lat: number, lon: number): Promise<void> {
+export async function syncSkyWidgetForLocation(
+  lat: number,
+  lon: number,
+  opts?: { onlyIfEmpty?: boolean },
+): Promise<void> {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
   const prev = await getPersistedWidgetData();
+  if (opts?.onlyIfEmpty && prev != null) return;
   const sameSpot =
     prev != null &&
     Math.abs(prev.lat - lat) < 0.03 &&
