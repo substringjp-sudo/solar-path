@@ -1013,7 +1013,7 @@ export async function fetchNearbyBuildings(
   }
 
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 24_000);
+  const timer = setTimeout(() => ctl.abort(), IS_WEB ? 30_000 : 24_000);
   const onAbort = () => ctl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -1021,7 +1021,7 @@ export async function fetchNearbyBuildings(
     let elements: OsmBuildingElement[];
     let partialMvt = false;
     const mvtCtl = new AbortController();
-    const mvtTimer = setTimeout(() => mvtCtl.abort(), 12_000);
+    const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 20_000 : 12_000);
     const onOuterAbort = () => mvtCtl.abort();
     ctl.signal.addEventListener('abort', onOuterAbort, { once: true });
     try {
@@ -1031,12 +1031,14 @@ export async function fetchNearbyBuildings(
     } catch (mvtErr) {
       if (ctl.signal.aborted) throw mvtErr;
       opts.onProgress?.({ done: 0, total: 0 });   // 예비 경로는 한 번에 받으므로 전체를 모릅니다
-      elements = await fetchBuildingsFromOverpass(lat, lon, radiusM, ctl.signal);
+      elements = await fetchBuildingsFromOverpass(lat, lon, Math.min(radiusM, 1000), ctl.signal);
     } finally {
       clearTimeout(mvtTimer);
       ctl.signal.removeEventListener('abort', onOuterAbort);
     }
-    const data = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);
+    const data =
+      (await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM)) ??
+      buildMergedBuildingGeometry(elements, lat, lon, radiusM);
     if (!partialMvt) {
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0) void writeBuildingMeshDiskCache(key, data);

@@ -4,6 +4,7 @@
  * skyScene3DContext.tsx 의 onContextCreate 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 앞 단계의 이름은 인자 `k` 로 받고
  * 뒤 단계가 쓸 이름은 돌려줍니다(렌더 루프 변수 let 은 `gst` 상자 속성). GL 그림 시험: tools/audit/golden-sky-gl.js.
  */
+import { Platform } from 'react-native';
 import { perfMark } from '../../utils/perf/appPerf';
 import * as THREE from 'three';
 import { markCameraEvent, recordCameraFrame } from '../../utils/perf/cameraPerfTrace';
@@ -164,9 +165,9 @@ export function glStage5(k: GK5) {
           // 분할 사전 컴파일: 시작 로딩 화면 중에는 프레임당 4개씩 빠르게 끝내고,
           // 화면 노출 뒤에는 드래그 중·직후(400ms)를 피해 프레임당 1개씩만 링크합니다.
           const startupFast = isStartupPrewarmBoost();
-          if (liveStaggerOk && (startupFast || (!isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= 400))) {
+          if (liveStaggerOk && (startupFast || (!isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= (Platform.OS === 'web' ? 120 : 400)))) {
             const threeR = renderer as unknown as THREE.WebGLRenderer;
-            const maxPerFrame = startupFast ? 4 : 1;
+            const maxPerFrame = Platform.OS === 'web' ? (startupFast ? 8 : 6) : (startupFast ? 4 : 1);
             let didPrecompile = false;
             const cStep = composerNow.prewarmShadersStep?.(threeR, maxPerFrame);
             if (cStep && cStep.compiled > 0) didPrecompile = true;

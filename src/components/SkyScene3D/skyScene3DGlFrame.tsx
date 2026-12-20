@@ -254,7 +254,7 @@ export function glStage1(k: GK1) {
       }
       if (buildingFieldRef.current) {
         const bc = bldCenterRef.current;
-        const bldFresh = buildingLoadedKeyRef.current !== null;
+        const bldFresh = buildingLoadedKeyRef.current !== null || buildingFieldRef.current.hasGeometry();
         const bOff = curEye ? localOffsetM({ latitude: bc.lat, longitude: bc.lng }, curEye.latitude, curEye.longitude) : { eastM: 0, northM: 0 };
         buildingFieldRef.current.material.uniforms.uEyeHeightM.value = altitudeM;
         buildingFieldRef.current.setEyeOffset(bOff.eastM, -bOff.northM); buildingFieldRef.current.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);

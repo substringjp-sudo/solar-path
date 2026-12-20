@@ -218,32 +218,25 @@ export function useSky3D4(c: C4) {
       if (nearBuildingDataRef.current) prefetchTallLandmarks(bldCenterRef.current.lat, bldCenterRef.current.lng);
       if (patch && terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
       if (patch && seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
-      demLoadedKeyRef.current = key;
+      const incompleteDem = patch.coverage < 1 || (wantMask && (!maskPatch || maskPatch.coverage < 1));
+      if (!incompleteDem || demRetryCountRef.current >= 3) {
+        demLoadedKeyRef.current = key;
+        demRetryCountRef.current = 0;
+      } else {
+        const n = demRetryCountRef.current + 1;
+        demRetryCountRef.current = n;
+        if (demRetryTimerRef.current) clearTimeout(demRetryTimerRef.current);
+        demRetryTimerRef.current = setTimeout(() => { demRetryTimerRef.current = null; demLoadingKeyRef.current = null; setDemRetryTick(t => t + 1); }, Math.min(15000, 1500 * 2 ** n));
+      }
       setVolumetricStatus({ terrainReady: true });
-      applyEye();   // 받는 사이 눈이 더 갔을 수 있어, 새 블록에서 눈의 현재 자리로 맞춥니다
+      applyEye();
       sceneDirtyRef.current = true;
       requestRender(10);
-      demRetryCountRef.current = 0;
     } catch (e) {
       if (demCtl.signal.aborted) return;
       setVolumetricStatus({ terrainReady: true });
       if (__DEV__) console.warn('[DEM] 높이장을 못 받았습니다 — 기존 화면으로 물러납니다.', e);
-      demRecenterAfterRef.current = Date.now() + 2000;   // 눈 이동 중 새 블록 요청이 실패하면 2초 쉽니다
-      // ── 다시 걸어 봅니다 ────────────────────────────────────────────────
-      //
-      // 이 이펙트는 location 에만 걸려 있고 **성공했을 때만**
-      // demLoadedKeyRef 를 찍습니다. 재시도가 없으면 한 번 실패한 뒤로는
-      // 위치가 110m(소수점 3자리) 넘게 바뀌기 전까지 다시 안 받습니다 —
-      // 지하철에서 앱을 켜면 지상에 나와 네트워크가 돌아와도 옛 원반만
-      // 보입니다.
-      //
-      // 그동안 화면이 비지는 않습니다. 원반이 지면의 70% 를 이어받습니다
-      // (verify-disc-need.js). 다만 그건 대비책이지 보여 주려던 것이
-      // 아닙니다.
-      //
-      // 2·4·8·16·32초, 그다음은 60초로 묶습니다. 그래도 안 되면 네트워크나
-      // 서버 쪽 문제이므로 계속 두드리지 않고 60초 간격으로만 지켜봅니다 —
-      // 앱이 할 수 있는 일은 여기까지입니다.
+      demRecenterAfterRef.current = Date.now() + 2000;
       if (!isCancelled() || demWantKeyRef.current === key) {
         const n = demRetryCountRef.current + 1;
         demRetryCountRef.current = n;
@@ -251,7 +244,6 @@ export function useSky3D4(c: C4) {
         if (demRetryTimerRef.current) clearTimeout(demRetryTimerRef.current);
         demRetryTimerRef.current = setTimeout(() => {
           demRetryTimerRef.current = null;
-          // 키를 지우면 위 가드가 풀려 이펙트가 다시 요청합니다.
           demLoadingKeyRef.current = null;
           setDemRetryTick(t => t + 1);
         }, waitMs);

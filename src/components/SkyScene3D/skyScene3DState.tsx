@@ -6,7 +6,7 @@
  */
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
 import { useRef, useCallback, useEffect, useState } from 'react';
-import { useWindowDimensions, Animated, PixelRatio } from 'react-native';
+import { useWindowDimensions, Animated, PixelRatio, Platform } from 'react-native';
 import { ExpoWebGLRenderingContext } from 'expo-gl';
 import * as THREE from 'three';
 import { type PickedTarget } from '../../utils/terrain/demPick';
@@ -428,18 +428,18 @@ export function useSky3D0(c: C0) {
   const pixelRatioRef = useRef(1);
   const sceneWidthRef = useRef(SCENE_WIDTH);
   const layoutSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
-  const glScaleRef = useRef<number>(PixelRatio.get() || 1);
+  const glScaleRef = useRef<number>(Platform.OS === 'web' ? Math.min(1.5, PixelRatio.get() || 1) : (PixelRatio.get() || 1));
   const syncGlDrawingBufferSize = (gl: ExpoWebGLRenderingContext | null) => {
     if (!gl) return;
-    const lw = layoutSizeRef.current.w;
-    const lh = layoutSizeRef.current.h;
+    const lw = layoutSizeRef.current.w, lh = layoutSizeRef.current.h;
     if (lw <= 0 || lh <= 0) return;
-    const scale = glScaleRef.current > 0 ? glScaleRef.current : (PixelRatio.get() || 1);
-    const nextW = Math.max(1, Math.round(lw * scale));
-    const nextH = Math.max(1, Math.round(lh * scale));
-    if (gl.drawingBufferWidth !== nextW || gl.drawingBufferHeight !== nextH) {
-      (gl as any).drawingBufferWidth = nextW;
-      (gl as any).drawingBufferHeight = nextH;
+    const scale = Platform.OS === 'web' ? Math.min(1.5, glScaleRef.current > 0 ? glScaleRef.current : (PixelRatio.get() || 1)) : (glScaleRef.current > 0 ? glScaleRef.current : (PixelRatio.get() || 1));
+    const nextW = Math.max(1, Math.round(lw * scale)), nextH = Math.max(1, Math.round(lh * scale));
+    if (Platform.OS === 'web') {
+      const c = (gl as unknown as { canvas?: { width: number; height: number } }).canvas;
+      if (c && (c.width !== nextW || c.height !== nextH)) { c.width = nextW; c.height = nextH; }
+    } else if (gl.drawingBufferWidth !== nextW || gl.drawingBufferHeight !== nextH) {
+      (gl as any).drawingBufferWidth = nextW; (gl as any).drawingBufferHeight = nextH;
     }
   };
 

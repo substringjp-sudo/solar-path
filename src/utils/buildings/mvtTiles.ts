@@ -343,22 +343,17 @@ async function getTileUrlTemplate(): Promise<string> {
         if (diskTpl && diskTpl.includes('{z}')) return diskTpl;
       }
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 4500);
+      const timer = setTimeout(() => ctl.abort(), 8000);
       try {
         const res = await fetch(PLANET_TILEJSON_URL, { signal: ctl.signal });
-        if (!res.ok) return FALLBACK_TILE_TEMPLATE;
+        if (!res.ok) { cachedTemplatePromise = null; return FALLBACK_TILE_TEMPLATE; }
         const json = await res.json();
         const t = Array.isArray(json?.tiles) ? json.tiles[0] : null;
-        if (typeof t === 'string' && t.includes('{z}')) {
-          writeJsonDiskCache('tilejson_planet_v1', t, 24 * 3600_000);
-          return t;
-        }
-        return FALLBACK_TILE_TEMPLATE;
+        if (typeof t === 'string' && t.includes('{z}')) { writeJsonDiskCache('tilejson_planet_v1', t, 24 * 3600_000); return t; }
+        cachedTemplatePromise = null; return FALLBACK_TILE_TEMPLATE;
       } catch {
-        return FALLBACK_TILE_TEMPLATE;
-      } finally {
-        clearTimeout(timer);
-      }
+        cachedTemplatePromise = null; return FALLBACK_TILE_TEMPLATE;
+      } finally { clearTimeout(timer); }
     })();
   }
   return cachedTemplatePromise;
@@ -480,12 +475,12 @@ export async function fetchMvtTileRaw(
       if ((msg.includes('HTTP 404') || msg.includes('HTTP 410')) && !ctl.signal.aborted) {
         invalidateTileUrlTemplate();
         const nextTpl = await getTileUrlTemplate();
-        if (nextTpl !== tpl) {
-          tpl = nextTpl;
-          rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal);
-        } else {
-          throw err;
-        }
+        if (nextTpl !== tpl) { tpl = nextTpl; rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal); }
+        else throw err;
+      } else if (!ctl.signal.aborted && !opts.signal?.aborted) {
+        await new Promise<void>((r) => setTimeout(r, 300));
+        if (ctl.signal.aborted) throw err;
+        rawBytes = await fetchBinaryBytes(buildUrl(tpl), ctl.signal);
       } else {
         throw err;
       }

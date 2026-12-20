@@ -76,13 +76,10 @@ export function glStage0(k: GK0) {
     lastCityLightValRef.current = -1;
     lastVolCityLightRef.current = -1;
     glRef.current = gl;
-    if (layoutSizeRef.current.w > 0 && gl.drawingBufferWidth > 0) {
-      glScaleRef.current = gl.drawingBufferWidth / layoutSizeRef.current.w;
-    } else if (layoutSizeRef.current.h > 0 && gl.drawingBufferHeight > 0) {
-      glScaleRef.current = gl.drawingBufferHeight / layoutSizeRef.current.h;
-    } else {
-      glScaleRef.current = PixelRatio.get() || 1;
-    }
+    if (layoutSizeRef.current.w > 0 && gl.drawingBufferWidth > 0) glScaleRef.current = gl.drawingBufferWidth / layoutSizeRef.current.w;
+    else if (layoutSizeRef.current.h > 0 && gl.drawingBufferHeight > 0) glScaleRef.current = gl.drawingBufferHeight / layoutSizeRef.current.h;
+    else glScaleRef.current = PixelRatio.get() || 1;
+    if (Platform.OS === 'web') glScaleRef.current = Math.min(1.5, glScaleRef.current);
     syncGlDrawingBufferSize(gl);
 
     const renderer = new Renderer({ gl });

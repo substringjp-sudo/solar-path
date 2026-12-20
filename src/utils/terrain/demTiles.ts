@@ -49,6 +49,7 @@
  */
 import * as THREE from 'three';
 import { getDemTileUri, demTileUrl, invalidateDemTileCache } from './demTileCache';
+import { createTerrariumDataTexture, isWebBrowserEnv, loadWebDemStitched } from './webDemLoader';
 export { demTileUrl };
 
 // 경위도 ↔ 타일 좌표와 타일의 지상 거리는 순수 기하라 `demGeometry.ts` 에 있습니다(Node 판정이 불러올 수 있게). 여기서는 같은 이름으로 다시 내보냅니다.
@@ -558,64 +559,29 @@ export async function loadDemPatch(
   if (deps.signal?.aborted) return null;
   const size = DEM_TILE_SIZE_PX * block;
 
-  // 네이티브 고속 경로: 로컬 file:// PNG 타일을 백그라운드에서 BitmapFactory 로 일괄 디코드·스티칭.
-  // WebGLRenderTarget 합성 + readRenderTargetPixels GPU 왕복 스톨을 완전히 제거합니다.
-  const canNativeStitch =
-    !deps.tileUrl &&
-    hasNativeStitchDemTiles() &&
-    resolvedUrls.some((u) => typeof u === 'string' && u.startsWith('file://')) &&
-    resolvedUrls.every((u) => u === null || u.startsWith('file://'));
-
-  if (canNativeStitch) {
-    const paths = resolvedUrls.map((u) => u ?? '');
-    const stitched = await nativeStitchDemTilesFromPathsAsync(block, zoom, paths);
+  const canNativeStitch = !deps.tileUrl && hasNativeStitchDemTiles() && resolvedUrls.some((u) => typeof u === 'string' && u.startsWith('file://')) && resolvedUrls.every((u) => u === null || u.startsWith('file://'));
+  const canWebStitch = !canNativeStitch && !deps.tileUrl && isWebBrowserEnv();
+  if (canNativeStitch || canWebStitch) {
+    const stitched = canNativeStitch
+      ? await nativeStitchDemTilesFromPathsAsync(block, zoom, resolvedUrls.map((u) => u ?? ''))
+      : await loadWebDemStitched(resolvedUrls, block, zoom, computeConnectedSeaMask, deps.signal);
     if (deps.signal?.aborted) return null;
     if (stitched && stitched.got > 0) {
-      perfEnd(tFetch, `nativeStitch got=${stitched.got}/${block * block}`);
-      const dataTex = new THREE.DataTexture(
-        stitched.rgba,
-        size,
-        size,
-        THREE.RGBAFormat,
-        THREE.UnsignedByteType,
-      );
-      dataTex.colorSpace = THREE.NoColorSpace;
-      dataTex.minFilter = THREE.NearestFilter;
-      dataTex.magFilter = THREE.NearestFilter;
-      dataTex.generateMipmaps = false;
-      dataTex.wrapS = THREE.ClampToEdgeWrapping;
-      dataTex.wrapT = THREE.ClampToEdgeWrapping;
-      dataTex.flipY = false;
-      dataTex.needsUpdate = true;
+      perfEnd(tFetch, `${canNativeStitch ? 'nativeStitch' : 'webCanvas'} got=${stitched.got}/${block * block}`);
+      const dataTex = createTerrariumDataTexture(stitched.rgba, size);
       const seaTexture = stitched.seaMask ? createSeaDataTexture(stitched.seaMask, size) : null;
       const patch: DemPatch = {
-        texture: dataTex,
-        originTileX: originX,
-        originTileY: originY,
-        zoom,
-        blockTiles: block,
-        tileSpanM,
-        observerU: t.x - originX,
-        observerV: t.y - originY,
-        coverage: stitched.got / (block * block),
-        seaTexture,
-        rawRgba: stitched.rgba,
-        dispose: () => {
-          if (cache.get(key) === patch) cache.delete(key);
-          seaTexture?.dispose();
-          patch.flattenedTexture?.dispose();
-          dataTex.dispose();
-        },
+        texture: dataTex, originTileX: originX, originTileY: originY, zoom, blockTiles: block, tileSpanM,
+        observerU: t.x - originX, observerV: t.y - originY, coverage: stitched.got / (block * block), seaTexture, rawRgba: stitched.rgba,
+        dispose: () => { if (cache.get(key) === patch) cache.delete(key); seaTexture?.dispose(); patch.flattenedTexture?.dispose(); dataTex.dispose(); },
       };
-      cache.set(key, patch);
-      while (cache.size > CACHE_MAX) {
-        const oldestKey = cache.keys().next().value as string;
-        const oldest = cache.get(oldestKey);
-        cache.delete(oldestKey);
-        oldest?.dispose();
+      if (patch.coverage >= 1) {
+        cache.set(key, patch);
+        while (cache.size > CACHE_MAX) { const k0 = cache.keys().next().value as string; const o = cache.get(k0); cache.delete(k0); o?.dispose(); }
       }
       return patch;
     }
+    if (canWebStitch) { perfEnd(tFetch, 'webCanvas got=0'); return null; }
   }
 
   const tiles = await Promise.all(
@@ -729,12 +695,9 @@ export async function loadDemPatch(
       target.dispose();
     },
   };
-  cache.set(key, patch);
-  while (cache.size > CACHE_MAX) {
-    const oldestKey = cache.keys().next().value as string;
-    const oldest = cache.get(oldestKey);
-    cache.delete(oldestKey);
-    oldest?.dispose();
+  if (patch.coverage >= 1) {
+    cache.set(key, patch);
+    while (cache.size > CACHE_MAX) { const k0 = cache.keys().next().value as string; const o = cache.get(k0); cache.delete(k0); o?.dispose(); }
   }
   return patch;
 }
