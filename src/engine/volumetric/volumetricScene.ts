@@ -323,16 +323,14 @@ export async function createVolumetricScene(
           tCloud *= (1 - cov) + cov * tLayer;
         }
       }
-      // 2) 원거리 구름 차폐(farAirShade)와 경계층 안개/연무 소광의 경사 경로 투과율
       const tFar = Math.max(0, Math.min(1, 1 - vst.farAirShadeV));
+      const cloudDirect = Math.max(0, Math.min(1, tCloud * tFar));
       const hazeOnV = Number(au.get('hazeOn')?.value ?? 0) > 0.5;
       const hazePV = au.get('hazeP')?.value as Vector4 | undefined;
       const aod = hazeOnV && hazePV ? Math.max(0, hazePV.x) : 0;
-      const tHaze = Math.exp(-Math.min(20, aod / sinAlt));
-      return {
-        direct: Math.max(0, Math.min(1, tCloud * tFar * tHaze)),
-        diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)),
-      };
+      const aodEff = aod * (1 - 0.52 * Math.max(0, Math.min(1, hazePV?.w ?? 0.95)) * Math.pow(Math.max(0, Math.min(0.95, hazePV?.z ?? 0.7)), 2));
+      const tHaze = Math.exp(-Math.min(20, aodEff / sinAlt));
+      return { direct: Math.max(0, Math.min(1, cloudDirect * tHaze)), cloudDirect, diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)) };
     },
     setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setHazeDiag: m => { const fx = aerial as unknown as { uniforms: Map<string, Uniform>; defines: Map<string, string>; setChanged(): void }; const v = Math.max(0, Math.min(8, Math.round(m))); const u = fx.uniforms.get('hazeDiag'); if (u) u.value = v; if ((v > 0) !== fx.defines.has('HAZE_DIAG')) { if (v > 0) fx.defines.set('HAZE_DIAG', '1'); else fx.defines.delete('HAZE_DIAG'); fx.setChanged(); } }, // 진단 끔이면 셰이더에서 통째로 빠짐(끔에도 곱셈·분기가 남아 2.5~3 ms 들던 것, 2026-12-19) setGroundBounceScale: s => { clouds.groundBounceScale = Math.max(0.2, Math.min(6, s)); }, setSolarSlope: (k, alt, az) => gpuCloudGrowthSim.setSolarSlope(k, alt, az), setTerrainWave: on => terrainWave.setEnabled(on),
     render: dt => {

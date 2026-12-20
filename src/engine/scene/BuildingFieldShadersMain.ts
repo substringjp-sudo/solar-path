@@ -409,9 +409,9 @@ void main() {
     fill = mix(fill, bldSpatial, nightW);
   }
   vec3 grayShift = vec3(0.92 + 0.16 * bTone) * vec3(1.0 + (bWarm - 0.5) * 0.05, 1.0, 1.0 - (bWarm - 0.5) * 0.05);
-  vec3 litAlb = facadeAlb * 0.65 * grayShift;
+  vec3 litAlb = facadeAlb * 0.78 * grayShift;
   if (abs(n.y) > 0.5) {
-    litAlb *= 0.84;
+    litAlb *= 0.90;
   }
   float litDirect = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
   gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);

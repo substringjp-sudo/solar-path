@@ -154,11 +154,11 @@ export function syncDemAndSeaUniformsImpl(
   const sky = cachedSkyMeanRGBRef.current;
   const horizon = cachedHorizonRGBRef.current;
   const beam = beamAtAltitude(sunAltRef.current, 0, atmosphere);
-  // 실제 볼륨 하늘(구름 광학두께 τ · 원거리 가림 · 안개 소광)의 연속 투과율을 지형·건물·바다 직달광에 그대로 연결
+  // 실제 볼륨 하늘의 구름 투과율(cloudDirect)은 흐림·그림자 가시성(uOvercast)에, 연무 포함 직달 투과율(direct)은 지면 직달광에 연결
   const volSun = volRef.current?.surfaceSunTransmittance?.();
   const sunT = volSun ? Math.min(1 - overcast, volSun.direct) : (1 - overcast);
   const diffT = volSun ? volSun.diffuse : 1;
-  const effectiveOvercast = Math.max(overcast, 1 - sunT);
+  const effectiveOvercast = Math.max(overcast, 1 - (volSun ? Math.min(1 - overcast, volSun.cloudDirect ?? volSun.direct) : (1 - overcast)));
   const sinAlt = Math.max(0, Math.sin((sunAltRef.current * Math.PI) / 180));
   const direct = (sinAlt * sunT) / Math.PI;
   const surfaceIrr = {

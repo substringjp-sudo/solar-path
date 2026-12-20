@@ -708,8 +708,8 @@ export interface VolumetricScene {
   renderGroundCloudShadow?(p: { tau: [number, number, number]; layerKm: [number, number, number]; sunAzDeg: number; sunAltDeg: number; halfM: number }): Texture | null;
   /** 하늘·구름이 읽는 Bruneton 대기 LUT(지형 공기원근이 같은 표를 읽도록). 아직 안 만들어졌으면 null. */
   atmosphereLuts?(): { transmittance: Texture; irradiance: Texture; scattering: Texture; singleMie: Texture; earthRadiusM: number; atmosTopM: number } | null;
-  /** 실제 볼륨 구름(광학두께 τ · 원거리 가림)과 안개(시정 소광)를 통과해 지표·건물에 닿는 연속 직달/확산 투과율(0~1). */
-  surfaceSunTransmittance?(): { direct: number; diffuse: number };
+  /** 실제 볼륨 구름(광학두께 τ · 원거리 가림)과 안개(시정 소광)를 통과해 지표·건물에 닿는 연속 직달/구름/확산 투과율(0~1). */
+  surfaceSunTransmittance?(): { direct: number; cloudDirect?: number; diffuse: number };
   /** 장노출 시 지형·건물 도시광 과노출 억제 배율(pow(gain, 0.65)/gain). */
   setCityTerrainExpScale?(s: number): void;
   /** 장노출 다중 스텝 누적 중 16프레임 TAA 잔상 고정(temporalUpscale)을 잠시 끄고 매 스텝 구름 이동을 즉시 반영합니다. */

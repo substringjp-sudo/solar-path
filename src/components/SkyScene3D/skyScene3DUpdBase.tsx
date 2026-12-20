@@ -22,8 +22,9 @@ export function updStage0(k: UK0) {
     const targetDate = evalDate || new Date(renderedTimeMsRef.current);
     const predOvercast = predictionRef.current?.factors?.overheadOvercast ?? 0;
     const volSun = volRef.current?.surfaceSunTransmittance?.();
+    const cloudT = volSun ? Math.min(1 - predOvercast, volSun.cloudDirect ?? volSun.direct) : (1 - predOvercast);
     const sunT = volSun ? Math.min(1 - predOvercast, volSun.direct) : (1 - predOvercast);
-    const overcast = Math.max(predOvercast, 1 - sunT);
+    const overcast = Math.max(predOvercast, 1 - cloudT);
     const currentLayers = layersRef.current;
     const lat = locationRef.current?.coords?.latitude ?? 37.5;
     const lng = locationRef.current?.coords?.longitude ?? 127.0;

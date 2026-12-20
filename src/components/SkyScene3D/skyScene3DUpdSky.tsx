@@ -30,9 +30,10 @@ export function updStage2(k: UK2) {
       const sunVisBase = sunVisibility(sunPlaceAlt, (simRef.current?.terrain?.observerElevation ?? 0) + eyeOffsetM, sunOptics);
       // 원반 밝기는 하늘과 같은 노출 단위로: 지금 화면 노출(EV · ISO · 셔터 · 측광)이 표 노출의 몇 배인지를 반영.
       const sunVis = { ...sunVisBase, displayPeak: displayPeakAt(sunVisBase, volRef.current?.exposureRel?.() ?? 1) };
+      const volSunOcc = volRef.current?.surfaceSunTransmittance?.();
       const cloudOcc = currentLayers.clouds
         ? (volDrewRef.current
-            ? (volRef.current?.surfaceSunTransmittance?.()?.direct ?? 1)
+            ? (volSunOcc?.cloudDirect ?? volSunOcc?.direct ?? 1)
             : (lastCloudOpticsRef.current ? lastCloudOpticsRef.current.sunTransmittance : 1))
         : 1;
       updateSun(sunRef.current, sunAltRef.current, sunAzRef.current, atmosphere, cloudOcc, sunPlaceAlt, sunScale.scale, sunVis, {

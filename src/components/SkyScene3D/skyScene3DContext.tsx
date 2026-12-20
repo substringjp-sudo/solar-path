@@ -101,8 +101,9 @@ export function useSky3D3(c: C3) {
   const rebuildCloudsForDate = useCallback((targetDate: Date, sampled?: SampledSky | null) => {
     if (volDrewRef.current) {
       if (sunRef.current) {
+        const volSunOcc = volRef.current?.surfaceSunTransmittance?.();
         sunRef.current.material.uniforms.uOcclusion.value = layersRef.current.clouds
-          ? (volRef.current?.surfaceSunTransmittance?.()?.direct ?? 1)
+          ? (volSunOcc?.cloudDirect ?? volSunOcc?.direct ?? 1)
           : 1;
       }
       return;
