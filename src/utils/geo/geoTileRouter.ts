@@ -49,6 +49,8 @@ export function setGeoManifestUrl(url: string | null): void {
   manifestFailedAt = 0;
 }
 
+const DEFAULT_GEO_MANIFEST_URL = 'https://geo.pplaner.com/geo/manifest.json';
+
 function getConfiguredManifestUrl(): string | null {
   if (runtimeManifestUrlOverride !== undefined) {
     return runtimeManifestUrlOverride && runtimeManifestUrlOverride.trim() ? runtimeManifestUrlOverride.trim() : null;
@@ -57,10 +59,7 @@ function getConfiguredManifestUrl(): string | null {
   if (typeof envUrl === 'string' && envUrl.trim().length > 0) {
     return envUrl.trim();
   }
-  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-    return '/geo/manifest.json';
-  }
-  return null;
+  return DEFAULT_GEO_MANIFEST_URL;
 }
 
 function resolveEntryUrl(entryUrl: string, manifestUrl: string): string {

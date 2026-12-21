@@ -15,7 +15,8 @@
       },
       "env": {
         "npm_config_legacy_peer_deps": "true",
-        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyB97hW7XeVYTFqNSk01XL0dl0pYN915B1g"
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyB97hW7XeVYTFqNSk01XL0dl0pYN915B1g",
+        "EXPO_PUBLIC_GEO_MANIFEST_URL": "https://geo.pplaner.com/geo/manifest.json"
       }
     },
     "preview-volumetric": {
@@ -31,7 +32,8 @@
       },
       "env": {
         "npm_config_legacy_peer_deps": "true",
-        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyB97hW7XeVYTFqNSk01XL0dl0pYN915B1g"
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyB97hW7XeVYTFqNSk01XL0dl0pYN915B1g",
+        "EXPO_PUBLIC_GEO_MANIFEST_URL": "https://geo.pplaner.com/geo/manifest.json"
       }
     },
     "production-apk": {
