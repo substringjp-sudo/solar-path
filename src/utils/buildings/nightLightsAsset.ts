@@ -19,6 +19,7 @@ import { setMvtDiskCacheAdapter } from '../cache/binaryCache';
 import { fromBase64, toBase64 } from '../base64';
 import { nativeDecodePngRgbaAsync } from '../../../modules/native-bake';
 import { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from '../../engine/volumetric/volumetricCache';
+import { readWebGpuBakeCache, writeWebGpuBakeCache } from '../cache/webGpuBakeCache';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 
 export { fromBase64 };
@@ -171,6 +172,11 @@ if (DISK_CACHE_ROOT) {
     write: (name: string, bytes: Uint8Array) => {
       enqueueChunkedBinaryWrite(dir + name, bytes, ensureNoiseDir);
     },
+  });
+} else if (Platform.OS === 'web') {
+  setNoiseDiskCacheAdapter({
+    read: readWebGpuBakeCache,
+    write: writeWebGpuBakeCache,
   });
 }
 
