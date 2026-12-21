@@ -6,7 +6,7 @@
  */
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Aperture, Bookmark, Calendar, ChevronLeft, ChevronRight, Play, SlidersHorizontal, Sun, Sunset } from '../ui/icons';
+import { Aperture, Calendar, ChevronLeft, ChevronRight, Play, SlidersHorizontal, Sun, Sunset, Timer } from '../ui/icons';
 import { formatTempHumidity, weatherKind, type WeatherKind, type WeatherObs } from '../../utils/weather/weatherSummary';
 import { L3 } from '../../utils/ui/i18n';
 import { mono as monoFont } from '../../theme/tokens';
@@ -26,6 +26,8 @@ export interface DesktopBottomBarProps {
   eyeH: number;
   exposureEv: number;
   inspectorOpen: boolean;
+  shootOpen: boolean;
+  shootSummary: string;
   opticsOpen: boolean;
   opticsSummary: string;
   weatherObs: WeatherObs | null;
@@ -35,7 +37,7 @@ export interface DesktopBottomBarProps {
   onNow: () => void;
   onTogglePlay: () => void;
   onOpenCalendar?: () => void;
-  onOpenScenes: () => void;
+  onOpenShoot: () => void;
   onOpenOptics: () => void;
   onToggleInspector: () => void;
   onChangeZoom: (next: number) => void;
@@ -127,9 +129,9 @@ const wheelEv = (cur: number, steps: number) => Math.max(-3, Math.min(3, Math.ro
 
 export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
   language, tz, timeMs, live, playing, sunriseMs, sunsetMs,
-  teleX, eyeH, exposureEv, inspectorOpen, opticsOpen, opticsSummary, weatherObs,
+  teleX, eyeH, exposureEv, inspectorOpen, shootOpen, shootSummary, opticsOpen, opticsSummary, weatherObs,
   onSlideStart, onPickTime, onSlideEnd, onNow, onTogglePlay,
-  onOpenCalendar, onOpenScenes, onOpenOptics, onToggleInspector,
+  onOpenCalendar, onOpenShoot, onOpenOptics, onToggleInspector,
   onChangeZoom, onChangeEyeH, onChangeExposure,
 }) => {
   const trackRef = useRef<any>(null);
@@ -234,9 +236,12 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
               </TouchableOpacity>
             ) : null}
 
-            <TouchableOpacity style={styles.actionPill} activeOpacity={0.75} onPress={onOpenScenes}>
-              <Bookmark size={13} color="#E2E8F0" />
-              <Text style={styles.actionText}>{L3(language, '장면', 'Scenes', 'シーン')}</Text>
+            <TouchableOpacity style={[styles.actionPill, (shootOpen || shootSummary.length > 0) && styles.opticsPillActive]} activeOpacity={0.75} onPress={onOpenShoot}>
+              <Timer size={13} color={shootOpen || shootSummary.length > 0 ? '#7DD3FC' : '#E2E8F0'} />
+              <Text style={[styles.actionText, (shootOpen || shootSummary.length > 0) && styles.opticsTextActive]} numberOfLines={1}>
+                {shootSummary.length > 0 ? shootSummary : L3(language, '촬영', 'Shoot', '撮影')}
+              </Text>
+              <Text style={styles.kbdHint}>C</Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={[styles.actionPill, (opticsOpen || opticsSummary.length > 0) && styles.opticsPillActive]} activeOpacity={0.75} onPress={onOpenOptics}>
@@ -247,12 +252,12 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
               <Text style={styles.kbdHint}>O</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={[styles.actionPill, inspectorOpen && !opticsOpen && styles.actionPillActive]} activeOpacity={0.75} onPress={onToggleInspector}>
-              <SlidersHorizontal size={13} color={inspectorOpen && !opticsOpen ? '#0F172A' : '#E2E8F0'} />
-              <Text style={[styles.actionText, inspectorOpen && !opticsOpen && styles.actionTextActive]}>
+            <TouchableOpacity style={[styles.actionPill, inspectorOpen && !opticsOpen && !shootOpen && styles.actionPillActive]} activeOpacity={0.75} onPress={onToggleInspector}>
+              <SlidersHorizontal size={13} color={inspectorOpen && !opticsOpen && !shootOpen ? '#0F172A' : '#E2E8F0'} />
+              <Text style={[styles.actionText, inspectorOpen && !opticsOpen && !shootOpen && styles.actionTextActive]}>
                 {L3(language, '인스펙터', 'Inspector', 'インスペクタ')}
               </Text>
-              <Text style={[styles.kbdHint, inspectorOpen && !opticsOpen && styles.kbdHintActive]}>I</Text>
+              <Text style={[styles.kbdHint, inspectorOpen && !opticsOpen && !shootOpen && styles.kbdHintActive]}>I</Text>
             </TouchableOpacity>
           </View>
         </View>

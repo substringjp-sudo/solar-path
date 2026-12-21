@@ -23,6 +23,7 @@ import { isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import { archWeight, checkTsunSamplerBudget, tsunUniformValues, validateTsunAtlas } from './cloudTsun';
 import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';
+import { initWebglCapabilities, pickRenderTargetType } from '../../utils/perf/webglCapabilities';
 import type { VolC1 } from './volumetricSceneSetup';
 import { illuminanceTable, setIlluminanceTable } from './volumetricSceneCore';
 
@@ -97,9 +98,13 @@ export async function runVolStage1(c: VolC1) {
   const baseWeatherRepeat = clouds.localWeatherRepeat.clone();
   ptimeReport();
   ckpt('셰이더 패치 끝');
-  const yieldGpuFrame = () => new Promise<void>(r => setTimeout(r, 16));
+  const isWebEnv = typeof window !== 'undefined' && typeof document !== 'undefined';
+  const yieldGpuFrame = () =>
+    isWebEnv && typeof requestAnimationFrame === 'function'
+      ? new Promise<void>(r => requestAnimationFrame(() => r()))
+      : new Promise<void>(r => setTimeout(r, 16));
   // CloudShape(144³) · CloudShapeDetail(32³) 는 기본 render() 가 한 프레임에 144번의 3D 노이즈 드로우콜을 몰아서 던져
-  // 첫 렌더 프레임에서 Adreno GPU 큐가 2~3초 멈추는(HWUI Davey!) 원인이 됩니다. 16층씩 프레임 단위로 잘라 미리 구워 둡니다.
+  // 첫 렌더 프레임에서 Adreno GPU 큐가 2~3초 멈추거나(HWUI Davey!) Windows D3D11 TDR을 유발합니다. 프레임 단위로 잘라 미리 구워 둡니다.
   const prebakeProcedural3DSliced = async (proc: unknown, layersPerSlice = 16) => {
     const p = proc as {
       size?: number;
@@ -116,16 +121,23 @@ export async function runVolStage1(c: VolC1) {
       return;
     }
     p.needsRender = false;
+    const gl = renderer.getContext?.();
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
     for (let layer = 0; layer < p.size; layer++) {
+      if (gl?.isContextLost?.()) {
+        renderer.setRenderTarget(prevTarget);
+        renderer.autoClear = prevAutoClear;
+        throw new Error('WebGL context lost during 3D cloud noise prebake');
+      }
       p.material.uniforms.layer.value = layer / p.size;
       renderer.setRenderTarget(p.renderTarget as never, layer);
       renderer.render(p.mesh as never, p.camera as never);
       if ((layer + 1) % layersPerSlice === 0 && layer + 1 < p.size) {
         renderer.setRenderTarget(prevTarget);
         renderer.autoClear = prevAutoClear;
+        gl?.flush?.();
         await yieldGpuFrame();
         renderer.autoClear = false;
       }
@@ -242,7 +254,8 @@ export async function runVolStage1(c: VolC1) {
       perfMark('장면생성:3D 노이즈 파일에서 복원');
     } else {
       const shape = new NativeCloudShape();
-      await prebakeProcedural3DSliced(shape, 16);
+      const glCaps = initWebglCapabilities(renderer.getContext?.() as WebGL2RenderingContext);
+      await prebakeProcedural3DSliced(shape, isWebEnv ? (glCaps.isSoftwareRenderer ? 4 : 8) : 16);
       await yieldGpuFrame();
       cachedNoise = { shape };
       cloudNoiseCache.set(renderer, cachedNoise);
@@ -381,7 +394,8 @@ export async function runVolStage1(c: VolC1) {
   if (!glCtx || glCtx.isContextLost?.() || !glCtx.getContextAttributes?.()) {
     throw new Error('WebGL context lost before EffectComposer');
   }
-  const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
+  const composerBufType = pickRenderTargetType(glCtx as WebGL2RenderingContext, opt.bufferType === 'float' ? 'float' : 'half', { needLinear: true });
+  const composer = new EffectComposer(renderer, { frameBufferType: composerBufType, multisampling: 0 });
   ckpt('합성기:EffectComposer 만든 뒤');
   composer.addPass(new RenderPass(scene, camera));
   ckpt('합성기:RenderPass 뒤');

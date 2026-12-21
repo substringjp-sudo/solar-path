@@ -15,15 +15,18 @@ import { L3, t } from '../../utils/ui/i18n';
 import { mono as monoFont } from '../../theme/tokens';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
 import { DesktopInspectorOpticsTab } from './DesktopInspectorOpticsTab';
+import { DesktopInspectorShootTab, type DesktopInspectorShootTabProps } from './DesktopInspectorShootTab';
 
 type Lang = 'ko' | 'en' | 'ja';
-export type DesktopInspectorTab = 'general' | 'optics';
+export type DesktopInspectorTab = 'general' | 'shoot' | 'optics';
 
 export interface DesktopInspectorDrawerProps {
   visible: boolean;
   activeTab: DesktopInspectorTab;
   onChangeTab: (tab: DesktopInspectorTab) => void;
+  shootActive: boolean;
   opticsActive: boolean;
+  shootProps: Omit<DesktopInspectorShootTabProps, 'language'>;
   language: Lang;
   teleX: number;
   eyeH: number;
@@ -202,9 +205,9 @@ const GeneralTabContent: React.FC<DesktopInspectorDrawerProps> = ({
         <Text style={styles.shortcutLine}>
           {L3(
             language,
-            '드래그 / WASD / 방향키: 시선 이동\n휠: 줌 · Shift+휠 / [ ]: 시간 이동\n, . : 날짜 이동 · Space: 재생 · N: 지금\nB: 데이터 · I: 인스펙터 · O: 광학 · M: 지도',
-            'Drag / WASD / Arrows: Look around\nWheel: Zoom · Shift+Wheel / [ ]: Time\n, . : Prev/Next day · Space: Play · N: Now\nB: Data · I: Inspector · O: Optics · M: Map',
-            'ドラッグ / WASD / 矢印: 視点移動\nホイール: ズーム · Shift+ホイール / [ ]: 時刻\n, . : 日付 · Space: 再生 · N: 現在\nB: データ · I: インスペクタ · O: 光学 · M: 地図',
+            '드래그 / WASD / 방향키: 시선 이동\n휠: 줌 · Shift+휠 / [ ]: 시간 이동\n, . : 날짜 이동 · Space: 재생 · N: 지금\nB: 데이터 · I: 시점 · C: 촬영 · O: 광학 · M: 지도',
+            'Drag / WASD / Arrows: Look around\nWheel: Zoom · Shift+Wheel / [ ]: Time\n, . : Prev/Next day · Space: Play · N: Now\nB: Data · I: View · C: Shoot · O: Optics · M: Map',
+            'ドラッグ / WASD / 矢印: 視点移動\nホイール: ズーム · Shift+ホイール / [ ]: 時刻\n, . : 日付 · Space: 再生 · N: 現在\nB: データ · I: 視点 · C: 撮影 · O: 光学 · M: 地図',
           )}
         </Text>
       </View>
@@ -213,7 +216,7 @@ const GeneralTabContent: React.FC<DesktopInspectorDrawerProps> = ({
 };
 
 export const DesktopInspectorDrawer: React.FC<DesktopInspectorDrawerProps> = (props) => {
-  const { visible, activeTab, onChangeTab, opticsActive, language, onClose } = props;
+  const { visible, activeTab, onChangeTab, shootActive, opticsActive, shootProps, language, onClose } = props;
   if (!visible) return null;
 
   return (
@@ -222,12 +225,18 @@ export const DesktopInspectorDrawer: React.FC<DesktopInspectorDrawerProps> = (pr
         <View style={styles.tabSwitch}>
           <TouchableOpacity style={[styles.tabBtn, activeTab === 'general' && styles.tabBtnActive]} activeOpacity={0.75} onPress={() => onChangeTab('general')}>
             <Text style={[styles.tabText, activeTab === 'general' && styles.tabTextActive]}>
-              {L3(language, '시점 · 레이어', 'View & Layers', '視点・レイヤー')}
+              {L3(language, '시점', 'View', '視点')}
             </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.tabBtn, activeTab === 'shoot' && styles.tabBtnActive]} activeOpacity={0.75} onPress={() => onChangeTab('shoot')}>
+            <Text style={[styles.tabText, activeTab === 'shoot' && styles.tabTextActive]}>
+              {L3(language, '촬영', 'Shoot', '撮影')}
+            </Text>
+            {shootActive ? <View style={styles.activeDot} /> : null}
           </TouchableOpacity>
           <TouchableOpacity style={[styles.tabBtn, activeTab === 'optics' && styles.tabBtnActive]} activeOpacity={0.75} onPress={() => onChangeTab('optics')}>
             <Text style={[styles.tabText, activeTab === 'optics' && styles.tabTextActive]}>
-              {L3(language, '광학 · 효과', 'Optics & FX', '光学・効果')}
+              {L3(language, '광학', 'Optics', '光学')}
             </Text>
             {opticsActive ? <View style={styles.activeDot} /> : null}
           </TouchableOpacity>
@@ -240,6 +249,8 @@ export const DesktopInspectorDrawer: React.FC<DesktopInspectorDrawerProps> = (pr
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {activeTab === 'general' ? (
           <GeneralTabContent {...props} />
+        ) : activeTab === 'shoot' ? (
+          <DesktopInspectorShootTab language={props.language} {...shootProps} />
         ) : (
           <DesktopInspectorOpticsTab
             language={props.language}
@@ -260,7 +271,7 @@ export const DesktopInspectorDrawer: React.FC<DesktopInspectorDrawerProps> = (pr
 
 const styles = StyleSheet.create({
   drawer: {
-    position: 'absolute', top: HEADER_HEIGHT + 8, right: 16, bottom: 112, width: 312,
+    position: 'absolute', top: HEADER_HEIGHT + 16, right: 16, bottom: 124, width: 312,
     backgroundColor: 'rgba(11, 18, 32, 0.88)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.24)', borderRadius: 14, overflow: 'hidden', zIndex: 36,
     ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(18px)', boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)' } as any) : null),
   },

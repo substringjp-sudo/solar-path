@@ -51,6 +51,7 @@ import {
   COMPUTE_TRANSMITTANCE_FRAG,
   PRECOMPUTE_VERT,
 } from './brunetonShaders';
+import { initWebglCapabilities } from '../../utils/perf/webglCapabilities';
 
 export interface NativeAtmosphereLutTextures {
   transmittanceTexture: Texture;
@@ -143,12 +144,8 @@ export class NativeAtmosphereLutGenerator {
   constructor(renderer: WebGLRenderer, options: NativeAtmosphereLutOptions = {}) {
     this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext;
-    const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
-    const hasFloatBlend = !isWeb || Boolean(gl.getExtension?.('EXT_float_blend'));
-    const hasFloat =
-      Boolean(gl.getExtension?.('EXT_color_buffer_float')) &&
-      Boolean(gl.getExtension?.('OES_texture_float_linear')) &&
-      hasFloatBlend;
+    const caps = initWebglCapabilities(gl);
+    const hasFloat = caps.canRenderFloat && caps.canFloatLinear && caps.canFloatBlend;
     this.type = options.type ?? (hasFloat ? FloatType : HalfFloatType);
     this.parameters = options.parameters ?? new AtmosphereParameters();
     this.spectralBatches = options.spectralBatches ?? null;
@@ -183,13 +180,40 @@ export class NativeAtmosphereLutGenerator {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private render3D(mat: RawShaderMaterial, target: WebGL3DRenderTarget): void {
-    this.mesh.material = mat;
+  private yieldGpuFrame(): Promise<void> {
+    if (typeof requestAnimationFrame === 'function') {
+      return new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    }
+    return new Promise<void>(resolve => setTimeout(resolve, 0));
+  }
+
+  private async render3D(
+    mat: RawShaderMaterial,
+    target: WebGL3DRenderTarget,
+    slicesPerFrame = 32,
+    prevTarget: WebGLRenderTarget | null = null,
+    prevAutoClear = true,
+  ): Promise<void> {
+    const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+    const gl = this.renderer.getContext?.();
     const layerUniform = mat.uniforms.layer as Uniform<number>;
+    const step = isWeb ? Math.max(1, slicesPerFrame) : SCAT_D;
     for (let z = 0; z < SCAT_D; z++) {
+      if (this.disposed || gl?.isContextLost?.()) {
+        throw new Error('WebGL context lost during atmosphere LUT generation');
+      }
+      this.mesh.material = mat;
       layerUniform.value = z;
       this.renderer.setRenderTarget(target, z);
       this.renderer.render(this.scene, this.camera);
+      if (isWeb && (z + 1) % step === 0 && z + 1 < SCAT_D) {
+        this.renderer.setRenderTarget(prevTarget);
+        this.renderer.autoClear = prevAutoClear;
+        gl?.flush?.();
+        await this.yieldGpuFrame();
+        this.renderer.autoClear = false;
+        this.renderer.toneMapping = 0;
+      }
     }
   }
 
@@ -323,9 +347,9 @@ export class NativeAtmosphereLutGenerator {
 
         // 3) Single scattering (delta_rayleigh & delta_mie)
         singleScatMat.uniforms.outputMode.value = 0;
-        this.render3D(singleScatMat, deltaRayleighRT);
+        await this.render3D(singleScatMat, deltaRayleighRT, 8, prevTarget, prevAutoClear);
         singleScatMat.uniforms.outputMode.value = 1;
-        this.render3D(singleScatMat, deltaMieRT);
+        await this.render3D(singleScatMat, deltaMieRT, 8, prevTarget, prevAutoClear);
 
         // Accumulate single scattering -> scatteringRT & singleMieScatteringRT
         accum3DMat.uniforms.luminance_from_radiance.value.copy(b.luminanceFromRadiance);
@@ -333,16 +357,16 @@ export class NativeAtmosphereLutGenerator {
         this.setAdditive(accum3DMat, isAdditiveBatch);
 
         accum3DMat.uniforms.srcTex.value = deltaRayleighRT.texture;
-        this.render3D(accum3DMat, this.scatteringRenderTarget);
+        await this.render3D(accum3DMat, this.scatteringRenderTarget, 16, prevTarget, prevAutoClear);
 
         accum3DMat.uniforms.srcTex.value = deltaMieRT.texture;
-        this.render3D(accum3DMat, this.singleMieScatteringRenderTarget);
+        await this.render3D(accum3DMat, this.singleMieScatteringRenderTarget, 16, prevTarget, prevAutoClear);
 
         // 4~6) Multiple scattering orders (2..N)
         for (let order = 2; order <= this.scatteringOrders; order++) {
-          // 4) Scattering density
+          // 4) Scattering density (가장 무거운 256방향 적분 패스 — 웹에서 4슬라이스씩 분할해 Windows 2초 TDR 방지)
           scatDensityMat.uniforms.scattering_order.value = order;
-          this.render3D(scatDensityMat, deltaScatDensityRT);
+          await this.render3D(scatDensityMat, deltaScatDensityRT, 4, prevTarget, prevAutoClear);
 
           // 5) Indirect irradiance (order - 1)
           indirectIrrMat.uniforms.scattering_order.value = order - 1;
@@ -358,7 +382,7 @@ export class NativeAtmosphereLutGenerator {
           this.render2D(accum2DMat, this.irradianceRenderTarget);
 
           // 6) Multiple scattering -> deltaRayleighRT (reused as deltaMultipleScatteringRT)
-          this.render3D(multiScatMat, deltaRayleighRT);
+          await this.render3D(multiScatMat, deltaRayleighRT, 8, prevTarget, prevAutoClear);
 
           // Accumulate -> scatteringRT (÷ RayleighPhase) & higherOrderScatteringRT
           this.setAdditive(accum3DMat, true);
@@ -366,18 +390,20 @@ export class NativeAtmosphereLutGenerator {
           accum3DMat.uniforms.luminance_from_radiance.value.copy(b.luminanceFromRadiance);
 
           accum3DMat.uniforms.divideByRayleighPhase.value = 1;
-          this.render3D(accum3DMat, this.scatteringRenderTarget);
+          await this.render3D(accum3DMat, this.scatteringRenderTarget, 16, prevTarget, prevAutoClear);
 
           accum3DMat.uniforms.divideByRayleighPhase.value = 0;
-          this.render3D(accum3DMat, this.higherOrderScatteringRenderTarget);
+          await this.render3D(accum3DMat, this.higherOrderScatteringRenderTarget, 16, prevTarget, prevAutoClear);
         }
 
-        // 묶음 사이에 한 프레임 양보해 메인 스레드 블로킹 완화
+        // 묶음 사이에 한 프레임 양보해 GPU 큐 플러시 및 TDR 방지
         if (bi < batches.length - 1) {
           r.setRenderTarget(prevTarget);
           r.autoClear = prevAutoClear;
-          await new Promise<void>(resolve => setTimeout(resolve, 0));
+          r.getContext?.()?.flush?.();
+          await this.yieldGpuFrame();
           r.autoClear = false;
+          r.toneMapping = 0;
         }
       }
 

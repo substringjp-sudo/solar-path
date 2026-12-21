@@ -459,6 +459,181 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
       onPanResponderTerminate: () => { dragSamples.current = []; endGesture(); },
     })
   ).current;
+
+  const canvasWrapperRef = useRef<any>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
+
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let zoomBurstActive = false;
+    const scheduleFinish = () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        zoomBurstActive = false;
+        if (live.current.selfDriving) finishView();
+      }, 160);
+    };
+
+    const applyGlobeZoom = (factor: number) => {
+      if (!live.current.isActive) return;
+      stopInertia();
+      dragSamples.current = [];
+      if (!zoomBurstActive) {
+        zoomBurstActive = true;
+        gestureStartScale.current = live.current.scale;
+      }
+      live.current.selfDriving = true;
+      live.current.scale = Math.max(
+        live.current.minRadius,
+        Math.min(live.current.maxRadius, live.current.scale * factor),
+      );
+      schedule();
+      scheduleFinish();
+    };
+
+    const applyGlobeRotate = (dLambda: number, dPhi: number) => {
+      if (!live.current.isActive) return;
+      stopInertia();
+      dragSamples.current = [];
+      if (!zoomBurstActive) {
+        gestureStartScale.current = live.current.scale;
+      }
+      live.current.selfDriving = true;
+      const [l0, p0] = live.current.rotate;
+      live.current.rotate = [l0 + dLambda, Math.max(-89, Math.min(89, p0 + dPhi))];
+      schedule();
+      scheduleFinish();
+    };
+
+    const getNode = () => canvasWrapperRef.current as HTMLElement | null;
+    const onPointerDown = (e: PointerEvent) => {
+      const el = getNode();
+      if (el && live.current.isActive && el.contains(e.target as Node) && el.style) {
+        el.style.cursor = 'grabbing';
+      }
+    };
+    const onPointerUp = () => {
+      const el = getNode();
+      if (el?.style) el.style.cursor = 'grab';
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!live.current.isActive) return;
+      const el = getNode();
+      if (el && !el.contains(e.target as Node)) return;
+      e.preventDefault();
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        const dir = e.deltaY > 0 ? -1 : 1;
+        window.dispatchEvent(new CustomEvent('forescape:time-scrub', { detail: { deltaMinutes: dir * 10 } }));
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        const pinchStep = Math.max(-2.5, Math.min(2.5, -e.deltaY / 35));
+        if (Math.abs(pinchStep) > 0.005) applyGlobeZoom(Math.pow(1.12, pinchStep));
+        return;
+      }
+      const step = -Math.sign(e.deltaY) * Math.min(2, Math.max(0.35, Math.abs(e.deltaY) / 120));
+      applyGlobeZoom(Math.pow(1.14, step));
+    };
+
+    let lastGestureScale = 1;
+    const onGestureStart = (e: Event) => {
+      if (!live.current.isActive) return;
+      e.preventDefault();
+      const s = (e as { scale?: number }).scale;
+      lastGestureScale = typeof s === 'number' && s > 0 ? s : 1;
+    };
+    const onGestureChange = (e: Event) => {
+      if (!live.current.isActive) return;
+      e.preventDefault();
+      const s = (e as { scale?: number }).scale;
+      if (typeof s !== 'number' || s <= 0) return;
+      const ratio = s / (lastGestureScale || 1);
+      lastGestureScale = s;
+      if (Math.abs(ratio - 1) > 0.002) applyGlobeZoom(ratio);
+    };
+    const onGestureEnd = (e: Event) => {
+      if (!live.current.isActive) return;
+      e.preventDefault();
+      lastGestureScale = 1;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!live.current.isActive) return;
+      const k = e.key;
+      const code = e.code;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (k === '=' || k === '+' || code === 'Equal' || code === 'NumpadAdd') {
+          e.preventDefault();
+          applyGlobeZoom(1.18);
+          return;
+        }
+        if (k === '-' || k === '_' || code === 'Minus' || code === 'NumpadSubtract') {
+          e.preventDefault();
+          applyGlobeZoom(1 / 1.18);
+          return;
+        }
+        if (k === '0' || code === 'Digit0' || code === 'Numpad0') {
+          e.preventDefault();
+          const targetR = Math.max(live.current.minRadius, Math.min(live.current.maxRadius, Math.min(W, H) * 0.36));
+          applyGlobeZoom(targetR / Math.max(1, live.current.scale));
+          return;
+        }
+        return;
+      }
+      if (e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const mult = e.shiftKey ? 2.5 : 1;
+      const stepDeg = Math.max(0.4, Math.min(14, (45 * 180) / (Math.PI * Math.max(40, live.current.scale)))) * mult;
+      const cosPhi = Math.max(0.2, Math.cos(live.current.rotate[1] * Math.PI / 180));
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+        e.preventDefault();
+        applyGlobeRotate(stepDeg / cosPhi, 0);
+      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+        e.preventDefault();
+        applyGlobeRotate(-stepDeg / cosPhi, 0);
+      } else if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+        e.preventDefault();
+        applyGlobeRotate(0, -stepDeg);
+      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        e.preventDefault();
+        applyGlobeRotate(0, stepDeg);
+      } else if (k === '=' || k === '+') {
+        e.preventDefault();
+        applyGlobeZoom(1.18);
+      } else if (k === '-' || k === '_') {
+        e.preventDefault();
+        applyGlobeZoom(1 / 1.18);
+      } else if (k === '0') {
+        e.preventDefault();
+        const targetR = Math.max(live.current.minRadius, Math.min(live.current.maxRadius, Math.min(W, H) * 0.36));
+        applyGlobeZoom(targetR / Math.max(1, live.current.scale));
+      }
+    };
+
+    const initEl = getNode();
+    if (initEl?.style) initEl.style.cursor = 'grab';
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    window.addEventListener('gesturestart', onGestureStart, { passive: false });
+    window.addEventListener('gesturechange', onGestureChange, { passive: false });
+    window.addEventListener('gestureend', onGestureEnd, { passive: false });
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('gesturestart', onGestureStart);
+      window.removeEventListener('gesturechange', onGestureChange);
+      window.removeEventListener('gestureend', onGestureEnd);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [W, H]);
   if (frame.current === null && !hiddenDirty.current && inertiaFrame.current === null) {
     live.current.rotate = rotate;
     live.current.scale = scale;
@@ -756,7 +931,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
 
   return (
     <View style={styles.container}>
-      <View style={[styles.canvasWrapper, { width: W, height: H }]} {...panResponder.panHandlers}>
+      <View ref={canvasWrapperRef} style={[styles.canvasWrapper, { width: W, height: H }]} {...panResponder.panHandlers}>
         {showGlGlobe && (
           <EarthGlobeGL
             width={W}

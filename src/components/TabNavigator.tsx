@@ -11,7 +11,7 @@ import { useCelestialStore } from '../store/useCelestialStore';
 import { SkyScreen } from './SkyScreen/SkyScreen';
 import { LearnScreen } from './LearnScreen/LearnScreen';
 import { TAB_ORDER, type AppTab } from './AppHeader';
-import { contentInsetTop } from '../utils/ui/headerLayout';
+import { contentInsetTop, HEADER_HEIGHT } from '../utils/ui/headerLayout';
 import type { LearnEntry } from '../utils/learn/learnSections';
 import { springTo } from '../theme/motion';
 import type { AppMode } from '../utils/ui/modeStrip';
@@ -79,8 +79,7 @@ const DesktopSplitLayout: React.FC<DesktopSplitLayoutProps> = ({
           {
             width: sidePanelWidth,
             backgroundColor: theme.bg,
-            borderRightColor: theme.border,
-            paddingTop: contentInsetTop('learn'),
+            borderColor: theme.border,
           },
         ]}
       >
@@ -98,7 +97,7 @@ const DesktopSplitLayout: React.FC<DesktopSplitLayoutProps> = ({
       style={[
         styles.sideToggleBtn,
         {
-          left: sideOpen ? sidePanelWidth : 0,
+          left: sideOpen ? sidePanelWidth + 16 : 0,
           backgroundColor: 'rgba(11, 18, 32, 0.86)',
           borderColor: theme.border,
         },
@@ -342,13 +341,14 @@ const styles = StyleSheet.create({
   },
   desktopSide: {
     position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    borderRightWidth: 1,
+    left: 16,
+    top: HEADER_HEIGHT + 16,
+    bottom: 124,
+    borderWidth: 1,
+    borderRadius: 14,
     overflow: 'hidden',
     zIndex: 45,
-    ...(Platform.OS === 'web' ? ({ boxShadow: '8px 0 28px rgba(0, 0, 0, 0.45)' } as any) : null),
+    ...(Platform.OS === 'web' ? ({ boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)' } as any) : null),
   },
   desktopStage: {
     flex: 1,
@@ -361,7 +361,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     top: '50%',
-    marginTop: -24,
+    marginTop: -54,
     width: 22,
     height: 48,
     borderTopWidth: 1,

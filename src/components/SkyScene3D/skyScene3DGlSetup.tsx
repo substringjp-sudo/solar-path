@@ -7,6 +7,7 @@
 import { perfMark } from '../../utils/perf/appPerf';
 import { instrumentGlCalls } from '../../utils/perf/glCallStats';
 import { createStaggeredShaderCompiler } from '../../utils/perf/staggeredShaderCompiler';
+import { initWebglCapabilities } from '../../utils/perf/webglCapabilities';
 import { PixelRatio, Platform } from 'react-native';
 import { Renderer } from 'expo-three';
 import * as THREE from 'three';
@@ -76,19 +77,24 @@ export function glStage0(k: GK0) {
     lastCityLightValRef.current = -1;
     lastVolCityLightRef.current = -1;
     glRef.current = gl;
+    const glCaps = initWebglCapabilities(gl as unknown as WebGL2RenderingContext);
     if (Platform.OS === 'web') {
       const canvas = (gl as unknown as { canvas?: HTMLCanvasElement & { __forescapeContextLostHooked?: boolean } }).canvas;
       if (canvas && !canvas.__forescapeContextLostHooked) {
         canvas.__forescapeContextLostHooked = true;
         canvas.addEventListener('webglcontextlost', (e: Event) => {
           e.preventDefault();
+          gst.contextLost = true;
+        }, false);
+        canvas.addEventListener('webglcontextrestored', () => {
+          gst.contextLost = false;
         }, false);
       }
     }
     if (layoutSizeRef.current.w > 0 && gl.drawingBufferWidth > 0) glScaleRef.current = gl.drawingBufferWidth / layoutSizeRef.current.w;
     else if (layoutSizeRef.current.h > 0 && gl.drawingBufferHeight > 0) glScaleRef.current = gl.drawingBufferHeight / layoutSizeRef.current.h;
     else glScaleRef.current = PixelRatio.get() || 1;
-    if (Platform.OS === 'web') glScaleRef.current = Math.min(1.5, glScaleRef.current);
+    if (Platform.OS === 'web') glScaleRef.current = Math.min(glCaps.isSoftwareRenderer ? 1.0 : 1.5, glScaleRef.current);
     syncGlDrawingBufferSize(gl);
 
     const renderer = new Renderer({ gl });

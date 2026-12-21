@@ -271,11 +271,12 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   const pickLatLon = useCallback((x: number, y: number) => sceneRef.current?.pickLatLonAtScreen(x, y) ?? null, []);
   const onUserAdjustTilt = useCallback(() => stopPoseAnim(), [stopPoseAnim]);
 
+  const containerRef = useRef<any>(null);
   const minLonDeltaRef = useRef(0);
   minLonDeltaRef.current = lonDeltaForProgress(P_HANDOFF, homeLat, sizeRef.current.w / sizeRef.current.h);
   const panResponder = useSatelliteBridgeGestures({
     minLonDeltaRef, homeLatRef: homeRef, interactiveRef, orbitModeRef, viewRef, sizeRef,
-    applyPose, notifySettled, panByScreenDelta, pickLatLon, onUserAdjustTilt, onSelectLocationRef,
+    applyPose, notifySettled, panByScreenDelta, pickLatLon, onUserAdjustTilt, onSelectLocationRef, containerRef,
   });
 
   useImperativeHandle(ref, () => ({
@@ -367,7 +368,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
       collapsable={false}
       style={[StyleSheet.absoluteFillObject, styles.root, { opacity }]}
     >
-      <View style={StyleSheet.absoluteFillObject} {...panResponder.panHandlers}>
+      <View ref={containerRef} style={StyleSheet.absoluteFillObject} {...panResponder.panHandlers}>
         <GLView style={StyleSheet.absoluteFillObject} onContextCreate={onContextCreate} />
       </View>
       {showMyLocation && homePt && (

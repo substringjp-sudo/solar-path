@@ -36,9 +36,14 @@ export function useDesktopSkyControls(
       if (node?.style) node.style.cursor = 'grab';
     };
 
+    const isInSkyStage = () => {
+      const c = ctxRef.current;
+      return c.isActiveRef.current && !c.disableGesturesRef.current && c.zoomProgressRef.current < P_HANDOFF - 1e-4;
+    };
+
     const applyZoomDelta = (deltaZoom: number) => {
       const c = ctxRef.current;
-      if (!c.isActiveRef.current || c.disableGesturesRef.current) return;
+      if (!isInSkyStage()) return;
       c.cancelSettleRef.current();
 
       const p = c.zoomProgressRef.current;
@@ -72,7 +77,7 @@ export function useDesktopSkyControls(
 
     const resetZoomToDefault = () => {
       const c = ctxRef.current;
-      if (!c.isActiveRef.current || c.disableGesturesRef.current) return;
+      if (!isInSkyStage()) return;
       c.cancelSettleRef.current();
       c.teleRef.current = 1;
       c.onChangeTelephotoRef.current?.(1);
@@ -82,19 +87,19 @@ export function useDesktopSkyControls(
     };
 
     const handleWheel = (e: WheelEvent) => {
-      // 브라우저 페이지 확대·축소(트랙패드 핀치 ctrlKey, Ctrl/Cmd + 휠)는 전역 차단 후 시뮬레이터 줌에 연동
+      // 브라우저 페이지 확대·축소(트랙패드 핀치 ctrlKey, Ctrl/Cmd + 휠)는 전역 차단 후 지상 단계일 때만 지상 줌에 연동
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        if (ctxRef.current.isActiveRef.current && !ctxRef.current.disableGesturesRef.current) {
+        if (isInSkyStage()) {
           const pinchStep = Math.max(-2.5, Math.min(2.5, -e.deltaY / 35));
           if (Math.abs(pinchStep) > 0.005) applyZoomDelta(pinchStep);
         }
         return;
       }
       if (e.defaultPrevented) return;
+      if (!isInSkyStage()) return;
       const el = containerRef.current as HTMLElement | null;
       if (!el || !el.contains(e.target as Node)) return;
-      if (!ctxRef.current.isActiveRef.current || ctxRef.current.disableGesturesRef.current) return;
       e.preventDefault();
       if (e.shiftKey) {
         const dir = e.deltaY > 0 ? -1 : 1;
@@ -105,7 +110,7 @@ export function useDesktopSkyControls(
       applyZoomDelta(step);
     };
 
-    // Safari 트랙패드 핀치 제스처(gesturestart/gesturechange/gestureend) 전역 차단 및 시뮬레이터 줌 연동
+    // Safari 트랙패드 핀치 제스처(gesturestart/gesturechange/gestureend) 전역 차단 및 지상 단계 줌 연동
     let lastGestureScale = 1;
     const handleGestureStart = (e: Event) => {
       e.preventDefault();
@@ -118,7 +123,7 @@ export function useDesktopSkyControls(
       if (typeof s !== 'number' || s <= 0) return;
       const ratio = s / (lastGestureScale || 1);
       lastGestureScale = s;
-      if (ctxRef.current.isActiveRef.current && !ctxRef.current.disableGesturesRef.current && Math.abs(ratio - 1) > 0.002) {
+      if (isInSkyStage() && Math.abs(ratio - 1) > 0.002) {
         applyZoomDelta(Math.max(-2.5, Math.min(2.5, Math.log2(ratio) * 6)));
       }
     };
@@ -130,28 +135,28 @@ export function useDesktopSkyControls(
     const handleKeyDown = (e: KeyboardEvent) => {
       const k = e.key;
       const code = e.code;
-      // Ctrl/Cmd + (+ / - / 0) 브라우저 페이지 확대·축소 차단 후 시뮬레이터 줌에 연동
+      // Ctrl/Cmd + (+ / - / 0) 브라우저 페이지 확대·축소 차단 후 지상 단계일 때만 지상 줌에 연동
       if ((e.metaKey || e.ctrlKey) && !e.altKey) {
         if (k === '=' || k === '+' || code === 'Equal' || code === 'NumpadAdd') {
           e.preventDefault();
-          applyZoomDelta(1);
+          if (isInSkyStage()) applyZoomDelta(1);
           return;
         }
         if (k === '-' || k === '_' || code === 'Minus' || code === 'NumpadSubtract') {
           e.preventDefault();
-          applyZoomDelta(-1);
+          if (isInSkyStage()) applyZoomDelta(-1);
           return;
         }
         if (k === '0' || code === 'Digit0' || code === 'Numpad0') {
           e.preventDefault();
-          resetZoomToDefault();
+          if (isInSkyStage()) resetZoomToDefault();
           return;
         }
         return;
       }
       if (e.altKey) return;
+      if (!isInSkyStage()) return;
       const c = ctxRef.current;
-      if (!c.isActiveRef.current || c.disableGesturesRef.current) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 

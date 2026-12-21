@@ -11,6 +11,7 @@ import type { Texture, WebGLRenderer } from 'three';
 import { TA_NMU, TA_NNU, TA_WIDTH, terrainAerialBakeFrag } from './brunetonAerialGlsl';
 import { brunetonLutGlsl } from './brunetonLutGlsl';
 import { ATMOSPHERE_GLSL, makeTuningUniforms } from '../../utils/weather/atmosphere';
+import { initWebglCapabilities, pickRenderTargetType } from '../../utils/perf/webglCapabilities';
 
 export interface BrunetonLutSet {
   transmittance: Texture; irradiance: Texture; scattering: Texture; singleMie: Texture;
@@ -78,8 +79,9 @@ export class TerrainAerialLut {
   private calib: { mat: RawShaderMaterial; scene: Scene; rt: WebGLRenderTarget } | null = null;
 
   constructor(private readonly renderer: WebGLRenderer) {
+    const rtType = pickRenderTargetType(renderer.getContext?.() as WebGL2RenderingContext, 'half', { needLinear: true });
     this.target = new WebGL3DRenderTarget(TA_WIDTH, TA_NNU, TA_NMU, {
-      format: RGBAFormat, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter,
+      format: RGBAFormat, type: rtType, minFilter: LinearFilter, magFilter: LinearFilter,
       wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
     });
     this.target.texture.wrapR = ClampToEdgeWrapping;
@@ -151,6 +153,11 @@ export class TerrainAerialLut {
       geo.boundingSphere = new Sphere(new Vector3(), Infinity);
       const mesh = new Mesh(geo, mat); mesh.frustumCulled = false;
       const scene = new Scene(); scene.add(mesh);
+      const gl = this.renderer.getContext?.() as WebGL2RenderingContext;
+      if (!initWebglCapabilities(gl).canRenderFloat) {
+        mat.dispose(); geo.dispose();
+        return;
+      }
       const rt = new WebGLRenderTarget(CAL_W, CAL_H, { type: FloatType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false });
       this.calib = { mat, scene, rt };
     }

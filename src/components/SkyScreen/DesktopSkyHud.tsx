@@ -12,6 +12,9 @@ import { hasActiveOpticalGear, summarizeGearForCell } from '../../utils/photo/al
 import { mono as monoFont } from '../../theme/tokens';
 import { DesktopBottomBar } from './DesktopBottomBar';
 import { DesktopInspectorDrawer, type DesktopInspectorTab } from './DesktopInspectorDrawer';
+import { formatShutterShort } from './DesktopInspectorShootTab';
+import { SANDBOX_ASTRO_CAPS } from './skyScreenShared';
+import { L3 } from '../../utils/ui/i18n';
 import type { C9 } from './skyScreenSheet';
 
 const DAY_MS = 86_400_000;
@@ -116,6 +119,11 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     setSceneSheetOpen, onOpenDatePicker, setMapVisible, setDockInset, isActive,
     sandboxGearBag, setSandboxGearBag, setSandboxGearBagOpen, toyboxMode, setToyboxMode,
     sunAltitude, graphicsQuality, shutterMoveDriver,
+    sandboxShootMode, setSandboxShootMode, setSandboxLongExpUri,
+    sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxWb, setSandboxWb,
+    sandboxExpoAdvice, sandboxAstroSettings, setSandboxAstroSettings, sandboxAstroSummary,
+    sandboxAstroAnalysis, sandboxSunAltAt, sandboxTlPlan, setSandboxTlPlan,
+    sandboxTlPreviewing, sandboxTlClock, startSandboxTlPreview, stopSandboxTlPreview,
   } = k;
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -181,6 +189,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (e.key === 'i' || e.key === 'I') { e.preventDefault(); toggleTab('general'); }
+      else if (e.key === 'c' || e.key === 'C') { e.preventDefault(); toggleTab('shoot'); }
       else if (e.key === 'o' || e.key === 'O') { e.preventDefault(); toggleTab('optics'); }
       else if (e.key === 'Escape' && inspectorOpen) { e.preventDefault(); setInspectorOpen(false); }
       else if (e.key === ' ') { e.preventDefault(); setPlaying((v) => !v); }
@@ -215,13 +224,75 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     return parts.join(' · ');
   }, [sandboxGearBag, toyboxMode, language]);
 
+  const shootActive =
+    sandboxShootMode !== 'photo' ||
+    sandboxShutterS != null ||
+    sandboxIso != null ||
+    (sandboxWb != null && sandboxWb !== 'auto');
+  const shootSummary = useMemo(() => {
+    if (sandboxShootMode === 'astro') {
+      return `${L3(language, '천체', 'Astro', '天体')} ${sandboxAstroSettings.durationSec}s`;
+    }
+    if (sandboxShootMode === 'timelapse') {
+      return sandboxTlPreviewing
+        ? `${L3(language, 'TL 재생', 'TL Play', 'TL再生')}`
+        : L3(language, '타임랩스', 'Timelapse', 'タイムラプス');
+    }
+    if (sandboxShutterS != null && sandboxShutterS >= 4) {
+      return `${L3(language, '장노출', 'Long', '長露光')} ${formatShutterShort(sandboxShutterS)}`;
+    }
+    if (sandboxShutterS != null) {
+      return formatShutterShort(sandboxShutterS);
+    }
+    if (sandboxIso != null) {
+      return `ISO ${sandboxIso}`;
+    }
+    return '';
+  }, [sandboxShootMode, sandboxAstroSettings.durationSec, sandboxTlPreviewing, sandboxShutterS, sandboxIso, language]);
+
+  const handleChangeShootMode = useCallback((m: typeof sandboxShootMode) => {
+    setSandboxShootMode(m);
+    setSandboxLongExpUri(null);
+    if (sandboxTlPreviewing) stopSandboxTlPreview();
+  }, [setSandboxShootMode, setSandboxLongExpUri, sandboxTlPreviewing, stopSandboxTlPreview]);
+
   return (
     <>
       <DesktopInspectorDrawer
         visible={inspectorOpen}
         activeTab={inspectorTab}
         onChangeTab={setInspectorTab}
+        shootActive={shootActive}
         opticsActive={opticsActive}
+        shootProps={{
+          mode: sandboxShootMode,
+          onChangeMode: handleChangeShootMode,
+          manualShutterS: sandboxShutterS,
+          onChangeShutter: setSandboxShutterS,
+          manualIso: sandboxIso,
+          onChangeIso: setSandboxIso,
+          manualWb: sandboxWb,
+          onChangeWb: setSandboxWb,
+          expoAdvice: sandboxExpoAdvice,
+          astroSettings: sandboxAstroSettings,
+          onChangeAstroSettings: setSandboxAstroSettings,
+          astroSummary: sandboxAstroSummary,
+          astroCaps: SANDBOX_ASTRO_CAPS,
+          astroAnalysis: sandboxAstroAnalysis,
+          events: {
+            sunrise: events?.sunrise ? events.sunrise.getTime() : null,
+            sunset: events?.sunset ? events.sunset.getTime() : null,
+          },
+          nowMs: currentTime.getTime(),
+          tzHours: tz,
+          sunAltAt: sandboxSunAltAt,
+          timelapsePlan: sandboxTlPlan,
+          onChangeTimelapsePlan: setSandboxTlPlan,
+          tlPreviewing: sandboxTlPreviewing,
+          tlClock: sandboxTlClock,
+          onStartTlPreview: startSandboxTlPreview,
+          onStopTlPreview: stopSandboxTlPreview,
+        }}
         language={language}
         teleX={teleX}
         eyeH={eyeH}
@@ -266,6 +337,8 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         eyeH={eyeH}
         exposureEv={sandboxExposure}
         inspectorOpen={inspectorOpen}
+        shootOpen={inspectorOpen && inspectorTab === 'shoot'}
+        shootSummary={shootSummary}
         opticsOpen={inspectorOpen && inspectorTab === 'optics'}
         opticsSummary={opticsSummary}
         weatherObs={interpolatedWeather?.[0] ?? null}
@@ -275,7 +348,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         onNow={() => { setPlaying(false); goNow(); }}
         onTogglePlay={() => setPlaying((v) => !v)}
         onOpenCalendar={onOpenDatePicker}
-        onOpenScenes={() => setSceneSheetOpen(true)}
+        onOpenShoot={() => toggleTab('shoot')}
         onOpenOptics={() => toggleTab('optics')}
         onToggleInspector={() => toggleTab('general')}
         onChangeZoom={setTeleX}

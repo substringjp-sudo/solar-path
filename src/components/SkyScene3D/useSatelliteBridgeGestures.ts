@@ -7,8 +7,8 @@
  * - 길게 누르기(480ms): 해당 지형 좌표를 선택해 `onSelectLocation` 호출(착륙 카드 표시).
  */
 import type React from 'react';
-import { useRef } from 'react';
-import { PanResponder } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { PanResponder, Platform } from 'react-native';
 import { D2R, wrap180 } from '../../utils/math';
 import { bridgeStraightenFactor } from '../../utils/navigation/zoomContinuum';
 import { hapticTick } from '../../utils/ui/haptics';
@@ -35,6 +35,7 @@ export interface SatelliteBridgeGestureCtx {
   /** 부모(줌 진행도 하한 P_HANDOFF)가 허용하는 가장 작은 지도 폭(°). 이보다 더 확대하면 부모가 되돌려 깜빡입니다. */
   minLonDeltaRef?: React.MutableRefObject<number>;
   onSelectLocationRef: React.MutableRefObject<((coord: { latitude: number; longitude: number }) => void) | undefined>;
+  containerRef?: React.RefObject<any>;
 }
 
 const MIN_LON_DELTA = 0.08;
@@ -77,7 +78,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
     }
   };
 
-  return useRef(
+  const responder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => ctxRef.current.interactiveRef.current,
       onMoveShouldSetPanResponder: (_, gs) =>
@@ -226,4 +227,242 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
       },
     }),
   ).current;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
+
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSettle = () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        ctxRef.current.notifySettled(ctxRef.current.viewRef.current);
+      }, 160);
+    };
+
+    const getNode = () => ctxRef.current.containerRef?.current as HTMLElement | null;
+
+    const applyZoomFactor = (scaleRatio: number) => {
+      const c = ctxRef.current;
+      if (!c.interactiveRef.current) return;
+      const v = c.viewRef.current;
+      const { w, h } = c.sizeRef.current;
+      const nextLonDelta = Math.max(
+        MIN_LON_DELTA,
+        c.minLonDeltaRef?.current ?? 0,
+        Math.min(MAX_LON_DELTA, v.lonDelta * scaleRatio),
+      );
+      const straighten = bridgeStraightenFactor(
+        nextLonDelta,
+        c.homeLatRef?.current.lat ?? v.lat,
+        w / Math.max(1, h),
+      );
+      const maxYaw = 180 * (1 - straighten);
+      const nextYaw = straighten > 0
+        ? (Math.max(-maxYaw, Math.min(maxYaw, wrap180(v.yawDeg))) + 360) % 360
+        : v.yawDeg;
+      const nextTilt = straighten > 0 ? Math.min(v.tiltDeg, MAX_TILT_DEG * (1 - straighten)) : v.tiltDeg;
+      c.applyPose({ ...v, lonDelta: nextLonDelta, yawDeg: nextYaw, tiltDeg: nextTilt }, true);
+      scheduleSettle();
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const c = ctxRef.current;
+      if (!c.interactiveRef.current) return;
+      const el = getNode();
+      if (el && !el.contains(e.target as Node)) return;
+      e.preventDefault();
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        const dir = e.deltaY > 0 ? -1 : 1;
+        window.dispatchEvent(new CustomEvent('forescape:time-scrub', { detail: { deltaMinutes: dir * 10 } }));
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        const pinchStep = Math.max(-2.5, Math.min(2.5, -e.deltaY / 35));
+        if (Math.abs(pinchStep) > 0.005) applyZoomFactor(Math.pow(1.12, -pinchStep));
+        return;
+      }
+      const step = -Math.sign(e.deltaY) * Math.min(2, Math.max(0.35, Math.abs(e.deltaY) / 120));
+      applyZoomFactor(Math.pow(1.14, -step));
+    };
+
+    let lastGestureScale = 1;
+    const onGestureStart = (e: Event) => {
+      if (!ctxRef.current.interactiveRef.current) return;
+      e.preventDefault();
+      const s = (e as { scale?: number }).scale;
+      lastGestureScale = typeof s === 'number' && s > 0 ? s : 1;
+    };
+    const onGestureChange = (e: Event) => {
+      if (!ctxRef.current.interactiveRef.current) return;
+      e.preventDefault();
+      const s = (e as { scale?: number }).scale;
+      if (typeof s !== 'number' || s <= 0) return;
+      const ratio = s / (lastGestureScale || 1);
+      lastGestureScale = s;
+      if (Math.abs(ratio - 1) > 0.002) applyZoomFactor(1 / ratio);
+    };
+    const onGestureEnd = (e: Event) => {
+      if (!ctxRef.current.interactiveRef.current) return;
+      e.preventDefault();
+      lastGestureScale = 1;
+    };
+
+    let orbitDrag: { x: number; y: number } | null = null;
+    const onPointerDown = (e: PointerEvent) => {
+      const c = ctxRef.current;
+      const el = getNode();
+      if (!el || !c.interactiveRef.current || !el.contains(e.target as Node)) return;
+      if (e.button === 2 || (e.button === 0 && e.altKey)) {
+        e.preventDefault();
+        orbitDrag = { x: e.clientX, y: e.clientY };
+        if (el.style) el.style.cursor = 'grabbing';
+      } else if (e.button === 0) {
+        if (el.style) el.style.cursor = 'grabbing';
+      }
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (!orbitDrag) return;
+      const c = ctxRef.current;
+      if (!c.interactiveRef.current) {
+        orbitDrag = null;
+        return;
+      }
+      const dx = e.clientX - orbitDrag.x;
+      const dy = e.clientY - orbitDrag.y;
+      orbitDrag = { x: e.clientX, y: e.clientY };
+      const v = c.viewRef.current;
+      c.onUserAdjustTilt?.();
+      const nextYaw = (((v.yawDeg - dx * 0.35) % 360) + 360) % 360;
+      const nextTilt = Math.max(0, Math.min(MAX_TILT_DEG, v.tiltDeg - dy * 0.25));
+      c.applyPose({ ...v, yawDeg: nextYaw, tiltDeg: nextTilt }, false);
+    };
+    const onPointerUp = () => {
+      if (orbitDrag) {
+        orbitDrag = null;
+        ctxRef.current.notifySettled(ctxRef.current.viewRef.current);
+      }
+      const el = getNode();
+      if (el?.style) el.style.cursor = 'grab';
+    };
+    const onContextMenu = (e: MouseEvent) => {
+      const el = getNode();
+      if (el && ctxRef.current.interactiveRef.current && el.contains(e.target as Node)) {
+        e.preventDefault();
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const c = ctxRef.current;
+      if (!c.interactiveRef.current) return;
+      const k = e.key;
+      const code = e.code;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (k === '=' || k === '+' || code === 'Equal' || code === 'NumpadAdd') {
+          e.preventDefault();
+          applyZoomFactor(1 / 1.18);
+          return;
+        }
+        if (k === '-' || k === '_' || code === 'Minus' || code === 'NumpadSubtract') {
+          e.preventDefault();
+          applyZoomFactor(1.18);
+          return;
+        }
+        if (k === '0' || code === 'Digit0' || code === 'Numpad0') {
+          e.preventDefault();
+          const v = c.viewRef.current;
+          c.applyPose({ ...v, yawDeg: 0, tiltDeg: 0 }, true);
+          scheduleSettle();
+          return;
+        }
+        return;
+      }
+      if (e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const v = c.viewRef.current;
+      const mult = e.shiftKey ? 2.5 : 1;
+      const stepDeg = Math.max(0.02, v.lonDelta * 0.08) * mult;
+      const yawRad = v.yawDeg * D2R;
+      const cosLat = Math.max(0.2, Math.cos(v.lat * D2R));
+      const panBy = (dLat: number, dLon: number) => {
+        e.preventDefault();
+        const nextLat = Math.max(-85, Math.min(85, v.lat + dLat));
+        const nextLon = wrap180(v.lon + dLon);
+        c.applyPose({ ...v, lat: nextLat, lon: nextLon }, true);
+        scheduleSettle();
+      };
+
+      if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+        panBy(Math.cos(yawRad) * stepDeg, (Math.sin(yawRad) * stepDeg) / cosLat);
+      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        panBy(-Math.cos(yawRad) * stepDeg, -(Math.sin(yawRad) * stepDeg) / cosLat);
+      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+        panBy(-Math.sin(yawRad) * stepDeg, (Math.cos(yawRad) * stepDeg) / cosLat);
+      } else if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+        panBy(Math.sin(yawRad) * stepDeg, -(Math.cos(yawRad) * stepDeg) / cosLat);
+      } else if (k === 'q' || k === 'Q') {
+        e.preventDefault();
+        const nextYaw = (((v.yawDeg - 6 * mult) % 360) + 360) % 360;
+        c.applyPose({ ...v, yawDeg: nextYaw }, false);
+        scheduleSettle();
+      } else if (k === 'e' || k === 'E') {
+        e.preventDefault();
+        const nextYaw = (((v.yawDeg + 6 * mult) % 360) + 360) % 360;
+        c.applyPose({ ...v, yawDeg: nextYaw }, false);
+        scheduleSettle();
+      } else if (k === 'r' || k === 'R') {
+        e.preventDefault();
+        c.onUserAdjustTilt?.();
+        const nextTilt = Math.max(0, Math.min(MAX_TILT_DEG, v.tiltDeg + 5 * mult));
+        c.applyPose({ ...v, tiltDeg: nextTilt }, false);
+        scheduleSettle();
+      } else if (k === 'f' || k === 'F') {
+        e.preventDefault();
+        c.onUserAdjustTilt?.();
+        const nextTilt = Math.max(0, Math.min(MAX_TILT_DEG, v.tiltDeg - 5 * mult));
+        c.applyPose({ ...v, tiltDeg: nextTilt }, false);
+        scheduleSettle();
+      } else if (k === '=' || k === '+') {
+        e.preventDefault();
+        applyZoomFactor(1 / 1.18);
+      } else if (k === '-' || k === '_') {
+        e.preventDefault();
+        applyZoomFactor(1.18);
+      } else if (k === '0') {
+        e.preventDefault();
+        c.applyPose({ ...v, yawDeg: 0, tiltDeg: 0 }, true);
+        scheduleSettle();
+      }
+    };
+
+    const initEl = getNode();
+    if (initEl?.style) initEl.style.cursor = 'grab';
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    window.addEventListener('gesturestart', onGestureStart, { passive: false });
+    window.addEventListener('gesturechange', onGestureChange, { passive: false });
+    window.addEventListener('gestureend', onGestureEnd, { passive: false });
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('gesturestart', onGestureStart);
+      window.removeEventListener('gesturechange', onGestureChange);
+      window.removeEventListener('gestureend', onGestureEnd);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('contextmenu', onContextMenu);
+    };
+  }, []);
+
+  return responder;
 }
