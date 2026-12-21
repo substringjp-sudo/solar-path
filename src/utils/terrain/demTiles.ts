@@ -221,8 +221,9 @@ float ${p}_probeRadiusM() {
 float ${p}_elevTexel(vec2 t) {
   float n = u${U}Block * 256.0;
   vec2 tc = clamp(t, vec2(0.0), vec2(n - 1.0));
-  vec4 raw = texture2D(u${U}Tex, (tc + 0.5) / n); if (raw.a < 0.5) return 0.0;
-  vec3 c = floor(raw.rgb * 255.0 + 0.5); return c.r * 256.0 + c.g + c.b / 256.0 - 32768.0;
+  vec4 raw = texture2D(u${U}Tex, (tc + 0.5) / n);
+  vec3 c = floor(raw.rgb * 255.0 + 0.5);
+  return step(0.5, raw.a) * (c.r * 256.0 + c.g + c.b / 256.0 - 32768.0);
 }
 
 /** 블록 UV(0~1) → 쌍선형이 쓸 **왼쪽 위 화소**(xy)와 그 안의 위치(zw, 0~1). */
@@ -236,13 +237,21 @@ float ${p}_bilerp(float h00, float h10, float h01, float h11, vec2 f) {
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
+/** 블록 밖 지상 좌표를 같은 방위의 보장 반지름 가장자리로 붙입니다. */
+vec2 ${p}_clampGround(vec2 groundM) {
+  float r = length(groundM);
+  float rp = ${p}_probeRadiusM();
+  return r > rp ? groundM * (rp / max(r, 1e-4)) : groundM;
+}
+
 /** 높이장 표본 (m, 해수면 기준) — 화소 넷을 **각각 풀어서** 섞습니다. */
 float ${p}_elevation(vec2 uv) {
   vec4 k = ${p}_cell(uv);
-  return ${p}_bilerp(${p}_elevTexel(k.xy),
-                     ${p}_elevTexel(k.xy + vec2(1.0, 0.0)),
-                     ${p}_elevTexel(k.xy + vec2(0.0, 1.0)),
-                     ${p}_elevTexel(k.xy + vec2(1.0, 1.0)), k.zw);
+  float h00 = ${p}_elevTexel(k.xy);
+  float h10 = ${p}_elevTexel(k.xy + vec2(1.0, 0.0));
+  float h01 = ${p}_elevTexel(k.xy + vec2(0.0, 1.0));
+  float h11 = ${p}_elevTexel(k.xy + vec2(1.0, 1.0));
+  return mix(mix(h00, h10, k.z), mix(h01, h11, k.z), k.w);
 }
 
 float ${p}_elevationAt(vec2 groundM) {
@@ -306,25 +315,30 @@ vec2 ${p}_gradientBicubic(vec2 groundM) {
 
   const despikeFn = includeDespike ? /* glsl */ `
 /**
- * **튀는 화소를 걷어낸** 높이장 표본 (저줌 Terrarium R 채널 256m 스파이크 제거).
+ * **튀는 화소를 걷어내는 보조 함수** (저줌 Terrarium R 채널 256m 스파이크 제거).
  *
- * 중앙 2×2 쌍선형 고도(4샘플)를 구한 뒤, despike 가 켜진 저줌 패치에서만 행·열이
- * 서로 겹치지 않고 중앙 2×2 와도 겹치지 않는 바깥 4점((-1,-1), (2,-2), (-2,2), (3,3))의
- * 중앙값과 비교해 200m 넘게 튀는 결함 화소 줄만 걷어냅니다 (총 8샘플 — 기존 4×4 20샘플
- * 대비 Windows ANGLE/D3D11 FXC 컴파일 부하를 크게 줄입니다).
+ * 이미 구한 2×2 쌍선형 고도 h 를 바깥 4점((-1,-1), (2,-2), (-2,2), (3,3))의 중앙값과
+ * 비교해 200m 넘게 튀는 결함 화소 줄만 걷어냅니다 (추가 4샘플, 분기·중첩 최소화).
  */
-float ${p}_elevationDespiked(vec2 groundM) {
-  vec2 uv = ${p}_uv(groundM);
-  float h = ${p}_elevation(uv);
-  if (u${U}Despike < 0.5) return h;
+float ${p}_despikeApply(vec2 uv, float h) {
   vec4 k = ${p}_cell(uv);
   vec2 i = k.xy;
   float mm = ${p}_elevTexel(i + vec2(-1.0, -1.0));
   float pm = ${p}_elevTexel(i + vec2( 2.0, -2.0));
   float mp = ${p}_elevTexel(i + vec2(-2.0,  2.0));
   float pp = ${p}_elevTexel(i + vec2( 3.0,  3.0));
-  float m = 0.5 * (max(min(pp, pm), min(mp, mm)) + min(max(pp, pm), max(mp, mm)));
+  float loA = min(pp, pm);
+  float hiA = max(pp, pm);
+  float loB = min(mp, mm);
+  float hiB = max(mp, mm);
+  float m = 0.5 * (max(loA, loB) + min(hiA, hiB));
   return abs(h - m) > 200.0 ? m : h;
+}
+
+float ${p}_elevationDespiked(vec2 groundM) {
+  vec2 uv = ${p}_uv(groundM);
+  float h = ${p}_elevation(uv);
+  return u${U}Despike > 0.5 ? ${p}_despikeApply(uv, h) : h;
 }
 ` : '';
 
@@ -354,10 +368,7 @@ float ${p}_shoreField(vec2 groundM, out float hb, out vec2 grad) {
   const extendedFn = includeExtended ? /* glsl */ `
 /** 블록 **밖**은 같은 방위의 가장자리 값으로 잇습니다. */
 float ${p}_elevationExtended(vec2 groundM) {
-  float r = length(groundM);
-  float rp = ${p}_probeRadiusM();
-  vec2 g = r > rp ? groundM * (rp / max(r, 1e-4)) : groundM;
-  return ${p}_elevationAt(g);
+  return ${p}_elevationAt(${p}_clampGround(groundM));
 }
 ` : '';
 

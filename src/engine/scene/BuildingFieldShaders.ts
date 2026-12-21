@@ -10,9 +10,9 @@ import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 
 export const BUILDING_VERT = /* glsl */ `
 precision highp float;
-${demGlsl('dem', { bicubic: false, despike: false, shore: false })}
+${demGlsl('dem', { bicubic: false, despike: false, shore: false, extended: false })}
 ${demGlsl('demEye', { bicubic: false, despike: false, shore: false, extended: false })}
-${demGlsl('demFar', { bicubic: false, shore: false })}
+${demGlsl('demFar', { bicubic: false, shore: false, extended: false })}
 ${GROUND_PROJECT_GLSL}
 
 attribute vec2 aGroundPos;
@@ -40,7 +40,8 @@ varying float vWeatherIn;
 
 float bf_groundAtEye() {
   if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) return demEye_elevationAt(vec2(0.0));
-  return (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? dem_elevationAt(vec2(0.0)) : uObsElevM;
+  if (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) return dem_elevationAt(vec2(0.0));
+  return uObsElevM;
 }
 
 float bf_fineWeight(vec2 g) {
@@ -53,13 +54,18 @@ float bf_groundElev(vec2 g) {
   bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
   bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
   if (!hasFine && !hasFar) return uObsElevM;
-  if (!hasFar) return dem_inside(g) > 0.5 ? dem_elevationAt(g) : dem_elevationExtended(g);
-  if (!hasFine) return demFar_inside(g) > 0.5 ? demFar_elevationDespiked(g) : demFar_elevationExtended(g);
-  float w = bf_fineWeight(g);
-  float hFar = demFar_inside(g) > 0.5 ? demFar_elevationDespiked(g) : demFar_elevationExtended(g);
-  if (w <= 0.001) return hFar;
-  float hFine = dem_inside(g) > 0.5 ? dem_elevationAt(g) : dem_elevationExtended(g);
+  float w = hasFine ? (hasFar ? bf_fineWeight(g) : 1.0) : 0.0;
+  float hFine = 0.0;
+  if (w > 0.001) {
+    vec2 gf = dem_inside(g) > 0.5 ? g : dem_clampGround(g);
+    hFine = dem_elevation(dem_uv(gf));
+  }
   if (w >= 0.999) return hFine;
+  bool inFar = demFar_inside(g) > 0.5;
+  vec2 uvFar = demFar_uv(inFar ? g : demFar_clampGround(g));
+  float hFar = demFar_elevation(uvFar);
+  if (inFar && uDemFarDespike > 0.5) hFar = demFar_despikeApply(uvFar, hFar);
+  if (w <= 0.001) return hFar;
   return mix(hFar, hFine, w);
 }
 

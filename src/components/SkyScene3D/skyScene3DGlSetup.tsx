@@ -118,11 +118,15 @@ export function glStage0(k: GK0) {
       ) => {
         const errCode = glCtx.getError();
         const lost = glCtx.isContextLost();
+        const vOk = glCtx.getShaderParameter(glVertexShader, glCtx.COMPILE_STATUS);
+        const fOk = glCtx.getShaderParameter(glFragmentShader, glCtx.COMPILE_STATUS);
         const programLog = glCtx.getProgramInfoLog(program)?.trim() || '(empty)';
         const vertLog = glCtx.getShaderInfoLog(glVertexShader)?.trim() || '(empty)';
         const fragLog = glCtx.getShaderInfoLog(glFragmentShader)?.trim() || '(empty)';
+        const fSrc = glCtx.getShaderSource(glFragmentShader) ?? '';
+        const defs = fSrc.split('\n').filter((l) => l.startsWith('#define TERRAIN_') || l.startsWith('#define SEA_')).slice(0, 3).join(', ');
         console.error(
-          `[ForeScape WebGL ShaderError] err=${errCode} contextLost=${lost} renderer="${glCaps.unmaskedRenderer}"\n` +
+          `[ForeScape WebGL ShaderError] err=${errCode} contextLost=${lost} vOk=${vOk} fOk=${fOk}${defs ? ` [${defs}]` : ''} renderer="${glCaps.unmaskedRenderer}"\n` +
           `  programLog: ${programLog}\n  vertLog: ${vertLog}\n  fragLog: ${fragLog}`,
         );
       };

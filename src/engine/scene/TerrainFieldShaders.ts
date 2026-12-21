@@ -19,9 +19,9 @@ export { SUN_SHADOW_RANGE_M };
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
 export const FIELD_VERT = /* glsl */ `
 precision highp float;
-${demGlsl('dem', { bicubic: false, shore: false })}
+${demGlsl('dem', { bicubic: false, shore: false, extended: false })}
 ${demGlsl('demEye', { bicubic: false, despike: false, shore: false, extended: false })}
-${demGlsl('demFar', { bicubic: false, shore: false })}
+${demGlsl('demFar', { bicubic: false, shore: false, extended: false })}
 ${GROUND_PROJECT_GLSL}
 uniform float uObsElevM;    // DEM 이 없을 때만 쓰는 발밑 고도 (m)
 uniform float uEyeHeightM;  // 발밑에서 눈까지 (m)
@@ -51,7 +51,8 @@ float groundAtEye() {
   // **촘촘한** 패치(demEye)로 짚습니다. 근거리 격자는 이 자리에 자기
   // 패치를 그대로 넣으므로 예전과 같은 값입니다.
   if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) return demEye_elevationAt(vec2(0.0));
-  return (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? dem_elevationAt(vec2(0.0)) : uObsElevM;
+  if (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) return dem_elevationAt(vec2(0.0));
+  return uObsElevM;
 }
 
 /**
@@ -87,30 +88,42 @@ float fieldElev(vec2 g) {
   bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
   bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
   if (!hasFine && !hasFar) return uObsElevM;
-  if (!hasFar) return dem_inside(g) > 0.5 ? dem_elevationDespiked(g) : dem_elevationExtended(g);
-  if (!hasFine) return demFar_inside(g) > 0.5 ? demFar_elevationDespiked(g) : demFar_elevationExtended(g);
-  float w = tf_fineWeight(g);
-  float hFar = demFar_inside(g) > 0.5 ? demFar_elevationDespiked(g) : demFar_elevationExtended(g);
-  if (w <= 0.001) return hFar;
-  float hFine = dem_inside(g) > 0.5 ? dem_elevationDespiked(g) : dem_elevationExtended(g);
+  float w = hasFine ? (hasFar ? tf_fineWeight(g) : 1.0) : 0.0;
+  float hFine = 0.0;
+  if (w > 0.001) {
+    bool inFine = dem_inside(g) > 0.5;
+    vec2 uvFine = dem_uv(inFine ? g : dem_clampGround(g));
+    hFine = dem_elevation(uvFine);
+    if (inFine && uDemDespike > 0.5) hFine = dem_despikeApply(uvFine, hFine);
+  }
   if (w >= 0.999) return hFine;
+  bool inFar = demFar_inside(g) > 0.5;
+  vec2 uvFar = demFar_uv(inFar ? g : demFar_clampGround(g));
+  float hFar = demFar_elevation(uvFar);
+  if (inFar && uDemFarDespike > 0.5) hFar = demFar_despikeApply(uvFar, hFar);
+  if (w <= 0.001) return hFar;
   return mix(hFar, hFine, w);
 }
 
+#ifndef TERRAIN_DIST_OUT
 // 법선 차분용 빠른 고도 조회 (성긴 패치 despike 생략 — 정점 높이 h 자체는 fieldElev 로 despike 유지)
 float fieldElevFast(vec2 g) {
   bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
   bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
   if (!hasFine && !hasFar) return uObsElevM;
-  if (!hasFar) return dem_inside(g) > 0.5 ? dem_elevationAt(g) : dem_elevationExtended(g);
-  if (!hasFine) return demFar_inside(g) > 0.5 ? demFar_elevationAt(g) : demFar_elevationExtended(g);
-  float w = tf_fineWeight(g);
-  float hFar = demFar_inside(g) > 0.5 ? demFar_elevationAt(g) : demFar_elevationExtended(g);
-  if (w <= 0.001) return hFar;
-  float hFine = dem_inside(g) > 0.5 ? dem_elevationAt(g) : dem_elevationExtended(g);
+  float w = hasFine ? (hasFar ? tf_fineWeight(g) : 1.0) : 0.0;
+  float hFine = 0.0;
+  if (w > 0.001) {
+    vec2 gf = dem_inside(g) > 0.5 ? g : dem_clampGround(g);
+    hFine = dem_elevation(dem_uv(gf));
+  }
   if (w >= 0.999) return hFine;
+  vec2 gFar = demFar_inside(g) > 0.5 ? g : demFar_clampGround(g);
+  float hFar = demFar_elevation(demFar_uv(gFar));
+  if (w <= 0.001) return hFar;
   return mix(hFar, hFine, w);
 }
+#endif
 
 void main() {
   vec2  g = vec2(position.x, position.z);   // (동, 남) m
