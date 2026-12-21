@@ -107,16 +107,16 @@ const SHAPE_FRAG = /* glsl */ `
 precision highp float;
 in vec2 vUv;
 uniform float layer;
+uniform int uWorleyCount;
 out vec4 outColor;
 
+// sin() 없는 순수 곱셈-덧셈 3D 해시: GPU 벤더(NVIDIA/AMD/Intel/Apple) 간 결과 일관성 +
+// Windows ANGLE/D3D11 ALU 부하 대폭 절감.
 vec3 hash33(vec3 p, float period) {
   p = mod(p, period);
-  p = vec3(
-    dot(p, vec3(127.1, 311.7, 74.7)),
-    dot(p, vec3(269.5, 183.3, 246.1)),
-    dot(p, vec3(113.5, 271.9, 124.6))
-  );
-  return fract(sin(p) * 43758.5453123);
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
 }
 
 float tileableValue3D(vec3 uvw, float period) {
@@ -148,15 +148,16 @@ float tileableWorley3D(vec3 uvw, float period) {
   vec3 i = floor(p);
   vec3 f = fract(p);
   float minD = 1.0;
-  for (int z = -1; z <= 1; z++) {
-    for (int y = -1; y <= 1; y++) {
-      for (int x = -1; x <= 1; x++) {
-        vec3 g = vec3(float(x), float(y), float(z));
-        vec3 o = hash33(i + g, period);
-        vec3 diff = g + o - f;
-        minD = min(minD, dot(diff, diff));
-      }
-    }
+  // uniform 상한(uWorleyCount=27)으로 Windows FXC 컴파일러의 3×27 정적 루프 언롤링 폭주를 방지합니다.
+  for (int k = 0; k < 27; k++) {
+    if (k >= uWorleyCount) break;
+    int x = (k % 3) - 1;
+    int y = ((k / 3) % 3) - 1;
+    int z = (k / 9) - 1;
+    vec3 g = vec3(float(x), float(y), float(z));
+    vec3 o = hash33(i + g, period);
+    vec3 diff = g + o - f;
+    minD = min(minD, dot(diff, diff));
   }
   return 1.0 - clamp(sqrt(minD), 0.0, 1.0);
 }
@@ -200,11 +201,11 @@ export class NativeCloudShape {
   readonly texture: Texture;
   readonly material: RawShaderMaterial;
   readonly mesh: Mesh;
+  readonly scene: Scene;
   readonly camera: OrthographicCamera;
   needsRender = true;
 
   private readonly geo: BufferGeometry;
-  private readonly scene: Scene;
 
   constructor(size = CLOUD_SHAPE_TEXTURE_SIZE) {
     this.size = size;
@@ -229,7 +230,7 @@ export class NativeCloudShape {
       glslVersion: GLSL3,
       vertexShader: SHAPE_VERT,
       fragmentShader: SHAPE_FRAG,
-      uniforms: { layer: new Uniform(0) },
+      uniforms: { layer: new Uniform(0), uWorleyCount: new Uniform(27) },
       depthTest: false,
       depthWrite: false,
     });

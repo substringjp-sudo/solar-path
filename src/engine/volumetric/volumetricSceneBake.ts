@@ -111,39 +111,42 @@ export async function runVolStage1(c: VolC1) {
       needsRender?: boolean;
       material?: { uniforms?: { layer?: { value: number } } };
       mesh?: unknown;
+      scene?: unknown;
       renderTarget?: unknown;
       camera?: unknown;
     };
     if (
       !p || !p.needsRender || typeof p.size !== 'number' || !p.material?.uniforms?.layer ||
-      !p.mesh || !p.renderTarget || !p.camera || typeof renderer.getRenderTarget !== 'function'
+      (!p.scene && !p.mesh) || !p.renderTarget || !p.camera || typeof renderer.getRenderTarget !== 'function'
     ) {
       return;
     }
     p.needsRender = false;
     const gl = renderer.getContext?.();
+    if (isWebEnv) await yieldGpuFrame();
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
-    for (let layer = 0; layer < p.size; layer++) {
-      if (gl?.isContextLost?.()) {
-        renderer.setRenderTarget(prevTarget);
-        renderer.autoClear = prevAutoClear;
-        throw new Error('WebGL context lost during 3D cloud noise prebake');
+    try {
+      for (let layer = 0; layer < p.size; layer++) {
+        if (gl?.isContextLost?.()) {
+          throw new Error('WebGL context lost during 3D cloud noise prebake');
+        }
+        p.material.uniforms.layer.value = layer / p.size;
+        renderer.setRenderTarget(p.renderTarget as never, layer);
+        renderer.render((p.scene ?? p.mesh) as never, p.camera as never);
+        if ((layer + 1) % layersPerSlice === 0 && layer + 1 < p.size) {
+          renderer.setRenderTarget(prevTarget);
+          renderer.autoClear = prevAutoClear;
+          gl?.flush?.();
+          await yieldGpuFrame();
+          renderer.autoClear = false;
+        }
       }
-      p.material.uniforms.layer.value = layer / p.size;
-      renderer.setRenderTarget(p.renderTarget as never, layer);
-      renderer.render(p.mesh as never, p.camera as never);
-      if ((layer + 1) % layersPerSlice === 0 && layer + 1 < p.size) {
-        renderer.setRenderTarget(prevTarget);
-        renderer.autoClear = prevAutoClear;
-        gl?.flush?.();
-        await yieldGpuFrame();
-        renderer.autoClear = false;
-      }
+    } finally {
+      renderer.setRenderTarget(prevTarget);
+      renderer.autoClear = prevAutoClear;
     }
-    renderer.setRenderTarget(prevTarget);
-    renderer.autoClear = prevAutoClear;
   };
 
   /** 파일에서 복원: 기존(144³+32³+128²) 또는 경량(144³ 단독) 캐시 모두 지원. */
@@ -255,7 +258,7 @@ export async function runVolStage1(c: VolC1) {
     } else {
       const shape = new NativeCloudShape();
       const glCaps = initWebglCapabilities(renderer.getContext?.() as WebGL2RenderingContext);
-      await prebakeProcedural3DSliced(shape, isWebEnv ? (glCaps.isSoftwareRenderer ? 4 : 8) : 16);
+      await prebakeProcedural3DSliced(shape, isWebEnv ? (glCaps.isSoftwareRenderer ? 1 : 2) : 16);
       await yieldGpuFrame();
       cachedNoise = { shape };
       cloudNoiseCache.set(renderer, cachedNoise);

@@ -347,9 +347,9 @@ export class NativeAtmosphereLutGenerator {
 
         // 3) Single scattering (delta_rayleigh & delta_mie)
         singleScatMat.uniforms.outputMode.value = 0;
-        await this.render3D(singleScatMat, deltaRayleighRT, 8, prevTarget, prevAutoClear);
+        await this.render3D(singleScatMat, deltaRayleighRT, 4, prevTarget, prevAutoClear);
         singleScatMat.uniforms.outputMode.value = 1;
-        await this.render3D(singleScatMat, deltaMieRT, 8, prevTarget, prevAutoClear);
+        await this.render3D(singleScatMat, deltaMieRT, 4, prevTarget, prevAutoClear);
 
         // Accumulate single scattering -> scatteringRT & singleMieScatteringRT
         accum3DMat.uniforms.luminance_from_radiance.value.copy(b.luminanceFromRadiance);
@@ -357,16 +357,16 @@ export class NativeAtmosphereLutGenerator {
         this.setAdditive(accum3DMat, isAdditiveBatch);
 
         accum3DMat.uniforms.srcTex.value = deltaRayleighRT.texture;
-        await this.render3D(accum3DMat, this.scatteringRenderTarget, 16, prevTarget, prevAutoClear);
+        await this.render3D(accum3DMat, this.scatteringRenderTarget, 8, prevTarget, prevAutoClear);
 
         accum3DMat.uniforms.srcTex.value = deltaMieRT.texture;
-        await this.render3D(accum3DMat, this.singleMieScatteringRenderTarget, 16, prevTarget, prevAutoClear);
+        await this.render3D(accum3DMat, this.singleMieScatteringRenderTarget, 8, prevTarget, prevAutoClear);
 
         // 4~6) Multiple scattering orders (2..N)
         for (let order = 2; order <= this.scatteringOrders; order++) {
-          // 4) Scattering density (가장 무거운 256방향 적분 패스 — 웹에서 4슬라이스씩 분할해 Windows 2초 TDR 방지)
+          // 4) Scattering density (가장 무거운 256방향 적분 패스 — 웹에서 2슬라이스씩 분할해 Windows 2초 TDR 방지)
           scatDensityMat.uniforms.scattering_order.value = order;
-          await this.render3D(scatDensityMat, deltaScatDensityRT, 4, prevTarget, prevAutoClear);
+          await this.render3D(scatDensityMat, deltaScatDensityRT, 2, prevTarget, prevAutoClear);
 
           // 5) Indirect irradiance (order - 1)
           indirectIrrMat.uniforms.scattering_order.value = order - 1;
@@ -382,7 +382,7 @@ export class NativeAtmosphereLutGenerator {
           this.render2D(accum2DMat, this.irradianceRenderTarget);
 
           // 6) Multiple scattering -> deltaRayleighRT (reused as deltaMultipleScatteringRT)
-          await this.render3D(multiScatMat, deltaRayleighRT, 8, prevTarget, prevAutoClear);
+          await this.render3D(multiScatMat, deltaRayleighRT, 4, prevTarget, prevAutoClear);
 
           // Accumulate -> scatteringRT (÷ RayleighPhase) & higherOrderScatteringRT
           this.setAdditive(accum3DMat, true);
