@@ -228,7 +228,7 @@ void main() {
  */
 export const SUN_RIDGE_DECODE_GLSL = /* glsl */ `
 vec2 sunRidgeZDFrom(sampler2D t0) {
-  vec4 t = texture(t0, vec2(0.5, 0.5));
+  vec4 t = textureLod(t0, vec2(0.5, 0.5), 0.0);
   float v = (floor(t.r * 255.0 + 0.5) * 256.0 + floor(t.g * 255.0 + 0.5)) / 65535.0;
   float d = floor(t.b * 255.0 + 0.5) * 256.0 + floor(t.a * 255.0 + 0.5);
   return vec2(v * ${SUN_SHADOW_RANGE_M.toFixed(1)} * 2.0 - ${SUN_SHADOW_RANGE_M.toFixed(1)}, d);

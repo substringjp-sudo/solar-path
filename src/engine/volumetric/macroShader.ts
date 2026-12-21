@@ -46,8 +46,8 @@ export function macroPairGlsl(texName: string, fnName: string): string {
     `  ivec2 sz = textureSize(${texName}, 0);`,
     '  float n = max(1.0, float(sz.y));',
     '  vec2 c = clamp(muv, vec2(0.5 / n), vec2(1.0 - 0.5 / n));',
-    `  if (sz.x <= sz.y) return texture(${texName}, c);`,
-    `  return mix(texture(${texName}, vec2(c.x * 0.5, c.y)), texture(${texName}, vec2(c.x * 0.5 + 0.5, c.y)), m);`,
+    `  if (sz.x <= sz.y) return textureLod(${texName}, c, 0.0);`,
+    `  return mix(textureLod(${texName}, vec2(c.x * 0.5, c.y), 0.0), textureLod(${texName}, vec2(c.x * 0.5 + 0.5, c.y), 0.0), m);`,
     '}',
   ].join('\n');
 }

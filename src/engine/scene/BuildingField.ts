@@ -256,8 +256,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   windowMaterial.depthTest = true;
   windowMaterial.depthFunc = THREE.LessEqualDepth;
   windowMaterial.polygonOffset = true;
-  windowMaterial.polygonOffsetFactor = -1;
-  windowMaterial.polygonOffsetUnits = -1;
+  windowMaterial.polygonOffsetFactor = -2;
+  windowMaterial.polygonOffsetUnits = -4;
 
   const emptyGeo = new THREE.BufferGeometry();
   const mesh = new THREE.Mesh(emptyGeo, material);

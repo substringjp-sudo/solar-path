@@ -85,6 +85,11 @@ void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
   float r = bf_ringRadius(d);
+  #ifdef TERRAIN_WINDOW_OUT
+  // Windows ANGLE D3D11 24비트 depth buffer에서 polygonOffset(-1,-1)만으로는 벽과 Z-fighting이 생기므로
+  // 창문 패스만 반경 r을 카메라 쪽으로 미세하게(0.008) 당겨 벽면 앞에 안정적으로 안착시킴
+  r -= 0.008;
+  #endif
 
   // 건물 중심 지반 고도에 상대 높이(position.y)를 더해 경사지 위에서도 옥상이 수평을 유지
   vec2 gCenter = aGroundPos - uBldEyeOffset;
