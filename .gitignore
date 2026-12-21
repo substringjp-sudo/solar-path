@@ -35,6 +35,7 @@ build-*
 !tools/shader-preview/build-*.js
 !modules/native-bake/wasm/build-wasm.sh
 !tools/web/build-web-app.sh
+!tools/geo/build-*
 .firebase/
 
 # Service Account Keys
