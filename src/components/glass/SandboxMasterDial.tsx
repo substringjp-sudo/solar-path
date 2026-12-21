@@ -8,7 +8,7 @@
  *     그려지며, 좌우 스와이프로 선택된 항목을 드르륵(햅틱) 조절합니다.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, Platform } from 'react-native';
 import { color as DARK, mono } from '../../theme/tokens';
 import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
@@ -114,7 +114,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       duration: isDialActive ? 140 : 260,
       delay: isDialActive ? 0 : 800,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== 'web',
     }).start();
   }, [isDialActive, rise]);
   // 항목이 바뀌면 눈금이 살짝 모였다 퍼지며 새로 나타남.
@@ -123,7 +123,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   useEffect(() => {
     if (swapFirst.current) { swapFirst.current = false; return; }
     swap.setValue(0);
-    Animated.timing(swap, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    Animated.timing(swap, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web' }).start();
   }, [activeParam, swap]);
   const swapScale = swap.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
   const labelsOpacity = Animated.multiply(rise, swap);
@@ -162,7 +162,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         toValue: 1,
         duration: 3600,
         easing: Easing.linear,
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }),
     );
     loop.start();
@@ -1026,7 +1026,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         toValue: 0,
         duration: 280,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }).start(({ finished }) => {
         if (finished) setExitingStrip(null);
       });
@@ -1036,7 +1036,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         toValue: 1,
         duration: 380,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }).start();
     }
     prevStripRef.current = {

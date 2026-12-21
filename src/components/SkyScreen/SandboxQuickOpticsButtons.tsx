@@ -8,7 +8,7 @@
  *    토이박스는 단일 선택(라디오) 방식이며, 방금 누른 항목 1개만 주기적으로 동작합니다.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Dimensions, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Dimensions, Pressable, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
 import {
   Aperture,
   CircleDot,
@@ -252,7 +252,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
         toValue: 1,
         tension: 210,
         friction: 22,
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }).start();
     } else {
       setToyboxHint(null);

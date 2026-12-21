@@ -81,10 +81,10 @@ export const SceneSheet: React.FC<Props> = ({ visible, language, scenes, draft, 
     if (visible) {
       setMounted(true);
       if (isReducedMotion()) { anim.setValue(1); return; }
-      Animated.timing(anim, { toValue: 1, duration: 340, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      Animated.timing(anim, { toValue: 1, duration: 340, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web' }).start();
     } else if (mounted) {
       if (isReducedMotion()) { anim.setValue(0); setMounted(false); return; }
-      Animated.timing(anim, { toValue: 0, duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
+      Animated.timing(anim, { toValue: 0, duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: Platform.OS !== 'web' }).start(({ finished }) => {
         if (finished) setMounted(false);
       });
     }

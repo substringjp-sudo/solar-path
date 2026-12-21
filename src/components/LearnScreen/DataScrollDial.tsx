@@ -173,7 +173,7 @@ const ScrollRulerTrack: React.FC<{
       duration: dialDragging ? 140 : 240,
       delay: dialDragging ? 0 : 700,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== 'web',
     }).start();
   }, [dialDragging, rise]);
   const riseY = rise.interpolate({ inputRange: [0, 1], outputRange: [LABEL_DROP, 0] });

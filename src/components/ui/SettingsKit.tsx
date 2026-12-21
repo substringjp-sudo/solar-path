@@ -4,7 +4,7 @@
  * 값은 전부 `theme/tokens` 에서 — 여기서 새 크기·색을 만들지 않습니다.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, Text, View, Platform } from 'react-native';
 import { X } from './icons';
 import { ChamferBorder } from '../glass/ChamferBorder';
 import { TileDitherFill } from '../glass/TileDitherFill';
@@ -75,7 +75,7 @@ export const ToggleSwitch: React.FC<{ value: boolean; onChange: (v: boolean) => 
       stiffness: 150,
       damping: 18,
       mass: 1.0,
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== 'web',
     }).start();
   }, [value, prog]);
 
@@ -193,9 +193,9 @@ const SegmentedItem: React.FC<{
       useNativeDriver: false,
     }).start();
     if (selected) {
-      Animated.spring(pop, { toValue: 1, friction: 7, tension: 76, useNativeDriver: true }).start();
+      Animated.spring(pop, { toValue: 1, friction: 7, tension: 76, useNativeDriver: Platform.OS !== 'web' }).start();
     } else {
-      Animated.timing(pop, { toValue: 0, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      Animated.timing(pop, { toValue: 0, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web' }).start();
     }
   }, [selected, sel, pop]);
 

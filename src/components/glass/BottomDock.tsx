@@ -9,7 +9,7 @@
  *  5. 모드 줄 (`ModeStrip` — 데이터 · 시뮬레이션 · 샌드박스 · 사진 · 천체 · 타임랩스)
  */
 import React from 'react';
-import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, View, Platform } from 'react-native';
 import { DockCollapseContext, DockSheet } from './DockSheet';
 import { SunsetShutterGlyph, type SunsetShutterVariant } from './SunsetShutterGlyph';
 import { useGlassInk } from './useGlassTone';
@@ -266,7 +266,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           toValue: 1,
           duration: 420,
           easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
+          useNativeDriver: Platform.OS !== 'web',
         }).start(({ finished }) => {
           if (finished) setSlideState(null);
         });

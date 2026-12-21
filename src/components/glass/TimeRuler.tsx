@@ -8,7 +8,7 @@
  * - 눈금(`rulerTicks`)과 노을 점수 띠(`rulerBand`) 계산을 `useMemo`로 감싸 불필요한 배열 재할당을 줄였습니다.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, Platform } from 'react-native';
 import { Sun } from '../ui/icons';
 import { color as DARK, mono } from '../../theme/tokens';
 import { TEXT, RING } from '../../theme/glassTokens';
@@ -189,7 +189,7 @@ export const TimeRuler: React.FC<Props> = React.memo(({ timeMs, tz, nowMs, langu
         toValue: 1,
         duration: 3600,
         easing: Easing.linear,
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }),
     );
     loop.start();

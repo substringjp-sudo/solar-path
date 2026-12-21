@@ -1,6 +1,6 @@
 
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { Animated, Easing, StyleSheet, View, Platform } from 'react-native';
 import { LAYER } from '../../theme/layers';
 
 import { LayerControlModal } from '../SunsetSimulation/LayerControlModal';
@@ -72,13 +72,13 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
         toValue: 0.9,
         duration: 90,
         easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }),
       Animated.timing(minZoomBorderOpacity, {
         toValue: 0,
         duration: 460,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }),
     ]).start();
   }, [minZoomFlashNonce, minZoomBorderOpacity]);

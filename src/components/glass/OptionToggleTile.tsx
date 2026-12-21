@@ -8,7 +8,7 @@
  * - 선택적으로 하단 확장 영역(children)과 정보 버튼(onInfo), 부제목(subtitle)을 지원합니다.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle, Platform } from 'react-native';
 import { Info, type LucideIcon } from '../ui/icons';
 import { radius, tint } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
@@ -132,14 +132,14 @@ export const OptionToggleTile: React.FC<OptionToggleTileProps> = ({
       if (finished && !active) setBodyMounted(false);
     });
     if (active) {
-      Animated.spring(pop, { toValue: 1, friction: 7, tension: Math.round(38 / scale), useNativeDriver: true }).start();
+      Animated.spring(pop, { toValue: 1, friction: 7, tension: Math.round(38 / scale), useNativeDriver: Platform.OS !== 'web' }).start();
     } else {
-      Animated.timing(pop, { toValue: 0, duration: Math.round(340 * scale), easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
+      Animated.timing(pop, { toValue: 0, duration: Math.round(340 * scale), easing: Easing.inOut(Easing.cubic), useNativeDriver: Platform.OS !== 'web' }).start();
     }
   }, [active, hasBody, durationScale, sel, pop]);
 
-  const onPressIn = () => Animated.spring(press, { toValue: 1, friction: 7, tension: 160, useNativeDriver: true }).start();
-  const onPressOut = () => Animated.spring(press, { toValue: 0, friction: 5, tension: 120, useNativeDriver: true }).start();
+  const onPressIn = () => Animated.spring(press, { toValue: 1, friction: 7, tension: 160, useNativeDriver: Platform.OS !== 'web' }).start();
+  const onPressOut = () => Animated.spring(press, { toValue: 0, friction: 5, tension: 120, useNativeDriver: Platform.OS !== 'web' }).start();
 
   const off = sel.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
   const offX = sel.interpolate({ inputRange: [0, 1], outputRange: [0, -10] });
