@@ -454,7 +454,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
   if (waterMix > 0.55 && slope < 0.13) distOut.b = 1.0; distOut.a = ambTint;
   pc_fragColor2 = distOut;
   return;
-#endif
+#else
 
   // ── 조도 × 알베도 ────────────────────────────────────────────────────────
   //
@@ -502,4 +502,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
     float cSlope = 0.12 + 0.88 * max(0.0, dot(normalize(vec2(n.x, n.z) + vec2(1e-5)), normalize(uCityDirXZ + vec2(1e-5))));
     col += alb * vec3(1.00, 0.787, 0.573) * (uCityTerrainGain * cSlope * (0.40 + 0.60 * clamp(n.y, 0.0, 1.0)));
   }
+#endif
+#endif
+#endif
 `;

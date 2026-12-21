@@ -76,6 +76,15 @@ export function glStage0(k: GK0) {
     lastCityLightValRef.current = -1;
     lastVolCityLightRef.current = -1;
     glRef.current = gl;
+    if (Platform.OS === 'web') {
+      const canvas = (gl as unknown as { canvas?: HTMLCanvasElement & { __forescapeContextLostHooked?: boolean } }).canvas;
+      if (canvas && !canvas.__forescapeContextLostHooked) {
+        canvas.__forescapeContextLostHooked = true;
+        canvas.addEventListener('webglcontextlost', (e: Event) => {
+          e.preventDefault();
+        }, false);
+      }
+    }
     if (layoutSizeRef.current.w > 0 && gl.drawingBufferWidth > 0) glScaleRef.current = gl.drawingBufferWidth / layoutSizeRef.current.w;
     else if (layoutSizeRef.current.h > 0 && gl.drawingBufferHeight > 0) glScaleRef.current = gl.drawingBufferHeight / layoutSizeRef.current.h;
     else glScaleRef.current = PixelRatio.get() || 1;

@@ -265,15 +265,15 @@ void main() {
   float zc = -${SUN_SHADOW_RANGE_M.toFixed(1)};
   float dOcc = 0.0;
   float t = 20.0;
-  for (int i = 0; i < 800; i++) {
+  for (int i = 0; i < 320; i++) {
     vec2 g = sunH * t;
     float inFine = uDemValid > 0.5 ? dem_inside(g) : 0.0;
     float inFar = uDemFarValid > 0.5 ? demFar_inside(g) : 0.0;
     if (inFine < 0.5 && inFar < 0.5) break;
-    float h = inFine > 0.5 ? dem_elevationAt(g) : demFar_elevationDespiked(g);
+    float h = inFine > 0.5 ? dem_elevationAt(g) : demFar_elevationAt(g);
     float z = h - eye - t * t / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
     if (z / t > bestTan) { bestTan = z / t; zc = z; dOcc = t; }
-    t += clamp(t * 0.006, 20.0, 150.0);
+    t += clamp(t * 0.015, 25.0, 220.0);
   }
   float v = floor(clamp((zc + ${SUN_SHADOW_RANGE_M.toFixed(1)}) / ${(2 * SUN_SHADOW_RANGE_M).toFixed(1)}, 0.0, 1.0) * 65535.0 + 0.5);
   float hi = floor(v / 256.0);

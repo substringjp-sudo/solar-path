@@ -14,14 +14,26 @@ import { TERRAIN_SKY_DIR_GLSL } from './terrainSkyDir';
 export const FIELD_FRAG_1 = /* glsl */ `
 precision highp float;
 const float SUN_RADIUS_RAD = 0.00463;   // 해 원반 각반경 0.265° — 아래 산 그림자의 반그림자와 같은 값
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT)
 ${ATMOSPHERE_GLSL}
+#endif
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 ${GROUND_DISPLAY_GLSL}
+#endif
 ${DEM_GLSL}
 ${demGlsl('demFar')}
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 ${CLOUD_SHADOW_GLSL}
+#endif
+#if !defined(TERRAIN_DIST_OUT)
 ${TERRAIN_NOISE_GLSL}
+#endif
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 ${TERRAIN_CANOPY_GLSL}
+#endif
+#ifdef TERRAIN_LAMP_OUT
 ${LIGHT_HAZE_FRAG_GLSL}
+#endif
 #if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 // §대기통합2 — 하늘·구름과 같은 Bruneton LUT 로 공기원근(uUseLutAerial=1 일 때만 읽음)
 ${GROUND_AERIAL_LUT_GLSL}   // 구운 표 하나(지형은 샘플러 16/16) — terrainAerialLut.ts
@@ -68,6 +80,7 @@ uniform float uAngstrom;
 uniform float uElevScale;
 uniform float uOvercast;
 uniform float uShadow;        // 0 이면 드리운 그림자를 끕니다 (대조 판정용)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 // §157 볼륨 하늘 경로의 땅 보임새(terrainLook.ts) — 지형 빛 판의 둘째 출력에만 쓰입니다.
 uniform sampler2D uAmbTex;    // terrainAmbient.ts 가 DEM 에서 구운 하늘 보임(R)·볼록도(G)·기울기(B,A) — dem_uv 좌표
 uniform float uAmbValid;
@@ -83,16 +96,20 @@ uniform float uLookMottle;
 uniform float uLookMicro;
 uniform sampler2D uTerrainAttrTex; // R: 해안선 근접도, G: 모래사장 적합도, B: 해안절벽/암반, A: 광역 계곡 습윤도
 uniform float uTerrainAttrValid;
+#endif
 uniform sampler2D uUrbanTex;
 uniform float uUrbanValid;
 uniform float uUrbanHalfM;
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 uniform sampler2D uLandcoverTex;   // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
 uniform float uLandcoverValid;
+#endif
+uniform vec2  uUrbanEyeOffset;
+uniform vec2  uNoiseEyeOffset;
+#if !defined(TERRAIN_DIST_OUT)
 uniform sampler2D uPaveTex;
 uniform float uPaveValid;
 uniform float uPaveHalfM;
-uniform vec2  uUrbanEyeOffset;
-uniform vec2  uNoiseEyeOffset;
 // 포장 지도(R 시멘트, G 아스팔트, B 고해상도 물)를 읽습니다. 범위 밖과 가장자리는 0 으로 줄입니다.
 vec2 paveRaw(vec2 g) {
   // (켜짐 값 없이 읽습니다. 지도가 없을 때 묶인 빈 텍스처는 0 입니다.)
@@ -117,6 +134,7 @@ vec2 waterHiSample(vec2 g) {
   float edge = 1.0 - smoothstep(0.85, 0.99, max(abs(pUv.x * 2.0 - 1.0), abs(pUv.y * 2.0 - 1.0)));
   return vec2(texture2D(uPaveTex, pUv).b, edge);
 }
+#endif
 uniform float uFarUrban;
 uniform float uCityTerrainGain;
 uniform vec2  uCityDirXZ;
@@ -127,11 +145,13 @@ uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
 uniform float uCityPatchScale;
 uniform float uCityTimeScale;
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 uniform sampler2D uBldShadeTex;
 uniform float uBldShadeValid;
 uniform float uBldHeightValid;
 uniform float uBldHeightHalfM;
 uniform vec2  uBldEyeOffset;
+#endif
 uniform float uSnowCover;
 uniform float uFlatGround;   // 1 = 십자 점묘 얼룩 없이 매끈한 땅(땅 알갱이 켬·도트 모드) — 건물 uFlatFacade 와 같은 조건
 uniform float uGroundGrain;
@@ -139,8 +159,10 @@ uniform float uGroundGrainCell;
 uniform float uSnowLineM;
 uniform float uSnowBeltM;
 uniform float uSnowLatSign;
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 uniform sampler2D uSurfaceWeatherTex;
 uniform float uSurfaceWeatherValid;
+#endif
 uniform float uRainWetness;
 uniform float uSeasonPhase;      // 0..1 연중 계절 위상 (0=겨울, 0.25=봄, 0.5=여름, 0.75=가을; 남반구 +0.5 보정)
 uniform float uTemperateFactor;  // 0=열대, 1=온대(사계절 뚜렷)
@@ -174,7 +196,9 @@ ${LIT2_ENCODE_GLSL}
  * ⚠ 자료 밖으로 나가면 **거기서 멈춥니다.** 가장자리 값이 늘어난 것을
  * 지형으로 읽으면 패치 경계에 가짜 그림자 벽이 생깁니다.
  */
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 ${TERRAIN_HORIZON_GLSL}
+#endif
 
 #if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 /** 구운 해 쪽 능선 — x = 꼭대기의 눈 위 높이(m), y = 수평 거리(m). 인코딩은 SUN_SHADOW_BAKE_FRAG. */
@@ -184,7 +208,6 @@ vec2 sunRidgeZD() {
   float d = floor(t.b * 255.0 + 0.5) * 256.0 + floor(t.a * 255.0 + 0.5);
   return vec2(v * ${SUN_SHADOW_RANGE_M.toFixed(1)} * 2.0 - ${SUN_SHADOW_RANGE_M.toFixed(1)}, d);
 }
-#endif
 
 /** 해 원반 가운데보다 m(rad) 높은 수평선 위로 보이는 원반의 몫 — 원의 활꼴 넓이. */
 float sunDiscAbove(float m) {
@@ -192,27 +215,6 @@ float sunDiscAbove(float m) {
   return (acos(x) - x * sqrt(1.0 - x * x)) / 3.14159265;
 }
 
-/**
- * **눈에서 이 점까지의 공기 가운데 햇빛을 받는 몫** — 연무의 단일산란에 곱합니다.
- *
- * 해가 능선 뒤로 넘어가면 눈과 그 능선 사이의 공기가 통째로 산 그림자에 듭니다. 그러면 해 쪽 하늘을
- * 밝히는 앞방향 산란(해 둘레의 밝은 무리)을 그 공기는 못 받고, 능선은 제 뒤 하늘보다 확실히 어둡게
- * 섭니다 — 후쿠이 2026-10-02 17:31 사진에서 능선 아래/위 밝기 비 0.52~0.56, 능선 색조(파랑/빨강)
- * 1.06 대 하늘 0.58 (그늘 속 공기는 파란 하늘빛만 받습니다).
- *
- * 모형: 해 방위의 지평선을 만드는 능선(sunRidgeZD — 높이 z, 거리 D) 하나가 해 방향과 직각으로 길게
- * 놓여 있다고 봅니다. 시선 위의 점(수평 거리 s, 높이 s·tan(시선 고도), 해 쪽 성분 u = s·cos(방위차))에서
- * 그 꼭대기를 올려다본 각과 해 원반을 견줘 보이는 원반의 몫을 냅니다(u ≥ D 면 능선 너머라 1).
- * 시선을 **연무에 같은 몫씩 보태는** 여덟 토막으로 나눠 그 가운데서 잰 몫을 평균합니다.
- *
- * (2026-12-18) **표적 쪽 그림자도 같이 셉니다.** 눈 쪽 능선만 보면, 해가 낮아져 먼 능선 · 건물이 하나씩
- * 그늘에 들 때 그 표면만 어두워지고 바로 앞 공기는 여전히 해를 받아 밝은 무리(해 둘레 전방 산란)가
- * 그대로 남았습니다 — 나가사키 12-17 해질녘 1분마다 능선이 하나씩 뿌옇게, 강남 12-18 가려진 해 둘레가
- * 건물 · 지형 위에 주황으로 번짐. 실제로는 표적을 가린 가림막이 그 앞 공기에도 그늘을 드리웁니다.
- * 표적의 해 쪽 지평선각(굽힌 지도 hz)과 꼭대기 높이(대표값 — 지도에 거리가 없음)로 가림막을 세우고,
- * 시선 위 점마다 그 꼭대기 너머로 해 원반이 얼마나 보이는지를 눈 쪽 능선 몫에 곱합니다.
- * tgt = (지형 hz, 지형 무게, 건물 그림자 hz, 건물 무게), 무게 0 이면 예전과 같음.
- */
 const float HAZE_OCC_RELIEF_M = 150.0;   // 지형 가림막 꼭대기의 표적 위 높이 — 굽힌 지평선 지도엔 각만 있어 대표 기복으로 거리를 잡음
 const float HAZE_OCC_BLD_M = 20.0;       // 건물이 드리운 그림자: 대표 건물 높이
 float hazeTgtOccVis(float dh, float te, float cosDphi, float hz, float hc) {
@@ -222,7 +224,6 @@ float hazeTgtOccVis(float dh, float te, float cosDphi, float hz, float hc) {
   if (run <= 1.0) return 1.0;                           // 꼭대기 너머(해 쪽) 공기
   return sunDiscAbove(atan(hc + dh * te, run) - uSunAltRad);
 }
-#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 vec3 hazeLitWeight(vec3 dir, float distM, vec4 tgt) {
   if (uHazeShadow < 0.5) return vec3(1.0);
   bool eyeOn = uSunShadowValid > 0.5;
@@ -259,6 +260,7 @@ vec3 hazeLitWeight(vec3 dir, float distM, vec4 tgt) {
 }
 #endif
 
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 /**
  * Oren-Nayar 거친 확산 반사 계수(Lambert 대비 배율) — 산 표면 유형별 거칠기(σ, rad) 반영.
  * 숲(σ≈0.85)은 역광·사광에서 수관 내부 그림자로 반사가 크게 줄고, 바위(σ≈0.52)는 선명한 광물 대비,
@@ -302,6 +304,7 @@ float seasonBell(float phase, float center, float width) {
   float d = abs(fract(phase - center + 0.5) - 0.5);
   return 1.0 - smoothstep(width * 0.35, width, d);
 }
+#endif
 
 void main() {
 #ifdef TERRAIN_LAMP_OUT
@@ -460,49 +463,13 @@ void main() {
     gl_FragColor = vec4(finalCol * intensity, 1.0);
     return;
   }
-#endif
-  // ⚠ **해수면 아래는 그리지 않습니다.** 거기서 보이는 것은 땅이 아니라
-  //    물이고, 물은 SeaPlane 이 그립니다.
-  //
-  //    이걸 안 하면 Terrarium 이 **먼바다를 정확히 0 으로 자른다**는 성질에
-  //    걸립니다 (조사 때 표본 1024개 중 406개가 정확히 0). 그러면 지면
-  //    메시가 해수면과 **똑같은 높이**에 면을 깔고, 깊이 동률에서 지면이
-  //    이겨서 먼바다가 통째로 뭍으로 그려집니다. 실측: 맨 위 물이 이론
-  //    −0.053° 대신 평균 −0.48° (약 320m 앞)에서 잘렸습니다.
-  //
-  //    알려진 한계: 고도가 정확히 0m 인 **간척지·갯벌**도 물로 읽힙니다.
-  //    자료가 그 둘을 구분해 주지 않습니다.
-  //
-  // ⚠ **자료가 있을 때만** 자릅니다. DEM 을 못 받으면 대비책 지면이 고도 0 인
-  //    평평한 판인데, 조건 없이 자르면 그 판이 통째로 사라져 지면이 아예 안
-  //    그려집니다 (판정의 평판 대조가 0/1536 으로 잡았습니다).
-  // ⚠ 물가를 **매끄럽게 한 고도**(중앙+대각선 다섯 점 평균)로 가르는 것도
-  //   해 봤습니다. 실기의 "상자 모양으로 각진 경계"를 노린 것이었는데, 재 보니
-  //   경계의 각짐(2차 차분)이 **오히려 나빠졌습니다** (그때 잰 값으로
-  //   1.774 → 1.945; 해수면 겹침 뒤로 눈금이 내려가 지금은 1.349 → 1.551
-  //   이지만 방향은 같습니다 — COASTLINE_PLAN 10.5절).
-  //   (예전엔 2.286 → 2.571 로 적혀 있었습니다. 그 값을 낸 자가 줄마다
-  //   경계를 하나만 세어 표본이 29~37줄뿐이었고, 지금은 모든 경계를 세어
-  //   176~254줄입니다 — tools/shader-preview/verify-shore-sdf.js.)
-  //   섞어도 등고선이 다른 화소 모서리로 옮겨갈 뿐이었습니다. 그래서 뺐습니다.
-  // ⚠ 물가의 겹침은 **해수면 쪽에만** 줍니다. 여기는 0 그대로입니다.
-  //
-  //   지형은 정점에서 보간한 vElevM 로, 해수면은 **자기 격자의** 정점에서 읽은 고도(vWater)로
-  //   같은 0 등고선을 각자 계산합니다. 두 격자의 정점이 다르니
-  //   어긋나고, 어긋난 화소는 양쪽 다 버려 **구멍**이 됩니다(바닷가에서
-  //   4,821화소 — 지금은 옛 원반이 메우고 있었습니다).
-  //
-  //   그래서 해수면을 뭍 쪽으로 조금 넘겨 그립니다(SeaPlane 의
-  //   uShoreOverlapM). 반대로 **지형을 물 쪽으로 넘기면 안 됩니다** —
-  //   Terrarium 이 먼바다를 정확히 0 으로 자르므로, 문턱을 조금만 내려도
-  //   그 고원(근거리 패치의 38~41%)이 통째로 뭍으로 그려집니다. 실제로
-  //   −3m 로 해 봤다가 물 맨위가 −0.05° 에서 −0.48° 로 잘렸고
-  //   verify-coastline 6개 · verify-inland 1개가 걸렸습니다.
-  //
+#else
   // 화면 화소 발자국(m): 2x2 쿼드 미분이 discard 경계에서 깨지지 않게 먼저 잽니다. 발밑(3mm)까지 풀리도록 하한을 낮춤.
   // ⚠ 두 경로 모두에서 선언합니다 — 포장 경계 샤프닝(pvSharp)이 원래 경로에서도 씁니다(볼륨 전용으로 두면 원래 경로 셰이더가 컴파일되지 않음).
+#ifndef TERRAIN_DIST_OUT
   float pixG = max(0.003, 0.5 * length(fwidth(vGround)));
   vec2 wGround = vGround + uNoiseEyeOffset;
+#endif
   // 광역 외해 연결 마스크가 있으면 바다와 단절된 내륙 0m 이하 저지대는 잘라내지 않고 육지로 남깁니다.
   bool isSeaZone =
       uDemFarSeaValid > 0.5 ? (demFar_seaAt(vGround) > 0.5)
@@ -521,22 +488,13 @@ void main() {
   // §117 지형 거리 판 — 색 대신 눈에서 이 점까지 거리(km)를 적습니다.
   gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
   return;
-#endif
+#else
 #ifndef TERRAIN_LIT_OUT
   if (uDepthOnly > 0.5) {
     gl_FragColor = vec4(0.0);
     return;
   }
 #endif
-  //
-  // §157 **물가 근처의 고도는 화소마다 자료에서 다시 읽습니다 — 어디를 버릴지(위)는 그대로 두고, 칠하는 값만.**
-  //   젖은 띠·마른 띠·물가의 하늘 되비침·산 그림자의 출발 높이가 정점 고도(격자 살 간격 25~74m)를 삼각형 안에서 보간한
-  //   값이라 경계가 삼각형 모양 얼룩이 됐습니다. dem_shoreField 의 B-스플라인으로 흐린 고도(C2)를 쓰면 15m 자료 그대로,
-  //   화소 계단 없이 이어집니다. 버리는 자리를 화소마다 가르는 것은 **해 봤다가 접었습니다** — 정점 고도(지오메트리)와
-  //   버리는 규칙이 어긋나, 낮은 눈높이의 스치는 시선에서 지형이 버린 자리를 해수면이 못 덮는 가는 구멍이 납니다
-  //   (disc-horizon 바닷가 0 → 134~184화소, 방위 225° 한 줄. COASTLINE_PLAN 13절).
-  //   정점 고도가 높은 곳(12m 넘게 올라간 삼각형)은 읽지 않습니다 — 젖은·마른 띠는 해발 5m 아래에만 있으므로 읽기를 아낍니다.
-  //   despike 를 켠 패치는 성긴 자료(243m)라 흐리지 않습니다.
   float elevF = vElevM;   // 물가 근처의 칠에 쓰는 고도
   if (uShoreMode > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && vElevM < 12.0 && dem_inside(vGround) > 0.5) {
     float hbS; vec2 grS;

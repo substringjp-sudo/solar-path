@@ -345,6 +345,7 @@ export function createTerrainField(opts: {
     depthTest: true,
   });
 
+  material.name = 'terrainField:main';
   const mesh = new THREE.Mesh(
     createFieldGeometry(opts.rings ?? FIELD_RINGS, opts.spokes ?? FIELD_SPOKES,
                         opts.farM ?? FIELD_FAR_M, opts.nearM),
@@ -357,6 +358,7 @@ export function createTerrainField(opts: {
   // 자식으로 달지 않습니다 — `assignLayer` 가 자손까지 한 층으로 덮어씁니다. 부르는 쪽이 씬에 넣고
   // `LAYER_TERRAIN_DIST` 에 둡니다(여기서 이미 그 층으로 둡니다).
   const distMaterial = material.clone();
+  distMaterial.name = 'terrainField:dist';
   distMaterial.uniforms = material.uniforms;
   distMaterial.defines = { ...(material.defines ?? {}), TERRAIN_DIST_OUT: 1 };
   distMaterial.transparent = false;
@@ -367,6 +369,7 @@ export function createTerrainField(opts: {
   distMesh.layers.set(LAYER_TERRAIN_DIST);
   // §129 볼륨 하늘용 쌍둥이 — 알베도·햇빛 몫(TERRAIN_LIT_OUT). 균일변수는 격자와 같은 객체입니다.
   const litMaterial = material.clone();
+  litMaterial.name = 'terrainField:lit';
   litMaterial.uniforms = material.uniforms;
   litMaterial.defines = { ...(material.defines ?? {}), TERRAIN_LIT_OUT: 1 };
   litMaterial.transparent = false;
@@ -377,6 +380,7 @@ export function createTerrainField(opts: {
   litMesh.layers.set(LAYER_TERRAIN_LIT);
   // 2026-11-18 가로등 빛 웅덩이 — 지형 위에 더하는 쌍둥이(창문 불빛처럼). 깊이는 격자가 쓴 것을 읽기만 합니다.
   const lampMaterial = material.clone();
+  lampMaterial.name = 'terrainField:lamp';
   lampMaterial.uniforms = material.uniforms;
   lampMaterial.defines = { ...(material.defines ?? {}), TERRAIN_LAMP_OUT: 1 };
   lampMaterial.transparent = true;

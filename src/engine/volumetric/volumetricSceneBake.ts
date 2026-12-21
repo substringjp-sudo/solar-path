@@ -377,6 +377,10 @@ export async function runVolStage1(c: VolC1) {
       TONE_CHROMA_GLSL + 'uniform float uInlineToneOn;\nvoid mainImage(',
     );
   }
+  const glCtx = renderer.getContext?.();
+  if (!glCtx || glCtx.isContextLost?.() || !glCtx.getContextAttributes?.()) {
+    throw new Error('WebGL context lost before EffectComposer');
+  }
   const composer = new EffectComposer(renderer, { frameBufferType: opt.bufferType === 'float' ? FloatType : HalfFloatType, multisampling: 0 });
   ckpt('합성기:EffectComposer 만든 뒤');
   composer.addPass(new RenderPass(scene, camera));
