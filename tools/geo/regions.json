@@ -128,6 +128,212 @@
         "filename": "jp_kyushu_mvt_v1.pmtiles",
         "layerId": "jp-kyushu-mvt"
       }
+    },
+    "jp-chubu": {
+      "label": "일본 주부(나고야·후지산·시즈오카·나가노·가나자와)",
+      "bbox": [136.00, 34.50, 139.20, 37.60],
+      "priority": 120,
+      "dem": {
+        "enabled": true,
+        "source": "copernicus",
+        "minZoom": 11,
+        "maxZoom": 12,
+        "pngFilter": "up",
+        "quantizeStep": 4,
+        "filename": "jp_chubu_dem_v1.pmtiles",
+        "layerId": "jp-chubu-dem"
+      },
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/japan/chubu-latest.osm.pbf",
+        "pbfFilename": "jp-chubu-latest.osm.pbf",
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "jp_chubu_mvt_v1.pmtiles",
+        "layerId": "jp-chubu-mvt"
+      }
+    },
+    "jp-hokkaido": {
+      "label": "일본 홋카이도(삿포로·오타루·하코다테)",
+      "bbox": [139.30, 41.30, 145.90, 45.60],
+      "priority": 120,
+      "dem": {
+        "enabled": true,
+        "source": "copernicus",
+        "minZoom": 11,
+        "maxZoom": 12,
+        "pngFilter": "up",
+        "quantizeStep": 4,
+        "filename": "jp_hokkaido_dem_v1.pmtiles",
+        "layerId": "jp-hokkaido-dem"
+      },
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/japan/hokkaido-latest.osm.pbf",
+        "pbfFilename": "jp-hokkaido-latest.osm.pbf",
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "jp_hokkaido_mvt_v1.pmtiles",
+        "layerId": "jp-hokkaido-mvt"
+      }
+    },
+    "jp-tohoku": {
+      "label": "일본 도호쿠(센다이·아오모리)",
+      "bbox": [139.50, 36.80, 142.10, 41.60],
+      "priority": 120,
+      "dem": {
+        "enabled": true,
+        "source": "copernicus",
+        "minZoom": 11,
+        "maxZoom": 12,
+        "pngFilter": "up",
+        "quantizeStep": 4,
+        "filename": "jp_tohoku_dem_v1.pmtiles",
+        "layerId": "jp-tohoku-dem"
+      },
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/japan/tohoku-latest.osm.pbf",
+        "pbfFilename": "jp-tohoku-latest.osm.pbf",
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "jp_tohoku_mvt_v1.pmtiles",
+        "layerId": "jp-tohoku-mvt"
+      }
+    },
+    "jp-chugoku": {
+      "label": "일본 주고쿠(히로시마·오카야마)",
+      "bbox": [130.80, 33.70, 134.50, 35.70],
+      "priority": 120,
+      "dem": {
+        "enabled": true,
+        "source": "copernicus",
+        "minZoom": 11,
+        "maxZoom": 12,
+        "pngFilter": "up",
+        "quantizeStep": 4,
+        "filename": "jp_chugoku_dem_v1.pmtiles",
+        "layerId": "jp-chugoku-dem"
+      },
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/japan/chugoku-latest.osm.pbf",
+        "pbfFilename": "jp-chugoku-latest.osm.pbf",
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "jp_chugoku_mvt_v1.pmtiles",
+        "layerId": "jp-chugoku-mvt"
+      }
+    },
+    "jp-shikoku": {
+      "label": "일본 시코쿠(다카마쓰·마쓰야마)",
+      "bbox": [132.00, 32.70, 134.80, 34.60],
+      "priority": 120,
+      "dem": {
+        "enabled": true,
+        "source": "copernicus",
+        "minZoom": 11,
+        "maxZoom": 12,
+        "pngFilter": "up",
+        "quantizeStep": 4,
+        "filename": "jp_shikoku_dem_v1.pmtiles",
+        "layerId": "jp-shikoku-dem"
+      },
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/japan/shikoku-latest.osm.pbf",
+        "pbfFilename": "jp-shikoku-latest.osm.pbf",
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "jp_shikoku_mvt_v1.pmtiles",
+        "layerId": "jp-shikoku-mvt"
+      }
+    },
+    "jp-okinawa": {
+      "label": "일본 오키나와(나하·미야코지마·이시가키)",
+      "bbox": [123.60, 24.00, 128.40, 27.10],
+      "priority": 120,
+      "dem": {
+        "enabled": true,
+        "source": "copernicus",
+        "minZoom": 11,
+        "maxZoom": 12,
+        "pngFilter": "up",
+        "quantizeStep": 4,
+        "filename": "jp_okinawa_dem_v1.pmtiles",
+        "layerId": "jp-okinawa-dem"
+      },
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/japan/kyushu-latest.osm.pbf",
+        "pbfFilename": "jp-kyushu-latest.osm.pbf",
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "jp_okinawa_mvt_v1.pmtiles",
+        "layerId": "jp-okinawa-mvt"
+      }
+    },
+    "hk": {
+      "label": "홍콩(빅토리아 피크·구룡·홍콩섬)",
+      "bbox": [113.80, 22.14, 114.45, 22.58],
+      "priority": 120,
+      "sat": {
+        "enabled": true,
+        "year": 2016,
+        "zooms": "6,8,10",
+        "filename": "hk_sat_v1.pmtiles",
+        "layerId": "hk-sat"
+      },
+      "dem": {
+        "enabled": true,
+        "source": "copernicus",
+        "minZoom": 11,
+        "maxZoom": 12,
+        "pngFilter": "up",
+        "quantizeStep": 4,
+        "filename": "hk_dem_v1.pmtiles",
+        "layerId": "hk-dem"
+      },
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/china/hong-kong-latest.osm.pbf",
+        "pbfFilename": "hk-latest.osm.pbf",
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "hk_mvt_v1.pmtiles",
+        "layerId": "hk-mvt"
+      }
+    },
+    "tw": {
+      "label": "대만 전역(타이베이·가오슝·타이중·아리산)",
+      "bbox": [119.90, 21.85, 122.05, 25.35],
+      "priority": 100,
+      "sat": {
+        "enabled": true,
+        "year": 2016,
+        "zooms": "6,8,10",
+        "filename": "tw_sat_v1.pmtiles",
+        "layerId": "tw-sat"
+      },
+      "dem": {
+        "enabled": true,
+        "source": "copernicus",
+        "minZoom": 11,
+        "maxZoom": 12,
+        "pngFilter": "up",
+        "quantizeStep": 4,
+        "filename": "tw_dem_v1.pmtiles",
+        "layerId": "tw-dem"
+      },
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf",
+        "pbfFilename": "tw-latest.osm.pbf",
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "tw_mvt_v1.pmtiles",
+        "layerId": "tw-mvt"
+      }
     }
   }
 }
