@@ -42,7 +42,7 @@ cat > "$OUT_DIR/index.html" <<HTML
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, shrink-to-fit=no" />
   <title>ForeScape — 3D Sky &amp; Sunset Simulator</title>
   <link rel="icon" href="/favicon.ico" />
   <style id="expo-reset">
@@ -51,6 +51,8 @@ cat > "$OUT_DIR/index.html" <<HTML
       margin: 0;
       padding: 0;
       overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
       background: #070A12;
       color: #F8FAFC;
     }

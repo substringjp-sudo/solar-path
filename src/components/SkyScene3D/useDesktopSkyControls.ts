@@ -70,7 +70,27 @@ export function useDesktopSkyControls(
       c.requestRender(4);
     };
 
+    const resetZoomToDefault = () => {
+      const c = ctxRef.current;
+      if (!c.isActiveRef.current || c.disableGesturesRef.current) return;
+      c.cancelSettleRef.current();
+      c.teleRef.current = 1;
+      c.onChangeTelephotoRef.current?.(1);
+      c.applyZoomProgressRef.current(P_BASE, { force: true });
+      c.setCameraFov(c.fovRef.current);
+      c.requestRender(4);
+    };
+
     const handleWheel = (e: WheelEvent) => {
+      // 브라우저 페이지 확대·축소(트랙패드 핀치 ctrlKey, Ctrl/Cmd + 휠)는 전역 차단 후 시뮬레이터 줌에 연동
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (ctxRef.current.isActiveRef.current && !ctxRef.current.disableGesturesRef.current) {
+          const pinchStep = Math.max(-2.5, Math.min(2.5, -e.deltaY / 35));
+          if (Math.abs(pinchStep) > 0.005) applyZoomDelta(pinchStep);
+        }
+        return;
+      }
       if (e.defaultPrevented) return;
       const el = containerRef.current as HTMLElement | null;
       if (!el || !el.contains(e.target as Node)) return;
@@ -85,15 +105,57 @@ export function useDesktopSkyControls(
       applyZoomDelta(step);
     };
 
+    // Safari 트랙패드 핀치 제스처(gesturestart/gesturechange/gestureend) 전역 차단 및 시뮬레이터 줌 연동
+    let lastGestureScale = 1;
+    const handleGestureStart = (e: Event) => {
+      e.preventDefault();
+      const s = (e as { scale?: number }).scale;
+      lastGestureScale = typeof s === 'number' && s > 0 ? s : 1;
+    };
+    const handleGestureChange = (e: Event) => {
+      e.preventDefault();
+      const s = (e as { scale?: number }).scale;
+      if (typeof s !== 'number' || s <= 0) return;
+      const ratio = s / (lastGestureScale || 1);
+      lastGestureScale = s;
+      if (ctxRef.current.isActiveRef.current && !ctxRef.current.disableGesturesRef.current && Math.abs(ratio - 1) > 0.002) {
+        applyZoomDelta(Math.max(-2.5, Math.min(2.5, Math.log2(ratio) * 6)));
+      }
+    };
+    const handleGestureEnd = (e: Event) => {
+      e.preventDefault();
+      lastGestureScale = 1;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key;
+      const code = e.code;
+      // Ctrl/Cmd + (+ / - / 0) 브라우저 페이지 확대·축소 차단 후 시뮬레이터 줌에 연동
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (k === '=' || k === '+' || code === 'Equal' || code === 'NumpadAdd') {
+          e.preventDefault();
+          applyZoomDelta(1);
+          return;
+        }
+        if (k === '-' || k === '_' || code === 'Minus' || code === 'NumpadSubtract') {
+          e.preventDefault();
+          applyZoomDelta(-1);
+          return;
+        }
+        if (k === '0' || code === 'Digit0' || code === 'Numpad0') {
+          e.preventDefault();
+          resetZoomToDefault();
+          return;
+        }
+        return;
+      }
+      if (e.altKey) return;
       const c = ctxRef.current;
       if (!c.isActiveRef.current || c.disableGesturesRef.current) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       const panStep = e.shiftKey ? 8 : 3;
-      const k = e.key;
       if (k === 'ArrowLeft') {
         c.cameraAzRef.current = (c.cameraAzRef.current - panStep + 360) % 360;
       } else if (k === 'ArrowRight') {
@@ -123,12 +185,18 @@ export function useDesktopSkyControls(
     };
 
     window.addEventListener('wheel', handleWheel, { passive: false });
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, { passive: false });
+    window.addEventListener('gesturestart', handleGestureStart, { passive: false });
+    window.addEventListener('gesturechange', handleGestureChange, { passive: false });
+    window.addEventListener('gestureend', handleGestureEnd, { passive: false });
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerUp);
     return () => {
       window.removeEventListener('wheel', handleWheel);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('gesturestart', handleGestureStart);
+      window.removeEventListener('gesturechange', handleGestureChange);
+      window.removeEventListener('gestureend', handleGestureEnd);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
       if (node?.style) node.style.cursor = prevCursor;
