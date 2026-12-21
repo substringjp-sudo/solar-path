@@ -8,6 +8,8 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import * as THREE from 'three';
+import { useLayoutMode } from '../../hooks/useLayoutMode';
+import { DesktopEdgeRuler } from './DesktopEdgeRuler';
 
 export interface BottomCompassRulerHandle {
   updateFromCamera: (args: {
@@ -111,7 +113,7 @@ const CenterDegBadge = React.memo(
   }),
 );
 
-export const BottomCompassRuler = forwardRef<BottomCompassRulerHandle, object>((_props, ref) => {
+const MobileBottomCompassRuler = forwardRef<BottomCompassRulerHandle, object>((_props, ref) => {
   const [layout, setLayout] = useState<RulerLayout | null>(null);
 
   const stripTx = useRef(new Animated.Value(0)).current;
@@ -236,6 +238,12 @@ export const BottomCompassRuler = forwardRef<BottomCompassRulerHandle, object>((
       <CenterDegBadge ref={centerBadgeRef} />
     </View>
   );
+});
+
+export const BottomCompassRuler = forwardRef<BottomCompassRulerHandle, object>((_props, ref) => {
+  const { isDesktop } = useLayoutMode();
+  if (isDesktop) return <DesktopEdgeRuler ref={ref} />;
+  return <MobileBottomCompassRuler ref={ref} />;
 });
 
 const styles = StyleSheet.create({
