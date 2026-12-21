@@ -152,8 +152,16 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
 
   const handleTrackPointerDown = useCallback((e: any) => {
     if (Platform.OS !== 'web') return;
-    const clientX = e?.nativeEvent?.clientX ?? e?.clientX;
+    const nativeEv = e?.nativeEvent ?? e;
+    const clientX = nativeEv?.clientX;
     if (typeof clientX !== 'number') return;
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    const node = trackRef.current as HTMLElement | null;
+    const pointerId = typeof nativeEv?.pointerId === 'number' ? nativeEv.pointerId : null;
+    if (pointerId !== null) {
+      try { node?.setPointerCapture?.(pointerId); } catch {}
+    }
     draggingRef.current = true;
     onSlideStart('time');
     pickAtClientX(clientX);
@@ -161,14 +169,19 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
     const onUp = () => {
       if (!draggingRef.current) return;
       draggingRef.current = false;
+      if (pointerId !== null) {
+        try { if (node?.hasPointerCapture?.(pointerId)) node.releasePointerCapture(pointerId); } catch {}
+      }
       onSlideEnd('time');
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
   }, [onSlideStart, onSlideEnd, pickAtClientX]);
 
   const shiftDay = (deltaDays: number) => {
@@ -474,7 +487,7 @@ const styles = StyleSheet.create({
     minWidth: 160,
     paddingVertical: 4,
     justifyContent: 'center',
-    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : null),
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none', touchAction: 'none' } as any) : null),
   },
   trackRail: {
     height: 8,
