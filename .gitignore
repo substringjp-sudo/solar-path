@@ -71,3 +71,6 @@ modules/*/android/.cxx/
 # 볼륨 구름 엔진 비교 벤치마크 산출물
 tools/audit/out-cloud-compare/
 tools/audit/out-terrain-lut-ab/
+
+# 지리 타일(DEM·OSM·위성) 빌드용 로컬 다운로드 캐시
+.cache/
