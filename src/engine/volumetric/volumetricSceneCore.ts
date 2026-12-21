@@ -725,7 +725,7 @@ export interface VolumetricScene {
    * 하늘 화면이 어둡고 채도가 높았음), **알파는 구름 불투명도**(1 − 투과율) — 합성기가 천체를 구름 뒤로 보내고
    * 지형 앞 구름을 다시 얹는 데 씁니다. 지형 거리 판을 넘겼으면 지형 화소의 하늘은 검게(지형 앞 구름만) 그립니다.
    */
-  renderToTexture(deltaSec: number): Texture;
+  renderToTexture(deltaSec: number): Texture | null;
   getLastOutputTexture?(): Texture | null;
   /** 자체 엔진 MRT 1번 출력: (frontDistKm, transmittance, opticalDepthProxy, hitValid). */
   getCloudDepthTexture?(): Texture | null;

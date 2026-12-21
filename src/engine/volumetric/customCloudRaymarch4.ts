@@ -35,7 +35,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         }
 
         // 에너지 보존형 Beer-Lambert 적분
-        if (any(isnan(sampleLit)) || any(isinf(sampleLit))) sampleLit = vec3(0.0);
+        if (volBadV3(sampleLit)) sampleLit = vec3(0.0);
         mediump float stepTrans = exp(-density * curStep);
         accumLight += transmittance * sampleLit * (1.0 - stepTrans);
         transmittance *= stepTrans;
@@ -102,7 +102,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
               vec2 mDrK = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
               mediump vec4 msK = sampleMacroPair(clamp((planeC * 0.001 + mDrK) * invExtKmSub + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
               mediump float mCovK = mBandK < 0.5 ? msK.r : mBandK < 1.5 ? msK.g : msK.b;
-              mediump float gMSK = dot(texture(tMacroLut, vec2(clamp(mCovK, 0.0, 1.0), 0.5)), wMaskK);
+              mediump float gMSK = dot(textureLod(tMacroLut, vec2(clamp(mCovK, 0.0, 1.0), 0.5), 0.0), wMaskK);
               covK = clamp((covK - gMSK) / max(1.0 - gMSK, 1e-3), 0.0, 1.0);
             }
             if (covK > 0.02) {
@@ -116,7 +116,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
             float dToBase = clamp((max(cloudBaseAlt, 600.0) - hS) / max(muSun, 0.08), 0.0, 45000.0);
             vec3 dRelBase = (pS + uSunDir * dToBase) - uOriginM;
             vec2 fUvS = clamp(vec2(dot(dRelBase, uEast), dot(dRelBase, uNorth)) / max(2.0 * uFarSunHalfM, 1000.0) + 0.5, vec2(0.0), vec2(1.0));
-            sunBeamT *= mix(1.0, texture(tFarSun, fUvS).r, uFarSunWeight * 0.55);
+            sunBeamT *= mix(1.0, textureLod(tFarSun, fUvS, 0.0).r, uFarSunWeight * 0.55);
           }
           mediump float rayHaze = exp(-max(hS, 0.0) / 2600.0) * exp(-tS / 22000.0);
           subLight += subTrans * sunIrrBase * (uGodRayIntensity * 0.000018 * sunBeamT * rayHaze * shaftPhase * dsSub);
@@ -186,7 +186,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       if (isFarWave) {
         vec2 wxy = planeM + uWaveDriftM;
         vec3 wuv = vec3(wxy / max(2.0 * uWaveBox.x, 1000.0) + 0.5, 0.5);
-        mediump float wv = texture(tWave, wuv).r;
+        mediump float wv = textureLod(tWave, wuv, 0.0).r;
         mediump float ws = wv - uWaveP.x;
         mediump float wc = clamp(uWaveP.z * ws, 0.0, 1.0);
         mediump float wFine = textureLod(tNoiseTile, wxy * 0.00032, 0.0).a;
@@ -222,7 +222,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
           vec2 mUv = clamp((pKm + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0));
           mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
           mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
-          mediump float gMSRaw = dot(texture(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5)), wMask);
+          mediump float gMSRaw = dot(textureLod(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5), 0.0), wMask);
           mediump float gMS = breakCloudHole(pKm, kDr, length(kDr), gMSRaw, fWisp);
           dens = clamp((dens - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
           mediump float fEdgePow = mix(1.85, 1.12, clamp(fWisp, 0.0, 1.0));
@@ -260,7 +260,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       mediump float fFarT = 1.0;
       if (uFarSunOn > 0.5 && uFarSunWeight > 0.001) {
         vec2 fSunUv = clamp(planeM / max(2.0 * uFarSunHalfM, 1000.0) + 0.5, vec2(0.0), vec2(1.0));
-        mediump vec4 fSunSamp = texture(tFarSun, fSunUv);
+        mediump vec4 fSunSamp = textureLod(tFarSun, fSunUv, 0.0);
         mediump float fMidW = smoothstep(2200.0, 3800.0, hMidM);
         mediump float fHiW = max(isIce, smoothstep(6000.0, 7800.0, hMidM));
         mediump float fChan = mix(mix(fSunSamp.r, fSunSamp.g, fMidW), fSunSamp.b, fHiW);
@@ -315,7 +315,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       mediump vec3 fAtmT, fAtmInscatter;
       computeBrunetonAerial(uCamPosEcef, camH, rayDir, farFirstHit, farFirstH, uSunDir, muSun, sunIrrBase, skyIrr, cosTheta, farAccA, 120.0, fAtmT, fAtmInscatter);
       farRgb = farRgb * fAtmT + fAtmInscatter * farAccA;
-      if (any(isnan(farRgb)) || any(isinf(farRgb))) farRgb = vec3(0.0);
+      if (volBadV3(farRgb)) farRgb = vec3(0.0);
       accumLight += transmittance * farRgb;
       transmittance *= (1.0 - farAccA);
       alpha = clamp(1.0 - transmittance, 0.0, 1.0);
@@ -324,7 +324,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
   }
 
   vec4 outCol = vec4(max(accumLight, vec3(0.0)), alpha);
-  if (any(isnan(outCol)) || any(isinf(outCol))) outCol = vec4(0.0);
+  if (volBadV4(outCol)) outCol = vec4(0.0);
   fragColor = outCol;
   float outDistKm = firstHitDist > 0.0 ? min(firstHitDist * 0.001, 250.0) : (farFirstHitOut > 0.0 ? min(farFirstHitOut * 0.001, 250.0) : 250.0);
   float outHit = (firstHitDist > 0.0 || farFirstHitOut > 0.0) ? 1.0 : 0.0;

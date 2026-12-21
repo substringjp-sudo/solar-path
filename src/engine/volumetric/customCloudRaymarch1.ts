@@ -155,6 +155,11 @@ const float PI = 3.14159265359;
 const float RECIPROCAL_PI = 0.31830988618;
 const float RECIPROCAL_PI4 = 0.07957747155;
 
+// FXC(D3D11) warning X3577 회피용 유한성 가드 (isnan/isinf 대신 범위 비교)
+bool volBadF(float x) { return !(x >= -1e20 && x <= 1e20); }
+bool volBadV3(vec3 v) { return !(v.x >= -1e20 && v.x <= 1e20 && v.y >= -1e20 && v.y <= 1e20 && v.z >= -1e20 && v.z <= 1e20); }
+bool volBadV4(vec4 v) { return !(v.x >= -1e20 && v.x <= 1e20 && v.y >= -1e20 && v.y <= 1e20 && v.z >= -1e20 && v.z <= 1e20 && v.w >= -1e20 && v.w <= 1e20); }
+
 // 지형 거리 디코딩 (SceneComposer TERRAIN_DIST_GLSL 호환: 16비트 log2, 1m ~ 1048km)
 float decodeTerrainDistM(vec4 enc) {
   float t = (floor(enc.r * 255.0 + 0.5) * 256.0 + floor(enc.g * 255.0 + 0.5)) / 65535.0;
@@ -199,8 +204,8 @@ mediump vec4 getLayerDensity(mediump vec4 hf) {
 // 매크로 A|B 쌍(2N×N) 또는 단일 GPU PDE(N×N) 텍스처 샘플 (textureSize 제거로 컴파일 IR 축소)
 mediump vec4 sampleMacroPair(vec2 muv, float m) {
   vec2 c = clamp(muv, vec2(uMacroTexInfo.y), vec2(1.0 - uMacroTexInfo.y));
-  if (uMacroTexInfo.x < 0.5) return texture(tMacro, c);
-  return mix(texture(tMacro, vec2(c.x * 0.5, c.y)), texture(tMacro, vec2(c.x * 0.5 + 0.5, c.y)), m);
+  if (uMacroTexInfo.x < 0.5) return textureLod(tMacro, c, 0.0);
+  return mix(textureLod(tMacro, vec2(c.x * 0.5, c.y), 0.0), textureLod(tMacro, vec2(c.x * 0.5 + 0.5, c.y), 0.0), m);
 }
 
 // 성장 PDE 는 액체 응결 · 상승기류 대류 성장(qc, w) 모형 — 얼음 결정 층(권운 · 권층운)은 느린 승화 성장과 낙하 줄로 모양이 잡히므로
@@ -213,7 +218,7 @@ mediump vec4 sampleGrowthLane(vec2 planeM, int lane) {
   float row = (lane >= 2) ? 1.0 : 0.0;
   vec2 localUv = fract(planeM / max(uGrowthExtentM, 1000.0) + 0.5);
   vec2 atlasUv = vec2(col, row) * 0.5 + (vec2(0.5 / 128.0) + localUv * (127.0 / 128.0)) * 0.5;
-  return texture(tGrowth, atlasUv);
+  return textureLod(tGrowth, atlasUv, 0.0);
 }
 
 // 둘째 무늬판 B(37° 회전 · 1.618× 스케일) 및 분산 보존 혼합 (cloudFlowShader.ts 정확 일치)
@@ -479,7 +484,7 @@ mediump float sampleCityLight(vec2 planeM) {
     vec2 cUv = relM / max(uCityExtentM, 1000.0) + 0.5;
     mediump float edgeFade = smoothstep(0.50, 0.42, max(abs(cUv.x - 0.5), abs(cUv.y - 0.5)));
     if (edgeFade <= 0.001) return 0.0;
-    return clamp(texture(tCity, clamp(cUv, vec2(0.0), vec2(1.0))).r, 0.0, 1.5) * edgeFade;
+    return clamp(textureLod(tCity, clamp(cUv, vec2(0.0), vec2(1.0)), 0.0).r, 0.0, 1.5) * edgeFade;
   }
   return uCityFallback * exp(-length(relM) / 25000.0);
 }

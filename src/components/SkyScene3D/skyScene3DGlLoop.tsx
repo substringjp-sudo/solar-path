@@ -186,16 +186,18 @@ export function glStage5(k: GK5) {
           const webBakeBusy = Platform.OS === 'web' && k.volBusyRef.current;
           if (!webBakeBusy && liveStaggerOk && (startupFast || (!isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= (Platform.OS === 'web' ? 120 : 400)))) {
             const threeR = renderer as unknown as THREE.WebGLRenderer;
-            const maxPerFrame = Platform.OS === 'web' ? 1 : (startupFast ? 4 : 1);
+            const webAsyncOk = Platform.OS === 'web' && typeof (threeR as unknown as { compileAsync?: unknown }).compileAsync === 'function';
+            const maxPerFrame = webAsyncOk ? 4 : (Platform.OS === 'web' ? 1 : (startupFast ? 4 : 1));
             let didPrecompile = false;
             const cStep = composerNow.prewarmShadersStep?.(threeR, maxPerFrame);
             if (cStep && cStep.compiled > 0) didPrecompile = true;
             let vStep: { compiled: number; remaining: number; done: boolean } | undefined;
-            if (((Platform.OS !== 'web' && startupFast) || !didPrecompile) && volRef.current?.precompileStep) {
+            const webDeferredVolCompile = Platform.OS === 'web' && Boolean(volRef.current) && !volRes.volTex;
+            if (!webDeferredVolCompile && (webAsyncOk || (Platform.OS !== 'web' && startupFast) || !didPrecompile) && volRef.current?.precompileStep) {
               vStep = volRef.current.precompileStep(maxPerFrame);
               if (vStep.compiled > 0) didPrecompile = true;
             }
-            if (((Platform.OS !== 'web' && startupFast) || !didPrecompile) && sceneShaderCompiler.hasPending()) {
+            if ((webAsyncOk || (Platform.OS !== 'web' && startupFast) || !didPrecompile) && sceneShaderCompiler.hasPending()) {
               const sStep = sceneShaderCompiler.step(threeR, maxPerFrame);
               if (sStep.compiled > 0) didPrecompile = true;
             }

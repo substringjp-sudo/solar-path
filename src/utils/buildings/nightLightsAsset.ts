@@ -20,6 +20,7 @@ import { fromBase64, toBase64 } from '../base64';
 import { nativeDecodePngRgbaAsync } from '../../../modules/native-bake';
 import { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from '../../engine/volumetric/volumetricCache';
 import { readWebGpuBakeCache, writeWebGpuBakeCache } from '../cache/webGpuBakeCache';
+import { readWebBinaryCache, writeWebBinaryCache } from '../cache/webBinaryCache';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 
 export { fromBase64 };
@@ -151,6 +152,11 @@ if (STBN_BIN_FILE) {
       enqueueChunkedBinaryWrite(STBN_BIN_FILE, bytes);
     },
   });
+} else if (Platform.OS === 'web') {
+  setStbnDiskCacheAdapter({
+    read: () => readWebGpuBakeCache('stbn_3d_v1.bin'),
+    write: (bytes: Uint8Array) => writeWebGpuBakeCache('stbn_3d_v1.bin', bytes),
+  });
 }
 
 // 구름 3D 노이즈(약 3MB) · 대기 표(수십 MB) 굽기 결과 — 첫 실행에 GPU 에서 읽어 저장, 다음 실행부터 그대로 올림(volumetricScene.ts).
@@ -260,6 +266,11 @@ if (MVT_CACHE_DIR) {
         void pruneMvtDiskCacheIfNeeded();
       }
     },
+  });
+} else if (Platform.OS === 'web') {
+  setMvtDiskCacheAdapter({
+    read: readWebBinaryCache,
+    write: writeWebBinaryCache,
   });
 }
 

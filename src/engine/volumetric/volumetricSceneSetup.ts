@@ -158,7 +158,8 @@ export async function runVolStage0(c: VolC0) {
 
   // §128 분광 표면 하늘 환산 상수가 683(상대)입니다 — 표를 만들기 전에 효과를 만들므로 여기서 정하고, 생성기 패치가
   // 실패하면 아래에서 3파장 값으로 되돌립니다(균일변수가 이 Vector3 를 그대로 가리킴).
-  vst.spectral = !options.precomputed && (options.spectral ?? true);
+  // 웹(Windows ANGLE/D3D11)은 디스크 LUT 캐시가 없어 매번 새로 굽므로 기본 3파장(1배치, 5배 고속)을 사용합니다.
+  vst.spectral = !options.precomputed && (options.spectral ?? !IS_WEB);
   const atmosphereParams = renderAtmosphere(vst.spectral);
   /**
    * 계측: 직전 표식 이후 걸린 시간(앞구간ms)과, 그때까지 GL 스레드에 쌓인 일을 기다린 시간(GL대기ms)을 따로 남깁니다.

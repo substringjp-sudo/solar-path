@@ -39,9 +39,13 @@ varying vec2  vWeatherUv;
 varying float vWeatherIn;
 
 float bf_groundAtEye() {
-  if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) return demEye_elevationAt(vec2(0.0));
-  if (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) return dem_elevationAt(vec2(0.0));
-  return uObsElevM;
+  float res = uObsElevM;
+  if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) {
+    res = demEye_elevationAt(vec2(0.0));
+  } else if (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) {
+    res = dem_elevationAt(vec2(0.0));
+  }
+  return res;
 }
 
 float bf_fineWeight(vec2 g) {

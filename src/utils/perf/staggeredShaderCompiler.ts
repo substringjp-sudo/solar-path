@@ -52,12 +52,16 @@ const nowMs = (): number => {
  * materialProperties.__version 은 첫 draw(setProgram)에서 갱신하므로, 중복 컴파일을 피하기 위해 함께 추적합니다.
  */
 const precompiledVersions = new WeakMap<THREE.WebGLRenderer, WeakMap<THREE.Material, number>>();
+const compilingVersions = new WeakMap<THREE.WebGLRenderer, WeakMap<THREE.Material, number>>();
 
-function getRendererVerMap(renderer: THREE.WebGLRenderer): WeakMap<THREE.Material, number> {
-  let m = precompiledVersions.get(renderer);
+function getRendererVerMap(
+  store: WeakMap<THREE.WebGLRenderer, WeakMap<THREE.Material, number>>,
+  renderer: THREE.WebGLRenderer,
+): WeakMap<THREE.Material, number> {
+  let m = store.get(renderer);
   if (!m) {
     m = new WeakMap<THREE.Material, number>();
-    precompiledVersions.set(renderer, m);
+    store.set(renderer, m);
   }
   return m;
 }
@@ -75,6 +79,15 @@ export function isMaterialCompiled(
   if (props.__version === material.version) return true;
   const tracked = precompiledVersions.get(renderer)?.get(material);
   return tracked === material.version;
+}
+
+/** 해당 renderer에서 material의 현재 버전이 비동기 컴파일(compileAsync) 진행 중인지 확인합니다. */
+export function isMaterialCompiling(
+  renderer: THREE.WebGLRenderer,
+  material: THREE.Material | null | undefined,
+): boolean {
+  if (!material) return false;
+  return compilingVersions.get(renderer)?.get(material) === material.version;
 }
 
 /** 단일 오브젝트/재질만 컴파일·링크합니다(이미 최신 버전이면 0 비용으로 건너뜀). */
@@ -104,13 +117,76 @@ export function compileSingleMaterial(
   }
   const dt = nowMs() - t0;
   if (mat) {
-    getRendererVerMap(renderer).set(mat, mat.version);
+    getRendererVerMap(precompiledVersions, renderer).set(mat, mat.version);
   }
   return { compiled: true, ms: dt };
 }
 
+/**
+ * Three.js r164+ `renderer.compileAsync()` (KHR_parallel_shader_compile)로 단일 재질을 백그라운드 워커 스레드에서
+ * 논블로킹 컴파일·링크합니다. 이미 컴파일 완료되었거나 진행 중이면 즉시 건너뜁니다.
+ * `compileAsync` 미지원 환경에서는 동기 `compileSingleMaterial`로 폴백합니다.
+ */
+export function compileSingleMaterialAsync(
+  renderer: THREE.WebGLRenderer,
+  object: THREE.Object3D,
+  camera: THREE.Camera,
+  targetScene?: THREE.Scene,
+  explicitMat?: THREE.Material,
+  renderTarget?: THREE.WebGLRenderTarget | null,
+): { started: boolean; syncCompiled: boolean; ms: number } {
+  const mat = explicitMat ?? ((object as unknown as { material?: THREE.Material }).material ?? null);
+  if (mat && (isMaterialCompiled(renderer, mat) || isMaterialCompiling(renderer, mat))) {
+    return { started: false, syncCompiled: false, ms: 0 };
+  }
+  const asyncFn = (renderer as unknown as {
+    compileAsync?: (obj: THREE.Object3D, cam: THREE.Camera, tgt?: THREE.Scene) => Promise<THREE.Object3D>;
+  }).compileAsync;
+  if (typeof asyncFn !== 'function') {
+    const sync = compileSingleMaterial(renderer, object, camera, targetScene, explicitMat, renderTarget);
+    return { started: sync.compiled, syncCompiled: sync.compiled, ms: sync.ms };
+  }
+  const ver = mat ? mat.version : 0;
+  if (mat) {
+    getRendererVerMap(compilingVersions, renderer).set(mat, ver);
+  }
+  const hasRtSwitch = renderTarget !== undefined && typeof renderer.getRenderTarget === 'function' && typeof renderer.setRenderTarget === 'function';
+  const prevRt = hasRtSwitch ? renderer.getRenderTarget() : null;
+  if (hasRtSwitch) renderer.setRenderTarget(renderTarget);
+  const t0 = nowMs();
+  let promise: Promise<THREE.Object3D>;
+  try {
+    promise = asyncFn.call(renderer, object, camera, targetScene);
+  } catch {
+    if (hasRtSwitch) renderer.setRenderTarget(prevRt);
+    if (mat) compilingVersions.get(renderer)?.delete(mat);
+    const sync = compileSingleMaterial(renderer, object, camera, targetScene, explicitMat, renderTarget);
+    return { started: sync.compiled, syncCompiled: sync.compiled, ms: sync.ms };
+  }
+  if (hasRtSwitch) renderer.setRenderTarget(prevRt);
+  const kickMs = nowMs() - t0;
+  promise.then(
+    () => {
+      if (mat) {
+        if (compilingVersions.get(renderer)?.get(mat) === ver) {
+          compilingVersions.get(renderer)?.delete(mat);
+        }
+        getRendererVerMap(precompiledVersions, renderer).set(mat, ver);
+      }
+    },
+    () => {
+      if (mat && compilingVersions.get(renderer)?.get(mat) === ver) {
+        compilingVersions.get(renderer)?.delete(mat);
+      }
+    },
+  );
+  return { started: true, syncCompiled: false, ms: kickMs };
+}
+
 export function createStaggeredShaderCompiler(scopeLabel: string): StaggeredShaderCompiler {
+  const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
   const queue: StaggeredCompileTask[] = [];
+  const inFlight: Array<{ task: StaggeredCompileTask; mat: THREE.Material | undefined }> = [];
   const queuedIds = new Set<string>();
   let totalCompiled = 0;
   let totalMs = 0;
@@ -135,34 +211,75 @@ export function createStaggeredShaderCompiler(scopeLabel: string): StaggeredShad
     maxPerFrame = 1,
     budgetMs = 8,
   ): StaggeredStepResult => {
-    const cap = Math.max(1, maxPerFrame);
+    const canAsync =
+      isWeb &&
+      typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync === 'function';
+    const cap = canAsync ? Math.max(4, maxPerFrame) : Math.max(1, maxPerFrame);
     let compiled = 0;
     let stepMs = 0;
     const compiledLabels: string[] = [];
+
+    if (inFlight.length > 0) {
+      for (let i = inFlight.length - 1; i >= 0; i--) {
+        const entry = inFlight[i];
+        if (!entry.mat || isMaterialCompiled(renderer, entry.mat) || !isMaterialCompiling(renderer, entry.mat)) {
+          inFlight.splice(i, 1);
+        }
+      }
+    }
 
     if (queue.length > 0 && startWallMs === 0) {
       startWallMs = nowMs();
     }
 
-    while (queue.length > 0 && compiled < cap && (compiled === 0 || stepMs < budgetMs)) {
-      const task = queue.shift()!;
-      queuedIds.delete(task.id);
-      const mat = task.material ?? ((task.object as unknown as { material?: THREE.Material }).material ?? undefined);
-      if (mat && isMaterialCompiled(renderer, mat)) {
-        continue;
-      }
-      try {
-        const res = compileSingleMaterial(renderer, task.object, task.camera, task.targetScene, mat, task.renderTarget);
-        if (res.compiled) {
-          compiled++;
-          stepMs += res.ms;
-          totalCompiled++;
-          totalMs += res.ms;
-          if (res.ms > maxSingleMs) maxSingleMs = res.ms;
-          compiledLabels.push(task.label);
+    if (canAsync) {
+      let dispatched = 0;
+      while (queue.length > 0 && dispatched < cap) {
+        const task = queue.shift()!;
+        queuedIds.delete(task.id);
+        const mat = task.material ?? ((task.object as unknown as { material?: THREE.Material }).material ?? undefined);
+        if (mat && (isMaterialCompiled(renderer, mat) || isMaterialCompiling(renderer, mat))) {
+          continue;
         }
-      } catch {
-        // 테스트 목 렌더러 등 compile 미지원 환경에서는 렌더링 시점 기본 경로로 위임
+        try {
+          const res = compileSingleMaterialAsync(renderer, task.object, task.camera, task.targetScene, mat, task.renderTarget);
+          if (res.started) {
+            dispatched++;
+            compiled++;
+            stepMs += res.ms;
+            totalCompiled++;
+            totalMs += res.ms;
+            if (res.ms > maxSingleMs) maxSingleMs = res.ms;
+            compiledLabels.push(task.label);
+            if (!res.syncCompiled && mat) {
+              inFlight.push({ task, mat });
+            }
+          }
+        } catch {
+          // compileAsync 미지원·오류 시 렌더링 시점 기본 경로로 위임
+        }
+      }
+    } else {
+      while (queue.length > 0 && compiled < cap && (compiled === 0 || stepMs < budgetMs)) {
+        const task = queue.shift()!;
+        queuedIds.delete(task.id);
+        const mat = task.material ?? ((task.object as unknown as { material?: THREE.Material }).material ?? undefined);
+        if (mat && isMaterialCompiled(renderer, mat)) {
+          continue;
+        }
+        try {
+          const res = compileSingleMaterial(renderer, task.object, task.camera, task.targetScene, mat, task.renderTarget);
+          if (res.compiled) {
+            compiled++;
+            stepMs += res.ms;
+            totalCompiled++;
+            totalMs += res.ms;
+            if (res.ms > maxSingleMs) maxSingleMs = res.ms;
+            compiledLabels.push(task.label);
+          }
+        } catch {
+          // 테스트 목 렌더러 등 compile 미지원 환경에서는 렌더링 시점 기본 경로로 위임
+        }
       }
     }
 
@@ -171,7 +288,8 @@ export function createStaggeredShaderCompiler(scopeLabel: string): StaggeredShad
       reportedDone = false;
     }
 
-    const done = queue.length === 0;
+    const remaining = queue.length + inFlight.length;
+    const done = remaining === 0;
     if (done && totalCompiled > 0 && !reportedDone) {
       reportedDone = true;
       const spanMs = startWallMs > 0 ? nowMs() - startWallMs : totalMs;
@@ -185,17 +303,18 @@ export function createStaggeredShaderCompiler(scopeLabel: string): StaggeredShad
       glLinkMark(`분할완료:${scopeLabel}`, { 분할개수: totalCompiled, 분할프레임: framesUsed });
     }
 
-    return { compiled, remaining: queue.length, done, ms: stepMs, compiledLabels };
+    return { compiled, remaining, done, ms: stepMs, compiledLabels };
   };
 
   return {
     enqueue,
     enqueueMany,
     step,
-    hasPending: () => queue.length > 0,
-    remainingCount: () => queue.length,
+    hasPending: () => queue.length > 0 || inFlight.length > 0,
+    remainingCount: () => queue.length + inFlight.length,
     clear: () => {
       queue.length = 0;
+      inFlight.length = 0;
       queuedIds.clear();
     },
   };

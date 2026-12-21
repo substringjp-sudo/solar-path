@@ -220,7 +220,7 @@ export class NativeAtmosphereLutGenerator {
       this.renderer.setRenderTarget(target, z);
       this.renderer.render(this.scene, this.camera);
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (isWeb && z + 1 < SCAT_D && ((z + 1) % step === 0 || now - lastYield >= 24)) {
+      if (isWeb && z + 1 < SCAT_D && ((z + 1) % step === 0 || now - lastYield >= 45)) {
         this.renderer.setRenderTarget(prevTarget);
         this.renderer.autoClear = prevAutoClear;
         gl?.flush?.();
@@ -351,6 +351,39 @@ export class NativeAtmosphereLutGenerator {
       r.autoClear = false;
       r.setClearColor(0x000000, 0);
 
+      // 웹(Windows ANGLE/FXC): LUT 사전계산용 셰이더 10종을 백그라운드 워커 스레드에서 동시 컴파일
+      const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+      const compileAsyncFn = (r as unknown as {
+        compileAsync?: (obj: Mesh | Scene, cam: OrthographicCamera, tgt?: Scene) => Promise<unknown>;
+      }).compileAsync;
+      if (isWeb && typeof compileAsyncFn === 'function') {
+        const preScene = new Scene();
+        const lutMats = [
+          transmittanceMat,
+          directIrrMat,
+          singleScatMat,
+          scatDensityOrder2Mat,
+          scatDensityMultiMat,
+          indirectIrrOrder1Mat,
+          indirectIrrMultiMat,
+          multiScatMat,
+          accum3DMat,
+          accum2DMat,
+        ];
+        for (let i = 0; i < lutMats.length; i++) {
+          const m = new Mesh(this.quadGeo, lutMats[i]);
+          m.frustumCulled = false;
+          preScene.add(m);
+        }
+        try {
+          r.setRenderTarget(this.transmittanceRenderTarget);
+          await compileAsyncFn.call(r, preScene, this.camera);
+        } catch {
+          // compileAsync 실패 시 아래 일반 렌더 경로에서 컴파일
+        }
+        if (this.disposed) return;
+      }
+
       // 누적 대상 초기화
       this.clear2D(this.irradianceRenderTarget);
       this.clear3D(this.scatteringRenderTarget);
@@ -370,9 +403,9 @@ export class NativeAtmosphereLutGenerator {
 
         // 3) Single scattering (delta_rayleigh & delta_mie)
         singleScatMat.uniforms.outputMode.value = 0;
-        await this.render3D(singleScatMat, deltaRayleighRT, 16, prevTarget, prevAutoClear);
+        await this.render3D(singleScatMat, deltaRayleighRT, 32, prevTarget, prevAutoClear);
         singleScatMat.uniforms.outputMode.value = 1;
-        await this.render3D(singleScatMat, deltaMieRT, 16, prevTarget, prevAutoClear);
+        await this.render3D(singleScatMat, deltaMieRT, 32, prevTarget, prevAutoClear);
 
         // Accumulate single scattering -> scatteringRT & singleMieScatteringRT
         accum3DMat.uniforms.luminance_from_radiance.value.copy(b.luminanceFromRadiance);
@@ -387,9 +420,9 @@ export class NativeAtmosphereLutGenerator {
 
         // 4~6) Multiple scattering orders (2..N)
         for (let order = 2; order <= this.scatteringOrders; order++) {
-          // 4) Scattering density (256방향 적분 — 24ms 시간 예산 + 최대 8슬라이스마다 프레임 양보해 GPU TDR 방지)
+          // 4) Scattering density (256방향 적분 — 45ms 시간 예산 + 최대 16슬라이스마다 프레임 양보해 속도와 TDR 안전 균형)
           const sdMat = order === 2 ? scatDensityOrder2Mat : scatDensityMultiMat;
-          await this.render3D(sdMat, deltaScatDensityRT, 8, prevTarget, prevAutoClear);
+          await this.render3D(sdMat, deltaScatDensityRT, 16, prevTarget, prevAutoClear);
 
           // 5) Indirect irradiance (order - 1)
           this.render2D(order === 2 ? indirectIrrOrder1Mat : indirectIrrMultiMat, deltaIrradianceRT);
@@ -404,7 +437,7 @@ export class NativeAtmosphereLutGenerator {
           this.render2D(accum2DMat, this.irradianceRenderTarget);
 
           // 6) Multiple scattering -> deltaRayleighRT (reused as deltaMultipleScatteringRT)
-          await this.render3D(multiScatMat, deltaRayleighRT, 16, prevTarget, prevAutoClear);
+          await this.render3D(multiScatMat, deltaRayleighRT, 32, prevTarget, prevAutoClear);
 
           // Accumulate -> scatteringRT (÷ RayleighPhase) & higherOrderScatteringRT
           this.setAdditive(accum3DMat, true);

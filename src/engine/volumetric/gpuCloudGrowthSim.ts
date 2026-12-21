@@ -111,12 +111,15 @@ float pickLane(vec4 v, float idx) {
 
 vec4 sampleMacroAt(vec2 relKm) {
   vec2 muv = clamp(relKm / max(uMacroExtentKm, 64.0) + 0.5, vec2(0.004), vec2(0.996));
+  vec4 res;
   if (uMacroIsPair < 0.5) {
-    return texture2D(uMacroTex, muv);
+    res = texture2D(uMacroTex, muv);
+  } else {
+    vec4 a = texture2D(uMacroTex, vec2(muv.x * 0.5, muv.y));
+    vec4 b = texture2D(uMacroTex, vec2(muv.x * 0.5 + 0.5, muv.y));
+    res = mix(a, b, clamp(uMacroMix, 0.0, 1.0));
   }
-  vec4 a = texture2D(uMacroTex, vec2(muv.x * 0.5, muv.y));
-  vec4 b = texture2D(uMacroTex, vec2(muv.x * 0.5 + 0.5, muv.y));
-  return mix(a, b, clamp(uMacroMix, 0.0, 1.0));
+  return res;
 }
 
 float sampleDemMeters(vec2 relKm, out float insideW) {

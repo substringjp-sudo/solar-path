@@ -26,7 +26,7 @@ import { createUnifiedFrameState } from './unifiedFrame';
 import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, horizontalIlluminance, MANUAL_EXPOSURE_BASE, NOON_SCENE_LUM, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore'; const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
 
 export function runVolStage2(c: VolC2) {
-  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
+  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, volSurfacePass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
   const uFrame = createUnifiedFrameState(customCloudPass.texture, sun, atmosphereParams.solarIrradiance);
 
 
@@ -428,8 +428,12 @@ export function runVolStage2(c: VolC2) {
       tex.minFilter = LinearFilter; tex.magFilter = LinearFilter; tex.wrapS = ClampToEdgeWrapping; tex.wrapT = ClampToEdgeWrapping; tex.needsUpdate = true;
       vst.cityField = { key, f, tex };
     }
-    const az = au.get('cityAz')!.value as number[];
-    for (let i = 0; i < 36; i++) az[i] = vst.cityField.f.azGain[i];
+    const azTex = au.get('cityAzTex')?.value as DataTexture | undefined;
+    if (azTex?.image?.data) {
+      const azHalf = azTex.image.data as Uint16Array;
+      for (let i = 0; i < 36; i++) azHalf[i] = DataUtils.toHalfFloat(vst.cityField.f.azGain[i]);
+      azTex.needsUpdate = true;
+    }
     au.get('cityAzOn')!.value = 1;
     const e = vst.curNue.elements;
     (au.get('cityNorth')!.value as Vector3).set(e[0], e[1], e[2]).normalize();
@@ -1321,7 +1325,7 @@ export function runVolStage2(c: VolC2) {
     uSsr.multiplyMatrices(camera.projectionMatrix, uFrame.camRelTmp);
     uFrame.lastSsrSerial = uFrame.camViewSerial;
   };
-  /** 단일 통합 프레임 단계: 해 굽기 → 점측광 → GPU 중규모 기상 PDE → 4층 구름 성장 PDE → 원거리 일사 → 자체 볼륨 구름 패스. */
+  /** 단일 통합 프레임 단계: 해 굽기 → 점측광 → GPU 중규모 기상 PDE → 4층 구름 성장 PDE → 원거리 일사 → 자체 볼륨 구름 패스 → 웹 표면 셰이딩 패스. */
   const stepUnifiedFrame = (dt: number) => {
     syncSsrMatrix();
     stepSunBake();
@@ -1330,6 +1334,7 @@ export function runVolStage2(c: VolC2) {
     stepGpuCloudGrowth(dt);
     stepGpuFarSun();
     stepCustomClouds(dt);
+    volSurfacePass?.render(renderer);
   };
   const far2dNorth = new Vector3();
   const far2dUp = new Vector3();

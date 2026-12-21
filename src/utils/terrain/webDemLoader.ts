@@ -12,6 +12,7 @@
  */
 import * as THREE from 'three';
 import { fetchCustomDemTileBytes, parseZxyFromTileUrl } from '../geo/geoTileRouter';
+import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 
 const TILE_SIZE_PX = 256;
 const WEB_DEM_TILE_TIMEOUT_MS = 10_000;
@@ -49,16 +50,25 @@ async function fetchDemTileBitmap(
   signal?: AbortSignal,
   tryCustomDem = false,
 ): Promise<ImageBitmap | HTMLImageElement | null> {
-  if (tryCustomDem && !signal?.aborted) {
-    const zxy = parseZxyFromTileUrl(url);
-    if (zxy) {
-      const customBytes = await fetchCustomDemTileBytes(zxy.z, zxy.x, zxy.y, signal);
-      if (customBytes && !signal?.aborted) {
-        const copy = new Uint8Array(customBytes.byteLength);
-        copy.set(customBytes);
-        const bmp = await decodeBlobToBitmap(new Blob([copy.buffer], { type: 'image/png' }));
-        if (bmp) return bmp;
-      }
+  const zxy = parseZxyFromTileUrl(url);
+  const cacheKey = zxy ? `dem_png_v1_${zxy.z}_${zxy.x}_${zxy.y}` : null;
+  if (cacheKey && !signal?.aborted) {
+    const cachedBytes = await readAuxBinaryCache(cacheKey);
+    if (cachedBytes && cachedBytes.byteLength > 0 && !signal?.aborted) {
+      const copy = new Uint8Array(cachedBytes.byteLength);
+      copy.set(cachedBytes);
+      const bmp = await decodeBlobToBitmap(new Blob([copy.buffer], { type: 'image/png' }));
+      if (bmp) return bmp;
+    }
+  }
+  if (tryCustomDem && zxy && !signal?.aborted) {
+    const customBytes = await fetchCustomDemTileBytes(zxy.z, zxy.x, zxy.y, signal);
+    if (customBytes && !signal?.aborted) {
+      if (cacheKey) writeAuxBinaryCache(cacheKey, customBytes);
+      const copy = new Uint8Array(customBytes.byteLength);
+      copy.set(customBytes);
+      const bmp = await decodeBlobToBitmap(new Blob([copy.buffer], { type: 'image/png' }));
+      if (bmp) return bmp;
     }
   }
   for (let attempt = 0; attempt < WEB_DEM_MAX_ATTEMPTS; attempt++) {
@@ -75,9 +85,11 @@ async function fetchDemTileBitmap(
         }
         throw new Error(`HTTP ${res.status}`);
       }
-      const blob = await res.blob();
+      const arrBuf = await res.arrayBuffer();
       if (signal?.aborted) return null;
-      const bmp = await decodeBlobToBitmap(blob);
+      const bytes = new Uint8Array(arrBuf);
+      if (cacheKey && bytes.byteLength > 0) writeAuxBinaryCache(cacheKey, bytes);
+      const bmp = await decodeBlobToBitmap(new Blob([bytes], { type: 'image/png' }));
       if (bmp) return bmp;
     } catch {
       if (signal?.aborted) return null;

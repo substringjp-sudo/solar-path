@@ -51,7 +51,7 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { uToneChroma, uToneSunAlt, meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkLegacyBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, terrainWave, gpuWeatherTile, renderGroundCloudShadow, gpuGroundShadow, gpuFarSun, gpuCloudGrowthSim, customCloudPass, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { uToneChroma, uToneSunAlt, meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, lightingFlags, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkLegacyBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, terrainWave, gpuWeatherTile, renderGroundCloudShadow, gpuGroundShadow, gpuFarSun, gpuCloudGrowthSim, customCloudPass, volSurfacePass, volWebComposer, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
   /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
   const syncMeterMirror = () => {
     if (!exposureMeter.gpu) return;
@@ -227,6 +227,8 @@ export async function createVolumetricScene(
         applySunLight();
         applyMaxRay();
         applyLightingFix();
+        volWebComposer?.syncAerialShader();
+        volSurfacePass?.setLightingFlags(lightingFlags());
         if (opt.keepIceShaderLoaded && !vst.lastInput) {
           const initGrain = { refine: opt.refineOnHit, sunLowpass: opt.sunLowpass, erode: opt.erodeCentered, jitter: opt.jitterMode };
           for (const m of genusMats) {
@@ -332,27 +334,34 @@ export async function createVolumetricScene(
       const tHaze = Math.exp(-Math.min(20, aodEff / sinAlt));
       return { direct: Math.max(0, Math.min(1, cloudDirect * tHaze)), cloudDirect, diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)) };
     },
-    setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setHazeDiag: m => { const fx = aerial as unknown as { uniforms: Map<string, Uniform>; defines: Map<string, string>; setChanged(): void }; const v = Math.max(0, Math.min(8, Math.round(m))); const u = fx.uniforms.get('hazeDiag'); if (u) u.value = v; if ((v > 0) !== fx.defines.has('HAZE_DIAG')) { if (v > 0) fx.defines.set('HAZE_DIAG', '1'); else fx.defines.delete('HAZE_DIAG'); fx.setChanged(); } }, // 진단 끔이면 셰이더에서 통째로 빠짐(끔에도 곱셈·분기가 남아 2.5~3 ms 들던 것, 2026-12-19) setGroundBounceScale: s => { clouds.groundBounceScale = Math.max(0.2, Math.min(6, s)); }, setSolarSlope: (k, alt, az) => gpuCloudGrowthSim.setSolarSlope(k, alt, az), setTerrainWave: on => terrainWave.setEnabled(on),
+    setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setHazeDiag: m => { const fx = aerial as unknown as { uniforms: Map<string, Uniform>; defines: Map<string, string>; setChanged(): void }; const v = Math.max(0, Math.min(8, Math.round(m))); const u = fx.uniforms.get('hazeDiag'); if (u) u.value = v; if ((v > 0) !== fx.defines.has('HAZE_DIAG')) { if (v > 0) fx.defines.set('HAZE_DIAG', '1'); else fx.defines.delete('HAZE_DIAG'); fx.setChanged(); volWebComposer?.syncAerialShader(); } }, // 진단 끔이면 셰이더에서 통째로 빠짐(끔에도 곱셈·분기가 남아 2.5~3 ms 들던 것, 2026-12-19) setGroundBounceScale: s => { clouds.groundBounceScale = Math.max(0.2, Math.min(6, s)); }, setSolarSlope: (k, alt, az) => gpuCloudGrowthSim.setSolarSlope(k, alt, az), setTerrainWave: on => terrainWave.setEnabled(on),
     render: dt => {
       stepUnifiedFrame(dt);
       uToneSunAlt.value = vst.lastSunAltForLight;
-      // GPU 측광 배율 텍스처(meterGainOn)가 꺼져 있으면 대기+ACES 톤매핑을 단일 EffectPass 로 병합(샘플러 추가 0, HDR FBO 1패스 생략).
+      // GPU 측광 배율 텍스처(meterGainOn)가 꺼져 있으면 대기+ACES 톤매핑을 단일 패스로 병합(샘플러 추가 0, HDR FBO 1패스 생략).
       const needSplitTone = meterGainOn.value > 0.5;
-      if (needSplitTone) {
-        inlineToneOn.value = 0;
-        tonePass.enabled = true;
-        mainEffectPass.renderToScreen = false;
-        tonePass.renderToScreen = true;
+      if (volWebComposer) {
         setCloudAlphaOut(false);
-        composer.render(dt);
-        uFrame.splitToneFrames++;
-      } else {
-        inlineToneOn.value = 1;
-        tonePass.enabled = false;
-        mainEffectPass.renderToScreen = true;
-        setCloudAlphaOut(false);
-        composer.render(dt);
-        uFrame.mergedToneFrames++;
+        volWebComposer.render(dt, needSplitTone, true);
+        if (needSplitTone) uFrame.splitToneFrames++;
+        else uFrame.mergedToneFrames++;
+      } else if (composer && mainEffectPass && tonePass) {
+        if (needSplitTone) {
+          inlineToneOn.value = 0;
+          tonePass.enabled = true;
+          mainEffectPass.renderToScreen = false;
+          tonePass.renderToScreen = true;
+          setCloudAlphaOut(false);
+          composer.render(dt);
+          uFrame.splitToneFrames++;
+        } else {
+          inlineToneOn.value = 1;
+          tonePass.enabled = false;
+          mainEffectPass.renderToScreen = true;
+          setCloudAlphaOut(false);
+          composer.render(dt);
+          uFrame.mergedToneFrames++;
+        }
       }
     },
     // 마지막 패스를 화면 대신 출력 버퍼로 — 병합 프레임(tonePass 비활성)은 outputBuffer, 측광용 분할 프레임은 inputBuffer 에 결과가 담깁니다.
@@ -360,13 +369,13 @@ export async function createVolumetricScene(
     // 경로(스냅샷 등)가 놀라지 않게 되돌립니다.
     renderToTexture: dt => {
       // 분할 컴파일 활성 상태이고 직전 볼륨 결과 텍스처가 이미 있으면,
-      // 2개 이상 패스가 재컴파일(needsUpdate)되어야 할 때 이번 프레임에 1개만 링크하고 직전 텍스처를 유지합니다.
-      if (vst.staggeredVolCompile && vst.lastVolOutTex) {
+      // 2개 이상 패스가 재컴파일(needsUpdate)되어야 할 때 이번 프레임에 링크를 진행하고 직전 텍스처를 유지합니다.
+      if (vst.staggeredVolCompile && (vst.lastVolOutTex || (typeof window !== 'undefined' && typeof document !== 'undefined'))) {
         const targets = collectVolPassTargets();
         const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
         if (pending.length > 0) {
-          const stepRes = precompileVolStep(1);
-          if (stepRes.compiled > 0) return vst.lastVolOutTex;
+          const stepRes = precompileVolStep(volWebComposer ? 4 : 1);
+          if (stepRes.compiled > 0 || !stepRes.done) return vst.lastVolOutTex;
         }
       }
       const dgT0 = performance.now();
@@ -428,27 +437,38 @@ export async function createVolumetricScene(
       const meterEvery = vst.isInteracting ? 6 : undefined;
       const needSplitTone = Boolean(meterActive && (exposureMeter.gpu || exposureMeter.willCapture(meterEvery)));
       const prevAutoClear = renderer.autoClear;
-      if (needSplitTone) {
-        // GPU 측광 배율 텍스처 적용 또는 측광 HDR 캡처 프레임: 순수 HDR(outputBuffer) 보존 후 tonePass 로 LDR(inputBuffer) 생성
-        inlineToneOn.value = 0;
-        tonePass.enabled = true;
-        mainEffectPass.renderToScreen = false;
-        tonePass.renderToScreen = false;
+      let outTex: Texture;
+      let hdrTex: Texture;
+      if (volWebComposer) {
         setCloudAlphaOut(true);
-        composer.render(dt);
-        uFrame.splitToneFrames++;
+        volWebComposer.render(dt, needSplitTone, false);
+        if (needSplitTone) uFrame.splitToneFrames++;
+        else uFrame.mergedToneFrames++;
+        outTex = volWebComposer.getOutputTexture(needSplitTone);
+        hdrTex = volWebComposer.getHdrTexture();
       } else {
-        // 비측광 전체 + CPU 측광 5/6 프레임: 대기+ACES 톤매핑을 mainEffectPass 단일 패스로 병합(샘플러 추가 0, outputBuffer)
-        inlineToneOn.value = 1;
-        tonePass.enabled = false;
-        mainEffectPass.renderToScreen = false;
-        setCloudAlphaOut(true);
-        composer.render(dt);
-        uFrame.mergedToneFrames++;
+        if (needSplitTone) {
+          // GPU 측광 배율 텍스처 적용 또는 측광 HDR 캡처 프레임: 순수 HDR(outputBuffer) 보존 후 tonePass 로 LDR(inputBuffer) 생성
+          inlineToneOn.value = 0;
+          tonePass!.enabled = true;
+          mainEffectPass!.renderToScreen = false;
+          tonePass!.renderToScreen = false;
+          setCloudAlphaOut(true);
+          composer!.render(dt);
+          uFrame.splitToneFrames++;
+        } else {
+          // 비측광 전체 + CPU 측광 5/6 프레임: 대기+ACES 톤매핑을 mainEffectPass 단일 패스로 병합(샘플러 추가 0, outputBuffer)
+          inlineToneOn.value = 1;
+          tonePass!.enabled = false;
+          mainEffectPass!.renderToScreen = false;
+          setCloudAlphaOut(true);
+          composer!.render(dt);
+          uFrame.mergedToneFrames++;
+        }
+        outTex = ((needSplitTone ? composer!.inputBuffer : composer!.outputBuffer) as unknown as { texture: Texture }).texture;
+        hdrTex = (composer!.outputBuffer as unknown as { texture: Texture }).texture;
       }
       renderer.autoClear = prevAutoClear;
-      const outTex = ((needSplitTone ? composer.inputBuffer : composer.outputBuffer) as unknown as { texture: Texture }).texture;
-      const hdrTex = (composer.outputBuffer as unknown as { texture: Texture }).texture;
       vst.lastVolOutTex = outTex;
       vst.renderedFrames++;
       if (volDiag.on) {
@@ -487,9 +507,10 @@ export async function createVolumetricScene(
     setSize: (w, h) => {
       camera.aspect = w / h; camera.updateProjectionMatrix();
       uFrame.invalidateCamera();
-      composer.setSize(w, h);
+      volWebComposer ? volWebComposer.setSize(w, h) : composer?.setSize(w, h);
       vst.viewW = w; vst.viewH = h;
       customCloudPass.setSize(w, h, clouds.resolutionScale);
+      volSurfacePass?.setSize(w, h);
       if (opt.cloudEngine === 'custom') shrinkLegacyBuffers();
       updateLod();
     },
@@ -504,6 +525,9 @@ export async function createVolumetricScene(
       gpuGroundShadow.dispose();
       gpuCloudGrowthSim.dispose(); terrainWave.dispose();
       customCloudPass.dispose();
+      volSurfacePass?.dispose();
+      volWebComposer?.dispose();
+      ((aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms?.get('cityAzTex')?.value as { dispose?: () => void } | undefined)?.dispose?.();
       vst.macroPairTex?.dispose(); vst.macroPairTex = null;
       for (const t of macroTexCache.values()) t.dispose();
       macroTexCache.clear();
@@ -512,7 +536,7 @@ export async function createVolumetricScene(
       vst.farMap = null; vst.farCover = null;
       vst.tsunAtlas = null;   // §179 아틀라스 텍스처는 부른 쪽 소유(dispose 하지 않음)
       vst.disposed = true;
-      composer.dispose();
+      composer?.dispose();
       clouds.dispose();
       aerial.dispose();
       // generator 는 atmosGeneratorCache (WeakMap<WebGLRenderer, ...>) 에 공유 캐시되어 재사용되므로 여기서 dispose 하지 않습니다.

@@ -3,7 +3,7 @@ export const RAYMARCH_PART_3 = /* glsl */ `
   mediump vec4 ld = getLayerDensity(hf);
   if (lane0Wave) ld.x = 1.0;
   mediump float sunDens = dot(clamp(rawDens * uDensityScales * ld, vec4(0.0), vec4(1.0)), vec4(1.0)) * uExtUnit;
-  return (isnan(sunDens) || isinf(sunDens)) ? 0.0 : max(0.0, sunDens);
+  return volBadF(sunDens) ? 0.0 : max(0.0, sunDens);
 }
 
 // 3~4스텝 미세 자기음영 기하 보폭 태양 행진 + 상층 구름 3D 투영 그림자 (추가 샘플러 0개)
@@ -33,7 +33,7 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
     float h = length(p) - uEarthRadiusM;
     if (h < 0.0 || h > 18000.0) break;
     float sd = float(evalSunDensity(p, h));
-    if (!isnan(sd) && !isinf(sd)) tau += max(0.0, sd) * stepM;
+    if (!volBadF(sd)) tau += max(0.0, sd) * stepM;
     if (tau > 32.0) break;
     dStart += stepM;
     stepM *= ratio;
@@ -66,7 +66,7 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
         vec2 mDr = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
         mediump vec4 ms = sampleMacroPair(clamp((pKmU + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
         mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
-        mediump float gMS = dot(texture(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5)), wMask);
+        mediump float gMS = dot(textureLod(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5), 0.0), wMask);
         uCov = clamp((uCov - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
       }
       mediump float uGrowMul = 1.0;
@@ -87,7 +87,7 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
         float uThickPath = (hi - lo) / max(muSun, 0.22);
         float iceSoft = mix(0.42, 0.16, float(iceU));
         float uAdd = pow(max(float(uCov), 1e-4), float(dpU)) * float(ds) * float(uExtUnit) * uThickPath * iceSoft * float(uGrowMul);
-        if (!isnan(uAdd) && !isinf(uAdd)) tau += max(0.0, uAdd);
+        if (!volBadF(uAdd)) tau += max(0.0, uAdd);
       }
     }
   }
@@ -330,7 +330,7 @@ void main() {
 
       mediump float iceF, hFrac, cDepth, cAO, cBeamT;
       mediump float density = evalCloudDensity(pos, h, footM, inCloud, iceF, hFrac, cDepth, cAO, cBeamT);
-      if (isnan(density) || isinf(density)) density = 0.0;
+      if (volBadF(density)) density = 0.0;
 
       // 산악 지형성 모자구름(Orographic Cap): 산 능선·사면 직전 응결대
       if (uOrographicP.z > 0.001 && uTerrainOn > 0.5 && terM < 1e11 && h > 280.0) {
@@ -338,7 +338,7 @@ void main() {
         float capW = max(uOrographicP.w, 120.0);
         if (dTer > 0.0 && dTer < capW) {
           mediump float capEnv = smoothstep(0.0, capW * 0.28, dTer) * (1.0 - smoothstep(capW * 0.42, capW, dTer));
-          mediump float capN = clamp(0.45 + (texture(tShape, pos * 0.00035 + uShapeOffset).r - 0.7906) * 4.2, 0.0, 1.0);
+          mediump float capN = clamp(0.45 + (textureLod(tShape, pos * 0.00035 + uShapeOffset, 0.0).r - 0.7906) * 4.2, 0.0, 1.0);
           mediump float capD = uOrographicP.z * capEnv * capN * 0.14 * uExtUnit;
           if (capD > 1e-6) {
             if (density <= 1e-6) { iceF = 0.0; hFrac = 0.45; cDepth = 0.25; cAO = 0.65; cBeamT = 0.85; }
@@ -408,7 +408,7 @@ void main() {
           int sunStepCap = (iceF > 0.7 && density * curStep < 0.06) ? 2 : 4;
           sunTau = marchSunOpticalDepth(pos, h, maxAlt, muSun, jit, sunStepCap, hasUpperShadow);
         }
-        sunTau = (isnan(sunTau) || isinf(sunTau)) ? 8.0 : clamp(sunTau, 0.0, 64.0);
+        sunTau = volBadF(sunTau) ? 8.0 : clamp(sunTau, 0.0, 64.0);
         // 상층 3D 투영 그림자가 작동하면 균일 스칼라 감쇠(cBeamT)를 완화해 햇빛 틈새와 그림자 대비를 자연스럽게 유지
         mediump float effBeamT = hasUpperShadow > 0.5 ? mix(cBeamT, 1.0, 0.72) : cBeamT;
 
@@ -417,7 +417,7 @@ void main() {
         if (uFarSunOn > 0.5 && uFarSunWeight > 0.001) {
           vec3 dRel = pos - uOriginM;
           vec2 fUv = clamp(vec2(dot(dRel, uEast), dot(dRel, uNorth)) / max(2.0 * uFarSunHalfM, 1000.0) + 0.5, vec2(0.0), vec2(1.0));
-          mediump vec4 fSample = texture(tFarSun, fUv);
+          mediump vec4 fSample = textureLod(tFarSun, fUv, 0.0);
           mediump float midW = smoothstep(2200.0, 3800.0, h);
           mediump float hiW = max(iceF, smoothstep(6000.0, 7800.0, h));
           mediump float fChan = mix(mix(fSample.r, fSample.g, midW), fSample.b, hiW);

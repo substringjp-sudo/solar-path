@@ -5,7 +5,7 @@
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
 import * as THREE from 'three';
-import { compileSingleMaterial } from '../../utils/perf/staggeredShaderCompiler';
+import { compileSingleMaterial, compileSingleMaterialAsync } from '../../utils/perf/staggeredShaderCompiler';
 import { createAccumulation } from './SceneComposerAccum';
 import type { CmpC3 } from './SceneComposerPass';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, LAYER_CELESTIAL, LAYER_SOFT_SKY, LAYER_FRONT, LAYER_SOFT_CLOUD, LAYER_MID, LAYER_SOFT_CLOUD_BELOW } from './SceneComposerCore';
@@ -96,7 +96,15 @@ export function runCmpStage3(c: CmpC3) {
     if (vst.staggeredCompile && !targetOverride && vst.hasRenderedToScreen) {
       const pending = findPendingQuads(renderer, softPath, postOn);
       if (pending.length > 1) {
-        compileSingleMaterial(renderer, pending[0], blitCam, blitScene, pending[0].material as THREE.Material, quadRenderTarget(pending[0], postOn));
+        const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+        if (isWeb && typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync === 'function') {
+          const kickCount = Math.min(4, pending.length);
+          for (let i = 0; i < kickCount; i++) {
+            compileSingleMaterialAsync(renderer, pending[i], blitCam, blitScene, pending[i].material as THREE.Material, quadRenderTarget(pending[i], postOn));
+          }
+        } else {
+          compileSingleMaterial(renderer, pending[0], blitCam, blitScene, pending[0].material as THREE.Material, quadRenderTarget(pending[0], postOn));
+        }
         vst.deferredLastFrame = true;
         camera.layers.mask = prevMask;
         renderer.autoClear = prevAutoClear;

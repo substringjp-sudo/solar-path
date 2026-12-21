@@ -104,28 +104,28 @@ export const RAYMARCH_PART_2 = /* glsl */ `
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.x = uMacroBandIdx.x < 0.5 ? ms.r : uMacroBandIdx.x < 1.5 ? ms.g : ms.b;
       gMC.x = clamp(gMC.x * (1.0 + 4.0 * cycC.x), 0.0, 1.0);
-      gMS.x = breakCloudHole(pKm, k0, d0, texture(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5)).r, uWisp.x);
+      gMS.x = breakCloudHole(pKm, k0, d0, textureLod(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5), 0.0).r, uWisp.x);
     }
     if (inLayer.y > 0.5 && uMacroBandIdx.y >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.y, uMacroDriftV.y)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.y = uMacroBandIdx.y < 0.5 ? ms.r : uMacroBandIdx.y < 1.5 ? ms.g : ms.b;
       gMC.y = clamp(gMC.y * (1.0 + 4.0 * cycC.y), 0.0, 1.0);
-      gMS.y = breakCloudHole(pKm, k1, d1, texture(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5)).g, uWisp.y);
+      gMS.y = breakCloudHole(pKm, k1, d1, textureLod(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5), 0.0).g, uWisp.y);
     }
     if (inLayer.z > 0.5 && uMacroBandIdx.z >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.z, uMacroDriftV.z)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.z = uMacroBandIdx.z < 0.5 ? ms.r : uMacroBandIdx.z < 1.5 ? ms.g : ms.b;
       gMC.z = clamp(gMC.z * (1.0 + 4.0 * cycC.z), 0.0, 1.0);
-      gMS.z = breakCloudHole(pKm, k2, d2, texture(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5)).b, uWisp.z);
+      gMS.z = breakCloudHole(pKm, k2, d2, textureLod(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5), 0.0).b, uWisp.z);
     }
     if (inLayer.w > 0.5 && uMacroBandIdx.w >= -0.5) {
       vec2 mUv = clamp((pKm + vec2(uMacroDriftU.w, uMacroDriftV.w)) / extKm + 0.5, vec2(0.0), vec2(1.0));
       mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
       gMC.w = uMacroBandIdx.w < 0.5 ? ms.r : uMacroBandIdx.w < 1.5 ? ms.g : ms.b;
       gMC.w = clamp(gMC.w * (1.0 + 4.0 * cycC.w), 0.0, 1.0);
-      gMS.w = breakCloudHole(pKm, k3, d3, texture(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5)).a, uWisp.w);
+      gMS.w = breakCloudHole(pKm, k3, d3, textureLod(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5), 0.0).a, uWisp.w);
     }
     mediump vec4 gLin = clamp((cov - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), vec4(0.0), vec4(1.0));
     mediump vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(uWisp, vec4(0.0), vec4(1.0)));
@@ -275,20 +275,20 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     vec2 wShearM = wWindDir * ((hf.x - 0.5) * 520.0);
     vec2 wxy = planeM + uWaveDriftM + wShearM;
     vec3 wuv = vec3(wxy / max(2.0 * uWaveBox.x, 1000.0) + 0.5, hf.x);
-    mediump float wv = texture(tWave, wuv).r;
+    mediump float wv = textureLod(tWave, wuv, 0.0).r;
     mediump float ws = wv - uWaveP.x;
     if (detailed && abs(ws) < 1.8) {
       vec3 rPos1 = vec3(wxy.x, heightM * 1.15, wxy.y) * 0.00038 + vec3(d0 * 0.055, 0.0, -d0 * 0.041);
-      mediump float wr1 = clamp((texture(tShape, rPos1).r - 0.7906) / 0.157, -1.5, 1.5);
+      mediump float wr1 = clamp((textureLod(tShape, rPos1, 0.0).r - 0.7906) / 0.157, -1.5, 1.5);
       mediump float wr2 = (textureLod(tNoiseTile, wxy * 0.00042 + vec2(d0 * 0.028, -d0 * 0.022), 0.0).a - 0.5) * 2.0;
-      mediump float wr3 = clamp((texture(tShape, rPos1 * 2.35 + vec3(0.37, 0.61, 0.23)).r - 0.7906) / 0.157, -1.5, 1.5);
+      mediump float wr3 = clamp((textureLod(tShape, rPos1 * 2.35 + vec3(0.37, 0.61, 0.23), 0.0).r - 0.7906) / 0.157, -1.5, 1.5);
       ws += (0.42 * wr1 + 0.26 * wr2 + 0.20 * wr3) / max(sqrt(max(uWaveP.z, 1.0)), 1.0) * exp(-ws * ws * 1.15);
     }
     mediump float wfb = clamp((heightM - uWaveBox.y) / max(uWaveBox.z, 1.0), 0.0, 1.0);
     mediump float wprof = 0.25 + 0.75 * pow(max(wfb, 1e-4), 0.6667) * step(1e-4, wfb);
     mediump float wc = clamp(uWaveP.z * ws, 0.0, 1.0);
     if (detailed && wc > 0.001 && wc < 0.999) {
-      mediump float wshRaw = texture(tShape, vec3(wxy.x, heightM * 1.15, wxy.y) * 0.00022 + vec3(d0 * 0.032, 0.0, d0 * 0.024)).r;
+      mediump float wshRaw = textureLod(tShape, vec3(wxy.x, heightM * 1.15, wxy.y) * 0.00022 + vec3(d0 * 0.032, 0.0, d0 * 0.024), 0.0).r;
       mediump float wshN = clamp(0.5 + (wshRaw - 0.7906) / 0.24, 0.0, 1.0);
       mediump float wFine = textureLod(tNoiseTile, wxy * 0.00032 + vec2(d0 * 0.018, -d0 * 0.013), 0.0).a;
       mediump float wshMix = mix(wshN, wFine, 0.38);
@@ -325,7 +325,7 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     mediump float iceMix = smoothstep(0.45, 0.85, dot(uIceFrac, dw));
 
     vec3 shapePos = posEcef * uShapeRepeat + uShapeOffset;
-    mediump float sMain = texture(tShape, shapePos).r;
+    mediump float sMain = textureLod(tShape, shapePos, 0.0).r;
     mediump float shapeZero = clamp(0.5 + (sMain - 0.7906) / 0.314, 0.0, 1.0);
     mediump vec4 shapeN = vec4(shapeZero);
 
@@ -340,9 +340,9 @@ export const RAYMARCH_PART_2 = /* glsl */ `
       float gA = dot(planeM, ww);
       float gC = dot(planeM, wn);
       mediump float hfAct = dot(hf, dw);
-      float bend = clamp((texture(tShape, vec3(gA * 0.22, hfAct * 1650.0 + 37.0, gC * 0.22) * uShapeRepeat + uShapeOffset).r - 0.7906) / 0.157, -1.0, 1.0);
+      float bend = clamp((textureLod(tShape, vec3(gA * 0.22, hfAct * 1650.0 + 37.0, gC * 0.22) * uShapeRepeat + uShapeOffset, 0.0).r - 0.7906) / 0.157, -1.0, 1.0);
       float cw = gC + bend * mix(620.0 + 520.0 * highDeckW, 210.0, iceMix);
-      float sW1 = clamp((texture(tShape, vec3(gA / (6.0 + 5.0 * highDeckW), hfAct * 1850.0, cw) * uShapeRepeat * 2.8 + uShapeOffset).r - 0.7906) / 0.157, -1.0, 1.0);
+      float sW1 = clamp((textureLod(tShape, vec3(gA / (6.0 + 5.0 * highDeckW), hfAct * 1850.0, cw) * uShapeRepeat * 2.8 + uShapeOffset, 0.0).r - 0.7906) / 0.157, -1.0, 1.0);
       mediump float rBase = clamp(1.0 - abs(sW1), 0.0, 1.0);
       mediump float ridge = pow(max(rBase, 1e-4), 1.42) * step(1e-4, rBase);
       mediump float silky = 0.28 + 0.72 * smoothstep(-0.70, 0.80, sW1);
@@ -393,7 +393,7 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   mediump float seaHf = 0.5;
   if (inOroSea) {
     seaHf = clamp(heightM / max(uOrographicP.y, 60.0), 0.0, 1.0);
-    mediump float seaTopWave = texture(tNoiseTile, pKm * 0.065).r * 0.22;
+    mediump float seaTopWave = textureLod(tNoiseTile, pKm * 0.065, 0.0).r * 0.22;
     mediump float seaVert = smoothstep(0.0, 0.14, seaHf) * (1.0 - smoothstep(0.62 + seaTopWave, 0.98, seaHf));
     mediump float seaBillow = 0.72;
     if (detailed) {
@@ -403,7 +403,7 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   }
 
   float totalDens = float(densSum) + float(seaDens);
-  if (isnan(totalDens) || isinf(totalDens) || totalDens <= 1e-5) return 0.0;
+  if (volBadF(totalDens) || totalDens <= 1e-5) return 0.0;
 
   float invSum = 1.0 / max(totalDens, 1e-5);
   outIce = clamp(float(dot(layerDens, uIceFrac)) * invSum, 0.0, 1.0);
@@ -465,10 +465,10 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
       uMacroBandIdx.w < 0.5 ? ms.r : uMacroBandIdx.w < 1.5 ? ms.g : ms.b
     );
     mediump vec4 gMS = vec4(
-      texture(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5)).r,
-      texture(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5)).g,
-      texture(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5)).b,
-      texture(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5)).a
+      textureLod(tMacroLut, vec2(clamp(gMC.x, 0.0, 1.0), 0.5), 0.0).r,
+      textureLod(tMacroLut, vec2(clamp(gMC.y, 0.0, 1.0), 0.5), 0.0).g,
+      textureLod(tMacroLut, vec2(clamp(gMC.z, 0.0, 1.0), 0.5), 0.0).b,
+      textureLod(tMacroLut, vec2(clamp(gMC.w, 0.0, 1.0), 0.5), 0.0).a
     );
     mediump vec4 gLin = clamp((cov - gMS) / max(vec4(1.0) - gMS, vec4(1e-3)), vec4(0.0), vec4(1.0));
     mediump vec4 gEdgeTargetPow = mix(vec4(1.85), vec4(1.12), clamp(uWisp, vec4(0.0), vec4(1.0)));
@@ -520,7 +520,7 @@ mediump float evalSunDensity(vec3 posEcef, float heightM) {
   if (lane0Wave) {
     vec2 wWindDir = d0 > 1e-3 ? (k0 / d0) : vec2(1.0, 0.0);
     vec2 wxy = planeM + uWaveDriftM + wWindDir * ((hf.x - 0.5) * 520.0);
-    mediump float wv = texture(tWave, vec3(wxy / max(2.0 * uWaveBox.x, 1000.0) + 0.5, hf.x)).r;
+    mediump float wv = textureLod(tWave, vec3(wxy / max(2.0 * uWaveBox.x, 1000.0) + 0.5, hf.x), 0.0).r;
     mediump float ws = wv - uWaveP.x;
     mediump float wfb = clamp((heightM - uWaveBox.y) / max(uWaveBox.z, 1.0), 0.0, 1.0);
     rawDens.x = (0.25 + 0.75 * pow(max(wfb, 1e-4), 0.6667) * step(1e-4, wfb)) * clamp(uWaveP.z * ws, 0.0, 1.0);

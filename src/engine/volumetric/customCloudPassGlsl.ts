@@ -58,12 +58,16 @@ uniform float uTemporalAlpha;
 uniform float uCamMotion;
 uniform float uFastScrub;
 
+bool resBadV4(vec4 v) {
+  return !(v.x >= -1e20 && v.x <= 1e20 && v.y >= -1e20 && v.y <= 1e20 && v.z >= -1e20 && v.z <= 1e20 && v.w >= -1e20 && v.w <= 1e20);
+}
+
 vec4 clean4(vec4 v) {
-  return (any(isnan(v)) || any(isinf(v))) ? vec4(0.0) : v;
+  return resBadV4(v) ? vec4(0.0) : v;
 }
 
 vec4 cleanDepth(vec4 v) {
-  return (any(isnan(v)) || any(isinf(v))) ? vec4(250.0, 1.0, 0.0, 0.0) : v;
+  return resBadV4(v) ? vec4(250.0, 1.0, 0.0, 0.0) : v;
 }
 
 void main() {
@@ -80,7 +84,7 @@ void main() {
   if (uUpscaleOn > 0.5) {
     curExactRaw = texelFetch(tCurrent, lowCoord, 0);
   }
-  bool curExactBad = any(isnan(curExactRaw)) || any(isinf(curExactRaw));
+  bool curExactBad = resBadV4(curExactRaw);
   vec4 curExact = curExactBad ? vec4(0.0) : curExactRaw;
   vec4 curDSmooth = cleanDepth(texture(tCurrentDepth, curUv));
   vec4 curDExact = curDSmooth;

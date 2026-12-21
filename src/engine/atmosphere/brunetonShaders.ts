@@ -411,9 +411,10 @@ ${BRUNETON_SPECTRAL_CLAMP_GLSL}RadianceSpectrum GetSkyRadianceInternal(
   Number nu = dot(view_ray, sun_direction);
   bool ray_r_mu_intersects_ground = RayIntersectsGround(atmosphere, r, mu);
 
-  transmittance = ray_r_mu_intersects_ground
-    ? DimensionlessSpectrum(0.0)
-    : GetTransmittanceToTopAtmosphereBoundary(atmosphere, transmittance_texture, r, mu);
+  transmittance = DimensionlessSpectrum(0.0);
+  if (!ray_r_mu_intersects_ground) {
+    transmittance = GetTransmittanceToTopAtmosphereBoundary(atmosphere, transmittance_texture, r, mu);
+  }
 
   IrradianceSpectrum single_mie_scattering;
   IrradianceSpectrum scattering;
@@ -534,6 +535,16 @@ Luminance3 GetSkyRadianceToPoint(
   Direction sun_direction, out DimensionlessSpectrum transmittance
 ) {
   return GetSkyRadianceToPointStable(ATMOSPHERE, transmittance_texture, scattering_texture, single_mie_scattering_texture, irradiance_texture, camera, point, shadow_length, sun_direction, SUN_SPECTRAL_RADIANCE_TO_LUMINANCE / max(SKY_SPECTRAL_RADIANCE_TO_LUMINANCE, vec3(1e-6)), transmittance) * SKY_SPECTRAL_RADIANCE_TO_LUMINANCE;
+}
+
+Luminance3 GetSkyRadianceToPointFast(
+  Position camera, Position point, Length shadow_length,
+  Direction sun_direction, out DimensionlessSpectrum transmittance
+) {
+  return GetSkyRadianceToPointInternal(
+    ATMOSPHERE, transmittance_texture, scattering_texture, single_mie_scattering_texture,
+    camera, point, shadow_length, sun_direction, transmittance
+  ) * SKY_SPECTRAL_RADIANCE_TO_LUMINANCE;
 }
 
 Illuminance3 GetSunAndSkyIrradiance(
