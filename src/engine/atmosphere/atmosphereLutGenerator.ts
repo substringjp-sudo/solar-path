@@ -186,7 +186,12 @@ export class NativeAtmosphereLutGenerator {
 
   private yieldGpuFrame(): Promise<void> {
     if (typeof requestAnimationFrame === 'function') {
-      return new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      return new Promise<void>(resolve => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        requestAnimationFrame(finish);
+        setTimeout(finish, 64);
+      });
     }
     return new Promise<void>(resolve => setTimeout(resolve, 0));
   }
@@ -202,6 +207,7 @@ export class NativeAtmosphereLutGenerator {
     const gl = this.renderer.getContext?.();
     const layerUniform = mat.uniforms.layer as Uniform<number>;
     const step = isWeb ? Math.max(1, slicesPerFrame) : SCAT_D;
+    let lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
     for (let z = 0; z < SCAT_D; z++) {
       if (this.disposed) {
         throw new Error('Atmosphere LUT generator disposed during generation');
@@ -213,11 +219,13 @@ export class NativeAtmosphereLutGenerator {
       layerUniform.value = z;
       this.renderer.setRenderTarget(target, z);
       this.renderer.render(this.scene, this.camera);
-      if (isWeb && (z + 1) % step === 0 && z + 1 < SCAT_D) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (isWeb && z + 1 < SCAT_D && ((z + 1) % step === 0 || now - lastYield >= 24)) {
         this.renderer.setRenderTarget(prevTarget);
         this.renderer.autoClear = prevAutoClear;
         gl?.flush?.();
         await this.yieldGpuFrame();
+        lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
         this.renderer.autoClear = false;
         this.renderer.toneMapping = 0;
       }
@@ -265,12 +273,13 @@ export class NativeAtmosphereLutGenerator {
     // deltaMultipleScattering reuses deltaRayleighRT (same 3D dimensions) to save ~16 MB VRAM!
 
     const atmUniform = this.parameters.toUniform();
-    const makeMat = (fragmentShader: string, uniforms: Record<string, Uniform>) =>
+    const makeMat = (fragmentShader: string, uniforms: Record<string, Uniform>, defines?: Record<string, number>) =>
       new RawShaderMaterial({
         glslVersion: GLSL3,
         vertexShader: PRECOMPUTE_VERT,
         fragmentShader,
         uniforms,
+        defines,
         depthTest: false,
         depthWrite: false,
         blending: NoBlending,
@@ -287,22 +296,29 @@ export class NativeAtmosphereLutGenerator {
       layer: new Uniform(0),
       outputMode: new Uniform(0),
     });
-    const scatDensityMat = makeMat(COMPUTE_SCATTERING_DENSITY_FRAG, {
+    const scatDensityOrder2Mat = makeMat(COMPUTE_SCATTERING_DENSITY_FRAG, {
       ATMOSPHERE: atmUniform,
       transmittance_texture: new Uniform<Texture>(this.transmittanceRenderTarget.texture),
       single_rayleigh_scattering_texture: new Uniform<Texture>(deltaRayleighRT.texture),
       single_mie_scattering_texture: new Uniform<Texture>(deltaMieRT.texture),
+      irradiance_texture: new Uniform<Texture>(deltaIrradianceRT.texture),
+      layer: new Uniform(0),
+    }, { SCAT_ORDER_FIRST: 1 });
+    const scatDensityMultiMat = makeMat(COMPUTE_SCATTERING_DENSITY_FRAG, {
+      ATMOSPHERE: atmUniform,
+      transmittance_texture: new Uniform<Texture>(this.transmittanceRenderTarget.texture),
       multiple_scattering_texture: new Uniform<Texture>(deltaRayleighRT.texture),
       irradiance_texture: new Uniform<Texture>(deltaIrradianceRT.texture),
-      scattering_order: new Uniform(2),
       layer: new Uniform(0),
     });
-    const indirectIrrMat = makeMat(COMPUTE_INDIRECT_IRRADIANCE_FRAG, {
+    const indirectIrrOrder1Mat = makeMat(COMPUTE_INDIRECT_IRRADIANCE_FRAG, {
       ATMOSPHERE: atmUniform,
       single_rayleigh_scattering_texture: new Uniform<Texture>(deltaRayleighRT.texture),
       single_mie_scattering_texture: new Uniform<Texture>(deltaMieRT.texture),
+    }, { SCAT_ORDER_FIRST: 1 });
+    const indirectIrrMultiMat = makeMat(COMPUTE_INDIRECT_IRRADIANCE_FRAG, {
+      ATMOSPHERE: atmUniform,
       multiple_scattering_texture: new Uniform<Texture>(deltaRayleighRT.texture),
-      scattering_order: new Uniform(1),
     });
     const multiScatMat = makeMat(COMPUTE_MULTIPLE_SCATTERING_FRAG, {
       ATMOSPHERE: atmUniform,
@@ -354,9 +370,9 @@ export class NativeAtmosphereLutGenerator {
 
         // 3) Single scattering (delta_rayleigh & delta_mie)
         singleScatMat.uniforms.outputMode.value = 0;
-        await this.render3D(singleScatMat, deltaRayleighRT, 4, prevTarget, prevAutoClear);
+        await this.render3D(singleScatMat, deltaRayleighRT, 16, prevTarget, prevAutoClear);
         singleScatMat.uniforms.outputMode.value = 1;
-        await this.render3D(singleScatMat, deltaMieRT, 4, prevTarget, prevAutoClear);
+        await this.render3D(singleScatMat, deltaMieRT, 16, prevTarget, prevAutoClear);
 
         // Accumulate single scattering -> scatteringRT & singleMieScatteringRT
         accum3DMat.uniforms.luminance_from_radiance.value.copy(b.luminanceFromRadiance);
@@ -364,20 +380,19 @@ export class NativeAtmosphereLutGenerator {
         this.setAdditive(accum3DMat, isAdditiveBatch);
 
         accum3DMat.uniforms.srcTex.value = deltaRayleighRT.texture;
-        await this.render3D(accum3DMat, this.scatteringRenderTarget, 8, prevTarget, prevAutoClear);
+        await this.render3D(accum3DMat, this.scatteringRenderTarget, 32, prevTarget, prevAutoClear);
 
         accum3DMat.uniforms.srcTex.value = deltaMieRT.texture;
-        await this.render3D(accum3DMat, this.singleMieScatteringRenderTarget, 8, prevTarget, prevAutoClear);
+        await this.render3D(accum3DMat, this.singleMieScatteringRenderTarget, 32, prevTarget, prevAutoClear);
 
         // 4~6) Multiple scattering orders (2..N)
         for (let order = 2; order <= this.scatteringOrders; order++) {
-          // 4) Scattering density (가장 무거운 256방향 적분 패스 — 웹에서 1슬라이스씩 분할해 GPU TDR 방지)
-          scatDensityMat.uniforms.scattering_order.value = order;
-          await this.render3D(scatDensityMat, deltaScatDensityRT, 1, prevTarget, prevAutoClear);
+          // 4) Scattering density (256방향 적분 — 24ms 시간 예산 + 최대 8슬라이스마다 프레임 양보해 GPU TDR 방지)
+          const sdMat = order === 2 ? scatDensityOrder2Mat : scatDensityMultiMat;
+          await this.render3D(sdMat, deltaScatDensityRT, 8, prevTarget, prevAutoClear);
 
           // 5) Indirect irradiance (order - 1)
-          indirectIrrMat.uniforms.scattering_order.value = order - 1;
-          this.render2D(indirectIrrMat, deltaIrradianceRT);
+          this.render2D(order === 2 ? indirectIrrOrder1Mat : indirectIrrMultiMat, deltaIrradianceRT);
 
           // Accumulate indirect irradiance -> irradianceRT
           this.setAdditive(accum2DMat, true);
@@ -389,7 +404,7 @@ export class NativeAtmosphereLutGenerator {
           this.render2D(accum2DMat, this.irradianceRenderTarget);
 
           // 6) Multiple scattering -> deltaRayleighRT (reused as deltaMultipleScatteringRT)
-          await this.render3D(multiScatMat, deltaRayleighRT, 4, prevTarget, prevAutoClear);
+          await this.render3D(multiScatMat, deltaRayleighRT, 16, prevTarget, prevAutoClear);
 
           // Accumulate -> scatteringRT (÷ RayleighPhase) & higherOrderScatteringRT
           this.setAdditive(accum3DMat, true);
@@ -397,10 +412,10 @@ export class NativeAtmosphereLutGenerator {
           accum3DMat.uniforms.luminance_from_radiance.value.copy(b.luminanceFromRadiance);
 
           accum3DMat.uniforms.divideByRayleighPhase.value = 1;
-          await this.render3D(accum3DMat, this.scatteringRenderTarget, 16, prevTarget, prevAutoClear);
+          await this.render3D(accum3DMat, this.scatteringRenderTarget, 32, prevTarget, prevAutoClear);
 
           accum3DMat.uniforms.divideByRayleighPhase.value = 0;
-          await this.render3D(accum3DMat, this.higherOrderScatteringRenderTarget, 16, prevTarget, prevAutoClear);
+          await this.render3D(accum3DMat, this.higherOrderScatteringRenderTarget, 32, prevTarget, prevAutoClear);
         }
 
         // 묶음 사이에 한 프레임 양보해 GPU 큐 플러시 및 TDR 방지
@@ -459,8 +474,10 @@ export class NativeAtmosphereLutGenerator {
       transmittanceMat.dispose();
       directIrrMat.dispose();
       singleScatMat.dispose();
-      scatDensityMat.dispose();
-      indirectIrrMat.dispose();
+      scatDensityOrder2Mat.dispose();
+      scatDensityMultiMat.dispose();
+      indirectIrrOrder1Mat.dispose();
+      indirectIrrMultiMat.dispose();
       multiScatMat.dispose();
       accum3DMat.dispose();
       accum2DMat.dispose();

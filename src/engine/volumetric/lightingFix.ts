@@ -37,6 +37,7 @@ export const INSCATTER_CLOUDS_ANCHOR = '  color.rgb = color.rgb * transmittance 
 export const INSCATTER_AERIAL_ANCHOR = '  #ifdef INSCATTER\n  radiance = radiance + inscatter;\n  #endif // INSCATTER';
 /** Bruneton GetIrradiance 몸통(three-atmosphere common.glsl:278-279) — 구름 패스 정점·조각 셰이더와 대기 효과에 한 번씩. */
 export const IRRADIANCE_ANCHOR = '  vec2 uv = GetIrradianceTextureUvFromRMuS(atmosphere, r, mu_s);\n  return IrradianceSpectrum(texture(irradiance_texture, uv));';
+export const IRRADIANCE_LOD_ANCHOR = '  vec2 uv = GetIrradianceTextureUvFromRMuS(atmosphere, r, mu_s);\n  return IrradianceSpectrum(textureLod(irradiance_texture, uv, 0.0));';
 /** log 보간을 쓰는 하한 — 두 이웃이 모두 이 이상이어야 log(fp32 정규 범위 안). 앱 15 파장 표(fixtures)의 가장 작은 양수 6.33e−28 [computed]. */
 export const LOG_MU_FLOOR = 1e-30;
 /** §178 log 가중치 램프(|ln B/A|) — 이 아래 = 선형(ln 2: 이웃 텍셀 비 2 배), */
@@ -61,8 +62,8 @@ const IRRADIANCE_LOG_MU = [
   '  float irrX = clamp(uv.x * irrW - 0.5, 0.0, irrW - 1.0);',
   '  float irrI = min(floor(irrX), irrW - 2.0);',
   '  float irrF = irrX - irrI;',
-  '  vec3 irrA = texture(irradiance_texture, vec2((irrI + 0.5) / irrW, uv.y)).rgb;',
-  '  vec3 irrB = texture(irradiance_texture, vec2((irrI + 1.5) / irrW, uv.y)).rgb;',
+  '  vec3 irrA = textureLod(irradiance_texture, vec2((irrI + 0.5) / irrW, uv.y), 0.0).rgb;',
+  '  vec3 irrB = textureLod(irradiance_texture, vec2((irrI + 1.5) / irrW, uv.y), 0.0).rgb;',
   `  vec3 irrLa = log(max(irrA, vec3(${F})));`,
   `  vec3 irrLb = log(max(irrB, vec3(${F})));`,
   '  vec3 irrLog = exp(mix(irrLa, irrLb, irrF));',
@@ -74,6 +75,9 @@ const IRRADIANCE_LOG_MU = [
 /** (f) GetIrradiance 몸통을 μs 로그 보간으로. 정점·조각·대기 효과 글자 모두 같은 앵커. */
 export function injectIrradianceLogMu(src: string, on: boolean): string {
   if (!on) return src;
+  if (countOf(src, IRRADIANCE_LOD_ANCHOR) === 1) {
+    return replaceOnce(src, IRRADIANCE_LOD_ANCHOR, IRRADIANCE_LOG_MU, 'irradianceLogMu');
+  }
   return replaceOnce(src, IRRADIANCE_ANCHOR, IRRADIANCE_LOG_MU, 'irradianceLogMu');
 }
 

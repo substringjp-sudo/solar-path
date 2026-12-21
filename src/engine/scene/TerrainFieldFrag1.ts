@@ -350,10 +350,9 @@ void main() {
 
     // 원거리 건물 타일(~14km) 너머 지형(12.5~55km): uCityPatchTex 빛지도 기반 고밀도 도시 빛알갱이
     if (vDistM < 12000.0 || uCityPatchValid < 0.5) discard;
-    bool isSeaFar =
-        uDemFarSeaValid > 0.5 ? (demFar_seaAt(vGround) > 0.5)
-      : uDemSeaValid > 0.5    ? (dem_seaAt(vGround) > 0.5)
-      :                         true;
+    float seaFarL = demFar_seaAt(vGround);
+    float seaNearL = dem_seaAt(vGround);
+    bool isSeaFar = (uDemFarSeaValid > 0.5 ? seaFarL : (uDemSeaValid > 0.5 ? seaNearL : 1.0)) > 0.5;
     if (uDemValid > 0.5 && isSeaFar && vElevM <= 0.4) discard;
 
     vec2 cUv = vec2(vGround.x, -vGround.y) / max(1.0, 2.0 * uCityPatchHalfM) + 0.5;
@@ -479,10 +478,9 @@ void main() {
   vec2 wGround = vGround + uNoiseEyeOffset;
 #endif
   // 광역 외해 연결 마스크가 있으면 바다와 단절된 내륙 0m 이하 저지대는 잘라내지 않고 육지로 남깁니다.
-  bool isSeaZone =
-      uDemFarSeaValid > 0.5 ? (demFar_seaAt(vGround) > 0.5)
-    : uDemSeaValid > 0.5    ? (dem_seaAt(vGround) > 0.5)
-    :                         true;
+  float seaFarZ = demFar_seaAt(vGround);
+  float seaNearZ = dem_seaAt(vGround);
+  bool isSeaZone = (uDemFarSeaValid > 0.5 ? seaFarZ : (uDemSeaValid > 0.5 ? seaNearZ : 1.0)) > 0.5;
   float mvtWaterHere = -1.0;
   if (uUrbanValid > 0.5) {
     vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);

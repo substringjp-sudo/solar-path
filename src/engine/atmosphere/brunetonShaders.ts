@@ -179,7 +179,7 @@ DimensionlessSpectrum GetTransmittanceToTopAtmosphereBoundary(
   Length r, Number mu
 ) {
   vec2 uv = GetTransmittanceTextureUvFromRMu(atmosphere, r, mu);
-  return DimensionlessSpectrum(texture(transmittance_texture, uv));
+  return DimensionlessSpectrum(textureLod(transmittance_texture, uv, 0.0));
 }
 
 DimensionlessSpectrum GetTransmittance(
@@ -337,7 +337,7 @@ AbstractSpectrum GetScattering(
   Number lerp = tex_coord_x - tex_x;
   vec3 uvw0 = vec3((tex_x + uvwz.y) / Number(SCATTERING_TEXTURE_NU_SIZE), uvwz.z, uvwz.w);
   vec3 uvw1 = vec3((tex_x + 1.0 + uvwz.y) / Number(SCATTERING_TEXTURE_NU_SIZE), uvwz.z, uvwz.w);
-  return AbstractSpectrum(texture(scattering_texture, uvw0) * (1.0 - lerp) + texture(scattering_texture, uvw1) * lerp) * smoothstep(atmosphere.mu_s_min - 0.06, atmosphere.mu_s_min, mu_s);
+  return AbstractSpectrum(textureLod(scattering_texture, uvw0, 0.0) * (1.0 - lerp) + textureLod(scattering_texture, uvw1, 0.0) * lerp) * smoothstep(atmosphere.mu_s_min - 0.06, atmosphere.mu_s_min, mu_s);
 }
 
 vec2 GetIrradianceTextureUvFromRMuS(const in AtmosphereParameters atmosphere, Length r, Number mu_s) {
@@ -362,7 +362,7 @@ IrradianceSpectrum GetIrradiance(
   Length r, Number mu_s
 ) {
   vec2 uv = GetIrradianceTextureUvFromRMuS(atmosphere, r, mu_s);
-  return IrradianceSpectrum(texture(irradiance_texture, uv));
+  return IrradianceSpectrum(textureLod(irradiance_texture, uv, 0.0));
 }
 `;
 
@@ -382,8 +382,8 @@ IrradianceSpectrum GetCombinedScattering(
   vec3 uvw0 = vec3((tex_x + uvwz.y) / Number(SCATTERING_TEXTURE_NU_SIZE), uvwz.z, uvwz.w);
   vec3 uvw1 = vec3((tex_x + 1.0 + uvwz.y) / Number(SCATTERING_TEXTURE_NU_SIZE), uvwz.z, uvwz.w);
   Number beyond_min_fade = smoothstep(atmosphere.mu_s_min - 0.06, atmosphere.mu_s_min, mu_s);
-  IrradianceSpectrum scattering = IrradianceSpectrum(texture(scattering_texture, uvw0) * (1.0 - lerp) + texture(scattering_texture, uvw1) * lerp) * beyond_min_fade;
-  single_mie_scattering = IrradianceSpectrum(texture(single_mie_scattering_texture, uvw0) * (1.0 - lerp) + texture(single_mie_scattering_texture, uvw1) * lerp) * beyond_min_fade;
+  IrradianceSpectrum scattering = IrradianceSpectrum(textureLod(scattering_texture, uvw0, 0.0) * (1.0 - lerp) + textureLod(scattering_texture, uvw1, 0.0) * lerp) * beyond_min_fade;
+  single_mie_scattering = IrradianceSpectrum(textureLod(single_mie_scattering_texture, uvw0, 0.0) * (1.0 - lerp) + textureLod(single_mie_scattering_texture, uvw1, 0.0) * lerp) * beyond_min_fade;
   return scattering;
 }
 
@@ -702,11 +702,13 @@ void main() {
 export const COMPUTE_SCATTERING_DENSITY_FRAG = /* glsl */ `
 ${PRECOMPUTE_HEADER}
 uniform TransmittanceTexture transmittance_texture;
+#ifdef SCAT_ORDER_FIRST
 uniform ReducedScatteringTexture single_rayleigh_scattering_texture;
 uniform ReducedScatteringTexture single_mie_scattering_texture;
+#else
 uniform ScatteringTexture multiple_scattering_texture;
+#endif
 uniform IrradianceTexture irradiance_texture;
-uniform int scattering_order;
 uniform int layer;
 
 out vec4 outColor;
@@ -755,13 +757,13 @@ void main() {
 
       Number nu1 = dot(omega_s, omega_i);
       RadianceSpectrum incident_radiance;
-      if (scattering_order == 2) {
-        incident_radiance =
-          GetScattering(ATMOSPHERE, single_rayleigh_scattering_texture, r, omega_i.z, mu_s, nu1, ray_r_theta_intersects_ground) * RayleighPhaseFunction(nu1) +
-          GetScattering(ATMOSPHERE, single_mie_scattering_texture, r, omega_i.z, mu_s, nu1, ray_r_theta_intersects_ground) * MiePhaseFunction(ATMOSPHERE.mie_phase_function_g, nu1);
-      } else {
-        incident_radiance = GetScattering(ATMOSPHERE, multiple_scattering_texture, r, omega_i.z, mu_s, nu1, ray_r_theta_intersects_ground);
-      }
+#ifdef SCAT_ORDER_FIRST
+      incident_radiance =
+        GetScattering(ATMOSPHERE, single_rayleigh_scattering_texture, r, omega_i.z, mu_s, nu1, ray_r_theta_intersects_ground) * RayleighPhaseFunction(nu1) +
+        GetScattering(ATMOSPHERE, single_mie_scattering_texture, r, omega_i.z, mu_s, nu1, ray_r_theta_intersects_ground) * MiePhaseFunction(ATMOSPHERE.mie_phase_function_g, nu1);
+#else
+      incident_radiance = GetScattering(ATMOSPHERE, multiple_scattering_texture, r, omega_i.z, mu_s, nu1, ray_r_theta_intersects_ground);
+#endif
 
       vec3 ground_normal = normalize(zenith_direction * r + omega_i * distance_to_ground);
       IrradianceSpectrum ground_irradiance = GetIrradiance(ATMOSPHERE, irradiance_texture, ATMOSPHERE.bottom_radius, dot(ground_normal, omega_s));
@@ -783,10 +785,12 @@ void main() {
 /** 5단계: 간접(다중 산란) 조도 표 (64 × 16). */
 export const COMPUTE_INDIRECT_IRRADIANCE_FRAG = /* glsl */ `
 ${PRECOMPUTE_HEADER}
+#ifdef SCAT_ORDER_FIRST
 uniform ReducedScatteringTexture single_rayleigh_scattering_texture;
 uniform ReducedScatteringTexture single_mie_scattering_texture;
+#else
 uniform ScatteringTexture multiple_scattering_texture;
-uniform int scattering_order;
+#endif
 
 out vec4 outColor;
 
@@ -812,13 +816,13 @@ void main() {
       SolidAngle domega = (dtheta / rad) * (dphi / rad) * sin_theta * sr;
       Number nu = dot(omega, omega_s);
       RadianceSpectrum rad_i;
-      if (scattering_order == 1) {
-        rad_i =
-          GetScattering(ATMOSPHERE, single_rayleigh_scattering_texture, r, omega.z, mu_s, nu, false) * RayleighPhaseFunction(nu) +
-          GetScattering(ATMOSPHERE, single_mie_scattering_texture, r, omega.z, mu_s, nu, false) * MiePhaseFunction(ATMOSPHERE.mie_phase_function_g, nu);
-      } else {
-        rad_i = GetScattering(ATMOSPHERE, multiple_scattering_texture, r, omega.z, mu_s, nu, false);
-      }
+#ifdef SCAT_ORDER_FIRST
+      rad_i =
+        GetScattering(ATMOSPHERE, single_rayleigh_scattering_texture, r, omega.z, mu_s, nu, false) * RayleighPhaseFunction(nu) +
+        GetScattering(ATMOSPHERE, single_mie_scattering_texture, r, omega.z, mu_s, nu, false) * MiePhaseFunction(ATMOSPHERE.mie_phase_function_g, nu);
+#else
+      rad_i = GetScattering(ATMOSPHERE, multiple_scattering_texture, r, omega.z, mu_s, nu, false);
+#endif
       result += rad_i * omega.z * domega;
     }
   }
@@ -907,7 +911,7 @@ uniform float alphaOut;
 uniform float clampOut;
 out vec4 outColor;
 void main() {
-  vec3 t = texture(srcTex, gl_FragCoord.xy / texSize).rgb;
+  vec3 t = textureLod(srcTex, gl_FragCoord.xy / texSize, 0.0).rgb;
   vec3 v = weights * t;
   outColor = vec4(clampOut > 0.5 ? clamp(v, 0.0, 1.0) : v, alphaOut);
 }

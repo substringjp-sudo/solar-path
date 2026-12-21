@@ -74,12 +74,19 @@ void main() {
   vec2 halfTexel = 0.5 / allocSize;
   vec2 curUvMax = max(halfTexel, uCurrentScale - halfTexel);
   vec2 curUv = clamp(vUv * uCurrentScale, halfTexel, curUvMax);
-  vec4 curExactRaw = uUpscaleOn > 0.5 ? texelFetch(tCurrent, lowCoord, 0) : texture(tCurrent, curUv);
+  vec4 curSmoothRaw = texture(tCurrent, curUv);
+  vec4 curSmooth = clean4(curSmoothRaw);
+  vec4 curExactRaw = curSmoothRaw;
+  if (uUpscaleOn > 0.5) {
+    curExactRaw = texelFetch(tCurrent, lowCoord, 0);
+  }
   bool curExactBad = any(isnan(curExactRaw)) || any(isinf(curExactRaw));
   vec4 curExact = curExactBad ? vec4(0.0) : curExactRaw;
-  vec4 curSmooth = clean4(texture(tCurrent, curUv));
-  vec4 curDExact = uUpscaleOn > 0.5 ? cleanDepth(texelFetch(tCurrentDepth, lowCoord, 0)) : cleanDepth(texture(tCurrentDepth, curUv));
   vec4 curDSmooth = cleanDepth(texture(tCurrentDepth, curUv));
+  vec4 curDExact = curDSmooth;
+  if (uUpscaleOn > 0.5) {
+    curDExact = cleanDepth(texelFetch(tCurrentDepth, lowCoord, 0));
+  }
   if (uHasHistory < 0.5) {
     fragColor = curSmooth;
     fragDepth = curDSmooth;

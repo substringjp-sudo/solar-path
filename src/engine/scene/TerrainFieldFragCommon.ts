@@ -13,7 +13,9 @@ float terrainHorizonAngle(vec2 g0, float h0, vec2 sunHoriz) {
     float inFine = uDemValid > 0.5 ? dem_inside(g) : 0.0;
     float inFar = uDemFarValid > 0.5 ? demFar_inside(g) : 0.0;
     if (inFine < 0.5 && inFar < 0.5) break;
-    float h = inFine > 0.5 ? dem_elevationAt(g) : demFar_elevationAt(g);
+    float h = 0.0;
+    if (inFine > 0.5) h = dem_elevationAt(g);
+    else h = demFar_elevationAt(g);
     best = max(best, atan(h - h0, t));
     t *= 1.2;
   }

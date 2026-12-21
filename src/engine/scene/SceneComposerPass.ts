@@ -113,51 +113,6 @@ export function runCmpStage2(c: CmpC2) {
       renderer.setClearColor(0xffffff, 1);
       renderer.clear(true, true, true);
       renderer.autoClear = false;
-      if (typeof window !== 'undefined' && !distDiagLogged) {
-        const gl2 = renderer.getContext();
-        const testLink = (vSrc: string, fSrc: string): { ok: boolean; vOk: boolean; fOk: boolean; ms: number; log: string } => {
-          const t0 = performance.now();
-          const vs = gl2.createShader(gl2.VERTEX_SHADER);
-          const fs = gl2.createShader(gl2.FRAGMENT_SHADER);
-          const pr = gl2.createProgram();
-          if (!vs || !fs || !pr) return { ok: false, vOk: false, fOk: false, ms: 0, log: 'no-obj' };
-          gl2.shaderSource(vs, vSrc);
-          gl2.compileShader(vs);
-          gl2.shaderSource(fs, fSrc);
-          gl2.compileShader(fs);
-          gl2.attachShader(pr, vs);
-          gl2.attachShader(pr, fs);
-          gl2.linkProgram(pr);
-          const ok = Boolean(gl2.getProgramParameter(pr, gl2.LINK_STATUS));
-          const vOk = Boolean(gl2.getShaderParameter(vs, gl2.COMPILE_STATUS));
-          const fOk = Boolean(gl2.getShaderParameter(fs, gl2.COMPILE_STATUS));
-          const log = ((gl2.getProgramInfoLog(pr) || '') + ' ' + (gl2.getShaderInfoLog(vs) || '') + ' ' + (gl2.getShaderInfoLog(fs) || '')).trim().slice(0, 140);
-          gl2.deleteProgram(pr);
-          gl2.deleteShader(vs);
-          gl2.deleteShader(fs);
-          return { ok, vOk, fOk, ms: Math.round(performance.now() - t0), log };
-        };
-        const distObj = scene.getObjectByName('terrainFieldDist') as THREE.Mesh | undefined;
-        const distMat = distObj?.material as THREE.ShaderMaterial | undefined;
-        if (distMat) {
-          const vPrefix3 = '#version 300 es\n#define attribute in\n#define varying out\n#define texture2D texture\nattribute vec3 position;\nuniform mat4 modelMatrix;\nuniform mat4 viewMatrix;\nuniform mat4 projectionMatrix;\n';
-          const fPrefix3 = '#version 300 es\n#define varying in\nlayout(location = 0) out highp vec4 pc_fragColor;\n#define gl_FragColor pc_fragColor\n#define texture2D texture\n';
-          const trivV3 = '#version 300 es\nin vec3 position;\nout float vDistM;out float vElevM;out vec2 vGround;out float vSlantM;\nvoid main(){vDistM=1.0;vElevM=0.0;vGround=vec2(0.0);vSlantM=1.0;gl_Position=vec4(position,1.0);}';
-          const trivF3 = '#version 300 es\nprecision highp float;out vec4 o;void main(){o=vec4(1.0);}';
-          const dRes = testLink(vPrefix3 + distMat.vertexShader, trivF3);
-          console.warn(
-            `[ForeScape WebGL Diag:dist-D-linkVert] t=${Math.round(performance.now())}ms ok=${dRes.ok} v=${dRes.vOk} f=${dRes.fOk} (${dRes.ms}ms) lost=${gl2.isContextLost()} err=${gl2.getError()}${dRes.log ? ` log="${dRes.log}"` : ''}`,
-          );
-          const eRes = testLink(trivV3, fPrefix3 + distMat.fragmentShader);
-          console.warn(
-            `[ForeScape WebGL Diag:dist-E-linkFrag] t=${Math.round(performance.now())}ms ok=${eRes.ok} v=${eRes.vOk} f=${eRes.fOk} (${eRes.ms}ms) lost=${gl2.isContextLost()} err=${gl2.getError()}${eRes.log ? ` log="${eRes.log}"` : ''}`,
-          );
-          const fRes = testLink(vPrefix3 + distMat.vertexShader, fPrefix3 + distMat.fragmentShader);
-          console.warn(
-            `[ForeScape WebGL Diag:dist-F-linkBoth] t=${Math.round(performance.now())}ms ok=${fRes.ok} v=${fRes.vOk} f=${fRes.fOk} (${fRes.ms}ms) lost=${gl2.isContextLost()} err=${gl2.getError()}${fRes.log ? ` log="${fRes.log}"` : ''}`,
-          );
-        }
-      }
       renderer.render(scene, camera);
       if (typeof window !== 'undefined' && !distDiagLogged) {
         distDiagLogged = true;

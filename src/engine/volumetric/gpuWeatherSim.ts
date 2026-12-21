@@ -88,12 +88,12 @@ vec3 sampleNwp(vec2 uv) {
   ivec2 sz = textureSize(uNwpPairTex, 0);
   float n = max(1.0, float(sz.y));
   vec2 c = clamp(uv, vec2(0.5 / n), vec2(1.0 - 0.5 / n));
-  if (sz.x <= sz.y) {
-    return texture2D(uNwpPairTex, c).rgb;
-  }
-  vec3 a = texture2D(uNwpPairTex, vec2(c.x * 0.5, c.y)).rgb;
-  vec3 b = texture2D(uNwpPairTex, vec2(c.x * 0.5 + 0.5, c.y)).rgb;
-  return mix(a, b, clamp(uNwpMix, 0.0, 1.0));
+  bool isSingle = sz.x <= sz.y;
+  vec2 uvA = isSingle ? c : vec2(c.x * 0.5, c.y);
+  vec2 uvB = isSingle ? c : vec2(c.x * 0.5 + 0.5, c.y);
+  vec3 a = texture2D(uNwpPairTex, uvA).rgb;
+  vec3 b = texture2D(uNwpPairTex, uvB).rgb;
+  return isSingle ? a : mix(a, b, clamp(uNwpMix, 0.0, 1.0));
 }
 
 // 비발산 2D 스트림함수 ψ(x,y) 의 회전(curl = ∂ψ/∂y, -∂ψ/∂x)으로 중규모 에디 생성
@@ -130,9 +130,9 @@ float sampleDemMeters(vec2 simUv, out float insideW) {
     demUv = (uDemObs + vec2(relKm.x, -relKm.y) / uDemSpanKm) / uDemBlock;
     vec2 e = min(demUv, 1.0 - demUv);
     insideW = smoothstep(0.01, 0.08, min(e.x, e.y));
-    if (insideW <= 1e-4) return 0.0;
   }
   vec4 d = texture2D(uDemTex, clamp(demUv, vec2(0.002), vec2(0.998)));
+  if (insideW <= 1e-4) return 0.0;
   if (uDemScaleM > 0.0) return max(0.0, d.r * uDemScaleM);
   // Terrarium 정수 반올림 복원 (fp16 오차 방지) + 해저 수심(음수)은 해수면 0m 로 클램프
   vec3 c = floor(d.rgb * 255.0 + 0.5);
@@ -142,7 +142,8 @@ float sampleDemMeters(vec2 simUv, out float insideW) {
 
 void main() {
   vec3 nwp = sampleNwp(vUv);
-  vec4 th = uThermoOn > 0.5 ? texture2D(uThermoTex, vUv) : vec4(uBaseMoisture, 0.5, uInstability, 0.5);
+  vec4 thTex = texture2D(uThermoTex, vUv);
+  vec4 th = mix(vec4(uBaseMoisture, 0.5, uInstability, 0.5), thTex, step(0.5, uThermoOn));
   float localMoist = mix(uBaseMoisture, th.r, uThermoOn);
   float localInstab = mix(uInstability, th.b, uThermoOn);
   float qTarget = clamp(mix(localMoist, max(nwp.r, nwp.g * 0.8), 0.45), 0.0, 1.0);

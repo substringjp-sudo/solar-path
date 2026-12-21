@@ -316,19 +316,14 @@ varying vec2  vGround;
 varying float vSlantM;
 
 void main() {
-  bool isSeaZone =
-      uDemFarSeaValid > 0.5 ? (demFar_seaAt(vGround) > 0.5)
-    : uDemSeaValid > 0.5    ? (dem_seaAt(vGround) > 0.5)
-    :                         true;
-  float mvtWaterHere = -1.0;
-  if (uUrbanValid > 0.5) {
-    vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
-    if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
-      mvtWaterHere = texture2D(uUrbanTex, wUv).g;
-    }
-  }
-  bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.25;
-  if (uDemValid > 0.5 && isSeaZone && !mvtDryLand && vElevM <= 0.0) discard;
+  float seaFar = demFar_seaAt(vGround);
+  float seaNear = dem_seaAt(vGround);
+  float seaVal = uDemFarSeaValid > 0.5 ? seaFar : (uDemSeaValid > 0.5 ? seaNear : 1.0);
+  vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
+  float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uUrbanValid);
+  float mw = texture2D(uUrbanTex, clamp(wUv, 0.0, 1.0)).g;
+  bool mvtDryLand = inW > 0.5 && mw < 0.25;
+  if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
 }
 `;
@@ -437,19 +432,14 @@ varying vec3  vNormal;
 varying vec2  vGround;
 
 void main() {
-  bool isSeaZone =
-      uDemFarSeaValid > 0.5 ? (demFar_seaAt(vGround) > 0.5)
-    : uDemSeaValid > 0.5    ? (dem_seaAt(vGround) > 0.5)
-    :                         true;
-  float mvtWaterHere = -1.0;
-  if (uUrbanValid > 0.5) {
-    vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
-    if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
-      mvtWaterHere = texture2D(uUrbanTex, wUv).g;
-    }
-  }
-  bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.25;
-  if (uDemValid > 0.5 && isSeaZone && !mvtDryLand && vElevM <= 0.0) discard;
+  float seaFar = demFar_seaAt(vGround);
+  float seaNear = dem_seaAt(vGround);
+  float seaVal = uDemFarSeaValid > 0.5 ? seaFar : (uDemSeaValid > 0.5 ? seaNear : 1.0);
+  vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
+  float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uUrbanValid);
+  float mw = texture2D(uUrbanTex, clamp(wUv, 0.0, 1.0)).g;
+  bool mvtDryLand = inW > 0.5 && mw < 0.25;
+  if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   if (uDepthOnly > 0.5) {
     gl_FragColor = vec4(0.0);
     return;
@@ -496,7 +486,8 @@ uniform float uSunAzRad;
 
 float bakeGroundAtEye() {
   if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) return demEye_elevationAt(vec2(0.0));
-  return (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? dem_elevationAt(vec2(0.0)) : uObsElevM;
+  if (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) return dem_elevationAt(vec2(0.0));
+  return uObsElevM;
 }
 
 void main() {
@@ -511,7 +502,9 @@ void main() {
     float inFine = uDemValid > 0.5 ? dem_inside(g) : 0.0;
     float inFar = uDemFarValid > 0.5 ? demFar_inside(g) : 0.0;
     if (inFine < 0.5 && inFar < 0.5) break;
-    float h = inFine > 0.5 ? dem_elevationAt(g) : demFar_elevationAt(g);
+    float h = 0.0;
+    if (inFine > 0.5) h = dem_elevationAt(g);
+    else h = demFar_elevationAt(g);
     float z = h - eye - t * t / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
     if (z / t > bestTan) { bestTan = z / t; zc = z; dOcc = t; }
     t += clamp(t * 0.015, 25.0, 220.0);
@@ -610,7 +603,8 @@ float bakeBldHorizon(vec2 uv0, vec2 g0, float hGround0, bool hasDem0, vec2 light
     float bh = (tx.r + tx.g) * 255.0 + tx.b;
     if (bh > 1.0) {
       vec2 g = g0 + lightHoriz * t;
-      float dh = (hasDem0 && dem_inside(g) > 0.5) ? (dem_elevationAt(g) - hGround0) : 0.0;
+      float dh = 0.0;
+      if (hasDem0 && dem_inside(g) > 0.5) dh = dem_elevationAt(g) - hGround0;
       best = max(best, atan(bh + dh, t));
     }
   }
@@ -625,7 +619,8 @@ void main() {
   vec2 p0 = (vUv * 2.0 - 1.0) * uBldHeightHalfM;
   vec2 g0 = p0 - uBldEyeOffset;
   bool hasDem0 = uDemValid > 0.5 && dem_inside(g0) > 0.5;
-  float hGround0 = hasDem0 ? dem_elevationAt(g0) : 0.0;
+  float hGround0 = 0.0;
+  if (hasDem0) hGround0 = dem_elevationAt(g0);
 
   float hzSun = -0.05;
   if (uSunAltRad > -0.02) {
@@ -760,13 +755,13 @@ uniform sampler2D uAmbTex;
 uniform float uAmbValid;${AMB_TILE_GLSL}
 
 bool isSeaPoint(vec2 g) {
-  bool seaZone =
-      uDemFarSeaValid > 0.5 ? (demFar_seaAt(g) > 0.5)
-    : uDemSeaValid > 0.5    ? (dem_seaAt(g) > 0.5)
-    :                         false;
+  float sFar = demFar_seaAt(g);
+  float sNear = dem_seaAt(g);
+  bool seaZone = (uDemFarSeaValid > 0.5 ? sFar : (uDemSeaValid > 0.5 ? sNear : 0.0)) > 0.5;
   if (!seaZone) return false;
-  float h = dem_inside(g) > 0.5 ? dem_elevationAt(g)
-          : (uDemFarValid > 0.5 ? demFar_elevationAt(g) : 10.0);
+  float h = 10.0;
+  if (dem_inside(g) > 0.5) h = dem_elevationAt(g);
+  else if (uDemFarValid > 0.5) h = demFar_elevationAt(g);
   return h <= 0.55;
 }
 

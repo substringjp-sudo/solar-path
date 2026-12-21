@@ -192,8 +192,8 @@ uniform float u${U}SeaValid;   // 0 이면 마스크 없음 — 기존처럼 고
   const seaFn = includeSea ? /* glsl */ `
 /** 외해와 연결된 해역인가 (1 = 바다 구역, 0 = 내륙 저지대). 마스크 없으면 1. */
 float ${p}_seaAt(vec2 groundM) {
-  if (u${U}SeaValid < 0.5) return 1.0;
-  return step(0.5, texture2D(u${U}SeaTex, clamp(${p}_uv(groundM), 0.0, 1.0)).r);
+  float s = step(0.5, texture2D(u${U}SeaTex, clamp(${p}_uv(groundM), 0.0, 1.0)).r);
+  return mix(1.0, s, step(0.5, u${U}SeaValid));
 }
 ` : '';
 

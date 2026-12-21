@@ -163,9 +163,12 @@ ${TIMEWARP_UV_GLSL}
 void main() {
   vec2 wuv = timewarpUv(vUv);
   if (uTerrainLitOn < 0.5 && terrainDistDecodeKm(texture2D(uDist, wuv)) > 1e8) discard;
-  vec4 t = uAntiAlias > 0.5
-    ? fxaaSample(uTex, wuv, 1.0 / max(uTexSize, vec2(1.0)), 1.0)
-    : texture2D(uTex, wuv);
+  vec4 t;
+  if (uAntiAlias > 0.5) {
+    t = fxaaSample(uTex, wuv, 1.0 / max(uTexSize, vec2(1.0)), 1.0);
+  } else {
+    t = texture2D(uTex, wuv);
+  }
   float a = clamp(t.a, 0.0, 1.0);
   if (a <= 0.002) discard;
   vec3 srgb = linearToSrgb(t.rgb);
@@ -266,9 +269,15 @@ void main() {
     }
   }
   if (!didSurfaceDither) {
-    c = (uEncodeSrgb > 0.5 && uDenoise < 0.5)
-      ? (uAntiAlias > 0.5 ? fxaaSample(uTex, suv, 1.0 / max(uTexSize, vec2(1.0)), 1.0).rgb : texture2D(uTex, suv).rgb)
-      : skyDenoise(uTex, suv, uTexSize).rgb;
+    if (uEncodeSrgb > 0.5 && uDenoise < 0.5) {
+      if (uAntiAlias > 0.5) {
+        c = fxaaSample(uTex, suv, 1.0 / max(uTexSize, vec2(1.0)), 1.0).rgb;
+      } else {
+        c = texture2D(uTex, suv).rgb;
+      }
+    } else {
+      c = skyDenoise(uTex, suv, uTexSize).rgb;
+    }
   }
   if (uEncodeSrgb > 0.5) c = linearToSrgb(c);
   if (didSurfaceDither) {

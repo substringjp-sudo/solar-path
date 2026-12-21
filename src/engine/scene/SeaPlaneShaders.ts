@@ -32,7 +32,8 @@ varying vec3  vViewDir;
 
 /** ⚠ TerrainField 의 groundAtEye 와 **같은 식**이어야 합니다. */
 float groundAtEye() {
-  return (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? dem_elevationAt(vec2(0.0)) : uObsElevM;
+  if (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) return dem_elevationAt(vec2(0.0));
+  return uObsElevM;
 }
 
 void main() {
@@ -59,7 +60,8 @@ void main() {
   // 그래서 **모르는 곳은 깊다**고 둡니다. 쌍선형 보간 덕에 물가 근처는 0 이
   // 아닌 작은 값이 나오므로, 정확히 0 인 곳만 "자료 없음"으로 갈립니다.
   bool inside = uDemValid > 0.5 && dem_inside(gc) > 0.5;
-  float hs = inside ? dem_elevationAt(gc) : 0.0;
+  float hs = 0.0;
+  if (inside) hs = dem_elevationAt(gc);
 
   // ── 수심, 그리고 "이 0 을 믿어도 되는가" ─────────────────────────────────
   //
@@ -104,8 +106,12 @@ void main() {
   } else
   {
     float tx = max(8.0, uDemSpanM / 256.0);
-    float bx = inside ? (dem_elevationAt(gc + vec2(tx, 0.0)) - dem_elevationAt(gc - vec2(tx, 0.0))) : 0.0;
-    float bz = inside ? (dem_elevationAt(gc + vec2(0.0, tx)) - dem_elevationAt(gc - vec2(0.0, tx))) : 0.0;
+    float bx = 0.0;
+    float bz = 0.0;
+    if (inside) {
+      bx = dem_elevationAt(gc + vec2(tx, 0.0)) - dem_elevationAt(gc - vec2(tx, 0.0));
+      bz = dem_elevationAt(gc + vec2(0.0, tx)) - dem_elevationAt(gc - vec2(0.0, tx));
+    }
     vBedSlope = inside ? length(vec2(bx, bz)) / (2.0 * tx) : 0.0;
 
     // 기울기 0 인 고원이면 0(못 믿음), 조금이라도 기울어져 있으면 1(믿음).
@@ -137,11 +143,14 @@ void main() {
   // 727화소 → 128화소). 그래서 3km 안은 30m 자료가 정하고, 성긴 마스크는
   // **그 밖에서만** 말합니다. 둘 다 없으면 예전처럼 전부 물 — 높이장이
   // 아예 없을 때의 평판 대체는 그대로 둡니다.
-  float hm =
-      inside                  ? hs
-    : (uSeaMaskValid > 0.5)   ? seaMask_elevationExtended(gc)
-    : (uDemValid > 0.5)       ? dem_elevationExtended(gc)
-    :                           -1.0;
+  float hm = -1.0;
+  if (inside) {
+    hm = hs;
+  } else if (uSeaMaskValid > 0.5) {
+    hm = seaMask_elevationExtended(gc);
+  } else if (uDemValid > 0.5) {
+    hm = dem_elevationExtended(gc);
+  }
   // ⚠ 지형과 **조금 겹치게** 이어 그립니다(uShoreOverlapM) — TerrainField 의
   //   같은 이름 주석 참고. 뭍 쪽으로 조금 넘어가도 그 자리에는 지형이 위에
   //   그려지므로 보이지 않고, 두 면이 어긋나 생기던 구멍만 없어집니다.
@@ -279,10 +288,9 @@ void main() {
   // 그 자리를 그대로 이어받습니다. 삼각형이 물가를 걸치면 0.5 등고선이
   // 경계가 되고, 그건 땅 격자가 vElevM <= 0 에서 버리는 자리와 같습니다.
   // 외해 연결 마스크가 있으면 바다와 단절된 내륙 0m 저지대 위에는 수면을 얹지 않습니다.
-  float seaZone =
-      uSeaMaskSeaValid > 0.5 ? seaMask_seaAt(vGround.xz)
-    : uDemSeaValid > 0.5     ? dem_seaAt(vGround.xz)
-    :                          1.0;
+  float seaFar = seaMask_seaAt(vGround.xz);
+  float seaNear = dem_seaAt(vGround.xz);
+  float seaZone = uSeaMaskSeaValid > 0.5 ? seaFar : (uDemSeaValid > 0.5 ? seaNear : 1.0);
   if (vWater < 0.5 || seaZone < 0.5) discard;
   if (uWaterMaskValid > 0.5) {
     vec2 wUv = (vGround.xz + uWaterMaskEyeOffset + uWaterMaskHalfM) / max(1.0, 2.0 * uWaterMaskHalfM);

@@ -101,7 +101,12 @@ export async function runVolStage1(c: VolC1) {
   const isWebEnv = typeof window !== 'undefined' && typeof document !== 'undefined';
   const yieldGpuFrame = () =>
     isWebEnv && typeof requestAnimationFrame === 'function'
-      ? new Promise<void>(r => requestAnimationFrame(() => r()))
+      ? new Promise<void>(r => {
+          let done = false;
+          const fin = () => { if (!done) { done = true; r(); } };
+          requestAnimationFrame(fin);
+          setTimeout(fin, 64);
+        })
       : new Promise<void>(r => setTimeout(r, 16));
   // CloudShape(144³) · CloudShapeDetail(32³) 는 기본 render() 가 한 프레임에 144번의 3D 노이즈 드로우콜을 몰아서 던져
   // 첫 렌더 프레임에서 Adreno GPU 큐가 2~3초 멈추거나(HWUI Davey!) Windows D3D11 TDR을 유발합니다. 프레임 단위로 잘라 미리 구워 둡니다.
@@ -258,11 +263,13 @@ export async function runVolStage1(c: VolC1) {
     } else {
       const shape = new NativeCloudShape();
       const glCaps = initWebglCapabilities(renderer.getContext?.() as WebGL2RenderingContext);
-      await prebakeProcedural3DSliced(shape, isWebEnv ? (glCaps.isSoftwareRenderer ? 1 : 2) : 16);
+      if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] noise-start');
+      await prebakeProcedural3DSliced(shape, isWebEnv ? (glCaps.isSoftwareRenderer ? 1 : 8) : 16);
       await yieldGpuFrame();
       cachedNoise = { shape };
       cloudNoiseCache.set(renderer, cachedNoise);
       try { await saveNoise(shape); } catch { /* 저장 실패는 무시 */ }
+      if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] noise-done');
     }
     perfEnd(pNoise);
   }
@@ -313,14 +320,17 @@ export async function runVolStage1(c: VolC1) {
           console.warn('[volumetric] legacy 표 생성기 내부가 달라 3파장 표로 만듭니다');
         }
         const pLut = perfBegin('장면생성:대기 표(LUT) 생성');
+        if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] lut-start');
         await generator.update();
         perfEnd(pLut);
+        if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] lut-done');
         lutTextures = generator.textures;
         mapForRenderer.set(cacheKey, { generator, textures: lutTextures, spectral: vst.spectral });
         await yieldGpuFrame();
         if (lutName && vst.spectral === wantSpectral) {
           try { await saveLutTextures(generator, lutName); } catch { /* 저장 실패는 무시 */ }
         }
+        if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] lut-saved');
       }
     }
   }
@@ -379,7 +389,7 @@ export async function runVolStage1(c: VolC1) {
     fx.defines.set('toneMapping(texel)', '(toneChromaMap(applyMeterGain(texel)))');
     fx.fragmentShader = String(fx.fragmentShader).replace(
       'void mainImage(',
-      TONE_CHROMA_GLSL + 'uniform sampler2D tMeterGain;\nuniform float uMeterOn;\nvec3 applyMeterGain(vec3 c){ return uMeterOn > 0.5 ? c * texture2D(tMeterGain, vec2(0.5)).r : c; }\nvoid mainImage(',
+      TONE_CHROMA_GLSL + 'uniform sampler2D tMeterGain;\nuniform float uMeterOn;\nvec3 applyMeterGain(vec3 c){ float g = texture2D(tMeterGain, vec2(0.5)).r; return uMeterOn > 0.5 ? c * g : c; }\nvoid mainImage(',
     );
 
     const ifx = inlineToneMapping as any;

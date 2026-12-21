@@ -204,7 +204,10 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   }
 
   // 5) 운종별 수직 단면 (gDome / gLens / gDomeL, cloudFlowShader.ts 일치)
-  mediump float gTn = detailed ? clamp((texture(tShape, vec3(baseUv.x * 2.0, heightM * 0.0022 + 0.31, baseUv.y * 2.0)).r - 0.7906) / 0.157, -1.5, 1.5) : 0.0;
+  mediump float gTn = 0.0;
+  if (detailed) {
+    gTn = clamp((textureLod(tShape, vec3(baseUv.x * 2.0, heightM * 0.0022 + 0.31, baseUv.y * 2.0), 0.0).r - 0.7906) / 0.157, -1.5, 1.5);
+  }
   mediump vec4 gCloudMask = smoothstep(vec4(0.0), vec4(1.5 / 255.0), cov);
   mediump vec4 gRamp = smoothstep(vec4(0.0), max(uGenusBase, vec4(1e-4)), hf);
   mediump vec4 gDome = gRamp * pow(max(vec4(1.0) - hf, vec4(1e-4)), max(uGenusTop, vec4(0.05)));
@@ -392,7 +395,10 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     seaHf = clamp(heightM / max(uOrographicP.y, 60.0), 0.0, 1.0);
     mediump float seaTopWave = texture(tNoiseTile, pKm * 0.065).r * 0.22;
     mediump float seaVert = smoothstep(0.0, 0.14, seaHf) * (1.0 - smoothstep(0.62 + seaTopWave, 0.98, seaHf));
-    mediump float seaBillow = detailed ? clamp(0.45 + (texture(tShape, vec3(planeM.x, heightM * 1.8, planeM.y) * 0.00024).r - 0.7906) * 4.5, 0.15, 1.0) : 0.72;
+    mediump float seaBillow = 0.72;
+    if (detailed) {
+      seaBillow = clamp(0.45 + (textureLod(tShape, vec3(planeM.x, heightM * 1.8, planeM.y) * 0.00024, 0.0).r - 0.7906) * 4.5, 0.15, 1.0);
+    }
     seaDens = uOrographicP.x * seaVert * seaBillow * 0.12;
   }
 
