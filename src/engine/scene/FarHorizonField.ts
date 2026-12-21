@@ -214,6 +214,7 @@ void main() {
   return;
 #endif
 
+#if !defined(FAR_LIT_OUT) && !defined(FAR_DIST_OUT)
   // 비볼륨 폴백 경로
   vec3 albForest = uAlbedo * vec3(0.42, 0.62, 0.40);
   vec3 albRock = uAlbedo * vec3(1.12, 1.18, 1.28);
@@ -246,6 +247,7 @@ void main() {
   }
 
   gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), 1.0);
+#endif
 }
 `;
 
