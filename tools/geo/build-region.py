@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""
+build-region.py — tools/geo/regions.json 기반 통합 권역 PMTiles 빌더.
+
+사용 예시:
+  python3 tools/geo/build-region.py --list
+  python3 tools/geo/build-region.py jp --layers sat
+  python3 tools/geo/build-region.py jp-kanto --layers dem,mvt
+  python3 tools/geo/build-region.py kr --layers all --upload
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
+
+GEO_DIR = Path(__file__).resolve().parent
+REPO_ROOT = GEO_DIR.parent.parent
+DEFAULT_REGISTRY = GEO_DIR / "regions.json"
+
+
+def run(cmd: List[str]) -> None:
+    print(f"[build-region] $ {' '.join(cmd)}", flush=True)
+    subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
+
+
+def ensure_pbf(pbf_url: str, cache_name: str) -> Path:
+    cache_path = REPO_ROOT / ".cache" / "osm-extract" / cache_name
+    if cache_path.exists() and cache_path.stat().st_size > 1024 * 1024:
+        print(f"[build-region] PBF 캐시 사용: {cache_path}")
+        return cache_path
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    run(["curl", "-L", "--fail", "-o", str(cache_path), pbf_url])
+    return cache_path
+
+
+def main() -> int:
+    os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
+
+    parser = argparse.ArgumentParser(description="regions.json 기반 권역별 PMTiles 통합 빌더")
+    parser.add_argument("region", nargs="?", help="regions.json에 정의된 권역 키 (예: kr, jp, jp-kanto)")
+    parser.add_argument("--list", action="store_true", help="등록된 권역 목록 출력")
+    parser.add_argument("--registry", type=str, default=str(DEFAULT_REGISTRY), help="regions.json 경로")
+    parser.add_argument("--layers", type=str, default="all", help="빌드할 레이어 (all 또는 sat,dem,mvt 조합)")
+    parser.add_argument("--out", type=str, default=None, help="출력 디렉토리 (기본: registry outDir)")
+    parser.add_argument("--upload", action="store_true", help="빌드 후 R2 업로드 실행")
+    parser.add_argument("--bucket", type=str, default="forescape-geo", help="R2 버킷 이름")
+    parser.add_argument("--prefix", type=str, default="geo", help="R2 경로 프리픽스")
+    args = parser.parse_args()
+
+    registry: Dict[str, Any] = json.loads(Path(args.registry).read_text(encoding="utf-8"))
+    regions: Dict[str, Any] = registry.get("regions", {})
+
+    if args.list or not args.region:
+        print("등록된 권역:")
+        for key, cfg in regions.items():
+            enabled = [k for k in ("sat", "dem", "mvt") if cfg.get(k, {}).get("enabled")]
+            print(f"  - {key:12s} [{','.join(enabled):11s}] p={cfg.get('priority', 100):3d}  {cfg.get('label', '')}")
+        return 0 if args.list else 1
+
+    if args.region not in regions:
+        print(f"ERROR: 알 수 없는 권역 '{args.region}'. --list로 확인하세요.", file=sys.stderr)
+        return 1
+
+    cfg = regions[args.region]
+    out_dir = args.out or registry.get("outDir", "dist/r2-geo")
+    bbox_str = ",".join(str(v) for v in cfg["bbox"])
+    priority = str(cfg.get("priority", 100))
+    wanted = {"sat", "dem", "mvt"} if args.layers == "all" else {s.strip() for s in args.layers.split(",") if s.strip()}
+
+    if "sat" in wanted and cfg.get("sat", {}).get("enabled"):
+        s = cfg["sat"]
+        run([
+            sys.executable, str(GEO_DIR / "build-kr-sat-pmtiles.py"),
+            "--sentinel2",
+            "--year", str(s.get("year", 2016)),
+            "--bbox", bbox_str,
+            "--zooms", str(s.get("zooms", "6,8,10")),
+            "--out", out_dir,
+            "--filename", s["filename"],
+            "--layer-id", s["layerId"],
+            "--priority", str(s.get("priority", priority)),
+            "--workers", "12",
+        ])
+
+    if "dem" in wanted and cfg.get("dem", {}).get("enabled"):
+        d = cfg["dem"]
+        run([
+            sys.executable, str(GEO_DIR / "build-kr-dem-pmtiles.py"),
+            "--copernicus",
+            "--bbox", bbox_str,
+            "--min-zoom", str(d.get("minZoom", 11)),
+            "--max-zoom", str(d.get("maxZoom", 12)),
+            "--png-filter", str(d.get("pngFilter", "up")),
+            "--quantize-step", str(d.get("quantizeStep", 4)),
+            "--out", out_dir,
+            "--filename", d["filename"],
+            "--layer-id", d["layerId"],
+            "--priority", str(d.get("priority", priority)),
+        ])
+
+    if "mvt" in wanted and cfg.get("mvt", {}).get("enabled"):
+        m = cfg["mvt"]
+        pbf_path = ensure_pbf(m["pbfUrl"], m.get("pbfFilename", f"{args.region}-latest.osm.pbf"))
+        run([
+            sys.executable, str(GEO_DIR / "build-kr-osm-pmtiles.py"),
+            "--pbf", str(pbf_path),
+            "--bbox", bbox_str,
+            "--min-zoom", str(m.get("minZoom", 12)),
+            "--max-zoom", str(m.get("maxZoom", 14)),
+            "--out", out_dir,
+            "--base-url", ".",
+            "--filename", m["filename"],
+            "--layer-id", m["layerId"],
+            "--priority", str(m.get("priority", priority)),
+        ])
+
+    if args.upload:
+        run([str(GEO_DIR / "upload-r2.sh"), args.bucket, args.prefix, out_dir])
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
