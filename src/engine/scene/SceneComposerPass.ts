@@ -80,6 +80,7 @@ export function runCmpStage2(c: CmpC2) {
 
   /** §117 지형 거리 판을 그립니다(원해상도). 렌더 타깃·카메라 층·지움 색은 호출자가 되돌립니다(render·prepare). */
   vst.distPrepared = false;
+  let distDiagLogged = false;
   const distClear = new THREE.Color();
   const DIST_CLEAR_VEC = new Float32Array([1, 1, 1, 1]);
   // 드래그 시작/종료마다 0.5×↔1.0×로 rtLit(MRT×3+Depth)을 파괴·재할당하면 Adreno in-flight 텍스처 적체가 발생하므로 설정 기반 고정 배율만 사용합니다.
@@ -113,6 +114,13 @@ export function runCmpStage2(c: CmpC2) {
       renderer.clear(true, true, true);
       renderer.autoClear = false;
       renderer.render(scene, camera);
+      if (typeof window !== 'undefined' && !distDiagLogged) {
+        distDiagLogged = true;
+        const gl2 = renderer.getContext();
+        console.warn(
+          `[ForeScape WebGL Diag:frame0-postDist] t=${Math.round(performance.now())}ms rt=${terW}x${terH} lost=${gl2.isContextLost()} err=${gl2.getError()} fb=${gl2.checkFramebufferStatus(gl2.FRAMEBUFFER)}`,
+        );
+      }
     }
     renderer.setClearColor(distClear, prevClearAlpha);
   };

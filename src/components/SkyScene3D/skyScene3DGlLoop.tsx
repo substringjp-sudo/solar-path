@@ -22,6 +22,8 @@ import type { GK5 } from './skyScene3DGlRender';
 
 export function glStage5(k: GK5) {
   const { isSnapshottingRef, isLoopRunningRef, isActiveRef, remoteViewRef, zoomProgressRef, lastRenderTsRef, animFrameRef, prevFrameEndPerfRef, lastUpdateSubRef, cameraAzRef, cameraElevRef, syncGlDrawingBufferSize, gl, syncBufferSize, stepAdaptiveSoftScale, targetTimeMsRef, isSlidingRef, lastTargetSyncPerfRef, overrideSceneTimeMsRef, renderedTimeMsRef, sceneDirtyRef, lastUpdateSceneTimeMsRef, lastUpdateSceneWallMsRef, updateScene, applyTrackingStep, syncCameraPoseAndSurfaceOffsets, syncTuningAndCityLightUniforms, composerRef, skySettingsRef, sunAltRef, layersRef, moonRef, sunAzRef, fovRef, sunRef, accumDirectiveRef, liveAccumRef, activeBatchAccumResolveRef, volRef, stepVolumetricScene, renderFrameWithComposer, renderer, sceneShaderCompiler, framesToRenderRef, scene, camera, isSceneReadyRef, refreshCelestialLabels, eyeCoords, prevCamPoseRef, remoteFramesRef, lastRenderedSceneTimeMsRef, animateRef, setDemRetryTick, gst } = k;
+  let webFrame0Logged = false;
+  let webFrame0PostLogged = false;
 
 
     const animate = () => {
@@ -160,7 +162,21 @@ export function glStage5(k: GK5) {
           volRenderMs = volRes.volRenderMs;
           isInteractingFrame = volRes.isInteractingNow;
           const tComp0 = performance.now();
+          if (Platform.OS === 'web' && !webFrame0Logged) {
+            webFrame0Logged = true;
+            const gl2 = gl as unknown as WebGLRenderingContext;
+            console.warn(
+              `[ForeScape WebGL Diag:frame0-pre] t=${Math.round(tComp0)}ms dw=${dw} dh=${dh} lost=${gl2.isContextLost()} err=${gl2.getError()} volTex=${Boolean(volRes.volTex)}`,
+            );
+          }
           renderFrameWithComposer(composerNow, dw, dh, volRes.volTex, volRes.timewarpMat);
+          if (Platform.OS === 'web' && !webFrame0PostLogged) {
+            webFrame0PostLogged = true;
+            const gl2 = gl as unknown as WebGLRenderingContext;
+            console.warn(
+              `[ForeScape WebGL Diag:frame0-post] t=${Math.round(performance.now())}ms lost=${gl2.isContextLost()} err=${gl2.getError()}`,
+            );
+          }
           composerMs = performance.now() - tComp0;
           // 분할 사전 컴파일: 시작 로딩 화면 중에는 프레임당 4개씩 빠르게 끝내고,
           // 화면 노출 뒤에는 드래그 중·직후(400ms)를 피해 프레임당 1개씩만 링크합니다.

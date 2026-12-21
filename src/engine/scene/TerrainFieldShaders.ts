@@ -239,6 +239,232 @@ vec2 sunRidgeZDFrom(sampler2D t0) {
 export const FIELD_FRAG = FIELD_FRAG_1 + FIELD_FRAG_2 + FIELD_FRAG_3 + FIELD_FRAG_4;
 
 /**
+ * 웹(Windows ANGLE D3D11) 전용 경량 정점 셰이더 — 거리 판(terrainField:dist)용.
+ * #ifdef 죽은 분기·demEye·despike·법선 차분을 완전히 제거해 ~95줄·8탭으로 유지합니다.
+ */
+export const FIELD_VERT_WEB_DIST = /* glsl */ `
+precision highp float;
+${demGlsl('dem', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${GROUND_PROJECT_GLSL}
+uniform float uEyeGroundElevM;
+uniform float uEyeGroundValid;
+uniform float uObsElevM;
+uniform float uEyeHeightM;
+uniform float uBlendInner;
+varying float vDistM;
+varying float vElevM;
+varying vec2  vGround;
+varying float vSlantM;
+
+float tf_fineWeight(vec2 g) {
+  float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
+  float rp = dem_probeRadiusM();
+  return valid * (1.0 - smoothstep(rp * uBlendInner, rp * 0.98, length(g)));
+}
+
+float fieldElev(vec2 g) {
+  bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
+  bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
+  float res = uObsElevM;
+  if (hasFine || hasFar) {
+    float w = hasFine ? (hasFar ? tf_fineWeight(g) : 1.0) : 0.0;
+    float hFine = 0.0;
+    float hFar = 0.0;
+    if (w > 0.001) {
+      vec2 gf = dem_inside(g) > 0.5 ? g : dem_clampGround(g);
+      hFine = dem_elevation(dem_uv(gf));
+    }
+    if (w < 0.999) {
+      vec2 gFar = demFar_inside(g) > 0.5 ? g : demFar_clampGround(g);
+      hFar = demFar_elevation(demFar_uv(gFar));
+    }
+    res = mix(hFar, hFine, w);
+  }
+  return res;
+}
+
+void main() {
+  vec2  g = vec2(position.x, position.z);
+  float r = position.y;
+  float d = max(length(g), 0.001);
+  float h = fieldElev(g);
+  vElevM = h;
+  vDistM = d;
+  vGround = g;
+  float eyeElevM = (uEyeGroundValid > 0.5 ? uEyeGroundElevM : uObsElevM) + uEyeHeightM;
+  vec3 p = gp_project(g, h, eyeElevM, r);
+  float dzM = h - eyeElevM - d * d / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
+  vSlantM = sqrt(d * d + dzM * dzM);
+  gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
+}
+`;
+
+/** 웹 전용 거리 판(terrainField:dist) 경량 프래그먼트 셰이더 (~35줄). */
+export const FIELD_FRAG_DIST = /* glsl */ `
+precision highp float;
+${demGlsl('dem', { seaOnly: true })}
+${demGlsl('demFar', { seaOnly: true })}
+${TERRAIN_DIST_GLSL}
+uniform sampler2D uUrbanTex;
+uniform float uUrbanValid;
+uniform float uUrbanHalfM;
+uniform vec2  uUrbanEyeOffset;
+varying float vDistM;
+varying float vElevM;
+varying vec2  vGround;
+varying float vSlantM;
+
+void main() {
+  bool isSeaZone =
+      uDemFarSeaValid > 0.5 ? (demFar_seaAt(vGround) > 0.5)
+    : uDemSeaValid > 0.5    ? (dem_seaAt(vGround) > 0.5)
+    :                         true;
+  float mvtWaterHere = -1.0;
+  if (uUrbanValid > 0.5) {
+    vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
+    if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
+      mvtWaterHere = texture2D(uUrbanTex, wUv).g;
+    }
+  }
+  bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.25;
+  if (uDemValid > 0.5 && isSeaZone && !mvtDryLand && vElevM <= 0.0) discard;
+  gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
+}
+`;
+
+/** 웹 전용 경량 정점 셰이더 — main / lit / lamp 공용 (~120줄, demEye·despike·죽은 분기 제거). */
+export const FIELD_VERT_WEB = /* glsl */ `
+precision highp float;
+${demGlsl('dem', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${GROUND_PROJECT_GLSL}
+uniform float uEyeGroundElevM;
+uniform float uEyeGroundValid;
+uniform float uObsElevM;
+uniform float uEyeHeightM;
+uniform float uBlendInner;
+uniform float uDepthOnly;
+uniform float uAmbValid;
+uniform float uBicubicNormal;
+varying float vDistM;
+varying float vElevM;
+varying vec3  vNormal;
+varying vec2  vGround;
+varying vec3  vViewDir;
+varying float vSlantM;
+
+float tf_fineWeight(vec2 g) {
+  float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
+  float rp = dem_probeRadiusM();
+  return valid * (1.0 - smoothstep(rp * uBlendInner, rp * 0.98, length(g)));
+}
+
+float fieldElev(vec2 g) {
+  bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
+  bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
+  float res = uObsElevM;
+  if (hasFine || hasFar) {
+    float w = hasFine ? (hasFar ? tf_fineWeight(g) : 1.0) : 0.0;
+    float hFine = 0.0;
+    float hFar = 0.0;
+    if (w > 0.001) {
+      vec2 gf = dem_inside(g) > 0.5 ? g : dem_clampGround(g);
+      hFine = dem_elevation(dem_uv(gf));
+    }
+    if (w < 0.999) {
+      vec2 gFar = demFar_inside(g) > 0.5 ? g : demFar_clampGround(g);
+      hFar = demFar_elevation(demFar_uv(gFar));
+    }
+    res = mix(hFar, hFine, w);
+  }
+  return res;
+}
+
+void main() {
+  vec2  g = vec2(position.x, position.z);
+  float r = position.y;
+  float d = max(length(g), 0.001);
+  float h = fieldElev(g);
+  vElevM = h;
+  vDistM = d;
+  vGround = g;
+
+#ifndef TERRAIN_LIT_OUT
+  if (uDepthOnly > 0.5) {
+    vNormal = vec3(0.0, 1.0, 0.0);
+  } else
+#endif
+  if (uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
+    vNormal = vec3(0.0, 1.0, 0.0);
+  } else {
+    float e = max(8.0, d * 0.03);
+    float hx = fieldElev(g + vec2(e, 0.0)) - h;
+    float hz = fieldElev(g + vec2(0.0, e)) - h;
+    vNormal = normalize(vec3(-hx / e, 1.0, -hz / e));
+  }
+
+  float eyeElevM = (uEyeGroundValid > 0.5 ? uEyeGroundElevM : uObsElevM) + uEyeHeightM;
+  vec3 p = gp_project(g, h, eyeElevM, r);
+  float dzM = h - eyeElevM - d * d / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
+  vSlantM = sqrt(d * d + dzM * dzM);
+  vViewDir = normalize(p);
+  gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
+}
+`;
+
+/** 웹 전용 Frame 0 폴백(terrainField:main) 경량 프래그먼트 셰이더 (~45줄). */
+export const FIELD_FRAG_MAIN_LITE = /* glsl */ `
+precision highp float;
+${demGlsl('dem', { seaOnly: true })}
+${demGlsl('demFar', { seaOnly: true })}
+uniform float uDepthOnly;
+uniform sampler2D uUrbanTex;
+uniform float uUrbanValid;
+uniform float uUrbanHalfM;
+uniform vec2  uUrbanEyeOffset;
+uniform float uSunAzRad;
+uniform float uSunAltRad;
+uniform vec3  uAlbedo;
+uniform vec3  uSurfaceIrr;
+uniform vec3  uSunRadiance;
+uniform vec3  uHazeRadiance;
+uniform float uAerial;
+uniform float uExposure;
+varying float vDistM;
+varying float vElevM;
+varying vec3  vNormal;
+varying vec2  vGround;
+
+void main() {
+  bool isSeaZone =
+      uDemFarSeaValid > 0.5 ? (demFar_seaAt(vGround) > 0.5)
+    : uDemSeaValid > 0.5    ? (dem_seaAt(vGround) > 0.5)
+    :                         true;
+  float mvtWaterHere = -1.0;
+  if (uUrbanValid > 0.5) {
+    vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
+    if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
+      mvtWaterHere = texture2D(uUrbanTex, wUv).g;
+    }
+  }
+  bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.25;
+  if (uDemValid > 0.5 && isSeaZone && !mvtDryLand && vElevM <= 0.0) discard;
+  if (uDepthOnly > 0.5) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+  vec3 nLite = normalize(vNormal);
+  vec3 sunL = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
+  float ndlLite = max(0.0, dot(nLite, sunL));
+  vec3 litLite = uAlbedo * (uSurfaceIrr * 0.45 + uSunRadiance * ndlLite * 0.55);
+  float hazeT = 1.0 - exp(-vDistM * 0.000045);
+  vec3 colLite = mix(litLite, uHazeRadiance, clamp(hazeT * uAerial, 0.0, 0.85));
+  gl_FragColor = vec4(pow(max(colLite * uExposure, vec3(0.0)), vec3(1.0 / 2.2)), 1.0);
+}
+`;
+
+/**
  * **해 쪽 지평선을 만드는 능선** — 한 화소짜리 굽기 (2026-10-02).
  *
  * 눈에서 해 방위로 지형을 훑어 고도각이 가장 큰 점(곡률 낙차 포함)을 찾고, 그 꼭대기의 **눈 위 높이

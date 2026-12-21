@@ -102,6 +102,7 @@ export function glStage0(k: GK0) {
           canvas.__forescapeContextLostHooked = true;
           canvas.addEventListener('webglcontextlost', (e: Event) => {
             e.preventDefault();
+            console.error(`[ForeScape WebGL Diag:contextlost] t=${Math.round(performance.now())}ms`);
             canvas.__forescapeOnContextLost?.();
           }, false);
           canvas.addEventListener('webglcontextrestored', () => {
@@ -110,29 +111,40 @@ export function glStage0(k: GK0) {
         }
       }
     }
-    let trivialShaderOk = true;
-    if (Platform.OS === 'web' && !gst.contextLost) {
+    const probeWebglCompile = (glCtx: WebGLRenderingContext, glsl3 = false): boolean => {
       try {
-        const gl2 = gl as unknown as WebGLRenderingContext;
-        const vs = gl2.createShader(gl2.VERTEX_SHADER);
-        const fs = gl2.createShader(gl2.FRAGMENT_SHADER);
-        const pr = gl2.createProgram();
-        if (vs && fs && pr) {
-          gl2.shaderSource(vs, 'void main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}');
-          gl2.compileShader(vs);
-          gl2.shaderSource(fs, 'precision mediump float;void main(){gl_FragColor=vec4(1.0);}');
-          gl2.compileShader(fs);
-          gl2.attachShader(pr, vs);
-          gl2.attachShader(pr, fs);
-          gl2.linkProgram(pr);
-          trivialShaderOk = Boolean(gl2.getProgramParameter(pr, gl2.LINK_STATUS));
-          gl2.deleteProgram(pr);
-          gl2.deleteShader(vs);
-          gl2.deleteShader(fs);
-        }
+        const vs = glCtx.createShader(glCtx.VERTEX_SHADER);
+        const fs = glCtx.createShader(glCtx.FRAGMENT_SHADER);
+        const pr = glCtx.createProgram();
+        if (!vs || !fs || !pr) return false;
+        const vCode = glsl3
+          ? '#version 300 es\nvoid main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}'
+          : 'void main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}';
+        const fCode = glsl3
+          ? '#version 300 es\nprecision mediump float;out vec4 o;void main(){o=vec4(1.0);}'
+          : 'precision mediump float;void main(){gl_FragColor=vec4(1.0);}';
+        glCtx.shaderSource(vs, vCode);
+        glCtx.compileShader(vs);
+        glCtx.shaderSource(fs, fCode);
+        glCtx.compileShader(fs);
+        glCtx.attachShader(pr, vs);
+        glCtx.attachShader(pr, fs);
+        glCtx.linkProgram(pr);
+        const ok = Boolean(glCtx.getProgramParameter(pr, glCtx.LINK_STATUS));
+        glCtx.deleteProgram(pr);
+        glCtx.deleteShader(vs);
+        glCtx.deleteShader(fs);
+        return ok;
       } catch {
-        trivialShaderOk = false;
+        return false;
       }
+    };
+    let trivialShaderOk = true;
+    let trivialGlsl3Ok = true;
+    if (Platform.OS === 'web' && !gst.contextLost) {
+      const gl2 = gl as unknown as WebGLRenderingContext;
+      trivialShaderOk = probeWebglCompile(gl2, false);
+      trivialGlsl3Ok = probeWebglCompile(gl2, true);
     }
     if (layoutSizeRef.current.w > 0 && gl.drawingBufferWidth > 0) glScaleRef.current = gl.drawingBufferWidth / layoutSizeRef.current.w;
     else if (layoutSizeRef.current.h > 0 && gl.drawingBufferHeight > 0) glScaleRef.current = gl.drawingBufferHeight / layoutSizeRef.current.h;
@@ -152,6 +164,7 @@ export function glStage0(k: GK0) {
     const renderer = new Renderer({ gl });
     // 네이티브(expo-gl)에서는 링크 직후 동기 블로킹을 피하기 위해 끄고, 웹에서는 WebGL2 셰이더 컴파일/링크 오류를 콘솔에 노출합니다.
     renderer.debug.checkShaderErrors = Platform.OS === 'web';
+    let webShaderErrCount = 0;
     if (Platform.OS === 'web') {
       renderer.debug.onShaderError = (
         glCtx: WebGLRenderingContext,
@@ -159,10 +172,13 @@ export function glStage0(k: GK0) {
         glVertexShader: WebGLShader,
         glFragmentShader: WebGLShader,
       ) => {
+        webShaderErrCount++;
+        if (webShaderErrCount > 6) return;
         const errCode = glCtx.getError();
         const lost = glCtx.isContextLost();
         const vOk = glCtx.getShaderParameter(glVertexShader, glCtx.COMPILE_STATUS);
         const fOk = glCtx.getShaderParameter(glFragmentShader, glCtx.COMPILE_STATUS);
+        const probeNow = webShaderErrCount === 1 ? probeWebglCompile(glCtx, false) : undefined;
         const programLog = glCtx.getProgramInfoLog(program)?.trim() || '(empty)';
         const vertLog = glCtx.getShaderInfoLog(glVertexShader)?.trim() || '(empty)';
         const fragLog = glCtx.getShaderInfoLog(glFragmentShader)?.trim() || '(empty)';
@@ -175,13 +191,24 @@ export function glStage0(k: GK0) {
           .filter((l) => l.startsWith('#define TERRAIN_') || l.startsWith('#define SEA_') || l.startsWith('#define WEB_'))
           .slice(0, 4)
           .join(', ');
+        const tag = (fSrc.match(/void\s+main\s*\([\s\S]{0,120}/)?.[0] ?? '').replace(/\s+/g, ' ').slice(0, 80);
         console.error(
-          `[ForeScape WebGL ShaderError] err=${errCode} contextLost=${lost} trivialOk=${trivialShaderOk} vOk=${vOk} fOk=${fOk} lines=${vLines}/${fLines}${defs ? ` [${defs}]` : ''} renderer="${glCaps.unmaskedRenderer}"\n` +
-          `  programLog: ${programLog}\n  vertLog: ${vertLog}\n  fragLog: ${fragLog}`,
+          `[ForeScape WebGL ShaderError #${webShaderErrCount}] t=${Math.round(performance.now())}ms err=${errCode} lost=${lost} trivial1=${trivialShaderOk} trivial3=${trivialGlsl3Ok}${probeNow !== undefined ? ` probeNow=${probeNow}` : ''} vOk=${vOk} fOk=${fOk} lines=${vLines}/${fLines}${defs ? ` [${defs}]` : ''} renderer="${glCaps.unmaskedRenderer}"\n` +
+          `  fragMain: ${tag}\n  programLog: ${programLog}\n  vertLog: ${vertLog}\n  fragLog: ${fragLog}`,
         );
       };
     }
     renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
+    if (Platform.OS === 'web') {
+      const gl2 = gl as unknown as WebGLRenderingContext;
+      const postSetupOk = probeWebglCompile(gl2, false);
+      const isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl2 instanceof WebGL2RenderingContext;
+      const maxVertTex = gl2.getParameter(gl2.MAX_VERTEX_TEXTURE_IMAGE_UNITS);
+      const maxTex = gl2.getParameter(gl2.MAX_TEXTURE_IMAGE_UNITS);
+      console.warn(
+        `[ForeScape WebGL Diag:setup] t=${Math.round(performance.now())}ms dw=${gl.drawingBufferWidth} dh=${gl.drawingBufferHeight} webgl2=${isWebGL2} lost=${gl2.isContextLost()} err=${gl2.getError()} pre1=${trivialShaderOk} pre3=${trivialGlsl3Ok} postSetup=${postSetupOk} maxTex=${maxTex} maxVertTex=${maxVertTex} renderer="${glCaps.unmaskedRenderer}"`,
+      );
+    }
     bufSizeRef.current = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`;
     renderer.setClearColor(0x000000, 1);
     rendererRef.current = renderer;

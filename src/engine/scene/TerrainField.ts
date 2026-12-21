@@ -34,9 +34,9 @@
  * 원점에 있으면 눈높이 1.6 만큼 어긋나, 가장 가까운 고리에서 각도가 0.9°
  * 까지 틀립니다. `updateTerrainFieldEye` 로 매 프레임 맞춥니다.
  */
+import { Platform } from 'react-native';
 import * as THREE from 'three';
 import { DEM_TILE_SIZE_PX, makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/terrain/demTiles';
-import { isWebBrowserEnv } from '../../utils/terrain/webDemLoader';
 import type { UrbanMaskResult } from '../../utils/buildings/mvtTiles';
 import { makeTuningUniforms } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/weather/cloudShadowMap';
@@ -97,7 +97,7 @@ export const FAR_FIELD_FAR_M = 55000;
 export const FAR_FIELD_RINGS = 96;
 
 import {
-  FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL,
+  FIELD_VERT, FIELD_FRAG, FIELD_VERT_WEB, FIELD_VERT_WEB_DIST, FIELD_FRAG_DIST, FIELD_FRAG_MAIN_LITE, SUN_RIDGE_DECODE_GLSL,
 } from './TerrainFieldShaders';
 export { FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL };
 
@@ -374,9 +374,8 @@ export function createTerrainField(opts: {
       uElevScale: { value: 1.0 },
       ...makeTuningUniforms(),
     },
-    defines: isWebBrowserEnv() ? { WEB_LIGHT_VERT: 1 } : {},
-    vertexShader: FIELD_VERT,
-    fragmentShader: FIELD_FRAG,
+    vertexShader: Platform.OS === 'web' ? FIELD_VERT_WEB : FIELD_VERT,
+    fragmentShader: Platform.OS === 'web' ? FIELD_FRAG_MAIN_LITE : FIELD_FRAG,
     side: THREE.DoubleSide,
     depthWrite: true,
     depthTest: true,
@@ -397,7 +396,12 @@ export function createTerrainField(opts: {
   const distMaterial = material.clone();
   distMaterial.name = 'terrainField:dist';
   distMaterial.uniforms = material.uniforms;
-  distMaterial.defines = { ...(material.defines ?? {}), TERRAIN_DIST_OUT: 1 };
+  if (Platform.OS === 'web') {
+    distMaterial.vertexShader = FIELD_VERT_WEB_DIST;
+    distMaterial.fragmentShader = FIELD_FRAG_DIST;
+  } else {
+    distMaterial.defines = { TERRAIN_DIST_OUT: 1 };
+  }
   distMaterial.transparent = false;
   distMaterial.blending = THREE.NoBlending;
   const distMesh = new THREE.Mesh(mesh.geometry, distMaterial);
@@ -408,7 +412,8 @@ export function createTerrainField(opts: {
   const litMaterial = material.clone();
   litMaterial.name = 'terrainField:lit';
   litMaterial.uniforms = material.uniforms;
-  litMaterial.defines = { ...(material.defines ?? {}), TERRAIN_LIT_OUT: 1 };
+  litMaterial.fragmentShader = FIELD_FRAG;
+  litMaterial.defines = { TERRAIN_LIT_OUT: 1 };
   litMaterial.transparent = false;
   litMaterial.blending = THREE.NoBlending;
   const litMesh = new THREE.Mesh(mesh.geometry, litMaterial);
@@ -419,7 +424,8 @@ export function createTerrainField(opts: {
   const lampMaterial = material.clone();
   lampMaterial.name = 'terrainField:lamp';
   lampMaterial.uniforms = material.uniforms;
-  lampMaterial.defines = { ...(material.defines ?? {}), TERRAIN_LAMP_OUT: 1 };
+  lampMaterial.fragmentShader = FIELD_FRAG;
+  lampMaterial.defines = { TERRAIN_LAMP_OUT: 1 };
   lampMaterial.transparent = true;
   lampMaterial.blending = THREE.AdditiveBlending;
   lampMaterial.depthWrite = false;
