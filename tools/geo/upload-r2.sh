@@ -3,7 +3,7 @@ set -euo pipefail
 
 BUCKET="${1:-forescape-geo}"
 PREFIX="${2:-geo}"
-SRC_DIR="${3:-dist/web/geo}"
+SRC_DIR="${3:-dist/r2-geo}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-r2}"
 WRANGLER_MAX_BYTES=$((290 * 1024 * 1024))
 
