@@ -22,15 +22,17 @@ import { cancelScheduledByPrefix, hasNotificationPermission, scheduleSkyPlan } f
 
 const L3 = (lang: Language, ko: string, en: string, ja: string) => (lang === 'ko' ? ko : lang === 'ja' ? ja : en);
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  });
+}
 
 // Android 전용 High-Priority 알림 채널 생성 (OS 절전 모드 우회 및 헤드업 팝업 보장)
 if (Platform.OS === 'android') {
@@ -47,6 +49,7 @@ if (Platform.OS === 'android') {
 }
 
 export const requestNotificationPermission = async () => {
+  if (Platform.OS === 'web') return false;
   const { status: existingStatus } = await Notifications.getPermissionsAsync();
   let finalStatus = existingStatus;
   if (existingStatus !== 'granted') {
@@ -293,7 +296,7 @@ type Loc = ReturnType<typeof useCelestialStore.getState>['location'];
 function useHomeWidgetSync(isCacheHydrated: boolean, fallbackLocation: Loc) {
   const homeCoords = useCelestialStore((s) => s.homeCoords);
   useEffect(() => {
-    if (!isCacheHydrated) return;
+    if (Platform.OS === 'web' || !isCacheHydrated) return;
     if (homeCoords) {
       void syncSkyWidgetForLocation(homeCoords.latitude, homeCoords.longitude);
     } else if (fallbackLocation) {
@@ -321,7 +324,7 @@ export function useSkyNotifications(p: {
 
   // 오늘의 스마트 노을 및 내일의 일출 알림 스케줄링 (+ 동적 앱아이콘 업데이트 연동)
   useEffect(() => {
-    if (!isCacheHydrated || !location) return;
+    if (Platform.OS === 'web' || !isCacheHydrated || !location) return;
 
     let cancelled = false;
     const abortCtrl = new AbortController();
@@ -523,7 +526,7 @@ export function useSkyNotifications(p: {
     language, timezoneOffsetHours, realTodayStr,
   ]);
   useEffect(() => {
-    if (!location) return;
+    if (Platform.OS === 'web' || !location) return;
     const anyOn = SKY_NOTIF_KINDS.some((k) => notifPrefs[k]);
     let cancelled = false;
     (async () => {

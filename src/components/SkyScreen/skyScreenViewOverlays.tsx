@@ -3,7 +3,7 @@
  *
  * SkyScreen.tsx 의 JSX 에서 **그대로** 옮긴 조각 컴포넌트(2026-12-09 분해). 값은 `k`(JK) 하나로 받습니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js.
  */
-import { View, Text } from 'react-native';
+import { Platform, View, Text } from 'react-native';
 import { SlidersVertical, CloudOff, RefreshCw } from '../ui/icons';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadingStageLabel } from '../../utils/perf/loadingProgress';
@@ -78,7 +78,7 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
           />
 
           {/* 맥락 기반 1회성 핵심 기능 발견 힌트 배너 (샌드박스 건물 피킹 · 해/달 걸기 · 우주 모드) */}
-          {!isDesktop && !isCameraOverlayActive && !ascended && !atMinZoom && !picked && !weatherError && !isWeatherLoading && (
+          {Platform.OS !== 'web' && !isDesktop && !isCameraOverlayActive && !ascended && !atMinZoom && !picked && !weatherError && !isWeatherLoading && (
             expertMode && !seenHints?.sandboxPick ? (
               <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
                 <GlassSurface style={overlayStyles.previewBanner}>

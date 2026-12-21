@@ -6,7 +6,7 @@
  */
 import { perfAction } from '../../utils/perf/appPerf'; import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { View, Text, Switch } from 'react-native';
+import { Platform, View, Text, Switch } from 'react-native';
 import { Sun, Sunset, Moon, ListChecks } from '../ui/icons';
 import { useLiveGpsFollow } from '../../hooks/useLiveGpsFollow';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -243,19 +243,12 @@ export function useSkySheet(c: C8) {
         />
       )}
 
-      {/* 노을 알림 — 02 학습의 "좋음 이상 알림"과 같은 설정 */}
-      <View style={[styles.alertRow, { borderColor: panelC.border }]}>
-        <Text style={[styles.alertLabel, { color: panelC.text }]} numberOfLines={1}>
-          {L3(language, '노을 알림', 'Sunset alert', '夕焼け通知')}
-        </Text>
-        <Switch
-          value={goodOnly}
-          onValueChange={toggleGoodOnly}
-          trackColor={{ false: panelC.border, true: panelC.accentLine }}
-          thumbColor={goodOnly ? panelC.accent : panelC.textMute}
-          accessibilityLabel={L3(language, '노을 알림', 'Sunset alert', '夕焼け通知')}
-        />
-      </View>
+      {Platform.OS !== 'web' && (
+        <View style={[styles.alertRow, { borderColor: panelC.border }]}>
+          <Text style={[styles.alertLabel, { color: panelC.text }]} numberOfLines={1}>{L3(language, '노을 알림', 'Sunset alert', '夕焼け通知')}</Text>
+          <Switch value={goodOnly} onValueChange={toggleGoodOnly} trackColor={{ false: panelC.border, true: panelC.accentLine }} thumbColor={goodOnly ? panelC.accent : panelC.textMute} accessibilityLabel={L3(language, '노을 알림', 'Sunset alert', '夕焼け通知')} />
+        </View>
+      )}
 
       {/* 다가오는 좋은 순간 — 초보자 화면. 이벤트 목록과 기상 정보는 02 학습으로 모였습니다(docs/SANDBOX_MODE_PLAN.md 13 장). */}
       <View style={styles.eventSection}>

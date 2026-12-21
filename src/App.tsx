@@ -161,7 +161,7 @@ function AppContent() {
     if (persistApi.hasHydrated()) setStoreHydrated(true);
     return persistApi.onFinishHydration(() => setStoreHydrated(true));
   }, []);
-  const showGuide = (isSplashDismissed && storeHydrated && !onboardingSeen) || guideReopened;
+  const showGuide = Platform.OS !== 'web' && ((isSplashDismissed && storeHydrated && !onboardingSeen) || guideReopened);
 
   React.useEffect(() => {
     if (isSplashDismissed) return;
@@ -452,30 +452,21 @@ function AppContent() {
 
       {/* 설정 모달 (웹: 데스크탑 전용 라운드 다이얼로그, 모바일: 기존 하단 시트) */}
       {React.createElement(Platform.OS === 'web' ? WebSettingsModal : NativeSettingsModal, {
-        visible: isSettingsVisible,
-        onClose: () => setSettingsVisible(false),
-        theme,
-        dynamicTheme,
-        onOpenGuide: () => {
-          setSettingsVisible(false);
-          useCelestialStore.getState().resetHints();
-          useCelestialStore.getState().restoreSampleScenes();
-          setTimeout(() => setGuideReopened(true), 150);
-        },
+        visible: isSettingsVisible, onClose: () => setSettingsVisible(false), theme, dynamicTheme,
+        ...(Platform.OS === 'web' ? {} : {
+          onOpenGuide: () => {
+            setSettingsVisible(false); useCelestialStore.getState().resetHints(); useCelestialStore.getState().restoreSampleScenes();
+            setTimeout(() => setGuideReopened(true), 150);
+          },
+        }),
       })}
-
-      {/* 처음 실행 안내 (3장) */}
-      <Onboarding
-        visible={showGuide}
-        language={language}
-        goodOnly={goodOnly}
-        onToggleGoodOnly={(next) => {
-          setNotifPref('goodOnly', next);
-          // 켜면 노을 · 일출 예보도 켭니다 — 거를 알림이 있어야 합니다(하늘 화면의 같은 스위치와 같은 동작).
-          if (next) { setNotifPref('sunsetForecast', true); setNotifPref('sunriseForecast', true); }
-        }}
-        onDone={() => { setOnboardingSeen(true); setGuideReopened(false); }}
-      />
+      {Platform.OS !== 'web' && (
+        <Onboarding
+          visible={showGuide} language={language} goodOnly={goodOnly}
+          onToggleGoodOnly={(next) => { setNotifPref('goodOnly', next); if (next) { setNotifPref('sunsetForecast', true); setNotifPref('sunriseForecast', true); } }}
+          onDone={() => { setOnboardingSeen(true); setGuideReopened(false); }}
+        />
+      )}
 
       <HeavyWorkOverlay active={isSplashDismissed && !showGuide} language={language} />
       {!isSplashDismissed && lastFrameUri && <StartupLastFrameOverlay uri={lastFrameUri} opacity={splashFadeAnim} progressVal={progressVal} statusLabel={`${loadingStageLabel(loading.stage, language, loading.vol.prewarm, loading.vol)} (${Math.round(loading.pct * 100)}%)`} pointerEvents={splashReady ? 'none' : 'auto'} />}

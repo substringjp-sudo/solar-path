@@ -26,7 +26,6 @@ export interface WebSettingsModalProps {
   onClose: () => void;
   theme: any;
   dynamicTheme?: any;
-  onOpenGuide?: () => void;
 }
 
 function WebSegmentRow<T extends string>({
@@ -148,7 +147,7 @@ const WebStorageSection: React.FC<{
   </View>
 );
 
-export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onClose, theme, onOpenGuide }) => {
+export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onClose, theme }) => {
   const language = useCelestialStore((s) => s.language);
   const setLanguage = useCelestialStore((s) => s.setLanguage);
   const themeMode = useCelestialStore((s) => s.themeMode);
@@ -287,12 +286,6 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onC
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>{t('aboutApp', language)}</Text>
               <View style={styles.card}>
-                {onOpenGuide && (
-                  <TouchableOpacity activeOpacity={0.75} onPress={onOpenGuide} style={[styles.rowItem, styles.rowDivider]}>
-                    <Text style={styles.rowLabel}>{L3(language, '튜토리얼 다시 보기', 'Replay tutorial', 'チュートリアルをもう一度見る')}</Text>
-                    <Text style={styles.linkAction}>{L3(language, '열기', 'Open', '開く')}</Text>
-                  </TouchableOpacity>
-                )}
                 <View style={[styles.rowItem, styles.rowDivider]}>
                   <Text style={styles.rowSub}>{t('version', language)}</Text>
                   <Text style={styles.rowVal}>{Constants.expoConfig?.version ?? '—'}</Text>

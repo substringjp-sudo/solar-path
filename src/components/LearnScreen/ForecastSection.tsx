@@ -5,7 +5,7 @@
  * - 날짜를 한눈에 훑어보는 읽기 전용 달력으로, 탭해도 페이지의 현재 시각·날짜는 바뀌지 않습니다.
  */
 import React, { useMemo } from 'react';
-import { Switch, Text, View } from 'react-native';
+import { Platform, Switch, Text, View } from 'react-native';
 import { RotateCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { ChamferBorder } from '../glass/ChamferBorder';
@@ -220,19 +220,21 @@ export const ForecastSection: React.FC<Props> = ({
         </View>
       )}
 
-      {/* 좋음 이상 알림 스위치 1줄 */}
-      <View style={styles.swRow}>
-        <Text style={styles.swLabel}>
-          {L3(language, '좋음 이상(점수 60↑) 알림', 'Alert on good days (60+)', '「良い」以上(60点↑)で通知')}
-        </Text>
-        <Switch
-          value={goodOnly}
-          onValueChange={toggleGoodOnly}
-          trackColor={{ false: color.borderStrong, true: color.moon }}
-          thumbColor={color.panelRaised}
-          accessibilityLabel={L3(language, '좋음 이상 알림', 'Good-or-better alerts', '「良い」以上で通知')}
-        />
-      </View>
+      {/* 좋음 이상 알림 스위치 1줄 (모바일 전용) */}
+      {Platform.OS !== 'web' && (
+        <View style={styles.swRow}>
+          <Text style={styles.swLabel}>
+            {L3(language, '좋음 이상(점수 60↑) 알림', 'Alert on good days (60+)', '「良い」以上(60点↑)で通知')}
+          </Text>
+          <Switch
+            value={goodOnly}
+            onValueChange={toggleGoodOnly}
+            trackColor={{ false: color.borderStrong, true: color.moon }}
+            thumbColor={color.panelRaised}
+            accessibilityLabel={L3(language, '좋음 이상 알림', 'Good-or-better alerts', '「良い」以上で通知')}
+          />
+        </View>
+      )}
     </View>
   );
 };
