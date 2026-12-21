@@ -402,16 +402,12 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
         panBy(-Math.sin(yawRad) * stepDeg, (Math.cos(yawRad) * stepDeg) / cosLat);
       } else if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
         panBy(Math.sin(yawRad) * stepDeg, -(Math.cos(yawRad) * stepDeg) / cosLat);
-      } else if (k === 'q' || k === 'Q') {
+      } else if (k === 'q' || k === 'Q' || code === 'KeyQ') {
         e.preventDefault();
-        const nextYaw = (((v.yawDeg - 6 * mult) % 360) + 360) % 360;
-        c.applyPose({ ...v, yawDeg: nextYaw }, false);
-        scheduleSettle();
-      } else if (k === 'e' || k === 'E') {
+        applyZoomFactor(1 / (e.shiftKey ? 1.4 : 1.18));
+      } else if (k === 'e' || k === 'E' || code === 'KeyE') {
         e.preventDefault();
-        const nextYaw = (((v.yawDeg + 6 * mult) % 360) + 360) % 360;
-        c.applyPose({ ...v, yawDeg: nextYaw }, false);
-        scheduleSettle();
+        applyZoomFactor(e.shiftKey ? 1.4 : 1.18);
       } else if (k === 'r' || k === 'R') {
         e.preventDefault();
         c.onUserAdjustTilt?.();

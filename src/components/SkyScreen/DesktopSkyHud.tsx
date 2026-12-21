@@ -132,6 +132,8 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
 
   const timeMsRef = useRef(currentTime.getTime());
   timeMsRef.current = currentTime.getTime();
+  const eyeHRef = useRef(eyeH);
+  eyeHRef.current = eyeH;
 
   useDesktopWasdMove(isActive && !spaceMode, shutterMoveDriver);
 
@@ -147,6 +149,26 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     userChangedEyeRef.current = true;
     setEyeH(next);
   }, [setEyeH, userChangedEyeRef]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !isActive || spaceMode) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      const isUp = e.code === 'KeyE' || e.key === 'e' || e.key === 'E';
+      const isDown = e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q';
+      if (!isUp && !isDown) return;
+      e.preventDefault();
+      const ratio = e.shiftKey ? 1.4 : 1.18;
+      const cur = Math.max(0.5, eyeHRef.current);
+      const next = Math.max(0.5, Math.min(2000, Math.round((isUp ? cur * ratio : cur / ratio) * 10) / 10));
+      handleChangeEyeH(next);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isActive, spaceMode, handleChangeEyeH]);
 
   const handleToggleLayer = useCallback((key: keyof LayerState) => {
     setSkyLayers((prev) => (key === 'paths' ? { ...prev, paths: !prev.paths, labels: !prev.paths } : { ...prev, [key]: !prev[key] }));

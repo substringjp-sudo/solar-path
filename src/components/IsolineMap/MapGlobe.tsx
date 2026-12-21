@@ -601,6 +601,12 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
       } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
         e.preventDefault();
         applyGlobeRotate(0, stepDeg);
+      } else if (k === 'e' || k === 'E' || code === 'KeyE') {
+        e.preventDefault();
+        applyGlobeZoom(1 / (e.shiftKey ? 1.4 : 1.18));
+      } else if (k === 'q' || k === 'Q' || code === 'KeyQ') {
+        e.preventDefault();
+        applyGlobeZoom(e.shiftKey ? 1.4 : 1.18);
       } else if (k === '=' || k === '+') {
         e.preventDefault();
         applyGlobeZoom(1.18);
