@@ -19,9 +19,16 @@ export { SUN_SHADOW_RANGE_M };
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
 export const FIELD_VERT = /* glsl */ `
 precision highp float;
+#ifdef WEB_LIGHT_VERT
+${demGlsl('dem', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+uniform float uEyeGroundElevM;
+uniform float uEyeGroundValid;
+#else
 ${demGlsl('dem', { sea: false, bicubic: false, shore: false, extended: false })}
 ${demGlsl('demEye', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
 ${demGlsl('demFar', { sea: false, bicubic: false, shore: false, extended: false })}
+#endif
 ${GROUND_PROJECT_GLSL}
 uniform float uObsElevM;    // DEM 이 없을 때만 쓰는 발밑 고도 (m)
 uniform float uEyeHeightM;  // 발밑에서 눈까지 (m)
@@ -34,56 +41,50 @@ varying float vSlantM;   // §117 눈에서 이 점까지 직선 거리(m) — �
 
 /**
  * 관측자 **발밑** 고도 — 반드시 DEM 자신이 정합니다.
- *
- * ⚠ 여기에 바깥에서 받은 고도(Open-Meteo 등)를 쓰면 안 됩니다. 자료가 서로
- * 몇 m 만 달라도 눈이 그려지는 면에서 떠오르거나 파묻히고, 가장 가까운
- * 고리(12m)에서는 5m 차이가 **22°** 로 벌어집니다. 실제로 판정을 처음
- * 돌렸을 때 바깥 고도 0m 를 믿었다가 DEM 이 말하는 42m 에 파묻혀 지평선각이
- * 72° 로 나왔습니다.
- *
- * ⚠ **해수면(SeaPlane)도 같은 값을 씁니다.** 눈높이가 어긋나면 해안선이
- * 두 면의 교선이 아니게 됩니다.
  */
 float groundAtEye() {
-  // ⚠ 먼 지형 격자는 **성긴** 패치로 그리는데, 발밑 고도까지 성긴 것으로
-  // 읽으면 안 됩니다. 같은 자리가 줌 13 에서 70.7m, 줌 9 에서 59.8m —
-  // 3km 이음매에서 10.9m 는 0.21° 의 층계입니다. 그래서 발밑만은 늘
-  // **촘촘한** 패치(demEye)로 짚습니다. 근거리 격자는 이 자리에 자기
-  // 패치를 그대로 넣으므로 예전과 같은 값입니다.
+#ifdef WEB_LIGHT_VERT
+  return uEyeGroundValid > 0.5 ? uEyeGroundElevM : uObsElevM;
+#else
   if (uDemEyeValid > 0.5 && demEye_inside(vec2(0.0)) > 0.5) return demEye_elevationAt(vec2(0.0));
   if (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) return dem_elevationAt(vec2(0.0));
   return uObsElevM;
+#endif
 }
 
-/**
- * **촘촘한 패치와 성긴 패치를 하나의 높이장으로 잇습니다.**
- *
- * 예전에는 격자가 둘이었습니다 — 근거리(0.6m~3km, 줌 13)와 먼 지형
- * (3km~55km, 줌 9). 3km 에서 **두 메시가 딱 맞닿았고**, 그 자리가 서로 다른
- * 자료로 그려진 하드 이음매였습니다.
- *
- * 이제 한 격자가 거리에 따라 자료를 **섞어** 읽습니다. 촘촘한 패치가
- * 보장하는 반지름(dem_probeRadiusM, 줌 13 블록 3 에서 3,816m)의 안쪽
- * 4분의 3 까지는 촘촘한 것만 쓰고, 거기서 가장자리까지 부드럽게 넘깁니다.
- * 이음매가 선이 아니라 띠가 되므로 층계가 안 생깁니다.
- *
- * ⚠ 성긴 패치에만 despike 가 필요합니다 — 저줌 타일의 R 채널 결함이
- *   첨탑으로 서기 때문입니다. 촘촘한 쪽은 그대로 둡니다(진짜 능선이 깎임).
- *
- * ⚠ 성긴 패치가 없으면(uDemFarValid = 0) **예전 한 장짜리 경로 그대로**
- *   입니다. 근거리 격자와 먼 지형 격자를 따로 만들던 방식이 계속 돕니다.
- */
 uniform float uBlendInner;   // 촘촘→성김 넘기기를 시작하는 반지름 비율
 uniform float uDepthOnly;    // 1 이면 깊이만 기록(볼륨 하늘 시 LAYER_MID 용) — 정점 법선 생략
 uniform float uAmbValid;     // 1 이면 프래그먼트가 uAmbTex 에서 B-spline 기울기를 읽음
 uniform float uBicubicNormal;
 
 float tf_fineWeight(vec2 g) {
-  if (uDemValid < 0.5 || dem_inside(vec2(0.0)) < 0.5) return 0.0;
+  float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
   float rp = dem_probeRadiusM();
-  return 1.0 - smoothstep(rp * uBlendInner, rp * 0.98, length(g));
+  return valid * (1.0 - smoothstep(rp * uBlendInner, rp * 0.98, length(g)));
 }
 
+#ifdef WEB_LIGHT_VERT
+float fieldElev(vec2 g) {
+  bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
+  bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
+  float res = uObsElevM;
+  if (hasFine || hasFar) {
+    float w = hasFine ? (hasFar ? tf_fineWeight(g) : 1.0) : 0.0;
+    float hFine = 0.0;
+    float hFar = 0.0;
+    if (w > 0.001) {
+      vec2 gf = dem_inside(g) > 0.5 ? g : dem_clampGround(g);
+      hFine = dem_elevation(dem_uv(gf));
+    }
+    if (w < 0.999) {
+      vec2 gFar = demFar_inside(g) > 0.5 ? g : demFar_clampGround(g);
+      hFar = demFar_elevation(demFar_uv(gFar));
+    }
+    res = mix(hFar, hFine, w);
+  }
+  return res;
+}
+#else
 float fieldElev(vec2 g) {
   bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
   bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
@@ -104,8 +105,10 @@ float fieldElev(vec2 g) {
   if (w <= 0.001) return hFar;
   return mix(hFar, hFine, w);
 }
+#endif
 
 #ifndef TERRAIN_DIST_OUT
+#ifndef WEB_LIGHT_VERT
 // 법선 차분용 빠른 고도 조회 (성긴 패치 despike 생략 — 정점 높이 h 자체는 fieldElev 로 despike 유지)
 float fieldElevFast(vec2 g) {
   bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
@@ -124,6 +127,7 @@ float fieldElevFast(vec2 g) {
   return mix(hFar, hFine, w);
 }
 #endif
+#endif
 
 void main() {
   vec2  g = vec2(position.x, position.z);   // (동, 남) m
@@ -135,9 +139,8 @@ void main() {
   vDistM = d;
   vGround = g;
 
-  // 법선은 실제 지상 간격으로 낸 유한차분입니다. 고리 간격에 비례해 떨어져야
-  // 가까이서 너무 잘고 멀리서 너무 뭉개지는 것을 피합니다.
-  // 거리 판(TERRAIN_DIST_OUT) 및 깊이 전용 패스(uDepthOnly), 그리고 프래그먼트가 구운 B-spline 법선을 덮어쓰는 구간은 DEM 4회 조회를 건너뜁니다.
+  // 법선은 실제 지상 간격으로 낸 유한차분입니다.
+  // 거리 판(TERRAIN_DIST_OUT) 및 깊이 전용 패스(uDepthOnly), 그리고 프래그먼트가 구운 B-spline 법선을 덮어쓰는 구간은 DEM 조회를 건너뜁니다.
 #ifdef TERRAIN_DIST_OUT
   vNormal = vec3(0.0, 1.0, 0.0);
 #else
@@ -151,8 +154,13 @@ void main() {
   } else
   {
     float e = max(8.0, d * 0.03);
+#ifdef WEB_LIGHT_VERT
+    float hx = fieldElev(g + vec2(e, 0.0)) - h;
+    float hz = fieldElev(g + vec2(0.0, e)) - h;
+#else
     float hx = fieldElevFast(g + vec2(e, 0.0)) - h;
     float hz = fieldElevFast(g + vec2(0.0, e)) - h;
+#endif
     // (동, 남) 평면에서의 기울기 → 씬 좌표 법선 (+x 동, +z 남, +y 위)
     vNormal = normalize(vec3(-hx / e, 1.0, -hz / e));
   }
@@ -164,14 +172,8 @@ void main() {
   // 곡률 강하를 빼 구름 슬랩의 구면 교차와 같은 기하로 둡니다.
   float dzM = h - eyeElevM - d * d / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
   vSlantM = sqrt(d * d + dzM * dzM);
-  // ⚠ 눈은 메시 원점에 있으므로 p 자체가 "눈에서 이 점으로" 입니다
-  //   (SeaPlane 과 같은 규약). 카메라의 world Y 를 여기서 읽으면 안 됩니다.
   vViewDir = normalize(p);
 
-  // ⚠ 가장자리를 알파로 흐리지 **않습니다.** 예전에는 바깥 고리를 페이드로
-  //   넘겼는데, 해수면(4단계)이 생긴 지금 그러면 물가의 땅이 하늘로 사라져
-  //   구멍이 남습니다. 격자는 자기 끝까지 불투명하고, 그 너머는 바다가
-  //   이어받습니다.
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }

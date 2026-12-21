@@ -1,6 +1,6 @@
 /** FIELD_FRAG 조각 4/4 — 이어 붙이면 원래 문자열(줄 단위 경계). 조립은 원본 파일. */
 export const FIELD_FRAG_4 = /* glsl */ `
-#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
   // ── 공기원근 ─────────────────────────────────────────────────────────────
   //
   // ⚠ 연무의 끝색은 **그 방향의 하늘**이어야 합니다. 예전에는 방위 여섯 곳의

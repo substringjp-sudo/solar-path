@@ -140,6 +140,15 @@ export function glStage0(k: GK0) {
     if (Platform.OS === 'web') glScaleRef.current = Math.min(glCaps.isSoftwareRenderer ? 1.0 : 1.5, glScaleRef.current);
     syncGlDrawingBufferSize(gl);
 
+    const shaderSrcMap = Platform.OS === 'web' ? new WeakMap<WebGLShader, string>() : null;
+    if (Platform.OS === 'web' && shaderSrcMap) {
+      const gl2 = gl as unknown as WebGLRenderingContext;
+      const origShaderSource = gl2.shaderSource.bind(gl2);
+      gl2.shaderSource = (shader: WebGLShader, source: string) => {
+        shaderSrcMap.set(shader, source);
+        return origShaderSource(shader, source);
+      };
+    }
     const renderer = new Renderer({ gl });
     // 네이티브(expo-gl)에서는 링크 직후 동기 블로킹을 피하기 위해 끄고, 웹에서는 WebGL2 셰이더 컴파일/링크 오류를 콘솔에 노출합니다.
     renderer.debug.checkShaderErrors = Platform.OS === 'web';
@@ -157,10 +166,17 @@ export function glStage0(k: GK0) {
         const programLog = glCtx.getProgramInfoLog(program)?.trim() || '(empty)';
         const vertLog = glCtx.getShaderInfoLog(glVertexShader)?.trim() || '(empty)';
         const fragLog = glCtx.getShaderInfoLog(glFragmentShader)?.trim() || '(empty)';
-        const fSrc = glCtx.getShaderSource(glFragmentShader) ?? '';
-        const defs = fSrc.split('\n').filter((l) => l.startsWith('#define TERRAIN_') || l.startsWith('#define SEA_')).slice(0, 3).join(', ');
+        const vSrc = shaderSrcMap?.get(glVertexShader) ?? glCtx.getShaderSource(glVertexShader) ?? '';
+        const fSrc = shaderSrcMap?.get(glFragmentShader) ?? glCtx.getShaderSource(glFragmentShader) ?? '';
+        const vLines = vSrc ? vSrc.split('\n').length : 0;
+        const fLines = fSrc ? fSrc.split('\n').length : 0;
+        const defs = fSrc
+          .split('\n')
+          .filter((l) => l.startsWith('#define TERRAIN_') || l.startsWith('#define SEA_') || l.startsWith('#define WEB_'))
+          .slice(0, 4)
+          .join(', ');
         console.error(
-          `[ForeScape WebGL ShaderError] err=${errCode} contextLost=${lost} trivialOk=${trivialShaderOk} vOk=${vOk} fOk=${fOk}${defs ? ` [${defs}]` : ''} renderer="${glCaps.unmaskedRenderer}"\n` +
+          `[ForeScape WebGL ShaderError] err=${errCode} contextLost=${lost} trivialOk=${trivialShaderOk} vOk=${vOk} fOk=${fOk} lines=${vLines}/${fLines}${defs ? ` [${defs}]` : ''} renderer="${glCaps.unmaskedRenderer}"\n` +
           `  programLog: ${programLog}\n  vertLog: ${vertLog}\n  fragLog: ${fragLog}`,
         );
       };

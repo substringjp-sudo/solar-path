@@ -13,33 +13,36 @@ import { AMB_TILE_GLSL } from './terrainAmbient';
 import { TERRAIN_SKY_DIR_GLSL } from './terrainSkyDir';
 export const FIELD_FRAG_1 = /* glsl */ `
 precision highp float;
+#if defined(WEB_LIGHT_VERT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_LAMP_OUT)
+#define TERRAIN_MAIN_LITE 1
+#endif
 const float SUN_RADIUS_RAD = 0.00463;   // 해 원반 각반경 0.265° — 아래 산 그림자의 반그림자와 같은 값
-#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT)
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
 ${ATMOSPHERE_GLSL}
 #endif
-#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 ${GROUND_DISPLAY_GLSL}
 #endif
-#if defined(TERRAIN_DIST_OUT) || defined(TERRAIN_LAMP_OUT)
+#if defined(TERRAIN_DIST_OUT) || defined(TERRAIN_LAMP_OUT) || defined(TERRAIN_MAIN_LITE)
 ${demGlsl('dem', { seaOnly: true })}
 ${demGlsl('demFar', { seaOnly: true })}
 #else
 ${demGlsl('dem', { despike: false, extended: false })}
 ${demGlsl('demFar', { bicubic: false, despike: false, shore: false, extended: false })}
 #endif
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 ${CLOUD_SHADOW_GLSL}
 #endif
-#if !defined(TERRAIN_DIST_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
 ${TERRAIN_NOISE_GLSL}
 #endif
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 ${TERRAIN_CANOPY_GLSL}
 #endif
 #ifdef TERRAIN_LAMP_OUT
 ${LIGHT_HAZE_FRAG_GLSL}
 #endif
-#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 // §대기통합2 — 하늘·구름과 같은 Bruneton LUT 로 공기원근(uUseLutAerial=1 일 때만 읽음)
 ${GROUND_AERIAL_LUT_GLSL}   // 구운 표 하나(지형은 샘플러 16/16) — terrainAerialLut.ts
 #endif
@@ -72,7 +75,7 @@ uniform vec3  uHazeRadiance;  // 방위 평균 지평선 하늘빛 — 대비책
 uniform float uOzoneDU;
 uniform float uHazeDirectional;  // 0 이면 옛 평균 한 값 (A/B 판정용)
 uniform float uHazeSkyScale;     // 1 = 연무를 하늘과 같은 노출로(아래 공기원근 주석) · 0 = 예전 (A/B 판정용)
-#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uSunShadowTex; // 해 방위의 지평선 능선(꼭대기 높이·거리) — bakeSunShadow 가 굽습니다
 #endif
 uniform float uSunShadowValid;   // 1 = 위 텍스처를 지금 해·지형으로 구웠음
@@ -85,7 +88,7 @@ uniform float uAngstrom;
 uniform float uElevScale;
 uniform float uOvercast;
 uniform float uShadow;        // 0 이면 드리운 그림자를 끕니다 (대조 판정용)
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 // §157 볼륨 하늘 경로의 땅 보임새(terrainLook.ts) — 지형 빛 판의 둘째 출력에만 쓰입니다.
 uniform sampler2D uAmbTex;    // terrainAmbient.ts 가 DEM 에서 구운 하늘 보임(R)·볼록도(G)·기울기(B,A) — dem_uv 좌표
 uniform float uAmbValid;
@@ -105,13 +108,13 @@ uniform float uTerrainAttrValid;
 uniform sampler2D uUrbanTex;
 uniform float uUrbanValid;
 uniform float uUrbanHalfM;
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uLandcoverTex;   // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
 uniform float uLandcoverValid;
 #endif
 uniform vec2  uUrbanEyeOffset;
 uniform vec2  uNoiseEyeOffset;
-#if !defined(TERRAIN_DIST_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uPaveTex;
 uniform float uPaveValid;
 uniform float uPaveHalfM;
@@ -150,7 +153,7 @@ uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
 uniform float uCityPatchScale;
 uniform float uCityTimeScale;
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uBldShadeTex;
 uniform float uBldShadeValid;
 uniform float uBldHeightValid;
@@ -164,7 +167,7 @@ uniform float uGroundGrainCell;
 uniform float uSnowLineM;
 uniform float uSnowBeltM;
 uniform float uSnowLatSign;
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uSurfaceWeatherTex;
 uniform float uSurfaceWeatherValid;
 #endif
@@ -201,11 +204,11 @@ ${LIT2_ENCODE_GLSL}
  * ⚠ 자료 밖으로 나가면 **거기서 멈춥니다.** 가장자리 값이 늘어난 것을
  * 지형으로 읽으면 패치 경계에 가짜 그림자 벽이 생깁니다.
  */
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 ${TERRAIN_HORIZON_GLSL}
 #endif
 
-#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 /** 구운 해 쪽 능선 — x = 꼭대기의 눈 위 높이(m), y = 수평 거리(m). 인코딩은 SUN_SHADOW_BAKE_FRAG. */
 vec2 sunRidgeZD() {
   vec4 t = texture2D(uSunShadowTex, vec2(0.5, 0.5));
@@ -265,7 +268,7 @@ vec3 hazeLitWeight(vec3 dir, float distM, vec4 tgt) {
 }
 #endif
 
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 /**
  * Oren-Nayar 거친 확산 반사 계수(Lambert 대비 배율) — 산 표면 유형별 거칠기(σ, rad) 반영.
  * 숲(σ≈0.85)은 역광·사광에서 수관 내부 그림자로 반사가 크게 줄고, 바위(σ≈0.52)는 선명한 광물 대비,
@@ -471,7 +474,7 @@ void main() {
 #else
   // 화면 화소 발자국(m): 2x2 쿼드 미분이 discard 경계에서 깨지지 않게 먼저 잽니다. 발밑(3mm)까지 풀리도록 하한을 낮춤.
   // ⚠ 두 경로 모두에서 선언합니다 — 포장 경계 샤프닝(pvSharp)이 원래 경로에서도 씁니다(볼륨 전용으로 두면 원래 경로 셰이더가 컴파일되지 않음).
-#ifndef TERRAIN_DIST_OUT
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
   float pixG = max(0.003, 0.5 * length(fwidth(vGround)));
   vec2 wGround = vGround + uNoiseEyeOffset;
 #endif
@@ -492,6 +495,19 @@ void main() {
 #ifdef TERRAIN_DIST_OUT
   // §117 지형 거리 판 — 색 대신 눈에서 이 점까지 거리(km)를 적습니다.
   gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
+  return;
+#elif defined(TERRAIN_MAIN_LITE)
+  if (uDepthOnly > 0.5) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+  vec3 nLite = normalize(vNormal);
+  vec3 sunL = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
+  float ndlLite = max(0.0, dot(nLite, sunL));
+  vec3 litLite = uAlbedo * (uSurfaceIrr * 0.45 + uSunRadiance * ndlLite * 0.55);
+  float hazeT = 1.0 - exp(-vDistM * 0.000045);
+  vec3 colLite = mix(litLite, uHazeRadiance, clamp(hazeT * uAerial, 0.0, 0.85));
+  gl_FragColor = vec4(pow(max(colLite * uExposure, vec3(0.0)), vec3(1.0 / 2.2)), 1.0);
   return;
 #else
 #ifndef TERRAIN_LIT_OUT

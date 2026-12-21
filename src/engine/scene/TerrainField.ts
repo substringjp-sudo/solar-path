@@ -35,7 +35,8 @@
  * 까지 틀립니다. `updateTerrainFieldEye` 로 매 프레임 맞춥니다.
  */
 import * as THREE from 'three';
-import { makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/terrain/demTiles';
+import { DEM_TILE_SIZE_PX, makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/terrain/demTiles';
+import { isWebBrowserEnv } from '../../utils/terrain/webDemLoader';
 import type { UrbanMaskResult } from '../../utils/buildings/mvtTiles';
 import { makeTuningUniforms } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/weather/cloudShadowMap';
@@ -110,6 +111,39 @@ function createEmptyUrbanTexture(): THREE.DataTexture {
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * 웹(WEB_LIGHT_VERT)에서 정점 셰이더의 demEye 8탭 텍스처 읽기를 대체하기 위해,
+ * CPU의 rawRgba에서 관측자 위치(observerU/V) 2×2 쌍선형 Terrarium 고도를 정확히 풉니다.
+ */
+function sampleDemPatchElevAtObserver(patch: DemPatch | null | undefined): number | null {
+  if (!patch || !patch.rawRgba || patch.blockTiles <= 0) return null;
+  const size = patch.blockTiles * DEM_TILE_SIZE_PX;
+  const rgba = patch.rawRgba;
+  if (rgba.length < size * size * 4) return null;
+  const uvX = Math.max(0, Math.min(1, patch.observerU / patch.blockTiles));
+  const uvY = Math.max(0, Math.min(1, patch.observerV / patch.blockTiles));
+  const tx = uvX * size - 0.5;
+  const ty = uvY * size - 0.5;
+  const ix = Math.floor(tx);
+  const iy = Math.floor(ty);
+  const fx = tx - ix;
+  const fy = ty - iy;
+  const readTexel = (x: number, y: number): number => {
+    const cx = Math.max(0, Math.min(size - 1, x));
+    const cy = Math.max(0, Math.min(size - 1, y));
+    const o = (cy * size + cx) * 4;
+    if (rgba[o + 3] < 128) return 0;
+    return rgba[o] * 256 + rgba[o + 1] + rgba[o + 2] / 256 - 32768;
+  };
+  const h00 = readTexel(ix, iy);
+  const h10 = readTexel(ix + 1, iy);
+  const h01 = readTexel(ix, iy + 1);
+  const h11 = readTexel(ix + 1, iy + 1);
+  const h0 = h00 + (h10 - h00) * fx;
+  const h1 = h01 + (h11 - h01) * fx;
+  return h0 + (h1 - h0) * fy;
 }
 
 export interface TerrainFieldHandle {
@@ -244,6 +278,8 @@ export function createTerrainField(opts: {
       uShoreMode: { value: 1 },
       uObsElevM: { value: opts.observerElevM ?? 0 },
       uEyeHeightM: { value: opts.eyeHeightM ?? 1.6 },
+      uEyeGroundElevM: { value: opts.observerElevM ?? 0 },
+      uEyeGroundValid: { value: 0 },
       uBicubicNormal: { value: 1 },
       uDetail: { value: 0.10 },
       uHurst: { value: 0.82 },
@@ -338,6 +374,7 @@ export function createTerrainField(opts: {
       uElevScale: { value: 1.0 },
       ...makeTuningUniforms(),
     },
+    defines: isWebBrowserEnv() ? { WEB_LIGHT_VERT: 1 } : {},
     vertexShader: FIELD_VERT,
     fragmentShader: FIELD_FRAG,
     side: THREE.DoubleSide,
@@ -402,6 +439,17 @@ export function createTerrainField(opts: {
   let lastBldHeightHalfM = 1200;
 
   const unbindLook = bindTerrainLook(material.uniforms);
+  const syncEyeGround = () => {
+    const dp = material.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
+    const elev = sampleDemPatchElevAtObserver(dp?.demEye ?? dp?.dem ?? opts.eyePatch ?? opts.patch);
+    if (elev !== null && Number.isFinite(elev)) {
+      material.uniforms.uEyeGroundElevM.value = elev;
+      material.uniforms.uEyeGroundValid.value = 1;
+    } else {
+      material.uniforms.uEyeGroundValid.value = 0;
+    }
+  };
+  syncEyeGround();
 
   return {
     mesh,
@@ -434,6 +482,7 @@ export function createTerrainField(opts: {
       const dp = material.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
       if (!dp) return;
       for (const k of ['dem', 'demEye', 'demFar']) setDemObserver(material.uniforms, k, dp[k], lat, lon);
+      syncEyeGround();
     },
     setPatch: (patch, eyePatch, farPatch) => {
       baker.markPatchDirty();
@@ -456,6 +505,7 @@ export function createTerrainField(opts: {
         put(makeDemUniforms(farPatch, 'demFar'));
         if (material.uniforms.uDemFarDespike) material.uniforms.uDemFarDespike.value = 1;
       }
+      syncEyeGround();
     },
     setUrbanMask: (mask) => {
       if (!mask) {
