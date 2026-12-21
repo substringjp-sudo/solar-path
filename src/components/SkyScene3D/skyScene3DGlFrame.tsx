@@ -20,7 +20,7 @@ export function glStage1(k: GK1) {
 
 
     // Render loop
-    gst.contextLost = false;
+    gst.contextLost = Boolean(gst.contextLost);
     gst.consecutiveErrors = 0;
     (gl as any).__contextLostRef = (v: boolean) => { gst.contextLost = v; };
 

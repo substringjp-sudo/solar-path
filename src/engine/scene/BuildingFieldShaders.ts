@@ -10,9 +10,9 @@ import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 
 export const BUILDING_VERT = /* glsl */ `
 precision highp float;
-${demGlsl('dem', { bicubic: false, despike: false, shore: false, extended: false })}
-${demGlsl('demEye', { bicubic: false, despike: false, shore: false, extended: false })}
-${demGlsl('demFar', { bicubic: false, shore: false, extended: false })}
+${demGlsl('dem', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demEye', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { sea: false, bicubic: false, shore: false, extended: false })}
 ${GROUND_PROJECT_GLSL}
 
 attribute vec2 aGroundPos;

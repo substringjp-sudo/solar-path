@@ -83,9 +83,19 @@ export function glStage0(k: GK0) {
         __forescapeContextLostHooked?: boolean;
         __forescapeOnContextLost?: () => void;
         __forescapeOnContextRestored?: () => void;
+        __forescapeRecoveryTimes?: number[];
       };
       const canvas = (gl as unknown as { canvas?: ForescapeCanvas }).canvas;
       if (canvas) {
+        const nowRec = Date.now();
+        const times = (canvas.__forescapeRecoveryTimes ?? []).filter((t) => nowRec - t < 20_000);
+        times.push(nowRec);
+        canvas.__forescapeRecoveryTimes = times;
+        if (times.length > 2) {
+          // 20초 내 3회 이상 컨텍스트 재생성 시 무한 GPU 크래시 루프(및 Chromium WebGL 영구 차단)를 막습니다.
+          console.error('[ForeScape WebGL] 반복 컨텍스트 손실 감지 — 추가 재시도를 중단합니다.');
+          gst.contextLost = true;
+        }
         canvas.__forescapeOnContextLost = () => { gst.contextLost = true; };
         canvas.__forescapeOnContextRestored = () => { gst.contextLost = false; };
         if (!canvas.__forescapeContextLostHooked) {
@@ -98,6 +108,30 @@ export function glStage0(k: GK0) {
             canvas.__forescapeOnContextRestored?.();
           }, false);
         }
+      }
+    }
+    let trivialShaderOk = true;
+    if (Platform.OS === 'web' && !gst.contextLost) {
+      try {
+        const gl2 = gl as unknown as WebGLRenderingContext;
+        const vs = gl2.createShader(gl2.VERTEX_SHADER);
+        const fs = gl2.createShader(gl2.FRAGMENT_SHADER);
+        const pr = gl2.createProgram();
+        if (vs && fs && pr) {
+          gl2.shaderSource(vs, 'void main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}');
+          gl2.compileShader(vs);
+          gl2.shaderSource(fs, 'precision mediump float;void main(){gl_FragColor=vec4(1.0);}');
+          gl2.compileShader(fs);
+          gl2.attachShader(pr, vs);
+          gl2.attachShader(pr, fs);
+          gl2.linkProgram(pr);
+          trivialShaderOk = Boolean(gl2.getProgramParameter(pr, gl2.LINK_STATUS));
+          gl2.deleteProgram(pr);
+          gl2.deleteShader(vs);
+          gl2.deleteShader(fs);
+        }
+      } catch {
+        trivialShaderOk = false;
       }
     }
     if (layoutSizeRef.current.w > 0 && gl.drawingBufferWidth > 0) glScaleRef.current = gl.drawingBufferWidth / layoutSizeRef.current.w;
@@ -126,7 +160,7 @@ export function glStage0(k: GK0) {
         const fSrc = glCtx.getShaderSource(glFragmentShader) ?? '';
         const defs = fSrc.split('\n').filter((l) => l.startsWith('#define TERRAIN_') || l.startsWith('#define SEA_')).slice(0, 3).join(', ');
         console.error(
-          `[ForeScape WebGL ShaderError] err=${errCode} contextLost=${lost} vOk=${vOk} fOk=${fOk}${defs ? ` [${defs}]` : ''} renderer="${glCaps.unmaskedRenderer}"\n` +
+          `[ForeScape WebGL ShaderError] err=${errCode} contextLost=${lost} trivialOk=${trivialShaderOk} vOk=${vOk} fOk=${fOk}${defs ? ` [${defs}]` : ''} renderer="${glCaps.unmaskedRenderer}"\n` +
           `  programLog: ${programLog}\n  vertLog: ${vertLog}\n  fragLog: ${fragLog}`,
         );
       };

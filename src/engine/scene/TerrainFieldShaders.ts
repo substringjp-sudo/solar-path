@@ -19,9 +19,9 @@ export { SUN_SHADOW_RANGE_M };
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
 export const FIELD_VERT = /* glsl */ `
 precision highp float;
-${demGlsl('dem', { bicubic: false, shore: false, extended: false })}
-${demGlsl('demEye', { bicubic: false, despike: false, shore: false, extended: false })}
-${demGlsl('demFar', { bicubic: false, shore: false, extended: false })}
+${demGlsl('dem', { sea: false, bicubic: false, shore: false, extended: false })}
+${demGlsl('demEye', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { sea: false, bicubic: false, shore: false, extended: false })}
 ${GROUND_PROJECT_GLSL}
 uniform float uObsElevM;    // DEM 이 없을 때만 쓰는 발밑 고도 (m)
 uniform float uEyeHeightM;  // 발밑에서 눈까지 (m)
@@ -151,10 +151,10 @@ void main() {
   } else
   {
     float e = max(8.0, d * 0.03);
-    float hx = fieldElevFast(g + vec2(e, 0.0)) - fieldElevFast(g - vec2(e, 0.0));
-    float hz = fieldElevFast(g + vec2(0.0, e)) - fieldElevFast(g - vec2(0.0, e));
+    float hx = fieldElevFast(g + vec2(e, 0.0)) - h;
+    float hz = fieldElevFast(g + vec2(0.0, e)) - h;
     // (동, 남) 평면에서의 기울기 → 씬 좌표 법선 (+x 동, +z 남, +y 위)
-    vNormal = normalize(vec3(-hx / (2.0 * e), 1.0, -hz / (2.0 * e)));
+    vNormal = normalize(vec3(-hx / e, 1.0, -hz / e));
   }
 #endif
 

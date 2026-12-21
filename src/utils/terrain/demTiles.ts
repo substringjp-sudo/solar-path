@@ -164,6 +164,8 @@ export function pickBlockOrigin(
 export interface DemGlslOptions {
   /** true 이면 외해 연결 마스크(`seaAt` + `uv`/`inside`)만 내보냅니다 (거리 판·가로등 패스용). */
   seaOnly?: boolean;
+  /** false 이면 `u*SeaTex`/`u*SeaValid`/`*_seaAt` 선언을 생략합니다 (정점 셰이더 샘플러·AST 절감). */
+  sea?: boolean;
   /** 3차 B-스플라인 기울기(`gradientBicubic`) 포함 여부 (기본 true) */
   bicubic?: boolean;
   /** 저줌 스파이크 제거(`elevationDespiked`) 포함 여부 (기본 true) */
@@ -178,19 +180,29 @@ export function demGlsl(prefix: string = 'dem', opts: DemGlslOptions = {}): stri
   const p = prefix;
   const U = p.charAt(0).toUpperCase() + p.slice(1);
   const seaOnly = opts.seaOnly === true;
+  const includeSea = seaOnly || opts.sea !== false;
   const includeBicubic = !seaOnly && opts.bicubic !== false;
   const includeDespike = !seaOnly && opts.despike !== false;
   const includeShore = !seaOnly && opts.shore !== false;
   const includeExtended = !seaOnly && opts.extended !== false;
+
+  const seaDecl = includeSea ? /* glsl */ `uniform sampler2D u${U}SeaTex; // 외해 연결 바다 마스크 (R>0.5 = 바다, 0 = 내륙)
+uniform float u${U}SeaValid;   // 0 이면 마스크 없음 — 기존처럼 고도만으로 판정
+` : '';
+  const seaFn = includeSea ? /* glsl */ `
+/** 외해와 연결된 해역인가 (1 = 바다 구역, 0 = 내륙 저지대). 마스크 없으면 1. */
+float ${p}_seaAt(vec2 groundM) {
+  if (u${U}SeaValid < 0.5) return 1.0;
+  return step(0.5, texture2D(u${U}SeaTex, clamp(${p}_uv(groundM), 0.0, 1.0)).r);
+}
+` : '';
 
   const header = /* glsl */ `
 ${seaOnly ? '' : `uniform sampler2D u${U}Tex;\n`}uniform vec2  u${U}Obs;      // 관측자의 블록 내 타일 좌표 (0~u${U}Block)
 uniform float u${U}SpanM;    // 타일 한 장의 지상 거리 (m)
 uniform float u${U}Block;    // 블록 한 변의 타일 수
 uniform float u${U}Valid;    // 0 이면 자료 없음 — 호출부가 물러날 수 있게
-${seaOnly ? '' : `uniform float u${U}Despike;  // 1 이면 튀는 화소를 걷어냅니다 (저줌 타일용)\n`}uniform sampler2D u${U}SeaTex; // 외해 연결 바다 마스크 (R>0.5 = 바다, 0 = 내륙)
-uniform float u${U}SeaValid;   // 0 이면 마스크 없음 — 기존처럼 고도만으로 판정
-
+${seaOnly ? '' : `uniform float u${U}Despike;  // 1 이면 튀는 화소를 걷어냅니다 (저줌 타일용)\n`}${seaDecl}
 /** 씬의 지상 좌표(m, 관측자 원점) → 블록 UV (0~1) */
 vec2 ${p}_uv(vec2 groundM) {
   return (u${U}Obs + groundM / u${U}SpanM) / u${U}Block;
@@ -202,13 +214,7 @@ float ${p}_inside(vec2 groundM) {
   vec2 k = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   return k.x * k.y;
 }
-
-/** 외해와 연결된 해역인가 (1 = 바다 구역, 0 = 내륙 저지대). 마스크 없으면 1. */
-float ${p}_seaAt(vec2 groundM) {
-  if (u${U}SeaValid < 0.5) return 1.0;
-  return step(0.5, texture2D(u${U}SeaTex, clamp(${p}_uv(groundM), 0.0, 1.0)).r);
-}
-`;
+${seaFn}`;
   if (seaOnly) return header;
 
   const coreElev = /* glsl */ `
