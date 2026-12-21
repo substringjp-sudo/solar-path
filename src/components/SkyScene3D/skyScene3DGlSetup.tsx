@@ -79,16 +79,25 @@ export function glStage0(k: GK0) {
     glRef.current = gl;
     const glCaps = initWebglCapabilities(gl as unknown as WebGL2RenderingContext);
     if (Platform.OS === 'web') {
-      const canvas = (gl as unknown as { canvas?: HTMLCanvasElement & { __forescapeContextLostHooked?: boolean } }).canvas;
-      if (canvas && !canvas.__forescapeContextLostHooked) {
-        canvas.__forescapeContextLostHooked = true;
-        canvas.addEventListener('webglcontextlost', (e: Event) => {
-          e.preventDefault();
-          gst.contextLost = true;
-        }, false);
-        canvas.addEventListener('webglcontextrestored', () => {
-          gst.contextLost = false;
-        }, false);
+      type ForescapeCanvas = HTMLCanvasElement & {
+        __forescapeContextLostHooked?: boolean;
+        __forescapeOnContextLost?: () => void;
+        __forescapeOnContextRestored?: () => void;
+      };
+      const canvas = (gl as unknown as { canvas?: ForescapeCanvas }).canvas;
+      if (canvas) {
+        canvas.__forescapeOnContextLost = () => { gst.contextLost = true; };
+        canvas.__forescapeOnContextRestored = () => { gst.contextLost = false; };
+        if (!canvas.__forescapeContextLostHooked) {
+          canvas.__forescapeContextLostHooked = true;
+          canvas.addEventListener('webglcontextlost', (e: Event) => {
+            e.preventDefault();
+            canvas.__forescapeOnContextLost?.();
+          }, false);
+          canvas.addEventListener('webglcontextrestored', () => {
+            canvas.__forescapeOnContextRestored?.();
+          }, false);
+        }
       }
     }
     if (layoutSizeRef.current.w > 0 && gl.drawingBufferWidth > 0) glScaleRef.current = gl.drawingBufferWidth / layoutSizeRef.current.w;
@@ -100,6 +109,24 @@ export function glStage0(k: GK0) {
     const renderer = new Renderer({ gl });
     // 네이티브(expo-gl)에서는 링크 직후 동기 블로킹을 피하기 위해 끄고, 웹에서는 WebGL2 셰이더 컴파일/링크 오류를 콘솔에 노출합니다.
     renderer.debug.checkShaderErrors = Platform.OS === 'web';
+    if (Platform.OS === 'web') {
+      renderer.debug.onShaderError = (
+        glCtx: WebGLRenderingContext,
+        program: WebGLProgram,
+        glVertexShader: WebGLShader,
+        glFragmentShader: WebGLShader,
+      ) => {
+        const errCode = glCtx.getError();
+        const lost = glCtx.isContextLost();
+        const programLog = glCtx.getProgramInfoLog(program)?.trim() || '(empty)';
+        const vertLog = glCtx.getShaderInfoLog(glVertexShader)?.trim() || '(empty)';
+        const fragLog = glCtx.getShaderInfoLog(glFragmentShader)?.trim() || '(empty)';
+        console.error(
+          `[ForeScape WebGL ShaderError] err=${errCode} contextLost=${lost} renderer="${glCaps.unmaskedRenderer}"\n` +
+          `  programLog: ${programLog}\n  vertLog: ${vertLog}\n  fragLog: ${fragLog}`,
+        );
+      };
+    }
     renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
     bufSizeRef.current = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`;
     renderer.setClearColor(0x000000, 1);

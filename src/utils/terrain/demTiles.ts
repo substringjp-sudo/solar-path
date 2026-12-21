@@ -161,17 +161,34 @@ export function pickBlockOrigin(
  * "모른다" 가 되고, 그때 물을 그려 버리면 **내륙 한복판에도 수평선까지
  * 바다가 깔립니다** — 실기에서 그렇게 났습니다(서울 도곡동, 해발 70m).
  */
-export function demGlsl(prefix: string = 'dem'): string {
+export interface DemGlslOptions {
+  /** true 이면 외해 연결 마스크(`seaAt` + `uv`/`inside`)만 내보냅니다 (거리 판·가로등 패스용). */
+  seaOnly?: boolean;
+  /** 3차 B-스플라인 기울기(`gradientBicubic`) 포함 여부 (기본 true) */
+  bicubic?: boolean;
+  /** 저줌 스파이크 제거(`elevationDespiked`) 포함 여부 (기본 true) */
+  despike?: boolean;
+  /** 물가 4×4 B-스플라인(`shoreField`) 포함 여부 (기본 true) */
+  shore?: boolean;
+  /** 블록 밖 연장 고도(`elevationExtended`) 포함 여부 (기본 true) */
+  extended?: boolean;
+}
+
+export function demGlsl(prefix: string = 'dem', opts: DemGlslOptions = {}): string {
   const p = prefix;
   const U = p.charAt(0).toUpperCase() + p.slice(1);
-  return /* glsl */ `
-uniform sampler2D u${U}Tex;
-uniform vec2  u${U}Obs;      // 관측자의 블록 내 타일 좌표 (0~u${U}Block)
+  const seaOnly = opts.seaOnly === true;
+  const includeBicubic = !seaOnly && opts.bicubic !== false;
+  const includeDespike = !seaOnly && opts.despike !== false;
+  const includeShore = !seaOnly && opts.shore !== false;
+  const includeExtended = !seaOnly && opts.extended !== false;
+
+  const header = /* glsl */ `
+${seaOnly ? '' : `uniform sampler2D u${U}Tex;\n`}uniform vec2  u${U}Obs;      // 관측자의 블록 내 타일 좌표 (0~u${U}Block)
 uniform float u${U}SpanM;    // 타일 한 장의 지상 거리 (m)
 uniform float u${U}Block;    // 블록 한 변의 타일 수
 uniform float u${U}Valid;    // 0 이면 자료 없음 — 호출부가 물러날 수 있게
-uniform float u${U}Despike;  // 1 이면 튀는 화소를 걷어냅니다 (저줌 타일용)
-uniform sampler2D u${U}SeaTex; // 외해 연결 바다 마스크 (R>0.5 = 바다, 0 = 내륙)
+${seaOnly ? '' : `uniform float u${U}Despike;  // 1 이면 튀는 화소를 걷어냅니다 (저줌 타일용)\n`}uniform sampler2D u${U}SeaTex; // 외해 연결 바다 마스크 (R>0.5 = 바다, 0 = 내륙)
 uniform float u${U}SeaValid;   // 0 이면 마스크 없음 — 기존처럼 고도만으로 판정
 
 /** 씬의 지상 좌표(m, 관측자 원점) → 블록 UV (0~1) */
@@ -191,29 +208,16 @@ float ${p}_seaAt(vec2 groundM) {
   if (u${U}SeaValid < 0.5) return 1.0;
   return step(0.5, texture2D(u${U}SeaTex, clamp(${p}_uv(groundM), 0.0, 1.0)).r);
 }
+`;
+  if (seaOnly) return header;
 
-/**
- * 관측자에서 **어느 방향으로도 보장되는** 블록 안쪽 반지름 (m).
- *
- * 관측자 타일이 정중앙 한 칸을 차지하므로 여유는 (한 변 − 1) / 2 타일입니다.
- * 가장자리 화소가 늘어나는 것을 피하려고 조금 안쪽으로 잡습니다.
- */
+  const coreElev = /* glsl */ `
+/** 관측자에서 **어느 방향으로도 보장되는** 블록 안쪽 반지름 (m). */
 float ${p}_probeRadiusM() {
   return 0.98 * 0.5 * (u${U}Block - 1.0) * u${U}SpanM;
 }
 
-/**
- * **화소 하나**의 고도 (m) — 정수 텍셀 좌표, 블록 밖은 가장자리 화소로 붙입니다.
- *
- * Terrarium: 고도 = R·256 + G + B/256 − 32768.
- *
- * ⚠ 채널을 **정수로 반올림**합니다. 휴대폰은 표본을 fp16 으로 돌려주므로
- *   127/255 같은 값도 조금 어긋나 오고, R 이 256배라 그 작은 어긋남이 그대로
- *   디코드되면 0.5m 쯤 됩니다. Terrarium 채널은 원래 0~255 정수이니 반올림하면
- *   정확히 되살아납니다(fp16 의 어긋남은 0.07 단계 안쪽).
- * ⚠ 텍스처는 NearestFilter 라 화소 중심을 찍으면 그 화소만 옵니다. 하드웨어
- *   거름에 기대지 않습니다 — 이 파일 머리 주석 참고.
- */
+/** **화소 하나**의 고도 (m) — 정수 텍셀 좌표, 블록 밖은 가장자리 화소로 붙입니다. */
 float ${p}_elevTexel(vec2 t) {
   float n = u${U}Block * 256.0;
   vec2 tc = clamp(t, vec2(0.0), vec2(n - 1.0));
@@ -221,10 +225,7 @@ float ${p}_elevTexel(vec2 t) {
   vec3 c = floor(raw.rgb * 255.0 + 0.5); return c.r * 256.0 + c.g + c.b / 256.0 - 32768.0;
 }
 
-/**
- * 블록 UV(0~1) → 쌍선형이 쓸 **왼쪽 위 화소**(xy)와 그 안의 위치(zw, 0~1).
- * 블록 밖은 가장자리로 붙입니다 — 예전 하드웨어 거름의 clamp-to-edge 와 같은 값입니다.
- */
+/** 블록 UV(0~1) → 쌍선형이 쓸 **왼쪽 위 화소**(xy)와 그 안의 위치(zw, 0~1). */
 vec4 ${p}_cell(vec2 uv) {
   vec2 t = clamp(uv, 0.0, 1.0) * (u${U}Block * 256.0) - 0.5;
   vec2 i = floor(t);
@@ -235,13 +236,7 @@ float ${p}_bilerp(float h00, float h10, float h01, float h11, vec2 f) {
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
-/**
- * 높이장 표본 (m, 해수면 기준) — 화소 넷을 **각각 풀어서** 섞습니다.
- *
- * ⚠ 텍스처 거름(한 번 읽기)으로 되돌리지 마세요. 채널을 섞은 뒤 푸는 것은 수학으로는
- *   같지만, 휴대폰의 fp16 표본에서는 0m·256m·512m… 에서 최대 ±16m 가 튀어 바닷가에
- *   가시가 섭니다(파일 머리 주석 · verify-dem-precision.js).
- */
+/** 높이장 표본 (m, 해수면 기준) — 화소 넷을 **각각 풀어서** 섞습니다. */
 float ${p}_elevation(vec2 uv) {
   vec4 k = ${p}_cell(uv);
   return ${p}_bilerp(${p}_elevTexel(k.xy),
@@ -253,7 +248,9 @@ float ${p}_elevation(vec2 uv) {
 float ${p}_elevationAt(vec2 groundM) {
   return ${p}_elevation(${p}_uv(groundM));
 }
+`;
 
+  const bsplineBasis = (includeBicubic || includeShore) ? /* glsl */ `
 /** 3차 B-스플라인 기저 (t ∈ [0,1), 제어점 i−1·i·i+1·i+2) */
 vec4 ${p}_bs(float t) {
   float t2 = t * t, t3 = t2 * t;
@@ -271,34 +268,10 @@ vec4 ${p}_bsD(float t) {
                3.0 + 6.0 * t - 9.0 * t2,
                3.0 * t2) / 6.0;
 }
+` : '';
 
-/**
- * **3차 B-스플라인으로 재구성한 기울기** (m/m, x = 동 · y = 남).
- *
- * ## 왜 필요한가 — 이중선형은 C0 라 텍셀마다 꺾입니다
- *
- * 텍스처 선형보간이 만드는 면은 텍셀 경계에서 기울기가 **불연속**입니다.
- * 그 위에서 유한차분으로 법선을 내면 경계마다 법선이 튀어 면이 각져 보입니다.
- * 재 보니 마니산에서 이웃 텍셀 사이 경사각이 평균 0.85°, 상위 10% 2.67°
- * 씩 튑니다.
- *
- * 게다가 자료가 **1m 계단**입니다 — 도곡동 근거리 패치는 바다를 빼고
- * 91.4% 가 정수 고도이고, 이웃 텍셀 차이가 0·1·2·3m 에 몰려 있습니다
- * (한국 쪽 Terrarium 은 SRTM 계열). 화소 간격 15.14m 에서 1m 계단은
- * 경사가 **3.78° 단위**로 양자화된다는 뜻입니다.
- *
- * 3차 B-스플라인은 **C2** 라 꺾임이 아예 없고, 보간이 아니라 **근사** 필터라
- * 그 계단을 자연스럽게 저역통과합니다. 그리고 도함수가 해석적으로 나오므로
- * "적당한 ε 을 고른다" 는 임시방편이 사라집니다 — 예전 ε 은
- * max(8, d·0.03) 이라 270m 안쪽에서 텍셀(15.14m)보다 **좁아**, 셀 안쪽만
- * 읽어 꺾임을 그대로 물려받고 있었습니다.
- *
- * ⚠ 근사 필터라 봉우리가 살짝 깎입니다. 이 함수는 **법선에만** 쓰고 높이는
- * 건드리지 않으므로 실루엣은 그대로입니다 — 그래야 기존 실루엣 판정이 전부
- * 유효한 채로 음영만 따로 잴 수 있습니다.
- *
- * 표본 열여섯 개를 씁니다. 값과 두 편미분이 **같은 열여섯 개**에서 나옵니다.
- */
+  const bicubicFn = includeBicubic ? /* glsl */ `
+/** **3차 B-스플라인으로 재구성한 기울기** (m/m, x = 동 · y = 남). */
 vec2 ${p}_gradientBicubic(vec2 groundM) {
   vec2 T = (u${U}Obs + groundM / u${U}SpanM) * 256.0 - 0.5;
   vec2 fi = floor(T);
@@ -306,7 +279,6 @@ vec2 ${p}_gradientBicubic(vec2 groundM) {
   vec4 wx = ${p}_bs(f.x), dwx = ${p}_bsD(f.x);
   vec4 wy = ${p}_bs(f.y), dwy = ${p}_bsD(f.y);
 
-  // ⚠ GLSL ES 1.00 은 벡터에 변수 첨자를 못 씁니다 — 펼쳐 씁니다.
   vec4 h0 = vec4(${p}_elevTexel(fi + vec2(-1.0, -1.0)),
                  ${p}_elevTexel(fi + vec2( 0.0, -1.0)),
                  ${p}_elevTexel(fi + vec2( 1.0, -1.0)),
@@ -330,82 +302,39 @@ vec2 ${p}_gradientBicubic(vec2 groundM) {
   float texelM = u${U}SpanM / 256.0;
   return vec2(dot(rowD, wy), dot(rowV, dwy)) / texelM;
 }
+` : '';
 
+  const despikeFn = includeDespike ? /* glsl */ `
 /**
- * **튀는 화소를 걷어낸** 높이장 표본.
+ * **튀는 화소를 걷어낸** 높이장 표본 (저줌 Terrarium R 채널 256m 스파이크 제거).
  *
- * 저줌 Terrarium 타일에는 R 채널이 한두 단계 어긋난 화소 줄이 있습니다.
- * 대부도 서쪽 6.6km 바다 한복판에서 이웃이 전부 0~31m 인데 한 열만
- * R = 128 → 125·134 로 튀어 **−648m 와 +1572m** 가 나왔고, 화면에는 고도각
- * 8.96° 짜리 가늘고 높은 첨탑으로 섰습니다(그 방위의 99.9% 값은 0.87°).
- *
- * R 채널 한 단계가 곧 **256m** 이므로 결함은 반드시 그만큼씩 어긋납니다.
- * 반면 실제 지형이 화소 한 칸(줌 9 에서 243m)에서 200m 를 뛰려면 39° 절벽
- * 이어야 하고, 그런 것은 이 해상도로 평균 내고 나면 남지 않습니다. 그래서
- * 이웃 중앙값에서 200m 넘게 벗어나면 결함으로 보고 갈아 끼웁니다 —
- * **중앙값으로 늘 뭉개지 않습니다.** 그러면 진짜 능선까지 깎입니다.
- *
- * 이웃은 **대각선 넷**(한 화소씩 비낀 자리의 쌍선형 표본)입니다. 결함이 한 화소
- * 폭의 줄이라 상하좌우는 그 줄에 같이 얹힐 수 있어도 대각선은 행도 열도 다릅니다.
- *
- * 다섯 표본(가운데 + 대각선 넷)이 모두 같은 소수 위치를 쓰므로 **4×4 화소 열여섯
- * 개**에서 한꺼번에 냅니다. 따로 부르면 쌍선형마다 넷씩 스무 번 읽습니다.
+ * 중앙 2×2 쌍선형 고도(4샘플)를 구한 뒤, despike 가 켜진 저줌 패치에서만 행·열이
+ * 서로 겹치지 않고 중앙 2×2 와도 겹치지 않는 바깥 4점((-1,-1), (2,-2), (-2,2), (3,3))의
+ * 중앙값과 비교해 200m 넘게 튀는 결함 화소 줄만 걷어냅니다 (총 8샘플 — 기존 4×4 20샘플
+ * 대비 Windows ANGLE/D3D11 FXC 컴파일 부하를 크게 줄입니다).
  */
 float ${p}_elevationDespiked(vec2 groundM) {
-  if (u${U}Despike < 0.5) return ${p}_elevationAt(groundM);
-  vec4 k = ${p}_cell(${p}_uv(groundM));
+  vec2 uv = ${p}_uv(groundM);
+  float h = ${p}_elevation(uv);
+  if (u${U}Despike < 0.5) return h;
+  vec4 k = ${p}_cell(uv);
   vec2 i = k.xy;
-  // 행 a·b·c·d = 화소 y −1·0·+1·+2, 열 0·1·2·3 = 화소 x −1·0·+1·+2.
-  // ⚠ GLSL ES 1.00 은 배열 변수 첨자가 불편해 펼쳐 씁니다.
-  float a0 = ${p}_elevTexel(i + vec2(-1.0, -1.0)), a1 = ${p}_elevTexel(i + vec2(0.0, -1.0));
-  float a2 = ${p}_elevTexel(i + vec2( 1.0, -1.0)), a3 = ${p}_elevTexel(i + vec2(2.0, -1.0));
-  float b0 = ${p}_elevTexel(i + vec2(-1.0,  0.0)), b1 = ${p}_elevTexel(i + vec2(0.0,  0.0));
-  float b2 = ${p}_elevTexel(i + vec2( 1.0,  0.0)), b3 = ${p}_elevTexel(i + vec2(2.0,  0.0));
-  float c0 = ${p}_elevTexel(i + vec2(-1.0,  1.0)), c1 = ${p}_elevTexel(i + vec2(0.0,  1.0));
-  float c2 = ${p}_elevTexel(i + vec2( 1.0,  1.0)), c3 = ${p}_elevTexel(i + vec2(2.0,  1.0));
-  float d0 = ${p}_elevTexel(i + vec2(-1.0,  2.0)), d1 = ${p}_elevTexel(i + vec2(0.0,  2.0));
-  float d2 = ${p}_elevTexel(i + vec2( 1.0,  2.0)), d3 = ${p}_elevTexel(i + vec2(2.0,  2.0));
-  float h  = ${p}_bilerp(b1, b2, c1, c2, k.zw);   // 가운데
-  float pp = ${p}_bilerp(c2, c3, d2, d3, k.zw);   // (+동, +남)
-  float pm = ${p}_bilerp(a2, a3, b2, b3, k.zw);   // (+동, −남)
-  float mp = ${p}_bilerp(c0, c1, d0, d1, k.zw);   // (−동, +남)
-  float mm = ${p}_bilerp(a0, a1, b0, b1, k.zw);   // (−동, −남)
-  // 넷을 정렬했을 때 가운데 둘의 평균 = max(작은것들) 과 min(큰것들) 의 평균.
+  float mm = ${p}_elevTexel(i + vec2(-1.0, -1.0));
+  float pm = ${p}_elevTexel(i + vec2( 2.0, -2.0));
+  float mp = ${p}_elevTexel(i + vec2(-2.0,  2.0));
+  float pp = ${p}_elevTexel(i + vec2( 3.0,  3.0));
   float m = 0.5 * (max(min(pp, pm), min(mp, mm)) + min(max(pp, pm), max(mp, mm)));
   return abs(h - m) > 200.0 ? m : h;
 }
+` : '';
 
-/**
- * **물가 근처를 칠하는 값** (§157) — 열여섯 화소(4×4)를 한 번 읽어 세 가지를 냅니다.
- *
- *   반환  hs   3차 B-스플라인으로 **흐린 고도** (m) — C2 라 화소 계단이 없습니다.
- *   out   hb   같은 화소 넷의 쌍선형 고도 (m) — 흐리지 않은 값.
- *   out   grad 흐린 고도의 기울기 (m/m, x = 동 · y = 남) — 바닥 기울기(포말 폭)가 씁니다.
- *
- * ## 왜 필요한가
- *
- * 지형·해수면 격자는 정점에서만 고도를 읽고, 젖은 띠·수심·바닥 기울기(포말)는 그 값을 삼각형 안에서 **보간**했습니다.
- * 격자 살 간격이 25~74m 라 경계와 포말·바닥 비침이 **삼각형 모양 그대로의 얼룩**(못 안의 흰 판·파란 상자 — 실기에서
- * "면으로 모델링한 것 같다·뒤틀렸다" 로 본 것)이 됩니다. 자료는 15m 입니다 — 그래서 **칠하는 값**을 화소마다 읽습니다.
- *
- * ## 하지 않는 것 — 어디를 그릴지(물가선)를 화소마다 가르는 것
- *
- * 해 봤고 접었습니다. 정점 고도(지오메트리)와 화소마다 읽은 고도가 어긋나는 곳에서, 낮은 눈높이의 스치는 시선(눈 2.8m 에
- * 1km 앞이면 각 0.16°)이 지형이 버린 자리를 해수면이 못 덮는 **가는 구멍**을 냅니다 — 높이 1m 어긋남이 시선을 따라
- * 360m 어긋나기 때문입니다(disc-horizon 바닷가: 정점 규칙 0화소 → 화소마다 가르면 134~184화소, 방위 225° 한 줄).
- * 물가선은 지오메트리와 같은 규칙(정점 고도 ≤ 0)이어야 구멍이 안 납니다.
- *
- * ## 왜 쌍선형이 아니라 흐린 고도인가
- *
- * 쌍선형 고도는 자료의 **화소 단위 요철을 그대로** 따라갑니다(1m 계단 자료에서 상자·톱니 모양, COASTLINE_PLAN 10.5 ·
- * verify-shore-sdf). 3차 B-스플라인은 C2 라 경계가 꺾이지 않고 화소 하나짜리 톱니·섬을 평균으로 녹입니다.
- */
+  const shoreFn = includeShore ? /* glsl */ `
+/** **물가 근처를 칠하는 값** (§157) — 4×4 화소를 한 번 읽어 흐린 고도·쌍선형 고도·기울기를 냅니다. */
 float ${p}_shoreField(vec2 groundM, out float hb, out vec2 grad) {
   vec4 k = ${p}_cell(${p}_uv(groundM));
   vec2 i = k.xy;
   vec4 wx = ${p}_bs(k.z), dwx = ${p}_bsD(k.z);
   vec4 wy = ${p}_bs(k.w), dwy = ${p}_bsD(k.w);
-  // 열여섯 화소의 고도 — 행 a·b·c·d = 화소 y −1·0·+1·+2, 열 0·1·2·3 = 화소 x −1·0·+1·+2.
   vec4 ha = vec4(${p}_elevTexel(i + vec2(-1.0, -1.0)), ${p}_elevTexel(i + vec2(0.0, -1.0)),
                  ${p}_elevTexel(i + vec2( 1.0, -1.0)), ${p}_elevTexel(i + vec2(2.0, -1.0)));
   vec4 hr = vec4(${p}_elevTexel(i + vec2(-1.0,  0.0)), ${p}_elevTexel(i + vec2(0.0,  0.0)),
@@ -420,18 +349,19 @@ float ${p}_shoreField(vec2 groundM, out float hb, out vec2 grad) {
   grad = vec2(dot(rowD, wy), dot(rowV, dwy)) / (u${U}SpanM / 256.0);
   return dot(rowV, wy);
 }
+` : '';
 
-/**
- * 블록 **밖**은 같은 방위의 가장자리 값으로 잇습니다 — "마지막으로 본 것이
- * 계속된다". 모르는 곳을 0m(=물)로 두는 것보다 훨씬 덜 틀립니다.
- */
+  const extendedFn = includeExtended ? /* glsl */ `
+/** 블록 **밖**은 같은 방위의 가장자리 값으로 잇습니다. */
 float ${p}_elevationExtended(vec2 groundM) {
   float r = length(groundM);
   float rp = ${p}_probeRadiusM();
   vec2 g = r > rp ? groundM * (rp / max(r, 1e-4)) : groundM;
   return ${p}_elevationAt(g);
 }
-`;
+` : '';
+
+  return header + coreElev + bsplineBasis + bicubicFn + despikeFn + shoreFn + extendedFn;
 }
 
 /** 기본 접두사(`dem`) 판. 예전 그대로입니다. */

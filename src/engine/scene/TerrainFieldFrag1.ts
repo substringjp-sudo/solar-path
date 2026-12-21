@@ -20,8 +20,13 @@ ${ATMOSPHERE_GLSL}
 #if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 ${GROUND_DISPLAY_GLSL}
 #endif
-${DEM_GLSL}
-${demGlsl('demFar')}
+#if defined(TERRAIN_DIST_OUT) || defined(TERRAIN_LAMP_OUT)
+${demGlsl('dem', { seaOnly: true })}
+${demGlsl('demFar', { seaOnly: true })}
+#else
+${demGlsl('dem', { despike: false, extended: false })}
+${demGlsl('demFar', { bicubic: false, despike: false, shore: false, extended: false })}
+#endif
 #if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 ${CLOUD_SHADOW_GLSL}
 #endif

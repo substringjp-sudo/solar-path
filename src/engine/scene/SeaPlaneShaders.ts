@@ -12,8 +12,8 @@ import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 
 export const SEA_VERT = /* glsl */ `
 precision highp float;
-${DEM_GLSL}
-${demGlsl('seaMask')}
+${demGlsl('dem', { bicubic: false, despike: false, shore: false })}
+${demGlsl('seaMask', { bicubic: false, despike: false, shore: false })}
 ${GROUND_PROJECT_GLSL}
 uniform float uObsElevM;
 uniform float uEyeHeightM;
@@ -204,12 +204,19 @@ void main() {
  */
 export const SEA_FRAG = /* glsl */ `
 precision highp float;
-${DEM_GLSL}
-${demGlsl('seaMask')}
+#ifdef SEA_DIST_OUT
+${demGlsl('dem', { seaOnly: true })}
+${demGlsl('seaMask', { seaOnly: true })}
+#else
+${demGlsl('dem', { bicubic: false, despike: false, extended: false })}
+${demGlsl('seaMask', { seaOnly: true })}
+#endif
 ${TERRAIN_DIST_GLSL}
+#ifndef SEA_DIST_OUT
 ${ATMOSPHERE_GLSL}
 ${GROUND_DISPLAY_GLSL}
 ${CLOUD_SHADOW_GLSL}
+#endif
 uniform vec3  uSurfaceIrr;
 uniform vec3  uSunRadiance;
 uniform float uSunAzRad;
@@ -227,7 +234,9 @@ uniform float uSunAltDeg;
 uniform float uLutSeaReflLut;   // 1 = 되비침을 LUT 하늘(끝색 × skyGain)로(공유 노출 모드에서만 켬)
 uniform vec3  uHazeRadiance;
 uniform float uAerial;
+#ifndef SEA_DIST_OUT
 ${GROUND_AERIAL_LUT_GLSL}
+#endif
 uniform float uFresnel;       // 0 이면 하늘 되비침을 끕니다 (기하 판정용)
 uniform float uShoreOverlapM;  // 물가에서 겹쳐 그릴 폭 (m)
 uniform float uShoreLegacy;    // 1 이면 옛 물가 규칙 (정점 셰이더와 같은 값)
@@ -266,17 +275,6 @@ float waterFresnel(float cosTheta) {
 }
 
 void main() {
-  // ⚠ 되비침(하늘·태양)은 **거울에 비친 것**이라, 어두운 흙바닥을 살리려고
-  // 둔 지면용 눈 순응(최대 3배)을 그대로 먹으면 안 됩니다. 먹였더니 물이
-  // **제가 비추는 하늘보다 1.20배 밝아졌습니다** — 프레넬 반사율이 1 이하인
-  // 거울에서는 있을 수 없는 일입니다. 화면 전체가 톤 곡선 꼭대기(220~255)에
-  // 눌려, 윤슬을 얹어도 폭이 한 도도 안 움직였습니다.
-  //
-  // atm_display_ground 가 곱할 그 배수를 되비침에서만 미리 나눠, 되비침이
-  // 하늘과 **같은 노출**로 표시되게 합니다. 수체·바닥·포말은 조도 × 알베도
-  // 라 지면과 같은 것이므로 그대로 둡니다.
-  float eyeAdapt = atm_groundEyeAdaptEff(uSunAltDeg);
-
   // 물이 아닌 곳에는 아무것도 안 그립니다 — 먼저 그린 옛 지면 원반이
   // 그 자리를 그대로 이어받습니다. 삼각형이 물가를 걸치면 0.5 등고선이
   // 경계가 되고, 그건 땅 격자가 vElevM <= 0 에서 버리는 자리와 같습니다.
@@ -299,7 +297,8 @@ void main() {
   seaDist.b = 1.0;
   gl_FragColor = seaDist;
   return;
-#endif
+#else
+  float eyeAdapt = atm_groundEyeAdaptEff(uSunAltDeg);
 #ifndef SEA_LIT_OUT
   if (uDepthOnly > 0.5) {
     gl_FragColor = vec4(0.0);
@@ -472,6 +471,7 @@ void main() {
   }
 
   gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg), 1.0);
+#endif
 }
 `;
 

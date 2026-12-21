@@ -19,9 +19,9 @@ export { SUN_SHADOW_RANGE_M };
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
 export const FIELD_VERT = /* glsl */ `
 precision highp float;
-${DEM_GLSL}
-${demGlsl('demEye')}
-${demGlsl('demFar')}
+${demGlsl('dem', { bicubic: false, shore: false })}
+${demGlsl('demEye', { bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { bicubic: false, shore: false })}
 ${GROUND_PROJECT_GLSL}
 uniform float uObsElevM;    // DEM 이 없을 때만 쓰는 발밑 고도 (m)
 uniform float uEyeHeightM;  // 발밑에서 눈까지 (m)
@@ -246,9 +246,9 @@ void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
 export const SUN_SHADOW_BAKE_FRAG = /* glsl */ `
 precision highp float;
-${DEM_GLSL}
-${demGlsl('demEye')}
-${demGlsl('demFar')}
+${demGlsl('dem', { bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demEye', { bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { bicubic: false, despike: false, shore: false, extended: false })}
 uniform float uObsElevM;
 uniform float uEyeHeightM;
 uniform float uSunAzRad;
@@ -295,8 +295,8 @@ void main() {
 export const TERRAIN_SHADE_BAKE_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
-${DEM_GLSL}
-${demGlsl('demFar')}
+${demGlsl('dem', { bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { bicubic: false, despike: false, shore: false, extended: false })}
 ${TERRAIN_HORIZON_GLSL}
 uniform float uShadow;
 uniform float uSunAzRad;
@@ -338,7 +338,7 @@ export const BLD_SHADE_MAP_SIZE = 512;
 export const TERRAIN_BLD_SHADE_BAKE_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
-${DEM_GLSL}
+${demGlsl('dem', { bicubic: false, despike: false, shore: false, extended: false })}
 uniform sampler2D uBldHeightTex;
 uniform float uBldHeightValid;
 uniform float uBldHeightHalfM;
@@ -406,7 +406,7 @@ export const WEATHER_MAP_SIZE = 512;
 export const TERRAIN_WEATHER_BAKE_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
-${DEM_GLSL}
+${demGlsl('dem', { despike: false, shore: false, extended: false })}
 ${TERRAIN_NOISE_GLSL}
 uniform sampler2D uAmbTex;
 uniform float uAmbValid;${AMB_TILE_GLSL}
@@ -513,8 +513,8 @@ export const TERRAIN_ATTR_MAP_SIZE = 384;
 export const TERRAIN_ATTR_BAKE_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
-${DEM_GLSL}
-${demGlsl('demFar')}
+${demGlsl('dem', { despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { bicubic: false, despike: false, shore: false, extended: false })}
 uniform sampler2D uAmbTex;
 uniform float uAmbValid;${AMB_TILE_GLSL}
 
