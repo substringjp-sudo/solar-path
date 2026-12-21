@@ -130,6 +130,15 @@ def close_ring(coords: List[List[float]]) -> Optional[List[List[float]]]:
     return ring if len(ring) >= 4 else None
 
 
+UNTAGGED_SENTINEL_HEIGHT_M = 5.0
+MAN_MADE_TOWER_TYPES = {"tower", "chimney", "lighthouse"}
+
+
+def is_building_part_tags(tags: Dict[str, Any]) -> bool:
+    bp = str(tags.get("building:part") or "").strip().lower()
+    return bool(bp) and bp != "no"
+
+
 def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
     h = (
         parse_float(tags.get("render_height"))
@@ -147,18 +156,27 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
             or parse_float(tags.get("GRND_FLR"))
             or parse_float(tags.get("A15"))
         )
-        h = (floors * 3.2) if (floors and floors > 0) else 10.0
-    h = max(3.0, min(900.0, round(h, 1)))
+        if floors and floors > 0:
+            roof_lv = parse_float(tags.get("roof:levels")) or 0.0
+            h = floors * 3.2 + (roof_lv * 2.2 if roof_lv > 0 else 0.0)
+        else:
+            h = UNTAGGED_SENTINEL_HEIGHT_M
+    h = max(2.0, min(900.0, round(h, 1)))
     min_h = (
         parse_float(tags.get("render_min_height"))
         or parse_float(tags.get("min_height"))
+        or parse_float(tags.get("building:min_height"))
         or (
             (parse_float(tags.get("building:min_level")) or 0.0) * 3.2
             if tags.get("building:min_level") is not None
             else 0.0
         )
     )
-    cat = str(tags.get("class") or tags.get("building") or tags.get("USABILITY") or "building").strip()
+    mm = str(tags.get("man_made") or "").strip().lower()
+    raw_cat = tags.get("class") or tags.get("building") or tags.get("building:part") or tags.get("USABILITY")
+    if not raw_cat and mm in MAN_MADE_TOWER_TYPES:
+        raw_cat = "tower"
+    cat = str(raw_cat or "building").strip()
     if cat == "yes":
         cat = "building"
     props: Dict[str, Any] = {
@@ -166,6 +184,15 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
         "render_min_height": max(0.0, round(min_h or 0.0, 1)),
         "class": cat,
     }
+    roof_shape = str(tags.get("roof:shape") or "").strip().lower()
+    if roof_shape:
+        props["roof:shape"] = roof_shape
+    roof_height = parse_float(tags.get("roof:height"))
+    if roof_height is not None and roof_height > 0:
+        props["roof:height"] = round(roof_height, 1)
+    roof_orient = str(tags.get("roof:orientation") or "").strip().lower()
+    if roof_orient in ("across", "along"):
+        props["roof:orientation"] = roof_orient
     if tags.get("name"):
         props["name"] = str(tags["name"])
     return props
@@ -179,9 +206,17 @@ def classify_osm_feature(
     is_poly = geom_type in ("Polygon", "MultiPolygon")
     is_line = geom_type in ("LineString", "MultiLineString")
 
-    # 1) building
-    if is_poly and (tags.get("building") or tags.get("building:part")):
-        return "building", normalize_building_props(tags)
+    # 1) building / building:part / man_made tower
+    b_val = str(tags.get("building") or "").strip().lower()
+    has_b = bool(b_val) and b_val != "no"
+    has_bp = is_building_part_tags(tags)
+    mm = str(tags.get("man_made") or "").strip().lower()
+    has_tower = mm in MAN_MADE_TOWER_TYPES
+    if is_poly and (has_b or has_bp or has_tower):
+        props = normalize_building_props(tags)
+        if has_bp:
+            props["_is_part"] = True
+        return "building", props
 
     # 2) transportation (도로)
     hw = str(tags.get("highway") or tags.get("ROAD_RANK") or "").strip().lower()
@@ -238,6 +273,9 @@ def build_overpass_query(south: float, west: float, north: float, east: float) -
         f"[out:json][timeout:90];("
         f'way["building"]({b});'
         f'relation["building"]({b});'
+        f'way["building:part"]({b});'
+        f'relation["building:part"]({b});'
+        f'way["man_made"~"^(tower|chimney|lighthouse)$"]({b});'
         f'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street|service)$"]({b});'
         f'way["natural"="water"]({b});'
         f'relation["natural"="water"]({b});'
@@ -537,6 +575,108 @@ def make_self_test_overpass_payload() -> Dict[str, Any]:
 
 # ─────────────────────────── PBF (osmium) & SHP (ogr2ogr) ───────────────────────────
 
+def outer_ring_of_geom(geom: Dict[str, Any]) -> Optional[List[List[float]]]:
+    gtype = geom.get("type")
+    coords = geom.get("coordinates")
+    if not coords:
+        return None
+    if gtype == "Polygon":
+        return coords[0] if coords and len(coords[0]) >= 3 else None
+    if gtype == "MultiPolygon":
+        return coords[0][0] if coords and coords[0] and len(coords[0][0]) >= 3 else None
+    return None
+
+
+def point_in_ring(px: float, py: float, ring: Sequence[Sequence[float]]) -> bool:
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi + 1e-15) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def apply_hide_3d_to_buildings(raw_building_path: Path, final_building_path: Path) -> Tuple[int, int]:
+    """building:part가 내부에 있는 외곽 building 폴리곤에 OpenMapTiles 규약대로 hide_3d=true를 부여합니다."""
+    GRID_SCALE = 500.0
+    part_grid: Dict[Tuple[int, int], List[Tuple[float, float]]] = {}
+    part_count = 0
+    hide_count = 0
+
+    with open(raw_building_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if '"_is_part"' not in line:
+                continue
+            try:
+                feat = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            props = feat.get("properties") or {}
+            if not props.get("_is_part"):
+                continue
+            ring = outer_ring_of_geom(feat.get("geometry") or {})
+            if not ring:
+                continue
+            sx = 0.0
+            sy = 0.0
+            for pt in ring:
+                sx += pt[0]
+                sy += pt[1]
+            cx = sx / len(ring)
+            cy = sy / len(ring)
+            key = (int(math.floor(cx * GRID_SCALE)), int(math.floor(cy * GRID_SCALE)))
+            part_grid.setdefault(key, []).append((cx, cy))
+            part_count += 1
+
+    with open(raw_building_path, "r", encoding="utf-8") as src, open(final_building_path, "w", encoding="utf-8") as dst:
+        for line in src:
+            if part_count == 0:
+                dst.write(line)
+                continue
+            try:
+                feat = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            props = feat.get("properties") or {}
+            if props.pop("_is_part", False):
+                dst.write(json.dumps(feat, ensure_ascii=False) + "\n")
+                continue
+            ring = outer_ring_of_geom(feat.get("geometry") or {})
+            if ring:
+                min_x = min(pt[0] for pt in ring)
+                max_x = max(pt[0] for pt in ring)
+                min_y = min(pt[1] for pt in ring)
+                max_y = max(pt[1] for pt in ring)
+                gx0 = int(math.floor(min_x * GRID_SCALE))
+                gx1 = int(math.floor(max_x * GRID_SCALE))
+                gy0 = int(math.floor(min_y * GRID_SCALE))
+                gy1 = int(math.floor(max_y * GRID_SCALE))
+                found_part = False
+                for gx in range(gx0, gx1 + 1):
+                    for gy in range(gy0, gy1 + 1):
+                        pts = part_grid.get((gx, gy))
+                        if not pts:
+                            continue
+                        for px, py in pts:
+                            if min_x <= px <= max_x and min_y <= py <= max_y and point_in_ring(px, py, ring):
+                                found_part = True
+                                break
+                        if found_part:
+                            break
+                    if found_part:
+                        break
+                if found_part:
+                    props["hide_3d"] = True
+                    hide_count += 1
+            dst.write(json.dumps(feat, ensure_ascii=False) + "\n")
+
+    return part_count, hide_count
+
+
 def stream_geojsonseq_to_layers(
     geojsonseq_path: Path,
     layer_files: Dict[str, Any],
@@ -610,6 +750,8 @@ def extract_from_pbf(
         [
             osmium, "tags-filter", "--overwrite", str(src_pbf),
             "w/building", "r/building",
+            "w/building:part", "r/building:part",
+            "w/man_made=tower", "r/man_made=tower", "w/man_made=chimney", "w/man_made=lighthouse",
             "w/highway",
             "w/natural=water", "r/natural=water", "w/waterway",
             "w/leisure", "r/leisure", "w/landuse", "r/landuse", "w/natural=wood", "r/natural=wood",
@@ -820,6 +962,12 @@ def main() -> int:
             print("[build-kr-osm] 추출된 피처가 없습니다.", file=sys.stderr)
             return 1
 
+        if counts["building"] > 0:
+            final_building = tmp_dir / "building_final.geojsonl"
+            part_count, hide_count = apply_hide_3d_to_buildings(layer_paths["building"], final_building)
+            layer_paths["building"] = final_building
+            print(f"[build-kr-osm] 3D 건물 파트 처리 완료: building:part={part_count}, hide_3d 외곽={hide_count}")
+
         out_dir = Path(args.out)
         out_dir.mkdir(parents=True, exist_ok=True)
         pmtiles_path = out_dir / args.filename
@@ -830,6 +978,7 @@ def main() -> int:
             "--read-parallel",
             f"-Z{args.min_zoom}",
             f"-z{args.max_zoom}",
+            "--maximum-tile-bytes=1000000",
             "--drop-densest-as-needed",
             "--extend-zooms-if-still-dropping",
             "-o", str(pmtiles_path),
