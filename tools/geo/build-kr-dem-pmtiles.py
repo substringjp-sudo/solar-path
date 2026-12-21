@@ -90,28 +90,63 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
 
 
-def encode_terrarium_png(heights_row_major: Sequence[float], width: int = TILE_SIZE, height: int = TILE_SIZE) -> bytes:
-    """고도(m) 1D 배열을 8-bit RGB Terrarium PNG 바이트로 인코딩합니다."""
-    raw = bytearray((width * 3 + 1) * height)
+def encode_terrarium_png(
+    heights_row_major: Sequence[float],
+    width: int = TILE_SIZE,
+    height: int = TILE_SIZE,
+    png_filter: str = "up",
+    quantize_step: int = 4,
+) -> bytes:
+    """고도(m) 1D 배열을 8-bit RGB Terrarium PNG 바이트로 인코딩합니다.
+    - png_filter: 'up'(기본, 연속 지형 압축 우수) | 'sub' | 'none'
+    - quantize_step: 1m당 단계 수 (0=무손실 1/256m, 4=0.25m/최대 ±12.5cm 기본, 1=1m)
+    """
+    stride = width * 3
+    raw = bytearray((stride + 1) * height)
+    prev = bytearray(stride)
+    cur = bytearray(stride)
     idx = 0
-    out_i = 0
-    for _ in range(height):
-        raw[out_i] = 0  # PNG filter type 0 (None)
-        out_i += 1
+    scale = float(quantize_step) if quantize_step > 0 else 256.0
+    mult = (256 // quantize_step) if (quantize_step > 0 and 256 % quantize_step == 0) else 1
+    use_scaled_mult = quantize_step > 0 and 256 % quantize_step == 0
+
+    for y in range(height):
+        ci = 0
         for _ in range(width):
             h = heights_row_major[idx]
             idx += 1
             if not math.isfinite(h):
                 h = 0.0
-            v = int(round((h + 32768.0) * 256.0))
+            if use_scaled_mult:
+                v = int(round((h + 32768.0) * scale)) * mult
+            elif quantize_step > 0:
+                v = int(round(round((h + 32768.0) * scale) * (256.0 / scale)))
+            else:
+                v = int(round((h + 32768.0) * 256.0))
             if v < 0:
                 v = 0
             elif v > 16777215:
                 v = 16777215
-            raw[out_i] = (v >> 16) & 0xFF
-            raw[out_i + 1] = (v >> 8) & 0xFF
-            raw[out_i + 2] = v & 0xFF
-            out_i += 3
+            cur[ci] = (v >> 16) & 0xFF
+            cur[ci + 1] = (v >> 8) & 0xFF
+            cur[ci + 2] = v & 0xFF
+            ci += 3
+
+        off = y * (stride + 1)
+        if png_filter == "up":
+            raw[off] = 2
+            for i in range(stride):
+                raw[off + 1 + i] = (cur[i] - prev[i]) & 0xFF
+            prev, cur = cur, prev
+        elif png_filter == "sub":
+            raw[off] = 1
+            raw[off + 1 : off + 4] = cur[0:3]
+            for i in range(3, stride):
+                raw[off + 1 + i] = (cur[i] - cur[i - 3]) & 0xFF
+        else:
+            raw[off] = 0
+            raw[off + 1 : off + 1 + stride] = cur
+
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)  # 8-bit RGB
     idat = zlib.compress(bytes(raw), level=6)
     return (
@@ -608,37 +643,61 @@ def parse_bbox(raw: str) -> Tuple[float, float, float, float]:
 
 _WORKER_SAMPLERS: List[GeoTiffSampler] = []
 _WORKER_DEMO = False
+_WORKER_PNG_FILTER = "up"
+_WORKER_QUANTIZE_STEP = 4
 
 
-def _init_dem_worker(tif_path_strs: List[str], is_demo: bool) -> None:
-    global _WORKER_SAMPLERS, _WORKER_DEMO
+def _init_dem_worker(
+    tif_path_strs: List[str],
+    is_demo: bool,
+    png_filter: str,
+    quantize_step: int,
+) -> None:
+    global _WORKER_SAMPLERS, _WORKER_DEMO, _WORKER_PNG_FILTER, _WORKER_QUANTIZE_STEP
     _WORKER_DEMO = is_demo
+    _WORKER_PNG_FILTER = png_filter
+    _WORKER_QUANTIZE_STEP = quantize_step
     _WORKER_SAMPLERS = [] if is_demo else [GeoTiffSampler(Path(p)) for p in tif_path_strs]
 
 
 def _render_dem_tile(coord: Tuple[int, int, int]) -> Tuple[Tuple[int, int, int], bytes]:
     z, tx, ty = coord
+    n = float(1 << z)
+    inv_n_ts = 1.0 / (n * TILE_SIZE)
+    lons = [(((tx * TILE_SIZE + px + 0.5) * inv_n_ts) * 360.0 - 180.0) for px in range(TILE_SIZE)]
+    lats = [
+        math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (ty * TILE_SIZE + py + 0.5) * inv_n_ts))))
+        for py in range(TILE_SIZE)
+    ]
     heights = [0.0] * (TILE_SIZE * TILE_SIZE)
     idx = 0
     if _WORKER_DEMO:
-        for py in range(TILE_SIZE):
-            for px in range(TILE_SIZE):
-                lon, lat = tile_pixel_to_lonlat(z, tx, ty, px + 0.5, py + 0.5)
+        for lat in lats:
+            for lon in lons:
                 heights[idx] = sample_seoul_demo_height(lon, lat)
                 idx += 1
     else:
-        for py in range(TILE_SIZE):
-            for px in range(TILE_SIZE):
-                lon, lat = tile_pixel_to_lonlat(z, tx, ty, px + 0.5, py + 0.5)
-                val = 0.0
-                for s in _WORKER_SAMPLERS:
-                    v = s.sample(lon, lat)
-                    if v is not None:
-                        val = v
-                        break
-                heights[idx] = val
-                idx += 1
-    return coord, encode_terrarium_png(heights)
+        tw, ts, te, tn = tile_bbox_lonlat(z, tx, ty)
+        active = [
+            s for s in _WORKER_SAMPLERS
+            if te >= s.min_lon and tw <= s.max_lon and tn >= s.min_lat and ts <= s.max_lat
+        ]
+        if active:
+            for lat in lats:
+                for lon in lons:
+                    val = 0.0
+                    for s in active:
+                        v = s.sample(lon, lat)
+                        if v is not None:
+                            val = v
+                            break
+                    heights[idx] = val
+                    idx += 1
+    return coord, encode_terrarium_png(
+        heights,
+        png_filter=_WORKER_PNG_FILTER,
+        quantize_step=_WORKER_QUANTIZE_STEP,
+    )
 
 
 def tile_bbox_lonlat(z: int, tx: int, ty: int) -> Tuple[float, float, float, float]:
@@ -664,6 +723,8 @@ def main() -> int:
     parser.add_argument("--cache-dir", type=str, default=".cache/copernicus-dem", help="Copernicus GeoTIFF 캐시 경로")
     parser.add_argument("--priority", type=int, default=100, help="manifest.json 레이어 우선순위 (기본 100)")
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 1), help="병렬 타일 인코딩 워커 수")
+    parser.add_argument("--png-filter", choices=("up", "sub", "none"), default="up", help="PNG 행 필터 (기본 up)")
+    parser.add_argument("--quantize-step", type=int, default=4, help="1m당 양자화 단계 수 (0=무손실, 4=0.25m 기본, 1=1m)")
     args = parser.parse_args()
 
     samplers: List[GeoTiffSampler] = []
@@ -713,7 +774,11 @@ def main() -> int:
                 jobs.append((z, tx, ty))
 
         total_tiles = len(jobs)
-        print(f"[build-kr-dem] 소스={source_desc}, bbox={list(bbox)}, z={args.min_zoom}..{args.max_zoom}, 대상 타일={total_tiles}장 (해상 제외 {skipped_sea}장), 워커={args.workers}")
+        print(
+            f"[build-kr-dem] 소스={source_desc}, bbox={list(bbox)}, z={args.min_zoom}..{args.max_zoom}, "
+            f"대상 타일={total_tiles}장 (해상 제외 {skipped_sea}장), 워커={args.workers}, "
+            f"filter={args.png_filter}, quantize={args.quantize_step}"
+        )
 
         tiles: Dict[Tuple[int, int, int], bytes] = {}
         done = 0
@@ -723,7 +788,7 @@ def main() -> int:
                 with concurrent.futures.ProcessPoolExecutor(
                     max_workers=workers,
                     initializer=_init_dem_worker,
-                    initargs=([str(p) for p in tif_paths], args.demo),
+                    initargs=([str(p) for p in tif_paths], args.demo, args.png_filter, args.quantize_step),
                 ) as pool:
                     for k, png_bytes in pool.map(_render_dem_tile, jobs, chunksize=4):
                         tiles[k] = png_bytes
@@ -734,7 +799,7 @@ def main() -> int:
                 print("[build-kr-dem] 멀티프로세스 권한 제한 감지 — 단일 프로세스로 전환합니다.")
                 workers = 1
         if workers <= 1:
-            _init_dem_worker([str(p) for p in tif_paths], args.demo)
+            _init_dem_worker([str(p) for p in tif_paths], args.demo, args.png_filter, args.quantize_step)
             for coord in jobs:
                 k, png_bytes = _render_dem_tile(coord)
                 tiles[k] = png_bytes
