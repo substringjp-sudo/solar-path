@@ -245,11 +245,12 @@ void main() {
     return;
   }
   float sideSign = aRoadOffset.z < 0.0 ? -1.0 : 1.0;
-  float effHalfW = max(abs(aRoadOffset.z), d * 0.00145);
+  float effHalfW = max(abs(aRoadOffset.z), d * 0.00185);
   vec2 g = gCenter + aRoadOffset.xy * (sideSign * effHalfW);
   float dV = max(length(g), 0.1);
-  float r = bf_ringRadius(dV) - 0.04;
-  float h = bf_groundElev(g) + 0.35;
+  // 지형 삼각형 보간 오차에 파묻히지 않도록 +0.85 m, r - 0.05 로 띄우되 건물 실루엣(r - 0.08) 뒤 순서는 유지
+  float r = bf_ringRadius(dV) - 0.05;
+  float h = bf_groundElev(g) + 0.85;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = dV;

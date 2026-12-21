@@ -624,6 +624,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       farRoadMesh.geometry = roadGeo;
       oldRoad.dispose();
       syncVisibility();
+      if (__DEV__) {
+        console.log('[FarRoads]', { segCount: data?.segCount ?? 0, visible: farRoadMesh.visible, eyeH: Number(uniforms.uEyeHeightM?.value ?? 0) });
+      }
     },
     setLamps: (xz, dirs) => {
       const n = xz ? Math.floor(xz.length / 2) : 0;
