@@ -16,6 +16,7 @@ import {
   RedFormat,
   RepeatWrapping,
   Scene,
+  Sphere,
   Uniform,
   UnsignedByteType,
   Vector2,
@@ -226,6 +227,8 @@ export class NativeCloudShape {
 
     this.geo = new BufferGeometry();
     this.geo.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2));
+    // 2차원 위치라 자동 계산은 NaN 경고를 내므로 무한 구로 고정
+    this.geo.boundingSphere = new Sphere(new Vector3(), Infinity);
     this.material = new RawShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: SHAPE_VERT,

@@ -22,8 +22,10 @@ import {
   RawShaderMaterial,
   RGBAFormat,
   Scene,
+  Sphere,
   Uniform,
   Vector2,
+  Vector3,
   WebGL3DRenderTarget,
   WebGLRenderTarget,
   type Texture,
@@ -116,6 +118,8 @@ function make3DRT(w: number, h: number, d: number, type: typeof FloatType | type
 function makeQuadGeometry(): BufferGeometry {
   const geo = new BufferGeometry();
   geo.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2));
+  // 2차원 위치라 자동 계산은 NaN 경고를 내므로 무한 구로 고정
+  geo.boundingSphere = new Sphere(new Vector3(), Infinity);
   return geo;
 }
 
@@ -199,7 +203,10 @@ export class NativeAtmosphereLutGenerator {
     const layerUniform = mat.uniforms.layer as Uniform<number>;
     const step = isWeb ? Math.max(1, slicesPerFrame) : SCAT_D;
     for (let z = 0; z < SCAT_D; z++) {
-      if (this.disposed || gl?.isContextLost?.()) {
+      if (this.disposed) {
+        throw new Error('Atmosphere LUT generator disposed during generation');
+      }
+      if (gl?.isContextLost?.()) {
         throw new Error('WebGL context lost during atmosphere LUT generation');
       }
       this.mesh.material = mat;
@@ -364,9 +371,9 @@ export class NativeAtmosphereLutGenerator {
 
         // 4~6) Multiple scattering orders (2..N)
         for (let order = 2; order <= this.scatteringOrders; order++) {
-          // 4) Scattering density (가장 무거운 256방향 적분 패스 — 웹에서 2슬라이스씩 분할해 Windows 2초 TDR 방지)
+          // 4) Scattering density (가장 무거운 256방향 적분 패스 — 웹에서 1슬라이스씩 분할해 GPU TDR 방지)
           scatDensityMat.uniforms.scattering_order.value = order;
-          await this.render3D(scatDensityMat, deltaScatDensityRT, 2, prevTarget, prevAutoClear);
+          await this.render3D(scatDensityMat, deltaScatDensityRT, 1, prevTarget, prevAutoClear);
 
           // 5) Indirect irradiance (order - 1)
           indirectIrrMat.uniforms.scattering_order.value = order - 1;
