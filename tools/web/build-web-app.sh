@@ -14,7 +14,8 @@ fi
 
 rm -rf "$OUT_DIR"
 
-echo "[build-web-app] Exporting Expo web bundle -> $OUT_DIR ..."
+export EXPO_PUBLIC_GEO_MANIFEST_URL="${EXPO_PUBLIC_GEO_MANIFEST_URL:-/geo/manifest.json}"
+echo "[build-web-app] Exporting Expo web bundle -> $OUT_DIR (geo manifest: $EXPO_PUBLIC_GEO_MANIFEST_URL) ..."
 ./node_modules/.bin/expo export --platform web --output-dir "$OUT_DIR"
 
 if [ -n "$GEO_BACKUP" ] && [ -d "$GEO_BACKUP/geo" ]; then

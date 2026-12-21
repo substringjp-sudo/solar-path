@@ -22,8 +22,10 @@ ${CLOUD_SHADOW_GLSL}
 ${TERRAIN_NOISE_GLSL}
 ${TERRAIN_CANOPY_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 // §대기통합2 — 하늘·구름과 같은 Bruneton LUT 로 공기원근(uUseLutAerial=1 일 때만 읽음)
 ${GROUND_AERIAL_LUT_GLSL}   // 구운 표 하나(지형은 샘플러 16/16) — terrainAerialLut.ts
+#endif
 uniform float uBlendInner;    // 촘촘→성김 넘기기를 시작하는 반지름 비율
 uniform float uDepthOnly;     // 1 이면 깊이만 기록(볼륨 하늘 시 LAYER_MID 용) — 조명·노이즈 조기 종료
 uniform float uShoreOverlapM; // 물가에서 겹쳐 그릴 폭 (m). 0 이면 예전처럼 딱 맞닿음
@@ -53,7 +55,9 @@ uniform vec3  uHazeRadiance;  // 방위 평균 지평선 하늘빛 — 대비책
 uniform float uOzoneDU;
 uniform float uHazeDirectional;  // 0 이면 옛 평균 한 값 (A/B 판정용)
 uniform float uHazeSkyScale;     // 1 = 연무를 하늘과 같은 노출로(아래 공기원근 주석) · 0 = 예전 (A/B 판정용)
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 uniform sampler2D uSunShadowTex; // 해 방위의 지평선 능선(꼭대기 높이·거리) — bakeSunShadow 가 굽습니다
+#endif
 uniform float uSunShadowValid;   // 1 = 위 텍스처를 지금 해·지형으로 구웠음
 uniform float uHazeShadow;       // 1 = 연무 단일산란에 산 그림자 · 0 = 예전 (A/B 판정용)
 uniform float uAerial;        // 0 이면 공기원근 끔 (기하 판정용)
@@ -116,7 +120,9 @@ vec2 waterHiSample(vec2 g) {
 uniform float uFarUrban;
 uniform float uCityTerrainGain;
 uniform vec2  uCityDirXZ;
+#if defined(TERRAIN_LAMP_OUT) || defined(TERRAIN_LIT_OUT)
 uniform sampler2D uCityPatchTex;
+#endif
 uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
 uniform float uCityPatchScale;
@@ -170,6 +176,7 @@ ${LIT2_ENCODE_GLSL}
  */
 ${TERRAIN_HORIZON_GLSL}
 
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 /** 구운 해 쪽 능선 — x = 꼭대기의 눈 위 높이(m), y = 수평 거리(m). 인코딩은 SUN_SHADOW_BAKE_FRAG. */
 vec2 sunRidgeZD() {
   vec4 t = texture2D(uSunShadowTex, vec2(0.5, 0.5));
@@ -177,6 +184,7 @@ vec2 sunRidgeZD() {
   float d = floor(t.b * 255.0 + 0.5) * 256.0 + floor(t.a * 255.0 + 0.5);
   return vec2(v * ${SUN_SHADOW_RANGE_M.toFixed(1)} * 2.0 - ${SUN_SHADOW_RANGE_M.toFixed(1)}, d);
 }
+#endif
 
 /** 해 원반 가운데보다 m(rad) 높은 수평선 위로 보이는 원반의 몫 — 원의 활꼴 넓이. */
 float sunDiscAbove(float m) {
@@ -214,6 +222,7 @@ float hazeTgtOccVis(float dh, float te, float cosDphi, float hz, float hc) {
   if (run <= 1.0) return 1.0;                           // 꼭대기 너머(해 쪽) 공기
   return sunDiscAbove(atan(hc + dh * te, run) - uSunAltRad);
 }
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT)
 vec3 hazeLitWeight(vec3 dir, float distM, vec4 tgt) {
   if (uHazeShadow < 0.5) return vec3(1.0);
   bool eyeOn = uSunShadowValid > 0.5;
@@ -248,6 +257,7 @@ vec3 hazeLitWeight(vec3 dir, float distM, vec4 tgt) {
   }
   return vec3(w / 8.0);
 }
+#endif
 
 /**
  * Oren-Nayar 거친 확산 반사 계수(Lambert 대비 배율) — 산 표면 유형별 거칠기(σ, rad) 반영.

@@ -83,8 +83,8 @@ export function glStage0(k: GK0) {
     syncGlDrawingBufferSize(gl);
 
     const renderer = new Renderer({ gl });
-    // 링크 직후 getProgramInfoLog / getProgramParameter(LINK_STATUS) 동기 블로킹 방지(expo-gl 배치 대기 제거)
-    renderer.debug.checkShaderErrors = false;
+    // 네이티브(expo-gl)에서는 링크 직후 동기 블로킹을 피하기 위해 끄고, 웹에서는 WebGL2 셰이더 컴파일/링크 오류를 콘솔에 노출합니다.
+    renderer.debug.checkShaderErrors = Platform.OS === 'web';
     renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
     bufSizeRef.current = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`;
     renderer.setClearColor(0x000000, 1);

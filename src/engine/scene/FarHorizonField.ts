@@ -101,7 +101,9 @@ uniform vec3  uLitAlbedo;
 uniform float uExposure;
 uniform float uSaturation;
 uniform vec3  uHazeRadiance;
+#if !defined(FAR_LIT_OUT) && !defined(FAR_DIST_OUT)
 ${GROUND_AERIAL_LUT_GLSL}
+#endif
 uniform float uOzoneDU;
 uniform float uBeta;
 uniform float uAngstrom;

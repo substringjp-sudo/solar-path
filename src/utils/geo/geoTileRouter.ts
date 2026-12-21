@@ -54,7 +54,13 @@ function getConfiguredManifestUrl(): string | null {
     return runtimeManifestUrlOverride && runtimeManifestUrlOverride.trim() ? runtimeManifestUrlOverride.trim() : null;
   }
   const envUrl = process.env.EXPO_PUBLIC_GEO_MANIFEST_URL;
-  return typeof envUrl === 'string' && envUrl.trim().length > 0 ? envUrl.trim() : null;
+  if (typeof envUrl === 'string' && envUrl.trim().length > 0) {
+    return envUrl.trim();
+  }
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    return '/geo/manifest.json';
+  }
+  return null;
 }
 
 function resolveEntryUrl(entryUrl: string, manifestUrl: string): string {
