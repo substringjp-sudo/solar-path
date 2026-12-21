@@ -1,0 +1,19 @@
+{
+  "rules": [
+    {
+      "id": "forescape-pmtiles-public-read",
+      "allowed": {
+        "origins": ["*"],
+        "methods": ["GET", "HEAD"],
+        "headers": ["Range", "If-None-Match", "If-Modified-Since"]
+      },
+      "exposeHeaders": [
+        "Content-Range",
+        "Content-Length",
+        "Accept-Ranges",
+        "ETag"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ]
+}
