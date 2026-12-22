@@ -24,6 +24,8 @@ export function glStage5(k: GK5) {
   const { isSnapshottingRef, isLoopRunningRef, isActiveRef, remoteViewRef, zoomProgressRef, lastRenderTsRef, animFrameRef, prevFrameEndPerfRef, lastUpdateSubRef, cameraAzRef, cameraElevRef, syncGlDrawingBufferSize, gl, syncBufferSize, stepAdaptiveSoftScale, targetTimeMsRef, isSlidingRef, lastTargetSyncPerfRef, overrideSceneTimeMsRef, renderedTimeMsRef, sceneDirtyRef, lastUpdateSceneTimeMsRef, lastUpdateSceneWallMsRef, updateScene, applyTrackingStep, syncCameraPoseAndSurfaceOffsets, syncTuningAndCityLightUniforms, composerRef, skySettingsRef, sunAltRef, layersRef, moonRef, sunAzRef, fovRef, sunRef, accumDirectiveRef, liveAccumRef, activeBatchAccumResolveRef, volRef, stepVolumetricScene, renderFrameWithComposer, renderer, sceneShaderCompiler, framesToRenderRef, scene, camera, isSceneReadyRef, refreshCelestialLabels, eyeCoords, prevCamPoseRef, remoteFramesRef, lastRenderedSceneTimeMsRef, animateRef, setDemRetryTick, gst } = k;
   let webFrame0Logged = false;
   let webFrame0PostLogged = false;
+  let lastWebPendingLogMs = 0;
+  let webPendingLogCount = 0;
 
 
     const animate = () => {
@@ -192,7 +194,7 @@ export function glStage5(k: GK5) {
           if (!webBakeBusy && liveStaggerOk && (startupFast || (!isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= (Platform.OS === 'web' ? 120 : 400)))) {
             const threeR = renderer as unknown as THREE.WebGLRenderer;
             const webAsyncOk = Platform.OS === 'web' && typeof (threeR as unknown as { compileAsync?: unknown }).compileAsync === 'function';
-            const maxPerFrame = webAsyncOk ? 2 : (Platform.OS === 'web' ? 1 : (startupFast ? 4 : 1));
+            const maxPerFrame = Platform.OS === 'web' ? 1 : (startupFast ? 4 : 1);
             let didPrecompile = false;
             const cStep = composerNow.prewarmShadersStep?.(threeR, maxPerFrame);
             if (cStep && cStep.compiled > 0) didPrecompile = true;
@@ -215,6 +217,14 @@ export function glStage5(k: GK5) {
               sceneShaderCompiler.hasPending();
             if (morePending) {
               if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
+              if (Platform.OS === 'web' && now - lastWebPendingLogMs >= 3000 && webPendingLogCount < 6) {
+                lastWebPendingLogMs = now;
+                webPendingLogCount++;
+                const gl2 = gl as unknown as WebGLRenderingContext;
+                console.warn(
+                  `[ForeScape WebGL Diag:pending] t=${Math.round(now)}ms volTex=${Boolean(volRes.volTex)} volBusy=${k.volBusyRef.current} terrainBake=${terrainBakePending} compDef=${Boolean(composerNow.wasDeferredForCompile?.())} cRem=${cStep?.remaining ?? 0} vRem=${vStep?.remaining ?? -1} sRem=${sceneShaderCompiler.remainingCount()} lost=${gl2.isContextLost()}`,
+                );
+              }
             } else if (volRef.current || k.volFailedRef.current) {
               setVolumetricStatus({ shadersReady: true });
             }

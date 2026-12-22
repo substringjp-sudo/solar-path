@@ -569,7 +569,8 @@ export async function runVolStage1(c: VolC1) {
   const precompileVolStep = (maxPerFrame = 1): { compiled: number; remaining: number; done: boolean } => {
     const targets = collectVolPassTargets();
     if (isWebEnv) {
-      const cap = Math.max(1, Math.min(2, maxPerFrame));
+      // Windows ANGLE/FXC에서 대형 볼륨 셰이더 2개가 동시에 링크되지 않도록 1개씩 순차 비동기 컴파일합니다.
+      const cap = 1;
       let activeCompiling = 0;
       for (let i = 0; i < targets.length; i++) {
         if (isMaterialCompiling(renderer, targets[i].material)) activeCompiling++;
@@ -581,7 +582,7 @@ export async function runVolStage1(c: VolC1) {
         const t = targets[i];
         if (isMaterialCompiled(renderer, t.material) || isMaterialCompiling(renderer, t.material)) continue;
         try {
-          const res = compileSingleMaterialAsync(renderer, t.scene, t.camera, t.scene, t.material);
+          const res = compileSingleMaterialAsync(renderer, t.scene, t.camera, t.scene, t.material, undefined, t.label);
           if (res.started) {
             started++;
             if (res.syncCompiled) syncCompiled++;

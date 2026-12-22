@@ -72,13 +72,13 @@ export function isMaterialCompiled(
   material: THREE.Material | null | undefined,
 ): boolean {
   if (!material) return true;
+  const tracked = precompiledVersions.get(renderer)?.get(material);
+  if (tracked === material.version) return true;
   const props = (renderer as unknown as {
     properties?: { get(o: object): { currentProgram?: unknown; __version?: number } | undefined };
   }).properties?.get(material);
   if (!props?.currentProgram) return false;
-  if (props.__version === material.version) return true;
-  const tracked = precompiledVersions.get(renderer)?.get(material);
-  return tracked === material.version;
+  return props.__version === material.version;
 }
 
 /** 해당 renderer에서 material의 현재 버전이 비동기 컴파일(compileAsync) 진행 중인지 확인합니다. */
@@ -134,6 +134,7 @@ export function compileSingleMaterialAsync(
   targetScene?: THREE.Scene,
   explicitMat?: THREE.Material,
   renderTarget?: THREE.WebGLRenderTarget | null,
+  label?: string,
 ): { started: boolean; syncCompiled: boolean; ms: number } {
   const mat = explicitMat ?? ((object as unknown as { material?: THREE.Material }).material ?? null);
   if (mat && (isMaterialCompiled(renderer, mat) || isMaterialCompiling(renderer, mat))) {
@@ -154,30 +155,47 @@ export function compileSingleMaterialAsync(
   const prevRt = hasRtSwitch ? renderer.getRenderTarget() : null;
   if (hasRtSwitch) renderer.setRenderTarget(renderTarget);
   const t0 = nowMs();
+  const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+  if (isWeb && label) {
+    console.warn(`[ForeScape WebGL Diag:compile-start] ${label}`);
+  }
   let promise: Promise<THREE.Object3D>;
   try {
     promise = asyncFn.call(renderer, object, camera, targetScene);
-  } catch {
+  } catch (err) {
     if (hasRtSwitch) renderer.setRenderTarget(prevRt);
     if (mat) compilingVersions.get(renderer)?.delete(mat);
+    if (isWeb && label) console.warn(`[ForeScape WebGL Diag:compile-throw] ${label}`, err);
     const sync = compileSingleMaterial(renderer, object, camera, targetScene, explicitMat, renderTarget);
     return { started: sync.compiled, syncCompiled: sync.compiled, ms: sync.ms };
   }
   if (hasRtSwitch) renderer.setRenderTarget(prevRt);
   const kickMs = nowMs() - t0;
-  promise.then(
-    () => {
-      if (mat) {
-        if (compilingVersions.get(renderer)?.get(mat) === ver) {
-          compilingVersions.get(renderer)?.delete(mat);
-        }
-        getRendererVerMap(precompiledVersions, renderer).set(mat, ver);
-      }
-    },
-    () => {
-      if (mat && compilingVersions.get(renderer)?.get(mat) === ver) {
+  let settled = false;
+  const finishMat = (reason: 'ok' | 'err' | 'timeout') => {
+    if (settled) return;
+    settled = true;
+    const totalMs = Math.round(nowMs() - t0);
+    if (isWeb && label) {
+      console.warn(`[ForeScape WebGL Diag:compile-${reason}] ${label} ${totalMs}ms`);
+    }
+    if (mat) {
+      if (compilingVersions.get(renderer)?.get(mat) === ver) {
         compilingVersions.get(renderer)?.delete(mat);
       }
+      // 실패·타임아웃 시 무한 재시도로 로딩 90% 데드락에 빠지지 않도록 버전 완료 처리
+      getRendererVerMap(precompiledVersions, renderer).set(mat, ver);
+    }
+  };
+  const timeoutId = isWeb ? setTimeout(() => finishMat('timeout'), 8000) : null;
+  promise.then(
+    () => {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      finishMat('ok');
+    },
+    () => {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      finishMat('err');
     },
   );
   return { started: true, syncCompiled: false, ms: kickMs };
@@ -243,7 +261,7 @@ export function createStaggeredShaderCompiler(scopeLabel: string): StaggeredShad
           continue;
         }
         try {
-          const res = compileSingleMaterialAsync(renderer, task.object, task.camera, task.targetScene, mat, task.renderTarget);
+          const res = compileSingleMaterialAsync(renderer, task.object, task.camera, task.targetScene, mat, task.renderTarget, task.label);
           if (res.started) {
             dispatched++;
             compiled++;

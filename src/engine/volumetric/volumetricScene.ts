@@ -374,7 +374,7 @@ export async function createVolumetricScene(
         const targets = collectVolPassTargets();
         const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
         if (pending.length > 0) {
-          const stepRes = precompileVolStep(volWebComposer ? 2 : 1);
+          const stepRes = precompileVolStep(1);
           if (stepRes.compiled > 0 || !stepRes.done) return vst.lastVolOutTex;
         }
       }
