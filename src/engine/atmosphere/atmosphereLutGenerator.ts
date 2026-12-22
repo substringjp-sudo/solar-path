@@ -196,6 +196,34 @@ export class NativeAtmosphereLutGenerator {
     return new Promise<void>(resolve => setTimeout(resolve, 0));
   }
 
+  private async waitGpuFence(gl: WebGL2RenderingContext | null | undefined): Promise<void> {
+    if (!gl || gl.isContextLost?.()) return;
+    if (typeof gl.fenceSync !== 'function' || typeof gl.getSyncParameter !== 'function') {
+      gl.flush?.();
+      await this.yieldGpuFrame();
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    if (!sync) {
+      await this.yieldGpuFrame();
+      return;
+    }
+    try {
+      const deadline = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 1800;
+      while (true) {
+        await this.yieldGpuFrame();
+        if (this.disposed || gl.isContextLost?.()) return;
+        const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (status === gl.SIGNALED) return;
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now >= deadline) return;
+      }
+    } finally {
+      try { gl.deleteSync(sync); } catch { /* ignore */ }
+    }
+  }
+
   private async render3D(
     mat: RawShaderMaterial,
     target: WebGL3DRenderTarget,
@@ -204,10 +232,11 @@ export class NativeAtmosphereLutGenerator {
     prevAutoClear = true,
   ): Promise<void> {
     const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
-    const gl = this.renderer.getContext?.();
+    const gl = this.renderer.getContext?.() as WebGL2RenderingContext | undefined;
     const layerUniform = mat.uniforms.layer as Uniform<number>;
-    const step = isWeb ? Math.max(1, slicesPerFrame) : SCAT_D;
-    let lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let step = isWeb ? Math.max(1, slicesPerFrame) : SCAT_D;
+    let sinceFence = 0;
+    let chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
     for (let z = 0; z < SCAT_D; z++) {
       if (this.disposed) {
         throw new Error('Atmosphere LUT generator disposed during generation');
@@ -219,15 +248,25 @@ export class NativeAtmosphereLutGenerator {
       layerUniform.value = z;
       this.renderer.setRenderTarget(target, z);
       this.renderer.render(this.scene, this.camera);
+      sinceFence++;
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (isWeb && z + 1 < SCAT_D && ((z + 1) % step === 0 || now - lastYield >= 20)) {
+      const isLast = z + 1 >= SCAT_D;
+      if (isWeb && (isLast || sinceFence >= step || now - chunkStart >= 20)) {
+        // Windows D3D11/ANGLE TDR 방지: gl.flush()만으로는 GPU 큐 적체를 막을 수 없으므로
+        // WebGL2 fenceSync가 SIGNALED될 때까지 비동기 대기해 한 번에 소량 슬라이스만 GPU에 올라가게 제한합니다.
         this.renderer.setRenderTarget(prevTarget);
         this.renderer.autoClear = prevAutoClear;
-        gl?.flush?.();
-        await this.yieldGpuFrame();
-        lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        this.renderer.autoClear = false;
-        this.renderer.toneMapping = 0;
+        await this.waitGpuFence(gl);
+        const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chunkStart;
+        if (elapsed > 150 && step > 1) {
+          step = Math.max(1, step >> 1);
+        }
+        sinceFence = 0;
+        chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (!isLast) {
+          this.renderer.autoClear = false;
+          this.renderer.toneMapping = 0;
+        }
       }
     }
   }
@@ -425,9 +464,9 @@ export class NativeAtmosphereLutGenerator {
 
         // 4~6) Multiple scattering orders (2..N)
         for (let order = 2; order <= this.scatteringOrders; order++) {
-          // 4) Scattering density (256방향 적분 — 20ms 시간 예산 + 최대 4슬라이스마다 프레임 양보해 Windows D3D11 TDR 방지)
+          // 4) Scattering density (256방향 적분 — 최대 2슬라이스 + fenceSync 완료 대기로 Windows D3D11 TDR 방지)
           const sdMat = order === 2 ? scatDensityOrder2Mat : scatDensityMultiMat;
-          await this.render3D(sdMat, deltaScatDensityRT, 4, prevTarget, prevAutoClear);
+          await this.render3D(sdMat, deltaScatDensityRT, 2, prevTarget, prevAutoClear);
 
           // 5) Indirect irradiance (order - 1)
           this.render2D(order === 2 ? indirectIrrOrder1Mat : indirectIrrMultiMat, deltaIrradianceRT);

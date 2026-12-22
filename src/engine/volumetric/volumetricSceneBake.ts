@@ -111,6 +111,33 @@ export async function runVolStage1(c: VolC1) {
           setTimeout(fin, 64);
         })
       : new Promise<void>(r => setTimeout(r, 16));
+  const waitWebGpuFence = async (gl: WebGL2RenderingContext | null | undefined) => {
+    if (!gl || gl.isContextLost?.()) return;
+    if (typeof gl.fenceSync !== 'function' || typeof gl.getSyncParameter !== 'function') {
+      gl.flush?.();
+      await yieldGpuFrame();
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    if (!sync) {
+      await yieldGpuFrame();
+      return;
+    }
+    try {
+      const deadline = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 1800;
+      while (true) {
+        await yieldGpuFrame();
+        if (gl.isContextLost?.()) return;
+        const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (status === gl.SIGNALED) return;
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now >= deadline) return;
+      }
+    } finally {
+      try { gl.deleteSync(sync); } catch { /* ignore */ }
+    }
+  };
   // CloudShape(144³) · CloudShapeDetail(32³) 는 기본 render() 가 한 프레임에 144번의 3D 노이즈 드로우콜을 몰아서 던져
   // 첫 렌더 프레임에서 Adreno GPU 큐가 2~3초 멈추거나(HWUI Davey!) Windows D3D11 TDR을 유발합니다. 프레임 단위로 잘라 미리 구워 둡니다.
   const prebakeProcedural3DSliced = async (proc: unknown, layersPerSlice = 16) => {
@@ -130,12 +157,15 @@ export async function runVolStage1(c: VolC1) {
       return;
     }
     p.needsRender = false;
-    const gl = renderer.getContext?.();
+    const gl = renderer.getContext?.() as WebGL2RenderingContext | undefined;
     if (isWebEnv) await yieldGpuFrame();
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
     try {
+      let step = Math.max(1, layersPerSlice);
+      let sinceFence = 0;
+      let chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
       for (let layer = 0; layer < p.size; layer++) {
         if (gl?.isContextLost?.()) {
           throw new Error('WebGL context lost during 3D cloud noise prebake');
@@ -143,12 +173,22 @@ export async function runVolStage1(c: VolC1) {
         p.material.uniforms.layer.value = layer / p.size;
         renderer.setRenderTarget(p.renderTarget as never, layer);
         renderer.render((p.scene ?? p.mesh) as never, p.camera as never);
-        if ((layer + 1) % layersPerSlice === 0 && layer + 1 < p.size) {
+        sinceFence++;
+        const isLast = layer + 1 >= p.size;
+        if (sinceFence >= step || (isWebEnv && isLast)) {
           renderer.setRenderTarget(prevTarget);
           renderer.autoClear = prevAutoClear;
-          gl?.flush?.();
-          await yieldGpuFrame();
-          renderer.autoClear = false;
+          if (isWebEnv) {
+            await waitWebGpuFence(gl);
+            const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chunkStart;
+            if (elapsed > 150 && step > 1) step = Math.max(1, step >> 1);
+            chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          } else {
+            gl?.flush?.();
+            await yieldGpuFrame();
+          }
+          sinceFence = 0;
+          if (!isLast) renderer.autoClear = false;
         }
       }
     } finally {
