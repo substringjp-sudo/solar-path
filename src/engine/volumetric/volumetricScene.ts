@@ -41,6 +41,7 @@ import { runVolStage0 } from './volumetricSceneSetup';
 import { runVolStage1 } from './volumetricSceneBake';
 import { runVolStage2 } from './volumetricSceneWeather';
 import { runVolStage3 } from './volumetricSceneScene';
+import { getDefaultEngineProfile } from './engineProfile';
 
 export async function createVolumetricScene(
   renderer: WebGLRenderer, width: number, height: number,
@@ -370,7 +371,7 @@ export async function createVolumetricScene(
     renderToTexture: dt => {
       // 분할 컴파일 활성 상태이고 직전 볼륨 결과 텍스처가 이미 있으면,
       // 2개 이상 패스가 재컴파일(needsUpdate)되어야 할 때 이번 프레임에 링크를 진행하고 직전 텍스처를 유지합니다.
-      if (vst.staggeredVolCompile && (vst.lastVolOutTex || (typeof window !== 'undefined' && typeof document !== 'undefined'))) {
+      if (vst.staggeredVolCompile && (vst.lastVolOutTex || getDefaultEngineProfile().capabilities.useAsyncCompile)) {
         const targets = collectVolPassTargets();
         const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
         if (pending.length > 0) {

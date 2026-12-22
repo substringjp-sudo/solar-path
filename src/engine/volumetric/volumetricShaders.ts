@@ -2,7 +2,11 @@
  * volumetricShaders.ts — 볼륨 구름(CloudsEffect) 및 대기 원근(AerialPerspectiveEffect) 인라인 GLSL 패치 모음.
  * volumetricScene.ts에서 GPU 셰이더 문자열과 패치 로직을 분리한 모듈입니다.
  */
-import { SUN_HAZE_AND_CLOUD_SHELL_GLSL } from './volSurfaceHazeGlsl'; const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
+import { SUN_HAZE_AND_CLOUD_SHELL_GLSL } from './volSurfaceHazeGlsl';
+import { getDefaultEngineProfile } from './engineProfile';
+const PROFILE = getDefaultEngineProfile();
+const IS_WEB = PROFILE.capabilities.useTwoPassSurface;
+const USE_CITY_AZ_TEX = PROFILE.capabilities.useCityAzTexture;
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, Matrix4, RedFormat, RepeatWrapping, Uniform, Vector2, Vector3, Vector4 } from 'three';
 import type { NativeAerialPerspectiveEffect, NativeCloudState } from '../atmosphere';
 import { applyLightingFixAerial, type LightingFixFlags } from './lightingFix';
@@ -75,7 +79,7 @@ export function patchAerialAtmosphereEffect(
     src = src.replace(head, [
       'uniform float hazeDiag;\n#ifdef HAZE_DIAG\nfloat hdKeep(float m) { return (abs(hazeDiag - m) < 0.5 || (abs(hazeDiag - 5.0) < 0.5 && m < 4.5)) ? 0.0 : 1.0; }\n#else\n#define hdKeep(m) 1.0\n#endif', 'uniform sampler2D terrainDist;', 'uniform float terrainDistOn;', 'uniform float cloudAlphaOut;', // 번짐 진단(개발 패널, 기본 0): 1 연무 직사 · 2 지형 앞 Bruneton · 3 지평선 강조 · 4 구름 밑 안개·빛커튼 · 5 1~4 · 6 밤 지면광 끔 · 7 NaN/과대값 자홍 · 8 지형 판정
       'uniform sampler2D terrainLit;', 'uniform sampler2D terrainLit2;', 'uniform float terrainLitOn; uniform vec3 skyTintA; uniform vec3 skyTintB; uniform float skyTintFlat;',
-      'uniform sampler2D surfaceShadingTex;', 'uniform float surfaceShadingOn;',
+      ...(IS_WEB ? ['uniform sampler2D surfaceShadingTex;', 'uniform float surfaceShadingOn;'] : []),
       'uniform sampler2D sunRidgeTex;', 'uniform float sunRidgeOn;', 'uniform float seaSlopeVar;', 'uniform vec4 waterWind;',
       'uniform mat4 ssrViewProjKm;', 'uniform float ssrOn;',
       'float volTerrainLitHit = 0.0;',
@@ -125,7 +129,7 @@ export function patchAerialAtmosphereEffect(
         '  float d = -b + sqrt(disc);',
         '  bool hasWeatherTile = farWeatherOn > 0.5 && dot(wMask, vec4(1.0)) > 0.5;',
         '  float dCut = hasWeatherTile ? max(50.0, farCutKm) : 40.0;',
-        '  float cutFade = smoothstep(dCut - 8.0, dCut + 14.0, d) * (1.0 - smoothstep(325.0, 385.0, d));',
+        '  float cutFade = smoothstep(dCut - 8.0, dCut + 14.0, d) * (1.0 - smoothstep(345.0, 420.0, d));',
         '  if (cutFade <= 0.005) return;',
         '  vec3 hit = camPosKm + rayDir * d;',
         '  vec3 hitUp = normalize(hit);',
@@ -185,7 +189,7 @@ export function patchAerialAtmosphereEffect(
         '    dens = clamp(mCov * (0.62 + 0.58 * ls), 0.0, 1.0);',
         '  }',
         '  if (dens <= 0.005) return;',
-        '  float fErode = mix(0.26, 0.02, smoothstep(0.60, 0.94, covRef));',
+        '  float fErode = mix(0.10, 0.02, smoothstep(0.60, 0.94, covRef));',
         '  dens = smoothstep(fErode, 1.0, dens);',
         '  if (dens <= 0.005) return;',
         '  float effDensPow = mix(max(1.15, clamp(densPow, 0.35, 2.2)), clamp(densPow, 0.65, 2.2), smoothstep(0.55, 0.94, dens));',
@@ -530,7 +534,7 @@ export function patchAerialAtmosphereEffect(
       'uniform vec3 cityAir;',
       'uniform float cityAirOn;',
       'uniform float nightDark;',
-      'uniform sampler2D cityAzTex;',
+      USE_CITY_AZ_TEX ? 'uniform sampler2D cityAzTex;' : 'uniform float cityAz[36];',
       'uniform float cityAzOn;',
       'uniform vec3 cityNorth;',
       'uniform vec3 cityEast;',
@@ -541,8 +545,15 @@ export function patchAerialAtmosphereEffect(
       '  float horizLen = length(cHoriz);',
       '  float horizW = (1.0 - smoothstep(0.04, 0.36, abs(cSin))) * smoothstep(0.35, 0.75, horizLen);',
       '  if (horizW <= 1e-4) return 1.0;',
-      '  float cU = mod(degrees(atan(cHoriz.x, cHoriz.y)) + 360.0, 360.0) / 360.0;',
-      '  float cAz = textureLod(cityAzTex, vec2(cU, 0.5), 0.0).r;',
+      ...(USE_CITY_AZ_TEX ? [
+        '  float cU = mod(degrees(atan(cHoriz.x, cHoriz.y)) + 360.0, 360.0) / 360.0;',
+        '  float cAz = textureLod(cityAzTex, vec2(cU, 0.5), 0.0).r;',
+      ] : [
+        '  float cA = mod(degrees(atan(cHoriz.x, cHoriz.y)) + 360.0, 360.0) / 10.0 - 0.5;',
+        '  int cI = int(floor(cA)); float cU = cA - floor(cA);',
+        '  float cS = cU * cU * (3.0 - 2.0 * cU);',
+        '  float cAz = mix(cityAz[(cI + 36) % 36], cityAz[(cI + 37) % 36], cS);',
+      ]),
       '  return mix(1.0, cAz, horizW);',
       '}',
       head.replace('void mainImage(', 'void volBaseImage('),
@@ -1140,8 +1151,10 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('terrainDistOn', new Uniform(0));
     fx.uniforms.set('cloudAlphaOut', new Uniform(0));
     fx.uniforms.set('terrainLit', new Uniform(null));
-    fx.uniforms.set('surfaceShadingTex', new Uniform(null));
-    fx.uniforms.set('surfaceShadingOn', new Uniform(0));
+    if (IS_WEB) {
+      fx.uniforms.set('surfaceShadingTex', new Uniform(null));
+      fx.uniforms.set('surfaceShadingOn', new Uniform(0));
+    }
     fx.uniforms.set('terrainLit2', new Uniform(null));
     fx.uniforms.set('terrainLitOn', new Uniform(0)); fx.uniforms.set('skyTintA', new Uniform(SKY_TINT.a)); fx.uniforms.set('skyTintB', new Uniform(SKY_TINT.b)); fx.uniforms.set('skyTintFlat', SKY_TINT.flat as Uniform<number>);
     fx.uniforms.set('groundGrain', new Uniform(0));
@@ -1161,15 +1174,19 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('cityAirOn', new Uniform(0));
     fx.uniforms.set('nightDark', new Uniform(0));
     fx.uniforms.set('cloudSkyT', new Uniform(1));
-    const cityAzHalf = new Uint16Array(36);
-    cityAzHalf.fill(DataUtils.toHalfFloat(1));
-    const cityAzTex = new DataTexture(cityAzHalf, 36, 1, RedFormat, HalfFloatType);
-    cityAzTex.minFilter = LinearFilter;
-    cityAzTex.magFilter = LinearFilter;
-    cityAzTex.wrapS = RepeatWrapping;
-    cityAzTex.wrapT = ClampToEdgeWrapping;
-    cityAzTex.needsUpdate = true;
-    fx.uniforms.set('cityAzTex', new Uniform(cityAzTex));
+    if (USE_CITY_AZ_TEX) {
+      const cityAzHalf = new Uint16Array(36);
+      cityAzHalf.fill(DataUtils.toHalfFloat(1));
+      const cityAzTex = new DataTexture(cityAzHalf, 36, 1, RedFormat, HalfFloatType);
+      cityAzTex.minFilter = LinearFilter;
+      cityAzTex.magFilter = LinearFilter;
+      cityAzTex.wrapS = RepeatWrapping;
+      cityAzTex.wrapT = ClampToEdgeWrapping;
+      cityAzTex.needsUpdate = true;
+      fx.uniforms.set('cityAzTex', new Uniform(cityAzTex));
+    } else {
+      fx.uniforms.set('cityAz', new Uniform(new Array(36).fill(1)));
+    }
     fx.uniforms.set('cityAzOn', new Uniform(0));
     fx.uniforms.set('cityNorth', new Uniform(new Vector3(1, 0, 0)));
     fx.uniforms.set('cityEast', new Uniform(new Vector3(0, 0, 1)));

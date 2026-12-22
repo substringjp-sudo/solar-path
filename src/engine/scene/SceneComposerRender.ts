@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { compileSingleMaterial, compileSingleMaterialAsync } from '../../utils/perf/staggeredShaderCompiler';
 import { createAccumulation } from './SceneComposerAccum';
 import type { CmpC3 } from './SceneComposerPass';
+import { getDefaultEngineProfile } from '../volumetric/engineProfile';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, LAYER_CELESTIAL, LAYER_SOFT_SKY, LAYER_FRONT, LAYER_SOFT_CLOUD, LAYER_MID, LAYER_SOFT_CLOUD_BELOW } from './SceneComposerCore';
 
 export function runCmpStage3(c: CmpC3) {
@@ -96,8 +97,8 @@ export function runCmpStage3(c: CmpC3) {
     if (vst.staggeredCompile && !targetOverride && vst.hasRenderedToScreen) {
       const pending = findPendingQuads(renderer, softPath, postOn);
       if (pending.length > 1) {
-        const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
-        if (isWeb && typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync === 'function') {
+        const useAsyncCompile = getDefaultEngineProfile().capabilities.useAsyncCompile;
+        if (useAsyncCompile && typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync === 'function') {
           const kickCount = Math.min(2, pending.length);
           for (let i = 0; i < kickCount; i++) {
             compileSingleMaterialAsync(renderer, pending[i], blitCam, blitScene, pending[i].material as THREE.Material, quadRenderTarget(pending[i], postOn));

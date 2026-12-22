@@ -3,10 +3,12 @@
  * volumetricShaders.ts(patchAerialAtmosphereEffect)에 주입됩니다.
  */
 
-const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
+import { getDefaultEngineProfile } from './engineProfile';
+
+const PROFILE = getDefaultEngineProfile();
 
 export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
-  ...(IS_WEB
+  ...(!PROFILE.capabilities.useSoftCloudShadowPenumbra
     ? [
       // 웹(Windows ANGLE/FXC)에서는 3×4=12회 volSampleShadowFast 인라인 확장이 셰이더 컴파일 타임아웃을 유발하므로 단일 탭 평가로 대체합니다.
       'float volEvalSurfaceCloudTransSoft(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',
@@ -108,7 +110,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '}',
   // 바람 방향·풍속·위상(waterWind = vec4(dirE, dirN, speedMs, phaseSec))에 연동한 거리 적응형 수면 법선과 마루(crest)를 계산합니다.
   'void volWaterWaveSurface(vec3 worldPosKm, vec3 upDir, float slopeVar, float distKm, vec4 waterWind, out vec3 nWave, out float crest) {',
-  `  float waveMaxKm = farSoftShadow < 0.5 ? ${IS_WEB ? '3.0 : 10.0' : '1.5 : 4.0'};`,
+  `  float waveMaxKm = farSoftShadow < 0.5 ? ${PROFILE.budget.waterWaveMaxKmGuard.toFixed(1)} : ${PROFILE.budget.waterWaveMaxKmNormal.toFixed(1)};`,
   '  if (distKm > waveMaxKm) {',
   '    nWave = upDir;',
   '    crest = 0.0;',

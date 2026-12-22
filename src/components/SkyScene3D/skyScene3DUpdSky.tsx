@@ -25,8 +25,8 @@ export function updStage2(k: UK2) {
       const sunPlaceAlt = getApparentAltitude(sunAltRef.current);
       const sunScale = sunDisplayScale(fovRef.current, sunPlaceAlt);
       const ow = observerWeather();
-      const sunOptics = (ow && aerosolOpticsFromObs(ow)) ?? { aod: 0.12, alpha: 1.3, g: 0.64, omega: 0.95 };
       const eyeOffsetM = Math.max(0, (eyeHeightRef.current ?? 1.6) - 1.6);
+      const sunOptics = (ow && aerosolOpticsFromObs(ow, eyeOffsetM)) ?? { aod: 0.12, alpha: 1.3, g: 0.64, omega: 0.95 };
       const sunVisBase = sunVisibility(sunPlaceAlt, (simRef.current?.terrain?.observerElevation ?? 0) + eyeOffsetM, sunOptics);
       // 원반 밝기는 하늘과 같은 노출 단위로: 지금 화면 노출(EV · ISO · 셔터 · 측광)이 표 노출의 몇 배인지를 반영.
       const sunVis = { ...sunVisBase, displayPeak: displayPeakAt(sunVisBase, volRef.current?.exposureRel?.() ?? 1) };

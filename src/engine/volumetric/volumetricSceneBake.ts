@@ -4,8 +4,8 @@
  * volumetricScene.ts 의 createVolumetricScene 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 여러 단계에 걸쳐 바뀌는 `let` 상태는 `st` 객체의
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
-import { Camera, Texture, Data3DTexture, DataTexture, FloatType, HalfFloatType, LinearFilter, LinearMipMapLinearFilter, Material, NearestFilter, NoColorSpace, PerspectiveCamera, RedFormat, RepeatWrapping, RGBAFormat, Scene, Uniform, UnsignedByteType, WebGLRenderer, WebGLArrayRenderTarget } from 'three';
-import { EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
+import { Camera, Texture, Data3DTexture, DataTexture, HalfFloatType, LinearFilter, Material, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, Scene, Uniform, UnsignedByteType } from 'three';
+import { ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import {
   CLOUD_SHAPE_DETAIL_TEXTURE_SIZE,
   CLOUD_SHAPE_TEXTURE_SIZE,
@@ -17,21 +17,18 @@ import { atmosGeneratorCache, cloudNoiseCache, getNoiseDiskCacheAdapter, hashStr
 import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
 import { setTsunShader, setTsunUniforms } from './cloudGenusShaders';
 import { measureIlluminance } from './illuminanceProbe';
-import { glLinkMark } from '../../utils/perf/glCallStats';
-import { compileSingleMaterial, compileSingleMaterialAsync, isMaterialCompiled, isMaterialCompiling } from '../../utils/perf/staggeredShaderCompiler';
 import { isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import { archWeight, checkTsunSamplerBudget, tsunUniformValues, validateTsunAtlas } from './cloudTsun';
 import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';
 import { initWebglCapabilities, pickRenderTargetType } from '../../utils/perf/webglCapabilities';
 import type { VolC1 } from './volumetricSceneSetup';
-import { illuminanceTable, setIlluminanceTable } from './volumetricSceneCore';
+import { setIlluminanceTable } from './volumetricSceneCore';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
-import { createVolSurfacePass, type VolSurfacePass } from './volSurfacePass';
-import { createVolWebComposer, type VolWebComposer } from './volWebComposer';
+import { volBakeBackend, type VolPassTarget } from './volBakeBackend';
 
 export async function runVolStage1(c: VolC1) {
-  const { clouds, bakeActive, applySunMarch, applyCloudLight, bakeEnabled, opt, renderer, ptimeReport, ckpt, options, atmosphereParams, aerial, scene, camera, width, height, physLight, customCloudPass, lightingFlags, vst } = c;
+  const { profile, clouds, bakeActive, applySunMarch, applyCloudLight, bakeEnabled, opt, renderer, ptimeReport, ckpt, options, atmosphereParams, aerial, scene, camera, width, height, physLight, customCloudPass, lightingFlags, vst } = c;
 
   // §179 T_sun(하네스 전용, 기본 끔) — 구름 패스 재질만. 글자는 tsun 1 이고 해 ≤ shadowMinSunDeg(lastShadow === false)일 때만 들어갑니다(v2.1 eng m2:
   // 위에서는 C0ps 글자와 바이트 같음). 아틀라스는 setTsunAtlas 로 받고, 없거나 옵션과 안 맞으면 gTsunOn 0(= C0ps 빛) — 하네스가 tsunInfo 로 확인.
@@ -101,101 +98,10 @@ export async function runVolStage1(c: VolC1) {
   const baseWeatherRepeat = clouds.localWeatherRepeat.clone();
   ptimeReport();
   ckpt('셰이더 패치 끝');
-  const isWebEnv = typeof window !== 'undefined' && typeof document !== 'undefined';
-  const yieldGpuFrame = () =>
-    isWebEnv && typeof requestAnimationFrame === 'function'
-      ? new Promise<void>(r => {
-          let done = false;
-          const fin = () => { if (!done) { done = true; r(); } };
-          requestAnimationFrame(fin);
-          setTimeout(fin, 64);
-        })
-      : new Promise<void>(r => setTimeout(r, 16));
-  const waitWebGpuFence = async (gl: WebGL2RenderingContext | null | undefined) => {
-    if (!gl || gl.isContextLost?.()) return;
-    if (typeof gl.fenceSync !== 'function' || typeof gl.getSyncParameter !== 'function') {
-      gl.flush?.();
-      await yieldGpuFrame();
-      return;
-    }
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
-    if (!sync) {
-      await yieldGpuFrame();
-      return;
-    }
-    try {
-      const deadline = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 1800;
-      while (true) {
-        await yieldGpuFrame();
-        if (gl.isContextLost?.()) return;
-        const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (status === gl.SIGNALED) return;
-        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        if (now >= deadline) return;
-      }
-    } finally {
-      try { gl.deleteSync(sync); } catch { /* ignore */ }
-    }
-  };
-  // CloudShape(144³) · CloudShapeDetail(32³) 는 기본 render() 가 한 프레임에 144번의 3D 노이즈 드로우콜을 몰아서 던져
-  // 첫 렌더 프레임에서 Adreno GPU 큐가 2~3초 멈추거나(HWUI Davey!) Windows D3D11 TDR을 유발합니다. 프레임 단위로 잘라 미리 구워 둡니다.
-  const prebakeProcedural3DSliced = async (proc: unknown, layersPerSlice = 16) => {
-    const p = proc as {
-      size?: number;
-      needsRender?: boolean;
-      material?: { uniforms?: { layer?: { value: number } } };
-      mesh?: unknown;
-      scene?: unknown;
-      renderTarget?: unknown;
-      camera?: unknown;
-    };
-    if (
-      !p || !p.needsRender || typeof p.size !== 'number' || !p.material?.uniforms?.layer ||
-      (!p.scene && !p.mesh) || !p.renderTarget || !p.camera || typeof renderer.getRenderTarget !== 'function'
-    ) {
-      return;
-    }
-    p.needsRender = false;
-    const gl = renderer.getContext?.() as WebGL2RenderingContext | undefined;
-    if (isWebEnv) await yieldGpuFrame();
-    const prevTarget = renderer.getRenderTarget();
-    const prevAutoClear = renderer.autoClear;
-    renderer.autoClear = false;
-    try {
-      let step = Math.max(1, layersPerSlice);
-      let sinceFence = 0;
-      let chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      for (let layer = 0; layer < p.size; layer++) {
-        if (gl?.isContextLost?.()) {
-          throw new Error('WebGL context lost during 3D cloud noise prebake');
-        }
-        p.material.uniforms.layer.value = layer / p.size;
-        renderer.setRenderTarget(p.renderTarget as never, layer);
-        renderer.render((p.scene ?? p.mesh) as never, p.camera as never);
-        sinceFence++;
-        const isLast = layer + 1 >= p.size;
-        if (sinceFence >= step || (isWebEnv && isLast)) {
-          renderer.setRenderTarget(prevTarget);
-          renderer.autoClear = prevAutoClear;
-          if (isWebEnv) {
-            await waitWebGpuFence(gl);
-            const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chunkStart;
-            if (elapsed > 150 && step > 1) step = Math.max(1, step >> 1);
-            chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          } else {
-            gl?.flush?.();
-            await yieldGpuFrame();
-          }
-          sinceFence = 0;
-          if (!isLast) renderer.autoClear = false;
-        }
-      }
-    } finally {
-      renderer.setRenderTarget(prevTarget);
-      renderer.autoClear = prevAutoClear;
-    }
-  };
+  const yieldGpuFrame = () => volBakeBackend.yieldGpuFrame();
+  // CloudShape(144³) · CloudShapeDetail(32³) 는 프레임 단위로 잘라 미리 구워 둡니다(플랫폼별 동기화 전략은 volBakeBackend 참조).
+  const prebakeProcedural3DSliced = (proc: unknown, layersPerSlice = 16) =>
+    volBakeBackend.prebakeProcedural3DSliced(renderer, proc, layersPerSlice);
 
   /** 파일에서 복원: 기존(144³+32³+128²) 또는 경량(144³ 단독) 캐시 모두 지원. */
   const restoreNoise = (bytes: Uint8Array) => {
@@ -306,14 +212,13 @@ export async function runVolStage1(c: VolC1) {
     } else {
       const shape = new NativeCloudShape();
       const glCaps = initWebglCapabilities(renderer.getContext?.() as WebGL2RenderingContext);
-      if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] noise-start');
-      await prebakeProcedural3DSliced(shape, isWebEnv ? (glCaps.isSoftwareRenderer ? 1 : 4) : 16);
+      volBakeBackend.logDiag('noise-start');
+      await prebakeProcedural3DSliced(shape, glCaps.isSoftwareRenderer ? profile.budget.noiseSliceLayersSoftware : profile.budget.noiseSliceLayers);
       await yieldGpuFrame();
       cachedNoise = { shape };
       cloudNoiseCache.set(renderer, cachedNoise);
-      // 웹(Windows ANGLE/D3D11)에서는 144회 동기 gl.readPixels 리드백이 로딩을 크게 지연시키므로 저장을 생략합니다.
-      if (!isWebEnv) { try { await saveNoise(shape); } catch { /* 저장 실패는 무시 */ } }
-      if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] noise-done');
+      if (volBakeBackend.saveDiskBakeCache) { try { await saveNoise(shape); } catch { /* 저장 실패는 무시 */ } }
+      volBakeBackend.logDiag('noise-done');
     }
     perfEnd(pNoise);
   }
@@ -357,7 +262,7 @@ export async function runVolStage1(c: VolC1) {
         mapForRenderer.set(cacheKey, { generator: null, textures: lutTextures, spectral: vst.spectral });
         perfMark('장면생성:대기 표 파일에서 복원');
       } else {
-        const useHalfLut = options.debugAtmosLut === 'half' || (isWebEnv && !options.debugAtmosLut && (() => {
+        const useHalfLut = options.debugAtmosLut === 'half' || (profile.capabilities.useHalfFloatLutByDefault && !options.debugAtmosLut && (() => {
           const lutCaps = initWebglCapabilities(renderer.getContext() as WebGL2RenderingContext);
           return lutCaps.canRenderHalfFloat && lutCaps.canHalfFloatLinear;
         })());
@@ -368,18 +273,17 @@ export async function runVolStage1(c: VolC1) {
           console.warn('[volumetric] legacy 표 생성기 내부가 달라 3파장 표로 만듭니다');
         }
         const pLut = perfBegin('장면생성:대기 표(LUT) 생성');
-        if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] lut-start');
+        volBakeBackend.logDiag('lut-start');
         await generator.update();
         perfEnd(pLut);
-        if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] lut-done');
+        volBakeBackend.logDiag('lut-done');
         lutTextures = generator.textures;
         mapForRenderer.set(cacheKey, { generator, textures: lutTextures, spectral: vst.spectral });
         await yieldGpuFrame();
-        // 웹(Windows ANGLE/D3D11)에서는 98회 Float32 3D readPixels(~50MB)이 로딩을 수십 초 지연시키므로 생략합니다.
-        if (!isWebEnv && lutName && vst.spectral === wantSpectral) {
+        if (volBakeBackend.saveDiskBakeCache && lutName && vst.spectral === wantSpectral) {
           try { await saveLutTextures(generator, lutName); } catch { /* 저장 실패는 무시 */ }
         }
-        if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] lut-saved');
+        volBakeBackend.logDiag('lut-saved');
       }
     }
   }
@@ -453,67 +357,11 @@ export async function runVolStage1(c: VolC1) {
     );
   }
   const glCtx = renderer.getContext?.();
-  if (!glCtx || glCtx.isContextLost?.() || !glCtx.getContextAttributes?.()) {
+  if (volBakeBackend.isContextLost(glCtx)) {
     throw new Error('WebGL context lost before EffectComposer');
   }
   const composerBufType = pickRenderTargetType(glCtx as WebGL2RenderingContext, opt.bufferType === 'float' ? 'float' : 'half', { needLinear: true });
   const volDiag = { on: Boolean((globalThis as { __volDiagGpu?: boolean }).__volDiagGpu), frames: 0, acc: {} as Record<string, number> };
-  let composer: EffectComposer | null = null;
-  let mainEffectPass: EffectPass | null = null;
-  let tonePass: EffectPass | null = null;
-  if (!isWebEnv) {
-    composer = new EffectComposer(renderer, { frameBufferType: composerBufType, multisampling: 0 });
-    ckpt('합성기:EffectComposer 만든 뒤');
-    composer.addPass(new RenderPass(scene, camera));
-    ckpt('합성기:RenderPass 뒤');
-    mainEffectPass = new EffectPass(camera, aerial, inlineToneMapping);
-    ckpt('합성기:EffectPass(구름·대기·인라인톤맵) 만든 뒤');
-    // 진단: addPass 안의 단계별 시간(구름·대기 효과 initialize, 패스 updateMaterial)
-    {
-      const timed = (obj: any, name: string, label: string) => {
-        const orig = obj[name];
-        if (typeof orig !== 'function') return;
-        obj[name] = function (...a: any[]) {
-          const t = Date.now();
-          try { return orig.apply(this, a); } finally { perfMark(`합성기:${label}`, { ms: Date.now() - t }); }
-        };
-      };
-      timed(clouds, 'initialize', 'CloudsEffect.initialize');
-      timed(aerial, 'initialize', 'AerialPerspectiveEffect.initialize');
-      timed(mainEffectPass, 'updateMaterial', 'EffectPass.updateMaterial');
-      timed((clouds as any).shadowPass, 'initialize', 'shadowPass.initialize');
-      timed((clouds as any).cloudsPass, 'initialize', 'cloudsPass.initialize');
-    }
-    composer.addPass(mainEffectPass);
-    ckpt('합성기:구름·대기 패스 추가 뒤');
-    tonePass = new EffectPass(camera, toneMapping);
-    composer.addPass(tonePass);
-    // 진단 전용: 패스마다 1픽셀 readPixels 로 GPU 완료 대기를 재면 초기 10프레임이 크게 멈추므로(최대 ~138ms/프레임)
-    // 평소에는 끄고 `globalThis.__volDiagGpu = true` 일 때만 활성화합니다.
-    if (volDiag.on) {
-      const diagBuf = new Uint8Array(4);
-      const wrapSync = (obj: any, name: string, label: string) => {
-        const orig = obj?.[name];
-        if (typeof orig !== 'function') return;
-        obj[name] = function (...a: any[]) {
-          if (!volDiag.on) return orig.apply(this, a);
-          const t0 = performance.now();
-          const r = orig.apply(this, a);
-          const t1 = performance.now();
-          try { const g = renderer.getContext() as WebGL2RenderingContext; g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, diagBuf); } catch { /* 무시 */ }
-          const t2 = performance.now();
-          volDiag.acc[`${label}:제출`] = (volDiag.acc[`${label}:제출`] ?? 0) + (t1 - t0);
-          volDiag.acc[`${label}:GPU대기`] = (volDiag.acc[`${label}:GPU대기`] ?? 0) + (t2 - t1);
-          return r;
-        };
-      };
-      (composer as any).passes.forEach((p: any, i: number) => wrapSync(p, 'render', `패스${i}(${p.constructor?.name ?? '?'})`));
-      wrapSync((clouds as any).shadowPass, 'render', '구름그림자');
-      wrapSync((clouds as any).cloudsPass, 'render', '구름본체');
-    }
-    ckpt('합성기:톤맵 패스 뒤');
-    composer.setSize(width, height);
-  }
   const shrinkLegacyBuffers = () => {};
   const syncEngineResources = () => {
     volumetricStats.cloudEngine = 'custom';
@@ -523,30 +371,33 @@ export async function runVolStage1(c: VolC1) {
     customCloudPass.setSize(vst.viewW, vst.viewH, clouds.resolutionScale);
   };
   syncEngineResources();
-  // 웹(Windows ANGLE/FXC) 전용 2-패스 분리: 지형·건물·바다·SSR·구름그림자 셰이딩을 독립 Pass 1(VolSurfacePass)로 실행하고
-  // Pass 2(VolWebComposer)는 postprocessing EffectPass 래퍼 없이 직결 ShaderMaterial로 실행해 FXC 컴파일 폭주/TDR을 근본 제거합니다.
-  const volSurfacePass: VolSurfacePass | null = isWebEnv
-    ? createVolSurfacePass(renderer, aerial, width, height, HAZE_SCALE_HEIGHT_KM, lightingFlags())
-    : null;
-  if (volSurfacePass) {
-    const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
-    if (au?.get('surfaceShadingTex')) au.get('surfaceShadingTex')!.value = volSurfacePass.texture;
-    if (au?.get('surfaceShadingOn')) au.get('surfaceShadingOn')!.value = 1;
-  }
-  if (isWebEnv) {
-    // 프리컴파일 시점부터 HAS_OVERLAY 매크로가 확정되도록 선연결(첫 프레임 재컴파일 방지)
-    aerial.overlay = { map: customCloudPass.texture };
-  }
-  const volWebComposer: VolWebComposer | null = isWebEnv
-    ? createVolWebComposer(renderer, aerial, width, height, composerBufType, { inlineToneOn, meterGainTex, meterGainOn, uToneChroma, uToneSunAlt })
-    : null;
+  const { composer, mainEffectPass, tonePass, volSurfacePass, volWebComposer } = volBakeBackend.createPipeline({
+    renderer,
+    scene,
+    camera,
+    width,
+    height,
+    composerBufType,
+    aerial,
+    clouds,
+    customCloudTexture: customCloudPass.texture,
+    hazeScaleHeightKm: HAZE_SCALE_HEIGHT_KM,
+    lightingFlags: lightingFlags(),
+    inlineToneMapping,
+    toneMapping,
+    inlineToneOn,
+    meterGainTex,
+    meterGainOn,
+    uToneChroma,
+    uToneSunAlt,
+    volDiag,
+    ckpt,
+  });
   ckpt('합성기 뒤');
 
-  // 볼륨 합성기 패스 분할 컴파일: 웹에서는 compileAsync(KHR_parallel_shader_compile)로 백그라운드 병렬 컴파일하고,
-  // 네이티브에서는 프레임당 1개씩 동기 분할 링크해 GL 스레드 스터터를 방지합니다.
+  // 볼륨 합성기 패스 분할 컴파일 (플랫폼별 전략은 volBakeBackend 참조).
   vst.staggeredVolCompile = false;
   vst.lastVolOutTex = null;
-  type VolPassTarget = { label: string; scene: Scene; camera: Camera; material: Material };
   const collectVolPassTargets = (): VolPassTarget[] => {
     const out: VolPassTarget[] = [];
     const addPass = (label: string, p: unknown, explicitMat?: unknown) => {
@@ -566,59 +417,8 @@ export async function runVolStage1(c: VolC1) {
     }
     return out;
   };
-  const precompileVolStep = (maxPerFrame = 1): { compiled: number; remaining: number; done: boolean } => {
-    const targets = collectVolPassTargets();
-    if (isWebEnv) {
-      // Windows ANGLE/FXC에서 대형 볼륨 셰이더 2개가 동시에 링크되지 않도록 1개씩 순차 비동기 컴파일합니다.
-      const cap = 1;
-      let activeCompiling = 0;
-      for (let i = 0; i < targets.length; i++) {
-        if (isMaterialCompiling(renderer, targets[i].material)) activeCompiling++;
-      }
-      const slots = Math.max(0, cap - activeCompiling);
-      let started = 0;
-      let syncCompiled = 0;
-      for (let i = 0; i < targets.length && started < slots; i++) {
-        const t = targets[i];
-        if (isMaterialCompiled(renderer, t.material) || isMaterialCompiling(renderer, t.material)) continue;
-        try {
-          const res = compileSingleMaterialAsync(renderer, t.scene, t.camera, t.scene, t.material, undefined, t.label);
-          if (res.started) {
-            started++;
-            if (res.syncCompiled) syncCompiled++;
-            perfMark(`볼륨비동기링크:${t.label}`, { 킥ms: Number(res.ms.toFixed(1)) });
-          }
-        } catch { /* ignore mock renderer */ }
-      }
-      let remaining = 0;
-      for (let i = 0; i < targets.length; i++) {
-        const m = targets[i].material;
-        if (!isMaterialCompiled(renderer, m) || isMaterialCompiling(renderer, m)) remaining++;
-      }
-      if (remaining === 0 && (started > 0 || syncCompiled > 0)) {
-        glLinkMark('볼륨패스분할완료');
-      }
-      return { compiled: started, remaining, done: remaining === 0 };
-    }
-    const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
-    const cap = Math.max(1, maxPerFrame);
-    let compiled = 0;
-    for (let i = 0; i < pending.length && compiled < cap; i++) {
-      const t = pending[i];
-      try {
-        const res = compileSingleMaterial(renderer, t.scene, t.camera, t.scene, t.material);
-        if (res.compiled) {
-          compiled++;
-          perfMark(`볼륨분할링크:${t.label}`, { 동기ms: Number(res.ms.toFixed(1)), 남음: pending.length - compiled });
-        }
-      } catch { /* ignore mock renderer */ }
-    }
-    const remaining = Math.max(0, pending.length - compiled);
-    if (compiled > 0 && remaining === 0) {
-      glLinkMark('볼륨패스분할완료');
-    }
-    return { compiled, remaining, done: remaining === 0 };
-  };
+  const precompileVolStep = (maxPerFrame = 1) =>
+    volBakeBackend.precompileStep(renderer, collectVolPassTargets(), maxPerFrame);
   if (!options.precomputed && !isStartupPrewarmBoost()) await new Promise<void>(r => setTimeout(r, 0));
 
   return { uToneChroma, uToneSunAlt, bakeUniformRe, bakeSignature, bakeFlip, invalidateBake, releaseBakeRTs, stepSunBake, ensureLegacyAuxNoise, shrinkLegacyBuffers, syncEngineResources, probeSamplers, maxTextureUnits, applyTsun, baseWeatherRepeat, yieldGpuFrame, prebakeProcedural3DSliced, restoreNoise, saveNoise, saveLutTextures, atmosTextures, toneMapping, meterGainTex, meterGainOn, inlineToneOn, composer, mainEffectPass, tonePass, volSurfacePass, volWebComposer, volDiag, collectVolPassTargets, precompileVolStep };

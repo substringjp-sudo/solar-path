@@ -171,7 +171,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       vec2 fHit = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM + hMidM);
       float d = camH < hMidM ? fHit.y : (fHit.x > 0.0 ? fHit.x : fHit.y);
       if (d <= 0.0) continue;
-      float cutFade = smoothstep(uMaxRayM * 0.74, uMaxRayM * 0.96, d) * (1.0 - smoothstep(290000.0, 385000.0, d));
+      float cutFade = smoothstep(uMaxRayM * 0.74, uMaxRayM * 0.96, d) * (1.0 - smoothstep(345000.0, 420000.0, d));
       if (cutFade <= 0.005) continue;
 
       vec3 hitPos = uCamPosEcef + rayDir * d;
@@ -225,7 +225,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
           mediump float gMSRaw = dot(textureLod(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5), 0.0), wMask);
           mediump float gMS = breakCloudHole(pKm, kDr, length(kDr), gMSRaw, fWisp);
           dens = clamp((dens - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
-          mediump float fEdgePow = mix(1.85, 1.12, clamp(fWisp, 0.0, 1.0));
+          mediump float fEdgePow = mix(1.35, 1.05, clamp(fWisp, 0.0, 1.0));
           dens = pow(max(dens, 1e-4), mix(1.0, fEdgePow, clamp(gMS * 1.25, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.96, mCov)))) * step(1e-4, dens);
         }
         if (dens <= 0.003) continue;

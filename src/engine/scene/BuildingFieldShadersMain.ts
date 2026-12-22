@@ -6,7 +6,13 @@ import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
-import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders'; const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined', BLD_SH_STEPS = IS_WEB ? 12 : 8, BLD_SH_MAX_DIST = IS_WEB ? '1400.0' : '750.0', BLD_SH_FADE_START = IS_WEB ? '1050.0' : '550.0';
+import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
+import { getDefaultEngineProfile } from '../volumetric/engineProfile';
+
+const BLD_BUDGET = getDefaultEngineProfile().budget;
+const BLD_SH_STEPS = BLD_BUDGET.bldShadowSteps;
+const BLD_SH_MAX_DIST = BLD_BUDGET.bldShadowMaxDistM.toFixed(1);
+const BLD_SH_FADE_START = BLD_BUDGET.bldShadowFadeStartM.toFixed(1);
 
 export const BUILDING_FRAG = /* glsl */ `
 precision highp float;

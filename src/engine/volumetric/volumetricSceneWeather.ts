@@ -23,10 +23,10 @@ import { nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/
 import { perfMark } from '../../utils/perf/appPerf';
 import type { VolC2 } from './volumetricSceneBake';
 import { createUnifiedFrameState } from './unifiedFrame';
-import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, horizontalIlluminance, MANUAL_EXPOSURE_BASE, NOON_SCENE_LUM, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore'; const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
+import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, horizontalIlluminance, MANUAL_EXPOSURE_BASE, NOON_SCENE_LUM, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
-  const { clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, volSurfacePass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
+  const { profile, clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, volSurfacePass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
   const uFrame = createUnifiedFrameState(customCloudPass.texture, sun, atmosphereParams.solarIrradiance);
 
 
@@ -428,11 +428,18 @@ export function runVolStage2(c: VolC2) {
       tex.minFilter = LinearFilter; tex.magFilter = LinearFilter; tex.wrapS = ClampToEdgeWrapping; tex.wrapT = ClampToEdgeWrapping; tex.needsUpdate = true;
       vst.cityField = { key, f, tex };
     }
-    const azTex = au.get('cityAzTex')?.value as DataTexture | undefined;
-    if (azTex?.image?.data) {
-      const azHalf = azTex.image.data as Uint16Array;
-      for (let i = 0; i < 36; i++) azHalf[i] = DataUtils.toHalfFloat(vst.cityField.f.azGain[i]);
-      azTex.needsUpdate = true;
+    if (profile.capabilities.useCityAzTexture) {
+      const azTex = au.get('cityAzTex')?.value as DataTexture | undefined;
+      if (azTex?.image?.data) {
+        const azHalf = azTex.image.data as Uint16Array;
+        for (let i = 0; i < 36; i++) azHalf[i] = DataUtils.toHalfFloat(vst.cityField.f.azGain[i]);
+        azTex.needsUpdate = true;
+      }
+    } else {
+      const az = au.get('cityAz')?.value as number[] | undefined;
+      if (az) {
+        for (let i = 0; i < 36; i++) az[i] = vst.cityField.f.azGain[i];
+      }
     }
     au.get('cityAzOn')!.value = 1;
     const e = vst.curNue.elements;
@@ -766,7 +773,7 @@ export function runVolStage2(c: VolC2) {
       uFrame.macroOn = !!uFrame.macroTex;
       return;
     }
-    if (!forceReset && vst.isInteracting && !IS_WEB) {
+    if (!forceReset && vst.isInteracting && profile.budget.skipSimWhileInteracting) {
       uFrame.macroTex = gpuWeatherSim.texture ?? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n);
       uFrame.macroOn = !!uFrame.macroTex;
       return;
@@ -820,7 +827,7 @@ export function runVolStage2(c: VolC2) {
       if (au?.get('farGrowthOn')) au.get('farGrowthOn')!.value = 0;
       return;
     }
-    if (!forceReset && vst.isInteracting && !IS_WEB) return;
+    if (!forceReset && vst.isInteracting && profile.budget.skipSimWhileInteracting) return;
     const th = vst.lastInput.thermo;
     const tm = thermoMoistureOf(th);
     const tSurfC = (typeof th?.t2mC === 'number' && Number.isFinite(th.t2mC)) ? th.t2mC : 15.0;
@@ -913,7 +920,7 @@ export function runVolStage2(c: VolC2) {
   /** 각도 컷오프(12°) 없이 GPU FBO(64×64)에서 실시간 PDE 구름 + 광역 DEM 산맥 차폐를 연속 추적합니다 (readPixels 0회). */
   const stepGpuFarSun = () => {
     if (opt.cloudEngine !== 'custom' || !opt.farSun || !gpuFarSun.active || !vst.lastInput) return;
-    if (vst.isInteracting && !IS_WEB && gpuFarSun.texture) return;
+    if (vst.isInteracting && profile.budget.skipSimWhileInteracting && gpuFarSun.texture) return;
     const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
     if (!macroTex && !gpuFarSun.hasDem) return;
 
@@ -1287,11 +1294,12 @@ export function runVolStage2(c: VolC2) {
     ci.fastScrub = vst.isScrubbing;
 
     // 시간 스크러빙 및 카메라 회전 중에는 레이마치·햇빛 스텝을 줄여 기준 프레임 GPU 비용을 낮추고, 정지 즉시 원복합니다.
-    const baseMaxSteps = IS_WEB ? Math.max(72, Math.min(128, Math.round(clouds.clouds.maxIterationCount * 0.90))) : Math.max(48, Math.min(84, Math.round(clouds.clouds.maxIterationCount * 0.62)));
+    const b = profile.budget;
+    const baseMaxSteps = Math.max(b.maxStepsFloor, Math.min(b.maxStepsCeil, Math.round(clouds.clouds.maxIterationCount * b.maxStepsRatio)));
     ci.maxRayM = clouds.clouds.maxRayDistance;
     ci.minStepM = Math.max(40, clouds.clouds.minStepSize);
-    ci.maxSteps = vst.isScrubbing ? Math.max(IS_WEB ? 56 : 32, Math.round(baseMaxSteps * (IS_WEB ? 0.85 : 0.65))) : (vst.isInteracting && !IS_WEB) ? Math.max(36, Math.round(baseMaxSteps * 0.72)) : baseMaxSteps;
-    ci.sunSteps = IS_WEB ? (vst.gpuGuardLevel >= 2 ? 3 : 4) : ((vst.isScrubbing || vst.isInteracting) ? 2 : (vst.gpuGuardLevel >= 2 ? 2 : 3));
+    ci.maxSteps = vst.isScrubbing ? Math.max(b.scrubStepsFloor, Math.round(baseMaxSteps * b.scrubStepsRatio)) : (vst.isInteracting && b.useInteractStepDrop) ? Math.max(b.interactStepsFloor, Math.round(baseMaxSteps * b.interactStepsRatio)) : baseMaxSteps;
+    ci.sunSteps = (b.sunStepsInteract != null && (vst.isScrubbing || vst.isInteracting)) ? b.sunStepsInteract : (vst.gpuGuardLevel >= 2 ? b.sunStepsGuard : b.sunStepsBase);
     ci.temporalUpscale = clouds.temporalUpscale;
     ci.temporalAlpha = vst.accumActive ? Math.max(0.06, Math.min(0.4, opt.cloudAccum)) : 0.25;
     ci.camMotion = vst.customCamMotion;

@@ -54,6 +54,7 @@ import {
   PRECOMPUTE_VERT,
 } from './brunetonShaders';
 import { initWebglCapabilities } from '../../utils/perf/webglCapabilities';
+import { getDefaultEngineProfile } from '../volumetric/engineProfile';
 
 export interface NativeAtmosphereLutTextures {
   transmittanceTexture: Texture;
@@ -231,10 +232,10 @@ export class NativeAtmosphereLutGenerator {
     prevTarget: WebGLRenderTarget | null = null,
     prevAutoClear = true,
   ): Promise<void> {
-    const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+    const useFenceSync = getDefaultEngineProfile().capabilities.useFenceSync;
     const gl = this.renderer.getContext?.() as WebGL2RenderingContext | undefined;
     const layerUniform = mat.uniforms.layer as Uniform<number>;
-    let step = isWeb ? Math.max(1, slicesPerFrame) : SCAT_D;
+    let step = useFenceSync ? Math.max(1, slicesPerFrame) : SCAT_D;
     let sinceFence = 0;
     let chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
     for (let z = 0; z < SCAT_D; z++) {
@@ -251,7 +252,7 @@ export class NativeAtmosphereLutGenerator {
       sinceFence++;
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const isLast = z + 1 >= SCAT_D;
-      if (isWeb && (isLast || sinceFence >= step || now - chunkStart >= 20)) {
+      if (useFenceSync && (isLast || sinceFence >= step || now - chunkStart >= 20)) {
         // Windows D3D11/ANGLE TDR 방지: gl.flush()만으로는 GPU 큐 적체를 막을 수 없으므로
         // WebGL2 fenceSync가 SIGNALED될 때까지 비동기 대기해 한 번에 소량 슬라이스만 GPU에 올라가게 제한합니다.
         this.renderer.setRenderTarget(prevTarget);
@@ -391,11 +392,11 @@ export class NativeAtmosphereLutGenerator {
       r.setClearColor(0x000000, 0);
 
       // 웹(Windows ANGLE/FXC): LUT 사전계산용 셰이더 10종을 백그라운드 워커 스레드에서 동시 컴파일
-      const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+      const useAsyncCompile = getDefaultEngineProfile().capabilities.useAsyncCompile;
       const compileAsyncFn = (r as unknown as {
         compileAsync?: (obj: Mesh | Scene, cam: OrthographicCamera, tgt?: Scene) => Promise<unknown>;
       }).compileAsync;
-      if (isWeb && typeof compileAsyncFn === 'function') {
+      if (useAsyncCompile && typeof compileAsyncFn === 'function') {
         const lutMats = [
           transmittanceMat,
           directIrrMat,

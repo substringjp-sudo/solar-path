@@ -267,12 +267,15 @@ function layerSeedStage(c: C5) {
   // 테두리 덱(50~385 km)이 그 층을 아예 그리지 못했음 → 고리 400 km 안 상위 분위수(p90)가 15 % 이상이거나 하루 중 그 띠에 구름이 있으면 작은 운량 레인을 유지합니다.
   // 타일 운량은 volumetricScene 의 macroTileCover 가 고리 값으로 올리고, 가까운 하늘은 거시 문턱이 관측점 운량(≈0)으로 깎습니다.
   const farRing = interpolatedList.filter(q => Number.isFinite(q.distance) && (q.distance ?? 0) > 0 && (q.distance ?? 0) <= 400);
-  // 하루 중 잠깐이라도 구름이 있었다는 이유(tileCoverEnvelope = 0.96)만으로 관측점 0%인 맑은 시각에도 farOnlyLayer(sc τ27 등)가 상시 켜지지 않도록,
-  // 반드시 '현재 시각'의 주변 고리(farRing) 상위 분위수(p90)가 FAR_ONLY_MIN(15%) 이상일 때만 먼 구름 전용 레인을 활성화합니다.
+  // 하루 중 잠깐이라도 구름이 있었다는 이유(tileCoverEnvelope = 0.96)만으로 관측점 0%인 맑은 시각에도 farOnlyLayer가 상시 켜지지 않도록 하되,
+  // 해질녘 서쪽 지평선처럼 특정 방위에만 원거리 구름대가 몰린 경우(예: 180~360km 56~65%)가 전체 p90 문턱에서 탈락하지 않도록
+  // 주변 고리 p90 ≥ 15% 또는 단일 방위 최대치 ≥ 25% 이면 먼 구름 전용 레인을 활성화합니다.
   const farCap = (band: 'low' | 'mid' | 'high') => {
     if (farRing.length < 12) return 0;
     const v = farRing.map(q => Math.min(100, Math.max(0, q[band] ?? 0)) / 100).sort((x, y) => x - y);
-    return v[Math.min(v.length - 1, Math.floor(v.length * 0.9))];
+    const p90 = v[Math.min(v.length - 1, Math.floor(v.length * 0.9))];
+    const peak = v[v.length - 1];
+    return peak >= 0.25 ? Math.max(p90, peak) : p90;
   };
   const FAR_ONLY_MIN = 0.15, FAR_ONLY_COVER = 0.001;
   const farOnlyLayer = (band: 'low' | 'mid' | 'high', force = false): VolumetricLayerInput | null => {
@@ -779,7 +782,7 @@ function summaryStage(c: C14) {
   const beamPct = Math.round((macro.beamTransmittance.low * 0.5 + macro.beamTransmittance.mid * 0.5) * 100);
   const summary = `${fillOn ? `채우기 r${fillRough.toFixed(1)}${deckTau ? ` τ${Math.round(deckTau.tau)}(${deckTau.source === 'sat' ? '위성' : '예보'} 일사 ${Math.round(deckTau.T * 100)}%)` : ''} · ` : ''}저 ${name(shownLowGenus, obs.low)} · 중 ${name(shownMidGenus, obs.mid)} · 상 ${name(shownHighGenus, obs.high)} · 해 ${sunAltDeg.toFixed(1)}° · 빔 ${beamPct}%${tauDni != null ? ` · τ ${tauDni.toFixed(1)}${dniPick.source === 'sat' ? '(위성)' : ''}` : ''}${mist ? ` · 습한 막 τ${mist.tau.toFixed(2)} ~${Math.round(mist.topAglM)}m` : ''}${metarOv && metarOv.note ? ` · ${metarOv.note}` : ''}${visFix ? ` · 시정 ${(visFix.visM / 1000).toFixed(1)} km(공항 ${visFix.used}곳${visFix.weight < 0.99 ? ` ${Math.round(visFix.weight * 100)}%` : ''})` : ''}${(() => { const o = a.pathData?.[0]?.origin; return o && o !== 'forecast' ? ` · 출처 ${o}` : ''; })()}`;
   // 습한 막이 있으면 그 막이 곧 습한 에어로졸층(직달일사 감소 전체로 두께를 정함) — 연무를 따로 더하면 두 번 셈. 막 가중치(mist.weight)만큼 연속 감쇠해 전환 점프를 막습니다.
-  const rawHaze = hazeFromObs(obs);
+  const rawHaze = hazeFromObs(obs, a.altitudeM ?? 0);
   const mistFade = mist ? Math.max(0, 1 - (mist.weight ?? 1)) : 1;
   const haze = rawHaze && mistFade * rawHaze.aod >= 0.01 ? { ...rawHaze, aod: rawHaze.aod * mistFade } : undefined;
   // §156 거시 운량 격자 입력 — 30분 간격 에르미트 곡선 매듭([K0, K1])을 전후로 잡아 GPU에서 연속 블렌딩합니다.
@@ -832,7 +835,7 @@ function macroRingStage(c: C15) {
       if (spatialThermo) {
         const rad = ((q.azimuthOffset ?? 0) * Math.PI) / 180;
         const st = sampleSpatialThermoAt(spatialThermo, d * Math.sin(rad), d * Math.cos(rad));
-        keep = midHumidityKeepAt(st.rhMidPct, st.tMidC, gainMid);
+        keep = midHumidityKeepAt(st.rhMidPct, st.tMidC, gainMid, d);
       } else if (midKeep < 0.999) {
         keep = 1 - Math.exp(-0.5 * (d / 60) ** 2) * (1 - midKeep);
       }
@@ -882,7 +885,8 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
       if (pts.length < 12) continue;
       const vals = pts.map(q => clamp(q.cover ?? 0, 0, 1)).sort((x, y) => x - y);
       const p90 = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.9))];
-      if (p90 >= c16.FAR_ONLY_MIN) {
+      const peak = vals[vals.length - 1];
+      if (p90 >= c16.FAR_ONLY_MIN || peak >= 0.25) {
         const promoted = c16.farOnlyLayer(band, true);
         if (promoted && promoted.genus) {
           promoted.driftKm = c16.driftKm(band);

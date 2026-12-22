@@ -244,22 +244,39 @@ export function aodFromKoschmieder(visM: number): number {
   return Math.max(0, 3.912 / (visM / 1000) - RAYLEIGH_EXT_550_PER_KM) * HAZE_SCALE_HEIGHT_KM;
 }
 /** 지표 NO₂(청·보라 단파 흡수 → 도심 지평선 갈색 스모그 · ω₀ 저하)와 광화학 O₃ 스모그 광학 보정. */
-function applyTraceGasOptics(aod: number, alpha: number, g: number, omega: number, no2?: number, ozone?: number): AerosolOptics {
-  const no2Ex = no2 != null && Number.isFinite(no2) && no2 > 12 ? no2 - 12 : 0;
-  const o3Ex = ozone != null && Number.isFinite(ozone) && ozone > 80 ? ozone - 80 : 0;
+function applyTraceGasOptics(aod: number, alpha: number, g: number, omega: number, no2?: number, ozone?: number, surfaceScale = 1): AerosolOptics {
+  const sNo2 = Math.max(0, Math.min(1.35, surfaceScale));
+  const sO3 = Math.sqrt(sNo2);
+  const no2Ex = no2 != null && Number.isFinite(no2) && no2 > 12 ? (no2 - 12) * sNo2 : 0;
+  const o3Ex = ozone != null && Number.isFinite(ozone) && ozone > 80 ? (ozone - 80) * sO3 : 0;
   if (no2Ex <= 0 && o3Ex <= 0) return { aod, alpha, g, omega };
   const extraAod = Math.min(0.08, no2Ex * 0.0005) + Math.min(0.05, o3Ex * 0.00025);
   const nextAlpha = Math.max(0.05, Math.min(1.85, alpha + Math.min(0.30, no2Ex * 0.0032) + Math.min(0.10, o3Ex * 0.0008)));
   const nextOmega = Math.max(0.80, Math.min(0.995, omega - Math.min(0.06, no2Ex * 0.00065)));
   return { aod: aod + extraAod, alpha: nextAlpha, g, omega: nextOmega };
 }
-export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[] }): AerosolOptics | null {
+export function aerosolOpticsFromObs(
+  o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; pblM?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[] },
+  observerAglM = 0,
+): AerosolOptics | null {
   const ok = (v: number | undefined): v is number => v != null && Number.isFinite(v) && v >= 0;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   const hg = hygroscopicGrowth(hazeLayerRh(o));
+  // 지표 PM2.5/PM10·NO₂ 의 기둥 환산 계수(0.012 등)는 표준 혼합층 높이(1.5 km)를 전제합니다.
+  // 겨울 해질녘 얕은 복사역전(예: pblM = 45 m)에 갇힌 도심 오염이 전체 대기 기둥(CAMS aod550)을 5배 과대 덮어쓰지 않도록
+  // 경계층 깊이 비(pblFrac)와 고층 전망대 고도 감쇠(aglAtten)를 반영합니다.
+  const pblM = ok(o.pblM) && o.pblM > 0 ? o.pblM : null;
+  const pblFrac = pblM != null ? clamp(pblM / (HAZE_SCALE_HEIGHT_KM * 1000), 0.12, 1.35) : 1;
+  const effPblM = pblM != null ? Math.max(pblM, 120) : HAZE_SCALE_HEIGHT_KM * 1000;
+  const aglAtten = observerAglM > 0 && Number.isFinite(observerAglM) ? Math.exp(-observerAglM / effPblM) : 1;
+  const surfaceScale = pblFrac * aglAtten;
   let aod: number | null = null;
-  const pmAod = ok(o.pm25) || ok(o.pm10)
-    ? ((o.pm25 ?? 0) * 0.012 + Math.max(0, (o.pm10 ?? 0) - (o.pm25 ?? 0)) * 0.004) * hg
+  let pmAod = ok(o.pm25) || ok(o.pm10)
+    ? ((o.pm25 ?? 0) * 0.012 + Math.max(0, (o.pm10 ?? 0) - (o.pm25 ?? 0)) * 0.004) * hg * surfaceScale
     : null;
+  if (pmAod != null && pblM == null && ok(o.aod550) && ok(o.visibility) && o.visibility >= 15000 && hg <= 1.05) {
+    pmAod = Math.min(pmAod, Math.max(o.aod550, aodFromKoschmieder(o.visibility) * 1.35));
+  }
   if (ok(o.aod550)) aod = pmAod != null ? Math.max(o.aod550, pmAod) : o.aod550;
   else if (pmAod != null) aod = pmAod;
   else if (ok(o.visibility) && o.visibility > 0 && o.visibility < 60000) aod = aodFromKoschmieder(o.visibility);
@@ -283,7 +300,6 @@ export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?:
     }
   }
   if (aod == null) return null;
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   const fine = ok(o.pm25) && ok(o.pm10) && o.pm10 > 0 ? Math.min(1, o.pm25 / o.pm10) : 0.6;
   const dustShare = ok(o.dust) && ok(o.pm10) && o.pm10 > 0 ? Math.min(1, o.dust / o.pm10) : 0;
   const f = fine * (1 - dustShare);
@@ -298,5 +314,5 @@ export function aerosolOpticsFromObs(o: { aod550?: number; pm25?: number; pm10?:
   const g = clamp(dryG * dryFrac + 0.84 * (1 - dryFrac), 0.55, 0.88);
   const dryOmega = clamp(0.93 + 0.05 * (1 - f) - 0.05 * dustShare, 0.84, 0.985);
   const omega = clamp(dryOmega * dryFrac + 0.995 * (1 - dryFrac), 0.84, 0.995);
-  return applyTraceGasOptics(aod, alpha, g, omega, o.no2, o.ozone);
+  return applyTraceGasOptics(aod, alpha, g, omega, o.no2, o.ozone, surfaceScale);
 }

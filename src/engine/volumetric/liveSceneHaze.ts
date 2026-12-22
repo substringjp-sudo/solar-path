@@ -184,12 +184,15 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
  */
 export const GENUS_LIFE_SCALE: Partial<Record<GenusKey, number>> = { cu: 1, cg: 1, cb: 1, cbanvil: 1, sc: 2.5, ac: 2.5, ci: 2.5, cs: 4, as: 5, st: 6, ns: 6 };
 
-export function hazeFromObs(o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; weatherCode?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number }): HazeInput | undefined {
+export function hazeFromObs(
+  o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; pblM?: number; weatherCode?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number },
+  observerAglM = 0,
+): HazeInput | undefined {
   const isRimeFog = o.weatherCode === 48;
   const isFog = o.weatherCode === 45 || isRimeFog;
   const fogExtra = isRimeFog ? 0.55 : (isFog ? 0.42 : 0);
   const fogW = isRimeFog ? 0.85 : (isFog ? 0.75 : 0);
-  const op = aerosolOpticsFromObs(o) ?? (((o.precipitation ?? 0) >= 0.05 || isFog) ? { aod: HAZE_BACKGROUND_AOD, alpha: 1.3, g: 0.64, omega: 0.95 } : undefined);
+  const op = aerosolOpticsFromObs(o, observerAglM) ?? (((o.precipitation ?? 0) >= 0.05 || isFog) ? { aod: HAZE_BACKGROUND_AOD, alpha: 1.3, g: 0.64, omega: 0.95 } : undefined);
   if (!op) return undefined;
   const rh = clamp(hazeLayerRh(o) ?? o.humidity ?? 50, 0, 98);
   const precip = Math.max(0, o.precipitation ?? 0);
@@ -412,7 +415,7 @@ export function effectiveHighCoverOf(q: CloudData, fallbackWindHighKmh = 0): num
  * 임의 지점의 중층 상대습도(%)·기온(°C)으로 Sundqvist 운량 유지율(0~1)을 계산합니다.
  * 공간 열역학장(`SpatialThermoField`)의 각 격자/고리 지점마다 독립적으로 중층 습도 게이트를 적용하기 위해 분리했습니다.
  */
-export function midHumidityKeepAt(rhMidPct: number, tMidC: number, gainMid: number): number {
+export function midHumidityKeepAt(rhMidPct: number, tMidC: number, gainMid: number, distKm = 0): number {
   if (!Number.isFinite(rhMidPct)) return 1;
   const esW = (t: number) => Math.exp((17.62 * t) / (243.12 + t));
   const esI = (t: number) => Math.exp((22.46 * t) / (272.62 + t));
@@ -420,7 +423,11 @@ export function midHumidityKeepAt(rhMidPct: number, tMidC: number, gainMid: numb
   const rhEff = (rhMidPct / 100) * (t < 0 ? esW(t) / esI(t) : 1);
   const support = 1 - Math.sqrt(clamp((1 - Math.min(1, rhEff)) / (1 - 0.8), 0, 1));
   const k = clamp(gainMid, 0, 1);
-  return k + (1 - k) * support;
+  const localKeep = k + (1 - k) * support;
+  // 원거리(80~260 km)로 갈수록 9점 700/500 hPa 성긴 열역학장만으로 NWP 중층 구름대를 단정해 삭제하지 않도록 유지율을 1로 완화합니다.
+  if (distKm <= 80) return localKeep;
+  const farRelax = smooth01(distKm, 80, 260);
+  return localKeep + (1 - localKeep) * farRelax;
 }
 
 export function midHumidityGate(obs: CloudData, thermo: ThermoInput, gainMid: number): CloudData {
