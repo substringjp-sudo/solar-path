@@ -267,7 +267,7 @@ export async function runVolStage1(c: VolC1) {
       const shape = new NativeCloudShape();
       const glCaps = initWebglCapabilities(renderer.getContext?.() as WebGL2RenderingContext);
       if (isWebEnv) console.log('[ForeScape WebGL Diag:vol-stage] noise-start');
-      await prebakeProcedural3DSliced(shape, isWebEnv ? (glCaps.isSoftwareRenderer ? 1 : 8) : 16);
+      await prebakeProcedural3DSliced(shape, isWebEnv ? (glCaps.isSoftwareRenderer ? 1 : 4) : 16);
       await yieldGpuFrame();
       cachedNoise = { shape };
       cloudNoiseCache.set(renderer, cachedNoise);
@@ -529,10 +529,15 @@ export async function runVolStage1(c: VolC1) {
   const precompileVolStep = (maxPerFrame = 1): { compiled: number; remaining: number; done: boolean } => {
     const targets = collectVolPassTargets();
     if (isWebEnv) {
-      const cap = Math.max(4, maxPerFrame);
+      const cap = Math.max(1, Math.min(2, maxPerFrame));
+      let activeCompiling = 0;
+      for (let i = 0; i < targets.length; i++) {
+        if (isMaterialCompiling(renderer, targets[i].material)) activeCompiling++;
+      }
+      const slots = Math.max(0, cap - activeCompiling);
       let started = 0;
       let syncCompiled = 0;
-      for (let i = 0; i < targets.length && started < cap; i++) {
+      for (let i = 0; i < targets.length && started < slots; i++) {
         const t = targets[i];
         if (isMaterialCompiled(renderer, t.material) || isMaterialCompiling(renderer, t.material)) continue;
         try {

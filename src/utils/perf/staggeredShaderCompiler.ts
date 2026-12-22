@@ -214,7 +214,7 @@ export function createStaggeredShaderCompiler(scopeLabel: string): StaggeredShad
     const canAsync =
       isWeb &&
       typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync === 'function';
-    const cap = canAsync ? Math.max(4, maxPerFrame) : Math.max(1, maxPerFrame);
+    const cap = canAsync ? Math.max(1, Math.min(2, maxPerFrame)) : Math.max(1, maxPerFrame);
     let compiled = 0;
     let stepMs = 0;
     const compiledLabels: string[] = [];
@@ -233,8 +233,9 @@ export function createStaggeredShaderCompiler(scopeLabel: string): StaggeredShad
     }
 
     if (canAsync) {
+      const slots = Math.max(0, cap - inFlight.length);
       let dispatched = 0;
-      while (queue.length > 0 && dispatched < cap) {
+      while (queue.length > 0 && dispatched < slots) {
         const task = queue.shift()!;
         queuedIds.delete(task.id);
         const mat = task.material ?? ((task.object as unknown as { material?: THREE.Material }).material ?? undefined);

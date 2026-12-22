@@ -220,7 +220,7 @@ export class NativeAtmosphereLutGenerator {
       this.renderer.setRenderTarget(target, z);
       this.renderer.render(this.scene, this.camera);
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (isWeb && z + 1 < SCAT_D && ((z + 1) % step === 0 || now - lastYield >= 45)) {
+      if (isWeb && z + 1 < SCAT_D && ((z + 1) % step === 0 || now - lastYield >= 20)) {
         this.renderer.setRenderTarget(prevTarget);
         this.renderer.autoClear = prevAutoClear;
         gl?.flush?.();
@@ -357,7 +357,6 @@ export class NativeAtmosphereLutGenerator {
         compileAsync?: (obj: Mesh | Scene, cam: OrthographicCamera, tgt?: Scene) => Promise<unknown>;
       }).compileAsync;
       if (isWeb && typeof compileAsyncFn === 'function') {
-        const preScene = new Scene();
         const lutMats = [
           transmittanceMat,
           directIrrMat,
@@ -370,16 +369,22 @@ export class NativeAtmosphereLutGenerator {
           accum3DMat,
           accum2DMat,
         ];
-        for (let i = 0; i < lutMats.length; i++) {
-          const m = new Mesh(this.quadGeo, lutMats[i]);
-          m.frustumCulled = false;
-          preScene.add(m);
-        }
-        try {
-          r.setRenderTarget(this.transmittanceRenderTarget);
-          await compileAsyncFn.call(r, preScene, this.camera);
-        } catch {
-          // compileAsync 실패 시 아래 일반 렌더 경로에서 컴파일
+        // Windows ANGLE/FXC 동시 컴파일 폭주(TDR) 방지를 위해 2개씩 분할 컴파일 후 프레임 양보
+        for (let i = 0; i < lutMats.length; i += 2) {
+          if (this.disposed || r.getContext?.()?.isContextLost?.()) return;
+          const preScene = new Scene();
+          for (let j = i; j < Math.min(i + 2, lutMats.length); j++) {
+            const m = new Mesh(this.quadGeo, lutMats[j]);
+            m.frustumCulled = false;
+            preScene.add(m);
+          }
+          try {
+            r.setRenderTarget(null);
+            await compileAsyncFn.call(r, preScene, this.camera);
+          } catch {
+            // compileAsync 실패 시 아래 일반 렌더 경로에서 컴파일
+          }
+          await this.yieldGpuFrame();
         }
         if (this.disposed) return;
       }
@@ -403,9 +408,9 @@ export class NativeAtmosphereLutGenerator {
 
         // 3) Single scattering (delta_rayleigh & delta_mie)
         singleScatMat.uniforms.outputMode.value = 0;
-        await this.render3D(singleScatMat, deltaRayleighRT, 32, prevTarget, prevAutoClear);
+        await this.render3D(singleScatMat, deltaRayleighRT, 8, prevTarget, prevAutoClear);
         singleScatMat.uniforms.outputMode.value = 1;
-        await this.render3D(singleScatMat, deltaMieRT, 32, prevTarget, prevAutoClear);
+        await this.render3D(singleScatMat, deltaMieRT, 8, prevTarget, prevAutoClear);
 
         // Accumulate single scattering -> scatteringRT & singleMieScatteringRT
         accum3DMat.uniforms.luminance_from_radiance.value.copy(b.luminanceFromRadiance);
@@ -413,16 +418,16 @@ export class NativeAtmosphereLutGenerator {
         this.setAdditive(accum3DMat, isAdditiveBatch);
 
         accum3DMat.uniforms.srcTex.value = deltaRayleighRT.texture;
-        await this.render3D(accum3DMat, this.scatteringRenderTarget, 32, prevTarget, prevAutoClear);
+        await this.render3D(accum3DMat, this.scatteringRenderTarget, 8, prevTarget, prevAutoClear);
 
         accum3DMat.uniforms.srcTex.value = deltaMieRT.texture;
-        await this.render3D(accum3DMat, this.singleMieScatteringRenderTarget, 32, prevTarget, prevAutoClear);
+        await this.render3D(accum3DMat, this.singleMieScatteringRenderTarget, 8, prevTarget, prevAutoClear);
 
         // 4~6) Multiple scattering orders (2..N)
         for (let order = 2; order <= this.scatteringOrders; order++) {
-          // 4) Scattering density (256방향 적분 — 45ms 시간 예산 + 최대 16슬라이스마다 프레임 양보해 속도와 TDR 안전 균형)
+          // 4) Scattering density (256방향 적분 — 20ms 시간 예산 + 최대 4슬라이스마다 프레임 양보해 Windows D3D11 TDR 방지)
           const sdMat = order === 2 ? scatDensityOrder2Mat : scatDensityMultiMat;
-          await this.render3D(sdMat, deltaScatDensityRT, 16, prevTarget, prevAutoClear);
+          await this.render3D(sdMat, deltaScatDensityRT, 4, prevTarget, prevAutoClear);
 
           // 5) Indirect irradiance (order - 1)
           this.render2D(order === 2 ? indirectIrrOrder1Mat : indirectIrrMultiMat, deltaIrradianceRT);
@@ -437,7 +442,7 @@ export class NativeAtmosphereLutGenerator {
           this.render2D(accum2DMat, this.irradianceRenderTarget);
 
           // 6) Multiple scattering -> deltaRayleighRT (reused as deltaMultipleScatteringRT)
-          await this.render3D(multiScatMat, deltaRayleighRT, 32, prevTarget, prevAutoClear);
+          await this.render3D(multiScatMat, deltaRayleighRT, 8, prevTarget, prevAutoClear);
 
           // Accumulate -> scatteringRT (÷ RayleighPhase) & higherOrderScatteringRT
           this.setAdditive(accum3DMat, true);
@@ -445,10 +450,10 @@ export class NativeAtmosphereLutGenerator {
           accum3DMat.uniforms.luminance_from_radiance.value.copy(b.luminanceFromRadiance);
 
           accum3DMat.uniforms.divideByRayleighPhase.value = 1;
-          await this.render3D(accum3DMat, this.scatteringRenderTarget, 32, prevTarget, prevAutoClear);
+          await this.render3D(accum3DMat, this.scatteringRenderTarget, 8, prevTarget, prevAutoClear);
 
           accum3DMat.uniforms.divideByRayleighPhase.value = 0;
-          await this.render3D(accum3DMat, this.higherOrderScatteringRenderTarget, 32, prevTarget, prevAutoClear);
+          await this.render3D(accum3DMat, this.higherOrderScatteringRenderTarget, 8, prevTarget, prevAutoClear);
         }
 
         // 묶음 사이에 한 프레임 양보해 GPU 큐 플러시 및 TDR 방지

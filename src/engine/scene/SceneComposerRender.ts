@@ -98,7 +98,7 @@ export function runCmpStage3(c: CmpC3) {
       if (pending.length > 1) {
         const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
         if (isWeb && typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync === 'function') {
-          const kickCount = Math.min(4, pending.length);
+          const kickCount = Math.min(2, pending.length);
           for (let i = 0; i < kickCount; i++) {
             compileSingleMaterialAsync(renderer, pending[i], blitCam, blitScene, pending[i].material as THREE.Material, quadRenderTarget(pending[i], postOn));
           }
