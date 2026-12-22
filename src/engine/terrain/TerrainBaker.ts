@@ -11,6 +11,7 @@
  * 모든 베이크 머티리얼은 TerrainField 의 `uniforms` 객체를 공유하며, 각 셰이더는 자기 출력
  * 텍스처 유니폼을 선언하지 않아 WebGL 되먹임(feedback loop) 없이 동작합니다.
  */
+import { Platform } from 'react-native';
 import * as THREE from 'three';
 import { createTerrainAmbientBake } from '../scene/terrainAmbient';
 import {
@@ -39,6 +40,8 @@ export interface TerrainBakerHandle {
   bakeSurfaceWeather: (renderer: THREE.WebGLRenderer) => void;
   /** 의존성 순서대로 전체 FBO 패스를 갱신합니다 (ambient → terrainAttr → sunShadow → surfaceWeather). */
   bakeAll: (renderer: THREE.WebGLRenderer, skipShadeBake?: boolean) => void;
+  /** 웹 분할 베이크에서 아직 남은 지형 FBO 패스가 있는지 반환합니다. */
+  hasPendingBake: () => boolean;
   /** DEM 패치가 교체되었음을 알립니다. */
   markPatchDirty: () => void;
   /** 건물 높이맵이 교체되었음을 알립니다. */
@@ -159,22 +162,24 @@ export function createTerrainBaker(
   let bakedBldShadeKey = '';
   let bakedWeatherKey = '';
 
+  let pendingWebBake = false;
+
   const bakeAmbient = (renderer: THREE.WebGLRenderer) => {
     const ok = ambientBake.bake(renderer, uniforms);
     uniforms.uAmbTex.value = ok ? ambientBake.texture() : null;
     uniforms.uAmbValid.value = ok ? 1 : 0;
   };
 
-  const bakeTerrainAttr = (renderer: THREE.WebGLRenderer) => {
+  const runTerrainAttr = (renderer: THREE.WebGLRenderer): boolean => {
     const u = uniforms;
     if (u.uDemValid?.value <= 0.5) {
       u.uTerrainAttrValid.value = 0;
       bakedAttrKey = '';
-      return;
+      return false;
     }
     const seaKey = `${u.uDemFarSeaValid?.value > 0.5 ? 1 : 0}|${u.uDemSeaValid?.value > 0.5 ? 1 : 0}`;
     const attrKey = `${patchSerial}|${u.uAmbValid?.value > 0.5 ? 1 : 0}|${seaKey}`;
-    if (attrKey === bakedAttrKey) return;
+    if (attrKey === bakedAttrKey) return false;
 
     const prev = renderer.getRenderTarget();
     const prevAuto = renderer.autoClear;
@@ -186,9 +191,18 @@ export function createTerrainBaker(
 
     u.uTerrainAttrValid.value = 1;
     bakedAttrKey = attrKey;
+    return true;
   };
 
-  const bakeSunShadow = (renderer: THREE.WebGLRenderer, skipShadeBake = false) => {
+  const bakeTerrainAttr = (renderer: THREE.WebGLRenderer) => {
+    runTerrainAttr(renderer);
+  };
+
+  const runSunShadow = (
+    renderer: THREE.WebGLRenderer,
+    skipShadeBake = false,
+    maxPasses = Infinity,
+  ): boolean => {
     const u = uniforms;
     const hasDem = u.uDemValid?.value > 0.5 || u.uDemFarValid?.value > 0.5;
     const shadeAzStep = skipShadeBake ? 0.035 : 0.01;
@@ -240,42 +254,51 @@ export function createTerrainBaker(
     }
     const needBldShade = bldShadeKey !== '' && bldShadeKey !== bakedBldShadeKey;
 
-    if (!needRidge && !needShadeMap && !needBldShade) return;
+    if (!needRidge && !needShadeMap && !needBldShade) return false;
 
     const prev = renderer.getRenderTarget();
     const prevAuto = renderer.autoClear;
     renderer.autoClear = false;
-    if (needRidge) {
+    let ran = 0;
+    if (needRidge && ran < maxPasses) {
       markCameraEvent('ridgeBake');
       renderer.setRenderTarget(ridgePass.rt);
       renderer.render(ridgePass.scene, bakeCam);
       u.uSunShadowValid.value = 1;
       bakedRidgeKey = ridgeKey;
+      ran++;
     }
-    if (needShadeMap) {
+    if (needShadeMap && ran < maxPasses) {
       markCameraEvent('shadeBake');
       renderer.setRenderTarget(shadePass.rt);
       renderer.render(shadePass.scene, bakeCam);
       u.uBakedShadeValid.value = 1;
       bakedShadeKey = shadeKey;
+      ran++;
     }
-    if (needBldShade) {
+    if (needBldShade && ran < maxPasses) {
       markCameraEvent('bldShadeBake');
       renderer.setRenderTarget(bldShadePass.rt);
       renderer.render(bldShadePass.scene, bakeCam);
       u.uBldShadeValid.value = 1;
       bakedBldShadeKey = bldShadeKey;
+      ran++;
     }
     renderer.setRenderTarget(prev);
     renderer.autoClear = prevAuto;
+    return ran > 0;
   };
 
-  const bakeSurfaceWeather = (renderer: THREE.WebGLRenderer) => {
+  const bakeSunShadow = (renderer: THREE.WebGLRenderer, skipShadeBake = false) => {
+    runSunShadow(renderer, skipShadeBake);
+  };
+
+  const runSurfaceWeather = (renderer: THREE.WebGLRenderer): boolean => {
     const u = uniforms;
     if (u.uDemValid?.value <= 0.5) {
       u.uSurfaceWeatherValid.value = 0;
       bakedWeatherKey = '';
-      return;
+      return false;
     }
 
     const snowCover = Number(u.uSnowCover?.value ?? 0);
@@ -294,7 +317,7 @@ export function createTerrainBaker(
       : 'dry';
 
     const weatherKey = `${patchSerial}|${ambValid}|${bakedAttrKey}|${qOff}|${Math.round(snowCover / 0.005)}|${Math.round(snowLineM / 5)}|${Math.round(snowBeltM / 5)}|${snowLatSign}|${Math.round(rainWetness / 0.02)}|${shadePart}`;
-    if (weatherKey === bakedWeatherKey) return;
+    if (weatherKey === bakedWeatherKey) return false;
 
     const prev = renderer.getRenderTarget();
     const prevAuto = renderer.autoClear;
@@ -307,9 +330,37 @@ export function createTerrainBaker(
 
     u.uSurfaceWeatherValid.value = 1;
     bakedWeatherKey = weatherKey;
+    return true;
+  };
+
+  const bakeSurfaceWeather = (renderer: THREE.WebGLRenderer) => {
+    runSurfaceWeather(renderer);
   };
 
   const bakeAll = (renderer: THREE.WebGLRenderer, skipShadeBake = false) => {
+    if (Platform.OS === 'web') {
+      // Windows ANGLE/D3D11 TDR 방지: DEM 도착 시 6개 FBO 굽기(+셰이더 컴파일)가 한 프레임에 몰리지 않도록
+      // 프레임당 최대 1개 패스(ambient는 3칸 중 1칸)만 실행하고, 남은 패스는 다음 프레임으로 이어갑니다.
+      bakeAmbient(renderer);
+      if (ambientBake.didWorkLastBake() || ambientBake.isPending()) {
+        pendingWebBake = true;
+        return;
+      }
+      if (runTerrainAttr(renderer)) {
+        pendingWebBake = true;
+        return;
+      }
+      if (runSunShadow(renderer, skipShadeBake, 1)) {
+        pendingWebBake = true;
+        return;
+      }
+      if (runSurfaceWeather(renderer)) {
+        pendingWebBake = true;
+        return;
+      }
+      pendingWebBake = false;
+      return;
+    }
     bakeAmbient(renderer);
     bakeTerrainAttr(renderer);
     bakeSunShadow(renderer, skipShadeBake);
@@ -322,6 +373,7 @@ export function createTerrainBaker(
     bakeSunShadow,
     bakeSurfaceWeather,
     bakeAll,
+    hasPendingBake: () => pendingWebBake || ambientBake.isPending(),
     markPatchDirty: () => {
       patchSerial++;
     },

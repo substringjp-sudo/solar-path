@@ -207,6 +207,8 @@ export interface TerrainFieldHandle {
   bakeSurfaceWeather: (renderer: THREE.WebGLRenderer) => void;
   /** 의존성 순서대로 모든 지형 FBO 패스를 갱신합니다 (ambient → sunShadow → surfaceWeather). */
   bakeAll: (renderer: THREE.WebGLRenderer, skipShadeBake?: boolean) => void;
+  /** 웹 분할 베이크에서 아직 남은 지형 FBO 패스가 있는지 반환합니다. */
+  hasPendingBake?: () => boolean;
   dispose: () => void;
 }
 
@@ -484,6 +486,7 @@ export function createTerrainField(opts: {
     bakeAmbient: baker.bakeAmbient,
     bakeSurfaceWeather: baker.bakeSurfaceWeather,
     bakeAll: baker.bakeAll,
+    hasPendingBake: baker.hasPendingBake,
     setObserver: (lat, lon) => {
       const dp = material.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
       if (!dp) return;

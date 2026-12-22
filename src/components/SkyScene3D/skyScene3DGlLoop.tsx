@@ -183,7 +183,12 @@ export function glStage5(k: GK5) {
           // 웹(Windows D3D11/ANGLE)에서는 볼륨 초기 굽기(3D 노이즈·대기 LUT)와 FXC 셰이더 링크가 한 프레임에 겹쳐 TDR이 나지 않도록
           // volBusyRef 진행 중에는 씬 셰이더 사전 컴파일을 잠시 미루고, 프레임당 1개씩만 링크합니다.
           const startupFast = isStartupPrewarmBoost();
-          const webBakeBusy = Platform.OS === 'web' && k.volBusyRef.current;
+          const terrainBakePending = Boolean(k.terrainFieldRef.current?.hasPendingBake?.());
+          const volTexPendingOnWeb = Platform.OS === 'web' && Boolean(volRef.current) && !volRes.volTex;
+          if (terrainBakePending || volTexPendingOnWeb) {
+            if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
+          }
+          const webBakeBusy = Platform.OS === 'web' && (k.volBusyRef.current || terrainBakePending);
           if (!webBakeBusy && liveStaggerOk && (startupFast || (!isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= (Platform.OS === 'web' ? 120 : 400)))) {
             const threeR = renderer as unknown as THREE.WebGLRenderer;
             const webAsyncOk = Platform.OS === 'web' && typeof (threeR as unknown as { compileAsync?: unknown }).compileAsync === 'function';
@@ -202,6 +207,8 @@ export function glStage5(k: GK5) {
               if (sStep.compiled > 0) didPrecompile = true;
             }
             const morePending =
+              terrainBakePending ||
+              volTexPendingOnWeb ||
               Boolean(composerNow.wasDeferredForCompile?.()) ||
               Boolean(cStep && !cStep.done) ||
               Boolean(vStep && !vStep.done) ||

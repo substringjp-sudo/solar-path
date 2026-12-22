@@ -25,6 +25,7 @@
  * ⚠ 맵은 DEM 블록의 UV 와 **같은 좌표**입니다(`dem_uv(지상좌표)` 로 그대로 읽음). 관측자가 블록 안에서 움직여도
  * 다시 굽지 않는 까닭입니다 — 굽는 식이 `dem_uv` 의 역변환을 같은 관측자 값으로 쓰므로 어긋남이 없습니다.
  */
+import { Platform } from 'react-native';
 import * as THREE from 'three';
 import { DEM_GLSL } from '../../utils/terrain/demTiles';
 
@@ -104,12 +105,19 @@ export interface TerrainAmbientBake {
    * 반환: 지금 쓸 수 있는 맵이 있는가.
    */
   bake: (renderer: THREE.WebGLRenderer, demUniforms: Record<string, { value: unknown }>) => boolean;
+  /** 직전 bake() 호출에서 GPU 드로우를 실제로 수행했는지 여부. */
+  didWorkLastBake: () => boolean;
+  /** 웹 타일 분할 굽기가 아직 진행 중인지 여부. */
+  isPending: () => boolean;
   dispose: () => void;
 }
 
 export function createTerrainAmbientBake(): TerrainAmbientBake {
   let rt: THREE.WebGLRenderTarget | null = null;
   let bakedFor: THREE.Texture | null = null;
+  let pendingFor: THREE.Texture | null = null;
+  let nextTile = 0;
+  let lastBakeDidWork = false;
   let mat: THREE.ShaderMaterial | null = null;
   let quad: THREE.Mesh | null = null;
   let scene: THREE.Scene | null = null;
@@ -142,25 +150,60 @@ export function createTerrainAmbientBake(): TerrainAmbientBake {
   return {
     texture: () => (bakedFor ? rt?.texture ?? null : null),
     debugTarget: () => (bakedFor ? rt : null),
+    didWorkLastBake: () => lastBakeDidWork,
+    isPending: () => pendingFor !== null && nextTile < AMBIENT_TILES,
     bake: (renderer, demUniforms) => {
+      lastBakeDidWork = false;
       const tex = demUniforms.uDemTex?.value as THREE.Texture | null | undefined;
       const valid = (demUniforms.uDemValid?.value as number) > 0.5;
-      if (!tex || !valid) { bakedFor = null; return false; }
+      if (!tex || !valid) {
+        bakedFor = null;
+        pendingFor = null;
+        nextTile = 0;
+        return false;
+      }
       if (bakedFor === tex) return true;
       ensure(demUniforms);
       const prev = renderer.getRenderTarget();
       const prevAuto = renderer.autoClear;
       renderer.autoClear = false;
+      if (Platform.OS === 'web') {
+        // Windows ANGLE/D3D11 TDR 방지: 1152×384(3칸) 전체를 한 번에 굽지 않고 프레임당 1칸(384×384)씩 scissor 분할 굽기.
+        if (pendingFor !== tex) {
+          pendingFor = tex;
+          nextTile = 0;
+        }
+        const tileIdx = nextTile;
+        rt!.scissor.set(tileIdx * AMBIENT_MAP_SIZE, 0, AMBIENT_MAP_SIZE, AMBIENT_MAP_SIZE);
+        rt!.scissorTest = true;
+        renderer.setRenderTarget(rt);
+        renderer.render(scene!, cam);
+        rt!.scissorTest = false;
+        renderer.setRenderTarget(prev);
+        renderer.autoClear = prevAuto;
+        lastBakeDidWork = true;
+        nextTile = tileIdx + 1;
+        if (nextTile >= AMBIENT_TILES) {
+          bakedFor = tex;
+          pendingFor = null;
+          return true;
+        }
+        return false;
+      }
+      rt!.scissorTest = false;
       renderer.setRenderTarget(rt);
       renderer.render(scene!, cam);
       renderer.setRenderTarget(prev);
       renderer.autoClear = prevAuto;
+      lastBakeDidWork = true;
       bakedFor = tex;
+      pendingFor = null;
+      nextTile = AMBIENT_TILES;
       return true;
     },
     dispose: () => {
       rt?.dispose(); mat?.dispose(); quad?.geometry.dispose();
-      rt = null; mat = null; quad = null; scene = null; bakedFor = null;
+      rt = null; mat = null; quad = null; scene = null; bakedFor = null; pendingFor = null; nextTile = 0; lastBakeDidWork = false;
     },
   };
 }
