@@ -28,12 +28,34 @@ export const NEAR_WINDOW_GLSL = /* glsl */ `
 float nd_box(float x, float lo, float hi, float w) {
   return clamp((min(x + 0.5 * w, hi) - max(x - 0.5 * w, lo)) / max(w, 1e-4), 0.0, 1.0);
 }
-// 창 자리(칸 안 비율: 왼·오른·아래·위). 아파트 · 사무(유리벽) · 상가/벽돌 · 창고.
+float nd_bldHash(float salt) {
+  vec2 s = fract(vBuildPos * 0.0173) * 97.0;
+  return bf_hash13(vec3(s, salt));
+}
+// 창 자리(칸 안 비율: 왼·오른·아래·위). 건물별 시드로 폭·높이·띠창/펀치창 비율을 랜덤 변주합니다.
 vec4 nd_paneRect(float row) {
-  if (vStyle < 0.5) return vec4(0.14, 0.86, 0.26, 0.80);
-  if (vStyle < 1.5) return vec4(0.02, 0.98, 0.15, 0.985);
-  if (vStyle < 2.5) return row < 0.5 ? vec4(0.05, 0.95, 0.10, 0.84) : vec4(0.18, 0.82, 0.27, 0.78);
-  return vec4(0.22, 0.78, 0.62, 0.84);
+  float v = nd_bldHash(1.7);
+  float jx = (nd_bldHash(2.3) - 0.5) * 0.07;
+  float jy = (nd_bldHash(3.1) - 0.5) * 0.06;
+  if (vStyle < 0.5) {
+    vec4 r = v < 0.25 ? vec4(0.22, 0.78, 0.24, 0.82)
+      : (v < 0.55 ? vec4(0.10, 0.90, 0.22, 0.82)
+      : (v < 0.80 ? vec4(0.06, 0.94, 0.35, 0.76)
+      : vec4(0.15, 0.85, 0.27, 0.80)));
+    return vec4(clamp(r.x + jx, 0.04, 0.32), clamp(r.y - jx, 0.68, 0.96), clamp(r.z + jy, 0.16, 0.44), clamp(r.w + jy * 0.6, 0.70, 0.90));
+  }
+  if (vStyle < 1.5) {
+    if (v < 0.45) return vec4(0.02, 0.98, 0.12 + 0.10 * nd_bldHash(5.1), 0.985);
+    if (v < 0.78) return vec4(0.03, 0.97, 0.26 + 0.08 * nd_bldHash(5.1), 0.84 + 0.08 * nd_bldHash(6.2));
+    return vec4(0.08, 0.92, 0.18 + 0.08 * nd_bldHash(5.1), 0.88);
+  }
+  if (vStyle < 2.5) {
+    if (row < 0.5) return vec4(0.04, 0.96, 0.08 + 0.06 * v, 0.85);
+    vec4 r = v < 0.35 ? vec4(0.22, 0.78, 0.26, 0.80)
+      : (v < 0.70 ? vec4(0.12, 0.88, 0.28, 0.78) : vec4(0.17, 0.83, 0.22, 0.84));
+    return vec4(clamp(r.x + jx, 0.06, 0.30), clamp(r.y - jx, 0.70, 0.94), clamp(r.z + jy, 0.18, 0.38), clamp(r.w + jy * 0.5, 0.72, 0.88));
+  }
+  return v < 0.5 ? vec4(0.18, 0.82, 0.58 + jy, 0.84) : vec4(0.10, 0.90, 0.64 + jy, 0.86);
 }
 float nd_seed() {
   vec2 s = fract(vBuildPos * 0.0173) * 97.0;
@@ -82,8 +104,25 @@ NdWin nd_window(vec2 p, vec2 fwM) {
   mP = min(mP, mO);
   vec2 b = vec2(office ? 0.008 : 0.017);
   float g = nd_box(fp.x, r.x + b.x, r.y - b.x, fw.x) * nd_box(fp.y, r.z + b.y, r.w - b.y, fw.y);
+  float mVar = nd_bldHash(4.3);
   float mid = 0.5 * (r.x + r.y);
-  if (vStyle < 2.5 && !(vStyle > 1.5 && id.y < 0.5) && !office) g *= 1.0 - nd_box(fp.x, mid - 0.010, mid + 0.010, fw.x);
+  if (office) {
+    if (mVar < 0.38) g *= 1.0 - nd_box(fp.x, mid - 0.007, mid + 0.007, fw.x);
+    else if (mVar < 0.68) {
+      float q1 = mix(r.x, r.y, 0.333), q2 = mix(r.x, r.y, 0.667);
+      g *= (1.0 - nd_box(fp.x, q1 - 0.006, q1 + 0.006, fw.x)) * (1.0 - nd_box(fp.x, q2 - 0.006, q2 + 0.006, fw.x));
+    }
+  } else if (vStyle < 2.5 && !(vStyle > 1.5 && id.y < 0.5)) {
+    if (mVar < 0.40) {
+      g *= 1.0 - nd_box(fp.x, mid - 0.010, mid + 0.010, fw.x);
+    } else if (mVar < 0.72) {
+      float q1 = mix(r.x, r.y, 0.333), q2 = mix(r.x, r.y, 0.667);
+      g *= (1.0 - nd_box(fp.x, q1 - 0.008, q1 + 0.008, fw.x)) * (1.0 - nd_box(fp.x, q2 - 0.008, q2 + 0.008, fw.x));
+    } else if (mVar < 0.88) {
+      float tY = mix(r.z, r.w, 0.68);
+      g *= (1.0 - nd_box(fp.x, mid - 0.009, mid + 0.009, fw.x)) * (1.0 - nd_box(fp.y, tY - 0.009, tY + 0.009, fw.y));
+    }
+  }
   g = min(g, mP);
   // 칸이 화소보다 작아지면 평균 넓이로
   float far = smoothstep(0.35, 0.80, max(fw.x, fw.y));
@@ -139,9 +178,13 @@ export const NEAR_WINDOW_LIT_GLSL = /* glsl */ `
     float tilt = (bf_hash13(vec3(nw.id + vec2(41.0, 23.0), nd_seed())) - 0.5) * 0.05;
     float azP = azN + tilt * (1.0 - smoothstep(300.0, 700.0, vDistM));
     float gl = nw.glass * ndFade;
+    float frTone = nd_bldHash(7.9);
+    vec3 frameCol = vStyle > 0.5 && vStyle < 1.5
+      ? mix(vec3(0.045, 0.052, 0.062), vec3(0.14, 0.15, 0.16), frTone)
+      : mix(vec3(0.09, 0.09, 0.095), vec3(0.24, 0.23, 0.21), frTone);
     vec3 a = litAlb * (1.0 - 0.20 * nw.slab * ndFade);
     a = mix(a, litAlb * mix(0.52, 1.10, nw.sill), nw.reveal * ndFade);
-    a = mix(a, vec3(vStyle > 0.5 && vStyle < 1.5 ? 0.055 : 0.17), nw.frame * ndFade);
+    a = mix(a, frameCol, nw.frame * ndFade);
     a = mix(a, vec3(0.94, 1.0, 1.02) * nw.room.x, gl);
     gl_FragColor = vec4(sqrt(clamp(a, 0.0, 1.0)), litDirect * (1.0 - 0.65 * nw.reveal * ndFade * (1.0 - nw.sill)));
     if (gl > 0.03) {

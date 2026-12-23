@@ -403,7 +403,7 @@ const ckpt = (label: string) => {
       const tauEst = typeof ds === 'number' && Number.isFinite(ds) ? ds * th * 0.04 : undefined;
       // 얇은 densityScale(박무·연한 구름)이 지정된 층은 실제 광학두께(1 - exp(-tau))를 상한으로 반영해 τ=0.04 박무가 불투명도 0.95 층운 천장으로 둔갑하지 않게 합니다.
       const effOp = L.genus === 'ci' || L.genus === 'cs'
-        ? Math.min(1, Math.max(baseOp, tauEst != null ? 1 - Math.exp(-tauEst) : 0))
+        ? Math.min(L.genus === 'ci' ? 0.14 : 0.28, tauEst != null ? 1 - Math.exp(-tauEst * 0.22) : baseOp)
         : tauEst != null && L.opts?.densityScale != null
           ? Math.min(baseOp, 1 - Math.exp(-tauEst * 1.15))
           : baseOp;

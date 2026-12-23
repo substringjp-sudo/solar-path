@@ -349,9 +349,12 @@ export function patchAerialAtmosphereEffect(
         '      growTauMul = 1.0 + (0.20 * wLift + 0.32 * gr.a) * gMix;',
         '    }',
         '  }',
+        '  float isIce = slot == 0 ? farIce.x : slot == 1 ? farIce.y : slot == 2 ? farIce.z : farIce.w;',
         '  if (dens <= 0.005) return 1.0;',
         '  dens = pow(dens, clamp(dp, 0.4, 2.0));',
-        '  return exp(-min(tauV * growTauMul * dens * 1.35, 6.0));',
+        '  float iceMul = mix(1.35, 0.24, step(0.5, isIce));',
+        '  float tr = exp(-min(tauV * growTauMul * dens * iceMul, 6.0));',
+        '  return isIce > 0.5 ? max(tr, 0.72) : tr;',
         '}',
       ]),
       ...(IS_WEB ? [] : [

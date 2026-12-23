@@ -152,6 +152,8 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onC
   const setLanguage = useCelestialStore((s) => s.setLanguage);
   const themeMode = useCelestialStore((s) => s.themeMode);
   const setThemeMode = useCelestialStore((s) => s.setThemeMode);
+  const graphicsQuality = useCelestialStore((s) => s.graphicsQuality);
+  const setGraphicsQuality = useCelestialStore((s) => s.setGraphicsQuality);
   const simResolution = useCelestialStore((s) => s.simResolution);
   const setSimResolution = useCelestialStore((s) => s.setSimResolution);
   const isDebugMode = useCelestialStore((s) => s.isDebugMode);
@@ -247,7 +249,25 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onC
               </View>
             </View>
 
-            {/* 3. 렌더링 해상도 */}
+            {/* 3. 시뮬레이션 품질 */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>{L3(language, '시뮬레이션 품질', 'Simulation Quality', 'シミュレーション品質')}</Text>
+              <View style={styles.card}>
+                <WebSegmentRow
+                  value={graphicsQuality}
+                  onChange={setGraphicsQuality}
+                  options={[
+                    { value: 'high', label: L3(language, '고성능', 'High performance', '高性能') },
+                    { value: 'low', label: L3(language, '최적화', 'Optimized', '最適化') },
+                  ]}
+                />
+                <Text style={styles.hint}>
+                  {L3(language, '고성능은 근거리 정밀 표현(건물 창문·도로 차선)과 자연 지형 디테일을 활성화합니다. 최적화는 이를 꺼서 GPU 부하와 데이터 사용을 줄입니다.', 'High performance enables near detail (windows & road markings) and natural terrain detail. Optimized disables them to reduce GPU load and data usage.', '高性能は近景ディテールと自然地形の表現を有効にします。最適化はこれらをオフにして負荷とデータ通信を抑えます。')}
+                </Text>
+              </View>
+            </View>
+
+            {/* 4. 렌더링 해상도 */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>{L3(language, '렌더링 해상도', 'Render Resolution', 'レンダリング解像度')}</Text>
               <View style={styles.card}>

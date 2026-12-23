@@ -24,6 +24,7 @@ import NetInfo from '@react-native-community/netinfo';
 import type { LearnEntry } from '../utils/learn/learnSections';
 import { localDateString } from '../utils/localDate';
 import type { LayerState, SkySettings } from '../engine';
+import { syncTerrainLookQuality } from '../engine/scene/terrainLook';
 import { DEFAULT_NOTIF_PREFS, type NotifPrefs } from '../utils/notify/notificationPlan';
 import { mergeCompare, type PhotoCompare, type PhotoKind } from '../utils/photo/recordCompare';
 import { addScene, mergeSampleScenes, removeScene, renameScene, sanitizeScenes, type AddResult, type SavedScene } from '../utils/scene/savedScenes';
@@ -188,7 +189,7 @@ interface CelestialState extends ClockState {
   themeMode: 'system' | 'light' | 'dark';
   /** 상단 알림바(StatusBar) 아이콘 색 — 배경은 검은색으로 고정하고 아이콘만 밝게(흰색)/어둡게(검은색) 전환합니다. */
   statusBarIcon: 'light' | 'dark';
-  /** 시뮬레이션 화질 모드 — 'high'(기본 고화질) | 'low'(도트 384줄 기반 저사양 모드). 저장합니다. */
+  /** 시뮬레이션 품질 모드 — 'high'(고성능: 근거리 정밀 + 자연 지형 활성) | 'low'(최적화: 근거리 정밀 + 자연 지형 비활성). 저장합니다. */
   graphicsQuality: 'high' | 'low';
   setGraphicsQuality: (q: 'high' | 'low') => void;
   simResolution: number;
@@ -654,13 +655,16 @@ export const useCelestialStore = create<CelestialState>()(
         const clamped = Math.round(Math.max(0.25, Math.min(1, r)) * 100) / 100;
         set((s) => ({ simResolution: clamped, skySettings: { ...s.skySettings, volumetricRes: clamped } }));
       },
-      setGraphicsQuality: (q) => set((state) => ({
-        graphicsQuality: q,
-        skySettings: {
-          ...state.skySettings,
-          pixelArtRows: q === 'low' ? 384 : 0,
-        },
-      })),
+      setGraphicsQuality: (q) => {
+        syncTerrainLookQuality(q);
+        set((state) => ({
+          graphicsQuality: q,
+          skySettings: {
+            ...state.skySettings,
+            pixelArtRows: 0,
+          },
+        }));
+      },
       setExpertMode: (on) => set({ expertMode: !!on }),
       setOnboardingSeen: (seen) => set({ onboardingSeen: !!seen }),
       setHomeCoords: (c) => set({ homeCoords: c }),
@@ -974,7 +978,8 @@ export const useCelestialStore = create<CelestialState>()(
       // 저장소에서 읽은 장면은 한 번 더 정리합니다(파일이 깨지거나 앱 버전이 바뀌어도 화면이 망가지지 않게). 나머지는 기본 병합과 같습니다.
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<CelestialState>;
-        const gq = Platform.OS === 'web' ? 'high' : (p.graphicsQuality === 'low' ? 'low' : 'high');
+        const gq = p.graphicsQuality === 'low' ? 'low' : 'high';
+        syncTerrainLookQuality(gq);
         const simRes =
           typeof p.simResolution === 'number' && Number.isFinite(p.simResolution)
             ? Math.max(0.25, Math.min(1, p.simResolution))
@@ -986,7 +991,7 @@ export const useCelestialStore = create<CelestialState>()(
           simResolution: simRes,
           skySettings: {
             ...current.skySettings,
-            pixelArtRows: gq === 'low' ? 384 : 0,
+            pixelArtRows: 0,
             volumetricRes: simRes,
             volumetricGroundGrain: Platform.OS === 'web' ? 0 : (current.skySettings.volumetricGroundGrain ?? 1),
           },

@@ -288,43 +288,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </View>
               </View>
 
-              {/* 1-b3. 시뮬레이션 화질 (고화질 / 저사양 도트 모드) */}
+              {/* 1-b3. 시뮬레이션 품질 (고성능 / 최적화) */}
               <View style={styles.section}>
-                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '시뮬레이션 화질', 'Simulation quality', 'シミュレーション画質')}</Text>
+                <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{L3(language, '시뮬레이션 품질', 'Simulation quality', 'シミュレーション品質')}</Text>
                 <View style={styles.card}>
                   <Segmented value={graphicsQuality} onChange={setGraphicsQuality} options={[
-                    { value: 'high', label: L3(language, '고화질', 'High quality', '高画質'), icon: 'stars' },
-                    { value: 'low', label: L3(language, '저화질 (도트)', 'Low spec (Pixel)', '低画質 (ドット)'), icon: 'pixelGrid' },
+                    { value: 'high', label: L3(language, '고성능', 'High performance', '高性能'), icon: 'stars' },
+                    { value: 'low', label: L3(language, '최적화', 'Optimized', '最適化'), icon: 'device' },
                   ]} />
-                  {graphicsQuality === 'high' && (
-                    <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tint(color.text, 0.1) }}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                        <Text style={[styles.notifDesc, { color: color.textDim }]}>
-                          {L3(language, '렌더링 해상도', 'Render resolution', 'レンダリング解像度')}
-                        </Text>
-                        <Text style={{ color: color.accent, fontSize: 12, fontWeight: '700' }}>
-                          {Math.round(simResolution * 100)}%
-                        </Text>
-                      </View>
-                      <GenericSlider
-                        thin
-                        theme={theme}
-                        value={((simResolution - 0.25) / 0.75) * 100}
-                        onChange={(v) => setSimResolution(0.25 + (v / 100) * 0.75)}
-                      >
-                        <Text style={{ color: color.text, fontSize: 11, fontWeight: '700' }}>
-                          {Math.round(simResolution * 100)}%
-                        </Text>
-                      </GenericSlider>
+                  <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tint(color.text, 0.1) }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <Text style={[styles.notifDesc, { color: color.textDim }]}>
+                        {L3(language, '렌더링 해상도', 'Render resolution', 'レンダリング解像度')}
+                      </Text>
+                      <Text style={{ color: color.accent, fontSize: 12, fontWeight: '700' }}>
+                        {Math.round(simResolution * 100)}%
+                      </Text>
                     </View>
-                  )}
+                    <GenericSlider
+                      thin
+                      theme={theme}
+                      value={((simResolution - 0.25) / 0.75) * 100}
+                      onChange={(v) => setSimResolution(0.25 + (v / 100) * 0.75)}
+                    >
+                      <Text style={{ color: color.text, fontSize: 11, fontWeight: '700' }}>
+                        {Math.round(simResolution * 100)}%
+                      </Text>
+                    </GenericSlider>
+                  </View>
                 </View>
                 <Text style={[styles.modeHint, { color: color.textDim }]}>
                   {L3(
                     language,
-                    '저화질 모드는 도트 그래픽으로 렌더링하며, 구름 세밀 표현과 추가 지형 마스크 연산·다운로드를 생략해 배터리와 데이터를 절약합니다.',
-                    'Low-spec mode renders in pixel art and skips fine cloud detail and extra terrain mask downloads to save battery and data.',
-                    '低画質モードはドット絵で描画し、雲の細部計算や追加データの取得を省略して負荷を抑えます。',
+                    '고성능은 근거리 정밀 표현(건물 창문·도로 차선)과 자연 지형 디테일을 활성화합니다. 최적화는 이를 꺼서 발열·배터리·데이터 사용을 줄입니다.',
+                    'High performance enables near detail (windows & road markings) and natural terrain detail. Optimized disables them to save battery and data.',
+                    '高性能は近景ディテール（建物の窓・道路標示）と自然地形の表現を有効にします。最適化はこれらをオフにして負荷とデータ通信を抑えます。',
                   )}
                 </Text>
               </View>

@@ -109,6 +109,31 @@ float bf_hash13(vec3 p3) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+// 건물별 점등률·세대/층 군집·계단실 공백을 반영해 모든 건물이 똑같은 격자로 보이지 않게 합니다.
+bool bf_windowIsLit(float colIdx, float rowIdx, vec2 bSeed, float baseRate) {
+  float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
+  float bOcc = mix(0.32, 1.55, bf_hash13(vec3(bSeed, 11.3)));
+  float effRate = clamp(baseRate * bOcc, 0.0, 0.96);
+  if (effRate <= 0.002) return false;
+  // 폭이 넓은 건물은 1개 세로 코어(계단/엘리베이터)를 어둡게 비워 리듬감을 줍니다.
+  if (vWallCoord.z >= 5.0 && bf_hash13(vec3(bSeed, 23.7)) < 0.55) {
+    float coreCol = floor(bf_hash13(vec3(bSeed, 29.1)) * (vWallCoord.z - 2.0)) + 1.0;
+    if (abs(colIdx - coreCol) < 0.5 && bf_hash13(vec3(colIdx, rowIdx, seedZ + 17.0)) > 0.15) return false;
+  }
+  float floorH = bf_hash13(vec3(rowIdx + 3.0, bSeed.x, bSeed.y * 1.13 + 7.0));
+  float floorBias = vStyle > 0.5 && vStyle < 1.5
+    ? mix(0.18, 1.85, step(0.42, floorH))
+    : mix(0.58, 1.42, floorH);
+  float unitSpan = vStyle > 0.5 && vStyle < 1.5 ? 3.0 : (bf_hash13(vec3(bSeed, 41.9)) < 0.5 ? 2.0 : 3.0);
+  float colShift = floor(bf_hash13(vec3(bSeed, 53.1)) * unitSpan);
+  float unitIdx = floor((colIdx + colShift) / unitSpan);
+  float unitH = bf_hash13(vec3(unitIdx + 1.0, rowIdx + 1.0, seedZ + 3.7));
+  float cellH = bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ));
+  float clusterW = vStyle > 0.5 && vStyle < 1.5 ? 0.68 : 0.48;
+  float combinedH = mix(cellH, unitH, clusterW);
+  return combinedH < clamp(effRate * floorBias, 0.0, 0.96);
+}
+
 ${NEAR_WINDOW_GLSL}float bf_crossImpulse(vec2 q, float seed) {
   vec3 p3 = fract(vec3(q.xy, seed) * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
@@ -272,7 +297,7 @@ ${nearSwitch('  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx >= vWallCoo
   if (litQuota < 0.05) discard;
   vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
   float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
-  if (bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ)) >= litQuota / max(1.0, totalWin)) discard;
+  if (!bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) discard;
   LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float hazeAmt = hz.hazeAmt;
@@ -282,7 +307,10 @@ ${nearSwitch('  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx >= vWallCoo
   float farPad = clamp(smoothstep(600.0, 2600.0, vDistM) * 0.06 + fwMax * 0.10, 0.0, 0.10);
   float aaX = clamp(max(vDistM * 0.00055, cellFw.x * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
   float aaY = clamp(max(vDistM * 0.00055, cellFw.y * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
-  float xLo = 0.20 - farPad, xHi = 0.80 + farPad, yLo = 0.26 - farPad, yHi = 0.78 + farPad;
+  float bWinW = mix(0.12, 0.28, bf_hash13(vec3(bSeed, 61.3)));
+  float bWinY0 = mix(0.20, 0.34, bf_hash13(vec3(bSeed, 67.1)));
+  float bWinY1 = mix(0.74, 0.86, bf_hash13(vec3(bSeed, 71.9)));
+  float xLo = bWinW - farPad, xHi = (1.0 - bWinW) + farPad, yLo = bWinY0 - farPad, yHi = bWinY1 + farPad;
   float wx = smoothstep(xLo - aaX, xLo + aaX, uF) * (1.0 - smoothstep(xHi - aaX, xHi + aaX, uF));
   float wy = smoothstep(yLo - aaY, yLo + aaY, vF) * (1.0 - smoothstep(yHi - aaY, yHi + aaY, vF));
   // 중간 거리 막대 건물 불빛(FAR_BLD_LIGHT_FRAG)과 동일한 밝기·연무 응답으로 통일
@@ -297,7 +325,8 @@ ${nearSwitch('  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx >= vWallCoo
       * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.20 * bleedFade;
   }
 ${NEAR_WINDOW_LIGHT_GLSL}  if (max(paneCore, wallBleed + sillBounce) < 0.006) discard;
-  float rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
+  float bTempBias = (bf_hash13(vec3(bSeed, 79.3)) - 0.5) * 0.38 + (vStyle > 0.5 && vStyle < 1.5 ? 0.18 : 0.0);
+  float rTone = clamp(bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0)) * 0.72 + 0.14 + bTempBias, 0.0, 1.0);
   vec3 winTint = lh_lightTint(rTone);
   float interiorGrad = 0.78 + 0.30 * clamp((vF - yLo) / max(0.05, yHi - yLo), 0.0, 1.0);
   vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
@@ -435,7 +464,7 @@ ${nearSwitch('    bool winRowOk = rowIdx < vWallCoord.w;\n    if (rowIdx < 0.0) 
       float totalWin = vWallCoord.z * vWallCoord.w, rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
       float litQuota = mix(floor(rawQuota), max(rawQuota, min(totalWin, 1.0) * step(0.15, styleRate)), smoothstep(0.02, 0.08, styleRate));
       float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
-      if (litQuota >= 0.05 && bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ)) < litQuota / max(1.0, totalWin)) {
+      if (litQuota >= 0.05 && bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) {
         float uF = fract(cellU), vF = fract(cellV);
         float wx = smoothstep(0.14, 0.24, uF) * (1.0 - smoothstep(0.76, 0.86, uF)), wy = smoothstep(0.20, 0.30, vF) * (1.0 - smoothstep(0.74, 0.84, vF));
         float paneVal = mix(wx * wy, 0.62, smoothstep(1000.0, 2800.0, vDistM)), rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));

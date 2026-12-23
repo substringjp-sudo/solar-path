@@ -23,10 +23,11 @@ import { useLayoutMode } from '../../hooks/useLayoutMode';
 import type { C9 } from './skyScreenSheet';
 
 export function SkySceneLayer({ k }: { k: C9 }) {
-  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen } = k;
+  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen, graphicsQuality } = k;
   return (
     <>
         <SkyScene3D
+          key={graphicsQuality}
           ref={sceneRef}
           onAscendedChange={setAscended}
           onSpaceModeChange={(v: boolean) => { if (v !== spaceModeRef.current) { spaceModeRef.current = v; perfAction(v ? '카메라:우주 진입' : '카메라:우주 복귀'); } setSpaceMode(v); }}
