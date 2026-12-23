@@ -93,7 +93,7 @@ export function glStage2(k: GK2) {
         cloudEngine: resolveVolumetricCloudEngine(s.volumetricCloudEngine, isLowSpecInit),
         genus: true,
         celestial: false,
-        sunBake: (useCelestialStore.getState().sunBakePref ?? 'auto') as boolean | 'auto',
+        sunBake: (useCelestialStore.getState().sunBakePref ?? 'auto') as boolean | 'auto', distBake: Platform.OS === 'web' && typeof window !== 'undefined' && /[?&]distBake=1/.test(window.location.search), // distBake: 시험판(웹 ?distBake=1)
         flow: s.volumetricFlow ?? true,
         flowUv: s.volumetricFlowUv ?? true,
         physics: !!s.volumetricPhysics,

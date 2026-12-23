@@ -37,6 +37,14 @@ uniform vec4 uSunBakeV;           // (높이 조각 S, 표본마다 정확히 �
 uniform sampler2D tSunBake;       // 15. RGBA = 레인 0..3 의 해 쪽 먼 광학두께 (√ 간격 접평면 × 높이 조각 아틀라스)
 #endif
 
+// ── 먼 표본의 구름 분포 미리 굽기 (customCloudDistBake.ts, 시험판 — 기본 끔) ──
+#ifdef DIST_BAKE
+uniform vec4 uDistBake;           // (켬, 읽기 시작 m, 끝 m = R1, 격자 시작 R0 m)
+uniform vec4 uDistBakeV;          // (1 / ln(R1/R0), 반지름 텍셀 Nr, 0, 0)
+uniform sampler2D tDistBake;      // 16. 방위각 × 로그 거리 격자 3장(세로로 쌓음): 높이 0.2 · 0.8 의 운량, 시트 차이
+mediump vec4 distBakeTile(vec2 st, float tile) { return textureLod(tDistBake, vec2(st.x, (tile + st.y) / 3.0), 0.0); }
+#endif
+
 // ── 카메라 · 구면 지구 · 시간 업스케일 ──
 uniform mat4 uInvProj;
 uniform mat4 uCamToEcef;

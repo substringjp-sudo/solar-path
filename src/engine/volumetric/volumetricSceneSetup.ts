@@ -475,7 +475,7 @@ const ckpt = (label: string) => {
   // 256×256 (2×2 아틀라스, 층당 128×128) GPU 핑퐁 FBO 근거리 구름 생성·성장 PDE 솔버
   const gpuCloudGrowthSim = createGpuCloudGrowthSim(renderer, 256, terrainWave.uniforms);
   // 1~3단계 자체 모바일 최적화 2패스 볼륨 구름 렌더러 (Legacy 기본 모드에서는 1×1 휴면 상태로 VRAM 절감)
-  const customCloudPass = createCustomCloudPass(width, height, clouds.resolutionScale, opt.cloudEngine === 'custom', bakeEnabled);
+  const customCloudPass = createCustomCloudPass(width, height, clouds.resolutionScale, opt.cloudEngine === 'custom', bakeEnabled, !!opt.distBake);
   vst.refineToken = 0;
   vst.refineTimer = null;
   const cancelRefine = () => {

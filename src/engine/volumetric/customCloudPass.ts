@@ -37,6 +37,7 @@ import {
 import { FULLSCREEN_VERT, CLOUD_RAYMARCH_FRAG } from './customCloudPassGlsl';
 import { makeBillowDirections, makeFallback2D, makeFallback3D, makeCloudRT, makeResolveMaterial } from './customCloudPassResources';
 import { createCloudSunBake, createSunBakeUniforms } from './customCloudSunBake';
+import { createCloudDistBake, createDistBakeUniforms } from './customCloudDistBake';
 
 /** 2×2 Bayer 체커보드 순서 (4프레임에 걸쳐 전체 격자 완전 수렴). */
 const BAYER_2X2: readonly [number, number][] = [
@@ -194,6 +195,7 @@ export function createCustomCloudPass(
   initialScale = 0.5,
   initialActive = true,
   sunBakeAllowed = false,
+  distBakeAllowed = false,
 ): CustomCloudPass {
   let active = initialActive;
   let fullW = Math.max(1, Math.round(width * initialScale));
@@ -229,6 +231,7 @@ export function createCustomCloudPass(
     glslVersion: GLSL3,
     vertexShader: FULLSCREEN_VERT,
     fragmentShader: CLOUD_RAYMARCH_FRAG,
+    defines: distBakeAllowed ? { DIST_BAKE: 1 } : {},
     depthTest: false,
     depthWrite: false,
     uniforms: {
@@ -356,9 +359,11 @@ export function createCustomCloudPass(
       uAnvilLanes: { value: new Vector4() },
       uConvectionPhase: { value: 0.5 },
       ...createSunBakeUniforms(fallbackZero),
+      ...createDistBakeUniforms(fallbackZero),
     },
   });
   const sunBake = createCloudSunBake(marchMat.uniforms, orthoCam, sunBakeAllowed);
+  const distBake = createCloudDistBake(marchMat.uniforms, orthoCam, distBakeAllowed);
 
   const resolveMat = makeResolveMaterial(currentRT, historyRTs[0], fullW, fullH, curW, curH);
 
@@ -430,11 +435,11 @@ export function createCustomCloudPass(
     },
 
     getCompileTargets(): CustomCloudCompileTarget[] {
-      const bake = sunBake.getCompileTarget() as CustomCloudCompileTarget | null;
+      const bakes = [sunBake.getCompileTarget(), distBake.getCompileTarget()].filter(t => t !== null) as CustomCloudCompileTarget[];
       return [
         { label: 'vol:customCloudMarch', scene: marchScene, camera: orthoCam, material: marchMat },
         { label: 'vol:customCloudResolve', scene: resolveScene, camera: orthoCam, material: resolveMat },
-        ...(bake ? [bake] : []),
+        ...bakes,
       ];
     },
 
@@ -460,6 +465,7 @@ export function createCustomCloudPass(
     resetHistory() {
       hasHistory = false;
       sunBake.invalidate();
+      distBake.invalidate();
     },
 
     render(renderer: WebGLRenderer, input: CustomCloudRenderInput): Texture {
@@ -668,6 +674,7 @@ export function createCustomCloudPass(
       try {
         // Pass 0: 해 쪽 먼 광학두께 굽기(필요할 때만 — 정지 화면에서는 건너뜀)
         sunBake.update(renderer, !!input.sunBake);
+        distBake.update(renderer);
         // Pass 1: Raymarch (고수위 할당 버퍼의 활성 영역 뷰포트에만 렌더)
         currentRT.viewport.set(0, 0, curW, curH);
         renderer.setRenderTarget(currentRT);
@@ -714,6 +721,7 @@ export function createCustomCloudPass(
     dispose() {
       currentRT.dispose();
       sunBake.dispose();
+      distBake.dispose();
       historyRTs[0].dispose();
       historyRTs[1].dispose();
       marchMat.dispose();
