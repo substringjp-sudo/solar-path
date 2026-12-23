@@ -41,3 +41,9 @@
 
 ## 출처
 `docs/SKY_REBUILD_PLAN.md §2 · §9 · §10 · §15 · §17 · §28 · §112 · §124 · §137 · §138 · §169 · §180`, `tools/genus-ruler/README.md`, `docs/SANDBOX_MODE_PLAN.md §25`.
+
+## Windows 셰이더 컴파일러(FXC) 확인
+- 맥 · 폰에서 멀쩡한 셰이더도 Windows Chrome(ANGLE → D3D11 → `D3DCompiler_47.dll`)에서는 컴파일이 끝나지 않을 수 있음. 맥 화면만으로는 안 드러남.
+- 확인법(리눅스 컨테이너): 앱이 넘기는 GLSL 을 Playwright 로 가로채 저장 → Wine 에서 Windows Chrome 의 `libGLESv2.dll` · `D3DCompiler_47.dll` 로 링크. `WINEDEBUG=+seh` 에 `stack overflow` 가 찍히면 FXC 무한 재귀(그냥 두면 멈춘 것처럼 보임).
+- 2026-12-23 실례: 같은 유니폼을 바깥 `if (groundGrain > 0.5)` 와 안쪽 함수 `if (groundGrain < 0.5) return` 으로 겹쳐 검사 → 하늘 합성 셰이더 무한 재귀. **함수 안과 호출부에서 같은 유니폼을 반대 조건으로 겹쳐 검사하지 말 것.**
+- 그날 라이브 셰이더 85개 중 이 하나만 실패, 나머지 84개는 링크됨(가장 느린 것: 구름 행진 약 70초, 지형 12~13초).

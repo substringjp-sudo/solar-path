@@ -25,8 +25,8 @@ export const GROUND_GRAIN_GLSL = [
   '  v ^= v >> 16u;',
   '  return v;',
   '}',
+  // groundGrain 검사는 호출부에 둡니다. 호출부(> 0.5)와 함수 안(< 0.5)에 겹쳐 두면 Windows 셰이더 컴파일러(FXC)가 무한 재귀로 멈춰 하늘이 검게 나왔습니다(2026-12-23).
   'vec2 volGrainUv(vec2 uv, float radiusCells, float salt) {',
-  '  if (groundGrain < 0.5) return uv;',
   '  vec2 tsz = vec2(textureSize(terrainDist, 0));',
   '  vec2 cell = floor(uv * tsz);',
   '  uvec2 h = vgPcg(uvec2(ivec2(cell) + ivec2(4096)) + uvec2(uint(salt) * 7919u, uint(salt) * 104729u));',
@@ -570,7 +570,7 @@ export function patchAerialAtmosphereEffect(
       '      float vtIsBld0 = (vtDist0.b > 0.25 && vtDist0.b <= 0.5) ? 1.0 : 0.0;',
       '      float vtGrainR = vtKm0 >= 1e8 ? 0.75 : mix(0.24, 0.75, exp(-max(vtKm0 - 1.5, 0.0) / 4.5));',
       '      vtGrainR *= mix(1.0, 0.55, vtIsBld0);',
-      '      vec2 vtUv = volGrainUv(uv, vtGrainR, 0.0);',
+      '      vec2 vtUv = groundGrain > 0.5 ? volGrainUv(uv, vtGrainR, 0.0) : uv;',
       '      vec4 vtDistRaw = textureLod(terrainDist, vtUv, 0.0);',
       // 건물 · 땅 · 바다 화소인데 흩어진 표본이 하늘이거나 다른 표면 종류이면 원래 화소를 씁니다 — 윤곽 번짐 및 하늘 비침 방지.
       '      if (groundGrain > 0.5 && vtKm0 < 1e8 && (terrainDistDecodeKm(vtDistRaw) >= 1e8 || abs(vtDistRaw.b - vtDist0.b) > 0.15)) {',

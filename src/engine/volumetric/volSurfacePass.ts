@@ -386,7 +386,7 @@ function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
     '  float vtIsBld0 = (vtDist0.b > 0.25 && vtDist0.b <= 0.5) ? 1.0 : 0.0;',
     '  float vtGrainR = vtKm0 >= 1e8 ? 0.75 : mix(0.24, 0.75, exp(-max(vtKm0 - 1.5, 0.0) / 4.5));',
     '  vtGrainR *= mix(1.0, 0.55, vtIsBld0);',
-    '  vec2 vtUv = volGrainUv(uv, vtGrainR, 0.0);',
+    '  vec2 vtUv = groundGrain > 0.5 ? volGrainUv(uv, vtGrainR, 0.0) : uv;',
     '  vec4 vtDistRaw = textureLod(terrainDist, vtUv, 0.0);',
     '  if (groundGrain > 0.5 && vtKm0 < 1e8 && (terrainDistDecodeKm(vtDistRaw) >= 1e8 || abs(vtDistRaw.b - vtDist0.b) > 0.15)) {',
     '    vtDistRaw = vtDist0; vtUv = uv;',
