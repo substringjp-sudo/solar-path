@@ -41,7 +41,8 @@ import type { UrbanMaskResult } from '../../utils/buildings/mvtTiles';
 import { makeTuningUniforms } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/weather/cloudShadowMap';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from './SceneComposer';
-import { bindTerrainLook, makeTerrainLookUniforms } from './terrainLook';
+import { bindTerrainLook, makeTerrainLookUniforms, nearDetailDefines, nearDetailOn } from './terrainLook';
+import { NEAR_GROUND_ROWS } from '../../utils/buildings/nearGround';
 import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
   EARTH_RADIUS_EFFECTIVE_M, FIELD_NEAR_M, FIELD_FAR_M,
@@ -383,6 +384,7 @@ export function createTerrainField(opts: {
     depthTest: true,
   });
 
+  if (nearDetailOn()) material.defines = nearDetailDefines();
   material.name = 'terrainField:main';
   const mesh = new THREE.Mesh(
     createFieldGeometry(opts.rings ?? FIELD_RINGS, opts.spokes ?? FIELD_SPOKES,
@@ -402,7 +404,7 @@ export function createTerrainField(opts: {
     distMaterial.vertexShader = FIELD_VERT_WEB_DIST;
     distMaterial.fragmentShader = FIELD_FRAG_DIST;
   } else {
-    distMaterial.defines = { TERRAIN_DIST_OUT: 1 };
+    distMaterial.defines = { TERRAIN_DIST_OUT: 1, ...nearDetailDefines() };
   }
   distMaterial.transparent = false;
   distMaterial.blending = THREE.NoBlending;
@@ -415,7 +417,7 @@ export function createTerrainField(opts: {
   litMaterial.name = 'terrainField:lit';
   litMaterial.uniforms = material.uniforms;
   litMaterial.fragmentShader = FIELD_FRAG;
-  litMaterial.defines = { TERRAIN_LIT_OUT: 1 };
+  litMaterial.defines = { TERRAIN_LIT_OUT: 1, ...nearDetailDefines() };
   litMaterial.transparent = false;
   litMaterial.blending = THREE.NoBlending;
   const litMesh = new THREE.Mesh(mesh.geometry, litMaterial);
@@ -427,7 +429,7 @@ export function createTerrainField(opts: {
   lampMaterial.name = 'terrainField:lamp';
   lampMaterial.uniforms = material.uniforms;
   lampMaterial.fragmentShader = FIELD_FRAG;
-  lampMaterial.defines = { TERRAIN_LAMP_OUT: 1 };
+  lampMaterial.defines = { TERRAIN_LAMP_OUT: 1, ...nearDetailDefines() };
   lampMaterial.transparent = true;
   lampMaterial.blending = THREE.AdditiveBlending;
   lampMaterial.depthWrite = false;
@@ -650,7 +652,10 @@ export function createTerrainField(opts: {
       if (mask.pave) {
         const pn = mask.pave.size, pd = mask.pave.data;
         const wh = mask.waterHi && mask.waterHi.size === pn ? mask.waterHi.data : null;
-        const prgba = new Uint8Array(pn * pn * 4);
+        const near = nearDetailOn();   // 근경 정밀: 차선 · 건물 거리를 아래쪽 행에 덧붙임(nearGround.ts)
+        const rows = pn + (near ? NEAR_GROUND_ROWS : 0);
+        const prgba = new Uint8Array(pn * rows * 4);
+        if (near && mask.nearGround) prgba.set(mask.nearGround, pn * pn * 4);
         for (let i = 0; i < pn * pn; i++) {
           prgba[i * 4] = pd[i * 2];
           prgba[i * 4 + 1] = pd[i * 2 + 1];
@@ -658,7 +663,7 @@ export function createTerrainField(opts: {
           prgba[i * 4 + 3] = mask.pave.lamp ? mask.pave.lamp[i] : 0;   // A = 가로등 빛 웅덩이(2026-11-18)
         }
         activePaveTex?.dispose();
-        activePaveTex = new THREE.DataTexture(prgba, pn, pn, THREE.RGBAFormat);
+        activePaveTex = new THREE.DataTexture(prgba, pn, rows, THREE.RGBAFormat);
         activePaveTex.colorSpace = THREE.NoColorSpace;
         activePaveTex.minFilter = THREE.LinearFilter;
         activePaveTex.magFilter = THREE.LinearFilter;

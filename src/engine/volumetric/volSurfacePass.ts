@@ -40,7 +40,7 @@ import {
 import { BRUNETON_COMMON, BRUNETON_DEFINITIONS, BRUNETON_RUNTIME } from '../atmosphere/brunetonShaders';
 import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
-import { LIT2_AMB_RANGE } from '../scene/terrainLook';
+import { LIT2_AMB_RANGE, nearDetailOn } from '../scene/terrainLook'; import { applyNearDetailSurface } from '../scene/nearDetailGlsl';
 import { pickRenderTargetType } from '../../utils/perf/webglCapabilities';
 import { injectIrradianceLogMu, type LightingFixFlags } from './lightingFix';
 import { macroPairGlsl } from './macroShader';
@@ -654,7 +654,7 @@ export function createVolSurfacePass(
     if (u) uniforms[key] = u;
   }
 
-  const fragBase = buildSurfaceFragmentBase();
+  const fragBase = nearDetailOn() ? applyNearDetailSurface(buildSurfaceFragmentBase()) : buildSurfaceFragmentBase();
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: VERTEX_SHADER,

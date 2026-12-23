@@ -5,6 +5,8 @@
  * 한 글자도 바꾸지 않았고, 달라진 건 `bloom` · `rays` · `dither` · `w` · `h` 를 인자로 받는다는 것뿐입니다. 그림 고정 시험: tools/audit/golden-composer.js.
  */
 import * as THREE from 'three';
+import { NEAR_PHOTO_GLSL } from './nearDetailGlsl';
+import { nearDetailOn } from './terrainLook';
 import {
   ACCUM_BLEND_FRAG,
   ACCUM_RESOLVE_FRAG,
@@ -52,7 +54,7 @@ export function createComposerMaterials(init: ComposerMaterialsInit) {
       uShimmer: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },
     },
     vertexShader: BLIT_VERT,
-    fragmentShader: UPSCALE_FRAG,
+    fragmentShader: nearDetailOn() ? UPSCALE_FRAG.replace('  if (uEncodeSrgb > 0.5) c = linearToSrgb(c);', (m) => NEAR_PHOTO_GLSL + m) : UPSCALE_FRAG,
     depthTest: false,
     depthWrite: false,
   });

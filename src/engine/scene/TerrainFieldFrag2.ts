@@ -97,7 +97,12 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float paveA = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.g) * paveSlopeW;
   float paveAny = max(paveC, paveA);
   // 차도 경계(pvN.g = 0.5) 바깥쪽 양옆(~1.5m)에 밝은 회색 경계선(연석/갓길 한 줄)을 그립니다.
+#ifdef NEAR_DETAIL
+  float roadEdgeSpan = max(0.0145, pvAa * 1.1);   // 연석 25 cm
+  vec2 ndGx = dFdx(vGround), ndGy = dFdy(vGround);
+#else
   float roadEdgeSpan = max(0.085, pvAa * 2.2);
+#endif
   float roadEdgeLine = paveSlopeW
     * (1.0 - paveA)
     * smoothstep(0.5 - roadEdgeSpan - pvAa, 0.5 - roadEdgeSpan + pvAa, pvN.g);

@@ -3,7 +3,7 @@ import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
-import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { LIT2_ENCODE_GLSL } from './terrainLook'; import { NEAR_GROUND_READ_GLSL } from './nearDetailGlsl';
 import { TERRAIN_NOISE_GLSL } from './groundProjection';
 import { TERRAIN_CANOPY_GLSL } from './terrainCanopyGlsl';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
@@ -119,11 +119,15 @@ uniform sampler2D uPaveTex;
 uniform float uPaveValid;
 uniform float uPaveHalfM;
 // 포장 지도(R 시멘트, G 아스팔트, B 고해상도 물)를 읽습니다. 범위 밖과 가장자리는 0 으로 줄입니다.
+${NEAR_GROUND_READ_GLSL}
 vec2 paveRaw(vec2 g) {
   // (켜짐 값 없이 읽습니다. 지도가 없을 때 묶인 빈 텍스처는 0 입니다.)
   vec2 pUv = (g + uUrbanEyeOffset + uPaveHalfM) / max(1.0, 2.0 * uPaveHalfM);
   if (pUv.x <= 0.0 || pUv.x >= 1.0 || pUv.y <= 0.0 || pUv.y >= 1.0) return vec2(0.0);
   float edge = 1.0 - smoothstep(0.85, 0.99, max(abs(pUv.x * 2.0 - 1.0), abs(pUv.y * 2.0 - 1.0)));
+#ifdef NEAR_DETAIL
+  pUv = ND_PAVE_V(pUv);
+#endif
   return texture2D(uPaveTex, pUv).rg * edge;
 }
 // 2026-11-18 가로등 빛 웅덩이(포장 텍스처 A — R 시멘트, G 아스팔트, B 고해상도 물). 0..1.
@@ -131,6 +135,9 @@ float paveLamp(vec2 g) {
   if (uPaveValid < 0.5) return 0.0;
   vec2 pUv = (g + uUrbanEyeOffset + uPaveHalfM) / max(1.0, 2.0 * uPaveHalfM);
   if (pUv.x <= 0.0 || pUv.x >= 1.0 || pUv.y <= 0.0 || pUv.y >= 1.0) return 0.0;
+#ifdef NEAR_DETAIL
+  pUv = ND_PAVE_V(pUv);
+#endif
   return texture2D(uPaveTex, pUv).a;
 }
 uniform float uLampGlow;
@@ -140,6 +147,9 @@ vec2 waterHiSample(vec2 g) {
   vec2 pUv = (g + uUrbanEyeOffset + uPaveHalfM) / max(1.0, 2.0 * uPaveHalfM);
   if (pUv.x <= 0.0 || pUv.x >= 1.0 || pUv.y <= 0.0 || pUv.y >= 1.0) return vec2(0.0);
   float edge = 1.0 - smoothstep(0.85, 0.99, max(abs(pUv.x * 2.0 - 1.0), abs(pUv.y * 2.0 - 1.0)));
+#ifdef NEAR_DETAIL
+  pUv = ND_PAVE_V(pUv);
+#endif
   return vec2(texture2D(uPaveTex, pUv).b, edge);
 }
 #endif

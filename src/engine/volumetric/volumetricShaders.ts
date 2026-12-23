@@ -14,7 +14,7 @@ import { GENUS_LS_AMT, GENUS_SHEET_B_GLSL } from './cloudFlowShader';
 import { macroLutGlsl, macroLutVectors, macroPairGlsl } from './macroShader';
 import { TERRAIN_DIST_GLSL } from '../scene/SceneComposer';
 import { SUN_RIDGE_DECODE_GLSL } from '../scene/TerrainField';
-import { LIT2_AMB_RANGE } from '../scene/terrainLook'; import { SKY_TINT } from '../scene/terrainSkyDir'; import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL, VOL_WATER_SSR_BLD_LIGHT_GLSL } from './volSurfaceCloudGlsl';
+import { LIT2_AMB_RANGE, nearDetailOn } from '../scene/terrainLook'; import { applyNearDetailSurface } from '../scene/nearDetailGlsl'; import { SKY_TINT } from '../scene/terrainSkyDir'; import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL, VOL_WATER_SSR_BLD_LIGHT_GLSL } from './volSurfaceCloudGlsl';
 export const GROUND_GRAIN_GLSL = [
   'uniform float groundGrain;', 'uniform float groundGrainCell;', 'uniform vec2 jitterGrid;',
   'uvec2 vgPcg(uvec2 v) {',
@@ -1194,6 +1194,7 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('farLutCol', new Uniform(new Vector4(-1, -1, -1, -1)));
     fx.uniforms.set('farCityUp', new Uniform(new Vector3()));
     fx.uniforms.set('farCutKm', new Uniform(initFarCutKm));
+    if (!IS_WEB && nearDetailOn()) src = applyNearDetailSurface(src);   // 웹은 volSurfacePass 가 맡음
     const aerialBase = src;
     fx.setFragmentShader(applyLightingFixAerial(src, lightingFlags));
     return aerialBase;

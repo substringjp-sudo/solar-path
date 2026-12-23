@@ -20,6 +20,8 @@ import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
+import { buildNearGround } from '../../utils/buildings/nearGround';
+import { nearDetailOn } from '../../engine/scene/terrainLook';
 import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import { SEA_MASK_RADIUS_M } from '../../engine';
 import { assignLayer, LAYER_MID } from '../../engine';
@@ -403,6 +405,10 @@ export function useSky3D4(c: C4) {
             urbanRetryCountRef.current = 0;
             urbanLoadedKeyRef.current = key;
             urbanCenterRef.current = { lat: maskLat, lng: maskLng };
+          }
+          if (nearDetailOn() && !mask.nearGround) {
+            mask.nearGround = await buildNearGround(maskLat, maskLng, controller.signal);
+            if (controller.signal.aborted || !terrainFieldRef.current) return;
           }
           terrainFieldRef.current.setUrbanMask(mask);
           buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);

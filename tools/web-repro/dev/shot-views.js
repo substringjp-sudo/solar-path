@@ -3,7 +3,7 @@
  *   sh tools/web-repro/build.sh
  *   node tools/web-repro/dev/shot-views.js /tmp/out/name '{"t":"2026-12-17T02:43:00Z","lat":37.45,"lon":127.145,"elevM":60,"eyeH":1.6,"sunAlt":29,"sunAz":176,"vol":1,"ring":1,"w":390,"h":640,"shots":[{"az":90,"el":1,"fov":60},{"az":300,"el":1,"fov":60}]}' [기다림 ms=40000]
  * → /tmp/out/name-0.png, -1.png … (shots 순서). 셰이더 항 가리기: 번들(.harness/web-repro/_expo/static/js/web/*.js) 안 GLSL 문자열을 잠깐 바꿔 찍음(저장소 코드는 그대로).
- * 하네스에서는 가까운 땅이 검게 나옴(폰과 다름, 이 스크립트와 무관한 기존 상태).
+ * look:{"near":1} 이면 근경 정밀(실험)로 찍음(`terrainLook.near`).
  */
 const { chromium } = require((process.env.PW_DIR || '/tmp/pw') + '/node_modules/playwright-core');
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');

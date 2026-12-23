@@ -5,6 +5,7 @@
  * 산·언덕·지평선·구름·해·달과의 앞뒤 가림(depth)이 정확히 일치하며
  * 볼륨 하늘의 `LAYER_TERRAIN_DIST`(구름 차단) · `LAYER_TERRAIN_LIT`(하늘/태양/연무 조도)에도 함께 들어갑니다.
  */
+import { nearDetailDefines, nearDetailOn } from './terrainLook'; import { refineNearWalls } from '../../utils/buildings/nearWalls';
 import * as THREE from 'three';
 import { makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/terrain/demTiles';
 import { makeTuningUniforms } from '../../utils/weather/atmosphere';
@@ -243,13 +244,13 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
 
   const litMaterial = material.clone();
   litMaterial.uniforms = material.uniforms;
-  litMaterial.defines = { TERRAIN_LIT_OUT: 1 };
+  litMaterial.defines = { TERRAIN_LIT_OUT: 1, ...nearDetailDefines() };
   litMaterial.transparent = false;
   litMaterial.blending = THREE.NoBlending;
 
   const windowMaterial = material.clone();
   windowMaterial.uniforms = material.uniforms;
-  windowMaterial.defines = { TERRAIN_WINDOW_OUT: 1 };
+  windowMaterial.defines = { TERRAIN_WINDOW_OUT: 1, ...nearDetailDefines() };
   windowMaterial.transparent = true;
   windowMaterial.blending = THREE.AdditiveBlending;
   windowMaterial.depthWrite = false;
@@ -651,7 +652,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     },
     setBuildings: (data) => {
       serial++;
-      const nextGeo = data ? createBuildingThreeGeometry(data) : new THREE.BufferGeometry();
+      const nextGeo = data ? createBuildingThreeGeometry(nearDetailOn() ? refineNearWalls(data) : data) : new THREE.BufferGeometry();
       mesh.geometry = nextGeo;
       distMesh.geometry = nextGeo;
       litMesh.geometry = nextGeo;

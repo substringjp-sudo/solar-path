@@ -7,7 +7,7 @@ import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
-import { getDefaultEngineProfile } from '../volumetric/engineProfile';
+import { nearSwitch, NEAR_WINDOW_GLSL, NEAR_WINDOW_LIGHT_GLSL, NEAR_WINDOW_LIT_GLSL } from './nearDetailGlsl'; import { getDefaultEngineProfile } from '../volumetric/engineProfile';
 
 const BLD_BUDGET = getDefaultEngineProfile().budget;
 const BLD_SH_STEPS = BLD_BUDGET.bldShadowSteps;
@@ -109,7 +109,7 @@ float bf_hash13(vec3 p3) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-float bf_crossImpulse(vec2 q, float seed) {
+${NEAR_WINDOW_GLSL}float bf_crossImpulse(vec2 q, float seed) {
   vec3 p3 = fract(vec3(q.xy, seed) * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
   float h = fract((p3.x + p3.y) * p3.z);
@@ -254,7 +254,7 @@ void main() {
   vec2 dwy = clamp(dFdy(wallXY), vec2(-6.0), vec2(6.0));
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 8500.0 || eyeWinFade <= 0.001) discard;
-  if (wallXY.x < 0.0 || wallXY.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
+${nearSwitch('  if (wallXY.x < 0.0 || abs(vNormalW.y) > 0.5) discard;   // 비탈에서 드러난 아래층(음수 행)에도 창', '  if (wallXY.x < 0.0 || wallXY.y < 0.0 || abs(vNormalW.y) > 0.5) discard;')}
   float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
   if (uGroundGrain > 0.5) {
     float grainR = mix(0.10, 0.25, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
@@ -264,7 +264,7 @@ void main() {
   float cellU = wallXY.x / ${WINDOW_CELL_M.toFixed(1)};
   float cellV = wallXY.y / ${WINDOW_CELL_M.toFixed(1)};
   float colIdx = floor(cellU), rowIdx = floor(cellV);
-  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx < 0.0 || rowIdx >= vWallCoord.w) discard;
+${nearSwitch('  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx >= vWallCoord.w) discard;\n  if (rowIdx < 0.0) rowIdx += 211.0;   // 난수 함수는 0 이상에서만 고르게 섞임', '  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx < 0.0 || rowIdx >= vWallCoord.w) discard;')}
   float totalWin = vWallCoord.z * vWallCoord.w;
   float rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
   // 저녁~초야간에는 소형 3D 벽면도 원거리 불빛과 마찬가지로 최소 점등 확률을 보장하고, 심야에는 자연 소등을 유지합니다.
@@ -296,7 +296,7 @@ void main() {
     sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
       * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.20 * bleedFade;
   }
-  if (max(paneCore, wallBleed + sillBounce) < 0.006) discard;
+${NEAR_WINDOW_LIGHT_GLSL}  if (max(paneCore, wallBleed + sillBounce) < 0.006) discard;
   float rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
   vec3 winTint = lh_lightTint(rTone);
   float interiorGrad = 0.78 + 0.30 * clamp((vF - yLo) / max(0.05, yHi - yLo), 0.0, 1.0);
@@ -431,7 +431,7 @@ void main() {
     float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
     float cellU = litWallXY.x / ${WINDOW_CELL_M.toFixed(1)}, cellV = litWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
     float colIdx = floor(cellU), rowIdx = floor(cellV);
-    if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {
+${nearSwitch('    bool winRowOk = rowIdx < vWallCoord.w;\n    if (rowIdx < 0.0) rowIdx += 211.0;\n    if (colIdx >= 0.0 && colIdx < vWallCoord.z && winRowOk) {', '    if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {')}
       float totalWin = vWallCoord.z * vWallCoord.w, rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
       float litQuota = mix(floor(rawQuota), max(rawQuota, min(totalWin, 1.0) * step(0.15, styleRate)), smoothstep(0.02, 0.08, styleRate));
       float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
@@ -443,8 +443,7 @@ void main() {
       }
     }
   }
-  bldDist.a = bldWinEmit;
-  pc_fragColor2 = bldDist;
+  bldDist.a = bldWinEmit;${NEAR_WINDOW_LIT_GLSL}  pc_fragColor2 = bldDist;
 }
 #else
 

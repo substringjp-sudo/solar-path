@@ -1,4 +1,6 @@
 /** FIELD_FRAG 조각 3/4 — 이어 붙이면 원래 문자열(줄 단위 경계). 조립은 원본 파일. */
+import { NEAR_GROUND_LIT_GLSL, NEAR_GROUND_WET_GLSL } from './nearDetailGlsl';
+
 export const FIELD_FRAG_3 = /* glsl */ `
       // 급경사 암벽(slope > 0.44)과 바람이 강한 볼록 능선은 눈이 미끄러져 암반·식생이 드러나고, 완만한 사면과 골짜기에는 눈이 두껍게 남음
       float ridgeScour = clamp(-localConcavity, 0.0, 0.75) * smoothstep(0.25, 0.65, slope) * 0.35;
@@ -432,7 +434,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
   vec3 asphaltLit = vec3(0.017, 0.019, 0.024) * paveGrain;
   vec3 outLitAlb = mix(natLitAlb, urbLitAlb, urbanMask);
   outLitAlb = mix(mix(mix(outLitAlb, concreteLit, paveC), roadEdgeLit, roadEdgeLine), asphaltLit, paveA);
-  if (snowMask > 0.001) {
+${NEAR_GROUND_LIT_GLSL}  if (snowMask > 0.001) {
     vec3 snowLit = vec3(0.46, 0.50, 0.57) * snowDrift * (0.94 + 0.12 * (convex - 0.5));
     outLitAlb = mix(outLitAlb, snowLit, snowMask);
     sheen = mix(sheen, max(sheen, 0.16 * slopeFlat), snowMask * 0.45);
@@ -441,7 +443,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
     outLitAlb *= mix(1.0, mix(0.68, 0.54, paveAny), rainWet);
     sheen = max(sheen, rainWet * mix(0.22, 0.58, paveAny) * slopeFlat * (1.0 - forestMask));
   }
-  // 호수·강 가장자리 젖은 물가 띠(lakeShoreWet)로 수면과 육지 경계를 부드럽게 이어줍니다.
+${NEAR_GROUND_WET_GLSL}  // 호수·강 가장자리 젖은 물가 띠(lakeShoreWet)로 수면과 육지 경계를 부드럽게 이어줍니다.
   outLitAlb *= mix(1.0, 0.68, lakeShoreWet);
   sheen = max(sheen, lakeShoreWet * 0.25 * slopeFlat * uLookSheen);
   vec3 inlandWaterAlb = mix(vec3(0.024, 0.056, 0.058), vec3(0.010, 0.036, 0.054), smoothstep(0.35, 0.92, waterRawFlat));
