@@ -34,7 +34,7 @@ export interface TerrainLook {
   /** 자료 아래 미세 기복(0.5~4m 요철)의 법선 세기. 0 이면 끔. 낮은 해가 스칠 때 땅의 결로 읽힙니다. */
   micro: number;
   /**
-   * 근경 정밀(실험, 기본 0): 유리창 하늘 되비침 · 실제 치수 도로 선 · 접촉 그늘 · 사진 마무리(`nearDetailGlsl.ts`).
+   * 근경 정밀(기본 1, 2026-12-23 켬): 유리창 하늘 되비침 · 실제 치수 도로 선 · 접촉 그늘 · 사진 마무리(`nearDetailGlsl.ts`).
    * 재질을 만들 때 한 번 읽습니다(실행 중에 바꿔도 이미 만든 재질에는 안 걸림). 웹 주소 `?near=1`, 앱 시험판은 `EXPO_PUBLIC_NEAR_DETAIL=1`.
    */
   near: number;
@@ -45,7 +45,9 @@ export interface TerrainLook {
   nature: number;
 }
 
-const nearDefault = (typeof window !== 'undefined' && /[?&]near=1/.test(window.location?.search ?? '')) || (typeof process !== 'undefined' && process.env.EXPO_PUBLIC_NEAR_DETAIL === '1') ? 1 : 0;
+// 근경 정밀은 2026-12-23 부터 기본 켬(사용자 결정). 끄려면 웹 `?near=0`, 앱 빌드 `EXPO_PUBLIC_NEAR_DETAIL=0`.
+const nearOff = (typeof window !== 'undefined' && /[?&]near=0/.test(window.location?.search ?? '')) || (typeof process !== 'undefined' && process.env.EXPO_PUBLIC_NEAR_DETAIL === '0');
+const nearDefault = nearOff ? 0 : 1;
 
 const natureDefault = (typeof window !== 'undefined' && /[?&]nature=1/.test(window.location?.search ?? '')) || (typeof process !== 'undefined' && process.env.EXPO_PUBLIC_NATURE === '1') ? 1 : 0;
 
