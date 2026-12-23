@@ -81,7 +81,7 @@ export function isMaterialCompiled(
   return props.__version === material.version;
 }
 
-/** 해당 renderer에서 material의 현재 버전이 비동기 컴파일(compileAsync) 진행 중인지 확인합니다. */
+/** 해당 renderer에서 material의 현재 버전이 비동기 컴파일 진행 중인지 확인합니다. */
 export function isMaterialCompiling(
   renderer: THREE.WebGLRenderer,
   material: THREE.Material | null | undefined,
@@ -122,10 +122,38 @@ export function compileSingleMaterial(
   return { compiled: true, ms: dt };
 }
 
+/** 링크가 이 시간을 넘으면 콘솔에 한 번 알립니다(Windows FXC 는 큰 셰이더가 수십 초 걸림). 완료로 치지는 않습니다. */
+const SLOW_LINK_LOG_MS = 8000;
+/** 링크 완료 확인 간격(ms). 컨텍스트가 유실된 동안에는 드물게 확인합니다. */
+const LINK_POLL_MS = 10;
+const LINK_POLL_LOST_MS = 250;
+
+type LinkingProgram = { isReady?: () => boolean };
+type LinkWait = { material: THREE.Material; program: LinkingProgram };
+
+function currentProgramOf(renderer: THREE.WebGLRenderer, material: THREE.Material): LinkingProgram | undefined {
+  return (renderer as unknown as {
+    properties?: { get(o: object): { currentProgram?: LinkingProgram } | undefined };
+  }).properties?.get(material)?.currentProgram;
+}
+
 /**
- * Three.js r164+ `renderer.compileAsync()` (KHR_parallel_shader_compile)로 단일 재질을 백그라운드 워커 스레드에서
- * 논블로킹 컴파일·링크합니다. 이미 컴파일 완료되었거나 진행 중이면 즉시 건너뜁니다.
- * `compileAsync` 미지원 환경에서는 동기 `compileSingleMaterial`로 폴백합니다.
+ * 링크가 끝났는지 봅니다. `gone` = 그 사이 재질이 폐기·재컴파일되었거나 컨텍스트가 새로 만들어짐(완료로 치지 않음).
+ * three 의 `compileAsync` 는 이 경우 타이머 안에서 예외를 던져 약속이 영영 안 끝났으므로 직접 확인합니다.
+ */
+function linkState(renderer: THREE.WebGLRenderer, waits: readonly LinkWait[]): 'ready' | 'wait' | 'gone' {
+  for (const w of waits) {
+    if (currentProgramOf(renderer, w.material) !== w.program) return 'gone';
+    if (!w.program.isReady?.()) return 'wait';
+  }
+  return 'ready';
+}
+
+/**
+ * `renderer.compile()` 로 링크를 시작하고 KHR_parallel_shader_compile 완료 여부를 폴링합니다(논블로킹).
+ * 링크가 실제로 끝나기 전에는 완료로 치지 않습니다 — 끝나지 않은 프로그램으로 그리면 GL 이 링크가 끝날 때까지
+ * 화면을 멈춥니다. 그동안 호출자는 이전 결과를 유지하고, 로딩 화면은 자체 상한(App.tsx)으로 넘어갑니다.
+ * 이미 컴파일 완료되었거나 진행 중이면 즉시 건너뜁니다. 비동기 미지원 환경은 동기 `compileSingleMaterial`.
  */
 export function compileSingleMaterialAsync(
   renderer: THREE.WebGLRenderer,
@@ -140,17 +168,11 @@ export function compileSingleMaterialAsync(
   if (mat && (isMaterialCompiled(renderer, mat) || isMaterialCompiling(renderer, mat))) {
     return { started: false, syncCompiled: false, ms: 0 };
   }
-  const asyncFn = (renderer as unknown as {
-    compileAsync?: (obj: THREE.Object3D, cam: THREE.Camera, tgt?: THREE.Scene) => Promise<THREE.Object3D>;
-  }).compileAsync;
-  if (typeof asyncFn !== 'function') {
+  if (typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync !== 'function') {
     const sync = compileSingleMaterial(renderer, object, camera, targetScene, explicitMat, renderTarget);
     return { started: sync.compiled, syncCompiled: sync.compiled, ms: sync.ms };
   }
   const ver = mat ? mat.version : 0;
-  if (mat) {
-    getRendererVerMap(compilingVersions, renderer).set(mat, ver);
-  }
   const hasRtSwitch = renderTarget !== undefined && typeof renderer.getRenderTarget === 'function' && typeof renderer.setRenderTarget === 'function';
   const prevRt = hasRtSwitch ? renderer.getRenderTarget() : null;
   if (hasRtSwitch) renderer.setRenderTarget(renderTarget);
@@ -159,45 +181,57 @@ export function compileSingleMaterialAsync(
   if (isWeb && label) {
     console.warn(`[ForeScape WebGL Diag:compile-start] ${label}`);
   }
-  let promise: Promise<THREE.Object3D>;
+  let materials: Set<THREE.Material> | undefined;
   try {
-    promise = asyncFn.call(renderer, object, camera, targetScene);
-  } catch (err) {
+    materials = renderer.compile(object, camera, targetScene) as unknown as Set<THREE.Material> | undefined;
+  } finally {
     if (hasRtSwitch) renderer.setRenderTarget(prevRt);
-    if (mat) compilingVersions.get(renderer)?.delete(mat);
-    if (isWeb && label) console.warn(`[ForeScape WebGL Diag:compile-throw] ${label}`, err);
-    const sync = compileSingleMaterial(renderer, object, camera, targetScene, explicitMat, renderTarget);
-    return { started: sync.compiled, syncCompiled: sync.compiled, ms: sync.ms };
   }
-  if (hasRtSwitch) renderer.setRenderTarget(prevRt);
   const kickMs = nowMs() - t0;
-  let settled = false;
-  const finishMat = (reason: 'ok' | 'err' | 'timeout') => {
-    if (settled) return;
-    settled = true;
-    const totalMs = Math.round(nowMs() - t0);
+
+  const waits: LinkWait[] = [];
+  const targets = new Set<THREE.Material>(materials ?? []);
+  if (mat) targets.add(mat);
+  targets.forEach((material) => {
+    const program = currentProgramOf(renderer, material);
+    if (program && typeof program.isReady === 'function') waits.push({ material, program });
+  });
+  if (mat) {
+    getRendererVerMap(compilingVersions, renderer).set(mat, ver);
+  }
+
+  let slowLogged = false;
+  const poll = () => {
+    const lost = (renderer as unknown as { getContext?: () => { isContextLost?: () => boolean } | undefined })
+      .getContext?.()?.isContextLost?.() === true;
+    let state: 'ready' | 'wait' | 'gone' | 'err' = 'wait';
+    if (!lost) {
+      try {
+        state = linkState(renderer, waits);
+      } catch {
+        state = 'err';
+      }
+    }
+    if (state === 'wait') {
+      if (!slowLogged && nowMs() - t0 >= SLOW_LINK_LOG_MS) {
+        slowLogged = true;
+        if (isWeb && label) console.warn(`[ForeScape WebGL Diag:compile-slow] ${label} 아직 링크 중`);
+      }
+      setTimeout(poll, lost ? LINK_POLL_LOST_MS : LINK_POLL_MS);
+      return;
+    }
     if (isWeb && label) {
-      console.warn(`[ForeScape WebGL Diag:compile-${reason}] ${label} ${totalMs}ms`);
+      console.warn(`[ForeScape WebGL Diag:compile-${state === 'ready' ? 'ok' : state}] ${label} ${Math.round(nowMs() - t0)}ms`);
     }
     if (mat) {
       if (compilingVersions.get(renderer)?.get(mat) === ver) {
         compilingVersions.get(renderer)?.delete(mat);
       }
-      // 실패·타임아웃 시 무한 재시도로 로딩 90% 데드락에 빠지지 않도록 버전 완료 처리
-      getRendererVerMap(precompiledVersions, renderer).set(mat, ver);
+      // 'gone' 은 다음 단계에서 새 프로그램으로 다시 겁니다. 'err' 는 무한 재시도를 막으려 완료로 두고 첫 draw 에 맡깁니다.
+      if (state !== 'gone') getRendererVerMap(precompiledVersions, renderer).set(mat, ver);
     }
   };
-  const timeoutId = isWeb ? setTimeout(() => finishMat('timeout'), 8000) : null;
-  promise.then(
-    () => {
-      if (timeoutId !== null) clearTimeout(timeoutId);
-      finishMat('ok');
-    },
-    () => {
-      if (timeoutId !== null) clearTimeout(timeoutId);
-      finishMat('err');
-    },
-  );
+  setTimeout(poll, LINK_POLL_MS);
   return { started: true, syncCompiled: false, ms: kickMs };
 }
 

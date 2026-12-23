@@ -147,6 +147,38 @@ console.log('\n=== [2] glCallStats & staggeredShaderCompiler 단위 검증 ===')
     `동일 버전 재큐잉 시 중복 컴파일·중복 로그 없음 (extra=${extraRes.compiled}, logs=${doneCountAfter})`);
 }
 
+/** 비동기 링크 대기: 링크가 끝나기 전에는 완료가 아니고, 그 사이 폐기된 재질 때문에 멈추지 않아야 합니다. */
+async function runAsyncReadinessCheck() {
+  console.log('\n=== [2b] 비동기 링크 완료 판정 ===');
+  const stagger = require(path.join(root, 'src/utils/perf/staggeredShaderCompiler.ts'));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let ready = false;
+  const props = new Map();
+  const renderer = {
+    properties: { get(m) { if (!props.has(m)) props.set(m, {}); return props.get(m); } },
+    compileAsync() {},
+    compile(obj) {
+      this.properties.get(obj.material).currentProgram = { isReady: () => ready };
+      return new Set([obj.material]);
+    },
+  };
+  const slow = { material: { version: 1 } };
+  stagger.compileSingleMaterialAsync(renderer, slow, {});
+  await sleep(60);
+  const pending = !stagger.isMaterialCompiled(renderer, slow.material) && stagger.isMaterialCompiling(renderer, slow.material);
+  ready = true;
+  await sleep(60);
+  ok(pending && stagger.isMaterialCompiled(renderer, slow.material) && !stagger.isMaterialCompiling(renderer, slow.material),
+    '링크가 끝나야 완료로 판정(끝나기 전에는 진행 중)');
+  ready = false;
+  const gone = { material: { version: 1 } };
+  stagger.compileSingleMaterialAsync(renderer, gone, {});
+  props.delete(gone.material); // material.dispose() 뒤와 같은 상태
+  await sleep(60);
+  ok(!stagger.isMaterialCompiled(renderer, gone.material) && !stagger.isMaterialCompiling(renderer, gone.material),
+    '링크 중 폐기된 재질은 예외 없이 대기에서 빠지고 완료로 치지 않음');
+}
+
 async function runRealWebGL2Benchmark() {
   const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   let pwMod = null;
@@ -351,6 +383,7 @@ async function runRealWebGL2Benchmark() {
 }
 
 (async () => {
+  await runAsyncReadinessCheck();
   await runRealWebGL2Benchmark();
   console.log(`\n[verify-shader-stagger] pass=${pass} fail=${fail}`);
   if (fail > 0) process.exit(1);

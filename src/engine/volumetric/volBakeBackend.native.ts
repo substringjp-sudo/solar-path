@@ -12,6 +12,7 @@ import { EffectComposer, EffectPass, RenderPass } from 'postprocessing';
 import { glLinkMark } from '../../utils/perf/glCallStats';
 import { perfMark } from '../../utils/perf/appPerf';
 import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
+import { createSyncLayerReader } from './volumetricBakeSave';
 import type {
   PrecompileStepResult,
   VolBakeBackend,
@@ -25,6 +26,7 @@ const yieldGpuFrame = (): Promise<void> => new Promise<void>(r => setTimeout(r, 
 export const nativeVolBakeBackend: VolBakeBackend = {
   name: 'native',
   saveDiskBakeCache: true,
+  readLayers: createSyncLayerReader(() => nativeVolBakeBackend.yieldGpuFrame()),
 
   logDiag(): void {
     // 네이티브에서는 웹 전용 로딩 진단 로그를 출력하지 않습니다.

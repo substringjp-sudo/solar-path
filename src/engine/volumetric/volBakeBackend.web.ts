@@ -4,7 +4,7 @@
  * - GPU 동기화: `requestAnimationFrame` + `gl.fenceSync` 비동기 폴링 및 적응형 슬라이스 축소
  * - 렌더링 파이프라인: `VolSurfacePass` + `VolWebComposer` 2-패스 분리(FXC 컴파일 폭주/TDR 회피)
  * - 셰이더 컴파일: `KHR_parallel_shader_compile` 기반 순차 비동기 컴파일 (`cap = 1`)
- * - 디스크 캐시 저장: 동기 `readPixels` 비용 회피를 위해 생략
+ * - 디스크 캐시 저장: PBO + fenceSync 비동기 읽기(화면을 멈추지 않음) → IndexedDB
  */
 import type { Uniform, WebGLRenderer } from 'three';
 import { glLinkMark } from '../../utils/perf/glCallStats';
@@ -16,6 +16,7 @@ import {
 } from '../../utils/perf/staggeredShaderCompiler';
 import { createVolSurfacePass } from './volSurfacePass';
 import { createVolWebComposer } from './volWebComposer';
+import { bindLayerForRead } from './volumetricBakeSave';
 import type {
   PrecompileStepResult,
   VolBakeBackend,
@@ -64,7 +65,39 @@ const waitWebGpuFence = async (gl: WebGL2RenderingContext | null | undefined): P
 
 export const webVolBakeBackend: VolBakeBackend = {
   name: 'web',
-  saveDiskBakeCache: false,
+  saveDiskBakeCache: true,
+
+  // 읽기 명령을 픽셀 버퍼(PBO)에 모두 걸어 두고, GPU 가 끝난 뒤 한 번에 가져옵니다. 동기 readPixels 는 장마다 GPU 를 기다려 화면이 멈춤.
+  async readLayers(renderer: WebGLRenderer, reads): Promise<boolean> {
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    const prev = renderer.getRenderTarget();
+    const pbo = gl.createBuffer();
+    try {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, reads.reduce((a, r) => a + r.out.byteLength, 0), gl.STREAM_READ);
+      let off = 0;
+      for (const r of reads) {
+        if (!bindLayerForRead(renderer, gl, r)) return false;
+        gl.readPixels(0, 0, r.width, r.height, gl.RGBA, r.glType, off);
+        off += r.out.byteLength;
+      }
+      renderer.setRenderTarget(prev);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); // 기다리는 동안 다른 readPixels 가 이 버퍼로 들어오지 않게
+      await waitWebGpuFence(gl);
+      if (gl.isContextLost()) return false;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+      off = 0;
+      for (const r of reads) {
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, off, r.out);
+        off += r.out.byteLength;
+      }
+      return true;
+    } finally {
+      renderer.setRenderTarget(prev);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.deleteBuffer(pbo);
+    }
+  },
 
   logDiag(stage: string): void {
     console.log(`[ForeScape WebGL Diag:vol-stage] ${stage}`);

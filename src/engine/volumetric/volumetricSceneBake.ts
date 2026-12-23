@@ -13,7 +13,8 @@ import {
   NativeCloudShape,
   type NativeAtmosphereLutTextures,
 } from '../atmosphere';
-import { atmosGeneratorCache, cloudNoiseCache, getNoiseDiskCacheAdapter, hashString32, LUT_CACHE_VERSION, LUT_MAGIC, LUT_RT_FIELDS, NOISE_CACHE_HEADER, NOISE_CACHE_MAGIC, NOISE_CACHE_NAME, restoreLutTextures } from './volumetricCache';
+import { saveLutTextures, saveNoise } from './volumetricBakeSave';
+import { atmosGeneratorCache, cloudNoiseCache, getNoiseDiskCacheAdapter, hashString32, LUT_CACHE_VERSION, NOISE_CACHE_HEADER, NOISE_CACHE_MAGIC, NOISE_CACHE_NAME, restoreLutTextures } from './volumetricCache';
 import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
 import { setTsunShader, setTsunUniforms } from './cloudGenusShaders';
 import { measureIlluminance } from './illuminanceProbe';
@@ -119,80 +120,6 @@ export async function runVolStage1(c: VolC1) {
     t.colorSpace = NoColorSpace; t.needsUpdate = true;
     return { shape: t };
   };
-  /** 144³ 3D 구름 노이즈를 디스크에 저장(첫 실행 한 번). */
-  const saveNoise = async (shape: NativeCloudShape) => {
-    const noiseDiskCacheAdapter = getNoiseDiskCacheAdapter();
-    if (!noiseDiskCacheAdapter) return;
-    const gl = renderer.getContext() as WebGL2RenderingContext;
-    const S = shape.size;
-    const nS = S * S * S;
-    const out = new Uint8Array(NOISE_CACHE_HEADER + nS);
-    const dv = new DataView(out.buffer);
-    dv.setUint32(0, NOISE_CACHE_MAGIC, true); dv.setUint32(4, S, true); dv.setUint32(8, 0, true); dv.setUint32(12, 0, true);
-    const prev = renderer.getRenderTarget();
-    const tmp = new Uint8Array(S * S * 4);
-    for (let layer = 0; layer < S; layer++) {
-      renderer.setRenderTarget(shape.renderTarget as never, layer);
-      gl.readPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, tmp);
-      const base = NOISE_CACHE_HEADER + layer * S * S;
-      for (let i = 0, k = 0; i < S * S; i++, k += 4) out[base + i] = tmp[k];
-      if ((layer + 1) % 24 === 0) {
-        renderer.setRenderTarget(prev);
-        await yieldGpuFrame();
-      }
-    }
-    renderer.setRenderTarget(prev);
-    noiseDiskCacheAdapter.write(NOISE_CACHE_NAME, out);
-    perfMark('장면생성:3D 노이즈 파일에 저장', { MB: out.byteLength / 1048576 });
-  };
-
-  /** 방금 만든 대기 표를 렌더 타깃에서 읽어 파일에 저장(첫 실행 한 번). */
-  const saveLutTextures = async (gen: NativeAtmosphereLutGenerator, name: string) => {
-    const noiseDiskCacheAdapter = getNoiseDiskCacheAdapter();
-    if (!noiseDiskCacheAdapter) return;
-    const gl = renderer.getContext() as WebGL2RenderingContext;
-    const g = gen as unknown as Record<string, { width: number; height: number; depth?: number; isWebGL3DRenderTarget?: boolean } | undefined> & { type: number };
-    const isHalf = g.type === HalfFloatType;
-    const glType = isHalf ? 0x140b : gl.FLOAT;
-    const entries: { slot: number; rt: { width: number; height: number; depth?: number; isWebGL3DRenderTarget?: boolean } }[] = [];
-    LUT_RT_FIELDS.forEach((f, slot) => { const rt = g[f]; if (rt) entries.push({ slot, rt }); });
-    const total = entries.reduce((a, e) => a + e.rt.width * e.rt.height * (e.rt.isWebGL3DRenderTarget ? (e.rt.depth ?? 1) : 1) * 4 * (isHalf ? 2 : 4), 0);
-    const headLen = 12 + entries.length * 28;
-    const out = new Uint8Array(headLen + total);
-    const dv = new DataView(out.buffer);
-    dv.setUint32(0, LUT_MAGIC, true); dv.setUint32(4, isHalf ? 1 : 2, true); dv.setUint32(8, entries.length, true);
-    const prev = renderer.getRenderTarget();
-    let off = headLen;
-    try {
-      for (let k = 0; k < entries.length; k++) {
-        const { slot, rt } = entries[k];
-        const is3D = !!rt.isWebGL3DRenderTarget;
-        const w = rt.width, h = rt.height, d = is3D ? (rt.depth ?? 1) : 1;
-        const per = w * h * 4;
-        const len = per * d * (isHalf ? 2 : 4);
-        const e = 12 + k * 28;
-        dv.setUint32(e, slot, true); dv.setUint32(e + 4, is3D ? 1 : 0, true);
-        dv.setUint32(e + 8, w, true); dv.setUint32(e + 12, h, true); dv.setUint32(e + 16, d, true); dv.setUint32(e + 20, len, true);
-        const view = isHalf ? new Uint16Array(out.buffer, off, per * d) : new Float32Array(out.buffer, off, per * d);
-        for (let layer = 0; layer < d; layer++) {
-          if (is3D) renderer.setRenderTarget(rt as never, layer); else renderer.setRenderTarget(rt as never);
-          if (layer === 0) {
-            const fmt = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT), typ = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE);
-            if (isHalf && (fmt !== gl.RGBA || typ !== 0x140b)) { renderer.setRenderTarget(prev); return; }
-          }
-          const sub = view.subarray(layer * per, (layer + 1) * per);
-          gl.readPixels(0, 0, w, h, gl.RGBA, glType, sub as ArrayBufferView);
-          if (is3D && (layer + 1) % 8 === 0) { renderer.setRenderTarget(prev); await yieldGpuFrame(); }
-        }
-        off += len;
-      }
-    } finally {
-      renderer.setRenderTarget(prev);
-    }
-    noiseDiskCacheAdapter.write(name, out);
-    perfMark('장면생성:대기 표 파일에 저장', { MB: out.byteLength / 1048576 });
-  };
-
   ckpt('노이즈 전');
   let cachedNoise = cloudNoiseCache.get(renderer);
   if (!cachedNoise) {
@@ -217,7 +144,7 @@ export async function runVolStage1(c: VolC1) {
       await yieldGpuFrame();
       cachedNoise = { shape };
       cloudNoiseCache.set(renderer, cachedNoise);
-      if (volBakeBackend.saveDiskBakeCache) { try { await saveNoise(shape); } catch { /* 저장 실패는 무시 */ } }
+      if (volBakeBackend.saveDiskBakeCache) { try { await saveNoise(renderer, shape, volBakeBackend.readLayers); } catch { /* 저장 실패는 무시 */ } }
       volBakeBackend.logDiag('noise-done');
     }
     perfEnd(pNoise);
@@ -281,7 +208,7 @@ export async function runVolStage1(c: VolC1) {
         mapForRenderer.set(cacheKey, { generator, textures: lutTextures, spectral: vst.spectral });
         await yieldGpuFrame();
         if (volBakeBackend.saveDiskBakeCache && lutName && vst.spectral === wantSpectral) {
-          try { await saveLutTextures(generator, lutName); } catch { /* 저장 실패는 무시 */ }
+          try { await saveLutTextures(renderer, generator, lutName, volBakeBackend.readLayers); } catch { /* 저장 실패는 무시 */ }
         }
         volBakeBackend.logDiag('lut-saved');
       }

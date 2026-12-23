@@ -18,7 +18,7 @@ export interface EngineCapabilities {
   useFenceSync: boolean;
   /** `KHR_parallel_shader_compile` 기반 비동기 순차 컴파일을 사용할지 여부 */
   useAsyncCompile: boolean;
-  /** 3D 노이즈·대기 표(LUT)를 디스크에 리드백 저장할지 여부 (웹은 동기 readPixels 비용으로 생략) */
+  /** 3D 노이즈·대기 표(LUT)를 디스크에 리드백 저장할지 여부 (웹은 PBO 비동기 읽기) */
   useDiskBakeCache: boolean;
   /** 웹 로딩 단계 진단 로그(`[ForeScape WebGL Diag:vol-stage]`) 출력 여부 */
   logWebDiag: boolean;
@@ -91,7 +91,7 @@ const WEB_PROFILE: EngineProfile = {
     hasGetContextAttributes: true,
     useFenceSync: true,
     useAsyncCompile: true,
-    useDiskBakeCache: false,
+    useDiskBakeCache: true,
     logWebDiag: true,
     useTwoPassSurface: true,
     useCityAzTexture: true,

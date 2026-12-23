@@ -162,6 +162,9 @@ export function glStage0(k: GK0) {
       };
     }
     const renderer = new Renderer({ gl });
+    // 웹: 화면 출력도 렌더 타깃과 같은 선형 색공간 — 다르면 three 가 같은 재질을 두 번 컴파일합니다(미리 컴파일이 헛돌고 첫 장면에서 동기 링크).
+    // 자체 셰이더는 영향 없고 내장 재질(방위 링 등)만 폰(축소 캔버스=선형)과 같아집니다. 네이티브는 postprocessing 이 이 값을 읽어 그대로 둡니다.
+    if (Platform.OS === 'web') renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     // 네이티브(expo-gl)에서는 링크 직후 동기 블로킹을 피하기 위해 끄고, 웹에서는 WebGL2 셰이더 컴파일/링크 오류를 콘솔에 노출합니다.
     renderer.debug.checkShaderErrors = Platform.OS === 'web';
     let webShaderErrCount = 0;

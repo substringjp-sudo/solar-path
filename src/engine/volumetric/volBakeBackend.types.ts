@@ -6,6 +6,7 @@ import type { EffectComposer, EffectPass } from 'postprocessing';
 import type { NativeAerialPerspectiveEffect, NativeCloudState } from '../atmosphere';
 import type { LightingFixFlags } from './lightingFix';
 import type { VolSurfacePass } from './volSurfacePass';
+import type { LayerReader } from './volumetricBakeSave';
 import type { VolWebComposer } from './volWebComposer';
 
 export type VolPassTarget = {
@@ -61,6 +62,8 @@ export type VolPipelineResult = {
 export interface VolBakeBackend {
   readonly name: 'web' | 'native';
   readonly saveDiskBakeCache: boolean;
+  /** 구운 노이즈·대기 표를 저장하려고 GPU 에서 읽는 방식(웹: PBO 비동기, 앱: 동기). */
+  readonly readLayers: LayerReader;
   logDiag(stage: string): void;
   isContextLost(gl: WebGL2RenderingContext | WebGLRenderingContext | null | undefined): boolean;
   yieldGpuFrame(): Promise<void>;

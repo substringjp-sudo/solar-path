@@ -171,7 +171,7 @@ export function glStage2(k: GK2) {
       volBusyRef.current = true;
       setVolumetricStatus({ phase: 'creating', sinceMs: Date.now(), error: null });
       perfMark('GL:볼륨 장면 만들기 요청');
-      const tAtmos = Date.now();
+      const tAtmos = Date.now(), volW = gl.drawingBufferWidth, volH = gl.drawingBufferHeight; // 만드는 사이 웹 캔버스가 줄 수 있어(DPR 2→1.5) 만든 크기를 적음
       const s = skySettingsRef.current;
       const isLowSpecInit = (s.pixelArtRows ?? 0) > 0;
       const volInitOpts = buildVolInitOpts(s);
@@ -180,7 +180,7 @@ export function glStage2(k: GK2) {
       // 앱에서만: 느린 동기 읽기(expo-gl) 뒤로 측광을 미룸. 하네스(`__volCreateOpts` 가 있는 경우)는 프레임 간격이 결정적이도록 끔.
       setExposureMeterAdaptive(!harnessVolOpts);
       (harnessVolOpts ? harnessVolOpts(renderer as unknown as THREE.WebGLRenderer) : Promise.resolve({}))
-        .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, gl.drawingBufferWidth, gl.drawingBufferHeight, {
+        .then(extra => mod.createVolumetricScene(renderer as unknown as THREE.WebGLRenderer, volW, volH, {
           ...volInitOpts,
           ...extra,
         }))
@@ -204,7 +204,7 @@ export function glStage2(k: GK2) {
           }
           clearVolBakeDebounce();
           volBusyRef.current = false; volKeyRef.current = ''; volHasSceneRef.current = false; volPendingRef.current = false;
-          volSizeRef.current = `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`; volSettleRef.current = 18;
+          volSizeRef.current = `${volW}x${volH}`; volSettleRef.current = 18;
           setVolumetricStatus({ phase: 'running' }); requestRender(3);
           setSceneExportProvider(() => (volRef.current === v ? v.exportJob() : null));
         })
