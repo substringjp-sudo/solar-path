@@ -159,7 +159,7 @@ module.exports = {
     },
     android: {
       package: "com.pplaner.forescape",
-      versionCode: 43,
+      versionCode: 57,
       // ForeScape 아이콘(2026-12-13): 노을 띠 배경 + 해 · 점선 태양 궤적 전경 + 테마 아이콘용 단색. 원본 assets/brand/*.svg → tools/brand/render-icons.py.
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
