@@ -67,7 +67,11 @@ export interface AerosolOptics {
   g: number;
   /** 단일산란 반사율 */
   omega: number;
+  /** 땅에 붙은 안개층(`aod` 에 이 층의 τ 가 이미 들어 있음). 없으면 안개 아님. */
+  fog?: GroundFog;
 }
+/** 땅 붙은 안개층: 지표 소광(km⁻¹) · 땅 위 꼭대기(m) · 눈 위로 남은 광학두께. */
+export interface GroundFog { extKm: number; depthM: number; tau: number }
 
 
 // ── 분광 투과율 → 원반 색 ────────────────────────────────────────────────────────
@@ -255,9 +259,28 @@ function applyTraceGasOptics(aod: number, alpha: number, g: number, omega: numbe
   const nextOmega = Math.max(0.80, Math.min(0.995, omega - Math.min(0.06, no2Ex * 0.00065)));
   return { aod: aod + extraAod, alpha: nextAlpha, g, omega: nextOmega };
 }
+/** 안개 물방울의 앞산란 비대칭도(Mie, 반지름 5~10 µm 가시광). */
+export const FOG_G = 0.86;
+/** 시정이 나쁜 몫 가운데 얕은 물방울층(안개 · 박무)이 맡는 비율: WMO 구분대로 5 km(박무 시작) 0 → 1 km(안개) 1. */
+const fogShareOf = (visM: number) => { const t = Math.max(0, Math.min(1, (5000 - visM) / 4000)); return t * t * (3 - 2 * t); };
+/** 1000 · 975 · 950 · 925 · 900 hPa 의 표준대기 높이(m, 해면기압 1013) — `THERMO_RH_LEVELS` 앞 5칸. */
+const FOG_LEVEL_Z_M = [111, 324, 540, 762, 988];
+/** 안개 꼭대기(땅 위 m) = 포화한 지표에서 위로 습도가 93 % 아래로 처음 떨어지는 높이(선형 보간). 단면이 없으면 복사안개 통상값 200 m. */
+export function fogDepthOf(o: { profileRhPct?: number[]; pressureMsl?: number }, groundM = 0): number {
+  const dz = o.pressureMsl != null && Number.isFinite(o.pressureMsl) ? (o.pressureMsl - 1013) * 8.3 : 0;
+  let z0 = 0, r0 = 100;
+  for (let i = 0; i < FOG_LEVEL_Z_M.length; i++) {
+    const z = FOG_LEVEL_Z_M[i] + dz - groundM, rh = o.profileRhPct?.[i];
+    if (rh == null || !Number.isFinite(rh) || z < 20) continue;
+    if (rh < 93) return Math.max(80, Math.min(600, z0 + ((z - z0) * (r0 - 93)) / (r0 - rh)));
+    z0 = z; r0 = rh;
+  }
+  return z0 > 0 ? Math.min(600, Math.max(80, z0)) : 200;
+}
 export function aerosolOpticsFromObs(
-  o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; pblM?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[] },
+  o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; pblM?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; pressureMsl?: number; precipitation?: number; t2mC?: number; td2mC?: number },
   observerAglM = 0,
+  groundM = 0,
 ): AerosolOptics | null {
   const ok = (v: number | undefined): v is number => v != null && Number.isFinite(v) && v >= 0;
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -277,11 +300,20 @@ export function aerosolOpticsFromObs(
   if (pmAod != null && pblM == null && ok(o.aod550) && ok(o.visibility) && o.visibility >= 15000 && hg <= 1.05) {
     pmAod = Math.min(pmAod, Math.max(o.aod550, aodFromKoschmieder(o.visibility) * 1.35));
   }
+  // 땅 붙은 안개층(2026-12-23): 시정이 입자(에어로졸)로 설명되는 것보다 나쁘고 공기가 포화에 가까우면, 그 초과 소광은 1.5 km 연무층이 아니라
+  // 습도 단면이 말하는 얕은 층(대개 80~600 m)의 물방울 몫 — 기둥 두께로 바꾸지 않고 시정에서 소광을 바로 씀. 관측(공항) 시정이 있으면 그 무게만큼 예보 시정을 대신함.
+  const spread = o.t2mC != null && o.td2mC != null && Number.isFinite(o.t2mC - o.td2mC) ? Math.max(0, o.t2mC - o.td2mC) : null;
+  const near = (full: number, none: number) => { if (spread == null) return 1; const t = clamp((none - spread) / (none - full), 0, 1); return t * t * (3 - 2 * t); };
+  const obsVisW = ok(o.visibilityObs) && o.visibilityObs > 0 ? clamp(Number.isFinite(o.visibilityObsWeight as number) ? (o.visibilityObsWeight as number) : 1, 0, 1) : 0;
+  const obsShare = obsVisW > 0 && !o.visibilityObsCapped ? fogShareOf(o.visibilityObs as number) * near(2.5, 5) : 0;
+  const fcShare = ok(o.visibility) && o.visibility > 0 ? fogShareOf(o.visibility) * near(0.8, 2.5) * Math.exp(-Math.max(0, o.precipitation ?? 0) / 0.2) : 0;
   if (ok(o.aod550)) aod = pmAod != null ? Math.max(o.aod550, pmAod) : o.aod550;
   else if (pmAod != null) aod = pmAod;
-  else if (ok(o.visibility) && o.visibility > 0 && o.visibility < 60000) aod = aodFromKoschmieder(o.visibility);
+  else if (ok(o.visibility) && o.visibility > 0 && o.visibility < 60000) { const k = aodFromKoschmieder(o.visibility); aod = Math.min(k, 0.12) + Math.max(0, k - 0.12) * (1 - fcShare); }
   // 건조·흡습 에어로졸 기반 소광(particulateAod)을 기억해 두고, 시정 관측이 이를 초과하는 몫은 수적(안개·비안개) 비중으로 연속 혼합합니다.
   const particulateAod = aod;
+  const fogExtOf = (visM: number, share: number) => share > 0 ? (share * Math.max(0, aodFromKoschmieder(visM) - (particulateAod ?? 0.12))) / HAZE_SCALE_HEIGHT_KM : 0;
+  const fogExtKm = fogExtOf(o.visibility ?? 1e5, fcShare) * (1 - obsVisW) + fogExtOf(o.visibilityObs ?? 1e5, obsShare) * obsVisW;
   // 공항이 잰 시정(박무 · 안개 · 연무)은 모형 AOD · 입자 농도가 놓치는 물방울 연무도 포함한 직접 소광 측정 — 더 탁하면 그쪽을 씁니다(`aodFromKoschmieder`, H = `HAZE_SCALE_HEIGHT_KM`).
   // 단, 주변 공항이 전부 계기 상한(9999 · 6+SM · CAVOK, visibilityObsCapped)만 보고한 경우는 ">= 10km 맑음"이라는 뜻이므로 10km 박무(AOD ~0.61)로 덮어쓰지 않습니다.
   // 관측 시각에서 멀어질수록 visibilityObsWeight(1 -> 0)로 예보/배경 AOD 와 부드럽게 보간해 특정 분(예: 14:29)에 하늘 색이 뚝 끊기는 현상을 막습니다.
@@ -293,11 +325,17 @@ export function aerosolOpticsFromObs(
     if (w > 0) {
       const baseAod = aod ?? 0.12;
       if (obsAod > baseAod) {
-        aod = baseAod + (obsAod - baseAod) * w;
+        aod = baseAod + (obsAod - baseAod) * w * (1 - obsShare);
       } else if (aod == null) {
         aod = obsAod * w;
       }
     }
+  }
+  let fog: GroundFog | undefined;
+  if (fogExtKm > 0.02) {
+    const depthM = fogDepthOf(o, groundM);
+    fog = { extKm: fogExtKm, depthM, tau: (fogExtKm * Math.max(0, depthM - Math.max(0, observerAglM))) / 1000 };
+    aod = (aod ?? 0.12) + fog.tau;
   }
   if (aod == null) return null;
   const fine = ok(o.pm25) && ok(o.pm10) && o.pm10 > 0 ? Math.min(1, o.pm25 / o.pm10) : 0.6;
@@ -314,5 +352,6 @@ export function aerosolOpticsFromObs(
   const g = clamp(dryG * dryFrac + 0.84 * (1 - dryFrac), 0.55, 0.88);
   const dryOmega = clamp(0.93 + 0.05 * (1 - f) - 0.05 * dustShare, 0.84, 0.985);
   const omega = clamp(dryOmega * dryFrac + 0.995 * (1 - dryFrac), 0.84, 0.995);
-  return applyTraceGasOptics(aod, alpha, g, omega, o.no2, o.ozone, surfaceScale);
+  const out = applyTraceGasOptics(aod, alpha, g, omega, o.no2, o.ozone, surfaceScale);
+  return fog ? { ...out, fog } : out;
 }

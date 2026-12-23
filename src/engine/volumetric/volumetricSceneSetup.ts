@@ -443,7 +443,9 @@ const ckpt = (label: string) => {
   const applyHaze = (h: HazeInput | undefined) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     const cu = clouds.uniforms;
-    const on = !!h && h.aod > 0.005;
+    const fogK = h?.fogExtKm ?? 0, on = !!h && (h.aod > 0.005 || fogK > 0);
+    // 안개층: 소광 · 꼭대기(해발) · 꼭대기 번짐(두께의 12 %) · 연직 τ
+    (au.get('fogP')!.value as Vector4).set(fogK, h?.fogTopKm ?? 0, Math.max(0.005, 0.12 * (h?.fogDepthKm ?? 0)), fogK * (h?.fogDepthKm ?? 0));
     au.get('hazeOn')!.value = on ? 1 : 0;
     if (on && h) {
       (au.get('hazeP')!.value as Vector4).set(h.aod, h.alpha, h.g, h.omega);

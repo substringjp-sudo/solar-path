@@ -64,14 +64,15 @@ export function mistLayerOf(
     break;
   }
   if (topM == null) return null;
-  const effAod = aerosolOpticsFromObs(obs)?.aod ?? obs.aod550;
+  const op = aerosolOpticsFromObs(obs, 0, groundM), fogTau = op?.fog?.tau ?? 0; // 땅 안개층이 맡은 몫은 막에서 뺌(직달 감소는 effAod 로, 과잉 AOD 는 아래에서)
+  const effAod = op?.aod ?? obs.aod550;
   const tauSlant = cloudOpticalDepthFromDni(dni, sunAltDeg, effAod);
   const sunriseDniW = dniSource === 'sat' ? 1 : smooth01(sunAltDeg, 7.5, 13.5);
   const dniTau = tauSlant != null ? Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180)) : 0;
   // 해가 낮아지거나 진 뒤(sunAltDeg < 13.5° 또는 밤)에는 DNI 만으로 안개 두께를 잴 수 없으므로,
   // 실제 포화(RH ≥ 90% 또는 이슬점차 ≤ 2.5°C)·안개 코드(45/48)·실측 저시정(< 7.5km)이 동반될 때만
   // 열역학적 역전층 박무(thermoTau)를 열어 맑은 새벽 복사역전이 전천 층운(cover=1)으로 오인되지 않게 합니다.
-  const aodExcess = Math.max(0, (effAod ?? HAZE_BACKGROUND_AOD) - HAZE_BACKGROUND_AOD);
+  const aodExcess = Math.max(0, (effAod ?? HAZE_BACKGROUND_AOD) - fogTau - HAZE_BACKGROUND_AOD);
   const rhLowW = smooth01(rl[0].rhPct, 86, 97);
   const isFogCode = obs.weatherCode === 45 || obs.weatherCode === 48;
   const dewSpread = obs.t2mC != null && obs.td2mC != null && Number.isFinite(obs.t2mC - obs.td2mC)
@@ -185,15 +186,18 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
 export const GENUS_LIFE_SCALE: Partial<Record<GenusKey, number>> = { cu: 1, cg: 1, cb: 1, cbanvil: 1, sc: 2.5, ac: 2.5, ci: 2.5, cs: 4, as: 5, st: 6, ns: 6 };
 
 export function hazeFromObs(
-  o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; pblM?: number; weatherCode?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number },
+  o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; pblM?: number; weatherCode?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; precipitation?: number; t2mC?: number; td2mC?: number; freezingLevelM?: number; pressureMsl?: number },
   observerAglM = 0,
+  groundM = 0,
 ): HazeInput | undefined {
   const isRimeFog = o.weatherCode === 48;
   const isFog = o.weatherCode === 45 || isRimeFog;
-  const fogExtra = isRimeFog ? 0.55 : (isFog ? 0.42 : 0);
   const fogW = isRimeFog ? 0.85 : (isFog ? 0.75 : 0);
-  const op = aerosolOpticsFromObs(o, observerAglM) ?? (((o.precipitation ?? 0) >= 0.05 || isFog) ? { aod: HAZE_BACKGROUND_AOD, alpha: 1.3, g: 0.64, omega: 0.95 } : undefined);
+  const op: NonNullable<ReturnType<typeof aerosolOpticsFromObs>> | undefined = aerosolOpticsFromObs(o, observerAglM, groundM) ?? (((o.precipitation ?? 0) >= 0.05 || isFog) ? { aod: HAZE_BACKGROUND_AOD, alpha: 1.3, g: 0.64, omega: 0.95 } : undefined);
   if (!op) return undefined;
+  // 안개 코드 덧셈은 시정이 없을 때의 대역 — 땅 붙은 안개층(op.fog)이 있으면 그 층이 맡으므로 줄임.
+  const fogExtra = (isRimeFog ? 0.55 : (isFog ? 0.42 : 0)) * Math.exp(-(op.fog?.extKm ?? 0) / 0.5);
+  const fogOut = op.fog ? { fogExtKm: op.fog.extKm, fogTopKm: (groundM + op.fog.depthM) / 1000, fogDepthKm: op.fog.depthM / 1000 } : {};
   const rh = clamp(hazeLayerRh(o) ?? o.humidity ?? 50, 0, 98);
   const precip = Math.max(0, o.precipitation ?? 0);
   // 1) 눈·진눈깨비(지상 기온 <= 2.5°C 또는 영하고도 <= 650m): 낙하하는 눈송이·빙정의 기하광학 산란
@@ -215,14 +219,14 @@ export function hazeFromObs(
   const subCloudSat = Math.max(smooth01(rh, 85, 97), Number.isFinite(dewSpread) ? smooth01(2.2 - dewSpread, 0, 1.8) : 0);
   const rainMistExtra = warmRainDrive * (0.18 + 0.34 * clamp(Math.pow(precip, 0.72) / 2.4, 0, 1)) + subCloudSat * (0.04 + 0.14 * warmRainDrive);
   const hydrometeorW = clamp(coldSnowFrac + 0.85 * warmRainDrive + 0.45 * subCloudSat * warmRainDrive + fogW, 0, 1);
-  const extra = Math.max(0, op.aod - HAZE_BACKGROUND_AOD) + snowExtra + rainMistExtra + fogExtra;
-  if (extra < 0.01) return undefined;
+  const extra = Math.max(0, op.aod - (op.fog?.tau ?? 0) - HAZE_BACKGROUND_AOD) + snowExtra + rainMistExtra + fogExtra;
+  if (extra < 0.01 && !op.fog) return undefined;
   const cap = precip >= 0.05 ? (0.65 + 0.75 * coldSnowFrac + 0.25 * warmRainDrive) : 3;
   // 빗방울·눈송이·안개·구름 밑 수막(D >> λ)은 기하광학 Mie 산란이므로 파장 의존성(Ångström alpha)이 작아 하늘을 중성 회백색으로 뿌옇게 메웁니다.
   const alpha = op.alpha * (1 - 0.70 * hydrometeorW) + 0.20 * (0.70 * hydrometeorW);
   const g = op.g + (0.80 - op.g) * (0.65 * hydrometeorW);
   const omega = Math.max(op.omega, 0.98 * hydrometeorW);
-  return { aod: Math.min(cap, extra), alpha, g, omega };
+  return { aod: Math.min(cap, extra), alpha, g, omega, ...fogOut };
 }
 
 /**

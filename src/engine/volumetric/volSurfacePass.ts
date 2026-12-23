@@ -45,7 +45,7 @@ import { pickRenderTargetType } from '../../utils/perf/webglCapabilities';
 import { injectIrradianceLogMu, type LightingFixFlags } from './lightingFix';
 import { macroPairGlsl } from './macroShader';
 import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL, VOL_WATER_SSR_BLD_LIGHT_GLSL } from './volSurfaceCloudGlsl';
-import { GROUND_GRAIN_GLSL } from './volumetricShaders';
+import { GROUND_GRAIN_GLSL } from './volumetricShaders'; import { GROUND_FOG_GLSL } from './groundFog';
 
 const VERTEX_SHADER = /* glsl */ `
 uniform mat4 projectionMatrixInverse;
@@ -107,6 +107,7 @@ const SHARED_UNIFORM_KEYS = [
   'cloudAirBaseKm',
   'hazeOn',
   'hazeP',
+  'fogP',
   'moonLightW',
   'moonIrrRatio',
   'hdrBufGain',
@@ -202,6 +203,7 @@ function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
     'uniform float moonIrrRatio;',
     'uniform float hdrBufGain;',
     'uniform vec4 hazeP;',
+    GROUND_FOG_GLSL,
     'uniform vec3 cityTerrainIrr;',
     'uniform vec3 cityUplightIrr;',
     'uniform vec3 nightAmbientIrr;',
@@ -410,6 +412,7 @@ function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
     '  vec3 vtSun = GetSunAndSkyIrradiance(vtP, sunDirection, sunDirection, vtSkyUnused);',
     '  if (moonIrrRatio > 1e-10) { vec3 mVtSky, mVtUnused; GetSunAndSkyIrradiance(vtP, vtUp, moonDirection, mVtSky); vec3 mVtSun = GetSunAndSkyIrradiance(vtP, moonDirection, moonDirection, mVtUnused); vtSky += (mVtSky + mVtSun * max(0.0, dot(vtUp, moonDirection)) * 0.65) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); }',
     '  vtSky *= hdrBufGain; vtSun *= hdrBufGain;',
+    '  if (fogP.x > 0.0) { float gT; vec3 gD, gU; volFogFlux(length(vtP) - 6360.0, dot(vtUp, sunDirection), vtSun, vtSky, gT, gD, gU); vtSky = gD; vtSun *= gT; }',
     '  float vtCloudT = volEvalSurfaceCloudTransSoft(vtP, vtUp, sunDirection);',
     '  float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
     '  float vtLocalCloudy = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : max(vtL2.a, cloudAirShade);',

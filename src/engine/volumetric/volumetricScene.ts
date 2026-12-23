@@ -25,7 +25,7 @@ import { atmosGeneratorCache } from './volumetricCache';
 import { setGenusDiffuse, setGenusPhysics, setGrainKnobs, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { setCellUniforms } from './cloudCells';
 import { hdrAutoExposure, meterSmooth } from './exposureMeter';
-import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
+import { FOG_G, HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility'; import { groundFogAt } from './groundFog';
 import { isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
 import { cancelNativeBake } from '../../../modules/native-bake';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
@@ -305,7 +305,7 @@ export async function createVolumetricScene(
         (1.0 - sm(baseRelKm, 0.015, 0.42)) * sm(shade, 0.42, 0.85) * 0.85,
       ) * shade;
       const kCloud = inCloud * 1.85;
-      return kHaze + kCloud;
+      return kHaze + kCloud + groundFogAt(vst.lastInput).extKm;
     },
     surfaceSunTransmittance: () => {
       const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
@@ -333,7 +333,8 @@ export async function createVolumetricScene(
       const aod = hazeOnV && hazePV ? Math.max(0, hazePV.x) : 0;
       const aodEff = aod * (1 - 0.52 * Math.max(0, Math.min(1, hazePV?.w ?? 0.95)) * Math.pow(Math.max(0, Math.min(0.95, hazePV?.z ?? 0.7)), 2));
       const tHaze = Math.exp(-Math.min(20, aodEff / sinAlt));
-      return { direct: Math.max(0, Math.min(1, cloudDirect * tHaze)), cloudDirect, diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)) };
+      const tFog = Math.exp(-(1 - FOG_G * FOG_G) * groundFogAt(vst.lastInput).tauAbove / sinAlt);
+      return { direct: Math.max(0, Math.min(1, cloudDirect * tHaze * tFog)), cloudDirect, diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)) };
     },
     setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setHazeDiag: m => { const fx = aerial as unknown as { uniforms: Map<string, Uniform>; defines: Map<string, string>; setChanged(): void }; const v = Math.max(0, Math.min(8, Math.round(m))); const u = fx.uniforms.get('hazeDiag'); if (u) u.value = v; if ((v > 0) !== fx.defines.has('HAZE_DIAG')) { if (v > 0) fx.defines.set('HAZE_DIAG', '1'); else fx.defines.delete('HAZE_DIAG'); fx.setChanged(); volWebComposer?.syncAerialShader(); } }, // 진단 끔이면 셰이더에서 통째로 빠짐(끔에도 곱셈·분기가 남아 2.5~3 ms 들던 것, 2026-12-19) setGroundBounceScale: s => { clouds.groundBounceScale = Math.max(0.2, Math.min(6, s)); }, setSolarSlope: (k, alt, az) => gpuCloudGrowthSim.setSolarSlope(k, alt, az), setTerrainWave: on => terrainWave.setEnabled(on),
     render: dt => {

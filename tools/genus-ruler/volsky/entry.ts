@@ -30,6 +30,8 @@ type Job = {
   out?: 'rgb' | 'alpha' | 'both' | 'direct' | 'cloud';
   /** 손으로 만든 지형 거리 판(§127 판정): 화면 아래 frac 만큼(물결 능선)을 km 거리의 지형으로 둡니다. */
   terrain?: { km: number; frac: number };
+  /** 시정 판정용 무대: 평평한 땅 + 60·150·400·1000·3000 m 건물 줄 + 7·18 km 능선(알베도 · 해 비침 포함). 눈높이는 input.altitudeM(기본 2). */
+  stage?: boolean;
   /**
    * 운량 → 면적 자(§127): 같은 장면을 여러 시선으로 그려, 지평선 위 화소 중 구름 불투명도 ≥ alphaMin 인 비율을 냅니다.
    * 주면 그림을 돌려주지 않고 views 마다 { area, sky } 만 돌려줍니다.
@@ -72,6 +74,31 @@ const terrainTex = (km: number, frac: number) => {
   const tx = new DataTexture(d, W, H, RGBAFormat, UnsignedByteType);
   tx.minFilter = tx.magFilter = NearestFilter; tx.needsUpdate = true;
   return tx;
+};
+
+const stageTex = (cam: PerspectiveCamera, eyeM: number, sun: Vector3) => {
+  const mk = () => new Uint8Array(W * H * 4), D = mk(), A = mk(), B = mk(), v = new Vector3(), e = eyeM / 1000;
+  const f = new Vector3(0, 0, -1).applyQuaternion(cam.quaternion), az0 = Math.atan2(f.x, f.z);
+  // [거리 km, 왼쪽°, 오른쪽°, 높이 km]
+  const blds = [[0.06, -30, -23, 0.02], [0.15, -20, -14, 0.04], [0.4, -11, -7, 0.07], [1, -4, -1, 0.15], [3, 2, 4, 0.35], [0.1, 24, 31, 0.03], [0.6, 15, 19, 0.1]];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    v.set(((x + 0.5) / W) * 2 - 1, ((y + 0.5) / H) * 2 - 1, 0.5).unproject(cam).sub(cam.position).normalize();
+    const h = Math.max(1e-4, Math.hypot(v.x, v.z)), s = v.y / h;
+    let az = ((Math.atan2(v.x, v.z) - az0) * 180) / Math.PI; az -= 360 * Math.round(az / 360);
+    let t = s < -1e-5 ? -e / s : 1e9, al = [0.16, 0.2, 0.1], n = 1, b = 0;
+    if (t > 60) t = 1e9;
+    for (const [d, l, rr, top] of blds) if (az < -l && az > -rr && d < t && s * d + e < top && s * d + e >= 0) { t = d; al = [0.45, 0.42, 0.38]; n = 0; b = 0.375; }
+    for (const [d, a, k] of [[7, 0.35, 5], [18, 0.9, 3]]) { const top = a * (0.55 + 0.45 * Math.sin((az * k * Math.PI) / 180 + d)); if (d < t && s * d + e < top) { t = d; al = [0.08, 0.12, 0.05]; n = 0.7; b = 0; } }
+    const i = (y * W + x) * 4, km = t < 1e8 ? t / h : 0;
+    if (!km) { D[i] = D[i + 1] = D[i + 3] = 255; continue; }
+    const q = Math.floor(Math.min(0.9999, Math.max(0, Math.log2(Math.max(km, 1e-3) / 1e-3) / 20)) * 65535 + 0.5);
+    D[i] = q >> 8; D[i + 1] = q & 255; D[i + 2] = Math.round(b * 255); D[i + 3] = 255;
+    const lit = n > 0 ? n * Math.max(0, sun.y) : Math.max(0, -(sun.x * v.x + sun.z * v.z) / h);
+    for (let c = 0; c < 3; c++) A[i + c] = Math.round(Math.sqrt(al[c]) * 255);
+    A[i + 3] = Math.round(lit * 255);
+    B[i] = Math.round((n > 0 ? 1 : 0.6) / 1.25 * 255); B[i + 1] = b ? 128 : 0; B[i + 2] = 20;
+  }
+  return [D, A, B].map(d => { const tx = new DataTexture(d, W, H, RGBAFormat, UnsignedByteType); tx.minFilter = tx.magFilter = NearestFilter; tx.needsUpdate = true; return tx; });
 };
 
 const errors: string[] = [];
@@ -224,7 +251,11 @@ const show = (tex: Texture, mode: number) => {
       if (job.fast === true) await vol.setSceneAsync(input, true);
       else if (job.fast === false) await vol.setSceneAsync(input, false);
       else vol.setScene(input);
-      vol.setTerrainDistance(job.terrain ? terrainTex(job.terrain.km, job.terrain.frac) : null);
+      if (job.stage) {
+        const sp = vol.lastScene() as { sunAltDeg?: number } | null, alt = ((sp?.sunAltDeg ?? 20) * Math.PI) / 180, az = ((input.sunAzDeg ?? 180) * Math.PI) / 180;
+        const [d, l1, l2] = stageTex(vol.camera as PerspectiveCamera, Math.max(2, input.altitudeM ?? 2), new Vector3(Math.cos(az) * Math.cos(alt), Math.sin(alt), Math.sin(az) * Math.cos(alt)));
+        vol.setTerrainDistance(d, l1, null, 0.03, l2);
+      } else vol.setTerrainDistance(job.terrain ? terrainTex(job.terrain.km, job.terrain.frac) : null);
       vol.setToneChroma?.(job.toneChroma ?? 0);   // 채도 보존형 톤(display-path-design §20), 기본 0
       vol.setGroundBounceScale?.(job.groundBounceScale ?? 1);   // 구름 밑면 지표 반사 배율(평균 알베도/0.14), 기본 1
       if (job.grain) return runGrain({ renderer, vol, W, H, show }, job as never);

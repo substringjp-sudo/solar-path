@@ -2,7 +2,7 @@
  * volumetricShaders.ts — 볼륨 구름(CloudsEffect) 및 대기 원근(AerialPerspectiveEffect) 인라인 GLSL 패치 모음.
  * volumetricScene.ts에서 GPU 셰이더 문자열과 패치 로직을 분리한 모듈입니다.
  */
-import { SUN_HAZE_AND_CLOUD_SHELL_GLSL } from './volSurfaceHazeGlsl';
+import { SUN_HAZE_AND_CLOUD_SHELL_GLSL } from './volSurfaceHazeGlsl'; import { GROUND_FOG_APPLY_GLSL, GROUND_FOG_GLSL } from './groundFog';
 import { getDefaultEngineProfile } from './engineProfile';
 const PROFILE = getDefaultEngineProfile();
 const IS_WEB = PROFILE.capabilities.useTwoPassSurface;
@@ -89,7 +89,7 @@ export function patchAerialAtmosphereEffect(
       TERRAIN_DIST_GLSL, SUN_RIDGE_DECODE_GLSL,
       // 구름 아래 공기 그늘 길이(km): 지형·지평선 시선만 — 지형까지(앱 지형 거리 텍스처) 또는 100 km 상한 × 그늘 비율.
       'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float farSoftShadow;', 'uniform float cloudSkyT;',
-      'uniform float hazeOn;', 'uniform float moonLightW;', 'uniform float moonIrrRatio;', 'uniform float hdrBufGain;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega',
+      'uniform float hazeOn;', 'uniform float moonLightW;', 'uniform float moonIrrRatio;', 'uniform float hdrBufGain;', 'uniform float cloudAirBaseKm;', 'uniform float cloudAirBaseRelKm;', 'uniform vec4 hazeP;   // aod, alpha, g, omega', GROUND_FOG_GLSL,
       ...(IS_WEB ? [] : SUN_HAZE_AND_CLOUD_SHELL_GLSL),
       'uniform sampler2D farWeatherTex;', 'uniform float farWeatherOn;', 'uniform float farHorizonOn;',
       'uniform sampler2D farMacroTexAB;', macroPairGlsl('farMacroTexAB', 'farMacroPairAt'), 'uniform float farMacroMix;', ...(IS_WEB ? [] : [macroLutGlsl('farMacroLutU', 'farMacroLutVec')]), 'uniform float farMacroOn;', 'uniform float farMacroExtentKm;',
@@ -1074,7 +1074,7 @@ export function patchAerialAtmosphereEffect(
       '  float hNightAerosol = mix(0.45, 1.05, smoothstep(0.10, 0.70, hazeP.x));',
       '  float hNightTerScale = hKm < 1e8 ? 0.28 : 1.0;',
       '  vec3 hNightSkyE = cityAir * (hNightAerosol * hNightTerScale * hCityGain * hElevFade) + nightAmbientIrr * 0.45;',
-      '  hSkyE += hNightSkyE;',
+      '  hSkyE += hNightSkyE; vec3 hNightFogE = cityAir * (hNightAerosol * hCityGain) + nightAmbientIrr * 0.45;',
       // 구름에 의해 일괄 감쇠된 평균 직사광(hSunE)을 이 시선 공기 기둥의 실제 3D 빛커튼 투과율(hCurtainLit)로 복원·변조합니다.
       '  float hEffShade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '  float hAvgUnshade = 1.0 / max(1.0 - hEffShade, 0.35);',
@@ -1124,7 +1124,7 @@ export function patchAerialAtmosphereEffect(
       // 구름 밑면 근처 등방 휘도 ≈ 덱 아래 확산 조도 / π(hSkyE 가 이미 T·(해+하늘) + 야간 도시광).
       '    vec3 vFog = hSkyE * 0.318 * mix(1.0, 0.5, 1.0 - exp(-vD / 6.0)) * (1.0 + hStipple * 0.05);',
       '    outputColor.rgb = mix(outputColor.rgb, vFog, vAmt);',
-      '  }',
+      '  }', GROUND_FOG_APPLY_GLSL,
       // §127 LAYER_MID(원거리 건물 반투명 실루엣·가로등·창문·도시 불빛) 위를 덮을 볼륨 구름·안개 통합 차폐율(outputColor.a):
       // 지형·3D 건물이 있는 화소(hKm < 1e8)는 해당 거리까지의 대기원근(volSurfaceT) × 3D 구름 투과율(1 - hOv.a) × 경계층 연무 투과율(hTBg) × 안개 속 투과율(1 - vAmt)을 결합하고,
       // 지평선 바로 위 하늘 화소(hKm >= 1e8)에 솟은 고층 건물 상단(~1.5km)은 근거리(1.5km) 안개·구름 투과율을 적용해 맑은 밤에는 선명하고 안개 낀 밤에는 안개에 덮이게 합니다.
@@ -1140,7 +1140,7 @@ export function patchAerialAtmosphereEffect(
       '      float vAmtSkyFront = vInCloud > 0.001 ? vInCloud * (1.0 - exp(-1.5 / 2.2)) : 0.0;',
       '      effCloudFogT = clamp((1.0 - clamp(hOv.a + fCloudAlpha, 0.0, 1.0)) * (1.0 - vAmtSkyFront), 0.0, 1.0);',
       '    }',
-      '    float hazeKeep = mix(1.0, clamp(volSurfaceT * effHazeT, 0.0, 1.0), mix(0.22, 0.48, smoothstep(0.10, 0.65, hazeP.x)));',
+      '    float hazeKeep = (hKm < 1e8 ? mix(1.0, gFogT, 0.5) : gFogTNear) * mix(1.0, clamp(volSurfaceT * effHazeT, 0.0, 1.0), mix(0.22, 0.48, smoothstep(0.10, 0.65, hazeP.x)));',
       '    float lightKeep = clamp(effCloudFogT * hazeKeep, 0.0, 1.0);',
       '    outputColor.a = clamp(1.0 - lightKeep, 0.0, 1.0);',
       '  }', '#ifdef HAZE_DIAG\n  if (hazeDiag > 6.5) { vec3 dc = outputColor.rgb; bool bad = any(isnan(dc)) || any(isinf(dc)) || !(dc.r < 50.0 && dc.g < 50.0 && dc.b < 50.0) || dc.r != dc.r; if (hazeDiag > 7.5) outputColor = vec4(hKm < 1e8 ? vec3(0.0, 0.25, 0.0) : vec3(0.25, 0.0, 0.0), 1.0); else if (bad) outputColor = vec4(1.0, 0.0, 1.0, 1.0); }\n#endif',
@@ -1148,7 +1148,7 @@ export function patchAerialAtmosphereEffect(
     ].join('\n');
     fx.uniforms.set('hazeOn', new Uniform(0)); fx.uniforms.set('hazeDiag', new Uniform(0));
     fx.uniforms.set('moonLightW', new Uniform(0)); fx.uniforms.set('moonIrrRatio', new Uniform(0)); fx.uniforms.set('hdrBufGain', new Uniform(1));
-    fx.uniforms.set('hazeP', new Uniform(new Vector4(0, 1, 0.7, 0.95)));
+    fx.uniforms.set('hazeP', new Uniform(new Vector4(0, 1, 0.7, 0.95))); fx.uniforms.set('fogP', new Uniform(new Vector4(0, 0, 0.02, 0)));
     fx.uniforms.set('terrainDist', new Uniform(null));
     fx.uniforms.set('terrainDistOn', new Uniform(0));
     fx.uniforms.set('cloudAlphaOut', new Uniform(0));
