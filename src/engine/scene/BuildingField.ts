@@ -429,9 +429,27 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   const NEAR_LAMP_RADIUS_M = 435;
 
   let currentGeo = emptyGeo;
+  let rawBuildingData: BuildingMeshData | null = null;
+  let lastRefineEastM = Number.NaN;
+  let lastRefineSouthM = Number.NaN;
+  const REBUILD_WALL_MOVE_M = 45;
   let hasData = false;
   let enabled = false;
   let serial = 0;
+
+  const rebuildBuildingGeometry = (eastM: number, southM: number) => {
+    lastRefineEastM = eastM;
+    lastRefineSouthM = southM;
+    const nextGeo = rawBuildingData
+      ? createBuildingThreeGeometry(refineNearWalls(rawBuildingData, { eyeEastM: eastM, eyeSouthM: southM, nearDetail: nearDetailOn() }))
+      : new THREE.BufferGeometry();
+    mesh.geometry = nextGeo;
+    distMesh.geometry = nextGeo;
+    litMesh.geometry = nextGeo;
+    windowMesh.geometry = nextGeo;
+    if (currentGeo !== nextGeo) currentGeo.dispose();
+    currentGeo = nextGeo;
+  };
 
   const rebuildNearLamps3D = (eastM: number, southM: number, force = false) => {
     if (!force && Number.isFinite(lastLampFilterEastM) && Math.hypot(eastM - lastLampFilterEastM, southM - lastLampFilterSouthM) < 25) {
@@ -652,13 +670,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     },
     setBuildings: (data) => {
       serial++;
-      const nextGeo = data ? createBuildingThreeGeometry(nearDetailOn() ? refineNearWalls(data) : data) : new THREE.BufferGeometry();
-      mesh.geometry = nextGeo;
-      distMesh.geometry = nextGeo;
-      litMesh.geometry = nextGeo;
-      windowMesh.geometry = nextGeo;
-      if (currentGeo !== nextGeo) currentGeo.dispose();
-      currentGeo = nextGeo;
+      rawBuildingData = data;
+      const curOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
+      rebuildBuildingGeometry(curOff?.x ?? 0, curOff?.y ?? 0);
       hasData = !!data && data.vertexCount > 0;
       if (activeBldHeightTex) {
         activeBldHeightTex.dispose();
@@ -681,8 +695,13 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       for (const k of ['dem', 'demEye', 'demFar']) setDemObserver(material.uniforms, k, dp[k], lat, lon);
     },
     setEyeOffset: (eastM, southM) => {
+      const ex = Number.isFinite(eastM) ? eastM : 0;
+      const sz = Number.isFinite(southM) ? southM : 0;
       const v = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
-      if (v) v.set(Number.isFinite(eastM) ? eastM : 0, Number.isFinite(southM) ? southM : 0);
+      if (v) v.set(ex, sz);
+      if (rawBuildingData && (!Number.isFinite(lastRefineEastM) || Math.hypot(ex - lastRefineEastM, sz - lastRefineSouthM) >= REBUILD_WALL_MOVE_M)) {
+        rebuildBuildingGeometry(ex, sz);
+      }
     },
     setUrbanEyeOffset: (eastM, southM) => {
       const ex = Number.isFinite(eastM) ? eastM : 0;
@@ -728,6 +747,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       halfM: activeBldHeightHalfM,
     }),
     dispose: () => {
+      rawBuildingData = null;
       currentGeo.dispose();
       activeBldHeightTex?.dispose();
       activeBldHeightTex = null;

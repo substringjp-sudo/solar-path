@@ -78,10 +78,10 @@ export const API_DATA_ATTRIBUTIONS: readonly AttributionEntry[] = [
     url: 'https://developers.google.com/maps',
   },
   {
-    name: 'BigDataCloud Reverse Geocoding',
-    meta: 'Web Client Reverse Geocoding',
-    license: 'BigDataCloud Free Client API',
-    url: 'https://www.bigdatacloud.com',
+    name: 'OpenStreetMap Nominatim',
+    meta: 'Web Reverse Geocoding',
+    license: '© OpenStreetMap contributors (ODbL 1.0)',
+    url: 'https://nominatim.openstreetmap.org',
   },
 ];
 

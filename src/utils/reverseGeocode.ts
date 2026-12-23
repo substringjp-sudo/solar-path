@@ -56,6 +56,67 @@ function formatAddress(addr: Location.LocationGeocodedAddress): string {
   return addr.city || addr.district || addr.region || addr.country || '';
 }
 
+const inFlight = new Map<string, Promise<string | null>>();
+const NOMINATIM_MIN_INTERVAL_MS = 1100;
+let lastNominatimReqMs = 0;
+let nominatimQueue: Promise<void> = Promise.resolve();
+
+function scheduleNominatimSlot(): Promise<void> {
+  const slot = nominatimQueue.then(async () => {
+    const waitMs = Math.max(0, NOMINATIM_MIN_INTERVAL_MS - (Date.now() - lastNominatimReqMs));
+    if (waitMs > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+    }
+    lastNominatimReqMs = Date.now();
+  });
+  nominatimQueue = slot.catch(() => {});
+  return slot;
+}
+
+interface NominatimAddress {
+  country?: string;
+  country_code?: string;
+  province?: string;
+  state?: string;
+  city?: string;
+  county?: string;
+  municipality?: string;
+  borough?: string;
+  city_district?: string;
+  suburb?: string;
+  town?: string;
+  village?: string;
+}
+
+function formatNominatimAddress(data: { address?: NominatimAddress; name?: string } | null): string {
+  const addr = data?.address;
+  if (!addr) return '';
+  const isoCountryCode = (addr.country_code || '').toUpperCase();
+  const isMetroCity = Boolean(addr.city && /(특별시|광역시|특별자치시|특별자치도)$/.test(addr.city));
+
+  if (isoCountryCode === 'KR') {
+    const region = addr.province || addr.state || (isMetroCity ? addr.city : '') || '';
+    const city = isMetroCity ? '' : (addr.city || addr.county || '');
+    const district = addr.borough || addr.city_district || addr.suburb || addr.town || addr.village || '';
+    return formatAddress({
+      country: addr.country ?? null,
+      isoCountryCode,
+      region: region || null,
+      city: city || null,
+      subregion: addr.county ?? null,
+      district: district || null,
+      name: null,
+      street: null,
+      streetNumber: null,
+      postalCode: null,
+      timezone: null,
+      formattedAddress: null,
+    });
+  }
+
+  return addr.city || addr.town || addr.village || addr.municipality || addr.county || addr.state || addr.country || data?.name || '';
+}
+
 /**
  * 좌표(위도, 경도)를 친숙한 행정구역 이름으로 역지오코딩
  */
@@ -75,36 +136,49 @@ export async function getAdministrativeAreaName(lat: number, lon: number, langua
     return diskName;
   }
 
-  try {
-    // 1. 네이티브 OS 지오코더 (iOS CoreLocation / Android Geocoder)
-    if (Platform.OS !== 'web') {
-      const results = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lon });
-      if (results && results.length > 0) {
-        const name = formatAddress(results[0]);
-        if (name) {
-          cache.set(cacheKey, name);
-          writeJsonDiskCache(`revgeo_v1_${cacheKey}`, name, REVGEO_TTL_MS);
-          return name;
-        }
-      }
-    } else {
-      // 2. 웹(Web) 환경 무료 클라이언트 역지오코딩 (앱 언어 설정 반영)
-      const res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=${encodeURIComponent(webLang)}`);
-      if (res.ok) {
-        const data = await res.json();
-        const city = data.city || data.locality || data.principalSubdivision;
-        if (city) {
-          cache.set(cacheKey, city);
-          writeJsonDiskCache(`revgeo_v1_${cacheKey}`, city, REVGEO_TTL_MS);
-          return city;
-        }
-      }
-    }
-  } catch (err) {
-    if (__DEV__) console.log('[ReverseGeocode] Failed to reverse geocode:', err);
-  }
+  const pending = inFlight.get(cacheKey);
+  if (pending) return pending;
 
-  return null;
+  const task = (async (): Promise<string | null> => {
+    try {
+      // 1. 네이티브 OS 지오코더 (iOS CoreLocation / Android Geocoder)
+      if (Platform.OS !== 'web') {
+        const results = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lon });
+        if (results && results.length > 0) {
+          const name = formatAddress(results[0]);
+          if (name) {
+            cache.set(cacheKey, name);
+            writeJsonDiskCache(`revgeo_v1_${cacheKey}`, name, REVGEO_TTL_MS);
+            return name;
+          }
+        }
+      } else {
+        // 2. 웹(Web) 환경 OpenStreetMap Nominatim 역지오코딩 (1 req/sec 스로틀 + 언어 반영)
+        await scheduleNominatimSlot();
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&zoom=12&addressdetails=1&accept-language=${encodeURIComponent(webLang)}`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          const name = formatNominatimAddress(data);
+          if (name) {
+            cache.set(cacheKey, name);
+            writeJsonDiskCache(`revgeo_v1_${cacheKey}`, name, REVGEO_TTL_MS);
+            return name;
+          }
+        }
+      }
+    } catch (err) {
+      if (__DEV__) console.log('[ReverseGeocode] Failed to reverse geocode:', err);
+    }
+    return null;
+  })();
+
+  inFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    inFlight.delete(cacheKey);
+  }
 }
 
 /**

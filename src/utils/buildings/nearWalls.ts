@@ -1,16 +1,31 @@
 /**
- * nearWalls.ts — 근경 정밀(실험, 기본 끔)의 벽 다듬기.
+ * nearWalls.ts — 구면 로그 투영(bf_ringRadius) 현(chord) 침하 보정 및 근경 정밀 벽 다듬기.
  *
- *   ① 창 칸을 **벽마다 가운데로** 맞춤: 원래 가로 좌표는 건물 둘레를 이어 재서 모서리에서 창이 잘립니다.
- *   ② 긴 벽을 **거리에 맞춰 나눔**: 화면 깊이는 거리의 로그(bf_ringRadius)라, 벽 양 끝 두 점만 이으면 가운데가 실제보다
- *      뒤로 밀려 땅이 벽 밑을 파고듭니다(벽 밑선이 휘어 보임). 조각 길이 = 관측자까지 거리의 약 0.3배라 먼 벽은 그대로입니다.
- *   ③ 벽을 **땅속으로 더 내림**: 도심 고도 자료(지표 모델)에는 빌딩 높이가 섞여 있어 건물 바닥이 앞쪽 땅보다 몇 m 떠 보입니다.
+ *   ① 긴 벽을 **카메라(eyeOffset) 기준 거리에 맞춰 가로·세로로 분할**:
+ *      화면 깊이가 거리의 로그(bf_ringRadius)라 벽을 분할 없이 그리면 구면 현이 카메라 쪽으로 크게 파고들어
+ *      뒤쪽 고층 건물이 앞쪽 건물을 뚫고 나오거나(대각선 찢어짐), 땅이 벽 밑을 아치형으로 파먹습니다.
+ *      가로·세로 각도 폭을 ~8° 이내로 제한해 현 처짐을 억제합니다.
+ *   ② 큰 지붕 삼각형도 카메라 근처에서는 재귀 분할해 지붕 가운데가 안쪽으로 꺼지며 벽과 겹치는 현상을 막습니다.
+ *   ③ 근경 정밀(`nearDetail: true`)일 때는 창 칸을 벽마다 가운데로 맞추고 벽 스커트를 땅속으로 더 내립니다.
  */
 import { SKIRT_DEPTH_M, WINDOW_CELL_M as CELL_M, type BuildingMeshData } from './buildingTiles';
 
-const STEP_RATIO = 0.3;
-const STEP_MIN_M = 1.5;
+const H_STEP_RATIO = 0.14;
+const H_STEP_MIN_M = 1.5;
+const V_STEP_RATIO = 0.16;
+const V_STEP_MIN_M = 2.5;
+const ROOF_STEP_RATIO = 0.18;
+const ROOF_STEP_MIN_M = 3.0;
+const ROOF_MAX_DEPTH = 3;
+/** 카메라가 재분할 임계치(45m)만큼 이동하기 전에도 근경 품질을 유지하기 위한 안전 여유 거리(m). */
+const EYE_MARGIN_M = 35;
 const EXTRA_SKIRT_M = 16;   // 창 칸의 정수배(5층)라 창 자리는 그대로
+
+export interface RefineNearWallsOpts {
+  eyeEastM?: number;
+  eyeSouthM?: number;
+  nearDetail?: boolean;
+}
 
 type WallSrc = Pick<BuildingMeshData, 'positions' | 'normals' | 'groundPos' | 'wallCoords' | 'styles' | 'vertexCount'>;
 
@@ -32,17 +47,27 @@ function wallRun(d: WallSrc, i: number): number {
   return corners.size === 4 ? 6 : 3;
 }
 
-export function refineNearWalls(src: BuildingMeshData): BuildingMeshData {
+export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts = {}): BuildingMeshData {
+  const eyeE = Number.isFinite(opts.eyeEastM) ? opts.eyeEastM! : 0;
+  const eyeS = Number.isFinite(opts.eyeSouthM) ? opts.eyeSouthM! : 0;
+  const nearDetail = opts.nearDetail ?? true;
+
   const { normals: N, groundPos: G, styles: S } = src;
   const nV = src.vertexCount;
-  const P = new Float32Array(src.positions), W = new Float32Array(src.wallCoords);
-  for (let k = 0; k < nV; k++) {
-    if (Math.abs(N[3 * k + 1]) > 0.5 || P[3 * k + 1] > -SKIRT_DEPTH_M + 0.05) continue;
-    P[3 * k + 1] -= EXTRA_SKIRT_M;
-    W[4 * k + 1] -= EXTRA_SKIRT_M;
+  const P = nearDetail ? new Float32Array(src.positions) : src.positions;
+  const W = nearDetail ? new Float32Array(src.wallCoords) : src.wallCoords;
+  if (nearDetail) {
+    for (let k = 0; k < nV; k++) {
+      if (Math.abs(N[3 * k + 1]) > 0.5 || P[3 * k + 1] > -SKIRT_DEPTH_M + 0.05) continue;
+      P[3 * k + 1] -= EXTRA_SKIRT_M;
+      W[4 * k + 1] -= EXTRA_SKIRT_M;
+    }
   }
   const sunk = { ...src, positions: P, wallCoords: W };
   const pos: number[] = [], nor: number[] = [], gnd: number[] = [], wall: number[] = [], sty: number[] = [];
+
+  const effDist = (x: number, z: number) => Math.max(8, Math.hypot(x - eyeE, z - eyeS) - EYE_MARGIN_M);
+
   const copy = (k: number, du: number, cols: number) => {
     pos.push(P[3 * k], P[3 * k + 1], P[3 * k + 2]);
     nor.push(N[3 * k], N[3 * k + 1], N[3 * k + 2]);
@@ -50,35 +75,132 @@ export function refineNearWalls(src: BuildingMeshData): BuildingMeshData {
     wall.push(W[4 * k] - du, W[4 * k + 1], cols, W[4 * k + 3]);
     sty.push(S ? S[k] : 0);
   };
+
+  const emitRoofTri = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+    nx: number, ny: number, nz: number,
+    gx: number, gz: number,
+    w0: number, w1: number, w2: number, w3: number,
+    styleId: number,
+    depth: number,
+  ) => {
+    if (depth < ROOF_MAX_DEPTH) {
+      const eAB = Math.hypot(bx - ax, bz - az);
+      const eBC = Math.hypot(cx - bx, cz - bz);
+      const eCA = Math.hypot(ax - cx, az - cz);
+      const maxE = Math.max(eAB, eBC, eCA);
+      if (maxE > ROOF_STEP_MIN_M) {
+        const dMin = Math.min(
+          effDist(ax, az),
+          effDist(bx, bz),
+          effDist(cx, cz),
+          effDist((ax + bx + cx) / 3, (az + bz + cz) / 3),
+        );
+        const allow = Math.max(ROOF_STEP_MIN_M, ROOF_STEP_RATIO * dMin);
+        if (maxE > allow) {
+          const mabx = (ax + bx) * 0.5, maby = (ay + by) * 0.5, mabz = (az + bz) * 0.5;
+          const mbcx = (bx + cx) * 0.5, mbcy = (by + cy) * 0.5, mbcz = (bz + cz) * 0.5;
+          const mcax = (cx + ax) * 0.5, mcay = (cy + ay) * 0.5, mcaz = (cz + az) * 0.5;
+          const d1 = depth + 1;
+          emitRoofTri(ax, ay, az, mabx, maby, mabz, mcax, mcay, mcaz, nx, ny, nz, gx, gz, w0, w1, w2, w3, styleId, d1);
+          emitRoofTri(mabx, maby, mabz, bx, by, bz, mbcx, mbcy, mbcz, nx, ny, nz, gx, gz, w0, w1, w2, w3, styleId, d1);
+          emitRoofTri(mcax, mcay, mcaz, mbcx, mbcy, mbcz, cx, cy, cz, nx, ny, nz, gx, gz, w0, w1, w2, w3, styleId, d1);
+          emitRoofTri(mabx, maby, mabz, mbcx, mbcy, mbcz, mcax, mcay, mcaz, nx, ny, nz, gx, gz, w0, w1, w2, w3, styleId, d1);
+          return;
+        }
+      }
+    }
+    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    gnd.push(gx, gz, gx, gz, gx, gz);
+    wall.push(w0, w1, w2, w3, w0, w1, w2, w3, w0, w1, w2, w3);
+    sty.push(styleId, styleId, styleId);
+  };
+
   for (let i = 0; i + 2 < nV;) {
-    if (Math.abs(N[3 * i + 1]) > 0.5) { for (let k = i; k < i + 3; k++) copy(k, 0, W[4 * k + 2]); i += 3; continue; }
+    if (Math.abs(N[3 * i + 1]) > 0.5) {
+      const styleId = S ? S[i] : 0;
+      emitRoofTri(
+        P[3 * i], P[3 * i + 1], P[3 * i + 2],
+        P[3 * (i + 1)], P[3 * (i + 1) + 1], P[3 * (i + 1) + 2],
+        P[3 * (i + 2)], P[3 * (i + 2) + 1], P[3 * (i + 2) + 2],
+        N[3 * i], N[3 * i + 1], N[3 * i + 2],
+        G[2 * i], G[2 * i + 1],
+        W[4 * i], W[4 * i + 1], W[4 * i + 2], W[4 * i + 3],
+        styleId,
+        0,
+      );
+      i += 3;
+      continue;
+    }
+
     const n = wallRun(sunk, i);
     let k0 = i, k1 = i;
-    for (let k = i; k < i + n; k++) { if (W[4 * k] < W[4 * k0]) k0 = k; if (W[4 * k] > W[4 * k1]) k1 = k; }
+    let yMin = Infinity, yMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+    for (let k = i; k < i + n; k++) {
+      if (W[4 * k] < W[4 * k0]) k0 = k;
+      if (W[4 * k] > W[4 * k1]) k1 = k;
+      const y = P[3 * k + 1], v = W[4 * k + 1];
+      if (y < yMin) yMin = y;
+      if (y > yMax) yMax = y;
+      if (v < vMin) vMin = v;
+      if (v > vMax) vMax = v;
+    }
     const u0 = W[4 * k0], len = W[4 * k1] - u0;
-    const cols = Math.floor((len + 0.05) / CELL_M);
-    const du = cols >= 1 ? u0 + (len - cols * CELL_M) / 2 : 0;
-    const colOf = (k: number) => (cols >= 1 ? cols : W[4 * k + 2]);
+    const cols = nearDetail ? Math.floor((len + 0.05) / CELL_M) : 0;
+    const du = nearDetail && cols >= 1 ? u0 + (len - cols * CELL_M) / 2 : 0;
+    const colOf = (k: number) => (nearDetail && cols >= 1 ? cols : W[4 * k + 2]);
+
     const ax = P[3 * k0], az = P[3 * k0 + 2], ex = P[3 * k1] - ax, ez = P[3 * k1 + 2] - az;
-    const cuts = [0];
-    if (n === 6 && len > STEP_MIN_M) {
+    const hCuts = [0];
+    if (n === 6 && len > H_STEP_MIN_M) {
+      const at = (q: number) => Math.max(H_STEP_MIN_M, H_STEP_RATIO * effDist(ax + ex * q, az + ez * q));
       for (let t = 0; t < 1;) {
-        // 조각의 가운데쯤 거리로 길이를 정함(다가가는 쪽에서 너무 길지 않게 한 번 더 봄)
-        const at = (q: number) => Math.max(STEP_MIN_M, STEP_RATIO * Math.hypot(ax + ex * q, az + ez * q));
         const step = Math.min(at(t), at(Math.min(1, t + at(t) / len)));
         t = t + step / len > 1 - 0.35 * (step / len) ? 1 : t + step / len;
-        cuts.push(t);
+        hCuts.push(t);
       }
-    } else cuts.push(1);
-    if (cuts.length === 2) { for (let k = i; k < i + n; k++) copy(k, du, colOf(k)); i += n; continue; }
-    for (let c = 1; c < cuts.length; c++) {
-      for (let k = i; k < i + n; k++) {
-        const t = W[4 * k] - u0 < 0.5 * len ? cuts[c - 1] : cuts[c];
-        pos.push(ax + ex * t, P[3 * k + 1], az + ez * t);
-        nor.push(N[3 * k], N[3 * k + 1], N[3 * k + 2]);
-        gnd.push(G[2 * k], G[2 * k + 1]);
-        wall.push(u0 + len * t - du, W[4 * k + 1], colOf(k), W[4 * k + 3]);
-        sty.push(S ? S[k] : 0);
+    } else {
+      hCuts.push(1);
+    }
+
+    const hSpan = yMax - yMin;
+    const vSpan = vMax - vMin;
+    let vStrips = 1;
+    if (n === 6 && hSpan > V_STEP_MIN_M) {
+      const dWall = Math.min(
+        effDist(ax, az),
+        effDist(ax + ex, az + ez),
+        effDist(ax + ex * 0.5, az + ez * 0.5),
+      );
+      const vStep = Math.max(V_STEP_MIN_M, V_STEP_RATIO * dWall);
+      if (hSpan > vStep * 1.15) {
+        vStrips = Math.min(20, Math.ceil(hSpan / vStep));
+      }
+    }
+
+    if (hCuts.length === 2 && vStrips === 1) {
+      for (let k = i; k < i + n; k++) copy(k, du, colOf(k));
+      i += n;
+      continue;
+    }
+
+    const yMidThresh = yMin + hSpan * 0.5;
+    for (let r = 0; r < vStrips; r++) {
+      const s0 = r / vStrips;
+      const s1 = (r + 1) / vStrips;
+      for (let c = 1; c < hCuts.length; c++) {
+        for (let k = i; k < i + n; k++) {
+          const t = W[4 * k] - u0 < 0.5 * len ? hCuts[c - 1] : hCuts[c];
+          const s = P[3 * k + 1] < yMidThresh ? s0 : s1;
+          pos.push(ax + ex * t, yMin + hSpan * s, az + ez * t);
+          nor.push(N[3 * k], N[3 * k + 1], N[3 * k + 2]);
+          gnd.push(G[2 * k], G[2 * k + 1]);
+          wall.push(u0 + len * t - du, vMin + vSpan * s, colOf(k), W[4 * k + 3]);
+          sty.push(S ? S[k] : 0);
+        }
       }
     }
     i += n;
