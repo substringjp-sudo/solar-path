@@ -40,6 +40,7 @@ import type { GpuWeatherDemConfig } from './gpuWeatherSim';
 import { addSolarSlopeUniforms, writeSolarSlope } from './gpuCloudGrowthSolar';
 import { TERRAIN_WAVE_GLSL, makeTerrainWaveUniforms, type TerrainWaveUniforms } from './terrainWaveField';
 
+const ZERO4 = new Vector4();
 const FULLSCREEN_VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -54,6 +55,10 @@ varying vec2 vUv;
 
 uniform sampler2D uStateTex;      // 직전 2x2 아틀라스 상태 (R=qv, G=qc, B=w, A=m)
 uniform sampler2D uSeedTex;       // 4층 근거리 날씨 타일 (구름씨/응결핵 분포, RGBA)
+uniform vec4 uSeedDriftU, uSeedDriftV; // 레인별 무늬 이동(타일 단위) — 화면 구름이 읽는 uDriftU/V 와 같은 값
+uniform vec4 uSeedLife;           // 무늬 생애 자리(A xy, B zw) · uSeedLifeW 로 섞음 — uLife 와 같은 값
+uniform float uSeedLifeW;
+uniform float uSeedLagH;          // 이 걸음이 끝난 뒤 지금까지 남은 시간(h) — 작은 걸음마다 그때 자리의 씨앗을 읽음
 uniform sampler2D uMacroTex;      // 256x256 GPU 중규모 기상 PDE (RGB=구름, A=q_meso 수증기)
 uniform float uMacroOn;           // 1.0이면 중규모 수증기/구름장 연동
 uniform float uMacroIsPair;       // 1.0이면 2N×N A|B 쌍 텍스처
@@ -178,8 +183,9 @@ void main() {
   vec2 shearKmH = vec2(pickLane(uShearU, laneIdx), pickLane(uShearV, laneIdx));
 
   // 구름씨(응결핵) 분포: 4층 날씨 타일의 해당 채널
-  vec4 seedAll = texture2D(uSeedTex, localUv);
-  float seedVal = pickLane(seedAll, laneIdx);
+  // 장은 땅에 고정(지형 · 수증기장과 같은 좌표), 씨앗 무늬는 화면 구름과 같이 바람 · 생애 자리만큼 옮겨 읽음(2026-12-23 — 예전엔 땅에 고정돼 흐르는 구름과 어긋났음)
+  vec2 seedUv = localUv - 0.5 + vec2(pickLane(uSeedDriftU, laneIdx), pickLane(uSeedDriftV, laneIdx)) + windKmH * (uSeedLagH / max(uTileKm, 1.0));
+  float seedVal = pickLane(mix(texture2D(uSeedTex, seedUv + uSeedLife.xy), texture2D(uSeedTex, seedUv + uSeedLife.zw), uSeedLifeW), laneIdx);
 
   // 관측점 중심 상대 좌표 (km) 및 공간 열역학·중규모 수증기장 연동
   vec2 relKm = (localUv - 0.5) * uTileKm;
@@ -213,7 +219,7 @@ void main() {
 
   // 1. Semi-Lagrangian RK2 이류 (기본 바람 + 연직 바람 시어 + 근거리 미세 와도)
   //    성숙한 상단(m)과 빙정층(iceF)이 상층 시어(shearKmH)에 밀려 모루와 권운결이 자연스럽게 뻗음
-  float dtH = clamp(uDtSec, 0.0, 60.0) / 3600.0;
+  float dtH = clamp(uDtSec, 0.0, 180.0) / 3600.0; // 이류는 실제 흐른 시간 전부(반라그랑주라 안정), 물리 · 확산만 걸음당 3초 상한
   float dtS = clamp(uDtSec, 0.0, 3.0);
   float dtPhys = clamp(dtS * 0.35, 0.0, 0.35);
   float dtDiff = clamp(dtS / 2.5, 0.0, 1.0);
@@ -328,6 +334,8 @@ void main() {
 export interface GpuCloudGrowthStepParams {
   /** 4층 근거리 날씨 타일 (구름씨/응결핵 소스) */
   seedTex: Texture;
+  /** 화면 구름이 날씨 타일을 읽는 이동(레인별, 타일 단위) · 생애 자리 · 생애 섞기 — 씨앗을 같은 자리에서 읽음 */
+  seedDriftU?: Vector4; seedDriftV?: Vector4; seedLife?: Vector4; seedLifeW?: number;
   /** 중규모 기상 PDE 텍스처 (A 채널에 q_meso 수증기 포함) */
   macroTex: Texture | null;
   macroMix: number;
@@ -430,7 +438,7 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256, wav
       depthWrite: false,
       uniforms: { ...(wave ?? makeTerrainWaveUniforms()),
         uStateTex: { value: rtA.texture },
-        uSeedTex: { value: null },
+        uSeedTex: { value: null }, uSeedDriftU: { value: new Vector4() }, uSeedDriftV: { value: new Vector4() }, uSeedLife: { value: new Vector4() }, uSeedLifeW: { value: 0 }, uSeedLagH: { value: 0 },
         uMacroTex: { value: null },
         uMacroOn: { value: 0 },
         uMacroIsPair: { value: 0 },
@@ -525,7 +533,7 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256, wav
       }
 
       const u = simMat.uniforms;
-      u.uSeedTex.value = params.seedTex;
+      u.uSeedTex.value = params.seedTex; (u.uSeedDriftU.value as Vector4).copy(params.seedDriftU ?? ZERO4); (u.uSeedDriftV.value as Vector4).copy(params.seedDriftV ?? ZERO4); (u.uSeedLife.value as Vector4).copy(params.seedLife ?? ZERO4); u.uSeedLifeW.value = params.seedLifeW ?? 0;
       u.uMacroTex.value = params.macroTex;
       u.uMacroOn.value = params.macroTex ? 1 : 0;
       const mImg = params.macroTex?.image as { width?: number; height?: number } | undefined;
@@ -553,7 +561,7 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256, wav
       const prevAutoClear = r.autoClear;
       r.autoClear = false;
 
-      const runPass = (initFlag: boolean, stepDt: number) => {
+      const runPass = (initFlag: boolean, stepDt: number, lagSec: number) => {
         const src = ping === 0 ? rtA! : rtB!;
         const dst = ping === 0 ? rtB! : rtA!;
         if (!initFlag) {
@@ -561,7 +569,7 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256, wav
         }
         u.uStateTex.value = src.texture;
         u.uInitMode.value = initFlag ? 1.0 : 0.0;
-        u.uDtSec.value = stepDt;
+        u.uDtSec.value = stepDt; u.uSeedLagH.value = lagSec / 3600;
         u.uSimPhase.value = simPhase;
         r.setRenderTarget(dst);
         r.render(simScene!, simCam!);
@@ -573,19 +581,19 @@ export function createGpuCloudGrowthSim(renderer: WebGLRenderer, size = 256, wav
       try {
         if (doInit) {
           simPhase = hasSimTime ? (((params.simTimeSec! * 0.06) % 628.3185) + 628.3185) % 628.3185 : 0;
-          outTex = runPass(true, 0);
           // 시간 스크럽·되감기·장면 전환 시 결정론적 12스텝 워밍업(Zero-GC)
           const prewarm = Math.max(0, Math.min(16, params.prewarmSteps ?? 12));
+          outTex = runPass(true, 0, prewarm * 2.5);
           for (let k = 0; k < prewarm; k++) {
-            outTex = runPass(false, 2.5);
+            outTex = runPass(false, 2.5, (prewarm - 1 - k) * 2.5);
           }
         } else {
           const maxSub = 12;
           const steps = Math.max(1, Math.min(maxSub, Math.ceil(dtSec / 3.0)));
-          const subDt = Math.min(3.0, dtSec / steps);
+          const subDt = dtSec / steps;
           outTex = currentOutTarget()!.texture;
           for (let k = 0; k < steps; k++) {
-            outTex = runPass(false, subDt);
+            outTex = runPass(false, subDt, (steps - 1 - k) * subDt);
           }
         }
         initialized = true;

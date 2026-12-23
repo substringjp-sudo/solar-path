@@ -16,6 +16,7 @@
   **거시 고리에도 같은 비(12-19 오후)**: 화면의 중층 넓이는 층 운량이 아니라 거시 운량장(주변 41곳 고리 → 문턱표)이 정함 — 천정 덮임 고리 30 % → 24 %, 18 % → 15 %, 5 % → 11 %(하네스). 거르기가 관측점 운량에만 걸려 정박 반경(σ 18 km) 밖은 걸러지지 않은 30 % 가 그려졌음(폰 14:19: 중 5 % 인데 고적운 가득). `midKeep`(거른 비)을 고리 중층 전체에 곱함(liveScene macroRingStage). docs/evidence/2026-12-19-mid-ring-gate.jpg
   **저운량 덮임 과다(12-19 저녁)**: 거시 문턱 전에 덩어리 생애(`cycleField`, raymarch2 2.5단계)를 무늬 값에 ±0.25·진폭으로 더해 분산이 커지자, 원래 무늬 기준 문턱표를 쓰는 저운량에서 넓이가 부풀었음(고리 5 % → 보이는 11.6 %, 10 % → 13.8 %). 단계별로 끄고 잰 결과 성장장 · 가장자리 · 뭉침 · 가장자리 지수는 영향 거의 없음. 거시가 있는 층은 생애를 목표 운량 gMC 에 곱하도록(`gMC·(1+4·cycC)`, 평균 0 → 평균 넓이 보존) — 5 % → 1.8 %, 10 % → 6.4 %, 15 % → 13 %, 30 % → 29 %(천정 · 무늬 4곳 평균, 불투명도 ≥ 0.03). 전 구간 2~3 %p 적게 그려짐(시트 섞기 의심, 미확인). 프레임 시간 같음. docs/evidence/2026-12-19-mid-cycle-cover.jpg
 - **흐린 날**: 덱 구멍 · 빌보드 예산 문제를 풀고 fill 층으로 채움(OVERCAST_DESIGN). 판 구름(st · as · ns)은 판 확산.
+- **성장 장(24 km · 128², 4레인)은 땅 고정 좌표**이고 씨앗(날씨 타일 A 시트)만 화면 구름과 같은 자리(`genusDriftU/V` 이동 + `genusLife` 생애)에서 읽음(2026-12-23). 걸음 중간 시각은 층 바람으로 되돌려 읽으므로(`uSeedLagH`) 걸음이 길어도 어긋나지 않음. 회전하는 B 시트는 24 km 로 이어지지 않아 씨앗에서 뺌. 코드 `gpuCloudGrowthSim.ts`.
 
 ## 코드
 `liveScene.ts`(buildLiveScene: 예보 → 층), `cloudGenus.ts`(GENUS 표 · patchGenusShader), `cloudFlow.ts`/`cloudFlowShader.ts`(GENUS_FLOW 표 — flowErode · flowCarve · flowWisp …),

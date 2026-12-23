@@ -883,7 +883,7 @@ export function runVolStage2(c: VolC2) {
     const macroMix = uFrame.macroOn ? uFrame.macroMix : (vst.macro?.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0);
     const macroExtentKm = vst.macro ? vst.macro.extentKm : 768;
     const gTex = gpuCloudGrowthSim.step(renderer, {
-      seedTex: vst.weather,
+      seedTex: vst.weather, seedDriftU: clouds.uniforms.genusDriftU?.value, seedDriftV: clouds.uniforms.genusDriftV?.value, seedLife: clouds.uniforms.genusLife?.value, seedLifeW: Number(clouds.uniforms.genusLifeW?.value ?? 0),
       macroTex,
       macroMix,
       macroExtentKm,
