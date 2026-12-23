@@ -121,13 +121,13 @@ export function glStage5(k: GK5) {
           composerNow.setPixelArt(pxRowsNow);
           composerNow.setRenderScale?.(pxRowsNow > 0 ? 1.0 : (skySettingsRef.current.volumetricRes ?? 0.5));
           {
-            // 밤 불빛 번짐: 해가 −6° 아래로 깊어질수록(−14° 에서 최대) 블룸 문턱을 낮추고 세기를 올려 불빛 점이 번지게 합니다. 낮·박명엔 기본값 그대로(연속 보간).
-            const nbT = Math.max(0, Math.min(1, (-6 - sunAltRef.current) / 8));
-            const nb = layersRef.current.cityLights !== false ? nbT * nbT * (3 - 2 * nbT) : 0;
+            // 밤 폴백 블룸 보호: volTex === null 폴백 경로에서만 SceneComposer 블룸이 활성화되는데,
+            // 기존 strength=2.5 / threshold=0.22 는 야간 지면 순응 배수(atm_display_ground ≈ 29.8×)와 겹쳐 건물을 흰색으로 포화·발광시켰습니다.
+            // 기본값(DEFAULT_BLOOM)을 유지해 폴백 상태에서도 과발광 번짐을 막습니다.
             composerNow.setBloom({
-              strength: DEFAULT_BLOOM.strength + (2.5 - DEFAULT_BLOOM.strength) * nb,
-              threshold: DEFAULT_BLOOM.threshold + (0.22 - DEFAULT_BLOOM.threshold) * nb,
-              knee: DEFAULT_BLOOM.knee + (0.2 - DEFAULT_BLOOM.knee) * nb,
+              strength: DEFAULT_BLOOM.strength,
+              threshold: DEFAULT_BLOOM.threshold,
+              knee: DEFAULT_BLOOM.knee,
             });
           }
           const useMoonComposerDir = sunAltRef.current < -6 && !!moonRef.current?.group.visible && layersRef.current.moon;
