@@ -1,3 +1,4 @@
+- 2026-12-23 · feat(geo) — 서울권 물길 시험판(기본 끔, 웹 `?rivers=1`): 물길이 아래로만 흐르게 지형 타일을 미리 깎음. 좁은 개천의 끊긴 물이 이어지고 큰 강은 차이가 작음. 로컬 파일만(R2 업로드 전), 폰 미확인 — [지형](terrain-ground.md)
 - 2026-12-23 · feat(ground) — 근경 정밀(유리창 하늘 비침 · 창 안 · 형광등) 기본 켬(사용자 결정). 끄기: 웹 `?near=0`, 앱 빌드 `EXPO_PUBLIC_NEAR_DETAIL=0`. 자연 지형은 여전히 끔 — [지형](terrain-ground.md)
 - 2026-12-23 · fix(app) — 앱에서 하늘이 통째로 검던 것: `expo-three` 가 앱에도 가짜 `document` 를 만들어 엔진이 자기를 웹으로 착각, expo-gl 에 없는 `fenceSync` 를 불러 하늘 생성이 실패. 웹 판별을 `browserRuntime.ts` 한 곳으로 모음(에뮬레이터에서 재현 · 해결 확인) — [기기 디버깅](device-debugging.md)
 - 2026-12-23 · perf(web) — 구름 셰이더를 본체 · 먼 지평선 · 빛내림/비 셋으로 나눠 Windows 컴파일 시간 약 37% 줄임(그림 같음, 앱은 그대로) — [성능](performance.md)

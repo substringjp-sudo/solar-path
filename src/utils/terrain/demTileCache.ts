@@ -1,6 +1,7 @@
 import { Platform, Image } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { fetchCustomDemTileBytes } from '../geo/geoTileRouter';
+import { RIVER_CACHE_TAG } from './riverTrial';
 /** 타일 한 장의 원격 URL(캐시가 내려받는 주소라 여기에 둠 — demTiles 가 다시 내보냄). */
 export const demTileUrl = (z: number, x: number, y: number): string =>
   `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
@@ -76,7 +77,7 @@ const inFlightDownloads = new Map<string, Promise<string>>();
 
 function demTileLocalUri(z: number, x: number, y: number): string | null {
   if (Platform.OS === 'web' || !CACHE_DIR) return null;
-  return `${CACHE_DIR}${z}_${x}_${y}.png`;
+  return `${CACHE_DIR}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`;
 }
 
 /** 손상된 로컬 DEM 타일 캐시를 제거해 다음 요청에서 정상 재다운로드되도록 합니다. */
@@ -86,7 +87,7 @@ export async function invalidateDemTileCache(z: number, x: number, y: number): P
     try { await FileSystem.deleteAsync(localUri, { idempotent: true }); } catch { /* ignore */ }
   }
   if (LEGACY_CACHE_DIR) {
-    try { await FileSystem.deleteAsync(`${LEGACY_CACHE_DIR}${z}_${x}_${y}.png`, { idempotent: true }); } catch { /* ignore */ }
+    try { await FileSystem.deleteAsync(`${LEGACY_CACHE_DIR}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`, { idempotent: true }); } catch { /* ignore */ }
   }
 }
 
@@ -145,7 +146,7 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
       await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
     }
     if (LEGACY_CACHE_DIR) {
-      const legacyUri = `${LEGACY_CACHE_DIR}${z}_${x}_${y}.png`;
+      const legacyUri = `${LEGACY_CACHE_DIR}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`;
       const legacyInfo = await FileSystem.getInfoAsync(legacyUri);
       if (legacyInfo.exists && legacyInfo.size && legacyInfo.size >= 100) {
         return legacyUri;

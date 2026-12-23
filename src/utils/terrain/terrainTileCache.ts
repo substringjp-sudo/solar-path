@@ -12,6 +12,7 @@
  *   - 에베레스트·마리아나 해구 등 극단 기복에서도 클리핑 없이 자동 스케일
  * - gzip 압축 시 타일당 ~25–45 KB
  */
+import { RIVER_CACHE_TAG } from './riverTrial';
 import { gunzipSync, gzipSync } from 'fflate';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { nativeGunzipAsync, nativeGzipAsync } from '../../../modules/native-bake';
@@ -29,7 +30,7 @@ const TBK1_MEM_MAX = 32;
 const tbkMemCache = new Map<string, Uint8Array>();
 
 export function makeTbk1CacheKey(z: number, tx: number, ty: number): string {
-  return `tbk1_v1_${z}_${tx}_${ty}`;
+  return `tbk1_v1_${RIVER_CACHE_TAG}${z}_${tx}_${ty}`;
 }
 
 function putMem(key: string, bytes: Uint8Array): void {

@@ -7,8 +7,9 @@
  *   범위 밖이거나 오류·미설정 시 `null`을 반환해 기존 글로벌 소스(OpenFreeMap / AWS Terrarium)로 자동 폴백합니다.
  */
 import { PMTiles } from 'pmtiles';
+import { riversOn } from '../terrain/riverTrial';
 
-export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover';
+export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover' | 'dem-rivers';
 
 export interface GeoTileLayerEntry {
   id: string;
@@ -112,7 +113,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
         layers: data.layers
           .filter((l): l is GeoTileLayerEntry => (
             Boolean(l) &&
-            (l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' || l.kind === 'landcover') &&
+            (l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' || l.kind === 'landcover' || l.kind === 'dem-rivers') &&
             typeof l.url === 'string' &&
             Array.isArray(l.bbox) &&
             l.bbox.length === 4
@@ -189,6 +190,10 @@ export async function fetchCustomDemTileBytes(
   y: number,
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
+  if (riversOn()) {
+    const carved = await fetchFromArchive('dem-rivers', z, x, y, signal);
+    if (carved) return carved;
+  }
   return fetchFromArchive('dem', z, x, y, signal);
 }
 

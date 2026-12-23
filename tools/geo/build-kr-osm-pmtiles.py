@@ -246,6 +246,9 @@ def classify_osm_feature(
 
     if is_line and waterway in WATERWAY_CLASSES:
         props = {"class": waterway}
+        # 복개 · 관로는 물로 칠하지 않습니다(앱 mvtTiles 가 brunnel 을 보고 거름).
+        if str(tags.get("tunnel") or "no").lower() != "no" or str(tags.get("covered") or "no").lower() != "no":
+            props["brunnel"] = "tunnel"
         if tags.get("name"):
             props["name"] = str(tags["name"])
         return "waterway", props

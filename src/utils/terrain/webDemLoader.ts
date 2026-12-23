@@ -13,6 +13,7 @@
 import { isBrowserRuntime } from '../browserRuntime';
 import * as THREE from 'three';
 import { fetchCustomDemTileBytes, parseZxyFromTileUrl } from '../geo/geoTileRouter';
+import { RIVER_CACHE_TAG } from './riverTrial';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 
 const TILE_SIZE_PX = 256;
@@ -52,7 +53,7 @@ async function fetchDemTileBitmap(
   tryCustomDem = false,
 ): Promise<ImageBitmap | HTMLImageElement | null> {
   const zxy = parseZxyFromTileUrl(url);
-  const cacheKey = zxy ? `dem_png_v1_${zxy.z}_${zxy.x}_${zxy.y}` : null;
+  const cacheKey = zxy ? `dem_png_v1_${RIVER_CACHE_TAG}${zxy.z}_${zxy.x}_${zxy.y}` : null;
   if (cacheKey && !signal?.aborted) {
     const cachedBytes = await readAuxBinaryCache(cacheKey);
     if (cachedBytes && cachedBytes.byteLength > 0 && !signal?.aborted) {
