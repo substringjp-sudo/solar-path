@@ -38,7 +38,6 @@ export type VolPipelineInput = {
   aerial: NativeAerialPerspectiveEffect;
   clouds: NativeCloudState;
   customCloudTexture: Texture | null;
-  hazeScaleHeightKm: number;
   lightingFlags: LightingFixFlags;
   inlineToneMapping: unknown;
   toneMapping: unknown;

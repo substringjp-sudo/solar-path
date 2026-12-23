@@ -62,6 +62,8 @@ export interface UnifiedFrameState {
   readonly nightCloudAmb: Vector3;
   readonly cityShiftM: Vector2;
   readonly hazeP: Vector2;
+  readonly hazeL: Vector4;
+  readonly hazeG: Vector4;
   readonly jitterGrid: Vector2;
   readonly lightningPos: Vector4;
   readonly lightningColor: Vector4;
@@ -113,7 +115,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
   const cityUp = new Vector3();
   const nightCloudAmb = new Vector3();
   const cityShiftM = new Vector2();
-  const hazeP = new Vector2(0, 1);
+  const hazeP = new Vector2(0, 1), hazeL = new Vector4(0, 1, 0.1, 1.5), hazeG = new Vector4(1, 0, 0, 0);
   const jitterGrid = new Vector2(480, 480);
   const lightningPos = new Vector4(0, 0, 0, 1200);
   const lightningColor = new Vector4(0.82, 0.90, 1.0, 0);
@@ -211,7 +213,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     cityExtentM: 120000,
     cityShiftM,
     cityFallback: 0,
-    hazeP,
+    hazeP, hazeL, hazeG,
     cloudAirShade: 0,
     cloudSkyT: 1,
     moonLightW: 0,
@@ -290,7 +292,7 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     cityUp,
     nightCloudAmb,
     cityShiftM,
-    hazeP,
+    hazeP, hazeL, hazeG,
     jitterGrid,
     lightningPos,
     lightningColor,

@@ -1,5 +1,5 @@
 /** 시각 보간(단조 3차 에르미트) — weather.ts 에서 분리. */
-import type { CloudData, CloudPathData } from './weatherTypes';
+import type { CloudData, CloudPathData, RegionalAirPoint } from './weatherTypes';
 import { computeHourlySnowDepthCm } from './weatherSnow';
 
 /**
@@ -187,6 +187,10 @@ export const interpolateWeatherAt = (pathData: CloudPathData[], targetMs: number
         rh850: interpolateOpt(a.rh850) ?? NaN,
         rh700: interpolateOpt(a.rh700) ?? NaN,
         rh500: interpolateOpt(a.rh500) ?? NaN,
+      })),
+      regionalAir: p.hourly.regionalAir?.map(a => ({
+        index: a.index, lat: a.lat, lon: a.lon, elevationM: a.elevationM,
+        v: Object.fromEntries(Object.entries(a.v).map(([k, arr]) => [k, interpolateOpt(arr) ?? NaN])) as RegionalAirPoint['v'],
       })),
     };
   });

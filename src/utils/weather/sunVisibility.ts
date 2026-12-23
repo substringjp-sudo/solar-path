@@ -69,7 +69,11 @@ export interface AerosolOptics {
   omega: number;
   /** 땅에 붙은 안개층(`aod` 에 이 층의 τ 가 이미 들어 있음). 없으면 안개 아님. */
   fog?: GroundFog;
+  /** 땅에서 잰 연무 기둥(안개층 제외)과 연직 분포. `aod` 는 눈 위로 남은 몫. */
+  mix?: HazeMix;
 }
+/** 연무 기둥 col = 혼합층(두께 mixKm, 고르게) 몫 mixTau + 위로 옅어지는 지수(높이 upperHKm) 몫. */
+export interface HazeMix { col: number; mixTau: number; mixKm: number; upperHKm: number }
 /** 땅 붙은 안개층: 지표 소광(km⁻¹) · 땅 위 꼭대기(m) · 눈 위로 남은 광학두께. */
 export interface GroundFog { extKm: number; depthM: number; tau: number }
 
@@ -277,6 +281,18 @@ export function fogDepthOf(o: { profileRhPct?: number[]; pressureMsl?: number },
   }
   return z0 > 0 ? Math.min(600, Math.max(80, z0)) : 200;
 }
+/**
+ * 기둥(col)과 지표 소광(surf, 1.5 km 눈금)을 함께 맞추는 연직 분포. 혼합층을 모르면 예전 지수층(1.5 km) 하나.
+ * 기둥이 지표 소광 × 1.5 km 보다 두꺼우면 위에 뜬 층이므로 지수 높이를 늘리고(최대 3 km), 얇으면 모자라는 만큼 혼합층에 모읍니다.
+ */
+export function hazeMixOf(col: number, surf: number, mixKm: number | null): HazeMix {
+  const H = HAZE_SCALE_HEIGHT_KM;
+  if (mixKm == null || !(col > 0)) return { col, mixTau: 0, mixKm: mixKm ?? H, upperHKm: H };
+  if (col >= surf) return { col, mixTau: 0, mixKm, upperHKm: Math.min(3, (H * col) / Math.max(surf, 1e-3)) };
+  if (mixKm >= H) return { col, mixTau: col, mixKm, upperHKm: H };
+  const upper = Math.max(0, (col - (surf * mixKm) / H) / (1 - mixKm / H));
+  return { col, mixTau: Math.max(0, col - upper), mixKm, upperHKm: H };
+}
 export function aerosolOpticsFromObs(
   o: { aod550?: number; pm25?: number; pm10?: number; dust?: number; no2?: number; ozone?: number; pblM?: number; visibility?: number; visibilityObs?: number; visibilityObsWeight?: number; visibilityObsCapped?: boolean; humidity?: number; profileRhPct?: number[]; pressureMsl?: number; precipitation?: number; t2mC?: number; td2mC?: number },
   observerAglM = 0,
@@ -287,16 +303,13 @@ export function aerosolOpticsFromObs(
   const hg = hygroscopicGrowth(hazeLayerRh(o));
   // 지표 PM2.5/PM10·NO₂ 의 기둥 환산 계수(0.012 등)는 표준 혼합층 높이(1.5 km)를 전제합니다.
   // 겨울 해질녘 얕은 복사역전(예: pblM = 45 m)에 갇힌 도심 오염이 전체 대기 기둥(CAMS aod550)을 5배 과대 덮어쓰지 않도록
-  // 경계층 깊이 비(pblFrac)와 고층 전망대 고도 감쇠(aglAtten)를 반영합니다.
+  // 경계층 깊이 비(pblFrac)를 곱합니다. 눈높이는 맨 끝에서 연직 분포(`mix`)로 — 눈 위로 남은 기둥만 셉니다.
   const pblM = ok(o.pblM) && o.pblM > 0 ? o.pblM : null;
   const pblFrac = pblM != null ? clamp(pblM / (HAZE_SCALE_HEIGHT_KM * 1000), 0.12, 1.35) : 1;
-  const effPblM = pblM != null ? Math.max(pblM, 120) : HAZE_SCALE_HEIGHT_KM * 1000;
-  const aglAtten = observerAglM > 0 && Number.isFinite(observerAglM) ? Math.exp(-observerAglM / effPblM) : 1;
-  const surfaceScale = pblFrac * aglAtten;
+  const mixKm = pblFrac * HAZE_SCALE_HEIGHT_KM;
   let aod: number | null = null;
-  let pmAod = ok(o.pm25) || ok(o.pm10)
-    ? ((o.pm25 ?? 0) * 0.012 + Math.max(0, (o.pm10 ?? 0) - (o.pm25 ?? 0)) * 0.004) * hg * surfaceScale
-    : null;
+  const pm = ok(o.pm25) || ok(o.pm10) ? ((o.pm25 ?? 0) * 0.012 + Math.max(0, (o.pm10 ?? 0) - (o.pm25 ?? 0)) * 0.004) * hg : null;
+  let pmAod = pm != null ? pm * pblFrac : null;
   if (pmAod != null && pblM == null && ok(o.aod550) && ok(o.visibility) && o.visibility >= 15000 && hg <= 1.05) {
     pmAod = Math.min(pmAod, Math.max(o.aod550, aodFromKoschmieder(o.visibility) * 1.35));
   }
@@ -309,10 +322,13 @@ export function aerosolOpticsFromObs(
   const fcShare = ok(o.visibility) && o.visibility > 0 ? fogShareOf(o.visibility) * near(0.8, 2.5) * Math.exp(-Math.max(0, o.precipitation ?? 0) / 0.2) : 0;
   if (ok(o.aod550)) aod = pmAod != null ? Math.max(o.aod550, pmAod) : o.aod550;
   else if (pmAod != null) aod = pmAod;
-  else if (ok(o.visibility) && o.visibility > 0 && o.visibility < 60000) { const k = aodFromKoschmieder(o.visibility); aod = Math.min(k, 0.12) + Math.max(0, k - 0.12) * (1 - fcShare); }
+  else if (ok(o.visibility) && o.visibility > 0 && o.visibility < 60000) { const k = aodFromKoschmieder(o.visibility); aod = Math.min(k, 0.12) + Math.max(0, k - 0.12) * (1 - fcShare) * Math.min(1, pblFrac); }
   // 건조·흡습 에어로졸 기반 소광(particulateAod)을 기억해 두고, 시정 관측이 이를 초과하는 몫은 수적(안개·비안개) 비중으로 연속 혼합합니다.
   const particulateAod = aod;
-  const fogExtOf = (visM: number, share: number) => share > 0 ? (share * Math.max(0, aodFromKoschmieder(visM) - (particulateAod ?? 0.12))) / HAZE_SCALE_HEIGHT_KM : 0;
+  // 지표 소광(기둥 1.5 km 눈금): 땅 농도와 혼합층 높이를 둘 다 알면 PM 이 말하는 값, 아니면 기둥이 지수층이라 보고 기둥 그대로.
+  const visOnly = !ok(o.aod550) && pmAod == null;
+  let surfAod = pblM != null && pm != null ? pm : pblM != null && visOnly && aod != null ? Math.max(aod, 0.12 + (aod - 0.12) / Math.min(1, pblFrac)) : aod;
+  const fogExtOf = (visM: number, share: number) => share > 0 ? (share * Math.max(0, aodFromKoschmieder(visM) - (surfAod ?? 0.12))) / HAZE_SCALE_HEIGHT_KM : 0;
   const fogExtKm = fogExtOf(o.visibility ?? 1e5, fcShare) * (1 - obsVisW) + fogExtOf(o.visibilityObs ?? 1e5, obsShare) * obsVisW;
   // 공항이 잰 시정(박무 · 안개 · 연무)은 모형 AOD · 입자 농도가 놓치는 물방울 연무도 포함한 직접 소광 측정 — 더 탁하면 그쪽을 씁니다(`aodFromKoschmieder`, H = `HAZE_SCALE_HEIGHT_KM`).
   // 단, 주변 공항이 전부 계기 상한(9999 · 6+SM · CAVOK, visibilityObsCapped)만 보고한 경우는 ">= 10km 맑음"이라는 뜻이므로 10km 박무(AOD ~0.61)로 덮어쓰지 않습니다.
@@ -323,11 +339,14 @@ export function aerosolOpticsFromObs(
       ? Math.min(1, Math.max(0, o.visibilityObsWeight))
       : 1;
     if (w > 0) {
-      const baseAod = aod ?? 0.12;
-      if (obsAod > baseAod) {
-        aod = baseAod + (obsAod - baseAod) * w * (1 - obsShare);
+      // 시정은 땅에서 잰 소광 — 넘치는 몫은 혼합층 두께만큼만 기둥에 더합니다(전에는 늘 1.5 km 를 다 채웠음).
+      const base = surfAod ?? 0.12;
+      if (obsAod > base) {
+        const add = (obsAod - base) * w * (1 - obsShare);
+        surfAod = base + add;
+        aod = (aod ?? 0.12) + add * Math.min(1, pblFrac);
       } else if (aod == null) {
-        aod = obsAod * w;
+        aod = obsAod * w; surfAod = aod;
       }
     }
   }
@@ -335,9 +354,12 @@ export function aerosolOpticsFromObs(
   if (fogExtKm > 0.02) {
     const depthM = fogDepthOf(o, groundM);
     fog = { extKm: fogExtKm, depthM, tau: (fogExtKm * Math.max(0, depthM - Math.max(0, observerAglM))) / 1000 };
-    aod = (aod ?? 0.12) + fog.tau;
   }
-  if (aod == null) return null;
+  if (aod == null && !fog) return null;
+  const mix = hazeMixOf(aod ?? 0.12, surfAod ?? 0.12, pblM != null ? mixKm : null);
+  const upK = observerAglM > 0 && Number.isFinite(observerAglM) ? observerAglM / 1000 : 0;
+  const eyeFrac = upK > 0 ? (mix.mixTau * Math.max(0, 1 - upK / mix.mixKm) + (mix.col - mix.mixTau) * Math.exp(-upK / mix.upperHKm)) / Math.max(mix.col, 1e-6) : 1;
+  aod = (aod ?? 0.12) * eyeFrac + (fog?.tau ?? 0);
   const fine = ok(o.pm25) && ok(o.pm10) && o.pm10 > 0 ? Math.min(1, o.pm25 / o.pm10) : 0.6;
   const dustShare = ok(o.dust) && ok(o.pm10) && o.pm10 > 0 ? Math.min(1, o.dust / o.pm10) : 0;
   const f = fine * (1 - dustShare);
@@ -352,6 +374,9 @@ export function aerosolOpticsFromObs(
   const g = clamp(dryG * dryFrac + 0.84 * (1 - dryFrac), 0.55, 0.88);
   const dryOmega = clamp(0.93 + 0.05 * (1 - f) - 0.05 * dustShare, 0.84, 0.985);
   const omega = clamp(dryOmega * dryFrac + 0.995 * (1 - dryFrac), 0.84, 0.995);
-  const out = applyTraceGasOptics(aod, alpha, g, omega, o.no2, o.ozone, surfaceScale);
-  return fog ? { ...out, fog } : out;
+  const out = applyTraceGasOptics(aod, alpha, g, omega, o.no2, o.ozone, pblFrac * eyeFrac);
+  // 미량 기체가 더한 두께는 도심 스모그라 혼합층 몫으로.
+  const gas = eyeFrac > 0.02 ? (out.aod - aod) / eyeFrac : 0;
+  mix.col += gas; if (mix.mixTau > 0) mix.mixTau += gas;
+  return fog ? { ...out, fog, mix } : { ...out, mix };
 }

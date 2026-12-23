@@ -17,6 +17,7 @@ import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
 import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
 import { visibilityFromReports } from '../../utils/weather/metarRing';
+import { withHazeRegion } from './hazeRegion';
 import { assimilateObserverWeather, assimilateMacroRing } from '../../utils/weather/dataAssimilation'; import { assimilateSatRing, satObserverTerms } from '../../utils/weather/satelliteCloud'; import { getSatCloudFor } from '../../utils/weather/satelliteCloudStore';
 import type { VolumetricLayerInput, VolumetricSceneInput } from './volumetricScene';
 import { atmosphericStabilityState, effectiveCapeJkg, GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt } from './cloudPhysics';
@@ -784,7 +785,7 @@ function summaryStage(c: C14) {
   // 습한 막이 있으면 그 막이 곧 습한 에어로졸층(직달일사 감소 전체로 두께를 정함) — 연무를 따로 더하면 두 번 셈. 막 가중치(mist.weight)만큼 연속 감쇠해 전환 점프를 막습니다.
   const rawHaze = hazeFromObs(obs, a.altitudeM ?? 0, a.heightM);
   const mistFade = mist ? Math.max(0, 1 - (mist.weight ?? 1)) : 1;
-  const haze = rawHaze && (mistFade * rawHaze.aod >= 0.01 || rawHaze.fogExtKm) ? { ...rawHaze, aod: rawHaze.aod * mistFade } : undefined;
+  const haze = withHazeRegion(rawHaze && (mistFade * rawHaze.aod >= 0.01 || rawHaze.fogExtKm) ? { ...rawHaze, aod: rawHaze.aod * mistFade, mixTau: (rawHaze.mixTau ?? 0) * mistFade } : undefined, obs, a.heightM, a.date.getTime(), a.metars ?? undefined, mistFade);
   // §156 거시 운량 격자 입력 — 30분 간격 에르미트 곡선 매듭([K0, K1])을 전후로 잡아 GPU에서 연속 블렌딩합니다.
   const MACRO_KNOT_MS = 1800000;
   const k0Ms = Math.floor(a.date.getTime() / MACRO_KNOT_MS) * MACRO_KNOT_MS;

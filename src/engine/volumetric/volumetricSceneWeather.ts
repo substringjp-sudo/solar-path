@@ -442,9 +442,6 @@ export function runVolStage2(c: VolC2) {
       }
     }
     au.get('cityAzOn')!.value = 1;
-    const e = vst.curNue.elements;
-    (au.get('cityNorth')!.value as Vector3).set(e[0], e[1], e[2]).normalize();
-    (au.get('cityEast')!.value as Vector3).set(e[8], e[9], e[10]).normalize();
     cu.cityTex.value = vst.cityField.tex;
     cu.cityTexOn.value = 1;
     cu.cityExtentM.value = vst.cityField.f.halfKm * 2000;
@@ -1096,6 +1093,7 @@ export function runVolStage2(c: VolC2) {
     uFrame.nightCloudAmb.copy(nightCloudAmb);
     if (cu.cloudHazeP?.value) uFrame.hazeP.copy(cu.cloudHazeP.value as Vector2);
     else uFrame.hazeP.set(0, 1);
+    uFrame.hazeL.copy(cu.cloudHazeL.value as Vector4); uFrame.hazeG.copy(cu.cloudHazeG.value as Vector4);
 
     const extUnit = Number(cu.scatteringCoefficient?.value ?? 1) + Number(cu.absorptionCoefficient?.value ?? 0);
 

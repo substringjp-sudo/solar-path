@@ -279,6 +279,8 @@ const makeCloudUniforms = () => ({
     cloudAirShadeC: { value: 0 },
     cloudSkyTC: { value: 1 },
     cloudHazeP: { value: new Vector2(0, 1) },
+    cloudHazeL: { value: new Vector4(0, 1, 0.1, 1.5) },
+    cloudHazeG: { value: new Vector4(1, 0, 0, 0) },
     cityUp: { value: new Vector3() },
     cityTex: { value: null },
     cityTexOn: { value: 0 },

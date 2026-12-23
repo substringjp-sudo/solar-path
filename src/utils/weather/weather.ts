@@ -22,6 +22,8 @@ import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 export type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly, SpatialThermoPoint, SpatialThermoAnchorHourly } from './weatherTypes';
 import type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly, SpatialThermoPoint, SpatialThermoAnchorHourly } from './weatherTypes';
 import { OUTER_THERMO_ANCHORS, OUTER_THERMO_VARS } from './spatialThermoField';
+import { REGION_AIR_VARS, REGION_ANCHORS, REGION_WX_VARS, attachRegionalAir, buildRegionalAir } from './regionalAir';
+import type { RegionalAirAnchorHourly } from './weatherTypes';
 export { computeHourlySnowDepthCm } from './weatherSnow';
 import { computeHourlySnowDepthCm } from './weatherSnow';
 
@@ -807,6 +809,47 @@ export function attachSpatialThermo(hourly: HourlyCloudData, anchors: SpatialThe
   });
 }
 
+const regionAirCache = new Map<string, RegionalAirAnchorHourly[]>();
+const regionAirMiss = new Map<string, number>();
+/** 둘레 16곳의 대기질 + 시정 · 습도(요청 두 번, 지점 묶음). 대기질만 실패하면 시정 · 습도만으로. 둘 다 없으면 null. */
+export const fetchRegionalAir = async (
+  lat: number, lon: number, targetDate: Date = new Date(), signal?: AbortSignal, nowMs?: number, forceRefresh = false,
+): Promise<RegionalAirAnchorHourly[] | null> => {
+  const dateStr = localDateString(targetDate), key = `rair_v1_${gridBucket(lat, lon)}_${dateStr}`;
+  if (!forceRefresh) {
+    const hit = regionAirCache.get(key) ?? await readJsonDiskCache<RegionalAirAnchorHourly[]>(key);
+    if (hit?.length) { setCapped(regionAirCache, key, hit, MAX_AUX_WEATHER_CACHE); return hit; }
+    const missAt = regionAirMiss.get(key);
+    if (missAt != null && Date.now() - missAt < FALLBACK_CACHE_TTL_MS) return null;
+  }
+  const coords = REGION_ANCHORS.map(a => { const d = calculateDestination(lat, lon, a.distKm, a.azDeg); return { lat: d.latitude, lon: d.longitude }; });
+  const loc = `latitude=${coords.map(c => c.lat.toFixed(4)).join(',')}&longitude=${coords.map(c => c.lon.toFixed(4)).join(',')}`;
+  const tail = `&start_date=${dateStr}&end_date=${dateStr}&timezone=auto`;
+  const get = async (url: string, vars: readonly string[]) => {
+    const r = await fetchWithTimeout(url, { signal }, 8000);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const { data } = await parseOpenMeteoResponse(r, vars, false);
+    if (data?.error) throw new Error(data.reason || 'unknown');
+    return (Array.isArray(data) ? data : [data]) as Parameters<typeof buildRegionalAir>[1];
+  };
+  try {
+    const src = weatherSourceFor(dateStr, localDateString(new Date(nowMs ?? Date.now())), 'point', { historicalForbidden: isHistoricalForbidden() });
+    const [air, wx] = await Promise.all([
+      get(`https://air-quality-api.open-meteo.com/v1/air-quality?${loc}&hourly=${REGION_AIR_VARS.join(',')}${tail}${FLATBUFFERS_FORMAT_PARAM}`, REGION_AIR_VARS).catch(() => []),
+      get(`${src.baseUrl}?${loc}&hourly=${REGION_WX_VARS.join(',')}${tail}${src.modelParam}${FLATBUFFERS_FORMAT_PARAM}`, REGION_WX_VARS),
+    ]);
+    const out = buildRegionalAir(coords, air, wx);
+    if (out.length < 8) throw new Error('empty');
+    setCapped(regionAirCache, key, out, MAX_AUX_WEATHER_CACHE);
+    if (air.length) writeJsonDiskCache(key, out, AUX_WEATHER_DISK_TTL_MS);
+    return out;
+  } catch (error) {
+    if (__DEV__) console.warn('둘레 대기질 · 시정을 받지 못했습니다. 관측점 값 하나로 진행합니다:', error);
+    setCapped(regionAirMiss, key, Date.now(), MAX_AUX_WEATHER_CACHE);
+    return regionAirCache.get(key) ?? null;
+  }
+};
+
 const windCache = new Map<string, LayerWindHourly | null>();
 const windMiss = new Map<string, number>();
 
@@ -1169,6 +1212,7 @@ export const fetchDayWeatherRing = async (
       stepAux(fetchThermoProfile(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
       stepAux(fetchSatelliteIrradiance(lat, lon, targetDate, signal, forceRefresh).catch(() => null)),
       stepAux(fetchOuterThermoAnchors(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
+      stepAux(fetchRegionalAir(lat, lon, targetDate, signal, nowMs, forceRefresh).catch(() => null)),
     ]);
 
     const [obsFetched, outerFetched] = await Promise.all([
@@ -1219,7 +1263,7 @@ export const fetchDayWeatherRing = async (
     if (obsData?.error) throw new Error(`HTTP_ERROR: ${obsData.reason || 'Unknown'}`);
     if (outerData?.error) throw new Error(`HTTP_ERROR: ${outerData.reason || 'Unknown'}`);
 
-    const [winds, air, thermo, satIrr, outerThermo] = await auxPromise;
+    const [winds, air, thermo, satIrr, outerThermo, regionAir] = await auxPromise;
     perfEnd(tAux);
     setVolumetricStatus({ weatherProgress: 0.98 });
     const tBuildRing = perfStart('Weather', 'ringBuild+Blend');
@@ -1285,6 +1329,7 @@ export const fetchDayWeatherRing = async (
         if (air) attachAirQuality(hourly, air);
         if (satIrr) attachSatelliteIrradiance(hourly, satIrr);
         if (outerThermo) attachSpatialThermo(hourly, outerThermo);
+        if (regionAir) attachRegionalAir(hourly, regionAir);
       }
       queriedHourly.set(`${qp.dist}:${qp.az}`, hourly);
     });

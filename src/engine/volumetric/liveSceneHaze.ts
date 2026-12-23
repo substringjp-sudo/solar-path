@@ -219,14 +219,18 @@ export function hazeFromObs(
   const subCloudSat = Math.max(smooth01(rh, 85, 97), Number.isFinite(dewSpread) ? smooth01(2.2 - dewSpread, 0, 1.8) : 0);
   const rainMistExtra = warmRainDrive * (0.18 + 0.34 * clamp(Math.pow(precip, 0.72) / 2.4, 0, 1)) + subCloudSat * (0.04 + 0.14 * warmRainDrive);
   const hydrometeorW = clamp(coldSnowFrac + 0.85 * warmRainDrive + 0.45 * subCloudSat * warmRainDrive + fogW, 0, 1);
-  const extra = Math.max(0, op.aod - (op.fog?.tau ?? 0) - HAZE_BACKGROUND_AOD) + snowExtra + rainMistExtra + fogExtra;
+  // 연무 양은 땅에서 잰 기둥(눈높이 몫은 셰이더가 연직 분포로 셈). 대기 표에 이미 든 배경은 위쪽 지수 몫에서 먼저 뺌.
+  const mix = op.mix ?? { col: op.aod, mixTau: 0, mixKm: 1, upperHKm: undefined };
+  const particle = Math.max(0, mix.col - HAZE_BACKGROUND_AOD);
+  const extra = particle + snowExtra + rainMistExtra + fogExtra;
   if (extra < 0.01 && !op.fog) return undefined;
   const cap = precip >= 0.05 ? (0.65 + 0.75 * coldSnowFrac + 0.25 * warmRainDrive) : 3;
   // 빗방울·눈송이·안개·구름 밑 수막(D >> λ)은 기하광학 Mie 산란이므로 파장 의존성(Ångström alpha)이 작아 하늘을 중성 회백색으로 뿌옇게 메웁니다.
   const alpha = op.alpha * (1 - 0.70 * hydrometeorW) + 0.20 * (0.70 * hydrometeorW);
   const g = op.g + (0.80 - op.g) * (0.65 * hydrometeorW);
   const omega = Math.max(op.omega, 0.98 * hydrometeorW);
-  return { aod: Math.min(cap, extra), alpha, g, omega, ...fogOut };
+  const aod = Math.min(cap, extra);
+  return { aod, alpha, g, omega, mixTau: (Math.min(mix.mixTau, particle) * aod) / Math.max(extra, 1e-6), mixKm: mix.mixKm, upperHKm: mix.upperHKm, groundKm: groundM / 1000, ...fogOut };
 }
 
 /**

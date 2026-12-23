@@ -45,7 +45,7 @@ import { pickRenderTargetType } from '../../utils/perf/webglCapabilities';
 import { injectIrradianceLogMu, type LightingFixFlags } from './lightingFix';
 import { macroPairGlsl } from './macroShader';
 import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL, VOL_WATER_SSR_BLD_LIGHT_GLSL } from './volSurfaceCloudGlsl';
-import { GROUND_GRAIN_GLSL } from './volumetricShaders'; import { GROUND_FOG_GLSL } from './groundFog';
+import { GROUND_GRAIN_GLSL } from './volumetricShaders'; import { GROUND_FOG_GLSL } from './groundFog'; import { HAZE_REGION_GLSL } from './hazeRegion'; import { HAZE_EVAL_GLSL, HAZE_LAYER_GLSL } from './hazeLayer';
 
 const VERTEX_SHADER = /* glsl */ `
 uniform mat4 projectionMatrixInverse;
@@ -108,6 +108,10 @@ const SHARED_UNIFORM_KEYS = [
   'hazeOn',
   'hazeP',
   'fogP',
+  'hazeL',
+  'hazeG',
+  'hazeR0',
+  'hazeR',
   'moonLightW',
   'moonIrrRatio',
   'hdrBufGain',
@@ -144,7 +148,7 @@ const SHARED_UNIFORM_KEYS = [
   'hazeDiag',
 ] as const;
 
-function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
+function buildSurfaceFragmentBase(): string {
   return [
     'precision highp float;',
     'precision highp int;',
@@ -203,7 +207,7 @@ function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
     'uniform float moonIrrRatio;',
     'uniform float hdrBufGain;',
     'uniform vec4 hazeP;',
-    GROUND_FOG_GLSL,
+    GROUND_FOG_GLSL, HAZE_LAYER_GLSL,
     'uniform vec3 cityTerrainIrr;',
     'uniform vec3 cityUplightIrr;',
     'uniform vec3 nightAmbientIrr;',
@@ -211,7 +215,7 @@ function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
     'uniform sampler2D cityAzTex;',
     'uniform float cityAzOn;',
     'uniform vec3 cityNorth;',
-    'uniform vec3 cityEast;',
+    'uniform vec3 cityEast;', HAZE_REGION_GLSL,
     'uniform sampler2D farWeatherTex;',
     'uniform float farWeatherOn;',
     'uniform sampler2D farMacroTexAB;',
@@ -344,38 +348,7 @@ function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
     '  if (moonIrrRatio > 1e-10) { vec3 mSkyE; vec3 mSunUp = GetSunAndSkyIrradiance(pos, upDir, moonDirection, mSkyE); outSkyE += ((1.0 - shade) * mSkyE + shade * tdCloud * (mSunUp + mSkyE) * cloudWaterSpecT) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); }',
     '  outSunE *= hdrBufGain; outSkyE *= hdrBufGain;',
     '}',
-    'void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, float endU, float dirScatterScale, out vec3 outT, out vec3 outL) {',
-    '  float rawSinV = max(dot(dir, upDir), 0.0);',
-    '  float mView = 1.0 / (rawSinV + 0.045 * exp(-18.0 * rawSinV));',
-    '  float cosS = dot(dir, sunDir);',
-    '  float thickW = smoothstep(0.03, 0.28, hazeP.x);',
-    '  float g = mix(min(0.84, hazeP.z + 0.14), hazeP.z, thickW);',
-    '  g = mix(g, min(g, 0.68), moonLightW * 0.45);',
-    '  float phBody = (1.0 - g * g) / (12.5663706 * pow(max(1.0 + g * g - 2.0 * g * cosS, 1e-3), 1.5));',
-    '  float gFwd = min(0.96, g + 0.25);',
-    '  float phFwd = (1.0 - gFwd * gFwd) / (12.5663706 * pow(max(1.0 + gFwd * gFwd - 2.0 * gFwd * cosS, 1e-3), 1.5));',
-    '  float hOvercastIso = smoothstep(0.55, 0.95, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * smoothstep(0.65, 0.25, cloudSkyT);',
-    '  float fwdMix = mix(0.28, 0.12, thickW) * (1.0 - hOvercastIso) * (1.0 - 0.32 * moonLightW);',
-    '  float isoMix = mix(mix(0.04, 0.22, thickW), 1.0, hOvercastIso);',
-    '  float dirScale = clamp(dirScatterScale, 0.0, 1.0);',
-    '  float phDir = mix((1.0 - fwdMix) * phBody + fwdMix * phFwd, 0.0795775, isoMix);',
-    '  float ph = mix(min(0.0795775, phDir), phDir, dirScale);',
-    '  vec3 tau0 = hazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hazeP.y));',
-    '  float rawSinS = max(dot(sunDir, upDir), 0.0);',
-    '  float mSun = 1.0 / (rawSinS + 0.055 * exp(-16.0 * rawSinS));',
-    '  vec3 tauSunEff = tau0 * (1.0 - 0.52 * hazeP.w * g * g);',
-    '  vec3 a = tauSunEff * mSun - tau0 * mView;',
-    '  vec3 e0 = tau0 * mView * exp(-tau0 * mView);',
-    '  vec3 safeA = mix(a, vec3(1e-4), step(abs(a), vec3(1e-4)));',
-    '  vec3 intG = mix((exp(-a * endU) - exp(-a)) / safeA, vec3(1.0 - endU) * exp(-a * 0.5 * (1.0 + endU)), step(abs(a), vec3(1e-4)));',
-    '  outT = exp(-tau0 * mView * (1.0 - endU));',
-    '  float msBoost = mix(0.28, 0.36, 1.0 - exp(-hazeP.x * 2.2));',
-    '  float sunHorGlow = max(0.0, cosS) * exp(-rawSinV / 0.22) * 0.10 * dirScale * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * (1.0 - 0.35 * moonLightW) * hdKeep(3.0);',
-    '  vec3 sunHorWarm = sunE * (max(0.0, cosS) * exp(-rawSinV / 0.18) * 0.045 * dirScale * (1.0 - clamp(max(cloudAirShade, farAirShade), 0.0, 1.0)) * (1.0 - 0.35 * moonLightW) * hdKeep(3.0));',
-    '  float skyMs = mix(msBoost, 0.175, clamp(max(cloudAirShade, farAirShade), 0.0, 1.0));',
-    '  vec3 skyL = skyE * (skyMs + sunHorGlow) + sunHorWarm;',
-    '  outL = hazeP.w * (sunE * ph * e0 * intG + skyL * (vec3(1.0) - outT));',
-    '}',
+    HAZE_EVAL_GLSL,
     '',
     'void main() {',
     '  if (terrainDistOn < 0.5 || terrainLitOn < 0.5) {',
@@ -412,7 +385,7 @@ function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
     '  vec3 vtSun = GetSunAndSkyIrradiance(vtP, sunDirection, sunDirection, vtSkyUnused);',
     '  if (moonIrrRatio > 1e-10) { vec3 mVtSky, mVtUnused; GetSunAndSkyIrradiance(vtP, vtUp, moonDirection, mVtSky); vec3 mVtSun = GetSunAndSkyIrradiance(vtP, moonDirection, moonDirection, mVtUnused); vtSky += (mVtSky + mVtSun * max(0.0, dot(vtUp, moonDirection)) * 0.65) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); }',
     '  vtSky *= hdrBufGain; vtSun *= hdrBufGain;',
-    '  if (fogP.x > 0.0) { float gT; vec3 gD, gU; volFogFlux(length(vtP) - 6360.0, dot(vtUp, sunDirection), vtSun, vtSky, gT, gD, gU); vtSky = gD; vtSun *= gT; }',
+    '  if (fogP.x > 0.0) { float gT; vec3 gD, gU; volFogFlux(length(vtP) - 6360.0, dot(vtUp, sunDirection), volRegMean(volRegEN(rayDirection), vtKm, vtKm).y, vtSun, vtSky, gT, gD, gU); vtSky = gD; vtSun *= gT; }',
     '  float vtCloudT = volEvalSurfaceCloudTransSoft(vtP, vtUp, sunDirection);',
     '  float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
     '  float vtLocalCloudy = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : max(vtL2.a, cloudAirShade);',
@@ -470,9 +443,9 @@ function buildSurfaceFragmentBase(hazeScaleHeightKm: number): string {
     '    if (hazeOn > 0.5) {',
     '      vec3 rSunE, rSkyE, rT, rL;',
     '      volHazeIrradiance(vtP, vtUp, nSun, rSunE, rSkyE);',
-    `      float uClR = exp(-min(dRefl, 1e4) * max(cosV, 0.03) / ${hazeScaleHeightKm.toFixed(2)});`,
-    '      float uRefl = mix(0.0, uClR, seaCloudReflW);',
-    '      volEvalHaze(reflDir, vtUp, nSun, rSunE, rSkyE, uRefl, 1.0, rT, rL);',
+    '      float rZ = max(length(vtP) - 6360.0, 0.0);',
+    '      vec2 rPath = mix(volHazePath(rZ, cosV, 1e4, 1.0), volHazePath(rZ, cosV, dRefl, 1.0), seaCloudReflW);',
+    '      volEvalHaze(reflDir, vtUp, nSun, rSunE, rSkyE, rPath, volHazeA(rZ), 1.0, rT, rL);',
     '      refl = refl * rT + rL;',
     '    }',
     '    float ssrMaxDistKm = farSoftShadow > 0.5 ? 28.0 : 16.0;',
@@ -659,7 +632,6 @@ export function createVolSurfacePass(
   aerial: NativeAerialPerspectiveEffect,
   width: number,
   height: number,
-  hazeScaleHeightKm: number,
   lightingFlags: LightingFixFlags,
 ): VolSurfacePass {
   const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -682,7 +654,7 @@ export function createVolSurfacePass(
     if (u) uniforms[key] = u;
   }
 
-  const fragBase = buildSurfaceFragmentBase(hazeScaleHeightKm);
+  const fragBase = buildSurfaceFragmentBase();
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: VERTEX_SHADER,

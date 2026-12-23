@@ -1,6 +1,7 @@
 /** customCloudPass 레이마치 GLSL 조각 1/4 — 이어 붙이면 원래 CLOUD_RAYMARCH_FRAG(customCloudPassGlsl.ts 가 조립). 조각 경계는 줄 단위라 문자열은 그대로. */
 import { brunetonLutGlsl, CLOUD_PASS_LUT_NAMES } from '../atmosphere/brunetonLutGlsl';
 import { BILLOW_PER, BILLOW_OCT, BILLOW_DIR_COUNT } from './customCloudBillow';
+import { CLOUD_SUN_HAZE_GLSL } from './hazeLayer';
 export const RAYMARCH_PART_1 = /* glsl */ `
 precision highp float;
 precision mediump int;
@@ -376,30 +377,7 @@ ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
   outInscatter = inscatterDirect + inscatterDiffuse;
 }
 
-// 구면 지수 연무층(경계층 H=1.5km 72% + 하부 대류권 H=3.2km 28%, 굴절 유효 반지름 Re=7320km)의 태양 입사 경로 Chapman 투과율
-// volSurfaceHazeGlsl.ts 의 volSunHazeT 와 1:1 일치 — 평면대기 1/max(mu, 0.04) 과다 적색화 및 mu > 0.01 불연속 문턱 제거
-mediump vec3 cloudSunHazeT(float hKm, float sinA, vec2 hp) {
-  if (hp.x <= 0.005) return vec3(1.0);
-  float h = max(0.0, hKm);
-  float sa = abs(sinA);
-  float ch1 = 1.0 / (sa + 0.0114 * exp(-2440.0 * sa * sa));
-  float ch2 = 1.0 / (sa + 0.0165 * exp(-1145.0 * sa * sa));
-  float m1 = exp(-h / 1.5) * ch1;
-  float m2 = exp(-h / 3.2) * ch2;
-  mediump vec3 tau0 = hp.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hp.y));
-  // 해 원반이 이 점의 지평선(내림각 √(2h/Re)) 위에 남은 몫 — volSunHazeT 와 같음(옛 hPenumbra 는 해 0° 에서 끊겼음).
-  float discVis = smoothstep(-0.00463, 0.00463, asin(clamp(sinA, -1.0, 1.0)) + sqrt(2.0 * h / 7320.0));
-  if (discVis <= 0.0) return vec3(0.0);
-  if (sinA < 0.0) {
-    float hMin = h - 0.5 * 7320.0 * sinA * sinA;
-    float hSafe = max(hMin, 0.02);
-    m1 = max(0.0, 2.0 * exp(-hSafe / 1.5) * 87.7 - m1);
-    m2 = max(0.0, 2.0 * exp(-hSafe / 3.2) * 60.6 - m2);
-    return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * discVis;
-  }
-  return exp(-min(tau0 * (0.72 * m1 + 0.28 * m2), vec3(40.0))) * discVis;
-}
-
+${CLOUD_SUN_HAZE_GLSL}
 // Interleaved Gradient Noise + 2D 고해상도 해시 혼합 + 황금비 시간 오프셋 (수평 줄무늬 주기성 제거)
 float ignJitter(vec2 fragXY) {
   float f = mod(uFrameIdx, 64.0);

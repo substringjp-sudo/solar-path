@@ -25,7 +25,6 @@ import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';
 import { initWebglCapabilities, pickRenderTargetType } from '../../utils/perf/webglCapabilities';
 import type { VolC1 } from './volumetricSceneSetup';
 import { setIlluminanceTable } from './volumetricSceneCore';
-import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 import { volBakeBackend, type VolPassTarget } from './volBakeBackend';
 
 export async function runVolStage1(c: VolC1) {
@@ -308,7 +307,6 @@ export async function runVolStage1(c: VolC1) {
     aerial,
     clouds,
     customCloudTexture: customCloudPass.texture,
-    hazeScaleHeightKm: HAZE_SCALE_HEIGHT_KM,
     lightingFlags: lightingFlags(),
     inlineToneMapping,
     toneMapping,

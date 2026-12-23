@@ -25,7 +25,7 @@ import { atmosGeneratorCache } from './volumetricCache';
 import { setGenusDiffuse, setGenusPhysics, setGrainKnobs, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { setCellUniforms } from './cloudCells';
 import { hdrAutoExposure, meterSmooth } from './exposureMeter';
-import { FOG_G, HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility'; import { groundFogAt } from './groundFog';
+import { FOG_G } from '../../utils/weather/sunVisibility'; import { groundFogAt } from './groundFog'; import { hazeLayerParams, hazeMeanExtKm } from './hazeLayer';
 import { isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
 import { cancelNativeBake } from '../../../modules/native-bake';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
@@ -292,8 +292,8 @@ export async function createVolumetricScene(
       const hazeOnV = Number(au.get('hazeOn')?.value ?? 0) > 0.5;
       const hazePV = au.get('hazeP')?.value as Vector4 | undefined;
       const aod = hazeOnV && hazePV ? Math.max(0, hazePV.x) : 0;
-      // 지표 연무 소광 = AOD/H(셰이더 연무와 같은 식 — 23a04ff 에서 셰이더의 ×1.85·hFogDense 가 빠졌으므로 여기도 맞춤).
-      const kHaze = aod / HAZE_SCALE_HEIGHT_KM;
+      // 땅~눈 평균 연무 소광(셰이더 연무와 같은 연직 분포). 눈이 땅 가까이면 지표 소광.
+      const kHaze = hazeMeanExtKm(hazeLayerParams(vst.lastInput?.haze, (vst.lastInput?.heightM ?? 0) / 1000), aod, Math.max(0, vst.lastInput?.altitudeM ?? 0) / 1000);
       const sm = (v: number, e0: number, e1: number) => {
         const t = Math.max(0, Math.min(1, (v - e0) / Math.max(1e-6, e1 - e0)));
         return t * t * (3 - 2 * t);

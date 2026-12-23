@@ -33,12 +33,12 @@ float volFogTau(float zE, float s, float distKm) {
   float avg = abs(dZ) < 0.002 ? 1.0 / (1.0 + exp(zMid)) : (volFogF(zEnd) - volFogF(zE)) / dZ;
   return min(fogP.x * L * clamp(avg, 0.0, 1.0), 60.0);
 }
-void volFogFlux(float z, float muS, vec3 sunE, vec3 skyE, out float dirT, out vec3 fluxD, out vec3 fluxU) {
-  float ta = clamp(fogP.x * (fogP.y - volFogF(z)), 0.0, fogP.w);
+void volFogFlux(float z, float muS, float q, vec3 sunE, vec3 skyE, out float dirT, out vec3 fluxD, out vec3 fluxU) {
+  float tV = fogP.w * q, ta = clamp(fogP.x * q * (fogP.y - volFogF(z)), 0.0, tV);
   float m = max(muS, 0.0);
   dirT = exp(-${FOG_DELTA.toFixed(4)} * ta / max(muS, 0.06));
-  vec3 total = (sunE * m + skyE) / (1.0 + ${FOG_K.toFixed(4)} * fogP.w);
-  float below = ${FOG_K.toFixed(4)} * (fogP.w - ta);
+  vec3 total = (sunE * m + skyE) / (1.0 + ${FOG_K.toFixed(4)} * tV);
+  float below = ${FOG_K.toFixed(4)} * (tV - ta);
   fluxD = max(total * (1.0 + below) - sunE * m * dirT, vec3(0.0));
   fluxU = total * (below + 0.15);
 }
@@ -51,11 +51,14 @@ export const GROUND_FOG_APPLY_GLSL = `
   float gFogT = 1.0, gFogTNear = 1.0;
   if (fogP.x > 0.0) {
     float gZ = length(vCameraPosition) - 6360.0;
-    gFogT = exp(-volFogTau(gZ, hS, hKm));
-    gFogTNear = exp(-volFogTau(gZ, hS, min(hKm, 1.5)));
+    // 지역 분포: 층 안 구간의 평균 안개 배율. 내 자리 배율은 가까운 구간(1.5 km)에.
+    vec2 gSp = volRegSpan(gZ, hS, hKm, fogP.y, max(fogP.y - gZ, 0.0));
+    float gQ = volRegMean(hEN, gSp.x, gSp.y).y;
+    gFogT = exp(-volFogTau(gZ, hS, hKm) * gQ);
+    gFogTNear = exp(-volFogTau(gZ, hS, min(hKm, 1.5)) * hazeR0.y);
     float gAbove = smoothstep(0.0, 0.5, (gZ - fogP.y) * fogP.x / max(fogP.w, 1e-4));
     float gDirT; vec3 gD, gU;
-    volFogFlux(gZ, hSinSunRaw, hSunE, hSkyE - hNightSkyE + hNightFogE, gDirT, gD, gU);
+    volFogFlux(gZ, hSinSunRaw, max(gQ, hazeR0.y), hSunE, hSkyE - hNightSkyE + hNightFogE, gDirT, gD, gU);
     float gMu = max(hSinSunRaw, 0.06), gMv = max(-hS, 0.0) / gMu * gAbove;
     float gWide = ${FOG_DELTA.toFixed(4)} * gDirT * (0.0627 / pow(1.2116 - 0.92 * hCosS, 1.5)) / (1.0 + ${FOG_DELTA.toFixed(4)} * gMv);
     float gPeak = ${(1 - FOG_DELTA).toFixed(4)} * pow(gDirT, ${(1 / FOG_DELTA).toFixed(3)}) * (0.01075 / pow(1.8649 - 1.86 * hCosS, 1.5)) / (1.0 + gMv);

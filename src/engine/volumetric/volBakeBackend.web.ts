@@ -165,13 +165,13 @@ export const webVolBakeBackend: VolBakeBackend = {
   createPipeline(input: VolPipelineInput): VolPipelineResult {
     const {
       renderer, aerial, width, height, composerBufType, customCloudTexture,
-      hazeScaleHeightKm, lightingFlags, inlineToneOn, meterGainTex, meterGainOn,
+      lightingFlags, inlineToneOn, meterGainTex, meterGainOn,
       uToneChroma, uToneSunAlt,
     } = input;
 
     // 웹(Windows ANGLE/FXC) 전용 2-패스 분리: 지형·건물·바다·SSR·구름그림자 셰이딩을 독립 Pass 1(VolSurfacePass)로 실행하고
     // Pass 2(VolWebComposer)는 postprocessing EffectPass 래퍼 없이 직결 ShaderMaterial로 실행해 FXC 컴파일 폭주/TDR을 근본 제거합니다.
-    const volSurfacePass = createVolSurfacePass(renderer, aerial, width, height, hazeScaleHeightKm, lightingFlags);
+    const volSurfacePass = createVolSurfacePass(renderer, aerial, width, height, lightingFlags);
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (au?.get('surfaceShadingTex')) au.get('surfaceShadingTex')!.value = volSurfacePass.texture;
     if (au?.get('surfaceShadingOn')) au.get('surfaceShadingOn')!.value = 1;

@@ -136,6 +136,8 @@ export interface CustomCloudRenderInput {
   cityShiftM?: Vector2;
   cityFallback?: number;
   hazeP: Vector2;
+  hazeL: Vector4;
+  hazeG: Vector4;
   cloudAirShade: number;
   cloudSkyT: number;
   moonLightW?: number;
@@ -345,6 +347,8 @@ export function createCustomCloudPass(
       uCityShiftM: { value: new Vector2() },
       uCityFallback: { value: 0 },
       uHazeP: { value: new Vector2(0, 1) },
+      uHazeL: { value: new Vector4(0, 1, 0.1, 1.5) },
+      uHazeG: { value: new Vector4(1, 0, 0, 0) },
       uCloudAirShade: { value: 0 },
       uCloudSkyT: { value: 1 },
       uDiff3D: { value: 0 },
@@ -622,6 +626,7 @@ export function createCustomCloudPass(
       else (u.uCityShiftM.value as Vector2).set(0, 0);
       u.uCityFallback.value = input.cityFallback ?? 0;
       (u.uHazeP.value as Vector2).copy(input.hazeP);
+      (u.uHazeL.value as Vector4).copy(input.hazeL); (u.uHazeG.value as Vector4).copy(input.hazeG);
       u.uCloudAirShade.value = input.cloudAirShade;
       u.uCloudSkyT.value = input.cloudSkyT;
       u.uDiff3D.value = input.diff3D ?? 0;

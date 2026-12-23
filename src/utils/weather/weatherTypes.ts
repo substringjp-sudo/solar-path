@@ -1,4 +1,5 @@
 /** 날씨 자료 형(weather.ts 에서 분리) — 형만 있어 순환을 만들지 않습니다. */
+import type { RegionKey } from './regionalAir';
 import type { WeatherOrigin } from './weatherSource';
 export interface CloudData {
   low: number;
@@ -93,6 +94,8 @@ export interface CloudData {
   windVHigh?: number;
   /** 다지점 × 고도별 공간 열역학 앵커(외곽 8점, 보간된 현시각 스냅샷). 관측점에서만 채워집니다. */
   spatialThermo?: SpatialThermoPoint[];
+  /** 둘레 16곳의 대기질 · 시정 · 습도(그 시각). 관측점에서만. `regionalAir.ts`. */
+  regionalAir?: RegionalAirPoint[];
 }
 
 /** 한 층의 바람. `bearingDeg` 는 기상 관례대로 **불어오는 쪽** 방위입니다. */
@@ -186,7 +189,12 @@ export interface HourlyCloudData {
   windVHigh?: number[];
   /** 다지점 × 고도별 공간 열역학 앵커 시계열(외곽 8점). 관측점에서만 채워집니다. */
   spatialThermo?: SpatialThermoAnchorHourly[];
+  /** 둘레 16곳의 대기질 · 시정 · 습도 시계열. 관측점에서만. */
+  regionalAir?: RegionalAirAnchorHourly[];
 }
+
+export interface RegionalAirPoint { index: number; lat: number; lon: number; elevationM: number; v: Record<RegionKey, number> }
+export interface RegionalAirAnchorHourly { index: number; lat: number; lon: number; elevationM: number; time: string[]; v: Record<RegionKey, number[]> }
 
 export interface SpatialThermoPoint {
   xKm: number;

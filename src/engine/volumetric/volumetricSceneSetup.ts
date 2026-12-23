@@ -14,7 +14,7 @@ import { renderAtmosphere } from './spectralAtmosphere';
 import { setGenusDebugView, setGenusDiff3D, setGenusLight, setLegacySunLite, setGenusDiffuse, setGenusPhysics, setGrainKnobs, setLightingFix, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
-import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
+import { hazeLayerParams } from './hazeLayer';
 import { glCallDelta } from '../../utils/perf/glCallStats';
 import { setEdgePixelRad, setEdgeRough } from './cloudEdge';
 import { noiseTile } from './cloudCells';
@@ -372,7 +372,6 @@ const ckpt = (label: string) => {
   perfMark('장면생성:지형/공기 효과 패치 시작');
   aerialBase = patchAerialAtmosphereEffect(aerial, {
     genusTileKm: GENUS_TILE_KM,
-    hazeScaleHeightKm: HAZE_SCALE_HEIGHT_KM,
     initFarCutKm: opt.maxRayKm != null ? opt.maxRayKm : vst.baseMaxRay / 1000,
     lightingFlags: lightingFlags(),
   });
@@ -443,10 +442,18 @@ const ckpt = (label: string) => {
   const applyHaze = (h: HazeInput | undefined) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
     const cu = clouds.uniforms;
-    const fogK = h?.fogExtKm ?? 0, on = !!h && (h.aod > 0.005 || fogK > 0);
+    const rg = h?.region, fogK = rg?.fogRefKm ?? h?.fogExtKm ?? 0, fogD = rg?.fogDepthKm ?? h?.fogDepthKm ?? 0, on = !!h && (h.aod > 0.005 || fogK > 0);
     // 안개층: 소광 · 꼭대기(해발) · 꼭대기 번짐(두께의 12 %) · 연직 τ
-    (au.get('fogP')!.value as Vector4).set(fogK, h?.fogTopKm ?? 0, Math.max(0.005, 0.12 * (h?.fogDepthKm ?? 0)), fogK * (h?.fogDepthKm ?? 0));
+    (au.get('fogP')!.value as Vector4).set(fogK, rg?.fogTopKm ?? h?.fogTopKm ?? 0, Math.max(0.005, 0.12 * fogD), fogK * fogD);
+    (au.get('hazeR0')!.value as Vector2).set(rg ? 1 : 0, rg ? rg.fogC : 1);
+    // 방위 기준(북 · 동)은 도시 불빛과 지역 분포가 함께 씀 — 도시 자료가 없어도 채움.
+    const e = vst.curNue.elements;
+    (au.get('cityNorth')!.value as Vector3).set(e[0], e[1], e[2]).normalize(); (au.get('cityEast')!.value as Vector3).set(e[8], e[9], e[10]).normalize();
+    if (rg) (au.get('hazeR')!.value as Vector4[]).forEach((v, k) => v.fromArray(rg.q, 4 * k));
     au.get('hazeOn')!.value = on ? 1 : 0;
+    const hl = hazeLayerParams(h, (vst.lastInput?.heightM ?? 0) / 1000);
+    (au.get('hazeL')!.value as Vector4).set(...hl.l); (au.get('hazeG')!.value as Vector4).set(...hl.g, 0);
+    (cu.cloudHazeL.value as Vector4).set(...hl.l); (cu.cloudHazeG.value as Vector4).set(...hl.g, 0);
     if (on && h) {
       (au.get('hazeP')!.value as Vector4).set(h.aod, h.alpha, h.g, h.omega);
       (cu.cloudHazeP?.value as Vector2 | undefined)?.set(h.aod, h.alpha);
