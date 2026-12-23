@@ -4,6 +4,7 @@
  * SceneComposer.ts 의 createSceneComposer 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 여러 단계에 걸쳐 바뀌는 `let` 상태는 `st` 객체의
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
+import { isBrowserRuntime } from '../../utils/browserRuntime';
 import * as THREE from 'three';
 import type { CmpC2 } from './SceneComposerPrep';
 import { LAYER_TERRAIN_LIT, LAYER_TERRAIN_DIST } from './SceneComposerCore';
@@ -114,7 +115,7 @@ export function runCmpStage2(c: CmpC2) {
       renderer.clear(true, true, true);
       renderer.autoClear = false;
       renderer.render(scene, camera);
-      if (typeof window !== 'undefined' && !distDiagLogged) {
+      if (isBrowserRuntime() && !distDiagLogged) {
         distDiagLogged = true;
         const gl2 = renderer.getContext();
         console.warn(

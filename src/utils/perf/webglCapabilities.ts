@@ -6,6 +6,7 @@
  * 부동소수 블렌딩(EXT_float_blend), 텍스처 유닛/MRT 한도가 다릅니다.
  * 컨텍스트 생성 직후 필요한 확장을 선제 활성화하고 안전한 렌더타깃 타입을 선택합니다.
  */
+import { isBrowserRuntime } from '../browserRuntime';
 import { FloatType, HalfFloatType, UnsignedByteType } from 'three';
 
 export interface WebglCapabilitiesInfo {
@@ -58,7 +59,7 @@ export function initWebglCapabilities(gl: GlLike | null | undefined): WebglCapab
     const cached = capCache.get(gl);
     if (cached) return cached;
   }
-  const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+  const isWeb = isBrowserRuntime();
 
   // Safari/Firefox/ANGLE 호환을 위해 WebGL2 부동소수·선형 필터·블렌딩 확장을 컨텍스트 초기 시점에 선제 활성화합니다.
   const extColorFloat = safeExt(gl, 'EXT_color_buffer_float');

@@ -7,6 +7,7 @@
  *
  * 웹 / Node 하네스 환경에서는 자동으로 null 을 반환해 기존 비동기 제너레이터로 폴백합니다.
  */
+import { isBrowserRuntime } from '../../utils/browserRuntime';
 
 export interface RawWaveWorkletParams {
   n: number;
@@ -38,7 +39,7 @@ let workletMod: WorkletRuntimeMod | null = null;
 let skyRuntime: unknown = null;
 const isNodeOrBrowserDom =
   (typeof process !== 'undefined' && Boolean((process as { versions?: { node?: string } }).versions?.node)) ||
-  (typeof document !== 'undefined' && typeof window !== 'undefined');
+  isBrowserRuntime();
 
 /**
  * React Native 진입점(SkyScene3D 등)에서 react-native-worklets 모듈을 등록합니다.

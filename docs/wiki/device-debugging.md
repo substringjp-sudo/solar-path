@@ -57,3 +57,10 @@ L/M/H 품질(기기 low) · 해상도 · 뭉게 혹(billow) · 흐린 날 채우
 - 대응 1·2단계 완료(2026-12-02):
   - `takramSunLite` 폰 Chrome(Adreno 840) 실측(컴파일 제외 steady): 기존 6걸음 **175.1ms/f** → 경량 6걸음 **21.8ms/f** → 경량 4걸음(`[4, 160, 2.0]`) **16.1ms/f**(10.9배) · 3걸음 **15.9ms/f**. 음영 정상 → Adreno 기본 4걸음 확정.
   - GPU 안전장치(`reportRenderMs`): 컴파일 제외 단일 렌더 250ms/700ms 초과 시 즉시 해상도·걸음 하강(level 1/2), 80ms 이하 90프레임 연속 시 복구. 상세는 [성능](performance.md).
+
+### 앱 검은 하늘 — 앱이 자기를 웹으로 착각 (2026-12-23)
+- 증상: 지형 · 건물 · 해 길은 나오는데 하늘과 구름만 새까맘. 로그 `[SkyScene] 볼륨 하늘 생성 실패: … EXGL: fenceSync() isn't implemented yet!`
+- 원인: `expo-three` → `@expo/browser-polyfill` 이 앱에도 `window.document` 를 만듦. `typeof document !== 'undefined'` 로 웹을 가리던 곳이 앱에서도 참이 되어 웹 전용 길(`fenceSync` 대기, 비동기 컴파일)을 탐. 대기 표를 새로 구울 때 터짐(2026-12-22 의 fenceSync 도입 뒤 빌드).
+- 고침: `src/utils/browserRuntime.ts` 의 `isBrowserRuntime()` 하나로 모음(React Native 실행기 전역이 있으면 앱). **엔진 · utils 에서 `typeof document` 로 웹을 가리지 말 것.** 컴포넌트는 `Platform.OS` 를 씀.
+- 맥 하네스는 진짜 브라우저라 이 버그를 못 봄. 재현은 에뮬레이터로: `emulator -avd Medium_Phone_API_36.1 -read-only -no-window -gpu host`, 기존 릴리스 APK 의 `assets/index.android.bundle` 만 갈아 끼우면(expo export:embed → hermesc → zipalign → apksigner, `META-INF` 는 `.SF` · `.RSA` · `MANIFEST.MF` 만 삭제) 전체 빌드 없이 2분 안에 확인.
+- 에뮬레이터 GPU 는 맥이라 Adreno 드라이버 문제 · 폰 프레임은 못 봄. 전후 그림: `docs/evidence/app-black-sky-1223.jpg`(이전 · 수정 · 수정 + 유리 켬)

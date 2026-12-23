@@ -8,6 +8,7 @@
  *
  * 1단계(현재): 기존 동작과 **바이트/수치 단위로 완전히 동일**한 기본 프로파일을 중앙화합니다.
  */
+import { isBrowserRuntime } from '../../utils/browserRuntime';
 
 export type EnginePlatform = 'web' | 'native';
 
@@ -84,8 +85,7 @@ export interface EngineProfile {
   budget: EngineBudget;
 }
 
-export const IS_WEB_RUNTIME: boolean =
-  typeof window !== 'undefined' && typeof document !== 'undefined';
+export const IS_WEB_RUNTIME: boolean = isBrowserRuntime();
 
 const WEB_PROFILE: EngineProfile = {
   platform: 'web',

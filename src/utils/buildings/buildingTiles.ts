@@ -7,6 +7,7 @@
  * - 각 정점은 `(eastM, southM, heightOffsetM)` 와 건물 중심 지반 좌표 `aGroundPos(centerE, centerS)` 를 가져
  *   경사지에서도 옥상이 수평을 유지하고 지형 DEM 위에 정확히 안착합니다.
  */
+import { isBrowserRuntime } from '../browserRuntime';
 import * as THREE from 'three';
 import {
   decodeMvtTile,
@@ -24,7 +25,7 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
 
-const IS_WEB = typeof window !== 'undefined' && typeof document !== 'undefined';
+const IS_WEB = isBrowserRuntime();
 
 export const BUILDING_RADIUS_M = IS_WEB ? 1600 : 1000;
 const OVERPASS_URLS = getOverpassUrls();

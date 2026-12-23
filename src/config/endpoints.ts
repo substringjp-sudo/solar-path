@@ -6,8 +6,9 @@
  *   Firebase Hosting `/api/*` 프록시(Cloud Functions `apiProxy`)로 우회합니다.
  * - 로컬 웹 개발(`npx expo start --web`)에서는 `EXPO_PUBLIC_API_BASE_URL` 로 배포된 프록시나 에뮬레이터 주소를 지정할 수 있습니다.
  *
- * ⚠ `utils/` 계층에서도 불러쓰므로 `react-native` 를 import 하지 않고 런타임 DOM 존재 여부로 웹 환경을 판별합니다.
+ * ⚠ `utils/` 계층에서도 불러쓰므로 `react-native` 를 import 하지 않고 `isBrowserRuntime()` 으로 웹 환경을 판별합니다.
  */
+import { isBrowserRuntime } from '../utils/browserRuntime';
 
 const DIRECT_METAR_BASE = 'https://aviationweather.gov/api/data/metar';
 const DIRECT_HIMAWARI_BASE = 'https://www.jma.go.jp/bosai/himawari/data/satimg';
@@ -18,7 +19,7 @@ const DIRECT_OVERPASS_URLS = [
 ] as const;
 
 export function isWebBrowserRuntime(): boolean {
-  return typeof window !== 'undefined' && typeof document !== 'undefined';
+  return isBrowserRuntime();
 }
 
 function getWebApiBase(): string {

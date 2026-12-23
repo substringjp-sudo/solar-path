@@ -1,3 +1,4 @@
+- 2026-12-23 · fix(app) — 앱에서 하늘이 통째로 검던 것: `expo-three` 가 앱에도 가짜 `document` 를 만들어 엔진이 자기를 웹으로 착각, expo-gl 에 없는 `fenceSync` 를 불러 하늘 생성이 실패. 웹 판별을 `browserRuntime.ts` 한 곳으로 모음(에뮬레이터에서 재현 · 해결 확인) — [기기 디버깅](device-debugging.md)
 - 2026-12-23 · perf(web) — 구름 셰이더를 본체 · 먼 지평선 · 빛내림/비 셋으로 나눠 Windows 컴파일 시간 약 37% 줄임(그림 같음, 앱은 그대로) — [성능](performance.md)
 - 2026-12-23 · fix(web) — Windows `?near=1` 에서 GPU 가 죽던 것(FXC 무한 재귀, 유리창 구름 비침의 겹친 검사)을 고치고, 웹 첫 화면은 구름 셰이더를 기다리지 않고 하늘부터 그림 — [성능](performance.md) · [하네스](harness-verification.md)
 - 2026-12-23 · fix(cloud) — 뿌연 날 건물이 눈높이에서 가로로 갈라져 보이던 것: 빛내림이 지평선 위 시선에만 칠해짐 → 땅까지 계산 — [구름 빛](cloud-lighting.md)

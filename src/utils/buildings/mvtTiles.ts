@@ -4,6 +4,7 @@
  * - 외부 라이브러리(pbf 등) 없이 순수 TypeScript + 기존 `fflate` 만으로 MVT protobuf 를 해석합니다.
  * - `wantedLayers` 로 관심 레이어(`building`, `landuse`, `landcover`, `park`)만 선별 파싱해 모바일에서도 빠르게 동작합니다.
  */
+import { isBrowserRuntime } from '../browserRuntime';
 import { gunzipSync, gzipSync } from 'fflate';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import {
@@ -369,7 +370,7 @@ async function fetchBinaryBytes(url: string, signal: AbortSignal): Promise<Uint8
   if (signal.aborted) throw new Error('MVT aborted');
   const isNodeOrBrowserDom =
     (typeof process !== 'undefined' && Boolean((process as { versions?: { node?: string } }).versions?.node)) ||
-    (typeof document !== 'undefined' && typeof window !== 'undefined');
+    isBrowserRuntime();
   if (!isNodeOrBrowserDom && typeof XMLHttpRequest !== 'undefined') {
     return new Promise<Uint8Array>((resolve, reject) => {
       const xhr = new XMLHttpRequest();

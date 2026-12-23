@@ -10,6 +10,7 @@
  * 이 모듈은 `fetch(..., { mode: 'cors' })` + 재시도 + `createImageBitmap({ colorSpaceConversion: 'none' })`
  * + 2D Canvas 스티칭으로 CORS 오염과 GPU readback 스톨을 동시에 제거합니다.
  */
+import { isBrowserRuntime } from '../browserRuntime';
 import * as THREE from 'three';
 import { fetchCustomDemTileBytes, parseZxyFromTileUrl } from '../geo/geoTileRouter';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
@@ -108,7 +109,7 @@ export async function decodeWebImageRgba(
   url: string,
   signal?: AbortSignal,
 ): Promise<{ width: number; height: number; data: Uint8Array } | null> {
-  if (typeof document === 'undefined') return null;
+  if (!isBrowserRuntime()) return null;
   const bmp = await fetchDemTileBitmap(url, signal);
   if (!bmp || signal?.aborted) {
     if (bmp && 'close' in bmp && typeof bmp.close === 'function') bmp.close();
@@ -148,7 +149,7 @@ export async function loadWebDemStitched(
   computeSeaMask: (rgba: Uint8Array, size: number) => Uint8Array | null,
   signal?: AbortSignal,
 ): Promise<{ rgba: Uint8Array; got: number; seaMask: Uint8Array | null } | null> {
-  if (typeof document === 'undefined' || signal?.aborted) return null;
+  if (!isBrowserRuntime() || signal?.aborted) return null;
   const bitmaps = await Promise.all(
     urls.map((url) => (url ? fetchDemTileBitmap(url, signal, true) : Promise.resolve(null))),
   );
@@ -201,7 +202,7 @@ export async function loadWebDemStitched(
 }
 
 export function isWebBrowserEnv(): boolean {
-  return typeof window !== 'undefined' && typeof document !== 'undefined';
+  return isBrowserRuntime();
 }
 
 export function createTerrariumDataTexture(rgba: Uint8Array, size: number): THREE.DataTexture {

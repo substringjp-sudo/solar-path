@@ -5,6 +5,7 @@
  * 다음 실행에서는 랜덤 정적 사진 대신 마지막 실제 하늘 화면을 바로 띄우고,
  * 실시간 볼륨 첫 프레임이 준비되는 즉시 부드럽게 교차 페이드합니다.
  */
+import { isBrowserRuntime } from '../browserRuntime';
 import * as FileSystem from 'expo-file-system/legacy';
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 
@@ -27,7 +28,7 @@ let lastCaptureWallMs = 0;
 let captureInFlight = false;
 
 function cachePaths(): { img: string; meta: string } | null {
-  if (typeof document !== 'undefined') return null;
+  if (isBrowserRuntime()) return null;
   const dir = FileSystem.cacheDirectory;
   if (!dir) return null;
   return { img: `${dir}${IMAGE_FILENAME}`, meta: `${dir}${META_FILENAME}` };

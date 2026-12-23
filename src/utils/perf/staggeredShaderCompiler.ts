@@ -8,6 +8,7 @@
  *  - 링크가 끝날 때까지 호출자는 이전 프레임 결과(또는 이전 텍스처)를 유지할 수 있습니다.
  *  - 링크 소요 시간과 프레임 분할 현황을 perfMark / glLinkStats 로 기록합니다.
  */
+import { isBrowserRuntime } from '../browserRuntime';
 import type * as THREE from 'three';
 import { perfMark } from './appPerf';
 import { glLinkMark } from './glCallStats';
@@ -177,7 +178,7 @@ export function compileSingleMaterialAsync(
   const prevRt = hasRtSwitch ? renderer.getRenderTarget() : null;
   if (hasRtSwitch) renderer.setRenderTarget(renderTarget);
   const t0 = nowMs();
-  const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+  const isWeb = isBrowserRuntime();
   if (isWeb && label) {
     console.warn(`[ForeScape WebGL Diag:compile-start] ${label}`);
   }
@@ -236,7 +237,7 @@ export function compileSingleMaterialAsync(
 }
 
 export function createStaggeredShaderCompiler(scopeLabel: string): StaggeredShaderCompiler {
-  const isWeb = typeof window !== 'undefined' && typeof document !== 'undefined';
+  const isWeb = isBrowserRuntime();
   const queue: StaggeredCompileTask[] = [];
   const inFlight: Array<{ task: StaggeredCompileTask; mat: THREE.Material | undefined }> = [];
   const queuedIds = new Set<string>();

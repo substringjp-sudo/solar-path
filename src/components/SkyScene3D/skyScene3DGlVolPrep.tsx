@@ -208,7 +208,7 @@ export function glStage2(k: GK2) {
           setVolumetricStatus({ phase: 'running' }); requestRender(3);
           setSceneExportProvider(() => (volRef.current === v ? v.exportJob() : null));
         })
-        .catch(e => { volFailedRef.current = '생성: ' + String((e as Error)?.message ?? e); volBusyRef.current = false; setVolumetricStatus({ phase: 'failed', error: volFailedRef.current }); console.warn('[SkyScene] 볼륨 하늘 생성 실패:', (e as Error)?.stack ?? e); requestRender(2); });
+        .catch(e => { volFailedRef.current = '생성: ' + String((e as Error)?.message ?? e); volBusyRef.current = false; setVolumetricStatus({ phase: 'failed', error: volFailedRef.current }); console.warn(`[SkyScene] 볼륨 하늘 생성 실패: ${volFailedRef.current} ${(e as Error)?.stack ?? ''}`); requestRender(2); });
     };
 
     const startDayPrewarmIfNeeded = (
