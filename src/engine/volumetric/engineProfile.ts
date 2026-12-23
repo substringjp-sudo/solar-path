@@ -32,6 +32,8 @@ export interface EngineCapabilities {
   defaultSpectral: boolean;
   /** 지표면 구름 그림자에 3탭 소프트 페넘브라를 인라인 확장할지 여부 (웹 FXC 컴파일 타임아웃 회피용 `false`) */
   useSoftCloudShadowPenumbra: boolean;
+  /** 구름 레이마치를 본체 · 먼 지평선 · 빛내림/비 셰이더로 나눠 컴파일할지 여부 (웹: Windows FXC 시간 단축) */
+  splitCloudStages: boolean;
 }
 
 export interface EngineBudget {
@@ -98,6 +100,7 @@ const WEB_PROFILE: EngineProfile = {
     useHalfFloatLutByDefault: true,
     defaultSpectral: true,
     useSoftCloudShadowPenumbra: false,
+    splitCloudStages: true,
   },
   budget: {
     elScaleFloor: 0.80,
@@ -142,6 +145,7 @@ const NATIVE_PROFILE: EngineProfile = {
     useHalfFloatLutByDefault: false,
     defaultSpectral: true,
     useSoftCloudShadowPenumbra: true,
+    splitCloudStages: false,
   },
   budget: {
     elScaleFloor: 0.50,

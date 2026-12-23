@@ -156,6 +156,15 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
   return clamp(tau, 0.0, 64.0);
 }
 
+// 단계 나누기(웹 전용, customCloudPassGlsl.ts 의 CLOUD_STAGE_*): 정의가 없으면 예전처럼 한 셰이더가 모두 계산.
+//   FAR(먼 지평선 구름, 바탕) → MARCH(본체) → SUB(빛내림 · 비) 순서로 같은 버퍼에 premultiplied over 로 겹치면 한 셰이더의 식과 같음.
+//   거리 버퍼도 같은 블렌딩을 받음: 맞은 화소는 a=1 이라 통째로 바뀌고, 못 맞은 화소는 0 을 내 앞 단계 값을 남김.
+#if defined(CLOUD_STAGE_MARCH) || defined(CLOUD_STAGE_SUB)
+#define CLOUD_NO_DEPTH vec4(0.0)
+#else
+#define CLOUD_NO_DEPTH vec4(250.0, 1.0, 0.0, 0.0)
+#endif
+
 void main() {
   vec2 uv = uUpscaleOn > 0.5
     ? clamp((floor(gl_FragCoord.xy) * 2.0 + uActiveCell + 0.5) / max(uFullSize, vec2(1.0)), vec2(0.0005), vec2(0.9995))
@@ -201,7 +210,7 @@ void main() {
   }
   if (maxAlt <= minAlt) {
     fragColor = vec4(0.0);
-    fragDepth = vec4(250.0, 1.0, 0.0, 0.0);
+    fragDepth = CLOUD_NO_DEPTH;
     return;
   }
 
@@ -210,7 +219,7 @@ void main() {
   vec2 hitOuter = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM + maxAlt);
   if (hitOuter.y <= 0.0) {
     fragColor = vec4(0.0);
-    fragDepth = vec4(250.0, 1.0, 0.0, 0.0);
+    fragDepth = CLOUD_NO_DEPTH;
     return;
   }
   vec2 hitInner = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM + minAlt);
@@ -224,7 +233,7 @@ void main() {
   if (groundRay) {
     if (!wantSubCloud) {
       fragColor = vec4(0.0);
-      fragDepth = vec4(250.0, 1.0, 0.0, 0.0);
+      fragDepth = CLOUD_NO_DEPTH;
       return;
     }
     tEnd = 0.0;
@@ -245,11 +254,29 @@ void main() {
     terM = decodeTerrainDistM(texture(tTerrainDist, uv));
   }
   if (groundRay) terM = min(terM, hitGround.x);
+#if defined(CLOUD_STAGE_SUB)
+  bool stageSkip = !wantSubCloud;
+#elif defined(CLOUD_STAGE_FAR)
+  bool stageSkip = uFarHorizonOn < 0.5 || terM < 1e11;
+#elif defined(CLOUD_STAGE_MARCH)
+  bool stageSkip = groundRay;
+#else
+  bool stageSkip = false;
+#endif
+  if (stageSkip) {
+    fragColor = vec4(0.0);
+    fragDepth = CLOUD_NO_DEPTH;
+    return;
+  }
   float maxAllowed = min(uMaxRayM, terM);
   tEnd = min(tEnd, maxAllowed);
+#if defined(CLOUD_STAGE_MARCH)
+  if (tEnd <= tStart + 1.0) {
+#else
   if (tEnd <= tStart + 1.0 && !wantSubCloud && (uFarHorizonOn < 0.5 || terM < 1e11)) {
+#endif
     fragColor = vec4(0.0);
-    fragDepth = vec4(250.0, 1.0, 0.0, 0.0);
+    fragDepth = CLOUD_NO_DEPTH;
     return;
   }
 
@@ -295,6 +322,7 @@ void main() {
   float firstHitDist = -1.0;
   float firstHitH = minAlt;
 
+#if !defined(CLOUD_STAGE_FAR) && !defined(CLOUD_STAGE_SUB)
   if (tEnd > tStart + 1.0) {
     // 해석적 층간 점프 + 지평선 저각(rain_wave_deck 등 40~100km) 장거리 보폭 보장
     // 순수 상층 빙정 권운(cirrus)은 광학적으로 얇아 투과율 조기 종료가 드물므로 스텝 상한을 44로 제한하고 보폭을 2.2× 확장

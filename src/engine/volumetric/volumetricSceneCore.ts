@@ -591,7 +591,7 @@ export interface VolumetricOptions extends TsunOptions {
    * 해 쪽 광학두께 미리 굽기(2026-12-02): 물리 빛의 해 쪽 걸음 중 가까운 2 걸음만 표본마다 걷고 나머지는 해 · 시간이 바뀔 때만 굽는 텍스처에서 읽음
    * (카메라가 돌아도 다시 계산하지 않음). 구름 패스 셰이더를 만들 때 정해짐(나중에 못 바꿈). 기본 끔.
    */
-  sunBake: boolean | 'auto'; distBake?: boolean | 'auto'; // distBake: 먼 구름 분포 미리 굽기(customCloudDistBake.ts). 'auto' = Adreno 아니면 켬
+  sunBake: boolean | 'auto'; distBake?: boolean | 'auto'; /** 구름 셰이더 나누기(없으면 플랫폼 기본) */ cloudSplit?: boolean; // distBake: 먼 구름 분포 미리 굽기(customCloudDistBake.ts). 'auto' = Adreno 아니면 켬
   /**
    * §178 (e) 대기 원근 산란(GetSkyRadianceToPoint)을 0 에서 자름 — 구름 패스와 대기 효과(지형 빛 판) 둘 다. 깊은 박명(해 ≲ −9°)에 낮은 고도의
    * 높은 덮개가 음수 산란으로 검게 그려지던 결함(§177.6). 끄면 셰이더 글자가 고치기 전과 같음(A/B 용).

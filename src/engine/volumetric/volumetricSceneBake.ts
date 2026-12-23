@@ -57,7 +57,7 @@ export async function runVolStage1(c: VolC1) {
       volumetricStats.texUnits = Number(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)) || 0;
       const props = (renderer as unknown as { properties: { get(o: object): { currentProgram?: { program?: WebGLProgram } } } }).properties;
       const targetMat = opt.cloudEngine === 'custom'
-        ? (customCloudPass.getCompileTargets()[0]?.material as unknown as object)
+        ? (customCloudPass.getCompileTargets().find(t => t.label === 'vol:customCloudMarch')?.material as unknown as object)
         : (clouds.cloudsPass.currentMaterial as unknown as object);
       const prog = targetMat ? props.get(targetMat)?.currentProgram?.program : undefined;
       if (!prog) return;

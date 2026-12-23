@@ -3,10 +3,10 @@
  * customCloudPass.ts 에서 옮김(2026-12-23, 동작 변화 없음).
  */
 import {
-  ClampToEdgeWrapping, Data3DTexture, DataTexture, GLSL3, HalfFloatType, LinearFilter, Matrix4, NearestFilter, NoColorSpace, RawShaderMaterial, RedFormat, RGBAFormat, UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderTarget,
+  ClampToEdgeWrapping, CustomBlending, Data3DTexture, DataTexture, GLSL3, HalfFloatType, LinearFilter, Matrix4, NearestFilter, NoColorSpace, OneFactor, OneMinusSrcAlphaFactor, RawShaderMaterial, type IUniform, RedFormat, RGBAFormat, UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
 import { mulberry32 as rng } from '../../utils/math';
-import { BILLOW_DIR_COUNT, FULLSCREEN_VERT, CLOUD_RESOLVE_FRAG } from './customCloudPassGlsl';
+import { BILLOW_DIR_COUNT, FULLSCREEN_VERT, CLOUD_RAYMARCH_FRAG, CLOUD_RESOLVE_FRAG } from './customCloudPassGlsl';
 
 export function makeBillowDirections(seed = 1): Vector4[] {
   const r = rng(seed * 104729 + 7);
@@ -59,6 +59,30 @@ export function makeCloudRT(w: number, h: number): WebGLRenderTarget {
     tex.colorSpace = NoColorSpace;
   }
   return rt;
+}
+
+/** 구름 셰이더를 나눠 그릴 때의 단계(customCloudRaymarch3.ts 의 CLOUD_STAGE_* 설명). */
+export type CloudStage = 'MARCH' | 'SUB' | 'FAR';
+
+/** 레이마치 재질. stage 가 있으면 그 단계만 남기고, 바탕(FAR) 위에 premultiplied over 로 겹침. */
+export function makeMarchMaterial(
+  uniforms: Record<string, IUniform>, distBake: boolean, stage?: CloudStage,
+): RawShaderMaterial {
+  const defines: Record<string, number> = {};
+  if (distBake) defines.DIST_BAKE = 1;
+  if (stage) defines[`CLOUD_STAGE_${stage}`] = 1;
+  return new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: FULLSCREEN_VERT,
+    fragmentShader: CLOUD_RAYMARCH_FRAG,
+    defines,
+    depthTest: false,
+    depthWrite: false,
+    uniforms,
+    ...(stage === 'MARCH' || stage === 'SUB'
+      ? { blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor }
+      : null),
+  });
 }
 
 /** 누적(resolve) 패스 재질 — 첫 버퍼와 크기만 받아 만듦. */

@@ -50,6 +50,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       t += curStep;
     }
   }
+#endif
 
   // 3D 구름 대기 원근(Aerial Perspective) — 하늘/지형과 동일한 Bruneton 4D 산란 LUT 통합 적용
   mediump float alpha = clamp(1.0 - transmittance, 0.0, 1.0);
@@ -60,6 +61,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
   }
 
   // 구름 하부 볼륨 빛내림(Crepuscular Rays: 8스텝, 활성 구름층+매크로 LUT 틈새 정렬) + 비기둥/미류운(Rain Shafts/Virga) (추가 샘플러 0개)
+#if !defined(CLOUD_STAGE_FAR) && !defined(CLOUD_STAGE_MARCH)
   if (wantSubCloud) {
     bool doGodRay = uGodRayIntensity > 0.001 && muSun > 0.02 && cosTheta > 0.15;
     bool doRain = uRainShaftIntensity > 0.001;
@@ -149,9 +151,11 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       alpha = clamp(1.0 - transmittance, 0.0, 1.0);
     }
   }
+#endif
 
   // 원거리 지평선 2D 구름 연속 연장(uMaxRayM ~ 385km): 3D 레이마칭과 동일한 운량·광학두께·원거리 일사(tFarSun)·대기원근으로 경계 단절 해소
   float farFirstHitOut = -1.0;
+#if !defined(CLOUD_STAGE_SUB) && !defined(CLOUD_STAGE_MARCH)
   if (uFarHorizonOn > 0.5 && transmittance > 0.02 && terM > 1e11) {
     mediump vec3 farRgb = vec3(0.0);
     mediump float farAccA = 0.0;
@@ -322,6 +326,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       farFirstHitOut = farFirstHit;
     }
   }
+#endif
 
   vec4 outCol = vec4(max(accumLight, vec3(0.0)), alpha);
   if (volBadV4(outCol)) outCol = vec4(0.0);
@@ -330,5 +335,8 @@ export const RAYMARCH_PART_4 = /* glsl */ `
   float outHit = (firstHitDist > 0.0 || farFirstHitOut > 0.0) ? 1.0 : 0.0;
   float outTauProxy = clamp(-log(max(transmittance, 1e-4)) * 0.125, 0.0, 1.0);
   fragDepth = vec4(outDistKm, transmittance, outTauProxy, outHit);
+#if defined(CLOUD_STAGE_MARCH) || defined(CLOUD_STAGE_SUB)
+  if (outHit < 0.5) fragDepth = CLOUD_NO_DEPTH;
+#endif
 }
 `;
