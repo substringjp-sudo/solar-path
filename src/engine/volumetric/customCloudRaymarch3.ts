@@ -218,12 +218,17 @@ void main() {
 
   float tStart = 0.0;
   float tEnd = hitOuter.y;
-  if (camH < minAlt) {
-    if (hitGround.x > 0.0 && hitGround.x < hitInner.y) {
+  bool wantSubCloud = (uGodRayIntensity > 0.001 || uRainShaftIntensity > 0.001) && camH < max(cloudBaseAlt, uRainBaseM);
+  // 땅으로 가는 시선: 구름은 없지만 빛내림 · 빗줄기는 땅까지 있음(건너뛰면 눈높이에서 건물이 가로로 갈라져 보임)
+  bool groundRay = camH < minAlt && hitGround.x > 0.0 && hitGround.x < hitInner.y;
+  if (groundRay) {
+    if (!wantSubCloud) {
       fragColor = vec4(0.0);
       fragDepth = vec4(250.0, 1.0, 0.0, 0.0);
       return;
     }
+    tEnd = 0.0;
+  } else if (camH < minAlt) {
     tStart = max(0.0, hitInner.y);
     tEnd = hitOuter.y;
   } else if (camH > maxAlt) {
@@ -239,9 +244,9 @@ void main() {
   if (uTerrainOn > 0.5) {
     terM = decodeTerrainDistM(texture(tTerrainDist, uv));
   }
+  if (groundRay) terM = min(terM, hitGround.x);
   float maxAllowed = min(uMaxRayM, terM);
   tEnd = min(tEnd, maxAllowed);
-  bool wantSubCloud = (uGodRayIntensity > 0.001 || uRainShaftIntensity > 0.001) && camH < max(cloudBaseAlt, uRainBaseM);
   if (tEnd <= tStart + 1.0 && !wantSubCloud && (uFarHorizonOn < 0.5 || terM < 1e11)) {
     fragColor = vec4(0.0);
     fragDepth = vec4(250.0, 1.0, 0.0, 0.0);
