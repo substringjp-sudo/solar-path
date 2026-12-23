@@ -1,12 +1,13 @@
 /**
- * customCloudDistBake.ts — **먼 표본**의 구름 분포(2D 운량) 미리 굽기. 시험판(2026-12-23), 기본 끔(`distBake`).
+ * customCloudDistBake.ts — **먼 표본**의 구름 분포(2D 운량) 미리 굽기(2026-12-23). 웹은 `distBake: 'auto'`(Adreno 아니면 켬), 네이티브는 끔.
  *
  * 분포 계산(날씨 타일 · 흐름 왜곡 · 시트 · 거시 문턱 · 구멍 파쇄 · 뭉침)은 수평 위치의 함수라, 관측점에서 DIST_BAKE_SWITCH_M 보다 먼 표본은
  * 미리 구운 격자를 읽음. 가까운 표본은 지금처럼 정확히 계산.
  *   격자: 방위각 DIST_BAKE_NT × 로그 거리 DIST_BAKE_NR (관측점에서 본 화소 크기와 거리별로 거의 같은 비율). 3장을 세로로 쌓은 RGBA8(버퍼당 9 MB, 두 장):
  *   높이 비율 0.2 · 0.8 의 운량(레인 0..3, 표본 높이로 섞음), 시트 차이 gSheetDiff(×0.5+0.5).
  * 2026-12-23 하네스: 읽기 시작 12 → 8 → 4 → 3 km 순으로 빨라지고(−4 · −8 · −16 · −19 %), 2 km 까지의 차이가 표본 잡음(프레임 40 ↔ 48)보다 작음.
- * 다시 굽기: 새 장면 · 층 · 날씨 · 화소 각이 바뀌면 처음부터(그동안 정확 계산), 이동만 바뀌면 조금씩 뒤 버퍼에 굽고 바꿔 끼움.
+ * 다시 굽기: 새 장면 · 층 · 날씨 · 화소 각이 바뀌면 STRUCT_SETTLE_MS 동안 안정된 뒤 처음부터(그동안 정확 계산 — 줌 중에는 안 구움),
+ * 이동만 바뀌면 조금씩 뒤 버퍼에 굽고 바꿔 끼움. 그리기가 뜸하면(정지 화면) 한 프레임에 다 구움 — 낡은 먼 구름과 새 가까운 구름이 어긋나지 않게.
  * 이동이 연달아 빠르게 바뀌면(시간 재생 · 스크럽) 굽지도 읽지도 않음.
  */
 import {
@@ -44,6 +45,9 @@ const DIST_BAKE_MIN_M = DIST_BAKE_SWITCH_M * 0.9;
 const TILES = 3;
 const STRIPS = 8;
 const REBAKE_MIN_MS = 350;
+const STRUCT_SETTLE_MS = 200;
+/** 앞 그리기와의 간격이 이보다 길면 나눠 굽지 않음. */
+const IDLE_GAP_MS = 100;
 /** 이동이 이 간격 안에 다시 바뀌면 빠른 변화(평소 '지금' 모드는 몇 초에 한 번). */
 const FAST_GAP_MS = 400;
 
@@ -125,6 +129,8 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
   let changedAt = 0;
   let fast = false;
   let lastStart = 0;
+  let lastUpdate = 0;
+  let structAt = 0;
 
   const lazy = getDefaultEngineProfile().capabilities.useAsyncCompile;
   const programReady = (renderer: WebGLRenderer, rt: WebGLRenderTarget): boolean => {
@@ -191,8 +197,10 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
         ready = false; unit = -1; structSig = '';
         return;
       }
-      if (s !== structSig) { structSig = s; ready = false; unit = -1; }
-      if (unit < 0 && (!ready || (m !== bakedMotion && now - lastStart >= REBAKE_MIN_MS))) {
+      const idle = now - lastUpdate > IDLE_GAP_MS;
+      lastUpdate = now;
+      if (s !== structSig) { structSig = s; structAt = now; ready = false; unit = -1; }
+      if (unit < 0 && now - structAt >= STRUCT_SETTLE_MS && (!ready || (m !== bakedMotion && now - lastStart >= REBAKE_MIN_MS))) {
         bakedMotion = m;
         unit = 0;
       }
@@ -204,7 +212,7 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
         const prev = renderer.getRenderTarget();
         const strip = DIST_BAKE_NR / STRIPS;
         const total = TILES * STRIPS;
-        const count = ready ? 1 : STRIPS;
+        const count = idle ? total : ready ? 1 : STRIPS;
         for (let i = 0; i < count && unit < total; i++, unit++) {
           const t = Math.floor(unit / STRIPS);
           const y = t * DIST_BAKE_NR;
