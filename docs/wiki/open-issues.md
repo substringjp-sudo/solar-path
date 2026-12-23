@@ -4,7 +4,7 @@
 
 | 문제 | 상태 | 쪽 |
 |---|---|---|
-| 자연 지형(실험, 기본 끔): 땅 종류 타일 R2 에 안 올림(로컬 `.cache/geo-trial`), 폰 · Windows 속도 미확인, 출처 표기(ESA WorldCover) 미적용, 한국 밖 미구움, 능선 나무 윤곽 · 가까운 나무 그림판은 다음 단계 | 열림 | [지형](terrain-ground.md) |
+| 자연 지형(실험, 기본 끔): 땅 종류 타일은 R2 에 올라감(`kr-landcover`, 2026-12-23), 실물 확인 전 기본값 아님. 폰 · Windows 속도 미확인, 출처 표기(ESA WorldCover) 미적용, 한국 밖 미구움, 능선 나무 윤곽 · 가까운 나무 그림판은 다음 단계 | 열림 | [지형](terrain-ground.md) |
 | 도심 맨땅 타일(`tools/geo/bare_earth.py`): 한국 줌 13 을 `dist/r2-geo/kr_dem_city_v1.pmtiles` 로 구움(같은 폴더 `manifest.json` 에 층 추가됨), **아직 R2 에 안 올림**. 올릴 때 앱 고도 디스크 캐시 이름(`demTileCache.ts` `dem_tiles/`)도 바꿔야 이미 받은 원본이 안 남음. 남은 것: 일본 · 대만 · 홍콩, 먼 고리(줌 11~12, Copernicus)는 원본 그대로. 앱이 실행 중에도 `demBuildingFlatten.ts` 로 깎으므로 두 번 깎여도 되는지 · 생략할 수 있는지 먼저 확인 | 열림 | [지형](terrain-ground.md) |
 | 근경 정밀(실험, 기본 끔): 폰(Adreno 포함) 속도 · 발열, Windows 셰이더 컴파일 시간 미확인 → 확인 뒤 기본값 결정. 나무 · 전신주 · 난간은 따로 이야기하기로 함 | 열림 | [지형](terrain-ground.md) |
 | 카메라 돌릴 때 프레임 저하(12-19): 구름 프레임 9 → 30 ms. a2607351 이 ×2.1 — 대부분(≈12 ms)이 광선 보폭 기준 변경(raymarch3 spanForStep · 최대 보폭), 무늬 왜곡 · 뭉침은 ≈3 ms, bf1b41fc 구간 +3 ms, 덩어리 생애 +1.5 ms, JS LED · DotSpinner 주기 다시 그리기 — 보폭 · 진단 스위치 · LED 타이머 고침(M 29.6 → 13.9 ms), 해 진 뒤 햇빛 행진 생략(밤 흐림 27.7 → 15.2 · 해 진 뒤 흐림 20 → 10 ms), 남은 것: 낮 흐린 장면 31 ms(구름 안 햇빛 행진 18 ms) · 왜곡/뭉침 3 ms · DotSpinner · 폰 확인 | 일부 | [성능](performance.md) |

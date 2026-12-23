@@ -7,7 +7,7 @@
   - 다시 굽기: `python3 tools/geo/bare_earth.py --bbox 124.5,33.05,131.05,38.65 --buildings dist/r2-geo/kr_buildings_v1.pmtiles --out .cache/dem-bare/kr --pmtiles dist/r2-geo/kr_dem_city_v1.pmtiles`(약 15분, 끊기면 이어서; 값 · 방법을 바꿨으면 `--out` 폴더를 비우고).
 - **자연 지형(실험, 기본 끔, 2026-12-23)**: 웹 `?nature=1` · 앱 시험판 `EXPO_PUBLIC_NATURE=1` · 하네스 `look:{"nature":1}` + `GEO_DIR=.cache/geo-trial`. 그림: [전후](../evidence/nature-ground-1223.jpg).
   - 원인: 숲 · 논밭 · 모래 · 바위 재질은 이미 있었지만 땅 종류 자료가 ±3 km 지도 폴리곤뿐이라 나머지를 비탈 · 고도로 짐작했음(데스밸리 비탈이 숲, 김제 논이 회색).
-  - 자료: ESA WorldCover 2021(10 m, CC BY 4.0 — **공개 때 앱에 출처 표기 필요**)을 `tools/geo/build-landcover-pmtiles.py` 로 구움(줌 9 · 11 · 13, 한국 11,100장 · 46 MB). `landcoverTiles.ts` 가 ±3.2 · ±14 · ±56 km 세 겹(512×1536)으로 만들어 기존 `uLandcoverTex` 자리에 넣음 — 샘플러 그대로 14개.
+  - 자료: ESA WorldCover 2021(10 m, CC BY 4.0 — **공개 때 앱에 출처 표기 필요**)을 `tools/geo/build-landcover-pmtiles.py` 로 구움(줌 9 · 11 · 13, 한국 11,100장 · 44 MB). R2 에 `geo/kr_landcover_v1.pmtiles` 로 올림(2026-12-23, `manifest.json` 에 `kr-landcover` 항목 추가 — 실시간 앱은 켜기 전까지 이 파일을 읽지 않음). `landcoverTiles.ts` 가 ±3.2 · ±14 · ±56 km 세 겹(512×1536)으로 만들어 기존 `uLandcoverTex` 자리에 넣음 — 샘플러 그대로 14개.
   - 무늬(`natureGlsl.ts`): 화소 크기에 맞춰 이어지는 결 + 해 쪽 양각, 마을마다 방향이 다른 100×30 m 필지와 농로, 자갈 · 마른 물길 · 드문 덤불, 화강암 세로 절리, 42 cm 모래 물결, 숲 바닥 낙엽. **필지 모양 · 덤불 자리는 지어낸 것.**
   - 구운 지역 밖은 지도 폴리곤 + 예전 짐작. 55 km 밖(FarHorizonField)은 여전히 전부 숲색.
   - 확인: 폰용 셰이더 갈래는 맥 Chrome 에서 컴파일만. 맥 M4 2880×1800 프레임 11.3~12.9 ms(끔) · 11.3~11.7 ms(켬) — 주사율에 막힌 값이라 실제 비용은 모름. **폰 · Windows 미확인.**
