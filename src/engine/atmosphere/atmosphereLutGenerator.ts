@@ -264,10 +264,9 @@ export class NativeAtmosphereLutGenerator {
         }
         sinceFence = 0;
         chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        if (!isLast) {
-          this.renderer.autoClear = false;
-          this.renderer.toneMapping = 0;
-        }
+        // 마지막 장 뒤에도 되돌린다: 켜진 채 다음 단계로 넘어가면 누적(additive) 표의 첫 묶음(8장 = 고도 0~3 km)과 2D 누적이 매번 지워져 하늘이 검어진다.
+        this.renderer.autoClear = false;
+        this.renderer.toneMapping = 0;
       }
     }
   }
