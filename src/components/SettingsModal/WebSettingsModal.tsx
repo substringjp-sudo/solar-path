@@ -10,6 +10,7 @@ import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TouchableOp
 import Constants from 'expo-constants';
 import { Code2, ExternalLink, Info, RefreshCw, Trash2, X } from '../ui/icons';
 import { useCelestialStore } from '../../store/useCelestialStore';
+import { getCachedWebGpuCapability, probeWebGpuCapability, type WebGpuCapability } from '../../engine-webgpu';
 import { L3, t } from '../../utils/ui/i18n';
 import { GenericSlider } from '../GenericSlider';
 import { PRIVACY_URL } from '../../config/links';
@@ -154,6 +155,8 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onC
   const setThemeMode = useCelestialStore((s) => s.setThemeMode);
   const graphicsQuality = useCelestialStore((s) => s.graphicsQuality);
   const setGraphicsQuality = useCelestialStore((s) => s.setGraphicsQuality);
+  const webRenderBackend = useCelestialStore((s) => s.webRenderBackend);
+  const setWebRenderBackend = useCelestialStore((s) => s.setWebRenderBackend);
   const simResolution = useCelestialStore((s) => s.simResolution);
   const setSimResolution = useCelestialStore((s) => s.setSimResolution);
   const isDebugMode = useCelestialStore((s) => s.isDebugMode);
@@ -162,11 +165,13 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onC
 
   const [cacheStats, setCacheStats] = useState<StorageCacheStats | null>(null);
   const [clearingScope, setClearingScope] = useState<ClearCacheScope | null>(null);
+  const [webGpuCap, setWebGpuCap] = useState<WebGpuCapability | null>(() => getCachedWebGpuCapability());
 
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
     measureCachedStorage().then((stats) => { if (!cancelled) setCacheStats(stats); }).catch(() => {});
+    probeWebGpuCapability().then((cap) => { if (!cancelled) setWebGpuCap(cap); }).catch(() => {});
     return () => { cancelled = true; };
   }, [visible]);
 
@@ -263,6 +268,39 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onC
                 />
                 <Text style={styles.hint}>
                   {L3(language, '고성능은 근거리 정밀 표현(건물 창문·도로 차선)과 자연 지형 디테일을 활성화합니다. 최적화는 이를 꺼서 GPU 부하와 데이터 사용을 줄입니다.', 'High performance enables near detail (windows & road markings) and natural terrain detail. Optimized disables them to reduce GPU load and data usage.', '高性能は近景ディテールと自然地形の表現を有効にします。最適化はこれらをオフにして負荷とデータ通信を抑えます。')}
+                </Text>
+              </View>
+            </View>
+
+            {/* 3-2. 웹 렌더링 엔진 (WebGPU / WebGL2) */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>{L3(language, '렌더링 엔진 (웹)', 'Render Engine (Web)', '描画エンジン (Web)')}</Text>
+              <View style={styles.card}>
+                <WebSegmentRow
+                  value={webRenderBackend}
+                  onChange={setWebRenderBackend}
+                  options={[
+                    { value: 'webgl', label: 'WebGL2' },
+                    { value: 'auto', label: L3(language, '자동', 'Auto', '自動') },
+                    { value: 'webgpu', label: 'WebGPU' },
+                  ]}
+                />
+                <Text style={styles.hint}>
+                  {webGpuCap == null
+                    ? L3(language, '브라우저 WebGPU 지원 여부를 확인 중입니다...', 'Checking browser WebGPU support...', 'WebGPU対応を確認しています...')
+                    : webGpuCap.supported
+                      ? L3(
+                          language,
+                          `WebGPU 지원 (${webGpuCap.adapterName ?? 'GPU'}${webGpuCap.isFallbackAdapter ? ' · 소프트웨어' : ''}). 자동 모드는 Windows 하드웨어 WebGPU를 우선 사용하고 그 외 환경은 WebGL2를 유지합니다. 미지원·오류 시 자동으로 WebGL2로 폴백됩니다.`,
+                          `WebGPU supported (${webGpuCap.adapterName ?? 'GPU'}${webGpuCap.isFallbackAdapter ? ' · software' : ''}). Auto prefers hardware WebGPU on Windows and keeps WebGL2 elsewhere, with automatic fallback to WebGL2 on error.`,
+                          `WebGPU対応 (${webGpuCap.adapterName ?? 'GPU'}${webGpuCap.isFallbackAdapter ? ' · ソフトウェア' : ''})。自動モードはWindowsのハードウェアWebGPUを優先し、その他の環境ではWebGL2を維持します。`,
+                        )
+                      : L3(
+                          language,
+                          `이 브라우저에서는 WebGPU를 사용할 수 없어 WebGL2로 동작합니다 (${webGpuCap.reason}).`,
+                          `WebGPU is unavailable in this browser; running on WebGL2 (${webGpuCap.reason}).`,
+                          `このブラウザではWebGPUを利用できないためWebGL2で動作します (${webGpuCap.reason})。`,
+                        )}
                 </Text>
               </View>
             </View>

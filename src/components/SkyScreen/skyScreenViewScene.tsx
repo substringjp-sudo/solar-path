@@ -6,7 +6,7 @@
 import { perfAction } from '../../utils/perf/appPerf';
 import { StyleSheet, View, Text, Image, Dimensions } from 'react-native';
 import { Play, Square } from '../ui/icons';
-import { SkyScene3D } from '../SkyScene3D/SkyScene3D';
+import { SkySceneHost } from '../SkyScene3D/SkySceneHost';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
 import { L3 } from '../../utils/ui/i18n';
 
@@ -26,7 +26,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
   const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen, graphicsQuality } = k;
   return (
     <>
-        <SkyScene3D
+        <SkySceneHost
           key={graphicsQuality}
           ref={sceneRef}
           onAscendedChange={setAscended}

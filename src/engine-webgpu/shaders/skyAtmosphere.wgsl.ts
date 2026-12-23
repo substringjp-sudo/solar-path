@@ -1,0 +1,236 @@
+/**
+ * skyAtmosphere.wgsl.ts — 물리 대기 · 태양 · 달 · 별 · 은하수 WGSL 셰이더.
+ *
+ * ForeScape 표준 오른손 좌표계(+X = 동, +Y = 천정, +Z = 남 / -Z = 북)로 통일해
+ * Phase 2 DEM 지형·해수면·3D 건물과 1:1 정렬됩니다.
+ */
+import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
+
+export const SKY_ATMOSPHERE_WGSL = /* wgsl */ `
+${BRUNETON_COMMON_WGSL}
+
+struct FrameUniforms {
+  // x: camAzRad, y: camElRad, z: tanHalfFovY, w: aspect
+  cam: vec4<f32>,
+  // xyz: sunDir (동+X, 천정+Y, 남+Z), w: sunAltRad
+  sun: vec4<f32>,
+  // xyz: moonDir (동+X, 천정+Y, 남+Z), w: moonFraction (0..1)
+  moon: vec4<f32>,
+  // x: eyeAltitudeKm, y: exposureScale, z: starBrightness, w: lstRad (지방항성시)
+  obs: vec4<f32>,
+  // x: latRad, y: showFlags (bit0:sun, bit1:moon, bit2:stars, bit3:milkyway), z: timeSec, w: unused
+  flags: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> atm: AtmosphereParams;
+@group(0) @binding(1) var<uniform> frame: FrameUniforms;
+@group(0) @binding(2) var transmittanceTex: texture_2d<f32>;
+@group(0) @binding(3) var scatteringTex: texture_3d<f32>;
+@group(0) @binding(4) var singleMieTex: texture_3d<f32>;
+@group(0) @binding(5) var irradianceTex: texture_2d<f32>;
+@group(0) @binding(6) var linearSamp: sampler;
+
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vsMain(@builtin(vertex_index) vid: u32) -> VsOut {
+  var corners = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>( 3.0, -1.0),
+    vec2<f32>(-1.0,  3.0),
+  );
+  let p = corners[vid];
+  var out: VsOut;
+  // Reverse-Z 원거리 배경(0.0)
+  out.pos = vec4<f32>(p, 0.0, 1.0);
+  out.ndc = p;
+  return out;
+}
+
+// ForeScape 표준 좌표계: +X = 동, +Y = 천정, +Z = 남 (-Z = 북)
+fn cameraRay(ndc: vec2<f32>) -> vec3<f32> {
+  let az = frame.cam.x;
+  let el = frame.cam.y;
+  let cosEl = cos(el);
+  let fwd = vec3<f32>(sin(az) * cosEl, sin(el), -cos(az) * cosEl);
+  let right = normalize(vec3<f32>(cos(az), 0.0, sin(az)));
+  let up = normalize(cross(right, fwd));
+  let tanY = frame.cam.z;
+  let tanX = tanY * frame.cam.w;
+  return normalize(fwd + right * (ndc.x * tanX) + up * (ndc.y * tanY));
+}
+
+// 지평 좌표(동+X, 천정+Y, 남+Z → 북=-rd.z) -> 적도 직교 좌표 (항성시 · 위도 반영)
+fn horizonToEquatorial(rd: vec3<f32>, lat: f32, lst: f32) -> vec3<f32> {
+  let sinLat = sin(lat);
+  let cosLat = cos(lat);
+  let north = -rd.z;
+  let xHa = rd.y * cosLat - north * sinLat;
+  let yHa = -rd.x;
+  let zEq = rd.y * sinLat + north * cosLat;
+  let cosL = cos(lst);
+  let sinL = sin(lst);
+  return normalize(vec3<f32>(
+    xHa * cosL - yHa * sinL,
+    xHa * sinL + yHa * cosL,
+    zEq,
+  ));
+}
+
+fn hash33(p: vec3<f32>) -> vec3<f32> {
+  var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+  q = q + dot(q, q.yxz + 33.33);
+  return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+fn sampleStarLayer(eqDir: vec3<f32>, gridScale: f32, threshold: f32, gain: f32) -> vec3<f32> {
+  let p = eqDir * gridScale;
+  let cell = floor(p);
+  let f = fract(p);
+  let rnd = hash33(cell);
+  if (rnd.x < threshold) { return vec3<f32>(0.0); }
+
+  let center = 0.2 + 0.6 * rnd;
+  let d = length(f - center);
+  let starRadius = mix(0.045, 0.11, fract(rnd.y * 17.3));
+  let core = exp(-(d * d) / max(starRadius * starRadius * 0.18, 1e-5));
+
+  let temp = rnd.z;
+  let starCol = mix(
+    vec3<f32>(0.68, 0.80, 1.0),
+    mix(vec3<f32>(1.0, 0.98, 0.95), vec3<f32>(1.0, 0.72, 0.48), smoothstep(0.45, 1.0, temp)),
+    smoothstep(0.0, 0.55, temp),
+  );
+  let magPow = pow((rnd.x - threshold) / max(1.0 - threshold, 1e-4), 2.4);
+  return starCol * core * magPow * gain;
+}
+
+fn sampleMilkyWay(eqDir: vec3<f32>) -> vec3<f32> {
+  let galNorth = normalize(vec3<f32>(-0.867666, -0.198076, 0.455984));
+  let galCenter = normalize(vec3<f32>(-0.054876, -0.873437, -0.483835));
+  let b = abs(dot(eqDir, galNorth));
+  let band = exp(-(b * b) * 34.0);
+  let bulge = pow(max(dot(eqDir, galCenter), 0.0), 4.0);
+  let n1 = sin(eqDir.x * 19.0 + eqDir.y * 13.0) * cos(eqDir.z * 17.0 - eqDir.x * 11.0);
+  let n2 = sin(eqDir.y * 37.0 - eqDir.z * 29.0) * 0.5 + 0.5;
+  let dustLane = 1.0 - 0.58 * exp(-(b * b) * 180.0) * (0.55 + 0.45 * n2);
+  let intensity = band * (0.45 + 0.95 * bulge) * dustLane * (0.85 + 0.15 * n1);
+  return vec3<f32>(0.62, 0.70, 0.92) * intensity * 0.00055;
+}
+
+fn acesToneMap(x: vec3<f32>) -> vec3<f32> {
+  let a = 2.51;
+  let b = 0.03;
+  let c = 2.43;
+  let d = 0.59;
+  let e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment
+fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
+  let rd = cameraRay(in.ndc);
+  let sunDir = normalize(frame.sun.xyz);
+  let moonDir = normalize(frame.moon.xyz);
+  let sunAlt = frame.sun.w;
+  let flagBits = u32(frame.flags.y + 0.5);
+  let showSun = (flagBits & 1u) != 0u;
+  let showMoon = (flagBits & 2u) != 0u;
+  let showStars = (flagBits & 4u) != 0u;
+  let showMilkyWay = (flagBits & 8u) != 0u;
+
+  let botR = atm.radiiAndMieG.x;
+  let r = clampRadius(atm, botR + max(frame.obs.x, 0.002));
+  let mu = clampCosine(rd.y);
+  let muS = clampCosine(sunDir.y);
+  let nu = clampCosine(dot(rd, sunDir));
+  let hitsGround = rayIntersectsGround(atm, r, mu);
+
+  let transmittance = select(
+    getTransmittanceToTop(atm, transmittanceTex, linearSamp, r, mu),
+    vec3<f32>(0.0),
+    hitsGround,
+  );
+  let scat = sampleScattering3D(atm, scatteringTex, linearSamp, r, mu, muS, nu, hitsGround);
+  let singleMie = sampleScattering3D(atm, singleMieTex, linearSamp, r, mu, muS, nu, hitsGround);
+  var skyRad = (scat * rayleighPhase(nu) + singleMie * miePhase(atm.radiiAndMieG.z, nu)) * atm.skyRadToLum.xyz;
+
+  let nightW = 1.0 - smoothstep(-0.18, 0.02, sunAlt);
+  let airglow = vec3<f32>(0.00018, 0.00028, 0.00048) * (0.4 + 0.6 * pow(1.0 - abs(mu), 3.0)) * nightW;
+  let moonAlt = asin(clamp(moonDir.y, -1.0, 1.0));
+  let moonUp = smoothstep(-0.02, 0.08, moonAlt) * frame.moon.w;
+  let moonMu = max(dot(rd, moonDir), 0.0);
+  let moonSky = vec3<f32>(0.00045, 0.00062, 0.00095) * moonUp * (0.35 + 0.65 * pow(moonMu, 6.0) + 0.4 * pow(1.0 - max(mu, 0.0), 3.0));
+  skyRad += airglow + moonSky;
+
+  var radiance = skyRad;
+
+  if (!hitsGround) {
+    if (showSun) {
+      let sunAngR = atm.solarAndRadius.w;
+      let cosSunR = cos(sunAngR);
+      let dSun = dot(rd, sunDir);
+      if (dSun > cosSunR * 0.9997) {
+        let angDist = acos(clamp(dSun, -1.0, 1.0)) / sunAngR;
+        let discEdge = 1.0 - smoothstep(0.92, 1.06, angDist);
+        let limb = 0.62 + 0.38 * sqrt(max(1.0 - min(angDist * angDist, 1.0), 0.0));
+        let solarRad = (atm.solarAndRadius.xyz / (PI * sunAngR * sunAngR)) * atm.sunRadToLum.xyz;
+        radiance += solarRad * transmittance * discEdge * limb * 0.00045;
+      }
+    }
+
+    if (showMoon) {
+      let moonAngR = 0.00455;
+      let dMoon = dot(rd, moonDir);
+      if (dMoon > cos(moonAngR * 1.4)) {
+        let angDist = acos(clamp(dMoon, -1.0, 1.0)) / moonAngR;
+        if (angDist < 1.08) {
+          let mRight = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), moonDir));
+          let mUp = normalize(cross(moonDir, mRight));
+          let px = dot(rd - moonDir * dMoon, mRight) / moonAngR;
+          let py = dot(rd - moonDir * dMoon, mUp) / moonAngR;
+          let r2 = px * px + py * py;
+          if (r2 < 1.05) {
+            let pz = sqrt(max(1.0 - min(r2, 1.0), 0.0));
+            let surfNormal = normalize(mRight * px + mUp * py - moonDir * pz);
+            let sunLit = max(dot(surfNormal, sunDir), 0.0);
+            let earthshine = 0.015;
+            let maria = 0.78 + 0.22 * sin(px * 4.5 + py * 2.8) * cos(py * 5.2 - px * 3.1);
+            let edge = 1.0 - smoothstep(0.95, 1.04, sqrt(r2));
+            let moonCol = vec3<f32>(0.92, 0.90, 0.85) * maria * (sunLit * 0.16 + earthshine);
+            radiance += moonCol * transmittance * edge;
+          }
+        }
+      }
+    }
+
+    if ((showStars || showMilkyWay) && nightW > 0.01) {
+      let eqDir = horizonToEquatorial(rd, frame.flags.x, frame.obs.w);
+      let starVis = nightW * frame.obs.z * smoothstep(0.0, 0.12, rd.y);
+      if (showStars) {
+        let s1 = sampleStarLayer(eqDir, 140.0, 0.985, 0.095);
+        let s2 = sampleStarLayer(eqDir, 280.0, 0.990, 0.042);
+        radiance += (s1 + s2) * transmittance * starVis;
+      }
+      if (showMilkyWay) {
+        radiance += sampleMilkyWay(eqDir) * transmittance * starVis;
+      }
+    }
+  } else {
+    // 원거리 수평선 너머 배경 지면 (65km DEM 메쉬 바깥쪽을 자연스럽게 연결)
+    let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, botR, muS) * atm.skyRadToLum.xyz;
+    let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, botR, muS)
+               * max(sunDir.y, 0.0) * atm.sunRadToLum.xyz;
+    let groundAlbedo = vec3<f32>(0.055, 0.062, 0.068);
+    let groundLit = groundAlbedo * (skyIrr + sunIrr) * (1.0 / PI) + vec3<f32>(0.00008, 0.00011, 0.00016);
+    let distFade = exp(min(mu, 0.0) * 18.0);
+    radiance = mix(groundLit, skyRad, distFade);
+  }
+
+  // Phase 3: 선형 HDR 출력 (노출 · Bloom · ACES · sRGB 변환은 Post-Process 패스에서 일괄 처리)
+  return vec4<f32>(max(radiance, vec3<f32>(0.0)), 1.0);
+}
+`;

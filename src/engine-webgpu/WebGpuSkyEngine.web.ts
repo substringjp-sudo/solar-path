@@ -1,0 +1,561 @@
+/**
+ * WebGpuSkyEngine.web.ts — 순수 WebGPU(GPUDevice + WGSL) 캔버스 라이프사이클 및 통합 HDR 렌더러.
+ *
+ * Phase 1: Bruneton (2017) 4차 다중 산란 Compute LUT + 물리 하늘·태양·달·별·은하수
+ * Phase 2: Reverse-Z `depth32float` 깊이 버퍼 + DEM 지형 · 해수면 · 3D 건물(건물별 랜덤 창문)
+ * Phase 3: `rgba16float` 선형 HDR 버퍼 + 3층 볼류메트릭 구름 · 강수(비/눈) · 블룸/ACES 후처리 · GPU 장노출 누적
+ */
+import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
+import { SKY_ATMOSPHERE_WGSL } from './shaders/skyAtmosphere.wgsl';
+import { WebGpuAtmosphereEffects } from './WebGpuAtmosphereEffects.web';
+import { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
+import { WebGpuSceneWorld } from './WebGpuSceneWorld.web';
+import {
+  GPU_BUFFER_USAGE,
+  GPU_TEXTURE_USAGE,
+  type MinimalGPUBuffer,
+  type MinimalGPUCanvasContext,
+  type MinimalGPUCommandEncoder,
+  type MinimalGPUDevice,
+  type MinimalGPUTexture,
+  type MinimalNavigatorGPU,
+  type WebGpuDemPatchData,
+  type WebGpuSkyFrameInput,
+} from './webgpuTypes';
+
+const DEG2RAD = Math.PI / 180;
+const FRAME_UNIFORM_FLOATS = 20;
+const FRAME_UNIFORM_BYTES = FRAME_UNIFORM_FLOATS * 4;
+
+/** UTC ms + 경도(deg) → 지방 항성시(Local Sidereal Time, rad) */
+function computeLstRad(dateMs: number, lonDeg: number): number {
+  const jd = dateMs / 86400000 + 2440587.5;
+  const d = jd - 2451545.0;
+  const gmstDeg = (280.46061837 + 360.98564736629 * d) % 360;
+  const lstDeg = ((gmstDeg + lonDeg) % 360 + 360) % 360;
+  return lstDeg * DEG2RAD;
+}
+
+/**
+ * 구름층별 직사 태양광 투과율 계산.
+ * - 저층운(적운/층적운)은 뚜렷한 그림자를 만들고, 중층운은 완만히 감쇠하며,
+ *   고층 얇은 권운(high)은 햇빛을 거의 가리지 않도록(최대 8% 감쇠) 유지합니다.
+ */
+function computeCloudSunTrans(low: number, mid: number, high: number): number {
+  const atten = low * 0.72 + mid * 0.35 + high * 0.08;
+  return Math.max(0.16, Math.min(1.0, 1.0 - atten));
+}
+
+export interface WebGpuSkyEngineOptions {
+  canvas: HTMLCanvasElement;
+  onDeviceLost?: (reason: string) => void;
+}
+
+export interface WebGpuLongExposureRequest {
+  steps: number;
+  lighten: boolean;
+  exposureGain: number;
+  shadowLift: number;
+  format: 'jpeg' | 'png';
+  compress: number;
+  signal?: AbortSignal;
+  buildFrameInput: (stepIndex: number, totalSteps: number) => WebGpuSkyFrameInput;
+  onStepProgress?: (step: number, totalSteps: number) => void;
+}
+
+export class WebGpuSkyEngine {
+  readonly lutBakeMs: number;
+
+  private readonly canvas: HTMLCanvasElement;
+  private readonly context: MinimalGPUCanvasContext;
+  private readonly device: MinimalGPUDevice;
+  private readonly format: string;
+  private readonly atmLut: WebGpuAtmosphereLut;
+  private readonly world: WebGpuSceneWorld;
+  private readonly effects: WebGpuAtmosphereEffects;
+  private readonly skyPipeline: unknown;
+  private readonly frameUniformBuffer: MinimalGPUBuffer;
+  private readonly skyBindGroup: unknown;
+  private readonly frameData = new Float32Array(FRAME_UNIFORM_FLOATS);
+
+  private depthTexture: MinimalGPUTexture | null = null;
+  private disposed = false;
+  private lastPixelW = 0;
+  private lastPixelH = 0;
+  private uncapturedErrorCount = 0;
+  private readonly uncapturedErrorHandler: ((ev: { error?: { message?: string } }) => void) | null = null;
+
+  private constructor(
+    canvas: HTMLCanvasElement,
+    context: MinimalGPUCanvasContext,
+    device: MinimalGPUDevice,
+    format: string,
+    atmLut: WebGpuAtmosphereLut,
+    onDeviceLost?: (reason: string) => void,
+  ) {
+    this.canvas = canvas;
+    this.context = context;
+    this.device = device;
+    this.format = format;
+    this.atmLut = atmLut;
+    this.lutBakeMs = atmLut.bakeMs;
+
+    this.context.configure({
+      device: this.device,
+      format: this.format,
+      alphaMode: 'opaque',
+    });
+
+    const shaderModule = this.device.createShaderModule({
+      label: 'ForeScape.SkyAtmosphereWGSL',
+      code: SKY_ATMOSPHERE_WGSL,
+    });
+
+    this.frameUniformBuffer = this.device.createBuffer({
+      label: 'ForeScape.SkyFrameUniforms',
+      size: FRAME_UNIFORM_BYTES,
+      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
+    });
+
+    // Phase 3: 하늘·구름·지형·건물·강수는 모두 선형 HDR(rgba16float) 버퍼에 렌더
+    const skyPipeline = this.device.createRenderPipeline({
+      label: 'ForeScape.SkyAtmospherePipeline',
+      layout: 'auto',
+      vertex: {
+        module: shaderModule,
+        entryPoint: 'vsMain',
+      },
+      fragment: {
+        module: shaderModule,
+        entryPoint: 'fsMain',
+        targets: [{ format: 'rgba16float' }],
+      },
+      primitive: {
+        topology: 'triangle-list',
+      },
+      depthStencil: {
+        format: 'depth32float',
+        depthWriteEnabled: false,
+        depthCompare: 'always',
+      },
+    }) as { getBindGroupLayout: (index: number) => unknown };
+    this.skyPipeline = skyPipeline;
+
+    this.skyBindGroup = this.device.createBindGroup({
+      label: 'ForeScape.SkyAtmosphereBindGroup',
+      layout: skyPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.atmLut.atmParamsBuffer } },
+        { binding: 1, resource: { buffer: this.frameUniformBuffer } },
+        { binding: 2, resource: this.atmLut.transmittanceView },
+        { binding: 3, resource: this.atmLut.scatteringView },
+        { binding: 4, resource: this.atmLut.singleMieView },
+        { binding: 5, resource: this.atmLut.irradianceView },
+        { binding: 6, resource: this.atmLut.linearSampler },
+      ],
+    });
+
+    this.world = new WebGpuSceneWorld(this.device, 'rgba16float', this.atmLut);
+    this.effects = new WebGpuAtmosphereEffects(this.device, this.format, this.atmLut);
+
+    if (typeof this.device.addEventListener === 'function') {
+      this.uncapturedErrorHandler = (ev) => {
+        if (this.disposed) return;
+        this.uncapturedErrorCount += 1;
+        const msg = ev?.error?.message || 'uncaptured-gpu-error';
+        console.warn('[WebGpuSkyEngine] uncaptured GPU error:', msg);
+        if (this.uncapturedErrorCount >= 3) {
+          onDeviceLost?.(`uncaptured-error:${msg}`);
+        }
+      };
+      this.device.addEventListener('uncapturederror', this.uncapturedErrorHandler);
+    }
+
+    this.device.lost.then((info) => {
+      if (this.disposed) return;
+      const reason = info?.message || info?.reason || 'device-lost';
+      onDeviceLost?.(reason);
+    }).catch(() => {});
+  }
+
+  static async create(opts: WebGpuSkyEngineOptions): Promise<WebGpuSkyEngine> {
+    const gpu = (navigator as unknown as { gpu?: MinimalNavigatorGPU }).gpu;
+    if (!gpu) {
+      throw new Error('WebGPU API(navigator.gpu)를 사용할 수 없습니다.');
+    }
+    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) {
+      throw new Error('사용 가능한 WebGPU 어댑터가 없습니다.');
+    }
+    const device = await adapter.requestDevice();
+    const ctx = opts.canvas.getContext('webgpu') as unknown as MinimalGPUCanvasContext | null;
+    if (!ctx) {
+      device.destroy();
+      throw new Error('canvas.getContext("webgpu") 초기화에 실패했습니다.');
+    }
+    const format = typeof gpu.getPreferredCanvasFormat === 'function'
+      ? gpu.getPreferredCanvasFormat()
+      : 'bgra8unorm';
+
+    device.pushErrorScope?.('validation');
+    let atmLut: WebGpuAtmosphereLut;
+    let engine: WebGpuSkyEngine;
+    try {
+      atmLut = await WebGpuAtmosphereLut.create(device);
+      engine = new WebGpuSkyEngine(opts.canvas, ctx, device, format, atmLut, opts.onDeviceLost);
+    } catch (err) {
+      try { await device.popErrorScope?.(); } catch { /* ignore */ }
+      device.destroy();
+      throw err;
+    }
+
+    if (typeof device.popErrorScope === 'function') {
+      const validationErr = await device.popErrorScope();
+      if (validationErr) {
+        engine.dispose();
+        throw new Error(`WebGPU 파이프라인 검증 오류: ${validationErr.message || 'validation-error'}`);
+      }
+    }
+
+    return engine;
+  }
+
+  setDemPatches(near: WebGpuDemPatchData | null, far: WebGpuDemPatchData | null): void {
+    if (this.disposed) return;
+    this.world.setDemPatches(near, far);
+  }
+
+  setBuildings(mesh: BuildingMeshData | null): void {
+    if (this.disposed) return;
+    this.world.setBuildings(mesh);
+  }
+
+  getBuildingCount(): number {
+    return this.world.getBuildingCount();
+  }
+
+  private ensureTargets(input: WebGpuSkyFrameInput): { pixelW: number; pixelH: number; depthTex: MinimalGPUTexture; hdrView: unknown } {
+    const pixelW = Math.max(2, Math.round(input.width * input.dpr));
+    const pixelH = Math.max(2, Math.round(input.height * input.dpr));
+    const resized = pixelW !== this.lastPixelW || pixelH !== this.lastPixelH;
+    if (resized) {
+      this.canvas.width = pixelW;
+      this.canvas.height = pixelH;
+    }
+    if (!this.depthTexture || resized) {
+      if (this.depthTexture) {
+        try { this.depthTexture.destroy(); } catch { /* ignore */ }
+      }
+      this.depthTexture = this.device.createTexture({
+        label: 'ForeScape.Depth32Float',
+        size: [pixelW, pixelH, 1],
+        format: 'depth32float',
+        usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+      });
+    }
+    const hdrView = this.effects.ensureSceneHdrTarget(pixelW, pixelH);
+    if (resized) {
+      this.lastPixelW = pixelW;
+      this.lastPixelH = pixelH;
+    }
+    return { pixelW, pixelH, depthTex: this.depthTexture, hdrView };
+  }
+
+  private encodeHdrScene(
+    encoder: MinimalGPUCommandEncoder,
+    input: WebGpuSkyFrameInput,
+    pixelW: number,
+    pixelH: number,
+    depthTex: MinimalGPUTexture,
+    hdrView: unknown,
+  ): { sunAltRad: number } {
+    const camAzRad = input.cameraAzDeg * DEG2RAD;
+    const camElRad = Math.max(-89, Math.min(89, input.cameraElDeg)) * DEG2RAD;
+    const tanHalfFovY = Math.tan(Math.max(1, Math.min(140, input.fovDeg)) * 0.5 * DEG2RAD);
+    const aspect = pixelW / Math.max(1, pixelH);
+
+    // ForeScape 표준 좌표계: +X = 동, +Y = 천정, +Z = 남 (-Z = 북)
+    const cosEl = Math.cos(camElRad);
+    const fwdX = Math.sin(camAzRad) * cosEl;
+    const fwdY = Math.sin(camElRad);
+    const fwdZ = -Math.cos(camAzRad) * cosEl;
+
+    const rightX = Math.cos(camAzRad);
+    const rightY = 0;
+    const rightZ = Math.sin(camAzRad);
+
+    const upX = rightY * fwdZ - rightZ * fwdY;
+    const upY = rightZ * fwdX - rightX * fwdZ;
+    const upZ = rightX * fwdY - rightY * fwdX;
+
+    const sunAzRad = input.sunAzDeg * DEG2RAD;
+    const sunAltRad = input.sunAltDeg * DEG2RAD;
+    const cosSunAlt = Math.cos(sunAltRad);
+    const sunX = Math.sin(sunAzRad) * cosSunAlt;
+    const sunY = Math.sin(sunAltRad);
+    const sunZ = -Math.cos(sunAzRad) * cosSunAlt;
+
+    const moonAzRad = input.moonAzDeg * DEG2RAD;
+    const moonAltRad = input.moonAltDeg * DEG2RAD;
+    const cosMoonAlt = Math.cos(moonAltRad);
+    const moonX = Math.sin(moonAzRad) * cosMoonAlt;
+    const moonY = Math.sin(moonAltRad);
+    const moonZ = -Math.cos(moonAzRad) * cosMoonAlt;
+
+    const eyeY = Math.max(0.5, input.observerGroundElevM + Math.max(0.5, input.eyeHeightM));
+    const eyeAltitudeKm = Math.max(0.002, eyeY * 0.001);
+    const lstRad = computeLstRad(input.dateMs, input.longitudeDeg);
+    const flagBits =
+      (input.showSun ? 1 : 0) |
+      (input.showMoon ? 2 : 0) |
+      (input.showStars ? 4 : 0) |
+      (input.showMilkyWay ? 8 : 0);
+
+    const lowCov = input.showClouds ? Math.max(0, Math.min(1, input.cloudLow)) : 0;
+    const midCov = input.showClouds ? Math.max(0, Math.min(1, input.cloudMid)) : 0;
+    const highCov = input.showClouds ? Math.max(0, Math.min(1, input.cloudHigh)) : 0;
+    const cloudSunTrans = computeCloudSunTrans(lowCov, midCov, highCov);
+
+    // 1) 하늘 유니폼 갱신
+    const f = this.frameData;
+    f[0] = camAzRad;
+    f[1] = camElRad;
+    f[2] = tanHalfFovY;
+    f[3] = aspect;
+    f[4] = sunX;
+    f[5] = sunY;
+    f[6] = sunZ;
+    f[7] = sunAltRad;
+    f[8] = moonX;
+    f[9] = moonY;
+    f[10] = moonZ;
+    f[11] = Math.max(0, Math.min(1, input.moonFraction));
+    f[12] = eyeAltitudeKm;
+    f[13] = input.exposureScale;
+    f[14] = Math.max(0, input.starBrightness);
+    f[15] = lstRad;
+    f[16] = input.latitudeDeg * DEG2RAD;
+    f[17] = flagBits;
+    f[18] = input.timeSec;
+    f[19] = 0;
+    this.device.queue.writeBuffer(this.frameUniformBuffer, 0, this.frameData);
+
+    // 2) 지형·바다·건물 월드 유니폼 갱신
+    this.world.updateUniforms({
+      eyePosM: [0, eyeY, 0],
+      eyeAltitudeKm,
+      camRight: [rightX, rightY, rightZ],
+      camUp: [upX, upY, upZ],
+      camFwd: [fwdX, fwdY, fwdZ],
+      aspect,
+      tanHalfFovY,
+      sunDir: [sunX, sunY, sunZ],
+      sunAltRad,
+      moonDir: [moonX, moonY, moonZ],
+      moonFraction: Math.max(0, Math.min(1, input.moonFraction)),
+      exposureScale: input.exposureScale,
+      timeSec: input.timeSec,
+      highQuality: input.highQuality,
+      showBuildings: input.showBuildings,
+      nightWindowRate: input.nightWindowRate,
+      nightWindowGlow: input.nightWindowGlow,
+      cloudSunTrans,
+    });
+
+    // 3) 선형 HDR 씬 패스: 물리 하늘 → 3층 볼류메트릭 구름 → DEM 지형/해수면 → 3D 건물 → 강수(비/눈)
+    const pass = encoder.beginRenderPass({
+      label: 'ForeScape.HdrScenePass',
+      colorAttachments: [
+        {
+          view: hdrView,
+          loadOp: 'clear',
+          storeOp: 'store',
+          clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+        },
+      ],
+      depthStencilAttachment: {
+        view: depthTex.createView(),
+        depthLoadOp: 'clear',
+        depthStoreOp: 'store',
+        depthClearValue: 0.0,
+      },
+    });
+
+    pass.setPipeline(this.skyPipeline);
+    pass.setBindGroup(0, this.skyBindGroup);
+    pass.draw(3, 1, 0, 0);
+
+    if (input.showClouds && lowCov + midCov + highCov >= 0.005) {
+      this.effects.encodeClouds(pass, {
+        camRight: [rightX, rightY, rightZ],
+        camUp: [upX, upY, upZ],
+        camFwd: [fwdX, fwdY, fwdZ],
+        aspect,
+        tanHalfFovY,
+        eyeAltitudeKm,
+        sunDir: [sunX, sunY, sunZ],
+        sunAltRad,
+        moonDir: [moonX, moonY, moonZ],
+        moonFraction: Math.max(0, Math.min(1, input.moonFraction)),
+        lowCover: lowCov,
+        midCover: midCov,
+        highCover: highCov,
+        highQuality: input.highQuality,
+        lowAltKm: input.cloudAltLowKm,
+        midAltKm: input.cloudAltMidKm,
+        highAltKm: input.cloudAltHighKm,
+        timeSec: input.timeSec,
+        windU: input.windU,
+        windV: input.windV,
+      });
+    }
+
+    this.world.encodeIntoPass(pass, input.showBuildings);
+
+    if (input.precipMmH > 0.02) {
+      const precipIntensity = Math.max(0, Math.min(1, Math.sqrt(input.precipMmH / 6.0)));
+      const snowFactor = input.tempC <= 0.5 ? 1.0 : input.tempC >= 2.5 ? 0.0 : (2.5 - input.tempC) / 2.0;
+      const windSpeed = Math.hypot(input.windU, input.windV);
+      const windSlant = Math.max(-0.45, Math.min(0.45, (input.windU * rightX - input.windV * rightZ) * 0.015 + Math.min(0.18, windSpeed * 0.006)));
+      this.effects.encodePrecipitation(pass, {
+        camAzRad,
+        camElRad,
+        aspect,
+        timeSec: input.timeSec,
+        sunDir: [sunX, sunY, sunZ],
+        sunAltRad,
+        precipIntensity,
+        snowFactor,
+        windSlant,
+        moonFraction: Math.max(0, Math.min(1, input.moonFraction)),
+      });
+    }
+
+    pass.end();
+    return { sunAltRad };
+  }
+
+  render(input: WebGpuSkyFrameInput): void {
+    if (this.disposed) return;
+
+    let swapView: unknown;
+    try {
+      swapView = this.context.getCurrentTexture().createView();
+    } catch {
+      // 탭 전환·최소화 중 스왑체인 획득 실패 시 해당 프레임만 안전하게 스킵
+      return;
+    }
+
+    const { pixelW, pixelH, depthTex, hdrView } = this.ensureTargets(input);
+    const encoder = this.device.createCommandEncoder({ label: 'ForeScape.FrameEncoder' });
+    const { sunAltRad } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthTex, hdrView);
+
+    this.effects.encodePostProcess(encoder, swapView, {
+      sunAltRad,
+      exposureScale: input.exposureScale,
+      shadowLift: input.shadowLift ?? 0,
+      bloomStrength: input.highQuality ? 0.24 : 0.12,
+      width: pixelW,
+      height: pixelH,
+    });
+
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  /**
+   * GPU 핑퐁 HDR 누적 기반 장노출 시뮬레이션 (별 궤적 Lighten / 평균 노출).
+   */
+  async renderLongExposure(req: WebGpuLongExposureRequest): Promise<string | null> {
+    if (this.disposed) return null;
+    const totalSteps = Math.max(2, Math.min(120, Math.round(req.steps)));
+    const firstInput = req.buildFrameInput(0, totalSteps);
+    const { pixelW, pixelH, depthTex, hdrView } = this.ensureTargets(firstInput);
+    const { viewA, viewB } = this.effects.ensureAccumTargets(pixelW, pixelH);
+
+    let lastSunAltRad = firstInput.sunAltDeg * DEG2RAD;
+    let finalAccumView: unknown = viewA;
+
+    for (let step = 0; step < totalSteps; step++) {
+      if (this.disposed || req.signal?.aborted) return null;
+      const frameInput = step === 0 ? firstInput : req.buildFrameInput(step, totalSteps);
+      const prevView = step % 2 === 0 ? viewB : viewA;
+      const dstView = step % 2 === 0 ? viewA : viewB;
+
+      const encoder = this.device.createCommandEncoder({ label: `ForeScape.LongExpStep${step}` });
+      const { sunAltRad } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthTex, hdrView);
+      lastSunAltRad = sunAltRad;
+      this.effects.encodeAccumStep(encoder, prevView, dstView, 1 / (step + 1), req.lighten, step === 0);
+      this.device.queue.submit([encoder.finish()]);
+      finalAccumView = dstView;
+
+      req.onStepProgress?.(step + 1, totalSteps);
+      if (step % 4 === 3 && this.device.queue.onSubmittedWorkDone) {
+        await this.device.queue.onSubmittedWorkDone();
+      }
+    }
+
+    if (this.disposed || req.signal?.aborted) return null;
+
+    // 누적된 HDR 결과를 후처리(블룸·ACES·섀도우 리프트)해 스왑체인에 출력
+    const finalEncoder = this.device.createCommandEncoder({ label: 'ForeScape.LongExpFinal' });
+    const swapView = this.context.getCurrentTexture().createView();
+    this.effects.encodePostProcess(
+      finalEncoder,
+      swapView,
+      {
+        sunAltRad: lastSunAltRad,
+        exposureScale: firstInput.exposureScale * Math.max(0.1, req.exposureGain),
+        shadowLift: req.shadowLift,
+        bloomStrength: 0.28,
+        width: pixelW,
+        height: pixelH,
+      },
+      finalAccumView,
+    );
+    this.device.queue.submit([finalEncoder.finish()]);
+    if (this.device.queue.onSubmittedWorkDone) {
+      await this.device.queue.onSubmittedWorkDone();
+    }
+    return this.takeSnapshot(req.format, req.compress);
+  }
+
+  takeSnapshot(format: 'jpeg' | 'png' = 'jpeg', compress = 0.92): string | null {
+    if (this.disposed) return null;
+    try {
+      const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+      return this.canvas.toDataURL(mime, compress);
+    } catch {
+      return null;
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.uncapturedErrorHandler && typeof this.device.removeEventListener === 'function') {
+      try { this.device.removeEventListener('uncapturederror', this.uncapturedErrorHandler); } catch { /* ignore */ }
+    }
+    this.effects.dispose();
+    this.world.dispose();
+    this.atmLut.dispose();
+    if (this.depthTexture) {
+      try { this.depthTexture.destroy(); } catch { /* ignore */ }
+      this.depthTexture = null;
+    }
+    try {
+      this.frameUniformBuffer.destroy();
+    } catch {
+      // ignore
+    }
+    try {
+      this.context.unconfigure?.();
+    } catch {
+      // ignore
+    }
+    try {
+      this.device.destroy();
+    } catch {
+      // ignore
+    }
+  }
+}

@@ -1,0 +1,660 @@
+/**
+ * SkySceneWebGPU.web.tsx — 웹 전용 순수 WebGPU(WGSL) 3D 통합 하늘 컴포넌트 (Phase 4).
+ *
+ * - Phase 1: WebGPU Compute Shader Bruneton LUT + 물리 하늘·태양·달·별·은하수
+ * - Phase 2: 근거리/원거리 DEM 지형 · 해수면 · 3D 건물(건물별 랜덤 창문)
+ * - Phase 3: 선형 HDR 버퍼 · 3층 볼류메트릭 구름 · 강수(비/눈) · 블룸/ACES 후처리 · GPU 장노출 누적
+ * - Phase 4: ResizeObserver 무-리플로우 크기 추적 · 백그라운드 탭 절전 정지 · 롤링 FPS 진단 배지
+ */
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import SunCalc from 'suncalc';
+import { computeNightWindowGlow, computeNightWindowRate } from '../../engine/scene/BuildingField';
+import { getCachedWebGpuCapability, readUrlRendererOverride } from '../../engine-webgpu/detectWebGpu';
+import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
+import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
+import type { WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
+import { useCelestialStore } from '../../store/useCelestialStore';
+import { mono as monoFont } from '../../theme/tokens';
+import { fetchNearbyBuildings } from '../../utils/buildings/buildingTiles';
+import { L3 } from '../../utils/ui/i18n';
+import type { CloudData } from '../../utils/weather/weatherTypes';
+import { setPrimarySky } from './primarySky';
+import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
+
+const RAD2DEG = 180 / Math.PI;
+
+export interface SkySceneWebGPUProps extends SkyScene3DProps {
+  onFallbackToWebGL?: (reason: string) => void;
+}
+
+function extractWeatherSnapshot(interpolatedWeather: any[] | undefined): {
+  cloudLow: number;
+  cloudMid: number;
+  cloudHigh: number;
+  cloudAltLowKm: number;
+  cloudAltMidKm: number;
+  cloudAltHighKm: number;
+  windU: number;
+  windV: number;
+  precipMmH: number;
+  tempC: number;
+} {
+  const obs: Partial<CloudData> | undefined = Array.isArray(interpolatedWeather) ? interpolatedWeather[0] : undefined;
+  const pct = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v / 100)) : 0);
+  const num = (v: unknown, fb: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
+
+  // km/h → m/s 변환
+  const windU = num(obs?.windULow, 12) / 3.6;
+  const windV = num(obs?.windVLow, 4) / 3.6;
+
+  return {
+    cloudLow: pct(obs?.low),
+    cloudMid: pct(obs?.mid),
+    cloudHigh: pct(obs?.high),
+    cloudAltLowKm: num(obs?.layerAltLowKm, 1.5),
+    cloudAltMidKm: num(obs?.layerAltMidKm, 4.5),
+    cloudAltHighKm: num(obs?.layerAltHighKm, 10.0),
+    windU,
+    windV,
+    precipMmH: Math.max(0, num(obs?.precipitation, 0)),
+    tempC: num(obs?.t2mC, 12),
+  };
+}
+
+export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>((props, ref) => {
+  const {
+    currentTime,
+    sunAltitude,
+    sunAzimuth,
+    location,
+    interpolatedWeather,
+    layers = DEFAULT_LAYERS,
+    skySettings = DEFAULT_SKY_SETTINGS,
+    fullScreen = true,
+    isActive = true,
+    cameraAzimuthProp,
+    cameraElevationProp,
+    fovProp,
+    disableGestures = false,
+    hideHudOverlay = false,
+    topInset = 0,
+    eyeHeightM = 1.6,
+    exposureScale = 1,
+    registerPrimary = false,
+    onFallbackToWebGL,
+  } = props;
+
+  const language = useCelestialStore((s) => s.language);
+  const simResolution = useCelestialStore((s) => s.simResolution);
+  const graphicsQuality = useCelestialStore((s) => s.graphicsQuality);
+  const webRenderBackend = useCelestialStore((s) => s.webRenderBackend);
+  const isDebugMode = useCelestialStore((s) => s.isDebugMode);
+  const cityReloadNonce = useCelestialStore((s) => s.cityReloadNonce);
+  const setWebRenderBackend = useCelestialStore((s) => s.setWebRenderBackend);
+  const setAppReady = useCelestialStore((s) => s.setAppReady);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<WebGpuSkyEngine | null>(null);
+  const fallbackRef = useRef(onFallbackToWebGL);
+  fallbackRef.current = onFallbackToWebGL;
+  const longExpAbortRef = useRef<AbortController | null>(null);
+  const canvasSizeRef = useRef<{ w: number; h: number }>({
+    w: typeof window !== 'undefined' ? Math.max(2, window.innerWidth) : 800,
+    h: typeof window !== 'undefined' ? Math.max(2, window.innerHeight) : 600,
+  });
+
+  const [ready, setReady] = useState(false);
+  const [lutMs, setLutMs] = useState<number | null>(null);
+  const [demReady, setDemReady] = useState(false);
+  const [bldCount, setBldCount] = useState<number>(0);
+  const [fps, setFps] = useState<number | null>(null);
+  const [adapterLabel, setAdapterLabel] = useState<string>(() => getCachedWebGpuCapability()?.adapterName ?? 'WebGPU');
+
+  const showDiagnosticBadge = !hideHudOverlay && (
+    isDebugMode ||
+    webRenderBackend === 'webgpu' ||
+    readUrlRendererOverride() === 'webgpu'
+  );
+  const showDiagRef = useRef(showDiagnosticBadge);
+  showDiagRef.current = showDiagnosticBadge;
+
+  const camRef = useRef({
+    az: cameraAzimuthProp ?? sunAzimuth ?? 180,
+    el: cameraElevationProp ?? 14,
+    fov: fovProp ?? 60,
+  });
+
+  const latDeg = location?.coords?.latitude ?? 37.5665;
+  const lonDeg = location?.coords?.longitude ?? 126.978;
+  const dateMs = currentTime instanceof Date ? currentTime.getTime() : Date.now();
+  const fallbackElevM = Number(location?.coords?.altitude) || 35;
+  const groundElevRef = useRef<number>(fallbackElevM);
+  const wx = extractWeatherSnapshot(interpolatedWeather);
+
+  const liveRef = useRef({
+    sunAltitude,
+    sunAzimuth,
+    latDeg,
+    lonDeg,
+    dateMs,
+    eyeHeightM,
+    exposureScale,
+    starBrightness: skySettings.starBrightness ?? 1.0,
+    showSun: layers.sun !== false,
+    showMoon: layers.moon !== false,
+    showStars: layers.stars !== false,
+    showMilkyWay: layers.milkyway !== false,
+    showClouds: layers.clouds !== false,
+    showBuildings: layers.buildings !== false,
+    cityLights: layers.cityLights !== false,
+    highQuality: graphicsQuality === 'high',
+    simResolution,
+    isActive,
+    wx,
+  });
+  liveRef.current = {
+    sunAltitude,
+    sunAzimuth,
+    latDeg,
+    lonDeg,
+    dateMs,
+    eyeHeightM,
+    exposureScale,
+    starBrightness: skySettings.starBrightness ?? 1.0,
+    showSun: layers.sun !== false,
+    showMoon: layers.moon !== false,
+    showStars: layers.stars !== false,
+    showMilkyWay: layers.milkyway !== false,
+    showClouds: layers.clouds !== false,
+    showBuildings: layers.buildings !== false,
+    cityLights: layers.cityLights !== false,
+    highQuality: graphicsQuality === 'high',
+    simResolution,
+    isActive,
+    wx,
+  };
+
+  useEffect(() => {
+    if (typeof cameraAzimuthProp === 'number') camRef.current.az = cameraAzimuthProp;
+    if (typeof cameraElevationProp === 'number') camRef.current.el = cameraElevationProp;
+    if (typeof fovProp === 'number') camRef.current.fov = fovProp;
+  }, [cameraAzimuthProp, cameraElevationProp, fovProp]);
+
+  // 0) ResizeObserver로 캔버스 CSS 크기를 캐시 (매 프레임 getBoundingClientRect 리플로우 제거)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+
+    const updateSize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(2, Math.round(rect.width || window.innerWidth || 800));
+      const h = Math.max(2, Math.round(rect.height || window.innerHeight || 600));
+      canvasSizeRef.current = { w, h };
+    };
+    updateSize();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateSize);
+      ro.observe(canvas);
+    }
+    window.addEventListener('resize', updateSize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, []);
+
+  const moonCacheRef = useRef<{ key: string; azDeg: number; altDeg: number; fraction: number }>({
+    key: '',
+    azDeg: 0,
+    altDeg: -30,
+    fraction: 0.5,
+  });
+
+  const buildFrameInput = useCallback((overrides?: {
+    dateMs?: number;
+    timeSec?: number;
+    camAzDeg?: number;
+    camElDeg?: number;
+    fovDeg?: number;
+    starBoost?: number;
+    shadowLift?: number;
+  }): WebGpuSkyFrameInput | null => {
+    if (!canvasRef.current) return null;
+    const L = liveRef.current;
+    const targetMs = overrides?.dateMs ?? L.dateMs;
+
+    let sunAz = L.sunAzimuth;
+    let sunAlt = L.sunAltitude;
+    if (overrides?.dateMs != null) {
+      const sp = SunCalc.getPosition(new Date(targetMs), L.latDeg, L.lonDeg);
+      sunAz = (((sp.azimuth * RAD2DEG) + 180) % 360 + 360) % 360;
+      sunAlt = sp.altitude * RAD2DEG;
+    }
+
+    const moonKey = `${Math.floor(targetMs / 15000)}_${L.latDeg.toFixed(2)}_${L.lonDeg.toFixed(2)}`;
+    if (moonCacheRef.current.key !== moonKey) {
+      const d = new Date(targetMs);
+      const mp = SunCalc.getMoonPosition(d, L.latDeg, L.lonDeg);
+      const mi = SunCalc.getMoonIllumination(d);
+      moonCacheRef.current = {
+        key: moonKey,
+        azDeg: (((mp.azimuth * RAD2DEG) + 180) % 360 + 360) % 360,
+        altDeg: mp.altitude * RAD2DEG,
+        fraction: mi.fraction,
+      };
+    }
+
+    const localDate = new Date(targetMs);
+    const localHour = localDate.getHours() + localDate.getMinutes() / 60;
+    const nightWindowRate = computeNightWindowRate(localHour);
+    const nightWindowGlow = computeNightWindowGlow(sunAlt, L.cityLights, 1.0);
+
+    const { w, h } = canvasSizeRef.current;
+    const baseDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
+    const dpr = Math.max(0.5, Math.min(2, baseDpr * Math.max(0.25, Math.min(1, L.simResolution))));
+
+    return {
+      width: w,
+      height: h,
+      dpr,
+      cameraAzDeg: overrides?.camAzDeg ?? camRef.current.az,
+      cameraElDeg: overrides?.camElDeg ?? camRef.current.el,
+      fovDeg: overrides?.fovDeg ?? camRef.current.fov,
+      sunAzDeg: sunAz,
+      sunAltDeg: sunAlt,
+      moonAzDeg: moonCacheRef.current.azDeg,
+      moonAltDeg: moonCacheRef.current.altDeg,
+      moonFraction: moonCacheRef.current.fraction,
+      eyeHeightM: L.eyeHeightM,
+      observerGroundElevM: groundElevRef.current,
+      latitudeDeg: L.latDeg,
+      longitudeDeg: L.lonDeg,
+      dateMs: targetMs,
+      exposureScale: L.exposureScale,
+      starBrightness: L.starBrightness * (overrides?.starBoost ?? 1),
+      showSun: L.showSun,
+      showMoon: L.showMoon,
+      showStars: L.showStars,
+      showMilkyWay: L.showMilkyWay,
+      showClouds: L.showClouds,
+      showBuildings: L.showBuildings,
+      highQuality: L.highQuality,
+      nightWindowRate,
+      nightWindowGlow,
+      cloudLow: L.wx.cloudLow,
+      cloudMid: L.wx.cloudMid,
+      cloudHigh: L.wx.cloudHigh,
+      cloudAltLowKm: L.wx.cloudAltLowKm,
+      cloudAltMidKm: L.wx.cloudAltMidKm,
+      cloudAltHighKm: L.wx.cloudAltHighKm,
+      windU: L.wx.windU,
+      windV: L.wx.windV,
+      precipMmH: L.wx.precipMmH,
+      tempC: L.wx.tempC,
+      shadowLift: overrides?.shadowLift ?? 0,
+      timeSec: overrides?.timeSec ?? performance.now() * 0.001,
+    };
+  }, []);
+
+  const drawNow = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const input = buildFrameInput();
+    if (input) engine.render(input);
+  }, [buildFrameInput]);
+
+  // 1) WebGPU 엔진 초기화 · 백그라운드 탭 절전 정지 · 롤링 FPS 측정
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    let cancelled = false;
+    let rafId = 0;
+    let tabHidden = typeof document !== 'undefined' ? document.hidden : false;
+    let fpsFrames = 0;
+    let fpsWindowStart = performance.now();
+
+    const onVisibilityChange = () => {
+      tabHidden = typeof document !== 'undefined' ? document.hidden : false;
+      if (!tabHidden) {
+        fpsFrames = 0;
+        fpsWindowStart = performance.now();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    void WebGpuSkyEngine.create({
+      canvas,
+      onDeviceLost: (reason) => {
+        if (!cancelled) {
+          console.warn('[SkySceneWebGPU] device lost, falling back to WebGL2:', reason);
+          fallbackRef.current?.(`device-lost:${reason}`);
+        }
+      },
+    }).then((engine) => {
+      if (cancelled) {
+        engine.dispose();
+        return;
+      }
+      engineRef.current = engine;
+      setLutMs(engine.lutBakeMs);
+      const cap = getCachedWebGpuCapability();
+      if (cap?.adapterName) setAdapterLabel(cap.adapterName);
+      setReady(true);
+      setAppReady(true);
+
+      const loop = (now: number) => {
+        if (cancelled) return;
+        if (liveRef.current.isActive && !tabHidden) {
+          drawNow();
+          if (showDiagRef.current) {
+            fpsFrames += 1;
+            const elapsed = now - fpsWindowStart;
+            if (elapsed >= 1000) {
+              setFps(Math.round((fpsFrames * 1000) / elapsed));
+              fpsFrames = 0;
+              fpsWindowStart = now;
+            }
+          }
+        }
+        rafId = window.requestAnimationFrame(loop);
+      };
+      rafId = window.requestAnimationFrame(loop);
+    }).catch((err) => {
+      if (cancelled) return;
+      const reason = err instanceof Error ? err.message : String(err);
+      console.warn('[SkySceneWebGPU] init failed, falling back to WebGL2:', reason);
+      fallbackRef.current?.(reason);
+    });
+
+    return () => {
+      cancelled = true;
+      longExpAbortRef.current?.abort();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      if (rafId) window.cancelAnimationFrame(rafId);
+      engineRef.current?.dispose();
+      engineRef.current = null;
+    };
+  }, [drawNow, setAppReady]);
+
+  // 2) 위치 변경 또는 강제 리로드 시 근거리/원거리 DEM + 3D 건물 비동기 로드
+  useEffect(() => {
+    if (!ready || !engineRef.current) return undefined;
+    const ctl = new AbortController();
+    let active = true;
+
+    void loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal)
+      .then(({ near, far }) => {
+        if (!active || !engineRef.current) return;
+        engineRef.current.setDemPatches(near, far);
+        const sampled = sampleWebGpuDemElevM(near, 0, 0) ?? sampleWebGpuDemElevM(far, 0, 0);
+        if (sampled != null && Number.isFinite(sampled)) {
+          groundElevRef.current = Math.max(0, sampled);
+        }
+        setDemReady(Boolean(near || far));
+      })
+      .catch(() => {});
+
+    void fetchNearbyBuildings(latDeg, lonDeg, {
+      signal: ctl.signal,
+      forceRefresh: cityReloadNonce > 0,
+    })
+      .then((mesh) => {
+        if (!active || !engineRef.current) return;
+        engineRef.current.setBuildings(mesh);
+        setBldCount(mesh?.buildingCount ?? 0);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      ctl.abort();
+    };
+  }, [ready, latDeg, lonDeg, cityReloadNonce]);
+
+  // 3) 포인터 드래그(방위/고도 회전) 및 휠 줌(FOV)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || disableGestures) return undefined;
+
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      const scale = camRef.current.fov / Math.max(300, canvasSizeRef.current.h || 600);
+      camRef.current.az = ((camRef.current.az - dx * scale) % 360 + 360) % 360;
+      camRef.current.el = Math.max(-85, Math.min(85, camRef.current.el + dy * scale));
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!dragging) return;
+      dragging = false;
+      try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const next = camRef.current.fov * (1 + Math.sign(e.deltaY) * 0.08);
+      camRef.current.fov = Math.max(15, Math.min(120, next));
+    };
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+
+    return () => {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('wheel', onWheel);
+    };
+  }, [disableGestures]);
+
+  const handleObj: SkyScene3DHandle = {
+    takeSnapshot: async (options) => {
+      drawNow();
+      return engineRef.current?.takeSnapshot(options?.format ?? 'jpeg', options?.compress ?? 0.92) ?? null;
+    },
+    getLastSnapshotError: () => null,
+    getLastBufferMean: () => 0,
+    getRenderState: () => null,
+    isVolumetricReady: () => ready,
+    renderRemote: async (view, opts) => {
+      const prev = { ...camRef.current };
+      camRef.current = { az: view.az, el: view.el, fov: view.fov };
+      drawNow();
+      const uri = engineRef.current?.takeSnapshot(opts?.format ?? 'jpeg', opts?.compress ?? 0.92) ?? null;
+      camRef.current = prev;
+      drawNow();
+      return { uri, ready, error: uri ? null : 'webgpu-snapshot-failed', state: null };
+    },
+    renderLongExposure: async (view, opts) => {
+      const engine = engineRef.current;
+      const durationSec = Math.max(1, opts.durationSec ?? 30);
+      const steps = Math.max(2, Math.min(96, opts.steps ?? (opts.mode === 'trails' ? 32 : 16)));
+      const exposureGain = opts.exposureGain ?? 1;
+      if (!engine || !ready) {
+        return { uri: null, ready: false, error: 'webgpu-not-ready', mode: opts.mode, durationSec, steps: 0, exposureGain, state: null };
+      }
+
+      longExpAbortRef.current?.abort();
+      const ctl = new AbortController();
+      longExpAbortRef.current = ctl;
+      const onExternalAbort = () => ctl.abort();
+      opts.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+      const startMs = opts.startTimeMs ?? liveRef.current.dateMs;
+      const baseTimeSec = performance.now() * 0.001;
+      try {
+        const uri = await engine.renderLongExposure({
+          steps,
+          lighten: opts.mode === 'trails',
+          exposureGain,
+          shadowLift: opts.shadowLift ?? 0,
+          format: opts.format ?? 'jpeg',
+          compress: opts.compress ?? 0.92,
+          signal: ctl.signal,
+          onStepProgress: opts.onStepProgress,
+          buildFrameInput: (stepIdx, total) => {
+            const frac = total > 1 ? stepIdx / (total - 1) : 0;
+            const stepMs = opts.mode === 'tracked' ? startMs : startMs + frac * durationSec * 1000;
+            const input = buildFrameInput({
+              dateMs: stepMs,
+              timeSec: baseTimeSec + frac * durationSec,
+              camAzDeg: view.az,
+              camElDeg: view.el,
+              fovDeg: view.fov,
+              starBoost: opts.starBoost ?? 1,
+              shadowLift: opts.shadowLift ?? 0,
+            });
+            return input!;
+          },
+        });
+        return {
+          uri,
+          ready,
+          error: uri ? null : (ctl.signal.aborted ? 'aborted' : 'webgpu-long-exposure-failed'),
+          mode: opts.mode,
+          durationSec,
+          steps,
+          exposureGain,
+          state: null,
+        };
+      } finally {
+        opts.signal?.removeEventListener('abort', onExternalAbort);
+        if (longExpAbortRef.current === ctl) longExpAbortRef.current = null;
+        drawNow();
+      }
+    },
+    cancelLongExposure: () => {
+      longExpAbortRef.current?.abort();
+    },
+    setCameraView: (azDeg, elDeg, fovDeg) => {
+      camRef.current.az = ((azDeg % 360) + 360) % 360;
+      camRef.current.el = Math.max(-85, Math.min(85, elDeg));
+      if (typeof fovDeg === 'number') camRef.current.fov = Math.max(15, Math.min(120, fovDeg));
+      drawNow();
+    },
+  };
+
+  useImperativeHandle(ref, () => handleObj, [ready, drawNow, buildFrameInput]);
+
+  useEffect(() => {
+    if (!registerPrimary) return undefined;
+    setPrimarySky(handleObj);
+    return () => setPrimarySky(null);
+  }, [registerPrimary, ready]);
+
+  const badgeStatus = [
+    'WebGPU',
+    fps != null ? `${fps}fps` : null,
+    lutMs != null ? `LUT ${lutMs}ms` : null,
+    demReady ? 'DEM' : null,
+    bldCount > 0 ? `BLD ${bldCount}` : null,
+    wx.precipMmH > 0.02 ? (wx.tempC <= 1.5 ? 'SNOW' : 'RAIN') : null,
+    adapterLabel,
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <View style={[styles.container, fullScreen ? StyleSheet.absoluteFill : { flex: 1 }]}>
+      <canvas
+        ref={canvasRef}
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'block',
+          touchAction: 'none',
+          cursor: disableGestures ? 'default' : 'grab',
+        }}
+      />
+      {showDiagnosticBadge && (
+        <View style={[styles.badge, { top: Math.max(12, topInset + 12) }]}>
+          <View style={styles.badgeDot} />
+          <Text style={styles.badgeText} numberOfLines={1}>
+            {badgeStatus}
+          </Text>
+          <TouchableOpacity
+            activeOpacity={0.78}
+            onPress={() => setWebRenderBackend('webgl')}
+            style={styles.switchBtn}
+          >
+            <Text style={styles.switchBtnText}>
+              {L3(language, 'WebGL2로 전환', 'Switch to WebGL2', 'WebGL2へ切替')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+});
+
+const styles = StyleSheet.create({
+  container: {
+    backgroundColor: '#02040A',
+    overflow: 'hidden',
+  },
+  badge: {
+    position: 'absolute',
+    left: 14,
+    zIndex: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    maxWidth: '90%',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.38)',
+  },
+  badgeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#38BDF8',
+  },
+  badgeText: {
+    fontFamily: monoFont,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#E2E8F0',
+    flexShrink: 1,
+  },
+  switchBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.45)',
+  },
+  switchBtnText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#7DD3FC',
+  },
+});

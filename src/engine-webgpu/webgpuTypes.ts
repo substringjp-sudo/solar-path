@@ -1,0 +1,212 @@
+/**
+ * webgpuTypes.ts — WebGPU 엔진 공통 타입 및 최소 DOM WebGPU 인터페이스.
+ *
+ * `@webgpu/types` 외부 패키지 없이 `tsc --noEmit` 이 깨끗하게 통과하도록
+ * 실제 사용하는 WebGPU API 표면만 선언합니다.
+ */
+
+export type WebRenderBackendPref = 'webgl' | 'auto' | 'webgpu';
+export type ResolvedRenderBackend = 'webgl' | 'webgpu';
+
+export interface WebGpuCapability {
+  supported: boolean;
+  reason: string;
+  isWindows: boolean;
+  adapterName: string | null;
+  vendor: string | null;
+  architecture: string | null;
+  isFallbackAdapter: boolean;
+  float32Filterable: boolean;
+  maxStorageBufferBindingSize: number;
+  maxComputeWorkgroupSizeX: number;
+  preferredFormat: string | null;
+}
+
+export interface WebGpuDemPatchData {
+  rgba: Uint8Array;
+  size: number;
+  zoom: number;
+  originTileX: number;
+  originTileY: number;
+  blockTiles: number;
+  tileSpanM: number;
+  observerU: number;
+  observerV: number;
+  seaMask: Uint8Array | null;
+}
+
+export interface WebGpuSkyFrameInput {
+  width: number;
+  height: number;
+  dpr: number;
+  cameraAzDeg: number;
+  cameraElDeg: number;
+  fovDeg: number;
+  sunAzDeg: number;
+  sunAltDeg: number;
+  moonAzDeg: number;
+  moonAltDeg: number;
+  moonFraction: number;
+  eyeHeightM: number;
+  observerGroundElevM: number;
+  latitudeDeg: number;
+  longitudeDeg: number;
+  dateMs: number;
+  exposureScale: number;
+  starBrightness: number;
+  showSun: boolean;
+  showMoon: boolean;
+  showStars: boolean;
+  showMilkyWay: boolean;
+  showClouds: boolean;
+  showBuildings: boolean;
+  highQuality: boolean;
+  nightWindowRate: number;
+  nightWindowGlow: number;
+  // Phase 3: 3층 구름 · 바람 · 강수 · 후처리
+  cloudLow: number;
+  cloudMid: number;
+  cloudHigh: number;
+  cloudAltLowKm: number;
+  cloudAltMidKm: number;
+  cloudAltHighKm: number;
+  windU: number;
+  windV: number;
+  precipMmH: number;
+  tempC: number;
+  shadowLift?: number;
+  timeSec: number;
+}
+
+/* ── 최소 WebGPU 브라우저 API 타입 (DOM lib 확장 없이 독립 사용) ── */
+
+export interface MinimalGPUAdapterInfo {
+  vendor?: string;
+  architecture?: string;
+  device?: string;
+  description?: string;
+}
+
+export interface MinimalGPUAdapter {
+  readonly features?: ReadonlySet<string>;
+  readonly limits?: Record<string, number>;
+  readonly isFallbackAdapter?: boolean;
+  readonly info?: MinimalGPUAdapterInfo;
+  requestAdapterInfo?: () => Promise<MinimalGPUAdapterInfo>;
+  requestDevice: (descriptor?: Record<string, unknown>) => Promise<MinimalGPUDevice>;
+}
+
+export interface MinimalGPUQueue {
+  writeBuffer: (
+    buffer: MinimalGPUBuffer,
+    bufferOffset: number,
+    data: ArrayBufferView | ArrayBuffer,
+    dataOffset?: number,
+    size?: number,
+  ) => void;
+  writeTexture: (
+    destination: Record<string, unknown>,
+    data: ArrayBufferView | ArrayBuffer,
+    dataLayout: Record<string, unknown>,
+    size: readonly number[],
+  ) => void;
+  submit: (commandBuffers: readonly unknown[]) => void;
+  onSubmittedWorkDone?: () => Promise<void>;
+}
+
+export interface MinimalGPUBuffer {
+  destroy: () => void;
+}
+
+export interface MinimalGPUTexture {
+  createView: (descriptor?: Record<string, unknown>) => unknown;
+  destroy: () => void;
+}
+
+export interface MinimalGPURenderPassEncoder {
+  setPipeline: (pipeline: unknown) => void;
+  setBindGroup: (index: number, bindGroup: unknown) => void;
+  setVertexBuffer: (slot: number, buffer: MinimalGPUBuffer, offset?: number, size?: number) => void;
+  setIndexBuffer: (buffer: MinimalGPUBuffer, indexFormat: 'uint16' | 'uint32', offset?: number, size?: number) => void;
+  draw: (vertexCount: number, instanceCount?: number, firstVertex?: number, firstInstance?: number) => void;
+  drawIndexed: (
+    indexCount: number,
+    instanceCount?: number,
+    firstIndex?: number,
+    baseVertex?: number,
+    firstInstance?: number,
+  ) => void;
+  end: () => void;
+}
+
+export interface MinimalGPUComputePassEncoder {
+  setPipeline: (pipeline: unknown) => void;
+  setBindGroup: (index: number, bindGroup: unknown) => void;
+  dispatchWorkgroups: (workgroupCountX: number, workgroupCountY?: number, workgroupCountZ?: number) => void;
+  end: () => void;
+}
+
+export interface MinimalGPUCommandEncoder {
+  beginRenderPass: (descriptor: Record<string, unknown>) => MinimalGPURenderPassEncoder;
+  beginComputePass: (descriptor?: Record<string, unknown>) => MinimalGPUComputePassEncoder;
+  copyTextureToTexture: (
+    source: Record<string, unknown>,
+    destination: Record<string, unknown>,
+    copySize: readonly number[],
+  ) => void;
+  finish: () => unknown;
+}
+
+export interface MinimalGPUDevice {
+  readonly queue: MinimalGPUQueue;
+  readonly lost: Promise<{ reason?: string; message?: string }>;
+  createShaderModule: (descriptor: { label?: string; code: string }) => unknown;
+  createBuffer: (descriptor: { label?: string; size: number; usage: number }) => MinimalGPUBuffer;
+  createTexture: (descriptor: Record<string, unknown>) => MinimalGPUTexture;
+  createSampler: (descriptor?: Record<string, unknown>) => unknown;
+  createBindGroupLayout: (descriptor: Record<string, unknown>) => unknown;
+  createPipelineLayout: (descriptor: Record<string, unknown>) => unknown;
+  createBindGroup: (descriptor: Record<string, unknown>) => unknown;
+  createRenderPipeline: (descriptor: Record<string, unknown>) => unknown;
+  createComputePipeline: (descriptor: Record<string, unknown>) => unknown;
+  createCommandEncoder: (descriptor?: Record<string, unknown>) => MinimalGPUCommandEncoder;
+  pushErrorScope?: (filter: 'validation' | 'out-of-memory' | 'internal') => void;
+  popErrorScope?: () => Promise<{ message?: string } | null>;
+  addEventListener?: (type: string, listener: (ev: { error?: { message?: string } }) => void) => void;
+  removeEventListener?: (type: string, listener: (ev: { error?: { message?: string } }) => void) => void;
+  destroy: () => void;
+}
+
+export interface MinimalGPUCanvasContext {
+  configure: (config: Record<string, unknown>) => void;
+  unconfigure?: () => void;
+  getCurrentTexture: () => MinimalGPUTexture;
+}
+
+export interface MinimalNavigatorGPU {
+  requestAdapter: (options?: { powerPreference?: 'low-power' | 'high-performance'; forceFallbackAdapter?: boolean }) => Promise<MinimalGPUAdapter | null>;
+  getPreferredCanvasFormat: () => string;
+}
+
+export const GPU_BUFFER_USAGE = {
+  COPY_SRC: 0x0004,
+  COPY_DST: 0x0008,
+  INDEX: 0x0010,
+  VERTEX: 0x0020,
+  UNIFORM: 0x0040,
+  STORAGE: 0x0080,
+} as const;
+
+export const GPU_TEXTURE_USAGE = {
+  COPY_SRC: 0x01,
+  COPY_DST: 0x02,
+  TEXTURE_BINDING: 0x04,
+  STORAGE_BINDING: 0x08,
+  RENDER_ATTACHMENT: 0x10,
+} as const;
+
+export const GPU_SHADER_STAGE = {
+  VERTEX: 0x1,
+  FRAGMENT: 0x2,
+  COMPUTE: 0x4,
+} as const;

@@ -25,6 +25,7 @@ import type { LearnEntry } from '../utils/learn/learnSections';
 import { localDateString } from '../utils/localDate';
 import type { LayerState, SkySettings } from '../engine';
 import { syncTerrainLookQuality } from '../engine/scene/terrainLook';
+import { DEFAULT_WEB_RENDER_BACKEND, type WebRenderBackendPref } from '../engine-webgpu';
 import { DEFAULT_NOTIF_PREFS, type NotifPrefs } from '../utils/notify/notificationPlan';
 import { mergeCompare, type PhotoCompare, type PhotoKind } from '../utils/photo/recordCompare';
 import { addScene, mergeSampleScenes, removeScene, renameScene, sanitizeScenes, type AddResult, type SavedScene } from '../utils/scene/savedScenes';
@@ -192,6 +193,9 @@ interface CelestialState extends ClockState {
   /** 시뮬레이션 품질 모드 — 'high'(고성능: 근거리 정밀 + 자연 지형 활성) | 'low'(최적화: 근거리 정밀 + 자연 지형 비활성). 저장합니다. */
   graphicsQuality: 'high' | 'low';
   setGraphicsQuality: (q: 'high' | 'low') => void;
+  /** 웹 전용 3D 렌더러 선택 — 'webgl'(기존) | 'auto'(WebGPU 지원 시 자동) | 'webgpu'(실험). 네이티브 앱에서는 무시됩니다. */
+  webRenderBackend: WebRenderBackendPref;
+  setWebRenderBackend: (b: WebRenderBackendPref) => void;
   simResolution: number;
   setSimResolution: (r: number) => void;
   /**
@@ -338,7 +342,7 @@ interface CelestialState extends ClockState {
 export type { TeleportTarget };
 
 /** 디스크에 저장하는 상태 키(`persist` 의 partialize · migrate 가 같이 씀). */
-const PERSISTED_KEYS = ['location', 'timezoneOffsetHours', 'timezoneLabel', 'savedLocations', 'myPhotos', 'language', 'spaceLayers', 'sunBakePref', 'themeMode', 'statusBarIcon', 'graphicsQuality', 'simResolution', 'notifPrefs', 'expertMode', 'onboardingSeen', 'homeCoords', 'savedScenes', 'sampleScenesSeeded', 'seenHints'] as const satisfies readonly (keyof CelestialState)[];
+const PERSISTED_KEYS = ['location', 'timezoneOffsetHours', 'timezoneLabel', 'savedLocations', 'myPhotos', 'language', 'spaceLayers', 'sunBakePref', 'themeMode', 'statusBarIcon', 'graphicsQuality', 'webRenderBackend', 'simResolution', 'notifPrefs', 'expertMode', 'onboardingSeen', 'homeCoords', 'savedScenes', 'sampleScenesSeeded', 'seenHints'] as const satisfies readonly (keyof CelestialState)[];
 
 const persistStorage = createDebouncedPersistStorage<any>({
   raw: AsyncStorage,
@@ -383,6 +387,7 @@ export const useCelestialStore = create<CelestialState>()(
       themeMode: 'dark',
       statusBarIcon: 'light',
       graphicsQuality: 'high',
+      webRenderBackend: DEFAULT_WEB_RENDER_BACKEND,
       simResolution: Platform.OS === 'web' ? 1.0 : 0.5,
       notifPrefs: DEFAULT_NOTIF_PREFS,
       expertMode: false,
@@ -665,6 +670,7 @@ export const useCelestialStore = create<CelestialState>()(
           },
         }));
       },
+      setWebRenderBackend: (b) => set({ webRenderBackend: b }),
       setExpertMode: (on) => set({ expertMode: !!on }),
       setOnboardingSeen: (seen) => set({ onboardingSeen: !!seen }),
       setHomeCoords: (c) => set({ homeCoords: c }),
@@ -980,6 +986,10 @@ export const useCelestialStore = create<CelestialState>()(
         const p = (persisted ?? {}) as Partial<CelestialState>;
         const gq = p.graphicsQuality === 'low' ? 'low' : 'high';
         syncTerrainLookQuality(gq);
+        const wrb: WebRenderBackendPref =
+          p.webRenderBackend === 'webgpu' || p.webRenderBackend === 'auto' || p.webRenderBackend === 'webgl'
+            ? p.webRenderBackend
+            : DEFAULT_WEB_RENDER_BACKEND;
         const simRes =
           typeof p.simResolution === 'number' && Number.isFinite(p.simResolution)
             ? Math.max(0.25, Math.min(1, p.simResolution))
@@ -988,6 +998,7 @@ export const useCelestialStore = create<CelestialState>()(
           ...current,
           ...p,
           graphicsQuality: gq,
+          webRenderBackend: wrb,
           simResolution: simRes,
           skySettings: {
             ...current.skySettings,
