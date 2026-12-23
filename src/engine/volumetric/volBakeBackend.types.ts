@@ -14,6 +14,8 @@ export type VolPassTarget = {
   scene: Scene;
   camera: Camera;
   material: Material;
+  /** 첫 화면은 이 패스 없이 먼저 그려도 됨(구름 행진 · 정리). */
+  deferrable?: boolean;
 };
 
 export type PrecompileStepResult = {

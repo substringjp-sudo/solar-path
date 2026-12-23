@@ -728,6 +728,8 @@ export interface VolumetricScene {
    */
   renderToTexture(deltaSec: number): Texture | null;
   getLastOutputTexture?(): Texture | null;
+  /** 구름 셰이더를 기다리며 구름 없는 하늘을 그리는 중(웹 첫 실행). */
+  cloudsWaiting?(): boolean;
   /** 자체 엔진 MRT 1번 출력: (frontDistKm, transmittance, opticalDepthProxy, hitValid). */
   getCloudDepthTexture?(): Texture | null;
   /** 자체 엔진 전용 +@ 볼륨 물리 효과(빛내림·비기둥·운해·모자구름·대류 위상·번개 자동화) 설정. */

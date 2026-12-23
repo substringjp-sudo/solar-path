@@ -46,4 +46,6 @@
 - 맥 · 폰에서 멀쩡한 셰이더도 Windows Chrome(ANGLE → D3D11 → `D3DCompiler_47.dll`)에서는 컴파일이 끝나지 않을 수 있음. 맥 화면만으로는 안 드러남.
 - 확인법(리눅스 컨테이너): 앱이 넘기는 GLSL 을 Playwright 로 가로채 저장 → Wine 에서 Windows Chrome 의 `libGLESv2.dll` · `D3DCompiler_47.dll` 로 링크. `WINEDEBUG=+seh` 에 `stack overflow` 가 찍히면 FXC 무한 재귀(그냥 두면 멈춘 것처럼 보임).
 - 2026-12-23 실례: 같은 유니폼을 바깥 `if (groundGrain > 0.5)` 와 안쪽 함수 `if (groundGrain < 0.5) return` 으로 겹쳐 검사 → 하늘 합성 셰이더 무한 재귀. **함수 안과 호출부에서 같은 유니폼을 반대 조건으로 겹쳐 검사하지 말 것.**
+- **같은 실수 재발(2026-12-23)**: 근경 정밀 유리창의 `if (… && farWeatherOn > 0.5 …) … volEvalSurfaceCloudTrans(…)` 와 그 함수 안의 `if (farWeatherOn < 0.5) return 1.0;` → `vol:surfacePass` 링크 중 스택 초과. 실제 Windows 에서는 GPU 프로세스가 죽어 `CONTEXT_LOST_WEBGL`. 젖은 길 SSR 반복문은 원인이 아님(빼도 그대로 죽고, 이 호출만 고치면 24초에 통과). **`?near=1` · `?nature=1` 처럼 기본 꺼짐인 옵션도 켠 채로 FXC 를 돌려야 함.**
+- 빨리 뜨는 법: `shaderSource` 에서 큰 조각 셰이더 원문은 기록만 하고 빈 `main` 을 넘기고 draw 를 비우면 소프트웨어 GPU 로도 10초 안에 86개가 모두 나옴.
 - 그날 라이브 셰이더 85개 중 이 하나만 실패, 나머지 84개는 링크됨(가장 느린 것: 구름 행진 약 70초, 지형 12~13초).

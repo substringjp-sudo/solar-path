@@ -332,7 +332,9 @@ export async function runVolStage1(c: VolC1) {
         out.push({ label, scene: obj.scene, camera: obj.camera, material: mat });
       }
     };
-    for (const t of customCloudPass.getCompileTargets()) out.push(t);
+    // 비동기 컴파일 환경(웹): 하늘 · 지표를 먼저 걸고 가장 느린 구름 행진(Windows FXC 수십 초)은 맨 뒤로.
+    const cloudsLast = volBakeBackend.name === 'web';
+    if (!cloudsLast) for (const t of customCloudPass.getCompileTargets()) out.push(t);
     if (volSurfacePass) out.push(volSurfacePass.getCompileTarget());
     if (volWebComposer) {
       for (const t of volWebComposer.getCompileTargets()) out.push(t);
@@ -340,6 +342,7 @@ export async function runVolStage1(c: VolC1) {
       addPass('vol:aerialEffect', mainEffectPass);
       addPass('vol:tonePass', tonePass);
     }
+    if (cloudsLast) for (const t of customCloudPass.getCompileTargets()) out.push({ ...t, deferrable: true });
     return out;
   };
   const precompileVolStep = (maxPerFrame = 1) =>

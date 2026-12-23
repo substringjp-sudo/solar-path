@@ -217,6 +217,10 @@ export function glStage5(k: GK5) {
               sceneShaderCompiler.hasPending();
             if (morePending) {
               if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
+              // 남은 것이 구름 셰이더뿐이면 로딩 화면을 닫고 구름 없는 하늘부터 보여 줍니다.
+              if (volRes.volTex && volRef.current?.cloudsWaiting?.() && !terrainBakePending && !composerNow.wasDeferredForCompile?.() && (!cStep || cStep.done) && !sceneShaderCompiler.hasPending()) {
+                setVolumetricStatus({ shadersReady: true });
+              }
               if (Platform.OS === 'web' && now - lastWebPendingLogMs >= 3000 && webPendingLogCount < 6) {
                 lastWebPendingLogMs = now;
                 webPendingLogCount++;

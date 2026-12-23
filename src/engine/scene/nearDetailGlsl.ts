@@ -303,7 +303,11 @@ export function applyNearDetailSurface(src0: string): string {
       }
       vec3 wT;`);
   src = must(src, /(float wReflCloudA = clamp\(max\(vtLocalCloudy, cloudAirShade\), 0\.0, 1\.0\);)/, (_m, a) => `${a}
-      if (ndGlass > 0.0 && farWeatherOn > 0.5 && vtKm <= 8.0) wReflCloudA = clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0);`);
+      // farWeatherOn 을 바깥 if 로 검사하지 말 것: 함수 안의 반대 검사와 겹치면 Windows FXC 가 무한 재귀로 GPU 프로세스째 죽음(CONTEXT_LOST)
+      if (ndGlass > 0.0 && vtKm <= 8.0) {
+        float ndCloudA = clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir), 0.0, 1.0);
+        wReflCloudA = farWeatherOn > 0.5 ? ndCloudA : wReflCloudA;
+      }`);
   src = must(src, /vtRad = mix\(vtRad, wRefl, clamp\(wF \* vtWet, 0\.0, 1\.0\)\);/, `float ndWet = ndGlass > 0.0 ? 0.0 : vtWet;
       vec3 ndIrr = vtSky * vtSkyCloudMod, ndWallRad = vec3(0.0); float ndHit = 0.0;
       if (ndGlass > 0.0) {

@@ -375,10 +375,16 @@ export async function createVolumetricScene(
       if (vst.staggeredVolCompile && (vst.lastVolOutTex || getDefaultEngineProfile().capabilities.useAsyncCompile)) {
         const targets = collectVolPassTargets();
         const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
+        // 구름을 한 번도 안 그렸으면 구름 셰이더만 남았을 때 구름 없는 하늘부터 그립니다.
+        const cloudsWait = !customCloudPass.marched && pending.some(t => t.deferrable);
+        customCloudPass.setWaiting(cloudsWait);
         if (pending.length > 0) {
           const stepRes = precompileVolStep(1);
-          if (stepRes.compiled > 0 || !stepRes.done) return vst.lastVolOutTex;
+          const blocked = !cloudsWait || pending.some(t => !t.deferrable);
+          if (blocked && (stepRes.compiled > 0 || !stepRes.done)) return vst.lastVolOutTex;
         }
+      } else {
+        customCloudPass.setWaiting(false);
       }
       const dgT0 = performance.now();
       stepUnifiedFrame(dt);
@@ -486,6 +492,7 @@ export async function createVolumetricScene(
       return outTex;
     },
     getLastOutputTexture: () => vst.lastVolOutTex,
+    cloudsWaiting: () => customCloudPass.waiting,
     getCloudDepthTexture: () => (opt.cloudEngine === 'custom' ? customCloudPass.depthTexture : null),
     setCustomCloudFx: fx => { Object.assign(vst.customFx, fx); },
     triggerLightning: opts => { triggerLightningImpl(opts); },

@@ -395,7 +395,7 @@ export function glStage3(k: GK3) {
           const gov = volGovRef.current;
           const isContinuousFrame = isInteractingNow || volSettleRef.current > 0 || volRefineRef.current > 0;
           const wasRecentFrame = intervalMs > 0 && intervalMs < 5000;
-          if (gov && !isLowSpec && (volSet.volumetricAutoRes ?? true) && isContinuousFrame) {
+          if (gov && !isLowSpec && (volSet.volumetricAutoRes ?? true) && isContinuousFrame && !vol.cloudsWaiting?.()) {
             const next = gov.sample(intervalMs, true);
             if (next != null) {
               markCameraEvent('resScaleChange', next.toFixed(2));
@@ -448,6 +448,7 @@ export function glStage3(k: GK3) {
           const tVolTex0 = performance.now();
           const cachedVolTex = (longExpSkipVolRef.current || ((k.gst.precipitationField?.isActive() || k.gst.toyboxField?.isActive()) && framesToRenderRef.current === 0 && !isInteractingNow && !isSlidingNow && volSettleRef.current === 0 && volRefineRef.current === 0 && !volPendingRef.current && !syncDecision.shouldCallSetDate)) ? vol.getLastOutputTexture?.() ?? null : null;
           volTex = cachedVolTex ?? vol.renderToTexture(dtSec);
+          if (vol.cloudsWaiting?.()) volSettleRef.current = Math.max(volSettleRef.current, 6);   // 구름이 얹힌 뒤 정착 · 다듬기까지 이어지게
           if (volTex && !cachedVolTex) recordTimewarpReference(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key });
           volRenderMs = performance.now() - tVolTex0;
           const dP = rInfo ? maxProgId() - progs0 : 0;

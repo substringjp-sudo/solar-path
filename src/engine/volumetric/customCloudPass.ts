@@ -21,6 +21,7 @@
  */
 import {
   GLSL3,
+  Color,
   Matrix4,
   Mesh,
   OrthographicCamera,
@@ -183,6 +184,11 @@ export interface CustomCloudPass {
   /** MRT 1번 출력: (frontDistKm, transmittance, opticalDepthProxy, hitValid). */
   readonly depthTexture: Texture;
   readonly active: boolean;
+  /** 구름을 한 번이라도 그렸는지. */
+  readonly marched: boolean;
+  /** 셰이더를 기다리는 동안 빈(투명) 결과를 냅니다. */
+  readonly waiting: boolean;
+  setWaiting(waiting: boolean): void;
   setActive(active: boolean): void;
   getCompileTargets(): CustomCloudCompileTarget[];
   render(renderer: WebGLRenderer, input: CustomCloudRenderInput): Texture;
@@ -210,6 +216,10 @@ export function createCustomCloudPass(
   let allocCurH = curH;
   let resScale = initialScale;
   let lastUpscale = true;
+  let marched = false;
+  let waiting = false;
+  let blankReady = false;
+  const clearColor = new Color();
   const farOrderIdx = [0, 1, 2, 3];
 
   let currentRT = makeCloudRT(allocCurW, allocCurH);
@@ -433,6 +443,19 @@ export function createCustomCloudPass(
       return active;
     },
 
+    get marched(): boolean {
+      return marched;
+    },
+
+    get waiting(): boolean {
+      return waiting;
+    },
+
+    setWaiting(next: boolean) {
+      if (next && !waiting) blankReady = false;
+      waiting = next;
+    },
+
     setActive(nextActive: boolean) {
       if (active === nextActive) return;
       applyActiveStorage(nextActive);
@@ -462,6 +485,7 @@ export function createCustomCloudPass(
       allocFullH = fullH;
       historyRTs[0].setSize(fullW, fullH);
       historyRTs[1].setSize(fullW, fullH);
+      blankReady = false;
       syncCurrentSize(lastUpscale);
       hasHistory = false;
     },
@@ -476,6 +500,20 @@ export function createCustomCloudPass(
       if (!input.shapeTex) return historyRTs[histIdx].textures[0];
       if (!active) applyActiveStorage(true);
       syncCurrentSize(input.temporalUpscale);
+      if (waiting) {
+        if (!blankReady) {
+          const prev = renderer.getRenderTarget();
+          const alpha = renderer.getClearAlpha();
+          renderer.getClearColor(clearColor);
+          renderer.setClearColor(0x000000, 0);
+          for (const rt of historyRTs) { renderer.setRenderTarget(rt); renderer.clear(true, false, false); }
+          renderer.setClearColor(clearColor, alpha);
+          renderer.setRenderTarget(prev);
+          blankReady = true;
+        }
+        hasHistory = false;
+        return historyRTs[histIdx].textures[0];
+      }
 
       const cell = BAYER_2X2[frameCount & 3];
       const u = marchMat.uniforms;
@@ -713,6 +751,7 @@ export function createCustomCloudPass(
         renderer.render(resolveScene, orthoCam);
         histIdx = 1 - histIdx;
         hasHistory = true;
+        marched = true;
         prevViewProj.copy(input.viewProjEcef);
         frameCount++;
       } finally {
