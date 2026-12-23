@@ -45,16 +45,19 @@ vec3 nd_wallRay() {
   vec3 r = normalize(vViewDir);
   return vec3(dot(r.xz, vec2(-nXZ.y, nXZ.x)), r.y, max(0.12, -dot(r.xz, nXZ)));
 }
-// 방 안쪽: 상자(칸 폭 × 층 높이 × 깊이)와 시선의 교점. x = 낮 반사율(창에서 멀수록 어두움), y = 밤 불빛 비율.
-vec2 nd_room(vec2 fp, vec3 r, vec4 rect, vec3 id) {
-  float deep = vStyle > 0.5 && vStyle < 1.5 ? 7.0 : 4.2;
+// 방 안쪽: 얕은 상자(깊이 1 m)만 보이고 천장에 창과 나란한 형광등 한 줄. x = 낮 반사율, y = 밤 불빛 비율.
+vec2 nd_room(vec2 fp, vec3 r, vec4 rect, vec3 id, vec2 fwM) {
   vec2 o = fp * ${CELL};
   vec2 tw = vec2(r.x > 0.0 ? ${CELL} - o.x : -o.x, r.y > 0.0 ? 2.95 - o.y : 0.05 - o.y);
-  float tx = abs(r.x) > 1e-4 ? tw.x / r.x : 1e3, ty = abs(r.y) > 1e-4 ? tw.y / r.y : 1e3, tz = deep / r.z;
+  float tx = abs(r.x) > 1e-4 ? tw.x / r.x : 1e3, ty = abs(r.y) > 1e-4 ? tw.y / r.y : 1e3, tz = 1.0 / r.z;
   tx = max(tx, 0.0); ty = max(ty, 0.0);
   float t = min(min(tx, ty), tz), z = t * r.z;
-  vec2 c = tz <= min(tx, ty) ? vec2(0.30, 0.72) : (ty < tx ? (r.y > 0.0 ? vec2(0.42, 1.25) : vec2(0.14, 0.50)) : vec2(0.32, 0.85));
-  c.x *= 0.62 * exp(-z / 2.6);
+  vec2 c = tz <= min(tx, ty) ? vec2(0.11, 0.60) : (ty < tx ? (r.y > 0.0 ? vec2(0.17, 0.72) : vec2(0.08, 0.45)) : vec2(0.12, 0.68));
+  if (r.y > 0.0 && ty <= tx && ty < tz) {
+    float x = o.x + r.x * t;
+    float tube = nd_box(z, 0.38, 0.62, max(fwM.y / max(r.y, 0.15), 0.01)) * nd_box(x, 0.55, ${CELL} - 0.55, max(fwM.x, 0.01));
+    c = mix(c, vec2(0.60, 2.30), tube);
+  }
   float h = bf_hash13(id + vec3(3.0, 11.0, 5.0));
   // 셋 중 한 집은 블라인드 · 커튼을 위에서부터 내림
   float drop = h < 0.36 ? mix(rect.w - 0.06, rect.z, h / 0.36 * 1.25) : 2.0;
@@ -89,7 +92,7 @@ NdWin nd_window(vec2 p, vec2 fwM) {
   w.frame = mix(mP - g, area * 0.08, far);
   w.reveal = mix(mO - mP, area * 0.06, far);
   w.sill = step(fp.y, r.z);
-  w.room = mix(nd_room(fp, ray, r, vec3(id, nd_seed())), vec2(0.06, 0.9), far);
+  w.room = mix(nd_room(fp, ray, r, vec3(id, nd_seed()), fwM), vec2(0.11, 0.72), far);
   return w;
 }
 // 유리면 법선(창마다 ±1.4° 좌우로 틀어짐)으로 되비친 시선이 하늘에 닿나(1) 건너편 건물에 막히나(0).
