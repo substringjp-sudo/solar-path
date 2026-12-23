@@ -18,8 +18,14 @@ export const SPECTRAL_WAVELENGTHS = 15;
 export const MAX_LUMINOUS_EFFICACY = 683;
 /** 상대 휘도 기준(해의 단위 복사휘도 → 휘도) — AtmosphereParameters 생성자와 같은 식. */
 const SUN_LUMINANCE = new Vector3(0.2126, 0.7152, 0.0722).dot(new AtmosphereParameters().sunRadianceToLuminance);
-/** 분광 표일 때의 하늘 환산 상수(상대). 3파장일 때는 (1.52, 0.94, 0.86) 입니다. */
-export const SPECTRAL_SKY_RADIANCE_TO_RELATIVE_LUMINANCE = MAX_LUMINOUS_EFFICACY / SUN_LUMINANCE;
+/**
+ * 표에 값을 키워 저장하는 배율. 16비트 소수(웹 · float 필터링이 없는 기기)는 6e-8 아래를 0 으로 잘라, 해 −7° 아래에서 위쪽 하늘이
+ * 파랑부터 사라져 새까매졌음(2026-12-23). 하늘빛은 해 분광에 비례하므로 해를 키워 계산하고, 읽는 상수에서 같은 배율로 나눕니다.
+ * 실측 최댓값: 중간 표 한 자리 수, 최종 표 308 → 16비트 상한 65504 안. 2 의 거듭제곱이라 32비트 표의 값은 그대로입니다.
+ */
+const DELTA_GAIN = 4096, TABLE_GAIN = 128;
+/** 분광 표일 때의 하늘 환산 상수(상대, 표 배율 포함). 3파장일 때는 (1.52, 0.94, 0.86) 입니다. */
+export const SPECTRAL_SKY_RADIANCE_TO_RELATIVE_LUMINANCE = MAX_LUMINOUS_EFFICACY / SUN_LUMINANCE / TABLE_GAIN;
 
 /** 10nm 표(360~830nm) 선형 보간 — Bruneton Interpolate 와 같음. */
 function table10(t: number[], lambda: number): number {
@@ -59,7 +65,7 @@ export function spectralParameters(lambdas: readonly [number, number, number]): 
 export interface SpectralBatch {
   lambdas: [number, number, number];
   params: AtmosphereParameters;
-  /** 이 파장 셋의 복사휘도 → sRGB 휘도 ÷ 683 */
+  /** 이 파장 셋의 복사휘도(×DELTA_GAIN) → sRGB 휘도 ÷ 683(×TABLE_GAIN) */
   luminanceFromRadiance: Matrix3;
   /** 유효 투과율 가중치: 행 k = 채널 k 에 이 파장 셋의 투과율이 보태는 몫(모든 묶음 합 = 1) */
   transmittanceWeights: Matrix3;
@@ -76,10 +82,12 @@ export function spectralBatches(n: number = SPECTRAL_WAVELENGTHS): SpectralBatch
     const L = [all[3 * i], all[3 * i + 1], all[3 * i + 2]] as [number, number, number];
     const c = (j: number, k: number) => srgbCoeff(L[j], k, dl);
     const w = (j: number, k: number) => (table10(SOLAR_IRRADIANCE, L[j]) * c(j, k)) / norm[k];
+    const params = spectralParameters(L);
+    params.solarIrradiance.multiplyScalar(DELTA_GAIN);
     out.push({
       lambdas: L,
-      params: spectralParameters(L),
-      luminanceFromRadiance: new Matrix3().set(c(0, 0), c(1, 0), c(2, 0), c(0, 1), c(1, 1), c(2, 1), c(0, 2), c(1, 2), c(2, 2)),
+      params,
+      luminanceFromRadiance: new Matrix3().set(c(0, 0), c(1, 0), c(2, 0), c(0, 1), c(1, 1), c(2, 1), c(0, 2), c(1, 2), c(2, 2)).multiplyScalar(TABLE_GAIN / DELTA_GAIN),
       transmittanceWeights: new Matrix3().set(w(0, 0), w(1, 0), w(2, 0), w(0, 1), w(1, 1), w(2, 1), w(0, 2), w(1, 2), w(2, 2)),
     });
   }

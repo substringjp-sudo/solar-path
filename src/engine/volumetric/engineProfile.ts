@@ -96,7 +96,7 @@ const WEB_PROFILE: EngineProfile = {
     useTwoPassSurface: true,
     useCityAzTexture: true,
     useHalfFloatLutByDefault: true,
-    defaultSpectral: false,
+    defaultSpectral: true,
     useSoftCloudShadowPenumbra: false,
   },
   budget: {

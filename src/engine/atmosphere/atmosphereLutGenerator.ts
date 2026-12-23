@@ -145,6 +145,8 @@ export class NativeAtmosphereLutGenerator {
   private readonly scene: Scene;
   private readonly camera: OrthographicCamera;
   private disposed = false;
+  /** 재질별 한 번에 그릴 장 수 — 빨리 끝나면 늘리고 느리면 줄여, 다음 파장 묶음에도 이어 씁니다. */
+  private readonly pace = new WeakMap<RawShaderMaterial, number>();
 
   constructor(renderer: WebGLRenderer, options: NativeAtmosphereLutOptions = {}) {
     this.renderer = renderer;
@@ -235,7 +237,7 @@ export class NativeAtmosphereLutGenerator {
     const useFenceSync = getDefaultEngineProfile().capabilities.useFenceSync;
     const gl = this.renderer.getContext?.() as WebGL2RenderingContext | undefined;
     const layerUniform = mat.uniforms.layer as Uniform<number>;
-    let step = useFenceSync ? Math.max(1, slicesPerFrame) : SCAT_D;
+    let step = useFenceSync ? (this.pace.get(mat) ?? Math.max(1, slicesPerFrame)) : SCAT_D;
     let sinceFence = 0;
     let chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
     for (let z = 0; z < SCAT_D; z++) {
@@ -259,9 +261,10 @@ export class NativeAtmosphereLutGenerator {
         this.renderer.autoClear = prevAutoClear;
         await this.waitGpuFence(gl);
         const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chunkStart;
-        if (elapsed > 150 && step > 1) {
-          step = Math.max(1, step >> 1);
-        }
+        // 기다림은 화면 프레임 단위라 빠른 GPU 는 대부분 놀고 있음 — 두세 프레임 안에 끝난 만큼만 두 배로(한 번에 0.1초 남짓, TDR 한도 2초).
+        if (elapsed > 150) step = Math.max(1, step >> 1);
+        else if (elapsed < 45 && sinceFence >= step) step = Math.min(SCAT_D, step * 2);
+        this.pace.set(mat, step);
         sinceFence = 0;
         chunkStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
         // 마지막 장 뒤에도 되돌린다: 켜진 채 다음 단계로 넘어가면 누적(additive) 표의 첫 묶음(8장 = 고도 0~3 km)과 2D 누적이 매번 지워져 하늘이 검어진다.
