@@ -6,6 +6,41 @@ export const RAYMARCH_PART_3 = /* glsl */ `
   return volBadF(sunDens) ? 0.0 : max(0.0, sunDens);
 }
 
+#ifndef SUN_BAKE_PASS
+// 굽은 해 쪽 먼 광학두께 읽기 (customCloudSunBake.ts 의 아틀라스). 굽기 끔 · 범위 밖 · 층 밖이면 -1 → 전부 걸음.
+float sunBakeFar(vec3 p, float h) {
+  if (uSunBake.x < 0.5) return -1.0;
+  vec3 d = p - uOriginM;
+  vec2 xy = vec2(dot(d, uEast), dot(d, uNorth));
+  float H = uSunBake.y;
+  if (!(abs(xy.x) < H && abs(xy.y) < H)) return -1.0;
+  // h 를 담는 가장 얇은 층의 채널(세로 해상도가 가장 높음 — 어느 층이든 같은 위치의 값).
+  int lane = -1;
+  float thick = 1e9, hf = 0.0;
+  for (int k = 0; k < 4; k++) {
+    float ds = k == 0 ? uDensityScales.x : k == 1 ? uDensityScales.y : k == 2 ? uDensityScales.z : uDensityScales.w;
+    float lo = k == 0 ? uMinHeightsM.x : k == 1 ? uMinHeightsM.y : k == 2 ? uMinHeightsM.z : uMinHeightsM.w;
+    float hi = k == 0 ? uMaxHeightsM.x : k == 1 ? uMaxHeightsM.y : k == 2 ? uMaxHeightsM.z : uMaxHeightsM.w;
+    if (ds > 1e-6 && h >= lo - 1.0 && h <= hi + 1.0 && hi - lo < thick) {
+      lane = k;
+      thick = hi - lo;
+      hf = clamp((h - lo) / max(hi - lo, 1.0), 0.0, 1.0);
+    }
+  }
+  if (lane < 0) return -1.0;
+  float N = uSunBake.z, tx = uSunBake.w, S = uSunBakeV.x;
+  vec2 st = sign(xy) * sqrt(abs(xy) / H) * 0.5 + 0.5;
+  vec2 px = clamp(st * N, vec2(0.5), vec2(N - 0.5));
+  vec2 size = N * vec2(tx, ceil(S / tx));
+  float kf = hf * (S - 1.0);
+  float k0 = floor(kf), k1 = min(k0 + 1.0, S - 1.0);
+  vec4 a = textureLod(tSunBake, (vec2(mod(k0, tx), floor(k0 / tx)) * N + px) / size, 0.0);
+  vec4 b = textureLod(tSunBake, (vec2(mod(k1, tx), floor(k1 / tx)) * N + px) / size, 0.0);
+  vec4 v = mix(a, b, kf - k0);
+  return lane == 0 ? v.x : lane == 1 ? v.y : lane == 2 ? v.z : v.w;
+}
+#endif
+
 // 3~4스텝 미세 자기음영 기하 보폭 태양 행진 + 상층 구름 3D 투영 그림자 (추가 샘플러 0개)
 mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, float muSun, mediump float jitter, int maxSunSteps, out mediump float outHasUpper) {
   outHasUpper = 0.0;
@@ -19,7 +54,18 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
   }
   if (localTop < 0.0) localTop = maxAlt;
 
-  int sunN = clamp(min(uSunSteps, maxSunSteps), 1, 4);
+#ifdef SUN_BAKE_PASS
+  // 굽기: 같은 n 걸음 배치의 K 번째 걸음부터(먼 구간) + 상층 투영 그늘.
+  int sunN = int(uSunBakeV.z);
+  int sunFrom = int(uSunBakeV.y);
+  int sunTo = sunN;
+#else
+  // 굽은 값이 있으면 가까운 K 걸음만 정확히 걷고 나머지는 읽음.
+  float bakedFar = sunBakeFar(startPos, startH);
+  int sunN = bakedFar >= 0.0 ? int(uSunBakeV.z) : clamp(min(uSunSteps, maxSunSteps), 1, 4);
+  int sunFrom = 0;
+  int sunTo = bakedFar >= 0.0 ? int(uSunBakeV.y) : sunN;
+#endif
   float nF = float(sunN);
   float dTop = clamp((localTop - startH) / max(muSun, 0.16), 80.0, 4200.0);
   // 첫 걸음을 24m 대로 조여 뭉게구름 표면 주름과 혹(billow)의 미세 자기음영(micro-occlusion)을 포착
@@ -27,20 +73,36 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
   float stepM = sunN > 1 ? dTop * (ratio - 1.0) / max(pow(ratio, nF) - 1.0, 1e-4) : dTop;
   float dStart = 0.0;
   float tau = 0.0;
-  for (int i = 0; i < sunN; i++) {
-    float dSample = dStart + stepM * (0.25 + 0.50 * jitter);
-    vec3 p = startPos + uSunDir * dSample;
-    float h = length(p) - uEarthRadiusM;
-    if (h < 0.0 || h > 18000.0) break;
-    float sd = float(evalSunDensity(p, h));
-    if (!volBadF(sd)) tau += max(0.0, sd) * stepM;
-    if (tau > 32.0) break;
+  for (int i = 0; i < sunTo; i++) {
+    if (i >= sunFrom) {
+      float dSample = dStart + stepM * (0.25 + 0.50 * jitter);
+      vec3 p = startPos + uSunDir * dSample;
+      float h = length(p) - uEarthRadiusM;
+      if (h < 0.0 || h > 18000.0) break;
+      float sd = float(evalSunDensity(p, h));
+      if (!volBadF(sd)) tau += max(0.0, sd) * stepM;
+      if (tau > 32.0) break;
+    }
     dStart += stepM;
     stepM *= ratio;
   }
 
   // 상층 구름의 3D 하층 투영 그림자 (해석적 상층 교차 탭, 단일 층 장면에서는 비용 0)
   // 옛 muSun > 0.03(1.7°) 컷은 해질녘 상층 그늘을 한 번에 지웠음 — 구름 높이(≤ 8 km)의 지평선 내림각(−2.9°) 아래만 건너뜀(그곳은 직달 0).
+#ifndef SUN_BAKE_PASS
+  if (bakedFar >= 0.0) {
+    // 상층 투영 그늘은 굽은 값에 들어 있음 — 상층이 있는지만 알림.
+    if (muSun > -0.05) {
+      for (int k = 0; k < 4; k++) {
+        float ds = k == 0 ? uDensityScales.x : k == 1 ? uDensityScales.y : k == 2 ? uDensityScales.z : uDensityScales.w;
+        float lo = k == 0 ? uMinHeightsM.x : k == 1 ? uMinHeightsM.y : k == 2 ? uMinHeightsM.z : uMinHeightsM.w;
+        float hi = k == 0 ? uMaxHeightsM.x : k == 1 ? uMaxHeightsM.y : k == 2 ? uMaxHeightsM.z : uMaxHeightsM.w;
+        if (ds > 1e-6 && lo > localTop + 30.0 && hi > lo) outHasUpper = 1.0;
+      }
+    }
+    return clamp(tau + bakedFar, 0.0, 64.0);
+  }
+#endif
   if (muSun > -0.05) {
     float invTileM = 1.0 / max(uTileM, 500.0);
     float invExtKm = 1.0 / max(uMacroExtentM * 0.001, 1.0);

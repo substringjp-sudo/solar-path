@@ -25,8 +25,9 @@ type Job = {
   cityLight?: number;
   /** 밤 불빛 지도(assets/nightlights) 쓰기. 없으면 끔. */
   cityMap?: boolean;
-  /** 'rgb' 표시 색 · 'alpha' 구름 불투명도(회색) · 'both' 둘 다 · 'direct' 텍스처를 거치지 않고 화면에 바로(시제품과 같은 길) */
-  out?: 'rgb' | 'alpha' | 'both' | 'direct';
+  /** 'rgb' 표시 색 · 'alpha' 구름 불투명도(회색) · 'both' 둘 다 · 'direct' 텍스처를 거치지 않고 화면에 바로(시제품과 같은 길)
+   *  · 'cloud' 구름 패스 결과만(premultiplied HDR → 1−e^(−노출·L), 회색 바탕 합성) — 하늘 합성 없이 구름 빛 비교용. */
+  out?: 'rgb' | 'alpha' | 'both' | 'direct' | 'cloud';
   /** 손으로 만든 지형 거리 판(§127 판정): 화면 아래 frac 만큼(물결 능선)을 km 거리의 지형으로 둡니다. */
   terrain?: { km: number; frac: number };
   /**
@@ -107,6 +108,13 @@ const blitMat = new ShaderMaterial({
     // 하늘 화면 합성기(SceneComposer)와 같게: 선형 rgb 를 sRGB 로 부호화(§127).
     + 'vec3 enc(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }'
     + 'void main(){ vec4 t = texture2D(uTex, vUv); gl_FragColor = uMode > 0.5 ? vec4(vec3(clamp(t.a, 0.0, 1.0)), 1.0) : vec4(enc(t.rgb), 1.0); }',
+  depthTest: false, depthWrite: false,
+});
+const cloudMat = new ShaderMaterial({
+  uniforms: { uTex: { value: null }, uExp: { value: 10 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: 'precision highp float; uniform sampler2D uTex; uniform float uExp; varying vec2 vUv;'
+    + 'void main(){ vec4 t = texture2D(uTex, vUv); vec3 c = 1.0 - exp(-max(t.rgb, 0.0) * uExp * 0.1); c += vec3(0.18) * (1.0 - clamp(t.a, 0.0, 1.0)); gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0); }',
   depthTest: false, depthWrite: false,
 });
 const quad = new Mesh(new PlaneGeometry(2, 2), blitMat);
@@ -274,6 +282,8 @@ const show = (tex: Texture, mode: number) => {
       tex = vol.renderToTexture(1 / 60);
       syncGpu(tex);
       const firstMs = performance.now() - t0f;
+      // 뒤에서 링크하는 셰이더(해 쪽 굽기)가 끝나도록 한 번 양보 — 동기 루프에서는 링크 확인 타이머가 돌지 않음.
+      await new Promise(r => setTimeout(r, 1500));
       const ts = performance.now();
       for (let i = 1; i < frames; i++) {
         tex = vol.renderToTexture(1 / 60);
@@ -296,6 +306,15 @@ const show = (tex: Texture, mode: number) => {
         out.uvLane = { clouds: dump(c.cloudsPass.currentMaterial.uniforms), shadow: dump(c.shadowPass.currentMaterial.uniforms) };
       }
       const o = job.out ?? 'rgb';
+      if (o === 'cloud') {
+        cloudMat.uniforms.uTex.value = (vol.debug as unknown as { cloudPass: { texture: Texture } }).cloudPass.texture;
+        cloudMat.uniforms.uExp.value = vol.lastScene()?.exposure ?? 10;
+        quad.material = cloudMat;
+        renderer.setRenderTarget(null); renderer.autoClear = true;
+        renderer.render(blitScene, blitCam);
+        quad.material = blitMat;
+        out.rgb = canvas.toDataURL('image/png');
+      }
       if (o === 'rgb' || o === 'both') out.rgb = show(tex as Texture, 0);
       if (o === 'alpha' || o === 'both') out.alpha = show(tex as Texture, 1);
       return out;

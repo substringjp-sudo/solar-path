@@ -26,7 +26,7 @@ import { createUnifiedFrameState } from './unifiedFrame';
 import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, horizontalIlluminance, MANUAL_EXPOSURE_BASE, NOON_SCENE_LUM, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
-  const { profile, clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, volSurfacePass, atmosTextures, genusMats, atmosphereParams, stepSunBake, vst } = c;
+  const { profile, clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, volSurfacePass, atmosTextures, genusMats, atmosphereParams, stepSunBake, bakeEnabled, vst } = c;
   const uFrame = createUnifiedFrameState(customCloudPass.texture, sun, atmosphereParams.solarIrradiance);
 
 
@@ -1303,6 +1303,7 @@ export function runVolStage2(c: VolC2) {
     ci.temporalUpscale = clouds.temporalUpscale;
     ci.temporalAlpha = vst.accumActive ? Math.max(0.06, Math.min(0.4, opt.cloudAccum)) : 0.25;
     ci.camMotion = vst.customCamMotion;
+    ci.sunBake = bakeEnabled;
 
     const aspect = Math.max(0.25, Math.min(4, vst.viewW / Math.max(1, vst.viewH)));
     uFrame.jitterGrid.set(Math.round(480 * aspect), 480);

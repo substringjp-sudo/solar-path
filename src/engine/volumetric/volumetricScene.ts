@@ -61,7 +61,7 @@ export async function createVolumetricScene(
   };
 
   return {
-    debug: { clouds, toneMapping },
+    debug: { clouds, toneMapping, cloudPass: customCloudPass },
     spectral: vst.spectral,
     weatherMs: () => vst.weatherMs,
     waveInfo: () => vst.lastWaveInfo,

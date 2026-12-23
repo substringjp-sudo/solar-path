@@ -7,7 +7,7 @@
  * 설계 핵심:
  *  1. **ShadowPass 완전 제거**: 경량 3~4스텝 태양 행진 + 원거리 일사 맵(`farSun`) + 6옥타브 해석 다중산란으로
  *     모바일 TBDR GPU(Adreno / Apple GPU)의 프레임버퍼 대역폭을 절반 이하로 축소.
- *  2. **샘플러 14개 고정**: 모바일 WebGL2 한도(16개) 대비 2유닛 여유 확보
+ *  2. **샘플러 15개 고정**: 모바일 WebGL2 한도(16개) 대비 1유닛 여유 (15번째 = 해 쪽 굽기 tSunBake)
  *     (tWeather, tMacro, tMacroLut, tShape, tTerrainDist, tFarSun, tTransmittance, tIrradiance, tNoiseTile, tWave, tGrowth, tCity, tScattering, tSingleMieScattering).
  *     매크로 문턱 LUT(64×1 RGBA DataTexture)를 하드웨어 선형 보간 텍스처로 직결해 동적 배열 인덱싱 컴파일 폭증 제거.
  *  3. **네이티브 형태 물리 1:1 이식**: 2중 시트(genusSheetB 37°·1.618× + 3D 높이 전이) + 장파장 비주기 변조(genusLsField)
@@ -20,50 +20,28 @@
  *     정지 화면에서도 활성 셀을 히스토리와 시간 누적 블렌딩해 2×2 체커보드 격자 없이 16프레임 내 매끄럽게 수렴.
  */
 import {
-  ClampToEdgeWrapping,
-  Data3DTexture,
-  DataTexture,
   GLSL3,
-  HalfFloatType,
-  LinearFilter,
   Matrix4,
   Mesh,
-  NearestFilter,
-  NoColorSpace,
   OrthographicCamera,
   PlaneGeometry,
   RawShaderMaterial,
-  RedFormat,
-  RGBAFormat,
   Scene,
   Texture,
-  UnsignedByteType,
   Vector2,
   Vector3,
   Vector4,
   WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
-import { mulberry32 as rng } from '../../utils/math';
-import { BILLOW_DIR_COUNT, FULLSCREEN_VERT, CLOUD_RAYMARCH_FRAG, CLOUD_RESOLVE_FRAG } from './customCloudPassGlsl';
+import { FULLSCREEN_VERT, CLOUD_RAYMARCH_FRAG } from './customCloudPassGlsl';
+import { makeBillowDirections, makeFallback2D, makeFallback3D, makeCloudRT, makeResolveMaterial } from './customCloudPassResources';
+import { createCloudSunBake, createSunBakeUniforms } from './customCloudSunBake';
 
 /** 2×2 Bayer 체커보드 순서 (4프레임에 걸쳐 전체 격자 완전 수렴). */
 const BAYER_2X2: readonly [number, number][] = [
   [0, 0], [1, 1], [1, 0], [0, 1],
 ];
-
-function makeBillowDirections(seed = 1): Vector4[] {
-  const r = rng(seed * 104729 + 7);
-  const out: Vector4[] = [];
-  for (let i = 0; i < BILLOW_DIR_COUNT; i++) {
-    const u = 2 * r() - 1;
-    const th = 2 * Math.PI * r();
-    const s = Math.sqrt(Math.max(0, 1 - u * u));
-    out.push(new Vector4(s * Math.cos(th), s * Math.sin(th), u, 2 * Math.PI * r()));
-  }
-  return out;
-}
-
 
 export interface CustomCloudRenderInput {
   camPosEcef: Vector3;
@@ -185,6 +163,8 @@ export interface CustomCloudRenderInput {
   growthStrength?: number;
   fastScrub?: boolean;
   jitterGrid?: Vector2;
+  /** 해 쪽 먼 광학두께 미리 굽기(customCloudSunBake.ts). */
+  sunBake?: boolean;
 }
 
 export interface CustomCloudCompileTarget {
@@ -208,52 +188,12 @@ export interface CustomCloudPass {
   dispose(): void;
 }
 
-function makeFallback2D(r = 0, g = 0, b = 0, a = 0): DataTexture {
-  const t = new DataTexture(new Uint8Array([r, g, b, a]), 1, 1, RGBAFormat, UnsignedByteType);
-  t.minFilter = NearestFilter;
-  t.magFilter = NearestFilter;
-  t.wrapS = ClampToEdgeWrapping;
-  t.wrapT = ClampToEdgeWrapping;
-  t.colorSpace = NoColorSpace;
-  t.needsUpdate = true;
-  return t;
-}
-
-function makeFallback3D(): Data3DTexture {
-  const t = new Data3DTexture(new Uint16Array([0]), 1, 1, 1);
-  t.format = RedFormat;
-  t.type = HalfFloatType;
-  t.minFilter = NearestFilter;
-  t.magFilter = NearestFilter;
-  t.wrapS = ClampToEdgeWrapping;
-  t.wrapT = ClampToEdgeWrapping;
-  t.wrapR = ClampToEdgeWrapping;
-  t.needsUpdate = true;
-  return t;
-}
-
-function makeCloudRT(w: number, h: number): WebGLRenderTarget {
-  const rt = new WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
-    count: 2,
-    format: RGBAFormat,
-    type: HalfFloatType,
-    minFilter: LinearFilter,
-    magFilter: LinearFilter,
-    depthBuffer: false,
-    stencilBuffer: false,
-  });
-  for (const tex of rt.textures) {
-    tex.generateMipmaps = false;
-    tex.colorSpace = NoColorSpace;
-  }
-  return rt;
-}
-
 export function createCustomCloudPass(
   width: number,
   height: number,
   initialScale = 0.5,
   initialActive = true,
+  sunBakeAllowed = false,
 ): CustomCloudPass {
   let active = initialActive;
   let fullW = Math.max(1, Math.round(width * initialScale));
@@ -415,37 +355,12 @@ export function createCustomCloudPass(
       uOrographicP: { value: new Vector4(0, 450, 0, 320) },
       uAnvilLanes: { value: new Vector4() },
       uConvectionPhase: { value: 0.5 },
+      ...createSunBakeUniforms(fallbackZero),
     },
   });
+  const sunBake = createCloudSunBake(marchMat.uniforms, orthoCam, sunBakeAllowed);
 
-  const resolveMat = new RawShaderMaterial({
-    glslVersion: GLSL3,
-    vertexShader: FULLSCREEN_VERT,
-    fragmentShader: CLOUD_RESOLVE_FRAG,
-    depthTest: false,
-    depthWrite: false,
-    uniforms: {
-      tCurrent: { value: currentRT.textures[0] },
-      tHistory: { value: historyRTs[0].textures[0] },
-      tCurrentDepth: { value: currentRT.textures[1] },
-      tHistoryDepth: { value: historyRTs[0].textures[1] },
-      uInvProj: { value: new Matrix4() },
-      uCamToEcef: { value: new Matrix4() },
-      uPrevViewProj: { value: new Matrix4() },
-      uCamPosEcef: { value: new Vector3() },
-      uEarthRadiusM: { value: 6360000 },
-      uReprojAltM: { value: 3000 },
-      uFullSize: { value: new Vector2(fullW, fullH) },
-      uCurSize: { value: new Vector2(curW, curH) },
-      uCurrentScale: { value: new Vector2(1, 1) },
-      uActiveCell: { value: new Vector2(0, 0) },
-      uUpscaleOn: { value: 1 },
-      uHasHistory: { value: 0 },
-      uTemporalAlpha: { value: 0.25 },
-      uCamMotion: { value: 0 },
-      uFastScrub: { value: 0 },
-    },
-  });
+  const resolveMat = makeResolveMaterial(currentRT, historyRTs[0], fullW, fullH, curW, curH);
 
   const marchScene = new Scene();
   marchScene.add(new Mesh(quadGeo, marchMat));
@@ -515,9 +430,11 @@ export function createCustomCloudPass(
     },
 
     getCompileTargets(): CustomCloudCompileTarget[] {
+      const bake = sunBake.getCompileTarget() as CustomCloudCompileTarget | null;
       return [
         { label: 'vol:customCloudMarch', scene: marchScene, camera: orthoCam, material: marchMat },
         { label: 'vol:customCloudResolve', scene: resolveScene, camera: orthoCam, material: resolveMat },
+        ...(bake ? [bake] : []),
       ];
     },
 
@@ -542,6 +459,7 @@ export function createCustomCloudPass(
 
     resetHistory() {
       hasHistory = false;
+      sunBake.invalidate();
     },
 
     render(renderer: WebGLRenderer, input: CustomCloudRenderInput): Texture {
@@ -748,6 +666,8 @@ export function createCustomCloudPass(
       const prevAutoClear = renderer.autoClear;
       renderer.autoClear = false;
       try {
+        // Pass 0: 해 쪽 먼 광학두께 굽기(필요할 때만 — 정지 화면에서는 건너뜀)
+        sunBake.update(renderer, !!input.sunBake);
         // Pass 1: Raymarch (고수위 할당 버퍼의 활성 영역 뷰포트에만 렌더)
         currentRT.viewport.set(0, 0, curW, curH);
         renderer.setRenderTarget(currentRT);
@@ -793,6 +713,7 @@ export function createCustomCloudPass(
 
     dispose() {
       currentRT.dispose();
+      sunBake.dispose();
       historyRTs[0].dispose();
       historyRTs[1].dispose();
       marchMat.dispose();

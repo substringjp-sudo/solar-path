@@ -33,6 +33,9 @@
 - **잡 결과가 앞 잡에 따라 달라짐**(2026-12-09): 같은 장면이라도 잡 파일의 순서(앞 잡이 남긴 시간 누적 · 업스케일 이력 등)가 다르면 구름 휘도가 최대 10 % 다름. 판끼리 비교는 **같은 잡 파일 · 같은 순서**로만.
 - **묶기 대체 모듈**(2026-12-09): `native-bake` 가 `require('expo')` · WASM(`node:fs`)을, `appPerf.ts` 가 `InteractionManager` 를 끌어와 묶기가 깨졌음 → `stubs/expo.js` · `--external:node:*` · react-native 대체 보강(`build.sh` · `run-desktop.js`). 옛 판은 `git archive <커밋> | tar -x -C 임시폴더` + `node_modules` 심링크로 풀고, 그 판에 없는 대체 모듈은 이 판의 것을 같은 인자로 넘겨 묶음.
 
+- **하늘이 검게 · 구름도 검게 나옴**(2026-12-23): 기본(스펙트럼 대기) 경로에서는 하네스의 구름 빛이 0 이고 하늘은 검음(HEAD 도 같음, 앱에서는 확인 안 됨). 구름 빛을 비교할 때는 인자 `spectral=0` + 잡 `"out": "cloud"`(구름 패스만 저장). 해 쪽 굽기는 `sunBake=1`.
+- **웹 앱 GPU 시간은 실행마다 2~3배 흔들림**(맥 클럭): 판 비교는 같은 페이지에서 균일변수를 강제로 바꿔 번갈아 재고, 끌기는 제자리로 돌아오게.
+
 ## 판정 묶음(구름 쪽)
 `verify-cloud-light.js`(26: 빛 · 걸음 · 단위 · 보정), `verify-cloud-edge.js`(16), `verify-cloud-cells.js`(17). 미리 실패하던 것: `verify-tsun-*`(충돌), `verify-cirrus-fast`(2개) — main 에서도 같음.
 

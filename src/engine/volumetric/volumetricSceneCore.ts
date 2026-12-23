@@ -798,7 +798,8 @@ export interface VolumetricScene {
    */
   tsunBuildInput(): TsunBuildInput | null;
   /** 진단용 — 하네스에서만 씁니다. */
-  debug: { clouds: NativeCloudState; toneMapping: ToneMappingEffect };
+  /** cloudPass: 하네스가 구름 패스 결과만 읽을 때 사용. */
+  debug: { clouds: NativeCloudState; toneMapping: ToneMappingEffect; cloudPass: { readonly texture: import('three').Texture } };
   /** §128 대기 표가 파장 15개(분광 휘도)인지 — false 면 legacy 3파장. */
   readonly spectral: boolean;
 }

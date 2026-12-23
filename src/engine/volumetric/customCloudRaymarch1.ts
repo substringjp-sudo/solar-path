@@ -10,7 +10,7 @@ in vec2 vUv;
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragDepth;
 
-// ── 14개 고정 샘플러 (모바일 16유닛 한도 대비 2유닛 여유, 하늘과 동일한 Bruneton 4D 산란 LUT 공유) ──
+// ── 15개 고정 샘플러 (14개 + 해 쪽 굽기 tSunBake 1개, 모바일 16유닛 한도 대비 1유닛 여유, 하늘과 동일한 Bruneton 4D 산란 LUT 공유) ──
 uniform sampler2D tWeather;       // 1. 4층 로컬 날씨 타일 (RGBA)
 uniform sampler2D tMacro;         // 2. 256x256 GPU PDE 또는 2N×N A|B 거시 기상장 (RGBA)
 uniform sampler2D tMacroLut;      // 3. 64×1 매크로 히스토그램 문턱 LUT (RGBA, LinearFilter)
@@ -29,6 +29,13 @@ uniform float uHasScatteringLut;
 uniform float uGrowthOn;
 uniform float uGrowthExtentM;
 uniform float uGrowthStrength;
+
+// ── 해 쪽 먼 광학두께 미리 굽기 (customCloudSunBake.ts) ──
+uniform vec4 uSunBake;            // (켬, 가로 반폭 m, 칸 한 변 텍셀 N, 가로 칸 수)
+uniform vec4 uSunBakeV;           // (높이 조각 S, 표본마다 정확히 걷는 가까운 걸음 K, 걸음 배치 n, 0)
+#ifndef SUN_BAKE_PASS
+uniform sampler2D tSunBake;       // 15. RGBA = 레인 0..3 의 해 쪽 먼 광학두께 (√ 간격 접평면 × 높이 조각 아틀라스)
+#endif
 
 // ── 카메라 · 구면 지구 · 시간 업스케일 ──
 uniform mat4 uInvProj;
