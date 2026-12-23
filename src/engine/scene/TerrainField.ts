@@ -36,12 +36,13 @@
  */
 import { Platform } from 'react-native';
 import * as THREE from 'three';
+import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { DEM_TILE_SIZE_PX, makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/terrain/demTiles';
 import type { UrbanMaskResult } from '../../utils/buildings/mvtTiles';
 import { makeTuningUniforms } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/weather/cloudShadowMap';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from './SceneComposer';
-import { bindTerrainLook, makeTerrainLookUniforms, nearDetailDefines, nearDetailOn } from './terrainLook';
+import { bindTerrainLook, makeTerrainLookUniforms, natureOn, nearDetailDefines, nearDetailOn, terrainDefines } from './terrainLook';
 import { NEAR_GROUND_ROWS } from '../../utils/buildings/nearGround';
 import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
@@ -384,7 +385,7 @@ export function createTerrainField(opts: {
     depthTest: true,
   });
 
-  if (nearDetailOn()) material.defines = nearDetailDefines();
+  if (nearDetailOn() || natureOn()) material.defines = terrainDefines();
   material.name = 'terrainField:main';
   const mesh = new THREE.Mesh(
     createFieldGeometry(opts.rings ?? FIELD_RINGS, opts.spokes ?? FIELD_SPOKES,
@@ -417,7 +418,7 @@ export function createTerrainField(opts: {
   litMaterial.name = 'terrainField:lit';
   litMaterial.uniforms = material.uniforms;
   litMaterial.fragmentShader = FIELD_FRAG;
-  litMaterial.defines = { TERRAIN_LIT_OUT: 1, ...nearDetailDefines() };
+  litMaterial.defines = { TERRAIN_LIT_OUT: 1, ...terrainDefines() };
   litMaterial.transparent = false;
   litMaterial.blending = THREE.NoBlending;
   const litMesh = new THREE.Mesh(mesh.geometry, litMaterial);
@@ -628,7 +629,16 @@ export function createTerrainField(opts: {
       material.uniforms.uUrbanValid.value = 1;
 
       // 4채널 토지피복 RGBA8 (R=숲, G=초원·공원, B=논밭, A=모래·해변)
-      if (mask.landcover && mask.landcover.length >= n * n * 4) {
+      if (mask.nature) {   // 자연 지형(실험): 위성 땅 종류 세 겹(landcoverTiles.ts)이 같은 자리를 씀
+        activeLandcoverTex?.dispose();
+        activeLandcoverTex = new THREE.DataTexture(mask.nature, NATURE_SIZE, NATURE_SIZE * NATURE_LEVELS.length, THREE.RGBAFormat);
+        activeLandcoverTex.colorSpace = THREE.NoColorSpace;
+        activeLandcoverTex.minFilter = THREE.LinearFilter;
+        activeLandcoverTex.magFilter = THREE.LinearFilter;
+        activeLandcoverTex.needsUpdate = true;
+        material.uniforms.uLandcoverTex.value = activeLandcoverTex;
+        material.uniforms.uLandcoverValid.value = 1;
+      } else if (!natureOn() && mask.landcover && mask.landcover.length >= n * n * 4) {
         const lcData = mask.landcover.subarray(0, n * n * 4);
         if (!activeLandcoverTex || (activeLandcoverTex.image as { width?: number })?.width !== n) {
           activeLandcoverTex?.dispose();

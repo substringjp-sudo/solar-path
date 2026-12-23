@@ -8,7 +8,7 @@
  */
 import { PMTiles } from 'pmtiles';
 
-export type GeoTileKind = 'mvt' | 'dem' | 'satellite';
+export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover';
 
 export interface GeoTileLayerEntry {
   id: string;
@@ -112,7 +112,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
         layers: data.layers
           .filter((l): l is GeoTileLayerEntry => (
             Boolean(l) &&
-            (l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite') &&
+            (l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' || l.kind === 'landcover') &&
             typeof l.url === 'string' &&
             Array.isArray(l.bbox) &&
             l.bbox.length === 4
@@ -200,6 +200,16 @@ export async function fetchCustomSatTileBytes(
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
   return fetchFromArchive('satellite', z, x, y, signal);
+}
+
+/** 등록된 땅 종류 PMTiles(256×256 바이트, 화소마다 종류 번호)에서 한 장을 읽습니다. 없거나 실패 시 `null`. */
+export async function fetchCustomLandcoverTile(
+  z: number,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array | null> {
+  return fetchFromArchive('landcover', z, x, y, signal);
 }
 
 /** Terrarium 타일 URL(`.../{z}/{x}/{y}.png`)에서 `(z, x, y)`를 추출합니다. */

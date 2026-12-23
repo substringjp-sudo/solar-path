@@ -21,7 +21,8 @@ import { FIELD_FAR_M } from '../../engine';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
 import { buildNearGround } from '../../utils/buildings/nearGround';
-import { nearDetailOn } from '../../engine/scene/terrainLook';
+import { nearDetailOn, natureOn } from '../../engine/scene/terrainLook';
+import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
 import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import { SEA_MASK_RADIUS_M } from '../../engine';
 import { assignLayer, LAYER_MID } from '../../engine';
@@ -408,6 +409,11 @@ export function useSky3D4(c: C4) {
           }
           if (nearDetailOn() && !mask.nearGround) {
             mask.nearGround = await buildNearGround(maskLat, maskLng, controller.signal);
+            if (controller.signal.aborted || !terrainFieldRef.current) return;
+          }
+          if (natureOn() && !mask.nature) {
+            const mvtLc = mask.landcover ? { data: mask.landcover, size: mask.size, halfM: mask.halfM } : null;
+            mask.nature = (await loadNatureAtlas(maskLat, maskLng, mvtLc, controller.signal)) ?? undefined;
             if (controller.signal.aborted || !terrainFieldRef.current) return;
           }
           terrainFieldRef.current.setUrbanMask(mask);

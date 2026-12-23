@@ -1,4 +1,6 @@
 /** FIELD_FRAG 조각 2/4 — 이어 붙이면 원래 문자열(줄 단위 경계). 조립은 원본 파일. */
+import { NATURE_CLASS_GLSL, NATURE_URBAN_GLSL } from './natureGlsl';
+
 export const FIELD_FRAG_2 = /* glsl */ `
   // ── 법선 ────────────────────────────────────────────────────────────────
   //
@@ -395,12 +397,14 @@ export const FIELD_FRAG_2 = /* glsl */ `
       urbanRaw = mix(urbanRaw, mapUrban, edgeFade);
       bldSurroundRaw = uTex.b * edgeFade;
       urbanMapW = edgeFade;
+#ifndef NATURE
       if (uLandcoverValid > 0.5) {
         lcWeights = texture2D(uLandcoverTex, uUv) * edgeFade;
       }
+#endif
     }
   }
-  // 해안 급경사 절벽(terrainAttr.b)은 모래사장이 아닌 한 암반 노출을 보강합니다.
+${NATURE_CLASS_GLSL}  // 해안 급경사 절벽(terrainAttr.b)은 모래사장이 아닌 한 암반 노출을 보강합니다.
   rockMask = clamp(max(rockMask, terrainAttr.b * 0.85 * (1.0 - lcWeights.a)), 0.0, 1.0);
   // 경사로 도시 지반을 끄는 제한은 불빛 지도로 짐작할 때만 빡빡하게 씁니다. 토지이용 지도가 도시라고 하면
   // 도심 고도 자료의 건물 요철(tan 1~2)에 지지 않게 절벽 수준까지 둡니다.
@@ -409,7 +413,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float parkForestKeep = clamp(lcWeights.r * 0.95 + lcWeights.g * 0.72, 0.0, 1.0);
   float bldSurroundMask = clamp(smoothstep(0.18, 0.55, bldSurroundRaw) * urbanSlopeGuard * (1.0 - wet) * (1.0 - parkForestKeep), 0.0, 1.0);
   float urbanMask = clamp(max(urbanRaw * urbanSlopeGuard * (1.0 - wet) * (1.0 - lcWeights.r * 0.85 - lcWeights.g * 0.55), bldSurroundMask), 0.0, 1.0);
-  vec3 albUrbanBase = vec3(dot(uAlbedo, vec3(0.30, 0.59, 0.11)));
+${NATURE_URBAN_GLSL}  vec3 albUrbanBase = vec3(dot(uAlbedo, vec3(0.30, 0.59, 0.11)));
   vec3 albUrban = mix(albUrbanBase, albUrbanBase * vec3(1.24, 1.22, 1.18), bldSurroundMask);
   alb = mix(alb, albUrban, urbanMask);
   // 건물 둘레·도로 인도는 시멘트, 차도 양옆 경계는 밝은 회색 한 줄, 차도는 차가운 암회색 아스팔트로 그립니다.

@@ -552,7 +552,7 @@ export interface UrbanMaskResult {
   water?: Uint8Array;
   /** 고해상도 물 마스크(0~255, ±paveHalfM, paveSize²). 지형 위 호수·하천·운하 경계에 씁니다. */
   waterHi?: { size: number; halfM: number; data: Uint8Array };
-  nearGround?: Uint8Array;   // 근경 정밀(실험): 포장 텍스처 아래에 붙일 차선 · 건물 거리(nearGround.ts)
+  nearGround?: Uint8Array; nature?: Uint8Array;   // 실험: 포장 텍스처 아래 차선 · 건물 거리(nearGround.ts) / 위성 땅 종류 세 겹(landcoverTiles.ts)
   /** 4채널 토지피복 RGBA8 (size²×4: R=숲, G=초원·공원, B=논밭, A=모래·해변). 구버전 UMK2 캐시/네이티브에서는 undefined. */
   landcover?: Uint8Array;
   /**

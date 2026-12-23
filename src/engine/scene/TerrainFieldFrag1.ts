@@ -3,7 +3,7 @@ import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
-import { LIT2_ENCODE_GLSL } from './terrainLook'; import { NEAR_GROUND_READ_GLSL } from './nearDetailGlsl';
+import { LIT2_ENCODE_GLSL } from './terrainLook'; import { NEAR_GROUND_READ_GLSL } from './nearDetailGlsl'; import { NATURE_READ_GLSL } from './natureGlsl';
 import { TERRAIN_NOISE_GLSL } from './groundProjection';
 import { TERRAIN_CANOPY_GLSL } from './terrainCanopyGlsl';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
@@ -114,7 +114,7 @@ uniform float uLandcoverValid;
 #endif
 uniform vec2  uUrbanEyeOffset;
 uniform vec2  uNoiseEyeOffset;
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
+${NATURE_READ_GLSL}#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uPaveTex;
 uniform float uPaveValid;
 uniform float uPaveHalfM;

@@ -1,5 +1,6 @@
 /** FIELD_FRAG 조각 3/4 — 이어 붙이면 원래 문자열(줄 단위 경계). 조립은 원본 파일. */
 import { NEAR_GROUND_LIT_GLSL, NEAR_GROUND_WET_GLSL } from './nearDetailGlsl';
+import { NATURE_FARM_GLSL, NATURE_FOREST_GLSL, NATURE_LIT_GLSL, NATURE_SAND_GLSL } from './natureGlsl';
 
 export const FIELD_FRAG_3 = /* glsl */ `
       // 급경사 암벽(slope > 0.44)과 바람이 강한 볼록 능선은 눈이 미끄러져 암반·식생이 드러나고, 완만한 사면과 골짜기에는 눈이 두껍게 남음
@@ -65,7 +66,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
 
   // 모래사장 + 사막 사구: MVT 모래/해변(lcWeights.a) + 해안선 SDF(terrainAttr.g) + 건조 사막 완경사(biomeArid)
   float desertDune = biomeArid * (1.0 - smoothstep(0.18, 0.48, slope)) * (0.68 + 0.32 * tn_noise(wGround / 340.0 + vec2(5.1, 12.8)));
-  float sandMaskRaw = clamp(max(max(lcWeights.a, terrainAttr.g * 0.85), desertDune) * natClear * (1.0 - rockMask * 0.80), 0.0, 1.0);
+${NATURE_SAND_GLSL}  float sandMaskRaw = clamp(max(max(lcWeights.a, terrainAttr.g * 0.85), desertDune) * natClear * (1.0 - rockMask * 0.80), 0.0, 1.0);
   float sandMask = splatHeightBlend(sandMaskRaw, mix(hGrass, hForest, mountainRelief), hSand, 0.42);
   // 논밭(B): MVT 토지피복 채널
   float farmMask = clamp(lcWeights.b * natClear * (1.0 - rockMask) * (1.0 - sandMask), 0.0, 1.0);
@@ -74,7 +75,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
   float parkGroveN = 0.65 * tn_noise(wGround / 55.0 + vec2(8.3, 14.7)) + 0.35 * tn_noise(wGround / 18.0 + vec2(2.1, 9.4));
   float parkForest = lcWeights.g * smoothstep(0.36, 0.62, parkGroveN) * (1.0 - sandMask) * aridForestSuppress;
   float mtnForest = mountainRelief * shoreClear * (1.0 - clamp(sandMask + farmMask + lcWeights.g * 0.35, 0.0, 1.0)) * aridForestSuppress;
-  float forestBase = max(mtnForest, max(lcWeights.r * (1.0 - sandMask), parkForest));
+${NATURE_FOREST_GLSL}  float forestBase = max(mtnForest, max(lcWeights.r * (1.0 - sandMask), parkForest));
   float forestMask = clamp(splatHeightBlend(forestBase, hGrass, hForest, 0.46) * (1.0 - rockMask) * natClear, 0.0, 1.0);
   // 초원/공원: 명시적 공원·녹지(G)뿐 아니라 숲·도시·농경지·모래·암반이 아닌 나머지 평지 자연 지반을 초원 느낌으로 채웁니다.
   float openMeadowDefault = natClear * (1.0 - rockMask) * (1.0 - sandMask) * (1.0 - farmMask) * (1.0 - forestMask) * (1.0 - biomeArid * 0.75);
@@ -100,17 +101,22 @@ export const FIELD_FRAG_3 = /* glsl */ `
   float farmFurrow = 0.5;
   float farmPaddyWet = 0.0;
   vec3 farmPlotColor = vec3(0.058, 0.072, 0.032);
+  float natFarmTone = 0.5, natFarmEdge = 99.0;
   if (farmMask > 0.001) {
     vec2 farmP = mat2(0.96, -0.28, 0.28, 0.96) * wGround;
-    vec2 plotUv = farmP / vec2(52.0, 34.0);
+    vec2 farmSz = vec2(52.0, 34.0);
+${NATURE_FARM_GLSL}    vec2 plotUv = farmP / farmSz;
     vec2 plotId = floor(plotUv);
     vec2 plotF = fract(plotUv);
     float plotR1 = tn_hash(plotId + vec2(5.7, 2.3));
     float plotR2 = tn_hash(plotId + vec2(17.1, 31.9));
-    float edgeDist = min(min(plotF.x, 1.0 - plotF.x) * 52.0, min(plotF.y, 1.0 - plotF.y) * 34.0);
+#ifdef NATURE
+    natFarmTone = plotR2; natFarmEdge = natDist.y * 215.0;
+#endif
+    float edgeDist = min(min(plotF.x, 1.0 - plotF.x) * farmSz.x, min(plotF.y, 1.0 - plotF.y) * farmSz.y);
     float borderVis = smoothstep(1.0, 3.0, 3.5 / pixG);
     farmBorder = (1.0 - smoothstep(0.55, 1.65, edgeDist)) * borderVis;
-    float furrowAxis = plotR2 > 0.5 ? (plotF.x * 52.0) : (plotF.y * 34.0);
+    float furrowAxis = plotR2 > 0.5 ? (plotF.x * farmSz.x) : (plotF.y * farmSz.y);
     float furrowVis = smoothstep(1.0, 3.0, 2.2 / pixG);
     farmFurrow = mix(0.5, 0.5 + 0.5 * sin(furrowAxis * 2.85), furrowVis);
     // 계절별 논밭 선형 알베도: 여름(녹색 작물), 봄(담수 논 + 갈아엎은 흙), 가을(황금 벼 + 추수 밭), 겨울(휴경지 갈색 흙)
@@ -423,7 +429,7 @@ export const FIELD_FRAG_3 = /* glsl */ `
   natLitAlb = mix(natLitAlb, farmLitAlb, farmMask);
   natLitAlb = mix(natLitAlb, sandLitAlb, sandMask);
   natLitAlb = mix(natLitAlb, rockLitAlb, clamp(rockMaskHi * (1.0 - snowMask) * (1.0 - nonNat) * (1.0 - sandMask * 0.8), 0.0, 1.0));
-  float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11)) / max(dot(uAlbedo, vec3(0.30, 0.59, 0.11)), 1e-4), 0.70, 1.30);
+${NATURE_LIT_GLSL}  float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11)) / max(dot(uAlbedo, vec3(0.30, 0.59, 0.11)), 1e-4), 0.70, 1.30);
   // 건물 주변(bldSurroundMask)은 밝은 콘크리트 톤, 일반 도심 지반은 중회색으로 채우고 인도/차도와 구분을 유지합니다.
   vec3 urbLitAlb = mix(vec3(0.058, 0.060, 0.064), vec3(0.090, 0.089, 0.085), bldSurroundMask) * urbLumaScale;
   // 포장은 도시 평균 회색(urbLitAlb, 밝기 ±30% 로 묶임)을 거치지 않고 제 색을 씁니다.
