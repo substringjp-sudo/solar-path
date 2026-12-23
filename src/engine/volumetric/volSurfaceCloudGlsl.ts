@@ -184,7 +184,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
   '  vec3 cloud = sunE * directW * hg * 0.34 + skyE * mix(0.20, 0.13, cloudDensity);',
   '  vec3 t;',
   '  float shKm = sunBlock * min(distKm, 250.0);',
-  '  vec3 inScat = max(GetSkyRadianceToPointFast(startP, hit, shKm, sunDirection, t), vec3(0.0));',
+  '  vec3 inScat = max(GetSkyRadianceToPoint(startP, hit, shKm, sunDirection, t), vec3(0.0));', // Fast(표 두 값의 차)는 수평선 근처에서 보라 띠
   '  if (moonIrrRatio > 1e-10) { vec3 mSkyE, mT; vec3 mSpec = vec3(1.10, 0.98, 0.84); vec3 mSunE = GetSunAndSkyIrradiance(hit, hitUp, moonDirection, mSkyE) * mSpec; float mVis = smoothstep(-0.045, 0.06, dot(hitUp, moonDirection)); float mHg = mix(0.28, 0.62, smoothstep(-0.2, 0.92, dot(reflDir, normalize(moonDirection)))); cloud += (mSunE * mVis * rimLit * mHg * 0.34 + mSkyE * mSpec * mix(0.20, 0.13, cloudDensity)) * moonIrrRatio; inScat += max(GetSkyRadianceToPointFast(startP, hit, 0.0, moonDirection, mT), vec3(0.0)) * (moonIrrRatio * mSpec); }',
   '  return cloud * t + inScat;',
   '}',
