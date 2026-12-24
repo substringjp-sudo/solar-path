@@ -81,26 +81,49 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   let bSeed = floor(in.groundXZ * 0.05);
   let tone = farHash21(bSeed);
   let warm = farHash21(bSeed + vec2<f32>(29.3, 71.7));
-  let bldAlb = mix(vec3<f32>(0.18, 0.175, 0.17), vec3<f32>(0.145, 0.155, 0.17), warm) * (0.85 + 0.30 * tone);
-  let hGrad = 0.74 + 0.30 * smoothstep(0.0, 36.0, in.localY);
+  // 근거리 3D 건물(buildings.wgsl.ts) 평균 외벽 밝기와 정합해 근·원경 전환 팝 방지
+  let bldAlb = mix(vec3<f32>(0.255, 0.245, 0.235), vec3<f32>(0.205, 0.215, 0.230), warm) * (0.86 + 0.28 * tone);
+  let hGrad = 0.72 + 0.30 * smoothstep(0.0, 32.0, in.localY);
+  let hFrac = clamp(in.localY / 28.0, 0.0, 1.0);
 
+  let sunUpGate = smoothstep(-0.03, 0.05, sunDir.y);
   let ndotl = max(dot(N, sunDir), 0.0);
-  let directSun = light.sunIrr * ndotl * smoothstep(-0.03, 0.05, sunDir.y);
-  var surfaceRad = bldAlb * hGrad * (directSun + light.skyIrr * 0.65) * (1.0 / PI);
+  let directSun = light.sunIrr * ndotl * sunUpGate;
+  let directFlat = light.sunIrr * max(sunDir.y, 0.0) * sunUpGate;
+  let coolSkyIrr = light.skyIrr * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.96, 1.08), hFrac);
+  let warmBounceIrr = (light.skyIrr * 0.24 + directFlat * 0.14) * vec3<f32>(1.14, 0.98, 0.80) * (1.0 - 0.45 * hFrac);
+  let skyVis = 0.56 + 0.18 * hFrac;
 
-  // 야간 원거리 층별 창문 불빛
-  let glow = world.building.y;
+  let cosVS = clamp(dot(vec3<f32>(viewToBld.x, 0.0, viewToBld.y), sunDir), 0.0, 1.0);
+  let rimEdge = smoothstep(0.30, 0.78, abs(in.sideSign));
+  let rimLight = bldAlb * (light.sunIrr * 0.015 * smoothstep(-0.02, 0.08, sunDir.y) + light.skyIrr * 0.10) * pow(cosVS, 2.2) * rimEdge * 0.55 * (1.0 / PI);
+
+  var surfaceRad = bldAlb * hGrad * (directSun + coolSkyIrr * skyVis + warmBounceIrr) * (1.0 / PI) + rimLight;
+
+  // 야간 원거리 층별 창문 불빛 (태양 고도에 따른 연속 페이드 + 안개·연무 감쇠 정합)
+  let sunGlowFade = smoothstep(0.105, -0.065, world.sun.w);
+  let effGlow = world.building.y * sunGlowFade;
   let winRate = world.building.x;
-  if (glow > 0.005 && winRate > 0.01 && in.localY >= 1.5) {
+  if (effGlow > 0.0005 && winRate > 0.005 && in.localY >= 1.5) {
     let floorIdx = floor(in.localY / 4.0);
     let colIdx = floor((in.sideSign + 1.0) * 1.5);
     let wHash = farHash21(bSeed + vec2<f32>(colIdx * 13.7, floorIdx * 7.3));
     if (wHash < winRate) {
       let fy = fract(in.localY / 4.0);
-      let band = mix(smoothstep(0.15, 0.30, fy) * (1.0 - smoothstep(0.72, 0.88, fy)), 0.72, smoothstep(2500.0, 7500.0, distM));
-      let tempCol = mix(vec3<f32>(1.0, 0.74, 0.38), vec3<f32>(0.90, 0.94, 1.0), smoothstep(0.55, 0.95, fract(wHash * 31.7)));
+      let dKm = distM * 0.001;
+      let hazeExtEst = max(world.haze.y, 0.0) + max(0.0, world.haze.x - 0.015) * 1.35;
+      let hazeSoft = clamp(1.0 - exp(-hazeExtEst * dKm * 0.45), 0.0, 0.85);
+      let rawBand = mix(smoothstep(0.15, 0.30, fy) * (1.0 - smoothstep(0.72, 0.88, fy)), 0.72, smoothstep(2500.0, 7500.0, distM));
+      let band = mix(rawBand, 0.62, hazeSoft);
+      let tTone = fract(wHash * 31.7);
+      let warmC = vec3<f32>(1.0, 0.70, 0.34);
+      let softC = vec3<f32>(1.0, 0.88, 0.64);
+      let coolC = vec3<f32>(0.84, 0.91, 1.0);
+      var tempCol = mix(warmC, softC, smoothstep(0.0, 0.58, tTone));
+      tempCol = mix(tempCol, coolC, smoothstep(0.62, 1.0, tTone));
       let farFade = smoothstep(880.0, 1100.0, distM) * (1.0 - smoothstep(22000.0, 30500.0, distM));
-      surfaceRad += tempCol * glow * band * farFade * (0.55 + 0.45 * fract(wHash * 17.3)) * 0.018;
+      let distFalloff = 1.0 / pow(1.0 + dKm / 5.5, 0.60);
+      surfaceRad += tempCol * effGlow * band * farFade * distFalloff * (0.55 + 0.45 * fract(wHash * 17.3)) * 0.019;
     }
   }
 
@@ -174,10 +197,11 @@ fn fsMain(in: FarRoadVsOut) -> @location(0) vec4<f32> {
   let directSun = light.sunIrr * max(sunDir.y, 0.0) * smoothstep(-0.03, 0.05, sunDir.y);
   var surfaceRad = roadAlb * (directSun + light.skyIrr * 0.85) * (1.0 / PI);
 
-  // 야간 간선도로 은은한 가로등 노면 반사
-  let glow = world.building.y;
-  if (glow > 0.01) {
-    surfaceRad += vec3<f32>(1.0, 0.75, 0.40) * glow * (1.0 - curbBand) * 0.0022;
+  // 야간 간선도로 은은한 가로등 노면 반사 (태양 고도에 따른 연속 페이드)
+  let nightRoadFade = smoothstep(0.105, -0.065, world.sun.w);
+  let effRoadGlow = world.building.y * nightRoadFade;
+  if (effRoadGlow > 0.0005) {
+    surfaceRad += vec3<f32>(1.0, 0.75, 0.40) * effRoadGlow * (1.0 - curbBand) * 0.0022;
   }
 
   let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);

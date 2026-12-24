@@ -72,13 +72,17 @@ fn wgRoomInterior(fp: vec2<f32>, wallRay: vec3<f32>, rect: vec4<f32>, winId: vec
 
   let t = min(min(tx, ty), tz);
   let z = t * wallRay.z;
+  let roomVar = bHash31(winId + vec3<f32>(7.0, 19.0, 31.0));
+  let depthBias = mix(0.84, 1.14, roomVar);
 
-  // 뒷벽 / 천장 / 바닥 / 옆벽 기본 명암
-  var c = vec2<f32>(0.12, 0.65);
+  // 뒷벽 / 천장 / 바닥 / 옆벽 기본 명암 + 깊이 AO
+  var c = vec2<f32>(0.11, 0.62);
   if (tz <= min(tx, ty)) {
-    // 뒷벽 (살짝 깊이 음영)
+    // 뒷벽 (살짝 깊이 음영 + 구석 음영)
+    let backX = clamp((o.x + wallRay.x * t) / cellM, 0.0, 1.0);
     let backY = clamp((o.y + wallRay.y * t) / cellM, 0.0, 1.0);
-    c = vec2<f32>(mix(0.075, 0.13, backY), mix(0.48, 0.72, backY));
+    let cornerAo = 0.86 + 0.14 * (1.0 - abs(backX * 2.0 - 1.0));
+    c = vec2<f32>(mix(0.065, 0.125, backY), mix(0.42, 0.74, backY)) * cornerAo * depthBias;
   } else if (ty < tx) {
     if (wallRay.y > 0.0) {
       // 천장 + 중앙 형광등 띠
@@ -86,14 +90,16 @@ fn wgRoomInterior(fp: vec2<f32>, wallRay: vec3<f32>, rect: vec4<f32>, winId: vec
       let tubeZ = smoothstep(0.30, 0.36, z) * (1.0 - smoothstep(0.64, 0.70, z));
       let tubeX = smoothstep(0.45, 0.55, x) * (1.0 - smoothstep(cellM - 0.55, cellM - 0.45, x));
       let tube = tubeZ * tubeX;
-      c = mix(vec2<f32>(0.17, 0.78), vec2<f32>(0.68, 2.45), tube);
+      c = mix(vec2<f32>(0.15, 0.74) * depthBias, vec2<f32>(0.62, 2.35), tube);
     } else {
       // 바닥
-      c = vec2<f32>(0.075, 0.44);
+      let depthFade = 1.0 - 0.22 * clamp(z / 1.10, 0.0, 1.0);
+      c = vec2<f32>(0.068, 0.40) * depthFade * depthBias;
     }
   } else {
-    // 옆벽
-    c = vec2<f32>(0.115, 0.66);
+    // 옆벽 (창가 쪽은 밝고 안쪽은 차분한 깊이 감쇠)
+    let depthFade = 1.0 - 0.24 * clamp(z / 1.10, 0.0, 1.0);
+    c = vec2<f32>(0.108, 0.64) * depthFade * depthBias;
   }
 
   // 약 36% 창문은 위에서부터 블라인드·커튼을 내림
@@ -101,7 +107,8 @@ fn wgRoomInterior(fp: vec2<f32>, wallRay: vec3<f32>, rect: vec4<f32>, winId: vec
   let drop = select(2.0, mix(rect.w - 0.05, rect.z + 0.06, bh / 0.36), bh < 0.36);
   if (fp.y > drop) {
     let slat = 0.88 + 0.12 * sin(fp.y * 95.0);
-    return vec2<f32>(0.21 * slat, 0.82 * slat);
+    let blindTone = mix(0.86, 1.08, roomVar);
+    return vec2<f32>(0.19 * slat * blindTone, 0.78 * slat * blindTone);
   }
   return c;
 }
@@ -238,15 +245,18 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
             let isLit = step(1.0 - bRate, combinedRnd);
 
             let glow = world.building.y;
-            if (isLit > 0.5 && glow > 0.005) {
-              let tempRnd = bHash31(vec3<f32>(colIdx, rowIdx, bSeed.x * 0.11 + bSeed.y * 0.17));
-              let warmCol = vec3<f32>(1.0, 0.76, 0.44);
-              let neutralCol = vec3<f32>(1.0, 0.92, 0.78);
-              let coolCol = vec3<f32>(0.78, 0.88, 1.0);
-              var litCol = mix(warmCol, neutralCol, smoothstep(0.0, 0.65, tempRnd));
-              litCol = mix(litCol, coolCol, smoothstep(0.75, 1.0, tempRnd));
-              let brightVar = mix(0.55, 1.25, winRnd);
-              emission = litCol * glow * brightVar * room.y * 0.022 * distFade;
+            if (isLit > 0.5 && glow > 0.002) {
+              let bTempBias = (h2 - 0.5) * 0.36 + select(0.0, 0.22, st == 1);
+              let tempBase = bHash31(vec3<f32>(colIdx + 13.0, rowIdx + 7.0, bSeed.x * 0.11 + bSeed.y * 0.17));
+              let tempRnd = clamp(tempBase * 0.74 + 0.13 + bTempBias, 0.0, 1.0);
+              let warmCol = vec3<f32>(1.0, 0.70, 0.34);
+              let neutralCol = vec3<f32>(1.0, 0.89, 0.68);
+              let coolCol = vec3<f32>(0.82, 0.90, 1.0);
+              var litCol = mix(warmCol, neutralCol, smoothstep(0.0, 0.58, tempRnd));
+              litCol = mix(litCol, coolCol, smoothstep(0.62, 1.0, tempRnd));
+              let interiorGrad = 0.80 + 0.28 * clamp((fp.y - rect.z) / max(0.05, rect.w - rect.z), 0.0, 1.0);
+              let brightVar = mix(0.48, 1.32, winRnd * 0.65 + roomRnd * 0.35);
+              emission = litCol * glow * brightVar * interiorGrad * room.y * 0.022 * distFade;
             }
           }
         }
@@ -254,22 +264,55 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     }
   }
 
-  // Bruneton 직사 태양광 + 천공 반구 조도 + 높이 AO
+  // Bruneton 직사 태양광 + 천공 반구 조도 + 지붕/외벽 AO 그라데이션 + 상부 한색/하부 난색 바운스 (WebGL 정합)
+  let sunUpGate = smoothstep(-0.03, 0.05, sunDir.y);
   let ndotl = max(dot(N, sunDir), 0.0) * revealDarken;
-  let skyVis = 0.42 + 0.58 * max(N.y * 0.5 + 0.5, 0.15);
-  let ao = mix(0.72, 1.0, smoothstep(0.0, 18.0, max(in.worldPos.y - in.baseElevM, 0.0)));
-  let directSun = light.sunIrr * ndotl * smoothstep(-0.03, 0.05, sunDir.y);
+  let directSun = light.sunIrr * ndotl * sunUpGate;
+  let directFlat = light.sunIrr * max(sunDir.y, 0.0) * sunUpGate;
 
-  var surfaceRad = albedo * (directSun + light.skyIrr * skyVis) * ao * (1.0 / PI) + emission;
+  let localH = max(in.worldPos.y - in.baseElevM + earthCurvatureDrop(in.worldPos.xz), 0.0);
+  var diffuseIrr: vec3<f32>;
+  if (isRoof) {
+    let roofAo = 0.92 + 0.08 * smoothstep(0.0, 10.0, localH);
+    let roofHemi = 0.94 + 0.06 * max(N.y, 0.0);
+    diffuseIrr = (directSun + light.skyIrr * roofHemi) * roofAo;
+  } else {
+    let wallY = max(in.wallCoord.y, 0.0);
+    let groundAo = 0.64 + 0.36 * smoothstep(0.0, 15.0, wallY);
+    let wallTotalH = max(3.2, in.wallCoord.w * 3.2);
+    let topEdgeDist = max(0.0, wallTotalH - wallY);
+    let rimFade = select(0.0, 1.0 - smoothstep(950.0, 2000.0, distM), in.wallCoord.w > 0.5);
+    let parapetRim = (1.0 - smoothstep(0.0, 0.55, topEdgeDist)) * rimFade;
+    let corniceShadow = smoothstep(0.45, 0.78, topEdgeDist) * (1.0 - smoothstep(0.88, 1.75, topEdgeDist)) * rimFade;
+    let verticalLift = 0.78 + 0.26 * smoothstep(0.0, min(30.0, wallTotalH), wallY);
 
-  // 유리 프레넬 하늘 반사 + 태양 정반사 글린트
+    let sunH = select(vec2<f32>(1.0, 0.0), normalize(sunDir.xz), dot(sunDir.xz, sunDir.xz) > 1e-8);
+    let nXZDir = select(vec2<f32>(1.0, 0.0), normalize(N.xz), dot(N.xz, N.xz) > 1e-8);
+    let wallAz = 0.90 + 0.14 * dot(nXZDir, sunH) + 0.08 * dot(nXZDir, vec2<f32>(-sunH.y, sunH.x));
+    let hemi = clamp(0.66 * wallAz * verticalLift, 0.46, 1.08);
+
+    let wallHFrac = clamp(wallY / 28.0, 0.0, 1.0);
+    let coolSkyIrr = light.skyIrr * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.96, 1.08), wallHFrac);
+    let warmBounceIrr = (light.skyIrr * 0.26 + directFlat * 0.16) * vec3<f32>(1.16, 0.98, 0.78) * (1.0 - 0.45 * wallHFrac);
+    let interRefl = (light.skyIrr * 0.10 + directFlat * 0.035) * vec3<f32>(1.04, 1.0, 0.94);
+
+    albedo *= (1.0 + 0.14 * parapetRim - 0.14 * corniceShadow);
+    diffuseIrr = (directSun * clamp(verticalLift, 0.85, 1.08) + coolSkyIrr * hemi + warmBounceIrr + interRefl) * groundAo;
+  }
+
+  var surfaceRad = albedo * diffuseIrr * (1.0 / PI) + emission;
+
+  // 유리 프레넬 하늘 반사 + 태양 정반사 글린트 (구름/흐림/저고도 태양 시 과도한 거울 눈부심 억제)
   if (glassMask > 0.01) {
     let ct = cos(glassTiltRad);
     let stT = sin(glassTiltRad);
     let gN = normalize(vec3<f32>(N.x * ct - N.z * stT, N.y, N.x * stT + N.z * ct));
     let V = -rd;
     let ndotv = clamp(dot(gN, V), 0.0, 1.0);
-    let fresnel = (0.10 + 0.90 * pow(1.0 - ndotv, 5.0)) * glassReflect;
+    let fresnel = (0.045 + 0.955 * pow(1.0 - ndotv, 5.0)) * glassReflect;
+
+    let clearSkyW = smoothstep(0.16, 0.92, clamp(world.building.z, 0.12, 1.0));
+    let fogReflDamp = exp(-max(world.haze.y, 0.0) * 0.45 - max(0.0, world.haze.x - 0.02) * 0.65);
 
     let R = reflect(rd, gN);
     let botR = atm.radiiAndMieG.x;
@@ -279,19 +322,28 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     let nuR = clampCosine(dot(R, sunDir));
     let reflScat = sampleScattering3D(atm, scatteringTex, linearSamp, r0, muR, muS, nuR, false);
     let reflMie = sampleScattering3D(atm, singleMieTex, linearSamp, r0, muR, muS, nuR, false);
-    var envRefl = (reflScat * rayleighPhase(nuR) + reflMie * miePhase(atm.radiiAndMieG.z, nuR)) * atm.skyRadToLum.xyz;
+    let miePhRefl = min(miePhase(atm.radiiAndMieG.z, nuR), mix(0.45, 2.2, clearSkyW * fogReflDamp));
+    var envRefl = (reflScat * rayleighPhase(nuR) + reflMie * miePhRefl) * atm.skyRadToLum.xyz;
+
+    // 흐림·안개·저고도 태양 프레임에서는 부드러운 천공 확산 반사로 수렴시켜 평면적 과다 반사 방지
+    let overcastRefl = light.skyIrr * vec3<f32>(0.76, 0.85, 0.98) * (0.28 / PI);
+    let lowSunReflScale = mix(0.56, 0.84, smoothstep(0.0, 0.25, sunDir.y));
+    envRefl = mix(overcastRefl, envRefl * lowSunReflScale, clearSkyW * fogReflDamp);
 
     // 아래 방향을 비추는 반사광은 건너편 도시/지면 톤으로 감쇠
     let downW = smoothstep(0.05, -0.25, R.y);
     let oppWallRad = vec3<f32>(0.11, 0.115, 0.125) * (light.skyIrr * 0.65 + light.sunIrr * 0.25) * (1.0 / PI);
     envRefl = mix(envRefl, oppWallRad, downW * 0.78);
 
-    // 태양 원반 반사 번쩍임 (창문별 기울기 차이에 따라 맞는 창만 강하게 반짝임)
+    // 태양 원반 반사 번쩍임 (맑은 날 창문별 기울기 차이에 따라 맞는 창만 절제된 반짝임)
     let cosSunR = dot(R, sunDir);
     let ang2 = 2.0 * max(0.0, 1.0 - cosSunR);
-    let sunGlint = light.sunIrr * (exp(-ang2 / 0.0024) * 0.42 + exp(-ang2 / 0.04) * 0.03) * smoothstep(-0.02, 0.06, sunDir.y) * smoothstep(0.0, 0.08, dot(gN, sunDir));
+    let sunGlint = light.sunIrr * (exp(-ang2 / 0.0022) * 0.20 + exp(-ang2 / 0.035) * 0.012)
+      * smoothstep(-0.02, 0.06, sunDir.y) * smoothstep(0.0, 0.08, dot(gN, sunDir))
+      * clearSkyW * fogReflDamp;
 
-    surfaceRad = mix(surfaceRad, envRefl + emission, clamp(fresnel * glassMask, 0.0, 0.88)) + sunGlint * fresnel * glassMask;
+    let reflMix = clamp(fresnel * glassMask * mix(0.58, 0.80, clearSkyW), 0.0, 0.72);
+    surfaceRad = mix(surfaceRad, envRefl + emission * 0.88, reflMix) + sunGlint * fresnel * glassMask;
   }
 
   let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);

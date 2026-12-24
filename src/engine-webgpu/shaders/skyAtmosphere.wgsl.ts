@@ -168,6 +168,40 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   // 경계층 연무·안개 기반 지평선 베일 (태양 직달 경로 감쇠 + 두터운 안개 등방성 전환)
   let hazeExt = max(frame.flags.w, 0.0);
+
+  // 맑은 하늘·저연무 박명 아치(Twilight Arch) · 비너스의 띠(Belt of Venus) · 대일점(Earth's Shadow) 냉각
+  // 안개 낀 일출·일몰(hazeExt >= 0.45)에서는 완전히 비활성화해 d8c35e2b 감쇠 수정을 100% 보존합니다.
+  let twWindow = smoothstep(-0.135, -0.020, sunAlt) * smoothstep(0.045, -0.005, sunAlt);
+  let twClearSky = 1.0 - smoothstep(0.12, 0.45, hazeExt);
+  if (twWindow > 0.001 && twClearSky > 0.001 && rd.y > -0.025 && rd.y < 0.42) {
+    let sunH = select(vec2<f32>(1.0, 0.0), normalize(sunDir.xz), dot(sunDir.xz, sunDir.xz) > 1e-8);
+    let rdH = select(vec2<f32>(1.0, 0.0), normalize(rd.xz), dot(rd.xz, rd.xz) > 1e-8);
+    let cosAz = dot(rdH, sunH);
+    let el = max(rd.y, 0.0);
+    let horFade = smoothstep(-0.020, 0.010, rd.y);
+
+    let rUpper = clampRadius(atm, botR + clamp(3.5 + max(-sunDir.y, 0.0) * 85.0, 3.5, 14.0));
+    let twSkyRad = sampleIrradiance2D(atm, irradianceTex, linearSamp, rUpper, muS) * atm.skyRadToLum.xyz * (1.0 / PI);
+
+    // 1) 태양 방위 지평선 살구·황금빛 여명 아치 (구면 다중산란 보정)
+    let twSolarAz = pow(max(0.0, 0.34 + 0.66 * cosAz), 2.1);
+    let twSolarEl = exp(-el / 0.072);
+    let twSolarArch = twSkyRad * vec3<f32>(1.12, 0.92, 0.72) * (twSolarAz * twSolarEl * 0.11);
+
+    // 2) 대일점(태양 반대편) 지구 그림자 냉각 + 상단 비너스의 띠(Belt of Venus) 장미빛 워밍
+    let antiAz = pow(clamp(0.5 - 0.5 * cosAz, 0.0, 1.0), 1.7);
+    let venusCenter = clamp(0.042 + max(-sunAlt, 0.0) * 0.85, 0.042, 0.135);
+    let dv = (el - venusCenter) / 0.062;
+    let venusBand = exp(-(dv * dv)) * smoothstep(0.0, 0.032, rd.y);
+    let beltOfVenus = twSkyRad * vec3<f32>(1.18, 0.80, 0.88) * (antiAz * venusBand * 0.072);
+
+    let shadowFade = smoothstep(0.020, -0.025, sunAlt);
+    let earthShadow = exp(-el / 0.045) * antiAz * shadowFade * twWindow * twClearSky * horFade;
+    skyRad *= mix(vec3<f32>(1.0), vec3<f32>(0.78, 0.88, 1.08), clamp(earthShadow * 0.85, 0.0, 0.85));
+
+    skyRad += (twSolarArch + beltOfVenus) * (twWindow * twClearSky * horFade);
+  }
+
   var discHazeT = vec3<f32>(1.0);
   var horizonGlow = vec3<f32>(0.0);
   var horizonFogBlend: f32 = 0.0;
