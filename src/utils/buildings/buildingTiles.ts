@@ -24,6 +24,8 @@ import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nat
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
+import { loadBridgeSet, type BridgeDeck } from './bridgeDecks';
+import { riversOn } from '../terrain/riverTrial';
 
 const IS_WEB = isBrowserRuntime();
 
@@ -62,6 +64,8 @@ export interface BuildingMeshData {
   vertexCount: number;
   /** 일부 MVT 타일 수신 실패로 불완전하게 생성된 메시 여부(캐시 저장 제외 · 백그라운드 재시도 대상) */
   partial?: boolean;
+  /** 물길 시험판의 다리 상판(기하에는 안 섞고 `BuildingField` 가 따로 만듭니다). */
+  bridges?: BridgeDeck[];
 }
 
 const DEFAULT_HEIGHT_BY_TYPE: Record<string, number> = {
@@ -987,6 +991,16 @@ async function buildMergedBuildingGeometryNative(
  * `onProgress` 는 타일이 하나 끝날 때마다 불립니다(샌드박스의 "주변 불러오는 중 · 건물 62 %" 막대). 캐시에 있으면 한 번도 안 불립니다.
  */
 export async function fetchNearbyBuildings(
+  lat: number,
+  lon: number,
+  opts: { radiusM?: number; signal?: AbortSignal; forceRefresh?: boolean; onProgress?: (p: BuildingFetchProgress) => void } = {},
+): Promise<BuildingMeshData | null> {
+  if (!riversOn()) return fetchBuildingMesh(lat, lon, opts);
+  const [mesh, bridges] = await Promise.all([fetchBuildingMesh(lat, lon, opts), loadBridgeSet(lat, lon)]);
+  return mesh ? { ...mesh, bridges: bridges.decks } : null;
+}
+
+async function fetchBuildingMesh(
   lat: number,
   lon: number,
   opts: { radiusM?: number; signal?: AbortSignal; forceRefresh?: boolean; onProgress?: (p: BuildingFetchProgress) => void } = {},

@@ -1013,7 +1013,8 @@ export async function writeFarLightDiskCache(
  * 둘 중 하나가 비면 다른 쪽을 그대로 돌려줍니다.
  */
 export function concatBuildingMeshData(a: BuildingMeshData | null, b: BuildingMeshData | null): BuildingMeshData | null {
-  if (!a || a.vertexCount === 0) return b;
+  const bridges = a?.bridges ?? b?.bridges;
+  if (!a || a.vertexCount === 0) return b && bridges ? { ...b, bridges } : b;
   if (!b || b.vertexCount === 0) return a;
   const cat = (x: Float32Array, y: Float32Array) => { const o = new Float32Array(x.length + y.length); o.set(x, 0); o.set(y, x.length); return o; };
   const sa = a.styles ?? new Float32Array(a.vertexCount);
@@ -1027,5 +1028,6 @@ export function concatBuildingMeshData(a: BuildingMeshData | null, b: BuildingMe
     styles: cat(sa, sb),
     buildingCount: a.buildingCount + b.buildingCount,
     vertexCount: a.vertexCount + b.vertexCount,
+    ...(bridges ? { bridges } : {}),
   };
 }

@@ -11,4 +11,4 @@ const on =
 
 export const riversOn = (): boolean => on;
 /** 지형 타일 캐시 이름 앞가지(꺼져 있으면 빈 글자라 예전 캐시 그대로). */
-export const RIVER_CACHE_TAG = on ? 'riv1_' : '';
+export const RIVER_CACHE_TAG = on ? 'riv2_' : '';

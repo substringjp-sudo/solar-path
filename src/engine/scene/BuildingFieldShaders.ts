@@ -7,6 +7,13 @@ import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { GROUND_PROJECT_GLSL, RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
+import { DECK_ELEV_GLSL } from '../../utils/buildings/bridgeDecks';
+import { riversOn } from '../../utils/terrain/riverTrial';
+
+/** 상판 정점의 깊이만 앞으로(셰이더의 `d` 를 씁니다). */
+export const DECK_PULL = riversOn() ? ' - bf_deckPull(d)' : '';
+/** 물길 시험판의 다리 상판: 켰을 때만 셰이더 글자가 달라집니다. */
+export const deckElev = (g: string, eyeOffset: string): string => (riversOn() ? `bf_deckElev(${g}, g, ${eyeOffset})` : `bf_groundElev(${g})`);
 
 export const BUILDING_VERT = /* glsl */ `
 precision highp float;
@@ -72,7 +79,7 @@ float bf_groundElev(vec2 g) {
   if (w <= 0.001) return hFar;
   return mix(hFar, hFine, w);
 }
-
+${riversOn() ? DECK_ELEV_GLSL : ''}
 float bf_ringRadius(float distM) {
   float t = log(max(distM, ${RADIUS_REF_NEAR_M.toFixed(1)}) / ${RADIUS_REF_NEAR_M.toFixed(1)})
           / log(${RADIUS_REF_FAR_M.toFixed(1)} / ${RADIUS_REF_NEAR_M.toFixed(1)});
@@ -88,7 +95,7 @@ void main() {
   #endif
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  float r = bf_ringRadius(d);
+  float r = bf_ringRadius(d)${DECK_PULL};
   #ifdef TERRAIN_WINDOW_OUT
   // Windows ANGLE D3D11 24비트 depth buffer에서 polygonOffset(-1,-1)만으로는 벽과 Z-fighting이 생기므로
   // 창문 패스만 반경 r을 카메라 쪽으로 미세하게(0.008) 당겨 벽면 앞에 안정적으로 안착시킴
@@ -97,7 +104,7 @@ void main() {
 
   // 건물 중심 지반 고도에 상대 높이(position.y)를 더해 경사지 위에서도 옥상이 수평을 유지
   vec2 gCenter = aGroundPos - uBldEyeOffset;
-  float baseElevM = bf_groundElev(gCenter);
+  float baseElevM = ${deckElev('gCenter', 'uBldEyeOffset')};
   float h = baseElevM + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
 
@@ -176,8 +183,8 @@ void main() {
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
-  float r = bf_ringRadius(d) - 0.02;
-  float h = bf_groundElev(g) + position.y;
+  float r = bf_ringRadius(d) - 0.02${DECK_PULL};
+  float h = ${deckElev('g', 'mix(uUrbanEyeOffset, uBldEyeOffset, aLampFrame)')} + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d;

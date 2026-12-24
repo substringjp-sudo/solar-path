@@ -6,6 +6,8 @@ import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
+import { DECK_MATERIAL_GLSL } from '../../utils/buildings/bridgeDecks';
+import { riversOn } from '../../utils/terrain/riverTrial';
 import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
 import { nearSwitch, NEAR_WINDOW_GLSL, NEAR_WINDOW_LIGHT_GLSL, NEAR_WINDOW_LIT_GLSL } from './nearDetailGlsl'; import { getDefaultEngineProfile } from '../volumetric/engineProfile';
 
@@ -201,7 +203,7 @@ void bf_facadeMaterial(
   }
   float bldSnowPatch = smoothstep(1.0 - rawBldSnow * 1.15, 1.0 - rawBldSnow * 0.35 + 0.08, bTone);
   float bldSnow = rawBldSnow * mix(bldSnowPatch, 1.0, smoothstep(0.45, 0.85, rawBldSnow));
-
+${riversOn() ? DECK_MATERIAL_GLSL : ''}
   if (abs(n.y) > 0.5) {
     float isSloped = step(n.y, 0.99);
     vec3 flatRoofTone = vStyle < 0.5

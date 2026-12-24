@@ -45,6 +45,8 @@ RANK = {"river": 4, "canal": 3, "stream": 2, "drain": 1, "ditch": 0}
 MAX_CUT = {"river": 12.0, "canal": 6.0, "stream": 6.0, "drain": 3.0, "ditch": 3.0}
 QUANT = 0.2            # 수위 = 낮은 고도의 이 분위수(표면 자료의 솟음은 물이 아니라 구조물)
 SMOOTH_M = 250.0       # 보가 없는 자리의 층을 고르는 길이
+WIDE_DROP_M = 2.0      # 넓은 강은 이만큼 더 내림(표면 자료의 강 수면은 실제보다 높게 나옴 · 다리 아래 틈)
+WIDE_HALF_M = 40.0     # 넓은 강 = 물가까지 이보다 먼 자리가 있는 물
 BANK_SLOPE = 0.5       # 물가 비탈(1:2)
 BANK_FREE_M = 0.4      # 물가 땅은 수면보다 이만큼 위에서 시작
 KEEP_M = 0.5           # 화소 하나라도 이만큼 바뀐 타일만 담음
@@ -470,6 +472,18 @@ def main() -> int:
             for j in down.get(i, []):
                 if level[j] > level[i]:
                     level[j] = level[i]
+
+    # 넓은 강을 더 내립니다. 하류로는 그대로 이어지고, 지류는 합류점에서 1 % 비탈로 따라 내려갑니다(순서는 그대로).
+    if WIDE_DROP_M > 0:
+        wide = in_water & (lk == 0) & (at(ndimage_max, P) >= WIDE_HALF_M)
+        drop = np.where(wide, WIDE_DROP_M, 0.0)
+        for i in reversed(order):
+            for j in down.get(i, []):
+                drop[i] = max(drop[i], drop[j] - 0.01 * STEP_M)
+        for i in order:   # 하류 전파는 마지막에: 갈라지는 자리에서 다른 갈래가 덜 내려가 거꾸로 흐르지 않게
+            for j in down.get(i, []):
+                drop[j] = max(drop[j], drop[i])
+        level = np.maximum(level - drop, np.minimum(level, 0.5))   # 바다 높이 아래로는 안 내림
 
     # ── 확인: 어디서도 위로 흐르지 않는가 ──
     worst, bad, edges = 0.0, 0, 0

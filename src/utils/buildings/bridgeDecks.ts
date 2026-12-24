@@ -1,0 +1,455 @@
+/**
+ * bridgeDecks.ts — 물을 건너는 다리 상판(물길 시험판 `riversOn()` 에서만).
+ *
+ * 지도 타일의 도로에는 높이도 층 순서도 없고 `brunnel=bridge` 표시만 있습니다. 그래서 **물을 가로지르는 다리만** 골라
+ * 양쪽 둑 두 점의 땅 높이를 잇는 곧은 상판을 놓습니다. 고가도로 · 교차로 · 땅 위 도로는 그대로입니다(사용자와 정함).
+ *
+ * - 물 위를 따라 길게 달리는 고가(강변북로, 내부순환로 등)는 뺍니다: 건너는 자리에서 도로와 직각인 양쪽으로 물이 건너는 길이만큼 이어져야 다리.
+ * - 높이는 CPU 에서 재지 않습니다. 정점마다 둑 두 점(A, B)과 비율 t 를 주면 정점 셰이더가 지형 높이를 섞습니다(`DECK_ELEV_GLSL`) —
+ *   지형이 나중에 와도, 자리가 바뀌어도 어긋나지 않습니다.
+ */
+import * as THREE from 'three';
+import type { BuildingMeshData } from './buildingTiles';
+import { decodeMvtTile, fetchMvtTileRaw, ROAD_WIDTH_M, tileListForRadius, tilePointToLonLat, type UrbanMaskResult } from './mvtTiles';
+
+/** 촘촘한 지형(z13 3×3 장)이 덮는 거리. 밖은 성긴 지형이라 물도 덜 깎여 있어 예전처럼 납작한 도로로 둡니다. */
+const REACH_M = 3000;
+const GRID_M = 5;
+const HALF_M = REACH_M + 400;
+const N = Math.ceil((2 * HALF_M) / GRID_M);
+/**
+ * 물가에서 이만큼 안쪽까지를 둑으로 봅니다(한강: 물가에서 60~120 m 떨어진 땅이 물보다 7~16 m 위).
+ * 좁은 물에서는 물 폭 + 40 m 까지만 — 개울을 지나는 긴 고가도로가 통째로 다리가 되지 않게.
+ */
+const BANK_REACH_M = 150;
+/** 길이에 견준 양 끝 거리. 이보다 굽으면 나들목 램프라 상판을 놓지 않습니다. */
+const MIN_STRAIGHT = 0.9;
+/** 섬 · 모래톱을 사이에 둔 물은 한 다리로 봅니다. */
+const ISLAND_GAP_M = 400;
+const STEP_M = 5;
+/** 상판 끝에서 이만큼은 땅 위 도로 칠을 지우지 않습니다. */
+const END_KEEP_M = 25;
+const MESH_STEP_M = 10;
+/** 상판이 땅과 겹쳐 깜박이지 않게 띄우는 높이. */
+export const DECK_LIFT_M = 0.4;
+export const DECK_STYLE = 4;
+const WATERWAY_HALF_M: Record<string, number> = { river: 7, canal: 5.5, stream: 2.6, drain: 2.6, ditch: 2.6 };
+
+export interface XZ { x: number; z: number }
+export interface BridgeDeck {
+  /** 상판 중심선(관측자 기준 동 · 남 m)과 그 자리의 비율(0 = 둑 A, 1 = 둑 B). */
+  pts: XZ[];
+  t: number[];
+  a: XZ;
+  b: XZ;
+  widthM: number;
+  lanes: number;
+  /** 옆 상판의 둑 높이를 빌려 쓰는 상판: 양 끝은 제 땅에 닿게 이 길이만큼에서 내려앉음(0 = 제 둑을 그대로 씀). */
+  landM: number;
+}
+interface Chain { pts: XZ[]; widthM: number }
+
+const dist = (p: XZ, q: XZ) => Math.hypot(p.x - q.x, p.z - q.z);
+
+/** 5 m 칸 지도(1 = 물, 또는 땅 위 도로). 면은 섬(구멍)을 살려 짝홀 채우기, 선은 폭만큼 찍습니다. */
+class CellGrid {
+  readonly d = new Uint8Array(N * N);
+  at(x: number, z: number): boolean {
+    const i = Math.floor((x + HALF_M) / GRID_M), j = Math.floor((z + HALF_M) / GRID_M);
+    return i >= 0 && j >= 0 && i < N && j < N && this.d[j * N + i] > 0;
+  }
+  polygon(rings: XZ[][]): void {
+    let lo = Infinity, hi = -Infinity;
+    for (const r of rings) for (const p of r) { lo = Math.min(lo, p.z); hi = Math.max(hi, p.z); }
+    const j0 = Math.max(0, Math.floor((lo + HALF_M) / GRID_M)), j1 = Math.min(N - 1, Math.floor((hi + HALF_M) / GRID_M));
+    for (let j = j0; j <= j1; j++) {
+      const z = (j + 0.5) * GRID_M - HALF_M;
+      const xs: number[] = [];
+      for (const r of rings) {
+        for (let k = 0; k < r.length; k++) {
+          const p = r[k], q = r[(k + 1) % r.length];
+          if (p.z <= z === q.z <= z) continue;
+          xs.push(p.x + ((z - p.z) * (q.x - p.x)) / (q.z - p.z));
+        }
+      }
+      xs.sort((m, n) => m - n);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const i0 = Math.max(0, Math.ceil((xs[k] + HALF_M) / GRID_M - 0.5)), i1 = Math.min(N - 1, Math.floor((xs[k + 1] + HALF_M) / GRID_M - 0.5));
+        if (i1 >= i0) this.d.fill(1, j * N + i0, j * N + i1 + 1);
+      }
+    }
+  }
+  line(pts: XZ[], halfM: number): void {
+    for (let k = 1; k < pts.length; k++) {
+      const p = pts[k - 1], q = pts[k];
+      if (Math.max(p.x, q.x) < -HALF_M || Math.min(p.x, q.x) > HALF_M || Math.max(p.z, q.z) < -HALF_M || Math.min(p.z, q.z) > HALF_M) continue;
+      const n = Math.max(1, Math.ceil(dist(p, q) / 2)), r = Math.ceil(halfM / GRID_M);
+      for (let s = 0; s <= n; s++) {
+        const x = p.x + ((q.x - p.x) * s) / n, z = p.z + ((q.z - p.z) * s) / n;
+        const ci = Math.floor((x + HALF_M) / GRID_M), cj = Math.floor((z + HALF_M) / GRID_M);
+        for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
+          if (i < 0 || j < 0 || i >= N || j >= N) continue;
+          if (Math.hypot((i + 0.5) * GRID_M - HALF_M - x, (j + 0.5) * GRID_M - HALF_M - z) <= Math.max(halfM, GRID_M * 0.75)) this.d[j * N + i] = 1;
+        }
+      }
+    }
+  }
+}
+
+/** 타일 경계나 길 나눔으로 끊긴 다리 선을 곧게 이어지는 짝끼리 잇습니다. */
+export function stitchBridgeLines(lines: Chain[]): Chain[] {
+  const rest = lines.filter((l) => l.pts.length > 1);
+  const out: Chain[] = [];
+  const TOL = 4;
+  while (rest.length > 0) {
+    const cur = rest.pop()!;
+    let pts = cur.pts;
+    for (let side = 0; side < 2; side++) {
+      for (;;) {
+        const end = pts[pts.length - 1], prev = pts[pts.length - 2];
+        const l0 = dist(prev, end) || 1;
+        let best = -1, bestDot = 0.85, flip = false;
+        for (let i = 0; i < rest.length; i++) {
+          if (rest[i].widthM !== cur.widthM) continue;
+          const q = rest[i].pts;
+          for (const rev of [false, true]) {
+            const s = rev ? q[q.length - 1] : q[0], n = rev ? q[q.length - 2] : q[1];
+            if (dist(s, end) > TOL) continue;
+            const l1 = dist(s, n) || 1;
+            const dot = ((end.x - prev.x) * (n.x - s.x) + (end.z - prev.z) * (n.z - s.z)) / (l0 * l1);
+            if (dot > bestDot) { bestDot = dot; best = i; flip = rev; }
+          }
+        }
+        if (best < 0) break;
+        const q = rest.splice(best, 1)[0].pts;
+        pts = pts.concat((flip ? [...q].reverse() : q).slice(1));
+      }
+      pts = [...pts].reverse();
+    }
+    out.push({ pts, widthM: cur.widthM });
+  }
+  return out;
+}
+
+/** 같은 간격(STEP_M)으로 다시 찍은 점. */
+function resample(pts: XZ[], step: number): XZ[] {
+  const out: XZ[] = [pts[0]];
+  let left = step;
+  for (let k = 1; k < pts.length; k++) {
+    const p = pts[k - 1], q = pts[k], len = dist(p, q);
+    let s = left;
+    for (; s <= len; s += step) out.push({ x: p.x + ((q.x - p.x) * s) / len, z: p.z + ((q.z - p.z) * s) / len });
+    left = s - len;
+  }
+  const end = pts[pts.length - 1];
+  if (dist(out[out.length - 1], end) > 0.5) out.push(end);
+  return out;
+}
+
+/** 물을 가로지르는 구간만 상판으로. `wet(x, z)` 는 물인가. */
+export function decksFromChains(chains: Chain[], wet: (x: number, z: number) => boolean, reachM = REACH_M): BridgeDeck[] {
+  const raw: { pts: XZ[]; widthM: number }[] = [];
+  for (const c of chains) {
+    const core = resample(c.pts, STEP_M);
+    if (core.length < 2) continue;
+    // 다리 선이 물가 칸에서 끝나면 그 방향으로 30 m 까지 이어 마른 땅을 찾습니다.
+    const extend = (end: XZ, prev: XZ): XZ[] => {
+      const l = dist(end, prev) || 1, add: XZ[] = [];
+      for (let k = 1; k <= 6 && wet(add.length ? add[add.length - 1].x : end.x, add.length ? add[add.length - 1].z : end.z); k++) {
+        add.push({ x: end.x + ((end.x - prev.x) / l) * STEP_M * k, z: end.z + ((end.z - prev.z) / l) * STEP_M * k });
+      }
+      return add;
+    };
+    const p = [...extend(core[0], core[1]).reverse(), ...core, ...extend(core[core.length - 1], core[core.length - 2])];
+    const w = p.map((q) => wet(q.x, q.z));
+    const spans: [number, number][] = [];
+    for (let i = 0; i < p.length; i++) {
+      if (!w[i]) continue;
+      let j = i;
+      while (j + 1 < p.length && w[j + 1]) j++;
+      if (i > 0 && j < p.length - 1) {
+        // 건너는가, 따라가는가: 도로와 직각인 양쪽으로 물이 어디까지 이어지나. 바로 옆 섬(마포대교 옆 밤섬)에 걸리지 않게 세 자리에서 봅니다.
+        const span = (j - i + 1) * STEP_M;
+        const m = p[(i + j) >> 1], e = p[j + 1], s = p[i - 1], l = dist(s, e) || 1;
+        const nx = -(e.z - s.z) / l, nz = (e.x - s.x) / l;
+        const ext = (sg: number) => Math.max(...[0.25, 0.5, 0.75].map((f) => {
+          const c = p[Math.round(i + (j - i) * f)];
+          let r = 0;
+          while (r < span && wet(c.x + nx * sg * (r + STEP_M), c.z + nz * sg * (r + STEP_M))) r += STEP_M;
+          return r;
+        }));
+        const inside = Math.hypot(m.x, m.z) < reachM;
+        if (inside && (span <= 15 || Math.min(ext(1), ext(-1)) >= span * 0.25)) spans.push([i, j]);
+      }
+      i = j;
+    }
+    for (let k = 0; k < spans.length; k++) {
+      const [i] = spans[k];
+      let j = spans[k][1];
+      while (k + 1 < spans.length && (spans[k + 1][0] - j) * STEP_M <= ISLAND_GAP_M) j = spans[++k][1];
+      const r = Math.round(Math.min(BANK_REACH_M, 40 + (j - i + 1) * STEP_M) / STEP_M);
+      raw.push({ pts: p.slice(Math.max(0, i - r), Math.min(p.length, j + r + 1)), widthM: c.widthM });
+    }
+  }
+  // 나란한 왕복 상판은 같은 두 둑 점을 써서 높이를 맞춥니다(긴 것부터).
+  raw.sort((m, n) => n.pts.length - m.pts.length);
+  const out: BridgeDeck[] = [];
+  for (const d of raw) {
+    let a = d.pts[0], b = d.pts[d.pts.length - 1];
+    const l = dist(a, b);
+    if (l < 8 || l < MIN_STRAIGHT * d.pts.reduce((sum, q, k) => sum + (k > 0 ? dist(d.pts[k - 1], q) : 0), 0)) continue;
+    const mate = out.find((o) => {
+      const L = dist(o.a, o.b), ux = (o.b.x - o.a.x) / L, uz = (o.b.z - o.a.z) / L;
+      if (Math.abs(((b.x - a.x) * ux + (b.z - a.z) * uz) / l) < 0.97) return false;
+      const off = (q: XZ) => Math.abs((q.x - o.a.x) * -uz + (q.z - o.a.z) * ux), along = (q: XZ) => ((q.x - o.a.x) * ux + (q.z - o.a.z) * uz) / L;
+      const lo = Math.min(along(a), along(b)), hi = Math.max(along(a), along(b));
+      return Math.max(off(a), off(b)) < 45 && lo > -0.15 && hi < 1.15 && hi - lo > 0.6;
+    });
+    if (mate) { a = mate.a; b = mate.b; }
+    const L = dist(a, b), ux = (b.x - a.x) / L, uz = (b.z - a.z) / L;
+    const pts = resample(d.pts, MESH_STEP_M);
+    out.push({
+      pts, a, b, widthM: d.widthM, lanes: Math.max(1, Math.round((d.widthM - 1.5) / 3.3)), landM: mate ? Math.min(40, l / 3) : 0,
+      t: pts.map((q) => Math.min(1, Math.max(0, ((q.x - a.x) * ux + (q.z - a.z) * uz) / L))),
+    });
+  }
+  return out;
+}
+
+/** 상판 목록과, 그 밑을 지나는 땅 위 도로인가(칠을 지우면 안 되는 자리). */
+export interface BridgeSet { decks: BridgeDeck[]; groundRoad: (x: number, z: number) => boolean }
+const cache = new Map<string, Promise<BridgeSet>>();
+
+async function loadAt(lat: number, lon: number): Promise<BridgeSet> {
+  const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const grid = new CellGrid(), ground = new CellGrid();
+  const lines: Chain[] = [];
+  let failed = 0;
+  await Promise.all(tileListForRadius(lat, lon, REACH_M + 200, 13).map(async (tc) => {
+    const raw = await fetchMvtTileRaw(tc).catch(() => null);
+    if (!raw) { failed++; return; }
+    const { water, waterway, transportation } = decodeMvtTile(raw, new Set(['water', 'waterway', 'transportation']));
+    const local = (p: { x: number; y: number }, ext: number): XZ => {
+      const c = tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext);
+      return { x: (c.lon - lon) * mLon, z: -(c.lat - lat) * mLat };
+    };
+    for (const f of water?.features ?? []) if (f.type === 3) grid.polygon(f.rings.map((r) => r.map((p) => local(p, water.extent || 4096))));
+    for (const f of waterway?.features ?? []) {
+      const br = String(f.props.brunnel ?? '');
+      if (f.type !== 2 || br === 'tunnel' || br === 'culvert') continue;
+      const h = WATERWAY_HALF_M[String(f.props.class ?? '').toLowerCase()] ?? 2.6;
+      for (const r of f.rings) grid.line(r.map((p) => local(p, waterway.extent || 4096)), h);
+    }
+    const ext = transportation?.extent || 4096;
+    for (const f of transportation?.features ?? []) {
+      const w = ROAD_WIDTH_M[String(f.props.class ?? '').toLowerCase()];
+      const kind = String(f.props.brunnel ?? '');
+      if (f.type !== 2 || !w || kind === 'tunnel') continue;
+      if (kind !== 'bridge') { for (const r of f.rings) ground.line(r.map((p) => local(p, ext)), w * 0.5 + 3); continue; }
+      // 타일 밖 여유분을 잘라야 옆 타일 조각과 끝이 맞닿습니다.
+      for (const r of f.rings) for (const piece of clipToTile(r, ext)) lines.push({ widthM: w, pts: piece.map((p) => local(p, ext)) });
+    }
+  }));
+  if (failed > 0) cache.delete(`${lat},${lon}`);
+  return { decks: decksFromChains(stitchBridgeLines(lines), (x, z) => grid.at(x, z)), groundRoad: (x, z) => ground.at(x, z) };
+}
+
+/** 선을 [0, ext]² 안쪽 조각들로 자릅니다. */
+export function clipToTile(r: { x: number; y: number }[], ext: number): { x: number; y: number }[][] {
+  const out: { x: number; y: number }[][] = [];
+  let cur: { x: number; y: number }[] = [];
+  for (let k = 1; k < r.length; k++) {
+    const p = r[k - 1], q = r[k], dx = q.x - p.x, dy = q.y - p.y;
+    let t0 = 0, t1 = 1;
+    for (const [d, o] of [[dx, p.x], [dy, p.y]]) {
+      if (d === 0) { if (o < 0 || o > ext) t1 = -1; continue; }
+      const u = (0 - o) / d, v = (ext - o) / d;
+      t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+    }
+    if (t1 <= t0) { if (cur.length > 1) out.push(cur); cur = []; continue; }
+    if (cur.length === 0 || t0 > 0) { if (cur.length > 1) out.push(cur); cur = [{ x: p.x + dx * t0, y: p.y + dy * t0 }]; }
+    cur.push({ x: p.x + dx * t1, y: p.y + dy * t1 });
+    if (t1 < 1) { out.push(cur); cur = []; }
+  }
+  if (cur.length > 1) out.push(cur);
+  return out;
+}
+
+/** 관측자 둘레 다리 상판. 건물 · 포장 지도의 기준점이 조금 달라, 셋째 자리 위경도에서 한 번만 만들고 옮겨 씁니다. */
+export async function loadBridgeSet(lat: number, lon: number): Promise<BridgeSet> {
+  const la = Number(lat.toFixed(3)), lo = Number(lon.toFixed(3)), key = `${la},${lo}`;
+  let job = cache.get(key);
+  if (!job) {
+    job = loadAt(la, lo).catch(() => { cache.delete(key); return { decks: [], groundRoad: () => false }; });
+    cache.set(key, job);
+    if (cache.size > 4) cache.delete(cache.keys().next().value!);
+  }
+  const set = await job;
+  const dx = (lo - lon) * 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)), dz = -(la - lat) * 111320;
+  if (dx === 0 && dz === 0) return set;
+  const mv = (p: XZ): XZ => ({ x: p.x + dx, z: p.z + dz });
+  return {
+    decks: set.decks.map((d) => ({ ...d, pts: d.pts.map(mv), a: mv(d.a), b: mv(d.b) })),
+    groundRoad: (x, z) => set.groundRoad(x - dx, z - dz),
+  };
+}
+
+/** 이 자리가 상판 위인가 — 위면 높이를 정하는 둑 두 점과 비율. */
+export function deckAt(decks: BridgeDeck[], x: number, z: number, padM = 0): { deck: BridgeDeck; t: number } | null {
+  for (const deck of decks) {
+    const r = deck.widthM * 0.5 + padM;
+    for (let k = 1; k < deck.pts.length; k++) {
+      const p = deck.pts[k - 1], q = deck.pts[k], ex = q.x - p.x, ez = q.z - p.z, l2 = ex * ex + ez * ez;
+      if (l2 < 1e-6) continue;
+      const u = ((x - p.x) * ex + (z - p.z) * ez) / l2;
+      if (u < 0 || u > 1) continue;
+      if (Math.abs((x - p.x) * ez - (z - p.z) * ex) > r * Math.sqrt(l2)) continue;
+      return { deck, t: deck.t[k - 1] + (deck.t[k] - deck.t[k - 1]) * u };
+    }
+  }
+  return null;
+}
+
+/** 상판 아래에 칠해 둔 다리 도로와 가로등 웅덩이를 지웁니다(그 밑을 지나는 땅 위 도로와 이어지는 도로는 그대로). */
+export function clearPaveUnderDecks(mask: UrbanMaskResult, { decks, groundRoad }: BridgeSet): UrbanMaskResult {
+  const pave = mask.pave, wh = mask.waterHi;
+  if (!pave || !wh || wh.size !== pave.size || decks.length === 0) return mask;
+  const n = pave.size, H = pave.halfM, cell = (2 * H) / n;
+  const data = new Uint8Array(pave.data), lamp = pave.lamp ? new Uint8Array(pave.lamp) : undefined;
+  for (const d of decks) {
+    const r = d.widthM * 0.5 + 9;   // 도로 칠의 인도 · 번짐까지
+    let total = 0, before = 0;
+    for (let k = 1; k < d.pts.length; k++) total += dist(d.pts[k - 1], d.pts[k]);
+    for (let k = 1; k < d.pts.length; k++) {
+      const p = d.pts[k - 1], q = d.pts[k], l = dist(p, q);
+      const from = before; before += l;
+      if (l < 1e-3) continue;
+      const ux = (q.x - p.x) / l, uz = (q.z - p.z) / l;
+      const ix = (v: number) => Math.min(n - 1, Math.max(0, Math.floor((v + H) / cell)));
+      if (Math.max(Math.abs((p.x + q.x) / 2), Math.abs((p.z + q.z) / 2)) > H + r) continue;
+      for (let j = ix(Math.min(p.z, q.z) - r); j <= ix(Math.max(p.z, q.z) + r); j++) {
+        for (let i = ix(Math.min(p.x, q.x) - r); i <= ix(Math.max(p.x, q.x) + r); i++) {
+          const o = j * n + i;
+          const gx = (i + 0.5) * cell - H, gz = (j + 0.5) * cell - H, x = gx - p.x, z = gz - p.z, s = x * ux + z * uz;
+          if (s < -cell || s > l + cell || Math.abs(x * uz - z * ux) > r) continue;
+          // 뭍의 양 끝은 칠을 남겨 상판과 땅 위 길이 겹치게 합니다(칠 가장자리가 번져 있어 딱 맞춰 지우면 틈이 보임).
+          if (wh.data[o] < 96 && (groundRoad(gx, gz) || Math.min(from + s, total - from - s) < END_KEEP_M)) continue;
+          data[2 * o] = 0; data[2 * o + 1] = 0;
+          if (lamp) lamp[o] = 0;
+        }
+      }
+    }
+  }
+  return { ...mask, pave: { ...pave, data, lamp } };
+}
+
+export type DeckMesh = BuildingMeshData & { deckAB: Float32Array; deckT: Float32Array; deckEnd: Float32Array };
+
+/** 상판 메시: 윗면(도로) · 옆면 · 밑면. 건물 정점 형식에 둑 두 점(aDeckAB)과 비율+1(aDeckT, 0 = 상판 아님)을 더했습니다. */
+export function buildDeckMesh(decks: BridgeDeck[]): DeckMesh | null {
+  const pos: number[] = [], nor: number[] = [], gnd: number[] = [], wall: number[] = [], ab: number[] = [], tt: number[] = [], en: number[] = [];
+  for (const d of decks) {
+    const n = d.pts.length, h = d.widthM * 0.5;
+    let len = 0;
+    for (let k = 1; k < n; k++) len += dist(d.pts[k - 1], d.pts[k]);
+    const thick = Math.min(2.4, Math.max(0.8, len / 120));
+    // 꺾이는 점은 앞뒤 방향의 평균으로 벌려 틈이 없게 합니다.
+    const side = d.pts.map((_, k) => {
+      const p = d.pts[Math.max(0, k - 1)], q = d.pts[Math.min(n - 1, k + 1)], l = dist(p, q) || 1;
+      return { x: -(q.z - p.z) / l, z: (q.x - p.x) / l };
+    });
+    // 끝에서 landM 안쪽: 가까운 끝점과 그 땅 높이를 따르는 비중(끝 1 → 안쪽 0).
+    const along = [0];
+    for (let k = 1; k < n; k++) along.push(along[k - 1] + dist(d.pts[k - 1], d.pts[k]));
+    const land = d.pts.map((_, k) => {
+      const head = along[k] < len / 2, e = head ? along[k] : len - along[k];
+      return { p: head ? d.pts[0] : d.pts[n - 1], w: d.landM > 0 ? Math.max(0, 1 - e / d.landM) : 0 };
+    });
+    let s = 0;
+    for (let k = 1; k < n; k++) {
+      const s0 = s; s += dist(d.pts[k - 1], d.pts[k]);
+      const v = (kk: number, sg: number, y: number, nx: number, ny: number, nz: number, top: boolean) => {
+        const p = d.pts[kk], m = side[kk];
+        pos.push(p.x + m.x * sg * h, y, p.z + m.z * sg * h);
+        nor.push(nx, ny, nz);
+        gnd.push(d.a.x, d.a.z);
+        if (top) wall.push(sg * h, kk === k ? s : s0, h, d.lanes); else wall.push(-1, -1, 0, 0);
+        ab.push(d.a.x, d.a.z, d.b.x, d.b.z);
+        tt.push(1 + d.t[kk]);
+        en.push(land[kk].p.x, land[kk].p.z, land[kk].w);
+      };
+      const quad = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
+        for (const i of [0, 1, 2, 0, 2, 3]) v(c[i][0], c[i][1], c[i][2], nx, ny, nz, top);
+      };
+      const m = side[k];
+      quad([[k - 1, -1, 0], [k - 1, 1, 0], [k, 1, 0], [k, -1, 0]], 0, 1, 0, true);
+      quad([[k - 1, 1, -thick], [k - 1, -1, -thick], [k, -1, -thick], [k, 1, -thick]], 0, -1, 0);
+      quad([[k - 1, 1, 0], [k - 1, 1, -thick], [k, 1, -thick], [k, 1, 0]], m.x, 0, m.z);
+      quad([[k - 1, -1, -thick], [k - 1, -1, 0], [k, -1, 0], [k, -1, -thick]], -m.x, 0, -m.z);
+    }
+  }
+  const count = tt.length;
+  if (count === 0) return null;
+  return {
+    positions: Float32Array.from(pos), normals: Float32Array.from(nor), groundPos: Float32Array.from(gnd), wallCoords: Float32Array.from(wall),
+    styles: new Float32Array(count).fill(DECK_STYLE), buildingCount: 0, vertexCount: count, deckAB: Float32Array.from(ab), deckT: Float32Array.from(tt), deckEnd: Float32Array.from(en),
+  };
+}
+
+/** 건물 기하 뒤에 상판을 붙입니다. 건물 정점의 비율은 0(= 상판 아님). */
+export function appendDeckMesh(geo: THREE.BufferGeometry, deck: DeckMesh | null): void {
+  const nB = geo.getAttribute('position')?.count ?? 0, nD = deck?.vertexCount ?? 0;
+  const join = (name: string, size: number, add: Float32Array | undefined) => {
+    const old = geo.getAttribute(name)?.array as Float32Array | undefined;
+    const out = new Float32Array((nB + nD) * size);
+    if (old) out.set(old, 0);
+    if (add) out.set(add, nB * size);
+    geo.setAttribute(name, new THREE.BufferAttribute(out, size));
+  };
+  if (deck) {
+    join('position', 3, deck.positions); join('normal', 3, deck.normals); join('aGroundPos', 2, deck.groundPos);
+    join('aWallCoord', 4, deck.wallCoords); join('aStyle', 1, deck.styles);
+  }
+  join('aDeckAB', 4, deck?.deckAB); join('aDeckT', 1, deck?.deckT); join('aDeckEnd', 3, deck?.deckEnd);
+}
+
+/** 정점 셰이더: 상판이면 두 둑의 땅 높이를 잇는 직선, 아니면 그 자리 땅. `bf_groundElev` 뒤에 끼웁니다. */
+export const DECK_ELEV_GLSL = /* glsl */ `
+attribute vec4 aDeckAB;
+attribute float aDeckT;
+attribute vec3 aDeckEnd;   // 끝점(동 · 남)과 그 땅 높이를 따르는 비중
+// g = 상판이 아닐 때 쓰는 자리(건물 중심), gOwn = 이 정점의 자리. 둑이 상판보다 높은 곳에서는 땅을 따라가 묻히지 않습니다.
+float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
+  if (aDeckT < 0.5) return bf_groundElev(g);
+  float h = mix(bf_groundElev(aDeckAB.xy - eyeOffset), bf_groundElev(aDeckAB.zw - eyeOffset), aDeckT - 1.0);
+  if (aDeckEnd.z > 0.0) h = mix(h, bf_groundElev(aDeckEnd.xy - eyeOffset), aDeckEnd.z);
+  return max(h, bf_groundElev(gOwn)) + ${DECK_LIFT_M.toFixed(2)};
+}
+// 가까이에서 내려다보면 상판이 바로 밑 땅에 가려짐(깊이 = 거리의 로그) → 깊이만 앞으로. 80 m 안 5, 400 m 밖 0.3(양재천에서 0 은 가려지고 5 는 다 보임).
+float bf_deckPull(float d) { return aDeckT < 0.5 ? 0.0 : 0.3 + 4.7 * (1.0 - smoothstep(80.0, 400.0, d)); }
+`;
+
+/** 겉칠: 윗면은 아스팔트 · 난간턱 · 차선, 옆 · 밑은 콘크리트. `bf_facadeMaterial` 에서 눈 · 비 값이 정해진 뒤에 끼웁니다. */
+export const DECK_MATERIAL_GLSL = /* glsl */ `
+  if (vStyle > 3.5) {
+    outMatAlb = vec3(0.27, 0.27, 0.26);
+    if (n.y > 0.5) {
+      float dkHalf = vWallCoord.z, dkEdge = dkHalf - abs(vWallCoord.x);
+      float dkPx = max(fwidth(vWallCoord.x), 0.02);
+      float dkCurb = 1.0 - smoothstep(0.9, 0.9 + dkPx, dkEdge);
+      outMatAlb = mix(vec3(0.085, 0.088, 0.096), outMatAlb * 1.1, dkCurb);
+      float dkLaneW = 2.0 * (dkHalf - 1.4) / max(1.0, vWallCoord.w);
+      float dkU = (vWallCoord.x + dkHalf - 1.4) / dkLaneW;
+      float dkLine = abs(fract(dkU + 0.5) - 0.5) * dkLaneW;
+      float dkInner = step(0.5, dkU) * step(dkU, vWallCoord.w - 0.5);
+      float dkDash = mix(1.0, step(fract(vWallCoord.y / 8.0), 0.375), dkInner);
+      float dkMark = (1.0 - smoothstep(0.08, 0.08 + dkPx, dkLine)) * dkDash * (1.0 - dkCurb) * (1.0 - smoothstep(0.35, 1.2, dkPx));
+      outMatAlb = mix(outMatAlb, vec3(0.55), dkMark * 0.8);
+      outMatAlb = mix(outMatAlb, vec3(0.42, 0.45, 0.50), clamp(bldSnow * mix(0.22, 0.85, dkCurb), 0.0, 0.94));
+      outMatAlb *= mix(1.0, 0.76, bldRainWet);
+    } else if (n.y < -0.5) {
+      outMatAlb *= 0.35;
+    }
+    return;
+  }
+`;

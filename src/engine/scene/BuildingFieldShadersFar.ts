@@ -3,7 +3,7 @@ import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosp
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
-import { BUILDING_VERT, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
+import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
 
 /**
  * 원거리(900 m ~ 30 km) 건물의 세로 실루엣 띠 — 낮에는 밝은 대기광·연무에 자연스럽게 묻히고, 밤에는 아주 어두운 암회색/검은색으로 어둠에 묻히며 불빛 점 뒤 배경을 가립니다.
@@ -468,8 +468,8 @@ void main() {
   vec2 worldXZ = localPos.x * fDir + localPos.z * rDir;
   vec2 g = gCenter + worldXZ;
   float d = max(length(g), 0.1);
-  float r = bf_ringRadius(d);
-  float baseElevM = bf_groundElev(gCenter);
+  float r = bf_ringRadius(d)${DECK_PULL};
+  float baseElevM = ${deckElev('gCenter', 'uUrbanEyeOffset')};
   float h = baseElevM + localPos.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
