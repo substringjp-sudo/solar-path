@@ -37,7 +37,21 @@ const smoothstepNum = (e0: number, e1: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-export const EarthGlobeGL: React.FC<Props> = ({
+const areEarthGlobePropsEqual = (a: Props, b: Props) =>
+  a.width === b.width && a.height === b.height && a.cx === b.cx && a.cy === b.cy && a.radius === b.radius &&
+  (a.morph ?? 1) === (b.morph ?? 1) && (a.opacity ?? 1) === (b.opacity ?? 1) &&
+  a.rotate[0] === b.rotate[0] && a.rotate[1] === b.rotate[1] && (a.rotate[2] ?? 0) === (b.rotate[2] ?? 0) &&
+  a.subsolar.latitude === b.subsolar.latitude && a.subsolar.longitude === b.subsolar.longitude &&
+  (a.selectedDate?.getTime() ?? 0) === (b.selectedDate?.getTime() ?? 0) &&
+  (a.showClouds ?? true) === (b.showClouds ?? true) && (a.showCloudShadow ?? true) === (b.showCloudShadow ?? true) &&
+  (a.sublunar?.latitude ?? null) === (b.sublunar?.latitude ?? null) && (a.sublunar?.longitude ?? null) === (b.sublunar?.longitude ?? null) &&
+  (a.moonFraction ?? 0.5) === (b.moonFraction ?? 0.5) && (a.auroraKp ?? 2) === (b.auroraKp ?? 2) &&
+  (a.showAurora ?? true) === (b.showAurora ?? true) && (a.groundGrain ?? true) === (b.groundGrain ?? true) &&
+  (a.groundGrainCell ?? 2) === (b.groundGrainCell ?? 2) && (a.cloudRing ?? null) === (b.cloudRing ?? null) &&
+  (a.cloudRingCenter?.lat ?? null) === (b.cloudRingCenter?.lat ?? null) && (a.cloudRingCenter?.lon ?? null) === (b.cloudRingCenter?.lon ?? null) &&
+  a.onReadyChange === b.onReadyChange;
+
+export const EarthGlobeGL = React.memo(function EarthGlobeGL({
   width,
   height,
   cx,
@@ -57,7 +71,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
   groundGrain = true,
   groundGrainCell = 2, cloudRing = null, cloudRingCenter = null,
   onReadyChange,
-}) => {
+}: Props) {
   const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
   const rendererRef = useRef<Renderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -139,7 +153,7 @@ export const EarthGlobeGL: React.FC<Props> = ({
             if (rCur && glCur && blitterRef.current.blitCrossfade(rCur as unknown as THREE.WebGLRenderer, cloudRevealRef.current)) {
               glCur.endFrameEXP();
             } else {
-              renderNow();
+              renderNow(true);
             }
             if (t < 1) {
               cloudRevealRafRef.current = requestAnimationFrame(stepReveal);
@@ -151,6 +165,8 @@ export const EarthGlobeGL: React.FC<Props> = ({
           cloudRevealRafRef.current = requestAnimationFrame(stepReveal);
         }, 180);
       }
+    } else if (!force && cloudRevealRafRef.current !== null && blitterRef.current.isActive()) {
+      return;
     }
     m.uniforms.uLod.value = lodRef.current;
     m.uniforms.uCloudReveal.value = lodRef.current > 0 ? 0 : (blitterRef.current.isActive() ? 1 : cloudRevealRef.current);
@@ -304,9 +320,21 @@ export const EarthGlobeGL: React.FC<Props> = ({
     renderNow();
   }, [appActive]);
 
+  const r0 = rotate[0];
+  const r1 = rotate[1];
+  const r2 = rotate[2] ?? 0;
+  const dateMs = selectedDate?.getTime() ?? 0;
+  const sublunarLat = sublunar?.latitude ?? null;
+  const sublunarLon = sublunar?.longitude ?? null;
+  const ringLat = cloudRingCenter?.lat ?? null;
+  const ringLon = cloudRingCenter?.lon ?? null;
   useEffect(() => {
+    if (cloudRevealRafRef.current !== null && propsRef.current.opacity > 0.001) {
+      cancelCloudReveal();
+      blitterRef.current.clearPrev();
+    }
     renderNow();
-  });
+  }, [width, height, cx, cy, radius, morph, r0, r1, r2, subsolar.latitude, subsolar.longitude, dateMs, opacity, showClouds, showCloudShadow, sublunarLat, sublunarLon, moonFraction, auroraKp, showAurora, groundGrain, groundGrainCell, cloudRing, ringLat, ringLon]);
 
   // 달이 바뀌면(시간 슬라이더 · 날짜 선택) 그 달의 지표 그림으로 바꿈 — 섞지 않고 통째로(요청). 빠르게 넘길 때는 마지막 달만 반영.
   const albedoMonth = (selectedDate ?? new Date()).getUTCMonth();
@@ -623,4 +651,4 @@ export const EarthGlobeGL: React.FC<Props> = ({
       />
     </View>
   );
-};
+}, areEarthGlobePropsEqual);

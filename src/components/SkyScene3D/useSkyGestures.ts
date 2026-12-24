@@ -38,7 +38,7 @@ export interface SkyGesturesContext {
   onChangeTelephotoRef: React.MutableRefObject<((x: number) => void) | undefined>;
   onPinchZoomStateRef?: React.MutableRefObject<((active: boolean) => void) | undefined>;
   onZoomMinLimitRef?: React.MutableRefObject<(() => void) | undefined>;
-  applyZoomProgressRef: React.MutableRefObject<(p: number, opts?: { force?: boolean; keepCenter?: boolean; resetToHome?: boolean }) => void>;
+  applyZoomProgressRef: React.MutableRefObject<(p: number, opts?: { force?: boolean; keepCenter?: boolean; resetToHome?: boolean; skipBridgeSync?: boolean }) => void>;
   divingAnimFrameRef: React.MutableRefObject<number | null>;
   setDivingLocation: (loc: { latitude: number; longitude: number } | null) => void;
   setPendingPick: (pick: { latitude: number; longitude: number; sameCell: boolean } | null) => void;

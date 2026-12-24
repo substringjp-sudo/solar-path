@@ -47,7 +47,7 @@ import { type MapCanvasHandle } from '../IsolineMap/MapCanvas';
 import { type MapGlobeHandle } from '../IsolineMap/MapGlobe';
 import { useSatelliteBridgeState } from './SatelliteBridge';
 import { globeRadiusForDelta, type MapMode } from '../../utils/terrain/mapProjection';
-import { P_FOV_END, P_FADE_START, P_HANDOFF, P_GLOBE_FADE_START, P_GLOBE_FADE_END, altitudeForProgress, lonDeltaForProgress, bridgeOpacityForProgress, globeOpacityForProgress, glVisibleForProgress, homeCenterStep, globeMorphForLonDelta, flingProgress, settleProgress, settleDurationMs, easeOutCubic, resolveObliqueSpaceCenter, type ObliqueSpaceAnchor } from '../../utils/navigation/zoomContinuum';
+import { P_FOV_END, P_FADE_START, P_HANDOFF, P_MAP_MOUNT, P_GLOBE_FADE_START, P_GLOBE_FADE_END, altitudeForProgress, lonDeltaForProgress, bridgeOpacityForProgress, globeOpacityForProgress, glVisibleForProgress, homeCenterStep, globeMorphForLonDelta, flingProgress, settleProgress, settleDurationMs, easeOutCubic, resolveObliqueSpaceCenter, type ObliqueSpaceAnchor } from '../../utils/navigation/zoomContinuum';
 import { type CloudPathData } from '../../utils/weather/weather';
 import { type MetarObs } from '../../utils/weather/metar';
 import { type ColumnOptics } from '../../utils/weather/skyColumn';
@@ -330,7 +330,7 @@ export function useSky3D0(c: C0) {
    * 지상↔상공을 오갈 때마다 지도를 새로 만들었습니다(타일도 새로 받음).
    */
   const ascended = zoomProgressState > P_FOV_END;
-  const reachedBridge = zoomProgressState >= P_HANDOFF;
+  const reachedMapMount = zoomProgressState >= P_MAP_MOUNT;
   useEffect(() => { onAscendedChange?.(ascended); }, [ascended, onAscendedChange]);
   /** 손으로 시선·줌을 바꾸는 중 — 고도·시야각 눈금은 이때만 보입니다(놓고 0.9초 뒤 숨김). */
   const [viewAdjusting, setViewAdjusting] = useState(false);
@@ -343,8 +343,8 @@ export function useSky3D0(c: C0) {
   useEffect(() => () => { if (adjustTimerRef.current) clearTimeout(adjustTimerRef.current); }, []);
   const glOpacityAnim = useRef(new Animated.Value(1)).current;
   const mapOpacityAnim = useRef(new Animated.Value(0)).current;
-  const { bridgeWarm, overlayWarm, setOverlayWarm, satelliteBridgeRef, bridgeOpacityAnim, globeReadyRef, globeReady, onGlobeReadyChange } = useSatelliteBridgeState(ascended, reachedBridge, zoomProgressRef, mapOpacityAnim);
-  const overlayLive = reachedBridge || overlayWarm;
+  const { bridgeWarm, overlayWarm, setOverlayWarm, satelliteBridgeRef, bridgeOpacityAnim, globeReadyRef, globeReady, onGlobeReadyChange } = useSatelliteBridgeState(ascended, reachedMapMount, zoomProgressRef, mapOpacityAnim);
+  const overlayLive = reachedMapMount || overlayWarm;
   const [overlayPrewarm, setOverlayPrewarm] = useState(false);
   const prewarmMinuteRef = useRef(0);
   const [divingLocation, setDivingLocationState] = useState<{ latitude: number; longitude: number } | null>(null);
@@ -606,7 +606,8 @@ export function useSky3D0(c: C0) {
    * - React 상태: 단계(지도 띄움·타일/실루엣/구·넘김)가 바뀔 때 바로, 그 밖에는 120 ms 에 한 번.
    */
   const ascentLastCallRef = useRef(0);
-  const applyZoomProgress = useCallback((p: number, opts: { force?: boolean; keepCenter?: boolean; resetToHome?: boolean } = {}) => {
+  const skipBridgeSyncRef = useRef(false);
+  const applyZoomProgress = useCallback((p: number, opts: { force?: boolean; keepCenter?: boolean; resetToHome?: boolean; skipBridgeSync?: boolean } = {}) => {
     const traceT0 = performance.now();
     if (ascentLastCallRef.current > 0 && traceT0 - ascentLastCallRef.current < 400) recordAscent('call', p, traceT0 - ascentLastCallRef.current); // 손짓 사이 쉬는 틈은 제외
     ascentLastCallRef.current = traceT0;
@@ -662,14 +663,17 @@ export function useSky3D0(c: C0) {
     cardRadiusAnim.setValue(morph * 30);
 
     if (overlayFrameRef.current === null) {
+      skipBridgeSyncRef.current = Boolean(opts.skipBridgeSync);
       overlayFrameRef.current = requestAnimationFrame(() => {
         overlayFrameRef.current = null;
+        const skipBridge = skipBridgeSyncRef.current;
+        skipBridgeSyncRef.current = false;
         const pp = zoomProgressRef.current;
         if (pp < P_FADE_START - 0.04) return;
         const cc = mapCenterRef.current;
         const vs = viewSizeRef.current;
         const d = lonDeltaForProgress(pp, homeRef.current.latitude, vs.w / vs.h);
-        if (pp <= P_GLOBE_FADE_END + 0.08 || !globeReadyRef.current) {
+        if (!skipBridge && (pp <= P_GLOBE_FADE_END + 0.08 || !globeReadyRef.current)) {
           // 다른 GL 층과 겹치는 전환 구간(3D↔브릿지, 브릿지↔지구본)에서는 브릿지 렌더 배율을 0.6 으로 묶어 동시 GPU 부하를 줄임(2026-12-13 GPU 행)
           const overlap = pp < P_HANDOFF || (globeReadyRef.current && pp > P_GLOBE_FADE_START);
           satelliteBridgeRef.current?.setView({ lat: cc.latitude, lon: cc.longitude, lonDelta: d, width: vs.w, qualityCap: overlap ? 0.6 : 1 });
@@ -678,11 +682,13 @@ export function useSky3D0(c: C0) {
           mapGlobeRef.current?.setView({ radius: globeRadiusForDelta(cc.latitude, d, vs.w), center: cc, morph: globeMorphRef.current });
         }
       });
+    } else if (!opts.skipBridgeSync) {
+      skipBridgeSyncRef.current = false;
     }
 
-    const key = `${p > P_FOV_END}|${p > P_FADE_START}|${p >= P_HANDOFF}|${p >= P_GLOBE_FADE_START}|${p >= P_GLOBE_FADE_END}|${mode}`;
+    const key = `${p > P_FOV_END}|${p > P_FADE_START}|${p >= P_HANDOFF}|${p >= P_MAP_MOUNT}|${p >= P_GLOBE_FADE_START}|${p >= P_GLOBE_FADE_END}|${mode}`;
     const now = Date.now();
-    if (opts.force || key !== zoomStateKeyRef.current || now - lastZoomStateMsRef.current > 450) {
+    if (opts.force || key !== zoomStateKeyRef.current || now - lastZoomStateMsRef.current > 750) {
       zoomStateKeyRef.current = key;
       lastZoomStateMsRef.current = now;
       markCameraEvent('reactZoom');

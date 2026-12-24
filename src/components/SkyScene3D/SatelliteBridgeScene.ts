@@ -69,6 +69,13 @@ export interface BridgeCameraState {
 const CAMERA_FOV_DEG = 46;
 const CAMERA_FOV_WIDE_DEG = 62; // 비행기 시점(기울기 ≥ ~70°)에서 세로 화각을 넓혀 하늘 · 지평선을 더 담는다
 const CROSSFADE_MS = 240;
+const _northAxis = new THREE.Vector3(0, 0, -1);
+const _localUp = new THREE.Vector3();
+const _localEast = new THREE.Vector3();
+const _localNorth = new THREE.Vector3();
+const _projVec = new THREE.Vector3();
+const _panHit0 = new THREE.Vector3();
+const _panHit1 = new THREE.Vector3();
 
 function computeSunDir(altDeg: number, azDeg: number): THREE.Vector3 {
   const alt = altDeg * D2R;
@@ -467,12 +474,12 @@ export class SatelliteBridgeScene {
     const horiz = distKm * sinT, vert = Math.max(5, distKm * cosT);
     this.lastCamAltKm = vert; this.lastViewWidthKm = viewWidthKm / fovZoom;
     // 지구 곡면의 실제 법선(localUp)을 기준으로 카메라를 배치해 블록 중심이 바뀌어도 기울기·각도가 튀지 않게 한다.
-    const localUp = new THREE.Vector3(xKm, 6371 - dropKm, zKm).normalize();
-    const localEast = new THREE.Vector3(0, 0, -1).cross(localUp).normalize();
-    const localNorth = localUp.clone().cross(localEast).normalize();
-    const backX = -localEast.x * sinY - localNorth.x * cosY, backY = -localEast.y * sinY - localNorth.y * cosY, backZ = -localEast.z * sinY - localNorth.z * cosY;
-    this.camera.position.set(xKm + backX * horiz + localUp.x * vert, -dropKm + backY * horiz + localUp.y * vert, zKm + backZ * horiz + localUp.z * vert);
-    this.camera.up.set(-backX * cosT + localUp.x * sinT, -backY * cosT + localUp.y * sinT, -backZ * cosT + localUp.z * sinT).normalize();
+    _localUp.set(xKm, 6371 - dropKm, zKm).normalize();
+    _localEast.crossVectors(_northAxis, _localUp).normalize();
+    _localNorth.crossVectors(_localUp, _localEast).normalize();
+    const backX = -_localEast.x * sinY - _localNorth.x * cosY, backY = -_localEast.y * sinY - _localNorth.y * cosY, backZ = -_localEast.z * sinY - _localNorth.z * cosY;
+    this.camera.position.set(xKm + backX * horiz + _localUp.x * vert, -dropKm + backY * horiz + _localUp.y * vert, zKm + backZ * horiz + _localUp.z * vert);
+    this.camera.up.set(-backX * cosT + _localUp.x * sinT, -backY * cosT + _localUp.y * sinT, -backZ * cosT + _localUp.z * sinT).normalize();
     this.camera.lookAt(xKm, -dropKm, zKm);
     this.camera.updateMatrixWorld();
 
@@ -489,9 +496,9 @@ export class SatelliteBridgeScene {
   }
 
   /** 화면 점 → 지면(구) 교점(km, 미세 블록 좌표). 지평선 너머면 null. */
-  private screenToGroundKm(px: number, py: number): THREE.Vector3 | null {
+  private screenToGroundKm(px: number, py: number, out?: THREE.Vector3): THREE.Vector3 | null {
     if (this.camState.width <= 0 || this.camState.height <= 0) return null;
-    return screenRayToEarthKm(this.camera, (px / this.camState.width) * 2 - 1, 1 - (py / this.camState.height) * 2);
+    return screenRayToEarthKm(this.camera, (px / this.camState.width) * 2 - 1, 1 - (py / this.camState.height) * 2, out);
   }
 
   public panByScreenDelta(x0: number, y0: number, x1: number, y1: number): { lat: number; lon: number } | null {
@@ -517,7 +524,7 @@ export class SatelliteBridgeScene {
     const distKm = Math.max(4, Math.min(3600, viewWidthKm / (2 * Math.tan(CAMERA_FOV_DEG * 0.5 * D2R) * aspect)));
     const targetKmPerPx = (2 * distKm * Math.tan(Math.max(10, Math.min(95, this.camera.fov)) * 0.5 * D2R)) / Math.max(1, height);
     const { dx, dz } = computeClampedGroundPanKm(
-      this.screenToGroundKm(x0, y0), this.screenToGroundKm(x1, y1),
+      this.screenToGroundKm(x0, y0, _panHit0), this.screenToGroundKm(x1, y1, _panHit1),
       x1 - x0, y1 - y0, targetKmPerPx, yawDeg * D2R, fovZoom ?? 1, Math.max(40, b.spanKm * 0.45),
     );
     const cur = latLonToBlockKm(b, lat, lon);
@@ -574,11 +581,10 @@ export class SatelliteBridgeScene {
     if (!b) return null;
     const { xKm, zKm } = latLonToBlockKm(b, lat, lon);
     const dropKm = (xKm * xKm + zKm * zKm) / (2 * 6371);
-    const p = new THREE.Vector3(xKm, -dropKm, zKm);
-    p.project(this.camera);
-    if (p.z < -1 || p.z > 1) return null;
-    const x = (p.x * 0.5 + 0.5) * this.camState.width;
-    const y = (1 - (p.y * 0.5 + 0.5)) * this.camState.height;
+    _projVec.set(xKm, -dropKm, zKm).project(this.camera);
+    if (_projVec.z < -1 || _projVec.z > 1) return null;
+    const x = (_projVec.x * 0.5 + 0.5) * this.camState.width;
+    const y = (1 - (_projVec.y * 0.5 + 0.5)) * this.camState.height;
     if (x < -24 || x > this.camState.width + 24 || y < -24 || y > this.camState.height + 24) return null;
     return { x, y };
   }

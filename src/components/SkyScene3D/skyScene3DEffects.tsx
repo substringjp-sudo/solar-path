@@ -856,7 +856,7 @@ export function useSky3D5(c: C5) {
   /** 구 안의 손짓(끌기·벌리기·관성) 중 프레임마다 — 형태·겹 불투명도·밑의 지도가 같이 갑니다(§153). */
   const lastGlobeStoreSyncMsRef = useRef(0);
   const lastGlobeReportedCenterRef = useRef<{ latitude: number; longitude: number } | null>(null);
-  const onGlobeViewChanging = useCallback((v: { latitude: number; longitude: number; radius: number }) => {
+  const handleViewChanging = useCallback((v: { latitude: number; longitude: number; radius: number }, skipBridgeSync = false) => {
     if (divingLocationRef.current) return;
     cancelSettle();
     const now = Date.now();
@@ -871,13 +871,15 @@ export function useSky3D5(c: C5) {
     if (inDeepSpace && Math.abs(p - zoomProgressRef.current) < 0.025) {
       obliqueAnchorRef.current = null; zoomProgressRef.current = p;
     } else {
-      applyZoomProgress(p, { keepCenter: true });
+      applyZoomProgress(p, skipBridgeSync ? { keepCenter: true, skipBridgeSync: true } : { keepCenter: true });
     }
     if (p >= P_GLOBE_FADE_START && now - lastGlobeStoreSyncMsRef.current >= 150) {
       lastGlobeStoreSyncMsRef.current = now;
       syncStageToStore(p, true, homeRef.current.latitude, viewSizeRef.current.w / Math.max(1, viewSizeRef.current.h), mapCenterRef.current);
     }
   }, [applyZoomProgress, cancelSettle, progressForGlobe]);
+  const onGlobeViewChanging = useCallback((v: { latitude: number; longitude: number; radius: number }) => handleViewChanging(v, false), [handleViewChanging]);
+  const onBridgeViewChanging = useCallback((v: { latitude: number; longitude: number; radius: number }) => handleViewChanging(v, true), [handleViewChanging]);
   const onGlobeViewChange = useCallback((v: { latitude: number; longitude: number; radius: number; zoomedIn?: boolean }) => {
     if (divingLocationRef.current) return;
     // 구를 돌리거나(한가운데) 구 안에서 확대·축소했을 때(반지름) — 손을 뗀 자리를 받아 겹침 구간이면 끝으로 보냅니다.
@@ -902,6 +904,6 @@ export function useSky3D5(c: C5) {
   }, [applyZoomProgress, settleZoom, progressForGlobe]);
 
 
-  return { sceneW, sceneH, curLat, curLon, currentLonDelta, mapShown, mapMounted, globeVisible, bridgeMounted, bridgeStart, isGlobeMode, globeMounted, sunOverlayDelta, sunOverlay, mapStartRegion, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, setHintOn, hintShownRef, pickPin, progressForGlobe, onGlobeViewChanging, onGlobeViewChange };
+  return { sceneW, sceneH, curLat, curLon, currentLonDelta, mapShown, mapMounted, globeVisible, bridgeMounted, bridgeStart, isGlobeMode, globeMounted, sunOverlayDelta, sunOverlay, mapStartRegion, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, setHintOn, hintShownRef, pickPin, progressForGlobe, onGlobeViewChanging, onBridgeViewChanging, onGlobeViewChange };
 }
 export type C6 = C5 & ReturnType<typeof useSky3D5>;

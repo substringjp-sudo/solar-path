@@ -204,7 +204,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
 
   const emitTelemetry = useCallback((force = false) => {
     const now = Date.now();
-    if (!force && now - lastTelMsRef.current < 160) return;
+    if (!force && now - lastTelMsRef.current < 380) return;
     lastTelMsRef.current = now;
     pushBridgeTelemetry(viewRef.current, sceneRef.current, fovZoomRef.current, exagScaleRef.current, force);
   }, []);

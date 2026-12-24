@@ -42,8 +42,8 @@ export const P_TILT_END = 1.28;
 export const P_FADE_START = 1.3;
 /** 넘기는 점 — 위성 브릿지가 다 덮고 3D 는 멈춥니다. 고도 = `HANDOFF_ALT_M`. */
 export const P_HANDOFF = 1.38;
-/** 지구본(GL)을 마운트하는 진행도 — 3D가 완전히 정지한 뒤(P_HANDOFF) 단독 초기화해 양쪽 GL 경합을 막습니다. */
-export const P_MAP_MOUNT = P_HANDOFF;
+/** 지구본(GL)을 마운트하는 진행도 — 위성 브릿지 진입 직후 2차 GL 컨텍스트·대용량 텍스처 업로드 경합을 피하기 위해 전환 직전(1.80)까지 지연합니다. */
+export const P_MAP_MOUNT = 1.80;
 /** 위성 브릿지 위로 지구본(EarthGlobeGL)이 겹쳐 오르기 시작(~215km 폭, 메르카토르 구간). */
 export const P_GLOBE_FADE_START = 1.92;
 /** 지구본이 위성 브릿지를 완전히 덮는 진행도(~510km 폭). */

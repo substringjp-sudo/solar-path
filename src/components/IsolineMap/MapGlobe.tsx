@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo, useCallback, useImperativeHandle } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback, useImperativeHandle, useId } from 'react';
 import { Platform, StyleSheet, View, PanResponder } from 'react-native';
 import { useAppActive } from '../../hooks/useAppActive';
 import Svg, { Circle, Path, G, Defs, RadialGradient, LinearGradient, Stop, Text as SvgText, TSpan, Rect, ClipPath } from 'react-native-svg';
@@ -138,6 +138,13 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   const H = Math.max(1, height);
   const CX = W / 2;
   const CY = H / 2;
+  const sunOutsideClipId = `spaceSunOutsideEarth_${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const onGlobeReadyChangeRef = useRef(onGlobeReadyChange);
+  onGlobeReadyChangeRef.current = onGlobeReadyChange;
+  const handleGlGlobeReady = useCallback((r: boolean) => {
+    setGlGlobeReady(r);
+    onGlobeReadyChangeRef.current?.(r);
+  }, []);
 
   const clampR = (r: number) => Math.max(minRadius, Math.min(maxRadius, r));
   const [scale, setScale] = useState(() => clampR(initialRadius));
@@ -964,7 +971,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             showCloudShadow={layers.cloudShadow} cloudRing={layers.localCloud ? cloudRing : null} cloudRingCenter={cloudRingCenter}
             groundGrain={groundGrainOn}
             groundGrainCell={1 / Math.max(0.15, volResForGrain)}
-            onReadyChange={(r) => { setGlGlobeReady(r); onGlobeReadyChange?.(r); }}
+            onReadyChange={handleGlGlobeReady}
           />
         )}
         <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
@@ -1052,17 +1059,15 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
             const d = Math.hypot(sx - CX, sy - CY);
             if (d <= RADIUS - sun.sr) return null;   // 원반이 모두 지구 뒤
             const Rr = RADIUS;
-            // react-native-svg 는 같은 id 의 ClipPath 모양이 바뀌어도 새로 그리지 않는 경우가 있어(확대 중 가려진 해가 축소 뒤에도 남던 것) 크기가 바뀌면 id 도 바꿈.
-            const clipId = `spaceSunOutsideEarth_${Math.round(Rr * 4)}_${Math.round(CX)}_${Math.round(CY)}`;
             const outside = `M0 0H${width}V${height}H0Z M${CX - Rr} ${CY} a${Rr} ${Rr} 0 1 0 ${2 * Rr} 0 a${Rr} ${Rr} 0 1 0 ${-2 * Rr} 0Z`;
             return (
               <G>
                 <Defs>
-                  <ClipPath id={clipId}>
+                  <ClipPath id={sunOutsideClipId}>
                     <Path d={outside} clipRule="evenodd" />
                   </ClipPath>
                 </Defs>
-                <G clipPath={`url(#${clipId})`}>{renderSpaceSun({ sx, sy, sr: sun.sr })}</G>
+                <G clipPath={`url(#${sunOutsideClipId})`}>{renderSpaceSun({ sx, sy, sr: sun.sr })}</G>
               </G>
             );
           })()}

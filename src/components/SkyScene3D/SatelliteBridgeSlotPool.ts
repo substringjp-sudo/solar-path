@@ -154,19 +154,24 @@ export function buildOuterEarthGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+const _raycaster = new THREE.Raycaster();
+const _rayNdc = new THREE.Vector2();
+const _rayOrigin = new THREE.Vector3();
+
 /** 화면 NDC 점의 시선이 지구 구면(중심 (0,−R,0))과 만나는 점(km). 평면이 아니라 구면이라 높은 기울기에서도 맞는다. 지평선 너머면 null. */
-export function screenRayToEarthKm(camera: THREE.Camera, ndcX: number, ndcY: number): THREE.Vector3 | null {
+export function screenRayToEarthKm(camera: THREE.Camera, ndcX: number, ndcY: number, out?: THREE.Vector3): THREE.Vector3 | null {
   const R = 6371;
-  const rc = new THREE.Raycaster();
-  rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-  const d = rc.ray.direction;
-  const o = rc.ray.origin.clone();
-  o.y += R;
-  const bq = o.dot(d);
-  const disc = bq * bq - (o.dot(o) - R * R);
+  _rayNdc.set(ndcX, ndcY);
+  _raycaster.setFromCamera(_rayNdc, camera);
+  const d = _raycaster.ray.direction;
+  _rayOrigin.copy(_raycaster.ray.origin);
+  _rayOrigin.y += R;
+  const bq = _rayOrigin.dot(d);
+  const disc = bq * bq - (_rayOrigin.dot(_rayOrigin) - R * R);
   if (disc < 0) return null;
   const t = -bq - Math.sqrt(disc);
-  return t > 0 ? rc.ray.origin.clone().addScaledVector(d, t) : null;
+  if (t <= 0) return null;
+  return (out ?? new THREE.Vector3()).copy(_raycaster.ray.origin).addScaledVector(d, t);
 }
 
 /** 3D 지면 레이캐스트 팬 델타를 카메라 중심 거리 축척 기준으로 축별 상한 제한해 낮은 각도 원근 폭주를 막습니다. */
@@ -228,7 +233,7 @@ export function buildCloudCanopyGeometry(spanKm: number): THREE.BufferGeometry {
 }
 
 export function createTerrainSlot(
-  maxAniso: number,
+  _maxAniso: number,
   sunDir: THREE.Vector3,
   sunAltDeg: number,
   windTex: THREE.Texture | null,
@@ -236,15 +241,15 @@ export function createTerrainSlot(
   satTargetPx: number = SAT_TARGET_PX,
 ): TerrainSlot {
   const satTarget = new THREE.WebGLRenderTarget(satTargetPx, satTargetPx, {
-    minFilter: THREE.LinearMipmapLinearFilter,
+    minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
     type: THREE.UnsignedByteType,
     depthBuffer: false,
     stencilBuffer: false,
   });
-  satTarget.texture.generateMipmaps = true;
-  satTarget.texture.anisotropy = Math.min(8, maxAniso);
+  satTarget.texture.generateMipmaps = false;
+  satTarget.texture.anisotropy = 1;
   satTarget.texture.wrapS = THREE.ClampToEdgeWrapping;
   satTarget.texture.wrapT = THREE.ClampToEdgeWrapping;
 
@@ -390,6 +395,7 @@ export class SatelliteTileStitcher {
   private prefetchWorkers = 0;
   private disposed = false;
   private stitchSeq = new WeakMap<TerrainSlot, number>();
+  private lateRafs = new Set<number>();
   private quadGeo = new THREE.PlaneGeometry(1, 1);
   /** 스티치용 재질을 버리지 않고 다시 쓴다 — 매번 만들고 버리면 three 가 셰이더 프로그램까지 지웠다 다시 링크해(폰에서 수백 ms JS 정지 · GPU 부담) 앱이 멈췄다. */
   private matPool: THREE.MeshBasicMaterial[] = [];
@@ -566,11 +572,27 @@ export class SatelliteTileStitcher {
     const waitMs = opts?.waitMs ?? WAIT_FIRST_MS;
     const pending = jobs.map((j) => this.getOrLoad(block.zoom, j.tx, j.ty).then((tex) => ({ ...j, tex })));
     const early: Array<{ dx: number; dy: number; tex: THREE.Texture }> = [];
+    const lateQueue: Array<{ dx: number; dy: number; tex: THREE.Texture }> = [];
+    let lateRaf: number | null = null;
+    const flushLate = () => {
+      if (lateRaf !== null) { this.lateRafs.delete(lateRaf); lateRaf = null; }
+      if (!stillMine() || !isCurrent() || lateQueue.length === 0) { lateQueue.length = 0; return; }
+      draw(lateQueue.splice(0, lateQueue.length));
+      opts?.onLateTile?.();
+    };
+    const scheduleLate = () => {
+      if (lateRaf !== null) return;
+      const id = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(flushLate)
+        : (setTimeout(flushLate, 16) as unknown as number);
+      lateRaf = id;
+      this.lateRafs.add(id);
+    };
     let closed = false;
     const settled = pending.map((pr) => pr.then((r) => {
       if (!r.tex) return;
       if (!closed) early.push({ dx: r.dx, dy: r.dy, tex: r.tex });
-      else if (stillMine()) { draw([{ dx: r.dx, dy: r.dy, tex: r.tex }]); opts?.onLateTile?.(); }
+      else if (stillMine()) { lateQueue.push({ dx: r.dx, dy: r.dy, tex: r.tex }); scheduleLate(); }
     }));
     await Promise.race([Promise.all(settled), new Promise<void>((r) => setTimeout(r, waitMs))]);
     closed = true;
@@ -581,6 +603,11 @@ export class SatelliteTileStitcher {
 
   public dispose(): void {
     this.disposed = true;
+    this.lateRafs.forEach((id) => {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+      else clearTimeout(id);
+    });
+    this.lateRafs.clear();
     this.prefetchQueue.length = 0;
     this.prefetchQueuedKeys.clear();
     this.inFlight.clear();
