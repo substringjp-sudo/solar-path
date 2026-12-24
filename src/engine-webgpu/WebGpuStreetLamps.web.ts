@@ -1,4 +1,6 @@
 /** WebGpuStreetLamps.web.ts — 가로등 입체(400 m 안)와 밤 빛점(240 m ~ 30 km)의 버퍼 · 파이프라인. */
+import { deckAt, type BridgeDeck } from '../utils/buildings/bridgeDecks';
+import { riversOn } from '../utils/terrain/riverTrial';
 import { LAMP_GLOW_WGSL, LAMP_MESH_WGSL } from './shaders/streetLamps.wgsl';
 import {
   GPU_BUFFER_USAGE,
@@ -13,6 +15,10 @@ const MESH_MAX_EYE_M = 220;
 const GLOW_MAX_EYE_M = 1800;
 /** 도로 자료(가까운 것 · 먼 것)가 겹치는 곳에서 같은 등을 두 번 켜지 않게 하는 칸 크기 */
 const DEDUPE_CELL_M = 22;
+/** 인스턴스 stride: lamp(4) + deckAB(4) + deckT(1) = 9 floats (36 bytes) */
+const INST_FLOATS = 9;
+const INST_BYTES = INST_FLOATS * 4;
+const LAMP_DECK_PAD_M = 2;
 
 /** 정점 = 위치 3 + 법선 3 + 부위 1(0 기둥·팔·갓, 1 전구). +X 가 도로 쪽. BuildingField 의 원형과 같은 치수. */
 function buildLampMesh(): Float32Array {
@@ -47,6 +53,7 @@ export class WebGpuStreetLamps {
   private readonly meshVertexCount: number;
   private near: { xz: Float32Array; dirs: Float32Array | null } | null = null;
   private farXz: Float32Array | null = null;
+  private decks: BridgeDeck[] | null = null;
   private meshInstances: MinimalGPUBuffer | null = null;
   private meshCount = 0;
   private glowInstances: MinimalGPUBuffer | null = null;
@@ -74,7 +81,15 @@ export class WebGpuStreetLamps {
               { shaderLocation: 2, offset: 24, format: 'float32' },
             ],
           },
-          { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] },
+          {
+            arrayStride: INST_BYTES,
+            stepMode: 'instance',
+            attributes: [
+              { shaderLocation: 3, offset: 0, format: 'float32x4' },
+              { shaderLocation: 4, offset: 16, format: 'float32x4' },
+              { shaderLocation: 5, offset: 32, format: 'float32' },
+            ],
+          },
         ],
       },
       fragment: { module: meshModule, entryPoint: 'fsMain', targets: [{ format }] },
@@ -91,7 +106,15 @@ export class WebGpuStreetLamps {
         module: glowModule,
         entryPoint: 'vsMain',
         buffers: [
-          { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] },
+          {
+            arrayStride: INST_BYTES,
+            stepMode: 'instance',
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: 'float32x4' },
+              { shaderLocation: 1, offset: 16, format: 'float32x4' },
+              { shaderLocation: 2, offset: 32, format: 'float32' },
+            ],
+          },
         ],
       },
       fragment: {
@@ -126,6 +149,21 @@ export class WebGpuStreetLamps {
     this.rebuild();
   }
 
+  /** 다리 상판 목록(상판 위 가로등을 상판 높이로 올리는 데 사용). */
+  setDecks(decks: readonly BridgeDeck[] | null | undefined): void {
+    this.decks = riversOn() && decks && decks.length > 0 ? [...decks] : null;
+    this.rebuild();
+  }
+
+  private pushInstance(out: number[], x: number, z: number, fx: number, fz: number): void {
+    const hit = this.decks ? deckAt(this.decks, x, z, LAMP_DECK_PAD_M) : null;
+    if (hit) {
+      out.push(x, z, fx, fz, hit.deck.a.x, hit.deck.a.z, hit.deck.b.x, hit.deck.b.z, 1 + hit.t);
+    } else {
+      out.push(x, z, fx, fz, 0, 0, 0, 0, 0);
+    }
+  }
+
   private rebuild(): void {
     this.destroyInstances();
     const mesh: number[] = [];
@@ -139,8 +177,8 @@ export class WebGpuStreetLamps {
         let fx = dirs ? dirs[i] : 1, fz = dirs ? dirs[i + 1] : 0;
         const len = Math.hypot(fx, fz);
         if (len > 1e-3) { fx /= len; fz /= len; } else { fx = 1; fz = 0; }
-        if (Math.hypot(x, z) < MESH_RADIUS_M) mesh.push(x, z, fx, fz);
-        glow.push(x, z, fx, fz);
+        if (Math.hypot(x, z) < MESH_RADIUS_M) this.pushInstance(mesh, x, z, fx, fz);
+        this.pushInstance(glow, x, z, fx, fz);
         seen.add(cell(x, z));
       }
     }
@@ -152,11 +190,11 @@ export class WebGpuStreetLamps {
           const k = cell(x, z);
           if (seen.has(k) || seen.has(k - 1) || seen.has(k + 1) || seen.has(k - 100003) || seen.has(k + 100003)) continue;
         }
-        glow.push(x, z, 0, 0);
+        this.pushInstance(glow, x, z, 0, 0);
       }
     }
-    this.meshCount = mesh.length / 4;
-    this.glowCount = glow.length / 4;
+    this.meshCount = mesh.length / INST_FLOATS;
+    this.glowCount = glow.length / INST_FLOATS;
     if (this.meshCount > 0) this.meshInstances = this.makeVb(new Float32Array(mesh), 'ForeScape.LampMeshInst');
     if (this.glowCount > 0) this.glowInstances = this.makeVb(new Float32Array(glow), 'ForeScape.LampGlowInst');
   }

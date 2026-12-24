@@ -14,6 +14,7 @@ import { BUILDINGS_WGSL } from './shaders/buildings.wgsl';
 import { FAR_BLD_SIL_WGSL, FAR_ROAD_WGSL } from './shaders/farCity.wgsl';
 import { TERRAIN_SEA_WGSL } from './shaders/terrainSea.wgsl';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
+import { WebGpuBridgeDecks } from './WebGpuBridgeDecks.web';
 import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
 import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
 import {
@@ -157,6 +158,7 @@ export class WebGpuSceneWorld {
   private buildingBuffers: BuildingGpuBuffers | null = null;
   private farSilBuffers: FarSilGpuBuffers | null = null;
   private farRoadBuffers: FarRoadGpuBuffers | null = null;
+  private readonly bridgeDecks: WebGpuBridgeDecks;
   private readonly streetLamps: WebGpuStreetLamps;
   private lampEyeHeightM = 0;
   private lampGlow = 0;
@@ -361,7 +363,8 @@ export class WebGpuSceneWorld {
       },
     });
 
-    // 5) 가로등(입체 + 밤 빛점)
+    // 5) 다리 상판 및 가로등(입체 + 밤 빛점)
+    this.bridgeDecks = new WebGpuBridgeDecks(device, format, this.bindGroupLayout);
     this.streetLamps = new WebGpuStreetLamps(device, format, pipelineLayout);
 
     this.rebuildBindGroup();
@@ -450,6 +453,7 @@ export class WebGpuSceneWorld {
   setUrbanMask(mask: UrbanMaskResult | null): void {
     if (this.disposed) return;
     this.streetLamps.setNear(mask?.lamps, mask?.lampDirs);
+    this.bridgeDecks.setNearLamps(mask?.lamps, mask?.lampDirs);
 
     const prevUrban = this.urbanTex;
     const prevPave = this.paveTex;
@@ -526,6 +530,8 @@ export class WebGpuSceneWorld {
   setBuildings(mesh: BuildingMeshData | null): void {
     if (this.disposed) return;
     this.destroyBuildingBuffers();
+    this.bridgeDecks.setDecks(mesh?.bridges);
+    this.streetLamps.setDecks(mesh?.bridges);
     if (!mesh || mesh.vertexCount <= 0) return;
 
     const styles = mesh.styles && mesh.styles.length === mesh.vertexCount
@@ -711,6 +717,11 @@ export class WebGpuSceneWorld {
       pass.drawIndexed(fr.indexCount, 1, 0, 0, 0);
     }
 
+    // 2.5) 물길 시험판 다리 상판 (지형 · 원거리 도로 위, 건물 · 가로등 아래)
+    if (this.hasDem()) {
+      this.bridgeDecks.encode(pass, this.worldBindGroup);
+    }
+
     // 3) 근거리 3D 건물 + 3D 창문 내부 & 하늘 반사
     const b = this.buildingBuffers;
     if (showBuildings && b && b.vertexCount > 0) {
@@ -775,6 +786,7 @@ export class WebGpuSceneWorld {
     this.disposed = true;
     this.destroyBuildingBuffers();
     this.destroyFarCityBuffers();
+    this.bridgeDecks.dispose();
     this.streetLamps.dispose();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }

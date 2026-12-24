@@ -2,13 +2,26 @@
  * streetLamps.wgsl.ts — 가로등: 400 m 안은 기둥 · 팔 · 갓 · 전구 입체, 밤 240 m ~ 30 km 는 빛점.
  * 모양 · 크기 · 색은 WebGL2 엔진(BuildingFieldShadersFar 의 LAMP_3D, BuildingFieldShaders 의 LAMP)과 같습니다.
  */
+import { DECK_LIFT_M } from '../../utils/buildings/bridgeDecks';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
 /** 밤 노출(×38) 기준 발광 세기 — 화면에서 전구가 희게 차는 값. */
 const EMIT = 0.035;
 
+/** 다리 상판 위 가로등이면 두 둑 고도를 보간해 DECK_LIFT_M 만큼 올리고, 아니면 지면 고도를 사용합니다. */
+const LAMP_ELEV_WGSL = /* wgsl */ `
+fn lampBaseElevM(xz: vec2<f32>, deckAB: vec4<f32>, deckT: f32) -> f32 {
+  if (deckT < 0.5) {
+    return sampleDemElevM(xz);
+  }
+  let h = mix(sampleDemElevM(deckAB.xy), sampleDemElevM(deckAB.zw), deckT - 1.0);
+  return max(h, sampleDemElevM(xz)) + ${DECK_LIFT_M.toFixed(2)};
+}
+`;
+
 export const LAMP_MESH_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
+${LAMP_ELEV_WGSL}
 
 struct LampVsIn {
   @location(0) local: vec3<f32>,
@@ -16,6 +29,8 @@ struct LampVsIn {
   @location(2) part: f32,
   // xy: 기둥 자리(동, 남 m), zw: 도로 쪽 단위 방향
   @location(3) lamp: vec4<f32>,
+  @location(4) deckAB: vec4<f32>,
+  @location(5) deckT: f32,
 };
 
 struct LampVsOut {
@@ -38,7 +53,7 @@ fn vsMain(in: LampVsIn) -> LampVsOut {
   let r = vec2<f32>(-f.y, f.x);
   let l = in.local * scale;
   let xz = in.lamp.xy + f * l.x + r * l.z;
-  let y = sampleDemElevM(in.lamp.xy) + l.y - earthCurvatureDrop(in.lamp.xy);
+  let y = lampBaseElevM(in.lamp.xy, in.deckAB, in.deckT) + l.y - earthCurvatureDrop(in.lamp.xy);
   out.worldPos = vec3<f32>(xz.x, y, xz.y);
   out.pos = projectWorld(out.worldPos);
   let n = f * in.normal.x + r * in.normal.z;
@@ -71,6 +86,7 @@ fn fsMain(in: LampVsOut) -> @location(0) vec4<f32> {
 
 export const LAMP_GLOW_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
+${LAMP_ELEV_WGSL}
 
 struct GlowVsOut {
   @builtin(position) pos: vec4<f32>,
@@ -80,7 +96,12 @@ struct GlowVsOut {
 };
 
 @vertex
-fn vsMain(@builtin(vertex_index) vid: u32, @location(0) lamp: vec4<f32>) -> GlowVsOut {
+fn vsMain(
+  @builtin(vertex_index) vid: u32,
+  @location(0) lamp: vec4<f32>,
+  @location(1) deckAB: vec4<f32>,
+  @location(2) deckT: f32,
+) -> GlowVsOut {
   var corners = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
     vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
@@ -91,7 +112,7 @@ fn vsMain(@builtin(vertex_index) vid: u32, @location(0) lamp: vec4<f32>) -> Glow
   let d = length(xz);
   if (d < 240.0 || d > 30500.0) { return out; }
 
-  let worldPos = vec3<f32>(xz.x, sampleDemElevM(lamp.xy) + 8.5 - earthCurvatureDrop(xz), xz.y);
+  let worldPos = vec3<f32>(xz.x, lampBaseElevM(lamp.xy, deckAB, deckT) + 8.5 - earthCurvatureDrop(xz), xz.y);
   let clip = projectWorld(worldPos);
   if (clip.w < 1.0) { return out; }
   let elevSin = (worldPos.y - world.eye.y) / max(d, 1.0);
