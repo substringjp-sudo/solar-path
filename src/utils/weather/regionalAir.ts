@@ -2,7 +2,8 @@
  * regionalAir.ts — 관측점 둘레 16곳(8방위 × 50 · 140 km)의 대기질 · 시정 · 습도. 연무(미세먼지)와 땅 안개를 방향 · 거리마다 다르게 그리는 자료.
  * 대기질 예보(CAMS) 격자가 약 45 km, 시정은 수 km~십수 km 라 이보다 촘촘히 받아도 새 정보가 적음. 실패하면 null → 관측점 값 하나로(예전 그대로).
  */
-import type { CloudData, HourlyCloudData, RegionalAirAnchorHourly, RegionalAirPoint } from './weatherTypes';
+import type { CloudData, HourlyCloudData, RegionKey, RegionalAirAnchorHourly, RegionalAirPoint } from './weatherTypes';
+export type { RegionKey };
 import type { MetarObs } from './metar';
 import { visibilityFromReports } from './metarRing';
 
@@ -18,7 +19,6 @@ export const REGION_WX_VARS = [
   'relative_humidity_1000hPa', 'relative_humidity_975hPa', 'relative_humidity_950hPa', 'relative_humidity_925hPa',
 ] as const;
 const KEYS = ['aod550', 'dust', 'pm25', 'pm10', 'ozone', 'no2', 'visibility', 'pblM', 't2mC', 'td2mC', 'humidity', 'precipitation', 'rh1000', 'rh975', 'rh950', 'rh925'] as const;
-export type RegionKey = (typeof KEYS)[number];
 
 type Raw = { hourly?: Record<string, unknown>; elevation?: number } | undefined;
 /** 두 API 응답(지점 순서 같음) → 지점별 시계열. 대기질이 없어도 시정 · 습도만으로 만듭니다. */

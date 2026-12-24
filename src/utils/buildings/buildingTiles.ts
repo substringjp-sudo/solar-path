@@ -14,6 +14,7 @@ import {
   extractOuterRings,
   fetchMvtTileRaw,
   MAX_RENDER_HEIGHT_M,
+  mvtBridgeLoader,
   ringSignedArea,
   tileListForRadius,
   tilePointToLonLat,
@@ -996,7 +997,7 @@ export async function fetchNearbyBuildings(
   opts: { radiusM?: number; signal?: AbortSignal; forceRefresh?: boolean; onProgress?: (p: BuildingFetchProgress) => void } = {},
 ): Promise<BuildingMeshData | null> {
   if (!riversOn()) return fetchBuildingMesh(lat, lon, opts);
-  const [mesh, bridges] = await Promise.all([fetchBuildingMesh(lat, lon, opts), loadBridgeSet(lat, lon)]);
+  const [mesh, bridges] = await Promise.all([fetchBuildingMesh(lat, lon, opts), loadBridgeSet(lat, lon, mvtBridgeLoader)]);
   return mesh ? { ...mesh, bridges: bridges.decks } : null;
 }
 

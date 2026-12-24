@@ -11,7 +11,7 @@
  *
  * 판정: `tools/shader-preview/verify-observation-override.js`.
  */
-import type { CloudData } from './weather';
+import type { CloudData } from './weatherTypes';
 import { gridBucket } from './weatherCacheKey';
 import { remapProfileToBases } from './deckBaseObs';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';

@@ -11,7 +11,7 @@
  * 모든 베이크 머티리얼은 TerrainField 의 `uniforms` 객체를 공유하며, 각 셰이더는 자기 출력
  * 텍스처 유니폼을 선언하지 않아 WebGL 되먹임(feedback loop) 없이 동작합니다.
  */
-import { Platform } from 'react-native';
+import { isBrowserRuntime } from '../../utils/browserRuntime';
 import * as THREE from 'three';
 import { createTerrainAmbientBake } from '../scene/terrainAmbient';
 import {
@@ -338,7 +338,7 @@ export function createTerrainBaker(
   };
 
   const bakeAll = (renderer: THREE.WebGLRenderer, skipShadeBake = false) => {
-    if (Platform.OS === 'web') {
+    if (isBrowserRuntime()) {
       // Windows ANGLE/D3D11 TDR 방지: DEM 도착 시 6개 FBO 굽기(+셰이더 컴파일)가 한 프레임에 몰리지 않도록
       // 프레임당 최대 1개 패스(ambient는 3칸 중 1칸)만 실행하고, 남은 패스는 다음 프레임으로 이어갑니다.
       bakeAmbient(renderer);

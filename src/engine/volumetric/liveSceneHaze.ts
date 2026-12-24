@@ -3,7 +3,7 @@ import { getInterpolatedWeather, type CloudData, type CloudPathData } from '../.
 import { type GenusKey } from './cloudGenus';
 import { aerosolOpticsFromObs, hazeLayerRh } from '../../utils/weather/sunVisibility';
 import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
-import type { HazeInput } from './volumetricScene';
+import type { HazeInput } from './hazeTypes';
 import { thermoAt, type ThermoInput } from './cloudPhysics';
 import { LAYER_BAND_KM } from '../../utils/weather/cloudProfile';
 import { dropSeamCopies } from '../../utils/weather/macroField';

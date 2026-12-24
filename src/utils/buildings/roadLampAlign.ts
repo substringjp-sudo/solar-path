@@ -38,6 +38,34 @@ export interface LampSample {
   bulbZ: number;
 }
 
+/** 좌측통행 나라의 대략 범위 [남, 북, 서, 동]. */
+const LEFT_DRIVE_BOXES: [number, number, number, number][] = [
+  [30.9, 45.6, 129.4, 146], [24, 30.9, 122.9, 131.5],           // 일본
+  [49.9, 60.9, -10.7, 1.8],                                     // 영국 · 아일랜드
+  [-47.5, -10, 112, 179],                                       // 호주 · 뉴질랜드
+  [5.5, 20.4, 97.3, 105.6], [-11, 7.4, 95, 119.3],              // 태국 · 말레이시아 · 싱가포르 · 인도네시아
+  [6, 35.5, 68, 92.7],                                          // 인도 · 스리랑카 · 방글라데시
+  [-35, -17, 11.7, 40.9], [22.1, 22.6, 113.8, 114.5],           // 남아프리카 · 홍콩
+];
+
+export function isLeftDrive(lat: number, lon: number): boolean {
+  return LEFT_DRIVE_BOXES.some(([s, n, w, e]) => lat >= s && lat <= n && lon >= w && lon <= e);
+}
+
+/** 중앙선이 노란 나라(남북아메리카 · 한국 · 중국 · 대만). 그 밖은 흰 선. */
+export function isYellowCentre(lat: number, lon: number): boolean {
+  if (lon < -30) return true;
+  return lat > 18 && lat < 54 && lon > 73.5 && lon < 135 && !isLeftDrive(lat, lon);
+}
+
+/** 도로 폭(m) → 차로 수(두 방향 합). 0 이면 선 없음. */
+export function laneCountFor(widthM: number): number {
+  if (widthM >= 20) return 6;
+  if (widthM >= 12) return 4;
+  if (widthM >= 10) return 2;
+  return 0;
+}
+
 /**
  * 도로 중심선 세그먼트 (ax, az) → (bx, bz) 에서 가로등 배치 샘플과 다음 세그먼트 carry를 계산합니다.
  * `urban_bake.h` 의 Pass 2 도로 가로등 추출 루프와 동일한 수학 식을 사용합니다.

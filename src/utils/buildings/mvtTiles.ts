@@ -16,7 +16,7 @@ import {
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRasterizeUrbanMaskFromPbf } from '../../../modules/native-bake';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { fetchCustomMvtTile } from '../geo/geoTileRouter';
-import { clearPaveUnderDecks, loadBridgeSet } from './bridgeDecks';
+import { clearPaveUnderDecks, loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { riversOn } from '../terrain/riverTrial';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
@@ -672,6 +672,14 @@ async function unpackUrbanMaskAsync(compressed: Uint8Array): Promise<UrbanMaskRe
  * 관측자 반경 `halfM`(기본 3200m) 내 OpenFreeMap z=13 타일의 토지이용/건물 분포를 래스터화해
  * 시가지(회색 콘크리트/아스팔트)와 자연 녹지·산지를 구분하는 256×256 마스크를 생성합니다.
  */
+export const mvtBridgeLoader: BridgeMvtLoader = {
+  tileListForRadius,
+  fetchMvtTileRaw,
+  decodeMvtTile,
+  tilePointToLonLat,
+  roadWidthM: ROAD_WIDTH_M,
+};
+
 export async function fetchUrbanMask(
   lat: number,
   lon: number,
@@ -679,7 +687,7 @@ export async function fetchUrbanMask(
 ): Promise<UrbanMaskResult | null> {
   const mask = await buildUrbanMask(lat, lon, opts);
   if (!mask || !riversOn() || opts.signal?.aborted) return mask;
-  return clearPaveUnderDecks(mask, await loadBridgeSet(lat, lon));   // 다리는 상판으로 서므로 그 아래 도로 칠은 지움
+  return clearPaveUnderDecks(mask, await loadBridgeSet(lat, lon, mvtBridgeLoader));   // 다리는 상판으로 서므로 그 아래 도로 칠은 지움
 }
 
 async function buildUrbanMask(

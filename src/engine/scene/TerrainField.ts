@@ -34,7 +34,7 @@
  * 원점에 있으면 눈높이 1.6 만큼 어긋나, 가장 가까운 고리에서 각도가 0.9°
  * 까지 틀립니다. `updateTerrainFieldEye` 로 매 프레임 맞춥니다.
  */
-import { Platform } from 'react-native';
+import { isBrowserRuntime } from '../../utils/browserRuntime';
 import * as THREE from 'three';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { DEM_TILE_SIZE_PX, makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/terrain/demTiles';
@@ -379,8 +379,8 @@ export function createTerrainField(opts: {
       uElevScale: { value: 1.0 },
       ...makeTuningUniforms(),
     },
-    vertexShader: Platform.OS === 'web' ? FIELD_VERT_WEB : FIELD_VERT,
-    fragmentShader: Platform.OS === 'web' ? FIELD_FRAG_MAIN_LITE : FIELD_FRAG,
+    vertexShader: isBrowserRuntime() ? FIELD_VERT_WEB : FIELD_VERT,
+    fragmentShader: isBrowserRuntime() ? FIELD_FRAG_MAIN_LITE : FIELD_FRAG,
     side: THREE.DoubleSide,
     depthWrite: true,
     depthTest: true,
@@ -402,7 +402,7 @@ export function createTerrainField(opts: {
   const distMaterial = material.clone();
   distMaterial.name = 'terrainField:dist';
   distMaterial.uniforms = material.uniforms;
-  if (Platform.OS === 'web') {
+  if (isBrowserRuntime()) {
     distMaterial.vertexShader = FIELD_VERT_WEB_DIST;
     distMaterial.fragmentShader = FIELD_FRAG_DIST;
   } else {

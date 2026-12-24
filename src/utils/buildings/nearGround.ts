@@ -8,6 +8,8 @@
  * 차로 수 · 정지선 · 횡단보도 자리는 지도에 없어 도로 종류와 교차 관계에서 정합니다(실제 위치와 다를 수 있음).
  */
 import { decodeMvtTile, extractOuterRings, fetchMvtTileRaw, tileListForRadius, tilePointToLonLat, PAVE_SIZE, ROAD_WIDTH_M } from './mvtTiles';
+import { isLeftDrive, isYellowCentre, laneCountFor } from './roadLampAlign';
+export { isLeftDrive, isYellowCentre, laneCountFor };
 
 export const NEAR_GROUND_HALF_M = 400;
 export const NEAR_GROUND_CELLS = 512;
@@ -31,34 +33,6 @@ export interface RoadLine {
 
 interface Seg { ax: number; az: number; dx: number; dz: number; len: number; s0: number; road: number }
 interface Junction { s: number; clearM: number; cross: boolean }
-
-/** 좌측통행 나라의 대략 범위 [남, 북, 서, 동]. */
-const LEFT_DRIVE_BOXES: [number, number, number, number][] = [
-  [30.9, 45.6, 129.4, 146], [24, 30.9, 122.9, 131.5],           // 일본
-  [49.9, 60.9, -10.7, 1.8],                                     // 영국 · 아일랜드
-  [-47.5, -10, 112, 179],                                       // 호주 · 뉴질랜드
-  [5.5, 20.4, 97.3, 105.6], [-11, 7.4, 95, 119.3],              // 태국 · 말레이시아 · 싱가포르 · 인도네시아
-  [6, 35.5, 68, 92.7],                                          // 인도 · 스리랑카 · 방글라데시
-  [-35, -17, 11.7, 40.9], [22.1, 22.6, 113.8, 114.5],           // 남아프리카 · 홍콩
-];
-
-export function isLeftDrive(lat: number, lon: number): boolean {
-  return LEFT_DRIVE_BOXES.some(([s, n, w, e]) => lat >= s && lat <= n && lon >= w && lon <= e);
-}
-
-/** 중앙선이 노란 나라(남북아메리카 · 한국 · 중국 · 대만). 그 밖은 흰 선. */
-export function isYellowCentre(lat: number, lon: number): boolean {
-  if (lon < -30) return true;
-  return lat > 18 && lat < 54 && lon > 73.5 && lon < 135 && !isLeftDrive(lat, lon);
-}
-
-/** 도로 폭(m) → 차로 수(두 방향 합). 0 이면 선 없음. */
-export function laneCountFor(widthM: number): number {
-  if (widthM >= 20) return 6;
-  if (widthM >= 12) return 4;
-  if (widthM >= 10) return 2;
-  return 0;
-}
 
 const angleGap = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 

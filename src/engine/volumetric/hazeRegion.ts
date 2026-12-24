@@ -5,11 +5,9 @@
 import type { CloudData } from '../../utils/weather/weatherTypes';
 import type { MetarObs } from '../../utils/weather/metar';
 import { REGION_RINGS_KM, regionalObsOf } from '../../utils/weather/regionalAir';
-import type { HazeInput } from './volumetricSceneCore';
+import type { HazeInput, HazeRegion } from './hazeTypes';
+export type { HazeInput, HazeRegion };
 import { hazeFromObs } from './liveSceneHaze';
-
-/** q: 방위마다 (연무 50 km, 140 km, 안개 50 km, 140 km). 연무는 관측점 AOD 에 대한 배율, 안개는 fogRefKm 에 대한 배율. fogC = 관측점 안개 배율. */
-export interface HazeRegion { q: number[]; fogRefKm: number; fogTopKm: number; fogDepthKm: number; fogC: number }
 const AOD_FLOOR = 0.01, Q_MAX = 30;
 
 /** 관측점 연무(haze)에 지역 분포를 붙입니다. 지점이 8곳보다 적으면 그대로. fade = 습한 막이 연무를 대신하는 만큼 줄인 비율. */

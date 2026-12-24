@@ -25,7 +25,7 @@
  * ⚠ 맵은 DEM 블록의 UV 와 **같은 좌표**입니다(`dem_uv(지상좌표)` 로 그대로 읽음). 관측자가 블록 안에서 움직여도
  * 다시 굽지 않는 까닭입니다 — 굽는 식이 `dem_uv` 의 역변환을 같은 관측자 값으로 쓰므로 어긋남이 없습니다.
  */
-import { Platform } from 'react-native';
+import { isBrowserRuntime } from '../../utils/browserRuntime';
 import * as THREE from 'three';
 import { DEM_GLSL } from '../../utils/terrain/demTiles';
 
@@ -167,7 +167,7 @@ export function createTerrainAmbientBake(): TerrainAmbientBake {
       const prev = renderer.getRenderTarget();
       const prevAuto = renderer.autoClear;
       renderer.autoClear = false;
-      if (Platform.OS === 'web') {
+      if (isBrowserRuntime()) {
         // Windows ANGLE/D3D11 TDR 방지: 1152×384(3칸) 전체를 한 번에 굽지 않고 프레임당 1칸(384×384)씩 scissor 분할 굽기.
         if (pendingFor !== tex) {
           pendingFor = tex;

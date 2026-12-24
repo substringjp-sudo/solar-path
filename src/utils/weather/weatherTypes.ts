@@ -1,6 +1,23 @@
 /** 날씨 자료 형(weather.ts 에서 분리) — 형만 있어 순환을 만들지 않습니다. */
-import type { RegionKey } from './regionalAir';
 import type { WeatherOrigin } from './weatherSource';
+
+export type RegionKey =
+  | 'aod550'
+  | 'dust'
+  | 'pm25'
+  | 'pm10'
+  | 'ozone'
+  | 'no2'
+  | 'visibility'
+  | 'pblM'
+  | 't2mC'
+  | 'td2mC'
+  | 'humidity'
+  | 'precipitation'
+  | 'rh1000'
+  | 'rh975'
+  | 'rh950'
+  | 'rh925';
 export interface CloudData {
   low: number;
   mid: number;

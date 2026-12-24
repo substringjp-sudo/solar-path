@@ -132,6 +132,8 @@ import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, 
 import type { SpatialThermoField } from '../../utils/weather/spatialThermoField';
 import { hasNativeFarSunMap, nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/native-bake';
 import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';
+import type { HazeInput, HazeRegion } from './hazeTypes';
+export type { HazeInput, HazeRegion };
 
 export type VolumetricQuality = 'low' | 'medium' | 'high';
 /** §140 low 프리셋 1차 행진 최소 보폭(m) — legacy 기본 100 은 알갱이가 생김. */
@@ -222,8 +224,6 @@ export interface MacroRingPoint { distance: number; azimuthOffset: number; cover
  * aod: 550nm 광학두께(배경 초과분) · alpha: Ångström 지수(클수록 푸른빛을 더 산란 — 초미세먼지) ·
  * g: 비대칭도(클수록 해 쪽으로 앞산란 — 조대 먼지) · omega: 단일 산란 반사율.
  */
-/** fog*: 땅 붙은 안개층(지표 소광 km⁻¹ · 꼭대기 해발 km · 두께 km). 없으면 안개 없음. */
-export interface HazeInput { aod: number; alpha: number; g: number; omega: number; fogExtKm?: number; fogTopKm?: number; fogDepthKm?: number; /** 연무 연직 분포: aod 중 혼합층 몫 · 혼합층 두께(km) · 위쪽 지수 높이(km) · 땅(해발 km) */ mixTau?: number; mixKm?: number; upperHKm?: number; groundKm?: number; /** 지역 분포(둘레 16곳) */ region?: import('./hazeRegion').HazeRegion }
 // 연무층 높이는 시정→AOD 환산과 같은 값이어야 하므로 한곳(sunVisibility)에 둡니다.
 export { HAZE_SCALE_HEIGHT_KM };
 /** 구름 자기 그림자 반폭(m) — 해 쪽으로 본 구름 앞 공기가 그 구름 그늘에 드는 길이 R/sinθ 의 R(2026-11-18). 층적운·적운 덩어리 반폭 정도. */

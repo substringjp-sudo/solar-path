@@ -9,10 +9,15 @@
  *   지형이 나중에 와도, 자리가 바뀌어도 어긋나지 않습니다.
  */
 import * as THREE from 'three';
-import type { BuildingMeshData } from './buildingTiles';
-import { decodeMvtTile, fetchMvtTileRaw, ROAD_WIDTH_M, tileListForRadius, tilePointToLonLat, type UrbanMaskResult } from './mvtTiles';
-import { isYellowCentre, laneCountFor } from './nearGround';
-import { ROAD_SIDEWALK_M } from './roadLampAlign';
+import { ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
+
+export interface BridgeMvtLoader {
+  tileListForRadius(lat: number, lon: number, radiusM: number, zoom: number): { z: number; x: number; y: number }[];
+  fetchMvtTileRaw(tc: { z: number; x: number; y: number }): Promise<Uint8Array | null>;
+  decodeMvtTile(raw: Uint8Array, layers: Set<string>): Record<string, { extent?: number; features: { type: number; props: Record<string, unknown>; rings: { x: number; y: number }[][] }[] } | undefined>;
+  tilePointToLonLat(tx: number, ty: number, z: number, px: number, py: number, ext: number): { lat: number; lon: number };
+  roadWidthM: Record<string, number>;
+}
 
 /** 촘촘한 지형(z13 3×3 장)이 덮는 거리. 밖은 성긴 지형이라 물도 덜 깎여 있어 예전처럼 납작한 도로로 둡니다. */
 const REACH_M = 3000;
@@ -232,29 +237,29 @@ export function decksFromChains(chains: Chain[], wet: (x: number, z: number) => 
 export interface BridgeSet { decks: BridgeDeck[]; groundRoad: (x: number, z: number) => boolean }
 const cache = new Map<string, Promise<BridgeSet>>();
 
-async function loadAt(lat: number, lon: number): Promise<BridgeSet> {
+async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader): Promise<BridgeSet> {
   const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
   const grid = new CellGrid(), ground = new CellGrid();
   const lines: Chain[] = [];
   let failed = 0;
-  await Promise.all(tileListForRadius(lat, lon, REACH_M + 200, 13).map(async (tc) => {
-    const raw = await fetchMvtTileRaw(tc).catch(() => null);
+  await Promise.all(mvt.tileListForRadius(lat, lon, REACH_M + 200, 13).map(async (tc) => {
+    const raw = await mvt.fetchMvtTileRaw(tc).catch(() => null);
     if (!raw) { failed++; return; }
-    const { water, waterway, transportation } = decodeMvtTile(raw, new Set(['water', 'waterway', 'transportation']));
+    const { water, waterway, transportation } = mvt.decodeMvtTile(raw, new Set(['water', 'waterway', 'transportation']));
     const local = (p: { x: number; y: number }, ext: number): XZ => {
-      const c = tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext);
+      const c = mvt.tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext);
       return { x: (c.lon - lon) * mLon, z: -(c.lat - lat) * mLat };
     };
-    for (const f of water?.features ?? []) if (f.type === 3) grid.polygon(f.rings.map((r) => r.map((p) => local(p, water.extent || 4096))));
+    for (const f of water?.features ?? []) if (f.type === 3) grid.polygon(f.rings.map((r) => r.map((p) => local(p, water?.extent || 4096))));
     for (const f of waterway?.features ?? []) {
       const br = String(f.props.brunnel ?? '');
       if (f.type !== 2 || br === 'tunnel' || br === 'culvert') continue;
       const h = WATERWAY_HALF_M[String(f.props.class ?? '').toLowerCase()] ?? 2.6;
-      for (const r of f.rings) grid.line(r.map((p) => local(p, waterway.extent || 4096)), h);
+      for (const r of f.rings) grid.line(r.map((p) => local(p, waterway?.extent || 4096)), h);
     }
     const ext = transportation?.extent || 4096;
     for (const f of transportation?.features ?? []) {
-      const w = ROAD_WIDTH_M[String(f.props.class ?? '').toLowerCase()];
+      const w = mvt.roadWidthM[String(f.props.class ?? '').toLowerCase()];
       const kind = String(f.props.brunnel ?? '');
       if (f.type !== 2 || !w || kind === 'tunnel') continue;
       if (kind !== 'bridge') { for (const r of f.rings) ground.line(r.map((p) => local(p, ext)), w * 0.5 + 3); continue; }
@@ -289,11 +294,11 @@ export function clipToTile(r: { x: number; y: number }[], ext: number): { x: num
 }
 
 /** 관측자 둘레 다리 상판. 건물 · 포장 지도의 기준점이 조금 달라, 셋째 자리 위경도에서 한 번만 만들고 옮겨 씁니다. */
-export async function loadBridgeSet(lat: number, lon: number): Promise<BridgeSet> {
+export async function loadBridgeSet(lat: number, lon: number, mvt: BridgeMvtLoader): Promise<BridgeSet> {
   const la = Number(lat.toFixed(3)), lo = Number(lon.toFixed(3)), key = `${la},${lo}`;
   let job = cache.get(key);
   if (!job) {
-    job = loadAt(la, lo).catch(() => { cache.delete(key); return { decks: [], groundRoad: () => false }; });
+    job = loadAt(la, lo, mvt).catch(() => { cache.delete(key); return { decks: [], groundRoad: () => false }; });
     cache.set(key, job);
     if (cache.size > 4) cache.delete(cache.keys().next().value!);
   }
@@ -324,7 +329,12 @@ export function deckAt(decks: BridgeDeck[], x: number, z: number, padM = 0): { d
 }
 
 /** 상판 아래에 칠해 둔 다리 도로와 가로등 웅덩이를 지웁니다(그 밑을 지나는 땅 위 도로와 이어지는 도로는 그대로). */
-export function clearPaveUnderDecks(mask: UrbanMaskResult, { decks, groundRoad }: BridgeSet): UrbanMaskResult {
+export function clearPaveUnderDecks<
+  T extends {
+    pave?: { data: Uint8Array; size: number; halfM: number; lamp?: Uint8Array };
+    waterHi?: { data: Uint8Array; size: number; halfM: number };
+  },
+>(mask: T, { decks, groundRoad }: BridgeSet): T {
   const pave = mask.pave, wh = mask.waterHi;
   if (!pave || !wh || wh.size !== pave.size || decks.length === 0) return mask;
   const n = pave.size, H = pave.halfM, cell = (2 * H) / n;
@@ -353,10 +363,21 @@ export function clearPaveUnderDecks(mask: UrbanMaskResult, { decks, groundRoad }
       }
     }
   }
-  return { ...mask, pave: { ...pave, data, lamp } };
+  return { ...mask, pave: { ...pave, data, lamp } } as T;
 }
 
-export type DeckMesh = BuildingMeshData & { deckAB: Float32Array; deckT: Float32Array; deckEnd: Float32Array };
+export type DeckMesh = {
+  positions: Float32Array;
+  normals: Float32Array;
+  groundPos: Float32Array;
+  wallCoords: Float32Array;
+  styles?: Float32Array;
+  buildingCount: number;
+  vertexCount: number;
+  deckAB: Float32Array;
+  deckT: Float32Array;
+  deckEnd: Float32Array;
+};
 
 /** 점 p 에서 옆(m)으로 나란한 다른 상판의 중심선까지 거리(+ · − 쪽). 없으면 0. */
 function sideGap(decks: BridgeDeck[], self: BridgeDeck, p: XZ, m: XZ): [number, number] {

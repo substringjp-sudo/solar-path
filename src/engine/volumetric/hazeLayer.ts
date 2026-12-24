@@ -4,7 +4,7 @@
  * 두 몫의 비율은 자료 셋이 정합니다(`aerosolOpticsFromObs().mix`): 땅 농도(PM → 지표 소광), 기둥 총량(CAMS AOD), 혼합층 높이(예보).
  * A(z) = 높이 z 위로 남은 기둥의 비율(땅에서 1). 시선 · 햇빛의 광학두께가 모두 A 의 차로 닫힌 식이라 표본 · 텍스처가 없습니다.
  */
-import type { HazeInput } from './volumetricSceneCore';
+import type { HazeInput } from './hazeTypes';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
 
 export interface HazeLayerParams {
