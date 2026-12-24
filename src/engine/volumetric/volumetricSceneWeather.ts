@@ -842,7 +842,7 @@ export function runVolStage2(c: VolC2) {
       const cl = clouds.cloudLayers[i];
       const inp = vst.lastInput.layers[i];
       const g = opt.genus ? vst.genLayers[i] : null;
-      const act = !!(cl && inp && cl.height > 0 && cl.densityScale > 0 && inp.cover > 0);
+      const act = !!(cl && inp && cl.height > 0 && cl.densityScale > 0 && inp.cover > 0.01);
       growthActive[i] = act ? 1 : 0;
       if (!act) {
         growthWindU[i] = 0; growthWindV[i] = 0; growthShearU[i] = 0; growthShearV[i] = 0;
