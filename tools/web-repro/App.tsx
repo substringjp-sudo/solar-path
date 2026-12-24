@@ -11,6 +11,7 @@
 import React from 'react';
 import { View } from 'react-native';
 import { SkyScene3D } from '../../src/components/SkyScene3D/SkyScene3D';
+import { SkySceneWebGPU } from '../../src/components/SkyScene3D/SkySceneWebGPU';
 import { DevTuningPanel } from '../../src/components/SkyScreen/DevTuningPanel';
 import { VOLUMETRIC_TERRAIN_ALBEDO } from '../../src/engine/scene/TerrainField';
 import { setTerrainLook } from '../../src/engine/scene/terrainLook';
@@ -58,10 +59,12 @@ import { CameraFrameRepro } from './CameraFrameRepro';
 import { fetchSatCloudGrid } from '../../src/utils/weather/satelliteCloudFetch';
 import { setSatCloudGrid } from '../../src/utils/weather/satelliteCloudStore';
 
+/** gpu:1 — WebGPU 엔진으로 같은 장면을 그립니다(WebGL2 와 비교). */
 const Q = (() => {
   try { return JSON.parse(decodeURIComponent((globalThis as any).location?.hash?.slice(1) || '{}')); }
   catch { return {}; }
 })();
+const Sky: any = Q.gpu ? SkySceneWebGPU : SkyScene3D;
 // §129 볼륨 하늘 지형 알베도 후보(RULER-terrain-lit.md) — "talb":[r,g,b]
 if (Array.isArray(Q.talb)) Object.assign(VOLUMETRIC_TERRAIN_ALBEDO, { r: Q.talb[0], g: Q.talb[1], b: Q.talb[2] });
 // §157 지형 보임새 손잡이(terrainLook.ts) — 주소 "look":{ao,hemi,ambGain,cloudFill,sheen,mottle}, 실행 중에는 window.__look({...}).
@@ -534,7 +537,7 @@ export default function App() {
   if (!satReady) return <View style={{ width: W, height: H }} />;
   const scene = (
     <View style={{ width: W, height: H }}>
-      <SkyScene3D
+      <Sky
         sim={{ terrain: { observerElevation: elevM ?? 0 }, ...(ring ? { pathData: ring } : {}) } as any}
         currentTime={new Date(tNow ?? Date.now())}
         sunAltitude={sunAlt ?? 30}

@@ -52,6 +52,8 @@ export interface WebGpuSkyFrameInput {
   latitudeDeg: number;
   longitudeDeg: number;
   dateMs: number;
+  /** 구름 이동용 시각 — dateMs 가 띄엄띄엄 바뀌어도 매끄럽게 이어지는 값 */
+  cloudDateMs: number;
   exposureScale: number;
   starBrightness: number;
   showSun: boolean;
@@ -68,8 +70,6 @@ export interface WebGpuSkyFrameInput {
   cloudMid: number;
   cloudHigh: number;
   cloudAltLowKm: number;
-  cloudAltMidKm: number;
-  cloudAltHighKm: number;
   windU: number;
   windV: number;
   precipMmH: number;
@@ -214,3 +214,43 @@ export const GPU_SHADER_STAGE = {
   FRAGMENT: 0x2,
   COMPUTE: 0x4,
 } as const;
+
+/** 중 · 상층 구름 한 층(WebGpuCloudWeather.web.ts 가 채움). 길이는 km, 소광은 1/km. */
+export interface WebGpuCloudLane {
+  band: 'low' | 'mid' | 'high';
+  genus: string;
+  cover: number;
+  /** 날씨 타일 채널(0..3) */
+  channel: number;
+  baseKm: number;
+  topKm: number;
+  sigmaPerKm: number;
+  /** 연직 소광 단면: exp 항, exp 지수, 1차 항, 상수 항 */
+  profile: readonly [number, number, number, number];
+  ice: number;
+  mode: number;
+  edge: number;
+  envBase: number;
+  envTop: number;
+  densPow: number;
+  floor: number;
+  erode: number;
+  carve: number;
+  wisp: number;
+  /** 동 · 북 바람(km/h) */
+  windKmh: readonly [number, number];
+  /** 장면 시각까지 밀려간 거리(동 · 북 km) */
+  driftKm: readonly [number, number];
+  cellAmp: number;
+  cellLamKm: number;
+}
+
+export interface WebGpuCloudWeatherData {
+  key: string;
+  /** 분포를 계산한 장면 시각 — 그 뒤로는 바람으로 밀림 */
+  sceneMs: number;
+  tileKm: number;
+  size: number;
+  rgba: Uint8Array;
+  lanes: WebGpuCloudLane[];
+}

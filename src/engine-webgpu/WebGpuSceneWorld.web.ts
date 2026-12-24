@@ -14,6 +14,7 @@ import { BUILDINGS_WGSL } from './shaders/buildings.wgsl';
 import { FAR_BLD_SIL_WGSL, FAR_ROAD_WGSL } from './shaders/farCity.wgsl';
 import { TERRAIN_SEA_WGSL } from './shaders/terrainSea.wgsl';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
+import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
 import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
 import {
   GPU_BUFFER_USAGE,
@@ -119,6 +120,9 @@ export interface WorldFrameParams {
   betaMie: number;
   fogExtKm: number;
   hazeTopKm: number;
+  eyeHeightM: number;
+  viewportHeight: number;
+  dpr: number;
 }
 
 export class WebGpuSceneWorld {
@@ -153,6 +157,9 @@ export class WebGpuSceneWorld {
   private buildingBuffers: BuildingGpuBuffers | null = null;
   private farSilBuffers: FarSilGpuBuffers | null = null;
   private farRoadBuffers: FarRoadGpuBuffers | null = null;
+  private readonly streetLamps: WebGpuStreetLamps;
+  private lampEyeHeightM = 0;
+  private lampGlow = 0;
   private disposed = false;
 
   constructor(device: MinimalGPUDevice, format: string, atmLut: WebGpuAtmosphereLut) {
@@ -354,6 +361,9 @@ export class WebGpuSceneWorld {
       },
     });
 
+    // 5) 가로등(입체 + 밤 빛점)
+    this.streetLamps = new WebGpuStreetLamps(device, format, pipelineLayout);
+
     this.rebuildBindGroup();
   }
 
@@ -439,6 +449,7 @@ export class WebGpuSceneWorld {
 
   setUrbanMask(mask: UrbanMaskResult | null): void {
     if (this.disposed) return;
+    this.streetLamps.setNear(mask?.lamps, mask?.lampDirs);
 
     const prevUrban = this.urbanTex;
     const prevPave = this.paveTex;
@@ -590,6 +601,11 @@ export class WebGpuSceneWorld {
     }
   }
 
+  setFarLamps(xz: Float32Array | null): void {
+    if (this.disposed) return;
+    this.streetLamps.setFar(xz);
+  }
+
   getBuildingCount(): number {
     return this.buildingBuffers?.buildingCount ?? 0;
   }
@@ -654,17 +670,20 @@ export class WebGpuSceneWorld {
     d[36] = params.nightWindowRate;
     d[37] = params.nightWindowGlow;
     d[38] = params.cloudSunTrans;
-    d[39] = 0;
+    d[39] = params.dpr;
     // haze
     d[40] = params.betaMie;
     d[41] = params.fogExtKm;
     d[42] = params.hazeTopKm;
-    d[43] = 0;
+    d[43] = params.viewportHeight;
     // urbanMeta
     d[44] = this.urbanMeta.halfM;
     d[45] = this.urbanMeta.valid ? 1 : 0;
     d[46] = this.urbanMeta.paveHalfM;
     d[47] = this.urbanMeta.paveValid ? 1 : 0;
+
+    this.lampEyeHeightM = params.eyeHeightM;
+    this.lampGlow = params.nightWindowGlow;
 
     this.device.queue.writeBuffer(this.worldUniformBuffer, 0, this.worldData);
   }
@@ -715,6 +734,12 @@ export class WebGpuSceneWorld {
       pass.setIndexBuffer(fs.indices, 'uint32');
       pass.drawIndexed(fs.indexCount, 1, 0, 0, 0);
     }
+
+    // 5) 가로등: 입체 기둥 · 등, 그 위에 밤 빛점(가산)
+    if (this.hasDem()) {
+      this.streetLamps.encodeMesh(pass, this.worldBindGroup, this.lampEyeHeightM);
+      this.streetLamps.encodeGlow(pass, this.worldBindGroup, this.lampEyeHeightM, this.lampGlow);
+    }
   }
 
   private destroyBuildingBuffers(): void {
@@ -750,6 +775,7 @@ export class WebGpuSceneWorld {
     this.disposed = true;
     this.destroyBuildingBuffers();
     this.destroyFarCityBuffers();
+    this.streetLamps.dispose();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }
     try { this.nearDemTex.destroy(); } catch { /* ignore */ }

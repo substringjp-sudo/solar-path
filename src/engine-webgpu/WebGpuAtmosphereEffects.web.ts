@@ -8,6 +8,8 @@
 import { LONG_EXPOSURE_ACCUM_WGSL, POST_PROCESS_WGSL } from './shaders/postProcess.wgsl';
 import { PRECIPITATION_WGSL } from './shaders/precipitation.wgsl';
 import { VOLUMETRIC_CLOUDS_WGSL } from './shaders/volumetricClouds.wgsl';
+import { cloudNoiseTileData, WEBGPU_CLOUD_LANES } from './WebGpuCloudWeather.web';
+import { uploadRgba8Mipped } from './webgpuUpload.web';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import {
   GPU_BUFFER_USAGE,
@@ -17,10 +19,14 @@ import {
   type MinimalGPUDevice,
   type MinimalGPURenderPassEncoder,
   type MinimalGPUTexture,
+  type WebGpuCloudWeatherData,
 } from './webgpuTypes';
 
-// CloudUniforms: 8 x vec4<f32> = 32 floats = 128 bytes
-const CLOUD_UNIFORM_FLOATS = 32;
+// CloudUniforms: 8 x vec4<f32> + 층 3개 x 7 x vec4<f32> = 116 floats = 464 bytes
+const CLOUD_LANE_FLOATS = 28;
+const CLOUD_UNIFORM_FLOATS = 32 + WEBGPU_CLOUD_LANES * CLOUD_LANE_FLOATS;
+/** 구름 분포가 처음 도착했을 때 서서히 나타나는 시간(초) */
+const CLOUD_FADE_IN_SEC = 1.5;
 // PrecipUniforms: 3 x vec4<f32> = 12 floats = 48 bytes
 const PRECIP_UNIFORM_FLOATS = 12;
 // PostUniforms: 2 x vec4<f32> = 8 floats = 32 bytes
@@ -40,13 +46,14 @@ export interface CloudFrameParams {
   moonDir: readonly [number, number, number];
   moonFraction: number;
   lowCover: number;
-  midCover: number;
-  highCover: number;
+  /** 구름 표시가 꺼져 있으면 중·상층도 그리지 않음 */
+  showLanes: boolean;
   highQuality: boolean;
   lowAltKm: number;
-  midAltKm: number;
-  highAltKm: number;
   timeSec: number;
+  /** 장면 시각(ms) — 중·상층이 바람에 밀려간 거리를 정함 */
+  dateMs: number;
+  viewportHeight: number;
   windU: number;
   windV: number;
 }
@@ -77,9 +84,14 @@ export class WebGpuAtmosphereEffects {
   private readonly device: MinimalGPUDevice;
   private readonly atmLut: WebGpuAtmosphereLut;
 
-  private readonly cloudPipeline: unknown;
+  private readonly cloudPipeline: { getBindGroupLayout: (index: number) => unknown };
   private readonly cloudUniformBuffer: MinimalGPUBuffer;
-  private readonly cloudBindGroup: unknown;
+  private readonly cloudNoiseTex: MinimalGPUTexture;
+  private readonly cloudRepeatSampler: unknown;
+  private cloudWeatherTex: MinimalGPUTexture;
+  private cloudWeather: WebGpuCloudWeatherData | null = null;
+  private cloudWeatherSinceSec = -1;
+  private cloudBindGroup: unknown;
   private readonly cloudData = new Float32Array(CLOUD_UNIFORM_FLOATS);
 
   private readonly precipPipeline: unknown;
@@ -149,19 +161,18 @@ export class WebGpuAtmosphereEffects {
       },
     }) as { getBindGroupLayout: (index: number) => unknown };
     this.cloudPipeline = cloudPipeline;
-    this.cloudBindGroup = device.createBindGroup({
-      label: 'ForeScape.CloudBindGroup',
-      layout: cloudPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: atmLut.atmParamsBuffer } },
-        { binding: 1, resource: { buffer: this.cloudUniformBuffer } },
-        { binding: 2, resource: atmLut.transmittanceView },
-        { binding: 3, resource: atmLut.scatteringView },
-        { binding: 4, resource: atmLut.singleMieView },
-        { binding: 5, resource: atmLut.irradianceView },
-        { binding: 6, resource: atmLut.linearSampler },
-      ],
+    const noise = cloudNoiseTileData();
+    this.cloudNoiseTex = uploadRgba8Mipped(device, noise.rgba, noise.size, 'ForeScape.CloudNoiseTile');
+    this.cloudWeatherTex = uploadRgba8Mipped(device, new Uint8Array(4), 1, 'ForeScape.CloudWeatherPlaceholder');
+    this.cloudRepeatSampler = device.createSampler({
+      label: 'ForeScape.CloudRepeatSampler',
+      addressModeU: 'repeat',
+      addressModeV: 'repeat',
+      magFilter: 'linear',
+      minFilter: 'linear',
+      mipmapFilter: 'linear',
     });
+    this.cloudBindGroup = this.makeCloudBindGroup();
 
     // 2) 강수(비/눈) 오버레이 파이프라인 (HDR 가산 블렌드)
     const precipModule = device.createShaderModule({
@@ -255,6 +266,70 @@ export class WebGpuAtmosphereEffects {
     }) as { getBindGroupLayout: (index: number) => unknown };
   }
 
+  private makeCloudBindGroup(): unknown {
+    return this.device.createBindGroup({
+      label: 'ForeScape.CloudBindGroup',
+      layout: this.cloudPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.atmLut.atmParamsBuffer } },
+        { binding: 1, resource: { buffer: this.cloudUniformBuffer } },
+        { binding: 2, resource: this.atmLut.transmittanceView },
+        { binding: 3, resource: this.atmLut.scatteringView },
+        { binding: 4, resource: this.atmLut.singleMieView },
+        { binding: 5, resource: this.atmLut.irradianceView },
+        { binding: 6, resource: this.atmLut.linearSampler },
+        { binding: 7, resource: this.cloudWeatherTex.createView() },
+        { binding: 8, resource: this.cloudNoiseTex.createView() },
+        { binding: 9, resource: this.cloudRepeatSampler },
+      ],
+    });
+  }
+
+  /** 중·상층 구름 분포를 바꿉니다. 같은 무늬(key)면 층 값만 갱신합니다. */
+  setCloudWeather(next: WebGpuCloudWeatherData | null): void {
+    if (this.disposed) return;
+    const prev = this.cloudWeather;
+    this.cloudWeather = next;
+    if (!next) { this.cloudWeatherSinceSec = -1; return; }
+    if (prev?.key === next.key) return;
+    const old = this.cloudWeatherTex;
+    this.cloudWeatherTex = uploadRgba8Mipped(this.device, next.rgba, next.size, 'ForeScape.CloudWeatherTile');
+    this.cloudBindGroup = this.makeCloudBindGroup();
+    try { old.destroy(); } catch { /* ignore */ }
+  }
+
+  /** 층 값 → 유니폼. 실제로 그릴 층 수를 돌려줍니다. */
+  private writeCloudLanes(d: Float32Array, dateMs: number): number {
+    const wx = this.cloudWeather;
+    const lanes = wx?.lanes ?? [];
+    const hours = wx ? (dateMs - wx.sceneMs) / 3_600_000 : 0;
+    const tileKm = wx?.tileKm ?? 24;
+    const wrap = (v: number) => v - Math.floor(v);
+    for (let i = 0; i < lanes.length && i < WEBGPU_CLOUD_LANES; i++) {
+      const L = lanes[i];
+      const o = 32 + i * CLOUD_LANE_FLOATS;
+      const [wu, wv] = L.windKmh;
+      const speed = Math.hypot(wu, wv);
+      // 무늬를 −(밀려간 거리)만큼 옮긴 자리에서 읽음(setGenusDrift 와 같은 부호). uv 는 배정도로 소수부만 넘김.
+      const kE = -(wu * hours + L.driftKm[0]);
+      const kN = -(wv * hours + L.driftKm[1]);
+      const uE = kE / tileKm;
+      const uN = kN / tileKm;
+      d.set([L.baseKm, L.topKm, L.sigmaPerKm, L.channel], o);
+      d.set([L.ice, L.mode, L.edge, L.densPow], o + 4);
+      d.set([L.envBase, L.envTop, L.floor, L.wisp], o + 8);
+      d.set(L.profile, o + 12);
+      d.set([
+        wrap(uE), wrap(uN),
+        wrap((0.7986355 * uE - 0.6018150 * uN) * 0.618034 + 0.3712),
+        wrap((0.6018150 * uE + 0.7986355 * uN) * 0.618034 + 0.7139),
+      ], o + 16);
+      d.set([speed > 0.1 ? wu / speed : 0, speed > 0.1 ? wv / speed : 1, kE, kN], o + 20);
+      d.set([L.cellAmp, L.cellLamKm, L.erode, L.carve], o + 24);
+    }
+    return Math.min(lanes.length, WEBGPU_CLOUD_LANES);
+  }
+
   ensureSceneHdrTarget(width: number, height: number): unknown {
     if (this.sceneHdrTex && width === this.hdrWidth && height === this.hdrHeight) {
       return this.sceneHdrView;
@@ -311,17 +386,20 @@ export class WebGpuAtmosphereEffects {
 
   encodeClouds(pass: MinimalGPURenderPassEncoder, p: CloudFrameParams): void {
     if (this.disposed) return;
-    if (p.lowCover + p.midCover + p.highCover < 0.005) return;
-
     const d = this.cloudData;
+    const laneCount = p.showLanes ? this.writeCloudLanes(d, p.dateMs) : 0;
+    if (p.lowCover < 0.005 && laneCount === 0) return;
+    if (laneCount > 0 && this.cloudWeatherSinceSec < 0) this.cloudWeatherSinceSec = p.timeSec;
+    const fade = Math.max(0, Math.min(1, (p.timeSec - this.cloudWeatherSinceSec) / CLOUD_FADE_IN_SEC));
+
     d[0] = p.camRight[0]; d[1] = p.camRight[1]; d[2] = p.camRight[2]; d[3] = p.aspect;
     d[4] = p.camUp[0]; d[5] = p.camUp[1]; d[6] = p.camUp[2]; d[7] = p.tanHalfFovY;
     d[8] = p.camFwd[0]; d[9] = p.camFwd[1]; d[10] = p.camFwd[2]; d[11] = p.eyeAltitudeKm;
     d[12] = p.sunDir[0]; d[13] = p.sunDir[1]; d[14] = p.sunDir[2]; d[15] = p.sunAltRad;
     d[16] = p.moonDir[0]; d[17] = p.moonDir[1]; d[18] = p.moonDir[2]; d[19] = p.moonFraction;
-    d[20] = p.lowCover; d[21] = p.midCover; d[22] = p.highCover; d[23] = p.highQuality ? 1 : 0;
-    d[24] = p.lowAltKm; d[25] = p.midAltKm; d[26] = p.highAltKm; d[27] = p.timeSec;
-    d[28] = p.windU; d[29] = p.windV; d[30] = 0; d[31] = 0;
+    d[20] = p.lowCover; d[21] = 0; d[22] = 0; d[23] = p.highQuality ? 1 : 0;
+    d[24] = p.lowAltKm; d[25] = fade; d[26] = this.cloudWeather?.tileKm ?? 24; d[27] = p.timeSec;
+    d[28] = p.windU; d[29] = p.windV; d[30] = laneCount; d[31] = (2 * p.tanHalfFovY) / Math.max(1, p.viewportHeight);
 
     this.device.queue.writeBuffer(this.cloudUniformBuffer, 0, this.cloudData);
     pass.setPipeline(this.cloudPipeline);
@@ -448,6 +526,8 @@ export class WebGpuAtmosphereEffects {
     this.disposed = true;
     this.destroyAccumTargets();
     if (this.sceneHdrTex) { try { this.sceneHdrTex.destroy(); } catch { /* ignore */ } this.sceneHdrTex = null; }
+    try { this.cloudWeatherTex.destroy(); } catch { /* ignore */ }
+    try { this.cloudNoiseTex.destroy(); } catch { /* ignore */ }
     try { this.cloudUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.precipUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.postUniformBuffer.destroy(); } catch { /* ignore */ }

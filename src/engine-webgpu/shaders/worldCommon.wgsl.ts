@@ -31,9 +31,9 @@ struct WorldUniforms {
   farDem: vec4<f32>,
   // x: seaMaskValid (0/1), y: exposureScale, z: timeSec, w: highQuality (0/1)
   render: vec4<f32>,
-  // x: nightWindowRate, y: nightWindowGlow, z: cloudSunTrans (0.18..1.0), w: unused
+  // x: nightWindowRate, y: nightWindowGlow, z: cloudSunTrans (0.18..1.0), w: 화면 배율(dpr)
   building: vec4<f32>,
-  // x: betaMie (에어로졸 혼탁도), y: fogExtKm (경계층 안개·연무 소멸계수 1/km), z: hazeTopKm (경계층 높이 km), w: unused
+  // x: betaMie (에어로졸 혼탁도), y: fogExtKm (경계층 안개·연무 소멸계수 1/km), z: hazeTopKm (경계층 높이 km), w: 화면 높이(px)
   haze: vec4<f32>,
   // x: urbanHalfM, y: urbanValid (0/1), z: paveHalfM, w: paveValid (0/1)
   urbanMeta: vec4<f32>,

@@ -21,6 +21,7 @@ import {
   type MinimalGPUDevice,
   type MinimalGPUTexture,
   type MinimalNavigatorGPU,
+  type WebGpuCloudWeatherData,
   type WebGpuDemPatchData,
   type WebGpuSkyFrameInput,
 } from './webgpuTypes';
@@ -242,6 +243,16 @@ export class WebGpuSkyEngine {
     this.world.setFarCity(lights, roads);
   }
 
+  setFarLamps(xz: Float32Array | null): void {
+    if (this.disposed) return;
+    this.world.setFarLamps(xz);
+  }
+
+  setCloudWeather(weather: WebGpuCloudWeatherData | null): void {
+    if (this.disposed) return;
+    this.effects.setCloudWeather(weather);
+  }
+
   getBuildingCount(): number {
     return this.world.getBuildingCount();
   }
@@ -380,6 +391,9 @@ export class WebGpuSkyEngine {
       betaMie: input.betaMie,
       fogExtKm: input.fogExtKm,
       hazeTopKm: input.hazeTopKm,
+      eyeHeightM: input.eyeHeightM,
+      viewportHeight: pixelH,
+      dpr: input.dpr,
     });
 
     // 3) 선형 HDR 씬 패스: 물리 하늘 → 3층 볼류메트릭 구름 → DEM 지형/해수면 → 3D 건물 → 강수(비/눈)
@@ -418,13 +432,12 @@ export class WebGpuSkyEngine {
         moonDir: [moonX, moonY, moonZ],
         moonFraction: Math.max(0, Math.min(1, input.moonFraction)),
         lowCover: lowCov,
-        midCover: midCov,
-        highCover: highCov,
+        showLanes: input.showClouds,
         highQuality: input.highQuality,
         lowAltKm: input.cloudAltLowKm,
-        midAltKm: input.cloudAltMidKm,
-        highAltKm: input.cloudAltHighKm,
         timeSec: input.timeSec,
+        dateMs: input.cloudDateMs,
+        viewportHeight: pixelH,
         windU: input.windU,
         windV: input.windV,
       });
@@ -458,6 +471,8 @@ export class WebGpuSkyEngine {
   render(input: WebGpuSkyFrameInput): void {
     if (this.disposed) return;
 
+    // 캔버스 크기를 먼저 맞춤 — 스왑체인 텍스처를 얻은 뒤 크기를 바꾸면 그 텍스처가 파괴되어 제출이 실패함
+    const { pixelW, pixelH, depthTex, hdrView } = this.ensureTargets(input);
     let swapView: unknown;
     try {
       swapView = this.context.getCurrentTexture().createView();
@@ -466,7 +481,6 @@ export class WebGpuSkyEngine {
       return;
     }
 
-    const { pixelW, pixelH, depthTex, hdrView } = this.ensureTargets(input);
     const encoder = this.device.createCommandEncoder({ label: 'ForeScape.FrameEncoder' });
     const { sunAltRad } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthTex, hdrView);
 

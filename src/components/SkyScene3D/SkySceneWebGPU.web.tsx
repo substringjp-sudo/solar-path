@@ -12,6 +12,7 @@ import SunCalc from 'suncalc';
 import { computeNightWindowGlow, computeNightWindowRate } from '../../engine/scene/BuildingField';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { getCachedWebGpuCapability, readUrlRendererOverride } from '../../engine-webgpu/detectWebGpu';
+import { loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
 import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
 import type { WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
@@ -19,18 +20,18 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { mono as monoFont } from '../../theme/tokens';
 import { fetchNearbyBuildings } from '../../utils/buildings/buildingTiles';
 import {
-  buildFarBuildingLights,
-  buildFarRoadMeshData,
   loadFarBuildings,
   readFarLightDiskCache,
   writeFarLightDiskCache,
 } from '../../utils/buildings/farBuildingsLoad';
+import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
 import type { HeightSampler } from '../../utils/terrain/demPick';
 import { L3 } from '../../utils/ui/i18n';
 import { makeAtmosphereParams } from '../../utils/weather/atmosphere';
 import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
-import type { CloudData } from '../../utils/weather/weatherTypes';
+import { getInterpolatedWeather } from '../../utils/weather/weather';
+import type { CloudData, CloudPathData } from '../../utils/weather/weatherTypes';
 import { setPrimarySky } from './primarySky';
 import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
 
@@ -50,8 +51,6 @@ function extractWeatherSnapshot(
   cloudMid: number;
   cloudHigh: number;
   cloudAltLowKm: number;
-  cloudAltMidKm: number;
-  cloudAltHighKm: number;
   windU: number;
   windV: number;
   precipMmH: number;
@@ -90,8 +89,6 @@ function extractWeatherSnapshot(
     cloudMid: pct(obs?.mid),
     cloudHigh: pct(obs?.high),
     cloudAltLowKm: num(obs?.layerAltLowKm, 1.5),
-    cloudAltMidKm: num(obs?.layerAltMidKm, 4.5),
-    cloudAltHighKm: num(obs?.layerAltHighKm, 10.0),
     windU,
     windV,
     precipMmH: Math.max(0, num(obs?.precipitation, 0)),
@@ -102,8 +99,23 @@ function extractWeatherSnapshot(
   };
 }
 
+interface SmoothClock { ms: number; at: number; stepMs: number }
+
+/** 화면 시각이 1초·1분 단위로 띄엄띄엄 와도 구름이 끊기지 않게, 실시간 속도로 흐를 때만 다음 값까지 이어 줍니다. */
+function smoothClock(c: SmoothClock, targetMs: number, nowMs: number): number {
+  if (targetMs !== c.ms) {
+    const wall = nowMs - c.at;
+    const step = targetMs - c.ms;
+    c.stepMs = Number.isFinite(step) && step > 0 && step < 90_000 && Math.abs(step - wall) < 0.5 * step ? step : 0;
+    c.ms = targetMs;
+    c.at = nowMs;
+  }
+  return c.ms + Math.min(nowMs - c.at, c.stepMs);
+}
+
 export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>((props, ref) => {
   const {
+    sim,
     currentTime,
     sunAltitude,
     sunAzimuth,
@@ -255,6 +267,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     fraction: 0.5,
   });
 
+  const cloudClockRef = useRef<SmoothClock>({ ms: NaN, at: 0, stepMs: 0 });
+
   const buildFrameInput = useCallback((overrides?: {
     dateMs?: number;
     timeSec?: number;
@@ -315,6 +329,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       latitudeDeg: L.latDeg,
       longitudeDeg: L.lonDeg,
       dateMs: targetMs,
+      cloudDateMs: overrides?.dateMs ?? smoothClock(cloudClockRef.current, targetMs, performance.now()),
       exposureScale: L.exposureScale,
       starBrightness: L.starBrightness * (overrides?.starBoost ?? 1),
       showSun: L.showSun,
@@ -330,8 +345,6 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       cloudMid: L.wx.cloudMid,
       cloudHigh: L.wx.cloudHigh,
       cloudAltLowKm: L.wx.cloudAltLowKm,
-      cloudAltMidKm: L.wx.cloudAltMidKm,
-      cloudAltHighKm: L.wx.cloudAltHighKm,
       windU: L.wx.windU,
       windV: L.wx.windV,
       precipMmH: L.wx.precipMmH,
@@ -459,8 +472,10 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           try {
             const cached = await readFarLightDiskCache(latDeg, lonDeg);
             if (!active || !engineRef.current) return;
-            if (cached && (cached.lights || cached.roads)) {
+            // 가로등 없이 저장된 옛 캐시(간선도로는 있는데 등이 없음)는 다시 만듦
+            if (cached && (cached.lights || cached.roads) && (cached.lamps || !cached.roads)) {
               engineRef.current.setFarCity(cached.lights, cached.roads);
+              engineRef.current.setFarLamps(cached.lamps);
               setFarBldCount(cached.lights?.silCount ?? 0);
               return;
             }
@@ -484,11 +499,12 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
             forceRefresh,
           });
           if (!active || !engineRef.current) return;
-          const lights = buildFarBuildingLights(res.tiles.values(), latDeg, lonDeg);
-          const roads = buildFarRoadMeshData(res.tiles.values(), latDeg, lonDeg);
+          const { lights, lamps, roads } = await buildFarLightsAndLampsAsync(res.tiles.values(), latDeg, lonDeg);
+          if (!active || !engineRef.current) return;
           engineRef.current.setFarCity(lights, roads);
+          engineRef.current.setFarLamps(lamps);
           setFarBldCount(lights?.silCount ?? 0);
-          void writeFarLightDiskCache(latDeg, lonDeg, lights, null, roads);
+          void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps, roads);
         } catch { /* ignore */ }
       })
       .catch(() => {});
@@ -520,6 +536,46 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       ctl.abort();
     };
   }, [ready, latDeg, lonDeg, cityReloadNonce]);
+
+  // 2.5) 중·상층 구름 분포: 시간 칸(정시 + 30분) · 위치 · 예보가 바뀔 때만 다시 계산
+  const pathData: CloudPathData[] | undefined = sim?.pathData;
+  // 시간별 예보 고리가 있으면 그것만 봄(보간 날씨는 매 초 새 배열이라 그때마다 다시 계산하게 됨)
+  const liveWeather = pathData?.length ? null : interpolatedWeather;
+  const bucketMs = Math.floor(dateMs / 3_600_000) * 3_600_000 + 1_800_000;
+  const cloudSpeed = skySettings.volumetricCloudSpeed;
+  const cloudLife = skySettings.volumetricCloudLife;
+  useEffect(() => {
+    if (!ready) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const date = new Date(bucketMs);
+      const ring = pathData?.length ? getInterpolatedWeather(pathData, date) : (liveWeather ?? []);
+      if (!ring.length) return;
+      loadWebGpuCloudWeather({
+        lat: latDeg,
+        lon: lonDeg,
+        heightM: groundElevRef.current,
+        date,
+        pathData,
+        obs: ring[0],
+        interpolatedWeather: ring,
+        az: camRef.current.az,
+        el: camRef.current.el,
+        fov: camRef.current.fov,
+        altitudeM: 2,
+        cloudSpeed,
+        cloudLife,
+      }, () => cancelled)
+        .then((weather) => {
+          if (!cancelled && weather) engineRef.current?.setCloudWeather(weather);
+        })
+        .catch((err) => console.warn('[SkySceneWebGPU] 구름 분포 계산 실패:', err));
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [ready, latDeg, lonDeg, bucketMs, pathData, liveWeather, cloudSpeed, cloudLife]);
 
   // 3) 포인터 드래그(방위/고도 회전) 및 휠 줌(FOV)
   useEffect(() => {

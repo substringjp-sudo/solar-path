@@ -24,6 +24,7 @@ BeforeGlow(solar-path) LLM 위키. 처음이면 [개요](overview.md) → [결�
 - [구름 배치](cloud-placement.md) — 종류 · 층 · 운량 면적 · 흐름 · 거시 격자 · 세포
 - [구름 모양 · 질감](cloud-shape.md) — 밀도 식 · 깎기 · 가장자리 거칠기 · 알갱이
 - [하늘 · 대기 · 박명](sky-atmosphere.md) — 15파장 대기 · 노을 색 · 톤 · T_sun
+- [WebGPU 엔진](webgpu-engine.md) — Windows 웹 기본 렌더러: 옮긴 것 · 안 옮긴 것 · 속도
 - [밤하늘](night-sky.md) — 달빛 · 별 · 암순응
 
 ## 땅 · 자료 · 화면
