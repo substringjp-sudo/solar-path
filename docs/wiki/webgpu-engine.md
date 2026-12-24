@@ -15,6 +15,9 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 - **저층 구름(12-25, `f07cc505`)**: 24 km 날씨 타일 채널 0(R) + `layerPhysics`(`lowLane`, `CloudUniforms` 672 B) 기반 `sampleLowWeatherDensity`(`weatherLife` · `macro`/`cycleField` · 평평한 밑면 단면 + `fbm3` 3D 조각). 타일 도착 전엔 기존 절차 폴백 유지.
 - **수면 · 해안선(12-25, `bdf52499`)**: 5-tap/4-tap 스무딩 + sub-pixel AA 로 모래사장 톱니를 완화하고 조간대 젖은 모래 Fresnel sheen 추가. 해안 근접도/외해 마스크로 바다↔강 물빛을 자연스럽게 잇고 `cloudSunTrans` 기반 흐린 날 하늘 반사 완화 · 마이크로 글리터 감쇠.
 - **건물 · 원거리 도시 · 박명 하늘(12-25, `cb1508fd`)**: 유리 반사(`F0`/`reflMix`) 흐린 날·저고도 해 완화, 실내 깊이/색온도 변이, 지붕/벽면 AO 및 난색/한색 바운스. 원거리 실루엣 밝기 정합 + 불빛 태양 고도 연속 페이드. 맑은 박명 한정 여명 아치 · 비너스의 띠 · 지구 그림자(안개 적화 억제 유지).
+- **원거리 2D 구름 셸(12-25, `20d7e45f`)**: `evalFarShellLane` 으로 레인별 중간 고도 구면 셸 교차, 지구 곡률·근/원거리 페이드, `weatherLife`·`macro` 임계 샘플링, Bruneton 공기원근 합성(3D 행진 뒤 `rd.y 0..0.35`).
+- **공간 구름 투영 그림자(12-25, `c4b7b880`)**: `sampleCloudShadow`(2.4 km 덱 투영, 최대 18 km, 2옥타브 fBm, 평균 투과율 = `cloudSunTrans` 보정)를 지형 · 젖은 모래 · 수면 윤슬/포말 · 건물 직달광에 적용(바인드그룹/RT 추가 0).
+- **15파장 분광 Bruneton LUT(12-25, `33833a43`)**: `spectralAtmosphere.ts` 의 360~830 nm 15파장 5×3 배치 · fp16 안전 스케일(`DELTA_GAIN 4096`, `TABLE_GAIN 128`)을 `WebGpuAtmosphereLut` · `brunetonCompute.wgsl` 에 이식하고 `clampSpectralRadiance` 로 박명 색역/마젠타 보정.
 - 비교 그림: `docs/evidence/webgpu-clouds-1224.jpg`, `docs/evidence/webgpu-lamps-1224.jpg`(맥북 크롬).
 
 ## 핵심 수치

@@ -1,3 +1,6 @@
+- 2026-12-25 · feat(webgpu) — 15파장 분광 Bruneton LUT 사전 계산 이식(`spectralAtmosphere.ts` 5×3 배치 · fp16 안전 스케일 · `ACCUMULATE_TRANSMITTANCE_WGSL` · `clampSpectralRadiance`, `33833a43`) — [WebGPU 엔진](webgpu-engine.md)
+- 2026-12-25 · feat(webgpu) — 지형·수면·건물 공간 구름 투영 그림자 추가(`sampleCloudShadow`, 2.4 km 덱 투영 · 평균 투과율 보정, 바인드그룹/RT 추가 0, `c4b7b880`) — [WebGPU 엔진](webgpu-engine.md)
+- 2026-12-25 · feat(webgpu) — 20 km 밖 수평선까지 이어지는 원거리 2D 구름 셸(`evalFarShellLane`, `rd.y 0..0.35`, Bruneton 공기원근 합성) 추가(`20d7e45f`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — 저층 구름을 24 km 날씨 타일 채널 0(R)·`layerPhysics` 분포(`lowLane`, 672 B)와 통일(`f07cc505`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — 수면 해안 경계 5-tap/4-tap 스무딩 + sub-pixel AA, 조간대 습윤 모래 Fresnel sheen, 해안 근접도 기반 바다↔강 물빛 전환, 흐린 날 반사 완화(`bdf52499`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — 건물 유리 반사/실내 깊이/지붕·벽면 AO, 원거리 도시 실루엣 밝기 정합·불빛 연속 페이드, 맑은 박명 여명 아치·비너스의 띠 추가(`cb1508fd`) — [WebGPU 엔진](webgpu-engine.md)
