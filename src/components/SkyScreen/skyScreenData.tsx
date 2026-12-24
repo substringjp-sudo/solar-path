@@ -261,6 +261,19 @@ export function useSkyData(c: C1) {
     }
   }, [initialWeather, pathData.length]);
 
+  // 관측점 Open-Meteo 응답의 utcOffsetSeconds(DST·반시간대 포함)로 경도 기반 폴백 타임존을 정확한 공식 타임존으로 동기화
+  useEffect(() => {
+    const obsPt = pathData.find(p => p.distance === 0);
+    if (!obsPt || obsPt.isFallback) return;
+    const utcOffsetSec = obsPt.utcOffsetSeconds;
+    if (typeof utcOffsetSec !== 'number' || !Number.isFinite(utcOffsetSec)) return;
+    const offsetHours = utcOffsetSec / 3600;
+    const currentTz = useCelestialStore.getState().timezoneOffsetHours;
+    if (Math.abs(currentTz - offsetHours) > 1e-4) {
+      useCelestialStore.getState().setTimezone(offsetHours);
+    }
+  }, [pathData]);
+
   // ── 날짜 슬라이더 및 계절 마커 (맵뷰와 동일한 1년 슬라이더) ─────────────
   const tz = timezoneOffsetHours ?? 0;
 

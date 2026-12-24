@@ -9,6 +9,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Platform, View, Text, Switch } from 'react-native';
 import { Sun, Sunset, Moon, ListChecks } from '../ui/icons';
 import { useLiveGpsFollow } from '../../hooks/useLiveGpsFollow';
+import { getLocalTimeAtLocation } from '../../utils/timezone';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { getInterpolatedWeather } from '../../utils/weather/weather';
 import { formatTempHumidity } from '../../utils/weather/weatherSummary';
@@ -170,7 +171,10 @@ export function useSkyForecast(c: C7) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardsOn, pathData, nightLights, nightLightVersion, latitude, longitude, terrainData.observerElevation]);
   const sunsetText = events?.sunset
-    ? `${String(events.sunset.getHours()).padStart(2, '0')}:${String(events.sunset.getMinutes()).padStart(2, '0')}`
+    ? (() => {
+        const local = getLocalTimeAtLocation(events.sunset, tz);
+        return `${String(local.getUTCHours()).padStart(2, '0')}:${String(local.getUTCMinutes()).padStart(2, '0')}`;
+      })()
     : '--:--';
 
   // 쉬운 말(목업 1): 해가 뜨고 지는 쪽("서쪽 하늘")과 하늘 위 구름 한 줄("낮은 구름 조금 · 높은 구름 많음", `utils/skyWords.ts`).

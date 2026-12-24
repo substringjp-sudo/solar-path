@@ -83,6 +83,16 @@ const generateUniqueId = () => {
   return Math.random().toString(36).substring(2, 15) + '_' + Date.now().toString(36);
 };
 
+export function formatTimezoneLabel(offsetHours: number): string {
+  const totalMinutes = Math.round(offsetHours * 60);
+  if (totalMinutes === 0) return 'GMT';
+  const sign = totalMinutes > 0 ? '+' : '-';
+  const absMin = Math.abs(totalMinutes);
+  const hrs = Math.floor(absMin / 60);
+  const mins = absMin % 60;
+  return mins === 0 ? `GMT${sign}${hrs}` : `GMT${sign}${hrs}:${String(mins).padStart(2, '0')}`;
+}
+
 export function sanitizeFirestoreData(obj: any): any {
   if (obj === null || obj === undefined) return null;
   if (typeof obj !== 'object') {
@@ -262,6 +272,7 @@ interface CelestialState extends ClockState {
   // Actions
   setSelectedCategory: (category: 'sun' | 'cloud' | 'star' | 'sim3d' | 'gallery') => void;
   setLocation: (loc: Location.LocationObject | null) => void;
+  setTimezone: (offsetHours: number, label?: string) => void;
   setErrorMsg: (msg: string | null) => void;
   setWeatherCache: (cache: WeatherCacheItem | null) => void;
   setTerrainCache: (cache: TerrainCacheItem | null) => void;
@@ -358,11 +369,7 @@ export const useCelestialStore = create<CelestialState>()(
       ...createClockSlice(set),
       location: null,
       timezoneOffsetHours: -new Date().getTimezoneOffset() / 60,
-      timezoneLabel: (() => {
-        const offset = -new Date().getTimezoneOffset() / 60;
-        if (offset === 0) return 'GMT';
-        return `GMT${offset > 0 ? '+' : ''}${offset}`;
-      })(),
+      timezoneLabel: formatTimezoneLabel(-new Date().getTimezoneOffset() / 60),
       errorMsg: null,
       weatherCache: null,
       terrainCache: null,
@@ -498,24 +505,25 @@ export const useCelestialStore = create<CelestialState>()(
           terrainCache: cache // support legacy single cache
         };
       }),
-      setLocation: async (loc) => {
-        set({ location: loc });
-        if (loc) {
-          const { longitude } = loc.coords;
-          try {
-            // 시스템 로컬 타임존 우선 활용 (네트워크 호출 0회)
-            const localOffsetHours = -new Date().getTimezoneOffset() / 60;
-            const tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || `GMT${localOffsetHours >= 0 ? '+' : ''}${localOffsetHours}`;
-            const cleanLabel = `${tzName} (GMT${localOffsetHours >= 0 ? '+' : ''}${localOffsetHours})`;
-            set({ timezoneOffsetHours: localOffsetHours, timezoneLabel: cleanLabel });
-          } catch {
-            const solarOffset = Math.floor((longitude + 7.5) / 15);
-            set({
-              timezoneOffsetHours: solarOffset,
-              timezoneLabel: `GMT${solarOffset >= 0 ? '+' : ''}${solarOffset}`
-            });
-          }
+      setTimezone: (offsetHours, label) => {
+        if (!Number.isFinite(offsetHours)) return;
+        const nextLabel = label ?? formatTimezoneLabel(offsetHours);
+        const cur = get();
+        if (Math.abs(cur.timezoneOffsetHours - offsetHours) <= 1e-6 && cur.timezoneLabel === nextLabel) return;
+        set({ timezoneOffsetHours: offsetHours, timezoneLabel: nextLabel });
+      },
+      setLocation: (loc) => {
+        if (!loc) {
+          set({ location: null });
+          return;
         }
+        const { longitude } = loc.coords;
+        const solarOffset = Math.max(-12, Math.min(14, Math.floor((longitude + 7.5) / 15)));
+        set({
+          location: loc,
+          timezoneOffsetHours: solarOffset,
+          timezoneLabel: formatTimezoneLabel(solarOffset),
+        });
       },
       setUserRotation: (rot) => set({ userRotation: (rot + 360) % 360 }),
       setGyroEnabled: (enabled) => set({ isGyroEnabled: enabled }),

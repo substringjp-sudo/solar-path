@@ -1268,6 +1268,9 @@ export const fetchDayWeatherRing = async (
     setVolumetricStatus({ weatherProgress: 0.98 });
     const tBuildRing = perfStart('Weather', 'ringBuild+Blend');
     const observerRaw = Array.isArray(obsData) ? obsData[0] : obsData;
+    const obsUtcOffsetSeconds = typeof observerRaw?.utc_offset_seconds === 'number' && Number.isFinite(observerRaw.utc_offset_seconds)
+      ? observerRaw.utc_offset_seconds
+      : undefined;
     const outerResults = Array.isArray(outerData) ? outerData : (outerData ? [outerData] : []);
     const results = [observerRaw, ...outerResults];
     setLastRawWeather({
@@ -1365,7 +1368,14 @@ export const fetchDayWeatherRing = async (
     const out: CloudPathData[] = virtualPoints.map((vp) => {
       const direct = queriedHourly.get(`${vp.dist}:${vp.az}`);
       if (direct) {
-        return { distance: vp.dist, azimuthOffset: vp.az, hourly: direct, source: 'standard' as const, origin: src.origin };
+        return {
+          distance: vp.dist,
+          azimuthOffset: vp.az,
+          hourly: direct,
+          source: 'standard' as const,
+          origin: src.origin,
+          ...(vp.dist === 0 && obsUtcOffsetSeconds !== undefined ? { utcOffsetSeconds: obsUtcOffsetSeconds } : {}),
+        };
       }
       const rIdx = RING.findIndex(r => r.dist === vp.dist);
       const k = RING_AZIMUTHS_OCT.indexOf(vp.az);

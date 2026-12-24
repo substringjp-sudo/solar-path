@@ -254,6 +254,8 @@ export interface CloudPathData {
   isFallback?: boolean;
   /** §163 자료원(RULER-source): forecast(past_days 포함)·historical·historical-icon·archive·archive-fallback·synthetic. 없으면 옛 캐시(legacy). */
   origin?: WeatherOrigin;
+  /** Open-Meteo `utc_offset_seconds` (관측점 distance === 0 에만 채워짐). */
+  utcOffsetSeconds?: number;
 }
 
 export interface LayerWindHourly {

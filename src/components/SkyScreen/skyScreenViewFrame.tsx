@@ -7,6 +7,7 @@ import { View } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { useLayoutMode } from '../../hooks/useLayoutMode';
 import { L3 } from '../../utils/ui/i18n';
+import { getLocalTimeAtLocation } from '../../utils/timezone';
 import { distanceM } from '../../utils/terrain/geoMove';
 import { SkyFrame } from './SkyFrame';
 import { DesktopSkyHud } from './DesktopSkyHud';
@@ -111,7 +112,7 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
               onDatePreview={(ms) => handleBarPick(new Date(ms), { scrub: 'date' })}
               onDateCommit={() => handleBarSlidingComplete('date')}
               sunriseMs={events?.sunrise ? events.sunrise.getTime() : null}
-              sunriseLabel={`${L3(language, '일출', 'Sunrise', '日の出')} ${events?.sunrise ? `${String(events.sunrise.getHours()).padStart(2, '0')}:${String(events.sunrise.getMinutes()).padStart(2, '0')}` : '--:--'}`}
+              sunriseLabel={`${L3(language, '일출', 'Sunrise', '日の出')} ${events?.sunrise ? (() => { const local = getLocalTimeAtLocation(events.sunrise, tz); return `${String(local.getUTCHours()).padStart(2, '0')}:${String(local.getUTCMinutes()).padStart(2, '0')}`; })() : '--:--'}`}
               sunsetMs={events?.sunset ? events.sunset.getTime() : null}
               sunsetLabel={`${L3(language, '일몰', 'Sunset', '日没')} ${sunsetText}`}
               scoreSamples={scoreGraph ? scoreGraph.points : null}
