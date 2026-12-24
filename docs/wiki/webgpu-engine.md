@@ -7,7 +7,8 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 ## 지금 상태
 - 고르는 법: `?renderer=webgpu` / `?renderer=webgl`. 실패하면 WebGL2 로 자동 전환.
 - **중 · 상층 구름(12-24)**: WebGL2 와 같은 층 목록(`buildLiveScene`)과 같은 방식으로 구운 24 km 날씨 타일을 읽어 얇은 층을 행진. 물방울 층은 문턱 밀도 + 세포 무늬 + 깎기, 빙정 층은 문턱 없는 밀도 + 바람결. 소광 · 단면은 `layerPhysics`. 바람으로 흘러감.
-- **가로등(12-24)**: 400 m 안은 기둥 · 팔 · 갓 · 전구 입체, 밤 240 m ~ 30 km 는 빛점. 모양 · 크기 식은 WebGL2 와 같음.
+- **가로등(12-24)**: 400 m 안은 기둥 · 팔 · 갓 · 전구 입체, 밤 240 m ~ 30 km 는 빛점. 모양 · 크기 식은 WebGL2 와 같음. 다리 상판 위 가로등은 상판 높이로 올림(`deckAB` · `deckT`, 36 B 인스턴스).
+- **다리 상판(12-24, `783956e6`)**: `riversOn()` 일 때만 활성. WebGL2 와 같은 `buildDeckMesh` 기하(72 B 인터리브 정점) · Reverse-Z pull · 차선/중앙선/인도/교대/교각 재질 · 가까운 24개 가로등 빛웅덩이(group 1 uniform).
 - 저층 구름은 예전 잡음 행진 그대로(WebGL2 분포와 다름).
 - 비교 그림: `docs/evidence/webgpu-clouds-1224.jpg`, `docs/evidence/webgpu-lamps-1224.jpg`(맥북 크롬).
 
@@ -18,6 +19,7 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 ## 코드
 - `src/engine-webgpu/WebGpuCloudWeather.web.ts`(층 값 · 타일), `shaders/volumetricClouds.wgsl.ts`(`marchLane` · `laneDensity`), `WebGpuAtmosphereEffects.web.ts`(`setCloudWeather`)
 - `src/engine-webgpu/WebGpuStreetLamps.web.ts`, `shaders/streetLamps.wgsl.ts`
+- `src/engine-webgpu/WebGpuBridgeDecks.web.ts`, `shaders/bridgeDecks.wgsl.ts`
 - `src/components/SkyScene3D/SkySceneWebGPU.web.tsx`(자료 불러오기)
 - 시험: 웹 재현 페이지 `tools/web-repro` 에 `"gpu":1`
 
