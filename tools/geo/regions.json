@@ -41,7 +41,7 @@
         "pbfFilename": "south-korea-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "kr_buildings_v1.pmtiles",
+        "filename": "kr_buildings_v2.pmtiles",
         "layerId": "kr-buildings"
       }
     },
@@ -87,7 +87,7 @@
         "pbfFilename": "jp-kanto-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_kanto_mvt_v1.pmtiles",
+        "filename": "jp_kanto_mvt_v2.pmtiles",
         "layerId": "jp-kanto-mvt"
       }
     },
@@ -111,7 +111,7 @@
         "pbfFilename": "jp-kansai-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_kansai_mvt_v1.pmtiles",
+        "filename": "jp_kansai_mvt_v2.pmtiles",
         "layerId": "jp-kansai-mvt"
       }
     },
@@ -135,7 +135,7 @@
         "pbfFilename": "jp-kyushu-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_kyushu_mvt_v1.pmtiles",
+        "filename": "jp_kyushu_mvt_v2.pmtiles",
         "layerId": "jp-kyushu-mvt"
       }
     },
@@ -159,7 +159,7 @@
         "pbfFilename": "jp-chubu-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_chubu_mvt_v1.pmtiles",
+        "filename": "jp_chubu_mvt_v2.pmtiles",
         "layerId": "jp-chubu-mvt"
       }
     },
@@ -183,7 +183,7 @@
         "pbfFilename": "jp-hokkaido-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_hokkaido_mvt_v1.pmtiles",
+        "filename": "jp_hokkaido_mvt_v2.pmtiles",
         "layerId": "jp-hokkaido-mvt"
       }
     },
@@ -207,7 +207,7 @@
         "pbfFilename": "jp-tohoku-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_tohoku_mvt_v1.pmtiles",
+        "filename": "jp_tohoku_mvt_v2.pmtiles",
         "layerId": "jp-tohoku-mvt"
       }
     },
@@ -231,7 +231,7 @@
         "pbfFilename": "jp-chugoku-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_chugoku_mvt_v1.pmtiles",
+        "filename": "jp_chugoku_mvt_v2.pmtiles",
         "layerId": "jp-chugoku-mvt"
       }
     },
@@ -255,7 +255,7 @@
         "pbfFilename": "jp-shikoku-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_shikoku_mvt_v1.pmtiles",
+        "filename": "jp_shikoku_mvt_v2.pmtiles",
         "layerId": "jp-shikoku-mvt"
       }
     },
@@ -279,7 +279,7 @@
         "pbfFilename": "jp-kyushu-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "jp_okinawa_mvt_v1.pmtiles",
+        "filename": "jp_okinawa_mvt_v2.pmtiles",
         "layerId": "jp-okinawa-mvt"
       }
     },
@@ -310,7 +310,7 @@
         "pbfFilename": "hk-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "hk_mvt_v1.pmtiles",
+        "filename": "hk_mvt_v2.pmtiles",
         "layerId": "hk-mvt"
       }
     },
@@ -341,7 +341,7 @@
         "pbfFilename": "tw-latest.osm.pbf",
         "minZoom": 12,
         "maxZoom": 14,
-        "filename": "tw_mvt_v1.pmtiles",
+        "filename": "tw_mvt_v2.pmtiles",
         "layerId": "tw-mvt"
       }
     }

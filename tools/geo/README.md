@@ -81,6 +81,11 @@ python3 tools/geo/build-kr-sat-pmtiles.py --sentinel2 --year 2016 --region kr --
 python3 tools/geo/build-kr-sat-pmtiles.py --sentinel2 --year 2024 --region kr --out dist/web/geo
 ```
 
+## 3-0. 바다 채우기 (`add_sea.py`)
+
+OSM 에는 바다 도형이 없어(해안선만 있음) 지도 타일을 구운 뒤 따로 채웁니다. `build-region.py … --layers mvt` 가 자동으로 부릅니다. 바다 도형(약 900 MB)은 처음 한 번만 받습니다.
+R2 는 같은 이름의 파일을 1년간 캐시하므로 내용을 바꾸면 파일 이름의 번호(`_v2`)를 올립니다.
+
 ## 3-1. 지형 다듬기 — 건물 · 도로 · 물길 한 번에 (`shape_terrain.py`)
 
 건물 지우기(`bare_earth.py`) → 도로 다듬기(`grade_roads.py`) → 물길 깎기(`carve_rivers.py`)를 차례로 돌려 바뀐 타일만 담은 PMTiles 한 개를 냅니다.

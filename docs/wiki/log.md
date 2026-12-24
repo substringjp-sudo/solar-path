@@ -1,3 +1,4 @@
+- 2026-12-24 · fix(geo) — 해안에서 바다가 네모로 잘려 초록 땅으로 나오던 것: 자체 지도 타일에 바다가 빠져 있었음. OSM 바다 도형을 12개 파일에 채움. R2 업로드 · 배포 전 — [지형](terrain-ground.md)
 - 2026-12-24 · feat(geo) — 비탈 보존 보정판 도심 맨땅 타일 홍콩(55장 · 1.8 MB) · 대만(423장 · 12 MB) · 일본(5,020장 · 129 MB) 재굽기 및 R2 업로드(`manifest.json` 32→35층 안전 병합, `PMTiles v3` 확인), `bare_earth.py` 선택적 SciPy 고속 경로(`0.00e+00` 일치) · DEM 디스크 캐시 접두사 `geo3_` 상향(`2a35ce9a`) — [지형](terrain-ground.md)
 - 2026-12-24 · feat(webgpu) — Windows 웹 엔진에 물길 시험판 다리 상판(`WebGpuBridgeDecks` · `bridgeDecks.wgsl`, 72 B 인터리브 · 차선/중앙선/교대/교각 · 24개 가로등 빛웅덩이) 및 교량 위 가로등 높이 보정(`WebGpuStreetLamps`, 36 B 인스턴스) 이식(`783956e6`, `tsc` · `graph` 통과, Windows 실기 미확인) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-24 · fix(verify) — `mvtTiles.ts` RN XHR 판별 수정(`verify-buildings` RN XHR 항목 통과) 및 `verify-cloud-light.js` `sunTopNInteracting` 검증 갱신(23/23 통과, `f0691864`; `verify-all` 핵심 12/12 통과)

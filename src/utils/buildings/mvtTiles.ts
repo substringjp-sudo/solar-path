@@ -421,6 +421,7 @@ export async function fetchMvtTileRaw(
   opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean } = {},
 ): Promise<Uint8Array> {
   const key = `${tile.z}/${tile.x}/${tile.y}`;
+  const diskKey = `sea2/${key}`;   // 자체 타일에 바다를 채운 뒤(12-24) 기기에 남은 예전 타일을 읽지 않게
   if (!opts.forceRefresh) {
     const hit = rawTileCache.get(key);
     if (hit) {
@@ -438,7 +439,7 @@ export async function fetchMvtTileRaw(
   const diskCache = getMvtDiskCacheAdapter();
   if (!opts.forceRefresh && diskCache) {
     try {
-      const diskRaw = await diskCache.read(key);
+      const diskRaw = await diskCache.read(diskKey);
       if (diskRaw && diskRaw.length > 0) {
         const diskBytes = await maybeGunzipAsync(diskRaw);
         if (opts.cache !== false) {
@@ -495,7 +496,7 @@ export async function fetchMvtTileRaw(
         if (oldest !== undefined) rawTileCache.delete(oldest);
         else break;
       }
-      try { getMvtDiskCacheAdapter()?.write(key, bytes); } catch { /* ignore disk write error */ }
+      try { getMvtDiskCacheAdapter()?.write(diskKey, bytes); } catch { /* ignore disk write error */ }
     }
     return bytes;
   } finally {
@@ -697,7 +698,7 @@ async function buildUrbanMask(
   const size = opts.size ?? 256;
   const z = 13;
   const forceRefresh = Boolean(opts.forceRefresh);
-  const maskCacheKey = `urban_mask_v5_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v6_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
   if (!forceRefresh) {
     const memHit = urbanMaskMemCache.get(maskCacheKey);
     if (memHit) {

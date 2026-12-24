@@ -118,6 +118,10 @@ def main() -> int:
             "--layer-id", m["layerId"],
             "--priority", str(m.get("priority", priority)),
         ])
+        # OSM 은 바다를 도형으로 갖고 있지 않아 따로 채웁니다(안 하면 바다가 타일 네모대로 잘림)
+        built = str(Path(out_dir) / m["filename"])
+        run(["uv", "run", "--with", "pyogrio", "--with", "shapely", "--with", "numpy", "python", str(GEO_DIR / "add_sea.py"),
+             f"--bbox={bbox_str}", built, built])
 
     if args.upload:
         run([str(GEO_DIR / "upload-r2.sh"), args.bucket, args.prefix, out_dir])
