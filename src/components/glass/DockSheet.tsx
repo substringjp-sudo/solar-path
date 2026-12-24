@@ -180,6 +180,13 @@ export const DockSheet: React.FC<Props> = ({
     return () => anim.removeListener(id);
   }, [anim]);
 
+  useEffect(() => () => {
+    if (draggingRef.current) {
+      draggingRef.current = false;
+      useCelestialStore.getState().setGestureBlocked(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (draggingRef.current) return;
     if (Math.abs(extra - animTargetRef.current) < 0.5 && Math.abs(extra - animValRef.current) < 0.5) return;

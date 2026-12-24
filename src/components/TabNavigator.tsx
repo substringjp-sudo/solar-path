@@ -175,12 +175,6 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
   widthRef.current = width;
   heightRef.current = height;
 
-  useEffect(() => {
-    if (!isDesktop) {
-      contentTranslateX.setValue(-activeIndex * width);
-    }
-  }, [width, isDesktop, activeIndex, contentTranslateX]);
-
   const startX = useRef(0);
   const activeTabRef = useRef(activeTab);
   const activeIndexRef = useRef(activeIndex);
@@ -188,6 +182,26 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
   activeTabRef.current = activeTab;
   activeIndexRef.current = activeIndex;
   setActiveTabRef.current = setActiveTab;
+
+  // 창 폭 변경·데스크탑↔모바일 전환 시에만 트랙 위치를 보정합니다.
+  // activeIndex 를 의존성에 넣으면 탭 전환 직후 진행 중인 네이티브 springTo 애니메이션을 setValue 로 중단시켜
+  // 모바일에서 데이터 탭이 열리다 끊기거나 멈추는 회귀가 발생합니다.
+  const prevTrackWidthRef = useRef(width);
+  const prevTrackDesktopRef = useRef(isDesktop);
+  useEffect(() => {
+    const widthChanged = prevTrackWidthRef.current !== width;
+    const desktopChanged = prevTrackDesktopRef.current !== isDesktop;
+    prevTrackWidthRef.current = width;
+    prevTrackDesktopRef.current = isDesktop;
+    if (!isDesktop && (widthChanged || desktopChanged)) {
+      contentTranslateX.setValue(-activeIndexRef.current * width);
+    }
+  }, [width, isDesktop, contentTranslateX]);
+
+  // 탭 전환 시 이전 탭의 언마운트된 제스처 응답기가 isGestureBlocked 를 true 로 남기는 데드락 방지
+  useEffect(() => {
+    useCelestialStore.getState().setGestureBlocked(false);
+  }, [activeTab]);
 
   const panResponder = useRef(
     PanResponder.create({

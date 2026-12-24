@@ -75,27 +75,29 @@ export const DockRulerSlideWrap: React.FC<{
   slideAnim: Animated.Value;
   dir: -1 | 1 | null;
   children: React.ReactNode;
-}> = ({ slideAnim, dir, children }) => {
-  if (dir == null) return <>{children}</>;
-  return (
-    <Animated.View
-      style={{
-        alignSelf: 'stretch',
-        opacity: slideAnim.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.85, 1] }),
-        transform: [
-          { translateX: slideAnim.interpolate({ inputRange: [0, 1], outputRange: [dir * 38, 0] }) },
-          { scale: slideAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
-        ],
-      }}
-    >
-      {children}
-    </Animated.View>
-  );
-};
+}> = ({ slideAnim, dir, children }) => (
+  <Animated.View
+    style={[
+      styles.rulerWrap,
+      dir != null
+        ? {
+            opacity: slideAnim.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.85, 1] }),
+            transform: [
+              { translateX: slideAnim.interpolate({ inputRange: [0, 1], outputRange: [dir * 38, 0] }) },
+              { scale: slideAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
+            ],
+          }
+        : null,
+    ]}
+  >
+    {children}
+  </Animated.View>
+);
 
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   inner: { alignItems: 'center', justifyContent: 'center' },
   abs: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  rulerWrap: { alignSelf: 'stretch' },
   disabled: { opacity: 0.45 },
 });

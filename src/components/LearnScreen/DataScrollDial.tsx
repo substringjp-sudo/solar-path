@@ -180,7 +180,14 @@ const ScrollRulerTrack: React.FC<{
 
   const stateRef = useRef({ scrollRatio, onScrubRatio });
   stateRef.current = { scrollRatio, onScrubRatio };
-  const dragRef = useRef({ startRatio: 0, lastQuant: 0 });
+  const dragRef = useRef({ startRatio: 0, lastQuant: 0, active: false });
+
+  useEffect(() => () => {
+    if (dragRef.current.active) {
+      dragRef.current.active = false;
+      useCelestialStore.getState().setGestureBlocked(false);
+    }
+  }, []);
 
   const pan = useMemo(
     () =>
@@ -190,7 +197,7 @@ const ScrollRulerTrack: React.FC<{
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
           const cur = stateRef.current.scrollRatio;
-          dragRef.current = { startRatio: cur, lastQuant: Math.round(cur * TICK_COUNT) };
+          dragRef.current = { startRatio: cur, lastQuant: Math.round(cur * TICK_COUNT), active: true };
           setDialDragging(true);
           useCelestialStore.getState().setGestureBlocked(true);
         },
@@ -205,11 +212,13 @@ const ScrollRulerTrack: React.FC<{
           stateRef.current.onScrubRatio(next);
         },
         onPanResponderRelease: () => {
+          dragRef.current.active = false;
           markDragEnd();
           setDialDragging(false);
           useCelestialStore.getState().setGestureBlocked(false);
         },
         onPanResponderTerminate: () => {
+          dragRef.current.active = false;
           markDragEnd();
           setDialDragging(false);
           useCelestialStore.getState().setGestureBlocked(false);
