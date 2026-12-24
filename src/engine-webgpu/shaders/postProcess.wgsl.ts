@@ -44,31 +44,64 @@ fn acesFilmic(x: vec3<f32>) -> vec3<f32> {
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn computeBaseExposure(sunAltRad: f32) -> f32 {
+  let dayExp = mix(5.2, 2.2, smoothstep(0.0, 0.28, sunAltRad));
+  return mix(34.0, dayExp, smoothstep(-0.16, -0.02, sunAltRad));
+}
+
+fn sampleClampedLuma(uv: vec2<f32>, baseExp: f32) -> f32 {
+  let c = textureSampleLevel(hdrTex, linearSamp, uv, 0.0).rgb * baseExp;
+  return clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 2.0);
+}
+
+fn softCompressHdr(c: vec3<f32>) -> vec3<f32> {
+  let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+  if (luma <= 1.25) {
+    return c;
+  }
+  let compressed = 1.25 + (luma - 1.25) / (1.0 + 0.25 * (luma - 1.25));
+  return c * (compressed / max(luma, 1e-4));
+}
+
 fn brightPass(c: vec3<f32>, threshold: f32) -> vec3<f32> {
   let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-  let soft = max(luma - threshold, 0.0) / max(luma, 1e-4);
-  return c * soft;
+  let excess = max(luma - threshold, 0.0);
+  if (excess <= 0.0) {
+    return vec3<f32>(0.0);
+  }
+  let softExcess = excess / (1.0 + 0.35 * excess);
+  return c * (softExcess / max(luma, 1e-4));
 }
 
 @fragment
 fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
-  let dayExposure = mix(38.0, 2.2, smoothstep(-0.14, 0.18, post.params.x));
-  let finalExposure = dayExposure * max(post.params.y, 0.05);
+  let baseExp = computeBaseExposure(post.params.x);
+  // 5-tap 성긴 화면 휘도 추정으로 지평선·일출 직사 시선 과노출 억제 (WebGL hdrAutoExposure 정합)
+  let avgLuma = (
+    sampleClampedLuma(vec2<f32>(0.50, 0.38), baseExp) +
+    sampleClampedLuma(vec2<f32>(0.28, 0.35), baseExp) +
+    sampleClampedLuma(vec2<f32>(0.72, 0.35), baseExp) +
+    sampleClampedLuma(vec2<f32>(0.35, 0.62), baseExp) +
+    sampleClampedLuma(vec2<f32>(0.65, 0.62), baseExp)
+  ) * 0.2;
+  let autoTrim = clamp(pow(0.35 / max(avgLuma, 0.35), 0.55), 0.45, 1.0);
+  let finalExposure = baseExp * autoTrim * max(post.params.y, 0.05);
 
-  let baseHdr = textureSampleLevel(hdrTex, linearSamp, in.uv, 0.0).rgb * finalExposure;
+  let baseHdr = softCompressHdr(textureSampleLevel(hdrTex, linearSamp, in.uv, 0.0).rgb * finalExposure);
 
-  // 태양 원반·강한 하이라이트용 경량 5-tap 블룸
-  let bloomW = post.params.w;
+  // 태양 원반·강한 하이라이트용 경량 6-tap 블룸 (밝은 프레임에서는 기여 감쇠)
+  let bloomFrameDamp = mix(1.0, 0.35, smoothstep(0.28, 0.75, avgLuma));
+  let bloomW = post.params.w * bloomFrameDamp;
   var bloom = vec3<f32>(0.0);
   if (bloomW > 0.001) {
     let dx = post.texel.x * 2.5;
     let dy = post.texel.y * 2.5;
-    let b0 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>( dx,  0.0), 0.0).rgb * finalExposure, 1.15);
-    let b1 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>(-dx,  0.0), 0.0).rgb * finalExposure, 1.15);
-    let b2 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>( 0.0,  dy), 0.0).rgb * finalExposure, 1.15);
-    let b3 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>( 0.0, -dy), 0.0).rgb * finalExposure, 1.15);
-    let b4 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>( dx,  dy), 0.0).rgb * finalExposure, 1.15);
-    let b5 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>(-dx, -dy), 0.0).rgb * finalExposure, 1.15);
+    let b0 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>( dx,  0.0), 0.0).rgb * finalExposure, 1.35);
+    let b1 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>(-dx,  0.0), 0.0).rgb * finalExposure, 1.35);
+    let b2 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>( 0.0,  dy), 0.0).rgb * finalExposure, 1.35);
+    let b3 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>( 0.0, -dy), 0.0).rgb * finalExposure, 1.35);
+    let b4 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>( dx,  dy), 0.0).rgb * finalExposure, 1.35);
+    let b5 = brightPass(textureSampleLevel(hdrTex, linearSamp, in.uv + vec2<f32>(-dx, -dy), 0.0).rgb * finalExposure, 1.35);
     bloom = (b0 + b1 + b2 + b3 + b4 + b5) * (1.0 / 6.0) * bloomW;
   }
 

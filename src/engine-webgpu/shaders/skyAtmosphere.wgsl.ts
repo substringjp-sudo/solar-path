@@ -166,17 +166,42 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let moonSky = vec3<f32>(0.00045, 0.00062, 0.00095) * moonUp * (0.35 + 0.65 * pow(moonMu, 6.0) + 0.4 * pow(1.0 - max(mu, 0.0), 3.0));
   skyRad += airglow + moonSky;
 
-  // 경계층 연무·시정 기반 지평선 연무 베일 (지형/건물 공중원근과 자연스럽게 연결)
+  // 경계층 연무·안개 기반 지평선 베일 (태양 직달 경로 감쇠 + 두터운 안개 등방성 전환)
   let hazeExt = max(frame.flags.w, 0.0);
-  if (hazeExt > 0.015 && !hitsGround) {
-    let horizonPath = 1.0 / max(rd.y + 0.032, 0.032);
-    let tauSky = clamp(hazeExt * 0.28 * horizonPath * exp(-max(rd.y, 0.0) * 9.5), 0.0, 2.2);
+  var discHazeT = vec3<f32>(1.0);
+  var horizonGlow = vec3<f32>(0.0);
+  var horizonFogBlend: f32 = 0.0;
+  if (hazeExt > 0.015) {
+    let sinV = max(rd.y, 0.0);
+    let viewMass = 1.0 / (sinV + 0.065 * exp(-14.0 * sinV));
+    let aeroPart = min(hazeExt, 0.45);
+    let fogPart = max(hazeExt - 0.45, 0.0);
+    let tauVert = aeroPart * 0.32 + fogPart * 0.14;
+    let tauSky = min(tauVert * viewMass * exp(-sinV * 6.0), 4.0);
     let hazeT = exp(-tauSky);
+
+    let rawSinS = max(sunDir.y, 0.0);
+    let mSun = 1.0 / (rawSinS + 0.055 * exp(-16.0 * rawSinS));
+    let tauAeroVert = min(hazeExt, 0.50) * 0.55;
+    let tauFogVert = max(hazeExt - 0.50, 0.0) * 0.15;
+    let tauSunHaze = vec3<f32>(0.88, 1.0, 1.18) * (tauAeroVert * 0.68 * mSun) + vec3<f32>(0.2604 * tauFogVert * mSun);
+    let sunHazeT = exp(-min(tauSunHaze, vec3<f32>(40.0)));
+    discHazeT = exp(-min(vec3<f32>(0.88, 1.0, 1.18) * (tauAeroVert * mSun) + vec3<f32>(tauFogVert * mSun), vec3<f32>(40.0)));
+
     let sunIrrH = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, r, muS)
-                * atm.sunRadToLum.xyz * smoothstep(-0.04, 0.06, sunDir.y);
+                * sunHazeT * atm.sunRadToLum.xyz * smoothstep(-0.04, 0.06, sunDir.y);
     let skyIrrH = sampleIrradiance2D(atm, irradianceTex, linearSamp, r, muS) * atm.skyRadToLum.xyz;
-    let hazeGlow = (sunIrrH * (0.04 + 0.28 * miePhase(0.74, nu)) + skyIrrH * 0.22) * (1.0 / PI);
-    skyRad = skyRad * hazeT + (skyRad * 0.45 + hazeGlow * 0.55) * (1.0 - hazeT);
+
+    let fogIso = smoothstep(0.45, 2.5, hazeExt);
+    let isoPhase = 1.0 / (4.0 * PI);
+    let phaseH = mix(min(miePhase(0.68, nu), 0.65), isoPhase, fogIso * 0.85);
+    let twoStreamDamp = 1.0 / (1.0 + 0.105 * tauFogVert);
+    let hazeGlow = (sunIrrH * (0.035 + 0.26 * phaseH) + skyIrrH * (0.26 * twoStreamDamp)) * (1.0 / PI);
+    horizonGlow = hazeGlow;
+    horizonFogBlend = clamp(1.0 - exp(-hazeExt * 0.55), 0.0, 0.92);
+
+    let horizonTarget = mix(skyRad * 0.35 + hazeGlow * 0.65, hazeGlow, fogIso * 0.85);
+    skyRad = mix(horizonTarget, skyRad, hazeT);
   }
 
   var radiance = skyRad;
@@ -191,7 +216,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
         let discEdge = 1.0 - smoothstep(0.92, 1.06, angDist);
         let limb = 0.62 + 0.38 * sqrt(max(1.0 - min(angDist * angDist, 1.0), 0.0));
         let solarRad = (atm.solarAndRadius.xyz / (PI * sunAngR * sunAngR)) * atm.sunRadToLum.xyz;
-        radiance += solarRad * transmittance * discEdge * limb * 0.00045;
+        radiance += solarRad * transmittance * discHazeT * discEdge * limb * 0.00045;
       }
     }
 
@@ -236,9 +261,12 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     // 원거리 수평선 너머 배경 지면 (65km DEM 메쉬 바깥쪽을 자연스럽게 연결)
     let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, botR, muS) * atm.skyRadToLum.xyz;
     let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, botR, muS)
-               * max(sunDir.y, 0.0) * atm.sunRadToLum.xyz;
+               * discHazeT * max(sunDir.y, 0.0) * atm.sunRadToLum.xyz;
     let groundAlbedo = vec3<f32>(0.055, 0.062, 0.068);
-    let groundLit = groundAlbedo * (skyIrr + sunIrr) * (1.0 / PI) + vec3<f32>(0.00008, 0.00011, 0.00016);
+    var groundLit = groundAlbedo * (skyIrr + sunIrr) * (1.0 / PI) + vec3<f32>(0.00008, 0.00011, 0.00016);
+    if (hazeExt > 0.015) {
+      groundLit = mix(groundLit, horizonGlow, horizonFogBlend);
+    }
     let distFade = exp(min(mu, 0.0) * 18.0);
     radiance = mix(groundLit, skyRad, distFade);
   }
