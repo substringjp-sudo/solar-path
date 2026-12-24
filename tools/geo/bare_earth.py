@@ -28,6 +28,13 @@ import zlib
 from collections import deque
 from pathlib import Path
 
+try:
+    import numpy as _np
+    from scipy.ndimage import maximum_filter as _maxf, minimum_filter as _minf
+    _HAS_SCIPY = True
+except ImportError:
+    _HAS_SCIPY = False
+
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("demb", HERE / "build-kr-dem-pmtiles.py")
 demb = importlib.util.module_from_spec(_spec)
@@ -316,13 +323,35 @@ def _separable(g: list, w: int, h: int, fn) -> list:
     return rows
 
 
+def _grid_extreme(g: list, w: int, h: int, r: int, smaller: bool) -> list:
+    if _HAS_SCIPY:
+        a = _np.asarray(g, dtype=_np.float64).reshape(h, w)
+        f = _minf if smaller else _maxf
+        return f(a, size=2 * r + 1, mode="nearest").ravel().tolist()
+    return _separable(g, w, h, lambda a: _line_extreme(a, r, smaller))
+
+
+def _grid_mean(g: list, w: int, h: int, r: int) -> list:
+    if _HAS_SCIPY:
+        a = _np.asarray(g, dtype=_np.float64).reshape(h, w)
+        for _ in range(2):
+            n = a.shape[1]
+            acc = _np.pad(_np.cumsum(a, axis=1), ((0, 0), (1, 0)))
+            idx = _np.arange(n)
+            hi = _np.minimum(n, idx + r + 1)
+            lo = _np.maximum(0, idx - r)
+            a = ((acc[:, hi] - acc[:, lo]) / (hi - lo)).T
+        return a.ravel().tolist()
+    return _separable(g, w, h, lambda a: _line_mean(a, r))
+
+
 def _open_smooth(height: list, w: int, h: int, open_m: float, blur_m: float, px_m: float) -> list:
     r = max(1, round(open_m / px_m))
     b = max(1, round(blur_m / px_m))
-    low = _separable(height, w, h, lambda a: _line_extreme(a, r, True))
-    opened = _separable(low, w, h, lambda a: _line_extreme(a, r, False))
+    low = _grid_extreme(height, w, h, r, True)
+    opened = _grid_extreme(low, w, h, r, False)
     for _ in range(2):
-        opened = _separable(opened, w, h, lambda a: _line_mean(a, b))
+        opened = _grid_mean(opened, w, h, b)
     return opened
 
 
@@ -331,7 +360,7 @@ def bare_earth(height: list, density: list, w: int, h: int, px_m: float, max_h: 
     d = density
     db = max(1, round(DENSITY_BLUR_M / px_m))
     for _ in range(2):
-        d = _separable(d, w, h, lambda a: _line_mean(a, db))
+        d = _grid_mean(d, w, h, db)
     if max_h is None:
         out = []
         for z, o, dn in zip(height, op_hi, d):
@@ -341,8 +370,8 @@ def bare_earth(height: list, density: list, w: int, h: int, px_m: float, max_h: 
     op_lo = _open_smooth(height, w, h, OPEN_LO_RADIUS_M, BLUR_LO_RADIUS_M, px_m)
     cd = max(1, round(CAP_DILATE_M / px_m))
     cb = max(1, round(CAP_BLUR_M / px_m))
-    cap = _separable(max_h, w, h, lambda a: _line_extreme(a, cd, False))
-    cap = _separable(cap, w, h, lambda a: _line_mean(a, cb))
+    cap = _grid_extreme(max_h, w, h, cd, False)
+    cap = _grid_mean(cap, w, h, cb)
     sr = max(1, round(SLOPE_SPAN_M / px_m))
     slope_ref2 = SLOPE_REF * SLOPE_REF
     out = [0.0] * (w * h)

@@ -74,7 +74,7 @@ export const BASE_DEM_ASSET = require('../../../assets/dem/base_terrarium_z0.png
 
 const TILE_DOWNLOAD_TIMEOUT_MS = 12_000;
 /** 자체 서버 PMTiles(RN XHR 연동) 전환 이후 기존 AWS 폴백 캐시를 우회하기 위한 캐시 버전 접두사 */
-const DEM_CACHE_PREFIX = 'geo2_';
+const DEM_CACHE_PREFIX = 'geo3_';
 const inFlightDownloads = new Map<string, Promise<string>>();
 
 function demTileLocalUri(z: number, x: number, y: number): string | null {
