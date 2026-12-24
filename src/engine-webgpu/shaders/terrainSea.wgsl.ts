@@ -519,6 +519,7 @@ fn shadeWaterSurface(
   rd: vec3<f32>,
   sunDir: vec3<f32>,
   light: LightingPair,
+  cloudShadow: f32,
   depthM: f32,
   riverW: f32,
   shoreProx: f32,
@@ -544,6 +545,8 @@ fn shadeWaterSurface(
   let N = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 
   let cloudSunTrans = clamp(world.building.z, 0.16, 1.0);
+  let globalSunIrr = light.sunIrr * cloudSunTrans;
+  let directSunIrr = light.sunIrr * cloudShadow;
   let overcastW = smoothstep(0.08, 0.88, clamp((1.0 - cloudSunTrans) / 0.84, 0.0, 1.0));
 
   let V = -rd;
@@ -571,14 +574,14 @@ fn shadeWaterSurface(
     let skyMuted = mix(skyRefl, vec3<f32>(reflLuma), 0.72 * overcastW);
     let cloudDeckRad = (
       light.skyIrr * (0.34 + 0.14 * smoothstep(0.0, 0.5, R.y))
-      + light.sunIrr * (0.05 + 0.08 * pow(max(nuR, 0.0), 3.0))
+      + globalSunIrr * (0.05 + 0.08 * pow(max(nuR, 0.0), 3.0))
     ) * (1.0 / PI);
     skyRefl = mix(skyMuted, mix(skyMuted * 0.65, cloudDeckRad, 0.65), overcastW);
   }
 
   let hazeExt = max(world.haze.y + max(world.haze.x - 0.015, 0.0) * 1.15, 0.0);
   if (hazeExt > 0.02) {
-    let horizonFogRefl = (light.skyIrr * 0.26 + light.sunIrr * 0.06) * (1.0 / PI);
+    let horizonFogRefl = (light.skyIrr * 0.26 + globalSunIrr * 0.06) * (1.0 / PI);
     let hazeReflW = clamp(1.0 - exp(-hazeExt * 0.55), 0.0, 0.85) * (1.0 - smoothstep(0.0, 0.35, R.y));
     skyRefl = mix(skyRefl, horizonFogRefl, hazeReflW);
   }
@@ -591,7 +594,7 @@ fn shadeWaterSurface(
   let seaWaterCol = seaVolume + seaBedBounce;
   let riverCol = mix(vec3<f32>(0.022, 0.068, 0.072), vec3<f32>(0.012, 0.040, 0.054), smoothstep(0.5, 12.0, depthM));
   let waterCol = mix(seaWaterCol, riverCol, riverW);
-  let waterDiffuse = waterCol * (light.skyIrr + light.sunIrr * max(sunDir.y, 0.0)) * (1.0 / PI);
+  let waterDiffuse = waterCol * (light.skyIrr + directSunIrr * max(sunDir.y, 0.0)) * (1.0 / PI);
 
   // 태양 정반사 글린트 (서브픽셀 파면 미세 반짝임 감쇠 + 프레넬 + 운량 연동)
   let H = normalize(sunDir + V);
@@ -601,9 +604,9 @@ fn shadeWaterSurface(
   let roughNorm = mix(1.35, 0.32, subPixelRough) * mix(0.25, 1.0, cloudSunTrans);
   let specFg = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, H), 0.0, 1.0), 5.0);
   let spec = (pow(ndoth, roughLobePow) * roughNorm + pow(ndoth, 24.0) * 0.035 * (1.0 - 0.5 * overcastW)) * specFg;
-  let sunGlint = light.sunIrr * spec * smoothstep(-0.02, 0.06, sunDir.y) * (1.0 - 0.85 * foamW);
+  let sunGlint = directSunIrr * spec * smoothstep(-0.02, 0.06, sunDir.y) * (1.0 - 0.85 * foamW);
 
-  let foamRad = vec3<f32>(0.65, 0.70, 0.74) * (light.skyIrr + light.sunIrr * max(sunDir.y, 0.0)) * (1.0 / PI) * foamW;
+  let foamRad = vec3<f32>(0.65, 0.70, 0.74) * (light.skyIrr + directSunIrr * max(sunDir.y, 0.0)) * (1.0 / PI) * foamW;
 
   return mix(waterDiffuse, skyRefl, fresnel) + sunGlint + foamRad;
 }
@@ -615,7 +618,8 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let rd = toSurf / max(distM, 1e-4);
   let sunDir = normalize(world.sun.xyz);
   let highQ = world.render.w > 0.5;
-  let light = computeBrunetonLighting(max(in.elevM, 0.0));
+  let light = computeBrunetonLightingBase(max(in.elevM, 0.0));
+  let cloudShadow = sampleCloudShadow(in.worldPos, sunDir, world.building.z, world.render.z);
 
   let urban = sampleUrbanMask(in.groundXZ);
   let pave = samplePaveMask(in.groundXZ);
@@ -677,7 +681,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let shore = smoothstep(0.28, 0.48, waterRawFlat) * (1.0 - smoothstep(0.56, 0.88, waterRawFlat)) * paveIn;
     let foamN = valueNoise2(in.groundXZ * 0.22 + vec2<f32>(world.render.z * 0.25, 0.0));
     let foamW = shore * smoothstep(0.3, 0.75, foamN) * (1.0 - riverW) * smoothstep(0.2, 0.7, seaSmooth) * 0.35;
-    waterRad = shadeWaterSurface(in.groundXZ, footM, rd, sunDir, light, depthM, riverW, shoreProx, foamW, highQ);
+    waterRad = shadeWaterSurface(in.groundXZ, footM, rd, sunDir, light, cloudShadow, depthM, riverW, shoreProx, foamW, highQ);
   }
 
   var surfaceRad: vec3<f32>;
@@ -724,7 +728,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // 수관은 하늘빛 내부 포획, 설원은 높은 되반사 적용
     let skyTrap = mix(1.0, 0.78, surf.forestW * (1.0 - urbanMask) * (1.0 - paveAny));
     let skyVis = (0.55 + 0.45 * N.y) * mix(skyTrap, 1.12, surf.snowW);
-    let directSun = light.sunIrr * ndotl * smoothstep(-0.03, 0.05, sunDir.y);
+    let directSun = light.sunIrr * cloudShadow * ndotl * smoothstep(-0.03, 0.05, sunDir.y);
     var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
 
     if (wetShoreW > 0.01) {
@@ -733,9 +737,9 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
       let Vwet = -rd;
       let ndotvWet = max(dot(N, Vwet), 0.02);
       let wetFresnel = (0.02 + 0.98 * pow(1.0 - ndotvWet, 5.0)) * mix(0.55, 0.32, overcastW);
-      let wetSkyRefl = (light.skyIrr * (0.36 + 0.25 * (1.0 - overcastW)) + light.sunIrr * 0.06) * (1.0 / PI);
+      let wetSkyRefl = (light.skyIrr * (0.36 + 0.25 * (1.0 - overcastW)) + light.sunIrr * (cloudSunTrans * 0.06)) * (1.0 / PI);
       let Hwet = normalize(sunDir + Vwet);
-      let wetSpec = pow(max(dot(N, Hwet), 0.0), 42.0) * 0.18 * smoothstep(-0.02, 0.06, sunDir.y) * cloudSunTrans;
+      let wetSpec = pow(max(dot(N, Hwet), 0.0), 42.0) * 0.18 * smoothstep(-0.02, 0.06, sunDir.y) * cloudShadow;
       let wetReflMix = wetFresnel * wetShoreW * 0.58;
       landRad = mix(landRad, wetSkyRefl, wetReflMix) + light.sunIrr * (wetSpec * wetShoreW);
     }

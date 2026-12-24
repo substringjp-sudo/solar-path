@@ -121,7 +121,11 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let N = normalize(in.normal);
   let sunDir = normalize(world.sun.xyz);
   let highQ = world.render.w > 0.5;
-  let light = computeBrunetonLighting(max(in.baseElevM, 0.0));
+  let light = computeBrunetonLightingBase(max(in.baseElevM, 0.0));
+  let cloudShadow = sampleCloudShadow(in.worldPos, sunDir, world.building.z, world.render.z);
+  let globalCloudTrans = clamp(world.building.z, 0.12, 1.0);
+  let localSunIrr = light.sunIrr * cloudShadow;
+  let globalSunIrr = light.sunIrr * globalCloudTrans;
 
   // 건물 중심 좌표 기반 고유 시드 (건물별 외벽 톤·창문 패턴 독립화)
   let bSeed = floor(in.groundPos * 0.5);
@@ -267,8 +271,8 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   // Bruneton 직사 태양광 + 천공 반구 조도 + 지붕/외벽 AO 그라데이션 + 상부 한색/하부 난색 바운스 (WebGL 정합)
   let sunUpGate = smoothstep(-0.03, 0.05, sunDir.y);
   let ndotl = max(dot(N, sunDir), 0.0) * revealDarken;
-  let directSun = light.sunIrr * ndotl * sunUpGate;
-  let directFlat = light.sunIrr * max(sunDir.y, 0.0) * sunUpGate;
+  let directSun = localSunIrr * ndotl * sunUpGate;
+  let directFlat = mix(globalSunIrr, localSunIrr, 0.65) * max(sunDir.y, 0.0) * sunUpGate;
 
   let localH = max(in.worldPos.y - in.baseElevM + earthCurvatureDrop(in.worldPos.xz), 0.0);
   var diffuseIrr: vec3<f32>;
@@ -332,13 +336,13 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
 
     // 아래 방향을 비추는 반사광은 건너편 도시/지면 톤으로 감쇠
     let downW = smoothstep(0.05, -0.25, R.y);
-    let oppWallRad = vec3<f32>(0.11, 0.115, 0.125) * (light.skyIrr * 0.65 + light.sunIrr * 0.25) * (1.0 / PI);
+    let oppWallRad = vec3<f32>(0.11, 0.115, 0.125) * (light.skyIrr * 0.65 + globalSunIrr * 0.25) * (1.0 / PI);
     envRefl = mix(envRefl, oppWallRad, downW * 0.78);
 
     // 태양 원반 반사 번쩍임 (맑은 날 창문별 기울기 차이에 따라 맞는 창만 절제된 반짝임)
     let cosSunR = dot(R, sunDir);
     let ang2 = 2.0 * max(0.0, 1.0 - cosSunR);
-    let sunGlint = light.sunIrr * (exp(-ang2 / 0.0022) * 0.20 + exp(-ang2 / 0.035) * 0.012)
+    let sunGlint = localSunIrr * (exp(-ang2 / 0.0022) * 0.20 + exp(-ang2 / 0.035) * 0.012)
       * smoothstep(-0.02, 0.06, sunDir.y) * smoothstep(0.0, 0.08, dot(gN, sunDir))
       * clearSkyW * fogReflDamp;
 

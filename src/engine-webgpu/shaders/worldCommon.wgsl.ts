@@ -213,7 +213,62 @@ fn computeSolarHazeTrans(altKm: f32, sunY: f32) -> vec3<f32> {
   return exp(-min(tauAeroSun + vec3<f32>(tauFogSun), vec3<f32>(40.0)));
 }
 
-fn computeBrunetonLighting(elevM: f32) -> LightingPair {
+fn cloudShadowHash21(p: vec2<f32>) -> f32 {
+  var q = fract(p * vec2<f32>(123.34, 456.21));
+  q += dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+
+fn cloudShadowNoise2(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = cloudShadowHash21(i);
+  let b = cloudShadowHash21(i + vec2<f32>(1.0, 0.0));
+  let c = cloudShadowHash21(i + vec2<f32>(0.0, 1.0));
+  let d = cloudShadowHash21(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 월드 공간 구름→지표/수면/건물 투영 그림자 투과율 (공간 평균은 cloudSunTrans에 정합)
+fn sampleCloudShadow(worldPos: vec3<f32>, sunDir: vec3<f32>, cloudSunTrans: f32, timeSec: f32) -> f32 {
+  let cTrans = clamp(cloudSunTrans, 0.12, 1.0);
+  if (cTrans >= 0.98) {
+    return 1.0;
+  }
+  if (cTrans <= 0.12) {
+    return cTrans;
+  }
+
+  let cloudDeckM = 2400.0;
+  let dh = max(cloudDeckM - worldPos.y, 120.0);
+  let horizLen = length(sunDir.xz);
+  let sunHorizDir = select(vec2<f32>(1.0, 0.0), sunDir.xz / max(horizLen, 1e-4), horizLen > 1e-4);
+  let projM = min(dh * horizLen / max(sunDir.y, 0.04), 18000.0);
+  let cloudXZ = worldPos.xz + sunHorizDir * projM;
+
+  let driftXZ = vec2<f32>(timeSec * 14.0, timeSec * 5.5);
+  let p1 = (cloudXZ + driftXZ) * (1.0 / 1450.0);
+  let p2 = vec2<f32>(p1.x * 0.8 - p1.y * 0.6, p1.x * 0.6 + p1.y * 0.8) * 2.25 + vec2<f32>(11.7, 5.3);
+  let n = cloudShadowNoise2(p1) * 0.68 + cloudShadowNoise2(p2) * 0.32;
+
+  let u = smoothstep(0.18, 0.82, n);
+  let shadowFloor = mix(0.16, 0.78, smoothstep(0.86, 0.98, cTrans));
+  let pSun = clamp((cTrans - shadowFloor) / max(1.0 - shadowFloor, 1e-4), 0.0, 1.0);
+  let thresh = 1.0 - pSun;
+  let halfW = max(min(0.16, min(thresh, 1.0 - thresh)), 0.005);
+  let sunGap = smoothstep(thresh - halfW, thresh + halfW, u);
+  let rawShadow = mix(shadowFloor, 1.0, sunGap);
+
+  let contrastFade = smoothstep(0.14, 0.24, cTrans) * (1.0 - smoothstep(0.93, 0.98, cTrans));
+  let localShadow = mix(cTrans, rawShadow, contrastFade);
+
+  let camDistM = length(worldPos - world.eye.xyz);
+  let distFade = 1.0 - smoothstep(15000.0, 45000.0, camDistM);
+  return mix(cTrans, localShadow, distFade);
+}
+
+fn computeBrunetonLightingBase(elevM: f32) -> LightingPair {
   let botR = atm.radiiAndMieG.x;
   let elevKm = max(elevM * 0.001, 0.002);
   let r = clampRadius(atm, botR + elevKm);
@@ -222,8 +277,7 @@ fn computeBrunetonLighting(elevM: f32) -> LightingPair {
 
   let sunTrans = getTransmittanceToSun(atm, transmittanceTex, linearSamp, r, muS);
   let solarHazeTrans = computeSolarHazeTrans(elevKm, sunDir.y);
-  let cloudSunTrans = clamp(world.building.z, 0.12, 1.0);
-  let sunIrr = atm.solarAndRadius.xyz * sunTrans * solarHazeTrans * atm.sunRadToLum.xyz * cloudSunTrans;
+  let sunIrr = atm.solarAndRadius.xyz * sunTrans * solarHazeTrans * atm.sunRadToLum.xyz;
   let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, r, muS) * atm.skyRadToLum.xyz;
 
   // 야간 달빛 + 대기광 바닥 조도 (해가 진 뒤 지형·건물 실루엣 유지)
@@ -234,6 +288,12 @@ fn computeBrunetonLighting(elevM: f32) -> LightingPair {
   var out: LightingPair;
   out.sunIrr = sunIrr;
   out.skyIrr = skyIrr + nightAmbient;
+  return out;
+}
+
+fn computeBrunetonLighting(elevM: f32) -> LightingPair {
+  var out = computeBrunetonLightingBase(elevM);
+  out.sunIrr *= clamp(world.building.z, 0.12, 1.0);
   return out;
 }
 
