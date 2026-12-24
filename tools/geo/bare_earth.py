@@ -39,6 +39,7 @@ AWS = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 DENSITY_LO, DENSITY_HI = 0.08, 0.18   # 땅 넓이 중 건물 몫: 이 사이에서 0 → 1
 OPEN_RADIUS_M = 150.0
 BLUR_RADIUS_M = 75.0
+LAND_MIN_M = 2.0   # 바닷가는 둘레 최솟값이 바다라 땅이 해수면까지 내려가 물로 칠해짐: 원래 이보다 높던 땅은 이 밑으로 안 내림
 DENSITY_BLUR_M = 200.0   # 건물 몫을 재는 범위: 좁으면 산꼭대기의 건물 몇 채로 산이 깎임(남산 272 → 254 m)
 
 
@@ -162,6 +163,18 @@ class PMTilesReader:
         return None
 
 
+class Buildings:
+    """건물 PMTiles 여러 개(쉼표)를 하나처럼 읽습니다. 권역 범위가 겹치는 일본용.
+    MVT 는 층을 이어 붙여도 올바르므로 타일 바이트를 그대로 잇습니다."""
+
+    def __init__(self, paths: str):
+        self.readers = [PMTilesReader(Path(p)) for p in str(paths).split(",")]
+
+    def tile(self, z, x, y):
+        parts = [d for r in self.readers if (d := r.tile(z, x, y))]
+        return b"".join(parts) if parts else None
+
+
 # ── MVT: building 층의 바깥 고리 ──
 def _fields(b: bytes):
     i = 0
@@ -279,7 +292,7 @@ def bare_earth(height: list, density: list, w: int, h: int, px_m: float) -> list
     out = []
     for z, o, dn in zip(height, opened, d):
         t = min(1.0, max(0.0, (dn - DENSITY_LO) / (DENSITY_HI - DENSITY_LO)))
-        out.append(z - t * t * (3 - 2 * t) * max(0.0, z - o))
+        out.append(max(z - t * t * (3 - 2 * t) * max(0.0, z - o), min(z, LAND_MIN_M)))
     return out
 
 
@@ -370,7 +383,7 @@ def _run_block(job):
     if done.exists():
         return 0
     xs, ys = [m[0] for m in members], [m[1] for m in members]
-    tiles = process_block(z, min(xs), min(ys), max(xs), max(ys), PMTilesReader(bpath), cache)
+    tiles = process_block(z, min(xs), min(ys), max(xs), max(ys), Buildings(bpath), cache)
     n = 0
     for x, y in members:
         heights, drop = tiles[(x, y)]
@@ -385,7 +398,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bbox", required=True, help="minLon,minLat,maxLon,maxLat")
     ap.add_argument("--zoom", type=int, default=13)
-    ap.add_argument("--buildings", required=True, help="building 층이 든 MVT PMTiles(줌 14)")
+    ap.add_argument("--buildings", required=True, help="building 층이 든 MVT PMTiles(줌 14), 여럿이면 쉼표")
     ap.add_argument("--out", required=True, help="바뀐 타일 PNG 를 모으는 폴더(다시 돌리면 이어서)")
     ap.add_argument("--cache-dir", default=".cache/terrarium")
     ap.add_argument("--pmtiles", help="모은 타일을 담을 PMTiles 경로(manifest.json 을 같은 폴더에 병합)")
@@ -400,14 +413,14 @@ def main() -> int:
     x1, y1 = demb.lonlat_to_tile_xy(e, s, z)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    reader = PMTilesReader(Path(a.buildings))
+    reader = Buildings(a.buildings)
     blocks: dict = {}
     for y in range(y0, y1 + 1):
         for x in range(x0, x1 + 1):
             if has_city(reader, z, x, y):
                 blocks.setdefault((x // BLOCK, y // BLOCK), []).append((x, y))
     print(f"[bare] 도심 후보 {sum(map(len, blocks.values()))}장 / {(x1 - x0 + 1) * (y1 - y0 + 1)}장, 묶음 {len(blocks)}", flush=True)
-    jobs = [(z, k, v, Path(a.buildings), Path(a.cache_dir), out) for k, v in sorted(blocks.items())]
+    jobs = [(z, k, v, a.buildings, Path(a.cache_dir), out) for k, v in sorted(blocks.items())]
     with concurrent.futures.ProcessPoolExecutor(a.workers) as pool:
         for i, _ in enumerate(pool.map(_run_block, jobs), 1):
             if i % 20 == 0 or i == len(jobs):
