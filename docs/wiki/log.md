@@ -1,3 +1,6 @@
+- 2026-12-25 · feat(webgpu) — 저층 구름을 24 km 날씨 타일 채널 0(R)·`layerPhysics` 분포(`lowLane`, 672 B)와 통일(`f07cc505`) — [WebGPU 엔진](webgpu-engine.md)
+- 2026-12-25 · feat(webgpu) — 수면 해안 경계 5-tap/4-tap 스무딩 + sub-pixel AA, 조간대 습윤 모래 Fresnel sheen, 해안 근접도 기반 바다↔강 물빛 전환, 흐린 날 반사 완화(`bdf52499`) — [WebGPU 엔진](webgpu-engine.md)
+- 2026-12-25 · feat(webgpu) — 건물 유리 반사/실내 깊이/지붕·벽면 AO, 원거리 도시 실루엣 밝기 정합·불빛 연속 페이드, 맑은 박명 여명 아치·비너스의 띠 추가(`cb1508fd`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — 지형 토지피복·위성 자연 아틀라스 매핑(`@group(1)` `landcoverTex`·`natureTex`, `loadNatureAtlas` 비동기 부착) + 법선 유한차분 스팬 축소(8→3 m)·근경 미세 요철·급경사 Triplanar 절벽 지층 추가(`6ec2a878`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · fix(webgpu) — 고고도 구름 연속 드리프트·시간 진화 복구(`advanceCloudClock` · `subscribeScrubTime`, `macro: 1` + `tileCoverEnvelope` 폴백으로 제자리 팽창·수축 해소, 2상 `uLife` 교차·`genusLsField`·`cycleField`, `0c355c9a`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · fix(webgpu) — 안개 낀 일출·일몰 과밝음 및 붉은빛 과장 수정(파장 중립 물방울 안개 분리, Chapman 태양 경로 감쇠, 지형/건물 앞 전방 산란 억제, `tauSky` 포화 완화, 노출 스파이크 23.4× 완화·휘도 트림, `d8c35e2b`) — [WebGPU 엔진](webgpu-engine.md)
