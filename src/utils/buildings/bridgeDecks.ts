@@ -11,6 +11,8 @@
 import * as THREE from 'three';
 import type { BuildingMeshData } from './buildingTiles';
 import { decodeMvtTile, fetchMvtTileRaw, ROAD_WIDTH_M, tileListForRadius, tilePointToLonLat, type UrbanMaskResult } from './mvtTiles';
+import { isYellowCentre, laneCountFor } from './nearGround';
+import { ROAD_SIDEWALK_M } from './roadLampAlign';
 
 /** 촘촘한 지형(z13 3×3 장)이 덮는 거리. 밖은 성긴 지형이라 물도 덜 깎여 있어 예전처럼 납작한 도로로 둡니다. */
 const REACH_M = 3000;
@@ -31,8 +33,15 @@ const STEP_M = 5;
 const END_KEEP_M = 25;
 const MESH_STEP_M = 10;
 /** 상판이 땅과 겹쳐 깜박이지 않게 띄우는 높이. */
-export const DECK_LIFT_M = 0.4;
+export const DECK_LIFT_M = 0.15;
 export const DECK_STYLE = 4;
+/** 교각 사이 거리와 두께. */
+const PIER_STEP_M = 40;
+const PIER_THICK_M = 2;
+/** 끝에서 이만큼은 옆면을 땅속까지 내려 상판과 비탈 사이가 비지 않게(교대). */
+const ABUT_M = 30;
+/** 땅속 · 물속으로 내리는 깊이. */
+const FOOT_M = 30;
 const WATERWAY_HALF_M: Record<string, number> = { river: 7, canal: 5.5, stream: 2.6, drain: 2.6, ditch: 2.6 };
 
 export interface XZ { x: number; z: number }
@@ -43,11 +52,14 @@ export interface BridgeDeck {
   a: XZ;
   b: XZ;
   widthM: number;
+  /** 칠한 도로와 같은 차로 수 · 일방통행 · 노란 중앙선(nearGround.ts 와 같은 규칙). */
   lanes: number;
+  oneway: boolean;
+  yellow: boolean;
   /** 옆 상판의 둑 높이를 빌려 쓰는 상판: 양 끝은 제 땅에 닿게 이 길이만큼에서 내려앉음(0 = 제 둑을 그대로 씀). */
   landM: number;
 }
-interface Chain { pts: XZ[]; widthM: number }
+interface Chain { pts: XZ[]; widthM: number; oneway?: boolean }
 
 const dist = (p: XZ, q: XZ) => Math.hypot(p.x - q.x, p.z - q.z);
 
@@ -126,7 +138,7 @@ export function stitchBridgeLines(lines: Chain[]): Chain[] {
       }
       pts = [...pts].reverse();
     }
-    out.push({ pts, widthM: cur.widthM });
+    out.push({ pts, widthM: cur.widthM, oneway: cur.oneway });
   }
   return out;
 }
@@ -148,7 +160,7 @@ function resample(pts: XZ[], step: number): XZ[] {
 
 /** 물을 가로지르는 구간만 상판으로. `wet(x, z)` 는 물인가. */
 export function decksFromChains(chains: Chain[], wet: (x: number, z: number) => boolean, reachM = REACH_M): BridgeDeck[] {
-  const raw: { pts: XZ[]; widthM: number }[] = [];
+  const raw: Chain[] = [];
   for (const c of chains) {
     const core = resample(c.pts, STEP_M);
     if (core.length < 2) continue;
@@ -188,7 +200,7 @@ export function decksFromChains(chains: Chain[], wet: (x: number, z: number) => 
       let j = spans[k][1];
       while (k + 1 < spans.length && (spans[k + 1][0] - j) * STEP_M <= ISLAND_GAP_M) j = spans[++k][1];
       const r = Math.round(Math.min(BANK_REACH_M, 40 + (j - i + 1) * STEP_M) / STEP_M);
-      raw.push({ pts: p.slice(Math.max(0, i - r), Math.min(p.length, j + r + 1)), widthM: c.widthM });
+      raw.push({ pts: p.slice(Math.max(0, i - r), Math.min(p.length, j + r + 1)), widthM: c.widthM, oneway: c.oneway });
     }
   }
   // 나란한 왕복 상판은 같은 두 둑 점을 써서 높이를 맞춥니다(긴 것부터).
@@ -209,7 +221,7 @@ export function decksFromChains(chains: Chain[], wet: (x: number, z: number) => 
     const L = dist(a, b), ux = (b.x - a.x) / L, uz = (b.z - a.z) / L;
     const pts = resample(d.pts, MESH_STEP_M);
     out.push({
-      pts, a, b, widthM: d.widthM, lanes: Math.max(1, Math.round((d.widthM - 1.5) / 3.3)), landM: mate ? Math.min(40, l / 3) : 0,
+      pts, a, b, widthM: d.widthM, lanes: laneCountFor(d.widthM), oneway: d.oneway === true, yellow: false, landM: mate ? Math.min(40, l / 3) : 0,
       t: pts.map((q) => Math.min(1, Math.max(0, ((q.x - a.x) * ux + (q.z - a.z) * uz) / L))),
     });
   }
@@ -247,11 +259,12 @@ async function loadAt(lat: number, lon: number): Promise<BridgeSet> {
       if (f.type !== 2 || !w || kind === 'tunnel') continue;
       if (kind !== 'bridge') { for (const r of f.rings) ground.line(r.map((p) => local(p, ext)), w * 0.5 + 3); continue; }
       // 타일 밖 여유분을 잘라야 옆 타일 조각과 끝이 맞닿습니다.
-      for (const r of f.rings) for (const piece of clipToTile(r, ext)) lines.push({ widthM: w, pts: piece.map((p) => local(p, ext)) });
+      for (const r of f.rings) for (const piece of clipToTile(r, ext)) lines.push({ widthM: w, oneway: Math.abs(Number(f.props.oneway ?? 0)) === 1, pts: piece.map((p) => local(p, ext)) });
     }
   }));
   if (failed > 0) cache.delete(`${lat},${lon}`);
-  return { decks: decksFromChains(stitchBridgeLines(lines), (x, z) => grid.at(x, z)), groundRoad: (x, z) => ground.at(x, z) };
+  const yellow = isYellowCentre(lat, lon);
+  return { decks: decksFromChains(stitchBridgeLines(lines), (x, z) => grid.at(x, z)).map((d) => ({ ...d, yellow })), groundRoad: (x, z) => ground.at(x, z) };
 }
 
 /** 선을 [0, ext]² 안쪽 조각들로 자릅니다. */
@@ -345,47 +358,94 @@ export function clearPaveUnderDecks(mask: UrbanMaskResult, { decks, groundRoad }
 
 export type DeckMesh = BuildingMeshData & { deckAB: Float32Array; deckT: Float32Array; deckEnd: Float32Array };
 
-/** 상판 메시: 윗면(도로) · 옆면 · 밑면. 건물 정점 형식에 둑 두 점(aDeckAB)과 비율+1(aDeckT, 0 = 상판 아님)을 더했습니다. */
+/** 점 p 에서 옆(m)으로 나란한 다른 상판의 중심선까지 거리(+ · − 쪽). 없으면 0. */
+function sideGap(decks: BridgeDeck[], self: BridgeDeck, p: XZ, m: XZ): [number, number] {
+  let plus = 0, minus = 0;
+  for (const o of decks) {
+    if (o === self) continue;
+    const reach = (self.widthM + o.widthM) * 0.5 + 8;
+    for (let k = 1; k < o.pts.length; k++) {
+      const a = o.pts[k - 1], ex = o.pts[k].x - a.x, ez = o.pts[k].z - a.z, l = Math.hypot(ex, ez);
+      if (l < 1e-3) continue;
+      const det = m.z * ex - m.x * ez;
+      if (Math.abs(det) < 0.94 * l) continue;   // 나란하지 않음
+      const ax = a.x - p.x, az = a.z - p.z, u = (az * ex - ax * ez) / det, v = (m.x * az - m.z * ax) / det;
+      if (v < 0 || v > 1 || Math.abs(u) > reach || Math.abs(u) < 2) continue;
+      if (u > 0) plus = plus === 0 ? u : Math.min(plus, u); else minus = minus === 0 ? -u : Math.min(minus, -u);
+    }
+  }
+  return [plus, minus];
+}
+
+/** 상판 메시: 윗면(차도 + 인도, 나란한 짝이 있으면 그 사이까지) · 옆면 · 밑면 · 교각. 건물 정점 형식에 둑 두 점(aDeckAB)과 비율+1(aDeckT, 0 = 상판 아님)을 더했습니다. */
 export function buildDeckMesh(decks: BridgeDeck[]): DeckMesh | null {
   const pos: number[] = [], nor: number[] = [], gnd: number[] = [], wall: number[] = [], ab: number[] = [], tt: number[] = [], en: number[] = [];
   for (const d of decks) {
     const n = d.pts.length, h = d.widthM * 0.5;
-    let len = 0;
-    for (let k = 1; k < n; k++) len += dist(d.pts[k - 1], d.pts[k]);
+    const along = [0];
+    for (let k = 1; k < n; k++) along.push(along[k - 1] + dist(d.pts[k - 1], d.pts[k]));
+    const len = along[n - 1];
     const thick = Math.min(2.4, Math.max(0.8, len / 120));
     // 꺾이는 점은 앞뒤 방향의 평균으로 벌려 틈이 없게 합니다.
     const side = d.pts.map((_, k) => {
       const p = d.pts[Math.max(0, k - 1)], q = d.pts[Math.min(n - 1, k + 1)], l = dist(p, q) || 1;
       return { x: -(q.z - p.z) / l, z: (q.x - p.x) / l };
     });
-    // 끝에서 landM 안쪽: 가까운 끝점과 그 땅 높이를 따르는 비중(끝 1 → 안쪽 0).
-    const along = [0];
-    for (let k = 1; k < n; k++) along.push(along[k - 1] + dist(d.pts[k - 1], d.pts[k]));
-    const land = d.pts.map((_, k) => {
-      const head = along[k] < len / 2, e = head ? along[k] : len - along[k];
-      return { p: head ? d.pts[0] : d.pts[n - 1], w: d.landM > 0 ? Math.max(0, 1 - e / d.landM) : 0 };
+    // 양쪽 반폭: 나란한 짝이 있는 쪽은 가운데에서 만나고(칠한 도로처럼 한 면), 없는 쪽은 인도까지.
+    const gaps = d.pts.map((p, k) => sideGap(decks, d, p, side[k]));
+    const half = [1, 0].map((w) => {   // [− 쪽, + 쪽]
+      const g = gaps.map((q) => q[w]), joined = g.filter((v) => v > 0).length > n * 0.5;
+      if (!joined) return { joined, w: g.map(() => h + ROAD_SIDEWALK_M) };
+      const near = (k: number) => { for (let q = 0; q < n; q++) { if (g[k - q] > 0) return g[k - q]; if (g[k + q] > 0) return g[k + q]; } return 2 * h; };
+      return { joined, w: g.map((_, k) => near(k) * 0.5) };
     });
-    let s = 0;
+    const code = d.lanes + (half[0].joined ? 8 : 0) + (half[1].joined ? 16 : 0) + (d.oneway ? 32 : 0) + (d.yellow ? 64 : 0);
+    // 끝에서 landM 안쪽: 가까운 끝점과 그 땅 높이를 따르는 비중(끝 1 → 안쪽 0).
+    const landAt = (s: number) => {
+      const head = s < len / 2, e = head ? s : len - s;
+      return { p: head ? d.pts[0] : d.pts[n - 1], w: d.landM > 0 ? Math.max(0, 1 - e / d.landM) : 0 };
+    };
+    const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], t: number, s: number) => {
+      const l = landAt(s);
+      pos.push(x, y, z); nor.push(nx, ny, nz); gnd.push(d.a.x, d.a.z); wall.push(...w4);
+      ab.push(d.a.x, d.a.z, d.b.x, d.b.z); tt.push(1 + t); en.push(l.p.x, l.p.z, l.w);
+    };
+    const plain = [-1, -1, 0, 0];
     for (let k = 1; k < n; k++) {
-      const s0 = s; s += dist(d.pts[k - 1], d.pts[k]);
-      const v = (kk: number, sg: number, y: number, nx: number, ny: number, nz: number, top: boolean) => {
-        const p = d.pts[kk], m = side[kk];
-        pos.push(p.x + m.x * sg * h, y, p.z + m.z * sg * h);
-        nor.push(nx, ny, nz);
-        gnd.push(d.a.x, d.a.z);
-        if (top) wall.push(sg * h, kk === k ? s : s0, h, d.lanes); else wall.push(-1, -1, 0, 0);
-        ab.push(d.a.x, d.a.z, d.b.x, d.b.z);
-        tt.push(1 + d.t[kk]);
-        en.push(land[kk].p.x, land[kk].p.z, land[kk].w);
-      };
       const quad = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
-        for (const i of [0, 1, 2, 0, 2, 3]) v(c[i][0], c[i][1], c[i][2], nx, ny, nz, top);
+        for (const i of [0, 1, 2, 0, 2, 3]) {
+          const [kk, sg, y] = c[i], p = d.pts[kk], m = side[kk], w = sg * half[sg > 0 ? 1 : 0].w[kk];
+          put(p.x + m.x * w, y, p.z + m.z * w, nx, ny, nz, top ? [w, along[kk], h, code] : plain, d.t[kk], along[kk]);
+        }
       };
-      const m = side[k];
+      const m = side[k], low = Math.min(along[k - 1], len - along[k]) < ABUT_M ? -FOOT_M : -thick;
       quad([[k - 1, -1, 0], [k - 1, 1, 0], [k, 1, 0], [k, -1, 0]], 0, 1, 0, true);
       quad([[k - 1, 1, -thick], [k - 1, -1, -thick], [k, -1, -thick], [k, 1, -thick]], 0, -1, 0);
-      quad([[k - 1, 1, 0], [k - 1, 1, -thick], [k, 1, -thick], [k, 1, 0]], m.x, 0, m.z);
-      quad([[k - 1, -1, -thick], [k - 1, -1, 0], [k, -1, 0], [k, -1, -thick]], -m.x, 0, -m.z);
+      if (!half[1].joined) quad([[k - 1, 1, 0], [k - 1, 1, low], [k, 1, low], [k, 1, 0]], m.x, 0, m.z);
+      if (!half[0].joined) quad([[k - 1, -1, low], [k - 1, -1, 0], [k, -1, 0], [k, -1, low]], -m.x, 0, -m.z);
+    }
+    // 교각: 끝 교대 사이를 고르게 나눈 자리에 벽 하나씩. 땅 · 물 밑은 지형이 가립니다.
+    const free = len - 2 * ABUT_M, piers = free < 20 ? 0 : Math.max(1, Math.round(free / PIER_STEP_M) - 1);
+    for (let q = 1; q <= piers; q++) {
+      const s = ABUT_M + (free * q) / (piers + 1);
+      let k = 1;
+      while (k < n - 1 && along[k] < s) k++;
+      const f = (s - along[k - 1]) / Math.max(1e-3, along[k] - along[k - 1]), p0 = d.pts[k - 1], p1 = d.pts[k];
+      const cx = p0.x + (p1.x - p0.x) * f, cz = p0.z + (p1.z - p0.z) * f, t = d.t[k - 1] + (d.t[k] - d.t[k - 1]) * f;
+      const m = side[k], ax = { x: m.z, z: -m.x }, hw = h * 0.7, ht = PIER_THICK_M * 0.5;
+      const corner = [[-hw, -ht], [hw, -ht], [hw, ht], [-hw, ht]].map(([u, v]) => ({ x: cx + m.x * u + ax.x * v, z: cz + m.z * u + ax.z * v }));
+      for (let i = 0; i < 4; i++) {
+        const a = corner[i], b = corner[(i + 1) % 4], l = dist(a, b);
+        let nx = (b.z - a.z) / l, nz = -(b.x - a.x) / l;
+        const flip = nx * ((a.x + b.x) / 2 - cx) + nz * ((a.z + b.z) / 2 - cz) < 0;
+        if (flip) { nx = -nx; nz = -nz; }
+        const c = [[a, -thick], [a, -FOOT_M], [b, -FOOT_M], [b, -thick]] as [XZ, number][];
+        // 감는 방향: 첫 삼각형의 바깥 법선이 (nx, nz) 와 같게.
+        const e1x = 0, e1y = -1, e2x = b.x - a.x, e2z = b.z - a.z;
+        const wx = e1y * e2z, wz = e1x - e1y * e2x;
+        const order = wx * nx + wz * nz > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+        for (const o of order) put(c[o][0].x, c[o][1], c[o][0].z, nx, 0, nz, plain, t, s);
+      }
     }
   }
   const count = tt.length;
@@ -425,28 +485,73 @@ float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
   if (aDeckEnd.z > 0.0) h = mix(h, bf_groundElev(aDeckEnd.xy - eyeOffset), aDeckEnd.z);
   return max(h, bf_groundElev(gOwn)) + ${DECK_LIFT_M.toFixed(2)};
 }
-// 가까이에서 내려다보면 상판이 바로 밑 땅에 가려짐(깊이 = 거리의 로그) → 깊이만 앞으로. 80 m 안 5, 400 m 밖 0.3(양재천에서 0 은 가려지고 5 는 다 보임).
-float bf_deckPull(float d) { return aDeckT < 0.5 ? 0.0 : 0.3 + 4.7 * (1.0 - smoothstep(80.0, 400.0, d)); }
+// 땅에 붙는 양 끝이 지형 조각과 깜박이지 않게 깊이만 살짝 앞으로(거리의 약 1 %).
+float bf_deckPull(float d) { return aDeckT < 0.5 ? 0.0 : 0.3; }
 `;
 
-/** 겉칠: 윗면은 아스팔트 · 난간턱 · 차선, 옆 · 밑은 콘크리트. `bf_facadeMaterial` 에서 눈 · 비 값이 정해진 뒤에 끼웁니다. */
+/** 상판 밤빛에 쓰는 가까운 가로등 수(더 먼 등은 평균 밝기로만). */
+export const DECK_LAMPS_MAX = 24;
+/** 빛 판 · 가로등 웅덩이: 땅 위 도로는 포장 지도의 가로등 채널을 읽지만 상판은 그 지도에서 지워졌으므로 등 자리(건물 기준 m)로 같은 식을 계산합니다(urban_bake.h, 반지름 13 m). */
+export const DECK_LAMP_GLSL = /* glsl */ `
+uniform vec3 uDeckLamps[${DECK_LAMPS_MAX}];   // x 동, y 남, z 1 = 있음
+uniform float uSkyTFlat;
+float bf_deckPool(vec2 p) {
+  float best = 0.0;
+  for (int i = 0; i < ${DECK_LAMPS_MAX}; i++) {
+    vec2 q = p - uDeckLamps[i].xy;
+    float om = max(0.0, 1.0 - dot(q, q) / 169.0);
+    best = max(best, om * om * uDeckLamps[i].z);
+  }
+  return best;
+}
+`;
+
+/** 밤 바탕빛: 땅 위 도로(TerrainFieldFrag3 의 spatialCity)와 같은 도시 불빛 지도 · 같은 식. g 는 관찰자 기준 동 · 남 m. */
+export const DECK_CITY_GLSL = /* glsl */ `
+uniform sampler2D uCityPatchTex;
+uniform float uCityPatchValid, uCityPatchHalfM, uFarUrban;
+float bf_deckCity(vec2 g, float pool) {
+  vec2 c = vec2(g.x, -g.y) / max(1.0, 2.0 * uCityPatchHalfM) + 0.5;
+  float city = uFarUrban;
+  if (uCityPatchValid > 0.5 && c.x > 0.01 && c.x < 0.99 && c.y > 0.01 && c.y < 0.99) {
+    vec2 e = abs(c * 2.0 - 1.0);
+    city = mix(uFarUrban, texture2D(uCityPatchTex, c).r * 1.25, 1.0 - smoothstep(0.85, 0.99, max(e.x, e.y)));
+  }
+  float street = clamp(pool * 0.70 + 0.38, 0.0, 1.0) * smoothstep(0.02, 0.25, city);   // 포장(paveAny) = 1
+  return clamp(clamp(city, 0.0, 1.2) * 0.90 + street * 0.48, 0.0, 1.0);
+}
+`;
+
+/** 겉칠: 윗면은 칠한 도로(TerrainFieldFrag3 · nearDetailGlsl)와 같은 색 · 폭 · 차선, 옆 · 밑 · 교각은 콘크리트. `bf_facadeMaterial` 에서 눈 · 비 값이 정해진 뒤에 끼웁니다. */
 export const DECK_MATERIAL_GLSL = /* glsl */ `
   if (vStyle > 3.5) {
-    outMatAlb = vec3(0.27, 0.27, 0.26);
+    outMatAlb = vec3(0.15, 0.148, 0.142);
     if (n.y > 0.5) {
-      float dkHalf = vWallCoord.z, dkEdge = dkHalf - abs(vWallCoord.x);
-      float dkPx = max(fwidth(vWallCoord.x), 0.02);
-      float dkCurb = 1.0 - smoothstep(0.9, 0.9 + dkPx, dkEdge);
-      outMatAlb = mix(vec3(0.085, 0.088, 0.096), outMatAlb * 1.1, dkCurb);
-      float dkLaneW = 2.0 * (dkHalf - 1.4) / max(1.0, vWallCoord.w);
-      float dkU = (vWallCoord.x + dkHalf - 1.4) / dkLaneW;
-      float dkLine = abs(fract(dkU + 0.5) - 0.5) * dkLaneW;
-      float dkInner = step(0.5, dkU) * step(dkU, vWallCoord.w - 0.5);
-      float dkDash = mix(1.0, step(fract(vWallCoord.y / 8.0), 0.375), dkInner);
-      float dkMark = (1.0 - smoothstep(0.08, 0.08 + dkPx, dkLine)) * dkDash * (1.0 - dkCurb) * (1.0 - smoothstep(0.35, 1.2, dkPx));
-      outMatAlb = mix(outMatAlb, vec3(0.55), dkMark * 0.8);
-      outMatAlb = mix(outMatAlb, vec3(0.42, 0.45, 0.50), clamp(bldSnow * mix(0.22, 0.85, dkCurb), 0.0, 0.94));
-      outMatAlb *= mix(1.0, 0.76, bldRainWet);
+      float dkCode = floor(vWallCoord.w + 0.5), dkHalf = vWallCoord.z, dkX = vWallCoord.x, dkA = abs(dkX);
+      float dkLanes = mod(dkCode, 8.0);
+      bool dkJoin = mod(floor(dkCode / (dkX < 0.0 ? 8.0 : 16.0)), 2.0) > 0.5;
+      bool dkOneway = mod(floor(dkCode / 32.0), 2.0) > 0.5, dkYellow = dkCode > 63.5;
+      float dkPx = max(fwidth(vWallCoord.x), 0.02), dkPy = max(fwidth(vWallCoord.y), 0.02);
+      float dkWalk = dkJoin ? 0.0 : smoothstep(dkHalf - 0.5 * dkPx, dkHalf + 0.5 * dkPx, dkA);
+      float dkEdge = dkJoin ? 0.0 : clamp((0.45 + dkPx * 0.5 - abs(dkA - dkHalf - 0.2)) / dkPx, 0.0, 1.0);
+      outMatAlb = mix(vec3(0.046, 0.047, 0.050), vec3(0.110, 0.108, 0.104), dkWalk);
+      outMatAlb = mix(outMatAlb, vec3(0.240, 0.245, 0.255), dkEdge * dkWalk);
+#ifdef NEAR_DETAIL
+      if (dkLanes > 1.5) {
+        #define DK_LINE(x, w) (clamp((0.5 * (w) + 0.5 * dkPx - abs(x)) / dkPx, 0.0, 1.0) * min(1.0, (w) / dkPx))
+        float dkLaneW = (2.0 * dkHalf - 1.0) / dkLanes;
+        float dkFade = 1.0 - smoothstep(300.0, 390.0, vDistM);
+        float dkK = dkOneway ? abs(fract(dkX / dkLaneW + 0.5 * dkLanes + 0.5) - 0.5) * dkLaneW : abs(fract(dkA / dkLaneW + 0.5) - 0.5) * dkLaneW;
+        float dkIn = step(0.5 * dkLaneW, dkHalf - 0.5 - dkA) * (dkOneway ? 1.0 : step(0.5 * dkLaneW, dkA));
+        float dkDash = mix(step(fract(vWallCoord.y / 8.0), 0.375), 0.375, smoothstep(4.0, 8.0, dkPy));
+        float dkWhite = max(DK_LINE(dkA - dkHalf + 0.45, 0.15), DK_LINE(dkK, 0.15) * dkIn * dkDash);
+        float dkCtr = dkOneway ? 0.0 : (dkLanes > 3.5 ? DK_LINE(dkA - 0.17, 0.14) : DK_LINE(dkX, 0.15));
+        outMatAlb = mix(outMatAlb, vec3(0.40, 0.40, 0.39), dkWhite * dkFade);
+        outMatAlb = mix(outMatAlb, dkYellow ? vec3(0.40, 0.25, 0.045) : vec3(0.40, 0.40, 0.39), dkCtr * dkFade);
+      }
+#endif
+      outMatAlb = mix(outMatAlb, vec3(0.42, 0.45, 0.50), clamp(bldSnow * mix(0.22, 0.85, dkWalk), 0.0, 0.94));
+      outMatAlb *= mix(1.0, 0.54, bldRainWet);
     } else if (n.y < -0.5) {
       outMatAlb *= 0.35;
     }

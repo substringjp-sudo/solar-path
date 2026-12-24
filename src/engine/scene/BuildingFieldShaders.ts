@@ -88,7 +88,7 @@ float bf_ringRadius(float distM) {
 
 void main() {
   #ifdef TERRAIN_WINDOW_OUT
-  if (abs(normal.y) > 0.5) {
+  if (abs(normal.y) > 0.5${riversOn() ? ' && aStyle < 3.5' : ''}) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }

@@ -7,6 +7,8 @@
 import { bakeTerrainFrame } from '../../engine';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
+import { makeDemSampler } from '../../utils/terrain/demSampler';
+import type { DemPatch } from '../../utils/terrain/demTiles';
 import { computeTrackingStep } from '../../engine';
 import { updateTerrainFieldEye } from '../../engine';
 import { updateFarHorizonEye } from '../../engine';
@@ -225,6 +227,16 @@ export function glStage1(k: GK1) {
       if (terrainFieldRef.current) {
         updateTerrainFieldEye(terrainFieldRef.current, camera);
         terrainFieldRef.current.material.uniforms.uEyeHeightM.value = altitudeM;
+        {
+          // 웹의 땅 셰이더는 발밑 고도를 CPU 값으로 받는데, 건물 높이를 깎기 전 자료라 건물 자리에 서면 GPU 로 읽는
+          // 건물 · 다리 · 가로등과 10 m 넘게 어긋나 땅에서 떠 보였습니다. 깎은 뒤의 같은 자료로 맞춥니다.
+          const tm = terrainFieldRef.current.material, dp = tm.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
+          const eyePatch = dp?.demEye ?? dp?.dem, ground = eyePatch ? makeDemSampler(renderer, eyePatch)?.(0, 0) : null;
+          if (tm.uniforms.uEyeGroundElevM && ground != null && Number.isFinite(ground)) {
+            tm.uniforms.uEyeGroundElevM.value = ground;
+            tm.uniforms.uEyeGroundValid.value = 1;
+          }
+        }
         if (curEye) {
           if (
             !noiseOriginRef.current ||
@@ -265,6 +277,11 @@ export function glStage1(k: GK1) {
         terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
         terrainFieldRef.current?.setBuildingEyeOffset?.(bOff.eastM, -bOff.northM);
         updateBuildingFieldEye(buildingFieldRef.current, camera);
+        {
+          // 다리 상판(물길 시험판)의 밤 바탕빛 — 땅과 같은 도시 불빛 지도를 읽게
+          const bu = buildingFieldRef.current.material.uniforms, tu = terrainFieldRef.current?.material.uniforms;
+          if (bu.uCityPatchTex && tu) for (const k2 of ['uCityPatchTex', 'uCityPatchValid', 'uCityPatchHalfM', 'uFarUrban']) bu[k2].value = tu[k2].value;
+        }
       }
       if (seaPlaneRef.current) {
         updateSeaPlaneEye(seaPlaneRef.current, camera);

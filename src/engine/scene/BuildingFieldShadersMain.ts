@@ -6,7 +6,7 @@ import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
-import { DECK_MATERIAL_GLSL } from '../../utils/buildings/bridgeDecks';
+import { DECK_CITY_GLSL, DECK_LAMP_GLSL, DECK_MATERIAL_GLSL } from '../../utils/buildings/bridgeDecks';
 import { riversOn } from '../../utils/terrain/riverTrial';
 import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
 import { nearSwitch, NEAR_WINDOW_GLSL, NEAR_WINDOW_LIGHT_GLSL, NEAR_WINDOW_LIT_GLSL } from './nearDetailGlsl'; import { getDefaultEngineProfile } from '../volumetric/engineProfile';
@@ -275,8 +275,15 @@ ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
 uniform float uWinRate, uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
-void main() {
-  vec2 wallXY = bf_exactWallXY();
+${riversOn() ? `${DECK_LAMP_GLSL}uniform float uLampGlow; uniform vec3 uLampColor;\n` : ''}void main() {
+${riversOn() ? `  if (vStyle > 3.5) {   // 다리 상판의 가로등 빛 웅덩이(TERRAIN_LAMP_OUT 과 같은 식)
+    float dkPool = vNormalW.y > 0.5 && uLampGlow > 0.001 ? bf_deckPool(vGroundRel + uBldEyeOffset) : 0.0;
+    if (dkPool < 0.004) discard;
+    LightHazeAtten dkHz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
+    gl_FragColor = vec4(uLampColor * (dkPool * dkPool * dkHz.Tdirect + dkPool * 0.28 * dkHz.Tscatter) * uLampGlow * lh_distFalloff(vDistM) * (1.0 - smoothstep(1350.0, 1580.0, vDistM)), 1.0);
+    return;
+  }
+` : ''}  vec2 wallXY = bf_exactWallXY();
   vec2 dwx = clamp(dFdx(wallXY), vec2(-6.0), vec2(6.0));
   vec2 dwy = clamp(dFdy(wallXY), vec2(-6.0), vec2(6.0));
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
@@ -359,7 +366,7 @@ uniform float uWinGlow;
 
 layout(location = 1) out highp vec4 pc_fragColor1;
 layout(location = 2) out highp vec4 pc_fragColor2;
-
+${riversOn() ? DECK_LAMP_GLSL + DECK_CITY_GLSL : ''}
 void main() {
   vec3 n = normalize(vNormalW);
   // 존재 여부 스위치가 아니라 태양/하늘 조도 대비 달빛 복사휘도의 실제 물리 비율로 음영·그림자 기여도를 결정
@@ -450,8 +457,14 @@ void main() {
   if (abs(n.y) > 0.5) {
     litAlb *= 0.90;
   }
-  float litDirect = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
-  gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
+${riversOn() ? '  if (vStyle > 3.5) litAlb = facadeAlb;   // 다리 상판: 땅 위 도로와 같은 색\n' : ''}  float litDirect = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
+${riversOn() ? `  bool dkTop = vStyle > 3.5 && n.y > 0.5;
+  if (dkTop) {   // 상판 윗면은 합성에서 땅으로 다룸(밤 도시빛 · 하늘빛 색이 이어지는 도로와 같게)
+    skyHemi = 1.0;
+    bldHeightCode = uSurfaceWeatherValid > 0.5 && vWeatherIn > 0.5 ? clamp(texture2D(uSurfaceWeatherTex, vWeatherUv).g, 0.0, 1.0) * 0.58 : 0.0;
+    if (nightW > 0.001) fill = mix((1.0 - cloudT) * 0.45, bf_deckCity(vGroundRel, bf_deckPool(vGroundRel + uBldEyeOffset)), nightW);
+  }
+` : ''}  gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
   pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
   vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);
   bldDist.b = 0.4;
@@ -474,7 +487,7 @@ ${nearSwitch('    bool winRowOk = rowIdx < vWallCoord.w;\n    if (rowIdx < 0.0) 
       }
     }
   }
-  bldDist.a = bldWinEmit;${NEAR_WINDOW_LIT_GLSL}  pc_fragColor2 = bldDist;
+  bldDist.a = bldWinEmit;${NEAR_WINDOW_LIT_GLSL}${riversOn() ? '  if (dkTop) { bldDist.b = 0.0; bldDist.a = uSkyTFlat; }\n' : ''}  pc_fragColor2 = bldDist;
 }
 #else
 

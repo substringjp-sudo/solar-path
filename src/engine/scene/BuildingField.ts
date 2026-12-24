@@ -17,8 +17,9 @@ import {
   createEmptyBuildingHeightTexture,
   type BuildingMeshData,
 } from '../../utils/buildings/buildingTiles';
-import { appendDeckMesh, buildDeckMesh, deckAt, type DeckMesh } from '../../utils/buildings/bridgeDecks';
+import { appendDeckMesh, buildDeckMesh, deckAt, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
 import { riversOn } from '../../utils/terrain/riverTrial';
+import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
@@ -228,6 +229,11 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uSurfaceWeatherTex: { value: emptyBldHeightTex },
     uSurfaceWeatherValid: { value: 0 },
   };
+
+  if (riversOn()) {
+    Object.assign(uniforms, { uDeckLamps: { value: Array.from({ length: DECK_LAMPS_MAX }, () => new THREE.Vector3()) }, uSkyTFlat: SKY_TINT.flat, uLampColor: { value: new THREE.Vector3(0.30, 0.26, 0.20) },
+      uCityPatchTex: { value: null }, uCityPatchValid: { value: 0 }, uCityPatchHalfM: { value: 60000 }, uFarUrban: { value: 0 } });   // 값은 땅 재질에서 프레임마다 옮김(skyScene3DGlFrame)
+  }
 
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -448,6 +454,24 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     }
     return { ab, t };
   };
+  /** 상판 위 가로등 가운데 가까운 것들을 셰이더로 — 밤에 상판도 땅 위 도로처럼 빛 웅덩이를 받게. */
+  let deckLampEyeX = Number.NaN, deckLampEyeZ = Number.NaN;
+  const syncDeckLampLights = (force: boolean) => {
+    if (!riversOn()) return;
+    const eye = uniforms.uBldEyeOffset.value as THREE.Vector2;
+    if (!force && Math.hypot(eye.x - deckLampEyeX, eye.y - deckLampEyeZ) < 25) return;
+    deckLampEyeX = eye.x; deckLampEyeZ = eye.y;
+    const decks = decksNow(), found: { x: number; z: number; d: number }[] = [];
+    if (rawLampXZ && decks.length > 0) {
+      for (let i = 0; i + 1 < rawLampXZ.length; i += 2) {
+        const x = rawLampXZ[i] + deckLampDx, z = rawLampXZ[i + 1] + deckLampDz, d = Math.hypot(x - eye.x, z - eye.y);
+        if (d > 1500 || !deckAt(decks, x, z, 4)) continue;
+        found.push({ x: x + (rawLampDirs?.[i] ?? 0) * LAMP_ARM_REACH_M, z: z + (rawLampDirs?.[i + 1] ?? 0) * LAMP_ARM_REACH_M, d });
+      }
+      found.sort((a, b) => a.d - b.d);
+    }
+    (uniforms.uDeckLamps.value as THREE.Vector3[]).forEach((v, i) => { const f = found[i]; if (f) v.set(f.x, f.z, 1); else v.set(0, 0, 0); });
+  };
   let lastRefineEastM = Number.NaN;
   let lastRefineSouthM = Number.NaN;
   const REBUILD_WALL_MOVE_M = 45;
@@ -585,8 +609,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     if (!riversOn()) return;
     const u = uniforms.uUrbanEyeOffset.value as THREE.Vector2, b = uniforms.uBldEyeOffset.value as THREE.Vector2;
     const dx = b.x - u.x, dz = b.y - u.y;
-    if (!force && Math.hypot(dx - deckLampDx, dz - deckLampDz) < 1) return;
+    if (!force && Math.hypot(dx - deckLampDx, dz - deckLampDz) < 1) { syncDeckLampLights(false); return; }
     deckLampDx = dx; deckLampDz = dz;
+    syncDeckLampLights(true);
     if (!hasLamps || (!force && decksNow().length === 0)) return;
     rebuildLampPointsGeometry();
     rebuildNearLamps3D(u.x, u.y, true);
@@ -708,6 +733,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       rebuildLampPointsGeometry();
       const curOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildNearLamps3D(curOff?.x ?? 0, curOff?.y ?? 0, true);
+      syncDeckLampLights(true);
       syncVisibility();
     },
     setFarLamps: (xz) => {
