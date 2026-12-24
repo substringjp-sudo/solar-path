@@ -39,6 +39,12 @@ AWS = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 DENSITY_LO, DENSITY_HI = 0.08, 0.18   # 땅 넓이 중 건물 몫: 이 사이에서 0 → 1
 OPEN_RADIUS_M = 150.0
 BLUR_RADIUS_M = 75.0
+OPEN_LO_RADIUS_M = 45.0
+BLUR_LO_RADIUS_M = 25.0
+CAP_DILATE_M = 60.0
+CAP_BLUR_M = 45.0
+SLOPE_SPAN_M = 60.0
+SLOPE_REF = 0.14
 LAND_MIN_M = 2.0   # 바닷가는 둘레 최솟값이 바다라 땅이 해수면까지 내려가 물로 칠해짐: 원래 이보다 높던 땅은 이 밑으로 안 내림
 DENSITY_BLUR_M = 200.0   # 건물 몫을 재는 범위: 좁으면 산꼭대기의 건물 몇 채로 산이 깎임(남산 272 → 254 m)
 
@@ -193,31 +199,63 @@ def _fields(b: bytes):
         yield fn, v
 
 
+def _decode_mvt_value(raw: bytes) -> float:
+    for fn, v in _fields(raw):
+        if fn == 2 and len(v) == 4:
+            return float(struct.unpack("<f", v)[0])
+        if fn == 3 and len(v) == 8:
+            return float(struct.unpack("<d", v)[0])
+        if fn in (4, 5):
+            return float(v)
+        if fn == 6:
+            return float((v >> 1) ^ -(v & 1))
+    return 0.0
+
+
 def building_rings(tile: bytes):
-    """(extent, [(부호 있는 넓이, 중심 x, 중심 y)]) — 타일 좌표."""
+    """(extent, [(부호 있는 넓이, 중심 x, 중심 y, render_height)]) — 타일 좌표."""
     out, extent = [], 4096
     for fn, layer in _fields(tile):
         if fn != 3:
             continue
-        name, feats = b"", []
+        name, feats, keys, vals, layer_extent = b"", [], [], [], 4096
         for f2, v in _fields(layer):
             if f2 == 1:
                 name = v
             elif f2 == 2:
                 feats.append(v)
+            elif f2 == 3:
+                keys.append(v)
+            elif f2 == 4:
+                vals.append(v)
             elif f2 == 5:
-                extent = v
+                layer_extent = v
         if name != b"building":
             continue
+        extent = layer_extent
+        rh_key = keys.index(b"render_height") if b"render_height" in keys else -1
         for feat in feats:
-            typ, geom = 0, b""
+            tags, typ, geom = b"", 0, b""
             for f3, v in _fields(feat):
-                if f3 == 3:
+                if f3 == 2:
+                    tags = v
+                elif f3 == 3:
                     typ = v
                 elif f3 == 4:
                     geom = v
             if typ != 3:
                 continue
+            rh = 0.0
+            if rh_key >= 0 and tags:
+                ti = 0
+                while ti < len(tags):
+                    ki, ti = _varint(tags, ti)
+                    if ti >= len(tags):
+                        break
+                    vi, ti = _varint(tags, ti)
+                    if ki == rh_key and 0 <= vi < len(vals):
+                        rh = _decode_mvt_value(vals[vi])
+                        break
             i, x, y, ring = 0, 0, 0, []
             while i < len(geom):
                 cmd, i = _varint(geom, i)
@@ -231,7 +269,7 @@ def building_rings(tile: bytes):
                         cx += x1
                         cy += y1
                     if len(ring) >= 3 and a > 0:   # 바깥 고리만
-                        out.append((a * 0.5, cx / len(ring), cy / len(ring)))
+                        out.append((a * 0.5, cx / len(ring), cy / len(ring), rh))
                     continue
                 if op == 1:
                     ring = []
@@ -278,21 +316,66 @@ def _separable(g: list, w: int, h: int, fn) -> list:
     return rows
 
 
-def bare_earth(height: list, density: list, w: int, h: int, px_m: float) -> list:
-    r = max(1, round(OPEN_RADIUS_M / px_m))
-    b = max(1, round(BLUR_RADIUS_M / px_m))
+def _open_smooth(height: list, w: int, h: int, open_m: float, blur_m: float, px_m: float) -> list:
+    r = max(1, round(open_m / px_m))
+    b = max(1, round(blur_m / px_m))
     low = _separable(height, w, h, lambda a: _line_extreme(a, r, True))
     opened = _separable(low, w, h, lambda a: _line_extreme(a, r, False))
     for _ in range(2):
         opened = _separable(opened, w, h, lambda a: _line_mean(a, b))
+    return opened
+
+
+def bare_earth(height: list, density: list, w: int, h: int, px_m: float, max_h: list | None = None) -> list:
+    op_hi = _open_smooth(height, w, h, OPEN_RADIUS_M, BLUR_RADIUS_M, px_m)
     d = density
     db = max(1, round(DENSITY_BLUR_M / px_m))
     for _ in range(2):
         d = _separable(d, w, h, lambda a: _line_mean(a, db))
-    out = []
-    for z, o, dn in zip(height, opened, d):
-        t = min(1.0, max(0.0, (dn - DENSITY_LO) / (DENSITY_HI - DENSITY_LO)))
-        out.append(max(z - t * t * (3 - 2 * t) * max(0.0, z - o), min(z, LAND_MIN_M)))
+    if max_h is None:
+        out = []
+        for z, o, dn in zip(height, op_hi, d):
+            t = min(1.0, max(0.0, (dn - DENSITY_LO) / (DENSITY_HI - DENSITY_LO)))
+            out.append(max(z - t * t * (3 - 2 * t) * max(0.0, z - o), min(z, LAND_MIN_M)))
+        return out
+    op_lo = _open_smooth(height, w, h, OPEN_LO_RADIUS_M, BLUR_LO_RADIUS_M, px_m)
+    cd = max(1, round(CAP_DILATE_M / px_m))
+    cb = max(1, round(CAP_BLUR_M / px_m))
+    cap = _separable(max_h, w, h, lambda a: _line_extreme(a, cd, False))
+    cap = _separable(cap, w, h, lambda a: _line_mean(a, cb))
+    sr = max(1, round(SLOPE_SPAN_M / px_m))
+    slope_ref2 = SLOPE_REF * SLOPE_REF
+    out = [0.0] * (w * h)
+    for y in range(h):
+        y0 = max(0, y - sr)
+        y1 = min(h - 1, y + sr)
+        dy_m = max(px_m, (y1 - y0) * px_m)
+        row_off = y * w
+        y0_off = y0 * w
+        y1_off = y1 * w
+        for x in range(w):
+            i = row_off + x
+            dn = d[i]
+            z = height[i]
+            if dn <= DENSITY_LO:
+                out[i] = z
+                continue
+            c_h = cap[i]
+            u = min(1.0, max(0.0, (c_h - 12.0) / 24.0))
+            u = u * u * (3.0 - 2.0 * u)
+            o = op_lo[i] * (1.0 - u) + op_hi[i] * u
+            if z <= o:
+                out[i] = z
+                continue
+            x0 = max(0, x - sr)
+            x1 = min(w - 1, x + sr)
+            gx = (op_lo[row_off + x1] - op_lo[row_off + x0]) / max(px_m, (x1 - x0) * px_m)
+            gy = (op_lo[y1_off + x] - op_lo[y0_off + x]) / dy_m
+            slope_w = 1.0 / (1.0 + (gx * gx + gy * gy) / slope_ref2)
+            t = min(1.0, max(0.0, (dn - DENSITY_LO) / (DENSITY_HI - DENSITY_LO)))
+            w_d = t * t * (3.0 - 2.0 * t) * slope_w
+            allowed = min(max(0.0, z - o), max(4.0, c_h * 0.85))
+            out[i] = max(z - w_d * allowed, min(z, LAND_MIN_M))
     return out
 
 
@@ -330,6 +413,7 @@ def process_block(z, x0, y0, x1, y1, buildings: PMTilesReader, cache: Path, pad:
     lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (by0 + ny / 2) / (1 << z)))))
     px_m = 40075016.686 * math.cos(math.radians(lat)) / (1 << z) / TS
     density = [0.0] * (w * h)
+    max_h = [0.0] * (w * h)
     bz = 14
     k = 1 << (bz - z)
     for ty in range(ny * k):
@@ -339,13 +423,21 @@ def process_block(z, x0, y0, x1, y1, buildings: PMTilesReader, cache: Path, pad:
                 continue
             extent, rings = building_rings(data)
             unit = TS / k / extent          # 타일 좌표 → 격자 화소
-            for area, cx, cy in rings:
+            m_per_unit = unit * px_m
+            m2_per_unit2 = m_per_unit * m_per_unit
+            for area, cx, cy, rh in rings:
                 if not (0 <= cx < extent and 0 <= cy < extent):
                     continue
                 i = int(tx * TS / k + cx * unit)
                 j = int(ty * TS / k + cy * unit)
-                density[j * w + i] += area * unit * unit
-    out = bare_earth(height, density, w, h, px_m)
+                idx = j * w + i
+                density[idx] += area * unit * unit
+                area_m2 = area * m2_per_unit2
+                # OpenMapTiles uses 5 m as the untagged default sentinel.
+                eff_h = rh if rh > 5.5 else (7.0 if area_m2 < 350.0 else 12.0 if area_m2 < 1200.0 else 18.0)
+                if eff_h > max_h[idx]:
+                    max_h[idx] = eff_h
+    out = bare_earth(height, density, w, h, px_m, max_h=max_h)
     tiles = {}
     for y in range(y0, y1 + 1):
         for x in range(x0, x1 + 1):
@@ -371,7 +463,7 @@ def has_city(buildings: PMTilesReader, z, x, y) -> bool:
             if not data:
                 continue
             extent, rings = building_rings(data)
-            for area, cx, cy in rings:
+            for area, cx, cy, _rh in rings:
                 key = (dx, dy, int(cx * 8 // extent), int(cy * 8 // extent))
                 cells[key] = cells.get(key, 0.0) + area / (extent / 8) ** 2
     return any(v > DENSITY_LO for v in cells.values())
