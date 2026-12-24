@@ -32,9 +32,9 @@ vec3 sunTransmitLod(float hKm, float elevDeg, float lod) {
   float s = 0.0, cR = 0.0, cA = 0.0, cO = 0.0;
   bool fast = lod > 0.5;
   for (int i = 0; i < 48; i++) {
-    if (s >= sExit || (fast && i >= 12)) break;
+    if (s >= sExit || (fast && i >= 4)) break;
     float alt0 = length(vec2(s * ca, r0 + s * sa)) - TW_R;
-    float ds = fast ? clamp(0.36 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 2.5, 95.0) : min(clamp(0.12 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 0.5, 45.0), max(0.8, (max(alt0, 0.0) + 0.6) / max(abs(sa), 0.04)));
+    float ds = fast ? clamp(1.05 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 8.0, 300.0) : min(clamp(0.12 * sqrt(2.0 * TW_R * (max(alt0, 0.0) + 1.5)), 0.5, 45.0), max(0.8, (max(alt0, 0.0) + 0.6) / max(abs(sa), 0.04)));
     ds = min(ds, sExit - s);
     float sm = s + 0.5 * ds;
     float altM = max(length(vec2(sm * ca, r0 + sm * sa)) - TW_R, 0.0);
@@ -407,13 +407,13 @@ float cloudFieldN(vec3 p, vec3 w, float windStr, float curv, float nOct, bool fa
     // 거시 규모(i=0..4)일수록 대기 유선 방향으로 더 길게 적분해 행성 단위 구름 흐름을 형성
     float macroBoost = mix(1.45, 0.82, fi / 8.0);
     float span = (0.92 + 0.88 * str) * macroBoost;
-    // 유선 곡률(curv)을 반영한 곡선 선적분 오프셋 (정지 본체 5점 / 회전·음영·그림자 3점)
-    vec3 dW1 = w * (span * 0.55) + c * (curv * span * 0.16);
-    float n0 = noise3(q);
-    float n1 = noise3(q + dW1);
-    float n2 = noise3(q - dW1);
-    float nv = n0 * 0.40 + (n1 + n2) * 0.30, streamGrad = abs(n1 - n2) * 1.25;
-    if (!fastLic) { vec3 dW2 = w * (span * 1.22) + c * (curv * span * 0.42); float n3 = noise3(q + dW2), n4 = noise3(q - dW2); nv = n0 * 0.28 + (n1 + n2) * 0.24 + (n3 + n4) * 0.12; streamGrad = abs(n1 - n2) + 0.6 * abs(n3 - n4); }
+    // 유선 곡률(curv)을 반영한 곡선 선적분 오프셋 (정지 본체 5점 / 음영·그림자 3점 / 이동 중 1점)
+    float n0 = noise3(q), nv = n0, streamGrad = 0.22;
+    if (uLod <= 0.5) {
+      vec3 dW1 = w * (span * 0.55) + c * (curv * span * 0.16); float n1 = noise3(q + dW1), n2 = noise3(q - dW1);
+      nv = n0 * 0.40 + (n1 + n2) * 0.30; streamGrad = abs(n1 - n2) * 1.25;
+      if (!fastLic) { vec3 dW2 = w * (span * 1.22) + c * (curv * span * 0.42); float n3 = noise3(q + dW2), n4 = noise3(q - dW2); nv = n0 * 0.28 + (n1 + n2) * 0.24 + (n3 + n4) * 0.12; streamGrad = abs(n1 - n2) + 0.6 * abs(n3 - n4); }
+    }
     // 유선 상·하류 전단 차이와 직각 능선으로부터 바람에 찢긴 섬유질 결(streak) 추출 (좌표 왜곡 없이 순수 값으로만 추출)
     float filament = clamp((nv - 0.36) * 1.35 + (0.32 - streamGrad) * 0.85, 0.0, 1.0);
     if (i >= 1 && i <= 7) {
@@ -911,7 +911,7 @@ void main() {
       float f = cloudFAt(pW, windV, windStr, mI, wPrev, wNext);
       float pxKm = 6371.0 / max(uRadiusPx, 1.0);
       float nOctFull = clamp(log2(40030.0 / 9.5 / (2.2 * pxKm)) / log2(2.03) + 1.8, 6.5, 9.0);
-      float nOct = fastLod ? min(nOctFull, 3.5) : nOctFull;
+      float nOct = fastLod ? min(nOctFull, 2.5) : nOctFull;
       float wC = 0.08 * clamp((7.0 - nOctFull) / 4.0, 0.0, 1.0);
       vec3 at = cloudAT(pW, windV, windStr, windCurv, nOct, f, wC, fastLod);
       cloudAlpha = clamp(smoothstep(0.08, 0.88, at.x) * (0.72 + 0.28 * smoothstep(0.15, 0.70, at.y)), 0.0, 0.96);
@@ -945,7 +945,7 @@ void main() {
         }
       }
     } else {
-      float tearFallback = 0.5, cRaw = cloudFieldN(pW, windV, windStr, windCurv, fastLod ? 3.5 : 6.0, fastLod, tearFallback);
+      float tearFallback = 0.5, cRaw = cloudFieldN(pW, windV, windStr, windCurv, fastLod ? 2.5 : 6.0, fastLod, tearFallback);
       float itcz = exp(-pow((latDeg - uSunDeclDeg * 0.25) / 8.5, 2.0)) * 0.16;
       float subtropDry = exp(-pow((absLatC - 26.5) / 8.0, 2.0)) * 0.14, midStorm = exp(-pow((absLatC - 50.0) / 12.5, 2.0)) * 0.13;
       cloudAlpha = smoothstep(0.46, 0.78, clamp(cRaw + (tearFallback - 0.5) * 0.22 + itcz + midStorm - subtropDry, 0.0, 1.0)) * 0.88;

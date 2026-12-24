@@ -5,6 +5,9 @@ import * as THREE from 'three';
 
 export const GLOBE_LOD_RENDER_SCALE = 0.55;
 export const GLOBE_IDLE_RENDER_SCALE = 0.70;
+// 3× DPR 폰에서도 오프스크린 타깃이 논리 크기 ~1.75× / 1.2M px 를 넘지 않도록 상한.
+const MAX_RT_DIM = 1480;
+const MAX_RT_PIXELS = 1_200_000;
 
 const BLIT_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }';
 const BLIT_FRAG = `
@@ -95,8 +98,11 @@ export class GlobeScaledBlitter {
       return 1;
     }
     const scale = isMoving ? GLOBE_LOD_RENDER_SCALE : GLOBE_IDLE_RENDER_SCALE;
-    const w = Math.max(1, Math.round(bw * scale));
-    const h = Math.max(1, Math.round(bh * scale));
+    const dimCap = MAX_RT_DIM / Math.max(1, bw, bh);
+    const pxCap = Math.sqrt(MAX_RT_PIXELS / Math.max(1, bw * bh));
+    const effScale = Math.min(scale, dimCap, pxCap);
+    const w = Math.max(1, Math.round(bw * effScale));
+    const h = Math.max(1, Math.round(bh * effScale));
     if (!this.rt || this.rt.width !== w || this.rt.height !== h) {
       this.rt?.dispose();
       this.rt = new THREE.WebGLRenderTarget(w, h, {
@@ -135,7 +141,7 @@ export class GlobeScaledBlitter {
     this.mat.uniforms.uGrain.value = grainOn ? 1 : 0;
     this.mat.uniforms.uGrainCell.value = Math.max(1, grainCell);
     renderer.setRenderTarget(this.rt);
-    return scale;
+    return effScale;
   }
 
   end(renderer: THREE.WebGLRenderer, mixT = 1): void {

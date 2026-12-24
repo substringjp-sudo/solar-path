@@ -11,6 +11,9 @@ import type { TerrainSlot } from './SatelliteBridgeSlotPool';
 const MIN_SCALE = 0.5;
 const MOVE_SCALE = 0.55;
 const IDLE_SCALE = 0.75;
+// 3× DPR 폰에서도 오프스크린 타깃이 논리 크기 ~1.75× / 1.2M px 를 넘지 않도록 상한.
+const MAX_RT_DIM = 1480;
+const MAX_RT_PIXELS = 1_200_000;
 const SLOW_MS = 40;
 const FAST_MS = 24;
 const REFINE_MS = 280;
@@ -64,6 +67,7 @@ export class BridgeFrameRenderer {
   private blitScene = new THREE.Scene();
   private blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
   private scale = MOVE_SCALE;
+  private effScale = MOVE_SCALE;
   private lastMs = 0;
   private emaMs = 20;
   private refineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -78,7 +82,7 @@ export class BridgeFrameRenderer {
   }
 
   /** 지금 렌더 배율(시험 · 계측용). */
-  get renderScale(): number { return this.scale; }
+  get renderScale(): number { return this.effScale; }
 
   render(bw: number, bh: number, baseScene: THREE.Scene, scene: THREE.Scene, camera: THREE.Camera, slots: TerrainSlot[]): void {
     const now = Date.now();
@@ -94,6 +98,10 @@ export class BridgeFrameRenderer {
     const rawS = Math.min(targetCap, this.refine ? IDLE_SCALE : (continuous ? this.scale : IDLE_SCALE));
     // 이산 버킷(0.5 / 0.55 / 0.75)으로 묶어 연속 프레임 중 WebGLRenderTarget 파괴·재할당을 막는다.
     const s = rawS >= 0.7 ? IDLE_SCALE : rawS >= 0.53 ? MOVE_SCALE : MIN_SCALE;
+    const dimCap = MAX_RT_DIM / Math.max(1, bw, bh);
+    const pxCap = Math.sqrt(MAX_RT_PIXELS / Math.max(1, bw * bh));
+    const effScale = Math.min(s, dimCap, pxCap);
+    this.effScale = effScale;
     const isRefining = this.refine;
     this.refine = false;
 
@@ -101,7 +109,7 @@ export class BridgeFrameRenderer {
     this.preBake?.(this.renderer);
     this.renderer.setSize(bw, bh, false);
 
-    const w = Math.max(1, Math.round(bw * s)), h = Math.max(1, Math.round(bh * s));
+    const w = Math.max(1, Math.round(bw * effScale)), h = Math.max(1, Math.round(bh * effScale));
     if (!this.rt || this.rt.width !== w || this.rt.height !== h) {
       this.rt?.dispose();
       this.rt = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, stencilBuffer: false });

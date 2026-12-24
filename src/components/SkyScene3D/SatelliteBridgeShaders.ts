@@ -208,7 +208,7 @@ void main() {
   float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 4.6);
   vec3 reflTrans;
   vec3 reflDir = reflect(-V, N);
-  vec3 skyRefl = evalPhysicalSky(vWorldPos, normalize(vec3(reflDir.x, max(0.02, reflDir.y), reflDir.z)), L, reflTrans);
+  vec3 skyRefl = evalPhysicalSkyLite(vWorldPos, normalize(vec3(reflDir.x, max(0.02, reflDir.y), reflDir.z)), L, reflTrans);
   vec3 oceanCol = mix(oceanBase, skyRefl, fresnel * 0.62);
   vec3 H = normalize(L + V);
   oceanCol += sunAtSurf * pow(max(0.0, dot(N, H)), 42.0) * 0.40 * dayT;
@@ -234,7 +234,7 @@ void main() {
   float limbT = 1.0 - smoothstep(0.0, 0.22, dot(N, V));
   if (limbT > 0.001) {
     vec3 hTrans;
-    vec3 hSky = evalPhysicalSky(uCamPosKm, normalize(vec3(-V.x, max(-V.y, 0.004), -V.z)), L, hTrans);
+    vec3 hSky = evalPhysicalSkyLite(uCamPosKm, normalize(vec3(-V.x, max(-V.y, 0.004), -V.z)), L, hTrans);
     col = mix(col, hSky, limbT * limbT * 0.85);
   }
   float outerFade = 1.0 - smoothstep(5200.0, 5800.0, vDistKm);
@@ -486,7 +486,7 @@ void main() {
     float fresnel = 0.03 + 0.97 * pow(1.0 - ndvW, 4.8);
     vec3 reflDir = reflect(-V, waterN);
     vec3 reflTrans;
-    vec3 skyRefl = evalPhysicalSky(vWorldPos, normalize(vec3(reflDir.x, max(0.02, reflDir.y), reflDir.z)), L, reflTrans);
+    vec3 skyRefl = evalPhysicalSkyLite(vWorldPos, normalize(vec3(reflDir.x, max(0.02, reflDir.y), reflDir.z)), L, reflTrans);
 
     vec3 deepSeaTint = mix(vec3(0.012, 0.032, 0.072), vec3(0.038, 0.125, 0.245), dayT);
     vec3 shallowSeaTint = mix(vec3(0.02, 0.06, 0.11), vec3(0.09, 0.30, 0.40), dayT);
