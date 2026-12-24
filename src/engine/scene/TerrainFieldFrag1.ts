@@ -494,13 +494,24 @@ void main() {
   float seaNearZ = dem_seaAt(vGround);
   bool isSeaZone = (uDemFarSeaValid > 0.5 ? seaFarZ : (uDemSeaValid > 0.5 ? seaNearZ : 1.0)) > 0.5;
   float mvtWaterHere = -1.0;
+  float mvtUrbanHere = 0.0;
   if (uMvtWaterValid > 0.5 && vSeaDeep < 0.5) {
     vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
     if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
-      mvtWaterHere = texture2D(uUrbanTex, wUv).g;
+      float wEdge = 1.0 - smoothstep(0.82, 0.96, max(abs(wUv.x * 2.0 - 1.0), abs(wUv.y * 2.0 - 1.0)));
+      vec4 uSample = texture2D(uUrbanTex, wUv);
+      mvtWaterHere = uSample.g;
+      mvtUrbanHere = uSample.r * wEdge;
     }
+#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
+    vec2 wHiCut = waterHiSample(vGround);
+    if (wHiCut.y > 0.001) {
+      mvtWaterHere = mvtWaterHere >= 0.0 ? mix(mvtWaterHere, wHiCut.x, wHiCut.y) : wHiCut.x;
+    }
+#endif
   }
-  bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.25;
+  // 바다 폴리곤이 빠진 MVT 타일이 만/연안 0m 해역을 가짜 육지로 뒤덮지 않도록, 실제 도시·건물·공항 육지 근거(mvtUrbanHere)와 고도 하한을 함께 확인합니다.
+  bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.25 && mvtUrbanHere >= 0.45 && vElevM >= -0.5;
   if (uDemValid > 0.5 && isSeaZone && !mvtDryLand && vElevM <= 0.0) discard;
 #ifdef TERRAIN_DIST_OUT
   // §117 지형 거리 판 — 색 대신 눈에서 이 점까지 거리(km)를 적습니다.
