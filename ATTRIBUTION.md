@@ -26,6 +26,11 @@
 * **제공 데이터**: 위성 브릿지 고해상도 위성 타일 영상
 * **출처**: Powered by Esri · Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community ([esri.com](https://www.esri.com))
 
+### ESA WorldCover 2021
+* **제공 데이터**: 자연 지형(실험) 10 m 토지 피복 지도
+* **라이선스**: Creative Commons Attribution 4.0 International (**CC BY 4.0**)
+* **출처**: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium ([esa-worldcover.org](https://esa-worldcover.org))
+
 ### AWS Open Data / Mapzen Terrarium DEM
 * **제공 데이터**: 전 지구 및 지역 지형 고도(DEM)·해저 수심 타일
 * **출처**: Public Domain / CC BY / ODbL (SRTM, GMTED, NED, ETOPO1) via [AWS Registry of Open Data](https://registry.opendata.aws/terrain-tiles/)

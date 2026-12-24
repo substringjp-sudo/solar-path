@@ -289,7 +289,7 @@ function AppContent() {
         timestamp: Date.now(),
       });
     }
-    useCelestialStore.setState({ isAppReady: true, startupLocationSettled: true });
+    useCelestialStore.setState({ isAppReady: true, startupLocationSettled: true, isCacheHydrated: true, preloadStatus: 'simulationReady' });
     setManualWithoutGps(true);
     setMapVisible(true);
   }, [location, language, defaultCoords, setLocation, setMapVisible]);

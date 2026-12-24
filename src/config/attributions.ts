@@ -42,6 +42,12 @@ export const API_DATA_ATTRIBUTIONS: readonly AttributionEntry[] = [
     url: 'https://www.esri.com',
   },
   {
+    name: 'ESA WorldCover 2021',
+    meta: 'Global 10 m Land Cover (Natural Terrain, experimental)',
+    license: '© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (CC BY 4.0)',
+    url: 'https://esa-worldcover.org',
+  },
+  {
     name: 'AWS Open Data / Mapzen Terrarium DEM',
     meta: 'Global Elevation & Bathymetry Tiles',
     license: 'Public Domain / CC BY / ODbL (SRTM, GMTED, NED, ETOPO1)',

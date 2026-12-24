@@ -701,7 +701,7 @@ export const useCelestialStore = create<CelestialState>()(
           const locPerm = get().locationPermission;
  
           if (locPerm !== 'granted') {
-            set({ isAppReady: true, startupLocationSettled: true });
+            set({ isAppReady: true, startupLocationSettled: true, isCacheHydrated: true, preloadStatus: 'simulationReady' });
             return;
           }
  
