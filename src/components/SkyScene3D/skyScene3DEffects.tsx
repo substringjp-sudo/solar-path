@@ -27,7 +27,7 @@ import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import { SEA_MASK_RADIUS_M } from '../../engine';
 import { assignLayer, LAYER_MID } from '../../engine';
 import { globeRadiusForDelta, deltaForGlobeRadius } from '../../utils/terrain/mapProjection';
-import { P_MAP_MOUNT, P_HANDOFF, P_GLOBE_FADE_START, P_GLOBE_FADE_END, P_MAX, lonDeltaForProgress, progressForLonDelta } from '../../utils/navigation/zoomContinuum';
+import { P_MAP_MOUNT, P_HANDOFF, P_BRIDGE_STRAIGHTEN_START, P_GLOBE_FADE_START, P_GLOBE_FADE_END, P_MAX, lonDeltaForProgress, progressForContinuumLonDelta } from '../../utils/navigation/zoomContinuum';
 import { syncStageToStore } from './stageDialActions';
 import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
 import { useSatelliteBridgePrefetch } from './SatelliteBridge';
@@ -769,7 +769,7 @@ export function useSky3D4(c: C4) {
 export type C5 = C4 & ReturnType<typeof useSky3D4>;
 
 export function useSky3D5(c: C5) {
-  const { isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, obliqueAnchorRef, zoomProgressRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
+  const { isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, divingLocationRef, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, obliqueAnchorRef, zoomProgressRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
   const sceneW = fullScreen ? width : SCENE_WIDTH;
   const sceneH = fullScreen ? height : SCENE_HEIGHT;
 
@@ -851,16 +851,21 @@ export function useSky3D5(c: C5) {
   const progressForGlobe = useCallback((v: { latitude: number; radius: number }) => {
     const vs = viewSizeRef.current;
     const d = deltaForGlobeRadius(v.latitude, v.radius, vs.w);
-    return Math.min(P_MAX, Math.max(P_HANDOFF, progressForLonDelta(d, homeRef.current.latitude, vs.w / vs.h)));
+    return progressForContinuumLonDelta(d, homeRef.current.latitude, vs.w / vs.h);
   }, []);
   /** 구 안의 손짓(끌기·벌리기·관성) 중 프레임마다 — 형태·겹 불투명도·밑의 지도가 같이 갑니다(§153). */
   const lastGlobeStoreSyncMsRef = useRef(0);
+  const lastGlobeReportedCenterRef = useRef<{ latitude: number; longitude: number } | null>(null);
   const onGlobeViewChanging = useCallback((v: { latitude: number; longitude: number; radius: number }) => {
+    if (divingLocationRef.current) return;
     cancelSettle();
     const now = Date.now();
     lastViewMoveMsRef.current = now;
-    const p = progressForGlobe(v), prevC = mapCenterRef.current;
-    if (p >= P_GLOBE_FADE_START && Math.abs(p - zoomProgressRef.current) < 0.005 && (Math.abs(v.latitude - prevC.latitude) > 0.05 || Math.abs(v.longitude - prevC.longitude) > 0.05)) obliqueAnchorRef.current = null;
+    const p = progressForGlobe(v), prevC = mapCenterRef.current, lastV = lastGlobeReportedCenterRef.current;
+    lastGlobeReportedCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
+    const movedFromPrev = Math.abs(v.latitude - prevC.latitude) > 0.05 || Math.abs(v.longitude - prevC.longitude) > 0.05;
+    const movedFromLastV = !lastV || Math.abs(v.latitude - lastV.latitude) > 0.05 || Math.abs(v.longitude - lastV.longitude) > 0.05;
+    if (p >= P_BRIDGE_STRAIGHTEN_START && movedFromPrev && movedFromLastV) obliqueAnchorRef.current = null;
     mapCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
     const inDeepSpace = zoomProgressRef.current >= P_GLOBE_FADE_END + 0.02 && p >= P_GLOBE_FADE_END + 0.02;
     if (inDeepSpace && Math.abs(p - zoomProgressRef.current) < 0.025) {
@@ -874,20 +879,27 @@ export function useSky3D5(c: C5) {
     }
   }, [applyZoomProgress, cancelSettle, progressForGlobe]);
   const onGlobeViewChange = useCallback((v: { latitude: number; longitude: number; radius: number; zoomedIn?: boolean }) => {
+    if (divingLocationRef.current) return;
     // 구를 돌리거나(한가운데) 구 안에서 확대·축소했을 때(반지름) — 손을 뗀 자리를 받아 겹침 구간이면 끝으로 보냅니다.
     const c0 = mapCenterRef.current;
     if (Math.abs(c0.latitude - v.latitude) > 1e-6 || Math.abs(c0.longitude - v.longitude) > 1e-6) {
       lastViewMoveMsRef.current = Date.now();
     }
+    lastGlobeReportedCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
     mapCenterRef.current = { latitude: v.latitude, longitude: v.longitude };
     const p = progressForGlobe(v);
-    zoomProgressRef.current = p;
+    if (p < P_HANDOFF) {
+      applyZoomProgress(p, { keepCenter: true });
+      if (divingLocationRef.current) return;
+    } else {
+      zoomProgressRef.current = p;
+    }
     if (p >= P_GLOBE_FADE_START) {
       lastGlobeStoreSyncMsRef.current = Date.now();
       syncStageToStore(p, true, homeRef.current.latitude, viewSizeRef.current.w / Math.max(1, viewSizeRef.current.h), mapCenterRef.current);
     }
-    settleZoom(0);
-  }, [settleZoom, progressForGlobe]);
+    settleZoom(v.zoomedIn && p < P_HANDOFF ? -0.5 : 0);
+  }, [applyZoomProgress, settleZoom, progressForGlobe]);
 
 
   return { sceneW, sceneH, curLat, curLon, currentLonDelta, mapShown, mapMounted, globeVisible, bridgeMounted, bridgeStart, isGlobeMode, globeMounted, sunOverlayDelta, sunOverlay, mapStartRegion, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, setHintOn, hintShownRef, pickPin, progressForGlobe, onGlobeViewChanging, onGlobeViewChange };

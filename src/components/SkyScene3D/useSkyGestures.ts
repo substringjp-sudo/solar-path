@@ -38,7 +38,7 @@ export interface SkyGesturesContext {
   onChangeTelephotoRef: React.MutableRefObject<((x: number) => void) | undefined>;
   onPinchZoomStateRef?: React.MutableRefObject<((active: boolean) => void) | undefined>;
   onZoomMinLimitRef?: React.MutableRefObject<(() => void) | undefined>;
-  applyZoomProgressRef: React.MutableRefObject<(p: number, opts?: { force?: boolean; keepCenter?: boolean }) => void>;
+  applyZoomProgressRef: React.MutableRefObject<(p: number, opts?: { force?: boolean; keepCenter?: boolean; resetToHome?: boolean }) => void>;
   divingAnimFrameRef: React.MutableRefObject<number | null>;
   setDivingLocation: (loc: { latitude: number; longitude: number } | null) => void;
   setPendingPick: (pick: { latitude: number; longitude: number; sameCell: boolean } | null) => void;
@@ -150,6 +150,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
   const pinchAtMinRef = useRef(false);
   const pinchZoomActiveRef = useRef(false);
   const minLimitFiredInPinchRef = useRef(false);
+  const pinchTriggeredDiveRef = useRef(false);
   const endPinchZoom = () => {
     if (pinchZoomActiveRef.current) {
       pinchZoomActiveRef.current = false;
@@ -224,6 +225,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         const c = ctxRef.current;
         stopInertia();
         dragVelSamplesRef.current = [];
+        pinchTriggeredDiveRef.current = false;
         useCelestialStore.getState().setGestureBlocked(true);
         c.markAdjustingRef.current(true);
         c.requestRender(4);
@@ -269,6 +271,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
           }
           const dist = getTouchDist(touches);
           if (dist > 0) {
+            if (pinchTriggeredDiveRef.current && c.divingAnimFrameRef.current) return;
             if (c.divingAnimFrameRef.current) {
               cancelAnimationFrame(c.divingAnimFrameRef.current);
               c.divingAnimFrameRef.current = null;
@@ -293,7 +296,12 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
                 c.pinchTeleRef.current = TELE_MIN;
                 c.pinchZoomProgressRef.current = P_BASE;
               } else {
+                const wasDiving = Boolean(c.divingAnimFrameRef.current);
                 c.applyZoomProgressRef.current(nextP);
+                if (!wasDiving && c.divingAnimFrameRef.current) {
+                  pinchTriggeredDiveRef.current = true;
+                  return;
+                }
               }
             } else {
               if (!pinchZoomActiveRef.current) {
@@ -365,7 +373,17 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         c.lastSentAzElevRef.current.el = c.cameraElevRef.current;
         c.setCameraAzimuth(c.cameraAzRef.current);
         c.setCameraElevation(c.cameraElevRef.current);
+        const triggeredDive = pinchTriggeredDiveRef.current;
+        pinchTriggeredDiveRef.current = false;
         const hadPinchOrOverlay = c.pinchSamplesRef.current.length > 0 || c.zoomProgressRef.current > P_FOV_END;
+        if (triggeredDive && c.divingAnimFrameRef.current) {
+          c.pinchSamplesRef.current = [];
+          endPinchZoom();
+          c.requestRender(5);
+          useCelestialStore.getState().setGestureBlocked(false);
+          c.markAdjustingRef.current(false);
+          return;
+        }
         if (hadPinchOrOverlay) {
           c.setCameraFov(c.fovRef.current);
           if (c.zoomProgressRef.current > P_FOV_END) c.settleZoomRef.current(pinchRateFromSamples(c.pinchSamplesRef.current));
@@ -382,6 +400,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         const c = ctxRef.current;
         stopInertia();
         dragVelSamplesRef.current = [];
+        pinchTriggeredDiveRef.current = false;
         if (c.longPressTimerRef.current) {
           clearTimeout(c.longPressTimerRef.current);
           c.longPressTimerRef.current = null;
@@ -393,10 +412,12 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         c.lastSentAzElevRef.current.el = c.cameraElevRef.current;
         c.setCameraAzimuth(c.cameraAzRef.current);
         c.setCameraElevation(c.cameraElevRef.current);
+        const triggeredDive = pinchTriggeredDiveRef.current;
+        pinchTriggeredDiveRef.current = false;
         const hadPinchOrOverlay = c.pinchSamplesRef.current.length > 0 || c.zoomProgressRef.current > P_FOV_END;
         c.pinchSamplesRef.current = [];
         endPinchZoom();
-        if (hadPinchOrOverlay) {
+        if (hadPinchOrOverlay && !(triggeredDive && c.divingAnimFrameRef.current)) {
           c.setCameraFov(c.fovRef.current);
           if (c.zoomProgressRef.current > P_FOV_END) c.settleZoomRef.current(0);
         }

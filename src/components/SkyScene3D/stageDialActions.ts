@@ -17,8 +17,12 @@ import type { C1 } from './skyScene3DState';
 
 export function buildStageDialActions(c: C1) {
   const animateProgress = (from: number, target: number, duration: number, keepCenter: boolean) => {
+    const stepOpts = (force: boolean) =>
+      keepCenter
+        ? (force ? { force: true, keepCenter: true } : { keepCenter: true })
+        : (force ? { force: true, resetToHome: true } : { resetToHome: true });
     if (Math.abs(target - from) < 1e-4 || duration <= 0) {
-      c.applyZoomProgressRef.current(target, keepCenter ? { force: true, keepCenter: true } : { force: true });
+      c.applyZoomProgressRef.current(target, stepOpts(true));
       return;
     }
     const t0 = performance.now();
@@ -26,11 +30,11 @@ export function buildStageDialActions(c: C1) {
       const t = Math.max(0, Math.min(1, (performance.now() - t0) / duration));
       const p = from + (target - from) * easeInOutCubic(t);
       if (t < 1) {
-        c.applyZoomProgressRef.current(p, keepCenter ? { keepCenter: true } : undefined);
+        c.applyZoomProgressRef.current(p, stepOpts(false));
         c.settleFrameRef.current = requestAnimationFrame(step);
       } else {
         c.settleFrameRef.current = null;
-        c.applyZoomProgressRef.current(target, keepCenter ? { force: true, keepCenter: true } : { force: true });
+        c.applyZoomProgressRef.current(target, stepOpts(true));
       }
     };
     c.settleFrameRef.current = requestAnimationFrame(step);
@@ -77,6 +81,7 @@ export function buildStageDialActions(c: C1) {
         const cur = c.mapCenterRef.current;
         const nextLat = latIn !== undefined ? Math.max(-85, Math.min(85, latIn)) : cur.latitude;
         const nextLon = lonIn !== undefined ? ((((lonIn + 180) % 360) + 360) % 360) - 180 : cur.longitude;
+        c.obliqueAnchorRef.current = null;
         c.mapCenterRef.current = { latitude: nextLat, longitude: nextLon };
         c.mapGlobeRef.current?.setView({ center: c.mapCenterRef.current });
         useCelestialStore.getState().patchStageTelemetry({ globeLat: nextLat, globeLon: nextLon });

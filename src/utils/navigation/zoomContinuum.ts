@@ -171,6 +171,13 @@ export const lonDeltaForProgress = (p: number, latDeg: number, aspect: number): 
   return Math.min(MAX_LON_DELTA, lonDeltaForWidthKm(footprintWidthKm(alt, NADIR_FOV_DEG, aspect), latDeg));
 };
 
+/** `progressForLonDelta` 와 같지만 `P_HANDOFF` 아래(위성 브릿지 → 3D 줌인 구간)까지 연속으로 진행도를 풉니다. */
+export const progressForContinuumLonDelta = (lonDelta: number, latDeg: number, aspect: number): number => {
+  const d0 = handoffLonDelta(latDeg, aspect);
+  const p = P_HANDOFF + Math.log(Math.max(1e-5, lonDelta) / d0) / mapZoomRate(latDeg, aspect);
+  return Math.max(P_FADE_START - 0.02, Math.min(P_MAX, p));
+};
+
 /** `lonDeltaForProgress` 의 역(넘기는 점 뒤에서만) — 구·지도에서 손으로 바꾼 축척을 진행도로. */
 export const progressForLonDelta = (lonDelta: number, latDeg: number, aspect: number): number => {
   const d0 = handoffLonDelta(latDeg, aspect);
@@ -230,9 +237,12 @@ export const resolveObliqueSpaceCenter = (
   bridgePose?: { lat: number; lon: number; tiltDeg: number; yawDeg: number } | null,
 ): { latitude: number; longitude: number } => {
   if (p < P_BRIDGE_STRAIGHTEN_START) {
-    anchorRef.current = bridgePose
-      ? { latitude: bridgePose.lat, longitude: bridgePose.lon, tiltDeg: bridgePose.tiltDeg, yawDeg: bridgePose.yawDeg }
-      : { latitude: center.latitude, longitude: center.longitude, tiltDeg: HANDOFF_TILT_DEG, yawDeg: 0 };
+    anchorRef.current = {
+      latitude: center.latitude,
+      longitude: center.longitude,
+      tiltDeg: bridgePose ? bridgePose.tiltDeg : HANDOFF_TILT_DEG,
+      yawDeg: bridgePose ? bridgePose.yawDeg : 0,
+    };
     return center;
   }
   return p >= P_GLOBE_FADE_START && anchorRef.current ? obliqueSpaceNadirCenter(anchorRef.current, lonDelta) : center;

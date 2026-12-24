@@ -364,6 +364,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     setIsInteracting(false);
     const wasPinch = initialPinchDist.current !== null;
     initialPinchDist.current = null;
+    if (!live.current.isActive) {
+      live.current.selfDriving = false;
+      dragSamples.current = [];
+      return;
+    }
     if (!wasPinch && startInertia()) return;
     dragSamples.current = [];
     finishView();
@@ -375,7 +380,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
       onMoveShouldSetPanResponder: () => !!live.current.isActive,
       // 바깥(탭 넘기기 등)이 손을 빼앗지 못하게 합니다. 단 두 번째 손가락이 닿으면 하늘 탭의 줌에 넘깁니다(§154) —
       // 구가 두 손가락을 쥐고 있으면 구 반지름으로만 줌해 지도·지상까지 내려가지 못했습니다.
-      onPanResponderTerminationRequest: (evt) => (evt.nativeEvent.touches?.length ?? 0) >= 2,
+      onPanResponderTerminationRequest: (evt) => !live.current.isActive || (evt.nativeEvent.touches?.length ?? 0) >= 2,
       onPanResponderGrant: (evt) => {
         useCelestialStore.getState().setGestureBlocked(true);
         setIsInteracting(true);
@@ -409,6 +414,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
         }
       },
       onPanResponderMove: (evt, gestureState) => {
+        if (!live.current.isActive) return;
         const touches = evt.nativeEvent.touches;
         if (touches && touches.length >= 2) {
           clearLongPress();

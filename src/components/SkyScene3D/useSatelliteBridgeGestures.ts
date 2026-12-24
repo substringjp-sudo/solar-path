@@ -27,7 +27,7 @@ export interface SatelliteBridgeGestureCtx {
   viewRef: React.MutableRefObject<BridgeGestureView>;
   sizeRef: React.MutableRefObject<{ w: number; h: number }>;
   applyPose: (next: BridgeGestureView, notifyParent: boolean) => void;
-  notifySettled: (final: BridgeGestureView) => void;
+  notifySettled: (final: BridgeGestureView, zoomedIn?: boolean) => void;
   panByScreenDelta: (x0: number, y0: number, x1: number, y1: number) => { lat: number; lon: number } | null;
   pickLatLon: (x: number, y: number) => { latitude: number; longitude: number } | null;
   onUserAdjustTilt?: () => void;
@@ -38,7 +38,7 @@ export interface SatelliteBridgeGestureCtx {
   containerRef?: React.RefObject<any>;
 }
 
-const MIN_LON_DELTA = 0.08;
+const MIN_LON_DELTA = 0.02;
 const MAX_LON_DELTA = 14.0;
 const MAX_TILT_DEG = 80; // 80° 근처 = 비행기 창 시점(지평선 · 곡률 · 대기 띠가 보임)
 
@@ -87,7 +87,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
         ctxRef.current.interactiveRef.current && evt.nativeEvent.touches.length >= 2,
       onMoveShouldSetPanResponderCapture: (evt) =>
         ctxRef.current.interactiveRef.current && evt.nativeEvent.touches.length >= 2,
-      onPanResponderTerminationRequest: () => false,
+      onPanResponderTerminationRequest: () => !ctxRef.current.interactiveRef.current,
 
       onPanResponderGrant: (evt) => {
         const c = ctxRef.current;
@@ -127,6 +127,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
 
       onPanResponderMove: (evt) => {
         const c = ctxRef.current;
+        if (!c.interactiveRef.current) return;
         const touches = evt.nativeEvent.touches;
         const v = c.viewRef.current;
         const { w } = c.sizeRef.current;
@@ -212,18 +213,24 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
 
       onPanResponderRelease: () => {
         clearLongPress();
+        const zoomedIn = Boolean(twoRef.current && ctxRef.current.viewRef.current.lonDelta < twoRef.current.lonDelta * 0.999);
         lastSingleRef.current = null;
         startLocRef.current = null;
         twoRef.current = null;
-        ctxRef.current.notifySettled(ctxRef.current.viewRef.current);
+        if (ctxRef.current.interactiveRef.current) {
+          ctxRef.current.notifySettled(ctxRef.current.viewRef.current, zoomedIn);
+        }
       },
 
       onPanResponderTerminate: () => {
         clearLongPress();
+        const zoomedIn = Boolean(twoRef.current && ctxRef.current.viewRef.current.lonDelta < twoRef.current.lonDelta * 0.999);
         lastSingleRef.current = null;
         startLocRef.current = null;
         twoRef.current = null;
-        ctxRef.current.notifySettled(ctxRef.current.viewRef.current);
+        if (ctxRef.current.interactiveRef.current) {
+          ctxRef.current.notifySettled(ctxRef.current.viewRef.current, zoomedIn);
+        }
       },
     }),
   ).current;
@@ -232,11 +239,20 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
 
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleSettle = () => {
+    let zoomBurstStartLonDelta: number | null = null;
+    const scheduleSettle = (isZoom = false) => {
+      if (isZoom && zoomBurstStartLonDelta === null) {
+        zoomBurstStartLonDelta = ctxRef.current.viewRef.current.lonDelta;
+      }
       if (settleTimer) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        ctxRef.current.notifySettled(ctxRef.current.viewRef.current);
+        const startD = zoomBurstStartLonDelta;
+        zoomBurstStartLonDelta = null;
+        if (!ctxRef.current.interactiveRef.current) return;
+        const cur = ctxRef.current.viewRef.current;
+        const zoomedIn = startD !== null && cur.lonDelta < startD * 0.999;
+        ctxRef.current.notifySettled(cur, zoomedIn);
       }, 160);
     };
 
@@ -245,6 +261,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
     const applyZoomFactor = (scaleRatio: number) => {
       const c = ctxRef.current;
       if (!c.interactiveRef.current) return;
+      if (zoomBurstStartLonDelta === null) zoomBurstStartLonDelta = c.viewRef.current.lonDelta;
       const v = c.viewRef.current;
       const { w, h } = c.sizeRef.current;
       const nextLonDelta = Math.max(
@@ -263,7 +280,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
         : v.yawDeg;
       const nextTilt = straighten > 0 ? Math.min(v.tiltDeg, MAX_TILT_DEG * (1 - straighten)) : v.tiltDeg;
       c.applyPose({ ...v, lonDelta: nextLonDelta, yawDeg: nextYaw, tiltDeg: nextTilt }, true);
-      scheduleSettle();
+      scheduleSettle(true);
     };
 
     const onWheel = (e: WheelEvent) => {

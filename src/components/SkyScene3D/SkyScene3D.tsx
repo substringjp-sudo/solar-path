@@ -183,7 +183,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         });
       })()}
 
-      {bridgeMounted && <SatelliteBridge ref={satelliteBridgeRef} homeLat={curLat} homeLon={curLon} width={sceneW} height={sceneH} sunAltitude={sunAltitude} sunAzimuth={sunAzimuth} selectedDateMs={currentTime.getTime()} opacity={bridgeOpacityAnim} initialLat={bridgeStart.lat} initialLon={bridgeStart.lon} initialLonDelta={bridgeStart.lonDelta} interactive={atMapStage && !globeVisible} pickPin={pickPin} onViewChanging={onGlobeViewChanging} onViewChange={onGlobeViewChange} onSelectLocation={onMapLongPress} />}
+      {bridgeMounted && <SatelliteBridge ref={satelliteBridgeRef} homeLat={curLat} homeLon={curLon} width={sceneW} height={sceneH} sunAltitude={sunAltitude} sunAzimuth={sunAzimuth} selectedDateMs={currentTime.getTime()} opacity={bridgeOpacityAnim} initialLat={bridgeStart.lat} initialLon={bridgeStart.lon} initialLonDelta={bridgeStart.lonDelta} interactive={atMapStage && !globeVisible && !divingLocation} pickPin={pickPin} onViewChanging={onGlobeViewChanging} onViewChange={onGlobeViewChange} onSelectLocation={onMapLongPress} />}
       {mapMounted && globeCelestialData && (
         <Animated.View style={[StyleSheet.absoluteFillObject, { opacity: mapOpacityAnim, borderRadius: cardRadiusAnim, overflow: 'hidden', backgroundColor: '#02040A' }]} pointerEvents={globeVisible ? 'auto' : 'none'}>
           <MapGlobe

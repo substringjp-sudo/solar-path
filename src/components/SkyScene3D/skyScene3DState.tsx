@@ -347,7 +347,14 @@ export function useSky3D0(c: C0) {
   const overlayLive = reachedBridge || overlayWarm;
   const [overlayPrewarm, setOverlayPrewarm] = useState(false);
   const prewarmMinuteRef = useRef(0);
-  const [divingLocation, setDivingLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [divingLocation, setDivingLocationState] = useState<{ latitude: number; longitude: number } | null>(null);
+  const divingLocationRef = useRef<{ latitude: number; longitude: number } | null>(null);
+  const setDivingLocation = useCallback((loc: { latitude: number; longitude: number } | null) => {
+    divingLocationRef.current = loc;
+    setDivingLocationState(loc);
+  }, []);
+  const startDivingLandingRef = useRef<(targetLat: number, targetLon: number) => void>(() => {});
+  const cancelSettleRef = useRef<() => void>(() => {});
   const [pendingPick, setPendingPick] = useState<{ latitude: number; longitude: number; sameCell: boolean } | null>(null);
   const lastViewMoveMsRef = useRef(0);
   const homeRef = useRef({
@@ -599,11 +606,26 @@ export function useSky3D0(c: C0) {
    * - React 상태: 단계(지도 띄움·타일/실루엣/구·넘김)가 바뀔 때 바로, 그 밖에는 120 ms 에 한 번.
    */
   const ascentLastCallRef = useRef(0);
-  const applyZoomProgress = useCallback((p: number, opts: { force?: boolean; keepCenter?: boolean } = {}) => {
+  const applyZoomProgress = useCallback((p: number, opts: { force?: boolean; keepCenter?: boolean; resetToHome?: boolean } = {}) => {
     const traceT0 = performance.now();
     if (ascentLastCallRef.current > 0 && traceT0 - ascentLastCallRef.current < 400) recordAscent('call', p, traceT0 - ascentLastCallRef.current); // 손짓 사이 쉬는 틈은 제외
     ascentLastCallRef.current = traceT0;
     const prev = zoomProgressRef.current;
+    const { w, h } = viewSizeRef.current;
+    const aspect = w / h;
+    // 위성/우주에서 P_HANDOFF 아래로 깊게 줌인해 내려갈 때 관측점에서 1.5km 이상 떨어져 있으면 그 지점으로 위치 이동 다이빙 착륙.
+    if (prev >= P_HANDOFF && p < P_HANDOFF && !opts.resetToHome && !divingLocationRef.current) {
+      const cc = mapCenterRef.current;
+      const hh = homeRef.current;
+      const dLatM = (cc.latitude - hh.latitude) * 111320;
+      const dLonM = (cc.longitude - hh.longitude) * 111320 * Math.max(0.1, Math.cos((hh.latitude * Math.PI) / 180));
+      const distM = Math.hypot(dLatM, dLonM);
+      if (distM >= 1500) {
+        cancelSettleRef.current?.();
+        startDivingLandingRef.current?.(cc.latitude, cc.longitude);
+        return;
+      }
+    }
     zoomProgressRef.current = p;
     if (Math.abs(p - prev) > 1e-6) lastViewMoveMsRef.current = Date.now();
     if (p <= P_FOV_END) {
@@ -612,11 +634,14 @@ export function useSky3D0(c: C0) {
       teleRef.current = 1;
       onChangeTelephotoRef.current?.(1);
     }
-    const { w, h } = viewSizeRef.current;
-    const aspect = w / h;
-    // 3D 가 보이는 동안 지도 한가운데는 관측점(내 위치)으로 고정. 위성에서 줌인해 내려올 때도 내 위치 중심으로 복귀.
-    if (p <= P_FADE_START) mapCenterRef.current = { ...homeRef.current };
-    else if (!opts.keepCenter) mapCenterRef.current = homeCenterStep(mapCenterRef.current, homeRef.current, prev, p);
+    // 3D 가 보이는 동안(P_FADE_START 이하) 지도 한가운데는 관측점으로 고정.
+    // 우주→위성 등 P_FADE_START 이상 구간은 명시적 귀환(resetToHome)이나 다이빙 착륙 중이 아니면 카메라 중심을 유지.
+    if (p <= P_FADE_START) {
+      mapCenterRef.current = { ...homeRef.current };
+      obliqueAnchorRef.current = null;
+    } else if ((opts.resetToHome || divingLocationRef.current) && !opts.keepCenter) {
+      mapCenterRef.current = homeCenterStep(mapCenterRef.current, homeRef.current, prev, p);
+    }
     // ⚠ 진행도 ↔ 축척은 관측점 위도로 풀고, 우주 상승 시 위성에서 보던 기울기·방위대로 수직점을 뒤로 밀어 구도를 유지합니다.
     const lonDelta = lonDeltaForProgress(p, homeRef.current.latitude, aspect);
     mapCenterRef.current = resolveObliqueSpaceCenter(p, lonDelta, mapCenterRef.current, obliqueAnchorRef, satelliteBridgeRef.current?.getPose?.());
@@ -700,23 +725,26 @@ export function useSky3D0(c: C0) {
     }
     const t0 = performance.now();
     const step = () => {
+      if (divingLocationRef.current) {
+        settleFrameRef.current = null;
+        return;
+      }
       const now = performance.now();
       const t = Math.max(0, Math.min(1, (now - t0) / duration));
       const p = from + (target - from) * easeOutCubic(t);
       if (t < 1) {
         applyZoomProgress(p);
-        settleFrameRef.current = requestAnimationFrame(step);
+        if (!divingLocationRef.current) settleFrameRef.current = requestAnimationFrame(step);
       } else {
         settleFrameRef.current = null;
         applyZoomProgress(target, { force: true, keepCenter: true });
-        setCameraFov(fovRef.current);
+        if (!divingLocationRef.current) setCameraFov(fovRef.current);
       }
     };
     settleFrameRef.current = requestAnimationFrame(step);
   }, [applyZoomProgress, cancelSettle]);
   const settleZoomRef = useRef(settleZoom);
   settleZoomRef.current = settleZoom;
-  const cancelSettleRef = useRef(cancelSettle);
   cancelSettleRef.current = cancelSettle;
 
   useEffect(() => () => {
@@ -834,6 +862,6 @@ export function useSky3D0(c: C0) {
     return (skylineCacheRef.current = { key, prof, fn });
   };
 
-  return { eyeCoords, width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, setCameraAzimuth, cameraElevation, setCameraElevation, cameraFov, setCameraFov, celestialLabels, setCelestialLabels, rendererRef, sceneRef, cameraRef, terrainRef, terrainBandsRef, groundRef, waterMaskHandleRef, waterTexRef, compassGroupRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, urbanLoadedKeyRef, urbanCenterRef, noiseOriginRef, bandCenterRef, volSceneOriginRef, urbanSerialRef, demSerialRef, bldCoverRef, buildingFieldRef, nearBuildingDataRef, mergedBuildingRef, farTilesRef, farLocKeyRef, farAbortRef, tallPrefetchKeyRef, tallPrefetchAbortRef, prefetchTallLandmarks, farLightTilesRef, farLightCachedDataRef, farLightLocKeyRef, farLightLoadingRef, farLightApplyAtRef, farLightAbortRef, applyFarBuildingLights, cityLightKeyRef, applyCityLights, bldCenterRef, skylineCacheRef, horizonCacheRef, horizonCache, buildingLoadedKeyRef, buildingProgressRef, buildingRetryTimerRef, buildingRetryCountRef, seaPlaneRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, demWantKeyRef, demRetryTimerRef, demRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, demLoadedKeyRef, demRetryTick, setDemRetryTick, eyeRef, eyeMovingRef, prevLocCoordsRef, demRecenterAfterRef, buildingSyncTick, setBuildingSyncTick, buildingRetryTick, setBuildingRetryTick, sunRef, moonRef, moonGroundCacheRef, starFieldRef, milkyWayRef, celestialPathsRef, hidePathsForExposureRef, equToHorizonRef, lastCloudOpticsRef, composerRef, glRef, animFrameRef, isSceneReadyRef, cameraAzRef, cameraElevRef, fovRef, cameraRollRef, viewCenterOffsetYFracRef, zoomProgressRef, teleRef, pinchTeleRef, onChangeTelephotoRef, onPinchZoomStateRef, onZoomMinLimitRef, pickEnabledRef, onPickTargetRef, onContextMenuPickRef, pickedTargetRef, pickedViewRef, tapStartMsRef, pickAtRef, doPickRef, eyeHeightRef, pinchZoomProgressRef, savedGroundElevRef, altitudeMState, setAltitudeMState, zoomProgressState, setZoomProgressState, overlayMode, setOverlayMode, ascended, bridgeWarm, viewAdjusting, setViewAdjusting, adjustTimerRef, markAdjustingRef, overlayWarm, setOverlayWarm, overlayLive, overlayPrewarm, setOverlayPrewarm, prewarmMinuteRef, divingLocation, setDivingLocation, pendingPick, setPendingPick, lastViewMoveMsRef, homeRef, mapCenterRef, obliqueAnchorRef, viewSizeRef, mapCanvasRef, mapGlobeRef, satelliteBridgeRef, globeLatchRef, globeMorphRef, globeReady, onGlobeReadyChange, settleFrameRef, pinchSamplesRef, driftAnchorRef, overlayFrameRef, lastZoomStateMsRef, zoomStateKeyRef, glOpacityAnim, bridgeOpacityAnim, mapOpacityAnim, globeOpacityAnim, cardRadiusAnim, divingAnimFrameRef, longPressTimerRef, touchStartLocRef, lastTouchRef, pinchDistRef, pinchFovRef, sunAltRef, sunAzRef, predictionRef, simRef, weatherRef, volBucketWxRef, layersRef, skySettingsRef, volRef, volBusyRef, volFailedRef, volKeyRef, volPrewarmBakeKeyRef, volSizeRef, bufSizeRef, isSnapshottingRef, metarRef, metarsRef, volSettleRef, volRefineRef, volRefineStartRef, volAccumOnRef, volViewRef, volHasSceneRef, lastVolSceneRef, volFreshRef, volDrewRef, volPendingRef, volBuildSeqRef, VOL_BAKE_DEBOUNCE_MS, volBakeDebounceTimerRef, volBakeDebounceKeyRef, clearVolBakeDebounce, prewarmedDayKeyRef, prewarmCancelRef, volGovRef, volQualityRef, pixelRatioRef, sceneWidthRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, timelineRef, isActiveRef, aerialAzUnwrappedRef, remoteViewRef, remoteFramesRef, overrideSceneTimeMsRef, starBoostOverrideRef, exposureScaleRef, lastAppliedExposureScaleRef, shutterSRef, toyboxModeRef, longExpSkipVolRef, accumDirectiveRef, liveAccumRef, activeBatchAccumResolveRef, isSlidingRef, trackingTargetRef, onSelectTrackingTargetRef, lastTrackingHudSyncMsRef, trackingActiveUntilRef, lastVolContWallMsRef, scrubSettleTimerRef, targetTimeMsRef, lastSyncedPropTimeMsRef, lastTargetSyncPerfRef, lastCloudRebuildMsRef, lastCloudSunAltRef, lastCloudSceneMsRef, lastCloudWeatherRef, renderedTimeMsRef, cloudRebuildTimerRef, lastSlidingVolBuildTimeRef, lastVolIsFastRef, animateRef, framesToRenderRef, isLoopRunningRef, lastRenderTsRef, lastRenderedSceneTimeMsRef, sceneDirtyRef, lastUpdateSceneTimeMsRef, lastUpdateSceneWallMsRef, lastAppliedTuningRef, locationRef, nightLightsRef, lightMapRef, fullLightMap, lastCityPatchRef, cachedCityFieldRef, getCachedCityField, cityExpCompRef, overrideStartBucketMsRef, cachedLightEstRef, getLightEst, lastCityLightValRef, lastVolCityLightRef, lastVolDateSyncRef, lastVolContMinRef, prevLabelsRef, lastSentAzElevRef, volInteractingRef, lastInteractionEndPerfRef, prevFrameEndPerfRef, prevCamPoseRef, lastUpdateSubRef, requestRender, ascentLastCallRef, applyZoomProgress, applyZoomProgressRef, cancelSettle, settleZoom, settleZoomRef, cancelSettleRef, lastSnapshotErrorRef, lastBufferMeanRef, groundFrame };
+  return { eyeCoords, width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, setCameraAzimuth, cameraElevation, setCameraElevation, cameraFov, setCameraFov, celestialLabels, setCelestialLabels, rendererRef, sceneRef, cameraRef, terrainRef, terrainBandsRef, groundRef, waterMaskHandleRef, waterTexRef, compassGroupRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, urbanLoadedKeyRef, urbanCenterRef, noiseOriginRef, bandCenterRef, volSceneOriginRef, urbanSerialRef, demSerialRef, bldCoverRef, buildingFieldRef, nearBuildingDataRef, mergedBuildingRef, farTilesRef, farLocKeyRef, farAbortRef, tallPrefetchKeyRef, tallPrefetchAbortRef, prefetchTallLandmarks, farLightTilesRef, farLightCachedDataRef, farLightLocKeyRef, farLightLoadingRef, farLightApplyAtRef, farLightAbortRef, applyFarBuildingLights, cityLightKeyRef, applyCityLights, bldCenterRef, skylineCacheRef, horizonCacheRef, horizonCache, buildingLoadedKeyRef, buildingProgressRef, buildingRetryTimerRef, buildingRetryCountRef, seaPlaneRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, demWantKeyRef, demRetryTimerRef, demRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, demLoadedKeyRef, demRetryTick, setDemRetryTick, eyeRef, eyeMovingRef, prevLocCoordsRef, demRecenterAfterRef, buildingSyncTick, setBuildingSyncTick, buildingRetryTick, setBuildingRetryTick, sunRef, moonRef, moonGroundCacheRef, starFieldRef, milkyWayRef, celestialPathsRef, hidePathsForExposureRef, equToHorizonRef, lastCloudOpticsRef, composerRef, glRef, animFrameRef, isSceneReadyRef, cameraAzRef, cameraElevRef, fovRef, cameraRollRef, viewCenterOffsetYFracRef, zoomProgressRef, teleRef, pinchTeleRef, onChangeTelephotoRef, onPinchZoomStateRef, onZoomMinLimitRef, pickEnabledRef, onPickTargetRef, onContextMenuPickRef, pickedTargetRef, pickedViewRef, tapStartMsRef, pickAtRef, doPickRef, eyeHeightRef, pinchZoomProgressRef, savedGroundElevRef, altitudeMState, setAltitudeMState, zoomProgressState, setZoomProgressState, overlayMode, setOverlayMode, ascended, bridgeWarm, viewAdjusting, setViewAdjusting, adjustTimerRef, markAdjustingRef, overlayWarm, setOverlayWarm, overlayLive, overlayPrewarm, setOverlayPrewarm, prewarmMinuteRef, divingLocation, divingLocationRef, setDivingLocation, startDivingLandingRef, pendingPick, setPendingPick, lastViewMoveMsRef, homeRef, mapCenterRef, obliqueAnchorRef, viewSizeRef, mapCanvasRef, mapGlobeRef, satelliteBridgeRef, globeLatchRef, globeMorphRef, globeReady, onGlobeReadyChange, settleFrameRef, pinchSamplesRef, driftAnchorRef, overlayFrameRef, lastZoomStateMsRef, zoomStateKeyRef, glOpacityAnim, bridgeOpacityAnim, mapOpacityAnim, globeOpacityAnim, cardRadiusAnim, divingAnimFrameRef, longPressTimerRef, touchStartLocRef, lastTouchRef, pinchDistRef, pinchFovRef, sunAltRef, sunAzRef, predictionRef, simRef, weatherRef, volBucketWxRef, layersRef, skySettingsRef, volRef, volBusyRef, volFailedRef, volKeyRef, volPrewarmBakeKeyRef, volSizeRef, bufSizeRef, isSnapshottingRef, metarRef, metarsRef, volSettleRef, volRefineRef, volRefineStartRef, volAccumOnRef, volViewRef, volHasSceneRef, lastVolSceneRef, volFreshRef, volDrewRef, volPendingRef, volBuildSeqRef, VOL_BAKE_DEBOUNCE_MS, volBakeDebounceTimerRef, volBakeDebounceKeyRef, clearVolBakeDebounce, prewarmedDayKeyRef, prewarmCancelRef, volGovRef, volQualityRef, pixelRatioRef, sceneWidthRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, timelineRef, isActiveRef, aerialAzUnwrappedRef, remoteViewRef, remoteFramesRef, overrideSceneTimeMsRef, starBoostOverrideRef, exposureScaleRef, lastAppliedExposureScaleRef, shutterSRef, toyboxModeRef, longExpSkipVolRef, accumDirectiveRef, liveAccumRef, activeBatchAccumResolveRef, isSlidingRef, trackingTargetRef, onSelectTrackingTargetRef, lastTrackingHudSyncMsRef, trackingActiveUntilRef, lastVolContWallMsRef, scrubSettleTimerRef, targetTimeMsRef, lastSyncedPropTimeMsRef, lastTargetSyncPerfRef, lastCloudRebuildMsRef, lastCloudSunAltRef, lastCloudSceneMsRef, lastCloudWeatherRef, renderedTimeMsRef, cloudRebuildTimerRef, lastSlidingVolBuildTimeRef, lastVolIsFastRef, animateRef, framesToRenderRef, isLoopRunningRef, lastRenderTsRef, lastRenderedSceneTimeMsRef, sceneDirtyRef, lastUpdateSceneTimeMsRef, lastUpdateSceneWallMsRef, lastAppliedTuningRef, locationRef, nightLightsRef, lightMapRef, fullLightMap, lastCityPatchRef, cachedCityFieldRef, getCachedCityField, cityExpCompRef, overrideStartBucketMsRef, cachedLightEstRef, getLightEst, lastCityLightValRef, lastVolCityLightRef, lastVolDateSyncRef, lastVolContMinRef, prevLabelsRef, lastSentAzElevRef, volInteractingRef, lastInteractionEndPerfRef, prevFrameEndPerfRef, prevCamPoseRef, lastUpdateSubRef, requestRender, ascentLastCallRef, applyZoomProgress, applyZoomProgressRef, cancelSettle, settleZoom, settleZoomRef, cancelSettleRef, lastSnapshotErrorRef, lastBufferMeanRef, groundFrame };
 }
 export type C1 = C0 & ReturnType<typeof useSky3D0>;

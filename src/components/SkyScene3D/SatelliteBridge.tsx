@@ -11,7 +11,7 @@ import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Compass, Layers, RotateCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
-import { HANDOFF_TILT_DEG, P_GLOBE_FADE_START, P_HANDOFF, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
+import { HANDOFF_TILT_DEG, P_FADE_START, P_GLOBE_FADE_START, P_HANDOFF, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
 import { prewarmRegionalBridge } from '../../utils/terrain/satTileCache';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -40,7 +40,7 @@ interface SatelliteBridgeProps {
   interactive?: boolean;
   pickPin?: { latitude: number; longitude: number } | null;
   onViewChanging?: (v: { latitude: number; longitude: number; radius: number }) => void;
-  onViewChange?: (v: { latitude: number; longitude: number; radius: number }) => void;
+  onViewChange?: (v: { latitude: number; longitude: number; radius: number; zoomedIn?: boolean }) => void;
   onSelectLocation?: (coord: { latitude: number; longitude: number }) => void;
 }
 
@@ -237,13 +237,14 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
     animateTiltYaw(bridgeTargetTiltForLonDelta(viewRef.current.lonDelta, homeRef.current.lat, sizeRef.current.w / sizeRef.current.h), 0, 240);
   }, [interactive, animateTiltYaw]);
 
-  const notifySettled = useCallback((final: BridgeGestureView) => {
+  const notifySettled = useCallback((final: BridgeGestureView, zoomedIn = false) => {
     emitTelemetry(true);
     const { w } = sizeRef.current;
     onViewChangeRef.current?.({
       latitude: final.lat,
       longitude: final.lon,
       radius: globeRadiusForDelta(final.lat, final.lonDelta, w),
+      zoomedIn,
     });
   }, [emitTelemetry]);
 
@@ -273,7 +274,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
 
   const containerRef = useRef<any>(null);
   const minLonDeltaRef = useRef(0);
-  minLonDeltaRef.current = lonDeltaForProgress(P_HANDOFF, homeLat, sizeRef.current.w / sizeRef.current.h);
+  minLonDeltaRef.current = lonDeltaForProgress(P_FADE_START, homeLat, sizeRef.current.w / sizeRef.current.h) * 0.9;
   const panResponder = useSatelliteBridgeGestures({
     minLonDeltaRef, homeLatRef: homeRef, interactiveRef, orbitModeRef, viewRef, sizeRef,
     applyPose, notifySettled, panByScreenDelta, pickLatLon, onUserAdjustTilt, onSelectLocationRef, containerRef,
