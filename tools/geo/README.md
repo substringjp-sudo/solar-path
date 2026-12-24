@@ -81,6 +81,19 @@ python3 tools/geo/build-kr-sat-pmtiles.py --sentinel2 --year 2016 --region kr --
 python3 tools/geo/build-kr-sat-pmtiles.py --sentinel2 --year 2024 --region kr --out dist/web/geo
 ```
 
+## 3-1. 지형 다듬기 — 건물 · 도로 · 물길 한 번에 (`shape_terrain.py`)
+
+건물 지우기(`bare_earth.py`) → 도로 다듬기(`grade_roads.py`) → 물길 깎기(`carve_rivers.py`)를 차례로 돌려 바뀐 타일만 담은 PMTiles 한 개를 냅니다.
+```bash
+# regions.json 에 있는 지역(kr-seoul, kr-busan, hk …)
+uv run --with numpy --with scipy --with pillow python tools/geo/shape_terrain.py kr-seoul
+# 새 지역: 지도 · 건물 자료를 빌릴 나라(--from)와 범위만
+uv run --with numpy --with scipy --with pillow python tools/geo/shape_terrain.py kr-daegu --from kr --bbox 128.4,35.7,128.8,36.0
+```
+- 필요한 것: `osmium`, 그 권역의 건물 타일(`build-region.py <권역> --layers mvt`). OSM 원본은 없으면 받습니다.
+- 한 번에 도시권 하나(서울권 1.0°×0.6° 의 두 배 남짓까지). 결과는 `.cache/geo-trial/`, R2 업로드는 따로.
+- `--steps buildings,roads,rivers` 로 단계를 고릅니다.
+
 ## 4. Firebase로 테스트하기
 
 ### 방법 A: Firebase Hosting (`dist/web/geo/`)으로 빠르게 테스트

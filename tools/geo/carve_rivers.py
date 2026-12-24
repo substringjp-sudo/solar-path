@@ -140,26 +140,14 @@ def smooth(level, breaks, r):
     return out
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--bbox", required=True)
-    ap.add_argument("--osm", required=True)
-    ap.add_argument("--zoom", type=int, default=13)
-    ap.add_argument("--bare", default=".cache/dem-bare/kr", help="건물 지운 타일(없으면 원본)")
-    ap.add_argument("--raw", default=".cache/terrarium")
-    ap.add_argument("--pmtiles", required=True)
-    ap.add_argument("--layer-id", default="kr-rivers")
-    ap.add_argument("--debug", help="확인용 격자(npz)")
-    ap.add_argument("--report", help="줄기별 높이 표(JSON)")
-    a = ap.parse_args()
-    bbox = tuple(float(v) for v in a.bbox.split(","))
-    g = Grid(bbox, a.zoom, Path(a.bare), Path(a.raw))
+def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=None):
+    """물길을 새긴 높이를 냅니다. 수위는 g.h(건물만 지운 땅)에서 읽고, graded(도로를 다듬은 땅)가 있으면 그 위에 새깁니다.
+    keep 인 칸(노면)은 물가 비탈로 깎지 않습니다. 돌려주는 값: (새 높이, 물 칸)."""
     H, W = g.h.shape
-    print(f"[river] 격자 {W}×{H}, 한 칸 {g.px:.1f} m", flush=True)
+    top = g.h if graded is None else graded
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        pbf = Path(a.osm)
         ways = []
         for p, geo in osm(pbf, bbox, ["w/waterway=river,canal,stream,drain,ditch"], "linestring", tmp, "ways"):
             c = p.get("waterway")
@@ -559,16 +547,18 @@ def main() -> int:
     dist, (jy, jx) = ndimage.distance_transform_edt(~wet, return_indices=True)
     near_l = surf[jy, jx]
     limit = near_l + BANK_FREE_M + np.maximum(0, dist - 1) * g.px * BANK_SLOPE
-    out = g.h.copy()
+    out = top.copy()
     out[wet] = surf[wet]
     bank = ~wet & (dist * g.px < 60)
+    if keep is not None:
+        bank &= ~keep
     out[bank] = np.minimum(out[bank], limit[bank])
     # 바로 옆 칸이 수면보다 낮으면 물이 땅 위로 뜹니다 — 수면까지만 올립니다(물 면 없는 개천은 3 m 까지만).
     rim = ~wet & (dist < 1.5)
     raised = rim & (out < near_l) & (water[jy, jx] | (near_l - out < 3))
     out[raised] = near_l[raised]
     # 30 m 넘게 내려가는 칸은 자료끼리 어긋난 산비탈입니다.
-    out = np.where(g.h - out > 30, g.h, out)
+    out = np.where(top - out > 30, top, out)
     diff = out - g.h
 
     # ── 표 ──
@@ -595,11 +585,17 @@ def main() -> int:
         print(f"   끝값 {diff[j, i]:+.1f} m ({lon_:.4f},{lat_:.4f}) 원래 {g.h[j, i]:.1f} 물면 {bool(water[j, i])} 호수 {lake[j, i]} 흐름 {bool(m[j, i])}")
     print(f"[river] 물 칸 {wet.sum()} · 내린 중간값 {np.median(-cw):.2f} · 90 % {np.quantile(-cw, .9):.2f} · 최대 {-cw.min():.1f} m · 올린 90 % {np.quantile(cw, .9):.2f} · 최대 {cw.max():.1f} m")
     print(f"[river] 물가 비탈 {int((diff[bank] < -0.1).sum())}칸 · 너무 깊어 뺀 점 {int(skip.sum())}/{int(opened.sum())} · 물가 올린 칸 {int(raised.sum())}")
-    if a.report:
-        Path(a.report).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf8")
+    if report:
+        Path(report).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf8")
 
-    if a.debug:
-        np.savez(a.debug, h=g.h, out=out, wet=wet, water=water, x0=g.x0, y0=g.y0, z=g.z, surf=surf)
+    if debug:
+        np.savez(debug, h=g.h, out=out, wet=wet, water=water, x0=g.x0, y0=g.y0, z=g.z, surf=surf)
+    return out, wet
+
+
+def write_layer(g: Grid, out, bbox, target: Path, layer_id: str, priority: int) -> None:
+    """g.h 와 KEEP_M 넘게 달라진 타일만 PMTiles 로 담고 옆의 manifest.json 에 올립니다."""
+    diff = out - g.h
     entries = {}
     for ty in range(g.ny):
         for tx in range(g.nx):
@@ -611,14 +607,33 @@ def main() -> int:
             b = io.BytesIO()
             Image.fromarray(rgb).save(b, "PNG", optimize=True)
             entries[(g.z, g.x0 + tx, g.y0 + ty)] = b.getvalue()
-    target = Path(a.pmtiles)
     target.parent.mkdir(parents=True, exist_ok=True)
-    demb.write_pmtiles_v3(target, entries, bbox, g.z, g.z, metadata={"name": a.layer_id, "format": "png", "encoding": "terrarium"})
+    demb.write_pmtiles_v3(target, entries, bbox, g.z, g.z, metadata={"name": layer_id, "format": "png", "encoding": "terrarium"})
     demb.merge_manifest(target.parent / "manifest.json", {
-        "id": a.layer_id, "kind": "dem-rivers", "url": f"./{target.name}", "bbox": [round(v, 5) for v in bbox],
-        "minZoom": g.z, "maxZoom": g.z, "version": "v1", "priority": 100,
+        "id": layer_id, "kind": "dem-rivers", "url": f"./{target.name}", "bbox": [round(v, 5) for v in bbox],
+        "minZoom": g.z, "maxZoom": g.z, "version": "v1", "priority": priority,
     })
     print(f"[river] 타일 {len(entries)}/{g.nx * g.ny}장, {target.stat().st_size / 1e6:.1f} MB → {target}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--bbox", required=True)
+    ap.add_argument("--osm", required=True)
+    ap.add_argument("--zoom", type=int, default=13)
+    ap.add_argument("--bare", default=".cache/dem-bare/kr", help="건물 지운 타일(없으면 원본)")
+    ap.add_argument("--raw", default=".cache/terrarium")
+    ap.add_argument("--pmtiles", required=True)
+    ap.add_argument("--layer-id", default="kr-rivers")
+    ap.add_argument("--debug", help="확인용 격자(npz)")
+    ap.add_argument("--report", help="줄기별 높이 표(JSON)")
+    a = ap.parse_args()
+    bbox = tuple(float(v) for v in a.bbox.split(","))
+    g = Grid(bbox, a.zoom, Path(a.bare), Path(a.raw))
+    H, W = g.h.shape
+    print(f"[river] 격자 {W}×{H}, 한 칸 {g.px:.1f} m", flush=True)
+    out, _ = carve(g, bbox, Path(a.osm), report=a.report, debug=a.debug)
+    write_layer(g, out, bbox, Path(a.pmtiles), a.layer_id, 100)
     return 0
 
 
