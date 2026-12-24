@@ -652,6 +652,117 @@ fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
   return vec4<f32>((light * segT + R.skyRad * inFrac * alpha) * k, 1.0 - alpha * k);
 }
 
+// 저고도(지평선 부근) 원거리 2D 구름 껍질 — 3D 레이마치 경계 너머 지평선 띠를 가볍게 이어 줌
+fn evalFarShellLane(
+  L: CloudLane,
+  R: LaneRay,
+  topT: vec3<f32>,
+  nearStartKm: f32,
+  nearEndKm: f32,
+  farStartKm: f32,
+  farEndKm: f32,
+  fadeScale: f32,
+) -> vec4<f32> {
+  let clear = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  if (fadeScale <= 0.001) { return clear; }
+  let botR = atm.radiiAndMieG.x;
+  let baseKm = L.geom.x;
+  let topKm = L.geom.y;
+  let thick = max(topKm - baseKm, 0.05);
+  let midAltKm = 0.5 * (baseKm + topKm);
+  if (R.eyeKm >= midAltKm - 0.02) { return clear; }
+
+  let rShell = botR + midAltKm;
+  let tShell = intersectShellKm(R.r0, R.mu, rShell);
+  if (tShell <= 0.0) { return clear; }
+
+  let nearFade = smoothstep(nearStartKm, nearEndKm, tShell);
+  if (nearFade <= 0.002) { return clear; }
+  let farFade = 1.0 - smoothstep(farStartKm, farEndKm, tShell);
+  if (farFade <= 0.002) { return clear; }
+
+  // 지구 곡률에 따른 가장자리 감쇠 (접선 근처 광학두께 발산 방지)
+  let sinEl = clamp((R.r0 * R.mu + tShell) / rShell, 0.0, 1.0);
+  let limbFade = smoothstep(0.01, 0.06, sinEl);
+  let shellFade = nearFade * farFade * limbFade * fadeScale;
+  if (shellFade <= 0.002) { return clear; }
+
+  let pKm = vec2<f32>(R.rd.x, -R.rd.z) * tShell;
+  let tileKm = max(cloud.altTime.z, 1.0);
+  let uv = pKm / tileKm;
+  let ch = i32(clamp(L.geom.w, 0.0, 3.0));
+  let pixM = tShell * 1000.0 * cloud.wind.w;
+  let footM = pixM / sqrt(max(sinEl, 0.02));
+  let ice = L.shape.x;
+  let soft = smoothstep(0.45, 0.85, ice);
+  let lod = clamp(max(log2(max(footM, 1.0) / (tileKm * 3.90625)), 1.6 * soft), 0.8, 3.5);
+
+  let a = weatherLife(uv + L.drift.xy, lod, ch);
+  let uvB = mat2x2<f32>(0.7986355, 0.6018150, -0.6018150, 0.7986355) * uv * 0.618034 + L.drift.zw;
+  let b = weatherLife(uvB, lod, ch);
+  let pd = pKm + L.wind.zw;
+  var cov = sheetMix(a, b, sheetWeight(pd));
+  if (cov <= 1e-4) { return clear; }
+
+  let ls = genusLsField(pd);
+  let lsExp = exp(-0.45 * (1.0 - 0.65 * L.env.z) * 0.75 * (2.0 * ls - 1.0));
+  cov = pow(max(cov, 1e-4), lsExp);
+
+  let sMid = L.macro.x;
+  let sLo = L.macro.y;
+  let sHi = L.macro.z;
+  let lamCyc = max(L.cell.y, 1.5);
+  let cycFade = 1.0 - smoothstep(lamCyc * 500.0, lamCyc * 2000.0, footM);
+  var sCut = sMid;
+  if (cycFade > 0.01 && L.macro.w >= 0.0) {
+    let cyc = cycleField(pd, lamCyc, L.macro.w) * cycFade;
+    sCut = select(mix(sMid, sLo, -cyc), mix(sMid, sHi, cyc), cyc >= 0.0);
+    if (sCut <= 0.001 && abs(cyc) > 0.01) {
+      cov = clamp(cov + 0.15 * cyc, 1e-4, 1.0);
+    }
+  }
+  if (sCut > 0.001) {
+    let lin = clamp((cov - sCut) / max(1.0 - sCut, 1e-3), 0.0, 1.0);
+    if (lin <= 1e-4) { return clear; }
+    let edgePow = mix(1.0, mix(1.65, 1.10, clamp(L.env.w, 0.0, 1.0)), clamp(sCut * 1.25, 0.0, 1.0));
+    cov = pow(lin, edgePow);
+  }
+  if (cov <= 1e-4) { return clear; }
+
+  let floorW = smoothstep(0.05, 0.25, L.env.z);
+  let floorMask = max(smoothstep(0.18, 0.68, cov), smoothstep(0.004, 0.12, cov) * floorW);
+  cov = mix(cov, mix(L.env.z, 1.0, cov), floorMask * (0.45 + 0.40 * floorW));
+  let dens = pow(max(cov, 1e-4), clamp(L.shape.w, 0.35, 2.2)) * smoothstep(0.0, 0.02, cov);
+  if (dens <= 0.002) { return clear; }
+
+  let tauCol = min(10.0, L.geom.z * thick * 0.38) * dens;
+  let tauRay = tauCol / max(sinEl, 0.075);
+  let alpha = (1.0 - exp(-tauRay)) * shellFade;
+  if (alpha <= 0.003) { return clear; }
+
+  let rMid = clampRadius(atm, rShell);
+  let hitPos = vec3<f32>(R.rd.x * tShell, R.r0 + R.mu * tShell, R.rd.z * tShell);
+  let hitUp = normalize(hitPos);
+  let muSunHit = clampCosine(dot(hitUp, R.sunDir));
+  let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, rMid, muSunHit) * atm.sunRadToLum.xyz;
+  let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, rMid, muSunHit) * atm.skyRadToLum.xyz + R.nightAmb;
+
+  let ph0 = vec4<f32>(lanePhase(R.nu, 1.0, ice), lanePhase(R.nu, 0.5, ice), lanePhase(R.nu, 0.25, ice), lanePhase(R.nu, 0.125, ice));
+  let ph1 = vec4<f32>(lanePhase(R.nu, 0.0625, ice), vec3<f32>(1.0 / (4.0 * PI)));
+  let muSunPos = max(muSunHit, 0.0);
+  let sunTau = clamp(tauCol * 0.50 / max(muSunPos, 0.16), 0.0, 24.0);
+  let direct = sunIrr * multiScatter(sunTau, R.nu, ph0, ph1);
+  let deck = sunIrr * (muSunPos * diffuseField(tauCol * 0.5, tauCol) * (0.35 / PI));
+  let sky = skyIrr * (0.48 * mix(1.0, 0.55, clamp(tauCol * 0.06, 0.0, 1.0)) / PI);
+  let ground = (sunIrr * muSunPos * 0.55 + skyIrr * 0.22) * (0.14 / (2.0 * PI)) * exp(-0.18 * tauCol);
+  let cloudLit = direct + deck + sky + ground;
+
+  let segT = getTransmittanceSegment(atm, transmittanceTex, linearSamp, R.r0, R.mu, tShell, false);
+  let inFrac = clamp((vec3<f32>(1.0) - segT) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
+  let outLight = (cloudLit * segT + R.skyRad * inFrac) * alpha;
+  return vec4<f32>(outLight, 1.0 - alpha);
+}
+
 @fragment
 fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let tanY = cloud.camUp.w;
@@ -807,8 +918,9 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   }
 
   // ── 2) 중 · 상층 (아래층부터 차례로) ──
-  if (laneN > 0) {
-    var ray: LaneRay;
+  let needFarShell = rd.y > 0.0 && rd.y < 0.35 && ((lowLaneOn && lowActive) || laneN > 0);
+  var ray: LaneRay;
+  if (laneN > 0 || needFarShell) {
     ray.rd = rd;
     ray.sunDir = sunDir;
     ray.eyeKm = eyeKm;
@@ -820,11 +932,38 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     ray.highQ = highQ;
     ray.nightAmb = nightAmb;
     ray.skyRad = horizonScat;
+  }
+  if (laneN > 0) {
     for (var li = 0; li < LANES; li++) {
       if (li >= laneN || totalTrans < 0.02) { break; }
       let c = marchLane(cloud.lanes[li], ray);
       totalLight += totalTrans * c.rgb;
       totalTrans *= c.a;
+    }
+  }
+
+  // ── 3) 저고도 원거리 2D 구름 껍질 (3D 레이마치 경계 너머 지평선 연속성) ──
+  if (needFarShell && totalTrans > 0.02) {
+    let elevFade = smoothstep(0.0, 0.008, rd.y) * smoothstep(0.35, 0.22, rd.y);
+    if (elevFade > 0.002) {
+      let topT = getTransmittanceToTop(atm, transmittanceTex, linearSamp, r0, mu);
+      if (lowLaneOn && lowActive) {
+        let c = evalFarShellLane(cloud.lowLane, ray, topT, 18.0, 30.0, 155.0, 220.0, elevFade);
+        totalLight += totalTrans * c.rgb;
+        totalTrans *= c.a;
+      }
+      if (laneN > 0 && totalTrans > 0.02) {
+        let laneFade = elevFade * cloud.altTime.y;
+        for (var li = 0; li < LANES; li++) {
+          if (li >= laneN || totalTrans < 0.02) { break; }
+          let ice = cloud.lanes[li].shape.x;
+          let farKm = mix(190.0, 300.0, ice);
+          let maxFar = mix(235.0, 340.0, smoothstep(0.45, 0.85, ice));
+          let c = evalFarShellLane(cloud.lanes[li], ray, topT, farKm * 0.55, farKm * 0.85, farKm * 0.85, maxFar, laneFade);
+          totalLight += totalTrans * c.rgb;
+          totalTrans *= c.a;
+        }
+      }
     }
   }
 
