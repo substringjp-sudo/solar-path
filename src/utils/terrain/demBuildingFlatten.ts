@@ -535,9 +535,10 @@ export function flattenDemPatchUnderBuildings(
   let heights = bRes.heights;
   const stats = bRes.stats;
   let waterMask: Uint8Array | undefined;
-  // Pass 2: 수계 레벨링 + 적응형 제방 경사
-  if (cover.water?.length) {
-    const grids = cover.water;
+  // Pass 2: 수계 레벨링 + 적응형 제방 경사 (외해 바다는 제외해 해안가 침수·해저 경사 파괴 방지)
+  const inlandWater = stripOceanFromWaterGrids(rgba, n, patch, cover.water);
+  if (inlandWater?.length) {
+    const grids = inlandWater;
     const waterAt = (i: number, j: number): number => {
       const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - patch.observerU) * patch.tileSpanM;
       const gz = ((j + 0.5) / DEM_TILE_SIZE_PX - patch.observerV) * patch.tileSpanM;
@@ -658,12 +659,134 @@ export function flattenDemPatchUnderBuildings(
 }
 
 
+/**
+ * DEM 고도 격자에서 외해(바다) 연결 성분을 찾고 해안 완충(약 45 m)만큼 팽창한 마스크(0/1)를 만듭니다.
+ * MVT water 레이어에 포함된 바다 폴리곤(class=ocean)이 수계 평탄화·제방 베벨(applyAdaptiveBankBevel)에
+ * 들어가 해안가·항구·언덕 발치를 깎아 침수시키고 MVT 타일 경계에 직선 수심 이음매를 만드는 것을 막습니다.
+ */
+function buildDilatedOceanMaskFromHeights(h: Float32Array, n: number, texelM: number): Uint8Array | null {
+  const N2 = n * n;
+  const passable = new Uint8Array(N2);
+  for (let k = 0; k < N2; k++) {
+    const v = h[k];
+    if (Number.isFinite(v) && v <= 0.25) passable[k] = 1;
+  }
+  const visited = new Uint8Array(N2);
+  const sea = new Uint8Array(N2);
+  const queue = new Int32Array(N2);
+  const comp = new Int32Array(N2);
+  let hasOcean = false;
+  for (let start = 0; start < N2; start++) {
+    if (!passable[start] || visited[start]) continue;
+    visited[start] = 1;
+    let head = 0, tail = 0, compLen = 0;
+    let touchesBorder = false;
+    let minElev = Infinity;
+    queue[tail++] = start;
+    while (head < tail) {
+      const c = queue[head++];
+      comp[compLen++] = c;
+      const elev = h[c];
+      if (elev < minElev) minElev = elev;
+      const x = c % n;
+      const y = (c - x) / n;
+      if (x === 0 || x === n - 1 || y === 0 || y === n - 1) touchesBorder = true;
+      if (x > 0 && passable[c - 1] && !visited[c - 1]) { visited[c - 1] = 1; queue[tail++] = c - 1; }
+      if (x + 1 < n && passable[c + 1] && !visited[c + 1]) { visited[c + 1] = 1; queue[tail++] = c + 1; }
+      if (y > 0 && passable[c - n] && !visited[c - n]) { visited[c - n] = 1; queue[tail++] = c - n; }
+      if (y + 1 < n && passable[c + n] && !visited[c + n]) { visited[c + n] = 1; queue[tail++] = c + n; }
+    }
+    const isOcean =
+      (touchesBorder && (minElev <= -1.5 || (minElev <= 0.05 && compLen >= 300))) ||
+      (compLen >= 400 && minElev <= -2.0);
+    if (!isOcean) continue;
+    hasOcean = true;
+    for (let k = 0; k < compLen; k++) sea[comp[k]] = 1;
+  }
+  if (!hasOcean) return null;
+  const r = Math.max(2, Math.min(4, Math.round(45 / Math.max(1, texelM))));
+  const tmp = new Uint8Array(N2);
+  for (let y = 0; y < n; y++) {
+    const row = y * n;
+    let count = 0;
+    for (let x = 0; x <= Math.min(n - 1, r); x++) count += sea[row + x];
+    for (let x = 0; x < n; x++) {
+      if (count > 0) tmp[row + x] = 1;
+      if (x - r >= 0) count -= sea[row + x - r];
+      if (x + r + 1 < n) count += sea[row + x + r + 1];
+    }
+  }
+  const out = new Uint8Array(N2);
+  for (let x = 0; x < n; x++) {
+    let count = 0;
+    for (let y = 0; y <= Math.min(n - 1, r); y++) count += tmp[y * n + x];
+    for (let y = 0; y < n; y++) {
+      if (count > 0) out[y * n + x] = 1;
+      if (y - r >= 0) count -= tmp[(y - r) * n + x];
+      if (y + r + 1 < n) count += tmp[(y + r + 1) * n + x];
+    }
+  }
+  return out;
+}
+
+/**
+ * 수계 평탄화 입력(`cover.water`)에서 외해(바다) 연결 영역을 제거한 사본을 반환합니다.
+ * 내륙 강·호수는 그대로 유지되고, 바다와 해안 완충대만 빠져 네이티브/WASM 평탄화가 해안가를 깎지 않게 됩니다.
+ */
+function stripOceanFromWaterGrids(
+  rgba: Uint8Array,
+  n: number,
+  patch: DemPatch,
+  waterGrids: Array<{ size: number; halfM: number; data: Uint8Array }> | undefined,
+): Array<{ size: number; halfM: number; data: Uint8Array }> | undefined {
+  if (!waterGrids?.length) return waterGrids;
+  const N2 = n * n;
+  const h = new Float32Array(N2);
+  for (let k = 0; k < N2; k++) {
+    const o = k * 4;
+    h[k] = rgba[o + 3] < 128 ? NaN : rgba[o] * 256 + rgba[o + 1] + rgba[o + 2] / 256 - 32768;
+  }
+  const texelM = patch.tileSpanM / DEM_TILE_SIZE_PX;
+  const oceanMask = buildDilatedOceanMaskFromHeights(h, n, texelM);
+  if (!oceanMask) return waterGrids;
+
+  const pxPerM = DEM_TILE_SIZE_PX / patch.tileSpanM;
+  const obsPxX = patch.observerU * DEM_TILE_SIZE_PX;
+  const obsPxY = patch.observerV * DEM_TILE_SIZE_PX;
+  const filtered: Array<{ size: number; halfM: number; data: Uint8Array }> = [];
+  for (const g of waterGrids) {
+    const out = new Uint8Array(g.data.length);
+    const stepM = (2 * g.halfM) / g.size;
+    let anyKept = false;
+    for (let cy = 0; cy < g.size; cy++) {
+      const gz = (cy + 0.5) * stepM - g.halfM;
+      const dj = Math.floor(gz * pxPerM + obsPxY);
+      const rowOff = cy * g.size;
+      const jValid = dj >= 0 && dj < n;
+      const demRow = dj * n;
+      for (let cx = 0; cx < g.size; cx++) {
+        const v = g.data[rowOff + cx];
+        if (v < 128) continue;
+        if (jValid) {
+          const gx = (cx + 0.5) * stepM - g.halfM;
+          const di = Math.floor(gx * pxPerM + obsPxX);
+          if (di >= 0 && di < n && oceanMask[demRow + di]) continue;
+        }
+        out[rowOff + cx] = v;
+        anyKept = true;
+      }
+    }
+    if (anyKept) filtered.push({ size: g.size, halfM: g.halfM, data: out });
+  }
+  return filtered.length ? filtered : undefined;
+}
+
 const DEM_FLAT_MEM_MAX = 3;
 const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats }>();
 
 function makeDemFlatKey(patch: DemPatch, cover: BuildingCover, n: number): string {
   return (
-    `dem_flat_v4_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
+    `dem_flat_v5_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
     `${n}_${Math.round(patch.observerU * 256)}_${Math.round(patch.observerV * 256)}_` +
     `${cover.size}_${cover.footprints?.length ?? 0}_${cover.water?.length ?? 0}_${cover.pave ? 1 : 0}`
   );
@@ -767,6 +890,9 @@ export async function flattenDemPatchUnderBuildingsAsync(
   await yieldToLoop();
   if (shouldAbort?.()) return null;
 
+  // 외해(바다) 영역은 수계 평탄화·제방 베벨에서 제외해 해안가 침수 및 해저 경사 파괴를 막습니다.
+  const inlandWater = stripOceanFromWaterGrids(rgba, n, patch, cover.water);
+
   // C++ 멀티스레드 백그라운드 DEM 평탄화 (건물·수면·발자국·도로 일괄 처리)
   const nativeRes = await nativeFlattenDemPatch({
     rgba,
@@ -777,7 +903,7 @@ export async function flattenDemPatchUnderBuildingsAsync(
     coverSize: cover.size,
     coverHalfM: cover.halfM,
     coverData: cover.data,
-    water: cover.water,
+    water: inlandWater,
     footprints: cover.footprints,
     pave: cover.pave,
   });

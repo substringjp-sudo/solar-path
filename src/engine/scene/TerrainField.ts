@@ -191,6 +191,8 @@ export interface TerrainFieldHandle {
   setNoiseEyeOffset?: (eastM: number, southM: number) => void;
   /** 현재 업로드된 MVT 도시/물 텍스처(G 채널 = 물)를 반환합니다. */
   waterMaskTex: () => THREE.Texture | null;
+  /** 현재 업로드된 고해상도 포장/물 텍스처(B 채널 = 3.125 m/px 물)와 반폭·V 스케일을 반환합니다. */
+  paveMaskTex: () => { texture: THREE.Texture | null; halfM: number; vScale: number };
   /** 빛지도 등 거시 도시 밀도(0~1)를 전달해 원경(3km 밖) 및 로드 전 바닥 회색 톤을 조절합니다. */
   setFarUrban: (farUrban: number) => void;
   /** 관측점 중심 ±halfKm 공간별 빛지도 격자(n×n)를 텍스처로 전달합니다. */
@@ -249,6 +251,8 @@ export function createTerrainField(opts: {
   let activeUrbanTex: THREE.DataTexture | null = null;
   let activeLandcoverTex: THREE.DataTexture | null = null;
   let activePaveTex: THREE.DataTexture | null = null;
+  let activePaveHalfM = 1600;
+  let activePaveVScale = 1.0;
   let activeCityPatchTex: THREE.DataTexture | null = null;
   // 성긴 패치는 **늘** 튀는 화소를 걷어냅니다. 저줌 Terrarium 타일의 R 채널
   // 결함이 8.96° 짜리 첨탑으로 서는 것을 막습니다(계획서 8.1절). 촘촘한
@@ -530,6 +534,7 @@ export function createTerrainField(opts: {
         material.uniforms.uPaveTex.value = emptyUrbanTex;
         material.uniforms.uPaveValid.value = 0;
         activePaveTex?.dispose(); activePaveTex = null;
+        activePaveVScale = 1.0;
         activeLandcoverTex?.dispose(); activeLandcoverTex = null;
         if (activeUrbanTex) {
           activeUrbanTex.dispose();
@@ -683,14 +688,19 @@ export function createTerrainField(opts: {
         activePaveTex.wrapS = THREE.ClampToEdgeWrapping;
         activePaveTex.wrapT = THREE.ClampToEdgeWrapping;
         activePaveTex.needsUpdate = true;
+        activePaveHalfM = mask.pave.halfM;
+        activePaveVScale = pn / rows;
         material.uniforms.uPaveTex.value = activePaveTex;
         material.uniforms.uPaveHalfM.value = mask.pave.halfM;
         material.uniforms.uPaveValid.value = 1;
       } else {
         material.uniforms.uPaveValid.value = 0;
+        activePaveTex?.dispose(); activePaveTex = null;
+        activePaveVScale = 1.0;
       }
     },
     waterMaskTex: () => activeUrbanTex,
+    paveMaskTex: () => ({ texture: activePaveTex, halfM: activePaveHalfM, vScale: activePaveVScale }),
     setUrbanEyeOffset: (eastM, southM) => {
       const v = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       if (v) v.set(Number.isFinite(eastM) ? eastM : 0, Number.isFinite(southM) ? southM : 0);

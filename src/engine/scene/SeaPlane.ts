@@ -115,7 +115,11 @@ export interface SeaPlaneHandle {
   setPatch: (patch: DemPatch | null, maskPatch?: DemPatch | null) => void;
   /** 눈이 (lat, lon) 으로 옮겨 갔다고 알립니다(`TerrainFieldHandle.setObserver` 와 같음). */
   setObserver: (lat: number, lon: number) => void;
-  setWaterMask: (tex: THREE.Texture | null, halfM?: number) => void;
+  setWaterMask: (
+    tex: THREE.Texture | null,
+    halfM?: number,
+    hi?: { texture: THREE.Texture | null; halfM: number; vScale: number } | null,
+  ) => void;
   setWaterMaskEyeOffset?: (eastM: number, southM: number) => void;
   dispose: () => void;
 }
@@ -180,6 +184,10 @@ export function createSeaPlane(opts: {
       uWaterMaskTex: { value: createOpenSkyShadowTexture() },
       uWaterMaskValid: { value: 0 },
       uWaterMaskHalfM: { value: 3200 },
+      uWaterMaskHiTex: { value: createOpenSkyShadowTexture() },
+      uWaterMaskHiValid: { value: 0 },
+      uWaterMaskHiHalfM: { value: 1600 },
+      uWaterMaskHiVScale: { value: 1.0 },
       uWaterMaskEyeOffset: { value: new THREE.Vector2(0, 0) },
       ...makeTerrainLookUniforms(),
       ...makeTuningUniforms(),
@@ -242,14 +250,23 @@ export function createSeaPlane(opts: {
       put(makeDemUniforms(patch));
       if (maskPatch !== undefined) put(makeDemUniforms(maskPatch, 'seaMask'));
     },
-    setWaterMask: (tex, halfM = 3200) => {
+    setWaterMask: (tex, halfM = 3200, hi = null) => {
       if (!tex) {
         material.uniforms.uWaterMaskValid.value = 0;
+        material.uniforms.uWaterMaskHiValid.value = 0;
         return;
       }
       material.uniforms.uWaterMaskTex.value = tex;
       material.uniforms.uWaterMaskHalfM.value = halfM;
       material.uniforms.uWaterMaskValid.value = 1;
+      if (hi && hi.texture) {
+        material.uniforms.uWaterMaskHiTex.value = hi.texture;
+        material.uniforms.uWaterMaskHiHalfM.value = hi.halfM;
+        material.uniforms.uWaterMaskHiVScale.value = hi.vScale;
+        material.uniforms.uWaterMaskHiValid.value = 1;
+      } else {
+        material.uniforms.uWaterMaskHiValid.value = 0;
+      }
     },
     setWaterMaskEyeOffset: (eastM, southM) => {
       const v = material.uniforms.uWaterMaskEyeOffset?.value as THREE.Vector2 | undefined;

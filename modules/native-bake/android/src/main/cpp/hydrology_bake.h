@@ -40,6 +40,68 @@ static bool flattenHydrologyPass(
   constexpr double WATER_MEAN_HALF_M = 250.0;
   constexpr double WATER_WIDE_HALF_M = 12.0;
 
+  // 외해(바다) 연결 성분은 수계 평탄화 및 제방 베벨에서 제외해 해안가 침수·해저 경사 파괴를 방지합니다.
+  std::vector<uint8_t> oceanDilated(N2, 0);
+  {
+    std::vector<uint8_t> passable(N2, 0);
+    for (size_t k = 0; k < N2; k++) {
+      if (std::isfinite(heights[k]) && heights[k] <= 0.25f) passable[k] = 1;
+    }
+    std::vector<uint8_t> visSea(N2, 0);
+    std::vector<uint8_t> sea(N2, 0);
+    std::vector<int32_t> sq;
+    sq.reserve(4096);
+    bool hasOcean = false;
+    for (size_t start = 0; start < N2; start++) {
+      if (!passable[start] || visSea[start]) continue;
+      visSea[start] = 1;
+      sq.clear();
+      sq.push_back((int32_t)start);
+      size_t hd = 0;
+      bool touchesBorder = false;
+      float minElev = std::numeric_limits<float>::infinity();
+      while (hd < sq.size()) {
+        int32_t c = sq[hd++];
+        if (heights[c] < minElev) minElev = heights[c];
+        int cx = c % n, cy = c / n;
+        if (cx == 0 || cx == n - 1 || cy == 0 || cy == n - 1) touchesBorder = true;
+        if (cx > 0 && passable[c - 1] && !visSea[c - 1]) { visSea[c - 1] = 1; sq.push_back(c - 1); }
+        if (cx + 1 < n && passable[c + 1] && !visSea[c + 1]) { visSea[c + 1] = 1; sq.push_back(c + 1); }
+        if (cy > 0 && passable[c - n] && !visSea[c - n]) { visSea[c - n] = 1; sq.push_back(c - n); }
+        if (cy + 1 < n && passable[c + n] && !visSea[c + n]) { visSea[c + n] = 1; sq.push_back(c + n); }
+      }
+      bool isOcean =
+          (touchesBorder && (minElev <= -1.5f || (minElev <= 0.05f && sq.size() >= 300))) ||
+          (sq.size() >= 400 && minElev <= -2.0f);
+      if (!isOcean) continue;
+      hasOcean = true;
+      for (int32_t idx : sq) sea[(size_t)idx] = 1;
+    }
+    if (hasOcean) {
+      int rBuf = std::max(2, std::min(4, (int)std::llround(45.0 / std::max(1.0, texelM))));
+      std::vector<uint8_t> tmp(N2, 0);
+      for (int y = 0; y < n; y++) {
+        size_t row = (size_t)y * n;
+        int cnt = 0;
+        for (int x = 0; x <= std::min(n - 1, rBuf); x++) cnt += sea[row + x];
+        for (int x = 0; x < n; x++) {
+          if (cnt > 0) tmp[row + x] = 1;
+          if (x - rBuf >= 0) cnt -= sea[row + x - rBuf];
+          if (x + rBuf + 1 < n) cnt += sea[row + x + rBuf + 1];
+        }
+      }
+      for (int x = 0; x < n; x++) {
+        int cnt = 0;
+        for (int y = 0; y <= std::min(n - 1, rBuf); y++) cnt += tmp[(size_t)y * n + x];
+        for (int y = 0; y < n; y++) {
+          if (cnt > 0) oceanDilated[(size_t)y * n + x] = 1;
+          if (y - rBuf >= 0) cnt -= tmp[(size_t)(y - rBuf) * n + x];
+          if (y + rBuf + 1 < n) cnt += tmp[(size_t)(y + rBuf + 1) * n + x];
+        }
+      }
+    }
+  }
+
   std::vector<float> frac(N2, 0.0f);
   std::vector<float> wm(N2, 0.0f);
   int x0 = n, x1 = -1, y0 = n, y1 = -1;
@@ -47,6 +109,7 @@ static bool flattenHydrologyPass(
     double gz = ((j + 0.5) / DEM_TILE_SIZE_PX_D - observerV) * tileSpanM;
     size_t row = (size_t)j * n;
     for (int i = 0; i < n; i++) {
+      if (oceanDilated[row + i]) continue;
       double gx = ((i + 0.5) / DEM_TILE_SIZE_PX_D - observerU) * tileSpanM;
       float f = 0.0f;
       for (const auto& g : waterGrids) {

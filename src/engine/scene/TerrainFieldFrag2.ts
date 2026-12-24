@@ -423,11 +423,15 @@ ${NATURE_URBAN_GLSL}  vec3 albUrbanBase = vec3(dot(uAlbedo, vec3(0.30, 0.59, 0.1
   alb = mix(mix(mix(alb, albConcrete, paveC), albRoadEdge, roadEdgeLine), albAsphalt, paveA);
   vec2 wHi = waterHiSample(vGround);
   float waterRaw = mix(max(0.0, mvtWaterHere), wHi.x, wHi.y);
-  // 호수·강은 평탄한 수면(tanθ < 0.16, 오목/평지)에만 제한해 MVT 수면 폴리곤이 주변 산비탈 위로 기어오르는 현상을 차단합니다.
-  float flatWaterGuard = (1.0 - smoothstep(0.06, 0.16, slope)) * (1.0 - smoothstep(0.54, 0.68, convex));
-  float waterRawFlat = waterRaw * (1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard;
+  // 해안 구역(isSeaZone)의 vElevM > 0 지형은 바다 폴리곤이 언덕·부두 위로 번지지 않도록 고도·고해상도 가드를 적용합니다.
+  float seaHillGuard = (uDemValid > 0.5 && isSeaZone)
+    ? (1.0 - smoothstep(0.35, 1.5, elevF)) * smoothstep(0.25, 0.75, wHi.y)
+    : 1.0;
+  // 호수·강은 평탄한 수면(tanθ < 0.12, 오목/평지)에만 제한해 MVT 수면 폴리곤이 주변 산비탈 위로 기어오르는 현상을 차단합니다.
+  float flatWaterGuard = (1.0 - smoothstep(0.04, 0.12, slope)) * (1.0 - smoothstep(0.54, 0.68, convex));
+  float waterRawFlat = waterRaw * seaHillGuard * (1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard;
   float waterMix = smoothstep(0.30, 0.68, waterRawFlat);
-  float lakeShoreWet = smoothstep(0.08, 0.45, waterRaw * (1.0 - smoothstep(0.45, 0.75, paveAny))) * (1.0 - waterMix) * (1.0 - smoothstep(0.14, 0.34, slope));
+  float lakeShoreWet = smoothstep(0.08, 0.45, waterRaw * seaHillGuard * (1.0 - smoothstep(0.45, 0.75, paveAny))) * (1.0 - waterMix) * (1.0 - smoothstep(0.14, 0.34, slope));
 
   // ── 구름 특유의 십자(+) 무늬가 겹쳐진 지면 스티플 직조 질감 (0.6 m ~ 4.5 km 전 구간) ──
   // 대각선 이웃은 배제하고 중심(0,0)과 상하좌우 팔(±1, ±2)만 합산하는 십자(+) 임펄스 컨볼루션을 2겹으로 중첩합니다.

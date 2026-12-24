@@ -421,7 +421,11 @@ export function useSky3D4(c: C4) {
           }
           terrainFieldRef.current.setUrbanMask(mask);
           buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);
-          seaPlaneRef.current?.setWaterMask?.(isPartial ? null : terrainFieldRef.current.waterMaskTex(), mask.halfM);
+          seaPlaneRef.current?.setWaterMask?.(
+            isPartial ? null : terrainFieldRef.current.waterMaskTex(),
+            mask.halfM,
+            isPartial ? null : terrainFieldRef.current.paveMaskTex(),
+          );
           urbanSerialRef.current += 1;
           applyEye();
           // 지도가 DEM 보다 늦게 왔으면 여기서 건물 자리 고도를 비동기 청크로 깎고 패치를 다시 꽂습니다.

@@ -188,10 +188,27 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
   let footM = max(length(dpdx(in.groundXZ)), length(dpdy(in.groundXZ)));
 
-  // 물 판별은 화소마다(정점값을 쓰면 삼각형 모양으로 잘림): 지도 물 마스크(pave.b · urban.g) + 0 m 이하 외해
-  let mapWater = max(smoothstep(0.32, 0.58, pave.b), smoothstep(0.42, 0.68, urban.g));
+  // 지형 법선·경사(tanθ)를 먼저 계산해 수면이 언덕·산비탈 위로 기어오르는 것을 차단
+  let N = terrainNormal(in.groundXZ, distM);
+  let ny = max(N.y, 1e-3);
+  let tanSlope = sqrt(max(0.0, 1.0 - ny * ny)) / ny;
+  let flatWaterGuard = 1.0 - smoothstep(0.06, 0.16, tanSlope);
+
+  // 포장(시멘트 인도·건물 주변 + 아스팔트 도로) 제외 — 수면이 해안 도로·건물 부지를 침수하지 않도록 보호
+  let paveAny = max(smoothstep(0.44, 0.56, pave.r), smoothstep(0.46, 0.54, pave.g));
+  let dryGuard = (1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard;
+
+  // 물 판별은 화소마다(정점값을 쓰면 삼각형 모양으로 잘림):
+  // 근거리(paveTex 3.125 m/px)에서는 성긴 urban.g(25 m/px)를 max 로 겹치지 않고 pave.b 로 교체
+  let hasPave = world.urbanMeta.w > 0.5 && world.urbanMeta.z > 1.0;
+  let paveDist = max(abs(in.groundXZ.x), abs(in.groundXZ.y)) / max(world.urbanMeta.z, 1.0);
+  let paveEdge = select(0.0, 1.0 - smoothstep(0.84, 0.90, paveDist), hasPave);
+  let waterRaw = mix(urban.g, pave.b, paveEdge);
+  let waterRawFlat = waterRaw * dryGuard;
+  let mapWater = smoothstep(0.32, 0.64, waterRawFlat);
+
   let elevPx = sampleDemElevM(in.groundXZ);
-  let openSea = smoothstep(0.4, 0.6, sampleSeaMaskSmooth(in.groundXZ)) * (1.0 - smoothstep(0.1, 0.3, elevPx));
+  let openSea = smoothstep(0.4, 0.6, sampleSeaMaskSmooth(in.groundXZ)) * (1.0 - smoothstep(0.1, 0.3, elevPx)) * dryGuard;
   let waterW = max(mapWater, openSea);
 
   var waterRad = vec3<f32>(0.0);
@@ -202,8 +219,8 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let depthM = max(-elevPx, mix(12.0, 4.0, riverW));
     // 포말은 실제 물가(고해상도 물 마스크의 가장자리)에만
     // 마스크가 끝나는 테두리도 값이 옅어지므로 그 앞에서 끔(안 끄면 바다 한가운데 흰 선)
-    let paveIn = 1.0 - smoothstep(0.82, 0.89, max(abs(in.groundXZ.x), abs(in.groundXZ.y)) / max(world.urbanMeta.z, 1.0));
-    let shore = smoothstep(0.34, 0.5, pave.b) * (1.0 - smoothstep(0.6, 0.92, pave.b)) * paveIn;
+    let paveIn = select(0.0, 1.0 - smoothstep(0.82, 0.89, paveDist), hasPave);
+    let shore = smoothstep(0.34, 0.5, waterRawFlat) * (1.0 - smoothstep(0.6, 0.92, waterRawFlat)) * paveIn;
     let foamN = valueNoise2(in.groundXZ * 0.22 + vec2<f32>(world.render.z * 0.25, 0.0));
     let foamW = shore * smoothstep(0.3, 0.75, foamN) * (1.0 - riverW) * 0.35;
     waterRad = shadeWaterSurface(in.groundXZ, footM, rd, sunDir, light, depthM, riverW, foamW, highQ);
@@ -215,7 +232,6 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     surfaceRad = waterRad;
   } else {
     // ── DEM 지형 + 도시 지반 + 근거리 도로/인도 셰이딩 ──
-    let N = terrainNormal(in.groundXZ, distM);
     let slope = 1.0 - clamp(N.y, 0.0, 1.0);
     let flatW = 1.0 - smoothstep(0.28, 0.58, slope);
     var albedo = computeTerrainAlbedo(in.groundXZ, in.elevM, slope, highQ);
