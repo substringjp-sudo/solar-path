@@ -61,8 +61,9 @@ export const GROUND_FOG_APPLY_GLSL = `
     volFogFlux(gZ, hSinSunRaw, max(gQ, hazeR0.y), hSunE, hSkyE - hNightSkyE + hNightFogE, gDirT, gD, gU);
     float gMu = max(hSinSunRaw, 0.06), gMv = max(-hS, 0.0) / gMu * gAbove;
     float gWide = ${FOG_DELTA.toFixed(4)} * gDirT * (0.0627 / pow(1.2116 - 0.92 * hCosS, 1.5)) / (1.0 + ${FOG_DELTA.toFixed(4)} * gMv);
-    float gPeak = ${(1 - FOG_DELTA).toFixed(4)} * pow(gDirT, ${(1 / FOG_DELTA).toFixed(3)}) * (0.01075 / pow(1.8649 - 1.86 * hCosS, 1.5)) / (1.0 + gMv);
-    vec3 gL = mix(gU, gD, clamp(0.5 + 0.75 * hS, 0.0, 1.0)) * 0.3183 + hSunE * ((gWide + gPeak) * hSunAbove);
+    // 건물·지형 화소(hKm < 1e8)나 역광·능선 그늘(hTerSunVis) 앞 공기에는 해 둘레 앞산란 봉우리(gPeak)가 건물을 뚫고 빛나지 않게 연무(hDirScaleBg)와 동일하게 차폐합니다.
+    float gPeak = ${(1 - FOG_DELTA).toFixed(4)} * pow(gDirT, ${(1 / FOG_DELTA).toFixed(3)}) * (0.01075 / pow(1.8649 - 1.86 * hCosS, 1.5)) / (1.0 + gMv) * hDirScaleBg;
+    vec3 gL = mix(gU, gD, clamp(0.5 + 0.75 * hS, 0.0, 1.0)) * 0.3183 + hSunE * (hTerSunVis * (gWide + gPeak) * hSunAbove);
     gL += cityTerrainIrr * (0.35 / (1.0 + ${FOG_K.toFixed(4)} * fogP.w));
     outputColor.rgb = outputColor.rgb * gFogT + (gL * mix(vec3(1.0), hTBg, gAbove) + hFogPart * gAbove) * (1.0 - gFogT);
   }

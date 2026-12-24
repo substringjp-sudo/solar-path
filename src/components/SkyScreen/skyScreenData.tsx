@@ -6,6 +6,7 @@
  */
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { type SkyScene3DHandle } from '../SkyScene3D/SkyScene3D';
+import type { SkyContextMenuPick } from '../SkyScene3D/SkyScene3DTypes';
 import { useBarometerPressure } from '../../hooks/useBarometerAltitude';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { fetchTerrainProfile, fetchDayWeatherRing, fetchWeatherCanary, type CloudPathData, type TerrainData } from '../../utils/weather/weather';
@@ -56,6 +57,7 @@ export function useSkyHead(c: C0) {
   // 샌드박스에서 화면을 탭해 고른 대상(지형 지점). 전문가 모드를 끄거나 위치가 바뀌면 지웁니다.
   const [picked, setPicked] = useState<PickedTarget | null>(null);
   const [pickedDetailOpen, setPickedDetailOpen] = useState(false);
+  const [webContextMenu, setWebContextMenu] = useState<SkyContextMenuPick | null>(null);
   useEffect(() => { if (!expertMode) setPicked(null); }, [expertMode]);
   useEffect(() => { if (!picked) setPickedDetailOpen(false); }, [picked]);
   const goodOnly = useCelestialStore(s => !!s.notifPrefs?.goodOnly);
@@ -195,7 +197,7 @@ export function useSkyHead(c: C0) {
   }, [isCacheHydrated, latitude, longitude, terrainCacheList, addTerrainCache]);
 
 
-  return { sceneRef, styles, expertMode, setExpertMode, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, handlePinchZoomState, minZoomFlashNonce, triggerMinZoomFlash, eyeH, setEyeH, userChangedEyeRef, baroPressureHpa, moveMode, setMoveMode, homeCoords, picked, setPicked, pickedDetailOpen, setPickedDetailOpen, goodOnly, setNotifPref, toggleGoodOnly, location, weatherCacheList, terrainCacheList, addTerrainCache, addWeatherCache, language, timezoneOffsetHours, isCacheHydrated, isLayerModalVisible, setLayerModalVisible, trackingTarget, setTrackingTarget, layers, setSkyLayers, skySettings, setSkySettings, latitude, longitude, pickedRef, currentDateStr, initialTerrain, terrainData, setTerrainData, lastFetchedCoordRef };
+  return { sceneRef, styles, expertMode, setExpertMode, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, handlePinchZoomState, minZoomFlashNonce, triggerMinZoomFlash, eyeH, setEyeH, userChangedEyeRef, baroPressureHpa, moveMode, setMoveMode, homeCoords, picked, setPicked, pickedDetailOpen, setPickedDetailOpen, webContextMenu, setWebContextMenu, goodOnly, setNotifPref, toggleGoodOnly, location, weatherCacheList, terrainCacheList, addTerrainCache, addWeatherCache, language, timezoneOffsetHours, isCacheHydrated, isLayerModalVisible, setLayerModalVisible, trackingTarget, setTrackingTarget, layers, setSkyLayers, skySettings, setSkySettings, latitude, longitude, pickedRef, currentDateStr, initialTerrain, terrainData, setTerrainData, lastFetchedCoordRef };
 }
 export type C1 = C0 & ReturnType<typeof useSkyHead>;
 

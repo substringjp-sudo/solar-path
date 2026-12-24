@@ -10,6 +10,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef,
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import SunCalc from 'suncalc';
 import { computeNightWindowGlow, computeNightWindowRate } from '../../engine/scene/BuildingField';
+import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { getCachedWebGpuCapability, readUrlRendererOverride } from '../../engine-webgpu/detectWebGpu';
 import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
@@ -346,6 +347,15 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       if (cap?.adapterName) setAdapterLabel(cap.adapterName);
       setReady(true);
       setAppReady(true);
+      setVolumetricStatus({
+        phase: 'running',
+        summary: 'WebGPU',
+        buildingScene: false,
+        demBaking: false,
+        shadersReady: true,
+        terrainReady: true,
+        buildingsReady: true,
+      });
 
       const loop = (now: number) => {
         if (cancelled) return;

@@ -4,7 +4,7 @@
  * SkyScreen.tsx 의 JSX 에서 **그대로** 옮긴 조각 컴포넌트(2026-12-09 분해). 값은 `k`(JK) 하나로 받습니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js.
  */
 import { perfAction } from '../../utils/perf/appPerf';
-import { StyleSheet, View, Text, Image, Dimensions } from 'react-native';
+import { Platform, StyleSheet, View, Text, Image, Dimensions } from 'react-native';
 import { Play, Square } from '../ui/icons';
 import { SkySceneHost } from '../SkyScene3D/SkySceneHost';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
@@ -23,7 +23,7 @@ import { useLayoutMode } from '../../hooks/useLayoutMode';
 import type { C9 } from './skyScreenSheet';
 
 export function SkySceneLayer({ k }: { k: C9 }) {
-  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen, graphicsQuality } = k;
+  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, setWebContextMenu, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen, graphicsQuality } = k;
   return (
     <>
         <SkySceneHost
@@ -69,6 +69,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           toyboxMode={expertMode && !ascended && !isCameraOverlayActive ? toyboxMode : null}
           pickEnabled={expertMode && !isCameraOverlayActive}
           onPickTarget={(t) => { pendingSceneTargetRef.current = null; setPicked(t); }}
+          onContextMenuPick={Platform.OS === 'web' && !isCameraOverlayActive ? (info) => setWebContextMenu(info) : undefined}
           pickedTarget={picked}
           trackingTarget={trackingTarget}
           onSelectTrackingTarget={setTrackingTarget}

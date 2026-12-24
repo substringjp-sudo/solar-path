@@ -19,6 +19,7 @@ import { SceneSheet } from './SceneSheet';
 import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { MoveStick } from './SandboxDials';
 import { ObjectInfoPanel } from './ObjectInfoPanel';
+import { WebContextMenu } from './WebContextMenu';
 import { snapBuildingTarget } from '../../utils/terrain/demPick';
 import { TELE_MIN } from '../SkyScene3D/SkyScene3DTypes';
 import { overlayStyles } from './SkyScreen.styles';
@@ -28,14 +29,37 @@ import { useLayoutMode } from '../../hooks/useLayoutMode';
 
 export function SkyPickedAndHints({ k }: { k: C9 }) {
   const { isDesktop } = useLayoutMode();
-  const { isCameraOverlayActive, expertMode, ascended, picked, pickedDetailOpen, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen, teleX } = k;
+  const { isCameraOverlayActive, expertMode, setExpertMode, ascended, picked, pickedDetailOpen, setPickedDetailOpen, webContextMenu, setWebContextMenu, language, sunAzimuth, sunAltitude, moonAzimuth, moonAltitude, moonPos, learnAt, currentTime, isSunriseSide, latitude, longitude, sceneRef, setCurrentTime, alignedViewRef, alignedBodyRef, setPicked, glide, pendingSceneTargetRef, sceneSheetOpen, savedScenes, readScene, tz, saveScene, openScene, restoreSampleScenes, setSceneSheetOpen, weatherError, isWeatherLoading, seenHints, glassInk, markHintSeen, teleX } = k;
   const atMinZoom = teleX <= TELE_MIN + 0.02;
+  const isWeb = Platform.OS === 'web';
   return (
     <>
-          {/* 고른 대상 상세 정보 (전문가 모드, 헤더 배지를 탭해 펼침) */}
+          {/* 웹 우클릭 컨텍스트 메뉴: 객체 선택 / 해당 위치로 이동 */}
+          {isWeb && !isCameraOverlayActive && !ascended && webContextMenu && (
+            <WebContextMenu
+              menu={webContextMenu}
+              language={language}
+              onSelectObject={(target) => {
+                if (!expertMode) setExpertMode(true);
+                pendingSceneTargetRef.current = null;
+                setPicked(target);
+                setPickedDetailOpen(true);
+                setWebContextMenu(null);
+              }}
+              onMoveToLocation={(target) => {
+                const pt = targetPointOf(target);
+                if (pt) glide.start({ latitude: pt.latitude, longitude: pt.longitude });
+                setWebContextMenu(null);
+              }}
+              onClose={() => setWebContextMenu(null)}
+            />
+          )}
+
+          {/* 고른 대상 상세 정보 (웹: 우측 넓은 상세 패널 / 모바일: 상단 바) */}
           {!isCameraOverlayActive && expertMode && !ascended && picked && pickedDetailOpen && (
-            <View style={overlayStyles.objectPanelTop} pointerEvents="box-none">
+            <View style={isWeb ? overlayStyles.objectPanelRight : overlayStyles.objectPanelTop} pointerEvents="box-none">
               <ObjectInfoPanel
+                sidePanel={isWeb}
                 language={language}
                 target={picked}
                 sun={{ azDeg: sunAzimuth, altDeg: sunAltitude }}
@@ -119,6 +143,7 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
 }
 
 export function SkyStatusBanners({ k }: { k: C9 }) {
+  const { isDesktop } = useLayoutMode();
   const { isCameraOverlayActive, isDevPanelOpen, setDevPanelOpen, weatherError, isWeatherLoading, usingFallbackSky, language, loading, showBgPill, bgWork, loadWeather } = k;
   return (
     <>
@@ -134,7 +159,7 @@ export function SkyStatusBanners({ k }: { k: C9 }) {
           {/* 2026-11-18 예보 대신 맑은 하늘 대체 자료(요청 한도 429 등)를 쓰는 중 — 예전에는 아무 표시 없이 구름 0 % 로 그려
               실제로 구름이 많은 날도 맑게 보였음(사용자 보고, 서울 11/19 일출). 알리고 뒤에서 다시 받습니다. */}
           {!weatherError && !isWeatherLoading && usingFallbackSky && (
-            <View style={[overlayStyles.buildBanner, overlayStyles.bannerTop]} pointerEvents="none">
+            <View style={[overlayStyles.buildBanner, overlayStyles.bannerTop, isDesktop && overlayStyles.buildBannerDesktop]} pointerEvents="none">
               <Text style={overlayStyles.buildLabel} numberOfLines={1}>
                 {L3(language, '구름 예보를 받지 못해 맑은 하늘로 보여 주는 중', 'No cloud forecast yet — showing a clear sky', '雲予報を取得できず晴天で表示中')}
               </Text>
@@ -146,7 +171,7 @@ export function SkyStatusBanners({ k }: { k: C9 }) {
 
           {/* 날씨·하늘 연산 진행 배너 (터치 통과): 초기 장면 빌드 때만 크게 표시, 이후 백그라운드 작업은 아래 작은 pill 로 표시 */}
           {!weatherError && loading.busy && (!loading.startupDone || !loading.vol.summary) && (
-            <View style={[overlayStyles.buildBanner, overlayStyles.bannerTop]} pointerEvents="none">
+            <View style={[overlayStyles.buildBanner, overlayStyles.bannerTop, isDesktop && overlayStyles.buildBannerDesktop]} pointerEvents="none">
               <Text style={overlayStyles.buildLabel} numberOfLines={1}>
                 {L3(language, `하늘 준비 중 · ${Math.round(loading.pct * 100)}%`, `Preparing the sky · ${Math.round(loading.pct * 100)}%`, `空を準備中 · ${Math.round(loading.pct * 100)}%`)}
               </Text>

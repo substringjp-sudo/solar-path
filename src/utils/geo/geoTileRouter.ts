@@ -6,8 +6,167 @@
  * - 요청 타일 `(z, x, y)`이 등록된 권역 bbox·줌 범위에 걸리면 PMTiles HTTP Range 요청으로 먼저 읽고,
  *   범위 밖이거나 오류·미설정 시 `null`을 반환해 기존 글로벌 소스(OpenFreeMap / AWS Terrarium)로 자동 폴백합니다.
  */
-import { PMTiles } from 'pmtiles';
+import { EtagMismatch, PMTiles, type RangeResponse, type Source } from 'pmtiles';
 import { riversOn } from '../terrain/riverTrial';
+
+function isReactNativeRuntime(): boolean {
+  return typeof navigator !== 'undefined' && navigator.product === 'ReactNative';
+}
+
+function ensureSignalThrowIfAborted(signal?: AbortSignal): AbortSignal | undefined {
+  if (!signal) return undefined;
+  if (typeof (signal as { throwIfAborted?: unknown }).throwIfAborted === 'function') return signal;
+  const proto = Object.getPrototypeOf(signal);
+  if (proto && typeof proto.throwIfAborted !== 'function') {
+    try {
+      proto.throwIfAborted = function throwIfAborted(this: AbortSignal) {
+        if (this.aborted) {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          throw err;
+        }
+      };
+      return signal;
+    } catch {
+      return undefined;
+    }
+  }
+  return signal;
+}
+
+const RN_RANGE_TIMEOUT_MS = 12_000;
+
+/**
+ * React Native(Android OkHttp / iOS NSURLSession) 전용 PMTiles HTTP Range Source.
+ * 기본 FetchSource는 whatwg-fetch의 `Response.prototype.arrayBuffer()`에 의존해
+ * RN 환경에서 206 Partial Content 바이너리 응답이 실패할 수 있으므로, XHR `arraybuffer`로 직접 읽습니다.
+ */
+class ReactNativeXhrSource implements Source {
+  private url: string;
+  private mustReload = false;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  getKey(): string {
+    return this.url;
+  }
+
+  private xhrRange(
+    offset: number,
+    length: number,
+    signal?: AbortSignal,
+    forceReload = false,
+  ): Promise<{
+    status: number;
+    data: ArrayBuffer;
+    etag: string | null;
+    contentRange: string | null;
+    contentLength: string | null;
+    cacheControl: string | null;
+    expires: string | null;
+  }> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      const xhr = new XMLHttpRequest();
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        try { xhr.abort(); } catch { /* ignore */ }
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+      };
+      const cleanup = () => {
+        signal?.removeEventListener('abort', onAbort);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      xhr.open('GET', this.url, true);
+      xhr.responseType = 'arraybuffer';
+      xhr.timeout = RN_RANGE_TIMEOUT_MS;
+      xhr.setRequestHeader('Range', `bytes=${offset}-${offset + length - 1}`);
+      if (forceReload || this.mustReload) {
+        xhr.setRequestHeader('Cache-Control', 'no-cache');
+      }
+      xhr.onload = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const data = xhr.response instanceof ArrayBuffer ? xhr.response : new ArrayBuffer(0);
+        resolve({
+          status: xhr.status,
+          data,
+          etag: xhr.getResponseHeader('ETag'),
+          contentRange: xhr.getResponseHeader('Content-Range'),
+          contentLength: xhr.getResponseHeader('Content-Length'),
+          cacheControl: xhr.getResponseHeader('Cache-Control'),
+          expires: xhr.getResponseHeader('Expires'),
+        });
+      };
+      xhr.onerror = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`PMTiles XHR network error (${xhr.status})`));
+      };
+      xhr.ontimeout = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('PMTiles XHR range timeout'));
+      };
+      xhr.send();
+    });
+  }
+
+  async getBytes(
+    offset: number,
+    length: number,
+    signal?: AbortSignal,
+    etag?: string,
+  ): Promise<RangeResponse> {
+    let resp = await this.xhrRange(offset, length, signal, false);
+
+    if (offset === 0 && resp.status === 416) {
+      if (!resp.contentRange || !resp.contentRange.startsWith('bytes */')) {
+        throw new Error('Missing content-length on 416 response');
+      }
+      const actualLength = +resp.contentRange.slice(8);
+      resp = await this.xhrRange(0, actualLength, signal, true);
+    }
+
+    let newEtag = resp.etag;
+    if (newEtag?.startsWith('W/')) newEtag = null;
+
+    if (resp.status === 416 || (etag && newEtag && newEtag !== etag)) {
+      this.mustReload = true;
+      throw new EtagMismatch(`Server returned non-matching ETag ${etag}`);
+    }
+
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new Error(`Bad response code: ${resp.status}`);
+    }
+
+    if (resp.status === 200 && (!resp.contentLength || +resp.contentLength > length)) {
+      throw new Error('Server does not support HTTP Range byte serving');
+    }
+
+    return {
+      data: resp.data,
+      etag: newEtag || undefined,
+      cacheControl: resp.cacheControl || undefined,
+      expires: resp.expires || undefined,
+    };
+  }
+}
 
 export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover' | 'dem-rivers';
 
@@ -140,7 +299,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
 function getArchive(url: string): PMTiles {
   let archive = archiveCache.get(url);
   if (!archive) {
-    archive = new PMTiles(url);
+    archive = isReactNativeRuntime() ? new PMTiles(new ReactNativeXhrSource(url)) : new PMTiles(url);
     archiveCache.set(url, archive);
   }
   return archive;
@@ -156,13 +315,14 @@ async function fetchFromArchive(
   if (signal?.aborted) return null;
   const manifest = await loadManifest();
   if (!manifest || signal?.aborted) return null;
+  const safeSignal = ensureSignalThrowIfAborted(signal);
 
   for (const entry of manifest.layers) {
     if (entry.kind !== kind) continue;
     if (z < entry.minZoom || z > entry.maxZoom) continue;
     if (!tileIntersectsBbox(z, x, y, entry.bbox)) continue;
     try {
-      const res = await getArchive(entry.url).getZxy(z, x, y, signal);
+      const res = await getArchive(entry.url).getZxy(z, x, y, safeSignal);
       if (res?.data && res.data.byteLength > 0) {
         return new Uint8Array(res.data);
       }

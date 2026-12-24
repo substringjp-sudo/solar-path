@@ -30,7 +30,7 @@ const TBK1_MEM_MAX = 32;
 const tbkMemCache = new Map<string, Uint8Array>();
 
 export function makeTbk1CacheKey(z: number, tx: number, ty: number): string {
-  return `tbk1_v1_${RIVER_CACHE_TAG}${z}_${tx}_${ty}`;
+  return `tbk1_v2_${RIVER_CACHE_TAG}${z}_${tx}_${ty}`;
 }
 
 function putMem(key: string, bytes: Uint8Array): void {

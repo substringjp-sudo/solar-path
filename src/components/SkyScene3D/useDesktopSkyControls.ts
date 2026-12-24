@@ -28,7 +28,7 @@ export function useDesktopSkyControls(
     if (node?.style) node.style.cursor = 'grab';
 
     const onPointerDown = (e: PointerEvent) => {
-      if (node && node.contains(e.target as Node) && node.style) {
+      if (e.button === 0 && node && node.contains(e.target as Node) && node.style) {
         node.style.cursor = 'grabbing';
       }
     };
@@ -189,6 +189,22 @@ export function useDesktopSkyControls(
       c.requestRender(4);
     };
 
+    const handleContextMenu = (e: MouseEvent) => {
+      const c = ctxRef.current;
+      if (!c.isActiveRef.current || c.disableGesturesRef.current) return;
+      if (c.zoomProgressRef.current > P_FOV_END) return;
+      const cb = c.onContextMenuPickRef?.current;
+      if (!cb) return;
+      const el = containerRef.current as HTMLElement | null;
+      if (!el || !el.contains(e.target as Node)) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const localX = e.clientX - rect.left;
+      const localY = e.clientY - rect.top;
+      const target = c.pickAtRef?.current ? c.pickAtRef.current(localX, localY) : null;
+      cb({ x: localX, y: localY, containerW: rect.width, containerH: rect.height, target });
+    };
+
     window.addEventListener('wheel', handleWheel, { passive: false });
     window.addEventListener('keydown', handleKeyDown, { passive: false });
     window.addEventListener('gesturestart', handleGestureStart, { passive: false });
@@ -196,6 +212,7 @@ export function useDesktopSkyControls(
     window.addEventListener('gestureend', handleGestureEnd, { passive: false });
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('contextmenu', handleContextMenu);
     return () => {
       window.removeEventListener('wheel', handleWheel);
       window.removeEventListener('keydown', handleKeyDown);
@@ -204,6 +221,7 @@ export function useDesktopSkyControls(
       window.removeEventListener('gestureend', handleGestureEnd);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('contextmenu', handleContextMenu);
       if (node?.style) node.style.cursor = prevCursor;
     };
   }, [containerRef]);

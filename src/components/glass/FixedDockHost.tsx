@@ -7,13 +7,14 @@
  * 현재 활성 탭의 독을 고정 위치에 렌더링합니다.
  * 호스트 컨텍스트가 없는 단독 테스트/하네스에서는 children을 제자리에 그대로 렌더링합니다.
  */
-import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { AppTab } from '../AppHeader';
 
 interface DockRegistry {
   nodes: Partial<Record<AppTab, React.ReactNode>>;
   overlay: React.ReactNode;
+  version: number;
   listeners: Set<(tab: AppTab | 'overlay') => void>;
   notify: (tab: AppTab | 'overlay') => void;
   subscribe: (fn: (tab: AppTab | 'overlay') => void) => () => void;
@@ -28,8 +29,10 @@ export const FixedDockProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     registryRef.current = {
       nodes: {},
       overlay: null,
+      version: 0,
       listeners,
       notify: (tab) => {
+        if (registryRef.current) registryRef.current.version += 1;
         listeners.forEach((fn) => fn(tab));
       },
       subscribe: (fn) => {
@@ -84,25 +87,34 @@ export const FixedOverlayPortal: React.FC<{ children: React.ReactNode }> = ({ ch
   return registry ? null : <>{children}</>;
 };
 
-export const FixedDockOutlet: React.FC<{ activeTab: AppTab }> = React.memo(({ activeTab }) => {
+export const FixedDockOutlet: React.FC<{ activeTab: AppTab; overlayOnly?: boolean }> = React.memo(({ activeTab, overlayOnly = false }) => {
   const registry = useContext(FixedDockContext);
   const [, setTick] = useState(0);
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
+  const overlayOnlyRef = useRef(overlayOnly);
+  overlayOnlyRef.current = overlayOnly;
+  const renderedVersionRef = useRef(registry?.version ?? 0);
+  if (registry) renderedVersionRef.current = registry.version;
 
-  useEffect(() => {
+  // useLayoutEffect에서 구독 + 커밋 중 포털 언마운트/갱신으로 version이 바뀐 경우 즉시 재동기화합니다.
+  useLayoutEffect(() => {
     if (!registry) return undefined;
-    return registry.subscribe((changedTab) => {
-      if (changedTab === activeTabRef.current || changedTab === 'overlay') {
+    const unsub = registry.subscribe((changedTab) => {
+      if (changedTab === 'overlay' || (!overlayOnlyRef.current && changedTab === activeTabRef.current)) {
         setTick((t) => (t + 1) & 0x3fffffff);
       }
     });
+    if (renderedVersionRef.current !== registry.version) {
+      setTick((t) => (t + 1) & 0x3fffffff);
+    }
+    return unsub;
   }, [registry]);
 
   if (!registry) return null;
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {registry.nodes[activeTab] ?? null}
+      {!overlayOnly ? (registry.nodes[activeTab] ?? null) : null}
       {registry.overlay ?? null}
     </View>
   );

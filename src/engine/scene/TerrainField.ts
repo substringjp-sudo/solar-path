@@ -340,6 +340,7 @@ export function createTerrainField(opts: {
       uTerrainAttrValid: { value: 0 },
       uUrbanTex: { value: emptyUrbanTex },
       uUrbanValid: { value: 0 },
+      uMvtWaterValid: { value: 0 },
       uUrbanHalfM: { value: 3200 },
       uLandcoverTex: { value: emptyUrbanTex },
       uLandcoverValid: { value: 0 },
@@ -523,6 +524,7 @@ export function createTerrainField(opts: {
       if (!mask) {
         material.uniforms.uUrbanTex.value = emptyUrbanTex;
         material.uniforms.uUrbanValid.value = 0;
+        material.uniforms.uMvtWaterValid.value = 0;
         material.uniforms.uLandcoverTex.value = emptyUrbanTex;
         material.uniforms.uLandcoverValid.value = 0;
         material.uniforms.uPaveTex.value = emptyUrbanTex;
@@ -627,6 +629,7 @@ export function createTerrainField(opts: {
       material.uniforms.uUrbanTex.value = activeUrbanTex;
       material.uniforms.uUrbanHalfM.value = mask.halfM;
       material.uniforms.uUrbanValid.value = 1;
+      material.uniforms.uMvtWaterValid.value = mask.failedTiles && mask.failedTiles > 0 ? 0 : 1;
 
       // 4채널 토지피복 RGBA8 (R=숲, G=초원·공원, B=논밭, A=모래·해변)
       if (mask.nature) {   // 자연 지형(실험): 위성 땅 종류 세 겹(landcoverTiles.ts)이 같은 자리를 씀

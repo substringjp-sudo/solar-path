@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useEffect, useRef } from 'react';
-import { PanResponder } from 'react-native';
+import { PanResponder, Platform } from 'react-native';
 import {
   P_FADE_START,
   P_FOV_END,
@@ -9,7 +9,8 @@ import {
 } from '../../utils/navigation/zoomContinuum';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { P_BASE, TELE_MAX, TELE_MIN } from './SkyScene3DTypes';
+import type { PickedTarget } from '../../utils/terrain/demPick';
+import { P_BASE, TELE_MAX, TELE_MIN, type SkyContextMenuPick } from './SkyScene3DTypes';
 
 export interface SkyGesturesContext {
   isActive: boolean;
@@ -48,7 +49,9 @@ export interface SkyGesturesContext {
   cameraElevRef: React.MutableRefObject<number>;
   savedGroundElevRef: React.MutableRefObject<number>;
   pickEnabledRef: React.MutableRefObject<boolean>;
+  pickAtRef?: React.MutableRefObject<(x: number, y: number) => PickedTarget | null>;
   doPickRef: React.MutableRefObject<(x: number, y: number) => void>;
+  onContextMenuPickRef?: React.MutableRefObject<((info: SkyContextMenuPick) => void) | undefined>;
   dragInertiaActiveRef?: React.MutableRefObject<boolean>;
   setCameraFov: (fov: number) => void;
   setCameraAzimuth: (az: number) => void;
@@ -194,12 +197,24 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
 
   return useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () =>
-        !ctxRef.current.disableGesturesRef.current && ctxRef.current.cameraAzimuthPropRef.current === undefined,
-      onMoveShouldSetPanResponder: (evt, gs) =>
-        !ctxRef.current.disableGesturesRef.current &&
-        ctxRef.current.cameraAzimuthPropRef.current === undefined &&
-        (Math.abs(gs.dx) > 4 || Math.abs(gs.dy) > 4 || evt.nativeEvent.touches.length >= 2),
+      onStartShouldSetPanResponder: (evt) => {
+        if (Platform.OS === 'web') {
+          const btn = (evt?.nativeEvent as any)?.button;
+          if (typeof btn === 'number' && btn !== 0) return false;
+        }
+        return !ctxRef.current.disableGesturesRef.current && ctxRef.current.cameraAzimuthPropRef.current === undefined;
+      },
+      onMoveShouldSetPanResponder: (evt, gs) => {
+        if (Platform.OS === 'web') {
+          const btn = (evt?.nativeEvent as any)?.button;
+          if (typeof btn === 'number' && btn !== 0) return false;
+        }
+        return (
+          !ctxRef.current.disableGesturesRef.current &&
+          ctxRef.current.cameraAzimuthPropRef.current === undefined &&
+          (Math.abs(gs.dx) > 4 || Math.abs(gs.dy) > 4 || evt.nativeEvent.touches.length >= 2)
+        );
+      },
       onStartShouldSetPanResponderCapture: (evt) =>
         !ctxRef.current.disableGesturesRef.current && evt.nativeEvent.touches.length >= 2,
       onMoveShouldSetPanResponderCapture: (evt) =>
@@ -329,6 +344,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
       onPanResponderRelease: (evt) => {
         const c = ctxRef.current;
         const wasTap =
+          Platform.OS !== 'web' &&
           c.pickEnabledRef.current &&
           c.touchStartLocRef.current !== null &&
           c.pinchDistRef.current === null &&

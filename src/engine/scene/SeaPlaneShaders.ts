@@ -24,6 +24,7 @@ uniform float uDepthOnly;     // 1 이면 깊이만 기록(볼륨 하늘 시 LAY
 varying float vDistM;
 varying float vDepthM;   // 수심 (m) — 물가 표현의 재료 (5단계)
 varying float vWater;    // 1 = 물, 0 = 뭍 (프래그먼트에서 버립니다)
+varying float vSeaDeep;  // 1 = 광역 해저 DEM 수심 3m 이상 심해 (빈 MVT 타일이 바다를 자르지 못하게 보호)
 varying float vBedSlope; // 바닥 기울기 (rise/run) — 포말 폭을 정합니다
 varying vec3  vGround;
 // 눈(메시 원점)에서 이 점으로 가는 단위 방향. 하늘 되비침의 거울 방향을
@@ -143,11 +144,12 @@ void main() {
   // 727화소 → 128화소). 그래서 3km 안은 30m 자료가 정하고, 성긴 마스크는
   // **그 밖에서만** 말합니다. 둘 다 없으면 예전처럼 전부 물 — 높이장이
   // 아예 없을 때의 평판 대체는 그대로 둡니다.
+  float farSeaH = uSeaMaskValid > 0.5 ? seaMask_elevationExtended(gc) : 0.0;
   float hm = -1.0;
   if (inside) {
     hm = hs;
   } else if (uSeaMaskValid > 0.5) {
-    hm = seaMask_elevationExtended(gc);
+    hm = farSeaH;
   } else if (uDemValid > 0.5) {
     hm = dem_elevationExtended(gc);
   }
@@ -155,6 +157,7 @@ void main() {
   //   같은 이름 주석 참고. 뭍 쪽으로 조금 넘어가도 그 자리에는 지형이 위에
   //   그려지므로 보이지 않고, 두 면이 어긋나 생기던 구멍만 없어집니다.
   vWater = hm <= uShoreOverlapM ? 1.0 : 0.0;
+  vSeaDeep = (uSeaMaskValid > 0.5 && farSeaH <= -3.0) ? 1.0 : 0.0;
 
   // 해수면 고도는 0 — 정의상 이것이 기준면입니다.
   vec3 p = gp_project(gc, 0.0, eye, r);
@@ -270,6 +273,7 @@ ${LIT2_ENCODE_GLSL}
 varying float vDistM;
 varying float vDepthM;
 varying float vWater;
+varying float vSeaDeep;
 varying float vBedSlope;
 varying vec3  vGround;
 varying vec3  vViewDir;
@@ -292,7 +296,7 @@ void main() {
   float seaNear = dem_seaAt(vGround.xz);
   float seaZone = uSeaMaskSeaValid > 0.5 ? seaFar : (uDemSeaValid > 0.5 ? seaNear : 1.0);
   if (vWater < 0.5 || seaZone < 0.5) discard;
-  if (uWaterMaskValid > 0.5) {
+  if (uWaterMaskValid > 0.5 && vSeaDeep < 0.5) {
     vec2 wUv = (vGround.xz + uWaterMaskEyeOffset + uWaterMaskHalfM) / max(1.0, 2.0 * uWaterMaskHalfM);
     if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
       float mvtWater = texture2D(uWaterMaskTex, wUv).g;

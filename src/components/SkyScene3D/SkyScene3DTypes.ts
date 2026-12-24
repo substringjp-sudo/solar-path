@@ -80,6 +80,14 @@ export const DEFAULT_SKY_SETTINGS: SkySettings = {
   volumetricAntiAlias: false,
 };
 
+export interface SkyContextMenuPick {
+  x: number;
+  y: number;
+  containerW: number;
+  containerH: number;
+  target: PickedTarget | null;
+}
+
 export interface SkyScene3DProps {
   sim: any;
   currentTime: Date;
@@ -141,6 +149,8 @@ export interface SkyScene3DProps {
    */
   pickEnabled?: boolean;
   onPickTarget?: (t: PickedTarget | null) => void;
+  /** 웹 전용 우클릭 컨텍스트 메뉴 콜백: 클릭한 컨테이너 좌표와 그 지점의 피킹 결과를 전달합니다. */
+  onContextMenuPick?: (info: SkyContextMenuPick) => void;
   /** 고른 대상 — 화면에 표시(고리)합니다. null 이면 표시 없음. */
   pickedTarget?: PickedTarget | null;
   /**

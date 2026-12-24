@@ -17,7 +17,8 @@ import { RIVER_CACHE_TAG } from './riverTrial';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 
 const TILE_SIZE_PX = 256;
-const WEB_DEM_TILE_TIMEOUT_MS = 10_000;
+const WEB_DEM_TILE_TIMEOUT_MS = 5_000;
+const WEB_CUSTOM_DEM_TIMEOUT_MS = 4_500;
 const WEB_DEM_MAX_ATTEMPTS = 2;
 
 async function decodeBlobToBitmap(blob: Blob): Promise<ImageBitmap | HTMLImageElement | null> {
@@ -64,7 +65,19 @@ async function fetchDemTileBitmap(
     }
   }
   if (tryCustomDem && zxy && !signal?.aborted) {
-    const customBytes = await fetchCustomDemTileBytes(zxy.z, zxy.x, zxy.y, signal);
+    const customCtl = new AbortController();
+    const customTimer = setTimeout(() => customCtl.abort(), WEB_CUSTOM_DEM_TIMEOUT_MS);
+    const onParentAbort = () => customCtl.abort();
+    signal?.addEventListener('abort', onParentAbort, { once: true });
+    let customBytes: Uint8Array | null = null;
+    try {
+      customBytes = await fetchCustomDemTileBytes(zxy.z, zxy.x, zxy.y, customCtl.signal);
+    } catch {
+      customBytes = null;
+    } finally {
+      clearTimeout(customTimer);
+      signal?.removeEventListener('abort', onParentAbort);
+    }
     if (customBytes && !signal?.aborted) {
       if (cacheKey) writeAuxBinaryCache(cacheKey, customBytes);
       const copy = new Uint8Array(customBytes.byteLength);

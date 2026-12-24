@@ -73,11 +73,13 @@ async function pruneDemDiskCacheIfNeeded(): Promise<void> {
 export const BASE_DEM_ASSET = require('../../../assets/dem/base_terrarium_z0.png');
 
 const TILE_DOWNLOAD_TIMEOUT_MS = 12_000;
+/** 자체 서버 PMTiles(RN XHR 연동) 전환 이후 기존 AWS 폴백 캐시를 우회하기 위한 캐시 버전 접두사 */
+const DEM_CACHE_PREFIX = 'geo2_';
 const inFlightDownloads = new Map<string, Promise<string>>();
 
 function demTileLocalUri(z: number, x: number, y: number): string | null {
   if (Platform.OS === 'web' || !CACHE_DIR) return null;
-  return `${CACHE_DIR}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`;
+  return `${CACHE_DIR}${DEM_CACHE_PREFIX}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`;
 }
 
 /** 손상된 로컬 DEM 타일 캐시를 제거해 다음 요청에서 정상 재다운로드되도록 합니다. */
@@ -87,7 +89,7 @@ export async function invalidateDemTileCache(z: number, x: number, y: number): P
     try { await FileSystem.deleteAsync(localUri, { idempotent: true }); } catch { /* ignore */ }
   }
   if (LEGACY_CACHE_DIR) {
-    try { await FileSystem.deleteAsync(`${LEGACY_CACHE_DIR}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`, { idempotent: true }); } catch { /* ignore */ }
+    try { await FileSystem.deleteAsync(`${LEGACY_CACHE_DIR}${DEM_CACHE_PREFIX}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`, { idempotent: true }); } catch { /* ignore */ }
   }
 }
 
@@ -144,13 +146,6 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
     }
     if (info.exists) {
       await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
-    }
-    if (LEGACY_CACHE_DIR) {
-      const legacyUri = `${LEGACY_CACHE_DIR}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`;
-      const legacyInfo = await FileSystem.getInfoAsync(legacyUri);
-      if (legacyInfo.exists && legacyInfo.size && legacyInfo.size >= 100) {
-        return legacyUri;
-      }
     }
   } catch { /* ignore */ }
 

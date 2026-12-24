@@ -194,6 +194,9 @@ export function useSky3D4(c: C4) {
       if (seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       demSerialRef.current += 1;
       volSettleRef.current = Math.max(volSettleRef.current, 18);
+      // 근거리 지형이 화면에 올라간 즉시 HeavyWorkOverlay(92% 대기)를 해제하고,
+      // 광역 60km 바다 마스크와 건물 평탄화는 백그라운드에서 이어 붙입니다.
+      setVolumetricStatus({ demBaking: false, terrainReady: true });
       applyEye();
       sceneDirtyRef.current = true;
       requestRender(8);
@@ -418,7 +421,7 @@ export function useSky3D4(c: C4) {
           }
           terrainFieldRef.current.setUrbanMask(mask);
           buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);
-          seaPlaneRef.current?.setWaterMask?.(terrainFieldRef.current.waterMaskTex(), mask.halfM);
+          seaPlaneRef.current?.setWaterMask?.(isPartial ? null : terrainFieldRef.current.waterMaskTex(), mask.halfM);
           urbanSerialRef.current += 1;
           applyEye();
           // 지도가 DEM 보다 늦게 왔으면 여기서 건물 자리 고도를 비동기 청크로 깎고 패치를 다시 꽂습니다.

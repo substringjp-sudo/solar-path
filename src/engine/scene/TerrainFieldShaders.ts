@@ -38,6 +38,7 @@ varying vec3  vNormal;
 varying vec2  vGround;   // 지상 좌표 (동, 남) m — 그림자 레이마치가 씁니다
 varying vec3  vViewDir;  // 눈(메시 원점)에서 이 점으로 — 연무 색이 씁니다
 varying float vSlantM;   // §117 눈에서 이 점까지 직선 거리(m) — 지형 거리 판이 씁니다
+varying float vSeaDeep;  // 1 = 광역 해저 DEM 수심 3m 이상 심해 (SeaPlane과 동일 기준)
 
 /**
  * 관측자 **발밑** 고도 — 반드시 DEM 자신이 정합니다.
@@ -172,6 +173,7 @@ void main() {
   // 곡률 강하를 빼 구름 슬랩의 구면 교차와 같은 기하로 둡니다.
   float dzM = h - eyeElevM - d * d / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
   vSlantM = sqrt(d * d + dzM * dzM);
+  vSeaDeep = (uDemFarValid > 0.5 && demFar_elevation(demFar_uv(demFar_inside(g) > 0.5 ? g : demFar_clampGround(g))) <= -3.0) ? 1.0 : 0.0;
   vViewDir = normalize(p);
 
   vec4 wp = modelMatrix * vec4(p, 1.0);
@@ -256,6 +258,7 @@ varying float vDistM;
 varying float vElevM;
 varying vec2  vGround;
 varying float vSlantM;
+varying float vSeaDeep;
 
 float tf_fineWeight(vec2 g) {
   float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
@@ -296,6 +299,7 @@ void main() {
   vec3 p = gp_project(g, h, eyeElevM, r);
   float dzM = h - eyeElevM - d * d / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
   vSlantM = sqrt(d * d + dzM * dzM);
+  vSeaDeep = (uDemFarValid > 0.5 && demFar_elevation(demFar_uv(demFar_inside(g) > 0.5 ? g : demFar_clampGround(g))) <= -3.0) ? 1.0 : 0.0;
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
 }
 `;
@@ -308,21 +312,23 @@ ${demGlsl('demFar', { seaOnly: true })}
 ${TERRAIN_DIST_GLSL}
 uniform sampler2D uUrbanTex;
 uniform float uUrbanValid;
+uniform float uMvtWaterValid;
 uniform float uUrbanHalfM;
 uniform vec2  uUrbanEyeOffset;
 varying float vDistM;
 varying float vElevM;
 varying vec2  vGround;
 varying float vSlantM;
+varying float vSeaDeep;
 
 void main() {
   float seaFar = demFar_seaAt(vGround);
   float seaNear = dem_seaAt(vGround);
   float seaVal = uDemFarSeaValid > 0.5 ? seaFar : (uDemSeaValid > 0.5 ? seaNear : 1.0);
   vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
-  float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uUrbanValid);
+  float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uMvtWaterValid);
   float mw = texture2D(uUrbanTex, clamp(wUv, 0.0, 1.0)).g;
-  bool mvtDryLand = inW > 0.5 && mw < 0.25;
+  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && mw < 0.25;
   if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
 }
@@ -348,6 +354,7 @@ varying vec3  vNormal;
 varying vec2  vGround;
 varying vec3  vViewDir;
 varying float vSlantM;
+varying float vSeaDeep;
 
 float tf_fineWeight(vec2 g) {
   float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
@@ -403,6 +410,7 @@ void main() {
   vec3 p = gp_project(g, h, eyeElevM, r);
   float dzM = h - eyeElevM - d * d / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
   vSlantM = sqrt(d * d + dzM * dzM);
+  vSeaDeep = (uDemFarValid > 0.5 && demFar_elevation(demFar_uv(demFar_inside(g) > 0.5 ? g : demFar_clampGround(g))) <= -3.0) ? 1.0 : 0.0;
   vViewDir = normalize(p);
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
 }
@@ -416,6 +424,7 @@ ${demGlsl('demFar', { seaOnly: true })}
 uniform float uDepthOnly;
 uniform sampler2D uUrbanTex;
 uniform float uUrbanValid;
+uniform float uMvtWaterValid;
 uniform float uUrbanHalfM;
 uniform vec2  uUrbanEyeOffset;
 uniform float uSunAzRad;
@@ -430,15 +439,16 @@ varying float vDistM;
 varying float vElevM;
 varying vec3  vNormal;
 varying vec2  vGround;
+varying float vSeaDeep;
 
 void main() {
   float seaFar = demFar_seaAt(vGround);
   float seaNear = dem_seaAt(vGround);
   float seaVal = uDemFarSeaValid > 0.5 ? seaFar : (uDemSeaValid > 0.5 ? seaNear : 1.0);
   vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
-  float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uUrbanValid);
+  float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uMvtWaterValid);
   float mw = texture2D(uUrbanTex, clamp(wUv, 0.0, 1.0)).g;
-  bool mvtDryLand = inW > 0.5 && mw < 0.25;
+  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && mw < 0.25;
   if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   if (uDepthOnly > 0.5) {
     gl_FragColor = vec4(0.0);

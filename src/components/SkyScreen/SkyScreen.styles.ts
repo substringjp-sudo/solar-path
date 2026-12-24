@@ -19,6 +19,17 @@ export const overlayStyles = StyleSheet.create({
   objectPanel: { position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: LAYER.hud + 2 },
   // 새 화면 틀: 아래는 유리 막대가 쓰므로 고른 대상 정보는 위(읽음 줄 아래)에 둡니다.
   objectPanelTop: { position: 'absolute', left: 12, right: 12, top: belowHeader(42), zIndex: LAYER.hud + 9 },
+  // 웹 전용: 객체 선택 시 우측에 넓고 자세한 사이드 패널로 표시합니다.
+  objectPanelRight: {
+    position: 'absolute',
+    right: 16,
+    top: belowHeader(16),
+    bottom: 124,
+    width: 376,
+    maxWidth: '44%' as any,
+    zIndex: 38,
+    justifyContent: 'flex-start',
+  },
   // 고른 대상이 없을 때의 장면 저장 줄: 도구 열었을 때 하단 툴독 위에 배치
   sceneBar: { position: 'absolute', left: 12, right: 12, bottom: 72, zIndex: LAYER.hud + 2 },
   sandboxDock: {
@@ -59,6 +70,17 @@ export const overlayStyles = StyleSheet.create({
     paddingVertical: 9,
     zIndex: LAYER.hud + 5,
     gap: 6,
+  },
+  buildBannerDesktop: {
+    left: undefined,
+    right: undefined,
+    alignSelf: 'center',
+    width: 320,
+    maxWidth: '90%' as any,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.24)',
+    backgroundColor: 'rgba(11, 18, 32, 0.86)',
   },
   buildLabel: {
     fontSize: 11,

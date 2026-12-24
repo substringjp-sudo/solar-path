@@ -67,7 +67,7 @@ const DesktopSplitLayout: React.FC<DesktopSplitLayoutProps> = ({
       {skyEl}
       <View pointerEvents="box-none" style={styles.desktopDockWrap}>
         <View pointerEvents="box-none" style={styles.desktopDockInner}>
-          <FixedDockOutlet activeTab={activeTab} />
+          <FixedDockOutlet activeTab={activeTab} overlayOnly />
         </View>
       </View>
     </View>
@@ -141,7 +141,16 @@ export const TabNavigator: React.FC<TabNavigatorProps> = ({
 }) => {
   const { width, height, isDesktop, sidePanelWidth } = useLayoutMode();
   const language = useCelestialStore((s) => s.language);
-  const [desktopSideOpen, setDesktopSideOpen] = useState(true);
+  // 데이터 패널은 기본 닫힘 — 화면 폭이 매우 넓을 때(1680px 이상)만 자동으로 엽니다.
+  const isUltraWide = isDesktop && width >= 1680;
+  const [desktopSideOpen, setDesktopSideOpen] = useState(() => isUltraWide);
+  const prevUltraWideRef = useRef(isUltraWide);
+  useEffect(() => {
+    if (prevUltraWideRef.current !== isUltraWide) {
+      prevUltraWideRef.current = isUltraWide;
+      setDesktopSideOpen(isUltraWide);
+    }
+  }, [isUltraWide]);
   useDesktopSideToggleKey(isDesktop, setDesktopSideOpen);
 
   const activeIndex = TAB_ORDER.indexOf(activeTab);

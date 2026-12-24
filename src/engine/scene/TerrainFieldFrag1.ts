@@ -107,6 +107,7 @@ uniform float uTerrainAttrValid;
 #endif
 uniform sampler2D uUrbanTex;
 uniform float uUrbanValid;
+uniform float uMvtWaterValid;
 uniform float uUrbanHalfM;
 #if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uLandcoverTex;   // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
@@ -191,6 +192,7 @@ varying vec3  vNormal;
 varying vec2  vGround;
 varying vec3  vViewDir;
 varying float vSlantM;
+varying float vSeaDeep;
 ${TERRAIN_DIST_GLSL}
 #ifdef TERRAIN_LIT_OUT
 // 지형 빛 판은 출력이 셋입니다(MRT×3) — 0: sqrt(알베도) · 해 몫, 1: 하늘빛 몫 · 젖음 · 구름 투과 (LIT2_ENCODE_GLSL), 2: 지형 거리(terrainDistEncode).
@@ -492,7 +494,7 @@ void main() {
   float seaNearZ = dem_seaAt(vGround);
   bool isSeaZone = (uDemFarSeaValid > 0.5 ? seaFarZ : (uDemSeaValid > 0.5 ? seaNearZ : 1.0)) > 0.5;
   float mvtWaterHere = -1.0;
-  if (uUrbanValid > 0.5) {
+  if (uMvtWaterValid > 0.5 && vSeaDeep < 0.5) {
     vec2 wUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
     if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
       mvtWaterHere = texture2D(uUrbanTex, wUv).g;
