@@ -1,9 +1,9 @@
 /**
- * WebGpuCloudWeather.web.ts — WebGL2 엔진과 **같은 구름 분포**(24 km 날씨 타일)를 WebGPU 엔진의 중·상층에 넘깁니다.
+ * WebGpuCloudWeather.web.ts — WebGL2 엔진과 **같은 구름 분포**(24 km 날씨 타일)를 WebGPU 엔진의 저·중·상층에 넘깁니다.
  *
  * - 층 목록(종류 · 운량 · 밑면 · 두께 · 바람)은 `buildLiveScene`, 무늬는 `getOrBakeWeatherCpu`(네이티브 WASM 굽기 · 디스크 캐시 공유).
  * - 소광 · 연직 단면은 앱과 같은 물리 값(`layerPhysics`)이고, 셰이더는 그 숫자만 읽습니다(volumetricClouds.wgsl.ts).
- * - 거시 운량 고리(macro: 1)와 `tileCoverEnvelope`로 24 km 날씨 타일 운량을 하루 기준으로 고정해 두고, 실제 층별 운량 문턱은 셰이더에서 자릅니다. 저층은 기존 WebGPU 행진 그대로.
+ * - 거시 운량 고리(macro: 1)와 `tileCoverEnvelope`로 24 km 날씨 타일 운량을 하루 기준으로 고정해 두고, 실제 층별 운량 문턱은 셰이더에서 자릅니다.
  */
 import { cellLanes, noiseTile } from '../engine/volumetric/cloudCells';
 import { flowParam } from '../engine/volumetric/cloudFlowShader';
@@ -52,11 +52,20 @@ export async function loadWebGpuCloudWeather(
   const cells = cellLanes(plan.gl, input.layers.slice(0, 4).map((L) => L.cover), plan.inputs.map((L) => L.thicknessM ?? 500));
 
   const lanes: WebGpuCloudLane[] = [];
-  for (let i = 0; i < plan.inputs.length && lanes.length < WEBGPU_CLOUD_LANES; i++) {
+  let hasLow = false;
+  let midHighCount = 0;
+  for (let i = 0; i < plan.inputs.length; i++) {
     const L = plan.inputs[i];
     const g: GenusLayer | null = plan.gl[i];
     const band = bandOfInput(L);
-    if (!g || band === 'low') continue;
+    if (!g) continue;
+    if (band === 'low') {
+      if (hasLow) continue;
+      hasLow = true;
+    } else {
+      if (midHighCount >= WEBGPU_CLOUD_LANES) continue;
+      midHighCount++;
+    }
 
     const env = genusEnvelope(g);
     const shape = genusLayerShape(g, true);
