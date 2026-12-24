@@ -6,6 +6,8 @@
  * Phase 3: `rgba16float` 선형 HDR 버퍼 + 3층 볼류메트릭 구름 · 강수(비/눈) · 블룸/ACES 후처리 · GPU 장노출 누적
  */
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
+import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
+import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { SKY_ATMOSPHERE_WGSL } from './shaders/skyAtmosphere.wgsl';
 import { WebGpuAtmosphereEffects } from './WebGpuAtmosphereEffects.web';
 import { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
@@ -230,8 +232,22 @@ export class WebGpuSkyEngine {
     this.world.setBuildings(mesh);
   }
 
+  setUrbanMask(mask: UrbanMaskResult | null): void {
+    if (this.disposed) return;
+    this.world.setUrbanMask(mask);
+  }
+
+  setFarCity(lights: FarBuildingLightData | null, roads: FarRoadMeshData | null): void {
+    if (this.disposed) return;
+    this.world.setFarCity(lights, roads);
+  }
+
   getBuildingCount(): number {
     return this.world.getBuildingCount();
+  }
+
+  getFarBuildingCount(): number {
+    return this.world.getFarBuildingCount();
   }
 
   private ensureTargets(input: WebGpuSkyFrameInput): { pixelW: number; pixelH: number; depthTex: MinimalGPUTexture; hdrView: unknown } {
@@ -336,11 +352,12 @@ export class WebGpuSkyEngine {
     f[15] = lstRad;
     f[16] = input.latitudeDeg * DEG2RAD;
     f[17] = flagBits;
+    const horizonHazeExt = Math.max(0, input.fogExtKm + Math.max(0, input.betaMie - 0.015) * 1.15);
     f[18] = input.timeSec;
-    f[19] = 0;
+    f[19] = horizonHazeExt;
     this.device.queue.writeBuffer(this.frameUniformBuffer, 0, this.frameData);
 
-    // 2) 지형·바다·건물 월드 유니폼 갱신
+    // 2) 지형·바다·건물·원거리 도시 월드 유니폼 갱신
     this.world.updateUniforms({
       eyePosM: [0, eyeY, 0],
       eyeAltitudeKm,
@@ -360,6 +377,9 @@ export class WebGpuSkyEngine {
       nightWindowRate: input.nightWindowRate,
       nightWindowGlow: input.nightWindowGlow,
       cloudSunTrans,
+      betaMie: input.betaMie,
+      fogExtKm: input.fogExtKm,
+      hazeTopKm: input.hazeTopKm,
     });
 
     // 3) 선형 HDR 씬 패스: 물리 하늘 → 3층 볼류메트릭 구름 → DEM 지형/해수면 → 3D 건물 → 강수(비/눈)

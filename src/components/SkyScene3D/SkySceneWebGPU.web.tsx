@@ -18,7 +18,18 @@ import type { WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { mono as monoFont } from '../../theme/tokens';
 import { fetchNearbyBuildings } from '../../utils/buildings/buildingTiles';
+import {
+  buildFarBuildingLights,
+  buildFarRoadMeshData,
+  loadFarBuildings,
+  readFarLightDiskCache,
+  writeFarLightDiskCache,
+} from '../../utils/buildings/farBuildingsLoad';
+import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
+import type { HeightSampler } from '../../utils/terrain/demPick';
 import { L3 } from '../../utils/ui/i18n';
+import { makeAtmosphereParams } from '../../utils/weather/atmosphere';
+import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
 import type { CloudData } from '../../utils/weather/weatherTypes';
 import { setPrimarySky } from './primarySky';
 import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
@@ -29,7 +40,12 @@ export interface SkySceneWebGPUProps extends SkyScene3DProps {
   onFallbackToWebGL?: (reason: string) => void;
 }
 
-function extractWeatherSnapshot(interpolatedWeather: any[] | undefined): {
+function extractWeatherSnapshot(
+  interpolatedWeather: any[] | undefined,
+  latDeg: number,
+  groundElevM: number,
+  eyeHeightM: number,
+): {
   cloudLow: number;
   cloudMid: number;
   cloudHigh: number;
@@ -40,6 +56,9 @@ function extractWeatherSnapshot(interpolatedWeather: any[] | undefined): {
   windV: number;
   precipMmH: number;
   tempC: number;
+  betaMie: number;
+  fogExtKm: number;
+  hazeTopKm: number;
 } {
   const obs: Partial<CloudData> | undefined = Array.isArray(interpolatedWeather) ? interpolatedWeather[0] : undefined;
   const pct = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v / 100)) : 0);
@@ -48,6 +67,23 @@ function extractWeatherSnapshot(interpolatedWeather: any[] | undefined): {
   // km/h → m/s 변환
   const windU = num(obs?.windULow, 12) / 3.6;
   const windV = num(obs?.windVLow, 4) / 3.6;
+
+  const aer = obs ? aerosolOpticsFromObs(obs, eyeHeightM, groundElevM) : null;
+  const atm = makeAtmosphereParams({
+    visibilityM: obs?.visibility,
+    humidityPct: obs?.humidity,
+    pm25: obs?.pm25,
+    aod550: aer?.aod ?? obs?.aod550,
+    dustUgM3: obs?.dust,
+    pm10: obs?.pm10,
+    observerElevM: groundElevM + eyeHeightM,
+    latitude: latDeg,
+  });
+  const betaMie = Math.max(0.015, Math.min(1.5, aer?.aod ?? atm.betaMie));
+  const fogExtKm = Math.max(0, aer?.fog?.extKm ?? 0);
+  const hazeTopKm = aer?.fog
+    ? Math.max(0.08, Math.min(0.6, aer.fog.depthM / 1000))
+    : Math.max(0.25, Math.min(3.0, aer?.mix?.mixKm ?? 1.5));
 
   return {
     cloudLow: pct(obs?.low),
@@ -60,6 +96,9 @@ function extractWeatherSnapshot(interpolatedWeather: any[] | undefined): {
     windV,
     precipMmH: Math.max(0, num(obs?.precipitation, 0)),
     tempC: num(obs?.t2mC, 12),
+    betaMie,
+    fogExtKm,
+    hazeTopKm,
   };
 }
 
@@ -108,7 +147,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const [ready, setReady] = useState(false);
   const [lutMs, setLutMs] = useState<number | null>(null);
   const [demReady, setDemReady] = useState(false);
+  const [urbanReady, setUrbanReady] = useState(false);
   const [bldCount, setBldCount] = useState<number>(0);
+  const [farBldCount, setFarBldCount] = useState<number>(0);
   const [fps, setFps] = useState<number | null>(null);
   const [adapterLabel, setAdapterLabel] = useState<string>(() => getCachedWebGpuCapability()?.adapterName ?? 'WebGPU');
 
@@ -131,7 +172,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const dateMs = currentTime instanceof Date ? currentTime.getTime() : Date.now();
   const fallbackElevM = Number(location?.coords?.altitude) || 35;
   const groundElevRef = useRef<number>(fallbackElevM);
-  const wx = extractWeatherSnapshot(interpolatedWeather);
+  const wx = extractWeatherSnapshot(interpolatedWeather, latDeg, groundElevRef.current, eyeHeightM);
 
   const liveRef = useRef({
     sunAltitude,
@@ -295,6 +336,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       windV: L.wx.windV,
       precipMmH: L.wx.precipMmH,
       tempC: L.wx.tempC,
+      betaMie: L.wx.betaMie,
+      fogExtKm: L.wx.fogExtKm,
+      hazeTopKm: L.wx.hazeTopKm,
       shadowLift: overrides?.shadowLift ?? 0,
       timeSec: overrides?.timeSec ?? performance.now() * 0.001,
     };
@@ -393,14 +437,15 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     };
   }, [drawNow, setAppReady]);
 
-  // 2) 위치 변경 또는 강제 리로드 시 근거리/원거리 DEM + 3D 건물 비동기 로드
+  // 2) 위치 변경 또는 강제 리로드 시 근거리/원거리 DEM + 도시 도로/하천 마스크 + 근거리/원거리 건물 비동기 로드
   useEffect(() => {
     if (!ready || !engineRef.current) return undefined;
     const ctl = new AbortController();
     let active = true;
+    const forceRefresh = cityReloadNonce > 0;
 
     void loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal)
-      .then(({ near, far }) => {
+      .then(async ({ near, far }) => {
         if (!active || !engineRef.current) return;
         engineRef.current.setDemPatches(near, far);
         const sampled = sampleWebGpuDemElevM(near, 0, 0) ?? sampleWebGpuDemElevM(far, 0, 0);
@@ -408,12 +453,60 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           groundElevRef.current = Math.max(0, sampled);
         }
         setDemReady(Boolean(near || far));
+
+        // 원거리 건물·간선도로(900m~30km): 디스크 캐시 우선, 없으면 MVT 타일 비동기 로드
+        if (!forceRefresh) {
+          try {
+            const cached = await readFarLightDiskCache(latDeg, lonDeg);
+            if (!active || !engineRef.current) return;
+            if (cached && (cached.lights || cached.roads)) {
+              engineRef.current.setFarCity(cached.lights, cached.roads);
+              setFarBldCount(cached.lights?.silCount ?? 0);
+              return;
+            }
+          } catch { /* fallback to network */ }
+        }
+
+        const sample: HeightSampler = (eastM, southM) =>
+          sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
+        const eyeM = groundElevRef.current + Math.max(1.6, liveRef.current.eyeHeightM);
+        try {
+          const res = await loadFarBuildings({
+            lat: latDeg,
+            lon: lonDeg,
+            eyeM,
+            sample,
+            signal: ctl.signal,
+            dropRings: true,
+            maxTiles: 96,
+            concurrency: 4,
+            fetchConcurrency: 6,
+            forceRefresh,
+          });
+          if (!active || !engineRef.current) return;
+          const lights = buildFarBuildingLights(res.tiles.values(), latDeg, lonDeg);
+          const roads = buildFarRoadMeshData(res.tiles.values(), latDeg, lonDeg);
+          engineRef.current.setFarCity(lights, roads);
+          setFarBldCount(lights?.silCount ?? 0);
+          void writeFarLightDiskCache(latDeg, lonDeg, lights, null, roads);
+        } catch { /* ignore */ }
+      })
+      .catch(() => {});
+
+    void fetchUrbanMask(latDeg, lonDeg, {
+      signal: ctl.signal,
+      forceRefresh,
+    })
+      .then((mask) => {
+        if (!active || !engineRef.current) return;
+        engineRef.current.setUrbanMask(mask);
+        setUrbanReady(Boolean(mask));
       })
       .catch(() => {});
 
     void fetchNearbyBuildings(latDeg, lonDeg, {
       signal: ctl.signal,
-      forceRefresh: cityReloadNonce > 0,
+      forceRefresh,
     })
       .then((mesh) => {
         if (!active || !engineRef.current) return;
@@ -583,7 +676,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     fps != null ? `${fps}fps` : null,
     lutMs != null ? `LUT ${lutMs}ms` : null,
     demReady ? 'DEM' : null,
+    urbanReady ? 'URB' : null,
     bldCount > 0 ? `BLD ${bldCount}` : null,
+    farBldCount > 0 ? `FAR ${farBldCount}` : null,
     wx.precipMmH > 0.02 ? (wx.tempC <= 1.5 ? 'SNOW' : 'RAIN') : null,
     adapterLabel,
   ].filter(Boolean).join(' · ');

@@ -1,13 +1,17 @@
 /**
- * WebGpuSceneWorld.web.ts — Phase 2 순수 WebGPU 지형 · 해수면 · 3D 건물 월드 리소스 및 렌더러.
+ * WebGpuSceneWorld.web.ts — Phase 2+ 순수 WebGPU 지형 · 해수면 · 내륙 하천 · 근거리/원거리 도로 · 3D 건물 · 원거리 건물 렌더러.
  *
  * - 근거리/원거리 Terrarium DEM 텍스처(`rgba8unorm`, 256바이트 행 정렬 업로드) + 외해 바다 마스크
+ * - MVT 도시·수계 텍스처(`urbanTex`: R=도시, G=강/호수, B=건물 주변) + 포장·하천·가로등 텍스처(`paveTex`: R=시멘트 SDF, G=아스팔트 SDF, B=고해상도 하천, A=가로등 빛웅덩이)
  * - 동심원 극좌표 지형/해수면 메쉬 정점·인덱스 버퍼
- * - `BuildingMeshData` 5개 정점 버퍼(positions, normals, groundPos, wallCoords, styles) 동적 업로드
- * - 명시적 공용 BindGroupLayout(binding 0..9) + Reverse-Z `depth32float` 깊이 테스트
+ * - 근거리 3D 건물(`BuildingMeshData`) + 원거리 건물 실루엣(`FarBuildingLightData`) + 원거리 간선도로 리본(`FarRoadMeshData`)
+ * - 명시적 공용 BindGroupLayout(binding 0..11) + Reverse-Z `depth32float` 깊이 테스트
  */
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
+import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
+import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { BUILDINGS_WGSL } from './shaders/buildings.wgsl';
+import { FAR_BLD_SIL_WGSL, FAR_ROAD_WGSL } from './shaders/farCity.wgsl';
 import { TERRAIN_SEA_WGSL } from './shaders/terrainSea.wgsl';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
@@ -22,8 +26,8 @@ import {
   type WebGpuDemPatchData,
 } from './webgpuTypes';
 
-// WorldUniforms: 10 x vec4<f32> = 40 floats = 160 bytes
-const WORLD_UNIFORM_FLOATS = 40;
+// WorldUniforms: 12 x vec4<f32> = 48 floats = 192 bytes
+const WORLD_UNIFORM_FLOATS = 48;
 const WORLD_UNIFORM_BYTES = WORLD_UNIFORM_FLOATS * 4;
 
 function uploadRgba8Texture(
@@ -62,7 +66,7 @@ function uploadRgba8Texture(
   return tex;
 }
 
-function createPlaceholderDemTexture(device: MinimalGPUDevice, r: number, g: number, b: number, a: number, label: string): MinimalGPUTexture {
+function createPlaceholderTexture(device: MinimalGPUDevice, r: number, g: number, b: number, a: number, label: string): MinimalGPUTexture {
   const px = new Uint8Array([r, g, b, a]);
   return uploadRgba8Texture(device, px, 1, 1, label);
 }
@@ -75,6 +79,22 @@ interface BuildingGpuBuffers {
   styles: MinimalGPUBuffer;
   vertexCount: number;
   buildingCount: number;
+}
+
+interface FarSilGpuBuffers {
+  positions: MinimalGPUBuffer;
+  sides: MinimalGPUBuffer;
+  indices: MinimalGPUBuffer;
+  indexCount: number;
+  silCount: number;
+}
+
+interface FarRoadGpuBuffers {
+  positions: MinimalGPUBuffer;
+  offsets: MinimalGPUBuffer;
+  indices: MinimalGPUBuffer;
+  indexCount: number;
+  segCount: number;
 }
 
 export interface WorldFrameParams {
@@ -96,6 +116,9 @@ export interface WorldFrameParams {
   nightWindowRate: number;
   nightWindowGlow: number;
   cloudSunTrans: number;
+  betaMie: number;
+  fogExtKm: number;
+  hazeTopKm: number;
 }
 
 export class WebGpuSceneWorld {
@@ -106,23 +129,30 @@ export class WebGpuSceneWorld {
   private readonly bindGroupLayout: unknown;
   private readonly terrainPipeline: unknown;
   private readonly buildingPipeline: unknown;
+  private readonly farSilPipeline: unknown;
+  private readonly farRoadPipeline: unknown;
 
   // 지형 동심원 메쉬 버퍼
   private readonly terrainVb: MinimalGPUBuffer;
   private readonly terrainIb: MinimalGPUBuffer;
   private readonly terrainIndexCount: number;
 
-  // DEM / 바다 마스크 텍스처 및 메타
+  // DEM / 바다 / 도시 / 포장·하천 텍스처 및 메타
   private nearDemTex: MinimalGPUTexture;
   private farDemTex: MinimalGPUTexture;
   private seaMaskTex: MinimalGPUTexture;
+  private urbanTex: MinimalGPUTexture;
+  private paveTex: MinimalGPUTexture;
   private nearMeta = { obsU: 0, obsV: 0, tileSpanM: 1, blockTiles: 0 };
   private farMeta = { obsU: 0, obsV: 0, tileSpanM: 1, blockTiles: 0 };
   private seaMaskValid = false;
+  private urbanMeta = { halfM: 3200, valid: false, paveHalfM: 1600, paveValid: false };
   private worldBindGroup: unknown;
 
-  // 3D 건물 정점 버퍼
+  // 3D 건물 · 원거리 건물 실루엣 · 원거리 도로 버퍼
   private buildingBuffers: BuildingGpuBuffers | null = null;
+  private farSilBuffers: FarSilGpuBuffers | null = null;
+  private farRoadBuffers: FarRoadGpuBuffers | null = null;
   private disposed = false;
 
   constructor(device: MinimalGPUDevice, format: string, atmLut: WebGpuAtmosphereLut) {
@@ -136,9 +166,11 @@ export class WebGpuSceneWorld {
     });
 
     // 1x1 플레이스홀더 텍스처 (Terrarium 0m = R=128, G=0, B=0, A=255)
-    this.nearDemTex = createPlaceholderDemTexture(device, 128, 0, 0, 255, 'ForeScape.NearDemPlaceholder');
-    this.farDemTex = createPlaceholderDemTexture(device, 128, 0, 0, 255, 'ForeScape.FarDemPlaceholder');
-    this.seaMaskTex = createPlaceholderDemTexture(device, 0, 0, 0, 255, 'ForeScape.SeaMaskPlaceholder');
+    this.nearDemTex = createPlaceholderTexture(device, 128, 0, 0, 255, 'ForeScape.NearDemPlaceholder');
+    this.farDemTex = createPlaceholderTexture(device, 128, 0, 0, 255, 'ForeScape.FarDemPlaceholder');
+    this.seaMaskTex = createPlaceholderTexture(device, 0, 0, 0, 255, 'ForeScape.SeaMaskPlaceholder');
+    this.urbanTex = createPlaceholderTexture(device, 0, 0, 0, 255, 'ForeScape.UrbanPlaceholder');
+    this.paveTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
 
     // 동심원 지형 메쉬 업로드
     const mesh = buildRadialTerrainMesh(160, 110, 65000);
@@ -157,7 +189,7 @@ export class WebGpuSceneWorld {
     });
     device.queue.writeBuffer(this.terrainIb, 0, mesh.indices);
 
-    // 명시적 공용 BindGroupLayout (지형/건물 파이프라인 공용)
+    // 명시적 공용 BindGroupLayout (지형/건물/원거리 도시 파이프라인 공용, binding 0..11)
     const vf = GPU_SHADER_STAGE.VERTEX | GPU_SHADER_STAGE.FRAGMENT;
     this.bindGroupLayout = device.createBindGroupLayout({
       label: 'ForeScape.WorldBGL',
@@ -172,6 +204,8 @@ export class WebGpuSceneWorld {
         { binding: 7, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 8, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 9, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 10, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 11, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
       ],
     });
     const pipelineLayout = device.createPipelineLayout({
@@ -179,7 +213,7 @@ export class WebGpuSceneWorld {
       bindGroupLayouts: [this.bindGroupLayout],
     });
 
-    // 지형 + 해수면 파이프라인
+    // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인
     const terrainModule = device.createShaderModule({
       label: 'ForeScape.TerrainSeaWGSL',
       code: TERRAIN_SEA_WGSL,
@@ -213,7 +247,7 @@ export class WebGpuSceneWorld {
       },
     });
 
-    // 3D 건물 파이프라인 (5개 정점 속성 슬롯)
+    // 2) 근거리 3D 건물 + 창문 내부/반사 파이프라인 (5개 정점 속성 슬롯)
     const buildingModule = device.createShaderModule({
       label: 'ForeScape.BuildingsWGSL',
       code: BUILDINGS_WGSL,
@@ -248,6 +282,78 @@ export class WebGpuSceneWorld {
       },
     });
 
+    // 3) 원거리 건물 실루엣 + 야간 창문 파이프라인 (900m ~ 30km)
+    const farSilModule = device.createShaderModule({
+      label: 'ForeScape.FarBldSilWGSL',
+      code: FAR_BLD_SIL_WGSL,
+    });
+    this.farSilPipeline = device.createRenderPipeline({
+      label: 'ForeScape.FarBldSilPipeline',
+      layout: pipelineLayout,
+      vertex: {
+        module: farSilModule,
+        entryPoint: 'vsMain',
+        buffers: [
+          { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
+          { arrayStride: 4, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32' }] },
+        ],
+      },
+      fragment: {
+        module: farSilModule,
+        entryPoint: 'fsMain',
+        targets: [{ format }],
+      },
+      primitive: {
+        topology: 'triangle-list',
+        cullMode: 'none',
+      },
+      depthStencil: {
+        format: 'depth32float',
+        depthWriteEnabled: true,
+        depthCompare: 'greater',
+      },
+    });
+
+    // 4) 원거리 연속 간선도로 리본 파이프라인 (820m ~ 26km, 알파 블렌딩)
+    const farRoadModule = device.createShaderModule({
+      label: 'ForeScape.FarRoadWGSL',
+      code: FAR_ROAD_WGSL,
+    });
+    this.farRoadPipeline = device.createRenderPipeline({
+      label: 'ForeScape.FarRoadPipeline',
+      layout: pipelineLayout,
+      vertex: {
+        module: farRoadModule,
+        entryPoint: 'vsMain',
+        buffers: [
+          { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
+          { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x3' }] },
+        ],
+      },
+      fragment: {
+        module: farRoadModule,
+        entryPoint: 'fsMain',
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+              alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
+            },
+          },
+        ],
+      },
+      primitive: {
+        topology: 'triangle-list',
+        cullMode: 'none',
+      },
+      depthStencil: {
+        format: 'depth32float',
+        depthWriteEnabled: false,
+        depthCompare: 'greater-equal',
+      },
+    });
+
     this.rebuildBindGroup();
   }
 
@@ -266,6 +372,8 @@ export class WebGpuSceneWorld {
         { binding: 7, resource: this.nearDemTex.createView() },
         { binding: 8, resource: this.farDemTex.createView() },
         { binding: 9, resource: this.seaMaskTex.createView() },
+        { binding: 10, resource: this.urbanTex.createView() },
+        { binding: 11, resource: this.paveTex.createView() },
       ],
     });
   }
@@ -286,7 +394,7 @@ export class WebGpuSceneWorld {
         blockTiles: near.blockTiles,
       };
     } else {
-      this.nearDemTex = createPlaceholderDemTexture(this.device, 128, 0, 0, 255, 'ForeScape.NearDemPlaceholder');
+      this.nearDemTex = createPlaceholderTexture(this.device, 128, 0, 0, 255, 'ForeScape.NearDemPlaceholder');
       this.nearMeta = { obsU: 0, obsV: 0, tileSpanM: 1, blockTiles: 0 };
     }
 
@@ -312,12 +420,12 @@ export class WebGpuSceneWorld {
         this.seaMaskTex = uploadRgba8Texture(this.device, rgba, far.size, far.size, 'ForeScape.SeaMaskTex');
         this.seaMaskValid = true;
       } else {
-        this.seaMaskTex = createPlaceholderDemTexture(this.device, 0, 0, 0, 255, 'ForeScape.SeaMaskPlaceholder');
+        this.seaMaskTex = createPlaceholderTexture(this.device, 0, 0, 0, 255, 'ForeScape.SeaMaskPlaceholder');
         this.seaMaskValid = false;
       }
     } else {
-      this.farDemTex = createPlaceholderDemTexture(this.device, 128, 0, 0, 255, 'ForeScape.FarDemPlaceholder');
-      this.seaMaskTex = createPlaceholderDemTexture(this.device, 0, 0, 0, 255, 'ForeScape.SeaMaskPlaceholder');
+      this.farDemTex = createPlaceholderTexture(this.device, 128, 0, 0, 255, 'ForeScape.FarDemPlaceholder');
+      this.seaMaskTex = createPlaceholderTexture(this.device, 0, 0, 0, 255, 'ForeScape.SeaMaskPlaceholder');
       this.farMeta = { obsU: 0, obsV: 0, tileSpanM: 1, blockTiles: 0 };
       this.seaMaskValid = false;
     }
@@ -327,6 +435,81 @@ export class WebGpuSceneWorld {
     try { prevNear.destroy(); } catch { /* ignore */ }
     try { prevFar.destroy(); } catch { /* ignore */ }
     try { prevSea.destroy(); } catch { /* ignore */ }
+  }
+
+  setUrbanMask(mask: UrbanMaskResult | null): void {
+    if (this.disposed) return;
+
+    const prevUrban = this.urbanTex;
+    const prevPave = this.paveTex;
+
+    if (!mask || mask.size <= 0) {
+      this.urbanTex = createPlaceholderTexture(this.device, 0, 0, 0, 255, 'ForeScape.UrbanPlaceholder');
+      this.paveTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
+      this.urbanMeta = { halfM: 3200, valid: false, paveHalfM: 1600, paveValid: false };
+      this.rebuildBindGroup();
+      try { prevUrban.destroy(); } catch { /* ignore */ }
+      try { prevPave.destroy(); } catch { /* ignore */ }
+      return;
+    }
+
+    const n = mask.size;
+    const uRgba = new Uint8Array(n * n * 4);
+    const wData = mask.water;
+    // 건물 덮개(512²)를 urban 크기(256²)로 축소해 B 채널에 패킹
+    const bldData = mask.bld?.data;
+    const bldSize = mask.bld?.size ?? 0;
+    const scale = bldSize > 0 ? bldSize / n : 0;
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const idx = y * n + x;
+        const o = idx * 4;
+        uRgba[o] = mask.data[idx] ?? 0;
+        uRgba[o + 1] = wData ? (wData[idx] ?? 0) : 0;
+        if (bldData && bldSize > 0) {
+          const bx = Math.min(bldSize - 1, Math.floor(x * scale));
+          const by = Math.min(bldSize - 1, Math.floor(y * scale));
+          uRgba[o + 2] = Math.max(mask.data[idx] ?? 0, bldData[by * bldSize + bx] ?? 0);
+        } else {
+          uRgba[o + 2] = mask.data[idx] ?? 0;
+        }
+        uRgba[o + 3] = 255;
+      }
+    }
+    this.urbanTex = uploadRgba8Texture(this.device, uRgba, n, n, 'ForeScape.UrbanTex');
+
+    let paveValid = false;
+    let paveHalfM = 1600;
+    if (mask.pave && mask.pave.size > 0 && mask.pave.data.length >= mask.pave.size * mask.pave.size * 2) {
+      const pn = mask.pave.size;
+      const pd = mask.pave.data;
+      const wh = mask.waterHi && mask.waterHi.size === pn ? mask.waterHi.data : null;
+      const lp = mask.pave.lamp && mask.pave.lamp.length >= pn * pn ? mask.pave.lamp : null;
+      const pRgba = new Uint8Array(pn * pn * 4);
+      for (let i = 0; i < pn * pn; i++) {
+        const o = i * 4;
+        pRgba[o] = pd[i * 2];
+        pRgba[o + 1] = pd[i * 2 + 1];
+        pRgba[o + 2] = wh ? wh[i] : 0;
+        pRgba[o + 3] = lp ? lp[i] : 0;
+      }
+      this.paveTex = uploadRgba8Texture(this.device, pRgba, pn, pn, 'ForeScape.PaveTex');
+      paveHalfM = mask.pave.halfM;
+      paveValid = true;
+    } else {
+      this.paveTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
+    }
+
+    this.urbanMeta = {
+      halfM: mask.halfM,
+      valid: true,
+      paveHalfM,
+      paveValid,
+    };
+    this.rebuildBindGroup();
+
+    try { prevUrban.destroy(); } catch { /* ignore */ }
+    try { prevPave.destroy(); } catch { /* ignore */ }
   }
 
   setBuildings(mesh: BuildingMeshData | null): void {
@@ -360,8 +543,59 @@ export class WebGpuSceneWorld {
     };
   }
 
+  setFarCity(lights: FarBuildingLightData | null, roads: FarRoadMeshData | null): void {
+    if (this.disposed) return;
+    this.destroyFarCityBuffers();
+
+    const makeVb = (data: Float32Array, label: string): MinimalGPUBuffer => {
+      const size = Math.max(4, Math.ceil(data.byteLength / 4) * 4);
+      const buf = this.device.createBuffer({
+        label,
+        size,
+        usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      this.device.queue.writeBuffer(buf, 0, data);
+      return buf;
+    };
+
+    const makeIb = (data: Uint32Array, label: string): MinimalGPUBuffer => {
+      const size = Math.max(4, Math.ceil(data.byteLength / 4) * 4);
+      const buf = this.device.createBuffer({
+        label,
+        size,
+        usage: GPU_BUFFER_USAGE.INDEX | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      this.device.queue.writeBuffer(buf, 0, data);
+      return buf;
+    };
+
+    if (lights && lights.silCount > 0 && lights.silIndices.length > 0) {
+      this.farSilBuffers = {
+        positions: makeVb(lights.silPositions, 'ForeScape.FarSilPosVB'),
+        sides: makeVb(lights.silSides, 'ForeScape.FarSilSideVB'),
+        indices: makeIb(lights.silIndices, 'ForeScape.FarSilIB'),
+        indexCount: lights.silIndices.length,
+        silCount: lights.silCount,
+      };
+    }
+
+    if (roads && roads.segCount > 0 && roads.indices.length > 0) {
+      this.farRoadBuffers = {
+        positions: makeVb(roads.positions, 'ForeScape.FarRoadPosVB'),
+        offsets: makeVb(roads.offsets, 'ForeScape.FarRoadOffVB'),
+        indices: makeIb(roads.indices, 'ForeScape.FarRoadIB'),
+        indexCount: roads.indices.length,
+        segCount: roads.segCount,
+      };
+    }
+  }
+
   getBuildingCount(): number {
     return this.buildingBuffers?.buildingCount ?? 0;
+  }
+
+  getFarBuildingCount(): number {
+    return this.farSilBuffers?.silCount ?? 0;
   }
 
   hasDem(): boolean {
@@ -421,6 +655,16 @@ export class WebGpuSceneWorld {
     d[37] = params.nightWindowGlow;
     d[38] = params.cloudSunTrans;
     d[39] = 0;
+    // haze
+    d[40] = params.betaMie;
+    d[41] = params.fogExtKm;
+    d[42] = params.hazeTopKm;
+    d[43] = 0;
+    // urbanMeta
+    d[44] = this.urbanMeta.halfM;
+    d[45] = this.urbanMeta.valid ? 1 : 0;
+    d[46] = this.urbanMeta.paveHalfM;
+    d[47] = this.urbanMeta.paveValid ? 1 : 0;
 
     this.device.queue.writeBuffer(this.worldUniformBuffer, 0, this.worldData);
   }
@@ -428,7 +672,7 @@ export class WebGpuSceneWorld {
   encodeIntoPass(pass: MinimalGPURenderPassEncoder, showBuildings: boolean): void {
     if (this.disposed) return;
 
-    // 1) DEM 지형 + 해수면
+    // 1) DEM 지형 + 해수면 + 내륙 하천 + 근거리 도로/인도
     if (this.hasDem()) {
       pass.setPipeline(this.terrainPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
@@ -437,7 +681,18 @@ export class WebGpuSceneWorld {
       pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
     }
 
-    // 2) 3D 건물 + 랜덤 창문
+    // 2) 원거리 간선도로 리본 (820m ~ 26km)
+    const fr = this.farRoadBuffers;
+    if (fr && fr.indexCount > 0) {
+      pass.setPipeline(this.farRoadPipeline);
+      pass.setBindGroup(0, this.worldBindGroup);
+      pass.setVertexBuffer(0, fr.positions);
+      pass.setVertexBuffer(1, fr.offsets);
+      pass.setIndexBuffer(fr.indices, 'uint32');
+      pass.drawIndexed(fr.indexCount, 1, 0, 0, 0);
+    }
+
+    // 3) 근거리 3D 건물 + 3D 창문 내부 & 하늘 반사
     const b = this.buildingBuffers;
     if (showBuildings && b && b.vertexCount > 0) {
       pass.setPipeline(this.buildingPipeline);
@@ -448,6 +703,17 @@ export class WebGpuSceneWorld {
       pass.setVertexBuffer(3, b.wallCoords);
       pass.setVertexBuffer(4, b.styles);
       pass.draw(b.vertexCount, 1, 0, 0);
+    }
+
+    // 4) 원거리 건물 실루엣 + 야간 층별 창문 불빛 (900m ~ 30km)
+    const fs = this.farSilBuffers;
+    if (showBuildings && fs && fs.indexCount > 0) {
+      pass.setPipeline(this.farSilPipeline);
+      pass.setBindGroup(0, this.worldBindGroup);
+      pass.setVertexBuffer(0, fs.positions);
+      pass.setVertexBuffer(1, fs.sides);
+      pass.setIndexBuffer(fs.indices, 'uint32');
+      pass.drawIndexed(fs.indexCount, 1, 0, 0, 0);
     }
   }
 
@@ -462,15 +728,35 @@ export class WebGpuSceneWorld {
     try { b.styles.destroy(); } catch { /* ignore */ }
   }
 
+  private destroyFarCityBuffers(): void {
+    const fs = this.farSilBuffers;
+    this.farSilBuffers = null;
+    if (fs) {
+      try { fs.positions.destroy(); } catch { /* ignore */ }
+      try { fs.sides.destroy(); } catch { /* ignore */ }
+      try { fs.indices.destroy(); } catch { /* ignore */ }
+    }
+    const fr = this.farRoadBuffers;
+    this.farRoadBuffers = null;
+    if (fr) {
+      try { fr.positions.destroy(); } catch { /* ignore */ }
+      try { fr.offsets.destroy(); } catch { /* ignore */ }
+      try { fr.indices.destroy(); } catch { /* ignore */ }
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.destroyBuildingBuffers();
+    this.destroyFarCityBuffers();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }
     try { this.nearDemTex.destroy(); } catch { /* ignore */ }
     try { this.farDemTex.destroy(); } catch { /* ignore */ }
     try { this.seaMaskTex.destroy(); } catch { /* ignore */ }
+    try { this.urbanTex.destroy(); } catch { /* ignore */ }
+    try { this.paveTex.destroy(); } catch { /* ignore */ }
     try { this.worldUniformBuffer.destroy(); } catch { /* ignore */ }
   }
 }

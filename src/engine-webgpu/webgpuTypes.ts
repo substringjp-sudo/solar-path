@@ -74,6 +74,10 @@ export interface WebGpuSkyFrameInput {
   windV: number;
   precipMmH: number;
   tempC: number;
+  // 대기 연무 · 시정 · 경계층 안개
+  betaMie: number;
+  fogExtKm: number;
+  hazeTopKm: number;
   shadowLift?: number;
   timeSec: number;
 }

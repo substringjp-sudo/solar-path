@@ -1,6 +1,6 @@
 /**
- * worldCommon.wgsl.ts — Phase 2 지형·바다·건물 공용 WGSL 구조체, 투영, Terrarium DEM 디코더,
- * Bruneton 물리 조명·공중 원근(Aerial Perspective)·톤매핑 유틸리티.
+ * worldCommon.wgsl.ts — Phase 2+ 지형·바다·하천·도로·건물·원거리 도시 공용 WGSL 구조체, 투영,
+ * Terrarium DEM 디코더, MVT 도시/도로/수계 샘플러, Bruneton 물리 조명·경계층 연무·공중 원근 유틸리티.
  *
  * 씬 좌표 규약 (ForeScape 표준):
  *   +X = 동(East, m), +Y = 천정(Up, m), +Z = 남(South, m, -Z = 북)
@@ -33,6 +33,10 @@ struct WorldUniforms {
   render: vec4<f32>,
   // x: nightWindowRate, y: nightWindowGlow, z: cloudSunTrans (0.18..1.0), w: unused
   building: vec4<f32>,
+  // x: betaMie (에어로졸 혼탁도), y: fogExtKm (경계층 안개·연무 소멸계수 1/km), z: hazeTopKm (경계층 높이 km), w: unused
+  haze: vec4<f32>,
+  // x: urbanHalfM, y: urbanValid (0/1), z: paveHalfM, w: paveValid (0/1)
+  urbanMeta: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
@@ -45,6 +49,8 @@ struct WorldUniforms {
 @group(0) @binding(7) var nearDemTex: texture_2d<f32>;
 @group(0) @binding(8) var farDemTex: texture_2d<f32>;
 @group(0) @binding(9) var seaMaskTex: texture_2d<f32>;
+@group(0) @binding(10) var urbanTex: texture_2d<f32>;
+@group(0) @binding(11) var paveTex: texture_2d<f32>;
 
 const EARTH_RADIUS_M: f32 = 6360000.0;
 
@@ -120,6 +126,36 @@ fn sampleSeaMask(groundXZ: vec2<f32>) -> f32 {
   return step(0.5, textureLoad(seaMaskTex, c, 0).r);
 }
 
+// MVT 도시·수계 마스크(±3200m): R=도시, G=내륙 수계(강·호수), B=건물 주변 포장
+fn sampleUrbanMask(groundXZ: vec2<f32>) -> vec4<f32> {
+  if (world.urbanMeta.y < 0.5 || world.urbanMeta.x <= 1.0) {
+    return vec4<f32>(0.0);
+  }
+  let uv = (groundXZ + vec2<f32>(world.urbanMeta.x)) / (2.0 * world.urbanMeta.x);
+  if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) {
+    return vec4<f32>(0.0);
+  }
+  let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0;
+  let fade = 1.0 - smoothstep(0.88, 1.0, edge);
+  let s = textureSampleLevel(urbanTex, linearSamp, uv, 0.0);
+  return vec4<f32>(s.rgb * fade, fade);
+}
+
+// MVT 고해상도 포장·도로·하천 마스크(±1600m): R=시멘트/인도 SDF, G=아스팔트 도로 SDF, B=고해상도 하천/호수, A=가로등 빛웅덩이
+fn samplePaveMask(groundXZ: vec2<f32>) -> vec4<f32> {
+  if (world.urbanMeta.w < 0.5 || world.urbanMeta.z <= 1.0) {
+    return vec4<f32>(0.0);
+  }
+  let uv = (groundXZ + vec2<f32>(world.urbanMeta.z)) / (2.0 * world.urbanMeta.z);
+  if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) {
+    return vec4<f32>(0.0);
+  }
+  let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0;
+  let fade = 1.0 - smoothstep(0.90, 1.0, edge);
+  let s = textureSampleLevel(paveTex, linearSamp, uv, 0.0);
+  return s * fade;
+}
+
 struct LightingPair {
   sunIrr: vec3<f32>,
   skyIrr: vec3<f32>,
@@ -151,7 +187,7 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
   let toSurf = worldPos - world.eye.xyz;
   let distM = length(toSurf);
   let dKm = distM * 0.001;
-  if (dKm < 0.01) {
+  if (dKm < 0.008) {
     return surfaceRad;
   }
 
@@ -166,22 +202,46 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
 
   let trans = getTransmittanceSegment(atm, transmittanceTex, linearSamp, r0, mu, dKm, hitsGround);
 
-  // 관측자 시선 방향의 대기 산란광을 거리 비중(1 - trans)으로 근사 합성
+  // 시정·미세먼지·습도 기반 경계층 연무 광학 두께(고도 감쇠 적분)
+  let betaMie = max(world.haze.x, 0.02);
+  let fogExtKm = max(world.haze.y, 0.0);
+  let scaleH = max(world.haze.z * 0.65, 0.40);
+  let h0 = max(world.eye.w, 0.0);
+  let h1 = max(worldPos.y * 0.001, 0.0);
+  let dh = h1 - h0;
+  let heightAvg = select(
+    exp(-h0 / scaleH),
+    (exp(-h0 / scaleH) - exp(-h1 / scaleH)) / max(abs(dh) / scaleH, 1e-4) * select(1.0, -1.0, dh < 0.0),
+    abs(dh) > 0.005,
+  );
+  let extKm = fogExtKm + max(0.0, betaMie - 0.015) * 1.35 + 0.035;
+  let tauHaze = max(0.0, extKm * dKm * clamp(heightAvg, 0.08, 1.0));
+  // 파장별 미세먼지/레일리 감쇠 (단파장일수록 약간 더 빨리 산란)
+  let hazeTrans = exp(-vec3<f32>(0.88, 1.0, 1.18) * tauHaze);
+  let totalTrans = clamp(trans * hazeTrans, vec3<f32>(0.0), vec3<f32>(1.0));
+
+  // 관측자 시선 방향의 대기 산란광 + 태양 전방 Mie 연무 글로우
   let scat = sampleScattering3D(atm, scatteringTex, linearSamp, r0, max(mu, 0.002), muS, nu, false);
   let singleMie = sampleScattering3D(atm, singleMieTex, linearSamp, r0, max(mu, 0.002), muS, nu, false);
   var inScat = (scat * rayleighPhase(nu) + singleMie * miePhase(atm.radiiAndMieG.z, nu)) * atm.skyRadToLum.xyz;
 
+  // 경계층 연무에 태양광이 전방 산란되며 생기는 따뜻한/뽀얀 대기 베일
+  let sunTrans = getTransmittanceToSun(atm, transmittanceTex, linearSamp, r0, muS);
+  let cloudSunTrans = clamp(world.building.z, 0.18, 1.0);
+  let sunIrr = atm.solarAndRadius.xyz * sunTrans * atm.sunRadToLum.xyz * cloudSunTrans * smoothstep(-0.04, 0.06, sunDir.y);
+  let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, r0, muS) * atm.skyRadToLum.xyz;
+  let mieForward = miePhase(0.74, nu);
+  let hazeScatCol = (sunIrr * (0.045 + 0.36 * mieForward) + skyIrr * 0.24) * (1.0 / PI);
+  let fogBlend = clamp(1.0 - exp(-tauHaze * 1.15), 0.0, 0.85);
+  inScat = mix(inScat, max(inScat * 0.72 + hazeScatCol * 0.65, hazeScatCol * 0.55), fogBlend);
+
   // 야간 안개/공중원근 바닥광
   let nightW = 1.0 - smoothstep(-0.18, 0.02, world.sun.w);
-  let nightFog = vec3<f32>(0.00018, 0.00028, 0.00048) * nightW;
+  let nightFog = vec3<f32>(0.00022, 0.00032, 0.00052) * (1.0 + fogExtKm * 1.4) * nightW;
   inScat += nightFog;
 
-  let hazeFactor = clamp(vec3<f32>(1.0) - trans, vec3<f32>(0.0), vec3<f32>(1.0));
-  // 근거리(수백m)는 과도한 안개 억제, 수 km 이상 원경은 자연스러운 수평선 연무
-  let distWeight = 1.0 - exp(-dKm * 0.055);
-  let mixW = clamp(max(hazeFactor, vec3<f32>(distWeight * 0.55)), vec3<f32>(0.0), vec3<f32>(0.96));
-
-  return surfaceRad * (vec3<f32>(1.0) - mixW) + inScat * mixW;
+  let mixW = clamp(vec3<f32>(1.0) - totalTrans, vec3<f32>(0.0), vec3<f32>(0.97));
+  return surfaceRad * totalTrans + inScat * mixW;
 }
 
 fn acesToneMapWorld(x: vec3<f32>) -> vec3<f32> {

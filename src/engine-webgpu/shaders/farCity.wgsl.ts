@@ -1,0 +1,186 @@
+/**
+ * farCity.wgsl.ts — 순수 WebGPU 원거리 건물 실루엣 · 원거리 도로 리본 · 원거리 야간 불빛 셰이더.
+ *
+ * 기존 `loadFarBuildings` / `buildFarBuildingLights` / `buildFarRoadMeshData`가 만든 버퍼를
+ * 그대로 소비해 900m ~ 30km 원거리 스카이라인과 간선도로망을 Reverse-Z 깊이 버퍼 위에서 렌더링합니다.
+ */
+import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
+
+/**
+ * 1) 원거리 건물 세로 실루엣(900m ~ 30km) + 야간 층별 창문 발광
+ */
+export const FAR_BLD_SIL_WGSL = /* wgsl */ `
+${WORLD_COMMON_WGSL}
+
+struct FarSilVsIn {
+  @location(0) position: vec3<f32>,
+  @location(1) side: f32,
+};
+
+struct FarSilVsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) worldPos: vec3<f32>,
+  @location(1) groundXZ: vec2<f32>,
+  @location(2) sideSign: f32,
+  @location(3) localY: f32,
+  @location(4) baseElevM: f32,
+};
+
+@vertex
+fn vsMain(in: FarSilVsIn) -> FarSilVsOut {
+  var out: FarSilVsOut;
+  let g = vec2<f32>(in.position.x, in.position.z);
+  let distM = length(g);
+  if (distM < 880.0 || distM > 30500.0) {
+    out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    return out;
+  }
+
+  let baseElevM = sampleDemElevM(g);
+  let curv = earthCurvatureDrop(g);
+  let sideSign = select(1.0, -1.0, in.side < 0.0);
+  let halfWidthM = max(abs(in.side), 6.0);
+  // 카메라를 향해 수평으로 펼침
+  let viewXZ = g / max(distM, 1.0);
+  let rightXZ = vec2<f32>(-viewXZ.y, viewXZ.x);
+  let worldXZ = g + rightXZ * (sideSign * halfWidthM);
+  let worldPos = vec3<f32>(worldXZ.x, baseElevM + in.position.y - curv, worldXZ.y);
+
+  out.pos = projectWorld(worldPos);
+  out.worldPos = worldPos;
+  out.groundXZ = g;
+  out.sideSign = sideSign;
+  out.localY = in.position.y;
+  out.baseElevM = baseElevM;
+  return out;
+}
+
+fn farHash21(p: vec2<f32>) -> f32 {
+  var q = fract(p * vec2<f32>(127.1, 311.7));
+  q += dot(q, q + 34.53);
+  return fract(q.x * q.y);
+}
+
+@fragment
+fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
+  let distM = length(in.groundXZ);
+  if (distM < 880.0 || distM > 30500.0 || abs(in.sideSign) > 0.92) {
+    discard;
+  }
+  let light = computeBrunetonLighting(max(in.baseElevM, 0.0));
+  let sunDir = normalize(world.sun.xyz);
+
+  // 시선 반대 법선 + 좌우 곡면 각도로 태양 직달광·그늘 입체감 부여
+  let viewToBld = in.groundXZ / max(distM, 1.0);
+  let faceFwd = -viewToBld;
+  let faceRight = vec2<f32>(-viewToBld.y, viewToBld.x);
+  let ang = clamp(in.sideSign, -0.8, 0.8) * 0.72;
+  let nXZ = normalize(faceFwd * cos(ang) + faceRight * sin(ang));
+  let N = vec3<f32>(nXZ.x, 0.0, nXZ.y);
+
+  let bSeed = floor(in.groundXZ * 0.05);
+  let tone = farHash21(bSeed);
+  let warm = farHash21(bSeed + vec2<f32>(29.3, 71.7));
+  let bldAlb = mix(vec3<f32>(0.18, 0.175, 0.17), vec3<f32>(0.145, 0.155, 0.17), warm) * (0.85 + 0.30 * tone);
+  let hGrad = 0.74 + 0.30 * smoothstep(0.0, 36.0, in.localY);
+
+  let ndotl = max(dot(N, sunDir), 0.0);
+  let directSun = light.sunIrr * ndotl * smoothstep(-0.03, 0.05, sunDir.y);
+  var surfaceRad = bldAlb * hGrad * (directSun + light.skyIrr * 0.65) * (1.0 / PI);
+
+  // 야간 원거리 층별 창문 불빛
+  let glow = world.building.y;
+  let winRate = world.building.x;
+  if (glow > 0.005 && winRate > 0.01 && in.localY >= 1.5) {
+    let floorIdx = floor(in.localY / 4.0);
+    let colIdx = floor((in.sideSign + 1.0) * 1.5);
+    let wHash = farHash21(bSeed + vec2<f32>(colIdx * 13.7, floorIdx * 7.3));
+    if (wHash < winRate) {
+      let fy = fract(in.localY / 4.0);
+      let band = mix(smoothstep(0.15, 0.30, fy) * (1.0 - smoothstep(0.72, 0.88, fy)), 0.72, smoothstep(2500.0, 7500.0, distM));
+      let tempCol = mix(vec3<f32>(1.0, 0.74, 0.38), vec3<f32>(0.90, 0.94, 1.0), smoothstep(0.55, 0.95, fract(wHash * 31.7)));
+      let farFade = smoothstep(880.0, 1100.0, distM) * (1.0 - smoothstep(22000.0, 30500.0, distM));
+      surfaceRad += tempCol * glow * band * farFade * (0.55 + 0.45 * fract(wHash * 17.3)) * 0.018;
+    }
+  }
+
+  let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);
+  return vec4<f32>(max(finalRad, vec3<f32>(0.0)), 1.0);
+}
+`;
+
+/**
+ * 2) 원거리 주간·야간 연속 간선도로 리본 (820m ~ 26km)
+ */
+export const FAR_ROAD_WGSL = /* wgsl */ `
+${WORLD_COMMON_WGSL}
+
+struct FarRoadVsIn {
+  @location(0) position: vec3<f32>,
+  @location(1) offset: vec3<f32>,
+};
+
+struct FarRoadVsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) worldPos: vec3<f32>,
+  @location(1) distM: f32,
+  @location(2) sideSign: f32,
+  @location(3) elevM: f32,
+};
+
+@vertex
+fn vsMain(in: FarRoadVsIn) -> FarRoadVsOut {
+  var out: FarRoadVsOut;
+  let gCenter = vec2<f32>(in.position.x, in.position.z);
+  let d = length(gCenter);
+  if (d < 800.0 || d > 26500.0) {
+    out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    return out;
+  }
+
+  let sideSign = select(1.0, -1.0, in.offset.z < 0.0);
+  let effHalfW = max(abs(in.offset.z), d * 0.0018);
+  let g = gCenter + in.offset.xy * (sideSign * effHalfW);
+  let elevM = sampleDemElevM(g);
+  let curv = earthCurvatureDrop(g);
+  // 지형 삼각형 보간 오차에 파묻히지 않도록 +1.1m 띄움
+  let worldPos = vec3<f32>(g.x, elevM + 1.10 - curv, g.y);
+
+  out.pos = projectWorld(worldPos);
+  out.worldPos = worldPos;
+  out.distM = length(g);
+  out.sideSign = sideSign;
+  out.elevM = elevM;
+  return out;
+}
+
+@fragment
+fn fsMain(in: FarRoadVsOut) -> @location(0) vec4<f32> {
+  if (in.distM < 800.0 || in.distM > 26500.0) {
+    discard;
+  }
+  let absS = abs(in.sideSign);
+  let edgeA = 1.0 - smoothstep(0.84, 1.0, absS);
+  let distFade = smoothstep(800.0, 1280.0, in.distM) * (1.0 - smoothstep(19500.0, 26000.0, in.distM));
+  let alpha = edgeA * distFade * 0.90;
+  if (alpha <= 0.01) {
+    discard;
+  }
+
+  let light = computeBrunetonLighting(max(in.elevM, 0.0));
+  let sunDir = normalize(world.sun.xyz);
+  let curbBand = smoothstep(0.64, 0.78, absS);
+  let roadAlb = mix(vec3<f32>(0.036, 0.038, 0.044), vec3<f32>(0.22, 0.225, 0.235), curbBand);
+  let directSun = light.sunIrr * max(sunDir.y, 0.0) * smoothstep(-0.03, 0.05, sunDir.y);
+  var surfaceRad = roadAlb * (directSun + light.skyIrr * 0.85) * (1.0 / PI);
+
+  // 야간 간선도로 은은한 가로등 노면 반사
+  let glow = world.building.y;
+  if (glow > 0.01) {
+    surfaceRad += vec3<f32>(1.0, 0.75, 0.40) * glow * (1.0 - curbBand) * 0.0022;
+  }
+
+  let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);
+  return vec4<f32>(max(finalRad, vec3<f32>(0.0)), alpha);
+}
+`;
