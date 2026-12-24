@@ -29,6 +29,8 @@ struct CloudLane {
   wind: vec4<f32>,
   // x: 세포 세기, y: 세포 파장 km, z: erode, w: carve
   cell: vec4<f32>,
+  // x: sMid (목표 운량 문턱), y: sLo (소멸 위상 문턱), z: sHi (형성 위상 문턱), w: cycleClock
+  macro: vec4<f32>,
 };
 
 struct CloudUniforms {
@@ -48,6 +50,10 @@ struct CloudUniforms {
   altTime: vec4<f32>,
   // x: windU (m/s East), y: windV (m/s North), z: 중·상층 층 수, w: 한 화소의 각(rad)
   wind: vec4<f32>,
+  // xy: 현재 생애 무늬 오프셋, zw: 다음 생애 무늬 오프셋
+  life: vec4<f32>,
+  // x: lifeW (0..1 crossfade)
+  lifeParams: vec4<f32>,
   lanes: array<CloudLane, 3>,
 };
 
@@ -193,6 +199,61 @@ fn weatherAt(uv: vec2<f32>, lod: f32, channel: i32) -> f32 {
   return textureSampleLevel(weatherTex, repeatSamp, uv, lod)[channel];
 }
 
+// 2-phase 생애 교차 페이드(uLife) — 같은 타일이 제자리에서 굳지 않고 서서히 새 자리로 바뀜
+fn weatherLife(uv: vec2<f32>, lod: f32, channel: i32) -> f32 {
+  let lw = cloud.lifeParams.x;
+  if (lw <= 0.002) {
+    return weatherAt(uv + cloud.life.xy, lod, channel);
+  }
+  if (lw >= 0.998) {
+    return weatherAt(uv + cloud.life.zw, lod, channel);
+  }
+  let v0 = weatherAt(uv + cloud.life.xy, lod, channel);
+  let v1 = weatherAt(uv + cloud.life.zw, lod, channel);
+  return mix(v0, v1, lw);
+}
+
+fn cycleHash(xIn: u32) -> u32 {
+  var x = xIn;
+  x ^= x >> 16u;
+  x *= 0x7feb352du;
+  x ^= x >> 15u;
+  x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return x;
+}
+
+fn cycleCorner(c: vec2<f32>, clock: f32) -> f32 {
+  let m = c - 4096.0 * floor(c / 4096.0);
+  let ic = vec2<u32>(m);
+  let h = cycleHash(ic.x * 1973u + ic.y * 9277u + 26699u);
+  let ph = f32(h & 0xffffu) / 65536.0;
+  let rate = 0.7 + 0.6 * f32(h >> 16u) / 65536.0;
+  return sin(6.2831853 * fract(clock * rate + ph));
+}
+
+// 세포 파장(λ) 격자마다 다른 위상·속도로 구름 덩어리가 생기고 자라고 흩어지는 생애장 (−1..1)
+fn cycleField(pKm: vec2<f32>, lamKm: f32, clock: f32) -> f32 {
+  let rot = mat2x2<f32>(0.8660254, -0.5, 0.5, 0.8660254);
+  let q = rot * pKm / max(lamKm, 0.3) + vec2<f32>(0.37, 0.71);
+  let i = floor(q);
+  let f = fract(q);
+  let w = f * f * (3.0 - 2.0 * f);
+  let a = cycleCorner(i, clock);
+  let b = cycleCorner(i + vec2<f32>(1.0, 0.0), clock);
+  let c = cycleCorner(i + vec2<f32>(0.0, 1.0), clock);
+  let d = cycleCorner(i + vec2<f32>(1.0, 1.0), clock);
+  return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+fn genusLsField(pKm: vec2<f32>) -> f32 {
+  let a = sin(dot(pKm, vec2<f32>(0.8090, 0.5878)) * (6.2831853 / 55.0) + 1.3);
+  let b = sin(dot(pKm, vec2<f32>(-0.3420, 0.9397)) * (6.2831853 / 89.0) + 4.1);
+  let c = sin(dot(pKm, vec2<f32>(0.9945, -0.1045)) * (6.2831853 / 144.0) + 2.7);
+  let d = sin(dot(pKm, vec2<f32>(0.4695, -0.8829)) * (6.2831853 / 37.0) + 0.6);
+  return 0.5 + 0.5 * (0.38 * a + 0.28 * b + 0.18 * c + 0.16 * d);
+}
+
 // 세포(고적운 양떼 무늬): r = 경계 거리, g = 중심 거리, b = 너덜 잡음
 fn cellField(L: CloudLane, pKm: vec2<f32>, cov: f32, footM: f32) -> f32 {
   let lam = max(L.cell.y, 0.25);
@@ -220,19 +281,46 @@ fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) 
   let ice = L.shape.x;
   // 빙정은 떨어지며 흩어져 경계가 수백 m 에 걸쳐 옅어짐 — 거친 단계를 섞어 읽음
   let soft = smoothstep(0.45, 0.85, ice);
-  var a = weatherAt(uv + L.drift.xy, max(lod, 1.6 * soft), ch);
+  var a = weatherLife(uv + L.drift.xy, max(lod, 1.6 * soft), ch);
   let uvB = mat2x2<f32>(0.7986355, 0.6018150, -0.6018150, 0.7986355) * uv * 0.618034 + L.drift.zw;
-  var b = weatherAt(uvB, max(lod, 1.6 * soft), ch);
+  var b = weatherLife(uvB, max(lod, 1.6 * soft), ch);
   if (soft > 0.01) {
     let wide = max(lod, 3.6);
-    a = mix(a, weatherAt(uv + L.drift.xy, wide, ch), 0.55 * soft);
-    b = mix(b, weatherAt(uvB, wide, ch), 0.55 * soft);
+    a = mix(a, weatherLife(uv + L.drift.xy, wide, ch), 0.55 * soft);
+    b = mix(b, weatherLife(uvB, wide, ch), 0.55 * soft);
   }
   let pd = pKm + L.wind.zw;
   let diff = a - b;
   let w0 = sheetWeight(pd);
   let w = clamp(mix(w0, clamp(w0 * 0.44 + 0.56 * hf + 0.14 * diff, 0.0, 1.0), 0.74), 0.0, 1.0);
   var cov = sheetMix(a, b, w);
+  if (cov <= 1e-4) { return 0.0; }
+
+  // 장파장 비주기 변조 (24 km 타일 주기성 완화)
+  let ls = genusLsField(pd);
+  let lsExp = exp(-0.45 * (1.0 - 0.65 * L.env.z) * 0.75 * (2.0 * ls - 1.0));
+  cov = pow(max(cov, 1e-4), lsExp);
+
+  // 층별 운량 문턱 + 덩어리 생애 (고정 타일을 예보 운량에 맞춰 자르며 자리별 형성/소멸)
+  let sMid = L.macro.x;
+  let sLo = L.macro.y;
+  let sHi = L.macro.z;
+  let lamCyc = max(L.cell.y, 1.5);
+  let cycFade = 1.0 - smoothstep(lamCyc * 500.0, lamCyc * 2000.0, footM);
+  var sCut = sMid;
+  if (cycFade > 0.01 && L.macro.w >= 0.0) {
+    let cyc = cycleField(pd, lamCyc, L.macro.w) * cycFade;
+    sCut = select(mix(sMid, sLo, -cyc), mix(sMid, sHi, cyc), cyc >= 0.0);
+    if (sCut <= 0.001 && abs(cyc) > 0.01) {
+      cov = clamp(cov + 0.15 * cyc, 1e-4, 1.0);
+    }
+  }
+  if (sCut > 0.001) {
+    let lin = clamp((cov - sCut) / max(1.0 - sCut, 1e-3), 0.0, 1.0);
+    if (lin <= 1e-4) { return 0.0; }
+    let edgePow = mix(1.0, mix(1.65, 1.10, clamp(L.env.w, 0.0, 1.0)), clamp(sCut * 1.25, 0.0, 1.0));
+    cov = pow(lin, edgePow);
+  }
   if (cov <= 1e-4) { return 0.0; }
 
   let nLod = max(0.0, log2(max(footM, 1.0) / 7.8));

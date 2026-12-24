@@ -31,6 +31,7 @@ import { L3 } from '../../utils/ui/i18n';
 import { makeAtmosphereParams } from '../../utils/weather/atmosphere';
 import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
 import { getInterpolatedWeather } from '../../utils/weather/weather';
+import { subscribeScrubTime } from '../../utils/time/liveClock';
 import type { CloudData, CloudPathData } from '../../utils/weather/weatherTypes';
 import { setPrimarySky } from './primarySky';
 import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
@@ -99,18 +100,31 @@ function extractWeatherSnapshot(
   };
 }
 
-interface SmoothClock { ms: number; at: number; stepMs: number }
+interface SmoothClock { ms: number; at: number }
 
-/** 화면 시각이 1초·1분 단위로 띄엄띄엄 와도 구름이 끊기지 않게, 실시간 속도로 흐를 때만 다음 값까지 이어 줍니다. */
-function smoothClock(c: SmoothClock, targetMs: number, nowMs: number): number {
-  if (targetMs !== c.ms) {
-    const wall = nowMs - c.at;
-    const step = targetMs - c.ms;
-    c.stepMs = Number.isFinite(step) && step > 0 && step < 90_000 && Math.abs(step - wall) < 0.5 * step ? step : 0;
+/**
+ * 구름 이동 시계 — 첫 프레임부터 실시간(1x)으로 끊김 없이 흐르게 하고, 1분 시계 틱은 매끄럽게 이어 주며,
+ * 시간 막대 스크럽 중에는 스크럽 시각을 즉시 따라갑니다.
+ */
+function advanceCloudClock(c: SmoothClock, targetMs: number, nowMs: number, isScrubbing: boolean): number {
+  if (!Number.isFinite(c.ms) || isScrubbing) {
     c.ms = targetMs;
     c.at = nowMs;
+    return targetMs;
   }
-  return c.ms + Math.min(nowMs - c.at, c.stepMs);
+  if (targetMs !== c.ms) {
+    const wall = Math.max(0, nowMs - c.at);
+    const step = targetMs - c.ms;
+    const isSeamlessLiveTick = step > 0 && step <= 120_000 && Math.abs(step - wall) <= 5_000;
+    if (!isSeamlessLiveTick) {
+      c.ms = targetMs;
+      c.at = nowMs;
+      return targetMs;
+    }
+    c.ms = targetMs;
+    c.at = nowMs - Math.max(0, wall - step);
+  }
+  return c.ms + Math.max(0, nowMs - c.at);
 }
 
 export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>((props, ref) => {
@@ -267,7 +281,46 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     fraction: 0.5,
   });
 
-  const cloudClockRef = useRef<SmoothClock>({ ms: NaN, at: 0, stepMs: 0 });
+  const cloudClockRef = useRef<SmoothClock>({ ms: NaN, at: 0 });
+  const targetTimeMsRef = useRef<number>(dateMs);
+  const lastSyncedPropTimeMsRef = useRef<number | null>(null);
+  const isScrubbingRef = useRef<boolean>(false);
+  const scrubSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [scrubBucketMs, setScrubBucketMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    setScrubBucketMs(null);
+    if (lastSyncedPropTimeMsRef.current !== null && dateMs === targetTimeMsRef.current) {
+      lastSyncedPropTimeMsRef.current = dateMs;
+      return;
+    }
+    lastSyncedPropTimeMsRef.current = dateMs;
+    targetTimeMsRef.current = dateMs;
+  }, [dateMs]);
+
+  useEffect(() => {
+    const unsub = subscribeScrubTime((ms) => {
+      targetTimeMsRef.current = ms;
+      isScrubbingRef.current = true;
+      cloudClockRef.current.ms = ms;
+      cloudClockRef.current.at = performance.now();
+      const b = Math.floor(ms / 3_600_000) * 3_600_000 + 1_800_000;
+      setScrubBucketMs((prev) => (prev === b ? prev : b));
+      if (scrubSettleTimerRef.current) clearTimeout(scrubSettleTimerRef.current);
+      scrubSettleTimerRef.current = setTimeout(() => {
+        scrubSettleTimerRef.current = null;
+        isScrubbingRef.current = false;
+        cloudClockRef.current.at = performance.now();
+      }, 180);
+    });
+    return () => {
+      unsub();
+      if (scrubSettleTimerRef.current) {
+        clearTimeout(scrubSettleTimerRef.current);
+        scrubSettleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const buildFrameInput = useCallback((overrides?: {
     dateMs?: number;
@@ -280,11 +333,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   }): WebGpuSkyFrameInput | null => {
     if (!canvasRef.current) return null;
     const L = liveRef.current;
-    const targetMs = overrides?.dateMs ?? L.dateMs;
+    const targetMs = overrides?.dateMs ?? targetTimeMsRef.current;
 
     let sunAz = L.sunAzimuth;
     let sunAlt = L.sunAltitude;
-    if (overrides?.dateMs != null) {
+    if (overrides?.dateMs != null || targetMs !== L.dateMs) {
       const sp = SunCalc.getPosition(new Date(targetMs), L.latDeg, L.lonDeg);
       sunAz = (((sp.azimuth * RAD2DEG) + 180) % 360 + 360) % 360;
       sunAlt = sp.altitude * RAD2DEG;
@@ -329,7 +382,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       latitudeDeg: L.latDeg,
       longitudeDeg: L.lonDeg,
       dateMs: targetMs,
-      cloudDateMs: overrides?.dateMs ?? smoothClock(cloudClockRef.current, targetMs, performance.now()),
+      cloudDateMs: overrides?.dateMs ?? advanceCloudClock(cloudClockRef.current, targetMs, performance.now(), isScrubbingRef.current),
       exposureScale: L.exposureScale,
       starBrightness: L.starBrightness * (overrides?.starBoost ?? 1),
       showSun: L.showSun,
@@ -541,7 +594,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const pathData: CloudPathData[] | undefined = sim?.pathData;
   // 시간별 예보 고리가 있으면 그것만 봄(보간 날씨는 매 초 새 배열이라 그때마다 다시 계산하게 됨)
   const liveWeather = pathData?.length ? null : interpolatedWeather;
-  const bucketMs = Math.floor(dateMs / 3_600_000) * 3_600_000 + 1_800_000;
+  const propBucketMs = Math.floor(dateMs / 3_600_000) * 3_600_000 + 1_800_000;
+  const bucketMs = scrubBucketMs ?? propBucketMs;
   const cloudSpeed = skySettings.volumetricCloudSpeed;
   const cloudLife = skySettings.volumetricCloudLife;
   useEffect(() => {

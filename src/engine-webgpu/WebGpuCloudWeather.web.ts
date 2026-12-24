@@ -3,7 +3,7 @@
  *
  * - 층 목록(종류 · 운량 · 밑면 · 두께 · 바람)은 `buildLiveScene`, 무늬는 `getOrBakeWeatherCpu`(네이티브 WASM 굽기 · 디스크 캐시 공유).
  * - 소광 · 연직 단면은 앱과 같은 물리 값(`layerPhysics`)이고, 셰이더는 그 숫자만 읽습니다(volumetricClouds.wgsl.ts).
- * - 거시 운량 고리(macro)는 쓰지 않아 타일 운량 = 예보 운량. 저층은 기존 WebGPU 행진 그대로.
+ * - 거시 운량 고리(macro: 1)와 `tileCoverEnvelope`로 24 km 날씨 타일 운량을 하루 기준으로 고정해 두고, 실제 층별 운량 문턱은 셰이더에서 자릅니다. 저층은 기존 WebGPU 행진 그대로.
  */
 import { cellLanes, noiseTile } from '../engine/volumetric/cloudCells';
 import { flowParam } from '../engine/volumetric/cloudFlowShader';
@@ -26,7 +26,7 @@ import type { WebGpuCloudLane, WebGpuCloudWeatherData } from './webgpuTypes';
 /** 중 · 상층에서 함께 그리는 최대 층 수(셰이더의 `lanes` 배열 크기와 같아야 함). */
 export const WEBGPU_CLOUD_LANES = 3;
 
-const OPTIONS: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, genus: true, flow: true, flowUv: true, physics: true, macro: 0 };
+const OPTIONS: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, genus: true, flow: true, flowUv: true, physics: true, macro: 1 };
 /** 빙정 비율 — 매끈한 밀도식(문턱 없음)과 위상함수를 고르는 값. */
 const ICE_FRAC: Record<string, number> = { ci: 1, cs: 1, cc: 0.8 };
 
@@ -37,7 +37,18 @@ export async function loadWebGpuCloudWeather(
 ): Promise<WebGpuCloudWeatherData | null> {
   // fill: 흐린 날 저·중층을 파동 장 한 층으로 합치는 WebGL2 전용 경로 — 여기서는 층을 나눠 받습니다.
   const input = buildLiveScene({ ...args, fill: false }).input;
-  const plan = weatherPlanForOptions(OPTIONS, input, false);
+  let planInput = input;
+  if (!input.macro) {
+    const env: Partial<Record<'low' | 'mid' | 'high', number>> = { ...input.tileCoverEnvelope };
+    for (const L of input.layers) {
+      if (L.genus && L.cover > 0) {
+        const b = bandOfInput(L);
+        env[b] = Math.max(env[b] ?? 0, 0.96);
+      }
+    }
+    planInput = { ...input, macro: {}, tileCoverEnvelope: env };
+  }
+  const plan = weatherPlanForOptions(OPTIONS, planInput, false);
   const cells = cellLanes(plan.gl, input.layers.slice(0, 4).map((L) => L.cover), plan.inputs.map((L) => L.thicknessM ?? 500));
 
   const lanes: WebGpuCloudLane[] = [];
@@ -59,7 +70,7 @@ export async function loadWebGpuCloudWeather(
     lanes.push({
       band,
       genus: g.genus,
-      cover: L.cover,
+      cover: g.visCover ?? input.layers[i]?.cover ?? L.cover,
       channel: i,
       baseKm,
       topKm: baseKm + thicknessM / 1000,

@@ -7,6 +7,7 @@
  */
 import { LONG_EXPOSURE_ACCUM_WGSL, POST_PROCESS_WGSL } from './shaders/postProcess.wgsl';
 import { PRECIPITATION_WGSL } from './shaders/precipitation.wgsl';
+import { macroThresholdTable } from '../engine/volumetric/macroShader';
 import { VOLUMETRIC_CLOUDS_WGSL } from './shaders/volumetricClouds.wgsl';
 import { cloudNoiseTileData, WEBGPU_CLOUD_LANES } from './WebGpuCloudWeather.web';
 import { uploadRgba8Mipped } from './webgpuUpload.web';
@@ -22,11 +23,31 @@ import {
   type WebGpuCloudWeatherData,
 } from './webgpuTypes';
 
-// CloudUniforms: 8 x vec4<f32> + 층 3개 x 7 x vec4<f32> = 116 floats = 464 bytes
-const CLOUD_LANE_FLOATS = 28;
-const CLOUD_UNIFORM_FLOATS = 32 + WEBGPU_CLOUD_LANES * CLOUD_LANE_FLOATS;
+// CloudUniforms: 10 x vec4<f32> + 층 3개 x 8 x vec4<f32> = 136 floats = 544 bytes
+const CLOUD_HEADER_FLOATS = 40;
+const CLOUD_LANE_FLOATS = 32;
+const CLOUD_UNIFORM_FLOATS = CLOUD_HEADER_FLOATS + WEBGPU_CLOUD_LANES * CLOUD_LANE_FLOATS;
 /** 구름 분포가 처음 도착했을 때 서서히 나타나는 시간(초) */
 const CLOUD_FADE_IN_SEC = 1.5;
+/** 무늬 생애 2-phase crossfade 주기(초) — cloudFlowShader.ts GENUS_LIFE_SEC 와 맞춤 */
+const CLOUD_LIFE_SEC = 2400;
+const CYCLE_WRAP_SEC = 30 * 86400;
+const LANE_CYCLE_AMP: Record<string, number> = { ac: 0.65, ci: 0.45, cs: 0.25, as: 0.25, cbanvil: 0 };
+
+function lifeHash(n: number, k: number): number {
+  const x = Math.sin(n * 127.1 + k * 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function sampleMacroThreshold(table: Float32Array | null, cover: number): number {
+  if (!table) return 0;
+  const c = Math.max(0, Math.min(1, cover));
+  if (c <= 0.002) return 1;
+  const p = c * (table.length - 1);
+  const i0 = Math.floor(p);
+  const i1 = Math.min(table.length - 1, i0 + 1);
+  return table[i0] + (table[i1] - table[i0]) * (p - i0);
+}
 // PrecipUniforms: 3 x vec4<f32> = 12 floats = 48 bytes
 const PRECIP_UNIFORM_FLOATS = 12;
 // PostUniforms: 2 x vec4<f32> = 8 floats = 32 bytes
@@ -91,6 +112,7 @@ export class WebGpuAtmosphereEffects {
   private cloudWeatherTex: MinimalGPUTexture;
   private cloudWeather: WebGpuCloudWeatherData | null = null;
   private cloudWeatherSinceSec = -1;
+  private cloudMacroLuts: (Float32Array | null)[] = [null, null, null, null];
   private cloudBindGroup: unknown;
   private readonly cloudData = new Float32Array(CLOUD_UNIFORM_FLOATS);
 
@@ -290,8 +312,22 @@ export class WebGpuAtmosphereEffects {
     if (this.disposed) return;
     const prev = this.cloudWeather;
     this.cloudWeather = next;
-    if (!next) { this.cloudWeatherSinceSec = -1; return; }
+    if (!next) {
+      this.cloudWeatherSinceSec = -1;
+      this.cloudMacroLuts = [null, null, null, null];
+      return;
+    }
     if (prev?.key === next.key) return;
+    const nextLuts: (Float32Array | null)[] = [null, null, null, null];
+    if (next.size > 1 && next.rgba.length >= next.size * next.size * 4) {
+      for (const L of next.lanes) {
+        const ch = L.channel;
+        if (ch >= 0 && ch < 4 && !nextLuts[ch]) {
+          nextLuts[ch] = macroThresholdTable(next.rgba, next.size, ch);
+        }
+      }
+    }
+    this.cloudMacroLuts = nextLuts;
     const old = this.cloudWeatherTex;
     this.cloudWeatherTex = uploadRgba8Mipped(this.device, next.rgba, next.size, 'ForeScape.CloudWeatherTile');
     this.cloudBindGroup = this.makeCloudBindGroup();
@@ -299,15 +335,16 @@ export class WebGpuAtmosphereEffects {
   }
 
   /** 층 값 → 유니폼. 실제로 그릴 층 수를 돌려줍니다. */
-  private writeCloudLanes(d: Float32Array, dateMs: number): number {
+  private writeCloudLanes(d: Float32Array, dateMs: number, absSec: number): number {
     const wx = this.cloudWeather;
     const lanes = wx?.lanes ?? [];
     const hours = wx ? (dateMs - wx.sceneMs) / 3_600_000 : 0;
     const tileKm = wx?.tileKm ?? 24;
     const wrap = (v: number) => v - Math.floor(v);
+    const sWrap = ((absSec % CYCLE_WRAP_SEC) + CYCLE_WRAP_SEC) % CYCLE_WRAP_SEC;
     for (let i = 0; i < lanes.length && i < WEBGPU_CLOUD_LANES; i++) {
       const L = lanes[i];
-      const o = 32 + i * CLOUD_LANE_FLOATS;
+      const o = CLOUD_HEADER_FLOATS + i * CLOUD_LANE_FLOATS;
       const [wu, wv] = L.windKmh;
       const speed = Math.hypot(wu, wv);
       // 무늬를 −(밀려간 거리)만큼 옮긴 자리에서 읽음(setGenusDrift 와 같은 부호). uv 는 배정도로 소수부만 넘김.
@@ -326,6 +363,17 @@ export class WebGpuAtmosphereEffects {
       ], o + 16);
       d.set([speed > 0.1 ? wu / speed : 0, speed > 0.1 ? wv / speed : 1, kE, kN], o + 20);
       d.set([L.cellAmp, L.cellLamKm, L.erode, L.carve], o + 24);
+
+      const lut = L.channel >= 0 && L.channel < 4 ? this.cloudMacroLuts[L.channel] : null;
+      const cycAmp = LANE_CYCLE_AMP[L.genus] ?? 0.45;
+      const cMid = Math.max(0, Math.min(1, L.cover));
+      const delta = cycAmp * cMid * (1 - 0.85 * cMid);
+      const sMid = sampleMacroThreshold(lut, cMid);
+      const sLo = sampleMacroThreshold(lut, Math.max(0, cMid - delta));
+      const sHi = sampleMacroThreshold(lut, Math.min(1, cMid + delta));
+      const laneLifeSec = L.genus === 'ci' ? 2400 : (L.genus === 'cs' || L.genus === 'as') ? 3600 : 1800;
+      const cycleClock = cycAmp > 0 ? sWrap / laneLifeSec : -1;
+      d.set([sMid, sLo, sHi, cycleClock], o + 28);
     }
     return Math.min(lanes.length, WEBGPU_CLOUD_LANES);
   }
@@ -387,10 +435,16 @@ export class WebGpuAtmosphereEffects {
   encodeClouds(pass: MinimalGPURenderPassEncoder, p: CloudFrameParams): void {
     if (this.disposed) return;
     const d = this.cloudData;
-    const laneCount = p.showLanes ? this.writeCloudLanes(d, p.dateMs) : 0;
+    const absSec = Number.isFinite(p.dateMs) ? p.dateMs / 1000 : p.timeSec;
+    const laneCount = p.showLanes ? this.writeCloudLanes(d, p.dateMs, absSec) : 0;
     if (p.lowCover < 0.005 && laneCount === 0) return;
     if (laneCount > 0 && this.cloudWeatherSinceSec < 0) this.cloudWeatherSinceSec = p.timeSec;
     const fade = Math.max(0, Math.min(1, (p.timeSec - this.cloudWeatherSinceSec) / CLOUD_FADE_IN_SEC));
+
+    const lifeF = absSec / CLOUD_LIFE_SEC;
+    const lifeN = Math.floor(lifeF);
+    const lifeT = lifeF - lifeN;
+    const lifeW = lifeT * lifeT * (3 - 2 * lifeT);
 
     d[0] = p.camRight[0]; d[1] = p.camRight[1]; d[2] = p.camRight[2]; d[3] = p.aspect;
     d[4] = p.camUp[0]; d[5] = p.camUp[1]; d[6] = p.camUp[2]; d[7] = p.tanHalfFovY;
@@ -400,6 +454,8 @@ export class WebGpuAtmosphereEffects {
     d[20] = p.lowCover; d[21] = 0; d[22] = 0; d[23] = p.highQuality ? 1 : 0;
     d[24] = p.lowAltKm; d[25] = fade; d[26] = this.cloudWeather?.tileKm ?? 24; d[27] = p.timeSec;
     d[28] = p.windU; d[29] = p.windV; d[30] = laneCount; d[31] = (2 * p.tanHalfFovY) / Math.max(1, p.viewportHeight);
+    d[32] = lifeHash(lifeN, 1); d[33] = lifeHash(lifeN, 2); d[34] = lifeHash(lifeN + 1, 1); d[35] = lifeHash(lifeN + 1, 2);
+    d[36] = lifeW; d[37] = 0; d[38] = 0; d[39] = 0;
 
     this.device.queue.writeBuffer(this.cloudUniformBuffer, 0, this.cloudData);
     pass.setPipeline(this.cloudPipeline);
