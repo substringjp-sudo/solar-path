@@ -16,7 +16,6 @@ struct TerrainVsOut {
   @location(0) groundXZ: vec2<f32>,
   @location(1) worldPos: vec3<f32>,
   @location(2) elevM: f32,
-  @location(3) seaFlag: f32,
 };
 
 @vertex
@@ -33,7 +32,6 @@ fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
   out.groundXZ = groundXZ;
   out.worldPos = worldPos;
   out.elevM = elevM;
-  out.seaFlag = isSea;
   return out;
 }
 
@@ -88,23 +86,61 @@ fn computeTerrainAlbedo(groundXZ: vec2<f32>, elevM: f32, slope: f32, highQ: bool
   return max(col, vec3<f32>(0.02));
 }
 
+// 외해 마스크를 부드럽게(4칸 보간) — 한 칸이 수십~수백 m 라 그대로 쓰면 경계가 계단
+fn sampleSeaMaskSmooth(groundXZ: vec2<f32>) -> f32 {
+  if (world.render.x < 0.5 || world.farDem.w < 0.5) {
+    return 1.0;
+  }
+  let dims = vec2<i32>(textureDimensions(seaMaskTex, 0));
+  let uv = (world.farDem.xy + groundXZ / max(world.farDem.z, 1.0)) / max(world.farDem.w, 1.0);
+  let t = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(dims) - 0.5;
+  let i = vec2<i32>(floor(t));
+  let f = t - floor(t);
+  let hi = dims - vec2<i32>(1, 1);
+  let lo = vec2<i32>(0, 0);
+  let a = textureLoad(seaMaskTex, clamp(i, lo, hi), 0).r;
+  let b = textureLoad(seaMaskTex, clamp(i + vec2<i32>(1, 0), lo, hi), 0).r;
+  let c = textureLoad(seaMaskTex, clamp(i + vec2<i32>(0, 1), lo, hi), 0).r;
+  let d = textureLoad(seaMaskTex, clamp(i + vec2<i32>(1, 1), lo, hi), 0).r;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// 파도 한 갈래의 기울기. 깊은 물 분산(ω = √(g·k)), 화소보다 잘아지면 사라지게 해 무아레를 막음
+fn waveSlope(p: vec2<f32>, dir: vec2<f32>, lambdaM: f32, amp: f32, warp: f32, footM: f32, t: f32) -> vec2<f32> {
+  let k = 6.2831853 / lambdaM;
+  let keep = 1.0 - smoothstep(0.15, 0.5, footM / lambdaM);
+  return dir * (amp * keep * cos(dot(p, dir) * k + warp - sqrt(9.81 * k) * t));
+}
+
+// riverW: 0 = 바다, 1 = 강 · 호수. foamW: 물가 포말 양. footM: 화소 하나가 수면에서 덮는 길이(m)
 fn shadeWaterSurface(
   groundXZ: vec2<f32>,
-  distM: f32,
+  footM: f32,
   rd: vec3<f32>,
   sunDir: vec3<f32>,
   light: LightingPair,
   depthM: f32,
-  isRiver: bool,
+  riverW: f32,
+  foamW: f32,
   highQ: bool,
 ) -> vec3<f32> {
   let t = world.render.z;
-  let freqScale = select(1.0, 1.65, isRiver);
-  let w1 = sin(groundXZ.x * 0.11 * freqScale + t * 1.15 + groundXZ.y * 0.06 * freqScale);
-  let w2 = cos(groundXZ.y * 0.14 * freqScale - t * 0.92 + groundXZ.x * 0.05 * freqScale);
-  let waveFade = 1.0 / (1.0 + distM * 0.0009);
-  let waveAmp = select(0.014, 0.028, highQ) * select(1.0, 0.65, isRiver) * waveFade;
-  let N = normalize(vec3<f32>(w1 * waveAmp, 1.0, w2 * waveAmp));
+  // 파봉이 끝없는 직선이 되지 않게 위상을 느리게 흔듦
+  let n1 = valueNoise2(groundXZ * 0.006);
+  let n2 = valueNoise2(groundXZ * 0.027 + vec2<f32>(17.0, 5.0));
+  let warp = 7.0 * n1 + 5.0 * n2;
+  var slope = waveSlope(groundXZ, vec2<f32>(0.857, 0.515), 53.0, 0.012, warp, footM, t)
+    + waveSlope(groundXZ, vec2<f32>(0.292, 0.956), 31.0, 0.013, -warp * 1.3, footM, t);
+  slope *= 1.0 - 0.75 * riverW;   // 강에는 긴 너울이 없음
+  slope += waveSlope(groundXZ, vec2<f32>(0.982, -0.189), 17.0, 0.014, warp * 1.7, footM, t);
+  if (highQ) {
+    slope += waveSlope(groundXZ, vec2<f32>(-0.454, 0.891), 9.7, 0.015, warp * 2.3, footM, t)
+      + waveSlope(groundXZ, vec2<f32>(0.669, 0.743), 5.3, 0.016, -warp * 3.1, footM, t);
+  }
+  // 물결은 무리 지어 옴 — 세기를 군데군데 달리해 천 같은 격자를 깸
+  let n3 = valueNoise2(groundXZ * 0.045 + vec2<f32>(3.0, 41.0) + vec2<f32>(t * 0.05, 0.0));
+  slope *= 0.35 + 1.3 * n3;
+  let N = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 
   let V = -rd;
   let ndotv = max(dot(N, V), 0.001);
@@ -122,8 +158,8 @@ fn shadeWaterSurface(
   let skyRefl = (reflScat * rayleighPhase(nuR) + reflMie * miePhase(atm.radiiAndMieG.z, nuR)) * atm.skyRadToLum.xyz;
 
   // 수심 기반 수면 산란색 (강/호수는 짙은 청록, 외해는 딥블루)
-  let shallowCol = select(vec3<f32>(0.025, 0.105, 0.135), vec3<f32>(0.022, 0.068, 0.072), isRiver);
-  let deepCol = select(vec3<f32>(0.008, 0.028, 0.058), vec3<f32>(0.012, 0.040, 0.054), isRiver);
+  let shallowCol = mix(vec3<f32>(0.025, 0.105, 0.135), vec3<f32>(0.022, 0.068, 0.072), riverW);
+  let deepCol = mix(vec3<f32>(0.008, 0.028, 0.058), vec3<f32>(0.012, 0.040, 0.054), riverW);
   let waterCol = mix(shallowCol, deepCol, smoothstep(0.5, 22.0, depthM));
   let waterDiffuse = waterCol * (light.skyIrr + light.sunIrr * max(sunDir.y, 0.0)) * (1.0 / PI);
 
@@ -133,12 +169,7 @@ fn shadeWaterSurface(
   let spec = pow(ndoth, 220.0) * 1.45 + pow(ndoth, 28.0) * 0.04;
   let sunGlint = light.sunIrr * spec * smoothstep(-0.02, 0.06, sunDir.y);
 
-  // 해안선 물가 포말 (외해만)
-  var foamRad = vec3<f32>(0.0);
-  if (!isRiver) {
-    let foamW = (1.0 - smoothstep(0.0, 2.2, depthM)) * (0.45 + 0.55 * sin(distM * 0.25 - t * 2.0));
-    foamRad = vec3<f32>(0.65, 0.70, 0.74) * (light.skyIrr + light.sunIrr * max(sunDir.y, 0.0)) * (1.0 / PI) * foamW * 0.32;
-  }
+  let foamRad = vec3<f32>(0.65, 0.70, 0.74) * (light.skyIrr + light.sunIrr * max(sunDir.y, 0.0)) * (1.0 / PI) * foamW;
 
   return mix(waterDiffuse, skyRefl, fresnel) + sunGlint + foamRad;
 }
@@ -155,15 +186,33 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let urban = sampleUrbanMask(in.groundXZ);
   let pave = samplePaveMask(in.groundXZ);
 
-  // 외해 또는 내륙 하천·호수 수계 판별 (고해상도 pave.b 우선, 그 밖은 urban.g)
-  let riverMask = max(smoothstep(0.32, 0.58, pave.b), smoothstep(0.42, 0.68, urban.g));
-  let isOcean = in.seaFlag > 0.5;
+  let footM = max(length(dpdx(in.groundXZ)), length(dpdy(in.groundXZ)));
+
+  // 물 판별은 화소마다(정점값을 쓰면 삼각형 모양으로 잘림): 지도 물 마스크(pave.b · urban.g) + 0 m 이하 외해
+  let mapWater = max(smoothstep(0.32, 0.58, pave.b), smoothstep(0.42, 0.68, urban.g));
+  let elevPx = sampleDemElevM(in.groundXZ);
+  let openSea = smoothstep(0.4, 0.6, sampleSeaMaskSmooth(in.groundXZ)) * (1.0 - smoothstep(0.1, 0.3, elevPx));
+  let waterW = max(mapWater, openSea);
+
+  var waterRad = vec3<f32>(0.0);
+  if (waterW > 0.01) {
+    // 바다와 강을 높이로 이어 붙여 두 마스크가 만나는 곳에 색 경계가 없게 함
+    let riverW = smoothstep(0.5, 2.5, elevPx) * (1.0 - openSea);
+    // DEM 의 바다는 대부분 0 m(수심 모름) — 얕은 바다로 보지 않고 연안 평균 수심으로 봄
+    let depthM = max(-elevPx, mix(12.0, 4.0, riverW));
+    // 포말은 실제 물가(고해상도 물 마스크의 가장자리)에만
+    // 마스크가 끝나는 테두리도 값이 옅어지므로 그 앞에서 끔(안 끄면 바다 한가운데 흰 선)
+    let paveIn = 1.0 - smoothstep(0.82, 0.89, max(abs(in.groundXZ.x), abs(in.groundXZ.y)) / max(world.urbanMeta.z, 1.0));
+    let shore = smoothstep(0.34, 0.5, pave.b) * (1.0 - smoothstep(0.6, 0.92, pave.b)) * paveIn;
+    let foamN = valueNoise2(in.groundXZ * 0.22 + vec2<f32>(world.render.z * 0.25, 0.0));
+    let foamW = shore * smoothstep(0.3, 0.75, foamN) * (1.0 - riverW) * 0.35;
+    waterRad = shadeWaterSurface(in.groundXZ, footM, rd, sunDir, light, depthM, riverW, foamW, highQ);
+  }
 
   var surfaceRad: vec3<f32>;
 
-  if (isOcean) {
-    let depthM = max(-in.elevM, 0.0);
-    surfaceRad = shadeWaterSurface(in.groundXZ, distM, rd, sunDir, light, depthM, false, highQ);
+  if (waterW > 0.99) {
+    surfaceRad = waterRad;
   } else {
     // ── DEM 지형 + 도시 지반 + 근거리 도로/인도 셰이딩 ──
     let N = terrainNormal(in.groundXZ, distM);
@@ -199,17 +248,12 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // 3) 야간 가로등 빛 웅덩이 (pave.a)
     let lampGlow = world.building.y;
     if (lampGlow > 0.005 && pave.a > 0.02) {
-      let lampPool = pave.a * lampGlow * flatW * (1.0 - riverMask);
+      let lampPool = pave.a * lampGlow * flatW * (1.0 - waterW);
       landRad += vec3<f32>(1.0, 0.78, 0.46) * lampPool * 0.0085;
     }
 
-    // 4) 내륙 하천·호수 수면 합성 (강변 경계 부드럽게 블렌딩)
-    if (riverMask > 0.01) {
-      let riverRad = shadeWaterSurface(in.groundXZ, distM, rd, sunDir, light, 4.0, true, highQ);
-      surfaceRad = mix(landRad, riverRad, riverMask);
-    } else {
-      surfaceRad = landRad;
-    }
+    // 4) 수면 합성 (물가 경계 부드럽게 블렌딩)
+    surfaceRad = mix(landRad, waterRad, waterW);
   }
 
   let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);
