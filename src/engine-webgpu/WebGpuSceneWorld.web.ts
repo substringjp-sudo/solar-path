@@ -10,6 +10,7 @@
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
+import { NATURE_LEVELS, NATURE_SIZE } from '../utils/terrain/landcoverTiles';
 import { BUILDINGS_WGSL } from './shaders/buildings.wgsl';
 import { FAR_BLD_SIL_WGSL, FAR_ROAD_WGSL } from './shaders/farCity.wgsl';
 import { TERRAIN_SEA_WGSL } from './shaders/terrainSea.wgsl';
@@ -31,6 +32,10 @@ import {
 // WorldUniforms: 12 x vec4<f32> = 48 floats = 192 bytes
 const WORLD_UNIFORM_FLOATS = 48;
 const WORLD_UNIFORM_BYTES = WORLD_UNIFORM_FLOATS * 4;
+// TerrainExtraUniforms: 1 x vec4<f32> = 4 floats = 16 bytes
+const TERRAIN_EXTRA_FLOATS = 4;
+const TERRAIN_EXTRA_BYTES = TERRAIN_EXTRA_FLOATS * 4;
+const NATURE_ATLAS_HEIGHT = NATURE_SIZE * NATURE_LEVELS.length;
 
 function uploadRgba8Texture(
   device: MinimalGPUDevice,
@@ -132,6 +137,9 @@ export class WebGpuSceneWorld {
   private readonly worldUniformBuffer: MinimalGPUBuffer;
   private readonly worldData = new Float32Array(WORLD_UNIFORM_FLOATS);
   private readonly bindGroupLayout: unknown;
+  private readonly terrainBindGroupLayout: unknown;
+  private readonly terrainExtraUniformBuffer: MinimalGPUBuffer;
+  private readonly terrainExtraData = new Float32Array(TERRAIN_EXTRA_FLOATS);
   private readonly terrainPipeline: unknown;
   private readonly buildingPipeline: unknown;
   private readonly farSilPipeline: unknown;
@@ -142,17 +150,21 @@ export class WebGpuSceneWorld {
   private readonly terrainIb: MinimalGPUBuffer;
   private readonly terrainIndexCount: number;
 
-  // DEM / 바다 / 도시 / 포장·하천 텍스처 및 메타
+  // DEM / 바다 / 도시 / 포장·하천 / 토지피복·자연아틀라스 텍스처 및 메타
   private nearDemTex: MinimalGPUTexture;
   private farDemTex: MinimalGPUTexture;
   private seaMaskTex: MinimalGPUTexture;
   private urbanTex: MinimalGPUTexture;
   private paveTex: MinimalGPUTexture;
+  private landcoverTex: MinimalGPUTexture;
+  private natureTex: MinimalGPUTexture;
   private nearMeta = { obsU: 0, obsV: 0, tileSpanM: 1, blockTiles: 0 };
   private farMeta = { obsU: 0, obsV: 0, tileSpanM: 1, blockTiles: 0 };
   private seaMaskValid = false;
   private urbanMeta = { halfM: 3200, valid: false, paveHalfM: 1600, paveValid: false };
+  private landcoverMeta = { halfM: 3200, landcoverValid: false, natureValid: false };
   private worldBindGroup: unknown;
+  private terrainBindGroup: unknown;
 
   // 3D 건물 · 원거리 건물 실루엣 · 원거리 도로 버퍼
   private buildingBuffers: BuildingGpuBuffers | null = null;
@@ -173,6 +185,11 @@ export class WebGpuSceneWorld {
       size: WORLD_UNIFORM_BYTES,
       usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
     });
+    this.terrainExtraUniformBuffer = device.createBuffer({
+      label: 'ForeScape.TerrainExtraUniforms',
+      size: TERRAIN_EXTRA_BYTES,
+      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
+    });
 
     // 1x1 플레이스홀더 텍스처 (Terrarium 0m = R=128, G=0, B=0, A=255)
     this.nearDemTex = createPlaceholderTexture(device, 128, 0, 0, 255, 'ForeScape.NearDemPlaceholder');
@@ -180,6 +197,8 @@ export class WebGpuSceneWorld {
     this.seaMaskTex = createPlaceholderTexture(device, 0, 0, 0, 255, 'ForeScape.SeaMaskPlaceholder');
     this.urbanTex = createPlaceholderTexture(device, 0, 0, 0, 255, 'ForeScape.UrbanPlaceholder');
     this.paveTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
+    this.landcoverTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.LandcoverPlaceholder');
+    this.natureTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.NaturePlaceholder');
 
     // 동심원 지형 메쉬 업로드
     const mesh = buildRadialTerrainMesh(160, 110, 65000);
@@ -222,6 +241,20 @@ export class WebGpuSceneWorld {
       bindGroupLayouts: [this.bindGroupLayout],
     });
 
+    // 지형 전용 @group(1): MVT 4채널 토지피복 + 위성 ESA WorldCover 3겹 아틀라스 (공용 @group(0) 미변경)
+    this.terrainBindGroupLayout = device.createBindGroupLayout({
+      label: 'ForeScape.TerrainSurfaceBGL',
+      entries: [
+        { binding: 0, visibility: GPU_SHADER_STAGE.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 2, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+      ],
+    });
+    const terrainPipelineLayout = device.createPipelineLayout({
+      label: 'ForeScape.TerrainPipelineLayout',
+      bindGroupLayouts: [this.bindGroupLayout, this.terrainBindGroupLayout],
+    });
+
     // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인
     const terrainModule = device.createShaderModule({
       label: 'ForeScape.TerrainSeaWGSL',
@@ -229,7 +262,7 @@ export class WebGpuSceneWorld {
     });
     this.terrainPipeline = device.createRenderPipeline({
       label: 'ForeScape.TerrainSeaPipeline',
-      layout: pipelineLayout,
+      layout: terrainPipelineLayout,
       vertex: {
         module: terrainModule,
         entryPoint: 'vsMain',
@@ -368,6 +401,7 @@ export class WebGpuSceneWorld {
     this.streetLamps = new WebGpuStreetLamps(device, format, pipelineLayout);
 
     this.rebuildBindGroup();
+    this.rebuildTerrainBindGroup();
   }
 
   private rebuildBindGroup(): void {
@@ -387,6 +421,18 @@ export class WebGpuSceneWorld {
         { binding: 9, resource: this.seaMaskTex.createView() },
         { binding: 10, resource: this.urbanTex.createView() },
         { binding: 11, resource: this.paveTex.createView() },
+      ],
+    });
+  }
+
+  private rebuildTerrainBindGroup(): void {
+    this.terrainBindGroup = this.device.createBindGroup({
+      label: 'ForeScape.TerrainSurfaceBindGroup',
+      layout: this.terrainBindGroupLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.terrainExtraUniformBuffer } },
+        { binding: 1, resource: this.landcoverTex.createView() },
+        { binding: 2, resource: this.natureTex.createView() },
       ],
     });
   }
@@ -457,14 +503,22 @@ export class WebGpuSceneWorld {
 
     const prevUrban = this.urbanTex;
     const prevPave = this.paveTex;
+    const prevLandcover = this.landcoverTex;
+    const prevNature = this.natureTex;
 
     if (!mask || mask.size <= 0) {
       this.urbanTex = createPlaceholderTexture(this.device, 0, 0, 0, 255, 'ForeScape.UrbanPlaceholder');
       this.paveTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
+      this.landcoverTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.LandcoverPlaceholder');
+      this.natureTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.NaturePlaceholder');
       this.urbanMeta = { halfM: 3200, valid: false, paveHalfM: 1600, paveValid: false };
+      this.landcoverMeta = { halfM: 3200, landcoverValid: false, natureValid: false };
       this.rebuildBindGroup();
+      this.rebuildTerrainBindGroup();
       try { prevUrban.destroy(); } catch { /* ignore */ }
       try { prevPave.destroy(); } catch { /* ignore */ }
+      try { prevLandcover.destroy(); } catch { /* ignore */ }
+      try { prevNature.destroy(); } catch { /* ignore */ }
       return;
     }
 
@@ -515,16 +569,43 @@ export class WebGpuSceneWorld {
       this.paveTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
     }
 
+    let landcoverValid = false;
+    if (mask.landcover && mask.landcover.length >= n * n * 4) {
+      const lcData = mask.landcover.subarray(0, n * n * 4);
+      this.landcoverTex = uploadRgba8Texture(this.device, lcData, n, n, 'ForeScape.LandcoverTex');
+      landcoverValid = true;
+    } else {
+      this.landcoverTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.LandcoverPlaceholder');
+    }
+
+    let natureValid = false;
+    const natureByteLen = NATURE_SIZE * NATURE_ATLAS_HEIGHT * 4;
+    if (mask.nature && mask.nature.length >= natureByteLen) {
+      const natData = mask.nature.subarray(0, natureByteLen);
+      this.natureTex = uploadRgba8Texture(this.device, natData, NATURE_SIZE, NATURE_ATLAS_HEIGHT, 'ForeScape.NatureAtlasTex');
+      natureValid = true;
+    } else {
+      this.natureTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.NaturePlaceholder');
+    }
+
     this.urbanMeta = {
       halfM: mask.halfM,
       valid: true,
       paveHalfM,
       paveValid,
     };
+    this.landcoverMeta = {
+      halfM: mask.halfM,
+      landcoverValid,
+      natureValid,
+    };
     this.rebuildBindGroup();
+    this.rebuildTerrainBindGroup();
 
     try { prevUrban.destroy(); } catch { /* ignore */ }
     try { prevPave.destroy(); } catch { /* ignore */ }
+    try { prevLandcover.destroy(); } catch { /* ignore */ }
+    try { prevNature.destroy(); } catch { /* ignore */ }
   }
 
   setBuildings(mesh: BuildingMeshData | null): void {
@@ -692,6 +773,13 @@ export class WebGpuSceneWorld {
     this.lampGlow = params.nightWindowGlow;
 
     this.device.queue.writeBuffer(this.worldUniformBuffer, 0, this.worldData);
+
+    const te = this.terrainExtraData;
+    te[0] = this.landcoverMeta.halfM;
+    te[1] = this.landcoverMeta.landcoverValid ? 1 : 0;
+    te[2] = this.landcoverMeta.natureValid ? 1 : 0;
+    te[3] = NATURE_SIZE;
+    this.device.queue.writeBuffer(this.terrainExtraUniformBuffer, 0, te);
   }
 
   encodeIntoPass(pass: MinimalGPURenderPassEncoder, showBuildings: boolean): void {
@@ -701,6 +789,7 @@ export class WebGpuSceneWorld {
     if (this.hasDem()) {
       pass.setPipeline(this.terrainPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
+      pass.setBindGroup(1, this.terrainBindGroup);
       pass.setVertexBuffer(0, this.terrainVb);
       pass.setIndexBuffer(this.terrainIb, 'uint32');
       pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
@@ -795,6 +884,9 @@ export class WebGpuSceneWorld {
     try { this.seaMaskTex.destroy(); } catch { /* ignore */ }
     try { this.urbanTex.destroy(); } catch { /* ignore */ }
     try { this.paveTex.destroy(); } catch { /* ignore */ }
+    try { this.landcoverTex.destroy(); } catch { /* ignore */ }
+    try { this.natureTex.destroy(); } catch { /* ignore */ }
+    try { this.terrainExtraUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.worldUniformBuffer.destroy(); } catch { /* ignore */ }
   }
 }

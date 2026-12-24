@@ -25,6 +25,7 @@ import {
   writeFarLightDiskCache,
 } from '../../utils/buildings/farBuildingsLoad';
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
+import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
 import type { HeightSampler } from '../../utils/terrain/demPick';
 import { L3 } from '../../utils/ui/i18n';
@@ -570,6 +571,16 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         if (!active || !engineRef.current) return;
         engineRef.current.setUrbanMask(mask);
         setUrbanReady(Boolean(mask));
+        if (mask && !mask.nature) {
+          const mvtLc = mask.landcover ? { data: mask.landcover, size: mask.size, halfM: mask.halfM } : null;
+          void loadNatureAtlas(latDeg, lonDeg, mvtLc, ctl.signal)
+            .then((nature) => {
+              if (!active || !engineRef.current || !nature) return;
+              mask.nature = nature;
+              engineRef.current.setUrbanMask(mask);
+            })
+            .catch(() => {});
+        }
       })
       .catch(() => {});
 
