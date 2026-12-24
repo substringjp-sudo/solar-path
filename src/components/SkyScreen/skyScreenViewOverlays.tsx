@@ -18,6 +18,7 @@ import { GlassSurface } from '../glass/GlassSurface';
 import { SceneSheet } from './SceneSheet';
 import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { MoveStick } from './SandboxDials';
+import { AltitudeEdgeRail } from './AltitudeEdgeRail';
 import { ObjectInfoPanel } from './ObjectInfoPanel';
 import { WebContextMenu } from './WebContextMenu';
 import { snapBuildingTarget } from '../../utils/terrain/demPick';
@@ -255,7 +256,9 @@ export function SkyStatusBanners({ k }: { k: C9 }) {
 
 export function SkySandboxAlways({ k }: { k: C9 }) {
   const { isDesktop } = useLayoutMode();
-  const { isCameraOverlayActive, expertMode, ascended, dockInset, language, shutterMoveDriver , sheetOpen, sandboxSheetOpen } = k;
+  const viewStage = useCelestialStore(s => s.viewStage);
+  const stageTelemetry = useCelestialStore(s => s.stageTelemetry);
+  const { isCameraOverlayActive, expertMode, ascended, dockInset, language, shutterMoveDriver, sheetOpen, sandboxSheetOpen, sceneRef, eyeH, setEyeH, userChangedEyeRef } = k;
   if (isDesktop) return null;
   return (
     <>
@@ -270,6 +273,25 @@ export function SkySandboxAlways({ k }: { k: C9 }) {
                 onNudge={shutterMoveDriver.nudge}
               />
             </View>
+          )}
+          {!isCameraOverlayActive && !sheetOpen && !sandboxSheetOpen && (
+            <AltitudeEdgeRail
+              language={language}
+              eyeH={eyeH}
+              onChangeEyeH={(nextM) => {
+                userChangedEyeRef.current = true;
+                setEyeH(nextM);
+              }}
+              viewStage={viewStage}
+              satAltKm={stageTelemetry.satAltKm}
+              globeDistKm={stageTelemetry.globeDistKm}
+              dockInset={dockInset}
+              onEnterSpace={() => sceneRef.current?.enterSpace?.()}
+              onEnterSpaceFromSatellite={() => sceneRef.current?.enterSpaceFromSatellite?.()}
+              onLandToGround={() => sceneRef.current?.landToGround?.()}
+              onSatelliteDial={(patch) => sceneRef.current?.setSatelliteDial?.(patch)}
+              onGlobeDial={(patch) => sceneRef.current?.setGlobeDial?.(patch)}
+            />
           )}
     </>
   );
