@@ -310,6 +310,26 @@ fn getRMuMuSNuFromFragCoord(atm: AtmosphereParams, coord: vec3<f32>) -> ScatPara
   return out;
 }
 
+fn clampSpectralRadiance(rad: vec3<f32>, muS: f32) -> vec3<f32> {
+  var r = rad;
+  let Y = max(dot(r, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0);
+  let minC = min(r.r, min(r.g, r.b));
+  if (minC < 0.0) {
+    let t = Y / max(Y - minC, 1e-12);
+    r = mix(vec3<f32>(Y), r, t);
+  }
+  let tw = clamp((-0.04 - muS) / 0.10, 0.0, 1.0);
+  if (tw > 0.0 && Y > 1e-12) {
+    let minRB = min(r.r, r.b);
+    if (minRB > r.g) {
+      let deficit = (minRB - r.g) / max(minRB, 1e-12);
+      let pull = tw * smoothstep(0.35, 1.0, deficit) * 0.55;
+      r = mix(r, vec3<f32>(Y), pull);
+    }
+  }
+  return max(r, vec3<f32>(0.0));
+}
+
 fn sampleScattering3D(
   atm: AtmosphereParams,
   tex: texture_3d<f32>,
@@ -329,7 +349,12 @@ fn sampleScattering3D(
   let s0 = textureSampleLevel(tex, samp, uvw0, 0.0).rgb;
   let s1 = textureSampleLevel(tex, samp, uvw1, 0.0).rgb;
   let fade = smoothstep(atm.radiiAndMieG.w - 0.06, atm.radiiAndMieG.w, muS);
-  return mix(s0, s1, frac) * fade;
+  let val = mix(s0, s1, frac) * fade;
+  // 15파장 분광 LUT 런타임 조회 시(skyRadToLum.x < 0.01) sRGB 색역 클램프 및 박명 마젠타 보정
+  if (atm.skyRadToLum.x < 0.01) {
+    return clampSpectralRadiance(val, muS);
+  }
+  return val;
 }
 
 fn getIrradianceUvFromRMuS(atm: AtmosphereParams, r: f32, muS: f32) -> vec2<f32> {

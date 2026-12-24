@@ -6,6 +6,25 @@
  */
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
 
+const SPECTRAL_BATCH_WGSL = /* wgsl */ `
+struct SpectralBatchUniform {
+  // luminanceFromRadiance 또는 transmittanceWeights 3x3 행렬의 행 벡터 (row0.xyz, row1.xyz, row2.xyz)
+  row0: vec4<f32>,
+  row1: vec4<f32>,
+  row2: vec4<f32>,
+  // x: order (2..N), y: zeroPrev (1이면 prev 대신 0), z: clampOut (1이면 [0, 1] 클램프), w: unused
+  ctrl: vec4<u32>,
+};
+
+fn mulRows3(b: SpectralBatchUniform, v: vec3<f32>) -> vec3<f32> {
+  return vec3<f32>(
+    dot(b.row0.xyz, v),
+    dot(b.row1.xyz, v),
+    dot(b.row2.xyz, v),
+  );
+}
+`;
+
 /** 1) 투과율 LUT (256 × 64) */
 export const COMPUTE_TRANSMITTANCE_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
@@ -42,6 +61,31 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
+/** 1b) 유효 투과율 누적 LUT (256 × 64) — 태양 분광 × CIE 가중 평균 */
+export const ACCUMULATE_TRANSMITTANCE_WGSL = /* wgsl */ `
+${BRUNETON_COMMON_WGSL}
+${SPECTRAL_BATCH_WGSL}
+
+@group(0) @binding(0) var<uniform> batch: SpectralBatchUniform;
+@group(0) @binding(1) var batchTransTex: texture_2d<f32>;
+@group(0) @binding(2) var prevEffTransTex: texture_2d<f32>;
+@group(0) @binding(3) var outEffTransTex: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (i32(gid.x) >= TRANSMITTANCE_W || i32(gid.y) >= TRANSMITTANCE_H) { return; }
+  let coord = vec2<i32>(gid.xy);
+  let t = textureLoad(batchTransTex, coord, 0).rgb;
+  let weighted = mulRows3(batch, t);
+  let prev = select(textureLoad(prevEffTransTex, coord, 0).rgb, vec3<f32>(0.0), batch.ctrl.y != 0u);
+  var sum = prev + weighted;
+  if (batch.ctrl.z != 0u) {
+    sum = clamp(sum, vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+  textureStore(outEffTransTex, coord, vec4<f32>(sum, 1.0));
+}
+`;
+
 /** 2) 직달 조도 LUT (64 × 16) */
 export const COMPUTE_DIRECT_IRRADIANCE_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
@@ -70,17 +114,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
-/** 3) 단일 산란 3D LUT (256 × 128 × 32) — Rayleigh와 Mie를 단일 패스로 동시 출력 */
+/** 3) 단일 산란 3D LUT (256 × 128 × 32) — Rayleigh와 Mie를 단일 패스로 동시 출력 및 sRGB 휘도 누적 */
 export const COMPUTE_SINGLE_SCATTERING_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
+${SPECTRAL_BATCH_WGSL}
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
-@group(0) @binding(1) var transmittanceTex: texture_2d<f32>;
-@group(0) @binding(2) var linearSamp: sampler;
-@group(0) @binding(3) var outDeltaRayleigh: texture_storage_3d<rgba16float, write>;
-@group(0) @binding(4) var outDeltaMie: texture_storage_3d<rgba16float, write>;
-@group(0) @binding(5) var outScattering: texture_storage_3d<rgba16float, write>;
-@group(0) @binding(6) var outSingleMie: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(1) var<uniform> batch: SpectralBatchUniform;
+@group(0) @binding(2) var transmittanceTex: texture_2d<f32>;
+@group(0) @binding(3) var prevScatteringTex: texture_3d<f32>;
+@group(0) @binding(4) var prevSingleMieTex: texture_3d<f32>;
+@group(0) @binding(5) var linearSamp: sampler;
+@group(0) @binding(6) var outDeltaRayleigh: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(7) var outDeltaMie: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(8) var outScattering: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(9) var outSingleMie: texture_storage_3d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8, 4)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -113,10 +161,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ray = raySum * dx * atm.solarAndRadius.xyz * atm.rayleigh.xyz;
   let mie = mieSum * dx * atm.solarAndRadius.xyz * atm.mieScat.xyz;
   let coord = vec3<i32>(gid);
+  let lumRay = mulRows3(batch, ray);
+  let lumMie = mulRows3(batch, mie);
+  let zeroPrev = batch.ctrl.y != 0u;
+  let prevScat = select(textureLoad(prevScatteringTex, coord, 0).rgb, vec3<f32>(0.0), zeroPrev);
+  let prevMie = select(textureLoad(prevSingleMieTex, coord, 0).rgb, vec3<f32>(0.0), zeroPrev);
   textureStore(outDeltaRayleigh, coord, vec4<f32>(ray, 1.0));
   textureStore(outDeltaMie, coord, vec4<f32>(mie, 1.0));
-  textureStore(outScattering, coord, vec4<f32>(ray, 1.0));
-  textureStore(outSingleMie, coord, vec4<f32>(mie, 1.0));
+  textureStore(outScattering, coord, vec4<f32>(prevScat + lumRay, 1.0));
+  textureStore(outSingleMie, coord, vec4<f32>(prevMie + lumMie, 1.0));
 }
 `;
 
@@ -212,19 +265,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
-/** 5) 간접 조도 2D LUT (64 × 16) + 누적 */
+/** 5) 간접 조도 2D LUT (64 × 16) + sRGB 휘도 누적 */
 export const COMPUTE_INDIRECT_IRRADIANCE_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
-
-struct OrderUniform {
-  order: u32,
-  _pad0: u32,
-  _pad1: u32,
-  _pad2: u32,
-};
+${SPECTRAL_BATCH_WGSL}
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
-@group(0) @binding(1) var<uniform> ord: OrderUniform;
+@group(0) @binding(1) var<uniform> batch: SpectralBatchUniform;
 @group(0) @binding(2) var deltaRayleighTex: texture_3d<f32>;
 @group(0) @binding(3) var deltaMieTex: texture_3d<f32>;
 @group(0) @binding(4) var prevIrradianceTex: texture_2d<f32>;
@@ -244,7 +291,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dphi = PI / f32(SAMPLE_COUNT);
   let dtheta = PI / f32(SAMPLE_COUNT);
   let mieG = atm.radiiAndMieG.z;
-  let isFirstOrder = (ord.order == 2u);
+  let isFirstOrder = (batch.ctrl.x == 2u);
   let omegaS = vec3<f32>(sqrt(max(1.0 - muS * muS, 0.0)), 0.0, muS);
 
   var acc = vec3<f32>(0.0);
@@ -269,23 +316,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   let coord = vec2<i32>(gid.xy);
-  let prev = select(textureLoad(prevIrradianceTex, coord, 0).rgb, vec3<f32>(0.0), isFirstOrder);
+  let lumAcc = mulRows3(batch, acc);
+  let prev = select(textureLoad(prevIrradianceTex, coord, 0).rgb, vec3<f32>(0.0), batch.ctrl.y != 0u);
   textureStore(outDeltaIrradiance, coord, vec4<f32>(acc, 1.0));
-  textureStore(outIrradiance, coord, vec4<f32>(prev + acc, 1.0));
+  textureStore(outIrradiance, coord, vec4<f32>(prev + lumAcc, 1.0));
 }
 `;
 
-/** 6) 다중 산란 적분 3D LUT (256 × 128 × 32) + 누적 */
+/** 6) 다중 산란 적분 3D LUT (256 × 128 × 32) + sRGB 휘도 누적 */
 export const COMPUTE_MULTIPLE_SCATTERING_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
+${SPECTRAL_BATCH_WGSL}
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
-@group(0) @binding(1) var transmittanceTex: texture_2d<f32>;
-@group(0) @binding(2) var scatDensityTex: texture_3d<f32>;
-@group(0) @binding(3) var prevScatteringTex: texture_3d<f32>;
-@group(0) @binding(4) var linearSamp: sampler;
-@group(0) @binding(5) var outDeltaMultiScat: texture_storage_3d<rgba16float, write>;
-@group(0) @binding(6) var outScattering: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(1) var<uniform> batch: SpectralBatchUniform;
+@group(0) @binding(2) var transmittanceTex: texture_2d<f32>;
+@group(0) @binding(3) var scatDensityTex: texture_3d<f32>;
+@group(0) @binding(4) var prevScatteringTex: texture_3d<f32>;
+@group(0) @binding(5) var linearSamp: sampler;
+@group(0) @binding(6) var outDeltaMultiScat: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(7) var outScattering: texture_storage_3d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8, 4)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -317,7 +367,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let coord = vec3<i32>(gid);
   let prev = textureLoad(prevScatteringTex, coord, 0).rgb;
   let divided = acc / max(rayleighPhase(p.nu), 1e-6);
+  let lumDivided = mulRows3(batch, divided);
   textureStore(outDeltaMultiScat, coord, vec4<f32>(acc, 1.0));
-  textureStore(outScattering, coord, vec4<f32>(prev + divided, 1.0));
+  textureStore(outScattering, coord, vec4<f32>(prev + lumDivided, 1.0));
 }
 `;
