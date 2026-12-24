@@ -1,3 +1,6 @@
+- 2026-12-25 · feat(webgpu) — 지형 토지피복·위성 자연 아틀라스 매핑(`@group(1)` `landcoverTex`·`natureTex`, `loadNatureAtlas` 비동기 부착) + 법선 유한차분 스팬 축소(8→3 m)·근경 미세 요철·급경사 Triplanar 절벽 지층 추가(`6ec2a878`) — [WebGPU 엔진](webgpu-engine.md)
+- 2026-12-25 · fix(webgpu) — 고고도 구름 연속 드리프트·시간 진화 복구(`advanceCloudClock` · `subscribeScrubTime`, `macro: 1` + `tileCoverEnvelope` 폴백으로 제자리 팽창·수축 해소, 2상 `uLife` 교차·`genusLsField`·`cycleField`, `0c355c9a`) — [WebGPU 엔진](webgpu-engine.md)
+- 2026-12-25 · fix(webgpu) — 안개 낀 일출·일몰 과밝음 및 붉은빛 과장 수정(파장 중립 물방울 안개 분리, Chapman 태양 경로 감쇠, 지형/건물 앞 전방 산란 억제, `tauSky` 포화 완화, 노출 스파이크 23.4× 완화·휘도 트림, `d8c35e2b`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-24 · chore(release) — 웹(`https://forescape-web.web.app`, `p-plan`/`forescape-web`, 44개 파일) 및 Android 릴리즈 APK(`1.0.0 (57)`, `EXPO_PUBLIC_RIVERS=1`, Firebase App Distribution) 배포 완료(`170c17a1` 기준)
 - 2026-12-24 · perf(space) — 우주·위성 카메라 이동 및 줌 버벅임 최적화: Quick Wins 4종(`c513571c`, `EarthGlobeGL` `React.memo`·`blitCrossfade` 가드·`skipBridgeSync` 피드백 루프 차단·스로틀 완화·`satTarget` mipmap 끔·rAF 배치·`P_MAP_MOUNT` `1.38→1.80`) + 이동 중 셰이더 적분 경량화·RT 해상도 상한(`170c17a1`, `MAX_RT_DIM=1480`, `MAX_RT_PIXELS=1_200_000`, `evalPhysicalSkyLite` 10스텝)
 - 2026-12-24 · feat(nav) — 우주→위성→지상 확대 시 시점 유지 및 원거리 착륙 자동 위치 이동(모바일·웹, `4f9494ec`, `P_HANDOFF` 하강 시 `homeRef` 1.5 km 이상이면 `startDivingLanding`)

@@ -6,7 +6,10 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 
 ## 지금 상태
 - 고르는 법: `?renderer=webgpu` / `?renderer=webgl`. 실패하면 WebGL2 로 자동 전환.
-- **중 · 상층 구름(12-24)**: WebGL2 와 같은 층 목록(`buildLiveScene`)과 같은 방식으로 구운 24 km 날씨 타일을 읽어 얇은 층을 행진. 물방울 층은 문턱 밀도 + 세포 무늬 + 깎기, 빙정 층은 문턱 없는 밀도 + 바람결. 소광 · 단면은 `layerPhysics`. 바람으로 흘러감.
+- **중 · 상층 구름(12-24)**: WebGL2 와 같은 층 목록(`buildLiveScene`)과 같은 방식으로 구운 24 km 날씨 타일을 읽어 얇은 층을 행진. 물방울 층은 문턱 밀도 + 세포 무늬 + 깎기, 빙정 층은 문턱 없는 밀도 + 바람결. 소광 · 단면은 `layerPhysics`.
+  - **12-25 패리티 보정(`0c355c9a`)**: `advanceCloudClock` 으로 첫 프레임부터 연속 1× 드리프트 + `subscribeScrubTime` 구독. `macro: 1` + `tileCoverEnvelope` 폴백(0.96) 으로 베이스 타일 운량 고정(시간 변화 시 같은 자리에서 크기만 커졌다 작아지던 것 해소), `macroThresholdTable` 캐싱 · 2상 `uLife` 교차 샘플링 · `genusLsField` · `cycleField` 추가.
+- **지형 토지피복 매핑(12-25, `6ec2a878`)**: `@group(0)` 호환성을 유지한 채 지형 전용 `@group(1)`(`landcoverTex` · `natureTex`)을 추가해 MVT 4채널 + ESA WorldCover 3겹 위성 토지피복 아틀라스(`loadNatureAtlas` 비동기 부착) 기반 알베도(숲/초원/논밭/모래/황무지/암반/설원) 및 절차 미세 결을 그림. 법선 유한차분 스팬을 `8→3 m` 로 줄이고 근경 미세 요철 · 급경사 Triplanar 절벽 지층 법선을 더함.
+- **안개 · 일출/일몰 노출(12-25, `d8c35e2b`)**: 물방울 안개(`fogExtKm`)를 에어로졸 색 편향에서 분리해 파장 중립 소광, 태양 경로 안개 감쇠(Chapman airmass), 지형 · 건물 앞 전방 산란 피크 억제, `skyAtmosphere` 지평선 `tauSky` 포화 완화 및 등방성 안개 글로우 수렴. `postProcess` 일출 · 일몰 노출 스파이크(23.4×)를 완화하고 5-tap 휘도 연동 자동 트림 · 블룸 억제를 추가.
 - **가로등(12-24)**: 400 m 안은 기둥 · 팔 · 갓 · 전구 입체, 밤 240 m ~ 30 km 는 빛점. 모양 · 크기 식은 WebGL2 와 같음. 다리 상판 위 가로등은 상판 높이로 올림(`deckAB` · `deckT`, 36 B 인스턴스).
 - **다리 상판(12-24, `783956e6`)**: `riversOn()` 일 때만 활성. WebGL2 와 같은 `buildDeckMesh` 기하(72 B 인터리브 정점) · Reverse-Z pull · 차선/중앙선/인도/교대/교각 재질 · 가까운 24개 가로등 빛웅덩이(group 1 uniform).
 - 저층 구름은 예전 잡음 행진 그대로(WebGL2 분포와 다름).
