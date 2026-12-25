@@ -16,6 +16,8 @@ import { getMoonPositionPrecise } from './moonPosition';
 import { sunPosition, sunTimes } from './solarPosition';
 import { findMoonSet, type StarInput } from './starVisibility';
 import type { BuildStarArgs } from '../learn/calcSteps';
+import { effectiveAodOf, totalCoverOf } from '../weather/derivedWeather';
+import type { CloudData } from '../weather/weatherTypes';
 
 const DEG = 180 / Math.PI;
 const HOUR_MS = 3600e3;
@@ -66,14 +68,10 @@ export interface ObsLike {
  */
 export function starWeatherOf(w: ObsLike | null | undefined): StarWeather | null {
   if (!w) return null;
-  const finite = (x: number | undefined): x is number => typeof x === 'number' && Number.isFinite(x);
-  const layers = [w.low, w.mid, w.high].filter(finite);
-  // 구름 값이 하나도 없으면 맑다고 세지 않고 모름(null)으로 둡니다.
-  const raw = finite(w.total) ? w.total : layers.length ? Math.max(...layers) : null;
   return {
-    cloudPct: raw == null ? null : Math.max(0, Math.min(100, raw)),
+    cloudPct: totalCoverOf(w),
     humidityPct: w.humidity ?? null,
-    aod550: w.aod550 ?? null,
+    aod550: effectiveAodOf(w as CloudData) ?? null,
     visibilityM: w.visibility ?? null,
     pm25: w.pm25 ?? null,
   };

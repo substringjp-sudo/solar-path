@@ -11,6 +11,7 @@ import { type AssimilationDiagnostics } from '../../utils/weather/dataAssimilati
 import type { VolumetricSceneInput } from './volumetricScene';
 import { effectiveCapeJkg, type ThermoInput } from './cloudPhysics';
 import { clamp } from '../../utils/math';
+import { profileOf } from '../../utils/weather/derivedWeather';
 
 
 /**
@@ -37,16 +38,7 @@ export const aspectSpacingKm = (g: GenusKey, thicknessM: number): number | undef
   return base * clamp(thicknessM / ref, 0.5, 4);
 };
 
-/** CloudData 의 기압면 단면 → ProfileLevel[] (PROFILE_LEVELS 순서) */
-export function profileOf(obs: CloudData): ProfileLevel[] {
-  const hs = obs.profileHeightM, cs = obs.profileCoverPct;
-  if (!hs || !cs) return [];
-  const out: ProfileLevel[] = [];
-  for (let i = 0; i < Math.min(hs.length, cs.length, PROFILE_LEVELS.length); i++) {
-    if (Number.isFinite(hs[i]) && Number.isFinite(cs[i])) out.push({ pressureHPa: PROFILE_LEVELS[i], heightM: hs[i], coverPct: cs[i] });
-  }
-  return out.sort((a, b) => a.heightM - b.heightM);
-}
+export { profileOf };
 
 export interface LiveSceneArgs {
   lat: number; lon: number; heightM: number;

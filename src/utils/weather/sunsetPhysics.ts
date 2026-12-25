@@ -6,6 +6,7 @@
 import { CloudData, CloudPathData, getInterpolatedWeather } from './weather';
 import { EARTH_RADIUS_KM } from '../earth';
 import { clamp01, lerp, smoothstep } from '../math';
+import { effectiveAodOf } from './derivedWeather';
 
 export { clamp01 };
 
@@ -735,8 +736,8 @@ export const predictSunset = (
 
   const interpolated = getInterpolatedWeather(pathData, targetTime);
   const localPath = sunAzimuthDeg == null ? interpolated : alignRingToSun(interpolated, sunAzimuthDeg);
-  // 관측점에 대기질 AOD 가 붙어 있으면 그것으로, 없으면 예전처럼 시정으로(`aerosolBeta` 주석).
-  const obsAod = (localPath.find(p => p.distance === 0) ?? localPath[0])?.aod550;
+  // 하늘 · 땅과 같은 공기 탁도(`effectiveAodOf`), 값이 없으면 예전처럼 시정으로(`aerosolBeta` 주석).
+  const obsAod = effectiveAodOf(localPath.find(p => p.distance === 0) ?? localPath[0]);
   const beta = aerosolBeta(visibilityM, rhPct, obsAod);
   const pathClarity = Math.max(0.15, beamPathTransmittance(localPath, sunAltDeg));
 

@@ -4,6 +4,7 @@
  *   1. 구름 엔진의 관측점 = `getInterpolatedWeather` 가 다른 화면에 주는 관측점(같은 값)
  *   2. 보정이 매달린 고리를 넘긴 엔진 출력 = 예보 + 공항 보고를 따로 넘긴 엔진 출력(두 번 보정하지 않음)
  *   3. 관측이 닿지 않는 먼 시각은 예보와 같음 · 원본 고리는 안 바뀜 · 같은 입력이면 같은 배열
+ *   5. 뽑아 쓰는 값(공기 탁도 · 총운량 · 구름 종류)은 `derivedWeather` 하나
  *   4. 예보 그대로(`getForecastWeather`)와 동화 함수를 직접 부르는 파일은 정해진 곳뿐
  */
 const path = require('path'), os = require('os'), fs = require('fs'), assert = require('assert');
@@ -22,6 +23,10 @@ const check = (name, fn) => { try { const m = fn(); console.log(`PASS ${name}${m
     `export { putObservations } from '${ROOT}/src/utils/weather/observationStore';`,
     `export { nearestStationLatest, parseMetarItem } from '${ROOT}/src/utils/weather/metar';`,
     `export { scenePrediction } from '${ROOT}/src/utils/scene/scenePrediction';`,
+    `export { effectiveAodOf, totalCoverOf } from '${ROOT}/src/utils/weather/derivedWeather';`,
+    `export { aerosolOpticsFromObs } from '${ROOT}/src/utils/weather/sunVisibility';`,
+    `export { starWeatherOf } from '${ROOT}/src/utils/astronomy/starTonight';`,
+    `export { aerosolBeta } from '${ROOT}/src/utils/weather/sunsetPhysics';`,
   ].join('\n'));
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', `--alias:react-native=${stub}`, `--alias:expo-file-system/legacy=${stub}`, '--loader:.png=dataurl', '--loader:.json=json', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT });
   const M = await import('file://' + out);
@@ -53,6 +58,16 @@ const check = (name, fn) => { try { const m = fn(); console.log(`PASS ${name}${m
   check('엔진 관측점 = 다른 화면 관측점', () => { for (const k of ['low', 'high', 'precipitation', 'humidity', 't2mC', 'td2mC', 'lowDeckBaseKm', 'visibilityObs', 'visibilityObsWeight']) { assert(wx[0][k] != null, `${k} 없음`); assert.strictEqual(viaRing.obs[k], wx[0][k], k); } });
   check('노을 점수가 보정된 날씨를 읽음', () => { const p = (r) => M.scenePrediction({ pathData: r, time: date, sunAltDeg: 1, sunAzDeg: 240, obs: M.getInterpolatedWeather(r, date)[0], latitude: lat, observerElevM: groundM }); const a = p(ring), b = p(obsPath); assert(a.factors.overheadOvercast < b.factors.overheadOvercast); return `점수 ${a.score} → ${b.score}`; });
 
+  check('노을 점수 · 별 · 하늘이 같은 공기 탁도 · 총운량', () => {
+    const o = wx[0], aod = M.aerosolOpticsFromObs(o).aod;
+    assert(Math.abs(aod - o.aod550) > 0.05, `표본이 구별 못함: ${aod} ${o.aod550}`);
+    assert.strictEqual(M.effectiveAodOf(o), aod);
+    const p = M.scenePrediction({ pathData: obsPath, time: date, sunAltDeg: 1, sunAzDeg: 240, obs: o, latitude: lat, observerElevM: groundM });
+    assert.strictEqual(p.factors.aerosolBeta, M.aerosolBeta(o.visibility, o.humidity, aod));
+    const s = M.starWeatherOf(o); assert.strictEqual(s.aod550, aod); assert.strictEqual(s.cloudPct, M.totalCoverOf(o));
+    return `AOD 예보 ${o.aod550} → 쓰는 값 ${aod.toFixed(2)}, 총운량 ${M.totalCoverOf(o).toFixed(0)} %`;
+  });
+
   const far = new Date(now + 30 * 3600e3);
   check('먼 시각은 예보 그대로', () => { assert.strictEqual(strip(M.getInterpolatedWeather(obsPath, far)), strip(M.getForecastWeather(ring, far))); });
   check('관측이 없으면 예보 그대로', () => { assert.strictEqual(strip(plainWx), strip(fc)); });
@@ -62,6 +77,9 @@ const check = (name, fn) => { try { const m = fn(); console.log(`PASS ${name}${m
   const only = (name, re, allow) => check(name, () => { const extra = grep(re).filter((f) => !allow.includes(f)); assert(!extra.length, `새로 쓰는 곳: ${extra.join(', ')}`); });
   only('예보 그대로를 읽는 곳은 엔진 입력 · 원자료 표뿐', /\bgetForecastWeather\b/, ['utils/weather/weatherInterp.ts', 'utils/weather/weather.ts', 'utils/weather/observedWeather.ts', 'engine/volumetric/liveScene.ts', 'engine/volumetric/liveSceneHaze.ts', 'components/SkyScene3D/skyScene3DGlVolPrep.tsx', 'components/SkyScene3D/skyScene3DGlVolStep.tsx', 'components/SkyScene3D/SkySceneWebGPU.web.tsx', 'components/LearnScreen/RawSamplesPanel.tsx']);
   only('관측점 동화를 부르는 곳은 observedWeather 뿐', /\bassimilateObserverWeather\(/, ['utils/weather/dataAssimilation.ts', 'utils/weather/observedWeather.ts']);
+  // 원자료를 보여 주는 표 · 받는 곳, 눈높이를 넣어 같은 식을 직접 부르는 화면, 응결핵(입자 수 — 안개 물방울은 안 셈)만 모형 AOD 를 직접 읽음.
+  only('모형 AOD 를 직접 읽는 곳은 정해진 곳뿐', /\.aod550\b/, ['utils/weather/derivedWeather.ts', 'utils/weather/sunVisibility.ts', 'utils/weather/weather.ts', 'utils/weather/weatherInterp.ts', 'utils/weather/weatherTypes.ts', 'utils/weather/regionalAir.ts', 'utils/weather/skyTimeline.ts', 'utils/astronomy/starVisibility.ts', 'utils/astronomy/starTonight.ts', 'utils/learn/learnNoteData.ts', 'utils/learn/timeBriefing.ts', 'components/SkyScene3D/SkySceneWebGPU.web.tsx', 'components/SkyScene3D/skyScene3DUpdBase.tsx', 'components/LearnScreen/DataSection.tsx', 'components/LearnScreen/RawSamplesPanel.tsx', 'engine/volumetric/liveSceneBase.ts', 'engine/volumetric/liveSceneHaze.ts', 'engine/volumetric/cloudEnvTexture.ts']);
+  only('구름 종류를 가르는 곳은 derivedWeather 를 거침', /\bclassifyGenus\(/, ['utils/weather/cloudGenusForecast.ts', 'utils/weather/derivedWeather.ts', 'components/LearnScreen/SkyCloudLayersTable.tsx']);
   only('METAR 를 받는 곳은 observationStore 뿐', /\bfetchMetarReports\(/, ['utils/weather/metar.ts', 'utils/weather/observationStore.ts']);
   fs.rmSync(dir, { recursive: true, force: true });
   process.exit(bad ? 1 : 0);

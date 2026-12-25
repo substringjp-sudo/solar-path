@@ -23,6 +23,7 @@ import { nextLunarEclipse } from '../astronomy/lunarEclipse';
 import { planEclipse } from '../astronomy/eclipsePlan';
 import type { ForecastDay, ForecastEvent } from '../weather/sunForecast';
 import type { LearnTopic } from './learnSections';
+import { effectiveAodOf, totalCoverOf } from '../weather/derivedWeather';
 
 export type SkyPhaseKind = 'day' | 'golden' | 'civil' | 'nautical' | 'astronomical' | 'night';
 
@@ -179,9 +180,7 @@ const extractCloudCover = (obs: CloudData) => {
   const low = Math.round(obs.low);
   const mid = Math.round(obs.mid);
   const high = Math.round(obs.high);
-  const total = Math.round(
-    typeof obs.total === 'number' && Number.isFinite(obs.total) ? obs.total : Math.max(low, mid, high),
-  );
+  const total = Math.round(totalCoverOf(obs) ?? 0);
   return { low, mid, high, total };
 };
 
@@ -211,7 +210,7 @@ function buildWeatherBriefingSection(obs: CloudData | null, language: Language):
   const rh = typeof obs.humidity === 'number' && Number.isFinite(obs.humidity) ? Math.round(obs.humidity) : null;
   const visKm = typeof obs.visibility === 'number' && Number.isFinite(obs.visibility) ? obs.visibility / 1000 : null;
   const precip = typeof obs.precipitation === 'number' && Number.isFinite(obs.precipitation) ? obs.precipitation : 0;
-  const aod = typeof obs.aod550 === 'number' && Number.isFinite(obs.aod550) ? obs.aod550 : null;
+  const aod = effectiveAodOf(obs) ?? null;
   const pm25 = typeof obs.pm25 === 'number' && Number.isFinite(obs.pm25) ? Math.round(obs.pm25) : null;
   const winds = layerWindsFrom(obs);
 

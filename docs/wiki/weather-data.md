@@ -9,7 +9,8 @@
 - **둘레 대기질 · 시정(2026-12-23)**: 관측점 둘레 16곳(8방위 × 50 · 140 km)의 미세먼지 · AOD 와 시정 · 혼합층 · 습도를 요청 2번(점 16개씩)으로 더 받음(`fetchRegionalAir`, 캐시 `rair_v1_…` 하루 단위) → 연무 · 안개의 지역 분포. 새 장소를 처음 볼 때 지점 호출이 대략 40 → 72 로 늚. 실패하면 관측점 값 하나로 그림.
 - **보정**: 위성 일사로 τ 편향 보정(§70, τ 오차 −45 %), 경로 · 층별로 나눔(§121). 지금 시각은 관측(위성 DNI · 공항 METAR 운저, §160).
 - **보정은 한곳(2026-12-25)**: METAR 는 `observationStore` 만 받음(10 분마다, 화면끼리 공유). 화면은 `useObservedPath(예보 고리)` 가 준 고리로 `getInterpolatedWeather` 를 부르면 보정된 값을 받고, 예보 원본은 `getForecastWeather`. 구름 엔진은 예보 고리를 받아 **같은 보정 객체**(`observerCorrectionAt`)를 쓰므로 두 번 보정되지 않음. 관측 무게는 시간이 멀어지면 0 → 먼 미래는 예보 그대로. 관측이 없어도 운량 5 % 이하는 0(구름이 이미 쓰던 규칙을 모두에게). 예(하네다): 12-25 20:00 AOD 1.60 → 0.23(예보 안개, 공항은 맑음), 12-24 16:30 노을 점수 61 → 53. 그림: `docs/evidence/2026-12-25-observed-weather-one-place.jpg`. 지키는 판정: `tools/audit/verify-observed-weather.js`(verify 의 `observed-weather`).
-- **아직 따로인 것**: 노을 점수의 에어로졸은 예보 `aod550`, 구름 두께 · 높이 · 총운량 · 연무 파생값은 화면마다 계산. 지구본 · 알림은 이미 받아 둔 관측만 씀.
+- **뽑아 쓰는 값도 한곳(2026-12-25)**: 순서는 예보 → 관측 보정(`observedWeather`) → `derivedWeather`. `effectiveAodOf`(하늘 · 땅이 쓰는 입자 · 시정 · 안개 합친 공기 탁도) · `totalCoverOf`(모델 총운량, 없으면 층 최댓값) · `genusForecastOf`(그리는 분류와 학습 화면 표가 같음). 전에는 노을 점수 · 별 · 카메라가 예보 AOD 를 썼음. 실자료(12-24 · 25 도쿄 주변 30칸 중 표본)에서 노을 점수는 그대로, 비 · 박무 때 점수의 에어로졸 β 만 커짐(이바라키 12-25 16:30 0.022 → 0.079).
+- **일부러 따로인 것**: 응결핵(구름 환경 질감)은 모형 AOD(안개 물방울은 입자 수가 아님), 원자료 표는 받은 값 그대로. 구름 두께 τ 는 쓰임이 달라(직달 일사 · 위성 편향) 엔진 안에 각각. 홈 위젯은 앱 밖에서 따로 받아 관측 보정이 없음.
 - **과거 재현**: archive → 과거 예보 보관(historical forecast)으로(§163), NWP 고리 참값 은행 · 리드 곡선(§164). 여행 예보 정확도 재기(§98).
 - **바람**: 층별 바람 실측(§11), 구름 늘어남은 바람이 아니라 시어에서(§109).
 - **METAR 층별 덱 밑면(2026-12-18)**: 바람 이류는 이미 시공간 핵(`spdeSpaceTimeKernel`, 최대 4 h)에 있었음. 빠져 있던 것은 밑면 — 동화가 고친 저층 밑면이 강수 · 키에만 쓰이고 볼륨 구름은 예보 단면 덱 높이 그대로, 중층 밑면은 안 쓰였음. 이제: 띠별 밑면 = SCT 이상 가장 낮은 층(FEW 조각 무시), 공항별 핵 무게로 모아 목표 = 예보 덱 + (관측 − 예보) × 층 운량 이득 → 기압면 운량 단면의 저 · 중층 덱을 목표 높이로 옮김(두께 유지 높이 사상, 단면 해상도 저층 ±125 m · 중층 ±600 m) + 종류 판정 밑면 = 목표. 흐린 날 채우기 · 종류 판정 · 산 위 구름 속이 같은 단면을 봄. 비교 `docs/evidence/metar-deck-base-1218.jpg`(서울 BKN008: 예보 높이 깨진 덱 → 약 250 m 낮은 덮개, BKN100: 중층이 약 3 km 로). 코드 `src/utils/weather/deckBaseObs.ts`, 판정 `verify-deck-base.js`, 하네스 `METAR_FIXTURE=파일.json`.
@@ -20,7 +21,7 @@
 - 거시 운량 격자 · 대기 동역학 조사: [구름 배치](cloud-placement.md).
 
 ## 코드
-`src/utils/weather/observationStore.ts`(관측 받기 · 공유), `observedWeather.ts`(보정), `src/hooks/useObservedPath.ts`(화면용).
+`src/utils/weather/observationStore.ts`(관측 받기 · 공유), `observedWeather.ts`(보정), `derivedWeather.ts`(뽑아 쓰는 값), `src/hooks/useObservedPath.ts`(화면용).
 `src/utils/weather.ts`(fetchDayWeatherRing 등), `src/utils/macroField.ts`, `liveScene.ts`(buildLiveScene · summary 상태 줄), `tools/weather-truth/`.
 
 ## 출처

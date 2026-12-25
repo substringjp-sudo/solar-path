@@ -7,12 +7,11 @@
  */
 import { sunPosition } from '../../utils/astronomy/solarPosition';
 import { getForecastWeather, type CloudData } from '../../utils/weather/weather';
-import { classifyGenus, type ForecastGenus } from '../../utils/weather/cloudGenusForecast'; import { withObservedBases } from '../../utils/weather/deckBaseObs';
+import { type ForecastGenus } from '../../utils/weather/cloudGenusForecast';
 import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
 import { GENUS, type GenusKey } from './cloudGenus';
 import { flowSeedOf, GENUS_FLOW } from './cloudFlow';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';
-import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
 import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
 import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
@@ -27,6 +26,7 @@ import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
 import { CB_ANVIL_THICK_M, CB_TOP_KM, FILL_DENSITY_SCALE, FRACTUS_ON, FRACTUS_OPTS, LiveScene, LiveSceneArgs, aspectSpacingKm, bruntN, closedBandCoverOf, deckTauFromGhi, fillProfileOf, profileOf, rainRoughness, renderGenusFor, smooth01, thermoOf } from './liveSceneBase';
 import { CU_MAX_THICK_M, DNI_SHEET_TAU, DNI_VEIL_TAU, GENUS_LIFE_SCALE, cirrusVeilKnobs, effectiveHighCoverOf, midHumidityGate, midHumidityKeepAt, getCachedMacroKnot, getDayPathStats, hazeFromObs, integratedDriftKm, mistLayerOf, toMacroRing } from './liveSceneHaze';
+import { effectiveAodOf, genusForecastOf } from '../../utils/weather/derivedWeather';
 export * from './liveSceneBase';
 export * from './liveSceneHaze';
 
@@ -94,20 +94,10 @@ function weatherStage(c: C1) {
     : (a.pathData?.length ? getForecastWeather(a.pathData, a.date) : [obs]);
   const macro = buildMacroWeatherField(dropSeamCopies(interpolatedList), sunAz, sunAltDeg, metarOv ? { low: obs.low, mid: obs.mid, high: obs.high } : undefined);
 
-  const forecast = withObservedBases(classifyGenus({   // 덱 밑면은 METAR 층별 밑면 쪽으로(deckBaseObs)
-    low: obs.low, mid: obs.mid, high: obs.high,
-    profile: profileOf(obs), groundM: a.heightM,
-    precipitationMm: obs.precipitation, humidityPct: obs.humidity,
-    dayWeight: smooth01(sunAltDeg, -4.5, 1.5),
-  }), obs);
+  const forecast = genusForecastOf(obs, a.heightM, sunAltDeg);
   // 0 < 운량 < 20% 구간에서 classifyGenus 기본 문턱(minCover=20) 때문에 genus 가 null(legacy 기본 잡음)로 빠져
   // 20% 경계를 넘을 때 구름 형태가 통째로 튀는 현상을 막기 위해 렌더용 보조 분류는 최소 운량 바닥을 20%로 올려 판정합니다.
-  const renderForecast = withObservedBases(classifyGenus({
-    low: Math.max(obs.low, 20), mid: Math.max(obs.mid, 20), high: Math.max(obs.high, 20),
-    profile: profileOf(obs), groundM: a.heightM,
-    precipitationMm: obs.precipitation, humidityPct: obs.humidity,
-    dayWeight: smooth01(sunAltDeg, -4.5, 1.5),
-  }), obs);
+  const renderForecast = genusForecastOf(obs, a.heightM, sunAltDeg, 20);
   return { interpolatedList, macro, forecast, renderForecast };
 }
 
@@ -301,7 +291,7 @@ function dniStage(c: C6) {
    */
   // §160 관측 덮어쓰기 2 — 위성 관측 DNI 가 그 시각에 있으면 예보 DNI 대신(관측 없는 시각·밤·미래는 예보).
   const dniPick = pickDni(obs);
-  const effAodForDni = aerosolOpticsFromObs(obs)?.aod ?? obs.aod550;
+  const effAodForDni = effectiveAodOf(obs);
   const tauDni = cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, effAodForDni);
   // 2026-12-03 일사 보정: 땅에 닿은 직달(DNI/맑은 날 DNI = e^−τ_DNI)은 해 쪽 광선이 모든 높이를 지나온 값이므로, 어느 층 꼭대기에 닿는 빔도 이보다 작을 수 없음.
   //   단, METAR 관측이 저·중층을 짙은 흐림으로 덮어쓴 상태에서 예보(비위성) DNI 는 구 예보의 맑은 직달일 수 있으므로 관측 운량에 따라 연속 감쇠합니다.

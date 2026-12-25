@@ -40,6 +40,7 @@ import { applyOpticalGearToPhoto, blendTimeShiftBlueHourAndNight, mergeAlignedBu
 import { adviseExposure, computeManualEvOffset, wbGainsForPreset, wbTintColor } from '../../utils/photo/exposureAdvice';
 import { autoStartDue } from '../../utils/scene/autoStart';
 import type { C6 } from './SunCameraPlan';
+import { effectiveAodOf, totalCoverOf } from '../../utils/weather/derivedWeather';
 
 export function useSunShoot(c: C6) {
   const { cameraRef, isCapturing, setIsCapturing, remoteViewNow, language, sensorAttitudeNow, angularSpeedRef, gearBagRef, effectiveAz, effectivePitch, latitude, longitude, camWeatherData, optics, manualPhotoIso, manualPhotoShutterS, manualPhotoWb, cameraFacing, setNativePhotoBusy, currentMagnification, runVisionOnPhoto, setVisionStatus, currentEnhancement, weatherCacheList, addWeatherCache, horizonRef, terrainSamplerRef, cameraSimState, timeShiftAnchorRef, setTimeShiftAnchor, setCapturedZoneHist, exposure, setCapturedWeatherInfo, setCapturedSimSample, setCapturedSunXY, measuredHfov, setPreviewUri, setSimPreviewUri, setSimPreviewError, setSimNotReady, setSimBufferMean, setCapturedQrData, setLandscapeScore, setWeatherScore, sunPos, currentTime, iosLenses, rearLenses, selectedLensId } = c;
@@ -138,7 +139,7 @@ export function useSunShoot(c: C6) {
         let mergeW: readonly number[] | undefined;
         if (gear.filmBack === 'sunsetWb' && gear.sunsetBracket3Shot) {
           const bracketObs = camWeatherData ? getInterpolatedWeather(camWeatherData, visionWhen)[0] : undefined;
-          const bracketCloud01 = typeof bracketObs?.total === 'number' ? bracketObs.total / 100 : 0.3;
+          const bracketCloud01 = totalCoverOf(bracketObs) != null ? totalCoverOf(bracketObs)! / 100 : 0.3;
           mergeW = computeSunsetBracketEv(burstSunAlt, bracketCloud01).mergeWeights;
         }
         const burstProfile = resolveCameraQualityProfile({ mode: isNdBurst ? 'nd1000' : 'sunset_bracket', sunAltDeg: burstSunAlt, iso: manualPhotoIso ?? expoAdvice?.iso ?? 400 });
@@ -325,8 +326,8 @@ export function useSunShoot(c: C6) {
         { altitudeM: (obsForOptics?.layerAltMidKm ?? 5.5) * 1000, windFromDeg: optWinds.mid.bearingDeg, speedMs: optWinds.mid.speedKmh / 3.6, weight: Math.max(0.15, (obsForOptics?.mid ?? 30) / 100) },
         { altitudeM: (obsForOptics?.layerAltHighKm ?? 9.5) * 1000, windFromDeg: optWinds.high.bearingDeg, speedMs: optWinds.high.speedKmh / 3.6, weight: Math.max(0.15, (obsForOptics?.high ?? 30) / 100) },
       ];
-      const optCloudCover = typeof obsForOptics?.total === 'number' ? obsForOptics.total / 100 : 0.3;
-      const optAod = typeof obsForOptics?.aod550 === 'number' ? obsForOptics.aod550 : 0.25;
+      const optCloudCover = (totalCoverOf(obsForOptics) ?? 30) / 100;
+      const optAod = effectiveAodOf(obsForOptics) ?? 0.25;
 
       const isLowSpec = useCelestialStore.getState().graphicsQuality === 'low';
       const effectiveGearForCapture: CameraGearBagState = isLowSpec
@@ -745,7 +746,7 @@ export function useSunAstro(c: C7) {
           eyeElevM: terrainSamplerRef.current?.eyeElevM ?? 35,
           sunAzDeg: sunNow.azimuth,
           sunAltDeg: sunNow.altitude,
-          aod: typeof obsAstro?.aod550 === 'number' ? obsAstro.aod550 : 0.25,
+          aod: effectiveAodOf(obsAstro) ?? 0.25,
           humidityPct: typeof obsAstro?.humidity === 'number' ? obsAstro.humidity : 55,
           windLayers: [
             { altitudeM: 1500, windFromDeg: aWinds.low.bearingDeg, speedMs: aWinds.low.speedKmh / 3.6, weight: 0.34 },

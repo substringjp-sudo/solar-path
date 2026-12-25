@@ -3,6 +3,7 @@
  *
  * 목업과 같은 시각 구성을 유지하되 하드코딩 수치 없이 실제 Open-Meteo 예보 · DEM 지평선 · 천문 계산을 그대로 씁니다.
  */
+import { totalCoverOf } from '../weather/derivedWeather';
 import SunCalc from 'suncalc';
 import { getInterpolatedWeather, type CloudData, type CloudPathData } from '../weather/weather';
 import { alignRingToSun } from '../weather/sunsetPhysics';
@@ -30,10 +31,8 @@ const cover3 = (low: number, mid: number, high: number) =>
   1 - (1 - clamp(low, 0, 100) / 100) * (1 - clamp(mid, 0, 100) / 100) * (1 - clamp(high, 0, 100) / 100);
 
 const totalCloudOf = (o: CloudData | undefined | null): number | null => {
-  if (!o) return null;
-  if (typeof o.total === 'number' && Number.isFinite(o.total)) return Math.round(clamp(o.total, 0, 100));
-  const vals = [o.low, o.mid, o.high].filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-  return vals.length ? Math.round(clamp(Math.max(...vals), 0, 100)) : null;
+  const v = totalCoverOf(o);
+  return v == null ? null : Math.round(v);
 };
 
 const hourlyTimeMs = (p: CloudPathData): ArrayLike<number> | null => {

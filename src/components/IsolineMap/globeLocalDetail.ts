@@ -13,6 +13,7 @@ import { clearDemCache, loadDemPatch, type DemPatch } from '../../utils/terrain/
 import { tileSpanMetres } from '../../utils/terrain/demGeometry';
 import { getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
 import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
+import { totalCoverOf } from '../../utils/weather/derivedWeather';
 
 const RAD = Math.PI / 180;
 const EARTH_KM = 6371.0;
@@ -145,9 +146,7 @@ function buildLocalCloudRingTexture(
     const lo = clamp((p.low ?? 0) / 100, 0, 1);
     const mi = clamp((p.mid ?? 0) / 100, 0, 1);
     const hi = clamp((p.high ?? 0) / 100, 0, 1);
-    const tot = p.total != null && Number.isFinite(p.total)
-      ? clamp(p.total / 100, 0, 1)
-      : clamp(1 - (1 - lo) * (1 - mi) * (1 - hi * 0.75), 0, 1);
+    const tot = (totalCoverOf(p) ?? 0) / 100;
     const mh = clamp(1 - (1 - mi) * (1 - hi * 0.75), 0, 1);
     pts.push({ x, y, tot, low: lo, mh });
   }

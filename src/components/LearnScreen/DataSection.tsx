@@ -19,6 +19,7 @@ import { localHHMM, verdictWord } from '../SunsetSimulation/PredictionCard';
 import { useAppActive } from '../../hooks/useAppActive';
 import { Collapsible } from './Collapsible';
 import { RawSamplesPanel } from './RawSamplesPanel';
+import { totalCoverOf } from '../../utils/weather/derivedWeather';
 
 interface Props {
   language: Language;
@@ -134,9 +135,7 @@ export const DataSection: React.FC<Props> = ({
   const windText = (w: { bearingDeg: number; speedKmh: number } | null | undefined) =>
     w ? `${Math.round(w.bearingDeg)}° · ${w.speedKmh.toFixed(1)} km/h` : dash;
 
-  const totCloud = obs?.total != null && Number.isFinite(obs.total)
-    ? obs.total
-    : obs ? Math.max(obs.low, obs.mid, obs.high) : null;
+  const totCloud = totalCoverOf(obs);
 
   return (
     <View style={styles.wrap}>

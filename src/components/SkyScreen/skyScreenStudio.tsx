@@ -29,6 +29,7 @@ import { resolveLayerWinds } from '../../utils/weather/skyColumn';
 import type { ToyboxMode } from '../../engine';
 import type { C4 } from './skyScreenScene';
 import { ALIGN_VIEW_OFFSET_Y, SANDBOX_ASTRO_CAPS } from './skyScreenShared';
+import { effectiveAodOf, totalCoverOf } from '../../utils/weather/derivedWeather';
 
 export function useSkyStudioA(c: C4) {
   const { expertMode, ascended, skySettings, language, sceneRef, setCurrentTime, currentTime, latitude, sunAzimuth, isSliding, pathData, userChangedEyeRef, baroPressureHpa, terrainData, setEyeH, sunAltitude, sandboxShootMode } = c;
@@ -340,9 +341,9 @@ export function useSkyStudioB(c: C5) {
           eyeElevM: (Number(terrainData?.observerElevation) || 35) + eyeH,
           sunAzDeg: sunAzimuth,
           sunAltDeg: sunAltitude,
-          aod: typeof obs0?.aod550 === 'number' ? obs0.aod550 : 0.25,
+          aod: effectiveAodOf(obs0) ?? 0.25,
           humidityPct: typeof obs0?.humidity === 'number' ? obs0.humidity : 55,
-          cloudCover01: typeof obs0?.total === 'number' ? obs0.total / 100 : 0.3,
+          cloudCover01: (totalCoverOf(obs0) ?? 30) / 100,
           windLayers: sandboxWindLayers,
         }).catch(() => null);
         if (optRes?.uri) {

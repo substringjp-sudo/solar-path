@@ -1,3 +1,4 @@
+- 2026-12-25 · refactor(weather) — 보정 뒤 뽑아 쓰는 값(공기 탁도 · 총운량 · 구름 종류)을 `derivedWeather` 하나로: 노을 점수 · 별 · 카메라 · 학습 화면이 하늘 · 땅 · 구름과 같은 값을 씀. 구름 엔진 출력 360/360 그대로 — [기상 자료](weather-data.md)
 - 2026-12-25 · refactor(weather) — 관측(METAR · 위성) 보정을 한곳으로: 구름만 보던 보정값을 땅 · 연무 · 비 · 노을 점수 · 지구본 · 카메라 · WebGPU 가 같이 읽음(`observationStore` · `observedWeather` · `useObservedPath`). 구름 엔진 출력은 360/360 그대로 — [기상 자료](weather-data.md)
 - 2026-12-25 · fix(webgpu) — 구름 셰이더 구조체 이름 `macro` 가 WGSL 예약어라 컴파일 실패 → WebGL2 로 되돌아가던 것(`0c355c9a` 부터) → `macroCover`. 비구름 틈 닫기(`rainColumnClosure`)도 WebGPU 에 옮김. Windows 확인 대기 — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · fix(cloud) — 지평선 둘레에만 짙은 흰 구름 띠: 약 100 km 밖 구름의 2D 식이 층 단면 대신 상수 0.38 만 곱해 얇은 권운이 실제보다 진했음 → 3D 와 같은 단면 식의 연직 평균(`farColumnDens`) · 넘겨받는 몫의 합 1 · 비스듬한 통과 구간 3자리 평균. 폰 확인 대기 — [구름 배치](cloud-placement.md)

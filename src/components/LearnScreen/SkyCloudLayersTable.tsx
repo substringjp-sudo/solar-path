@@ -9,7 +9,7 @@ import { mono, space, type } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { classifyGenus, type ForecastGenus } from '../../utils/weather/cloudGenusForecast';
 import type { CloudData } from '../../utils/weather/weatherTypes';
-import type { ProfileLevel } from '../../utils/weather/cloudProfile';
+import { genusForecastOf, totalCoverOf } from '../../utils/weather/derivedWeather';
 
 interface Props {
   obs: CloudData | undefined;
@@ -134,20 +134,6 @@ const CloudGenusIllustration: React.FC<{
   );
 };
 
-function buildProfileLevels(obs: CloudData | undefined): ProfileLevel[] {
-  const hs = obs?.profileHeightM;
-  const cs = obs?.profileCoverPct;
-  if (!hs || !cs || hs.length === 0) return [];
-  const out: ProfileLevel[] = [];
-  const n = Math.min(hs.length, cs.length);
-  for (let i = 0; i < n; i++) {
-    if (Number.isFinite(hs[i]) && Number.isFinite(cs[i])) {
-      out.push({ pressureHPa: 0, heightM: hs[i], coverPct: cs[i] });
-    }
-  }
-  return out;
-}
-
 export const SkyCloudLayersTable: React.FC<Props> = ({ obs, language, sunAltDeg, groundM }) => {
   const color = useThemeColors();
   const styles = useStyles();
@@ -156,20 +142,8 @@ export const SkyCloudLayersTable: React.FC<Props> = ({ obs, language, sunAltDeg,
     const low = Math.round(obs?.low ?? 0);
     const mid = Math.round(obs?.mid ?? 0);
     const high = Math.round(obs?.high ?? 0);
-    const g = classifyGenus({
-      low,
-      mid,
-      high,
-      profile: buildProfileLevels(obs),
-      groundM,
-      precipitationMm: obs?.precipitation ?? null,
-      humidityPct: obs?.humidity ?? null,
-      tempC: obs?.t2mC ?? null,
-      dewC: obs?.td2mC ?? null,
-      capeJkg: obs?.capeJkg ?? null,
-      weatherCode: obs?.weatherCode ?? null,
-      isDay: sunAltDeg > -3,
-    });
+    // 그리는 것과 같은 분류(`genusForecastOf`). 관측점 값이 없으면 빈 표.
+    const g = obs ? genusForecastOf(obs, groundM, sunAltDeg) : classifyGenus({ low: 0, mid: 0, high: 0, profile: [], groundM });
 
     const fmtAlt = (km: number | undefined | null, fallback: string) =>
       km != null && Number.isFinite(km) ? `${km.toFixed(1)} km` : fallback;
@@ -221,7 +195,7 @@ export const SkyCloudLayersTable: React.FC<Props> = ({ obs, language, sunAltDeg,
   if (!obs) return null;
 
   const totalCloud = Math.round(
-    obs.total != null && Number.isFinite(obs.total) ? obs.total : Math.max(obs.low, obs.mid, obs.high),
+    totalCoverOf(obs) ?? 0,
   );
   const dominant = [...rows].sort((a, b) => b.coverPct - a.coverPct)[0];
 
