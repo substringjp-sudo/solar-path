@@ -83,6 +83,8 @@ export interface CloudFrameParams {
   viewportHeight: number;
   windU: number;
   windV: number;
+  urbanGlow: number;
+  hazeExt: number;
 }
 
 export interface PrecipFrameParams {
@@ -543,7 +545,7 @@ export class WebGpuAtmosphereEffects {
     d[24] = p.lowAltKm; d[25] = fade; d[26] = this.cloudWeather?.tileKm ?? 24; d[27] = p.timeSec;
     d[28] = p.windU; d[29] = p.windV; d[30] = midHighCount; d[31] = (2 * p.tanHalfFovY) / Math.max(1, this.cloudHalfHeight);
     d[32] = lifeHash(lifeN, 1); d[33] = lifeHash(lifeN, 2); d[34] = lifeHash(lifeN + 1, 1); d[35] = lifeHash(lifeN + 1, 2);
-    d[36] = lifeW; d[37] = hasLowLane ? 1 : 0; d[38] = 0; d[39] = 0;
+    d[36] = lifeW; d[37] = hasLowLane ? 1 : 0; d[38] = p.urbanGlow; d[39] = p.hazeExt;
 
     this.device.queue.writeBuffer(this.cloudUniformBuffer, 0, this.cloudData);
     const pass = encoder.beginRenderPass({

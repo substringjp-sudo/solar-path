@@ -344,6 +344,15 @@ export class WebGpuSkyEngine {
     const cloudSunTrans = computeCloudSunTrans(lowCov, midCov, highCov);
 
     // 1) 하늘 유니폼 갱신
+    const horizonHazeExt = Math.max(0, input.fogExtKm + Math.max(0, input.betaMie - 0.015) * 1.15);
+    const nearBlds = this.world.getBuildingCount();
+    const farBlds = this.world.getFarBuildingCount();
+    const urbanDensity = Math.max(
+      0,
+      Math.min(1, Math.log1p(nearBlds + farBlds * 0.25) / Math.log1p(1200)),
+    );
+    const urbanGlow = Math.max(0, Math.min(1, input.nightWindowGlow * (0.15 + 0.85 * urbanDensity)));
+
     const f = this.frameData;
     f[0] = camAzRad;
     f[1] = camElRad;
@@ -358,12 +367,11 @@ export class WebGpuSkyEngine {
     f[10] = moonZ;
     f[11] = Math.max(0, Math.min(1, input.moonFraction));
     f[12] = eyeAltitudeKm;
-    f[13] = input.exposureScale;
+    f[13] = urbanGlow;
     f[14] = Math.max(0, input.starBrightness);
     f[15] = lstRad;
     f[16] = input.latitudeDeg * DEG2RAD;
     f[17] = flagBits;
-    const horizonHazeExt = Math.max(0, input.fogExtKm + Math.max(0, input.betaMie - 0.015) * 1.15);
     f[18] = input.timeSec;
     f[19] = horizonHazeExt;
     this.device.queue.writeBuffer(this.frameUniformBuffer, 0, this.frameData);
@@ -418,6 +426,8 @@ export class WebGpuSkyEngine {
           viewportHeight: pixelH,
           windU: input.windU,
           windV: input.windV,
+          urbanGlow,
+          hazeExt: horizonHazeExt,
         })
       : false;
 

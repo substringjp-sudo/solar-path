@@ -52,7 +52,7 @@ struct CloudUniforms {
   wind: vec4<f32>,
   // xy: 현재 생애 무늬 오프셋, zw: 다음 생애 무늬 오프셋
   life: vec4<f32>,
-  // x: lifeW (0..1 crossfade), y: lowLane 활성(0/1)
+  // x: lifeW (0..1 crossfade), y: lowLane 활성(0/1), z: urbanGlow (0..1), w: hazeExt
   lifeParams: vec4<f32>,
   lowLane: CloudLane,
   lanes: array<CloudLane, 3>,
@@ -553,6 +553,24 @@ fn sampleLowWeatherDensity(
   return dens * max(0.0, L.prof.x * exp(L.prof.y * hf) + L.prof.z * hf + L.prof.w);
 }
 
+fn computeUrbanSkyGlow(rdY: f32, urbanW: f32, hazeExt: f32) -> vec3<f32> {
+  if (urbanW <= 0.001 || rdY <= -0.04) { return vec3<f32>(0.0); }
+  let el = max(rdY, 0.0);
+  let aboveHor = smoothstep(-0.04, 0.015, rdY);
+  let hazeBoost = 1.0 + clamp(hazeExt * 1.4, 0.0, 1.6);
+  let domeProf = exp(-el * 6.5) + 0.08 * exp(-el * 1.8);
+  return vec3<f32>(1.00, 0.62, 0.34) * (0.0016 * urbanW * hazeBoost * domeProf * aboveHor);
+}
+
+fn computeCityBounce(baseKm: f32, distKm: f32, hNorm: f32, tauBelow: f32, urbanW: f32, hazeExt: f32) -> vec3<f32> {
+  if (urbanW <= 0.001) { return vec3<f32>(0.0); }
+  let hazeBoost = 1.0 + clamp(hazeExt * 1.2, 0.0, 1.4);
+  let altFalloff = exp(-max(baseKm - 0.5, 0.0) * 0.32);
+  let distFalloff = exp(-max(distKm, 0.0) * 0.016);
+  let bellyMask = (1.0 - smoothstep(0.0, 0.85, hNorm)) * exp(-0.28 * max(tauBelow, 0.0));
+  return vec3<f32>(1.00, 0.58, 0.28) * (0.0018 * urbanW * hazeBoost * altFalloff * distFalloff * bellyMask);
+}
+
 struct LaneRay {
   rd: vec3<f32>,
   sunDir: vec3<f32>,
@@ -565,6 +583,8 @@ struct LaneRay {
   highQ: bool,
   nightAmb: vec3<f32>,
   skyRad: vec3<f32>,
+  urbanW: f32,
+  hazeExt: f32,
 };
 
 // 한 층을 걸어 (빛, 투과율) 을 돌려줌
@@ -635,9 +655,10 @@ fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
     let deck = sunIrr * (muSun * diffuseField(tauAbove, tauTotal) * (0.35 / PI));
     let sky = skyIrr * (mix(0.34, 0.62, hf) * mix(1.0, 0.55, clamp(tauAbove * 0.12, 0.0, 1.0)) / PI);
     let ground = (sunIrr * muSun * 0.55 + skyIrr * 0.22) * (0.14 / (2.0 * PI)) * exp(-0.35 * tauBelow);
+    let cityBounce = computeCityBounce(baseKm, t, hf, tauBelow, R.urbanW, R.hazeExt);
 
     let st = exp(-ext * dt);
-    light += trans * (direct + deck + sky + ground) * (1.0 - st);
+    light += trans * (direct + deck + sky + ground + cityBounce) * (1.0 - st);
     trans *= st;
   }
 
@@ -755,7 +776,8 @@ fn evalFarShellLane(
   let deck = sunIrr * (muSunPos * diffuseField(tauCol * 0.5, tauCol) * (0.35 / PI));
   let sky = skyIrr * (0.48 * mix(1.0, 0.55, clamp(tauCol * 0.06, 0.0, 1.0)) / PI);
   let ground = (sunIrr * muSunPos * 0.55 + skyIrr * 0.22) * (0.14 / (2.0 * PI)) * exp(-0.18 * tauCol);
-  let cloudLit = direct + deck + sky + ground;
+  let cityBounce = computeCityBounce(baseKm, tShell, 0.12, tauCol * 0.25, R.urbanW, R.hazeExt);
+  let cloudLit = direct + deck + sky + ground + cityBounce;
 
   let segT = getTransmittanceSegment(atm, transmittanceTex, linearSamp, R.r0, R.mu, tShell, false);
   let inFrac = clamp((vec3<f32>(1.0) - segT) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -803,6 +825,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   // 야간 달빛·대기광 구름 바닥 조도
   let nightW = 1.0 - smoothstep(-0.18, 0.04, cloud.sun.w);
+  let urbanW = clamp(cloud.lifeParams.z, 0.0, 1.0) * nightW;
+  let hazeExt = max(cloud.lifeParams.w, 0.0);
   let moonUp = smoothstep(-0.02, 0.10, moonDir.y) * cloud.moon.w;
   let nightAmb = (vec3<f32>(0.00055, 0.00072, 0.0011) * moonUp + vec3<f32>(0.00018, 0.00026, 0.00042)) * nightW;
 
@@ -810,7 +834,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let horizonScat = (
     sampleScattering3D(atm, scatteringTex, linearSamp, r0, mu, muS, nu, false) * rayleighPhase(nu) +
     sampleScattering3D(atm, singleMieTex, linearSamp, r0, mu, muS, nu, false) * miePhase(atm.radiiAndMieG.z, nu)
-  ) * atm.skyRadToLum.xyz + vec3<f32>(0.00018, 0.00028, 0.00048) * nightW;
+  ) * atm.skyRadToLum.xyz + vec3<f32>(0.00018, 0.00028, 0.00048) * nightW
+    + computeUrbanSkyGlow(rd.y, urbanW, hazeExt);
 
   var totalLight = vec3<f32>(0.0);
   var totalTrans = 1.0;
@@ -884,7 +909,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
             let deck = sunIrr * (muSun * diffuseField(tauAbove, tauTotal) * (0.35 / PI));
             let sky = skyIrr * (mix(0.30, 0.62, hNorm) * mix(1.0, 0.55, clamp(tauAbove * 0.12, 0.0, 1.0)) / PI);
             let ground = (sunIrr * muSun * 0.55 + skyIrr * 0.22) * (0.14 / (2.0 * PI)) * exp(-0.35 * tauBelow);
-            lowLight += lowTrans * (direct + deck + sky + ground) * (1.0 - stepTrans);
+            let cityBounce = computeCityBounce(lowBase, dist, hNorm, tauBelow, urbanW, hazeExt);
+            lowLight += lowTrans * (direct + deck + sky + ground + cityBounce) * (1.0 - stepTrans);
           } else {
             // Beer-Powder 이중 산란 근사 (구름 가장자리 은빛 테두리 + 내부 다중산란)
             let beer = exp(-sunTau * 1.15);
@@ -892,7 +918,9 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
             let powder = 1.0 - exp(-dens * dt * sigmaE * 2.2);
             let directTerm = sunIrr * (beer * phase * 2.6 + multiScat * 0.35) * mix(0.65, 1.25, powder);
             let ambientTerm = skyIrr * mix(0.28, 0.62, hNorm) * (1.0 / PI);
-            lowLight += lowTrans * (directTerm + ambientTerm) * (1.0 - stepTrans);
+            let tauBelowProc = dens * sigmaE * hNorm * lowThick * 0.72;
+            let cityBounce = computeCityBounce(lowBase, dist, hNorm, tauBelowProc, urbanW, hazeExt);
+            lowLight += lowTrans * (directTerm + ambientTerm + cityBounce) * (1.0 - stepTrans);
           }
           lowTrans *= stepTrans;
         }
@@ -932,6 +960,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     ray.highQ = highQ;
     ray.nightAmb = nightAmb;
     ray.skyRad = horizonScat;
+    ray.urbanW = urbanW;
+    ray.hazeExt = hazeExt;
   }
   if (laneN > 0) {
     for (var li = 0; li < LANES; li++) {

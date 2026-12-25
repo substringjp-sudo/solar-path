@@ -16,9 +16,9 @@ struct FrameUniforms {
   sun: vec4<f32>,
   // xyz: moonDir (동+X, 천정+Y, 남+Z), w: moonFraction (0..1)
   moon: vec4<f32>,
-  // x: eyeAltitudeKm, y: exposureScale, z: starBrightness, w: lstRad (지방항성시)
+  // x: eyeAltitudeKm, y: urbanGlow (0..1), z: starBrightness, w: lstRad (지방항성시)
   obs: vec4<f32>,
-  // x: latRad, y: showFlags (bit0:sun, bit1:moon, bit2:stars, bit3:milkyway), z: timeSec, w: unused
+  // x: latRad, y: showFlags (bit0:sun, bit1:moon, bit2:stars, bit3:milkyway), z: timeSec, w: horizonHazeExt
   flags: vec4<f32>,
 };
 
@@ -238,6 +238,18 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     skyRad = mix(horizonTarget, skyRad, hazeT);
   }
 
+  // 야간 도시 하늘빛(Urban Skyglow Dome) — 지평선 근처 연무에 번지는 따뜻한 인공광 산란 돔
+  let urbanW = clamp(frame.obs.y, 0.0, 1.0) * nightW;
+  var urbanDomeMask: f32 = 0.0;
+  if (urbanW > 0.001 && rd.y > -0.04) {
+    let el = max(rd.y, 0.0);
+    let aboveHor = smoothstep(-0.04, 0.015, rd.y);
+    let hazeBoost = 1.0 + clamp(hazeExt * 1.4, 0.0, 1.6);
+    let domeProf = exp(-el * 6.5) + 0.08 * exp(-el * 1.8);
+    skyRad += vec3<f32>(1.00, 0.62, 0.34) * (0.0016 * urbanW * hazeBoost * domeProf * aboveHor);
+    urbanDomeMask = clamp(urbanW * hazeBoost * exp(-el * 5.0) * aboveHor, 0.0, 1.0);
+  }
+
   var radiance = skyRad;
 
   if (!hitsGround) {
@@ -281,7 +293,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
     if ((showStars || showMilkyWay) && nightW > 0.01) {
       let eqDir = horizonToEquatorial(rd, frame.flags.x, frame.obs.w);
-      let starVis = nightW * frame.obs.z * smoothstep(0.0, 0.12, rd.y);
+      let starVis = nightW * frame.obs.z * smoothstep(0.0, 0.12, rd.y) * (1.0 - 0.55 * urbanDomeMask);
       if (showStars) {
         let s1 = sampleStarLayer(eqDir, 140.0, 0.985, 0.095);
         let s2 = sampleStarLayer(eqDir, 280.0, 0.990, 0.042);
