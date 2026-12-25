@@ -46,7 +46,7 @@ fn acesFilmic(x: vec3<f32>) -> vec3<f32> {
 
 fn computeBaseExposure(sunAltRad: f32) -> f32 {
   let dayExp = mix(5.2, 2.2, smoothstep(0.0, 0.28, sunAltRad));
-  return mix(34.0, dayExp, smoothstep(-0.16, -0.02, sunAltRad));
+  return mix(48.0, dayExp, smoothstep(-0.18, -0.02, sunAltRad));
 }
 
 fn sampleClampedLuma(uv: vec2<f32>, baseExp: f32) -> f32 {
