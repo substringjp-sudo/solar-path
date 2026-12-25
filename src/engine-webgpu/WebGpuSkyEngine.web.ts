@@ -405,7 +405,7 @@ export class WebGpuSkyEngine {
     });
 
     // 3) 반해상도 볼류메트릭 구름 패스 (HDR 씬 패스 이전)
-    const hasClouds = input.showClouds && lowCov + midCov + highCov >= 0.005
+    const hasClouds = input.showClouds
       ? this.effects.encodeCloudHalfPass(encoder, {
           camRight: [rightX, rightY, rightZ],
           camUp: [upX, upY, upZ],

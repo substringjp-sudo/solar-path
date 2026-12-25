@@ -1,3 +1,4 @@
+- 2026-12-25 · feat(webgpu) — 구름 층 목록을 앱과 하나로: 합치기까지 끝난 목록을 그대로 그림(흐린 날 채우기 덱 · 매 분 갱신), 지평선 보라 띠 원인(투과율 표의 파란 성분 잘림) 고침, 검사 `cloud-layers` 추가. 앱 출력 360/360 그대로. Windows 확인 대기 — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · refactor(weather) — 보정 뒤 뽑아 쓰는 값(공기 탁도 · 총운량 · 구름 종류)을 `derivedWeather` 하나로: 노을 점수 · 별 · 카메라 · 학습 화면이 하늘 · 땅 · 구름과 같은 값을 씀. 구름 엔진 출력 360/360 그대로 — [기상 자료](weather-data.md)
 - 2026-12-25 · refactor(weather) — 관측(METAR · 위성) 보정을 한곳으로: 구름만 보던 보정값을 땅 · 연무 · 비 · 노을 점수 · 지구본 · 카메라 · WebGPU 가 같이 읽음(`observationStore` · `observedWeather` · `useObservedPath`). 구름 엔진 출력은 360/360 그대로 — [기상 자료](weather-data.md)
 - 2026-12-25 · fix(webgpu) — 구름 셰이더 구조체 이름 `macro` 가 WGSL 예약어라 컴파일 실패 → WebGL2 로 되돌아가던 것(`0c355c9a` 부터) → `macroCover`. 비구름 틈 닫기(`rainColumnClosure`)도 WebGPU 에 옮김. Windows 확인 대기 — [WebGPU 엔진](webgpu-engine.md)

@@ -12,10 +12,11 @@ import SunCalc from 'suncalc';
 import { computeNightWindowGlow, computeNightWindowRate } from '../../engine/scene/BuildingField';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { getCachedWebGpuCapability, readUrlRendererOverride } from '../../engine-webgpu/detectWebGpu';
-import { loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
+import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
 import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
-import type { WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
+import type { WebGpuCloudWeatherData, WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
+import type { LiveSceneArgs } from '../../engine/volumetric/liveSceneBase';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { mono as monoFont } from '../../theme/tokens';
 import { fetchNearbyBuildings } from '../../utils/buildings/buildingTiles';
@@ -613,33 +614,42 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const bucketMs = scrubBucketMs ?? propBucketMs;
   const cloudSpeed = skySettings.volumetricCloudSpeed;
   const cloudLife = skySettings.volumetricCloudLife;
+  const cloudFill = skySettings.volumetricFill ?? true;
+  /** 앱 화면(skyScene3DGlVolStep)과 같은 인자 — 층 목록이 엔진마다 갈리지 않게 여기 한 곳에서만 만듭니다. */
+  const cloudSceneArgs = useCallback((ms: number): LiveSceneArgs | null => {
+    const date = new Date(ms);
+    const ring = pathData?.length ? getForecastWeather(pathData, date) : (liveWeather ?? []);
+    if (!ring.length) return null;
+    const metars = observationsFor(latDeg, lonDeg) as MetarObs[];
+    return {
+      lat: latDeg, lon: lonDeg, heightM: groundElevRef.current, date, pathData, obs: ring[0], interpolatedWeather: ring,
+      metar: metars.length ? nearestStationLatest(metars) : null, metars,
+      az: camRef.current.az, el: camRef.current.el, fov: camRef.current.fov, altitudeM: 2, cloudSpeed, cloudLife, fill: cloudFill,
+    };
+  }, [latDeg, lonDeg, pathData, liveWeather, cloudSpeed, cloudLife, cloudFill]);
+  const cloudMinuteMs = Math.floor(dateMs / 60_000) * 60_000;
+  const cloudMinuteRef = useRef(cloudMinuteMs);
+  cloudMinuteRef.current = cloudMinuteMs;
+  const bakedCloudRef = useRef<{ ms: number; data: WebGpuCloudWeatherData } | null>(null);
+  /** 시간 칸 무늬 위에 지금 분의 층 값을 얹음(WebGL2 updateContinuousScene). 칸 밖 시각(시간 끌기)이면 칸 값 그대로. */
+  const applyCloudMinute = useCallback(() => {
+    const baked = bakedCloudRef.current;
+    if (!baked || !engineRef.current) return;
+    const ms = cloudMinuteRef.current;
+    const args = Math.abs(ms - baked.ms) <= 1_800_000 ? cloudSceneArgs(ms) : null;
+    engineRef.current.setCloudWeather(args ? advanceWebGpuCloudLayers(baked.data, args) : baked.data);
+  }, [cloudSceneArgs]);
   useEffect(() => {
     if (!ready) return undefined;
     let cancelled = false;
     const timer = setTimeout(() => {
-      const date = new Date(bucketMs);
-      const ring = pathData?.length ? getForecastWeather(pathData, date) : (liveWeather ?? []);
-      if (!ring.length) return;
-      const metars = observationsFor(latDeg, lonDeg) as MetarObs[];
-      loadWebGpuCloudWeather({
-        lat: latDeg,
-        lon: lonDeg,
-        heightM: groundElevRef.current,
-        date,
-        pathData,
-        obs: ring[0],
-        interpolatedWeather: ring,
-        metar: metars.length ? nearestStationLatest(metars) : null,
-        metars,
-        az: camRef.current.az,
-        el: camRef.current.el,
-        fov: camRef.current.fov,
-        altitudeM: 2,
-        cloudSpeed,
-        cloudLife,
-      }, () => cancelled)
+      const args = cloudSceneArgs(bucketMs);
+      if (!args) return;
+      loadWebGpuCloudWeather(args, () => cancelled)
         .then((weather) => {
-          if (!cancelled && weather) engineRef.current?.setCloudWeather(weather);
+          if (cancelled || !weather) return;
+          bakedCloudRef.current = { ms: bucketMs, data: weather };
+          applyCloudMinute();
         })
         .catch((err) => console.warn('[SkySceneWebGPU] 구름 분포 계산 실패:', err));
     }, 200);
@@ -647,7 +657,12 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [ready, latDeg, lonDeg, bucketMs, pathData, liveWeather, cloudSpeed, cloudLife]);
+  }, [ready, bucketMs, cloudSceneArgs, applyCloudMinute]);
+  useEffect(() => {
+    if (!ready) return undefined;
+    const timer = setTimeout(applyCloudMinute, 250);
+    return () => clearTimeout(timer);
+  }, [ready, cloudMinuteMs, applyCloudMinute]);
 
   // 3) 포인터 드래그(방위/고도 회전) 및 휠 줌(FOV)
   useEffect(() => {

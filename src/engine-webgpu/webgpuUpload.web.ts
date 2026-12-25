@@ -37,3 +37,17 @@ export function uploadRgba8Mipped(device: MinimalGPUDevice, rgba: Uint8Array, si
   }
   return texture;
 }
+
+/** 반정밀도 한 채널 3차원 무늬(가로 n × n, 세로 nz). */
+export function uploadR16f3d(device: MinimalGPUDevice, half16: Uint16Array, n: number, nz: number, label: string): MinimalGPUTexture {
+  const texture = device.createTexture({
+    label,
+    size: [n, n, nz],
+    dimension: '3d',
+    format: 'r16float',
+    usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+  });
+  const bytes = new Uint8Array(half16.buffer, half16.byteOffset, half16.byteLength);
+  device.queue.writeTexture({ texture }, bytes, { bytesPerRow: n * 2, rowsPerImage: n }, [n, n, nz]);
+  return texture;
+}

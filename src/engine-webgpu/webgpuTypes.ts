@@ -248,6 +248,29 @@ export interface WebGpuCloudLane {
   cellLamKm: number;
 }
 
+/** 흐린 날 채우기 덱(저 · 중층을 합친 한 층) — WebGL2 의 파동 장(cloudWave.ts)과 같은 무늬 · 같은 밀도식. */
+export interface WebGpuWaveDeck {
+  key: string;
+  genus: string;
+  cover: number;
+  baseKm: number;
+  topKm: number;
+  sigmaPerKm: number;
+  /** 가로 n × n · 세로 nz 칸의 반정밀도 무늬 */
+  n: number;
+  nz: number;
+  half16: Uint16Array;
+  halfM: number;
+  tau: number;
+  chi: number;
+  edge: number;
+  /** 밀도 단면 기준 밑면 · 두께(m, 해발) */
+  profBaseM: number;
+  profThickM: number;
+  windKmh: readonly [number, number];
+  driftKm: readonly [number, number];
+}
+
 export interface WebGpuCloudWeatherData {
   key: string;
   /** 분포를 계산한 장면 시각 — 그 뒤로는 바람으로 밀림 */
@@ -256,4 +279,5 @@ export interface WebGpuCloudWeatherData {
   size: number;
   rgba: Uint8Array;
   lanes: WebGpuCloudLane[];
+  wave: WebGpuWaveDeck | null;
 }

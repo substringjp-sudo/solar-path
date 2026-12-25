@@ -11,7 +11,7 @@ import { PRECIPITATION_WGSL } from './shaders/precipitation.wgsl';
 import { macroThresholdTable } from '../engine/volumetric/macroShader';
 import { CLOUD_COMPOSITE_WGSL, VOLUMETRIC_CLOUDS_WGSL } from './shaders/volumetricClouds.wgsl';
 import { cloudNoiseTileData, WEBGPU_CLOUD_LANES } from './WebGpuCloudWeather.web';
-import { uploadRgba8Mipped } from './webgpuUpload.web';
+import { uploadR16f3d, uploadRgba8Mipped } from './webgpuUpload.web';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import {
   GPU_BUFFER_USAGE,
@@ -25,12 +25,13 @@ import {
   type WebGpuCloudWeatherData,
 } from './webgpuTypes';
 
-// CloudUniforms: 10 x vec4<f32> + lowLane(8 x vec4) + 중·상층 3개 x 8 x vec4<f32> = 168 floats = 672 bytes
+// CloudUniforms: 10 x vec4<f32> + lowLane(8 x vec4) + 중·상층 3개 x 8 x vec4<f32> + 채우기 덱 4 x vec4 = 184 floats
 const CLOUD_HEADER_FLOATS = 40;
 const CLOUD_LANE_FLOATS = 32;
 const CLOUD_LOW_LANE_OFFSET = CLOUD_HEADER_FLOATS;
 const CLOUD_LANES_OFFSET = CLOUD_HEADER_FLOATS + CLOUD_LANE_FLOATS;
-const CLOUD_UNIFORM_FLOATS = CLOUD_LANES_OFFSET + WEBGPU_CLOUD_LANES * CLOUD_LANE_FLOATS;
+const CLOUD_WAVE_OFFSET = CLOUD_LANES_OFFSET + WEBGPU_CLOUD_LANES * CLOUD_LANE_FLOATS;
+const CLOUD_UNIFORM_FLOATS = CLOUD_WAVE_OFFSET + 16;
 /** 구름 분포가 처음 도착했을 때 서서히 나타나는 시간(초) */
 const CLOUD_FADE_IN_SEC = 1.5;
 /** 무늬 생애 2-phase crossfade 주기(초) — cloudFlowShader.ts GENUS_LIFE_SEC 와 맞춤 */
@@ -120,6 +121,7 @@ export class WebGpuAtmosphereEffects {
   private readonly cloudNoiseTex: MinimalGPUTexture;
   private readonly cloudRepeatSampler: unknown;
   private cloudWeatherTex: MinimalGPUTexture;
+  private cloudWaveTex: MinimalGPUTexture;
   private cloudWeather: WebGpuCloudWeatherData | null = null;
   private cloudWeatherSinceSec = -1;
   private cloudMacroLuts: (Float32Array | null)[] = [null, null, null, null];
@@ -217,6 +219,7 @@ export class WebGpuAtmosphereEffects {
     const noise = cloudNoiseTileData();
     this.cloudNoiseTex = uploadRgba8Mipped(device, noise.rgba, noise.size, 'ForeScape.CloudNoiseTile');
     this.cloudWeatherTex = uploadRgba8Mipped(device, new Uint8Array(4), 1, 'ForeScape.CloudWeatherPlaceholder');
+    this.cloudWaveTex = uploadR16f3d(device, new Uint16Array(1), 1, 1, 'ForeScape.CloudWavePlaceholder');
     this.cloudRepeatSampler = device.createSampler({
       label: 'ForeScape.CloudRepeatSampler',
       addressModeU: 'repeat',
@@ -334,6 +337,7 @@ export class WebGpuAtmosphereEffects {
         { binding: 7, resource: this.cloudWeatherTex.createView() },
         { binding: 8, resource: this.cloudNoiseTex.createView() },
         { binding: 9, resource: this.cloudRepeatSampler },
+        { binding: 10, resource: this.cloudWaveTex.createView() },
       ],
     });
   }
@@ -347,6 +351,12 @@ export class WebGpuAtmosphereEffects {
       this.cloudWeatherSinceSec = -1;
       this.cloudMacroLuts = [null, null, null, null];
       return;
+    }
+    if (next.wave && prev?.wave?.key !== next.wave.key) {
+      const oldWave = this.cloudWaveTex;
+      this.cloudWaveTex = uploadR16f3d(this.device, next.wave.half16, next.wave.n, next.wave.nz, 'ForeScape.CloudWaveField');
+      this.cloudBindGroup = this.makeCloudBindGroup();
+      try { oldWave.destroy(); } catch { /* ignore */ }
     }
     if (prev?.key === next.key) return;
     const nextLuts: (Float32Array | null)[] = [null, null, null, null];
@@ -416,7 +426,7 @@ export class WebGpuAtmosphereEffects {
   }
 
   /** 층 값 → 유니폼. 저층 활성 여부와 중·상층 수를 돌려줍니다. */
-  private writeCloudLanes(d: Float32Array, dateMs: number, absSec: number): { midHighCount: number; hasLowLane: boolean } {
+  private writeCloudLanes(d: Float32Array, dateMs: number, absSec: number): { midHighCount: number; hasLowLane: boolean; hasWave: boolean } {
     const wx = this.cloudWeather;
     const validTex = Boolean(wx && wx.size > 1);
     const lanes = wx?.lanes ?? [];
@@ -439,7 +449,19 @@ export class WebGpuAtmosphereEffects {
       this.writeOneLane(d, CLOUD_LANES_OFFSET + midHighCount * CLOUD_LANE_FLOATS, L, hours, tileKm, sWrap);
       midHighCount++;
     }
-    return { midHighCount, hasLowLane };
+    const W = wx?.wave ?? null;
+    if (W) {
+      const kE = -(W.windKmh[0] * hours + W.driftKm[0]);
+      const kN = -(W.windKmh[1] * hours + W.driftKm[1]);
+      const spanM = 2 * W.halfM;
+      const wrapM = (km: number) => km * 1000 - Math.floor((km * 1000) / spanM) * spanM;
+      const dist = Math.hypot(kE, kN);
+      d.set([W.baseKm, W.topKm, W.sigmaPerKm, 1], CLOUD_WAVE_OFFSET);
+      d.set([spanM, W.profBaseM, Math.max(1, W.profThickM), dist], CLOUD_WAVE_OFFSET + 4);
+      d.set([W.tau, W.chi, W.edge, Math.max(0, Math.min(1, W.cover))], CLOUD_WAVE_OFFSET + 8);
+      d.set([wrapM(kE), wrapM(kN), dist > 1e-3 ? kE / dist : 1, dist > 1e-3 ? kN / dist : 0], CLOUD_WAVE_OFFSET + 12);
+    } else d[CLOUD_WAVE_OFFSET + 3] = 0;
+    return { midHighCount, hasLowLane, hasWave: Boolean(W) };
   }
 
   private ensureCloudHalfTarget(width: number, height: number): void {
@@ -529,11 +551,13 @@ export class WebGpuAtmosphereEffects {
     if (this.disposed || !this.cloudHalfView) return false;
     const d = this.cloudData;
     const absSec = Number.isFinite(p.dateMs) ? p.dateMs / 1000 : p.timeSec;
-    const { midHighCount, hasLowLane } = p.showLanes
+    const { midHighCount, hasLowLane, hasWave } = p.showLanes
       ? this.writeCloudLanes(d, p.dateMs, absSec)
-      : { midHighCount: 0, hasLowLane: false };
-    if (p.lowCover < 0.005 && !hasLowLane && midHighCount === 0) return false;
-    if ((midHighCount > 0 || hasLowLane) && this.cloudWeatherSinceSec < 0) this.cloudWeatherSinceSec = p.timeSec;
+      : { midHighCount: 0, hasLowLane: false, hasWave: false };
+    // 공통 층 목록이 도착한 뒤에는 목록에 없는 저층을 따로 그리지 않음(도착 전 잠깐만 운량으로 만든 임시 저층).
+    const lowCover = p.showLanes && this.cloudWeather ? 0 : p.lowCover;
+    if (lowCover < 0.005 && !hasLowLane && !hasWave && midHighCount === 0) return false;
+    if ((midHighCount > 0 || hasLowLane || hasWave) && this.cloudWeatherSinceSec < 0) this.cloudWeatherSinceSec = p.timeSec;
     const fade = this.cloudWeatherSinceSec >= 0
       ? Math.max(0, Math.min(1, (p.timeSec - this.cloudWeatherSinceSec) / CLOUD_FADE_IN_SEC))
       : 0;
@@ -548,7 +572,7 @@ export class WebGpuAtmosphereEffects {
     d[8] = p.camFwd[0]; d[9] = p.camFwd[1]; d[10] = p.camFwd[2]; d[11] = p.eyeAltitudeKm;
     d[12] = p.sunDir[0]; d[13] = p.sunDir[1]; d[14] = p.sunDir[2]; d[15] = p.sunAltRad;
     d[16] = p.moonDir[0]; d[17] = p.moonDir[1]; d[18] = p.moonDir[2]; d[19] = p.moonFraction;
-    d[20] = p.lowCover; d[21] = 0; d[22] = 0; d[23] = p.highQuality ? 1 : 0;
+    d[20] = lowCover; d[21] = 0; d[22] = 0; d[23] = p.highQuality ? 1 : 0;
     d[24] = p.lowAltKm; d[25] = fade; d[26] = this.cloudWeather?.tileKm ?? 24; d[27] = p.timeSec;
     d[28] = p.windU; d[29] = p.windV; d[30] = midHighCount; d[31] = (2 * p.tanHalfFovY) / Math.max(1, this.cloudHalfHeight);
     d[32] = lifeHash(lifeN, 1); d[33] = lifeHash(lifeN, 2); d[34] = lifeHash(lifeN + 1, 1); d[35] = lifeHash(lifeN + 1, 2);
@@ -712,6 +736,7 @@ export class WebGpuAtmosphereEffects {
       this.cloudHalfHeight = 0;
     }
     try { this.cloudWeatherTex.destroy(); } catch { /* ignore */ }
+    try { this.cloudWaveTex.destroy(); } catch { /* ignore */ }
     try { this.cloudNoiseTex.destroy(); } catch { /* ignore */ }
     try { this.cloudUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.precipUniformBuffer.destroy(); } catch { /* ignore */ }
