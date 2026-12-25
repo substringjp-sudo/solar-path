@@ -20,7 +20,7 @@ ${WORLD_COMMON_WGSL}
 struct TerrainExtraUniforms {
   // x: landcoverHalfM (3200.0), y: mvtLandcoverValid (0/1), z: natureAtlasValid (0/1), w: natureSize (512.0)
   landcoverMeta: vec4<f32>,
-  // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: reserved
+  // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: cloudHalfValid (0/1)
   bldHeightMeta: vec4<f32>,
 };
 
@@ -28,6 +28,33 @@ struct TerrainExtraUniforms {
 @group(1) @binding(1) var landcoverTex: texture_2d<f32>;
 @group(1) @binding(2) var natureTex: texture_2d<f32>;
 @group(1) @binding(3) var bldHeightTex: texture_2d<f32>;
+@group(1) @binding(4) var cloudHalfTex: texture_2d<f32>;
+
+// 반사 방향 R 을 현재 카메라 화면 UV 로 투영해 반해상도 구름 버퍼를 샘플링 (premulLight.rgb, trans.a)
+fn sampleReflectedCloud(R: vec3<f32>) -> vec4<f32> {
+  if (terrainExtra.bldHeightMeta.w < 0.5 || R.y <= 0.005) {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  }
+  let cd = dot(R, world.camFwd.xyz);
+  if (cd <= 0.05) {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  }
+  let cx = dot(R, world.camRight.xyz) / (cd * world.camUp.w * world.camRight.w);
+  let cy = dot(R, world.camUp.xyz) / (cd * world.camUp.w);
+  let uv = vec2<f32>(cx * 0.5 + 0.5, 0.5 - cy * 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  }
+  let edgeX = smoothstep(0.0, 0.03, min(uv.x, 1.0 - uv.x));
+  let edgeY = smoothstep(0.0, 0.03, min(uv.y, 1.0 - uv.y));
+  let elevFade = smoothstep(0.005, 0.06, R.y);
+  let fade = edgeX * edgeY * elevFade;
+  if (fade <= 0.001) {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  }
+  let c = textureSampleLevel(cloudHalfTex, linearSamp, uv, 0.0);
+  return vec4<f32>(c.rgb * fade, mix(1.0, c.a, fade));
+}
 
 const BLD_SH_STEPS = array<f32, 8>(10.0, 20.0, 36.0, 58.0, 88.0, 128.0, 180.0, 250.0);
 
@@ -628,6 +655,9 @@ fn shadeWaterSurface(
     skyRefl = mix(skyMuted, mix(skyMuted * 0.65, cloudDeckRad, 0.65), overcastW);
   }
 
+  let cloudRefl = sampleReflectedCloud(R);
+  skyRefl = skyRefl * cloudRefl.a + cloudRefl.rgb;
+
   let hazeExt = max(world.haze.y + max(world.haze.x - 0.015, 0.0) * 1.15, 0.0);
   if (hazeExt > 0.02) {
     let horizonFogRefl = (light.skyIrr * 0.26 + globalSunIrr * 0.06) * (1.0 / PI);
@@ -769,6 +799,14 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     albedo = mix(albedo, curbCol, curbW * 0.75);
     albedo = mix(albedo, asphaltCol, asphaltW * 0.96);
 
+    let cloudSunTransRoad = clamp(world.building.z, 0.16, 1.0);
+    let roadWetness = select(
+      0.0,
+      clamp((1.0 - cloudSunTransRoad) * smoothstep(0.0, 0.3, max(world.haze.y, 0.0)), 0.0, 1.0) * asphaltW,
+      asphaltW > 0.01,
+    );
+    albedo *= mix(1.0, 0.65, roadWetness);
+
     // 3) 조간대 젖은 모래·물가 경계만 약하게 어두워짐 + 절제된 물막 광택
     // 고도만으로 저지대 전체를 적시면 내륙 골짜기와 만 등고선이 밤에 연파랑으로 빛나므로 실제 물 마스크 인접에만 적용
     let maskWetProx = smoothstep(0.14, 0.48, waterBroad) * (1.0 - smoothstep(0.54, 0.88, waterRawFlat)) * paveIn;
@@ -805,11 +843,23 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
       landRad = mix(landRad, wetSkyRefl, wetReflMix) + light.sunIrr * (wetSpec * wetShoreW);
     }
 
-    // 4) 야간 가로등 빛 웅덩이 (pave.a)
+    if (roadWetness > 0.01) {
+      let Vroad = -rd;
+      let ndotvRoad = max(dot(N, Vroad), 0.02);
+      let roadFresnel = (0.03 + 0.97 * pow(1.0 - ndotvRoad, 5.0)) * 0.55;
+      let Rroad = reflect(rd, N);
+      let roadCloudRefl = sampleReflectedCloud(Rroad);
+      let roadSkyBase = (light.skyIrr * 0.22 + light.sunIrr * (cloudSunTransRoad * 0.03)) * (1.0 / PI);
+      let roadReflRad = roadSkyBase * roadCloudRefl.a + roadCloudRefl.rgb;
+      landRad = mix(landRad, roadReflRad, clamp(roadFresnel * roadWetness, 0.0, 0.65));
+    }
+
+    // 4) 야간 가로등 빛 웅덩이 (pave.a) + 젖은 노면 반사 증폭
     let lampGlow = world.building.y;
     if (lampGlow > 0.005 && pave.a > 0.02) {
       let lampPool = pave.a * lampGlow * flatW * (1.0 - waterW);
-      landRad += vec3<f32>(1.0, 0.78, 0.46) * lampPool * 0.0085;
+      let wetLampBoost = 1.0 + roadWetness * 1.4;
+      landRad += vec3<f32>(1.0, 0.78, 0.46) * lampPool * 0.0085 * wetLampBoost;
     }
 
     // 5) 수면 합성 (물가 경계 부드럽게 블렌딩)

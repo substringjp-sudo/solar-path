@@ -571,6 +571,10 @@ export class WebGpuAtmosphereEffects {
     pass.draw(3, 1, 0, 0);
   }
 
+  getCloudHalfView(): unknown | null {
+    return this.disposed ? null : this.cloudHalfView;
+  }
+
   encodePrecipitation(pass: MinimalGPURenderPassEncoder, p: PrecipFrameParams): void {
     if (this.disposed || p.precipIntensity <= 0.005) return;
 

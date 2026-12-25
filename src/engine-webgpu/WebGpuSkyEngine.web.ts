@@ -421,6 +421,8 @@ export class WebGpuSkyEngine {
         })
       : false;
 
+    this.world.setCloudHalfView(hasClouds ? this.effects.getCloudHalfView() : null, hasClouds);
+
     // 4) 선형 HDR 씬 패스: 물리 하늘 → 3층 볼류메트릭 구름 합성 → DEM 지형/해수면 → 3D 건물 → 강수(비/눈)
     const pass = encoder.beginRenderPass({
       label: 'ForeScape.HdrScenePass',

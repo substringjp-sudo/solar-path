@@ -77,6 +77,24 @@ function createPlaceholderR16Texture(device: MinimalGPUDevice, label: string): M
   return tex;
 }
 
+function createPlaceholderRgba16FTexture(device: MinimalGPUDevice, label: string): MinimalGPUTexture {
+  const tex = device.createTexture({
+    label,
+    size: [1, 1, 1],
+    format: 'rgba16float',
+    usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+  });
+  const row = new Uint16Array(128);
+  row[3] = floatToHalf(1.0);
+  device.queue.writeTexture(
+    { texture: tex },
+    row,
+    { bytesPerRow: 256, rowsPerImage: 1 },
+    [1, 1, 1],
+  );
+  return tex;
+}
+
 function rasterizeBuildingHeightTex(device: MinimalGPUDevice, mesh: BuildingMeshData): MinimalGPUTexture {
   const size = BLD_HEIGHT_SIZE;
   const halfM = BLD_HEIGHT_HALF_M;
@@ -297,6 +315,10 @@ export class WebGpuSceneWorld {
   private natureTex: MinimalGPUTexture;
   private bldHeightTex: MinimalGPUTexture;
   private bldHeightValid = false;
+  private readonly cloudHalfPlaceholderTex: MinimalGPUTexture;
+  private readonly cloudHalfPlaceholderView: unknown;
+  private cloudHalfView: unknown | null = null;
+  private cloudHalfValid = false;
   private nearMeta = { obsU: 0, obsV: 0, tileSpanM: 1, blockTiles: 0 };
   private farMeta = { obsU: 0, obsV: 0, tileSpanM: 1, blockTiles: 0 };
   private seaMaskValid = false;
@@ -345,6 +367,8 @@ export class WebGpuSceneWorld {
     this.landcoverTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.LandcoverPlaceholder');
     this.natureTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.NaturePlaceholder');
     this.bldHeightTex = createPlaceholderR16Texture(device, 'ForeScape.BldHeightPlaceholder');
+    this.cloudHalfPlaceholderTex = createPlaceholderRgba16FTexture(device, 'ForeScape.CloudHalfPlaceholder');
+    this.cloudHalfPlaceholderView = this.cloudHalfPlaceholderTex.createView();
 
     // 동심원 지형 메쉬 업로드
     const mesh = buildRadialTerrainMesh(160, 110, 65000);
@@ -387,7 +411,7 @@ export class WebGpuSceneWorld {
       bindGroupLayouts: [this.bindGroupLayout],
     });
 
-    // 지형 전용 @group(1): MVT 4채널 토지피복 + 위성 ESA WorldCover 3겹 아틀라스 + 건물 높이맵 (공용 @group(0) 미변경)
+    // 지형 전용 @group(1): MVT 4채널 토지피복 + 위성 ESA WorldCover 3겹 아틀라스 + 건물 높이맵 + 반해상도 구름 반사 (공용 @group(0) 미변경)
     this.terrainBindGroupLayout = device.createBindGroupLayout({
       label: 'ForeScape.TerrainSurfaceBGL',
       entries: [
@@ -395,6 +419,7 @@ export class WebGpuSceneWorld {
         { binding: 1, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 2, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 3, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 4, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
       ],
     });
     const terrainPipelineLayout = device.createPipelineLayout({
@@ -595,8 +620,24 @@ export class WebGpuSceneWorld {
         { binding: 1, resource: this.landcoverTex.createView() },
         { binding: 2, resource: this.natureTex.createView() },
         { binding: 3, resource: this.bldHeightTex.createView() },
+        { binding: 4, resource: this.cloudHalfView ?? this.cloudHalfPlaceholderView },
       ],
     });
+  }
+
+  setCloudHalfView(view: unknown | null, valid: boolean): void {
+    if (this.disposed) return;
+    const nextValid = Boolean(valid && view);
+    const nextView = nextValid ? view : null;
+    if (nextView !== this.cloudHalfView) {
+      this.cloudHalfView = nextView;
+      this.rebuildTerrainBindGroup();
+    }
+    if (nextValid !== this.cloudHalfValid) {
+      this.cloudHalfValid = nextValid;
+      this.terrainExtraData[7] = nextValid ? 1 : 0;
+      this.device.queue.writeBuffer(this.terrainExtraUniformBuffer, 0, this.terrainExtraData);
+    }
   }
 
   private rebuildBuildingShadowBindGroup(): void {
@@ -971,7 +1012,7 @@ export class WebGpuSceneWorld {
     te[4] = BLD_HEIGHT_HALF_M;
     te[5] = bldShadowActive;
     te[6] = BLD_HEIGHT_SIZE;
-    te[7] = 0;
+    te[7] = this.cloudHalfValid ? 1 : 0;
     this.device.queue.writeBuffer(this.terrainExtraUniformBuffer, 0, te);
 
     const bs = this.buildingShadowData;
@@ -1088,6 +1129,7 @@ export class WebGpuSceneWorld {
     try { this.landcoverTex.destroy(); } catch { /* ignore */ }
     try { this.natureTex.destroy(); } catch { /* ignore */ }
     try { this.bldHeightTex.destroy(); } catch { /* ignore */ }
+    try { this.cloudHalfPlaceholderTex.destroy(); } catch { /* ignore */ }
     try { this.terrainExtraUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.buildingShadowUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.worldUniformBuffer.destroy(); } catch { /* ignore */ }
