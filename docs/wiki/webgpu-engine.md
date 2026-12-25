@@ -18,6 +18,9 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 - **원거리 2D 구름 셸(12-25, `20d7e45f`)**: `evalFarShellLane` 으로 레인별 중간 고도 구면 셸 교차, 지구 곡률·근/원거리 페이드, `weatherLife`·`macro` 임계 샘플링, Bruneton 공기원근 합성(3D 행진 뒤 `rd.y 0..0.35`).
 - **공간 구름 투영 그림자(12-25, `c4b7b880`)**: `sampleCloudShadow`(2.4 km 덱 투영, 최대 18 km, 2옥타브 fBm, 평균 투과율 = `cloudSunTrans` 보정)를 지형 · 젖은 모래 · 수면 윤슬/포말 · 건물 직달광에 적용(바인드그룹/RT 추가 0).
 - **15파장 분광 Bruneton LUT(12-25, `33833a43`)**: `spectralAtmosphere.ts` 의 360~830 nm 15파장 5×3 배치 · fp16 안전 스케일(`DELTA_GAIN 4096`, `TABLE_GAIN 128`)을 `WebGpuAtmosphereLut` · `brunetonCompute.wgsl` 에 이식하고 `clampSpectralRadiance` 로 박명 색역/마젠타 보정.
+- **수평선 공기원근 안정화 · `toneChroma`(12-25, `7893cfbe`)**: `computeHorizonStableAerial`(50 m 리프트, 8구간 중점 적분, `rSpec`, `L_hor` 클램프) 및 이중 곱셈 `(1 - totalTrans)` 제거. `postProcess.wgsl` 에 `toneChromaMap`(강도 `0.4`, 해 15°→35° 페이드) 추가.
+- **DEM 능선 그림자 · 8방위 하늘 차폐(12-25, `1d89cf72`)**: 새 텍스처 · 패스 없이 `sampleTerrainSunShadow`(8스텝 지수 25~3200 m, 지구 곡률 · 소프트 페넘브라) + `sampleSkyHorizonOcc`(8방위 600 m 링, 코사인 가중, 하한 0.38)를 지형 · 건물에 연결.
+- **구름 0.5× 반해상도 패스 · 조작 중 LOD(12-25, `ec981ed2`)**: `cloudHalfTex`(`rgba16float` 0.5×, 깊이 다운샘플링 불필요) + `CLOUD_COMPOSITE_WGSL`(`one`, `src-alpha` 프리멀티플라이드 합성) 및 `interacting` 플래그 연동 `highQ` 스텝 LOD.
 - 비교 그림: `docs/evidence/webgpu-clouds-1224.jpg`, `docs/evidence/webgpu-lamps-1224.jpg`(맥북 크롬).
 
 ## 핵심 수치
