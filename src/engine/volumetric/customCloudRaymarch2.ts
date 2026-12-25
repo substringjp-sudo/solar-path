@@ -39,28 +39,40 @@ export const RAYMARCH_PART_2 = /* glsl */ `
     mediump vec4 gMixV = gMix * growthIceW();
     if (gMix > 0.001) {
       if (inLayer.x > 0.5 && !lane0Wave) {
-        mediump vec4 gr = sampleGrowthLane(planeM, 0);
-        mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
-        cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58) * dryCut, gMixV.x), 0.0, 1.0);
-        gGrowW.x = gr.b; gGrowM.x = gr.a;
+        mediump float growMaskX = smoothstep(0.0, 0.08, cov.x);
+        if (growMaskX > 0.001) {
+          mediump vec4 gr = sampleGrowthLane(planeM, 0);
+          mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
+          cov.x = clamp(mix(cov.x, mix(cov.x, gr.g, 0.58) * dryCut, gMixV.x * growMaskX), 0.0, 1.0);
+          gGrowW.x = gr.b; gGrowM.x = gr.a;
+        }
       }
       if (inLayer.y > 0.5) {
-        mediump vec4 gr = sampleGrowthLane(planeM, 1);
-        mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
-        cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58) * dryCut, gMixV.y), 0.0, 1.0);
-        gGrowW.y = gr.b; gGrowM.y = gr.a;
+        mediump float growMaskY = smoothstep(0.0, 0.08, cov.y);
+        if (growMaskY > 0.001) {
+          mediump vec4 gr = sampleGrowthLane(planeM, 1);
+          mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
+          cov.y = clamp(mix(cov.y, mix(cov.y, gr.g, 0.58) * dryCut, gMixV.y * growMaskY), 0.0, 1.0);
+          gGrowW.y = gr.b; gGrowM.y = gr.a;
+        }
       }
       if (inLayer.z > 0.5) {
-        mediump vec4 gr = sampleGrowthLane(planeM, 2);
-        mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
-        cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58) * dryCut, gMixV.z), 0.0, 1.0);
-        gGrowW.z = gr.b; gGrowM.z = gr.a;
+        mediump float growMaskZ = smoothstep(0.0, 0.08, cov.z);
+        if (growMaskZ > 0.001) {
+          mediump vec4 gr = sampleGrowthLane(planeM, 2);
+          mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
+          cov.z = clamp(mix(cov.z, mix(cov.z, gr.g, 0.58) * dryCut, gMixV.z * growMaskZ), 0.0, 1.0);
+          gGrowW.z = gr.b; gGrowM.z = gr.a;
+        }
       }
       if (inLayer.w > 0.5) {
-        mediump vec4 gr = sampleGrowthLane(planeM, 3);
-        mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
-        cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58) * dryCut, gMixV.w), 0.0, 1.0);
-        gGrowW.w = gr.b; gGrowM.w = gr.a;
+        mediump float growMaskW = smoothstep(0.0, 0.08, cov.w);
+        if (growMaskW > 0.001) {
+          mediump vec4 gr = sampleGrowthLane(planeM, 3);
+          mediump float dryCut = mix(0.84, 1.08, smoothstep(0.22, 0.78, gr.r));
+          cov.w = clamp(mix(cov.w, mix(cov.w, gr.g, 0.58) * dryCut, gMixV.w * growMaskW), 0.0, 1.0);
+          gGrowW.w = gr.b; gGrowM.w = gr.a;
+        }
       }
     }
   }
@@ -122,6 +134,7 @@ export const RAYMARCH_PART_2 = /* glsl */ `
   // 투명도 다양화 (genusThin + genusTauVar)
   if (detailed && dot(uThin, inLayer) > 0.001) {
     mediump vec4 coarseCov = textureLod(tWeather, baseUv, mipW + 3.0);
+    coarseCov = clamp((coarseCov - gThinCut) / max(vec4(1.0) - gThinCut, vec4(1e-3)), vec4(0.0), vec4(1.0));
     gDens *= mix(vec4(1.0), mix(vec4(1.0) - uThin, vec4(1.0), smoothstep(vec4(0.08), vec4(0.6), coarseCov)), step(vec4(1e-3), uThin));
   }
   if (dot(uTauVar, inLayer) > 0.001) {

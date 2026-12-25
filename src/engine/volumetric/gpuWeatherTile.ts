@@ -37,6 +37,7 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { GENUS, type GenusKey, type GenusLayer } from './cloudGenus';
+import { FLOW_D_POW } from './cloudFlow';
 import { flowParam } from './cloudFlowShader';
 import { MACRO_LUT_N } from './macroShader';
 import type { WeatherPlan } from './volumetricSceneCore';
@@ -374,7 +375,8 @@ function defaultScaleForGenus(g: GenusKey | null): number {
 export function gpuTileDPowOf(layer: GenusLayer | null, useFlow: boolean): number {
   if (!layer) return 0.85;
   if (useFlow && flowParam(layer, 'flow', 0) > 0) {
-    return Math.max(0.25, Math.min(2.2, flowParam(layer, 'densPow', 0.7)));
+    // genusSheetMix 는 dPow = 2.0(FLOW_D_POW) 을 가정하고 sqrt() 로 순위 복원하므로 densPow 대신 flowDPow 사용
+    return Math.max(0.25, Math.min(2.2, flowParam(layer, 'flowDPow', FLOW_D_POW)));
   }
   const gp = GENUS[layer.genus];
   return Math.max(0.25, Math.min(2.2, layer.opts?.domePow ?? gp?.domePow ?? 0.7));

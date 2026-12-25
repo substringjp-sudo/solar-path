@@ -1,3 +1,4 @@
+- 2026-12-25 · fix(cloud) — 중층운 19%가 불투명한 ~45% 덩어리로 부풀려지던 4대 원인 수정(`gpuTileDPowOf` `densPow→flowDPow(2.0)`, `tGrowth` 맑은 하늘 번짐 `smoothstep(0, 0.08, cov)` 게이팅, `uThin` `gThinCut` 적용, `ac` `densPow 0.5→0.9` · `PHYS_RENDER_KEEP.ac 0.38→0.78`; `verify-cloud-light 23/23` · `edge 12/12` · `cells 15/15` · `cloud-state 5/5` 통과) — [구름 배치](cloud-placement.md)
 - 2026-12-25 · fix(webgpu) — 바다 사각형 테두리 이음새·만 등고선 소용돌이·골짜기 연파랑 발광(`samplePaveWaterSmooth` 페이드 버그·`elevWetProx`·`wetSkyRefl` 과밝음) 및 밤 완전 검정(`nightAmbient` 상향·야간 노출 `34→48`) 수정 — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — 15파장 분광 Bruneton LUT 사전 계산 이식(`spectralAtmosphere.ts` 5×3 배치 · fp16 안전 스케일 · `ACCUMULATE_TRANSMITTANCE_WGSL` · `clampSpectralRadiance`, `33833a43`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — 지형·수면·건물 공간 구름 투영 그림자 추가(`sampleCloudShadow`, 2.4 km 덱 투영 · 평균 투과율 보정, 바인드그룹/RT 추가 0, `c4b7b880`) — [WebGPU 엔진](webgpu-engine.md)

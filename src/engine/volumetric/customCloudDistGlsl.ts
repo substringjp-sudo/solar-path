@@ -17,6 +17,7 @@ export const DIST_PRELUDE = /* glsl */ `
   vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w);
   float d0 = length(k0), d1 = length(k1), d2 = length(k2), d3 = length(k3);
   mediump vec4 cov = vec4(0.0);
+  mediump vec4 gThinCut = vec4(0.0);
 `;
 
 export const DIST_BODY = /* glsl */ `
@@ -135,6 +136,7 @@ export const DIST_BODY = /* glsl */ `
     mediump vec4 cutCov = pow(max(gLin, vec4(1e-4)), gMacroEdgePow) * step(vec4(1e-4), gLin);
     mediump vec4 hasMacro = step(vec4(-0.5), uMacroBandIdx);
     cov = mix(cov, cutCov, hasMacro);
+    gThinCut = mix(vec4(0.0), gMS, hasMacro);
   }
 
   // 3.5) 2D 운량(cov) 다중스케일 세포 뭉침·찢김 (매크로/로컬 타일 구멍 경계를 뭉친 구름 덩어리·조각으로 파쇄; 고층 빙정·층운 시트는 부드럽게 완화)

@@ -249,7 +249,7 @@ export const GENUS_FLOW: Partial<Record<GenusKey, Partial<FlowLayerParams>>> = {
     flowWisp: 0.8 },
   // 2026-11-13 상·중층(ac·ci·cs)은 변위를 줄임(flowDisp) — 흐름 + high 에서 우유 거품처럼 소용돌이로 늘어지던 것. 덩어리 배치는 그대로.
   ac: { flow: 1, flowQ: 1.0, flowZ: 0.4, flowT: 0.45, flowLag: 0.8, flowDisp: 0.4, flowWave: 0.5, flowWaveKm: 3, flowAniso: 1.5, flowTemplateRes: 128,
-    flowMode: 1, flowTop: 2, densPow: 0.5, flowEdge: 1.8, flowDensityScale: 0.04, flowErode: 0.82, flowTilt: 0.35,
+    flowMode: 1, flowTop: 2, densPow: 0.9, flowEdge: 1.8, flowDensityScale: 0.04, flowErode: 0.82, flowTilt: 0.35,
     flowShapeAmount: 0.35, flowShapeDetailAmount: 0.35,
     flowCarve: 1.25, flowGrain: 3.4, flowWisp: 0.72 },
   cu: { flow: 1, flowQ: 0.5, flowZ: 0.2, flowT: 0.75, flowLag: 0.75, flowWave: 0, flowAniso: 0.65, flowTemplateRes: 128,
