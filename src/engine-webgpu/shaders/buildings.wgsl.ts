@@ -12,6 +12,57 @@ import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 export const BUILDINGS_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
 
+// x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: reserved
+@group(1) @binding(0) var<uniform> bldShadowMeta: vec4<f32>;
+@group(1) @binding(1) var bldHeightTex: texture_2d<f32>;
+
+const BLD_SH_STEPS = array<f32, 8>(10.0, 20.0, 36.0, 58.0, 88.0, 128.0, 180.0, 250.0);
+
+fn sampleBuildingSunShadow(
+  groundXZ: vec2<f32>,
+  surfaceElevM: f32,
+  sunDir: vec3<f32>,
+  distM: f32,
+  bldMeta: vec4<f32>,
+) -> f32 {
+  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0 || sunDir.y <= -0.02 || sunDir.y > 0.85 || distM > 1500.0) {
+    return 1.0;
+  }
+  let horizLen = length(sunDir.xz);
+  if (horizLen < 1e-4) {
+    return 1.0;
+  }
+  let dirXZ = sunDir.xz / horizLen;
+  let tanSun = sunDir.y / horizLen;
+  let halfM = bldMeta.x;
+  let texSize = bldMeta.z;
+  let maxIdx = i32(texSize) - 1;
+  var occ: f32 = 0.0;
+
+  for (var i: i32 = 0; i < 8; i = i + 1) {
+    let t = BLD_SH_STEPS[i];
+    let p = groundXZ + dirXZ * t;
+    let uv = (p + vec2<f32>(halfM)) / (2.0 * halfM);
+    if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
+      let tc = clamp(vec2<i32>(uv * texSize), vec2<i32>(0), vec2<i32>(maxIdx));
+      let bldH = textureLoad(bldHeightTex, tc, 0).r;
+      if (bldH > 0.5) {
+        let bldTopElev = sampleDemElevM(p) + bldH;
+        let shadowH = surfaceElevM + 2.0 + t * tanSun;
+        let soft = 1.2 + t * 0.04;
+        occ = max(occ, smoothstep(shadowH - soft, shadowH + soft, bldTopElev));
+        if (occ >= 0.999) {
+          break;
+        }
+      }
+    }
+  }
+
+  let distFade = 1.0 - smoothstep(1200.0, 1500.0, distM);
+  let sunHighFade = 1.0 - smoothstep(0.75, 0.85, sunDir.y);
+  return 1.0 - occ * distFade * sunHighFade;
+}
+
 struct BuildingVsIn {
   @location(0) position: vec3<f32>,
   @location(1) normal: vec3<f32>,
@@ -274,7 +325,11 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let ndotl = max(dot(N, sunDir), 0.0) * revealDarken;
   var terrainShadow: f32 = 1.0;
   if (sunUpGate > 0.001 && (ndotl > 0.001 || glassMask > 0.01)) {
-    terrainShadow = sampleTerrainSunShadow(in.worldPos.xz, max(in.baseElevM + localH, 0.0), sunDir, distM);
+    let surfaceElevM = in.baseElevM + localH;
+    terrainShadow = sampleTerrainSunShadow(in.worldPos.xz, max(surfaceElevM, 0.0), sunDir, distM);
+    if (terrainShadow > 0.001) {
+      terrainShadow *= sampleBuildingSunShadow(in.worldPos.xz, surfaceElevM, sunDir, distM, bldShadowMeta);
+    }
   }
   let directSun = localSunIrr * terrainShadow * ndotl * sunUpGate;
   let directFlat = mix(globalSunIrr, localSunIrr * terrainShadow, 0.65) * max(sunDir.y, 0.0) * sunUpGate;
