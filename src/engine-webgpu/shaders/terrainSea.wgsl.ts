@@ -103,6 +103,48 @@ fn sampleBuildingSunShadow(
   return 1.0 - occ * distFade * sunHighFade;
 }
 
+// 건물-지면 접지 앰비언트 오클루전 (bldHeightTex 2링 4방위 bilinear 샘플, 건물 내부 제외)
+fn sampleBuildingContactAo(
+  groundXZ: vec2<f32>,
+  distM: f32,
+  bldMeta: vec4<f32>,
+) -> f32 {
+  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0 || distM > 450.0) {
+    return 1.0;
+  }
+  let halfM = bldMeta.x;
+  let invSpan = 1.0 / (2.0 * halfM);
+  let uv0 = (groundXZ + vec2<f32>(halfM)) * invSpan;
+  if (uv0.x <= 0.0 || uv0.x >= 1.0 || uv0.y <= 0.0 || uv0.y >= 1.0) {
+    return 1.0;
+  }
+  let bldH0 = textureSampleLevel(bldHeightTex, linearSamp, uv0, 0.0).r;
+  if (bldH0 > 0.5) {
+    return 1.0;
+  }
+
+  let uvLo = vec2<f32>(0.0);
+  let uvHi = vec2<f32>(1.0);
+  let rNear = 5.5 * invSpan;
+  let rFar = 11.0 * invSpan;
+
+  let nE = smoothstep(1.5, 16.0, textureSampleLevel(bldHeightTex, linearSamp, clamp(uv0 + vec2<f32>( rNear, 0.0), uvLo, uvHi), 0.0).r);
+  let nW = smoothstep(1.5, 16.0, textureSampleLevel(bldHeightTex, linearSamp, clamp(uv0 + vec2<f32>(-rNear, 0.0), uvLo, uvHi), 0.0).r);
+  let nS = smoothstep(1.5, 16.0, textureSampleLevel(bldHeightTex, linearSamp, clamp(uv0 + vec2<f32>( 0.0, rNear), uvLo, uvHi), 0.0).r);
+  let nN = smoothstep(1.5, 16.0, textureSampleLevel(bldHeightTex, linearSamp, clamp(uv0 + vec2<f32>( 0.0,-rNear), uvLo, uvHi), 0.0).r);
+  let nearOcc = (nE + nW + nS + nN) * 0.25;
+
+  let fE = smoothstep(1.5, 16.0, textureSampleLevel(bldHeightTex, linearSamp, clamp(uv0 + vec2<f32>( rFar, 0.0), uvLo, uvHi), 0.0).r);
+  let fW = smoothstep(1.5, 16.0, textureSampleLevel(bldHeightTex, linearSamp, clamp(uv0 + vec2<f32>(-rFar, 0.0), uvLo, uvHi), 0.0).r);
+  let fS = smoothstep(1.5, 16.0, textureSampleLevel(bldHeightTex, linearSamp, clamp(uv0 + vec2<f32>( 0.0, rFar), uvLo, uvHi), 0.0).r);
+  let fN = smoothstep(1.5, 16.0, textureSampleLevel(bldHeightTex, linearSamp, clamp(uv0 + vec2<f32>( 0.0,-rFar), uvLo, uvHi), 0.0).r);
+  let farOcc = (fE + fW + fS + fN) * 0.25;
+
+  let distFade = 1.0 - smoothstep(350.0, 450.0, distM);
+  let aoDrop = (nearOcc * 0.34 + farOcc * 0.14) * distFade;
+  return clamp(1.0 - aoDrop, 0.46, 1.0);
+}
+
 struct TerrainVsOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) groundXZ: vec2<f32>,
@@ -581,6 +623,49 @@ fn samplePaveWaterSmooth(groundXZ: vec2<f32>, centerB: f32) -> vec2<f32> {
   return vec2<f32>(waterTight, waterBroad);
 }
 
+// 근거리 도로 차선 (x: 흰색 가장자리 실선, y: 황색 중앙 점선)
+fn computeRoadMarks(groundXZ: vec2<f32>, paveG: f32, footM: f32, distM: f32) -> vec2<f32> {
+  if (world.urbanMeta.w < 0.5 || world.urbanMeta.z <= 1.0 || paveG < 0.46 || distM > 280.0) {
+    return vec2<f32>(0.0);
+  }
+  let vis = (1.0 - smoothstep(0.8, 1.4, footM)) * (1.0 - smoothstep(200.0, 280.0, distM));
+  if (vis <= 0.001) {
+    return vec2<f32>(0.0);
+  }
+  let halfM = world.urbanMeta.z;
+  let uv = (groundXZ + vec2<f32>(halfM)) / (2.0 * halfM);
+  if (uv.x <= 0.004 || uv.x >= 0.996 || uv.y <= 0.004 || uv.y >= 0.996) {
+    return vec2<f32>(0.0);
+  }
+
+  let dims = vec2<f32>(textureDimensions(paveTex, 0));
+  let texelUv = vec2<f32>(1.0) / max(dims, vec2<f32>(1.0));
+  let uvLo = vec2<f32>(0.002);
+  let uvHi = vec2<f32>(0.998);
+  let d = texelUv * 2.0;
+
+  let gR = textureSampleLevel(paveTex, linearSamp, clamp(uv + vec2<f32>( d.x, 0.0), uvLo, uvHi), 0.0).g;
+  let gL = textureSampleLevel(paveTex, linearSamp, clamp(uv - vec2<f32>( d.x, 0.0), uvLo, uvHi), 0.0).g;
+  let gS = textureSampleLevel(paveTex, linearSamp, clamp(uv + vec2<f32>( 0.0, d.y), uvLo, uvHi), 0.0).g;
+  let gN = textureSampleLevel(paveTex, linearSamp, clamp(uv - vec2<f32>( 0.0, d.y), uvLo, uvHi), 0.0).g;
+  let grad = vec2<f32>(gR - gL, gS - gN);
+  let gradLen = length(grad);
+
+  let edgeLine = smoothstep(0.525, 0.538, paveG) * (1.0 - smoothstep(0.556, 0.570, paveG));
+
+  let gradGate = smoothstep(0.02, 0.06, gradLen);
+  let nDir = grad / max(gradLen, 1e-4);
+  let tangent = vec2<f32>(-nDir.y, nDir.x);
+  let along = dot(groundXZ, tangent);
+  // 부호 대칭 점선 위상 (법선 방향이 반전되어도 패턴 유지)
+  let dashPhase = abs(fract(along / 6.0) - 0.5) * 6.0;
+  let dash = 1.0 - smoothstep(1.2, 1.5, dashPhase);
+  let centerBand = smoothstep(0.680, 0.700, paveG) * (1.0 - smoothstep(0.740, 0.760, paveG));
+  let yellowCenter = centerBand * dash * gradGate;
+
+  return vec2<f32>(edgeLine, yellowCenter) * vis;
+}
+
 // 파도 한 갈래의 기울기. 깊은 물 분산(ω = √(g·k)), 화소보다 잘아지면 사라지게 해 무아레를 막음
 fn waveSlope(p: vec2<f32>, dir: vec2<f32>, lambdaM: f32, amp: f32, warp: f32, footM: f32, t: f32) -> vec2<f32> {
   let k = 6.2831853 / lambdaM;
@@ -793,7 +878,13 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
     let concreteCol = vec3<f32>(0.21, 0.212, 0.208) * paveGrain;
     let curbCol = vec3<f32>(0.29, 0.295, 0.302) * paveGrain;
-    let asphaltCol = vec3<f32>(0.048, 0.050, 0.054) * paveGrain;
+    var asphaltCol = vec3<f32>(0.048, 0.050, 0.054) * paveGrain;
+    if (asphaltW > 0.01) {
+      let roadMarks = computeRoadMarks(in.groundXZ, pave.g, footM, distM);
+      let paintGrain = 0.90 + 0.18 * valueNoise2(in.groundXZ * 0.85);
+      asphaltCol = mix(asphaltCol, vec3<f32>(0.58, 0.58, 0.56) * paintGrain, roadMarks.x * 0.78);
+      asphaltCol = mix(asphaltCol, vec3<f32>(0.54, 0.42, 0.12) * paintGrain, roadMarks.y * 0.72);
+    }
 
     albedo = mix(albedo, concreteCol, concreteW * 0.88);
     albedo = mix(albedo, curbCol, curbW * 0.75);
@@ -826,7 +917,8 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let skyOcc = sampleSkyHorizonOcc(in.groundXZ, elevPx, nMacro, distM, paveAny);
     // 수관은 하늘빛 내부 포획, 설원은 높은 되반사 적용
     let skyTrap = mix(1.0, 0.78, surf.forestW * (1.0 - urbanMask) * (1.0 - paveAny));
-    let skyVis = (0.55 + 0.45 * N.y) * mix(skyTrap, 1.12, surf.snowW) * skyOcc;
+    let bldAo = sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta);
+    let skyVis = (0.55 + 0.45 * N.y) * mix(skyTrap, 1.12, surf.snowW) * skyOcc * bldAo;
     let directSun = light.sunIrr * cloudShadow * terrainShadow * ndotl * sunUpGate;
     var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
 
